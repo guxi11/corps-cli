@@ -24,8 +24,10 @@ const mdFilesUnder = (dir: string): string[] => {
 /** 这个 cwd 的外部 CLAUDE.md 导入是否**全部**落在 allow 根目录里。
  *  只用于预置「允许外部导入」: 任何一处解析不到 / 落在 allow 之外 → false, 留给人点。
  *  扫描范围: cwd 向上的 CLAUDE.md、cwd/.claude/rules、CLI home 的 rules/, 以及它们
- *  @import 递归到的文件; 来源文件自己若在 cwd 外也必须落在 allow 里 (用户级 rules 常是
- *  指进配置仓的软链)。allow 空 = 永不自动放行。 */
+ *  @import 递归到的文件; 在祖先链上的 CLAUDE.md 是 Project memory 的正常加载, 不算
+ *  外部导入 (自身不要求在 allow 内, 但它的 @import 目标仍须落在 cwd 或 allow 里);
+ *  其它来源文件自己若在 cwd 外也必须落在 allow 里 (用户级 rules 常是指进配置仓的软链)。
+ *  allow 空 = 永不自动放行。 */
 export const externalIncludesWithin = (cwd: string, allow: readonly string[], homes: readonly string[] = []): boolean => {
   const root = realOrUndefined(cwd);
   const allowed = allow
@@ -33,8 +35,11 @@ export const externalIncludesWithin = (cwd: string, allow: readonly string[], ho
     .filter((a): a is string => !!a);
   if (!root || !allowed.length) return false;
   const files: string[] = [];
+  const projectMemory = new Set<string>();
   for (let d = root; ; d = dirname(d)) {
-    files.push(join(d, "CLAUDE.md"));
+    const f = join(d, "CLAUDE.md");
+    files.push(f);
+    if (d !== root) projectMemory.add(f);
     if (d === dirname(d)) break;
   }
   files.push(...mdFilesUnder(join(root, ".claude", "rules")));
@@ -48,7 +53,7 @@ export const externalIncludesWithin = (cwd: string, allow: readonly string[], ho
     const real = realOrUndefined(file);
     if (!real || seen.has(real)) continue;
     seen.add(real);
-    if (!within(real, root) && !allowed.some((a) => within(real, a))) return false;
+    if (!projectMemory.has(file) && !within(real, root) && !allowed.some((a) => within(real, a))) return false;
     let text: string;
     try { text = readFileSync(real, "utf8"); } catch { return false; }
     for (const m of text.matchAll(/(?:^|\s)@([^\s"'`)]+)/gu)) {

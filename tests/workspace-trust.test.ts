@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { startupConfirmation, startupDialog, workspaceTrustConfig, workspaceTrustPrompt, codebuddyTrustPrompt } from "../src/shared/workspace-trust.js";
+import { homedir, tmpdir } from "node:os";
+import { externalIncludesWithin, startupConfirmation, startupDialog, workspaceTrustConfig, workspaceTrustPrompt, codebuddyTrustPrompt } from "../src/shared/workspace-trust.js";
 
 const cwd = "/private/tmp/authorized-workspace";
 // Isolated Claude trust picker; the verified post-confirmation screen reports v2.1.296 (default is No).
@@ -120,6 +120,44 @@ try {
   assert.equal(workspaceTrustPrompt(claude.replace(cwd, physical), "claude", alias, realpathSync)?.choice, 1);
   assert.equal(workspaceTrustPrompt(claude.replace(cwd, root), "claude", alias, realpathSync), undefined);
 } finally { rmSync(root, { recursive: true, force: true }); }
+
+// 外部 CLAUDE.md 导入预授权: 祖先链上的 CLAUDE.md 是 Project memory, 不算外部导入;
+// 它的 @import 目标仍须落在 cwd 或 allow 内, 其它来源文件 (cwd/.claude/rules 等) 的校验不变。
+const trustRoot = mkdtempSync(join(tmpdir(), "wezard-external-includes-"));
+try {
+  const homeRules = join(homedir(), ".claude", "rules");
+  let homeRulesReal: string | undefined;
+  try { homeRulesReal = realpathSync(homeRules); } catch { /* 本机没有用户级 rules */ }
+  const allowed = join(trustRoot, "allowed");
+  const parent = join(trustRoot, "parent");
+  const workspace = join(parent, "workspace");
+  mkdirSync(allowed);
+  mkdirSync(workspace, { recursive: true });
+  writeFileSync(join(allowed, "note.md"), "allowed note\n");
+  writeFileSync(join(trustRoot, "outside.md"), "outside\n");
+  const allow = (extra: string[] = []) => [allowed, ...(homeRulesReal ? [homeRulesReal] : []), ...extra];
+  const parentClaude = join(parent, "CLAUDE.md");
+  // 祖先链上的外部 CLAUDE.md (cwd 外、不在 allow 内), 无 @import → true
+  writeFileSync(parentClaude, "# project memory\n");
+  assert.equal(externalIncludesWithin(workspace, allow()), true, "ancestor CLAUDE.md without imports");
+  // @import 目标在 allow 内 → true
+  writeFileSync(parentClaude, `# project memory\n@${join(allowed, "note.md")}\n`);
+  assert.equal(externalIncludesWithin(workspace, allow()), true, "ancestor CLAUDE.md importing from allow");
+  // @import 目标在 cwd 内 → true
+  writeFileSync(join(workspace, "local.md"), "local\n");
+  writeFileSync(parentClaude, "# project memory\n@./workspace/local.md\n");
+  assert.equal(externalIncludesWithin(workspace, allow()), true, "ancestor CLAUDE.md importing from cwd");
+  // @import 目标在 cwd 和 allow 之外 → false
+  writeFileSync(parentClaude, `# project memory\n@${join(trustRoot, "outside.md")}\n`);
+  assert.equal(externalIncludesWithin(workspace, allow()), false, "ancestor CLAUDE.md importing outside");
+  // 非祖先 CLAUDE.md 清掉, 其它来源仍按 allow 校验: cwd/.claude/rules 软链到外部 → false
+  writeFileSync(parentClaude, "# project memory\n");
+  mkdirSync(join(workspace, ".claude", "rules"), { recursive: true });
+  symlinkSync(join(trustRoot, "outside.md"), join(workspace, ".claude", "rules", "ext.md"));
+  assert.equal(externalIncludesWithin(workspace, allow()), false, "external .claude/rules source outside allow");
+  // allow 空 → 永远 false
+  assert.equal(externalIncludesWithin(workspace, []), false, "empty allow never passes");
+} finally { rmSync(trustRoot, { recursive: true, force: true }); }
 // 启动框 vs 粘贴文本: 转录里的引用行 "> 1. …" 会让 startupConfirmation 命中数字选项一臂,
 // 但那是输入框内容, 不是等人点/等人的框 —— 通知与就绪判定都不该认 (2026-11-19 误报)。
 const pasted = [
