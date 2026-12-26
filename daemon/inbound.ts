@@ -195,7 +195,9 @@ const parseCfgSyncCommand = (text: string): { apply: boolean } | undefined => {
   const m = CFGSYNC_RE.exec(text.trim());
   return m ? { apply: Boolean(m[1]) } : undefined;
 };
-const isUsageCommand = (text: string): boolean => text.trim() === "/usage";
+// 首尾容忍: 空白 / 零宽字符 / 成对的引号 (含中文引号与直角引号)。只摘边, 不动里面: `/usage xx` 剥完仍不等于 `/usage`。
+const USAGE_EDGE_RE = /^[\s\u200b-\u200d\u2060\ufeff"'“”‘’「」『』]+|[\s\u200b-\u200d\u2060\ufeff"'“”‘’「」『』]+$/gu;
+export const isUsageCommand = (text: string): boolean => text.replace(USAGE_EDGE_RE, "") === "/usage";
 const isStopCommand = (text: string): boolean => /^(?:\/stop|stop)$/i.test(text.trim());
 const isKillCommand = (text: string): boolean => text.trim() === "/kill";
 const isEnterCommand = (text: string): boolean => text.trim() === "/n";
@@ -426,7 +428,7 @@ const mentionFactsOf = (msg: BaseMessage): MentionFacts | undefined => (msg as {
 const botNameIn = (names: readonly string[], msg: BaseMessage, text: string): string | undefined =>
   mentionFactsOf(msg) ? undefined : names.find((n) => mentionRe(n).test(text)) ?? (isGroup(msg) ? detectBotName(text) : undefined);
 
-const maybeStripMentions = (names: readonly string[], msg: BaseMessage, text: string): string => {
+export const maybeStripMentions = (names: readonly string[], msg: BaseMessage, text: string): string => {
   const name = botNameIn(names, msg, text);
   return name ? stripName(text, name) : text.trim();
 };
@@ -968,7 +970,8 @@ export const installInboundRouter = (
     // Code's own `/usage` TUI (/cost can only estimate cost/tokens; the true
     // limit % is server-side). Drives a throwaway isolated pane (~10s) → interim
     // ack, then replace with the result.
-    if (isUsageCommand(text)) {
+    // 判定前再过一遍同一个 @ 剥离 (已剥过的文本幂等): 语音转写等入口传进来的是没剥过的原文。
+    if (isUsageCommand(stripAt(msg, text))) {
       log.info({ who }, "/usage panel: start");
       try { await say(frame, msg, withTagPrefix(who, "⏳ 正在拉起 /usage 面板查询真实额度…"), false); } catch (e) { log.warn({ err: (e as Error).message }, "/usage: interim ack failed"); }
       let body: string;
