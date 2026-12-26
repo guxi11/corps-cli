@@ -43,7 +43,7 @@ type Kind = "free" | "hands" | "look";
 // CodeBuddy 把一切工具调用 (Read / Bash / MCP) 包进 REPL 这一个工具的 code 参数里,
 // 只按 toolName 判会把领主的读和 delegate 全记成自查看吃配额; 配额一满连 delegate
 // 也被拒 —— 领主唯一合法的出路被自己人堵死 (死锁)。所以 REPL 下钻到内层调用名判:
-// 读 / 派活 (mcp.corps.* / 旧代 mcp_agentteam.* / mcp_wezard.*) 放行, 写文件 / 开子代理 / 写文件的 Bash 仍按原规则拦。
+// 读 / 派活 (mcp.corps.* / 旧代 mcp_wezard.*) 放行, 写文件 / 开子代理 / 写文件的 Bash 仍按原规则拦。
 /** REPL 自带的元调用 (工具发现); ToolSearch 同级, 不碰工作区。 */
 const REPL_META = new Set(["REPL.searchTools", "REPL.describeTool", "REPL.describeTools"]);
 /** 调用位: 名字前不能是 `.` 或标识符字符 —— rows.map( 不算工具调用。 */

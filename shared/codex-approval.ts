@@ -21,7 +21,7 @@ export interface ApprovalReply {
   updated_input?: Record<string, unknown>;
 }
 
-/** Trusted corps (旧名 agentteam / wezard) self-calls also bypass native sandbox approval. */
+/** Trusted corps (旧名 wezard) self-calls also bypass native sandbox approval. */
 export const codexSelfCallBypass = (input: CodexApprovalInput): string | undefined => {
   const name = input.tool_name ?? "";
   const args = input.tool_input && typeof input.tool_input === "object"

@@ -1,17 +1,16 @@
 # 状态目录的 shell 侧单一来源 (cli/corps.sh 与 scripts/install.sh 都 `source` 它; hooks 因为要快、不 source, 只内联同一条回落规则)。
 # 语义与 shared/home.ts 完全一致 (改一处要改另一处, tests/home-migrate.test.ts 两边都测):
-#   home 目录: $CORPS_HOME → $AGENTTEAM_HOME → $WEZARD_HOME → ~/.corps (没迁成的老机器依次回落 ~/.agentteam / ~/.wezard);
-#   迁移: ~/.corps 不存在, 而 ~/.agentteam (优先) 或 ~/.wezard 是真目录 → 原子 mv 成 ~/.corps
+#   home 目录: $CORPS_HOME → $WEZARD_HOME → ~/.corps (没迁成的老机器回落 ~/.wezard);
+#   迁移: ~/.corps 不存在, 而 ~/.wezard 是真目录 → 原子 mv 成 ~/.corps
 #         (mv 不了就 cp -a 到临时名, 校验文件数 / 字节后再换; 校验不过绝不删源),
-#         再把 ~/.agentteam / ~/.wezard 都留成指向 ~/.corps 的软链 (旧软链改指; 另一份真目录不碰);
+#         再把 ~/.wezard 留成指向 ~/.corps 的软链 (旧软链改指);
 #         软链没建成就整体回滚。显式设了 home 变量 / ~/.corps 已在 / 没有可迁的真目录 → 不动。幂等。
 # 调用方需先设 $HOME_DIR (= $HOME)。
 
 corps_resolve_home() {
-  local h="${CORPS_HOME:-${AGENTTEAM_HOME:-${WEZARD_HOME:-}}}"
+  local h="${CORPS_HOME:-${WEZARD_HOME:-}}"
   if [[ -n "$h" ]]; then printf '%s' "${h/#\~/$HOME_DIR}"; return; fi
   if [[ -e "$HOME_DIR/.corps" || -L "$HOME_DIR/.corps" ]]; then printf '%s' "$HOME_DIR/.corps"
-  elif [[ -d "$HOME_DIR/.agentteam" ]]; then printf '%s' "$HOME_DIR/.agentteam"
   elif [[ -d "$HOME_DIR/.wezard" ]]; then printf '%s' "$HOME_DIR/.wezard"
   else printf '%s' "$HOME_DIR/.corps"; fi
 }
@@ -39,13 +38,10 @@ _corps_link_legacy() {
 }
 
 corps_migrate_home() {
-  [[ -n "${CORPS_HOME:-}${AGENTTEAM_HOME:-}${WEZARD_HOME:-}" ]] && return 0
-  local new="$HOME_DIR/.corps" src="" d how=rename
+  [[ -n "${CORPS_HOME:-}${WEZARD_HOME:-}" ]] && return 0
+  local new="$HOME_DIR/.corps" src="$HOME_DIR/.wezard" how=rename
   [[ -e "$new" || -L "$new" ]] && return 0
-  for d in .agentteam .wezard; do
-    if [[ -d "$HOME_DIR/$d" && ! -L "$HOME_DIR/$d" ]]; then src="$HOME_DIR/$d"; break; fi
-  done
-  [[ -n "$src" ]] || return 0
+  [[ -d "$src" && ! -L "$src" ]] || return 0
   if ! mv "$src" "$new" 2>/dev/null; then
     how=copy
     local tmp="$new.migrating-$$"
@@ -58,12 +54,8 @@ corps_migrate_home() {
     if [[ -e "$src" ]]; then echo "[corps] copied to ~/.corps but could not remove ${src/#$HOME_DIR/\~} — remove it by hand" >&2; return 0; fi
   fi
   _CORPS_UNDO=()
-  local link ok=1
-  for link in "$src" "$HOME_DIR/.agentteam" "$HOME_DIR/.wezard"; do
-    _corps_link_legacy "$link" "$new" || { ok=0; break; }
-  done
-  if [[ $ok == 1 ]]; then
-    echo "[corps] state dir migrated: ${src/#$HOME_DIR/\~} → ~/.corps (~/.agentteam and ~/.wezard kept as symlinks)" >&2
+  if _corps_link_legacy "$src" "$new"; then
+    echo "[corps] state dir migrated: ~/.wezard → ~/.corps (~/.wezard kept as a symlink)" >&2
     return 0
   fi
   local u i

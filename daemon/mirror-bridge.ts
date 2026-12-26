@@ -1860,7 +1860,7 @@ const probePane = async (paneId: string, jsonlPath: string): Promise<PaneProbe> 
 
 /** respawn 起来新 pane 之后收掉旧的: 旧 pane 的 CLI 已退回 shell (probe `shell`) 而绑定已改指
  *  新 pane, 没人再认领这具空壳 —— 不收的话每次重生泄漏一个 pty, 崩退循环里很快占满本机
- *  (僵尸回收要等 6h 空闲)。只收带 `@corps_managed` (或旧代 `@agentteam_managed` / `@wezard_managed`) 且前台仍是 shell 的: 用户手开的 pane、
+ *  (僵尸回收要等 6h 空闲)。只收带 `@corps_managed` (或旧代 `@wezard_managed`) 且前台仍是 shell 的: 用户手开的 pane、
  *  又被人用起来的 pane 都不碰。 */
 const retireShellPane = async (pane: string): Promise<void> => {
   if (!pane) return;
@@ -3603,7 +3603,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       ? buildChatUrl(publicBaseOf(cfg.daemon), cfg.daemon.host, cfg.daemon.port, turnId, roleUniq(target), target)
       : undefined;
 
-  // `[mirror]` / `[corps]` (旧代 `[agentteam]` / `[wezard]`) 系统提示不是答给谁的话, 不标方向。
+  // `[mirror]` / `[corps]` (旧代 `[wezard]`) 系统提示不是答给谁的话, 不标方向。
   const withLinkedTag = (a: AttachState, content: string, seq?: string, turnId?: string): string =>
     withLinkedTagHeader(a.target, content, chatTurnUrl(a.target, turnId ?? a.briefTurnId), seq,
       systemHeadRe("mirror").test(content.trim()) ? undefined : a.replyTo);

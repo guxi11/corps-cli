@@ -6,31 +6,30 @@ set -uo pipefail
 
 # 控制面是 daemon 的 unix socket (0600, 目录 0700 —— 别的 uid 连不上, 也冒充不了它);
 # 不再有 loopback TCP 可抢。socket 路径与 shared/daemon-addr.ts 同一规则:
-# CORPS_DAEMON_SOCK (旧代 AGENTTEAM_ / WEZARD_ 前缀依次回落) → ${…STATE_DIR:-<home>/state}/run/daemon.sock。
+# CORPS_DAEMON_SOCK (旧代 WEZARD_ 前缀回落) → ${…STATE_DIR:-<home>/state}/run/daemon.sock。
 # 旧 pane 的启动行里还带着 WEZARD_DAEMON_URL —— 故意不再读它: 脚本每次从盘上现读,
 # 升级后旧 pane 的审批也直接走 socket。
 # --noproxy '*' 保留: 与 --unix-socket 并用时 curl 本就不走代理, 这里只是不依赖那条细则。
 NOPROXY=(--noproxy '*')
-# home 目录: $CORPS_HOME → $AGENTTEAM_HOME → $WEZARD_HOME → ~/.corps (还没迁的老机器依次回落 ~/.agentteam / ~/.wezard);
+# home 目录: $CORPS_HOME → $WEZARD_HOME → ~/.corps (还没迁的老机器回落 ~/.wezard);
 # 规则同 shared/home.ts (scripts/home-lib.sh corps_resolve_home 的内联版: hook 每个工具调用都跑, 不 source)。环境变量同理:
-# CORPS_* → AGENTTEAM_* → WEZARD_* 依次回落 (升级前起的 pane 启动行里只有旧名)。
-AT_HOME="${CORPS_HOME:-${AGENTTEAM_HOME:-${WEZARD_HOME:-}}}"
-if [[ -z "$AT_HOME" ]]; then
-  if [[ -e "${HOME:-}/.corps" || -L "${HOME:-}/.corps" ]]; then AT_HOME="${HOME:-}/.corps"
-  elif [[ -d "${HOME:-}/.agentteam" ]]; then AT_HOME="${HOME:-}/.agentteam"
-  elif [[ -d "${HOME:-}/.wezard" ]]; then AT_HOME="${HOME:-}/.wezard"
-  else AT_HOME="${HOME:-}/.corps"; fi
+# CORPS_* → WEZARD_* 依次回落 (升级前起的 pane 启动行里只有旧名)。
+CORPS_DIR="${CORPS_HOME:-${WEZARD_HOME:-}}"
+if [[ -z "$CORPS_DIR" ]]; then
+  if [[ -e "${HOME:-}/.corps" || -L "${HOME:-}/.corps" ]]; then CORPS_DIR="${HOME:-}/.corps"
+  elif [[ -d "${HOME:-}/.wezard" ]]; then CORPS_DIR="${HOME:-}/.wezard"
+  else CORPS_DIR="${HOME:-}/.corps"; fi
 fi
-STATE_DIR="${CORPS_STATE_DIR:-${AGENTTEAM_STATE_DIR:-${WEZARD_STATE_DIR:-$AT_HOME/state}}}"
-SOCK="${CORPS_DAEMON_SOCK:-${AGENTTEAM_DAEMON_SOCK:-${WEZARD_DAEMON_SOCK:-$STATE_DIR/run/daemon.sock}}}"
+STATE_DIR="${CORPS_STATE_DIR:-${WEZARD_STATE_DIR:-$CORPS_DIR/state}}"
+SOCK="${CORPS_DAEMON_SOCK:-${WEZARD_DAEMON_SOCK:-$STATE_DIR/run/daemon.sock}}"
 UDS=(--unix-socket "$SOCK")
 DAEMON_URL="http://corps/approve"
 # 必须严格大于 daemon 的 approval.longPollSec (默认 43200) 且小于 hooks.json
 # 的 timeout, 否则卡在 WeCom 里挂 >30min 后 curl 先死, 用户的点击写进死 socket。
-HOOK_TIMEOUT="${CORPS_HOOK_TIMEOUT:-${AGENTTEAM_HOOK_TIMEOUT:-${WEZARD_HOOK_TIMEOUT:-43210}}}"
+HOOK_TIMEOUT="${CORPS_HOOK_TIMEOUT:-${WEZARD_HOOK_TIMEOUT:-43210}}"
 # daemon 重启 (corps reload / launchd 拉起) 时等它回来的最长秒数。等回来后带着
 # 上一轮的 req_id 续接同一张卡, 而不是 fallback 把权限框弹回本地 CLI。
-RESUME_WAIT="${CORPS_RESUME_WAIT:-${AGENTTEAM_RESUME_WAIT:-${WEZARD_RESUME_WAIT:-60}}}"
+RESUME_WAIT="${CORPS_RESUME_WAIT:-${WEZARD_RESUME_WAIT:-60}}"
 HEALTH_URL="http://corps/healthz"
 
 emit() {
@@ -68,7 +67,7 @@ PAYLOAD=$(cat) || ask "stdin read failed"
 # 文件不存在 = wecom (默认)。放在 jq 检查之前: 读它只需要一个 cat。真正的退出在
 # 模式解析之后 (见下面「现在退出」), 这样权限模式档案不会停在切换前那一档。
 MODE_FILE="$STATE_DIR/approval-mode"
-MODE="${CORPS_HOOK_MODE:-${AGENTTEAM_HOOK_MODE:-${WEZARD_HOOK_MODE:-$(cat "$MODE_FILE" 2>/dev/null || true)}}}"
+MODE="${CORPS_HOOK_MODE:-${WEZARD_HOOK_MODE:-$(cat "$MODE_FILE" 2>/dev/null || true)}}"
 
 # ── 归属闸门: 只接管 corps 自己创建的会话 ───────────────────────────────
 # 现在 hook 是**按会话注入**的 (spawn 时 --settings / --plugin-dir), 正常不会跑到
@@ -81,12 +80,12 @@ MODE="${CORPS_HOOK_MODE:-${AGENTTEAM_HOOK_MODE:-${WEZARD_HOOK_MODE:-$(cat "$MODE
 # 兜底: 升级前已经在跑的 pane 改不了自己的 env, daemon 启动时会给它打一个
 # pane option; 这里只多一次本地 tmux 查询, 仍然不碰 jq / daemon。
 is_managed_session() {
-  [[ "${CORPS_MANAGED:-${AGENTTEAM_MANAGED:-${WEZARD_MANAGED:-}}}" == "1" ]] && return 0
+  [[ "${CORPS_MANAGED:-${WEZARD_MANAGED:-}}" == "1" ]] && return 0
   [[ -n "${TMUX_PANE:-}" ]] || return 1
   command -v tmux >/dev/null 2>&1 || return 1
-  # 三代 pane 标记任一为 1 即算 (现行 daemon 只写 @corps_managed; 升级前起的 pane 只有 @agentteam_managed / @wezard_managed)。
+  # 两代 pane 标记任一为 1 即算 (现行 daemon 只写 @corps_managed; 升级前起的 pane 只有 @wezard_managed)。
   local opt
-  for opt in @corps_managed @agentteam_managed @wezard_managed; do
+  for opt in @corps_managed @wezard_managed; do
     [[ "$(tmux show-options -pqv -t "$TMUX_PANE" "$opt" 2>/dev/null || true)" == "1" ]] && return 0
   done
   return 1
@@ -215,7 +214,7 @@ fi
 # acceptEdits / default / plan 不在此列, 维持 daemon 流程。AskUserQuestion 始终
 # 走卡 (远端用户的主动决策), 故任何 mode 都不在此短路。
 # CORPS_HONOR_AUTO_MODE=0 关掉本段对齐行为。
-if [[ "$TOOL_NAME" != "AskUserQuestion" ]] && [[ "${CORPS_HONOR_AUTO_MODE:-${AGENTTEAM_HONOR_AUTO_MODE:-${WEZARD_HONOR_AUTO_MODE:-1}}}" != "0" ]]; then
+if [[ "$TOOL_NAME" != "AskUserQuestion" ]] && [[ "${CORPS_HONOR_AUTO_MODE:-${WEZARD_HONOR_AUTO_MODE:-1}}" != "0" ]]; then
   if is_bypass_mode "$EFFECTIVE_MODE"; then
     emit "allow" "bypass-mode passthrough ($EFFECTIVE_MODE)"
   fi
@@ -224,7 +223,7 @@ fi
 # daemon 二次裁决用 (approval.ts 的 permission-mode 分支): 传解析后的模式而不是
 # 原始字面量。killswitch 打开时不传 —— 那正是「别替我跳过」的意思。
 MODE_FOR_DAEMON=""
-[[ "${CORPS_HONOR_AUTO_MODE:-${AGENTTEAM_HONOR_AUTO_MODE:-${WEZARD_HONOR_AUTO_MODE:-1}}}" != "0" ]] && MODE_FOR_DAEMON="$EFFECTIVE_MODE"
+[[ "${CORPS_HONOR_AUTO_MODE:-${WEZARD_HONOR_AUTO_MODE:-1}}" != "0" ]] && MODE_FOR_DAEMON="$EFFECTIVE_MODE"
 
 # ExitPlanMode 只是把 plan mode 的产出交给用户确认, 本地 CLI 会再弹一次原生
 # 确认框, 走 IM 审批纯属多此一举, 直接放行。
@@ -234,11 +233,11 @@ if [[ "$TOOL_NAME" == "ExitPlanMode" ]]; then
   emit "allow" "ExitPlanMode passthrough"
 fi
 
-# corps (旧名 agentteam / wezard) 自家 MCP 工具全部走 loopback 到本 daemon, 自审会把首次绑定卡死
+# corps (旧名 wezard) 自家 MCP 工具全部走 loopback 到本 daemon, 自审会把首次绑定卡死
 # (还没 defaultChat, 卡片无处可推 → 鸡生蛋), 直接放行。
 # 命名两条路径:
-#   1. 按会话注入的 --mcp-config: mcp__corps__<tool>; 旧 pane (respawn 前) 与老 sync 写的: mcp__agentteam__<tool> / mcp__wezard__<tool>
-# 只认确切的 server 段 (前缀 mcp__corps__ / mcp__agentteam__ / mcp__wezard__, 与 shared/brand-ids.ts isOurMcpTool 同口径):
+#   1. 按会话注入的 --mcp-config: mcp__corps__<tool>; 旧 pane (respawn 前) 与老 sync 写的: mcp__wezard__<tool>
+# 只认确切的 server 段 (前缀 mcp__corps__ / mcp__wezard__, 与 shared/brand-ids.ts isOurMcpTool 同口径):
 # 不做子串匹配, `mcp__foocorps__rm` 不算 (子串匹配会把别人的 server 自动放行)。
 # 老插件 server 名 mcp__plugin_corps_corps__* 不再豁免 —— 插件早已不声明 mcpServers。
 # 例外: 改全机设置的「写」不在白名单 —— set_model scope:"default" (改 CLI 全局设置)。
@@ -246,7 +245,7 @@ fi
 # 而绑定前没有审批人时 daemon 回 ask, 由本地 CLI 的原生确认框兜住, 不会卡死。
 # config_set 放行: 它按路径分级, 放权项 (allowFrom / approval.* …) 由守护进程自己推确认卡,
 # 那张卡不经 hook, danger.skipAll 也压不过; 在这里再拦一道就是一次改动两张卡。
-if [[ "$TOOL_NAME" == mcp__corps__* || "$TOOL_NAME" == mcp__agentteam__* || "$TOOL_NAME" == mcp__wezard__* ]]; then
+if [[ "$TOOL_NAME" == mcp__corps__* || "$TOOL_NAME" == mcp__wezard__* ]]; then
   case "${TOOL_NAME#mcp__*__}" in
     # 任意深度找: DeferExecuteTool 剥包装失败时真实入参可能还套着一层, 只看顶层就失败开放。
     set_model)  WRITES=$(printf '%s' "$TOOL_INPUT" | jq -r '[.. | objects | .scope?] | index("default") != null') ;;
@@ -255,11 +254,11 @@ if [[ "$TOOL_NAME" == mcp__corps__* || "$TOOL_NAME" == mcp__agentteam__* || "$TO
   [[ "$WRITES" == "false" ]] && emit "allow" "corps mcp self-call bypass"
 fi
 
-# corps (旧代 agentteam / wezard) 自家 Skill (slash commands like /corps:audit) 也是本地插件代码, 无须审批。
-# tool_input.skill 形如 "corps:audit" (旧代 "agentteam:audit" / "wezard:audit"); plugin 命名空间用冒号分隔。
+# corps (旧代 wezard) 自家 Skill (slash commands like /corps:audit) 也是本地插件代码, 无须审批。
+# tool_input.skill 形如 "corps:audit" (旧代 "wezard:audit"); plugin 命名空间用冒号分隔。
 if [[ "$TOOL_NAME" == "Skill" ]]; then
   SKILL_NAME=$(printf '%s' "$TOOL_INPUT" | jq -r '.skill // ""')
-  if [[ "$SKILL_NAME" == corps:* || "$SKILL_NAME" == agentteam:* || "$SKILL_NAME" == wezard:* ]]; then
+  if [[ "$SKILL_NAME" == corps:* || "$SKILL_NAME" == wezard:* ]]; then
     emit "allow" "corps skill self-call bypass"
   fi
 fi
@@ -274,7 +273,7 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
   # corps CLI 同理: /corps:audit /corps:update 这些 slash command 的 ! bash 都打到本 daemon,
   # 自己审自己没意义, 也避免首次绑定时无处推卡。只认「整条命令就是一次 corps 子命令」:
   # 曾经命令里任意位置出现 corps 一词就放行, `curl …/config/set; true corps` 由此免审。
-  if [[ "$CMD" =~ ^[[:space:]]*([^[:space:]]*/)?(corps|agentteam|wezard)(-cli)?(\.sh)?([[:space:]]|$) ]] \
+  if [[ "$CMD" =~ ^[[:space:]]*([^[:space:]]*/)?(corps|wezard)(-cli)?(\.sh)?([[:space:]]|$) ]] \
      && [[ ! "$CMD" =~ [\;\|\&\>\<\`\$\(] ]]; then
     emit "allow" "corps self-call bypass"
   fi
@@ -358,14 +357,13 @@ wait_for_daemon() {
 svc_registered() {
   case "$(uname -s)" in
     Darwin) launchctl print "gui/$(id -u)/com.corps.daemon" >/dev/null 2>&1 \
-              || launchctl print "gui/$(id -u)/com.agentteam.daemon" >/dev/null 2>&1 \
               || launchctl print "gui/$(id -u)/com.wezard.daemon" >/dev/null 2>&1 ;;
     Linux)
       local u
-      for u in corps.service agentteam.service wezard.service; do
+      for u in corps.service wezard.service; do
         [[ "$(systemctl --user show -p LoadState --value "$u" 2>/dev/null || true)" == "loaded" ]] && return 0
       done
-      local pf="$AT_HOME/daemon.pid" pid
+      local pf="$CORPS_DIR/daemon.pid" pid
       [[ -f "$pf" ]] && pid=$(cat "$pf" 2>/dev/null) && [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
       ;;
     *) return 1 ;;

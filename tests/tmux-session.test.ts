@@ -10,10 +10,10 @@ const unset = { wrc: {} };
 const explicit = (p: string) => ({ wrc: { tmuxPrefix: p } });
 const [cur, ...legacy] = BRANDS;
 
-// 缺省: 写现行名, 认现行 + 两代旧名
+// 缺省: 写现行名, 认现行 + 旧代名
 assert.equal(tmuxSessionOf(unset), BRAND);
 assert.deepEqual(tmuxSessionsOurs(unset), BRANDS);
-assert.ok(legacy.length >= 2);
+assert.ok(legacy.length >= 1);
 for (const s of [cur!, ...legacy]) assert.equal(isOurTmuxSession(unset, s), true, `缺省时 ${s} 算我们的`);
 assert.equal(isOurTmuxSession(unset, "work"), false, "用户自己的 session 不算");
 assert.equal(isOurTmuxSession(unset, `${cur}-warm`), false, "暖 / usage session 不是主 session");

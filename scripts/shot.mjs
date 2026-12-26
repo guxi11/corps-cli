@@ -53,22 +53,22 @@ const loadChromium = async () => {
   return undefined;
 };
 
-// 状态目录: 规则同 shared/home.ts ($CORPS_HOME → $AGENTTEAM_HOME → $WEZARD_HOME → ~/.corps, 没迁的老机器依次回落 ~/.agentteam / ~/.wezard)。
-const envOf = (name) => ["CORPS_", "AGENTTEAM_", "WEZARD_"].map((p) => process.env[p + name]).find(Boolean);
-const AT_HOME = (() => {
+// 状态目录: 规则同 shared/home.ts ($CORPS_HOME → $WEZARD_HOME → ~/.corps, 没迁的老机器回落 ~/.wezard)。
+const envOf = (name) => ["CORPS_", "WEZARD_"].map((p) => process.env[p + name]).find(Boolean);
+const CORPS_DIR = (() => {
   const e = envOf("HOME");
   if (e) return resolve(e.replace(/^~(?=\/|$)/, homedir()));
-  const [fresh, ...legacy] = [".corps", ".agentteam", ".wezard"].map((d) => join(homedir(), d));
+  const [fresh, ...legacy] = [".corps", ".wezard"].map((d) => join(homedir(), d));
   return existsSync(fresh) ? fresh : (legacy.find((d) => existsSync(d)) ?? fresh);
 })();
 
 // ── 守护进程地址 + 票据 ────────────────────────────────────────────────────────────────
 const readConfig = () => {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const path = [envOf("CONFIG"), join(AT_HOME, "config.jsonc"), join(AT_HOME, "config.json")].filter(Boolean).map(expand).find(existsSync);
+  const path = [envOf("CONFIG"), join(CORPS_DIR, "config.jsonc"), join(CORPS_DIR, "config.json")].filter(Boolean).map(expand).find(existsSync);
   const cfg = path ? parseJsonc(readFileSync(path, "utf8")) ?? {} : {};
   const d = cfg.daemon ?? {};
-  const stateDir = expand(d.stateDir ?? join(AT_HOME, "state"));
+  const stateDir = expand(d.stateDir ?? join(CORPS_DIR, "state"));
   return { root, host: d.host ?? "127.0.0.1", port: viewPortOf(stateDir) ?? d.port ?? 17890, stateDir };
 };
 
@@ -101,7 +101,7 @@ const target = (() => {
 
 const outPath = (() => {
   if (o.out) return resolve(expand(o.out));
-  const dir = join(AT_HOME, "shots");
+  const dir = join(CORPS_DIR, "shots");
   mkdirSync(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const tag = (o.role ?? "page").replace(/[^\w.-]+/g, "_").slice(0, 40);
@@ -110,7 +110,7 @@ const outPath = (() => {
 mkdirSync(dirname(outPath), { recursive: true });
 
 // ── 单实例锁: 3.7GB 的机器上并发两个 chromium 会被 earlyoom 点名 ────────────────────────
-const lockFile = join(AT_HOME, "shots", ".lock");
+const lockFile = join(CORPS_DIR, "shots", ".lock");
 mkdirSync(dirname(lockFile), { recursive: true });
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const takeLock = () => {
@@ -183,9 +183,9 @@ const visibleHits = ({ sel, pats }) => {
 let browser;
 try {
   // 无桌面机器缺的系统库: shot-setup.sh 解在这, 存在就挂上 (没有 sudo 也能跑)。
-  // 缓存目录名走过三代: 现行 corps-shot-libs, 改名前解过的机器上是 wezard-shot-libs (不必重下 ~4MB)。
+  // 缓存目录名走过两代: 现行 corps-shot-libs, 改名前解过的机器上是 wezard-shot-libs (不必重下 ~4MB)。
   const libsOf = (brand) => join(HOME, ".cache", `${brand}-shot-libs`, "root", "usr", "lib", "x86_64-linux-gnu");
-  const libs = ["corps", "agentteam", "wezard"].map(libsOf).find(existsSync) ?? libsOf("corps");
+  const libs = ["corps", "wezard"].map(libsOf).find(existsSync) ?? libsOf("corps");
   browser = await chromium.launch({
     headless: true,
     ...(existsSync(libs) ? { env: { ...process.env, LD_LIBRARY_PATH: [libs, process.env.LD_LIBRARY_PATH].filter(Boolean).join(":") } } : {}),

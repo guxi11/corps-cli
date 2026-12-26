@@ -1,4 +1,4 @@
-// MCP server `corps` (旧名 `agentteam` / `wezard`, 旧 pane 仍用它们直到 respawn; daemon 不按 server 名区分): the tool surface, as a factory.
+// MCP server `corps` (旧名 `wezard`, 旧 pane 仍用它们直到 respawn; daemon 不按 server 名区分): the tool surface, as a factory.
 //
 // `createCorpsServer()` builds one McpServer with every tool registered; each tool
 // just POSTs to the resident daemon over its unix socket — nothing here holds WeCom state.

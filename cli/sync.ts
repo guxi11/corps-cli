@@ -88,7 +88,7 @@ const stripMcp = (settings: Record<string, unknown>): void => {
 // ── Env upsert ────────────────────────────────────────────────────────
 // 只删不写: 这些变量现在由 spawn 的启动行带给 corps 自己的 pane (daemon 地址、
 // state 目录、hook 预算); 留在全机 settings 里等于给每个人的会话都塞 corps 的 env。
-// HOOK_FALLBACK 是更早版本的遗留键, 一并清掉; 各代前缀 (CORPS_ / AGENTTEAM_ / WEZARD_) 都清。
+// HOOK_FALLBACK 是更早版本的遗留键, 一并清掉; 各代前缀 (CORPS_ / WEZARD_) 都清。
 const ENV_STRIP_KEYS = ["DAEMON_BASE", "DAEMON_URL", "STATE_DIR", "HOOK_TIMEOUT", "HOOK_FALLBACK"]
   .flatMap((n) => envNames(`CORPS_${n}`));
 const stripEnv = (settings: Record<string, unknown>): void => {

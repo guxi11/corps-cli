@@ -17,7 +17,7 @@ export interface ChatLine {
   at: number;
   /** 行 id: 人话 = 消息 msgid, 出站 = 流/终句 id, 系统 = 合成 id。全聊天唯一。 */
   id: string;
-  /** 人 = userid; wizard = 裸名 (不带记号); 系统 = "corps" (旧行 "agentteam" / "wezard") / ""。 */
+  /** 人 = userid; wizard = 裸名 (不带记号); 系统 = "corps" (旧行 "wezard") / ""。 */
   author: string;
   kind: "human" | "wizard" | "system";
   text: string;

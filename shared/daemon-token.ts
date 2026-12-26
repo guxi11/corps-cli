@@ -8,7 +8,7 @@ import { header } from "./brand-ids.js";
 import { homeRef } from "./home.js";
 
 export const DAEMON_TOKEN_FILE = homeRef("daemon-token");
-/** 写侧 (relay / CLI) 发的头; daemon 读侧用 `headerFrom(…, "token")` 同时认旧代 `x-agentteam-token` / `x-wezard-token`。 */
+/** 写侧 (relay / CLI) 发的头; daemon 读侧用 `headerFrom(…, "token")` 同时认旧代 `x-wezard-token`。 */
 export const DAEMON_TOKEN_HEADER = header("token");
 
 /** 读出口令; 文件不在 / 读不了 = ""。 */

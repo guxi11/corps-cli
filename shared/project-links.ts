@@ -2,8 +2,8 @@
 //
 // 为什么: Claude Code / codebuddy 把 cwd 的**真实路径**编码成转录目录名 (`<projectsDir>/<encoded(cwd)>/<sid>.jsonl`,
 // 编码规则见 shared/cli-backends.ts encodeClaude / encodeCodebuddy: `/` 与 `.` → `-`)。`migrateHome` 把真目录
-// `~/.agentteam` 改名成 `~/.corps` 并留软链, 之后放在状态目录里的 workspace (`~/.agentteam/workspace`) 的真实路径变成
-// `~/.corps/workspace`, `--resume <旧 sid>` 去 `-home-u--corps-workspace` 找, 而旧转录在 `-home-u--agentteam-workspace`。
+// `~/.wezard` 改名成 `~/.corps` 并留软链, 之后放在状态目录里的 workspace (`~/.wezard/workspace`) 的真实路径变成
+// `~/.corps/workspace`, `--resume <旧 sid>` 去 `-home-u--corps-workspace` 找, 而旧转录在 `-home-u--wezard-workspace`。
 //
 // 做法: 每个后端的 projects 根里, 凡是以 encode(旧 home 真路径) 开头 (整段或接 `-`) 的目录, 补一条以 encode(新 home 真路径) 为前缀的
 // 同名软链 → 旧目录 (相对链, 同目录内, 搬 `~/.claude` 也不断)。幂等、每次 daemon 启动都跑 (cli/corps.sh 可能先于 daemon 迁过),
@@ -31,7 +31,7 @@ export interface ProjectLink {
 }
 
 /** 纯: 一个 projects 根下该补哪些链。entries = 根下现有的全部名字 (含软链 / 悬空链): 已有的名字一律跳过, 不覆盖。
- *  前缀必须整段匹配 (等于它, 或后面紧接 `-`): `-home-u--agentteam2` 不是 `-home-u--agentteam` 的子路径。 */
+ *  前缀必须整段匹配 (等于它, 或后面紧接 `-`): `-home-u--wezard2` 不是 `-home-u--wezard` 的子路径。 */
 export const planProjectLinks = (
   oldHomes: readonly string[], newHome: string, root: ProjectRoot, entries: readonly string[],
 ): ProjectLink[] => {

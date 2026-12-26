@@ -175,9 +175,9 @@ assert.ok(bundleFiles > 0);
   assert.deepEqual(readStamps(tmp), {});
 }
 
-// 改名前的 stamp 文件名 (.wezard-skills.json / .agentteam-skills.json) 读侧回落; 写新文件后旧的被清掉 ——
+// 改名前的 stamp 文件名 (.wezard-skills.json) 读侧回落; 写新文件后旧的被清掉 ——
 // 否则升级后已物化的 skill 会被当成「用户自己的」永不更新。
-for (const legacy of [".wezard-skills.json", ".agentteam-skills.json"]) {
+for (const legacy of [".wezard-skills.json"]) {
   const t = mkdtempSync(join(tmpdir(), "corps-skill-legacy-"));
   const name = bundledSkillNames()[0]!;
   assert.equal(materializeSkill(t, name).mode, "install");

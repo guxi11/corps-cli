@@ -9,7 +9,6 @@ assert.equal(isLegacyCtlArgs(`node /x/claude --session-id a --mcp-config ${S}/se
 assert.equal(isLegacyCtlArgs(`node /x/claude --resume a --mcp-config ${S}/session-mcp-http.json`), true, "旧 http 产物 (行尾)");
 assert.equal(isLegacyCtlArgs(`codebuddy --mcp-config=${S}/session-mcp.json`), true, "--mcp-config=path 写法");
 assert.equal(isLegacyCtlArgs(`codex resume sid -c mcp_servers.wezard.command="node" -c mcp_servers.wezard.env.WEZARD_DAEMON_BASE="http://127.0.0.1:17890"`), true, "codex 旧 -c");
-assert.equal(isLegacyCtlArgs(`codex resume sid -c mcp_servers.agentteam.env.AGENTTEAM_DAEMON_BASE="http://127.0.0.1:17890"`), true, "codex 旧 -c (agentteam 代)");
 assert.equal(isLegacyCtlArgs(`node /x/claude --mcp-config ${S}/session-mcp-sock.json`), false, "新产物不算");
 assert.equal(isLegacyCtlArgs(`codex resume sid -c mcp_servers.corps.env.CORPS_DAEMON_SOCK="/s/d.sock"`), false, "codex 新 -c 不算");
 assert.equal(isLegacyCtlArgs(`codex resume sid -c mcp_servers.wezard.env.WEZARD_DAEMON_SOCK="/s/d.sock"`), false, "codex 上一代 socket -c 不算");

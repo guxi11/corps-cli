@@ -191,7 +191,7 @@ const Wrc = z.object({
   mirror: Mirror.default({}).describe("会话镜像: 推送、分页、详情页、pane 上限"),
   // Auto-spawn fires when an authorized inbound finds no mirror attached for that
   // chat — allowFrom IS the authorization.
-  tmuxPrefix: z.string().optional().describe("自动起的 tmux 主会话名 (缺省 = 现行品牌名 `corps`; 没写时 daemon 还认旧代名 agentteam / wezard 的 session 里的 pane 是自己的 —— 升级用户的老 pane 住那里; 显式写了就只认这一个名字, 精确匹配。见 shared/tmux-session.ts)"),
+  tmuxPrefix: z.string().optional().describe("自动起的 tmux 主会话名 (缺省 = 现行品牌名 `corps`; 没写时 daemon 还认旧代名 wezard 的 session 里的 pane 是自己的 —— 升级用户的老 pane 住那里; 显式写了就只认这一个名字, 精确匹配。见 shared/tmux-session.ts)"),
   // 空白备用池 (daemon/spawn-tmux.ts): 一个会话的输入 (cwd / 后端 / model / effort) 在启
   // 动前就定了, 所以可以提前按这四个值冷启动好空白 CLI 白养着, 新会话直接领 —— 省掉冷启
   // 动的 2.4–2.9s。一条备用常驻 0.3GB 起步 (CLI 本体), 本机实测 ~1.3GB —— MCP 子进程
@@ -226,7 +226,7 @@ const Wrc = z.object({
     .describe("pane 启动失败 / 崩退循环的熔断: 限 respawn 频率与 pane 总数, 保护本机 pty"), { gate: "card", apply: "hot" }),
   // 机器人显示名由建机器人的人自己取, 我们无法从消息里读到。群里 @ 它 / 引用它的
   // 气泡时, WeCom 会把 `@<显示名>` 塞进正文; 配上真名才能把它从 prompt 里剥干净。
-  botNames: z.array(z.string()).default([]).describe("机器人在企微里的显示名 (可多个业务别名), 用于剥掉 @; 内置 corps (旧名 agentteam / wezard) 恒生效"),
+  botNames: z.array(z.string()).default([]).describe("机器人在企微里的显示名 (可多个业务别名), 用于剥掉 @; 内置 corps (旧名 wezard) 恒生效"),
   channel: Channel.default({}).describe("频道: 频道 / 帖子 room 的传输与感知 (monitor = 为需要感知的 room 建 perceptron, 没点名的人话由它判该谁回应; history = 本地缓存)"),
   // v3 §7 学徒: 每 bot 实例唯一、代表人、连续唯一会话 (不是每群一个化身)。
   apprentice: z.object({
@@ -331,10 +331,10 @@ const Approval = z.object({
   // 再挖细粒度豁免 (对 Bash 可按命令前缀区分, matcher 只认工具名做不到)。
   // 默认放行 ToolSearch: 它只是 deferred 工具的 schema 查询 (本身无执行能力,
   // 真正的执行走 DeferExecuteTool, hook 侧会下钻成内层工具再按内层工具判定),
-  // 每次查 schema 都发卡是纯噪声。默认还放行 mcp__corps / 旧名 mcp__agentteam / mcp__wezard (自家 MCP server
+  // 每次查 schema 都发卡是纯噪声。默认还放行 mcp__corps / 旧名 mcp__wezard (自家 MCP server
   // 的全部工具 —— 协同指令没有执行面); 即使本默认被下面的整份覆盖丢掉,
   // shared/allow-rules.ts 的判定层对自家 server 仍内置短路 (mcp__<server>__* / mcp_<server>.*,
-  // server = corps / agentteam / wezard, 含 REPL 内层), deny/ask/危险名单照常压过它。
+  // server = corps / wezard, 含 REPL 内层), deny/ask/危险名单照常压过它。
   // config 里显式写了 allowRules 的整份覆盖, 不合并。
   allowRules: z.array(z.string()).default(["ToolSearch", ...MCP_ALLOW_RULES]).describe("Claude Code 风格的放行规则, 如 \"Bash(git log *)\""),
   // Bash 复合命令任一段命中即拒。优先级最高: deny > ask > allow。
@@ -589,7 +589,7 @@ export const ConfigSchema = z.object({
       perScan: z.number().int().min(1).max(200).default(20).describe("每拍 (看门狗节拍) 最多处理几个 room"),
     }).default({}).describe("room 成员自动清退 (每拍现读)"),
     zombiePanes: z.object({
-      idleMin: z.number().int().min(0).default(360).describe("僵尸 pane 回收 (daemon/zombie-panes.ts): 主 tmux session 里带 @corps_managed (或旧代 @agentteam_managed / @wezard_managed)、前台是 shell 且没有任何子进程、窗口独占、没人 attach、没有任何绑定认领 (pane id / shell pid / CLI pid)、窗口已空闲这么多分钟的裸 bash 壳 (earlyoom 杀掉 claude 后的遗留), 连续两拍都满足才 kill-pane; 回收前先追加 <stateDir>/reclaimed-panes.jsonl。0 = 关"),
+      idleMin: z.number().int().min(0).default(360).describe("僵尸 pane 回收 (daemon/zombie-panes.ts): 主 tmux session 里带 @corps_managed (或旧代 @wezard_managed)、前台是 shell 且没有任何子进程、窗口独占、没人 attach、没有任何绑定认领 (pane id / shell pid / CLI pid)、窗口已空闲这么多分钟的裸 bash 壳 (earlyoom 杀掉 claude 后的遗留), 连续两拍都满足才 kill-pane; 回收前先追加 <stateDir>/reclaimed-panes.jsonl。0 = 关"),
       perScan: z.number().int().min(1).max(100).default(10).describe("每拍 (看门狗节拍) 最多回收几块"),
     }).default({}).describe("僵尸 pane 回收 (每拍现读)"),
   }).default({}).describe("room 账本相关 (磁盘护栏 / 看门狗 / 归档 / 僵尸 pane)")),
@@ -639,7 +639,7 @@ export const deepMerge = <T extends Record<string, unknown>>(a: T, b: Partial<T>
   return out as T;
 };
 
-/** Resolve config path: explicit > $CORPS_CONFIG (旧代 $AGENTTEAM_CONFIG / $WEZARD_CONFIG 仍读) > defaults. */
+/** Resolve config path: explicit > $CORPS_CONFIG (旧代 $WEZARD_CONFIG 仍读) > defaults. */
 const resolveConfigPath = (explicit?: string): string | undefined => {
   if (explicit) return explicit;
   const fromEnv = envOf("CORPS_CONFIG");

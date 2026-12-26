@@ -1,6 +1,6 @@
-// 品牌线上标识 wezard → agentteam → corps: 写现行名 (corps)、读三代 (shared/brand-ids.ts)。
+// 品牌线上标识 wezard → corps: 写现行名 (corps)、读两代 (shared/brand-ids.ts)。
 // 覆盖: ① MCP server 名 (工具全名) ② reminder 属性 ③ 账本系统作者 / 正文头 ④ tmux pane 标记 ⑤ 请求头 / 技能命名空间。
-// 旧两代名这一半必须永远有测试 —— 旧 transcript / 旧账本行 / 升级前的 pane 不会被改写。
+// 旧代名这一半必须永远有测试 —— 旧 transcript / 旧账本行 / 升级前的 pane 不会被改写。
 // 运行: npx tsx tests/brand-ids.test.ts
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -23,15 +23,15 @@ import { DAEMON, renderMsgLine, type MsgRow } from "../shared/room.js";
 import { humanOpening, parseInjection } from "../shared/inject-view.js";
 import { parsePaneRows, PANE_FORMAT } from "../daemon/zombie-panes.js";
 
-// 三代名字 (字面量故意写在测试里: 这里就是要钉住线上标识)。
-const GENS = ["corps", "agentteam", "wezard"] as const;
-const OLD = ["agentteam", "wezard"] as const;
+// 两代名字 (字面量故意写在测试里: 这里就是要钉住线上标识)。
+const GENS = ["corps", "wezard"] as const;
+const OLD = ["wezard"] as const;
 
-// ── ① MCP server 名: 三代前缀都认, 写现行名 ───────────────────────────
+// ── ① MCP server 名: 两代前缀都认, 写现行名 ───────────────────────────
 {
   assert.equal(MCP_SERVER, "corps");
   assert.deepEqual([...BRANDS], [...GENS]);
-  assert.equal(BRAND_ALT, "corps|agentteam|wezard");
+  assert.equal(BRAND_ALT, "corps|wezard");
   for (const g of GENS) {
     for (const n of [`mcp__${g}__chat_reply`, `mcp_${g}.chat_reply`]) assert.equal(isOurMcpTool(n), true, n);
     assert.equal(isOurMcpTool(`mcp__${g}2__x`), false, `${g}2`);
@@ -44,9 +44,9 @@ const OLD = ["agentteam", "wezard"] as const;
   }
   for (const n of ["mcp_wezard_extra.y", "mcp__lisct__add", "Bash"]) assert.equal(isOurMcpTool(n), false, n);
   assert.equal(canonicalToolName("mcp__other__x"), undefined);
-  assert.deepEqual([...MCP_ALLOW_RULES], ["mcp__corps", "mcp__agentteam", "mcp__wezard"]);
+  assert.deepEqual([...MCP_ALLOW_RULES], ["mcp__corps", "mcp__wezard"]);
 
-  // REPL 脚本下钻 (guide / monitor 的拒绝表): 各代命名空间同一张白名单
+  // REPL 脚本下钻 (guide / monitor 的拒绝表): 两代命名空间同一张白名单
   const refuse = (what: string): string => "refused:" + what;
   const tools = new Set(["chat_reply"]);
   for (const g of GENS) for (const ns of [`mcp.${g}`, `mcp_${g}`]) {
@@ -81,11 +81,11 @@ const OLD = ["agentteam", "wezard"] as const;
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-// ── ② reminder 属性: 写现行名, 读三代 ─────────────────────────────────
+// ── ② reminder 属性: 写现行名, 读两代 ─────────────────────────────────
 {
   const written = renderReminder({ corps: "hint" }, ["正文"]);
   assert.match(written, /<system-reminder corps="hint">/);
-  assert.doesNotMatch(written, /wezard=|agentteam=/);
+  assert.doesNotMatch(written, /wezard=/);
   assert.match(charterPreamble("我是谁"), /<system-reminder corps="charter">/);
 
   const env = (a: string): string => `hi\n<system-reminder ${a}="envelope" kind="task" from="t1" scope="private">x</system-reminder>`;
@@ -98,7 +98,6 @@ const OLD = ["agentteam", "wezard"] as const;
     assert.equal(kindOf({ [g]: "hint" }), "hint");
   }
   assert.equal(kindOf({ corps: "lead", wezard: "hint" }), "lead", "几代都在现行的赢");
-  assert.equal(kindOf({ agentteam: "lead", wezard: "hint" }), "lead", "旧两代都在较新的赢");
   assert.equal(kindOf({ x: "1" }), "");
 
   // 注入事件 id 回写 / 提交见证: 旧信封也认, 回写后落成现行名
@@ -110,14 +109,14 @@ const OLD = ["agentteam", "wezard"] as const;
   }
   assert.equal(carriesMsg(withMsg("x", "m3"), "m3"), true, "新 message-event");
 
-  // 老账本行尾巴: 三代属性的块都能剥
+  // 老账本行尾巴: 两代属性的块都能剥
   for (const g of GENS) {
     const tail = `原话\n<system-reminder ${g}="hint">h</system-reminder>\n<system-reminder ${g}="roster">r</system-reminder>`;
     assert.equal(stripLegacyTail(tail), "原话", g);
   }
 }
 
-// ── ③ 账本系统作者 / 正文头: 写现行名, 读三代 ──────────────────────────
+// ── ③ 账本系统作者 / 正文头: 写现行名, 读两代 ──────────────────────────
 {
   assert.equal(SYSTEM_AUTHOR, "corps");
   assert.equal(DAEMON.id, "corps");
@@ -145,12 +144,12 @@ const OLD = ["agentteam", "wezard"] as const;
   assert.equal(parseInjection(wake("wezard"))![0]!.lines[0]!.author, "wezard", "读侧不改写旧行");
 }
 
-// ── ④ pane 标记: 写现行, 读三代 ───────────────────────────────────────
+// ── ④ pane 标记: 写现行, 读两代 ───────────────────────────────────────
 {
   assert.equal(PANE_MARK, "@corps_managed");
-  assert.deepEqual([...PANE_MARKS], ["@corps_managed", "@agentteam_managed", "@wezard_managed"]);
-  assert.equal(PANE_MARK_FORMAT, "#{?#{@corps_managed},#{@corps_managed},#{?#{@agentteam_managed},#{@agentteam_managed},#{@wezard_managed}}}");
-  assert.ok(PANE_FORMAT.includes(PANE_MARK_FORMAT), "僵尸回收读三个标记");
+  assert.deepEqual([...PANE_MARKS], ["@corps_managed", "@wezard_managed"]);
+  assert.equal(PANE_MARK_FORMAT, "#{?#{@corps_managed},#{@corps_managed},#{@wezard_managed}}");
+  assert.ok(PANE_FORMAT.includes(PANE_MARK_FORMAT), "僵尸回收读两个标记");
   // 一个字段、值 "1" = managed (字段数不变, 旧测试 / 解析器照旧)
   const row = (managed: string): string => ["%1", "100", "bash", managed, "main", "w", "1", "1700000000", "0", "0", "0", "/tmp"].join("\t");
   assert.equal(parsePaneRows(row("1"))[0]?.managed, true);
@@ -165,7 +164,7 @@ const OLD = ["agentteam", "wezard"] as const;
       const pane = tmux("list-panes", "-a", "-F", "#{pane_id}").stdout.trim().split("\n")[0]!;
       const seen = (): string => tmux("display-message", "-p", "-t", pane, PANE_MARK_FORMAT).stdout.trim();
       assert.equal(seen(), "", "没有标记");
-      for (const m of ["@wezard_managed", "@agentteam_managed", "@corps_managed"]) {
+      for (const m of ["@wezard_managed", "@corps_managed"]) {
         tmux("set-option", "-p", "-t", pane, m, "1");
         assert.equal(seen(), "1", `只有 ${m}`);
         tmux("set-option", "-pu", "-t", pane, m);
@@ -178,12 +177,12 @@ const OLD = ["agentteam", "wezard"] as const;
 // ── ⑤ 请求头 / 技能命名空间 ───────────────────────────────────────────
 {
   assert.equal(header("token"), "x-corps-token");
-  assert.deepEqual(headerNames("pane"), ["x-corps-pane", "x-agentteam-pane", "x-wezard-pane"]);
+  assert.deepEqual(headerNames("pane"), ["x-corps-pane", "x-wezard-pane"]);
   const get = (h: Record<string, string>) => (n: string): string | undefined => h[n];
   assert.equal(headerFrom(get({ "x-corps-token": "n", "x-wezard-token": "o" }), "token"), "n", "现行优先");
   assert.equal(headerFrom(get({ "x-wezard-relay": "1" }), "relay"), "1", "升级前的 relay 进程只发旧头");
-  assert.equal(headerFrom(get({ "x-agentteam-session": "s" }), "session"), "s");
-  assert.equal(headerFrom(get({ "x-corps-token": "", "x-agentteam-token": "o" }), "token"), "o", "空串视为未设");
+  assert.equal(headerFrom(get({ "x-wezard-session": "s" }), "session"), "s");
+  assert.equal(headerFrom(get({ "x-corps-token": "", "x-wezard-token": "o" }), "token"), "o", "空串视为未设");
   assert.equal(headerFrom(get({}), "token"), undefined);
   for (const g of GENS) assert.equal(skillIsOurs(`${g}:audit`), true, g);
   assert.equal(skillIsOurs("corpsx:audit"), false);
@@ -193,7 +192,7 @@ const OLD = ["agentteam", "wezard"] as const;
 // ── 返修: server 名精确匹配 / 规则 server 名归一 ─────────────────────
 {
   // 精确匹配: 子串含 server 名的别人的 server 不算我们的
-  for (const n of ["mcp__foocorps__rm", "mcp__corpsx__rm", "mcp__fooagentteam__rm", "mcp__plugin_wezard_wezard__x", "mcp_foocorps.rm", "mcp.foocorps.rm", "tools.mcp__foocorps__rm", "Bash"]) {
+  for (const n of ["mcp__foocorps__rm", "mcp__corpsx__rm", "mcp__foowezard__rm", "mcp__plugin_wezard_wezard__x", "mcp_foocorps.rm", "mcp.foocorps.rm", "tools.mcp__foocorps__rm", "Bash"]) {
     assert.equal(isOurMcpTool(n), false, n);
     assert.equal(isOurToolRef(n), false, n);
   }
@@ -214,8 +213,7 @@ const OLD = ["agentteam", "wezard"] as const;
     return [0, 1].map(() => g({ sessionId: "s", turn: "t", toolName: "REPL", toolInput: { code }, budget: 1 })).some((r) => r !== undefined);
   };
   assert.equal(replQuota("await mcp.corps.delegate({})"), false, "REPL 下钻: 现行命名空间");
-  assert.equal(replQuota("await mcp.agentteam.delegate({})"), false, "REPL 下钻: 上一代");
-  assert.equal(replQuota("await mcp_wezard.delegate({})"), false, "REPL 下钻: 最老一代");
+  assert.equal(replQuota("await mcp_wezard.delegate({})"), false, "REPL 下钻: 旧代");
   assert.equal(replQuota("await mcp.foocorps.delegate({})"), true, "REPL 下钻: 别人的 server 吃配额");
 
   // 规则 server 名归一: 旧规则匹配新 pane 的工具, 新规则匹配旧 pane 的工具 (deny / ask 不能悄悄失效)

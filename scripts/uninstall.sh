@@ -5,13 +5,11 @@ OS="$(uname -s)"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 
 # label | systemd unit | entry script (for the pkill sweep)
-# 三代名字都清 (corps / agentteam / wezard): 改名前装的机器上可能只有旧的, 装过新版的只有新的, 半途升级的并存。
+# 两代名字都清 (corps / wezard): 改名前装的机器上可能只有旧的, 装过新版的只有新的, 半途升级的并存。
 # 只删 unit 文件本身, 不碰 <unit>.d/ drop-in 目录 (管理员手配的), 留着就在输出里提示一下。
 SERVICES=(
   "com.corps.daemon|corps.service|dist/daemon/index.js"
   "com.corps.svr|corps-svr.service|dist/svr/index.js"
-  "com.agentteam.daemon|agentteam.service|dist/daemon/index.js"
-  "com.agentteam.svr|agentteam-svr.service|dist/svr/index.js"
   "com.wezard.daemon|wezard.service|dist/daemon/index.js"
   "com.wezard.svr|wezard-svr.service|dist/svr/index.js"
 )

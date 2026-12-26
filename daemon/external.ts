@@ -54,7 +54,7 @@ type Reply = (status: number, body: unknown) => void;
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
-/** 按后缀读头 (现行 x-corps-*, 旧代 x-agentteam-* / x-wezard-* 仍认: 已发出去的外部接入脚本不用改)。 */
+/** 按后缀读头 (现行 x-corps-*, 旧代 x-wezard-* 仍认: 已发出去的外部接入脚本不用改)。 */
 const headerOf = (req: IncomingMessage, suffix: string): string =>
   headerFrom((n) => { const v = req.headers[n]; return Array.isArray(v) ? v[0] : v; }, suffix) ?? "";
 

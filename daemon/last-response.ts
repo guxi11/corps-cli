@@ -118,7 +118,7 @@ export interface OutboundNote {
   /** 流 id / 终句合成 id; 空串 = 由记录侧分配。 */
   id: string;
   kind: "wizard" | "system";
-  /** wizard = 裸名; system = "corps" (旧行 "agentteam" / "wezard") / ""。 */
+  /** wizard = 裸名; system = "corps" (旧行 "wezard") / ""。 */
   author: string;
   text: string;
 }

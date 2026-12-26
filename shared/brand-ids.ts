@@ -1,8 +1,8 @@
-// 品牌「线上标识」的单一来源: 写侧只写现行名 (corps), 读侧依次认 corps → agentteam → wezard 三代。
+// 品牌「线上标识」的单一来源: 写侧只写现行名 (corps), 读侧依次认 corps → wezard 两代。
 //
 // 这些标识都会被持久化或活在旧进程里 (旧 transcript 里的工具名与 reminder 属性、旧账本行的系统作者、
 // 升级前就在跑的 pane 上的 tmux 标记 / MCP server 名 / relay 请求头), 不能一刀切 —— 所以全部从下面这一张有序名单
-// 生成, 别处不要再写 `"wezard"` / `"agentteam"` / `mcp__wezard__` / `@agentteam_managed` / `x-wezard-token` 之类字面量
+// 生成, 别处不要再写 `"wezard"` / `mcp__wezard__` / `@wezard_managed` / `x-wezard-token` 之类字面量
 // (需要一个正则交替就用 `BRAND_ALT`)。
 //
 // 回滚到旧 daemon 时, 新 pane 的标记 / 请求头 / env 旧版不认 —— 写侧不再双写, 这一点已接受 (见 CHANGELOG)。
@@ -10,9 +10,9 @@
 // 只依赖标准库: 不拖 zod / SDK, 任何进程 (relay / hook 辅助) 都能 import。
 
 /** 品牌名, 现行在前。读侧遍历全部, 写侧取 [0]。 */
-export const BRANDS: readonly string[] = ["corps", "agentteam", "wezard"];
+export const BRANDS: readonly string[] = ["corps", "wezard"];
 export const BRAND = BRANDS[0]!;
-/** 正则交替片段: `corps|agentteam|wezard` (名字都是纯字母, 无需转义)。 */
+/** 正则交替片段: `corps|wezard` (名字都是纯字母, 无需转义)。 */
 export const BRAND_ALT = BRANDS.join("|");
 
 // ── MCP server 名 ────────────────────────────────────────────────────
@@ -40,7 +40,7 @@ const SERVER_SEGMENT_RE = new RegExp(`^mcp__(?:${BRAND_ALT})(?=__|$)`);
  *  只认确切的 server 名: `mcp__corps2__x` / `mcp_wezard_extra.y` 不沾光。 */
 export const isOurMcpTool = (name: string): boolean => CLAUDE_PREFIX_RE.test(name) || REPL_NAME_RE.test(name);
 
-/** 把 `mcp__agentteam` / `mcp__wezard__x` 的 server 段归一成现行名 (其余原样): 用户写的 allow / deny / ask 规则与实际
+/** 把 `mcp__wezard` / `mcp__wezard__x` 的 server 段归一成现行名 (其余原样): 用户写的 allow / deny / ask 规则与实际
  *  工具名各自过一遍再比, 旧规则匹配得到新 pane 的工具, 新规则也匹配得到旧 pane 的 —— deny 不会悄悄失效。
  *  只认确切的 server 段: `mcp__wezard2__x` / `mcp__foocorps__x` 不动。 */
 export const canonServer = (name: string): string => name.replace(SERVER_SEGMENT_RE, `mcp__${MCP_SERVER}`);
@@ -65,7 +65,7 @@ export const kindOf = (attrs: Readonly<Record<string, string>>): string =>
   REMINDER_ATTRS.map((a) => attrs[a]).find((v) => v !== undefined) ?? "";
 
 // ── 账本系统作者 / 系统行正文前缀 ─────────────────────────────────────
-// daemon 写的行 (`DAEMON`) 作者 id / 渲染名。旧账本行不改写, 它们的 `agentteam` / `wezard` 靠读侧判定继续被认成系统。
+// daemon 写的行 (`DAEMON`) 作者 id / 渲染名。旧账本行不改写, 它们的 `wezard` 靠读侧判定继续被认成系统。
 export const SYSTEM_AUTHOR = BRAND;
 export const SYSTEM_AUTHORS: readonly string[] = BRANDS;
 export const isSystemAuthor = (author: string): boolean => SYSTEM_AUTHORS.includes(author);
@@ -94,7 +94,7 @@ export const headerFrom = (get: (name: string) => string | undefined, suffix: st
   headerNames(suffix).map(get).find((v) => v !== undefined && v !== "");
 
 // ── 自家 CLI 命令 ────────────────────────────────────────────────────
-// `corps` / `corps-cli` / `cli/corps.sh` (旧代 `agentteam` / `wezard`) 的调用: 只认命令名在开头 (可带路径), 后面接空白或结尾。
+// `corps` / `corps-cli` / `cli/corps.sh` (旧代 `wezard`) 的调用: 只认命令名在开头 (可带路径), 后面接空白或结尾。
 const SELF_CLI_RE = new RegExp(`^\\s*(?:[^\\s]*/)?(?:${BRAND_ALT})(?:-cli)?(?:\\.sh)?(?:\\s|$)`);
 export const isSelfCliCommand = (command: string): boolean => SELF_CLI_RE.test(command);
 

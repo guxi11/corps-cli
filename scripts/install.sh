@@ -11,17 +11,17 @@ HOME_DIR="$HOME"
 # shellcheck source=home-lib.sh
 source "$REPO/scripts/home-lib.sh"
 corps_migrate_home
-AT_HOME="$(corps_resolve_home)"
+CORPS_DIR="$(corps_resolve_home)"
 
-# 模板文件名与 Label / unit 同名 (com.corps.* / corps*.service); OLD_* 是改名前装过的旧名 (agentteam 代 + wezard 代),
+# 模板文件名与 Label / unit 同名 (com.corps.* / corps*.service); OLD_* 是改名前装过的旧名 (wezard 代),
 # 只用来先停用 / 清掉 —— 不碰 <unit>.d/ drop-in 目录 (那是人手配的, 见下方提示)。
 COMPONENT="${1:-daemon}"
 case "$COMPONENT" in
   daemon) LABEL="com.corps.daemon"; UNIT="corps.service";     ENTRY="dist/daemon/index.js"
-          OLD_LABELS=(com.agentteam.daemon com.wezard.daemon); OLD_UNITS=(agentteam.service wezard.service)
+          OLD_LABELS=(com.wezard.daemon); OLD_UNITS=(wezard.service)
           TPL_PLIST="com.corps.daemon.plist.template"; TPL_UNIT="corps.service.template" ;;
   svr)    LABEL="com.corps.svr";    UNIT="corps-svr.service"; ENTRY="dist/svr/index.js"
-          OLD_LABELS=(com.agentteam.svr com.wezard.svr);       OLD_UNITS=(agentteam-svr.service wezard-svr.service)
+          OLD_LABELS=(com.wezard.svr);       OLD_UNITS=(wezard-svr.service)
           TPL_PLIST="com.corps.svr.plist.template";    TPL_UNIT="corps-svr.service.template" ;;
   *) echo "usage: install.sh [daemon|svr]"; exit 2 ;;
 esac
@@ -63,7 +63,7 @@ if [[ ! -f "$REPO/$ENTRY" ]]; then
   (cd "$REPO" && npm install --silent && npx tsc -p tsconfig.json)
 fi
 
-mkdir -p "$AT_HOME"
+mkdir -p "$CORPS_DIR"
 
 OS="$(uname -s)"
 case "$OS" in
@@ -72,7 +72,7 @@ case "$OS" in
     PLIST_DST="$LA_DIR/${LABEL}.plist"
     mkdir -p "$LA_DIR"
     DOMAIN="gui/$(id -u)"
-    # 旧名 (com.agentteam.* / com.wezard.*) 的 job 还在: 先停用并删掉它的 plist, 免得新旧两份抢同一个控制 socket。
+    # 旧名 (com.wezard.*) 的 job 还在: 先停用并删掉它的 plist, 免得新旧两份抢同一个控制 socket。
     for OLD_LABEL in "${OLD_LABELS[@]}"; do
       OLD_PLIST="$LA_DIR/${OLD_LABEL}.plist"
       if [[ -f "$OLD_PLIST" ]]; then
@@ -84,7 +84,7 @@ case "$OS" in
     sed \
       -e "s|__NODE__|$NODE|g" \
       -e "s|__REPO__|$REPO|g" \
-      -e "s|__AT_HOME__|$AT_HOME|g" \
+      -e "s|__CORPS_DIR__|$CORPS_DIR|g" \
       -e "s|__HOME__|$HOME_DIR|g" \
       "$REPO/launchd/${TPL_PLIST}" > "$PLIST_DST"
 
@@ -115,7 +115,7 @@ case "$OS" in
     UNIT_DIR="$HOME_DIR/.config/systemd/user"
     mkdir -p "$UNIT_DIR"
     UNIT_DST="$UNIT_DIR/$UNIT"
-    # 旧名 (agentteam*.service / wezard*.service) 的 unit 还在: 停用并删掉, 免得新旧两份抢同一个控制 socket。
+    # 旧名 (wezard*.service) 的 unit 还在: 停用并删掉, 免得新旧两份抢同一个控制 socket。
     # (调用方通常已 graceful_stop; KillMode=process, 这里只停 node 进程, 不碰 tmux 里的 pane。)
     # 旧 unit 的 drop-in 目录 (<unit>.d/, 管理员手配的) 原样留着、不删: 只提示, 要把里面的设置挪到新 unit 的 drop-in。
     for OLD_UNIT in "${OLD_UNITS[@]}"; do
@@ -132,7 +132,7 @@ case "$OS" in
     sed \
       -e "s|__NODE__|$NODE|g" \
       -e "s|__REPO__|$REPO|g" \
-      -e "s|__AT_HOME__|$AT_HOME|g" \
+      -e "s|__CORPS_DIR__|$CORPS_DIR|g" \
       -e "s|__HOME__|$HOME_DIR|g" \
       "$REPO/systemd/${TPL_UNIT}" > "$UNIT_DST"
     systemctl --user daemon-reload
@@ -166,4 +166,4 @@ if [[ "$COMPONENT" == "daemon" ]]; then
   else echo "[install] WARNING: daemon not answering on its control socket yet — 'corps status' / 'corps logs'" >&2; fi
 fi
 
-echo "[install] $COMPONENT done. Logs at $AT_HOME/"
+echo "[install] $COMPONENT done. Logs at $CORPS_DIR/"

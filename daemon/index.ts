@@ -223,7 +223,7 @@ const fatalExit = (msg: string, extra?: Record<string, unknown>): never => {
 };
 
 const main = async (): Promise<void> => {
-  // 最早处、读配置之前: ~/.agentteam | ~/.wezard → ~/.corps 原子迁移 (留软链; 失败不动数据, 只打一行)。
+  // 最早处、读配置之前: ~/.wezard → ~/.corps 原子迁移 (留软链; 失败不动数据, 只打一行)。
   { const m = migrateHome(); if (m.status !== "noop") console.warn("[corps] state dir migration:", JSON.stringify(m)); }
   const { config: cfg, sourcePath } = loadConfig();
   // 契约 §7: 旧 chatPolicy 出站门键已废 —— 忽略不拒启动, 但 boot 时 warn 一次。

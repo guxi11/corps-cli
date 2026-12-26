@@ -164,7 +164,7 @@ const base = "http://127.0.0.1:" + server.address().port;
 // 本机的 Chrome 就够 (不为了这一条验收去下载 playwright 配对的 Chromium)。
 // 无桌面机器缺的系统库: scripts/shot-setup.sh 解在 ~/.cache/corps-shot-libs, 存在就挂进 LD_LIBRARY_PATH (与 shot.mjs 同口径)。
 const shotLibsOf = (brand) => join(process.env.HOME ?? "", ".cache", `${brand}-shot-libs`, "root", "usr", "lib", "x86_64-linux-gnu");
-const shotLibs = ["corps", "agentteam", "wezard"].map(shotLibsOf).find(existsSync) ?? shotLibsOf("corps");
+const shotLibs = ["corps", "wezard"].map(shotLibsOf).find(existsSync) ?? shotLibsOf("corps");
 const launchOpts = existsSync(shotLibs)
   ? { env: { ...process.env, LD_LIBRARY_PATH: [shotLibs, process.env.LD_LIBRARY_PATH].filter(Boolean).join(":") }, args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] }
   : {};

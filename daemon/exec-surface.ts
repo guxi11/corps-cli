@@ -5,7 +5,7 @@
 import { parse } from "acorn";
 import { canonicalToolName } from "../shared/brand-ids.js";
 
-/** mcp__corps__chat_reply (旧 pane: mcp__agentteam__… / mcp__wezard__…) → chat_reply (内置工具名原样)。 */
+/** mcp__corps__chat_reply (旧 pane: mcp__wezard__…) → chat_reply (内置工具名原样)。 */
 export const shortToolOf = (action: string): string => {
   const i = action.lastIndexOf("__");
   return i >= 0 ? action.slice(i + 2) : action;

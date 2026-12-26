@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 export const STAMP_FILE = ".corps-skills.json";
 /** 改名前的 stamp 文件名: 读侧回落 (否则升级后已物化的 skill 会被当成「用户自己的」永不更新), 写新文件后顺手删掉。 */
-export const LEGACY_STAMP_FILES: readonly string[] = [".agentteam-skills.json", ".wezard-skills.json"];
+export const LEGACY_STAMP_FILES: readonly string[] = [".wezard-skills.json"];
 
 export interface SkillFile { rel: string; sha: string }
 

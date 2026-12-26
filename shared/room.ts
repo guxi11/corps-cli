@@ -19,7 +19,7 @@ import { stripSigil } from "./session-label.js";
 // ── 身份 ───────────────────────────────────────────────────────────────
 
 export type WhoKind = "human" | "wizard" | "daemon";
-/** wizard.id = 成员 uid (不含名字, 改名不变); human.id = userid; daemon.id = "corps" (旧行 "agentteam" / "wezard") | "task:<id>"。 */
+/** wizard.id = 成员 uid (不含名字, 改名不变); human.id = userid; daemon.id = "corps" (旧行 "wezard") | "task:<id>"。 */
 export interface Who { kind: WhoKind; id: string }
 export const whoKey = (w: Who): string => w.kind + ":" + w.id;
 export const sameWho = (a: Who | undefined, b: Who | undefined): boolean => !!a && !!b && a.kind === b.kind && a.id === b.id;

@@ -6,7 +6,7 @@ HOME_DIR="$HOME"
 OS="$(uname -s)"
 
 # ── 状态目录: 解析 + 首次迁移 (shared/home.ts 的 shell 侧, 单一来源 scripts/home-lib.sh) ──────────
-# $CORPS_HOME → $AGENTTEAM_HOME → $WEZARD_HOME → ~/.corps (没迁成的老机器回落 ~/.agentteam / ~/.wezard)。
+# $CORPS_HOME → $WEZARD_HOME → ~/.corps (没迁成的老机器回落 ~/.wezard)。
 # Resolve symlinks so REPO_ROOT points at the real package dir even when this
 # script is invoked via the npm-installed bin symlink (e.g. ~/.npm-global/bin/corps).
 # macOS ships BSD readlink without -f, so chase the chain by hand.
@@ -23,30 +23,26 @@ REPO_ROOT="$(cd -P "$(dirname "$self")/.." && pwd)"
 # shellcheck source=../scripts/home-lib.sh
 source "$REPO_ROOT/scripts/home-lib.sh"
 corps_migrate_home
-AT_HOME="$(corps_resolve_home)"
+CORPS_DIR="$(corps_resolve_home)"
 
-# 服务名: 新装 com.corps.* / corps*.service; 升级后还没重装 (只剩旧代 agentteam / wezard 的 unit, 新的不在) 就继续用旧名,
-# 这样 reload / stop 在 install.sh 换名之前也照常工作 (新的优先, 其次 agentteam, 最后 wezard)。
+# 服务名: 新装 com.corps.* / corps*.service; 升级后还没重装 (只剩旧代 wezard 的 unit, 新的不在) 就继续用旧名,
+# 这样 reload / stop 在 install.sh 换名之前也照常工作 (新的优先)。
 LABEL="com.corps.daemon"; UNIT="corps.service"
 case "$OS" in
   Darwin) if [[ ! -f "$HOME_DIR/Library/LaunchAgents/$LABEL.plist" ]]; then
-            for old in com.agentteam.daemon com.wezard.daemon; do
-              [[ -f "$HOME_DIR/Library/LaunchAgents/$old.plist" ]] && { LABEL="$old"; break; }
-            done
+            [[ -f "$HOME_DIR/Library/LaunchAgents/com.wezard.daemon.plist" ]] && LABEL="com.wezard.daemon"
           fi ;;
   Linux)  if [[ ! -f "$HOME_DIR/.config/systemd/user/$UNIT" ]]; then
-            for old in agentteam.service wezard.service; do
-              [[ -f "$HOME_DIR/.config/systemd/user/$old" ]] && { UNIT="$old"; break; }
-            done
+            [[ -f "$HOME_DIR/.config/systemd/user/wezard.service" ]] && UNIT="wezard.service"
           fi ;;
 esac
 
 # 控制面 = daemon 的 unix socket (别的 uid 连不上)。路径规则同 shared/daemon-addr.ts:
-# env CORPS_DAEMON_SOCK (旧代 AGENTTEAM_ / WEZARD_ 前缀依次回落) → config daemon.socket → ${stateDir}/run/daemon.sock → <home>/state/run/daemon.sock。
+# env CORPS_DAEMON_SOCK (旧代 WEZARD_ 前缀回落) → config daemon.socket → ${stateDir}/run/daemon.sock → <home>/state/run/daemon.sock。
 # 读不到 daemon 时没法问 /status, 所以配置在这里按文本粗读 (只看 "daemon": {…} 块里的键)。
 daemon_conf() {
   local f
-  for f in "${CORPS_CONFIG:-${AGENTTEAM_CONFIG:-${WEZARD_CONFIG:-}}}" "$AT_HOME/config.jsonc" "$AT_HOME/config.json"; do
+  for f in "${CORPS_CONFIG:-${WEZARD_CONFIG:-}}" "$CORPS_DIR/config.jsonc" "$CORPS_DIR/config.json"; do
     [[ -n "$f" && -f "$f" ]] || continue
     sed -e 's|^[[:space:]]*//.*||' -e 's|[[:space:]]//.*$||' "$f" | awk -v k="$1" '
       /"daemon"[[:space:]]*:[[:space:]]*\{/ { on = 1 }
@@ -58,20 +54,20 @@ daemon_conf() {
 }
 resolve_sock() {
   local v
-  if [[ -n "${CORPS_DAEMON_SOCK:-${AGENTTEAM_DAEMON_SOCK:-${WEZARD_DAEMON_SOCK:-}}}" ]]; then v="${CORPS_DAEMON_SOCK:-${AGENTTEAM_DAEMON_SOCK:-$WEZARD_DAEMON_SOCK}}"
+  if [[ -n "${CORPS_DAEMON_SOCK:-${WEZARD_DAEMON_SOCK:-}}" ]]; then v="${CORPS_DAEMON_SOCK:-$WEZARD_DAEMON_SOCK}"
   else
     v="$(daemon_conf socket)"
     if [[ -z "$v" ]]; then
-      v="$(daemon_conf stateDir)"; v="${v:-$AT_HOME/state}"; v="${v%/}/run/daemon.sock"
+      v="$(daemon_conf stateDir)"; v="${v:-$CORPS_DIR/state}"; v="${v%/}/run/daemon.sock"
     fi
   fi
   printf '%s' "${v/#\~/$HOME_DIR}"
 }
 SOCK="$(resolve_sock)"
 
-# 改名前发过的全局包名: wezard 是原包, agentcorps / squadchat 是没人用的占位包 (都已 deprecate)。
-# 它们与 corps-cli 提供同名 bin, `update` 要先卸掉它们; `__update-finish` 靠这份名单认旧目录。
-LEGACY_PKGS="wezard agentcorps squadchat"
+# 改名前发过的全局包名 (wezard)。
+# 它与 corps-cli 提供同名 bin, `update` 要先卸掉它; `__update-finish` 靠这份名单认旧目录。
+LEGACY_PKGS="wezard"
 
 cmd="${1:-status}"
 shift || true
@@ -113,7 +109,7 @@ corps <subcommand>
                          .name = that member's session (same as IM `/audit <.name>`); slot = the part after # in a target key (legacy)
   ext <enroll|ask|wait|inbox|ack|cancel|status|rotate>
                          outward-facing agent bridge (CoC): enroll (owner approves a card), ask a member, collect answers
-  update                 npm i -g corps-cli@latest (removes the old wezard/agentcorps/squadchat global pkg) + repoint/restart daemon + sync (one command, see /corps:update)
+  update                 npm i -g corps-cli@latest (removes the old wezard global pkg) + repoint/restart daemon + sync (one command, see /corps:update)
   uninstall              full teardown: stop daemon + unsync + plugin uninstall + remove daemon (run before `npm uninstall -g corps-cli`)
                          add `--purge` to also delete the state dir (~/.corps)
   version                print corps version
@@ -171,17 +167,17 @@ wait_down() { local end=$((SECONDS + 30)); while (( SECONDS < end )); do probe |
 # minimal images where D-Bus is unreachable). Detached background node process,
 # pidfile-tracked so svc_unregister can find it again. augmentedPath isn't
 # needed here — the CLI itself already runs with the user's interactive PATH.
-PIDFILE="$AT_HOME/daemon.pid"
+PIDFILE="$CORPS_DIR/daemon.pid"
 DAEMON_ENTRY="$REPO_ROOT/dist/daemon/index.js"
 nohup_start() {
   [[ -f "$DAEMON_ENTRY" ]] || { echo "[corps] missing $DAEMON_ENTRY — run 'npm run build'" >&2; return 1; }
-  mkdir -p "$AT_HOME"
+  mkdir -p "$CORPS_DIR"
   # Unlike systemd, nohup hands the daemon the caller's env — and `reload` is
   # routinely run from inside a wizard's own tmux pane. A daemon carrying
   # $TMUX/$TMUX_PANE gets its `tmux new-session` refused as nested.
   env -u TMUX -u TMUX_PANE nohup "$(command -v node)" "$DAEMON_ENTRY" \
-    >> "$AT_HOME/daemon.stdout.log" \
-    2>> "$AT_HOME/daemon.stderr.log" &
+    >> "$CORPS_DIR/daemon.stdout.log" \
+    2>> "$CORPS_DIR/daemon.stderr.log" &
   echo $! > "$PIDFILE"
 }
 nohup_stop() {
@@ -345,7 +341,7 @@ case "$cmd" in
   pending) http_get /pending | jq . 2>/dev/null || http_get /pending ;;
   rooms)
     # 归档管理走控制 socket 的口令路由 (POST /rooms/*), 口令现读 <home>/daemon-token。
-    tok="$(cat "$AT_HOME/daemon-token" 2>/dev/null || true)"
+    tok="$(cat "$CORPS_DIR/daemon-token" 2>/dev/null || true)"
     rooms_req() { curl -sS --noproxy '*' --unix-socket "$SOCK" --max-time 300 -H "x-corps-token: $tok" -H 'content-type: application/json' "$@"; }
     sub="${1:-list}"; shift || true
     case "$sub" in
@@ -398,11 +394,11 @@ case "$cmd" in
     ;;
   logs)
     log_path=$(http_get /status 2>/dev/null | jq -r '.logFile // empty' 2>/dev/null || true)
-    log_path="${log_path:-$AT_HOME/daemon.log}"
+    log_path="${log_path:-$CORPS_DIR/daemon.log}"
     # On the nohup fallback path there's no daemon.log — stdout/stderr go to
     # separate files. Prefer whichever actually exists so `logs` isn't empty.
-    if [[ ! -f "$log_path" && -f "$AT_HOME/daemon.stderr.log" ]]; then
-      log_path="$AT_HOME/daemon.stderr.log"
+    if [[ ! -f "$log_path" && -f "$CORPS_DIR/daemon.stderr.log" ]]; then
+      log_path="$CORPS_DIR/daemon.stderr.log"
     fi
     if [[ ! -f "$log_path" ]]; then
       echo "[corps] daemon has never started — no log file at $log_path" >&2
@@ -428,8 +424,8 @@ case "$cmd" in
     # nothing about the global install and must not gate (or downgrade) it.
     GLOBAL_VER="none"
     [[ -f "$NPM_PKG/package.json" ]] && GLOBAL_VER="$(pkg_version "$NPM_PKG")"
-    # Pre-rename global packages (wezard, and the unused placeholders agentcorps /
-    # squadchat) ship bins that collide with corps-cli's, so
+    # The pre-rename global package (wezard) ships bins that collide with
+    # corps-cli's, so
     # `npm i -g corps-cli` next to one dies with EEXIST. Their presence alone
     # means "needs update", whatever corps-cli's own version says.
     LEGACY=""
@@ -506,7 +502,7 @@ case "$cmd" in
     #                  npm update doesn't touch it; reload only, skip sync too
     #                  (a dev setup's sync targets must keep pointing at the
     #                  dev repo, not the npm copy)
-    #   legacy pkg   → <prefix>/lib/node_modules/{corps,agentcorps,squadchat}
+    #   legacy pkg   → <prefix>/lib/node_modules/{corps}
     #                  (pre-rename npm name; `update` just uninstalled it) → repoint
     #   other path   → stale npm prefix (e.g. nvm node switch) → repoint via
     #                  install.sh; same path → plist regen + restart
@@ -525,8 +521,8 @@ case "$cmd" in
     }
     svr_registered() {
       case "$OS" in
-        Darwin) [[ -f "$HOME_DIR/Library/LaunchAgents/com.corps.svr.plist" || -f "$HOME_DIR/Library/LaunchAgents/com.agentteam.svr.plist" || -f "$HOME_DIR/Library/LaunchAgents/com.wezard.svr.plist" ]] ;;
-        Linux)  [[ -f "$HOME_DIR/.config/systemd/user/corps-svr.service" || -f "$HOME_DIR/.config/systemd/user/agentteam-svr.service" || -f "$HOME_DIR/.config/systemd/user/wezard-svr.service" ]] ;;
+        Darwin) [[ -f "$HOME_DIR/Library/LaunchAgents/com.corps.svr.plist" || -f "$HOME_DIR/Library/LaunchAgents/com.wezard.svr.plist" ]] ;;
+        Linux)  [[ -f "$HOME_DIR/.config/systemd/user/corps-svr.service" || -f "$HOME_DIR/.config/systemd/user/wezard-svr.service" ]] ;;
       esac
     }
 
@@ -590,18 +586,18 @@ case "$cmd" in
     SYNC_SCRIPT="$REPO_ROOT/dist/cli/sync.js"
     [[ -f "$SYNC_SCRIPT" ]] && "$NODE_BIN" "$SYNC_SCRIPT" --remove || true
     bash "$REPO_ROOT/scripts/uninstall.sh"
-    rm -f "$AT_HOME/sync.lock.json"
+    rm -f "$CORPS_DIR/sync.lock.json"
     if (( purge )); then
-      # 状态目录 + 迁移时留下的 ~/.corps / ~/.agentteam / ~/.wezard 软链 (只删链本身); 路径异常 (空 / $HOME / /) 一律不动。
-      if [[ -n "$AT_HOME" && "$AT_HOME" != "/" && "$AT_HOME" != "$HOME_DIR" ]]; then
-        rm -rf "$AT_HOME"
-        for l in .corps .agentteam .wezard; do [[ -L "$HOME_DIR/$l" ]] && rm -f "$HOME_DIR/$l"; done
-        echo "[corps] state purged ($AT_HOME removed)"
+      # 状态目录 + 迁移时留下的 ~/.corps / ~/.wezard 软链 (只删链本身); 路径异常 (空 / $HOME / /) 一律不动。
+      if [[ -n "$CORPS_DIR" && "$CORPS_DIR" != "/" && "$CORPS_DIR" != "$HOME_DIR" ]]; then
+        rm -rf "$CORPS_DIR"
+        for l in .corps .wezard; do [[ -L "$HOME_DIR/$l" ]] && rm -f "$HOME_DIR/$l"; done
+        echo "[corps] state purged ($CORPS_DIR removed)"
       else
-        echo "[corps] refusing to purge suspicious state dir '$AT_HOME'" >&2
+        echo "[corps] refusing to purge suspicious state dir '$CORPS_DIR'" >&2
       fi
     else
-      echo "[corps] cleaned. state kept at $AT_HOME — remove with 'corps uninstall --purge' or 'rm -rf $AT_HOME'"
+      echo "[corps] cleaned. state kept at $CORPS_DIR — remove with 'corps uninstall --purge' or 'rm -rf $CORPS_DIR'"
     fi
     echo "[corps] safe to 'npm uninstall -g corps-cli' now"
     ;;

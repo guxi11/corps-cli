@@ -5,7 +5,7 @@
 //   事实只写一次、按名取, 改措辞不再牵连解析。
 //
 // 形状 (一句话): 一个信封块打头 (属性只放机器读回的与模型要抄的 id; 注入事件 id 作为 `msg`
-// 并在信封上), 后面按 TAIL_ORDER 平铺只给模型看的旁注块 —— 全是 `<system-reminder corps=…>` (旧转录里是 `agentteam=…` / `wezard=…`, 读侧 `attrsOf` 归一),
+// 并在信封上), 后面按 TAIL_ORDER 平铺只给模型看的旁注块 —— 全是 `<system-reminder corps=…>` (旧转录里是 `wezard=…`, 读侧 `attrsOf` 归一),
 // 由 REMINDER_KINDS 约束、renderTail 拼出。不嵌套、不另起 tag 名、属性不塞 JSON、不打版本号: 有没有 `msg`
 // 本身就分得出新旧。
 //
@@ -86,7 +86,7 @@ const ENT: ReadonlyArray<[string, string]> = [["&", "&amp;"], ['"', "&quot;"], [
 const escAttr = (s: string): string => ENT.reduce((a, [c, e]) => a.split(c).join(e), s);
 const unescAttr = (s: string): string => [...ENT].reverse().reduce((a, [c, e]) => a.split(e).join(c), s);
 
-/** 旧转录 / 旧账本里种类属性叫 `agentteam` / `wezard`: 解析时统一改记成现行名, 所有读侧只看现行名。
+/** 旧转录 / 旧账本里种类属性叫 `wezard`: 解析时统一改记成现行名, 所有读侧只看现行名。
  *  (几代都在时新的赢; 重新渲染这块 (withMsg) 自然写成现行名。) */
 const normalizeKindAttr = (a: Attrs): Attrs => {
   const kind = REMINDER_ATTRS.map((k) => a[k]).find((v) => v !== undefined);
@@ -119,7 +119,7 @@ export const parseReminders = (text: string): Reminder[] =>
 
 export const stripReminders = (text: string): string => text.replace(REMINDER_RE, "").trim();
 
-// 一个我们的提醒块 (开标签带 `corps=` 或旧代的 `agentteam=` / `wezard=`, 不跨过别的 `</system-reminder>`), 前面是渲染方写的换行。
+// 一个我们的提醒块 (开标签带 `corps=` 或旧代的 `wezard=`, 不跨过别的 `</system-reminder>`), 前面是渲染方写的换行。
 const OUR_BLOCK = String.raw`\n<system-reminder (?:${BRAND_ALT})="[^"]*"[^>]*>(?:(?!<\/system-reminder>)[\s\S])*<\/system-reminder>`;
 // 图片 @path 行是 index 在尾巴之后才续上的 (账本行 = 原话 + 尾巴 + `\n@path`), 剥尾巴时原样保留。
 const TRAILING_BLOCKS_RE = new RegExp(`(?:${OUR_BLOCK})+((?:\\n@[^\\n]*)*)\\s*$`);

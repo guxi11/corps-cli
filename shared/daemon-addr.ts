@@ -26,7 +26,7 @@ export const defaultSocketIn = (stateDir: string): string => join(expand(stateDi
 export const daemonSocketPath = (cfg: DaemonAddrCfg): string =>
   cfg.daemon.socket?.trim() ? expand(cfg.daemon.socket.trim()) : defaultSocketIn(cfg.daemon.stateDir);
 
-/** 读不到配置的客户端 (hook / relay): env `CORPS_DAEMON_SOCK` (旧代 `AGENTTEAM_` / `WEZARD_` 前缀仍读) → `${…STATE_DIR:-<home>/state}/run/daemon.sock`。 */
+/** 读不到配置的客户端 (hook / relay): env `CORPS_DAEMON_SOCK` (旧代 `WEZARD_` 前缀仍读) → `${…STATE_DIR:-<home>/state}/run/daemon.sock`。 */
 export const socketFromEnv = (env: NodeJS.ProcessEnv = process.env): string =>
   envOf("CORPS_DAEMON_SOCK", env)?.trim() || defaultSocketIn(envOf("CORPS_STATE_DIR", env)?.trim() || homeRef("state"));
 

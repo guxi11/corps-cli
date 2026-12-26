@@ -23,7 +23,7 @@ import { json, readBody, type Handler, type HttpServer } from "./http.js";
 import { envOf } from "../shared/home.js";
 import { header, headerFrom } from "../shared/brand-ids.js";
 
-// 头名各代都读 (现行 x-corps-*, 升级前就在跑的 pane 的 relay 进程仍发 x-agentteam-* / x-wezard-*): `headerFrom` 按后缀取。
+// 头名各代都读 (现行 x-corps-*, 升级前就在跑的 pane 的 relay 进程仍发 x-wezard-*): `headerFrom` 按后缀取。
 /** relay 自报头: 有这个头 = 来自 mcp/relay.ts。没有它的 tools/call 是绕开工具面的原始请求
  *  (WendyQuincy0 12-07: 手写 curl POST /mcp 五次) —— 记一条 warn, 当场就能发现。 */
 const RELAY_HEADER = "relay"; // 后缀: 读侧 `headerOf(req, RELAY_HEADER)` 各代前缀都认

@@ -20,7 +20,7 @@ export interface ProcRow { ppid: number; cmd: string }
 // 锚在 `--mcp-config` 上, 免得 pane 里随手 `grep session-mcp.json` 的子进程被误当成 CLI。
 // codex: 旧版必带这条 `-c` 覆盖 (daemon/spawn-tmux.ts 老写法)。
 const LEGACY_CTL_RE =
-  /--mcp-config[ =]\S*session-mcp(?:-http)?\.json(?=\s|$)|mcp_servers\.(?:wezard|agentteam)\.env\.(?:WEZARD|AGENTTEAM)_DAEMON_BASE=/;
+  /--mcp-config[ =]\S*session-mcp(?:-http)?\.json(?=\s|$)|mcp_servers\.wezard\.env\.WEZARD_DAEMON_BASE=/;
 
 /** 这条 argv 是不是旧控制面时代启动的 agent CLI。 */
 export const isLegacyCtlArgs = (args: string): boolean => LEGACY_CTL_RE.test(args);

@@ -40,7 +40,7 @@ for (const command of ["corps status; rm -rf x", "corps status\nrm -rf x", "corp
 }
 assert.ok(codexSelfCallBypass({ tool_name: "Bash", tool_input: { command: "/opt/bin/wezard.sh status" } }));
 assert.ok(codexSelfCallBypass({ tool_name: "Bash", tool_input: { command: "corps status" } }));
-// server 名精确匹配, 不按子串: 别人的 server 名里恰好含 corps / agentteam / wezard 字样不沾光
+// server 名精确匹配, 不按子串: 别人的 server 名里恰好含 corps / wezard 字样不沾光
 for (const tool_name of ["mcp__foocorps__rm", "mcp__corpsx__rm", "mcp__corps2__rm", "mcp__plugin_corps_corps__config_set", "mcp__x__corps__rm"]) {
   assert.equal(codexSelfCallBypass({ tool_name, tool_input: {} }), undefined, tool_name);
 }

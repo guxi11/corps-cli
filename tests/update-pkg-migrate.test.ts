@@ -1,4 +1,4 @@
-// `corps update` 包名收口: npm 包名 corps-cli + 旧全局包 (wezard / agentcorps / squadchat) 迁移。
+// `corps update` 包名收口: npm 包名 corps-cli + 旧全局包 (wezard) 迁移。
 // 运行: npx tsx tests/update-pkg-migrate.test.ts
 //
 // 用假的 `npm` 可执行文件 (PATH 最前) 驱动真的 cli/corps.sh update, 把每条 npm 调用记进日志,
@@ -121,14 +121,6 @@ t("① 同上, 但脚本本身就跑在被卸的旧包目录里: 卸掉自己后
     assert.equal(r.code, 0, r.out);
     assert.deepEqual(r.npm, [`view corps-cli version`, `root -g`, `uninstall -g wezard`, INSTALL]);
     assert.match(r.out, /installed wezard@3\.0\.22 → 3\.0\.24/);
-  } finally { cleanup(r); }
-});
-
-t("① 旧 wezard + 占位包 agentcorps / squadchat: 一条 uninstall 全卸, 再装", () => {
-  const r = run({ pkgs: { wezard: "3.0.22", agentcorps: "3.0.20", squadchat: "0.0.1" } });
-  try {
-    assert.equal(r.code, 0, r.out);
-    assert.deepEqual(r.npm, [`view corps-cli version`, `root -g`, `uninstall -g wezard agentcorps squadchat`, INSTALL]);
   } finally { cleanup(r); }
 });
 

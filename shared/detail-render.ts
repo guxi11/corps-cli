@@ -833,7 +833,7 @@ export const hintsOf = (use: ToolUse, result: ToolResult | undefined): Hint[] =>
   });
 };
 
-/** 外壳里调的 corps 工具 (去掉 mcp__corps__ / 旧代 mcp__agentteam__ / mcp__wezard__ 前缀); 不是外壳 = []。 */
+/** 外壳里调的 corps 工具 (去掉 mcp__corps__ / 旧代 mcp__wezard__ 前缀); 不是外壳 = []。 */
 const wrappedCalls = (use: ToolUse): string[] => {
   const wrap = objOf(use.toolInput);
   if (use.toolName === "DeferExecuteTool") return [str(wrap.toolName)].filter((n): n is string => !!n).map((n) => stripMcpPrefix(n));

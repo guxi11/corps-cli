@@ -1,10 +1,10 @@
 // 状态目录 (home) 与环境变量前缀的单一派生。
 //
-// 品牌名走过三代: wezard → agentteam → corps。线上数据层只做三件事:
-//   1. home 只在这里算: `$CORPS_HOME` → `$AGENTTEAM_HOME` → `$WEZARD_HOME` → `~/.corps`
-//      (还没迁的老机器: `~/.corps` 不存在时依次回落仍在用的 `~/.agentteam` / `~/.wezard`,
+// 品牌名从 wezard 改成 corps。线上数据层只做三件事:
+//   1. home 只在这里算: `$CORPS_HOME` → `$WEZARD_HOME` → `~/.corps`
+//      (还没迁的老机器: `~/.corps` 不存在时回落仍在用的 `~/.wezard`,
 //      所以迁移失败 / 还没发生都不会让进程掉进一个空目录);
-//   2. 环境变量读侧 `CORPS_*` → `AGENTTEAM_*` → `WEZARD_*` 依次回落 (`envOf`), 写侧只写 `CORPS_*`
+//   2. 环境变量读侧 `CORPS_*` → `WEZARD_*` 依次回落 (`envOf`), 写侧只写 `CORPS_*`
 //      (升级前就在跑的 pane 的 env 里只有旧名, 读侧回落就是为它们; 回滚到旧 daemon 时新 pane 的 env 旧版不认, 已接受);
 //   3. 首次启动把真目录迁到 `~/.corps` 并留软链 (`migrateHome`)。
 //
@@ -14,9 +14,9 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 /** 环境变量前缀, 新名在前 (读侧按此序回落, 写侧只取 [0])。 */
-export const ENV_PREFIXES: readonly string[] = ["CORPS_", "AGENTTEAM_", "WEZARD_"];
+export const ENV_PREFIXES: readonly string[] = ["CORPS_", "WEZARD_"];
 /** 状态目录名, 新名在前; [0] 是现行, 其余是旧代 (读侧回落 + 迁移来源 + 留软链的位置)。 */
-export const HOME_DIRNAMES: readonly string[] = [".corps", ".agentteam", ".wezard"];
+export const HOME_DIRNAMES: readonly string[] = [".corps", ".wezard"];
 export const HOME_DIRNAME = HOME_DIRNAMES[0]!;
 export const LEGACY_HOME_DIRNAMES: readonly string[] = HOME_DIRNAMES.slice(1);
 
@@ -54,7 +54,7 @@ export const homeDir = (env: NodeJS.ProcessEnv = process.env, userHome: string =
   const explicit = envOf("CORPS_HOME", env)?.trim();
   if (explicit) return expand(explicit, userHome);
   const [fresh, ...legacy] = HOME_DIRNAMES.map((d) => join(userHome, d));
-  // 现行目录在 (含悬空软链) 就用它; 否则回落第一个仍可用的旧目录 (agentteam 优先于 wezard)。
+  // 现行目录在 (含悬空软链) 就用它; 否则回落仍可用的旧目录。
   return present(fresh!) ? fresh! : (legacy.find(isDir) ?? fresh!);
 };
 
@@ -148,11 +148,10 @@ const linkLegacy = (link: string, target: string, fs: MigrateFs): (() => void) =
 };
 
 /**
- * 首次启动的目录迁移: `~/.corps` 不存在, 而 `~/.agentteam` (优先) 或 `~/.wezard` 是真目录时, 原子 `rename` 成
- * `~/.corps` (跨设备失败则拷贝 + 校验后再换), 并把 `~/.agentteam` / `~/.wezard` 都留成指向 `~/.corps` 的软链 ——
- * config 里写死的绝对路径、task 文件、在跑 pane 的启动行 (`WEZARD_DAEMON_SOCK=~/.agentteam/…`)、旧 hook 都靠软链继续可用;
- * 原来指向 `~/.agentteam` 的旧 `~/.wezard` 软链改指 `~/.corps`。
- * 其余一律不动 (`~/.corps` 已在 / 没有可迁的真目录 / 显式设了 $CORPS_HOME·$AGENTTEAM_HOME·$WEZARD_HOME / 失败),
+ * 首次启动的目录迁移: `~/.corps` 不存在, 而 `~/.wezard` 是真目录时, 原子 `rename` 成
+ * `~/.corps` (跨设备失败则拷贝 + 校验后再换), 并把 `~/.wezard` 留成指向 `~/.corps` 的软链 ——
+ * config 里写死的绝对路径、task 文件、在跑 pane 的启动行 (`WEZARD_DAEMON_SOCK=~/.wezard/…`)、旧 hook 都靠软链继续可用。
+ * 其余一律不动 (`~/.corps` 已在 / 没有可迁的真目录 / 显式设了 $CORPS_HOME·$WEZARD_HOME / 失败),
  * 绝不删数据; 任一软链没建成就整体回滚。幂等。
  */
 export const migrateHome = (
@@ -160,11 +159,11 @@ export const migrateHome = (
   userHome: string = homedir(),
   fs: MigrateFs = realFs,
 ): MigrateResult => {
-  if (envOf("CORPS_HOME", env)?.trim()) return { status: "noop", reason: "state dir pinned by $CORPS_HOME / $AGENTTEAM_HOME / $WEZARD_HOME" };
+  if (envOf("CORPS_HOME", env)?.trim()) return { status: "noop", reason: "state dir pinned by $CORPS_HOME / $WEZARD_HOME" };
   const [fresh, ...legacy] = HOME_DIRNAMES.map((d) => join(userHome, d));
   if (present(fresh!)) return { status: "noop", reason: "~/.corps already exists" };
   const src = legacy.find(isRealDir);
-  if (src === undefined) return { status: "noop", reason: "no legacy ~/.agentteam / ~/.wezard real directory" };
+  if (src === undefined) return { status: "noop", reason: "no legacy ~/.wezard real directory" };
   const moved = moveDir(src, fresh!, fs);
   if (!moved.ok) return { status: "failed", reason: moved.reason };
   const undo: Array<() => void> = [];

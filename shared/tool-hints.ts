@@ -41,7 +41,7 @@ export const toolReplies = (value: unknown, depth = 0): Facts[] => {
 type Syntax = { type: string; [key: string]: any };
 const UNKNOWN = Symbol("not static");
 
-/** 静态成员链: `mcp.corps.chat_ask` (旧 pane: `mcp.agentteam.…` / `mcp.wezard.…`) / `mcp["corps"].chat_ask` / `tools.mcp__corps__x`。
+/** 静态成员链: `mcp.corps.chat_ask` (旧 pane: `mcp.wezard.…`) / `mcp["corps"].chat_ask` / `tools.mcp__corps__x`。
  *  调用结果、下标变量这些算不出名字的段一律返回 undefined —— 认不出就不猜。 */
 const memberPath = (n: Syntax | undefined): string | undefined => {
   if (!n) return undefined;

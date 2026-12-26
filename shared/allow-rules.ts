@@ -30,12 +30,12 @@ export const NEVER_RULE_ALLOW = new Set(["AskUserQuestion", "ExitPlanMode", "Ent
 import { canonServer, isOurMcpTool } from "./brand-ids.js";
 import { replBashCallCount, replBashCommands, replToolNames } from "./repl-script.js";
 
-// corps (旧名 agentteam / wezard) 自家 MCP server 的内置豁免。wizard 经 mcp corps 发的都是对守护进程的回环
+// corps (旧名 wezard) 自家 MCP server 的内置豁免。wizard 经 mcp corps 发的都是对守护进程的回环
 // 指令 (chat_ask / room_read / spawn_wizard …), 没有执行面 —— 每条都发审批卡是纯噪
 // 声 (实战: 「审核 mcp_corps.delegate 未在白名单」)。默认 allowRules 会被用户一写
 // 整份覆盖, 光靠默认项会丢, 所以豁免内置在判定层短路, 不依赖任何规则。
 // 两种命名形态 × 三代 server 名都认 (旧 pane 在 respawn 前仍是旧名): Claude 式 mcp__corps__tool /
-// mcp__agentteam__tool / mcp__wezard__tool 与 CodeBuddy 式 mcp_<server>.tool;
+// mcp__wezard__tool 与 CodeBuddy 式 mcp_<server>.tool;
 // 但只豁免这几个 server —— mcp__corps2__x / mcp_wezard_extra.y 不沾光 (见 shared/brand-ids.ts)。
 // 层级与 allowRules 同层: deny / ask / 危险名单 / 自改配置守卫都排在它之上 (见
 // approval.ts 的判定顺序), 用户显式写的 deny/ask 对 corps 工具照常优先。

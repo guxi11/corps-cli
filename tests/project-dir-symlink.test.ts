@@ -1,7 +1,7 @@
 // 单测: transcript 项目目录按 realpath 编码 + 新群引导丢会话不再让人 /new (2026-12-26)
 // 运行: npx tsx tests/project-dir-symlink.test.ts
 //
-// 现场: `~/.wezard` 是指向 `~/.agentteam` 的软链, 引导 pane 的 cwd 写成 `~/.wezard/workspace`。
+// 现场: `~/.wezard` 是指向 `~/.corps` 的软链, 引导 pane 的 cwd 写成 `~/.wezard/workspace`。
 // Claude Code 按 realpath 起项目目录, daemon 却按字面路径编码 → 记在绑定里的 jsonlPath 永远不存在,
 // 漂移跟随把它当成「进了 worktree」认领了目录里一份无关旧会话, pane cap 又按那份旧文件的 mtime
 // 判「闲置 25h」把刚起的引导 pane 收了, 随后人收到「会话记录已丢失, 请发 /new」。
