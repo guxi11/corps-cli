@@ -211,7 +211,7 @@ export const hostOf = (members: readonly { who: Who; ord: number }[]): string | 
 ## 4b. 新群引导 (guide)
 
 - 引导化身 = `<base>#guide` (被占就 `#guide-N`), 职责标记 `新群引导`; 它只表达, 判定 / 校验 / 落盘全在 daemon (`daemon/onboarding.ts` + `guideGate`)。
-- **工具面只有三件**: `chat_reply` / `chat_say` (本群 room) / `onboard_bind`; 其余一律拒 (`guideRefusal`), 审批层 (pre-tool-use) 与 daemon 路由层各把一道。CodeBuddy 把一切调用包进 `REPL` 的 `code` (`mcp.corps.x` / `mcp_corps.x` / `tools.mcp__corps__x`, 旧代 agentteam / wezard 同认), 所以 `REPL` 由 `guideExecRefusal` **下钻脚本**: 每一次调用都必须是这三件 (另加纯计算 `JSON.*` / `String` / `Promise.all` … 与 REPL 自己的 `searchTools` / `describeTools`), 认不出的调用 / `new` / `import` / 脚本解析失败一律拒 —— 放行方向 fail-closed。人手开的同名 `.guide` 没有职责标记, 不受限。
+- **工具面只有三件**: `chat_reply` / `chat_say` (本群 room) / `onboard_bind`; 其余一律拒 (`guideRefusal`), 审批层 (pre-tool-use) 与 daemon 路由层各把一道。CodeBuddy 把一切调用包进 `REPL` 的 `code` (`mcp.corps.x` / `mcp_corps.x` / `tools.mcp__corps__x`, 旧代 wezard 同认), 所以 `REPL` 由 `guideExecRefusal` **下钻脚本**: 每一次调用都必须是这三件 (另加纯计算 `JSON.*` / `String` / `Promise.all` … 与 REPL 自己的 `searchTools` / `describeTools`), 认不出的调用 / `new` / `import` / 脚本解析失败一律拒 —— 放行方向 fail-closed。人手开的同名 `.guide` 没有职责标记, 不受限。
 - `onboard_bind({workspace?, create?, name?, roomName?})`: `workspace` = 领主目录 (`create` 只建最后一级, 父目录须已在, 必须在 `$HOME` 下); 目录上已有领主 (`<role, workspace>` 唯一) 就绑它。`name` 与 `workspace` **同给** = 给新建的领主起名 (领主名; 分身 `<name>-1`, 全机唯一, 冲突 409 / 非法 400); 只给 `name` = 绑已有领主。`roomName` = 顺手给本群起显示名 (≤60 字), 交接时由引导 (此时还是 host) 先落一条 `name` op。
 - 成功 = 绑定落盘 + room 交接 (`guideHandoffOps`): 领主 join → 引导名下 duty 全部 move 给它 (人的原话因此跟到领主手上) → 引导 leave → 完成系统行; 引导已经被它自己先关掉的人话另开一条 task 转交原话。之后引导被收尸 (`reapGuideAfterTurn`)。
 

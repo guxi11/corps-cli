@@ -62,7 +62,7 @@ corps init
 | 首次授权暗号 | [docs/claim.md](https://github.com/guxi11/wezard/blob/corps/docs/claim.md) |
 | 架构与实现 | [技术说明](https://github.com/guxi11/wezard/blob/corps/技术说明.md) · [CLAUDE.md](https://github.com/guxi11/wezard/blob/corps/CLAUDE.md) |
 | 带注释的配置样例 | [config.example.jsonc](https://github.com/guxi11/wezard/blob/corps/config.example.jsonc) |
-| 从 wezard / agentteam 迁移 | [docs/migrate-from-wezard.md](https://github.com/guxi11/wezard/blob/corps/docs/migrate-from-wezard.md) |
+| 从 wezard 迁移 | [docs/migrate-from-wezard.md](https://github.com/guxi11/wezard/blob/corps/docs/migrate-from-wezard.md) |
 | 各版本变更 | [CHANGELOG](https://github.com/guxi11/wezard/blob/corps/CHANGELOG.md) |
 
 升级：`corps update`。卸载：先 `corps uninstall`，再 `npm uninstall -g corps-cli`。

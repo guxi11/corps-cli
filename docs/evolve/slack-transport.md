@@ -1,4 +1,4 @@
-# Slack 传输适配器 (agentteam P2-slack)
+# Slack 传输适配器 (corps P2-slack)
 
 代码: `daemon/transport/slack/` · 契约: `shared/transport.ts` · 测试: `tests/transport-slack.test.ts` (假 client, 不联网)。**未接线**: 注册进 daemon 在 integrate 节点。
 下面「核实」一栏的结论都来自 docs.slack.dev 的官方页面 (2026-12-24 抓取); 设计稿 §3 的 Slack 一栏是凭印象写的, 以本页为准。

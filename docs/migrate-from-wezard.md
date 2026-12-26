@@ -1,15 +1,15 @@
-# 从 wezard / agentteam 迁移
+# 从 wezard 迁移
 
-corps 是 wezard（中间一度叫 agentteam）改名后的延续线，装上新版即可原地升级，不需要重配。
+corps 是 wezard 改名后的延续线，装上新版即可原地升级，不需要重配。
 
 ## 变了什么
 
 | 项 | 旧 | 新 |
 | --- | --- | --- |
-| npm 包 / 命令 | `wezard` / `agentteam` | `corps-cli` / `corps`（旧命令**已移除**） |
-| 状态目录 | `~/.wezard` / `~/.agentteam` | `~/.corps` |
-| 环境变量前缀 | `WEZARD_*` / `AGENTTEAM_*` | `CORPS_*`（旧前缀仍读） |
-| systemd / launchd 单元 | `wezard` / `agentteam` | `corps` / `corps-svr` |
+| npm 包 / 命令 | `wezard` | `corps-cli` / `corps`（旧命令**已移除**） |
+| 状态目录 | `~/.wezard` | `~/.corps` |
+| 环境变量前缀 | `WEZARD_*` | `CORPS_*`（旧前缀仍读） |
+| systemd / launchd 单元 | `wezard` | `corps` / `corps-svr` |
 
 ## 自动完成的
 
@@ -24,6 +24,6 @@ npm install -g corps-cli
 corps update      # 重指 daemon、清理旧注册
 ```
 
-`corps update` 会顺手卸掉旧的全局包（wezard / agentcorps / squadchat）。之后用 `corps status` 确认各端点已连上。
+`corps update` 会顺手卸掉旧的全局包（wezard）。之后用 `corps status` 确认各端点已连上。
 
 各版本的具体变化见 [CHANGELOG](https://github.com/guxi11/wezard/blob/corps/CHANGELOG.md)。

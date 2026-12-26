@@ -1,4 +1,4 @@
-# agentteam: 可替换接入层 (Transport) + room 实现解耦 —— 阶段 1 设计
+# corps: 可替换接入层 (Transport) + room 实现解耦 —— 阶段 1 设计
 
 > 来源: admin 消息 7aeb85fc.837 (goal), 派活 5de6cbc2.1。lead `.MayaJones0`, plan `826ea10e`。
 > 阶段 1 只读调研 + 设计, 不改代码; admin ok 后进阶段 2。
@@ -197,21 +197,21 @@ P2-contract ──┬─► P2-wecom ──► P2-cut-{room,cards,bridge} ─┐
 - 飞书 / Slack / 微信 / rolepage 只依赖契约, 可以与 wecom + cut-* 同时跑; 真正的串行链是 contract → wecom → cut-*。
 - 资源: 本机 3.7GB, 阶段 2 同时活跃的执行者上限按 3 个排 (contract 完成后先起 wecom + feishu + slack, wecom 交差后再起 cut-* 三路, weixin / rolepage 穿插)。
 
-## 5. 改名 agentteam (P3, 最后做)
+## 5. 改名 corps (P3, 最后做)
 
 用户可见层改名, 线上数据标识**读两种、写新的**:
 
 | 层 | 做法 |
 |---|---|
-| npm 包 / bin | `agentteam` (+ `agentteam-daemon` / `-mcp` / `-init`); 保留 `wezard` bin 作别名一个大版本 |
-| 状态目录 | 单一派生 `shared/home.ts` (`$AGENTTEAM_HOME` → `$WEZARD_HOME` → `~/.agentteam`) 取代 ~20 处 `~/.wezard` 字面量; 首次启动若只有 `~/.wezard` → 原子 `rename` 成 `~/.agentteam` 并留软链 `~/.wezard → ~/.agentteam` (config 里的绝对路径、task 文件、在跑 pane 启动行、systemd/launchd 里的旧路径照常可用) |
-| 环境变量 | 先读 `AGENTTEAM_*` 再回落 `WEZARD_*` (154 处收进一个 `envOf`); spawn 时两套都写一个版本 |
-| 服务 | `com.agentteam.daemon` / `agentteam-daemon.service`; `install.sh` 停旧 unit 装新 unit, `uninstall` 两套都清 |
-| MCP server 名 | 新 pane 注册为 `agentteam` (`mcp__agentteam__*`); charter / 权限 allow 规则 / hook 按新名生成, 旧 pane 走 `legacy-panes` 回收 |
+| npm 包 / bin | `corps-cli` (+ `corps-daemon` / `-mcp` / `-init`); 保留 `wezard` bin 作别名一个大版本 |
+| 状态目录 | 单一派生 `shared/home.ts` (`$CORPS_HOME` → `$WEZARD_HOME` → `~/.corps`) 取代 ~20 处 `~/.wezard` 字面量; 首次启动若只有 `~/.wezard` → 原子 `rename` 成 `~/.corps` 并留软链 `~/.wezard → ~/.corps` (config 里的绝对路径、task 文件、在跑 pane 启动行、systemd/launchd 里的旧路径照常可用) |
+| 环境变量 | 先读 `CORPS_*` 再回落 `WEZARD_*` (154 处收进一个 `envOf`); spawn 时两套都写一个版本 |
+| 服务 | `com.corps.daemon` / `corps.service`; `install.sh` 停旧 unit 装新 unit, `uninstall` 两套都清 |
+| MCP server 名 | 新 pane 注册为 `corps` (`mcp__corps__*`); charter / 权限 allow 规则 / hook 按新名生成, 旧 pane 走 `legacy-panes` 回收 |
 | 数据标识 | `<system-reminder wezard=…>` 属性、账本系统作者 `wezard`、tmux `@wezard_managed`、`wezard:internal`: 读侧两者都认, 写侧切新名 |
 | 文档 | README / CLAUDE.md / 技术说明 / CHANGELOG 标 **BREAKING** (包名与 MCP 工具名变了) |
 
-改名前核实 `agentteam` 在 npm 官方 registry 与 GitHub 是否可用 (腾讯镜像查询 404, 不作数)。
+改名前核实 `corps-cli` 在 npm 官方 registry 与 GitHub 是否可用 (腾讯镜像查询 404, 不作数)。
 
 ## 6. 待 admin 拍板
 
