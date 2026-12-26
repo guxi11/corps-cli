@@ -4,12 +4,15 @@
 
 ## [Unreleased]
 
-### Fixed
-- **群里 @bot 发 `/usage` 被当成普通人话 (人 a519e283.327)** — `isUsageCommand` 原先是 `text.trim() === "/usage"` 严格相等: 带首尾引号 (`"/usage"` / `「/usage」`) 或零宽字符就匹配不上。现在判定前先过一遍已有的 `maybeStripMentions` (剥开头的 @ 提及, 对已剥过的文本幂等), 再容忍首尾空白 / 零宽字符 / 引号 (含中文引号); 剥完整句仍须恰好是 `/usage`, `/usage xx`、`看下 /usage` 不算。`/cost` 等其他免授权命令各有各的判定, 未改。测试: 新 `tests/usage-command.test.ts`。
+## [0.3.7] - 2026-12-26
 
 ### Changed
 - **rolepage 把「谁派了什么给谁 → 怎么做的 → 交代了什么」摊开 (人 a519e283.308 / .316)** — 原先每一环只露个壳 (树节点只有「派」, 过程是 8 行原始 Bash 日志, 派活行与回复行互不知情)。现在一条账是三段卡, 在树节点 / 看板卡 / 房里的派活·回复行 / wizard 页复用: ① **像样的题** — 取派活正文的第一句话 (够长才停; 剥掉「人在 xxx 说 (你在 dm 里看不到, 原话):」这类转述头, JSON 正文折成「数据 · 键…」), 不再是正文头 60 个字符 (`shared/duty-title.ts`); ② **过程摘要条** — 收起态就是一行「8 次工具调用 · 改 README.md CHANGELOG.md · commit 928a114 · 已推 · 45s」, 点开才是原始日志 (`shared/turn-digest.ts`; 改了哪些文件认 Edit / Write 与 `git diff --stat` 的文件行, commit 认 git 输出; 认不出的后端 (codex 等) 只剩调用数与耗时, 不报错); ③ **交代一行** — 树节点 / 看板卡上已关的账多一行「交代 · 关账那句话的第一句 · commit · 📎 产物」(取自回复正文里的 `commit <sha>` 与 `ARTIFACT:` 行); ④ **在跑的节点「正在: Edit site/index.html · 40 秒前 · 23 次调用」实时行** — 持有人最近一次工具调用, 随看板同一个 `/api/duties` 回包给齐 (不逐节点打接口); 有在跑节点时看板刷新 15s → 6s, 页面不可见时照旧不取; ⑤ **派活行 / 回复行互指** — 派活行头上「○ 欠 bob · 已 3 分」→ 关账后「✓ bob 已交代 · 用时 1 分」(派给多人时「✓ 1/2 已交代 · ○ 欠 carol」); 关账的回复行头上「✓ 交代 ← 〈派活题〉 · 用时 1 分」(点一下跳回派活行), 引用块缩成一行; ⑥ **wizard 名片多三行** — 「正在 …」(只在跑时) / 「欠 N」(它是处理人的开着的账) / 「被欠 N」(它是提问方的), 点一条跳到开账那一行; ⑦ 派的材料: 树节点上带「📎 附件数 / ⏳ 等 N 项前置」。服务端读侧: `buildDutyBoard` 的卡片多 `title` / `brief` / `closeMsg` / `files` / `after`, `shared/duty-enrich.ts` 在路由边界补 `dg` / `live` 与消息上的 `duties` / `closed` / `dg`, `/api/wizard?card=1` 多 `debts` / `doing`; 账本语义与 turn 存储一概不动, 关系图不动。测试: `tests/duty-title.test.ts` / `turn-digest.test.ts` / `duty-enrich.test.ts` / `steps-head-digest.test.ts`, 并扩了 `duty-board.test.ts`。
 - **README 摘掉 rolepage 私聊 room 截图 (人 a519e283.310)** — `images/rolepage-room.png` 脱离上下文不好懂, 等 rolepage 改版后再换新图; 图片文件保留, `docs/rolepage.md` 的四张截图不动。
+- **仓库改名 `guxi11/corps-cli`, 主干回到 `main`** — `package.json` 的 `repository` / `homepage` / `bugs` 指新仓库; README 与 `docs/` 里指向 `corps` 分支的绝对链接改成相对路径 (npm 页按默认分支 `main` 解析), `site/` 的外链改指 `corps-cli` 的 `main`。
+
+### Fixed
+- **群里 @bot 发 `/usage` 被当成普通人话 (人 a519e283.327)** — `isUsageCommand` 原先是 `text.trim() === "/usage"` 严格相等: 带首尾引号 (`"/usage"` / `「/usage」`) 或零宽字符就匹配不上。现在判定前先过一遍已有的 `maybeStripMentions` (剥开头的 @ 提及, 对已剥过的文本幂等), 再容忍首尾空白 / 零宽字符 / 引号 (含中文引号); 剥完整句仍须恰好是 `/usage`, `/usage xx`、`看下 /usage` 不算。`/cost` 等其他免授权命令各有各的判定, 未改。测试: 新 `tests/usage-command.test.ts`。
 
 ## [0.3.6] - 2026-12-26
 
@@ -194,17 +197,18 @@
 - **`wezard update` / `uninstall` 跟上 npm 包名 `corps-cli`, 并迁走旧全局包** — `cli/wezard.sh update` 的 `npm view` / `npm root -g` 下的目录 / `npm i -g` / 各条提示全部改为 `corps-cli` (命令名 `wezard*`、状态目录、插件与 marketplace 名 `wezard@wezard-local` 不变); `uninstall` 末尾提示、重装提示、帮助行同步。机器上全局装的还是旧包 `wezard` 时, 它们与 corps-cli 提供同名 bin, 直接 `npm i -g corps-cli` 会 `EEXIST`: 现在「已是最新」只按 corps-cli 的全局目录判, 有旧包 (哪怕 corps-cli 已最新) 一律算需要更新, 并**先 `npm uninstall -g` 旧包 (有 corps-cli 则一并卸, 让重装重建 bin 链), 再 `npm i -g corps-cli@<ver>`**, 不用 `--force` —— 实测先 `--force` 装新包、再卸旧包会把新包的 `wezard` bin 链一并删掉。update 本身可能就跑在旧包目录里的脚本上: bash 已把整段 `case` 解析进内存、被 unlink 的文件靠已打开的 fd 照读, 之后只 `exec` 新副本的 `__update-finish`; 装新包失败则尽力把原先那个包装回去并退出非 0。`__update-finish` 认得 daemon 的 unit / plist 仍指向 `…/node_modules/wezard`, 打印专门提示并 repoint 到新目录 (这类路径不再可能被误判成 dev 检出); 若 Claude 的 `wezard-local` marketplace (目录源, 绝对路径) 仍指向旧包目录, 打印重新注册的命令 (只提示不自动改)。`scripts/postinstall.sh` / `install.sh` / `uninstall.sh` 不含包名或全局目录名依赖, 未改。
   - 测试: `tests/update-pkg-migrate.test.ts` (新: 假 `npm` 放进 PATH 驱动真的 `wezard.sh update`, 断言 npm 调用及顺序 —— 只装旧 `wezard` / 已是最新 corps-cli / 旧版 corps-cli, 另含脚本跑在被卸的旧包目录里、装新包失败回装、corps-cli 旁残留旧包、`__update-finish` 认旧目录)。
 
-[Unreleased]: https://github.com/guxi11/wezard/compare/corps-v0.3.6...HEAD
-[0.3.6]: https://github.com/guxi11/wezard/compare/corps-v0.3.5...corps-v0.3.6
-[0.3.5]: https://github.com/guxi11/wezard/compare/corps-v0.3.4...corps-v0.3.5
-[0.3.4]: https://github.com/guxi11/wezard/compare/corps-v0.3.3...corps-v0.3.4
-[0.3.3]: https://github.com/guxi11/wezard/compare/corps-v0.3.2...corps-v0.3.3
-[0.3.2]: https://github.com/guxi11/wezard/compare/corps-v0.3.1...corps-v0.3.2
-[0.3.1]: https://github.com/guxi11/wezard/compare/corps-v0.3.0...corps-v0.3.1
-[0.3.0]: https://github.com/guxi11/wezard/compare/corps-v0.2.2...corps-v0.3.0
-[0.2.2]: https://github.com/guxi11/wezard/compare/corps-v0.2.1...corps-v0.2.2
-[0.2.1]: https://github.com/guxi11/wezard/compare/corps-v0.2.0...corps-v0.2.1
-[0.2.0]: https://github.com/guxi11/wezard/compare/corps-v0.1.2...corps-v0.2.0
-[0.1.2]: https://github.com/guxi11/wezard/compare/corps-v0.1.1...corps-v0.1.2
-[0.1.1]: https://github.com/guxi11/wezard/compare/corps-v0.1.0...corps-v0.1.1
-[0.1.0]: https://github.com/guxi11/wezard/releases/tag/corps-v0.1.0
+[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.7...HEAD
+[0.3.7]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.6...corps-v0.3.7
+[0.3.6]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.5...corps-v0.3.6
+[0.3.5]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.4...corps-v0.3.5
+[0.3.4]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.3...corps-v0.3.4
+[0.3.3]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.2...corps-v0.3.3
+[0.3.2]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.1...corps-v0.3.2
+[0.3.1]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.0...corps-v0.3.1
+[0.3.0]: https://github.com/guxi11/corps-cli/compare/corps-v0.2.2...corps-v0.3.0
+[0.2.2]: https://github.com/guxi11/corps-cli/compare/corps-v0.2.1...corps-v0.2.2
+[0.2.1]: https://github.com/guxi11/corps-cli/compare/corps-v0.2.0...corps-v0.2.1
+[0.2.0]: https://github.com/guxi11/corps-cli/compare/corps-v0.1.2...corps-v0.2.0
+[0.1.2]: https://github.com/guxi11/corps-cli/compare/corps-v0.1.1...corps-v0.1.2
+[0.1.1]: https://github.com/guxi11/corps-cli/compare/corps-v0.1.0...corps-v0.1.1
+[0.1.0]: https://github.com/guxi11/corps-cli/releases/tag/corps-v0.1.0

@@ -41,6 +41,6 @@ if [ "$PUSH" -ne 1 ]; then
   echo "dry-run: 未提交、未推送。确认后加 --push。工作副本: $DIR"
   exit 0
 fi
-git -C "$DIR" commit -q -m "feat(corps): sync intro page from guxi11/wezard@corps ($(git -C "$SRC" rev-parse --short HEAD))"
+git -C "$DIR" commit -q -m "feat(corps): sync intro page from guxi11/corps-cli@main ($(git -C "$SRC" rev-parse --short HEAD))"
 git -C "$DIR" push origin "$BRANCH"
 echo "已推送。约 1 分钟后见 https://guxi11.com/$SUB/"

@@ -6,7 +6,7 @@
 
 <p>
   <a href="https://www.npmjs.com/package/corps-cli"><img src="https://img.shields.io/npm/v/corps-cli?style=flat-square&color=07C160&label=npm" alt="npm version" /></a>
-  <a href="https://github.com/guxi11/wezard/blob/corps/LICENSE"><img src="https://img.shields.io/npm/l/corps-cli?style=flat-square&color=E8825C" alt="license" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/npm/l/corps-cli?style=flat-square&color=E8825C" alt="license" /></a>
   <img src="https://img.shields.io/node/v/corps-cli?style=flat-square&color=339933" alt="node version" />
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-555?style=flat-square" alt="platform" />
 </p>
@@ -24,7 +24,7 @@
 
 **前置**：macOS / Linux、Node ≥ 20、`tmux`、上面任一种 agent CLI、一个飞书自建应用（App ID + Secret）。
 
-**1. 建飞书应用**：开放平台新建企业自建应用，开启「机器人」能力，事件与回调都选「长连接」，发布并把机器人拉进群。逐项清单见 [docs/transports.md](https://github.com/guxi11/wezard/blob/corps/docs/transports.md#2-飞书自建应用)。
+**1. 建飞书应用**：开放平台新建企业自建应用，开启「机器人」能力，事件与回调都选「长连接」，发布并把机器人拉进群。逐项清单见 [docs/transports.md](docs/transports.md#2-飞书自建应用)。
 
 **2. 安装并初始化**
 
@@ -48,22 +48,22 @@ corps init
 | `每次调用都要我确认` | 审批从「只管危险操作」收紧到每次调用 |
 | `/help` | 全部命令 |
 
-要接 Slack、企业微信或多个 bot，见 [docs/transports.md](https://github.com/guxi11/wezard/blob/corps/docs/transports.md)。
+要接 Slack、企业微信或多个 bot，见 [docs/transports.md](docs/transports.md)。
 
 ## 文档
 
 | 想了解 | 看 |
 | --- | --- |
-| 成员、room、duty、领主、派活与交代 | [docs/members.md](https://github.com/guxi11/wezard/blob/corps/docs/members.md) |
-| 成员页面（rolepage） | [docs/rolepage.md](https://github.com/guxi11/wezard/blob/corps/docs/rolepage.md) |
-| 审批粒度、危险名单、`approval.*` | [审批配置](https://github.com/guxi11/wezard/blob/corps/审批配置.md) |
-| 定时任务、说人话改配置、文件、多 CLI、部署、命令速查、常见问题 | [docs/usage.md](https://github.com/guxi11/wezard/blob/corps/docs/usage.md) |
-| 接入飞书 / Slack / 企业微信、多账号 | [docs/transports.md](https://github.com/guxi11/wezard/blob/corps/docs/transports.md) |
-| 首次授权暗号 | [docs/claim.md](https://github.com/guxi11/wezard/blob/corps/docs/claim.md) |
-| 架构与实现 | [技术说明](https://github.com/guxi11/wezard/blob/corps/技术说明.md) · [CLAUDE.md](https://github.com/guxi11/wezard/blob/corps/CLAUDE.md) |
-| 带注释的配置样例 | [config.example.jsonc](https://github.com/guxi11/wezard/blob/corps/config.example.jsonc) |
-| 从 wezard 迁移 | [docs/migrate-from-wezard.md](https://github.com/guxi11/wezard/blob/corps/docs/migrate-from-wezard.md) |
-| 各版本变更 | [CHANGELOG](https://github.com/guxi11/wezard/blob/corps/CHANGELOG.md) |
+| 成员、room、duty、领主、派活与交代 | [docs/members.md](docs/members.md) |
+| 成员页面（rolepage） | [docs/rolepage.md](docs/rolepage.md) |
+| 审批粒度、危险名单、`approval.*` | [审批配置](审批配置.md) |
+| 定时任务、说人话改配置、文件、多 CLI、部署、命令速查、常见问题 | [docs/usage.md](docs/usage.md) |
+| 接入飞书 / Slack / 企业微信、多账号 | [docs/transports.md](docs/transports.md) |
+| 首次授权暗号 | [docs/claim.md](docs/claim.md) |
+| 架构与实现 | [技术说明](技术说明.md) · [CLAUDE.md](CLAUDE.md) |
+| 带注释的配置样例 | [config.example.jsonc](config.example.jsonc) |
+| 从 wezard 迁移 | [docs/migrate-from-wezard.md](docs/migrate-from-wezard.md) |
+| 各版本变更 | [CHANGELOG](CHANGELOG.md) |
 
 升级：`corps update`。卸载：先 `corps uninstall`，再 `npm uninstall -g corps-cli`。
 
@@ -72,13 +72,13 @@ corps init
 欢迎 issue / PR。
 
 ```bash
-git clone https://github.com/guxi11/wezard.git
+git clone https://github.com/guxi11/corps-cli.git
 cd wezard && npm install
 npm run build && npm run typecheck
 ```
 
-模块职责与改动清单见 [CLAUDE.md](https://github.com/guxi11/wezard/blob/corps/CLAUDE.md)、[docs/dev-guide.md](https://github.com/guxi11/wezard/blob/corps/docs/dev-guide.md)。
+模块职责与改动清单见 [CLAUDE.md](CLAUDE.md)、[docs/dev-guide.md](docs/dev-guide.md)。
 
 ## License
 
-[MIT](https://github.com/guxi11/wezard/blob/corps/LICENSE) © [guxi11](https://github.com/guxi11)
+[MIT](LICENSE) © [guxi11](https://github.com/guxi11)

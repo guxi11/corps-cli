@@ -26,4 +26,4 @@ corps update      # 重指 daemon、清理旧注册
 
 `corps update` 会顺手卸掉旧的全局包（wezard）。之后用 `corps status` 确认各端点已连上。
 
-各版本的具体变化见 [CHANGELOG](https://github.com/guxi11/wezard/blob/corps/CHANGELOG.md)。
+各版本的具体变化见 [CHANGELOG](../CHANGELOG.md)。

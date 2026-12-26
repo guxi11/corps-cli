@@ -1,16 +1,16 @@
 {
   "name": "corps-cli",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "description": "Organize your local AI coding agents (Claude Code, CodeBuddy, Codex…) into a team inside the group chats you already use (WeCom / Feishu / Slack / WeChat): people and agents collaborate on one shared room ledger, with approval cards for risky tool calls",
   "type": "module",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/guxi11/wezard.git"
+    "url": "git+https://github.com/guxi11/corps-cli.git"
   },
-  "homepage": "https://github.com/guxi11/wezard/tree/corps#readme",
+  "homepage": "https://github.com/guxi11/corps-cli#readme",
   "bugs": {
-    "url": "https://github.com/guxi11/wezard/issues"
+    "url": "https://github.com/guxi11/corps-cli/issues"
   },
   "keywords": [
     "claude",
