@@ -1,6 +1,6 @@
 // 频道 / 帖子「回复 (评论)」的 quote 是整篇帖子摘要 (不是被回复的那条): 不入 prompt、不入账本正文。
 // 素材: daemon.log 2026-11-23 一帧真实回调 (tests/fixtures/channel-post-digest.txt, 1803 字符) ——
-// text 只有 "＠wezard 给这个room改名为 'we channel'", quote 是全帖摘要。
+// text 只有 "＠corps 给这个room改名为 'we channel'", quote 是全帖摘要。
 // 口径:
 // - 频道原生帧 (compat_info.source=channel) 或摘要形状 (^频道：…\n发帖人：) → 不渲染 "> [引用]";
 // - 群聊里人真正引用一条气泡 → prompt 照旧带 "> [引用]" (行为不变);
@@ -71,7 +71,7 @@ const cfg = ConfigSchema.parse({
   defaultChat: "user:home",
 });
 const store = bindWizardStore(loadWizardStore(join(ROOT, "wizards.json")));
-store.upsert("user:home", { identity: "user:home", name: "gsw", description: "全局管家", kind: "global-steward", bornAt: 1 });
+store.upsert("user:home", { identity: "user:home", name: "gsw", description: "全局领主", kind: "global-steward", bornAt: 1 });
 store.upsert("chat:G#fix", { identity: "chat:G#fix", name: "fix", description: "工人", bornAt: 2 });
 
 const handlers = new Map<string, (f: unknown) => Promise<void>>();

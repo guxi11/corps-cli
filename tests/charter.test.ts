@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { renderCharter, renderLeadPlaybook, type CharterArgs } from "../daemon/wizard.js";
+import { renderCharter, renderLeadPlaybook, renderRoster, type CharterArgs, type RosterRow } from "../daemon/wizard.js";
 
 const base: CharterArgs = {
   self: { name: "worker", address: "worker", description: "test role", cwd: "/workspace" },
@@ -111,15 +111,17 @@ assert.ok(!lead.includes("RESULT:"), "lead 不再用行首 RESULT: 收口");
 const renamed = renderCharter({ ...base, self: { ...base.self, address: "renamed" } });
 assert.ok(renamed.includes("**`renamed`**"));
 assert.ok(!renamed.includes("**`.renamed`**"));
-assert.ok(!renamed.includes("🧙 renamed"));
+assert.ok(!/(?:\u{1F9D9}|\u{1F46E}) renamed/u.test(renamed), "名字不带记号前缀 (回复头的记号只在「回复头自动带」那句里出现)");
 assert.ok(renamed.includes("人点你写作 `.name`"));
+assert.ok(renamed.includes("你给人的回复头自动带 `\u{1FAE1} 名字：`"), "回复头说明: 统一 🫡, 不随档位变");
+for (const tier of ["ultra", "hard", "standard", "light", "mini"]) assert.ok(renderCharter({ ...base, tier }).includes("回复头自动带 `\u{1FAE1} 名字：`"), `${tier} 档宪章的回复头同样是 🫡`);
 
 // ── 默认注册的 MCP 工具必须都在 charter 名册里 (charter 是唯一保证进上下文的发现层) ──
 const toolNames = async (): Promise<string[]> => {
-  const { createWezardServer } = await import("../mcp/tools.js");
+  const { createCorpsServer } = await import("../mcp/tools.js");
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
-  const server = createWezardServer();
+  const server = createCorpsServer();
   const client = new Client({ name: "probe", version: "0" }, { capabilities: {} });
   const [t1, t2] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(t1), client.connect(t2)]);
@@ -147,5 +149,75 @@ const charterExempt: Record<string, string> = {
 
 assert.ok(charter.includes("先判依赖图宽度"), "宪章按依赖图宽度判拆分");
 assert.ok(renderLeadPlaybook().join("\n").includes("拆分看宽度"), "lead 打法含拆分看宽度");
+
+// 面向模型的宪章文案用 corps 概念「成员」, 不再出现旧词 wizard / wezard —— 只有标识符引用
+// (`spawn_wizard` / `wizard_roster` 这类工具名) 可以带 wizard。
+{
+  const identifier = /\b\w*_wizard\b|\bwizard_\w+/g;
+  const sib = { name: "peer", address: "peer", description: "同群成员", cwd: "/workspace" };
+  const variants: Record<string, string> = {
+    plain: renderCharter(base),
+    spawned: renderCharter({ ...base, parent: sib, siblings: [sib] }),
+    cloned: renderCharter({ ...base, parent: sib, forkOf: sib, inherited: true, siblings: [sib] }),
+    steward: renderCharter({ ...base, steward: true, lead: true, tier: "ultra" }),
+    monitor: renderCharter({ ...base, self: { ...base.self, kind: "monitor" } }),
+    apprentice: renderCharter({ ...base, self: { ...base.self, kind: "apprentice" } }),
+    lead: renderLeadPlaybook().join("\n"),
+  };
+  for (const [name, text] of Object.entries(variants)) {
+    const left = text.replace(identifier, "");
+    assert.ok(!/wizard|wezard/i.test(left), `${name} 宪章除标识符引用外不该含 wizard / wezard: ${left.match(/.{0,12}(wizard|wezard).{0,12}/i)?.[0]}`);
+  }
+  assert.ok(variants.plain!.includes("# 你是 corps 的一名成员"), "宪章标题改成「成员」");
+  assert.ok(variants.spawned!.includes("生的子成员 —— 白板起步"), "子成员出身行");
+  assert.ok(variants.spawned!.includes("## 出生时同群的成员"), "出生名册章名");
+}
+
+// 术语 (0.2.2): 「类」→ 管家 (0.3.1 起叫「领主」), 「类实例」→ 分身, 原「分身」(clone) → 克隆。宪章 (含领主分身 / 有公告 /
+// host / lead / 克隆几种) 与名册里不再出现「类实例」、作术语的「类」; clone 不再叫「分身」(出身行 / 名册)。
+{
+  const sib = { name: "peer", address: "peer", description: "同群成员", cwd: "/workspace" };
+  const classed = renderCharter({ ...base, classOf: { name: "corps", role: "steward", workspace: "/workspace" }, bulletins: ["- [12:00] corps-2: 注意 X"], steward: true, lead: true });
+  const cloned = renderCharter({ ...base, parent: sib, forkOf: sib, inherited: true, siblings: [sib] });
+  const inherited = renderCharter({ ...base, parent: sib, inherited: true, siblings: [sib] });
+  const row = (over: Partial<RosterRow>): RosterRow => ({ name: "corps-1", address: "corps-1", busy: false, alive: true, self: false, lastActivity: 0, summary: "", clones: [], ...over } as RosterRow);
+  const roster = renderRoster([row({ className: "corps", clones: [{ name: "c1", address: "c1" } as never] })], Date.now());
+  const rosterWithout = renderRoster([row({})], Date.now());
+  const all: Record<string, string> = { plain: charter, classed, cloned, inherited, roster, lead: renderLeadPlaybook().join("\n"), host: renderCharter({ ...base, steward: true }) };
+  // 「类」作术语: 排除「这类 / 一类 / 发布类 / 核对类 / 分类」等普通量词用法
+  const classTerm = /(?<![这那种各哪别其人一此两之核对布每该同发分])类(?![型别似])/;
+  for (const [name, text] of Object.entries(all)) {
+    assert.ok(!text.includes("类实例"), `${name}: 不再出现「类实例」`);
+    assert.ok(!classTerm.test(text), `${name}: 不再有作术语的「类」: ${text.match(/.{0,10}(?<![这那种各哪别其人一此两之核对布每该同发分])类(?![型别似]).{0,10}/)?.[0]}`);
+    assert.ok(!text.split("\n").some((l) => /^- 出身:/.test(l) && l.includes("分身")), `${name}: 出身行 (clone) 不说「分身」`);
+  }
+  assert.ok(classed.includes("**`corps`** 的分身") && classed.includes("## 本领主公告"), "领主分身: 「领主 X 的分身」+「本领主公告」");
+  assert.ok(cloned.includes("的克隆") && inherited.includes("的克隆"), "克隆的出身行写「克隆」");
+  assert.ok(roster.includes("领主 corps") && roster.includes("克隆 "), "名册行: 「领主 X」「克隆 …」");
+  assert.ok(!rosterWithout.includes("领主 ") && !roster.includes("分身"), "没有领主的成员不画「领主」; 名册的 clones 不叫「分身」");
+}
+
+// 术语 (0.3.1): 「管家」→ 领主 (绑定一块领地的主人)。宪章各种渲染与名册不再出现「管家」; 领主章写出「领地」定义。
+{
+  const sib = { name: "peer", address: "peer", description: "同群成员", cwd: "/workspace" };
+  const row = (over: Partial<RosterRow>): RosterRow => ({ name: "corps-1", address: "corps-1", busy: false, alive: true, self: false, lastActivity: 0, summary: "", clones: [], ...over } as RosterRow);
+  const classed = renderCharter({ ...base, classOf: { name: "corps", role: "steward", workspace: "/workspace" }, bulletins: ["- [12:00] corps-2: 注意 X"], steward: true, lead: true });
+  const all: Record<string, string> = {
+    plain: charter,
+    classed,
+    host: renderCharter({ ...base, steward: true }),
+    lead: renderCharter({ ...base, lead: true }),
+    cloned: renderCharter({ ...base, parent: sib, forkOf: sib, inherited: true, siblings: [sib] }),
+    ultra: renderCharter({ ...base, tier: "ultra" }),
+    leadPlaybook: renderLeadPlaybook().join("\n"),
+    roster: renderRoster([row({ className: "corps" })], Date.now()),
+  };
+  // 例外: 「记忆管家」(daemon/memory-steward.ts 整理记忆的后台角色) 不是领地主人, 若出现则不算术语残留
+  for (const [name, text] of Object.entries(all)) {
+    assert.ok(!text.replaceAll("记忆管家", "").includes("管家"), `${name}: 不再出现作术语的「管家」`);
+  }
+  assert.ok(classed.includes("领主是绑定一块领地 (项目目录) 的主人") && classed.includes("领地 `/workspace`"), "领主章写出「领地」定义");
+  assert.ok(all.roster!.includes("领主 corps"), "名册行写「领主 X」");
+}
 
 console.log("Charter structure and conditional guidance passed");

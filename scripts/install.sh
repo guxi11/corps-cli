@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install a resident wezard service. Auto-detects macOS (launchd) vs Linux (systemd --user).
+# Install a resident corps service. Auto-detects macOS (launchd) vs Linux (systemd --user).
 #   install.sh [daemon|svr]   (default: daemon)
 set -euo pipefail
 
@@ -7,10 +7,22 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 NODE="$(command -v node)"
 HOME_DIR="$HOME"
 
+# 状态目录 + 首次迁移: 与 shared/home.ts 同语义, 单一来源 scripts/home-lib.sh (cli/corps.sh 也用它)。
+# shellcheck source=home-lib.sh
+source "$REPO/scripts/home-lib.sh"
+corps_migrate_home
+CORPS_DIR="$(corps_resolve_home)"
+
+# 模板文件名与 Label / unit 同名 (com.corps.* / corps*.service); OLD_* 是改名前装过的旧名 (wezard 代),
+# 只用来先停用 / 清掉 —— 不碰 <unit>.d/ drop-in 目录 (那是人手配的, 见下方提示)。
 COMPONENT="${1:-daemon}"
 case "$COMPONENT" in
-  daemon) LABEL="com.wezard.daemon"; UNIT="wezard.service";     ENTRY="dist/daemon/index.js" ;;
-  svr)    LABEL="com.wezard.svr";    UNIT="wezard-svr.service"; ENTRY="dist/svr/index.js" ;;
+  daemon) LABEL="com.corps.daemon"; UNIT="corps.service";     ENTRY="dist/daemon/index.js"
+          OLD_LABELS=(com.wezard.daemon); OLD_UNITS=(wezard.service)
+          TPL_PLIST="com.corps.daemon.plist.template"; TPL_UNIT="corps.service.template" ;;
+  svr)    LABEL="com.corps.svr";    UNIT="corps-svr.service"; ENTRY="dist/svr/index.js"
+          OLD_LABELS=(com.wezard.svr);       OLD_UNITS=(wezard-svr.service)
+          TPL_PLIST="com.corps.svr.plist.template";    TPL_UNIT="corps-svr.service.template" ;;
   *) echo "usage: install.sh [daemon|svr]"; exit 2 ;;
 esac
 
@@ -51,7 +63,7 @@ if [[ ! -f "$REPO/$ENTRY" ]]; then
   (cd "$REPO" && npm install --silent && npx tsc -p tsconfig.json)
 fi
 
-mkdir -p "$HOME_DIR/.wezard"
+mkdir -p "$CORPS_DIR"
 
 OS="$(uname -s)"
 case "$OS" in
@@ -59,13 +71,23 @@ case "$OS" in
     LA_DIR="$HOME_DIR/Library/LaunchAgents"
     PLIST_DST="$LA_DIR/${LABEL}.plist"
     mkdir -p "$LA_DIR"
+    DOMAIN="gui/$(id -u)"
+    # 旧名 (com.wezard.*) 的 job 还在: 先停用并删掉它的 plist, 免得新旧两份抢同一个控制 socket。
+    for OLD_LABEL in "${OLD_LABELS[@]}"; do
+      OLD_PLIST="$LA_DIR/${OLD_LABEL}.plist"
+      if [[ -f "$OLD_PLIST" ]]; then
+        launchctl bootout "$DOMAIN/$OLD_LABEL" 2>/dev/null || launchctl unload "$OLD_PLIST" 2>/dev/null || true
+        rm -f "$OLD_PLIST"
+        echo "[install] removed legacy launchd job $OLD_LABEL"
+      fi
+    done
     sed \
       -e "s|__NODE__|$NODE|g" \
       -e "s|__REPO__|$REPO|g" \
+      -e "s|__CORPS_DIR__|$CORPS_DIR|g" \
       -e "s|__HOME__|$HOME_DIR|g" \
-      "$REPO/launchd/${LABEL}.plist.template" > "$PLIST_DST"
+      "$REPO/launchd/${TPL_PLIST}" > "$PLIST_DST"
 
-    DOMAIN="gui/$(id -u)"
     # Modern bootstrap/bootout API. Falls back to legacy load -w. load -w stderr
     # is unreliable on recent macOS (sporadic "Failed to connect to bus: No
     # medium found" / "Load failed: 5: I/O error" while the plist is in fact
@@ -93,11 +115,26 @@ case "$OS" in
     UNIT_DIR="$HOME_DIR/.config/systemd/user"
     mkdir -p "$UNIT_DIR"
     UNIT_DST="$UNIT_DIR/$UNIT"
+    # 旧名 (wezard*.service) 的 unit 还在: 停用并删掉, 免得新旧两份抢同一个控制 socket。
+    # (调用方通常已 graceful_stop; KillMode=process, 这里只停 node 进程, 不碰 tmux 里的 pane。)
+    # 旧 unit 的 drop-in 目录 (<unit>.d/, 管理员手配的) 原样留着、不删: 只提示, 要把里面的设置挪到新 unit 的 drop-in。
+    for OLD_UNIT in "${OLD_UNITS[@]}"; do
+      OLD_UNIT_DST="$UNIT_DIR/$OLD_UNIT"
+      if [[ -f "$OLD_UNIT_DST" ]]; then
+        systemctl --user disable --now "$OLD_UNIT" 2>/dev/null || true
+        rm -f "$OLD_UNIT_DST"
+        echo "[install] removed legacy systemd unit $OLD_UNIT"
+      fi
+      if [[ -d "$UNIT_DIR/$OLD_UNIT.d" ]]; then
+        echo "[install] NOTE: drop-in dir $UNIT_DIR/$OLD_UNIT.d left untouched — move any settings you need into $UNIT_DIR/$UNIT.d/"
+      fi
+    done
     sed \
       -e "s|__NODE__|$NODE|g" \
       -e "s|__REPO__|$REPO|g" \
+      -e "s|__CORPS_DIR__|$CORPS_DIR|g" \
       -e "s|__HOME__|$HOME_DIR|g" \
-      "$REPO/systemd/${UNIT}.template" > "$UNIT_DST"
+      "$REPO/systemd/${TPL_UNIT}" > "$UNIT_DST"
     systemctl --user daemon-reload
     systemctl --user enable --now "$UNIT"
     echo "[install] systemd unit enabled: $UNIT_DST"
@@ -117,16 +154,16 @@ case "$OS" in
     echo "unsupported OS: $OS"; exit 1 ;;
 esac
 
-# 健康检查: daemon 的控制面是 unix socket, 交给 wezard.sh status 去解析路径并探测
+# 健康检查: daemon 的控制面是 unix socket, 交给 corps.sh status 去解析路径并探测
 # (路径规则只在它那一处)。不致命: 首次安装还没配 bot 凭证时 daemon 起不来是预期的。
 if [[ "$COMPONENT" == "daemon" ]]; then
   up=0
   for _ in $(seq 1 30); do
-    bash "$REPO/cli/wezard.sh" status >/dev/null 2>&1 && { up=1; break; }
+    bash "$REPO/cli/corps.sh" status >/dev/null 2>&1 && { up=1; break; }
     sleep 1
   done
   if (( up )); then echo "[install] daemon answering on its control socket"
-  else echo "[install] WARNING: daemon not answering on its control socket yet — 'wezard status' / 'wezard logs'" >&2; fi
+  else echo "[install] WARNING: daemon not answering on its control socket yet — 'corps status' / 'corps logs'" >&2; fi
 fi
 
-echo "[install] $COMPONENT done. Logs at $HOME_DIR/.wezard/"
+echo "[install] $COMPONENT done. Logs at $CORPS_DIR/"

@@ -1,8 +1,8 @@
 // 共享记忆的整理者 —— 群 / 工作区记忆唯一的写入者 (人除外)。
 //
 // 它不是一个常驻 wizard, 也不是一条定时任务: daemon 开机就挂一个内部定时器, 每轮
-// 看收件箱有没有提议, 有才起一个白板 wizard 去合并, 合并完即收。整理不放进管家
-// (default wizard) 的上下文 —— 管家的上下文只留给名册和分派; 这是 Letta 的 sleep-time
+// 看收件箱有没有提议, 有才起一个白板 wizard 去合并, 合并完即收。整理不放进领主
+// (default wizard) 的上下文 —— 领主的上下文只留给名册和分派; 这是 Letta 的 sleep-time
 // agent 与主 agent 分开的同一个理由: 在线的那个不该被后台活拖慢。
 //
 // 不走 tasks.ts 是因为它不是谁排的日程: 任务会出现在 list_tasks / 日程里, 放枪要发
@@ -64,7 +64,7 @@ const pairLines = (root: string, refsOf?: RefsOf) => (f: string): string[] => {
 };
 
 export const stewardPrompt = (root: string, files: readonly string[], refsOf?: RefsOf): string => [
-  "整理 wezard 的共享记忆。下面每一行是一对 收件箱 → 记忆 md; 收件箱一行一条别的 wizard 提交的提议 (json: at 时刻, by 提议者, note 要记住的一句, forget 要删掉的那条里的一个子串):",
+  "整理 corps 的共享记忆。下面每一行是一对 收件箱 → 记忆 md; 收件箱一行一条别的成员提交的提议 (json: at 时刻, by 提议者, note 要记住的一句, forget 要删掉的那条里的一个子串):",
   ...files.flatMap(pairLines(root, refsOf)),
   "",
   "md 不存在就新建。对每一对:",
@@ -78,7 +78,7 @@ export const stewardPrompt = (root: string, files: readonly string[], refsOf?: R
 /** 私聊信封: 这一轮不属于任何群, 回复哪儿也不发。 */
 export const stewardEnvelope = (channel: string): string =>
   renderReminder(envelopeAttrs.task(STEWARD_ID, channel), [
-    "这一轮是守护进程内建的共享记忆整理放进来的, 不属于任何 room、没有人在等 —— 照常执行, 回复只留在 rolepage, 不要 notify 或给任何 wizard 开 duty。",
+    "这一轮是守护进程内建的共享记忆整理放进来的, 不属于任何 room、没有人在等 —— 照常执行, 回复只留在 rolepage, 不要 notify 或给任何成员开 duty。",
   ]);
 
 // ── 边界 IO ────────────────────────────────────────────────────────

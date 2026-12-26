@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
@@ -24,7 +25,8 @@ if (!chromium) {
 }
 
 const SHELL = readFileSync(join(root, "tests", "fixture-room-graph.html"), "utf8");
-const APP = readFileSync(join(root, "web", "chat.js"), "utf8");
+// 与线上同一份脚本: chatScript() = 注入的 WZ + web/chat.js (chat.js 取默认头像要靠 WZ.tierEmoji); TS 借 tsx 跑一次拿正文。
+const APP = execFileSync(process.execPath, ["--import", "tsx", "-e", 'import { chatScript } from "./shared/chat-render.ts"; process.stdout.write(chatScript().body);'], { cwd: root, encoding: "utf8", maxBuffer: 16 << 20 });
 
 const A = "w" + "1".padStart(12, "0"), G = "chat:wrG", ROLE = "chat:wrG#a", T0 = Date.now() - 3600_000;
 const who = () => ({ kind: "wizard", id: A });
@@ -35,7 +37,16 @@ const mkMsg = (seq) => ({
 // 服务端一页 = 最近 60 条: 每来一个 /api/room 请求就多一条新消息, 最老的那条被挤出窗口。
 const live = Array.from({ length: 60 }, (_, i) => mkMsg(i + 1));
 let polls = 0;
-const roomFact = () => ({ id: G, kind: "wecom-group", title: "", bound: true, host: who(), members: [{ who: who(), name: "alice", via: "founder", since: 1, ord: 1, host: true }], openDuties: 0, last: { seq: live[live.length - 1].seq, at: live[live.length - 1].at } });
+// 服务端下发的 room 分类 (shared/room-class.ts) 的夹具版: 旧 kind 值 → { kind(语义), transport, kindLabel, kindShort }。
+const SEM = {
+  "wecom-group": { kind: "group", transport: "wecom", kindLabel: "企微群", kindShort: "群" },
+  "wecom-dm": { kind: "direct", transport: "wecom", kindLabel: "企微单聊", kindShort: "单聊" },
+  "topic-post": { kind: "thread", transport: "wecom", kindLabel: "帖子", kindShort: "帖子" },
+  channel: { kind: "container", transport: "wecom", kindLabel: "频道", kindShort: "群" },
+  dm: { kind: "dm", kindLabel: "成员两人会话", kindShort: "room" },
+  adhoc: { kind: "adhoc", kindLabel: "临时多人 room", kindShort: "room" },
+};
+const roomFact = () => ({ id: G, ...SEM["wecom-group"], title: "", bound: true, host: who(), members: [{ who: who(), name: "alice", via: "founder", since: 1, ord: 1, host: true }], openDuties: 0, last: { seq: live[live.length - 1].seq, at: live[live.length - 1].at } });
 const WORLD = { ok: true, at: Date.now(), base: G, self: ROLE, rooms: [roomFact()], uidTargets: { [A]: ROLE }, nodes: [{ target: ROLE, kind: "wizard", uid: A, name: "alice", label: "alice", base: G, tag: "a", chat: "群G", busy: false, alive: true, lastTs: T0 + 60000, rels: [] }], plans: [], schedules: [], channels: [], chatNames: { [G]: "群G" }, names: { [A]: "alice" }, humanNames: {}, degraded: false };
 const CARD = { ok: true, at: Date.now(), role: { id: ROLE, kind: "wizard", name: "alice", label: "alice", description: "", cwd: "/w", alive: true, busy: false, clones: [], spawns: [] }, uid: A, ledger: true, sessions: [], session: "all", plans: [], schedules: [], stats: undefined, charter: null };
 

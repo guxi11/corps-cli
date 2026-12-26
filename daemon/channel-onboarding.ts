@@ -1,4 +1,4 @@
-// 频道引导 (人 2026-11-23 拍板: 「频道没有管家就该由 guide 接待并走引导绑定」)。
+// 频道引导 (人 2026-11-23 拍板: 「频道没有领主就该由 guide 接待并走引导绑定」)。
 //
 // 与群引导 (onboarding.ts / inbound.ts guideGate) 同构, 差别只在入口: 群是「bot 被拉进群,
 // 第一条人话进 guideGate」, 频道没有这个时刻 —— 频道里的 room 由第一条帖子事件才诞生, 而且每一条
@@ -13,13 +13,14 @@
 // 三条硬口径:
 //   ① 引导期不建 perceptron —— shared/room.ts 的唤醒规则「有 perceptron 只唤醒它」会把每一条
 //      没点名的人话从引导化身手里抢走, 引导就再也接不到话。
-//   ② 引导是**频道**粒度: 一个频道一个管家、一条引导。topic room 在绑定前没有 host (人话归引导),
-//      绑定后由管家每个 room 各坐一个实例 (settleBoundChannel)。
+//   ② 引导是**频道**粒度: 一个频道一个领主、一条引导。topic room 在绑定前没有 host (人话归引导),
+//      绑定后由领主每个 room 各坐一个分身 (settleBoundChannel)。
 //   ③ 绑定落 wrc.channel.steward.<topic_id> (bindSteward 经 channelOf 认频道, channel-posts
 //      的 learnChannel 保证未配对过帖子的频道也认得出), 落定后对引导所在的每个 topic room 做
-//      guideHandoffOps, 各 room 坐本 room 的 steward 实例当 host。
+//      guideHandoffOps, 各 room 坐本 room 的 steward 分身当 host。
 import type { Config } from "../shared/config.js";
 import { DAEMON, leaveOps, whoKey, type Draft, type RoomOp, type RoomState, type Who } from "../shared/room.js";
+import { channelBaseOf } from "../shared/topic-room.js";
 import { channelOf } from "./channel-posts.js";
 import { needsOnboarding, guideTargetOf, type OnboardingStore } from "./onboarding.js";
 import type { WizardStore } from "./wizard.js";
@@ -29,7 +30,7 @@ import type { WizardStore } from "./wizard.js";
  *  按老路走)。注意它只是引导 / 绑定的状态键, 不是 room。 */
 export const channelKeyOf = (cfg: Config, room: string): string => {
   const topic = channelOf(cfg, room);
-  return topic ? "chat:" + topic : "";
+  return topic ? channelBaseOf(topic) : "";
 };
 
 /** 未绑定频道要引导? 与群同一把尺子 (needsOnboarding), 只是 base 换成频道键。
@@ -59,11 +60,11 @@ export const channelMonitorLeaveOps = (s: RoomState, at: number): RoomOp[] =>
   [...s.members.values()].filter((m) => m.role === "monitor")
     .flatMap((m) => leaveOps(s, m.who, DAEMON, at, "频道引导期, monitor 退场"));
 
-/** 管家还不在这个 room 里就补一条 join (绑定落定 / 换绑 / boot 自愈用)。 */
+/** 领主还不在这个 room 里就补一条 join (绑定落定 / 换绑 / boot 自愈用)。 */
 export const hostJoinOps = (s: RoomState, who: Who, at: number): RoomOp[] =>
   s.members.has(whoKey(who)) ? [] : [{ op: "join", at, room: s.id, who, ord: s.nextOrd, via: "invite", by: DAEMON }];
 
-/** topic room 诞生的行: 频道已绑定 (有 host 身份在本 room 的实例) 就把它当 founder; 未绑定 / 引导期
+/** topic room 诞生的行: 频道已绑定 (有 host 身份在本 room 的分身) 就把它当 founder; 未绑定 / 引导期
  *  只开 room —— 人话此刻归引导, 绑定后落定时补 host (口径②)。 */
 export const topicRoomBirthOps = (room: string, founder: Who | undefined, at: number): RoomOp[] => [
   { op: "open", at, room, kind: "topic-post", by: DAEMON },

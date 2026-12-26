@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f6f5ef" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1411" media="(prefers-color-scheme: dark)">
+<title>corps — 人商量拍板，agent 分工干活，同一本账</title>
+<meta name="description" content="corps 把本机的 Claude Code、Codex 等 AI 编程 agent 编成一支队伍，住进你和同事已经在用的飞书群：人在群里商量拍板，agent 之间分工、派活、交代，同一本账。">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://guxi11.com/corps/">
+<meta property="og:title" content="corps — 人商量拍板，agent 分工干活，同一本账">
+<meta property="og:description" content="把本机的 AI 编程 agent 编成一支队伍，住进飞书群。">
+<meta property="og:image" content="https://guxi11.com/corps/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://guxi11.com/corps/">
+<link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
+<link rel="stylesheet" href="./styles.css">
+<script>document.documentElement.classList.add("js")</script>
+<script src="./main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top" id="top">
+  <div class="wrap">
+    <a class="brand" href="#" aria-label="corps 首页"><img src="./assets/logo.svg" width="28" height="28" alt="">corps</a>
+    <nav aria-label="主导航">
+      <a href="#how">它怎么工作</a>
+      <a href="#value">能得到什么</a>
+      <a href="#start">开始使用</a>
+    </nav>
+    <a class="gh" href="https://github.com/guxi11/corps-cli#readme">GitHub <span aria-hidden="true">↗</span></a>
+  </div>
+</header>
+
+<main id="main">
+  <!-- ───────── 首屏 ───────── -->
+  <section class="wrap hero" aria-labelledby="hero-title">
+    <div>
+      <p class="eyebrow"><span class="live" aria-hidden="true"></span>AI CODING AGENTS × 飞书</p>
+      <h1 id="hero-title">人商量拍板，<br>agent 分工干活，<br><span class="hand">同一本账。</span></h1>
+      <p class="sub">把本机的 Claude Code、Codex 等 AI 编程 agent 编成一支队伍，住进你和同事已经在用的飞书群。</p>
+      <div class="install"><span class="p" aria-hidden="true">$</span><code id="cmd">npm install -g corps-cli</code><button class="copy" id="copy" type="button" aria-label="复制安装命令">复制</button></div>
+      <p class="sr" id="copy-status" role="status" aria-live="polite"></p>
+      <div class="row"><a href="#how">看它怎么工作 ↓</a><a href="https://github.com/guxi11/corps-cli#readme">阅读文档 ↗</a></div>
+      <small>macOS / Linux · Node ≥ 20 · 不需要公网地址</small>
+    </div>
+
+    <div class="art" role="img" aria-label="示意图：群聊里提出需求，账本里记着派出去的活，危险操作弹出审批卡">
+      <div class="mock art-chat" aria-hidden="true">
+        <div class="mh"><span class="dot"></span>订单导出 · 群聊<small>示意</small></div>
+        <div class="msgs">
+          <div class="m me"><div class="av me">你</div><div class="bubble"><span class="at">@corps</span> 导出按钮点了没反应，修掉它，再补个测试。</div></div>
+          <div class="m"><div class="av st">A</div><div class="bubble"><div class="who">Ada <span class="bot">机器人</span></div>🫡 收到，派给 <span class="at">.fix</span> 去查，<span class="at">.test</span> 等它修完再补用例。</div></div>
+        </div>
+      </div>
+      <div class="mock art-ledger" aria-hidden="true">
+        <div class="mh"><span class="dot"></span>账本 · 谁欠着什么<small>DUTY</small></div>
+        <div class="dlist">
+          <div class="duty done"><b>Ada → .fix</b><span class="t">查「导出」无响应并修掉</span><span class="s">已交代 ✓</span></div>
+          <div class="duty"><b>Ada → .test</b><span class="t">补用例</span><span class="s">待交代</span></div>
+        </div>
+      </div>
+      <div class="mock art-approve" aria-hidden="true"><div class="acard"><h4>⚠️ 危险操作 · 需要确认</h4><div class="src">🫡 .fix 想要执行</div><pre>git push --force origin fix/export</pre><div class="btns"><span>❌ 拒绝</span><span class="ok hit">✅ 确认执行</span></div></div></div>
+      <span class="art-tag" aria-hidden="true">FIG. 01 / 一次派活的全貌</span>
+    </div>
+  </section>
+
+  <div class="facts rv">
+    <div class="wrap">
+      <p>和你已经在用的工具一起工作</p>
+      <ul aria-label="支持的接入端与 agent">
+        <li>飞书 / Lark</li><li>Claude Code</li><li>Codex</li><li>CodeBuddy</li><li>claude-internal</li><li>tclaude</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ───────── 01 它怎么工作 ───────── -->
+  <section class="section band" id="how" aria-labelledby="how-title">
+    <div class="wrap">
+      <div class="head rv">
+        <p class="eyebrow"><b>01</b> / HOW IT WORKS</p>
+        <h2 id="how-title">一句话进群，<br>一支队伍接活。</h2>
+        <p class="lead">人在群里说需求，领主派给对口的成员，危险操作先过你的眼，干完回来交代。点一下步骤，看每一环发生了什么。</p>
+      </div>
+
+      <div id="demo" class="rv">
+        <div class="steps" role="group" aria-label="演示步骤">
+          <button class="step" type="button" data-s="0"><span class="n">01</span><strong>提需求</strong><span class="d">人在群里说一句话</span><i></i></button>
+          <button class="step" type="button" data-s="1"><span class="n">02</span><strong>领主派活</strong><span class="d">派给对口的成员，账本记下</span><i></i></button>
+          <button class="step" type="button" data-s="2"><span class="n">03</span><strong>过人眼</strong><span class="d">危险操作先推审批卡</span><i></i></button>
+          <button class="step" type="button" data-s="3"><span class="n">04</span><strong>成员交代</strong><span class="d">干完回来，一个接一个</span><i></i></button>
+          <button class="step" type="button" data-s="4"><span class="n">05</span><strong>账本清零</strong><span class="d">派出去的活，都有交代</span><i></i></button>
+        </div>
+        <div class="stage">
+          <div class="mock chat-box">
+            <div class="mh"><span class="dot"></span>订单导出 · 群聊<small>示意 · 非真实群</small></div>
+            <div class="chat-body" id="chat" tabindex="0" aria-label="示意群聊"><div class="msgs" id="msgs"></div></div>
+            <div class="composer">@ 机器人，或直接叫 <code>.名字</code></div>
+          </div>
+          <div class="side">
+            <div class="mock graph">
+              <div class="mh">谁在和谁说话<small>关系图</small></div>
+              <svg viewBox="0 0 360 200" role="img" aria-label="人、领主 Ada、成员 fix 与 test 的关系图">
+                <path id="e-hs" class="edge" d="M62 100 H128"/>
+                <path id="e-sf" class="edge" d="M184 88 C230 66 252 52 288 50"/>
+                <path id="e-st" class="edge" d="M184 112 C230 134 252 148 288 150"/>
+                <g id="n-h" class="node"><circle cx="40" cy="100" r="24"/><text class="ic" x="40" y="106" style="fill:var(--blue);font-weight:600">你</text><text x="40" y="140">你</text></g>
+                <g id="n-s" class="node"><circle cx="156" cy="100" r="28"/><text class="ic" x="156" y="107" style="fill:var(--gold);font-weight:600">A</text><text x="156" y="144">Ada · 领主 👑</text></g>
+                <g id="n-f" class="node"><circle cx="312" cy="50" r="24"/><text class="ic" x="312" y="57" style="fill:var(--brand);font-weight:600">F</text><text x="312" y="90">.fix</text></g>
+                <g id="n-t" class="node"><circle cx="312" cy="150" r="24"/><text class="ic" x="312" y="157" style="fill:var(--violet);font-weight:600">T</text><text x="312" y="190">.test</text></g>
+              </svg>
+            </div>
+            <div class="mock">
+              <div class="mh">账本 · 谁欠着什么<small>DUTY</small></div>
+              <div class="dlist" id="ledger"><div class="empty">还没有人欠着什么。</div></div>
+            </div>
+            <p class="sum" id="sum" role="status" aria-live="polite"></p>
+          </div>
+        </div>
+        <div class="ctl"><button id="pp" type="button">⏸ 暂停</button><button id="rp" type="button">↺ 重播</button></div>
+      </div>
+      <noscript><p class="empty">演示需要 JavaScript：人提需求 → 领主 Ada 派给 .fix 与 .test → .fix 要强推分支，先弹审批卡，人点确认 → 两人先后交代，账本清零。</p></noscript>
+    </div>
+  </section>
+
+  <!-- ───────── 02 能得到什么 ───────── -->
+  <section class="section wrap" id="value" aria-labelledby="value-title">
+    <div class="head rv">
+      <p class="eyebrow"><b>02</b> / WHAT YOU GET</p>
+      <h2 id="value-title">不是又一个聊天窗口，<br>是一支能协作的队伍。</h2>
+      <p class="lead">就算你就坐在电脑前，用 corps 组织工作，也比守着几个终端窗口顺手。</p>
+    </div>
+
+    <article class="val rv">
+      <div class="copy-col">
+        <p class="no">I.</p>
+        <h3>人的协作：群，就是工作台。</h3>
+        <p class="t">几个人在同一个群里提需求、追进度、拍板。每条回复都署名 🫡 名字，<code>.名字</code> 就能点它；谁在替谁干什么，一眼看清。</p>
+        <div class="chips"><span class="chip">署名回复</span><span class="chip">点名 .name</span><span class="chip">话题群</span></div>
+      </div>
+      <div class="vis"><div class="mock" aria-label="示意：两个人在群里分别找两个成员">
+        <div class="mh"><span class="dot"></span>订单导出 · 群聊<small>示意</small></div>
+        <div class="msgs">
+          <div class="m me"><div class="av me">你</div><div class="bubble"><span class="at">.fix</span> 看下这个报错，线上订单页白屏。</div></div>
+          <div class="m"><div class="av fix">F</div><div class="bubble"><div class="who">fix <span class="bot">机器人</span></div>🫡 收到，先看最近一次发布的改动。</div></div>
+          <div class="m me"><div class="av" style="background:#c8512b">小</div><div class="bubble"><span class="at">.test</span> 把回归跑一遍，结果贴群里。</div></div>
+          <div class="m"><div class="av test">T</div><div class="bubble"><div class="who">test <span class="bot">机器人</span></div>🫡 在跑，预计 5 分钟。</div></div>
+        </div>
+      </div></div>
+    </article>
+
+    <article class="val flip rv">
+      <div class="copy-col">
+        <p class="no">II.</p>
+        <h3>agent 的协作：派出去的活，不用守着。</h3>
+        <p class="t">每个成员有名字、职责和记忆。没点名的话由领主接，自己答，或派给对口的人。对方干完会回来交代；没交代的活，账本里一直记着。</p>
+        <div class="chips"><span class="chip">领主派活</span><span class="chip">交代才算完</span><span class="chip">克隆分工</span></div>
+      </div>
+      <div class="vis"><div class="mock" aria-label="示意：账本里的几条 duty">
+        <div class="mh">账本 · 订单导出<small>DUTY</small></div>
+        <div class="dlist">
+          <div class="duty done"><b>Ada → .fix</b><span class="t">查「导出」无响应并修掉 · commit a1b2c3d</span><span class="s">已交代 ✓</span></div>
+          <div class="duty done"><b>Ada → .test</b><span class="t">补用例 · 2 个，全绿</span><span class="s">已交代 ✓</span></div>
+          <div class="duty"><b>Ada → .docs</b><span class="t">更新导出功能的使用说明</span><span class="s">待交代</span></div>
+          <div class="duty wait"><b>Ada → .release</b><span class="t">发 patch 版本（等 .docs 交代后开工）</span><span class="s">等前置</span></div>
+        </div>
+      </div></div>
+    </article>
+
+    <article class="val rv">
+      <div class="copy-col">
+        <p class="no">III.</p>
+        <h3>看得清：每个成员，都有一页。</h3>
+        <p class="t">说了什么、每一轮怎么做的、和谁说过话、计划到哪一步，都在它自己的页面里，不用去翻终端。</p>
+        <div class="chips"><span class="chip">rolepage</span><span class="chip">过程可展开</span><span class="chip">关系图</span></div>
+      </div>
+      <div class="vis"><div class="mock rp" aria-label="示意：成员页面，左侧是会话列表，右侧是消息与可展开的过程">
+        <aside><div class="h">ROOMS</div><div class="i on">订单导出 <span class="u">2</span></div><div class="i">Ada ↔ .test</div><div class="i">周报 · 定时</div></aside>
+        <main>
+          <div class="mh">Ada ↔ .fix<small>示意</small></div>
+          <div class="msgs">
+            <div class="m me"><div class="bubble">派：查「导出」按钮无响应并修掉</div></div>
+            <div class="m"><div class="bubble"><div class="proc"><div class="ph">过程 · 4 次工具调用</div><div class="l"><span>Read src/export.ts</span><span>0.3s</span></div><div class="l"><span>Grep "await" …</span><span>0.2s</span></div><div class="l"><span>Edit src/export.ts</span><span>0.1s</span></div><div class="l"><span>Bash npm test</span><span>8.4s</span></div></div>找到了：漏了一个 <code>await</code>，已改，测试通过。</div></div>
+          </div>
+          <div class="usage"><span>模型 <b>Opus · high</b></span><span>轮次 <b>3</b></span><span>上下文 <b>38k</b></span></div>
+        </main>
+      </div></div>
+    </article>
+
+    <article class="val flip rv">
+      <div class="copy-col">
+        <p class="no">IV.</p>
+        <h3>把关：危险操作，先过你的眼。</h3>
+        <p class="t">强推、<code>DROP</code>、删数据卷、敏感路径，先推一张审批卡等你点。想每次调用都问，对它说一句话就收紧；想全放行，也是一句话。</p>
+        <div class="chips"><span class="chip">审批卡</span><span class="chip">三档可切</span><span class="chip">一句话收紧</span></div>
+      </div>
+      <div class="vis"><div class="mock guard" aria-label="示意：审批档位与危险名单">
+        <div class="acard"><h4>⚠️ 危险操作 · 需要确认</h4><div class="src">🫡 .fix 想要执行</div><pre>DROP TABLE orders_backup;</pre><div class="btns"><span>❌ 拒绝</span><span class="ok">✅ 确认执行</span></div></div>
+        <div class="seg" role="img" aria-label="审批档位：danger（默认）、all、skip_all"><span class="on">danger · 默认</span><span>all</span><span>skip_all</span></div>
+        <p>默认只拦危险名单；<code>all</code> 每次调用都问；<code>skip_all</code> 全放行。</p>
+        <div class="danger-list"><span>git push --force</span><span>DROP TABLE</span><span>删数据卷</span><span>敏感路径</span></div>
+      </div></div>
+    </article>
+
+    <div class="more rv">
+      <ul aria-label="更多能力"><li>定时任务</li><li>说人话改配置</li><li>个人克隆 .me</li><li>话题群</li><li>图片与文件</li><li>多 CLI 后端</li></ul>
+      <a href="https://github.com/guxi11/corps-cli/blob/main/docs/usage.md">全部用法 ↗</a>
+    </div>
+  </section>
+
+  <!-- ───────── 03 开始使用 ───────── -->
+  <section class="section start" id="start" aria-labelledby="start-title">
+    <div class="wrap">
+      <div class="head rv">
+        <p class="eyebrow"><b>03</b> / GET STARTED</p>
+        <h2 id="start-title">三步，让队伍到岗。</h2>
+        <p class="lead">需要 macOS / Linux、Node ≥ 20、<code>tmux</code>，以及任一种 agent CLI（Claude Code / Codex / CodeBuddy 等）。</p>
+      </div>
+      <div class="install rv"><span class="p" aria-hidden="true">$</span><code id="cmd2">npm install -g corps-cli &amp;&amp; corps init</code><button class="copy" id="copy2" type="button" aria-label="复制安装并初始化命令">复制</button></div>
+      <ol class="rv">
+        <li><span class="n">STEP 01</span><h3>建飞书应用</h3><p>开放平台新建企业自建应用，开启「机器人」，事件与回调选「长连接」，发布并把机器人拉进群。</p></li>
+        <li><span class="n">STEP 02</span><h3>安装并初始化</h3><p>按提示选「飞书」、填 App ID / Secret、选要用的 agent CLI。其余自动完成。</p><pre>npm install -g corps-cli
+corps init</pre></li>
+        <li><span class="n">STEP 03</span><h3>认领并开聊</h3><p>在飞书里单聊机器人，发出 <code>init</code> 打印的一次性暗号，成为第一位授权者。然后说句话，成员就位。</p><pre>你: hi
+🫡 Ada：在，要做什么？</pre></li>
+      </ol>
+      <div class="cta rv">
+        <a class="btn primary" href="https://github.com/guxi11/corps-cli#readme">阅读完整文档 <span aria-hidden="true">↗</span></a>
+        <a class="btn ghost" href="https://github.com/guxi11/corps-cli/blob/main/docs/transports.md#2-飞书自建应用">飞书应用配置清单 <span aria-hidden="true">↗</span></a>
+        <a class="btn ghost" href="https://github.com/guxi11/corps-cli/blob/main/docs/migrate-from-wezard.md">从 wezard 迁移 <span aria-hidden="true">↗</span></a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="#"><img src="./assets/logo.svg" width="24" height="24" alt="">corps</a>
+    <span>MIT · © guxi11</span>
+    <nav aria-label="页脚">
+      <a href="https://github.com/guxi11/corps-cli#readme">GitHub</a>
+      <a href="https://www.npmjs.com/package/corps-cli">npm</a>
+      <a href="https://github.com/guxi11/corps-cli/blob/main/docs/members.md">成员与协作</a>
+      <a href="https://github.com/guxi11/corps-cli/blob/main/CHANGELOG.md">更新日志</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

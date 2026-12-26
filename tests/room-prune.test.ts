@@ -1,4 +1,4 @@
-// room-prune: chat room 的成员清理规则 (host / duty / 近期发言 / 默认身份 / 管家 / 订阅 保留,
+// room-prune: chat room 的成员清理规则 (host / duty / 近期发言 / 默认身份 / 领主 / 订阅 保留,
 // 迁移带进来的历史实例与名册已无记录的 uid 离开)。
 import assert from "node:assert/strict";
 import { applyOp, foldRoom, msgIdOf, openDuties, roomHost, type MsgRow, type RoomState, type Who } from "../shared/room.js";
@@ -10,8 +10,8 @@ const HOUR = 3600_000;
 const ROOM = "chat:wrTESTPRUNE0000000000000000000000";
 
 const mk = (members: Who[]): RoomState => {
-  const s = foldRoom(ROOM, [{ op: "open", at: T0, room: ROOM, kind: "wecom-group", by: { kind: "daemon", id: "wezard" } }]);
-  members.forEach((who, i) => applyOp(s, { op: "join", at: T0 + i, room: ROOM, who, ord: s.nextOrd, via: "migrate", by: { kind: "daemon", id: "wezard" } }));
+  const s = foldRoom(ROOM, [{ op: "open", at: T0, room: ROOM, kind: "wecom-group", by: { kind: "daemon", id: "corps" } }]);
+  members.forEach((who, i) => applyOp(s, { op: "join", at: T0 + i, room: ROOM, who, ord: s.nextOrd, via: "migrate", by: { kind: "daemon", id: "corps" } }));
   return s;
 };
 const msg = (s: RoomState, author: Who, at: number, extra: Partial<MsgRow> = {}): void => {
@@ -34,7 +34,7 @@ const recs = new Map<string, { target: string; name: string }>([
 ]);
 const ctx = (now: number, stewardUid?: string): PruneCtx => ({ now, keepRecentMs: 48 * HOUR, stewardUid, rec: (u) => recs.get(u) });
 
-// ① 成员盘: 默认身份 / 近期 / duty / 订阅 / 管家 保留; 迁移的旧实例与名册无记录者离开
+// ① 成员盘: 默认身份 / 近期 / duty / 订阅 / 领主 保留; 迁移的旧实例与名册无记录者离开
 {
   const s = mk([hostW, defaultW, recentW, dutyW, staleW, ghost, watchW, stewardW, human]);
   msg(s, human, T0 + 10);
@@ -47,13 +47,13 @@ const ctx = (now: number, stewardUid?: string): PruneCtx => ({ now, keepRecentMs
   const kept = new Map(p.keep.map((k) => [k.who.id, k.why]));
   const dropped = p.drop.map((d) => d.who.id);
   assert.equal(p.before, 9);
-  assert.deepEqual([...kept.keys()].sort(), [defaultW.id, hostW.id, recentW.id, dutyW.id, watchW.id, stewardW.id, human.id, "wezard"].filter((x) => x !== "wezard").sort());
+  assert.deepEqual([...kept.keys()].sort(), [defaultW.id, hostW.id, recentW.id, dutyW.id, watchW.id, stewardW.id, human.id, "corps"].filter((x) => x !== "corps").sort());
   assert.deepEqual(dropped.sort(), [staleW.id, ghost.id].sort());
   assert.equal(kept.get(hostW.id), "host");
   assert.equal(kept.get(defaultW.id), "本群默认身份");
   assert.match(kept.get(recentW.id)!, /说过话/);
   assert.match(kept.get(dutyW.id)!, /duty 1/);
-  assert.equal(kept.get(stewardW.id), "本群管家");
+  assert.equal(kept.get(stewardW.id), "本群领主");
   assert.equal(kept.get(watchW.id), "订阅中");
   assert.match(p.drop.find((d) => d.who.id === ghost.id)!.why, /名册已无此身份/);
   assert.match(p.drop.find((d) => d.who.id === staleW.id)!.why, /没在本 room 说话/);
@@ -73,7 +73,7 @@ const ctx = (now: number, stewardUid?: string): PruneCtx => ({ now, keepRecentMs
   // 调用方的 state 不被改 (pruneLeaveOps 只在克隆上 fold)
   assert.equal(s.members.size, 4);
   const after = foldRoom(ROOM, [
-    { op: "open", at: T0, room: ROOM, kind: "wecom-group", by: { kind: "daemon", id: "wezard" } },
+    { op: "open", at: T0, room: ROOM, kind: "wecom-group", by: { kind: "daemon", id: "corps" } },
     ...[...s.members.values()].map((m, i) => ({ op: "join" as const, at: T0 + i, room: ROOM, who: m.who, ord: m.ord, via: m.via, by: m.by })),
     ...s.msgs, ...ops,
   ]);

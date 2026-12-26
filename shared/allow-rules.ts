@@ -27,19 +27,20 @@ export const NEVER_RULE_ALLOW = new Set(["AskUserQuestion", "ExitPlanMode", "Ent
 // REPL 只是传输层, 档位跟着内层操作走。下钻只认 toolName === "REPL" + code 字符串:
 // 放行方向的过宽匹配是不安全的 (别的工具恰好有 code 入参会被误放行), 不像
 // danger 侧的宽匹配 (多一张卡) 是安全方向。
+import { canonServer, isOurMcpTool } from "./brand-ids.js";
 import { replBashCallCount, replBashCommands, replToolNames } from "./repl-script.js";
 
-// wezard 自家 MCP server 的内置豁免。wizard 经 mcp wezard 发的都是对守护进程的回环
+// corps (旧名 wezard) 自家 MCP server 的内置豁免。wizard 经 mcp corps 发的都是对守护进程的回环
 // 指令 (chat_ask / room_read / spawn_wizard …), 没有执行面 —— 每条都发审批卡是纯噪
-// 声 (实战: 「审核 mcp_wezard.delegate 未在白名单」)。默认 allowRules 会被用户一写
+// 声 (实战: 「审核 mcp_corps.delegate 未在白名单」)。默认 allowRules 会被用户一写
 // 整份覆盖, 光靠默认项会丢, 所以豁免内置在判定层短路, 不依赖任何规则。
-// 两种命名形态都认: Claude 式 mcp__wezard__tool 与 CodeBuddy 式 mcp_wezard.tool;
-// 但只豁免 wezard 这一个 server —— mcp__wezard2__x / mcp_wezard_extra.y 不沾光。
+// 两种命名形态 × 三代 server 名都认 (旧 pane 在 respawn 前仍是旧名): Claude 式 mcp__corps__tool /
+// mcp__wezard__tool 与 CodeBuddy 式 mcp_<server>.tool;
+// 但只豁免这几个 server —— mcp__corps2__x / mcp_wezard_extra.y 不沾光 (见 shared/brand-ids.ts)。
 // 层级与 allowRules 同层: deny / ask / 危险名单 / 自改配置守卫都排在它之上 (见
-// approval.ts 的判定顺序), 用户显式写的 deny/ask 对 wezard 工具照常优先。
-export const WEZARD_MCP_BUILTIN = "builtin:mcp__wezard";
-export const isWezardMcpTool = (name: string): boolean =>
-  name.startsWith("mcp__wezard__") || /^mcp_wezard\.[A-Za-z0-9_]/.test(name);
+// approval.ts 的判定顺序), 用户显式写的 deny/ask 对 corps 工具照常优先。
+export const CORPS_MCP_BUILTIN = "builtin:mcp__corps";
+export const isCorpsMcpTool = isOurMcpTool;
 
 const replCodeOf = (toolInput: unknown): unknown =>
   toolInput && typeof toolInput === "object"
@@ -50,16 +51,16 @@ const replCodeOf = (toolInput: unknown): unknown =>
  *  (mcp_lisct.add_elements), 规则侧是 Claude 式 mcp__<server>__<tool> —— 两种形态都认。 */
 const replRuleNames = (name: string): string[] =>
   /^mcp_[A-Za-z0-9_]+\./.test(name)
-    ? [name, name.replace(/^mcp_([A-Za-z0-9_]+)\./, "mcp__$1__")]
-    : [name];
+    ? [name, canonServer(name.replace(/^mcp_([A-Za-z0-9_]+)\./, "mcp__$1__"))]
+    : [canonServer(name)];
 
 /** 一个内层工具名是否被裸名规则覆盖 (Bash 除外 —— 它由命令字面量逐段判)。 */
 const replNameHit = (parsed: ParsedRule[], name: string): string | undefined => {
   for (const r of parsed) {
     if (r.spec !== undefined) continue;
     for (const cand of replRuleNames(name)) {
-      if (r.tool === cand) return r.tool;
-      if (r.tool.startsWith("mcp__") && cand.startsWith(`${r.tool}__`)) return r.tool;
+      if (canonServer(r.tool) === cand) return r.tool;
+      if (r.tool.startsWith("mcp__") && cand.startsWith(`${canonServer(r.tool)}__`)) return r.tool;
     }
   }
   return undefined;
@@ -82,8 +83,8 @@ const replVerdict = (parsed: ParsedRule[], bashSpecs: Array<string | undefined>,
   for (const name of names) {
     if (name === "Bash") continue; // 由命令字面量逐段判
     if (NEVER_RULE_ALLOW.has(name)) return { allowed: false, reason: { kind: "never_allow", tool: name } };
-    // wezard 自家 MCP 的内层调用走内置豁免, 不依赖规则 (同 evaluateAllow 顶层的直连短路)
-    const hit = isWezardMcpTool(name) ? WEZARD_MCP_BUILTIN : replNameHit(parsed, name);
+    // corps 自家 MCP 的内层调用走内置豁免, 不依赖规则 (同 evaluateAllow 顶层的直连短路)
+    const hit = isCorpsMcpTool(name) ? CORPS_MCP_BUILTIN : replNameHit(parsed, name);
     if (!hit) return { allowed: false, reason: { kind: "tool_not_listed", tool: name } };
     hits.push(hit);
   }
@@ -326,12 +327,12 @@ export const evaluateAllow = (
   if (NEVER_RULE_ALLOW.has(toolName)) {
     return { allowed: false, reason: { kind: "never_allow", tool: toolName } };
   }
-  // wezard 自家 MCP 工具内置放行 —— 在 no_rules 之前: 零规则配置下也生效 (这正是
+  // corps 自家 MCP 工具内置放行 —— 在 no_rules 之前: 零规则配置下也生效 (这正是
   // 内置短路的意义: 用户重写 allowRules 不会把它丢掉)
-  if (isWezardMcpTool(toolName)) {
-    return { allowed: true, hits: [WEZARD_MCP_BUILTIN] };
+  if (isCorpsMcpTool(toolName)) {
+    return { allowed: true, hits: [CORPS_MCP_BUILTIN] };
   }
-  // 空规则 (用户没在用白名单模式) 时 REPL 仍要判一层: 内层全为 wezard 豁免调用
+  // 空规则 (用户没在用白名单模式) 时 REPL 仍要判一层: 内层全为 corps 豁免调用
   // 则放行 —— 内置短路不依赖默认规则存在; 其余内层照旧报 no_rules (不提示)。
   if (rules.length === 0) {
     if (toolName === "REPL") {
@@ -372,11 +373,13 @@ export const evaluateAllow = (
     // code 解不出 → 落到下面的名字判定 (REPL 未列 → tool_not_listed, 同现状)
   }
 
+  // 规则与工具名的 server 段各自归一后再比 (旧规则 mcp__wezard__x 匹配新 pane 的 mcp__corps__x, 反之亦然)。
+  const tn = canonServer(toolName);
   for (const r of parsed) {
     if (r.spec !== undefined) continue; // 非 Bash 工具不支持 specifier
-    if (r.tool === toolName) return { allowed: true, hits: [r.tool] };
+    if (canonServer(r.tool) === tn) return { allowed: true, hits: [r.tool] };
     // MCP server 级规则: "mcp__server" 覆盖 "mcp__server__*"
-    if (r.tool.startsWith("mcp__") && toolName.startsWith(`${r.tool}__`)) {
+    if (r.tool.startsWith("mcp__") && tn.startsWith(`${canonServer(r.tool)}__`)) {
       return { allowed: true, hits: [r.tool] };
     }
   }
@@ -443,10 +446,11 @@ export const ruleMatchesAny = (
     }
   }
 
+  const tn = canonServer(toolName);
   for (const r of parsed) {
     if (r.spec !== undefined) continue;
-    if (r.tool === toolName) return r.tool;
-    if (r.tool.startsWith("mcp__") && toolName.startsWith(`${r.tool}__`)) return r.tool;
+    if (canonServer(r.tool) === tn) return r.tool;
+    if (r.tool.startsWith("mcp__") && tn.startsWith(`${canonServer(r.tool)}__`)) return r.tool;
   }
   return undefined;
 };
@@ -525,13 +529,13 @@ export const alwaysAllowRulesFor = (
     }
     for (const name of names) {
       if (name === "Bash" || NEVER_RULE_ALLOW.has(name)) continue;
-      // wezard 内层已内置豁免, 不为它生成规则 (存了也是永不命中的死规则)
-      if (isWezardMcpTool(name)) continue;
+      // corps 内层已内置豁免, 不为它生成规则 (存了也是永不命中的死规则)
+      if (isCorpsMcpTool(name)) continue;
       // 规则侧形态: MCP 内层写作 server.tool, 生成 Claude 式 mcp__server__tool
       const cands = replRuleNames(name);
       const canonical = cands[cands.length - 1] ?? name;
       if (existingParsed.some((r) => r.spec === undefined
-        && (r.tool === canonical || (r.tool.startsWith("mcp__") && canonical.startsWith(`${r.tool}__`)))
+        && (canonServer(r.tool) === canonical || (r.tool.startsWith("mcp__") && canonical.startsWith(`${canonServer(r.tool)}__`)))
       )) continue;
       rules.push(canonical);
     }

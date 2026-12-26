@@ -24,10 +24,10 @@ import type { DeliveryBatch, ShortIdLog } from "./short-id-log.js";
 import type { DeliveryEvent } from "./delivery-log.js";
 import { sleep } from "../shared/std.js";
 import { STATUS_GUIDE } from "../shared/room-overdue.js";
-import { parseTopicRoomId } from "../shared/topic-room.js";
+import { parseThreadRoomId } from "../shared/topic-room.js";
 
 /** gone = 目标没有任何会话绑定 (stop_wizard end / /kill 丢掉了它): 重试也贴不进去, 要有人重生或改派。
- *  唯一例外是先过 coldStart (帖子 / 频道 room 只落记录的实例, 第一次唤醒时由它起会话)。
+ *  唯一例外是先过 coldStart (帖子 / 频道 room 只落记录的分身, 第一次唤醒时由它起会话)。
  *  modal = 目标停在 CLI 原生确认框上, 注入会被拒 (不能替你点掉框)。 */
 export type PasteResult = "ok" | "uncertain" | "failed" | "gone" | "modal";
 /** 投递失败 (failed / gone / modal) 按 (uid, room, msg) 退避 + 上限: 第 n 次失败后等 base × 2^(n-1)
@@ -44,7 +44,7 @@ export interface HubPorts {
   now?: () => number;
   /** uid → 现在的 target 与名字 (投递 / 渲染那一刻现查)。 */
   wizardOf: (uid: string) => { target: string; name: string; parentUid?: string } | undefined;
-  /** 名字渲染: wizard → .名字, 人 → userid (或人名), daemon → wezard。 */
+  /** 名字渲染: wizard → .名字, 人 → userid (或人名), daemon → corps。 */
   nameOf: (w: Who) => string;
   roomLabel: (room: string) => string;
   /** 绑定 room 的镜像出站 (§3a)。cover = 被这一行覆盖占位气泡的那条人话行。
@@ -67,14 +67,14 @@ export interface HubPorts {
   interrupt: (target: string) => Promise<void>;
   /** `tail` = 这次唤醒要挂的提醒尾巴 (见 tailOf); pane 放行之后才由 injectText 渲染。 */
   paste: (target: string, text: string, tail?: WakeTail) => Promise<PasteResult>;
-  /** `paste` 拿到 gone 之后的一次冷启动 (帖子 / 频道 room 的实例只落记录、不预起 pane —— 第一次被
+  /** `paste` 拿到 gone 之后的一次冷启动 (帖子 / 频道 room 的分身只落记录、不预起 pane —— 第一次被
    *  唤醒时由它起会话)。返回:
    *   "started"  = 会话已起好 (newSession 已返回), 立刻重投这一批;
    *   "birthing" = 已经在起了 (出生窗口), 这次不重复 spawn, 也不写 undelivered 行, 30s 后重投;
    *   "declined" = 不该替它重生 (有过会话 / 被显式结束), 照旧按 gone 处理。
    *  不给 = 老行为 (gone 就是 gone)。 */
   coldStart?: (uid: string, target: string) => Promise<"started" | "birthing" | "declined">;
-  /** 唤醒时才挂的提醒尾巴 (管家自查 / 点名提示): 按「被唤醒的 target + 触发它的行」现算, 不写进账本行。
+  /** 唤醒时才挂的提醒尾巴 (领主自查 / 点名提示): 按「被唤醒的 target + 触发它的行」现算, 不写进账本行。
    *  只对人话触发行挂 (见 wake-tail.ts); 没有就不挂。 */
   tailOf?: (target: string, triggers: readonly MsgRow[]) => WakeTail | undefined;
   /** 有 duty 被关账之后 (任何 status, 任何来路) —— lead 摘章等对账用; 抛错不影响 append。 */
@@ -107,11 +107,11 @@ interface Owed { room: string; key: string; msg: string; asker: Who }
 interface TurnWake { rooms: Set<string>; msgs: Set<string>; replied: Set<string>; at: number }
 
 export const REMIND_TEXT = (ids: readonly string[]): string =>
-  "[wezard] 你这一轮被唤醒处理的 " + ids.join(", ") + " 还没交代 —— 终句不会送到任何人那里。用 chat_reply({re, text, status}) 交代; 不需要答就 chat_reply({re}) 记 passed。";
+  "[corps] 你这一轮被唤醒处理的 " + ids.join(", ") + " 还没交代 —— 终句不会送到任何人那里。用 chat_reply({re, text, status}) 交代; 不需要答就 chat_reply({re}) 记 passed。";
 
 /** Stop hook 拦截时给模型的话 (同一轮里接着做, 不是新的一轮)。 */
 export const STOP_TEXT = (ids: readonly string[]): string =>
-  "[wezard] 结束这一轮之前: 唤醒你的 " + ids.join(", ") + " 还没交代 —— 终句不会送到任何人那里。现在用 chat_reply({re, text, status}) 交代 (" + STATUS_GUIDE + "; 不需要答就 chat_reply({re}) 记 passed), 然后再结束。";
+  "[corps] 结束这一轮之前: 唤醒你的 " + ids.join(", ") + " 还没交代 —— 终句不会送到任何人那里。现在用 chat_reply({re, text, status}) 交代 (" + STATUS_GUIDE + "; 不需要答就 chat_reply({re}) 记 passed), 然后再结束。";
 
 /** 判忙多久算「不是这一轮」: 正常一轮的收口在秒级到分钟级, 5 分钟还贴不进去就只可能是
  *  探测误判或会话本身卡住 (2026-11-27 实测: 一次 handoff 卡死连带 5 条唤醒静默 12 分钟,
@@ -317,9 +317,9 @@ export const createRoomHub = (p: HubPorts) => {
       const h8 = roomHash(room);
       // 房头: 默认 #hash8 + 一个字标记 (群 / 单 / 私 / 临) —— 全 id 47 字符太贵; 只在 hash 撞车时
       // 退回全 id (反查、寻址、账本一律仍用全 id, 这里只是渲染)。
-      const ref = p.store.hashAmbiguous(h8) ? "(" + room + ")" : "#" + h8 + " " + roomMark(room);
+      const ref = p.store.hashAmbiguous(h8) ? "(" + room + ")" : "#" + h8 + " " + roomMark(room, s.kind);
       // 频道帖子 room: 头上补 topic=<频道 id> —— read_channel 翻频道历史要它 (频道没有 room, id 里才有)。
-      const topicTag = parseTopicRoomId(room) ? " · topic=" + parseTopicRoomId(room)!.channel : "";
+      const topicTag = parseThreadRoomId(room) ? " · topic=" + parseThreadRoomId(room)!.channel : "";
       const head = "【" + label + "】" + ref + topicTag + (again?.has(room) ? " · 上次投递不确定, 下面可能有你已读过的" : "") + (u.more ? " · 更早还有 " + u.more + " 条没列, 用 room_read 翻" : "");
       const lines = u.rows.map((r) => renderMsgLine(r, names, triggers.some((t) => t.id === r.id) ? 100_000 : 500, h8));
       noteShown(room, u.rows);
@@ -423,7 +423,7 @@ export const createRoomHub = (p: HubPorts) => {
           if (!state(room)) continue;
           append(room, {
             author: DAEMON, kind: "system", origin: "daemon",
-            text: "[wezard] " + p.nameOf({ kind: "wizard", id: uid }) + " 判忙已 " + Math.round(stuckMs / 60_000)
+            text: "[corps] " + p.nameOf({ kind: "wizard", id: uid }) + " 判忙已 " + Math.round(stuckMs / 60_000)
               + " 分钟, 唤醒 (" + msgs.join(", ") + ") 一直投不进去 —— 已强制 Esc 后投递; 若它仍不动, 用 spawn_wizard 同名重生它",
           });
         }
@@ -440,7 +440,7 @@ export const createRoomHub = (p: HubPorts) => {
     const { text, seen, msgs, hintGiven, shown } = render(uid, rooms);
     const tail = p.tailOf?.(w.target, [...rooms.values()].flat());
     let res = await p.paste(w.target, text, tail);
-    // 帖子 / 频道 room 的实例不预起 pane: 第一次唤醒由这里冷启动, 起好再投一次。
+    // 帖子 / 频道 room 的分身不预起 pane: 第一次唤醒由这里冷启动, 起好再投一次。
     // revived = 这次 gone 不是「没有会话」的终态 (起上了 / 正在起) —— 不写 undelivered 系统行。
     let revived = false;
     if (res === "gone" && p.coldStart) {
@@ -541,10 +541,10 @@ export const createRoomHub = (p: HubPorts) => {
         const ended = p.endedOf?.(p.wizardOf(uid)?.target ?? "") ?? false;
         const name = p.nameOf(who);
         const text = kind === "modal"
-          ? "[wezard] " + name + " 停在 CLI 原生确认框等待确认, " + d.msg + " 投不进去 (" + uid + "): 请到 tmux 里处理该确认框 (或 /stop 取消当前操作) 后再试"
+          ? "[corps] " + name + " 停在 CLI 原生确认框等待确认, " + d.msg + " 投不进去 (" + uid + "): 请到 tmux 里处理该确认框 (或 /stop 取消当前操作) 后再试"
           : kind === "exhausted"
-            ? "[wezard] " + name + " 连续 " + DELIVERY_FAIL_MAX_ATTEMPTS + " 次投递失败, " + d.msg + " 投不进去 (" + uid + "): 检查它的会话 / pane 是否能恢复, 或用 spawn_wizard 同名重生 / 改派别人"
-            : "[wezard] " + name + (ended ? " 已被结束 (endedAt)" : " 没有会话")
+            ? "[corps] " + name + " 连续 " + DELIVERY_FAIL_MAX_ATTEMPTS + " 次投递失败, " + d.msg + " 投不进去 (" + uid + "): 检查它的会话 / pane 是否能恢复, 或用 spawn_wizard 同名重生 / 改派别人"
+            : "[corps] " + name + (ended ? " 已被结束 (endedAt)" : " 没有会话")
               + ", " + d.msg + " 投不进去 (" + uid + "): " + (ended ? "用 spawn_wizard 同名重生它, 或改派别人" : "用 spawn_wizard 重新起它, 或改派别人");
         append(room, {
           author: DAEMON, kind: "system", origin: "daemon", sys: "undelivered", re: [d.msg],
@@ -625,7 +625,7 @@ export const createRoomHub = (p: HubPorts) => {
     return owed;
   };
 
-  /** 已提醒过仍未交代 → 给提问者写系统行 (账本里有即不重复)。正文自带 [wezard], 镜像不再叠 (roomBubble)。 */
+  /** 已提醒过仍未交代 → 给提问者写系统行 (账本里有即不重复)。正文自带 [corps], 镜像不再叠 (roomBubble)。 */
   const escalate = (uid: string, owed: readonly Owed[]): void => {
     const who: Who = { kind: "wizard", id: uid };
     for (const o of owed.filter((x) => reminded.has(x.key))) {
@@ -635,7 +635,7 @@ export const createRoomHub = (p: HubPorts) => {
       append(o.room, {
         author: DAEMON, kind: "system", origin: "daemon", sys: "undelivered", re: [o.msg],
         ...(o.asker.kind !== "daemon" ? { to: [o.asker] } : {}),
-        text: "[wezard] " + p.nameOf(who) + " 被提醒后仍没有交代 " + o.msg + " (" + uid + ")",
+        text: "[corps] " + p.nameOf(who) + " 被提醒后仍没有交代 " + o.msg + " (" + uid + ")",
       });
     }
   };

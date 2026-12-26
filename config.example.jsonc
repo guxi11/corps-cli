@@ -1,10 +1,12 @@
-// Declarative config for wezard. Copy to ~/.wezard/config.jsonc and edit.
-// All paths support `~`. Secrets (botId/secret) can also live in ~/.wezard/secrets.json
+// Declarative config for corps. Copy to ~/.corps/config.jsonc and edit.
+// All paths support `~`. Secrets (botId/secret) can also live in ~/.corps/secrets.json
 // (same shape, deep-merged on top — keep secrets out of dotfile repos).
 {
   "$schema": "./schema.json",
 
   // ── WeCom bot credentials ─────────────────────────────────────────
+  // 只接飞书 / Slack 时可整段省略 (botId / secret 缺省为空 = 不接企业微信, daemon 不建企微长连接)。
+  // `corps init` 先选端点 (企微 / 飞书 / 微信 / Slack), 写出的就是这份形状; 非交互: corps init --endpoint <kind> (secret 走 CORPS_* 环境变量)。
   "bot": {
     "botId": "",                 // 智能机器人 ID
     "secret": "",                // 智能机器人 secret
@@ -15,6 +17,58 @@
   // Format: "user:<userid>" | "chat:<chatid>" | "group:<groupid>"
   "defaultChat": "",
 
+  // ── 接入更多平台 (飞书 / Slack / 个人微信) ─────────────────────────
+  // 企微 (上面的 bot) 是必配的主入口; 飞书 / Slack / 微信是在它之外**追加**的, `corps init` 目前只配企微,
+  // 这几块要手写。写了就启用, 没写就不启用; 整个 transports 节改完要 `corps reload`, config_set 动不了它。
+  // 用户文档: docs/transports.md「非交互配置」· docs/transports.md。
+  //
+  // 个人微信 (ClawBot): enabled 默认 false; 开了之后在任一聊天发 `/wx bind` 扫码绑定 (每个微信号 = 一个聊天)。
+  // 凭据不在这里 (在 ~/.corps/weixin.json, 0600)。这一项是放权项: 对成员说「开微信通道」会推确认卡。
+  "weixin": { "enabled": false },
+
+  // 飞书 / Slack: 取消注释启用。**凭据不要写在这个文件里** —— 放 ~/.corps/secrets.json, 与本文件按键深合并
+  // (对象递归合并, 数组整体替换, 空串 "" 被忽略), 所以 config.jsonc 能放进 dotfiles 仓库。凭据缺项 = 整份配置校验失败, daemon 起不来。
+  // 下面注释里的 <…> 与 cli_0123456789abcdef 全是占位符 (飞书 App ID 形如 cli_ + 16 位十六进制, 不合这个形状适配器启动时就拒)。
+  //
+  //   "transports": {
+  //     // 默认账号: id 前缀与老版本一字不变 (`feishu:` / `slack:`)。
+  //     "feishu": { "domain": "feishu" },        // 国际版 Lark 写 "lark"; 可选 botName / approvers / allowFrom
+  //     "slack": { "botName": "" },              // 留空 = 按 auth.test 取到的 bot user id 判断 @
+  //
+  //     // 命名账号: 同一平台第二个及以后的 bot。kind 只认 "feishu" / "slack" / "wecom"。写在本文件里一眼看得出有哪些账号 (写进 secrets.json 也能合并出来, 但 config_get 看不到)。
+  //     // 账号名: 小写字母开头, 只含 [a-z0-9_-], 至多 20 个字符, 且不能叫 default。
+  //     "accounts": {
+  //       "sales": {
+  //         "kind": "feishu",
+  //         // 这个账号的 id 全带 `feishu@sales:` 前缀。飞书 open_id 是应用级的: 同一个人在两个应用下 open_id 不同,
+  //         // 全局 wrc.allowFrom / approval.approvers 里的 `feishu:ou_x` **不会**放行 `feishu@sales:ou_x`, 每个账号各写各的。
+  //         // 不知道 id 就在该账号的机器人那里发 /id (免准入)。
+  //         "allowFrom": ["feishu@sales:<open_id>"],
+  //         "approvers": ["feishu@sales:<open_id>"]   // 缺省 = 回落全局 approval.approvers; 写 [] = 该账号不限
+  //       },
+  //       "ops": { "kind": "slack" },
+  //       // 再接一个企业微信 bot (默认 bot 仍是顶层 bot): id 带 `wecom@b2:` 前缀, 只支持私聊 + 普通群 (没有频道 / 话题帖); botId 必须与别的 bot 不同。
+  //       "b2": { "kind": "wecom", "allowFrom": ["wecom@b2:<企微userid>"] }
+  //     }
+  //   },
+  //
+  // secrets.json (建议 chmod 600, 别进仓库; 与 config.jsonc 同形, 只放凭据):
+  //   {
+  //     "bot": { "botId": "<WECOM_BOT_ID>", "secret": "<WECOM_SECRET>" },
+  //     "transports": {
+  //       "feishu": { "appId": "cli_0123456789abcdef", "appSecret": "<FEISHU_APP_SECRET>" },
+  //       "slack": { "botToken": "<xoxb-…>", "appToken": "<xapp-…>" },
+  //       "accounts": {
+  //         "sales": { "appId": "cli_0123456789abcdef", "appSecret": "<FEISHU_APP_SECRET>" },
+  //         "ops": { "botToken": "<xoxb-…>", "appToken": "<xapp-…>" },
+  //         "b2": { "botId": "<第二个企微 bot 的 botId>", "secret": "<secret>" }
+  //       }
+  //     }
+  //   }
+  //
+  // 带账号前缀的 id 也用在 chatPolicy 的键上, 例如 "feishu@sales:chat:oc_xxx": { "steward": "<领主类名>" }
+  // (同一个群在默认账号下是另一个键 "feishu:chat:oc_xxx")。
+
   // ── Daemon (resident process) ─────────────────────────────────────
   "daemon": {
     // 控制面 = unix socket (hook / MCP / CLI 都走它; 空 = <stateDir>/run/daemon.sock, 路径 ≤103 字节)。
@@ -22,8 +76,8 @@
     // 浏览器视图 (rolepage / 详情页) 的只读 TCP 监听; port 0 = 不开。控制路由在这上面一律 410。
     "host": "127.0.0.1",
     "port": 17890,
-    "stateDir": "~/.wezard/state",
-    "logFile": "~/.wezard/daemon.log",
+    "stateDir": "~/.corps/state",
+    "logFile": "~/.corps/daemon.log",
     "logLevel": "info"           // trace|debug|info|warn|error
   },
 
@@ -32,6 +86,8 @@
     // Allow which WeCom users / chats to drive CC. Empty = deny all.
     // "all" = allow everyone (use with care).
     "allowFrom": [],             // ["user:zhangsan", "chat:wcXXXX", "all"]
+    // 首次授权: 名单为空时用「暗号」授权第一个人 (每个接入层各一条, 见 docs/claim.md)。
+    // 暗号放 secrets.json 的 claim.phrases (如 {"wecom": "…", "feishu": "…", "feishu#sales": "…"}), 不配则首次启动随机生成。
     // CLI backend selection. Four built-ins: "claude" / "claude-internal" /
     // "codebuddy" / "codex". Omitted → "claude".
     "defaultCli": "claude",
@@ -74,9 +130,9 @@
     //   | "Bash(npm run test:*)" 前缀(冒号-星) | "Bash(python3 .claude/skills/*)"
     // 安全语义: 复合命令(&&/;/|)逐段校验、段首 VAR= 前缀剥掉、含 $()/反引号不命中;
     // AskUserQuestion / ExitPlanMode / EnterPlanMode 永不可被规则放行。
-    // 默认 ["ToolSearch", "mcp__wezard"] (deferred 工具的 schema 查询 + wezard 自家 MCP); 这里显式写出会
-    // 整份覆盖默认值 —— 自定义时想保留它们就把 "ToolSearch" / "mcp__wezard" 一并写上。
-    "allowRules": ["ToolSearch", "mcp__wezard"],  // 例: ["Bash(git log *)", "Bash(python3 .claude/skills/*)"]
+    // 默认 ["ToolSearch", "mcp__corps", "mcp__wezard"] (deferred 工具的 schema 查询 + corps 自家 MCP, 含旧代 wezard); 这里显式写出会
+    // 整份覆盖默认值 —— 自定义时想保留它们就把 "ToolSearch" / "mcp__corps" 一并写上 (判定层对自家 server 另有内置短路)。
+    "allowRules": ["ToolSearch", "mcp__corps", "mcp__wezard"],  // 例: ["Bash(git log *)", "Bash(python3 .claude/skills/*)"]
     // 三层语义 deny > ask > allow, 对齐 Claude Code permissions:
     // denyRules 命中直接拒绝不发卡(Bash 复合命令任一段命中即拒);
     // askRules 命中必发卡, 压过 allowRules / ⏱自动放行窗口 / 会话缓存 —— 给
@@ -101,7 +157,7 @@
     // 长命令是否在发卡前**无条件**先推一条完整命令的文本消息。0 = 关闭(默认,
     // 靠上面两条按需路径)。设正数可启用, 值为前置消息总字数上限。
     "fullCommandPreludeChars": 0,
-    "approvers": [],             // ["user:zhangsan"] empty → defaultChat
+    "approvers": [],             // ["user:zhangsan", "weixin:wx_x", "feishu:ou_x", "slack:U1"]; 既是发卡目的地 (第一项) 也是「允许点卡的人」: 配了只有名单里的人点卡才生效 (旧配置升级要留意); empty → 不限 (卡发 defaultChat)
     "hookTimeoutSec": 43210,     // hook curl --max-time (12h + 10s)
     "longPollSec": 43200,        // daemon long-poll (12h)
     "sessionCacheMinutes": 30,   // (session_id, tool, cmd_prefix_hash) → decision
@@ -139,7 +195,7 @@
 
   // ── 按难度分档的模型 ─────────────────────────────────────────────
   // spawn_wizard / clone_wizard 按 wrc.defaultCli 选后端档位; 显式 model / effort 优先。
-  // 管家档位由 router 设置；各 CLI 的模型和 effort 在对应后端下配置。
+  // 领主档位由 router 设置；各 CLI 的模型和 effort 在对应后端下配置。
   "models": {
     "router": "standard",
     "backends": {
@@ -167,7 +223,7 @@
   },
 
   // ── CLI hook / MCP sync ──────────────────────────────────────────
-  // `wezard sync` writes hooks/MCP/permissions into every target settings.json
+  // `corps sync` writes hooks/MCP/permissions into every target settings.json
   // listed below. Multi-CLI setups (claude + codebuddy 同时装) 列多项即可。
   // kind: "claude" (含 claude-internal 等 fork) | "codebuddy" | "codex"
   // Codex uses hooks.json and exact trust hashes in config.toml, not settings.json.
@@ -186,13 +242,13 @@
     ]
   },
 
-  // ── Standalone detail relay (wezard svr) ────────────────────────
-  // `wezard svr` 读这里作为默认参数, CLI --host/--port 仍可覆盖。省略整段等于
+  // ── Standalone detail relay (corps svr) ────────────────────────
+  // `corps svr` 读这里作为默认参数, CLI --host/--port 仍可覆盖。省略整段等于
   // 用硬编码兜底 (0.0.0.0:17891)。改到 80 让详情页 URL 用标准端口 (需 root)。
   "svr": {
     "host": "0.0.0.0",
     "port": 17891,
-    "stateDir": "~/.wezard/svr",
-    "tokenFile": "~/.wezard/svr-token"
+    "stateDir": "~/.corps/svr",
+    "tokenFile": "~/.corps/svr-token"
   }
 }

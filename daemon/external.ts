@@ -26,6 +26,7 @@ import { SECRETS_PATH } from "../shared/config.js";
 import { expandHome } from "../shared/paths.js";
 import { adhocRoomId, DAEMON, idList, whoKey, type Draft, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
 import type { RoomStore } from "./rooms.js";
+import { headerFrom } from "../shared/brand-ids.js";
 import type { Handler } from "./http.js";
 import { json, readBody } from "./http.js";
 
@@ -53,10 +54,9 @@ type Reply = (status: number, body: unknown) => void;
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
-const headerOf = (req: IncomingMessage, name: string): string => {
-  const v = req.headers[name];
-  return Array.isArray(v) ? v[0] ?? "" : v ?? "";
-};
+/** 按后缀读头 (现行 x-corps-*, 旧代 x-wezard-* 仍认: 已发出去的外部接入脚本不用改)。 */
+const headerOf = (req: IncomingMessage, suffix: string): string =>
+  headerFrom((n) => { const v = req.headers[n]; return Array.isArray(v) ? v[0] : v; }, suffix) ?? "";
 
 const clampSec = (v: unknown, def: number): number => {
   const n = Number(v);
@@ -242,9 +242,9 @@ export const createExternal = (p: ExternalPorts) => {
 
   // ── 鉴权 ──────────────────────────────────────────────────────────────
   const auth = (req: IncomingMessage, a: Aud, reply: Reply): ExtPrincipal | undefined => {
-    const name = headerOf(req, "x-wezard-ext").trim();
+    const name = headerOf(req, "ext").trim();
     a.principal = name || undefined;
-    const v = judgeExtAuth(section(), name, headerOf(req, "x-wezard-ext-token"), name ? readToken(name) : "");
+    const v = judgeExtAuth(section(), name, headerOf(req, "ext-token"), name ? readToken(name) : "");
     if (!v.ok) { reply(403, { ok: false, reason: v.reason }); return undefined; }
     return v.principal;
   };
@@ -292,7 +292,7 @@ export const createExternal = (p: ExternalPorts) => {
       if (!old || old.principal !== pr.name) { reply(400, { ok: false, reason: "re 认不出 (不是你的请求): " + re }); return; }
     }
     const ws = p.findWizard(pr.reception);
-    if (!ws) { reply(409, { ok: false, reason: "接待 wizard " + pr.reception + " 不在名册" }); return; }
+    if (!ws) { reply(409, { ok: false, reason: "接待成员 " + pr.reception + " 不在名册" }); return; }
     // 额度先判: 超了就不该替它开一间房 (开房是副作用, 且会留下空的接待 room)。
     const q = checkQuota(asksOf(pr.name), (r) => outcomeOf(r).state, pr, now());
     if (!q.ok) {
@@ -302,7 +302,7 @@ export const createExternal = (p: ExternalPorts) => {
     }
     const room = ensureRoom(pr, ws);
     if (re && !tryState(room)?.byId.has(re)) {
-      reply(409, { ok: false, reason: "re 那条不在当前 room (" + room + "): 接待 wizard 换人后要从新的请求续" });
+      reply(409, { ok: false, reason: "re 那条不在当前 room (" + room + "): 接待成员换人后要从新的请求续" });
       return;
     }
     const thread = typeof b.thread === "string" ? b.thread.trim() : "";
@@ -403,9 +403,9 @@ export const createExternal = (p: ExternalPorts) => {
     if (v.state === "disabled") { reply(403, { ok: false, state: "disabled", reason: v.reason }); return; }
     if (v.state === "enrolled") { reply(200, { ok: true, state: "enrolled", name, reception: v.principal.reception }); return; }
     const owner = p.approver();
-    if (!owner) { reply(503, { ok: false, reason: "没有本机主人 (approval.approvers / defaultChat / allowFrom 里都没有 user:), 接待 wizard 没地方住, 没登记" }); return; }
+    if (!owner) { reply(503, { ok: false, reason: "没有本机主人 (approval.approvers / defaultChat / allowFrom 里都没有 user:), 接待成员没地方住, 没登记" }); return; }
     const made = p.ensureReception(name, owner);
-    if (!made) { reply(503, { ok: false, reason: "接待 wizard 落不下来, 没登记" }); return; }
+    if (!made) { reply(503, { ok: false, reason: "接待成员落不下来, 没登记" }); return; }
     registry = [...registry.filter((x) => x.name !== name), {
       name, reception: made.reception, owner, enabled: true,
       perMinute: EXT_DEFAULT_PER_MINUTE, perDay: EXT_DEFAULT_PER_DAY, maxOpen: EXT_DEFAULT_MAX_OPEN,

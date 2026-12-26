@@ -1,5 +1,6 @@
 import { recordCodexPaneSession } from "../shared/codex.js";
 import { codexHookLaunchArgs, codexHookCommand, prepareCodexSession, codexSandboxLaunchArgs, codexSandboxMode, codexSandboxArgConflict } from "../shared/codex-hooks.js";
+import { envOf, envPair, newEnvName } from "../shared/home.js";
 // Auto-spawn helper for mirror mode.
 //
 // Goal: from a WeCom inbound, materialize a fresh `claude` process inside a
@@ -7,7 +8,7 @@ import { codexHookLaunchArgs, codexHookCommand, prepareCodexSession, codexSandbo
 // no human-in-the-loop attach needed.
 //
 // Layout: ONE shared tmux session named `cfg.wrc.tmuxPrefix` (default
-// `wezard`); each chat gets its own window inside it. The pane id (`%N`)
+// `corps`); each chat gets its own window inside it. The pane id (`%N`)
 // uniquely identifies a chat's claude process — pane ids are monotonic per
 // tmux server lifetime, so they're safe to persist and re-validate via
 // `display-message -t %N`. Window names are cosmetic (sanitized principal id;
@@ -15,7 +16,7 @@ import { codexHookLaunchArgs, codexHookCommand, prepareCodexSession, codexSandbo
 //
 // Pipeline:
 //   uuid = randomUUID                                       (deterministic session)
-//   tmux has-session -t wezard  → create or reuse
+//   tmux has-session -t corps  → create or reuse
 //   tmux new-window/new-session -P -F '#{pane_id}' …        (→ paneId)
 //   tmux send-keys -t %paneId "claudeBin --session-id <uuid> …" Enter
 //
@@ -34,18 +35,20 @@ import { basename, dirname, join } from "node:path";
 import type { Logger } from "pino";
 import { loadConfig, type Config } from "../shared/config.js";
 import { expandHome } from "../shared/paths.js";
+import { tmuxSessionOf } from "../shared/tmux-session.js";
 import { tmuxClientEnv } from "../shared/exec-path.js";
 import { sleep } from "../shared/std.js";
 import { isSessionKey, windowLabel } from "../shared/session-label.js";
-import { activateBackend, isClaudeFamily, resolveCliBackend, type CliBackend, type CliBackendName } from "../shared/cli-backends.js";
+import { activateBackend, isClaudeFamily, resolveCliBackend, spawnProjectDir, type CliBackend, type CliBackendName } from "../shared/cli-backends.js";
 import { selectModel } from "./model-select.js";
 import type { Effort } from "../shared/effort.js";
-import { hasRegistry, sessionOnPane } from "./wezard-session.js";
+import { hasRegistry, sessionOnPane } from "./corps-session.js";
 import { memAvailableMb, memShortfall } from "../shared/mem-guard.js";
 import { codebuddyTrustPrompt, externalImportsPrompt, externalIncludesWithin, startupConfirmation, startupDialog, workspaceTrustPrompt, workspaceTrustConfig } from "../shared/workspace-trust.js";
 import { isModalPane } from "../shared/modal-pane.js";
 import { prepareSessionHooks, sessionHookArgs, type SessionHookSpec } from "../shared/session-hooks.js";
 import { daemonSocketPath } from "../shared/daemon-addr.js";
+import { MCP_SERVER, PANE_MARK } from "../shared/brand-ids.js";
 import { mcpEntry, prepareSessionMcp, sessionMcpArgs, type SessionMcpSpec } from "../shared/session-mcp.js";
 import { prepareSessionSkills, sessionSkillArgs, type SessionSkillSpec } from "../shared/session-skills.js";
 
@@ -73,7 +76,7 @@ interface ExecResult {
  *  dispatch's `tmuxPaneAlive` never returned, so the per-session inject queue
  *  stayed locked behind a zombie job and that chat went permanently silent.
  *  Normal tmux commands finish in <100ms — 10s is a generous ceiling, not a
- *  latency budget. Override via WEZARD_TMUX_TIMEOUT_MS (0 disables, for debugging). */
+ *  latency budget. Override via CORPS_TMUX_TIMEOUT_MS (0 disables, for debugging). */
 const DETACHED_COLS = 200;
 const DETACHED_ROWS = 60;
 
@@ -86,7 +89,7 @@ const SESSION_GONE_RE = /can't find session|no server running|session not found/
 const NO_CONVERSATION_RE = /No conversation found/;
 
 export const TMUX_TIMEOUT_MS = ((): number => {
-  const raw = Number(process.env.WEZARD_TMUX_TIMEOUT_MS);
+  const raw = Number(envOf("CORPS_TMUX_TIMEOUT_MS"));
   return Number.isFinite(raw) && raw >= 0 ? raw : 10_000;
 })();
 
@@ -194,29 +197,28 @@ const ANTI_UPDATE_ENV = ["-e", "DISABLE_AUTO_UPDATE=true", "-e", "DISABLE_UPDATE
 
 // ── 归属标记 ─────────────────────────────────────────────────────────────
 // PreToolUse hook 是全机注册的 (CodeBuddy settings.json / Claude 插件 / Codex
-// hooks.json), 每个人自己开的 CLI 会话也会触发它。只有 wezard spawn 出来的 CLI
+// hooks.json), 每个人自己开的 CLI 会话也会触发它。只有 corps spawn 出来的 CLI
 // 进程带这个变量, hook 据此把别的会话原样交回 CLI 的权限流程 —— 子进程 (子代理 /
 // 工具 exec 出来的命令) 自然继承, 所以它只加在启动行上, 不加在 pane 的 shell env。
-const MANAGED_ENV = "WEZARD_MANAGED=1";
 
-/** 启动行的环境前缀: 归属标记 + hook / wezard MCP 需要的 daemon 地址。这几项原来由
- *  `wezard sync` 写进全机 settings.json 的 env —— 那会让每个人自己开的 CLI 也带着
- *  wezard 的变量; 现在只出现在 wezard 自己 spawn 的进程里。 */
+/** 启动行的环境前缀: 归属标记 + hook / corps MCP 需要的 daemon 地址。这几项原来由
+ *  `corps sync` 写进全机 settings.json 的 env —— 那会让每个人自己开的 CLI 也带着
+ *  corps 的变量; 现在只出现在 corps 自己 spawn 的进程里。 */
 const launchEnv = (cfg: Config, backendName?: string): string[] => {
   const stateDir = expandHome(cfg.daemon.stateDir);
   const env = [
-    MANAGED_ENV,
+    envPair("CORPS_MANAGED", "1"),
     // wizard 不用 claude.ai 远程连接器 (Gmail / Drive / Docs ...): 关掉省每进程约 10~12MB、
     // 启动时的连接请求和提示里的工具名。不认该变量的后端 (codebuddy / codex) 直接忽略。
     "ENABLE_CLAUDEAI_MCP_SERVERS=false",
     // 控制面是 unix socket: hook / relay / codex-hook 都从这个变量找它。不再带旧的
-    // WEZARD_DAEMON_BASE / WEZARD_DAEMON_URL (TCP 地址)。
-    `WEZARD_DAEMON_SOCK=${shQuote(daemonSocketPath(cfg))}`,
-    `WEZARD_STATE_DIR=${shQuote(stateDir)}`,
-    `WEZARD_HOOK_TIMEOUT=${cfg.approval.hookTimeoutSec}`,
+    // CORPS_DAEMON_BASE / CORPS_DAEMON_URL (TCP 地址)。
+    envPair("CORPS_DAEMON_SOCK", shQuote(daemonSocketPath(cfg))),
+    envPair("CORPS_STATE_DIR", shQuote(stateDir)),
+    envPair("CORPS_HOOK_TIMEOUT", String(cfg.approval.hookTimeoutSec)),
   ];
   // tclaude 启动时会拉更新清单, 发现新版本就在 TTY 上问 "Update tclaude to x? [Y/n]",
-  // 吞掉首条注入 (只认 "1" 为跳过)。只在 wezard spawn 的进程里设, 不影响人手跑的那份。
+  // 吞掉首条注入 (只认 "1" 为跳过)。只在 corps spawn 的进程里设, 不影响人手跑的那份。
   if (backendName === "tclaude") env.push("TCLAUDE_SKIP_UPDATE=1");
   // Claude 系的 UDS 消息目录默认 /tmp (不读 TMPDIR), 而本机 /private/tmp 是 0777 无 sticky,
   // 会被它拒绝并关掉跨会话消息。给同族一个 0700 的私有目录; codebuddy/codex 不认这个变量,
@@ -244,7 +246,7 @@ const sessionHooksFor = (cfg: Config, log: Logger): SessionHookSpec | undefined 
   }
 };
 
-/** 按会话注入 wezard MCP (`--mcp-config`): 全机 mcp.json / settings 里已经不再有它,
+/** 按会话注入 corps MCP (`--mcp-config`): 全机 mcp.json / settings 里已经不再有它,
  *  人自己开的会话因此既看不见也不多起一个 node 进程。写不出来只记日志 —— pane 少了
  *  工具面但还能用 CLI 本来的东西。 */
 const sessionMcpFor = (cfg: Config, log: Logger): SessionMcpSpec | undefined => {
@@ -253,18 +255,18 @@ const sessionMcpFor = (cfg: Config, log: Logger): SessionMcpSpec | undefined => 
       socketPath: daemonSocketPath(cfg), transport: cfg.daemon.mcpTransport,
     });
   } catch (e) {
-    log.warn({ err: (e as Error).message }, "spawn-tmux: session MCP injection failed — pane starts without wezard tools");
+    log.warn({ err: (e as Error).message }, "spawn-tmux: session MCP injection failed — pane starts without corps tools");
     return undefined;
   }
 };
 
-/** 按会话注入 skill (`--plugin-dir`): 企微文档那套只该出现在 wezard 的 pane 里,
+/** 按会话注入 skill (`--plugin-dir`): 企微文档那套只该出现在 corps 的 pane 里,
  *  所以内容放在 <stateDir>/skills, 插件壳软链过去; 全机 skills 目录一个字节都不写。
  *  写不出来只记日志 —— pane 少一批工具知识, 别的照常。 */
 const sessionSkillsFor = (cfg: Config, log: Logger): SessionSkillSpec | undefined => {
   try { return prepareSessionSkills(expandHome(cfg.daemon.stateDir)); }
   catch (e) {
-    log.warn({ err: (e as Error).message }, "spawn-tmux: session skill injection failed — pane starts without wezard skills");
+    log.warn({ err: (e as Error).message }, "spawn-tmux: session skill injection failed — pane starts without corps skills");
     return undefined;
   }
 };
@@ -272,7 +274,9 @@ const sessionSkillsFor = (cfg: Config, log: Logger): SessionSkillSpec | undefine
 /** 升级兼容: 升级前已在跑的 pane 改不了 env, 给它的 pane 打一个标记, 让 hook 的
  *  兜底仍认它是我们的 (tmux < 2.6 没有 pane option: 静默失败, 新 pane 靠 env)。 */
 export const markManagedPane = async (pane: string): Promise<void> => {
-  if (pane) await runTmux(["set-option", "-p", "-t", pane, "@wezard_managed", "1"]);
+  if (!pane) return;
+  // 两个都写: 新 hook 认新标记, 回滚到旧版本后旧 hook / 旧 daemon 仍认得这是我们的 pane。
+  await runTmux(["set-option", "-p", "-t", pane, PANE_MARK, "1"]);
 };
 
 interface WarmShell {
@@ -287,8 +291,8 @@ const warmInflight = new Set<string>();
 // reload 后池是空的, warm session 里却可能留着上一个进程的 pane —— 第一次补位前清一次。
 let warmSwept = false;
 
-const warmEnabled = (): boolean => process.env.WEZARD_WARM_SHELL !== "0";
-const warmSessionOf = (cfg: Config): string => `${cfg.wrc.tmuxPrefix}-warm`;
+const warmEnabled = (): boolean => envOf("CORPS_WARM_SHELL") !== "0";
+const warmSessionOf = (cfg: Config): string => `${tmuxSessionOf(cfg)}-warm`;
 
 /** 槽键 = realpath 后的 cwd: `-c` 收的是原样字符串, 但同一个目录的两种写法该占一槽。 */
 const warmKey = (cwd: string): string => { try { return realpathSync(cwd); } catch { return cwd; } };
@@ -480,7 +484,7 @@ const pooledSids = new Set<string>();
 const claimedSids = new Map<string, number>();
 
 const sparePoolEnabled = (cfg: Config): boolean =>
-  process.env.WEZARD_SPARE_POOL !== "0" && cfg.wrc.sparePool.enabled;
+  envOf("CORPS_SPARE_POOL") !== "0" && cfg.wrc.sparePool.enabled;
 
 export const sparePoolFencedSids = (now = Date.now()): string[] => {
   for (const [sid, at] of claimedSids) if (now - at > SPARE_FENCE_MS) claimedSids.delete(sid);
@@ -534,7 +538,7 @@ const buildSpare = async (
   const t0 = Date.now();
   const dir = spec.cwd;
   const sessionId = randomUUID();
-  const projectDir = join(expandHome(spec.backend.projectsDir), spec.backend.encodeProjectDir(dir));
+  const projectDir = spawnProjectDir(spec.backend, dir);
   const jsonlPath = join(projectDir, `${sessionId}.jsonl`);
   const warm = warmSessionOf(cfg);
   // 从建窗那刻就挡住目录扫描 —— CLI 一起来就可能写 jsonl。
@@ -758,11 +762,11 @@ const capturePaneBottom = async (pane: string, rows: number | "-"): Promise<stri
   return r.ok ? r.stdout : "";
 };
 
-// The launch line ends in `; printf … __wezard_ cli_exit $?`, so a CLI that
+// The launch line ends in `; printf … __corps_ cli_exit $?`, so a CLI that
 // quits hands the shell back a line no TUI ever prints. Split in two on the
 // typed line so the echoed command itself never matches.
-const EXIT_TAIL = `; printf '\\n%s%s:%s\\n' __wezard_ cli_exit "$?"`;
-const EXIT_RE = /__wezard_cli_exit:(\d+)/u;
+const EXIT_TAIL = `; printf '\\n%s%s:%s\\n' __corps_ cli_exit "$?"`;
+const EXIT_RE = /__corps_cli_exit:(\d+)/u;
 
 const nonBlank = (s: string): string[] => s.split("\n").map((l) => l.trimEnd()).filter(Boolean);
 
@@ -1020,7 +1024,7 @@ export interface SpawnArgs {
   /** Wizard charter. Recorded to `state/charters/<sid>.md` for rolepage's
    *  backfill; the identity itself now rides the session's FIRST INJECTED
    *  message (mirror-bridge `charterPending` → `<system-reminder
-   *  wezard="charter">` preamble) — launch no longer pays the CLI's
+   *  corps="charter">` preamble) — launch no longer pays the CLI's
    *  prompt-assembly cost for it, and a pane is idle until that first message
    *  anyway. codex is the exception: its charter still travels as
    *  `developer_instructions` in the launch command. */
@@ -1118,7 +1122,7 @@ const pruneCharters = (dir: string): void => {
 /** Park a charter next to the daemon's other state — rolepage's backfill reads
  *  it (`state/charters/<sid>.md`, see index.ts boot). Always returns "" now:
  *  the charter rides the session's FIRST INJECTED message instead (mirror-bridge
- *  `charterPending` → `<system-reminder wezard="charter">` preamble) —
+ *  `charterPending` → `<system-reminder corps="charter">` preamble) —
  *  `--append-system-prompt` made every cold start drag the whole charter through
  *  the CLI's launch-time prompt assembly (measured +1.4s median), and a fresh
  *  pane sits idle until that first message anyway. codex keeps its
@@ -1147,10 +1151,10 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
     : backendFor(cfg);
   activateBackend(backend);
   const cwd = expandHome((cwdOverride ?? "").trim() || cfg.wrc.cwd);
-  const projectDir = join(expandHome(backend.projectsDir), backend.encodeProjectDir(cwd));
+  const projectDir = spawnProjectDir(backend, cwd);
   let sessionId = resumeSessionId ?? freshSessionId ?? randomUUID();
   let jsonlPath = join(projectDir, `${sessionId}.jsonl`);
-  const tmuxName = cfg.wrc.tmuxPrefix; // shared session for all chats
+  const tmuxName = tmuxSessionOf(cfg); // shared session for all chats
   // 调用方手里只有会话 key 时 (init 的自动建会话), 窗口名照旧取那个 wizard 的名字 ——
   // key 印上去只会被截成 `u-T03880`, 和它所在聊天的窗口一模一样。
   const winName = safeWindowName(windowName && isSessionKey(windowName) ? windowLabel(windowName) : windowName ?? sessionId);
@@ -1168,7 +1172,7 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
   const supportsE = ver >= 3.0;
 
   // Ensure cwd / projectDir exist (tmux `new-session -c` fails if cwd missing;
-  // default `~/.wezard/workspace` often hasn't been touched yet). Do NOT
+  // default `~/.corps/workspace` often hasn't been touched yet). Do NOT
   // pre-create the jsonl: `claude --session-id <uuid>` refuses to start when
   // the transcript file already exists ("session id is already in use"). We
   // poll for it after spawn instead.
@@ -1229,10 +1233,10 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
     // 主 session 已在 = 这是往现成的盘子里加窗口, 才可能领到暖 shell; 走 new-session 那支
     // 要先建 session, 搬迁窗口过去没有意义, 也领不了。
     const warmPane = has.code === 0 ? await claimWarmShell(cfg, log, cwd, tmuxName, winName) : undefined;
-    // `=` prevents wezard from matching wezard-warm when the main session is gone.
+    // `=` prevents corps from matching corps-warm when the main session is gone.
     // The trailing colon selects the next free window index.
-    // Bare `-t wezard` is ambiguous: if a *window* is also named
-    // `wezard`, tmux matches it and tries to reuse its index → "index N in use".
+    // Bare `-t corps` is ambiguous: if a *window* is also named
+    // `corps`, tmux matches it and tries to reuse its index → "index N in use".
     let exists = has.code === 0;
     const create = () => exists
       ? runTmux(["new-window", "-d", "-t", `=${tmuxName}:`, "-n", winName, ...cwdArg, ...paneEnv, "-P", "-F", "#{pane_id}"])
@@ -1246,7 +1250,7 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
       const total = all?.ok ? all.stdout.split("\n").filter((l) => l.trim()).length : 0;
       if (cap > 0 && total >= cap) {
         log.warn({ total, cap }, "spawn-tmux: pane 总数已达 wrc.spawnGuard.hardMaxPanes, 拒绝新建 pane");
-        return { reason: `tmux 里已有 ${total} 块 pane (≥ wrc.spawnGuard.hardMaxPanes=${cap}), 不再新建 —— 先收掉用不着的 wizard / 僵尸 pane` };
+        return { reason: `tmux 里已有 ${total} 块 pane (≥ wrc.spawnGuard.hardMaxPanes=${cap}), 不再新建 —— 先收掉用不着的成员 / 僵尸 pane` };
       }
       let created = await create();
       // has-session → create is not atomic: several respawns at once (boot, the
@@ -1280,7 +1284,7 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
       if (!pane) return { reason: "tmux returned no pane id" };
     }
     if (handoffId) {
-      const tagged = await runTmux(["set-option", "-p", "-t", pane, "@wezard_handoff_id", handoffId]);
+      const tagged = await runTmux(["set-option", "-p", "-t", pane, "@corps_handoff_id", handoffId]);
       if (!tagged.ok) {
         await runTmux(["kill-pane", "-t", pane]);
         return { reason: `could not persist workspace handoff pane identity: ${tagged.stderr.trim() || tagged.code}` };
@@ -1317,11 +1321,11 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
         // Keep the startup update picker out of this managed invocation only.
         "-c", "check_for_update_on_startup=false",
         // MCP 入口按 daemon.mcpTransport: relay (缺省, 只用 node 内建模块) 或全量 server.js; 两者都经 socket。
-        "-c", `mcp_servers.wezard.command=${JSON.stringify(process.execPath)}`,
-        "-c", `mcp_servers.wezard.args=${JSON.stringify([mcpEntry(cfg.daemon.mcpTransport)])}`,
-        "-c", `mcp_servers.wezard.env.WEZARD_DAEMON_SOCK=${JSON.stringify(daemonSocketPath(cfg))}`,
-        "-c", `mcp_servers.wezard.env.TMUX_PANE=${JSON.stringify(pane)}`,
-        "-c", `mcp_servers.wezard.env.CODEX_THREAD_ID=${JSON.stringify(sessionId)}`,
+        "-c", `mcp_servers.${MCP_SERVER}.command=${JSON.stringify(process.execPath)}`,
+        "-c", `mcp_servers.${MCP_SERVER}.args=${JSON.stringify([mcpEntry(cfg.daemon.mcpTransport)])}`,
+        "-c", `mcp_servers.${MCP_SERVER}.env.${newEnvName("CORPS_DAEMON_SOCK")}=${JSON.stringify(daemonSocketPath(cfg))}`,
+        "-c", `mcp_servers.${MCP_SERVER}.env.TMUX_PANE=${JSON.stringify(pane)}`,
+        "-c", `mcp_servers.${MCP_SERVER}.env.CODEX_THREAD_ID=${JSON.stringify(sessionId)}`,
       ] : []),
       ...codexApprovalArgs,
       ...(sessionHooks && backend.name !== "codex" ? sessionHookArgs(backend.name, sessionHooks) : []),
@@ -1353,7 +1357,7 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
       const fullCommand = commandFor(flagModel, retry, pane);
       // PTY canonical input truncates long hook/TOML arguments at ~4 KiB.
       // Send only a short script invocation through the interactive shell.
-      script = backend.name === "codex" ? join(tmpdir(), `wezard-codex-${randomUUID()}.sh`) : undefined;
+      script = backend.name === "codex" ? join(tmpdir(), `corps-codex-${randomUUID()}.sh`) : undefined;
       if (script) {
         try { writeFileSync(script, `${fullCommand}\n`, { mode: 0o600, flag: "wx" }); }
         catch (e) {

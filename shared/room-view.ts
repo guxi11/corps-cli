@@ -15,8 +15,12 @@ import {
   type ReplyStatus, type RenderNames, type RoomKind, type RoomState, type SpeakBasis, type Who,
   isBoundRoom,
 } from "./room.js";
+import { stripNs } from "./account-ns.js";
+import { kindOfId, transportOfRoomId, type RoomKindV2 } from "./room-kind.js";
 import { stripSigil } from "./session-label.js";
+import { channelBaseOf } from "./topic-room.js";
 import { clipLine } from "./std.js";
+import { closeBrief, dutyTitle } from "./duty-title.js";
 
 // ── 快照 ───────────────────────────────────────────────────────────────
 
@@ -40,7 +44,7 @@ export interface RoomFact {
   kind: RoomKind;
   /** host 起的显示别名 (room_open 的 title 或 room_name 改的); 空 = 没起名, 显示名回落到聊天名 / 成员。 */
   title: string;
-  /** 频道帖管家总结的自动短名 (alias op fold); 显式 title 优先, 缺省 = 没有。 */
+  /** 频道帖领主总结的自动短名 (alias op fold); 显式 title 优先, 缺省 = 没有。 */
   alias?: string;
   /** 群公告; 空 = 没有。 */
   notice: string;
@@ -75,12 +79,12 @@ export interface RoomSourceFact {
 
 /** 源 id 的简写 (去掉 chat: 前缀, 过长截断) —— 没名字时的回落。 */
 const shortSourceId = (id: string): string => {
-  const bare = id.replace(/^chat:/, "");
+  const bare = stripNs(id).startsWith("chat:") ? stripNs(id).slice("chat:".length) : id;
   return bare.length > 10 ? bare.slice(0, 8) + "…" : bare;
 };
 
-/** 频道的 host 身份 (频道 → 类的绑定, 不是某个 room 的实例): identity = 类 id (解析不到类就是绑定里的名字),
- *  name = 类名。 */
+/** 频道的 host 身份 (频道 → 领主的绑定, 不是某个 room 的分身): identity = 领主 id (解析不到领主就是绑定里的名字),
+ *  name = 领主名。 */
 export interface ChannelHost { identity: string; name: string }
 
 /** channel-posts 映射的读侧形状 (由调用方注入; shared 不 import daemon)。
@@ -89,18 +93,21 @@ export interface ChannelHost { identity: string; name: string }
 export type ChannelRef = { channel: string; post: string; host?: ChannelHost };
 export type ChannelOf = (room: string) => ChannelRef | undefined;
 
+/** 语义 kind (room-kind 的表) → 账本里落盘的旧 RoomKind 值: rolepage / 幽灵房 / 帖子配对认的还是这套字面量。
+ *  me: 不在旧值里 (它的 open 行写的是 dm, 没有 open 行时一直落在 wecom-group), 沿用 wecom-group;
+ *  kindOf(id, 这个值) 必须还原成 kindOf(id) (tests/transport-contract.test.ts 钉住)。 */
+const LEGACY_OF: Readonly<Record<RoomKindV2, RoomKind>> = {
+  group: "wecom-group", direct: "wecom-dm", thread: "topic-post", container: "channel", me: "wecom-group", dm: "dm", adhoc: "adhoc",
+};
+/** 没有 open 行 (或 open 行没写 kind) 时的回落: 读 room-kind 的 kind 推断, 不再在这里解析 id 前缀; 微信按传输认 (`chat:wx_…` → wx)。 */
 const KIND_BY_PREFIX = (id: string): RoomKind =>
-  id.startsWith("dm:") ? "dm"
-  : id.startsWith("adhoc:") ? "adhoc"
-  : id.startsWith("user:") ? "wecom-dm"
-  : id.startsWith("chat:wx") ? "wx"
-  : "wecom-group";
+  transportOfRoomId(id) === "weixin" ? "wx" : LEGACY_OF[kindOfId(id)];
 
 export const roomKindOf = (s: RoomState): RoomKind => s.kind ?? KIND_BY_PREFIX(s.id);
 
 const stripMd = (t: string): string => t.replace(/[`*_~|#>]/g, "").replace(/\s+/g, " ").trim();
 
-/** 第一条人话 (author 是人、有正文) 的缩略: 去 wezard 尾巴 / markdown, 折空白, 超长截断加 …。 */
+/** 第一条人话 (author 是人、有正文) 的缩略: 去 corps 尾巴 / markdown, 折空白, 超长截断加 …。 */
 export const FIRST_ASK_CHARS = 20;
 export const firstAskOf = (s: RoomState): string => {
   const row = s.msgs.find((m) => m.author.kind === "human" && stripMd(rowText(m)));
@@ -126,7 +133,7 @@ export const buildRoomFact = (s: RoomState, n: RenderNames, channelOf?: ChannelO
     ...(chRef ? {
       ...(chRef.post ? { rootPost: chRef.post } : {}),
       ...(chRef.post && firstAskOf(s) ? { firstAsk: firstAskOf(s) } : {}),
-      channel: { id: chRef.channel, name: n.roomLabel("chat:" + chRef.channel), ...(chRef.host ? { host: chRef.host } : {}) },
+      channel: { id: chRef.channel, name: n.roomLabel(channelBaseOf(chRef.channel)), ...(chRef.host ? { host: chRef.host } : {}) },
     } : {}),
     notice: s.notice ?? "",
     bound: isBoundRoom(s.id),
@@ -429,6 +436,44 @@ export const renderRoomRead = (
   };
 };
 
+
+// ── 账的两端互指 ─────────────────────────────────────────────────────
+// 房里的派活行要说「开着 / 已交代」, 回复行要说「交代了哪件事」—— 两头都从同一份 duty 事实读出, 不进账本。
+
+/** 派活行上的一枚标: 这条消息开出的一条账 (一条消息可派给几个人 → 几枚)。 */
+export interface DutyMark { holderName: string; open: boolean; status?: ReplyStatus; at: number; closedAt?: number; closeMsg?: string }
+/** 回复行上的一枚标: 这一行关掉了哪件事。brief = 它说了什么 (commit / ARTIFACT, 来自回复正文)。 */
+export interface CloseMark { ask: string; title: string; askerName: string; holderName: string; at: number; closedAt: number; status: ReplyStatus; commits: string[] }
+
+/** 关账行索引: duty key → 关掉它的那一行 (MsgRow.closes 是完成的唯一事实)。 */
+export const closersOf = (s: RoomState): Map<string, MsgRow> =>
+  new Map(s.msgs.flatMap((m) => (m.closes ?? []).map((k) => [k, m] as const)));
+
+export const dutyMarksOf = (s: RoomState, n: RenderNames): { asks: Map<string, DutyMark[]>; closes: Map<string, CloseMark[]> } => {
+  const closers = closersOf(s);
+  const asks = new Map<string, DutyMark[]>();
+  const closes = new Map<string, CloseMark[]>();
+  const push = <T>(m: Map<string, T[]>, k: string, v: T): void => { m.set(k, [...(m.get(k) ?? []), v]); };
+  for (const d of s.duties.values()) {
+    if (d.kind === "join-req") continue;
+    const holder = holderOf(s, d);
+    const holderName = holder ? n.nameOf(holder) : "";
+    const closer = d.closed ? closers.get(d.key) : undefined;
+    push(asks, d.msg, {
+      holderName, open: !d.closed, at: d.at,
+      ...(d.closed ? { status: d.closed.status, closedAt: d.closed.at } : {}),
+      ...(closer ? { closeMsg: closer.id } : {}),
+    });
+    if (d.closed && closer) {
+      const asked = s.byId.get(d.msg);
+      push(closes, closer.id, {
+        ask: d.msg, title: asked ? dutyTitle(rowText(asked)) : "", askerName: n.nameOf(d.asker), holderName, at: d.at, closedAt: d.closed.at, status: d.closed.status,
+        commits: closeBrief(rowText(closer)).commits,
+      });
+    }
+  }
+  return { asks, closes };
+};
 
 /** 开这条 duty 的那一行的一行摘要 (成员栏 / 看板卡片的「题」)。 */
 export const dutySummary = (s: RoomState, d: Duty): string => {

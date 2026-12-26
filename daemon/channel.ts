@@ -36,6 +36,8 @@ const topics = new Set<string>();
 export const registerTopic = (topicId: string): void => { topics.add(topicId); };
 /** 频道里最近一个说话的人；审批卡改投他的私聊，频道不支持按钮卡片。 */
 const lastAsker = new Map<string, string>();
+/** 频道里最近说话的人 (userid; 没有 = ""): Transport.cardTarget 把帖子里的卡改投他的单聊时问这里。 */
+export const lastAskerOf = (topicId: string): string => lastAsker.get(topicId) ?? "";
 /** 事件可能重投；msgid 去重表有界。 */
 const seen = new Set<string>();
 /** 企微原生入站已带上的频道 @ (aibot_msg_callback, compat_info.source=channel): asker → 到达记录。
@@ -163,7 +165,7 @@ const clip = (s: string, n = 300): string => (s.length > n ? s.slice(0, n) + "�
 // 2026-11-24 之前只读 content, 于是纯图片的帖 / 评论 text 为空 → 整条被丢 (人 12:30 那次的
 // 「还看不到图吗」即此); 带字带图的只留字。现在事件时刻就带着 cookie 把图拉进 inbox,
 // 行上带本地路径 —— 与群聊图片一个口径 (agent 按路径 Read)。
-type MediaRef = { url: string; cookieName?: string; cookieValue?: string };
+export type MediaRef = { url: string; cookieName?: string; cookieValue?: string };
 export interface ChannelMedia {
   /** 已落 inbox 的本地绝对路径。 */
   images: string[];
@@ -201,7 +203,7 @@ const mediaRefsOf = (item: unknown): { images: MediaRef[]; files: Array<MediaRef
 
 /** 拉一份频道媒体: 普通 HTTPS GET + cookie (频道素材没有 aeskey, 不是长连接加密媒体,
  *  不能走 client.downloadFile)。失败只 warn —— 一条拉不到不该把整句话吞掉。 */
-const fetchMedia = async (ref: MediaRef, log: Logger, msgid: string): Promise<Buffer | undefined> => {
+export const fetchMedia = async (ref: MediaRef, log: Logger, msgid: string): Promise<Buffer | undefined> => {
   try {
     const res = await fetch(ref.url, {
       headers: ref.cookieName && ref.cookieValue ? { cookie: ref.cookieName + "=" + ref.cookieValue } : {},
@@ -663,7 +665,7 @@ export interface ChannelHuman {
 export interface ChannelFacts {
   /** topic_at_bot 等原生帧认领的时长 (ms); 缺省 3000, 测试注入短值。 */
   nativeWaitMs?: number;
-  /** 人话落 room (入站写账本的唯一出口)。room 不在由 ingest 开 (founder = 频道 host 身份在本 room 的实例)。 */
+  /** 人话落 room (入站写账本的唯一出口)。room 不在由 ingest 开 (founder = 频道 host 身份在本 room 的分身)。 */
   ingest?: (e: ChannelHuman) => void;
   /** (频道, 帖子, opk?) → 落哪个 room (topicRoomOf 的接线: 索引 / 账本由 daemon 注入)。
    *  缺省 = 不看索引与账本, 只按配对表 + 新口径 (测试桩 / 旧接线)。 */
@@ -682,7 +684,7 @@ export const installChannelEvents = (client: WSClient, cfg: Config, log: Logger,
   }
 
   /** 帖级闩锁 (topic room / post → 已闩锁): 本帖出现过明确 @ 别人 (非本机器人) 的消息后, 之后没明确
-   *  @ 本机器人的消息都不进 monitor, 直到出现明确 @ wezard 的消息才解除。内存态 (与 `seen` 同口径):
+   *  @ 本机器人的消息都不进 monitor, 直到出现明确 @ corps 的消息才解除。内存态 (与 `seen` 同口径):
    *  daemon 重启后从「未闩锁」重新积累 —— 跨重启的持久化不做, 见 CHANGELOG 遗留。 */
   const latched = new Set<string>();
   const latchOf = (room: string, on: boolean): void => {
@@ -693,10 +695,10 @@ export const installChannelEvents = (client: WSClient, cfg: Config, log: Logger,
 
   /** 落一行人话; 没有 ingest (旧接线 / 测试桩) 就只记日志 —— 静默丢话是不允许的。 */
   const ingest = (e0: ChannelHuman, rawContent = ""): void => {
-    // 别的 wezard 机器人的回复 (每条出站气泡都以 `[✦](…/role?id=…)` 收尾) 不是人说的话: 不落行、
+    // 别的 corps 机器人的回复 (每条出站气泡都以 `[✦](…/role?id=…)` 收尾) 不是人说的话: 不落行、
     // 不激活任何 wizard。频道里的机器人回复多数已在 onTopic 按 `!asker` 跳过, 这一层兜住带 userid 的那种。
     if (endsWithBotFooter(e0.text)) {
-      log.info({ room: e0.room, msgid: e0.msgid }, "channel: 其他机器人的回复 (wezard 出站收尾), 不激活任何 wizard");
+      log.info({ room: e0.room, msgid: e0.msgid }, "channel: 其他机器人的回复 (corps 出站收尾), 不激活任何 wizard");
       return;
     }
     // 非 @ 机器人的帖子 / 评论里 @ 了别人 → 不是说给我们的, 在落行 (= 进 perceptron / 催生 topic room) 之前丢掉,
@@ -706,7 +708,7 @@ export const installChannelEvents = (client: WSClient, cfg: Config, log: Logger,
     // 频道正文里的 `${inline_mention:<id>}` 结构化标记 (cleanContent 已剥成空) 带着 id: 点的是本机器人
     // (cfg.bot.botId) = 目标明确, 等同 mention:"bot" —— 直达 host, 不再交给 perceptron 判「指不指向自己」;
     // 只有别人的 id = 说给别人的, 丢弃; 裸标记 (没 id) 说不清点的是谁, 照旧丢弃。
-    // 帖级闩锁: 明确 @ 别人 → 闩上; 之后无明确 @ 本机器人的消息一律丢, 只有明确 @ wezard (或 @全员)
+    // 帖级闩锁: 明确 @ 别人 → 闩上; 之后无明确 @ 本机器人的消息一律丢, 只有明确 @ corps (或 @全员)
     // 才解除。`.name` / @别人 / 裸标记都不解除; 首条帖文与后续评论同一个 room, 所以闩锁按 room 记。
     const botNames = [...BUILTIN_BOT_NAMES, ...(cfg.wrc.botNames ?? [])];
     const ids = mentionIds(rawContent);

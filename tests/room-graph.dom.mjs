@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
@@ -27,13 +28,24 @@ if (!chromium) {
 }
 
 const SHELL = readFileSync(join(root, "tests", "fixture-room-graph.html"), "utf8");
-const APP = readFileSync(join(root, "web", "chat.js"), "utf8");
+// 与线上同一份脚本: chat-render 的 chatScript() = 注入的 WZ (发言头原子 + 档位 emoji) + web/chat.js —— chat.js 取默认头像 / 图例 emoji 要靠 WZ.tierEmoji,
+// 单读 web/chat.js 会缺它。chatScript 是 TS, 借 tsx 跑一次拿正文 (tsx 与 playwright 同是 devDependency)。
+const APP = execFileSync(process.execPath, ["--import", "tsx", "-e", 'import { chatScript } from "./shared/chat-render.ts"; process.stdout.write(chatScript().body);'], { cwd: root, encoding: "utf8", maxBuffer: 16 << 20 });
 
 // ── fixture 负载 (与 tests/room-view-api.test.ts 同形) ─────────────────
 const A = "w" + "1".padStart(12, "0"), B = "w" + "2".padStart(12, "0");
 const G = "chat:wrG", DM = "dm:" + [A, B].sort().join("|");
 const who = (kind, id) => ({ kind, id });
-const roomFact = (id, kind, members, host, at = T0 + 5000) => ({ id, kind, title: "", bound: id === G, host, members, openDuties: 0, last: { seq: 1, at } });
+// 服务端下发的 room 分类 (shared/room-class.ts) 的夹具版: 旧 kind 值 → { kind(语义), transport, kindLabel, kindShort }。
+const SEM = {
+  "wecom-group": { kind: "group", transport: "wecom", kindLabel: "企微群", kindShort: "群" },
+  "wecom-dm": { kind: "direct", transport: "wecom", kindLabel: "企微单聊", kindShort: "单聊" },
+  "topic-post": { kind: "thread", transport: "wecom", kindLabel: "帖子", kindShort: "帖子" },
+  channel: { kind: "container", transport: "wecom", kindLabel: "频道", kindShort: "群" },
+  dm: { kind: "dm", kindLabel: "成员两人会话", kindShort: "room" },
+  adhoc: { kind: "adhoc", kindLabel: "临时多人 room", kindShort: "room" },
+};
+const roomFact = (id, kind, members, host, at = T0 + 5000) => ({ id, ...SEM[kind], title: "", bound: id === G, host, members, openDuties: 0, last: { seq: 1, at } });
 // 时间用「刚才」—— rolepage 默认时间范围 2d, 下面另一间 3 天前的 room 只在「全部」下出现。
 const T0 = Date.now() - 60_000;
 const msgs = [
@@ -86,7 +98,7 @@ const ROOM = { ok: true, at: Date.now(), room: ROOMS[0], label: "群G", members:
 // 搜索的服务端口径在 room-view-api.test.ts 验; 这里只验前端: 面板画得出三组、点一条消息能落到那一行。
 const SEARCH = (q) => ({
   ok: true, q,
-  rooms: q.includes("群") ? [{ id: G, kind: "wecom-group", name: "群G", group: true, preview: "bob: 查完了", lastAt: T0 + 4000, members: 3 }] : [],
+  rooms: q.includes("群") ? [{ id: G, ...SEM["wecom-group"], name: "群G", group: true, preview: "bob: 查完了", lastAt: T0 + 4000, members: 3 }] : [],
   members: [],
   msgs: q.includes("配置") ? [{ id: "aa000001.3", room: G, roomName: "群G", roomKind: "wecom-group", group: true, author: who("wizard", A), authorName: "alice", toNames: ["bob"], at: T0 + 3000, snippet: "查一下配置", hits: 1 }] : [],
   msgTotal: q.includes("配置") ? 1 : 0,
@@ -150,8 +162,9 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = "http://127.0.0.1:" + server.address().port;
 
 // 本机的 Chrome 就够 (不为了这一条验收去下载 playwright 配对的 Chromium)。
-// 无桌面机器缺的系统库: scripts/shot-setup.sh 解在 ~/.cache/wezard-shot-libs, 存在就挂进 LD_LIBRARY_PATH (与 shot.mjs 同口径)。
-const shotLibs = join(process.env.HOME ?? "", ".cache", "wezard-shot-libs", "root", "usr", "lib", "x86_64-linux-gnu");
+// 无桌面机器缺的系统库: scripts/shot-setup.sh 解在 ~/.cache/corps-shot-libs, 存在就挂进 LD_LIBRARY_PATH (与 shot.mjs 同口径)。
+const shotLibsOf = (brand) => join(process.env.HOME ?? "", ".cache", `${brand}-shot-libs`, "root", "usr", "lib", "x86_64-linux-gnu");
+const shotLibs = ["corps", "wezard"].map(shotLibsOf).find(existsSync) ?? shotLibsOf("corps");
 const launchOpts = existsSync(shotLibs)
   ? { env: { ...process.env, LD_LIBRARY_PATH: [shotLibs, process.env.LD_LIBRARY_PATH].filter(Boolean).join(":") }, args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] }
   : {};
@@ -197,7 +210,7 @@ try {
   const all = await page.evaluate(() => ({
     items: [...document.querySelectorAll(".rv-list .ci")].map((b) => b.getAttribute("data-room")),
     label: document.querySelector(".rv-list .sp[data-dd=win] .sp-btn").textContent.trim(),
-    saved: localStorage.getItem("wezard.role.winMin"),
+    saved: localStorage.getItem("corps.role.winMin"),
   }));
   assert.deepEqual(all.items, [G, OLD, DM], "「全部」= 整本账 (群聊组 G/OLD, 会话组 DM): " + JSON.stringify(all));
   assert.equal(all.label, "全部");
@@ -236,7 +249,7 @@ try {
   assert.equal(errs.length, 0, "页面没有脚本错误: " + errs.join(" / "));
   // 默认 2d: 3 天前的老 room 不在范围里 (ROOMS 有 3 间, 画 2 间)。
   // 两人 room (DM) 不画节点: alice—bob 之间直接一条可点的线, 点它 = 打开那个 room。
-  // room 图标: 多人群聊 👥 / 人与 wizard 的单聊 💬 / 频道 #️⃣ / 帖子 📌 / 只有 wizard 的 room 🧙 (图节点 + 图例); 类型文字只在 tooltip。
+  // room 图标: 多人群聊 👥 / 人与 wizard 的单聊 💬 / 频道 #️⃣ / 帖子 📄 / 只有 wizard 的 room 👮 (图节点 + 图例); 类型文字只在 tooltip。
   const icons = await page.evaluate(() => ({
     nodes: [...document.querySelectorAll(".rv-room text")].map((t) => t.textContent.trim().split(" ")[0]),
     tip: ((document.querySelector(".rv-room title") || {}).textContent || ""),
@@ -244,7 +257,7 @@ try {
   }));
   assert.deepEqual(icons.nodes, ["👥"], "群 G (多人群聊) 的节点图标 = 👥: " + JSON.stringify(icons));
   assert.match(icons.tip, /群聊 · 企微群/, "类型文字留在 tooltip: " + icons.tip);
-  assert.deepEqual(icons.legend.filter((e) => e !== "👤"), ["👥", "💬", "📌", "#️⃣", "🧙"], "图例 room 图标 (群聊 / 单聊 / 帖子 / 存档频道 room / wizard room); 频道本身是虚线框 (.lg.frm), 不是图标: " + JSON.stringify(icons.legend));
+  assert.deepEqual(icons.legend.filter((e) => e !== "👤"), ["👥", "💬", "📄", "#️⃣", "👮"], "图例 room 图标 (群聊 / 单聊 / 帖子 / 存档频道 room / wizard room); 频道本身是虚线框 (.lg.frm), 不是图标: " + JSON.stringify(icons.legend));
   assert.equal(await page.evaluate(() => document.querySelectorAll(".rv-legend .lg.frm").length), 1, "图例有一个「频道」框样例");
   assert.equal(counts.rooms, 1, "room 节点数 = 2d 内有动静的 ≥3 人 room 数 (两人 room 改成连线)");
   assert.deepEqual(counts.directLinks, [DM], "两人 room 画成成员之间的线");
@@ -276,7 +289,7 @@ try {
   // 成员栏: 每成员一行 (状态着色的多边形 · 名字 · host / lead / 视角图标 · 待交代 · 最近发言); 人在前, wizard 按 host → 忙 → 最近发言; 头一行 = 成员 N · 待交代 M。
   const gs = await page.evaluate(() => {
     const items = [...document.querySelectorAll("#gside .gs-item")].map((it) => ({
-      nm: it.querySelector(".nm").textContent, hostTip: (it.querySelector(".gs-host") || {}).title || "", hostTxt: (it.querySelector(".gs-host") || {}).textContent || "",
+      nm: it.querySelector(".nm").textContent, hostTip: (it.querySelector(".gs-host") || {}).title || "", hostTxt: (it.querySelector(".gs-host") || {}).textContent || "", hostCap: it.querySelectorAll(".gs-host svg.rv-captain").length,
       human: !!it.querySelector(".gs-mem.human"), roleTxt: (it.querySelector(".gs-role") || {}).textContent || "",
       st: ((it.querySelector(".gs-mem .smi") || {}).querySelector?.("title") || {}).textContent || "", stCls: ((it.querySelector(".gs-mem .smi") || {}).getAttribute?.("class")) || "", ago: (it.querySelector(".gs-ago") || {}).textContent || "",
       due: (it.querySelector(".gs-due") || {}).textContent || "", oneLine: it.querySelector(".gs-row").getBoundingClientRect().height < 40, grp: it.classList.contains("grp"),
@@ -288,7 +301,7 @@ try {
   assert.deepEqual(gs.items.map((x) => x.nm), ["张三", "alice", "bob"], "排序: 人在前, wizard 里 host 在前: " + JSON.stringify(gs.items));
   assert.ok(gs.items.every((x) => x.oneLine), "每成员默认一行: " + JSON.stringify(gs.items));
   assert.deepEqual(gs.items.map((x) => x.grp), [false, true, false], "人与 wizard 之间一条分组线");
-  assert.equal(by("alice").hostTxt, "⭐", "host 用图标, 不写字"); assert.match(by("alice").hostTip, /host/); assert.equal(by("bob").hostTxt, "");
+  assert.equal(by("alice").hostTxt, "", "host 用队长帽图标, 不写字"); assert.equal(by("alice").hostCap, 1, "host 的角标是队长帽 svg"); assert.match(by("alice").hostTip, /队长 \(host\)/); assert.equal(by("bob").hostCap, 0); assert.equal(by("bob").hostTip, "");
   assert.ok(by("张三").human && by("张三").st === "", "人没有状态点"); assert.ok(!gs.items.some((x) => x.roleTxt === "成员"), "不再写「成员」这种默认值");
   assert.match(by("alice").st, /空闲/, "alice 活着没在跑 = 空闲"); assert.match(by("bob").st, /空闲.*缓存已冷/, "bob 空闲且缓存冷");
   assert.match(by("alice").stCls, /st-idle/); assert.match(by("bob").stCls, /st-idle cold/, "冷是叠加在 idle 上的 class, 不再是独立的 st-stale");
@@ -380,6 +393,7 @@ try {
   // 从群 link 深链打开: role= 带着目标 —— 打开的就是它, 不是第一个 room。
   await page.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent("chat:wrG#guide"), { waitUntil: "load" });
   await page.waitForFunction(() => (document.querySelector("#rb-who .nm") || {}).textContent?.trim() === "alice", null, { timeout: 5000 });
+  await page.waitForSelector(".rv-msg", { timeout: 5000 }); // 名片先于消息渲染 (消息走 /api/wizard 异步), 不等就读到 0 行
   const deep = await page.evaluate(() => ({ name: ((document.querySelector("#rb-who .nm") || {}).textContent || "").trim(), rows: document.querySelectorAll(".rv-msg").length }));
   assert.equal(deep.name, "alice", "深链选中的就是 role=");
   assert.ok(deep.rows > 0, "深链打开有消息");
@@ -760,7 +774,7 @@ try {
   const graphOf = async (extra, win, role) => {
     globalThis.__extraRooms = extra.rooms || []; globalThis.__extraNodes = extra.nodes || [];
     const pg = await browser.newPage({ viewport: { width: 1100, height: 800 } });
-    await pg.addInitScript((w) => { localStorage.setItem("wezard.role.side", "graph"); if (w !== undefined) localStorage.setItem("wezard.role.winMin", String(w)); }, win);
+    await pg.addInitScript((w) => { localStorage.setItem("corps.role.side", "graph"); if (w !== undefined) localStorage.setItem("corps.role.winMin", String(w)); }, win);
     await pg.goto(base + "/role?id=t-ticket" + (role ? "&role=" + encodeURIComponent(role) : "") + "&room=", { waitUntil: "load" });
     await pg.waitForSelector(".rv-person", { timeout: 5000 });
     await pg.waitForTimeout(300);
@@ -781,12 +795,12 @@ try {
     globalThis.__extraRooms = []; globalThis.__extraNodes = [];
     return read;
   };
-  // 1) 单聊 (HM: 一个人 + 一个 wizard 的 wecom-dm, 上面已入 ROOMS) = 💬; 多人群 = 👥; 只有 wizard 的 ≥3 人 adhoc = 🧙。
+  // 1) 单聊 (HM: 一个人 + 一个 wizard 的 wecom-dm, 上面已入 ROOMS) = 💬; 多人群 = 👥; 只有 wizard 的 ≥3 人 adhoc = 👮。
   const ADHOC = "adhoc:abc123";
   const adhoc = roomFact(ADHOC, "adhoc", [A, B, C].map((id, i) => ({ who: who("wizard", id), name: "w" + i, via: "invite", since: 9 + i, ord: i + 1, host: i === 0 })), who("wizard", A));
   const icoG = await graphOf({ rooms: [adhoc], nodes: [] });
   const icoOf = (id) => icoG.rooms[icoG.roomIds.indexOf(id)].split(" ")[0];
-  assert.deepEqual([icoOf(G), icoOf(HM), icoOf(ADHOC)], ["👥", "💬", "🧙"], "群 G 👥 / 单聊 HM 💬 / 三 wizard adhoc 🧙: " + JSON.stringify(icoG));
+  assert.deepEqual([icoOf(G), icoOf(HM), icoOf(ADHOC)], ["👥", "💬", "👮"], "群 G 👥 / 单聊 HM 💬 / 三 wizard adhoc 👮: " + JSON.stringify(icoG));
 
   // 3) 可见性只有一条规则: 窗口内有消息的 room (最后一条消息在窗口内; 「全部」= 所有 room) → 它的成员及连线。
   //    不在任何这种 room 里的会话不显示: 没有「活跃 / 在跑 / 未读 / 未决 duty」的例外 (唯一保留的是正在看的 room, 见上面「选中的 room 滑出时间窗」)。
@@ -837,7 +851,7 @@ try {
   const polyRoom = roomFact("adhoc:poly1", "adhoc", polyNodes.map((n, i) => ({ who: who("wizard", n.uid), name: n.name, via: "invite", since: 50 + i, ord: i + 1, host: i === 0 })), who("wizard", polyNodes[0].uid));
   globalThis.__extraRooms = [polyRoom]; globalThis.__extraNodes = polyNodes;
   const polyPg = await browser.newPage({ viewport: { width: 1100, height: 800 } });
-  await polyPg.addInitScript(() => localStorage.setItem("wezard.role.side", "graph"));
+  await polyPg.addInitScript(() => localStorage.setItem("corps.role.side", "graph"));
   await polyPg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
   await polyPg.waitForSelector(".rv-person", { timeout: 5000 });
   await polyPg.waitForTimeout(300);
@@ -847,6 +861,47 @@ try {
   })));
   await polyPg.close(); globalThis.__extraRooms = []; globalThis.__extraNodes = [];
   assert.deepEqual([polys.poly1, polys.poly2, polys.poly3, polys.poly4, polys.poly5, polys.poly0], [3, 4, 5, 6, "circle:10", 5], "边数 3/4/5/6/圆, 无档位 = 五边形: " + JSON.stringify(polys));
+
+  // 帽子: 一个节点只戴一顶 —— 领主 (steward) 戴领主冠 (即使同时是 host / lead), 非领主的 host / lead 戴队长帽, 都不是 = 光头; 老快照没有 steward 字段 = 按非领主画, 不出皇冠。
+  const hatNodes = [mk(30, "lordy", { steward: true, lead: true }), mk(31, "hosty", {}), mk(32, "leady", { lead: true }), mk(33, "plain", {}), mk(34, "oldsnap", {})];
+  const hatMem = (ns, hostIdx, since) => ns.map((n, i) => ({ who: who("wizard", n.uid), name: n.name, via: "invite", since: since + i, ord: i + 1, host: i === hostIdx }));
+  // room1: 领主 lordy 是 host (又是 lead) + plain + oldsnap; room2: 非领主 hosty 是 host + leady (lead) + 一个人 (只有两个 wizard 的 room 会收成直连线, 没有 room 节点, 也就没有 host 边)。
+  const hatRooms = [
+    roomFact("adhoc:hat1", "adhoc", hatMem([hatNodes[0], hatNodes[3], hatNodes[4]], 0, 60), who("wizard", hatNodes[0].uid)),
+    roomFact("adhoc:hat2", "adhoc", [...hatMem([hatNodes[1], hatNodes[2]], 0, 70), { who: who("human", "U1"), name: "张三", via: "inbound", since: 75, ord: 3, host: false }], who("wizard", hatNodes[1].uid)),
+  ];
+  globalThis.__extraRooms = hatRooms; globalThis.__extraNodes = hatNodes;
+  const hatPg = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  await hatPg.addInitScript(() => localStorage.setItem("corps.role.side", "graph"));
+  await hatPg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
+  await hatPg.waitForSelector(".rv-person", { timeout: 5000 });
+  await hatPg.waitForTimeout(300);
+  const hats = await hatPg.evaluate(() => Object.fromEntries([...document.querySelectorAll(".rv-person.wizard")].map((e) => [e.querySelector(".rv-nm").textContent.trim(), {
+    lord: e.querySelectorAll(".rv-lord").length, cap: e.querySelectorAll(".rv-captain").length, tip: (e.querySelector("title") || {}).textContent || "",
+  }])));
+  // 领主兼 host: 节点只有皇冠, room 胶囊上一律不画帽子 (领主 host 与非领主 host 的 room 都一样); host 边是粗边 (.rv-edge.host)。
+  const caps = await hatPg.evaluate(() => ({
+    hat1: document.querySelectorAll('.rv-room[data-room="adhoc:hat1"] .rv-captain, .rv-room[data-room="adhoc:hat1"] .rv-lord').length,
+    hat2: document.querySelectorAll('.rv-room[data-room="adhoc:hat2"] .rv-captain, .rv-room[data-room="adhoc:hat2"] .rv-lord').length,
+    hostEdges: [...document.querySelectorAll(".rv-gedges .rv-edge.host")].map((e) => [e.getAttribute("class"), parseFloat(getComputedStyle(e).strokeWidth)]),
+    plainW: [...document.querySelectorAll(".rv-gedges .rv-edge:not(.host):not(.direct)")].map((e) => parseFloat(getComputedStyle(e).strokeWidth)),
+  }));
+  const legend = await hatPg.evaluate(() => [...document.querySelectorAll(".rv-legend > span")].map((e) => ({ t: e.textContent.trim(), title: e.getAttribute("title") || "", lord: e.querySelectorAll("svg.rv-lord").length, cap: e.querySelectorAll("svg.rv-captain").length, edge: e.querySelectorAll("svg line.rv-edge.host").length })));
+  if (process.env.HAT_SHOT) await hatPg.screenshot({ path: process.env.HAT_SHOT });
+  await hatPg.close(); globalThis.__extraRooms = []; globalThis.__extraNodes = [];
+  assert.deepEqual([hats.lordy.lord, hats.lordy.cap], [1, 0], "领主 (兼 lead) 只戴领主冠: " + JSON.stringify(hats.lordy));
+  assert.deepEqual([hats.hosty.lord, hats.hosty.cap], [0, 1], "非领主的 host 戴队长帽: " + JSON.stringify(hats.hosty));
+  assert.deepEqual([hats.leady.lord, hats.leady.cap], [0, 1], "非领主的 lead 戴队长帽: " + JSON.stringify(hats.leady));
+  assert.deepEqual([hats.plain.lord, hats.plain.cap, hats.oldsnap.lord, hats.oldsnap.cap], [0, 0, 0, 0], "普通成员 / 老快照 (无 steward 字段) 不戴帽: " + JSON.stringify(hats));
+  assert.deepEqual([caps.hat1, caps.hat2], [0, 0], "room 胶囊里没有任何帽子: " + JSON.stringify(caps));
+  assert.ok(caps.hostEdges.length >= 2 && caps.hostEdges.every((x) => x[1] >= 2.5), "host 边是粗边: " + JSON.stringify(caps.hostEdges));
+  assert.ok(caps.plainW.length && caps.plainW.every((w) => w < 2), "普通成员边仍是细线: " + JSON.stringify(caps.plainW));
+  assert.match(hats.lordy.tip, /领主/); assert.match(hats.lordy.tip, /领主 · 队长 \(host \/ lead\)/, "tooltip 写身份全集");
+  assert.match(hats.hosty.tip, /队长 \(host\)/); assert.match(hats.leady.tip, /队长 \(lead\)/); assert.doesNotMatch(hats.leady.tip, /领主/);
+  assert.ok(legend.some((x) => /领主/.test(x.t) && x.lord === 1 && /领主冠/.test(x.title)), "图例有「领主」(皇冠): " + JSON.stringify(legend));
+  assert.ok(legend.some((x) => /host 边/.test(x.t) && x.edge === 1), "图例有「host 边」(粗边): " + JSON.stringify(legend));
+  assert.ok(legend.some((x) => /队长 \(room host \/ lead\)/.test(x.t) && x.cap === 1 && /host/.test(x.title) && /lead/.test(x.title)), "图例有「队长」(队长帽), title 写清 host / lead: " + JSON.stringify(legend));
+  assert.ok(!legend.some((x) => /^host$|^lead$/.test(x.t)), "旧的 host / lead 图例项已去掉");
 
   // 4) 时间范围 A: 成员栏里窗口外才发过言的成员整行淡灰, 窗口内的不灰; 选「全部」后都不灰; 图不动 (同样的节点数)。
   globalThis.__staleMembers = [B];
@@ -889,7 +944,7 @@ try {
   const unreadRecent = { ...unreadMine, last: { seq: 9, at: Date.now() - 60_000 } };   // 图只画窗口内有消息的 room, 红点要在窗口内的 room 上看
   globalThis.__extraRooms = [unreadRecent, dutyRoom]; globalThis.__extraNodes = [];
   const pgD = await browser.newPage({ viewport: { width: 1100, height: 800 } });
-  await pgD.addInitScript(() => localStorage.setItem("wezard.role.side", "graph"));
+  await pgD.addInitScript(() => localStorage.setItem("corps.role.side", "graph"));
   await pgD.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
   await pgD.waitForSelector(".rv-room", { timeout: 5000 });
   await pgD.waitForTimeout(300);
@@ -920,7 +975,7 @@ try {
     ], who("wizard", B))];
     globalThis.__extraNodes = [];
     const pg = await browser.newPage({ viewport: { width: 1100, height: 800 } });
-    await pg.addInitScript(() => localStorage.setItem("wezard.role.side", "graph"));
+    await pg.addInitScript(() => localStorage.setItem("corps.role.side", "graph"));
     await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
     await pg.waitForSelector('.rv-room[data-room="' + ZZ + '"]', { timeout: 5000 });
     await pg.waitForTimeout(300);
@@ -956,11 +1011,13 @@ try {
     const CH = "chat:CiCMchan", P = "chat:opkPost1", MU = "w" + "9".padStart(12, "0");
     globalThis.__extraRooms = [
       roomFact(CH, "channel", [{ who: who("wizard", MU), name: "mon", via: "invite", since: 1, ord: 1, host: false, role: "monitor" }], undefined),
-      { ...roomFact(P, "topic-post", [{ who: who("wizard", A), name: "alice", via: "founder", since: 1, ord: 1, host: true }], who("wizard", A)), channel: { id: "CiCMchan", name: "研发频道" }, rootPost: "p1" },
+      { ...roomFact(P, "topic-post", [{ who: who("wizard", A), name: "alice", via: "founder", since: 1, ord: 1, host: true }, { who: who("wizard", MU), name: "mon", via: "invite", since: 1, ord: 2, host: false, role: "monitor" }], who("wizard", A)), channel: { id: "CiCMchan", name: "研发频道" }, rootPost: "p1" },
     ];
+    // 频道框标题的名字只认 W.channels 或频道自己 room 的人起 title (room.channel.name 可能掺了 cwd 自动名, 前端不再用它) —— 所以频道名要从 channels 供。
+    globalThis.__channels = [{ id: "CiCMchan", name: "研发频道" }];
     globalThis.__extraNodes = [{ target: "chat:CiCMchan#monitor", kind: "wizard", uid: MU, name: "mon", label: "mon", base: CH, tag: "monitor", chat: "", busy: false, alive: true, lastTs: T0 + 5000, rels: [] }];
     const pg = await browser.newPage({ viewport: { width: 1100, height: 800 } });
-    await pg.addInitScript(() => { localStorage.setItem("wezard.role.side", "graph"); });
+    await pg.addInitScript(() => { localStorage.setItem("corps.role.side", "graph"); });
     await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
     await pg.waitForSelector(".rv-room", { timeout: 5000 });
     await pg.waitForTimeout(400);
@@ -972,7 +1029,8 @@ try {
       archs: document.querySelectorAll(".rv-room.arch").length,
       monNodes: document.querySelectorAll(".rv-person.mon").length,
       monEdges: document.querySelectorAll(".rv-edge.mon").length,
-      monHat: document.querySelectorAll(".rv-person.mon .rv-hosthat").length,
+      monChips: [...document.querySelectorAll(".rv-ftl .fm")].map((t) => t.textContent),
+      monHat: document.querySelectorAll(".rv-person.mon .rv-captain, .rv-person.mon .rv-lord").length,
       containers: document.querySelectorAll(".rv-room .rv-room").length,
       icons: Object.fromEntries([...document.querySelectorAll(".rv-room")].map((n) => [n.getAttribute("data-room"), n.querySelector("text").textContent.trim().split(" ")[0]])),
     }));
@@ -980,20 +1038,23 @@ try {
     assert.ok(ch.tips.some((t) => t.includes("帖子") && t.includes("频道 研发频道")), "帖子 tooltip 带所属频道");
     assert.equal(ch.chanEdges, 0, "不再有「帖子 → 频道 room」的弱连线 (归属由框表达)");
     assert.deepEqual(ch.frames, ["CiCMchan"], "帖子 room 带 channel → 画出它的频道框: " + JSON.stringify(ch.frames));
-    assert.ok(/研发频道/.test(ch.frameTitles[0]) && /未绑 host/.test(ch.frameTitles[0]), "框标题 = 频道名 + 未绑 host: " + JSON.stringify(ch.frameTitles));
+    assert.ok(/研发频道/.test(ch.frameTitles[0]) && /未绑领主/.test(ch.frameTitles[0]) && !/🎩/.test(ch.frameTitles[0]), "框标题 = 频道名 + 未绑领主 (文字里没有 🎩): " + JSON.stringify(ch.frameTitles));
     assert.equal(ch.archs, 1, "kind=channel 的旧频道 room 是存档样式 (.arch)");
-    assert.equal(ch.monNodes, 1, "monitor 画成单独样式的节点");
-    assert.equal(ch.monEdges, 1, "monitor 与所在 room 之间是虚线");
-    assert.equal(ch.monHat, 0, "monitor 不戴 host 礼帽");
+    // af57f65: monitor 不再上关系图 (没有节点、没有连线), 只在频道框标题里以 👁 chip 露面 (可点)。
+    assert.equal(ch.monNodes, 0, "monitor 不是图上节点");
+    assert.equal(ch.monEdges, 0, "monitor 与 room 之间没有连线");
+    assert.equal(ch.monChips.length, 1, "频道框标题里有一枚 monitor 的 👁 chip: " + JSON.stringify(ch.monChips));
+    assert.match(ch.monChips[0], /👁 mon/, "chip 写 monitor 的名字");
+    assert.equal(ch.monHat, 0, "monitor 不戴帽子 (领主冠 / 队长帽)");
     assert.equal(ch.containers, 0, "room 节点之间不嵌套 (框是图层, 不是 room 节点)");
-    assert.deepEqual([ch.icons[CH], ch.icons[P]], ["#️⃣", "📌"], "频道 #️⃣ / 帖子 📌, 与群聊 👥 分开: " + JSON.stringify(ch.icons));
+    assert.deepEqual([ch.icons[CH], ch.icons[P]], ["#️⃣", "📄"], "频道 #️⃣ / 帖子 📄, 与群聊 👥 分开: " + JSON.stringify(ch.icons));
     // 列表头像也换成频道 / 帖子图标 (有成员时不再画成员拼块)。
     await pg.click('[data-side="list"]');
     await pg.waitForSelector(".rv-list .ci", { timeout: 5000 });
     const avatars = await pg.evaluate(() => Object.fromEntries([...document.querySelectorAll(".rv-list .ci")].map((b) => [b.getAttribute("data-room"), (b.querySelector(".av") || {}).textContent])));
-    assert.deepEqual([avatars[CH], avatars[P]], ["#️⃣", "📌"], "列表头像: 频道 #️⃣ / 帖子 📌: " + JSON.stringify(avatars));
+    assert.deepEqual([avatars[CH], avatars[P]], ["#️⃣", "📄"], "列表头像: 频道 #️⃣ / 帖子 📄: " + JSON.stringify(avatars));
     await pg.close();
-    globalThis.__extraRooms = []; globalThis.__extraNodes = [];
+    globalThis.__extraRooms = []; globalThis.__extraNodes = []; globalThis.__channels = [];
   }
 
   // ── 频道框 (docs/evolve/channel-topic-rooms.md P2): 一个频道一个虚线框, 框住名下全部 room (topic room / 旧帖子 room / 存档频道 room), 窗口内没有 room 的频道不出框; 桌面与 390 宽都不溢出 ──
@@ -1004,7 +1065,7 @@ try {
     globalThis.__world = { uidTargets: demo.uidTargets, chatNames: demo.chatNames, names: demo.names, humanNames: demo.humanNames };
     for (const [label, viewport] of [["桌面", { width: 1100, height: 800 }], ["窄屏", { width: 390, height: 844 }]]) {
       const pg = await browser.newPage({ viewport });
-      await pg.addInitScript(() => { localStorage.setItem("wezard.role.side", "graph"); localStorage.setItem("wezard.role.winMin", "0"); });
+      await pg.addInitScript(() => { localStorage.setItem("corps.role.side", "graph"); localStorage.setItem("corps.role.winMin", "0"); });
       await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
       await pg.waitForSelector(".rv-frame", { state: "attached", timeout: 5000 });
       // 窄屏深链进来直接是 detail (.reading), 先点 ‹ 回到图那一页。
@@ -1027,6 +1088,7 @@ try {
           titleInFrame: frames.every((f, i) => titles[i] && titles[i].box.x1 <= f.rect.x1 + 1 && titles[i].box.x0 >= f.rect.x0 - 1),
           inFrame: Object.fromEntries(Object.entries(rooms).map(([id, v]) => [id, !!f1 && inBox(v.box, f1.rect)])),
           svgW: document.querySelector(".rv-graph").getBoundingClientRect().width,
+          crowns: [...document.querySelectorAll(".rv-ftcrown")].map((g) => { const b = g.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height), g.getAttribute("display")]; }),
           frameBounds: frames.map((f) => [Math.round(f.rect.x0), Math.round(f.rect.x1)]),
         };
       }, C1.id);
@@ -1039,7 +1101,8 @@ try {
       assert.equal(r.inFrame["chat:wrDemoGroup"], false, `${label}: 普通群不在频道框里: ` + JSON.stringify({ f: r.f1.rect, g: r.rooms["chat:wrDemoGroup"].box, svgW: r.svgW }));
       assert.equal(r.pplInside, 0, `${label}: 人 / wizard 不压进框里`);
       assert.equal(r.frames.some((f) => f.id === C2.id), false, `${label}: 窗口内没有 room 的频道整个不出框`);
-      assert.ok(r.titles.some((t) => t.text.includes("Demo 频道") && t.text.includes("🎩")), `${label}: 标题 = 频道名 + 🎩 host: ` + JSON.stringify(r.titles.map((t) => t.text)));
+      assert.ok(r.titles.some((t) => t.text.includes("Demo 频道") && t.text.includes("领主") && !t.text.includes("🎩")), `${label}: 标题 = 频道名 + 领主 (文字里没有 🎩): ` + JSON.stringify(r.titles.map((t) => t.text)));
+      assert.ok(r.crowns.length >= 1 && r.crowns.every((c) => c[0] > 5 && c[1] > 5 && c[2] !== "none"), `${label}: 绑了领主的频道框标题旁有领主冠 svg: ` + JSON.stringify(r.crowns));
       assert.equal(r.titles.some((t) => t.text.includes("空频道")), false, `${label}: 空频道连标题一起隐藏`);
       assert.equal(r.titleInFrame, true, `${label}: 标题不溢出框`);
       assert.deepEqual(Object.values(r.rooms).filter((v) => v.arch).map((v) => v.text.includes("存档")), [true], `${label}: 存档频道 room 标「存档」且是弱化样式`);

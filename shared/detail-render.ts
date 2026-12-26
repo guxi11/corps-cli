@@ -18,7 +18,10 @@ import type {
   TurnItem,
 } from "./detail-store.js";
 import { truncate, clipLine } from "./std.js";
+import { digestEvents, digestLine, type ToolEvent } from "./turn-digest.js";
 import { parseReminders, reminderLabel, stripReminders, type Reminder } from "./reminder.js";
+import { stripMcpPrefix } from "./brand-ids.js";
+import { stripNs } from "./account-ns.js";
 import { stripSigil } from "./session-label.js";
 import { HINT_TOOL, objectOf, toolReplies, execHintCalls, callsInExec } from "./tool-hints.js";
 
@@ -692,7 +695,7 @@ ${renderJsonSection(use.toolInput)}`;
 // 实际的投递方式), 没回来 (运行中 / 失败) 才退回 input。delegate 与带活的 clone / spawn
 // 也是一次移交 (守护进程同样给活号、守回执), 只是动词不同。
 export interface Handoff {
-  /** 怎么交出去的: 直接 chat_ask / delegate 选人 / 克隆一个分身带活 / 白板新生一个带活。 */
+  /** 怎么交出去的: 直接 chat_ask / delegate 选人 / 克隆一个成员带活 / 白板新生一个带活。 */
   via: "tell" | "dispatch" | "clone" | "spawn";
   /** delegate 的决定: 交给已有的 / 新生一个; 理由在 why。 */
   decision?: { kind: "existing" | "spawn"; why: string };
@@ -710,7 +713,7 @@ export interface Handoff {
   /** 投的那一刻对方在忙 —— priority 只在这时才真起作用。undefined = 回包没说。 */
   busy?: boolean;
   kind?: "ask" | "fyi";
-  /** 交过去的那段原文 (chat_ask 的 text / dispatch 与分身的 task)。 */
+  /** 交过去的那段原文 (chat_ask 的 text / dispatch 与克隆的 task)。 */
   text: string;
   /** 带 `re` = 续问同一件活, 不是新活。 */
   re: boolean;
@@ -721,10 +724,10 @@ export interface Handoff {
   reason?: string;
 }
 
-/** 其余 wezard 调用的提示行: 一句人看得懂的摘要, 能跳就跳 (以新 wizard 为 viewpoint 的往来 / 工单页 / 日程)。 */
+/** 其余 corps 调用的提示行: 一句人看得懂的摘要, 能跳就跳 (以新 wizard 为 viewpoint 的往来 / 工单页 / 日程)。 */
 export type Hint =
   | ({ k: "handoff" } & Handoff)
-  /** 生了一个不带活的分身: 名字 + 职责。 */
+  /** 生了一个不带活的克隆: 名字 + 职责。 */
   | { k: "born"; via: "clone" | "spawn"; name: string; text: string; state?: Handoff["state"]; reason?: string }
   | { k: "stop"; name: string; end: boolean; forgotten: boolean; turn?: string; state?: Handoff["state"]; reason?: string }
   /** 排了一个定时任务: when / next 取回包里渲染好的那两句, text = prompt。 */
@@ -830,13 +833,13 @@ export const hintsOf = (use: ToolUse, result: ToolResult | undefined): Hint[] =>
   });
 };
 
-/** 外壳里调的 wezard 工具 (去掉 mcp__wezard__ 前缀); 不是外壳 = []。 */
+/** 外壳里调的 corps 工具 (去掉 mcp__corps__ / 旧代 mcp__wezard__ 前缀); 不是外壳 = []。 */
 const wrappedCalls = (use: ToolUse): string[] => {
   const wrap = objOf(use.toolInput);
-  if (use.toolName === "DeferExecuteTool") return [str(wrap.toolName)].filter((n): n is string => !!n).map((n) => n.replace(/^mcp__wezard__/, ""));
+  if (use.toolName === "DeferExecuteTool") return [str(wrap.toolName)].filter((n): n is string => !!n).map((n) => stripMcpPrefix(n));
   if (!/^(?:functions[._])?(?:exec|REPL)$/.test(use.toolName)) return [];
   const source = typeof use.toolInput === "string" ? use.toolInput : wrap.code;
-  return typeof source === "string" ? callsInExec(source).map((c) => c.toolName.replace(/^mcp__wezard__/, "")) : [];
+  return typeof source === "string" ? callsInExec(source).map((c) => stripMcpPrefix(c.toolName)) : [];
 };
 
 /** 箭头的颜色: 这件活此刻的回执状态。 */
@@ -917,7 +920,7 @@ const renderHandoff = (h: Handoff, key: string, deco?: HandoffDeco): string => {
   const tags = [
     h.decision ? hoTag("pri", h.decision.kind === "existing" ? "选中" : "新生", h.decision.why) : "",
     h.handed ? hoTag("xfer", "整件交出", "尾调用: 这一笔交给它, 结论直接回你的上游, 不回你") : "",
-    pub ? hoTag("pub", "进群", "落在绑定的企微群 / 单聊里: 人看得见, 交代也进群") : "",
+    pub ? hoTag("pub", "进群", "落在绑定的群 / 单聊里 (IM 传输): 人看得见, 交代也进群") : "",
     h.busy === true ? hoTag("pri", pt, `${tip} —— 投的时候它正忙`) : "",
     h.kind === "ask" ? hoTag("kind", "只问", "只问一句") : h.kind === "fyi" ? hoTag("kind", "知会", "只是知会, 不要回话") : "",
   ].join("");
@@ -948,7 +951,7 @@ const DELIVERED_TIP: Readonly<Record<string, string>> = {
   channel: "评论在频道里那条消息下",
   passed: "判定无需答复, 群里没有发言",
 };
-const chatLabel = (c: string): string => (/^(?:chat|user):/.test(c) ? "未命名群" : c);
+const chatLabel = (c: string): string => (/^(?:chat|user):/.test(stripNs(c)) ? "未命名群" : c);
 const renderPost = (h: Extract<Hint, { k: "post" }>, deco?: HandoffDeco): string => {
   const [glyph, verb0] = POST_VIA[h.via];
   const passed = h.via === "reply" && (h.delivered === "passed" || (!h.text && h.state !== "failed"));
@@ -1014,7 +1017,7 @@ const renderToolBubble = (
   const rawResult = result?.body ?? "";
   const hints = hintsOf(use, result);
   // 头部一行: ⏺ 工具名(参数) — 参数取命令/路径等主字段, 与 Claude CLI 同款。
-  // 外壳 (REPL / DeferExecuteTool) 里认出了 wezard 调用: 摆这次调用的说明 + 里面调了哪些工具, 不摆源码 ——
+  // 外壳 (REPL / DeferExecuteTool) 里认出了 corps 调用: 摆这次调用的说明 + 里面调了哪些工具, 不摆源码 ——
   // 这些调用各自的提示行已经把「交给谁 / 发到哪、说了什么」讲清楚了。
   const inner = hints.length ? wrappedCalls(use) : [];
   const arg = inner.length
@@ -1156,7 +1159,7 @@ const tagSig = (html: string): string =>
  *  连着的几段收进同一个虚线框; `call` = 这一段是一次工具调用, 给框头计数; `at` = 它自己的时刻
  *  (rolepage 的时间轴按它把过程段与消息行排进同一条流); `child` = 内联的子 agent 卡片;
  *  `text` = 一段文字 (不是工具 / 审批), rolepage 据此把末尾的 final text 并回前一个工具块。 */
-interface Part { key: string; html: string; step: boolean; call?: boolean; at: number; child?: boolean; text?: boolean }
+interface Part { key: string; html: string; step: boolean; call?: boolean; at: number; child?: boolean; text?: boolean; ev?: ToolEvent }
 
 /** `capped`: 隔着过程框的终句气泡头上带一行时刻 + 本轮的账 (rolepage 的消息要,
  *  自带 .tg-head 的独立片段不要)。 */
@@ -1209,6 +1212,7 @@ const turnParts = (r: TurnDetailRecord, keyPrefix = "", now = Date.now(), lazy =
       key, html: tagSig(body(p, key, i)),
       step: !isSay(p, i),
       call: p.kind === "pair",
+      ...(p.kind === "pair" ? { ev: { name: p.use.toolName, input: p.use.toolInput, ts: p.use.ts, ...(p.result ? { result: p.result.body } : {}) } } : {}),
       at: stamps[i]!,
       text: p.kind === "solo" && p.item.t === "text",
     };
@@ -1307,8 +1311,10 @@ const spliceChildren = (
 // 客户端的一次性信号: 已在屏上的框在它出现的那一刻收起一次, 之后用户再点开就不再管。
 const renderSteps = (run: readonly Part[], key: string, settled: boolean): string => {
   const calls = run.filter((p) => p.call).length;
+  // 收起态就读得出做了什么: 「8 次工具调用 · 改 a.md b.md · commit 928a114 · 45s」(摘要见 turn-digest; 认不出的后端只剩调用数 + 耗时)。
+  const head = calls ? digestLine(digestEvents(run.flatMap((p) => (p.ev ? [p.ev] : [])))) : "";
   return tagSig(`<div class="steps${settled ? " folded" : ""}" data-key="${key}:g"${settled ? " data-fold" : ""}><button type="button" class="steps-head">` +
-    `${calls ? `${calls} 次工具调用` : "过程"}</button>` +
+    `${head ? escHtml(head) : "过程"}</button>` +
     `<div class="bubbles">${run.map((p) => p.html).join("")}</div></div>`);
 };
 
@@ -1327,7 +1333,7 @@ const foldSteps = (parts: readonly Part[], done: boolean): string[] =>
  *  这里只给段与时刻, 不决定它们合成几个框 —— rolepage 的时间轴还要按「中间有没有消息插入」
  *  重新分组 (见 renderStepRun): 后到的消息不该被压在还在长的过程块下面。 */
 export type TurnAtom =
-  | { kind: "step"; key: string; at: number; html: string; call: boolean; text?: boolean }
+  | { kind: "step"; key: string; at: number; html: string; call: boolean; text?: boolean; ev?: ToolEvent }
   | { kind: "say" | "child"; key: string; at: number; html: string };
 
 export const turnAtoms = (r: TurnDetailRecord, now = Date.now(), children: readonly TurnFragment[] = [], deco?: HandoffDeco): TurnAtom[] => {
@@ -1335,12 +1341,12 @@ export const turnAtoms = (r: TurnDetailRecord, now = Date.now(), children: reado
   return spliceChildren(parts, stamps, children).map((p): TurnAtom =>
     !p.step ? { kind: "say", key: p.key, at: p.at, html: p.html }
       : p.child ? { kind: "child", key: p.key, at: p.at, html: p.html }
-        : { kind: "step", key: p.key, at: p.at, html: p.html, call: !!p.call, ...(p.text ? { text: true } : {}) });
+        : { kind: "step", key: p.key, at: p.at, html: p.html, call: !!p.call, ...(p.text ? { text: true } : {}), ...(p.ev ? { ev: p.ev } : {}) });
 };
 
 /** 把连续的一段过程段合成一个紧凑框 (键取首段, 往里添调用时还是同一个节点)。 */
 export const renderStepRun = (atoms: readonly Extract<TurnAtom, { kind: "step" }>[], settled: boolean): string =>
-  renderSteps(atoms.map((a): Part => ({ key: a.key, html: a.html, step: true, call: a.call, at: a.at })), atoms[0]!.key, settled);
+  renderSteps(atoms.map((a): Part => ({ key: a.key, html: a.html, step: true, call: a.call, at: a.at, ...(a.ev ? { ev: a.ev } : {}) })), atoms[0]!.key, settled);
 
 /** `standalone=false`: 这一轮是 rolepage 的一条消息, 不是自成一体的一段 —— 问的那句
  *  由发话方那条气泡承载, 本轮的账 (`meta`) 由消息行的 .mwho 承载, 片段里都不再带。 */

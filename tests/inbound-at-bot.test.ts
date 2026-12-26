@@ -13,7 +13,7 @@ import { learnChannelPost } from "../daemon/channel-posts.js";
 import { bindWizardStore, loadWizardStore } from "../daemon/wizard.js";
 import { H, room as mkRoom, say, uid, W } from "./room-fixture.js";
 
-const NAMES = ["wezard"];
+const NAMES = ["corps"];
 const group = (over: Record<string, unknown> = {}) => ({
   msgid: "m-1", chattype: "group", chatid: "G", from: { userid: "tester" }, msgtype: "text", ...over,
 });
@@ -21,7 +21,7 @@ const group = (over: Record<string, unknown> = {}) => ({
 // ① 判据本身: 频道原生帧 / 正文里的机器人名; 群里随手 @ 一个非机器人 token 不算。
 assert.equal(atBot(NAMES, group({ compat_info: { source: "channel" } }) as never, "分析一下"), true,
   "频道原生帧 = 人 @ 了机器人 (企微只为 @ 的那句发原生帧, 正文里反倒没有 @token)");
-assert.equal(atBot(NAMES, group() as never, "@wezard 看下"), true, "正文里的机器人名");
+assert.equal(atBot(NAMES, group() as never, "@corps 看下"), true, "正文里的机器人名");
 assert.equal(atBot(NAMES, group() as never, "看下这个"), false, "没 @ 的群消息");
 assert.equal(atBot(NAMES, group() as never, "@src/foo.ts 看下"), false, "路径不是机器人");
 assert.equal(atBot(NAMES, group({ chattype: "single" }) as never, "@src/foo.ts 看下"), false, "单聊不认 @token");
@@ -38,7 +38,7 @@ const cfg = ConfigSchema.parse({
 // 频道原生帧的 chatid 是帖子专属群 (chat:opk…): 配上频道映射且频道已绑才进主路 (配对超时会被丢弃, 不走引导)。
 learnChannelPost(cfg, "chat:G", "topicG", "p1");
 const store = bindWizardStore(loadWizardStore(join(ROOT, "wizards.json")));
-store.upsert("user:home", { identity: "user:home", name: "gsw", description: "全局管家", kind: "global-steward", bornAt: 1 });
+store.upsert("user:home", { identity: "user:home", name: "gsw", description: "全局领主", kind: "global-steward", bornAt: 1 });
 store.upsert("chat:G#fix", { identity: "chat:G#fix", name: "fix", description: "工人", bornAt: 2 });
 
 const handlers = new Map<string, (f: unknown) => Promise<void>>();
@@ -55,14 +55,14 @@ const client = { on: (e: string, h: (f: unknown) => Promise<void>) => handlers.s
 installInboundRouter(client as never, cfg, pino({ level: "silent" }), bridge as never, join(ROOT, "unused.jsonc"), (<T>(write: () => T) => ({ r: write(), note: Promise.resolve("") })) as never);
 const text = handlers.get("message.text")!;
 await text({ headers: {}, body: group({ compat_info: { source: "channel" }, text: { content: "分析一下" } }) });
-await text({ headers: {}, body: group({ text: { content: "@wezard 看下" } }) });
+await text({ headers: {}, body: group({ text: { content: "@corps 看下" } }) });
 await text({ headers: {}, body: group({ text: { content: "看下这个" } }) });
 assert.equal(dispatched.length, 3);
 assert.equal(dispatched[0]!.mentionBot, true, "频道原生帧 (帖子里 @ 机器人) 带 mentionBot");
 assert.equal(dispatched[1]!.mentionBot, true, "正文 @ 机器人带 mentionBot");
 assert.equal(dispatched[2]!.mentionBot, undefined, "没 @ 的话不带 (照旧交给 monitor / host)");
 
-// ③ 账本侧: 带 mention:"bot" 的行跳过 perceptron, 直接落 host; 没有它则只唤醒 perceptron (单管家也感知)。
+// ③ 账本侧: 带 mention:"bot" 的行跳过 perceptron, 直接落 host; 没有它则只唤醒 perceptron (单领主也感知)。
 const A = W(uid(1)), M = W(uid(9)), H1 = H("u1");
 const withMonitor = () => {
   const s = mkRoom("chat:wrG", [A]);

@@ -2,13 +2,14 @@
 //
 // 一个 WeCom 聊天的身份是 `chat:wrkSxxxxx…` 这种不可读 id; chats{} 表曾是
 // 「名字 → base principal」的写入侧 (/name / name_chat / 按工作区自动补名)。现在
-// 写入侧整体下线: 新群走引导 (onboarding.ts), wizard 名字只剩管家身份名一种
+// 写入侧整体下线: 新群走引导 (onboarding.ts), wizard 名字只剩领主身份名一种
 // (/name / wizard_identity), 聊天一律用 principal 标识。
 //
 // 存量已命名的聊天**保留为纯显示标签**: rolepage / 名册 / 信封里 chatNameOf 照读,
 // 让旧往来仍可辨认; 不再增长、不再改写、不再作为寻址的推荐路径 (chatBaseOf 仍能把
 // 存量名解析回 principal —— 兼容旧参数, 仅此而已)。表里的键原样留在 config.jsonc。
 import { ChatPolicy, type Config, type TierName } from "../shared/config.js";
+import { stripNs } from "../shared/account-ns.js";
 import { baseOfKey, isInternalKey, tagOfKey } from "../shared/session-label.js";
 import { settleName, wizardStore } from "./wizard.js";
 
@@ -46,8 +47,9 @@ export const chatNameOf = (cfg: Config, target: string): string => {
 export const chatBaseOf = (cfg: Config, ref: string): string => {
   const r = normChatName(ref ?? "");
   if (!r) return "";
-  if (/^(?:chat|user|group|external_user):[^#/]+(?:#[^#/]+)?$/.test(r)) return baseOfKey(r);
-  if (/^(?:chat|user|group|external_user):/.test(r) || /[#/]/.test(r)) return "";
+  // 传输命名空间前缀 (feishu: / slack:) 可选: `feishu:chat:oc_…` 与 `chat:wr…` 同为 base principal。
+  if (/^(?:chat|user|group|external_user):[^#/]+(?:#[^#/]+)?$/.test(stripNs(r))) return baseOfKey(r);
+  if (/^(?:chat|user|group|external_user):/.test(stripNs(r)) || /[#/]/.test(r)) return "";
   const f = fold(r);
   return entries(cfg).find(([n]) => fold(n) === f)?.[1] ?? "";
 };
@@ -69,9 +71,9 @@ export const chatPolicyOf = (cfg: Config, target: string): ChatPolicy =>
 const GUIDE_TAG_RE = /^guide(?:-\d+)?$/;
 export const isGuideTag = (target: string): boolean => GUIDE_TAG_RE.test(tagOfKey(target));
 
-/** 群的默认会话就是 router; 统一取 models.router, 非管家不套档。
- *  内部 key (daemon 内建的记忆整理执行体, `wezard:internal#steward`) 同属管家型: 它带着 slot 名,
- *  但既不属于任何群、也不是谁的分身 —— 不给档它就落 CLI 自己的默认模型, 比 router 那档重得多。真 slot 分身才不套档。
+/** 群的默认会话就是 router; 统一取 models.router, 非领主不套档。
+ *  内部 key (daemon 内建的记忆整理执行体, `wezard:internal#steward`) 同属领主型: 它带着 slot 名,
+ *  但既不属于任何群、也不是谁的克隆 —— 不给档它就落 CLI 自己的默认模型, 比 router 那档重得多。真 slot 克隆才不套档。
  *  引导化身 (guide / guide-N) 同为「替一个聊天接待人」的常驻会话: 首建、/new、死 pane 重生都走 router。 */
 export const stewardTierOf = (cfg: Config, target: string): TierName | undefined =>
   isInternalKey(target) || !tagOfKey(target) || isGuideTag(target) ? cfg.models.router : undefined;

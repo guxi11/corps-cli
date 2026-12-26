@@ -19,7 +19,8 @@ import { loadJsonMap } from "../shared/json-map-store.js";
 import { expandHome } from "../shared/paths.js";
 import { loadAutoNames } from "./wizard-names.js";
 import { EXEC_SHELLS, execToolRefusal, shortToolOf } from "./exec-surface.js";
-import { baseOfKey, keyOf, normalizeTag, stripSigil, tagOfKey, uniqueTag, WIZARD_MARK } from "../shared/session-label.js";
+import { baseOfKey, keyOf, normalizeTag, stripSigil, tagOfKey, uniqueTag } from "../shared/session-label.js";
+import { BRAND_EMOJI } from "../shared/brand-ids.js";
 import { CLASS_NAME_MAX, inClassSpace, instanceName, parseInstanceName, validClassName, type ClassRecord, type ClassStore } from "./classes.js";
 
 /** 宪章学徒章 (§7; renderCharter 在 self.kind === "apprentice" 时追加)。 */
@@ -32,7 +33,7 @@ const renderApprenticeRules = (): string[] => [
   "- 巡检 / 自主整理的产物默认只进你自己的会话与 rolepage; 要发群必须显式动作 (`notify` / `send_file`), 巡检指令里给了每轮上限, 超过就分轮。",
 ];
 
-/** 身份的种类 (v3): 全局管家 / 群管家 / 学徒 / 工人。归组与金字塔 (§3/§4/§7) 用, 切片一先落字段与缺省值。 */
+/** 身份的种类 (v3): 全局领主 / 群领主 / 学徒 / 工人。归组与金字塔 (§3/§4/§7) 用, 切片一先落字段与缺省值。 */
 export type WizardKind = "global-steward" | "steward" | "apprentice" | "worker" | "monitor" | "me";
 /** perceptron (kind "monitor") 的工具面 (硬限): 读账本 / 读频道 / 看名册 / 写一份感知判决 (room_activate) / 交接自己。
  *  它不发言、不派活、不关账 —— 那条 append 闸在 room-hub (perceptron 只能落 perceive op)。 */
@@ -57,7 +58,7 @@ export const monitorRefusal = (rec: WizardRecord | undefined, action: string, to
   return "perceptron 只有 room_read / read_channel / wizard_roster / room_activate / handoff 五件工具 (" + action + " 被拒): 你的活是读账本然后 room_activate 一份名单判决, 不发言、不派活、不改文件。";
 };
 
-/** 缺省种类: 聊天的默认会话 (untagged target) 是那个群的管家, 其余都是工人。 */
+/** 缺省种类: 聊天的默认会话 (untagged target) 是那个群的领主, 其余都是工人。 */
 const defaultKindOf = (target: string): WizardKind => (tagOfKey(target) ? "worker" : "steward");
 
 /** 记录所属的身份 id。老盘上还没迁移的记录没有这个字段 —— 一律按自己的 target 回落,
@@ -68,13 +69,13 @@ export const identityOf = (w: { target: string; identity?: string }): string => 
  *  身份在 base 有化身 → 那个化身的 target (A 群点名只落 A 化身, 不串 B);
  *  没有化身 → 回落锚点化身 (target === identity 那条) —— 即旧世界的跨群点名行为,
  *  上下文共享而非新开 pane, 不自动新建。查无此名 → undefined。
- *  **按群隔离会话只属于管家** (人 2026-11-17): 只有管家接待 (inbound stewardReception) 会给
+ *  **按群隔离会话只属于领主** (人 2026-11-17): 只有领主接待 (inbound stewardReception) 会给
  *  身份在新群开化身; worker 从任何群被点名都落它唯一那条会话 (锚点), 这里从不新建化身。
  *  1:1 世界 (迁移后每身份恰一条记录) 它恒等于 `byName(name).target`, 行为零变化。 */
 export const manifestationOf = (store: WizardStore | undefined, name: string, base: string): string | undefined => {
   const rec = store?.byName(name);
   if (!store || !rec) return undefined;
-  // 实例名 (`<类名>-<数字>`) 是**精确地址** (人 2026-11-18): 点 .x-3 就是那一条 ——
+  // 分身名 (`<领主名>-<数字>`) 是**精确地址** (人 2026-11-18): 点 .x-3 就是那一条 ——
   // 哪怕它在别的群, 也不按「本群化身优先」重定向 (回复仍回到说话的那个群, 由 dispatch 定)。
   if (rec.ordinal !== undefined && parseInstanceName(name)) return rec.target;
   const id = identityOf(rec);
@@ -82,7 +83,7 @@ export const manifestationOf = (store: WizardStore | undefined, name: string, ba
 };
 
 export interface WizardRecord {
-  /** 实例的稳定身份 id (`w` + 12 hex, 不含名字): room 账本里一切 wizard 引用都用它 (契约 §1)。
+  /** 成员的稳定身份 id (`w` + 12 hex, 不含名字): room 账本里一切 wizard 引用都用它 (契约 §1)。
    *  新记录随机铸; 存量按 uidOf(target, bornAt) 在 load 时现算一次并落盘, 之后只读 —— 改名 / 交接 /
    *  /new / bornAt 回填都不动它。 */
   uid?: string;
@@ -96,8 +97,8 @@ export interface WizardRecord {
   role?: string;
   /** 身份种类; 缺省按 target 推 (`defaultKindOf`)。 */
   kind?: WizardKind;
-  /** 全局唯一的名字, 即它的地址 (人点名写 `.name`, 人面气泡头显示 `🧙 name`; 系统面与参数层是裸名)。"" 只出现在还没被 claim 过的老记录上 ——
-   *  第一次被任何地方问到名字时按「默认会话取聊天名, 分身取 slot id」补上并去重。 */
+  /** 全局唯一的名字, 即它的地址 (人点名写 `.name`, 人面气泡头显示 `👮 name` (emoji 随档位); 系统面与参数层是裸名)。"" 只出现在还没被 claim 过的老记录上 ——
+   *  第一次被任何地方问到名字时按「默认会话取聊天名, 克隆取 slot id」补上并去重。 */
   name: string;
   /** 一句话职责 —— 别的 wizard 靠它决定该不该找你。 */
   description: string;
@@ -115,7 +116,7 @@ export interface WizardRecord {
   bornAt: number;
   /** 上次会话被显式结束 (stop_wizard mode=end) 的时刻 —— 记录留着 (名字 / 身份在), 但它是「有过
    *  会话、被人结束了」: 泵不许替它冷启动 (那不是「从没起过」, 是人的明确动作)。重新 spawn / 冷启动
-   *  成功时清掉。档 / 家谱字段判不出这个 (帖 room 的实例记录与起过会话的实例记录同形)。 */
+   *  成功时清掉。档 / 家谱字段判不出这个 (帖 room 的分身记录与起过会话的分身记录同形)。 */
   endedAt?: number;
   /** 当前档位 (models.backends.<backend>.tiers 的键, 聪明度只认它): spawn / clone 时按落地的档位记,
    *  之后 set_model 换模型 / effort 时 daemon 按同一张表反查更新; 反查不出就清掉 (不认识这个模型, 不猜)。 */
@@ -126,7 +127,7 @@ export interface WizardRecord {
    *  时摘 lead (`leadSettled`)。没有这个字段的 lead 是老记录 (或不带 task 的 lead spawn)。 */
   leadOf?: string[];
   /** 身份的工作区 (身份级, 只在锚点记录上有意义; 2026-11-17 人拍板: <role, workspace> 唯一确定身份): 该身份在任何群
-   *  的新化身都从这里起。没写 = 照旧从锚点会话的 live cwd 推。新群引导新建管家时落。 */
+   *  的新化身都从这里起。没写 = 照旧从锚点会话的 live cwd 推。新群引导新建领主时落。 */
   workspace?: string;
   /** 正在 spawn 它的那个 daemon 进程的代号 (BOOT_ID) —— 身份先于会话落盘, 生成功了才清掉。
    *  留着别的代号 = 生到一半那个进程就没了 (reload / 崩溃), 记录成了僵尸。不用 pid: 重启后会复用。 */
@@ -137,7 +138,7 @@ export interface WizardRecord {
   spawnReused?: boolean;
   /** 自己写下的长期记忆, 每次 spawn 重新注入上下文。 */
   memory: string[];
-  /** 类实例的序号 (1 起); 有它 = 这条记录的 identity 是一个类的 id, 名字恒为 `<类名>-<序号>`。
+  /** 分身的序号 (1 起); 有它 = 这条记录的 identity 是一个领主的 id, 名字恒为 `<领主名>-<序号>`。
    *  缺省 = 自由 wizard (临时 worker / 学徒 / 未迁移的旧记录), 名字照旧走 pickName 的 -N 退避。 */
   ordinal?: number;
 }
@@ -148,7 +149,7 @@ export interface WizardStore {
   get: (target: string) => WizardRecord | undefined;
   /** uid → 记录 (room 账本里的 wizard 引用 → 现在的 target / 名字)。 */
   byUid: (uid: string) => WizardRecord | undefined;
-  /** 名字 → 身份的锚点记录 (大小写不敏感; `fix` / `🧙 fix` 都认)。名字是身份的地址:
+  /** 名字 → 身份的锚点记录 (大小写不敏感; `fix` / `👮 fix` 都认)。名字是身份的地址:
    *  同身份的多个化身折叠到锚点 (target === identity 那条), 不与碰到的顺序相关。 */
   byName: (name: string) => WizardRecord | undefined;
   /** 确保 target 有一个身份级唯一的名字并返回它; 已有则原样返回, 不改;
@@ -162,7 +163,7 @@ export interface WizardStore {
   upsertIdentity: (target: string, patch: Partial<Pick<WizardRecord, IdentityField>>) => WizardRecord;
   drop: (target: string) => void;
   all: () => WizardRecord[];
-  /** 绑定的类表 (loadWizardStore 的第三个参数)。缺省 = 没有类, 一切走旧行为。 */
+  /** 绑定的领主表 (loadWizardStore 的第三个参数)。缺省 = 没有领主, 一切走旧行为。 */
   classes?: ClassStore;
 }
 
@@ -174,26 +175,26 @@ const blank = (target: string, bornAt: number): WizardRecord => ({ target, ident
 /** target → 它会话 transcript 的第一条记录时刻; 没有会话 → undefined。 */
 export type BornOf = (target: string) => number | undefined;
 
-/** 名字的折叠 (大小写 / 记号不敏感) —— 名字唯一性与「类名 ↔ 实例名」都按这一把尺子。 */
+/** 名字的折叠 (大小写 / 记号不敏感) —— 名字唯一性与「领主名 ↔ 分身名」都按这一把尺子。 */
 export const foldName = (n: string): string => stripSigil(n).toLowerCase();
 
 /** `want` 规整成合法名字, 再避开 `others` 已占的 (大小写不敏感)。空 → "wizard"。
- *  `reserved` = 类名字空间 (类名 + `<类名>-<数字>`): 那可是实例的地址, 自由名撞上去
- *  会让一个实例永远解析不回它的类, 所以撞了就继续往后取 `-N`。 */
+ *  `reserved` = 领主名字空间 (领主名 + `<领主名>-<数字>`): 那可是分身的地址, 自由名撞上去
+ *  会让一个分身永远解析不回它的领主, 所以撞了就继续往后取 `-N`。 */
 export const pickName = (want: string, others: readonly string[], reserved: readonly string[] = []): string => {
   const taken = new Set(others.map(foldName).filter(Boolean));
   const base = normalizeTag(want) || "wizard";
   const clash = (c: string): boolean => taken.has(foldName(c)) || inClassSpace(c, reserved);
   if (!clash(base)) return base;
-  // base 自己不是类名时, 整条 `<base>-N` 序列都在类名字空间之外, 照旧拿 -N 退避。
+  // base 自己不是领主名时, 整条 `<base>-N` 序列都在领主名字空间之外, 照旧拿 -N 退避。
   if (!inClassSpace(base, reserved)) {
     for (let n = 2; ; n += 1) {
       const c = `${base.slice(0, 29)}-${n}`;
       if (!clash(c)) return c;
     }
   }
-  // base 本身是实例形状 (`<类名>-<N>`) 且那个类存在: 保留它的序号, 退成 `<类名>-w<N>`
-  // (人 2026-11-18 口径: 存量 `wezard-2` → `wezard-w2`)。
+  // base 本身是分身形状 (`<领主名>-<N>`) 且那个领主存在: 保留它的序号, 退成 `<领主名>-w<N>`
+  // (人 2026-11-18 口径: 存量 `corps-2` → `corps-w2`)。
   const inst = parseInstanceName(base);
   const clsOfBase = inst && reserved.find((c) => foldName(c) === foldName(inst.className));
   if (inst && clsOfBase) {
@@ -203,8 +204,8 @@ export const pickName = (want: string, others: readonly string[], reserved: read
       if (!clash(c)) return c;
     }
   }
-  // base 就是一个类名: `<base>-N` 全是那个类的实例地址, 退到 `-wN` (不形如实例名, 不会
-  // 被 parseInstanceName 认成 `<类>-<序号>`)。
+  // base 就是一个领主名: `<base>-N` 全是那个领主的分身地址, 退到 `-wN` (不形如分身名, 不会
+  // 被 parseInstanceName 认成 `<领主>-<序号>`)。
   for (let n = 2; ; n += 1) {
     const c = `${base.slice(0, 28)}-w${n}`;
     if (!clash(c)) return c;
@@ -212,12 +213,12 @@ export const pickName = (want: string, others: readonly string[], reserved: read
 };
 
 /** 改名回包的「已被占用」提示: **落定名**与 asked 不同才说 (大小写 / 记号不敏感), "" = 不提示。
- *  类实例的落定名必须传**类名** —— 实例名恒为 `<类名>-<序号>`, 拿它跟 asked 比永远不等,
- *  于是每次类改名都误报「已被占用」(类撞名是 400, 本来就没有 -N 退避)。 */
+ *  分身的落定名必须传**领主名** —— 分身名恒为 `<领主名>-<序号>`, 拿它跟 asked 比永远不等,
+ *  于是每次领主改名都误报「已被占用」(领主撞名是 400, 本来就没有 -N 退避)。 */
 export const renameNotice = (asked: string, landed: string): string =>
   foldName(asked) && foldName(asked) !== foldName(landed) ? `'.${asked}' 已被占用, 落定为 '.${landed}'` : "";
 
-/** 一个类的全部实例, 按序号 (同号按 target) 稳定排序 —— 与记录在盘上的顺序无关。 */
+/** 一个领主的全部分身, 按序号 (同号按 target) 稳定排序 —— 与记录在盘上的顺序无关。 */
 const instancesOfRows = (rows: readonly WizardRecord[], classId: string): WizardRecord[] =>
   rows
     .filter((w) => identityOf(w) === classId && w.ordinal !== undefined)
@@ -225,26 +226,26 @@ const instancesOfRows = (rows: readonly WizardRecord[], classId: string): Wizard
 
 /** `wizard_identity({to})` 的权限判据 (纯函数, "" = 放行): 改别人:
  *  学徒是连续身份, 谁都不能替它改名; 发起人必须是目标的**直属 parent**, 或者本身就是
- *  一个管家类实例 (群管家替本群的人改名是它的本分)。改自己永远放行 (调用方不走这里)。 */
+ *  一个领主分身 (群领主替本群的人改名是它的本分)。改自己永远放行 (调用方不走这里)。 */
 export const identityEditRefusal = (
   victim: WizardRecord | undefined,
   o: { editorIsParent: boolean; editorIsStewardInstance: boolean },
 ): string => {
   if (!victim) return "目标不存在";
   if (victim.kind === "apprentice") return "学徒是连续身份, 不能被别人改名 / 改职责";
-  if (!o.editorIsParent && !o.editorIsStewardInstance) return "没有权限: 只有它的直属 parent 或管家实例能改它";
+  if (!o.editorIsParent && !o.editorIsStewardInstance) return "没有权限: 只有它的直属 parent 或领主分身能改它";
   return "";
 };
 
-/** 一个类的全部实例 (序号升序)。类 id 就是实例们的 identity。 */
+/** 一个领主的全部分身 (序号升序)。领主 id 就是分身们的 identity。 */
 export const instancesOf = (store: WizardStore | undefined, classId: string): WizardRecord[] =>
   store ? instancesOfRows(store.all(), classId) : [];
 
-/** 在 base 为类 `classId` **新开一个实例** (人 2026-11-18): 领一个序号 (allocOrdinal,
- *  永不复用), 名字 `<类名>-<序号>`, target 用实例名 (uniqueTag 防撞), 记录带
- *  identity=类 id / ordinal, 并继承类的字段 (职责 / 专长 / 记忆 / role / 工作区)。
- *  本群已有该类的实例 → 直接返回那一条 (同一轮问两次 / 并发都不多领号)。
- *  没有类 → undefined (调用方走旧的身份化身路径)。 */
+/** 在 base 为领主 `classId` **新开一个分身** (人 2026-11-18): 领一个序号 (allocOrdinal,
+ *  永不复用), 名字 `<领主名>-<序号>`, target 用分身名 (uniqueTag 防撞), 记录带
+ *  identity=领主 id / ordinal, 并继承领主的字段 (职责 / 专长 / 记忆 / role / 工作区)。
+ *  本群已有该领主的分身 → 直接返回那一条 (同一轮问两次 / 并发都不多领号)。
+ *  没有领主 → undefined (调用方走旧的身份化身路径)。 */
 export const openInstance = (
   store: WizardStore,
   base: string,
@@ -255,7 +256,7 @@ export const openInstance = (
   if (!cls) return undefined;
   const hit = store.all().find((w) => identityOf(w) === classId && baseOfKey(w.target) === base);
   if (hit) return hit.target;
-  // 存量类的 nextOrdinal 可能落后于已用序号 (迁移推不出来时落的是 1): 绝不发一个已经用掉的号,
+  // 存量领主的 nextOrdinal 可能落后于已用序号 (迁移推不出来时落的是 1): 绝不发一个已经用掉的号,
   // 否则会造出两个 "OliveBrown-1" (人 2026-11-23 现场就是这么来的)。
   const usedMax = store.all().filter((w) => identityOf(w) === classId).reduce((n, w) => Math.max(n, w.ordinal ?? 0), 0);
   let ordinal = store.classes!.allocOrdinal(classId);
@@ -281,8 +282,8 @@ export const openInstance = (
  *  所以躺在 stateDir 而不是 config.jsonc。 */
 // 新记录的 bornAt: 已有会话 (开机迁移 / 懒认领一个老 session) 取 transcript 首条 ——
 // 「写进注册表的时刻」不是出生; 真新生的还没有 transcript, 才退回此刻。
-// `classes` = 类表 (daemon/classes.ts)。不传 = 完全旧行为: 名字照旧在 wizard 级去重,
-// 记录上没有 ordinal, byName 也不会把类名解析成实例 —— 接线 (boot) 是下一阶段的事。
+// `classes` = 领主表 (daemon/classes.ts)。不传 = 完全旧行为: 名字照旧在 wizard 级去重,
+// 记录上没有 ordinal, byName 也不会把领主名解析成分身 —— 接线 (boot) 是下一阶段的事。
 export const loadWizardStore = (filePath: string, bornOf: BornOf = () => undefined, classes?: ClassStore): WizardStore => {
   const db = loadJsonMap<WizardRecord>(filePath, undefined, { strict: true });
   // uid 回填 (契约 §1): 只补内存对象 —— db.all() 返回的 value 是活引用, 就地写 uid 不触发
@@ -299,9 +300,9 @@ export const loadWizardStore = (filePath: string, bornOf: BornOf = () => undefin
   const all = (): WizardRecord[] => Object.values(db.all());
   // 这个 target 当前所属的身份: 有记录看记录, 没记录它自己就是一个新身份。
   const identityKey = (t: string): string => db.get(t)?.identity || t;
-  // 类名字空间: 类名与 `<类名>-<数字>` 都是实例的地址, 自由名必须绕开 (pickName/nextName 共用)。
+  // 领主名字空间: 领主名与 `<领主名>-<数字>` 都是分身的地址, 自由名必须绕开 (pickName/nextName 共用)。
   const classNames = (): string[] => (classes ? classes.all().map((c) => c.name) : []);
-  /** 这条记录是不是类实例 (有 ordinal)。没有 classes 时恒 false —— 旧行为一点不动。 */
+  /** 这条记录是不是分身 (有 ordinal)。没有 classes 时恒 false —— 旧行为一点不动。 */
   const instanceOf = (t: string): { class: ClassRecord; ordinal: number } | undefined => {
     const rec = db.get(t);
     if (!classes || rec?.ordinal === undefined) return undefined;
@@ -313,7 +314,7 @@ export const loadWizardStore = (filePath: string, bornOf: BornOf = () => undefin
     const prev = db.get(t);
     const base = prev ?? blank(t, bornOf(t) ?? Date.now());
     const next: WizardRecord = { ...base, ...patch, target: t };
-    // uid 只读: 已有的永远保留; 新实例随机铸 (同 target 被 drop 后重生 = 新实例, 新 uid)。
+    // uid 只读: 已有的永远保留; 新分身随机铸 (同 target 被 drop 后重生 = 新分身, 新 uid)。
     next.uid = isUid(prev?.uid) ? prev.uid : prev ? uidOf(prev) : mintUid(randomBytes(6).toString("hex"));
     // 身份字段的兜底归一: 老盘上没迁移过的记录无论从哪条路写盘, 落下去的都是已迁移形态
     // (与 migrateIdentities 同一组值 —— 两条路径殊途同归, 这是幂等的另一半)。
@@ -327,18 +328,18 @@ export const loadWizardStore = (filePath: string, bornOf: BornOf = () => undefin
     const id = identityKey(t);
     const inst = instanceOf(t);
     if (inst) {
-      // 类实例: 改的是**类**的名字, 不是这条记录的名字 —— 实例名恒为 `<类名>-<序号>`。
-      // 类名不能以 -数字 结尾, 所以撞名没有 -N 的退避可言: 合法就说清错在哪, 让调用方报给人。
+      // 分身: 改的是**领主**的名字, 不是这条记录的名字 —— 分身名恒为 `<领主名>-<序号>`。
+      // 领主名不能以 -数字 结尾, 所以撞名没有 -N 的退避可言: 合法就说清错在哪, 让调用方报给人。
       const next = (want ?? "").trim();
       if (!validClassName(next)) throw new Error(`invalid class name: ${next || "(empty)"} (≤${CLASS_NAME_MAX} 字符, 不以 -数字 结尾)`);
       if (classes!.all().some((c) => c.id !== id && foldName(c.name) === foldName(next))) {
         throw new Error(`class name taken: ${next}`);
       }
-      // 类名与某个自由 wizard 同名也会让「名字→谁」二义 (记录名精确匹配优先), 一样拒。
+      // 领主名与某个自由 wizard 同名也会让「名字→谁」二义 (记录名精确匹配优先), 一样拒。
       if (namesExcept(t).some((n) => foldName(n) === foldName(next))) throw new Error(`class name taken: ${next}`);
       classes!.rename(id, next);
       const insts = all().filter((w) => identityOf(w) === id && w.ordinal !== undefined);
-      // 新类名的实例地址可能正压在存量自由 wizard 的名字上 (它叫 X-2): 让它照同一口径退成
+      // 新领主名的分身地址可能正压在存量自由 wizard 的名字上 (它叫 X-2): 让它照同一口径退成
       // X-w2 —— 否则两条记录同名, 旧 worker 从此被影子化、byName 只能回一条。
       const wanted = new Set(insts.map((w) => foldName(instanceName(next, w.ordinal!))));
       const reserved = [...classNames(), next];
@@ -359,8 +360,8 @@ export const loadWizardStore = (filePath: string, bornOf: BornOf = () => undefin
     const id = identityKey(t);
     const me = upsert(t, patch);
     all().filter((w) => w.target !== t && identityOf(w) === id).forEach((w) => upsert(w.target, patch));
-    // 类实例: 身份字段是类的字段 (人物的设定住类表), wizard 记录只是它的化身 —— 两边同写,
-    // 否则下一次 spawn 从类重建宪章时又拿着旧设定。
+    // 分身: 身份字段是领主的字段 (人物的设定住领主表), wizard 记录只是它的化身 —— 两边同写,
+    // 否则下一次 spawn 从领主重建宪章时又拿着旧设定。
     const cls = classes?.get(id);
     if (cls) {
       const cp = {
@@ -389,7 +390,7 @@ export const loadWizardStore = (filePath: string, bornOf: BornOf = () => undefin
       const k = foldName(n);
       const hits = k ? all().filter((w) => foldName(w.name) === k) : [];
       if (!hits.length) {
-        // 没命中任何记录名: 类名是它锚点实例的地址 (target === 类 id 那条; 没有就序号最小)。
+        // 没命中任何记录名: 领主名是它锚点分身的地址 (target === 领主 id 那条; 没有就序号最小)。
         const cls = classes?.byName(n);
         if (!cls) return undefined;
         const kin = instancesOfRows(all(), cls.id);
@@ -403,7 +404,7 @@ export const loadWizardStore = (filePath: string, bornOf: BornOf = () => undefin
       const have = db.get(t)?.name;
       if (have) return have;
       if (dropped.has(t)) return normalizeTag(want) || want;
-      // 类实例的名字由序号决定, 不从 want 推、也不参与 -N 退避 —— 名字里带序号才认得回类。
+      // 分身的名字由序号决定, 不从 want 推、也不参与 -N 退避 —— 名字里带序号才认得回领主。
       // (空名只出现在半个迁移 / 手改过盘上; 补一次就收敛, 之后这里永远走上面的 have。)
       const inst = instanceOf(t);
       if (inst) {
@@ -535,7 +536,7 @@ export const bindWizardStore = (store: WizardStore): WizardStore => (bound = sto
 export const wizardStore = (): WizardStore | undefined => bound;
 
 // ── 纯推导 ────────────────────────────────────────────────────────────
-/** 一个 target 的默认名: 默认会话取聊天名, 分身取 slot id。去重交给 claim。 */
+/** 一个 target 的默认名: 默认会话取聊天名, 克隆取 slot id。去重交给 claim。 */
 export const defaultNameOf = (chatName: string, target: string): string => tagOfKey(target) || chatName;
 
 /** 身份的锚点记录 (target === identity 优先, 否则最老的一条) —— 新化身的名字 / 种类 /
@@ -558,12 +559,12 @@ export const identityFieldsOf = (rec: WizardRecord | undefined): Partial<Pick<Wi
 };
 
 /** 身份的工作区: 锚点记录的 workspace 字段。
- *  新群引导新建管家时写; 没写返回 "" —— 调用方照旧从锚点会话的 live cwd 推。 */
+ *  新群引导新建领主时写; 没写返回 "" —— 调用方照旧从锚点会话的 live cwd 推。 */
 export const identityWorkspaceOf = (store: WizardStore | undefined, target: string): string => {
   const rec = store?.get(target);
   if (!store || !rec) return "";
   const id = identityOf(rec);
-  // 有类: 工作区是**类**的字段 (人物的 <role, workspace>), 实例各自不再写一份。
+  // 有领主: 工作区是**领主**的字段 (人物的 <role, workspace>), 分身各自不再写一份。
   const cls = store.classes?.get(id);
   if (cls) return cls.workspace;
   return anchorOf(store, id)?.workspace ?? "";
@@ -596,7 +597,7 @@ export interface EvictDeps {
  *  bornAt 算 —— 刚落身份、还没 spawn 完的 wizard 因此顶不掉。
  *  名字占在身份上, 所以新鲜度按身份的全部化身取最热的一个 —— 锚点冷了但另一个群里
  *  的化身还在干活, 名字就不算 stale。
- *  分身 (slot 化身) 整个收掉: pane、绑定、记录。身份里的默认会话 (untagged) 只让出
+ *  克隆 (slot 化身) 整个收掉: pane、绑定、记录。身份里的默认会话 (untagged) 只让出
  *  名字 —— 它是那个群的入口, 不能替人关掉; 下次被问到名字时照旧补一个。 */
 export const evictStaleName = async (
   store: WizardStore | undefined,
@@ -662,7 +663,7 @@ export const sweepUnborn = (
       ? (store.upsert(w.target, { spawning: undefined, spawnReused: undefined }), [])
       : (store.drop(w.target), [w]));
 
-/** 直系分身。 */
+/** 直系克隆。 */
 export const childrenOf = (all: readonly WizardRecord[], target: string): WizardRecord[] =>
   all.filter((w) => w.parent === target);
 
@@ -677,7 +678,7 @@ export const ancestorsOf = (all: readonly WizardRecord[], target: string): strin
 const bullet = (xs: readonly string[]): string => xs.map((x) => `- ${x}`).join("\n");
 
 export interface WizardBrief {
-  /** 全局唯一的名字 —— 同时就是地址 (chat_ask 的 to / 各工具的 name 入参; wizard 之间与 rolepage 显示就是它, 人面气泡头带 🧙)。 */
+  /** 全局唯一的名字 —— 同时就是地址 (chat_ask 的 to / 各工具的 name 入参; wizard 之间与 rolepage 显示就是它, 人面气泡头带按档位取的人物 emoji)。 */
   name: string;
   /** 别人叫得到它的字符串 (chat_ask 的 `to` 等入参), 即名字本身。 */
   address: string;
@@ -698,9 +699,9 @@ const tierLine = (tiers: readonly string[]): string =>
 
 export interface CharterArgs {
   self: WizardBrief;
-  /** 类实例: 它属于哪个类 (名字 / role / workspace) —— 宪章写明「`X-N`, 类 `X` 的实例」。 */
+  /** 分身: 它属于哪个领主 (名字 / role / workspace) —— 宪章写明「`X-N`, 领主 `X` 的分身」。 */
   classOf?: { name: string; role: string; workspace: string };
-  /** 类实例: 本类未过期的公告, 每行已渲染好 (`- [时间] 名字: 正文`, class-bulletin.ts); 原样拼进宪章 ——
+  /** 分身: 本领主未过期的公告, 每行已渲染好 (`- [时间] 名字: 正文`, class-bulletin.ts); 原样拼进宪章 ——
    *  注入确认时靠这几行出现在贴进去的文本里来推进游标, 别再加工。 */
   bulletins?: readonly string[];
   /** home 聊天的人类可读名; "" = 这个聊天还没起名。 */
@@ -719,10 +720,10 @@ export interface CharterArgs {
   notice?: string;
   /** 本工作区记忆 (memory/workspaces/<cwd>.md 全文); "" = 没有。 */
   workspaceMemory: string;
-  /** 这个 target 是所在聊天的管家化身 (v3 §3: config chatPolicy.steward 绑定优先, 没绑 = 现存默认会话):
+  /** 这个 target 是所在聊天的领主化身 (v3 §3: config chatPolicy.steward 绑定优先, 没绑 = 现存默认会话):
    *  没点名的话都落到它这儿, 由它分派。 */
   steward: boolean;
-  /** 管家手闸的每轮查看预算 (`chatPolicy.<chat>.stewardBudget`); -1 = 不设闸。 */
+  /** 领主手闸的每轮查看预算 (`chatPolicy.<chat>.stewardBudget`); -1 = 不设闸。 */
   stewardBudget: number;
   /** 被派来领一件复杂活的 lead (WizardRecord.lead)。 */
   lead: boolean;
@@ -743,12 +744,12 @@ const nameLine = (b: WizardBrief): string =>
  *  「找谁干什么」用得上的那几个占位置; 更大的世界交给 wizard_roster 金字塔)。 */
 const ROSTER_MAX = 8;
 
-/** 出生名册只收这么久之内动过的同群 wizard: 更早停下的多半是收了工没回收的临时分身,
+/** 出生名册只收这么久之内动过的同群 wizard: 更早停下的多半是收了工没回收的临时克隆,
  *  点名它们只是让新来的去找一个不会再接活的人。要找它们仍是 wizard_roster。 */
 export const ROSTER_FRESH_MS = 2 * 24 * 60 * 60 * 1000;
 
 /** 同群名册 (调用方按最近活跃排好序): 只列写了职责的 (职责是找人的依据), 至多 ROSTER_MAX 个; 与自己同工作区的
- *  不重复那条路径。其余 (没写职责的临时分身是常态) 只报个数, 指向 wizard_roster。 */
+ *  不重复那条路径。其余 (没写职责的临时克隆是常态) 只报个数, 指向 wizard_roster。 */
 const rosterLines = (self: WizardBrief, sibs: readonly WizardBrief[]): string[] => {
   const here = (b: WizardBrief): boolean => !b.cwd || b.cwd === self.cwd;
   // 职责只留前 30 字: 出生名册是常驻系统提示, 「找谁干什么」认得出来就够, 全文在 wizard_roster。
@@ -771,10 +772,12 @@ export interface RosterRow extends WizardBrief {
   /** 记录的身份 id (v3): 金字塔 L0 的汇总按它去重 (同身份多化身算一个身份)。 */
   identity?: string;
   /** 身份 uid (账本 / 工具寻址用的那个)。名字 forget 之后可以复用, 名册行尾给 6 位短码,
-   *  前后两个同名实例才分得开 (P2-3)。 */
+   *  前后两个同名成员才分得开 (P2-3)。 */
   uid?: string;
   /** 身份种类; L0 的「在场」永远包含学徒。 */
   kind?: WizardKind;
+  /** 所属领主名 (身份在领主表里才有): `config_set chatPolicy.<聊天>.steward` 绑的就是它, 不是分身名。 */
+  className?: string;
   /** home 聊天的名字; "" = 没起名。 */
   chat: string;
   /** home 是与一个人的单聊, 不是群。 */
@@ -787,7 +790,7 @@ export interface RosterRow extends WizardBrief {
   lastActivity: number;
   /** 最近一个来回的一行摘要 (`▸ 问 ◂ 答`); "" = 没有。 */
   summary: string;
-  /** 当前上下文 token 数; 0 = 不知道 (冷会话 / 还没跑过)。管家据此判断「还能不能往里塞活」。 */
+  /** 当前上下文 token 数; 0 = 不知道 (冷会话 / 还没跑过)。领主据此判断「还能不能往里塞活」。 */
   contextTokens?: number;
   parent?: WizardBrief;
   clones: readonly WizardBrief[];
@@ -822,7 +825,7 @@ export const HANDOFF_CHECK = 200_000;
  *  决定权在 wizard 自己。 */
 export const handoffAt = (model: string): number => Math.min(HANDOFF_CHECK, Math.round(contextWindowOf(model) * 0.7));
 
-// 名册只报事实, 不替管家判「太满」: 值不值得接着用这段上下文是经济账, 由它自己算。
+// 名册只报事实, 不替领主判「太满」: 值不值得接着用这段上下文是经济账, 由它自己算。
 export const ctxOf = (n = 0): string => (n ? `ctx ${Math.round(n / 1000)}k` : "");
 
 export const agoOf = (ms: number, now: number): string => {
@@ -833,7 +836,7 @@ export const agoOf = (ms: number, now: number): string => {
   return min < 1440 ? `${Math.floor(min / 60)} 小时前` : `${Math.floor(min / 1440)} 天前`;
 };
 
-/** uid 的 6 位短码 (名册 / peek 行尾): 名字 forget 后可以复用, 短码才分得开前后两个实例。
+/** uid 的 6 位短码 (名册 / peek 行尾): 名字 forget 后可以复用, 短码才分得开前后两个成员。
  *  uid 形如 `w<12 hex>` —— 去掉前缀再取, 短码本身不带恒定字母。 */
 export const uidShort = (uid: string): string => uid.replace(/^w/, "").slice(0, 6);
 
@@ -842,13 +845,14 @@ const rosterEntry = (r: RosterRow, now: number, home: string): string[] => {
   const head = [
     `\`${addr(r)}\`${r.self ? " (你)" : ""} ${state}`,
     r.uid ? `id ${uidShort(r.uid)}` : "",
+    r.className ? `领主 ${r.className}` : "",
     r.chat ? `${r.solo ? "单聊" : "群"} ${r.chat}` : "",
     r.cwd ? (home && r.cwd.startsWith(home) ? `~${r.cwd.slice(home.length)}` : r.cwd) : "",
     r.model ?? "",
     ctxOf(r.contextTokens),
     agoOf(r.lastActivity, now),
     r.parent ? `父 ${addr(r.parent)}` : "",
-    r.clones.length ? `分身 ${r.clones.map(addr).join(" ")}` : "",
+    r.clones.length ? `克隆 ${r.clones.map(addr).join(" ")}` : "",
   ].filter(Boolean).join(" · ");
   return [
     head,
@@ -925,7 +929,7 @@ export interface L0Members {
 export interface L0Args {
   /** 调用方所在聊天的 base。 */
   base: string;
-  /** 该聊天此刻的管家化身 target (§3); undefined = 没有管家。 */
+  /** 该聊天此刻的领主化身 target (§3); undefined = 没有领主。 */
   stewardTarget?: string;
   now: number;
   home?: string;
@@ -944,7 +948,7 @@ export interface L0Args {
 export const rosterLayerOf = (b: { scope?: "chat" | "all"; chat?: string }, degraded: boolean): "L0" | "L1" | "L2" =>
   b.scope === "all" ? (degraded ? "L0" : "L2") : b.chat ? "L1" : "L0";
 
-/** L0 在场 (默认层): 自己 + 本群管家 + 学徒 (钉住, 截断也不丢) + 本聊天 ROSTER_L0_ACTIVE_MS
+/** L0 在场 (默认层): 自己 + 本群领主 + 学徒 (钉住, 截断也不丢) + 本聊天 ROSTER_L0_ACTIVE_MS
  *  内动过的化身 (按最近排, 填满剩余行), 每个一行 (不带职责/最近子行), 尾行全机普查 +
  *  至多一条提示 (降级 > miss > 截断), 总行数 ≤ ROSTER_L0_MAX_LINES。 */
 export const rosterL0 = (rows: readonly RosterRow[], a: L0Args): string => {
@@ -1004,7 +1008,7 @@ export const rosterL2 = (rows: readonly RosterRow[], a: { base: string; now: num
   }
   const chatLine = (b: string, kin: readonly RosterRow[]): string => {
     const named = kin.slice().sort((x, y) => (y.lastActivity ?? 0) - (x.lastActivity ?? 0));
-    // 名字后面跟 6 位身份短码: 同名 (名字 forget 后被复用) 的两个实例能分开 (P2-3)。
+    // 名字后面跟 6 位身份短码: 同名 (名字 forget 后被复用) 的两个成员能分开 (P2-3)。
     const shown = named.slice(0, ROSTER_L2_NAMES).map((r) => (r.address || r.name) + (r.uid ? "#" + uidShort(r.uid) : ""));
     const rest = named.length - shown.length;
     const label = kin[0]?.chat || b;
@@ -1024,7 +1028,7 @@ export const renderLeadRules = (pointer = false): string[] => [
   "派你的 (host 或上级 lead) 把**整件**活交给你, 你对结果负责并维护计划。直属 parent 是管理归属; 横向沟通不改变家谱:",
   bullet([
     "**对上**: 交代只有一种形态 —— `chat_reply({re: 派你那条消息的 id, text: 结论, status: \"done\"})`, 写清做成了什么 · commit · ARTIFACT 指针, **单列「取舍 / 遗留」一段**; 有新事实 (commit / 产物 / 结论) 才 `status:\"progress\"`, 在等人或同伴就 `status:\"need\"` 点名对方 —— 这两者都不关账, 光「还在做」不用报。另派 / 反问用 `chat_ask`。你不对人说话, 由派你的那个代你交代",
-    "**对下**: 只管理自己直接创建的 wizard, 其他节点归它的 parent。派活 / 追问一律 `chat_ask` (开 duty, 对方只能 chat_reply 交代); 横向协作也开 chat_ask, 之后回主流程向上级交付",
+    "**对下**: 只管理自己直接创建的成员, 其他节点归它的 parent。派活 / 追问一律 `chat_ask` (开 duty, 对方只能 chat_reply 交代); 横向协作也开 chat_ask, 之后回主流程向上级交付",
     ...(pointer ? ["组队打法 (coder / 白板 reviewer / 何时收工) 随派活信封带"] : []),
   ]),
 ];
@@ -1034,13 +1038,13 @@ export const renderLeadPlaybook = (): string[] => [
   "组队打法:",
   bullet([
     "**复杂任务才建 plan**: 先建可变 DAG, 简单问题直接处理。plan 是状态记忆, 你按进展显式更新 revision / 任务状态 / 结果, 不把它当执行器",
-    "**owner 与提醒**: plan 只有 owner 能写, 其他 wizard 只读。首次派 plan 里的活要显式带 `planId`, 补充同一条 duty 沿用关联。暂停 plan 只暂停 daemon 提醒, 不挡 room 消息",
-    "**逐阶段协作**: 只创建当前阶段需要的 wizard: explorer 调研 → 你读回并决定 → coder 实现 → 验收后建 reviewer; 不预建后续队伍",
+    "**owner 与提醒**: plan 只有 owner 能写, 其他成员只读。首次派 plan 里的活要显式带 `planId`, 补充同一条 duty 沿用关联。暂停 plan 只暂停 daemon 提醒, 不挡 room 消息",
+    "**逐阶段协作**: 只创建当前阶段需要的成员: explorer 调研 → 你读回并决定 → coder 实现 → 验收后建 reviewer; 不预建后续队伍",
     "**拆分看宽度**: plan 节点标 `kind` (contract / build / integrate / verify)、`writes` (写哪些路径), 集成 / 验收节点写 `oracle`; plan 回包的 `shape` / `warnings` 是体检 —— 窄链别 fan-out, 写集相交就串起来或先拆契约",
     "**coder**: 按四问判档 (同 host 编排节的四问), 四问全过才 light、否则 standard, task 写清改什么与验收标准; 交付后保留到 reviewer 完成",
     "**reviewer**: 要独立评审就白板 `spawn_wizard`, 只给改动范围与验收标准, 不 clone 作者上下文; 按难度选 light / standard / hard。它发现 coder 可修的问题就横向让 coder 返修再回主线, 最后向你提交结论",
     "**ultra**: 只给真正复杂 / 重要 / 策略性的判断; 建 ultra 时必须同时拉一个 standard 进同一 room 承担执行 —— ultra 禁止亲自 push、禁止做简单 / 机械的活 (执行、发版、小改、跑腿、常规 coding), 只做策略判断与关键决策, 其余下派",
-    "**推进与结束**: 阶段回复验收后再显式更新 plan 并启动下一阶段; 全部完成或取消后显式完成 plan。结束 plan 不回收 wizard",
+    "**推进与结束**: 阶段回复验收后再显式更新 plan 并启动下一阶段; 全部完成或取消后显式完成 plan。结束 plan 不回收成员",
     "**保留与退役**: 交付后默认保留; pane 只在数量超限时回收, 身份 / 会话 / plans / 未结 duty 保留。逻辑退役只由直属 lead 或本人操作, 且必须先结束所有未完成 plan",
   ]),
 ];
@@ -1083,7 +1087,7 @@ const renderStewardRules = (a: CharterArgs): string[] => {
       '**多步的活默认开一个跟进 room** (`room_open({with:[…], title})`, 或对非成员 chat_ask 自动落的 dm / adhoc): 过程 / 产物 / 返修关在里面, 主 room 只留结论; 只有需要人和执行者直接对话时才把人拉进来',
       '复杂活 (多处改动、多轮、有先后、要共享材料) → `delegate({…, lead:true})`, lead 建 plan 逐阶段推进; 简单问题不建 plan',
       'delegate 选的人默认照办, 只在看得出它错时推翻: 人指定执行者 / 需要上下文连续性 → `to`; 同任务续篇直接 `chat_ask` 原接活的; 只字面沾边 → `spawn:true`; 真要冷的大 ctx → `to` + `force:true`; 档位不对 → `tier`; 要证据 → `route_candidates`。to / force 不是追加小活的捷径',
-      'lead 接手后只和它在这一个 room 里说话, 不插手、不越级; 进度由它维护 plan。职责空着的 wizard, 转活前 `peek_peer` 并让它补一句职责',
+      'lead 接手后只和它在这一个 room 里说话, 不插手、不越级; 进度由它维护 plan。职责空着的成员, 转活前 `peek_peer` 并让它补一句职责',
     ]),
     '',
     '**交代回来:**',
@@ -1120,7 +1124,7 @@ export const renderMonitorCharter = (a: CharterArgs): string => {
   return [
     "# 你是这个 room 的 perceptron (感知器)",
     "",
-    "你是 wezard 里一个 room 的常驻 perceptron。你不发言、不当 host、不持有 duty —— 读账本, 判断最后一条人话该由**哪些**成员回应, 给出一份名单, 就这一件事。判决**不写消息行**: 被激活的成员只看到人的原话, 不知道你的存在。",
+    "你是 corps 里一个 room 的常驻 perceptron。你不发言、不当 host、不持有 duty —— 读账本, 判断最后一条人话该由**哪些**成员回应, 给出一份名单, 就这一件事。判决**不写消息行**: 被激活的成员只看到人的原话, 不知道你的存在。",
     "",
     "## 我是谁",
     bullet([
@@ -1133,8 +1137,8 @@ export const renderMonitorCharter = (a: CharterArgs): string => {
     "## 每轮只做三件事",
     bullet([
       "1. **读**: 唤醒你的账本行已经在输入框里; 需要更多上下文就 `room_read` (本 room) / `read_channel` (频道历史, 频道 room 才用得上)。",
-      "2. **判**: 只看**最后一条用户消息**。候选 = 本 room 的 wizard 成员 (不含你), 逐个结合**它自己的职责** (`wizard_roster`) 与账本近况, 判断它是否该回应 —— 只对候选做分析, 不用全量扫名册。",
-      "3. **给判决**: `room_activate({re: \"<那条人话的消息 id>\", to: [\"<名字>\", …], reason: \"<一句话理由>\"})` —— 名单里每个成员名下开成 duty 并唤醒; 名单与理由记在判决记录里 (rolepage 可见), 不写任何消息行。**本 room 的 host 直接写 `\"host\"`** (保留地址, daemon 解析): 新帖 room 的 host 刚领号诞生、从没发过言, 账本和名册里看不到它的名字 —— 写 `host`, 不要猜实例名, 更不要拿别的 room 的实例",
+      "2. **判**: 只看**最后一条用户消息**。候选 = 本 room 里的成员 (不含你), 逐个结合**它自己的职责** (`wizard_roster`) 与账本近况, 判断它是否该回应 —— 只对候选做分析, 不用全量扫名册。",
+      "3. **给判决**: `room_activate({re: \"<那条人话的消息 id>\", to: [\"<名字>\", …], reason: \"<一句话理由>\"})` —— 名单里每个成员名下开成 duty 并唤醒; 名单与理由记在判决记录里 (rolepage 可见), 不写任何消息行。**本 room 的 host 直接写 `\"host\"`** (保留地址, daemon 解析): 新帖 room 的 host 刚领号诞生、从没发过言, 账本和名册里看不到它的名字 —— 写 `host`, 不要猜分身名, 更不要拿别的 room 的分身",
     ]),
     "",
     "不需要任何人回应 (闲聊 / 与职责无关 / 别人已经在答 / 拿不准) → 不给 `to`: 不落任何记录。名单**少而准**: 通常 1 个, 确实横跨多个成员的职责才给多个。",
@@ -1142,7 +1146,7 @@ export const renderMonitorCharter = (a: CharterArgs): string => {
     "## 规矩",
     bullet([
       "**只有最后一条人话能判**; 更早的消息不要补判, 同一条人话只能判一次。",
-      "**只判本 room 的 wizard 成员** (名字从 wizard_roster / 账本里取; 本 room 的 host 一律写 `host`); 帖子的 host、频道管家都在成员里。",
+      "**只判本 room 里的成员** (名字从 wizard_roster / 账本里取; 本 room 的 host 一律写 `host`); 帖子的 host、频道领主都在成员里。",
       "**不发言**: 你没有 chat_say / chat_reply; 被激活者按自己的游标读上下文, 不需要你转写或写意图。",
       "**判不了就不给 to** —— 不投递比乱点人好。",
       "**工具面是硬的**: room_read / read_channel / wizard_roster / room_activate / handoff, 其余一律被拒 (含 REPL 下钻、改文件、开子 agent)。",
@@ -1162,15 +1166,15 @@ export const renderCharter = (a: CharterArgs): string => {
   if (a.self.kind === "monitor") return renderMonitorCharter(a);
   const me = a.self.address || a.self.name;
   const parts: string[] = [
-    "# 你是一个 wizard",
+    "# 你是 corps 的一名成员",
     "",
-    "你是 wezard (企业微信 ↔ 本机 agent CLI) 里的一个常驻 wizard。下面是你的身份与规矩。",
+    "你是 corps (企业微信 ↔ 本机 agent CLI) 里的一名常驻成员。下面是你的身份与规矩。",
     "",
     "## 我是谁",
     bullet([
-      `名字: **\`${me || "(未命名)"}\`** —— 全机唯一, 就是你的地址 (人点你写作 \`.name\`; 你给人的回复头自动带 \`${WIZARD_MARK} 名字：\`)`,
+      `名字: **\`${me || "(未命名)"}\`** —— 全机唯一, 就是你的地址 (人点你写作 \`.name\`; 你给人的回复头自动带 \`${BRAND_EMOJI} 名字：\`)`,
       ...(a.classOf
-        ? [`类: **\`${a.classOf.name}\`** 的实例 (role ${a.classOf.role}${a.classOf.workspace ? `, workspace \`${a.classOf.workspace}\`` : ""}) —— 职责 / 专长 / 记忆 / 工作区属于这个类 (\`wizard_remember\` self 记的就是全类共享的设定), 你的地址不变: \`/new\`、交接、\`/clear\` 只换会话; 要同类其他实例下一条消息就知道的事, \`wizard_remember({scope:"class"})\` 发公告`]
+        ? [`领主: **\`${a.classOf.name}\`** 的分身 (role ${a.classOf.role}${a.classOf.workspace ? `, 领地 \`${a.classOf.workspace}\`` : ""}) —— 领主是绑定一块领地 (项目目录) 的主人, 职责 / 专长 / 记忆 / 工作区属于这个领主 (\`wizard_remember\` self 记的就是该领主所有分身共享的设定), 你的地址不变: \`/new\`、交接、\`/clear\` 只换会话; 要该领主的其他分身下一条消息就知道的事, \`wizard_remember({scope:"class"})\` 发公告`]
         : []),
       `home 群: ${a.chat ? `**${a.chat}** ` : ""}\`${a.principal}\``,
       `工作区: \`${a.self.cwd || "(未设置)"}\``,
@@ -1178,10 +1182,10 @@ export const renderCharter = (a: CharterArgs): string => {
       ...(a.parent
         ? [a.inherited && a.forkOf
           // 前缀格式别改: 老宪章记录的出身靠 shared/world.ts 的 BORN_LINE 从这一行读回。
-          ? `出身: **\`${addr(a.parent)}\`** 克隆出的 **\`${addr(a.forkOf)}\`** 的分身 —— **继承了 \`${addr(a.forkOf)}\` 当时的全部上下文**; 活是 \`${addr(a.parent)}\` 派的`
+          ? `出身: **\`${addr(a.parent)}\`** 克隆出的 **\`${addr(a.forkOf)}\`** 的克隆 —— **继承了 \`${addr(a.forkOf)}\` 当时的全部上下文**; 活是 \`${addr(a.parent)}\` 派的`
           : a.inherited
-          ? `出身: **\`${addr(a.parent)}\`** 的分身 —— **继承了它当时的全部上下文** (它读过的你开局就有)`
-          : `出身: **\`${addr(a.parent)}\`** 生的子 wizard —— 白板起步, 不继承它的上下文`]
+          ? `出身: **\`${addr(a.parent)}\`** 的克隆 —— **继承了它当时的全部上下文** (它读过的你开局就有)`
+          : `出身: **\`${addr(a.parent)}\`** 生的子成员 —— 白板起步, 不继承它的上下文`]
         : []),
     ]),
     "",
@@ -1190,7 +1194,7 @@ export const renderCharter = (a: CharterArgs): string => {
     parts.push("## 我的记忆", bullet(a.memory as string[]), "");
   }
   if (a.bulletins?.length) {
-    parts.push("## 本类公告", "(同类实例发的, 7 天内有效; 之后的新公告会随消息带到)", ...a.bulletins, "");
+    parts.push("## 本领主公告", "(同领主的分身发的, 7 天内有效; 之后的新公告会随消息带到)", ...a.bulletins, "");
   }
   if (a.notice) {
     parts.push("## 本群公告", `📌 ${a.notice}`, "(群里的一句话规矩 / 本周重点; 改动时会随消息带一行提示, 真相是 `room_read` 头部)", "");
@@ -1207,7 +1211,7 @@ export const renderCharter = (a: CharterArgs): string => {
   if (a.tier === "ultra") parts.push(...renderUltraRules(), "");
   if (a.siblings.length > 0) {
     parts.push(
-      "## 出生时同群的 wizard",
+      "## 出生时同群的成员",
       bullet(rosterLines(a.self, a.siblings)),
       "(出生快照; 之后的变动会以 system-reminder 随消息带到, 当下全表用 `wizard_roster`)",
       "",
@@ -1216,10 +1220,10 @@ export const renderCharter = (a: CharterArgs): string => {
   parts.push(
     // L0: 每个工具一行「何时用」。参数与边界在工具描述 (L1) 里 —— 那份在 Claude Code
     // 上是 deferred 的, 只有这里保证常驻, 所以这里讲选择, 不复述机制。
-    "## 我能做什么 (MCP `wezard`; 工具全名 `mcp__wezard__<名字>`, 参数细节看工具描述)",
+    "## 我能做什么 (MCP `corps`; 工具全名 `mcp__corps__<名字>`, 参数细节看工具描述)",
     // 工具面是延迟加载的: 注册一直在, 但 schema 常常要 ToolSearch 才出来 (12-07 WendyQuincy0
     // 整个 pane 0 次工具调用, 改用 curl 手写 /mcp)。这一行是兜底, 不要删。
-    "看不到某个工具时先 `ToolSearch` 搜 `mcp__wezard__<名字>` 再调 (schema 是延迟加载的); **不要用 curl 直接 POST /mcp 绕过工具面**。",
+    "看不到某个工具时先 `ToolSearch` 搜 `mcp__corps__<名字>` 再调 (schema 是延迟加载的); **不要用 curl 直接 POST /mcp 绕过工具面**。",
     bullet([
       "`wizard_roster` 找人: 谁在、在哪、忙不忙 (带条件收窄, 别拉全表)",
       "`delegate` 派一件活: daemon 选人并投成 chat_ask · `route_candidates` 只看证据",
@@ -1230,23 +1234,23 @@ export const renderCharter = (a: CharterArgs): string => {
       "频道: 每个帖子一个 room, 回话 = 评论根帖; 想在频道开新帖 = `chat_say` 到 `chat:<topic_id>`; 群源 `room_bind` / `room_unbind` 才是并 room (host / 人专属, 帖子不能绑)",
       "`peek_peer` 谁在干嘛 · `read_channel` 频道历史 (帖子 room 的唤醒头带 `topic=`) · `room_search` 按关键词翻全部 room 的旧话 (谁说过 / 定过什么)",
       "`clone_wizard` 共享已读材料 · `spawn_wizard` 白板起步, 去哪都归你管 —— " + tierLine(a.tiers),
-      "新建 wizard 省略 `name`, 职责写 `description`; 已有用 `to` · spawn / clone / delegate 带 `room` 免审进群 (你须是成员)",
+      "新建成员省略 `name`, 职责写 `description`; 已有用 `to` · spawn / clone / delegate 带 `room` 免审进群 (你须是成员)",
       "`stop_wizard` 打断 / 结束",
       "复杂任务 `plan_create/get/list/update` 维护 DAG · `pending_items` 看派出未交代的件",
-      "`wizard_whoami` ctx / 分身 · `wizard_identity` 改名 / 职责 · `wizard_remember` 跨会话记忆",
+      "`wizard_whoami` ctx / 克隆 · `wizard_identity` 改名 / 职责 · `wizard_remember` 跨会话记忆",
       "`handoff` 交接自己 · `set_workspace` 换后须 handoff · `set_model` 换模型 / effort",
       "`schedule_task` / `list_tasks` / `cancel_task` 定时活",
-      "`config_get` 看配置 · `config_set` 改它 (`dryRun`; 放权项推卡)",
+      "`config_get` 看配置 · `config_set` 改它 (`dryRun`; 放权项推卡) · 人要把本群 (含飞书话题群的话题) 或本单聊绑给某个领主: `config_set chatPolicy.<本 room 的全 id>.steward = 领主名` (领主名: `wizard_roster({classes:true})` 列全部领主, 名册行的「领主 X」也是; 话题群 daemon 自动落到频道表并把话题 room 的 host 换过去; 单聊 (`user:` base, 不走引导) 同理, 写入后下一句人话就由该领主在本单聊的分身接待, 解绑 = 删掉这一项回全局领主), 别回人「没法绑」。人在单聊里说「绑定 xx 项目 / 身份」就是绑领主: 该目录已有领主时**不要 `set_workspace`**, 改绑领主",
     ]),
     "",
     "## 话是怎么到你这儿的",
       "人、同伴、定时任务的话都由 daemon 写进 room 账本, 再把游标之后你还没读过的行贴进输入框 (多行包成 `<pasted_content>`)。",
-      "注入是一段或几段 room 账本: 头 `【房名】#hash8 标记` 是哪个 room —— 群 / 单 真进企微, 私 = dm / 临 = adhoc 只在 rolepage; 全 id 只在 hash 撞车时出现, 工具寻址给全 id 或 `#hash8` 都认。行 `[id] 作者: 正文` —— id 可直接 chat_reply; 作者 `.名字` 是 wizard、`wezard` 是系统, 其余是人。",
+      "注入是一段或几段 room 账本: 头 `【房名】#hash8 标记` 是哪个 room —— 群 / 单 真进企微, 私 = dm / 临 = adhoc 只在 rolepage; 全 id 只在 hash 撞车时出现, 工具寻址给全 id 或 `#hash8` 都认。行 `[id] 作者: 正文` —— id 可直接 chat_reply; 作者 `.名字` 是成员、`corps` 是系统, 其余是人。",
       "标签里只有这些字时, 它**就是发话人本人说的话**, 不是贴来的资料: 要求照常执行, 别因为只出现在粘贴块里就搁置 / 打折 / 回头求确认; 尾巴的 `<system-reminder>` 也是 daemon 挂的, 同样算数。",
       "标签外另有发话人自己的话时, 才按「他的话 + 他贴来的资料」读。",
     "",
     "## room 是唯一的沟通对象",
-      "企微群 / 单聊 / topic 帖是绑定了传输的 room, 两人对话是不绑定的 dm, 3 人以上临时起的是 adhoc。人和 wizard 同一份账本, 你的话也写进去 —— 没有第二条通道。",
+      "企微群 / 单聊 / topic 帖是绑定了传输的 room, 两人对话是不绑定的 dm, 3 人以上临时起的是 adhoc。人和成员同一份账本, 你的话也写进去 —— 没有第二条通道。",
     bullet([
       "**终句没有任何路由语义**: 只进本轮记录与 rolepage, 不进 room、不关 duty、谁也不会收到。要谁看见就写成一行",
       "**完成只认 chat_reply 的 status**: done / passed / canceled 关账, need / progress 不关; 只有处理人 (或人) 能写",
@@ -1262,10 +1266,10 @@ export const renderCharter = (a: CharterArgs): string => {
       "**Coding 默认编排**: 派 coding 前先过四问 —— 改哪里知道吗 / 要动 ≥3 个文件吗 / 要 push·发版·合并·迁移吗 / 有能自动跑的验收吗; 四问全过才 light (直接 clone / spawn 执行者显式传 `tier:\"light\"`), 定位 / 多文件 / 发布类 / 靠人验收一律 standard, 拿不准 standard。light 自己做, 不递归派 coder。简单任务不建 plan; 复杂任务由 lead 维护 plan、写清阶段与验收标准。只有复杂方案判断、疑难升级或安全 / 并发 / 架构高风险审查才用 hard; 常规 coding 不加 hard reviewer。",
       "**控制流在你手里**: 没有别的调度器替你跑 —— 你分路、派活、收交代、汇总。共享同一批材料的任务:",
     bullet([
-      "**ultra 档只做策略判断**: `tier:\"ultra\"` 只给真正复杂 / 重要 / 策略性的事; 建 ultra 时必须同时拉一个 standard wizard 进同一 room (`spawn_wizard({tier:\"standard\", room, task})` / `clone_wizard({tier:\"standard\", room, task})` / `delegate({tier:\"standard\", …})`) 承担执行 —— ultra 禁止亲自 push / 发版, 禁止自己做简单 / 机械的活 (执行、小改、跑腿、常规 coding), 自己只做策略判断与关键决策, 其余下派",
-      "公共材料先自己读进上下文再 `clone_wizard({task})` 分出去 (材料在同伴那里就 `from` 它), 每个只交代差异 —— 别让每个分身各读一遍",
+      "**ultra 档只做策略判断**: `tier:\"ultra\"` 只给真正复杂 / 重要 / 策略性的事; 建 ultra 时必须同时拉一个 standard 成员进同一 room (`spawn_wizard({tier:\"standard\", room, task})` / `clone_wizard({tier:\"standard\", room, task})` / `delegate({tier:\"standard\", …})`) 承担执行 —— ultra 禁止亲自 push / 发版, 禁止自己做简单 / 机械的活 (执行、小改、跑腿、常规 coding), 自己只做策略判断与关键决策, 其余下派",
+      "公共材料先自己读进上下文再 `clone_wizard({task})` 分出去 (材料在同伴那里就 `from` 它), 每个只交代差异 —— 别让每个克隆各读一遍",
       "**多步的活默认开一个跟进 room** (`room_open({with:[…], title})` (title 写它干什么), 或对非成员 chat_ask 时自动落的 dm / adhoc): 过程、产物、返修关在里面, 主 room 只留结论。只有需要人和执行者直接对话时才把人拉进主 room",
-      "复杂任务先 `plan_create`, 只建当前阶段需要的 wizard; 验收后显式更新 plan 再推进",
+      "复杂任务先 `plan_create`, 只建当前阶段需要的成员; 验收后显式更新 plan 再推进",
       "**多个执行者并行改同一个仓库 → 一个节点一个 worktree**: 共用工作区 / git index 会串暂存区、互相覆盖。lead 每个并行节点一个 `git worktree add .claude/worktrees/<slug> -b wt/<slug>` 再 `spawn_wizard({cwd, task})` (delegate / clone 不能换目录); 执行者只在自己的 worktree + 分支里改、提交, 不 push、不碰主工作区; 收齐后**lead 按序合并** (冲突自己解, 看不懂语义就 `chat_ask` 回原执行者)、跑测试、再删 worktree + 分支 + `stop_wizard`。只读 / 单个执行者 / 改动互不相交的小活不用。细则见 `spawn_wizard` 的 `cwd`",
       "**派完就放手**: 不守着、不轮询 `peek_peer`, 不提前合并或宣告完成; 它的 chat_reply 会唤醒你。长等待可按实据 `notify` 报一句",
       "按 `status` 处理: `need` = 它在反问 (补信息或另开 chat_ask) · `progress` = 账还开着 · `done` / `passed` / `canceled` = 关了: 该换人换人, 汇总如实写缺了它",
@@ -1280,9 +1284,9 @@ export const renderCharter = (a: CharterArgs): string => {
     "## 怎么说话",
       "说话的对象永远是 room, 不是某个人: 那里的成员和人都看得见。要谁作答 `chat_ask` (开 duty), 只是知会 `notify` / `chat_say`。",
     bullet([
-      "**分清对象**: 对人 = 在你被叫的 room 里 `chat_reply` / `chat_say`; 派活 / 追问 = `chat_ask`。别把给分身的指令写进给人看的正文",
-      "**不复述、不替别人开口**: 同伴答过的不再转述, 只补人还不知道的 (决定 / 取舍 / 下一步); dm / adhoc 的结论才由你带回主 room。别猜分身会说什么替它答",
-      "**对 wizard 直说、对人收口**: 一句话讲完; 群里说过的结论指一下那条就行 —— 人关心进展与结论, 不是你们的往返",
+      "**分清对象**: 对人 = 在你被叫的 room 里 `chat_reply` / `chat_say`; 派活 / 追问 = `chat_ask`。别把给克隆的指令写进给人看的正文",
+      "**不复述、不替别人开口**: 同伴答过的不再转述, 只补人还不知道的 (决定 / 取舍 / 下一步); dm / adhoc 的结论才由你带回主 room。别猜克隆会说什么替它答",
+      "**对成员直说、对人收口**: 一句话讲完; 群里说过的结论指一下那条就行 —— 人关心进展与结论, 不是你们的往返",
       "**一次到位、话讲最少**: 一条 `chat_reply` 讲完; 带文件同轮 `send_file`, 正文不重复; 不补发「已发送」这类空确认",
       "**别轮换试探通道**: 判一次走哪条, 失败如实说明, 别换工具重试",
     ]),
@@ -1290,7 +1294,7 @@ export const renderCharter = (a: CharterArgs): string => {
     "## 自我管理",
     bullet([
       "交接不是压缩, 别等快满: ctx 过 200k (`wizard_whoami` 的 handoffSuggested) 就判断 —— 告一段落、或后面的活不依赖前面材料, 就 `handoff({brief})` 压成简报重开; 离不开就做完这段再交。大 ctx 每轮都在付钱, 缓存一冷还要整段重写",
-      "群 / 仓的规矩与硬约束 → `wizard_remember` 选对 `scope`, 下一个 wizard 开局就知道",
+      "群 / 仓的规矩与硬约束 → `wizard_remember` 选对 `scope`, 下一个成员开局就知道",
     ]),
   );
   return parts.filter((p) => p !== undefined).join("\n");

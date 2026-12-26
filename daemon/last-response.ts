@@ -1,4 +1,4 @@
-// Track the last response wezard emitted to each chat target, so the inbound
+// Track the last response corps emitted to each chat target, so the inbound
 // router can suppress redundant `quote` blocks when the user replies to our
 // most recent message. We treat the FINAL bubble (`finish=true` of a stream)
 // AND any markdown sendMessage push as "the response" — because the standalone
@@ -10,11 +10,12 @@
 // Implemented as a one-shot SDK-level wrap rather than threading a tracker
 // through every call site (~30+) — single seam, every reply path covered.
 //
-// In-memory only by design: a `wezard reload` clears the map; the next
+// In-memory only by design: a `corps reload` clears the map; the next
 // inbound after reload will miss dedup once. Acceptable in production (rare
 // reloads); in dev just avoid reloading mid-conversation when testing.
 import type { WSClient, WsFrame, BaseMessage, WsFrameHeaders } from "@wecom/aibot-node-sdk";
 import type { Logger } from "pino";
+import { SYSTEM_AUTHOR, systemHeadRe } from "../shared/brand-ids.js";
 import { rawTagHeader, parseTagHeader, resolveTagTarget, targetOfTagUrl } from "../shared/session-label.js";
 /** 聊天键的规范形 (原 chat-records.ts, 随其退役搬来): 裸 chatid → base principal。 */
 const chatPrincipalOf = (chatid: string): string => {
@@ -23,6 +24,7 @@ const chatPrincipalOf = (chatid: string): string => {
   if (/^(chat|user|group):/.test(bare)) return bare;
   return bare.startsWith("wr") ? `chat:${bare}` : `user:${bare}`;
 };
+import { isNamespaced } from "../shared/account-ns.js";
 import { withMessageFooter, withoutMessageFooter, type MessageFooterPolicy } from "../shared/message-footer.js";
 
 export interface ResponseFormatContext {
@@ -62,13 +64,19 @@ export const errText = (e: unknown): string => {
   return f?.message ?? (f?.errcode !== undefined ? `errcode=${f.errcode} ${f.errmsg ?? ""}`.trim() : String(e));
 };
 
+/** 带命名空间的 room (`wecom@b2:user:alice` / `feishu@sales:chat:oc_x`) 整串当键: 剥掉前缀会让两个 bot 的同名 userid 撞同一格, 互相覆盖。
+ *  不带命名空间 (默认企微, 老版本) 仍是裸 chatid / userid, 一字不变。写侧 (registry 出站中间件) 用同一个函数取键。 */
+export const lastKeyOf = (room: string, bareChat: string): string => (isNamespaced(room) ? room : bareChat);
+
 export const getLastResponse = (target: string): string | undefined =>
-  lastByBareId.get(principalToBare(target));
+  lastByBareId.get(isNamespaced(target) ? target : principalToBare(target));
 
 const record = (bareId: string, content: string): void => {
   if (!bareId || !content) return;
   lastByBareId.set(bareId, content);
 };
+/** 出站记账的公开口 (registry 出站中间件用; tracker 自己仍直接调 record) —— 同一张表, 入站 quote 去重读它。 */
+export const recordLastResponse = record;
 
 // ── 空消息门控 (最后一道防线) ─────────────────────────────────────────────
 // 任何通道都不下发"正文为空"的消息。空 = 剥掉当前可路由头 (`.name: …` / signed or linked `.name`, optionally `2/5`)
@@ -81,13 +89,22 @@ const record = (bareId: string, content: string): void => {
 //     暂时只有头, 下一帧会覆盖;
 //   • 附带 templateCard 的 finish —— 卡片才是载荷, 文本只是搭车, 丢卡片会
 //     卡死审批流。
-const hasVisibleBody = (content: string): boolean => {
+export const hasVisibleBody = (content: string): boolean => {
   const clean = withoutMessageFooter(content);
   const header = rawTagHeader(clean);
   const footer = /\[✦\]\(([^\n)]*)\)\s*$/.exec(content)?.[1];
   const sender = footer && targetOfTagUrl(footer);
   const ownHeader = header && (!sender || (!header.url && resolveTagTarget(header.tag, sender) === sender));
   return (ownHeader ? header.body : clean).trim().length > 0;
+};
+
+/** 主动推送前等连接 (reload 窗口 / 断线重连): 最多 CONNECT_WAIT_MS, 等不到就放行 (由发送自己照常失败)。
+ *  tracker 的 SDK 包装层与 registry 的出站中间件共用这一份。 */
+export const CONNECT_WAIT_MS = 30_000;
+export const untilUp = async (isUp: () => boolean, maxMs = CONNECT_WAIT_MS, pollMs = 500): Promise<void> => {
+  for (const t0 = Date.now(); !isUp() && Date.now() - t0 < maxMs; ) {
+    await new Promise((r) => setTimeout(r, pollMs));
+  }
 };
 
 // Wrap replyStream + replyStreamWithCard (live stream finalize) AND
@@ -101,7 +118,7 @@ export interface OutboundNote {
   /** 流 id / 终句合成 id; 空串 = 由记录侧分配。 */
   id: string;
   kind: "wizard" | "system";
-  /** wizard = 裸名; system = "wezard" / ""。 */
+  /** wizard = 裸名; system = "corps" (旧行 "wezard") / ""。 */
   author: string;
   text: string;
 }
@@ -115,13 +132,13 @@ export const installResponseTracker = (client: WSClient, log?: Logger, ownTransp
   const origSendMessage = client.sendMessage.bind(client);
 
   // P7-S1 出站记录: 终句/推送落一行到聊天账本。只读 content, 不动它。
-  // 作者反解: 头认得出 = wizard 裸名; 剥头后 [wezard]/[mirror] 前缀与认不出头的 = 系统。
-  const SYS_PREFIX = /^\[(wezard|mirror)\]/;
+  // 作者反解: 头认得出 = wizard 裸名; 剥头后 [corps]/[mirror] 前缀与认不出头的 = 系统。
+  const SYS_PREFIX = systemHeadRe("mirror");
   const classify = (content: string): { kind: "wizard" | "system"; author: string; text: string } => {
     const t = content.trim();
     const h = parseTagHeader(t);
     const body = (h.fromBot ? h.body : t).trim();
-    if (SYS_PREFIX.test(body)) return { kind: "system", author: "wezard", text: body };
+    if (SYS_PREFIX.test(body)) return { kind: "system", author: SYSTEM_AUTHOR, text: body };
     return h.fromBot && h.tag ? { kind: "wizard", author: h.tag, text: body } : { kind: "system", author: "", text: body };
   };
   const emit = (chatid: string, id: string, line: { kind: "wizard" | "system"; author: string; text: string }): void => {
@@ -159,7 +176,7 @@ export const installResponseTracker = (client: WSClient, log?: Logger, ownTransp
     if (finish) record(chatKey, content);
     // 附卡终句: 卡片才是载荷 —— 记成卡片类系统行 (sliceBatch 剔除的那类); 无卡照常反解作者。
     if (finish) emit(chatKey, streamId, options?.templateCard
-      ? { kind: "system", author: "wezard", text: `[卡片] ${options.templateCard.card_type ?? ""}` }
+      ? { kind: "system", author: SYSTEM_AUTHOR, text: `[卡片] ${options.templateCard.card_type ?? ""}` }
       : classify(content));
     return r;
   };
@@ -167,12 +184,7 @@ export const installResponseTracker = (client: WSClient, log?: Logger, ownTransp
   // reload 窗口: 新进程恢复 mirror 后立刻有终句要推, 而 WS 还没鉴权完 —— SDK 直接抛
   // "WebSocket not connected", 那条消息就永久丢了 (近两天十几条都是这么没的)。主动推送
   // 不赶这几秒: 先等连上再发, 等不到再照常失败。
-  const CONNECT_WAIT_MS = 30_000;
-  const untilConnected = async (): Promise<void> => {
-    for (const t0 = Date.now(); !client.isConnected && Date.now() - t0 < CONNECT_WAIT_MS; ) {
-      await new Promise((r) => setTimeout(r, 500));
-    }
-  };
+  const untilConnected = (): Promise<void> => untilUp(() => client.isConnected);
 
   client.sendMessage = async (chatid, body) => {
     if (!ownTransport(chatid)) await untilConnected();
@@ -190,7 +202,7 @@ export const installResponseTracker = (client: WSClient, log?: Logger, ownTransp
     }
     // P7-S1: 卡片与媒体出站也各记一行系统行 —— 账本完整 (卡片行带 [卡片] 标记, 供 sliceBatch 剔除)。
     emit(chatid, "", body.msgtype === "template_card"
-      ? { kind: "system", author: "wezard", text: `[卡片] ${(body as { template_card?: { card_type?: string } }).template_card?.card_type ?? ""}` }
+      ? { kind: "system", author: SYSTEM_AUTHOR, text: `[卡片] ${(body as { template_card?: { card_type?: string } }).template_card?.card_type ?? ""}` }
       : { kind: "system", author: "", text: `[媒体] ${body.msgtype}` });
     return origSendMessage(chatid, body);
   };

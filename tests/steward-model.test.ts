@@ -48,13 +48,14 @@ assert.deepEqual(newStewardSpec(cfg, target, "codex"), { model: "updated", effor
 assert.deepEqual(newStewardSpec(cfg, target, "claude"), { model: "sonnet", effort: "medium" });
 cfg.models.router = "mini";
 assert.deepEqual(newStewardSpec(cfg, target, "claude"), { model: "haiku", effort: "low" });
-// slot 分身不是管家: 不套 router 档 (显式 / 记录值照旧生效)。
+// slot 克隆不是领主: 不套 router 档 (显式 / 记录值照旧生效)。
 const slot = `${target}#child`;
-assert.deepEqual(newStewardSpec(cfg, slot, "claude"), { model: undefined, effort: undefined });
-assert.deepEqual(resumedStewardSpec(cfg, slot, "claude", {}), { model: undefined, effort: undefined });
+// 没给 model 也不留给 CLI 默认 (包装器默认可能不在网关表里 → 首轮 400): 落该后端 light 档 (withLightFallback, 此处 claude light = sonnet/medium)。
+assert.deepEqual(newStewardSpec(cfg, slot, "claude"), { model: "sonnet", effort: "medium" });
+assert.deepEqual(resumedStewardSpec(cfg, slot, "claude", {}), { model: "sonnet", effort: "medium" });
 assert.deepEqual(newStewardSpec(cfg, slot, "claude", { model: "task", effort: "high" }), { model: "task", effort: "high" });
 assert.deepEqual(resumedStewardSpec(cfg, slot, "claude", { model: "recorded", effort: "high" }), { model: "recorded", effort: "high" });
-// daemon 内建的整理者执行体 (`wezard:internal#steward`) 也是管家型: 固定吃 router 档 ——
+// daemon 内建的整理者执行体 (`wezard:internal#steward`) 也是领主型: 固定吃 router 档 ——
 // 它不给档就会落 CLI 自己的默认 (本机实测 opus/high), 显式 model / 记录值都不覆盖。
 for (const internal of [INTERNAL_BASE, `${INTERNAL_BASE}#steward`]) {
   const want = { model: "haiku", effort: "low" };
@@ -64,7 +65,7 @@ for (const internal of [INTERNAL_BASE, `${INTERNAL_BASE}#steward`]) {
   assert.deepEqual(resumedStewardSpec(cfg, internal, "claude", { model: "recorded", effort: "high" }), want);
 }
 // 引导化身 (#guide / #guide-2 …) 同样是替一个聊天接待人的常驻会话: 首建 / 冷恢复都吃 router 档,
-// 显式 model / 记录值不覆盖; 普通 slot 分身与 monitor 不受影响。
+// 显式 model / 记录值不覆盖; 普通 slot 克隆与 monitor 不受影响。
 const guideCfg = ConfigSchema.parse({ bot, wrc: { defaultCli: "codebuddy" }, models: {
   router: "light",
   backends: { codebuddy: { tiers: { mini: { model: "tiny", effort: "low" }, light: { model: "flash", effort: "low" } } } },

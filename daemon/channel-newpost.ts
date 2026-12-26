@@ -5,7 +5,7 @@
 // 先发后记: 发帖失败 = 不写任何行 (账本里不留一句没说出去的话); 发成功拿不到 post_id = 帖子已经在频道里了,
 // 不编造 room, 带 warning 回给调用方。纯编排, 传输 / 账本都由调用方注入, 便于不起 daemon 就测。
 import { DAEMON, whoKey, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
-import { topicRoomId } from "../shared/topic-room.js";
+import { channelBaseOf, isForeignId, topicRoomId } from "../shared/topic-room.js";
 import { hostJoinOps, topicRoomBirthOps } from "./channel-onboarding.js";
 import type { TopicPostResult } from "./channel.js";
 
@@ -13,9 +13,9 @@ import type { TopicPostResult } from "./channel.js";
  *  channelOf 对帖子 base 也返回频道, 所以要再比一次 id 本身。 */
 export const newPostChannelOf = (ref: string | undefined, channelOf: (base: string) => string): string | undefined => {
   const raw = (ref ?? "").trim();
-  if (!raw.startsWith("chat:")) return undefined;
+  if (!raw.startsWith("chat:") && !isForeignId(raw)) return undefined;
   const topic = channelOf(raw);
-  return topic && raw === "chat:" + topic ? topic : undefined;
+  return topic && raw === channelBaseOf(topic) ? topic : undefined;
 };
 
 /** 调用方给的 room 引用 (全 id / #hash8 / 聊天名) 指到存档频道 room 也算虚地址: 全 id 直接判, 其余先经 resolve
@@ -38,7 +38,7 @@ export interface NewPostCaller {
   monitor: boolean;
   /** 引导化身 (只在本群 room 说话)。 */
   guide: boolean;
-  /** 是该频道 host 类 (`wrc.channel.steward.<T>` 绑的身份) 的某个实例。 */
+  /** 是该频道 host 领主 (`wrc.channel.steward.<T>` 绑的身份) 的某个分身。 */
   hostClass: boolean;
   /** 是存档频道 room `chat:<T>` 的成员。 */
   archiveMember: boolean;
@@ -47,7 +47,7 @@ export interface NewPostCaller {
 export type NewPostGate = { ok: true } | { ok: false; status: 403; reason: string };
 
 /** 开新帖要过的硬门 —— **在 send_post 之前**判 (先发后判 = 帖子已经出去了才被拒, 外发收不回): 拒 monitor / 引导化身;
- *  其余调用方须是该频道 host 类的实例, 或存档频道 room 的成员。judge 管不到这条路 (帖子 room 此刻还没有)。 */
+ *  其余调用方须是该频道 host 领主的分身, 或存档频道 room 的成员。judge 管不到这条路 (帖子 room 此刻还没有)。 */
 export const newPostGate = (c: NewPostCaller): NewPostGate => {
   if (c.monitor) return { ok: false, status: 403, reason: "perceptron 不发言, 更不开新帖 (它只 room_activate)" };
   if (c.guide) return { ok: false, status: 403, reason: "引导会话不开新帖" };
@@ -55,7 +55,7 @@ export const newPostGate = (c: NewPostCaller): NewPostGate => {
   return { ok: false, status: 403, reason: "不是这个频道的 host (或频道存档 room 的成员), 不能开新帖: 请频道 host 发帖" };
 };
 
-/** 新帖 room 的座位行: 诞生时 founder (= host) 取频道 host 身份在**本 room** 的实例, 频道没绑 (founder 缺省) 才退成
+/** 新帖 room 的座位行: 诞生时 founder (= host) 取频道 host 身份在**本 room** 的分身, 频道没绑 (founder 缺省) 才退成
  *  调用方; 调用方作为普通成员入座 (账本行仍记它为作者); room 已存在则只保证调用方在里面。 */
 export const newPostSeatOps = (s: RoomState | undefined, room: string, founder: Who | undefined, me: Who, at: number): RoomOp[] =>
   s ? hostJoinOps(s, me, at) : [
@@ -83,12 +83,14 @@ export interface NewPostDeps {
   caller: NewPostCaller;
   /** 真发帖 (传输层抛错 = 发帖失败)。 */
   send: () => Promise<TopicPostResult>;
-  /** 新 room 不存在就开 (调用方入座成员, 频道 host 实例照常入座); 已存在则只保证调用方在里面。 */
+  /** 新 room 不存在就开 (调用方入座成员, 频道 host 分身照常入座); 已存在则只保证调用方在里面。 */
   ensureRoom: (room: string) => void;
   /** 把这句话记进新 room, 不外发。 */
   record: (room: string) => Verdict;
   /** 帖子发出且拿到 post_id 的一刻 (先于开 room): 记进最近自发集合。 */
   remember?: (post: string) => void;
+  /** 新帖 / 话题的 room id (缺省 = 企微 `topic:<T>/<P>`; 飞书话题群 = `feishu:thread:<C>/<root>`)。 */
+  roomOf?: (topic: string, post: string) => string;
   /** 一行 info: 真实回包形状 (便于以后真机确认 post_id 字段)。 */
   logShape: (o: { topic: string; keys: string[]; postId: string; errcode?: number }) => void;
 }
@@ -109,7 +111,7 @@ export const channelNewPost = async (topic: string, d: NewPostDeps): Promise<New
   if (!sent.ok) return { ok: false, status: 502, reason: "发新帖被企微拒绝: " + (sent.errmsg || "errcode " + sent.errcode) };
   if (!postId) return { ok: true, warning: NO_POST_ID_WARNING };
   d.remember?.(postId);
-  const room = topicRoomId(topic, postId);
+  const room = (d.roomOf ?? topicRoomId)(topic, postId);
   try { d.ensureRoom(room); }
   catch (e) { return { ok: true, warning: "帖子已发出 (" + postId + "), 但开 room 失败: " + (e instanceof Error ? e.message : String(e)) }; }
   const verdict = d.record(room);

@@ -5,7 +5,7 @@
 //
 // **宁漏勿错杀**: 判据是一串「且」, 任何一条拿不准就不动 (见 `skipReason`) ——
 //   · 在主 tmux session 里 (暖 shell 池 / 备用 CLI 住在 `<prefix>-warm`, 用户自己的 session 一概不碰);
-//   · 带 `@wezard_managed` (我们自己起的 pane; 用户手开的 pane 没有这个标记);
+//   · 带 `@corps_managed` (旧代 `@wezard_managed`) (我们自己起的 pane; 用户手开的 pane 没有这个标记);
 //   · 前台是 shell 且 pane 进程**没有任何子进程** (没有 agent CLI, 也没有 vim / tail / 后台任务);
 //   · 窗口里只有这一个 pane、没有人 attach 着看;
 //   · 窗口 `window_activity` 已空闲 ≥ idleMin (默认 6h; 刚起的 pane 在 spawn 的几秒里也是裸 bash,
@@ -21,6 +21,7 @@
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Logger } from "pino";
+import { PANE_MARK_FORMAT } from "../shared/brand-ids.js";
 
 const SHELL_RE = /^-?(zsh|bash|sh|fish|dash|ksh)$/;
 
@@ -43,7 +44,7 @@ export interface ZPane {
 
 /** list-panes / display-message 共用的格式串 (tab 分隔; 字段数不对的行整行丢弃 = fail closed)。 */
 export const PANE_FORMAT = [
-  "#{pane_id}", "#{pane_pid}", "#{pane_current_command}", "#{@wezard_managed}", "#{session_name}",
+  "#{pane_id}", "#{pane_pid}", "#{pane_current_command}", PANE_MARK_FORMAT, "#{session_name}",
   "#{window_name}", "#{window_panes}", "#{window_activity}", "#{pane_dead}", "#{session_attached}", "#{window_active}", "#{pane_current_path}",
 ].join("\t");
 
@@ -87,10 +88,10 @@ export type SkipReason =
 /** 不收的原因; `undefined` = 满足全部判据 (还要过两拍确认与动手前复核)。 */
 export const skipReason = (
   row: ZPane,
-  c: { mainSession: string; now: number; idleMs: number; childCount: number; owners: number },
+  c: { mainSessions: readonly string[]; now: number; idleMs: number; childCount: number; owners: number },
 ): SkipReason | undefined => {
   if (c.idleMs <= 0) return "disabled";
-  if (row.session !== c.mainSession) return "other-session";
+  if (!c.mainSessions.includes(row.session)) return "other-session";
   if (!row.managed) return "unmanaged";
   if (row.dead) return "dead";
   if (!SHELL_RE.test(row.command)) return "not-shell";
@@ -150,7 +151,7 @@ export interface ReclaimedRecord {
 export interface ZombieDeps {
   log?: Logger;
   now?: () => number;
-  mainSession: () => string;
+  mainSessions: () => readonly string[];
   /** 0 = 关。每拍现读 (hot)。 */
   idleMs: () => number;
   /** 每拍最多收几块。 */
@@ -179,7 +180,7 @@ export const createZombiePaneReaper = (deps: ZombieDeps) => {
   const judge = (row: ZPane, procs: ReadonlyMap<number, ProcRow>, kids: ReadonlyMap<number, number>, refs: readonly BindingRef[]): SkipReason | undefined => {
     if (!procs.has(row.pid)) return "dead"; // 快照里看不到这个 shell: 认不出就不动
     return skipReason(row, {
-      mainSession: deps.mainSession(), now: now(), idleMs: deps.idleMs(),
+      mainSessions: deps.mainSessions(), now: now(), idleMs: deps.idleMs(),
       childCount: kids.get(row.pid) ?? 0, owners: ownersOf(row, refs, treeHasIn(procs)).length,
     });
   };

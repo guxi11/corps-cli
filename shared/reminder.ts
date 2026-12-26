@@ -5,7 +5,7 @@
 //   事实只写一次、按名取, 改措辞不再牵连解析。
 //
 // 形状 (一句话): 一个信封块打头 (属性只放机器读回的与模型要抄的 id; 注入事件 id 作为 `msg`
-// 并在信封上), 后面按 TAIL_ORDER 平铺只给模型看的旁注块 —— 全是 `<system-reminder wezard=…>`,
+// 并在信封上), 后面按 TAIL_ORDER 平铺只给模型看的旁注块 —— 全是 `<system-reminder corps=…>` (旧转录里是 `wezard=…`, 读侧 `attrsOf` 归一),
 // 由 REMINDER_KINDS 约束、renderTail 拼出。不嵌套、不另起 tag 名、属性不塞 JSON、不打版本号: 有没有 `msg`
 // 本身就分得出新旧。
 //
@@ -16,6 +16,7 @@
 // 回执的 serves / via / late, 名册 / 挂起事项的 mode,
 // mention 的 names, hint 的 role。
 
+import { BRAND_ALT, REMINDER_ATTR, REMINDER_ATTRS } from "./brand-ids.js";
 import type { Asker } from "./detail-store.js";
 import { stripSigil } from "./session-label.js";
 
@@ -30,7 +31,7 @@ export interface Reminder {
  *  (`re` / `for` / `drop`), 机器也读。两者都不是的 —— 只给模型看的语义 —— 写正文, 不进属性。 */
 type Use = "M" | "C";
 
-/** 种类注册表: 每种块允许写哪些属性 (`wezard` 自己不列)。渲染只认这里登记过的; 新增一个属性
+/** 种类注册表: 每种块允许写哪些属性 (`corps` 自己不列)。渲染只认这里登记过的; 新增一个属性
  *  = 在这里加一行并说清谁读它。读者在行尾。 */
 export const REMINDER_KINDS = {
   // 信封现在只剩定时任务 (task) 在写: 人话信封 2026-11-22 删了 (谁说的 = 账本行作者, 哪个群 = room 唤醒头
@@ -56,7 +57,7 @@ export const REMINDER_KINDS = {
   chatlog: { chat: "M", from: "M", to: "M", owes: "M" },
   roster: {},
   pending: {},
-  /** 类公告栏 (daemon/class-bulletin.ts): 同类其他实例发的公告; 游标由 daemon 自己记, 不读回属性。 */
+  /** 领主公告栏 (daemon/class-bulletin.ts): 该领主的其他分身发的公告; 游标由 daemon 自己记, 不读回属性。 */
   bulletin: {},
   /** 宪章 preamble: 只随一个 pane 的**首条注入**打头 (mirror-bridge charterPending),
    *  永远不在尾巴上 —— 所以 TAIL_ORDER 不收它。没有属性: 谁的宪章看正文,
@@ -66,7 +67,7 @@ export const REMINDER_KINDS = {
 export type Kind = keyof typeof REMINDER_KINDS;
 type AttrOf<K extends Kind> = keyof (typeof REMINDER_KINDS)[K] & string;
 /** 某一种块的开标签属性。 */
-export type KindAttrs<K extends Kind> = { readonly wezard: K } & { readonly [A in AttrOf<K>]?: string };
+export type KindAttrs<K extends Kind> = { readonly corps: K } & { readonly [A in AttrOf<K>]?: string };
 export type NoteAttrs = { [K in Kind]: KindAttrs<K> }[Kind];
 
 /** 尾巴上的固定顺序: 信封打头 (parseEnvelope 取最后一个信封, 而尾巴只有一个), 旁注按
@@ -85,13 +86,21 @@ const ENT: ReadonlyArray<[string, string]> = [["&", "&amp;"], ['"', "&quot;"], [
 const escAttr = (s: string): string => ENT.reduce((a, [c, e]) => a.split(c).join(e), s);
 const unescAttr = (s: string): string => [...ENT].reverse().reduce((a, [c, e]) => a.split(e).join(c), s);
 
+/** 旧转录 / 旧账本里种类属性叫 `wezard`: 解析时统一改记成现行名, 所有读侧只看现行名。
+ *  (几代都在时新的赢; 重新渲染这块 (withMsg) 自然写成现行名。) */
+const normalizeKindAttr = (a: Attrs): Attrs => {
+  const kind = REMINDER_ATTRS.map((k) => a[k]).find((v) => v !== undefined);
+  const rest = Object.fromEntries(Object.entries(a).filter(([k]) => !REMINDER_ATTRS.includes(k)));
+  return kind === undefined ? a : { [REMINDER_ATTR]: kind, ...rest };
+};
+
 const attrsOf = (s = ""): Attrs =>
-  Object.fromEntries([...s.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1]!, unescAttr(m[2]!)]));
+  normalizeKindAttr(Object.fromEntries([...s.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1]!, unescAttr(m[2]!)])));
 
 /** 没在 REMINDER_KINDS 登记的属性 (含未登记的种类)。渲染时直接丢掉 —— 类型挡住了字面量, 这里挡住展开进来的。 */
 export const unregisteredAttrs = (attrs: Attrs): string[] => {
-  const known = (REMINDER_KINDS as Record<string, Record<string, Use>>)[attrs.wezard ?? ""];
-  return Object.keys(attrs).filter((k) => k !== "wezard" && !(known && k in known));
+  const known = (REMINDER_KINDS as Record<string, Record<string, Use>>)[attrs[REMINDER_ATTR] ?? ""];
+  return Object.keys(attrs).filter((k) => k !== REMINDER_ATTR && !(known && k in known));
 };
 
 const openTag = (attrs: Attrs): string => {
@@ -110,18 +119,18 @@ export const parseReminders = (text: string): Reminder[] =>
 
 export const stripReminders = (text: string): string => text.replace(REMINDER_RE, "").trim();
 
-// 一个 wezard 提醒块 (开标签带 `wezard=`, 不跨过别的 `</system-reminder>`), 前面是渲染方写的换行。
-const WEZARD_BLOCK = String.raw`\n<system-reminder wezard="[^"]*"[^>]*>(?:(?!<\/system-reminder>)[\s\S])*<\/system-reminder>`;
+// 一个我们的提醒块 (开标签带 `corps=` 或旧代的 `wezard=`, 不跨过别的 `</system-reminder>`), 前面是渲染方写的换行。
+const OUR_BLOCK = String.raw`\n<system-reminder (?:${BRAND_ALT})="[^"]*"[^>]*>(?:(?!<\/system-reminder>)[\s\S])*<\/system-reminder>`;
 // 图片 @path 行是 index 在尾巴之后才续上的 (账本行 = 原话 + 尾巴 + `\n@path`), 剥尾巴时原样保留。
-const TRAILING_BLOCKS_RE = new RegExp(`(?:${WEZARD_BLOCK})+((?:\\n@[^\\n]*)*)\\s*$`);
+const TRAILING_BLOCKS_RE = new RegExp(`(?:${OUR_BLOCK})+((?:\\n@[^\\n]*)*)\\s*$`);
 
 /** 老账本行兼容: 人话行落账本时曾把提醒尾巴 (信封 / steward hint / 点名提示 / 名册增量) 一起写进 text。
  *  现在账本行只存原话、尾巴在唤醒时才挂, 但已落的老行不改写 (id / seq 不变) —— 读侧用它把行**末尾连续的**
- *  wezard 提醒块剥掉。只剥末尾: 人原话中间 / 行首引用的 `<system-reminder>` 字面量不动。 */
+ *  corps 提醒块剥掉。只剥末尾: 人原话中间 / 行首引用的 `<system-reminder>` 字面量不动。 */
 export const stripLegacyTail = (text: string): string => text.replace(TRAILING_BLOCKS_RE, "$1");
 
 const rankOf = (attrs: Attrs): number => {
-  const i = TAIL_ORDER.indexOf(attrs.wezard ?? "");
+  const i = TAIL_ORDER.indexOf(attrs[REMINDER_ATTR] ?? "");
   return i < 0 ? TAIL_ORDER.length : i;
 };
 
@@ -137,8 +146,8 @@ export const renderTail = (...parts: readonly string[]): string =>
 /** 投递那一刻把注入事件 id 写进这句话的信封 (`msg`): 取**最后一个**信封 (正文里引用的旧信封在它前面)。
  *  没有信封的当前注入挂一块 message-event, 供 carriesMsg 识别自己的输入。 */
 export const withMsg = (text: string, msg: string): string => {
-  const hit = [...text.matchAll(REMINDER_RE)].filter((m) => attrsOf(m[1]).wezard === "envelope").at(-1);
-  if (!hit || hit.index === undefined) return text + renderReminder({ wezard: "message-event", event: msg }, []);
+  const hit = [...text.matchAll(REMINDER_RE)].filter((m) => attrsOf(m[1])[REMINDER_ATTR] === "envelope").at(-1);
+  if (!hit || hit.index === undefined) return text + renderReminder({ corps: "message-event", event: msg }, []);
   const old = `<system-reminder${hit[1] ?? ""}>`;
   return text.slice(0, hit.index) + openTag({ ...attrsOf(hit[1]), msg }) + text.slice(hit.index + old.length);
 };
@@ -151,7 +160,7 @@ export const envelopeFor = (text: string, envelope: string | undefined, eventId:
 /** 这句话是不是带着注入事件 `id` 进来的 (提交见证用): 任一信封的 `msg`, 或无信封注入块。 */
 export const carriesMsg = (text: string, id: string): boolean =>
   !!id && parseReminders(text).some((r) =>
-    (r.attrs.wezard === "envelope" && r.attrs.msg === id) || (r.attrs.wezard === "message-event" && r.attrs.event === id));
+    (r.attrs.corps === "envelope" && r.attrs.msg === id) || (r.attrs.corps === "message-event" && r.attrs.event === id));
 
 // ── 信封 ──────────────────────────────────────────────────────────────
 export interface Envelope {
@@ -183,7 +192,7 @@ type EnvelopeAttrs = KindAttrs<"envelope">;
 export const envelopeAttrs = {
   /** `channel` = 实际注入频道 key: 空串表示私聊, 非空公开信封按稳定 key 归属; `event` = 定时任务对应的群根行。 */
   task: (taskId: string, channel: string, event?: string): EnvelopeAttrs => ({
-    wezard: "envelope", kind: "task", from: taskId,
+    corps: "envelope", kind: "task", from: taskId,
     ...(channel ? { scope: "public", "chat-key": channel } : { scope: "private" }),
     ...(event ? { event } : {}),
   }),
@@ -191,7 +200,7 @@ export const envelopeAttrs = {
 
 const ENVELOPE_KINDS = new Set(["peer", "human", "task"]);
 const envelopeOfAttrs = (a: Attrs): Envelope | undefined =>
-  a.wezard === "envelope" && ENVELOPE_KINDS.has(a.kind ?? "")
+  a.corps === "envelope" && ENVELOPE_KINDS.has(a.kind ?? "")
     ? {
         kind: a.kind as Envelope["kind"],
         from: a.kind === "task" ? `定时 ${a.from ?? ""}` : a.from ?? "",
@@ -216,7 +225,7 @@ export const parseEnvelope = (raw: string): Envelope | undefined => {
 /** rolepage 折叠态的标签: 认得出种类就写种类 (信封带上发话方, 回执带上定论), codebuddy 自己的块写
  *  它的 `data-role`, 认不出的仍叫 reminder。`machine` 只标记 message-event 块。 */
 export const reminderLabel = (r: Reminder): { label: string; machine?: boolean } => {
-  const w = r.attrs.wezard ?? "";
+  const w = r.attrs.corps ?? "";
   if (w === "message-event") return { label: "msg", machine: true };
   if (w === "chatlog") return { label: "聊天记录", machine: true };
   const env = envelopeOf(r);

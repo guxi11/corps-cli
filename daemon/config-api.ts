@@ -12,6 +12,8 @@ import {
 } from "../shared/config-meta.js";
 import { z } from "zod";
 import { chatBaseOf } from "./chat-name.js";
+import { parseNs } from "../shared/account-ns.js";
+import { parseForeignThreadId } from "../shared/topic-room.js";
 
 type Err = { ok: false; reason: string };
 type Obj = Record<string, unknown>;
@@ -63,10 +65,10 @@ const fromSecrets = (path: readonly string[], secrets: Obj): boolean =>
 const visible = (r: Resolved, secrets: Obj): boolean => r.gate !== "hidden" && !fromSecrets(r.path, secrets);
 
 const APPLY_WORD: Record<Apply, string> = { hot: "热生效", reload: "需 reload" };
-const GATE_WORD: Record<Gate, string> = { free: "wizard 可直接改", card: "改动要人在卡片上确认", hidden: "不可读写" };
+const GATE_WORD: Record<Gate, string> = { free: "成员可直接改", card: "改动要人在卡片上确认", hidden: "不可读写" };
 const flags = (r: Resolved): string => `${writeGate(r) === "card" ? "✋" : ""}${r.apply === "reload" ? "↻" : ""}`;
 
-const LEGEND = "✋ = 改动要人在卡片上点确认 · ↻ = 改完要 reload (`./cli/wezard.sh reload`) 才生效 · * = 当前值不同于默认";
+const LEGEND = "✋ = 改动要人在卡片上点确认 · ↻ = 改完要 reload (`./cli/corps.sh reload`) 才生效 · * = 当前值不同于默认";
 
 // ── config_get ──────────────────────────────────────────────────────────
 // 节 / 记录只报项数: 它们的子项各有各的值、默认与标记, 往下一层看。节上的 ✋ 只在整节都要
@@ -140,7 +142,7 @@ export const configGet = (
   }
   const head = p.length
     ? `${p.join(".")} · ${r.desc}${r.gate === "card" ? "  ✋" : ""}`
-    : `wezard 配置 (${sourcePath}) —— config_get({path}) 逐层展开; config_set({path, value, dryRun:true}) 先看 diff 再改`;
+    : `corps 配置 (${sourcePath}) —— config_get({path}) 逐层展开; config_set({path, value, dryRun:true}) 先看 diff 再改`;
   const kids = childKeys(r.core)
     .map((k) => resolve(ConfigSchema, [...p, k])!)
     .filter((c) => visible(c, secrets))
@@ -256,7 +258,7 @@ export const patchedTop = (cfg: Config, pl: Plan): unknown => {
 };
 
 // ── config_get 的依据: 各档的实际用量 ───────────────────────────────────
-// 口径是「按模型」: transcript 里只记了模型, 没记它是哪一档生的 —— 管家用的 sonnet 也会算进
+// 口径是「按模型」: transcript 里只记了模型, 没记它是哪一档生的 —— 领主用的 sonnet 也会算进
 // standard。各档在用的 wizard 数取名册里的 tier (出生时记的, set_model 换模型后按档位表反查更新)。
 export interface UsageTotals { tokens: number; cost: number }
 export interface TierUsage { today: Map<string, UsageTotals>; week: Map<string, UsageTotals> }
@@ -290,7 +292,7 @@ export const tierEvidence = (
   const u = usage();
   const line = (name: TierName): string => {
     const spec = tiers[name];
-    const label = `${spec.model || "CLI 默认"}${spec.effort ? `·${spec.effort}` : ""}${name === cfg.models.router ? " · 管家档" : ""}`;
+    const label = `${spec.model || "CLI 默认"}${spec.effort ? `·${spec.effort}` : ""}${name === cfg.models.router ? " · 领主档" : ""}`;
     if (!spec.model) return `${name} (${label}): 用的是 CLI 默认模型, 按模型统计不出来`;
     const w = sumFor(spec.model, u.week), d = sumFor(spec.model, u.today);
     return `${name} (${label}): 本周 ${fmt.tokens(w.tokens)} tok ${fmt.cost(w.cost)} · 今日 ${fmt.tokens(d.tokens)} tok ${fmt.cost(d.cost)} · 名册里记作这一档的 ${holders(name)} 个`;
@@ -302,7 +304,20 @@ export const tierEvidence = (
 // chatPolicy 的键一律落成 base principal: 聊天名会改, 拿它当键一改名策略就悄悄失效。写名字照收,
 // 换成它此刻指向的 principal; 认不出的拒写 (写错的键静默无效, 比报错难查)。unset 一个盘上原样存在的
 // 键不换 —— 留给清理老写法 / 失效的键。
-export const pinChatKeys = (cfg: Config, req: SetReq): SetReq | { ok: false; reason: string } => {
+//
+// 话题群 (飞书 / Slack): 领主绑定的粒度是容器 (频道表 wrc.channel.steward.<容器键>), chatPolicy 的读侧按精确键读、
+// 读不到话题键。所以 `chatPolicy.<话题 room 键 | 话题容器键>.steward` 改写到频道表 —— 写的人 (wizard) 只知道自己
+// 所在 room 的 id, 不必知道这条内部分表。容器键是否话题群由调用方告知 (hasThreads: 账本里有它的话题 room)。
+// 容器键 = 带命名空间 (含命名账号 feishu@sales:) 的群键, 不含 slot / 话题段; 前缀判断走 account-ns, 不手写。
+const isForeignContainer = (key: string): boolean => /^chat:[^#/]+$/.test(parseNs(key)?.rest ?? "");
+const channelKeyOfChatKey = (key: string, hasThreads: (container: string) => boolean): string =>
+  parseForeignThreadId(key)?.channel ?? (isForeignContainer(key) && hasThreads(key) ? key : "");
+
+export const pinChatKeys = (
+  cfg: Config,
+  req: SetReq,
+  hasThreads: (container: string) => boolean = () => false,
+): SetReq | { ok: false; reason: string } => {
   const p = parsePath(req.path);
   const bad = (k: string) => ({ ok: false as const, reason: `认不出聊天 \`${k}\`: 键写 base principal (\`chat:wr…\` / \`user:…\`) 或聊天名 (/chats)` });
   if (p[0] !== "chatPolicy") return req;
@@ -313,6 +328,8 @@ export const pinChatKeys = (cfg: Config, req: SetReq): SetReq | { ok: false; rea
     return miss ? bad(miss[0]) : { ...req, value: Object.fromEntries(pairs.map(([, b, v]) => [b, v])) };
   }
   const key = p[1]!;
+  const channel = p.length === 3 && p[2] === "steward" ? channelKeyOfChatKey(key, hasThreads) : "";
+  if (channel) return { ...req, path: `wrc.channel.steward.${channel}` };
   if (req.op === "unset" && p.length === 2 && key in cfg.chatPolicy) return req;
   const base = chatBaseOf(cfg, key);
   return base ? { ...req, path: ["chatPolicy", base, ...p.slice(2)].join(".") } : bad(key);

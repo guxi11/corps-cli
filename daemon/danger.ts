@@ -7,7 +7,8 @@
 // 判据必须来自「看懂了的操作」(人 2026-10-28): 认不出 / 解析不完整 / 动态拼接
 // 的一律不立 danger, 交回普通审批; 每次命中的理由要具体到命令与目标, 卡片可见。
 // 纯函数, 只做匹配; 所有副作用留在 approval.ts。
-import type { Config } from "../shared/config.js";
+import { BRAND_ALT } from "../shared/brand-ids.js";
+import { KEEP_CARD_DELETE_REMOTE, KEEP_CARD_FORCE_PUSH, type Config } from "../shared/config.js";
 import { COMMAND_KEYS, replBashCommands, replFallbackCommands } from "../shared/repl-script.js";
 import { posix } from "node:path";
 import { KEY_PATTERN, WRAPPER_NAMES, leadWords, scrubCommand, shellWords } from "./danger-scrub.js";
@@ -594,6 +595,25 @@ export const dangerOf = (cfg: Config, toolName: string, toolInput: unknown, ctx?
   );
 };
 
+/** skip_all 档的例外 (approval.skipAll.keepCardPatterns): 命中者仍要出卡, 复用 danger 的出卡链路
+ *  (调用方把它当 danger 用 → mustCard)。读 Bash 命令原文 (与 danger.commandPatterns 同口径);
+ *  **不吃 danger.allowPatterns** —— 那是危险规则的豁免, 这里是人明确要求「skip_all 也要问」的清单。
+ *  只看清单本身, 不看 mode —— 调用方决定 skip_all 才生效 (挂起卡的 hardCard 标记也要在别的档下算出来)。 */
+export const keepCardOf = (cfg: Config, toolName: string, toolInput: unknown): DangerHit | undefined => {
+  void toolName; // 与 dangerOf 同形; 命令文本来自入参的命令键, 不看工具名
+  const rules = compile(cfg.approval.skipAll?.keepCardPatterns ?? []);
+  const hit = rules.length === 0
+    ? undefined
+    : commandsOf(toolInput).reduce<DangerHit | undefined>((acc, c) => acc ?? firstHit(rules, c), undefined);
+  if (!hit) return undefined;
+  const src = hit.rule.replace(/^自定义:/u, "");
+  const label = src === KEEP_CARD_FORCE_PUSH ? "git 强推" : src === KEEP_CARD_DELETE_REMOTE ? "git 删远程分支" : src.slice(0, 40);
+  return { rule: `${label} (skip_all 仍发卡)` };
+};
+
+export const keepCardOfScript = (cfg: Config, text: string): DangerHit | undefined =>
+  text.trim() ? keepCardOf(cfg, "Bash", { command: text }) : undefined;
+
 /** 屏面解不出结构时的危险判定 (pane 宽度截断 / 裸命令 / REPL 包裹): 可见正文是
  *  裸 shell 文本 (或 REPL 代码的展示), 不是 JS —— 直接整段按 Bash 命令判: 命令位
  *  正则本就认得出文本里的字面量形命令 (2026-10-27 真机回归: `cd /tmp && rm -rf …`)。
@@ -608,12 +628,12 @@ const deepEntries = (v: unknown): [string, unknown][] =>
     ? Object.entries(v as Record<string, unknown>).flatMap(([k, x]) => [[k, x] as [string, unknown], ...deepEntries(x)])
     : [];
 
-/** wezard 自家工具里改全机设置的「写」: set_model scope:"default"。hook 的自家工具白名单把它
+/** corps 自家工具里改全机设置的「写」: set_model scope:"default"。hook 的自家工具白名单把它
  *  放回审批; 这里让它**必发卡** —— 不吃 danger 的两个开关、⏱窗口和会话缓存。只有 skipAll /
  *  bypass (人主动选的全关) 压得过它。config_set 不在这里: 它按路径分级, 放权项由守护进程自己
  *  推确认卡 (/config/set), 那张卡连 skipAll 都压不过; 再在 hook 拦一道就成了一次改动两张卡。 */
 export const selfConfigWriteOf = (toolName: string, toolInput: unknown): DangerHit | undefined => {
-  const tool = /wezard__(set_model)$/.exec(toolName)?.[1];
+  const tool = new RegExp(`^mcp__(?:${BRAND_ALT})__(set_model)$`).exec(toolName)?.[1];
   const kv = tool ? deepEntries(toolInput) : [];
   if (tool === "set_model" && kv.some(([k, v]) => k === "scope" && v === "default")) return { rule: "改全局默认模型 (set_model scope:default)" };
   return undefined;

@@ -1,5 +1,5 @@
 [Unit]
-Description=wezard svr (detail relay for chat/tool detail links)
+Description=corps svr (detail relay for chat/tool detail links)
 After=network-online.target
 Wants=network-online.target
 
@@ -11,8 +11,8 @@ Restart=always
 RestartSec=5
 # 78 = EX_CONFIG: 首选口 .. 首选口+svr.portSpan 全被占, 再拉也起不来 —— 别 5s 一次崩溃循环。
 RestartPreventExitStatus=78
-StandardOutput=append:__HOME__/.wezard/svr.stdout.log
-StandardError=append:__HOME__/.wezard/svr.stderr.log
+StandardOutput=append:__CORPS_DIR__/svr.stdout.log
+StandardError=append:__CORPS_DIR__/svr.stderr.log
 Environment=NODE_ENV=production
 
 [Install]

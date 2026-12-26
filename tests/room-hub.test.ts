@@ -160,7 +160,7 @@ const settle = () => hub.pump();
   assert.equal(pasted.length, n1, "交代后不再提醒");
   assert.equal(store.get(room2)!.msgs.filter((m) => m.sys === "undelivered").length, 0, "也不写 undelivered 系统行");
 }
-// progress / need 也算交代: duty 仍开着, 但之后的轮终不提醒、不写系统行 (管家误报「被提醒后仍没有交代」)
+// progress / need 也算交代: duty 仍开着, 但之后的轮终不提醒、不写系统行 (领主误报「被提醒后仍没有交代」)
 {
   const room3 = "chat:wrP";
   store.ensure(room3, { at: 1, kind: "wecom-group", by: DAEMON });
@@ -215,7 +215,7 @@ const settle = () => hub.pump();
   // 轮终清空; 之后 overdue-remind 的 trigger (re 指向 ask1) 再唤醒它 → 仍归到 ask1
   await hub.onIdle(A);
   assert.equal(hub.defaultFor(A), undefined, "轮终后没有「本轮」");
-  hub.append(roomF, { author: DAEMON, kind: "trigger", origin: "daemon", sys: "overdue-remind", to: [{ kind: "wizard", id: A }], re: [ask1.ok ? ask1.row.id : ""], text: "[wezard] 逾期" }, { budget: Number.MAX_SAFE_INTEGER });
+  hub.append(roomF, { author: DAEMON, kind: "trigger", origin: "daemon", sys: "overdue-remind", to: [{ kind: "wizard", id: A }], re: [ask1.ok ? ask1.row.id : ""], text: "[corps] 逾期" }, { budget: Number.MAX_SAFE_INTEGER });
   await settle();
   assert.equal(hub.defaultFor(A), ask1.ok ? ask1.row.id : "", "trigger 行的 re 指向 duty 也算唤醒它的那一条");
   await hub.onIdle(A);
@@ -330,7 +330,7 @@ const settle = () => hub.pump();
   livePanes.delete("chat:wrG#b"); // pane 死了; 绑定 / 会话还在
   hub.append(roomP, {
     author: DAEMON, kind: "trigger", origin: "daemon", sys: "pane-revive",
-    to: [{ kind: "wizard", id: B }], re: [msg], text: "[wezard] 你的 pane 不在了 (两次扫描确认) —— 正在重建 pane (第 1 次)",
+    to: [{ kind: "wizard", id: B }], re: [msg], text: "[corps] 你的 pane 不在了 (两次扫描确认) —— 正在重建 pane (第 1 次)",
   }, { budget: Number.MAX_SAFE_INTEGER });
   await settle();
   const t = pasted.at(-1)!.text;

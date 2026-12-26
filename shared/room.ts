@@ -8,27 +8,30 @@
 // 覆盖检查 / 去重 / 唤醒 / 预算)、host 求值、镜像规则、uid 与 room id 的派生。落盘在
 // daemon/rooms.ts, 接线在 daemon/room-hub.ts。
 import { createHash } from "node:crypto";
+import { SYSTEM_AUTHOR } from "./brand-ids.js";
 import { join } from "node:path";
 import { expandHome } from "./paths.js";
 import { stripLegacyTail } from "./reminder.js";
 import { parseTopicRoomId } from "./topic-room.js";
+import { isBoundId, kindOf, specOf } from "./room-kind.js";
 import { stripSigil } from "./session-label.js";
 
 // ── 身份 ───────────────────────────────────────────────────────────────
 
 export type WhoKind = "human" | "wizard" | "daemon";
-/** wizard.id = 实例 uid (不含名字, 改名不变); human.id = userid; daemon.id = "wezard" | "task:<id>"。 */
+/** wizard.id = 成员 uid (不含名字, 改名不变); human.id = userid; daemon.id = "corps" (旧行 "wezard") | "task:<id>"。 */
 export interface Who { kind: WhoKind; id: string }
 export const whoKey = (w: Who): string => w.kind + ":" + w.id;
 export const sameWho = (a: Who | undefined, b: Who | undefined): boolean => !!a && !!b && a.kind === b.kind && a.id === b.id;
-export const DAEMON: Who = { kind: "daemon", id: "wezard" };
+/** daemon 自己的发话身份。id 写新名; 旧账本行里的 `corps` 不改写, 读侧一律按 `kind:"daemon"` 判系统 (见 shared/brand-ids.ts)。 */
+export const DAEMON: Who = { kind: "daemon", id: SYSTEM_AUTHOR };
 
 const UID_RE = /^w[0-9a-f]{12}$/;
 export const isUid = (s: string | undefined): s is string => !!s && UID_RE.test(s);
 
 const sha1 = (s: string): string => createHash("sha1").update(s).digest("hex");
 
-/** 实例的稳定身份 id。已落盘的 uid 永远优先 (只读); 没有的按 target + bornAt 现算 ——
+/** 成员的稳定身份 id。已落盘的 uid 永远优先 (只读); 没有的按 target + bornAt 现算 ——
  *  迁移脚本与 daemon boot 回填走同一个函数, 算出同一个值。bornAt 缺失 (或非有限数) 时
  *  用确定的回退 \`target|-\`, 绝不把 undefined 拼进去。 */
 export const uidOf = (rec: { uid?: string; target: string; bornAt?: number }): string => {
@@ -40,7 +43,7 @@ export const uidOf = (rec: { uid?: string; target: string; bornAt?: number }): s
   return uid;
 };
 
-/** 新建实例时铸一个 uid (调用方给随机源, 保持本文件纯)。 */
+/** 新建成员时铸一个 uid (调用方给随机源, 保持本文件纯)。 */
 export const mintUid = (randomHex: string): string => {
   const uid = "w" + randomHex.toLowerCase().replace(/[^0-9a-f]/g, "").slice(0, 12);
   if (!isUid(uid)) throw new Error("mintUid: need ≥12 hex chars");
@@ -63,7 +66,7 @@ export type RoomKind = "wecom-group" | "wecom-dm" | "topic-post" | "channel" | "
 /** 两个 wizard 的 dm room: uid 排序后 \`|\` 拼接, 同一对唯一。名字 / target 绝不进 id。 */
 export const dmRoomId = (a: string, b: string): string => {
   if (!isUid(a) || !isUid(b)) throw new Error("dmRoomId: both sides must be uids (got " + a + ", " + b + ")");
-  if (a === b) throw new Error("dmRoomId: a wizard has no dm with itself");
+  if (a === b) throw new Error("dmRoomId: a member has no dm with itself");
   return "dm:" + [a, b].sort().join("|");
 };
 export const adhocRoomId = (randomHex: string): string => {
@@ -72,7 +75,8 @@ export const adhocRoomId = (randomHex: string): string => {
   return "adhoc:" + h;
 };
 /** 绑定传输的 room = base principal 原样 (\`chat:…\` / \`user:…\`, 含 \`~bot\`); 无绑定的是 dm: / adhoc:。 */
-export const isBoundRoom = (room: string): boolean => !!room && !room.startsWith("dm:") && !room.startsWith("adhoc:");
+/** 绑定与否只看 id (room-kind 的 isBoundId): 从来不看 open 行, 也不认传输 —— 新传输的 room (`feishu:…` / `slack:…`) 同样 ≠ dm: / adhoc:。 */
+export const isBoundRoom = (room: string): boolean => isBoundId(room);
 /** 这个 room 有没有人看得见 (send_file 的落点判据): 绑定 room 的每条 msg 都镜像进企微 / 帖子, 人看得到;
  *  非绑定 room (dm / adhoc) 只存在于 rolepage, 只有成员里真有人 (kind === "human") 时文件才到得了人手上。
  *  state 缺席 (room 还没建) 时按 id 判 —— 绑定 room 由入站懒建, 概念上仍有人可见。 */
@@ -96,11 +100,8 @@ export const parseMsgId = (id: string): { hash: string; seq: number } | undefine
 export const ROOM_MARKS = ["群", "单", "私", "临"] as const;
 export type RoomMark = (typeof ROOM_MARKS)[number];
 export const isRoomMark = (s: string | undefined): s is RoomMark => !!s && (ROOM_MARKS as readonly string[]).includes(s);
-export const roomMark = (room: string): RoomMark =>
-  room.startsWith("dm:") ? "私"
-  : room.startsWith("adhoc:") ? "临"
-  : room.startsWith("user:") || room.startsWith("me:") ? "单"
-  : "群";
+/** 注入头标记读 room 的语义 kind (room-kind 的表): open 行写了 kind 就听它的 (`openKind`), 否则按 id 推断。 */
+export const roomMark = (room: string, openKind?: string): RoomMark => specOf(kindOf(room, openKind)).mark;
 /** 标记 → 这一行真的进不进企微 (与 isBoundRoom 同口径, 但读的是注入头里的标记)。 */
 export const markIsBound = (m: RoomMark): boolean => m === "群" || m === "单";
 
@@ -147,7 +148,7 @@ export interface OpenOp extends OpBase { op: "open"; kind: RoomKind; title?: str
 /** 给 room 起显示名 (host 专用)。名字只是别名, 不参与寻址: 账本文件、消息 id、room 参数
  *  一律用 id 原样; 同名的两个 room 互不干扰。 */
 export interface NameOp extends OpBase { op: "name"; title: string; by: Who }
-/** 自动短名 (频道帖管家总结): 与显式 name/title 分开存 —— 显式 title 永远优先, 自动名不覆盖它。
+/** 自动短名 (频道帖领主总结): 与显式 name/title 分开存 —— 显式 title 永远优先, 自动名不覆盖它。
  *  写入口是 room_name({auto:true}); 空串清掉自动名。 */
 export interface AliasOp extends OpBase { op: "alias"; title: string; by: Who }
 /** 群公告: 每个 room 一条, 让 room 里所有 wizard 一直知道一句话 (本周重点 / 某条规矩)。
@@ -155,7 +156,9 @@ export interface AliasOp extends OpBase { op: "alias"; title: string; by: Who }
 export interface NoticeOp extends OpBase { op: "notice"; text: string; by: Who }
 /** 公告正文上限 (字)。 */
 export const NOTICE_MAX = 500;
-export interface JoinOp extends OpBase { op: "join"; who: Who; ord: number; via: JoinVia; by: Who; role?: MemberRole }
+/** reseat: true = 已在座的成员也改成 `ord` (换座位当 host 用; 缺省 = 老语义, 重复 join 保留原序号)。
+ *  只动序号: seen 游标 / duty / 成员记录都不变, 所以被让出座位的 wizard 不会被重投已读的行。 */
+export interface JoinOp extends OpBase { op: "join"; who: Who; ord: number; via: JoinVia; by: Who; role?: MemberRole; reseat?: true }
 export interface LeaveOp extends OpBase { op: "leave"; who: Who; by: Who; why?: string }
 /** batch: true = 一次成功的唤醒投递写下的游标 (入座时的 history 游标不带) —— 「最近 N 次唤醒」的计数来源。 */
 export interface SeenOp extends OpBase { op: "seen"; who: Who; seq: number; batch?: true }
@@ -252,7 +255,7 @@ export interface RoomState {
   kind?: RoomKind;
   /** 显示别名 (host 起), 不是索引: 寻址永远用 id。 */
   title?: string;
-  /** 自动短名 (频道帖管家总结; 显式 title 优先, 这个只作回落), 寻址不用它。 */
+  /** 自动短名 (频道帖领主总结; 显式 title 优先, 这个只作回落), 寻址不用它。 */
   alias?: string;
   /** 群公告 (最近一条 notice 行); undefined = 没有 / 已清除。 */
   notice?: string;
@@ -340,7 +343,7 @@ export const applyOp = (s: RoomState, op: RoomOp): RoomState => {
       const prev = s.members.get(k);
       if (!prev) s.memberLog.push({ at: op.at, op: "join", who: op.who, by: op.by, via: op.via });
       s.members.set(k, prev
-        ? { ...prev, via: op.via, by: op.by, ...(op.role ? { role: op.role } : {}) }
+        ? { ...prev, via: op.via, by: op.by, ...(op.reseat ? { ord: op.ord } : {}), ...(op.role ? { role: op.role } : {}) }
         : { who: op.who, ord: op.ord, via: op.via, since: op.at, by: op.by, seen: 0, watch: false, batches: [], ...(op.role ? { role: op.role } : {}) });
       s.everMembers.set(k, op.who);
       s.nextOrd = Math.max(s.nextOrd, op.ord + 1);
@@ -440,7 +443,7 @@ export const hasMonitor = (s: RoomState): boolean =>
 export const perceptronCandidates = (s: RoomState): Who[] =>
   [...s.members.values()].filter((m) => m.who.kind === "wizard" && m.role !== "monitor").map((m) => m.who);
 /** 感知门控 (2026-11-24 人二次拍板 9e7dbc47.9): 存在 wizard 成员 (不含 perceptron 自己) 就需要感知 ——
- *  含单管家 room / 频道: 它也要感知「没点名给它的消息是否需要它回应」, 不再回落 host 兜底。
+ *  含单领主 room / 频道: 它也要感知「没点名给它的消息是否需要它回应」, 不再回落 host 兜底。
  *  单聊 / .me / 引导中的 room 由 daemon 侧不建 perceptron (那几类人话有明确去处)。 */
 export const perceptronWanted = (s: RoomState): boolean => perceptronCandidates(s).length >= 1;
 
@@ -556,8 +559,8 @@ export const afterWakeDue = (s: RoomState, d: Duty, closedDone: (msg: string) =>
 /** 补唤醒 trigger 行的正文: 原 ask 可能已在 holder 的游标之前 (渲染时不会再列), 所以带上原文。 */
 export const afterTriggerText = (ask: MsgRow, askerName: string): string =>
   (afterIsFake(ask.after)
-    ? "[wezard] 补投: " + ask.id + " 当时因 after 写坏 (假 id \"undefined\") 没有唤醒你, 它其实没有前置, 现在补上。"
-    : "[wezard] 前置 " + (ask.after ?? []).join(", ") + " 已完成, " + ask.id + " 现在轮到你了。")
+    ? "[corps] 补投: " + ask.id + " 当时因 after 写坏 (假 id \"undefined\") 没有唤醒你, 它其实没有前置, 现在补上。"
+    : "[corps] 前置 " + (ask.after ?? []).join(", ") + " 已完成, " + ask.id + " 现在轮到你了。")
   + "\n原话 (" + ask.kind + ", 来自 " + askerName + "): " + ask.text;
 export const msgClosedDone = (s: RoomState, msg: string): boolean => {
   const ds = [...s.duties.values()].filter((d) => d.msg === msg);
@@ -589,66 +592,38 @@ export const outboundSourceOf = (row: Pick<MsgRow, "kind" | "re" | "room">, rowO
  *  盖的流与这行的目标源是同一个 —— 不是就别盖, 免得把回复塞进另一个源的流里。 */
 export const bubbleSourceOf = (row: Pick<MsgRow, "src" | "room">): string => row.src || row.room;
 
-export type OutboundPlan =
-  | { via: "wx"; chatId: string }
-  | { via: "channel"; topicId: string; action: "post" | "reply"; post?: string }
-  | { via: "post"; channel: string; post: string }
-  | { via: "group"; chatId: string };
-
-export interface OutboundDeps {
-  /** 自管道 (wx) 是否接管这个裸 chat id。 */
-  wxOwns: (chatId: string) => boolean;
-  /** 该 base 是不是频道 (chat:<topic_id>)。 */
-  isTopic: (base: string) => boolean;
-  /** 帖子 base 的 {频道, 根帖} (channel-posts 映射); 没配对 = undefined。 */
-  postRefOf: (base: string) => { channel: string; post: string } | undefined;
-  /** 频道 room 里这行该评论哪条帖 (现行 channelOutboundOf 口径); 缺省 = 发新帖。 */
-  channelAction?: (row: MsgRow) => { action: "post" } | { action: "reply"; post: string };
-  /** topic room id 的拆分 (频道 id 可能含 `/`, 需要已知频道表定界); 缺省 = parseTopicRoomId。 */
-  topicRefOf?: (room: string) => { channel: string; post: string } | undefined;
-}
-
-/** 目标源 → 传输 (设计稿 §4.2 表): topic room > wx > (存档) 频道 room > 旧帖子 (有配对) > 群。
- *  topic room (`topic:<T>/<P>`) 的企微侧地址就在 id 里: 一律评论根帖, 与 row.kind 无关 (回话 / 主动说 /
- *  文件 / notify 都是评论区的一条), 不查任何映射。旧帖子源仍查 channel-posts 的 {频道, 根帖}。 */
-export const planOutbound = (source: string, row: MsgRow, d: OutboundDeps): OutboundPlan => {
-  const topic = d.topicRefOf?.(source) ?? parseTopicRoomId(source);
-  if (topic) return { via: "post", channel: topic.channel, post: topic.post };
-  const chatId = source.replace(/^(user|chat|group):/, "");
-  if (d.wxOwns(chatId)) return { via: "wx", chatId };
-  if (d.isTopic(source)) {
-    const topicId = source.replace(/^chat:/, "");
-    const a = d.channelAction?.(row) ?? { action: "post" as const };
-    return a.action === "reply" ? { via: "channel", topicId, action: "reply", post: a.post } : { via: "channel", topicId, action: "post" };
-  }
-  const ref = d.postRefOf(source);
-  if (ref) return { via: "post", channel: ref.channel, post: ref.post };
-  return { via: "group", chatId };
-};
-
-/** 占位气泡只该被「答复就发在本聊天里」的源覆盖。帖子 / 频道 room 在企微侧的地址是评论区的
- *  一条: 覆盖走 replyStream 到帖子原生的 aibot 会话, 帖子下看不到答复, 而且这条 stream 回复
- *  会带上入站帧的整帖引用 —— 企微客户端画不出来, 正文尾部落一行「[不支持的内容]」。 */
-export const mayCoverPlaceholder = (plan: OutboundPlan): boolean =>
-  plan.via !== "post" && plan.via !== "channel";
-
-/** 这个源 (room id / 人话行的发生源) 的答复是否只能落进频道评论区 (帖子 / 频道 room)。
- *  这些源上的占位气泡**开不得**: 覆盖是唯一收口路径 (见 mayCoverPlaceholder), 它被禁掉之后
- *  那条 `…` 流气泡就永远没人 finish —— 企微里留一个不会消失的「…」(2026-12-05 人报: 频道里
- *  残留一条 `🧙 tpmt-100: …`)。入站决定挂不挂占位气泡时按它判。 */
-export const topicOutboundSource = (source: string, d: Pick<OutboundDeps, "isTopic" | "postRefOf" | "topicRefOf">): boolean =>
-  !!(d.topicRefOf?.(source) ?? parseTopicRoomId(source)) || !!d.postRefOf(source) || d.isTopic(source);
-
-/** 人话行的占位气泡由**第一条** re 它且带正文的 reply 覆盖; 之后的作为新消息。 */
+/** 人话行的占位气泡由谁覆盖 (纯, 按账本序重放, 每张气泡只盖一次; 返回被盖的人话行 id):
+ *  1. 第一条 re 它且带正文的 reply (re 的几条都算盖过, 之后的作为新消息);
+ *  2. 没人 re 它时 —— wizard 带正文的 say 盖「它此刻持有未关 duty、最近一条还没盖过」的带气泡人话行。
+ *     (chat_say 答复不带 re 是常态; 不认就留下一张「处理中」到 duty 关账 / 到期才撤。)
+ *  非持有者的 say 不盖: 持账才说明这句话是在答那一行。 */
 export const coversBubble = (s: RoomState, row: MsgRow): string | undefined => {
-  if (row.kind !== "reply" || !row.text.trim()) return undefined;
-  for (const re of row.re ?? []) {
-    const target = s.byId.get(re);
-    if (!target?.bubble) continue;
-    const earlier = s.msgs.some((m) => m !== row && m.kind === "reply" && m.text.trim() && m.seq < row.seq && (m.re ?? []).includes(re));
-    if (!earlier) return re;
-  }
-  return undefined;
+  // 只看还活着的气泡: 过期的盖不上 (coverHandle 也拒), 它们既不是候选也不进 covered —— 长 room 里重放只从第一张活气泡起
+  const start = s.msgs.findIndex((m) => m.bubble && m.bubble.expires > row.at);
+  if (start < 0) return undefined;
+  const live = s.msgs.slice(start).filter((m) => m.bubble && m.bubble.expires > row.at && m.seq < row.seq);
+  const liveIds = new Set(live.map((m) => m.id));
+  // 只建候选气泡的 duty 索引 (msg id → duties), heldAt 不再每次扫全部 duty
+  const dutiesOf = new Map<string, Duty[]>();
+  for (const d of s.duties.values()) if (liveIds.has(d.msg)) dutiesOf.set(d.msg, [...(dutiesOf.get(d.msg) ?? []), d]);
+  const heldAt = (m: MsgRow, id: string): boolean =>
+    (dutiesOf.get(id) ?? []).some((d) => holderMatches(s, d, m.author) && (!d.closed || (s.byId.get(d.closed.by)?.seq ?? 0) > m.seq));
+  const covered = new Set<string>();
+  const step = (m: MsgRow): string | undefined => {
+    if (!m.text.trim()) return undefined;
+    if (m.kind === "reply") {
+      const targets = (m.re ?? []).filter((id) => liveIds.has(id));
+      const first = targets.find((id) => !covered.has(id));
+      targets.forEach((id) => covered.add(id));
+      return first;
+    }
+    if (m.kind !== "say" || m.author.kind !== "wizard") return undefined;
+    const hit = live.filter((b) => b.seq < m.seq && !covered.has(b.id) && heldAt(m, b.id)).reduce<MsgRow | undefined>((best, b) => (!best || b.seq > best.seq ? b : best), undefined);
+    if (hit) covered.add(hit.id);
+    return hit?.id;
+  };
+  for (const m of s.msgs.slice(start + 1)) if (m.seq < row.seq) step(m);
+  return step(row);
 };
 
 // ── append 前的判定 ────────────────────────────────────────────────────
@@ -723,7 +698,7 @@ export const wasActivated = (s: RoomState, msgId: string): boolean =>
 
 /** room_activate 的 `to` 保留地址 `host` = 本 room 的 host 槽位 (读时求值, 由调用方解析成 roomHost)。
  *  新帖 room 的 host 刚领号诞生、从没发过言, 账本 / 名册里都看不到它的名字 —— perceptron 写 `host`,
- *  不猜实例名, 也不借用别的 room 的 host (2026-12-04 人报: 猜成了别的帖的 tpmt-N, 全被拒 → 空判决)。 */
+ *  不猜成员名, 也不借用别的 room 的 host (2026-12-04 人报: 猜成了别的帖的 tpmt-N, 全被拒 → 空判决)。 */
 export const HOST_REF = "host";
 export const isHostRef = (ref: string): boolean => stripSigil(ref).toLowerCase() === HOST_REF;
 
@@ -759,7 +734,7 @@ export const judgeActivate = (
     return { ok: false, status: 409, reason: "activate 只能激活本 room 最后一条人话 (它之后还有人说话)" };
   if (wasActivated(s, target.id)) return { ok: false, status: 409, reason: "这条人话已经被激活过: " + target.id };
   const bad = to.find((t) => t.kind !== "wizard" || !s.members.has(whoKey(t)));
-  if (bad) return { ok: false, status: 400, reason: "只能激活本 room 的 wizard 成员: " + bad.id };
+  if (bad) return { ok: false, status: 400, reason: "只能激活本 room 的 agent 成员: " + bad.id };
   return { ok: true };
 };
 
@@ -822,8 +797,8 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
     if (s.msgs.some((m) => m.seq > target.seq && m.author.kind === "human" && m.kind === "say"))
       return fail(409, "activate 只能激活本 room 最后一条人话 (它之后还有人说话)");
     if (wasActivated(s, target.id)) return fail(409, "这条人话已经被激活过: " + target.id);
-    if ((d.to ?? []).length > 1) return fail(400, "activate 至多激活一个 wizard");
-    if ((d.to ?? []).some((t) => t.kind !== "wizard")) return fail(400, "activate 只能激活 wizard");
+    if ((d.to ?? []).length > 1) return fail(400, "activate 至多激活一个成员");
+    if ((d.to ?? []).some((t) => t.kind !== "wizard")) return fail(400, "activate 只能激活成员");
   }
 
   // ③ status 写入权: 只有 holder (人超集; error 只有 daemon)
@@ -864,7 +839,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
     const outsiders = given.filter((t) => !s.members.has(whoKey(t)));
     if (outsiders.length) return fail(409, "这些不是本 room 成员: " + outsiders.map((t) => t.id).join(", ") + " — 先邀请, 或改去 dm room");
   }
-  if ((d.kind === "ask" || d.kind === "task") && !given.some((t) => t.kind === "wizard" || t.kind === "human")) return fail(400, d.kind + " 至少点名一个 wizard 或人成员");
+  if ((d.kind === "ask" || d.kind === "task") && !given.some((t) => t.kind === "wizard" || t.kind === "human")) return fail(400, d.kind + " 至少点名一个 agent 成员或人");
   // judge 自己补的收话人 (落进行里, 重放不再推断): need → 被反问的人 (开 need duty); 人话关账 → 提问的 wizard。
   const addressees = judgeAddressees(s, d, re, status, closes, ctx);
   const to = [...given, ...addressees.filter((a) => !given.some((t) => sameWho(t, a)))];
@@ -873,7 +848,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
   if (d.interrupt) {
     if (d.kind !== "ask" && d.kind !== "task" && d.kind !== "say") return fail(400, "interrupt 只用于 chat_ask / chat_say");
     const targets = to.filter((t) => t.kind === "wizard");
-    if (!targets.length) return fail(400, "interrupt 要点名被打断的 wizard");
+    if (!targets.length) return fail(400, "interrupt 要点名被打断的成员");
     const host = roomHost(s);
     const allowed = (t: Who): boolean => isHuman || sameWho(host, d.author) || !!ctx.isParent?.(d.author, t);
     const denied = targets.filter((t) => !allowed(t));
@@ -891,7 +866,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
 
   // ⑧ 唤醒 + 回合预算
   // 绑定 room 里没点名、也没 @ 机器人的人话: 有 perceptron 且存在候选 (≥1, 2026-11-24 人二次拍板:
-  // 单管家也要感知) 时交给它处置 (只唤醒它, 不在 host 槽位开 duty, 不回落 host); 否则照旧落 host
+  // 单领主也要感知) 时交给它处置 (只唤醒它, 不在 host 槽位开 duty, 不回落 host); 否则照旧落 host
   // (没有 perceptron 的 room: 单聊 / .me / 引导中)。迁移重放的行不进感知。
   const toMonitor = isHuman && d.kind === "say" && isBoundRoom(s.id) && d.mention !== "bot"
     && d.origin !== "migrate" && !to.some((t) => t.kind === "wizard") && hasMonitor(s) && perceptronWanted(s);
@@ -972,7 +947,7 @@ export const leaveOps = (s: RoomState, who: Who, by: Who, now: number, why = "")
     if (next && ask && asker.kind === "human") {
       rows.push({
         op: "msg", at: now, room: s.id, id: msgIdOf(s.id, seq), seq, author: DAEMON, ord: 0, speak: "daemon",
-        kind: "trigger", text: "[wezard] " + who.id + " 已离开" + (why ? " (" + why + ")" : "") + ", 人问的这条转给本 room 的 host。\n原话 (来自 " + asker.id + "): " + ask.text,
+        kind: "trigger", text: "[corps] " + who.id + " 已离开" + (why ? " (" + why + ")" : "") + ", 人问的这条转给本 room 的 host。\n原话 (来自 " + asker.id + "): " + ask.text,
         to: [next], re: [msg], wake: [next.id], origin: "daemon", sys: "left-handoff",
       } satisfies MsgRow);
       moves.push(...ds.map((d): RoomOp => ({ op: "move", at: now, room: s.id, duty: d.msg, from: who, to: next, by })));
@@ -980,7 +955,7 @@ export const leaveOps = (s: RoomState, who: Who, by: Who, now: number, why = "")
     }
     rows.push({
       op: "msg", at: now, room: s.id, id: msgIdOf(s.id, seq), seq, author: DAEMON, ord: 0, speak: "daemon",
-      kind: "reply", text: "[wezard] " + who.id + " 已离开" + (why ? " (" + why + ")" : "") + ", 这条没有答案了", re: [msg],
+      kind: "reply", text: "[corps] " + who.id + " 已离开" + (why ? " (" + why + ")" : "") + ", 这条没有答案了", re: [msg],
       status: "canceled", closes: ds.map((d) => d.key), wake: asker.kind === "wizard" && !sameWho(asker, who) ? [asker.id] : [],
       origin: "daemon", sys: "left",
     } satisfies MsgRow);
@@ -1009,7 +984,7 @@ const reTag = (hash: string | undefined, re: readonly string[] | undefined): str
 export const renderMsgLine = (m: MsgRow, n: RenderNames, max = 500, hash?: string): string => {
   const id = shortId(hash, m.id) ?? m.id;
   // monitor 的 activate 判决是系统行为, 不是 monitor 发言 (§2.2): 输出系统形态, 不以 monitor 名义出现。
-  // 只精确匹配 sys:"activate"; 其他 trigger (after-wake / overdue / 定时任务) 照旧按消息行渲染 (author 是 wezard, 带正文)。
+  // 只精确匹配 sys:"activate"; 其他 trigger (after-wake / overdue / 定时任务) 照旧按消息行渲染 (author 是 corps, 带正文)。
   if (m.kind === "trigger" && m.sys === "activate") {
     const targets = (m.to ?? []).filter((t) => t.kind === "wizard").map(n.nameOf).join(", ");
     return "[" + id + "] [" + n.nameOf(DAEMON) + "] monitor 判决: " + (targets ? "交给 " + targets + " 回应" : "不回应") + reTag(hash, m.re);

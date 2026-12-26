@@ -22,11 +22,13 @@
 // 「点一条消息就切到它的作者 / 对端」—— 对端可能住在任何一个 room 里, 所以任一有效
 // 票据可以看全部 role (单用户部署, 名册本来就对每个 wizard 敞开)。
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { SYSTEM_AUTHOR } from "./brand-ids.js";
 import { gzipSync } from "node:zlib";
 import type { URL } from "node:url";
 import { baseOfKey } from "./session-label.js";
+import { channelBaseOf } from "./topic-room.js";
 import { memberLabel } from "./room-label.js";
-import { isTurn } from "./chat-view.js";
+import { isTurn, turnDone } from "./chat-view.js";
 import { buildWorld, EMPTY_FACTS, withChatNameFallback, withData, type WorldFacts } from "./world.js";
 import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, verdictFacts, type ChannelOf, lastSaidAt, memberNotes, roomCreatedAt, roomHistory, whoRef, wizardMessages, wokeRows, type RoomFact, type RoomMsg } from "./room-view.js";
 import { roomHash, unreadCount, type MsgRow, type RenderNames, type RoomState } from "./room.js";
@@ -37,8 +39,11 @@ import { renderToolBody } from "./detail-render.js";
 import { streamPage } from "./stream-page.js";
 import { isInjection, noteRow, renderTurnBox, roomDeco, spokenTurn, wireMsg, withNotes, wizardStream } from "./role-render.js";
 import { searchRooms } from "./room-search.js";
+import { classifyRoom, kindShortOf, withRoomClass } from "./room-class.js";
 import { laneDeps, type LaneDep } from "./lane-deps.js";
-import { buildDutyBoard, loadCut, roomWorthLoading, whoOfRef } from "./duty-board.js";
+import { buildDutyBoard, loadCut, roomWorthLoading, whoOfRef, type BoardCard } from "./duty-board.js";
+import { digestLine, digestTurn, liveLineOf } from "./turn-digest.js";
+import { debtsOf, enrichBoard, msgDecorator, type TurnReader } from "./duty-enrich.js";
 import { STALE_MS } from "./duty-tree.js";
 import { chatScript, chatStyles, chatVendor, renderChatPage } from "./chat-render.js";
 import type { Asset } from "./web-assets.js";
@@ -185,7 +190,7 @@ const namesOf = (f: WorldFacts): RenderNames => {
   return {
     nameOf: (w) => w.kind === "wizard" ? byUid.get(w.id) ?? f.names?.[w.id] ?? w.id
       : w.kind === "human" ? f.humanNames?.["human:" + w.id] ?? f.names?.[w.id] ?? w.id
-      : "wezard",
+      : SYSTEM_AUTHOR,
     // host 起的名字 (title) 是显式别名, 优先于聊天名 —— 只影响显示, 寻址仍只认 id。
     roomLabel: (room) => titleOf.get(room) || f.chatNames[room] || labelOf.get(room) || room,
   };
@@ -202,8 +207,8 @@ const roomShortOf = (f: WorldFacts) => {
       if (label) return label;
     }
     const tail = room.replace(/^[a-z-]+:/, "").slice(-6);
-    const kind = room.startsWith("user:") ? "单聊" : room.startsWith("topic:") ? "帖子" : room.startsWith("chat:wx") ? "微信" : room.startsWith("dm:") || room.startsWith("adhoc:") ? "room" : "群";
-    return kind + (tail ? " …" + tail : "");
+    const c = classifyRoom(room);
+    return kindShortOf(c.kind, c.transport) + (tail ? " …" + tail : "");
   };
 };
 
@@ -221,7 +226,7 @@ const turnLinker = (records: readonly DetailRecord[], f: WorldFacts) => {
   }
   for (const rs of byTarget.values()) rs.sort((a, b) => a.createdAt - b.createdAt);
   const uidTarget = new Map(f.wizards.filter((w) => w.uid).map((w) => [w.uid!, w.target] as const));
-  // 注册表里已经没有的实例 (切换前 migrate 进来的那批) 只剩显示名 —— 按 target 的 tag 兜底,
+  // 注册表里已经没有的成员 (切换前 migrate 进来的那批) 只剩显示名 —— 按 target 的 tag 兜底,
   // 不然这些成员的「过程」框永远点不开。
   const byTag = new Map<string, string>();
   for (const r of records.filter(isTurn)) {
@@ -293,6 +298,34 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     // 独立 svr 没有 channel-posts, 只看账本会把频道当成企微群 (图标/类型全错)。
     return r.kind === "channel" ? { channel: room.replace(/^chat:/, ""), post: "" } : undefined;
   });
+  // 过程摘要: 一轮的 items 只追加, 以 (id, updatedAt) 为键缓存 —— 房 / 看板的轮询不为没变的轮重算。
+  const dgCache = new Map<string, string>();
+  const DG_CACHE_MAX = 4000;
+  const digestOf = (turnId: string): string => {
+    const r = store.get(turnId);
+    if (!r || !isTurn(r)) return "";
+    const key = `${r.id}:${r.updatedAt}`;
+    const hit = dgCache.get(key);
+    if (hit !== undefined) return hit;
+    const line = digestLine(digestTurn(r.items));
+    if (dgCache.size >= DG_CACHE_MAX) dgCache.clear();
+    dgCache.set(key, line);
+    return line;
+  };
+  /** 看板 / 名片读 turn 的口子: 谁写的这一行、一轮的摘要、某 wizard 此刻在做什么 (它最近一轮的最后一次调用)。 */
+  const turnReader = (records: readonly DetailRecord[], f: WorldFacts): TurnReader => {
+    const link = turnLinker(records, f);
+    const latest = records.filter(isTurn).reduce((m, r) => (r.target && !r.agent && (m.get(r.target)?.createdAt ?? 0) < r.createdAt ? m.set(r.target, r) : m), new Map<string, TurnDetailRecord>());
+    const targetOf = new Map(f.wizards.filter((w) => w.uid).map((w) => [w.uid!, w.target] as const));
+    return {
+      turnOf: link, digestOf,
+      liveOf: (uid) => {
+        const r = latest.get(targetOf.get(uid) ?? "");
+        const line = r && liveLineOf(r.items);
+        return r && line ? { line, dg: digestOf(r.id) } : undefined;
+      },
+    };
+  };
   const roomsNow = (f: WorldFacts, t: Ticket): WorldFacts => {
     const rs = liveRooms(t);
     if (!rs) return f;
@@ -361,11 +394,12 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       const from = fromRef ? whoRef([s], fromRef, n) : undefined;
       const hist = roomHistory(s, { ...(url.searchParams.get("before") ? { before: url.searchParams.get("before")! } : {}), limit, ...(from ? { from } : {}) }, n);
       const link = turnLinker(listRecent(ticket), f);
+      const deco = msgDecorator([s], n)(digestOf);
       const fact = buildRoomFact(s, n, chFrom(f));
       const said = lastSaidAt(s);
       json(res, 200, {
         ok: true, at: now,
-        room: fact,
+        room: withRoomClass(fact),
         label: n.roomLabel(s.id),
         createdAt: roomCreatedAt(s),
         members: roomMembers(fact, f.wizards, f.classes ?? []).map((m) => {
@@ -377,7 +411,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         verdicts: verdictFacts(s, n),
         // 成员进出 (系统通知): 全量给 (一个 room 的进出再多也是几十条), 前端按 at 插进已加载那一段消息里。
         notes: memberNotes(s, n),
-        msgs: hist.msgs.map(wireMsg(ledgerIndex([s]).lookup, n.nameOf)).map((m) => ({ ...m, ...(link(m) ? { turn: link(m)! } : {}) })),
+        msgs: hist.msgs.map(wireMsg(ledgerIndex([s]).lookup, n.nameOf)).map((m) => deco({ ...m, ...(link(m) ? { turn: link(m)! } : {}) })),
         total: hist.total,
         ...(hist.earlier ? { earlier: hist.earlier } : {}),
       });
@@ -418,6 +452,9 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         schedules,
         stats: roleStats(records, role, now, span),
         charter: charterBrief(ticketRecords(store.list(), ticket), role),
+        ...(uid && states.length ? { debts: debtsOf(states, uid, n) } : {}),
+        // 此刻在做什么: 只给在跑的 (busy) —— 空闲的 wizard 没有「正在」。
+        ...(uid && fact?.busy ? ((): { doing?: unknown } => { const d = turnReader(records, f).liveOf(uid); return d ? { doing: { ...d.line, dg: d.dg } } : {}; })() : {}),
         ...(landingRoom ? { landingRoom } : {}),
       };
       // card=1: 只要名片 (room 视角下左上角仍是 role, 不必为它再算一遍消息与时间轴)。
@@ -428,7 +465,8 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         ? wizardMessages(states, uid, { limit, ...(url.searchParams.get("before") ? { before: url.searchParams.get("before")! } : {}) }, n)
         : { msgs: [] as (RoomMsg & { roomLabel: string })[], total: 0 };
       const link = turnLinker(records, f);
-      const linked = <M extends RoomMsg>(m: M): M => ({ ...m, ...(link(m) ? { turn: link(m)! } : {}) });
+      const deco = msgDecorator(states, n)(digestOf);
+      const linked = <M extends RoomMsg>(m: M) => deco({ ...m, ...(link(m) ? { turn: link(m)! } : {}) });
       // 时间轴要的是视野 (HORIZON) 内的全部账本行, 不是分页那 60 条 —— 一轮的气泡就是它写进账本的行。
       const since = now - HORIZON_MS;
       const streamMsgs = uid && states.length
@@ -486,9 +524,9 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       // 未读 = 当前查看的 role 在每个 room 里游标之后别人说的行数 (room 账本的 member.seen); 只有 wizard 有游标。
       const uid = f.wizards.find((x) => x.target === self)?.uid ?? (self.startsWith("uid:") ? self.slice(4) : "");
       const byRoom = new Map(statesNow(ticket).map((s) => [s.id, s] as const));
-      const withUnread = (r: RoomFact): RoomFact & { unread: number } => {
+      const withUnread = (r: RoomFact) => {
         const s = uid ? byRoom.get(r.id) : undefined;
-        return { ...r, unread: s ? unreadCount(s, { kind: "wizard", id: uid }) : 0 };
+        return { ...withRoomClass(r), unread: s ? unreadCount(s, { kind: "wizard", id: uid }) : 0 };
       };
       json(res, 200, {
         ok: true, at, ...w, rooms: w.rooms.map(withUnread), plans: w.plans.map(publicPlan),
@@ -538,7 +576,13 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     void getFacts(ticket).then((f) => {
       const facts = f.rooms ?? [];
       const ids = new Set(facts.map((r) => r.id));
-      json(res, 200, { ok: true, q, ...searchRooms(statesNow(ticket).filter((s) => ids.has(s.id)), facts, namesOf(f), roomShortOf(f), q) });
+      const r = searchRooms(statesNow(ticket).filter((s) => ids.has(s.id)), facts, namesOf(f), roomShortOf(f), q);
+      // 命中里的 kind 同 /api/world: 语义 kind + transport + kindLabel (旧值落 legacyKind)。
+      json(res, 200, {
+        ok: true, q, ...r,
+        rooms: r.rooms.map(withRoomClass),
+        msgs: r.msgs.map((m) => ({ ...m, roomKind: classifyRoom(m.room, m.roomKind).kind })),
+      });
     });
   });
 
@@ -568,8 +612,10 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         ...(url.searchParams.get("channel") ? { channel: url.searchParams.get("channel")! } : {}),
         ...(num("limit") !== undefined ? { limit: num("limit")! } : {}),
         ...(url.searchParams.get("tree") === "1" ? { tree: true } : {}),
-      }, { names: n, now, thresholds, known: (uid) => uids.has(uid) || !!f.names?.[uid], channelOf: ch, channelName: (id) => n.roomLabel("chat:" + id),
+      }, { names: n, now, thresholds, known: (uid) => uids.has(uid) || !!f.names?.[uid], channelOf: ch, channelName: (id) => n.roomLabel(channelBaseOf(id)),
         holderState: (uid) => live.get(uid), staleMs: STALE_MS });
+      // 「做」一段: 已关的账挂关账那一轮的摘要, 在跑的挂「正在: …」。一次请求里整棵树一起补, 前端不逐节点打接口。
+      enrichBoard(board, states, n, turnReader(listRecent(ticket), f));
       json(res, 200, { ok: true, at: now, ...board, loaded: states.length, archived: (ledger.archived?.() ?? []).length });
     });
   });

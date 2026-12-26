@@ -24,7 +24,7 @@ const inject = (t: string, text: string, pre = "", ok = true): string => {
   if (ok) noticeCommitFor(t, full);
   return full;
 };
-const bulletinsIn = (s: string) => parseReminders(s).filter((r) => r.attrs.wezard === "bulletin");
+const bulletinsIn = (s: string) => parseReminders(s).filter((r) => r.attrs.corps === "bulletin");
 
 // ① 写入: 非类实例被拒, 类实例落一行 (正文里的闭合标签被中和)。
 assert.equal(board.post("worker", "worker", "x"), undefined, "非类实例不能发");
@@ -58,7 +58,7 @@ assert.equal(peek.length, 2);
 noticeCommitFor("lisct-3", renderCharter({ ...base, bulletins: peek }));
 assert.equal(loadJsonMap<BulletinSeen>(seenFile).get("lisct-3"), undefined, "stage=false (config_set 对比) 不推进");
 const charter = renderCharter({ ...base, bulletins: board.charter("lisct-3") });
-assert.match(charter, /## 本类公告/);
+assert.match(charter, /## 本领主公告/);
 assert.match(charter, /周五冻结发版/);
 assert.match(charter, /scope:"class"/, "类实例宪章指路 scope=class");
 const first = inject("lisct-3", "hello", charterPreamble(charter));

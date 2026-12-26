@@ -1,17 +1,48 @@
 #!/usr/bin/env bash
-# wezard CLI — talks to the local wezard daemon over its unix socket and toggles launchd/systemd.
+# corps CLI — talks to the local corps daemon over its unix socket and toggles launchd/systemd.
 set -uo pipefail
 
-LABEL="com.wezard.daemon"
 HOME_DIR="$HOME"
 OS="$(uname -s)"
 
+# ── 状态目录: 解析 + 首次迁移 (shared/home.ts 的 shell 侧, 单一来源 scripts/home-lib.sh) ──────────
+# $CORPS_HOME → $WEZARD_HOME → ~/.corps (没迁成的老机器回落 ~/.wezard)。
+# Resolve symlinks so REPO_ROOT points at the real package dir even when this
+# script is invoked via the npm-installed bin symlink (e.g. ~/.npm-global/bin/corps).
+# macOS ships BSD readlink without -f, so chase the chain by hand.
+self="${BASH_SOURCE[0]}"
+while [[ -L "$self" ]]; do
+  d="$(cd -P "$(dirname "$self")" && pwd)"
+  t="$(readlink "$self")"
+  [[ "$t" != /* ]] && t="$d/$t"
+  self="$t"
+done
+REPO_ROOT="$(cd -P "$(dirname "$self")/.." && pwd)"
+
+
+# shellcheck source=../scripts/home-lib.sh
+source "$REPO_ROOT/scripts/home-lib.sh"
+corps_migrate_home
+CORPS_DIR="$(corps_resolve_home)"
+
+# 服务名: 新装 com.corps.* / corps*.service; 升级后还没重装 (只剩旧代 wezard 的 unit, 新的不在) 就继续用旧名,
+# 这样 reload / stop 在 install.sh 换名之前也照常工作 (新的优先)。
+LABEL="com.corps.daemon"; UNIT="corps.service"
+case "$OS" in
+  Darwin) if [[ ! -f "$HOME_DIR/Library/LaunchAgents/$LABEL.plist" ]]; then
+            [[ -f "$HOME_DIR/Library/LaunchAgents/com.wezard.daemon.plist" ]] && LABEL="com.wezard.daemon"
+          fi ;;
+  Linux)  if [[ ! -f "$HOME_DIR/.config/systemd/user/$UNIT" ]]; then
+            [[ -f "$HOME_DIR/.config/systemd/user/wezard.service" ]] && UNIT="wezard.service"
+          fi ;;
+esac
+
 # 控制面 = daemon 的 unix socket (别的 uid 连不上)。路径规则同 shared/daemon-addr.ts:
-# env WEZARD_DAEMON_SOCK → config daemon.socket → ${stateDir}/run/daemon.sock → ~/.wezard/state/run/daemon.sock。
+# env CORPS_DAEMON_SOCK (旧代 WEZARD_ 前缀回落) → config daemon.socket → ${stateDir}/run/daemon.sock → <home>/state/run/daemon.sock。
 # 读不到 daemon 时没法问 /status, 所以配置在这里按文本粗读 (只看 "daemon": {…} 块里的键)。
 daemon_conf() {
   local f
-  for f in "${WEZARD_CONFIG:-}" "$HOME_DIR/.wezard/config.jsonc" "$HOME_DIR/.wezard/config.json"; do
+  for f in "${CORPS_CONFIG:-${WEZARD_CONFIG:-}}" "$CORPS_DIR/config.jsonc" "$CORPS_DIR/config.json"; do
     [[ -n "$f" && -f "$f" ]] || continue
     sed -e 's|^[[:space:]]*//.*||' -e 's|[[:space:]]//.*$||' "$f" | awk -v k="$1" '
       /"daemon"[[:space:]]*:[[:space:]]*\{/ { on = 1 }
@@ -23,36 +54,29 @@ daemon_conf() {
 }
 resolve_sock() {
   local v
-  if [[ -n "${WEZARD_DAEMON_SOCK:-}" ]]; then v="$WEZARD_DAEMON_SOCK"
+  if [[ -n "${CORPS_DAEMON_SOCK:-${WEZARD_DAEMON_SOCK:-}}" ]]; then v="${CORPS_DAEMON_SOCK:-$WEZARD_DAEMON_SOCK}"
   else
     v="$(daemon_conf socket)"
     if [[ -z "$v" ]]; then
-      v="$(daemon_conf stateDir)"; v="${v:-$HOME_DIR/.wezard/state}"; v="${v%/}/run/daemon.sock"
+      v="$(daemon_conf stateDir)"; v="${v:-$CORPS_DIR/state}"; v="${v%/}/run/daemon.sock"
     fi
   fi
   printf '%s' "${v/#\~/$HOME_DIR}"
 }
 SOCK="$(resolve_sock)"
 
-# Resolve symlinks so REPO_ROOT points at the real package dir even when this
-# script is invoked via the npm-installed bin symlink (e.g. ~/.npm-global/bin/wezard).
-# macOS ships BSD readlink without -f, so chase the chain by hand.
-self="${BASH_SOURCE[0]}"
-while [[ -L "$self" ]]; do
-  d="$(cd -P "$(dirname "$self")" && pwd)"
-  t="$(readlink "$self")"
-  [[ "$t" != /* ]] && t="$d/$t"
-  self="$t"
-done
-REPO_ROOT="$(cd -P "$(dirname "$self")/.." && pwd)"
+# 改名前发过的全局包名 (wezard)。
+# 它与 corps-cli 提供同名 bin, `update` 要先卸掉它; `__update-finish` 靠这份名单认旧目录。
+LEGACY_PKGS="wezard"
 
 cmd="${1:-status}"
 shift || true
 
 usage() {
   cat <<'EOF'
-wezard <subcommand>
+corps <subcommand>
   init                 interactive onboarding (write config, install daemon, claim default chat, run demo)
+                       pick endpoints (WeCom / Feishu / WeChat / Slack); non-interactive: init --endpoint <kind> [--account <name>] … (secrets via CORPS_* env; init --help)
   status               daemon health + connection state
   reconnect            reconnect WeCom without restarting sessions or pending approvals
   start                load resident daemon (launchd/systemd)
@@ -74,29 +98,29 @@ wezard <subcommand>
   logs [-f]            tail daemon log
   config-path            show resolved config path
   use [cli|wecom]        approval hook: 交给本地 CLI 自己弹框 / 交回企微审批卡 (无参 = 看当前)
-  sync                   clean up wezard hook/MCP/env entries that older versions wrote into sync.targets
+  sync                   clean up corps hook/MCP/env entries that older versions wrote into sync.targets
                          (hooks/MCP are injected per session now); codex targets still get their hooks.json handlers
-  unsync                 sync --remove: leave no wezard registration in sync.targets (daemon stays)
+  unsync                 sync --remove: leave no corps registration in sync.targets (daemon stays)
   wx [list|bind [name]|unbind <n|name>]
                          WeChat ClawBot: list accounts / scan-to-bind a WeChat user as a chat (terminal QR; needs an approver's confirm card) / unbind
   skills [list|install|remove|pin|unpin|update] [name] [--force]
                          bundled skills (e.g. 企微文档套件): show / reinstall / opt out / take over
   audit [.name|slot]     token/cost breakdown for the current Claude session (main + subagents);
-                         .name = that wizard's session (same as IM `/audit <.name>`); slot = the part after # in a target key (legacy)
+                         .name = that member's session (same as IM `/audit <.name>`); slot = the part after # in a target key (legacy)
   ext <enroll|ask|wait|inbox|ack|cancel|status|rotate>
-                         outward-facing agent bridge (CoC): enroll (owner approves a card), ask a wizard, collect answers
-  update                 npm i -g wezard@latest + repoint/restart daemon + sync (one command, see /wezard:update)
-  uninstall              full teardown: stop daemon + unsync + plugin uninstall + remove daemon (run before `npm uninstall -g`)
-                         add `--purge` to also delete ~/.wezard state
-  version                print wezard version
+                         outward-facing agent bridge (CoC): enroll (owner approves a card), ask a member, collect answers
+  update                 npm i -g corps-cli@latest (removes the old wezard global pkg) + repoint/restart daemon + sync (one command, see /corps:update)
+  uninstall              full teardown: stop daemon + unsync + plugin uninstall + remove daemon (run before `npm uninstall -g corps-cli`)
+                         add `--purge` to also delete the state dir (~/.corps)
+  version                print corps version
   help
 EOF
 }
 
 # 一律 --unix-socket: 控制面不再有 TCP 端口, 也就没有代理能插进 CLI 与 daemon 之间
 # (--noproxy 保留, 不依赖 curl 对 unix socket 忽略代理这条细则)。
-http_get() { curl -sS --noproxy '*' --unix-socket "$SOCK" --max-time 5 "http://wezard$1"; }
-http_post() { curl -sS --noproxy '*' --unix-socket "$SOCK" --max-time 5 -X POST -H 'content-type: application/json' -d "${2:-{\}}" "http://wezard$1"; }
+http_get() { curl -sS --noproxy '*' --unix-socket "$SOCK" --max-time 5 "http://corps$1"; }
+http_post() { curl -sS --noproxy '*' --unix-socket "$SOCK" --max-time 5 -X POST -H 'content-type: application/json' -d "${2:-{\}}" "http://corps$1"; }
 
 # Run a dist/ entry script, building first when we're sitting in a dev checkout.
 # npm installs ship dist/ in the tarball, so a missing script there means a
@@ -106,10 +130,10 @@ exec_node() {
   local script="$REPO_ROOT/$rel"
   if [[ ! -f "$script" ]]; then
     if [[ -f "$REPO_ROOT/tsconfig.json" ]]; then
-      echo "[wezard] building..."
+      echo "[corps] building..."
       (cd "$REPO_ROOT" && npm install --silent && npx tsc -p tsconfig.json) || { echo "build failed"; exit 1; }
     else
-      echo "[wezard] missing $script — try 'npm install -g wezard' to reinstall" >&2
+      echo "[corps] missing $script — try 'npm install -g corps-cli' to reinstall" >&2
       exit 1
     fi
   fi
@@ -132,7 +156,7 @@ PLIST="$HOME_DIR/Library/LaunchAgents/${LABEL}.plist"
 # Fast readiness probe — short per-call timeout so a bound-but-wedged /status
 # (e.g. daemon blocked on WS init) fails the poll in ~1s, not the 5s http_get
 # budget.
-probe()     { curl -sS --noproxy '*' --unix-socket "$SOCK" --connect-timeout 1 --max-time 1 "http://wezard/status" >/dev/null 2>&1; }
+probe()     { curl -sS --noproxy '*' --unix-socket "$SOCK" --connect-timeout 1 --max-time 1 "http://corps/status" >/dev/null 2>&1; }
 # 按墙钟收口, 不按次数: socket 还没 bind 时 curl 立刻 connection-refused / ENOENT 返回,
 # 30 次循环其实只等了 ~9s —— 而恢复几百个镜像绑定的 boot 要几十秒才 listen, 于是
 # reload 明明成功却报 "not responding"。
@@ -143,29 +167,29 @@ wait_down() { local end=$((SECONDS + 30)); while (( SECONDS < end )); do probe |
 # minimal images where D-Bus is unreachable). Detached background node process,
 # pidfile-tracked so svc_unregister can find it again. augmentedPath isn't
 # needed here — the CLI itself already runs with the user's interactive PATH.
-PIDFILE="$HOME_DIR/.wezard/daemon.pid"
+PIDFILE="$CORPS_DIR/daemon.pid"
 DAEMON_ENTRY="$REPO_ROOT/dist/daemon/index.js"
 nohup_start() {
-  [[ -f "$DAEMON_ENTRY" ]] || { echo "[wezard] missing $DAEMON_ENTRY — run 'npm run build'" >&2; return 1; }
-  mkdir -p "$HOME_DIR/.wezard"
+  [[ -f "$DAEMON_ENTRY" ]] || { echo "[corps] missing $DAEMON_ENTRY — run 'npm run build'" >&2; return 1; }
+  mkdir -p "$CORPS_DIR"
   # Unlike systemd, nohup hands the daemon the caller's env — and `reload` is
   # routinely run from inside a wizard's own tmux pane. A daemon carrying
   # $TMUX/$TMUX_PANE gets its `tmux new-session` refused as nested.
   env -u TMUX -u TMUX_PANE nohup "$(command -v node)" "$DAEMON_ENTRY" \
-    >> "$HOME_DIR/.wezard/daemon.stdout.log" \
-    2>> "$HOME_DIR/.wezard/daemon.stderr.log" &
+    >> "$CORPS_DIR/daemon.stdout.log" \
+    2>> "$CORPS_DIR/daemon.stderr.log" &
   echo $! > "$PIDFILE"
 }
 nohup_stop() {
   [[ -f "$PIDFILE" ]] || return 0
   local pid; pid="$(cat "$PIDFILE" 2>/dev/null)"
-  # 只对确认是 wezard daemon 的 pid 发 SIGTERM (pidfile 可能陈旧、pid 被复用), 然后等它自己退;
+  # 只对确认是 corps daemon 的 pid 发 SIGTERM (pidfile 可能陈旧、pid 被复用), 然后等它自己退;
   # 不升级成 kill -9 —— 带绑定的 pane 由 daemon 自己的退出路径处理, 强杀会丢恢复状态。
   if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q 'dist/daemon/index.js'; then
     kill "$pid" 2>/dev/null || true
     local end=$((SECONDS + 15))
     while (( SECONDS < end )) && kill -0 "$pid" 2>/dev/null; do sleep 0.3; done
-    kill -0 "$pid" 2>/dev/null && echo "[wezard] daemon pid $pid still alive after SIGTERM — not force-killing; pidfile kept" >&2 && return 0
+    kill -0 "$pid" 2>/dev/null && echo "[corps] daemon pid $pid still alive after SIGTERM — not force-killing; pidfile kept" >&2 && return 0
   fi
   rm -f "$PIDFILE"
 }
@@ -187,9 +211,9 @@ ensure_up() {
       # detached node process. reload/restart already ran graceful_stop, but a
       # stale nohup pid may still be around — clear it before relaunching.
       if have_systemd_user; then
-        systemctl --user restart wezard.service 2>/dev/null || { echo "[wezard] systemctl --user restart failed" >&2; return 1; }
+        systemctl --user restart "$UNIT" 2>/dev/null || { echo "[corps] systemctl --user restart failed" >&2; return 1; }
       else
-        echo "[wezard] no systemd user session (container?) — starting daemon via nohup" >&2
+        echo "[corps] no systemd user session (container?) — starting daemon via nohup" >&2
         nohup_stop
         nohup_start || return 1
       fi ;;
@@ -212,7 +236,7 @@ daemon_pid() {
   case "$OS" in
     Darwin) p="$(launchctl print "gui/$(id -u)/${LABEL}" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\).*/\1/p' | head -1)" ;;
     Linux)
-      if have_systemd_user; then p="$(systemctl --user show wezard.service -p MainPID --value 2>/dev/null)"
+      if have_systemd_user; then p="$(systemctl --user show "$UNIT" -p MainPID --value 2>/dev/null)"
       else p="$(cat "$PIDFILE" 2>/dev/null)"; fi ;;
   esac
   [[ "$p" =~ ^[1-9][0-9]*$ ]] && echo "$p"
@@ -238,9 +262,9 @@ verify_new_pid() {
     return 0
   fi
   if probe; then
-    echo "daemon: ${what} FAILED — pid still ${old} (old process did not exit); /shutdown and service restart did not replace it. Try 'wezard logs', then 'wezard stop' && 'wezard start'." >&2
+    echo "daemon: ${what} FAILED — pid still ${old} (old process did not exit); /shutdown and service restart did not replace it. Try 'corps logs', then 'corps stop' && 'corps start'." >&2
   else
-    echo "daemon: ${what} issued but /status not responding (old pid ${old:-?}) — 'wezard logs'" >&2
+    echo "daemon: ${what} issued but /status not responding (old pid ${old:-?}) — 'corps logs'" >&2
   fi
   return 1
 }
@@ -251,7 +275,7 @@ svc_unregister() {
     Darwin) launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null \
               || launchctl unload "$PLIST" 2>/dev/null || true ;;
     Linux)
-      if have_systemd_user; then systemctl --user stop wezard.service 2>/dev/null || true
+      if have_systemd_user; then systemctl --user stop "$UNIT" 2>/dev/null || true
       else nohup_stop; fi ;;
   esac
 }
@@ -262,6 +286,9 @@ case "$cmd" in
   skills)  exec_node dist/cli/skills.js "$@" ;;
   status)
     if out=$(http_get /status 2>/dev/null); then
+      # 各端点 (企微 / 微信 / 飞书 / Slack, 含命名账号) 的连接状态: 摘要写 stderr, stdout 仍是纯 JSON (可接 jq)。
+      # 老 daemon 的回包没有 transports → 这段什么都不打。
+      echo "$out" | jq -r '(.transports // {}) | to_entries[]? | "endpoint  \(.key)  \(if .value.configured == false then "未配置" elif .value.up then "已连接" else "未连接" end)"' >&2 2>/dev/null || true
       echo "$out" | jq . 2>/dev/null || echo "$out"
       exit 0
     fi
@@ -271,11 +298,11 @@ case "$cmd" in
     echo "daemon: down (socket $SOCK)"
     if [[ "$OS" == "Darwin" ]] && ex=$(launchctl print "gui/$(id -u)/${LABEL}" 2>/dev/null | sed -n 's/.*last exit code = \([0-9-]*\).*/\1/p'); then
       [[ -n "$ex" && "$ex" != "0" ]] \
-        && echo "  ↳ launchd job loaded but last exit code = $ex — crash-looping. 'wezard logs' to see why." >&2
+        && echo "  ↳ launchd job loaded but last exit code = $ex — crash-looping. 'corps logs' to see why." >&2
     fi
     exit 1
     ;;
-  start)   ensure_up && echo "daemon: started"   || { echo "daemon: start failed — 'wezard logs'" >&2; exit 1; } ;;
+  start)   ensure_up && echo "daemon: started"   || { echo "daemon: start failed — 'corps logs'" >&2; exit 1; } ;;
   reconnect)
     http_post /reconnect || exit 1
     echo
@@ -296,7 +323,7 @@ case "$cmd" in
     # 仍活着, 光看 /status 通会把没重启当成 reloaded。
     old_pid="$(daemon_pid)"
     if [[ -S "$SOCK" ]] && ! http_post /shutdown >/dev/null 2>&1; then
-      echo "[wezard] /shutdown failed (timeout? daemon event loop may be blocked) — falling back to the service manager restart" >&2
+      echo "[corps] /shutdown failed (timeout? daemon event loop may be blocked) — falling back to the service manager restart" >&2
     fi
     wait_down >/dev/null 2>&1 || true
     ensure_up >/dev/null 2>&1 || true
@@ -306,19 +333,19 @@ case "$cmd" in
     chat="${1:-}"; shift || true
     text="${*:-}"
     if [[ -z "$chat" || -z "$text" ]]; then
-      echo "usage: wezard send <chat> <text>"; exit 1
+      echo "usage: corps send <chat> <text>"; exit 1
     fi
     body=$(jq -nc --arg c "$chat" --arg t "$text" '{chat:$c,text:$t}')
     http_post /message "$body"
     ;;
   pending) http_get /pending | jq . 2>/dev/null || http_get /pending ;;
   rooms)
-    # 归档管理走控制 socket 的口令路由 (POST /rooms/*), 口令现读 ~/.wezard/daemon-token。
-    tok="$(cat "$HOME_DIR/.wezard/daemon-token" 2>/dev/null || true)"
-    rooms_req() { curl -sS --noproxy '*' --unix-socket "$SOCK" --max-time 300 -H "x-wezard-token: $tok" -H 'content-type: application/json' "$@"; }
+    # 归档管理走控制 socket 的口令路由 (POST /rooms/*), 口令现读 <home>/daemon-token。
+    tok="$(cat "$CORPS_DIR/daemon-token" 2>/dev/null || true)"
+    rooms_req() { curl -sS --noproxy '*' --unix-socket "$SOCK" --max-time 300 -H "x-corps-token: $tok" -H 'content-type: application/json' "$@"; }
     sub="${1:-list}"; shift || true
     case "$sub" in
-      list) rooms_req "http://wezard/rooms/archive" | (jq . 2>/dev/null || cat) ;;
+      list) rooms_req "http://corps/rooms/archive" | (jq . 2>/dev/null || cat) ;;
       archive)
         run=false; limit=null; idle=null; ids=()
         while [[ $# -gt 0 ]]; do
@@ -330,11 +357,11 @@ case "$cmd" in
           esac; shift
         done
         body=$(jq -nc --argjson run "$run" --argjson limit "$limit" --argjson idle "$idle" '$ARGS.positional as $ids | {dryRun: ($run|not)} + (if $limit then {limit:$limit} else {} end) + (if $idle != null then {idleDays:$idle} else {} end) + (if ($ids|length) > 0 then {ids:$ids} else {} end)' --args ${ids[@]+"${ids[@]}"})
-        rooms_req -X POST -d "$body" "http://wezard/rooms/archive" | (jq . 2>/dev/null || cat) ;;
+        rooms_req -X POST -d "$body" "http://corps/rooms/archive" | (jq . 2>/dev/null || cat) ;;
       restore)
-        [[ $# -gt 0 ]] || { echo "usage: wezard rooms restore <id…>"; exit 1; }
+        [[ $# -gt 0 ]] || { echo "usage: corps rooms restore <id…>"; exit 1; }
         body=$(jq -nc '{ids: $ARGS.positional}' --args "$@")
-        rooms_req -X POST -d "$body" "http://wezard/rooms/restore" | (jq . 2>/dev/null || cat) ;;
+        rooms_req -X POST -d "$body" "http://corps/rooms/restore" | (jq . 2>/dev/null || cat) ;;
       gc)
         run=false; minidle=null; humanwait=null; maxn=null; busy=false; ids=()
         while [[ $# -gt 0 ]]; do
@@ -355,8 +382,8 @@ case "$cmd" in
             + (if $mi != null then {minIdleMin: $mi} else {} end)
             + (if $hw != null then {humanWaitMin: $hw} else {} end)
             + (if ($ids | length) > 0 then {ids: $ids} else {} end)' --args ${ids[@]+"${ids[@]}"})
-        rooms_req -X POST -d "$body" "http://wezard/rooms/stale-gc" | (jq . 2>/dev/null || cat) ;;
-      *) echo "usage: wezard rooms list | archive [--run] [--limit N] [--idle-days D] [id…] | restore <id…> | gc [--run] [--min-idle-min N] [--human-wait-min N] [--max N] [--include-busy] [--room id…]"; exit 1 ;;
+        rooms_req -X POST -d "$body" "http://corps/rooms/stale-gc" | (jq . 2>/dev/null || cat) ;;
+      *) echo "usage: corps rooms list | archive [--run] [--limit N] [--idle-days D] [id…] | restore <id…> | gc [--run] [--min-idle-min N] [--human-wait-min N] [--max N] [--include-busy] [--room id…]"; exit 1 ;;
     esac
     ;;
   svr)
@@ -367,15 +394,15 @@ case "$cmd" in
     ;;
   logs)
     log_path=$(http_get /status 2>/dev/null | jq -r '.logFile // empty' 2>/dev/null || true)
-    log_path="${log_path:-$HOME_DIR/.wezard/daemon.log}"
+    log_path="${log_path:-$CORPS_DIR/daemon.log}"
     # On the nohup fallback path there's no daemon.log — stdout/stderr go to
     # separate files. Prefer whichever actually exists so `logs` isn't empty.
-    if [[ ! -f "$log_path" && -f "$HOME_DIR/.wezard/daemon.stderr.log" ]]; then
-      log_path="$HOME_DIR/.wezard/daemon.stderr.log"
+    if [[ ! -f "$log_path" && -f "$CORPS_DIR/daemon.stderr.log" ]]; then
+      log_path="$CORPS_DIR/daemon.stderr.log"
     fi
     if [[ ! -f "$log_path" ]]; then
-      echo "[wezard] daemon has never started — no log file at $log_path" >&2
-      echo "[wezard] start it with 'wezard start' (or 'wezard reload')" >&2
+      echo "[corps] daemon has never started — no log file at $log_path" >&2
+      echo "[corps] start it with 'corps start' (or 'corps reload')" >&2
       exit 1
     fi
     # -F (按名字跟): daemon.log 超过 daemon.logMaxMb 会轮转, -f 会一直盯着已被改名的旧文件。
@@ -386,18 +413,55 @@ case "$cmd" in
     # npm i -g REPLACES the package tree this script may currently be running
     # from (plugin cache copy / dev checkout), so: install first, then re-exec
     # the FRESH npm copy (__update-finish) for every post-install step.
-    command -v npm >/dev/null 2>&1 || { echo "[wezard] npm not on PATH" >&2; exit 1; }
-    LATEST="$(npm view wezard version 2>/dev/null || true)"
-    [[ -n "$LATEST" ]] || { echo "[wezard] cannot resolve npm latest ('npm view wezard version' failed)" >&2; exit 1; }
-    NPM_WEZARD="$(npm root -g 2>/dev/null)/wezard"
+    command -v npm >/dev/null 2>&1 || { echo "[corps] npm not on PATH" >&2; exit 1; }
+    PKG="corps-cli"
+    LATEST="$(npm view "$PKG" version 2>/dev/null || true)"
+    [[ -n "$LATEST" ]] || { echo "[corps] cannot resolve npm latest ('npm view $PKG version' failed)" >&2; exit 1; }
+    NPM_ROOT="$(npm root -g 2>/dev/null)"
+    NPM_PKG="$NPM_ROOT/$PKG"
     # Judge "already latest" by the GLOBAL copy — the thing being updated. The
     # invoking copy may be a dev checkout ahead of npm; its version says
     # nothing about the global install and must not gate (or downgrade) it.
     GLOBAL_VER="none"
-    [[ -f "$NPM_WEZARD/package.json" ]] && GLOBAL_VER="$(pkg_version "$NPM_WEZARD")"
-    if [[ "$GLOBAL_VER" == "$LATEST" ]]; then
-      echo "[wezard] already latest ($LATEST)"
+    [[ -f "$NPM_PKG/package.json" ]] && GLOBAL_VER="$(pkg_version "$NPM_PKG")"
+    # The pre-rename global package (wezard) ships bins that collide with
+    # corps-cli's, so
+    # `npm i -g corps-cli` next to one dies with EEXIST. Their presence alone
+    # means "needs update", whatever corps-cli's own version says.
+    LEGACY=""
+    for n in $LEGACY_PKGS; do
+      [[ -f "$NPM_ROOT/$n/package.json" ]] && LEGACY="$LEGACY $n"
+    done
+    LEGACY="${LEGACY# }"
+    if [[ -z "$LEGACY" && "$GLOBAL_VER" == "$LATEST" ]]; then
+      echo "[corps] already latest ($LATEST)"
       exit 0
+    fi
+    # What to put back if the install fails after the uninstall (read NOW —
+    # the dirs are gone afterwards): corps-cli's own version, else the first legacy pkg.
+    FROM_LABEL="$GLOBAL_VER"; BACK_SPEC=""
+    if [[ "$GLOBAL_VER" != "none" ]]; then BACK_SPEC="$PKG@$GLOBAL_VER"
+    elif [[ -n "$LEGACY" ]]; then
+      first="${LEGACY%% *}"; BACK_SPEC="$first@$(pkg_version "$NPM_ROOT/$first")"; FROM_LABEL="$BACK_SPEC"
+    fi
+    if [[ -n "$LEGACY" ]]; then
+      # Remove first, install second — NOT `npm i -g --force` then uninstall:
+      # npm's uninstall unlinks the bin names the removed package declared, and
+      # those names now point at corps-cli, so the new install would end up with
+      # no `corps` / `corps-cli` on PATH at all (verified against npm 10).
+      # This is safe for the running script: bash has already parsed this whole
+      # `case` arm, and an unlinked file stays readable through its open fd; we
+      # only ever `exec` the NEW copy afterwards. corps-cli itself goes in the
+      # same uninstall when present, so the reinstall starts from a clean slate
+      # and re-creates the bin links (a same-version reinstall may skip them).
+      # Window of exposure: hooks/daemon files vanish until the install ends
+      # (seconds); if the install fails we put the primary previous package back.
+      RM_PKGS="$LEGACY"
+      [[ "$GLOBAL_VER" != "none" ]] && RM_PKGS="$PKG $RM_PKGS"
+      echo "[corps] old global package(s) found ($LEGACY) — they share bin names with $PKG; removing: npm uninstall -g $RM_PKGS"
+      # shellcheck disable=SC2086
+      npm uninstall -g $RM_PKGS \
+        || { echo "[corps] npm uninstall -g $RM_PKGS failed — nothing was installed; fix it by hand and rerun 'corps update'" >&2; exit 1; }
     fi
     # Install the version we just RESOLVED, online — never the bare `latest`
     # tag off npm's cached metadata. `npm view` forces a network read
@@ -405,23 +469,32 @@ case "$cmd" in
     # for 5 minutes: right after a release the install could still resolve the
     # previous version's tag entry and die on a tarball 404 for a version
     # nobody asked for, while the line above happily printed the new one.
-    echo "[wezard] global $GLOBAL_VER → $LATEST: npm i -g wezard@$LATEST ..."
-    npm i -g "wezard@$LATEST" --prefer-online --no-audit --no-fund \
-      || { echo "[wezard] npm install failed ($LATEST) — if it was just published the registry may still be propagating, rerun 'wezard update'" >&2; exit 1; }
-    [[ -f "$NPM_WEZARD/cli/wezard.sh" ]] \
-      || { echo "[wezard] $NPM_WEZARD/cli/wezard.sh missing after install" >&2; exit 1; }
+    echo "[corps] global $FROM_LABEL → $LATEST: npm i -g $PKG@$LATEST ..."
+    if ! npm i -g "$PKG@$LATEST" --prefer-online --no-audit --no-fund; then
+      echo "[corps] npm install failed ($LATEST) — if it was just published the registry may still be propagating, rerun 'corps update'" >&2
+      if [[ -n "$LEGACY" ]]; then
+        # Best effort: bring back ONE previous package (corps-cli > corps > …) so
+        # the machine isn't left without any install; the others share its bins.
+        echo "[corps] restoring previous install: npm i -g $BACK_SPEC" >&2
+        npm i -g "$BACK_SPEC" --no-audit --no-fund >/dev/null 2>&1 \
+          || echo "[corps] restore failed — run 'npm i -g $PKG' by hand" >&2
+      fi
+      exit 1
+    fi
+    [[ -f "$NPM_PKG/cli/corps.sh" ]] \
+      || { echo "[corps] $NPM_PKG/cli/corps.sh missing after install" >&2; exit 1; }
     # postinstall (run by npm above) refreshed the Claude plugin marketplace
     # copy — hook/MCP/commands in ~/.claude/plugins are already on the new tag.
-    grep -qE '^[[:space:]]*__update-finish\)' "$NPM_WEZARD/cli/wezard.sh" \
-      || { echo "[wezard] installed copy missing __update-finish" >&2; exit 1; }
-    exec bash "$NPM_WEZARD/cli/wezard.sh" __update-finish "$GLOBAL_VER"
+    grep -qE '^[[:space:]]*__update-finish\)' "$NPM_PKG/cli/corps.sh" \
+      || { echo "[corps] installed copy missing __update-finish" >&2; exit 1; }
+    exec bash "$NPM_PKG/cli/corps.sh" __update-finish "$FROM_LABEL"
     ;;
   __update-finish)
     # Internal tail of `update` — always runs from the freshly installed npm
     # copy, so REPO_ROOT is the new-code npm global dir.
     OLD_VER="${1:-none}"
     NEW_VER="$(pkg_version)"
-    echo "[wezard] installed $OLD_VER → $NEW_VER (npm global: $REPO_ROOT)"
+    echo "[corps] installed $OLD_VER → $NEW_VER (npm global: $REPO_ROOT)"
 
     # Where launchd/systemd actually runs the daemon from. Three cases:
     #   missing      → daemon never installed here
@@ -429,46 +502,56 @@ case "$cmd" in
     #                  npm update doesn't touch it; reload only, skip sync too
     #                  (a dev setup's sync targets must keep pointing at the
     #                  dev repo, not the npm copy)
+    #   legacy pkg   → <prefix>/lib/node_modules/{corps}
+    #                  (pre-rename npm name; `update` just uninstalled it) → repoint
     #   other path   → stale npm prefix (e.g. nvm node switch) → repoint via
     #                  install.sh; same path → plist regen + restart
     daemon_home() {
       case "$OS" in
         Darwin) [[ -f "$PLIST" ]] && sed -n 's|.*<string>\(.*\)/dist/daemon/index.js</string>.*|\1|p' "$PLIST" | head -1 ;;
-        Linux)  local u="$HOME_DIR/.config/systemd/user/wezard.service"
+        Linux)  local u="$HOME_DIR/.config/systemd/user/$UNIT"
                 [[ -f "$u" ]] && sed -n 's|^WorkingDirectory=||p' "$u" | head -1 ;;
       esac
     }
     is_dev_checkout() { [[ -d "$1/.git" || -f "$1/tsconfig.json" ]]; }
+    # A global-package dir of a pre-rename name. Judged by path shape, not existence:
+    # the dir is already gone by now, and must never be mistaken for a dev checkout.
+    is_legacy_pkg_dir() {
+      local n; for n in $LEGACY_PKGS; do [[ "$1" == */node_modules/"$n" ]] && return 0; done; return 1
+    }
     svr_registered() {
       case "$OS" in
-        Darwin) [[ -f "$HOME_DIR/Library/LaunchAgents/com.wezard.svr.plist" ]] ;;
-        Linux)  [[ -f "$HOME_DIR/.config/systemd/user/wezard-svr.service" ]] ;;
+        Darwin) [[ -f "$HOME_DIR/Library/LaunchAgents/com.corps.svr.plist" || -f "$HOME_DIR/Library/LaunchAgents/com.wezard.svr.plist" ]] ;;
+        Linux)  [[ -f "$HOME_DIR/.config/systemd/user/corps-svr.service" || -f "$HOME_DIR/.config/systemd/user/wezard-svr.service" ]] ;;
       esac
     }
 
     HOME_NOW="$(daemon_home)"
     if [[ -z "$HOME_NOW" ]]; then
-      echo "[wezard] daemon not installed — skipping daemon restart ('wezard init' to install)"
-    elif is_dev_checkout "$HOME_NOW"; then
-      echo "[wezard] daemon runs from source ($HOME_NOW) — npm update doesn't touch it; reloading as-is"
+      echo "[corps] daemon not installed — skipping daemon restart ('corps init' to install)"
+    elif ! is_legacy_pkg_dir "$HOME_NOW" && is_dev_checkout "$HOME_NOW"; then
+      echo "[corps] daemon runs from source ($HOME_NOW) — npm update doesn't touch it; reloading as-is"
       old_pid="$(daemon_pid)"
       graceful_stop >/dev/null 2>&1 || true
       ensure_up >/dev/null 2>&1 || true
-      verify_new_pid reloaded "$old_pid" || { echo "[wezard] daemon reload failed — 'wezard logs'" >&2; exit 1; }
-      echo "[wezard] dev install detected — skipped sync (targets stay pointed at $HOME_NOW)"
-      echo "[wezard] update done."
+      verify_new_pid reloaded "$old_pid" || { echo "[corps] daemon reload failed — 'corps logs'" >&2; exit 1; }
+      echo "[corps] dev install detected — skipped sync (targets stay pointed at $HOME_NOW)"
+      echo "[corps] update done."
       exit 0
     else
-      [[ "$HOME_NOW" != "$REPO_ROOT" ]] \
-        && echo "[wezard] daemon points at a stale install ($HOME_NOW) — repointing via install.sh"
+      if is_legacy_pkg_dir "$HOME_NOW"; then
+        echo "[corps] daemon still points at the pre-rename package ($HOME_NOW) — repointing to $REPO_ROOT via install.sh"
+      elif [[ "$HOME_NOW" != "$REPO_ROOT" ]]; then
+        echo "[corps] daemon points at a stale install ($HOME_NOW) — repointing via install.sh"
+      fi
       # NEVER bootout a live daemon: its SIGTERM handler awaits http.close(),
       # which blocks forever on a hung long-poll and wedges launchctl. Die via
       # HTTP first so install.sh's bootout finds a corpse, instant and clean.
       old_pid="$(daemon_pid)"
       graceful_stop >/dev/null 2>&1 || true
-      bash "$REPO_ROOT/scripts/install.sh" daemon || { echo "[wezard] install.sh daemon failed" >&2; exit 1; }
-      svr_registered && { bash "$REPO_ROOT/scripts/install.sh" svr || echo "[wezard] install.sh svr failed" >&2; }
-      verify_new_pid "updated to $NEW_VER" "$old_pid" || echo "[wezard] daemon not replaced — update finished but the old process may still be running" >&2
+      bash "$REPO_ROOT/scripts/install.sh" daemon || { echo "[corps] install.sh daemon failed" >&2; exit 1; }
+      svr_registered && { bash "$REPO_ROOT/scripts/install.sh" svr || echo "[corps] install.sh svr failed" >&2; }
+      verify_new_pid "updated to $NEW_VER" "$old_pid" || echo "[corps] daemon not replaced — update finished but the old process may still be running" >&2
     fi
 
     # Refresh hook/MCP/env entries in sync.targets. The codebuddy hook is an
@@ -476,14 +559,25 @@ case "$cmd" in
     # moved; idempotent no-op otherwise.
     if [[ -f "$REPO_ROOT/dist/cli/sync.js" ]]; then
       "$(command -v node)" "$REPO_ROOT/dist/cli/sync.js" \
-        || echo "[wezard] sync failed — run 'wezard sync' manually" >&2
+        || echo "[corps] sync failed — run 'corps sync' manually" >&2
     fi
-    echo "[wezard] update done. Hook code refreshes per tool call; restart running sessions to pick up the new MCP server & commands."
+    # Claude's `corps-local` (legacy: `wezard-local`) marketplace is a DIRECTORY source (an absolute path
+    # into the package, see init.ts) — if it still names a pre-rename dir, the
+    # plugin's commands/* can no longer refresh. Hint only: re-adding a marketplace
+    # under the same name is the claude CLI's call, not something to automate blind.
+    for d in "$HOME_DIR/.claude" "$HOME_DIR/.claude-internal"; do
+      for n in $LEGACY_PKGS; do
+        grep -qs "/node_modules/$n\"" "$d/plugins/known_marketplaces.json" && {
+          echo "[corps] $d: marketplace still points at the old package dir — run 'corps init' (registers corps-local and drops the legacy wezard-local) or: claude plugin marketplace add $REPO_ROOT && claude plugin install corps@corps-local --scope user" >&2
+          break; }
+      done
+    done
+    echo "[corps] update done. Hook code refreshes per tool call; restart running sessions to pick up the new MCP server & commands."
     ;;
   uninstall)
     # Order matters: stop the daemon FIRST so it can't rewrite settings/lock
     # files mid-teardown; then strip MCP/env from agent settings; then remove
-    # the plist/unit + Claude plugin registration. State at ~/.wezard is
+    # the plist/unit + Claude plugin registration. State at ~/.corps is
     # preserved unless `--purge` is given.
     purge=0
     [[ "${1:-}" == "--purge" ]] && purge=1
@@ -492,14 +586,20 @@ case "$cmd" in
     SYNC_SCRIPT="$REPO_ROOT/dist/cli/sync.js"
     [[ -f "$SYNC_SCRIPT" ]] && "$NODE_BIN" "$SYNC_SCRIPT" --remove || true
     bash "$REPO_ROOT/scripts/uninstall.sh"
-    rm -f "$HOME_DIR/.wezard/sync.lock.json"
+    rm -f "$CORPS_DIR/sync.lock.json"
     if (( purge )); then
-      rm -rf "$HOME_DIR/.wezard"
-      echo "[wezard] state purged (~/.wezard removed)"
+      # 状态目录 + 迁移时留下的 ~/.corps / ~/.wezard 软链 (只删链本身); 路径异常 (空 / $HOME / /) 一律不动。
+      if [[ -n "$CORPS_DIR" && "$CORPS_DIR" != "/" && "$CORPS_DIR" != "$HOME_DIR" ]]; then
+        rm -rf "$CORPS_DIR"
+        for l in .corps .wezard; do [[ -L "$HOME_DIR/$l" ]] && rm -f "$HOME_DIR/$l"; done
+        echo "[corps] state purged ($CORPS_DIR removed)"
+      else
+        echo "[corps] refusing to purge suspicious state dir '$CORPS_DIR'" >&2
+      fi
     else
-      echo "[wezard] cleaned. state kept at ~/.wezard — remove with 'wezard uninstall --purge' or 'rm -rf ~/.wezard'"
+      echo "[corps] cleaned. state kept at $CORPS_DIR — remove with 'corps uninstall --purge' or 'rm -rf $CORPS_DIR'"
     fi
-    echo "[wezard] safe to 'npm uninstall -g wezard' now"
+    echo "[corps] safe to 'npm uninstall -g corps-cli' now"
     ;;
   mirror-status)
     http_get /mirror/status | jq . 2>/dev/null || http_get /mirror/status

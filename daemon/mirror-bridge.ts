@@ -6,6 +6,8 @@ import { charterInContext, charterPreamble, charterToRearm } from "../shared/cha
 import { codexSessions, codexSessionForPane, recordCodexPaneSession } from "../shared/codex.js";
 import { codexHookLaunchArgs, codexHookCommand, inspectCodexHooks, trustCodexHookSet, type CodexHook } from "../shared/codex-hooks.js";
 import { fileURLToPath } from "node:url";
+import { BRAND_EMOJI, PANE_MARK_FORMAT, systemHeadRe } from "../shared/brand-ids.js";
+import { envFor, envOf } from "../shared/home.js";
 // Mirror-mode bridge.
 //
 // Strategy: a running interactive `claude` exposes no local IPC. Its only
@@ -25,7 +27,11 @@ import { randomUUID } from "node:crypto";
 import { pasteTmuxBuffer } from "./tmux-buffer.js";
 import { existsSync, readdirSync, readFileSync, statSync, watch, openSync, readSync, closeSync, type FSWatcher } from "node:fs";
 import { basename, join, dirname } from "node:path";
-import type { WSClient, WsFrame, WsFrameHeaders, EventMessageWith, TemplateCard, TemplateCardEventData } from "@wecom/aibot-node-sdk";
+import type { WSClient, WsFrameHeaders } from "@wecom/aibot-node-sdk";
+import type { Card, CardAction, ReplyHandle, SendResult, Transport } from "../shared/transport.js";
+import { pickedIds } from "../shared/transport.js";
+import type { TransportRegistry } from "./transports.js";
+import { renderTemplateCard, type RenderLimits } from "./transport/wecom/index.js";
 import type { Logger } from "pino";
 import type { Config } from "../shared/config.js";
 import { newStewardSpec, resumedStewardSpec } from "./steward-model.js";
@@ -44,12 +50,15 @@ import {
   type CliBackendName,
   projectDirFor,
   projectDirsFor,
+  sameProjectDir,
   isClaudeFamily,
   type NormalizedTranscriptLine,
 } from "../shared/cli-backends.js";
 import { isModalPane, isCodexHookReviewPane, isAskqSubmitPage, parseModalOptions, pickModalAnswer, pickAutoAllowAnswer, parseConfirmContext, modalFingerprint, modalCallFingerprint, looksLikePicker, type ModalPaneVerdict } from "../shared/modal-pane.js";
 import { loadJsonMap } from "../shared/json-map-store.js";
+import { isOurTmuxSession, tmuxSessionOf } from "../shared/tmux-session.js";
 import { paneIdentityMatches, paneReclaimMatches, type MirrorAttachment, type MirrorStore } from "./mirror-store.js";
+import { cardPortOfRegistry, makeClickGuard } from "./card-port.js";
 import { hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow, type PickerPress } from "./approval.js";
 import { replAskqInput } from "../shared/repl-script.js";
 import { isAutoWindowActive } from "./session-cache.js";
@@ -62,9 +71,10 @@ import { prepareSessionHooks, sessionHookArgs } from "../shared/session-hooks.js
 import { prepareSessionSkills, sessionSkillArgs } from "../shared/session-skills.js";
 import { selectEffort, selectModel, type EffortSelectResult, type ModelScope, type ModelSelectResult } from "./model-select.js";
 import { parseEffort, type Effort } from "../shared/effort.js";
-import { hasRegistry, liveSessionPids, markTranscript, pidAlive, probeOf, readRegistry, registrySnapshot, sessionBySid, sessionOfPid, sessionOnPane, submittedSince, submittedEventSince, watchRegistry, type LiveSession, type TranscriptMark } from "./wezard-session.js";
+import { hasRegistry, liveSessionPids, markTranscript, pidAlive, probeOf, readRegistry, registrySnapshot, sessionBySid, sessionOfPid, sessionOnPane, submittedSince, submittedEventSince, watchRegistry, type LiveSession, type TranscriptMark } from "./corps-session.js";
 import { waitForIdle, type IdleResult } from "./wait-idle.js";
 import { manifestationOf, wizardStore } from "./wizard.js";
+import { isGuideManifestation } from "./onboarding.js";
 import { startSubagentWatch, type SubagentItem, type SubagentWatchHandle } from "./subagent-tail.js";
 import { getDetail, knowsToolUse, recordTool, recordToolResult, recordMark, recordTurnStart, recordTurnQuery, recordTurnInject, recordTurnItem, recordTurnUsage, recordTurnClose, recordCloseOpenTurns, recordStatsLine, lastChannelOf, openTurnsOf, buildDetailUrl, buildChatUrl, publicBaseOf, roleUniq, markTurnTextFinal } from "./detail.js";
 import type { Asker } from "../shared/detail-store.js";
@@ -73,7 +83,6 @@ import { errText } from "./last-response.js";
 import { labelFor, tagOfKey, baseOfKey, stripSigil, displayName, createdAck, windowLabel, withTagHeader, withLinkedTagHeader, chatHead, headed, tagBadge, parseTagHeader, MAX_BODY_LINKS, isInternalKey } from "../shared/session-label.js";
 import { splitMarkdown } from "../shared/md-chunk.js";
 import { readHookMode } from "../shared/hook-mode.js";
-import { isWxFrame } from "../shared/wx-text.js";
 import { chatNameOf, listChatNames, peerAddress } from "./chat-name.js";
 import { stripAnsi, paneIsBusy, lastRecordMs, codexTurnBusy, summarizeTail, lastAssistantText, lastReply, replyToPeer as replyToPeerIn, unwrapPasted, lastContextTokens, lastModel, lastUserTurn, talkRounds, openToolUses, turnClosed, renderDialog, type PeerInfo, type PeerReply } from "./peers.js";
 
@@ -391,6 +400,55 @@ const stripPrincipalPrefix = (s: string): string => {
   const h = rest.indexOf("#");
   return h >= 0 ? rest.slice(0, h) : rest;
 };
+
+// ── 中立卡片 builder (纯函数, 无 IO): 产出 shared/transport.ts 的 Card, 渲染成企微 template_card / 微信编号菜单等
+// 是传输适配器的事。字面与迁出前 MirrorBridge 闭包里的私有 builder 逐字一致 (tests/transport-wecom.test.ts 用真调用比对)。
+// 截断: 这几张卡今天都不自己截断 (标题 / 副标题天然很短, 唯独 tool 详情卡的标题带 `👮 .name` 徽标), 所以 builder 不截;
+// 企微适配器的 RenderLimits 默认 titleMax=26 会截, 本文件自建的企微传输 (MIRROR_CARD_LIMITS) 放宽到不截以保持线上形态。
+
+/** 「查看详情」按钮的 key 前缀: `TOOL_DETAIL|<turnId>`。 */
+export const TOOL_DETAIL_PREFIX = "TOOL_DETAIL|";
+/** 本文件自建的企微传输的卡片截断口径: 这几张卡今天都不截断 (见上)。 */
+const MIRROR_CARD_LIMITS: Partial<RenderLimits> = { titleMax: Infinity, subtitleMax: Infinity, buttonMax: Infinity };
+
+/** 本轮工具调用卡: 一个「查看详情」按钮 (点击只回 markdown, 不改卡)。badge = tagBadge(target) (可空)。 */
+export const toolDetailCard = (turnId: string, toolCount: number, badge: string): Card => {
+  const b = badge.trim();
+  return {
+    id: turnId,
+    title: `${b ? `${b} · ` : ""}本轮工具调用`,
+    subtitle: `共 ${toolCount} 次调用，点击查看详情`,
+    buttons: [{ key: `${TOOL_DETAIL_PREFIX}${turnId}`, label: "查看详情", tone: "primary" }],
+  };
+};
+
+/** Codex hook 信任审查卡 (单选 + 提交); status 是提交按钮上的状态文案。 */
+export const hookReviewCard = (id: string, hookCount: number, status = "选择操作"): Card => ({
+  id,
+  from: { label: "Codex hook 信任审查" },
+  title: `${hookCount} 个 Codex hooks 需要审查`,
+  choice: {
+    name: "action", multi: false,
+    submit: { key: `codex-hook-review:${id}:submit`, label: status },
+    options: [
+      { id: "review", label: "查看 hooks" },
+      { id: "trust", label: "精确授信并继续" },
+      { id: "skip", label: "不授信并继续" },
+    ],
+  },
+});
+
+/** Codex hook 审查的「处理中」卡 (点击后原卡重置成它); status 是标题。 */
+export const hookReviewProgressCard = (id: string, status: string): Card => ({
+  id,
+  from: { label: "Codex hook 信任审查" },
+  title: status,
+  choice: {
+    name: "status", multi: false,
+    submit: { key: `codex-hook-review:${id}:pending`, label: "处理中…" },
+    options: [{ id: "pending", label: "请稍候" }],
+  },
+});
 
 // Claude Code wraps slash-command invocations into the user message as
 //   <command-message>name</command-message>
@@ -963,10 +1021,10 @@ const renderLine = (raw: string, deps: TailDeps): RenderItem[] => {
 
 // Block-wise packing (shared/md-chunk): never cuts mid-line, and never cuts a
 // fenced block or table in a way that breaks rendering — see splitMarkdown.
-// Room reserved in every chunk for the signed `🧙 name` / `2/5` header line and
+// Room reserved in every chunk for the signed `👮 name` / `2/5` header line and
 // the chat-detail links linkTags hangs on it and on up to MAX_BODY_LINKS body
 // mentions — each `(url)` runs ~200-250 bytes. 头里最多两条: 自己的, 以及公开 peer 轮
-// 的 `→ 🧙 对方`。v3 起头从 `.name` 换成 `🧙 name` (每条约 +13 字节, ZWJ 序列 12
+// 的 `→ 👮 对方`。v3 起头从 `.name` 换成 `<emoji> name` (每条约 +13 字节; 最长的 🧑‍✈️ 是 ZWJ 序列, 13
 // 字节 + 空格), 预算加 64 字帖余量; md-chunk 按行块切, 不会把序列切成两半。
 const TAG_HEADER_BUDGET = 256 * (2 + MAX_BODY_LINKS) + 64;
 
@@ -1663,7 +1721,7 @@ const readPaneInput = async (target: string): Promise<{ cap: string; box: InputB
 };
 const readInputBox = async (target: string): Promise<InputBox> => (await readPaneInput(target)).box;
 
-// ── 注入门控的会话证人 (wezard-session) ──────────────────────────────
+// ── 注入门控的会话证人 (corps-session) ──────────────────────────────
 // 能从会话自己写的 json 读到的判据, 就不读 pane: 就绪看注册表的 status, 提交看
 // 注册表的 busy 翻转或 jsonl 里新落的那一行。输入框里「贴进去没有」是唯一只有
 // pane 知道的事 (未提交的输入不落任何盘), 那一段仍旧 capture。
@@ -1743,7 +1801,7 @@ const codebuddyEndpointOf = (homeDir: string, pid: number): string | undefined =
 const codebuddyLiveSid = async (endpoint: string): Promise<string | undefined> => {
   try {
     const res = await fetch(`${endpoint}/api/v1/sessions/live`, {
-      headers: { "x-codebuddy-request": "wezard" },
+      headers: { "x-codebuddy-request": "corps" },
       signal: AbortSignal.timeout(2000),
     });
     if (!res.ok) return undefined;
@@ -1780,7 +1838,7 @@ type PaneProbe = { state: PaneLiveness | "shell" | "session" };
  *  `unknown` 必须由调用方按「不知道」处理 —— 不许当 pane 死了去重生。 */
 /** A resume respawn whose transcript is gone can only die at the CLI's
  *  "No conversation found" — after opening a pane, which, as the shared
- *  session's lone window, takes the whole `wezard` session down with it. The
+ *  session's lone window, takes the whole `corps` session down with it. The
  *  binding is kept on purpose (f113e25: only a human /new replaces a session),
  *  so every retry would replay that; answer it here instead, non-retryable.
  *  Codex rollouts are prepared by its own app-server, not resumed by path. */
@@ -1802,11 +1860,11 @@ const probePane = async (paneId: string, jsonlPath: string): Promise<PaneProbe> 
 
 /** respawn 起来新 pane 之后收掉旧的: 旧 pane 的 CLI 已退回 shell (probe `shell`) 而绑定已改指
  *  新 pane, 没人再认领这具空壳 —— 不收的话每次重生泄漏一个 pty, 崩退循环里很快占满本机
- *  (僵尸回收要等 6h 空闲)。只收带 `@wezard_managed` 且前台仍是 shell 的: 用户手开的 pane、
+ *  (僵尸回收要等 6h 空闲)。只收带 `@corps_managed` (或旧代 `@wezard_managed`) 且前台仍是 shell 的: 用户手开的 pane、
  *  又被人用起来的 pane 都不碰。 */
 const retireShellPane = async (pane: string): Promise<void> => {
   if (!pane) return;
-  const r = await runTmux(["display-message", "-p", "-t", pane, "#{@wezard_managed}\t#{pane_current_command}"]);
+  const r = await runTmux(["display-message", "-p", "-t", pane, `${PANE_MARK_FORMAT}\t#{pane_current_command}`]);
   const [managed = "", cmd = ""] = r.ok ? r.stdout.trim().split("\t") : [];
   if (managed === "1" && SHELL_RE.test(cmd)) await runTmux(["kill-pane", "-t", pane]);
 };
@@ -1982,9 +2040,9 @@ const injectViaTmux = async (target: string, text: string, images: string[], log
   // image pump too — a C-v into a picker is just as destructive as a paste.
   // 必须在按后端分流之前: 每个后端都有自己的原生确认框, 往任何一个里打字都会
   // 替用户点掉框并吞掉这条消息。放到 codebuddy 早退之后就等于只保护了 claude。
-  // Escape hatch: WEZARD_MODAL_GUARD=0, in case a future TUI layout trips it.
+  // Escape hatch: CORPS_MODAL_GUARD=0, in case a future TUI layout trips it.
   // askq「聊聊这个」的 text 动作带 bypassModalGuard —— 贴入目标就是这只面板。
-  if (process.env.WEZARD_MODAL_GUARD !== "0" && !bypassModalGuard) {
+  if (envOf("CORPS_MODAL_GUARD") !== "0" && !bypassModalGuard) {
     const modal = await detectModalPicker(target);
     if (modal.modal) {
       log.warn({ target, title: modal.title, backendName }, "mirror inject: modal picker on pane, refusing to inject");
@@ -2269,7 +2327,7 @@ const injectViaTmuxText = async (target: string, text: string, log: Logger, fres
   const sendEnter = async (): Promise<{ ok: boolean; reason?: string; transport?: boolean }> => {
     // A picker can open after the pre-paste gate, especially during a delayed
     // render. Check again before every Enter; askq text entry keeps its bypass.
-    if (process.env.WEZARD_MODAL_GUARD !== "0" && !bypassModalGuard) {
+    if (envOf("CORPS_MODAL_GUARD") !== "0" && !bypassModalGuard) {
       const modal = await detectModalPicker(target);
       if (modal.modal || !modal.screen.trim())
         return { ok: false, reason: "native picker or unreadable pane before submission; refusing Enter" };
@@ -2420,7 +2478,7 @@ const injectViaSpawn = async (args: InjectArgs): Promise<InjectResult> => {
     try { return sessionHookArgs(backend.name, prepareSessionHooks(expandHome(cfg.daemon.stateDir), cfg.approval.hookTimeoutSec)); }
     catch (e) { log.warn({ err: (e as Error).message }, "mirror inject: session hook injection failed — falls back to the CLI's own permission flow"); return []; }
   })();
-  // 没有活 pane 的一次性注入也是 wezard 的会话: skill 同样按会话挂上, 不留全局痕迹。
+  // 没有活 pane 的一次性注入也是 corps 的会话: skill 同样按会话挂上, 不留全局痕迹。
   const skillArgs = (() => {
     if (backend.name === "codex") return [];
     try {
@@ -2450,14 +2508,15 @@ const injectViaSpawn = async (args: InjectArgs): Promise<InjectResult> => {
   return new Promise((resolve) => {
     const proc = spawn(bin, cliArgs, {
       cwd,
-      // headless 这条也是 wezard 发起的会话: 带上归属标记, 它的工具调用才走 IM
+      // headless 这条也是 corps 发起的会话: 带上归属标记, 它的工具调用才走 IM
       // 审批 (缺了它 hook 会当成别人的会话交回本地 CLI —— 而这里根本没有 TTY 可点)。
       env: {
-        ...process.env, PATH: augmentedPath(process.env.PATH), WEZARD_MANAGED: "1",
-        WEZARD_DAEMON_SOCK: daemonSocketPath(cfg),
-        WEZARD_STATE_DIR: expandHome(cfg.daemon.stateDir),
-        WEZARD_HOOK_TIMEOUT: String(cfg.approval.hookTimeoutSec),
-        // tclaude 的更新检查 / 提示只属于人手交互会话, wezard 的一次性注入不参与。
+        ...process.env, PATH: augmentedPath(process.env.PATH),
+        ...envFor("CORPS_MANAGED", "1"),
+        ...envFor("CORPS_DAEMON_SOCK", daemonSocketPath(cfg)),
+        ...envFor("CORPS_STATE_DIR", expandHome(cfg.daemon.stateDir)),
+        ...envFor("CORPS_HOOK_TIMEOUT", String(cfg.approval.hookTimeoutSec)),
+        // tclaude 的更新检查 / 提示只属于人手交互会话, corps 的一次性注入不参与。
         ...(backend.name === "tclaude" ? { TCLAUDE_SKIP_UPDATE: "1" } : {}),
       },
       stdio: ["ignore", "ignore", "pipe"],
@@ -2613,11 +2672,15 @@ const enqueue = (key: string, job: Job): Promise<void> => {
 export interface MirrorDeps {
   cfg: Config;
   log: Logger;
+  /** 企微 client: 只剩一类用法 —— 非 brief 的 typewriter 流 (replyStream 非终态 / replyStreamWithCard, 契约 Placeholder 表达不了)。 */
   client: WSClient;
+  /** 传输入口 (registry)。聊天出站一律走 `send` / `sendCard` (chat-gate 中间件: footer / 分页每页头尾 / 空消息 gate / 记账 / 等重连), 不直调传输的 send;
+   *  `of(room)` 只用来取占位气泡 / 改卡这些「改一条已发出的东西」的能力。 */
+  transports: Pick<TransportRegistry, "of" | "byId" | "send" | "sendCard">;
   store: MirrorStore;
   /** 轮终事件 (非 soft turn_end, 同 target 同轮一次): room 侧据此 hub.onIdle (wiring C)。 */
   onTurnEnd?: (target: string) => void;
-  /** 身份级工作区 (新群引导给管家落的 workspace; "" = 没记)。newSession 在这个 target 还没有
+  /** 身份级工作区 (新群引导给领主落的 workspace; "" = 没记)。newSession 在这个 target 还没有
    *  任何会话 / 绑定记录时用它, 压过聊天兜底与 cfg.wrc.cwd —— 哪条入口起的首个会话都一样。 */
   identityWorkspace?: (target: string) => string;
   /** 注入头 #hash8 → room 全 id (reload 接回一轮的频道; room 块创建晚于 bridge, 用惰性口)。 */
@@ -2640,6 +2703,8 @@ export interface MirrorDispatchArgs {
   images?: string[];
   frame: WsFrameHeaders;
   streamId: string;
+  /** 入站句柄 (HumanLine.handle): 占位气泡由它 open。 */
+  handle: ReplyHandle;
   /** 人是在哪个公开频道 (群 / 单聊 base) 说的这句话。名字全局可达, 它不一定是
    *  target 的 home —— 本轮回复与卡片都回到这里。省略 = target 的 home。 */
   channel?: string;
@@ -2653,6 +2718,8 @@ export interface MirrorDispatchArgs {
   /** 人这句 @ 了机器人 (inbound 的 atBot 判据): 账本行记 mention:"bot" —— @ 了机器人的人话已有
    *  确定的接待者 (host / 被点名者), 不再交给 room 的 monitor 判决。 */
   mentionBot?: boolean;
+  /** 人这句是否显式点了名 (`.name` / 引用了某 wizard 的话)。false = 裸消息: room 已有 live host 时投 host, 不把退群的接待人拉回来; 缺省 = 老行为 (自动入群)。 */
+  named?: boolean;
   /** 这句从哪个信息源进来 (multi-source-binding §3.3): 落进承载 room 的行上写死; 缺省 = 本 room 主源。 */
   src?: string;
   /** 频道 room 的行所属帖子 id (与 src 正交)。 */
@@ -2665,7 +2732,7 @@ export interface AttachArgs {
   target?: string; // optional override; falls back to cfg.wrc.mirror.pushChat || cfg.defaultChat
   /** tmux pane (e.g. `%5`); usually auto-discovered from caller's $TMUX_PANE. Empty → spawn-mode inject. */
   tmuxPane?: string;
-  /** tmux session name (e.g. `wezard-xxx`). Persisted so a reload can re-derive a fresh paneId for the same session. */
+  /** tmux session name (e.g. `corps-xxx`). Persisted so a reload can re-derive a fresh paneId for the same session. */
   tmuxSession?: string;
   /** Cwd the live pane is running in. Persisted so /pwd can show truth and
    *  /clear can detect mismatch. Empty → cfg.wrc.cwd. */
@@ -2713,6 +2780,9 @@ export interface MirrorBridge {
    *  stable across `/clear` (which rotates sessionId), so MCP tools whose env
    *  sessionId went stale after a clear can still resolve their own chat. */
   targetForPane: (tmuxPane: string) => string | undefined;
+  /** 卡片点击 (neutral CardAction): 「查看详情」推工具详情 markdown; Codex hook 审查卡的 查看 / 授信 / 跳过。
+   *  不认的 key 直接忽略。由 registry 的 sink.action 调。 */
+  onCardAction: (a: CardAction) => Promise<void>;
   /** Returns full tool detail markdown for a turnId, or undefined if expired/unknown. */
   resolveToolDetail: (turnId: string) => { target: string; markdown: string[] } | undefined;
   /** Approval-click hook: finalize any open liveStream for this Claude sessionId
@@ -2733,7 +2803,7 @@ export interface MirrorBridge {
     expect?: { toolName: string; toolInput: unknown },
   ) => Promise<void>;
   /** Inject text into an attached mirror without an originating WeCom frame.
-   *  Used by `wezard init` to fire a demo prompt right after auto-spawn so
+   *  Used by `corps init` to fire a demo prompt right after auto-spawn so
    *  the user sees the full PreToolUse → approval card → assistant mirror
    *  loop end-to-end. Skips the live-stream/replyStream machinery — the tail
    *  pushes assistant output via the standalone path. */
@@ -2978,15 +3048,18 @@ interface ToolEntry {
  *  所以从收消息那一刻起群里就有可点的详情页入口, 而不是一个纯文本占位。后续:
  *  正文到位 → 以 `链接 正文` 覆盖收口; 一直没正文 → hardTimer 兜底以
  *  `链接 仍在处理中…` 的中间结束语收口 (turn 已被顶替则纯链接)。
- *  hardTimer 兜底 WeCom ~6min stream 窗口, 到点强制 finish=true; 微信帧没有这个窗口, 不挂。 */
+ *  hardTimer 兜底传输的占位窗口 (caps.placeholder.windowMs: 企微 ~6min stream, 到点强制收口; 微信「不需要到点收口」由它的 24h 表达)。
+ *  气泡不再持有企微帧: `handle` 是传输 placeholder.open 回的可 JSON 往返句柄 (内容只有适配器懂); 开不了 (频道帖 / 窗口外 / 传输没有占位) = undefined,
+ *  此后的刷新静默跳过、收口退回普通消息。 */
 interface BriefBubble {
   /** The injected round that currently owns this reply stream (changes on transfer). */
   owner?: string;
   source?: ActiveStream;
   expires?: number;
   pending?: Promise<unknown>;
-  frame: WsFrameHeaders;
-  streamId: string;
+  handle?: ReplyHandle;
+  /** 开这个气泡的传输所在的 room (占位窗口 / cover / update 都问它的传输)。 */
+  room: string;
   hardTimer?: NodeJS.Timeout;
   done: boolean;
 }
@@ -3093,7 +3166,7 @@ interface AttachState {
   muteUntilInject?: boolean;
   /** 待发的宪章 preamble: claude/codebuddy 的 spawn 不再 --append-system-prompt
    *  (冷启动实测 +1.4s), 宪章改由这个 pane 的**首条注入**顶在最前面带进去
-   *  (`<system-reminder wezard="charter">…</system-reminder>`, 见 charterPreamble)。
+   *  (`<system-reminder corps="charter">…</system-reminder>`, 见 charterPreamble)。
    *  挂上它的时机 = 一切「pane 里住进了一个还没读过宪章的会话」的时刻: newSession、
    *  死 pane 重生、/clear 与压缩后的重挂 (armCharter), 以及 reload 后按 transcript
    *  判据重建绑定 (attach → shared/charter-rearm.ts)。注入确认 ok 后由注入方清除;
@@ -3113,7 +3186,7 @@ interface AttachState {
   channel?: string;
   speaker?: string;
   /** 本轮是同伴公开派来的 (bound room 的 chat_ask) —— 那个同伴的 target。回复进群时头
-   *  写成 `🧙 me： 🧙 它`, 否则群里看不出这段话是答给谁的。与 channel 同生同灭。 */
+   *  写成 `👮 me： 👮 它`, 否则群里看不出这段话是答给谁的。与 channel 同生同灭。 */
   replyTo?: string;
   /** 这场对话的出处 —— 与 channel 同生同灭。续写轮 (没有新的印章) 沿用它: 私聊里的
    *  续写没有 from, rolepage 就认不出对面是谁, 整段往来掉出那段私聊。 */
@@ -3258,6 +3331,28 @@ type OutboundState =
 
 export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   const { cfg, log, client } = deps;
+  // ── 传输入口 ──────────────────────────────────────────────────────────
+  const transportOf = (room: string): Transport | undefined => deps.transports.of(room);
+  /** 计划 / askq / picker 这几条流发的卡: 经 registry 选传输 (飞书 / Slack 绑定的 wizard 的卡进它们自己的会话, 微信的编号菜单进传输自己的账本), 不回落到企微 client。 */
+  const cards = cardPortOfRegistry(deps.transports);
+  /** 一个 target / 频道 principal 对应的 room id (剥掉 `#slot`)。 */
+  const roomOfPrincipal = (p: string): string => baseOfKey(p);
+  /** 发一段中立 md 到 room: 经 registry (chat-gate 中间件做 footer / 分页 / 空消息 gate / 记账 / 等重连); 没有传输认这个 room = ok:false (no transport)。 */
+  const sendMd = (room: string, md: string): Promise<SendResult> => deps.transports.send(room, { md });
+  /** 在入站那条消息的气泡上答一句 (终态): open 再 cover; 传输没有占位 / 开不了 (频道帖 / 过窗口) 就当普通消息发到原 room。永不抛。 */
+  const replyOnInbound = async (inbound: ReplyHandle, room: string, md: string): Promise<void> => {
+    try {
+      const ph = transportOf(room)?.placeholder;
+      const h = await ph?.open(inbound, md);
+      if (h && ph && await ph.cover(h, md)) return;
+      const r = await sendMd(room, md);
+      if (!r.ok) log.warn({ room, reason: r.reason }, "reply on inbound failed");
+    } catch (e) {
+      log.warn({ room, err: errText(e) }, "reply on inbound failed");
+    }
+  };
+  /** 占位气泡窗口 (毫秒): 取传输的 caps (企微 350s, 微信 24h); 没有占位能力 / 传输不认 = 0 (不开气泡, 不挂收口计时器)。 */
+  const placeholderWindowOf = (room: string): number => transportOf(room)?.caps.placeholder?.windowMs ?? 0;
   // Multi-mirror: each (sessionId, target) pair is one Attachment. Same
   // sessionId reattaches → replace. Same target with different sessionId →
   // replace too (one WeCom chat can only show one mirror at a time).
@@ -3391,7 +3486,6 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     for (const [k, v] of turnRegistry) if (v.expiresAt < now) turnRegistry.delete(k);
   };
 
-  const TOOL_DETAIL_PREFIX = "TOOL_DETAIL|";
   // ── 事件表已退役 (room 模型, wiring C): 这些判定只剩恒真桩, 保留调用点形状不动。 ──
   const eventOwned = (_id: string | undefined): boolean => true;
   const briefMode = (_a: AttachState): boolean => cfg.wrc.mirror.brief;
@@ -3399,7 +3493,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   const armBriefBubble = (a: AttachState, b: BriefBubble, turnId: string, channel?: string): void => {
     clearTimeout(b.hardTimer);
     const owner = b.owner;
-    if (!isWxFrame(b.frame)) b.hardTimer = setTimeout(() => {
+    // 没有占位窗口 (传输不开占位) = 没有要到点收的气泡。
+    if (placeholderWindowOf(b.room) > 0) b.hardTimer = setTimeout(() => {
       if (b.owner !== owner || !bubbleOwned(a, b)) return;
       const live = a.briefBubble === b && !a.briefConcluded;
       const rest = live ? STILL_WORKING : "";
@@ -3409,18 +3504,10 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   const newTurnId = (): string => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   const newMarkId = (): string => `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
-  const detailCardFor = (s: ActiveStream, target: string): TemplateCard | undefined => {
-    if (s.tools.length === 0) return undefined;
-    const badge = tagBadge(target).trim();
-    const titlePrefix = badge ? `${badge} · ` : "";
-    return {
-      card_type: "button_interaction" as const,
-      main_title: { title: `${titlePrefix}本轮工具调用` },
-      sub_title_text: `共 ${s.tools.length} 次调用，点击查看详情`,
-      task_id: s.turnId,
-      button_list: [{ text: "查看详情", style: 1, key: `${TOOL_DETAIL_PREFIX}${s.turnId}` }],
-    };
-  };
+  // typewriter 流收口时随流带的卡 (replyStreamWithCard 的 templateCard): 流 + 卡一体的写法契约表达不了, 所以这里仍要企微形态 ——
+  // 但卡的内容与 brief 外一样由 toolDetailCard 产出, 经适配器的 renderTemplateCard 渲染, 不再有第二份字面。
+  const detailCardFor = (s: ActiveStream, target: string): ReturnType<typeof renderTemplateCard> | undefined =>
+    s.tools.length === 0 ? undefined : renderTemplateCard(toolDetailCard(s.turnId, s.tools.length, tagBadge(target)), MIRROR_CARD_LIMITS);
 
   const flushStream = async (s: ActiveStream): Promise<void> => {
     s.flushTimer = undefined;
@@ -3501,8 +3588,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       capped: false, closed: false, dead: false, cardSent: false,
       tools: [], sawTool: false,
     };
-    // 微信帧没有 stream 窗口: 到点收口只会多发一条「仍在处理中」, 白占它那几格出站额度。
-    if (!isWxFrame(frame)) s.hardTimer = setTimeout(() => void finalizeStream(a, s, true), HARD_TIMEOUT_MS);
+    // 微信没有 stream 窗口: 到点收口只会多发一条「仍在处理中」, 白占它那几格出站额度 —— 窗口取传输的 caps (微信 24h ≈ 不收); 传输不认的 room 按企微口径 HARD_TIMEOUT_MS。
+    s.hardTimer = setTimeout(() => void finalizeStream(a, s, true), placeholderWindowOf(roomOfPrincipal(a.channel || a.target)) || HARD_TIMEOUT_MS);
     log.info({ sessionId: a.sessionId, turnId: s.turnId, streamId }, "stream open");
     return s;
   };
@@ -3516,10 +3603,10 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       ? buildChatUrl(publicBaseOf(cfg.daemon), cfg.daemon.host, cfg.daemon.port, turnId, roleUniq(target), target)
       : undefined;
 
-  // `[mirror]` / `[wezard]` 系统提示不是答给谁的话, 不标方向。
+  // `[mirror]` / `[corps]` (旧代 `[wezard]`) 系统提示不是答给谁的话, 不标方向。
   const withLinkedTag = (a: AttachState, content: string, seq?: string, turnId?: string): string =>
     withLinkedTagHeader(a.target, content, chatTurnUrl(a.target, turnId ?? a.briefTurnId), seq,
-      /^\[(mirror|wezard)\]/.test(content.trim()) ? undefined : a.replyTo);
+      systemHeadRe("mirror").test(content.trim()) ? undefined : a.replyTo);
 
   // 空正文一票否决 (近源拦截): 剥掉可能存在的路由头 (`.name:` / `[.name](url):`)
   // 后没有可见内容就不发。中央 chat-gate (last-response 的 SDK 包装) 是最后一道
@@ -3529,13 +3616,14 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
 
   // 推到本轮的频道 (人从别的群叫它 → 回那个群)。私聊轮的正文 brief 下在上游
   // turnSilent 已被拦下; 非 brief 的逐条推送在这里兜一道 —— 只放 `[mirror]` /
-  // `[wezard]` 系统提示 (它们回 home)。
+  // `[corps]` 系统提示 (它们回 home)。
   const sendStandalone = (a: AttachState, content: string, stillWanted?: () => boolean): void => {
     const eventId = a.activeEventId;
     if (!hasVisibleBody(content) || !eventOwned(eventId)) return;
-    if (isPrivate(a) && !/^\[(mirror|wezard)\]/.test(content.trim())) return;
+    if (isPrivate(a) && !systemHeadRe("mirror").test(content.trim())) return;
     // P7-S2 严格群: 系统提示照放, 模型正文一律走 chat_reply / chat_say。
     const chatId = replyChatId(a);
+    const room = roomOfPrincipal(a.channel || a.target);
     const turnId = a.briefTurnId ?? a.liveStream?.turnId; // 推送是排队异步的, 到发出时 turn 早已收口
     const pieces = splitMarkdown(content, Math.max(200, cfg.wrc.mirror.chunkBytes - TAG_HEADER_BUDGET));
     const chunks = pieces.map((p, i) =>
@@ -3545,8 +3633,9 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         for (const c of chunks) {
           if (!eventOwned(eventId) || stillWanted?.() === false) return;
           try {
-            const ack = await client.sendMessage(chatId, { msgtype: "markdown", markdown: { content: c } });
-            log.info({ sessionId: a.sessionId, turnId, chatId, len: c.length, ack: JSON.stringify(ack ?? null).slice(0, 300) }, "standalone pushed");
+            const r = await sendMd(room, c);
+            if (r.ok) log.info({ sessionId: a.sessionId, turnId, chatId, len: c.length }, "standalone pushed");
+            else log.warn({ sessionId: a.sessionId, chatId, err: r.reason }, "standalone push failed");
           } catch (e) {
             log.warn({ sessionId: a.sessionId, chatId, err: errText(e) }, "standalone push failed");
           }
@@ -3567,7 +3656,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     if (externalImportNoticed.has(key)) return;
     externalImportNoticed.add(key);
     const text = "[mirror] ⚠ pane 停在「Allow external CLAUDE.md file imports?」确认框, 需要回 CLI 手动点 Yes 才会继续"
-      + " —— wezard 未代按: 该 cwd 的外部导入没有全部落进 wrc.externalImports.allow。";
+      + " —— corps 未代按: 该 cwd 的外部导入没有全部落进 wrc.externalImports.allow。";
     if (a) sendStandalone(a, text);
     else log.warn({ target, blocked }, "external imports prompt waiting for a human (无附着, 只落日志)");
   };
@@ -3577,13 +3666,15 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     const eventId = a.activeEventId;
     if (!hasVisibleBody(content) || !eventOwned(eventId)) return;
     const chatId = replyChatId(a);
+    const room = roomOfPrincipal(a.channel || a.target);
     const turnId = a.briefTurnId ?? a.liveStream?.turnId;
     a.standalonePending = a.standalonePending
       .then(async () => {
         if (!eventOwned(eventId)) return;
         try {
-          await client.sendMessage(chatId, { msgtype: "markdown", markdown: { content } });
-          log.info({ sessionId: a.sessionId, turnId, chatId, len: content.length }, "raw pushed");
+          const r = await sendMd(room, content);
+          if (r.ok) log.info({ sessionId: a.sessionId, turnId, chatId, len: content.length }, "raw pushed");
+          else log.warn({ sessionId: a.sessionId, chatId, err: r.reason }, "raw push failed");
         } catch (e) {
           log.warn({ sessionId: a.sessionId, chatId, err: errText(e) }, "raw push failed");
         }
@@ -3897,7 +3988,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     try {
       await (b.pending = (b.pending ?? Promise.resolve()).catch(() => undefined).then(async () => {
         if (b.done || a.briefBubble !== b || a.briefTurnId !== turnId || !bubbleOwned(a, b) || !receiptProgress(a, text)) return;
-        await client.replyStream(b.frame, b.streamId, briefLine(a, turnId, text), false);
+        // 非终态刷新 (进度行): 传输没有 update / 气泡没开成 = 静默跳过, 不影响收口。
+        if (b.handle) await transportOf(b.room)?.placeholder?.update?.(b.handle, briefLine(a, turnId, text));
       }));
     } catch (e) {
       log.debug({ sessionId: a.sessionId, turnId, err: (e as Error).message }, "brief: cot refresh failed");
@@ -3948,7 +4040,9 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       try {
         await b.pending?.catch(() => undefined);
         if (b.owner !== owner || !bubbleOwned(a, b)) return;
-        await client.replyStream(b.frame, b.streamId, raw ? (content || " ") : withLinkedTag(a, content || " "), true);
+        // cover = finish=true 整条覆盖; 没成 (没句柄 / 过窗口 / 频道帖不做 stream / 被拒) 同样走下面的 standalone 兜底。
+        const ph = transportOf(b.room)?.placeholder;
+        if (!b.handle || !ph || !(await ph.cover(b.handle, raw ? (content || " ") : withLinkedTag(a, content || " ")))) throw new Error("placeholder cover refused");
         // 给 WeCom 客户端留一点时间完成打字机动画, 再放行 standalone 队列。
         await new Promise<void>((r) => setTimeout(r, BUBBLE_FINISH_SETTLE_MS));
       } catch (e) {
@@ -4029,7 +4123,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       // reload 后的第一轮续写: 内存里的频道随进程没了, 缺省 = home 会把一段私聊的
       // 后续记成群里公开说的 (rolepage 上私聊窗口从此不再更新), 私聊的终句还会推进群。
       // 先信这一轮开头那句自带的信封; 没有 (人在 home / CLI 里说的) 才接回最近一轮的印章 ——
-      // 刚出生的分身没有「最近一轮」, 只能靠信封。
+      // 刚出生的克隆没有「最近一轮」, 只能靠信封。
       const opening = openingOf(a);
       const last = opening ?? lastChannelOf(a.target);
       if (last) {
@@ -4041,7 +4135,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       return opening?.query;
     }
     // 私聊派来的活 (不是回执) 这一轮必是私聊, 不论印章带没带频道: 进群的只能是人问的事的
-    // 交代与显式公开。带 task 的 fork 分身就只有出处、没有频道印章, 退回 home 就把私聊派的活答进了群。
+    // 交代与显式公开。带 task 的 fork 克隆就只有出处、没有频道印章, 退回 home 就把私聊派的活答进了群。
     if (from?.kind === "peer" && !from.public && !from.receipt && !from.transferred) {
       a.channel = "";
       a.speaker = undefined;
@@ -4153,10 +4247,10 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     return s;
   };
 
-  const startBriefTurn = async (a: AttachState, frame: WsFrameHeaders, streamId: string, isSlash = false, userQuery = "", channel?: string, speaker?: string, eventId?: string): Promise<void> => {
+  const startBriefTurn = async (a: AttachState, inbound: ReplyHandle, room: string, isSlash = false, userQuery = "", channel?: string, speaker?: string, eventId?: string): Promise<void> => {
     const turnId = newTurnId();
     // hardTimer 兜底: turn 若无终句 / turn_end 收口 (卡死/漏收), 到点仍收气泡。
-    const bubble: BriefBubble = { frame, streamId, done: false, owner: eventId, expires: Date.now() + HARD_TIMEOUT_MS };
+    const bubble: BriefBubble = { room, done: false, owner: eventId, expires: Date.now() + placeholderWindowOf(room) };
     const q: QueuedTurn = { turnId, bubble, isSlash };
     armBriefBubble(a, bubble, turnId, channel);
     const seal: Seal = { eventId, keys: sealKeys(userQuery), at: Date.now(), query: userQuery, channel, speaker, fresh: true, turn: q };
@@ -4173,7 +4267,9 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     // 也不必猜后端: codebuddy 那种几十秒后才落盘的轮, 入口从第一秒就在。
     // 尾随 `…` 表示"正文还没到", 正文到位时整条内容被 `链接 正文` 覆盖。
     try {
-      await (bubble.pending = client.replyStream(frame, streamId, briefLine(a, turnId, "…"), false));
+      // 句柄在 pending 链里就位: 后面的刷新 / 收口都先等 pending, 看到的一定是 open 之后的 handle。
+      const ph = transportOf(room)?.placeholder;
+      await (bubble.pending = (ph?.open(inbound, briefLine(a, turnId, "…")) ?? Promise.resolve(undefined)).then((h) => { bubble.handle = h; return h; }));
     } catch (e) {
       log.warn({ sessionId: a.sessionId, turnId, err: (e as Error).message }, "brief: turn ack failed");
     }
@@ -4826,7 +4922,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
           void runMirrorPlanFlow({
             cfg,
             log: log.child({ sessionId: a.sessionId }),
-            client,
+            cards,
             sessionId: a.sessionId,
             chatKey: a.target,
             cwd: a.runningCwd,
@@ -4861,7 +4957,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
           void runMirrorAskqFlow({
             cfg,
             log: log.child({ sessionId: a.sessionId }),
-            client,
+            cards,
             sessionId: a.sessionId,
             chatKey: a.target,
             toolInput: askqInput,
@@ -5027,7 +5123,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     sanitizeId(override?.trim() || cfg.wrc.mirror.pushChat.trim() || cfg.defaultChat.trim());
 
   // 身份提供者。newSession / 重生 / clone / attach 全都从这里取「这个 target 是谁」, 于是
-  // 无论是群里手打的 /new、pane 死了的自愈重生, 还是编排生出来的分身, 新进程一
+  // 无论是群里手打的 /new、pane 死了的自愈重生, 还是编排生出来的克隆, 新进程一
   // 睁眼就知道自己是谁 —— 而不是只有走 wizard 路由那一条路才有身份。
   // 由 index.ts 在启动时装上 (注册表活在那边); 没装 = 退回无身份行为, 全链路无回归。
   // 声明在 attach 之前: 重启后按 pinned sessionId 直接 attach 的路径在 startMirror 的
@@ -5210,8 +5306,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     });
     // 绑定补存窗口名 + pid (2026-11-19): attach 是同步的, 异步补查一次 (见 refreshPaneIdentity)。
     if (a.tmuxPane) refreshPaneIdentity(target, a.tmuxPane, jsonlPath);
-    // 这个 pane 现在归 wezard 管 (spawn / reload 恢复 / switch 认下的人自己开的终端):
-    // 打上归属标记, 它的 hook 才走 IM 审批。spawn 出来的进程本身带 WEZARD_MANAGED,
+    // 这个 pane 现在归 corps 管 (spawn / reload 恢复 / switch 认下的人自己开的终端):
+    // 打上归属标记, 它的 hook 才走 IM 审批。spawn 出来的进程本身带 CORPS_MANAGED,
     // 这一下是给「升级前就在跑的 pane」和「switch 绑进来的外部会话」补的。
     void markManagedPane(a.tmuxPane);
     log.info({ sessionId, jsonlPath, target, tmuxSession: a.tmuxSession, runningCwd: a.runningCwd, pendingCwd: a.pendingCwd, mirrors: bySessionId.size }, "mirror attached");
@@ -5251,7 +5347,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   // 文件。同一个 cwd 下别的 target 的迁移 / 自愈 / 分叉跟随也在扫这个目录里「新出现的
   // jsonl」, 不挡住的话它会先一步把别人的新会话认走, 正主 attach 时反撞 "already bound"。
   const inFlightSids = new Set<string>();
-  // 已 spawn、还没 attach 的 pane: 分身要先说开场白、等分叉文件才能绑定, 这段里它在
+  // 已 spawn、还没 attach 的 pane: 克隆要先说开场白、等分叉文件才能绑定, 这段里它在
   // tmux 里活着却不在任何绑定上 —— 孤儿清扫必须认得它, 不能只靠进程年龄宽限。
   const spawningPanes = new Set<string>();
   // 正在出生 (newSession / cloneSession 还没 attach) 的 target: 这段里 store 还没有绑定,
@@ -5350,6 +5446,15 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     sendStandalone(a, "[mirror] ⚠ 这场会话的记录已丢失 (pane 与 transcript 都不在了)。绑定原样保留: 下一条消息的 --resume 会报错, 需要发 /new 重开会话。");
   };
 
+  /** 丢了会话的新群引导化身: 放掉绑定 (true), 其余一律不动 (false) —— 唯一允许 restore 路径丢绑定的口子。 */
+  const releaseLostGuide = (principal: string, rec: { sessionId: string; jsonlPath: string }): boolean => {
+    if (!isGuideManifestation(wizardStore()?.get(principal))) return false;
+    log.warn({ principal, sessionId: rec.sessionId, jsonlPath: rec.jsonlPath },
+      "mirror restore: guide pane gone and transcript missing — dropping binding, a fresh guide will be spawned");
+    deps.store.drop(principal);
+    return true;
+  };
+
   // respawn 熔断 (daemon/spawn-breaker.ts): 每条入站消息与 room pump 的 30s 重投都会走到
   // 「pane 不在 → --resume 重生」, CLI 起不来 / 一起来就退时这是个无限循环。窗口内超限就
   // 不再开 pane (retryable: 窗口滑出后 pump 的下一轮自然恢复), 封堵的第一次发群里一条提示。
@@ -5377,7 +5482,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     // Prefer the stored pane id and validate via display-message. Pane ids
     // (`%N`) are monotonic per tmux server lifetime, so they're stable across
     // daemon reloads as long as the tmux server didn't restart. With the
-    // shared `wezard` session hosting many chats, listing panes by session
+    // shared `corps` session hosting many chats, listing panes by session
     // name would mis-route to whichever window happens to be first — never
     // do that. If the stored pane is dead, leave tmuxPane empty and let
     // dispatch's respawn check reincarnate via `claude --resume <sid>`.
@@ -5449,6 +5554,12 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         // 改成的「悄悄丢绑定」也只是把静默串线换成静默新开。现在 fail-visible: 绑定原样
         // 保留 (sessionId 一个字不动), 下一条消息走 --resume 由 CLI 报错 (人可见), 聊天里
         // 再补一条去重过的 [mirror] 提示 —— 换不换会话只由人 /new 说了算。
+        //
+        // 例外: 新群引导化身 (isGuideManifestation) 是一次性的 —— 没有值得保的上下文, 人要的只是
+        // 「bind workspace」落地。它的 pane 被收 (或起来就丢) 后留一个必然 --resume 失败的绑定,
+        // 等于让刚进群的人第一句就撞上「请发 /new」(2026-12-26 现场: 话题群 bind workspace 后
+        // 收到会话丢失提示)。直接放掉这条绑定, 调用方 (guideGate) 见无绑定就起一个新引导。
+        if (releaseLostGuide(principal, rec)) return undefined;
         log.warn({ principal, sessionId: rec.sessionId, jsonlPath: rec.jsonlPath },
           "mirror restore: pane gone and transcript missing — keeping binding, resume will fail visibly (no sid heal)");
         lostBinding = true;
@@ -5474,7 +5585,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         // session belonging to a non-primary CLI.
         const paneDir = projectDirFor(jsonlAbs, expandHome(paneCwd));
         const codexPane = backendForPath(jsonlAbs).name === "codex" ? codexSessionForPane(livePane) : undefined;
-        if (codexPane ? codexPane.sessionId !== rec.sessionId : backendForPath(jsonlAbs).name !== "codex" && paneDir !== dirname(jsonlAbs)) {
+        if (codexPane ? codexPane.sessionId !== rec.sessionId : backendForPath(jsonlAbs).name !== "codex" && !sameProjectDir(paneDir, dirname(jsonlAbs))) {
           const live = codexPane?.cwd === expandHome(paneCwd) ? codexPane : backendForPath(jsonlAbs).name === "codex" ? undefined : liveSessionForCwd(paneCwd, backendForPath(jsonlAbs), sidsClaimedByOthers(principal));
           if (live && live.sessionId !== rec.sessionId) {
             log.info({ principal, from: rec.sessionId, to: live.sessionId, paneCwd }, "mirror restore: pane in worktree, re-homed to live session");
@@ -5593,6 +5704,30 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     const r = turnRegistry.get(turnId);
     if (!r) return undefined;
     return { target: r.target, markdown: renderToolDetails(r.tools) };
+  };
+
+  // 「查看详情」: 把本轮工具调用的详情 markdown 逐条推回发起它的 chat (点击只回 markdown, 不改卡)。
+  const pushToolDetail = async (turnId: string): Promise<void> => {
+    const detail = resolveToolDetail(turnId);
+    if (!detail) {
+      log.warn({ turnId }, "tool detail expired or unknown");
+      return;
+    }
+    const room = roomOfPrincipal(detail.target);
+    const n = detail.markdown.length;
+    for (const [i, md] of detail.markdown.entries()) {
+      try {
+        const r = await sendMd(room, withTagHeader(detail.target, md, n > 1 ? `${i + 1}/${n}` : undefined));
+        if (!r.ok) log.warn({ err: r.reason, turnId }, "tool detail push failed");
+      } catch (e) {
+        log.warn({ err: (e as Error).message, turnId }, "tool detail push failed");
+      }
+    }
+  };
+  /** 卡片点击入口: 按 key 分发 (不认的忽略, 别家的卡也会经过这里)。 */
+  const onCardAction = async (act: CardAction): Promise<void> => {
+    if (act.key.startsWith(TOOL_DETAIL_PREFIX)) return pushToolDetail(act.key.slice(TOOL_DETAIL_PREFIX.length));
+    return onHookReviewAction(act);
   };
 
   // ── /clear → session migration ──────────────────────────────────────
@@ -5923,7 +6058,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       const paneCwd = r.code === 0 ? r.stdout.trim() : "";
       if (!paneCwd) { a.migrationWatcher = undefined; return; } // pane gone → dead-pane path owns it
       const paneDir = projectDirFor(boundPath, expandHome(paneCwd));
-      if (paneDir !== dir) { reschedule(); return; }            // pane drifted → followPaneDrift owns it
+      if (!sameProjectDir(paneDir, dir)) { reschedule(); return; }            // pane drifted → followPaneDrift owns it
       let names: string[] = [];
       try { names = readdirSync(dir).filter((n) => n.endsWith(".jsonl")); } catch { /* */ }
       const boundName = boundPath.slice(dir.length + 1);
@@ -6006,7 +6141,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
           continue;
         }
         const paneDir = projectDirFor(a.jsonlPath, expandHome(cwd));
-        const sameDir = backendForPath(a.jsonlPath).name === "codex" ? expandHome(cwd) === a.runningCwd : paneDir === dirname(a.jsonlPath);
+        const sameDir = backendForPath(a.jsonlPath).name === "codex" ? expandHome(cwd) === a.runningCwd : sameProjectDir(paneDir, dirname(a.jsonlPath));
         if (sameDir) {
           // 同一个项目目录里的会话轮换: 人在 TUI 里直接敲了 `/clear` (或 CLI 自己换了会话)。
           // 目录没变, 下面那条按目录判的漂移看不见它, 结果一样是「旧 jsonl 再没人写, 气泡
@@ -6060,10 +6195,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     }
     // No attachment (rare — newSession always re-attaches before pushing).
     // Send via plain sendMessage so the user still gets the info.
-    const chatId = stripPrincipalPrefix(target);
-    void client
-      .sendMessage(chatId, { msgtype: "markdown", markdown: { content: withTagHeader(target, md) } })
-      .catch((e: unknown) => log.warn({ err: (e as Error).message, target }, "pushProjectInfo (no attach) failed"));
+    void sendMd(roomOfPrincipal(target), withTagHeader(target, md))
+      .then((r) => { if (!r.ok) log.warn({ err: r.reason, target }, "pushProjectInfo (no attach) failed"); });
   };
 
   // Cwd is CHAT-SCOPED, not session-scoped: all sessions in the same chat
@@ -6130,7 +6263,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     return true;
   };
 
-  /** 死 pane 重生: 管家重新取 router 档位, 普通 wizard 沿用绑定模型。 */
+  /** 死 pane 重生: 领主重新取 router 档位, 普通 wizard 沿用绑定模型。 */
   const respawnSpec = (a: { target: string; jsonlPath: string; model?: string; effort?: string }): { model?: string; effort?: Effort } => {
     return resumedStewardSpec(cfg, a.target, backendForPath(a.jsonlPath).name, a);
   };
@@ -6173,7 +6306,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       (prev?.pendingCwd?.trim()) ||
       (prev?.runningCwd?.trim()) ||
       (rec?.cwd?.trim()) ||
-      // 身份有工作区 (引导建的管家、它在别的群的化身) 而这个 target 还没起过会话: 落在身份的
+      // 身份有工作区 (引导建的领主、它在别的群的化身) 而这个 target 还没起过会话: 落在身份的
       // 工作区, 不落聊天兜底 / 全局默认。排在 running 之后: 已在跑的会话 (含 set_workspace
       // 换过目录的) 重开仍跟自己的 cwd 走。
       (deps.identityWorkspace?.(target)?.trim() ? expandHome(deps.identityWorkspace(target).trim()) : "") ||
@@ -6184,9 +6317,9 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     const boundPath = prev?.jsonlPath ?? rec?.jsonlPath;
     const base = baseOfKey(target);
     const effCli = resolveCliBackend(cfg.wrc).name;
-    // 管家 (群的默认会话) 固定按 models.router 起, 压过显式模型及绑定里记下的 effort;
+    // 领主 (群的默认会话) 固定按 models.router 起, 压过显式模型及绑定里记下的 effort;
     // `/new`、换目录、交接重开都是让改过的档位生效的那一下。
-    // 已在跑的管家不动 (换模型会让缓存整份重读); 死 pane 重生见 respawnSpec。
+    // 已在跑的领主不动 (换模型会让缓存整份重读); 死 pane 重生见 respawnSpec。
     const backendChanged = Boolean(boundPath && effCli && backendForPath(expandHome(boundPath)).name !== effCli);
     const { model: effModel, effort: effEffort } = newStewardSpec(cfg, target, effCli, opts,
       backendChanged ? undefined : prev?.effort ?? deps.store.get(target)?.effort);
@@ -6285,7 +6418,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   };
 
   // ── Clone ───────────────────────────────────────────────────────────
-  // 分身 = `--resume <父 sid> --fork-session` 起的新 pane: CLI 把父亲的 transcript
+  // 克隆 = `--resume <父 sid> --fork-session` 起的新 pane: CLI 把父亲的 transcript
   // 复制成一份新的再继续写, 于是子进程开局就带着父亲此刻读过的一切 (规范、目录、
   // 刚啃完的那份文档), 而父亲毫发无损。这正是「先把公共材料载进一个基座, 再从它
   // 身上分出 N 个干活的」所需要的语义: 材料只读一遍, 却进了 N 份上下文。
@@ -6299,7 +6432,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   //     (attach 也会正当地拒绝), 一个干净的失败远比一条错绑好收拾。
   const FORK_POLL_MS = 400;
   const FORK_WAIT_MS = 45_000;
-  // 认下的分叉文件同样记进 inFlightSids: 同一个父亲并发克隆出几个分身时, 每个分叉的首行
+  // 认下的分叉文件同样记进 inFlightSids: 同一个父亲并发克隆几次时, 每个分叉的首行
   // 都与父亲相同, 不预留的话两个 awaitFork 会认下同一个文件。
   const awaitFork = async (
     projectDir: string,
@@ -6342,14 +6475,14 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     target: string;
     windowName?: string;
     cli?: CliBackendName;
-    /** 省略 = 跟被克隆者跑同一个模型、同一档 effort (空白分身则是 CLI 默认)。 */
+    /** 省略 = 跟被克隆者跑同一个模型、同一档 effort (空白克隆则是 CLI 默认)。 */
     model?: string;
     effort?: Effort;
     cwd?: string;
     systemPrompt?: string;
-    /** false = 空白分身 (只继承身份, 不继承上下文)。 */
+    /** false = 空白克隆 (只继承身份, 不继承上下文)。 */
     inherit?: boolean;
-    /** 分身的第一句话。继承路径上它是**必需**的 (分叉文件要靠它才生成), 省略则用
+    /** 克隆的第一句话。继承路径上它是**必需**的 (分叉文件要靠它才生成), 省略则用
      *  一句自我介绍兜底; 空白路径上它只是普通的首条消息。 */
     bootstrap?: string;
     /** 开场白其实是一件派下来的活时, 它的出处与原话 (不带信封) —— 同 injectText 的 from:
@@ -6359,7 +6492,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   }): Promise<{ ok: boolean; reason?: string; sessionId?: string; cwd?: string; inherited: boolean; model?: string; modelWarning?: string; effort?: Effort }> => {
     if (args.guard && !args.guard("paste")) return { ok: false, reason: "spawn guard withdrew permission", inherited: false };
     const p = byTarget.get(args.parent) ?? (await restoreFromStore(args.parent, undefined, () => !args.guard || args.guard()));
-    // 继承上下文要求父亲有一个活着的 transcript, 且分身必须待在同一个项目目录 ——
+    // 继承上下文要求父亲有一个活着的 transcript, 且克隆必须待在同一个项目目录 ——
     // `--resume` 是按项目目录寻址 session 的。调用方点名换目录 = 明确放弃继承。
     const sameCwd = !args.cwd?.trim() || expandHome(args.cwd.trim()) === (p?.runningCwd ?? "");
     const canInherit = args.inherit !== false && !!p?.sessionId && !!p.jsonlPath && existsSync(p.jsonlPath) && sameCwd;
@@ -6373,7 +6506,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     const projectDir = dirname(parent.jsonlPath);
     const baseline = listJsonls(projectDir);
     const lg = log.child({ sub: "clone", target: args.target });
-    // 分身默认跑被克隆者此刻真在跑的那个: 记下的模型, 没记 (CLI 默认) 就取它 transcript 里的 id。
+    // 克隆默认跑被克隆者此刻真在跑的那个: 记下的模型, 没记 (CLI 默认) 就取它 transcript 里的 id。
     const parentCli = backendForPath(parent.jsonlPath).name;
     const model = args.model?.trim() || parent.model || lastModel(parent.jsonlPath);
     const effort = args.effort ?? parseEffort(parent.effort);
@@ -6398,10 +6531,10 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     let fork: { sessionId: string; jsonlPath: string };
     try {
       // 分叉文件不是开机就有的: CLI 在这个 pane **收到第一条消息**的那一刻才把父亲的
-      // transcript 复制成新文件。所以必须先说一句话, 分身才会有自己的 sid —— 这句话
+      // transcript 复制成新文件。所以必须先说一句话, 克隆才会有自己的 sid —— 这句话
       // 顺便就是它的开场白 (「你是谁、继承了什么、准备接什么」)。
       const hello = args.bootstrap?.trim()
-        || "（wezard 分身初始化）用一句话说明: 你是谁、从谁那里继承了哪些上下文、准备接什么活。不要复述这条指令。";
+        || "（corps 克隆初始化）用一句话说明: 你是谁、从谁那里继承了哪些上下文、准备接什么活。不要复述这条指令。";
       // 子宪章随开场白一起进 pane (此刻还没有附着, 不走 charterPending): 分叉继承了
       // 父亲转录里父亲的 preamble, 子宪章必须声明取代那份继承来的身份。codex 例外 ——
       // 它的宪章仍在 developer_instructions 里。
@@ -6414,7 +6547,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       });
       if (!boot.ok) {
         await runTmux(["kill-pane", "-t", r.tmuxPane ?? ""]);
-        return { ok: false, reason: `分身开场白注入失败: ${boot.reason ?? "unknown"}`, inherited: false };
+        return { ok: false, reason: `克隆开场白注入失败: ${boot.reason ?? "unknown"}`, inherited: false };
       }
       const forked = parentCli === "codex" ? { sessionId: r.sessionId!, jsonlPath: r.jsonlPath! } : await awaitFork(projectDir, baseline, sidsClaimedByOthers(args.target), parent.jsonlPath, {
         homeDir: backendForPath(parent.jsonlPath).homeDir, pane: r.tmuxPane ?? "", parentSid: parent.sessionId,
@@ -6424,7 +6557,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       // 所以连 pane 一起杀掉, 调用方拿到的是一个干净的失败。
       if (!forked) {
         await runTmux(["kill-pane", "-t", r.tmuxPane ?? ""]);
-        return { ok: false, reason: "分身没能在超时内分叉出自己的会话 (CLI 可能不支持 --fork-session)", inherited: false };
+        return { ok: false, reason: "克隆没能在超时内分叉出自己的会话 (CLI 可能不支持 --fork-session)", inherited: false };
       }
       fork = forked;
       if (args.guard && !args.guard("submit")) {
@@ -6452,7 +6585,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     if (!att.ok) return { ok: false, reason: att.reason, inherited: false };
     const spawned = byTarget.get(args.target);
     if (spawned) {
-      // muteUntilInject 是给"全新 pane 的 greeting 噪音"准备的; 分身的开场白是正经
+      // muteUntilInject 是给"全新 pane 的 greeting 噪音"准备的; 克隆的开场白是正经
       // 内容 (rolepage 上它的第一轮), 所以这里不静音 —— 进不进群由下面的频道印章定。
       spawned.justSpawned = true;
       // 开场白早在 attach 之前就落进分叉文件了 (tail 从 EOF 起, 读不到那一行): 第一轮懒建时
@@ -6649,10 +6782,10 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     // A 群的化身, 不串 B 群的); 身份在本聊天没有化身时回落锚点化身 (旧世界的跨群寻址)。
     const named = manifestationOf(wizardStore(), raw, baseOfKey(self));
     if (named && all.includes(named)) return hit(named);
-    if (named) return { ok: false, reason: `wizard '${raw}' exists but its session is not running — respawn it (spawn_wizard) or pick another` };
+    if (named) return { ok: false, reason: `member '${raw}' exists but its session is not running — respawn it (spawn_wizard) or pick another` };
     return {
       ok: false,
-      reason: `no wizard named '${raw}' — wizard_roster lists every name`,
+      reason: `no member named '${raw}' — wizard_roster lists every name`,
       candidates: all.map((k) => peerAddress(cfg, k)),
     };
   };
@@ -6936,7 +7069,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       tag,
       chat: chatNameOf(cfg, t),
       address: peerAddress(cfg, t),
-      label: name ? labelFor(name) : "🧙",
+      label: name ? labelFor(name) : BRAND_EMOJI,
       sessionId: a?.sessionId || rec?.sessionId || "",
       jsonlPath,
       cwd: a?.runningCwd || rec?.cwd || expandedDefaultCwd,
@@ -7035,7 +7168,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   type HookReview = {
     id: string; a: AttachState; pane: string; sid: string; gen: number; pid: number; rootPid: number;
     fingerprint: string; screen: string; hooks: CodexHook[]; busy: boolean; resultPending?: boolean; active: boolean; signal: AbortSignal;
-    frame?: WsFrame<EventMessageWith<TemplateCardEventData>>; valid: () => boolean; canNotify: () => boolean;
+    /** 授信 / 跳过那一下的点击 (改卡的句柄, 企微 5s 内有效): 结果消息发不出去时用它把卡改成失败态。 */
+    click?: CardAction; valid: () => boolean; canNotify: () => boolean;
   };
   let hookReviewStopping = false;
   const hookReviews = new Map<string, HookReview>();
@@ -7056,47 +7190,38 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     ].join("\n")).join("\n\n");
     return `Codex 待审 hooks 清单（${allEnabled ? "以下 hooks 均已启用" : "逐项审查"}）：\n\n${items}`;
   };
-  const renderHookReviewCard = (id: string, hooks: CodexHook[], status = "选择操作"): TemplateCard => ({
-    card_type: "vote_interaction",
-    source: { desc: "Codex hook 信任审查" },
-    main_title: { title: `${hooks.length} 个 Codex hooks 需要审查` },
-    task_id: id,
-    checkbox: { question_key: "action", mode: 0, option_list: [
-      { id: "review", text: "查看 hooks" },
-      { id: "trust", text: "精确授信并继续" },
-      { id: "skip", text: "不授信并继续" },
-    ] },
-    submit_button: { text: status, key: `codex-hook-review:${id}:submit` },
-  } as TemplateCard);
-  const renderHookReviewProgress = (id: string, status: string): TemplateCard => ({
-    card_type: "vote_interaction", source: { desc: "Codex hook 信任审查" },
-    main_title: { title: status }, task_id: id,
-    checkbox: { question_key: "status", mode: 0, option_list: [{ id: "pending", text: "请稍候" }] },
-    submit_button: { text: "处理中…", key: `codex-hook-review:${id}:pending` },
-  } as TemplateCard);
+  /** 发失败当抛 (hook 审查的重试 / 退避都建立在「发不出就抛」上)。 */
+  const mustSend = async (room: string, md: string): Promise<void> => {
+    const r = await sendMd(room, md);
+    if (!r.ok) throw new Error(r.reason ?? "send failed");
+  };
+  const hookRoomOf = (review: HookReview): string => roomOfPrincipal(review.a.channel || review.a.target);
+  /** 点击改卡 (整张新卡换旧卡); 窗口外 / 传输不支持 = false。 */
+  const updateHookCard = async (review: HookReview, click: CardAction, card: Card): Promise<boolean> =>
+    (await transportOf(hookRoomOf(review))?.updateCard(click, card)) === true;
   const sendHookDetails = async (review: HookReview): Promise<void> => {
     const content = hookDetails(review.hooks);
-    const chatId = replyChatId(review.a);
     const chunks = splitMarkdown(withLinkedTag(review.a, content), Math.max(200, cfg.wrc.mirror.chunkBytes - TAG_HEADER_BUDGET));
     for (const chunk of chunks) {
       if (!review.valid()) return;
-      await client.sendMessage(chatId, { msgtype: "markdown", markdown: { content: chunk } });
+      await mustSend(hookRoomOf(review), chunk);
     }
   };
   const sendHookResult = async (review: HookReview, text: string): Promise<boolean> => {
     for (let attempt = 0; attempt <= 5; attempt++) {
       if (!review.canNotify()) return false;
       try {
-        await client.sendMessage(replyChatId(review.a), { msgtype: "markdown", markdown: { content: withLinkedTag(review.a, text) } });
+        await mustSend(hookRoomOf(review), withLinkedTag(review.a, text));
         return true;
       } catch (error) {
         log.warn({ err: errText(error), id: review.id, attempt }, "Codex hook result delivery failed; retrying");
         if (attempt < 5) await sleep(Math.min(60_000, 2_000 * 2 ** attempt));
       }
     }
-    if (review.canNotify() && review.frame) {
-      try { await client.updateTemplateCard(review.frame, renderHookReviewProgress(review.id, "结果消息发送失败，请查看本机 CLI")); }
-      catch (fallbackError) { log.error({ err: errText(fallbackError), id: review.id }, "Codex hook result and fallback card delivery failed"); }
+    if (review.canNotify() && review.click) {
+      try {
+        if (!(await updateHookCard(review, review.click, hookReviewProgressCard(review.id, "结果消息发送失败，请查看本机 CLI")))) throw new Error("card update refused");
+      } catch (fallbackError) { log.error({ err: errText(fallbackError), id: review.id }, "Codex hook result and fallback card delivery failed"); }
     }
     return false;
   };
@@ -7134,21 +7259,22 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     }
     return false;
   };
-  client.on("event.template_card_event", async (frame: WsFrame<EventMessageWith<TemplateCardEventData>>) => {
-    const ev = frame.body?.event as (TemplateCardEventData & { template_card_event?: { event_key?: string } }) | undefined;
-    const key = ev?.template_card_event?.event_key ?? ev?.event_key ?? "";
-    const match = /^codex-hook-review:([^:]+):submit$/u.exec(key);
+  // approvers 闸 (与审批卡同一个 makeClickGuard, 不另写): 授信 / 跳过会改状态 (trust = 给这些 hook 长期授信, 而 hook 会执行命令), 点击人不在
+  // approval.approvers 里就不生效、卡不变; 「查看 hooks」只读, 不过闸。拒绝那一句回到这张审查卡所在的 room。
+  const hookClickGuard = makeClickGuard(cfg, {
+    replyAt: async (on, m) => {
+      const review = hookReviews.get(on.card);
+      return review ? sendMd(hookRoomOf(review), m.md) : { ok: false, reason: "no_review", retryable: false };
+    },
+  }, log);
+  // 审查卡的点击 (已拆平的中立 CardAction; 企微 XML→JSON 的双层包装由适配器拆)。由 bridge.onCardAction 按 key 分发进来。
+  const onHookReviewAction = async (click: CardAction): Promise<void> => {
+    const match = /^codex-hook-review:([^:]+):submit$/u.exec(click.key);
     const review = match ? hookReviews.get(match[1]!) : undefined;
     if (!review || !review.valid()) return;
-    const selected = (ev?.template_card_event as { selected_items?: unknown } | undefined)?.selected_items as
-      | Array<{ option_ids?: string[] | { option_id?: string[] } }>
-      | { selected_item?: Array<{ option_ids?: string[] | { option_id?: string[] } }> }
-      | undefined;
-    const first = Array.isArray(selected) ? selected[0] : selected?.selected_item?.[0];
-    const optionIds = first?.option_ids;
-    const action = (Array.isArray(optionIds) ? optionIds : optionIds?.option_id ?? [])[0];
+    const action = pickedIds(click)[0];
     if (action === "review") {
-      try { await client.updateTemplateCard(frame, renderHookReviewCard(review.id, review.hooks)); }
+      try { if (!(await updateHookCard(review, click, hookReviewCard(review.id, review.hooks.length)))) throw new Error("card update refused"); }
       catch (error) { log.warn({ err: errText(error), id: review.id }, "Codex hook review card reset failed"); }
       try { await sendHookDetails(review); }
       catch (error) {
@@ -7158,10 +7284,11 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       return;
     }
     if (action !== "trust" && action !== "skip") return;
+    if (!(await hookClickGuard(click))) return;
     if (review.busy) return;
     review.busy = true;
-    review.frame = frame;
-    try { await client.updateTemplateCard(frame, renderHookReviewProgress(review.id, "正在处理 Codex hooks")); }
+    review.click = click;
+    try { if (!(await updateHookCard(review, click, hookReviewProgressCard(review.id, "正在处理 Codex hooks")))) throw new Error("card update refused"); }
     catch (error) { log.warn({ err: errText(error), id: review.id }, "Codex hook processing card update failed"); }
     if (!review.valid()) { review.busy = false; return; }
     let status = "授权未完成；确认卡已失效";
@@ -7241,7 +7368,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       hookReviewBySession.delete(review.sid);
       review.valid = () => false;
     }
-  });
+  };
   const maintenanceValid = (a: AttachState, pane: string, sid: string, gen: number, signal: AbortSignal): boolean =>
     !signal.aborted && byTarget.get(a.target) === a && a.tmuxPane === pane && a.sessionId === sid
     && (a.injectGen ?? 0) === gen && !a.migrationWatcher;
@@ -7293,16 +7420,17 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       canNotify: () => !hookReviewStopping && !maintenance.signal.aborted && !signal.aborted,
     };
     try {
-      const chatId = replyChatId(a);
+      const room = hookRoomOf(review);
       const chunks = splitMarkdown(withLinkedTag(a, hookDetails(pending)), Math.max(200, cfg.wrc.mirror.chunkBytes - TAG_HEADER_BUDGET));
       for (const content of chunks) {
         if (!review.valid()) return;
-        await client.sendMessage(chatId, { msgtype: "markdown", markdown: { content } });
+        await mustSend(room, content);
       }
       if (!review.valid()) return;
       hookReviews.set(id, review);
       hookReviewBySession.set(sid, id);
-      await client.sendMessage(chatId, { msgtype: "template_card", template_card: renderHookReviewCard(id, pending) });
+      const sent = await deps.transports.sendCard(room, hookReviewCard(id, pending.length));
+      if (!sent.ok) throw new Error(sent.reason ?? "card send failed");
       hookCardFailures.delete(sid);
       a.pickerSentinelFp = v.screen;
       log.info({ target: a.target, sessionId: sid, id, count: pending.length }, "Codex hook review card sent");
@@ -7328,12 +7456,12 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   //   - denyRules 命中 → 拒绝; 未知参数 / askRules / 强制审批不吃窗口;
   //   - 其它 → 把框转成标准审批卡发到本 chat (runMirrorPickerFlow), 点击后代按
   //     对应选项; 本地先按掉则 moot 作废卡。代按/发卡都发 chat 回执留痕。
-  // WEZARD_PICKER_SENTINEL=0 整体关闭。
+  // CORPS_PICKER_SENTINEL=0 整体关闭。
   const pickerOne = async (a: AttachState, pane: string, sid: string, gen: number, signal: AbortSignal): Promise<void> => {
-    // `wezard use cli` 同一票否决: 本地原生框是给人的, daemon 代按就等于审批没回退。
+    // `corps use cli` 同一票否决: 本地原生框是给人的, daemon 代按就等于审批没回退。
     const guard = () => maintenanceValid(a, pane, sid, gen, signal)
       && (cliOf(a) === "codex" || (cfg.approval.enabled && readHookMode(cfg.daemon.stateDir) === "wecom"))
-      && process.env.WEZARD_PICKER_SENTINEL !== "0";
+      && envOf("CORPS_PICKER_SENTINEL") !== "0";
     if (!guard()) return;
     await withPaneInput(pane, async (live) => {
       const valid = () => guard() && live();
@@ -7434,7 +7562,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
           log.info({ target: a.target, toolName: ctx.toolName, agent: ctx.agent, reason: policy.reason }, "picker sentinel: forwarding native picker as approval card");
           runMirrorPickerFlow({
             log: log.child({ target: a.target, sessionId: a.sessionId, sub: "picker-card" }),
-            client,
+            cards,
             cfg,
             sessionId: a.sessionId,
             chatKey: a.target,
@@ -7468,7 +7596,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     }, { guard });
   };
   const pickerTick = (): void => {
-    if (process.env.WEZARD_PICKER_SENTINEL === "0") return;
+    if (envOf("CORPS_PICKER_SENTINEL") === "0") return;
     for (const a of byTarget.values()) {
       if (!a.tmuxPane || (cliOf(a) !== "codex" && (!cfg.approval.enabled || readHookMode(cfg.daemon.stateDir) === "cli"))) continue;
       const pane = a.tmuxPane, sid = a.sessionId, gen = a.injectGen ?? 0;
@@ -7734,7 +7862,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
             if (!panes.ok) return undefined;
             for (const candidate of panes.stdout.split("\n").map((s) => s.trim()).filter(Boolean)) {
               const [tag, session] = await Promise.all([
-                runTmux(["show-options", "-p", "-t", candidate, "-v", "@wezard_handoff_id"]),
+                runTmux(["show-options", "-p", "-t", candidate, "-v", "@corps_handoff_id"]),
                 Promise.resolve(codexSessionForPane(candidate)),
               ]);
               if (tag.ok && tag.stdout.trim() === spawnSid && session?.sessionId) return session;
@@ -7804,12 +7932,12 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
           }
           const nextSid = empty ? await statusId() : undefined;
           if (!nextSid || nextSid === transaction.sid || (transaction.nextSid && transaction.nextSid !== nextSid)) return { ok: false, reason: "Codex native /status did not confirm the cleared thread; no retry" };
-          if (sidsClaimedByOthers(target).has(nextSid)) return { ok: false, reason: "native Codex thread belongs to another wizard" };
+          if (sidsClaimedByOthers(target).has(nextSid)) return { ok: false, reason: "native Codex thread belongs to another member" };
           transaction = { ...transaction, nextSid };
           submitted(transaction);
           const actualRollout = () => codexSessions(expandHome(backend.projectsDir), expandHome(a.runningCwd)).find((s) => s.sessionId === nextSid);
           // 空 thread 不会先写 rollout; /rename 原生持久化当前 thread, 不发模型消息、不另起 thread。
-          if (!actualRollout() && !(await command(`/rename ${displayName(target).replace(/[\r\n]/gu, " ") || "wezard"}`))) return { ok: false, reason: "Codex /rename persistence unconfirmed; thread preserved" };
+          if (!actualRollout() && !(await command(`/rename ${displayName(target).replace(/[\r\n]/gu, " ") || "corps"}`))) return { ok: false, reason: "Codex /rename persistence unconfirmed; thread preserved" };
           let rollout = actualRollout();
           for (const end = Date.now() + 5000; !rollout && Date.now() < end; await sleep(100)) rollout = actualRollout();
           // rename 和 metadata 扫描之间仍可能有人原生切 thread; 最后再读当前 ID, 不绑错现场。
@@ -7830,7 +7958,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
             const nextPath = join(dirname(a.jsonlPath), `${nextSid}.jsonl`);
             // 绑定要 tail 的文件必须已经落盘; 还没写出来就接着等, 不先绑一个空壳。
             if (!existsSync(nextPath)) continue;
-            if (sidsClaimedByOthers(target).has(nextSid)) return { ok: false, reason: "codebuddy native session belongs to another wizard" };
+            if (sidsClaimedByOthers(target).has(nextSid)) return { ok: false, reason: "codebuddy native session belongs to another member" };
             if (transaction.nextSid && transaction.nextSid !== nextSid) return { ok: false, reason: "codebuddy native session changed after clear confirmation" };
             transaction = { ...transaction, nextSid };
             submitted(transaction);
@@ -7844,7 +7972,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
           if (!(await sameProcess())) return { ok: false, reason: "CLI process changed during /clear" };
           const current = sessionOnPane(backend.homeDir, pane);
           if (!current || current.sessionId === transaction.sid || current.status !== "idle" || !(await emptyComposer())) continue;
-          if (sidsClaimedByOthers(target).has(current.sessionId)) return { ok: false, reason: "native session identity belongs to another wizard" };
+          if (sidsClaimedByOthers(target).has(current.sessionId)) return { ok: false, reason: "native session identity belongs to another member" };
           if (transaction.nextSid && transaction.nextSid !== current.sessionId) return { ok: false, reason: "Claude native session changed after clear confirmation" };
           transaction = { ...transaction, nextSid: current.sessionId };
           submitted(transaction);
@@ -7925,6 +8053,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       return { attached: list.length > 0, mirrors: list };
     },
     resolveToolDetail,
+    onCardAction,
     hasMirrorTarget: (principal) => {
       if (byTarget.has(principal)) return true;
       // 出生中 (newSession / clone 还没 attach): 已经有一个在路上了, 问的人别再起第二个 ——
@@ -8164,14 +8293,14 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         sessionId: sid, eventId: opts?.eventId, jsonlPath: a.jsonlPath, tmuxTarget: a.tmuxPane, freshSpawn: fresh,
         physicalGuard: opts?.handoff ? async (phase) => { const ok = permission() && await verifyClearInput(target, opts.handoff!, phase, permission) && permission(); if (!ok) pinRejected = true; return ok; } : undefined,
         requireIdle: opts?.requireIdle ? () => idleNow(target) : undefined,
-        // 交给尾巴的是 pre + text: 类公告据此跳过宪章 preamble 里已带的行 (斜杠判定不变, 见 noticeSuffixFor)。
+        // 交给尾巴的是 pre + text: 领主公告据此跳过宪章 preamble 里已带的行 (斜杠判定不变, 见 noticeSuffixFor)。
         prepareText: () => (full = pre + text + renderTail(envelope, noticeSuffixFor(target, pre + text, opts?.tail?.via, opts?.tail?.lead))),
         beforeInput,
       });
       if (pinRejected) return { ...r, ok: false, retryable: false, reason: "handoff process/session or continuation authority changed at physical input; carry withheld" };
       // 带进去的宪章随这一条落定; 失败可重试 (r.ok=false) 的不清 —— 重投的下一条接着带。
       if (r.ok) setCharterPending(a, undefined);
-      // 要确认才推进的提示 (类公告游标) 按真正贴进去的整段推进; 失败的这一次下次照挂。
+      // 要确认才推进的提示 (领主公告游标) 按真正贴进去的整段推进; 失败的这一次下次照挂。
       if (r.ok) noticeCommitFor(target, full);
       if (r.ok && a.tmuxPane && permitted()) {
         if (preClearBaseline) {
@@ -8286,7 +8415,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       const ps = await psSnap();
       const bornBeforeUs = (pid: string): boolean => (ps.etimes.get(Number(pid)) ?? 0) > process.uptime();
       const doomed = snap.stdout.split("\n").filter(Boolean).map((l) => l.split("\t"))
-        .filter(([, session, win = "", pid = ""]) => session === cfg.wrc.tmuxPrefix && want.has(win) && bornBeforeUs(pid))
+        .filter(([, session, win = "", pid = ""]) => isOurTmuxSession(cfg, session ?? "") && want.has(win) && bornBeforeUs(pid))
         .map(([pane = ""]) => pane);
       const killed: string[] = [];
       for (const pane of doomed) {
@@ -8339,7 +8468,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       };
       for (const [pane = "", , session, pid] of rows) {
         // 绑定现查而非用开头的快照: 前面几轮 putDown 的 await 期间别人可能刚 attach 上。
-        if (session !== cfg.wrc.tmuxPrefix || spawningPanes.has(pane) || storeBoundPanes.has(pane) || allTargets().some((t) => paneOf(t) === pane)) continue;
+        if (!isOurTmuxSession(cfg, session ?? "") || spawningPanes.has(pane) || storeBoundPanes.has(pane) || allTargets().some((t) => paneOf(t) === pane)) continue;
         const cliPid = hostedBy(Number(pid) || 0);
         if (!cliPid) continue;
         // 宽限按 CLI 进程年龄, 不按 window_activity: TUI 重绘会让它永远「刚动过」。
@@ -8411,10 +8540,10 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       if (!(await tmuxPaneAlive(pane))) return { ok: false, reason: "tmux pane no longer alive — the session needs /new or a respawn" };
       // Only clients already attached to the pane's OWN session are candidates:
       // switching a client that sits on an unrelated session would yank the
-      // user's other terminal window into wezard. Most-recently-active wins —
+      // user's other terminal window into corps. Most-recently-active wins —
       // switch-client with no -c is ambiguous under multiple clients.
       const s = await runTmux(["display-message", "-p", "-t", pane, "#{session_name}"]);
-      const sess = s.stdout.trim() || cfg.wrc.tmuxPrefix;
+      const sess = s.stdout.trim() || tmuxSessionOf(cfg);
       const clients = await runTmux(["list-clients", "-t", sess, "-F", "#{client_activity} #{client_name}"]);
       const best = clients.stdout.split("\n").filter(Boolean)
         .map((l) => { const i = l.indexOf(" "); return { act: Number(l.slice(0, i)), name: l.slice(i + 1) }; })
@@ -8507,7 +8636,10 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       const a = byTarget.get(target);
       return a?.channel ?? baseOfKey(target);
     },
-    dispatch: async ({ principal, text, images, frame, streamId, channel, speaker, eventId, guard, onSubmitted }) => {
+    dispatch: async ({ principal, text, images, frame, streamId, handle, channel, speaker, eventId, guard, onSubmitted }) => {
+      // 这句人话说在哪个 room、用哪个入站句柄开占位 / 回话 (句柄缺省由帧现推)。
+      const inRoom = roomOfPrincipal(channel ?? principal);
+      const inbound = handle;
       // Route by inbound principal — the WeCom chat the user just messaged us
       // from is the same string we registered as `target` on attach. After a
       // daemon reload the in-memory map is empty; restore from the persisted
@@ -8515,16 +8647,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       // claude session instead of getting "not attached".
       const a = await boundOrRestored(principal);
       if (!a) {
-        try {
-          await client.replyStream(
-            frame,
-            streamId,
-            withTagHeader(principal, "[wezard] 本聊天还没有会话 — 发 `/new` 开一个"),
-            true,
-          );
-        } catch {
-          /* ignore */
-        }
+        await replyOnInbound(inbound, inRoom, withTagHeader(principal, "[corps] 本聊天还没有会话 — 发 `/new` 开一个"));
         return;
       }
       // 人说的普通消息不再问「你现在忙不忙」: 忙就贴进去, 顺序交给 CLI 自己的输入队列 ——
@@ -8573,7 +8696,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         // The wizard's global name is the tmux window name (matches /new).
         const r = await newSession(a.target, displayName(a.target) || a.target);
         if (!r.ok) {
-          try { await client.replyStream(frame, streamId, withTagHeader(a.target, `[mirror] 切换失败: ${r.reason ?? "unknown"}`), true); } catch { /* ignore */ }
+          await replyOnInbound(inbound, inRoom, withTagHeader(a.target, `[mirror] 切换失败: ${r.reason ?? "unknown"}`));
         }
         return;
       }
@@ -8632,7 +8755,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         // 挂 loading 气泡并起新 turn —— 上一 turn 若还在跑, startBriefTurn 内部
         // 会立刻把它收掉 (对话边界策略), 本轮直接成为活跃 turn。
         // 后续 onItem 走 handleBriefItem, 不再走 stream / defer 路径。
-        await startBriefTurn(a, frame, streamId, isSlash, effText, channel ?? baseOfKey(principal), speaker, eventId);
+        await startBriefTurn(a, inbound, inRoom, isSlash, effText, channel ?? baseOfKey(principal), speaker, eventId);
       } else if (!armMigration && !eagerOpen) {
         enterDeferred(a, frame, streamId);
       }
@@ -8802,7 +8925,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
           } else if (armMigration) {
             // /clear path has no live stream — surface failure as a one-shot
             // terse reply ("clean" per project convention).
-            try { await client.replyStream(frame, streamId, withTagHeader(a.target, "clean"), true); } catch { /* ignore */ }
+            await replyOnInbound(inbound, inRoom, withTagHeader(a.target, "clean"));
           } else {
             // Deferred path: tear down outbound, surface error as standalone.
             // promote* may have already cleared the slot if a tail item raced
@@ -8816,7 +8939,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         // Inject "succeeded" but the input box never cleared — the target
         // session may be busy / not consuming input (long task, full context).
         // Hint the user once so a silently-dropped message isn't mistaken for a
-        // wezard bug. Skip on the /clear path (armMigration), which has its
+        // corps bug. Skip on the /clear path (armMigration), which has its
         // own "cleared" feedback below.
         //
         // OFF by default: the clear-check has a structural false-positive (the
@@ -8825,8 +8948,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         // case this fires on essentially every message even though it landed
         // fine — pure noise. A genuinely dropped message still surfaces as the
         // `[mirror] ✗` hard failure above. Opt back in with
-        // WEZARD_WARN_UNCERTAIN_INJECT=1 if you want the (noisy) heads-up.
-        if (r.uncertain && !armMigration && process.env.WEZARD_WARN_UNCERTAIN_INJECT === "1") {
+        // CORPS_WARN_UNCERTAIN_INJECT=1 if you want the (noisy) heads-up.
+        if (r.uncertain && !armMigration && envOf("CORPS_WARN_UNCERTAIN_INJECT") === "1") {
           sendStandalone(a, `[mirror] ⚠️ 消息已发送,但目标会话似乎正忙或未响应(输入框未清空),可能未被处理。可稍后重试,或用 \`/sessions\` 切到其它会话。`);
         }
         // Follow a user-initiated same-dir fork (/clear or manual restart in the
@@ -8851,7 +8974,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         // feedback (the skip-stream path otherwise leaves WeCom silent).
         if (armMigration) {
           // room 口径: 出站门已废, 确认就是一条普通 standalone (裸 "cleared"),
-          // 不再加 [wezard] 前缀 —— 系统行前缀的写法只留 daemon 系统行那一处。
+          // 不再加 [corps] 前缀 —— 系统行前缀的写法只留 daemon 系统行那一处。
           sendStandalone(a, "cleared");
           a.clearRebind = { baseline: preClearBaseline! };
           startMigrationWatcher(a, preClearBaseline!, jsonlIsPostClearChild, 0, true);
@@ -8863,39 +8986,4 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       }));
     },
   };
-};
-
-const TOOL_DETAIL_PREFIX_EXT = "TOOL_DETAIL|";
-
-// Install a click-handler for the "查看详情" button. On click, look up the
-// turn's tool entries and push them as standalone markdown messages to the
-// originating chat.
-export const installMirrorEventListener = (
-  client: WSClient,
-  bridge: MirrorBridge,
-  log: Logger,
-): void => {
-  client.on("event.template_card_event", (frame: WsFrame<EventMessageWith<TemplateCardEventData>>) => {
-    const ev = frame.body?.event;
-    const key = ev?.event_key ?? "";
-    if (!key.startsWith(TOOL_DETAIL_PREFIX_EXT)) return;
-    const turnId = key.slice(TOOL_DETAIL_PREFIX_EXT.length);
-    const detail = bridge.resolveToolDetail(turnId);
-    if (!detail) {
-      log.warn({ turnId }, "tool detail expired or unknown");
-      return;
-    }
-    const chatId = stripPrincipalPrefix(detail.target);
-    void (async () => {
-      const n = detail.markdown.length;
-      for (const [i, md] of detail.markdown.entries()) {
-        try {
-          const content = withTagHeader(detail.target, md, n > 1 ? `${i + 1}/${n}` : undefined);
-          await client.sendMessage(chatId, { msgtype: "markdown", markdown: { content } });
-        } catch (e) {
-          log.warn({ err: (e as Error).message, turnId }, "tool detail push failed");
-        }
-      }
-    })();
-  });
 };

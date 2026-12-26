@@ -17,12 +17,12 @@ import { paneIdentityMatches, paneReclaimMatches } from "../daemon/mirror-store.
 assert.equal(paneIdentityMatches({}, undefined), true, "老记录无身份字段 → 通过 (仅凭 pane id)");
 assert.equal(paneIdentityMatches({}, { window: "w", pid: "1" }), true, "老记录 + 有 meta → 通过");
 // 存了身份: 必须窗口名与 pid 都对上。
-const rec = { tmuxWindow: "wezard-alice", tmuxPid: "4242" };
-assert.equal(paneIdentityMatches(rec, { window: "wezard-alice", pid: "4242" }), true, "窗口名+pid 都对上 → 通过");
-assert.equal(paneIdentityMatches(rec, { window: "wezard-bob", pid: "4242" }), false, "窗口名对不上 (id 被重发号) → 拒");
-assert.equal(paneIdentityMatches(rec, { window: "wezard-alice", pid: "9999" }), false, "pid 对不上 → 拒");
+const rec = { tmuxWindow: "corps-alice", tmuxPid: "4242" };
+assert.equal(paneIdentityMatches(rec, { window: "corps-alice", pid: "4242" }), true, "窗口名+pid 都对上 → 通过");
+assert.equal(paneIdentityMatches(rec, { window: "corps-bob", pid: "4242" }), false, "窗口名对不上 (id 被重发号) → 拒");
+assert.equal(paneIdentityMatches(rec, { window: "corps-alice", pid: "9999" }), false, "pid 对不上 → 拒");
 assert.equal(paneIdentityMatches(rec, undefined), false, "问不出 meta → 拒 (不猜)");
-assert.equal(paneIdentityMatches({ tmuxWindow: "wezard-alice" }, { window: "wezard-alice", pid: "" }), true,
+assert.equal(paneIdentityMatches({ tmuxWindow: "corps-alice" }, { window: "corps-alice", pid: "" }), true,
   "只存了窗口名: 只核窗口名");
 assert.equal(paneIdentityMatches({ tmuxPid: "4242" }, { window: "", pid: "4242" }), true, "只存了 pid: 只核 pid");
 
@@ -58,6 +58,9 @@ const restore = (() => {
 assert.ok(!restore.includes("latestJsonlForCwd"), "restore 段不再 heal (latestJsonlForCwd 已退出 restore)");
 assert.ok(!restore.includes("healed to latest unclaimed"), "不再有「认领目录里最新会话」的日志");
 assert.ok(!restore.includes("deps.store.drop(principal)"), "丢失时不再悄悄丢绑定 (静默新开)");
+// 唯一的口子: 一次性的新群引导化身 (没有上下文可保), 由 releaseLostGuide 放掉, 其余化身仍 fail-visible。
+assert.ok(restore.includes("releaseLostGuide(principal, rec)"), "引导化身丢会话 → 放掉绑定, 由 guideGate 起新引导");
+assert.equal(src.split("deps.store.drop(principal)").length - 1, 1, "restore 路径上只有引导化身那一处 drop");
 assert.ok(restore.includes("keeping binding, resume will fail visibly"), "pane 没了 + transcript 没了 → 保留绑定, --resume 由 CLI 报错");
 assert.ok(restore.includes("notifySessionLost(restored)"), "懒恢复时发人可见的丢失提示");
 assert.ok(src.includes("mirror-lost-notices.json"), "丢失提示按 (target,sid) 去重 (state 文件)");

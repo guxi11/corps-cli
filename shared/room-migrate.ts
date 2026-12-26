@@ -8,6 +8,7 @@
 // 迁进来的两类「还欠着」的行 (未结路由 / queued 事件) 被刻意写成 origin inbound / tool:
 // 它们不是历史, 得开 duty 让人还; 而 origin migrate 的历史行既不开 duty, 也不回镜进企微
 // (mirrors() 的两条排除)。人话那条也不镜像 —— 人当时就在群里看见了自己那句。
+import { isSystemAuthor } from "./brand-ids.js";
 import { createHash } from "node:crypto";
 import type { ChatLine } from "./chat-record.js";
 import type { LegacyRoute } from "./legacy-routes.js";
@@ -89,7 +90,7 @@ export interface StoredEvent {
 export interface MigrateSources {
   now: number;
   wizards: readonly WizardSnap[];
-  /** config chatPolicy[chat].steward —— 绑定管家的 wizard 身份名 (裸名)。 */
+  /** config chatPolicy[chat].steward —— 绑定领主的 wizard 身份名 (裸名)。 */
   stewardOf?: (chat: string) => string | undefined;
   chats: readonly ChatSnap[];
   members: readonly MemberSnap[];
@@ -192,14 +193,14 @@ interface LineDraft {
 /** 作者的发言依据: 人 = human, daemon = daemon, wizard 记 member (当时能说就说明当时是成员)。 */
 const speakOf = (who: Who): SpeakBasis => (who.kind === "human" ? "human" : who.kind === "daemon" ? "daemon" : "member");
 
-/** 老记录的一行 → 作者。人 = userid; wizard = 名字查名册; wezard / 空 = daemon。 */
+/** 老记录的一行 → 作者。人 = userid; wizard = 名字查名册; corps / 空 = daemon。 */
 const authorOfLine = (
   l: ChatLine,
   uidByName: (name: string | undefined) => string | undefined,
   unknown: Set<string>,
 ): Who => {
   const raw = typeof l.author === "string" ? l.author : "";
-  if (!raw || raw === "wezard" || l.kind === "system") return DAEMON;
+  if (!raw || isSystemAuthor(raw) || l.kind === "system") return DAEMON;
   if (l.kind === "human") return humanWho(raw);
   const uid = uidByName(raw);
   if (uid) return wizardWho(uid);
@@ -328,7 +329,7 @@ export const migrateRooms = (src: MigrateSources): MigratePlan => {
       .filter((m) => m.chat === chat)
       .sort((a, b) => (a.since ?? 0) - (b.since ?? 0) || (a.target < b.target ? -1 : a.target > b.target ? 1 : 0));
 
-  /** 管家的记录: 配置里的身份名 → 名册 (优先本群那条, 再取出生最新); 没配就取本群的默认会话。 */
+  /** 领主的记录: 配置里的身份名 → 名册 (优先本群那条, 再取出生最新); 没配就取本群的默认会话。 */
   const founderOf = (chat: string): string | undefined => {
     const want = nameKeyOf(src.stewardOf?.(chat));
     if (want) {
@@ -386,7 +387,7 @@ export const migrateRooms = (src: MigrateSources): MigratePlan => {
       emit(o, { op: "seen", at: now, room: chat, who, seq });
       report.seen += 1;
     }
-    // 没有老游标的人 (管家 / 近 7 天才进来的 / 老表里缺这一行) 不该被整段历史重新喂一遍:
+    // 没有老游标的人 (领主 / 近 7 天才进来的 / 老表里缺这一行) 不该被整段历史重新喂一遍:
     // 迁进来的历史到此刻为止都算读过。有游标的照它映射 —— 当时没读完的照旧没读完。
     // 界线是「历史最后一条的 seq」而不是 room 的当前 seq: 未结路由 / queued 事件写在历史之后,
     // 对谁都得是未读 (二跑时账本里已经有它们, 拿当前 seq 当界线会把人推过它们)。
@@ -527,7 +528,7 @@ export const renderReport = (r: MigrateReport): string => {
   const lines = [
     "room " + r.rooms + " 个 (新建 " + r.newRooms + ") · 本次写入 " + r.writes + " 行" + (r.duplicate ? " · 已迁过跳过 " + r.duplicate : ""),
     "join " + r.joins + " · 历史 " + r.history + " · 游标 " + r.seen,
-    "未结路由: 群 " + r.routes.chat + " · wizard " + r.routes.wizard,
+    "未结路由: 群 " + r.routes.chat + " · 成员 " + r.routes.wizard,
     "message-events: uncertain " + r.events.uncertain + " (归档) · queued 人话 " + r.events.queuedHuman + " · queued 派活 " + r.events.queuedPeer + " · 其余跳过 " + r.events.skipped,
   ];
   if (r.ambiguousKind.length) lines.push("传输分不出、按 wecom-group 处理: " + r.ambiguousKind.join(", "));

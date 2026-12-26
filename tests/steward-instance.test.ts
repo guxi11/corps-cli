@@ -1,4 +1,4 @@
-// 同一个管家类在不同 room 里要用不同的实例 (人 2026-11-23: 「不同的 room 要用不同的实例」)。
+// 同一个领主类在不同 room 里要用不同的实例 (人 2026-11-23: 「不同的 room 要用不同的实例」)。
 //   ① 目录命中类 → 绑**类名** (不是锚点实例名);
 //   ② 落定按本 room 解析化身: 没有就领号新开, 同一个 room 不重复领号;
 //   ③ 人给实例名 / 类名 → 都落类名;
@@ -72,9 +72,9 @@ const srcOf = (dir: string) => { const p = join(dir, "config.jsonc"); writeFileS
   // 完成确认要分清「本 room 新建的实例」与「本 room 已有的实例」—— 人 2026-11-23 看到「已有的 .X」
   // 以为绑的是别处那个实例。
   assert.equal(b1.instanceOpened, true, "本 room 新领号 = 新建");
-  assert.match(renderOnboardingDone(b1), /\.OliveBrown-2 \(\.OliveBrown 类在本群新建的实例\)/, "完成确认说新建");
+  assert.match(renderOnboardingDone(b1), /\.OliveBrown-2 \(\.OliveBrown 领主在本群新建的分身\)/, "完成确认说新建");
   assert.equal(b1again.instanceOpened, undefined, "本 room 本来就有 → 不是新建");
-  assert.match(renderOnboardingDone(b1again), /已有的实例/, "完成确认说已有的");
+  assert.match(renderOnboardingDone(b1again), /已有的分身/, "完成确认说已有的");
   assert.equal(classes.get("chat:wrD")!.nextOrdinal, 4, "只领了 2 / 3 两个号");
 
   // ③ 人给实例名 / 类名 → 都落类名。
@@ -175,7 +175,61 @@ const srcOf = (dir: string) => { const p = join(dir, "config.jsonc"); writeFileS
   assert.equal(dhtpm.members.has(whoKey(S1)), true);
 }
 
-// ── ⑤ 有记录没 pane 的管家实例: boot 兜底只收「记录在、pane 没有」的那个 ─────
+// ── ④b 外来分身是人 / 成员明确邀请、点名入座的: 自愈不踢、也不补本 room 分身 ──────────
+// 线上事故: 话题 room 里人邀请进来的 lisct-1 被 boot 自愈当成「别的 room 的坏数据」踢走。判据是入座方式 ——
+// 只有 daemon 自己落的座 (by=daemon 的 invite / founder, 旧 bind-existing 的写法) 才是坏数据。
+{
+  const dir = dirOf("repair-keep");
+  const cfg = cfgOf(dir);
+  const src = srcOf(dir);
+  const classes = loadClassStore(join(dir, "classes.json"));
+  const store = loadWizardStore(join(dir, "wizards.json"), () => undefined, classes);
+  const ws = join(dir, "lisct");
+  mkdirSync(ws, { recursive: true });
+  classes.create({ id: "chat:wrL", name: "lisct", role: "steward", workspace: ws, nextOrdinal: 2 });
+  store.upsert("chat:wrL", { identity: "chat:wrL", ordinal: 1, name: "lisct-1", kind: "steward", workspace: ws });   // 别的 room 的分身
+  const FOREIGN = W(store.get("chat:wrL")!.uid!);
+  const HUMAN = H("alice");
+  const OTHER = W(uid(7));
+  cfg.wrc.channel.steward = { wrCH: "lisct" };
+  const writes: Array<{ room: string; ops: unknown[] }> = [];
+  const runOn = (r: RoomState) => repairStewardInstances({
+    store, rooms: [r.id], stateOf: () => r,
+    write: (room, ops) => { writes.push({ room, ops }); for (const o of ops) applyOp(r, o); },
+    rewriteBindings: (aliases) => rewriteStewardBindings(cfg, src, aliases),
+    boundClassOf: () => classes.byName("lisct")?.id ?? "",
+    now: () => 5_000,
+  });
+  const seated = (via: "invite" | "mention" | "approve" | "spawn", by: ReturnType<typeof W> | ReturnType<typeof H>): RoomState => {
+    const r = mkRoom("chat:wrCH", [OTHER]);
+    applyOp(r, { op: "join", at: 2_000, room: r.id, who: FOREIGN, ord: r.nextOrd, via, by });
+    return r;
+  };
+  for (const [label, r] of [
+    ["人邀请 (by=human, via=invite)", seated("invite", HUMAN)],
+    ["成员邀请 (by=wizard, via=invite)", seated("invite", OTHER)],
+    ["人点名入座 (via=mention)", seated("mention", HUMAN)],
+    ["批准入座 (via=approve)", seated("approve", HUMAN)],
+  ] as const) {
+    const res = runOn(r);
+    assert.equal(r.members.has(whoKey(FOREIGN)), true, `${label}: 外来分身不被踢`);
+    assert.deepEqual(res.left, [], `${label}: 没有 left`);
+    assert.deepEqual(res.joined, [], `${label}: 不补本 room 的分身`);
+    assert.equal(res.rooms, 0, `${label}: 不写 room`);
+  }
+  assert.equal(writes.length, 0, "四种明确入座一次写入都没有");
+  assert.equal(classes.get("chat:wrL")!.nextOrdinal, 2, "没有领新号");
+  // 对照: 同一个外来分身若是 daemon 自己落的座 (旧 bind-existing 的 invite / founder), 照旧被修。
+  for (const via of ["invite", "founder"] as const) {
+    const r = mkRoom("chat:wrCH", [OTHER]);
+    applyOp(r, { op: "join", at: 2_000, room: r.id, who: FOREIGN, ord: r.nextOrd, via, by: DAEMON });
+    const res = runOn(r);
+    assert.equal(r.members.has(whoKey(FOREIGN)), false, `旧坏数据 (by=daemon, via=${via}) 仍被请出去`);
+    assert.equal(res.joined.length, 1, `旧坏数据 (via=${via}) 换成本 room 的分身`);
+  }
+}
+
+// ── ⑤ 有记录没 pane 的领主实例: boot 兜底只收「记录在、pane 没有」的那个 ─────
 {
   const dir = dirOf("spawn");
   const classes = loadClassStore(join(dir, "classes.json"));

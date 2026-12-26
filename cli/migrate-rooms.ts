@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 迁移入口 (契约 §6): 只读源, 写 <stateDir>/rooms/*.jsonl 与 rooms/_archive/ —— 原文件一个字不改。
-//   node dist/cli/migrate-rooms.js [--dry-run] [--home <dir>]       缺省 home = ~/.wezard
+//   node dist/cli/migrate-rooms.js [--dry-run] [--home <dir>]       缺省 home = ~/.corps
 //
 // 账本目录与 daemon 同一处推导 (shared/room.ts roomsDirOf + loadConfig().daemon.stateDir);
 // --home 只挪旧源 (wizards.json / routes.jsonl / state/...), 不挪账本 —— 2026-11-19 切换
@@ -16,6 +16,7 @@ import type { ChatLine } from "../shared/chat-record.js";
 import { loadConfig } from "../shared/config.js";
 import { unsettledRoutes } from "../shared/legacy-routes.js";
 import { expandHome } from "../shared/paths.js";
+import { homeDir } from "../shared/home.js";
 import { roomsDirOf, type RoomOp } from "../shared/room.js";
 import {
   migrateRooms, renderReport,
@@ -101,20 +102,20 @@ const configSteward = (): ((chat: string) => string | undefined) => {
   try {
     policy = loadConfig().config.chatPolicy;
   } catch {
-    // 没配置 / 配坏了: 那就没有管家绑定, founder 退回「本群的默认会话」。
+    // 没配置 / 配坏了: 那就没有领主绑定, founder 退回「本群的默认会话」。
   }
   return (chat) => policy[chat]?.steward;
 };
 
 export interface MigrateOptions {
-  /** wezard 的 home (缺省 ~/.wezard): 旧源 (wizards.json / routes.jsonl / state/…) 的根。 */
+  /** corps 的 home (缺省 ~/.corps): 旧源 (wizards.json / routes.jsonl / state/…) 的根。 */
   home: string;
   /** 账本基目录: 迁移写 <stateDir>/rooms。缺省 = loadConfig().daemon.stateDir —— daemon 读哪儿迁移就写哪儿,
    *  两边是同一个 roomsDirOf 推导 (tests/room-ledger-dir.test.ts 钉住)。测试注入指向自己的临时目录。 */
   stateDir?: string;
   dryRun?: boolean;
   now?: number;
-  /** 测试注入; 缺省从 loadConfig() 的 chatPolicy 读绑定管家。 */
+  /** 测试注入; 缺省从 loadConfig() 的 chatPolicy 读绑定领主。 */
   stewardOf?: (chat: string) => string | undefined;
 }
 
@@ -172,7 +173,7 @@ export const main = (argv: readonly string[] = process.argv.slice(2)): void => {
   // 只认 --dry-run / --home <dir>; 其余参数 (含 --help) 一律拒, 免得误敲一个参数就真写账本。
   const bad = argv.filter((a, i) => a !== "--dry-run" && a !== "--home" && argv[i - 1] !== "--home");
   if (bad.length) throw new Error("不认识的参数 " + bad.join(" ") + " —— 用法: migrate-rooms [--dry-run] [--home <dir>] (不带 --dry-run 会真写配置 stateDir 下的 rooms)");
-  const home = expandHome(flagValue(argv, "--home") ?? "~/.wezard");
+  const home = expandHome(flagValue(argv, "--home") ?? homeDir());
   const dryRun = argv.includes("--dry-run");
   const out = runMigrate({ home, dryRun });
   console.log(renderReport(out.plan.report));
@@ -187,7 +188,7 @@ if (entry && pathToFileURL(entry).href === import.meta.url) {
     main();
   } catch (e) {
     // eslint-disable-next-line no-console
-    console.error("[wezard] migrate-rooms: " + (e as Error).message);
+    console.error("[corps] migrate-rooms: " + (e as Error).message);
     process.exit(1);
   }
 }
