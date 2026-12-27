@@ -1228,7 +1228,7 @@ export const renderCharter = (a: CharterArgs): string => {
     bullet([
       "`wizard_roster` 找人: 谁在、在哪、忙不忙 (带条件收窄, 别拉全表)",
       "`delegate` 派一件活: daemon 选人并投成 chat_ask · `route_candidates` 只看证据",
-      "`chat_ask` 开一条 duty (对方只能 chat_reply 交代) · `chat_reply` 交代 / 关账 · `chat_say` 只说一句",
+      "`chat_ask` 开一条 duty (对方只能 chat_reply 交代) · `chat_reply` 交代 / 关账 · `chat_say` 只说一句 —— 参数名别串: chat_ask / chat_say / chat_reply 的正文叫 `text`, 而 `delegate` / `spawn_wizard` / `clone_wizard` 的正文叫 `task`; 收件人都是 `to` (名字或名字数组, 直接传数组, 别传 JSON 字符串), 不是 room",
       "`notify` 说进别的 room 给人看, 不唤醒谁 · `send_file` 发文件 (`re` 只挂线程)",
       "`room_open` 开跟进 room (给 `title`) · `room_members` / `room_read` / `room_watch` (订阅: 每条人话花一轮) · `room_invite` / `room_join` / `room_approve` / `room_leave` 管成员 · `room_name` 起名 / 公告 (名字只是别名, 寻址用 id)",
       "`room_duty_cancel` 收掉卡死的账 (处理人已结束 / 逾期过 groupMin; 提问者 / host / 人) —— 别直写 state/rooms",

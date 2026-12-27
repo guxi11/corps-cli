@@ -19,6 +19,7 @@ import { EFFORTS } from "../shared/effort.js";
 import { TIERS } from "../shared/config.js";
 import { PlanInputSchema, PlanUpdateSchema } from "../shared/plan.js";
 import { present, recovery } from "./output.js";
+import { askText, listArg, withNote } from "./args.js";
 import { envOf } from "../shared/home.js";
 import { MCP_SERVER } from "../shared/brand-ids.js";
 
@@ -120,6 +121,13 @@ const daemonGet = async (path: string): Promise<DaemonReply> => asReply(await da
 // is nested rather than spread at the top level.
 const unwrap = (name: string, { j, status }: DaemonReply, pick?: (j: Record<string, unknown>) => unknown, input?: Record<string, unknown>) =>
   j.ok ? ok(present(name, pick ? pick(j) : j, input)) : fail(`${name} failed: ${(j.reason ?? j.error ?? `http ${status}`) as string}${Object.keys(recovery(j)).length ? `\n${JSON.stringify(recovery(j))}` : ""}`);
+
+/** `unwrap` 的带 note 版: 入参被宽容整形过 (别名 / JSON 字符串数组) 时, 回包多一句 `note` 告诉模型下次怎么写。失败路径不变。 */
+const unwrapNoted = (name: string, r: DaemonReply, notes: readonly (string | undefined)[]) => {
+  const note = notes.filter((n): n is string => !!n).join(" ");
+  return r.j.ok && note ? ok(withNote(present(name, r.j), note)) : unwrap(name, r);
+};
+const UNPACKED_NOTE = (param: string): string => `\`${param}\` 收到的是 JSON 字符串形式的数组, 已按数组收下; 下次直接传数组。`;
 
 // 读侧工具 (名册 / 对话 / 聊天记录) 的回执是守护进程排好的**文本**, 原样交出去:
 // 这些东西是给模型读的, 包一层 json 只是让它为字段名和转义的换行多付 token。
@@ -380,17 +388,19 @@ export const createCorpsServer = (): McpServer => {
       inputSchema: currentAddressSchema({
         room: z.string().optional().describe(ROOM_DOC),
         text: z.string().describe("要说的话 (markdown)"),
-        to: z.array(z.string()).optional().describe(TO_DOC),
+        to: z.union([z.string(), z.array(z.string())]).optional().describe(TO_DOC),
         interrupt: z.boolean().optional().describe(INTERRUPT_DOC),
       }),
     },
-    async ({ room, text, to, interrupt }) =>
-      unwrap("chat_say", await daemonPost("/room/say", {
+    async ({ room, text, to, interrupt }) => {
+      const names = listArg(to);
+      return unwrapNoted("chat_say", await daemonPost("/room/say", {
         ...(room ? { room } : {}),
         text,
-        ...(to?.length ? { to } : {}),
+        ...(names?.list.length ? { to: names.list } : {}),
         ...(interrupt ? { interrupt: true } : {}),
-      })),
+      }), [names?.unpacked ? UNPACKED_NOTE("to") : undefined]);
+    },
   );
   server.registerTool(
     "chat_ask",
@@ -401,7 +411,8 @@ export const createCorpsServer = (): McpServer => {
       inputSchema: currentAddressSchema({
         room: z.string().optional().describe(ROOM_DOC),
         to: z.union([z.string(), z.array(z.string())]).describe(TO_DOC),
-        text: z.string().describe("这件活 / 这一问的正文。写清目标、交付与验收; 对方看不到你这一轮的上下文 —— 但它和你在同一个 room 时人说过的原话它看得到, 别复述 (要指就写那条消息 id); 只有它看不到那条话 (dm / adhoc / 不在那个 room) 才带原话。"),
+        text: z.string().optional().describe("(必填) 这件活 / 这一问的正文。写清目标、交付与验收; 对方看不到你这一轮的上下文 —— 但它和你在同一个 room 时人说过的原话它看得到, 别复述 (要指就写那条消息 id); 只有它看不到那条话 (dm / adhoc / 不在那个 room) 才带原话。"),
+        task: z.string().optional().describe("`text` 的别名 (delegate / spawn_wizard / clone_wizard 管正文叫 task); 请写 text。"),
         kind: z.enum(["ask", "task"]).optional().describe(ASK_KIND_DOC),
         after: z.array(z.string()).describe("前置: 这些消息 id 的 duty 全部 done 之前不唤醒它 (跨 room 也行)。省略 = 无前置。").optional(),
         for: z.string().optional().describe(FOR_DOC),
@@ -409,17 +420,21 @@ export const createCorpsServer = (): McpServer => {
         interrupt: z.boolean().optional().describe(INTERRUPT_DOC),
       }),
     },
-    async ({ room, to, text, kind, after, for: lineage, planId, interrupt }) =>
-      unwrap("chat_ask", await daemonPost("/room/ask", {
+    async ({ room, to, text, task, kind, after, for: lineage, planId, interrupt }) => {
+      const body = askText({ text, task });
+      if (!body.ok) return fail(`chat_ask failed: ${body.error}`);
+      const names = listArg(to)!;
+      return unwrapNoted("chat_ask", await daemonPost("/room/ask", {
         ...(room ? { room } : {}),
-        to: Array.isArray(to) ? to : [to],
-        text,
+        to: names.list,
+        text: body.text,
         ...(kind ? { kind } : {}),
         ...(after?.length ? { after } : {}),
         ...(lineage ? { for: lineage } : {}),
         ...(planId ? { planId } : {}),
         ...(interrupt ? { interrupt: true } : {}),
-      })),
+      }), [body.note, names.unpacked ? UNPACKED_NOTE("to") : undefined]);
+    },
   );
   server.registerTool(
     "chat_reply",
@@ -434,12 +449,14 @@ export const createCorpsServer = (): McpServer => {
         status: z.enum(["done", "need", "progress", "passed", "canceled"]).optional().describe(STATUS_DOC),
       }),
     },
-    async ({ re, text, status }) =>
-      unwrap("chat_reply", await daemonPost("/room/reply", {
-        re: Array.isArray(re) ? re : [re],
+    async ({ re, text, status }) => {
+      const ids = listArg(re)!;
+      return unwrapNoted("chat_reply", await daemonPost("/room/reply", {
+        re: ids.list,
         ...(text !== undefined ? { text } : {}),
         ...(status ? { status } : {}),
-      })),
+      }), [ids.unpacked ? UNPACKED_NOTE("re") : undefined]);
+    },
   );
 
   server.registerTool(
