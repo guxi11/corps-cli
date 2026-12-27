@@ -456,7 +456,7 @@ export interface MirrorBridge {
   /** Ready to take a new turn: its last turn has ended and it isn't parked on an
    *  approval prompt. Registry-first, pane as fallback. True for dead panes. */
   idleNow: (target: string) => Promise<boolean>;
-  /** 这个 target 现在有没有活着的 pane。冷 (没绑定 / pane 已死) = false —— 那不是一个
+  /** 这个 target 现在有没有活着的 pane。冷 (没绑定 / pane 已死 / 前台只剩 shell) = false —— 那不是一个
    *  「忙」的会话, injectText 会为它重生; room hub 靠这条区分「等它闲」与「直接贴 (会重生)」。 */
   paneAliveFor: (target: string) => Promise<boolean>;
   /** 此刻停在审批卡 / 本地弹窗上 (注册表说闲、transcript 悬着工具调用)。认不得的后端 = false。 */
@@ -4424,9 +4424,12 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     return true;
   };
 
+  // 前台是 shell = 里面的 CLI 已经退出 (被 earlyoom SIGTERM / 崩了 / 人 exit): 与 pane 已死同样是冷会话。
+  // 只看 tmux 存活会把它当「活 pane 忙着」—— idleNow 认不出输入框恒为否, room 泵永远「目标忙, 等它这一轮结束」
+  // 而不去 --resume 重生 (loop-3 事故: 12-27 12:37 CLI 被杀, 人的话投进去后再没人回, 后续投递全卡在判忙)。
   const paneAliveFor = async (target: string): Promise<boolean> => {
     const pane = paneOf(target);
-    return !!pane && (await tmuxPaneAlive(pane));
+    return !!pane && (await tmuxPaneAlive(pane)) && !(await paneRunsShell(pane));
   };
 
   // 等到它闲下来, 事件驱动: 注册表目录一有写入就重判, 翻成 idle 的那一刻即返回。
