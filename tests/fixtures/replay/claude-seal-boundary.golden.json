@@ -1,0 +1,141 @@
+{
+  "outbound": [
+    {
+      "t": 0,
+      "op": "placeholder.open",
+      "inbound": "IN1",
+      "md": "…"
+    },
+    {
+      "t": 3000,
+      "op": "placeholder.open",
+      "inbound": "IN2",
+      "md": "…"
+    },
+    {
+      "t": 350000,
+      "op": "placeholder.cover",
+      "h": "H1",
+      "md": "…"
+    },
+    {
+      "t": 353000,
+      "op": "placeholder.cover",
+      "h": "H2",
+      "md": "…"
+    }
+  ],
+  "records": [
+    {
+      "kind": "turn",
+      "id": "T1",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-000000000003",
+      "cli": "claude",
+      "cwd": "/work/proj-a",
+      "userQuery": "HUMAN-TEXT-A",
+      "createdAt": 0,
+      "channel": "chat:wrOTHER",
+      "speaker": "user:user-1",
+      "updatedAt": 5000,
+      "closed": true,
+      "items": [
+        {
+          "t": "text",
+          "body": "NARRATION-A",
+          "ts": 3000,
+          "final": true
+        },
+        {
+          "t": "tool_use",
+          "toolUseId": "toolu-1",
+          "toolName": "Bash",
+          "toolInput": {
+            "command": "CMD-A"
+          },
+          "ts": 3000
+        },
+        {
+          "t": "tool_result",
+          "toolUseId": "toolu-1",
+          "body": "RESULT-A",
+          "ts": 5000
+        }
+      ],
+      "model": "model-a",
+      "usage": {
+        "input": 10,
+        "output": 5,
+        "cacheRead": 100,
+        "cacheWrite": 0,
+        "serviceTier": "standard",
+        "calls": 1,
+        "ctxPeak": 110,
+        "ctxFirst": 110,
+        "ctxLast": 110
+      },
+      "usageMsgIds": [
+        "msg-1"
+      ]
+    },
+    {
+      "kind": "tool",
+      "id": "toolu-1",
+      "toolName": "Bash",
+      "toolInput": {
+        "command": "CMD-A"
+      },
+      "sessionId": "00000000-0000-4000-8000-000000000003",
+      "target": "chat:wrREPLAY",
+      "createdAt": 3000,
+      "toolResult": "RESULT-A",
+      "resultAt": 5000
+    },
+    {
+      "kind": "turn",
+      "id": "T2",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-000000000003",
+      "cli": "claude",
+      "cwd": "/work/proj-a",
+      "userQuery": "HUMAN-TEXT-B\n<system-reminder corps=\"envelope\" kind=\"task\" from=\"sched-1\" scope=\"public\" chat-key=\"chat:wrREPLAY\" msg=\"EV-B\">\n</system-reminder>",
+      "createdAt": 3000,
+      "channel": "chat:wrREPLAY",
+      "eventId": "EV-B",
+      "updatedAt": 7000,
+      "closed": true,
+      "items": [
+        {
+          "t": "text",
+          "body": "FINAL-TEXT-B",
+          "ts": 7000,
+          "final": true
+        }
+      ],
+      "model": "model-a",
+      "usage": {
+        "input": 10,
+        "output": 5,
+        "cacheRead": 100,
+        "cacheWrite": 0,
+        "serviceTier": "standard",
+        "calls": 1,
+        "ctxPeak": 110,
+        "ctxFirst": 110,
+        "ctxLast": 110
+      },
+      "usageMsgIds": [
+        "msg-2"
+      ]
+    }
+  ],
+  "snapshots": [],
+  "events": [
+    {
+      "t": 7000,
+      "ev": "onTurnEnd",
+      "target": "chat:wrREPLAY"
+    }
+  ],
+  "wsClient": []
+}

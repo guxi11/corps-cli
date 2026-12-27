@@ -1,0 +1,20 @@
+{"@":"attach","backend":"codebuddy","sid":"00000000-0000-4000-8000-0000000000b1","cwd":"/work/proj-b"}
+{"@":"dispatch","text":"HUMAN-TEXT-1"}
+{"type":"message","role":"user","id":"bu-0001","content":[{"type":"input_text","text":"HUMAN-TEXT-1"}]}
+{"@":"advance","ms":1000}
+{"type":"reasoning","id":"bt-0002","rawContent":[{"type":"reasoning_text","text":"THINKING-1"}],"content":[]}
+{"@":"advance","ms":1000}
+{"@":"note","text":"叙述消息写完 (completed) 紧接着 function_call: 软收口被撤销, 叙述不是终句"}
+{"type":"message","role":"assistant","id":"bm-0003","status":"completed","content":[{"type":"output_text","text":"NARRATION-1"}],"providerData":{"messageId":"bmsg-1","model":"model-b","usage":{"inputTokens":10,"outputTokens":5}}}
+{"type":"function_call","id":"bf-0004","callId":"call-1","name":"Bash","arguments":"{\"command\":\"CMD-1\"}","providerData":{"model":"model-b"}}
+{"@":"advance","ms":1000}
+{"type":"function_call_result","id":"br-0005","callId":"call-1","output":{"type":"text","text":"RESULT-1"}}
+{"@":"advance","ms":1000}
+{"@":"note","text":"终句: completed, 之后静默; 过了软收口静默期 (codebuddy 1s) 才收口"}
+{"type":"message","role":"assistant","id":"bm-0006","status":"completed","content":[{"type":"output_text","text":"FINAL-TEXT-1"}],"providerData":{"messageId":"bmsg-2","model":"model-b","usage":{"inputTokens":10,"outputTokens":5}}}
+{"type":"turn-metrics","id":"bk-0007"}
+{"@":"advance","ms":500}
+{"@":"snap","label":"静默期内 (终句写完 0.5s 后): turn 仍开着"}
+{"@":"advance","ms":2500}
+{"@":"snap","label":"静默期过后: 软收口已收掉 turn"}
+{"@":"advance","ms":360000}

@@ -1,0 +1,180 @@
+{
+  "outbound": [
+    {
+      "t": 0,
+      "op": "placeholder.open",
+      "inbound": "IN1",
+      "md": "…"
+    },
+    {
+      "t": 2000,
+      "op": "placeholder.open",
+      "inbound": "IN2",
+      "md": "…"
+    },
+    {
+      "t": 3500,
+      "op": "placeholder.update",
+      "h": "H1",
+      "md": "shell {\"command\":［\"CMD-A\"］}…"
+    }
+  ],
+  "records": [
+    {
+      "kind": "turn",
+      "id": "T1",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-0000000000c3",
+      "cli": "codex",
+      "cwd": "/work/proj-c",
+      "userQuery": "HUMAN-TEXT-A",
+      "createdAt": 0,
+      "channel": "chat:wrOTHER",
+      "speaker": "user:user-1",
+      "updatedAt": 4000,
+      "closed": true,
+      "items": [
+        {
+          "t": "tool_use",
+          "toolUseId": "call-1",
+          "toolName": "shell",
+          "toolInput": {
+            "command": [
+              "CMD-A"
+            ]
+          },
+          "ts": 2000
+        },
+        {
+          "t": "tool_result",
+          "toolUseId": "call-1",
+          "body": "RESULT-A",
+          "ts": 4000
+        },
+        {
+          "t": "text",
+          "body": "FINAL-TEXT-A",
+          "ts": 4000,
+          "final": true
+        }
+      ],
+      "model": "model-x",
+      "effort": "medium"
+    },
+    {
+      "kind": "tool",
+      "id": "call-1",
+      "toolName": "shell",
+      "toolInput": {
+        "command": [
+          "CMD-A"
+        ]
+      },
+      "sessionId": "00000000-0000-4000-8000-0000000000c3",
+      "target": "chat:wrREPLAY",
+      "createdAt": 2000,
+      "toolResult": "RESULT-A",
+      "resultAt": 4000
+    },
+    {
+      "kind": "turn",
+      "id": "T2",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-0000000000c3",
+      "cli": "codex",
+      "cwd": "/work/proj-c",
+      "userQuery": "HUMAN-TEXT-B",
+      "createdAt": 5500,
+      "channel": "chat:wrREPLAY",
+      "updatedAt": 7000,
+      "closed": true,
+      "items": [
+        {
+          "t": "tool_use",
+          "toolUseId": "call-2",
+          "toolName": "shell",
+          "toolInput": {
+            "command": [
+              "CMD-B"
+            ]
+          },
+          "ts": 6000
+        },
+        {
+          "t": "tool_result",
+          "toolUseId": "call-2",
+          "body": "RESULT-B",
+          "ts": 7000
+        },
+        {
+          "t": "text",
+          "body": "FINAL-TEXT-B",
+          "ts": 7000,
+          "final": true
+        }
+      ]
+    },
+    {
+      "kind": "tool",
+      "id": "call-2",
+      "toolName": "shell",
+      "toolInput": {
+        "command": [
+          "CMD-B"
+        ]
+      },
+      "sessionId": "00000000-0000-4000-8000-0000000000c3",
+      "target": "chat:wrREPLAY",
+      "createdAt": 6000,
+      "toolResult": "RESULT-B",
+      "resultAt": 7000
+    }
+  ],
+  "snapshots": [
+    {
+      "t": 2000,
+      "label": "B 刚排上: A 与 B 的 turn 都在",
+      "turns": [
+        {
+          "id": "T1",
+          "closed": false,
+          "items": 1
+        },
+        {
+          "id": "T2",
+          "closed": false,
+          "items": 0
+        }
+      ]
+    },
+    {
+      "t": 4000,
+      "label": "A 收口后, B 的那一行还没露面",
+      "turns": [
+        {
+          "id": "T1",
+          "closed": true,
+          "items": 3
+        },
+        {
+          "id": "T2",
+          "closed": true,
+          "items": 0
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "t": 4000,
+      "ev": "onTurnEnd",
+      "target": "chat:wrREPLAY"
+    },
+    {
+      "t": 7000,
+      "ev": "onTurnEnd",
+      "target": "chat:wrREPLAY"
+    }
+  ],
+  "wsClient": []
+}

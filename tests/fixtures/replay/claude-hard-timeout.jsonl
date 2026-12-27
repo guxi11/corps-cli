@@ -1,0 +1,14 @@
+{"@":"attach","backend":"claude","sid":"00000000-0000-4000-8000-000000000002","cwd":"/work/proj-a"}
+{"@":"dispatch","text":"HUMAN-TEXT-1"}
+{"type":"user","uuid":"u-0001","isSidechain":false,"timestamp":"2026-01-01T00:00:00.500Z","message":{"role":"user","content":"HUMAN-TEXT-1"}}
+{"@":"advance","ms":1000}
+{"type":"assistant","uuid":"a-0002","isSidechain":false,"timestamp":"2026-01-01T00:00:01.500Z","message":{"id":"msg-1","role":"assistant","model":"model-a","content":[{"type":"thinking","thinking":"THINKING-1"}],"stop_reason":null,"usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":100,"service_tier":"standard"}}}
+{"@":"advance","ms":1000}
+{"type":"assistant","uuid":"a-0003","isSidechain":false,"timestamp":"2026-01-01T00:00:02.500Z","message":{"id":"msg-1","role":"assistant","model":"model-a","content":[{"type":"tool_use","id":"toolu-1","name":"Bash","input":{"command":"CMD-1"}}],"stop_reason":"tool_use","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":100,"service_tier":"standard"}}}
+{"@":"advance","ms":340000}
+{"@":"note","text":"到点前后: 350s 的 hardTimer"}
+{"@":"advance","ms":30000}
+{"type":"user","uuid":"r-0004","isSidechain":false,"timestamp":"2026-01-01T00:06:40.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu-1","content":"RESULT-1"}]}}
+{"type":"assistant","uuid":"a-0005","isSidechain":false,"timestamp":"2026-01-01T00:06:41.000Z","message":{"id":"msg-2","role":"assistant","model":"model-a","content":[{"type":"text","text":"FINAL-TEXT-1"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":100,"service_tier":"standard"}}}
+{"type":"system","subtype":"turn_duration","uuid":"s-0006","timestamp":"2026-01-01T00:06:41.100Z","durationMs":1000}
+{"@":"advance","ms":3000}

@@ -1,0 +1,186 @@
+{
+  "outbound": [
+    {
+      "t": 0,
+      "op": "placeholder.open",
+      "inbound": "IN1",
+      "md": "…"
+    },
+    {
+      "t": 3500,
+      "op": "placeholder.update",
+      "h": "H1",
+      "md": "Agent AGENT-PROMPT-1…"
+    }
+  ],
+  "records": [
+    {
+      "kind": "turn",
+      "id": "T1",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-000000000006",
+      "cli": "claude",
+      "cwd": "/work/proj-a",
+      "userQuery": "HUMAN-TEXT-1",
+      "createdAt": 0,
+      "channel": "chat:wrREPLAY",
+      "updatedAt": 4000,
+      "closed": true,
+      "items": [
+        {
+          "t": "tool_use",
+          "toolUseId": "toolu-agent-1",
+          "toolName": "Agent",
+          "toolInput": {
+            "description": "AGENT-DESC-1",
+            "prompt": "AGENT-PROMPT-1",
+            "run_in_background": true
+          },
+          "ts": 2000
+        },
+        {
+          "t": "tool_result",
+          "toolUseId": "toolu-agent-1",
+          "body": "Async agent launched successfully",
+          "ts": 3000
+        },
+        {
+          "t": "text",
+          "body": "MONOLOGUE-1",
+          "ts": 4000,
+          "final": true
+        }
+      ],
+      "model": "model-a",
+      "usage": {
+        "input": 20,
+        "output": 10,
+        "cacheRead": 200,
+        "cacheWrite": 0,
+        "serviceTier": "standard",
+        "calls": 2,
+        "ctxPeak": 110,
+        "ctxFirst": 110,
+        "ctxLast": 110
+      },
+      "usageMsgIds": [
+        "msg-1",
+        "msg-2"
+      ]
+    },
+    {
+      "kind": "tool",
+      "id": "toolu-agent-1",
+      "toolName": "Agent",
+      "toolInput": {
+        "description": "AGENT-DESC-1",
+        "prompt": "AGENT-PROMPT-1",
+        "run_in_background": true
+      },
+      "sessionId": "00000000-0000-4000-8000-000000000006",
+      "target": "chat:wrREPLAY",
+      "createdAt": 2000,
+      "toolResult": "Async agent launched successfully",
+      "resultAt": 3000
+    },
+    {
+      "kind": "turn",
+      "id": "T2",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-000000000006",
+      "cli": "claude",
+      "cwd": "/work/proj-a",
+      "channel": "chat:wrREPLAY",
+      "createdAt": 6000,
+      "updatedAt": 7000,
+      "closed": true,
+      "items": [
+        {
+          "t": "text",
+          "body": "✅ AGENT-SUMMARY-1",
+          "ts": 6000
+        },
+        {
+          "t": "text",
+          "body": "FINAL-TEXT-LONG-ENOUGH-TO-COMPARE-ONE-TWO-THREE-FOUR-FIVE",
+          "ts": 7000,
+          "final": true
+        }
+      ],
+      "model": "model-a",
+      "usage": {
+        "input": 10,
+        "output": 5,
+        "cacheRead": 100,
+        "cacheWrite": 0,
+        "serviceTier": "standard",
+        "calls": 1,
+        "ctxPeak": 110,
+        "ctxFirst": 110,
+        "ctxLast": 110
+      },
+      "usageMsgIds": [
+        "msg-3"
+      ]
+    },
+    {
+      "kind": "turn",
+      "id": "T3",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-000000000006",
+      "cli": "claude",
+      "cwd": "/work/proj-a",
+      "channel": "chat:wrREPLAY",
+      "createdAt": 9000,
+      "updatedAt": 10000,
+      "closed": true,
+      "items": [
+        {
+          "t": "text",
+          "body": "✅ AGENT-SUMMARY-2",
+          "ts": 9000
+        },
+        {
+          "t": "text",
+          "body": "FINAL-TEXT-LONG-ENOUGH-TO-COMPARE-ONE-TWO-THREE-FOUR-FIVE",
+          "ts": 10000,
+          "final": true
+        }
+      ],
+      "model": "model-a",
+      "usage": {
+        "input": 10,
+        "output": 5,
+        "cacheRead": 100,
+        "cacheWrite": 0,
+        "serviceTier": "standard",
+        "calls": 1,
+        "ctxPeak": 110,
+        "ctxFirst": 110,
+        "ctxLast": 110
+      },
+      "usageMsgIds": [
+        "msg-4"
+      ]
+    }
+  ],
+  "snapshots": [],
+  "events": [
+    {
+      "t": 4000,
+      "ev": "onTurnEnd",
+      "target": "chat:wrREPLAY"
+    },
+    {
+      "t": 7000,
+      "ev": "onTurnEnd",
+      "target": "chat:wrREPLAY"
+    },
+    {
+      "t": 10000,
+      "ev": "onTurnEnd",
+      "target": "chat:wrREPLAY"
+    }
+  ],
+  "wsClient": []
+}

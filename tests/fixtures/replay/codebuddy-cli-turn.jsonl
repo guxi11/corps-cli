@@ -1,0 +1,14 @@
+{"@":"attach","backend":"codebuddy","sid":"00000000-0000-4000-8000-0000000000b3","cwd":"/work/proj-b"}
+{"@":"note","text":"人在终端敲的: 开无气泡的 CLI 轮, 终句不出站; 软收口照常收 turn"}
+{"type":"message","role":"user","id":"bu-0001","content":[{"type":"input_text","text":"CLI-TEXT-1"}]}
+{"@":"advance","ms":1000}
+{"type":"reasoning","id":"bt-0002","rawContent":[{"type":"reasoning_text","text":"THINKING-1"}],"content":[]}
+{"type":"message","role":"assistant","id":"bm-0003","status":"completed","content":[{"type":"output_text","text":"FINAL-TEXT-1"}],"providerData":{"messageId":"bmsg-1","model":"model-b","usage":{"inputTokens":10,"outputTokens":5}}}
+{"type":"turn-metrics","id":"bk-0004"}
+{"@":"advance","ms":3000}
+{"type":"message","role":"user","id":"bu-0005","content":[{"type":"input_text","text":"CLI-TEXT-2"}]}
+{"type":"function_call","id":"bf-0006","callId":"call-1","name":"Read","arguments":"{\"file_path\":\"/work/proj-b/file-1\"}","providerData":{"model":"model-b"}}
+{"@":"advance","ms":1000}
+{"type":"function_call_result","id":"br-0007","callId":"call-1","output":{"type":"text","text":"RESULT-1"}}
+{"type":"message","role":"assistant","id":"bm-0008","status":"completed","content":[{"type":"output_text","text":"FINAL-TEXT-2"}],"providerData":{"messageId":"bmsg-2","model":"model-b","usage":{"inputTokens":10,"outputTokens":5}}}
+{"@":"advance","ms":3000}

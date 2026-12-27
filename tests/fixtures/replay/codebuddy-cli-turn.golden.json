@@ -1,0 +1,106 @@
+{
+  "outbound": [],
+  "records": [
+    {
+      "kind": "turn",
+      "id": "T1",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-0000000000b3",
+      "cli": "codebuddy",
+      "cwd": "/work/proj-b",
+      "userQuery": "CLI-TEXT-1",
+      "channel": "chat:wrREPLAY",
+      "createdAt": 2000,
+      "updatedAt": 3000,
+      "closed": true,
+      "items": [
+        {
+          "t": "text",
+          "body": "FINAL-TEXT-1",
+          "ts": 2000,
+          "final": true
+        }
+      ],
+      "model": "model-b",
+      "usage": {
+        "input": 10,
+        "output": 5,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "calls": 1,
+        "ctxPeak": 10,
+        "ctxFirst": 10,
+        "ctxLast": 10
+      },
+      "usageMsgIds": [
+        "bmsg-1"
+      ]
+    },
+    {
+      "kind": "tool",
+      "id": "call-1",
+      "toolName": "Read",
+      "toolInput": {
+        "file_path": "/work/proj-b/file-1"
+      },
+      "sessionId": "00000000-0000-4000-8000-0000000000b3",
+      "target": "chat:wrREPLAY",
+      "createdAt": 5000,
+      "toolResult": "RESULT-1",
+      "resultAt": 6000
+    },
+    {
+      "kind": "turn",
+      "id": "T2",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-0000000000b3",
+      "cli": "codebuddy",
+      "cwd": "/work/proj-b",
+      "userQuery": "CLI-TEXT-2",
+      "channel": "chat:wrREPLAY",
+      "createdAt": 5000,
+      "updatedAt": 7000,
+      "closed": true,
+      "items": [
+        {
+          "t": "tool_use",
+          "toolUseId": "call-1",
+          "toolName": "Read",
+          "toolInput": {
+            "file_path": "/work/proj-b/file-1"
+          },
+          "ts": 5000
+        },
+        {
+          "t": "tool_result",
+          "toolUseId": "call-1",
+          "body": "RESULT-1",
+          "ts": 6000
+        },
+        {
+          "t": "text",
+          "body": "FINAL-TEXT-2",
+          "ts": 6000,
+          "final": true
+        }
+      ],
+      "model": "model-b",
+      "usage": {
+        "input": 10,
+        "output": 5,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "calls": 1,
+        "ctxPeak": 10,
+        "ctxFirst": 10,
+        "ctxLast": 10
+      },
+      "usageMsgIds": [
+        "bmsg-2"
+      ]
+    }
+  ],
+  "snapshots": [],
+  "events": [],
+  "wsClient": []
+}

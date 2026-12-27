@@ -1,0 +1,20 @@
+{"@":"attach","backend":"codex","sid":"00000000-0000-4000-8000-0000000000c2","cwd":"/work/proj-c"}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"session_meta","payload":{"id":"00000000-0000-4000-8000-0000000000c2","cwd":"/work/proj-c","originator":"orig-1","cli_version":"0.0.0"}}
+{"@":"dispatch","text":"HUMAN-TEXT-1"}
+{"timestamp":"2026-01-01T00:00:00.500Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"HUMAN-TEXT-1"}]}}
+{"@":"advance","ms":1000}
+{"timestamp":"2026-01-01T00:00:01.500Z","type":"turn_context","payload":{"model":"model-x","effort":"medium"}}
+{"timestamp":"2026-01-01T00:00:01.600Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"CMD-1\"]}","call_id":"call-1"}}
+{"@":"advance","ms":1000}
+{"timestamp":"2026-01-01T00:00:02.500Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call-1","output":"RESULT-1"}}
+{"timestamp":"2026-01-01T00:00:02.600Z","type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"FINAL-TEXT-1"}]}}
+{"timestamp":"2026-01-01T00:00:02.700Z","type":"token_usage_record","payload":{"response_id":"resp-1","usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":7}}}
+{"@":"advance","ms":6000}
+{"@":"note","text":"没有收口信号: turn 仍开着; 人说下一句时, 对话边界把上一轮收掉"}
+{"@":"dispatch","text":"HUMAN-TEXT-2"}
+{"timestamp":"2026-01-01T00:00:09.500Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"HUMAN-TEXT-2"}]}}
+{"@":"advance","ms":1000}
+{"timestamp":"2026-01-01T00:00:10.500Z","type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"FINAL-TEXT-2"}]}}
+{"timestamp":"2026-01-01T00:00:10.600Z","type":"event_msg","payload":{"type":"task_complete"}}
+{"@":"advance","ms":3000}
+{"@":"advance","ms":360000}

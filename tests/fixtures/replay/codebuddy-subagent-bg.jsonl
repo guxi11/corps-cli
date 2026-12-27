@@ -1,0 +1,29 @@
+{"@":"attach","backend":"codebuddy","sid":"00000000-0000-4000-8000-0000000000b2","cwd":"/work/proj-b"}
+{"@":"dispatch","text":"HUMAN-TEXT-1"}
+{"type":"message","role":"user","id":"bu-0001","content":[{"type":"input_text","text":"HUMAN-TEXT-1"}]}
+{"@":"advance","ms":1000}
+{"type":"message","role":"assistant","id":"bm-0002","status":"completed","content":[{"type":"output_text","text":"NARRATION-1"}],"providerData":{"messageId":"bmsg-1","model":"model-b","usage":{"inputTokens":10,"outputTokens":5}}}
+{"type":"function_call","id":"bf-0003","callId":"call-1","name":"Task","arguments":"{\"description\":\"AGENT-DESC-1\",\"subagent_type\":\"agent-type-1\",\"prompt\":\"AGENT-PROMPT-1\",\"run_in_background\":true}","providerData":{"model":"model-b"}}
+{"@":"advance","ms":1000}
+{"@":"sub","agent":"a1","line":{"type":"message","role":"user","id":"bsu-0004","content":[{"type":"input_text","text":"AGENT-PROMPT-1"}]}}
+{"@":"advance","ms":1000}
+{"@":"sub","agent":"a1","line":{"type":"function_call","id":"bsf-0005","callId":"scall-1","name":"Grep","arguments":"{\"pattern\":\"PATTERN-1\"}","providerData":{"model":"model-b"}}}
+{"@":"advance","ms":1000}
+{"@":"sub","agent":"a1","line":{"type":"function_call_result","id":"bsr-0006","callId":"scall-1","output":{"type":"text","text":"SUB-RESULT-1"}}}
+{"type":"function_call_result","id":"br-0007","callId":"call-1","output":{"type":"text","text":"Async agent launched"}}
+{"@":"advance","ms":1000}
+{"@":"note","text":"父侧独白写完, 但后台 agent 还没回: 软收口到点也只顺延, 不收口"}
+{"type":"message","role":"assistant","id":"bm-0008","status":"completed","content":[{"type":"output_text","text":"MONOLOGUE-1"}],"providerData":{"messageId":"bmsg-2","model":"model-b","usage":{"inputTokens":10,"outputTokens":5}}}
+{"@":"advance","ms":5000}
+{"@":"snap","label":"独白写完 5s 后: 后台 agent 挂着账, turn 仍开着"}
+{"@":"sub","agent":"a1","line":{"type":"message","role":"assistant","id":"bsm-0009","status":"completed","content":[{"type":"output_text","text":"SUB-FINAL-1"}],"providerData":{"messageId":"smsg-0010","model":"model-b"}}}
+{"@":"advance","ms":1000}
+{"@":"note","text":"平台注入完成通知 (无标签形态): 销账"}
+{"type":"message","role":"user","id":"bu-0011","content":[{"type":"input_text","text":"[Framework Auto-Notification] AGENT-DESC-1 completed"}]}
+{"@":"advance","ms":1000}
+{"type":"message","role":"assistant","id":"bm-0012","status":"completed","content":[{"type":"output_text","text":"FINAL-TEXT-1"}],"providerData":{"messageId":"bmsg-3","model":"model-b","usage":{"inputTokens":10,"outputTokens":5}}}
+{"type":"turn-metrics","id":"bk-0013"}
+{"@":"advance","ms":2000}
+{"@":"snap","label":"销账后终句写完 2s"}
+{"@":"advance","ms":20000}
+{"@":"snap","label":"再过 20s (越过子 agent 返回后的宽限期)"}

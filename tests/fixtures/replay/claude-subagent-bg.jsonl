@@ -1,0 +1,22 @@
+{"@":"attach","backend":"claude","sid":"00000000-0000-4000-8000-000000000006","cwd":"/work/proj-a"}
+{"@":"dispatch","text":"HUMAN-TEXT-1"}
+{"type":"user","uuid":"u-0001","isSidechain":false,"timestamp":"2026-01-01T00:00:00.500Z","message":{"role":"user","content":"HUMAN-TEXT-1"}}
+{"@":"advance","ms":1000}
+{"type":"assistant","uuid":"a-0002","isSidechain":false,"timestamp":"2026-01-01T00:00:01.500Z","message":{"id":"msg-1","role":"assistant","model":"model-a","content":[{"type":"tool_use","id":"toolu-agent-1","name":"Agent","input":{"description":"AGENT-DESC-1","prompt":"AGENT-PROMPT-1","run_in_background":true}}],"stop_reason":"tool_use","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":100,"service_tier":"standard"}}}
+{"@":"advance","ms":1000}
+{"type":"user","uuid":"r-0003","isSidechain":false,"timestamp":"2026-01-01T00:00:02.500Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu-agent-1","content":"Async agent launched successfully"}]}}
+{"@":"advance","ms":1000}
+{"type":"assistant","uuid":"a-0004","isSidechain":false,"timestamp":"2026-01-01T00:00:03.500Z","message":{"id":"msg-2","role":"assistant","model":"model-a","content":[{"type":"text","text":"MONOLOGUE-1"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":100,"service_tier":"standard"}}}
+{"type":"system","subtype":"turn_duration","uuid":"s-0005","timestamp":"2026-01-01T00:00:03.600Z","durationMs":1000}
+{"@":"advance","ms":2000}
+{"@":"note","text":"后台跑完: 平台注入完成通知, 模型被唤醒写终稿; 随后又被第二条通知唤醒, 写一份近乎相同的终稿 (同一 query 轮次内 → 抑制重复)"}
+{"type":"user","uuid":"u-0006","isSidechain":false,"timestamp":"2026-01-01T00:00:08.000Z","message":{"role":"user","content":"<task-notification>\n<task-id>bg-1</task-id>\n<status>completed</status>\n<summary>AGENT-SUMMARY-1</summary>\n</task-notification>"}}
+{"@":"advance","ms":1000}
+{"type":"assistant","uuid":"a-0007","isSidechain":false,"timestamp":"2026-01-01T00:00:09.000Z","message":{"id":"msg-3","role":"assistant","model":"model-a","content":[{"type":"text","text":"FINAL-TEXT-LONG-ENOUGH-TO-COMPARE-ONE-TWO-THREE-FOUR-FIVE"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":100,"service_tier":"standard"}}}
+{"type":"system","subtype":"turn_duration","uuid":"s-0008","timestamp":"2026-01-01T00:00:09.100Z","durationMs":1000}
+{"@":"advance","ms":2000}
+{"type":"user","uuid":"u-0009","isSidechain":false,"timestamp":"2026-01-01T00:00:12.000Z","message":{"role":"user","content":"<task-notification>\n<task-id>bg-1</task-id>\n<status>completed</status>\n<summary>AGENT-SUMMARY-2</summary>\n</task-notification>"}}
+{"@":"advance","ms":1000}
+{"type":"assistant","uuid":"a-0010","isSidechain":false,"timestamp":"2026-01-01T00:00:13.000Z","message":{"id":"msg-4","role":"assistant","model":"model-a","content":[{"type":"text","text":"FINAL-TEXT-LONG-ENOUGH-TO-COMPARE-ONE-TWO-THREE-FOUR-FIVE"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":100,"service_tier":"standard"}}}
+{"type":"system","subtype":"turn_duration","uuid":"s-0011","timestamp":"2026-01-01T00:00:13.100Z","durationMs":1000}
+{"@":"advance","ms":2000}

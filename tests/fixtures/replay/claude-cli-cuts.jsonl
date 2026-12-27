@@ -1,0 +1,27 @@
+{"@":"attach","backend":"claude","sid":"00000000-0000-4000-8000-000000000004","cwd":"/work/proj-a"}
+{"@":"note","text":"人在终端里敲的一句: 不认领任何印章, 开无气泡的 CLI 轮, 一个字都不出站"}
+{"type":"user","uuid":"u-0001","isSidechain":false,"timestamp":"2026-01-01T00:00:00.500Z","message":{"role":"user","content":"CLI-TEXT-1"}}
+{"@":"advance","ms":1000}
+{"type":"assistant","uuid":"a-0002","isSidechain":false,"timestamp":"2026-01-01T00:00:01.500Z","message":{"id":"msg-1","role":"assistant","model":"model-a","content":[{"type":"thinking","thinking":"THINKING-1"}],"stop_reason":null,"usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":100,"service_tier":"standard"}}}
+{"type":"assistant","uuid":"a-0003","isSidechain":false,"timestamp":"2026-01-01T00:00:01.600Z","message":{"id":"msg-1","role":"assistant","model":"model-a","content":[{"type":"text","text":"FINAL-TEXT-1"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":100,"service_tier":"standard"}}}
+{"type":"system","subtype":"turn_duration","uuid":"s-0004","timestamp":"2026-01-01T00:00:01.700Z","durationMs":1000}
+{"@":"advance","ms":2000}
+{"@":"note","text":"压缩: compact_boundary → onContextCut(compact)"}
+{"type":"system","subtype":"compact_boundary","uuid":"c-0005","timestamp":"2026-01-01T00:00:04.000Z","content":"Conversation compacted","compactMetadata":{"trigger":"manual","preTokens":1000}}
+{"@":"advance","ms":1000}
+{"type":"user","uuid":"u-0006","isSidechain":false,"timestamp":"2026-01-01T00:00:05.000Z","message":{"role":"user","content":"CLI-TEXT-2"}}
+{"type":"assistant","uuid":"a-0007","isSidechain":false,"timestamp":"2026-01-01T00:00:05.100Z","message":{"id":"msg-2","role":"assistant","model":"model-a","content":[{"type":"text","text":"FINAL-TEXT-2"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":100,"service_tier":"standard"}}}
+{"type":"system","subtype":"turn_duration","uuid":"s-0008","timestamp":"2026-01-01T00:00:05.200Z","durationMs":1000}
+{"@":"advance","ms":2000}
+{"@":"note","text":"/clear 的命令记录本身: 转录里只是一行 slash 元数据, 不是断点 (断点由 clear 迁移看门人在换 jsonl 时写)"}
+{"type":"user","uuid":"k-0009","isSidechain":false,"timestamp":"2026-01-01T00:00:08.000Z","message":{"role":"user","content":"<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>"}}
+{"@":"advance","ms":1000}
+{"@":"note","text":"轮中途排队的输入 (queued_command): 无印章可认, 不记"}
+{"type":"user","uuid":"u-0010","isSidechain":false,"timestamp":"2026-01-01T00:00:09.000Z","message":{"role":"user","content":"CLI-TEXT-3"}}
+{"type":"assistant","uuid":"a-0011","isSidechain":false,"timestamp":"2026-01-01T00:00:09.100Z","message":{"id":"msg-3","role":"assistant","model":"model-a","content":[{"type":"tool_use","id":"toolu-1","name":"Bash","input":{"command":"CMD-1"}}],"stop_reason":"tool_use","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":100,"service_tier":"standard"}}}
+{"@":"advance","ms":1000}
+{"type":"attachment","uuid":"q-0012","isSidechain":false,"timestamp":"2026-01-01T00:00:10.200Z","attachment":{"type":"queued_command","prompt":"QUEUED-TEXT-1","commandMode":"prompt"}}
+{"type":"user","uuid":"r-0013","isSidechain":false,"timestamp":"2026-01-01T00:00:10.300Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu-1","content":"RESULT-1"}]}}
+{"type":"assistant","uuid":"a-0014","isSidechain":false,"timestamp":"2026-01-01T00:00:10.400Z","message":{"id":"msg-4","role":"assistant","model":"model-a","content":[{"type":"text","text":"FINAL-TEXT-3"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":100,"service_tier":"standard"}}}
+{"type":"system","subtype":"turn_duration","uuid":"s-0015","timestamp":"2026-01-01T00:00:10.500Z","durationMs":1000}
+{"@":"advance","ms":2000}

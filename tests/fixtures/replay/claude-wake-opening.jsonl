@@ -1,0 +1,15 @@
+{"type":"user","uuid":"u-0001","isSidechain":false,"timestamp":"2026-01-01T00:00:00.500Z","message":{"role":"user","content":"【group-label-1】(chat:wrOTHER)\n[msg-1] user-1: WAKE-TEXT-1\n"}}
+{"@":"attach","backend":"claude","sid":"00000000-0000-4000-8000-000000000007","cwd":"/work/proj-a"}
+{"@":"note","text":"群里人话的唤醒在 attach 之前就落盘了: 这一轮属于那个群 (channel = chat:wrOTHER, speaker = user-1)"}
+{"type":"assistant","uuid":"a-0002","isSidechain":false,"timestamp":"2026-01-01T00:00:01.500Z","message":{"id":"msg-1","role":"assistant","model":"model-a","content":[{"type":"tool_use","id":"toolu-1","name":"Bash","input":{"command":"CMD-1"}}],"stop_reason":"tool_use","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":100,"service_tier":"standard"}}}
+{"@":"advance","ms":1000}
+{"type":"user","uuid":"r-0003","isSidechain":false,"timestamp":"2026-01-01T00:00:02.500Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu-1","content":"RESULT-1"}]}}
+{"type":"assistant","uuid":"a-0004","isSidechain":false,"timestamp":"2026-01-01T00:00:02.600Z","message":{"id":"msg-2","role":"assistant","model":"model-a","content":[{"type":"text","text":"FINAL-TEXT-1"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":100,"service_tier":"standard"}}}
+{"type":"system","subtype":"turn_duration","uuid":"s-0005","timestamp":"2026-01-01T00:00:02.700Z","durationMs":1000}
+{"@":"advance","ms":2000}
+{"@":"note","text":"之后现场露面的一句 (无印章): 当作 CLI 里的一句, 回 home"}
+{"type":"user","uuid":"u-0006","isSidechain":false,"timestamp":"2026-01-01T00:00:06.000Z","message":{"role":"user","content":"CLI-TEXT-2"}}
+{"@":"advance","ms":1000}
+{"type":"assistant","uuid":"a-0007","isSidechain":false,"timestamp":"2026-01-01T00:00:07.000Z","message":{"id":"msg-3","role":"assistant","model":"model-a","content":[{"type":"text","text":"FINAL-TEXT-2"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":100,"service_tier":"standard"}}}
+{"type":"system","subtype":"turn_duration","uuid":"s-0008","timestamp":"2026-01-01T00:00:07.100Z","durationMs":1000}
+{"@":"advance","ms":2000}

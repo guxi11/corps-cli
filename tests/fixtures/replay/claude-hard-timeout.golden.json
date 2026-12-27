@@ -1,0 +1,98 @@
+{
+  "outbound": [
+    {
+      "t": 0,
+      "op": "placeholder.open",
+      "inbound": "IN1",
+      "md": "…"
+    },
+    {
+      "t": 3500,
+      "op": "placeholder.update",
+      "h": "H1",
+      "md": "THINKING-1…"
+    },
+    {
+      "t": 350000,
+      "op": "placeholder.cover",
+      "h": "H1",
+      "md": "⏳ 仍在处理中, 点击链接查看详情…"
+    }
+  ],
+  "records": [
+    {
+      "kind": "turn",
+      "id": "T1",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-000000000002",
+      "cli": "claude",
+      "cwd": "/work/proj-a",
+      "userQuery": "HUMAN-TEXT-1",
+      "createdAt": 0,
+      "channel": "chat:wrREPLAY",
+      "updatedAt": 373000,
+      "closed": true,
+      "items": [
+        {
+          "t": "tool_use",
+          "toolUseId": "toolu-1",
+          "toolName": "Bash",
+          "toolInput": {
+            "command": "CMD-1"
+          },
+          "ts": 3000
+        },
+        {
+          "t": "tool_result",
+          "toolUseId": "toolu-1",
+          "body": "RESULT-1",
+          "ts": 373000
+        },
+        {
+          "t": "text",
+          "body": "FINAL-TEXT-1",
+          "ts": 373000,
+          "final": true
+        }
+      ],
+      "model": "model-a",
+      "usage": {
+        "input": 20,
+        "output": 10,
+        "cacheRead": 200,
+        "cacheWrite": 0,
+        "serviceTier": "standard",
+        "calls": 2,
+        "ctxPeak": 110,
+        "ctxFirst": 110,
+        "ctxLast": 110
+      },
+      "usageMsgIds": [
+        "msg-1",
+        "msg-2"
+      ]
+    },
+    {
+      "kind": "tool",
+      "id": "toolu-1",
+      "toolName": "Bash",
+      "toolInput": {
+        "command": "CMD-1"
+      },
+      "sessionId": "00000000-0000-4000-8000-000000000002",
+      "target": "chat:wrREPLAY",
+      "createdAt": 3000,
+      "toolResult": "RESULT-1",
+      "resultAt": 373000
+    }
+  ],
+  "snapshots": [],
+  "events": [
+    {
+      "t": 373000,
+      "ev": "onTurnEnd",
+      "target": "chat:wrREPLAY"
+    }
+  ],
+  "wsClient": []
+}

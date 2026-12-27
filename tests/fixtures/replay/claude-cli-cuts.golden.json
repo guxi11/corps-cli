@@ -1,0 +1,167 @@
+{
+  "outbound": [],
+  "records": [
+    {
+      "kind": "turn",
+      "id": "T1",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-000000000004",
+      "cli": "claude",
+      "cwd": "/work/proj-a",
+      "userQuery": "CLI-TEXT-1",
+      "channel": "chat:wrREPLAY",
+      "createdAt": 500,
+      "updatedAt": 2000,
+      "closed": true,
+      "items": [
+        {
+          "t": "text",
+          "body": "FINAL-TEXT-1",
+          "ts": 2000,
+          "final": true
+        }
+      ],
+      "model": "model-a",
+      "usage": {
+        "input": 10,
+        "output": 5,
+        "cacheRead": 100,
+        "cacheWrite": 0,
+        "serviceTier": "standard",
+        "calls": 1,
+        "ctxPeak": 110,
+        "ctxFirst": 110,
+        "ctxLast": 110
+      },
+      "usageMsgIds": [
+        "msg-1"
+      ]
+    },
+    {
+      "kind": "turn",
+      "id": "T2",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-000000000004",
+      "cli": "claude",
+      "cwd": "/work/proj-a",
+      "userQuery": "CLI-TEXT-2",
+      "channel": "chat:wrREPLAY",
+      "createdAt": 5000,
+      "updatedAt": 5000,
+      "closed": true,
+      "items": [
+        {
+          "t": "text",
+          "body": "FINAL-TEXT-2",
+          "ts": 5000,
+          "final": true
+        }
+      ],
+      "model": "model-a",
+      "usage": {
+        "input": 10,
+        "output": 5,
+        "cacheRead": 100,
+        "cacheWrite": 0,
+        "serviceTier": "standard",
+        "calls": 1,
+        "ctxPeak": 110,
+        "ctxFirst": 110,
+        "ctxLast": 110
+      },
+      "usageMsgIds": [
+        "msg-2"
+      ]
+    },
+    {
+      "kind": "tool",
+      "id": "toolu-1",
+      "toolName": "Bash",
+      "toolInput": {
+        "command": "CMD-1"
+      },
+      "sessionId": "00000000-0000-4000-8000-000000000004",
+      "target": "chat:wrREPLAY",
+      "createdAt": 8000,
+      "toolResult": "RESULT-1",
+      "resultAt": 9000
+    },
+    {
+      "kind": "turn",
+      "id": "T3",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-000000000004",
+      "cli": "claude",
+      "cwd": "/work/proj-a",
+      "userQuery": "CLI-TEXT-3",
+      "channel": "chat:wrREPLAY",
+      "createdAt": 9000,
+      "updatedAt": 9000,
+      "closed": true,
+      "items": [
+        {
+          "t": "tool_use",
+          "toolUseId": "toolu-1",
+          "toolName": "Bash",
+          "toolInput": {
+            "command": "CMD-1"
+          },
+          "ts": 8000
+        },
+        {
+          "t": "tool_result",
+          "toolUseId": "toolu-1",
+          "body": "RESULT-1",
+          "ts": 9000
+        },
+        {
+          "t": "text",
+          "body": "FINAL-TEXT-3",
+          "ts": 9000,
+          "final": true
+        }
+      ],
+      "model": "model-a",
+      "usage": {
+        "input": 20,
+        "output": 10,
+        "cacheRead": 200,
+        "cacheWrite": 0,
+        "serviceTier": "standard",
+        "calls": 2,
+        "ctxPeak": 110,
+        "ctxFirst": 110,
+        "ctxLast": 110
+      },
+      "usageMsgIds": [
+        "msg-3",
+        "msg-4"
+      ]
+    }
+  ],
+  "snapshots": [],
+  "events": [
+    {
+      "t": 2000,
+      "ev": "onTurnEnd",
+      "target": "chat:wrREPLAY"
+    },
+    {
+      "t": 4000,
+      "ev": "onContextCut",
+      "target": "chat:wrREPLAY",
+      "cut": "compact"
+    },
+    {
+      "t": 5000,
+      "ev": "onTurnEnd",
+      "target": "chat:wrREPLAY"
+    },
+    {
+      "t": 9000,
+      "ev": "onTurnEnd",
+      "target": "chat:wrREPLAY"
+    }
+  ],
+  "wsClient": []
+}

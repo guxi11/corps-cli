@@ -1,0 +1,166 @@
+{
+  "outbound": [
+    {
+      "t": 0,
+      "op": "placeholder.open",
+      "inbound": "IN1",
+      "md": "…"
+    },
+    {
+      "t": 3500,
+      "op": "placeholder.update",
+      "h": "H1",
+      "md": "Agent AGENT-PROMPT-1…"
+    },
+    {
+      "t": 5500,
+      "op": "placeholder.update",
+      "h": "H1",
+      "md": "🤖 agent-type-1 · Grep PATTERN-1…"
+    },
+    {
+      "t": 8500,
+      "op": "placeholder.update",
+      "h": "H1",
+      "md": "🤖 agent-type-1 · SUB-FINAL-1…"
+    }
+  ],
+  "records": [
+    {
+      "kind": "turn",
+      "id": "T1",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-000000000005",
+      "cli": "claude",
+      "cwd": "/work/proj-a",
+      "userQuery": "HUMAN-TEXT-1",
+      "createdAt": 0,
+      "channel": "chat:wrREPLAY",
+      "updatedAt": 9000,
+      "closed": true,
+      "items": [
+        {
+          "t": "tool_use",
+          "toolUseId": "toolu-agent-1",
+          "toolName": "Agent",
+          "toolInput": {
+            "description": "AGENT-DESC-1",
+            "subagent_type": "agent-type-1",
+            "prompt": "AGENT-PROMPT-1"
+          },
+          "ts": 2000
+        },
+        {
+          "t": "tool_result",
+          "toolUseId": "toolu-agent-1",
+          "body": "AGENT-RESULT-1",
+          "ts": 8000
+        },
+        {
+          "t": "text",
+          "body": "FINAL-TEXT-1",
+          "ts": 9000,
+          "final": true
+        }
+      ],
+      "model": "model-a",
+      "usage": {
+        "input": 20,
+        "output": 10,
+        "cacheRead": 200,
+        "cacheWrite": 0,
+        "serviceTier": "standard",
+        "calls": 2,
+        "ctxPeak": 110,
+        "ctxFirst": 110,
+        "ctxLast": 110
+      },
+      "usageMsgIds": [
+        "msg-1",
+        "msg-2"
+      ]
+    },
+    {
+      "kind": "tool",
+      "id": "toolu-agent-1",
+      "toolName": "Agent",
+      "toolInput": {
+        "description": "AGENT-DESC-1",
+        "subagent_type": "agent-type-1",
+        "prompt": "AGENT-PROMPT-1"
+      },
+      "sessionId": "00000000-0000-4000-8000-000000000005",
+      "target": "chat:wrREPLAY",
+      "createdAt": 2000,
+      "toolResult": "AGENT-RESULT-1",
+      "resultAt": 8000
+    },
+    {
+      "kind": "turn",
+      "id": "T2",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-000000000005",
+      "cli": "claude",
+      "cwd": "/work/proj-a",
+      "userQuery": "AGENT-PROMPT-1",
+      "agent": {
+        "id": "a1",
+        "type": "agent-type-1",
+        "description": "AGENT-DESC-1",
+        "parentTurnId": "T1"
+      },
+      "createdAt": 3000,
+      "updatedAt": 7000,
+      "closed": true,
+      "items": [
+        {
+          "t": "tool_use",
+          "toolUseId": "stoolu-1",
+          "toolName": "Grep",
+          "toolInput": {
+            "pattern": "PATTERN-1"
+          },
+          "ts": 5000
+        },
+        {
+          "t": "tool_result",
+          "toolUseId": "stoolu-1",
+          "body": "SUB-RESULT-1",
+          "ts": 6000
+        },
+        {
+          "t": "text",
+          "body": "SUB-FINAL-1",
+          "ts": 7000,
+          "final": true
+        }
+      ],
+      "model": "model-a",
+      "usage": {
+        "input": 30,
+        "output": 15,
+        "cacheRead": 300,
+        "cacheWrite": 0,
+        "serviceTier": "standard",
+        "calls": 3,
+        "ctxPeak": 110,
+        "ctxFirst": 110,
+        "ctxLast": 110
+      },
+      "usageMsgIds": [
+        "smsg-1",
+        "smsg-2",
+        "smsg-3"
+      ]
+    }
+  ],
+  "snapshots": [],
+  "events": [
+    {
+      "t": 9000,
+      "ev": "onTurnEnd",
+      "target": "chat:wrREPLAY"
+    }
+  ],
+  "wsClient": []
+}

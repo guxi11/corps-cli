@@ -1,0 +1,216 @@
+{
+  "outbound": [
+    {
+      "t": 0,
+      "op": "placeholder.open",
+      "inbound": "IN1",
+      "md": "…"
+    },
+    {
+      "t": 3500,
+      "op": "placeholder.update",
+      "h": "H1",
+      "md": "NARRATION-1…"
+    },
+    {
+      "t": 5500,
+      "op": "placeholder.update",
+      "h": "H1",
+      "md": "🤖 agent-type-1 · Grep PATTERN-1…"
+    },
+    {
+      "t": 7500,
+      "op": "placeholder.update",
+      "h": "H1",
+      "md": "MONOLOGUE-1…"
+    },
+    {
+      "t": 12500,
+      "op": "placeholder.update",
+      "h": "H1",
+      "md": "🤖 agent-type-1 · SUB-FINAL-1…"
+    }
+  ],
+  "records": [
+    {
+      "kind": "turn",
+      "id": "T1",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-0000000000b2",
+      "cli": "codebuddy",
+      "cwd": "/work/proj-b",
+      "userQuery": "HUMAN-TEXT-1",
+      "createdAt": 0,
+      "channel": "chat:wrREPLAY",
+      "updatedAt": 14000,
+      "closed": true,
+      "items": [
+        {
+          "t": "text",
+          "body": "NARRATION-1",
+          "ts": 2000,
+          "final": false
+        },
+        {
+          "t": "tool_use",
+          "toolUseId": "call-1",
+          "toolName": "Task",
+          "toolInput": {
+            "description": "AGENT-DESC-1",
+            "subagent_type": "agent-type-1",
+            "prompt": "AGENT-PROMPT-1",
+            "run_in_background": true
+          },
+          "ts": 2000
+        },
+        {
+          "t": "tool_result",
+          "toolUseId": "call-1",
+          "body": "Async agent launched",
+          "ts": 5000
+        },
+        {
+          "t": "text",
+          "body": "MONOLOGUE-1",
+          "ts": 6000,
+          "final": false
+        },
+        {
+          "t": "text",
+          "body": "🏁 [Framework Auto-Notification] AGENT-DESC-1 completed",
+          "ts": 12000
+        },
+        {
+          "t": "text",
+          "body": "FINAL-TEXT-1",
+          "ts": 13000,
+          "final": true
+        }
+      ],
+      "model": "model-b",
+      "usage": {
+        "input": 30,
+        "output": 15,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "calls": 3,
+        "ctxPeak": 10,
+        "ctxFirst": 10,
+        "ctxLast": 10
+      },
+      "usageMsgIds": [
+        "bmsg-1",
+        "bmsg-2",
+        "bmsg-3"
+      ]
+    },
+    {
+      "kind": "tool",
+      "id": "call-1",
+      "toolName": "Task",
+      "toolInput": {
+        "description": "AGENT-DESC-1",
+        "subagent_type": "agent-type-1",
+        "prompt": "AGENT-PROMPT-1",
+        "run_in_background": true
+      },
+      "sessionId": "00000000-0000-4000-8000-0000000000b2",
+      "target": "chat:wrREPLAY",
+      "createdAt": 2000,
+      "toolResult": "Async agent launched",
+      "resultAt": 5000
+    },
+    {
+      "kind": "turn",
+      "id": "T2",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-0000000000b2",
+      "cli": "codebuddy",
+      "cwd": "/work/proj-b",
+      "userQuery": "AGENT-PROMPT-1",
+      "agent": {
+        "id": "a1",
+        "type": "agent-type-1",
+        "description": "AGENT-DESC-1",
+        "parentTurnId": "T1"
+      },
+      "createdAt": 3000,
+      "updatedAt": 14000,
+      "closed": true,
+      "items": [
+        {
+          "t": "tool_use",
+          "toolUseId": "scall-1",
+          "toolName": "Grep",
+          "toolInput": {
+            "pattern": "PATTERN-1"
+          },
+          "ts": 4000
+        },
+        {
+          "t": "tool_result",
+          "toolUseId": "scall-1",
+          "body": "SUB-RESULT-1",
+          "ts": 5000
+        },
+        {
+          "t": "text",
+          "body": "SUB-FINAL-1",
+          "ts": 11000
+        }
+      ]
+    }
+  ],
+  "snapshots": [
+    {
+      "t": 10000,
+      "label": "独白写完 5s 后: 后台 agent 挂着账, turn 仍开着",
+      "turns": [
+        {
+          "id": "T1",
+          "closed": false,
+          "items": 4
+        },
+        {
+          "id": "T2",
+          "closed": false,
+          "items": 2
+        }
+      ]
+    },
+    {
+      "t": 14000,
+      "label": "销账后终句写完 2s",
+      "turns": [
+        {
+          "id": "T1",
+          "closed": true,
+          "items": 6
+        },
+        {
+          "id": "T2",
+          "closed": true,
+          "items": 3
+        }
+      ]
+    },
+    {
+      "t": 34000,
+      "label": "再过 20s (越过子 agent 返回后的宽限期)",
+      "turns": [
+        {
+          "id": "T1",
+          "closed": true,
+          "items": 6
+        },
+        {
+          "id": "T2",
+          "closed": true,
+          "items": 3
+        }
+      ]
+    }
+  ],
+  "events": [],
+  "wsClient": []
+}
