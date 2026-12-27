@@ -426,7 +426,6 @@ export const createRebind = (table: SessionTable, deps: RebindDeps) => {
       }
       for (const a of attachments) {
         if (a.migrationWatcher) continue;                    // inject-driven migration in flight
-        if (a.liveStream && !a.liveStream.closed) continue;  // mid typewriter — don't yank the tail
         const cwd = paneCwd.get(a.tmuxPane);
         if (!cwd) continue;                                   // pane gone
         const started = agentCli(backendForPath(a.jsonlPath));

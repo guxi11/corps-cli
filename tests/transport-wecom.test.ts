@@ -16,7 +16,7 @@ import type { HumanLine, InboundSink } from "../shared/transport.js";
 import { createWecomTransport, type WecomDeps } from "../daemon/transport/wecom/index.js";
 import { learnChannel, learnChannelPost } from "../daemon/channel-posts.js";
 import { atBot } from "../daemon/inbound.js";
-import { TOOL_DETAIL_PREFIX, hookReviewCard, hookReviewProgressCard, toolDetailCard } from "../daemon/mirror-bridge.js";
+import { hookReviewCard, hookReviewProgressCard } from "../daemon/mirror-bridge.js";
 import { FakeWecomClient } from "./support/fake-wecom-client.js";
 import { runTransportContract, type ContractRig } from "./support/transport-contract.js";
 
@@ -111,8 +111,6 @@ await runTransportContract("wecom", makeRig);
   assert.equal(t.caps.cardUpdateWindowMs, 5000);
   assert.equal(t.caps.replyToId, false);
   assert.equal(t.caps.media, "upload-then-send");
-  const mirror = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
-  assert.match(mirror, /const HARD_TIMEOUT_MS = 350_000;/, "占位窗口与 mirror-bridge 的 HARD_TIMEOUT_MS 同值 (它变了这里要跟着变)");
 
   // 分块: 按字节、每块 ≤ 阈值; 引用以 blockquote 前缀并入第一块
   const para = Array.from({ length: 30 }, (_, i) => `第${i}段 ${"字".repeat(20)}`).join("\n\n");
@@ -585,13 +583,10 @@ await runTransportContract("wecom", makeRig);
   same({ id, title: "无详情", buttons: [{ key: `ASK|${id}|a`, label: "好", tone: "primary" }] }, tpl, "/ask 卡 (无 detail)", { buttonMax: 10 });
   drainForReload();
 
-  // ⑨ mirror-bridge 的两类卡: builder 已从 MirrorBridge 闭包抽成导出的纯函数 (cut-bridge), 这里对**真 builder** 的产物逐字段比对 ——
+  // ⑨ mirror-bridge 的 Codex hook 审查卡 (工具详情卡随非 brief 打字机流已在第 6 步退役): builder 是导出的纯函数, 这里对**真 builder** 的产物逐字段比对 ——
   //    金标准是迁出前闭包里 builder 的字面输出 (企微 template_card 形态), 不再靠源码字面守卫。
-  //    mirror-bridge 自建的企微传输 (无 registry 时) 用 MIRROR_CARD_LIMITS 放宽到不截断: 这几张卡今天都不截, 这里也钉住「放宽后与旧字面逐字一致」。
+  //    企微传输的卡片截断口径放宽到不截断 (cardLimits = Infinity): 这几张卡今天都不截, 这里也钉住「放宽后与旧字面逐字一致」。
   const wide = { titleMax: Infinity, subtitleMax: Infinity, buttonMax: Infinity } as const;
-  same(toolDetailCard("t1", 3, ""), { card_type: "button_interaction", main_title: { title: "本轮工具调用" }, sub_title_text: "共 3 次调用，点击查看详情", task_id: "t1", button_list: [{ text: "查看详情", style: 1, key: "TOOL_DETAIL|t1" }] }, "工具详情卡 (无徽标)", wide);
-  same(toolDetailCard("t2", 12, " 👮 .AliceWhiteTheLongNamed "), { card_type: "button_interaction", main_title: { title: "👮 .AliceWhiteTheLongNamed · 本轮工具调用" }, sub_title_text: "共 12 次调用，点击查看详情", task_id: "t2", button_list: [{ text: "查看详情", style: 1, key: "TOOL_DETAIL|t2" }] }, "工具详情卡 (长徽标不截: 旧 builder 不截断)", wide);
-  assert.equal(TOOL_DETAIL_PREFIX, "TOOL_DETAIL|");
   same(hookReviewCard("h1", 2), { card_type: "vote_interaction", source: { desc: "Codex hook 信任审查" }, main_title: { title: "2 个 Codex hooks 需要审查" }, task_id: "h1",
     checkbox: { question_key: "action", mode: 0, option_list: [{ id: "review", text: "查看 hooks" }, { id: "trust", text: "精确授信并继续" }, { id: "skip", text: "不授信并继续" }] },
     submit_button: { text: "选择操作", key: "codex-hook-review:h1:submit" } }, "Codex hook 审查卡 (from 无 tone → 不写 desc_color; submit.label = 状态文案)", wide);

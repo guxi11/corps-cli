@@ -2959,10 +2959,8 @@ export const makeApprovalActionHandler = ({ cards, log, cfg, onApproved }: {
       return;
     }
 
-    // 用户实际点击的那一下 — 通知 mirror 立刻 finalize 当前 liveStream,
-    // 后续的 tool_use / tool_result 走防抖 standalone 路径,避免点击后仍把
-    // 内容续写进同一个气泡。sweep 二次点击 (snap 命中, ok=false) 不触发,
-    // 避免重复 finalize。
+    // 用户实际点击的那一下 — 可选的 onApproved 回调 (index.ts 仍接到 bridge.terminateLiveStream, 但非 brief 打字机流已退役, 它现在是空操作)。
+    // sweep 二次点击 (snap 命中, ok=false) 不触发。
     if (ok && meta?.sessionId) onApproved?.(meta.sessionId);
 
     // Refresh original card in place (must be within 5s of click).

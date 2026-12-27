@@ -448,17 +448,14 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
 
   // ── 未收口气泡的引用判定 ────────────────────────────────────────────
   // tag 会话的 last stream 未收口时, 群里最新那条气泡是瞬态的: 详情链接 URL +
-  // 最新一条实时 CoT/工具行 (brief) 或累积中的 acc (非 brief)。引用它要的是路由,
+  // 最新一条实时 CoT/工具行。引用它要的是路由,
   // 不是把这些中间态贴回 prompt —— 判定命中 ⇒ 调用方只保留 tag, 正文丢弃。
   // URL 必须先于 canon 剥掉: canonForCompare 只剩字母数字, host/path 的字符会
   // 永远卡住比对。两侧同剥, 才在同一层级上比。
   const OPEN_QUOTE_URL_RE = /https?:\/\/\S+/g;
   const quoteCanon = (s: string): string => s.replace(OPEN_QUOTE_URL_RE, " ").replace(/[^\p{L}\p{N}]/gu, "");
   const openBubbleBodies = (a: AttachState): string[] => {
-    const progress = deps.openBubbleProgress(a);
-    if (progress) return progress;
-    const s = a.liveStream;
-    return s && !s.closed && !s.dead ? [s.acc, s.lastSent] : [];
+    return deps.openBubbleProgress(a) ?? [];
   };
   const isOpenBubbleQuote = (target: string, quoted: string): boolean => {
     const a = byTarget.get(target);

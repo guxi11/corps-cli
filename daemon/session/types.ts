@@ -1,5 +1,4 @@
 import type { ClearAttempt } from "../handoff.js";
-import type { WSClient, WsFrameHeaders } from "@wecom/aibot-node-sdk";
 import type { CardAction, ReplyHandle } from "../../shared/transport.js";
 import type { TransportRegistry } from "../transports.js";
 import type { Logger } from "pino";
@@ -15,7 +14,7 @@ import { type IdleResult } from "../wait-idle.js";
 import type { Asker } from "../../shared/detail-store.js";
 import type { TurnFrom } from "../detail.js";
 import { type PeerInfo, type PeerReply } from "../peers.js";
-import { type RenderItem, type TailHandle } from "./transcript.js";
+import { type TailHandle } from "./transcript.js";
 import { type DispatchGuard, type InjectResult } from "./pane-io.js";
 import type { QuotaReport } from "../quota.js";
 import type { NativeModalAnswer } from "../../shared/native-modal.js";
@@ -39,8 +38,6 @@ export const NO_IDENTITY: IdentityView = { birthTokenOf: () => undefined, manife
 export interface MirrorDeps {
   cfg: Config;
   log: Logger;
-  /** 企微 client: 只剩一类用法 —— 非 brief 的 typewriter 流 (replyStream 非终态 / replyStreamWithCard, 契约 Placeholder 表达不了)。 */
-  client: WSClient;
   /** 传输入口 (registry)。聊天出站一律走 `send` / `sendCard` (chat-gate 中间件: footer / 分页每页头尾 / 空消息 gate / 记账 / 等重连), 不直调传输的 send;
    *  `of(room)` 只用来取占位气泡 / 改卡这些「改一条已发出的东西」的能力。 */
   transports: Pick<TransportRegistry, "of" | "byId" | "send" | "sendCard">;
@@ -60,7 +57,6 @@ export interface MirrorDeps {
   approvalFlows: ApprovalFlows;
   /** 会话层碰外界的口子 (probePane / spawnTmuxClaude / inject) 的替身: 只给测试用, 缺省全是真的。 */
   ports?: Partial<MirrorPorts>;
-  sendFrozen?: (channel: string, content: string, stream?: { frame: WsFrameHeaders; id: string }) => Promise<unknown>;
 }
 
 export interface MirrorDispatchArgs {
@@ -76,8 +72,10 @@ export interface MirrorDispatchArgs {
    *  block, NO Read tool turn). Spawn-mode falls back to `@<path>` prepended
    *  to text so the headless `claude --resume -p` reads the file at submit. */
   images?: string[];
-  frame: WsFrameHeaders;
-  streamId: string;
+  /** 第 6 步后会话层不读这两个字段 (企微流帧随非 brief 打字机流退役); 入站 / index.ts 的企微分支还在读, 所以留着。
+   *  形状与 SDK 的 `WsFrameHeaders` 相同 (结构兼容), 但会话层不 import SDK。 */
+  frame?: { headers: { req_id: string; [key: string]: any } };
+  streamId?: string;
   /** 入站句柄 (HumanLine.handle): 占位气泡由它 open。 */
   handle: ReplyHandle;
   /** 人是在哪个公开频道 (群 / 单聊 base) 说的这句话。名字全局可达, 它不一定是
@@ -133,6 +131,8 @@ export interface AttachResult {
 
 export interface MirrorBridge {
   dispatch: (args: MirrorDispatchArgs) => Promise<void>;
+  /** 空操作 (第 6 步: 没有活的打字机流可 finalize)。只为 `daemon/index.ts` 的 approval 点击接线 (`onApproved`) 不动 —— 那处接线下一步随 index.ts 一起删。 */
+  terminateLiveStream: (sessionId: string) => void;
   shutdown: () => void;
   attach: (args: AttachArgs) => AttachResult;
   status: () => {
@@ -147,16 +147,9 @@ export interface MirrorBridge {
    *  stable across `/clear` (which rotates sessionId), so MCP tools whose env
    *  sessionId went stale after a clear can still resolve their own chat. */
   targetForPane: (tmuxPane: string) => string | undefined;
-  /** 卡片点击 (neutral CardAction): 「查看详情」推工具详情 markdown; Codex hook 审查卡的 查看 / 授信 / 跳过。
+  /** 卡片点击 (neutral CardAction): Codex hook 审查卡的 查看 / 授信 / 跳过。
    *  不认的 key 直接忽略。由 registry 的 sink.action 调。 */
   onCardAction: (a: CardAction) => Promise<void>;
-  /** Returns full tool detail markdown for a turnId, or undefined if expired/unknown. */
-  resolveToolDetail: (turnId: string) => { target: string; markdown: string[] } | undefined;
-  /** Approval-click hook: finalize any open liveStream for this Claude sessionId
-   *  so subsequent tool_use / tool_result items fall through to the debounced
-   *  standalone path instead of growing the same bubble. No-op when no live
-   *  stream exists. */
-  terminateLiveStream: (sessionId: string) => void;
   /** Pre-card hook: drain any pending assistant text/tool markdown for this
    *  session and await the per-attachment FIFO so the card race never lets the
    *  vote/approval card overtake the "thinking" bubble. Resolves once all
@@ -412,13 +405,6 @@ export interface MirrorBridge {
   isOpenBubbleQuote: (target: string, quoted: string) => boolean;
 }
 
-export interface ToolEntry {
-  toolUseId: string;
-  name: string;
-  input: unknown;
-  result?: string;
-}
-
 /** Brief turn 的气泡 —— ack 时就把 `tag 详情链接 …` 写进去 (finish=false, 不关闭),
  *  所以从收消息那一刻起群里就有可点的详情页入口, 而不是一个纯文本占位。后续:
  *  正文到位 → 以 `链接 正文` 覆盖收口; 一直没正文 → hardTimer 兜底以
@@ -429,7 +415,6 @@ export interface ToolEntry {
 export interface BriefBubble {
   /** The injected round that currently owns this reply stream (changes on transfer). */
   owner?: string;
-  source?: ActiveStream;
   expires?: number;
   pending?: Promise<unknown>;
   handle?: ReplyHandle;
@@ -469,37 +454,10 @@ export interface Seal {
   activated?: boolean;
 }
 
-export interface ActiveStream {
-  eventId?: string;
-  pending?: Promise<unknown>;
-  turnId: string;
-  frame: WsFrameHeaders;
-  streamId: string;
-  /** Target key of the owning attachment. Duplicated onto the stream so
-   *  flush/finalize can prefix outbound content with `.name` without
-   *  threading `a` through every call site. */
-  target: string;
-  /** 本轮的频道 (TurnState.channel 的快照): 默认 wizard 在 home 不写头, 在别的群写。 */
-  dest?: string;
-  acc: string;
-  lastSent: string;
-  capped: boolean;
-  closed: boolean;
-  dead: boolean; // server rejected; subsequent items go to standalone
-  flushTimer?: NodeJS.Timeout;
-  idleTimer?: NodeJS.Timeout;
-  hardTimer?: NodeJS.Timeout;
-  cardSent: boolean;
-  tools: ToolEntry[];
-  /** 本流内已追加过 tool_use/tool_result。规则 1: tool 之后的首个 text item
-   *  截断当前 stream, 让最终文本回复落到独立 standalone 气泡。 */
-  sawTool: boolean;
-}
-
 /** 绑定 (核心) —— `target ↔ sessionId ↔ jsonlPath ↔ pane` 与它的注入 / 出站车道。步骤 4b 之前这里有 58 个字段; 轮归属 (印章 / 频道 / 出处 / event id,
  *  15 个) 归 `session/turns.ts` 的 `TurnState`, 呈现 (气泡 / CoT / 软收口 / 子 agent / goal, 21 个) 归 `session/presenter/brief.ts` 的 `BriefState` ——
  *  各是该模块私有的 WeakMap, 以本对象为键, 别处只经它们的方法读写。
- *  留在这里的 `liveStream` / `outbound` / `standalone*` 是非 brief 打字机流 (S2/S3) 的车道, 步骤 6 退役时整段删。 */
+ *  非 brief 打字机流 (`liveStream` / `outbound`) 已在步骤 6 退役; 留下的 `standalone*` 只服务 `[mirror]` 系统提示与 brief 的 standalone 兜底。 */
 export interface AttachState {
   sessionId: string;
   jsonlPath: string;
@@ -523,11 +481,9 @@ export interface AttachState {
    *  into every respawn, `/new` included. */
   effort: string;
   tail: TailHandle;
-  liveStream?: ActiveStream;
   /** Per-attachment FIFO so standalone pushes from the same mirror stay ordered. */
   standalonePending: Promise<void>;
-  /** Debounce buffer for the standalone fallback path. liveStream 活时为 undefined,
-   *  fallback 落入时累积 item.body, debounce 窗口结束统一发出, 抑制工具调用刷屏。 */
+  /** Debounce buffer for the standalone path: 窗口内多条合并成一条发出, 抑制刷屏。 */
   standaloneBuf?: { parts: string[]; timer: NodeJS.Timeout };
   /** 刚由 newSession 铸出的 pane —— TUI 只有 TUI_SETTLE_MS 那么大。首条 inject
    *  必须用冷启动时序,否则 paste 校验会在 TUI 抓到 pty 之前超时并重贴一次,
@@ -564,10 +520,6 @@ export interface AttachState {
    *  pre-clear file list, so the fingerprint search only considers transcripts
    *  born from that rotation. One-shot: consumed by the next inject. */
   clearRebind?: { baseline: Set<string> };
-  /** Per-turn outbound state machine. undefined ≡ IDLE (no active turn)
-   *  / STREAMING (a.liveStream is the source of truth in that phase).
-   *  Set on dispatch when outboundDeferMs > 0; cleared on promote/exit. */
-  outbound?: OutboundState;
   /** Recent tool_use signatures observed via onItem — `${name}|${stableJSON(input)}`.
    *  flushBeforeCard polls drain() until the to-be-approved tool's sig appears
    *  here, closing the race where the hook fires before Claude Code has
@@ -580,26 +532,6 @@ export interface AttachState {
   pickerSentinelFp?: string;
 }
 
-// Mirror outbound state machine. See plan: defer stream open by N ms; flush
-// buffered items as one standalone if a needs-approval tool_use shows up
-// (so it lands BEFORE the approval card); resume with a fresh stream after
-// the user clicks. Pure-text turns that complete inside the window collapse
-// to a single standalone bubble — no typewriter wasted on a finished reply.
-export type OutboundState =
-  | {
-      kind: "deferred";
-      eventId?: string;
-      buf: RenderItem[];
-      frame: WsFrameHeaders;
-      streamId: string;
-      timer: NodeJS.Timeout;
-    }
-  | {
-      kind: "awaiting_appr";
-      eventId?: string;
-      frame: WsFrameHeaders;
-      streamId: string;
-    };
 /** approval 的三条 mirror 流程 (askq / plan / picker) 各三个入口: 由门面注入会话层 —— session/* 不 import approval, 环 mirror-bridge → approval → mirror-bridge 的去边。 */
 export interface ApprovalFlows {
   hasMirrorAskq: typeof hasMirrorAskq; mootMirrorAskq: typeof mootMirrorAskq; runMirrorAskqFlow: typeof runMirrorAskqFlow;

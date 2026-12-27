@@ -52,7 +52,7 @@ const lazyCfg = (): Config => (fallbackCfg ??= ConfigSchema.parse({ bot: { botId
  *  - 适配器的「没连上就拒」关掉 (isConnected 恒真): 连接门由调用点先问的 `reachable` (reach.ts, 微信按自己的号判) 负责, 与改前同口径;
  *    真断线时 client.sendMessage 自己会抛, 照样落成 ok:false。
  *  - 适配器认不得的 room (微信 `chat:wx_…` 等, 它们的出站由改装过的 client 接) 退成按裸 chatid 的群地址, 与改前直接 sendMessage(裸 id) 同路。
- *  - 适配器一律不截 (与 mirror-bridge 的 MIRROR_CARD_LIMITS 同口径): 截断是调用方的事 —— 审批 / askq / ask 标题调用方先截 26、计划 / 确认 38、
+ *  - 适配器一律不截 (企微传输的 cardLimits 为 Infinity): 截断是调用方的事 —— 审批 / askq / ask 标题调用方先截 26、计划 / 确认 38、
  *    按钮 ask 10 / askq 终态 30; 批量卡标题今天不截 (带会话名, 可超 38), 适配器不能替它截。 */
 export const cardPortOfClient = (client: WSClient, o: { cfg?: Config; log?: Logger } = {}): CardPort => {
   const open = new Proxy(client, {

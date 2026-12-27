@@ -1,4 +1,3 @@
-import type { WsFrameHeaders } from "@wecom/aibot-node-sdk";
 import type { ReplyHandle, Transport } from "../../../shared/transport.js";
 import { sleep } from "../../../shared/std.js";
 import { backendForPath, type CliBackendName } from "../../../shared/cli-backends.js";
@@ -13,7 +12,7 @@ import { confirmAskqSubmit } from "../pane-io.js";
 import { agentCli } from "../cli/index.js";
 import { cliOf, sealKeys, type Turns, type TurnHost } from "../turns.js";
 import type { SessionEvents, SessionObserver } from "../events.js";
-import type { MirrorDeps, BriefBubble, QueuedTurn, Seal, ActiveStream, AttachState } from "../types.js";
+import type { MirrorDeps, BriefBubble, QueuedTurn, Seal, AttachState } from "../types.js";
 import type { InjectArgs, InjectResult } from "../pane-io.js";
 import type { CardPort } from "../../card-port.js";
 
@@ -91,33 +90,27 @@ export interface BriefState {
   goalActive?: boolean;
 }
 
-/** 门面交进来的口子: 非 brief 出站 (S2/S3, 归步骤 6) 与几个晚于本模块声明的读口 —— 本模块只调用, 不拥有。 */
+/** 门面交进来的口子: standalone 出站 (`[mirror]` 系统提示 / 子 agent 与 skill 的零星正文) 与几个晚于本模块声明的读口 —— 本模块只调用, 不拥有。 */
 export interface BriefDeps extends MirrorDeps {
   inject: (args: InjectArgs) => Promise<InjectResult>;
   transportOf: (room: string) => Transport | undefined;
   cards: CardPort;
   placeholderWindowOf: (room: string) => number;
   touch: (target: string) => void;
-  STILL_WORKING: string;
   newTurnId: () => string;
-  scheduleFlush: (s: ActiveStream) => void;
-  finalizeStream: (a: AttachState, s: ActiveStream, timedOut?: boolean, stillWanted?: () => boolean) => Promise<void>;
-  openStream: (a: AttachState, frame: WsFrameHeaders, streamId: string, eventId?: string) => ActiveStream;
   chatTurnUrl: (target: string, turnId: string | undefined) => string | undefined;
   withLinkedTag: (a: AttachState, content: string, seq?: string, turnId?: string) => string;
   sendStandalone: (a: AttachState, content: string, stillWanted?: () => boolean) => void;
   sendRaw: (a: AttachState, content: string) => void;
   enqueueStandalone: (a: AttachState, content: string) => void;
-  recordToolEntry: (s: ActiveStream, item: RenderItem) => void;
   sendStandaloneNow: (a: AttachState, content: string) => void;
-  handleDeferredItem: (a: AttachState, item: RenderItem) => void;
   tmuxPaneAlive: (paneId: string) => Promise<boolean>;
   idleVerdict: (target: string) => boolean | undefined;
   /** 轮归属 (印章 / 频道 / 出处 / event id): 本模块只经它的方法问 / 写, 不碰那些字段。 */
   turns: Turns;
   /** 会话事件总线: 一轮真的结束时发 `turn-end` (在 `item` 派发里嵌套, 同步、原地)。 */
   events: SessionEvents;
-  /** 把一个 promise 链进 `a.standalonePending` (非 brief 车道的 FIFO, 步骤 6 之前仍归门面): `a.standalonePending` 会被重新赋值, 所以交访问器、不交值。 */
+  /** 把一个 promise 链进 `a.standalonePending` (standalone 出站的 FIFO, 归门面): `a.standalonePending` 会被重新赋值, 所以交访问器、不交值。 */
   chainStandalone: (a: AttachState, p: Promise<void>) => void;
 }
 
@@ -133,7 +126,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
     return b;
   };
   const { hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow } = deps.approvalFlows;
-  const { inject, transportOf, cards, placeholderWindowOf, touch, STILL_WORKING, newTurnId, scheduleFlush, finalizeStream, openStream, chatTurnUrl, withLinkedTag, sendStandalone, sendRaw, enqueueStandalone, recordToolEntry, sendStandaloneNow, handleDeferredItem, tmuxPaneAlive, idleVerdict } = deps;
+  const { inject, transportOf, cards, placeholderWindowOf, touch, newTurnId, chatTurnUrl, withLinkedTag, sendStandalone, sendRaw, enqueueStandalone, sendStandaloneNow, tmuxPaneAlive, idleVerdict } = deps;
   /** 软收口静默期。后端只能说"这条消息写完了"(codebuddy) 时, 等这么久没有新 item
    *  才认定一轮结束。取值只需盖住"叙述消息落盘 → 紧随其后的 function_call 落盘"
    *  这一段, 与模型思考/工具执行时长无关。
@@ -154,9 +147,8 @@ export const createBriefPresenter = (deps: BriefDeps) => {
   const DUP_CONCLUSION_RATIO = 0.8;
   /** 重复终稿抑制的时间上限 —— 轮次相同但隔了很久的答复仍算新答复。 */
   const DUP_CONCLUSION_WINDOW_MS = 10 * 60_000;
-  const STREAM_SOFT_CAP = 18_000;
-
-  const briefMode = (_a: AttachState): boolean => cfg.wrc.mirror.brief;
+  /** hard cap 到点时的中间结束语: 气泡必须 finish=true, 但 turn 还在跑 —— 明说「没完, 去链接看」, 而不是让气泡停在一句看似说完的话 / 一行过期的进度上。 */
+  const STILL_WORKING = "⏳ 仍在处理中, 点击链接查看详情…";
   const armBriefBubble = (a: AttachState, b: BriefBubble, turnId: string, channel?: string): void => {
     clearTimeout(b.hardTimer);
     const owner = b.owner;
@@ -523,7 +515,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
   };
 
   // 关掉该 attachment 所有开着的 subagent turn。父 turn 收口 (closeBriefTurn /
-  // finalizeStream / detach / migrate) 时调用 — subagent 必然先于父 turn 结束,
+  // detach / migrate) 时调用 — subagent 必然先于父 turn 结束,
   // 父都收了, 子的开着只会让页面永远「运行中」。
   const closeSubagentTurns = (a: AttachState): void => {
     for (const id of bs(a).subagents?.keys() ?? []) closeSubagentRun(a, id);
@@ -797,8 +789,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
     b.softDeferred = false;
     log.debug({ sessionId: a.sessionId, turnId: b.briefTurnId }, "soft turn_end confirmed");
     if (b.goalActive) { handleGoalItem(a, { kind: "turn_end" }); return; }
-    if (briefMode(a) && b.briefTurnId) { closeBriefTurn(a); return; }
-    if (a.liveStream && !a.liveStream.closed) void finalizeStream(a, a.liveStream);
+    if (b.briefTurnId) closeBriefTurn(a);
   };
 
   /** item 事件的 presenter 半: 条目已先经 `turns` 订阅方过了一遍 (用户行的印章认领 / query 轮次 / pending 格子都在那边做完了),
@@ -825,16 +816,13 @@ export const createBriefPresenter = (deps: BriefDeps) => {
     if (bs(a).softEnd) { clearTimeout(bs(a).softEnd); bs(a).softEnd = undefined; }
     if (SOFT_END_CANCELLERS.has(item.kind)) { bs(a).softOwed = false; bs(a).softDeferred = false; }
     else if (bs(a).softOwed) armSoftEnd(a, bs(a).softDeferred ? deferredSoftDelay(a) : softTurnEndMsFor(a));
-    // user 行只作边界信号 (上面已清账/推进轮次), 不渲染。brief 下无条件丢:
-    // 有活跃 turn 时 handleBriefItem 本就丢它, 没有 turn 时 (user_text 不是
-    // BRIEF_TURN_OPENERS) 它会一路穿到底部的 standalone fallback —— includeUser=true
-    // 的配置下, 人在 CLI 敲的那一行就这么原样回显进了群, 正好破了 出处门。
-    if (item.kind === "user_text" && (item.quiet || briefMode(a))) return;
+    // user 行只作边界信号 (上面已清账/推进轮次), 不渲染: user_text 不是 BRIEF_TURN_OPENERS, handleBriefItem / handleGoalItem 也都不处理它 ——
+    // 没有 standalone 兜底 (第 6 步删), CLI 里敲的那一行不会被原样回显进群 (那会破了出处门)。
     // thinking 唯一的出口是 brief 气泡的 CoT 进度行。必须在这里就吃掉 —— 漏到下面任何
-    // 一条通道 (deferred buf → renderBuf / standalone / stream append) 都会把它写进正文,
+    // 一条通道 (handleBriefItem 的 text / skill_output 出口、standalone) 都会把它写进正文,
     // 那就变回已下线的 thinkStyle 了。
     if (item.kind === "thinking") {
-      if (briefMode(a) && bs(a).briefTurnId) updateBriefProgress(a, item.body);
+      if (bs(a).briefTurnId) updateBriefProgress(a, item.body);
       return;
     }
     if (item.kind === "turn_end" && item.soft === true) {
@@ -970,8 +958,6 @@ export const createBriefPresenter = (deps: BriefDeps) => {
         }
       }
     }
-    // 非 brief 终句的投递已随事件表退役 (F-1 终句零语义): 文本只进 turn store。
-    if (!briefMode(a) && turns.isPrivate(a)) return;
     // /goal mode overrides everything below: the session-scoped Stop hook
     // self-drives the model with no terminal stop_reason, so turn_end never fires
     // and brief-mode would swallow the entire run into the turn store (silent
@@ -983,107 +969,10 @@ export const createBriefPresenter = (deps: BriefDeps) => {
     // Brief 模式下没有活跃 turn 时, 任何 assistant 侧产出都补开一个无气泡 turn ——
     // 覆盖 CLI 侧直接开的新一轮 (WeCom 没参与, 拿不到 frame) 与收口后的零星补写。
     // user 行不开 turn (CLI 敲字 ≠ 一定有回复), 它的 query/出处已在上面记下。
-    if (briefMode(a) && !bs(a).briefTurnId && BRIEF_TURN_OPENERS.has(item.kind)) ensureBriefTurn(a);
-    // Usage snapshots never flow into WeCom bubbles — brief 分支下 handleBriefItem
-    // 会把它写进 turn store, 非 brief 下直接吞掉, 保持 onItem 主流程只处理有渲染
-    // 输出的 item 类型。
-    if (item.kind === "turn_usage" && !(briefMode(a) && bs(a).briefTurnId)) {
-      return;
-    }
-    // Brief mode 短路: 所有正常流/deferral/awaiting 全跳过, 只写入 turn store,
-    // 唯一发到群里的是 turn 结束时的 finish text (下文 handleBriefItem 处理)。
-    if (briefMode(a) && bs(a).briefTurnId) {
-      handleBriefItem(a, item);
-      return;
-    }
-    // 到这里已经过了 brief 分支; turn_usage 若还残留(brief=false 走上面早退,
-    // brief && briefTurnId 走 handleBriefItem), 逻辑上不可能, 兜底再吞一次让 TS
-    // 收窄类型 —— 下方 append/standalone 分支只处理带 body 的 item。
-    if (item.kind === "turn_usage") return;
-    // tool_result 气泡推送开关。parseLine 现在无条件发出 tool_result (供 detail/turn
-    // 页消费); 非-brief 的所有气泡消费路径(deferred/awaiting/streaming/standalone)
-    // 在此统一 gate: includeToolResults=false 时不把 result 推进气泡, 与旧行为一致。
-    if (item.kind === "tool_result" && !cfg.wrc.mirror.includeToolResults) return;
-    // Brief mode 短路: 所有正常流/deferral/awaiting 全跳过, 只写入 turn store,
-    // 唯一发到群里的是 turn 结束时的 finish text (下文 handleBriefItem 处理)。
-    if (briefMode(a) && bs(a).briefTurnId) {
-      handleBriefItem(a, item);
-      return;
-    }
-    if (a.outbound?.kind === "deferred") {
-      handleDeferredItem(a, item);
-      return;
-    }
-    // AWAITING_APPR 兜底: needsApproval 是 mirror 这一侧的预判, hook (pre-tool-use.sh)
-    // 那边在 permission_mode=auto/bypassPermissions/dontAsk 时直接放行, daemon 根本
-    // 收不到 /approve, 也就永远不会有 card 点击 → onApproved 永远不触发 → AWAITING_APPR
-    // 卡住, 后续 tool/text 全走 standalone fallback。这里只要看到任何新 item 到达就
-    // 说明 claude 已继续执行 (hook 必然已返回 / 根本没拦), 把状态提升回 STREAMING,
-    // 复用原 frame/streamId 让本轮回到打字机气泡。
-    if (a.outbound?.kind === "awaiting_appr") {
-      const { frame, streamId, eventId } = a.outbound;
-      a.outbound = undefined;
-      const s = openStream(a, frame, streamId, eventId);
-      a.liveStream = s;
-      log.info(
-        { sessionId: a.sessionId, kind: item.kind, turnId: s.turnId },
-        "outbound: AWAITING_APPR → STREAMING (hook bypassed, item arrived)",
-      );
-    }
-    // Skill outputs (e.g. /model) always emit as standalone — never append to
-    // an active stream so the result is independently visible.
-    if (item.kind === "skill_output") {
-      if (!item.quiet) sendStandaloneNow(a, item.body);
-      return;
-    }
-    // Assistant turn truly ended (stop_reason terminal). Finalize the live
-    // bubble synchronously so it becomes quotable in WeCom without waiting
-    // for the next inbound or the 6-min hard timeout. No body to append.
-    if (item.kind === "turn_end") {
-      if (a.liveStream && !a.liveStream.closed) {
-        log.debug({ sessionId: a.sessionId, turnId: a.liveStream.turnId }, "turn_end → finalize");
-        void finalizeStream(a, a.liveStream);
-      }
-      return;
-    }
-    // CLI-side user line marks a turn boundary that did NOT come from WeCom.
-    // Close any open WeCom liveStream first so the new conversation gets its
-    // own bubble — otherwise the user's CLI exchange silently mutates the
-    // previous WeCom bubble (still within its 6min update window) and is
-    // invisible on the chat side.
-    if (item.kind === "user_text" && a.liveStream && !a.liveStream.closed) {
-      void finalizeStream(a, a.liveStream);
-    }
-    const s = a.liveStream;
-    if (s && !s.closed && !s.dead && !s.capped) {
-      // 规则 1: tool→FINAL_text 截断。仅当 text 是本 turn 的终态文本(line
-      // stop_reason ∈ end_turn/stop_sequence/max_tokens)且本流已出现过 tool
-      // 时, 把"最终答复"切到独立 standalone — WeCom 消息列表预览看到的就是答
-      // 案而不是中间 tool 噪声。中间过程的 text(final=false)保持 append, 多
-      // 轮 think→tool→think 不再被切碎。
-      if (item.kind === "text" && s.sawTool && item.final === true) {
-        void finalizeStream(a, s);
-        enqueueStandalone(a, item.body);
-        return;
-      }
-      const sep = s.acc ? "\n\n" : "";
-      const next = s.acc + sep + item.body;
-      if (next.length > STREAM_SOFT_CAP) {
-        s.acc = `${s.acc}${sep}…(超出 stream 容量上限，详情见"查看详情")`;
-        s.capped = true;
-      } else {
-        s.acc = next;
-      }
-      if (item.kind !== "text") {
-        recordToolEntry(s, item);
-        s.sawTool = true;
-      }
-      log.debug({ sessionId: a.sessionId, turnId: s.turnId, kind: item.kind, accLen: s.acc.length }, "stream append");
-      scheduleFlush(s);
-      return;
-    }
-    log.info({ sessionId: a.sessionId, kind: item.kind, hasLive: !!s, closed: s?.closed, dead: s?.dead, capped: s?.capped }, "fallback standalone");
-    enqueueStandalone(a, item.body);
+    if (!bs(a).briefTurnId && BRIEF_TURN_OPENERS.has(item.kind)) ensureBriefTurn(a);
+    // Brief: 所有条目只写入 turn store, 唯一发到群里的是 turn 结束时的 finish text (handleBriefItem)。
+    // 没有活跃 turn 时 handleBriefItem 直接返回 —— 能走到这里却没有 turn 的只有 turn_usage (用量快照只在有 turn 时记) 与硬 turn_end (没有 turn 可收), 都无话可说。
+    handleBriefItem(a, item);
   };
   /** 呈现的订阅方: 只吃 `item` 事件, 且必须排在 `turns` 之后 (用户行的轮归属记账先做完)。 */
   const observer: SessionObserver = {

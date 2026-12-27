@@ -5,7 +5,7 @@
 // 才把调用方改到这里。所以这里的一切出站都**委托现有函数** (channel.ts 的 sendTopic* / readChannel, aibot-media.ts, reach.ts),
 // 自己只做「中立形状 ↔ 企微形状」的翻译 (addr.ts / card.ts / inbound.ts / mention.ts 都是纯函数)。
 //
-// 能力 (如实): 企微 markdown、分块阈值 = wrc.mirror.chunkBytes (热配置, caps 是 getter)、占位气泡窗口 350s (= mirror-bridge HARD_TIMEOUT_MS)、
+// 能力 (如实): 企微 markdown、分块阈值 = wrc.mirror.chunkBytes (热配置, caps 是 getter)、占位气泡窗口 350s (WECOM_PLACEHOLDER_WINDOW_MS)、
 // 原生按钮卡 + 5s 改卡窗口、threads / createThread / history (频道)、没有 replyToId (引用只有文本)、媒体先上传后发。
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -33,7 +33,7 @@ import { cardActionOf, cardPrelude, quoteMd, renderTemplateCard, type RenderLimi
 import { clone, type Frame } from "./frame.js";
 import { humanLineOf } from "./inbound.js";
 
-/** 占位气泡 (流式 stream) 的有效窗口: 企微 stream 约 6 分钟过期, 取 350s —— 与 mirror-bridge.ts 的 HARD_TIMEOUT_MS 同值 (测试钉住)。 */
+/** 占位气泡 (流式 stream) 的有效窗口: 企微 stream 约 6 分钟过期, 取 350s (tests/transport-wecom.test.ts 钉住 caps.placeholder.windowMs; brief 气泡的兜底收口计时器读的就是它, tests/brief-only.test.ts)。 */
 export const WECOM_PLACEHOLDER_WINDOW_MS = 350_000;
 /** 点击事件帧的 req_id 只能用来改卡, 且只在 5s 内有效 (approval.ts 的 installApprovalEventListener 同口径)。 */
 export const WECOM_CARD_UPDATE_WINDOW_MS = 5_000;

@@ -45,11 +45,10 @@ const wire = (order: "right" | "wrong" = "right") => {
   const presenter = createBriefPresenter({
     cfg, log: pino({ level: "silent" }), identity: NO_IDENTITY, approvalFlows,
     inject: spy("inject") as never, transportOf: (() => undefined) as never, cards: { send: spy("cards.send") } as never,
-    placeholderWindowOf: () => 0, touch: noop, STILL_WORKING: "", newTurnId: (() => { let n = 0; return () => `tt${++n}`; })(),
-    scheduleFlush: spy("scheduleFlush"), finalizeStream: spy("finalizeStream") as never, openStream: spy("openStream") as never,
+    placeholderWindowOf: () => 0, touch: noop, newTurnId: (() => { let n = 0; return () => `tt${++n}`; })(),
     chatTurnUrl: () => undefined, withLinkedTag: (_a, c) => c, sendStandalone: spy("sendStandalone"), sendRaw: spy("sendRaw"),
-    enqueueStandalone: spy("enqueueStandalone"), recordToolEntry: spy("recordToolEntry"), sendStandaloneNow: spy("sendStandaloneNow"),
-    handleDeferredItem: spy("handleDeferredItem"), tmuxPaneAlive: async () => true, idleVerdict: () => undefined,
+    enqueueStandalone: spy("enqueueStandalone"), sendStandaloneNow: spy("sendStandaloneNow"),
+    tmuxPaneAlive: async () => true, idleVerdict: () => undefined,
     turns, events, chainStandalone: noop,
   } as never);
   const seen: SessionEvent[] = [];

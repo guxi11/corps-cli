@@ -630,8 +630,8 @@ const installBundledSkills = (): void => {
     return;
   }
   // 拉起 tmux+claude pane,然后让用户在 WeCom 发首条消息。
-  // 首条 inbound 走完整 dispatch 链路:openStream → 注入 tmux → tail 回流为
-  // 打字机气泡。比 frame-less /mirror/inject 体验好得多(后者无 liveStream)。
+  // 首条 inbound 走完整 dispatch 链路:开占位气泡 → 注入 tmux → tail 回流到本轮详情。
+  // 比 frame-less /mirror/inject 体验好得多(后者没有入站句柄, 开不了气泡)。
   log(c.dim("  正在拉起 tmux+claude pane ..."));
   const r = (await post("/mirror/spawn", { target: claimed })) as {
     ok?: boolean; reason?: string; tmuxSession?: string; tmuxPane?: string; sessionId?: string;
@@ -644,7 +644,7 @@ const installBundledSkills = (): void => {
   log(c.green(`  ✓ tmux session=${c.bold(r.tmuxSession ?? "")} pane=${r.tmuxPane ?? ""} sid=${r.sessionId ?? ""}`));
   log(c.dim(`  附加: tmux attach -t ${r.tmuxSession ?? "corps"}`));
   log(`\n  ${c.bold("→ 现在去刚才认领的那个端点里给 bot 发一条消息(比如 \"hi\"):")}`);
-  log(c.dim("    inbound → openStream → 注入 tmux pane → 输出回流为打字机气泡"));
+  log(c.dim("    inbound → 占位气泡 → 注入 tmux pane → 输出回流到本轮详情 (终句由成员经 chat_reply 说进群)"));
   log(c.green("\n✅ 引导完成。后续可用 `corps status` / `corps logs -f` 观察。"));
 };
 

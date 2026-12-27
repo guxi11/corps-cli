@@ -104,11 +104,10 @@
       "sessionId": "",
       // Where to push live assistant output. Empty → defaultChat.
       "pushChat": "",            // "user:<userid>" | "chat:<chatid>"
-      "chunkBytes": 3800,
-      // Brief 模式: 每个 turn 群里只发两条 —— 「🧵 [本轮详情](url)」+ finish 文本。
-      // 中间 tool_use / tool_result / thinking 只写进详情页 (可折叠, Claude 网页风格)。
-      // 授权卡照常发群。
-      "brief": false
+      // 已固定为 brief (第 6 步起非 brief 打字机流已退役, `brief` 键只为兼容旧 config 保留):
+      // 每个 turn 群里只发占位气泡 + 「🧵 [本轮详情](url)」, 中间 tool_use / tool_result / thinking 只写进详情页。
+      // 授权卡照常发群。不要再写 `brief: false` —— 启动会 warn「已退役」。
+      "chunkBytes": 3800
     }
   },
 

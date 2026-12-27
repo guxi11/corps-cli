@@ -20,12 +20,10 @@ import { envOf } from "../shared/home.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
-import type { WsFrameHeaders } from "@wecom/aibot-node-sdk";
-import type { Card, CardAction, ReplyHandle, SendResult, Transport } from "../shared/transport.js";
-import { renderTemplateCard, type RenderLimits } from "./transport/wecom/index.js";
+import type { CardAction, ReplyHandle, SendResult, Transport } from "../shared/transport.js";
 import { newStewardSpec, resumedStewardSpec } from "./steward-model.js";
 import { expandHome, sanitizeId } from "../shared/paths.js";
-import { sleep, truncateWithCount, mapLimit } from "../shared/std.js";
+import { sleep, mapLimit } from "../shared/std.js";
 import { withPaneInput } from "./pane-input.js";
 import { readUsagePanel } from "./quota.js";
 import { resolveCliBackend, backendForPath, type CliBackendName, projectDirFor, sameProjectDir } from "../shared/cli-backends.js";
@@ -44,14 +42,14 @@ import { hasRegistry, liveSessionPids, pidAlive, sessionBySid, sessionOnPane } f
 import { recordStatsLine, buildDetailUrl, buildChatUrl, publicBaseOf, roleUniq } from "./detail.js";
 import type { TurnFrom } from "./detail.js";
 import { errText } from "./last-response.js";
-import { baseOfKey, displayName, createdAck, windowLabel, withTagHeader, withLinkedTagHeader, tagBadge, parseTagHeader } from "../shared/session-label.js";
+import { baseOfKey, displayName, createdAck, windowLabel, withTagHeader, withLinkedTagHeader, parseTagHeader } from "../shared/session-label.js";
 import { splitMarkdown } from "../shared/md-chunk.js";
 import { lastRecordMs, lastModel, lastUserTurn } from "./peers.js";
 
 import { readCwdFromJsonl, findJsonlBySid, liveSessionForCwd, resolveSession, stripPrincipalPrefix, cleanUserText, type RenderItem, TAG_HEADER_BUDGET, startMirrorTail } from "./session/transcript.js";
 import { type DispatchGuard, type PaneSnapshot, parsePaneList, toolUseSig, RECENT_SIGS_MAX, capturePaneTail, PANE_PREAMBLE_ROWS, extractPaneAssistantTail, detectModalPicker, readPaneInput, pressModalIndex, unattachedVerdict, paneLiveness, paneIdentityOf, registeredPidUnder, resumeTranscriptMissing, probePane as realProbePane, retireShellPane, codexPaneForTranscript, psSnap } from "./session/pane-io.js";
 import { withImageRefs, inject as realInject, INJECT_JOB_TIMEOUT_MS, abortInjectQueue, enqueue } from "./session/inject.js";
-import type { MirrorDeps, MirrorBridge, AttachArgs, AttachResult, ToolEntry, ActiveStream, AttachState } from "./session/types.js";
+import type { MirrorDeps, MirrorBridge, AttachArgs, AttachResult, AttachState } from "./session/types.js";
 import { createSessionTable } from "./session/table.js";
 import { createEnsurePane, type MirrorPorts } from "./session/ensure-pane.js";
 import { createBirth } from "./session/birth.js";
@@ -75,34 +73,16 @@ export type { InputBox } from "./session/pane-io.js";
 // cwd under that same backend's dialect (Claude: leading `-`, CodeBuddy: none)
 // so pane-drift comparisons stay apples-to-apples.
 
-// ── 中立卡片 builder (纯函数, 无 IO): 产出 shared/transport.ts 的 Card, 渲染成企微 template_card / 微信编号菜单等
-// 是传输适配器的事。字面与迁出前 MirrorBridge 闭包里的私有 builder 逐字一致 (tests/transport-wecom.test.ts 用真调用比对)。
-// 截断: 这几张卡今天都不自己截断 (标题 / 副标题天然很短, 唯独 tool 详情卡的标题带 `👮 .name` 徽标), 所以 builder 不截;
-// 企微适配器的 RenderLimits 默认 titleMax=26 会截, 本文件自建的企微传输 (MIRROR_CARD_LIMITS) 放宽到不截以保持线上形态。
-
-/** 「查看详情」按钮的 key 前缀: `TOOL_DETAIL|<turnId>`。 */
-export const TOOL_DETAIL_PREFIX = "TOOL_DETAIL|";
-/** 本文件自建的企微传输的卡片截断口径: 这几张卡今天都不截断 (见上)。 */
-const MIRROR_CARD_LIMITS: Partial<RenderLimits> = { titleMax: Infinity, subtitleMax: Infinity, buttonMax: Infinity };
-
-/** 本轮工具调用卡: 一个「查看详情」按钮 (点击只回 markdown, 不改卡)。badge = tagBadge(target) (可空)。 */
-export const toolDetailCard = (turnId: string, toolCount: number, badge: string): Card => {
-  const b = badge.trim();
-  return {
-    id: turnId,
-    title: `${b ? `${b} · ` : ""}本轮工具调用`,
-    subtitle: `共 ${toolCount} 次调用，点击查看详情`,
-    buttons: [{ key: `${TOOL_DETAIL_PREFIX}${turnId}`, label: "查看详情", tone: "primary" }],
-  };
-};
-
 export { hookReviewCard, hookReviewProgressCard } from "./session/hook-review-cards.js";
 
 export type { MirrorDeps, MirrorDispatchArgs, AttachArgs, AttachResult, MirrorBridge } from "./session/types.js";
 export type { NativeModalAnswer } from "../shared/native-modal.js";
 
 export const startMirror = (deps: MirrorDeps): MirrorBridge => {
-  const { cfg, log, client } = deps;
+  const { cfg, log } = deps;
+  // 退役的配置键 (第 6 步): 旧 config 里显式关掉 brief / 调过延迟开流窗口的, 提示一次「已按 brief 处理」。键仍被 schema 接受, 值不再有任何读者。
+  if (!cfg.wrc.mirror.brief) log.warn("wrc.mirror.brief=false 已退役 (非 brief 的打字机流已删除): 一律按 brief 处理, 请从 config 里删掉该键");
+  if (cfg.wrc.mirror.outboundDeferMs !== undefined) log.warn({ outboundDeferMs: cfg.wrc.mirror.outboundDeferMs }, "wrc.mirror.outboundDeferMs 已退役 (只服务非 brief 的打字机流), 值被忽略, 请从 config 里删掉该键");
   // 碰外界的三个口子 (tmux 探活 / 起 pane / 贴字): 缺省是真的, 测试经 deps.ports 换替身 —— 注入门的行为用例不必真有 tmux。
   const ports: MirrorPorts = { probePane: realProbePane, spawnTmuxClaude: realSpawnTmuxClaude, inject: realInject, ...deps.ports };
   const { probePane, spawnTmuxClaude, inject } = ports;
@@ -124,7 +104,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   const { isPrivate, replyChatId, pushSeal } = turns;
   // ── 传输入口 ──────────────────────────────────────────────────────────
   const transportOf = (room: string): Transport | undefined => deps.transports.of(room);
-  /** 计划 / askq / picker 这几条流发的卡: 经 registry 选传输 (飞书 / Slack 绑定的 wizard 的卡进它们自己的会话, 微信的编号菜单进传输自己的账本), 不回落到企微 client。 */
+  /** 计划 / askq / picker 这几条流发的卡: 经 registry 选传输 (飞书 / Slack 绑定的 wizard 的卡进它们自己的会话, 微信的编号菜单进传输自己的账本), 会话层不再持有企微 client (第 6 步)。 */
   const cards = cardPortOfRegistry(deps.transports);
   /** 一个 target / 频道 principal 对应的 room id (剥掉 `#slot`)。 */
   const roomOfPrincipal = (p: string): string => baseOfKey(p);
@@ -226,127 +206,9 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     return true;
   };
 
-  // ── Typewriter stream lifecycle ────────────────────────────────────
-  // WeCom spec: server polls us for stream refreshes for up to 6 min from the
-  // original inbound. SDK queues replyStream calls per req_id, sends serially
-  // (5s ack timeout each). After 6 min the server stops accepting refreshes.
-  // We keep the stream open until either (a) the next inbound supersedes it,
-  // (b) the hard cap fires (just under 6 min), (c) server rejects (s.dead),
-  // or (d) we hit the byte cap. No idle-based close — claude can sit thinking
-  // for >60s mid-turn and we don't want to drop the bubble while it's chewing.
-  const FLUSH_MS = 250;
-  const HARD_TIMEOUT_MS = 350_000;
-  /** hard cap 到点时的中间结束语: 气泡必须 finish=true, 但 turn 还在跑 —— 明说
-   *  「没完, 去链接看」, 而不是让气泡停在一句看似说完的话 / 一行过期的进度上。 */
-  const STILL_WORKING = "⏳ 仍在处理中, 点击链接查看详情…";
-  const TOOL_DETAIL_TTL_MS = 24 * 60 * 60 * 1000;
-
-
-  // turnId → { tools, target, expiresAt } registry for click-to-detail lookups.
-  interface TurnRecord {
-    tools: ToolEntry[];
-    target: string;
-    expiresAt: number;
-  }
-  const turnRegistry = new Map<string, TurnRecord>();
-  const evictTurns = (): void => {
-    const now = Date.now();
-    for (const [k, v] of turnRegistry) if (v.expiresAt < now) turnRegistry.delete(k);
-  };
-
   const newTurnId = (): string => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
-  // typewriter 流收口时随流带的卡 (replyStreamWithCard 的 templateCard): 流 + 卡一体的写法契约表达不了, 所以这里仍要企微形态 ——
-  // 但卡的内容与 brief 外一样由 toolDetailCard 产出, 经适配器的 renderTemplateCard 渲染, 不再有第二份字面。
-  const detailCardFor = (s: ActiveStream, target: string): ReturnType<typeof renderTemplateCard> | undefined =>
-    s.tools.length === 0 ? undefined : renderTemplateCard(toolDetailCard(s.turnId, s.tools.length, tagBadge(target)), MIRROR_CARD_LIMITS);
-
-  const flushStream = async (s: ActiveStream): Promise<void> => {
-    s.flushTimer = undefined;
-    // P7-S2 严格群: 流式帧不出站; lastSent 推进避免反复重试。
-    if (s.closed || s.dead || s.acc === s.lastSent) return;
-    const content = s.acc;
-    s.lastSent = content;
-    try {
-      await (s.pending = (s.pending ?? Promise.resolve()).catch(() => undefined).then(async () => {
-        if (s.closed || s.dead) return;
-        await client.replyStream(s.frame, s.streamId, withLinkedTagHeader(s.target, content || "…", chatTurnUrl(s.target, s.turnId)), false);
-      }));
-      log.debug({ turnId: s.turnId, len: content.length }, "stream flush ok");
-    } catch (e) {
-      log.warn({ turnId: s.turnId, err: (e as Error).message }, "stream flush failed; marking dead");
-      s.dead = true;
-    }
-  };
-  const scheduleFlush = (s: ActiveStream): void => {
-    if (s.flushTimer || s.closed || s.dead) return;
-    s.flushTimer = setTimeout(() => void flushStream(s), FLUSH_MS);
-  };
-  const finalizeStream = async (a: AttachState, s: ActiveStream, timedOut = false, stillWanted?: () => boolean): Promise<void> => {
-    if (s.closed) return;
-    s.closed = true;
-    // 非 brief 路径的父 turn 收口 — subagent turns 一并关 (brief 路径在
-    // closeBriefTurn 关, 双关幂等)。
-    closeSubagentTurns(a);
-    if (s.flushTimer) { clearTimeout(s.flushTimer); s.flushTimer = undefined; }
-    if (s.idleTimer) { clearTimeout(s.idleTimer); s.idleTimer = undefined; }
-    if (s.hardTimer) { clearTimeout(s.hardTimer); s.hardTimer = undefined; }
-    // 没正文不写: finish=true 是整条覆盖, 空正文只会把 "…" ack 覆盖成光秃秃的
-    // 链接头, 结束处理自己制造错发。气泡保持现有内容, 由 WeCom 6min 窗口自然
-    // 到期。dead 流同理只做本地清理。
-    // 例外是 hard cap 超时: turn 还在跑, 收口时缀上中间结束语 —— 这时即使没正文
-    // 也有话可说, 不算空覆盖。
-    const body = timedOut ? [s.acc, STILL_WORKING].filter((x) => x.trim()).join("\n\n") : s.acc;
-    if (!s.dead && body.trim()) {
-      const card = detailCardFor(s, a.target);
-      try {
-        await s.pending?.catch(() => undefined);
-        if (stillWanted?.() !== false) {
-          if (card) {
-            s.cardSent = true;
-            await client.replyStreamWithCard(s.frame, s.streamId, withLinkedTag(a, body, undefined, s.turnId), true, { templateCard: card });
-          } else {
-            await client.replyStream(s.frame, s.streamId, withLinkedTag(a, body, undefined, s.turnId), true);
-          }
-          log.info({ sessionId: a.sessionId, turnId: s.turnId, accLen: s.acc.length, tools: s.tools.length, withCard: !!card, timedOut }, "stream finalize");
-        }
-      } catch (e) {
-        log.warn({ sessionId: a.sessionId, turnId: s.turnId, err: (e as Error).message }, "stream finalize failed");
-        s.dead = true;
-      }
-    } else {
-      log.info({ sessionId: a.sessionId, turnId: s.turnId, accLen: s.acc.length, tools: s.tools.length, dead: s.dead }, "stream finalize (no body — not overwriting)");
-    }
-    if (s.tools.length > 0) {
-      turnRegistry.set(s.turnId, {
-        tools: s.tools,
-        target: a.target,
-        expiresAt: Date.now() + TOOL_DETAIL_TTL_MS,
-      });
-      evictTurns();
-    }
-    if (a.liveStream === s) a.liveStream = undefined;
-  };
-
-  const openStream = (a: AttachState, frame: WsFrameHeaders, streamId: string, eventId = turns.activeEventId(a)): ActiveStream => {
-    const s: ActiveStream = {
-      eventId,
-      turnId: newTurnId(),
-      frame, streamId,
-      target: a.target,
-      ...(turns.channel(a) ? { dest: turns.channel(a) } : {}),
-      acc: "", lastSent: "",
-      capped: false, closed: false, dead: false, cardSent: false,
-      tools: [], sawTool: false,
-    };
-    // 微信没有 stream 窗口: 到点收口只会多发一条「仍在处理中」, 白占它那几格出站额度 —— 窗口取传输的 caps (微信 24h ≈ 不收); 传输不认的 room 按企微口径 HARD_TIMEOUT_MS。
-    s.hardTimer = setTimeout(() => void finalizeStream(a, s, true), placeholderWindowOf(roomOfPrincipal(turns.channel(a) || a.target)) || HARD_TIMEOUT_MS);
-    log.info({ sessionId: a.sessionId, turnId: s.turnId, streamId }, "stream open");
-    return s;
-  };
-
-  // Standalone fallback (no live stream / stream dead). Per-attachment FIFO so
-  // pushes from a single mirror stay ordered; different mirrors run in parallel.
+  // Standalone 出站: per-attachment FIFO, 同一个 mirror 的推送保持顺序, 不同 mirror 并行。
   // 头挂 chat 详情页的票据: 本轮那条 turn。没有活 turn 可挂 → undefined, 头退回裸
   // `emoji #tag` (withLinkedTagHeader 自己兜)。
   const chatTurnUrl = (target: string, turnId: string | undefined): string | undefined =>
@@ -375,7 +237,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     // P7-S2 严格群: 系统提示照放, 模型正文一律走 chat_reply / chat_say。
     const chatId = replyChatId(a);
     const room = roomOfPrincipal(turns.channel(a) || a.target);
-    const turnId = presenter.turnIdOf(a) ?? a.liveStream?.turnId; // 推送是排队异步的, 到发出时 turn 早已收口
+    const turnId = presenter.turnIdOf(a); // 推送是排队异步的, 到发出时 turn 早已收口
     const pieces = splitMarkdown(content, Math.max(200, cfg.wrc.mirror.chunkBytes - TAG_HEADER_BUDGET));
     const chunks = pieces.map((p, i) =>
       withLinkedTag(a, p, pieces.length > 1 ? `${i + 1}/${pieces.length}` : undefined));
@@ -418,7 +280,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     if (!hasVisibleBody(content)) return;
     const chatId = replyChatId(a);
     const room = roomOfPrincipal(turns.channel(a) || a.target);
-    const turnId = presenter.turnIdOf(a) ?? a.liveStream?.turnId;
+    const turnId = presenter.turnIdOf(a);
     a.standalonePending = a.standalonePending
       .then(async () => {
         try {
@@ -484,32 +346,6 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     };
   };
 
-  const recordToolEntry = (s: ActiveStream, item: RenderItem): void => {
-    if (item.kind === "tool_use") {
-      for (const c of item.calls) {
-        s.tools.push({ toolUseId: c.toolUseId, name: c.name, input: c.input });
-      }
-    } else if (item.kind === "tool_result") {
-      // Match by toolUseId; if not found, append a standalone result entry.
-      const existing = item.toolUseId
-        ? s.tools.find((t) => t.toolUseId === item.toolUseId && t.result === undefined)
-        : undefined;
-      if (existing) existing.result = item.full;
-      else s.tools.push({ toolUseId: item.toolUseId, name: "(result)", input: undefined, result: item.full });
-    }
-  };
-
-  // ── Outbound deferral (DEFERRED / AWAITING_APPR state machine) ────────
-  // 进入 AWAITING_APPR 的唯一触发口是 daemon 真要发卡前调的 flushBeforeCard。
-  // 历史上 mirror 这边还做过一次本地 needsApproval 预判直接早闪 standalone, 但那
-  // 条路无法预知 hook 会不会被 auto / bypass / 自定义 self-call 放行 — 预判错时
-  // 就会出现 standalone 已经发出、随即又新开 stream 的"气泡分裂"。现在去掉,
-  // 让 flushBeforeCard 作为单一信号: 发卡的真实路径 → flush as standalone,
-  // 不发卡的所有路径 (auto mode、cache、bypass) → deferMs 计时器原地促进到 STREAMING。
-
-  const renderBuf = (buf: RenderItem[]): string =>
-    buf.map((i) => ("body" in i ? i.body : "")).filter(Boolean).join("\n\n");
-
   // Drain any pending standalone debounce so the prior turn's tail content
   // doesn't sandwich into our pre-card flush. Caller already ensured `outbound`
   // points at a deferred slot.
@@ -527,153 +363,9 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     sendStandalone(a, content);
   };
 
-  // Path A: a needs-approval tool_use just landed. Aggregate the buffer as one
-  // standalone, send it BEFORE the approval card race, transition to AWAITING_APPR.
-  const promoteToStandalone = (a: AttachState): void => {
-    const out = a.outbound;
-    if (out?.kind !== "deferred") return;
-    clearTimeout(out.timer);
-    const md = renderBuf(out.buf);
-    a.outbound = { kind: "awaiting_appr", eventId: out.eventId, frame: out.frame, streamId: out.streamId };
-    flushPendingStandalone(a);
-    if (md) sendStandalone(a, md);
-    log.info(
-      { sessionId: a.sessionId, items: out.buf.length, mdLen: md.length },
-      "outbound: DEFERRED → AWAITING_APPR (needs-approval flush)",
-    );
-  };
-
-  // Path C: turn ended inside the deferral window (fast pure-text reply, or
-  // an end-to-end tool turn that happened to fit in the window). The inbound's
-  // streamId is already showing a "loading" bubble in WeCom (server polls us
-  // for every msg.msgid; we haven't replied to this one) — sending a separate
-  // standalone leaves that loading bubble dangling until WeCom's ~6-min
-  // server-side timeout. Push the buffered content into the held streamId
-  // with finish=true so the bubble fills + closes in one shot.
-  //
-  // Split mirrors the STREAMING tool→FINAL_text rule: if buf saw a tool AND
-  // ends with a run of final-text items, peel that run out into a standalone
-  // so the answer gets its own bubble (preview = real answer, not tool noise).
-  // Pure-text turn or no trailing final text → no split, all into streamId.
-  const exitDeferredAsFinalStream = (a: AttachState): void => {
-    const out = a.outbound;
-    if (out?.kind !== "deferred") return;
-    clearTimeout(out.timer);
-    const buf = out.buf;
-    const sawTool = buf.some((i) => i.kind === "tool_use" || i.kind === "tool_result");
-    let bubbleEnd = buf.length;
-    if (sawTool) {
-      while (bubbleEnd > 0) {
-        const it = buf[bubbleEnd - 1]!;
-        if (it.kind === "text" && it.final === true) bubbleEnd--;
-        else break;
-      }
-    }
-    const bubbleItems = buf.slice(0, bubbleEnd);
-    const trailingFinal = buf.slice(bubbleEnd);
-    const bubbleMd = renderBuf(bubbleItems);
-    const trailingMd = renderBuf(trailingFinal);
-    a.outbound = undefined;
-    flushPendingStandalone(a);
-    void (async () => {
-      try {
-        // 有正文才写旧 streamId (收入 stream); 空缓冲一个字都不写 —— 否则
-        // loading 气泡被 " " 覆盖, 结束处理自己凭空制造一条空消息。
-        // P7-S2 严格群: 终句不写流 (占位保持, 交付走 chat_reply)。
-        if (bubbleMd) await client.replyStream(out.frame, out.streamId, withLinkedTag(a, bubbleMd), true);
-      } catch (e) {
-        log.warn(
-          { sessionId: a.sessionId, err: (e as Error).message },
-          "exit-deferred finalize failed; falling back to standalone",
-        );
-        if (bubbleMd) sendStandalone(a, bubbleMd);
-      }
-      if (trailingMd) sendStandalone(a, trailingMd);
-    })();
-    log.info(
-      { sessionId: a.sessionId, items: buf.length, bubbleLen: bubbleMd.length, trailingLen: trailingMd.length, sawTool },
-      "outbound: DEFERRED → IDLE (turn_end, finalized to streamId)",
-    );
-  };
-
-  // Path B: deferral timer fired without a needs-approval tool. Open a normal
-  // stream and replay the buffer through onItem — it'll flow through the
-  // STREAMING branch since outbound is now undefined.
-  const promoteToStream = (a: AttachState): void => {
-    const out = a.outbound;
-    if (out?.kind !== "deferred") return;
-    const { buf, frame, streamId } = out;
-    a.outbound = undefined;
-    const s = openStream(a, frame, streamId, out.eventId);
-    a.liveStream = s;
-    if (buf.length === 0) {
-      // Empty buffer — claude still thinking. Send the "…" ack so the user
-      // sees the bubble; subsequent items grow it as today.
-      void (async () => {
-        try {
-          if (s.closed) return;
-          await (s.pending = client.replyStream(frame, streamId, withTagHeader(a.target, "…"), false));
-        } catch (e) {
-          log.warn({ sessionId: a.sessionId, err: (e as Error).message }, "stream initial ack failed");
-        }
-      })();
-    }
-    log.info(
-      { sessionId: a.sessionId, items: buf.length, turnId: s.turnId },
-      "outbound: DEFERRED → STREAMING (timer)",
-    );
-    for (const item of buf) feedItem(a, item);
-  };
-
-  const enterDeferred = (a: AttachState, frame: WsFrameHeaders, streamId: string): void => {
-    // Safety net: if nothing ever arrives (inject stuck, claude crashed, or
-    // claude went silent forever), promote-to-stream after 5 min to clean up.
-    // The REAL deferral window (cfg.wrc.mirror.outboundDeferMs) is armed by
-    // handleDeferredItem when the first tail item lands — measuring from "claude
-    // starts producing" not from "dispatch starts", which would otherwise fire
-    // during inject latency (typical 1-4s for tmux paste verify) + post-inject
-    // thinking gap (often 5-15s for non-trivial prompts) and falsely promote
-    // an empty buffer before any tool_use can be evaluated for approval-needs.
-    const SAFETY_MS = 5 * 60_000;
-    const timer = setTimeout(() => promoteToStream(a), SAFETY_MS);
-    a.outbound = { kind: "deferred", eventId: turns.activeEventId(a), buf: [], frame, streamId, timer };
-    log.info({ sessionId: a.sessionId, safetyMs: SAFETY_MS }, "outbound: IDLE → DEFERRED (safety net)");
-  };
-
-  // Buffer / decide while in DEFERRED. user_text is CLI-side typing (not the
-  // WeCom inbound), unrelated to this turn — drop. tool_use triggers Path A
-  // when ANY parallel call needs approval. First item arms the short window;
-  // subsequent items don't reset (bounded promote delay).
-  const handleDeferredItem = (a: AttachState, item: RenderItem): void => {
-    const out = a.outbound;
-    if (out?.kind !== "deferred") return;
-    if (item.kind === "turn_end") {
-      exitDeferredAsFinalStream(a);
-      return;
-    }
-    if (item.kind === "user_text") return;
-    // Skill outputs (e.g. /model) bypass deferred filtering — emit directly
-    // as a standalone bubble so the user sees the result immediately.
-    if (item.kind === "skill_output") {
-      if (!item.quiet) sendStandaloneNow(a, item.body);
-      return;
-    }
-    const wasEmpty = out.buf.length === 0;
-    out.buf.push(item);
-    if (wasEmpty) {
-      // First activity from claude — swap the safety net for the short defer
-      // window. flushBeforeCard 会在真要发卡前把 buf 转 AWAITING_APPR; 没卡可发
-      // 时这个计时器到点就 promoteToStream, 让 bypass/auto 场景也只走一条 stream。
-      clearTimeout(out.timer);
-      const deferMs = cfg.wrc.mirror.outboundDeferMs;
-      out.timer = setTimeout(() => promoteToStream(a), deferMs);
-      log.info({ sessionId: a.sessionId, deferMs, kind: item.kind }, "outbound: first item → short defer armed");
-    }
-  };
-
   const presenter = createBriefPresenter({
-    ...deps, inject, transportOf, cards, placeholderWindowOf, touch, STILL_WORKING, newTurnId, scheduleFlush, finalizeStream, openStream,
-    chatTurnUrl, withLinkedTag, sendStandalone, sendRaw, enqueueStandalone, recordToolEntry, sendStandaloneNow, handleDeferredItem,
+    ...deps, inject, transportOf, cards, placeholderWindowOf, touch, newTurnId,
+    chatTurnUrl, withLinkedTag, sendStandalone, sendRaw, enqueueStandalone, sendStandaloneNow,
     // 晚于本处声明的读口: 经 thunk 取, 调用时才解引用 (构造时取值会撞 TDZ)
     tmuxPaneAlive: (p) => tmuxPaneAlive(p), idleVerdict: (t) => idleVerdict(t),
     turns, events,
@@ -739,16 +431,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     }
     clearCot(a); // 无 turn 也要撤: 它可能正挂在一个已被 finish 掉的气泡上
     cancelSoftEnd(a);
-    closeSubagentTurns(a); // brief/liveStream 都不在的收口路径也把 subagent 关掉
-    if (a.outbound) {
-      if (a.outbound.kind === "deferred") clearTimeout(a.outbound.timer);
-      a.outbound = undefined;
-    }
+    closeSubagentTurns(a); // 没有活跃 turn 的收口路径也把 subagent 关掉
     if (a.standaloneBuf) { clearTimeout(a.standaloneBuf.timer); flushStandalone(a); }
-    if (a.liveStream && !a.liveStream.closed) {
-      closed++;
-      void finalizeStream(a, a.liveStream);
-    }
     if (note) sendStandalone(a, note);
     return closed;
   };
@@ -809,15 +493,12 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     try { return charterOf?.(target, ctx); } catch { return undefined; }
   };
 
-  // Detach an attachment: finalize any live stream, stop the tail, drop from indexes.
+  // Detach an attachment: close the active turn, stop the tail, drop from indexes.
   const detach = (a: AttachState, reason: string): void => {
     if (a.migrationWatcher) { a.migrationWatcher.cancel(); a.migrationWatcher = undefined; }
     a.clearRebind = undefined;
-    if (a.outbound?.kind === "deferred") clearTimeout(a.outbound.timer);
-    a.outbound = undefined;
     cancelSoftEnd(a);
     if (presenter.turnIdOf(a)) closeBriefTurn(a); // 活跃 turn 收掉 (队列已随对话边界策略移除)
-    if (a.liveStream && !a.liveStream.closed) void finalizeStream(a, a.liveStream);
     if (a.standaloneBuf) { clearTimeout(a.standaloneBuf.timer); flushStandalone(a); }
     stopSubagentWatch(a);
     closeSubagentTurns(a);
@@ -1314,55 +995,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     log.info("mirror: no persisted attachments and no pinned sessionId — waiting for the first inbound or /new");
   }
 
-  // Render full tool details for a finalized turn into one-or-more markdown
-  // chunks (split at chunkBytes boundaries).
-  const renderToolDetails = (tools: ToolEntry[]): string[] => {
-    const parts: string[] = [];
-    let i = 0;
-    for (const t of tools) {
-      i += 1;
-      const inputJson = t.input === undefined
-        ? "(no input)"
-        : (() => {
-            try { return JSON.stringify(t.input, null, 2); } catch { return "(unrenderable)"; }
-          })();
-      const result = t.result ?? "(no result captured)";
-      parts.push(
-        `### ${i}. 🔧 ${t.name}\n\n**input**\n\`\`\`json\n${truncateWithCount(inputJson, 4000)}\n\`\`\`\n\n**result**\n\`\`\`\n${truncateWithCount(result, 4000)}\n\`\`\``,
-      );
-    }
-    const merged = parts.join("\n\n---\n\n");
-    return splitMarkdown(merged, Math.max(200, cfg.wrc.mirror.chunkBytes - TAG_HEADER_BUDGET));
-  };
-
-  const resolveToolDetail = (turnId: string): { target: string; markdown: string[] } | undefined => {
-    evictTurns();
-    const r = turnRegistry.get(turnId);
-    if (!r) return undefined;
-    return { target: r.target, markdown: renderToolDetails(r.tools) };
-  };
-
-  // 「查看详情」: 把本轮工具调用的详情 markdown 逐条推回发起它的 chat (点击只回 markdown, 不改卡)。
-  const pushToolDetail = async (turnId: string): Promise<void> => {
-    const detail = resolveToolDetail(turnId);
-    if (!detail) {
-      log.warn({ turnId }, "tool detail expired or unknown");
-      return;
-    }
-    const room = roomOfPrincipal(detail.target);
-    const n = detail.markdown.length;
-    for (const [i, md] of detail.markdown.entries()) {
-      try {
-        const r = await sendMd(room, withTagHeader(detail.target, md, n > 1 ? `${i + 1}/${n}` : undefined));
-        if (!r.ok) log.warn({ err: r.reason, turnId }, "tool detail push failed");
-      } catch (e) {
-        log.warn({ err: (e as Error).message, turnId }, "tool detail push failed");
-      }
-    }
-  };
   /** 卡片点击入口: 按 key 分发 (不认的忽略, 别家的卡也会经过这里)。 */
   const onCardAction = async (act: CardAction): Promise<void> => {
-    if (act.key.startsWith(TOOL_DETAIL_PREFIX)) return pushToolDetail(act.key.slice(TOOL_DETAIL_PREFIX.length));
     return onHookReviewAction(act);
   };
 
@@ -1888,7 +1522,6 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       }));
       return { attached: list.length > 0, mirrors: list };
     },
-    resolveToolDetail,
     onCardAction,
     hasMirrorTarget: (principal) => {
       if (byTarget.has(principal)) return true;
@@ -1932,31 +1565,10 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       }
       return undefined;
     },
-    terminateLiveStream: (sessionId) => {
-      const a = bySessionId.get(sessionId);
-      if (!a) return;
-      if (a.liveStream && !a.liveStream.closed) {
-        log.info({ sessionId, turnId: a.liveStream.turnId }, "approval click — terminating liveStream");
-        void finalizeStream(a, a.liveStream);
-      }
-      // Promote AWAITING_APPR → STREAMING on any approval click (allow / deny /
-      // allow_window — claude resumes after each, producing tool_result + text
-      // that need a stream destination). If frame is stale (>~6min from inbound),
-      // the first flushStream will reject, mark s.dead=true, and subsequent items
-      // route to standalone via the existing :1206 fall-through. Self-healing.
-      if (a.outbound?.kind === "awaiting_appr") {
-        const { frame, streamId, eventId } = a.outbound;
-        a.outbound = undefined;
-        const s = openStream(a, frame, streamId, eventId);
-        a.liveStream = s;
-        log.info({ sessionId, turnId: s.turnId }, "outbound: AWAITING_APPR → STREAMING (approved)");
-      }
-    },
     // 解决"卡片先于思考过程到达 WeCom"的赛跑: hook 触发的 /approve 直接走
-    // client.sendMessage 发卡, 而 mirror 这条管道里同一 turn 的 text/tool_use 还
-    // 可能卡在三处 — DEFERRED 的 buf、standaloneBuf 的 3s 防抖、liveStream 的
-    // 250ms flush。逐一强制 drain, 再 await standalonePending FIFO, 让发卡前 mirror
-    // 已经把"为什么发这张卡"推完。
+    // 卡片口 (registry) 发卡, 而 mirror 这条管道里同一 turn 的 text/tool_use 还
+    // 可能卡在 standaloneBuf 的防抖里。强制 drain, 再 await standalonePending FIFO,
+    // 让发卡前 mirror 已经把"为什么发这张卡"推完。
     flushBeforeCard: async (sessionId, expect) => {
       const a = bySessionId.get(sessionId);
       if (!a) return;
@@ -1991,27 +1603,12 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       if (expect && !sigConfirmed) {
         await sendPanePreamble(a);
       }
-      // 2) DEFERRED 状态如果还在 buffering(needsApproval 因任何原因没触发就走到这),
-      //    这里手动提升 → 立刻把 buf 当 standalone 推出, 进入 AWAITING_APPR。
-      if (a.outbound?.kind === "deferred" && a.outbound.buf.length > 0) {
-        promoteToStandalone(a);
-      }
-      // 3) standalone 防抖里 (3s 默认) 还压着的合并文案 — 强制立刻发。
+      // 2) standalone 防抖里 (30s 默认) 还压着的合并文案 — 强制立刻发。
       if (a.standaloneBuf) {
         clearTimeout(a.standaloneBuf.timer);
         flushStandalone(a);
       }
-      // 4) liveStream 半成品: 当前 acc 里有内容但还没 flush 出去 — 同步刷一刀,
-      //    保留 stream 不 finalize (后续 tool_result 还要继续 append 同一气泡)。
-      const ls = a.liveStream;
-      if (ls && !ls.closed && !ls.dead && ls.acc && ls.acc !== ls.lastSent) {
-        if (ls.flushTimer) {
-          clearTimeout(ls.flushTimer);
-          ls.flushTimer = undefined;
-        }
-        await flushStream(ls);
-      }
-      // 5) 上面的 sendStandalone 都串在 standalonePending FIFO 上, 等它把 WeCom
+      // 3) 上面的 sendStandalone 都串在 standalonePending FIFO 上, 等它把 WeCom
       //    投递落地, 才算前奏到位 — 这步是关键, 确保返回时卡片可以安心发。
       try {
         await a.standalonePending;
@@ -2084,6 +1681,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       }
       return r;
     },
+    terminateLiveStream: () => {},
     interruptPane: async (target, opts) => {
       if (opts?.guard && !opts.guard()) return { ok: false, reason: "interrupt authority changed" };
       const a = byTarget.get(target);
@@ -2272,9 +1870,6 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       shutdownNativePrompts();
       clearInterval(paneDriftTimer);
       for (const a of bySessionId.values()) {
-        if (a.outbound?.kind === "deferred") clearTimeout(a.outbound.timer);
-        a.outbound = undefined;
-        if (a.liveStream && !a.liveStream.closed) void finalizeStream(a, a.liveStream);
         a.tail.stop();
       }
       bySessionId.clear();
@@ -2282,7 +1877,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     },
     currentAsker: (target) => turns.currentAsker(byTarget.get(target), target),
     currentChannel: (target) => turns.currentChannel(byTarget.get(target), target),
-    dispatch: async ({ principal, text, images, frame, streamId, handle, channel, speaker, eventId, guard, onSubmitted }) => {
+    dispatch: async ({ principal, text, images, handle, channel, speaker, eventId, guard, onSubmitted }) => {
       // 这句人话说在哪个 room、用哪个入站句柄开占位 / 回话 (句柄缺省由帧现推)。
       const inRoom = roomOfPrincipal(channel ?? principal);
       const inbound = handle;
@@ -2308,7 +1903,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       }
       // 频道印章要早于任何开 turn 的路径 (startBriefTurn 同步消费)。
       // brief 模式下频道随这一句的印章走 (startBriefTurn); 其余路径仍是开 turn 时消费的格子。
-      if (!cfg.wrc.mirror.brief || isClearCommand(text)) turns.stampChannel(a, channel ?? baseOfKey(principal), speaker);
+      if (isClearCommand(text)) turns.stampChannel(a, channel ?? baseOfKey(principal), speaker);
       // Finalize prior live stream (if any) so this new turn renders into its
       // own message bubble. Then open a fresh stream tied to the new frame and
       // ack immediately so WeCom doesn't time out while inject queues.
@@ -2337,7 +1932,6 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       // caller's own record when no base exists (tagged-only chats).
       const pending = chatCwdFallback(a.target).pending || a.pendingCwd;
       if (armMigration && pending && pending !== a.runningCwd) {
-        if (a.liveStream && !a.liveStream.closed) await finalizeStream(a, a.liveStream);
         log.info({ target: a.target, runningCwd: a.runningCwd, pendingCwd: pending }, "/clear upgraded to /new (cwd switch)");
         // The wizard's global name is the tmux window name (matches /new).
         const r = await newSession(a.target, displayName(a.target) || a.target);
@@ -2356,59 +1950,24 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       // see this clear as an overlap by the time it evaluates a candidate.
       if (armMigration) noteClearInject(a);
       // 新消息 = 对话边界: 上一 turn 的出站状态在此清算。softEnd 是旧 turn 的
-      // 静默期收口判决, 残留到新 turn 会在中途开火、提前收掉新气泡/新流;
-      // deferred 缓冲里是已从 tail 消费但还没下发的 item, 收入旧 streamId 收口
-      // (exitDeferredAsFinalStream): 正文进流关掉 loading 气泡, 只有 trailing 终句
-      // 才走 standalone, 空缓冲一个字都不写 —— 不再整体另发 standalone。旧 frame
-      // 就此作废; 用户之后点旧审批卡, terminateLiveStream 找不到 outbound 槽位会
-      // 优雅 no-op。
+      // 静默期收口判决, 残留到新 turn 会在中途开火、提前收掉新气泡。
       cancelSoftEnd(a);
-      if (a.outbound) {
-        if (a.outbound.kind === "deferred") {
-          exitDeferredAsFinalStream(a);
-        } else {
-          a.outbound = undefined;
-        }
-      }
-      // Drain any pending standalone debounce so a prior turn's tail tail
-      // doesn't get sandwiched into this turn's pre-card flush (Path A) or
-      // race against the new stream's first content (Path B).
+      // Drain any pending standalone debounce so a prior turn's tail
+      // doesn't get sandwiched into this turn's pre-card flush.
       if (a.standaloneBuf) { clearTimeout(a.standaloneBuf.timer); flushStandalone(a); }
-      // /clear produces no assistant output; opening a stream would leave a
-      // stale "…" + quoted-user bubble in WeCom. Skip the stream entirely on
-      // success path; only surface a terse "clean" if inject fails.
-      if (a.liveStream && !a.liveStream.closed) {
-        await finalizeStream(a, a.liveStream);
-      }
-      // Three paths from here:
-      //  • armMigration → s undefined, no defer (existing /clear behavior)
-      //  • outboundDeferMs > 0 → DEFERRED slot; stream opens later via promote
-      //  • outboundDeferMs === 0 → eager openStream + "…" ack (legacy behavior)
-      const brief = cfg.wrc.mirror.brief && !armMigration;
-      const eagerOpen = !armMigration && !brief && cfg.wrc.mirror.outboundDeferMs <= 0;
-      const s = eagerOpen ? openStream(a, frame, streamId, eventId) : undefined;
-      if (s) {
-        a.liveStream = s;
-        try {
-          if (s.closed) return;
-          await (s.pending = client.replyStream(frame, streamId, withTagHeader(a.target, "…"), false));
-        } catch (e) {
-          log.warn({ sessionId: a.sessionId, err: (e as Error).message }, "stream initial ack failed");
-        }
-      }
+      // /clear produces no assistant output: no bubble at all on the success path;
+      // only surface a terse "clean" if inject fails. 其余 (人话) 一律挂 loading 气泡并起新 turn。
+      const brief = !armMigration;
       if (!brief) turns.setActiveEventId(a, eventId);
       if (brief) {
         // 挂 loading 气泡并起新 turn —— 上一 turn 若还在跑, startBriefTurn 内部
         // 会立刻把它收掉 (对话边界策略), 本轮直接成为活跃 turn。
-        // 后续 onItem 走 handleBriefItem, 不再走 stream / defer 路径。
+        // 后续 onItem 走 handleBriefItem。
         await startBriefTurn(a, inbound, inRoom, isSlash, effText, channel ?? baseOfKey(principal), speaker, eventId);
-      } else if (!armMigration && !eagerOpen) {
-        enterDeferred(a, frame, streamId);
       }
       const sid = a.sessionId;
       const myGen = a.injectGen ?? 0;
       await enqueue(sid, () => withInjectWatchdog(a, myGen, async () => {
-        if (s && s.closed) return; // (eager path) superseded by a newer dispatch
         // Always reincarnate when no live pane: covers (a) pane closed between
         // turns, (b) daemon reload restored a binding without a live pane, AND
         // (c) a binding made from a non-tmux context (no tmuxSession ever stored) —
@@ -2443,9 +2002,6 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
           // store still reflects "user wanted tmux" — next turn retries.
           if (eventId) {
             onSubmitted?.({ ok: false, retryable: pane.retryable, reason: pane.reason });
-            if (s) await finalizeStream(a, s);
-            if (a.outbound?.kind === "deferred") clearTimeout(a.outbound.timer);
-            a.outbound = undefined;
             return;
           }
           a.tmuxPane = "";
@@ -2500,29 +2056,16 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         if (!r.ok) {
           // retryable = 一个字都没进输入框, 消息事件层会稍后重投 —— 不是失败, 别报 ✗
           // (每次退避重试都会走到这里, 报 ✗ 就是一串假警报)。
-          if (r.retryable && eventId) {
-            if (s) await finalizeStream(a, s);
-            if (a.outbound?.kind === "deferred") clearTimeout(a.outbound.timer);
-            a.outbound = undefined;
-            return;
-          }
+          if (r.retryable && eventId) return;
           const note = r.uncertain
             ? "[mirror] ⚠ 暂时无法确认目标会话是否收到消息，已停止继续输入；为避免重复执行，不会自动重发"
             : `[mirror] ✗ ${r.reason ?? "failed"}`;
           const stillWanted = (): boolean => true;
-          if (s) {
-            s.acc = s.acc ? `${s.acc}\n\n${note}` : note;
-            await finalizeStream(a, s, false, stillWanted);
-          } else if (armMigration) {
-            // /clear path has no live stream — surface failure as a one-shot
+          if (armMigration) {
+            // /clear path has no bubble — surface failure as a one-shot
             // terse reply ("clean" per project convention).
             await replyOnInbound(inbound, inRoom, withTagHeader(a.target, "clean"));
           } else {
-            // Deferred path: tear down outbound, surface error as standalone.
-            // promote* may have already cleared the slot if a tail item raced
-            // ahead of inject completion — in that case just send the error.
-            if (a.outbound?.kind === "deferred") clearTimeout(a.outbound.timer);
-            a.outbound = undefined;
             sendStandalone(a, note, stillWanted);
           }
           return;
@@ -2570,10 +2113,9 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
           a.clearRebind = { baseline: preClearBaseline! };
           startMigrationWatcher(a, preClearBaseline!, jsonlIsPostClearChild, 0, true);
         }
-        // Don't await the stream's lifetime — it stays open until next inbound
-        // or hard timeout. Releasing the inject queue here lets the next
-        // dispatch start its inject promptly while tail content keeps flowing
-        // into the (still-open) stream until superseded.
+        // Don't await the bubble's lifetime — it stays open until the turn ends
+        // or the hard timeout. Releasing the inject queue here lets the next
+        // dispatch start its inject promptly.
       }));
     },
   };

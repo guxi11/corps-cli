@@ -100,14 +100,10 @@ const Mirror = z.object({
   // 不是能力上限, 是"忘了收"的刹车: 克隆能递归生克隆, 而每个都是一个 tmux pane +
   // 一份上下文, 一次跑飞的编排足以把 fd 吃光 (见 launchd plist 的 NumberOfFiles)。
   cloneMax: hot(z.number().int().positive().default(8).describe("一个成员名下同时活着的克隆上限")),
-  // liveStream 仍活时不受影响——直接走 typewriter。
   standaloneDebounceMs: hot(z.number().int().nonnegative().default(30000).describe("非流式推送的防抖聚合窗口 (ms), 窗口内多条合并; 0 = 关闭")),
-  // 窗口内 item 累积:
-  //   • 出现 needs-approval tool_use → 立刻把 buffer 聚合成单条 standalone 推出 (赶在
-  //     授权卡之前), 切到 AWAITING_APPR 等点击; 点击后再开 stream 续 tool_result+回复。
-  //   • 窗口内 turn_end (纯文本快回复) → buffer 整体作为一条 standalone, 不开 stream。
-  //   • 窗口超时 → 正常开 stream, 重放 buffer。
-  outboundDeferMs: hot(z.number().int().nonnegative().default(3000).describe("派发后延迟开流的窗口 (ms); 0 = 立即 ack")),
+  // 已退役 (迁移第 6 步): 它只服务非 brief 的打字机流 (派发后延迟开流), 那套流已删。键仍被接受 (旧 config 不报错),
+  // 值被忽略; 显式设过 (无默认值, 所以分得出) 时 startMirror 启动 warn 一次。
+  outboundDeferMs: hot(z.number().int().nonnegative().optional().describe("[已退役, 值被忽略] 非 brief 打字机流的延迟开流窗口 (无默认值: 只为能识别「显式设过」并 warn)")),
   // Claude Code 的 assistant 行写盘相对 PreToolUse hook fire 有 tens-to-hundreds ms 异步
   // 抖动, 没等到的话 drain 抓空, 卡先到、思考过程后到。轮询步进 50ms。
   flushBeforeCardWaitMs: hot(z.number().int().nonnegative().default(800).describe("发卡前等目标 tool_use 落盘的最长时间 (ms); 0 = 不等")),
@@ -119,9 +115,10 @@ const Mirror = z.object({
   // 到 jsonl —— 而工具正卡在这张授权卡上, 于是前言在发卡时点既不在 jsonl 也不在
   // hook 的 transcript_tail 里, 唯一存在处是 pane。抠不到时静默退回「只发卡」(无回归)。
   panePreamble: hot(z.boolean().default(true).describe("发授权卡前先从 pane 抠出 assistant 前言推一条")),
-  // 中间 tool_use / tool_result / thinking / 非 final text 全部只写进详情页, 不发气泡。
-  // 授权卡照常发群 (交互无法替代)。
-  brief: hot(z.boolean().default(true).describe("Brief 模式: 一轮在群里只发「本轮详情」链接 + 最终回复")),
+  // 已退役 (迁移第 6 步, BREAKING): brief 固定为开 —— 中间 tool_use / tool_result / thinking / 非 final text 全部只写进详情页,
+  // 不发气泡; 授权卡照常发群 (交互无法替代)。非 brief 的打字机流已删除。键仍被接受 (旧 config 不报错), 值被忽略;
+  // 设成 false 时 startMirror 启动 warn 一次, 按 brief 处理。
+  brief: hot(z.boolean().default(true).describe("[已退役, 恒按 true 处理] Brief 模式: 一轮在群里只发「本轮详情」链接 + 最终回复")),
   // 值越大越不容易误收 (model 思考时间长), 但用户等最终结论的延迟也越大。不设则按
   // 后端自动: codebuddy 1s (派发子 agent 期间由 openAgents guard 拦截), claude 4s。
   softTurnEndMs: hot(z.number().int().positive().optional().describe("软收口静默期 (ms): 多久没有新输出算一轮结束; 不设 = 按后端自动")),

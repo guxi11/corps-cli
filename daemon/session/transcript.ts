@@ -445,8 +445,8 @@ export type RenderItem =
   // 只驱动 brief 气泡的 CoT 进度行 —— 正文/standalone/detail 所有通道都不收它。
   | { kind: "thinking"; body: string }
   // CLI-side user line (not a WeCom inject). Marks a turn boundary that did
-  // NOT originate from the still-open WeCom liveStream — onItem uses this to
-  // finalize the prior bubble so the new conversation gets its own bubble.
+  // NOT originate from a WeCom inject — onItem uses this to
+  // close the prior brief turn so the new conversation gets its own turn.
   // `quiet` = includeUser 关 (默认): 这一条只当边界信号用 (销前台派发的账 /
   // 推进 query 轮次), 不渲染。边界语义不能挂在一个显示开关上 ——
   // 以前 includeUser=false 时整条 user 行在 renderLine 就被丢掉, 于是"对话边界清账"
@@ -851,7 +851,7 @@ const renderLine = (raw: string, deps: TailDeps): RenderItem[] => {
   // CC (≥2.1.198) 在一轮真正跑完后写一行 `system/turn_duration` —— 权威收口信号。
   // 补上 stop_reason 路径覆盖不到的场景: 被 esc 打断的 turn 只剩 thinking 行, 永远
   // 没有终态 text 行, 否则 brief turn 会一直挂到 hardTimer。与 stop_reason 收口重复
-  // 时无害 —— closeBriefTurn / finalizeStream 都是幂等的。goal 模式下 Stop hook 拦住
+  // 时无害 —— closeBriefTurn 是幂等的。goal 模式下 Stop hook 拦住
   // 了收尾, CC 不写这一行, 所以不会把自主执行提前踢出 goal 模式。
   if (line.type === "system" && line.subtype === "turn_duration") return [{ kind: "turn_end" }];
 

@@ -4,7 +4,7 @@
 // 严格群的 speech / topOnly 出站门随 strict-gate 一起退役, 不再有「按群开/关终句投递」这回事。
 //
 // 断言方式 (步骤 4a 起; 4b 起呈现状态是 presenter 私有的, 经它的 `stateOf` 测试缝摆放, 轮归属 (query 轮次 / event id) 用真 `createTurns`): 对 daemon/session/presenter/brief.ts 导出的真 concludeBriefTurn 行为断言, 不再切源码。
-// 工厂的出站口子 (sendStandalone / sendRaw / enqueueStandalone / sendStandaloneNow / finalizeStream / openStream / transportOf …)
+// 工厂的出站口子 (sendStandalone / sendRaw / enqueueStandalone / sendStandaloneNow / transportOf …)
 // 换成会记账的替身 —— 有任何出站路径都会被抓到; 收口记录经真 detail store 观察 (别的仍开着的 turn 被扫掉 = 记了收口)。
 // 运行: npx tsx tests/strict-outbound.test.ts
 import assert from "node:assert/strict";
@@ -33,11 +33,10 @@ const turns = createTurns({ cfg, identity: NO_IDENTITY, host: stubHost });
 const { concludeBriefTurn, stateOf } = createBriefPresenter({
   cfg, log: pino({ level: "silent" }), identity: NO_IDENTITY, approvalFlows,
   inject: spy("inject") as never, transportOf: spy("transportOf") as never, cards: { send: spy("cards.send") } as never,
-  placeholderWindowOf: () => 0, touch: noop, STILL_WORKING: "", newTurnId: () => "t-new",
-  scheduleFlush: spy("scheduleFlush"), finalizeStream: spy("finalizeStream") as never, openStream: spy("openStream") as never,
+  placeholderWindowOf: () => 0, touch: noop, newTurnId: () => "t-new",
   chatTurnUrl: () => undefined, withLinkedTag: (_a, c) => c, sendStandalone: spy("sendStandalone"), sendRaw: spy("sendRaw"),
-  enqueueStandalone: spy("enqueueStandalone"), recordToolEntry: spy("recordToolEntry"), sendStandaloneNow: spy("sendStandaloneNow"),
-  handleDeferredItem: spy("handleDeferredItem"), tmuxPaneAlive: async () => true, idleVerdict: () => undefined,
+  enqueueStandalone: spy("enqueueStandalone"), sendStandaloneNow: spy("sendStandaloneNow"),
+  tmuxPaneAlive: async () => true, idleVerdict: () => undefined,
   turns, events: createSessionEvents(pino({ level: "silent" })), chainStandalone: spy("chainStandalone"),
 } as never);
 const conclude = concludeBriefTurn as (a: Record<string, unknown>, body: string) => void;

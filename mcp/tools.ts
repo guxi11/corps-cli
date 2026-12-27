@@ -923,7 +923,7 @@ export const createCorpsServer = (): McpServer => {
       description:
         "改一项 corps 配置: 先过 schema 校验 (整份配置一起验, 不会写出让守护进程起不来的值), 再经 config-writer 写进 config.jsonc (注释保留)。`dryRun:true` 只返回改前→改后与 jsonc diff, 不写。权限按路径分级 (config_get 里的 ✋): 放权项 —— allowFrom、approval.*、CLI 二进制与启动参数、sync、监听 / 外送地址、defaultChat —— 守护进程会推一张确认卡给人, 点了才落盘 (几分钟没人点就先回 pending, 点了之后自动写, 结果捎在你下一条消息上, 别重发); 其余直接写。热生效的项写完即用, 其余回包会说要 reload。人让你「改个设置」时先 config_get 找到确切路径。",
       inputSchema: {
-        path: z.string().describe("点分路径, 模型档位使用 'models.backends.<backend>.tiers.<tier>.model' (例如 'models.backends.claude.tiers.light.model')；其他如 'wrc.mirror.brief'。"),
+        path: z.string().describe("点分路径, 模型档位使用 'models.backends.<backend>.tiers.<tier>.model' (例如 'models.backends.claude.tiers.light.model')；其他如 'wrc.mirror.standaloneDebounceMs'。"),
         value: z.any().optional().describe("新值, 按该项类型给 JSON (true / 5 / \"opus\" / [\"a\"] / {...}); 写成字符串的也会按类型解析。op=unset 时省略。"),
         op: z.enum(["set", "add", "remove", "unset"]).optional().describe("set (默认) 整体替换; add / remove 往数组里加 / 删一项 (value 可以是单项或数组); unset 删掉这一项, 回到默认值。"),
         dryRun: z.boolean().optional().describe("true = 只看 diff 与校验结果, 不写、不发卡。"),

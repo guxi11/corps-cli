@@ -105,14 +105,13 @@ const publicPeer = (from: TurnFrom | undefined): string | undefined =>
   from?.kind === "peer" && from.public ? from.from : undefined;
 
 export const createTurns = (deps: TurnsDeps) => {
-  const { cfg, identity, host } = deps;
+  const { identity, host } = deps;
   const states = new WeakMap<AttachState, TurnState>();
   const st = (a: AttachState): TurnState => {
     let s = states.get(a);
     if (!s) { s = {}; states.set(a, s); }
     return s;
   };
-  const briefMode = (_a: AttachState): boolean => cfg.wrc.mirror.brief;
   /** 本模块「认领过」的条目 (user_text 被印章认走 = presenter 不再处理): 条目对象一次性, WeakSet 随它回收。 */
   const claimedItems = new WeakSet<object>();
 
@@ -346,10 +345,6 @@ export const createTurns = (deps: TurnsDeps) => {
     t.pendingChannel = { channel: s.channel ?? baseOfKey(a.target), speaker: s.speaker, at: now };
     t.pendingBriefQuery = s.query;
     t.pendingBriefAt = ts;
-    if (!briefMode(a)) {
-      consumeChannel(a, false, consumeFrom(a));
-      if (a.liveStream && !a.liveStream.closed) a.liveStream.dest = s.channel ?? baseOfKey(a.target);
-    }
     return s;
   };
 
@@ -375,7 +370,6 @@ export const createTurns = (deps: TurnsDeps) => {
       t.pendingChannel = undefined;
       t.activeEventId = item.eventId;
       t.pendingFromCli = true;
-      if (!briefMode(a)) consumeChannel(a, true, undefined);
       return;
     }
     if (item.kind === "user_inject") { interject(a, item.said, item.ts, item.eventId); return; }

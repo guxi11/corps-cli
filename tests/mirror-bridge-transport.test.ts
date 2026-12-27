@@ -123,10 +123,10 @@ console.log("  ✓ 企微适配器收口: 帧形态不变");
   click("whatever:else", "x");
   await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(seen.map((a) => [a.key, a.card, a.actor]), [["TOOL_DETAIL|t-gone", "t-gone", "alice"], ["whatever:else", "x", "alice"]]);
-  assert.equal(client.sent.length, 0, "过期的工具详情 / 不认的 key: 不发任何东西");
+  assert.equal(client.sent.length, 0, "已退役的工具详情旧卡 / 不认的 key: 不发任何东西");
   bridge.shutdown();
 }
-console.log("  ✓ 点击帧 → 中立 CardAction → onCardAction: 未知 key 忽略, 工具详情过期只记日志");
+console.log("  ✓ 点击帧 → 中立 CardAction → onCardAction: 未知 key 忽略 (含已退役的 TOOL_DETAIL 旧卡: 点了什么都不发)");
 
 console.log("mirror-bridge-transport: all ok");
 process.exit(0);
