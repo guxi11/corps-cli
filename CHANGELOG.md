@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Added
+- **tailscale 入口 (人 2d2beac6.17)** — 本机装了 tailscale 且在线时 (`tailscale ip -4` 返回 tailnet 段 IPv4), 详情 / rolepage 链接旁多挂一个 tailnet 版: 主入口是 http 根时把主机换成本机 tailnet IP、口与票据不变, 排在配置入口之后, 主入口 (卡片 / 气泡头 / 身份识别) 不受影响; 没装 / 没登录 / 超时 = 静默不出第二个链接。探测结果缓存 60s (后台异步刷新, 不阻塞同步热路径)。新增 `daemon.tailscaleLink` (默认 true) 与 `daemon.tailscaleBase` (显式根, 原样追加、不探测)。不新开任何监听口: 沿用 svr 既有的 `0.0.0.0:<port>` 只读视图口。纯函数在 `shared/tailscale.ts`, 测试 `tests/tailscale.test.ts`。
+
 ### Changed
 - **仓库整理: 文档归位 + 重复小工具收敛 (人 a519e283.350, 行为不变)** — ① 文档一律英文小写 kebab 命名, 按类放进 `docs/guides/` (用户文档; `审批配置.md` → `docs/guides/approval-config.md`) · `docs/design/` (现行设计; `技术说明.md` → `docs/design/architecture.md`, 现行的 room 契约 / 传输 / 多账号 / 控制面等) · `docs/dev/` (`dev-guide.md`) · `docs/archive/` (历史决策、调研与一次性工单: 原 `docs/evolve/*`、`docs/room/` 的修复单 / 任务单); 已退役脚本 `scripts/room-cutover` / `scripts/receipt-regress` 移到 `scripts/archive/`, `docs/*.mjs` 探针移到 `scripts/dev/`; README / CLAUDE.md / CHANGELOG / 代码注释 / `site/` 里的引用全部改指新路径, `.gitignore` 的 docs 白名单随之重写; 新增 `scripts/check-doc-links.mjs` (相对链接与 `docs/…` 路径断链检查, 有断链 exit 1)。② 逐字相同的小工具并进 `shared/std.ts` (`errMsg` / `errCode` / `escapeRe` / `escHtml` / `pad2` / `byteLen` / `uniq` / `strOrEmpty` / `squeeze` / `stripMdMarks` / `truncateTo`, 及 `sleep` / `truncate` 的本地副本), 语义不同的副本保留; 删除全仓零引用的导出 (`installAskEventListener`、`channel-context` 的 `withoutMsg` 等)。测试结果与整理前逐条一致。
 

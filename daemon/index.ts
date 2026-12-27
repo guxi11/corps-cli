@@ -50,6 +50,7 @@ import { loadMirrorStore } from "./mirror-store.js";
 import { startMirror } from "./mirror-bridge.js";
 import { backendFor, prewarmShell, runTmux, setTmuxTimeoutReporter, spawnTmuxClaude } from "./spawn-tmux.js";
 import { makeApprovalActionHandler, makeApproveHandler, releaseForSkipAll, requestConfirm } from "./approval.js";
+import { tailnetIp } from "./tailscale.js";
 import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setWorldFactsProvider, recordCharter, backfillCharter, lastChannelOf, setChannelRef } from "./detail.js";
 import { EMPTY_FACTS, type WorldFacts, type WorldFactWizard } from "../shared/world.js";
 import { clearAutoWindow, initAutoWindowPersistence, setAutoWindow } from "./session-cache.js";
@@ -330,6 +331,7 @@ const main = async (): Promise<void> => {
   // links from messages already on the user's WeCom timeline.
   initDetailPersistence(cfg.daemon.stateDir, log.child({ mod: "detail" }));
   configureRemoteForward(cfg.daemon.detailRemoteBase, cfg.daemon.detailRemoteToken);
+  if (cfg.daemon.tailscaleLink) tailnetIp(); // 预热探测缓存 (后台异步, 失败静默)
   // 必须先于 weixin-port / response-tracker 建好 —— 它们包在 ws.client 外层。
   const ws = startWs(cfg.bot, log);
   // 频道出站补丁必须先于 response-tracker：tracker 会把当时的 sendMessage /

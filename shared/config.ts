@@ -58,6 +58,9 @@ const Daemon = z.object({
   // 用这条路径解决 daemon (公司内网) 和 chat 用户 (移动网络) 不同网段的场景。
   detailRemoteBase: knob(z.string().default("").describe("远端 detail svr (corps svr) 地址; 空 = 不转发, 详情走本机"), { gate: "card" }),
   detailRemoteToken: knob(z.string().default("").describe("远端 detail svr 的口令"), { gate: "hidden" }),
+  // 本机装了 tailscale 且在线时, 在链接旁多挂一个 tailnet 版 (同一页面, 主机换成 `tailscale ip -4`; 探测失败 = 不出)。
+  tailscaleLink: knob(z.boolean().default(true).describe("探测到本机 tailscale 在线时, 在详情 / rolepage 链接旁多挂一个 tailnet 版 (主入口是 http 根时把主机换成本机 tailnet IP, 口不变; 假定该根指向本机的 svr / 视图口)"), { gate: "card", apply: "hot" }),
+  tailscaleBase: knob(z.string().default("").describe("显式的 tailscale 入口根 URL (如 http://100.x.y.z:17891), 非空时原样追加、不探测; 空 = 自动由主入口换主机"), { gate: "card", apply: "hot" }),
   detailLinksInMirror: hot(z.boolean().default(true).describe("镜像消息里把每个 tool_use 行包成指向详情页的链接")),
 });
 

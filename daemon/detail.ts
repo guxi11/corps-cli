@@ -8,6 +8,8 @@ import type { Logger } from "pino";
 import type { Decision } from "./pending.js";
 import type { Handler } from "./http.js";
 import { resolvePublicHost } from "../shared/lan-ip.js";
+import { withTailscale } from "../shared/tailscale.js";
+import { tailnetIp } from "./tailscale.js";
 import { baseOfKey } from "../shared/session-label.js";
 import { wizardStore } from "./wizard.js";
 import {
@@ -379,7 +381,11 @@ export const setViewPort = (port: number | null): void => { viewPort = port; };
 export const linksDead = (publicBase: string): boolean => !publicBase && !remoteBase && viewPort === null;
 
 /** 链接入口配置的读口: `detailLinks` (去空白 / 尾斜杠, 丢空串) 非空就取代 `detailPublicBase`。 */
-export interface LinkConf { detailPublicBase: string; detailLinks?: readonly string[]; host: string; port: number }
+export interface LinkConf {
+  detailPublicBase: string; detailLinks?: readonly string[]; host: string; port: number;
+  /** 追加 tailscale 入口 (缺省 = 不追加, 保持纯函数行为; 配置里默认 true)。 */
+  tailscaleLink?: boolean; tailscaleBase?: string;
+}
 const cleanLinks = (d: Pick<LinkConf, "detailLinks">): string[] =>
   (d.detailLinks ?? []).map((b) => b.trim().replace(/\/+$/, "")).filter(Boolean);
 /** 主入口的 base (卡片 / 气泡头 / 身份识别用): 列表第一条, 没列表 = 老的单值 detailPublicBase。 */
@@ -408,9 +414,12 @@ const detailParams = (id: string, uniq?: string, role?: string): string =>
 
 /** 全部入口的根, 按配置序, 相同的只留第一条。没配 `detailLinks` = 老行为: 恰好一个根 (取自 detailPublicBase /
  *  detailRemoteBase / 视图口; 视图没起来又无 base → 空数组)。列表里的 URL 原样当根, 没有任何特例。 */
-export const detailRoots = (d: LinkConf): string[] =>
-  (cleanLinks(d).length ? cleanLinks(d) : [detailRoot(d.detailPublicBase, d.host, d.port)])
+export const detailRoots = (d: LinkConf): string[] => {
+  const roots = (cleanLinks(d).length ? cleanLinks(d) : [detailRoot(d.detailPublicBase, d.host, d.port)])
     .filter((root, i, all) => root && all.indexOf(root) === i);
+  // tailscale 入口永远排在配置的入口之后: 主入口 (卡片 / 气泡头 / 身份识别) 不受影响。
+  return d.tailscaleLink ? withTailscale(roots, { ip: tailnetIp(), base: d.tailscaleBase }) : roots;
+};
 
 /** 没有根就没有链接 (""), 不拼出一个 `/detail?…` 相对路径。 */
 const under = (root: string, path: string): string => (root ? `${root}${path}` : "");
