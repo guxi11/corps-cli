@@ -104,7 +104,7 @@ const src = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url),
 const reapSrc = readFileSync(new URL("../daemon/session/reap.ts", import.meta.url), "utf8");
 const statusSrc = readFileSync(new URL("../daemon/session/status.ts", import.meta.url), "utf8");
 const reaper = (() => {
-  const a = reapSrc.indexOf("const reapIdle: MirrorBridge[\"reapIdle\"]");
+  const a = reapSrc.indexOf("const reapIdle: Reaper[\"reapIdle\"]");
   const b = reapSrc.indexOf("const reapUnborn", a);
   assert.ok(a >= 0 && b > a, "reapIdle 切片");
   return reapSrc.slice(a, b);

@@ -12,6 +12,7 @@ import type { Logger } from "pino";
 import { BRAND_EMOJI, BUILTIN_BOT_NAMES } from "../shared/brand-ids.js";
 import { type Config } from "../shared/config.js";
 import type { MirrorBridge, MirrorDispatchArgs } from "./mirror-bridge.js";
+import type { SessionDirectory, SessionControl, SessionStatus, PaneOps, SessionLifecycle, CardHooks } from "./session/views.js";
 import { resolveCliBackend } from "../shared/cli-backends.js";
 import { lastModel, tailTurnsWithTools, type PeerInfo } from "./peers.js";
 import { expandHome, sanitizeId } from "../shared/paths.js";
@@ -590,7 +591,12 @@ const isMirrorTarget = (bridge: InboundBridge, who: string): boolean => bridge.h
 
 /** 入站路由实际用到的会话层方法 (其余 50 来个它碰不到): 窄视图, 不再把整个 MirrorBridge 当参数。 */
 const INBOUND_VIEW = ["hasMirrorTarget", "getCwd", "status", "sessionInfo", "newSession", "killPane", "usageOnPane", "submitPane", "revealPane", "peers", "isOpenBubbleQuote", "interruptPane", "attach", "armCharter"] as const;
-type InboundView = Pick<MirrorBridge, (typeof INBOUND_VIEW)[number]>;
+// 按角色写出来 (哪一角依赖会话层, 看这一行就知道); 与上面的键表互相约束: 类型多一项 / 少一项, `inboundViewOf` 的返回都过不了编译。
+type InboundView = Pick<SessionDirectory, "hasMirrorTarget" | "getCwd" | "sessionInfo"> & Pick<SessionControl, "newSession" | "killPane" | "interruptPane" | "armCharter">
+  & Pick<PaneOps, "usageOnPane" | "submitPane" | "revealPane"> & Pick<SessionStatus, "peers"> & Pick<SessionLifecycle, "attach" | "status"> & Pick<CardHooks, "isOpenBubbleQuote">;
+/** 键表与视图类型同一份成员: 两边不一致 (多 / 少一项) 这行不过编译。 */
+const _inboundKeysMatch: [Exclude<(typeof INBOUND_VIEW)[number], keyof InboundView>, Exclude<keyof InboundView, (typeof INBOUND_VIEW)[number]>] extends [never, never] ? true : never = true;
+void _inboundKeysMatch;
 /** 一句进来的话走哪扇门: 斜杠 = 会话控制 (`slash`, 直接进 pane, 不落账本); 其余 = 人话 (`humanLine`, 账本先行)。两扇门同参不同义, 各有各的名字。 */
 export type InboundBridge = InboundView & {
   humanLine: (args: MirrorDispatchArgs) => Promise<void>;

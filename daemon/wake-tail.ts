@@ -10,7 +10,7 @@
 import type { Config } from "../shared/config.js";
 import { isBoundRoom, rowText, type MsgRow } from "../shared/room.js";
 import { allNames } from "../shared/session-label.js";
-import type { MirrorBridge } from "./mirror-bridge.js";
+import type { SessionDirectory } from "./session/views.js";
 import { chatNameOf, isGuideTag, stewardTierOf } from "./chat-name.js";
 import type { Part, WakeTail } from "./notices.js";
 import { peerMentionPart, renderStewardHint, type PeerMention } from "./peers.js";
@@ -19,7 +19,7 @@ import { wizardStore } from "./wizard.js";
 // 人话里的 `.x` 可能是在指另一个 wizard (路由用掉的开头那个 `.name` 已在入站时摘走, 账本行存的
 // 就是摘过的)。解析走 bridge 自己的 resolvePeerTag —— peer 工具用的同一套 (全局名册),
 // 所以标注出来的地址一定是 peek_peer / chat_ask 打得中的; 解析不到的 `.foo` 与自指静默略过。
-export const peerMentionsOf = (bridge: Pick<MirrorBridge, "resolvePeerTag" | "getCwd">, cfg: Config) =>
+export const peerMentionsOf = (bridge: Pick<SessionDirectory, "resolvePeerTag" | "getCwd">, cfg: Config) =>
   (who: string, text: string): PeerMention[] => {
     const seen = new Set<string>();
     return allNames(text).flatMap((name): PeerMention[] => {
@@ -73,7 +73,7 @@ export const wakeInjectOpts = (tail: WakeTail | undefined): { requireIdle: true;
   ({ requireIdle: true, ...(tail ? { tail, channel: tail.channel, speaker: tail.speaker } : {}) });
 
 /** 生产接线: steward 判定 / 点名解析 / 工作区都取自守护进程的真实依赖。 */
-export const wakeTailPorts = (cfg: Config, bridge: Pick<MirrorBridge, "resolvePeerTag" | "getCwd">): WakeTailPorts => ({
+export const wakeTailPorts = (cfg: Config, bridge: Pick<SessionDirectory, "resolvePeerTag" | "getCwd">): WakeTailPorts => ({
   isSteward: (t) => !!stewardTierOf(cfg, t) && !isGuideTag(t),
   mentionsOf: peerMentionsOf(bridge, cfg),
   cwdOf: (t) => ((c) => c.runningCwd || c.defaultCwd)(bridge.getCwd(t)),

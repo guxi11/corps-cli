@@ -6,7 +6,8 @@ import { runTmux } from "../spawn-tmux.js";
 import { liveSessionPids } from "../corps-session.js";
 import { psSnap } from "./pane-io.js";
 import { queues, ORPHAN_GRACE_MS, RECENT_TALK_MS } from "./inject.js";
-import type { MirrorDeps, MirrorBridge, AttachState } from "./types.js";
+import type { MirrorDeps, AttachState } from "./types.js";
+import type { Reaper } from "./views.js";
 import type { SessionTable } from "./table.js";
 
 
@@ -25,7 +26,7 @@ export const createReaper = (table: SessionTable, deps: ReaperDeps) => {
   const { cfg, log } = deps;
   const { byTarget } = table;
   const { seenAt, transcriptActiveAt, spawningPanes, detach, paneSnapshot, putDownPane, allTargets, paneOf } = deps;
-  const reapIdle: MirrorBridge["reapIdle"] = async (idleMs, skip, waiting) => {
+  const reapIdle: Reaper["reapIdle"] = async (idleMs, skip, waiting) => {
     const now = Date.now();
     const reaped: string[] = [];
     const skipped: Record<string, string> = {};
@@ -62,7 +63,7 @@ export const createReaper = (table: SessionTable, deps: ReaperDeps) => {
     }
     return { reaped, skipped };
   };
-  const reapUnborn: MirrorBridge["reapUnborn"] = async (names) => {
+  const reapUnborn: Reaper["reapUnborn"] = async (names) => {
     const want = new Set(names.flatMap((n) => [n, `.${n}`]));
     if (!want.size) return [];
     const snap = await runTmux(["list-panes", "-a", "-F", "#{pane_id}\t#{session_name}\t#{window_name}\t#{pane_pid}"]);
@@ -86,7 +87,7 @@ export const createReaper = (table: SessionTable, deps: ReaperDeps) => {
     }
     return killed;
   };
-  const reapOverflow: MirrorBridge["reapOverflow"] = async (max, skip) => {
+  const reapOverflow: Reaper["reapOverflow"] = async (max, skip) => {
     const now = Date.now();
     const reaped: string[] = [];
     const skipped: Record<string, string> = {};

@@ -83,7 +83,7 @@ assert.ok(store.includes("tmuxWindow?: string") && store.includes("tmuxPid?: str
 // 步 2: reap* 住进 daemon/session/reap.ts (createReaper)
 const reapSrc = readFileSync(new URL("../daemon/session/reap.ts", import.meta.url), "utf8");
 const reaper = (() => {
-  const a = reapSrc.indexOf("const reapOverflow: MirrorBridge[\"reapOverflow\"]");
+  const a = reapSrc.indexOf("const reapOverflow: Reaper[\"reapOverflow\"]");
   assert.ok(a >= 0, "reapOverflow 切片");
   return reapSrc.slice(a);
 })();

@@ -12,7 +12,8 @@ import { displayName } from "../../shared/session-label.js";
 import { paneIsBusy } from "../peers.js";
 import { readPaneInput, panePidOf } from "./pane-io.js";
 import type { ClearSettleCtx } from "./cli/types.js";
-import type { MirrorDeps, MirrorBridge, NewSession, AttachArgs, AttachResult, AttachState } from "./types.js";
+import type { MirrorDeps, NewSession, AttachArgs, AttachResult, AttachState } from "./types.js";
+import type { PaneOps } from "./views.js";
 import type { SessionTable } from "./table.js";
 
 
@@ -93,7 +94,7 @@ export const createClear = (table: SessionTable, deps: ClearDeps) => {
     return { command, emptyComposer, statusId };
   };
 
-  const verifyClearContext: MirrorBridge["verifyClearContext"] = async (target, clear) => {
+  const verifyClearContext: PaneOps["verifyClearContext"] = async (target, clear) => {
     const a = byTarget.get(target);
     if (!a || !clear.nextSid || !clear.panePid || a.tmuxPane !== clear.pane || a.sessionId !== clear.nextSid || await panePidOf(clear.pane) !== clear.panePid) return false;
     // 这个后端没有可核验的原生 /clear (没有 nativeClear 适配) = 清完也认不出, 一律不认。
@@ -114,13 +115,13 @@ export const createClear = (table: SessionTable, deps: ClearDeps) => {
 
   /** 原地 /clear 的准入: 只回答「这个后端清完之后我们认不认得出来」。其它后端沿用原判据 (清完认得出),
    *  需要额外条件的 (codebuddy 的注册表在 /clear 之后不更新 sid, 只有它自己的控制端点能作证) 由适配器的 `support` 回答。 */
-  const nativeClearSupport: MirrorBridge["nativeClearSupport"] = async (target) => {
+  const nativeClearSupport: PaneOps["nativeClearSupport"] = async (target) => {
     const a = byTarget.get(target);
     const support = a ? agentCli(backendForPath(a.jsonlPath)).nativeClear?.support : undefined;
     return a && support ? support(a, tmuxPaneAlive) : { ok: true };
   };
 
-  const processIdentity: MirrorBridge["processIdentity"] = async (target) => {
+  const processIdentity: PaneOps["processIdentity"] = async (target) => {
     const a = byTarget.get(target);
     if (!a?.tmuxPane) return undefined;
     const panePid = await panePidOf(a.tmuxPane);
@@ -128,7 +129,7 @@ export const createClear = (table: SessionTable, deps: ClearDeps) => {
     const pid = agentCli(backendForPath(a.jsonlPath)).nativeClear?.identityPid?.(a.tmuxPane);
     return `${a.tmuxPane}:${panePid}:${pid ?? ""}`;
   };
-  const clearContext: MirrorBridge["clearContext"] = async (target, attempt, submitted, guard = () => true) => {
+  const clearContext: PaneOps["clearContext"] = async (target, attempt, submitted, guard = () => true) => {
     if (!guard()) return { ok: false, reason: "handoff continuation authority withdrawn; no input" };
     const a = byTarget.get(target);
     if (!a?.tmuxPane) return { ok: false, reason: "handoff requires the original live pane; no respawn" };
