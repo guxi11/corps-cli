@@ -1,0 +1,18 @@
+{"@":"attach","backend":"codebuddy","sid":"00000000-0000-4000-8000-0000000000b3","cwd":"/work/proj-b","config":{"softTurnEndMs":3000}}
+{"@":"dispatch","text":"HUMAN-TEXT-1"}
+{"type":"message","role":"user","id":"bu-0001","content":[{"type":"input_text","text":"HUMAN-TEXT-1"}]}
+{"@":"advance","ms":1000}
+{"type":"function_call","id":"bf-0002","callId":"call-1","name":"Bash","arguments":"{\"command\": \"CMD-1\"}","providerData":{"model":"model-b"}}
+{"@":"advance","ms":1000}
+{"@":"note","text":"独白写完 (completed): 软收口计时器挂上 (静默期 3s, 配置覆盖)"}
+{"type":"message","role":"assistant","id":"bm-0003","status":"completed","content":[{"type":"output_text","text":"MONOLOGUE-1"}],"providerData":{"messageId":"bmsg-1","model":"model-b","usage":{"inputTokens":10,"outputTokens":5}}}
+{"@":"advance","ms":1000}
+{"@":"advance","ms":1000}
+{"@":"snap","label":"独白落盘 1s 后: 静默期未到, turn 仍开着"}
+{"@":"note","text":"tool_result 不是父侧发言: 不销欠账, 只把计时器往后顺延 (从它被读到那刻重新计 3s)"}
+{"type":"function_call_result","id":"br-0004","callId":"call-1","output":{"type":"text","text":"RESULT-1"}}
+{"@":"advance","ms":1000}
+{"@":"advance","ms":2000}
+{"@":"snap","label":"原到点时刻已过, 但被 tool_result 顺延: turn 仍开着"}
+{"@":"advance","ms":2000}
+{"@":"snap","label":"顺延后的到点已过: 软收口收掉 turn"}

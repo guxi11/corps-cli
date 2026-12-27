@@ -1,0 +1,41 @@
+{"@":"attach","backend":"codebuddy","sid":"00000000-0000-4000-8000-0000000000b4","cwd":"/work/proj-b","config":{"softTurnEndMs":3000}}
+{"@":"dispatch","text":"HUMAN-TEXT-1"}
+{"type":"message","role":"user","id":"bu-0001","content":[{"type":"input_text","text":"HUMAN-TEXT-1"}]}
+{"@":"advance","ms":1000}
+{"type":"function_call","id":"bf-0002","callId":"call-1","name":"Bash","arguments":"{\"command\": \"CMD-1\"}","providerData":{"model":"model-b"}}
+{"type":"function_call","id":"bf-0003","callId":"call-2","name":"Bash","arguments":"{\"command\": \"CMD-2\"}","providerData":{"model":"model-b"}}
+{"@":"advance","ms":1000}
+{"@":"note","text":"独白写完: 欠账挂上; 紧接着 thinking (父侧发言) 销账 —— 之后 tool_result 不会重挂计时器, turn 一直开着"}
+{"type":"message","role":"assistant","id":"bm-0004","status":"completed","content":[{"type":"output_text","text":"MONOLOGUE-1"}],"providerData":{"messageId":"bmsg-1","model":"model-b","usage":{"inputTokens":10,"outputTokens":5}}}
+{"@":"advance","ms":1000}
+{"type":"reasoning","id":"bt-0005","rawContent":[{"type":"reasoning_text","text":"THINKING-1"}],"content":[]}
+{"@":"advance","ms":1000}
+{"type":"function_call_result","id":"br-0006","callId":"call-1","output":{"type":"text","text":"RESULT-1"}}
+{"@":"advance","ms":1000}
+{"@":"advance","ms":8000}
+{"@":"snap","label":"thinking 销账后又过了很久: turn 仍开着 (没有任何软收口)"}
+{"@":"note","text":"第二段: 独白 completed 挂账, 随后一段非 completed 的 text (父侧发言) 同样销账"}
+{"type":"message","role":"assistant","id":"bm-0007","status":"completed","content":[{"type":"output_text","text":"MONOLOGUE-2"}],"providerData":{"messageId":"bmsg-2","model":"model-b","usage":{"inputTokens":10,"outputTokens":5}}}
+{"@":"advance","ms":1000}
+{"type":"message","role":"assistant","id":"bm-0008","status":"incomplete","content":[{"type":"output_text","text":"TEXT-2"}],"providerData":{"messageId":"bmsg-3","model":"model-b","usage":{"inputTokens":10,"outputTokens":5}}}
+{"@":"advance","ms":1000}
+{"type":"function_call_result","id":"br-0009","callId":"call-2","output":{"type":"text","text":"RESULT-2"}}
+{"@":"advance","ms":1000}
+{"@":"advance","ms":8000}
+{"@":"snap","label":"text 销账后又过了很久: turn 仍开着"}
+{"@":"note","text":"第三段: 独白挂账后单独来一个 function_call (tool_use, 父侧发言) 同样销账; 其 tool_result 之后不重挂"}
+{"type":"message","role":"assistant","id":"bm-0011","status":"completed","content":[{"type":"output_text","text":"MONOLOGUE-3"}],"providerData":{"messageId":"bmsg-5","model":"model-b","usage":{"inputTokens":10,"outputTokens":5}}}
+{"@":"advance","ms":1000}
+{"type":"function_call","id":"bf-0012","callId":"call-3","name":"Bash","arguments":"{\"command\":\"CMD-3\"}","providerData":{"model":"model-b"}}
+{"@":"advance","ms":1000}
+{"type":"function_call_result","id":"br-0013","callId":"call-3","output":{"type":"text","text":"RESULT-3"}}
+{"@":"advance","ms":1000}
+{"@":"advance","ms":8000}
+{"@":"snap","label":"tool_use 销账后又过了很久: turn 仍开着"}
+{"@":"note","text":"终句: completed 之后静默, 过了静默期才收口"}
+{"type":"message","role":"assistant","id":"bm-0010","status":"completed","content":[{"type":"output_text","text":"CLOSING-1"}],"providerData":{"messageId":"bmsg-4","model":"model-b","usage":{"inputTokens":10,"outputTokens":5}}}
+{"@":"advance","ms":1000}
+{"@":"advance","ms":1000}
+{"@":"snap","label":"终句落盘 1s 后: 静默期未到, turn 仍开着"}
+{"@":"advance","ms":3000}
+{"@":"snap","label":"静默期过后: 收口"}

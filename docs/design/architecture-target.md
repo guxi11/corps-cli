@@ -300,7 +300,7 @@ export interface SessionObserver {
 - 止损:
   1. 先有 §4.0 的 golden 重放, 步骤 4 的验收是 **golden 逐字节不变**;
   2. 分两个提交: 4a 只把 E 段原样搬进 `presenter/brief.ts` 并让它仍直接拿 `AttachState` (纯搬家);
-     **4a 已落** (落点为 `daemon/session/presenter/brief.ts` 的 `createBriefPresenter(deps)`; 没有单独的 `turns.ts` —— 印章 / 频道 / 出处与气泡函数互相调用 (`briefLine` / `finishBubble` / `openBriefTurn` / `closeBriefTurn`), 拆开要先有事件缝, 留给 4b; 非 brief 流 S2/S3 与 `teardownOutbound` / `withInjectWatchdog` 仍在门面, 经 `BriefDeps` 交入);
+     **4a 已落** (落点为 `daemon/session/presenter/brief.ts` 的 `createBriefPresenter(deps)`; 没有单独的 `turns.ts` —— 印章 / 频道 / 出处与气泡函数互相调用 (`briefLine` / `finishBubble` / `openBriefTurn` / `closeBriefTurn`), 拆开要先有事件缝, 留给 4b; 非 brief 流 S2/S3 仍在门面, 其出站口子经 `BriefDeps` 交入; `teardownOutbound` / `withInjectWatchdog` 留在门面, 不交入);
      4b 才拆状态、换成事件。4b 出问题只回滚 4b;
   3. 4b 合入后在本机观察 24h 的 `stats` 「投不到 / 重复终稿抑制」计数与 `daemon.log` 的 brief 告警, 无异常再推进 5/6;
   4. 不加运行时开关 —— 双路径并存正是这个文件今天的病。

@@ -1,0 +1,118 @@
+{
+  "outbound": [
+    {
+      "t": 0,
+      "op": "placeholder.open",
+      "inbound": "IN1",
+      "md": "…"
+    },
+    {
+      "t": 3500,
+      "op": "placeholder.update",
+      "h": "H1",
+      "md": "MONOLOGUE-1…"
+    }
+  ],
+  "records": [
+    {
+      "kind": "turn",
+      "id": "T1",
+      "target": "chat:wrREPLAY",
+      "sessionId": "00000000-0000-4000-8000-0000000000b3",
+      "cli": "codebuddy",
+      "cwd": "/work/proj-b",
+      "userQuery": "HUMAN-TEXT-1",
+      "createdAt": 0,
+      "channel": "chat:wrREPLAY",
+      "updatedAt": 8000,
+      "closed": true,
+      "items": [
+        {
+          "t": "tool_use",
+          "toolUseId": "call-1",
+          "toolName": "Bash",
+          "toolInput": {
+            "command": "CMD-1"
+          },
+          "ts": 2000
+        },
+        {
+          "t": "text",
+          "body": "MONOLOGUE-1",
+          "ts": 3000,
+          "final": true
+        },
+        {
+          "t": "tool_result",
+          "toolUseId": "call-1",
+          "body": "RESULT-1",
+          "ts": 5000
+        }
+      ],
+      "model": "model-b",
+      "usage": {
+        "input": 10,
+        "output": 5,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "calls": 1,
+        "ctxPeak": 10,
+        "ctxFirst": 10,
+        "ctxLast": 10
+      },
+      "usageMsgIds": [
+        "bmsg-1"
+      ]
+    },
+    {
+      "kind": "tool",
+      "id": "call-1",
+      "toolName": "Bash",
+      "toolInput": {
+        "command": "CMD-1"
+      },
+      "sessionId": "00000000-0000-4000-8000-0000000000b3",
+      "target": "chat:wrREPLAY",
+      "createdAt": 2000,
+      "toolResult": "RESULT-1",
+      "resultAt": 5000
+    }
+  ],
+  "snapshots": [
+    {
+      "t": 4000,
+      "label": "独白落盘 1s 后: 静默期未到, turn 仍开着",
+      "turns": [
+        {
+          "id": "T1",
+          "closed": false,
+          "items": 2
+        }
+      ]
+    },
+    {
+      "t": 7000,
+      "label": "原到点时刻已过, 但被 tool_result 顺延: turn 仍开着",
+      "turns": [
+        {
+          "id": "T1",
+          "closed": false,
+          "items": 3
+        }
+      ]
+    },
+    {
+      "t": 9000,
+      "label": "顺延后的到点已过: 软收口收掉 turn",
+      "turns": [
+        {
+          "id": "T1",
+          "closed": true,
+          "items": 3
+        }
+      ]
+    }
+  ],
+  "events": [],
+  "wsClient": []
+}
