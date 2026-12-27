@@ -37,7 +37,7 @@ assert.equal(spawn.split("spawnProjectDir(").length - 1, 2, "buildSpare 与 spaw
 const src = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
 const helper = src.indexOf("const releaseLostGuide");
 assert.ok(helper > 0, "有 releaseLostGuide");
-assert.match(src.slice(helper, helper + 500), /isGuideManifestation\(wizardStore\(\)\?\.get\(principal\)\)\) return false[\s\S]*deps\.store\.drop\(principal\)[\s\S]*return true/,
+assert.match(src.slice(helper, helper + 500), /if \(!deps\.isGuide\?\.\(principal\)\) return false[\s\S]*deps\.store\.drop\(principal\)[\s\S]*return true/,
   "只有引导化身才 drop 绑定, 其余返回 false 走 fail-visible");
 assert.match(src, /if \(releaseLostGuide\(principal, rec\)\) return undefined;/, "restore 在丢失分支调用它");
 

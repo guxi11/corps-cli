@@ -37,18 +37,21 @@ assert.match(conf, /idleReapMin: hot\(/, "idleReapMin 标记为热生效");
 
 // ── ④ 源码钉: bridge 侧 ──
 const src = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
+// 步 2 之后 reap* / 忙闲判定各有自己的模块: 门面只剩装配与活动时钟
+const reapSrc = readFileSync(new URL("../daemon/session/reap.ts", import.meta.url), "utf8");
+const statusSrc = readFileSync(new URL("../daemon/session/status.ts", import.meta.url), "utf8");
 const reaper = (() => {
-  const a = src.indexOf("reapIdle: async (idleMs, skip)");
-  const b = src.indexOf("reapUnborn: async (names)", a);
+  const a = reapSrc.indexOf("const reapIdle: MirrorBridge[\"reapIdle\"]");
+  const b = reapSrc.indexOf("const reapUnborn", a);
   assert.ok(a >= 0 && b > a, "reapIdle 切片");
-  return src.slice(a, b);
+  return reapSrc.slice(a, b);
 })();
 assert.ok(reaper.includes("seenAt.get(target)") && reaper.includes("transcriptActiveAt(target)") && !reaper.includes("mtimeMs"), "空闲 = 本进程见到的活动与 transcript 最后一条真记录取晚者, 不看 mtime");
 assert.ok(reaper.includes("putDownPane(pane"), "kill 前过 putDownPane (截屏判忙 + watched)");
 assert.ok(reaper.includes("skip?.(target, sessionId)"), "外部否决 (任务 / 审批) 生效");
 assert.ok(reaper.includes("queues.has(sessionId)") && reaper.includes("spawningPanes.has(pane)"), "出生中 / 注入在途不收");
 assert.ok(!reaper.includes("store.drop") && !reaper.includes("downPane("), "只收 pane, 不动绑定");
-const putDown = src.slice(src.indexOf("const putDownPane = async"), src.indexOf("const putDownPane = async") + 800);
+const putDown = statusSrc.slice(statusSrc.indexOf("const putDownPane = async"), statusSrc.indexOf("const putDownPane = async") + 800);
 assert.ok(putDown.includes("paneIsBusy("), "putDownPane 截屏判忙");
 assert.ok(/const onItem = \(a: AttachState, item: RenderItem\): void => \{\s*touch\(a\.target\);/.test(src), "tail 每条条目 (含 turn_end) 都刷新活动时钟");
 assert.equal((src.match(/touch\((?:a\.)?target\);\s*rememberInject\(/g) ?? []).length, 2, "两条注入路径落 pane 前刷新活动时钟");
@@ -84,10 +87,10 @@ assert.ok(!/notify|sendText|replyStream|sendMessage/.test(wiring), "只打日志
     assert.equal(lastRecordMs(h), 1_700_000_000_000, "CodeBuddy 的数字时间戳");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
-assert.ok(/const mtimeOf = \(target: string\): number => transcriptActiveAt\(target\) \|\| now;/.test(src), "pane 上限的「最久没动」排序同口径");
+assert.ok(/const mtimeOf = \(target: string\): number => transcriptActiveAt\(target\) \|\| now;/.test(reapSrc), "pane 上限的「最久没动」排序同口径");
 // 关系图 / 名册的 lastActivity 同口径: 只认 transcript 最后一条真记录, mtime 仅作回落 (外部碰新不算活动)
 {
-  const peer = src.slice(src.indexOf("const peerInfoOf = async"), src.indexOf("const byRecent = "));
+  const peer = statusSrc.slice(statusSrc.indexOf("const peerInfoOf = async"), statusSrc.indexOf("const byRecent = "));
   assert.ok(peer.includes("lastRecordMs(jsonlPath) || statSync(jsonlPath).mtimeMs"), "peerInfoOf 的 lastActivity 优先 lastRecordMs, 拿不到才回落 mtime");
   assert.ok(src.includes("lastActivity: (target) => transcriptActiveAt(target)"), "bridge.lastActivity 与 transcriptActiveAt / 空闲回收同口径");
 }
@@ -126,8 +129,51 @@ assert.ok(wiring.length > 0 && idx.slice(idx.indexOf("const reapVeto"), idx.inde
     assert.deepEqual(openToolUses(g, t0 + 1), ["Read"], "认不出时间戳 → 朝『有人在等』的方向失败");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
-const hangingSrc = src.slice(src.indexOf("const hanging = ("), src.indexOf("const parkedNow"));
+const hangingSrc = statusSrc.slice(statusSrc.indexOf("const hanging = ("), statusSrc.indexOf("const parkedNow"));
 assert.ok(hangingSrc.includes("openToolUses(jsonl, startedAt)"), "hanging 只数本 CLI 进程启动之后发出的调用");
-assert.ok(src.includes("live.startedAt)") && (src.match(/hanging\(target, live\.sessionId, live\.startedAt\)/g) ?? []).length === 3, "idleVerdict / parkedNow / inFlightNow 都带上进程启动时刻 (667a50d 加了 inFlightNow, 旧钉还是 2 处)");
+assert.ok(statusSrc.includes("live.startedAt)") && (statusSrc.match(/hanging\(target, live\.sessionId, live\.startedAt\)/g) ?? []).length === 3, "idleVerdict / parkedNow / inFlightNow 都带上进程启动时刻 (667a50d 加了 inFlightNow, 旧钉还是 2 处)");
+
+// ── ⑨ createReaper 真函数 (步 2: reap* 从闭包里拆出来后, 不再靠源码切片): 假绑定表 + 假 pane 快照直接驱动 ──
+{
+  const { createReaper } = await import("../daemon/session/reap.js");
+  const { createSessionTable } = await import("../daemon/session/table.js");
+  const drops: string[] = [];
+  const store = { get: () => undefined, all: () => ({}), drop: (k: string) => { drops.push(k); } } as never;
+  const table = createSessionTable(store);
+  const a = { target: "chat:x", sessionId: "sid-1", tmuxPane: "%1" } as never;
+  table.byTarget.set("chat:x", a);
+  const log = { info: () => {}, warn: () => {} } as never;
+  const detached: string[] = [];
+  const downs: string[] = [];
+  const mk = (over: Record<string, unknown> = {}) => {
+    const seenAt = new Map<string, number>();
+    const deps = {
+      cfg: ConfigSchema.parse({ bot: { botId: "b", secret: "s" } }), log, store,
+      seenAt, transcriptActiveAt: () => Date.now() - 120 * MIN, spawningPanes: new Set<string>(),
+      detach: (_a: unknown, why: string) => { detached.push(why); },
+      paneSnapshot: async () => ({ rows: [["%1", "", "", "424242"]], watchedBy: new Map([["%1", false]]) }),
+      putDownPane: async (pane: string) => { downs.push(pane); return undefined; },
+      allTargets: () => ["chat:x"], paneOf: () => "%1", ...over,
+    };
+    return { seenAt, reaper: createReaper(table, deps as never) };
+  };
+  let r = await mk().reaper.reapIdle(60 * MIN);
+  assert.deepEqual(r.reaped, ["chat:x"], "闲过阈值 → 收 pane");
+  assert.deepEqual(detached, ["idle reap"], "收掉的绑定 detach (内存), 不碰 store");
+  assert.deepEqual(downs, ["%1"], "kill 前走 putDownPane");
+  assert.deepEqual(drops, [], "绑定 / 身份留着: store.drop 不被调用");
+  const fresh = mk(); fresh.seenAt.set("chat:x", Date.now());
+  r = await fresh.reaper.reapIdle(60 * MIN);
+  assert.deepEqual(r.reaped, [], "本进程刚见过活动 → 不收");
+  r = await mk({ spawningPanes: new Set(["%1"]) }).reaper.reapIdle(60 * MIN);
+  assert.deepEqual([r.reaped, r.skipped["chat:x"]], [[], "in flight"], "出生中的 pane 不收");
+  r = await mk().reaper.reapIdle(60 * MIN, () => "owns scheduled task");
+  assert.deepEqual([r.reaped, r.skipped["chat:x"]], [[], "owns scheduled task"], "外部否决生效");
+  r = await mk({ putDownPane: async () => "busy" }).reaper.reapIdle(60 * MIN);
+  assert.deepEqual([r.reaped, r.skipped["chat:x"]], [[], "busy"], "putDownPane 判忙 → 不收, 也不 detach");
+  assert.equal(detached.length, 1, "上面几个否决路径都没有 detach");
+  r = await mk().reaper.reapIdle(0);
+  assert.deepEqual(r, { reaped: [], skipped: {} }, "idleMs ≤ 0 = 关");
+}
 
 console.log("idle-reap: 阈值 + 豁免矩阵 + 配置 + 接线全过");

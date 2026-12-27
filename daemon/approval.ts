@@ -24,7 +24,7 @@ import { readHookMode } from "../shared/hook-mode.js";
 import { dangerOf, dangerEarlyExit, keepCardOf, selfConfigWriteOf, type DangerHit } from "./danger.js";
 import { appendUnique } from "../shared/config-writer.js";
 import { claudeConfigWrite, type ClaudeConfigHit } from "../shared/claude-config-path.js";
-import type { NativeModalAnswer } from "./mirror-bridge.js";
+import type { NativeModalAnswer, PickerPress } from "../shared/native-modal.js";
 import { recordApproval, recordApprovalDecision, buildDetailUrl, getDetail, openTurnsOf, publicBaseOf, targetOfSession } from "./detail.js";
 import { isApprentice } from "./apprentice.js";
 import { isTopicRoomId } from "../shared/topic-room.js";
@@ -1504,7 +1504,7 @@ const consumePickerAllow = (sessionId: string, toolName: string): boolean => {
   return Date.now() - at <= RECENT_PICKER_TTL_MS;
 };
 
-export type PickerPress = "yes" | "yes_session" | "no";
+export type { PickerPress };
 
 interface MirrorPickerFlowArgs {
   log: Logger;

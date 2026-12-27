@@ -4,7 +4,7 @@
 //   3. /ask 的点击处理 (makeAskActionHandler)
 //   4. 端到端 (企微适配器 + 假 WSClient): 真实点击帧 → 被拦: 卡不改、pending 不解、点击人单聊收到拒绝; 名单内的人点 → 放行并改卡
 //   5. 微信用户 (actor = 裸 chatId `wx_…`) 能对上 `weixin:wx_x` / 裸 `wx_x` / `user:wx_x` / `chat:wx_x` 名单项
-//   6. Codex hook 审查卡: 授信 / 跳过过同一个 makeClickGuard, 「查看 hooks」只读不过闸 (mirror-bridge 源码里的闸位置钉住)
+//   6. Codex hook 审查卡: 授信 / 跳过过同一个 makeClickGuard, 「查看 hooks」只读不过闸 (native-prompts 源码里的闸位置钉住)
 //   7. CardPort 不替卡截断: 批量卡标题带会话名可超 38, 真实批量流程发出的标题逐字不被截
 // 运行: npx tsx tests/approvers.test.ts
 import assert from "node:assert/strict";
@@ -269,9 +269,9 @@ const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 20));
 // 审查卡的 builder / 点击处理都在 MirrorBridge 闭包里 (要真 codex pane 才走得到), 这里钉住闸的位置: 同一个 makeClickGuard,
 // 在「授信 / 跳过」分支里、置 busy 与任何改卡 / 授信动作之前; 「review」(只读) 的分支在闸之前直接返回。
 {
-  const src = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
-  assert.match(src, /import \{ (?:cardPortOfRegistry, )?makeClickGuard \} from "\.\/card-port\.js";/, "复用 card-port 的 makeClickGuard, 不另写一个");
-  assert.equal((src.match(/makeClickGuard\(/g) ?? []).length, 1, "mirror-bridge 里只有一处造闸");
+  const src = readFileSync(new URL("../daemon/session/native-prompts.ts", import.meta.url), "utf8");
+  assert.match(src, /import \{ (?:cardPortOfRegistry, )?makeClickGuard \} from "\.\.\/card-port\.js";/, "复用 card-port 的 makeClickGuard, 不另写一个");
+  assert.equal((src.match(/makeClickGuard\(/g) ?? []).length, 1, "native-prompts 里只有一处造闸");
   const fn = src.slice(src.indexOf("const onHookReviewAction"));
   const iReview = fn.indexOf('if (action === "review")');
   const iReviewEnd = fn.indexOf("return;\n    }", iReview);

@@ -25,6 +25,10 @@ import pino from "pino";
 import { ConfigSchema } from "../shared/config.js";
 import { bindWizardStore, loadWizardStore } from "../daemon/wizard.js";
 import { installInboundRouter } from "../daemon/inbound.js";
+import { createReaper } from "../daemon/session/reap.js";
+import { createSessionTable } from "../daemon/session/table.js";
+import { createBirth } from "../daemon/session/birth.js";
+import { BIRTH_WAIT_MS } from "../daemon/session/inject.js";
 
 const src = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
 const slice = (from: string, to: string): string => {
@@ -52,28 +56,23 @@ const HOUR = 3_600_000;
     const detached: string[] = [];
     const killed: string[] = [];
     const byTarget = new Map(fakes.map((f) => [f.target, { target: f.target, sessionId: `sid-${f.target}`, tmuxPane: f.pane }]));
-    const reapOverflow = property("reapOverflow: async (max, skip)", "submitPane: async (target)", {
+    // 步 2: reapOverflow 住在 daemon/session/reap.ts, 直接造真的 createReaper, 注入假 pane 快照 / 假回收。
+    const table = createSessionTable({ all: () => ({}), get: () => undefined } as never);
+    for (const [k, v] of byTarget) table.byTarget.set(k, v as never);
+    const { reapOverflow } = createReaper(table, {
+      cfg: ConfigSchema.parse({ bot: { botId: "b", secret: "s" } }), log: silent as never, store: table.store,
       paneSnapshot: async () => ({
         rows: fakes.map((f) => [f.pane, "", "corps", "1"]),
         watchedBy: new Map(fakes.map((f) => [f.pane, false])),
       }),
       putDownPane: async (pane: string) => { killed.push(pane); return undefined; },
       allTargets: () => fakes.map((f) => f.target),
-      activeBackends: () => [],
-      liveSessionPids: () => new Set<number>(),
-      deps: { store: { all: () => ({}), get: () => undefined } },
-      psSnap: async () => ({ kids: new Map(), etimes: new Map() }),
-      cfg: { wrc: { tmuxPrefix: "corps" } },
-      isOurTmuxSession,
       spawningPanes: new Set<string>(),
       paneOf: (t: string) => fakes.find((f) => f.target === t)?.pane ?? "",
-      ORPHAN_GRACE_MS: 10 * 60_000,
-      RECENT_TALK_MS: 24 * HOUR,
-      log: silent,
       transcriptActiveAt: (t: string) => fakes.find((f) => f.target === t)?.activeAt ?? 0,
-      byTarget,
-      detach: (a: { target: string }) => { detached.push(a.target); byTarget.delete(a.target); },
-    });
+      seenAt: new Map<string, number>(),
+      detach: (a: { target: string }) => { detached.push(a.target); byTarget.delete(a.target); table.byTarget.delete(a.target); },
+    } as never);
     const r = await reapOverflow(max, undefined);
     return { ...r, detached, killed, byTarget };
   };
@@ -141,8 +140,13 @@ const HOUR = 3_600_000;
     byTarget.set(t, a);
     return a;
   };
-  const birthBody = compile(slice("const birthInFlight = new Map", "const sidsClaimedByOthers") + "\n" + slice("const boundOrRestored = async", "\n  };\n") + "\n  };\nreturn { beginBirth, endBirth, birthing, boundOrRestored };");
-  const { beginBirth, endBirth, birthing, boundOrRestored } = new Function("byTarget", "restoreFromStore", "BIRTH_WAIT_MS", birthBody)(byTarget, restoreFromStore, 5_000);
+  // 步 2: 出生窗口是 daemon/session/birth.ts 的真对象; boundOrRestored 仍在门面闭包里 (步 3 才动), 取它那几行, 注入真的 birthing / birthSettled。
+  const birth = createBirth();
+  const { beginBirth, endBirth, birthing } = birth;
+  const boundBody = compile(slice("const boundOrRestored = async", "\n  };\n") + "\n  };\nreturn boundOrRestored;");
+  const mkBound = (b: { birthing: (t: string) => boolean; birthSettled: (t: string) => Promise<void> }, m: Map<string, Att>) =>
+    new Function("byTarget", "restoreFromStore", "birthing", "birthSettled", boundBody)(m, restoreFromStore, b.birthing, b.birthSettled) as (t: string) => Promise<Att | undefined>;
+  const boundOrRestored = mkBound(birth, byTarget);
 
   // 一次 newSession: 出生窗口 ~ spawnTmux 的几秒, 结束时 attach 新 pane %808。
   let spawns = 0;
@@ -172,13 +176,18 @@ const HOUR = 3_600_000;
   assert.deepEqual(pasted.map((p) => p.pane), ["%808", "%808"], "两条都贴进新起的同一个 pane");
   assert.equal(birthing("user:admin"), false);
 
-  // 出生卡死也不能把投递永远挂住: 等到上限就按老路走 (restore)。
-  const stuck = new Function("byTarget", "restoreFromStore", "BIRTH_WAIT_MS", birthBody)(new Map(), restoreFromStore, 30);
-  stuck.beginBirth("chat:stuck");
-  const t0 = Date.now();
-  const got = await stuck.boundOrRestored("chat:stuck");
-  assert.ok(Date.now() - t0 >= 25, "确实等过出生");
-  assert.equal(got?.tmuxPane, "%807", "超时后退回 restore");
+  // 出生卡死也不能把投递永远挂住: 等到上限就按老路走 (restore)。BIRTH_WAIT_MS 是 90s 的模块常量: 把那一个计时器缩成 30ms。
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => realSetTimeout(fn, ms === BIRTH_WAIT_MS ? 30 : ms, ...rest)) as typeof setTimeout;
+  try {
+    const stuck = createBirth();
+    const stuckBound = mkBound(stuck, new Map());
+    stuck.beginBirth("chat:stuck");
+    const t0 = Date.now();
+    const got = await stuckBound("chat:stuck");
+    assert.ok(Date.now() - t0 >= 25, "确实等过出生");
+    assert.equal(got?.tmuxPane, "%807", "超时后退回 restore");
+  } finally { globalThis.setTimeout = realSetTimeout; }
 }
 // 两条投递路径都走它 (源码钉: 别让 dispatch / injectText 其中一条绕过去)。
 {

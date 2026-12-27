@@ -80,13 +80,45 @@ assert.ok(store.includes("tmuxWindow?: string") && store.includes("tmuxPid?: str
   "持久化记录有 tmuxWindow/tmuxPid/cliPid");
 
 // ── ④ 源码钉: pane cap 对最近活跃不收不拆; 孤儿清扫放过 store 绑定的 pane ──
+// 步 2: reap* 住进 daemon/session/reap.ts (createReaper)
+const reapSrc = readFileSync(new URL("../daemon/session/reap.ts", import.meta.url), "utf8");
 const reaper = (() => {
-  const a = src.indexOf("reapOverflow: async (max, skip)");
-  const b = src.indexOf("submitPane: async (target)", a);
-  assert.ok(a >= 0 && b > a, "reapOverflow 切片");
-  return src.slice(a, b);
+  const a = reapSrc.indexOf("const reapOverflow: MirrorBridge[\"reapOverflow\"]");
+  assert.ok(a >= 0, "reapOverflow 切片");
+  return reapSrc.slice(a);
 })();
 assert.ok(reaper.includes("RECENT_TALK_MS") && reaper.includes("recent target kept (over cap)") && !reaper.includes("pane cap (recent)"),
   "最近活跃 (<24h) 的 target 不 kill 也不 detach (2026-11-28: detach 会拆掉刚起的新绑定, 行为测试见 fresh-session-rebind)");
 assert.ok(reaper.includes("storeBoundPanes.has(pane)"), "孤儿清扫放过 store 还绑着的 pane (detach-only 的前提)");
+// ── ④b createReaper.reapOverflow 真函数: 超上限时最久没动的收, 最近活跃的不收也不 detach ──
+{
+  const { createReaper } = await import("../daemon/session/reap.js");
+  const { createSessionTable } = await import("../daemon/session/table.js");
+  const { ConfigSchema } = await import("../shared/config.js");
+  const HOUR = 3_600_000;
+  const store = { get: () => undefined, all: () => ({}), drop: () => {} } as never;
+  const table = createSessionTable(store);
+  for (const t of ["t-old", "t-new"]) table.byTarget.set(t, { target: t, sessionId: `sid-${t}` } as never);
+  const ageH: Record<string, number> = { "t-old": 48, "t-new": 1 };
+  const detached: string[] = [];
+  const mk = (age: Record<string, number>) => createReaper(table, {
+    cfg: ConfigSchema.parse({ bot: { botId: "b", secret: "s" } }), log: { info: () => {}, warn: () => {} } as never, store,
+    seenAt: new Map(), transcriptActiveAt: (t: string) => Date.now() - (age[t] ?? 0) * HOUR, spawningPanes: new Set<string>(),
+    detach: (a: { target: string }, why: string) => { detached.push(`${a.target}:${why}`); },
+    paneSnapshot: async () => ({ rows: [["%1", "", "", "1"], ["%2", "", "", "2"]], watchedBy: new Map([["%1", false], ["%2", false]]) }),
+    putDownPane: async () => undefined,
+    allTargets: () => ["t-old", "t-new"], paneOf: (t: string) => (t === "t-old" ? "%1" : "%2"),
+  } as never);
+  let r = await mk(ageH).reapOverflow(1);
+  assert.deepEqual(r.reaped, ["t-old"], "超一个名额: 最久没动的 (48h) 收");
+  assert.deepEqual(detached, ["t-old:pane cap"], "收的 detach 内存绑定, 另一个不动");
+  detached.length = 0;
+  r = await mk({ "t-old": 2, "t-new": 1 }).reapOverflow(1);
+  assert.deepEqual(r.reaped, [], "都在 24h 内活跃: 宁可暂时超上限, 不 kill");
+  assert.ok(r.skipped["t-old"]?.startsWith("recent"), "记成 recent: kept attached");
+  assert.deepEqual(detached, [], "也不 detach (2026-11-28 现场)");
+  r = await mk(ageH).reapOverflow(5);
+  assert.deepEqual(r.reaped, [], "没超上限不收");
+}
+
 console.log("mirror-restore-identity: 判据矩阵 + 认回 + heal 退役 + 人可见提示 + reaper 全过");

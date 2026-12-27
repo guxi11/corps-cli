@@ -122,8 +122,10 @@ import { ackClaim } from "../daemon/claim.js";
 
 // 2. 源码守卫: mirror 的 plan / askq / picker 卡流不再传 client (传了就回落 cardPortOfClient → 飞书 / Slack 的卡发到企微 chatid、微信卡进已删入站半边的旧账)
 {
-  const src = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
-  for (const f of ["runMirrorPlanFlow", "runMirrorAskqFlow", "runMirrorPickerFlow"]) {
+  // 步 2: picker 流程搬进 daemon/session/native-prompts.ts (approval 的流程入口由门面作为 approvalFlows 注入, 类型上本模块拿不到 client); plan / askq 仍在门面的 onItem 里 (步 4 才动)。
+  const facade = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
+  const native = readFileSync(new URL("../daemon/session/native-prompts.ts", import.meta.url), "utf8");
+  for (const [f, src] of [["runMirrorPlanFlow", facade], ["runMirrorAskqFlow", facade], ["runMirrorPickerFlow", native]] as const) {
     const call = new RegExp(`${f}\\(\\{([\\s\\S]*?)\\n\\s{8,12}\\}\\)`).exec(src)?.[1] ?? "";
     assert.ok(call, `${f} 调用点找得到`);
     assert.ok(!/^\s*client,?$/m.test(call), `${f} 不传 client`);

@@ -7,7 +7,8 @@ import { createKeyedScheduler } from "../shared/keyed-scheduler.js";
 
 // Execute the production maintenance closures with controlled pane probes. This
 // keeps tmux/WeCom out of the test while exercising the actual tick wiring.
-const source = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
+// 步 2: 哨兵 / 维护池搬进 daemon/session/native-prompts.ts (createNativePrompts), 切片的源码文件跟着换。
+const source = readFileSync(new URL("../daemon/session/native-prompts.ts", import.meta.url), "utf8");
 const start = source.indexOf("  const maintenance = createKeyedScheduler(4);");
 const end = source.indexOf("  const pickerTimer =", start);
 assert(start >= 0 && end > start);
