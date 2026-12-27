@@ -9,6 +9,8 @@ import { join } from "node:path";
 export interface FakeTmux {
   /** 下一次 display-message 的回答; hang = 阻塞到被 runTmux 超时杀掉。 */
   answer: (r: { stdout?: string; stderr?: string; code?: number; hang?: boolean; die?: boolean }) => void;
+  /** 按格式 / 子命令分答 (给了才覆盖, `undefined` 保持上次): paneId = `#{pane_id}` 的答案, command = 前台命令 (`zsh` / `claude`), capture = capture-pane 的屏幕。 */
+  screen: (r: { paneId?: string; command?: string; capture?: string }) => void;
   /** 迄今每次调用的 argv (不含 `-u`)。 */
   calls: () => string[][];
   dispose: () => void;
@@ -18,7 +20,13 @@ const SCRIPT = `#!/bin/sh
 d="$(dirname "$0")"
 shift # -u
 printf '%s\\n' "$*" >> "$d/calls.log"
+# 按格式 / 子命令分答 (设了才生效, 缺省行为不变): paneid ← #{pane_id}, command ← #{pane_current_command}, capture ← capture-pane。
+if [ "$1" = "capture-pane" ] && [ -e "$d/capture" ]; then cat "$d/capture"; exit 0; fi
 if [ "$1" = "display-message" ]; then
+  case "$*" in
+    *pane_current_command*) if [ -e "$d/command" ]; then cat "$d/command"; exit 0; fi;;
+    *'#{pane_id}'*) if [ -e "$d/paneid" ]; then cat "$d/paneid"; exit 0; fi;;
+  esac
   [ -e "$d/hang" ] && exec sleep 30
   [ -e "$d/die" ] && kill -9 $$
   cat "$d/stdout"
@@ -44,11 +52,17 @@ export const installFakeTmux = (opts: { timeoutMs?: number } = {}): FakeTmux => 
     if (die) writeFileSync(join(dir, "die"), "");
     else rmSync(join(dir, "die"), { force: true });
   };
+  const screen: FakeTmux["screen"] = ({ paneId, command, capture }) => {
+    if (paneId !== undefined) writeFileSync(join(dir, "paneid"), paneId);
+    if (command !== undefined) writeFileSync(join(dir, "command"), command);
+    if (capture !== undefined) writeFileSync(join(dir, "capture"), capture);
+  };
   answer({});
   process.env.PATH = `${dir}:${process.env.PATH ?? ""}`;
   if (opts.timeoutMs !== undefined) process.env.CORPS_TMUX_TIMEOUT_MS = String(opts.timeoutMs);
   return {
     answer,
+    screen,
     calls: () => readFileSync(join(dir, "calls.log"), "utf8").split("\n").filter(Boolean).map((l) => l.split(" ")),
     dispose: () => rmSync(dir, { recursive: true, force: true }),
   };

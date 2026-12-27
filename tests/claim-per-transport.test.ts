@@ -219,7 +219,7 @@ assert.throws(() => mkCfg({ claim: { phrases: { telegram: "long-enough-phrase" }
   const dispatched: string[] = [];
   const bridge = {
     hasMirrorTarget: () => false, isOpenBubbleQuote: () => false, status: () => ({ mirrors: [] }), sessionInfo: () => undefined,
-    getCwd: () => ({ runningCwd: "/repo", defaultCwd: "/repo" }), newSession: async () => ({ ok: true }), dispatch: async (a: { text: string }) => { dispatched.push(a.text); },
+    getCwd: () => ({ runningCwd: "/repo", defaultCwd: "/repo" }), newSession: async () => ({ ok: true }), slash: async () => undefined, humanLine: async (a: { text: string }) => { dispatched.push(a.text); },
     armCharter: () => undefined, chatRoster: () => [], peers: async () => [], interruptPane: async () => ({ ok: true }), killPane: async () => ({ ok: true }), submitPane: async () => ({ ok: true }),
   };
   const client = { on: () => undefined, replyStream: async () => ({}), downloadFile: async () => { throw new Error("x"); } };

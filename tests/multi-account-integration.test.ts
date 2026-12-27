@@ -51,7 +51,7 @@ const guideCalls: string[] = [];
 // hasMirrorTarget=false: 有镜像会话的 who 会绕过 allowFrom (isMirrorTarget), 这里要真的走准入
 const bridge = {
   hasMirrorTarget: () => false, isOpenBubbleQuote: () => false, status: () => ({ mirrors: [] }), sessionInfo: () => undefined,
-  getCwd: () => ({ runningCwd: "/repo", defaultCwd: "/repo" }), newSession: async () => ({ ok: true }), dispatch: async () => undefined,
+  getCwd: () => ({ runningCwd: "/repo", defaultCwd: "/repo" }), newSession: async () => ({ ok: true }), slash: async () => undefined, humanLine: async () => undefined,
   armCharter: () => undefined, chatRoster: () => [], peers: async () => [], interruptPane: async () => ({ ok: true }), killPane: async () => ({ ok: true }), submitPane: async () => ({ ok: true }),
 };
 const client = { on: () => undefined, replyStream: async () => ({}), downloadFile: async () => { throw new Error("x"); } };

@@ -12,6 +12,8 @@ import { ConfigSchema } from "../shared/config.js";
 import type { Addr, Card, CardAction, OutMsg, Placeholder, ReplyHandle, SendResult, Transport, TransportCaps } from "../shared/transport.js";
 import { loadMirrorStore } from "../daemon/mirror-store.js";
 import { startMirror } from "../daemon/mirror-bridge.js";
+import * as approvalFlows from "../daemon/approval.js";
+import { NO_IDENTITY } from "../daemon/session/types.js";
 import { cardActionOf, createWecomTransport, wecomHandleOf } from "../daemon/transport/wecom/index.js";
 import { FakeWecomClient } from "./support/fake-wecom-client.js";
 
@@ -26,7 +28,7 @@ const reg = (of: (room: string) => Transport | undefined) => ({
 });
 const mkBridge = (extra: Record<string, unknown>, client = new FakeWecomClient()) => {
   const cfg = mkCfg();
-  const bridge = startMirror({ cfg, log, client: client.asClient(), transports: reg(() => undefined), store: loadMirrorStore(join(root, `store-${Math.random().toString(36).slice(2)}.json`)), ...extra });
+  const bridge = startMirror({ cfg, log, client: client.asClient(), transports: reg(() => undefined), store: loadMirrorStore(join(root, `store-${Math.random().toString(36).slice(2)}.json`)), approvalFlows, identity: NO_IDENTITY, ...extra });
   return { bridge, client, cfg };
 };
 

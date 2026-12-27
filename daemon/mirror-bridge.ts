@@ -35,16 +35,14 @@ import { loadJsonMap } from "../shared/json-map-store.js";
 import { tmuxSessionOf } from "../shared/tmux-session.js";
 import { paneIdentityMatches, paneReclaimMatches, type MirrorAttachment } from "./mirror-store.js";
 import { cardPortOfRegistry } from "./card-port.js";
-import { hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow } from "./approval.js";
 import { replAskqInput } from "../shared/repl-script.js";
 import { noticeCommitFor, noticeSuffixFor } from "./notices.js";
 import { pickerPolicy } from "./picker-policy.js";
-import { markManagedPane, renameWindow, runTmux, sparePoolFencedSids, spawnTmuxClaude } from "./spawn-tmux.js";
+import { markManagedPane, renameWindow, runTmux, sparePoolFencedSids, spawnTmuxClaude as realSpawnTmuxClaude } from "./spawn-tmux.js";
 import { createSpawnBreaker } from "./spawn-breaker.js";
 import { selectEffort, selectModel } from "./model-select.js";
 import { parseEffort, type Effort } from "../shared/effort.js";
 import { hasRegistry, liveSessionPids, pidAlive, sessionBySid, sessionOnPane } from "./corps-session.js";
-import { wizardStore } from "./wizard.js";
 import { startSubagentWatch, type SubagentItem } from "./subagent-tail.js";
 import { getDetail, recordTool, recordMark, recordTurnStart, recordTurnQuery, recordTurnInject, recordTurnItem, recordTurnUsage, recordTurnClose, recordCloseOpenTurns, recordStatsLine, lastChannelOf, openTurnsOf, buildDetailUrl, buildChatUrl, publicBaseOf, roleUniq, markTurnTextFinal } from "./detail.js";
 import type { CtxCut, TurnFrom } from "./detail.js";
@@ -54,10 +52,11 @@ import { splitMarkdown } from "../shared/md-chunk.js";
 import { lastRecordMs, lastModel, lastUserTurn } from "./peers.js";
 
 import { readCwdFromJsonl, findJsonlBySid, liveSessionForCwd, resolveSession, stripPrincipalPrefix, cleanUserText, isBackgroundAgentCall, agentCallLabel, textSimilarity, type RenderItem, safeForMarkdown, renderToolInputCompact, TAG_HEADER_BUDGET, startMirrorTail } from "./session/transcript.js";
-import { type DispatchGuard, type PaneSnapshot, parsePaneList, toolUseSig, RECENT_SIGS_MAX, capturePaneTail, PANE_PREAMBLE_ROWS, extractPaneAssistantTail, detectModalPicker, readPaneInput, pressModalIndex, confirmAskqSubmit, unattachedVerdict, paneLiveness, paneIdentityOf, registeredPidUnder, resumeTranscriptMissing, probePane, retireShellPane, codexPaneForTranscript, psSnap } from "./session/pane-io.js";
-import { withImageRefs, inject, INJECT_JOB_TIMEOUT_MS, abortInjectQueue, enqueue } from "./session/inject.js";
+import { type DispatchGuard, type PaneSnapshot, parsePaneList, toolUseSig, RECENT_SIGS_MAX, capturePaneTail, PANE_PREAMBLE_ROWS, extractPaneAssistantTail, detectModalPicker, readPaneInput, pressModalIndex, confirmAskqSubmit, unattachedVerdict, paneLiveness, paneIdentityOf, registeredPidUnder, resumeTranscriptMissing, probePane as realProbePane, retireShellPane, codexPaneForTranscript, psSnap } from "./session/pane-io.js";
+import { withImageRefs, inject as realInject, INJECT_JOB_TIMEOUT_MS, abortInjectQueue, enqueue } from "./session/inject.js";
 import type { MirrorDeps, MirrorBridge, AttachArgs, AttachResult, ToolEntry, BriefBubble, QueuedTurn, Seal, ActiveStream, AttachState, OutboundState } from "./session/types.js";
 import { createSessionTable } from "./session/table.js";
+import { createEnsurePane, type MirrorPorts } from "./session/ensure-pane.js";
 import { createBirth } from "./session/birth.js";
 import { createRebind } from "./session/rebind.js";
 import { createStatus } from "./session/status.js";
@@ -104,6 +103,11 @@ export type { NativeModalAnswer } from "../shared/native-modal.js";
 
 export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   const { cfg, log, client } = deps;
+  // 碰外界的三个口子 (tmux 探活 / 起 pane / 贴字): 缺省是真的, 测试经 deps.ports 换替身 —— 注入门的行为用例不必真有 tmux。
+  const ports: MirrorPorts = { probePane: realProbePane, spawnTmuxClaude: realSpawnTmuxClaude, inject: realInject, ...deps.ports };
+  const { probePane, spawnTmuxClaude, inject } = ports;
+  const identity = deps.identity;
+  const { hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow } = deps.approvalFlows;
   // ── 传输入口 ──────────────────────────────────────────────────────────
   const transportOf = (room: string): Transport | undefined => deps.transports.of(room);
   /** 计划 / askq / picker 这几条流发的卡: 经 registry 选传输 (飞书 / Slack 绑定的 wizard 的卡进它们自己的会话, 微信的编号菜单进传输自己的账本), 不回落到企微 client。 */
@@ -259,16 +263,13 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     for (const [k, v] of turnRegistry) if (v.expiresAt < now) turnRegistry.delete(k);
   };
 
-  // ── 事件表已退役 (room 模型, wiring C): 这些判定只剩恒真桩, 保留调用点形状不动。 ──
-  const eventOwned = (_id: string | undefined): boolean => true;
   const briefMode = (_a: AttachState): boolean => cfg.wrc.mirror.brief;
-  const bubbleOwned = (_a: AttachState, _b: BriefBubble): boolean => true;
   const armBriefBubble = (a: AttachState, b: BriefBubble, turnId: string, channel?: string): void => {
     clearTimeout(b.hardTimer);
     const owner = b.owner;
     // 没有占位窗口 (传输不开占位) = 没有要到点收的气泡。
     if (placeholderWindowOf(b.room) > 0) b.hardTimer = setTimeout(() => {
-      if (b.owner !== owner || !bubbleOwned(a, b)) return;
+      if (b.owner !== owner) return;
       const live = a.briefBubble === b && !a.briefConcluded;
       const rest = live ? STILL_WORKING : "";
       void finishBubble(a, b, briefLine(a, turnId, rest), true);
@@ -285,12 +286,12 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   const flushStream = async (s: ActiveStream): Promise<void> => {
     s.flushTimer = undefined;
     // P7-S2 严格群: 流式帧不出站; lastSent 推进避免反复重试。
-    if (s.closed || s.dead || s.acc === s.lastSent || !eventOwned(s.eventId)) return;
+    if (s.closed || s.dead || s.acc === s.lastSent) return;
     const content = s.acc;
     s.lastSent = content;
     try {
       await (s.pending = (s.pending ?? Promise.resolve()).catch(() => undefined).then(async () => {
-        if (s.closed || s.dead || !eventOwned(s.eventId)) return;
+        if (s.closed || s.dead) return;
         await client.replyStream(s.frame, s.streamId, withLinkedTagHeader(s.target, content || "…", chatTurnUrl(s.target, s.turnId)), false);
       }));
       log.debug({ turnId: s.turnId, len: content.length }, "stream flush ok");
@@ -318,11 +319,10 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     // 例外是 hard cap 超时: turn 还在跑, 收口时缀上中间结束语 —— 这时即使没正文
     // 也有话可说, 不算空覆盖。
     const body = timedOut ? [s.acc, STILL_WORKING].filter((x) => x.trim()).join("\n\n") : s.acc;
-    if (!s.dead && body.trim() && eventOwned(s.eventId)) {
+    if (!s.dead && body.trim()) {
       const card = detailCardFor(s, a.target);
       try {
         await s.pending?.catch(() => undefined);
-        if (!eventOwned(s.eventId)) return;
         if (stillWanted?.() !== false) {
           if (card) {
             s.cardSent = true;
@@ -392,7 +392,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   // `[corps]` 系统提示 (它们回 home)。
   const sendStandalone = (a: AttachState, content: string, stillWanted?: () => boolean): void => {
     const eventId = a.activeEventId;
-    if (!hasVisibleBody(content) || !eventOwned(eventId)) return;
+    if (!hasVisibleBody(content)) return;
     if (isPrivate(a) && !systemHeadRe("mirror").test(content.trim())) return;
     // P7-S2 严格群: 系统提示照放, 模型正文一律走 chat_reply / chat_say。
     const chatId = replyChatId(a);
@@ -404,7 +404,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     a.standalonePending = a.standalonePending
       .then(async () => {
         for (const c of chunks) {
-          if (!eventOwned(eventId) || stillWanted?.() === false) return;
+          if (stillWanted?.() === false) return;
           try {
             const r = await sendMd(room, c);
             if (r.ok) log.info({ sessionId: a.sessionId, turnId, chatId, len: c.length }, "standalone pushed");
@@ -437,13 +437,12 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   // Like sendStandalone but skips withTagHeader — content already contains the tag header (e.g. as a link).
   const sendRaw = (a: AttachState, content: string): void => {
     const eventId = a.activeEventId;
-    if (!hasVisibleBody(content) || !eventOwned(eventId)) return;
+    if (!hasVisibleBody(content)) return;
     const chatId = replyChatId(a);
     const room = roomOfPrincipal(a.channel || a.target);
     const turnId = a.briefTurnId ?? a.liveStream?.turnId;
     a.standalonePending = a.standalonePending
       .then(async () => {
-        if (!eventOwned(eventId)) return;
         try {
           const r = await sendMd(room, content);
           if (r.ok) log.info({ sessionId: a.sessionId, turnId, chatId, len: content.length }, "raw pushed");
@@ -552,15 +551,9 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
 
   // Path A: a needs-approval tool_use just landed. Aggregate the buffer as one
   // standalone, send it BEFORE the approval card race, transition to AWAITING_APPR.
-  const discardUnownedOutbound = (a: AttachState, out: OutboundState): boolean => {
-    if (eventOwned(out.eventId)) return false;
-    if (out.kind === "deferred") clearTimeout(out.timer);
-    if (a.outbound === out) a.outbound = undefined;
-    return true;
-  };
   const promoteToStandalone = (a: AttachState): void => {
     const out = a.outbound;
-    if (out?.kind !== "deferred" || discardUnownedOutbound(a, out)) return;
+    if (out?.kind !== "deferred") return;
     clearTimeout(out.timer);
     const md = renderBuf(out.buf);
     a.outbound = { kind: "awaiting_appr", eventId: out.eventId, frame: out.frame, streamId: out.streamId };
@@ -586,7 +579,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   // Pure-text turn or no trailing final text → no split, all into streamId.
   const exitDeferredAsFinalStream = (a: AttachState): void => {
     const out = a.outbound;
-    if (out?.kind !== "deferred" || discardUnownedOutbound(a, out)) return;
+    if (out?.kind !== "deferred") return;
     clearTimeout(out.timer);
     const buf = out.buf;
     const sawTool = buf.some((i) => i.kind === "tool_use" || i.kind === "tool_result");
@@ -609,15 +602,15 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         // 有正文才写旧 streamId (收入 stream); 空缓冲一个字都不写 —— 否则
         // loading 气泡被 " " 覆盖, 结束处理自己凭空制造一条空消息。
         // P7-S2 严格群: 终句不写流 (占位保持, 交付走 chat_reply)。
-        if (bubbleMd && eventOwned(out.eventId)) await client.replyStream(out.frame, out.streamId, withLinkedTag(a, bubbleMd), true);
+        if (bubbleMd) await client.replyStream(out.frame, out.streamId, withLinkedTag(a, bubbleMd), true);
       } catch (e) {
         log.warn(
           { sessionId: a.sessionId, err: (e as Error).message },
           "exit-deferred finalize failed; falling back to standalone",
         );
-        if (bubbleMd && eventOwned(out.eventId)) sendStandalone(a, bubbleMd);
+        if (bubbleMd) sendStandalone(a, bubbleMd);
       }
-      if (trailingMd && eventOwned(out.eventId)) sendStandalone(a, trailingMd);
+      if (trailingMd) sendStandalone(a, trailingMd);
     })();
     log.info(
       { sessionId: a.sessionId, items: buf.length, bubbleLen: bubbleMd.length, trailingLen: trailingMd.length, sawTool },
@@ -630,7 +623,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   // STREAMING branch since outbound is now undefined.
   const promoteToStream = (a: AttachState): void => {
     const out = a.outbound;
-    if (out?.kind !== "deferred" || discardUnownedOutbound(a, out)) return;
+    if (out?.kind !== "deferred") return;
     const { buf, frame, streamId } = out;
     a.outbound = undefined;
     const s = openStream(a, frame, streamId, out.eventId);
@@ -640,7 +633,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       // sees the bubble; subsequent items grow it as today.
       void (async () => {
         try {
-          if (!eventOwned(s.eventId) || s.closed) return;
+          if (s.closed) return;
           await (s.pending = client.replyStream(frame, streamId, withTagHeader(a.target, "…"), false));
         } catch (e) {
           log.warn({ sessionId: a.sessionId, err: (e as Error).message }, "stream initial ack failed");
@@ -675,7 +668,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   // subsequent items don't reset (bounded promote delay).
   const handleDeferredItem = (a: AttachState, item: RenderItem): void => {
     const out = a.outbound;
-    if (out?.kind !== "deferred" || discardUnownedOutbound(a, out)) return;
+    if (out?.kind !== "deferred") return;
     if (item.kind === "turn_end") {
       exitDeferredAsFinalStream(a);
       return;
@@ -745,7 +738,6 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   };
 
   /** 回执轮的 CoT 静默判定已随事件表退役 (room 模型): CoT 进度一律允许推进。 */
-  const receiptProgress = (_a: AttachState, _text?: string): boolean => true;
   const flushCot = async (a: AttachState): Promise<void> => {
     a.cotTimer = undefined;
     // P7-S2 严格群: CoT 进度行不出站, 占位保持「…」。
@@ -756,11 +748,11 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     const b = a.briefBubble;
     const turnId = a.briefTurnId;
     // 收口后这一路全部失效: 气泡要么已 done, 要么 turn 已经换人/清空。
-    if (!text || !b || b.done || !turnId || a.briefConcluded || !bubbleOwned(a, b) || !receiptProgress(a, text)) return;
+    if (!text || !b || b.done || !turnId || a.briefConcluded) return;
     a.cotLastSent = text;
     try {
       await (b.pending = (b.pending ?? Promise.resolve()).catch(() => undefined).then(async () => {
-        if (b.done || a.briefBubble !== b || a.briefTurnId !== turnId || !bubbleOwned(a, b) || !receiptProgress(a, text)) return;
+        if (b.done || a.briefBubble !== b || a.briefTurnId !== turnId) return;
         // 非终态刷新 (进度行): 传输没有 update / 气泡没开成 = 静默跳过, 不影响收口。
         if (b.handle) await transportOf(b.room)?.placeholder?.update?.(b.handle, briefLine(a, turnId, text));
       }));
@@ -772,7 +764,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   /** 推进气泡里的 CoT 进度。节流窗口内到达的多条只留最后一条 —— 进度永远只展示"最新"。 */
   const updateBriefProgress = (a: AttachState, raw: string): void => {
     const b = a.briefBubble;
-    if (!b || b.done || a.briefConcluded || !bubbleOwned(a, b) || !receiptProgress(a, raw)) return;
+    if (!b || b.done || a.briefConcluded) return;
     const line = cotLine(raw);
     if (!line) return;
     a.cotText = line;
@@ -784,7 +776,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
    *  只有没有新 text 的窗口才把最新 tool 行刷上气泡。节流与 text 共用一个计时器。 */
   const updateBriefToolProgress = (a: AttachState, raw: string): void => {
     const b = a.briefBubble;
-    if (!b || b.done || a.briefConcluded || !bubbleOwned(a, b) || !receiptProgress(a, raw)) return;
+    if (!b || b.done || a.briefConcluded) return;
     const line = cotLine(raw);
     if (!line) return;
     a.cotTool = line;
@@ -802,7 +794,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   // WeCom 客户端收到 finish=true 后仍有打字机动画要播放, standalone 排队前留一小段渲染时间。
   const BUBBLE_FINISH_SETTLE_MS = 600;
   const finishBubble = async (a: AttachState, b: BriefBubble | undefined, content: string, raw = false): Promise<void> => {
-    if (!b || b.done || !bubbleOwned(a, b)) return;
+    if (!b || b.done) return;
     const owner = b.owner;
     b.done = true;
     clearTimeout(b.hardTimer);
@@ -812,7 +804,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     const p = (async () => {
       try {
         await b.pending?.catch(() => undefined);
-        if (b.owner !== owner || !bubbleOwned(a, b)) return;
+        if (b.owner !== owner) return;
         // cover = finish=true 整条覆盖; 没成 (没句柄 / 过窗口 / 频道帖不做 stream / 被拒) 同样走下面的 standalone 兜底。
         const ph = transportOf(b.room)?.placeholder;
         if (!b.handle || !ph || !(await ph.cover(b.handle, raw ? (content || " ") : withLinkedTag(a, content || " ")))) throw new Error("placeholder cover refused");
@@ -869,7 +861,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   const openingOf = (a: AttachState): { channel: string; speaker?: string; from?: TurnFrom; query: string } | undefined => {
     const t = a.jsonlPath ? lastUserTurn(a.jsonlPath, a.openingOffset) : undefined;
     a.activeEventId = t?.env?.eventId;
-    return turnOpening(t, baseOfKey(a.target), (name) => wizardStore()?.byName(stripSigil(name))?.target, deps.roomOfHash);
+    return turnOpening(t, baseOfKey(a.target), (name) => identity.targetOfName(stripSigil(name)), deps.roomOfHash);
   };
 
   /** 频道印章: 有新印章就换频道; 没有则 `reset` (CLI 手敲 / 人从聊天发起) 回到
@@ -1776,7 +1768,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       }
     }
     // 非 brief 终句的投递已随事件表退役 (F-1 终句零语义): 文本只进 turn store。
-    if (!briefMode(a) && (isPrivate(a) || !eventOwned(a.activeEventId))) return;
+    if (!briefMode(a) && isPrivate(a)) return;
     // /goal mode overrides everything below: the session-scoped Stop hook
     // self-drives the model with no terminal stop_reason, so turn_end never fires
     // and brief-mode would swallow the entire run into the turn store (silent
@@ -1826,7 +1818,6 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     // 说明 claude 已继续执行 (hook 必然已返回 / 根本没拦), 把状态提升回 STREAMING,
     // 复用原 frame/streamId 让本轮回到打字机气泡。
     if (a.outbound?.kind === "awaiting_appr") {
-      if (discardUnownedOutbound(a, a.outbound)) return;
       const { frame, streamId, eventId } = a.outbound;
       a.outbound = undefined;
       const s = openStream(a, frame, streamId, eventId);
@@ -2909,13 +2900,19 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   const { sessionInfo, getCwd, knownCwd, setPendingCwd, downPane, allTargets, chatTargets, resolvePeerTag, chatRoster, paneOf, jsonlOf, paneSnapshot, putDownPane, inputSessionInfo, isBusy, idleVerdict, hanging, parkedNow, inFlightNow, idleNow, paneAliveFor, untilIdle, lastText, replySince, replyToPeerSince, paneLiveOf, paneState, isOpenBubbleQuote, peers, foreignPeers, worldPeers, peekTurns } = createStatus(table, { ...deps, detach, tmuxPaneAlive, paneUsable, expandedDefaultCwd, chatCwdFallback });
 
   const { onHookReviewAction, shutdown: shutdownNativePrompts } = createNativePrompts(table, {
-    ...deps, approvalFlows: { hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow },
+    ...deps,
     transportOf, cards, roomOfPrincipal, sendMd, withLinkedTag, sendStandalone, cliOf, tmuxPaneAlive,
   });
 
   const { verifyClearContext, verifyClearInput, nativeClearSupport, processIdentity, clearContext } = createClear(table, {
     ...deps, attach, tmuxPaneAlive, sidsClaimedByOthers, migrateAttachment, chatCwdFallback, newSession, isBusy, idleNow,
   });
+  // 注入门 ① (探活 → 熔断 → 重生 → 重绑 → 挂宪章): injectText 与 dispatch 共用, 见 session/ensure-pane.ts。
+  const ensurePane = createEnsurePane({
+    cfg, log, store: deps.store, ports, runTmux, retireShellPane, codexPaneForTranscript, resumeTranscriptMissing, listJsonls,
+    respawnRefusal, charterFor, respawnSpec, noticeExternalImports, refreshPaneIdentity, startMigrationWatcher, forkOf, setCharterPending, charterOwedOnResume,
+  });
+
   return {
     attach,
     processIdentity,
@@ -3040,7 +3037,6 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       // the first flushStream will reject, mark s.dead=true, and subsequent items
       // route to standalone via the existing :1206 fall-through. Self-healing.
       if (a.outbound?.kind === "awaiting_appr") {
-        if (discardUnownedOutbound(a, a.outbound)) return;
         const { frame, streamId, eventId } = a.outbound;
         a.outbound = undefined;
         const s = openStream(a, frame, streamId, eventId);
@@ -3132,69 +3128,9 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       const sid = a.sessionId;
       const generation = a.injectGen ?? 0;
       const permitted = (): boolean => permission() && byTarget.get(target) === a && a.sessionId === sid && (a.injectGen ?? 0) === generation;
-      if (!a.tmuxPane) {
-        const recovered = await codexPaneForTranscript(a.jsonlPath);
-        if (!permitted()) return denied;
-        if (!a.tmuxPane) a.tmuxPane = recovered;
-      }
-      const probedPane = a.tmuxPane;
-      const probe = a.tmuxPane ? await probePane(a.tmuxPane, a.jsonlPath) : ({ state: "gone" } as const);
-      if (!permitted() || a.tmuxPane !== probedPane) return denied;
-      // tmux 没给出定论 (server 卡住时 display-message 会超时): 既不能贴 (不知道往哪贴),
-      // 也不能重生 —— pane 很可能好端端的。按「稍后重发」交回去: 超时是分钟级的偶发, 重发
-      // 几乎总能落地, 而重生的代价是这个会话被整个换掉。
-      if (probe.state === "unknown") {
-        log.warn({ target, sessionId: sid, pane: a.tmuxPane }, "injectText: pane 探活无定论 (tmux 无响应), 不重生");
-        return { ok: false, retryable: true, reason: "tmux 探活无定论 (server 可能卡住), 未重生 pane, 稍后重发即可" };
-      }
-      // 同 dispatch: 只有刚生 / 刚重生的 pane 才要冷启动的宽限 —— 对一个热着、正忙的 pane 贴 `now`
-      // 也按冷启动等 idle 至多 15s, 「不等不打断」就成了「晚 15–20s 才进」(handoff-owe 的竞态即此)。
-      let fresh = a.justSpawned === true;
-      if (probe.state !== "session") {
-        if (opts?.noRespawn) return { ok: false, retryable: false, reason: "original CLI is unavailable; handoff never respawns" };
-        const respawnCli = backendForPath(a.jsonlPath).name;
-        // Checked before the warn: callers like the room pump retry every 30s,
-        // and a "respawning" line per round for a pane that will never be born
-        // reads as churn that isn't happening.
-        const missing = resumeTranscriptMissing(a.jsonlPath, respawnCli);
-        if (missing) return { ok: false, retryable: false, reason: `respawn skipped: ${missing}` };
-        const refusal = respawnRefusal(a);
-        if (refusal) return { ok: false, retryable: true, reason: `respawn 已熔断: ${refusal}` };
-        log.warn({ target, sessionId: sid, oldPane: a.tmuxPane, why: probe.state }, "injectText: pane not alive, respawning");
-        // Same resume-fork hazard as dispatch: snapshot before spawn, re-bind
-        // onto the forked jsonl once it appears (EOF offset — fork is seeded).
-        const resumeBaseline = listJsonls(dirname(a.jsonlPath));
-        const charter = charterFor(target, { cwd: a.runningCwd, cli: respawnCli });
-        const r = await spawnTmuxClaude({ cfg, log: log.child({ sub: "respawn-init", sessionId: sid }), resumeSessionId: sid, windowName: displayName(target) || target, cwdOverride: a.runningCwd, cli: respawnCli, ...respawnSpec(a), systemPrompt: charter });
-        if (!r.ok || !r.tmuxPane) return { ok: false, retryable: r.retryable !== false, reason: `respawn failed: ${r.reason ?? "unknown"}` };
-        if (!permitted() || a.tmuxPane !== probedPane) {
-          // This pane was born for an unsubmitted injection. Never kill the old
-          // executor or bind the withdrawn birth. A failed cleanup is explicitly
-          // uncertain and must be reconciled; it is not proof execution stopped.
-          const cleanup = await runTmux(["kill-pane", "-t", r.tmuxPane]).catch(() => undefined);
-          return { ...denied, ...(cleanup?.ok ? {} : { uncertain: true, retryable: false }), reason: cleanup?.ok
-            ? "respawn permission withdrawn; new pane removed before injection, binding withheld"
-            : `respawn permission withdrawn; binding withheld, reconcile new pane ${r.tmuxPane}` };
-        }
-        const deadPane = probe.state === "shell" ? probedPane : "";
-        a.tmuxPane = r.tmuxPane;
-        a.tmuxSession = r.tmuxSession ?? a.tmuxSession;
-        noticeExternalImports(a, target, r.blocked);
-        if (r.cwd) a.runningCwd = r.cwd;
-        void retireShellPane(deadPane);
-        // What the pane really landed on: a recorded string the CLI refused was
-        // relaunched past, and must not cost the same extra launch next time.
-        if (r.model !== undefined) a.model = r.model;
-        deps.store.set(target, { sessionId: sid, jsonlPath: a.jsonlPath, tmuxSession: a.tmuxSession, tmuxPane: a.tmuxPane, cwd: a.runningCwd || undefined, model: a.model || undefined, effort: a.effort || undefined, pendingCwd: a.pendingCwd || undefined });
-        refreshPaneIdentity(target, a.tmuxPane, a.jsonlPath);
-        startMigrationWatcher(a, resumeBaseline, forkOf(a.jsonlPath));
-        // 重生出的 pane 里是同一份会话, 但宪章要重挂: --resume 读的是 CLI 自己的
-        // 系统提示, 我们的宪章只跟着消息走。下面的注入 (本函数尾部) 会带上它。
-        // 同一个会话 --resume 回来, 上下文里已有宪章 (最近一次切断之后) 就不再挂;
-        // 欠着 / 读不到转录 / 被压缩压掉了才挂。
-        setCharterPending(a, respawnCli === "codex" ? undefined : charterOwedOnResume(a, charter));
-        fresh = true;
-      }
+      const pane = await ensurePane(a, { permitted, noRespawn: opts?.noRespawn });
+      if (!pane.ok) return { ok: false, retryable: pane.retryable, reason: pane.reason, ...(pane.uncertain ? { uncertain: true as const } : {}) };
+      const fresh = pane.fresh;
       if (!permitted()) return denied;
       // Busy/queued retries must not consume notices or stamp a future turn.
       // Render only after the pane lane grants delivery, then stamp exactly at
@@ -3553,7 +3489,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       if (s) {
         a.liveStream = s;
         try {
-          if (!eventOwned(s.eventId) || s.closed) return;
+          if (s.closed) return;
           await (s.pending = client.replyStream(frame, streamId, withTagHeader(a.target, "…"), false));
         } catch (e) {
           log.warn({ sessionId: a.sessionId, err: (e as Error).message }, "stream initial ack failed");
@@ -3582,93 +3518,38 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         // First step of the job and the historical hang point — log BEFORE the
         // probe so a stall is attributable to it next time, not invisible.
         log.info({ target: a.target, sessionId: sid, pane: a.tmuxPane, gen: myGen }, "inject job start");
-        if (!a.tmuxPane) {
-          const recovered = await codexPaneForTranscript(a.jsonlPath);
-          if (byTarget.get(a.target) !== a || (a.injectGen ?? 0) !== myGen || (guard && !guard())) {
-            onSubmitted?.({ ok: false, retryable: true, reason: "pane recovery permission withdrawn" });
-            return;
-          }
-          if (!a.tmuxPane) a.tmuxPane = recovered;
-        }
-        const probe = a.tmuxPane ? await probePane(a.tmuxPane, a.jsonlPath) : ({ state: "gone" } as const);
-        let freshSpawn = a.justSpawned === true;
-        a.justSpawned = false;
-        // tmux 没给出定论: 不重生 (同 injectText)。turn 已经开了头 (气泡可能已挂), 所以
-        // 报一个可重试的失败让调用方收口 —— 比换掉整个会话温和得多。
-        if (probe.state === "unknown") {
-          log.warn({ target: a.target, sessionId: sid, pane: a.tmuxPane }, "mirror: pane 探活无定论 (tmux 无响应), 不重生");
-          onSubmitted?.({ ok: false, retryable: true, reason: "tmux 探活无定论 (server 可能卡住), 未重生 pane" });
+        // 与 injectText 同一道门 (ensurePane): 探活 → 熔断 → 重生 → 重绑 → 挂宪章。这里只管把它的失败
+        // 翻成 dispatch 自己的出口 (onSubmitted + 收气泡); 重生失败且没有 event 重投时, 退化成本轮 spawn 模式注入,
+        // 但不抹 tmuxSession —— 下一条入站会再试, 系统自愈而不是一次失败永久锁死。
+        const permitted = (): boolean => byTarget.get(a.target) === a && (a.injectGen ?? 0) === myGen && (!guard || guard());
+        let probedFresh = false;
+        const pane = await ensurePane(a, { permitted, skipForkWatch: armMigration, recheckAfterProbe: false, afterProbe: () => { probedFresh = a.justSpawned === true; a.justSpawned = false; } });
+        if (!pane.ok && pane.kind === "withdrawn") {
+          // A stop or replacement during startup revokes this birth before binding (ensurePane 已清掉新 pane)。
+          onSubmitted?.(pane.stage === "spawn"
+            ? { ok: false, retryable: false, reason: "respawn permission withdrawn; binding withheld" }
+            : { ok: false, retryable: true, reason: "pane recovery permission withdrawn" });
           return;
         }
-        if (probe.state !== "session") {
-          log.warn({ target: a.target, sessionId: sid, oldPane: a.tmuxPane, oldSession: a.tmuxSession, why: probe.state }, "mirror: no live tmux pane, respawning");
-          // Interactive `claude --resume <sid>` does NOT keep appending to the
-          // same <sid>.jsonl — it FORKS to a fresh <newSid>.jsonl seeded with a
-          // copy of the transcript. Our tail stays bound to the OLD, now-frozen
-          // jsonl, so the chat would go silent after respawn. Snapshot the
-          // project dir BEFORE spawn so the fork surfaces as a new file the
-          // watcher can re-bind onto. Skip when /clear already owns a watcher
-          // for this turn (its migration supersedes the fork).
-          const resumeBaseline = !armMigration ? listJsonls(dirname(a.jsonlPath)) : undefined;
-          // Respawn in the binding's runningCwd (pendingCwd doesn't apply to a
-          // mid-turn reincarnation — only /new and /clear-with-pending swap cwd).
-          const respawnCli = backendForPath(a.jsonlPath).name;
-          const charter = charterFor(a.target, { cwd: a.runningCwd, cli: respawnCli });
-          const missing = resumeTranscriptMissing(a.jsonlPath, respawnCli);
-          const refusal = missing ? undefined : respawnRefusal(a);
-          const r = missing || refusal
-            ? { ok: false as const, retryable: !missing, reason: missing ?? `respawn 已熔断: ${refusal}`, tmuxPane: undefined, tmuxSession: undefined, cwd: undefined, model: undefined }
-            : await spawnTmuxClaude({ cfg, log: log.child({ sub: "respawn", sessionId: sid }), resumeSessionId: sid, windowName: displayName(a.target) || a.target, cwdOverride: a.runningCwd, cli: respawnCli, ...respawnSpec(a), systemPrompt: charter });
-          if (byTarget.get(a.target) !== a || a.sessionId !== sid || (a.injectGen ?? 0) !== myGen || (guard && !guard())) {
-            // A stop or replacement during startup revokes this birth before binding.
-            if (r.tmuxPane) await runTmux(["kill-pane", "-t", r.tmuxPane]);
-            onSubmitted?.({ ok: false, retryable: false, reason: "respawn permission withdrawn; binding withheld" });
+        // tmux 没给出定论: 不重生 (同 injectText)。turn 已经开了头 (气泡可能已挂), 所以
+        // 报一个可重试的失败让调用方收口 —— 比换掉整个会话温和得多。
+        if (!pane.ok && pane.kind === "unknown") {
+          onSubmitted?.({ ok: false, retryable: true, reason: pane.reason });
+          return;
+        }
+        if (!pane.ok) {
+          // Drop only the stale pane id; keep tmuxSession (if any) so the
+          // store still reflects "user wanted tmux" — next turn retries.
+          if (eventId) {
+            onSubmitted?.({ ok: false, retryable: pane.retryable, reason: pane.reason });
+            if (s) await finalizeStream(a, s);
+            if (a.outbound?.kind === "deferred") clearTimeout(a.outbound.timer);
+            a.outbound = undefined;
             return;
           }
-          if (r.ok && r.tmuxPane && r.tmuxSession) {
-            const deadPane = probe.state === "shell" ? a.tmuxPane : "";
-            a.tmuxPane = r.tmuxPane;
-            a.tmuxSession = r.tmuxSession;
-            noticeExternalImports(a, a.target, r.blocked);
-            void retireShellPane(deadPane);
-            if (r.cwd) a.runningCwd = r.cwd;
-            freshSpawn = true;
-            if (r.model !== undefined) a.model = r.model; // 同 respawn-init: 记真落地的模型
-            deps.store.set(a.target, {
-              sessionId: sid,
-              jsonlPath: a.jsonlPath,
-              tmuxSession: a.tmuxSession,
-              tmuxPane: a.tmuxPane,
-              cwd: a.runningCwd || undefined,
-              model: a.model || undefined,
-              effort: a.effort || undefined,
-              pendingCwd: a.pendingCwd || undefined,
-            });
-            refreshPaneIdentity(a.target, a.tmuxPane, a.jsonlPath);
-            log.info({ target: a.target, sessionId: sid, newPane: a.tmuxPane, newSession: a.tmuxSession }, "mirror: tmux respawned");
-            // 重挂宪章 (同 injectText 的 respawn-init): --resume 只带回对话内容,
-            // 我们的宪章跟着消息走。本条注入 (下面) 会带上它。
-            setCharterPending(a, respawnCli === "codex" ? undefined : charterOwedOnResume(a, charter));
-            // Re-bind onto the resume fork once it appears (EOF offset: the fork
-            // already holds the full prior transcript — replaying from 0 would
-            // re-dump it). If --resume happens to keep the same jsonl, no new
-            // file appears, the watcher times out harmlessly, and the existing
-            // tail keeps working — safe under either behavior.
-            if (resumeBaseline) startMigrationWatcher(a, resumeBaseline, forkOf(a.jsonlPath));
-          } else {
-            // Drop only the stale pane id; keep tmuxSession (if any) so the
-            // store still reflects "user wanted tmux" — next turn retries.
-            log.error({ reason: r.reason }, "mirror: tmux respawn failed");
-            if (eventId) {
-              onSubmitted?.({ ok: false, retryable: r.retryable !== false, reason: `respawn failed: ${r.reason ?? "unknown"}` });
-              if (s) await finalizeStream(a, s);
-              if (a.outbound?.kind === "deferred") clearTimeout(a.outbound.timer);
-              a.outbound = undefined;
-              return;
-            }
-            a.tmuxPane = "";
-          }
+          a.tmuxPane = "";
         }
+        const freshSpawn = pane.ok ? pane.fresh : probedFresh;
         // Remember BEFORE inject (not after success): a fresh-spawn paste can
         // submit late, after our verifier reports failure. The tail still
         // surfaces the user's text, and without a pre-recorded entry the

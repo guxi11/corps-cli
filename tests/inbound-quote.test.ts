@@ -82,7 +82,7 @@ const bridge = {
   status: () => ({ mirrors: [] }),
   getCwd: () => ({ runningCwd: "/repo", defaultCwd: "/repo" }),
   newSession: async () => ({ ok: true }),
-  dispatch: async (a: { text: string; rawText?: string; quoted?: string }) => { dispatched.push(a); },
+  slash: async () => undefined, humanLine: async (a: { text: string; rawText?: string; quoted?: string }) => { dispatched.push(a); },
   chatRoster: () => [],
   peers: async () => [],
   interruptPane: async () => ({ ok: true }),

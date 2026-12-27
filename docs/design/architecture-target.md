@@ -285,6 +285,10 @@ export interface SessionObserver {
 | 6 | **清传输残留**: 按 §6 的决定处理非 brief 流 (S2–S3, 492 行); `MirrorDeps.client` / `sendFrozen` / `renderTemplateCard` / `MIRROR_CARD_LIMITS` 离开会话层 (归宿见 §2.4 表)。 | 中 | ≈1300 |
 | 7 | **窄视图**: 消费方签名改 `Pick<…>`; index.ts / approval.ts 按视图切 (并入 Quinn 的 P3)。 | 低 (类型层) | 门面 ≈100 + core |
 
+**步骤 3 的显式遗留 (已做 ensurePane + 入口正名, 「注入门」只做了前半)**: `injectText` 与 `dispatch` 的 respawn 块已合成 `session/ensure-pane.ts` 的 `ensurePane` (注入门 ①: 探活 → 熔断 → 重生 → 重绑 → 挂宪章), 但两个 `inject()` 调用点 (注入门 ②: 渲染整段 → 盖印章 → 贴 → 收尾) 仍各是一份, 没有并成「`dispatch` = `injectText` + 预建一轮 + 开占位」。原因: 两边在语义上不是同一件事 ——
+印章时机 (`dispatch` 在 `inject()` 之前压, `injectText` 在 `beforeInput` 才压, 见 `AttachState` 的 seal 与 `muteUntilInject`)、`requireIdle` 的含义 (`dispatch` 有 event 时恒真)、guard 形状、以及只有 `injectText` 才挂的信封 / 唤醒尾巴 / 提示 commit; 硬合会改行为, 而「印章归属」恰是步骤 4 要定的事。
+**何时再合**: ① 步骤 4 定下印章归属 (谁在哪一刻压印章、静默何时解除) 之后, 两个调用点按同一份 `beforeInput` 语义收口; ② 步骤 6 退役非 brief 分支, 并删掉只在测试可达的 `eventId` 分支与「以 `/` 开头但不是 `/[a-z]`」(如 `//x`) 的非斜杠路径之后, `dispatch` 只剩「斜杠命令 + 开气泡」, 那时它直接调 `injectText` 的门即可。在此之前, 两处各自的行为由 `tests/inject-gate.test.ts` 钉着 (忙 / 失败重试不消耗提示不盖印章、印章先于输入可见、`justSpawned` 的消费时机、`/clear` 迁移 watcher、dispatch 探活后撤权有收口), 谁先动谁就会红。
+
 步骤 1–2 是保守方案的全部, 做完任何一步都可以停, 停下的状态都比现在好 —— 这条路是可中止的前缀序列。
 5 与 4 互不依赖, 可交换; 6 依赖 4。
 

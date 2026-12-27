@@ -120,7 +120,7 @@ const run = async (botNames: string[], bodies: Array<Record<string, unknown>>): 
   const bridge = {
     hasMirrorTarget: () => true, isOpenBubbleQuote: () => false, status: () => ({ mirrors: [] }),
     getCwd: () => ({ runningCwd: "/repo", defaultCwd: "/repo" }), newSession: async () => ({ ok: true }),
-    dispatch: async () => { dispatched++; },
+    slash: async () => undefined, humanLine: async () => { dispatched++; },
     chatRoster: () => [], peers: async () => [], interruptPane: async () => ({ ok: true }),
     killPane: async () => ({ ok: true }), submitPane: async () => ({ ok: true }),
   };

@@ -94,7 +94,7 @@ const bridge = {
   getCwd: () => ({ runningCwd: "", pendingCwd: "", defaultCwd: "" }),
   sessionInfo: () => undefined,
   newSession: async (target: string, _n: string, opts: { cwd?: string }) => { attached.add(target); return { ok: true, sessionId: "s", cwd: opts.cwd ?? "" }; },
-  dispatch: async (a: { principal: string }) => { dispatched.push(a.principal); },
+  slash: async () => undefined, humanLine: async (a: { principal: string }) => { dispatched.push(a.principal); },
   chatRoster: () => [],
   peers: async () => [],
   killPane: async (t: string) => { killed.push(t); return { ok: true }; },

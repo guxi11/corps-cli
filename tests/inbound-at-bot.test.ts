@@ -47,7 +47,7 @@ const bridge = {
   hasMirrorTarget: () => true, isOpenBubbleQuote: () => false, status: () => ({ mirrors: [] }),
   getCwd: () => ({ runningCwd: "/repo", defaultCwd: "/repo" }),
   newSession: async () => ({ ok: true }),
-  dispatch: async (a: { mentionBot?: boolean }) => { dispatched.push(a); },
+  slash: async () => undefined, humanLine: async (a: { mentionBot?: boolean }) => { dispatched.push(a); },
   chatRoster: () => [], peers: async () => [], interruptPane: async () => ({ ok: true }),
   killPane: async () => ({ ok: true }), submitPane: async () => ({ ok: true }),
 };

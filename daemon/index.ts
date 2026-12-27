@@ -37,7 +37,7 @@ import { applyHot, patchedTop, pinChatKeys, configGet, planSet, renderPlan, tier
 import { computeUsage, costOf, fmtCost, fmtTokens, sumTotal, type ModelTotals } from "./usage.js";
 import { humanWakeTail, wakeInjectOpts, wakeTailPorts } from "./wake-tail.js";
 import { newStewardSpec } from "./steward-model.js";
-import { inboundLine, installInboundRouter, type GuideInbound, type InboundOpts } from "./inbound.js";
+import { inboundLine, inboundViewOf, installInboundRouter, type GuideInbound, type InboundOpts } from "./inbound.js";
 import { installChannelTransport, installChannelEvents, rawReplyStream, readChannel, isTopicChat, channelOutboundOf, sendTopicPost, sendTopicPostRaw, sendTopicReply, sendTopicReplyOrPost, dedupNativeChannelFrame, noteNativeRow, takeNativeRowForFallback, noteChannelFallbackRow, type ChannelHuman, type TopicMedia } from "./channel.js";
 import { channelNewPost, createSelfPostLog, newPostSeatOps, newPostTopicOfRef } from "./channel-newpost.js";
 import { createChannelTitles } from "./channel-title.js";
@@ -48,9 +48,9 @@ import { channelBaseOf, foreignThreadRoomId, isForeignId, isTopicRoomId, parseFo
 import { channelKeyOf, channelMonitorLeaveOps, channelMonitorWanted, channelGuideJoinOps, hostJoinOps, planChannelGuideTurn, topicRoomBirthOps, type ChannelGuideTurn } from "./channel-onboarding.js";
 import { rebindChannel, reseatChannelHosts, reseatDmHost } from "./channel-rebind.js";
 import { loadMirrorStore } from "./mirror-store.js";
-import { startMirror } from "./mirror-bridge.js";
+import { startMirror, type MirrorDispatchArgs } from "./mirror-bridge.js";
 import { backendFor, prewarmShell, runTmux, setTmuxTimeoutReporter, spawnTmuxClaude } from "./spawn-tmux.js";
-import { makeApprovalActionHandler, makeApproveHandler, releaseForSkipAll, requestConfirm } from "./approval.js";
+import { makeApprovalActionHandler, makeApproveHandler, releaseForSkipAll, requestConfirm, hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow } from "./approval.js";
 import { tailnetIp } from "./tailscale.js";
 import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setWorldFactsProvider, recordCharter, backfillCharter, lastChannelOf, setChannelRef } from "./detail.js";
 import { EMPTY_FACTS, type WorldFacts, type WorldFactWizard } from "../shared/world.js";
@@ -138,6 +138,7 @@ import {
   pickName,
   reconcileKin,
   wizardStore,
+  manifestationOf,
   settleName,
   settleAll,
   backfillBorn,
@@ -500,7 +501,10 @@ const main = async (): Promise<void> => {
   /** 引导在途状态 (onboarding.json): inbound 与 /onboarding/bind 共用这一份, 不各读各的盘。 */
   const onboarding = loadOnboardingStore(cfg);
 
-  const bridge = startMirror({ cfg, log: log.child({ mod: "mirror" }), client: ws.client, transports: registry, store: mirrorStore, identityWorkspace: (t) => identityWorkspaceOf(wizardStore(), t), isGuide: (t) => isGuideManifestation(wizardStore()?.get(t)), roomOfHash: (h) => roomOfHashHook(h), sendFrozen: (channel, content, stream) => responseTracker.sendFrozen(channel.replace(/^(user|chat|group):/, ""), content, stream),
+  const bridge = startMirror({ cfg, log: log.child({ mod: "mirror" }), client: ws.client, transports: registry, store: mirrorStore, identityWorkspace: (t) => identityWorkspaceOf(wizardStore(), t), isGuide: (t) => isGuideManifestation(wizardStore()?.get(t)),
+    identity: { birthTokenOf: (t) => wizardStore()?.get(t)?.birthToken, manifestationOf: (name, base) => manifestationOf(wizardStore(), name, base), has: (t) => !!wizardStore()?.get(t), targets: () => wizardStore()?.all().map((w) => w.target) ?? [], targetOfName: (n) => wizardStore()?.byName(n)?.target },
+    approvalFlows: { hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow },
+    roomOfHash: (h) => roomOfHashHook(h), sendFrozen: (channel, content, stream) => responseTracker.sendFrozen(channel.replace(/^(user|chat|group):/, ""), content, stream),
     // 轮终事件 (wiring C): mirror tail 的非 soft turn_end → room 的 F-1 轮界。
     onTurnEnd: (target) => { roomTurnEnd(target); } });
   // 群里每个 `.name` 都挂它的 rolepage (见 session-label 的 TagLinker)。正文提及
@@ -529,9 +533,9 @@ const main = async (): Promise<void> => {
   const madeClaims = claims.ensurePhrases(registry.all().filter((t) => t.id !== "weixin").map((t) => ({ transport: t.id, ...(t.account ? { account: t.account } : {}) })));
   for (const [key, phrase] of Object.entries(madeClaims)) claimLog.warn({ instance: key }, `首次授权暗号 (一次性, 已写入 secrets.json 的 claim.phrases.${key}): 在该接入层上 **单聊** 发给机器人: ${phrase}`);
   if (claims.armedKeys().length) claimLog.info({ instances: claims.armedKeys() }, "claim armed (暗号见 secrets.json / 配置的 claim.phrases)");
-  const inboundPort = installInboundRouter(ws.client, cfg, log, { ...bridge, dispatch: async (a) => {
-    // slash 是会话控制 (/new /clear ...), 不落账本, 照旧直接进 pane。
-    if (a.text.trimStart().startsWith("/")) { await handedOff(a.principal); await bridge.dispatch(a); return; }
+  // 两扇门 (见 inbound.ts InboundBridge): slash 是会话控制 (/new /clear ...), 不落账本, 照旧直接进 pane; 其余人话走 humanLine。
+  const slash = async (a: MirrorDispatchArgs): Promise<void> => { await handedOff(a.principal); await bridge.dispatch(a); };
+  const humanLine = async (a: MirrorDispatchArgs): Promise<void> => {
     // 人话进 room 账本 (wiring B): 绑定 room = 本聊天的 base principal, 原样作 room id (契约 §1)。
     // room 块还没装上 (启动竞态) 或落行被拒 → 退回老路径, 人话不能丢。
     const author: Who = { kind: "human", id: String(a.speaker ?? "").replace(/^user:/, "") };
@@ -620,7 +624,8 @@ const main = async (): Promise<void> => {
       if (store) void bridge.newSession(replier, settleName(store, chatNameOf(cfg, replier), replier) || replier, { silent: true })
         .catch(() => undefined);
     }
-  }   }, sourcePath, (w, c) => guardCharter(w, c), { claims, onboarding, viaSink: true, transports: registry, chatOwnerOf: (k, alive) => chatOwnerHook(k, alive),
+  };
+  const inboundPort = installInboundRouter(ws.client, cfg, log, { ...inboundViewOf(bridge), humanLine, slash }, sourcePath, (w, c) => guardCharter(w, c), { claims, onboarding, viaSink: true, transports: registry, chatOwnerOf: (k, alive) => chatOwnerHook(k, alive),
     sourceRoute: (base, o) => sourceRouteHook?.(base, o),
     channelRoom: (base) => { const r = postRefOf(cfg, base); return r?.post ? channelRoomFor?.(r.channel, r.post, base) : undefined; },
     guideInbound: (a) => (guideInboundHook ? guideInboundHook(a) : Promise.resolve({ ok: false, reason: "room 接线还没就绪" })),

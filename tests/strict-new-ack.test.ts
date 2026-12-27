@@ -59,7 +59,7 @@ const session = (policy: Record<string, unknown>, spawn: Spawn = async () => ({ 
     },
     chatRoster: () => [],
     peers: async () => [],
-    dispatch: async () => undefined,
+    slash: async () => undefined, humanLine: async () => undefined,
   };
   installInboundRouter(client as any, cfg, pino({ level: "silent" }), bridge as any, "/private/tmp/unused-strict-new-ack.jsonc", (() => {}) as any);
   const send = async (chatType: "single" | "group", chatId: string | undefined, text: string): Promise<void> => {
@@ -129,30 +129,7 @@ for (const [command, pattern] of [["/pwd", /^\/repo\/current$/], ["/help", /\/ne
   assert.match(s.replies[0]!, pattern as RegExp, `${command} 的回执内容不变`);
 }
 
-// 6) /clear 的边界确认: room 口径统一裸 "cleared" (不再分群加 [corps] 前缀)。
-//    /clear 的确认在 mirror 的 dispatch 闭包里 (无 live stream), 抽出来直接跑。
-{
-  const mirror = readFileSync("daemon/mirror-bridge.ts", "utf8");
-  const begin = "        if (armMigration) {";
-  const end = "        // Don't await the stream's lifetime";
-  const start = mirror.indexOf(begin);
-  const stop = mirror.indexOf(end, start);
-  assert(start >= 0 && stop > start, "missing /clear ack closure");
-  const body = ts.transpileModule(mirror.slice(start, stop), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-  }).outputText;
-  const clearAck = (): string[] => {
-    const sent: string[] = [];
-    const a: any = {};
-    new Function("armMigration", "sendStandalone", "a", "preClearBaseline", "jsonlIsPostClearChild", "startMigrationWatcher",
-      body)(
-      true, (_a: unknown, text: string) => sent.push(text), a, "baseline", () => true, () => undefined,
-    );
-    assert.deepEqual(a.clearRebind, { baseline: "baseline" }, "迁移 watcher 照旧武装");
-    return sent;
-  };
-  assert.deepEqual(clearAck(), ["cleared"], "/clear 确认裸文案, 全群同一形态");
-}
+// 6) /clear 的边界确认 (room 口径统一裸 "cleared") 已改成对真 mirror 的行为用例: tests/inject-gate.test.ts ②。
 
 // 7) [mirror] 系统行本来就是白名单成员 (注入超时 / 代按 / 投递失败)。
 for (const line of ["[mirror] ✗ 注入超时 120s — tmux 无响应, 本轮已放弃。", "[mirror] 🚫 已拒绝 CLI 确认", "[mirror] ⚠️ 消息已发送,但目标会话似乎正忙或未响应"]) {

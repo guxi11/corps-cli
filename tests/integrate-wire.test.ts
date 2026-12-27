@@ -58,7 +58,7 @@ const registry = { byId: (id: string) => (id === "weixin" ? wxT : id === "feishu
 const bridge = {
   hasMirrorTarget: (p: string) => p !== "chat:wx_stranger", isOpenBubbleQuote: () => false, status: () => ({ mirrors: [] }),
   getCwd: () => ({ runningCwd: "/repo", defaultCwd: "/repo" }), newSession: async () => ({ ok: true }),
-  dispatch: async (a: never) => { dispatched.push(a); },
+  slash: async () => undefined, humanLine: async (a: never) => { dispatched.push(a); },
   armCharter: () => undefined, chatRoster: () => [], peers: async () => [], interruptPane: async () => ({ ok: true }), killPane: async () => ({ ok: true }), submitPane: async () => ({ ok: true }),
 };
 const client = { on: () => undefined, replyStream: async (...a: unknown[]) => { wireReplies.push(a); return {}; }, downloadFile: async () => { throw new Error("企微下载不该被调"); } };

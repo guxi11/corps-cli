@@ -140,7 +140,7 @@ c2.downloads.set("https://cdn.invalid/p.png", { buffer: Buffer.from([0x89, 0x50,
   const dispatched: Array<{ principal: string; channel?: string }> = [];
   const bridge = {
     hasMirrorTarget: () => false, isOpenBubbleQuote: () => false, status: () => ({ mirrors: [] }), sessionInfo: () => undefined,
-    getCwd: () => ({ runningCwd: "/repo", defaultCwd: "/repo" }), newSession: async () => ({ ok: true }), dispatch: async (a: { principal: string; channel?: string }) => { dispatched.push(a); },
+    getCwd: () => ({ runningCwd: "/repo", defaultCwd: "/repo" }), newSession: async () => ({ ok: true }), slash: async () => undefined, humanLine: async (a: { principal: string; channel?: string }) => { dispatched.push(a); },
     armCharter: () => undefined, chatRoster: () => [], peers: async () => [], interruptPane: async () => ({ ok: true }), killPane: async () => ({ ok: true }), submitPane: async () => ({ ok: true }),
   };
   const rc = Object.assign(new EventEmitter(), { replyStream: async () => ({}), downloadFile: async () => { throw new Error("x"); } });

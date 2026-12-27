@@ -33,12 +33,37 @@ assert.ok(projects(ghost).endsWith(ghost.replace(/[/.]/g, "-")), "不存在的�
 const spawn = readFileSync(new URL("../daemon/spawn-tmux.ts", import.meta.url), "utf8");
 assert.equal(spawn.split("spawnProjectDir(").length - 1, 2, "buildSpare 与 spawnTmuxInner 都按 realpath 预测 transcript 目录");
 
-// 丢会话分支: 引导化身放掉绑定而不是保留一个必然 --resume 失败的绑定。
-const src = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
-const helper = src.indexOf("const releaseLostGuide");
-assert.ok(helper > 0, "有 releaseLostGuide");
-assert.match(src.slice(helper, helper + 500), /if \(!deps\.isGuide\?\.\(principal\)\) return false[\s\S]*deps\.store\.drop\(principal\)[\s\S]*return true/,
-  "只有引导化身才 drop 绑定, 其余返回 false 走 fail-visible");
-assert.match(src, /if \(releaseLostGuide\(principal, rec\)\) return undefined;/, "restore 在丢失分支调用它");
+// 丢会话分支 (行为): 绑定的 pane 没了 + 转录也没了 —— 新群引导化身放掉绑定 (让下一句重开一个), 其余成员保留绑定走 fail-visible。
+// 真 startMirror + 假 tmux (display-message 一律「pane 不在」) + 临时 store; isGuide 由 index.ts 注入的那个谓词。
+{
+  const { installFakeTmux } = await import("./support/fake-tmux.js");
+  const tmux = installFakeTmux();
+  tmux.answer({ code: 1 });
+  const { ConfigSchema } = await import("../shared/config.js");
+  const { loadMirrorStore } = await import("../daemon/mirror-store.js");
+  const { startMirror } = await import("../daemon/mirror-bridge.js");
+  const approvalFlows = await import("../daemon/approval.js");
+  const { NO_IDENTITY } = await import("../daemon/session/types.js");
+  const { FakeWecomClient } = await import("./support/fake-wecom-client.js");
+  const pino = (await import("pino")).default;
+  const cfg = ConfigSchema.parse({ bot: { botId: "t", secret: "s" }, daemon: { stateDir: join(root, "state") }, wrc: { allowFrom: ["user:tester"], cwd: root } });
+  const noTransport = { of: () => undefined, byId: () => undefined, send: async () => ({ ok: false, reason: "x", retryable: false }), sendCard: async () => ({ ok: false, reason: "x", retryable: false }) };
+  const lost = async (isGuide: ((t: string) => boolean) | undefined): Promise<boolean> => {
+    const store = loadMirrorStore(join(root, `store-${Math.random().toString(36).slice(2)}.json`));
+    store.set("chat:g", { sessionId: "gone-sid", jsonlPath: join(root, "projects", "x", "gone-sid.jsonl"), tmuxSession: "s", tmuxPane: "%gone", cwd: root } as never);
+    const bridge = startMirror({ cfg, log: pino({ level: "silent" }), client: new FakeWecomClient().asClient(), transports: noTransport as never, store, approvalFlows, identity: NO_IDENTITY, ...(isGuide ? { isGuide } : {}) } as never);
+    await bridge.restored;
+    // 触发懒恢复: 随便一次按 target 的注入。
+    await bridge.injectText("chat:g", "hi").catch(() => undefined);
+    const kept = store.get("chat:g") !== undefined;
+    bridge.shutdown();
+    return kept;
+  };
+  assert.equal(await lost((t) => t === "chat:g"), false, "引导化身丢了会话: 放掉绑定");
+  assert.equal(await lost((t) => t === "chat:other"), true, "非引导成员: 绑定保留 (fail-visible, 不静默新开)");
+  assert.equal(await lost(undefined), true, "没注入谓词 (缺省都不是引导): 绑定保留");
+  tmux.dispose();
+}
 
 console.log("project-dir-symlink: ok");
+process.exit(0);

@@ -40,7 +40,7 @@ const TAG = "<system-reminder";
     getCwd: () => ({ runningCwd: "/home/ws", pendingCwd: "", defaultCwd: "" }),
     newSession: async (t: string) => { attached.add(t); return { ok: true, sessionId: "s1", cwd: "" }; },
     resolvePeerTag: (_who: string, name: string) => name === "b" ? { ok: true, target: "chat:Z#b", foreign: false } : { ok: false },
-    dispatch: async (a: { text: string; rawText?: string; channel?: string; speaker?: string }) => { dispatched.push(a); },
+    slash: async () => undefined, humanLine: async (a: { text: string; rawText?: string; channel?: string; speaker?: string }) => { dispatched.push(a); },
     chatRoster: () => [{ base: "user:tester", name: "", self: true, targets: [] }], peers: async () => [],
     interruptPane: async () => ({ ok: true }), killPane: async () => ({ ok: true }), submitPane: async () => ({ ok: true }),
   };

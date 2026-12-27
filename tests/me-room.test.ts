@@ -183,7 +183,7 @@ const ibridge = {
   status: () => ({ mirrors: [] }),
   getCwd: () => ({ runningCwd: "", pendingCwd: "", defaultCwd: "" }),
   newSession: async () => ({ ok: true, sessionId: "s1", cwd: "" }),
-  dispatch: async (a: { principal: string; text: string }) => { dispatched.push({ principal: a.principal, text: a.text }); },
+  slash: async () => undefined, humanLine: async (a: { principal: string; text: string }) => { dispatched.push({ principal: a.principal, text: a.text }); },
   chatRoster: () => [{ base: "user:tester", name: "", self: true, targets: [] }],
   peers: async () => [],
   interruptPane: async () => ({ ok: true }),

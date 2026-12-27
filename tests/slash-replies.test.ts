@@ -9,7 +9,6 @@ import { renderAccounts } from "../daemon/weixin-cmd.js";
 
 // Run the production reply closures with controlled transports, avoiding tmux
 // or live sessions.
-const mirror = readFileSync("daemon/mirror-bridge.ts", "utf8");
 const inbound = readFileSync("daemon/inbound.ts", "utf8");
 const transpile = (source: string): string => ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
@@ -20,39 +19,7 @@ const closure = (source: string, begin: string, end: string): string => {
   assert(start >= 0 && stop > start, `missing production closure ${begin}`);
   return source.slice(start, stop);
 };
-const newReply = closure(mirror, "  const pushProjectInfo =", "  // Cwd is CHAT-SCOPED");
-const clearReply = closure(mirror,
-  "        if (armMigration) {",
-  "        // Don't await the stream's lifetime");
-{
-  const sent: string[] = [];
-  const attached = {};
-  const cfg = { wrc: { mirror: {} } };
-  // P7-S2: pushProjectInfo 里多了严格群出站门 (strictBase(baseOfKey(target))) —— 抽出来的
-  // 闭包不再自含, 这两个 helper 由测试注入 (与 stripPrincipalPrefix 同一待遇)。
-  // 无附着时 pushProjectInfo 经 sendMd (传输入口, cut-bridge) 发出: 这里注入一个记录用的 sendMd + 同口径的 roomOfPrincipal。
-  const push = new Function("cfg", "byTarget", "sendStandalone", "stripPrincipalPrefix", "sendMd", "roomOfPrincipal", "withTagHeader", "log", "baseOfKey", "strictBase",
-    transpile(`${newReply}\nreturn pushProjectInfo;`))(
-      cfg, new Map([["user:tester", attached]]), (_a: unknown, text: string) => sent.push(text),
-      (key: string) => key.replace(/^user:/, ""),
-      async (_room: string, md: string) => { sent.push(md); return { ok: true }; },
-      (key: string) => key.split("#")[0]!,
-      (_key: string, text: string) => text, pino({ level: "silent" }),
-      (key: string) => key.split("#")[0]!, () => false,
-    );
-  push("user:tester", "created");
-  push("user:missing", "created");
-  push("user:tester");
-  assert.deepEqual(sent, ["created", "created"], "/new sends one result and no tip-only message");
-  let watched = 0;
-  const a: any = {};
-  // strictChat 由测试注入: /clear 的确认在严格群带 [corps] 前缀 (见 strict-new-ack.test)。
-  new Function("cfg", "armMigration", "sendStandalone", "a", "preClearBaseline", "startMigrationWatcher", "jsonlIsPostClearChild", "strictChat",
-    transpile(clearReply))(cfg, true, (_a: unknown, text: string) => sent.push(text), a, "baseline", () => watched++, () => true, () => false);
-  assert.equal(sent.at(-1), "cleared");
-  assert.deepEqual(a.clearRebind, { baseline: "baseline" });
-  assert.equal(watched, 1, "/clear still arms its migration watcher");
-}
+// /new 的 created 回执与 /clear 的 cleared 确认 (mirror 里的 pushProjectInfo / dispatch) 见 tests/inject-gate.test.ts 的行为用例。
 
 const handlers = new Map<string, (...args: any[]) => Promise<void>>();
 const replies: string[] = [];

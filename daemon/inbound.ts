@@ -11,7 +11,7 @@ import { attachmentLine, inboxName, saveToInbox, sniffExt } from "./media.js";
 import type { Logger } from "pino";
 import { BRAND_EMOJI, BUILTIN_BOT_NAMES } from "../shared/brand-ids.js";
 import { type Config } from "../shared/config.js";
-import type { MirrorBridge } from "./mirror-bridge.js";
+import type { MirrorBridge, MirrorDispatchArgs } from "./mirror-bridge.js";
 import { resolveCliBackend } from "../shared/cli-backends.js";
 import { lastModel, tailTurnsWithTools, type PeerInfo } from "./peers.js";
 import { expandHome, sanitizeId } from "../shared/paths.js";
@@ -586,7 +586,20 @@ const isAllowed = (allow: readonly string[], principals: string[]): boolean => {
 // Mirror mode grants implicit talkback: any chat that's currently a mirror
 // target can post back without being in `allowFrom`. A session bound to that
 // chat is the authorization signal.
-const isMirrorTarget = (bridge: MirrorBridge, who: string): boolean => bridge.hasMirrorTarget(who);
+const isMirrorTarget = (bridge: InboundBridge, who: string): boolean => bridge.hasMirrorTarget(who);
+
+/** 入站路由实际用到的会话层方法 (其余 50 来个它碰不到): 窄视图, 不再把整个 MirrorBridge 当参数。 */
+const INBOUND_VIEW = ["hasMirrorTarget", "getCwd", "status", "sessionInfo", "newSession", "killPane", "usageOnPane", "submitPane", "revealPane", "peers", "isOpenBubbleQuote", "interruptPane", "attach", "armCharter"] as const;
+type InboundView = Pick<MirrorBridge, (typeof INBOUND_VIEW)[number]>;
+/** 一句进来的话走哪扇门: 斜杠 = 会话控制 (`slash`, 直接进 pane, 不落账本); 其余 = 人话 (`humanLine`, 账本先行)。两扇门同参不同义, 各有各的名字。 */
+export type InboundBridge = InboundView & {
+  humanLine: (args: MirrorDispatchArgs) => Promise<void>;
+  slash: (args: MirrorDispatchArgs) => Promise<void>;
+};
+export const inboundViewOf = (bridge: MirrorBridge): InboundView =>
+  Object.fromEntries(INBOUND_VIEW.map((k) => [k, bridge[k]])) as InboundView;
+/** 斜杠命令 (`/new` `/clear` `/model x` …) —— 以 `/` 开头, 与账本无关。 */
+export const isSlashLine = (text: string): boolean => text.trimStart().startsWith("/");
 
 interface DownloadDeps {
   client: WSClient;
@@ -680,7 +693,7 @@ export const installInboundRouter = (
   client: WSClient,
   cfg: Config,
   log: Logger,
-  bridge: MirrorBridge,
+  bridge: InboundBridge,
   sourcePath: string,
   guardCharter: CharterGuard,
   opts: InboundOpts = {},
@@ -1421,7 +1434,7 @@ export const installInboundRouter = (
     // room 模型: 人话行的去重键 = 企微 msgid (账本行 ext), 事件表已退役。
     try {
       // 回复回到发话的这个群 —— `who` 可能住在别的聊天 (名字全局可达)。
-      await bridge.dispatch({ eventId: undefined, identity: JSON.stringify(msg), originalAt: msg.create_time ? (msg.create_time < 1e12 ? msg.create_time * 1000 : msg.create_time) : Date.now(), principal: who, text, rawText: spoken || text, images, frame, streamId: msg.msgid, handle: handleOfFrame(frame), channel, speaker: `user:${msg.from.userid}`, quoted: parseQuote(msg.quote)?.body, ...(mentionBot ? { mentionBot: true } : {}), ...(named !== undefined ? { named } : {}), ...(sr?.src && sr.room !== sr.src ? { src: sr.src } : {}), ...(sr?.post ? { post: sr.post } : {}) });
+      await (isSlashLine(text) ? bridge.slash : bridge.humanLine)({ eventId: undefined, identity: JSON.stringify(msg), originalAt: msg.create_time ? (msg.create_time < 1e12 ? msg.create_time * 1000 : msg.create_time) : Date.now(), principal: who, text, rawText: spoken || text, images, frame, streamId: msg.msgid, handle: handleOfFrame(frame), channel, speaker: `user:${msg.from.userid}`, quoted: parseQuote(msg.quote)?.body, ...(mentionBot ? { mentionBot: true } : {}), ...(named !== undefined ? { named } : {}), ...(sr?.src && sr.room !== sr.src ? { src: sr.src } : {}), ...(sr?.post ? { post: sr.post } : {}) });
     } catch (e) {
       log.error({ err: (e as Error).message }, "bridge dispatch failed");
       try { await say(frame, msg, withTagHeader(who, `[corps] error: ${(e as Error).message}`), true); } catch { /* ignore */ }

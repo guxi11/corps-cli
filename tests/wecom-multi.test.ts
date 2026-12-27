@@ -201,7 +201,7 @@ assert.equal(defClient.listenerCount("message"), before.def, "默认实例不被
   const guideCalls: string[] = [];
   const bridge = {
     hasMirrorTarget: () => false, isOpenBubbleQuote: () => false, status: () => ({ mirrors: [] }), sessionInfo: () => undefined,
-    getCwd: () => ({ runningCwd: "/repo", defaultCwd: "/repo" }), newSession: async () => ({ ok: true }), dispatch: async () => undefined,
+    getCwd: () => ({ runningCwd: "/repo", defaultCwd: "/repo" }), newSession: async () => ({ ok: true }), slash: async () => undefined, humanLine: async () => undefined,
     armCharter: () => undefined, chatRoster: () => [], peers: async () => [], interruptPane: async () => ({ ok: true }), killPane: async () => ({ ok: true }), submitPane: async () => ({ ok: true }),
   };
   const streamed: string[] = []; // 默认 bot 的回话仍走入站帧的流 (client.replyStream), 一字不变

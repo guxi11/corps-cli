@@ -191,7 +191,7 @@ const bridge = {
     attachedE.add(target);
     return { ok: true, sessionId: "s1", cwd: (opts as { cwd?: string }).cwd ?? "" };
   },
-  dispatch: async (a: { principal: string }) => { dispatchedE.push({ principal: a.principal }); },
+  slash: async () => undefined, humanLine: async (a: { principal: string }) => { dispatchedE.push({ principal: a.principal }); },
   chatRoster: () => [],
   peers: async () => [],
   interruptPane: async () => ({ ok: true }),

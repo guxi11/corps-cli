@@ -36,7 +36,7 @@ const bridge = {
     attached.add(target);
     return { ok: true, sessionId: "s1", cwd: (opts as { cwd?: string }).cwd ?? "" };
   },
-  dispatch: async (a: { principal: string; text: string }) => { dispatched.push({ principal: a.principal, text: a.text }); },
+  slash: async () => undefined, humanLine: async (a: { principal: string; text: string }) => { dispatched.push({ principal: a.principal, text: a.text }); },
   chatRoster: () => [{ base: "user:tester", name: "", self: true, targets: [] }],
   peers: async () => [],
   interruptPane: async () => ({ ok: true }),

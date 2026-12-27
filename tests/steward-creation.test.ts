@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
-import { ConfigSchema } from "../shared/config.js";
-import { newStewardSpec } from "../daemon/steward-model.js";
 import { present } from "../mcp/output.js";
-import { windowLabel } from "../shared/session-label.js";
 
 // Execute the production creation and handoff functions, stopping at the process boundary.
 const extract = (file: string, start: string, end: string, name: string) => {
@@ -15,32 +12,10 @@ const extract = (file: string, start: string, end: string, name: string) => {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
 };
-const creation = extract("daemon/mirror-bridge.ts", "  const newSessionOnce = async (", "  // ── Clone", "newSessionOnce");
 const clear = extract("daemon/index.ts", "    const clearForHandoff = (target:", "    /** 交接自己", "clearForHandoff");
 const handoff = extract("daemon/index.ts", "    const handoffSelf = async (self: string, brief: string):", "    http.register(\"POST /handoff\"", "handoffSelf");
-const cfg = ConfigSchema.parse({ bot: { botId: "test", secret: "test" }, wrc: { defaultCli: "codex" }, models: {
-  router: "standard", steward: "light", backends: { codex: { tiers: {
-    standard: { model: "gpt-6.1-sol", effort: "medium" }, light: { model: "gpt-6-luna", effort: "low" },
-  } } },
-}, chatPolicy: { "user:test": { steward: "mini" } } });
-const captured: Array<{ model: string; effort: string; cli: string }> = [];
-let recorded: { jsonlPath: string; model: string; effort: string } | undefined;
-const env = {
-  cfg, byTarget: new Map(), deps: { store: { get: () => recorded } },
-  chatCwdFallback: () => ({}), expandHome: (s: string) => s, expandedDefaultCwd: "/tmp",
-  baseOfKey: (s: string) => s.split("#")[0], resolveCliBackend: () => ({ name: "codex" }),
-  backendForPath: () => ({ name: "codex" }), newStewardSpec, windowLabel, randomUUID: () => "fresh",
-  inFlightSids: new Set(), log: { child: () => ({}) }, charterFor: () => "",
-  respawnBreaker: { reset: () => undefined }, // newSessionOnce 的 /new 会 reset 熔断计数; 本测不关心它
-  spawnTmuxClaude: async (args: typeof captured[number]) => {
-    captured.push(args);
-    return { ok: false, reason: "process boundary" };
-  },
-};
-const newSession = new Function(...Object.keys(env), creation)(...Object.values(env));
-await newSession("user:test");
-recorded = { jsonlPath: "/old.jsonl", model: "gpt-6-luna", effort: "high" };
-await newSession("user:test", "test", { model: "task-model", effort: "low" });
+// 新建会话的 spawn 规格 (router / steward 档位): 对真 startMirror 的行为用例见 tests/inject-gate.test.ts ④。
+let recorded: { jsonlPath: string; model: string; effort: string } | undefined = { jsonlPath: "/old.jsonl", model: "gpt-6-luna", effort: "high" };
 const restartEnv = {
   handoffAllowed: () => true,
   m: { sessionInfo: () => ({ ...recorded, cli: "codex", contextTokens: 123 }), getCwd: () => ({}), nativeClearSupport: async () => ({ ok: true }) },
@@ -69,14 +44,4 @@ assert.equal((cleared?.[3] as () => boolean)(), true, "handoff clear rechecks pe
 const spawnResponse = present("spawn_wizard", { ok: true, name: "x", model: "m", tierNote: "legacy" }) as Record<string, unknown>;
 assert.equal("tierNote" in spawnResponse, false, "spawn_wizard presentation omits the removed tierNote field");
 assert.deepEqual(spawnResponse, { ok: true, name: "x", model: "m", said: "已起了 .x" }, "spawn_wizard presentation retains normal response fields");
-for (const args of captured) assert.deepEqual({ model: args.model, effort: args.effort, cli: args.cli },
-  { model: "gpt-6.1-sol", effort: "medium", cli: "codex" });
-assert.equal(captured.length, 2, "first creation and /new must reach the correct spawn spec");
-await newSession("user:test#child", "child", { model: "task-model", effort: "low" });
-assert.deepEqual({ model: captured.at(-1)?.model, effort: captured.at(-1)?.effort },
-  { model: "task-model", effort: "low" }, "ordinary task model and explicit effort are preserved");
-// 引导化身首建 (/new 同链) 也走 router, 显式给的档位不覆盖它。
-await newSession("user:test#guide", "guide", { model: "task-model", effort: "low" });
-assert.deepEqual({ model: captured.at(-1)?.model, effort: captured.at(-1)?.effort },
-  { model: "gpt-6.1-sol", effort: "medium" }, "guide session takes the router tier");
 console.log("Steward creation: creation model routing, handoff coordination, and spawn response presentation");

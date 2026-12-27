@@ -42,7 +42,7 @@ const registry = { byId: (id: string) => (id === "feishu" ? fsT : undefined), se
 const bridge = {
   hasMirrorTarget: () => true, isOpenBubbleQuote: () => false, status: () => ({ mirrors: [] }), sessionInfo: () => undefined,
   getCwd: () => ({ runningCwd: "/repo", defaultCwd: "/repo" }), newSession: async () => ({ ok: true }),
-  dispatch: async (a: never) => { dispatched.push(a); },
+  slash: async () => undefined, humanLine: async (a: never) => { dispatched.push(a); },
   armCharter: () => undefined, chatRoster: () => [], peers: async () => [], interruptPane: async () => ({ ok: true }), killPane: async () => ({ ok: true }), submitPane: async () => ({ ok: true }),
 };
 const client = { on: () => undefined, replyStream: async () => ({}), downloadFile: async () => { throw new Error("x"); } };

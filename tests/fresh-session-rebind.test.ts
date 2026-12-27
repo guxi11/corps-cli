@@ -189,13 +189,7 @@ const HOUR = 3_600_000;
     assert.equal(got?.tmuxPane, "%807", "超时后退回 restore");
   } finally { globalThis.setTimeout = realSetTimeout; }
 }
-// 两条投递路径都走它 (源码钉: 别让 dispatch / injectText 其中一条绕过去)。
-{
-  const inject = slice("injectText: async (target, text, opts) =>", "if (!a) return unattachedVerdict(");
-  assert.ok(inject.includes("await boundOrRestored(target, permission)"), "injectText 经 boundOrRestored 取绑定");
-  const dispatch = slice("dispatch: async ({ principal", "本聊天还没有会话");
-  assert.ok(dispatch.includes("await boundOrRestored(principal)"), "dispatch 经 boundOrRestored 取绑定");
-}
+// 两条投递路径 (injectText / dispatch) 都经 boundOrRestored 取绑定: 无绑定的两个出口见 tests/inject-gate.test.ts (injectText) 与 mirror-bridge-transport.test.ts (dispatch 的「本聊天还没有会话」)。
 
 // ── ⑤ freshSteward 首次起会话成功后清掉 (inbound 端到端) ───────────────
 {
@@ -216,7 +210,7 @@ const HOUR = 3_600_000;
     status: () => ({ mirrors: [] }),
     getCwd: () => ({ runningCwd: "", pendingCwd: "", defaultCwd: "" }),
     newSession: async (target: string) => { spawned.push(target); attached.add(target); return { ok: true, sessionId: `s${spawned.length}` }; },
-    dispatch: async (a: { principal: string }) => { dispatched.push(a.principal); },
+    slash: async () => undefined, humanLine: async (a: { principal: string }) => { dispatched.push(a.principal); },
     chatRoster: () => [],
     peers: async () => [],
     interruptPane: async () => ({ ok: true }),

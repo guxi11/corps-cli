@@ -39,7 +39,6 @@ assert.deepEqual(g, { maxRespawns: 4, windowMin: 10, hardMaxPanes: 120 });
 
 // retireShellPane: 真函数 + 真 runTmux, PATH 最前放假 tmux (tests/support/fake-tmux.ts) 回放 display-message 的答案;
 // 只收带 @corps_managed (或旧 @corps_managed) 且前台是 shell 的。
-const src = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
 const tmux = installFakeTmux();
 const { retireShellPane } = await import("../daemon/session/pane-io.js");
 const run = async (display: { ok: boolean; stdout: string }): Promise<string[][]> => {
@@ -53,9 +52,8 @@ assert.equal((await run({ ok: true, stdout: "\tzsh\n" })).length, 0, "user's own
 assert.equal((await run({ ok: true, stdout: "1\tclaude\n" })).length, 0, "something is running again → left alone");
 assert.equal((await run({ ok: false, stdout: "" })).length, 0, "tmux can't say → left alone");
 
-// 接线: 两个 respawn 点都先过熔断、成功后都收旧壳; 失败的 spawn 不补暖 shell; pane 总数闸在建 pane 之前。
-assert.equal(src.match(/respawnRefusal\(a\)/g)?.length, 2, "both respawn sites are gated");
-assert.equal(src.match(/void retireShellPane\(deadPane\)/g)?.length, 2, "both respawn sites retire the old shell");
+// 接线: 两个入口 (injectText / dispatch) 共用 ensurePane 这一道门 —— 熔断合计封顶、成功后收旧壳见 inject-gate.test / ensure-pane.test;
+// 这里只钉门外的两条: 失败的 spawn 不补暖 shell; pane 总数闸在建 pane 之前。
 const spawnSrc = readFileSync(new URL("../daemon/spawn-tmux.ts", import.meta.url), "utf8");
 assert.ok(spawnSrc.includes("if (result.ok && warmEnabled()"), "no prewarm after a failed spawn");
 assert.ok(spawnSrc.indexOf("hardMaxPanes") < spawnSrc.indexOf("let created = await create();"), "pane cap checked before create");

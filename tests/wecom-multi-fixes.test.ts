@@ -88,7 +88,7 @@ const call = async (h: (req: never, res: never) => Promise<void>, body: unknown)
   const guide: string[] = [];
   const bridge = {
     hasMirrorTarget: () => false, isOpenBubbleQuote: () => false, status: () => ({ mirrors: [] }), sessionInfo: () => undefined,
-    getCwd: () => ({ runningCwd: "/repo", defaultCwd: "/repo" }), newSession: async () => ({ ok: true }), dispatch: async () => undefined,
+    getCwd: () => ({ runningCwd: "/repo", defaultCwd: "/repo" }), newSession: async () => ({ ok: true }), slash: async () => undefined, humanLine: async () => undefined,
     armCharter: () => undefined, chatRoster: () => [], peers: async () => [], interruptPane: async () => ({ ok: true }), killPane: async () => ({ ok: true }), submitPane: async () => ({ ok: true }),
   };
   const routerClient = Object.assign(new EventEmitter(), { replyStream: async () => ({}), downloadFile: async () => { throw new Error("x"); } });

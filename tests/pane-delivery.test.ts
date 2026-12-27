@@ -7,8 +7,7 @@ import { withPaneInput } from "../daemon/pane-input.js";
 // Exercise the actual transport boundary with controlled physical I/O.
 // 步 1: `inject` 搬进了 daemon/session/inject.ts; 它靠自由变量 injectViaTmux / injectViaSpawn 注入物理层替身,
 // 模块里没有这道缝 (加缝 = 改逻辑), 所以这一段仍按源码切片, 只把读取的文件换成新位置。
-// 步 3 (去重注入) 把它和下面的 injectText 一并并入重放夹具的「注入门」用例后整体删除。
-const source = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
+// injectText 一侧的门 (探活 / 重生 / 撤权 / 失败原样交回) 已改成对真 startMirror 的行为用例: tests/inject-gate.test.ts。
 const injectSource = readFileSync(new URL("../daemon/session/inject.ts", import.meta.url), "utf8");
 const start = injectSource.indexOf("const inject = async (");
 const end = injectSource.indexOf("// ── Per-session injection queue", start);
@@ -112,63 +111,4 @@ try {
   assert.equal(lateSubmit, false);
 } finally { mock.timers.reset(); }
 
-// Exercise injectText's real attribution callbacks, not just the transport API.
-const peerStart = source.indexOf("    injectText: async (");
-const peerEnd = source.indexOf("    interruptPane:", peerStart);
-const peerCode = ts.transpileModule("return ({" + source.slice(peerStart, peerEnd) + "}).injectText;", {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-}).outputText;
-const attachment = { sessionId: "sid", tmuxPane: "%delivery", jsonlPath: "test.jsonl", justSpawned: true, muteUntilInject: true, pendingFromCli: true, activePeerTurn: "old-task" };
-const seals: unknown[] = [];
-let notices = 0;
-let noticeArgs: unknown[] = [];
-const commits: string[] = [];
-idle = false;
-const env = {
-  byTarget: new Map([["target", attachment]]), paneUsable: async () => true,
-  // 投递取绑定的那一步 (出生中先等落定, 见 fresh-session-rebind); 这里绑定一直在内存里。
-  boundOrRestored: async (t: string) => (t === "target" ? attachment : undefined),
-  charterPrefixOf: () => "", setCharterPending: (a: { charterPending?: string }, c?: string) => { a.charterPending = c?.trim() || undefined; },
-  renderTail: () => "", parseEnvelope: () => ({}), envelopeFor: () => "",
-  listJsonls: () => [], dirname: () => ".", jsonlIsPostClearChild: () => false,
-  // injectText 的注入前判定已换成三态 `probePane` (unknown 不再当 pane 死了去重生)。
-  probePane: async () => ({ state: "session" }),
-  cfg: {}, log: { child: () => ({}) }, noticeSuffixFor: (...a: unknown[]) => { notices++; noticeArgs = a; return " notice"; },
-  noticeCommitFor: (_t: string, pasted: string) => commits.push(pasted),
-  rememberInject() {}, touch: () => {}, pushSeal: (_a: unknown, seal: unknown) => seals.push(seal), sealKeys: (s: string) => [s],
-  idleVerdict: () => idle, idleNow: async () => idle, isClearCommand: () => false, armSilentForkRebind() {}, inject,
-};
-const injectText = new Function(...Object.keys(env), peerCode)(...Object.values(env));
-for (let i = 0; i < 3; i++) retryable(await injectText("target", "receipt", { requireIdle: true }));
-assert.equal(notices, 0);
-assert.equal(seals.length, 0);
-assert.equal(attachment.muteUntilInject, true);
-assert.equal(attachment.pendingFromCli, true);
-idle = true;
-physical = async () => ({ ok: false, reason: "load failed" });
-retryable(await injectText("target", "receipt", { requireIdle: true }));
-assert.equal(seals.length, 0);
-assert.equal(attachment.muteUntilInject, true);
-physical = async (_p, _t, _i, _l, _f, _b, _j, _m, guard) => {
-  assert(guard("paste"));
-  assert.equal(seals.length, 1, "seal precedes input becoming visible");
-  assert.equal(attachment.muteUntilInject, false);
-  assert(guard("submit"));
-  return { ok: true };
-};
-assert.equal((await injectText("target", "receipt", { requireIdle: true })).ok, true);
-assert.equal(seals.length, 1);
-assert.equal(attachment.activePeerTurn, "old-task", "only transcript activation may replace the active peer turn");
-// 唤醒尾巴 (room-hub 按触发行算的 steward hint / 点名提示): 原样交给 noticeSuffixFor 的 via / lead,
-// 在 pane 放行后 prepareText 里才渲染 —— 不是 injectText 自己拼, 也不进账本行。
-physical = async () => ({ ok: true });
-const tail = { via: { human: { channel: "chat:G" } }, lead: [() => ({ text: "", keys: [] })] };
-assert.equal((await injectText("target", "human line", { requireIdle: true, tail })).ok, true);
-assert.equal(noticeArgs[2], tail.via, "tail.via 交给 noticeSuffixFor");
-assert.equal(noticeArgs[3], tail.lead, "tail.lead 交给 noticeSuffixFor");
-assert.equal((await injectText("target", "peer line", { requireIdle: true })).ok, true);
-assert.equal(noticeArgs[2], undefined, "没有 tail 的注入 (同伴 / 回执 / 定时) 不带 via / lead");
-assert.equal(noticeArgs[3], undefined);
-// 确认成功才推进需要确认的提示 (类公告游标): 失败的那几次不 commit。
-assert(commits.length > 0 && commits.every((c) => c.startsWith("peer line") || c.startsWith("human line") || c.startsWith("receipt")), "只在 r.ok 后 commit 贴进去的整段");
-console.log("pane delivery: idle revalidation, attribution boundary, default interjection, retry evidence and timeout fencing passed");
+console.log("pane delivery: idle revalidation, default interjection, retry evidence and timeout fencing passed (injectText 的门见 inject-gate.test)");

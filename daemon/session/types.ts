@@ -6,6 +6,7 @@ import type { Logger } from "pino";
 import type { Config } from "../../shared/config.js";
 import { type CliBackendName } from "../../shared/cli-backends.js";
 import { type MirrorStore } from "../mirror-store.js";
+import type { MirrorPorts } from "./ensure-pane.js";
 import type { hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow } from "../approval.js";
 import { type WakeTail } from "../notices.js";
 import { type EffortSelectResult, type ModelScope, type ModelSelectResult } from "../model-select.js";
@@ -21,6 +22,21 @@ import type { QuotaReport } from "../quota.js";
 import type { NativeModalAnswer } from "../../shared/native-modal.js";
 
 // ── Public bridge API ─────────────────────────────────────────────────
+/** 会话层读身份名册的五个问题 (index.ts 用 wizardStore() 实现; 测试用 NO_IDENTITY)。 */
+export interface IdentityView {
+  /** 这个 target 当前身份的出生令牌 (清理中途换了人就认得出)。 */
+  birthTokenOf: (target: string) => string | undefined;
+  /** `.name` 在 `base` 那个聊天里的化身 target (没有 → undefined; 名字有但没化身也是 undefined)。 */
+  manifestationOf: (name: string, base: string) => string | undefined;
+  /** 名册里有这个 target 吗。 */
+  has: (target: string) => boolean;
+  /** 名册里每个成员的 target。 */
+  targets: () => string[];
+  /** 名字 → 锚点 target。 */
+  targetOfName: (name: string) => string | undefined;
+}
+export const NO_IDENTITY: IdentityView = { birthTokenOf: () => undefined, manifestationOf: () => undefined, has: () => false, targets: () => [], targetOfName: () => undefined };
+
 export interface MirrorDeps {
   cfg: Config;
   log: Logger;
@@ -39,6 +55,12 @@ export interface MirrorDeps {
   roomOfHash?: (hash: string) => string | undefined;
   /** 这个 target 是不是新群引导化身 (一次性的, 丢了会话就放手绑定)。会话层不认识身份层 / 引导流程, 由 index.ts 注入; 缺省 = 都不是。 */
   isGuide?: (target: string) => boolean;
+  /** 身份层 (wizard 名册) 的只读口: 会话层只问这五件事, 不 import wizard.ts (index.ts 注入; 测试可传 `NO_IDENTITY` = 名册未绑)。 */
+  identity: IdentityView;
+  /** approval 的 askq / plan / picker 三条 mirror 流程: 由 index.ts 注入 —— 会话层 (含门面) 不 import approval。 */
+  approvalFlows: ApprovalFlows;
+  /** 会话层碰外界的口子 (probePane / spawnTmuxClaude / inject) 的替身: 只给测试用, 缺省全是真的。 */
+  ports?: Partial<MirrorPorts>;
   sendFrozen?: (channel: string, content: string, stream?: { frame: WsFrameHeaders; id: string }) => Promise<unknown>;
 }
 
@@ -704,4 +726,3 @@ export type NewSession = (
     guard?: () => boolean;
   },
 ) => Promise<{ ok: boolean; reason?: string; sessionId?: string; cwd?: string; info?: string; model?: string; modelWarning?: string; effort?: Effort }>;
-export type PickerFlows = Pick<ApprovalFlows, "hasMirrorPicker" | "mootMirrorPicker" | "runMirrorPickerFlow">;

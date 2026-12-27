@@ -69,6 +69,8 @@ const { initDetailPersistence } = await import("../../daemon/detail.js");
 import type { Addr, Card, OutMsg, Placeholder, ReplyHandle, SendResult, Transport } from "../../shared/transport.js";
 import type { MirrorDeps } from "../../daemon/mirror-bridge.js";
 import { FakeWecomClient } from "./fake-wecom-client.js";
+import * as approvalFlows from "../../daemon/approval.js";
+import { NO_IDENTITY } from "../../daemon/session/types.js";
 
 // ── 夹具格式 ─────────────────────────────────────────────────────────────
 export type Backend = "claude" | "codebuddy" | "codex";
@@ -190,7 +192,7 @@ export const runReplay = async (fixture: string): Promise<ReplayResult> => {
   const ws = new FakeWecomClient();
   const bridge = startMirror({
     cfg, log: pino({ level: "silent" }), client: ws.asClient(), transports: registry as unknown as MirrorDeps["transports"],
-    store: loadMirrorStore(join(caseRoot, "mirror-store.json")),
+    store: loadMirrorStore(join(caseRoot, "mirror-store.json")), approvalFlows, identity: NO_IDENTITY,
     onTurnEnd: (target) => events.push({ t: clock.now - CLOCK_START, ev: "onTurnEnd", target }),
   } as MirrorDeps);
   bridge.onContextCut((target, cut) => events.push({ t: clock.now - CLOCK_START, ev: "onContextCut", target, cut }));

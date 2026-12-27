@@ -93,7 +93,7 @@ const bridge = {
     attached2.add(target);
     return { ok: true, sessionId: "s1", cwd: (opts as { cwd?: string }).cwd ?? "" };
   },
-  dispatch: async (a: { principal: string; text: string; channel?: string }) => { dispatched2.push({ principal: a.principal, text: a.text, channel: a.channel }); },
+  slash: async () => undefined, humanLine: async (a: { principal: string; text: string; channel?: string }) => { dispatched2.push({ principal: a.principal, text: a.text, channel: a.channel }); },
   chatRoster: () => [],
   peers: async () => [],
   interruptPane: async () => ({ ok: true }),

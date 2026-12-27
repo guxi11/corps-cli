@@ -9,7 +9,6 @@ import { isModalPane } from "../../shared/modal-pane.js";
 import { runTmux } from "../spawn-tmux.js";
 import { registrySnapshot, sessionOnPane, watchRegistry } from "../corps-session.js";
 import { waitForIdle, type IdleResult } from "../wait-idle.js";
-import { manifestationOf, wizardStore } from "../wizard.js";
 import { labelFor, tagOfKey, baseOfKey, stripSigil, displayName, isInternalKey } from "../../shared/session-label.js";
 import { chatNameOf, listChatNames, peerAddress } from "../chat-name.js";
 import { paneIsBusy, lastRecordMs, codexTurnBusy, summarizeTail, lastAssistantText, lastReply, replyToPeer as replyToPeerIn, lastContextTokens, talkRounds, openToolUses, turnClosed, renderDialog, type PeerInfo, type PeerReply } from "../peers.js";
@@ -30,6 +29,7 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
   const { cfg, log } = deps;
   const { byTarget } = table;
   const { detach, tmuxPaneAlive, paneUsable, expandedDefaultCwd, chatCwdFallback } = deps;
+  const identity = deps.identity;
   /** 一个会话此刻的硬事实 —— whoami / 交接判断要用的那几个数。 */
   const sessionInfo = (target: string): { sessionId: string; jsonlPath: string; cwd: string; cli: CliBackendName; model: string; effort: string; tmuxPane: string; contextTokens: number } | undefined => {
     const a = byTarget.get(target);
@@ -144,9 +144,9 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
     const a = byTarget.get(target);
     const pane = a?.tmuxPane || paneOf(target);
     const sid = a?.sessionId ?? deps.store.get(target)?.sessionId;
-    const birth = wizardStore()?.get(target)?.birthToken;
+    const birth = identity.birthTokenOf(target);
     const same = (): boolean => byTarget.get(target) === a && (a?.tmuxPane || paneOf(target)) === pane
-      && (a?.sessionId ?? deps.store.get(target)?.sessionId) === sid && wizardStore()?.get(target)?.birthToken === birth;
+      && (a?.sessionId ?? deps.store.get(target)?.sessionId) === sid && identity.birthTokenOf(target) === birth;
     const replaced = { ok: false, reason: "target identity changed during pane cleanup; cleanup withheld" };
     if (!a && !pane) return { ok: false, reason: "no session bound to target" };
     if (pane && (await tmuxPaneAlive(pane))) {
@@ -202,7 +202,7 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
     }
     // 名字属于身份 (§2): 优先落「身份在调用方本聊天的化身」(A 群里的 chat_ask 点名只找
     // A 群的化身, 不串 B 群的); 身份在本聊天没有化身时回落锚点化身 (旧世界的跨群寻址)。
-    const named = manifestationOf(wizardStore(), raw, baseOfKey(self));
+    const named = identity.manifestationOf(raw, baseOfKey(self));
     if (named && all.includes(named)) return hit(named);
     if (named) return { ok: false, reason: `member '${raw}' exists but its session is not running — respawn it (spawn_wizard) or pick another` };
     return {
@@ -522,7 +522,7 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
   const foreignPeers = async (self: string): Promise<PeerInfo[]> => {
     const selfBase = baseOfKey(self);
     // 只列活着的 / 有身份的 —— 冷绑定可能有几百个, 每个探活是两次 tmux。
-    const foreign = allTargets().filter((k) => baseOfKey(k) !== selfBase && (byTarget.has(k) || !!wizardStore()?.get(k)));
+    const foreign = allTargets().filter((k) => baseOfKey(k) !== selfBase && (byTarget.has(k) || identity.has(k)));
     // 与 worldPeers 同一道闸: 有 pane 的才要探活 (没 pane 的 peerInfoOf 本来就不 spawn tmux), 其中按 transcript
     // mtime 最近的前 WORLD_PROBE 个探、并发 WORLD_CONC; 其余照旧列出, 只是 alive / busy 按冷处理。
     // 以前这里是全量 Promise.all —— 几百个绑定一次几百个 tmux spawn。
@@ -557,7 +557,7 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
       if (!p) return 0;
       try { return statSync(p).mtimeMs; } catch { return 0; }
     };
-    const named = new Set(wizardStore()?.all().map((w) => w.target) ?? []);
+    const named = new Set(identity.targets());
     const livePanes = (await paneSnapshot())?.watchedBy;
     const ranked = allTargets()
       .map((t) => ({ t, ts: mtimeOf(t), live: !!paneOf(t) && !!livePanes?.has(paneOf(t)), named: named.has(t) }))

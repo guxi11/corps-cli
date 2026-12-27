@@ -23,12 +23,10 @@ import { detectModalPicker, MODAL_PRESS_SETTLE_MS, MODAL_ARROW_SETTLE_MS, pressM
 import type { MirrorDeps, AttachState } from "./types.js";
 import type { SessionTable } from "./table.js";
 import type { CardPort } from "../card-port.js";
-import type { PickerFlows } from "./types.js";
 import type { PickerPress } from "../../shared/native-modal.js";
 import { hookReviewCard, hookReviewProgressCard } from "./hook-review-cards.js";
 
 export interface NativePromptsDeps extends MirrorDeps {
-  approvalFlows: PickerFlows;
   transportOf: (room: string) => Transport | undefined;
   cards: CardPort;
   roomOfPrincipal: (p: string) => string;

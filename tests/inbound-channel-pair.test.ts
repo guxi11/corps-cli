@@ -29,7 +29,7 @@ const bridge = {
   hasMirrorTarget: () => true, isOpenBubbleQuote: () => false, status: () => ({ mirrors: [] }),
   getCwd: () => ({ runningCwd: "/repo", defaultCwd: "/repo" }),
   newSession: async () => ({ ok: true }), armCharter: () => {},
-  dispatch: async (a: unknown) => { dispatched.push(a); },
+  slash: async () => undefined, humanLine: async (a: unknown) => { dispatched.push(a); },
   chatRoster: () => [], peers: async () => [], interruptPane: async () => ({ ok: true }),
   killPane: async () => ({ ok: true }), submitPane: async () => ({ ok: true }),
 };
