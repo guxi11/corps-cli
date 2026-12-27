@@ -92,6 +92,34 @@ const capture = async (pane: string, rows: number): Promise<string> => {
   return r.ok ? r.stdout : "";
 };
 
+// 在一个停在空输入框的 claude pane 里跑 /usage, 抓屏解析, 最后按 Esc 关面板 (成败都关)。
+// 冷启动的专用 session 和当前会话的 pane 共用这一段。基线计数: 复用的 pane 滚动历史里
+// 可能留着旧面板, 只认「Current week」比发命令前多出来的那一次。
+const countWeek = (cap: string): number => (cap.match(/Current week/gi) ?? []).length;
+export const readUsagePanel = async (pane: string): Promise<QuotaReport> => {
+  try {
+    const before = countWeek(await capture(pane, 180));
+    await runTmux(["send-keys", "-t", pane, "/usage"]);
+    await sleep(1000); // let the slash-command menu resolve, then run it
+    await runTmux(["send-keys", "-t", pane, "Enter"]);
+
+    // Wait for the panel to render the weekly block.
+    const panelText = await pollUntil(async () => {
+      const cap = await capture(pane, 180);
+      return countWeek(cap) > before && /%\s*used/i.test(cap) ? cap : undefined;
+    }, 20_000, 500);
+    if (!panelText) throw new Error("/usage panel did not render in 20s");
+
+    await sleep(800); // let percentages finish painting
+    const finalText = await capture(pane, 180);
+    const report = parseUsagePanel(finalText || panelText);
+    report.raw = stripAnsi(finalText || panelText);
+    return report;
+  } finally {
+    await runTmux(["send-keys", "-t", pane, "Escape"]).catch(() => undefined);
+  }
+};
+
 // Drive `/usage` in a throwaway pane and return the parsed panel. Best-effort
 // teardown in `finally` so a dead session name never lingers.
 const captureQuotaOnce = async (cfg: Config, log: Logger): Promise<QuotaReport> => {
@@ -138,24 +166,8 @@ const captureQuotaOnce = async (cfg: Config, log: Logger): Promise<QuotaReport> 
     if (!ready) throw new Error("claude TUI did not reach interactive prompt in 30s");
 
     await sleep(1200); // let the input box settle before the slash command
-    await runTmux(["send-keys", "-t", pane, "/usage"]);
-    await sleep(1000); // let the slash-command menu resolve, then run it
-    await runTmux(["send-keys", "-t", pane, "Enter"]);
-
-    // Wait for the panel to render the weekly block.
-    const panelText = await pollUntil(async () => {
-      const cap = await capture(pane, 180);
-      return /Current week/i.test(cap) && /%\s*used/i.test(cap) ? cap : undefined;
-    }, 20_000, 500);
-    if (!panelText) throw new Error("/usage panel did not render in 20s");
-
-    await sleep(800); // let percentages finish painting
-    const finalText = await capture(pane, 180);
-    const report = parseUsagePanel(finalText || panelText);
-    report.raw = stripAnsi(finalText || panelText);
-    return report;
+    return await readUsagePanel(pane);
   } finally {
-    await runTmux(["send-keys", "-t", pane, "Escape"]).catch(() => undefined);
     await runTmux(["kill-session", "-t", session]).catch(() => undefined);
   }
 };

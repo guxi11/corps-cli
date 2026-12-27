@@ -35,6 +35,7 @@ import { expandHome, sanitizeId } from "../shared/paths.js";
 import { sleep, truncateWithCount, mapLimit, clipLine } from "../shared/std.js";
 import { createKeyedScheduler } from "../shared/keyed-scheduler.js";
 import { PaneInputError, withPaneInput } from "./pane-input.js";
+import { readUsagePanel, type QuotaReport } from "./quota.js";
 import { activeBackends, resolveCliBackend, backendForPath, type CliBackendName, projectDirFor, sameProjectDir, isClaudeFamily } from "../shared/cli-backends.js";
 import { isModalPane, isCodexHookReviewPane, parseModalOptions, pickModalAnswer, pickAutoAllowAnswer, parseConfirmContext, modalFingerprint, modalCallFingerprint, looksLikePicker, type ModalPaneVerdict } from "../shared/modal-pane.js";
 import { loadJsonMap } from "../shared/json-map-store.js";
@@ -351,6 +352,10 @@ export interface MirrorBridge {
    *  prompt / press-enter-to-continue, or submits the input box as-is. No-op
    *  for spawn-mode attachments (no live TTY). */
   submitPane: (target: string) => Promise<{ ok: boolean; reason?: string }>;
+  /** 在 `target` 绑定的会话 pane 里直接跑 /usage 并抓面板 (本地面板, 不进模型上下文, transcript 不写行)。
+   *  走与注入同一把 pane 输入锁; 没绑定 / 非 claude 后端 / pane 不在 / 忙 / 停在审批卡或弹窗 /
+   *  输入框有未提交内容 / 面板没出来 → ok:false + 人话原因, 由调用方回落到专用 session。 */
+  usageOnPane: (target: string) => Promise<{ ok: true; report: QuotaReport } | { ok: false; reason: string }>;
   /** Switch the most-recently-active attached tmux client to this session's
    *  pane (session + window + pane all selected) — the WeCom-side "show me
    *  the terminal" escape hatch. Fails with an attach hint when no tmux
@@ -5973,6 +5978,31 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         log.info({ target, sessionId, pane, idleHours: Math.round((now - mtime) / 3.6e6), max }, "mirror pane cap — pane killed, binding kept");
       }
       return { reaped, orphans, skipped };
+    },
+    usageOnPane: async (target) => {
+      const a = byTarget.get(target);
+      const pane = a?.tmuxPane;
+      if (!a || !pane) return { ok: false, reason: "当前聊天没有绑定会话" };
+      if (backendForPath(a.jsonlPath).name !== "claude") return { ok: false, reason: "当前会话不是 claude 后端" };
+      if (!(await tmuxPaneAlive(pane))) return { ok: false, reason: "当前会话的 pane 已不在" };
+      const busy = { ok: false as const, reason: "当前会话正忙" };
+      if (!(await idleNow(target))) return busy;
+      try {
+        return await withPaneInput(pane, async (live) => {
+          // 排队等锁期间别人可能已占了输入框: 锁内复核闲 + 输入框是空的 (别吞掉人没发出的草稿)。
+          if (!live() || !(await idleNow(target))) return busy;
+          const { box } = await readPaneInput(pane);
+          if (!box.known || box.body) return { ok: false as const, reason: "当前会话输入框里有未提交的内容" };
+          try {
+            return { ok: true as const, report: await readUsagePanel(pane) };
+          } finally {
+            // 面板没出来时 "/usage" 可能还躺在输入框里, 会糊进这个会话的下一条注入。
+            if ((await readPaneInput(pane)).box.body) await runTmux(["send-keys", "-t", pane, "C-u"]);
+          }
+        }, { guard: () => byTarget.get(target) === a && a.tmuxPane === pane, timeoutMs: 60_000 });
+      } catch (e) {
+        return { ok: false, reason: `当前会话里没读到面板 (${(e as Error).message})` };
+      }
     },
     submitPane: async (target) => {
       const a = byTarget.get(target);

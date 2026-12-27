@@ -992,14 +992,19 @@ export const installInboundRouter = (
     // 判定前再过一遍同一个 @ 剥离 (已剥过的文本幂等): 语音转写等入口传进来的是没剥过的原文。
     if (isUsageCommand(stripAt(msg, text))) {
       log.info({ who }, "/usage panel: start");
-      try { await say(frame, msg, withTagPrefix(who, "⏳ 正在拉起 /usage 面板查询真实额度…"), false); } catch (e) { log.warn({ err: (e as Error).message }, "/usage: interim ack failed"); }
+      const ack = async (t: string): Promise<void> => {
+        try { await say(frame, msg, withTagPrefix(who, t), false); } catch (e) { log.warn({ err: (e as Error).message }, "/usage: interim ack failed"); }
+      };
       let body: string;
       try {
-        const report = await captureQuota(cfg, log);
+        // 先在这个聊天绑定的会话 pane 里直接看 (本地面板, 不进上下文, 几秒); 不行才冷启动专用 session。
+        const onPane = await bridge.usageOnPane(who);
+        if (!onPane.ok) await ack(`⏳ ${onPane.reason}, 改用独立会话查询 /usage 真实额度…`);
+        const report = onPane.ok ? onPane.report : await captureQuota(cfg, log);
+        log.info({ who, limits: report.limits.length, onPane: onPane.ok, ...(onPane.ok ? {} : { fallback: onPane.reason }) }, "/usage panel: done");
         // Wrap in a fenced code block so WeCom renders the aligned panel in a
         // monospace bubble (columns stay lined up).
         body = "```\n" + renderQuotaReport(report) + "\n```";
-        log.info({ who, limits: report.limits.length }, "/usage panel: done");
       } catch (e) {
         body = `[corps] /usage failed: ${(e as Error).message}`;
         log.error({ who, err: (e as Error).message }, "/usage panel: failed");
