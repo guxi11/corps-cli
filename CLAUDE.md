@@ -57,6 +57,16 @@ Every version bump **must** update `CHANGELOG.md` — no release without a chang
 - Group changes under `Added` / `Changed` / `Deprecated` / `Removed` / `Fixed` / `Security`; label breaking changes **BREAKING**.
 - Keep the compare-link footer in sync (add the new `[x.y.z]` link, repoint `[Unreleased]`).
 
+Once the user authorizes a release, complete the required git push/tag before `npm publish` without asking for another confirmation. When the publish command returns, report its actual exit result and end the task — do not `npm view` / poll the registry; never claim success when the command failed or its result is unknown.
+
+### Operational requests and editing rules (merged from the retired AGENTS.md)
+
+- **Operational requests run the commands directly**: build / reload / start the daemon or svr → execute the commands in "Local dev loop" without first reading CLAUDE.md, convention files, `package.json` or source; inspect files only if a command fails and diagnosis needs it. A reload request gets no typecheck / tests added.
+- **`reload svr`** (`sver` is the same intent): build once, reload the daemon if also requested, then restart the existing svr service (`launchctl kickstart -k "gui/$(id -u)/com.corps.svr"` / `systemctl --user restart corps-svr.service`). `./cli/corps.sh svr` starts svr in the **foreground** — only when asked to run/start it, not to restart a running service. If a command fails for sandbox reasons, request escalation instead of searching files for alternative commands.
+- After each development task unit: `npm run build` once, `./cli/corps.sh reload`, then restart svr — each step only after the previous succeeded; reuse a successful build of the same changes, never build again between the restarts.
+- Preserve existing uncommitted work and keep edits scoped to the task; edit source, regenerate `dist/` through the build; TypeScript ESM imports carry `.js` extensions; keep reusable transforms pure and side effects at module boundaries; Node.js ≥ 20, macOS and Linux.
+- Adding an MCP tool means its daemon route handler too, and must stay compatible with already-running clients and existing session identities.
+
 ## High-level architecture
 
 Three processes, all coordinating via the daemon's unix control socket (`<stateDir>/run/daemon.sock`) and `~/.corps/`:

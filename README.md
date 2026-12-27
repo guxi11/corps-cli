@@ -61,7 +61,7 @@ corps init
 | 接入飞书 / Slack / 企业微信、多账号 | [docs/guides/transports.md](docs/guides/transports.md) |
 | 首次授权暗号 | [docs/guides/claim.md](docs/guides/claim.md) |
 | 架构与实现 | [技术说明](docs/design/architecture.md) · [CLAUDE.md](CLAUDE.md) |
-| 带注释的配置样例 | [config.example.jsonc](config.example.jsonc) |
+| 带注释的配置样例 | [config.example.jsonc](docs/config.example.jsonc) |
 | 从 wezard 迁移 | [docs/guides/migrate-from-wezard.md](docs/guides/migrate-from-wezard.md) |
 | 各版本变更 | [CHANGELOG](CHANGELOG.md) |
 

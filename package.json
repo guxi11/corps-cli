@@ -78,7 +78,7 @@
     "launchd/com.corps.svr.plist.template",
     "systemd/corps.service.template",
     "systemd/corps-svr.service.template",
-    "config.example.jsonc",
+    "docs/config.example.jsonc",
     "commands/audit.md",
     "commands/update.md",
     "README.md",

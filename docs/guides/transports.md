@@ -145,7 +145,7 @@ corps 的主入口是飞书。Slack、企业微信、个人微信是可选的其
 
 **凭据缺项**会让整份配置校验失败，报错带路径（例如 `transports.feishu.appId: Required`）。
 
-可直接复制的带注释版本在仓库的 [config.example.jsonc](../../config.example.jsonc)（`transports` / `weixin` 两块）。
+可直接复制的带注释版本在仓库的 [config.example.jsonc](../config.example.jsonc)（`transports` / `weixin` 两块）。
 
 ---
 

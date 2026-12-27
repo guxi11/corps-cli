@@ -682,7 +682,7 @@ export const loadConfig = (explicitPath?: string): LoadResult => {
   const sourcePath = resolveConfigPath(explicitPath);
   if (!sourcePath) {
     throw new Error(
-      `corps config not found. Create ${homeRef("config.jsonc")} (see config.example.jsonc) or set $CORPS_CONFIG.`,
+      `corps config not found. Create ${homeRef("config.jsonc")} (see docs/config.example.jsonc) or set $CORPS_CONFIG.`,
     );
   }
   const base = (readJsoncIfExists(sourcePath) ?? {}) as Record<string, unknown>;

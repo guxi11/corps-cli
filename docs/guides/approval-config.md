@@ -1,6 +1,6 @@
 # 审批配置说明
 
-corps 的 PreToolUse 审批（卡片推进群聊）由 `~/.corps/config.jsonc` 的 `approval` 段控制。本文覆盖审批粒度、规则与危险名单、完整判定链，以及几类「不走普通卡」的特殊调用。每个键的类型 / 默认值 / 说明可用 `config_get({path:"approval"})` 现查；`config.example.jsonc` 是带注释的样例。
+corps 的 PreToolUse 审批（卡片推进群聊）由 `~/.corps/config.jsonc` 的 `approval` 段控制。本文覆盖审批粒度、规则与危险名单、完整判定链，以及几类「不走普通卡」的特殊调用。每个键的类型 / 默认值 / 说明可用 `config_get({path:"approval"})` 现查；`docs/config.example.jsonc` 是带注释的样例。
 
 ## 审批粒度：`approval.mode`
 
@@ -56,7 +56,7 @@ corps 的 PreToolUse 审批（卡片推进群聊）由 `~/.corps/config.jsonc` �
 
 同一组约束对 `askRules` 命中、Codex 沙箱权限、外部接待成员的调用同样成立——它们在判定链里合称 `mustCard`。
 
-名单的定制在 `approval.danger`：`builtin`（`false` = 只用自定义规则）、`commandPatterns` / `toolPatterns` / `pathPatterns`（追加的 JS 正则，大小写不敏感）、`allowPatterns`（豁免，优先级最高；**粗粒度**：任一命令匹配，这次调用的全部危险规则一并豁免）、`credentialAllow`（只豁免「凭据文件」这一条规则，见下节）。`allowRules` / `denyRules` / `askRules` 用 Claude Code 风格的规则语法（如 `Bash(git log *)`），语法与示例见 `config.example.jsonc` 内联注释；优先级 `denyRules` > `askRules` / 危险名单 > `allowRules`，再宽的 `allowRules` 也放不过危险名单。
+名单的定制在 `approval.danger`：`builtin`（`false` = 只用自定义规则）、`commandPatterns` / `toolPatterns` / `pathPatterns`（追加的 JS 正则，大小写不敏感）、`allowPatterns`（豁免，优先级最高；**粗粒度**：任一命令匹配，这次调用的全部危险规则一并豁免）、`credentialAllow`（只豁免「凭据文件」这一条规则，见下节）。`allowRules` / `denyRules` / `askRules` 用 Claude Code 风格的规则语法（如 `Bash(git log *)`），语法与示例见 `docs/config.example.jsonc` 内联注释；优先级 `denyRules` > `askRules` / 危险名单 > `allowRules`，再宽的 `allowRules` 也放不过危险名单。
 
 ### 凭据文件规则与白名单 `credentialAllow`
 
