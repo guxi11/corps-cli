@@ -105,6 +105,7 @@ import {
   type Duty, type MsgRow, type ReplyStatus, type RoomOp, type RoomState, type Verdict, type Who,
 } from "../shared/room.js";
 import { CLASS_NAME_MAX, loadClassMerges, loadClassStore, migrateClasses, parseInstanceName, planClasses, renderClassReport, validClassName, type ClassMigration } from "./classes.js";
+import { humanAskHead } from "../shared/human-ask.js";
 import { addressed, footerTarget, responseFormatPolicy, roomBubble, withBubbleFooter } from "./message-format.js";
 import { procSnapshot as procSnapshotRaw, scanClaudeSessions as scanClaudeSessionsRaw } from "./session-scan.js";
 import { createLegacyPaneReaper, parsePanePids } from "./legacy-panes.js";
@@ -1706,7 +1707,8 @@ const main = async (): Promise<void> => {
       const addressees = authorTarget
         ? [...new Set([...(row.to ?? []), ...replied].filter((w) => w.kind === "wizard" && w.id !== row.author.id).map(roomNameOf))]
         : [];
-      const body = addressed(addressees, plain);
+      // 欠人的提问 (need / 点名人的 ask): 正文头加醒目前缀 + @ 被问的人, 账本里的正文不动。
+      const body = plain ? humanAskHead(row, roomNameOf) + addressed(addressees, plain) : "";
       // 头像 / 尾部署名都由 tracker 从正文头反解 —— 覆盖占位气泡也必须带这个头,
       // 否则那条气泡既没有身份也没有 rolepage 链接 (它就是人点名的那个 wizard 的答复)。
       const md = roomBubble(authorTarget, body);

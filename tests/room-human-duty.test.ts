@@ -272,9 +272,9 @@ const heldBy = (s: ReturnType<typeof room>, w: Who) => dutiesHeldBy(s, w);
   clock = at + 130 * MIN;
   assert.deepEqual(await mkScan().scan(), { remind: 0, group: 1, mirrored: 0 }, "绑定 room: 本群一行, 不再转 home");
   const row = store.get(g)!.msgs.find((m) => m.sys === "overdue-group@T1")!;
-  assert.match(row.text, /⏰ 第 1 次提醒: T1 有一条 \.b 的提问 .* 已 130 分钟没回/);
+  assert.match(row.text, /⏰ @T1 第 1 次提醒 · \.b 在等你处理: 「.*」\(.* 已等 2 小时 10 分钟 —— 直接回复这条消息即可/);
   assert.deepEqual(row.wake, []);
-  assert.ok(mirrored.some((t) => t.includes("130 分钟没回")), "镜像进企微");
+  assert.ok(mirrored.some((t) => t.includes("2 小时 10 分钟")), "镜像进企微");
   assert.deepEqual(await mkScan().scan(), { remind: 0, group: 0, mirrored: 0 }, "不重复");
   // B 名下那条 (最后一句是 need, 人那条还开着) 没有被 remind
   assert.equal(store.get(g)!.msgs.some((m) => m.sys === "overdue-remind"), false);
@@ -299,7 +299,7 @@ const heldBy = (s: ReturnType<typeof room>, w: Who) => dutiesHeldBy(s, w);
   assert.equal(out.group, 1);
   assert.equal(out.mirrored, 1, "转给提问者的 home 群让人看见");
   const home = store.get(g)!.msgs.filter((m) => m.sys === "overdue-group").pop()!;
-  assert.match(home.text, /第 1 次提醒: T1 有一条 \.b 的提问 \(.*adhoc:h1.* 已 125 分钟没回/);
+  assert.match(home.text, /@T1 第 1 次提醒 · \.b 在等你处理: 「.*」\(.*在 .*adhoc:h1.* 已等 2 小时 5 分钟/);
 }
 
 console.log("room-human-duty ok");

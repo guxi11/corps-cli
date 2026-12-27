@@ -14,6 +14,7 @@ import type { Logger } from "pino";
 import { baseOfKey } from "../shared/session-label.js";
 import { DAEMON, isBoundRoom, type Draft, type JudgeCtx, type RoomState, type Verdict, type Who } from "../shared/room.js";
 import { buildClosedDone, buildDescendantActivity, buildOpenChildDuties, groupSysOf, overdueDue, parkedOverdue, zombieSysOf, type OverdueHit, STATUS_GUIDE, SYS_OVERDUE_GROUP, SYS_OVERDUE_REMIND } from "../shared/room-overdue.js";
+import { humanRemindText } from "../shared/human-ask.js";
 import { overdueOwnerRoom } from "../shared/external.js";
 
 export interface OverdueDeps {
@@ -63,7 +64,9 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
   type Out = { remind: number; group: number; mirrored: number; closed?: number };
   const act = (room: string, s: RoomState, { duty, holder, level, idleMs, exhausted, final, reminds, parked, zombie }: OverdueHit, out: Out): void => {
     const holderName = p.nameOf(holder), askerName = p.nameOf(duty.asker), n = mins(idleMs);
-    const humanText = (where: string): string => `[corps] ⏰ 第 ${reminds ?? 1} 次提醒: ${holderName} 有一条 ${askerName} 的提问 (${duty.msg}${where}) 已 ${n} 分钟没回${final ? " (这是最后一次提醒, 之后不再催)" : ""}`;
+    const humanText = (where?: string): string => humanRemindText({
+      holder: holderName, asker: askerName, msg: duty.msg, text: s.byId.get(duty.msg)?.text ?? "", minutes: n, reminds: reminds ?? 1, final, where,
+    });
     if (level === "remind") {
       // 不走唤醒预算 (照 room-hub reconcileAfter): 预算用尽时 trigger 照写但 wake=[], 去重又认它给过 —— 提醒就静默丢了。
       const v = p.append(room, {
@@ -89,7 +92,7 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
       `[corps] 🧟 疑似僵尸账: ${holderName} 名下 ${duty.msg} (来自 ${askerName}${where}) 已 ${n} 分钟没有任何活动 —— 处理人一直没回, 可用 room_duty_cancel 或 corps rooms gc 收掉`;
     const v = p.append(room, {
       author: DAEMON, kind: "system", origin: "daemon", sys: zombie ? zombieSysOf(holder.id) : groupSysOf(holder.id), re: [duty.msg],
-      text: human ? humanText("")
+      text: human ? humanText()
         : zombie ? zombieText("")
         : parked ? `[corps] ⏰ ${holderName} 停在审批卡上 (${duty.msg}, 来自 ${askerName}) 已 ${n} 分钟没有进展 —— 卡在等人点同意/拒绝, 没人点它就永远不动`
         : exhausted ? `[corps] ⏰ 球可能不在 ${holderName} 手里: ${duty.msg} (来自 ${askerName}) 已提醒 ${reminds ?? 0} 次, 每次只回了 progress, ${n} 分钟没有实质进展`
@@ -122,7 +125,7 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
     try {
       const m = p.append(home, {
         author: DAEMON, kind: "system", origin: "daemon", sys: SYS_OVERDUE_GROUP,
-        text: human ? humanText(", 在 " + p.roomLabel(room))
+        text: human ? humanText(p.roomLabel(room))
           : zombie ? zombieText(", 在 " + p.roomLabel(room))
           : parked ? `[corps] ⏰ ${holderName} 停在审批卡上 (${duty.msg}, 来自 ${askerName}, 在 ${p.roomLabel(room)}) 已 ${n} 分钟没有进展 —— 卡在等人点卡`
           : exhausted ? `[corps] ⏰ 球可能不在 ${holderName} 手里: ${duty.msg} (来自 ${askerName}, 在 ${p.roomLabel(room)}) 已提醒 ${reminds ?? 0} 次, 每次只回了 progress, ${n} 分钟没有实质进展`
