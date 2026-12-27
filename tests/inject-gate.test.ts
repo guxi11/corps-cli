@@ -258,8 +258,11 @@ const dispatchArgs = (principal: string, text: string) => ({
     return { ok: true, sessionId: sid, jsonlPath, tmuxPane: "%born", tmuxSession: "s-born", cwd: root };
   };
   const h = harness({ spawn: mkSpawn() });
+  let spawned = 0;
+  h.bridge.onSpawn(() => { spawned++; }); // 4b: onSpawn 现在是总线上 `spawned` 事件的 hooks 订阅方, 新 pane 落地恰好报一次
   const r = await h.bridge.newSession("user:tester", "tester");
   assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(spawned, 1, "newSession 成功: onSpawn 钩子恰好一次");
   await sleep(1500);
   assert.equal(h.sent.length, 1, `/new 只发一条回执: ${JSON.stringify(h.sent)}`);
   assert.match(h.sent[0]!, /created$/, "回执就是 created (带会话名头), 无 tip / 项目行");

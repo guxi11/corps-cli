@@ -34,6 +34,8 @@ export interface NativePromptsDeps extends MirrorDeps {
   withLinkedTag: (a: AttachState, content: string, seq?: string, turnId?: string) => string;
   sendStandalone: (a: AttachState, content: string, stillWanted?: () => boolean) => void;
   cliOf: (a: AttachState) => CliBackendName | undefined;
+  /** 本轮的频道 (轮归属归 turns, 这里只问): undefined = home。 */
+  channelOf: (a: AttachState) => string | undefined;
   tmuxPaneAlive: (paneId: string) => Promise<boolean>;
 }
 /** 原生提示: Codex hook 审查卡 (S17) 与 picker 哨兵 (S18)。
@@ -41,7 +43,7 @@ export interface NativePromptsDeps extends MirrorDeps {
 export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps) => {
   const { cfg, log } = deps;
   const { byTarget } = table;
-  const { approvalFlows, transportOf, cards, roomOfPrincipal, sendMd, withLinkedTag, sendStandalone, cliOf, tmuxPaneAlive } = deps;
+  const { approvalFlows, transportOf, cards, roomOfPrincipal, sendMd, withLinkedTag, sendStandalone, cliOf, channelOf, tmuxPaneAlive } = deps;
   const { hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow } = approvalFlows;
   // One pool for the picker sentinel's pane probes: slow panes do not stall
   // other panes, and scans on the same pane never overlap.
@@ -76,7 +78,7 @@ export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps
     const r = await sendMd(room, md);
     if (!r.ok) throw new Error(r.reason ?? "send failed");
   };
-  const hookRoomOf = (review: HookReview): string => roomOfPrincipal(review.a.channel || review.a.target);
+  const hookRoomOf = (review: HookReview): string => roomOfPrincipal(channelOf(review.a) || review.a.target);
   /** 点击改卡 (整张新卡换旧卡); 窗口外 / 传输不支持 = false。 */
   const updateHookCard = async (review: HookReview, click: CardAction, card: Card): Promise<boolean> =>
     (await transportOf(hookRoomOf(review))?.updateCard(click, card)) === true;

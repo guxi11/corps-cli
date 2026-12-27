@@ -49,7 +49,7 @@ import { splitMarkdown } from "../shared/md-chunk.js";
 import { lastRecordMs, lastModel, lastUserTurn } from "./peers.js";
 
 import { readCwdFromJsonl, findJsonlBySid, liveSessionForCwd, resolveSession, stripPrincipalPrefix, cleanUserText, type RenderItem, TAG_HEADER_BUDGET, startMirrorTail } from "./session/transcript.js";
-import { type DispatchGuard, type PaneSnapshot, parsePaneList, toolUseSig, capturePaneTail, PANE_PREAMBLE_ROWS, extractPaneAssistantTail, detectModalPicker, readPaneInput, pressModalIndex, unattachedVerdict, paneLiveness, paneIdentityOf, registeredPidUnder, resumeTranscriptMissing, probePane as realProbePane, retireShellPane, codexPaneForTranscript, psSnap } from "./session/pane-io.js";
+import { type DispatchGuard, type PaneSnapshot, parsePaneList, toolUseSig, RECENT_SIGS_MAX, capturePaneTail, PANE_PREAMBLE_ROWS, extractPaneAssistantTail, detectModalPicker, readPaneInput, pressModalIndex, unattachedVerdict, paneLiveness, paneIdentityOf, registeredPidUnder, resumeTranscriptMissing, probePane as realProbePane, retireShellPane, codexPaneForTranscript, psSnap } from "./session/pane-io.js";
 import { withImageRefs, inject as realInject, INJECT_JOB_TIMEOUT_MS, abortInjectQueue, enqueue } from "./session/inject.js";
 import type { MirrorDeps, MirrorBridge, AttachArgs, AttachResult, ToolEntry, ActiveStream, AttachState } from "./session/types.js";
 import { createSessionTable } from "./session/table.js";
@@ -61,6 +61,8 @@ import { createNativePrompts } from "./session/native-prompts.js";
 import { createClear } from "./session/clear.js";
 import { createReaper } from "./session/reap.js";
 import { createBriefPresenter } from "./session/presenter/brief.js";
+import { createTurns, cliOf, sealKeys } from "./session/turns.js";
+import { createSessionEvents } from "./session/events.js";
 export { startMirrorTail } from "./session/transcript.js";
 export { parseInputBox, queuedCopies, dropDim, unattachedVerdict } from "./session/pane-io.js";
 export type { InputBox } from "./session/pane-io.js";
@@ -106,6 +108,20 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   const { probePane, spawnTmuxClaude, inject } = ports;
   const identity = deps.identity;
   const { hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow } = deps.approvalFlows;
+  // ── 会话事件 + 轮归属 (步骤 4b) ───────────────────────────────────────
+  // `turns` 先于 presenter 构造 (presenter 要问它), 它要对 presenter 做的几件事经 `host` 惰性取 (presenter 在后面才有)。
+  const events = createSessionEvents(log);
+  const turns = createTurns({
+    cfg, identity, roomOfHash: deps.roomOfHash,
+    host: {
+      turnId: (a) => presenter.host.turnId(a),
+      concluded: (a) => presenter.host.concluded(a),
+      closeTurn: (a) => presenter.host.closeTurn(a),
+      openTurn: (a, q) => presenter.host.openTurn(a, q),
+      mergedAway: (a, q) => presenter.host.mergedAway(a, q),
+    },
+  });
+  const { isPrivate, replyChatId, pushSeal } = turns;
   // ── 传输入口 ──────────────────────────────────────────────────────────
   const transportOf = (room: string): Transport | undefined => deps.transports.of(room);
   /** 计划 / askq / picker 这几条流发的卡: 经 registry 选传输 (飞书 / Slack 绑定的 wizard 的卡进它们自己的会话, 微信的编号菜单进传输自己的账本), 不回落到企微 client。 */
@@ -312,19 +328,19 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     if (a.liveStream === s) a.liveStream = undefined;
   };
 
-  const openStream = (a: AttachState, frame: WsFrameHeaders, streamId: string, eventId = a.activeEventId): ActiveStream => {
+  const openStream = (a: AttachState, frame: WsFrameHeaders, streamId: string, eventId = turns.activeEventId(a)): ActiveStream => {
     const s: ActiveStream = {
       eventId,
       turnId: newTurnId(),
       frame, streamId,
       target: a.target,
-      ...(a.channel ? { dest: a.channel } : {}),
+      ...(turns.channel(a) ? { dest: turns.channel(a) } : {}),
       acc: "", lastSent: "",
       capped: false, closed: false, dead: false, cardSent: false,
       tools: [], sawTool: false,
     };
     // 微信没有 stream 窗口: 到点收口只会多发一条「仍在处理中」, 白占它那几格出站额度 —— 窗口取传输的 caps (微信 24h ≈ 不收); 传输不认的 room 按企微口径 HARD_TIMEOUT_MS。
-    s.hardTimer = setTimeout(() => void finalizeStream(a, s, true), placeholderWindowOf(roomOfPrincipal(a.channel || a.target)) || HARD_TIMEOUT_MS);
+    s.hardTimer = setTimeout(() => void finalizeStream(a, s, true), placeholderWindowOf(roomOfPrincipal(turns.channel(a) || a.target)) || HARD_TIMEOUT_MS);
     log.info({ sessionId: a.sessionId, turnId: s.turnId, streamId }, "stream open");
     return s;
   };
@@ -340,8 +356,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
 
   // `[mirror]` / `[corps]` (旧代 `[wezard]`) 系统提示不是答给谁的话, 不标方向。
   const withLinkedTag = (a: AttachState, content: string, seq?: string, turnId?: string): string =>
-    withLinkedTagHeader(a.target, content, chatTurnUrl(a.target, turnId ?? a.briefTurnId), seq,
-      systemHeadRe("mirror").test(content.trim()) ? undefined : a.replyTo);
+    withLinkedTagHeader(a.target, content, chatTurnUrl(a.target, turnId ?? presenter.turnIdOf(a)), seq,
+      systemHeadRe("mirror").test(content.trim()) ? undefined : turns.replyTo(a));
 
   // 空正文一票否决 (近源拦截): 剥掉可能存在的路由头 (`.name:` / `[.name](url):`)
   // 后没有可见内容就不发。中央 chat-gate (last-response 的 SDK 包装) 是最后一道
@@ -353,13 +369,13 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   // turnSilent 已被拦下; 非 brief 的逐条推送在这里兜一道 —— 只放 `[mirror]` /
   // `[corps]` 系统提示 (它们回 home)。
   const sendStandalone = (a: AttachState, content: string, stillWanted?: () => boolean): void => {
-    const eventId = a.activeEventId;
+    const eventId = turns.activeEventId(a);
     if (!hasVisibleBody(content)) return;
     if (isPrivate(a) && !systemHeadRe("mirror").test(content.trim())) return;
     // P7-S2 严格群: 系统提示照放, 模型正文一律走 chat_reply / chat_say。
     const chatId = replyChatId(a);
-    const room = roomOfPrincipal(a.channel || a.target);
-    const turnId = a.briefTurnId ?? a.liveStream?.turnId; // 推送是排队异步的, 到发出时 turn 早已收口
+    const room = roomOfPrincipal(turns.channel(a) || a.target);
+    const turnId = presenter.turnIdOf(a) ?? a.liveStream?.turnId; // 推送是排队异步的, 到发出时 turn 早已收口
     const pieces = splitMarkdown(content, Math.max(200, cfg.wrc.mirror.chunkBytes - TAG_HEADER_BUDGET));
     const chunks = pieces.map((p, i) =>
       withLinkedTag(a, p, pieces.length > 1 ? `${i + 1}/${pieces.length}` : undefined));
@@ -398,11 +414,11 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
 
   // Like sendStandalone but skips withTagHeader — content already contains the tag header (e.g. as a link).
   const sendRaw = (a: AttachState, content: string): void => {
-    const eventId = a.activeEventId;
+    const eventId = turns.activeEventId(a);
     if (!hasVisibleBody(content)) return;
     const chatId = replyChatId(a);
-    const room = roomOfPrincipal(a.channel || a.target);
-    const turnId = a.briefTurnId ?? a.liveStream?.turnId;
+    const room = roomOfPrincipal(turns.channel(a) || a.target);
+    const turnId = presenter.turnIdOf(a) ?? a.liveStream?.turnId;
     a.standalonePending = a.standalonePending
       .then(async () => {
         try {
@@ -606,7 +622,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       { sessionId: a.sessionId, items: buf.length, turnId: s.turnId },
       "outbound: DEFERRED → STREAMING (timer)",
     );
-    for (const item of buf) onItem(a, item);
+    for (const item of buf) feedItem(a, item);
   };
 
   const enterDeferred = (a: AttachState, frame: WsFrameHeaders, streamId: string): void => {
@@ -620,7 +636,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     // an empty buffer before any tool_use can be evaluated for approval-needs.
     const SAFETY_MS = 5 * 60_000;
     const timer = setTimeout(() => promoteToStream(a), SAFETY_MS);
-    a.outbound = { kind: "deferred", eventId: a.activeEventId, buf: [], frame, streamId, timer };
+    a.outbound = { kind: "deferred", eventId: turns.activeEventId(a), buf: [], frame, streamId, timer };
     log.info({ sessionId: a.sessionId, safetyMs: SAFETY_MS }, "outbound: IDLE → DEFERRED (safety net)");
   };
 
@@ -655,12 +671,58 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     }
   };
 
-  const { clearCot, markCut, isPrivate, replyChatId, cliOf, sealKeys, pushSeal, startBriefTurn, closeBriefTurn, closeSubagentTurns, startSubagentsFor, onItem } = createBriefPresenter({
+  const presenter = createBriefPresenter({
     ...deps, inject, transportOf, cards, placeholderWindowOf, touch, STILL_WORKING, newTurnId, scheduleFlush, finalizeStream, openStream,
     chatTurnUrl, withLinkedTag, sendStandalone, sendRaw, enqueueStandalone, recordToolEntry, sendStandaloneNow, handleDeferredItem,
     // 晚于本处声明的读口: 经 thunk 取, 调用时才解引用 (构造时取值会撞 TDZ)
     tmuxPaneAlive: (p) => tmuxPaneAlive(p), idleVerdict: (t) => idleVerdict(t),
+    turns, events,
+    // a.standalonePending 会被重新赋值: 交访问器, 不交值。
+    chainStandalone: (a, p) => { a.standalonePending = a.standalonePending.then(() => p).catch(() => undefined); },
   });
+  const { clearCot, markCut, startBriefTurn, closeBriefTurn, closeSubagentTurns, startSubagentsFor, cancelSoftEnd, stopSubagentWatch } = presenter;
+
+  // ── 订阅方 (派发顺序 = 注册顺序, 顺序是契约) ────────────────────────────
+  // ① tool-sigs: tool_use 签名账 (flushBeforeCard 的 poll-drain 靠它判断「待审批的那个工具已落盘」), 归核心。排最前: 与旧 onItem 里它在软收口撤销
+  //    之后、其余 tool_use 处理之前的位置在语义上等价 (它只写 a.recentToolSigs, 前后没有任何人读)。
+  events.add({
+    name: "tool-sigs",
+    on: (e) => {
+      if (e.kind !== "item" || e.item.kind !== "tool_use") return;
+      const a = e.a;
+      for (const c of e.item.calls) {
+        const sig = toolUseSig(c.name, c.input);
+        a.recentToolSigs.delete(sig); // re-insert at tail to keep recency order
+        a.recentToolSigs.set(sig, Date.now());
+        while (a.recentToolSigs.size > RECENT_SIGS_MAX) {
+          const oldest = a.recentToolSigs.keys().next().value;
+          if (oldest === undefined) break;
+          a.recentToolSigs.delete(oldest);
+        }
+      }
+    },
+  });
+  // ② turns (轮归属记账, 必须先于 presenter) ③ presenter (呈现)
+  events.add(turns.observer);
+  events.add(presenter.observer);
+  // ④ hooks: 三个对外钩子 (onTurnEnd 来自 MirrorDeps, onSpawn / onContextCut 是事后 setter) —— 订阅方里排最后, 它们看到的是已经落完账的状态。
+  //    `afterSpawn` / `afterCut` 是单槽 setter (后装的顶掉先装的), 所以这里读的是调用那一刻的值。
+  events.add({
+    name: "hooks",
+    on: (e) => {
+      if (e.kind === "turn-end") deps.onTurnEnd?.(e.target);
+      else if (e.kind === "spawned") afterSpawn();
+      else if (e.kind === "context-cut") {
+        try { afterCut(e.target, e.cut); } catch (err) { log.warn({ target: e.target, cut: e.cut, err: (err as Error).message }, "onContextCut hook threw"); }
+      }
+    },
+  });
+  /** tail 吐出的一个条目进核心: 先 touch (idle-reap 的活跃戳), 新 pane 的静默期 (首次 inject 落地前的 greeting / system) 一律吞掉, 其余作为 `item` 事件派发。 */
+  const feedItem = (a: AttachState, item: RenderItem): void => {
+    touch(a.target);
+    if (a.muteUntilInject) return;
+    events.emit({ kind: "item", a, item });
+  };
 
   // 强制收口一个 attachment 的全部出站通道, 并返回收掉的气泡/流条数。
   //
@@ -671,12 +733,12 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   // 状态的清算, Esc 之类要碰 pane 的动作留给调用方在这之后自己尽力去做。
   const teardownOutbound = (a: AttachState, note?: string): number => {
     let closed = 0;
-    if (a.briefTurnId) {
+    if (presenter.turnIdOf(a)) {
       closed++;
       closeBriefTurn(a);
     }
     clearCot(a); // 无 turn 也要撤: 它可能正挂在一个已被 finish 掉的气泡上
-    if (a.softEnd) { clearTimeout(a.softEnd); a.softEnd = undefined; }
+    cancelSoftEnd(a);
     closeSubagentTurns(a); // brief/liveStream 都不在的收口路径也把 subagent 关掉
     if (a.outbound) {
       if (a.outbound.kind === "deferred") clearTimeout(a.outbound.timer);
@@ -753,12 +815,11 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     a.clearRebind = undefined;
     if (a.outbound?.kind === "deferred") clearTimeout(a.outbound.timer);
     a.outbound = undefined;
-    if (a.softEnd) { clearTimeout(a.softEnd); a.softEnd = undefined; }
-    if (a.briefTurnId) closeBriefTurn(a); // 活跃 turn 收掉 (队列已随对话边界策略移除)
+    cancelSoftEnd(a);
+    if (presenter.turnIdOf(a)) closeBriefTurn(a); // 活跃 turn 收掉 (队列已随对话边界策略移除)
     if (a.liveStream && !a.liveStream.closed) void finalizeStream(a, a.liveStream);
     if (a.standaloneBuf) { clearTimeout(a.standaloneBuf.timer); flushStandalone(a); }
-    a.subagentWatch?.stop();
-    a.subagentWatch = undefined;
+    stopSubagentWatch(a);
     closeSubagentTurns(a);
     a.tail.stop();
     bySessionId.delete(a.sessionId);
@@ -836,10 +897,6 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       sessionId,
       jsonlPath,
       target,
-      // Tail starts at EOF after reload; recover ownership before its first item,
-      // including non-brief output that never enters ensureBriefTurn.
-      activeEventId: lastUserTurn(jsonlPath, startOffset)?.env?.eventId,
-      openingOffset: startOffset,
       tmuxPane: (tmuxPane ?? "").trim(),
       tmuxSession: (tmuxSession ?? "").trim(),
       // Explicit cwd (spawn path) wins; otherwise derive from jsonl head so
@@ -853,6 +910,9 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       standalonePending: Promise.resolve(),
       recentToolSigs: new Map(),
     };
+    // Tail starts at EOF after reload; recover ownership before its first item,
+    // including non-brief output that never enters ensureBriefTurn.
+    turns.init(a, lastUserTurn(jsonlPath, startOffset)?.env?.eventId, startOffset);
     a.tail = startMirrorTail({
       jsonlPath,
       startOffset,
@@ -864,7 +924,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       toolUseInlineMaxChars: cfg.wrc.mirror.toolUseInlineMaxChars,
       isOwnInject,
       isOwnAssistantSend,
-      onItem: (item) => onItem(a, item),
+      onItem: (item) => feedItem(a, item),
       onCompact: () => contextCut(a.target, "compact"),
       onStatsLine: (l) => recordStatsLine(sessionId, target, l),
       detailUrlFor,
@@ -1305,7 +1365,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   };
 
   const { isClearCommand, mtimeOf, listJsonls, noteClearInject, jsonlIsPostClearChild, forkOf, migrateAttachment, startMigrationWatcher, armSilentForkRebind, paneDriftTimer } = createRebind(table, {
-    ...deps, isOwnInject, isOwnAssistantSend, markCut, startSubagentsFor, onItem, detailUrlFor, sidsClaimedByOthers,
+    ...deps, isOwnInject, isOwnAssistantSend, markCut, startSubagentsFor, onItem: feedItem, detailUrlFor, sidsClaimedByOthers,
     contextCut: (target, cut) => contextCut(target, cut), // 定义在后面 (S12), 这里只能惰性取
   });
 
@@ -1359,7 +1419,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   const onContextCut = (fn: (target: string, cut: "clear" | "compact") => void): void => { afterCut = fn; };
   const contextCut = (target: string, cut: "clear" | "compact"): void => {
     log.info({ target, cut }, "context cut");
-    try { afterCut(target, cut); } catch (e) { log.warn({ target, cut, err: (e as Error).message }, "onContextCut hook threw"); }
+    events.emit({ kind: "context-cut", target, cut });
   };
   /** 这一条注入该带的前置宪章: 挂了 charterPending 且不是斜杠命令才有 —— preamble
    *  会把命令顶得不再是命令, 宪章留到下一条非命令消息。 */
@@ -1543,7 +1603,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       }
     }
     if (!opts?.silent) pushProjectInfo(target, createdAck(target));
-    afterSpawn();
+    events.emit({ kind: "spawned" });
     return { ok: true, sessionId: r.sessionId, cwd: r.cwd, model: r.model, modelWarning: r.modelWarning, effort: r.effort };
   };
   /** 整段出生都记在 birthInFlight 上: 期间没有绑定, 但这不等于 gone (见那里的注释)。 */
@@ -1725,16 +1785,13 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       spawned.justSpawned = true;
       // 开场白早在 attach 之前就落进分叉文件了 (tail 从 EOF 起, 读不到那一行): 第一轮懒建时
       // 才认得出它是谁派的活。印章赶在 tail 第一次 drain 之前盖上。
-      if (args.bootstrapFrom) {
-        spawned.pendingFrom = { from: args.bootstrapFrom.from, at: Date.now() };
-        spawned.pendingBriefQuery = args.bootstrapFrom.query;
-      }
+      if (args.bootstrapFrom) turns.bootstrap(spawned, args.bootstrapFrom.from, args.bootstrapFrom.query);
       // 开场白不是谁在群里问的: 带活的是私聊派活, 不带的是守护进程让它自报家门 —— 都只进 rolepage。
-      spawned.pendingChannel = { channel: "", at: Date.now() };
+      turns.stampChannel(spawned, "");
     }
     noticeExternalImports(spawned, args.target, r.blocked);
     lg.info({ parent: args.parent, sessionId: fork.sessionId }, "clone: forked");
-    afterSpawn();
+    events.emit({ kind: "spawned" });
     return { ok: true, sessionId: fork.sessionId, cwd: r.cwd, inherited: true, model: r.model, modelWarning: r.modelWarning, effort: r.effort };
   };
   /** 分叉到 attach 之间同样是出生窗口 (store 里还没有这个 target 的绑定)。 */
@@ -1743,11 +1800,11 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     try { return await cloneSessionOnce(args); } finally { endBirth(args.target); }
   };
 
-  const { sessionInfo, getCwd, knownCwd, setPendingCwd, downPane, allTargets, chatTargets, resolvePeerTag, chatRoster, paneOf, jsonlOf, paneSnapshot, putDownPane, inputSessionInfo, isBusy, idleVerdict, hanging, parkedNow, inFlightNow, idleNow, paneAliveFor, untilIdle, lastText, replySince, replyToPeerSince, paneLiveOf, paneState, isOpenBubbleQuote, peers, foreignPeers, worldPeers, peekTurns } = createStatus(table, { ...deps, detach, tmuxPaneAlive, paneUsable, expandedDefaultCwd, chatCwdFallback });
+  const { sessionInfo, getCwd, knownCwd, setPendingCwd, downPane, allTargets, chatTargets, resolvePeerTag, chatRoster, paneOf, jsonlOf, paneSnapshot, putDownPane, inputSessionInfo, isBusy, idleVerdict, hanging, parkedNow, inFlightNow, idleNow, paneAliveFor, untilIdle, lastText, replySince, replyToPeerSince, paneLiveOf, paneState, isOpenBubbleQuote, peers, foreignPeers, worldPeers, peekTurns } = createStatus(table, { ...deps, detach, tmuxPaneAlive, paneUsable, expandedDefaultCwd, chatCwdFallback, openBubbleProgress: presenter.openBubbleProgress });
 
   const { onHookReviewAction, shutdown: shutdownNativePrompts } = createNativePrompts(table, {
     ...deps,
-    transportOf, cards, roomOfPrincipal, sendMd, withLinkedTag, sendStandalone, cliOf, tmuxPaneAlive,
+    transportOf, cards, roomOfPrincipal, sendMd, withLinkedTag, sendStandalone, cliOf, channelOf: turns.channel, tmuxPaneAlive,
   });
 
   const { verifyClearContext, verifyClearInput, nativeClearSupport, processIdentity, clearContext } = createClear(table, {
@@ -1987,8 +2044,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       const pre = charterPrefixOf(a, text);
       let full = pre + text + renderTail(envelope);
       const beforeInput = (): void => {
-        a.pendingFromCli = false;
-        a.turnFromChat = true;
+        turns.markInjected(a);
         touch(target);
         rememberInject(full);
         pushSeal(a, { eventId: parseEnvelope(full)?.eventId, keys: sealKeys(full), at: Date.now(), query: text, from: opts?.from, speaker: opts?.speaker, channel: opts?.channel, fresh: idleVerdict(target) === true });
@@ -2027,7 +2083,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       if (opts?.guard && !opts.guard()) return { ok: false, reason: "interrupt authority changed" };
       const a = byTarget.get(target);
       if (!a) return { ok: false, reason: "no mirror attached for target" };
-      const interruptedEvent = a.activeEventId;
+      const interruptedEvent = turns.activeEventId(a);
       const interruptedPane = a.tmuxPane;
       // `/stop` (teardown: true) must work when tmux itself is the problem, so
       // the order is: local state first, pane second. The old implementation
@@ -2053,10 +2109,10 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       } else if (!(await tmuxPaneAlive(a.tmuxPane))) {
         escReason = "tmux pane no longer alive";
       } else {
-        if (byTarget.get(target) !== a || a.tmuxPane !== interruptedPane || a.activeEventId !== interruptedEvent || (opts?.guard && !opts.guard()))
+        if (byTarget.get(target) !== a || a.tmuxPane !== interruptedPane || turns.activeEventId(a) !== interruptedEvent || (opts?.guard && !opts.guard()))
           return { ok: false, reason: "turn changed during interrupt probe; Escape withheld" };
         const r = await withPaneInput(interruptedPane, async (live) => {
-          if (!live() || a.activeEventId !== interruptedEvent || a.tmuxPane !== interruptedPane || (opts?.guard && !opts.guard()))
+          if (!live() || turns.activeEventId(a) !== interruptedEvent || a.tmuxPane !== interruptedPane || (opts?.guard && !opts.guard()))
             return { ok: false, stderr: "turn changed before Escape", stdout: "", code: 1 };
           return runTmux(["send-keys", "-t", interruptedPane, "Escape"]);
         });
@@ -2218,15 +2274,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       bySessionId.clear();
       byTarget.clear();
     },
-    currentAsker: (target) => {
-      const a = byTarget.get(target);
-      if (a?.convFrom) return a.convFrom.asker;
-      return a?.speaker ? { who: a.speaker, chat: a.channel ?? baseOfKey(target) } : undefined;
-    },
-    currentChannel: (target) => {
-      const a = byTarget.get(target);
-      return a?.channel ?? baseOfKey(target);
-    },
+    currentAsker: (target) => turns.currentAsker(byTarget.get(target), target),
+    currentChannel: (target) => turns.currentChannel(byTarget.get(target), target),
     dispatch: async ({ principal, text, images, frame, streamId, handle, channel, speaker, eventId, guard, onSubmitted }) => {
       // 这句人话说在哪个 room、用哪个入站句柄开占位 / 回话 (句柄缺省由帧现推)。
       const inRoom = roomOfPrincipal(channel ?? principal);
@@ -2253,7 +2302,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       }
       // 频道印章要早于任何开 turn 的路径 (startBriefTurn 同步消费)。
       // brief 模式下频道随这一句的印章走 (startBriefTurn); 其余路径仍是开 turn 时消费的格子。
-      if (!cfg.wrc.mirror.brief || isClearCommand(text)) a.pendingChannel = { channel: channel ?? baseOfKey(principal), speaker, at: Date.now() };
+      if (!cfg.wrc.mirror.brief || isClearCommand(text)) turns.stampChannel(a, channel ?? baseOfKey(principal), speaker);
       // Finalize prior live stream (if any) so this new turn renders into its
       // own message bubble. Then open a fresh stream tied to the new frame and
       // ack immediately so WeCom doesn't time out while inject queues.
@@ -2307,7 +2356,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       // 才走 standalone, 空缓冲一个字都不写 —— 不再整体另发 standalone。旧 frame
       // 就此作废; 用户之后点旧审批卡, terminateLiveStream 找不到 outbound 槽位会
       // 优雅 no-op。
-      if (a.softEnd) { clearTimeout(a.softEnd); a.softEnd = undefined; }
+      cancelSoftEnd(a);
       if (a.outbound) {
         if (a.outbound.kind === "deferred") {
           exitDeferredAsFinalStream(a);
@@ -2341,7 +2390,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
           log.warn({ sessionId: a.sessionId, err: (e as Error).message }, "stream initial ack failed");
         }
       }
-      if (!brief) a.activeEventId = eventId;
+      if (!brief) turns.setActiveEventId(a, eventId);
       if (brief) {
         // 挂 loading 气泡并起新 turn —— 上一 turn 若还在跑, startBriefTurn 内部
         // 会立刻把它收掉 (对话边界策略), 本轮直接成为活跃 turn。
@@ -2413,7 +2462,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
           log.warn({ target: a.target, sessionId: sid, myGen, gen: a.injectGen }, "inject aborted — superseded by /stop or watchdog");
           return;
         }
-        if (!brief) pushSeal(a, { eventId: a.activeEventId, keys: sealKeys(effText), at: Date.now(), query: effText, channel: channel ?? baseOfKey(principal), speaker, fresh: true });
+        if (!brief) pushSeal(a, { eventId: turns.activeEventId(a), keys: sealKeys(effText), at: Date.now(), query: effText, channel: channel ?? baseOfKey(principal), speaker, fresh: true });
         touch(a.target);
         rememberInject(effText);
         // 首条注入带上宪章 preamble (印章/去重/轮次问话都记纯正文 —— cleanUserText

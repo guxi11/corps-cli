@@ -1,20 +1,94 @@
-import { turnOpening } from "../../turn-opening.js";
 import type { WsFrameHeaders } from "@wecom/aibot-node-sdk";
 import type { ReplyHandle, Transport } from "../../../shared/transport.js";
 import { sleep } from "../../../shared/std.js";
 import { backendForPath, type CliBackendName } from "../../../shared/cli-backends.js";
 import { replAskqInput } from "../../../shared/repl-script.js";
 import { runTmux } from "../../spawn-tmux.js";
-import { startSubagentWatch, type SubagentItem } from "../../subagent-tail.js";
-import { getDetail, recordTool, recordMark, recordTurnStart, recordTurnQuery, recordTurnInject, recordTurnItem, recordTurnUsage, recordTurnClose, recordCloseOpenTurns, lastChannelOf, openTurnsOf, markTurnTextFinal } from "../../detail.js";
-import type { CtxCut, TurnFrom } from "../../detail.js";
-import { baseOfKey, stripSigil, chatHead, headed } from "../../../shared/session-label.js";
-import { lastUserTurn } from "../../peers.js";
-import { stripPrincipalPrefix, cleanUserText, isBackgroundAgentCall, agentCallLabel, textSimilarity, type RenderItem, safeForMarkdown, renderToolInputCompact } from "../transcript.js";
-import { toolUseSig, RECENT_SIGS_MAX, confirmAskqSubmit } from "../pane-io.js";
+import { startSubagentWatch, type SubagentItem, type SubagentWatchHandle } from "../../subagent-tail.js";
+import { getDetail, recordTool, recordMark, recordTurnStart, recordTurnItem, recordTurnUsage, recordTurnClose, recordCloseOpenTurns, markTurnTextFinal } from "../../detail.js";
+import type { CtxCut } from "../../detail.js";
+import { baseOfKey, chatHead, headed } from "../../../shared/session-label.js";
+import { isBackgroundAgentCall, agentCallLabel, textSimilarity, type RenderItem, safeForMarkdown, renderToolInputCompact } from "../transcript.js";
+import { confirmAskqSubmit } from "../pane-io.js";
+import { cliOf, sealKeys, type Turns, type TurnHost } from "../turns.js";
+import type { SessionEvents, SessionObserver } from "../events.js";
 import type { MirrorDeps, BriefBubble, QueuedTurn, Seal, ActiveStream, AttachState } from "../types.js";
 import type { InjectArgs, InjectResult } from "../pane-io.js";
 import type { CardPort } from "../../card-port.js";
+
+/** 呈现状态 (旧 `AttachState` 的 21 个字段, 语义与注释原样搬来): 本轮的气泡 / CoT / 软收口 / 子 agent / goal / 终稿判重。
+ *  只有本模块持有 (见 `createBriefPresenter` 里的 `bs`); 门面与别的会话模块经 presenter 的方法问 / 写。 */
+export interface BriefState {
+  /** Brief 模式当前 turn 的 id (由 newTurnId 生成)。空 = 没有活跃 turn。
+   *  brief 模式下所有 tool_use / tool_result / 中间 text 只写入 detail store,
+   *  不发气泡; final text / turn_end 触发关闭 + finish 消息。 */
+  briefTurnId?: string;
+  /** Brief turn 的 loading 气泡 —— 起始以 "…" (finish=false) 挂住不关闭。turn 收口
+   *  时才定最终内容: 无工具→直接把结论写进这个气泡; 有工具→写详情链接 (结论另发
+   *  standalone)。hardTimer 兜底 WeCom ~6min stream 窗口, 到点强制收口。 */
+  briefBubble?: BriefBubble;
+  /** 本 turn 是否出现过工具调用 / 非 final 文本 —— 决定 skill_output 是当答案写进气泡
+   *  还是当中间反馈独立发。详情链接本身与它无关: 气泡从 ack 起就带着链接。 */
+  briefHadTool?: boolean;
+  /** 本 turn 由 slash 命令 (/context…) 触发 —— 其 skill_output 即答案, 写进气泡而非 standalone。 */
+  briefIsSlash?: boolean;
+  /** 本 turn 的结论是否已经落地 (写进气泡或发了 standalone), 防止软收口重复推送。 */
+  briefConcluded?: boolean;
+  /** 本 turn 最近一条 assistant text。软收口没有"终句"标记, 收口时拿它当结论。 */
+  briefLastText?: string;
+  /** brief 气泡的 CoT 进度 —— 最新一条 thinking / 工具调用, 已压成单行。只在正文落地前
+   *  覆盖气泡: 结论一到, 气泡被 `链接 正文` 整条替换掉, 进度不会残留在最终气泡里。 */
+  cotText?: string;
+  /** brief 气泡 CoT 进度的 tool 槽 —— 最新一条 tool_use 单行。展示优先级低于 cotText:
+   *  flush 先取 cotText (assistant text/thinking), 没有新 text 才落它。 */
+  cotTool?: string;
+  /** CoT 进度的节流计时器 —— 每次刷新都是整条内容重发, 高频 thinking 不能 1:1 打上去。 */
+  cotTimer?: NodeJS.Timeout;
+  /** 最近一条已发上气泡的 CoT 进度行。cotText 是"待发"; 引用比对要看"已发" ——
+   *  用户引用的是屏幕上定格的那行, 而非节流窗口里积压的下一条。 */
+  cotLastSent?: string;
+  /** 软收口的静默期计时器 —— 父 agent 自己的新产出到达即撤销 (见 SOFT_END_CANCELLERS)。 */
+  softEnd?: NodeJS.Timeout;
+  /** 欠着一次软收口: 最后一条 assistant 消息自称"写完了", 但还没确认这一轮结束。
+   *  与 softEnd 分开记, 因为计时器会被各种**非父侧发言**的 item (tool_result /
+   *  完成通知 / 平台注入的 user 行) 撤掉重排 —— 欠账不能跟着一起被抹掉, 否则
+   *  子agent 一返回, 独白就永远等不到收口 (CLI 侧 turn 没有 hardTimer 兜底)。 */
+  softOwed?: boolean;
+  /** 上一次软收口尝试因账上有未返回的派发而被推迟。只有它为真时才用宽限窗口重排,
+   *  普通一轮仍是 softTurnEndMsFor 的静默期。 */
+  softDeferred?: boolean;
+  /** 最近一次真正投递出去的终稿正文 + 它所属的轮次/时刻。 */
+  lastConcludedBody?: string;
+  lastConcludedEpoch?: number;
+  lastConcludedAt?: number;
+  /** Subagent (Task/Agent 工具) 转录观察器 — tail `<sid>/subagents/agent-*.jsonl`,
+   *  把子 agent 的执行过程记成带 agent 标记的 turn (chat detail 内联展示) 并驱动
+   *  brief 气泡的实时进度行。随 attach/migrate 创建, detach/migrate 时停掉。 */
+  subagentWatch?: SubagentWatchHandle;
+  /** 本 attachment 已见的 subagent run。key = agentId (文件名去前缀)。 */
+  subagents?: Map<string, { turnId: string; label: string; closed: boolean }>;
+  /** 最近的 Task/Agent 工具调用入参 (prompt/type/description), 用于给 subagent
+   *  turn 归属类型 — codebuddy 的 agent 文件没有 meta.json, 只能从父侧匹配。 */
+  agentCalls?: Array<{ prompt: string; type?: string; description?: string; at: number }>;
+  /** 父转录里已派发、尚未确认结束的 Agent/Task 调用 —— callId → 派发记录。软收口
+   *  (fireSoftTurnEnd) 期间非空 = 有子agent 调用中, 不得把上一段文本当 final 正文收口。
+   *
+   *  结束信号按前台/后台分流 —— 这是本账本唯一的要害:
+   *   • 前台 (默认): function_call_result 落回父转录 = 控制权回到主会话。codebuddy
+   *     子转录文件没有结束标记, 这是唯一硬信号。
+   *   • 后台 (run_in_background): result 是 spawn 句柄, 派发后 ~300ms 就回, 它**不是**
+   *     结束信号。真正的结束是平台随后注入的完成通知 (skill_output.agentDone), 或
+   *     OPEN_AGENT_TTL_MS 到期兜底。按 result 销账会让 guard 在它唯一被设计来防的
+   *     场景里 100% 失效 —— 派发后的独白被当成终稿投出去。 */
+  openAgents?: Map<string, { at: number; background: boolean; label: string; turnId?: string }>;
+  /** True while a `/goal` is active (session-scoped Stop hook self-driving the
+   *  model). Goal runs never emit a terminal stop_reason, so brief-mode's
+   *  turn_end-gated flush would swallow the whole run into the turn store while
+   *  WeCom stays silent. While set, onItem streams assistant text as progress
+   *  standalone and drops per-tool bubbles (kept in the detail store). Set on the
+   *  goal marker, cleared on the completing turn's turn_end. */
+  goalActive?: boolean;
+}
 
 /** 门面交进来的口子: 非 brief 出站 (S2/S3, 归步骤 6) 与几个晚于本模块声明的读口 —— 本模块只调用, 不拥有。 */
 export interface BriefDeps extends MirrorDeps {
@@ -38,13 +112,25 @@ export interface BriefDeps extends MirrorDeps {
   handleDeferredItem: (a: AttachState, item: RenderItem) => void;
   tmuxPaneAlive: (paneId: string) => Promise<boolean>;
   idleVerdict: (target: string) => boolean | undefined;
+  /** 轮归属 (印章 / 频道 / 出处 / event id): 本模块只经它的方法问 / 写, 不碰那些字段。 */
+  turns: Turns;
+  /** 会话事件总线: 一轮真的结束时发 `turn-end` (在 `item` 派发里嵌套, 同步、原地)。 */
+  events: SessionEvents;
+  /** 把一个 promise 链进 `a.standalonePending` (非 brief 车道的 FIFO, 步骤 6 之前仍归门面): `a.standalonePending` 会被重新赋值, 所以交访问器、不交值。 */
+  chainStandalone: (a: AttachState, p: Promise<void>) => void;
 }
 
 /** brief 呈现 (S4–S7, E 段): 占位气泡 / CoT 进度 / turn 收口 / 印章认领 / 软收口 / 子 agent / goal, 以及 `onItem` 总分发。
  *  步骤 4a 是纯搬家: 函数体与原闭包逐字相同, 仍直接读写 `AttachState` (拆状态、换事件是 4b)。`onItem` 里的先后次序本身是语义, 不得重排。 */
 export const createBriefPresenter = (deps: BriefDeps) => {
   const { cfg, log } = deps;
-  const identity = deps.identity;
+  const { turns, events, chainStandalone } = deps;
+  const states = new WeakMap<AttachState, BriefState>();
+  const bs = (a: AttachState): BriefState => {
+    let b = states.get(a);
+    if (!b) { b = {}; states.set(a, b); }
+    return b;
+  };
   const { hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow } = deps.approvalFlows;
   const { inject, transportOf, cards, placeholderWindowOf, touch, STILL_WORKING, newTurnId, scheduleFlush, finalizeStream, openStream, chatTurnUrl, withLinkedTag, sendStandalone, sendRaw, enqueueStandalone, recordToolEntry, sendStandaloneNow, handleDeferredItem, tmuxPaneAlive, idleVerdict } = deps;
   /** 软收口静默期。后端只能说"这条消息写完了"(codebuddy) 时, 等这么久没有新 item
@@ -78,7 +164,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
     // 没有占位窗口 (传输不开占位) = 没有要到点收的气泡。
     if (placeholderWindowOf(b.room) > 0) b.hardTimer = setTimeout(() => {
       if (b.owner !== owner) return;
-      const live = a.briefBubble === b && !a.briefConcluded;
+      const live = bs(a).briefBubble === b && !bs(a).briefConcluded;
       const rest = live ? STILL_WORKING : "";
       void finishBubble(a, b, briefLine(a, turnId, rest), true);
     }, Math.max(0, (b.expires ?? Date.now()) - Date.now()));
@@ -125,27 +211,27 @@ export const createBriefPresenter = (deps: BriefDeps) => {
     calls.map((c) => `${c.name} ${renderToolInputCompact(c.input, 60)}`.trim()).join(" / ");
 
   const clearCot = (a: AttachState): void => {
-    if (a.cotTimer) { clearTimeout(a.cotTimer); a.cotTimer = undefined; }
-    a.cotText = undefined;
-    a.cotTool = undefined;
+    if (bs(a).cotTimer) { clearTimeout(bs(a).cotTimer); bs(a).cotTimer = undefined; }
+    bs(a).cotText = undefined;
+    bs(a).cotTool = undefined;
   };
 
   /** 回执轮的 CoT 静默判定已随事件表退役 (room 模型): CoT 进度一律允许推进。 */
   const flushCot = async (a: AttachState): Promise<void> => {
-    a.cotTimer = undefined;
+    bs(a).cotTimer = undefined;
     // P7-S2 严格群: CoT 进度行不出站, 占位保持「…」。
     // 展示选取: assistant text (含 thinking) 优先; 没有新 text 时才落最新 tool_use。
-    const text = a.cotText ?? a.cotTool;
-    a.cotText = undefined;
-    a.cotTool = undefined;
-    const b = a.briefBubble;
-    const turnId = a.briefTurnId;
+    const text = bs(a).cotText ?? bs(a).cotTool;
+    bs(a).cotText = undefined;
+    bs(a).cotTool = undefined;
+    const b = bs(a).briefBubble;
+    const turnId = bs(a).briefTurnId;
     // 收口后这一路全部失效: 气泡要么已 done, 要么 turn 已经换人/清空。
-    if (!text || !b || b.done || !turnId || a.briefConcluded) return;
-    a.cotLastSent = text;
+    if (!text || !b || b.done || !turnId || bs(a).briefConcluded) return;
+    bs(a).cotLastSent = text;
     try {
       await (b.pending = (b.pending ?? Promise.resolve()).catch(() => undefined).then(async () => {
-        if (b.done || a.briefBubble !== b || a.briefTurnId !== turnId) return;
+        if (b.done || bs(a).briefBubble !== b || bs(a).briefTurnId !== turnId) return;
         // 非终态刷新 (进度行): 传输没有 update / 气泡没开成 = 静默跳过, 不影响收口。
         if (b.handle) await transportOf(b.room)?.placeholder?.update?.(b.handle, briefLine(a, turnId, text));
       }));
@@ -156,25 +242,25 @@ export const createBriefPresenter = (deps: BriefDeps) => {
 
   /** 推进气泡里的 CoT 进度。节流窗口内到达的多条只留最后一条 —— 进度永远只展示"最新"。 */
   const updateBriefProgress = (a: AttachState, raw: string): void => {
-    const b = a.briefBubble;
-    if (!b || b.done || a.briefConcluded) return;
+    const b = bs(a).briefBubble;
+    if (!b || b.done || bs(a).briefConcluded) return;
     const line = cotLine(raw);
     if (!line) return;
-    a.cotText = line;
-    if (a.cotTimer) return;
-    a.cotTimer = setTimeout(() => void flushCot(a), COT_FLUSH_MS);
+    bs(a).cotText = line;
+    if (bs(a).cotTimer) return;
+    bs(a).cotTimer = setTimeout(() => void flushCot(a), COT_FLUSH_MS);
   };
 
   /** tool_use 进度进 tool 槽 (不顶掉待发的 assistant text): flush 时 text 优先,
    *  只有没有新 text 的窗口才把最新 tool 行刷上气泡。节流与 text 共用一个计时器。 */
   const updateBriefToolProgress = (a: AttachState, raw: string): void => {
-    const b = a.briefBubble;
-    if (!b || b.done || a.briefConcluded) return;
+    const b = bs(a).briefBubble;
+    if (!b || b.done || bs(a).briefConcluded) return;
     const line = cotLine(raw);
     if (!line) return;
-    a.cotTool = line;
-    if (a.cotTimer) return;
-    a.cotTimer = setTimeout(() => void flushCot(a), COT_FLUSH_MS);
+    bs(a).cotTool = line;
+    if (bs(a).cotTimer) return;
+    bs(a).cotTimer = setTimeout(() => void flushCot(a), COT_FLUSH_MS);
   };
 
   // 链接落到 chat 视图: 默认选中本 turn 所属的 #tag, 贴底显示整条会话。turnId 依旧
@@ -191,7 +277,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
     const owner = b.owner;
     b.done = true;
     clearTimeout(b.hardTimer);
-    if (a.briefBubble === b) a.briefBubble = undefined;
+    if (bs(a).briefBubble === b) bs(a).briefBubble = undefined;
     // 气泡要定稿了 —— 排队中的 CoT 进度必须撤掉, 否则它会把 `链接 正文` 覆盖回进度行。
     clearCot(a);
     const p = (async () => {
@@ -209,21 +295,21 @@ export const createBriefPresenter = (deps: BriefDeps) => {
       }
     })();
     // 链入 standalonePending, 后续 sendStandalone/sendRaw 自然等 finish 完成。
-    a.standalonePending = a.standalonePending.then(() => p).catch(() => undefined);
+    chainStandalone(a, p);
     return p;
   };
 
-  const finishBriefBubble = (a: AttachState, content: string, raw = false): Promise<void> => finishBubble(a, a.briefBubble, content, raw);
+  const finishBriefBubble = (a: AttachState, content: string, raw = false): Promise<void> => finishBubble(a, bs(a).briefBubble, content, raw);
 
   // 让一个已建好记录的 turn 成为活跃 turn。turn 级状态在这里统一归零 —— 唯一入口。
   const openBriefTurn = (a: AttachState, q: QueuedTurn): void => {
-    a.briefTurnId = q.turnId;
-    a.briefBubble = q.bubble;
-    a.briefIsSlash = q.isSlash;
-    a.briefHadTool = false;
-    a.briefConcluded = false;
-    a.briefLastText = undefined;
-    a.cotLastSent = undefined;
+    bs(a).briefTurnId = q.turnId;
+    bs(a).briefBubble = q.bubble;
+    bs(a).briefIsSlash = q.isSlash;
+    bs(a).briefHadTool = false;
+    bs(a).briefConcluded = false;
+    bs(a).briefLastText = undefined;
+    bs(a).cotLastSent = undefined;
     clearCot(a); // turn 级状态 —— 进度行跟着气泡走, 不能跨 turn 残留
     log.info({ sessionId: a.sessionId, turnId: q.turnId, isSlash: q.isSlash }, "brief: turn started");
   };
@@ -237,172 +323,10 @@ export const createBriefPresenter = (deps: BriefDeps) => {
     log.info({ target, sessionId, cut }, "detail: context cut marked");
   };
 
-  const PENDING_FROM_TTL_MS = 5 * 60_000;
-  /** 同上, 出处那一枚印章。 */
-  const consumeFrom = (a: AttachState): TurnFrom | undefined => {
-    const p = a.pendingFrom;
-    a.pendingFrom = undefined;
-    return p && Date.now() - p.at <= PENDING_FROM_TTL_MS ? p.from : undefined;
-  };
-
-  /** 公开派活的那个同伴 —— 回复的头要标给它 (见 AttachState.replyTo)。 */
-  const publicPeer = (from: TurnFrom | undefined): string | undefined =>
-    from?.kind === "peer" && from.public ? from.from : undefined;
-
-  /** reload 后 tail 从 EOF 接上: 正在跑的这一轮的开头那句已在身后, 它的印章随旧进程没了。
-   *  那句话自己带着出处 —— 信封 (定时任务 / 老转录), 或 room 唤醒头 + 触发行 (见 turn-opening.ts); 都读不出 = undefined。 */
-  const openingOf = (a: AttachState): { channel: string; speaker?: string; from?: TurnFrom; query: string } | undefined => {
-    const t = a.jsonlPath ? lastUserTurn(a.jsonlPath, a.openingOffset) : undefined;
-    a.activeEventId = t?.env?.eventId;
-    return turnOpening(t, baseOfKey(a.target), (name) => identity.targetOfName(stripSigil(name)), deps.roomOfHash);
-  };
-
-  /** 频道印章: 有新印章就换频道; 没有则 `reset` (CLI 手敲 / 人从聊天发起) 回到
-   *  home, 其余续写 (收口后的补写) 沿用上一轮。`from` = 本轮的出处, 答给谁跟着频道走。
-   *  返回 reload 后从 transcript 读回的开头那句 (见 openingOf), 没读到 = undefined。 */
-  const consumeChannel = (a: AttachState, reset: boolean, from: TurnFrom | undefined): string | undefined => {
-    const p = a.pendingChannel;
-    a.pendingChannel = undefined;
-    const seeded = a.channelSeeded;
-    a.channelSeeded = true;
-    if (p && Date.now() - p.at <= PENDING_FROM_TTL_MS) {
-      a.channel = p.channel === baseOfKey(a.target) ? undefined : p.channel;
-      a.speaker = p.speaker;
-      a.replyTo = publicPeer(from);
-      a.convFrom = from;
-    } else if (reset) {
-      a.channel = undefined;
-      a.speaker = undefined;
-      a.replyTo = undefined;
-      a.convFrom = undefined;
-    } else if (from) {
-      a.convFrom = from;
-    } else if (!seeded) {
-      // reload 后的第一轮续写: 内存里的频道随进程没了, 缺省 = home 会把一段私聊的
-      // 后续记成群里公开说的 (rolepage 上私聊窗口从此不再更新), 私聊的终句还会推进群。
-      // 先信这一轮开头那句自带的信封; 没有 (人在 home / CLI 里说的) 才接回最近一轮的印章 ——
-      // 刚出生的克隆没有「最近一轮」, 只能靠信封。
-      const opening = openingOf(a);
-      const last = opening ?? lastChannelOf(a.target);
-      if (last) {
-        a.channel = last.channel === baseOfKey(a.target) ? undefined : last.channel;
-        a.speaker = last.speaker;
-        a.replyTo = publicPeer(last.from);
-        a.convFrom = last.from;
-      }
-      return opening?.query;
-    }
-    // 私聊派来的活 (不是回执) 这一轮必是私聊, 不论印章带没带频道: 进群的只能是人问的事的
-    // 交代与显式公开。带 task 的 fork 克隆就只有出处、没有频道印章, 退回 home 就把私聊派的活答进了群。
-    if (from?.kind === "peer" && !from.public && !from.receipt && !from.transferred) {
-      a.channel = "";
-      a.speaker = undefined;
-      a.replyTo = undefined;
-    }
-    return undefined;
-  };
-  /** 本轮落 turn 记录的频道字段。 */
-  const channelFields = (a: AttachState): { channel: string; speaker?: string; eventId?: string } =>
-    ({ channel: a.channel ?? baseOfKey(a.target), speaker: a.speaker, eventId: a.activeEventId });
-  /** 私聊轮: 回复只落 turn 记录。 */
-  const isPrivate = (a: AttachState): boolean => a.channel === "";
-  /** 本轮回复该推去的 chatId。 */
-  const replyChatId = (a: AttachState): string => stripPrincipalPrefix(a.channel || a.target);
-
-
-  // 详情页要按后端的名字称呼它 ("Claude 正在思考" / "CodeBuddy 正在思考") —— 后端
-  // 由 transcript 落盘路径唯一确定, 所以每次开 turn 时现算, 不必额外记在 AttachState 上。
-  const cliOf = (a: AttachState): CliBackendName | undefined =>
-    a.jsonlPath ? backendForPath(a.jsonlPath).name : undefined;
-
-  // ── 印章 (见 Seal) ──────────────────────────────────────────────
-  // 盖在行上而不是格子里: 注入时记下, 行在 transcript 里露面时认领。比回显去重的 60s 活得久 ——
-  // 排在长轮后面的那一行露面时早过了 60s, 认不出就会被当成人在 CLI 里敲的。
-  const SEAL_TTL_MS = 2 * 3600_000;
-  const sealKeys = (text: string): string[] => {
-    const t = cleanUserText(text);
-    if (!t.startsWith("/")) return t ? [t] : [];
-    const head = t.split(/\s+/, 1)[0] ?? t;
-    const args = t.slice(head.length).trim();
-    return [t, `\`${head}${args ? ` ${args}` : ""}\``];
-  };
-  const pushSeal = (a: AttachState, s: Seal): void => {
-    const now = Date.now();
-    a.seals = [...(a.seals ?? []).filter((x) => now - x.at <= SEAL_TTL_MS), s];
-  };
-  /** 露面的这一行认领它的印章, 先注入的先认。CLI 把排队的几句并成一行时, 包含在里面的都算
-   *  露过面, 出处取第一枚。认不出 = undefined。 */
-  const takeSeal = (a: AttachState, said: string, pick: (x: Seal) => boolean = () => true, eventId?: string): Seal | undefined => {
-    const t = said.trim();
-    const hit = (x: Seal): boolean => pick(x) && (eventId ? x.eventId === eventId : !x.eventId && x.keys.some((k) => k === t || (k.length >= 8 && t.includes(k))));
-    const seals = a.seals ?? [];
-    const hits = seals.filter(hit);
-    // CLI 把排队的几句并成一行, 这一轮只能有一个去向: 里面有私聊的那句就是私聊 —— 它的答复不能
-    // 跟着人的话进群; 没有才轮到人从聊天说的那句 (它的轮次与气泡早已建好)。
-    const first = hits.find((x) => x.channel === "") ?? hits.find((x) => !!x.turn) ?? hits[0];
-    if (!first) return undefined;
-    a.seals = seals.filter((x) => !hit(x));
-    hits.filter((x) => x !== first && x.turn && !x.activated).forEach((x) => mergedAway(a, x.turn!));
-    return first;
-  };
   /** 人那句被并进了一轮私聊: 它预建的气泡与轮次收口成一个链接 —— 答复不进群, 也不让气泡挂到超时。 */
   const mergedAway = (a: AttachState, q: QueuedTurn): void => {
     void finishBubble(a, q.bubble, briefLine(a, q.turnId, "（这句和一段私聊并成了一轮, 答复只在 rolepage）"), true);
     recordTurnClose(q.turnId);
-  };
-  /** 人在聊天里说的那一句接成活跃 turn: 收掉在跑的那一轮, 频道与发话人取它自己的印章。
-   *  `at` = 那一行落盘的时刻: 排队的那句从这一刻才开始被处理, 轮次的起点以它为准; 闲时当场接上就是投递那一刻。 */
-  const activateDispatch = (a: AttachState, s: Seal, at = s.at): void => {
-    const q = s.turn!;
-    if (a.briefTurnId && a.briefTurnId !== q.turnId) closeBriefTurn(a);
-    a.activeEventId = s.eventId;
-    s.activated = true;
-    a.queryEpoch = (a.queryEpoch ?? 0) + 1; // WeCom 侧的新一轮同样是 query 边界
-    a.turnFromChat = true;                  // 出处确凿: 这一轮有 frame, 群里就是它的主场
-    a.pendingFromCli = false;               // 人改从聊天里说话了, 之前那条 CLI 输入不再是出处
-    // 人说的这一轮没有同伴出处: 别的行认领了、还没开出轮的印章被这一句接管, 一并作废。
-    a.pendingFrom = undefined;
-    a.pendingBriefQuery = undefined;
-    a.pendingChannel = { channel: s.channel ?? baseOfKey(a.target), speaker: s.speaker, at: Date.now() };
-    consumeChannel(a, true, undefined);
-    recordTurnStart({ id: q.turnId, target: a.target, sessionId: a.sessionId, cli: cliOf(a), initialModel: a.model || undefined, initialEffort: a.effort || undefined, cwd: a.runningCwd || undefined, userQuery: s.query.trim() || undefined, createdAt: at, ...channelFields(a), ...(s.rawQuery?.trim() ? { rawQuery: s.rawQuery } : {}) });
-    openBriefTurn(a, q);
-  };
-  /** 一句插话记进它插进的那一轮: 出处、频道、发话人都取它自己的印章 (没写频道 = 在 home 里开口)。 */
-  const injectInto = (turnId: string, a: AttachState, s: Seal, ts: number): void =>
-    recordTurnInject(turnId, { ts, body: s.query.trim(), ...(s.from ? { from: s.from } : {}), channel: s.channel ?? baseOfKey(a.target), ...(s.speaker ? { speaker: s.speaker } : {}) });
-  /** `attachment.queued_command` 露面: 那句被正在跑的这一轮中途吃进去了。认领它的印章记成插话。
-   *  人从聊天里说的那句 (印章带预建的轮) 不在这里认: 它已有自己的轮次记录。认不出 (人在 CLI 里
-   *  忙时敲的) 不记 —— 说不清是谁、在哪个频道说的。 */
-  const interject = (a: AttachState, said: string, ts: number, eventId?: string): void => {
-    if (!a.briefTurnId) return;
-    const s = takeSeal(a, said, (x) => !x.turn, eventId);
-    if (s) injectInto(a.briefTurnId, a, s, ts);
-  };
-  /** 一行注入露面了: 把它的印章落成下一轮的出处 / 频道。返回认领到的印章。`ts` = 那一行落盘的时刻。 */
-  const bindLine = (a: AttachState, said: string, ts?: number, eventId?: string): Seal | undefined => {
-    const s = takeSeal(a, said, undefined, eventId);
-    if (!s) return undefined;
-    if (s.turn) {
-      if (!s.activated) activateDispatch(a, s, ts);
-      return s;
-    }
-    // 忙时贴进去、正在跑的那一轮还没出终句: 它是插进那一轮的话 (priority now), 那一轮的
-    // 回复仍归原来那一方, 这句记成那一轮的一条插话。闲时贴进去的、或上一轮已经说完的, 才是新一轮的开头。
-    if (a.briefTurnId && !a.briefConcluded && !s.fresh) { injectInto(a.briefTurnId, a, s, Date.now()); return s; }
-    if (a.briefTurnId) closeBriefTurn(a);
-    a.activeEventId = s.eventId;
-    const now = Date.now();
-    a.pendingFrom = s.from ? { from: s.from, at: now } : undefined;
-    // 没写频道的注入等同在 home 里开口: 印章就是全部出处, 不沿用上一轮的。
-    a.pendingChannel = { channel: s.channel ?? baseOfKey(a.target), speaker: s.speaker, at: now };
-    a.pendingBriefQuery = s.query;
-    a.pendingBriefAt = ts;
-    if (!briefMode(a)) {
-      consumeChannel(a, false, consumeFrom(a));
-      if (a.liveStream && !a.liveStream.closed) a.liveStream.dest = s.channel ?? baseOfKey(a.target);
-    }
-    return s;
   };
 
   const startBriefTurn = async (a: AttachState, inbound: ReplyHandle, room: string, isSlash = false, userQuery = "", channel?: string, speaker?: string, eventId?: string): Promise<void> => {
@@ -416,9 +340,9 @@ export const createBriefPresenter = (deps: BriefDeps) => {
     // 那一轮的回复不能流进这一句的气泡, 等它在 transcript 里露面再接 (bindLine)。turn 记录
     // 先建好, ack 里的链接点得开。斜杠命令的行未必露面, 当场接。
     const queued = !isSlash && idleVerdict(a.target) === false;
-    pushSeal(a, seal);
+    turns.pushSeal(a, seal);
     if (queued) recordTurnStart({ id: turnId, target: a.target, sessionId: a.sessionId, cli: cliOf(a), initialModel: a.model || undefined, initialEffort: a.effort || undefined, cwd: a.runningCwd || undefined, userQuery: userQuery.trim() || undefined, eventId, channel: channel ?? baseOfKey(a.target), speaker });
-    else activateDispatch(a, seal);
+    else turns.activateDispatch(a, seal);
     // Durable normal inputs arrive only after the preceding full turn; expired bubbles use the final outbox standalone path.
     // ack 即详情链接。URL 的三个入参 (turnId / target / host) 在收消息这一刻全部已知 ——
     // turnId 是本地生成的, 详情页记录也已在 recordTurnStart 建好, 所以不必等 CLI 产出,
@@ -437,28 +361,17 @@ export const createBriefPresenter = (deps: BriefDeps) => {
    *  另开一轮就把一件活切成几段、每段都带着开头那句。只在 transcript 最后那句问话正是它的问话时接回,
    *  频道与出处取它自己记下的; 对不上 (旧进程收口前就有了新问话) 照常开新的。 */
   const resumeOpenTurn = (a: AttachState): boolean => {
-    if (a.channelSeeded) return false;
-    const head = (t: string | undefined): string => (t ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
-    const opening = a.jsonlPath ? lastUserTurn(a.jsonlPath, a.openingOffset) : undefined;
-    const said = head(opening?.text);
-    const eventId = opening?.env?.eventId;
-    const r = openTurnsOf(a.target, a.sessionId).find((t) => eventId ? t.eventId === eventId : !!said && head(t.userQuery) === said);
-    a.activeEventId = eventId;
+    if (turns.seeded(a)) return false;
+    const r = turns.findOpenRecord(a);
     if (!r) return false;
-    a.channelSeeded = true;
-    a.pendingFrom = undefined;
-    a.pendingChannel = undefined;
-    a.channel = r.channel === undefined || r.channel === baseOfKey(a.target) ? undefined : r.channel;
-    a.speaker = r.speaker;
-    a.convFrom = r.from;
-    a.replyTo = publicPeer(r.from);
-    a.turnFromChat = a.turnFromChat ?? true;
-    a.briefTurnId = r.id;
-    a.briefBubble = undefined; // replyBubbles 已随事件表退役; 占位覆盖走 daemon 的 bubble-frames 表
-    a.briefIsSlash = false;
-    a.briefHadTool = r.items.some((it) => it.t === "tool_use");
-    a.briefConcluded = false;
-    a.briefLastText = undefined;
+    turns.adoptOpenRecord(a, r);
+    const b = bs(a);
+    b.briefTurnId = r.id;
+    b.briefBubble = undefined; // replyBubbles 已随事件表退役; 占位覆盖走 daemon 的 bubble-frames 表
+    b.briefIsSlash = false;
+    b.briefHadTool = r.items.some((it) => it.t === "tool_use");
+    b.briefConcluded = false;
+    b.briefLastText = undefined;
     log.info({ sessionId: a.sessionId, turnId: r.id }, "brief: turn resumed after reload");
     return true;
   };
@@ -468,31 +381,22 @@ export const createBriefPresenter = (deps: BriefDeps) => {
   // fallback standalone, 一轮工具密集的对话能在群里刷出几十条散装气泡。这里只推一条
   // 详情链接当入口, 其余全部收进 turn 页, 与 WeCom 侧发起的 turn 表现一致。
   const ensureBriefTurn = (a: AttachState): void => {
-    if (a.briefTurnId) return;
-    const query = a.pendingBriefQuery?.replace(/^> ?/gm, "").trim();
-    const at = a.pendingBriefAt;
-    a.pendingBriefQuery = undefined;
-    a.pendingBriefAt = undefined;
-    if (!query && a.pendingFromCli !== true && resumeOpenTurn(a)) return;
+    if (bs(a).briefTurnId) return;
+    const { query, at, cliLine } = turns.takePendingQuery(a);
+    if (!query && !cliLine && resumeOpenTurn(a)) return;
     const turnId = newTurnId();
-    // 出处继承: 有真人 CLI 输入行开头 → CLI 轮; 否则 (收口后的补写、peer 注入
-    // 开出的轮) 沿用上一轮 —— 那些续写属于同一场对话, 不该改变可见性。
-    const fromCli = a.pendingFromCli === true;
-    a.pendingFromCli = false;
-    a.turnFromChat = fromCli ? false : a.turnFromChat ?? true;
-    const fresh = consumeFrom(a);
-    const opened = consumeChannel(a, fromCli, fresh);
-    const from = fresh ?? a.convFrom;
-    recordTurnStart({ id: turnId, target: a.target, sessionId: a.sessionId, cli: cliOf(a), initialModel: a.model || undefined, initialEffort: a.effort || undefined, cwd: a.runningCwd || undefined, userQuery: query || opened || undefined, from, ...channelFields(a), ...(query && at ? { createdAt: at } : {}) });
-    a.briefTurnId = turnId;
-    a.briefBubble = undefined;
-    a.briefIsSlash = false;
-    a.briefHadTool = false;
-    a.briefConcluded = false;
-    a.briefLastText = undefined;
+    const { fromCli, opened, from } = turns.settleLazyTurn(a);
+    recordTurnStart({ id: turnId, target: a.target, sessionId: a.sessionId, cli: cliOf(a), initialModel: a.model || undefined, initialEffort: a.effort || undefined, cwd: a.runningCwd || undefined, userQuery: query || opened || undefined, from, ...turns.channelFields(a), ...(query && at ? { createdAt: at } : {}) });
+    const b = bs(a);
+    b.briefTurnId = turnId;
+    b.briefBubble = undefined;
+    b.briefIsSlash = false;
+    b.briefHadTool = false;
+    b.briefConcluded = false;
+    b.briefLastText = undefined;
     clearCot(a);
     // 详情链接不在这里单独发 — 本轮的每条 standalone 都由 withLinkedTag 自带
-    // (chatTurnUrl 读的正是 a.briefTurnId)。静默轮没有 standalone 可搭车, 那就
+    // (chatTurnUrl 读的正是 bs(a).briefTurnId)。静默轮没有 standalone 可搭车, 那就
     // 一条都不发: 群里只该出现有正文的消息, 纯入口提示是噪音。
     log.info({ sessionId: a.sessionId, turnId, fromCli }, "brief: turn started (CLI-side, no bubble)");
   };
@@ -500,8 +404,8 @@ export const createBriefPresenter = (deps: BriefDeps) => {
   // 本轮出现过工具调用 / tool_result / 非 final 文本 —— 只记状态: 详情链接从 ack 起
   // 就挂在气泡里, 无需再推一次。气泡仍然不关, 等正文到来后以 `链接 正文` 覆盖收口。
   const markBriefTool = (a: AttachState): void => {
-    if (!a.briefTurnId) return;
-    a.briefHadTool = true;
+    if (!bs(a).briefTurnId) return;
+    bs(a).briefHadTool = true;
   };
 
   // 本轮结论落地, 只生效一次:
@@ -517,29 +421,31 @@ export const createBriefPresenter = (deps: BriefDeps) => {
   // 下一条 text 就是 BRIEF_TURN_OPENER, 补开新 turn 再投一次。判据只能跨 turn:
   // 同一 query 轮次 (queryEpoch 未推进 = 中间没有真实用户输入) + 与上一份终稿高度
   // 近似 = 重复。气泡仍开的 turn 不在此列 —— 那是 WeCom 自己发起的一轮, 必须收口。
-  const isDuplicateConclusion = (a: AttachState, body: string): boolean =>
-    a.lastConcludedBody !== undefined
-    && a.lastConcludedEpoch === (a.queryEpoch ?? 0)
-    && Date.now() - (a.lastConcludedAt ?? 0) < DUP_CONCLUSION_WINDOW_MS
-    && (!a.briefBubble || a.briefBubble.done)
-    && textSimilarity(a.lastConcludedBody, body) >= DUP_CONCLUSION_RATIO;
+  const isDuplicateConclusion = (a: AttachState, body: string): boolean => {
+    const b = bs(a);
+    return b.lastConcludedBody !== undefined
+      && b.lastConcludedEpoch === turns.queryEpoch(a)
+      && Date.now() - (b.lastConcludedAt ?? 0) < DUP_CONCLUSION_WINDOW_MS
+      && (!b.briefBubble || b.briefBubble.done)
+      && textSimilarity(b.lastConcludedBody, body) >= DUP_CONCLUSION_RATIO;
+  };
 
   /** 终句落地 (契约 §5 F-1: 终句零语义)。只做三件事: 防重复终稿、记 turn store、
    *  推进收口标记。不出站、不关账、不写任何投递账 —— 群里的交付只有 room 的镜像
    *  (chat_reply / chat_say 触发), 终句本身谁也送不到。 */
   const concludeBriefTurn = (a: AttachState, body: string): void => {
-    const turnId = a.briefTurnId;
-    if (!turnId || a.briefConcluded) return;
+    const turnId = bs(a).briefTurnId;
+    if (!turnId || bs(a).briefConcluded) return;
     if (!body.trim()) return;
-    if (!a.activeEventId && isDuplicateConclusion(a, body)) {
-      a.briefConcluded = true; // 本轮已"定稿"
-      log.info({ sessionId: a.sessionId, turnId, epoch: a.queryEpoch ?? 0 }, "brief: duplicate conclusion suppressed");
+    if (!turns.activeEventId(a) && isDuplicateConclusion(a, body)) {
+      bs(a).briefConcluded = true; // 本轮已"定稿"
+      log.info({ sessionId: a.sessionId, turnId, epoch: turns.queryEpoch(a) }, "brief: duplicate conclusion suppressed");
       return;
     }
-    a.briefConcluded = true;
-    a.lastConcludedBody = body;
-    a.lastConcludedEpoch = a.queryEpoch ?? 0;
-    a.lastConcludedAt = Date.now();
+    bs(a).briefConcluded = true;
+    bs(a).lastConcludedBody = body;
+    bs(a).lastConcludedEpoch = turns.queryEpoch(a);
+    bs(a).lastConcludedAt = Date.now();
     clearCot(a);
     // 只保留当前 turn: 其余仍开着的 turn 记录是漏收的 close, 一并扫掉。
     recordCloseOpenTurns({ target: a.target, sessionId: a.sessionId, exceptIds: [turnId] });
@@ -551,31 +457,32 @@ export const createBriefPresenter = (deps: BriefDeps) => {
    *  没有正文 → 一个字都不写: finish=true 是整条覆盖, 空收口只会把 `链接 …`/CoT
    *  进度行覆盖成光秃秃的链接。气泡保持现有内容, 由 WeCom 6min 窗口自然到期。 */
   const closeBriefTurn = (a: AttachState): void => {
-    if (!a.briefTurnId) return;
-    concludeBriefTurn(a, a.briefLastText ?? "");
+    const b = bs(a);
+    if (!b.briefTurnId) return;
+    concludeBriefTurn(a, b.briefLastText ?? "");
     // recoverEventFinal 的补写搬到这里 (wiring C): 终句没记进 turn store 的场合
     // (软收口竞态把 final 标记漏了 / 落盘顺序) 就地补上 —— rolepage 的正文只有这一份,
     // 不依赖任何投递账。
     {
-      const rec = getDetail(a.briefTurnId);
-      if (rec?.kind === "turn" && (a.briefLastText ?? "").trim()
-        && !(markTurnTextFinal(a.briefTurnId, a.briefLastText!) || rec.items.some((x) => x.t === "text" && x.final)))
-        recordTurnItem(a.briefTurnId, { t: "text", final: true, body: a.briefLastText!, ts: Date.now() });
+      const rec = getDetail(b.briefTurnId);
+      if (rec?.kind === "turn" && (b.briefLastText ?? "").trim()
+        && !(markTurnTextFinal(b.briefTurnId, b.briefLastText!) || rec.items.some((x) => x.t === "text" && x.final)))
+        recordTurnItem(b.briefTurnId, { t: "text", final: true, body: b.briefLastText!, ts: Date.now() });
     }
-    recordTurnClose(a.briefTurnId);
-    log.info({ sessionId: a.sessionId, turnId: a.briefTurnId }, "brief: turn closed");
-    a.briefTurnId = undefined;
-    a.briefBubble = undefined;
-    a.briefHadTool = false;
-    a.briefIsSlash = false;
-    a.briefConcluded = false;
-    a.briefLastText = undefined;
+    recordTurnClose(b.briefTurnId);
+    log.info({ sessionId: a.sessionId, turnId: b.briefTurnId }, "brief: turn closed");
+    b.briefTurnId = undefined;
+    b.briefBubble = undefined;
+    b.briefHadTool = false;
+    b.briefIsSlash = false;
+    b.briefConcluded = false;
+    b.briefLastText = undefined;
     // 收口 = 欠账两清。前台派发的 result 不会再落回这一轮; 后台派发跨轮存活, 由完成
     // 通知 / TTL 销账 (voidTurnAgents)。挂着的软收口计时器一并撤掉 —— 它到点会去收
     // 「当前 turn」, 那时的当前 turn 已经是下一轮了。
-    if (a.softEnd) { clearTimeout(a.softEnd); a.softEnd = undefined; }
-    a.softOwed = false;
-    a.softDeferred = false;
+    if (b.softEnd) { clearTimeout(b.softEnd); b.softEnd = undefined; }
+    b.softOwed = false;
+    b.softDeferred = false;
     voidTurnAgents(a);
     closeSubagentTurns(a); // 父 turn 收口 = 它派出的 subagent 都已结束
     clearCot(a);
@@ -601,7 +508,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
     meta: { type?: string; description?: string },
   ): { type?: string; description?: string; label: string } | undefined => {
     if (meta.type || meta.description) return { ...meta, label: meta.type ?? meta.description!.slice(0, 24) };
-    const calls = a.agentCalls ?? [];
+    const calls = bs(a).agentCalls ?? [];
     const hit = calls.find((c) => c.prompt && (c.prompt === task || task.startsWith(c.prompt) || c.prompt.startsWith(task)));
     const m = hit ?? [...calls].reverse().find((c) => Date.now() - c.at < 10 * 60_000);
     if (!m) return undefined;
@@ -610,7 +517,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
   };
 
   const closeSubagentRun = (a: AttachState, agentId: string): void => {
-    const run = a.subagents?.get(agentId);
+    const run = bs(a).subagents?.get(agentId);
     if (!run || run.closed) return;
     run.closed = true;
     recordTurnClose(run.turnId);
@@ -620,12 +527,13 @@ export const createBriefPresenter = (deps: BriefDeps) => {
   // finalizeStream / detach / migrate) 时调用 — subagent 必然先于父 turn 结束,
   // 父都收了, 子的开着只会让页面永远「运行中」。
   const closeSubagentTurns = (a: AttachState): void => {
-    for (const id of a.subagents?.keys() ?? []) closeSubagentRun(a, id);
+    for (const id of bs(a).subagents?.keys() ?? []) closeSubagentRun(a, id);
   };
 
   const handleSubagentItem = (a: AttachState, agentId: string, item: SubagentItem): void => {
-    if (!a.subagents) a.subagents = new Map();
-    let run = a.subagents.get(agentId);
+    const b = bs(a);
+    if (!b.subagents) b.subagents = new Map();
+    let run = b.subagents.get(agentId);
     const now = Date.now();
     // 首个 item 懒建 turn — task 行建在开头 (userQuery=任务原文), EOF 起步的存量
     // agent 任何 item 都能建 (userQuery 缺省), 不丢过程。
@@ -635,7 +543,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
       const resolved = resolveSubagentMeta(a, task ?? "", meta);
       const turnId = newTurnId();
       run = { turnId, label: resolved?.label ?? "subagent", closed: false };
-      a.subagents.set(agentId, run);
+      b.subagents.set(agentId, run);
       recordTurnStart({
         id: turnId,
         target: a.target,
@@ -643,7 +551,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
         cli: cliOf(a),
         cwd: a.runningCwd || undefined,
         userQuery: task,
-        agent: { id: agentId, type: resolved?.type, description: resolved?.description, parentTurnId: a.briefTurnId },
+        agent: { id: agentId, type: resolved?.type, description: resolved?.description, parentTurnId: b.briefTurnId },
       });
       log.info({ agentId, turnId, label: run.label }, "subagent: turn started");
       if (item.kind === "task") return;
@@ -688,11 +596,11 @@ export const createBriefPresenter = (deps: BriefDeps) => {
   // (重新) 挂上 subagent watch — attach 与 migrateAttachment 共用; 会话轮换后
   // sessionId 变了, 旧 watch 的目录定位随之作废, 必须重建。
   const startSubagentsFor = (a: AttachState): void => {
-    a.subagentWatch?.stop();
+    bs(a).subagentWatch?.stop();
     closeSubagentTurns(a);
-    a.subagents = new Map();
-    a.openAgents = new Map(); // 新会话 (轮换/迁移) 从头跟踪未返回的 Agent/Task 派发
-    a.subagentWatch = startSubagentWatch({
+    bs(a).subagents = new Map();
+    bs(a).openAgents = new Map(); // 新会话 (轮换/迁移) 从头跟踪未返回的 Agent/Task 派发
+    bs(a).subagentWatch = startSubagentWatch({
       log: log.child({ sub: "subagents", sessionId: a.sessionId }),
       sessionId: a.sessionId,
       liveJsonlPath: () => a.tail.livePath(),
@@ -703,7 +611,8 @@ export const createBriefPresenter = (deps: BriefDeps) => {
 
   // Route one RenderItem into the turn store. final text 会额外作为 standalone 发群。
   const handleBriefItem = (a: AttachState, item: RenderItem): void => {
-    const turnId = a.briefTurnId;
+    const b = bs(a);
+    const turnId = b.briefTurnId;
     if (!turnId) return;
     const now = Date.now();
     if (item.kind === "tool_use") {
@@ -737,7 +646,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
     }
     if (item.kind === "text") {
       recordTurnItem(turnId, { t: "text", body: item.body, ts: now, final: item.final === true });
-      a.briefLastText = item.body;
+      b.briefLastText = item.body;
       if (item.final === false) markBriefTool(a);
       if (item.final === true) concludeBriefTurn(a, item.body);
       // 非终句文本 (中途叙述, 软后端含最终答案本身) 也是 CoT —— 推进进度行。
@@ -746,7 +655,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
       return;
     }
     if (item.kind === "turn_end") {
-      if (!item.soft) deps.onTurnEnd?.(a.target);
+      if (!item.soft) events.emit({ kind: "turn-end", target: a.target });
       closeBriefTurn(a);
       return;
     }
@@ -760,7 +669,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
       if (item.quiet) return;
       // slash 命令 (/context…) 的 skill_output 即本轮答案 (无 final text 收口) —— 写进
       // loading 气泡。非 slash 场景的 skill_output 是用户可见的中间反馈, 走 standalone。
-      if (a.briefIsSlash && !a.briefHadTool && a.briefBubble && !a.briefBubble.done) {
+      if (b.briefIsSlash && !b.briefHadTool && b.briefBubble && !b.briefBubble.done) {
         void finishBriefBubble(a, item.body);
       } else {
         sendStandalone(a, item.body); // 链接前缀同上, 走 withLinkedTag
@@ -780,14 +689,15 @@ export const createBriefPresenter = (deps: BriefDeps) => {
   // turn so its turn_end-gated state doesn't dangle for the whole (never-ending)
   // run. When goal was set from the CLI there's no brief turn — just announce.
   const enterGoalMode = (a: AttachState, condition: string): void => {
-    if (a.goalActive) return; // 幂等: 重放/重复 marker 不再重发 banner
+    const b = bs(a);
+    if (b.goalActive) return; // 幂等: 重放/重复 marker 不再重发 banner
     const banner = goalBanner(condition);
-    if (a.briefBubble && !a.briefBubble.done) void finishBriefBubble(a, banner);
+    if (b.briefBubble && !b.briefBubble.done) void finishBriefBubble(a, banner);
     else enqueueStandalone(a, banner);
     // 活跃 brief turn 也收掉: goal 期间所有 item 走 handleGoalItem, 它永远等不到
     // 自己的 turn_end。气泡已 done → closeBriefTurn 不会重复收口。
-    if (a.briefTurnId) closeBriefTurn(a);
-    a.goalActive = true;
+    if (b.briefTurnId) closeBriefTurn(a);
+    b.goalActive = true;
     log.info({ sessionId: a.sessionId, target: a.target, condition }, "goal: entered progress mode");
   };
 
@@ -806,7 +716,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
       return;
     }
     if (item.kind === "turn_end") {
-      a.goalActive = false;
+      bs(a).goalActive = false;
       log.info({ sessionId: a.sessionId, target: a.target }, "goal: cleared (turn ended)");
       return;
     }
@@ -820,9 +730,9 @@ export const createBriefPresenter = (deps: BriefDeps) => {
   // TTL 到期的挂账作废。结束信号可能永远不来, 上限是唯一的兜底。
   const pruneOpenAgents = (a: AttachState): void => {
     const now = Date.now();
-    for (const [id, v] of a.openAgents ?? []) {
+    for (const [id, v] of bs(a).openAgents ?? []) {
       if (now - v.at < OPEN_AGENT_TTL_MS) continue;
-      a.openAgents!.delete(id);
+      bs(a).openAgents!.delete(id);
       log.info({ sessionId: a.sessionId, callId: id, label: v.label }, "open agent expired — TTL reached");
     }
   };
@@ -832,21 +742,21 @@ export const createBriefPresenter = (deps: BriefDeps) => {
   // 通知都会走到这里, 一刀切会把**本轮正在跑**的前台派发也销掉, guard 当场失效。
   // 后台派发与轮次无关: 只有完成通知 / TTL 有资格销它。
   const voidTurnAgents = (a: AttachState): void => {
-    for (const [id, v] of a.openAgents ?? []) {
-      if (!v.background && v.turnId !== a.briefTurnId) a.openAgents!.delete(id);
+    for (const [id, v] of bs(a).openAgents ?? []) {
+      if (!v.background && v.turnId !== bs(a).briefTurnId) bs(a).openAgents!.delete(id);
     }
   };
 
   // 后台派发销账。通知里没有 callId, 只有 agent 名/摘要: 先按派发时留的 label 命中,
   // 命中不了就销最早的一笔 —— N 次派发对 N 条通知, 账本终会归零。
   const clearBackgroundAgent = (a: AttachState, notice: string): void => {
-    const open = [...(a.openAgents ?? [])].filter(([, v]) => v.background);
+    const open = [...(bs(a).openAgents ?? [])].filter(([, v]) => v.background);
     if (open.length === 0) return;
     const hit = open.find(([, v]) => v.label && notice.includes(v.label))
       ?? open.reduce((oldest, e) => (e[1].at < oldest[1].at ? e : oldest));
-    a.openAgents!.delete(hit[0]);
+    bs(a).openAgents!.delete(hit[0]);
     log.info(
-      { sessionId: a.sessionId, callId: hit[0], label: hit[1].label, left: a.openAgents!.size },
+      { sessionId: a.sessionId, callId: hit[0], label: hit[1].label, left: bs(a).openAgents!.size },
       "background agent done — cleared by completion notice",
     );
   };
@@ -854,7 +764,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
   // 下一次软收口尝试的等待时长: 账上还有未返回的派发 → 等到最早那笔 TTL 到期
   // (期间任何信号都会重排); 账已清零 → 宽限窗口 (子agent 刚回, 父侧马上要说话)。
   const deferredSoftDelay = (a: AttachState): number => {
-    const oldest = [...(a.openAgents?.values() ?? [])]
+    const oldest = [...(bs(a).openAgents?.values() ?? [])]
       .reduce<number | undefined>((m, v) => (m === undefined || v.at < m ? v.at : m), undefined);
     return oldest === undefined
       ? Math.max(softTurnEndMsFor(a), AGENT_RETURN_GRACE_MS)
@@ -862,71 +772,48 @@ export const createBriefPresenter = (deps: BriefDeps) => {
   };
 
   const armSoftEnd = (a: AttachState, ms: number): void => {
-    if (a.softEnd) clearTimeout(a.softEnd);
-    a.softEnd = setTimeout(() => fireSoftTurnEnd(a), ms);
+    if (bs(a).softEnd) clearTimeout(bs(a).softEnd);
+    bs(a).softEnd = setTimeout(() => fireSoftTurnEnd(a), ms);
   };
 
   // 软收口到点: 静默期内没有新 item, 确认这一轮真的结束了。
   const fireSoftTurnEnd = (a: AttachState): void => {
-    a.softEnd = undefined;
+    const b = bs(a);
+    b.softEnd = undefined;
     pruneOpenAgents(a);
     // 子agent 调用中 (已派发、结束信号未到): 上一条文本只是普通独白, 不能当 final
     // 正文收口 —— 静默期往往正是父 turn 阻塞在子agent 上的表象。
     // 必须重挂: 后台派发的结束信号是平台注入的 user 行/通知, 它们不会让父转录再写
     // 一段文本, 光靠"下一次软收口"等不来。重挂的到点时刻见 deferredSoftDelay。
-    if (a.openAgents && a.openAgents.size > 0) {
-      a.softDeferred = true;
+    if (b.openAgents && b.openAgents.size > 0) {
+      b.softDeferred = true;
       armSoftEnd(a, deferredSoftDelay(a));
       log.info(
-        { sessionId: a.sessionId, turnId: a.briefTurnId, open: [...a.openAgents.keys()] },
+        { sessionId: a.sessionId, turnId: b.briefTurnId, open: [...b.openAgents.keys()] },
         "soft turn_end deferred — subagent in flight, keeping monologue",
       );
       return;
     }
-    a.softOwed = false;
-    a.softDeferred = false;
-    log.debug({ sessionId: a.sessionId, turnId: a.briefTurnId }, "soft turn_end confirmed");
-    if (a.goalActive) { handleGoalItem(a, { kind: "turn_end" }); return; }
-    if (briefMode(a) && a.briefTurnId) { closeBriefTurn(a); return; }
+    b.softOwed = false;
+    b.softDeferred = false;
+    log.debug({ sessionId: a.sessionId, turnId: b.briefTurnId }, "soft turn_end confirmed");
+    if (b.goalActive) { handleGoalItem(a, { kind: "turn_end" }); return; }
+    if (briefMode(a) && b.briefTurnId) { closeBriefTurn(a); return; }
     if (a.liveStream && !a.liveStream.closed) void finalizeStream(a, a.liveStream);
   };
 
+  /** item 事件的 presenter 半: 条目已先经 `turns` 订阅方过了一遍 (用户行的印章认领 / query 轮次 / pending 格子都在那边做完了),
+   *  这里只剩呈现 —— 软收口 / 子 agent 账本 / 气泡 / goal。`touch` 与新 pane 的静默门在核心 (`feedItem`), 静默期的条目不会到这里。 */
   const onItem = (a: AttachState, item: RenderItem): void => {
-    touch(a.target);
-    // 新 spawn 的 pane 在首次 inject 落地前吞掉所有初始输出 (greeting/system)。
-    if (a.muteUntilInject) return;
-    if (item.kind === "user_text" || item.kind === "user_query" || item.kind === "user_inject") a.openingOffset = undefined;
     if (item.kind === "user_text") {
-      // 回显去重只认 60s 内的注入: 排在长轮后面的那一行露面时已经过期, 会被当成人在 CLI 里敲的。
-      // 印章认得出就仍是那次注入 —— 不回显, 也不算 CLI 轮。
-      if (bindLine(a, item.body.replace(/^> ?/gm, ""), item.ts, item.eventId)) return;
+      // 印章认得出就仍是那次注入 —— 不回显, 也不算 CLI 轮 (turns 已认领)。
+      if (turns.claimed(item)) return;
       // 对话边界 = 旧 turn 清算。上一 turn 派发而未返回的前台 Agent/Task 到此作废,
       // 清掉防残留阻塞新 turn 的软收口 (guard 的 defer 判断依据)。
       voidTurnAgents(a);
-      a.queryEpoch = (a.queryEpoch ?? 0) + 1;
-      // 这一行是人在 CLI 里敲的 —— 它既是下一轮的 query, 也是下一轮的出处。
-      // quiet (includeUser=false, 默认) 同样记: includeUser 只决定气泡渲不渲染,
-      // 不决定详情页记不记 —— 聊天不再下发 CLI 轮之后, 详情页是唯一的落点。
-      a.pendingBriefQuery = item.body;
-      a.pendingBriefAt = item.ts;
-      a.pendingFrom = undefined;
-      a.pendingChannel = undefined;
-      a.activeEventId = item.eventId;
-      a.pendingFromCli = true;
-      if (!briefMode(a)) consumeChannel(a, true, undefined);
     }
-    if (item.kind === "user_inject") { interject(a, item.said, item.ts, item.eventId); return; }
-    // 还有一轮等着懒建 (peer 注入先记了 pendingBriefQuery) 就换掉它; 否则这句话
-    // 就是已开好的那一轮 (IM 侧说的, startBriefTurn 在注入前建好)。
-    if (item.kind === "user_query") {
-      // 同伴 / 定时注入的那一行: 问话就是印章里的原话 (不带信封)。
-      const sealed = bindLine(a, item.said, item.ts, item.eventId);
-      if (sealed && !sealed.turn) return;
-      if (a.pendingBriefQuery !== undefined || !a.briefTurnId) { a.pendingBriefQuery = item.body; a.pendingBriefAt = item.ts; }
-      // 只认同一句话: 轮次中途 CLI 里又粘了一张图, 不能改写正在跑的这一轮的问话。
-      else recordTurnQuery(a.briefTurnId, item.body, (prev) => cleanUserText(prev ?? "") === item.said);
-      return;
-    }
+    // user_inject / user_query 完全是轮归属的事 (turns 已处理)。
+    if (item.kind === "user_inject" || item.kind === "user_query") return;
     // 后台派发的结束信号 —— 它不是 function_call_result (那只是 spawn 句柄)。
     if (item.kind === "skill_output" && item.agentDone) clearBackgroundAgent(a, item.agentDone);
     // 父 agent 自己的新产出到达 = 上一条"消息写完了"并不代表这一轮结束 → 撤销待确认
@@ -936,9 +823,9 @@ export const createBriefPresenter = (deps: BriefDeps) => {
     // 通知 / 平台注入的 user 行都不是父侧发言 —— 它们只让欠着的那次收口往后顺延。
     // 一视同仁地抹掉欠账, 子agent 一返回独白就永远等不到收口 (CLI 侧 turn 没有
     // hardTimer 兜底 —— 那只挂在 WeCom 起的气泡上)。
-    if (a.softEnd) { clearTimeout(a.softEnd); a.softEnd = undefined; }
-    if (SOFT_END_CANCELLERS.has(item.kind)) { a.softOwed = false; a.softDeferred = false; }
-    else if (a.softOwed) armSoftEnd(a, a.softDeferred ? deferredSoftDelay(a) : softTurnEndMsFor(a));
+    if (bs(a).softEnd) { clearTimeout(bs(a).softEnd); bs(a).softEnd = undefined; }
+    if (SOFT_END_CANCELLERS.has(item.kind)) { bs(a).softOwed = false; bs(a).softDeferred = false; }
+    else if (bs(a).softOwed) armSoftEnd(a, bs(a).softDeferred ? deferredSoftDelay(a) : softTurnEndMsFor(a));
     // user 行只作边界信号 (上面已清账/推进轮次), 不渲染。brief 下无条件丢:
     // 有活跃 turn 时 handleBriefItem 本就丢它, 没有 turn 时 (user_text 不是
     // BRIEF_TURN_OPENERS) 它会一路穿到底部的 standalone fallback —— includeUser=true
@@ -948,12 +835,12 @@ export const createBriefPresenter = (deps: BriefDeps) => {
     // 一条通道 (deferred buf → renderBuf / standalone / stream append) 都会把它写进正文,
     // 那就变回已下线的 thinkStyle 了。
     if (item.kind === "thinking") {
-      if (briefMode(a) && a.briefTurnId) updateBriefProgress(a, item.body);
+      if (briefMode(a) && bs(a).briefTurnId) updateBriefProgress(a, item.body);
       return;
     }
     if (item.kind === "turn_end" && item.soft === true) {
-      a.softOwed = true;
-      a.softDeferred = false;
+      bs(a).softOwed = true;
+      bs(a).softDeferred = false;
       armSoftEnd(a, softTurnEndMsFor(a));
       return;
     }
@@ -965,27 +852,17 @@ export const createBriefPresenter = (deps: BriefDeps) => {
       // 前台 Agent/Task 的 result 落回主转录 = 子agent 会话结束、控制权返回主会话。
       // 任何结果 (含非 Agent/Task 工具) 都可能恰好顶着某 callId, 只删命中项即可。
       // 后台派发例外: 它的 result 是 300ms 就回的 spawn 句柄, 销账等于把 guard 关掉。
-      const open = item.toolUseId ? a.openAgents?.get(item.toolUseId) : undefined;
-      if (open && !open.background) a.openAgents!.delete(item.toolUseId);
+      const open = item.toolUseId ? bs(a).openAgents?.get(item.toolUseId) : undefined;
+      if (open && !open.background) bs(a).openAgents!.delete(item.toolUseId);
     }
-    // Record tool_use signatures unconditionally (before any state branching),
-    // so flushBeforeCard's poll-drain can detect that the to-be-approved tool
-    // is now persisted in the jsonl regardless of DEFERRED/STREAMING/IDLE.
+    // tool_use 签名账 (flushBeforeCard 的 poll-drain 靠它) 归核心: 由门面的 `tool-sigs` 订阅方在本订阅方之前记好。
     if (item.kind === "tool_use") {
       for (const c of item.calls) {
-        const sig = toolUseSig(c.name, c.input);
-        a.recentToolSigs.delete(sig); // re-insert at tail to keep recency order
-        a.recentToolSigs.set(sig, Date.now());
-        while (a.recentToolSigs.size > RECENT_SIGS_MAX) {
-          const oldest = a.recentToolSigs.keys().next().value;
-          if (oldest === undefined) break;
-          a.recentToolSigs.delete(oldest);
-        }
         // Task/Agent 派发入参留档 — subagent 文件本身不带类型信息 (codebuddy),
         // subagentLabel 拿它按 prompt 匹配出 agent 类型。
         if (c.name === "Task" || c.name === "Agent") {
           const inp = c.input as { subagent_type?: unknown; description?: unknown; prompt?: unknown } | undefined;
-          a.agentCalls = [...(a.agentCalls ?? []).slice(-8), {
+          bs(a).agentCalls = [...(bs(a).agentCalls ?? []).slice(-8), {
             prompt: typeof inp?.prompt === "string" ? inp.prompt : "",
             type: typeof inp?.subagent_type === "string" && inp.subagent_type ? inp.subagent_type : undefined,
             description: typeof inp?.description === "string" && inp.description ? inp.description : undefined,
@@ -993,11 +870,11 @@ export const createBriefPresenter = (deps: BriefDeps) => {
           }];
           // 派发即记 in-flight (key=callId)。销账路径按前后台分流, 见 openAgents 注释。
           if (c.toolUseId) {
-            (a.openAgents ??= new Map()).set(c.toolUseId, {
+            (bs(a).openAgents ??= new Map()).set(c.toolUseId, {
               at: Date.now(),
               background: isBackgroundAgentCall(c.input),
               label: agentCallLabel(c.input),
-              turnId: a.briefTurnId,
+              turnId: bs(a).briefTurnId,
             });
           }
         }
@@ -1095,7 +972,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
       }
     }
     // 非 brief 终句的投递已随事件表退役 (F-1 终句零语义): 文本只进 turn store。
-    if (!briefMode(a) && isPrivate(a)) return;
+    if (!briefMode(a) && turns.isPrivate(a)) return;
     // /goal mode overrides everything below: the session-scoped Stop hook
     // self-drives the model with no terminal stop_reason, so turn_end never fires
     // and brief-mode would swallow the entire run into the turn store (silent
@@ -1103,20 +980,20 @@ export const createBriefPresenter = (deps: BriefDeps) => {
     // active, stream text + drop tool bubbles until the completing turn's
     // turn_end. Placed before the brief short-circuit so goal wins over brief.
     if (item.kind === "goal_start") { enterGoalMode(a, item.condition); return; }
-    if (a.goalActive) { handleGoalItem(a, item); return; }
+    if (bs(a).goalActive) { handleGoalItem(a, item); return; }
     // Brief 模式下没有活跃 turn 时, 任何 assistant 侧产出都补开一个无气泡 turn ——
     // 覆盖 CLI 侧直接开的新一轮 (WeCom 没参与, 拿不到 frame) 与收口后的零星补写。
     // user 行不开 turn (CLI 敲字 ≠ 一定有回复), 它的 query/出处已在上面记下。
-    if (briefMode(a) && !a.briefTurnId && BRIEF_TURN_OPENERS.has(item.kind)) ensureBriefTurn(a);
+    if (briefMode(a) && !bs(a).briefTurnId && BRIEF_TURN_OPENERS.has(item.kind)) ensureBriefTurn(a);
     // Usage snapshots never flow into WeCom bubbles — brief 分支下 handleBriefItem
     // 会把它写进 turn store, 非 brief 下直接吞掉, 保持 onItem 主流程只处理有渲染
     // 输出的 item 类型。
-    if (item.kind === "turn_usage" && !(briefMode(a) && a.briefTurnId)) {
+    if (item.kind === "turn_usage" && !(briefMode(a) && bs(a).briefTurnId)) {
       return;
     }
     // Brief mode 短路: 所有正常流/deferral/awaiting 全跳过, 只写入 turn store,
     // 唯一发到群里的是 turn 结束时的 finish text (下文 handleBriefItem 处理)。
-    if (briefMode(a) && a.briefTurnId) {
+    if (briefMode(a) && bs(a).briefTurnId) {
       handleBriefItem(a, item);
       return;
     }
@@ -1130,7 +1007,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
     if (item.kind === "tool_result" && !cfg.wrc.mirror.includeToolResults) return;
     // Brief mode 短路: 所有正常流/deferral/awaiting 全跳过, 只写入 turn store,
     // 唯一发到群里的是 turn 结束时的 finish text (下文 handleBriefItem 处理)。
-    if (briefMode(a) && a.briefTurnId) {
+    if (briefMode(a) && bs(a).briefTurnId) {
       handleBriefItem(a, item);
       return;
     }
@@ -1209,5 +1086,38 @@ export const createBriefPresenter = (deps: BriefDeps) => {
     log.info({ sessionId: a.sessionId, kind: item.kind, hasLive: !!s, closed: s?.closed, dead: s?.dead, capped: s?.capped }, "fallback standalone");
     enqueueStandalone(a, item.body);
   };
-  return { clearCot, markCut, isPrivate, replyChatId, cliOf, sealKeys, pushSeal, startBriefTurn, closeBriefTurn, closeSubagentTurns, startSubagentsFor, onItem, concludeBriefTurn };
+  /** 呈现的订阅方: 只吃 `item` 事件, 且必须排在 `turns` 之后 (用户行的轮归属记账先做完)。 */
+  const observer: SessionObserver = {
+    name: "presenter/brief",
+    on: (e) => { if (e.kind === "item") onItem(e.a, e.item); },
+  };
+  /** 交给 `turns` 的口子 (turns 在 presenter 之前构造, 经 thunk 惰性取)。 */
+  const host: TurnHost = {
+    turnId: (a) => bs(a).briefTurnId,
+    concluded: (a) => !!bs(a).briefConcluded,
+    closeTurn: (a) => closeBriefTurn(a),
+    openTurn: (a, q) => openBriefTurn(a, q),
+    mergedAway: (a, q) => mergedAway(a, q),
+  };
+  // ── 给门面 / 状态读侧的窄口 (它们不碰 BriefState) ──
+  /** 活跃 brief turn 的 id (没有 = undefined)。 */
+  const turnIdOf = (a: AttachState): string | undefined => bs(a).briefTurnId;
+  /** 撤掉软收口计时器 (旧 turn 的静默期判决不能残留到新 turn / 已拆的绑定)。 */
+  const cancelSoftEnd = (a: AttachState): void => {
+    if (bs(a).softEnd) { clearTimeout(bs(a).softEnd); bs(a).softEnd = undefined; }
+  };
+  /** 停掉 subagent watch (不关 turn: 那是 closeSubagentTurns 的事)。 */
+  const stopSubagentWatch = (a: AttachState): void => {
+    bs(a).subagentWatch?.stop();
+    bs(a).subagentWatch = undefined;
+  };
+  /** 群里最新那条未收口气泡上的瞬态正文 (CoT 进度行): 引用它只要路由、不要正文 (见 status 的 isOpenBubbleQuote)。没有未收口的 brief 气泡 = undefined。 */
+  const openBubbleProgress = (a: AttachState): string[] | undefined =>
+    bs(a).briefBubble && !bs(a).briefBubble!.done && !bs(a).briefConcluded
+      ? [bs(a).cotLastSent, bs(a).cotText, bs(a).cotTool].filter((s): s is string => !!s)
+      : undefined;
+  // `stateOf` 是**测试缝** (tests/strict-outbound 直接摆呈现状态再调 concludeBriefTurn); 生产代码不得用 —— 呈现状态只归本模块。
+  return { observer, host, clearCot, markCut, startBriefTurn, closeBriefTurn, closeSubagentTurns, startSubagentsFor, turnIdOf, cancelSoftEnd, stopSubagentWatch, openBubbleProgress, concludeBriefTurn, stateOf: bs };
 };
+
+export type BriefPresenter = ReturnType<typeof createBriefPresenter>;

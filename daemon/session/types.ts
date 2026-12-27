@@ -12,7 +12,6 @@ import { type WakeTail } from "../notices.js";
 import { type EffortSelectResult, type ModelScope, type ModelSelectResult } from "../model-select.js";
 import { type Effort } from "../../shared/effort.js";
 import { type IdleResult } from "../wait-idle.js";
-import { type SubagentWatchHandle } from "../subagent-tail.js";
 import type { Asker } from "../../shared/detail-store.js";
 import type { TurnFrom } from "../detail.js";
 import { type PeerInfo, type PeerReply } from "../peers.js";
@@ -476,7 +475,7 @@ export interface ActiveStream {
    *  flush/finalize can prefix outbound content with `.name` without
    *  threading `a` through every call site. */
   target: string;
-  /** 本轮的频道 (AttachState.channel 的快照): 默认 wizard 在 home 不写头, 在别的群写。 */
+  /** 本轮的频道 (TurnState.channel 的快照): 默认 wizard 在 home 不写头, 在别的群写。 */
   dest?: string;
   acc: string;
   lastSent: string;
@@ -493,9 +492,11 @@ export interface ActiveStream {
   sawTool: boolean;
 }
 
+/** 绑定 (核心) —— `target ↔ sessionId ↔ jsonlPath ↔ pane` 与它的注入 / 出站车道。步骤 4b 之前这里有 58 个字段; 轮归属 (印章 / 频道 / 出处 / event id,
+ *  15 个) 归 `session/turns.ts` 的 `TurnState`, 呈现 (气泡 / CoT / 软收口 / 子 agent / goal, 21 个) 归 `session/presenter/brief.ts` 的 `BriefState` ——
+ *  各是该模块私有的 WeakMap, 以本对象为键, 别处只经它们的方法读写。
+ *  留在这里的 `liveStream` / `outbound` / `standalone*` 是非 brief 打字机流 (S2/S3) 的车道, 步骤 6 退役时整段删。 */
 export interface AttachState {
-  activeEventId?: string;
-  openingOffset?: number;
   sessionId: string;
   jsonlPath: string;
   target: string;
@@ -546,26 +547,6 @@ export interface AttachState {
    *  见 setCharterPending), 否则这个状态活不过一次 daemon reload。codex 不用: 它的
    *  宪章仍在 developer_instructions 里, 再贴一份是重复。 */
   charterPending?: string;
-  /** Waits for the injected line to appear before attributing the turn to a peer. */
-  pendingFrom?: { from: TurnFrom; at: number };
-  /** 待记账的频道 (行露面时由 bindLine 从它的印章落下, 下一轮开 turn 时消费, 同一套一次性语义)。 */
-  pendingChannel?: { channel: string; speaker?: string; at: number };
-  /** 注入了、还没在 transcript 里露面的那些行, 各带各的印章 (见 Seal)。 */
-  seals?: Seal[];
-  /** 本轮 (或最近一轮) 的频道 —— 回复推到哪个群。undefined = home (target 的 base);
-   *  "" = 私聊, 本轮一个字都不进群。与 turnFromChat 一样收口不清零: 收口后补写的
-   *  零星 item 属于同一场对话。 */
-  channel?: string;
-  speaker?: string;
-  /** 本轮是同伴公开派来的 (bound room 的 chat_ask) —— 那个同伴的 target。回复进群时头
-   *  写成 `👮 me： 👮 它`, 否则群里看不出这段话是答给谁的。与 channel 同生同灭。 */
-  replyTo?: string;
-  /** 这场对话的出处 —— 与 channel 同生同灭。续写轮 (没有新的印章) 沿用它: 私聊里的
-   *  续写没有 from, rolepage 就认不出对面是谁, 整段往来掉出那段私聊。 */
-  convFrom?: TurnFrom;
-  /** Set only when a peer's input is activated by bindLine, never by a queued injection. */
-  /** 本进程里 channel 是否已经定过 —— 没定过的续写轮从 turn store 接回上一轮的频道。 */
-  channelSeeded?: boolean;
   /** Set when `/clear` was injected: the next user prompt will land in a fresh
    *  jsonl with a new sessionId. A watcher polls the project dir to migrate
    *  this attachment onto the new file. Cleared once migration completes or
@@ -589,91 +570,6 @@ export interface AttachState {
    *  finished flushing the assistant message (with its preceding text) to disk.
    *  Bounded ring; insertion order via Map iteration. */
   recentToolSigs: Map<string, number>;
-  /** Brief 模式当前 turn 的 id (由 newTurnId 生成)。空 = 没有活跃 turn。
-   *  brief 模式下所有 tool_use / tool_result / 中间 text 只写入 detail store,
-   *  不发气泡; final text / turn_end 触发关闭 + finish 消息。 */
-  briefTurnId?: string;
-  /** Brief turn 的 loading 气泡 —— 起始以 "…" (finish=false) 挂住不关闭。turn 收口
-   *  时才定最终内容: 无工具→直接把结论写进这个气泡; 有工具→写详情链接 (结论另发
-   *  standalone)。hardTimer 兜底 WeCom ~6min stream 窗口, 到点强制收口。 */
-  briefBubble?: BriefBubble;
-  /** 本 turn 是否出现过工具调用 / 非 final 文本 —— 决定 skill_output 是当答案写进气泡
-   *  还是当中间反馈独立发。详情链接本身与它无关: 气泡从 ack 起就带着链接。 */
-  briefHadTool?: boolean;
-  /** 本 turn 由 slash 命令 (/context…) 触发 —— 其 skill_output 即答案, 写进气泡而非 standalone。 */
-  briefIsSlash?: boolean;
-  /** 本 turn 的结论是否已经落地 (写进气泡或发了 standalone), 防止软收口重复推送。 */
-  briefConcluded?: boolean;
-  /** 本 turn 最近一条 assistant text。软收口没有"终句"标记, 收口时拿它当结论。 */
-  briefLastText?: string;
-  /** brief 气泡的 CoT 进度 —— 最新一条 thinking / 工具调用, 已压成单行。只在正文落地前
-   *  覆盖气泡: 结论一到, 气泡被 `链接 正文` 整条替换掉, 进度不会残留在最终气泡里。 */
-  cotText?: string;
-  /** brief 气泡 CoT 进度的 tool 槽 —— 最新一条 tool_use 单行。展示优先级低于 cotText:
-   *  flush 先取 cotText (assistant text/thinking), 没有新 text 才落它。 */
-  cotTool?: string;
-  /** CoT 进度的节流计时器 —— 每次刷新都是整条内容重发, 高频 thinking 不能 1:1 打上去。 */
-  cotTimer?: NodeJS.Timeout;
-  /** 最近一条已发上气泡的 CoT 进度行。cotText 是"待发"; 引用比对要看"已发" ——
-   *  用户引用的是屏幕上定格的那行, 而非节流窗口里积压的下一条。 */
-  cotLastSent?: string;
-  /** 软收口的静默期计时器 —— 父 agent 自己的新产出到达即撤销 (见 SOFT_END_CANCELLERS)。 */
-  softEnd?: NodeJS.Timeout;
-  /** 欠着一次软收口: 最后一条 assistant 消息自称"写完了", 但还没确认这一轮结束。
-   *  与 softEnd 分开记, 因为计时器会被各种**非父侧发言**的 item (tool_result /
-   *  完成通知 / 平台注入的 user 行) 撤掉重排 —— 欠账不能跟着一起被抹掉, 否则
-   *  子agent 一返回, 独白就永远等不到收口 (CLI 侧 turn 没有 hardTimer 兜底)。 */
-  softOwed?: boolean;
-  /** 上一次软收口尝试因账上有未返回的派发而被推迟。只有它为真时才用宽限窗口重排,
-   *  普通一轮仍是 softTurnEndMsFor 的静默期。 */
-  softDeferred?: boolean;
-  /** query 轮次 —— 每条真实用户输入 (CLI 侧 user 行 / WeCom 侧新一轮) +1。平台注入的
-   *  完成通知不计。重复终稿抑制以它为界: 同一轮次内的第二份近似终稿是重复投递。 */
-  queryEpoch?: number;
-  /** 最近一次真正投递出去的终稿正文 + 它所属的轮次/时刻。 */
-  lastConcludedBody?: string;
-  lastConcludedEpoch?: number;
-  lastConcludedAt?: number;
-  /** CLI 侧最近一条用户输入, 用作下一个"无气泡 turn"(ensureBriefTurn) 的 userQuery。
-   *  WeCom 发起的 turn 直接从 dispatch 拿到原文, 用不到它。 */
-  pendingBriefQuery?: string;
-  /** 那一句在 transcript 里落盘的时刻 = 它那一轮的起点 (排队的话要等前一轮跑完才落盘)。 */
-  pendingBriefAt?: number;
-  /** 刚到达一条真人 CLI 输入行, 还没被任何 turn 认领。ensureBriefTurn 消费它来判
-   *  出处 —— 我们自己的注入在 tail 侧就被 isOwnInject 吃掉了, 所以能走到这里的
-   *  user 行必然来自键盘 (或平台回灌)。 */
-  pendingFromCli?: boolean;
-  /** 本轮 (或最近一轮) 的出处: true = WeCom 发起, false = CLI 手敲。CLI 轮只写
-   *  chat 详情页, 不占聊天消息 (出处门)。收口不清零 —— 收口后补写进来的
-   *  零星 item 属于同一场对话, 沿用上一轮的出处。 */
-  turnFromChat?: boolean;
-  /** Subagent (Task/Agent 工具) 转录观察器 — tail `<sid>/subagents/agent-*.jsonl`,
-   *  把子 agent 的执行过程记成带 agent 标记的 turn (chat detail 内联展示) 并驱动
-   *  brief 气泡的实时进度行。随 attach/migrate 创建, detach/migrate 时停掉。 */
-  subagentWatch?: SubagentWatchHandle;
-  /** 本 attachment 已见的 subagent run。key = agentId (文件名去前缀)。 */
-  subagents?: Map<string, { turnId: string; label: string; closed: boolean }>;
-  /** 最近的 Task/Agent 工具调用入参 (prompt/type/description), 用于给 subagent
-   *  turn 归属类型 — codebuddy 的 agent 文件没有 meta.json, 只能从父侧匹配。 */
-  agentCalls?: Array<{ prompt: string; type?: string; description?: string; at: number }>;
-  /** 父转录里已派发、尚未确认结束的 Agent/Task 调用 —— callId → 派发记录。软收口
-   *  (fireSoftTurnEnd) 期间非空 = 有子agent 调用中, 不得把上一段文本当 final 正文收口。
-   *
-   *  结束信号按前台/后台分流 —— 这是本账本唯一的要害:
-   *   • 前台 (默认): function_call_result 落回父转录 = 控制权回到主会话。codebuddy
-   *     子转录文件没有结束标记, 这是唯一硬信号。
-   *   • 后台 (run_in_background): result 是 spawn 句柄, 派发后 ~300ms 就回, 它**不是**
-   *     结束信号。真正的结束是平台随后注入的完成通知 (skill_output.agentDone), 或
-   *     OPEN_AGENT_TTL_MS 到期兜底。按 result 销账会让 guard 在它唯一被设计来防的
-   *     场景里 100% 失效 —— 派发后的独白被当成终稿投出去。 */
-  openAgents?: Map<string, { at: number; background: boolean; label: string; turnId?: string }>;
-  /** True while a `/goal` is active (session-scoped Stop hook self-driving the
-   *  model). Goal runs never emit a terminal stop_reason, so brief-mode's
-   *  turn_end-gated flush would swallow the whole run into the turn store while
-   *  WeCom stays silent. While set, onItem streams assistant text as progress
-   *  standalone and drops per-tool bubbles (kept in the detail store). Set on the
-   *  goal marker, cleared on the completing turn's turn_end. */
-  goalActive?: boolean;
   /** 原生 picker 哨兵的去重指纹 = 上一次已处理 (代按后仍未消失 / 判为不可按 /
    *  已转审批卡) 的那一屏。屏幕内容一变自动重新评估; picker 消失时清除。审批卡
    *  在途期间的防重由 hasMirrorPicker 槽位负责, 不靠这枚指纹。 */

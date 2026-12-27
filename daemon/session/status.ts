@@ -23,6 +23,8 @@ export interface StatusDeps extends MirrorDeps {
   paneUsable: (paneId: string, jsonlPath: string) => Promise<boolean>;
   expandedDefaultCwd: string;
   chatCwdFallback: (target: string) => { pending: string; running: string };
+  /** 该绑定未收口的 brief 气泡上的瞬态正文 (CoT 进度行); 没有未收口气泡 = undefined (呈现状态归 presenter, 这里只问)。 */
+  openBubbleProgress: (a: AttachState) => string[] | undefined;
 }
 /** 会话信息 / cwd 读写 / 图谱 / 忙闲判定 / 对端读侧 (S14–S16)。 */
 export const createStatus = (table: SessionTable, deps: StatusDeps) => {
@@ -455,9 +457,8 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
   const OPEN_QUOTE_URL_RE = /https?:\/\/\S+/g;
   const quoteCanon = (s: string): string => s.replace(OPEN_QUOTE_URL_RE, " ").replace(/[^\p{L}\p{N}]/gu, "");
   const openBubbleBodies = (a: AttachState): string[] => {
-    if (a.briefBubble && !a.briefBubble.done && !a.briefConcluded) {
-      return [a.cotLastSent, a.cotText, a.cotTool].filter((s): s is string => !!s);
-    }
+    const progress = deps.openBubbleProgress(a);
+    if (progress) return progress;
     const s = a.liveStream;
     return s && !s.closed && !s.dead ? [s.acc, s.lastSent] : [];
   };

@@ -183,8 +183,8 @@ export interface SessionObserver {
 
 - **谁调用**: 只有 core, 按**注册顺序**同步派发 (顺序是契约的一部分: `turns` 必须先于 `presenter`)。
 - **谁实现** (全部是今天 `onItem` 里已有的代码搬家, 不是新功能):
-  1. `session/turns.ts` — 轮归属: 印章 / `bindLine` / 频道 / 出处 (现 4077–4250)。同时对外答 `currentChannel` / `currentAsker`。
-  2. `daemon/presenter/brief.ts` — 占位气泡、CoT 进度、软收口、子 agent、goal (现 E 段大半)。只依赖 `turns` 的查询口与 `TransportRegistry`。
+  1. `session/turns.ts` — 轮归属: 印章 / `bindLine` / 频道 / 出处 (现 4077–4250)。同时对外答 `currentChannel` / `currentAsker`。**4b 已落**, 见 §4 步骤 4。
+  2. `daemon/presenter/brief.ts` (**实际落点 `daemon/session/presenter/brief.ts`**, 4a/4b 已落) — 占位气泡、CoT 进度、软收口、子 agent、goal (现 E 段大半)。只依赖 `turns` 的查询口与 `TransportRegistry`。
   3. `detail` / `stats` 的记录调用 (现散在 onItem 里的 `recordTurn*` / `recordStatsLine`)。
   4. index.ts 里的 `hub.onIdle`、pane cap 清点、压缩后记忆重挂 —— 取代 `onTurnEnd` / `onSpawn` / `onContextCut` 三个 setter。
 - 不做的事: 没有优先级、没有异步管线、没有否决权、没有动态装卸。就是一个数组。
@@ -287,7 +287,7 @@ export interface SessionObserver {
 
 **步骤 3 的显式遗留 (已做 ensurePane + 入口正名, 「注入门」只做了前半)**: `injectText` 与 `dispatch` 的 respawn 块已合成 `session/ensure-pane.ts` 的 `ensurePane` (注入门 ①: 探活 → 熔断 → 重生 → 重绑 → 挂宪章), 但两个 `inject()` 调用点 (注入门 ②: 渲染整段 → 盖印章 → 贴 → 收尾) 仍各是一份, 没有并成「`dispatch` = `injectText` + 预建一轮 + 开占位」。原因: 两边在语义上不是同一件事 ——
 印章时机 (`dispatch` 在 `inject()` 之前压, `injectText` 在 `beforeInput` 才压, 见 `AttachState` 的 seal 与 `muteUntilInject`)、`requireIdle` 的含义 (`dispatch` 的 `requireIdle: eventId ? () => true : undefined` 在生产里 eventId 恒 undefined, 所以**仅测试可达**)、guard 形状、以及只有 `injectText` 才挂的信封 / 唤醒尾巴 / 提示 commit; 硬合会改行为, 而「印章归属」恰是步骤 4 要定的事。
-**何时再合**: ① 步骤 4 定下印章归属 (谁在哪一刻压印章、静默何时解除) 之后, 两个调用点按同一份 `beforeInput` 语义收口; ② 步骤 6 退役非 brief 分支, 并删掉只在测试可达的 `eventId` 分支与「以 `/` 开头但不是 `/[a-z]`」(如 `//x`) 的非斜杠路径之后, `dispatch` 只剩「斜杠命令 + 开气泡」, 那时它直接调 `injectText` 的门即可。在此之前, 两处各自的行为由 `tests/inject-gate.test.ts` 钉着 (忙 / 失败重试不消耗提示不盖印章、印章先于输入可见、`justSpawned` 的消费时机、`/clear` 迁移 watcher、dispatch 探活后撤权有收口), 谁先动谁就会红。
+**何时再合**: ① 步骤 4 定下印章归属 (谁在哪一刻压印章、静默何时解除) 之后, 两个调用点按同一份 `beforeInput` 语义收口 (**4b 已定下「归谁」: 印章只由 `turns` 持有, 单一写口 `pushSeal` / `stampChannel` / `markInjected`; 「何时压」两处各自的差异原样保留, 合并本身仍是独立的行为改动**); ② 步骤 6 退役非 brief 分支, 并删掉只在测试可达的 `eventId` 分支与「以 `/` 开头但不是 `/[a-z]`」(如 `//x`) 的非斜杠路径之后, `dispatch` 只剩「斜杠命令 + 开气泡」, 那时它直接调 `injectText` 的门即可。在此之前, 两处各自的行为由 `tests/inject-gate.test.ts` 钉着 (忙 / 失败重试不消耗提示不盖印章、印章先于输入可见、`justSpawned` 的消费时机、`/clear` 迁移 watcher、dispatch 探活后撤权有收口), 谁先动谁就会红。
 
 步骤 1–2 是保守方案的全部, 做完任何一步都可以停, 停下的状态都比现在好 —— 这条路是可中止的前缀序列。
 5 与 4 互不依赖, 可交换; 6 依赖 4。
@@ -302,6 +302,7 @@ export interface SessionObserver {
   2. 分两个提交: 4a 只把 E 段原样搬进 `presenter/brief.ts` 并让它仍直接拿 `AttachState` (纯搬家);
      **4a 已落** (落点为 `daemon/session/presenter/brief.ts` 的 `createBriefPresenter(deps)`; 没有单独的 `turns.ts` —— 印章 / 频道 / 出处与气泡函数互相调用 (`briefLine` / `finishBubble` / `openBriefTurn` / `closeBriefTurn`), 拆开要先有事件缝, 留给 4b; 非 brief 流 S2/S3 仍在门面, 其出站口子经 `BriefDeps` 交入; `teardownOutbound` / `withInjectWatchdog` 留在门面, 不交入);
      4b 才拆状态、换成事件。4b 出问题只回滚 4b;
+     **4b 已落** (一个提交): ① `daemon/session/events.ts` —— `SessionEvent` 只立了**当下有订阅方的四种**: `item` / `turn-end` / `context-cut` / `spawned` (§2.3 草图里的 `attached` / `injected` / `rebound` / `detached` 没有任何订阅方要, 不立; `injected` 还卡在「印章是 `beforeInput` / `dispatch` 预压、不是贴交确认之后」那个未合的行为差异上, 见步骤 3 遗留), `SessionObserver` 同步按**注册顺序**派发 (一个抛了只记 warn, 不拦后面的 —— 这是失败形态的改动, 正常路径无差); 门面的 `feedItem` = `touch` → 新 pane 静默门 → `emit(item)`, 订阅方次序 `tool-sigs` → `turns` → `presenter/brief` → `hooks` (`tests/session-events.test.ts` H 钉着)。② `AttachState` 58 → 22 字段, 拆出 `TurnState` (15, `turns.ts` 私有) 与 `BriefState` (21, `presenter/brief.ts` 私有), 各是以绑定对象为键的 WeakMap (与旧字段同生同灭, 原地换 sid 不丢); 留在 `AttachState` 的是绑定本身加非 brief 打字机车道 (步骤 6 删)。③ `turns.ts` 持有印章 / 频道 / 出处 / event id / query 轮次, 与 presenter 之间有**一个**口子 `TurnHost` (问活跃 turn id / 是否定稿、收旧轮、开预建轮、收被并走的气泡), **同步原位直调而非事件** —— 「先收旧轮、后换 event id」「先 `turn-end` 通知、后收口」这类次序是语义, 经事件异步化或重排会改行为; 所以「模块间只经事件往来」在这里的落实是: 事件只承载 `item` / `turn-end` / `context-cut` / `spawned`, turns ↔ presenter 的同步调用保持显式的窄口。④ `onTurnEnd` / `onSpawn` / `onContextCut` 三个对外钩子已是 `hooks` 订阅方 (对外签名与单槽 setter 语义不变, index.ts 未动); `setCharterProvider` 仍是门面的 setter (设计原定改为 `MirrorDeps.charterOf`, 留给后续, 不在 4b)。⑤ 与 §2.3 的差异: 没有 `session/core.ts` (核心仍是门面闭包, §7 判据 ① 的 `session/core` grep 因此恒 0, 真正的检验要等 core 出现); `SessionEvent` 的 `s: SessionRef` 目前是整个 `AttachState` (`a`), 窄视图留给步骤 7; tool_use 签名账 (`recentToolSigs`) 归核心, 由独立的 `tool-sigs` 订阅方记。**4b 之后的数字**: 门面 2525 → 2574 行 (+49, 4b 是拆状态不是搬代码), 对 `client` 直引用 16 → 16, 闭包 `new Map|Set` 门面 6 → 6、presenter 6 → 6;
   3. 4b 合入后在本机观察 24h 的 `stats` 「投不到 / 重复终稿抑制」计数与 `daemon.log` 的 brief 告警, 无异常再推进 5/6;
   4. 不加运行时开关 —— 双路径并存正是这个文件今天的病。
 
