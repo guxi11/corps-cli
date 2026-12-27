@@ -14,6 +14,13 @@ export const shortToolOf = (action: string): string => {
 /** 代码执行外壳的工具名 (只列真的会把整段脚本作为入参的)。 */
 export const EXEC_SHELLS: ReadonlySet<string> = new Set(["REPL"]);
 
+/** 受限会话也放行的元调用 (不在 face.tools 里, 因为不是 corps 工具): `ToolSearch` 只返回 schema、不执行任何东西。
+ *  受限成员的 corps 工具同样是延迟加载的 (schema 要 ToolSearch 才出来), 拒掉它只会逼模型盲调、猜错参数
+ *  (2026-12-27: 8 个 perceptron 会话 10 次 ToolSearch 被拒)。与宪章「看不到某个工具时先 ToolSearch」
+ *  (wizard.ts renderCharter) 和 steward-guard 的 FREE 同口径。**精确匹配外层内置名**: 不走 shortToolOf,
+ *  否则 `mcp__x__ToolSearch` 这种别家的同名工具也会被当元调用放过。REPL 里的发现走 exec-surface 的 SHELL_META。 */
+export const FACE_META_TOOLS: ReadonlySet<string> = new Set(["ToolSearch"]);
+
 /** 脚本里允许的纯计算调用 (不碰工作区 / 不碰会话): 序列化与拼装回包用得上。 */
 const SAFE_CALLS: ReadonlySet<string> = new Set([
   "JSON.stringify", "JSON.parse", "String", "Number", "Boolean",

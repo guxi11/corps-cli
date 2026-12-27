@@ -17,7 +17,7 @@ import { patchJsonc } from "../shared/config-writer.js";
 import { expandHome } from "../shared/paths.js";
 import { baseOfKey, isGroupBase, keyOf, tagOfKey, uniqueTag } from "../shared/session-label.js";
 import { parse } from "acorn";
-import { EXEC_SHELLS, execToolRefusal, shortToolOf } from "./exec-surface.js";
+import { EXEC_SHELLS, FACE_META_TOOLS, execToolRefusal, shortToolOf } from "./exec-surface.js";
 import { instanceName, validClassName, type ClassRecord } from "./classes.js";
 import { appointedChannelSteward, appointedSteward, localManifestation, stewardsAt } from "./steward.js";
 import { foldName, identityOf, pickName, type WizardRecord, type WizardStore } from "./wizard.js";
@@ -90,6 +90,7 @@ export const guideExecRefusal = (code: unknown): string => execToolRefusal(code,
  *  toolInput 只在代码执行外壳 (EXEC_SHELLS) 下用得上 —— 那时放行与否看脚本里实际调了什么。 */
 export const guideRefusal = (rec: WizardRecord | undefined, action: string, toolInput?: unknown): string => {
   if (!isGuideManifestation(rec)) return "";
+  if (FACE_META_TOOLS.has(action)) return "";
   const short = shortToolOf(action);
   if (GUIDE_TOOLS.has(short)) return "";
   if (EXEC_SHELLS.has(short)) {

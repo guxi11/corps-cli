@@ -10,7 +10,9 @@
 import type { WizardRecord } from "./wizard.js";
 import { MONITOR_TOOLS } from "./wizard.js";
 import { GUIDE_TOOLS, isGuideManifestation } from "./onboarding.js";
-import { EXEC_SHELLS, execToolRefusal, shortToolOf } from "./exec-surface.js";
+import { EXEC_SHELLS, FACE_META_TOOLS, execToolRefusal, shortToolOf } from "./exec-surface.js";
+
+export { FACE_META_TOOLS };
 
 export interface ToolFace {
   /** 日志 / 测试里的名字。 */
@@ -46,6 +48,7 @@ export const faceOf = (rec: WizardRecord | undefined): ToolFace | undefined => T
 export const faceRefusal = (rec: WizardRecord | undefined, action: string, toolInput?: unknown): string => {
   const face = faceOf(rec);
   if (!face) return "";
+  if (FACE_META_TOOLS.has(action)) return "";
   const short = shortToolOf(action);
   if (face.tools.has(short)) return "";
   if (EXEC_SHELLS.has(short)) {

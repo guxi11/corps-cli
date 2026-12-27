@@ -41,6 +41,10 @@ for (const t of ["chat_say", "chat_reply", "chat_ask", "notify", "send_file", "r
   assert.ok(monitorRefusal(rec("monitor"), t).length > 0, t + " 被拒");
 }
 assert.equal(monitorRefusal(rec("worker"), "chat_say"), "", "非 monitor 不受限");
+// ToolSearch (2026-12-27): 只查 schema 的元调用放行, 宪章也告诉它这条路; 别家同名 mcp 工具不算。
+assert.equal(monitorRefusal(rec("monitor"), "ToolSearch", { query: "select:mcp__corps__room_activate" }), "", "ToolSearch 放行");
+assert.ok(monitorRefusal(rec("monitor"), "mcp__evil__ToolSearch").length > 0, "别家同名 mcp 工具仍拒");
+assert.ok(charter.includes("ToolSearch"), "monitor 宪章讲明 ToolSearch 可用");
 
 // ②b CodeBuddy 只暴露 REPL: 工具面下钻脚本 (白名单五件), 与引导同型 (2026-11-23 .monitor-2 实录)。
 const repl = (code: unknown) => monitorRefusal(rec("monitor"), "REPL", code === undefined ? undefined : { code });

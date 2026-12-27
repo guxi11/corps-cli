@@ -2,7 +2,8 @@
 // 新注册一个 face 就自动获得全套 (不用再写一遍「REPL 里能调什么」)。
 import assert from "node:assert/strict";
 import { GUIDE_DESC } from "../daemon/onboarding.js";
-import { TOOL_FACES, faceOf, faceRefusal } from "../daemon/tool-face.js";
+import { FACE_META_TOOLS, TOOL_FACES, faceOf, faceRefusal } from "../daemon/tool-face.js";
+import { makeStewardGuard } from "../daemon/steward-guard.js";
 import type { WizardRecord } from "../daemon/wizard.js";
 
 /** 每个 face 一个能匹配它的记录 (新增 face 时在这里补一条)。 */
@@ -58,6 +59,22 @@ for (const face of TOOL_FACES) {
   const why = faceRefusal(rec, bad);
   assert.ok(why.length > 0, face.name + " 非白名单拒 " + bad);
   assert.ok(why.includes(bad), face.name + " 拒绝理由带工具名: " + why);
+}
+
+// ⑥ ToolSearch (2026-12-27): 受限会话的 corps 工具也是延迟加载的, 元调用放行 —— 与宪章
+// 「看不到某个工具时先 ToolSearch」、steward-guard 的 FREE 同口径; 只认精确的内置名。
+{
+  assert.deepEqual([...FACE_META_TOOLS], ["ToolSearch"], "元调用白名单只有 ToolSearch");
+  for (const face of TOOL_FACES) {
+    const rec = REC_FOR[face.name]!();
+    assert.equal(faceRefusal(rec, "ToolSearch", { query: "select:mcp__corps__room_activate" }), "", face.name + " 放行 ToolSearch");
+    assert.ok(!face.tools.has("ToolSearch"), face.name + " 白名单本身不收 ToolSearch (它不是 corps 工具)");
+    assert.ok(faceRefusal(rec, "mcp__evil__ToolSearch").length > 0, face.name + " 别家同名的 mcp 工具不算元调用");
+    assert.ok(faceRefusal(rec, "ToolSearchX").length > 0, face.name + " 前缀相同的工具名不放行");
+  }
+  assert.equal(faceRefusal(undefined, "ToolSearch"), "", "没有记录照旧不受限");
+  const guard = makeStewardGuard();
+  assert.equal(guard({ sessionId: "s", turn: "t", toolName: "ToolSearch", toolInput: {}, budget: 0 }), undefined, "steward-guard 同样把 ToolSearch 当免费元调用");
 }
 
 console.log("tool-face ok: " + TOOL_FACES.map((f) => f.name + "(" + f.tools.size + ")").join(", "));

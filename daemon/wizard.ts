@@ -18,7 +18,7 @@ import { copyFileSync, existsSync, statSync } from "node:fs";
 import { loadJsonMap } from "../shared/json-map-store.js";
 import { expandHome } from "../shared/paths.js";
 import { loadAutoNames } from "./wizard-names.js";
-import { EXEC_SHELLS, execToolRefusal, shortToolOf } from "./exec-surface.js";
+import { EXEC_SHELLS, FACE_META_TOOLS, execToolRefusal, shortToolOf } from "./exec-surface.js";
 import { baseOfKey, keyOf, normalizeTag, stripSigil, tagOfKey, uniqueTag } from "../shared/session-label.js";
 import { BRAND_EMOJI } from "../shared/brand-ids.js";
 import { CLASS_NAME_MAX, inClassSpace, instanceName, parseInstanceName, validClassName, type ClassRecord, type ClassStore } from "./classes.js";
@@ -49,6 +49,7 @@ const monitorExecRefusal = (what: string): string =>
  *  (每一次调用都必须是白名单那五件), 只看外层工具名会把工具面整个关死 (2026-11-23 .monitor-2 实录)。 */
 export const monitorRefusal = (rec: WizardRecord | undefined, action: string, toolInput?: unknown): string => {
   if (rec?.kind !== "monitor") return "";
+  if (FACE_META_TOOLS.has(action)) return "";
   const short = shortToolOf(action);
   if (MONITOR_TOOLS.has(short)) return "";
   if (EXEC_SHELLS.has(short)) {
@@ -1149,7 +1150,7 @@ export const renderMonitorCharter = (a: CharterArgs): string => {
       "**只判本 room 里的成员** (名字从 wizard_roster / 账本里取; 本 room 的 host 一律写 `host`); 帖子的 host、频道领主都在成员里。",
       "**不发言**: 你没有 chat_say / chat_reply; 被激活者按自己的游标读上下文, 不需要你转写或写意图。",
       "**判不了就不给 to** —— 不投递比乱点人好。",
-      "**工具面是硬的**: room_read / read_channel / wizard_roster / room_activate / handoff, 其余一律被拒 (含 REPL 下钻、改文件、开子 agent)。",
+      "**工具面是硬的**: room_read / read_channel / wizard_roster / room_activate / handoff, 其余一律被拒 (含 REPL 下钻、改文件、开子 agent); 唯一的例外是 `ToolSearch` (只查 schema): 这五件的参数看不到时先 `ToolSearch` 搜 `mcp__corps__<名字>` 再调, 别盲猜参数。",
       "**你不持有 duty**: 这一轮结束就结束, 不关账、不交代。",
     ]),
     "",
