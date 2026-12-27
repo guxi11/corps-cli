@@ -1,4 +1,4 @@
-// workspaceRootOf: 工作区记忆的键把 worktree 折回主仓 (docs/evolve/worktree-parallel.md §4①)。
+// workspaceRootOf: 工作区记忆的键把 worktree 折回主仓 (docs/design/worktree-parallel.md §4①)。
 // 双向: worktree → 主仓; 普通目录 / 非 worktree 的 .claude / 不存在 / submodule / 裸仓 → 原样; 不抛。
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

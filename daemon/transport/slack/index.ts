@@ -1,5 +1,5 @@
 // Slack 传输适配器 (corps P2-slack): Socket Mode (WebSocket, 无需公网) 收事件与点击, Web API 发消息 / 卡片 / 文件。
-// 能力声明与依据见 docs/evolve/slack-transport.md; 契约见 shared/transport.ts。本文件只做编排: 纯函数在 addr / mrkdwn / blocks / inbound,
+// 能力声明与依据见 docs/design/slack-transport.md; 契约见 shared/transport.ts。本文件只做编排: 纯函数在 addr / mrkdwn / blocks / inbound,
 // 网络只经 SlackApi 接口 (api.ts), 所以契约测试注入假 client 即可跑完整条链路。
 import { join } from "node:path";
 import type { Logger } from "pino";
@@ -19,7 +19,7 @@ import { SLACK_TEXT_CHARS, chunkText, toMrkdwn } from "./mrkdwn.js";
 
 export type SlackConfig = NonNullable<Config["transports"]["slack"]>;
 
-/** 能力声明 (逐项依据见 docs/evolve/slack-transport.md §能力核实)。 */
+/** 能力声明 (逐项依据见 docs/design/slack-transport.md §能力核实)。 */
 export const SLACK_CAPS: TransportCaps = {
   markdown: "mrkdwn",
   // 文档限制按字符 (建议 ≤4000 字符 / >40000 截断), 契约按字节: 声明 12000 字节 (= 4000 个 3 字节的 CJK 字符), 分块时两个上限同时守

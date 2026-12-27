@@ -1,5 +1,5 @@
 // 多账号接入层 N1: registry 按实例键 (instanceKey) 注册 / 分路 / 启停; 外加 secrets 按账号名深合并。
-//   契约 docs/evolve/multi-account-transport.md §2; 假传输带 account 选项, 房间前缀 = nsPrefix(kind, account)。
+//   契约 docs/design/multi-account-transport.md §2; 假传输带 account 选项, 房间前缀 = nsPrefix(kind, account)。
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

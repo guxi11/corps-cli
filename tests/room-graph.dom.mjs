@@ -1057,7 +1057,7 @@ try {
     globalThis.__extraRooms = []; globalThis.__extraNodes = []; globalThis.__channels = [];
   }
 
-  // ── 频道框 (docs/evolve/channel-topic-rooms.md P2): 一个频道一个虚线框, 框住名下全部 room (topic room / 旧帖子 room / 存档频道 room), 窗口内没有 room 的频道不出框; 桌面与 390 宽都不溢出 ──
+  // ── 频道框 (docs/design/channel-topic-rooms.md P2): 一个频道一个虚线框, 框住名下全部 room (topic room / 旧帖子 room / 存档频道 room), 窗口内没有 room 的频道不出框; 桌面与 390 宽都不溢出 ──
   {
     const demo = demoChannelWorld();
     const C1 = demo.channels[0], C2 = demo.channels[1];

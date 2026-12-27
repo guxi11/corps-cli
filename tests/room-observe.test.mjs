@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const ROOT = join(import.meta.dirname, "..");
-const OBSERVE = join(ROOT, "scripts", "room-cutover", "observe.mjs");
+const OBSERVE = join(ROOT, "scripts", "archive", "room-cutover", "observe.mjs");
 const distRoom = join(ROOT, "dist", "shared", "room.js");
 const dir = mkdtempSync(join(tmpdir(), "room-observe-"));
 const logPath = join(dir, "daemon.log");

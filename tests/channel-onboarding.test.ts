@@ -3,7 +3,7 @@
 //   ② 绑定落定 → 领主当 host, 引导退场, monitor 补建;
 //   ③ 已绑定的频道 → 只有 monitor, 没有引导;
 //   ④ topic room 在未绑定频道下诞生不炸 (没有 host, 只有 daemon 建的行)。
-// 2026-11-27 (docs/evolve/channel-topic-rooms.md §5): 频道自己没有 room —— 引导状态键是频道键 chat:<topic_id>,
+// 2026-11-27 (docs/design/channel-topic-rooms.md §5): 频道自己没有 room —— 引导状态键是频道键 chat:<topic_id>,
 // 引导住 topic:<T>/<P>; 同频道别的帖子再来人话 = 同一条引导 join 那个 room。
 // 删除说明: 旧「引导的 room 是频道 room」「人话行带 post」「帖子 room 诞生 (postRoomBirthOps)」随新口径改写。
 import assert from "node:assert/strict";

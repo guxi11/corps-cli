@@ -1,4 +1,4 @@
-// 多账号实例的准入与发卡策略 (纯函数, 契约 docs/evolve/multi-account-transport.md §3)。
+// 多账号实例的准入与发卡策略 (纯函数, 契约 docs/design/multi-account-transport.md §3)。
 // 「实例」= (kind, account): 默认实例的配置在 transports.feishu|slack, 命名实例在 transports.accounts.<name>。
 // 企微 / 微信没有实例配置, 一律回落全局。
 import { DEFAULT_ACCOUNT } from "./account-ns.js";

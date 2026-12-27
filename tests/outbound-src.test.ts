@@ -1,4 +1,4 @@
-// 出站按行的目标源分流 (设计稿 docs/room/multi-source-binding.md §3.3 / §4.2, P2):
+// 出站按行的目标源分流 (设计稿 docs/design/room/multi-source-binding.md §3.3 / §4.2, P2):
 // reply 跟所 re 那一行的 src (缺省 = 主源 = room id), say / file / notify 回主源;
 // 占位气泡盖在人话行的发生源上。src 缺省路径必须逐字节 = P2 之前的现行为。
 import assert from "node:assert/strict";

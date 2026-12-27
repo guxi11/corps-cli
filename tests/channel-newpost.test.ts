@@ -1,4 +1,4 @@
-// 频道开新帖 (docs/evolve/channel-topic-rooms.md §3.2 / §9-③): chat_say({room:"chat:<topic_id>"}) ——
+// 频道开新帖 (docs/design/channel-topic-rooms.md §3.2 / §9-③): chat_say({room:"chat:<topic_id>"}) ——
 //   ① 虚地址判定: 只有「频道本身」(chat:<T>) 算, 旧 chat:<opk> 帖子 room / 非频道 / topic room 都不算;
 //   ② 有 post_id → 建 topic:<T>/<post_id>、调用方入座、这句话记在新 room、只外发一次 (send_post 一次, mirror 零次);
 //   ③ 没有 post_id → 不建 room、带 warning、不编造; 回包形状打一行日志;

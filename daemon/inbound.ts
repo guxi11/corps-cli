@@ -879,7 +879,7 @@ export const installInboundRouter = (
       await replyText(frame, msg, who, body);
       return { stop: true };
     }
-    // 暗号认领: 每个接入层实例各一条一次性暗号 (docs/claim.md); 只在单聊里认, 写进**这个实例**的 allowFrom。
+    // 暗号认领: 每个接入层实例各一条一次性暗号 (docs/guides/claim.md); 只在单聊里认, 写进**这个实例**的 allowFrom。
     const isDm = !(msg.chattype === "group" && msg.chatid);
     const line = currentLine.getStore();
     const claimWho: ClaimWho = {

@@ -1,5 +1,5 @@
 // 入站落 room 的唯一解析 (corps 阶段 2 · P2-cut-room): 一条 HumanLine 该落哪个 room。
-// 设计 docs/evolve/transport.md §3: bind > 已有 thread room > 适配器遗留钩子 (企微 `opk` 帖子配对) > 新 id。
+// 设计 docs/design/transport.md §3: bind > 已有 thread room > 适配器遗留钩子 (企微 `opk` 帖子配对) > 新 id。
 //   ① bind: 这个入口源 (群 / 帖子群) 已被 room_bind 绑进某个 room → 落那个 room (host / 人专属的显式决定, 压过一切推断);
 //   ② 其余交给 registry.roomOfLine: 适配器的遗留钩子 (企微: opk 原生帧配上对 → topicRoomOf 在「新口径 topic:<T>/<P> / 已存在的旧
 //      chat:<opk> 帖子 room」之间选, 判据靠注入的 topicFacts) > roomOf(addr) = 传输原生地址编码回 room id (群 `chat:<id>` / 单聊 `user:<id>`)。

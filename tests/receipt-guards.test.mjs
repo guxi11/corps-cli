@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createPaneGuards, GuardPrerequisiteError } from "../scripts/receipt-regress/pane-guards.mjs";
+import { createPaneGuards, GuardPrerequisiteError } from "../scripts/archive/receipt-regress/pane-guards.mjs";
 
 const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
 const fixture = (options = {}) => {

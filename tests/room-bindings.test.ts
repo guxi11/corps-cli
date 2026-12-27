@@ -1,4 +1,4 @@
-// 绑定数据模型 (设计稿 docs/room/multi-source-binding.md §3 / §8-P1): 账本 bind/unbind op 是唯一事实,
+// 绑定数据模型 (设计稿 docs/design/room/multi-source-binding.md §3 / §8-P1): 账本 bind/unbind op 是唯一事实,
 // fold 出 RoomState.bindings; boot 索引只是缓存, 与逐 room fold 全量对账, 差一笔 fail-closed
 // (拒绝绑定写, 路由与读侧回落恒等)。P1 不含任何入站/出站读写路径。
 import assert from "node:assert/strict";

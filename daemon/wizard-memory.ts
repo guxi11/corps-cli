@@ -26,7 +26,7 @@ const fileKey = (k: string): string =>
   k.trim().replace(/\/+$/, "").replace(/\//g, "-").replace(/[^\p{L}\p{N}_.-]+/gu, "_").slice(0, 200) || "_";
 
 // ── worktree → 主仓 ───────────────────────────────────────────────────
-// 并行执行者各在自己的 git worktree 里干活 (docs/evolve/worktree-parallel.md), 它们的 cwd
+// 并行执行者各在自己的 git worktree 里干活 (docs/design/worktree-parallel.md), 它们的 cwd
 // 是 `<repo>/.claude/worktrees/<x>` —— 而工作区记忆按 cwd 编码做 key, 不归一就是一份空记忆,
 // 读不到主仓的规矩。只在这里折回主仓: 只影响记忆的 key (读 / 写 / 提议收件箱 / 整理者找参考源
 // 同源), 会话 cwd、绑定、transcript 目录一概不动。

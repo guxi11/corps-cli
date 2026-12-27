@@ -133,7 +133,7 @@ export const awaitChannelOfPost = async (cfg: Config, base: string, waitMs: numb
   }
 };
 
-/** 入站事件 → 它该落的 topic room (docs/evolve/channel-topic-rooms.md §3.1; 纯, 不开 room)。
+/** 入站事件 → 它该落的 topic room (docs/design/channel-topic-rooms.md §3.1; 纯, 不开 room)。
  *  顺序 = 存量先: ① 帖子源曾被 room_bind 绑进某 room → 继续落那里 (对话不中途分家, 只读兼容; 原生帧的 opk
  *  与事件路径配对表反查到的旧源都要查, 否则「源已 bind 而 chat:<opk> room 从没诞生」会让没带 opk 的事件另开
  *  `topic:T/P` 与原生 @ 帧落的 R 分家); ② 已存在的 `topic:T/P` 就是这个帖子的 room (后来才诞生的

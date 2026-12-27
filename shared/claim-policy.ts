@@ -1,4 +1,4 @@
-// 首次授权暗号的纯判定 (契约 docs/claim.md)。IO (盘 / 日志 / 回执) 在 daemon/claim.ts。
+// 首次授权暗号的纯判定 (契约 docs/guides/claim.md)。IO (盘 / 日志 / 回执) 在 daemon/claim.ts。
 //
 // 一条暗号只属于一个接入层实例 (instanceKey: `wecom` / `weixin` / `feishu` / `slack` / `feishu#sales`):
 // 谁发出它, 谁就进**这个实例**的名单, 别的实例一概不受影响 —— 飞书暗号开不了企微的门, 默认飞书的暗号也开不了 `feishu@sales`。

@@ -5,7 +5,7 @@
 // 人话都可能来得比绑定早。所以判定放在这里, 落盘 / 起会话 / 收尸仍在 index.ts 的 room 块
 // (只有它持有 hub 与 mirror), 本文件全是纯函数。
 //
-// 2026-11-27 (docs/evolve/channel-topic-rooms.md §5): 频道自己没有 room, 每个帖子一个 topic room。
+// 2026-11-27 (docs/design/channel-topic-rooms.md §5): 频道自己没有 room, 每个帖子一个 topic room。
 // 引导的**状态键**仍是频道键 chat:<topic_id> (needsOnboarding / onboarding.begin 不需要键是 room),
 // 引导化身 chat:<topic_id>#guide **入座人说话的那个 topic room** —— 同频道别的帖子再来人话就 join 那个
 // room, 一个频道一条引导, 可同时是多个 topic room 的成员。

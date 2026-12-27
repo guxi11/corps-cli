@@ -597,7 +597,7 @@ const installBundledSkills = (): void => {
     log(`    ${v.up ? c.green("●") : c.yellow("○")} ${k} ${v.up ? "已连接" : "尚未连接 (稍后用 corps status 再看; 一直不通查 corps logs)"}`));
 
   // ── Step 2: 首次准入 ───────────────────────────────────────────
-  // 暗号按端点实例各一条 (docs/claim.md): 只在该实例的「单聊」里认, 别的端点的暗号无效; 名单里已有人的实例不必认领。
+  // 暗号按端点实例各一条 (docs/guides/claim.md): 只在该实例的「单聊」里认, 别的端点的暗号无效; 名单里已有人的实例不必认领。
   // 这里为每个还没人的实例现生成一条限时暗号并武装; 想走 allowFrom 的话事先写好 (交互里填的名单就是), 那个实例就不会出现在这里。
   step(2, "绑定默认会话");
   plan.admission.lines.forEach((l) => log(c.dim(`  ${l}`)));

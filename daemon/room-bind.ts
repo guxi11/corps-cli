@@ -4,7 +4,7 @@
 // 路由 (daemon/index.ts) 把 planBind / planUnbind 的结论交给 hub.write, 由 store.append 落 op;
 // 对账闸关着时 append 抛 BindGateClosed, 路由回 503 (fail-closed, 主流程照常回落恒等)。
 //
-// 2026-11-27 (docs/evolve/channel-topic-rooms.md): 频道帖子天然是自己的 topic room, 没有「首触接待」
+// 2026-11-27 (docs/design/channel-topic-rooms.md): 频道帖子天然是自己的 topic room, 没有「首触接待」
 // 了 —— 帖子源不能再 bind (400), 首触待判定扫描 / 帖子 host 补拉 / room_fork 的判定都已删。绑定只剩
 // 群源; 存量的帖子源 bind op 照读 (topicRoomOf 首位尊重它), 仍可 unbind。
 import type { Config } from "../shared/config.js";

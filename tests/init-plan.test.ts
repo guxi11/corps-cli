@@ -113,7 +113,7 @@ const ok = (p: ReturnType<typeof planEndpoints>): Extract<ReturnType<typeof plan
   assert.deepEqual(more.secrets, [], "凭据没变就不写 secrets");
 }
 
-// ⑥ 首次准入引导 (docs/claim.md: 每个实例各一条暗号, 名单里已有人的实例不用认领)
+// ⑥ 首次准入引导 (docs/guides/claim.md: 每个实例各一条暗号, 名单里已有人的实例不用认领)
 {
   // 只选飞书、没给名单 → 飞书这个实例要认领
   const only = ok(planEndpoints(EMPTY, [feishu()]));

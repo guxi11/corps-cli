@@ -1,4 +1,4 @@
-// 进展树的纯函数 —— duty 卡片 → 「一件事」的森林 + 每张卡「卡在谁」的分类 + 陈年判据 (docs/evolve/progress-view.md 方案 A)。
+// 进展树的纯函数 —— duty 卡片 → 「一件事」的森林 + 每张卡「卡在谁」的分类 + 陈年判据 (docs/archive/evolve/progress-view.md 方案 A)。
 //
 // 不新增账本语义: 树边是 `Duty.for` (派生它的上一条 duty 的 msg id, 催办本来就在用), 状态是读时现算。
 // `for` 不是每条 duty 都有 (只在 daemon 能无歧义补时才有): 没有 `for` / `for` 指向不在这批卡片里的 duty = 自成一根,

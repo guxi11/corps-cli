@@ -1,4 +1,4 @@
-// 企微的 room id ↔ 原生地址 (纯函数)。企微旧 id 一个不改 (docs/evolve/transport.md §2):
+// 企微的 room id ↔ 原生地址 (纯函数)。企微旧 id 一个不改 (docs/design/transport.md §2):
 //   chat:<chatid>        群 (含 `~bot` 后缀、频道帖子的 opk… 群、存档频道 chat:<topic_id>: 同形, 只能当群)
 //   user:<userid>        单聊
 //   topic:<T>/<P>        频道帖子 (一帖一 room); topic_id 含 `/` 时按已知频道表取最长匹配 (parseTopicRoomIdWith)

@@ -1,4 +1,4 @@
-// 飞书 Transport 适配器 (corps 阶段 2 · P2-feishu)。设计见 docs/evolve/transport.md; 契约见 shared/transport.ts。
+// 飞书 Transport 适配器 (corps 阶段 2 · P2-feishu)。设计见 docs/design/transport.md; 契约见 shared/transport.ts。
 // 逻辑全是纯函数 + 可注入的 FeishuClient (client.ts), 真 SDK 只在 sdk.ts —— 所以测试不联网。
 //
 // caps 取值 (逐项对应官方文档的核实结论, 见 CHANGELOG / 交付说明):

@@ -1,4 +1,4 @@
-// 首次授权暗号 (bootstrap claim)。每个接入层实例各一条一次性暗号 (契约 docs/claim.md): 该实例上第一个在**单聊**里发出
+// 首次授权暗号 (bootstrap claim)。每个接入层实例各一条一次性暗号 (契约 docs/guides/claim.md): 该实例上第一个在**单聊**里发出
 // 暗号的人 → 写进该实例的 allowFrom 并设为该实例的 defaultChat; 暗号用后失效 (摘要落 <stateDir>/claim-state.json, 重启也不复活)。
 //
 // 暗号两个来源, 都按实例键 (instanceKey) 区分, 永不跨实例:

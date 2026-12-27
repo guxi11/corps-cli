@@ -1,4 +1,4 @@
-// Slack 适配器的多账号 (docs/evolve/multi-account-transport.md §2): 默认账号 id 形状不变, 命名账号 `slack@sales:` 往返 / 互斥 / 入站盖章。
+// Slack 适配器的多账号 (docs/design/multi-account-transport.md §2): 默认账号 id 形状不变, 命名账号 `slack@sales:` 往返 / 互斥 / 入站盖章。
 // 假 client, 不联网。
 import assert from "node:assert/strict";
 import pino from "pino";
