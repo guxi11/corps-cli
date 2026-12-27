@@ -12,8 +12,10 @@ for(const version of ['tmux 1.8','tmux 3.4']){
  assert.equal(r.ok,false);assert.ok(!commands.includes('paste-buffer'),'check after async load and legacy lock');
 }
 const source=readFileSync('daemon/mirror-bridge.ts','utf8');
-const a=source.indexOf('const injectViaTmuxText =');const b=source.indexOf('const injectViaSpawn =',a);
-const code=ts.transpileModule(source.slice(a,b)+'\nreturn injectViaTmuxText;', {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+// 步 1: injectViaTmuxText 搬进 daemon/session/inject.ts (自由变量注入物理层替身, 无缝可 import → 仍切片, 只换文件)。
+const injectSource=readFileSync('daemon/session/inject.ts','utf8');
+const a=injectSource.indexOf('const injectViaTmuxText =');const b=injectSource.indexOf('const injectViaSpawn =',a);
+const code=ts.transpileModule(injectSource.slice(a,b)+'\nreturn injectViaTmuxText;', {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
 let valid=true,reads=0;const commands=[];
 const env={queuedCopies,detectModalPicker:async()=>({modal:false,screen:''}),NO_WITNESS:{status:'',submitted:()=>false},fingerprints:()=>({headFp:'effect',tailFp:''}),probeOf:s=>s,
  readInputBox:async()=>({known:true,body:reads++?'effect':''}),readPaneInput:async()=>({cap:'effect',box:{known:true,body:reads++?'effect':''}}),

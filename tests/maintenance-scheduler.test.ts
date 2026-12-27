@@ -75,10 +75,12 @@ assert.equal(calls.get("%fast"), count);
 
 // Exercise the production multi-key picker helper: cancellation during a read
 // or settle must fence the next numeric/arrow/Enter side effect.
-const pressStart = source.indexOf("const pressModalIndex = async (");
-const pressEnd = source.indexOf("\n// 「聊聊这个」", pressStart);
+// 步 1: pressModalIndex 搬进了 daemon/session/pane-io.ts, 切片的源码文件跟着换。
+const paneIoSource = readFileSync(new URL("../daemon/session/pane-io.ts", import.meta.url), "utf8");
+const pressStart = paneIoSource.indexOf("const pressModalIndex = async (");
+const pressEnd = paneIoSource.indexOf("\n// 「聊聊这个」", pressStart);
 assert(pressStart >= 0 && pressEnd > pressStart);
-const pressCode = ts.transpileModule(source.slice(pressStart, pressEnd) + "\nglobalThis.press=pressModalIndex;", {
+const pressCode = ts.transpileModule(paneIoSource.slice(pressStart, pressEnd) + "\nglobalThis.press=pressModalIndex;", {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
 }).outputText;
 for (const cancelAt of ["read", "settle", "arrow"] as const) {

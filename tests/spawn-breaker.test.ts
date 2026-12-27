@@ -1,10 +1,9 @@
 // 单元测试: respawn 熔断 + 旧 shell pane 回收 — 运行: npx tsx tests/spawn-breaker.test.ts
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import ts from "typescript";
-import { PANE_MARK_FORMAT } from "../shared/brand-ids.js";
 import { ConfigSchema } from "../shared/config.js";
 import { createSpawnBreaker, judge } from "../daemon/spawn-breaker.js";
+import { installFakeTmux } from "./support/fake-tmux.js";
 
 const L = { maxAttempts: 3, windowMs: 600_000 };
 
@@ -38,17 +37,16 @@ for (let i = 0; i < 10; i++) assert.equal(b.gate("c", i).allow, true);
 const g = ConfigSchema.parse({ bot: { botId: "b", secret: "s" } }).wrc.spawnGuard;
 assert.deepEqual(g, { maxRespawns: 4, windowMin: 10, hardMaxPanes: 120 });
 
-// retireShellPane (vm: 从 mirror-bridge 源码切出来): 只收带 @corps_managed (或旧 @corps_managed) 且前台是 shell 的。
+// retireShellPane: 真函数 + 真 runTmux, PATH 最前放假 tmux (tests/support/fake-tmux.ts) 回放 display-message 的答案;
+// 只收带 @corps_managed (或旧 @corps_managed) 且前台是 shell 的。
 const src = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
-const at = src.indexOf("const retireShellPane = async");
-const code = ts.transpileModule(src.slice(at, src.indexOf("// Recover only an exact SessionStart", at)) + "\nreturn retireShellPane;", {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-}).outputText;
+const tmux = installFakeTmux();
+const { retireShellPane } = await import("../daemon/session/pane-io.js");
 const run = async (display: { ok: boolean; stdout: string }): Promise<string[][]> => {
-  const calls: string[][] = [];
-  const runTmux = async (argv: string[]) => { calls.push(argv); return argv[0] === "display-message" ? display : { ok: true, stdout: "" }; };
-  await new Function("runTmux", "SHELL_RE", "PANE_MARK_FORMAT", code)(runTmux, /^-?(zsh|bash|sh|fish|dash|ksh|tcsh|csh)$/, PANE_MARK_FORMAT)("%7");
-  return calls.filter((c) => c[0] === "kill-pane");
+  tmux.answer({ stdout: display.stdout, code: display.ok ? 0 : 1 });
+  const before = tmux.calls().length;
+  await retireShellPane("%7");
+  return tmux.calls().slice(before).filter((c) => c[0] === "kill-pane");
 };
 assert.equal((await run({ ok: true, stdout: "1\tzsh\n" })).length, 1, "managed + shell → killed");
 assert.equal((await run({ ok: true, stdout: "\tzsh\n" })).length, 0, "user's own pane is left alone");
@@ -62,4 +60,5 @@ const spawnSrc = readFileSync(new URL("../daemon/spawn-tmux.ts", import.meta.url
 assert.ok(spawnSrc.includes("if (result.ok && warmEnabled()"), "no prewarm after a failed spawn");
 assert.ok(spawnSrc.indexOf("hardMaxPanes") < spawnSrc.indexOf("let created = await create();"), "pane cap checked before create");
 
+tmux.dispose();
 console.log("spawn-breaker: ok");

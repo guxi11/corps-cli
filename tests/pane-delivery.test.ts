@@ -5,11 +5,15 @@ import ts from "typescript";
 import { withPaneInput } from "../daemon/pane-input.js";
 
 // Exercise the actual transport boundary with controlled physical I/O.
+// 步 1: `inject` 搬进了 daemon/session/inject.ts; 它靠自由变量 injectViaTmux / injectViaSpawn 注入物理层替身,
+// 模块里没有这道缝 (加缝 = 改逻辑), 所以这一段仍按源码切片, 只把读取的文件换成新位置。
+// 步 3 (去重注入) 把它和下面的 injectText 一并并入重放夹具的「注入门」用例后整体删除。
 const source = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
-const start = source.indexOf("const inject = async (");
-const end = source.indexOf("// ── Per-session injection queue", start);
+const injectSource = readFileSync(new URL("../daemon/session/inject.ts", import.meta.url), "utf8");
+const start = injectSource.indexOf("const inject = async (");
+const end = injectSource.indexOf("// ── Per-session injection queue", start);
 assert(start >= 0 && end > start);
-const code = ts.transpileModule(source.slice(start, end) + "\nreturn inject;", {
+const code = ts.transpileModule(injectSource.slice(start, end) + "\nreturn inject;", {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
 }).outputText;
 type Result = { ok: boolean; reason?: string; retryable?: boolean; uncertain?: boolean };
