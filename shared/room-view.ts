@@ -10,7 +10,7 @@
 // 消息的「出处 / 完成 / 发言权」都在账本行上 (author / status / speak), 这里不再推断任何
 // 一样 —— 名字只是把 uid 换成给人看的写法。
 import {
-  holderOf, openDuties, roomHost, sameWho, whoKey,
+  dutiesHeldBy, holderOf, openDuties, roomHost, sameWho, whoKey,
   renderMsgLine, roomHash, rowText, type Duty, type FileRef, type MemberEvent, type JoinVia, type MsgKind, type MsgOrigin, type MsgRow,
   type ReplyStatus, type RenderNames, type RoomKind, type RoomState, type SpeakBasis, type Who,
   isBoundRoom,
@@ -478,6 +478,33 @@ export const dutySummary = (s: RoomState, d: Duty): string => {
   const row = s.byId.get(d.msg);
   const text = row ? stripMdMarks(rowText(row)) : "";
   return clipLine(text || (d.kind === "join-req" ? "申请入群" : row?.files?.length ? "📎 " + row.files.map((f) => f.name).join(", ") : ""), 60);
+};
+
+/** chat_reply 省略 `re` 时的缺省: 调用者此刻**唯一**欠着 (手上未关) 的 duty。
+ *  join-req 不算 (那是 room_approve 的事)。零条 / 多条都不猜 —— 报错并列出候选 (id + 一句话题), 下次照着指定。
+ *  `woken` = 已知本轮唤醒它的那些消息 id: 给了就只在「被这些消息开出来的账」里挑 (消息本身是 duty, 或是 re 着这条 duty 的
+ *  trigger 行 —— overdue / after 补唤醒); 这样本轮被一条不开账的话唤醒时, 手上挂着的别处陈旧 duty 不会被顺手关掉。
+ *  本轮里没有它的账 / 有好几条 = 报错, 候选列本轮的; 本轮一条都对不上则列它手上全部 (标明不是本轮的)。
+ *  **不知道本轮 (`woken` 不给: 定时任务轮 / 人在 CLI 手敲的轮 / 注册表不认得的后端 reload 后正在跑的轮) 一律不自动选**:
+ *  跨 room 挑出的唯一一条很可能不是此刻要答的, 静默 done 会误关账并把正文发进别的群 —— 报错列候选, 请显式写 re。 */
+export const OWED_LIST_MAX = 8;
+export type OwedPick = { ok: true; msg: string; room: string } | { ok: false; reason: string };
+export const pickSoleOwed = (states: readonly RoomState[], who: Who, roomLabel: (room: string) => string, woken?: ReadonlySet<string>): OwedPick => {
+  const held = states.flatMap((s) => dutiesHeldBy(s, who)
+    .filter((d) => d.kind !== "join-req")
+    .map((d) => ({ s, d })))
+    .filter((x, i, all) => all.findIndex((y) => y.d.msg === x.d.msg) === i);
+  const ofThisTurn = ({ s, d }: { s: RoomState; d: Duty }): boolean =>
+    !!woken && (woken.has(d.msg) || [...woken].some((id) => { const r = s.byId.get(id); return r?.kind === "trigger" && (r.re ?? []).includes(d.msg); }));
+  const turn = woken ? held.filter(ofThisTurn) : [];
+  if (woken && turn.length === 1) return { ok: true, msg: turn[0]!.d.msg, room: turn[0]!.s.id };
+  const owed = turn.length ? turn : held;
+  if (!held.length) return { ok: false, reason: "re required: 你现在没有欠着的 duty, 省略 re 没有可答的 —— 要答哪条就写它的消息 id" };
+  const list = owed.slice(0, OWED_LIST_MAX).map(({ s, d }) => "  " + d.msg + " (" + roomLabel(s.id) + ") " + (dutySummary(s, d) || "(无正文)"));
+  const why = !woken ? "不知道这一轮是被哪条消息唤醒的 (定时任务 / 手敲 / 重启后), 你手上欠着 " + held.length + " 条 duty, 不替你猜答哪条"
+    : turn.length ? "本轮唤醒你的消息开了 " + turn.length + " 条 duty, 不知道答哪一条"
+    : "本轮唤醒你的消息没有给你开账; 你手上另有 " + held.length + " 条欠着的 (不是本轮的), 不替你猜答哪条";
+  return { ok: false, reason: "re required: " + why + " —— 指定 re (可多条):\n" + list.join("\n") + (owed.length > OWED_LIST_MAX ? "\n  …(+" + (owed.length - OWED_LIST_MAX) + ")" : "") };
 };
 
 /** duty 的归一化形状 (rolepage 的成员栏「待交代」/ room 头部的待办数)。

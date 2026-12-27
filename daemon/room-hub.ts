@@ -65,6 +65,10 @@ export interface HubPorts {
   inFlight?: (target: string) => boolean;
   inApproval?: (target: string) => boolean;
   interrupt: (target: string) => Promise<void>;
+  /** 此刻这个目标确实在一轮之中 (同步判据; 不确定 = false)。内存里没有本轮 (reload 之后) 时, 缺省 room /
+   *  本轮唤醒的消息只在它为真时才回落读落盘投递记录 —— 闲着的成员读到「上一轮」的 room 会把话发进错群。
+   *  缺省不给 = 永不回落 (老行为)。 */
+  inRound?: (target: string) => boolean;
   /** `tail` = 这次唤醒要挂的提醒尾巴 (见 tailOf); pane 放行之后才由 injectText 渲染。 */
   paste: (target: string, text: string, tail?: WakeTail) => Promise<PasteResult>;
   /** `paste` 拿到 gone 之后的一次冷启动 (帖子 / 频道 room 的分身只落记录、不预起 pane —— 第一次被
@@ -662,6 +666,7 @@ export const createRoomHub = (p: HubPorts) => {
   const onIdle = async (uid: string): Promise<void> => {
     const t = turns.get(uid);
     turns.delete(uid);
+    p.deliveryLog?.closeTurn(uid);
     const idleAt = now();
     const grace = p.stopGraceMs ?? 3000;
     if (stopChecked.has(uid) && grace > 0) await sleep(grace);
@@ -678,10 +683,28 @@ export const createRoomHub = (p: HubPorts) => {
     escalate(uid, owed);
   };
 
-  /** 工具缺省 room: 本轮唤醒它的 room; 多个 → undefined (调用方 400 要求显式给)。 */
+  /** 内存里没有本轮 (daemon reload 清空了 turns) 时, 从落盘投递记录读「当前这一轮」: 只在该成员此刻确实在一轮中
+   *  (`inRound`) 才读, 否则 = 空 (闲着的成员即使记录里有批次也是上一轮的); 旧版写的批次由日志层不认 (见 DeliveryBatch.v)。 */
+  const persistedTurn = (uid: string): Array<{ room: string; seqs: number[] }> => {
+    const w = p.wizardOf(uid);
+    return w && p.inRound?.(w.target) ? (p.deliveryLog?.turnShown(uid) ?? []) : [];
+  };
+
+  /** 工具缺省 room: 本轮唤醒它的 room; 多个 → undefined (调用方 400 要求显式给)。
+   *  内存里有本轮就以内存为准; 没有 (reload 之后) 且它此刻确实在一轮中, 回落读落盘投递记录里最近一次轮终标记之后的批次
+   *  (出窗 60 分钟则无); 闲着 / 不确定 = 没有缺省 (与 reload 前一致, 调用方 400 要求显式给 room)。 */
   const defaultRoom = (uid: string): { room?: string; many: string[] } => {
-    const rooms = [...(turns.get(uid)?.rooms ?? [])];
+    const t = turns.get(uid);
+    const rooms = t ? [...t.rooms] : [...new Set(persistedTurn(uid).map((r) => r.room))];
     return rooms.length === 1 ? { room: rooms[0], many: rooms } : { many: rooms };
+  };
+
+  /** 本轮唤醒它的那些消息 id (同上: 内存优先, 否则它在一轮中时读落盘记录里渲染过的行); 不知道本轮 = undefined。 */
+  const turnMsgIds = (uid: string): string[] | undefined => {
+    const t = turns.get(uid);
+    if (t) return [...t.msgs];
+    const shown = persistedTurn(uid);
+    return shown.length ? shown.flatMap((b) => b.seqs.map((q) => msgIdOf(b.room, q))) : undefined;
   };
 
   /** 本轮唤醒它的 room (resolveFor 的血缘口径用; 短 id 补全已改按投递记录, 见 msgRoomsOfSeq)。 */
@@ -756,7 +779,19 @@ export const createRoomHub = (p: HubPorts) => {
   };
   const resolveFor = (uid: string, explicit?: string): string | undefined => resolveForEx(uid, explicit).for;
 
-  return { append, write, pump, kick, onIdle, onStop, defaultRoom, defaultFor, resolveFor, resolveForEx, pending, isBoundRoom, reconcileAfter, turnRooms, msgRoomsOfSeq };
+  /** 派活的 planId 沿 `for` 继承: 显式写了以显式为准; 没写而 `for` 指的那条行带 planId → 用它 (只是记录, 不推进 DAG);
+   *  `for` 空 / 认不出 / 那条行没有 planId → undefined。 */
+  const planIdVia = (explicit: string | undefined, forMsg: string | undefined): string | undefined => {
+    const own = (explicit ?? "").trim();
+    if (own) return own;
+    if (!forMsg) return undefined;
+    try {
+      const room = p.store.roomOfMsg(forMsg);
+      return (room ? state(room)?.byId.get(forMsg)?.planId : undefined) || undefined;
+    } catch { return undefined; }
+  };
+
+  return { append, write, pump, kick, onIdle, onStop, defaultRoom, turnMsgIds, defaultFor, resolveFor, resolveForEx, planIdVia, pending, isBoundRoom, reconcileAfter, turnRooms, msgRoomsOfSeq };
 };
 
 export type RoomHub = ReturnType<typeof createRoomHub>;

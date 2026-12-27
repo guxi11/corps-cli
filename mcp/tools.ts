@@ -444,18 +444,18 @@ export const createCorpsServer = (): McpServer => {
         "答一条或多条 duty。room 由 `re` 定 —— 消息 id 全机唯一, 自带 room, 不用给。status: " + STATUS_DOC +
         " 只有该 duty 的处理人 (或人) 能写 status, `re` 数组里任一条不归你 → 整行 403, 理由逐条写明 (已由谁何时关账 / 是 chat_say 或 trigger 不开账 / 处理人是谁), 照着改, 别原样重试、也别再 chat_say 复述一遍。例外: 回别的成员回给你的 need (你派的活它反问了) —— need 不在你名下开账, 用 status 回它不报错, 降级成普通回复转给对方, 回包 `note` 写明「未关账」, 它交代时仍是它关你派的那条。不带 status 且你是处理人 = 有正文记 done、没正文记 passed; 不是处理人 = 普通线程回复 (不关账)。追问 / 等人用 need; progress 只在有新事实 (commit / 产物 / 结论) 时用, 没新事实别报。绑定 room 里同伴说的话人已经看见 —— 关账只补人还不知道的 (commit / 取舍 / 下一步), 别把同伴说过的结论再复述一遍; dm / adhoc 里人看不见, 结论要带回主 room。频道帖子 room (topic room) 里一律评论回根帖 —— 回话 = 评论那个帖子, re 到哪条都一样。",
       inputSchema: currentAddressSchema({
-        re: z.union([z.string(), z.array(z.string())]).describe("要答的那些消息 id (信封 / 注入的未读行头部的 `[<id>]`)。"),
+        re: z.union([z.string(), z.array(z.string())]).optional().describe("要答的那些消息 id (信封 / 注入的未读行头部的 `[<id>]`)。省略 = 你此刻唯一欠着的那条 duty; 欠着零条或多条会报错并列出候选 (id + 一句话题), 照着再指定。回外人的 need / 线程回复仍要显式写。"),
         text: z.string().optional().describe("答复正文; 不给 (且你是处理人) = passed。"),
         status: z.enum(["done", "need", "progress", "passed", "canceled"]).optional().describe(STATUS_DOC),
       }),
     },
     async ({ re, text, status }) => {
-      const ids = listArg(re)!;
+      const ids = listArg(re);
       return unwrapNoted("chat_reply", await daemonPost("/room/reply", {
-        re: ids.list,
+        ...(ids ? { re: ids.list } : {}),
         ...(text !== undefined ? { text } : {}),
         ...(status ? { status } : {}),
-      }), [ids.unpacked ? UNPACKED_NOTE("re") : undefined]);
+      }), [ids?.unpacked ? UNPACKED_NOTE("re") : undefined]);
     },
   );
 
@@ -622,15 +622,15 @@ export const createCorpsServer = (): McpServer => {
     {
       title: "Read a room's ledger",
       description:
-        "读 room 账本, 纯文本, 一行一条 (行首 `[<id>]` 就是可以拿去 chat_reply 的 id)。默认只给游标之后你还没读过的那些; `all:true` 给全量。按时间 / 条数翻: `from` 从某条 id 之后, `since` / `until` 按时刻, `limit` 条数, `per` 单条字数上限。想读某个成员会话里的原始对话用 peek_peer; 频道 (topic) 的历史用 read_channel。",
+        "读 room 账本, 纯文本, 一行一条 (行首 `[<id>]` 就是可以拿去 chat_reply 的 id), 取最新的 `limit` 条。给 `room` = 读那个 room 的全部消息 (缺省**不是**唤醒你的那个 room, 也没有「游标之后未读」模式 —— 未读行本来就随唤醒贴给你了); 不给 `room` = 跨你所在的全部 room 合并, 且只留与你相关的 (你说的 / 点名你的 / 回你的), `all:true` 才给这些 room 的全部消息。过滤: `from` 只看某个**作者** (名字 / uid / `human:<id>`, 不是消息 id; 认不出的作者按没给处理), `since` / `until` 按时刻。想读某个成员会话里的原始对话用 peek_peer; 频道 (topic) 的历史用 read_channel。",
       inputSchema: currentAddressSchema({
         room: z.string().optional().describe(ROOM_DOC),
-        from: z.string().optional().describe("从这条消息 id 之后开始 (不含它)。"),
+        from: z.string().optional().describe("只看这位作者说的: 名字 (带不带点都行) / uid / `human:<userid>`。不是消息 id。"),
         since: z.string().optional().describe("从什么时候起: `2h` / `30m` / `3d`、`14:30`、`09-30 14:30` 或 ISO 时间。"),
         until: z.string().optional().describe("到什么时候为止 (不含), 写法同 `since`。往回翻页就把回执里给的时刻传进来。"),
-        limit: z.number().optional().describe("最多回多少条 (1-200)。"),
-        all: z.boolean().optional().describe("true = 不看游标, 给全量 (受 limit / 时间窗约束)。"),
-        per: z.number().optional().describe("单条正文最多多少字 (40-4000, 默认 500); 超出的标成 `…(+N)`。"),
+        limit: z.number().optional().describe("最多回多少条 (缺省 50, 上限 500)。"),
+        all: z.boolean().optional().describe("true = 不给 room 时也读这些 room 的全部消息, 不只与你相关的 (受 limit / 时间窗约束); 给了 room 时无影响。"),
+        per: z.number().optional().describe("单条正文最多多少字 (缺省 500); 超出的标成 `…(+N)`。"),
       }),
     },
     async ({ room, from, since, until, limit, all, per }) =>

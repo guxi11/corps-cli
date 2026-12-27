@@ -93,6 +93,7 @@ import { createStaleGc, staleGcAutoDue } from "./room-stale-gc.js";
 import { ballElsewhere, buildClosedDone, buildDescendantActivity, overdueStateOf } from "../shared/room-overdue.js";
 import { judgeDutyCancel } from "./room-duty-cancel.js";
 import { openDeliveryLog } from "./delivery-log.js";
+import { resolveReplyRe } from "./room-glue.js";
 import { isStale } from "../shared/duty-tree.js";
 import { selectTidy, tidyLeaveOps } from "./room-tidy.js";
 import { createRoomHub, type RoomHub } from "./room-hub.js";
@@ -1818,6 +1819,8 @@ const main = async (): Promise<void> => {
       mirror: roomMirror,
       live: (target) => m.paneAliveFor(target),
       idle: (target) => m.idleNow(target),
+      // 缺省 room / 本轮唤醒的消息在 reload 后回落读投递记录的前提: 注册表确认它此刻在一轮中 (不认得的后端 = 不确定 = 不回落)。
+      inRound: (target) => m.idleVerdict(target) === false,
       activeAt: (target) => m.lastRecordAt(target),
       // 判忙升级前的「真在干活」判据 (P0-1): 悬着 tool_use = 长工具调用在执行 (执行期间
       // transcript 不写行), 挂着审批卡 = 在等人点。两者都空才是真卡住, 才 Esc。
@@ -2201,9 +2204,11 @@ const main = async (): Promise<void> => {
       const after = afterRefs.ids!;
       // for 缺省 = 本轮唤醒它的那一条欠账 (血缘; 逾期计时靠它把子件的活动算进来)。显式给的已关账 → 同样回落。
       const { for: forOf, note: forNote } = hub.resolveForEx(me.id, b.for);
+      // planId 没写时沿 for 继承 (for 指的那条 duty 带 planId); 显式写了以显式为准。
+      const planId = hub.planIdVia(b.planId?.toString(), forOf);
       const v = hub.append(target.room, { author: me, kind: b.kind === "task" ? "task" : "ask", text, origin: "tool", to: to.who,
         ...(after.length ? { after } : {}), ...(forOf ? { for: forOf } : {}),
-        ...((b.planId ?? "").toString().trim() ? { planId: (b.planId ?? "").toString().trim() } : {}),
+        ...(planId ? { planId } : {}),
         ...(b.interrupt ? { interrupt: true } : {}) });
       // 回包里带落定的收件人名: 模型常把回包当对象直接读 `name` 去转述「已经交给 .X」,
       // 缺了它就写成 .undefined (2026-11-24 群里的实录)。
@@ -2220,7 +2225,10 @@ const main = async (): Promise<void> => {
       const b = body as { re?: string[] | string; text?: string; status?: string };
       const refs = expandMsgRefs(self, idList(b.re));
       if (refs.error) { json(res, 400, { ok: false, reason: refs.error }); return; }
-      const re = refs.ids!;
+      // re 省略 = 本轮唯一欠着的 duty (零条 / 多条报错并列候选); 给了这个键 (含空值) 走显式路径, 空值照旧 400。
+      const rr = resolveReplyRe({ raw: b.re, explicit: refs.ids!, states: () => roomStore.ids().flatMap((id) => roomState(id) ?? []), me, roomLabel, woken: () => hub.turnMsgIds(me.id) });
+      if (!rr.ok) { json(res, 400, { ok: false, reason: rr.reason }); return; }
+      const re = rr.re;
       if (!re.length) { json(res, 400, { ok: false, reason: "re required: 要答的那条 (或那几条) 消息 id" }); return; }
       const rooms = [...new Set(re.map((id) => roomStore.roomOfMsg(id)))];
       if (rooms.some((x) => !x)) { json(res, 400, { ok: false, reason: "认不出的消息 id: " + re.filter((id) => !roomStore.roomOfMsg(id)).join(", ") }); return; }
@@ -2233,7 +2241,7 @@ const main = async (): Promise<void> => {
         return;
       }
       roomReply(res, hub.append(rooms[0]!, { author: me, kind: "reply", text: (b.text ?? "").toString(), re, origin: "tool",
-        ...(status ? { status: status as ReplyStatus, statusGiven: true } : {}) }));
+        ...(status ? { status: status as ReplyStatus, statusGiven: true } : {}) }), rr.extra);
     });
     http.register("POST /room/notify", async (req, res) => {
       const { self, body } = await readPeerBody(req);
@@ -4697,9 +4705,10 @@ const main = async (): Promise<void> => {
         // lead 的层级规矩随正文带 (宪章是出生快照, 打法只这一件活用得上)。
         const body2 = lead ? text + "\n\n" + renderReminder({ corps: "lead" }, wizards.byUid(who.id)?.lead ? renderLeadPlaybook() : renderLead()) : text;
         const { for: forOf, note: forNote } = hub.resolveForEx(me.id, (b.for ?? "").toString());
+        const inheritedPlanId = hub.planIdVia(planId, forOf);
         const draft = { author: me, kind: "task" as const, text: body2, to: [who], origin: "tool" as const,
           ...(forOf ? { for: forOf } : {}),
-          ...(planId ? { planId } : {}) };
+          ...(inheritedPlanId ? { planId: inheritedPlanId } : {}) };
         // room? 给了: 先入座再 append (judge 要求 to 是成员); 没给: 落点本来就接得住 (dm / 缺省 room)。
         const placed = roomArg
           ? seatThenAppend(target.room, () => joinRoomSpawn(self, roomArg, name), (r) => hub.append(r, draft))

@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### Added
+- **`chat_reply` 的 `re` 可省略 (迁移后跟进 ①a, 人 a519e283.377)** — 省略 `re` (请求体里**没有这个键**) = 调用者此刻**唯一**欠着 (手上未关) 的 duty (`shared/room-view.ts` `pickSoleOwed`, join-req 不算)。**已知本轮唤醒它的消息时只在这些消息开出的账里挑** (消息本身是 duty, 或是 `re` 着该 duty 的 overdue / after trigger 行): 本轮被一条不开账的话唤醒、手上只挂着别处一条陈旧 duty 时, 省略 `re` **不会**顺手关掉那条陈旧账, 而是报错并列候选; **不知道本轮 (定时任务轮 / 人在 CLI 手敲的轮 / 注册表不认得的后端 reload 后正在跑的轮: 内存没有本轮、落盘记录也读不出) 时一律不自动选**: 报错并列出候选 (标明「不知道这一轮」), 请显式写 `re` —— 跨全部 room 挑出的唯一一条很可能不是此刻要答的, 静默 done 会误关账并把正文发进别的群。所以省略 `re` 只在知道本轮唤醒了哪些消息时才自动取唯一 duty (`resolveReplyRe` 的 `woken` 是 thunk, 只在省略 `re` 时才求值, 显式写 `re` 不读注册表)。欠着零条 / 多条不猜, 400 并列出候选 (消息 id + room 标签 + 一句话题, 最多 8 条再 `…(+N)`)。回包的 `re` 带上被选中的那条。**显式写 `re` 的路径一字不变, 给了空值 (`re:""` / `[]`) 也仍是 400「re required」** (只有 undefined / null = 没给键才算省略); 工具 schema 只是把 `re` 从必填放宽成可选, 旧客户端 / 旧 session identity 照常。接线抽成 `daemon/room-glue.ts` `resolveReplyRe` (依赖可注入)。`tests/reply-implied-re.test.ts`、`tests/room-glue.test.ts`、`tests/room-tool-schema.test.ts`。
+
+### Changed
+- **缺省 room 在 reload 之后回落读落盘的投递记录 (跟进 ①b)** — 以前 `chat_say` / `chat_ask` / `chat_reply` / `notify` / `send_file` 不写 room 时的落点 = `room-hub` 内存 `turns` 里「本轮唤醒它的 room」, reload 一次就丢 (这一轮还没收口时报「没有缺省 room」)。现在**内存里有本轮仍以内存为准** (正常运行不变); 内存里没有本轮时, **仅当该成员此刻确实在一轮中** (新端口 `HubPorts.inRound` = 注册表 `idleVerdict(target) === false`; 注册表不认得的后端 / 闲着 / 不确定一律当不在) 才回落读 `short-id-deliveries.json` (`daemon/short-id-log.ts`, 短 id 补全已在用的那份「确认粘贴后才写」的记录): 缺省 room = **最近一次轮终标记之后**投进去的批次涉及的 room; 闲着的成员 (含上一轮没走到 turn_end、pane 被杀 / 崩溃的) 仍是「无缺省, 400 要求显式给 room」。轮终 (`hub.onIdle`) 写一枚轮终标记 (只留最新一枚, 读侧按数组次序判先后); 记录出窗 (60 分钟) 同样没有。**升级窗口**: 旧版 daemon 写的批次没有轮终标记, 新批次带 `v:2`, 读侧只认 `v:2` 的批次 —— 旧批次一律视作已结束, 升级即 reload 后过去 60 分钟收过投递的成员不会把旧 room 当成本轮 (定时任务 / 人在 CLI 手敲 / handoff 续接的非 room 唤醒也一样)。**边界不变**: 本轮由多个 room 一起唤醒仍给 `many`, 调用方必须显式给 room。没选 `delivery.jsonl` (只记投递尝试事件, 无轮界, 追加写不回读) 与账本 `seen` 游标 (只记「读到哪」, 分不出哪些批次属于当前这一轮)。`tests/default-room-persist.test.ts`。
+- **`planId` 沿 `for` 继承 (跟进 ①d)** — `chat_ask` / `delegate` (含它走的 spawn 白板路径) 没写 `planId`、而 `for` 指向的那条 duty 行带 `planId` 时, 新 duty 继承它 (`hub.planIdVia`); 显式写了以显式为准 (显式的仍按原样校验「必须是调用者名下未完结的 plan」, 继承来的只是记录, 不校验、daemon 仍不替 owner 推进 DAG)。`spawn_wizard` / `clone_wizard` 的带 task 派活不在这次范围。`tests/plan-id-inherit.test.ts`。
+- **`room_read` 的工具描述与实现对齐 (跟进 ①c)** — 描述原先写「默认只给游标之后你还没读过的」「`from` 从某条 id 之后」「缺省 = 唤醒你的 room」「`limit` 1-200」「`per` 40-4000」, 实现都不是: 给 `room` = 读该 room 全部消息; 不给 = 跨你所在全部 room 合并且只留与你相关的 (`all:true` 才全给); `from` 是**作者** (名字 / uid / `human:<id>`), 传消息 id 会被静默当成没给; `limit` 缺省 50 上限 500; `per` 缺省 500 无夹紧。选的是改描述 (小改, 不动行为); 「`from` 传了认不出的作者被静默忽略」这一点只写进了描述, 没改成报错 (避免让已在跑的客户端突然 400)。
+
 ## [0.3.8] - 2026-12-28
 
 ### Added
