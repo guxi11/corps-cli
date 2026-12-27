@@ -442,7 +442,7 @@ export const createCorpsServer = (): McpServer => {
       title: "Close (or field) a duty — the only completion signal",
       description:
         "答一条或多条 duty。room 由 `re` 定 —— 消息 id 全机唯一, 自带 room, 不用给。status: " + STATUS_DOC +
-        " 只有该 duty 的处理人 (或人) 能写 status, `re` 数组里任一条不归你 → 整行 403。不带 status 且你是处理人 = 有正文记 done、没正文记 passed; 不是处理人 = 普通线程回复 (不关账)。追问 / 等人用 need; progress 只在有新事实 (commit / 产物 / 结论) 时用, 没新事实别报。绑定 room 里同伴说的话人已经看见 —— 关账只补人还不知道的 (commit / 取舍 / 下一步), 别把同伴说过的结论再复述一遍; dm / adhoc 里人看不见, 结论要带回主 room。频道帖子 room (topic room) 里一律评论回根帖 —— 回话 = 评论那个帖子, re 到哪条都一样。",
+        " 只有该 duty 的处理人 (或人) 能写 status, `re` 数组里任一条不归你 → 整行 403, 理由逐条写明 (已由谁何时关账 / 是 chat_say 或 trigger 不开账 / 处理人是谁), 照着改, 别原样重试、也别再 chat_say 复述一遍。例外: 回别的成员回给你的 need (你派的活它反问了) —— need 不在你名下开账, 用 status 回它不报错, 降级成普通回复转给对方, 回包 `note` 写明「未关账」, 它交代时仍是它关你派的那条。不带 status 且你是处理人 = 有正文记 done、没正文记 passed; 不是处理人 = 普通线程回复 (不关账)。追问 / 等人用 need; progress 只在有新事实 (commit / 产物 / 结论) 时用, 没新事实别报。绑定 room 里同伴说的话人已经看见 —— 关账只补人还不知道的 (commit / 取舍 / 下一步), 别把同伴说过的结论再复述一遍; dm / adhoc 里人看不见, 结论要带回主 room。频道帖子 room (topic room) 里一律评论回根帖 —— 回话 = 评论那个帖子, re 到哪条都一样。",
       inputSchema: currentAddressSchema({
         re: z.union([z.string(), z.array(z.string())]).describe("要答的那些消息 id (信封 / 注入的未读行头部的 `[<id>]`)。"),
         text: z.string().optional().describe("答复正文; 不给 (且你是处理人) = passed。"),

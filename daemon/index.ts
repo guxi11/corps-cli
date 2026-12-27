@@ -2075,7 +2075,7 @@ const main = async (): Promise<void> => {
       if (v.ok) json(res, 200, { ok: true, room: v.row.room, id: v.row.id, seq: v.row.seq, woke: v.row.wake,
         ...extra,
         ...(v.row.closes?.length ? { closes: v.row.closes } : {}), ...(v.degraded.length ? { degraded: v.degraded } : {}),
-        ...(v.duplicate ? { duplicate: true } : {}) });
+        ...(v.duplicate ? { duplicate: true } : {}), ...(!v.duplicate && v.note ? { note: v.note } : {}) });
       else json(res, v.status, { ok: false, reason: v.reason });
     };
     const READ_ROOM_FAIL = (res: import("node:http").ServerResponse, self: string): boolean => {

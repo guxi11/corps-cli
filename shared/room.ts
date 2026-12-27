@@ -669,13 +669,16 @@ export interface JudgeCtx {
   /** 这个 wizard uid 的身份是否还在 (缺省 = 在): 身份已收掉的人不能被当收话人 —— 它没有 session,
    *  消息落进去就是黑洞 (频道帖子引用误命中的死 uid, 2026-12-06)。 */
   isWizardLive?: (uid: string) => boolean;
+  /** 成员 uid → 名字, 只用来把拒绝理由写成人话 (「处理人是 .X」); 缺省退回 uid。 */
+  nameOf?: (w: Who) => string;
   /** 只对 daemon 生效: 这一行不唤醒任何人 (wake = [])。批量处置 (stale-gc / human-timeout) 用 ——
    *  它们要关账 + 记账, 但叫醒几十个睡着 (或已结束) 的 wizard 只会把 panes 全起一遍。 */
   silent?: boolean;
 }
 
 export type Verdict =
-  | { ok: true; row: MsgRow; duplicate?: false; degraded: string[] }
+  /** note = 给调用方的一句说明 (写法被宽容处理了 / 降级了): 回包原样带给模型, 不进账本。 */
+  | { ok: true; row: MsgRow; duplicate?: false; degraded: string[]; note?: string }
   | { ok: true; row: MsgRow; duplicate: true; degraded: string[] }
   | { ok: false; status: 400 | 403 | 409; reason: string };
 
@@ -762,6 +765,47 @@ const threadRoot = (s: RoomState, id: string, who: Who): string | undefined => {
   return roots.length === 1 ? roots[0] : undefined;
 };
 
+// ── status 写不进去时的说明 (2026-12-27 分析 §3: 一天 47 次 403, 绕行是原样重试再 chat_say 复述一遍) ──
+const hhmm = (at: number): string => {
+  const t = new Date(at);
+  return String(t.getHours()).padStart(2, "0") + ":" + String(t.getMinutes()).padStart(2, "0");
+};
+
+/** `id` 是别的 wizard 回给 `me` 的 need (它 re 着一条我提的账, 或点名了我)。
+ *  need 只在**人**名下开账 (judgeAddressees), wizard 提问者名下没有 duty 可写 status ——
+ *  提问者很自然地用 chat_reply status:done 去答它, 于是被拒。 */
+export const needAddressedTo = (s: RoomState, id: string, me: Who): boolean => {
+  const m = s.byId.get(id);
+  if (!m || m.kind !== "reply" || m.status !== "need" || m.author.kind !== "wizard" || sameWho(m.author, me)) return false;
+  const duties = [...s.duties.values()];
+  return (m.to ?? []).some((t) => sameWho(t, me)) || (m.re ?? []).some((rid) => duties.some((x) => x.msg === rid && sameWho(x.asker, me)));
+};
+
+/** 这条 `re` 为什么没有 `me` 能写 status 的 duty —— 逐条说清 (谁何时关的 / 是 say 还是 trigger / 处理人是谁)。纯函数。 */
+export const explainNotMine = (s: RoomState, id: string, nameOf: (w: Who) => string = (w) => w.id): string => {
+  const ds = [...s.duties.values()].filter((x) => x.msg === id);
+  const open = ds.filter((x) => !x.closed);
+  if (open.length) {
+    const holders = [...new Set(open.map((x) => { const h = holderOf(s, x); return h ? nameOf(h) : "(空缺)"; }))];
+    return "这条账还开着, 处理人是 " + holders.join(", ");
+  }
+  const closed = ds.flatMap((x) => (x.closed ? [x.closed] : [])).sort((a, b) => b.at - a.at)[0];
+  if (closed) {
+    const by = s.byId.get(closed.by)?.author;
+    return "已由 " + (by ? nameOf(by) : "别人") + " 于 " + hhmm(closed.at) + " " + closed.status + " 关账";
+  }
+  const m = s.byId.get(id);
+  if (!m) return "不在这个 room";
+  const who = nameOf(m.author);
+  switch (m.kind) {
+    case "say": return "是 " + who + " 的 chat_say" + (m.author.kind === "human" ? " (人话)" : "") + ", 不开账, 没有处理人";
+    case "trigger": return "是 daemon 的 trigger 行" + (m.sys ? " (" + m.sys + ")" : "") + ", 不开账, 没有处理人";
+    case "system": return "是系统行, 不开账";
+    case "reply": return "是 " + who + " 的 reply" + (m.status ? " (" + m.status + ")" : "") + ", 回复行本身不开账";
+    default: return "是 " + who + " 的 " + m.kind + ", 但没有开出 duty (点名的不是成员 / 账已被收掉)";
+  }
+};
+
 /** 判定一条发言能不能落成行; 能 → 算好 seq / id / ord / speak / closes / wake。纯函数。 */
 export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
   const member = s.members.get(whoKey(d.author));
@@ -807,6 +851,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
   // ③ status 写入权: 只有 holder (人超集; error 只有 daemon)
   let closes: string[] = [];
   let status: ReplyStatus | undefined;
+  let note: string | undefined;
   if (d.kind === "reply") {
     if (d.statusGiven && d.status === "error" && !isDaemon) return fail(403, "error 只有 daemon 能写");
     // 提问方可以撤回自己开在人名下的账 (不再需要了): 只认显式的 canceled / passed, done 仍只有人 (或人话关账) 能写。
@@ -818,7 +863,23 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
     status = resolveStatus(d, holdsAny);
     if (status && !isHuman && !isDaemon) {
       const notMine = holds.filter((h) => !h.duties.length).map((h) => h.id);
-      if (notMine.length) return fail(403, "status 只有 duty 的处理人能写; 这几条不归你 (或已关): " + notMine.join(", "));
+      // 别人回给我的 need: 没有账可写 status, 不是错 —— 降级成普通线程回复 (wakeTargets: reply 唤醒被 re 行的作者),
+      // 回包说明「未关账」。其余的 (已关 / 别人的 / say / trigger) 仍 403, 但逐条写明原因。
+      const needsToMe = notMine.filter((id) => needAddressedTo(s, id, d.author));
+      const hard = notMine.filter((id) => !needsToMe.includes(id));
+      if (hard.length) {
+        const nameOf = ctx.nameOf ?? ((w: Who) => w.id);
+        return fail(403, "status 只有 duty 的处理人能写; 这几条你不是处理人: "
+          + hard.map((id) => id + " —— " + explainNotMine(s, id, nameOf)).join("; ")
+          + "。要回它又不关账: 去掉 status (普通线程回复, 仍会唤醒对方); 别在 chat_say 里把同一段话再发一遍。");
+      }
+      if (needsToMe.length) {
+        const nameOf = ctx.nameOf ?? ((w: Who) => w.id);
+        const askers = [...new Set(needsToMe.map((id) => nameOf(s.byId.get(id)!.author)))].join(", ");
+        note = needsToMe.join(", ") + " 是 " + askers + " 回给你的 need —— need 不在你名下开账, 没有可关的 duty; 已当作普通回复转给它 (**未关账**"
+          + (holdsAny ? "" : ", 你写的 status 已忽略") + "); 它拿到答复后会继续, 到时还是由它 chat_reply 交代你派给它的那条账。";
+        if (!holdsAny) status = undefined;
+      }
     }
     if (status && CLOSING.has(status)) {
       // ④ 覆盖检查: 提问者在线程里有 holder 还没读到的补充 → 先读
@@ -890,7 +951,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
   const room = Math.max(0, budget - used);
   const wake = want.slice(0, room);
   const degraded = want.slice(room);
-  return { ok: true, row: { ...draftRow, wake }, degraded };
+  return { ok: true, row: { ...draftRow, wake }, degraded, ...(note ? { note } : {}) };
 };
 
 /** 这一行该唤醒谁 (wizard uid, 不含作者自己)。B-3: 点名 + host 兜底 + 订阅, 其余只推游标。

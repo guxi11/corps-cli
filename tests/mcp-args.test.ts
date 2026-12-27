@@ -43,7 +43,8 @@ const fake: Server = createServer((req, res) => {
     const body = JSON.parse(raw || "{}") as Record<string, unknown>;
     seen.push({ path: req.url ?? "", body });
     res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ ok: true, room: "chat:x", id: "r.1", seq: 1, name: "bob", names: ["bob"] }));
+    res.end(JSON.stringify({ ok: true, room: "chat:x", id: "r.1", seq: 1, name: "bob", names: ["bob"],
+      ...(req.url === "/room/reply" && body.text === "need-reply" ? { note: "未关账: 已当作普通回复转给 .bob" } : {}) }));
   });
 });
 await new Promise<void>((r) => fake.listen(sock, r));
@@ -111,6 +112,12 @@ try {
   assert.match(String(r.json!.note), /re/);
   r = await call("chat_reply", { re: "a.1", text: "ok" });
   assert.deepEqual(seen.at(-1)!.body.re, ["a.1"]);
+  assert.ok(!("note" in r.json!));
+
+  // daemon 回包里的 note (judge 把「回别人给我的 need」降级) 过 present 后原样到模型
+  r = await call("chat_reply", { re: "a.1", text: "need-reply", status: "done" });
+  assert.equal(r.json!.note, "未关账: 已当作普通回复转给 .bob", "daemon 的 note 不被 pick 掉");
+  r = await call("chat_say", { text: "no note" });
   assert.ok(!("note" in r.json!));
 
   // 工具面: task / to 的 schema 已放宽 (已装 CLI 缓存的老 schema 仍合法, 因为只放宽不收紧)
