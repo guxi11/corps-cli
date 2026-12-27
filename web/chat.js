@@ -2018,6 +2018,10 @@
   var bdSpan = function () { return { since: WIN ? srvNow() - WIN * 60000 : 0, until: 0 }; };
   // 当前 role 的账本身份: wizard = uid, 人 = human:<id>; 认不出 (名册还没到) 就没有「仅我相关」。
   var bdWho = function () { return D.uid || (/^human:/.test(D.role || '') ? D.role : ''); };
+  // 站在某个 role 的页上却认不出它的账本身份 (名册 / 名片还没到): 看板拿不到 who, 退化成「全部」—— 必须明说, 免得把全局的账当成这个 role 的。
+  // <board-notice>
+  var bdUnresolved = function (role, who) { return !!role && !who; };
+  // </board-notice>
   var bdDur = function (ms) {
     var m = Math.floor(Math.max(0, ms) / 60000);
     if (m < 1) return '不到 1 分钟';
@@ -2078,6 +2082,7 @@
     var segs = '<span class="bd-win" title="看板的时间范围跟随左栏标题行的时间窗 (⏱ 下拉): 开账或关账落在窗内的已关账 + 所有还开着的账">⏱ ' + esc(WIN ? winLabel() : '全部') + ' <i>(跟随左栏)</i></span>';
     var custom = '';
     var me = bdWho();
+    var unresolved = bdUnresolved(D.role, me) ? '<div class="rv-note bd-unres">名册未到, 显示全部 room 的账 (不是 ' + esc(roleNodeName()) + ' 一个人的); 名册到了会自动切回「仅 ' + esc(roleNodeName()) + '」</div>' : '';
     var scope = me ? '<span class="bd-seg" role="group" aria-label="范围">' +
       '<button type="button" data-bd-scope="role"' + (B.scope === 'role' ? ' class="on"' : '') + ' title="只看 ' + esc(roleNodeName()) + ' 当 asker 或 holder 的账">仅 ' + esc(roleNodeName()) + '</button>' +
       '<button type="button" data-bd-scope="all"' + (B.scope === 'all' ? ' class="on"' : '') + '>全部</button></span>' : '';
@@ -2100,7 +2105,7 @@
     var view = '<span class="bd-seg" role="group" aria-label="视图">' +
       '<button type="button" data-bd-view="tree"' + (B.view === 'tree' ? ' class="on"' : '') + ' title="按事看: 把一件事的人话 / 派活 / 子派活按血缘 (for) 串成树, 每个节点标出卡在谁">树</button>' +
       '<button type="button" data-bd-view="cols"' + (B.view === 'cols' ? ' class="on"' : '') + ' title="按账本状态分列看">列</button></span>';
-    return '<div class="bd-bar">' + view + segs + custom + scope + roomDd + chDd + '</div>';
+    return '<div class="bd-bar">' + view + segs + custom + scope + roomDd + chDd + '</div>' + unresolved;
   };
   // ── 进展树 ──
   // 服务端 (shared/duty-tree.ts) 已按 for 串好森林并给出每个节点的 blocker 与子树汇总; 这里只画: 顶部 chip (计数 + 过滤) + 缩进列表。

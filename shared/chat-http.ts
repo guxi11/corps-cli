@@ -31,7 +31,7 @@ import { memberLabel } from "./room-label.js";
 import { isTurn, turnDone } from "./chat-view.js";
 import { buildWorld, EMPTY_FACTS, withChatNameFallback, withData, type WorldFacts } from "./world.js";
 import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, verdictFacts, type ChannelOf, lastSaidAt, memberNotes, roomCreatedAt, roomHistory, whoRef, wizardMessages, wokeRows, type RoomFact, type RoomMsg } from "./room-view.js";
-import { roomHash, unreadCount, type MsgRow, type RenderNames, type RoomState } from "./room.js";
+import { roomHash, unnamedWizard, unreadCount, type MsgRow, type RenderNames, type RoomState } from "./room.js";
 import { channelOf, makeDirectory, roleInfo, roleStats, sessionsOf, spanKey, type SessionSpan } from "./role-view.js";
 import { roomMembers } from "./group-members.js";
 import { charterBrief, charterView } from "./charter-view.js";
@@ -188,7 +188,7 @@ const namesOf = (f: WorldFacts): RenderNames => {
   const titleOf = new Map((f.rooms ?? []).map((r) => [r.id, r.title] as const));
   const labelOf = new Map((f.rooms ?? []).map((r) => [r.id, memberLabel(r.members.map((m) => m.name))] as const));
   return {
-    nameOf: (w) => w.kind === "wizard" ? byUid.get(w.id) ?? f.names?.[w.id] ?? w.id
+    nameOf: (w) => w.kind === "wizard" ? byUid.get(w.id) ?? f.names?.[w.id] ?? unnamedWizard(w.id)
       : w.kind === "human" ? f.humanNames?.["human:" + w.id] ?? f.names?.[w.id] ?? w.id
       : SYSTEM_AUTHOR,
     // host 起的名字 (title) 是显式别名, 优先于聊天名 —— 只影响显示, 寻址仍只认 id。

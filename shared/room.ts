@@ -28,6 +28,9 @@ export const DAEMON: Who = { kind: "daemon", id: SYSTEM_AUTHOR };
 
 const UID_RE = /^w[0-9a-f]{12}$/;
 export const isUid = (s: string | undefined): s is string => !!s && UID_RE.test(s);
+/** 名册里查不到名字的 wizard 的显示名: `.` + uid 前 7 位 (`.w8bac68`)。读侧 (rolepage / 看板 / room 成员) 永远不把裸 uid 当名字发出去 ——
+ *  名册没到 (svr 刚重启 / 推送中断) 时一串 `w8bac683ef1f3` 既不可读, 也让人以为是另一个成员。 */
+export const unnamedWizard = (uid: string): string => (isUid(uid) ? "." + uid.slice(0, 7) : uid);
 
 const sha1 = (s: string): string => createHash("sha1").update(s).digest("hex");
 

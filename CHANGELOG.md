@@ -10,6 +10,10 @@
 ### Changed
 - **仓库整理: 文档归位 + 重复小工具收敛 (人 a519e283.350, 行为不变)** — ① 文档一律英文小写 kebab 命名, 按类放进 `docs/guides/` (用户文档; `审批配置.md` → `docs/guides/approval-config.md`) · `docs/design/` (现行设计; `技术说明.md` → `docs/design/architecture.md`, 现行的 room 契约 / 传输 / 多账号 / 控制面等) · `docs/dev/` (`dev-guide.md`) · `docs/archive/` (历史决策、调研与一次性工单: 原 `docs/evolve/*`、`docs/room/` 的修复单 / 任务单); 已退役脚本 `scripts/room-cutover` / `scripts/receipt-regress` 移到 `scripts/archive/`, `docs/*.mjs` 探针移到 `scripts/dev/`; README / CLAUDE.md / CHANGELOG / 代码注释 / `site/` 里的引用全部改指新路径, `.gitignore` 的 docs 白名单随之重写; 新增 `scripts/check-doc-links.mjs` (相对链接与 `docs/…` 路径断链检查, 有断链 exit 1)。② 逐字相同的小工具并进 `shared/std.ts` (`errMsg` / `errCode` / `escapeRe` / `escHtml` / `pad2` / `byteLen` / `uniq` / `strOrEmpty` / `squeeze` / `stripMdMarks` / `truncateTo`, 及 `sleep` / `truncate` 的本地副本), 语义不同的副本保留; 删除全仓零引用的导出 (`installAskEventListener`、`channel-context` 的 `withoutMsg` 等)。测试结果与整理前逐条一致。
 
+### Fixed
+- **rolepage 看板站在某个 role 页上却认不出它的账本身份时, 静默退化成「全部」 (人 2d2beac6.20)** — 名册 / 名片没到时 `bdWho()` 为空, 看板拿全局的账当这个 role 的 (「变成 lisct-2 的 duty」)。现在明说「名册未到, 显示全部 room 的账」, 名册到了自动切回「仅 X」。同时服务端对名册里查不到的 wizard 回落 `.uid前7位` (`unnamedWizard`), 不再把裸 uid 当名字发给前端 (看板 asker 栏「…」、room 胶囊一串 uid)。
+- **daemon → svr 的名册 / 记录推送没有超时, svr 每 30s 报 `handler failed: aborted`** — `detailRemoteBase` 指向本机公网 IP (绕 NAT 回环) 时 ~1MB 快照卡在发送队列里、连接堆积、名册在 svr 侧变旧。推送加 20s 上限、只在成败翻转时记一行 warn (带处置建议); svr 把客户端读到一半断开降成 debug (一天 8 万行 error 淹没真故障)。
+
 ## [0.3.7] - 2026-12-26
 
 ### Changed

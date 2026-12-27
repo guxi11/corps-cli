@@ -80,6 +80,19 @@ let ledgerDir = "";
 let statsHome = "";
 let statsReader: StatsReader | undefined;
 
+/** 过河请求的上限。detailRemoteBase 常是本机自己的公网 IP (回环绕公网 NAT): 一份 ~1MB 的快照在那条路上会卡在发送队列里 —— 没有上限它就永远
+ *  挂着 (连接堆积, svr 侧只见 `aborted`, 名册却一直是旧的); 有上限就断掉, 5s 后重推。 */
+const PUSH_TIMEOUT_MS = 20_000;
+let pushLog: Logger | undefined;
+let lastPushFailed = false;
+/** 推成 / 没推成只在翻转时记一行 (30s 一次的重试不刷屏)。 */
+const notePush = (ok: boolean, why?: unknown): boolean => {
+  if (!ok && !lastPushFailed) pushLog?.warn({ remote: remoteBase, why: String((why as Error | undefined)?.message ?? why ?? "non-2xx") }, "world facts push failed (名册在 svr 侧会变旧; 若 detailRemoteBase 是本机公网 IP, 改成 http://127.0.0.1:<svr 口> 并把对外链接写进 detailPublicBase)");
+  if (ok && lastPushFailed) pushLog?.info({ remote: remoteBase }, "world facts push recovered");
+  lastPushFailed = !ok;
+  return ok;
+};
+
 /** 推一次, 答「推成没有」。占位快照 (absent) 不推: 那不是注册表的状态, 推过去只会覆盖掉一份好的。 */
 const pushFacts = async (): Promise<boolean> => {
   if (!remoteBase || !worldFacts) return false;
@@ -91,7 +104,8 @@ const pushFacts = async (): Promise<boolean> => {
     method: "POST",
     headers,
     body: JSON.stringify({ source, facts, ...(ledgerDir ? { roomsDir: ledgerDir } : {}), ...(statsHome ? { statsDir: statsHome } : {}) }),
-  }).then((r) => r.ok, () => false); // 同 forwardToRemote: 远端挂了不该影响本机
+    signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
+  }).then((r) => notePush(r.ok), (e) => notePush(false, e)); // 同 forwardToRemote: 远端挂了不该影响本机
 };
 
 // 聊天票据是长期凭据, 却只在造出来那一刻推过一次: 远端换过地址 (lisct → 本机 svr)、
@@ -125,11 +139,12 @@ const forwardToRemote = (rec: DetailRecord): void => {
   const body = JSON.stringify(source ? { ...rec, src: source } : rec);
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (remoteToken) headers.authorization = `Bearer ${remoteToken}`;
-  fetch(url, { method: "POST", headers, body }).catch(() => { /* ignore */ });
+  fetch(url, { method: "POST", headers, body, signal: AbortSignal.timeout(PUSH_TIMEOUT_MS) }).catch(() => { /* ignore */ });
 };
 
 export const initDetailPersistence = (stateDir: string, log?: Logger): void => {
   store = createDetailStore({ stateDir, log });
+  pushLog = log;
   initStatsLog(stateDir, log);
   statsHome = canonicalDir(statsDirOf(stateDir));
   statsReader = createStatsReader(statsDirOf(stateDir));

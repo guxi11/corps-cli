@@ -4,7 +4,7 @@
 // 关系图消失。名字在 daemon 侧现查 (wizards.json 的 uid → 名字), 独立 svr 用的是随快照带
 // 过来的那一份 (见 shared/world.ts 的 names / rooms)。
 import { SYSTEM_AUTHOR } from "../shared/brand-ids.js";
-import { uidOf, type RenderNames, type Who } from "../shared/room.js";
+import { uidOf, unnamedWizard, type RenderNames, type Who } from "../shared/room.js";
 import { buildRoomFacts, type ChannelOf, type RoomFact } from "../shared/room-view.js";
 import type { RoomStore } from "./rooms.js";
 
@@ -30,7 +30,7 @@ const namesFor = (wizards: readonly WizardLike[], opts: RoomFactsOpts): RenderNa
   const labelOf = new Map<string, string>();
   return {
     nameOf: (w: Who) =>
-      w.kind === "wizard" ? byUid.get(w.id) ?? w.id
+      w.kind === "wizard" ? byUid.get(w.id) ?? unnamedWizard(w.id)
       : w.kind === "human" ? opts.humanName?.(w.id) ?? w.id
       : SYSTEM_AUTHOR,
     roomLabel: (room) => (labelOf.get(room) ?? (opts.chatName?.(room) || room)),

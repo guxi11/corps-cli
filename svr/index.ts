@@ -292,7 +292,9 @@ const main = async (): Promise<void> => {
       res.statusCode = 404;
       res.end("not found");
     } catch (e) {
-      log.error({ err: (e as Error).message }, "handler failed");
+      // 客户端读到一半断开 (push 超时 / 浏览器关页) 是常态不是故障: 降成 debug, 免得真错误被一天 8 万行淹掉。
+      const aborted = (e as Error).message === "aborted";
+      (aborted ? log.debug : log.error).call(log, { err: (e as Error).message, method: req.method, path: req.url?.split("?")[0] }, aborted ? "client aborted" : "handler failed");
       try { json(res, 500, { ok: false, error: (e as Error).message }); } catch { /* ignore */ }
     }
   });
