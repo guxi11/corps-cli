@@ -1,8 +1,7 @@
 // 转录: 按 cwd / sid 找 jsonl · 行模型 · renderLine · tail。mirror-bridge.ts 迁出的模块级代码, 逐字搬家 (docs/design/architecture-target.md §4 步 1)。
 import { parseEnvelope } from "../../shared/reminder.js";
 import { isCliRetryNotice, isCliStateReceipt } from "../../shared/cli-local-status.js";
-import { codexSessions } from "../../shared/codex.js";
-import { existsSync, readdirSync, readFileSync, statSync, watch, openSync, readSync, closeSync, type FSWatcher } from "node:fs";
+import { existsSync, readFileSync, statSync, watch, openSync, readSync, closeSync, type FSWatcher } from "node:fs";
 import { join } from "node:path";
 import type { Logger } from "pino";
 import type { Config } from "../../shared/config.js";
@@ -14,6 +13,7 @@ import type { TurnUsage } from "../detail.js";
 import { MAX_BODY_LINKS } from "../../shared/session-label.js";
 import { stripAnsi, unwrapPasted, lastModel } from "../peers.js";
 import { anchorSkillOutput } from "./pane-io.js";
+import { agentCli } from "./cli/index.js";
 
 // Pull the bound session's actual project cwd from its transcript head. Each
 // jsonl line carries a `cwd` field; the encoded directory name is lossy (both
@@ -64,18 +64,11 @@ const rankedJsonlsForCwd = (
 ): Array<{ sessionId: string; jsonlPath: string; mtime: number }> =>
   projectDirsFor(expandHome(cwd))
     .filter(({ backend }) => !only || backend.name === only.name)
-    .flatMap(({ backend, dir }) => {
-      if (backend.name === "codex") return codexSessions(dir, expandHome(cwd)).filter((x) => !exclude?.has(x.sessionId)).map((x) => ({ ...x, mtime: statSync(x.jsonlPath).mtimeMs }));
-      let names: string[];
-      try { names = readdirSync(dir).filter((n) => n.endsWith(".jsonl")); } catch { return []; }
-      return names.flatMap((n) => {
-        const sid = n.replace(/\.jsonl$/, "");
-        if (exclude?.has(sid)) return []; // already bound to another chat/peer — never steal it
-        const p = join(dir, n);
-        try { return [{ sessionId: sid, jsonlPath: p, mtime: statSync(p).mtimeMs }]; }
-        catch { return []; }
-      });
-    })
+    .flatMap(({ backend, dir }) => agentCli(backend).sessionsIn(dir, expandHome(cwd)).flatMap((x) => {
+      if (exclude?.has(x.sessionId)) return []; // already bound to another chat/peer — never steal it
+      try { return [{ ...x, mtime: statSync(x.jsonlPath).mtimeMs }]; }
+      catch { return []; }
+    }))
     .sort((a, b) => b.mtime - a.mtime);
 
 // Newest-mtime *.jsonl in the project dir(s) for `cwd`. A `/clear` (or a native
@@ -94,13 +87,8 @@ const latestJsonlForCwd = (cwd: string, only?: CliBackend, exclude?: Set<string>
 // (byte prefix preserved), so a tail can follow it with a continuous offset.
 // Newest-mtime wins if a stale sibling lingers.
 export const findJsonlBySid = (sid: string, only?: CliBackend): string | undefined => {
-  const sidFile = `${sid}.jsonl`;
   return (only ? [only] : activeBackends())
-    .flatMap((b) => {
-      const root = expandHome(b.projectsDir);
-      if (b.name === "codex") return codexSessions(root).filter((x) => x.sessionId === sid).map((x) => x.jsonlPath);
-      try { return readdirSync(root).map((d) => join(root, d, sidFile)); } catch { return []; }
-    })
+    .flatMap((b) => agentCli(b).findSession(expandHome(b.projectsDir), sid))
     .flatMap((p) => { const st = statSync(p, { throwIfNoEntry: false }); return st ? [{ p, m: st.mtimeMs }] : []; })
     .sort((a, b) => b.m - a.m)[0]?.p;
 };
@@ -916,7 +904,7 @@ export const startMirrorTail = (deps: TailDeps): TailHandle => {
 
   // Codex records model/effort separately from per-response usage. Keep that
   // context local to this tail (never share it between sessions/normalizers).
-  if (backendForPath(deps.jsonlPath).name === "codex" && deps.normalizeLine) {
+  if (agentCli(backendForPath(deps.jsonlPath)).caps.modelRecord === "separate" && deps.normalizeLine) {
     const normalize = deps.normalizeLine;
     let model = deps.startOffset === 0 ? "" : lastModel(deps.jsonlPath);
     let effort: string | undefined;

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 import { createKeyedScheduler } from "../shared/keyed-scheduler.js";
+import { agentCliNamed } from "../daemon/session/cli/index.js";
 
 // Execute the production maintenance closures with controlled pane probes. This
 // keeps tmux/WeCom out of the test while exercising the actual tick wiring.
@@ -30,7 +31,7 @@ const scanned: string[] = [], errors: string[] = [];
 let fail = true, maximum = 0;
 const ctx = vm.createContext({
   createKeyedScheduler, client: { on() {} }, byTarget: panes, cfg: { wrc: { mirror: {} }, approval: { enabled: true }, daemon: { stateDir: "/unused" } }, readHookMode: () => "wecom",
-  PaneInputError, process: { env: {} }, envOf: () => undefined, Date, setInterval: () => 0,
+  PaneInputError, agentCliNamed, process: { env: {} }, envOf: () => undefined, Date, setInterval: () => 0,
   normAssistant: (text: string) => text, statSync: () => ({ mtimeMs: 0 }), cliOf: () => "codebuddy",
   log: { warn: (e: { target: string }) => errors.push(e.target), info() {}, debug() {} },
   mootMirrorPicker() {}, looksLikePicker: () => false, makeClickGuard: () => async () => true,

@@ -1,5 +1,5 @@
 // pane IO: tmux 抓屏 / 输入框 / modal 解析与按键 / 探活 / 提交证人 / ps 快照。mirror-bridge.ts 迁出的模块级代码, 逐字搬家 (docs/design/architecture-target.md §4 步 1)。
-import { codexSessionForPane } from "../../shared/codex.js";
+import { agentCli, agentCliNamed, everyAgentCli } from "./cli/index.js";
 import { PANE_MARK_FORMAT } from "../../shared/brand-ids.js";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -11,7 +11,7 @@ import { sleep } from "../../shared/std.js";
 import { backendForPath } from "../../shared/cli-backends.js";
 import { isModalPane, isAskqSubmitPage, parseModalOptions, modalFingerprint, modalCallFingerprint, type ModalPaneVerdict } from "../../shared/modal-pane.js";
 import { runTmux } from "../spawn-tmux.js";
-import { hasRegistry, liveSessionPids, markTranscript, sessionOfPid, sessionOnPane, submittedSince, submittedEventSince, type LiveSession, type TranscriptMark } from "../corps-session.js";
+import { hasRegistry, liveSessionPids, markTranscript, sessionOnPane, submittedSince, submittedEventSince, type LiveSession, type TranscriptMark } from "../corps-session.js";
 
 // ── Inject (WeCom → claude) ───────────────────────────────────────────
 // Two strategies:
@@ -613,33 +613,6 @@ export const registeredPidUnder = (root: number, livePids: ReadonlySet<number>, 
   return undefined;
 };
 
-/** codebuddy 交互进程的 remote-control 端口 (注册表 `sessions/<pid>.json` 里的 url)。
- *  注册行没有 tmux/status, 但它带每个进程自己的 HTTP 服务地址 —— 端口按 pid 一份,
- *  所以从端口问出来的答案能落到具体 pane 上。 */
-export const codebuddyEndpointOf = (homeDir: string, pid: number): string | undefined => {
-  const row = sessionOfPid(homeDir, pid);
-  return row?.endpoint ? row.endpoint.replace(/\/+$/u, "") : undefined;
-};
-
-/** 这个 codebuddy 进程此刻在写哪份转录 —— 只有它自己说得准。
- *  注册表的 sessionId 是进程启动时那一个, /clear 之后**不更新** (2026-10-28 实测 2.172.1:
- *  连清两次仍报最初那个 id), 所以一切拿注册表比对会话的做法对 codebuddy 都是错的。
- *  `GET /api/v1/sessions/live` (头 x-codebuddy-request 必须存在, 值随意) 才是每进程的真话:
- *  /clear 提交后约 1.2s 翻成新 sid, 同时同目录多出一份 `<newSid>.jsonl`。
- *  端点不答 / 这个版本没有这条路由 → undefined; 调用方据此拒绝清空, 绝不猜。 */
-export const codebuddyLiveSid = async (endpoint: string): Promise<string | undefined> => {
-  try {
-    const res = await fetch(`${endpoint}/api/v1/sessions/live`, {
-      headers: { "x-codebuddy-request": "corps" },
-      signal: AbortSignal.timeout(2000),
-    });
-    if (!res.ok) return undefined;
-    const body = await res.json() as { data?: { sessionId?: unknown } };
-    const sid = body.data?.sessionId;
-    return typeof sid === "string" && sid ? sid : undefined;
-  } catch { return undefined; }
-};
-
 export const panePidOf = async (paneId: string): Promise<number> => {
   const r = await runTmux(["display-message", "-p", "-t", paneId, "#{pane_pid}"]);
   return r.ok ? Number(r.stdout.trim()) || 0 : 0;
@@ -655,11 +628,9 @@ const paneHasLiveSession = async (paneId: string, homeDir: string, panePid?: num
   const root = panePid ?? (await panePidOf(paneId));
   if (!root) return false;
   const snapshot = ps ?? (await psSnap());
-  // Codex runs under a foreground bash wrapper and has no Claude registry.
-  const codexPids = codexSessionForPane(paneId)
-    ? [...snapshot.commands].filter(([, command]) => basename(command) === "codex").map(([pid]) => pid)
-    : [];
-  return registeredPidUnder(root, new Set([...liveSessionPids(homeDir), ...codexPids]), snapshot.kids) !== undefined;
+  // 没有注册表的后端 (codex 起在前台 bash 包装下) 按 SessionStart 映射 + 进程命令名认。
+  const startedPids = everyAgentCli().flatMap((cli) => cli.sessionStartOnPane?.(paneId) ? [...(cli.commandPids?.(snapshot) ?? [])] : []);
+  return registeredPidUnder(root, new Set([...liveSessionPids(homeDir), ...startedPids]), snapshot.kids) !== undefined;
 };
 
 type PaneProbe = { state: PaneLiveness | "shell" | "session" };
@@ -672,7 +643,7 @@ type PaneProbe = { state: PaneLiveness | "shell" | "session" };
  *  so every retry would replay that; answer it here instead, non-retryable.
  *  Codex rollouts are prepared by its own app-server, not resumed by path. */
 export const resumeTranscriptMissing = (jsonlPath: string, cli: string): string | undefined =>
-  cli !== "codex" && jsonlPath && !existsSync(jsonlPath)
+  (agentCliNamed(cli)?.caps.resumeByTranscript ?? true) && jsonlPath && !existsSync(jsonlPath)
     ? `会话转录已不存在 (${basename(jsonlPath)}), 无法 resume; 发 /new 开新会话`
     : undefined;
 
@@ -699,12 +670,14 @@ export const retireShellPane = async (pane: string): Promise<void> => {
 };
 
 // Recover only an exact SessionStart transcript match; a shared cwd is not identity.
+// (名字沿用 codex: 目前只有 codex 的身份是 SessionStart 报的; 判据是适配器有没有 `sessionStartOnPane`。)
 export const codexPaneForTranscript = async (jsonlPath: string): Promise<string> => {
-  if (backendForPath(jsonlPath).name !== "codex") return "";
+  const cli = agentCli(backendForPath(jsonlPath));
+  if (!cli.sessionStartOnPane) return "";
   const panes = await runTmux(["list-panes", "-a", "-F", "#{pane_id}"]);
   if (!panes.ok) return "";
   for (const pane of panes.stdout.trim().split("\n")) {
-    if (codexSessionForPane(pane)?.jsonlPath === jsonlPath && (await probePane(pane, jsonlPath)).state === "session") return pane;
+    if (cli.sessionStartOnPane(pane)?.jsonlPath === jsonlPath && (await probePane(pane, jsonlPath)).state === "session") return pane;
   }
   return "";
 };
@@ -799,7 +772,7 @@ const etimeSec = (s: string): number => {
  *  用 `etime` 不用 `etimes`: macOS 的 BSD ps 没有 etimes (`keyword not found`, 整表空,
  *  宽限随之失效、新生 pane 生出就被当孤儿杀), etime 是 BSD/GNU 都认的。
  *  ps 失败 = 空表, 孤儿判定随之全 miss: 认不出就不收, 永远朝不杀的方向失败。 */
-interface PsSnap { kids: Map<number, number[]>; etimes: Map<number, number>; commands: Map<number, string> }
+export interface PsSnap { kids: Map<number, number[]>; etimes: Map<number, number>; commands: Map<number, string> }
 export const psSnap = (): Promise<PsSnap> =>
   new Promise((resolve) => {
     const p = spawn("ps", ["-axo", "pid=,ppid=,etime=,comm="], { env: { ...process.env, PATH: augmentedPath(process.env.PATH) }, stdio: ["ignore", "pipe", "ignore"] });

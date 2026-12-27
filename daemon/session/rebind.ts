@@ -1,4 +1,4 @@
-import { codexSessionForPane } from "../../shared/codex.js";
+import { agentCli } from "./cli/index.js";
 import { readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { expandHome } from "../../shared/paths.js";
@@ -224,7 +224,7 @@ export const createRebind = (table: SessionTable, deps: RebindDeps) => {
     startOffset?: number,
     exclusive?: boolean,
   ): void => {
-    if (backendForPath(a.jsonlPath).name === "codex") return;
+    if (agentCli(backendForPath(a.jsonlPath)).sessionStartOnPane) return; // SessionStart 报换 sid, 不做目录扫描跟随
     if (a.migrationWatcher) a.migrationWatcher.cancel(); // re-armed (e.g. /clear twice, or respawn during a pending watch)
     const projectDir = dirname(a.jsonlPath);
     // baseline is captured by the caller BEFORE inject/respawn runs — claude
@@ -319,7 +319,7 @@ export const createRebind = (table: SessionTable, deps: RebindDeps) => {
   // narrows to transcripts born after the clear, which makes a short
   // fingerprint safe enough to accept.
   const armSilentForkRebind = (a: AttachState, text: string): void => {
-    if (backendForPath(a.jsonlPath).name === "codex") return; // SessionStart owns exact pane identity.
+    if (agentCli(backendForPath(a.jsonlPath)).sessionStartOnPane) return; // SessionStart owns exact pane identity.
     const pendingClear = a.clearRebind;
     if (pendingClear) {
       // Hand over: the fingerprint is pane-certain, the dir-scan is not.
@@ -429,8 +429,9 @@ export const createRebind = (table: SessionTable, deps: RebindDeps) => {
         if (a.liveStream && !a.liveStream.closed) continue;  // mid typewriter — don't yank the tail
         const cwd = paneCwd.get(a.tmuxPane);
         if (!cwd) continue;                                   // pane gone
-        if (backendForPath(a.jsonlPath).name === "codex") {
-          const registered = codexSessionForPane(a.tmuxPane);
+        const started = agentCli(backendForPath(a.jsonlPath));
+        if (started.sessionStartOnPane) {
+          const registered = started.sessionStartOnPane(a.tmuxPane);
           if (registered && registered.cwd === expandHome(cwd) && registered.sessionId !== a.sessionId && !sidsClaimedByOthers(a.target).has(registered.sessionId)) {
             a.runningCwd = registered.cwd;
             migrateAttachment(a, registered.sessionId, registered.jsonlPath);
@@ -438,7 +439,7 @@ export const createRebind = (table: SessionTable, deps: RebindDeps) => {
           continue;
         }
         const paneDir = projectDirFor(a.jsonlPath, expandHome(cwd));
-        const sameDir = backendForPath(a.jsonlPath).name === "codex" ? expandHome(cwd) === a.runningCwd : sameProjectDir(paneDir, dirname(a.jsonlPath));
+        const sameDir = sameProjectDir(paneDir, dirname(a.jsonlPath));
         if (sameDir) {
           // 同一个项目目录里的会话轮换: 人在 TUI 里直接敲了 `/clear` (或 CLI 自己换了会话)。
           // 目录没变, 下面那条按目录判的漂移看不见它, 结果一样是「旧 jsonl 再没人写, 气泡

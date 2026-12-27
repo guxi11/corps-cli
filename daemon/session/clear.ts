@@ -1,21 +1,34 @@
 import type { ClearAttempt } from "../handoff.js";
-import { codexSessions, codexSessionForPane, recordCodexPaneSession } from "../../shared/codex.js";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { basename, join, dirname } from "node:path";
+import { join } from "node:path";
 import { expandHome } from "../../shared/paths.js";
 import { sleep } from "../../shared/std.js";
 import { withPaneInput } from "../pane-input.js";
-import { resolveCliBackend, backendForPath, projectDirFor, isClaudeFamily } from "../../shared/cli-backends.js";
+import { resolveCliBackend, backendForPath, projectDirFor } from "../../shared/cli-backends.js";
+import { agentCli } from "./cli/index.js";
 import { isModalPane } from "../../shared/modal-pane.js";
 import { runTmux } from "../spawn-tmux.js";
-import { liveSessionPids, readRegistry, sessionOnPane } from "../corps-session.js";
 import { displayName } from "../../shared/session-label.js";
 import { paneIsBusy } from "../peers.js";
-import { readPaneInput, registeredPidUnder, codebuddyEndpointOf, codebuddyLiveSid, panePidOf, psSnap } from "./pane-io.js";
+import { readPaneInput, panePidOf } from "./pane-io.js";
+import type { ClearSettleCtx } from "./cli/types.js";
 import type { MirrorDeps, MirrorBridge, NewSession, AttachArgs, AttachResult, AttachState } from "./types.js";
 import type { SessionTable } from "./table.js";
 
+
+/** `/clear` 事务凭证的持有者: 凭证会被重新赋值 (认出新会话后带上 nextSid 并先于绑定落盘), 所以只经函数读写、
+ *  不按值传 —— 适配器拿到的是 `tx()` / `confirm()`, 永远读到最新的那一份。 */
+export const makeTxBox = (initial: ClearAttempt, submitted: (t: ClearAttempt) => void) => {
+  let current = initial;
+  return {
+    tx: (): ClearAttempt => current,
+    confirm: (nextSid: string): void => { current = { ...current, nextSid }; submitted(current); },
+  };
+};
+
+/** 适配器拿到的现场: 凭证读写一律经 box (不拿快照), 其余是会话层的函数 / 只读事实。 */
+export const settleCtxOf = (box: ReturnType<typeof makeTxBox>, rest: Omit<ClearSettleCtx, "tx" | "confirm">): ClearSettleCtx =>
+  ({ ...rest, tx: box.tx, confirm: box.confirm });
 
 export interface ClearDeps extends MirrorDeps {
   attach: (args: AttachArgs) => AttachResult;
@@ -33,7 +46,7 @@ export const createClear = (table: SessionTable, deps: ClearDeps) => {
   const { byTarget } = table;
   const { attach, tmuxPaneAlive, sidsClaimedByOthers, migrateAttachment, chatCwdFallback, newSession, isBusy, idleNow } = deps;
   // 调用方持有 pane 输入锁; clear 与 carry 的原生身份探测共用同一条 slash 提交流程。
-  const nativeCommands = (target: string, pane: string, codex: boolean, sameProcess: () => Promise<boolean>, sameSession: () => boolean | Promise<boolean>, allowed: () => boolean = () => true) => {
+  const nativeCommands = (target: string, pane: string, statusCommand: boolean, sameProcess: () => Promise<boolean>, sameSession: () => boolean | Promise<boolean>, allowed: () => boolean = () => true) => {
     // 每次 slash 都在同一个物理输入锁里核对空框、idle 与进程; 不借用有补 Enter 的通用注入器。
     const command = async (text: string, before?: () => void): Promise<boolean> => {
       if (!allowed() || !(await sameProcess()) || !(await idleNow(target))) return false;
@@ -52,7 +65,7 @@ export const createClear = (table: SessionTable, deps: ClearDeps) => {
         // Codex 的 slash 菜单会暂时藏掉 model/cwd 状态行, 只留精确命令框与 queue footer。
         const rows = typed.cap.trimEnd().split("\n");
         const end = rows.length - 1;
-        const slashBox = codex && /^\s*tab to queue message(?:\s|$)/u.test(rows[end] ?? "")
+        const slashBox = statusCommand && /^\s*tab to queue message(?:\s|$)/u.test(rows[end] ?? "")
           && !rows[end - 1]?.trim() && !rows[end - 3]?.trim() && rows[end - 2]?.trim() === `› ${text}`;
         if (((typed.box.known && typed.box.body === text) || slashBox) && !paneIsBusy(typed.cap)) {
           if (!allowed()) return false;
@@ -83,29 +96,14 @@ export const createClear = (table: SessionTable, deps: ClearDeps) => {
   const verifyClearContext: MirrorBridge["verifyClearContext"] = async (target, clear) => {
     const a = byTarget.get(target);
     if (!a || !clear.nextSid || !clear.panePid || a.tmuxPane !== clear.pane || a.sessionId !== clear.nextSid || await panePidOf(clear.pane) !== clear.panePid) return false;
-    const backend = backendForPath(a.jsonlPath);
-    if (isClaudeFamily(backend.name)) {
-      const actual = sessionOnPane(backend.homeDir, clear.pane);
-      return actual?.pid === clear.pid && actual.sessionId === clear.nextSid;
-    }
-    if (backend.name === "codex" && codexSessionForPane(clear.pane)?.sessionId !== clear.nextSid) return false;
-    const ps = await psSnap();
-    if (backend.name === "codebuddy") {
-      // 进程还是那个进程 + 它自己报的会话仍是清空后那个 —— 注册表的 sid 在 /clear 之后
-      // 永远停在进程启动时那一个, 不能拿它比对。
-      if (registeredPidUnder(clear.panePid, liveSessionPids(backend.homeDir), ps.kids) !== clear.pid) return false;
-      const endpoint = codebuddyEndpointOf(backend.homeDir, clear.pid);
-      return !!endpoint && await codebuddyLiveSid(endpoint) === clear.nextSid;
-    }
-    const executable = backend.name === "codex" ? "codex" : basename(backend.bin);
-    const pids = new Set([...ps.commands].filter(([, command]) => basename(command) === executable).map(([pid]) => pid));
-    return registeredPidUnder(clear.panePid, pids, ps.kids) === clear.pid;
+    // 这个后端没有可核验的原生 /clear (没有 nativeClear 适配) = 清完也认不出, 一律不认。
+    return (await agentCli(backendForPath(a.jsonlPath)).nativeClear?.verify(clear, clear.panePid)) ?? false;
   };
 
   const verifyClearInput = async (target: string, clear: ClearAttempt, phase: "paste" | "submit", allowed: () => boolean): Promise<boolean> => {
     if (!allowed() || !(await verifyClearContext(target, clear))) return false;
     const a = byTarget.get(target)!;
-    if (phase === "paste" && backendForPath(a.jsonlPath).name === "codex") {
+    if (phase === "paste" && agentCli(backendForPath(a.jsonlPath)).nativeClear?.statusCommand) {
       // 本机 Codex 不触发 SessionStart; 同 PID 原生 /new 也会让旧映射失真。
       // brief 尚未粘贴时用 /status 重取当前 ID; submit 阶段由原进程 + 原框内容核验保护。
       const { statusId } = nativeCommands(target, clear.pane, true, () => verifyClearContext(target, clear), () => true, allowed);
@@ -114,27 +112,12 @@ export const createClear = (table: SessionTable, deps: ClearDeps) => {
     return true;
   };
 
-  /** 原地 /clear 的准入: 只回答「这个后端清完之后我们认不认得出来」。claude/codex 一直
-   *  认得; codebuddy 的注册表在 /clear 之后不更新 sid, 只有它自己的控制端点能作证 ——
-   *  端点不在 (版本偏旧) 或它说的会话跟绑定对不上, 就不能清。 */
+  /** 原地 /clear 的准入: 只回答「这个后端清完之后我们认不认得出来」。其它后端沿用原判据 (清完认得出),
+   *  需要额外条件的 (codebuddy 的注册表在 /clear 之后不更新 sid, 只有它自己的控制端点能作证) 由适配器的 `support` 回答。 */
   const nativeClearSupport: MirrorBridge["nativeClearSupport"] = async (target) => {
     const a = byTarget.get(target);
-    const backend = a ? backendForPath(a.jsonlPath) : undefined;
-    // 其它后端沿用原判据 (清完认得出), 这里一个字都不改。
-    if (!backend || backend.name !== "codebuddy") return { ok: true };
-    // pane 还没起来 (睡着 / 还没 spawn): 没有进程可问, 也就没有结论可下 —— 交接自己会先把
-    // 它叫醒, 真正的判据在 clearContext 里 (那时端点已在)。
-    if (!a?.tmuxPane || !(await tmuxPaneAlive(a.tmuxPane))) return { ok: true };
-    const panePid = await panePidOf(a.tmuxPane);
-    const ps = await psSnap();
-    const pid = panePid ? registeredPidUnder(panePid, liveSessionPids(backend.homeDir), ps.kids) : undefined;
-    if (!pid) return { ok: false, reason: "认不出 pane 里的 codebuddy 进程" };
-    const endpoint = codebuddyEndpointOf(backend.homeDir, pid);
-    if (!endpoint) return { ok: false, reason: "这个 codebuddy 进程没有本地控制端点 — 无法核验 /clear 是否完成" };
-    const live = await codebuddyLiveSid(endpoint);
-    if (!live) return { ok: false, reason: "codebuddy 的本地端点没有报出当前会话 — 无法核验 /clear 是否完成" };
-    if (live !== a.sessionId) return { ok: false, reason: `pane 里跑的是会话 ${live}, 绑定的是 ${a.sessionId} — 原生切过会话, 拒绝凭错的现场清空` };
-    return { ok: true };
+    const support = a ? agentCli(backendForPath(a.jsonlPath)).nativeClear?.support : undefined;
+    return a && support ? support(a, tmuxPaneAlive) : { ok: true };
   };
 
   const processIdentity: MirrorBridge["processIdentity"] = async (target) => {
@@ -142,8 +125,7 @@ export const createClear = (table: SessionTable, deps: ClearDeps) => {
     if (!a?.tmuxPane) return undefined;
     const panePid = await panePidOf(a.tmuxPane);
     if (!panePid) return undefined;
-    const backend = backendForPath(a.jsonlPath);
-    const pid = isClaudeFamily(backend.name) ? sessionOnPane(backend.homeDir, a.tmuxPane)?.pid : undefined;
+    const pid = agentCli(backendForPath(a.jsonlPath)).nativeClear?.identityPid?.(a.tmuxPane);
     return `${a.tmuxPane}:${panePid}:${pid ?? ""}`;
   };
   const clearContext: MirrorBridge["clearContext"] = async (target, attempt, submitted, guard = () => true) => {
@@ -151,27 +133,19 @@ export const createClear = (table: SessionTable, deps: ClearDeps) => {
     const a = byTarget.get(target);
     if (!a?.tmuxPane) return { ok: false, reason: "handoff requires the original live pane; no respawn" };
     const backend = backendForPath(a.jsonlPath);
+    const nativeClear = agentCli(backend).nativeClear;
     const pane = a.tmuxPane;
     const valid = (): boolean => guard() && byTarget.get(target) === a && a.tmuxPane === pane;
     try {
       return await withPaneInput(pane, async (live) => {
-        const codex = backend.name === "codex";
+        // 这个后端的原生 /clear 完成与否核验不了 (没有适配): pid 都认不出, 与旧行为同一句话拒绝。
         const nativePid = async (): Promise<number | undefined> => {
           const root = await panePidOf(pane);
-          if (!root) return undefined;
-          if (isClaudeFamily(backend.name)) return sessionOnPane(backend.homeDir, pane)?.pid;
-          const ps = await psSnap();
-          if (backend.name === "codebuddy") return registeredPidUnder(root, liveSessionPids(backend.homeDir), ps.kids);
-          const executable = codex ? "codex" : basename(backend.bin);
-          return registeredPidUnder(root, new Set([...ps.commands].filter(([, command]) => basename(command) === executable).map(([pid]) => pid)), ps.kids);
+          return root ? nativeClear?.pidOnPane(pane, root) : undefined;
         };
         const pid = await nativePid();
         const panePid = await panePidOf(pane);
         if (!pid || !panePid || !(await tmuxPaneAlive(pane))) return { ok: false, reason: "original CLI process identity is unavailable" };
-        const original = sessionOnPane(backend.homeDir, pane);
-        // codebuddy 的会话身份不在注册表 (它 /clear 之后不更新), 只在这个进程自己的控制端点上。
-        const cbEndpoint = backend.name === "codebuddy" ? codebuddyEndpointOf(backend.homeDir, pid) : undefined;
-        const cbLive = async (): Promise<string | undefined> => (cbEndpoint ? codebuddyLiveSid(cbEndpoint) : undefined);
         const queuedCwd = chatCwdFallback(target).pending || a.pendingCwd;
         const pendingCwd = queuedCwd || attempt?.workspaceCwd || "";
         const workspaceStillNeedsHandoff = pendingCwd && (expandHome(pendingCwd) !== expandHome(a.runningCwd) || (!!attempt && a.sessionId !== attempt.sid));
@@ -182,21 +156,7 @@ export const createClear = (table: SessionTable, deps: ClearDeps) => {
             if (!binding.tmuxPane || !binding.sessionId || actualCwd(binding) !== expandHome(pendingCwd)) return undefined;
             const nextPanePid = await panePidOf(binding.tmuxPane);
             if (!nextPanePid) return undefined;
-            const nextBackend = backendForPath(binding.jsonlPath);
-            let nextPid: number | undefined;
-            if (isClaudeFamily(nextBackend.name)) {
-              const session = sessionOnPane(nextBackend.homeDir, binding.tmuxPane);
-              if (session?.sessionId === binding.sessionId) nextPid = session.pid;
-            }
-            if (!isClaudeFamily(nextBackend.name)) {
-              const ps = await psSnap();
-              const executable = nextBackend.name === "codex" ? "codex" : basename(nextBackend.bin);
-              const processIds = nextBackend.name === "codebuddy"
-                ? liveSessionPids(nextBackend.homeDir)
-                : new Set([...ps.commands].filter(([, command]) => basename(command) === executable).map(([childPid]) => childPid));
-              nextPid = registeredPidUnder(nextPanePid, processIds, ps.kids);
-              if (nextBackend.name === "codex" && codexSessionForPane(binding.tmuxPane)?.sessionId !== binding.sessionId) nextPid = undefined;
-            }
+            const nextPid = await agentCli(backendForPath(binding.jsonlPath)).nativeClear?.evidencePid(binding.tmuxPane, nextPanePid, binding.sessionId);
             return nextPid ? { ...prior, pane: binding.tmuxPane, pid: nextPid, panePid: nextPanePid, nextSid: binding.sessionId } : undefined;
           };
 
@@ -222,8 +182,8 @@ export const createClear = (table: SessionTable, deps: ClearDeps) => {
           }
           let durable = attempt ?? prior;
           if (!attempt || !attempt.workspaceCwd || !attempt.spawnSid) {
-            const actualSid = codex ? codexSessionForPane(pane)?.sessionId : original?.sessionId;
-            if ((isClaudeFamily(backend.name) || codex) && actualSid !== prior.sid) return { ok: false, reason: "original session changed before workspace handoff" };
+            // 能由 pane 自己报会话的后端先核对: pane 里仍是原会话才往下换进程。
+            if (nativeClear?.sidOnPane && nativeClear.sidOnPane(pane) !== prior.sid) return { ok: false, reason: "original session changed before workspace handoff" };
             durable = { ...prior, workspaceCwd: pendingCwd, spawnSid: attempt?.spawnSid ?? prior.spawnSid ?? randomUUID() };
             submitted(durable);
           }
@@ -232,24 +192,8 @@ export const createClear = (table: SessionTable, deps: ClearDeps) => {
           if (!live() || !valid() || !guard()) return { ok: false, reason: "workspace handoff permission withdrawn before respawn" };
           // A daemon may have died after tmux launched the stable session but
           // before attach() persisted it. Recover that pane by its durable SID.
-          const backendForSpawn = resolveCliBackend(cfg.wrc);
-          const orphan = isClaudeFamily(backendForSpawn.name)
-            ? readRegistry(backendForSpawn.homeDir).find((s) => s.sessionId === spawnSid && s.pane && s.pid > 0)
-            : undefined;
-          const codexOrphan = backendForSpawn.name === "codex" ? await (async () => {
-            const panes = await runTmux(["list-panes", "-a", "-F", "#{pane_id}"]);
-            if (!panes.ok) return undefined;
-            for (const candidate of panes.stdout.split("\n").map((s) => s.trim()).filter(Boolean)) {
-              const [tag, session] = await Promise.all([
-                runTmux(["show-options", "-p", "-t", candidate, "-v", "@corps_handoff_id"]),
-                Promise.resolve(codexSessionForPane(candidate)),
-              ]);
-              if (tag.ok && tag.stdout.trim() === spawnSid && session?.sessionId) return session;
-            }
-            return undefined;
-          })() : undefined;
-          const recovery = orphan ? { pane: orphan.pane, sessionId: orphan.sessionId,
-            jsonlPath: join(projectDirFor(a.jsonlPath, expandHome(pendingCwd)), `${orphan.sessionId}.jsonl`) } : codexOrphan;
+          const recovery = await agentCli(resolveCliBackend(cfg.wrc)).nativeClear?.recoverSpawned?.(spawnSid,
+            (sessionId) => join(projectDirFor(a.jsonlPath, expandHome(pendingCwd)), `${sessionId}.jsonl`));
           let launchedCwd = "";
           if (recovery && await tmuxPaneAlive(recovery.pane)) {
             const session = await runTmux(["display-message", "-p", "-t", recovery.pane, "#{session_name}"]);
@@ -285,81 +229,31 @@ export const createClear = (table: SessionTable, deps: ClearDeps) => {
         }
         // Native /clear is separately restricted to backends with verified
         // completion; pending workspace switches use fresh-process evidence above.
-        if (!(isClaudeFamily(backend.name) || backend.name === "codex" || backend.name === "codebuddy")) return { ok: false, reason: `${backend.name} native /clear completion is not verified; pane unchanged` };
-        // 没有端点就没有 codebuddy 的完成核验 —— 一个按下去却认不出结果的 /clear 是纯破坏。
-        if (backend.name === "codebuddy" && !cbEndpoint) return { ok: false, reason: "codebuddy process endpoint unavailable; native /clear not verifiable; pane unchanged" };
-        let transaction = attempt ?? { pane, pid, panePid, sid: a.sessionId, at: Date.now() };
-        if (transaction.pane !== pane || transaction.pid !== pid || (transaction.panePid && transaction.panePid !== panePid)) return { ok: false, reason: "original pane/CLI process changed; refusing /clear" };
-        const sameProcess = async (): Promise<boolean> => live() && valid() && await nativePid() === transaction.pid && await panePidOf(pane) === panePid;
-        // codebuddy 的「同一个会话」也由端点回答: 注册表认不出 pane, 读了也是 undefined。
-        const sameSession = async (): Promise<boolean> => codex
-          ? true
-          : backend.name === "codebuddy" ? await cbLive() === transaction.sid
-          : (sessionOnPane(backend.homeDir, pane)?.sessionId === transaction.sid && sessionOnPane(backend.homeDir, pane)?.status === "idle");
-        const { command, emptyComposer, statusId } = nativeCommands(target, pane, codex, sameProcess, sameSession, guard);
+        if (!nativeClear) return { ok: false, reason: `${backend.name} native /clear completion is not verified; pane unchanged` };
+        // 适配器此刻核验不了结果 (如 codebuddy 没有端点) 就拒绝 —— 一个按下去却认不出结果的 /clear 是纯破坏。
+        const session = await nativeClear.begin(pane, pid);
+        if (!session.ok) return { ok: false, reason: session.reason };
+        const box = makeTxBox(attempt ?? { pane, pid, panePid, sid: a.sessionId, at: Date.now() }, submitted);
+        if (box.tx().pane !== pane || box.tx().pid !== pid || (box.tx().panePid && box.tx().panePid !== panePid)) return { ok: false, reason: "original pane/CLI process changed; refusing /clear" };
+        const sameProcess = async (): Promise<boolean> => live() && valid() && await nativePid() === box.tx().pid && await panePidOf(pane) === panePid;
+        const sameSession = (): Promise<boolean> => session.sameSession(box.tx().sid);
+        const { command, emptyComposer, statusId } = nativeCommands(target, pane, nativeClear.statusCommand, sameProcess, sameSession, guard);
         if (!attempt) {
-          const actualSid = codex ? await statusId() : backend.name === "codebuddy" ? await cbLive() : original?.sessionId;
-          if (actualSid !== transaction.sid) return { ok: false, reason: "native pane session changed/unconfirmed before /clear; refusing to clear an unbound context" };
+          const actualSid = await session.currentSid(statusId);
+          if (actualSid !== box.tx().sid) return { ok: false, reason: "native pane session changed/unconfirmed before /clear; refusing to clear an unbound context" };
           // 凭证先于第一下 /clear 按键落盘; reload 只核验原生状态, 绝不再次清空。
-          if (!(await command("/clear", () => submitted(transaction)))) return { ok: false, reason: "native /clear submission unconfirmed; no retry" };
+          if (!(await command("/clear", () => submitted(box.tx())))) return { ok: false, reason: "native /clear submission unconfirmed; no retry" };
         }
-        if (codex) {
-          let empty = false;
-          for (const end = Date.now() + 5000; Date.now() < end; await sleep(100)) {
-            if (!(await sameProcess())) return { ok: false, reason: "Codex CLI process changed during /clear" };
-            if (await emptyComposer()) { empty = true; break; }
-          }
-          const nextSid = empty ? await statusId() : undefined;
-          if (!nextSid || nextSid === transaction.sid || (transaction.nextSid && transaction.nextSid !== nextSid)) return { ok: false, reason: "Codex native /status did not confirm the cleared thread; no retry" };
-          if (sidsClaimedByOthers(target).has(nextSid)) return { ok: false, reason: "native Codex thread belongs to another member" };
-          transaction = { ...transaction, nextSid };
-          submitted(transaction);
-          const actualRollout = () => codexSessions(expandHome(backend.projectsDir), expandHome(a.runningCwd)).find((s) => s.sessionId === nextSid);
-          // 空 thread 不会先写 rollout; /rename 原生持久化当前 thread, 不发模型消息、不另起 thread。
-          if (!actualRollout() && !(await command(`/rename ${displayName(target).replace(/[\r\n]/gu, " ") || "corps"}`))) return { ok: false, reason: "Codex /rename persistence unconfirmed; thread preserved" };
-          let rollout = actualRollout();
-          for (const end = Date.now() + 5000; !rollout && Date.now() < end; await sleep(100)) rollout = actualRollout();
-          // rename 和 metadata 扫描之间仍可能有人原生切 thread; 最后再读当前 ID, 不绑错现场。
-          if (!rollout || await statusId() !== nextSid || !(await sameProcess())) return { ok: false, reason: "Codex current thread/actual rollout metadata not confirmed; refusing binding" };
-          recordCodexPaneSession({ sessionId: nextSid, jsonlPath: rollout.jsonlPath, cwd: a.runningCwd, pane, startedAt: transaction.at }, cfg.daemon.stateDir);
-          if (a.sessionId !== nextSid) migrateAttachment(a, nextSid, rollout.jsonlPath, 0, true);
-          log.info({ target, pane, pid, panePid, oldSessionId: transaction.sid, sessionId: nextSid, jsonlPath: rollout.jsonlPath }, "handoff: Codex native clear/status/rename confirmed in original CLI process");
-          return { ok: true };
-        }
-        if (backend.name === "codebuddy") {
-          // 完成只有这个进程自己说得准: /clear 之后端点上的会话换成新的, 同目录同时多出
-          // 一份 <newSid>.jsonl (首条是人类行被 /clear 顶掉的那几条兄弟记录)。注册表在这
-          // 里一个字都不会变 —— 别拿它当判据。
-          for (const end = Date.now() + 20_000; Date.now() < end; await sleep(250)) {
-            if (!(await sameProcess())) return { ok: false, reason: "codebuddy CLI process changed during /clear" };
-            const nextSid = await cbLive();
-            if (!nextSid || nextSid === transaction.sid) continue;
-            const nextPath = join(dirname(a.jsonlPath), `${nextSid}.jsonl`);
-            // 绑定要 tail 的文件必须已经落盘; 还没写出来就接着等, 不先绑一个空壳。
-            if (!existsSync(nextPath)) continue;
-            if (sidsClaimedByOthers(target).has(nextSid)) return { ok: false, reason: "codebuddy native session belongs to another member" };
-            if (transaction.nextSid && transaction.nextSid !== nextSid) return { ok: false, reason: "codebuddy native session changed after clear confirmation" };
-            transaction = { ...transaction, nextSid };
-            submitted(transaction);
-            if (a.sessionId !== nextSid) migrateAttachment(a, nextSid, nextPath, 0, true);
-            log.info({ target, pane, pid, panePid, oldSessionId: transaction.sid, sessionId: nextSid, jsonlPath: nextPath }, "handoff: codebuddy native /clear confirmed by process endpoint");
-            return { ok: true };
-          }
-          return { ok: false, reason: "codebuddy native /clear completion unconfirmed; original pane preserved, brief retained, no retry" };
-        }
-        for (const end = Date.now() + 20_000; Date.now() < end; await sleep(200)) {
-          if (!(await sameProcess())) return { ok: false, reason: "CLI process changed during /clear" };
-          const current = sessionOnPane(backend.homeDir, pane);
-          if (!current || current.sessionId === transaction.sid || current.status !== "idle" || !(await emptyComposer())) continue;
-          if (sidsClaimedByOthers(target).has(current.sessionId)) return { ok: false, reason: "native session identity belongs to another member" };
-          if (transaction.nextSid && transaction.nextSid !== current.sessionId) return { ok: false, reason: "Claude native session changed after clear confirmation" };
-          transaction = { ...transaction, nextSid: current.sessionId };
-          submitted(transaction);
-          if (a.sessionId !== current.sessionId) migrateAttachment(a, current.sessionId, join(dirname(a.jsonlPath), `${current.sessionId}.jsonl`), 0, true);
-          log.info({ target, pane, pid, panePid, oldSessionId: transaction.sid, sessionId: current.sessionId }, "handoff: native /clear confirmed in original CLI process");
-          return { ok: true };
-        }
-        return { ok: false, reason: "native /clear completion unconfirmed; original pane preserved, brief retained, no retry" };
+        // 等原生 /clear 落地: 事务凭证会被重新赋值, 适配器只经 tx() / confirm() 读写, 不拿快照。
+        return await session.settle(settleCtxOf(box, {
+          target, pane, a, pid, panePid,
+          sameProcess, emptyComposer, statusId, command,
+          claimedByOthers: () => sidsClaimedByOthers(target),
+          migrate: (nextSid, jsonlPath) => migrateAttachment(a, nextSid, jsonlPath, 0, true),
+          displayName: () => displayName(target),
+          stateDir: cfg.daemon.stateDir,
+          log,
+        }));
       }, { guard: valid, timeoutMs: 60_000 });
     } catch (e) { return { ok: false, reason: String(e) }; }
   };

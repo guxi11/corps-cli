@@ -1,6 +1,6 @@
 import { envelopeFor, parseEnvelope, renderTail } from "../shared/reminder.js";
 import { charterInContext, charterPreamble, charterToRearm } from "../shared/charter-rearm.js";
-import { codexSessionForPane } from "../shared/codex.js";
+import { agentCli, agentCliNamed, charterRidesLaunch, forkKnownAtLaunch } from "./session/cli/index.js";
 import { systemHeadRe } from "../shared/brand-ids.js";
 import { envOf } from "../shared/home.js";
 // Mirror-mode bridge.
@@ -1030,7 +1030,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   // pane 的进程树里 (paneReclaimMatches 钉死: 窗口名单独永远不认)。全部认不出返回 ""。
   const paneByIdentity = async (rec: MirrorAttachment, jsonlPath: string): Promise<string> => {
     const backend = backendForPath(jsonlPath);
-    if (backend.name !== "codex") {
+    // 注册表认 sid; SessionStart 报身份的后端没有这条线索, 直接走下面的窗口名 / pid 判据。
+    if (!agentCli(backend).sessionStartOnPane) {
       const row = sessionBySid(backend.homeDir, rec.sessionId);
       if (row?.pane && (await probePane(row.pane, jsonlPath)).state === "session") return row.pane;
     }
@@ -1218,9 +1219,10 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         // with the primary dialect would report a phantom drift for every
         // session belonging to a non-primary CLI.
         const paneDir = projectDirFor(jsonlAbs, expandHome(paneCwd));
-        const codexPane = backendForPath(jsonlAbs).name === "codex" ? codexSessionForPane(livePane) : undefined;
-        if (codexPane ? codexPane.sessionId !== rec.sessionId : backendForPath(jsonlAbs).name !== "codex" && !sameProjectDir(paneDir, dirname(jsonlAbs))) {
-          const live = codexPane?.cwd === expandHome(paneCwd) ? codexPane : backendForPath(jsonlAbs).name === "codex" ? undefined : liveSessionForCwd(paneCwd, backendForPath(jsonlAbs), sidsClaimedByOthers(principal));
+        const boundCli = agentCli(backendForPath(jsonlAbs));
+        const startedPane = boundCli.sessionStartOnPane?.(livePane);
+        if (startedPane ? startedPane.sessionId !== rec.sessionId : !boundCli.sessionStartOnPane && !sameProjectDir(paneDir, dirname(jsonlAbs))) {
+          const live = startedPane?.cwd === expandHome(paneCwd) ? startedPane : boundCli.sessionStartOnPane ? undefined : liveSessionForCwd(paneCwd, backendForPath(jsonlAbs), sidsClaimedByOthers(principal));
           if (live && live.sessionId !== rec.sessionId) {
             log.info({ principal, from: rec.sessionId, to: live.sessionId, paneCwd }, "mirror restore: pane in worktree, re-homed to live session");
             rec.sessionId = live.sessionId;
@@ -1454,7 +1456,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     if (!a) return false;
     const cli = backendForPath(a.jsonlPath).name;
     const text = (charter ?? charterFor(target, { cwd: a.runningCwd, cli }) ?? "").trim();
-    setCharterPending(a, cli === "codex" ? undefined : text);
+    setCharterPending(a, charterRidesLaunch(cli) ? undefined : text);
     return true;
   };
 
@@ -1573,7 +1575,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       spawned.justSpawned = true;
       spawned.muteUntilInject = true;
       // 全新的会话 = 一份它还没读过的宪章; codex 的已在 developer_instructions。
-      setCharterPending(spawned, effCli === "codex" ? undefined : charter);
+      setCharterPending(spawned, charterRidesLaunch(effCli) ? undefined : charter);
       // 只有换过 pane 才是断点 —— 首次建会话时 prev 为空, 那不是"不连续", 是开局。
       if (prev) markCut(target, spawned.sessionId, "new");
     }
@@ -1703,6 +1705,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     const lg = log.child({ sub: "clone", target: args.target });
     // 克隆默认跑被克隆者此刻真在跑的那个: 记下的模型, 没记 (CLI 默认) 就取它 transcript 里的 id。
     const parentCli = backendForPath(parent.jsonlPath).name;
+    const forkedAtLaunch = forkKnownAtLaunch(parentCli);
     const model = args.model?.trim() || parent.model || lastModel(parent.jsonlPath);
     const effort = args.effort ?? parseEffort(parent.effort);
     if (args.guard && !args.guard("paste")) return { ok: false, reason: "spawn guard withdrew permission", inherited: false };
@@ -1733,18 +1736,18 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       // 子宪章随开场白一起进 pane (此刻还没有附着, 不走 charterPending): 分叉继承了
       // 父亲转录里父亲的 preamble, 子宪章必须声明取代那份继承来的身份。codex 例外 ——
       // 它的宪章仍在 developer_instructions 里。
-      const pre = parentCli !== "codex" && args.systemPrompt?.trim() ? charterPreamble(args.systemPrompt) : "";
+      const pre = !charterRidesLaunch(parentCli) && args.systemPrompt?.trim() ? charterPreamble(args.systemPrompt) : "";
       rememberInject(hello);
       const boot = await inject({
         text: pre + hello, images: [], cfg, log: lg,
-        sessionId: parentCli === "codex" ? r.sessionId! : parent.sessionId, jsonlPath: parentCli === "codex" ? r.jsonlPath! : parent.jsonlPath,
+        sessionId: forkedAtLaunch ? r.sessionId! : parent.sessionId, jsonlPath: forkedAtLaunch ? r.jsonlPath! : parent.jsonlPath,
         tmuxTarget: r.tmuxPane, freshSpawn: true, guard: args.guard,
       });
       if (!boot.ok) {
         await runTmux(["kill-pane", "-t", r.tmuxPane ?? ""]);
         return { ok: false, reason: `克隆开场白注入失败: ${boot.reason ?? "unknown"}`, inherited: false };
       }
-      const forked = parentCli === "codex" ? { sessionId: r.sessionId!, jsonlPath: r.jsonlPath! } : await awaitFork(projectDir, baseline, sidsClaimedByOthers(args.target), parent.jsonlPath, {
+      const forked = forkedAtLaunch ? { sessionId: r.sessionId!, jsonlPath: r.jsonlPath! } : await awaitFork(projectDir, baseline, sidsClaimedByOthers(args.target), parent.jsonlPath, {
         homeDir: backendForPath(parent.jsonlPath).homeDir, pane: r.tmuxPane ?? "", parentSid: parent.sessionId,
       });
       // 等不到分叉就必须收手: 此刻唯一已知的 sid 是父亲的, 认下去两个 target 会指向
@@ -1839,7 +1842,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     setModel: async (target, wanted, scope) => {
       const a = byTarget.get(target);
       if (!a?.tmuxPane || !(await tmuxPaneAlive(a.tmuxPane))) return { ok: false, reason: "它没有活着的 pane —— 模型是在 pane 里切的, 先叫醒它" };
-      if (backendForPath(a.jsonlPath).name === "codex") return { ok: false, reason: "Codex 运行中的模型请在终端 /model 切换；新开会话可指定 model" };
+      const modelCli = agentCli(backendForPath(a.jsonlPath));
+      if (!modelCli.caps.liveModelSwitch) return { ok: false, reason: modelCli.liveSwitchRefusal?.model ?? "这个后端不支持运行中切换模型" };
       const r = await selectModel(a.tmuxPane, wanted, log.child({ sub: "set-model", target }), scope);
       if (r.ok && r.applied) {
         a.model = r.applied;
@@ -1851,7 +1855,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     setEffort: async (target, effort) => {
       const a = byTarget.get(target);
       if (!a?.tmuxPane || !(await tmuxPaneAlive(a.tmuxPane))) return { ok: false, reason: "它没有活着的 pane —— 档位是在 pane 里切的, 先叫醒它" };
-      if (backendForPath(a.jsonlPath).name === "codex") return { ok: false, reason: "Codex 运行中的推理强度请在终端 /model 切换；新开会话可指定 effort" };
+      const effortCli = agentCli(backendForPath(a.jsonlPath));
+      if (!effortCli.caps.liveModelSwitch) return { ok: false, reason: effortCli.liveSwitchRefusal?.effort ?? "这个后端不支持运行中切换推理强度" };
       const r = await selectEffort(a.tmuxPane, effort, log.child({ sub: "set-effort", target }));
       if (r.ok && r.applied) {
         a.effort = r.applied;
@@ -2214,7 +2219,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     hasLivePane: (sessionId) => Boolean(bySessionId.get(sessionId)?.tmuxPane),
     answerNativeModal: async (sessionId, opts) => {
       const a = bySessionId.get(sessionId);
-      if (a && cliOf(a) === "codex") return { status: "no_modal", reason: "Codex native approval is independent" };
+      const independent = a ? agentCliNamed(cliOf(a)) : undefined;
+      if (independent?.caps.nativeConfirm === "independent") return { status: "no_modal", reason: independent.independentConfirm?.modal ?? "native approval is independent" };
       if (!a?.tmuxPane) return { status: "no_pane", reason: "no live tmux pane for session" };
       if (!(await tmuxPaneAlive(a.tmuxPane))) return { status: "no_pane", reason: "tmux pane no longer alive" };
       const pane = a.tmuxPane;
@@ -2321,7 +2327,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       // 是自己注入的: 被当成 CLI 手敲另开幽灵轮、触发 出处门 吞回复, 而 IM 侧
       // 预建的 turn 永远等不到问话改写, rolepage 的入消息丢了图 (rolepage 一律按 CLI
       // 最终展示的那条消息渲染)。slash / /clear 判定仍用原始 text —— 命令不带图。
-      const refsFirst = backendForPath(a.jsonlPath).name === "codebuddy" && (images?.length ?? 0) > 0;
+      const refsFirst = agentCli(backendForPath(a.jsonlPath)).caps.imageInput === "path-ref" && (images?.length ?? 0) > 0;
       const effText = refsFirst ? withImageRefs(text, images ?? []) : text;
       const effImages = refsFirst ? [] : images;
       // Auto-upgrade /clear → /new when the user has queued a project switch:

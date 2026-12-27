@@ -1,4 +1,4 @@
-import { codexSessionForPane } from "../../shared/codex.js";
+import { agentCli } from "./cli/index.js";
 import { BRAND_EMOJI } from "../../shared/brand-ids.js";
 import { existsSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -11,7 +11,7 @@ import { registrySnapshot, sessionOnPane, watchRegistry } from "../corps-session
 import { waitForIdle, type IdleResult } from "../wait-idle.js";
 import { labelFor, tagOfKey, baseOfKey, stripSigil, displayName, isInternalKey } from "../../shared/session-label.js";
 import { chatNameOf, listChatNames, peerAddress } from "../chat-name.js";
-import { paneIsBusy, lastRecordMs, codexTurnBusy, summarizeTail, lastAssistantText, lastReply, replyToPeer as replyToPeerIn, lastContextTokens, talkRounds, openToolUses, turnClosed, renderDialog, type PeerInfo, type PeerReply } from "../peers.js";
+import { paneIsBusy, lastRecordMs, summarizeTail, lastAssistantText, lastReply, replyToPeer as replyToPeerIn, lastContextTokens, talkRounds, openToolUses, turnClosed, renderDialog, type PeerInfo, type PeerReply } from "../peers.js";
 import { capturePaneTail, readPaneInput, paneRunsShell, probePane } from "./pane-io.js";
 import type { MirrorDeps, AttachState } from "./types.js";
 import type { SessionTable } from "./table.js";
@@ -264,8 +264,9 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
     const pane = paneOf(target);
     const transcript = jsonlOf(target);
     if (!pane || !transcript) return undefined;
-    if (backendForPath(transcript).name === "codex") {
-      const session = codexSessionForPane(pane);
+    const cli = agentCli(backendForPath(transcript));
+    if (cli.sessionStartOnPane) {
+      const session = cli.sessionStartOnPane(pane);
       return session && { sessionId: session.sessionId, jsonlPath: session.jsonlPath };
     }
     // 只喂调度器 (message-events 的 transcript / sessionId 适配器): 每秒逐行问, 走目录快照。
@@ -295,11 +296,8 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
   const idleVerdict = (target: string): boolean | undefined => {
     const path = jsonlOf(target);
     const pane = paneOf(target);
-    if (path && backendForPath(path).name === "codex") {
-      const session = codexSessionForPane(pane);
-      const busy = codexTurnBusy(path, session?.jsonlPath === path ? session.startedAt : 0);
-      if (busy !== undefined) return !busy;
-    }
+    const fromTranscript = path ? agentCli(backendForPath(path)).idleFromTranscript?.(path, pane) : undefined;
+    if (fromTranscript !== undefined) return fromTranscript;
     const live = pane ? activeBackends().map((b) => sessionOnPane(b.homeDir, pane)).find(Boolean) : undefined;
     if (!live) return undefined;
     if (live.status === "busy") return false;

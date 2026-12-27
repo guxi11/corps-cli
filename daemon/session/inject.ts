@@ -1,11 +1,8 @@
 // 注入: tmux 贴入 / spawn --resume / 分发 + 每会话串行队列。mirror-bridge.ts 迁出的模块级代码, 逐字搬家 (docs/design/architecture-target.md §4 步 1)。
-import { codexSessionForPane } from "../../shared/codex.js";
-import { codexHookLaunchArgs, codexHookCommand } from "../../shared/codex-hooks.js";
-import { fileURLToPath } from "node:url";
+import { agentCli } from "./cli/index.js";
 import { envFor, envOf } from "../../shared/home.js";
 import { spawn } from "node:child_process";
 import { pasteTmuxBuffer } from "../tmux-buffer.js";
-import { openSync, readSync, closeSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
 import type { Logger } from "pino";
 import { daemonSocketPath } from "../../shared/daemon-addr.js";
@@ -16,8 +13,6 @@ import { withImageClipboard, pasteVerifiedImage } from "../image-input.js";
 import { withPaneInput } from "../pane-input.js";
 import { backendForPath, type CliBackend } from "../../shared/cli-backends.js";
 import { runTmux } from "../spawn-tmux.js";
-import { prepareSessionHooks, sessionHookArgs } from "../../shared/session-hooks.js";
-import { prepareSessionSkills, sessionSkillArgs } from "../../shared/session-skills.js";
 import { hasRegistry, markTranscript, probeOf, sessionOfPid, sessionOnPane, submittedEventSince } from "../corps-session.js";
 import { type InputIdentity, type DispatchGuard, type PhysicalInputGuard, type InjectResult, type InjectArgs, setMacClipboardImage, detectModalPicker, fingerprints, type InputBox, queuedCopies, captureUndimmed, readPaneInput, readInputBox, hostPidOnPane, SESSION_READY_TIMEOUT_MS, awaitSession, type SubmitWitness, NO_WITNESS, witnessFor } from "./pane-io.js";
 
@@ -38,7 +33,8 @@ const injectViaTmux = async (target: string, text: string, images: string[], log
   // codebuddy 的注册行有 pid/sessionId 却没有 tmux, 而且 sessionId 在会话内换 sid
   // (handoff / 续接) 后不更新 —— 只能证明「pane 里住着一个活的 CLI 进程」, 收件的
   // 会话以 mirror 自己绑定的那份为准 (expectedSessionId / jsonlPath)。
-  const hostPid = !tmuxRegistry && backendName !== "codex" && eventNeedsIdentity
+  const cli = agentCli(backend);
+  const hostPid = !tmuxRegistry && !cli.sessionStartOnPane && eventNeedsIdentity
     ? await hostPidOnPane(target, backend.homeDir, freshSpawn ? SESSION_READY_TIMEOUT_MS : 0)
     : undefined;
   const paneIdentity = (): InputIdentity | undefined => {
@@ -48,8 +44,8 @@ const injectViaTmux = async (target: string, text: string, images: string[], log
       const session = sessionOnPane(backend.homeDir, target);
       return session ? { sessionId: session.sessionId, transcript: join(dirname(jsonlPath), `${session.sessionId}.jsonl`) } : undefined;
     }
-    if (backendName === "codex") {
-      const session = codexSessionForPane(target);
+    if (cli.sessionStartOnPane) {
+      const session = cli.sessionStartOnPane(target);
       return session ? { sessionId: session.sessionId, transcript: session.jsonlPath } : undefined;
     }
     if (hostPid && sessionOfPid(backend.homeDir, hostPid)) {
@@ -60,12 +56,7 @@ const injectViaTmux = async (target: string, text: string, images: string[], log
   };
   const observedIdentity = paneIdentity();
   if (eventNeedsIdentity && (!observedIdentity?.sessionId || !observedIdentity.transcript)) {
-    const reason = backendName === "codebuddy"
-      ? "CodeBuddy pane hosts no live registered CLI process; refusing event injection before input exposure"
-      : backendName === "codex"
-        ? "Codex SessionStart pane identity is unavailable; refusing event injection before input exposure"
-        : "Claude pane session identity is unavailable; refusing event injection before input exposure because the receiving session/transcript cannot be verified";
-    return { ok: false, retryable: true, reason };
+    return { ok: false, retryable: true, reason: cli.paneIdentityMissing };
   }
   const initialIdentity = observedIdentity ?? (gate.live
     ? { sessionId: gate.live.sessionId, transcript: join(dirname(jsonlPath), `${gate.live.sessionId}.jsonl`) }
@@ -133,7 +124,7 @@ const injectViaTmux = async (target: string, text: string, images: string[], log
   //     v2.52.4 之后 @<path> 不自动转 image block，但 LLM 看到路径会 Read。
   // dispatch 已对 codebuddy 把 refs 合进 text (images 传空), 这里的
   // withImageRefs 是其它调用方直传 images 时的兜底 —— 幂等, 不会贴两份。
-  if (backendName === "codebuddy") {
+  if (cli.caps.imageInput === "path-ref") {
     return injectViaTmuxText(target, withImageRefs(text, images), log, freshSpawn, witness, boundGuard, eventId, bypassModalGuard, physicalGuard);
   }
 
@@ -156,7 +147,7 @@ const injectViaTmux = async (target: string, text: string, images: string[], log
       };
       // Cold Codex can ignore C-v before its composer exists. Do not submit
       // the text until the composer proves this attachment has landed.
-      const result = backendName === "codex"
+      const result = cli.caps.imageInput === "verified-paste"
         ? await pasteVerifiedImage({ read: () => readInputBox(target), paste, valid: () => boundGuard("paste") })
         : await paste();
       if (!result.ok) {
@@ -166,7 +157,7 @@ const injectViaTmux = async (target: string, text: string, images: string[], log
       // Attachment rendering can precede the TUI finishing its paste handler.
       // Preserve the key settle interval before another C-v or text paste.
       await sleep(IMG_SETTLE_MS);
-      log.info({ target, imgPath, verified: backendName === "codex" }, "mirror inject: image attached");
+      log.info({ target, imgPath, verified: cli.caps.imageInput === "verified-paste" }, "mirror inject: image attached");
     }
     return { ok: true };
   }) : { ok: true };
@@ -515,59 +506,16 @@ const injectViaSpawn = async (args: InjectArgs): Promise<InjectResult> => {
   const { text, images = [], cfg, log, sessionId, jsonlPath } = args;
   const backend = backendForPath(jsonlPath);
   const bin = backend.bin;
-  let cwd = expandHome(cfg.wrc.cwd);
-  let codexArgs: string[] = [];
-  if (backend.name === "codex") {
-    try {
-      const fd = openSync(jsonlPath, "r");
-      let head: string;
-      try { const buf = Buffer.alloc(256 * 1024); head = buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString("utf8"); }
-      finally { closeSync(fd); }
-      const meta = JSON.parse(head.split("\n", 1)[0]!).payload;
-      if (typeof meta?.cwd === "string") cwd = meta.cwd;
-      const hookEntry = fileURLToPath(new URL("../../cli/codex-hook.js", import.meta.url));
-      const { loadConfig } = await import("../../shared/config.js");
-      const command = codexHookCommand(loadConfig().sourcePath, daemonSocketPath(cfg), hookEntry);
-      codexArgs = await codexHookLaunchArgs(bin, cwd, command, cfg.approval.hookTimeoutSec + 10, cfg.approval.enabled);
-    } catch (e) { return { ok: false, reason: `Codex resume setup failed: ${(e as Error).message}` }; }
-  }
   // Spawn-mode (no live TTY) can't do clipboard+C-v — fall back to `@<path>`,
   // which Claude parses at submit time and inlines as image content blocks
   // without a model-decided Read tool turn.
   const finalText = withImageRefs(text, images);
+  // argv / cwd / 追加环境按后端备 (codex 读 rollout 与钩子配置, claude 系按会话注入 hook / skill)。
+  const plan = await agentCli(backend).headless({ cfg, log, jsonlPath, sessionId, text, finalText, images });
+  if (!plan.ok) return { ok: false, reason: plan.reason };
+  const { cwd, args: cliArgs } = plan;
   const eventMark = args.eventId && !text.trimStart().startsWith("/") ? markTranscript(jsonlPath) : undefined;
   const eventSince = Date.now() - 1000;
-  // 没有活 pane 的会话按会话注入 hook (不再靠全机注册): 这里的工具调用同样要出卡。
-  const hookArgs = (() => {
-    if (backend.name === "codex") return [];
-    try { return sessionHookArgs(backend.name, prepareSessionHooks(expandHome(cfg.daemon.stateDir), cfg.approval.hookTimeoutSec)); }
-    catch (e) { log.warn({ err: (e as Error).message }, "mirror inject: session hook injection failed — falls back to the CLI's own permission flow"); return []; }
-  })();
-  // 没有活 pane 的一次性注入也是 corps 的会话: skill 同样按会话挂上, 不留全局痕迹。
-  const skillArgs = (() => {
-    if (backend.name === "codex") return [];
-    try {
-      const spec = prepareSessionSkills(expandHome(cfg.daemon.stateDir));
-      return spec ? sessionSkillArgs(backend.name, spec) : [];
-    } catch (e) {
-      log.warn({ err: (e as Error).message }, "mirror inject: session skill injection failed");
-      return [];
-    }
-  })();
-  const cliArgs = backend.name === "codex" ? ["exec", "resume", "--json", ...codexArgs,
-    ...cfg.wrc.extraArgs.filter((arg) => !arg.startsWith("--disallowedTools")),
-    ...images.flatMap((path) => ["--image", path]), sessionId, text] : [
-    "-p",
-    finalText,
-    ...hookArgs,
-    ...skillArgs,
-    "--resume",
-    sessionId,
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    ...cfg.wrc.extraArgs,
-  ];
   log.info({ sessionId, bin, len: text.length }, "mirror inject");
   if (args.guard && !args.guard("submit", { sessionId, transcript: jsonlPath })) return { ok: false, reason: "spawn canceled by dispatch guard" };
   return new Promise((resolve) => {
@@ -581,8 +529,7 @@ const injectViaSpawn = async (args: InjectArgs): Promise<InjectResult> => {
         ...envFor("CORPS_DAEMON_SOCK", daemonSocketPath(cfg)),
         ...envFor("CORPS_STATE_DIR", expandHome(cfg.daemon.stateDir)),
         ...envFor("CORPS_HOOK_TIMEOUT", String(cfg.approval.hookTimeoutSec)),
-        // tclaude 的更新检查 / 提示只属于人手交互会话, corps 的一次性注入不参与。
-        ...(backend.name === "tclaude" ? { TCLAUDE_SKIP_UPDATE: "1" } : {}),
+        ...plan.env,
       },
       stdio: ["ignore", "ignore", "pipe"],
     });

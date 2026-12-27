@@ -1,5 +1,6 @@
 import { dirname } from "node:path";
 import { backendForPath } from "../../shared/cli-backends.js";
+import { charterRidesLaunch } from "./cli/index.js";
 import { displayName } from "../../shared/session-label.js";
 import type { spawnTmuxClaude as SpawnTmuxClaude, runTmux as RunTmux } from "../spawn-tmux.js";
 import type { codexPaneForTranscript, probePane, resumeTranscriptMissing, retireShellPane } from "./pane-io.js";
@@ -134,7 +135,7 @@ export const createEnsurePane = (deps: EnsurePaneDeps) => {
     // 系统提示, 我们的宪章只跟着消息走。调用方随后的注入会带上它。
     // 同一个会话 --resume 回来, 上下文里已有宪章 (最近一次切断之后) 就不再挂;
     // 欠着 / 读不到转录 / 被压缩压掉了才挂。
-    setCharterPending(a, respawnCli === "codex" ? undefined : charterOwedOnResume(a, charter));
+    setCharterPending(a, charterRidesLaunch(respawnCli) ? undefined : charterOwedOnResume(a, charter));
     return { ok: true, fresh: true };
   };
   return ensurePane;

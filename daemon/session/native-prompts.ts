@@ -1,8 +1,6 @@
-import { codexSessionForPane } from "../../shared/codex.js";
 import { inspectCodexHooks, trustCodexHookSet, type CodexHook } from "../../shared/codex-hooks.js";
 import { envOf } from "../../shared/home.js";
 import { randomUUID } from "node:crypto";
-import { basename } from "node:path";
 import type { Card, CardAction, SendResult, Transport } from "../../shared/transport.js";
 import { pickedIds } from "../../shared/transport.js";
 import { expandHome } from "../../shared/paths.js";
@@ -10,6 +8,7 @@ import { sleep, clipLine } from "../../shared/std.js";
 import { createKeyedScheduler } from "../../shared/keyed-scheduler.js";
 import { PaneInputError, withPaneInput } from "../pane-input.js";
 import { backendForPath, type CliBackendName } from "../../shared/cli-backends.js";
+import { agentCli, agentCliNamed } from "./cli/index.js";
 import { isCodexHookReviewPane, parseModalOptions, pickAutoAllowAnswer, parseConfirmContext, modalFingerprint, modalCallFingerprint, looksLikePicker, type ModalPaneVerdict } from "../../shared/modal-pane.js";
 import { makeClickGuard } from "../card-port.js";
 import { isAutoWindowActive } from "../session-cache.js";
@@ -48,6 +47,8 @@ export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps
   // One pool for the picker sentinel's pane probes: slow panes do not stall
   // other panes, and scans on the same pane never overlap.
   const maintenance = createKeyedScheduler(4);
+  /** 这个后端启动期有 hook 信任审查 (codex): 与工具审批开关无关, 哨兵要照跑。 */
+  const reviewsHooks = (a: AttachState): boolean => agentCliNamed(cliOf(a))?.caps.hookReview === true;
   type HookReview = {
     id: string; a: AttachState; pane: string; sid: string; gen: number; pid: number; rootPid: number;
     fingerprint: string; screen: string; hooks: CodexHook[]; busy: boolean; resultPending?: boolean; active: boolean; signal: AbortSignal;
@@ -108,10 +109,11 @@ export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps
     }
     return false;
   };
-  const codexPid = async (pane: string): Promise<number | undefined> => {
+  // 审查弹窗所在 CLI 进程的 pid: 它没有注册表, 只能按命令名在 pane 的进程树里认。
+  const codexPid = async (a: AttachState, pane: string): Promise<number | undefined> => {
     const root = await panePidOf(pane);
     const ps = await psSnap();
-    const pids = new Set([...ps.commands].filter(([, command]) => basename(command) === "codex").map(([pid]) => pid));
+    const pids = agentCli(backendForPath(a.jsonlPath)).commandPids?.(ps) ?? new Set<number>();
     return root ? registeredPidUnder(root, pids, ps.kids) : undefined;
   };
   const chooseCodexHookOption = async (review: HookReview, v: ModalPaneVerdict & { screen: string }, index: number, live: () => Promise<boolean>): Promise<boolean> => {
@@ -180,9 +182,9 @@ export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps
       const result = await withPaneInput(review.pane, async (live) => {
         const valid = async () => {
           if (!review.valid() || !live() || await panePidOf(review.pane) !== review.rootPid) return false;
-          const currentSession = codexSessionForPane(review.pane, cfg.daemon.stateDir)?.sessionId;
+          const currentSession = agentCli(backendForPath(review.a.jsonlPath)).sessionStartOnPane?.(review.pane, cfg.daemon.stateDir)?.sessionId;
           if (currentSession && currentSession !== review.sid) return false;
-          return await codexPid(review.pane) === review.pid;
+          return await codexPid(review.a, review.pane) === review.pid;
         };
         if (!(await valid())) return "pane 身份已变化，未执行操作";
         let before = await detectModalPicker(review.pane);
@@ -275,8 +277,8 @@ export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps
     if (failure?.fingerprint === fingerprint && Date.now() < failure.retryAt) return;
     if (failure && failure.fingerprint !== fingerprint) hookCardFailures.delete(sid);
     const rootPid = await panePidOf(pane);
-    const pid = await codexPid(pane);
-    const currentSession = codexSessionForPane(pane, cfg.daemon.stateDir)?.sessionId;
+    const pid = await codexPid(a, pane);
+    const currentSession = agentCli(backendForPath(a.jsonlPath)).sessionStartOnPane?.(pane, cfg.daemon.stateDir)?.sessionId;
     if (!rootPid || !pid || (currentSession && currentSession !== sid)
       || byTarget.get(a.target) !== a || a.tmuxPane !== pane || a.sessionId !== sid || (a.injectGen ?? 0) !== gen) return;
     const backend = backendForPath(a.jsonlPath);
@@ -343,7 +345,7 @@ export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps
   const pickerOne = async (a: AttachState, pane: string, sid: string, gen: number, signal: AbortSignal): Promise<void> => {
     // `corps use cli` 同一票否决: 本地原生框是给人的, daemon 代按就等于审批没回退。
     const guard = () => maintenanceValid(a, pane, sid, gen, signal)
-      && (cliOf(a) === "codex" || (cfg.approval.enabled && readHookMode(cfg.daemon.stateDir) === "wecom"))
+      && (reviewsHooks(a) || (cfg.approval.enabled && readHookMode(cfg.daemon.stateDir) === "wecom"))
       && envOf("CORPS_PICKER_SENTINEL") !== "0";
     if (!guard()) return;
     await withPaneInput(pane, async (live) => {
@@ -352,7 +354,7 @@ export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps
       if (!(await tmuxPaneAlive(pane)) || !valid()) return;
       // Hook trust is a distinct startup gate: enumerate and display its exact
       // hash set; ordinary tool approval rules have no authority over it.
-      if (cliOf(a) === "codex") {
+      if (reviewsHooks(a)) {
         await codexHookReviewOne(a, pane, sid, gen, signal);
         return;
       }
@@ -481,7 +483,7 @@ export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps
   const pickerTick = (): void => {
     if (envOf("CORPS_PICKER_SENTINEL") === "0") return;
     for (const a of byTarget.values()) {
-      if (!a.tmuxPane || (cliOf(a) !== "codex" && (!cfg.approval.enabled || readHookMode(cfg.daemon.stateDir) === "cli"))) continue;
+      if (!a.tmuxPane || (!reviewsHooks(a) && (!cfg.approval.enabled || readHookMode(cfg.daemon.stateDir) === "cli"))) continue;
       const pane = a.tmuxPane, sid = a.sessionId, gen = a.injectGen ?? 0;
       void maintenance.schedule(`picker:${a.target}`, pane, (signal) => pickerOne(a, pane, sid, gen, signal))
         ?.catch((e: unknown) => {
@@ -505,7 +507,8 @@ export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps
     live: () => boolean,
   ): Promise<{ ok: boolean; reason?: string; label?: string }> => {
     if (!live() || !a.tmuxPane || !(await tmuxPaneAlive(a.tmuxPane))) return { ok: false, reason: "pane 已不在" };
-    if (cliOf(a) === "codex") return { ok: false, reason: "Codex 原生沙箱审批必须单独处理" };
+    const independent = agentCliNamed(cliOf(a));
+    if (independent?.caps.nativeConfirm === "independent") return { ok: false, reason: independent.independentConfirm?.press ?? "原生审批归这个后端自己处理" };
     const v = await detectModalPicker(a.tmuxPane);
     if (!live()) return { ok: false, reason: "pane 事务已撤回" };
     if (!v.modal) return { ok: false, reason: "确认框已不在（可能已在本地处理）" };

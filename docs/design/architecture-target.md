@@ -113,6 +113,8 @@
 ### 2.2 扩展点 ① `AgentCli` —— 后端适配
 
 放 `shared/cli/types.ts`; 现有 `CliBackend` 的数据字段原样并入 (它是这个接口的前身, 不是另起一套)。
+
+> **步骤 5 实际落点与形状 (与下面的草图不同处)**: 落在 `daemon/session/cli/{types,claude,codebuddy,codex,index}.ts` 而不是 `shared/cli/` —— 行为要碰 tmux / ps / 会话注册表 (`daemon/corps-session.ts`、`pane-io.ts`), `shared/` 不许依赖 daemon。`CliBackend` 没有「并入」: 它仍是数据描述 (路径 / flag / 转录归一化), `AgentCli.backend` 引用它, 适配器只加行为 (这样 `shared/` 里读 `CliBackend` 的一堆调用点不用动)。caps 实立 10 项 (`turnEndQuietMs` · `modelRecord` · `hookBlindDialogs` · `charter` · `imageInput` · `nativeConfirm` · `liveModelSwitch` · `forkClaim` · `resumeByTranscript` · `hookReview`); 方法实立 `sessionsIn` / `findSession` / `headless` / `nativeClear?` + 可选的 `sessionStartOnPane?` / `commandPids?` / `idleFromTranscript?` / `independentConfirm?` / `liveSwitchRefusal?` / `paneIdentityMissing`。草图里的 `launch` / `claimFork` / `trustPrompts?` (spawn-tmux 一侧) 与统一的 `sessionOnPane` / `idleVerdict` 没立, 原因见步骤 5 一行末尾的「已落」。
 形状照 `Transport` 的做法: **能声明的用 caps 数据, 行为真不同的才是方法, 没有的能力是可选成员**。
 
 ```ts
@@ -285,12 +287,16 @@ export interface SessionObserver {
 | 6 | **清传输残留**: 按 §6 的决定处理非 brief 流 (S2–S3, 492 行); `MirrorDeps.client` / `sendFrozen` / `renderTemplateCard` / `MIRROR_CARD_LIMITS` 离开会话层 (归宿见 §2.4 表)。 | 中 | ≈1300 |
 | 7 | **窄视图**: 消费方签名改 `Pick<…>`; index.ts / approval.ts 按视图切 (并入 Quinn 的 P3)。 | 低 (类型层) | 门面 ≈100 + core |
 
+**步骤 5 已落** (一个提交, 落点与形状见 §2.2 的引注): 会话层 (`mirror-bridge.ts` + `session/`, `cli/` 除外) 的后端字面量比较 **→ 0** (同口径 `grep -rn -e '"codex"' -e '"codebuddy"' -e 'isClaudeFamily' -e '"tclaude"'`; 改前 **逐项行数之和 74** (48 / 16 / 9 / 1; 一行含两个字面量被各数一次, 去重后 72 行, 按出现次数 77), 本文写的基线 75 取自 c2da2c7, 在 8d2c227 上同口径实测逐项和为 74), `cli/` 里只剩 `codex.ts` 的 `EXECUTABLE = "codex"` (进程命令名)。分五小步 ⓐ 转录定位 + 轮终 caps → ⓑ 活体身份 → ⓒ headless + 宪章通道 + 图片通道 + fork 认领 → ⓓ 原生 `/clear` (三套核验整段进 `NativeClear`; 凭证由 `makeTxBox` 持有, 适配器只经 `tx()` / `confirm()` 读写, 不拿值) + `liveModelSwitch` → ⓔ `nativeConfirm` / `hookReview` 判据。三个 grep 口径不变: 门面 2574 → 2580 行 · 直引 `client` 16 → 16 · 闭包 Map/Set 6 → 6。**没做、留给后续 (如实)**: ① `spawn-tmux.ts` 的 18 行分叉 + 1 行 import (`launch` / `claimFork` / `trustPrompts?`) —— 不在计数口径内, 且 Codex 启动路径在没有 codex 二进制的机器上没有 oracle; ② codex hook 信任审查整块 (`native-prompts.ts` 约 220 行) 仍在原处, 只有 `caps.hookReview` 这个「谁有」进了适配器 —— 它与 `hookReviews` 等闭包 Map、`maintenance` 调度器缠在一起, 搬走要先拆 Map; ③ 统一 `sessionOnPane` / `idleVerdict` 没立 —— 注册表系后端本来就是「所有后端各问一遍」, 没有字面量分叉, 只把真分叉的 SessionStart 身份做成可选成员。另有一处真分叉不在 grep 口径内、也没收进适配器: `mirror-bridge.ts` `usageOnPane` 里 `backendForPath(a.jsonlPath).name !== "claude"` (只有 claude 有 `/usage` 面板)。不纯搬清单、变异自检结果与仍未钉住的接线见 CHANGELOG [Unreleased] 步骤 5 条。
+
+**步骤 5b (codex hook 审查块 + `spawn-tmux` 的 `launch` / `claimFork` / `trustPrompts?`) 暂不做, 前置条件**: ① 有 codex 的 oracle —— 真二进制, 或录制好的假 app-server / rollout 夹具 (本机没有 codex 二进制, 现在 Codex 启动路径与 hook 审查整块没有任何可跑的行为断言); ② 先把 `maintenance-scheduler` 这个靠源码切片 + vm 的测试改成对真 `createNativePrompts` 的行为测试 (现在它切 `native-prompts.ts` 的哨兵片段, 只走 codebuddy 一路, 片段里的 `agentCli(...)` 调用沙箱也没注入), 再动 hook 审查块; 切片测试不改写就搬, 只会把「测试没红」当成「行为没变」。
+
 **步骤 3 的显式遗留 (已做 ensurePane + 入口正名, 「注入门」只做了前半)**: `injectText` 与 `dispatch` 的 respawn 块已合成 `session/ensure-pane.ts` 的 `ensurePane` (注入门 ①: 探活 → 熔断 → 重生 → 重绑 → 挂宪章), 但两个 `inject()` 调用点 (注入门 ②: 渲染整段 → 盖印章 → 贴 → 收尾) 仍各是一份, 没有并成「`dispatch` = `injectText` + 预建一轮 + 开占位」。原因: 两边在语义上不是同一件事 ——
 印章时机 (`dispatch` 在 `inject()` 之前压, `injectText` 在 `beforeInput` 才压, 见 `AttachState` 的 seal 与 `muteUntilInject`)、`requireIdle` 的含义 (`dispatch` 的 `requireIdle: eventId ? () => true : undefined` 在生产里 eventId 恒 undefined, 所以**仅测试可达**)、guard 形状、以及只有 `injectText` 才挂的信封 / 唤醒尾巴 / 提示 commit; 硬合会改行为, 而「印章归属」恰是步骤 4 要定的事。
 **何时再合**: ① 步骤 4 定下印章归属 (谁在哪一刻压印章、静默何时解除) 之后, 两个调用点按同一份 `beforeInput` 语义收口 (**4b 已定下「归谁」: 印章只由 `turns` 持有, 单一写口 `pushSeal` / `stampChannel` / `markInjected`; 「何时压」两处各自的差异原样保留, 合并本身仍是独立的行为改动**); ② 步骤 6 退役非 brief 分支, 并删掉只在测试可达的 `eventId` 分支与「以 `/` 开头但不是 `/[a-z]`」(如 `//x`) 的非斜杠路径之后, `dispatch` 只剩「斜杠命令 + 开气泡」, 那时它直接调 `injectText` 的门即可。在此之前, 两处各自的行为由 `tests/inject-gate.test.ts` 钉着 (忙 / 失败重试不消耗提示不盖印章、印章先于输入可见、`justSpawned` 的消费时机、`/clear` 迁移 watcher、dispatch 探活后撤权有收口), 谁先动谁就会红。
 
 步骤 1–2 是保守方案的全部, 做完任何一步都可以停, 停下的状态都比现在好 —— 这条路是可中止的前缀序列。
-5 与 4 互不依赖, 可交换; 6 依赖 4。
+5 与 4 互不依赖, 可交换 (实际 4 先于 5 落地); 6 依赖 4。
 
 ### 风险最高的一步: 步骤 4
 

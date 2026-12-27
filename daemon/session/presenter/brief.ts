@@ -10,6 +10,7 @@ import type { CtxCut } from "../../detail.js";
 import { baseOfKey, chatHead, headed } from "../../../shared/session-label.js";
 import { isBackgroundAgentCall, agentCallLabel, textSimilarity, type RenderItem, safeForMarkdown, renderToolInputCompact } from "../transcript.js";
 import { confirmAskqSubmit } from "../pane-io.js";
+import { agentCli } from "../cli/index.js";
 import { cliOf, sealKeys, type Turns, type TurnHost } from "../turns.js";
 import type { SessionEvents, SessionObserver } from "../events.js";
 import type { MirrorDeps, BriefBubble, QueuedTurn, Seal, ActiveStream, AttachState } from "../types.js";
@@ -136,14 +137,12 @@ export const createBriefPresenter = (deps: BriefDeps) => {
   /** 软收口静默期。后端只能说"这条消息写完了"(codebuddy) 时, 等这么久没有新 item
    *  才认定一轮结束。取值只需盖住"叙述消息落盘 → 紧随其后的 function_call 落盘"
    *  这一段, 与模型思考/工具执行时长无关。
-   *  codebuddy 默认 1s (实测叙述→function_call 间隔 4-8ms, 1s 已含 fs.watch
-   *  抖动 / 落盘延迟余量; 派发子 agent 期间父 turn 本无文本产出, 若确有残留软收口
-   *  会挂在 openAgents guard 上, 见 fireSoftTurnEnd);
-   *  claude 默认 4s (硬信号兜底, 软收口极少触发)。可由 config 覆盖。 */
-  const SOFT_TURN_END_DEFAULT_CLAUDE = 4_000;
-  const SOFT_TURN_END_DEFAULT_CB = 1_000;
+   *  默认值按后端取 (`AgentCliCaps.turnEndQuietMs`, 理由写在各适配器里: codebuddy 1s,
+   *  有硬信号的 claude / codex 4s)。可由 config 覆盖。
+   *  派发子 agent 期间父 turn 本无文本产出, 若确有残留软收口会挂在 openAgents guard 上,
+   *  见 fireSoftTurnEnd。 */
   const softTurnEndMsFor = (a: AttachState): number =>
-    cfg.wrc.mirror.softTurnEndMs ?? (backendForPath(a.jsonlPath).name === "codebuddy" ? SOFT_TURN_END_DEFAULT_CB : SOFT_TURN_END_DEFAULT_CLAUDE);
+    cfg.wrc.mirror.softTurnEndMs ?? agentCli(backendForPath(a.jsonlPath)).caps.turnEndQuietMs;
   /** 未返回派发的挂账上限。到点即销账 —— 结束信号可能永远不来 (后台 agent 挂了 /
    *  平台没发通知 / 前台 result 因中断丢失), 而 CLI 侧起的 turn 没有 hardTimer,
    *  没有这个上限就是永久静默。 */
@@ -885,7 +884,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
         // claude 系 hook 即时触发, 不走此路 (否则双重发卡)。
         if (
           c.name === "ExitPlanMode"
-          && backendForPath(a.jsonlPath).name === "codebuddy"
+          && agentCli(backendForPath(a.jsonlPath)).caps.hookBlindDialogs
           && !hasMirrorPlan(a.sessionId)
         ) {
           void runMirrorPlanFlow({
@@ -920,7 +919,7 @@ export const createBriefPresenter = (deps: BriefDeps) => {
             : undefined;
         if (
           askqInput
-          && backendForPath(a.jsonlPath).name === "codebuddy"
+          && agentCli(backendForPath(a.jsonlPath)).caps.hookBlindDialogs
           && !hasMirrorAskq(a.sessionId)
         ) {
           void runMirrorAskqFlow({
