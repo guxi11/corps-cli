@@ -555,7 +555,7 @@ corps ext status · rotate <名字>       # 诊断 / 换口令, 需要 daemon �
 
 **一、数量与内存**（pane 开着，吃的是内存）
 
-- **空闲收起**：`wrc.mirror.idleReapMin`（60）。空闲超过这么久的 pane 被收，**绑定与身份保留**，下一条消息 `--resume` 接回。另有更短的一档 `wrc.mirror.idleReapWaitingMin`（5，0=关）：成员名下只剩自己派出去、在等别人交代的账（没有自己要做的待办）时，空闲这么久就收，交代到来时唤醒泵 `--resume` 它；豁免与上一档相同。
+- **空闲收起**：`wrc.mirror.idleReapMin`（60）。空闲超过这么久的 pane 被收，**绑定与身份保留**，下一条消息 `--resume` 接回。另有更短的一档 `wrc.mirror.idleReapWaitingMin`（5，0=关）：成员名下没有任何持有的未关账（只剩自己派出去、等别人交代的，或什么账都没有）时，空闲这么久就收，交代 / 新话到来时唤醒泵 `--resume` 它；持有任何未关账（含球在人手里的 need）即不收；豁免与上一档相同。
 - **总量收起**：`wrc.mirror.maxPanes`（20）。超出从最久没动的收；名下有定时任务、挂着审批、正忙、人正盯着的不收，所以数量可能暂时高于上限。清扫间隔 `wrc.mirror.paneSweepSec`。
 - **内存闸**（仅 Linux）：`wrc.memoryGuard.spawnMinMb` / `spareMinMb`，新建成员 / 补备用 CLI 前看 `MemAvailable`，不够就 503 直说。
 - **僵尸壳回收**：`rooms.zombiePanes.idleMin`（360）。CLI 被杀后留下的、无人认领的裸 shell 窗口。

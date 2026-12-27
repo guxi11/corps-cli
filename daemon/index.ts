@@ -43,7 +43,7 @@ import { channelNewPost, createSelfPostLog, newPostSeatOps, newPostTopicOfRef } 
 import { createChannelTitles } from "./channel-title.js";
 import { bindChannelTitles, channelNameOf, channelNameOfBase, channelOf, channelRefOf, knownChannels, learnChannel, markChannelPostGhost, postRefOf, postsOfChannel, threadRefOf, topicRoomOf, topicRoomsOf } from "./channel-posts.js";
 import { POST_NAME_SYS, postNameDue, postNameTriggerText } from "./channel-post-name.js";
-import { waitingOnlyUids } from "./idle-reap.js";
+import { owingUids } from "./idle-reap.js";
 import { healGhostRoom } from "./ghost-room.js";
 import { channelBaseOf, foreignThreadRoomId, isForeignId, isTopicRoomId, parseForeignThreadId, parseThreadRoomId, parseTopicRoomId, parseTopicRoomIdWith, topicOfChannelBase, topicRoomLabel } from "../shared/topic-room.js";
 import { channelKeyOf, channelMonitorLeaveOps, channelMonitorWanted, channelGuideJoinOps, hostJoinOps, planChannelGuideTurn, topicRoomBirthOps, type ChannelGuideTurn } from "./channel-onboarding.js";
@@ -5808,9 +5808,10 @@ const main = async (): Promise<void> => {
   };
   setInterval(idleSweep, IDLE_SWEEP_MS).unref();
 
-  // 「只在等别人」的更短一档 — wrc.mirror.idleReapWaitingMin (默认 5, 0=关, 热生效): 名下只剩自己派出去的未关账
-  // (waitingOnlyUids), 没有要自己动手的账 / 定时任务 / 审批 / 待投唤醒 (reapVeto) 的成员, 空闲这么久就收 pane。
-  // 独立于 idleReapMin (它可以是 0): idleMs 传 0 = 只有 waiting 名单里的 target 是候选。每 60 秒扫, 没收到人不打日志。
+  // 「不欠活」的更短一档 — wrc.mirror.idleReapWaitingMin (默认 5, 0=关, 热生效): 名下没有任何持有的未关账
+  // (owingUids; 只剩自己派出去等交代的, 或什么账都没有), 且没有定时任务 / 审批 / 待投唤醒 (reapVeto) 的成员,
+  // 空闲这么久就收 pane。独立于 idleReapMin (它可以是 0): idleMs 传 0 = 只有短档名单里的 target 是候选。
+  // 认不出 uid 的成员一律不进名单 (认不出就不动)。每 60 秒扫, 没收到人不打日志。
   const WAITING_SWEEP_MS = 60_000;
   const waitingSweep = (): void => {
     const min = cfg.wrc.mirror.idleReapWaitingMin;
@@ -5818,8 +5819,8 @@ const main = async (): Promise<void> => {
     serialReap("idle reap (waiting) sweep", async () => {
       const states: RoomState[] = [];
       for (const id of roomIdsOf?.() ?? []) { try { const st = roomStateOf?.(id); if (st) states.push(st); } catch { /* 坏 room 跳过 */ } }
-      const uids = waitingOnlyUids(states, buildClosedDone(states));
-      const targets = new Set([...uids].map((u) => wizardStore()?.byUid(u)?.target).filter((t): t is string => !!t));
+      const owing = owingUids(states, buildClosedDone(states));
+      const targets = new Set((wizardStore()?.all() ?? []).filter((w) => w.uid && !owing.has(w.uid)).map((w) => w.target));
       if (!targets.size) return;
       const r = await bridge.reapIdle(0, reapVeto(), { ms: min * 60_000, targets });
       if (r.reaped.length) log.info({ reaped: r.reaped.length, targets: r.reaped, waitingMin: min }, "idle reap (waiting) sweep");

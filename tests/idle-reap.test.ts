@@ -1,7 +1,7 @@
 // 空闲回收 (wrc.mirror.idleReapMin): 阈值 + 豁免矩阵 (纯函数), 外加 bridge / index 接线的源码钉。
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { idleSkipReason, idleThresholdMs, lastActiveOf, paneBornAt, waitingOnlyUids, type IdleCandidate } from "../daemon/idle-reap.js";
+import { idleSkipReason, idleThresholdMs, lastActiveOf, paneBornAt, owingUids, type IdleCandidate } from "../daemon/idle-reap.js";
 import { buildClosedDone } from "../shared/room-overdue.js";
 import { H, room as mkRoom, say, uid, W } from "./room-fixture.js";
 import { ConfigSchema } from "../shared/config.js";
@@ -39,61 +39,64 @@ assert.match(conf, /idleReapMin: hot\(/, "idleReapMin 标记为热生效");
 assert.equal(cfg.wrc.mirror.idleReapWaitingMin, 5, "idleReapWaitingMin 默认 5 分钟");
 assert.match(conf, /idleReapWaitingMin: hot\(/, "idleReapWaitingMin 标记为热生效");
 
-// ── ③b 两档阈值: 「只在等」的取小, 其余只认普通档; 普通档关着时只有「只在等」的有阈值 ──
-assert.equal(idleThresholdMs(15 * MIN, 5 * MIN, true), 5 * MIN, "只在等 → 短档");
-assert.equal(idleThresholdMs(15 * MIN, 5 * MIN, false), 15 * MIN, "不是只在等 → 普通档");
+// ── ③b 两档阈值: 不欠活的取小, 欠活的只认普通档; 普通档关着时只有不欠活的有阈值 ──
+assert.equal(idleThresholdMs(15 * MIN, 5 * MIN, true), 5 * MIN, "不欠活 → 短档");
+assert.equal(idleThresholdMs(15 * MIN, 5 * MIN, false), 15 * MIN, "欠活 → 普通档");
 assert.equal(idleThresholdMs(3 * MIN, 5 * MIN, true), 3 * MIN, "普通档更短时不被等待档拉长");
-assert.equal(idleThresholdMs(0, 5 * MIN, true), 5 * MIN, "普通档关着、等待档开着 → 只在等的有阈值");
-assert.equal(idleThresholdMs(0, 5 * MIN, false), 0, "普通档关着 → 不是只在等的不是候选");
+assert.equal(idleThresholdMs(0, 5 * MIN, true), 5 * MIN, "普通档关着、短档开着 → 不欠活的有阈值");
+assert.equal(idleThresholdMs(0, 5 * MIN, false), 0, "普通档关着 → 欠活的不是候选");
 assert.equal(idleThresholdMs(15 * MIN, 0, true), 15 * MIN, "等待档关着 → 照普通档");
 assert.equal(idleThresholdMs(0, 0, true), 0, "两档都关 = 0");
-assert.equal(idleSkipReason(idle({ lastActiveAt: now - 6 * MIN }), now, idleThresholdMs(15 * MIN, 5 * MIN, true)), undefined, "只在等 + 闲 6 分钟 (< 15) → 收");
-assert.equal(idleSkipReason(idle({ lastActiveAt: now - 6 * MIN }), now, idleThresholdMs(15 * MIN, 5 * MIN, false)), "recent", "不是只在等 + 闲 6 分钟 → 不收");
+assert.equal(idleSkipReason(idle({ lastActiveAt: now - 6 * MIN }), now, idleThresholdMs(15 * MIN, 5 * MIN, true)), undefined, "不欠活 + 闲 6 分钟 (< 15) → 收");
+assert.equal(idleSkipReason(idle({ lastActiveAt: now - 6 * MIN }), now, idleThresholdMs(15 * MIN, 5 * MIN, false)), "recent", "欠活 + 闲 6 分钟 → 不收");
 assert.equal(idleSkipReason(idle({ lastActiveAt: now - 6 * MIN, veto: "owns scheduled task" }), now, idleThresholdMs(15 * MIN, 5 * MIN, true)), "owns scheduled task", "短档不绕过外部否决");
 assert.equal(idleSkipReason(idle({ lastActiveAt: now - 6 * MIN, watched: true }), now, idleThresholdMs(15 * MIN, 5 * MIN, true)), "watched", "短档不绕过 watched");
 
-// ── ③c waitingOnlyUids: 账本判据 ──
+// ── ③c owingUids: 账本判据 (严格: 持有任何未关账即欠活; 只有派出账或没有账的不在集合里) ──
 {
   const A = W(uid(1)), B = W(uid(2)), C = W(uid(3)), P = H("p1");
   const need = { kind: "reply" as const, status: "need" as const, statusGiven: true, origin: "tool" as const };
-  const calc = (...ss: ReturnType<typeof mkRoom>[]): string[] => [...waitingOnlyUids(ss, buildClosedDone(ss))].sort();
-  // 派出去等交代, 自己名下没账 → 只在等
+  const calc = (...ss: ReturnType<typeof mkRoom>[]): string[] => [...owingUids(ss, buildClosedDone(ss))].sort();
+  // 派出去等交代: 欠活的是接活的 B, 派活的 A 不欠
   const r1 = mkRoom("adhoc:a", [A, B]);
   say(r1, { author: A, kind: "ask", to: [B], text: "干活" }, { now: 0 });
-  assert.deepEqual(calc(r1), [A.id], "A 派给 B、等 B → A 只在等 (B 手里有活, 不是)");
-  // 派出的账关了 → 谁也不是
+  assert.deepEqual(calc(r1), [B.id], "A 派给 B: B 持有未关账 → 欠活; A 只在等 → 不欠");
+  // 账关了 → 谁都不欠
   const r2 = mkRoom("adhoc:b", [A, B]);
   const ask2 = say(r2, { author: A, kind: "ask", to: [B], text: "干活" }, { now: 0 });
   say(r2, { author: B, kind: "reply", re: [ask2.id], status: "done", statusGiven: true, text: "ok" }, { now: 1 });
-  assert.deepEqual(calc(r2), [], "账都关了 → 没有派出去的账, 不走短档 (交给普通空闲阈值)");
-  // 自己手里还有活 (别人派给它, 球在它) → 不是
+  assert.deepEqual(calc(r2), [], "账都关了 → 谁都不欠 (纯空闲也走短档)");
+  // 自己手里有活 (又转派别人) → 仍欠
   const r3 = mkRoom("adhoc:c", [A, B, C]);
   say(r3, { author: A, kind: "ask", to: [B], text: "活" }, { now: 0 });
   say(r3, { author: B, kind: "ask", to: [C], text: "转派" }, { now: 1 });
-  assert.deepEqual(calc(r3), [A.id], "B 既欠 A 的活又派给 C → B 不算; A 只在等");
-  // holder 回了 need 给 wizard 提问者: 球在提问者 → 提问者不是「只在等」(别人在等它); holder 自己没派别人 → 也不是
+  assert.deepEqual(calc(r3), [B.id, C.id].sort(), "B 既持有 A 的账又派给 C → 欠; A 不欠");
+  // holder 回 need 给 wizard 提问者: holder 仍持有未关账 (严格口径: 球在提问者也算欠), 提问者也欠 (球在它手里)
   const r4 = mkRoom("adhoc:d", [A, B]);
   const ask4 = say(r4, { author: A, kind: "ask", to: [B], text: "活" }, { now: 0 });
   say(r4, { author: B, ...need, re: [ask4.id], text: "要补信息" }, { now: 1 });
-  assert.deepEqual(calc(r4), [], "B 回 need、球在 A 手里 → A 要答, 不收");
-  // 提问者答了之后球回 B (B 有活) → A 又只在等
+  assert.deepEqual(calc(r4), [A.id, B.id].sort(), "B 回 need: B 持有未关账 → 欠; 球在 A 手里 → A 也欠");
   say(r4, { author: A, kind: "say", re: [ask4.id], text: "补充" }, { now: 2 });
-  assert.deepEqual(calc(r4), [A.id], "A 已回应 B 的 need → A 只在等");
-  // 对人: A 派 need 给人 (在人名下开账), 自己原账球在人手里 → A 只在等人
+  assert.deepEqual(calc(r4), [B.id], "A 已回应 → A 不欠; B 仍持有 → 欠");
+  // 对人 need: 原账球在人手里, 但 A 仍持有它 → 严格口径下 A 欠; B 派给 A 等 A → 不欠
   const r5 = mkRoom("adhoc:e", [A, B, P]);
   const ask5 = say(r5, { author: B, kind: "ask", to: [A], text: "要拍板" }, { now: 0 });
   say(r5, { author: A, ...need, re: [ask5.id], to: [P], text: "选哪个?" }, { now: 1 });
-  assert.deepEqual(calc(r5), [A.id, B.id].sort(), "A 对人 need: 原账球在人手里 + need 账是它派出去的 → A 只在等人; B 派给 A、等 A → 也只在等");
-  // 待批的 join-req 算它手里的活
+  assert.deepEqual(calc(r5), [A.id], "A 对人 need 后仍持有原账 → 欠 (严格); B 只在等 A → 不欠");
+  // 待批的 join-req 算 host 手里的活
   const r6 = mkRoom("adhoc:f", [A, B]);
-  say(r6, { author: A, kind: "ask", to: [B], text: "活" }, { now: 0 });
   say(r6, { author: C, kind: "join-req", text: "想进群" }, { now: 3 });
-  assert.deepEqual(calc(r6), [], "A 手上有待批的 join-req → 有人在等它, 不收");
-  // 多个 room 汇总: 一个 room 的等 + 另一个 room 手里有活 → 不是
+  assert.deepEqual(calc(r6), [A.id], "host A 手上有待批的 join-req → 欠");
+  // 跨 room 汇总: 任一 room 持有未关账即欠
   const r7 = mkRoom("adhoc:g", [A, C]);
   say(r7, { author: C, kind: "ask", to: [A], text: "另一件" }, { now: 0 });
-  assert.deepEqual(calc(r1, r7), [C.id], "跨 room: A 在 r7 有自己的活 → 不是只在等 (r1 的派出不够); C 派给 A、自己无活 → 只在等");
+  assert.deepEqual(calc(r1, r7), [A.id, B.id].sort(), "跨 room: A 在 r7 持有 → 欠; B 在 r1 持有 → 欠; C 只派出 → 不欠");
+  // 人派的账 (human asker) 也是 holder 欠活
+  const r8 = mkRoom("chat:wr_h", [A, P]);
+  say(r8, { author: P, kind: "say", text: "帮我看下" }, { now: 0 });
+  assert.deepEqual(calc(r8), [A.id], "人对 host 的未点名话开 human duty → host 欠");
 }
+
 
 // ── ④ 源码钉: bridge 侧 ──
 const src = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
@@ -235,7 +238,7 @@ assert.ok(statusSrc.includes("live.startedAt)") && (statusSrc.match(/hanging\(ta
   assert.equal(detached.length, 1, "上面几个否决路径都没有 detach");
   r = await mk().reaper.reapIdle(0);
   assert.deepEqual(r, { reaped: [], skipped: {} }, "idleMs ≤ 0 = 关");
-  // 「只在等」档: transcript 闲了 120 分钟的假 pane 都够老, 这里把活动设成 8 分钟前来分辨两档
+  // 短档: transcript 闲了 120 分钟的假 pane 都够老, 这里把活动设成 8 分钟前来分辨两档
   const eight = { transcriptActiveAt: () => Date.now() - 8 * MIN };
   const before = detached.length;
   r = await mk(eight).reaper.reapIdle(15 * MIN, undefined, { ms: 5 * MIN, targets: new Set() });
@@ -261,7 +264,7 @@ assert.ok(statusSrc.includes("live.startedAt)") && (statusSrc.match(/hanging\(ta
   const w = idx.slice(a, idx.indexOf("setInterval(waitingSweep"));
   assert.ok(a >= 0 && w.length > 0, "waitingSweep 切片");
   assert.ok(w.includes("cfg.wrc.mirror.idleReapWaitingMin"), "每轮现读 idleReapWaitingMin (热生效)");
-  assert.ok(w.includes("waitingOnlyUids(") && w.includes("reapVeto()"), "名单来自账本判据, 豁免与 idleReapMin 共用");
+  assert.ok(w.includes("owingUids(") && w.includes("reapVeto()"), "名单来自账本判据, 豁免与 idleReapMin 共用");
   assert.ok(w.includes("reapIdle(0,"), "独立于 idleReapMin: 普通档传 0, 只有等待名单是候选");
   assert.ok(!/notify|sendText|replyStream|sendMessage/.test(w), "只打日志, 不往群里发");
 }

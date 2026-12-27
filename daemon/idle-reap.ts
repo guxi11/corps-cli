@@ -4,9 +4,9 @@
 // 「只开了几个但全都闲着」。收 pane 只收进程, 不收绑定和身份: 下一条消息走 dead-pane
 // `--resume` 复活 (冷启动 5~7s)。闲过 5 分钟 prompt cache 本来就凉了, 再起一次不亏 token。
 //
-// 两档阈值: 普通空闲 (idleReapMin) 与「只在等别人」(idleReapWaitingMin, 远短) —— 后者的成员名下
-// 没有自己要做的账, 只有自己派出去、等别人交代的账: 它醒来的唯一理由是对方交代, 而交代到来时
-// 唤醒泵会 `--resume` 它, 所以空等期间不必占着 250~340MB。
+// 两档阈值: 普通空闲 (idleReapMin) 与「不欠活」(idleReapWaitingMin, 远短) —— 后者的成员名下
+// 没有任何自己要做 / 持有的账 (只有自己派出去等别人交代的, 或什么账都没有): 它醒来的唯一理由是
+// 对方交代或有新话, 而那时唤醒泵会 `--resume` 它, 所以空等期间不必占着 250~340MB。
 
 import { holderOf, openDuties, type RoomState } from "../shared/room.js";
 import { ballElsewhere } from "../shared/room-overdue.js";
@@ -36,29 +36,27 @@ export const idleSkipReason = (c: IdleCandidate, now: number, idleMs: number): s
   return undefined;
 };
 
-/** 一个 target 此刻该用的空闲阈值 (ms): 普通阈值与「只在等」阈值里**正的**取小; 都不正 = 0 (关)。
- *  不是「只在等」的成员只认普通阈值; 关着普通档但开着等待档时, 只有「只在等」的成员有阈值。 */
-export const idleThresholdMs = (baseMs: number, waitingMs: number, waitingOnly: boolean): number => {
-  const cands = [baseMs, waitingOnly ? waitingMs : 0].filter((x) => x > 0);
+/** 一个 target 此刻该用的空闲阈值 (ms): 普通阈值与短档阈值里**正的**取小; 都不正 = 0 (关)。
+ *  欠活的成员只认普通阈值; 关着普通档但开着短档时, 只有不欠活的成员有阈值。 */
+export const idleThresholdMs = (baseMs: number, waitingMs: number, short: boolean): number => {
+  const cands = [baseMs, short ? waitingMs : 0].filter((x) => x > 0);
   return cands.length ? Math.min(...cands) : 0;
 };
 
-/** 账本上「只在等别人」的 wizard (uid 集合): 名下至少一条自己派出去 (asker) 的未关账, 且没有任何一条需要自己动手的账。
- *  - 持有的账 (holder): 球在别处 (`ballElsewhere` ≠ false: 对人 / 对同伴 need、after 未满足) 不算欠活, 其余 (含 join-req 待批) 都算 → 不是「只在等」。
- *  - 派出的账 (asker, join-req 除外): 对方最后一句是 need 且球在自己手里 (`ballElsewhere` = "wizard") 是别人在等它 → 不是「只在等」。
- *  纯函数, 不碰 tmux / 文件; 孤立的 `closedDone` 与 stats 的 waiting 判据同源。 */
-export const waitingOnlyUids = (states: Iterable<RoomState>, closedDone: (msg: string) => boolean): Set<string> => {
-  const dispatching = new Set<string>();
+/** 账本上「欠着活」的 wizard (uid 集合) —— 短档不收它们。严格口径, 宁可少收:
+ *  - 持有任何未关账 (holder; 含 join-req 待批, 含球在人 / 同伴手里的 need) 即欠活。
+ *  - 派出的账 (asker, join-req 除外) 里对方回了 need 而球在自己手里 (`ballElsewhere` = "wizard"): 别人在等它, 也算欠活。
+ *  只有「派出去的账 (等别人交代)」或「什么账都没有」的成员不在这个集合里 → 走 `idleReapWaitingMin` 短档。
+ *  纯函数, 不碰 tmux / 文件; `closedDone` 与 stats 的 waiting 判据同源。 */
+export const owingUids = (states: Iterable<RoomState>, closedDone: (msg: string) => boolean): Set<string> => {
   const owes = new Set<string>();
   for (const s of states) for (const d of openDuties(s)) {
     const holder = holderOf(s, d);
-    if (holder?.kind === "wizard" && (d.kind === "join-req" || ballElsewhere(s, d, holder, closedDone) === false)) owes.add(holder.id);
-    if (d.kind === "join-req" || d.asker.kind !== "wizard") continue;
-    // 对方回了 need 而球在提问者 (自己) 手里: 别人在等它。human holder 的账没有「球在我」之说。
-    if (holder?.kind === "wizard" && ballElsewhere(s, d, holder, closedDone) === "wizard" && d.last?.status === "need") owes.add(d.asker.id);
-    else dispatching.add(d.asker.id);
+    if (holder?.kind === "wizard") owes.add(holder.id);
+    if (d.kind === "join-req" || d.asker.kind !== "wizard" || holder?.kind !== "wizard") continue;
+    if (d.last?.status === "need" && ballElsewhere(s, d, holder, closedDone) === "wizard") owes.add(d.asker.id);
   }
-  return new Set([...dispatching].filter((u) => !owes.has(u)));
+  return owes;
 };
 
 /** 最后一次活动 = 本进程见到的活动 / transcript 最后一条真记录 / pane 出生时刻, 取最晚。

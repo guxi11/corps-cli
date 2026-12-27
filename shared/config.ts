@@ -134,10 +134,10 @@ const Mirror = z.object({
   // 同样只收 pane 不收绑定/身份, 豁免与 maxPanes 一致。daemon 每 5 分钟现读一次, 所以热生效;
   // 「空闲」= 本进程见到的最后一次注入 / 转录条目 / 轮结束与 transcript mtime 取晚者。
   idleReapMin: hot(z.number().int().nonnegative().default(60).describe("会话 pane 空闲超过多少分钟就收起 (保留绑定, 下一条消息自动 resume); 0 = 关闭")),
-  // 比 idleReapMin 更精确的一档: 成员一轮结束后名下只剩「自己派出去、在等别人交代」的账 (没有自己要做的待办 /
-  // 定时任务 / 审批 / 待投唤醒), 它醒来的唯一理由是对方交代, 交代到来时唤醒泵会 --resume 它 —— 空等不必占着
+  // 比 idleReapMin 更精确的一档: 成员一轮结束后名下没有任何持有的未关账 (只剩自己派出去等别人交代的, 或什么账都没有),
+  // 也没有定时任务 / 审批 / 待投唤醒, 它醒来的唯一理由是对方交代或有新话, 到时唤醒泵会 --resume 它 —— 空等不必占着
   // 250~340MB。daemon 每 60 秒扫一次 (实际收起落在 N ~ N+1 分钟); 豁免同 idleReapMin, 与它独立开关。
-  idleReapWaitingMin: hot(z.number().int().nonnegative().default(5).describe("只在等别人交代的成员 pane 空闲超过多少分钟就收起 (远短于 idleReapMin; 保留绑定, 被唤醒时自动 resume); 0 = 关闭")),
+  idleReapWaitingMin: hot(z.number().int().nonnegative().default(5).describe("不欠活的成员 (无持有的未关账: 只在等别人交代或没有任何账) pane 空闲超过多少分钟就收起 (远短于 idleReapMin; 保留绑定, 被唤醒时自动 resume); 0 = 关闭")),
 });
 
 const Channel = z.object({

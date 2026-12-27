@@ -43,7 +43,7 @@ export const createReaper = (table: SessionTable, deps: ReaperDeps) => {
       const a = byTarget.get(target);
       const sessionId = a?.sessionId || deps.store.get(target)?.sessionId || "";
       const lastActiveAt = lastActiveOf({ seenAt: seenAt.get(target), transcriptAt: transcriptActiveAt(target), paneBornAt: bornAtOf.get(pane) });
-      // 「只在等别人」的成员走更短的阈值; 关着普通档时其余成员阈值为 0 = 不是候选, 不进 skipped (免得每轮刷一屏 disabled)。
+      // 「不欠活」(短档名单) 的成员走更短的阈值; 关着普通档时其余成员阈值为 0 = 不是候选, 不进 skipped (免得每轮刷一屏 disabled)。
       const limitMs = idleThresholdMs(idleMs, waiting?.ms ?? 0, !!waiting?.targets.has(target));
       if (limitMs <= 0) continue;
       const why = idleSkipReason({
@@ -58,7 +58,7 @@ export const createReaper = (table: SessionTable, deps: ReaperDeps) => {
       if (a) detach(a, "idle reap");
       // 不碰 store —— 绑定 / 身份留着, 下一条 inbound 走 dead-pane `--resume` 复活。
       reaped.push(target);
-      log.info({ target, sessionId, pane, idleMin: Math.round((now - lastActiveAt) / 60_000), thresholdMin: Math.round(limitMs / 60_000), waitingOnly: !!waiting?.targets.has(target) }, "mirror idle reap — pane killed, binding kept");
+      log.info({ target, sessionId, pane, idleMin: Math.round((now - lastActiveAt) / 60_000), thresholdMin: Math.round(limitMs / 60_000), shortTier: !!waiting?.targets.has(target) }, "mirror idle reap — pane killed, binding kept");
     }
     return { reaped, skipped };
   };
