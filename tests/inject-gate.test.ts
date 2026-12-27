@@ -415,6 +415,58 @@ const dispatchArgs = (principal: string, text: string) => ({
   }
   // 6i 同上, 但只是会话换了 sid (/clear 迁移刚好落在探活期间): 照常贴进同一 pane
   // —— sid 不在 dispatch 的授权判据里 (见 ensure-pane.test 对单元的钉法); 这里钉的是整条路径不静默丢掉命令。
+  // 做法: 先 /clear 武装迁移 watcher, 再发一条 /status, 它的探活期间落下 /clear 的新转录并等 watcher 把同一个 attachment 就地迁到新 sid。
+  {
+    let swapAt: (() => Promise<void>) | undefined;
+    const h = harness({ probe: (() => (swapAt ? swapAt() : Promise.resolve()).then(() => ({ state: "session" }))) as never });
+    const { jsonlPath } = h.attach("user:tester");
+    await h.bridge.dispatch(dispatchArgs("user:tester", "/clear"));
+    const newSid = `post-clear-${rid()}`;
+    swapAt = async () => {
+      swapAt = undefined;
+      writeFileSync(join(dirname(jsonlPath), `${newSid}.jsonl`), userLine("<command-name>/clear</command-name>") + "\n" + userLine("first real message") + "\n");
+      await sleep(1500);
+    };
+    await h.bridge.dispatch(dispatchArgs("user:tester", "/status"));
+    assert.deepEqual(h.bridge.status().mirrors.map((m) => m.sessionId), [newSid], "探活期间迁移落地了 (前提)");
+    assert.deepEqual(h.injected.map((i) => i.text), ["/clear", "/status"], `换 sid 不丢命令: ${JSON.stringify(h.sent)}`);
+    assert.equal(h.injected[1]!.tmuxTarget, "%live");
+    assert.ok(!h.sent.some((m) => m.includes("[mirror] ✗")), "换 sid 不是撤权, 不该报错");
+    h.bridge.shutdown();
+  }
+  // 6j /clear 打到死 pane: ensurePane 重生时 skipForkWatch —— 之后只认 /clear 自己的迁移 watcher, 不另起「resume 分叉」跟随。
+  // 观察法 (变异: dispatch 传 skipForkWatch:false): 分叉跟随认「任何带用户话的新转录」, 一旦另起就会把下面的普通转录认领走。
+  // 成功路径上 /clear 的 watcher 会重新武装并顶掉分叉跟随, 所以分叉跟随只在「/clear 注入失败 (watcher 不再武装)」时才看得出来。
+  {
+    const dirOf = (jsonlPath: string): string => dirname(jsonlPath);
+    const plain = (jsonlPath: string): string => {
+      const sid = `fork-${rid()}`;
+      writeFileSync(join(dirOf(jsonlPath), `${sid}.jsonl`), userLine("an ordinary resumed conversation") + "\n");
+      return sid;
+    };
+    // 失败路径: 重生后 /clear 没贴进去 → 没有任何 watcher 在跟; 普通分叉转录不该被认领
+    const h = harness({ probe: () => ({ state: "gone" }), inject: () => ({ ok: false, retryable: false, reason: "paste lost" }) });
+    const { sessionId, jsonlPath } = h.attach("user:tester");
+    await h.bridge.dispatch(dispatchArgs("user:tester", "/clear"));
+    assert.equal(h.spawns.length, 1, "死 pane 先重生");
+    plain(jsonlPath);
+    await sleep(1800);
+    assert.deepEqual(h.bridge.status().mirrors.map((m) => m.sessionId), [sessionId], "/clear 重生不另起分叉跟随: 普通分叉转录不迁绑定");
+    h.bridge.shutdown();
+    // 成功路径: 普通分叉转录不迁, /clear 转录才迁
+    const h2 = harness({ probe: () => ({ state: "gone" }) });
+    const r2 = h2.attach("user:tester");
+    await h2.bridge.dispatch(dispatchArgs("user:tester", "/clear"));
+    assert.equal(h2.spawns.length, 1);
+    plain(r2.jsonlPath);
+    await sleep(1200);
+    assert.deepEqual(h2.bridge.status().mirrors.map((m) => m.sessionId), [r2.sessionId], "普通分叉不迁");
+    const clearSid = `post-clear-${rid()}`;
+    writeFileSync(join(dirOf(r2.jsonlPath), `${clearSid}.jsonl`), userLine("<command-name>/clear</command-name>") + "\n" + userLine("first real message") + "\n");
+    await sleep(2200);
+    assert.deepEqual(h2.bridge.status().mirrors.map((m) => m.sessionId), [clearSid], "/clear 转录才是迁移目标");
+    h2.bridge.shutdown();
+  }
   bindNoticeBox({ post: () => undefined, drain: () => [], forget: () => undefined, suffix: () => "", commit: () => undefined } as never);
 }
 
