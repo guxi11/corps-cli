@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Added
+- **用户自设名字 (人 a519e283.382)** — 飞书里人的身份是一长串 id, 现在可以给自己起个名字, 维护一张 id → name 表 (`<stateDir>/user-names.json`, `loadJsonMap` 写穿; 键 = 账本人话行的 `Who.id`, `human:` / `user:` 前缀同键)。两个入口: ① 新群引导时引导顺带问一句, `onboard_bind` 多一个可选参数 `userName` (记在引导所在 room 里最近说话的人名下, 非法名 400、不阻塞绑定); ② 随时可改的 `/me <名字>` · `/me` 看 · `/me clear` 清 (入站直接用说话人自己的 id, 不经模型; 单聊没有引导, 靠它)。显示接入: room 账本渲染给成员读的行 (`[id] 张三: …`)、rolepage 的人节点 / room 行作者 (经 facts 的 `humanNames`, 盖过微信群名那一支), 没设名字一律回落原 id。纯函数在 `shared/user-names.ts`, 盘上口在 `daemon/user-names.ts`, 测试 `tests/user-names.test.ts`。
 - **tailscale 入口 (人 2d2beac6.17)** — 本机装了 tailscale 且在线时 (`tailscale ip -4` 返回 tailnet 段 IPv4), 详情 / rolepage 链接旁多挂一个 tailnet 版: 主入口是 http 根时把主机换成本机 tailnet IP、口与票据不变, 排在配置入口之后, 主入口 (卡片 / 气泡头 / 身份识别) 不受影响; 没装 / 没登录 / 超时 = 静默不出第二个链接。探测结果缓存 60s (后台异步刷新, 不阻塞同步热路径)。新增 `daemon.tailscaleLink` (默认 true) 与 `daemon.tailscaleBase` (显式根, 原样追加、不探测)。不新开任何监听口: 沿用 svr 既有的 `0.0.0.0:<port>` 只读视图口。纯函数在 `shared/tailscale.ts`, 测试 `tests/tailscale.test.ts`。
 
 ### Changed

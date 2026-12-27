@@ -189,6 +189,8 @@ import { renderRowSearch } from "../shared/room-search.js";
 import { memberLabel } from "../shared/room-label.js";
 import { roomFacts, nameTable } from "./room-facts.js";
 import { waitForIdle } from "./wait-idle.js";
+import { loadUserNames } from "./user-names.js";
+import { displayUser, humanNamesOf, lastHumanOf, normUserName } from "../shared/user-names.js";
 import { applyOnboarding, bindSteward, GUIDE_DESC, guideCandidatesOf, renderClassCatalog, guideHandoffOps, guideOf, guideTargetOf, isGuideManifestation, judgeOnboarding, loadOnboardingStore, needsOnboarding, planOnboardBind, renderGuideOpening, renderGuideRetry, renderOnboardingDone, rewriteStewardBindings, setChannelName, type OnboardingBound } from "./onboarding.js";
 import { reminderToken, startPlanReminders, type PlanReminderCandidate } from "./plan-reminders.js";
 
@@ -487,6 +489,8 @@ const main = async (): Promise<void> => {
   let guideInboundHook: InboundOpts["guideInbound"];
   let guideSettleHook: InboundOpts["guideSettle"];
   let setNoticeHook: InboundOpts["setNotice"];
+  // 用户自设的名字 (id → name): /me 与引导的 onboard_bind userName 写, 房账本渲染 / rolepage 事实读。
+  const userNames = loadUserNames(cfg.daemon.stateDir);
   let getNoticeHook: InboundOpts["getNotice"];
   /** 引导在途状态 (onboarding.json): inbound 与 /onboarding/bind 共用这一份, 不各读各的盘。 */
   const onboarding = loadOnboardingStore(cfg);
@@ -618,6 +622,7 @@ const main = async (): Promise<void> => {
     guideSettle: (base, bound) => (guideSettleHook ? guideSettleHook(base, bound) : false),
     getNotice: (base) => (getNoticeHook ? getNoticeHook(base) : undefined),
     setNotice: (base, text, by) => (setNoticeHook ? setNoticeHook(base, text, by) : { ok: false, reason: "room 接线还没就绪, 稍后再试" }),
+    userNames,
   });
   // 频道（topic）事件层：接在 inbound 之后，让频道消息复用同一套 gate / route / mirror。
   installChannelEvents(ws.client, cfg, log.child({ mod: "channel" }), {
@@ -1596,7 +1601,7 @@ const main = async (): Promise<void> => {
     };
     const roomNameOf = (w: Who): string =>
       w.kind === "wizard" ? "." + (roomWizardOf(w.id)?.name ?? w.id)
-        : w.kind === "human" ? w.id
+        : w.kind === "human" ? displayUser(userNames.table(), w.id)
         : (extNameOf(w) ? extLabel(extNameOf(w)!) : SYSTEM_AUTHOR);
     /** 引导化身, 或未绑定群 / 幽灵房里的成员: 不逾期催、不走 stale-gc、不收账 ——
      *  收了 / 催了只会把引导唤起再把同一个问题问人一遍 (24h 循环)。 */
@@ -2756,7 +2761,10 @@ const main = async (): Promise<void> => {
       const { self, body } = await readPeerBody(req);
       if (READ_ROOM_FAIL(res, self)) return;
       const base = baseOfKey(self);
-      const b = body as { workspace?: string; create?: boolean; name?: string; roomName?: string };
+      const b = body as { workspace?: string; create?: boolean; name?: string; roomName?: string; userName?: string };
+      // 人给自己起的名字: 先验形状, 非法 = 4xx 让引导回头问人 (不等绑定做完才发现)。
+      const userName = b.userName === undefined || String(b.userName).trim() === "" ? "" : normUserName(b.userName);
+      if (b.userName && String(b.userName).trim() && !userName) { json(res, 400, { ok: false, reason: "userName 不合法 (1-24 个字, 不含换行): " + String(b.userName).slice(0, 30) }); return; }
       const plan = planOnboardBind({
         caller: wizards.get(self), onboarding: needsOnboarding(cfg, wizards, base),
         workspace: b.workspace, create: b.create, name: b.name, roomName: b.roomName,
@@ -2772,6 +2780,10 @@ const main = async (): Promise<void> => {
         // 频道: 座位 = 引导所在的 topic room (频道键不是 room); 群 = base 本身。
         ((g) => (g ? guideRoomsOf(base, g).find((r) => !!threadRefOf(cfg, r)?.post) : undefined))(roomSelfOf(self)) ?? base);
       roomLog.info({ room: base, ...bound, roomName: plan.roomName ?? "" }, "onboarding: steward bound (guide tool)");
+      // 名字记在引导这一轮在回答的那个人名下 (引导所在 room 里最近说话的人); 找不到人 = 不写, 回包如实说。
+      const speaker = userName ? lastHumanOf([base, ...guideRoomsOf(base, roomSelfOf(self) ?? { kind: "wizard", id: "" })].map((r) => roomState(r)).filter((s): s is RoomState => !!s)) : undefined;
+      const namedUser = !!(userName && speaker && userNames.set(speaker, userName));
+      if (namedUser) roomLog.info({ who: speaker, name: userName }, "onboarding: 用户名字已记 (user-names)");
       settleBoundChannel(base); // 先坐最前再交接: 话题 room 若早有别的 founder, 交接里追加在末尾的座位当不了 host
       const handed = guideSettleRoom(base, bound, plan.roomName);
       if (!handed) notifyChat(base, renderOnboardingDone(bound)); // 引导不在 room 里 (老流程): 至少回报一句
@@ -2781,6 +2793,7 @@ const main = async (): Promise<void> => {
         ...(bound.instanceOpened ? { instanceOpened: true } : {}),
         ...(handed ? { room: base } : {}),
         ...(plan.roomName ? { roomName: plan.roomName } : {}),
+        ...(userName ? { userNamed: namedUser } : {}),
         message: "绑定完成, 引导到此结束: 这一轮不要再说话、不要再调工具; 人的原话与后续要求已经交给领主 ." + (bound.instance || bound.name) + "。" });
     });
     // ── 出生 / 退役的 room 落账 ──────────────────────────────────────────
@@ -4044,7 +4057,11 @@ const main = async (): Promise<void> => {
           ...Object.fromEntries(Object.entries(cfg.wrc.channel.name ?? {}).filter(([, n]) => n.trim()).map(([t, n]) => [`chat:${t}`, n.trim()])),
         },
         // 微信用户的发话人 id 就是它那个群的 chatId: 名字跟着群名走。
-        humanNames: Object.fromEntries(wx.list().map((a) => [`human:${a.chatId}`, chatNameOf(cfg, `chat:${a.chatId}`)] as const).filter(([, n]) => n)),
+        // 用户自设的名字 (user-names.json) 盖过它。
+        humanNames: {
+          ...Object.fromEntries(wx.list().map((a) => [`human:${a.chatId}`, chatNameOf(cfg, `chat:${a.chatId}`)] as const).filter(([, n]) => n)),
+          ...humanNamesOf(userNames.table()),
+        },
         weixin: wx.list().map((a) => ({
           base: `chat:${a.chatId}`, state: a.state, lastInAt: a.lastInAt ?? 0, held: a.outbox.length,
           budget: a.ctx ? Math.max(0, cfg.weixin.sendCap - a.ctx.used) : 0, pausedUntil: a.pausedUntil ?? 0,

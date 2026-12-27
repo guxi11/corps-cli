@@ -1,5 +1,7 @@
 // Inbound text router. Hands the message off to the mirror bridge.
 import { DEFAULT_ACCOUNT, isNamedWecom, isNamespaced, parseNs } from "../shared/account-ns.js";
+import { parseMeCommand, USER_NAME_MAX } from "../shared/user-names.js";
+import type { UserNameStore } from "./user-names.js";
 import { claimGroup, claimedOwner, nativeKeyOf, type GroupClaims } from "../shared/chat-owner.js";
 import { allowFromOf } from "../shared/instance-policy.js";
 import { transportNameOf } from "../shared/room-class.js";
@@ -278,6 +280,9 @@ const renderHelp = (): string =>
     "",
     "▎审批",
     "`/use cli` 审批交给你本地 CLI 的权限框 (企微卡停用) · `/use wecom` 交回企微 · `/use` 看当前",
+    "",
+    "▎称呼",
+    "`/me <名字>` 设你自己的名字 (房账本 / rolepage 里显示它, 而不是一长串 id) · `/me` 看 · `/me clear` 清",
     "",
     "▎群公告",
     "`/notice <文字>` 设本群公告 (最多 500 字, 群里的成员都会知道) · `/notice` 看当前 · `/notice clear` 清除",
@@ -638,6 +643,8 @@ export interface InboundOpts {
   guideSettle?: (base: string, bound: OnboardingBound) => boolean;
   /** 本群 room 的群公告 (`/notice` 读)。 */
   getNotice?: (base: string) => string | undefined;
+  /** 用户自设的名字表 (`/me` 读写; 房账本 / rolepage 显示用它)。缺省 = 没有这个功能。 */
+  userNames?: UserNameStore;
   /** 人改本群公告 (`/notice` 写; 空串 = 清除); 行落账本、群里发系统行、在跑的 wizard 收提示都在 daemon 那头。 */
   setNotice?: (base: string, text: string, by: { kind: "human"; id: string }) => { ok: true; notice: string; changed: boolean } | { ok: false; reason: string };
   /** multi-source-binding §4.1: 这个入口源 (群 / 帖子群 / 频道) 该落哪本账、谁是接待人。
@@ -938,6 +945,20 @@ export const installInboundRouter = (
       // 成功时群里已有 daemon 的系统行 (📌 群公告…), 不再另回; 没变化 / 失败才答一句。
       if (!r.ok) await replyText(frame, msg, who, `[corps] /notice 没生效: ${r.reason}`);
       else if (!r.changed) await replyText(frame, msg, who, notice.op === "clear" ? "📌 本群本来就没有公告" : "📌 公告没变");
+      return { stop: true };
+    }
+    // Authorized `/me` 看 · `/me <名字>` 设 · `/me clear` 清 —— 说话人自己的显示名 (id → name 表)。
+    const me = parseMeCommand(text);
+    if (me) {
+      const id = String(msg.from.userid);
+      const names = opts.userNames;
+      const cur = names?.nameOf(id) ?? "";
+      const reply = !names ? "[corps] /me 暂不可用"
+        : me.op === "show" ? (cur ? `你的名字: ${cur} · \`/me <名字>\` 改 · \`/me clear\` 清` : `你还没设名字 (现在显示为 ${id}) · \`/me <名字>\` 设置`)
+        : me.op === "invalid" ? `名字不合法 (1-${USER_NAME_MAX} 个字, 不含换行): ${me.raw.slice(0, 30)}`
+        : (names.set(id, me.op === "clear" ? "" : me.name) ? (me.op === "clear" ? "已清除你的名字" : `好的, 以后叫你 ${me.name}`) : "[corps] 名字没存上, 稍后再试");
+      log.info({ who, op: me.op }, "/me");
+      await replyText(frame, msg, who, reply);
       return { stop: true };
     }
     // Authorized `/use [cli|wecom]` — 审批 hook 的裁决权在企微卡片与本地 CLI 之间

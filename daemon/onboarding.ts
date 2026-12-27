@@ -580,7 +580,8 @@ export const renderGuideOpening = (candidates: readonly GuideCandidate[] = []): 
   + "- 人话里点名了目录 (例如「在 X 下建 Y」「工作区设为 X」): 直接 onboard_bind({workspace:\"X/Y\", create:true}); 目录已存在就别带 create; 只是让你用某个已有领主 (回了上面的领主名): onboard_bind({name:\"…\"}).\n"
   + "- 人同时给了新领主的名字 (例如「给领主起名 tpm」「新 host 叫 tpm」): 在同一个调用里加 name:\"tpm\" —— 跟 workspace 一起给才是给**新**领主起名 (只给 name 是绑已有领主); 名字全机唯一, 撞名 / 不合法会 400/409, 如实回报人让他换一个。\n"
   + "- 人同时给了群名 (例如「把这个群命名为 tpmtest」): 同一个调用里加 roomName:\"tpmtest\".\n"
-  + "- 这三件 (workspace + name + roomName) 一次 onboard_bind 就够, 不要拆成多次调用。\n"
+  + "- 顺带问人想让大家怎么称呼他 (他在 corps 里的名字, 否则 room 里只显示一长串 id); 人答了就在同一个调用里加 userName:\"…\" (人给他**自己**起的名字, 不是领主名); 他没答就不带、不追问 —— 随时可发 /me <名字> 补上。\n"
+  + "- 这四件 (workspace + name + roomName + userName) 一次 onboard_bind 就够, 不要拆成多次调用。\n"
   + "- 拿不准该建还是该绑: 用 chat_reply({re, status:\"need\", text:\"…\"}) 一句话问人, 不要猜、不要替人决定。\n"
   + "- 句子里绑定之外的要求 (例如「在里面初始化 codebuddy.md」) 不要自己做、也不要答应 —— 绑定后这条 duty 连原话一起交给领主。\n"
   + "- 绑定成功之前不要 done 关人的那条; 成功之后这一轮就结束, 不要再说话、不要自己做别的。\n"
@@ -591,7 +592,7 @@ export const renderGuideRetry = (reason: string, candidates: readonly GuideCandi
   + " (REPL 里也只调这三件; 别的调用被拒); "
   + "用一句话向人说明, 并请他" + GUIDE_TWO_WAYS + " —— 他答对了就 onboard_bind 绑定; 有歧义就用 chat_reply(status:\"need\") 问清楚。\n"
   + renderCandidates(candidates)
-  + "他给了新领主的名字 / 群名, 就与 workspace 放在同一次 onboard_bind 里。"
+  + "他给了新领主的名字 / 群名 / 他自己的称呼 (userName), 就与 workspace 放在同一次 onboard_bind 里。"
   + "绑定之外的任何要求都不要自己做, 绑定后随原话交给领主。";
 
 export const renderOnboardingDone = (b: OnboardingBound): string =>

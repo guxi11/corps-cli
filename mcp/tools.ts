@@ -458,14 +458,16 @@ export const createCorpsServer = (): McpServer => {
         create: z.boolean().optional().describe("workspace 不存在时建它 (只建最后一级; 父目录必须已存在; 必须在 $HOME 下)。"),
         name: z.string().optional().describe("给新领主起的名字 (与 workspace 同给; 领主名, 分身为 <name>-1, 全机唯一); 只给 name 不给 workspace = 绑一个已有领主。"),
         roomName: z.string().optional().describe("顺手把本群起个显示名 (rolepage 用)。"),
+        userName: z.string().optional().describe("人给**他自己**起的名字 (1-24 字; 记在本群最近说话的那个人名下, 之后 room / rolepage 显示它而不是一长串 id)。人没给就不要编。"),
       }),
     },
-    async ({ workspace, create, name, roomName }) =>
+    async ({ workspace, create, name, roomName, userName }) =>
       unwrap("onboard_bind", await daemonPost("/onboarding/bind", {
         ...(workspace ? { workspace } : {}),
         ...(create ? { create: true } : {}),
         ...(name ? { name } : {}),
         ...(roomName ? { roomName } : {}),
+        ...(userName ? { userName } : {}),
       })),
   );
 
