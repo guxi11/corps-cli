@@ -13,6 +13,7 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, rea
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { applyOp, emptyRoom, isBoundRoom, openDuties, whoKey, type Member, type MsgRow, type RoomKind, type RoomOp, type RoomState } from "../shared/room.js";
+import { errMsg, truncate } from "../shared/std.js";
 
 /** 索引里的一行: 列 / 找回一个归档 room 需要的全部, 不必解压。 */
 export interface ArchiveEntry {
@@ -59,7 +60,6 @@ export const archiveVeto = (s: RoomState, mtimeMs: number, now: number, idleMs: 
   return undefined;
 };
 
-const clip = (t: string, n: number): string => (t.length > n ? t.slice(0, n) + "…" : t);
 
 export const entryOf = (s: RoomState, o: { raw: Buffer; gzSize: number; sum: string; mtimeMs: number; now: number }): ArchiveEntry => {
   const last = s.msgs[s.msgs.length - 1];
@@ -71,7 +71,7 @@ export const entryOf = (s: RoomState, o: { raw: Buffer; gzSize: number; sum: str
     ...(s.openedAt ? { openedAt: s.openedAt } : {}),
     seq: s.seq,
     members: [...s.members.values()],
-    ...(last ? { last: { ...last, text: clip(last.text ?? "", 200) } } : {}),
+    ...(last ? { last: { ...last, text: truncate(last.text ?? "", 200) } } : {}),
     lines: countLines(o.raw),
     size: o.raw.length,
     gzSize: o.gzSize,
@@ -137,7 +137,7 @@ export const healArchive = (arcDir: string, roomsDir: string, now = Date.now()):
       const j = JSON.parse(readFileSync(idxPath, "utf8")) as ArchiveIndex;
       if (j?.version === 1 && j.rooms && typeof j.rooms === "object") idx = j;
       else throw new Error("形状不对");
-    } catch (e) { fixed.push("索引读不出, 从 gz 重建: " + (e instanceof Error ? e.message : String(e))); dirty = true; }
+    } catch (e) { fixed.push("索引读不出, 从 gz 重建: " + errMsg(e)); dirty = true; }
   }
   for (const f of readdirSync(arcDir)) if (f.endsWith(".tmp")) { try { unlinkSync(join(arcDir, f)); fixed.push("删半截临时文件 " + f); } catch { /* 下次 */ } }
   for (const f of readdirSync(roomsDir)) if (f.endsWith(".restore-tmp")) { try { unlinkSync(join(roomsDir, f)); fixed.push("删半截恢复文件 " + f); } catch { /* 下次 */ } }
@@ -151,7 +151,7 @@ export const healArchive = (arcDir: string, roomsDir: string, now = Date.now()):
     }
     if (!idx.rooms[id]) {
       try { idx.rooms[id] = rebuildEntry(arcDir, id, now, now); dirty = true; fixed.push("补索引行: " + id); }
-      catch (e) { fixed.push("gz 读不出, 留在原地不入索引: " + id + " (" + (e instanceof Error ? e.message : String(e)) + ")"); }
+      catch (e) { fixed.push("gz 读不出, 留在原地不入索引: " + id + " (" + errMsg(e) + ")"); }
     }
   }
   const have = new Set(gzIds);

@@ -203,7 +203,6 @@ export interface TagLinker {
 let linker: TagLinker | undefined;
 export const bindTagLinker = (l: TagLinker): void => { linker = l; };
 export const resolveTagTarget = (name: string, from: string): string | undefined => linker?.resolve(name, from);
-export const tagUrlOf = (target: string): string | undefined => linker?.urlOf(target);
 /** 尾部要挂的全部入口链接 (含主入口); 没有多入口就是 urlOf 的那一条。 */
 export const tagUrlsOf = (target: string): string[] =>
   linker?.urlsOf?.(target) ?? ((u) => (u ? [u] : []))(linker?.urlOf(target));

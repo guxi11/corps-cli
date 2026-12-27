@@ -7,6 +7,7 @@
 import { ACCOUNT_RE, DEFAULT_ACCOUNT, instanceKey, nsPrefix, validAccountName, type NsKind } from "./account-ns.js";
 import { deepMerge } from "./config.js";
 import type { JsoncPatch } from "./config-writer.js";
+import { strOrEmpty } from "./std.js";
 
 export type EndpointKind = "wecom" | "feishu" | "weixin" | "slack";
 export const ENDPOINT_KINDS: readonly EndpointKind[] = ["wecom", "feishu", "weixin", "slack"];
@@ -27,7 +28,6 @@ export const FEISHU_APP_ID_RE = /^cli_[0-9a-fA-F]{16}$/;
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
-const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 const at = (o: unknown, ...path: string[]): unknown => path.reduce<unknown>((acc, k) => obj(acc)[k], o);
 
@@ -41,13 +41,13 @@ const instancePath = (kind: NsKind, account: string): string[] =>
 export const configuredInstance = (e: ExistingFiles, kind: NsKind, account: string = DEFAULT_ACCOUNT): Obj | undefined => {
   if (kind === "wecom" && account === DEFAULT_ACCOUNT) return undefined;
   const inst = obj(at(merged(e), ...instancePath(kind, account)));
-  const credsOk = kind === "feishu" ? !!str(inst.appId) && !!str(inst.appSecret)
-    : kind === "wecom" ? !!str(inst.botId) && !!str(inst.secret)
-    : !!str(inst.botToken) && !!str(inst.appToken);
+  const credsOk = kind === "feishu" ? !!strOrEmpty(inst.appId) && !!strOrEmpty(inst.appSecret)
+    : kind === "wecom" ? !!strOrEmpty(inst.botId) && !!strOrEmpty(inst.secret)
+    : !!strOrEmpty(inst.botToken) && !!strOrEmpty(inst.appToken);
   const kindOk = account === DEFAULT_ACCOUNT || inst.kind === kind;
   return credsOk && kindOk ? inst : undefined;
 };
-export const wecomConfigured = (e: ExistingFiles): boolean => !!str(at(merged(e), "bot", "botId")) && !!str(at(merged(e), "bot", "secret"));
+export const wecomConfigured = (e: ExistingFiles): boolean => !!strOrEmpty(at(merged(e), "bot", "botId")) && !!strOrEmpty(at(merged(e), "bot", "secret"));
 export const weixinConfigured = (e: ExistingFiles): boolean => at(merged(e), "weixin", "enabled") === true;
 
 /** 交互用: 当前已配置的端点实例标签 (`wecom` / `feishu` / `feishu@sales` / `slack` / `weixin`)。 */
@@ -116,14 +116,14 @@ const planWecom = (e: ExistingFiles, i: Extract<EndpointInput, { kind: "wecom" }
   const cur = obj(at(merged(e), "bot"));
   const errors = [...(i.botId.trim() ? [] : ["企微 botId 不能为空"]), ...(i.secret ? [] : ["企微 secret 不能为空"])];
   if (errors.length) return piece({ label: "wecom", action: "skipped" }, [], [], errors);
-  const same = str(cur.botId) === i.botId && str(cur.secret) === i.secret;
+  const same = strOrEmpty(cur.botId) === i.botId && strOrEmpty(cur.secret) === i.secret;
   if (wecomConfigured(e) && same) return piece({ label: "wecom", action: "unchanged" });
   if (wecomConfigured(e) && !overwrite) {
     return piece({ label: "wecom", action: "skipped", note: "企业微信默认 bot 已配置 (默认位只支持一个企微 bot); 要换掉它请显式改 (交互里选「修改」/ 非交互加 --overwrite), 要再接一个企微 bot 请给它一个账号名 (命名账号, 非交互加 --account <名>)" });
   }
   return piece(
     { label: "wecom", action: wecomConfigured(e) ? "updated" : "added" },
-    str(cur.websocketUrl) ? [] : [{ path: ["bot", "websocketUrl"], value: "wss://openws.work.weixin.qq.com" }],
+    strOrEmpty(cur.websocketUrl) ? [] : [{ path: ["bot", "websocketUrl"], value: "wss://openws.work.weixin.qq.com" }],
     [{ path: ["bot", "botId"], value: i.botId }, { path: ["bot", "secret"], value: i.secret }],
   );
 };
@@ -137,8 +137,8 @@ const planWeixin = (e: ExistingFiles): Piece =>
 const wecomBotIds = (e: ExistingFiles, except?: string): string[] => {
   const m = merged(e);
   return [
-    str(at(m, "bot", "botId")),
-    ...Object.entries(obj(at(m, "transports", "accounts"))).flatMap(([name, a]) => (obj(a).kind === "wecom" && name !== except ? [str(obj(a).botId)] : [])),
+    strOrEmpty(at(m, "bot", "botId")),
+    ...Object.entries(obj(at(m, "transports", "accounts"))).flatMap(([name, a]) => (obj(a).kind === "wecom" && name !== except ? [strOrEmpty(obj(a).botId)] : [])),
   ].filter(Boolean);
 };
 
@@ -176,7 +176,7 @@ const planInstance = (e: ExistingFiles, i: Extract<EndpointInput, { kind: "feish
   const creds: [string, string][] = i.kind === "feishu" ? [["appId", i.appId], ["appSecret", i.appSecret]]
     : i.kind === "wecom" ? [["botId", i.botId], ["secret", i.secret]]
     : [["botToken", i.botToken], ["appToken", i.appToken]];
-  const sameCreds = !!cur && creds.every(([k, v]) => str(cur[k]) === v);
+  const sameCreds = !!cur && creds.every(([k, v]) => strOrEmpty(cur[k]) === v);
   if (cur && !sameCreds && !overwrite) {
     return piece({ label, action: "skipped", note: `${label} 已配置, 凭据不同 —— 要覆盖请显式改 (交互里选「修改」/ 非交互加 --overwrite)` });
   }
@@ -184,10 +184,10 @@ const planInstance = (e: ExistingFiles, i: Extract<EndpointInput, { kind: "feish
   const allow = unionOf(strs(curConfigInst.allowFrom), i.allowFrom ?? []);
   const approvers = unionOf(strs(curConfigInst.approvers), i.approvers ?? []);
   // 飞书 domain: 显式给了就按给的, 没给沿用已有, 新实例写明 feishu (国内版) —— 写出来比靠默认值好读。
-  const domain = i.kind === "feishu" ? i.domain ?? (str(cur?.domain) || "feishu") : undefined;
+  const domain = i.kind === "feishu" ? i.domain ?? (strOrEmpty(cur?.domain) || "feishu") : undefined;
   const config: JsoncPatch[] = [
     ...(named && curConfigInst.kind !== i.kind ? [{ path: [...base, "kind"], value: i.kind }] : []),
-    ...(domain !== undefined && (!cur || domain !== (str(cur.domain) || "feishu")) ? [{ path: [...base, "domain"], value: domain }] : []),
+    ...(domain !== undefined && (!cur || domain !== (strOrEmpty(cur.domain) || "feishu")) ? [{ path: [...base, "domain"], value: domain }] : []),
     ...(allow.length !== strs(curConfigInst.allowFrom).length ? [{ path: [...base, "allowFrom"], value: allow }] : []),
     ...(approvers.length !== strs(curConfigInst.approvers).length ? [{ path: [...base, "approvers"], value: approvers }] : []),
   ];
@@ -222,8 +222,8 @@ const claimTargetOf = (label: string): ClaimTarget => {
 const admissionOf = (after: Obj, labels: string[]): Admission => {
   const speaking = labels.filter((l) => l !== "weixin");
   const targets = speaking.filter((l) => !hasPeople(after, l)).map(claimTargetOf);
-  const globalCards = strs(at(after, "approval", "approvers")).length > 0 || !!str(at(after, "defaultChat"));
-  const cardless = speaking.filter((l) => hasPeople(after, l) && !globalCards && !strs(instanceAfter(after, l).approvers).length && !str(instanceAfter(after, l).defaultChat));
+  const globalCards = strs(at(after, "approval", "approvers")).length > 0 || !!strOrEmpty(at(after, "defaultChat"));
+  const cardless = speaking.filter((l) => hasPeople(after, l) && !globalCards && !strs(instanceAfter(after, l).approvers).length && !strOrEmpty(instanceAfter(after, l).defaultChat));
   const lines = [
     ...(targets.length
       ? [

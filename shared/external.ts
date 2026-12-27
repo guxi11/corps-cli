@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { expandHome } from "./paths.js";
 import { dutyKey, whoKey, type RoomState, type Who } from "./room.js";
 import { keyOf, normalizeTag } from "./session-label.js";
+import { pad2 } from "./std.js";
 
 /** 正文上限 (字)。 */
 export const EXT_TEXT_MAX = 8000;
@@ -270,7 +271,6 @@ export const deriveOutcome = (room: RoomState | undefined, rec: ExtRequest): Ext
   return { state: "open", holderUid: holder.id };
 };
 
-export const isSettled = (s: ExtState): boolean => s !== "open";
 export const isWaiting = (s: ExtState): boolean => s === "open" || s === "need";
 
 // ── 额度 ────────────────────────────────────────────────────────────────
@@ -281,7 +281,6 @@ export type ExtQuotaVerdict =
   | { ok: true }
   | { ok: false; kind: "minute" | "day" | "open"; reason: string; retryAt: number };
 
-const pad2 = (n: number): string => String(n).padStart(2, "0");
 const clockOf = (t: number): string => {
   const d = new Date(t);
   return pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());

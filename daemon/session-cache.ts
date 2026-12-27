@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { expandHome } from "../shared/paths.js";
 import { baseOfKey } from "../shared/session-label.js";
 import type { Decision } from "./pending.js";
+import { squeeze } from "../shared/std.js";
 
 interface Entry {
   decision: Decision;
@@ -14,14 +15,13 @@ interface Entry {
 
 const cache = new Map<string, Entry>();
 
-const norm = (s: string): string => s.trim().replace(/\s+/g, " ");
 
 const cmdPrefix = (toolName: string, toolInput: unknown): string => {
   // Bash: first token of command. Others: stable JSON.
   if (toolName === "Bash" && toolInput && typeof toolInput === "object") {
     const cmd = (toolInput as Record<string, unknown>).command;
     if (typeof cmd === "string") {
-      const first = norm(cmd).split(" ")[0] ?? "";
+      const first = squeeze(cmd).split(" ")[0] ?? "";
       return first;
     }
   }

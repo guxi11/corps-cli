@@ -12,7 +12,7 @@
 // (x = exclusive 哨兵项: 提交时它与别的选项互斥, Block Kit 表达不了「选了它就取消别的」, 在解析时兜住), 所以点击解析不依赖进程内存, reload 后老卡照样能点。
 import type { Card, CardAction, CardOption, Selection } from "../../../shared/transport.js";
 import { makeSlackAddr } from "./addr.js";
-import { SLACK_BLOCK_TEXT_CHARS, clip, toMrkdwn } from "./mrkdwn.js";
+import { SLACK_BLOCK_TEXT_CHARS, clip, esc, toMrkdwn } from "./mrkdwn.js";
 
 export type SlackBlock = { type: string } & Record<string, unknown>;
 export interface SlackMessage { text: string; blocks: SlackBlock[] }
@@ -122,7 +122,7 @@ export const renderBlocks = (card: Card, rev = ""): SlackMessage => {
 };
 
 const linkOf = (label: string, url: string): string =>
-  /^https?:\/\//.test(url) ? `<${url.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}|${toMrkdwn(label).replace(/[|<>]/g, " ")}>` : toMrkdwn(label);
+  /^https?:\/\//.test(url) ? `<${esc(url)}|${toMrkdwn(label).replace(/[|<>]/g, " ")}>` : toMrkdwn(label);
 
 /** 长正文切成若干 section (每块 ≤ 3000 字符, 在换行处断)。 */
 const chunkSections = (mrkdwn: string): SlackBlock[] => {
@@ -139,8 +139,8 @@ const chunkSections = (mrkdwn: string): SlackBlock[] => {
 
 // ── block_actions → 点击 ────────────────────────────────────────────────────
 type Rec = Record<string, unknown>;
-const rec = (v: unknown): Rec => (v && typeof v === "object" ? (v as Rec) : {});
-const str = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
+export const rec = (v: unknown): Rec => (v && typeof v === "object" ? (v as Rec) : {});
+export const str = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
 
 export interface ClickAt { channel: string; ts: string; thread_ts?: string }
 

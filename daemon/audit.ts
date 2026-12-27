@@ -18,6 +18,7 @@ import {
   fmtTokens,
   fmtCost,
 } from "./usage.js";
+import { pad2 } from "../shared/std.js";
 
 interface BucketKey { kind: "main" | "subagent"; agentType: string; }
 interface Row { ts: number; model: string; tokens: ModelTotals; dedupKey: string; bucket: BucketKey; }
@@ -84,7 +85,6 @@ const aggregate = (rows: Row[]): { buckets: Map<string, Bucket>; firstTs: number
   return { buckets, firstTs: firstTs === Infinity ? 0 : firstTs, lastTs };
 };
 
-const pad2 = (n: number): string => String(n).padStart(2, "0");
 const fmtHHMM = (ts: number): string => {
   const d = new Date(ts);
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;

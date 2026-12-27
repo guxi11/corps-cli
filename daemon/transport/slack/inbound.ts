@@ -6,10 +6,9 @@
 import type { Addr, HumanLine, MediaKind, MediaRef } from "../../../shared/transport.js";
 import { fromMrkdwn, mentionIds } from "./mrkdwn.js";
 import { makeSlackAddr } from "./addr.js";
+import { rec, str } from "./blocks.js";
 
 type Rec = Record<string, unknown>;
-const rec = (v: unknown): Rec => (v && typeof v === "object" ? (v as Rec) : {});
-const str = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
 
 /** 当作人话处理的 subtype; 其余 (message_changed / message_deleted / channel_join / bot_message …) 一律丢。 */
 const HUMAN_SUBTYPES: ReadonlySet<string | undefined> = new Set([undefined, "file_share", "thread_broadcast", "me_message"]);

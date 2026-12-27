@@ -4,7 +4,7 @@
 // 抓不全就是没有: 只认 Claude 系 CLI 的 Edit / Write / MultiEdit / NotebookEdit 与 Bash 的 git 输出;
 // codex 等别的后端的工具名认不出来, 摘要里就只剩调用数与耗时, 不报错、不瞎猜。
 import type { TurnItem } from "./detail-store.js";
-import { clipLine } from "./std.js";
+import { clipLine, strOrEmpty, uniq } from "./std.js";
 
 type Use = Extract<TurnItem, { t: "tool_use" }>;
 type Result = Extract<TurnItem, { t: "tool_result" }>;
@@ -33,7 +33,6 @@ export interface LiveLine { tool: string; target: string; at: number }
 export const FILES_MAX = 3;
 
 const asRecord = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
-const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
 const EDIT_TOOLS = new Set(["edit", "write", "multiedit", "notebookedit"]);
 const isBash = (name: string): boolean => name.toLowerCase() === "bash";
@@ -44,7 +43,7 @@ export const shortPath = (p: string): string => p.replace(/\/+$/, "").split("/")
 const editedPath = (e: ToolEvent): string => {
   if (!EDIT_TOOLS.has(e.name.toLowerCase())) return "";
   const i = asRecord(e.input);
-  return str(i.file_path) || str(i.notebook_path) || str(i.path);
+  return strOrEmpty(i.file_path) || strOrEmpty(i.notebook_path) || strOrEmpty(i.path);
 };
 
 // `git commit` 的输出: `[main 928a114] subject` / `[wt/x (root-commit) abc1234] …`
@@ -58,15 +57,14 @@ const GIT_COMMIT = /\bgit\b[^\n&;|]*?\bcommit\b/;
 const COMMIT_FAILED = /nothing (?:added )?to commit|^\s*(?:error|fatal):/m;
 
 const shaIn = (re: RegExp, s: string): string[] => [...s.matchAll(re)].map((m) => m[1]!.slice(0, 7));
-const uniq = <T>(xs: readonly T[]): T[] => [...new Set(xs)];
 
 export const digestEvents = (events: readonly ToolEvent[]): TurnDigest => {
   const bash = events.filter((e) => isBash(e.name));
-  const gitBash = bash.filter((e) => /\bgit\b/.test(str(asRecord(e.input).command)));
+  const gitBash = bash.filter((e) => /\bgit\b/.test(strOrEmpty(asRecord(e.input).command)));
   const statted = gitBash.flatMap((e) => [...(e.result ?? "").matchAll(STAT_LINE)].map((m) => m[1]!));
   const paths = uniq([...events.map(editedPath).filter(Boolean), ...statted].map(shortPath));
   const commits = uniq(bash.flatMap((e) => shaIn(COMMIT_OUT, e.result ?? "")));
-  const committed = bash.some((e) => GIT_COMMIT.test(str(asRecord(e.input).command)) && !COMMIT_FAILED.test(e.result ?? ""));
+  const committed = bash.some((e) => GIT_COMMIT.test(strOrEmpty(asRecord(e.input).command)) && !COMMIT_FAILED.test(e.result ?? ""));
   const pushed = bash.some((e) => PUSH_OUT.test(e.result ?? ""));
   const ts = events.map((e) => e.ts);
   return {
@@ -90,12 +88,12 @@ export const digestTurn = (items: readonly TurnItem[]): TurnDigest => digestEven
 const targetOf = (e: ToolEvent): string => {
   const i = asRecord(e.input);
   const n = e.name.toLowerCase();
-  if (isBash(e.name)) return clipLine(str(i.command).replace(/^\s*cd\s+\S+\s*&&\s*/, ""), 56);
-  if (n === "read" || EDIT_TOOLS.has(n)) { const p = str(i.file_path) || str(i.notebook_path) || str(i.path); return p ? shortPath(p) : ""; }
-  if (n === "grep" || n === "glob") return clipLine(str(i.pattern), 40);
-  if (n === "websearch") return clipLine(str(i.query), 40);
-  if (n === "webfetch") return clipLine(str(i.url), 56);
-  if (n === "toolsearch") return clipLine(str(i.query), 40);
+  if (isBash(e.name)) return clipLine(strOrEmpty(i.command).replace(/^\s*cd\s+\S+\s*&&\s*/, ""), 56);
+  if (n === "read" || EDIT_TOOLS.has(n)) { const p = strOrEmpty(i.file_path) || strOrEmpty(i.notebook_path) || strOrEmpty(i.path); return p ? shortPath(p) : ""; }
+  if (n === "grep" || n === "glob") return clipLine(strOrEmpty(i.pattern), 40);
+  if (n === "websearch") return clipLine(strOrEmpty(i.query), 40);
+  if (n === "webfetch") return clipLine(strOrEmpty(i.url), 56);
+  if (n === "toolsearch") return clipLine(strOrEmpty(i.query), 40);
   return "";
 };
 

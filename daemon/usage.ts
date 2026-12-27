@@ -10,6 +10,7 @@ import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { priceOf, costOf as costWith } from "../shared/pricing.js";
+import { pad2 } from "../shared/std.js";
 
 export interface ModelTotals {
   input: number;
@@ -314,7 +315,6 @@ const fmtDuration = (ms: number): string => {
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 };
 
-const pad2 = (n: number): string => String(n).padStart(2, "0");
 const fmtHHMM = (ts: number): string => {
   const d = new Date(ts);
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;

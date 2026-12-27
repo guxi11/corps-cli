@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { gunzip, gunzipSync, gzip } from "node:zlib";
 import { archiveVeto, entryOf, fsyncDir, gzFileOf, healArchive, liteState, restoreTmpOf, sha256, writeIndexSync, type ArchiveEntry, type ArchiveIndex, type ArchiveVeto } from "./room-archive.js";
 import { applyOp, emptyRoom, parseMsgId, roomHash, type Binding, type BindOp, type OpenOp, type RoomOp, type RoomState, type UnbindOp } from "../shared/room.js";
+import { errMsg } from "../shared/std.js";
 
 export class RoomBroken extends Error {
   constructor(readonly room: string, reason: string) { super("room " + room + " 账本损坏: " + reason); }
@@ -151,7 +152,7 @@ export const openRoomStore = (dir: string, opts: RoomStoreOpts = {}): RoomStore 
       try {
         ops = parseJournal(id, readFileSync(fileOf(id), "utf8"));
       } catch (e) {
-        problems.push("账本读不出 (" + id + "): " + (e instanceof Error ? e.message : String(e)));
+        problems.push("账本读不出 (" + id + "): " + errMsg(e));
         continue;
       }
       for (const op of ops) {
@@ -292,7 +293,7 @@ export const openRoomStore = (dir: string, opts: RoomStoreOpts = {}): RoomStore 
       // 删原文件之前任何一步出错: 原文件还在, 它就是事实; gz 若已落 boot 自愈会删。
       try { unlinkSync(tmp); } catch { /* 没有 */ }
       if (arcIdx.rooms[id] && existsSync(fileOf(id))) { delete arcIdx.rooms[id]; try { saveIndex(); } catch { /* boot 自愈 */ } }
-      return { ok: false, reason: "error", detail: e instanceof Error ? e.message : String(e) };
+      return { ok: false, reason: "error", detail: errMsg(e) };
     } finally {
       busy.delete(id);
     }

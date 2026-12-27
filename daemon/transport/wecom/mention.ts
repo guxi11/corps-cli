@@ -5,6 +5,7 @@
 import {
   BUILTIN_BOT_NAMES, addressedElsewhere, hasBareMention, leadsWithName, mentionIds, mentionedOthers, mentionsSelf,
 } from "../../../shared/mention-filter.js";
+import { escapeRe } from "../../../shared/std.js";
 
 export interface MentionCtx {
   /** `wrc.botNames` (不含内置名)。 */
@@ -17,7 +18,6 @@ export interface MentionCtx {
 export interface MentionScene { group: boolean; channel: boolean }
 
 const MENTION_RE = "(^|\\s)@NAME(?=\\s|$)";
-const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const mentionRe = (name: string): RegExp => new RegExp(MENTION_RE.replace("NAME", escapeRe(name)), "giu");
 /** 扩展名形状的裸 token: `@README.md` 是文件, 不是人。 */
 const looksLikeFile = (name: string): boolean => /\.[A-Za-z0-9]{1,8}$/u.test(name);

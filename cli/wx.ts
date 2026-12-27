@@ -6,6 +6,7 @@ import { createInterface } from "node:readline/promises";
 import { DAEMON_TOKEN_HEADER, readDaemonToken } from "../shared/daemon-token.js";
 import { cliSocketPath } from "../shared/cli-socket.js";
 import { daemonRequest } from "../shared/daemon-client.js";
+import { sleep } from "../shared/std.js";
 
 type Json = Record<string, unknown>;
 // 以前靠 Node 全局 agent 的 5s 空闲超时兜底; 现在 daemonRequest 缺省不设超时, 人敲的命令要自己给个上限。
@@ -19,7 +20,6 @@ const call = async (method: "GET" | "POST", p: string, body?: unknown): Promise<
   });
   return (r.json ?? { ok: false, reason: `HTTP ${r.status}` }) as Json;
 };
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const ago = (t: number): string => (t ? `${Math.round((Date.now() - t) / 60_000)} 分钟前` : "—");
 
 interface Account { chatId: string; name: string; state: string; lastInAt: number; held: number; budget: number; sent: number; failed: number }

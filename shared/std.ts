@@ -1,8 +1,44 @@
 // Primitives small enough that every module was re-deriving its own copy.
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
+/** `e.message` for an Error, `String(e)` for anything else thrown. */
+export const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** `e.code` of a Node errno error as a string ("" when absent). */
+export const errCode = (e: unknown): string => String((e as NodeJS.ErrnoException)?.code ?? "");
+
+/** Escape regex metacharacters so `s` matches literally inside a `new RegExp`. */
+export const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** HTML-escape text for element or attribute context (`& < > " '`). */
+export const escHtml = (s: string): string =>
+  s.replace(/[&<>"']/g, (c) =>
+    c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&quot;" : "&#39;",
+  );
+
+/** Two-digit zero pad — clock / date fields. */
+export const pad2 = (n: number): string => String(n).padStart(2, "0");
+
+/** UTF-8 byte length — the unit chat transports cap messages in. */
+export const byteLen = (s: string): number => Buffer.byteLength(s, "utf8");
+
+/** Order-preserving de-duplication. */
+export const uniq = <T>(xs: readonly T[]): T[] => [...new Set(xs)];
+
+/** `""` for anything that is not a string. */
+export const strOrEmpty = (v: unknown): string => (typeof v === "string" ? v : "");
+
+/** Trim, then collapse every whitespace run to one space. */
+export const squeeze = (s: string): string => s.trim().replace(/\s+/g, " ");
+
+/** Drop markdown punctuation (`*_~|#>` and backticks) and flatten to one line — for matching, not display. */
+export const stripMdMarks = (s: string): string => s.replace(/[`*_~|#>]/g, "").replace(/\s+/g, " ").trim();
+
 /** Cut at `max` chars, marking the cut with an ellipsis. */
 export const truncate = (s: string, max: number): string => (s.length <= max ? s : `${s.slice(0, max)}…`);
+
+/** Like `truncate`, but the ellipsis counts toward `max` — the result never exceeds it (cards with a hard field limit). */
+export const truncateTo = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
 /** Same, but says how much was dropped — for tails a reader may want to chase. */
 export const truncateWithCount = (s: string, max: number): string =>

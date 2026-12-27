@@ -43,7 +43,6 @@ export const makeSlackAddr = (account: string = DEFAULT_ACCOUNT) => {
 
   return { account: acct, prefix, ownsRoom, addrOfRoom, roomOfAddr, whoOf, userIdOf };
 };
-export type SlackAddr = ReturnType<typeof makeSlackAddr>;
 
 /** 合法的 Slack 消息 ts (拿来当 thread_ts 前先验: 账本行 id 之类不是 ts, 不能原样塞给 Slack)。 */
 export const isTs = (s: unknown): s is string => typeof s === "string" && TS.test(s);

@@ -37,8 +37,8 @@ export interface StaleGcCtx {
 
 export interface StaleDutyHit { duty: Duty; holder?: Who; idleMs: number; reason: string }
 
-const mins = (ms: number): number => Math.max(1, Math.round(ms / 60_000));
-const span = (ms: number): string => (ms >= 86_400_000 ? (ms / 86_400_000).toFixed(1) + " 天" : mins(ms) + " 分钟");
+export const mins = (ms: number): number => Math.max(1, Math.round(ms / 60_000));
+export const span = (ms: number): string => (ms >= 86_400_000 ? (ms / 86_400_000).toFixed(1) + " 天" : mins(ms) + " 分钟");
 
 export const staleDutyDue = (s: RoomState, now: number, o: StaleGcThresholds, ctx: StaleGcCtx): StaleDutyHit[] =>
   openDuties(s).flatMap((duty): StaleDutyHit[] => {

@@ -1,7 +1,7 @@
 // 一条账的「题」与「交代摘要」—— 纯文本 → 人话, 给 rolepage 的树节点 / 房里派活·回复行用。
 // 题不再是正文头 60 个字符 (常常是 JSON 或 「人在 a519e283.308 说 (你在 dm 里看不到, 原话):」 这类转述头), 而是第一句话;
 // 交代摘要从回复正文里取: 第一句 + commit + ARTIFACT 路径。全是正则 / 切句, 抓不到就是空, 不猜。
-import { clipLine } from "./std.js";
+import { clipLine, uniq } from "./std.js";
 
 const stripMd = (t: string): string => t.replace(/[`*_~|#>]/g, "");
 
@@ -54,7 +54,6 @@ export interface CloseBrief {
 const SHA = /\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/g;
 const COMMIT_MENTION = /(?:commits?|sha|提交|推了?)[\s:：]*((?:\b[0-9a-f]{7,40}\b[\s,，、/和与+]*)+)/gi;
 const ARTIFACT_LINE = /^\s*ARTIFACT\s*[:：]\s*(\S+)/gim;
-const uniq = <T>(xs: readonly T[]): T[] => [...new Set(xs)];
 
 export const closeBrief = (text: string): CloseBrief => {
   const commits = uniq([...text.matchAll(COMMIT_MENTION)].flatMap((m) => [...m[1]!.matchAll(SHA)].map((s) => s[0].slice(0, 7))));

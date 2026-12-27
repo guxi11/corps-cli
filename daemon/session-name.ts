@@ -11,9 +11,9 @@
 import { closeSync, openSync, readSync } from "node:fs";
 import { tagOfKey } from "../shared/session-label.js";
 import { readRegistry } from "./corps-session.js";
+import { truncateTo } from "../shared/std.js";
 
 const NAME_MAX = 16;
-const TRUNC = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 // ── CC 活跃会话注册表 ────────────────────────────────────────────────
 // 目录很小 (每个活跃 claude 进程一个 json), 每次全量扫 + 短 TTL 缓存足够。
@@ -98,14 +98,14 @@ export const sessionNameFor = (
   sessionId: string | undefined,
 ): string => {
   const tag = chatKey ? tagOfKey(chatKey) : "";
-  if (tag) return `#${TRUNC(tag, NAME_MAX)}`;
+  if (tag) return `#${truncateTo(tag, NAME_MAX)}`;
   if (sessionId) {
     const cc = scanRegistry().get(sessionId);
-    if (cc) return TRUNC(cc, NAME_MAX);
+    if (cc) return truncateTo(cc, NAME_MAX);
   }
   if (transcriptPath) {
     const t = firstUserTextCached(transcriptPath);
-    if (t) return TRUNC(t, NAME_MAX);
+    if (t) return truncateTo(t, NAME_MAX);
   }
   return sessionId ? sessionId.slice(-8) : "";
 };

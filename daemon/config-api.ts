@@ -14,6 +14,7 @@ import { z } from "zod";
 import { chatBaseOf } from "./chat-name.js";
 import { parseNs } from "../shared/account-ns.js";
 import { parseForeignThreadId } from "../shared/topic-room.js";
+import { truncateTo } from "../shared/std.js";
 
 type Err = { ok: false; reason: string };
 type Obj = Record<string, unknown>;
@@ -54,7 +55,6 @@ const defaultAt = (path: readonly string[]): unknown => {
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 const show = (v: unknown): string => (v === undefined ? "—" : JSON.stringify(v));
-const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 // ── 可见性 ──────────────────────────────────────────────────────────────
 // hidden 两个来源: schema 标的 (bot / 口令), 以及 secrets.json 里实际出现的任何叶子 ——
@@ -82,8 +82,8 @@ const row = (cfg: Config, r: Resolved): string => {
   const star = !many && cur !== undefined && !same(cur, def) ? "*" : " ";
   const size = isBranch(r.core) ? childKeys(r.core).length : isObj(cur) ? Object.keys(cur).length : 0;
   const val = many ? `${size} 项`
-    : cur === undefined && def !== undefined ? `= — (没写, 按默认 ${clip(show(def), 40)})`
-    : `= ${clip(show(cur), 80)}${star === "*" ? ` (默认 ${clip(show(def), 40)})` : ""}`;
+    : cur === undefined && def !== undefined ? `= — (没写, 按默认 ${truncateTo(show(def), 40)})`
+    : `= ${truncateTo(show(cur), 80)}${star === "*" ? ` (默认 ${truncateTo(show(def), 40)})` : ""}`;
   const mark = isBranch(r.core) ? (r.gate === "card" ? "✋" : "") : flags(r);
   return `${star} ${[`${key}  ${typeOf(r.core)} ${val}`, mark, r.desc].filter(Boolean).join("  ")}`;
 };
@@ -102,7 +102,7 @@ const leaf = (cfg: Config, r: Resolved): string => [
 const entries = (cfg: Config, r: Resolved): string[] => {
   const v = getIn(cfg, r.path);
   const pairs: [string, unknown][] = Array.isArray(v) ? v.map((x, i) => [String(i), x]) : isObj(v) ? Object.entries(v) : [];
-  return pairs.length ? pairs.map(([k, x]) => `  ${k} = ${clip(show(x), 120)}`) : ["  (空)"];
+  return pairs.length ? pairs.map(([k, x]) => `  ${k} = ${truncateTo(show(x), 120)}`) : ["  (空)"];
 };
 
 const missing = (path: string[], secrets: Obj): string => {
@@ -239,7 +239,7 @@ export const planSet = (cfg: Config, sourcePath: string, req: SetReq): Plan | Er
 
 /** 计划的文本形态: dryRun 的回包、确认卡的正文、写完的回执共用。 */
 export const renderPlan = (pl: Plan): string => [
-  `${pl.path.join(".")}: ${clip(show(pl.before), 300)} → ${clip(show(pl.after), 300)}`,
+  `${pl.path.join(".")}: ${truncateTo(show(pl.before), 300)} → ${truncateTo(show(pl.after), 300)}`,
   `${GATE_WORD[pl.gate]} · ${APPLY_WORD[pl.apply]}`,
   ...(pl.changed ? ["", pl.diff] : ["(文件不变)"]),
 ].join("\n");

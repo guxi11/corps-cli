@@ -12,6 +12,7 @@ import { labelFor, tagOfKey } from "./session-label.js";
 import { stripReminders } from "./reminder.js";
 import type { DetailRecord, MarkDetailRecord, PostDetailRecord, TurnDetailRecord, TurnUsage } from "./detail-store.js";
 import { costOf, modelLabel, priceOf, type Price, type Tokens } from "./pricing.js";
+import { stripMdMarks } from "./std.js";
 
 /** 账单的一行: 一个模型 (同一显示名、同一单价) 的 token 合计 × 单价 = 它的那份费用。
  *  price 缺 = 价格表里认不出, 这几次调用没计进 cost。cost 是逐轮 costOf 的和, 与总账同源。 */
@@ -161,7 +162,6 @@ const addUsage = (a: AggUsage, r: TurnDetailRecord, now: number): AggUsage => {
 export const aggregate = (turns: readonly TurnDetailRecord[], now: number): AggUsage =>
   ({ ...turns.reduce((a, r) => addUsage(a, r, now), ZERO), ctx: ctxNow(turns) });
 
-const stripMd = (s: string): string => s.replace(/[`*_~|#>]/g, "").replace(/\s+/g, " ").trim();
 
 /** Last assistant prose of a turn, else the query that opened it. */
 const previewOf = (r: TurnDetailRecord): string => {
@@ -169,7 +169,7 @@ const previewOf = (r: TurnDetailRecord): string => {
   const last = texts[texts.length - 1]?.body ?? "";
   // 问话行开头可能顶着宪章 preamble / 信封 (reminder 块) —— 先剥再截, 预览才轮得到正文。
   const src = last || stripReminders(r.userQuery || "");
-  return stripMd(src).slice(0, 120);
+  return stripMdMarks(src).slice(0, 120);
 };
 
 export const isTurn = (r: DetailRecord): r is TurnDetailRecord => r.kind === "turn";

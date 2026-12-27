@@ -19,7 +19,7 @@ import { stripNs } from "./account-ns.js";
 import { kindOfId, transportOfRoomId, type RoomKindV2 } from "./room-kind.js";
 import { stripSigil } from "./session-label.js";
 import { channelBaseOf } from "./topic-room.js";
-import { clipLine } from "./std.js";
+import { clipLine, pad2, stripMdMarks } from "./std.js";
 import { closeBrief, dutyTitle } from "./duty-title.js";
 
 // ── 快照 ───────────────────────────────────────────────────────────────
@@ -105,13 +105,12 @@ const KIND_BY_PREFIX = (id: string): RoomKind =>
 
 export const roomKindOf = (s: RoomState): RoomKind => s.kind ?? KIND_BY_PREFIX(s.id);
 
-const stripMd = (t: string): string => t.replace(/[`*_~|#>]/g, "").replace(/\s+/g, " ").trim();
 
 /** 第一条人话 (author 是人、有正文) 的缩略: 去 corps 尾巴 / markdown, 折空白, 超长截断加 …。 */
 export const FIRST_ASK_CHARS = 20;
 export const firstAskOf = (s: RoomState): string => {
-  const row = s.msgs.find((m) => m.author.kind === "human" && stripMd(rowText(m)));
-  const t = row ? stripMd(rowText(row)) : "";
+  const row = s.msgs.find((m) => m.author.kind === "human" && stripMdMarks(rowText(m)));
+  const t = row ? stripMdMarks(rowText(row)) : "";
   const cs = Array.from(t);
   return cs.length > FIRST_ASK_CHARS ? cs.slice(0, FIRST_ASK_CHARS).join("") + "…" : t;
 };
@@ -122,7 +121,7 @@ export const buildRoomFact = (s: RoomState, n: RenderNames, channelOf?: ChannelO
   const chRef = channelOf?.(s.id);
   const kind: RoomKind = chRef ? (chRef.post ? "topic-post" : "channel") : roomKindOf(s);
   const lastRow = s.msgs[s.msgs.length - 1];
-  const preview = lastRow && stripMd(lastRow.files?.length && !rowText(lastRow).trim()
+  const preview = lastRow && stripMdMarks(lastRow.files?.length && !rowText(lastRow).trim()
     ? "📎 " + lastRow.files.map((f) => f.name).join(", ")
     : rowText(lastRow)).slice(0, 80);
   return {
@@ -368,9 +367,8 @@ export const parseWhen = (raw: string, now: number): number | undefined => {
 const whenOf = (v: number | string | undefined, now: number): number | undefined =>
   typeof v === "number" ? v : typeof v === "string" && v.trim() ? parseWhen(v, now) : undefined;
 
-const pad = (n: number): string => String(n).padStart(2, "0");
-const day = (d: Date): string => pad(d.getMonth() + 1) + "-" + pad(d.getDate());
-const clock = (d: Date): string => pad(d.getHours()) + ":" + pad(d.getMinutes());
+const day = (d: Date): string => pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+const clock = (d: Date): string => pad2(d.getHours()) + ":" + pad2(d.getMinutes());
 export const stamp = (ts: number, now: number): string => {
   const d = new Date(ts);
   return d.toDateString() === new Date(now).toDateString() ? clock(d) : day(d) + " " + clock(d);
@@ -478,7 +476,7 @@ export const dutyMarksOf = (s: RoomState, n: RenderNames): { asks: Map<string, D
 /** 开这条 duty 的那一行的一行摘要 (成员栏 / 看板卡片的「题」)。 */
 export const dutySummary = (s: RoomState, d: Duty): string => {
   const row = s.byId.get(d.msg);
-  const text = row ? stripMd(rowText(row)) : "";
+  const text = row ? stripMdMarks(rowText(row)) : "";
   return clipLine(text || (d.kind === "join-req" ? "申请入群" : row?.files?.length ? "📎 " + row.files.map((f) => f.name).join(", ") : ""), 60);
 };
 

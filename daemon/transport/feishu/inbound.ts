@@ -9,6 +9,7 @@
 import type { Addr, HumanLine, MediaKind, MediaRef } from "../../../shared/transport.js";
 import { makeAddr } from "./addr.js";
 import type { LarkMention, LarkMessageEvent } from "./types.js";
+import { strOrEmpty } from "../../../shared/std.js";
 
 export interface InboundCtx {
   /** 机器人自己的 open_id (启动时 GET /bot/v3/info 取); 取不到时退回按 botName 匹配。 */
@@ -24,7 +25,6 @@ const parseJson = (s: string): Record<string, unknown> => {
     return o && typeof o === "object" ? (o as Record<string, unknown>) : {};
   } catch { return {}; }
 };
-const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
 export const isBotMention = (m: LarkMention, ctx: InboundCtx): boolean =>
   ctx.botOpenId ? m.id?.open_id === ctx.botOpenId : !!ctx.botName && m.name === ctx.botName;
@@ -49,20 +49,20 @@ const postBody = (messageId: string, content: Record<string, unknown>, mentions:
   const lines = (Array.isArray(inner.content) ? (inner.content as unknown[]) : []).map((para) =>
     (Array.isArray(para) ? (para as Array<Record<string, unknown>>) : []).map((el) => {
       switch (el.tag) {
-        case "text": return str(el.text);
-        case "md": return str(el.text);
-        case "a": return str(el.href) ? `[${str(el.text) || str(el.href)}](${str(el.href)})` : str(el.text);
-        case "at": return str(el.user_id); // `@_user_N`, 下面统一换
-        case "img": files.push(mediaRef(messageId, str(el.image_key), "image", "image")); return "";
-        case "media": files.push(mediaRef(messageId, str(el.file_key), "file", "video")); return "";
-        case "code_block": return `\n\`\`\`${str(el.language).toLowerCase()}\n${str(el.text)}\n\`\`\`\n`;
+        case "text": return strOrEmpty(el.text);
+        case "md": return strOrEmpty(el.text);
+        case "a": return strOrEmpty(el.href) ? `[${strOrEmpty(el.text) || strOrEmpty(el.href)}](${strOrEmpty(el.href)})` : strOrEmpty(el.text);
+        case "at": return strOrEmpty(el.user_id); // `@_user_N`, 下面统一换
+        case "img": files.push(mediaRef(messageId, strOrEmpty(el.image_key), "image", "image")); return "";
+        case "media": files.push(mediaRef(messageId, strOrEmpty(el.file_key), "file", "video")); return "";
+        case "code_block": return `\n\`\`\`${strOrEmpty(el.language).toLowerCase()}\n${strOrEmpty(el.text)}\n\`\`\`\n`;
         case "hr": return "\n---\n";
-        case "emotion": return `[${str(el.emoji_type)}]`;
+        case "emotion": return `[${strOrEmpty(el.emoji_type)}]`;
         default: return "";
       }
     }).join(""),
   );
-  const title = str(inner.title);
+  const title = strOrEmpty(inner.title);
   return { text: resolveMentions([title && `**${title}**`, ...lines].filter(Boolean).join("\n"), mentions, ctx), files: files.filter((f) => !f.ref.endsWith("/")) };
 };
 
@@ -70,12 +70,12 @@ const postBody = (messageId: string, content: Record<string, unknown>, mentions:
 export const bodyOf = (messageId: string, type: string, rawContent: string, mentions: LarkMention[], ctx: InboundCtx): Body => {
   const c = parseJson(rawContent);
   switch (type) {
-    case "text": return { text: resolveMentions(str(c.text), mentions, ctx), files: [] };
+    case "text": return { text: resolveMentions(strOrEmpty(c.text), mentions, ctx), files: [] };
     case "post": return postBody(messageId, c, mentions, ctx);
-    case "image": return { text: "", files: [mediaRef(messageId, str(c.image_key), "image", "image")] };
-    case "file": return { text: "", files: [mediaRef(messageId, str(c.file_key), "file", "file", str(c.file_name) || undefined)] };
-    case "audio": return { text: "", files: [mediaRef(messageId, str(c.file_key), "file", "voice")] };
-    case "media": return { text: "", files: [mediaRef(messageId, str(c.file_key), "file", "video", str(c.file_name) || undefined)] };
+    case "image": return { text: "", files: [mediaRef(messageId, strOrEmpty(c.image_key), "image", "image")] };
+    case "file": return { text: "", files: [mediaRef(messageId, strOrEmpty(c.file_key), "file", "file", strOrEmpty(c.file_name) || undefined)] };
+    case "audio": return { text: "", files: [mediaRef(messageId, strOrEmpty(c.file_key), "file", "voice")] };
+    case "media": return { text: "", files: [mediaRef(messageId, strOrEmpty(c.file_key), "file", "video", strOrEmpty(c.file_name) || undefined)] };
     default: return { text: `[飞书 ${type} 消息, 暂不支持解析]`, files: [] };
   }
 };
