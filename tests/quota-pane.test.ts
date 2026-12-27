@@ -1,15 +1,7 @@
-// /usage 常驻 pane 的纯判据: 屏幕状态分类 + 并发合并 (in-flight, 不缓存结果)。
+// /usage 并发合并: 同一时刻只跑一次 (in-flight), 完成即清, 不是结果缓存。
 // 运行: npx tsx tests/quota-pane.test.ts
 import assert from "node:assert/strict";
-import { classifyUsagePane, makeSingleFlight } from "../daemon/quota.js";
-
-const PROMPT = "❯ \n  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents";
-const PANEL = " Current session\n  ██ 12% used\n Current week (all models)\n  ██ 30% used";
-assert.equal(classifyUsagePane(PROMPT), "ready");
-assert.equal(classifyUsagePane("? for shortcuts"), "ready");
-assert.equal(classifyUsagePane(`${PANEL}\n${PROMPT}`), "panel"); // 面板在, 先 Esc
-assert.equal(classifyUsagePane("Loading…"), "other");
-assert.equal(classifyUsagePane(""), "other");
+import { makeSingleFlight } from "../daemon/quota.js";
 
 const main = async (): Promise<void> => {
   const flight = makeSingleFlight<number>();

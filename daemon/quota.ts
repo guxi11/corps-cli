@@ -92,58 +92,11 @@ const capture = async (pane: string, rows: number): Promise<string> => {
   return r.ok ? r.stdout : "";
 };
 
-// ── pane 复用 ────────────────────────────────────────────────────────────────
-// /usage 要的是账号级额度, 与跑在哪个会话无关; 慢的是冷启动一个 claude TUI (空闲 ~6s,
-// 机器过载时 40s+)。所以专用 session 在首次冷启动之后常驻, 之后每次只发 /usage → 抓屏 →
-// Esc 关面板; 空闲 USAGE_PANE_IDLE_MIN 分钟后由 tmux 自己收掉 (不靠 daemon 计时器, reload 也不漏)。
-// 不借 wizard 的 pane: /usage 是本地命令, 但会在该会话 transcript 追加本地命令行 (镜像把它
-// 当一轮), 且会与 room 注入的 paste 抢输入框 —— 专用 pane 没有这两样风险, 冷启动成本只付一次。
-export const USAGE_PANE_IDLE_MIN = 10;
-
-export type PaneState = "ready" | "panel" | "other";
-
-// 纯函数: 一屏文本 → 这个 pane 现在能不能直接发 /usage。panel = 上次的面板还开着 (要先 Esc)。
-export const classifyUsagePane = (cap: string): PaneState =>
-  /Current week/i.test(cap) && /%\s*used/i.test(cap) ? "panel"
-  : /for shortcuts|auto mode on|Try "/i.test(cap) && !startupConfirmation(cap) ? "ready"
-  : "other";
-
-// 同一时刻的多次调用共用一个 in-flight promise (不缓存结果: 完成即清, 下一次重新取)。
-// 否则并发的 /usage 会在开头 kill-session 互相拆台。
-export const makeSingleFlight = <T>(): ((run: () => Promise<T>) => Promise<T>) => {
-  let inflight: Promise<T> | undefined;
-  return (run) => (inflight ??= run().finally(() => { inflight = undefined; }));
-};
-
-const usageSessionOf = (cfg: Config): string => `${tmuxSessionOf(cfg)}-usage`; // isolated from the mirror session
-
-// 每次用完记时间戳, 并挂一个由 tmux 执行的延迟检查: 到点仍无新用途就 kill-session。
-const stampAndArmReaper = async (session: string): Promise<void> => {
-  await runTmux(["set-option", "-t", session, "@corps_usage_last", String(Math.floor(Date.now() / 1000))]);
-  const idleSec = USAGE_PANE_IDLE_MIN * 60;
-  const check = `sleep ${idleSec}; l=$(tmux show-option -qv -t '${session}' @corps_usage_last); [ -n "$l" ] && [ $(( $(date +%s) - l )) -ge ${idleSec - 5} ] && tmux kill-session -t '${session}'`;
-  await runTmux(["run-shell", "-b", check]);
-};
-
-// 找一个活着、停在空输入框的常驻 pane; 面板还开着就先 Esc。找不到 → undefined (走冷启动兜底)。
-const findResidentPane = async (session: string): Promise<string | undefined> => {
-  const r = await runTmux(["list-panes", "-t", `=${session}`, "-F", "#{pane_id} #{pane_dead}"]);
-  if (!r.ok) return undefined;
-  const [pane, dead] = (r.stdout.split("\n").map((l) => l.trim()).find(Boolean) ?? "").split(" ");
-  if (!pane || dead === "1") return undefined;
-  const state = classifyUsagePane(await capture(pane, 0)); // 只看可见屏: 滚动历史里留着上一次的面板
-  if (state === "other") return undefined;
-  if (state === "panel") {
-    await runTmux(["send-keys", "-t", pane, "Escape"]);
-    await sleep(400);
-    if (classifyUsagePane(await capture(pane, 0)) !== "ready") return undefined;
-  }
-  return pane;
-};
-
-// 冷启动: 清掉残留 session, 新建并等 claude 进交互态。
-const launchUsagePane = async (cfg: Config, log: Logger, session: string): Promise<string> => {
+// Drive `/usage` in a throwaway pane and return the parsed panel. Best-effort
+// teardown in `finally` so a dead session name never lingers.
+const captureQuotaOnce = async (cfg: Config, log: Logger): Promise<QuotaReport> => {
   const cwd = expandHome(cfg.wrc.cwd);
+  const session = `${tmuxSessionOf(cfg)}-usage`; // isolated from the mirror session
   const backend = resolveCliBackend(cfg.wrc);
   const claudeBin = backend.bin;
 
@@ -163,34 +116,28 @@ const launchUsagePane = async (cfg: Config, log: Logger, session: string): Promi
   const pane = created.stdout.split("\n").map((s) => s.trim()).filter(Boolean)[0] ?? "";
   if (!pane) throw new Error("tmux returned no pane id");
 
-  const envPrefix = [
-    ...(supportsE ? [] : ["DISABLE_AUTO_UPDATE=true", "DISABLE_UPDATE_PROMPT=true"]),
-    ...(backend.name === "tclaude" ? ["TCLAUDE_SKIP_UPDATE=1"] : []),
-    "DISABLE_AUTOUPDATER=1",
-  ].join(" ");
-  const cd = supportsC ? "" : `cd ${cwd.includes(" ") ? `'${cwd}'` : cwd} && `;
-  await runTmux(["send-keys", "-t", pane, `${cd}${envPrefix} ${claudeBin}`, "Enter"]);
-
-  // Wait for the TUI to reach an interactive prompt. Clear a stray trust
-  // dialog defensively (pre-trust usually handles it, but be robust).
-  const ready = await pollUntil(async () => {
-    const current = await runTmux(["capture-pane", "-t", pane, "-p"]);
-    if (!current.ok) return undefined;
-    if (await answerWorkspaceTrust(pane, backend.name, cwd, log)) return undefined;
-    return classifyUsagePane(current.stdout) === "ready" ? true : undefined;
-  }, 30_000, 500);
-  if (!ready) {
-    await runTmux(["kill-session", "-t", session]).catch(() => undefined);
-    throw new Error("claude TUI did not reach interactive prompt in 30s");
-  }
-  await sleep(1200); // let the input box settle before the slash command
-  return pane;
-};
-
-// 在一个停在空输入框的 pane 上跑 /usage 并解析; 无论成败都 Esc 关面板, pane 留着。
-const readUsagePanel = async (pane: string): Promise<QuotaReport> => {
   try {
-    await runTmux(["clear-history", "-t", pane]); // 否则复用 pane 时滚动历史里上一次的面板会被当成这次的
+    const envPrefix = [
+      ...(supportsE ? [] : ["DISABLE_AUTO_UPDATE=true", "DISABLE_UPDATE_PROMPT=true"]),
+      ...(backend.name === "tclaude" ? ["TCLAUDE_SKIP_UPDATE=1"] : []),
+      "DISABLE_AUTOUPDATER=1",
+    ].join(" ");
+    const cd = supportsC ? "" : `cd ${cwd.includes(" ") ? `'${cwd}'` : cwd} && `;
+    await runTmux(["send-keys", "-t", pane, `${cd}${envPrefix} ${claudeBin}`, "Enter"]);
+
+    // Wait for the TUI to reach an interactive prompt. Clear a stray trust
+    // dialog defensively (pre-trust usually handles it, but be robust).
+    const ready = await pollUntil(async () => {
+      const current = await runTmux(["capture-pane", "-t", pane, "-p"]);
+      if (!current.ok) return undefined;
+      const cap = current.ok ? current.stdout : "";
+      if (await answerWorkspaceTrust(pane, backend.name, cwd, log)) return undefined;
+      if (startupConfirmation(cap)) return undefined;
+      return /for shortcuts|auto mode on|Try "/i.test(cap) ? true : undefined;
+    }, 30_000, 500);
+    if (!ready) throw new Error("claude TUI did not reach interactive prompt in 30s");
+
+    await sleep(1200); // let the input box settle before the slash command
     await runTmux(["send-keys", "-t", pane, "/usage"]);
     await sleep(1000); // let the slash-command menu resolve, then run it
     await runTmux(["send-keys", "-t", pane, "Enter"]);
@@ -198,7 +145,7 @@ const readUsagePanel = async (pane: string): Promise<QuotaReport> => {
     // Wait for the panel to render the weekly block.
     const panelText = await pollUntil(async () => {
       const cap = await capture(pane, 180);
-      return classifyUsagePane(cap) === "panel" ? cap : undefined;
+      return /Current week/i.test(cap) && /%\s*used/i.test(cap) ? cap : undefined;
     }, 20_000, 500);
     if (!panelText) throw new Error("/usage panel did not render in 20s");
 
@@ -209,32 +156,16 @@ const readUsagePanel = async (pane: string): Promise<QuotaReport> => {
     return report;
   } finally {
     await runTmux(["send-keys", "-t", pane, "Escape"]).catch(() => undefined);
+    await runTmux(["kill-session", "-t", session]).catch(() => undefined);
   }
 };
 
-// 先复用常驻 pane; 复用失败 (pane 半死 / 面板没出来) 就拆掉重冷启动一次 —— 原路径即兜底。
-const captureQuotaOnce = async (cfg: Config, log: Logger): Promise<QuotaReport> => {
-  const session = usageSessionOf(cfg);
-  const resident = await findResidentPane(session);
-  const report = await (async () => {
-    if (resident) {
-      try {
-        const r = await readUsagePanel(resident);
-        log.info({ reused: true }, "/usage: resident pane");
-        return r;
-      } catch (e) {
-        log.warn({ err: (e as Error).message }, "/usage: resident pane failed, cold start");
-      }
-    }
-    return readUsagePanel(await launchUsagePane(cfg, log, session));
-  })().catch(async (e) => {
-    await runTmux(["kill-session", "-t", session]).catch(() => undefined); // 失败的 pane 不留
-    throw e;
-  });
-  await stampAndArmReaper(session).catch(() => undefined);
-  return report;
+// 同一时刻的多次 /usage 共用一个 in-flight promise (完成即清, 不缓存结果):
+// 否则并发的第二个会在开头 kill-session 把第一个的 pane 拆掉。
+export const makeSingleFlight = <T>(): ((run: () => Promise<T>) => Promise<T>) => {
+  let inflight: Promise<T> | undefined;
+  return (run) => (inflight ??= run().finally(() => { inflight = undefined; }));
 };
-
 const singleFlight = makeSingleFlight<QuotaReport>();
 export const captureQuota = (cfg: Config, log: Logger): Promise<QuotaReport> =>
   singleFlight(() => captureQuotaOnce(cfg, log));
