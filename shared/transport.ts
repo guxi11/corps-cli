@@ -331,6 +331,9 @@ export interface Transport {
   isContainer?(room: string): Promise<boolean>;
   /** 人名解析 (可选)。 */
   resolveName?(id: string): Promise<string | undefined>;
+  /** 群 / 话题群自己的标题 (飞书 chat.get 的 name) —— rolepage 里话题群容器 (频道框) 的「项目名」。
+   *  没有这个能力 / 查不到 / 标题为空 = undefined (调用方退回别的名字, 不拿 id 充数)。 */
+  roomTitle?(room: string): Promise<string | undefined>;
 }
 
 /** 只在 open 不落可见消息的传输 (caps.placeholder.silent: 微信「正在输入」) 上开占位; 会落真消息的 (飞书卡 / Slack ⏳) 没人持句柄收口, 不开。永不抛。 */

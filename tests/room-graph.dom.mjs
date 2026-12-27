@@ -257,7 +257,7 @@ try {
   }));
   assert.deepEqual(icons.nodes, ["👥"], "群 G (多人群聊) 的节点图标 = 👥: " + JSON.stringify(icons));
   assert.match(icons.tip, /群聊 · 企微群/, "类型文字留在 tooltip: " + icons.tip);
-  assert.deepEqual(icons.legend.filter((e) => e !== "👤"), ["👥", "💬", "📄", "#️⃣", "👮"], "图例 room 图标 (群聊 / 单聊 / 帖子 / 存档频道 room / wizard room); 频道本身是虚线框 (.lg.frm), 不是图标: " + JSON.stringify(icons.legend));
+  assert.deepEqual(icons.legend.filter((e) => e !== "👤" && e !== "👁"), ["👥", "💬", "📄", "#️⃣", "👮"], "图例 room 图标 (群聊 / 单聊 / 帖子 / 存档频道 room / wizard room); 频道本身是虚线框 (.lg.frm), 不是图标: " + JSON.stringify(icons.legend));
   assert.equal(await page.evaluate(() => document.querySelectorAll(".rv-legend .lg.frm").length), 1, "图例有一个「频道」框样例");
   assert.equal(counts.rooms, 1, "room 节点数 = 2d 内有动静的 ≥3 人 room 数 (两人 room 改成连线)");
   assert.deepEqual(counts.directLinks, [DM], "两人 room 画成成员之间的线");
@@ -1027,10 +1027,9 @@ try {
       frames: [...document.querySelectorAll(".rv-frame")].map((f) => f.getAttribute("data-channel")),
       frameTitles: [...document.querySelectorAll(".rv-ftl")].map((t) => t.textContent),
       archs: document.querySelectorAll(".rv-room.arch").length,
-      monNodes: document.querySelectorAll(".rv-person.mon").length,
-      monEdges: document.querySelectorAll(".rv-edge.mon").length,
-      monChips: [...document.querySelectorAll(".rv-ftl .fm")].map((t) => t.textContent),
-      monHat: document.querySelectorAll(".rv-person.mon .rv-captain, .rv-person.mon .rv-lord").length,
+      monNodes: [...document.querySelectorAll(".rv-person.rv-mon")].map((n) => ({ node: n.getAttribute("data-node"), nid: n.getAttribute("data-nid"), text: n.querySelector(".rv-nm").textContent })),
+      monChips: document.querySelectorAll(".rv-ftl .fm").length,
+      monHat: document.querySelectorAll(".rv-person.rv-mon .rv-captain, .rv-person.rv-mon .rv-lord").length,
       containers: document.querySelectorAll(".rv-room .rv-room").length,
       icons: Object.fromEntries([...document.querySelectorAll(".rv-room")].map((n) => [n.getAttribute("data-room"), n.querySelector("text").textContent.trim().split(" ")[0]])),
     }));
@@ -1040,11 +1039,10 @@ try {
     assert.deepEqual(ch.frames, ["CiCMchan"], "帖子 room 带 channel → 画出它的频道框: " + JSON.stringify(ch.frames));
     assert.ok(/研发频道/.test(ch.frameTitles[0]) && /未绑领主/.test(ch.frameTitles[0]) && !/🎩/.test(ch.frameTitles[0]), "框标题 = 频道名 + 未绑领主 (文字里没有 🎩): " + JSON.stringify(ch.frameTitles));
     assert.equal(ch.archs, 1, "kind=channel 的旧频道 room 是存档样式 (.arch)");
-    // af57f65: monitor 不再上关系图 (没有节点、没有连线), 只在频道框标题里以 👁 chip 露面 (可点)。
-    assert.equal(ch.monNodes, 0, "monitor 不是图上节点");
-    assert.equal(ch.monEdges, 0, "monitor 与 room 之间没有连线");
-    assert.equal(ch.monChips.length, 1, "频道框标题里有一枚 monitor 的 👁 chip: " + JSON.stringify(ch.monChips));
-    assert.match(ch.monChips[0], /👁 mon/, "chip 写 monitor 的名字");
+    // monitor = room 的感知器: 每个 (room, monitor) 一个小卫星节点贴在 room 旁 (这里频道 room 与帖子 room 各一颗), 不再挂在频道框标题上。
+    assert.deepEqual(ch.monNodes.map((n) => n.nid).sort(), [`m:${CH}|uid:${MU}`, `m:${P}|uid:${MU}`].sort(), "两个 room 旁各有一颗 monitor 卫星: " + JSON.stringify(ch.monNodes));
+    assert.ok(ch.monNodes.every((n) => n.node === ch.monNodes[0].node && /👁 mon/.test(n.text)), "卫星写 monitor 名, 点开是同一个 monitor: " + JSON.stringify(ch.monNodes));
+    assert.equal(ch.monChips, 0, "频道框标题里不再有 monitor chip");
     assert.equal(ch.monHat, 0, "monitor 不戴帽子 (领主冠 / 队长帽)");
     assert.equal(ch.containers, 0, "room 节点之间不嵌套 (框是图层, 不是 room 节点)");
     assert.deepEqual([ch.icons[CH], ch.icons[P]], ["#️⃣", "📄"], "频道 #️⃣ / 帖子 📄, 与群聊 👥 分开: " + JSON.stringify(ch.icons));

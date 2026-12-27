@@ -430,6 +430,12 @@ export const createFeishuTransport = (opts: FeishuOpts): Transport => {
       const r = await api.userName(openIdOf(id));
       return r.ok ? r.name : undefined;
     },
+    roomTitle: async (room) => {
+      const a = addrOf(room);
+      if (!a || a.kind !== "group") return undefined;
+      const r = await api.chatInfo(a.chat);
+      return r.ok ? r.info.name?.trim() || undefined : undefined;
+    },
   };
   return t;
 };

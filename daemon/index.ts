@@ -40,7 +40,8 @@ import { newStewardSpec } from "./steward-model.js";
 import { inboundLine, installInboundRouter, type GuideInbound, type InboundOpts } from "./inbound.js";
 import { installChannelTransport, installChannelEvents, rawReplyStream, readChannel, isTopicChat, channelOutboundOf, sendTopicPost, sendTopicPostRaw, sendTopicReply, sendTopicReplyOrPost, dedupNativeChannelFrame, noteNativeRow, takeNativeRowForFallback, noteChannelFallbackRow, type ChannelHuman, type TopicMedia } from "./channel.js";
 import { channelNewPost, createSelfPostLog, newPostSeatOps, newPostTopicOfRef } from "./channel-newpost.js";
-import { channelNameOf, channelNameOfBase, channelOf, channelRefOf, knownChannels, learnChannel, markChannelPostGhost, postRefOf, postsOfChannel, threadRefOf, topicRoomOf, topicRoomsOf } from "./channel-posts.js";
+import { createChannelTitles } from "./channel-title.js";
+import { bindChannelTitles, channelNameOf, channelNameOfBase, channelOf, channelRefOf, knownChannels, learnChannel, markChannelPostGhost, postRefOf, postsOfChannel, threadRefOf, topicRoomOf, topicRoomsOf } from "./channel-posts.js";
 import { POST_NAME_SYS, postNameDue, postNameTriggerText } from "./channel-post-name.js";
 import { healGhostRoom } from "./ghost-room.js";
 import { channelBaseOf, foreignThreadRoomId, isForeignId, isTopicRoomId, parseForeignThreadId, parseThreadRoomId, parseTopicRoomId, parseTopicRoomIdWith, topicOfChannelBase, topicRoomLabel } from "../shared/topic-room.js";
@@ -390,6 +391,9 @@ const main = async (): Promise<void> => {
     (context) => responseFormatPolicy(cfg, context, (target) => chatUrlFor(cfg.daemon, target)));
   // ── Transport registry (corps 阶段 2): 企微 + 微信 (常驻) + 飞书 / Slack (cfg.transports 里配了才注册) ──
   const registry = createTransportRegistry();
+  // 飞书话题群容器的项目名 = 群标题: facts 同步拼, 标题异步查, 缓存在这, 见 channel-title.ts。
+  const channelTitles = createChannelTitles((id) => registry.of(id)?.roomTitle?.(id) ?? Promise.resolve(undefined));
+  bindChannelTitles(channelTitles.get);
   // 适配器要的账本事实 (帖子落哪个 room): room 块建好之后回填, 之前一律「都不存在」(新口径) —— 与 channelRoomFor 的启动竞态同口径。
   let topicFactsReady: Required<TopicRoomFacts> | undefined;
   const topicFacts: TopicRoomFacts = {
@@ -3945,6 +3949,7 @@ const main = async (): Promise<void> => {
     const WORLD_TTL_MS = 5_000;
     let worldCache: { at: number; facts: Promise<WorldFacts> } | undefined;
     const collectWorldFacts = async (): Promise<WorldFacts> => {
+      channelTitles.warm(knownChannels(cfg).filter(isForeignId));   // 话题群标题: 本轮挂后台去查, 下一轮 (前端 4s 轮询) 带上
       // self 只影响 PeerInfo.address 的写法, 关系图不用它 —— 传 defaultChat 让
       // peerInfoOf 有个基准即可。
       const anchorSelf = cfg.defaultChat || m.chatRoster("").at(0)?.base || "";

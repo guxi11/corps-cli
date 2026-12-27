@@ -16,7 +16,7 @@ import type { Config } from "../shared/config.js";
 import { loadJsonMap, type JsonMap } from "../shared/json-map-store.js";
 import { sleep } from "../shared/std.js";
 import { chatNameOf } from "./chat-name.js";
-import { channelBaseOf, parseForeignThreadId, parseTopicRoomId, topicOfChannelBase, topicRoomId } from "../shared/topic-room.js";
+import { channelBaseOf, isForeignId, parseForeignThreadId, parseTopicRoomId, topicOfChannelBase, topicRoomId } from "../shared/topic-room.js";
 
 export interface ChannelPostRef {
   channel: string;
@@ -170,11 +170,17 @@ export const topicRoomOf = (a: {
 export const topicRoomsOf = (cfg: Config, topicId: string, roomIds: readonly string[]): string[] =>
   roomIds.filter((r) => { const ref = threadRefOf(cfg, r); return !!ref?.post && ref.channel === topicId; });
 
-/** 频道显示名: wrc.channel.name.<T> (config_set 可改) > 旧的存量冻结标签 chats[…]=chat:<T> > ""。
- *  不碰 chatNameOf —— 它进宪章、还决定 settleName 的默认命名, 频道名只是 rolepage 的展示用字。 */
-export const channelNameOf = (cfg: Config, topicId: string): string =>
-  ((cfg.wrc.channel.name ?? {})[topicId] ?? "").trim() || chatNameOf(cfg, channelBaseOf(topicId));
+/** 容器标题的读口 (飞书话题群自己的名字, 见 channel-title.ts); 默认没有, 由 index 启动时接上。 */
+let titleOf: (id: string) => string = () => "";
+export const bindChannelTitles = (get: (id: string) => string): void => { titleOf = get; };
 
-/** `chat:<T>` 形式的 base 若是频道键且有频道名 → 它; 否则 ""。 */
-export const channelNameOfBase = (cfg: Config, base: string): string =>
-  ((cfg.wrc.channel.name ?? {})[topicOfChannelBase(base)] ?? "").trim();
+/** 频道显示名: wrc.channel.name.<T> (config_set 可改, 人起的) > 外传输话题群自己的标题 (能拿到就用) > 聊天名 (旧冻结标签 / 工作区目录基名自动填的项目名) > ""。
+ *  不碰 chatNameOf 的写侧 —— 它进宪章、还决定 settleName 的默认命名, 频道名只是 rolepage 的展示用字。 */
+export const channelNameOf = (cfg: Config, topicId: string): string =>
+  ((cfg.wrc.channel.name ?? {})[topicId] ?? "").trim() || titleOf(topicId) || chatNameOf(cfg, channelBaseOf(topicId));
+
+/** 频道键形式的 base (`chat:<T>` / 外传输容器 id) 若有人起的频道名或群标题 → 它; 否则 ""。 */
+export const channelNameOfBase = (cfg: Config, base: string): string => {
+  const t = topicOfChannelBase(base);
+  return ((cfg.wrc.channel.name ?? {})[t] ?? "").trim() || (isForeignId(base) ? titleOf(t) : "");
+};
