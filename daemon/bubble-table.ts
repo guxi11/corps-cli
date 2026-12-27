@@ -155,5 +155,3 @@ export const createBubbleTable = (d: BubbleTableDeps) => {
 
   return { rememberFrame, hang, cover, sweep, all: d.store.all, drop };
 };
-
-export type BubbleTable = ReturnType<typeof createBubbleTable>;

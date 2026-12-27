@@ -271,7 +271,6 @@ export const deriveOutcome = (room: RoomState | undefined, rec: ExtRequest): Ext
   return { state: "open", holderUid: holder.id };
 };
 
-export const isSettled = (s: ExtState): boolean => s !== "open";
 export const isWaiting = (s: ExtState): boolean => s === "open" || s === "need";
 
 // ── 额度 ────────────────────────────────────────────────────────────────

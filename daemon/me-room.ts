@@ -14,7 +14,7 @@
 // 剥 #tag 后就是用户 DM chatid。
 import { dirname } from "node:path";
 import { DAEMON, whoKey, type Draft, type FileRef, type MsgRow, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
-import { allNames, baseOfKey, keyOf, normalizeTag, tagOfKey } from "../shared/session-label.js";
+import { allNames, keyOf, normalizeTag } from "../shared/session-label.js";
 import { roomBubble } from "./message-format.js";
 import type { WizardStore } from "./wizard.js";
 
@@ -30,7 +30,6 @@ export const isMeRoom = (room: string): boolean => room.startsWith("me:");
 export const meUserOf = (room: string): string => meUser(room.slice(3));
 /** me 的会话 target: 用户私聊 base 上的 "me" 槽 —— 审批卡/出站剥 #tag 后即用户 DM。 */
 export const meTargetOf = (userid: string): string => keyOf("user:" + meUser(userid), ME_TAG);
-export const isMeTarget = (target: string): boolean => baseOfKey(target).startsWith("user:") && tagOfKey(target) === ME_TAG;
 
 /** me 的默认工作区 (人 2026-11-24 纠正「不要这个目录, 换成用户 corps 配置目录」): 用户的
  *  corps 配置根 —— 就是 config 的 sourcePath 所在目录 (缺省 `~/.corps`), 不是某条业务仓库。

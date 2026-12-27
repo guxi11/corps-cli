@@ -88,8 +88,6 @@ export const mentionIds = (raw: string): string[] =>
   [...raw.matchAll(INLINE_MENTION_ID)].map((m) => (m[1] ?? "").trim()).filter(Boolean);
 /** 一个结构化标记出现了但没带 id (`${inline_mention}`) —— 说不清点的是谁。 */
 export const hasBareMention = (raw: string): boolean => /\$\{inline_mention\}/u.test(raw);
-/** 企微 aibotid 的形状 (本机 botId 也是 `aib…`); userid 不是。 */
-export const looksLikeBotId = (id: string): boolean => /^aib/u.test(id);
 
 /** 入站 / 频道落行共用的门: 返回「被艾特的别人」(非空 = 该丢)。放行 (空): `wrc.botNames` 没配 —— 机器人叫什么
  *  消息里没有字段, 认不出「是不是我」就不拦 (inbound 的 detectBotName 把任何第一个不像文件的 @token 当机器人名,

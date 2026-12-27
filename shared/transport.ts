@@ -62,8 +62,6 @@
 export { cardToMarkdown, cardMenuOf, cardAck, menuReplyToAction } from "./card.js";
 
 export type TransportId = "wecom" | "weixin" | "feishu" | "slack";
-export const TRANSPORT_IDS: readonly TransportId[] = ["wecom", "weixin", "feishu", "slack"];
-export const isTransportId = (s: unknown): s is TransportId => typeof s === "string" && (TRANSPORT_IDS as readonly string[]).includes(s);
 
 // ── 能力声明 ────────────────────────────────────────────────────────────────
 

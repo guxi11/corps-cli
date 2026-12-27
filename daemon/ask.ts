@@ -13,7 +13,6 @@ import { json, readBody } from "./http.js";
 import { reachable } from "./reach.js";
 import { unclaimedRefusal } from "./outbound.js";
 import { createPending, resolvePending } from "./pending.js";
-import { cardActionOf, type Frame } from "./transport/wecom/index.js";
 
 const stripPrefix = (s: string): string => {
   const i = s.indexOf(":");
@@ -146,11 +145,3 @@ export const makeAskActionHandler = ({ cards, log, cfg }: { cards: CardPort; log
   };
 };
 
-/** 过渡期的接线: 从 WSClient 的 `event.template_card_event` 取点击 (适配器 cardActionOf 同时认 event_key 的两处嵌套位置) 交给 makeAskActionHandler。 */
-export const installAskEventListener = (client: WSClient, log: Logger, cfg: Config, cards?: CardPort): void => {
-  const act = makeAskActionHandler({ cards: cards ?? resolveCardPort({ client, log, cfg }), log, cfg });
-  (client as unknown as { on: (ev: string, fn: (frame: Frame) => void) => void }).on("event.template_card_event", (frame) => {
-    const a = cardActionOf(frame);
-    if (a) void act(a).catch((e: unknown) => log.warn({ err: (e as Error).message }, "ask action handler failed"));
-  });
-};

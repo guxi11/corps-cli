@@ -21,7 +21,6 @@ import type { LiveLine } from "./turn-digest.js";
 import { blockerOf, buildDutyTree, type Blocker, type DutyTree, type HolderState } from "./duty-tree.js";
 
 export type BoardColumn = "open" | "overdue" | "done" | "dropped" | "stale";
-export const BOARD_COLUMNS: readonly BoardColumn[] = ["overdue", "open", "done", "dropped", "stale"];
 
 export interface BoardCard {
   key: string;

@@ -1017,8 +1017,6 @@ export const unreadFor = (s: RoomState, who: Who, triggers: readonly string[] = 
   }
   return { rows: picked, more: eligible.length - picked.length, to: s.seq };
 };
-/** 被拉者入座时能读到多少旧话: none | 最近 N 条 | from:<msgId> | all (缺省)。 */
-export type HistoryArg = "none" | "all" | number | `from:${string}`;
 
 /** 入座时的初始 seen 游标 (null = 不写, 保持 0 = 全部可读); 输入不合法 → {error}。纯函数。
  *  seen 只往前推, 所以新成员 (从 0 起) 写这条 seen 就等于「只看游标之后」。 */
