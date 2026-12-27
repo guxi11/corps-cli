@@ -235,10 +235,14 @@ export interface MirrorBridge {
    *  asleep-not-dead contract as `reapOverflow`). Same exemptions: `skip`
    *  vetoes (task owners, pending approvals), a window a human is watching, a
    *  pane mid-spawn or with an injection queued, and a busy pane (spinner
-   *  footer). `idleMs <= 0` = off. Orphans are `reapOverflow`'s job. */
+   *  footer). `idleMs <= 0` = off. Orphans are `reapOverflow`'s job.
+   *  `waiting` (`wrc.mirror.idleReapWaitingMin`): targets that only hold duties
+   *  they dispatched themselves (see `waitingOnlyUids`) use the shorter `ms`
+   *  instead; with `idleMs <= 0` only those targets are candidates. */
   reapIdle: (
     idleMs: number,
     skip?: (target: string, sessionId: string) => string | undefined,
+    waiting?: { ms: number; targets: ReadonlySet<string> },
   ) => Promise<{ reaped: string[]; skipped: Record<string, string> }>;
   reapOverflow: (
     max: number,

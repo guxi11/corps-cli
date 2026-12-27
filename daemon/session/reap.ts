@@ -1,7 +1,7 @@
 import { sleep } from "../../shared/std.js";
 import { activeBackends } from "../../shared/cli-backends.js";
 import { isOurTmuxSession } from "../../shared/tmux-session.js";
-import { idleSkipReason, lastActiveOf, paneBornAt } from "../idle-reap.js";
+import { idleSkipReason, idleThresholdMs, lastActiveOf, paneBornAt } from "../idle-reap.js";
 import { runTmux } from "../spawn-tmux.js";
 import { liveSessionPids } from "../corps-session.js";
 import { psSnap } from "./pane-io.js";
@@ -25,11 +25,11 @@ export const createReaper = (table: SessionTable, deps: ReaperDeps) => {
   const { cfg, log } = deps;
   const { byTarget } = table;
   const { seenAt, transcriptActiveAt, spawningPanes, detach, paneSnapshot, putDownPane, allTargets, paneOf } = deps;
-  const reapIdle: MirrorBridge["reapIdle"] = async (idleMs, skip) => {
+  const reapIdle: MirrorBridge["reapIdle"] = async (idleMs, skip, waiting) => {
     const now = Date.now();
     const reaped: string[] = [];
     const skipped: Record<string, string> = {};
-    if (idleMs <= 0) return { reaped, skipped };
+    if (idleMs <= 0 && !((waiting?.ms ?? 0) > 0 && waiting?.targets.size)) return { reaped, skipped };
     const snap = await paneSnapshot();
     if (!snap) return { reaped, skipped };
     // pane 里 shell 的年龄 = 这个 pane 被本进程 (或更早) spawn / respawn 出来的时刻。resume
@@ -43,19 +43,22 @@ export const createReaper = (table: SessionTable, deps: ReaperDeps) => {
       const a = byTarget.get(target);
       const sessionId = a?.sessionId || deps.store.get(target)?.sessionId || "";
       const lastActiveAt = lastActiveOf({ seenAt: seenAt.get(target), transcriptAt: transcriptActiveAt(target), paneBornAt: bornAtOf.get(pane) });
+      // 「只在等别人」的成员走更短的阈值; 关着普通档时其余成员阈值为 0 = 不是候选, 不进 skipped (免得每轮刷一屏 disabled)。
+      const limitMs = idleThresholdMs(idleMs, waiting?.ms ?? 0, !!waiting?.targets.has(target));
+      if (limitMs <= 0) continue;
       const why = idleSkipReason({
         lastActiveAt,
         watched: !!snap.watchedBy.get(pane),
         inFlight: spawningPanes.has(pane) || (!!sessionId && queues.has(sessionId)),
         veto: skip?.(target, sessionId),
-      }, now, idleMs);
+      }, now, limitMs);
       if (why) { if (why !== "recent") skipped[target] = why; continue; }
       const down = await putDownPane(pane, snap.watchedBy);
       if (down) { skipped[target] = down; continue; }
       if (a) detach(a, "idle reap");
       // 不碰 store —— 绑定 / 身份留着, 下一条 inbound 走 dead-pane `--resume` 复活。
       reaped.push(target);
-      log.info({ target, sessionId, pane, idleMin: Math.round((now - lastActiveAt) / 60_000), thresholdMin: Math.round(idleMs / 60_000) }, "mirror idle reap — pane killed, binding kept");
+      log.info({ target, sessionId, pane, idleMin: Math.round((now - lastActiveAt) / 60_000), thresholdMin: Math.round(limitMs / 60_000), waitingOnly: !!waiting?.targets.has(target) }, "mirror idle reap — pane killed, binding kept");
     }
     return { reaped, skipped };
   };

@@ -43,6 +43,7 @@ import { channelNewPost, createSelfPostLog, newPostSeatOps, newPostTopicOfRef } 
 import { createChannelTitles } from "./channel-title.js";
 import { bindChannelTitles, channelNameOf, channelNameOfBase, channelOf, channelRefOf, knownChannels, learnChannel, markChannelPostGhost, postRefOf, postsOfChannel, threadRefOf, topicRoomOf, topicRoomsOf } from "./channel-posts.js";
 import { POST_NAME_SYS, postNameDue, postNameTriggerText } from "./channel-post-name.js";
+import { waitingOnlyUids } from "./idle-reap.js";
 import { healGhostRoom } from "./ghost-room.js";
 import { channelBaseOf, foreignThreadRoomId, isForeignId, isTopicRoomId, parseForeignThreadId, parseThreadRoomId, parseTopicRoomId, parseTopicRoomIdWith, topicOfChannelBase, topicRoomLabel } from "../shared/topic-room.js";
 import { channelKeyOf, channelMonitorLeaveOps, channelMonitorWanted, channelGuideJoinOps, hostJoinOps, planChannelGuideTurn, topicRoomBirthOps, type ChannelGuideTurn } from "./channel-onboarding.js";
@@ -473,6 +474,7 @@ const main = async (): Promise<void> => {
   // room 接线 (wiring A/B): mirror 块里建好后回填 —— 入站包装在更外层, 只能这样拿到。
   let roomHub: RoomHub | undefined;
   let roomStateOf: ((id: string) => RoomState | undefined) | undefined;
+  let roomIdsOf: (() => string[]) | undefined;
   let rememberBubble: ((msgid: string, frame: unknown, expires: number) => void) | undefined;
   /** 落行后给人话挂一张持句柄的占位卡 (room 块里回填; 见 heldWindowOf)。 */
   let hangBubble: ((a: { msgid: string; room: string; row: string; handle: ReplyHandle; principal: string; expires: number }) => void) | undefined;
@@ -3686,6 +3688,7 @@ const main = async (): Promise<void> => {
     // 回填外层引用 (入站包装在 mirror 块之外)。
     roomHub = hub;
     roomStateOf = roomState;
+    roomIdsOf = roomStore.ids;
     rememberBubble = rememberBubbleFrame;
     hangBubble = (a) => bubbles.hang(a.msgid, a.room, a.row, a.handle, withTagHeader(a.principal, "⏳ 处理中…"), a.expires);
     ensureRoom = ensureBoundRoom;
@@ -5804,6 +5807,25 @@ const main = async (): Promise<void> => {
     });
   };
   setInterval(idleSweep, IDLE_SWEEP_MS).unref();
+
+  // 「只在等别人」的更短一档 — wrc.mirror.idleReapWaitingMin (默认 5, 0=关, 热生效): 名下只剩自己派出去的未关账
+  // (waitingOnlyUids), 没有要自己动手的账 / 定时任务 / 审批 / 待投唤醒 (reapVeto) 的成员, 空闲这么久就收 pane。
+  // 独立于 idleReapMin (它可以是 0): idleMs 传 0 = 只有 waiting 名单里的 target 是候选。每 60 秒扫, 没收到人不打日志。
+  const WAITING_SWEEP_MS = 60_000;
+  const waitingSweep = (): void => {
+    const min = cfg.wrc.mirror.idleReapWaitingMin;
+    if (min <= 0) return;
+    serialReap("idle reap (waiting) sweep", async () => {
+      const states: RoomState[] = [];
+      for (const id of roomIdsOf?.() ?? []) { try { const st = roomStateOf?.(id); if (st) states.push(st); } catch { /* 坏 room 跳过 */ } }
+      const uids = waitingOnlyUids(states, buildClosedDone(states));
+      const targets = new Set([...uids].map((u) => wizardStore()?.byUid(u)?.target).filter((t): t is string => !!t));
+      if (!targets.size) return;
+      const r = await bridge.reapIdle(0, reapVeto(), { ms: min * 60_000, targets });
+      if (r.reaped.length) log.info({ reaped: r.reaped.length, targets: r.reaped, waitingMin: min }, "idle reap (waiting) sweep");
+    });
+  };
+  setInterval(waitingSweep, WAITING_SWEEP_MS).unref();
 
   // 暖 shell: 默认 workspace 先养一条空壳, 开机后第一次 spawn 就能直接领 (省掉整段 rc)。
   // 延后到启动那一波过去: 活着几十个会话时 boot 正在恢复一大片 pane, 一条空壳不必去抢
