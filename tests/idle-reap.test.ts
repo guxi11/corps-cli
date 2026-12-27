@@ -53,7 +53,8 @@ assert.ok(reaper.includes("queues.has(sessionId)") && reaper.includes("spawningP
 assert.ok(!reaper.includes("store.drop") && !reaper.includes("downPane("), "只收 pane, 不动绑定");
 const putDown = statusSrc.slice(statusSrc.indexOf("const putDownPane = async"), statusSrc.indexOf("const putDownPane = async") + 800);
 assert.ok(putDown.includes("paneIsBusy("), "putDownPane 截屏判忙");
-assert.ok(/const onItem = \(a: AttachState, item: RenderItem\): void => \{\s*touch\(a\.target\);/.test(src), "tail 每条条目 (含 turn_end) 都刷新活动时钟");
+const briefSrc = readFileSync(new URL("../daemon/session/presenter/brief.ts", import.meta.url), "utf8"); // onItem 随步 4a 搬进 brief.ts
+assert.ok(/const onItem = \(a: AttachState, item: RenderItem\): void => \{\s*touch\(a\.target\);/.test(briefSrc), "tail 每条条目 (含 turn_end) 都刷新活动时钟");
 assert.equal((src.match(/touch\((?:a\.)?target\);\s*rememberInject\(/g) ?? []).length, 2, "两条注入路径落 pane 前刷新活动时钟");
 
 // ── ⑤ 源码钉: index 接线现读配置 ──

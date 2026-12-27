@@ -3,70 +3,73 @@
 // 防重复终稿 / 记 turn store (rolepage 的正文) / 推进收口标记。
 // 严格群的 speech / topOnly 出站门随 strict-gate 一起退役, 不再有「按群开/关终句投递」这回事。
 //
-// 断言方式: 从生产源码里抽出 concludeBriefTurn 的真实闭包 (宅内既定的闭包抽取模式), 用会记录/
-// 报错的发送原语跑 50 轮 —— 有任何出站路径都会被抓到; 同时确认收口记录照常推进。
+// 断言方式 (步骤 4a 起): 对 daemon/session/presenter/brief.ts 导出的真 concludeBriefTurn 行为断言, 不再切源码。
+// 工厂的出站口子 (sendStandalone / sendRaw / enqueueStandalone / sendStandaloneNow / finalizeStream / openStream / transportOf …)
+// 换成会记账的替身 —— 有任何出站路径都会被抓到; 收口记录经真 detail store 观察 (别的仍开着的 turn 被扫掉 = 记了收口)。
+// 运行: npx tsx tests/strict-outbound.test.ts
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import ts from "typescript";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import pino from "pino";
+import { ConfigSchema } from "../shared/config.js";
 
-const source = readFileSync("daemon/mirror-bridge.ts", "utf8");
-const transpile = (s: string): string => ts.transpileModule(s, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-}).outputText;
-const closure = (begin: string, end: string): string => {
-  const start = source.indexOf(begin);
-  const stop = source.indexOf(end, start);
-  assert.ok(start >= 0 && stop > start, "missing closure " + begin.slice(0, 40));
-  return source.slice(start, stop);
-};
-const block = closure("  /** 终句落地 (契约 §5 F-1: 终句零语义)", "  /** 收口一个 turn");
+const { initDetailPersistence, recordTurnStart, getDetail } = await import("../daemon/detail.js");
+const { createBriefPresenter } = await import("../daemon/session/presenter/brief.js");
+const { NO_IDENTITY } = await import("../daemon/session/types.js");
+const approvalFlows = await import("../daemon/approval.js");
 
-// 任何发送原语被调用都记账; 闭包里若引用别的名字会直接 ReferenceError (同样算红)。
+initDetailPersistence(mkdtempSync(join(tmpdir(), "strict-outbound-")));
+
+// 任何出站口子被调用都记账。
 const sent: string[] = [];
-const client = {
-  replyStream: async (...a: unknown[]) => { sent.push("stream " + String(a[2])); return undefined; },
-  replyStreamWithCard: async (...a: unknown[]) => { sent.push("stream:card " + String(a[2])); return undefined; },
-  sendMessage: async (_c: string, body: { markdown: { content: string } }) => { sent.push("message " + body.markdown.content); return {}; },
-};
-const append = (...a: unknown[]): void => { sent.push("hub.append " + String(a[1])); };
-const notify = (...a: unknown[]): void => { sent.push("notify " + String(a[0])); };
-const sendStandalone = (...a: unknown[]): void => { sent.push("sendStandalone " + String(a[1])); };
+const spy = (name: string) => (...a: unknown[]): never => { sent.push(`${name} ${String(a[1] ?? a[0])}`); return undefined as never; };
+const noop = (): undefined => undefined;
+const cfg = ConfigSchema.parse({ bot: { botId: "aibTEST", secret: "s" }, wrc: { allowFrom: ["user:tester"], mirror: { brief: true } } });
+const { concludeBriefTurn } = createBriefPresenter({
+  cfg, log: pino({ level: "silent" }), identity: NO_IDENTITY, approvalFlows,
+  inject: spy("inject") as never, transportOf: spy("transportOf") as never, cards: { send: spy("cards.send") } as never,
+  placeholderWindowOf: () => 0, touch: noop, STILL_WORKING: "", newTurnId: () => "t-new",
+  scheduleFlush: spy("scheduleFlush"), finalizeStream: spy("finalizeStream") as never, openStream: spy("openStream") as never,
+  chatTurnUrl: () => undefined, withLinkedTag: (_a, c) => c, sendStandalone: spy("sendStandalone"), sendRaw: spy("sendRaw"),
+  enqueueStandalone: spy("enqueueStandalone"), recordToolEntry: spy("recordToolEntry"), sendStandaloneNow: spy("sendStandaloneNow"),
+  handleDeferredItem: spy("handleDeferredItem"), tmuxPaneAlive: async () => true, idleVerdict: () => undefined,
+} as never);
+const conclude = concludeBriefTurn as (a: Record<string, unknown>, body: string) => void;
 
-const closedTurns: string[] = [];
-const concludeBriefTurn = new Function(
-  "isDuplicateConclusion", "recordCloseOpenTurns", "clearCot", "log", "client", "append", "notify", "sendStandalone",
-  transpile(block + "\nreturn concludeBriefTurn;"),
-)(
-  () => false,
-  (x: { exceptIds?: string[] }) => { closedTurns.push(String(x.exceptIds?.[0])); },
-  () => undefined,
-  pino({ level: "silent" }),
-  client, append, notify, sendStandalone,
-) as (a: Record<string, unknown>, body: string) => void;
-
+const TARGET = "chat:wrStrict#w1";
 // 50 轮对话边界收口: 每轮都有正文, 不能有重复终稿抑制干扰
 for (let i = 0; i < 50; i++) {
+  // 一条漏收的旧 turn + 当前 turn: 收口会扫掉旧的 (= 记了收口), 当前 turn 本身不动
+  recordTurnStart({ id: `stale${i}`, target: TARGET, sessionId: "s1" });
+  recordTurnStart({ id: `t${i}`, target: TARGET, sessionId: "s1" });
   const a: Record<string, unknown> = {
-    sessionId: "s1", target: "chat:wrStrict#w1", briefTurnId: "t" + i, briefConcluded: false,
+    sessionId: "s1", target: TARGET, briefTurnId: `t${i}`, briefConcluded: false,
     queryEpoch: 0, activeEventId: undefined, briefBubble: { done: true },
   };
-  concludeBriefTurn(a, "RESULT: 终句 " + i);
+  conclude(a, "RESULT: 终句 " + i);
   assert.equal(a.briefConcluded, true, "收口标记推进 (第 " + i + " 轮)");
   assert.equal(a.lastConcludedBody, "RESULT: 终句 " + i, "终稿正文留在本轮状态里 (rolepage 用)");
+  assert.equal((getDetail(`stale${i}`) as { closed?: boolean }).closed, true, "每轮都记收口 (turn store), 一条不漏 (第 " + i + " 轮)");
+  assert.equal((getDetail(`t${i}`) as { closed?: boolean }).closed, false, "当前 turn 本身留给 closeBriefTurn 收");
 }
 assert.equal(sent.length, 0, "50 轮终句零出站 (实际: " + JSON.stringify(sent.slice(0, 3)) + ")");
-assert.equal(closedTurns.length, 50, "每轮都记收口 (turn store), 一条不漏");
 
 // 空正文 / 已收口 / 没有 briefTurnId: 什么都不做 (不出站, 也不覆盖终稿)
 {
-  const a = { sessionId: "s1", target: "chat:wrStrict#w1", briefTurnId: "t0", briefConcluded: true, queryEpoch: 0 };
-  const before = closedTurns.length;
-  concludeBriefTurn(a, "RESULT: 第二次");
-  assert.equal(closedTurns.length, before, "已收口的 turn 不再记一次");
-  const b = { sessionId: "s1", target: "chat:wrStrict#w1", briefTurnId: undefined as string | undefined, briefConcluded: false, queryEpoch: 0 };
-  concludeBriefTurn(b, "RESULT: 无 turn");
-  assert.equal(sent.length, 0, "无 turn 的终句照样零出站");
+  recordTurnStart({ id: "stale-x", target: TARGET, sessionId: "s1" });
+  const done = { sessionId: "s1", target: TARGET, briefTurnId: "t0", briefConcluded: true, queryEpoch: 0 } as Record<string, unknown>;
+  conclude(done, "RESULT: 第二次");
+  assert.equal((getDetail("stale-x") as { closed?: boolean }).closed, false, "已收口的 turn 不再记一次");
+  assert.equal(done.lastConcludedBody, undefined, "已收口不覆盖终稿");
+  const none = { sessionId: "s1", target: TARGET, briefTurnId: undefined, briefConcluded: false, queryEpoch: 0 } as Record<string, unknown>;
+  conclude(none, "RESULT: 无 turn");
+  assert.equal(none.briefConcluded, false);
+  const blank = { sessionId: "s1", target: TARGET, briefTurnId: "t1", briefConcluded: false, queryEpoch: 0 } as Record<string, unknown>;
+  conclude(blank, "   ");
+  assert.equal(blank.briefConcluded, false, "空正文什么都不做");
+  assert.equal(sent.length, 0, "无 turn / 空正文的终句照样零出站");
 }
 
 console.log("strict-outbound: 50 轮终句零出站 / 收口记录照常 (终句零语义)");
+process.exit(0);
