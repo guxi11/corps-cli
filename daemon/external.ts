@@ -1,5 +1,5 @@
 // 外部 agent (CoC) 的接入面: 路由 + 口令文件 + 请求索引 + 审计。
-// 纯判定全在 shared/external.ts; 这里只做 IO 与接线。设计见 docs/evolve/external-gateway.md。
+// 纯判定全在 shared/external.ts; 这里只做 IO 与接线。设计见 docs/design/external-gateway.md。
 //
 // 每个调用方一间 adhoc room (gateway 以 DAEMON 身份开, 接待 wizard invite 进来 = host),
 // 请求 = 一条 ask 行; 状态永远从房间账本现算, 索引只记房间 / 撤过 / 送达过。

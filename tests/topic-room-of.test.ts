@@ -1,4 +1,4 @@
-// 频道改造 P1 (docs/evolve/channel-topic-rooms.md): 每个帖子一个 topic room。
+// 频道改造 P1 (docs/design/channel-topic-rooms.md): 每个帖子一个 topic room。
 //   ① topic room id 的拼 / 拆 (shared/topic-room.ts), postRefOf / channelOf / channelRefOf 从 id 直接认频道;
 //   ② topicRoomOf 的解析顺序 (§3.1): 存量帖子源 bind → 已诞生的旧 chat:<opk> 帖子 room → 旧配对表反查 → 新口径;
 //   ③ 入站四路 (topic_event / topic_reply_event / topic_at_bot 兜底) 都落 topicRoomOf, 存档频道 room 不再收入站;

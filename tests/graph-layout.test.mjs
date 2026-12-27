@@ -193,7 +193,7 @@ for (const [label, panel] of [["桌面", { w: 575, h: 690 }], ["手机", { w: 39
   assert.equal(L.roomHasRole(null, is("human:alice")), false, "room 不存在 → 无关联");
 }
 
-// 频道框 (docs/evolve/channel-topic-rooms.md §P2): 一个频道一个框, 框内含它名下的 room 节点 (topic room / 旧帖子 room / 存档频道 room 都算),
+// 频道框 (docs/design/channel-topic-rooms.md §P2): 一个频道一个框, 框内含它名下的 room 节点 (topic room / 旧帖子 room / 存档频道 room 都算),
 // 只为窗口内真有 room 的频道出框 (空频道整框不出), 框外的节点 (人 / 别的 room / 别的框) 不压进框里, 框内 room 互不重叠, 不再有指向「频道 room」的弱连线。
 for (const [label, panel] of [["桌面", { w: 575, h: 690 }], ["手机", { w: 390, h: 640 }]]) {
   const world = demoChannelWorld();

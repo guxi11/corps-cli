@@ -1,4 +1,4 @@
-// rolepage 统计视图的纯核心 (设计: docs/evolve/rolepage-stats-view.md)。
+// rolepage 统计视图的纯核心 (设计: docs/design/rolepage-stats-view.md)。
 // 事件行 → 5 分钟桶 (可相加的直方图, 不存分位数) → 任意窗口的视图。IO 在 shared/stats-store.ts。
 // 约定: 时间一律 epoch ms; 事件日志按 UTC 日分文件; 直方图对数分箱, 所以任意两个桶可以无损相加。
 

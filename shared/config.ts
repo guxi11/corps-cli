@@ -284,7 +284,7 @@ const Danger = z.object({
 
 // skip_all 下「仍然发卡」的命令清单默认值。每条 ≤ 120 字符的 JSON 形态: /config/get 渲染数组项时
 // 在 120 处截断, lisct 的 push 门 (lisct-remote bin/pretool-guard.mjs, `KEEPCARD_FORCE_PATTERN`) 要读回
-// 整条逐字比对 —— 改这里的第一条, 那边的常量与 docs/审批配置.md 同步改, 否则门读不到就 fail closed (deny)。
+// 整条逐字比对 —— 改这里的第一条, 那边的常量与 docs/guides/approval-config.md 同步改, 否则门读不到就 fail closed (deny)。
 // 口径与 danger.ts 内置「git 强推 / git 删远程分支」同类, 只是写短了 (不展开 git 全局选项): 宁可多发一张卡。
 export const KEEP_CARD_FORCE_PUSH = String.raw`\bgit\b[^\n;&|)]*\bpush\b[^\n;&|)]*\s(?:--force|-[a-zA-Z]*f[a-zA-Z]*(?=\s|$)|["']?\+\S)`;
 export const KEEP_CARD_DELETE_REMOTE = String.raw`\bgit\b[^\n;&|)]*\bpush\b[^\n;&|)]*\s(?:--delete|-d)\b`;
@@ -445,7 +445,7 @@ const Transports = z.object({
     }),
 });
 
-// 首次授权的一次性暗号 (daemon/claim.ts, 契约见 docs/claim.md): 每个接入层实例各一条, 键 = instanceKey
+// 首次授权的一次性暗号 (daemon/claim.ts, 契约见 docs/guides/claim.md): 每个接入层实例各一条, 键 = instanceKey
 // (`wecom` / `weixin` / `feishu` / `slack` / `feishu#sales` / `wecom#b2`)。整节 gate hidden: 暗号就是准入, 不许模型改。
 const CLAIM_KINDS = ["wecom", "weixin", "feishu", "slack"];
 const Claim = z.object({
@@ -511,7 +511,7 @@ const Models = z.object({
   }).default({}).describe("各 backend 独立的五档模型配置; 按 wrc.defaultCli 取值"),
 });
 
-// 外部 agent (CoC) 接入 (docs/evolve/external-gateway.md): 每个调用方一个名字 + 一个接待 wizard。
+// 外部 agent (CoC) 接入 (docs/design/external-gateway.md): 每个调用方一个名字 + 一个接待 wizard。
 // 口令不在这里 (在 <corps home>/external/<名字>.token, 0600), 配置只决定谁能进、进多少; 登记免审批 (首连凭 daemon 口令自动登记, 见 external-gateway.md 第 4 步)。
 const ExternalPrincipal = z.object({
   name: z.string().regex(/^[\w.-]+$/, "只许字母数字 _ - .").describe("调用方名字 (账本里的作者 = ext:<名字>, 也是口令文件名)"),
@@ -578,9 +578,9 @@ export const ConfigSchema = z.object({
     binding: z.object({
       simMin: z.number().min(0).max(1).default(0.3).describe("room_bind dry-run 的证据阈值: 入站正文与候选 room 近期行正文的 trigram 重叠率 (0-1) 达到它才算「正文相关」"),
       busyWindowMin: z.number().min(0).default(1440).describe("room_bind dry-run 的活跃窗 (分钟): 候选 room 在这段时间内没有任何行、且没有未结 duty = 死 room (veto); 同 asker 的「近期」也按它; 0 = 不看活跃度"),
-    }).passthrough().default({}).describe("群源 ↔ room 多对一绑定 (docs/room/multi-source-binding.md §5.2); 旧键 decideTimeoutMin 已删 (频道帖子每帖一个 room, 没有首触判定) —— 忽略, boot 时 warn, 不拒启动"),
+    }).passthrough().default({}).describe("群源 ↔ room 多对一绑定 (docs/design/room/multi-source-binding.md §5.2); 旧键 decideTimeoutMin 已删 (频道帖子每帖一个 room, 没有首触判定) —— 忽略, boot 时 warn, 不拒启动"),
     archive: z.object({
-      idleDays: z.number().min(0).default(30).describe("冷 room 归档 (docs/room/contract.md §1a): 未绑定 (dm: / adhoc:)、没有开着的 duty、成员都没有未读、且这么多天没写的 room, 整份账本 gzip 挪进 <stateDir>/rooms-archive/ 并记索引, 不再被 boot 载入 / 唤醒泵扫描; 按 id 访问时透明恢复。绑定 room 一律不归档。0 = 关"),
+      idleDays: z.number().min(0).default(30).describe("冷 room 归档 (docs/design/room/contract.md §1a): 未绑定 (dm: / adhoc:)、没有开着的 duty、成员都没有未读、且这么多天没写的 room, 整份账本 gzip 挪进 <stateDir>/rooms-archive/ 并记索引, 不再被 boot 载入 / 唤醒泵扫描; 按 id 访问时透明恢复。绑定 room 一律不归档。0 = 关"),
       perScan: z.number().int().min(1).max(200).default(20).describe("每轮扫描最多归档几个 room (逐个异步, 不堵事件循环)"),
       scanMin: z.number().int().min(1).default(10).describe("归档扫描的最小间隔 (分钟); 搭看门狗的节拍跑, boot 后第一轮也要等满这么久"),
     }).default({}).describe("冷 room 归档 (每次扫描现读)"),
@@ -600,7 +600,7 @@ export const ConfigSchema = z.object({
   sync: knob(Sync.default({ targets: [] }).describe("把 MCP / hook 注册写进各 CLI 的 settings.json; 改完跑 `corps sync` 才生效"), { gate: "card" }),
   weixin: Weixin.default({}).describe("微信 ClawBot 通道: 扫码绑定、收发节流"),
   transports: knob(Transports.default({}).describe("新增 IM 传输 (飞书 / Slack / 命名企微 bot) 的凭据与开关; 默认企微 bot / 微信仍用 bot / weixin"), { gate: "hidden" }),
-  claim: knob(Claim.default({}).describe("首次授权暗号: 每个接入层各一条一次性暗号 (docs/claim.md)"), { gate: "hidden" }),
+  claim: knob(Claim.default({}).describe("首次授权暗号: 每个接入层各一条一次性暗号 (docs/guides/claim.md)"), { gate: "hidden" }),
   external: knob(External.default({}).describe("外部 agent 接入 (CoC): 总开关 + 调用方与接待成员; 口令在 <corps home>/external/"), { gate: "card", apply: "hot" }),
   svr: Svr.default({}).describe("独立详情中转服务 (corps svr); svr 自己启动时读, 改完重启 svr 才生效"),
 });

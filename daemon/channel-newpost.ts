@@ -1,4 +1,4 @@
-// 频道开新帖 (docs/evolve/channel-topic-rooms.md §3.2 / §9-③): `chat_say({room:"chat:<topic_id>"})` ——
+// 频道开新帖 (docs/design/channel-topic-rooms.md §3.2 / §9-③): `chat_say({room:"chat:<topic_id>"})` ——
 // 频道自己没有 room, 它的 id 在这里只是个「开新帖」的虚地址。流程: send_post → 回包里的 post_id →
 // 开 `topic:<T>/<post_id>` → 这条话记进新 room (**不再 mirror**: send_post 本身就是外发)。
 //

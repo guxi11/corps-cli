@@ -86,7 +86,7 @@ const unionOf = (a: readonly string[], b: readonly string[]): string[] => [...ne
 export type Action = "added" | "updated" | "unchanged" | "skipped";
 export interface Outcome { label: string; action: Action; note?: string }
 
-/** 一个需要首次授权的端点实例 (名单里还没有人): 暗号按实例各一条 (docs/claim.md), 只在该实例的单聊里认。 */
+/** 一个需要首次授权的端点实例 (名单里还没有人): 暗号按实例各一条 (docs/guides/claim.md), 只在该实例的单聊里认。 */
 export interface ClaimTarget {
   /** 展示用标签: `wecom` / `feishu` / `feishu@sales`。 */
   label: string;
@@ -217,7 +217,7 @@ const claimTargetOf = (label: string): ClaimTarget => {
   return { label, key: instanceKey(kind!, account ?? DEFAULT_ACCOUNT), transport: kind as ClaimTarget["transport"], ...(account ? { account } : {}) };
 };
 
-/** 首次准入 (见 docs/claim.md): 每个端点实例各一条一次性暗号, 只在该实例的单聊里认 (A 实例的暗号对 B 无效); 默认不再有「第一个来的自动成为管理员」。
+/** 首次准入 (见 docs/guides/claim.md): 每个端点实例各一条一次性暗号, 只在该实例的单聊里认 (A 实例的暗号对 B 无效); 默认不再有「第一个来的自动成为管理员」。
  *  逐实例看: 名单里已有人的不用认领; 没人的要发暗号 —— 由 init 现生成并武装, 或 daemon 首次启动随机生成写进 secrets.json (claim.phrases.<实例键>)。 */
 const admissionOf = (after: Obj, labels: string[]): Admission => {
   const speaking = labels.filter((l) => l !== "weixin");

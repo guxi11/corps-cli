@@ -6,7 +6,7 @@
 //   没匹配 → ""; 外层名在白名单 → ""; 代码执行外壳 → 下钻脚本 (exec-surface) 每一项调用
 //   都必须是本 face 的白名单; 其余 → face.refuse(action)。
 // **新增受限会话只注册 face, 不要另写只看外层工具名的拒绝逻辑** (tests/tool-face.test.ts
-// 会替每个 face 自动跑同一组断言; 见 docs/dev-guide.md「受限会话的工具面」)。
+// 会替每个 face 自动跑同一组断言; 见 docs/dev/dev-guide.md「受限会话的工具面」)。
 import type { WizardRecord } from "./wizard.js";
 import { MONITOR_TOOLS } from "./wizard.js";
 import { GUIDE_TOOLS, isGuideManifestation } from "./onboarding.js";

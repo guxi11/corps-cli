@@ -3,7 +3,7 @@
 //   feishu:user:<open_id>               单聊        → { kind: "direct", chat: <open_id> }  (发单聊直接按 open_id 投, 不需要 p2p 的 chat_id)
 //   feishu:thread:<chat_id>/<root_msg>  话题 / 线程  → { kind: "thread", container: chat_id, root: 根消息 id }
 // 人的 id 一律 `feishu:<open_id>`。
-// 多账号 (docs/evolve/multi-account-transport.md): 命名账号把前缀换成 `feishu@<account>:` (其余形状不变), 前缀只经
+// 多账号 (docs/design/multi-account-transport.md): 命名账号把前缀换成 `feishu@<account>:` (其余形状不变), 前缀只经
 // shared/account-ns.ts 读写。makeAddr(account) 产出该账号的一组函数; 文件末尾的具名导出 = 默认账号, 与老版本一字不变。
 import { DEFAULT_ACCOUNT, nsPrefix, parseNs } from "../../../shared/account-ns.js";
 import type { Addr } from "../../../shared/transport.js";

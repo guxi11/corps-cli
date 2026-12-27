@@ -1,6 +1,6 @@
 // 源 ↔ room 绑定 (multi-source-binding P3): 工具面的硬门与权限 (planBind / planUnbind)、
 // 以及 bind/unbind 走账本后的索引与 lazy 回落。
-// 2026-11-27 (docs/evolve/channel-topic-rooms.md): 频道帖子每帖一个 topic room, 帖子源不能再 bind (400);
+// 2026-11-27 (docs/design/channel-topic-rooms.md): 频道帖子每帖一个 topic room, 帖子源不能再 bind (400);
 // 存量的帖子源 bind op 照读 (索引 / unbind 仍有效)。
 // 删除说明: 首触兜底扫描 (pendingFirstTouches)、boot 频道成员补拉 (planChannelBackfill)、room_fork 判定
 // (planFork) 随首触接待一起删除, 对应的 ④ ⑤ ⑧ 段不再存在; ① 的正常路径改用群源。

@@ -234,7 +234,7 @@ const main = async (): Promise<void> => {
       staleKeys.filter((k) => k in (p as object)).map((k) => base + "." + k));
     if (stale.length) console.warn("[corps] 配置里还有已废弃的 chatPolicy 旧键 (room 模型已移除, 忽略): " + stale.join(", "));
   }
-  // 频道改造 (docs/evolve/channel-topic-rooms.md): rooms.binding.decideTimeoutMin 已随首触接待删除 —— 同样忽略不拒启动, warn 一次。
+  // 频道改造 (docs/design/channel-topic-rooms.md): rooms.binding.decideTimeoutMin 已随首触接待删除 —— 同样忽略不拒启动, warn 一次。
   if ("decideTimeoutMin" in ((cfg.rooms?.binding ?? {}) as object))
     console.warn("[corps] 配置里还有已废弃的 rooms.binding.decideTimeoutMin (频道帖子每帖一个 room, 没有首触判定, 忽略)");
   const log = makeLogger({
@@ -250,7 +250,7 @@ const main = async (): Promise<void> => {
   // 记忆整理者的执行体, 同样只有 mirror 模式给得出 —— 赋值见 scheduledTaskInject 旁边。
   let stopPlanReminders = (): void => {};
   // 频道入站的两条接线 (room 块在下面才立起来, 先留引用): 人话落 room / (频道, 帖子, opk?) → 落哪个 topic room
-  // (docs/evolve/channel-topic-rooms.md §3.1)。频道自己没有 room, 「首次见到」只记已知频道名单 (channel.ts)。
+  // (docs/design/channel-topic-rooms.md §3.1)。频道自己没有 room, 「首次见到」只记已知频道名单 (channel.ts)。
   let channelIngest: ((e: ChannelHuman) => void) | undefined;
   let channelRoomFor: ((topicId: string, postId: string, opk?: string) => string) | undefined;
   /** 频道帖子新内容落账后请领主总结短名 (room 块里回填; 见 channel-post-name.ts)。 */
@@ -512,7 +512,7 @@ const main = async (): Promise<void> => {
   // 重开的空档里 resume 回旧 sid。
   // 宪章守卫 (见「改配置会不会动到宪章」): 要等下面宪章渲染那一块立起来才有; 之前 (启动时那次自动补名) 只写不比对。
   let guardCharter: CharterGuard = (write) => ({ r: write(), note: Promise.resolve("") });
-  // 首次授权暗号 (docs/claim.md): 每个接入层实例各一条; 名单为空又没配暗号的实例 (企微 / 飞书 / Slack / 命名账号) 此刻各生成一条, 只在 secrets.json 与这行启动日志里出现一次。
+  // 首次授权暗号 (docs/guides/claim.md): 每个接入层实例各一条; 名单为空又没配暗号的实例 (企微 / 飞书 / Slack / 命名账号) 此刻各生成一条, 只在 secrets.json 与这行启动日志里出现一次。
   const claims = createClaimGuard(cfg);
   const claimLog = log.child({ mod: "claim" });
   const madeClaims = claims.ensurePhrases(registry.all().filter((t) => t.id !== "weixin").map((t) => ({ transport: t.id, ...(t.account ? { account: t.account } : {}) })));
@@ -1485,7 +1485,7 @@ const main = async (): Promise<void> => {
       }
       if (fixed) log.child({ mod: "wizard" }).info({ fixed }, "tier backfilled from model + tiers table");
     }
-    // ── room 账本 (docs/room/wiring.md A): hub 实例化 + /room/* HTTP ──────
+    // ── room 账本 (docs/archive/room/wiring.md A): hub 实例化 + /room/* HTTP ──────
     // room 是唯一的沟通对象: 人话 (inbound) 与 wizard 工具都 append 进同一份账本
     // (daemon/room-hub.ts), 唤醒按 seen 游标重算, 镜像按 §3a 一条规则。旧的路由 /
     // 事件表这一步还并行活着 (B/C 节再拆), 这里只把新面接上。
@@ -2828,7 +2828,7 @@ const main = async (): Promise<void> => {
         roomLog.info({ mb: Math.round(bytes / 1048576), rooms: roomStore.ids().length }, "rooms/ 总大小");
         if (bytes > 1_000_000_000) {
           roomLog.warn({ gb: (bytes / 1e9).toFixed(2) }, "rooms/ 超过 1G");
-          if (cfg.defaultChat.trim()) notifyChat(cfg.defaultChat, "[corps] room 账本目录已超过 1G (" + (bytes / 1e9).toFixed(2) + "G) — 保留策略见 docs/room/cutover.md「磁盘与保留期」");
+          if (cfg.defaultChat.trim()) notifyChat(cfg.defaultChat, "[corps] room 账本目录已超过 1G (" + (bytes / 1e9).toFixed(2) + "G) — 保留策略见 docs/archive/room/cutover.md「磁盘与保留期」");
         }
       } catch { /* 目录还没有 = 0 字节 */ }
     };
@@ -2897,7 +2897,7 @@ const main = async (): Promise<void> => {
       const channelKey = channelKeyOf(cfg, room);
       if (channelKey && !channelMonitorWanted(cfg, wizardStore(), channelKey)) return;
       if (!perceptronCandidates(st0).length) return;
-      // 粒度 (docs/evolve/channel-topic-rooms.md §4 / §9-① A): 频道帖子 room 共用**一个频道一个** perceptron
+      // 粒度 (docs/design/channel-topic-rooms.md §4 / §9-① A): 频道帖子 room 共用**一个频道一个** perceptron
       // (`chat:<topic_id>#monitor`, 入座该频道每个 topic room) —— 身份数与冷启动数不随帖子线性涨; 其余 room 仍各一个。
       // room_activate 按 re 的消息 id 定 room, 共用一个身份不串账。
       const target = keyOf(channelKey || baseOfKey(room), "monitor");
@@ -2917,7 +2917,7 @@ const main = async (): Promise<void> => {
         hub.write(room, [{ op: "join", at: Date.now(), room, who: { kind: "wizard", id: uid }, ord: st.nextOrd, via: "invite", by: DAEMON, role: "monitor" }]);
       roomLog.info({ target, room }, "perceptron: 建 room perceptron (懒建, 首次唤醒冷启动)");
     };
-    /** topic room 不存在就开一个 (docs/evolve/channel-topic-rooms.md §3.1): 频道已绑 host 身份就让它在
+    /** topic room 不存在就开一个 (docs/design/channel-topic-rooms.md §3.1): 频道已绑 host 身份就让它在
      *  **本 room** 的分身作 founder (只落记录, 不起 pane —— 首次唤醒由泵冷启动); 没绑 (引导期) 只开 room,
      *  人话交引导, 落定时补 host。已存在的 room 里没有 host 而频道已绑 → 顺手补座 (自愈), 幂等。 */
     const ensureTopicRoom = (room: string): void => {

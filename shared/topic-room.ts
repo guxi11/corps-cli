@@ -1,4 +1,4 @@
-// 频道帖子 room 的 id (docs/evolve/channel-topic-rooms.md §2.1): `topic:<topic_id>/<post_id>`。
+// 频道帖子 room 的 id (docs/design/channel-topic-rooms.md §2.1): `topic:<topic_id>/<post_id>`。
 //
 // 频道归属从 id 本身读得出 —— 读模型 / 出站 / 引导都不必再查 channel-posts 映射。纯字符串, 不碰盘、
 // 不 import daemon (shared/room.ts 的出站规划也要用)。topic_id / post_id 都是企微给的不透明 id, 不含

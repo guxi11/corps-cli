@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 外部 agent (CoC) 接入第 1 步的真 daemon 演练 (docs/evolve/external-gateway.md「真 daemon 演练」)。
+# 外部 agent (CoC) 接入第 1 步的真 daemon 演练 (docs/design/external-gateway.md「真 daemon 演练」)。
 #
 # 隔离: 临时 HOME + 临时 CORPS_CONFIG + 临时 stateDir (两个都改 —— 只改后者会读到真 secrets
 # 并踢掉生产企微连接), 假 bot 凭据 (WS 认证失败不影响控制面), 控制面 socket / 视图口都在临时目录。

@@ -1,4 +1,4 @@
-// 首次授权暗号 (docs/claim.md): 每个接入层各一条一次性暗号 —— 独立 / 一次性 / 错暗号不放行 / 命名账号前缀 / 非空名单 / 不自动认领。
+// 首次授权暗号 (docs/guides/claim.md): 每个接入层各一条一次性暗号 —— 独立 / 一次性 / 错暗号不放行 / 命名账号前缀 / 非空名单 / 不自动认领。
 // 上半是 ClaimGuard + 纯函数, 下半是真 inbound 路由 (fake feishu / slack) 端到端。
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";

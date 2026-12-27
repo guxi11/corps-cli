@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 统计回填: 把各 CLI 的 transcript 补成 <stateDir>/stats/<day>.bf.jsonl (设计: docs/evolve/rolepage-stats-view.md §2.1)。
+// 统计回填: 把各 CLI 的 transcript 补成 <stateDir>/stats/<day>.bf.jsonl (设计: docs/design/rolepage-stats-view.md §2.1)。
 //   npx tsx cli/stats-backfill.ts [--days N] [--state <dir>] [--rooms <dir>] [--dry-run]     缺省回填 transcript 与账本里的全部历史
 //   (--state = 写 stats/ 的 stateDir, 账本缺省读 <state>/rooms; 验收时 --state 指临时目录、--rooms 仍指真账本, 就不碰线上 stats/)
 // 只读 transcript, 只写 *.bf.jsonl (整份重写, 与 daemon 的实时追加是两个文件); 可重跑; 与实时行撞到同一条时

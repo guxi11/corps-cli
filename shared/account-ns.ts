@@ -1,5 +1,5 @@
 // 多账号命名空间 (纯函数): 同一平台的多个 bot = 同一传输种类 (kind) 下多个命名账号 (account)。
-// 契约见 docs/evolve/multi-account-transport.md §2。唯一读写「feishu@sales:」这种前缀的地方 —— 别处不许再手写
+// 契约见 docs/design/multi-account-transport.md §2。唯一读写「feishu@sales:」这种前缀的地方 —— 别处不许再手写
 // `/^(feishu|slack):/` 之类的正则, 一律走 parseNs / nsPrefix / NS_RE。
 //
 //   默认账号 (名字 "default"): 前缀与老版本一字不同 —— `feishu:chat:oc_x` / `feishu:ou_x` (无数据迁移)

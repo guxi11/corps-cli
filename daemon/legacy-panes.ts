@@ -1,4 +1,4 @@
-// 升级后回收「起于旧控制面」的 pane (docs/evolve/control-unix-socket.md §6)。
+// 升级后回收「起于旧控制面」的 pane (docs/design/control-unix-socket.md §6)。
 //
 // 旧 pane 的启动行是 TCP 时代写的: claude 系带 `--mcp-config <stateDir>/session-mcp.json`
 // (stdio, 内存里是旧 server.js) 或 `session-mcp-http.json` (直连 TCP /mcp), codex 带

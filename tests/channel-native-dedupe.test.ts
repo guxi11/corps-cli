@@ -2,7 +2,7 @@
 // 2026-11-23 起的人话落 room 口径: 桥不再伪造 chatid=topicId 的群帧, 只调 ingest 交人话。
 // - 原生帧到了 → 桥不落 room (那条人话由 inbound 落账), 只学配对。
 // - 原生帧没到 → 兜底落一行 mention:"bot"。
-// 2026-11-27 (docs/evolve/channel-topic-rooms.md): 落点一律是 topicRoomOf —— 新口径 topic:<T>/<P>
+// 2026-11-27 (docs/design/channel-topic-rooms.md): 落点一律是 topicRoomOf —— 新口径 topic:<T>/<P>
 // (行不带 post), 不再有「没配对 → 频道 room」; 首触通知 (postTouched) 随首触接待一起删除。
 // 删除说明: 旧断言「配对即首触通知」「没配对落频道 room 带 post」「已配对报帖子 base」随新口径改写。
 import assert from "node:assert/strict";

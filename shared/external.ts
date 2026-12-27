@@ -1,5 +1,5 @@
 // 外部 agent (CoC) 接入的纯核心: 身份 / 索引 fold / 状态推导 / 额度 / 鉴权。
-// 设计见 docs/evolve/external-gateway.md。本文件无 IO —— 路由、口令文件、索引落盘在
+// 设计见 docs/design/external-gateway.md。本文件无 IO —— 路由、口令文件、索引落盘在
 // daemon/external.ts, 接线在 daemon/index.ts。
 //
 // 模型尽量复用 room 语义: 调用方身份就是一个 daemon 作者 + "ext:" + 名字 (与定时任务的

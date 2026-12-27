@@ -1,5 +1,5 @@
 // 命名企微 bot (transports.accounts.<名> = {kind:"wecom", botId, secret}): 每个 bot 一条独立长连接 (一个 WSClient) + 一个适配器实例。
-// 契约见 docs/evolve/multi-account-wecom-phase2.md。默认 bot (顶层 `bot`) 仍由 index.ts 直接起 (全局补丁栈 / fatal → exit 的老语义不动)。
+// 契约见 docs/design/multi-account-wecom-phase2.md。默认 bot (顶层 `bot`) 仍由 index.ts 直接起 (全局补丁栈 / fatal → exit 的老语义不动)。
 //
 // 与默认 bot 的两处本质区别:
 //  - **认证失败 / 重连耗尽只摘本实例**: 默认 bot 的 `ws.ready` reject = daemon 没有企微 = fatalExit; 命名 bot 起不来不该拖死别的 bot / 飞书 / 微信, 只记一行并停掉自己。

@@ -1,7 +1,7 @@
 // 频道（topic）桥: SDK 1.0.7 的 dispatch 表里没有 aibot_topic_event_callback，
 // 这一层在 SDK 丢掉帧之前接住它。
 //
-// 2026-11-27 起每个帖子一个 room、频道自己没有 room (docs/evolve/channel-topic-rooms.md):
+// 2026-11-27 起每个帖子一个 room、频道自己没有 room (docs/design/channel-topic-rooms.md):
 // - 新帖 / 评论 / 频道 @ 都落 topicRoomOf(topic, post, opk?) —— 新口径 topic:<T>/<P>, 存量帖子 room
 //   (chat:<opk…>) 与曾被 room_bind 的帖子源照旧 (channel-posts.ts §3.1 的解析顺序)。第一条事件就有 room,
 //   不再「先落频道 room 等 host 判」。

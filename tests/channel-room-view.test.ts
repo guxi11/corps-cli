@@ -1,5 +1,5 @@
 // §2.5 读模型: 频道 / 帖子的 kind 与归属由 channel-posts 映射在读时算 (不落账本), monitor 成员带 role。
-// 2026-11-27 (docs/evolve/channel-topic-rooms.md §8): topic room (topic:<T>/<P>) / 旧帖子 room / 存档频道 room
+// 2026-11-27 (docs/design/channel-topic-rooms.md §8): topic room (topic:<T>/<P>) / 旧帖子 room / 存档频道 room
 // 都带 channel = {id, name, host?}; /api/world 的 channels 把它们按频道归并 (buildChannelFacts), 给图上画框。
 // 删除说明: 旧断言「频道 room 自己没有 channel 指针」随新口径改成「存档频道 room 也属于该频道」。
 import assert from "node:assert/strict";

@@ -1,5 +1,5 @@
 // SlackApi 的真实现: @slack/web-api + @slack/socket-mode。**整个适配器里 SDK 只在这个文件出现**, 所以也只有它没有被 mock 契约测试覆盖
-// (真机冒烟清单见 docs/evolve/slack-transport.md)。index.ts 在 start() 里才动态 import 它: 没配 Slack 的机器不为它付加载成本。
+// (真机冒烟清单见 docs/design/slack-transport.md)。index.ts 在 start() 里才动态 import 它: 没配 Slack 的机器不为它付加载成本。
 import { createReadStream } from "node:fs";
 import { SocketModeClient } from "@slack/socket-mode";
 import { WebClient, WebAPIPlatformError, WebAPIRateLimitedError, WebAPIRequestError, WebAPIHTTPError } from "@slack/web-api";
