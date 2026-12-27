@@ -1,7 +1,8 @@
-// index.ts 的胶水 (daemon/room-glue.ts): chat_reply 的 re 解析 (给了键 vs 没给键 / 回包带 re)。
+// index.ts 的两处胶水 (daemon/room-glue.ts): chat_reply 的 re 解析 (给了键 vs 没给键 / 回包带 re) 与 /new 提示钩子。
 // 运行: npx tsx tests/room-glue.test.ts
 import assert from "node:assert/strict";
-import { resolveReplyRe } from "../daemon/room-glue.js";
+import { makeNewSessionNoteHook, resolveReplyRe } from "../daemon/room-glue.js";
+import { applyOp } from "../shared/room.js";
 import { room, say, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2));
@@ -54,6 +55,26 @@ const woke = (ids?: string[]) => { const f = Object.assign(() => (f.calls++, ids
   assert.ok(!turn.ok && /本轮唤醒你的消息没有给你开账/.test(turn.reason), "本轮没给它开账 → 不去关 " + ask.id);
   const hit = resolveReplyRe({ ...base, raw: undefined, explicit: [], woken: woke([ask.id]) });
   assert.ok(hit.ok && hit.re[0] === ask.id, "本轮开了账 → 选它");
+}
+
+// ── makeNewSessionNoteHook ────────────────────────────────────────────
+{
+  const posts: Array<[string, string]> = [];
+  const read = room("adhoc:000000e2", [A, B]);
+  for (let i = 0; i < 4; i++) say(read, { author: A, kind: "say", text: "第 " + i });
+  applyOp(read, { op: "seen", at: 9_000, room: read.id, who: B, seq: 4 });
+  const hook = makeNewSessionNoteHook({
+    roomSelfOf: (t) => (t === "chat:wrB" ? B : undefined),
+    states: () => [read], roomLabel: label, post: (t, text) => posts.push([t, text]),
+  });
+  hook("chat:wrB");
+  assert.equal(posts.length, 1, "有读过的 → 投一条");
+  assert.equal(posts[0]![0], "chat:wrB", "投给这个会话 (target) 的信箱");
+  assert.match(posts[0]![1], /此前读过的 4 条/);
+  hook("chat:unknown");
+  assert.equal(posts.length, 1, "不在名册上 (没有 uid) = 什么也不投");
+  makeNewSessionNoteHook({ roomSelfOf: () => A, states: () => [read], roomLabel: label, post: (t, x) => posts.push([t, x]) })("chat:wrA");
+  assert.equal(posts.length, 1, "A 的游标是 0, 一条没读过 = 不投");
 }
 
 console.log("room-glue: ok");

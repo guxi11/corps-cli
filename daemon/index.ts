@@ -93,7 +93,7 @@ import { createStaleGc, staleGcAutoDue } from "./room-stale-gc.js";
 import { ballElsewhere, buildClosedDone, buildDescendantActivity, overdueStateOf } from "../shared/room-overdue.js";
 import { judgeDutyCancel } from "./room-duty-cancel.js";
 import { openDeliveryLog } from "./delivery-log.js";
-import { resolveReplyRe } from "./room-glue.js";
+import { makeNewSessionNoteHook, resolveReplyRe } from "./room-glue.js";
 import { isStale } from "../shared/duty-tree.js";
 import { selectTidy, tidyLeaveOps } from "./room-tidy.js";
 import { createRoomHub, type RoomHub } from "./room-hub.js";
@@ -498,6 +498,7 @@ const main = async (): Promise<void> => {
   let guideInboundHook: InboundOpts["guideInbound"];
   let guideSettleHook: InboundOpts["guideSettle"];
   let setNoticeHook: InboundOpts["setNotice"];
+  let newSessionNoteHook: InboundOpts["afterNew"];
   // 用户自设的名字 (id → name): /me 与引导的 onboard_bind userName 写, 房账本渲染 / rolepage 事实读。
   const userNames = loadUserNames(cfg.daemon.stateDir);
   let getNoticeHook: InboundOpts["getNotice"];
@@ -636,6 +637,7 @@ const main = async (): Promise<void> => {
     getNotice: (base) => (getNoticeHook ? getNoticeHook(base) : undefined),
     setNotice: (base, text, by) => (setNoticeHook ? setNoticeHook(base, text, by) : { ok: false, reason: "room 接线还没就绪, 稍后再试" }),
     userNames,
+    afterNew: (who) => newSessionNoteHook?.(who),
   });
   // 频道（topic）事件层：接在 inbound 之后，让频道消息复用同一套 gate / route / mirror。
   installChannelEvents(ws.client, cfg, log.child({ mod: "channel" }), {
@@ -2335,6 +2337,11 @@ const main = async (): Promise<void> => {
       return { ok: true, notice: next, changed: true };
     };
     setNoticeHook = (room, text, by) => setRoomNotice(room, text, by);
+    // /new 之后: 新会话第一条注入带一句「此前 N 条在账本里」(经 notices 信箱, 一次性, 不进账本 / 气泡)。
+    newSessionNoteHook = makeNewSessionNoteHook({
+      roomSelfOf, states: () => roomStore.ids().flatMap((id) => roomState(id) ?? []), roomLabel,
+      post: (target, text) => notices.post([target], text),
+    });
     getNoticeHook = (room) => roomState(room)?.notice;
     http.register("POST /room/name", async (req, res) => {
       const { self, body } = await readPeerBody(req);

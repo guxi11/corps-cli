@@ -507,6 +507,21 @@ export const pickSoleOwed = (states: readonly RoomState[], who: Who, roomLabel: 
   return { ok: false, reason: "re required: " + why + " —— 指定 re (可多条):\n" + list.join("\n") + (owed.length > OWED_LIST_MAX ? "\n  …(+" + (owed.length - OWED_LIST_MAX) + ")" : "") };
 };
 
+/** `/new` 之后新会话的第一条注入要带的一句话: 它换过会话了, 此前读过的那些都还在 room 账本里。
+ *  N = 它在各 room 里 seen 游标之内的消息条数之和 (游标就是「投进过它输入框」的唯一事实; 入座时跳过旧话也把游标推过去了, 所以是上界);
+ *  一条也没有 = undefined (不挂, 免得对一个新人说「此前 0 条」)。点名条数最多的 3 个 room, 方便它直接 room_read。 */
+export const NEW_SESSION_ROOMS_MAX = 3;
+export const newSessionNote = (states: readonly RoomState[], who: Who, roomLabel: (room: string) => string): string | undefined => {
+  const read = states
+    .map((s) => ({ room: s.id, n: s.msgs.filter((m) => m.seq <= (s.members.get(whoKey(who))?.seen ?? 0)).length })) // 非成员的游标视为 0
+    .filter((x) => x.n > 0)
+    .sort((a, b) => b.n - a.n || (a.room < b.room ? -1 : 1));
+  const total = read.reduce((n, x) => n + x.n, 0);
+  if (!total) return undefined;
+  const top = read.slice(0, NEW_SESSION_ROOMS_MAX).map((x) => roomLabel(x.room) + " " + x.n + " 条").join("、") + (read.length > NEW_SESSION_ROOMS_MAX ? " 等 " + read.length + " 个 room" : "");
+  return "你换过会话 (/new): 此前读过的 " + total + " 条消息都在 room 账本里 (" + top + "), 要接上文用 room_read 翻 —— FYI, 不用回复。";
+};
+
 /** duty 的归一化形状 (rolepage 的成员栏「待交代」/ room 头部的待办数)。
  *  holderName / summary 只读展示用: 谁手上、开它的那一行的一行摘要 —— 不进账本, 不改任何语义。 */
 export const dutyFacts = (s: RoomState, n: RenderNames) => openDuties(s).map((d) => {

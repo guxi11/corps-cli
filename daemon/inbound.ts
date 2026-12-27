@@ -664,6 +664,9 @@ export interface InboundOpts {
   getNotice?: (base: string) => string | undefined;
   /** 用户自设的名字表 (`/me` 读写; 房账本 / rolepage 显示用它)。缺省 = 没有这个功能。 */
   userNames?: UserNameStore;
+  /** `/new` 换会话成功之后 (学徒的 /new 被拦、spawn 失败都不触发): 给新会话挂一次性的「你换过会话」提示
+   *  (index.ts 按账本 seen 游标算 N, 走 notices 信箱, 随它的第一条注入进去; 不进账本 / 不进气泡)。缺省 = 不挂。 */
+  afterNew?: (who: string) => void;
   /** 人改本群公告 (`/notice` 写; 空串 = 清除); 行落账本、群里发系统行、在跑的 wizard 收提示都在 daemon 那头。 */
   setNotice?: (base: string, text: string, by: { kind: "human"; id: string }) => { ok: true; notice: string; changed: boolean } | { ok: false; reason: string };
   /** multi-source-binding §4.1: 这个入口源 (群 / 帖子群 / 频道) 该落哪本账、谁是接待人。
@@ -1049,6 +1052,8 @@ export const installInboundRouter = (
         await replyText(frame, msg, who, err);
         return { stop: true };
       }
+      // 提示要在 spawn 之后挂: 新会话出生时 charterProvider 会清空它的信箱 (信箱只管「上一份宪章之后」的变动)。
+      try { opts.afterNew?.(who); } catch (e) { log.warn({ who, err: (e as Error).message }, "/new: afterNew 提示没挂上"); }
       // room 口径 (fix-task §8.3): /new 的会话边界确认只有一种形态, 由 mirror 的
       // pushProjectInfo 发 (createdAck, 不带系统前缀); daemon 这里不再补发 —— 出站门
       // 已废, 老的「严格群被静音要补一条」的前提不存在了。
