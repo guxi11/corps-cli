@@ -4,6 +4,7 @@
 // 优先级固定为 当前线程 > 最近 > 搜索命中: 超出预算先丢搜索, 再丢最旧的最近消息;
 // 线程几乎总该留下 —— 一条评论脱离父帖就没意义了。
 import type { ChannelMsg } from "./channel-store.js";
+import { pad2, truncate } from "../shared/std.js";
 
 export interface ChannelContextInput {
   topicId: string;
@@ -30,16 +31,14 @@ export interface ChannelContextInput {
 
 const LINE_MAX = 300;
 
-const pad = (n: number): string => String(n).padStart(2, "0");
 
 const clock = (ms: number): string => {
   const d = new Date(ms);
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 };
 
-const clip = (s: string, n = LINE_MAX): string => (s.length > n ? s.slice(0, n) + "…" : s);
 
-const oneLine = (m: ChannelMsg): string => `${clock(m.at)} ${m.author}: ${clip(m.text)}`;
+const oneLine = (m: ChannelMsg): string => `${clock(m.at)} ${m.author}: ${truncate(m.text, LINE_MAX)}`;
 
 /** 触发消息本身在正文里已经有一份; 上下文里再出现一次只是噪声。 */
 export const withoutMsg = (list: ChannelMsg[] | undefined, skipId?: string): ChannelMsg[] =>
@@ -49,7 +48,7 @@ export const formatChannelContext = (i: ChannelContextInput): string => {
   const sections = [
     i.thread?.length ? { title: "当前线程:", lines: i.thread.map((m, k) => (k === 0 ? "  " : "  └ ") + oneLine(m)) } : undefined,
     i.recent?.length ? { title: "最近:", lines: i.recent.map((m) => "  " + oneLine(m)) } : undefined,
-    i.hits?.length ? { title: `搜索命中${i.query ? ` (${clip(i.query, 40)})` : ""}:`, lines: i.hits.map((m) => "  " + oneLine(m)) } : undefined,
+    i.hits?.length ? { title: `搜索命中${i.query ? ` (${truncate(i.query, 40)})` : ""}:`, lines: i.hits.map((m) => "  " + oneLine(m)) } : undefined,
   ].filter((s): s is { title: string; lines: string[] } => !!s);
 
   const head = `[频道上下文] topic=${i.topicId}${i.postId ? ` post=${i.postId}` : ""}${i.replyId ? ` reply=${i.replyId}` : ""}${i.msgid ? ` msgid=${i.msgid}` : ""}`;
@@ -76,8 +75,8 @@ export const formatChannelContext = (i: ChannelContextInput): string => {
     }
     if (shown < s.lines.length) out.push(`  …(另 ${s.lines.length - shown} 条没放下)`);
   }
-  if (i.reason) out.push(`[感知器] ${clip(i.reason, 200)}`);
-  if (i.intent) out.push(`[感知器] 意图: ${clip(i.intent, 200)}`);
+  if (i.reason) out.push(`[感知器] ${truncate(i.reason, 200)}`);
+  if (i.intent) out.push(`[感知器] 意图: ${truncate(i.intent, 200)}`);
   return out.join("\n");
 };
 

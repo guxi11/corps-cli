@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { generateReqId, type WSClient, type WsFrame } from "@wecom/aibot-node-sdk";
 import type { Logger } from "pino";
 import type { Config } from "../shared/config.js";
-import { sleep } from "../shared/std.js";
+import { sleep, truncate } from "../shared/std.js";
 import { BUILTIN_BOT_NAMES, hasBareMention, leadsWithName, mentionIds, mentionedOthers, mentionsSelf } from "../shared/mention-filter.js";
 import { endsWithBotFooter } from "../shared/message-footer.js";
 import { channelRefOf, learnChannel, learnChannelPost, postRefOf, topicRoomOf, type ChannelPostRef } from "./channel-posts.js";
@@ -157,7 +157,6 @@ const FILE_RE = /\$\{inline_file(?::[^}]*)?\}/g;
 
 const cleanContent = (s: unknown): string =>
   String(s ?? "").replace(MENTION_RE, "").replace(FILE_RE, "").trim();
-const clip = (s: string, n = 300): string => (s.length > n ? s.slice(0, n) + "…" : s);
 
 // ── 帖 / 评论里的媒体 ───────────────────────────────────────────────────
 // 官方 PostInfo / ReplyInfo 的正文 (content) 只有 markdown, 图片与内嵌文件在**另一个字段**里:
@@ -410,7 +409,7 @@ const mediaTag = (m: ChannelMsg): string =>
   [...(m.images ?? []).map((p) => "[图: " + p + "]"), ...(m.files ?? []).map((f) => "[文件: " + f.name + " " + f.path + "]")].join(" ");
 const renderLines = (list: ChannelMsg[]): string => list.map((m) => {
   const tag = mediaTag(m);
-  return "[" + stamp(m.at) + "] " + m.author + ": " + clip(m.text, 400) + (tag ? " " + tag : "");
+  return "[" + stamp(m.at) + "] " + m.author + ": " + truncate(m.text, 400) + (tag ? " " + tag : "");
 }).join("\n");
 
 export interface ChannelReadReq { topic: string; query?: string; limit?: number; since?: number; until?: number }

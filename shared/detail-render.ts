@@ -17,18 +17,13 @@ import type {
   TurnDetailRecord,
   TurnItem,
 } from "./detail-store.js";
-import { truncate, clipLine } from "./std.js";
+import { clipLine, escHtml, truncate } from "./std.js";
 import { digestEvents, digestLine, type ToolEvent } from "./turn-digest.js";
 import { parseReminders, reminderLabel, stripReminders, type Reminder } from "./reminder.js";
 import { stripMcpPrefix } from "./brand-ids.js";
 import { stripNs } from "./account-ns.js";
 import { stripSigil } from "./session-label.js";
 import { HINT_TOOL, objectOf, toolReplies, execHintCalls, callsInExec } from "./tool-hints.js";
-
-const escHtml = (s: string): string =>
-  s.replace(/[&<>"']/g, (c) =>
-    c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&quot;" : "&#39;",
-  );
 
 const fmtTs = (ms: number): string => {
   const d = new Date(ms);

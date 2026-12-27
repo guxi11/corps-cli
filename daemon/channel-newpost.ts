@@ -8,6 +8,7 @@ import { DAEMON, whoKey, type RoomOp, type RoomState, type Verdict, type Who } f
 import { channelBaseOf, isForeignId, topicRoomId } from "../shared/topic-room.js";
 import { hostJoinOps, topicRoomBirthOps } from "./channel-onboarding.js";
 import type { TopicPostResult } from "./channel.js";
+import { errMsg } from "../shared/std.js";
 
 /** 虚地址: `chat:<T>` 且 T 就是一个已知频道 (旧频道 room 与频道本身); 其余 (含旧 chat:<opk> 帖子 room) = undefined。
  *  channelOf 对帖子 base 也返回频道, 所以要再比一次 id 本身。 */
@@ -105,7 +106,7 @@ export const channelNewPost = async (topic: string, d: NewPostDeps): Promise<New
   if (!gate.ok) return gate;
   let sent: TopicPostResult;
   try { sent = await d.send(); }
-  catch (e) { return { ok: false, status: 502, reason: "发新帖失败: " + (e instanceof Error ? e.message : String(e)) }; }
+  catch (e) { return { ok: false, status: 502, reason: "发新帖失败: " + errMsg(e) }; }
   const postId = postIdOfBody(sent.body);
   d.logShape({ topic, keys: keysOf(sent.body), postId: postId ?? "", ...(sent.errcode ? { errcode: sent.errcode } : {}) });
   if (!sent.ok) return { ok: false, status: 502, reason: "发新帖被企微拒绝: " + (sent.errmsg || "errcode " + sent.errcode) };
@@ -113,7 +114,7 @@ export const channelNewPost = async (topic: string, d: NewPostDeps): Promise<New
   d.remember?.(postId);
   const room = (d.roomOf ?? topicRoomId)(topic, postId);
   try { d.ensureRoom(room); }
-  catch (e) { return { ok: true, warning: "帖子已发出 (" + postId + "), 但开 room 失败: " + (e instanceof Error ? e.message : String(e)) }; }
+  catch (e) { return { ok: true, warning: "帖子已发出 (" + postId + "), 但开 room 失败: " + errMsg(e) }; }
   const verdict = d.record(room);
   return verdict.ok
     ? { ok: true, room, post: postId, verdict }

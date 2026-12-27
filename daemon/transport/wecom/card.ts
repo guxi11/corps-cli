@@ -11,6 +11,7 @@ import { z } from "zod";
 import type { TemplateCard } from "@wecom/aibot-node-sdk";
 import type { Addr, Card, CardAction, ButtonTone, ReplyHandle, Selection } from "../../../shared/transport.js";
 import { clone, msOf, type Frame } from "./frame.js";
+import { truncateTo } from "../../../shared/std.js";
 
 export interface RenderLimits {
   /** main_title 字数上限。默认 26 (审批 / askq / ask); 计划卡 / 确认卡今天放宽到 38, 它们的调用方传 38。 */
@@ -24,7 +25,6 @@ export interface RenderLimits {
 }
 export const DEFAULT_LIMITS: RenderLimits = { titleMax: 26, subtitleMax: 480, buttonMax: 30, fromMax: Infinity };
 
-const TRUNC = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /** 企微 style 1 / 3 / 4 ↔ primary / danger / default。 */
 const STYLE: Record<ButtonTone, 1 | 3 | 4> = { primary: 1, danger: 3, default: 4 };
@@ -32,13 +32,13 @@ export const styleOf = (t: ButtonTone | undefined): 1 | 3 | 4 => STYLE[t ?? "def
 
 const sourceOf = (c: Card, lim: RenderLimits): Pick<TemplateCard, "source"> =>
   c.from
-    ? { source: { desc: TRUNC(c.from.label, lim.fromMax), ...(c.from.tone ? { desc_color: c.from.tone === "alert" ? 2 : 0 } : {}) } as TemplateCard["source"] }
+    ? { source: { desc: truncateTo(c.from.label, lim.fromMax), ...(c.from.tone ? { desc_color: c.from.tone === "alert" ? 2 : 0 } : {}) } as TemplateCard["source"] }
     : {};
 
 /** 中立 Card → 企微 template_card。 */
 export const renderTemplateCard = (c: Card, over: Partial<RenderLimits> = {}): TemplateCard => {
   const lim: RenderLimits = { ...DEFAULT_LIMITS, ...over };
-  const head = { ...sourceOf(c, lim), main_title: { title: TRUNC(c.title, lim.titleMax) }, task_id: c.id };
+  const head = { ...sourceOf(c, lim), main_title: { title: truncateTo(c.title, lim.titleMax) }, task_id: c.id };
   if (c.choice) {
     return {
       card_type: "vote_interaction",
@@ -56,17 +56,17 @@ export const renderTemplateCard = (c: Card, over: Partial<RenderLimits> = {}): T
     ...sourceOf(c, lim),
     main_title: head.main_title,
     ...(c.quote ? { quote_area: c.quote.url ? { type: 1, url: c.quote.url, quote_text: c.quote.text } : { type: 0, quote_text: c.quote.text } } : {}),
-    ...(c.subtitle ? { sub_title_text: TRUNC(c.subtitle, lim.subtitleMax) } : {}),
+    ...(c.subtitle ? { sub_title_text: truncateTo(c.subtitle, lim.subtitleMax) } : {}),
     ...(c.facts?.length ? { horizontal_content_list: c.facts.map((f) => ({ keyname: f.label, value: f.value })) } : {}),
     ...(c.menu?.items.length ? { action_menu: { desc: c.menu.label ?? "更多", action_list: c.menu.items.map((i) => ({ text: i.label, key: i.key })) } } : {}),
     ...(c.links?.length ? { jump_list: c.links.map((l) => ({ type: 1, title: l.label, url: l.url })) } : {}),
     task_id: head.task_id,
     // 终态 (inert) 按钮也要有 key (企微要求); 调用方给的 noop:* 原样保留, 没给才补 noop:<id>。
-    button_list: (c.buttons ?? []).map((b) => ({ text: TRUNC(b.label, lim.buttonMax), style: styleOf(b.tone), key: b.key || `noop:${c.id}` })),
+    button_list: (c.buttons ?? []).map((b) => ({ text: truncateTo(b.label, lim.buttonMax), style: styleOf(b.tone), key: b.key || `noop:${c.id}` })),
   } as TemplateCard;
 };
 
-const quoteMd = (t: string): string => t.split("\n").map((l) => `> ${l}`).join("\n");
+export const quoteMd = (t: string): string => t.split("\n").map((l) => `> ${l}`).join("\n");
 
 /** 卡片放不下、要先发一条的 markdown; 没有 = undefined。 */
 export const cardPrelude = (c: Card): string | undefined => {

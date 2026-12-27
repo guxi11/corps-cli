@@ -29,7 +29,7 @@ import type { DaemonWs } from "../../ws.js";
 import { DEFAULT_ACCOUNT, validAccountName } from "../../../shared/account-ns.js";
 import { isTerminalWsPhase } from "../../../shared/transport-view.js";
 import { defaultWecomAddr, makeNamedWecomAddr } from "./addr.js";
-import { cardActionOf, cardPrelude, renderTemplateCard, type RenderLimits, type WecomClickHandle } from "./card.js";
+import { cardActionOf, cardPrelude, quoteMd, renderTemplateCard, type RenderLimits, type WecomClickHandle } from "./card.js";
 import { clone, type Frame } from "./frame.js";
 import { humanLineOf } from "./inbound.js";
 
@@ -73,7 +73,6 @@ const fail = (reason: string, retryable = false): SendResult => ({ ok: false, re
 /** SDK 的回执失败 reject 的是回执帧 ({errcode, errmsg}), 传输层失败 (超时 / 断线) 是 Error: 前者重试无用, 后者值得稍后重试。 */
 const failOf = (e: unknown): SendResult => fail(errText(e), !(e && typeof e === "object" && "errcode" in e));
 
-const quoteMd = (t: string): string => t.split("\n").map((l) => `> ${l}`).join("\n");
 /** 中立消息 → 要发的 markdown (引用文本以 blockquote 前缀; 企微没有真消息 id 可引, quote.id 只在有 replyToId 的传输里用)。 */
 const textOf = (m: OutMsg): string => [m.quote?.text ? quoteMd(m.quote.text) : "", m.md].filter((x) => x.trim() !== "").join("\n\n");
 

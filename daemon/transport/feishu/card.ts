@@ -13,16 +13,16 @@
 import type { Card, CardAction, CardButton, Selection } from "../../../shared/transport.js";
 import { makeAddr } from "./addr.js";
 import type { LarkCardEvent } from "./types.js";
+import { byteLen } from "../../../shared/std.js";
 
 type J = Record<string, unknown>;
 
-const enc = (s: string): number => Buffer.byteLength(s, "utf8");
 /** 截到不超过 max 字节 (不劈开码点), 标出被砍掉多少字符。 */
 export const clipBytes = (s: string, max: number): string => {
-  if (enc(s) <= max) return s;
+  if (byteLen(s) <= max) return s;
   let cut = "";
   for (const ch of s) {
-    if (enc(cut + ch) > max) break;
+    if (byteLen(cut + ch) > max) break;
     cut += ch;
   }
   return `${cut}…(+${[...s].length - [...cut].length})`;

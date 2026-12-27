@@ -13,11 +13,11 @@ import {
   extRegistryFileOf, externalTokenOf, mergePrincipals, parseExtRegistry, EXT_WAIT_MAX,
   type ExtPrincipal,
 } from "../shared/external.js";
+import { sleep } from "../shared/std.js";
 
 const RETRY_MS = 15_000;
 const CONN_CODES = new Set(["ECONNREFUSED", "ENOENT", "ECONNRESET", "EPIPE", "ETIMEDOUT", "EAGAIN", "ENETUNREACH", "EHOSTUNREACH"]);
 
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const connErr = (e: unknown): boolean => CONN_CODES.has(String((e as NodeJS.ErrnoException)?.code ?? ""));
 
 const cfg: Config | undefined = ((): Config | undefined => {

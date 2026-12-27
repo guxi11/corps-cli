@@ -6,6 +6,8 @@
 // escape codes from `ls --color`, `grep --color`, npm/pnpm output, etc.
 // If input has no ANSI, output equals escHtml(input).
 
+import { escHtml } from "./std.js";
+
 interface Sty {
   fg?: string;
   bg?: string;
@@ -83,11 +85,6 @@ const styleAttr = (s: Sty): string => {
   return parts.join(";");
 };
 
-const esc = (s: string): string =>
-  s.replace(/[&<>"']/g, (c) =>
-    c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&quot;" : "&#39;",
-  );
-
 // eslint-disable-next-line no-control-regex
 const OSC_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 // eslint-disable-next-line no-control-regex
@@ -102,7 +99,7 @@ export const ansiToHtml = (raw: string): string => {
   const re = new RegExp(CSI_RE.source, "g");
   let m: RegExpExecArray | null;
   while ((m = re.exec(cleaned)) !== null) {
-    out += esc(cleaned.slice(last, m.index));
+    out += escHtml(cleaned.slice(last, m.index));
     last = re.lastIndex;
     if (m[2] === "m") {
       const ps = m[1] === "" ? [0] : m[1]!.split(";").map((n) => Number(n) || 0);
@@ -111,7 +108,7 @@ export const ansiToHtml = (raw: string): string => {
       if (!isEmpty(sty)) { out += `<span style="${styleAttr(sty)}">`; open = true; }
     }
   }
-  out += esc(cleaned.slice(last));
+  out += escHtml(cleaned.slice(last));
   if (open) out += "</span>";
   return out;
 };

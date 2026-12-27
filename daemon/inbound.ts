@@ -33,7 +33,7 @@ import { settleChannelSteward } from "./onboarding.js";
 import { applyOnboarding, bindSteward, classifyOnboardingInput, GUIDE_DESC, GUIDE_TWO_WAYS, guideCandidatesOf, guideOf, guideTargetOf, judgeOnboarding, loadOnboardingStore, needsOnboarding, renderGuideOpening, renderGuideRetry, renderOnboardingDone, type OnboardingBound, type OnboardingStore } from "./onboarding.js";
 import { isApprentice } from "./apprentice.js";
 import { ensureMeWizard, meWorkspaceOf, ME_TAG } from "./me-room.js";
-import { truncate } from "../shared/std.js";
+import { escapeRe, truncate, uniq } from "../shared/std.js";
 import { addressedElsewhere } from "../shared/mention-filter.js";
 import { endsWithBotFooter } from "../shared/message-footer.js";
 import { hookModePath, readHookMode, writeHookMode } from "../shared/hook-mode.js";
@@ -324,7 +324,6 @@ const renderSessionsList = (sessions: SessionInfo[], currentSid: string): string
 // 地址空间。名字与职责来自 wizard 注册表, 没登记过的就只显示 tag。
 const isPeersCommand = (text: string): boolean => /^\/(?:peers?|agents?|wizards?)$/iu.test(text.trim());
 
-const uniq = (xs: string[]): string[] => [...new Set(xs)];
 const dirOf = (p: PeerInfo): string => p.cwd.replace(/^.*\//, "") || p.cwd;
 
 // A field with the same value on every row (project dir, CLI backend) is noise
@@ -389,7 +388,6 @@ const matchSession = (sessions: SessionInfo[], arg: string): SessionInfo | undef
 // 被识别为路径, 这是整条规则的第一顺位。裸文件名 (`@README.md`) 没有 slash,
 // 靠扩展名形状再排一道。
 const MENTION_RE = "(^|\\s)@NAME(?=\\s|$)";
-const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const mentionRe = (name: string): RegExp =>
   new RegExp(MENTION_RE.replace("NAME", escapeRe(name)), "giu");
 

@@ -29,6 +29,7 @@ export const NEVER_RULE_ALLOW = new Set(["AskUserQuestion", "ExitPlanMode", "Ent
 // danger 侧的宽匹配 (多一张卡) 是安全方向。
 import { canonServer, isOurMcpTool } from "./brand-ids.js";
 import { replBashCallCount, replBashCommands, replToolNames } from "./repl-script.js";
+import { squeeze } from "./std.js";
 
 // corps (旧名 wezard) 自家 MCP server 的内置豁免。wizard 经 mcp corps 发的都是对守护进程的回环
 // 指令 (chat_ask / room_read / spawn_wizard …), 没有执行面 —— 每条都发审批卡是纯噪
@@ -104,7 +105,6 @@ export const parseRule = (raw: string): ParsedRule | undefined => {
   return { tool: m[1], spec: m[2] };
 };
 
-const norm = (s: string): string => s.trim().replace(/\s+/g, " ");
 
 // 段首环境变量赋值前缀: `timeout=60 FOO=bar python3 …` → `python3 …`
 const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=\S*$/;
@@ -121,14 +121,14 @@ const stripEnvPrefix = (segment: string): string => {
 // 与"真正的空段"(`a && && b` 切出来的段) 严格区分: 后者剥离前就是空的, 属异常输入,
 // 继续走保守路径。`f=$(cmd)` / 反引号形式在更早处已被 HAS_SUBSTITUTION 整体挡下。
 const isPureAssignment = (segment: string): boolean => {
-  const s = norm(segment);
+  const s = squeeze(segment);
   return s !== "" && stripEnvPrefix(s) === "";
 };
 
 const bashSpecMatches = (spec: string, segment: string): boolean => {
-  const seg = stripEnvPrefix(norm(segment));
+  const seg = stripEnvPrefix(squeeze(segment));
   if (!seg) return false;
-  const s = norm(spec);
+  const s = squeeze(spec);
   if (s === "") return false;
   if (s.endsWith(":*")) {
     return seg.startsWith(s.slice(0, -2));
@@ -233,7 +233,7 @@ const TOKEN_RE = /^[A-Za-z0-9_.~/+-]+$/;
  * alwaysAllowRulesFor 与 DenyReason 共用它, 避免两处前缀逻辑漂移。
  */
 export const ruleForSegment = (rawSeg: string): string | undefined => {
-  const seg = stripEnvPrefix(norm(rawSeg));
+  const seg = stripEnvPrefix(squeeze(rawSeg));
   if (!seg) return undefined;
   const toks = seg.split(" ");
   const head = toks[0]!;
@@ -477,7 +477,7 @@ const alwaysBashRules = (
   const rules: string[] = [];
   for (const rawSeg of segments) {
     if (isPureAssignment(rawSeg)) continue; // 纯赋值段不执行命令, 无需为它生成规则
-    const seg = stripEnvPrefix(norm(rawSeg));
+    const seg = stripEnvPrefix(squeeze(rawSeg));
     if (!seg) return undefined; // 空段异常, 整体放弃生成
     // 已被现有规则覆盖的段不再生成 (避免 `Bash(cd service *)` 这类冗余堆积)
     if (existingBashSpecs.some((s) => s === undefined || bashSpecMatches(s, seg))) continue;

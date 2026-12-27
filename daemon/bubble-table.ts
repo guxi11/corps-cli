@@ -10,6 +10,7 @@
 import type { JsonMap } from "../shared/json-map-store.js";
 import { wasActivated, type RoomState } from "../shared/room.js";
 import type { ReplyHandle } from "../shared/transport.js";
+import { errMsg } from "../shared/std.js";
 
 export interface FrameBubble { frame: Record<string, unknown>; expires: number }
 export interface HandleBubble { handle: ReplyHandle; room: string; row: string; expires: number }
@@ -65,7 +66,6 @@ export interface BubbleTableDeps {
   log?: BubbleLog;
 }
 
-const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 export const createBubbleTable = (d: BubbleTableDeps) => {
   const now = d.now ?? Date.now;
@@ -82,7 +82,7 @@ export const createBubbleTable = (d: BubbleTableDeps) => {
       await d.closeCard(b.handle);
       d.log?.info({ room: b.room, msgid, row: b.row, why }, "bubble: 占位卡已撤回");
     } catch (e) {
-      d.log?.warn({ room: b.room, msgid, row: b.row, why, err: errText(e) }, "bubble: 占位卡撤回失败 (表项已清)");
+      d.log?.warn({ room: b.room, msgid, row: b.row, why, err: errMsg(e) }, "bubble: 占位卡撤回失败 (表项已清)");
     }
   };
 
@@ -110,7 +110,7 @@ export const createBubbleTable = (d: BubbleTableDeps) => {
         d.store.set(msgid, { handle: h, room, row, expires });
         d.log?.info({ room, msgid, row }, "bubble: 占位卡已开");
       } catch (e) {
-        d.log?.warn({ room, msgid, row, err: errText(e) }, "bubble: 占位卡开卡失败, 答复走普通发送");
+        d.log?.warn({ room, msgid, row, err: errMsg(e) }, "bubble: 占位卡开卡失败, 答复走普通发送");
       }
     })().finally(() => { opening.delete(msgid); });
     opening.set(msgid, p);
@@ -131,9 +131,9 @@ export const createBubbleTable = (d: BubbleTableDeps) => {
       }
       d.log?.warn({ room: b.room, msgid, row: b.row }, "bubble: 占位卡没盖成, 撤回后走普通发送");
     } catch (e) {
-      d.log?.warn({ room: b.room, msgid, row: b.row, err: errText(e) }, "bubble: 占位卡覆盖抛错, 撤回后走普通发送");
+      d.log?.warn({ room: b.room, msgid, row: b.row, err: errMsg(e) }, "bubble: 占位卡覆盖抛错, 撤回后走普通发送");
     }
-    try { await d.closeCard(b.handle); } catch (e) { d.log?.warn({ room: b.room, msgid, err: errText(e) }, "bubble: 盖失败后撤回也失败"); }
+    try { await d.closeCard(b.handle); } catch (e) { d.log?.warn({ room: b.room, msgid, err: errMsg(e) }, "bubble: 盖失败后撤回也失败"); }
     return false;
   };
 
@@ -147,7 +147,7 @@ export const createBubbleTable = (d: BubbleTableDeps) => {
       if (isHandleBubble(hit)) return await coverHandle(msgid, hit, md);
       if (hit.expires > now()) {
         try { await d.coverFrame(hit.frame, msgid, md); return true; }
-        catch (e) { d.log?.warn({ mod: "room", msgid, err: errText(e) }, "room: 占位气泡覆盖失败, 退回普通发送"); }
+        catch (e) { d.log?.warn({ mod: "room", msgid, err: errMsg(e) }, "room: 占位气泡覆盖失败, 退回普通发送"); }
       }
       return false;
     } finally { covering.delete(msgid); }

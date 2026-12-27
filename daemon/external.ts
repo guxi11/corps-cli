@@ -29,6 +29,7 @@ import type { RoomStore } from "./rooms.js";
 import { headerFrom } from "../shared/brand-ids.js";
 import type { Handler } from "./http.js";
 import { json, readBody } from "./http.js";
+import { sleep } from "../shared/std.js";
 
 export interface ExternalPorts {
   cfg: () => Config;
@@ -52,7 +53,6 @@ export interface ExternalPorts {
 interface Aud { principal?: string; req?: string; status?: number; reason?: string }
 type Reply = (status: number, body: unknown) => void;
 
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
 /** 按后缀读头 (现行 x-corps-*, 旧代 x-wezard-* 仍认: 已发出去的外部接入脚本不用改)。 */
 const headerOf = (req: IncomingMessage, suffix: string): string =>

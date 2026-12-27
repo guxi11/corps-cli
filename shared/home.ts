@@ -12,6 +12,7 @@
 import { cpSync, lstatSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { errCode } from "./std.js";
 
 /** 环境变量前缀, 新名在前 (读侧按此序回落, 写侧只取 [0])。 */
 export const ENV_PREFIXES: readonly string[] = ["CORPS_", "WEZARD_"];
@@ -103,7 +104,6 @@ export const treeStats = (root: string): { files: number; bytes: number; entries
   return walk(root);
 };
 
-const errCode = (e: unknown): string => String((e as NodeJS.ErrnoException)?.code ?? "");
 
 /** 把 src 搬成 dst: 先原子 rename; 跨设备 (EXDEV) 等 rename 不了就拷到同目录的临时名、校验文件数 / 字节后再 rename 到位,
  *  再清掉源。校验不过 → 删掉我们自己的临时拷贝, 源原样保留 (绝不删源)。 */

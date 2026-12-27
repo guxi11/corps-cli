@@ -2,11 +2,7 @@
 // 仅覆盖最常见的语言, 未识别时回退 escHtml。CSS 类与 detail.ts 的 SHARED_CSS 共享:
 //   .hc 注释  .hs 字符串  .hk 关键字  .hl 字面量  .hn 数字  .hv 变量
 
-const ESC_RE = /[&<>"']/g;
-const ESC_MAP: Record<string, string> = {
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-};
-const escHtml = (s: string): string => s.replace(ESC_RE, (c) => ESC_MAP[c]!);
+import { escHtml } from "./std.js";
 
 const KEYWORDS = {
   bash: ["if","then","elif","else","fi","for","in","do","done","while","until","case","esac","function","return","break","continue","exit","local","export","set","trap","source","alias","unset","read","test","let","declare","typeset","select","time"],

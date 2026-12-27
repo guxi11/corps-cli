@@ -4,6 +4,7 @@
 // /status 读缓存, 绝不在请求里同步 spawn tmux。
 import { appendFileSync, readdirSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { errMsg } from "../shared/std.js";
 
 export const fileBytes = (path: string): number | null => {
   try { return statSync(path).size; } catch { return null; }
@@ -107,7 +108,7 @@ export const appendJsonlRotating = (path: string, line: unknown, maxBytes = 5 * 
     if (rotated) renameSync(path, path + ".1");
     appendFileSync(path, JSON.stringify(line) + "\n");
     return { rotated };
-  } catch (e) { return { rotated: false, error: e instanceof Error ? e.message : String(e) }; }
+  } catch (e) { return { rotated: false, error: errMsg(e) }; }
 };
 
 export interface MetricsDeps {

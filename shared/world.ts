@@ -16,6 +16,7 @@ import type { CharterLineage, CharterRecord, DetailRecord, TurnDetailRecord, Tur
 import type { PlanRecord } from "./plan.js";
 import type { RoomFact } from "./room-view.js";
 import { smartsOf, type Smarts } from "./smarts.js";
+import { stripMdMarks } from "./std.js";
 
 // ── 注册表侧 (daemon 独有) ────────────────────────────────────────────
 /** 一个 wizard 的登记信息 + 此刻的活体状态。daemon 从 wizard.json + tmux 取。 */
@@ -246,12 +247,11 @@ export interface WorldView {
 const liveTurns = (records: readonly DetailRecord[], now: number): TurnDetailRecord[] =>
   records.filter(isTurn).filter((r) => !isGhostTurn(r, now) && !r.agent && !!r.target);
 
-const stripMd = (s: string): string => s.replace(/[`*_~|#>]/g, "").replace(/\s+/g, " ").trim();
 
 const previewOf = (r: TurnDetailRecord): string => {
   const texts = r.items.filter((it): it is Extract<typeof it, { t: "text" }> => it.t === "text");
   // 问话行开头可能顶着宪章 preamble / 信封 (reminder 块) —— 先剥再截, 预览才轮得到正文。
-  return stripMd(texts[texts.length - 1]?.body ?? stripReminders(r.userQuery ?? "")).slice(0, 100);
+  return stripMdMarks(texts[texts.length - 1]?.body ?? stripReminders(r.userQuery ?? "")).slice(0, 100);
 };
 
 /** 一条边的身份 —— 同一对端点同一种类只留一条, count 累加。 */

@@ -14,7 +14,7 @@
 import type { Logger } from "pino";
 import { DAEMON, type Draft, type JudgeCtx, type RoomState, type Verdict, type Who } from "../shared/room.js";
 import { buildClosedDone, buildDescendantActivity, buildOpenChildDuties } from "../shared/room-overdue.js";
-import { staleDutyDue } from "../shared/room-stale.js";
+import { mins, span, staleDutyDue } from "../shared/room-stale.js";
 
 export interface StaleGcDeps {
   log?: Logger;
@@ -66,8 +66,6 @@ export interface StaleGcResult {
 export const staleGcAutoDue = (lastAt: number, now: number, autoRunMin: number): boolean =>
   autoRunMin > 0 && now - lastAt >= autoRunMin * 60_000;
 
-const mins = (ms: number): number => Math.max(1, Math.round(ms / 60_000));
-const span = (ms: number): string => (ms >= 86_400_000 ? (ms / 86_400_000).toFixed(1) + " 天" : mins(ms) + " 分钟");
 
 export const createStaleGc = (p: StaleGcDeps): { run: (o?: StaleGcOpts) => Promise<StaleGcResult> } => {
   let running = false;

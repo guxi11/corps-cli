@@ -7,6 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renam
 import { join } from "node:path";
 import { expandHome } from "./paths.js";
 import { DAY_MS, PAR_STEP, WINDOWS, buildLanes, buildParCoarse, buildParFine, buildView, dedupeRows, foldRows, mergeBuckets, parBucketOk, parseStatLines, rowTime, type Buckets, type LanesView, type ParBucket, type ParView, type StatRow, type StatsView, type WinName } from "./stats.js";
+import { pad2 } from "./std.js";
 
 // stateDir 常是 "~/.corps/state" 原文: 不展开会在 daemon 的 cwd 下建出字面 "~" 目录, 实时行全写丢。
 export const statsDirOf = (stateDir: string): string => join(expandHome(stateDir), "stats");
@@ -14,8 +15,7 @@ export const statsDirOf = (stateDir: string): string => join(expandHome(stateDir
 /** 原始日文件留多少天; 更早的只剩 .agg.json。 */
 export const RAW_KEEP_DAYS = 30;
 
-const pad = (n: number): string => String(n).padStart(2, "0");
-export const dayOf = (ms: number): string => { const d = new Date(ms); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`; };
+export const dayOf = (ms: number): string => { const d = new Date(ms); return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`; };
 export const dayStart = (day: string): number => Date.parse(day + "T00:00:00Z");
 const DAY_RE = /^(\d{4}-\d{2}-\d{2})\.(jsonl|bf\.jsonl|agg\.json)$/;
 

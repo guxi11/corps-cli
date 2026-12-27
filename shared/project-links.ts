@@ -14,6 +14,7 @@ import { lstatSync, readdirSync, realpathSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { HOME_DIRNAME, LEGACY_HOME_DIRNAMES } from "./home.js";
+import { errCode } from "./std.js";
 
 export interface ProjectRoot {
   /** 后端的 projects 目录 (已展开 ~)。 */
@@ -68,7 +69,6 @@ export type ProjectLinkResult =
   | { status: "noop"; reason: string }
   | { status: "done"; linked: ProjectLink[]; failed: Array<ProjectLink & { reason: string }> };
 
-const errCode = (e: unknown): string => String((e as NodeJS.ErrnoException)?.code ?? "");
 
 /** 每次启动调: 没有「指向 ~/.corps 的旧名软链」就什么都不做; 否则按各后端补链。永不抛 —— 链不上的进 failed, 由调用方打一行 warn。 */
 export const linkLegacyProjects = (

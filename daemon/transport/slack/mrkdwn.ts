@@ -9,7 +9,7 @@ export const SLACK_TEXT_CHARS = 4000;
 /** section / context 里 mrkdwn 文本的字符数上限 (text object 文档)。 */
 export const SLACK_BLOCK_TEXT_CHARS = 3000;
 
-const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const unesc = (s: string): string => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
 /** 超过 n 个字符就截断并补 `…` (按 UTF-16 单元数, 对 Slack 的字符数上限是保守的)。 */

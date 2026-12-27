@@ -17,6 +17,7 @@ import { basename } from "node:path";
 import { statSync } from "node:fs";
 import { kindOf, planMedia, type MediaSpec, type Planned, type SendMedia } from "./media.js";
 import { withBubbleFooter } from "./message-format.js";
+import { byteLen } from "../shared/std.js";
 
 // Strip principal prefix (`user:` / `chat:`) AND `#tag` suffix so callers
 // can pass daemon-internal target keys (`user:xxx#foo`) verbatim; the WeCom
@@ -133,7 +134,6 @@ export interface ChatGateDeps {
   maxBytes?: () => number;
 }
 
-const bytesOf = (s: string): number => Buffer.byteLength(s, "utf8");
 /** 序号 ` 12/34` 最坏占的字节 (头里补页码用)。 */
 const SEQ_SLACK = 8;
 
@@ -143,13 +143,13 @@ const SEQ_SLACK = 8;
  *  `footer` = 对一段「头 + 正文」补尾 (群: withMessageFooter 的 policy; 帖子: 以 room 为 principal)。 */
 export const paginate = (md: string, maxBytes: number, footer: (raw: string) => string): string[] => {
   const whole = footer(md);
-  if (!(maxBytes > 0) || bytesOf(whole) <= maxBytes) return [whole];
+  if (!(maxBytes > 0) || byteLen(whole) <= maxBytes) return [whole];
   const clean = withoutMessageFooter(md);
   const h = rawTagHeader(clean);
   const head = h?.header.trimEnd() ?? "";
   const body = h ? h.body : clean;
   // 每页的固定开销 = 头 + footer: 拿一页最小正文过一遍实际的补尾函数量出来。
-  const overhead = bytesOf(footer(headed(head, "x"))) - 1 + SEQ_SLACK;
+  const overhead = byteLen(footer(headed(head, "x"))) - 1 + SEQ_SLACK;
   const pieces = splitMarkdown(body, Math.max(200, maxBytes - overhead)).filter((p) => p.trim());
   if (pieces.length <= 1) return [whole];
   return pieces.map((p, i) => footer(headed(head ? `${head} ${i + 1}/${pieces.length}` : "", p)));
