@@ -63,7 +63,7 @@ custom.models.backends.claude.tiers.hard = { model: "claude-opus", effort: "max"
 const hardWithCli = ConfigSchema.parse({ bot, models: { router: "hard", backends: {
   codex: { tiers: { hard: { cli: "claude", model: "codex-model", effort: "high" } } },
 } } });
-assert.equal(hardWithCli.models.backends.codex.tiers.hard.cli, "claude", "tier 的 cli 字段保留 (只对没点名后端的白板 spawn 生效); 领主 / pickRouter 点名了后端, 不被它改道");
+assert.equal("cli" in hardWithCli.models.backends.codex.tiers.hard, false, "tier schema strips unsupported cli");
 custom.models.backends.codex.tiers.hard = hardWithCli.models.backends.codex.tiers.hard;
 pick = pickRouter(custom, "codex");
 assert(pick.ok);

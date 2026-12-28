@@ -509,7 +509,11 @@ const Claim = z.object({
 const Tier = z.object({
   model: z.string().default("").describe("当前后端的模型名或 ID; Claude 可用 haiku / sonnet / opus; 空 = CLI 默认"),
   effort: z.enum(EFFORTS).optional().describe("推理档位; 省略 = CLI 默认"),
-  cli: z.enum(CLI_NAMES).optional().describe("这一档改用哪个 CLI 后端起白板成员 (如 standard 走 tclaude 接 DeepSeek); 省略 = 跟 wrc.defaultCli。只管新 spawn / delegate 的白板成员: clone 继承来源后端、领主 / monitor / 已在跑的 pane 不受影响; 写在默认后端的档位表里, model / effort 是这个 CLI 的模型名"),
+  route: z.object({
+    cli: z.enum(CLI_NAMES).describe("改用哪个 CLI 后端"),
+    model: z.string().default("").describe("那个 CLI 的模型名 (如 tclaude 接 DeepSeek 写 deepseek-flash[1m])"),
+    effort: z.enum(EFFORTS).optional().describe("省略 = 沿用这一档本身的 effort"),
+  }).optional().describe("这一档的**白板成员** (spawn / delegate / 空白 clone, 没点名后端) 改用另一个 CLI 起; 本档的 model / effort 仍是默认后端的原生值 —— 领主 / monitor / 带上下文的 clone / 已在跑的 pane 照旧读它们, 不受路由影响。省略 = 不路由"),
 });
 export const TIERS = ["mini", "light", "standard", "hard", "ultra"] as const;
 export type TierName = (typeof TIERS)[number];

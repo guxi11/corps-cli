@@ -16,10 +16,9 @@ export interface TierPick {
   via: { cli: "config" | "tier"; model: Via; effort: Via };
 }
 
-/** 后端按「显式 > 档位的 cli 字段 > wrc.defaultCli」解析; model / effort 按显式值 > 档位 > CLI 默认。
- *  档位的 `cli` 只在调用方没点名后端时生效 (`backend` 缺省 = 白板 spawn): clone 的 forkBackend、
- *  领主 / monitor 的当前后端是显式传入的, 它们必须留在原后端, 不被档位改道。
- *  档位表始终取默认后端那张 (路由行写在那里), 所以 model / effort 是目标 CLI 的名字。 */
+/** 后端按「显式 > 档位 `route.cli` > wrc.defaultCli」解析; model / effort 按显式值 > (路由行 | 档位) > CLI 默认。
+ *  `route` 只在调用方没点名后端时生效 (`backend` 缺省 = 白板 spawn): clone 的 forkBackend、领主 / monitor 的
+ *  当前后端是显式传入的, 它们读档位本身的原生 model / effort, 不被路由改道、也不吃路由的模型名。 */
 export const pickTier = (
   cfg: Config,
   tier: string | undefined,
@@ -29,9 +28,10 @@ export const pickTier = (
   const name = (tier ?? "").trim();
   if (name && !(TIERS as readonly string[]).includes(name)) return { ok: false, reason: `tier 只有这几档: ${TIERS.join(" / ")}` };
   const base = backend ?? resolveCliBackend(cfg.wrc).name;
-  const t = name ? tiersForBackend(cfg, base)[name as TierName] : undefined;
-  const routed = backend === undefined ? t?.cli : undefined;
-  const cli = routed ?? base;
+  const row = name ? tiersForBackend(cfg, base)[name as TierName] : undefined;
+  const route = backend === undefined && row?.route && row.route.cli !== base ? row.route : undefined;
+  const t = route ? { model: route.model, effort: route.effort ?? row?.effort } : row;
+  const cli = route?.cli ?? base;
   const one = <T>(x: T | undefined, y: T | undefined): [T | undefined, Via] =>
     x !== undefined ? [x, "explicit"] : y !== undefined ? [y, "tier"] : [undefined, "inherit"];
   const [model, viaModel] = one(explicit.model?.trim() || undefined, t?.model.trim() || undefined);
@@ -40,7 +40,7 @@ export const pickTier = (
     ok: true,
     ...(name ? { tier: name as TierName } : {}),
     cli, model, effort,
-    via: { cli: routed && routed !== base ? "tier" : "config", model: viaModel, effort: viaEffort },
+    via: { cli: route ? "tier" : "config", model: viaModel, effort: viaEffort },
   };
 };
 
@@ -70,12 +70,15 @@ const normModel = (s: string): string =>
 /** 家族词 = 归一化后全部字母段 (版本号不参与): "deepseek-v4-1-flash" → "deepseek flash"。 */
 const familyOf = (m: string): string => [...new Set(m.match(/[a-z]+/gu) ?? [])].sort().join(" ");
 
-/** 反查用的档位表: 后端自己那张, 被默认后端表里 `cli` 指到它的路由行盖住 —— 路由出去的成员
- *  (standard → tclaude · deepseek-flash) 的模型只在默认表里有名字, 不盖就反查不出档位、tier 被清掉。 */
+/** 反查用的档位表: 后端自己那张, 被默认后端表里 `route.cli` 指到它的路由行盖住 —— 路由出去的成员
+ *  (light → tclaude · deepseek-flash) 的模型只在 `route` 里有名字, 不盖就反查不出档位、tier 被清掉。 */
 const tiersOnBackend = (cfg: Pick<Config, "models" | "wrc">, backend: CliBackendName | undefined): Record<TierName, { model: string; effort?: string }> => {
   const own = tiersForBackend(cfg, backend);
   const dflt = tiersForBackend(cfg);
-  return Object.fromEntries(TIERS.map((n) => [n, backend && dflt[n].cli === backend ? dflt[n] : own[n]])) as Record<TierName, { model: string; effort?: string }>;
+  return Object.fromEntries(TIERS.map((n) => {
+    const r = dflt[n].route;
+    return [n, backend && r && r.cli === backend ? { model: r.model, effort: r.effort ?? dflt[n].effort } : own[n]];
+  })) as Record<TierName, { model: string; effort?: string }>;
 };
 
 export const tierOfModel = (

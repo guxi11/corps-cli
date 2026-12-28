@@ -4423,7 +4423,7 @@ const main = async (): Promise<void> => {
         memory: wizards.get(target)?.memory ?? [],
         // config_set 的前后对比 (forDiff) 只看不暂存: 那份宪章不会贴进任何 pane。
         bulletins: bulletins.charter(target, !forDiff),
-        tiers: forDiff ? [] : TIERS.map((n) => { const s = tiersForBackend(cfg, o.cli ?? m.sessionInfo(target)?.cli)[n]; return `${n}=${s.model || "默认"}${s.effort ? `·${s.effort}` : ""}${s.cli ? `@${s.cli}` : ""}`; }),
+        tiers: forDiff ? [] : TIERS.map((n) => { const s = tiersForBackend(cfg, o.cli ?? m.sessionInfo(target)?.cli)[n]; return `${n}=${s.model || "默认"}${s.effort ? `·${s.effort}` : ""}${s.route ? `（白板成员改用 ${s.route.cli}·${s.route.model || "默认"}）` : ""}`; }),
         notice: roomState(baseOfKey(target))?.notice ?? "",
         chatMemory: sharedMemory("chat", baseOfKey(target)),
         workspaceMemory: (() => {
