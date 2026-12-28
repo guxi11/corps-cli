@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="corps">
+  <title>corps — mark only (transparent background)</title>
+  <!-- 仅图形、透明底: 用在已经有底色的地方 (深色页脚、徽章、贴纸)。绿 #07C160 在深浅底上都够对比。 -->
+  <g fill="none" stroke="#07C160" stroke-width="54" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M96 424 L256 324 L416 424"/>
+    <path d="M96 324 L256 224 L416 324"/>
+  </g>
+  <circle cx="256" cy="100" r="38" fill="#E5A400"/>
+</svg>

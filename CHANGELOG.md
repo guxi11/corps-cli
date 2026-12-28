@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Added
+- **新 logo + 品牌套件 `docs/brand/` (人 2d2beac6.100)** — 一道道叠起来的军衔 V 形 (同时是 CLI 的 `›` 提示符, 一队人) 加一点金 (领队), 绿底白图 + 一个强调色, 16px 仍是「两道杠加一点」。源是 SVG: `icon.svg` (方形图标) / `mark.svg` (仅图形、透明底) / `logo-light.svg` · `logo-dark.svg` (横版主 logo, 字标全是描边路径, 不依赖字体); 导出的 PNG 在 `docs/brand/png/` (icon 512 / 256 / 180 / 64 / 32 / 16、mark、横版 1000 宽); 备选稿 `docs/brand/alt/` (旧「人物 + 军帽」、「行军纵队 ›››」)。接进: README 顶部 (深浅色 `<picture>`)、`site/` 介绍页 (顶栏 / 页脚 / SVG favicon + 32px PNG favicon + apple-touch-icon / 重做的 `og.png`)、`docs/images/logo.svg` · `icon.png` 换成新图标。旧 wezard 时期的魔法帽草图 `docs/brand/logo-{a,b,c}.svg` 挪到 `docs/archive/brand-wezard-hats/`。
+
 ## [0.3.10] - 2026-12-28
 
 ### Removed

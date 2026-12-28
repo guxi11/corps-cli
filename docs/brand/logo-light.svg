@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 256" width="1000" height="256" role="img" aria-label="corps">
+  <title>corps</title>
+  <!-- 横版主 logo (light): 方形图标 + 单线字标 (字全是描边路径, 不依赖任何字体)。浅底用深字。 -->
+  <g transform="scale(0.5)">
+    <rect width="512" height="512" rx="112" fill="#07C160"/>
+    <g fill="none" stroke="#fff" stroke-width="54" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M128 388 L256 304 L384 388"/>
+      <path d="M128 304 L256 220 L384 304"/>
+    </g>
+    <circle cx="256" cy="140" r="34" fill="#FFD24A"/>
+  </g>
+  <g fill="none" stroke="#0F2B1D" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M423 92 A56 56 0 1 0 423 164"/>
+    <circle cx="530" cy="128" r="56"/>
+    <path d="M622 184 V72 M622 120 Q622 76 678 76"/>
+    <path d="M734 72 V232"/>
+    <circle cx="790" cy="128" r="56"/>
+    <path transform="translate(36 0)" d="M916 100 C902 66 840 66 840 104 C840 134 916 122 916 152 C916 190 854 190 840 156"/>
+  </g>
+</svg>

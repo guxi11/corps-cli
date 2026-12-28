@@ -1,6 +1,11 @@
 <div align="center">
 
-# corps
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/guxi11/corps-cli/main/docs/brand/logo-dark.svg">
+    <img src="https://raw.githubusercontent.com/guxi11/corps-cli/main/docs/brand/logo-light.svg" alt="corps" width="300">
+  </picture>
+</h1>
 
 **把本机的 AI 编程 agent 编成一支队伍，放进你和同事已经在用的飞书群。**
 
