@@ -76,7 +76,7 @@ assert.equal(parseInjection("随便一句话"), undefined, "不是注入就不�
 const run = async (): Promise<void> => {
   // ① 账本读得到时: 唤醒它的账本行按账本画, 注入原文不再重复成一条。
   const ledger = { ids: () => [G.id, DM.id], get: (id: string) => (id === G.id ? G : id === DM.id ? DM : undefined) };
-  const routes = createChatRoutes(store, () => facts, undefined, ledger);
+  const routes = createChatRoutes(store, () => facts, undefined, ledger, undefined, undefined, undefined, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) });
   const w = await get(routes.wizard, "id=t1&role=chat:wrG%23guide");
   assert.equal(w.stream.filter((r: { kind: string }) => r.kind === "in").length, 0, "账本行已画: 注入不重复画");
   assert.equal(w.stream.filter((r: { kind: string }) => r.kind === "ledger").length, 2, "两条账本行各自成条");

@@ -39,6 +39,7 @@ import { DEFAULT_PORT_SPAN, EXIT_CONFIG, listenWithFallback, portsFileOf, writeP
 import { envOf, homeRef } from "../shared/home.js";
 import { clientSocketPath, socketFromEnv } from "../shared/daemon-addr.js";
 import { forwardWeb, isWebRoute } from "./web-forward.js";
+import { createSvrAuthn } from "./view-auth.js";
 
 interface Args {
   host: string;
@@ -239,7 +240,9 @@ const main = async (): Promise<void> => {
     return !src || !owners.length || owners.some(([k, mine]) => k === src && mine);
   };
   const statsReader = createStatsReader(expandHome(args.statsDir), { serves: statsServes });
-  const chat = chatRouteTable(createChatRoutes(store, currentFacts, openSeenLog(join(stateDir, "seen.json"), HORIZON_MS), createLedgerReader(roomsDir, ledgerServes), undefined, statsReader));
+  // 读路由的登录人问 daemon (会话表只在它那儿); 问不到 = 401。
+  const chatRoutes = createChatRoutes(store, currentFacts, openSeenLog(join(stateDir, "seen.json"), HORIZON_MS), createLedgerReader(roomsDir, ledgerServes), undefined, statsReader, undefined, { authn: createSvrAuthn(expandHome(args.daemonSock)) });
+  const chat = chatRouteTable(chatRoutes);
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
@@ -258,6 +261,13 @@ const main = async (): Promise<void> => {
           res.statusCode = 400;
           res.setHeader("content-type", "text/plain; charset=utf-8");
           res.end("missing ?id=");
+          return;
+        }
+        const gate = await chatRoutes.canView(req, url);
+        if (!gate.ok) {
+          res.statusCode = gate.status;
+          res.setHeader("content-type", "text/plain; charset=utf-8");
+          res.end(gate.error);
           return;
         }
         const rec = store.get(id);

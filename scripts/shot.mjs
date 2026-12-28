@@ -13,10 +13,11 @@
 //       --mask <css>[::keep=<正则>] (可重复; 把匹配 css 的元素整个 blur —— 关系图里的群 / 人节点; 带 ::keep= 时文本匹配该正则的留着不糊, 如 'g[data-node]::keep=^\W*[A-Z][a-z]+[A-Z][a-z]+' 只留随机英文名的 wizard)
 //       --forbid <正则> (可重复; 遮罩之后若截图元素里仍有可见文本匹配就报错退出、不出图 —— 隐私闸, 与 --redact 配对用)
 //       --base <http://host:port> (默认本机守护进程回环; 想看 svr 就传它)  --out <png 路径>
+//       --as <principal> (web 端现在必须先登录才能看: 用 `corps chat code --as <principal>` 现签一个登录码, 在浏览器上下文里兑换后再截; 只看得到该人所在的 duty 链; principal 形如 user:<id> / feishu:ou_…)
 // 输出: 末行打印 png 的绝对路径 (默认 ~/.corps/shots/)。送图给人: send_file 发进群。
 //
-// 票据 (rolepage 的 `?id=`) 现取: 从守护进程自己的 details.jsonl 里取最新一条 turn 的 id —— 任一有效票据都能看任一 role
-// (见 shared/chat-http.ts), 所以不硬编码、不进仓库、不进日志 (输出里的 URL 一律把 id 抹成 <ticket>)。
+// 票据 (rolepage 的 `?id=`) 现取: 从守护进程自己的 details.jsonl 里取最新一条 turn 的 id —— 票据只负责定位, 看数据要另外登录 (--as, 见
+// shared/chat-http.ts), 所以不硬编码、不进仓库、不进日志 (输出里的 URL 一律把 id 抹成 <ticket>)。
 //
 // 省内存 (本机 3.7GB): 同一时刻只允许一个实例 (锁文件), 截完立刻关浏览器, 单进程 + 无 GPU / dev-shm。
 // playwright 在 devDependencies; 浏览器装在 ~/.cache/ms-playwright (npx playwright install chromium-headless-shell)。
@@ -24,6 +25,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, openSyn
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { parse as parseJsonc } from "jsonc-parser";
@@ -40,7 +42,7 @@ const { values: o } = parseArgs({
     role: { type: "string" }, room: { type: "string" }, url: { type: "string" }, base: { type: "string" },
     mobile: { type: "boolean", default: false }, full: { type: "boolean", default: false },
     selector: { type: "string" }, click: { type: "string", multiple: true }, "wait-for": { type: "string" }, wait: { type: "string", default: "1500" },
-    scale: { type: "string", default: "1" }, scroll: { type: "string" }, redact: { type: "string", multiple: true }, mask: { type: "string", multiple: true }, forbid: { type: "string", multiple: true }, out: { type: "string" }, help: { type: "boolean", short: "h", default: false },
+    as: { type: "string" }, scale: { type: "string", default: "1" }, scroll: { type: "string" }, redact: { type: "string", multiple: true }, mask: { type: "string", multiple: true }, forbid: { type: "string", multiple: true }, out: { type: "string" }, help: { type: "boolean", short: "h", default: false },
   },
 });
 if (o.help || (!o.role && !o.url)) die("需要 --role <名字|target> 或 --url <URL>; 详见脚本头部注释", o.help ? 0 : 2);
@@ -199,6 +201,15 @@ try {
     hasTouch: o.mobile,
     ...(o.mobile ? { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1" } : {}),
   });
+  // 登录: 本机现签一个码 (走 CLI → daemon 控制面), 用浏览器上下文的请求通道兑换 —— cookie 留在这个上下文里, 页面自己的 fetch 带得上。
+  if (o.as) {
+    const issued = spawnSync(join(dirname(fileURLToPath(import.meta.url)), "..", "cli", "corps.sh"), ["chat", "code", "--as", o.as, "--json"], { encoding: "utf8" });
+    const code = (() => { try { return JSON.parse(issued.stdout).short; } catch { return undefined; } })();
+    if (!code) die(`签不出登录码: ${(issued.stderr || issued.stdout || "").trim().split("\n")[0] || "corps chat code 失败"}`);
+    const origin = new URL(target).origin;
+    const r = await ctx.request.post(`${origin}/api/web/login`, { data: { code }, headers: { "x-corps-web": "1" } });
+    if (!r.ok()) die(`登录失败 (${r.status()}): ${(await r.text()).slice(0, 120)}`);
+  }
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));

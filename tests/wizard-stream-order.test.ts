@@ -47,7 +47,7 @@ const get = (handler: SimpleHandler, query: string): Promise<any> => new Promise
 
 const run = async (): Promise<void> => {
   const live = { ids: () => [G.id], get: (id: string) => (id === G.id ? G : undefined), ready: () => true };
-  const routes = createChatRoutes(store, () => facts, undefined, live);
+  const routes = createChatRoutes(store, () => facts, undefined, live, undefined, undefined, undefined, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) });
   const r = await get(routes.wizard, "id=t1&role=alice");
   const rows = r.stream as Array<{ kind: string; id: string; ts: number; html?: string; headless?: boolean; row?: { id: string } }>;
   assert.deepEqual(rows.map((x) => x.kind), ["in", "out", "ledger", "out"], "入 / 工具块 / 人的消息 / 工具块 —— 按时间排成一条流");
@@ -107,7 +107,7 @@ const store3 = { get: (id: string) => (id === "t3" ? t3 : undefined), list: () =
 
 const runTail = async (): Promise<void> => {
   const l2 = { ids: () => [G2.id], get: (id: string) => (id === G2.id ? G2 : undefined), ready: () => true };
-  const r2 = await get(createChatRoutes(store2, () => facts2, undefined, l2).wizard, "id=t2&role=alice");
+  const r2 = await get(createChatRoutes(store2, () => facts2, undefined, l2, undefined, undefined, undefined, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) }).wizard, "id=t2&role=alice");
   const rows = r2.stream as Array<{ kind: string; id: string; ts: number; html?: string; said?: Array<{ id: string; text: string }> }>;
   assert.deepEqual(rows.map((x) => x.kind), ["ledger", "in", "out", "out"], "开头的账本行 / 入 / 工具块 / 气泡");
   const block = rows[2]!, bubble = rows[3]!;
@@ -118,7 +118,7 @@ const runTail = async (): Promise<void> => {
   assert.equal(bubble.ts, now - 2420);
 
   const l3 = { ids: () => [G3.id], get: (id: string) => (id === G3.id ? G3 : undefined), ready: () => true };
-  const r3 = await get(createChatRoutes(store3, () => facts3, undefined, l3).wizard, "id=t3&role=alice");
+  const r3 = await get(createChatRoutes(store3, () => facts3, undefined, l3, undefined, undefined, undefined, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) }).wizard, "id=t3&role=alice");
   const rows3 = r3.stream as Array<{ kind: string; ts: number; html?: string }>;
   assert.deepEqual(rows3.map((x) => x.kind), ["ledger", "in", "out", "ledger", "out"], "中间插过消息: 工具块 / 消息 / final text 三块仍分开");
   assert.ok(!/最后收尾/.test(rows3[2]!.html!), "foreign cut 之前的工具块不并入 final text");

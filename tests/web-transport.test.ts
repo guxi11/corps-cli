@@ -235,6 +235,26 @@ assert.deepEqual([...me.json.rooms].sort(), ["chat:wrG", "user:alice"]);
 assert.equal(me.json.anyAgent, true);
 assert.equal(me.json.perMinute, 20);
 
+// 读路由的登录人 (rolepage / svr 的 GET /web/who): 同一张会话表; 无会话 / 无效 cookie / 总开关关了 = 没有登录人
+{
+  const viewer = (c: string) => chat.viewerOf({ headers: c ? { cookie: c } : {} } as IncomingMessage);
+  assert.deepEqual(viewer(cookie), { human: "alice", transport: "wecom" });
+  assert.equal(viewer(""), undefined);
+  assert.equal(viewer(`${WEB_COOKIE}=bogus`), undefined);
+  const whoCall = (c: string): { status: number; json: any } => {
+    let text = ""; let status = 0;
+    const res = { set statusCode(v: number) { status = v; }, get statusCode() { return status; }, setHeader() {}, end: (b?: string) => { text = b ?? ""; } } as unknown as ServerResponse;
+    void chat.whoRoute({ headers: c ? { cookie: c } : {} } as IncomingMessage, res, new URL("http://x/"), undefined as never);
+    return { status, json: JSON.parse(text) };
+  };
+  assert.deepEqual(whoCall(cookie).json, { ok: true, who: { human: "alice", transport: "wecom" } });
+  assert.deepEqual(whoCall("").json, { ok: false });
+  setWeb({ enabled: false });
+  assert.equal(viewer(cookie), undefined, "web 接入点关了 = 读路由也没有登录人");
+  setWeb({ enabled: true });
+  assert.deepEqual(viewer(cookie), { human: "alice", transport: "wecom" });
+}
+
 // open: 任一 wizard 的 1:1 (名字带点也认); 幂等; 不存在 404
 const o1 = await call("POST /api/web/open", { headers: { cookie }, body: { to: ".bot" } });
 assert.equal(o1.status, 200);

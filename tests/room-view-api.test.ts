@@ -44,7 +44,7 @@ const facts: WorldFacts = {
 };
 const rooms = { ids: () => [G.id, DM.id], get: (id: string) => (id === G.id ? G : id === DM.id ? DM : undefined) };
 
-const routes = createChatRoutes(store, () => facts, undefined, rooms);
+const routes = createChatRoutes(store, () => facts, undefined, rooms, undefined, undefined, undefined, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) });
 const get = (handler: SimpleHandler, query: string): Promise<any> => new Promise((resolve, reject) => {
   const res = {
     setHeader() {},
@@ -92,7 +92,7 @@ const run = async (): Promise<void> => {
   assert.ok(page.earlier, "更早的还有, 给游标");
 
   // 没有 room 账本读者的部署 (独立 svr) 明确 503, 不装作空
-  const svr = createChatRoutes(store, () => facts);
+  const svr = createChatRoutes(store, () => facts, undefined, undefined, undefined, undefined, undefined, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) });
   await new Promise<void>((resolve) => {
     const res = { setHeader() {}, end: () => resolve() } as unknown as ServerResponse;
     svr.room({ headers: {} } as IncomingMessage, res, new URL("http://x/?id=t-ticket&room=chat:wrG"));
@@ -188,7 +188,7 @@ const run = async (): Promise<void> => {
     const liveOf = async (busy: boolean, recs: TurnDetailRecord[]) => {
       const f2: WorldFacts = { ...facts, wizards: [{ ...facts.wizards[0]!, busy }, facts.wizards[1]!] };
       const st = { get: (id: string) => (id === "t-ticket" ? ticket : recs.find((r) => r.id === id)), list: () => [ticket, ...recs] } as unknown as DetailStore;
-      const r2 = createChatRoutes(st, () => f2, undefined, rooms);
+      const r2 = createChatRoutes(st, () => f2, undefined, rooms, undefined, undefined, undefined, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) });
       return (await get(r2.room, "id=t-ticket&room=chat:wrG")).live as Array<{ name: string; tool: string; target: string; since: number }>;
     };
     const old = turn("t-old", true, now - 56 * 60_000, [tu("u1", "mcp__corps__chat_reply", { re: "x" }, now - 56 * 60_000)]);

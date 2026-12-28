@@ -35,11 +35,11 @@ const get = (handler: SimpleHandler, query: string): Promise<any> => new Promise
 const q = (extra = "") => `id=tk&role=${encodeURIComponent(T)}${extra}`;
 
 const run = async (): Promise<void> => {
-  const none = createChatRoutes(store, facts);
+  const none = createChatRoutes(store, facts, undefined, undefined, undefined, undefined, undefined, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) });
   const d = await get(none.transcript, q());
   assert.deepEqual([d.status, d.available], [200, false], "svr 没有读口 = available:false, 不炸");
 
-  const routes = createChatRoutes(store, facts, undefined, undefined, undefined, undefined, reader);
+  const routes = createChatRoutes(store, facts, undefined, undefined, undefined, undefined, reader, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) });
   assert.equal((await get(routes.transcript, "id=nope&role=x")).status, 404, "票据无效");
 
   const p1 = await get(routes.transcript, q("&limit=30"));

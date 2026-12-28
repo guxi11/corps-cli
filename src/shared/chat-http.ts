@@ -18,11 +18,14 @@
 //   GET /api/duties       → 看板: duty 分五列 (超时 / 开着 / 完成 / 取消·passed / 陈年), 带时间范围与当事人 / room / 频道过滤; tree=1 另给进展树 (按 for 串成的森林)
 //   GET /api/stats        → 统计视图: 按模型的用量 / 延迟 / tok/s / 并行数, win=6h/24h/7d/30d (shared/stats.ts, 读 <stateDir>/stats)
 //
-// 资源路由不校验 ?id= —— 它们是纯静态前端代码, 不含任何会话数据。
+// 资源路由 (GET /role · /chat/app.*) 不校验任何东西 —— 它们是纯静态前端代码, 不含会话数据 (没登录时前端要靠它画登录框)。
 //
-// Capability: ?id= 是一条不可猜的记录 id, 它就是凭据。rolepage 的核心动作是
-// 「点一条消息就切到它的作者 / 对端」—— 对端可能住在任何一个 room 里, 所以任一有效
-// 票据可以看全部 role (单用户部署, 名册本来就对每个 wizard 敞开)。
+// 数据路由 (其余全部 + /detail) 两道门, 缺一不可:
+//   1. 登录: 请求必须带有效的 web 会话 (cookie, 登录码经 IM `/chat` / `corps chat code` 签发, daemon/web-chat.ts); 没有 = 401 {login:true}。
+//      daemon 读自己的会话表, svr 经控制 socket 问 daemon (svr/view-auth.ts); 没配 access 的部署同样一律 401 —— 缺省是拒绝, 不是放行。
+//   2. 票据: ?id= 仍是一条不可猜的记录 id, 但现在只负责「定位」(落点 role / room 与来源 daemon), 不再是看全部的凭据。
+// 通过之后, 账本状态 / 过程记录 / 名册快照三份输入按登录人的 duty 链裁一次 (shared/view-scope.ts; 链外的 room、成员、轮次、
+// 工具详情、搜索命中都不存在), 下游路由只见得到裁过的。算不出链 (没有账本读口) = 503, 不给。
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { SYSTEM_AUTHOR } from "./brand-ids.js";
 import { createHash } from "node:crypto";
@@ -34,8 +37,9 @@ import { memberLabel } from "./room-label.js";
 import { isTurn, turnDone } from "./chat-view.js";
 import { buildWorld, EMPTY_FACTS, withChatNameFallback, withData, type WorldFacts } from "./world.js";
 import { factsDigest } from "./facts-stable.js";
-import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, verdictFacts, type ChannelOf, lastSaidAt, memberNotes, roomCreatedAt, whoRef, wizardMessages, wokeRows, type RoomFact, type RoomMsg } from "./room-view.js";
-import { roomHash, unnamedWizard, unreadCount, type MsgRow, type RenderNames, type RoomState } from "./room.js";
+import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, verdictFacts, type ChannelOf, lastSaidAt, memberNotes, roomCreatedAt, toRoomMsg, whoRef, wizardMessages, wokeRows, type RoomFact, type RoomMsg } from "./room-view.js";
+import { roomHash, unnamedWizard, unreadCount, whoKey, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
+import { chainScope, scopeFacts, scopeStates, visibleTurnIds, type ViewScope } from "./view-scope.js";
 import { channelOf, makeDirectory, roleInfo, roleStats, sessionsOf, spanKey, type SessionSpan } from "./role-view.js";
 import { roomMembers } from "./group-members.js";
 import { charterBrief, charterView } from "./charter-view.js";
@@ -100,6 +104,8 @@ export interface ChatRoutes {
   search: SimpleHandler;
   duties: SimpleHandler;
   stats: SimpleHandler;
+  /** `/detail?id=` 这种不走路由表的单条详情页的闸: 登录了、且这条记录在登录人的链上才放行 (非 turn 的记录 = 工具 / 审批原文, 一律不给)。 */
+  canView: (req: IncomingMessage, url: URL) => Promise<{ ok: true } | { ok: false; status: 401 | 403 | 404 | 503; error: string }>;
 }
 
 /** 注册表侧的事实 (wizard 身份 / 家谱 / plans / 日程 / room 快照) —— 只有 daemon 给得出。
@@ -144,8 +150,8 @@ const recentFacts = (f: WorldFacts, records: readonly DetailRecord[], now: numbe
 // store、旧 daemon 推来的) 不分区, 维持原来的合并视图 —— 这是兼容, 不是放宽。
 const srcOf = (r: DetailRecord): string | undefined => (r as { src?: string }).src || undefined;
 const sameSrc = (src: string | undefined) => (r: DetailRecord): boolean => !src || !srcOf(r) || srcOf(r) === src;
-/** 这张票据看得见的那一条: 同来源。 */
-const sees = (t: Ticket) => (r: DetailRecord): boolean => sameSrc(t.src)(r);
+/** 这张票据 + 这个登录人看得见的那一条: 同来源, 且在登录人的链上 (view 没挂 = 还在建视图的路上, 只比来源)。 */
+const sees = (t: Ticket) => (r: DetailRecord): boolean => sameSrc(t.src)(r) && (!t.view || t.view.recordOk(r));
 const ticketRecords = (records: readonly DetailRecord[], t: Ticket): DetailRecord[] => records.filter(sees(t));
 
 /** 浏览器收 gzip 吗 (ServerResponse.req 就是这条请求)。远端 svr 的 room / world 回包 5~70KB, 资源 200KB+, 全文本, 压后 1/5 ~ 1/8。 */
@@ -180,8 +186,9 @@ const ticketTarget = (store: DetailStore, rec: DetailRecord): string => {
     .sort((a, b) => b.updatedAt - a.updatedAt)[0]?.target ?? "";
 };
 
-/** src: 签发这张票据的 daemon (svr 上才有); 没有 = 不分来源。 */
-interface Ticket { selfTarget: string; turn?: TurnDetailRecord; src?: string }
+/** src: 签发这张票据的 daemon (svr 上才有); 没有 = 不分来源。
+ *  view: 这位登录人在这张票据来源上的可见范围 (withTicket 先验登录、再建它, 才把票据交给路由)。 */
+interface Ticket { selfTarget: string; turn?: TurnDetailRecord; src?: string; view?: View }
 
 const resolveTicket = (store: DetailStore, url: URL): Ticket | undefined => {
   const rec = store.get(url.searchParams.get("id") ?? "");
@@ -190,12 +197,37 @@ const resolveTicket = (store: DetailStore, url: URL): Ticket | undefined => {
 };
 
 const NOT_FOUND = "未找到该会话 (链接可能已过期)";
+const NEED_LOGIN = "需要先登录 (在 IM 单聊里发 /chat 获取登录码)";
 
-/** `role=` (名字 / target key / human:x) > 票据自带的那个 wizard。 */
+/** 登录人: who = 账本里的人类作者 (web 会话的 human); all = 不裁剪 —— 生产路径从不设它 (没有 admin 全可见), 只给测试 / 将来的管理员口。 */
+export interface Viewer { who: Who; all?: true }
+/** 从请求认出登录人; 认不出 = undefined = 401。daemon 读自己的会话表, svr 问 daemon (src/svr/view-auth.ts)。 */
+export type Authn = (req: IncomingMessage) => Promise<Viewer | undefined> | Viewer | undefined;
+export interface ViewAccess { authn: Authn }
+
+/** 一位登录人在一个来源上的可见范围 (shared/view-scope.ts 的结果 + 路由边界要用的口子)。 */
+interface View {
+  viewer: Viewer;
+  all: boolean;
+  /** 已裁剪的 room 状态 (all = 账本原样)。 */
+  states: RoomState[];
+  recordOk: (r: DetailRecord) => boolean;
+  facts: (f: WorldFacts) => WorldFacts;
+  /** 这个视角 (target / human:x / uid:x) 看不看得到。 */
+  roleOk: (role: string) => boolean;
+  /** 账本直读 (all) 还是只认裁剪后的 (它们按 id 取同一个 room 的两份)。 */
+  stateOf: (id: string) => RoomState | undefined;
+  /** 世界整包缓存的键: 不同登录人的同名视角不能互用。 */
+  key: string;
+}
+
+/** `role=` (名字 / target key / human:x) > 票据自带的那个 wizard; 看不到的视角退回票据落点, 再退回登录人自己。 */
 const pickRole = (dir: ReturnType<typeof makeDirectory>, ticket: Ticket, url: URL): string => {
   const ref = url.searchParams.get("role") ?? "";
   // 只在 room 里出现过、注册表已经没有的 wizard 用 uid:<uid> 当节点 id —— 不经过名录。
-  return ref.startsWith("uid:") ? ref : dir.resolve(ref) ?? ticket.selfTarget;
+  const asked = ref.startsWith("uid:") ? ref : dir.resolve(ref);
+  const ok = (r: string | undefined): r is string => !!r && (!ticket.view || ticket.view.roleOk(r));
+  return ok(asked) ? asked : ok(ticket.selfTarget) ? ticket.selfTarget : ticket.view ? "human:" + ticket.view.viewer.who.id : ticket.selfTarget;
 };
 
 // Infinity 过不了 JSON。runs 是服务端的时间窗, 前端只认 start/end/turns。
@@ -309,7 +341,7 @@ const ledgerIndex = (states: readonly RoomState[]): Ledger => {
   };
 };
 
-export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider, _seen?: SeenLog, rooms?: RoomReader, channelResolver?: ChannelOf, stats?: StatsReader, transcripts?: TranscriptReader): ChatRoutes => {
+export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider, _seen?: SeenLog, rooms?: RoomReader, channelResolver?: ChannelOf, stats?: StatsReader, transcripts?: TranscriptReader, access?: ViewAccess): ChatRoutes => {
   // room 账本在手边 (daemon / 同机 svr) 就以账本为准重建 rooms —— 推送快照只补认表,
   // 不然 daemon 没重启时这里会一直是旧的一份 (比如人节点缺失)。
   const liveRooms = (t: Ticket): RoomReader | undefined =>
@@ -352,12 +384,17 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       },
     };
   };
-  const roomsNow = (f: WorldFacts, t: Ticket): WorldFacts => {
+  /** 账本原样的 room 状态 (未裁剪): 只给建视图用, 路由一律走 statesNow。 */
+  const ledgerStates = (t: Ticket): RoomState[] => {
+    const rs = liveRooms(t);
+    return rs ? rs.ids().flatMap((id) => { try { const s = rs.get(id); return s ? [s] : []; } catch { return []; } }) : [];
+  };
+  const roomsNow = (f: WorldFacts, t: Ticket, states: readonly RoomState[]): WorldFacts => {
     const rs = liveRooms(t);
     if (!rs) return f;
-    const states = rs.ids().flatMap((id) => { try { const s = rs.get(id); return s ? [s] : []; } catch { return []; } });
     const live = new Set(states.map((s) => s.id));
-    const archived = (rs.archived?.() ?? []).filter((s) => !live.has(s.id));
+    // 冷归档的 room 读不到行, 也就算不出链: 裁剪过的视角不带它们。
+    const archived = t.view && !t.view.all ? [] : (rs.archived?.() ?? []).filter((s) => !live.has(s.id));
     // 账本里存的 title / 预览带着成员的注册名 (web · z ↔ .me-feishu-ou_…): 与消息正文同一张别名表换成显示名。
     const scrub = scrubNames(f.nameAliases);
     const shown = (r: RoomFact): RoomFact => ({ ...r, title: webShownTitle(r.id, scrub(r.title)), ...(r.last ? { last: { ...r.last, preview: scrub(r.last.preview) } } : {}) });
@@ -365,15 +402,64 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
   };
   /** provider 给的原始快照 (daemon: 带 TTL 的采集; svr: 推来的那份); 取不到 = 占位。 */
   const rawFacts = (t: Ticket): Promise<WorldFacts> => Promise.resolve(facts ? facts(t.src) : EMPTY_FACTS).catch(() => EMPTY_FACTS);
-  /** 原始快照 → 这张票据看到的快照 (账本现读的 rooms 盖上去、按记录裁掉久未活动的)。 */
+  /** 原始快照 → 这张票据看到的快照 (账本现读的 rooms 盖上去、按记录裁掉久未活动的); 不含登录人的裁剪。 */
+  const derive = (f: WorldFacts, t: Ticket, records: readonly DetailRecord[], states: readonly RoomState[]): WorldFacts =>
+    withData(recentFacts(roomsNow(withChatNameFallback(f), t, states), records, Date.now()), records, Date.now());
+  /** 路由看到的快照 = derive(经裁剪的 room / 记录) 再按登录人裁名册。 */
   const deriveFacts = (f: WorldFacts, t: Ticket, records: readonly DetailRecord[] = listRecent(t)): WorldFacts =>
-    withData(recentFacts(roomsNow(withChatNameFallback(f), t), records, Date.now()), records, Date.now());
+    t.view ? t.view.facts(derive(f, t, records, t.view.states)) : EMPTY_FACTS;
   const getFacts = (t: Ticket): Promise<WorldFacts> =>
     rawFacts(t).then((f) => deriveFacts(f, t)).catch(() => EMPTY_FACTS);
   const listRecent = (t: Ticket): DetailRecord[] => ticketRecords(recentRecords(store.list(), Date.now() - HORIZON_MS), t);
-  const statesNow = (t: Ticket): RoomState[] => {
-    const rs = liveRooms(t);
-    return rs ? rs.ids().flatMap((id) => { try { const s = rs.get(id); return s ? [s] : []; } catch { return []; } }) : [];
+  const statesNow = (t: Ticket): RoomState[] => t.view?.states ?? [];
+
+  // ── 登录人的可见范围 ─────────────────────────────────────────────────
+  // 路由边界的唯一裁剪点: 账本状态 / 过程记录 / 名册快照三份输入在这里各裁一次, 下游路由只见得到裁过的 (它们的代码不分「谁在看」)。
+  // 按 (登录人, 来源) 缓存, 输入签名 (快照 / 记录 / 各 room 的 op 数) 变了才重算。
+  const viewMemo = new Map<string, { sig: string; view: View }>();
+  const VIEW_MEMO_MAX = 32;
+  const buildView = async (t: Ticket, viewer: Viewer): Promise<View | undefined> => {
+    const key = [viewer.who.kind, viewer.who.id, t.src ?? ""].join("\u0000");
+    if (viewer.all) {
+      const states = ledgerStates(t);
+      const byId = new Map(states.map((s) => [s.id, s] as const));
+      return { viewer, all: true, states, recordOk: () => true, facts: (f) => f, roleOk: () => true, stateOf: (id) => liveRooms(t)?.get(id) ?? byId.get(id), key };
+    }
+    // 没有账本 (svr 读不到 daemon 的 rooms 目录) 就算不出链: 宁可什么都不给。
+    if (!liveRooms(t)) return undefined;
+    const states = ledgerStates(t);
+    const records = ticketRecords(recentRecords(store.list(), Date.now() - HORIZON_MS), t);
+    const raw = await rawFacts(t);
+    const sig = worldSig(raw, records, states, 0);
+    const hit = viewMemo.get(key);
+    if (hit && hit.sig === sig) return hit.view;
+    const f = derive(raw, t, records, states);
+    const scope: ViewScope = chainScope(states, viewer.who);
+    const scoped = scopeStates(states, scope);
+    const n = namesOf(f), link = turnLinker(records, f);
+    const turns = visibleTurnIds(states.flatMap((s) => s.msgs.filter((m) => m.author.kind === "wizard").flatMap((m) => {
+      const id = link(toRoomMsg(m, n));
+      return id ? [[id, scope.rows.get(s.id)?.has(m.id) ?? false] as const] : [];
+    })));
+    const turnTargets = new Set(records.filter(isTurn).filter((r) => turns.has(r.id) && r.target).map((r) => r.target!));
+    const rooms = new Set(scoped.map((s) => s.id));
+    const scopedF = scopeFacts(f, { scope, rooms, turnTargets });
+    const targets = new Set(scopedF.wizards.map((w) => w.target));
+    const byId = new Map(scoped.map((s) => [s.id, s] as const));
+    // 轮次只认链上的; 其余记录只留不带内容的票据与可见成员自己的 (宪章 / 断点 / 出身), 工具 / 审批 / 贴出一律不给。
+    const recordOk = (r: DetailRecord): boolean =>
+      isTurn(r) ? turns.has(r.id) : r.kind === "chat" || (["charter", "mark", "clone", "spawn"].includes(r.kind) && targets.has((r as { target?: string }).target ?? ""));
+    const view: View = {
+      viewer, all: false, states: scoped, recordOk, key,
+      facts: (x) => scopeFacts(x, { scope, rooms, turnTargets }),
+      roleOk: (role) => role.startsWith("human:") ? scope.who.has(whoKey({ kind: "human", id: role.slice(6) }))
+        : role.startsWith("uid:") ? scope.who.has(whoKey({ kind: "wizard", id: role.slice(4) })) : targets.has(role),
+      stateOf: (id) => byId.get(id),
+    };
+    if (viewMemo.size >= VIEW_MEMO_MAX) viewMemo.delete(viewMemo.keys().next().value!);
+    viewMemo.delete(key);
+    viewMemo.set(key, { sig, view });
+    return view;
   };
 
   /** 「逾期」判决 (只认服务端, 口径 = daemon 催办 / 看板超时列): 对全体已载入的 room 建一次血缘索引, 按 room 取判决函数。
@@ -407,10 +493,17 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     sendText(res, a.body, () => { const k = a.etag; let z = gzCache.get(k); if (!z) { z = gzipSync(typeof a.body === "string" ? Buffer.from(a.body) : a.body); if (gzCache.size > 16) gzCache.clear(); gzCache.set(k, z); } return z; });
   };
 
-  const withTicket = (handler: (t: Ticket, url: URL, res: ServerResponse) => void): SimpleHandler => (_req, res, url) => {
-    const ticket = resolveTicket(store, url);
-    if (!ticket) { json(res, 404, { ok: false, error: NOT_FOUND }); return; }
-    handler(ticket, url, res);
+  /** 数据路由的闸: 先验登录 (没有 = 401, 一律拒绝; 没配 access 的部署同样拒绝), 再验票据 (定位用), 再建这位登录人的可见范围, 最后才把票据交给路由。 */
+  const withTicket = (handler: (t: Ticket, url: URL, res: ServerResponse) => void): SimpleHandler => (req, res, url) => {
+    void (async () => {
+      const viewer = access ? await Promise.resolve(access.authn(req)).catch(() => undefined) : undefined;
+      if (!viewer) { json(res, 401, { ok: false, error: NEED_LOGIN, login: true }); return; }
+      const ticket = resolveTicket(store, url);
+      if (!ticket) { json(res, 404, { ok: false, error: NOT_FOUND }); return; }
+      const view = await buildView(ticket, viewer);
+      if (!view) { json(res, 503, { ok: false, error: "这个部署读不到 room 账本, 算不出你可见的范围 (只在 daemon 同机可读)" }); return; }
+      handler({ ...ticket, view }, url, res);
+    })().catch((e: unknown) => { if (!res.headersSent) json(res, 500, { ok: false, error: String((e as Error)?.message ?? e) }); });
   };
 
   const roomOf = (url: URL): string => url.searchParams.get("room") ?? url.searchParams.get("id") ?? "";
@@ -422,7 +515,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     const ledger = liveRooms(ticket);
     if (!ledger) { json(res, 503, { ok: false, error: "这个部署没有 room 账本 (只在 daemon 侧可读)" }); return; }
     let s: RoomState | undefined;
-    try { s = ledger.get(id); } catch (e) { json(res, 409, { ok: false, error: String(e) }); return; }
+    try { s = ticket.view!.stateOf(id); } catch (e) { json(res, 409, { ok: false, error: String(e) }); return; }
     if (!s) { json(res, 404, { ok: false, error: "没有这个 room: " + id }); return; }
     void getFacts(ticket).then((f) => {
       const now = Date.now();
@@ -433,7 +526,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       const from = fromRef ? whoRef([s], fromRef, n) : undefined;
       // 一个对话一个 item: 并进这个两人对话的 web 1:1 (web-pair.ts) 的账本也读进来, 两边的行按时间合成一条线 (每行仍带自己的 room 与 id)。
       const webIds = Object.entries(foldWebPairs(f.rooms ?? []).into).filter(([, m]) => m === s.id).map(([w]) => w);
-      const webs = webIds.flatMap((w) => { try { const x = ledger.get(w); return x ? [x] : []; } catch { return []; } });
+      const webs = webIds.flatMap((w) => { try { const x = ticket.view!.stateOf(w); return x ? [x] : []; } catch { return []; } });
       const all = [s, ...webs];
       const hist = mergedHistory(all, { ...(url.searchParams.get("before") ? { before: url.searchParams.get("before")! } : {}), limit, ...(from ? { from } : {}) }, n);
       const link = turnLinker(listRecent(ticket), f);
@@ -652,8 +745,8 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       const records = listRecent(ticket);
       const states = statesNow(ticket);
       // 来源也进键: 多 daemon 共 svr 时两个来源的同名视角不能互用。
-      const key = [ticket.src ?? "", ticket.selfTarget, url.searchParams.get("role") ?? ""].join("\u0000");
-      const sig = worldSig(raw, records, states, liveRooms(ticket)?.archived?.().length ?? 0);
+      const key = [ticket.src ?? "", ticket.view!.key, ticket.selfTarget, url.searchParams.get("role") ?? ""].join("\u0000");
+      const sig = worldSig(raw, records, states, ticket.view!.all ? liveRooms(ticket)?.archived?.().length ?? 0 : 0);
       const now = Date.now();
       const hit = worldMemo.get(key);
       const m = hit && hit.sig === sig && now - hit.builtAt < WORLD_MEMO_AGE_MS ? hit : (() => {
@@ -719,7 +812,8 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
    *  无 at: 取一页 (before= 游标, 缺省 = 最新; limit=); 有 at+i: 取那一项的全文 (列表里被截断的点开)。
    *  sid 只能在这个 wizard 的轨迹里选 (resolveSid); 读口缺 / 不归这张票据的来源 = available:false。 */
   const transcript: SimpleHandler = withTicket((ticket, url, res) => {
-    const reader = transcripts && (!transcripts.ready || transcripts.ready()) && (!transcripts.serves || transcripts.serves(ticket.src)) ? transcripts : undefined;
+    // 完整 transcript 是 wizard 一整个会话的流水, 跨所有链: 链裁剪过的登录人读不到 (available:false, 前端写「此处不可用」)。
+    const reader = ticket.view!.all && transcripts && (!transcripts.ready || transcripts.ready()) && (!transcripts.serves || transcripts.serves(ticket.src)) ? transcripts : undefined;
     if (!reader) { json(res, 200, { ok: true, available: false }); return; }
     void getFacts(ticket).then((f) => {
       const role = pickRole(makeDirectory(listRecent(ticket), f), ticket, url);
@@ -783,8 +877,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       const cut = loadCut(since, now, thresholds.groupMs);
       const snap = new Map((f.rooms ?? []).map((r) => [r.id, r] as const));
       // 快照里没有的 room (快照比账本旧) 照载: 宁可多读一个, 不漏一条账。
-      const ids = ledger.ids().filter((id) => { const r = snap.get(id); return !r || roomWorthLoading(r, cut); });
-      const states = ids.flatMap((id) => { try { const s = ledger.get(id); return s ? [s] : []; } catch { return []; } });
+      const states = statesNow(ticket).filter((s) => { const r = snap.get(s.id); return !r || roomWorthLoading(r, cut); });
       const n = namesOf(f);
       const ch = chFrom(f);
       const uids = new Set(f.wizards.flatMap((w) => (w.uid ? [w.uid] : [])));
@@ -800,7 +893,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         holderState: (uid) => live.get(uid), staleMs: STALE_MS });
       // 「做」一段: 已关的账挂关账那一轮的摘要, 在跑的挂「正在: …」。一次请求里整棵树一起补, 前端不逐节点打接口。
       enrichBoard(board, states, n, turnReader(listRecent(ticket), f));
-      json(res, 200, { ok: true, at: now, ...board, loaded: states.length, archived: (ledger.archived?.() ?? []).length });
+      json(res, 200, { ok: true, at: now, ...board, loaded: states.length, archived: ticket.view!.all ? (ledger.archived?.() ?? []).length : 0 });
     });
   });
 
@@ -813,7 +906,8 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     const u = Number(url.searchParams.get("until"));
     const until = Number.isFinite(u) && u > 0 ? u : undefined;
     // 泳道只在 6h / 24h 窗口给, 且要显式 lanes=1 (数字表 / 三张图不为它多读原始行)。
-    const lanes = url.searchParams.get("lanes") === "1" ? reader.lanes?.(win, until) : undefined;
+    // 泳道逐个 wizard 列出全机的活动, 不分链: 裁剪过的登录人不给 (只给不点名的汇总数字)。
+    const lanes = url.searchParams.get("lanes") === "1" && ticket.view!.all ? reader.lanes?.(win, until) : undefined;
     // 并行图的桶宽: 不合窗口跨度的组合 (或读不了) 就不给, 前端退回窗口自带的步长。
     const pb = url.searchParams.get("bucket") ?? "";
     const parallel = isParBucket(pb) && parBucketOk(pb, win) ? reader.parallel?.(win, pb, until) : undefined;
@@ -836,7 +930,18 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     });
   });
 
-  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), world, room, wizard, turn, steps, tool, transcript, charter, search, duties, stats: statsRoute };
+  const canView: ChatRoutes["canView"] = async (req, url) => {
+    const viewer = access ? await Promise.resolve(access.authn(req)).catch(() => undefined) : undefined;
+    if (!viewer) return { ok: false, status: 401, error: NEED_LOGIN };
+    const ticket = resolveTicket(store, url);
+    if (!ticket) return { ok: false, status: 404, error: NOT_FOUND };
+    const view = await buildView(ticket, viewer);
+    if (!view) return { ok: false, status: 503, error: "算不出你可见的范围" };
+    const rec = store.get(url.searchParams.get("id") ?? "");
+    return rec && isTurn(rec) && view.recordOk(rec) ? { ok: true } : { ok: false, status: 403, error: "这条记录不在你的对话链上" };
+  };
+
+  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), world, room, wizard, turn, steps, tool, transcript, charter, search, duties, stats: statsRoute, canView };
 };
 
 /** Path → handler map; the daemon registers each, svr dispatches through it. */

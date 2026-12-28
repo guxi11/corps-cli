@@ -29,7 +29,7 @@ import {
   type TurnUsage,
 } from "../shared/detail-store.js";
 import { renderDetailPage, renderNotFound } from "../shared/detail-render.js";
-import { createChatRoutes, chatRouteTable, CHAT_ROUTE_KEYS, type RoomReader, type TranscriptReader, type WorldFactsProvider } from "../shared/chat-http.js";
+import { createChatRoutes, chatRouteTable, CHAT_ROUTE_KEYS, type Authn, type ChatRoutes, type RoomReader, type TranscriptReader, type WorldFactsProvider } from "../shared/chat-http.js";
 import type { ChannelOf } from "../shared/room-view.js";
 import { EMPTY_FACTS } from "../shared/world.js";
 import { canonicalDir, daemonSourceOf } from "../shared/instance-id.js";
@@ -56,6 +56,10 @@ export const setRoomReader = (r: RoomReader): void => { roomReader = r; };
 let transcriptReader: TranscriptReader | undefined;
 /** /api/transcript 的盘上读口 (index 注入; 没有 = 该接口回 available:false)。 */
 export const setTranscriptReader = (r: TranscriptReader): void => { transcriptReader = r; };
+// 浏览器视图的登录人 (daemon/web-chat.ts 的会话表; 与 worldFacts 同一模式: 路由先建, 会话表后装)。没装上 = 一律 401, 不是放行。
+let viewAuthn: Authn | undefined;
+export const setViewAuthn = (fn: Authn): void => { viewAuthn = fn; };
+let canViewDetail: ChatRoutes["canView"] | undefined;
 /** chatHandlers 在 boot 早期就建路由, 那时读口还没装上: 间接转发, 不把 undefined 钉死 (同 liveRoomReader)。 */
 const liveTranscriptReader: TranscriptReader = {
   ready: () => !!transcriptReader,
@@ -494,7 +498,9 @@ export const setChannelRef = (f?: ChannelOf): void => { channelRefOfRoom = f; };
 export const chatHandlers = (): Record<string, Handler> => {
   // provider 以闭包间接引用 —— chatHandlers 在 boot 早期就被调用, 那时 mirror 块
   // 还没装上 provider; 直接把 worldFacts 传进去会把 undefined 钉死。
-  const routes = store ? chatRouteTable(createChatRoutes(store, () => (worldFacts ? worldFacts() : EMPTY_FACTS), undefined, liveRoomReader, channelRefOfRoom, statsReader, liveTranscriptReader)) : {};
+  const chat = store ? createChatRoutes(store, () => (worldFacts ? worldFacts() : EMPTY_FACTS), undefined, liveRoomReader, channelRefOfRoom, statsReader, liveTranscriptReader, { authn: (req) => viewAuthn?.(req) }) : undefined;
+  canViewDetail = chat?.canView;
+  const routes = chat ? chatRouteTable(chat) : {};
   const unavailable: Handler = (_req, res) => {
     res.statusCode = 503;
     res.end("detail store not ready");
@@ -508,12 +514,20 @@ export const chatHandlers = (): Record<string, Handler> => {
 };
 
 export const makeDetailHandler = (log: Logger): Handler => {
-  return (_req, res, url) => {
+  return async (req, res, url) => {
     const id = url.searchParams.get("id") ?? "";
     if (!id) {
       res.statusCode = 400;
       res.setHeader("content-type", "text/plain; charset=utf-8");
       res.end("missing ?id=");
+      return;
+    }
+    // 详情页是一条记录的原文 (工具参数 / 输出): 同 rolepage, 先登录、且只给登录人的链上的轮次。
+    const gate = canViewDetail ? await canViewDetail(req, url).catch(() => undefined) : undefined;
+    if (!gate?.ok) {
+      res.statusCode = gate?.status ?? 503;
+      res.setHeader("content-type", "text/plain; charset=utf-8");
+      res.end(gate?.error ?? "detail not ready");
       return;
     }
     const rec = getDetail(id);

@@ -25,7 +25,7 @@ const facts: WorldFacts = {
   rooms: buildRoomFacts([G], NAMES), plans: [], schedules: [], chatNames: { "chat:wrG": "群G" }, names: { [A.id]: "alice", [B.id]: "bob", U1: "张三" }, humanNames: {},
 };
 const rooms = { ids: () => [G.id], get: (id: string) => (id === G.id ? G : undefined) };
-const routes = createChatRoutes(store, () => facts, undefined, rooms);
+const routes = createChatRoutes(store, () => facts, undefined, rooms, undefined, undefined, undefined, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) });
 const get = (handler: SimpleHandler, query: string): Promise<any> => new Promise((resolve, reject) => {
   const res = { setHeader() {}, end: (body: string) => { try { resolve(JSON.parse(body)); } catch (e) { reject(e); } } } as unknown as ServerResponse;
   handler({ headers: {} } as IncomingMessage, res, new URL("http://x/?" + query));

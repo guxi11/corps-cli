@@ -63,7 +63,11 @@
     var p = new URLSearchParams();
     if (TOKEN) p.set('id', TOKEN);
     Object.keys(params || {}).forEach(function (k) { if (params[k] !== undefined && params[k] !== null && params[k] !== '') p.set(k, params[k]); });
-    return fetch(path + '?' + p.toString(), { cache: 'no-store', signal: signal }).then(function (r) { return r.json(); });
+    return fetch(path + '?' + p.toString(), { cache: 'no-store', signal: signal }).then(function (r) { return r.json(); }).then(function (j) {
+      // 数据路由没有登录会话一律 401 {login:true}: 弹「输入凭据」, 登录成功后整页重载 (needLogin 在 web 段里, 见下)。
+      if (j && j.login && typeof needLogin === 'function') needLogin();
+      return j;
+    });
   };
   var syncUrl = function () {
     // role (视角) 只要已知就写; room (选中态) 永远写, 没选中写空串: 缺省 = 用票据落点, 空 = 明确不选 (刷新后不会被落点重新选中)。
@@ -5137,6 +5141,13 @@
       } else if (r.body && r.body.ok && r.body.who) { WEB.state = 'authed'; WEB.me = r.body; }
       else { WEB.state = 'anon'; WEB.me = null; }
       renderWebSess(); syncComposer();
+      // 数据路由 401 过 (需要登录才能看): 登上了就重载取数, 还没登就弹凭据框。10s 内重载过不再重载 (会话与数据路由对不上时别循环)。
+      if (WEB.gate) {
+        if (WEB.state === 'authed') {
+          var lastGate = 0; try { lastGate = Number(sessionStorage.getItem('wzGate') || 0); sessionStorage.setItem('wzGate', String(Date.now())); } catch (e) { /* 忽略 */ }
+          if (Date.now() - lastGate > 10000) { location.reload(); return WEB.state; }
+        } else if (WEB.state === 'anon') openLoginModal('需要先登录才能查看。在 IM 单聊里发 /chat 获取登录码。');
+      }
       // 名片 / 成员行上的「对话」按钮、消息行的「回复」都是渲染时按会话态决定画不画的: 会话态 (谁 / 哪些 room 可写) 变了才重画, 贴着当前滚动位置。
       var sig = WEB.state + '|' + (WEB.me ? WEB.me.who.id + '|' + (WEB.me.rooms || []).join(',') : '');
       if (sig !== WEB.sig) { WEB.sig = sig; WEB.dirty = true; }
@@ -5144,6 +5155,7 @@
       return WEB.state;
     });
   };
+  var needLogin = function () { WEB.gate = true; if (WEB.state !== 'unknown') refreshMe(); };
   var webLogin = function (code) {
     return webCall('POST', 'api/web/login', { code: code }).then(function (r) {
       if (r.body && r.body.ok) return refreshMe().then(function () { return { ok: true }; });

@@ -43,7 +43,7 @@ const get = (handler: SimpleHandler, query: string): Promise<any> => new Promise
 });
 
 const run = async (): Promise<void> => {
-  const routes = createChatRoutes(store, facts, undefined, ledger);
+  const routes = createChatRoutes(store, facts, undefined, ledger, undefined, undefined, undefined, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) });
 
   const wa = JSON.stringify(await get(routes.world, "id=tA"));
   assert.equal(asked.at(-1), "A", "快照按票据来源取");
@@ -73,14 +73,14 @@ const run = async (): Promise<void> => {
   const dir = mkdtempSync(join(tmpdir(), "svr-stats-"));
   try {
     appendStat(dir, { k: "c", t: Date.now() - 60_000, id: "m1", m: "opus", d: 4000, i: 1, o: 300, cr: 10, cw: 0 });
-    const stats = createChatRoutes(store, facts, undefined, undefined, undefined, createStatsReader(dir, { serves: (src) => !src || src === "A" }));
+    const stats = createChatRoutes(store, facts, undefined, undefined, undefined, createStatsReader(dir, { serves: (src) => !src || src === "A" }), undefined, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) });
     const na = await get(stats.stats, "id=tA&win=24h");
     assert.equal(na.available, true, "归 A 的统计: A 的票据读得到");
     assert.equal(na.totals.opus.out, 300, "数字就是 A 目录里的那条");
     assert.equal((await get(stats.stats, "id=tB&win=24h")).available, false, "B 的票据读不到 A 的统计");
     assert.equal((await get(stats.stats, "id=tL&win=24h")).available, true, "没署名的旧票据照旧 (兼容)");
     assert.equal((await get(stats.stats, "id=nope&win=24h")).status, 404, "无效票据 404");
-    assert.equal((await get(createChatRoutes(store, facts).stats, "id=tA&win=24h")).available, false, "没有读口 (daemon 没配 / 远端 svr 没目录) = 明说读不到, 不报错");
+    assert.equal((await get(createChatRoutes(store, facts, undefined, undefined, undefined, undefined, undefined, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) }).stats, "id=tA&win=24h")).available, false, "没有读口 (daemon 没配 / 远端 svr 没目录) = 明说读不到, 不报错");
     assert.equal((await get(stats.stats, "id=tA&win=bogus")).win, "24h", "窗口名不认 → 缺省 24h");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 };

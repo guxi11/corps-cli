@@ -37,7 +37,7 @@ let factsCalls = 0;
 // 来源 daemon-b 的快照与别人不同 (多 daemon 共 svr): 缓存按来源分区。
 const factsB = mkFacts("B 的群名");
 const rooms = { ids: () => [G.id], get: (id: string) => (id === G.id ? G : undefined) };
-const routes = createChatRoutes(store, (src) => { factsCalls++; return src === "daemon-b" ? factsB : facts; }, undefined, rooms);
+const routes = createChatRoutes(store, (src) => { factsCalls++; return src === "daemon-b" ? factsB : facts; }, undefined, rooms, undefined, undefined, undefined, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) });
 
 const get = (handler: SimpleHandler, query: string, gzip = false): Promise<any> => new Promise((resolve, reject) => {
   const hdr: Record<string, string> = {};

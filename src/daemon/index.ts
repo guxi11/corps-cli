@@ -58,7 +58,7 @@ import { startMirror, type MirrorDispatchArgs } from "./mirror-bridge.js";
 import { backendFor, prewarmShell, runTmux, setTmuxTimeoutReporter, spawnTmuxClaude } from "./spawn-tmux.js";
 import { makeApprovalActionHandler, makeApproveHandler, releaseForSkipAll, requestConfirm, hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow } from "./approval.js";
 import { tailnetIp } from "./tailscale.js";
-import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, recordCharter, backfillCharter, lastChannelOf, setChannelRef, targetOfSession } from "./detail.js";
+import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, recordCharter, backfillCharter, lastChannelOf, setChannelRef, setViewAuthn, targetOfSession } from "./detail.js";
 import { findJsonlBySid } from "./session/transcript.js";
 import { EMPTY_FACTS, type WorldFacts, type WorldFactWizard } from "../shared/world.js";
 import { stabilize } from "../shared/facts-stable.js";
@@ -2028,6 +2028,9 @@ const main = async (): Promise<void> => {
       linkOf: (issuer) => chatUrlFor(cfg.daemon, dmRoomOfUser(issuer.human)),
     });
     webChatPort = webChat;
+    // rolepage 的读路由认的登录人 = web 会话 (同一张表): 没有会话一律 401。svr 那边靠控制面 GET /web/who 问到这里。
+    setViewAuthn((req) => { const v = webChat.viewerOf(req); return v ? { who: { kind: "human", id: v.human } } : undefined; });
+    http.register("GET /web/who", webChat.whoRoute);
     try { const n = webChat.sweepMonitors(); if (n) roomLog.info({ rooms: n }, "web: boot 清扫 — web 1:1 room 里的 monitor 已请出"); } catch (e) { roomLog.warn({ err: errText(e) }, "web: monitor 清扫失败 (不影响启动)"); }
     for (const [key, handler] of Object.entries(webChat.routes)) http.register(key, handler);
     http.register("POST /web/code", guarded(webChat.codeRoute));

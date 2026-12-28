@@ -63,7 +63,7 @@ const run = async (): Promise<void> => {
   // 账本晚于路由挂载: ready 先是 false, 之后才 true —— 路由必须现读, 不能把 undefined 钉死。
   let live = false;
   const lazy = { ids: () => (live ? [G.id] : []), get: (id: string) => (live && id === G.id ? G : undefined), ready: () => live };
-  const routes = createChatRoutes(store, () => facts, undefined, lazy);
+  const routes = createChatRoutes(store, () => facts, undefined, lazy, undefined, undefined, undefined, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) });
   const early = await get(routes.wizard, "id=t1&role=alice");
   assert.equal(early.ledger, false, "账本还没开: 不装作有");
   live = true;

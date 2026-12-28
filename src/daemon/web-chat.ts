@@ -76,6 +76,10 @@ export interface WebChat {
   revokeAll: (issuer: Issuer) => number;
   /** boot 清扫: 全部已有 web room 里的 monitor 请出去 (旧版本 / 被误招的); 返回清了几个 room。 */
   sweepMonitors: () => number;
+  /** 这条请求的登录人 (rolepage 读路由用): 会话有效、总开关开着、本人还在 allowFrom 里才算; 否则 undefined。 */
+  viewerOf: (req: IncomingMessage) => Issuer | undefined;
+  /** 控制面 `GET /web/who`: svr 把浏览器的 Cookie 转来问「这是谁」(svr 自己没有会话表)。 */
+  whoRoute: Handler;
   /** 只给测试 / 诊断。 */
   sessionCount: () => number;
 }
@@ -383,10 +387,22 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
       text: renderReceipt({ short: r.short, long: r.long, ...(r.link ? { link: r.link } : {}), ...(r.host ? { host: r.host } : {}), ttlMs: CODE_TTL_MS, withLink }) });
   };
 
+  const viewerOf = (req: IncomingMessage): Issuer | undefined => {
+    if (!webCfg().enabled) return undefined;
+    const s = sessionOf(req);
+    if (!s) return undefined;
+    if (!principalAllowed(s)) { revokeAll(s); return undefined; }
+    return { human: s.human, transport: s.transport, ...(s.account ? { account: s.account } : {}) };
+  };
+  const whoRoute: Handler = (req, res) => {
+    const v = viewerOf(req);
+    reply(res, 200, v ? { ok: true, who: { human: v.human, transport: v.transport, ...(v.account ? { account: v.account } : {}) } } : { ok: false });
+  };
+
   const table: Record<string, Handler> = { "GET /api/web/me": me, "POST /api/web/login": login, "POST /api/web/logout": logout, "POST /api/web/say": say, "POST /api/web/open": open };
   return {
     routes: Object.fromEntries(WEB_WRITE_ROUTES.map((k) => [k, table[k]!])),
-    codeRoute, issue, revokeAll, sessionCount: () => sessions.size,
+    codeRoute, issue, revokeAll, viewerOf, whoRoute, sessionCount: () => sessions.size,
     sweepMonitors: () => deps.roomIds().filter(isWebRoom).filter((id) => {
       const ops = webMonitorEvictOps(deps.state(id), now());
       if (ops.length) deps.write(id, ops);
