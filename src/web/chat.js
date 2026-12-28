@@ -1514,11 +1514,12 @@
   var cardDone = function (c) { return !!c.closedAt || c.blocker === 'done' || c.blocker === 'dropped'; };
   var nodeByUid = function (uid) { var ns = W.nodes || []; for (var i = 0; i < ns.length; i++) if (ns[i].uid === uid) return ns[i]; return null; };
   var holderNode = function (who) { return who && who.kind === 'wizard' ? nodeByUid(who.id) : null; };
-  // 领地名 = 领主工作目录的最后一段 (没有 cwd 才退回领主名); 头像取它前两个字 (同 roomLetter 的取法: 只数字母 / 数字 / 汉字)。
+  // 领地名 = 领主工作目录的最后一段 (没有 cwd 才退回领主名); 头像里展示它的全部内容, 字号按「字重」分档 (CSS 的 [data-n]) 自适应。
   var terrName = function (lord) { var seg = String(lord && lord.cwd || '').split('/').filter(Boolean); return seg.length ? seg[seg.length - 1] : safeName(lord && lord.name || '') || '?'; };
-  var terrLetters = function (name) {
-    var t = Array.from(name || '?'), cs = t.filter(function (c) { return /[\p{L}\p{N}]/u.test(c); });
-    return (cs.length ? cs.slice(0, 2).join('') : t[0] || '?').toUpperCase();
+  // 字重: 全角 (汉字 / 假名 / 全角符号) 算 2, 其余 1 —— 头像里一行放得下的字数与它成反比; 档位 1..4 对应 CSS 里字号 13 / 11 / 9 / 6px。
+  var terrTier = function (name) {
+    var w = Array.from(name || '?').reduce(function (n, c) { return n + (/[\u1100-\u11ff\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/.test(c) || c.codePointAt(0) > 0xffff ? 2 : 1); }, 0);
+    return w <= 4 ? 1 : w <= 8 ? 2 : w <= 14 ? 3 : 4;
   };
   // 领地色: 一张固定色表 (每一色与白字对比度 ≥ 4.8, 色相拉开), 按领地名归色 —— 同一领地的所有领主同一色, 不同领地尽量不同色。
   // 领地名的稳定哈希给起点, 按名字序依次占色、撞了顺延到下一个空色 (≤ 表长个领地时两两不同; 同一批领地在任何机器 / 刷新下颜色不变)。
@@ -1600,13 +1601,12 @@
     var r = roomById(t.room), un = (r ? unreadOf(r) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x) : 0); }, 0);
     var f = t.kids.length ? { key: t.key, open: tgOpen(t), kids: kidCount(t) } : null;
     if (f && !f.open) un += kidUnread(t);   // 收起时下游的未读并到这一行上
-    var lordName = t.node ? safeName(t.node.name) : '', title, av, pv, tip, attrs, terrLine = '';
+    var lordName = t.node ? safeName(t.node.name) : '', title, av, pv, tip, attrs;
     if (isTop) {
       title = r ? roomTitle(r) : t.room;
       // 没有领主的 room (没挂在任何 duty 树上、room 也没有 wizard host): 头像退回标题前两字, 底色由 room id 稳定哈希。
       var cols = terrColors(S.terrNames || []), terr = t.node ? terrName(t.node) : title, col = t.node && cols[terr] ? cols[terr] : TERR_COLORS[strHash(t.room) % TERR_COLORS.length];
-      av = '<span class="av lord" style="--lc:' + col + '" aria-hidden="true">' + esc(terrLetters(terr)) + '</span>';
-      terrLine = '<span class="ci-terr" style="--lc:' + col + '">' + esc(terr) + '</span>';
+      av = '<span class="av lord" data-n="' + terrTier(terr) + '" style="--lc:' + col + '" aria-hidden="true">' + esc(terr) + '</span>';
       pv = r && r.last ? (r.last.authorName ? safeName(r.last.authorName) + ': ' : '') + r.last.preview : '';
       tip = title + ' · ' + (lordName ? '领主 ' + lordName + ' · ' : '') + '领地 ' + terr;
       // 顶层 = 领主的分身: 点它看这位分身的全部记录 (同成员行); data-room 留着给选中态 / 未读 / 测试定位。
@@ -1623,7 +1623,7 @@
     var at = isTop ? (r && r.last ? r.last.at : 0) : t.at;
     return '<button class="ci ' + (isTop ? 'top' : 'kid') + (t.depth ? ' d' + t.depth : '') + ' st-' + t.st + (f ? ' root' : '') + '" data-k="' + esc(t.key) + '"' + attrs + ' title="' + esc(tip) + '">' + av + '<span class="b">' +
       '<span class="l1"><span class="t"><span class="nm">' + esc(title) + '</span>' + (isTop && /^web:/.test(t.room) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + '</span>' + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
-      '<span class="l2"><span class="pv">' + (isTop ? esc(pv) : pv) + '</span>' + itemStatus(t, un, isTop ? r : null) + '</span>' + terrLine + '</span></button>';
+      '<span class="l2"><span class="pv">' + (isTop ? esc(pv) : pv) + '</span>' + itemStatus(t, un, isTop ? r : null) + '</span></span></button>';
   };
   // 点成员行: 清掉 room 选中, 看这位成员的全部对话记录 (goRole 在 ta 是选中 room 的成员时会留着 room, 这里要的恰恰相反)。
   var openMember = function (target) {
