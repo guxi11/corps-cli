@@ -10,6 +10,7 @@
 - **chat 前端: 页面上输入凭据即可说话** — `web/chat.js` / `chat.css`: 启动读 `GET /api/web/me` (404 / 网络错 = 只读部署 (svr), 不画入口, room 底部一行只读说明); `#c=<长码>` 先抹 fragment 再兑换; 无会话时顶栏「输入凭据」(短码弹框, 提示在 IM 单聊发 `/chat`), 有会话时「以 X 身份 · 退出」; 可写 room (`me.rooms` + 本人的 `web:` room) 底部常驻输入框 —— 不在轮询重绘区里, 4s tick 不清草稿 / 焦点, 草稿按 room 存; Enter 发 / Shift+Enter 换行 / 输入法组字不发; 失败原样显示 reason 并保留文字, 重试沿用同一 nonce; 成功立即重拉。wizard 名片 / 成员栏「对话」(`POST /api/web/open`) 直达与它的 web 单聊; 消息行「↩ 回复」带 `re`。
 
 ### Changed
+- **pane 超上限 (`wrc.mirror.maxPanes`) 改按 prompt cache TTL 回收, 不再「24h 内说过话就留」(新开关 `wrc.mirror.overflowKeep`, 默认 `cacheTtl`, 热生效)** — 旧口径 (`recentTalk`) 在多成员常驻的机器上等于上限形同虚设: 2026-12-28 的日志里 1561 次 over cap 全因它没收成。`cacheTtl` 只保护各会话 prompt cache 还没凉的 (订阅写 1h / API 5min, 读不到按 5min), 凉了就从最久没动的收; 只收 pane, 绑定与身份留着, 下次注入 `--resume` (冷启动 p50 2.6s)。busy / 人在看 / 在途注入 / 定时任务 / 挂审批 / 有待投唤醒照旧不收, 另加「名下有球在自己手里的未关账」不收 (`idle-reap.ts` `ballInHandUids`, 反问了人 / 等同伴回话的不算)。设回 `recentTalk` = 旧行为。每轮清扫在没收成时也记一行 `pane cap sweep`, 带 `skippedBy` 原因计数。
 - **rolepage 改称 chat, IM 消息尾巴的链接叫 chatlink (人 4bb20c4c.8)** — 定位从「只读角色页」变为「corps 的 web 接入点: 看全部 room 与成员, 也能以自己的 IM 身份在里面说话」。只改用户可见文案: 页面标题 (`<名> · chat`)、只读提示、配置项描述、README / `docs/guides/{rolepage,usage,transports,members}.md` / `site/`; **代码标识符、文件名 (`docs/guides/rolepage.md` 保留以免断链)、`/role` 路由、`?id=` 票据、CSS class 一律不动**。`docs/guides/rolepage.md` 新增「在 web 里说话」一节。
 - **浏览器视图口不再是纯只读**: 除只读路由外还挂 chat 的五条写入口 (`WEB_WRITE_ROUTES`), 它们自带会话 cookie + CSRF + 明文门槛; 只读 `?id=` 票据本身不带任何写权限 (无会话 = 401)。其余控制面路由在视图口上仍是 410。
 

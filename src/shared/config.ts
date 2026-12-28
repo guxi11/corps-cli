@@ -126,6 +126,10 @@ const Mirror = z.object({
   // 复活, 对话不丢。与 /kill 的分界线就是那行 store.drop: reap 是"睡着", kill 是"死了"。
   // 名下有定时任务 / 挂着审批 / 正忙 / 人正盯着的不收, 所以实际数量可能暂时高于上限。
   maxPanes: z.number().int().nonnegative().default(20).describe("活着的会话 pane 上限, 超出从最久没动的收起; 0 = 关闭"),
+  // 超上限时「谁算还热、先别收」的口径。24h 内说过话就留 (recentTalk, 旧行为) 在多成员常驻的机器上等于上限形同虚设:
+  // 2026-12-28 实测日志里 1561 次 over cap 全因它没收成。cacheTtl = 只保护 prompt cache 还没凉的 (按各会话实际 TTL: 订阅 1h / API 5min,
+  // 读不到按 5min), 凉了就收 —— 收的只是 pane, 绑定与身份留着, 下次注入 --resume 冷启动约 2.6s (p50); 另外名下还有球在自己手里的未交代 duty 的不收。
+  overflowKeep: hot(z.enum(["cacheTtl", "recentTalk"]).default("cacheTtl").describe("pane 超上限时的保护口径: cacheTtl = 只留 prompt cache 还热 (TTL 内) 的, 其余从最久没动的收; recentTalk = 24h 内说过话的都留 (旧行为, 上限常形同虚设)")),
   paneSweepSec: z.number().int().nonnegative().default(600).describe("pane 上限定时清扫间隔 (秒), 含孤儿 pane; 0 = 只在新建成员时扫"),
   // 按空闲时间收 (与 maxPanes 互补: 数量没超, 但几个 pane 一直闲着照样每个吃 250~340MB)。
   // 同样只收 pane 不收绑定/身份, 豁免与 maxPanes 一致。daemon 每 5 分钟现读一次, 所以热生效;

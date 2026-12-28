@@ -59,6 +59,18 @@ export const owingUids = (states: Iterable<RoomState>, closedDone: (msg: string)
   return owes;
 };
 
+/** 球此刻在自己手里的 wizard (uid 集合) —— 超 pane 上限时不收它们。比 `owingUids` 宽: 只数「持有的未关账里至少一条
+ *  球没在别处 (`ballElsewhere === false`)」的, 反问了人 / 等同伴回话的账不算 (它醒来的唯一理由是对方回话, 唤醒泵到时 --resume 它)。
+ *  与 stats 的 `owe` 同一口径。纯函数。 */
+export const ballInHandUids = (states: Iterable<RoomState>, closedDone: (msg: string) => boolean): Set<string> => {
+  const hands = new Set<string>();
+  for (const s of states) for (const d of openDuties(s)) {
+    const holder = holderOf(s, d);
+    if (holder?.kind === "wizard" && ballElsewhere(s, d, holder, closedDone) === false) hands.add(holder.id);
+  }
+  return hands;
+};
+
 /** 最后一次活动 = 本进程见到的活动 / transcript 最后一条真记录 / pane 出生时刻, 取最晚。
  *  出生时刻必须算进来: `--resume` 重生的 pane 要等到有人说话才写新记录, 旧 transcript
  *  会让它刚起来就「闲了几小时」, 下一轮清扫立刻收掉 —— 唤醒因此永远贴不进去 (死循环)。
