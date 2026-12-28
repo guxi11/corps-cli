@@ -1149,9 +1149,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-msg.wb .rv-quote .rq-more { flex: none; padding: 0; border: 0; background: none; color: var(--faint); font-size: var(--fs-meta); cursor: pointer; white-space: nowrap }
 .rv-msg.wb .rv-quote .rq-more:hover, .rv-msg.wb .rv-quote .rq-more.on { color: var(--accent); background: none }
 .rv-msg.wb .rv-quote .rq-rest { flex-basis: 100%; margin-top: 3px }
-/* progress: 紧凑行 —— 无引用、12.5、左侧 2px 蓝条。 */
-.rv-msg.wb.st-prog .rv-bub { padding: 1px 0 1px 10px; border-radius: 0; background: none; border-left: 2px solid var(--st-go) }
-.rv-msg.wb.st-prog .rv-tx { font-size: var(--fs-sub); line-height: 1.55; color: var(--mute) }
+/* progress: 与普通消息同一枚气泡; 区分只靠头行里一枚小「进展」chip (statusSlot)。曾是无气泡 + 左侧 2px 蓝条 + 小灰字 —— 蓝竖条与「引用」同形, 被读成引用块。 */
 /* need / error: 琥珀 / 红色细条 + 淡底, 一眼看出球在谁手里 */
 .rv-msg.wb.st-need .rv-bub { background: var(--st-wait-bg); box-shadow: inset 3px 0 0 var(--st-wait) }
 .rv-msg.wb.st-err .rv-bub { background: var(--st-bad-bg); box-shadow: inset 3px 0 0 var(--st-bad) }

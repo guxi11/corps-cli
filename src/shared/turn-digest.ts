@@ -3,7 +3,7 @@
 //
 // 抓不全就是没有: 只认 Claude 系 CLI 的 Edit / Write / MultiEdit / NotebookEdit 与 Bash 的 git 输出;
 // codex 等别的后端的工具名认不出来, 摘要里就只剩调用数与耗时, 不报错、不瞎猜。
-import type { TurnItem } from "./detail-store.js";
+import type { DetailRecord, TurnDetailRecord, TurnItem } from "./detail-store.js";
 import { firstSentence } from "./duty-title.js";
 import { clipLine, strOrEmpty, uniq } from "./std.js";
 
@@ -239,3 +239,13 @@ export const stepsOf = (items: readonly TurnItem[], live = true): Step[] => {
   });
   return [...steps.filter((s) => s.state === "wait"), ...steps.filter((s) => s.state !== "wait")];
 };
+
+/** 每个 target 此刻「当前这一轮」: 开着的 (不论 createdAt 先后) 优先于已收口的, 同档取 createdAt 最新; 子 agent 的轮不算。
+ *  曾按纯 createdAt 取最新: 排队轮 / 回放轮的 createdAt 取自消息时刻, 一条更晚的已收口记录会压住仍开着的长轮, 「正在」于是拿不到 turn (面板永远「处理中…」)。 */
+export const currentTurnByTarget = (records: readonly DetailRecord[]): Map<string, TurnDetailRecord> =>
+  records.reduce((m, r) => {
+    if (r.kind !== "turn" || !r.target || r.agent) return m;
+    const cur = m.get(r.target);
+    const better = !cur || (cur.closed && !r.closed) || (cur.closed === r.closed && cur.createdAt < r.createdAt);
+    return better ? m.set(r.target, r) : m;
+  }, new Map<string, TurnDetailRecord>());
