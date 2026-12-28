@@ -27,6 +27,13 @@ export const isLegacyCtlArgs = (args: string): boolean => LEGACY_CTL_RE.test(arg
 
 const MAX_DEPTH = 6;
 
+/** ppid → 子 pid 列表 (进程快照的反向索引); relayless-panes 与本文件共用。 */
+export const childrenIndex = (procs: ReadonlyMap<number, ProcRow>): Map<number, number[]> => {
+  const children = new Map<number, number[]>();
+  for (const [pid, p] of procs) children.set(p.ppid, [...(children.get(p.ppid) ?? []), pid]);
+  return children;
+};
+
 /** pane pid 起往下 (含自己) 有没有哪个进程的 argv 是旧启动行。 */
 const hasLegacyDescendant = (root: number, children: ReadonlyMap<number, number[]>, procs: ReadonlyMap<number, ProcRow>): boolean => {
   const walk = (pid: number, depth: number): boolean =>
@@ -37,8 +44,7 @@ const hasLegacyDescendant = (root: number, children: ReadonlyMap<number, number[
 
 /** 哪些 pane 里跑着旧启动行的 CLI (纯函数: 一份 pane 清单 + 一份进程快照)。 */
 export const legacyPaneIds = (panes: readonly PaneRef[], procs: ReadonlyMap<number, ProcRow>): string[] => {
-  const children = new Map<number, number[]>();
-  for (const [pid, p] of procs) children.set(p.ppid, [...(children.get(p.ppid) ?? []), pid]);
+  const children = childrenIndex(procs);
   return panes.filter((p) => hasLegacyDescendant(p.pid, children, procs)).map((p) => p.id);
 };
 

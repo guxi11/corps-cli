@@ -114,6 +114,7 @@ import { humanAskHead } from "../shared/human-ask.js";
 import { addressed, footerTarget, responseFormatPolicy, roomBubble, withBubbleFooter } from "./message-format.js";
 import { procSnapshot as procSnapshotRaw, scanClaudeSessions as scanClaudeSessionsRaw } from "./session-scan.js";
 import { createLegacyPaneReaper, parsePanePids } from "./legacy-panes.js";
+import { createRelaylessPaneReaper, linuxProcAgeMs } from "./relayless-panes.js";
 import { appendReclaimed, createZombiePaneReaper, PANE_FORMAT, parsePaneRows, procStartedAtMs, type BindingRef } from "./zombie-panes.js";
 import { SIGIL_SRC, SYSTEM_AUTHOR, headerFrom, systemHeadRe, webSayHead } from "../shared/brand-ids.js";
 import { removeLegacyMcpFiles } from "../shared/session-mcp.js";
@@ -3464,6 +3465,8 @@ const main = async (): Promise<void> => {
     staleGcAutoTimer.unref?.();
     // 起于旧控制面 (TCP) 的 pane: 它们的 MCP 只会得到 410 —— 与看门狗同节拍, 空闲的就地 sleepPane
     // (绑定与身份保留, 下一条注入 --resume 用新启动行重起); 忙的等下一拍。argv 里没有旧痕迹的不碰。
+    const boundPanes = () => m.chatRoster("").flatMap((c) => c.targets).filter((t) => !isInternalKey(t))
+      .flatMap((target) => { const pane = m.sessionInfo(target)?.tmuxPane; return pane ? [{ target, pane }] : []; });
     const legacyReaper = createLegacyPaneReaper({
       log: log.child({ mod: "legacy-panes" }),
       listPanes: async () => {
@@ -3471,13 +3474,29 @@ const main = async (): Promise<void> => {
         return r.ok ? { ok: true, panes: parsePanePids(r.stdout) } : { ok: false, error: r.stderr.slice(0, 200) };
       },
       procs: async () => new Map([...(await procSnapshot())].map(([pid, e]) => [pid, { ppid: e.ppid, cmd: e.cmd }] as const)),
-      bindings: () => m.chatRoster("").flatMap((c) => c.targets).filter((t) => !isInternalKey(t))
-        .flatMap((target) => { const pane = m.sessionInfo(target)?.tmuxPane; return pane ? [{ target, pane }] : []; }),
+      bindings: boundPanes,
       isBusy: (target) => m.isBusy(target),
       sleepPane: (target) => m.sleepPane(target),
     });
     const legacyTimer = setInterval(() => void bg.track("legacy-panes", () => legacyReaper.scan()).catch((e) => log.warn({ err: (e as Error).message }, "legacy-panes scan failed")), (cfg.rooms?.watchdog?.intervalSec ?? 60) * 1000);
     legacyTimer.unref?.();
+    // 启动即没连上 corps MCP 的 pane (CLI 在跑、进程树里没有 relay; Claude Code 不会重试, 之后 chat_reply / delegate 全废):
+    // 同节拍, 空闲且过了宽限期的就地 sleepPane (绑定与身份保留, 下一条注入 --resume 拉起新 relay); 近期回收过的熔断。仅 Linux。
+    const relaylessReaper = createRelaylessPaneReaper({
+      log: log.child({ mod: "relayless-panes" }),
+      supported: () => process.platform === "linux",
+      listPanes: async () => {
+        const r = await runTmux(["list-panes", "-a", "-F", "#{pane_id} #{pane_pid}"]);
+        return r.ok ? { ok: true, panes: parsePanePids(r.stdout) } : { ok: false, error: r.stderr.slice(0, 200) };
+      },
+      procs: async () => new Map([...(await procSnapshot())].map(([pid, e]) => [pid, { ppid: e.ppid, cmd: e.cmd }] as const)),
+      bindings: boundPanes,
+      ageMs: linuxProcAgeMs,
+      isBusy: (target) => m.isBusy(target),
+      sleepPane: (target) => m.sleepPane(target),
+    });
+    const relaylessTimer = setInterval(() => void bg.track("relayless-panes", () => relaylessReaper.scan()).catch((e) => log.warn({ err: (e as Error).message }, "relayless-panes scan failed")), (cfg.rooms?.watchdog?.intervalSec ?? 60) * 1000);
+    relaylessTimer.unref?.();
     // 僵尸 pane: earlyoom 杀掉 claude 后留下的、没有任何绑定认领的裸 bash 壳 —— 同节拍, 判据与「宁漏勿错杀」的理由见
     // daemon/zombie-panes.ts。回收前先追加 <stateDir>/reclaimed-panes.jsonl (可找回索引); 绑定 / 身份 / mirror-bridge 一概不碰。
     const reclaimedFile = join(expandHome(cfg.daemon.stateDir), "reclaimed-panes.jsonl");
