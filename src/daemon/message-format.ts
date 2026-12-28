@@ -1,7 +1,7 @@
-import { SYSTEM_HEAD, systemHeadRe } from "../shared/brand-ids.js";
+import { SIGIL_SRC, SYSTEM_HEAD, systemHeadRe } from "../shared/brand-ids.js";
 import type { Config } from "../shared/config.js";
 import { withMessageFooter } from "../shared/message-footer.js";
-import { baseOfKey, headed, isWxChat, ownHead } from "../shared/session-label.js";
+import { baseOfKey, displayName, headed, isWxChat, ownHead, shownName } from "../shared/session-label.js";
 import type { ResponseFormatContext } from "./last-response.js";
 
 /** Resolve SDK destinations using frame evidence first, preserving the bot suffix. */
@@ -22,12 +22,22 @@ export const responseFormatPolicy = (cfg: Config, context: ResponseFormatContext
   return { url: urlOf(target), principal: target };
 };
 
+const escRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** 正文开头自署的名字 (`me-z: …` / `.me-z： …` / `🫡 me-z: …`): 气泡头已经写了是谁, 再来一遍只是重复。
+ *  只剥该作者自己的名字 (注册名 / 显示名), 且剥完还有正文才剥; 别人的名字 (`corps-1: …`) 与句中名字不动。 */
+export const stripSelfName = (names: readonly string[], body: string): string => {
+  const alts = [...new Set(names.filter(Boolean))].sort((a, b) => b.length - a.length).map(escRe).join("|");
+  const rest = alts ? body.replace(new RegExp(`^\\s*(?:\\.|(?:${SIGIL_SRC})[ \\t]?)?(?:${alts})[ \\t]*[:\uff1a][ \\t]*`, "iu"), "") : body;
+  return rest.trim() ? rest : body;
+};
+const withoutSelfName = (author: string, body: string): string => stripSelfName([displayName(author), shownName(author)], body);
+
 /** 一条绑定 room 的消息交给传输时的正文: 作者身份头在这里写, 尾部 rolepage 链接
  *  由 tracker 的 withMessageFooter 补 —— 它认作者只认这个头 (无头的正文不算任何人的,
  *  原样放过)。所以覆盖占位气泡跟发新气泡一样必须先带头, 否则那条气泡既没身份也没链接。
  *  daemon 行 (无作者) 补 "[corps] " 头 (旧账本行带的 `[wezard]` 也算已带头); 正文自己已带 (系统行 / 撤回 / 离开…) 就不再叠一层。 */
 export const roomBubble = (author: string | undefined, body: string): string =>
-  (author ? headed(ownHead(author), body, "\n\n") : systemHeadRe().test(body) ? body : SYSTEM_HEAD + body);
+  (author ? headed(ownHead(author), withoutSelfName(author, body), "\n\n") : systemHeadRe().test(body) ? body : SYSTEM_HEAD + body);
 
 /** 频道 / 帖子的出站正文收尾: send_post / send_reply 是直连通道, 不经 SDK tracker 的
  *  withMessageFooter —— 在这里补同一道署名改写 (裸署名头 + 尾部 ✦ 链接), 频道与群气泡才是

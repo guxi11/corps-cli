@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { humanAliasNames, humanShort, meDisplayMap, nickOf, sameHuman, withDisplayNames } from "../src/shared/display-names.js";
 import { meUser } from "../src/shared/user-id.js";
+import { roomBubble, stripSelfName } from "../src/daemon/message-format.js";
 import { buildRoomFacts } from "../src/shared/room-view.js";
 import { memberLabel } from "../src/shared/room-label.js";
 import { aliasScrub } from "../src/shared/chat-http.js";
@@ -28,7 +29,7 @@ const recs = [
 ];
 const dm = meDisplayMap(recs, table);
 assert.equal(dm.get(recs[0]!.target), "me-z");
-assert.match(dm.get(recs[1]!.target)!, /^me-z-5062$/, "同昵称的另一个 me 加后缀区分, 不重名");
+assert.equal(dm.get(recs[1]!.target), "me-z-5062", "同一个人的旧写法记录: 现行 (~ 编码) 的占干净名 me-z, 旧的才加后缀");
 assert.equal(dm.get(recs[2]!.target), "me-zhangsan");
 assert.equal(dm.has("chat:wr1"), false);
 const shown = withDisplayNames(recs, {});
@@ -107,6 +108,41 @@ assert.equal(meDisplayMap([{ target: "chat:wr1", name: "me-z", kind: "steward" }
   assert.equal(tagHead("chat:wr1"), tagHead("chat:wr1"), "非 me 成员不受影响");
   assert.ok(tagHead("chat:wr1").endsWith("corps-1"));
   assert.match(linkTags(recs[0]!.target, "找 .me-z 看看"), /me-z/, "正文里的显示名提及也认得");
+}
+
+
+// 单个 z 的 me (没有旧写法重复记录): 头就是 me-z, 不带 id 后缀; 旧记录排在前面也不抢干净名
+{
+  const only = meDisplayMap([recs[0]!], table);
+  assert.equal(only.get(recs[0]!.target), "me-z");
+  const legacyFirst = meDisplayMap([recs[1]!, recs[0]!], table);
+  assert.equal(legacyFirst.get(recs[0]!.target), "me-z", "现行记录占干净名, 与记录顺序无关");
+  assert.equal(legacyFirst.get(recs[1]!.target), "me-z-5062");
+  // 不同的人同昵称: 先来的干净, 后来者加后缀
+  const two = meDisplayMap([{ target: "user:" + meUser("feishu:ou_1111aaaa") + "#me", name: "a", kind: "me" }, { target: "user:" + meUser("feishu:ou_2222bbbb") + "#me", name: "b", kind: "me" }], { "feishu:ou_1111aaaa": "z", "feishu:ou_2222bbbb": "z" });
+  assert.deepEqual([...two.values()], ["me-z", "me-z-2222"]);
+}
+
+// 正文开头自署的名字 (头已写了是谁) 在出站时剥掉; 别人的名字 / 句中名字 / 剥空了的不动
+{
+  const own = ["me-feishu-ou_5062c052522f336e7b3", "me-z"];
+  assert.equal(stripSelfName(own, "me-z: 已交给 .SamDavis0"), "已交给 .SamDavis0");
+  assert.equal(stripSelfName(own, ".me-z： 已交给"), "已交给");
+  assert.equal(stripSelfName(own, "🫡 me-z：已交给"), "已交给");
+  assert.equal(stripSelfName(own, "me-feishu-ou_5062c052522f336e7b3: 好"), "好");
+  assert.equal(stripSelfName(own, "corps-1: 已交给"), "corps-1: 已交给", "别人的名字不动");
+  assert.equal(stripSelfName(own, "已交给 me-z: x"), "已交给 me-z: x", "句中不动");
+  assert.equal(stripSelfName(own, "me-z-5062: 好"), "me-z-5062: 好", "名字只是前缀不算");
+  assert.equal(stripSelfName(own, "me-z:"), "me-z:", "剥空了就不剥");
+  assert.equal(stripSelfName([], "x: y"), "x: y");
+}
+// roomBubble: 头 + 剥过名字的正文, 不重复
+{
+  const t = recs[0]!.target;
+  bindTagLinker({ urlOf: () => undefined, resolve: () => undefined, nameOf: (x) => (x === t ? recs[0]!.name : ""), shownOf: (x) => (x === t ? "me-z" : undefined) });
+  const b = roomBubble(t, "me-z: 已交给 .SamDavis0");
+  assert.equal((b.match(/me-z/g) ?? []).length, 1, "名字只出现在头里: " + b);
+  assert.ok(b.includes("已交给 .SamDavis0"));
 }
 
 console.log("display-names.test: ok");

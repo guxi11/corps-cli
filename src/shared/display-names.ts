@@ -53,7 +53,10 @@ const clip = (s: string, n: number): string => Array.from(s).slice(0, n).join(""
 export const meDisplayMap = (recs: readonly DisplayRec[], table: UserNames): ReadonlyMap<string, string> => {
   const isMe = (r: DisplayRec): boolean => r.kind === "me" || ME_TARGET.test(r.target);
   const taken = new Set(recs.filter((r) => !isMe(r)).map((r) => r.name.toLowerCase()));
-  return new Map(recs.flatMap((r) => {
+  // 同一个人可能有两条 me 记录 (现行无损编码 `~…` + 旧版有损写法), 昵称相同: 现行的先占干净名, 只给旧的加后缀 (头里不多余带 id);
+  // 稳定排序, 其余顺序不变 (真撞名仍是后来者加后缀)。
+  const current = (r: DisplayRec): number => (/^user:~/.test(r.target) ? 0 : 1);
+  return new Map([...recs].sort((a, b) => current(a) - current(b)).flatMap((r) => {
     const user = isMe(r) ? meUserOfTarget(r.target) : undefined;
     if (!user) return [];
     const who = tokenOf(nickOf(table, user)) || tokenOf(humanShort(user)) || "用户";
