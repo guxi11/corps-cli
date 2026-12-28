@@ -1632,6 +1632,24 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         // 队列内单条失败已在 sendStandalone 里 warn 过, 这里吞掉, 不阻塞发卡。
       }
     },
+    takeover: async (target, opts) => {
+      const a = await boundOrRestored(target, () => true);
+      if (!a) return { ok: false, reason: "no session bound to target" };
+      const pane = a.tmuxPane;
+      if (!isHeadlessPane(pane)) return pane ? { ok: true, pane } : { ok: false, reason: "session has no pane yet; the next message spawns it" };
+      if (headless.busy(pane)) {
+        if (!opts?.force) return { ok: false, reason: "无头会话正在一轮里; 等它结束, 或用 force 先中断这一轮" };
+        await headless.interrupt(pane);
+      }
+      // 先钉 tmux 再收进程: 收掉之后的任何一次重生 (这里的, 或并发进来的一条消息) 都判 tmux。
+      headless.pin(target, "takeover", "人接管 (takeover)");
+      await headless.stop(pane, "takeover");
+      const sid = a.sessionId;
+      const r = await ensurePane(a, { permitted: () => byTarget.get(target) === a && a.sessionId === sid });
+      if (!r.ok) return { ok: false, reason: r.reason };
+      log.info({ target, sessionId: sid, from: pane, pane: a.tmuxPane }, "headless: 人接管, 已在 tmux 里 --resume");
+      return { ok: true, pane: a.tmuxPane };
+    },
     injectText: async (target, text, opts) => {
       // Lazy restore, same as dispatch: a peer session that hasn't been talked
       // to in this process lifetime (or any session after a reload) has an empty

@@ -805,6 +805,15 @@ const main = async (): Promise<void> => {
     // first inbound. Body: { target?: "user:xxx" | "chat:xxx" }. Falls back
     // to cfg.defaultChat. Same code path as the inbound auto-spawn so any
     // future fix benefits both.
+    // 人要看一个无头成员 (wrc.headless): 停掉无头进程, 同 sid 在 tmux 里 --resume。口令路由 (`corps takeover <name>`)。
+    http.register("POST /mirror/takeover", guarded(async (req, res) => {
+      const body = (await readBody(req)) as Partial<{ name: string; target: string; force: boolean }>;
+      const name = (body.name ?? "").trim().replace(/^\./, "");
+      const target = (body.target ?? "").trim() || (name ? wizardStore()?.byName(name)?.target ?? "" : "");
+      if (!target) { json(res, 404, { ok: false, reason: `no member named ${name || "(empty)"}` }); return; }
+      const r = await m.takeover(target, { force: body.force === true });
+      json(res, r.ok ? 200 : 409, { ...r, target });
+    }));
     http.register("POST /mirror/spawn", async (req, res) => {
       const body = (await readBody(req)) as Partial<{ target: string }>;
       const target = (body.target ?? cfg.defaultChat ?? "").trim();
