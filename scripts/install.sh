@@ -86,7 +86,7 @@ case "$OS" in
       -e "s|__REPO__|$REPO|g" \
       -e "s|__CORPS_DIR__|$CORPS_DIR|g" \
       -e "s|__HOME__|$HOME_DIR|g" \
-      "$REPO/launchd/${TPL_PLIST}" > "$PLIST_DST"
+      "$REPO/deploy/launchd/${TPL_PLIST}" > "$PLIST_DST"
 
     # Modern bootstrap/bootout API. Falls back to legacy load -w. load -w stderr
     # is unreliable on recent macOS (sporadic "Failed to connect to bus: No
@@ -134,7 +134,7 @@ case "$OS" in
       -e "s|__REPO__|$REPO|g" \
       -e "s|__CORPS_DIR__|$CORPS_DIR|g" \
       -e "s|__HOME__|$HOME_DIR|g" \
-      "$REPO/systemd/${TPL_UNIT}" > "$UNIT_DST"
+      "$REPO/deploy/systemd/${TPL_UNIT}" > "$UNIT_DST"
     systemctl --user daemon-reload
     systemctl --user enable --now "$UNIT"
     echo "[install] systemd unit enabled: $UNIT_DST"

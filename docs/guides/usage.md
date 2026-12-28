@@ -188,7 +188,7 @@ corps version
 `corps logs -f` 看；常见是凭据写错卡在长连接鉴权（飞书 App ID / App Secret，企业微信 `botId` / `secret`），或飞书应用没开「机器人」能力。`corps status` 显示 `down` 但进程还在，多半是控制面 socket 没起来，同样看日志。
 
 **Q: daemon 反复崩溃重启？**
-`~/.corps/daemon.stderr.log` 里出现 `spawn EBADF` 就是 fd 软上限被几百个会话吃光了。别去改 `~/Library/LaunchAgents` 下那份 plist——`install.sh` 会从模板重新生成它，改 `launchd/com.corps.daemon.plist.template`。
+`~/.corps/daemon.stderr.log` 里出现 `spawn EBADF` 就是 fd 软上限被几百个会话吃光了。别去改 `~/Library/LaunchAgents` 下那份 plist——`install.sh` 会从模板重新生成它，改 `deploy/launchd/com.corps.daemon.plist.template`。
 
 **Q: Linux 上 ssh 一断 daemon 就停了？**
 没开 linger：`loginctl enable-linger <用户>`。

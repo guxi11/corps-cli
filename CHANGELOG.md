@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Changed
+- **服务模板目录合并: `systemd/` + `launchd/` → `deploy/{systemd,launchd}/` (人 a519e283.452)** — 子目录与模板文件名不变; `scripts/install.sh` 渲染路径、`package.json` `files`、CLAUDE.md / `docs/guides/usage.md` 里的引用同步。`cli/corps.sh` 位置不动; 已安装的 unit / plist 是渲染后的副本, 不受影响, 下次 `install.sh` 才读新路径。
+
 ### Added
 - **新 logo「朝左点阵三角」(浅底) + 品牌套件 `docs/brand/` (人 2d2beac6.100 / .105 / .107 / .114 / .119 / .124)** — 要的是「有纪律、强大的军团」, 做法是均匀、克制: **15 个同大小圆点按 1·2·3·4·5 列等距排成等边三角形, 尖端朝左 (冲锋方向), 尖端那个更大的金点是主导**, 其余同色; 没有六边形 / 光环 / 渐变。**官方默认是浅底版**: 近白灰绿圆角底 `#F4F6F0` + 极细边框 `#C5CFBC`, 点用深绿 `#0A8A47` (浅底上够对比), 主导点金 `#F2B01E` 带深金描边 `#B9800A` (不发虚); 站点顶栏 / 页脚的 logo 加 `box-shadow` 细圈, 浅色图标放在米白页面上不会融进去。深底版 (深绿方块 `#0F2B1D` + 绿 `#07C160` + 金 `#FFD24A`) 留在 `docs/brand/alt/triangle-dark*.svg`。参数 (512 视图): 点距 88, 列距 76.2 (= 88·√3/2), 点半径 29, 主导点半径 37 (+4 描边补偿)。**小尺寸规则**: ≥64px 用完整版 `icon.svg` (15 点); ≤48px (16 / 32 favicon、站点顶栏与页脚) 用 `icon-small.svg` —— 同一个三角少一行 (1·2·3·4 共 10 点), 点径加大 (半径 43 / 主导 55)、点距收紧 (108), 16px 仍是 ◀ 轮廓 + 尖端金点。源是 SVG: `icon.svg` / `icon-small.svg` / `mark.svg` (仅图形、透明底, 浅底用) / `logo-light.svg` · `logo-dark.svg` (横版主 logo: 图标自带浅底, 所以深色页面上也成立, 两份只差字标颜色; 字标是与点阵同一套直角语言的棱角字形, 全是描边路径, 不依赖字体); 导出的 PNG 在 `docs/brand/png/` (icon 512 / 256 / 180 / 64 来自完整版, 48 / 32 / 16 来自小尺寸版; mark、横版 880 宽); 对比图 `docs/brand/compare.png` (深底 vs 浅底), 备选稿在 `docs/brand/alt/` (`triangle-dark.svg` · `triangle-dark-small.svg` · `c-dots.svg` 匀 C · `v-cluster.svg` · `perspective-grid.svg` · `grid.svg` / `charge.svg` · `shield-wings.svg` · `v-chevrons.svg` · 更早的 `wedge.svg` / `standard.svg` / `march.svg` / `person-cap.svg`)。接进: README 顶部 (深浅色 `<picture>`)、`site/` 介绍页 (顶栏 / 页脚 / SVG favicon 用小尺寸版 + 32px PNG favicon + apple-touch-icon / 重做的 `og.png`)、`docs/images/logo.svg` · `icon.png` 换成新图标。旧 wezard 时期的魔法帽草图 `logo-{a,b,c}.svg` 挪到 `docs/archive/brand-wezard-hats/`。
 
