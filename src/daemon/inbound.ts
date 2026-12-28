@@ -44,6 +44,7 @@ import { hookModePath, readHookMode, writeHookMode } from "../shared/hook-mode.j
 import { AsyncLocalStorage } from "node:async_hooks";
 import { openSilentPlaceholder, type HumanLine, type ReplyHandle } from "../shared/transport.js";
 import { isDetached, type TransportRegistry } from "./transports.js";
+import { createInflight } from "./inflight.js";
 import { framesOfLine, type MentionFacts } from "./transport/line-frame.js";
 import { wecomHandleOf, wecomRoomOf } from "./transport/wecom/index.js";
 import { statSync } from "node:fs";
@@ -702,7 +703,10 @@ export interface InboundOpts {
 
 /** 入站口: registry 的 sink.message 把适配器归一好的人话交给它。 */
 export interface InboundPort {
-  message(line: HumanLine): void;
+  /** 返回的 promise 在这条人话的全部帧处理器收口 (成败皆算) 后 resolve; 被丢弃 / 无帧 = 立即 resolve。 */
+  message(line: HumanLine): Promise<void>;
+  /** 等已收下的人话处理完 (下载 + 落账 + 唤醒入账), 最多 timeoutMs; 返回超时时仍在途的条数。shutdown 在硬退出前调。 */
+  drain(timeoutMs: number): Promise<number>;
 }
 
 /** 这条人话来自默认企微 bot (直连 client 的老路径: 流式回话 / 原帧 / 默认 allowFrom)? 命名企微与飞书 / Slack 一样走 registry (翻成同形帧, 回话经 registry.send)。
@@ -1667,29 +1671,31 @@ export const installInboundRouter = (
     }
     return false;
   };
+  // 所有传输的人话都经下面这一个 run: 在途登记只在这里做 (shutdown 的 drain 读它)。
+  const inflight = createInflight();
   return {
+    drain: (timeoutMs) => inflight.drain(timeoutMs),
     message: (line) => {
-      const run = (frame: WsFrame<BaseMessage> | undefined): void => {
+      const run = (frame: WsFrame<BaseMessage> | undefined): Promise<void> => {
         const h = byType[frame?.body?.msgtype ?? ""];
-        if (!frame || !h) { log.warn({ msgid: line.msgId, transport: line.transport }, "inbound: 人话没有可分发的帧, 丢弃"); return; }
-        void currentLine.run(line, () => h(frame as never)).catch((e: unknown) => log.error({ msgid: line.msgId, err: (e as Error).message }, "inbound handler failed"));
+        if (!frame || !h) { log.warn({ msgid: line.msgId, transport: line.transport }, "inbound: 人话没有可分发的帧, 丢弃"); return Promise.resolve(); }
+        return inflight.track(currentLine.run(line, () => h(frame as never))).then(() => undefined, (e: unknown) => { log.error({ msgid: line.msgId, err: (e as Error).message }, "inbound handler failed"); });
       };
       // 企微: 适配器给的 raw 就是原帧 (gate / 回执在 cut-bridge 之前仍要它)。别的传输: 翻成同形的帧, 同一套处理器照读 (见 transport/line-frame.ts)。
       if (isDefaultWecomLine(line)) {
         const raw = line.raw as WsFrame<BaseMessage> | undefined;
         // 配了命名企微 bot 才有「同一个企业群被两个 bot 加入」的问题: 默认 bot 也要过先到先得的闸 (没配命名 bot = 不进这个分支, 与老版本逐字相同)。
         // 频道帧 (compat_info.source=channel) 与单聊不参与。
-        if (hasNamedWecom() && raw?.body && line.addr.kind === "group" && sourceOf(raw.body) !== "channel" && !ownsChat(line, wecomRoomOf(line.addr), raw.body)) return;
-        run(raw);
-        return;
+        if (hasNamedWecom() && raw?.body && line.addr.kind === "group" && sourceOf(raw.body) !== "channel" && !ownsChat(line, wecomRoomOf(line.addr), raw.body)) return Promise.resolve();
+        return run(raw);
       }
       log.info({ msgid: line.msgId, transport: line.transport, chat: line.addr.kind === "thread" ? line.addr.container : line.addr.chat, from: line.sender.id, files: line.files.length, mentionsBot: line.mentionsBot }, "rx line");
       const room = opts.transports?.byId(line.transport, line.account)?.roomOf(line.addr);
-      if (!room) { log.warn({ msgid: line.msgId, transport: line.transport }, "inbound: 传输没注册, 人话丢弃"); return; }
+      if (!room) { log.warn({ msgid: line.msgId, transport: line.transport }, "inbound: 传输没注册, 人话丢弃"); return Promise.resolve(); }
       const frames = framesOfLine(line, room) as WsFrame<BaseMessage>[];
       const first = frames[0]?.body;
-      if (!first || !ownsChat(line, room, first)) return;
-      frames.forEach(run);
+      if (!first || !ownsChat(line, room, first)) return Promise.resolve();
+      return Promise.all(frames.map(run)).then(() => undefined);
     },
   };
 };

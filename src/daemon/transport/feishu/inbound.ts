@@ -99,8 +99,10 @@ export const mentionedOthers = (mentions: readonly LarkMention[], ctx: InboundCt
     });
 export const othersMentioned = (mentions: readonly LarkMention[], ctx: InboundCtx): string[] => mentionedOthers(mentions, ctx).map((o) => o.id);
 
-/** 入站事件超过这么久还没送到就当重投丢掉 (daemon 重启后飞书按 15s / 5min / 1h / 6h 重推同一 message_id, 内存去重集合已清空)。 */
-export const INBOUND_MAX_AGE_MS = 2 * 60_000;
+/** 入站事件超过这么久还没送到就当重投丢掉。飞书在没收到 ack 时按 15s / 5min / 1h / 6h 重推同一 message_id:
+ *  阈值要盖住 5min 那一档 (reload 期间漏掉的话靠它补回), 所以取 6min; 1h / 6h 档仍丢。
+ *  能放宽到这里是因为 message_id 去重集合落盘了 (transport.ts `seenFile`), 重启后重投不会重复处理。 */
+export const INBOUND_MAX_AGE_MS = 6 * 60_000;
 
 /** 事件年龄 (ms): create_time 缺 / 非数 = undefined (放行); 16 位微秒折成毫秒; 负值 (时钟偏差) 原样返回, 调用方只比「大于阈值」所以不会误伤。 */
 export const inboundAgeMs = (createTime: string | undefined, now: number): number | undefined => {

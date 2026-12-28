@@ -27,6 +27,7 @@ import { DEFAULT_ACCOUNT, validAccountName } from "../../../shared/account-ns.js
 import { createLarkClient } from "./sdk.js";
 import type { Api, FeishuClient, Receiver } from "./client.js";
 import { INBOUND_MAX_AGE_MS, bodyOf, humanLineOf, inboundAgeMs, type InboundCtx } from "./inbound.js";
+import { loadJsonMap } from "../../../shared/json-map-store.js";
 import { chunkMd, postContent, quoteBlock, toLarkMd } from "./md.js";
 import { isTopicChatInfo, type LarkCardResponse, type LarkHistoryItem } from "./types.js";
 
@@ -44,6 +45,8 @@ export interface FeishuOpts {
   now?: () => number;
   /** 入站事件年龄上限 (ms), 缺省 INBOUND_MAX_AGE_MS; 0 = 不过滤。 */
   maxInboundAgeMs?: number;
+  /** 已处理 message_id 的落盘文件 (message_id → 处理完成时间); 缺省 = 只在内存去重 (重启后丢)。 */
+  seenFile?: string;
 }
 
 /** 「处理中」reaction 的 emoji_type (飞书表情文案「OnIt」= 收到, 在办)。 */
@@ -73,6 +76,19 @@ const seenSet = (cap: number): { has(k: string): boolean; add(k: string): void }
     add: (k) => { keys.add(k); if (keys.size > cap) keys.delete(keys.values().next().value as string); },
   };
 };
+
+/** 落盘去重表的上限与保质期: 飞书最迟 6h 重推, 24h 足够盖住; 超上限先丢最老的。 */
+export const SEEN_TTL_MS = 24 * 3_600_000;
+export const SEEN_CAP = 2000;
+
+/** 去重表的 gc: 丢掉过期的, 再只留最新的 cap 条 (纯函数)。 */
+export const gcSeen = (map: Record<string, number>, nowMs: number, ttlMs = SEEN_TTL_MS, cap = SEEN_CAP): Record<string, number> =>
+  Object.fromEntries(
+    Object.entries(map)
+      .filter(([, t]) => typeof t === "number" && nowMs - t <= ttlMs)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, cap),
+  );
 
 const failed = (r: { reason: string; retryable: boolean }): SendResult => ({ ok: false, reason: r.reason, retryable: r.retryable });
 
@@ -142,6 +158,9 @@ export const createFeishuTransport = (opts: FeishuOpts): Transport => {
   let up = false;
   let ctx: InboundCtx = { ...(cfg.botName ? { botName: cfg.botName } : {}), ...acct };
   const seenMsg = seenSet(2000);
+  // 处理完才落盘 (见 onMessage): 内存集合防并发重复, 落盘表防重启后的重投; 进程在处理中被杀 = 没落盘 = 重投时会再处理一次 (至少一次)。
+  const seenStore = opts.seenFile ? loadJsonMap<number>(opts.seenFile, (m) => gcSeen(m, now())) : undefined;
+  const seenBefore = (id: string): boolean => seenMsg.has(id) || (() => { const t = seenStore?.get(id); return t !== undefined && now() - t <= SEEN_TTL_MS; })();
   const maxAge = opts.maxInboundAgeMs ?? INBOUND_MAX_AGE_MS;
   // 话题类群 (容器) 与话题的 thread_id: 事件里白送的先记下 (chat_type=topic_group / thread_id), 其余按需问一次 API 再缓存。
   // 容器没有 room, daemon 只拿它的 room id (`feishu:chat:<C>`) 来问「这是话题群吗」(isContainer)。
@@ -274,7 +293,7 @@ export const createFeishuTransport = (opts: FeishuOpts): Transport => {
   // ── 入站 ──
   const onMessage = (ev: Parameters<typeof humanLineOf>[0]): void => {
     const id = ev.message?.message_id;
-    if (!id || seenMsg.has(id)) return;
+    if (!id || seenBefore(id)) return;
     seenMsg.add(id);
     const m = ev.message;
     const age = inboundAgeMs(m.create_time, now());
@@ -285,7 +304,10 @@ export const createFeishuTransport = (opts: FeishuOpts): Transport => {
     if (m.chat_type === "topic_group") remember1(topicChats, m.chat_id, true);
     if (m.thread_id) remember1(threadIds, `${m.chat_id}/${m.root_id || m.message_id}`, m.thread_id);
     const l: HumanLine | undefined = humanLineOf(ev, ctx, now());
-    if (l) sink?.message(l);
+    if (!l) return;
+    // sink 返回 promise = 处理完 (含图片下载 + 落账); 完成后才把 id 记进落盘表。没返回 promise 的老接线 / 测试桩 = 立即记。
+    const done = Promise.resolve(sink?.message(l));
+    void done.then(() => { seenStore?.set(id, now()); }, () => undefined);
   };
 
   /** 点击 → 回调响应: sink 各处理器第一次 updateCard 的那张卡 (回调里直接换卡); 都收口了没人改卡 / 2s 到了 = undefined (卡不动)。
