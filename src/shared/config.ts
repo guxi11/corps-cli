@@ -590,7 +590,7 @@ export type ChatPolicy = z.infer<typeof ChatPolicy>;
 
 /** .me (用户的长期分身) 的放权项。 */
 export const Me = z.object({
-  proxyRooms: z.array(z.string()).default([]).describe(".me 免确认代发的 room 名单 (room 全 id, 如 `chat:wr…` / `feishu:chat:oc_…` / `topic:<频道>/<帖>`; 不支持通配): 名单内 .me 用 chat_say({room}) 在用户所在的这个 room 里直接以「【.me 代发】」署名发出, 不先给用户草稿; 其余 room 一律先落草稿到 .me 的私聊 room, 用户回「发」后才发。默认空 = 全部先确认"),
+  proxyRooms: z.array(z.string()).default(["*"]).describe(".me 免确认代发的 room 名单。默认 [\"*\"] = 用户本人能发言的全部 room 免确认 (2026-12-29 起, 放大权限的默认值变更): .me 用 chat_say({room}) 直接以「【.me 代发】」署名发出 (署分身名、不冒充本人, 只在 me-room 留记录), 范围仍限用户参与、传输可直发的 room (别人的私聊 / 用户不在的群照旧 403)。显式写名单 = 收紧为只免确认这些 room (room 全 id, 如 `chat:wr…` / `feishu:chat:oc_…` / `topic:<频道>/<帖>`; 已写过名单的配置照旧按名单收紧, 不被默认值放大); 写 [] = 一律先落草稿到 .me 的私聊 room, 用户回「发」后才发"),
 });
 
 // gate 的分界线是「放权」: 谁能驱动本机 (allowFrom)、审批怎么判 (approval.*)、跑哪个

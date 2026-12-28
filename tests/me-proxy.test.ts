@@ -1,10 +1,10 @@
 // .me 代发授权 (2026-12-28 人: 「在用户所在群里代发前须有用户授权, 默认先给用户草稿确认; 可按 room 配置放开」):
 //   A. 草稿行 / 已发行 的编解码可逆, 认得出不是草稿的行
 //   B. 「发」的判据: 整句肯定才算, 「别发」「先别发」「发之前改一下」不算; 开头的 .me 点名剥掉
-//   C. proxyVerdict: 默认 draft; 免确认名单 → auto; 草稿 + 用户肯定句 → confirmed; 一稿一发; 改了字 / 别的 room / 别人的肯定 / 肯定在草稿之前 都不算
-//   D. 代发气泡带「.me 代发」头标; 配置默认关且是放权项 (card)
+//   C. proxyVerdict: 名单为空 → draft; 免确认名单 / 通配 "*" → auto; 草稿 + 用户肯定句 → confirmed; 一稿一发; 改了字 / 别的 room / 别人的肯定 / 肯定在草稿之前 都不算
+//   D. 代发气泡带「.me 代发」头标; 配置默认 ["*"] (全部免确认) 且是放权项 (card); 显式名单 / [] 收紧
 import assert from "node:assert/strict";
-import { draftText, isAffirm, meRoomId, ME_MARK, ME_PROXY_HEAD, parseDraft, proxyBody, proxyVerdict, sentText } from "../src/daemon/me-room.js";
+import { draftText, isAffirm, meRoomId, ME_MARK, PROXY_ALL, ME_PROXY_HEAD, parseDraft, proxyBody, proxyVerdict, sentText } from "../src/daemon/me-room.js";
 import { ConfigSchema } from "../src/shared/config.js";
 import { resolve } from "../src/shared/config-meta.js";
 import { say, room, H, W, uid } from "./room-fixture.js";
@@ -38,9 +38,11 @@ const GROUP = "feishu:chat:oc_group";
   // 草稿落下、用户还没表态
   assert.deepEqual(proxyVerdict(meRoom, USER, GROUP, "排期周五", []), { kind: "draft" });
   assert.deepEqual(proxyVerdict(undefined, USER, GROUP, "x", []), { kind: "draft" }, "me-room 都没有 → 先草稿");
-  // 免确认名单 (精确 room id, 不通配)
+  // 免确认名单: 精确 room id; 含通配项 "*" = 全部 (默认值); 名单收紧后名单外仍先草稿
   assert.deepEqual(proxyVerdict(undefined, USER, GROUP, "x", [GROUP]), { kind: "send", via: "auto" });
-  assert.deepEqual(proxyVerdict(undefined, USER, GROUP, "x", ["feishu:chat:oc_other", "*"]), { kind: "draft" });
+  assert.deepEqual(proxyVerdict(undefined, USER, GROUP, "x", ["feishu:chat:oc_other"]), { kind: "draft" }, "收紧: 名单外先草稿");
+  assert.deepEqual(proxyVerdict(undefined, USER, GROUP, "x", ["feishu:chat:oc_other", PROXY_ALL]), { kind: "send", via: "auto" }, "通配 = 全部免确认");
+  assert.deepEqual(proxyVerdict(undefined, USER, GROUP, "x", [PROXY_ALL]), { kind: "send", via: "auto" });
   // me 自己断言「用户同意了」写进行里不算 (作者必须是人)
   say(meRoom, { author: ME, text: "发", origin: "tool" });
   assert.equal(proxyVerdict(meRoom, USER, GROUP, "排期周五", []).kind, "draft");
@@ -72,10 +74,14 @@ const GROUP = "feishu:chat:oc_group";
   assert.ok(body.startsWith(ME_PROXY_HEAD + " 你好"), "头标在最前: " + body);
   assert.ok(body.endsWith(ME_MARK));
   const cfg = ConfigSchema.parse({});
-  assert.deepEqual(cfg.me.proxyRooms, [], "默认关: 没有免确认 room");
+  assert.deepEqual(cfg.me.proxyRooms, [PROXY_ALL], "默认 [\"*\"]: 用户能发言的全部 room 免确认 (放大权限的默认值)");
+  assert.deepEqual(ConfigSchema.parse({ me: { proxyRooms: [] } }).me.proxyRooms, [], "显式 [] = 回到先草稿");
+  assert.deepEqual(ConfigSchema.parse({ me: { proxyRooms: ["feishu:chat:oc_a"] } }).me.proxyRooms, ["feishu:chat:oc_a"], "已写过的名单按显式收紧, 不被默认值放大");
+  assert.equal(proxyVerdict(undefined, USER, GROUP, "x", cfg.me.proxyRooms).kind, "send", "默认配置下直接发");
+  assert.equal(proxyVerdict(undefined, USER, GROUP, "x", ConfigSchema.parse({ me: { proxyRooms: [] } }).me.proxyRooms).kind, "draft");
   const r = resolve(ConfigSchema, ["me", "proxyRooms"]);
   assert.equal(r?.gate, "card", "放权项要人点卡");
   assert.equal(r?.apply, "hot");
-  ok("D. 头标 / 配置默认关且走卡");
+  ok("D. 头标 / 配置默认全部免确认且走卡");
 }
 console.log("me-proxy: ok");
