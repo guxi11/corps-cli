@@ -37,7 +37,7 @@ import { applyOnboarding, bindSteward, classifyOnboardingInput, GUIDE_DESC, GUID
 import { isApprentice } from "./apprentice.js";
 import { ensureMeWizard, meWorkspaceOf, ME_TAG } from "./me-room.js";
 import { escapeRe, truncate, uniq } from "../shared/std.js";
-import { addressedElsewhere } from "../shared/mention-filter.js";
+import { addressedElsewhere, addressedElsewhereByFacts } from "../shared/mention-filter.js";
 import { endsWithBotFooter } from "../shared/message-footer.js";
 import { hookModePath, readHookMode, writeHookMode } from "../shared/hook-mode.js";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -736,7 +736,7 @@ export const installInboundRouter = (
     if (!isGroup(msg) || sourceOf(msg) === "channel") return false;
     const facts = mentionFactsOf(msg);
     // 非企微: 适配器给的事实 —— @ 了别人且没 @ 本机器人才拦; 开头点了 `.name` (显式寻址 wizard) 照旧放行。
-    const others = facts ? (facts.bot || parseTag(raw).tag ? [] : [...facts.others]) : addressedElsewhere(cfg.wrc.botNames, raw);
+    const others = facts ? addressedElsewhereByFacts(facts, raw) : addressedElsewhere(cfg.wrc.botNames, raw);
     if (!others.length) return false;
     log.info({ msgid: msg.msgid, chat: chatPrincipal(msg), from: msg.from?.userid, others }, "inbound: @ 了别人而非本机器人, 不进 monitor (丢弃)");
     return true;
@@ -1656,6 +1656,15 @@ export const installInboundRouter = (
       const first = frames[0]?.body;
       if (!first || !ownsChat(line, room, first)) return;
       frames.forEach(run);
+      // 通用规则: 非单聊里 @ 了别人而没 @ 本机器人 → 整条不进 monitor、不唤醒、不回话。在拆帧之前一处判 —— 帧级的 addressesOthersOnly 只看
+      // 文本 / mixed 帧, 一条「文件 + @别人」的富文本拆出的文件帧会漏过去; 也赶在同群先到先得闸之前, 免得为别人的话发「本群由另一个 bot 接待」。
+      if (!line.isDm) {
+        const others = addressedElsewhereByFacts({ bot: line.mentionsBot, others: line.mentionsOthers }, line.text);
+        if (others.length) {
+          log.debug({ msgid: line.msgId, transport: line.transport, room, from: line.sender.id, others }, "inbound: @ 了别人而非本机器人, 整条不进 monitor (丢弃)");
+          return;
+        }
+      }
     },
   };
 };

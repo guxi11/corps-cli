@@ -81,6 +81,15 @@ export const leadsWithName = (text: string): boolean => {
   return !!m && m.index === 0;
 };
 
+/** 适配器给的结构化提及事实 (HumanLine.mentionsBot / mentionsOthers 的子集): 非企微传输的 @ 不靠正文猜。 */
+export interface MentionFactsLike { readonly bot: boolean; readonly others: readonly string[] }
+
+/** 结构化事实版的门 (飞书 / Slack / 命名企微 bot): 返回「被艾特的别人」(非空 = 该丢)。放行: 艾特了本机器人 (哪怕同时艾特别人);
+ *  开头点了 `.name` (显式寻址 wizard, 正文里 @ 谁只是提及); 没艾特任何别人。`@所有人` 不进 others (适配器不收), 与 ④ 一致。
+ *  入站边界只在 daemon/inbound.ts 的 sink 一处调它, 帧级 `addressesOthersOnly` 也走它 —— 判据不分叉。 */
+export const addressedElsewhereByFacts = (facts: MentionFactsLike, text: string): string[] =>
+  facts.bot || !facts.others.length || leadsWithName(text) ? [] : [...facts.others];
+
 /** 频道 content 里的结构化 @ 标记 (`${inline_mention:<id>}`; 裸标记没有 id): 取出被点到的 id。
  *  频道出站 @ 走 inline_mention_list (member.type=1 = 机器人 aibotid, type=0 = 人), 正文里只剩标记。 */
 const INLINE_MENTION_ID = /\$\{inline_mention(?::([^}]*))?\}/gu;

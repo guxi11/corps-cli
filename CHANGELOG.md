@@ -18,6 +18,9 @@
 - **`planId` 沿 `for` 继承 (跟进 ①d)** — `chat_ask` / `delegate` (含它走的 spawn 白板路径) 没写 `planId`、而 `for` 指向的那条 duty 行带 `planId` 时, 新 duty 继承它 (`hub.planIdVia`); 显式写了以显式为准 (显式的仍按原样校验「必须是调用者名下未完结的 plan」, 继承来的只是记录, 不校验、daemon 仍不替 owner 推进 DAG)。`spawn_wizard` / `clone_wizard` 的带 task 派活不在这次范围。`tests/plan-id-inherit.test.ts`。
 - **`room_read` 的工具描述与实现对齐 (跟进 ①c)** — 描述原先写「默认只给游标之后你还没读过的」「`from` 从某条 id 之后」「缺省 = 唤醒你的 room」「`limit` 1-200」「`per` 40-4000」, 实现都不是: 给 `room` = 读该 room 全部消息; 不给 = 跨你所在全部 room 合并且只留与你相关的 (`all:true` 才全给); `from` 是**作者** (名字 / uid / `human:<id>`), 传消息 id 会被静默当成没给; `limit` 缺省 50 上限 500; `per` 缺省 500 无夹紧。选的是改描述 (小改, 不动行为); 「`from` 传了认不出的作者被静默忽略」这一点只写进了描述, 没改成报错 (避免让已在跑的客户端突然 400)。
 
+### Fixed
+- **飞书 (及所有带结构化提及的传输) 入站通用规则: 非单聊里 @ 了别人而没 @ 本机器人 → 整条不进 monitor、不唤醒、不回话 (人 2d2beac6.81)** — 此前这道门只在帧级 (`addressesOthersOnly`, 只看 text / mixed 帧): 一条「文件 / 视频 + @ 别人」的富文本拆出的文件帧会漏过去进 monitor。现在 `daemon/inbound.ts` 的 sink 在拆帧之前一处判 (`shared/mention-filter.ts` `addressedElsewhereByFacts`, 帧级门同用它, 判据不分叉), 也赶在同群先到先得闸之前 (免得替别人的话发「本群已由另一个 bot 接待」); 被丢的行记一条 debug 日志 (`传输 / room / 发送者 / 被 @ 的 id`, 不含正文)。放行: @ 了本 bot (哪怕同时 @ 别人) · 开头点了 `.name` · `@所有人` · 单聊。飞书适配器 `othersMentioned`: `@_all` 不算别人, 缺 `open_id` 的 @ 退 `user_id` / `union_id` / 占位 key 仍算 @, bot 身份取不到 (`botOpenId` 与 `botName` 都缺) 时 fail-open 不把 @ 我的话当成 @ 别人。测试 `tests/inbound-others-mention.test.ts`。
+
 ## [0.3.8] - 2026-12-28
 
 ### Added
