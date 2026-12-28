@@ -6,7 +6,7 @@ import { readRegistry, sessionOnPane } from "../../corps-session.js";
 import type { CliBackend, CliBackendName } from "../../../shared/cli-backends.js";
 import { expandHome } from "../../../shared/paths.js";
 import { prepareSessionHooks, sessionHookArgs } from "../../../shared/session-hooks.js";
-import { prepareSessionSkills, sessionSkillArgs } from "../../../shared/session-skills.js";
+import { prepareSessionSkills, sessionSkillArgs, skillTransportOf } from "../../../shared/session-skills.js";
 import type { AgentCli, AgentCliCaps, HeadlessSpec, NativeClear, SessionRef } from "./types.js";
 
 /** `<dir>/<sid>.jsonl` 平铺布局 (claude / codebuddy 共用): 目录读不出就是没有。 */
@@ -40,14 +40,14 @@ const HEADLESS_ENV: Partial<Record<CliBackendName, Record<string, string>>> = { 
 
 /** claude 系 / codebuddy 共用的 `-p --resume` 一次性注入。会话 hook / skill 按会话注入 (不再靠全机注册):
  *  没有活 pane 的会话工具调用同样要出卡, skill 同样不留全局痕迹; 注入失败只告警, 退回 CLI 自己的权限流。 */
-export const printResumePlan = (backend: CliBackend, { cfg, log, sessionId, finalText }: HeadlessSpec): Promise<{ ok: true; cwd: string; args: string[]; env: Record<string, string> }> => {
+export const printResumePlan = (backend: CliBackend, { cfg, log, sessionId, finalText, target }: HeadlessSpec): Promise<{ ok: true; cwd: string; args: string[]; env: Record<string, string> }> => {
   const hookArgs = (() => {
     try { return sessionHookArgs(backend.name, prepareSessionHooks(expandHome(cfg.daemon.stateDir), cfg.approval.hookTimeoutSec)); }
     catch (e) { log.warn({ err: (e as Error).message }, "mirror inject: session hook injection failed — falls back to the CLI's own permission flow"); return []; }
   })();
   const skillArgs = (() => {
     try {
-      const spec = prepareSessionSkills(expandHome(cfg.daemon.stateDir));
+      const spec = prepareSessionSkills(expandHome(cfg.daemon.stateDir), skillTransportOf(target));
       return spec ? sessionSkillArgs(backend.name, spec) : [];
     } catch (e) {
       log.warn({ err: (e as Error).message }, "mirror inject: session skill injection failed");

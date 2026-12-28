@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Changed
+- **skill 只对对应传输的会话携带 (人 a519e283.455)** — 以前 `skills/wecom-unified` 被无差别 `--plugin-dir` 注入每个会话, 飞书 / Slack 的 pane 也背着企微 skill。现在包里多一张清单 `skills/transports.json` (`{"wecom-unified": ["wecom"]}`), 写明哪个 skill 只给哪种 IM 的会话; **没列在清单里的 skill (含用户自己放进 `<stateDir>/skills` 的) 照旧所有传输都带**, skill 目录本体 / 物化布局 (`<stateDir>/skills/<name>`, stamp) 一字未动, 所以老装机不用迁移、也不会出现重复目录。spawn 时 (冷启动 / `--resume` 重生 / 克隆 / 备用池 / 一次性 `--resume -p` 注入) 用会话 target 的 home 群判所属传输 (`skillTransportOf` = `transportOfRoomId(baseOfKey(target))`: 私有成员 / `#slot` 也按 home 群), 只挂清单允许的。**判不出传输 (没给 target、daemon 内部会话) = 不带受限的 skill**: 企微 skill 对别的传输没用, 而「判不出」只会发生在非 IM 会话上, 误带的代价 (多一批无用工具知识) 比误漏小, 但这里选更保守的不带。插件壳由单个 `session-skill-plugin/` 改为按分档的 `session-skill-plugins/<wecom|_>/` (飞书 / Slack / 微信 / 认不出共用 `_`); 备用池的键多了这一档, 飞书会话不会领到带企微 skill 的备用。**已在跑的 pane 不动** (启动行还指着旧壳 `session-skill-plugin/`, 留着不删), 下次 spawn / resume 生效。测试 `tests/session-skills-transport.test.ts`。
 - **服务模板目录合并: `systemd/` + `launchd/` → `deploy/{systemd,launchd}/` (人 a519e283.452)** — 子目录与模板文件名不变; `scripts/install.sh` 渲染路径、`package.json` `files`、CLAUDE.md / `docs/guides/usage.md` 里的引用同步。`cli/corps.sh` 位置不动; 已安装的 unit / plist 是渲染后的副本, 不受影响, 下次 `install.sh` 才读新路径。
 
 ### Added

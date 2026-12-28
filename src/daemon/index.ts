@@ -801,7 +801,7 @@ const main = async (): Promise<void> => {
       const charter = charterFor(target, { cli: backendName });
       // 手动 init 这条也不能把空 model 留给 CLI 默认 (tclaude 的默认会 400)。
       const spec = newStewardSpec(cfg, target, backendName);
-      const r = await spawnTmuxClaude({ cfg, log: spawnLog, windowName: target, systemPrompt: charter, ...spec });
+      const r = await spawnTmuxClaude({ cfg, log: spawnLog, target, windowName: target, systemPrompt: charter, ...spec });
       if (!r.ok) { json(res, 500, { ok: false, reason: r.reason }); return; }
       const att = m.attach({ sessionId: r.sessionId!, jsonlPath: r.jsonlPath!, target, tmuxPane: r.tmuxPane, tmuxSession: r.tmuxSession });
       // spawn 不再带宪章 (省冷启动), 身份改挂到这个 pane 的首条注入上。

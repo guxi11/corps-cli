@@ -503,7 +503,7 @@ const injectViaTmuxText = async (target: string, text: string, log: Logger, fres
 };
 
 const injectViaSpawn = async (args: InjectArgs): Promise<InjectResult> => {
-  const { text, images = [], cfg, log, sessionId, jsonlPath } = args;
+  const { text, images = [], cfg, log, sessionId, jsonlPath, target } = args;
   const backend = backendForPath(jsonlPath);
   const bin = backend.bin;
   // Spawn-mode (no live TTY) can't do clipboard+C-v — fall back to `@<path>`,
@@ -511,7 +511,7 @@ const injectViaSpawn = async (args: InjectArgs): Promise<InjectResult> => {
   // without a model-decided Read tool turn.
   const finalText = withImageRefs(text, images);
   // argv / cwd / 追加环境按后端备 (codex 读 rollout 与钩子配置, claude 系按会话注入 hook / skill)。
-  const plan = await agentCli(backend).headless({ cfg, log, jsonlPath, sessionId, text, finalText, images });
+  const plan = await agentCli(backend).headless({ cfg, log, jsonlPath, sessionId, text, finalText, images, target });
   if (!plan.ok) return { ok: false, reason: plan.reason };
   const { cwd, args: cliArgs } = plan;
   const eventMark = args.eventId && !text.trimStart().startsWith("/") ? markTranscript(jsonlPath) : undefined;

@@ -44,6 +44,8 @@ export interface InjectArgs {
   log: Logger;
   sessionId: string;
   eventId?: string;
+  /** 会话的 target key; 只给 spawn-mode (`--resume -p`) 用来按所属传输挑 skill。 */
+  target?: string;
   /** Bound transcript path. Identifies which CLI owns the session, so the
    *  spawn-mode inject resumes it with THAT binary — resuming a codebuddy
    *  session with `claude` (or vice versa) just errors "session not found". */

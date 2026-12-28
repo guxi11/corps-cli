@@ -1,0 +1,4 @@
+{
+  "_doc": "哪些 skill 只对哪些 IM 传输的会话携带 (spawn 时按会话所属传输挑)。没列在这里的 skill = 所有传输都带 (含用户自己放进 <stateDir>/skills 的)。键 = skill 目录名, 值 = 传输种类 (wecom / weixin / feishu / slack)。",
+  "wecom-unified": ["wecom"]
+}

@@ -1170,6 +1170,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       cfg,
       log: log.child({ sub: "new-session", target }),
       sessionId: freshSid,
+      target,
       handoffId: opts?.handoffId,
       windowName: windowLabel(target, windowName),
       cwdOverride: eff,
@@ -1348,6 +1349,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       log: lg,
       resumeSessionId: parent.sessionId,
       forkSession: true,
+      target: args.target,
       windowName: windowLabel(args.target, args.windowName),
       cwdOverride: parent.runningCwd,
       cli: parentCli,
@@ -1375,7 +1377,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       const boot = await inject({
         text: pre + hello, images: [], cfg, log: lg,
         sessionId: forkedAtLaunch ? r.sessionId! : parent.sessionId, jsonlPath: forkedAtLaunch ? r.jsonlPath! : parent.jsonlPath,
-        tmuxTarget: r.tmuxPane, freshSpawn: true, guard: args.guard,
+        tmuxTarget: r.tmuxPane, freshSpawn: true, guard: args.guard, target: args.target,
       });
       if (!boot.ok) {
         await runTmux(["kill-pane", "-t", r.tmuxPane ?? ""]);
@@ -1661,7 +1663,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       let pinRejected = false;
       const r = await inject({
         text: full, images: [], cfg, guard: (phase, identity) => permitted() && a.tmuxPane === injectPane && (!opts?.guard || opts.guard(phase, identity)), log: log.child({ principal: target, sessionId: sid, sub: "init-demo" }),
-        sessionId: sid, eventId: opts?.eventId, jsonlPath: a.jsonlPath, tmuxTarget: a.tmuxPane, freshSpawn: fresh,
+        sessionId: sid, eventId: opts?.eventId, jsonlPath: a.jsonlPath, tmuxTarget: a.tmuxPane, freshSpawn: fresh, target,
         physicalGuard: opts?.handoff ? async (phase) => { const ok = permission() && await verifyClearInput(target, opts.handoff!, phase, permission) && permission(); if (!ok) pinRejected = true; return ok; } : undefined,
         requireIdle: opts?.requireIdle ? () => idleNow(target) : undefined,
         // 交给尾巴的是 pre + text: 领主公告据此跳过宪章 preamble 里已带的行 (斜杠判定不变, 见 noticeSuffixFor)。
@@ -2043,7 +2045,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         // slash 命令要等闲, 那一道在上面 (dispatch 开头) 已经拦过了。
         let r = await inject({
           text: charterPrefixOf(a, effText) + effText, images: effImages, cfg, log: log.child({ principal, sessionId: sid }),
-          sessionId: sid, eventId, jsonlPath: a.jsonlPath, tmuxTarget: a.tmuxPane, freshSpawn,
+          sessionId: sid, eventId, jsonlPath: a.jsonlPath, tmuxTarget: a.tmuxPane, freshSpawn, target: a.target,
           requireIdle: eventId ? () => true : undefined,
           guard: (phase, identity) => byTarget.get(a.target) === a && a.tmuxPane === injectPane && (a.injectGen ?? 0) === myGen && (!guard || guard(phase, identity)),
         });

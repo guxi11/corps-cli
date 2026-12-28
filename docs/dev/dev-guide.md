@@ -141,7 +141,7 @@ reminder = 挂在一句话尾巴上的 `<system-reminder corps="<kind>" …>…<
 
 ## 4. 加一份**内置 skill** (随包走, spawn 时按会话挂)
 
-「只该在 corps 会话里出现」的 skill (眼下是 `wecom-unified`) 走两段: 包内 `skills/<name>/` 是随 npm 发的权威副本, 物化到 `<stateDir>/skills/<name>/` 后由 [shared/session-skills.ts](../../src/shared/session-skills.ts) 用 `--plugin-dir` 挂进 pane (codex 没有这个参数, 不注入)。**全机 `~/.claude/skills` / `~/.codebuddy/skills` 一个字节都不写**, 也别落到项目级 `<cwd>/.claude/skills` —— [daemon/cfg-sync.ts](../../src/daemon/cfg-sync.ts) 会把项目级 skills 在各后端 / 项目间同步, 等于把全局注入又装回去。
+「只该在 corps 会话里出现」的 skill (眼下是 `wecom-unified`) 走两段: 包内 `skills/<name>/` 是随 npm 发的权威副本, 物化到 `<stateDir>/skills/<name>/` 后由 [shared/session-skills.ts](../../src/shared/session-skills.ts) 用 `--plugin-dir` 挂进 pane (codex 没有这个参数, 不注入)。**全机 `~/.claude/skills` / `~/.codebuddy/skills` 一个字节都不写**, 也别落到项目级 `<cwd>/.claude/skills` —— [daemon/cfg-sync.ts](../../src/daemon/cfg-sync.ts) 会把项目级 skills 在各后端 / 项目间同步, 等于把全局注入又装回去。 **按传输挑**: 包内 `skills/transports.json` 写着「哪个 skill 只给哪种 IM 的会话带」(`wecom-unified` → `wecom`), 没列的 skill 一律都带; spawn / 一次性注入时由会话 target 的 home 群判传输 (`skillTransportOf`, 即 `transportOfRoomId(baseOfKey(target))`), 只挂允许的那几个, 认不出传输 (没给 target / daemon 内部会话) = 只带不限传输的。插件壳按分档放 `<stateDir>/session-skill-plugins/<wecom|_>/`, 备用池的键里也带这一档。新增一个只给某传输的 skill = 放目录 + 在 `transports.json` 加一行, 不动 skill 本体。
 
 **要动的**
 

@@ -50,7 +50,7 @@ import { prepareSessionHooks, sessionHookArgs, type SessionHookSpec } from "../s
 import { daemonSocketPath } from "../shared/daemon-addr.js";
 import { MCP_SERVER, PANE_MARK } from "../shared/brand-ids.js";
 import { mcpEntry, prepareSessionMcp, sessionMcpArgs, type SessionMcpSpec } from "../shared/session-mcp.js";
-import { prepareSessionSkills, sessionSkillArgs, type SessionSkillSpec } from "../shared/session-skills.js";
+import { prepareSessionSkills, readSkillManifest, sessionSkillArgs, skillScopeKey, skillTransportOf, type SessionSkillSpec } from "../shared/session-skills.js";
 
 
 // New sessions follow configuration; resumed transcripts retain their backend.
@@ -262,9 +262,10 @@ const sessionMcpFor = (cfg: Config, log: Logger): SessionMcpSpec | undefined => 
 
 /** 按会话注入 skill (`--plugin-dir`): 企微文档那套只该出现在 corps 的 pane 里,
  *  所以内容放在 <stateDir>/skills, 插件壳软链过去; 全机 skills 目录一个字节都不写。
+ *  按会话所属传输挑 (企微 skill 不进飞书 / Slack 的 pane, 见 session-skills.ts); kind = 该会话的传输种类。
  *  写不出来只记日志 —— pane 少一批工具知识, 别的照常。 */
-const sessionSkillsFor = (cfg: Config, log: Logger): SessionSkillSpec | undefined => {
-  try { return prepareSessionSkills(expandHome(cfg.daemon.stateDir)); }
+const sessionSkillsFor = (cfg: Config, log: Logger, kind: string | undefined): SessionSkillSpec | undefined => {
+  try { return prepareSessionSkills(expandHome(cfg.daemon.stateDir), kind); }
   catch (e) {
     log.warn({ err: (e as Error).message }, "spawn-tmux: session skill injection failed — pane starts without corps skills");
     return undefined;
@@ -491,8 +492,9 @@ export const sparePoolFencedSids = (now = Date.now()): string[] => {
   return [...pooledSids, ...claimedSids.keys()];
 };
 
-const spareKeyOf = (cwd: string, cli: CliBackendName, model: string, effort: string): string =>
-  `${warmKey(cwd)}\u0000${cli}\u0000${model.trim()}\u0000${effort}`;
+/** 备用的启动行里已经定了 skill 集合, 所以传输分档 (skillScopeKey) 也是键的一部分: 飞书会话领不到带企微 skill 的那条, 企微会话也不会领到不带的。 */
+const spareKeyOf = (cwd: string, cli: CliBackendName, model: string, effort: string, skillScope: string): string =>
+  `${warmKey(cwd)}\u0000${cli}\u0000${model.trim()}\u0000${effort}\u0000${skillScope}`;
 
 /** `--effort` 只在这把后端认它时才算进键: 后端不收的档位, 起出来的都是同一个东西。 */
 const spareEffort = (backend: CliBackend, effort: Effort | undefined): Effort | undefined =>
@@ -533,7 +535,7 @@ const trimSpares = (cfg: Config, log: Logger): void => {
 const buildSpare = async (
   cfg: Config,
   log: Logger,
-  spec: { cwd: string; backend: CliBackend; model: string; effort?: Effort; key: string },
+  spec: { cwd: string; backend: CliBackend; model: string; effort?: Effort; key: string; skillKind: string | undefined },
 ): Promise<void> => {
   const t0 = Date.now();
   const dir = spec.cwd;
@@ -558,7 +560,7 @@ const buildSpare = async (
     // 与 commandFor 同形的启动行: 不带宪章、不带 resume, 只把这一档的环境定下来。
     const hooks = sessionHooksFor(cfg, log);
     const mcp = sessionMcpFor(cfg, log);
-    const skills = sessionSkillsFor(cfg, log);
+    const skills = sessionSkillsFor(cfg, log, spec.skillKind);
     const envPrefix = [
       ...launchEnv(cfg, spec.backend.name),
       ...(supportsE ? [] : ["DISABLE_AUTO_UPDATE=true", "DISABLE_UPDATE_PROMPT=true"]),
@@ -621,10 +623,10 @@ const poolRemove = (sessionId: string): void => {
 const claimSpare = async (
   cfg: Config,
   log: Logger,
-  want: { cwd: string; backend: CliBackend; model: string; effort?: Effort; tmuxName: string; winName: string },
+  want: { cwd: string; backend: CliBackend; model: string; effort?: Effort; tmuxName: string; winName: string; skillKind: string | undefined },
 ): Promise<Spare | undefined> => {
   if (!sparePoolEnabled(cfg)) return undefined;
-  const key = spareKeyOf(want.cwd, want.backend.name, want.model, want.effort ?? "");
+  const key = spareKeyOf(want.cwd, want.backend.name, want.model, want.effort ?? "", skillScopeKey(readSkillManifest(), want.skillKind));
   // 同键正在补的那条马上就好时, 等它一拍比另起一条冷启动划算 (冷路径 4–5s)。
   if (!spares.some((s) => s.key === key)) {
     const inflight = spareInflight.get(key);
@@ -682,13 +684,13 @@ const claimSpare = async (
 };
 
 /** 补一条该键的备用 (fire-and-forget)。冷启动成功与领用之后都走这里。 */
-export const ensureSpare = async (cfg: Config, log: Logger, cwd: string, model: string | undefined, effort: Effort | undefined): Promise<void> => {
+export const ensureSpare = async (cfg: Config, log: Logger, cwd: string, model: string | undefined, effort: Effort | undefined, skillKind?: string): Promise<void> => {
   if (!sparePoolEnabled(cfg) || !existsSync(cwd)) return;
   const backend = backendFor(cfg);
   // codex 的会话由 app-server 预热出来, 不是一条命令 —— 备用的形状不一样, 不掺和。
   if (backend.name === "codex") return;
   const eff = spareEffort(backend, effort);
-  const key = spareKeyOf(cwd, backend.name, model ?? "", eff ?? "");
+  const key = spareKeyOf(cwd, backend.name, model ?? "", eff ?? "", skillScopeKey(readSkillManifest(), skillKind));
   if (spareInflight.has(key)) return;
   if (spares.filter((s) => s.key === key).length >= cfg.wrc.sparePool.perKey) return;
   if (cfg.wrc.sparePool.maxTotal <= 0) return;
@@ -701,7 +703,7 @@ export const ensureSpare = async (cfg: Config, log: Logger, cwd: string, model: 
     if (!oldest) break;
     dropSpare(oldest, "evicted", log);
   }
-  const job = buildSpare(cfg, log, { cwd, backend, model: model?.trim() ?? "", effort: eff, key })
+  const job = buildSpare(cfg, log, { cwd, backend, model: model?.trim() ?? "", effort: eff, key, skillKind })
     .catch((e: unknown) => log.warn({ cwd, err: (e as Error).message }, "spawn-tmux: spare build failed"))
     .finally(() => spareInflight.delete(key));
   spareInflight.set(key, job);
@@ -1021,6 +1023,8 @@ export interface SpawnArgs {
    *  cross-wire irrecoverably. The CLI writes the forked transcript (a seeded
    *  copy of the parent) the moment the new pane takes its first message. */
   forkSession?: boolean;
+  /** 会话的 target key (`chat:x#slot`): 只用来判它挂在哪种 IM 上, 决定带哪些 skill (session-skills.ts); 不给 = 只带不限传输的。 */
+  target?: string;
   /** Wizard charter. Recorded to `state/charters/<sid>.md` for rolepage's
    *  backfill; the identity itself now rides the session's FIRST INJECTED
    *  message (mirror-bridge `charterPending` → `<system-reminder
@@ -1145,7 +1149,7 @@ const charterArg = (cfg: Config, backend: CliBackend, sessionId: string, charter
   }
 };
 
-const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessionId, handoffId, windowName, cwdOverride, cli, model, effort, systemPrompt, forkSession }: SpawnArgs): Promise<SpawnResult> => {
+const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessionId, handoffId, windowName, cwdOverride, cli, model, effort, systemPrompt, forkSession, target }: SpawnArgs): Promise<SpawnResult> => {
   const backend = resumeSessionId && cli
     ? resolveCliBackend({ ...cfg.wrc, defaultCli: cli })
     : backendFor(cfg);
@@ -1300,7 +1304,8 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
   // fold them into the command line as inline exports (`KEY=VAL cmd`).
   const sessionHooks = sessionHooksFor(cfg, log);
   const sessionMcp = sessionMcpFor(cfg, log);
-  const sessionSkills = sessionSkillsFor(cfg, log);
+  const skillKind = skillTransportOf(target);
+  const sessionSkills = sessionSkillsFor(cfg, log, skillKind);
   const envPrefix = [
     ...launchEnv(cfg, backend.name),
     ...(supportsE ? [] : ["DISABLE_AUTO_UPDATE=true", "DISABLE_UPDATE_PROMPT=true"]),
@@ -1409,7 +1414,7 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
   // resume/fork 的 sid 是给定的, 交接那条路的 sid 要按 id 复活 (池里那条不是它)。
   const claimable = !resumeSessionId && !forkSession && !handoffId && (!wanted || !!flagModel);
   const spare = claimable
-    ? await claimSpare(cfg, log, { cwd, backend, model: wanted, effort: effortArg, tmuxName, winName })
+    ? await claimSpare(cfg, log, { cwd, backend, model: wanted, effort: effortArg, tmuxName, winName, skillKind })
     : undefined;
   if (spare) {
     sessionId = spare.sessionId;
@@ -1497,7 +1502,7 @@ export const spawnTmuxClaude = async (args: SpawnArgs): Promise<SpawnResult> => 
   // 拿原串去建必然在开机自检里判「CLI 不认识」然后白丢 (还占一个 pane)。modelWarning
   // 正好是这两种情况的印记。
   if (result.ok && !result.modelWarning && !args.resumeSessionId && !args.forkSession && !args.handoffId) {
-    void ensureSpare(args.cfg, args.log, cwd, args.model, args.effort);
+    void ensureSpare(args.cfg, args.log, cwd, args.model, args.effort, skillTransportOf(args.target));
   }
   return result;
 };

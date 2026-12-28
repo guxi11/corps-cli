@@ -98,7 +98,7 @@ export const createEnsurePane = (deps: EnsurePaneDeps) => {
     // Respawn in the binding's runningCwd (pendingCwd doesn't apply to a mid-turn reincarnation —
     // only /new and /clear-with-pending swap cwd).
     const charter = charterFor(target, { cwd: a.runningCwd, cli: respawnCli });
-    const r = await spawnTmuxClaude({ cfg, log: log.child({ sub: "respawn", sessionId: sid }), resumeSessionId: sid, windowName: displayName(target) || target, cwdOverride: a.runningCwd, cli: respawnCli, ...respawnSpec(a), systemPrompt: charter });
+    const r = await spawnTmuxClaude({ cfg, log: log.child({ sub: "respawn", sessionId: sid }), resumeSessionId: sid, target, windowName: displayName(target) || target, cwdOverride: a.runningCwd, cli: respawnCli, ...respawnSpec(a), systemPrompt: charter });
     // 起 pane 期间会话换了身 (sid 变) 也算撤权: 重绑会把旧 sid 写回绑定。
     if (!o.permitted() || a.tmuxPane !== probedPane || a.sessionId !== sid) {
       // This pane was born for an unsubmitted injection. Never kill the old

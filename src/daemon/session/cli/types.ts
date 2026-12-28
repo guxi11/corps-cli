@@ -57,6 +57,8 @@ export interface HeadlessSpec {
   /** 把图片折成 `@<path>` 提及之后的正文 (没有剪贴板可用: spawn 模式贴不了图)。 */
   finalText: string;
   images: readonly string[];
+  /** 会话的 target key: 决定一次性注入带哪些 skill (按所属传输挑, 见 session-skills.ts); 缺 = 只带不限传输的。 */
+  target?: string;
 }
 /** 起子进程所需: 工作目录、argv、追加环境。备不齐 (codex 读不到 rollout / 钩子配置) = 拒绝, 不带病起。 */
 export type HeadlessPlan =
