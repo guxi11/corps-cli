@@ -98,6 +98,9 @@ const injectViaTmux = async (target: string, text: string, images: string[], log
   // 替用户点掉框并吞掉这条消息。放到 codebuddy 早退之后就等于只保护了 claude。
   // Escape hatch: CORPS_MODAL_GUARD=0, in case a future TUI layout trips it.
   // askq「聊聊这个」的 text 动作带 bypassModalGuard —— 贴入目标就是这只面板。
+  // 贴前基线 (readPaneInput) 与 modal 探测互相独立、都只读: 并行抓, 省掉一次串行 capture。
+  // 贴图会改 pane (C-v), 基线必须在图贴完之后重读, 所以只有不贴图时才把这份交给下游。
+  const preRead = images.length === 0 || cli.caps.imageInput === "path-ref" ? readPaneInput(target) : undefined;
   if (envOf("CORPS_MODAL_GUARD") !== "0" && !bypassModalGuard) {
     const modal = await detectModalPicker(target);
     if (modal.modal) {
@@ -125,7 +128,7 @@ const injectViaTmux = async (target: string, text: string, images: string[], log
   // dispatch 已对 codebuddy 把 refs 合进 text (images 传空), 这里的
   // withImageRefs 是其它调用方直传 images 时的兜底 —— 幂等, 不会贴两份。
   if (cli.caps.imageInput === "path-ref") {
-    return injectViaTmuxText(target, withImageRefs(text, images), log, freshSpawn, witness, boundGuard, eventId, bypassModalGuard, physicalGuard);
+    return injectViaTmuxText(target, withImageRefs(text, images), log, freshSpawn, witness, boundGuard, eventId, bypassModalGuard, physicalGuard, preRead);
   }
 
   // Pump images first via clipboard+C-v so each one is attached as a separate
@@ -175,7 +178,7 @@ const injectViaTmux = async (target: string, text: string, images: string[], log
     return e.ok ? { ok: true } : { ok: false, reason: `tmux send-keys Enter failed: ${e.stderr.slice(-200)}` };
   }
 
-  return injectViaTmuxText(target, text, log, freshSpawn, witness, boundGuard, eventId, bypassModalGuard, physicalGuard);
+  return injectViaTmuxText(target, text, log, freshSpawn, witness, boundGuard, eventId, bypassModalGuard, physicalGuard, preRead);
 };
 
 // 图片以 @<path> 文本提及的形式进会话 (codebuddy 的 tmux 路径、一切 spawn 路径)。
@@ -199,7 +202,7 @@ export const withImageRefs = (text: string, images: readonly string[]): string =
 // 证人不作声 (忙时排队、slash 命令、无注册表的后端) 才看框回没回到贴之前的样子。
 // 框认得出来时这条判据可信, 于是允许多补回车 (空框上的回车在 CLI 里是 no-op);
 // 每次补之前再问一遍证人, 已提交就不补。
-const injectViaTmuxText = async (target: string, text: string, log: Logger, freshSpawn: boolean, witness: SubmitWitness = NO_WITNESS, guard?: DispatchGuard, eventId?: string, bypassModalGuard = false, physicalGuard?: PhysicalInputGuard): Promise<InjectResult> => {
+const injectViaTmuxText = async (target: string, text: string, log: Logger, freshSpawn: boolean, witness: SubmitWitness = NO_WITNESS, guard?: DispatchGuard, eventId?: string, bypassModalGuard = false, physicalGuard?: PhysicalInputGuard, preRead?: Promise<{ cap: string; box: InputBox }>): Promise<InjectResult> => {
   // Warm pane: tight timings, low latency. Fresh spawn (claude --resume just
   // started, transcript still loading): extended timings — bracketed-paste
   // end can take 4-7s to be honored on a cold TUI. Only the fresh-spawn path
@@ -224,6 +227,10 @@ const injectViaTmuxText = async (target: string, text: string, log: Logger, fres
   const { headFp, tailFp } = fingerprints(text);
   const probe = probeOf(text);
   const POLL_MS = 100;
+  // 只问证人 (读注册表 / jsonl 尾, 不碰 tmux) 的窗口里轮询可以更密; 一旦开始每轮加看一眼框 (capture) 就回到 POLL_MS。
+  const WITNESS_POLL_MS = 40;
+  // sawLanded 每轮本身就带一次 capture (~30ms), 间隔取 50ms: 渲染一落地最多晚 ~80ms 发现 (原 ~130ms)。
+  const LANDED_POLL_MS = 50;
   const stripWs = (s: string): string => s.replace(/\s+/gu, "");
   // 时间门往前放 1s: jsonl 的 timestamp 与本机时钟同源, 只差写盘的毫秒。
   const since = Date.now() - 1000;
@@ -241,7 +248,7 @@ const injectViaTmuxText = async (target: string, text: string, log: Logger, fres
 
   // 贴之前框里是什么: 空框、幽灵提示 (`Try "how do I log an error?"`)、甚至用户
   // 自己敲了一半的字 —— 一律作为基线, 免得去维护一张「哪些文案算空」的清单。
-  const pre = await readPaneInput(target);
+  const pre = await (preRead ?? readPaneInput(target));
   const preBox = pre.box;
   // 贴之前队列里已有几份同样开头的 (同一段文本上次排进去了 / 兄弟回执同开头): 只认新增的。
   const preQueued = queuedCopies(pre.cap, text);
@@ -279,7 +286,7 @@ const injectViaTmuxText = async (target: string, text: string, log: Logger, fres
       // A redraw can hide the baseline. Once the composer reappears, its
       // nonempty body also proves landing of a collapsed paste.
       if (landed(cap, box)) return true;
-      await sleep(POLL_MS);
+      await sleep(LANDED_POLL_MS);
     }
     return false;
   };
@@ -364,11 +371,13 @@ const injectViaTmuxText = async (target: string, text: string, log: Logger, fres
   // (bracketed-paste end 在内) 消化完, 紧跟的回车不会被并进粘贴。实测冷启动的
   // pane 上粘贴 40–210ms 即落定, 此前这里固定睡 1500ms。到上限仍没等到就照旧
   // 回车 (与原先睡满等价), 回车被吞由下面的证人 + 补回车兜底。
+  // 落定那一刻读到的框: 紧跟着的 pendingBox 判据复用它, 不再串行多抓一次 (见下)。
+  let settledRead: { box: InputBox; at: number } | undefined;
   const pasteSettled = async (maxMs: number, prev?: string, t0 = Date.now()): Promise<boolean> => {
     if (Date.now() - t0 >= maxMs) return false;
     const box = await readInputBox(target);
     const body = box.known && !boxIntact(box) ? box.body : undefined;
-    if (body !== undefined && body === prev) return true;
+    if (body !== undefined && body === prev) { settledRead = { box, at: Date.now() }; return true; }
     await sleep(SETTLE_POLL_MS);
     return pasteSettled(maxMs, body, t0);
   };
@@ -383,14 +392,18 @@ const injectViaTmuxText = async (target: string, text: string, log: Logger, fres
   const sendEnter = async (): Promise<{ ok: boolean; reason?: string; transport?: boolean }> => {
     // A picker can open after the pre-paste gate, especially during a delayed
     // render. Check again before every Enter; askq text entry keeps its bypass.
-    if (envOf("CORPS_MODAL_GUARD") !== "0" && !bypassModalGuard) {
-      const modal = await detectModalPicker(target);
-      if (modal.modal || !modal.screen.trim())
-        return { ok: false, reason: "native picker or unreadable pane before submission; refusing Enter" };
-    }
+    // modal 探测与「框还是贴上去那样」的核对互相独立、都只读, Enter 前这两次最后读取并行抓 (同一时刻的两张照片),
+    // 一次都不省略 —— 只是不再串行排队。
+    const wantModal = envOf("CORPS_MODAL_GUARD") !== "0" && !bypassModalGuard;
+    const [modal, landedBox] = await Promise.all([
+      wantModal ? detectModalPicker(target) : undefined,
+      landedBody !== undefined && !submitted() ? readInputBox(target) : undefined,
+    ]);
+    if (modal && (modal.modal || !modal.screen.trim()))
+      return { ok: false, reason: "native picker or unreadable pane before submission; refusing Enter" };
     if (submitted()) return { ok: true };
     if (landedBody !== undefined) {
-      const box = await readInputBox(target);
+      const box = landedBox ?? await readInputBox(target);
       if (!box.known || box.body !== landedBody)
         return { ok: false, reason: "composer changed after paste verification; refusing Enter" };
     }
@@ -418,7 +431,7 @@ const injectViaTmuxText = async (target: string, text: string, log: Logger, fres
     const t0 = Date.now();
     const budget = Math.max(timeoutMs, WITNESS_ONLY_MS + 500);
     while (Date.now() - t0 < budget) {
-      await sleep(POLL_MS);
+      await sleep(Date.now() - t0 < WITNESS_ONLY_MS ? WITNESS_POLL_MS : POLL_MS);
       if (submitted()) return true;
       if (Date.now() - t0 < WITNESS_ONLY_MS) continue;
       if (await queued()) return true;
@@ -450,7 +463,9 @@ const injectViaTmuxText = async (target: string, text: string, log: Logger, fres
 
   // 回车可能被冷启动中的 TUI 吞掉 (框里躺着没提交的提示)。框认得出来时判据可信,
   // 多补一次; 认不出来时维持原来的「只补一次」, 免得判据出错往真实对话里灌回车。
-  const pendingBox = await readInputBox(target);
+  // pasteSettled 刚在 <250ms 内连读到两次同样的框: 直接用, 不再串行多抓一次。这只决定重试次数 / 补回车的前提;
+  // 第一记 Enter 前 sendEnter 仍会重读并与 landedBody 核对, 框变了照旧拒绝回车。
+  const pendingBox = settledRead && Date.now() - settledRead.at < 250 ? settledRead.box : await readInputBox(target);
   const boxTrusted = boxVerify && pendingBox.known;
   // An event may retry Enter only while the very same landed composer remains.
   // Empty/unknown/changed boxes need transcript evidence, never another paste

@@ -385,8 +385,12 @@ export const createRoomHub = (p: HubPorts) => {
     let coldVerdict: string | undefined; // coldStart 的裁决 (gone 的原因之一)
     // 没有活 pane ≠ 忙: 那是冷会话 (reload 后没重挂 / pane 已死), 贴进去会把它重生。
     // 只有活着的 pane 才需要等它闲 (或按 interrupt 先 Esc)。
+    // live 与 idle 互相独立 (各自只读 pane / 注册表): 并行问, 热目标 (常态) 省一次串行 tmux 往返;
+    // 冷目标多问一次便宜的 idle, 结果照旧不用。
+    const idleP = p.idle(w.target);
+    idleP.catch(() => undefined); // 冷目标不会 await 它: 它的异常不能变成 unhandled rejection
     const live = p.live ? await p.live(w.target) : true;
-    if (live && !(await p.idle(w.target))) {
+    if (live && !(await idleP)) {
       // transcript 还在前进 = 长回合在调工具, 不是卡死: 起点随每次前进重置。
       const active = p.activeAt ? p.activeAt(w.target) : 0;
       const prev = busySince.get(uid);
