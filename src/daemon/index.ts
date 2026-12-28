@@ -209,7 +209,7 @@ import { waitForIdle } from "./wait-idle.js";
 import { loadUserNames } from "./user-names.js";
 import { createNameAsker } from "./user-name-ask.js";
 import { displayUser, humanNamesOf, lastHumanOf, normUserName } from "../shared/user-names.js";
-import { humanAliasNames, meDisplayMap, scrubNames, withDisplayNames } from "../shared/display-names.js";
+import { humanAliasNames, meDisplayMap, nickOf, scrubNames, withDisplayNames } from "../shared/display-names.js";
 import { applyOnboarding, bindSteward, GUIDE_DESC, guideCandidatesOf, renderClassCatalog, guideHandoffOps, guideOf, guideTargetOf, isGuideManifestation, judgeOnboarding, loadOnboardingStore, needsOnboarding, planOnboardBind, renderGuideOpening, renderGuideRetry, renderOnboardingDone, rewriteStewardBindings, setChannelName, type OnboardingBound } from "./onboarding.js";
 import { reminderToken, startPlanReminders, type PlanReminderCandidate } from "./plan-reminders.js";
 
@@ -4185,10 +4185,10 @@ const main = async (): Promise<void> => {
       // 显示名层: me 分身的注册名是 id 拼的 (me-feishu-ou_…), rolepage 里一律显示 me-<昵称>; 注册名 / 寻址不动。
       const shownMe = meDisplayMap(known, userNames.table());
       const shown = (target: string, real: string): string => shownMe.get(target) ?? real;
-      const nameAliases = Object.fromEntries([...shownMe].flatMap(([t, disp]) => (byTargetName(t) ? [[byTargetName(t)!, disp] as const] : [])));
-      const nameScrub = scrubNames(nameAliases);
       const byTarget = new Map(known.map((w) => [w.target, w] as const));
       const byTargetName = (t: string): string | undefined => byTarget.get(t)?.name || undefined;
+      const nameAliases = Object.fromEntries([...shownMe].flatMap(([t, disp]) => (byTargetName(t) ? [[byTargetName(t)!, disp] as const] : [])));
+      const nameScrub = scrubNames(nameAliases);
       const seen = new Set(peers.map((p) => p.target));
       // 「卡在审批」以 daemon 手里的 pending 为准 —— 审批长轮询期间 pane 照样在转圈,
       // 拿 busy 去推会把它当成「执行中」。归属走 approval 认卡的同一口径 (getMirrorTarget):
@@ -4309,6 +4309,7 @@ const main = async (): Promise<void> => {
         // room 账本快照 + 名字表: rolepage 关系图 / room 视图的唯一来源 (room-ui)。
         // 坏账本跳过并留日志 —— 一个坏文件不该让整张图消失。
         rooms: roomFacts(roomStore, withDisplayNames(known, userNames.table()), {
+          humanName: (id) => nickOf(userNames.table(), id) || id,   // 成员名单里的人也走昵称 (含旧版有损 id 写法); 没昵称仍是 id, 前端再遮成「用户 xxxx」
           chatName: (base) => { const tr = parseTopicRoomId(base); return tr ? topicRoomLabel(tr, channelNameOf(cfg, tr.channel)) : channelNameOfBase(cfg, base) || chatNameOf(cfg, base); },
           channelOf: channelRefWithHost,
           onBroken: (room, err) => log.warn({ mod: "room", room, err: errText(err) }, "room-facts: 坏账本跳过"),
