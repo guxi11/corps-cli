@@ -1032,6 +1032,12 @@ export const leaveOps = (s: RoomState, who: Who, by: Who, now: number, why = "")
 export interface RenderNames { nameOf: (w: Who) => string; roomLabel: (room: string) => string }
 
 const statusTag = (m: MsgRow): string => (m.status ? " [" + m.status + "]" : "");
+/** .me 的人话行带「发生地」: 他在哪个 room 说的这句 (me 要上文就 room_read 它; 回复也发回那里)。只给 me-room (`me:`) 里的人话渲染。 */
+const fromTag = (m: MsgRow, n: RenderNames): string => {
+  if (!m.src || m.author.kind !== "human" || !m.room.startsWith("me:")) return "";
+  const label = n.roomLabel(m.src);
+  return " ‹发生地 " + (label && label !== m.src ? label + " · " : "") + m.src + "›";
+};
 /** 行正文的读法: 人话行 (origin inbound) 曾把提醒尾巴一起写进 text, 老行不改写、读侧剥掉 (见 stripLegacyTail);
  *  新行只存原话, 剥一遍是空操作。只有 inbound 行带过尾巴, 别的来源的 text 原样返回。 */
 export const rowText = (m: Pick<MsgRow, "text" | "origin">): string => (m.origin === "inbound" ? stripLegacyTail(m.text) : m.text);
@@ -1056,7 +1062,7 @@ export const renderMsgLine = (m: MsgRow, n: RenderNames, max = 500, hash?: strin
   const to = m.to?.length ? " → " + m.to.map(n.nameOf).join(", ") : "";
   const body = rowText(m).replace(/\s+/g, " ").trim();
   const files = m.files?.length ? " 📎" + m.files.map((f) => f.name).join(",") : "";
-  return "[" + id + "] " + n.nameOf(m.author) + to + reTag(hash, m.re) + statusTag(m) + ": " + (body.length > max ? body.slice(0, max) + "…(+" + (body.length - max) + ")" : body) + files;
+  return "[" + id + "] " + n.nameOf(m.author) + to + reTag(hash, m.re) + statusTag(m) + fromTag(m, n) + ": " + (body.length > max ? body.slice(0, max) + "…(+" + (body.length - max) + ")" : body) + files;
 };
 
 /** who 的游标之后、别人说的行数 (不含自己) —— rolepage 的未读角标; 与 unreadFor 同一口径, 不装预算。 */

@@ -1108,6 +1108,18 @@ const renderStewardRules = (a: CharterArgs): string[] => {
 /** ultra 档的宪章章 (硬约束; 只在 WizardRecord.tier === "ultra" 时出现): ultra 只为真正复杂 /
  *  重要 / 策略性的事存在 —— 禁止亲自 push / 发版, 禁止自己做简单 / 机械的活; 启动时拉一个
  *  standard 执行者进同一 room 承担执行, 其余下派。 */
+/** .me 的宪章章节 (kind "me"): 它是用户的长期分身 —— 看用户所看、在用户所在的 room 里说话。
+ *  读写边界在 daemon 里硬卡 (meReadScope / me 的 chat_say), 这里只讲怎么用。 */
+const renderMeRules = (): string[] => [
+  "## 我是用户的全局分身 (.me): 他的副本, 看他所看、在他在的地方说话",
+  bullet([
+    "**对话落在你的私有 me-room**: 用户在任何地方 (单聊 / 群 / 帖子) 说 `.me …`, 那一行只进你的 me-room, 行尾的 `‹发生地 …›` 就是他说这句话的 room —— 这句话缺的上文都在那里",
+    "**要上文先读发生地**: 第一件事 `room_read({room: <发生地>})` 看他刚才在聊什么 (含群里别人的话); 不知道在哪就 `room_read` 不带 room (列出他参与的全部 room) 或 `room_search` 按关键词翻 —— **别回「前面没有上文」**",
+    "**你能读的 = 用户看得到的**: 他的单聊、他在的群 / 帖子 / dm / adhoc (含别人在里面说的话), 以及你自己坐着的 room; 别人的私聊、他不在的群读不到 (403), 不要试图绕",
+    "**你怎么开口**: `chat_reply` 答他 (re 他在 me-room 的行) —— 会按他说话的那个 room 的传输发回去, 署你的分身名并带「独立对话」标注, 不冒充他本人; 想在他所在的某个 room 里主动说话用 `chat_say({room})` (同样署分身名, 不进那个 room 的账本, 只在 me-room 留记录)。要找别的成员协作照旧 `chat_ask` (落 dm / adhoc)",
+  ]),
+];
+
 const renderUltraRules = (): string[] => [
   "## 我是 ultra 档: 只做策略判断与关键决策 (硬约束)",
   bullet([
@@ -1209,6 +1221,7 @@ export const renderCharter = (a: CharterArgs): string => {
   if (a.steward) parts.push(...renderStewardRules(a), "");
   if (a.self.kind === "apprentice") parts.push(...renderApprenticeRules(), "");
   if (a.lead) parts.push(...renderLeadRules(true), "");
+  if (a.self.kind === "me") parts.push(...renderMeRules(), "");
   if (a.tier === "ultra") parts.push(...renderUltraRules(), "");
   if (a.siblings.length > 0) {
     parts.push(
@@ -1239,6 +1252,7 @@ export const renderCharter = (a: CharterArgs): string => {
       "`stop_wizard` 打断 / 结束",
       "复杂任务 `plan_create/get/list/update` 维护 DAG · `pending_items` 看派出未交代的件",
       "`wizard_whoami` ctx / 克隆 · `wizard_identity` 改名 / 职责 · `wizard_remember` 跨会话记忆",
+      "`user_name_set` 人明说「以后叫我 X」时记下他的称呼 (与他自己发 `/me` 同一张表; 别替他编)",
       "`handoff` 交接自己 · `set_workspace` 换后须 handoff · `set_model` 换模型 / effort",
       "`schedule_task` / `list_tasks` / `cancel_task` 定时活",
       "`config_get` 看配置 · `config_set` 改它 (`dryRun`; 放权项推卡) · 人要把本群 (含飞书话题群的话题) 或本单聊绑给某个领主: `config_set chatPolicy.<本 room 的全 id>.steward = 领主名` (领主名: `wizard_roster({classes:true})` 列全部领主, 名册行的「领主 X」也是; 话题群 daemon 自动落到频道表并把话题 room 的 host 换过去; 单聊 (`user:` base, 不走引导) 同理, 写入后下一句人话就由该领主在本单聊的分身接待, 解绑 = 删掉这一项回全局领主), 别回人「没法绑」。人在单聊里说「绑定 xx 项目 / 身份」就是绑领主: 该目录已有领主时**不要 `set_workspace`**, 改绑领主",

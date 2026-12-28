@@ -13,7 +13,9 @@ import type { ReplyHandle } from "../shared/transport.js";
 import { errMsg } from "../shared/std.js";
 
 export interface FrameBubble { frame: Record<string, unknown>; expires: number }
-export interface HandleBubble { handle: ReplyHandle; room: string; row: string; expires: number }
+/** `room` = 卡所在的传输 room (盖卡 / 撤回按它找传输地址); `ledger` = 这行人话落账的 room, 与 `room` 不同才写 ——
+ *  .me 的人话落在私有 me-room (没有传输地址), 卡却开在发生地, 账 (rowOpen) 要查 me-room、盖卡要走发生地。 */
+export interface HandleBubble { handle: ReplyHandle; room: string; row: string; expires: number; ledger?: string }
 export type Bubble = FrameBubble | HandleBubble;
 
 export const isHandleBubble = (b: Bubble): b is HandleBubble => "handle" in b;
@@ -31,7 +33,7 @@ export const dueHandles = (
   Object.entries(rows).flatMap(([msgid, b]): Array<{ msgid: string; why: "expired" | "settled" }> => {
     if (!isHandleBubble(b) || busy.has(msgid)) return [];
     if (b.expires <= now) return [{ msgid, why: "expired" as const }];
-    return rowOpen(b.room, b.row) === false ? [{ msgid, why: "settled" as const }] : [];
+    return rowOpen(b.ledger ?? b.room, b.row) === false ? [{ msgid, why: "settled" as const }] : [];
   });
 
 /** 这行人话的账还挂着吗 (纯; undefined = 账本里没有这行, 不动)。
@@ -101,13 +103,13 @@ export const createBubbleTable = (d: BubbleTableDeps) => {
   };
 
   /** 传输: 开卡并按人话行记表。不等: 句柄落表前来的 cover 会等它 (opening)。开不成只记日志 —— 答复照常走普通发送。 */
-  const hang = (msgid: string, room: string, row: string, handle: ReplyHandle, md: string, expires: number): void => {
+  const hang = (msgid: string, room: string, row: string, handle: ReplyHandle, md: string, expires: number, ledger?: string): void => {
     if (!msgid?.trim()) return;
     const p = (async () => {
       try {
         const h = await d.openCard(handle, md);
         if (!h) { d.log?.warn({ room, msgid, row }, "bubble: 占位卡没开成 (传输拒了), 答复走普通发送"); return; }
-        d.store.set(msgid, { handle: h, room, row, expires });
+        d.store.set(msgid, { handle: h, room, row, expires, ...(ledger && ledger !== room ? { ledger } : {}) });
         d.log?.info({ room, msgid, row }, "bubble: 占位卡已开");
       } catch (e) {
         d.log?.warn({ room, msgid, row, err: errMsg(e) }, "bubble: 占位卡开卡失败, 答复走普通发送");

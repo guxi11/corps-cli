@@ -12,6 +12,11 @@
 // 全套照常; 出站不因此走群镜像, roomMirror 的 me 分支接管 (本文件 meRowMirror)。
 // 审批卡无需改动: me 会话 target `user:<uid>#me` 在 approval targetChatId
 // 剥 #tag 后就是用户 DM chatid。
+//
+// 2026-12 重定位 (人: 「.me 是自己的长期分身, user 的副本, 看 user 所看, 在 user 所在的 room 说话」):
+//   ① 读 = 该用户参与的全部 room (meScopeOf, 含群里别人的话), 超出 user 自己能看到的范围一律不给;
+//   ② 说 = 按发生地的传输出站 (行上 src 就是发生地 room id, 所有平台都记), 不再往 me: 的假地址发;
+//   ③ 用户 id 无损进 room / target (meUser 可逆编码, 不再被 normalizeTag 截成 32 字符)。
 import { dirname } from "node:path";
 import { DAEMON, whoKey, type Draft, type FileRef, type MsgRow, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
 import { allNames, keyOf, normalizeTag } from "../shared/session-label.js";
@@ -23,11 +28,42 @@ export const ME_TAG = "me";
 /** me 回复的末尾固定标注: 让人一眼看出这是独立在外的 .me 对话、不进本群记录。 */
 export const ME_MARK = "独立对话 · 不入本群记录";
 
-/** userid 归一到 id 字符集 (WeCom userid 本就 [A-Za-z0-9_-], 实际恒等)。 */
-const meUser = (userid: string): string => normalizeTag(userid);
+/** 用户 id 进 room id / target key 的写法, **无损可逆**: 本就干净的 id (WeCom userid 一类, ≤32 位的字母数字 _-) 原样;
+ *  其余 (飞书 `feishu:ou_…` 带冒号、超长的) 编成 `~` + base64url —— `~` 不在干净字符集里, 所以两种写法不会撞。
+ *  旧版一律 normalizeTag (冒号换横线并截 32), 飞书用户的 id 因此丢信息, 出站拿它当 chatid 发企微 → 93006。 */
+const CLEAN_USER = /^[\p{L}\p{N}_-]{1,32}$/u;
+export const meUser = (userid: string): string => {
+  const id = userid.trim();
+  return CLEAN_USER.test(id) ? id : "~" + Buffer.from(id, "utf8").toString("base64url");
+};
+/** meUser 的逆: 还原真实用户 id (认不出的编码原样返回)。 */
+export const unmeUser = (enc: string): string => enc.startsWith("~") ? Buffer.from(enc.slice(1), "base64url").toString("utf8") : enc;
 export const meRoomId = (userid: string): string => "me:" + meUser(userid);
 export const isMeRoom = (room: string): boolean => room.startsWith("me:");
-export const meUserOf = (room: string): string => meUser(room.slice(3));
+/** me-room 的用户 (真实 id, 与入站人话行的 author.id 同一写法)。 */
+export const meUserOf = (room: string): string => unmeUser(room.slice(3));
+/** me 会话 target (`user:<编码>#me`) 的用户; 不是 me 的 target → undefined。 */
+export const meUserOfTarget = (target: string): string | undefined => {
+  const m = /^user:([^#]+)#me$/.exec(target);
+  return m ? unmeUser(m[1]!) : undefined;
+};
+/** 用户的私聊 room (出站兜底: 认不出发生地时回这里): 企微 `user:<id>`; 带传输命名空间的人 id (`feishu:ou_x` / `wecom@b:x` / `slack:U…`) → `<ns>:user:<id>`。 */
+export const dmRoomOfUser = (userid: string): string => {
+  const id = userid.trim();
+  const i = id.indexOf(":");
+  return i > 0 ? id.slice(0, i) + ":user:" + id.slice(i + 1) : "user:" + id;
+};
+
+/** 这个 room 是不是该用户「看得到」的: 他在座 (人成员) / 他在里面说过话 / 它就是他的单聊。
+ *  .me 的读权限边界就是它 —— 超出这条线 (别人的私聊、别的群) 一律不给。纯函数。 */
+export const userInRoom = (s: Pick<RoomState, "id" | "members" | "msgs">, user: string): boolean =>
+  s.members.has(whoKey({ kind: "human", id: user }))
+  || s.id === dmRoomOfUser(user)
+  || s.msgs.some((m) => m.author.kind === "human" && m.author.id === user);
+
+/** .me 能读的 room = 该用户看得到的 (userInRoom) + me 自己坐着的 (它与同伴的 dm / adhoc, 自己的 me-room)。 */
+export const meScopeOf = <S extends Pick<RoomState, "id" | "members" | "msgs">>(states: Iterable<S>, user: string, me: Who): S[] =>
+  [...states].filter((s) => s.members.has(whoKey(me)) || userInRoom(s, user));
 /** me 的会话 target: 用户私聊 base 上的 "me" 槽 —— 审批卡/出站剥 #tag 后即用户 DM。 */
 export const meTargetOf = (userid: string): string => keyOf("user:" + meUser(userid), ME_TAG);
 
@@ -55,10 +91,10 @@ export const ensureMeWizard = (store: WizardStore | undefined, userid: string, w
     parent: undefined,
     lead: undefined,
     leadOf: undefined,
-    description: "用户的个人克隆 (.me): 用户在任何地方说 .me 都路由到这里, 对话只进私有 me-room, 不进任何群账本; 回复发回用户说话的地方。它是普通成员 —— 不进已有 room, 找 host / 其他成员用 chat_ask 开 dm。向用户交代用 chat_reply (re 用户在 me-room 的行)。",
+    description: "用户的长期分身 (.me, user 的副本): 用户在任何地方说 .me 都路由到这里, 对话只进私有 me-room (每句人话带「发生地」= 他说话的 room); 它能看用户看得到的全部 room (room_read 给 room / room_search), 回复按发生地的传输发回去、署分身名。不进已有 room, 找 host / 其他成员用 chat_ask 开 dm。向用户交代用 chat_reply (re 用户在 me-room 的行)。",
     ...(workspace ? { workspace } : {}),
   });
-  store.claim(target, normalizeTag("me-" + meUser(userid)) || "me-proxy");
+  store.claim(target, normalizeTag("me-" + userid.trim()) || "me-proxy");
   return target;
 };
 
@@ -76,7 +112,7 @@ export const ensureMeRoom = (d: MeRoomDeps, userid: string): string => {
   const room = meRoomId(userid);
   const s = d.state(room);
   const me: Who | undefined = (uid => uid ? { kind: "wizard", id: uid } : undefined)(d.meUid());
-  const human: Who = { kind: "human", id: meUser(userid) };
+  const human: Who = { kind: "human", id: userid.trim() };
   if (s && (!me || s.members.has(whoKey(me))) && s.members.has(whoKey(human))) return room;
   const at = d.now?.() ?? Date.now();
   let ord = s?.nextOrd ?? 1;
@@ -117,7 +153,7 @@ export const meChannelSay = (
   if (!uid) return undefined;
   const room = ensureMeRoom({ state: d.state, write: d.write, meUid: () => uid }, e.author);
   const v = d.append(room, {
-    author: { kind: "human", id: meUser(e.author) }, kind: "say", text: e.text, origin: "inbound",
+    author: { kind: "human", id: e.author.trim() }, kind: "say", text: e.text, origin: "inbound",
     ...(e.src ? { src: e.src } : {}), ...(e.post ? { post: e.post } : {}),
     ...(e.files?.length ? { files: [...e.files] } : {}),
   });
@@ -131,7 +167,7 @@ export interface MeMirrorDeps {
   /** 覆盖发生地的占位气泡 (用户 .me 行的 frame)。 */
   coverBubble: (msgid: string, md: string) => Promise<boolean>;
   sendMedia: (principal: string, f: { path: string; kind: "image" | "file" | "voice" | "video"; name: string; description?: string }) => Promise<{ ok: boolean; reason?: string }>;
-  /** 兜底私发 (markdown)。 */
+  /** 发到一个 room / 私聊 (markdown; 发生地或兜底的用户单聊, 由传输自己选路)。 */
   notify: (principal: string, md: string) => void;
   /** me-room 账本里按 id 取行 —— 用来找被答复的那句人话, 看它有没有 src (发生地)。 */
   rowById?: (room: string, id: string) => MsgRow | undefined;
@@ -141,10 +177,9 @@ export interface MeMirrorDeps {
 }
 
 /** me-room 出站 (roomMirror 的 me 分支): 占位气泡覆盖 > 人话发生在频道/帖子就评论回原帖
- *  (被拒回退新帖) > 文件走用户私聊 > 正文兜底私发。正文末尾带 ME_MARK 标注。
- *  空正文无文件不出站 (与 mirrors() 同口径)。 */
+ *  (被拒回退新帖) > 发回人话的**发生地** (行上 src, 群 / 单聊 / 飞书话题各走各的传输) > 认不出发生地才回用户单聊。
+ *  正文末尾带 ME_MARK 标注。空正文无文件不出站 (与 mirrors() 同口径)。 */
 export const meRowMirror = async (row: MsgRow, cover: MsgRow | undefined, d: MeMirrorDeps): Promise<boolean> => {
-  const user = "user:" + meUserOf(row.room);
   const authorTarget = row.author.kind === "wizard" ? d.authorTargetOf(row.author.id) : undefined;
   const text = row.text.trim();
   const files = row.files ?? [];
@@ -156,11 +191,13 @@ export const meRowMirror = async (row: MsgRow, cover: MsgRow | undefined, d: MeM
   // 不再发私聊 (人 2026-11-24 拍板「评论回原帖」)。私聊只留给认不出发生地的情形。
   const said = (row.re ?? []).map((id) => d.rowById?.(row.room, id)).find((r) => r?.author.kind === "human" && r.src);
   if (said && d.replyToSource && await d.replyToSource(row, said, md)) return true;
+  // 发生地 (所有平台都记在人话行 src 上); 认不出才回用户自己的单聊 —— 绝不拿 me: 的编码当 chatid。
+  const dest = said?.src || dmRoomOfUser(meUserOf(row.room));
   for (const f of files) {
-    const r = await d.sendMedia(user, { path: f.path, kind: f.kind, name: f.name, ...(text ? { description: row.text } : {}) });
+    const r = await d.sendMedia(dest, { path: f.path, kind: f.kind, name: f.name, ...(text ? { description: row.text } : {}) });
     if (!r.ok) return false;
   }
   if (!text) return true;
-  d.notify(user, md);
+  d.notify(dest, md);
   return true;
 };

@@ -99,7 +99,7 @@ import { selectTidy, tidyLeaveOps } from "./room-tidy.js";
 import { createRoomHub, type RoomHub } from "./room-hub.js";
 import { createExternal, type ExternalGateway } from "./external.js";
 import { extLabel, extNameOf, extReceptionTagOf, extReceptionTargetOf, receptionDenial } from "../shared/external.js";
-import { ensureMeRoom, isMeRoom, meChannelSay, meRoomId, meRowMirror, meUserOf, meWorkspaceOf } from "./me-room.js";
+import { dmRoomOfUser, ensureMeRoom, isMeRoom, meChannelSay, meRoomId, meRowMirror, meScopeOf, meUserOf, meUserOfTarget, meWorkspaceOf, ME_MARK, userInRoom } from "./me-room.js";
 import { autoAdhocTarget } from "./room-auto-adhoc.js";
 import { checkRoomTarget, seatThenAppend, type SeatResult } from "./room-spawn.js";
 import {
@@ -478,7 +478,7 @@ const main = async (): Promise<void> => {
   let roomIdsOf: (() => string[]) | undefined;
   let rememberBubble: ((msgid: string, frame: unknown, expires: number) => void) | undefined;
   /** 落行后给人话挂一张持句柄的占位卡 (room 块里回填; 见 heldWindowOf)。 */
-  let hangBubble: ((a: { msgid: string; room: string; row: string; handle: ReplyHandle; principal: string; expires: number }) => void) | undefined;
+  let hangBubble: ((a: { msgid: string; room: string; row: string; handle: ReplyHandle; principal: string; expires: number; ledger?: string }) => void) | undefined;
   let ensureRoom: ((room: string, routed: string) => string) | undefined;
   /** mirror 轮终回调 (bridge 创建早于 room 块, 这里先挂口)。 */
   let roomTurnEnd: (target: string) => void = () => undefined;
@@ -556,6 +556,9 @@ const main = async (): Promise<void> => {
     // 领主接待轮 (routed 就是 host) 不点名 → duty 按 §2 落 host。
     let to: Who[] | undefined;
     if (routed?.uid && roomStateOf) {
+    // .me 的「发生地」: 他说这句话的 room (所有平台都记在行的 src 上 —— 唤醒头带出, me 要上文先 room_read 它; 出站也按它选路)。
+    // 频道 / 帖子自带的 a.src 优先; 占位卡开在发生地, 账 (rowOpen) 仍查 me-room (bubble-table 的 ledger)。
+    const meSrc = meRoom ? (a.src ?? baseOfKey(a.channel!)) : undefined;
       const w: Who = { kind: "wizard", id: routed.uid };
       let st = roomStateOf(room);
       // 人没点名且 room 已有 live host: 这句交给 host (wake 规则), 不把不在 room 的 routed (退群的接待人) 拉回来。
@@ -604,7 +607,7 @@ const main = async (): Promise<void> => {
       ...(placeholder ? { bubble: { stream: streamId, expires: cardExpires } } : {}), ...(re.length ? { re } : {}),
       ...(a.images?.length ? { files: a.images.map((p) => ({ path: p, kind: kindOf(p), name: basename(p) })) } : {}),
       ...(to?.length ? { to } : {}), ...(a.mentionBot ? { mention: "bot" as const } : {}),
-      ...(a.src ? { src: a.src } : {}), ...(a.post ? { post: a.post } : {}) });
+      ...(meSrc ? { src: meSrc } : a.src ? { src: a.src } : {}), ...(a.post ? { post: a.post } : {}) });
     if (!v || !v.ok) {
       // 被拒不回退旧路径 (wiring C): 按 verdict 原因回一行系统提示 —— 人话不能丢, 也不能绕过账本。
       const reason = v ? v.reason : "room 接线还没就绪 (启动竞态), 稍后再发一句";
@@ -619,7 +622,7 @@ const main = async (): Promise<void> => {
     // 话题 room 里接待人可能是已退群的分身, 而 bareDefersToHost 已把这句交给 host。
     const replier = replierTargetOf({ to, host: (() => { const s = roomStateOf?.(room); return s ? roomHost(s) : undefined; })(),
       targetOf: (uid) => wizardStore()?.byUid(uid)?.target, fallback: a.principal });
-    if (heldMs !== undefined && a.handle && !v.duplicate) hangBubble?.({ msgid: streamId, room, row: v.row.id, handle: a.handle, principal: replier, expires: cardExpires });
+    if (heldMs !== undefined && a.handle && !v.duplicate) hangBubble?.({ msgid: streamId, room: meSrc ?? room, row: v.row.id, handle: a.handle, principal: replier, expires: cardExpires, ...(meSrc ? { ledger: room } : {}) });
     if (fromChannel) noteNativeRow({ room, author: author.id, text: baseText, msgid: streamId });
     // 冷目标 (会话还没起): pump 贴不进没有绑定的 pane, 先起一个; pump 30s 重 kick 会接上。
     postNameTrigger?.(room);
@@ -1293,13 +1296,15 @@ const main = async (): Promise<void> => {
       if (fromRef && !from) { json(res, 400, { ok: false, reason: "认不出这个地址: " + fromRef }); return; }
       const room = chatRef ? roomResolve(chatRef).room : undefined;
       if (chatRef && !room) { json(res, 404, { ok: false, reason: `认不出聊天 '${chatRef}' (wizard_roster 每行有 home 聊天名)` }); return; }
-      const states = (room ? [roomState(room)!] : roomStore.ids().map((id) => roomState(id)!).filter((s) => s?.members.has(whoKey(me)))).filter(Boolean);
+      const readScope = meReadScope(self, me);
+      const states = (room ? [roomState(room)!] : roomStore.ids().map((id) => roomState(id)!).filter((s) => s && (readScope ? readScope(s) : s.members.has(whoKey(me))))).filter(Boolean);
       if (room && !states.length) { json(res, 404, { ok: false, reason: "没有这个 room 的账本: " + room }); return; }
       const names = { nameOf: roomNameOf, roomLabel };
       const view = renderRoomRead(states, me, {
         ...(room ? { room } : {}),
         ...(from ? { from: fromRef } : {}),
         ...(since !== undefined ? { since } : {}),
+      if (room && readScope && !readScope(states[0]!)) { json(res, 403, { ok: false, reason: ".me 只能读你的用户参与的 room; " + roomLabel(room) + " 不在其中" }); return; }
         ...(until !== undefined ? { until } : {}),
         ...(b.limit !== undefined ? { limit: Number(b.limit) } : {}),
         ...(b.per !== undefined ? { per: Number(b.per) } : {}),
@@ -1629,7 +1634,7 @@ const main = async (): Promise<void> => {
       // host 起的名字是显式别名, 优先于聊天名与成员拼名 (对 dm 也生效; 只影响显示, 寻址仍只认 id)。
       const s = roomState(room);
       if (s?.title) return s.title;
-      if (isMeRoom(room)) return (chatNameOf(cfg, "user:" + meUserOf(room)) || meUserOf(room)) + " 的 me";
+      if (isMeRoom(room)) return (chatNameOf(cfg, dmRoomOfUser(meUserOf(room))) || meUserOf(room)) + " 的 me";
       if (room.startsWith("dm:")) {
         const pair = dmPeers(room);
         if (!pair) return room;
@@ -2088,6 +2093,14 @@ const main = async (): Promise<void> => {
       json(res, 400, { ok: false, reason: "cannot resolve caller session" });
       return true;
     };
+    /** .me 的读权限边界 (「user 的副本, 看 user 所看」): 调用者是 me → 只许读该用户参与的 room (他的单聊 / 群 / 帖子 / 说过话的地方, 含别人在里面说的话)
+     *  + me 自己坐着的 (它的 dm / adhoc / me-room); 别人的私聊、别的群一律不给。非 me 调用者返回 undefined = 照旧口径 (不在这里设限)。
+     *  认不出用户 (旧版截断过的 me target) → 只剩 me 自己坐着的, 宁窄勿宽。 */
+    const meReadScope = (self: string, me: Who): ((s: RoomState) => boolean) | undefined => {
+      if (wizards.get(self)?.kind !== "me") return undefined;
+      const user = meUserOfTarget(self);
+      return (s) => (user ? meScopeOf([s], user, me).length > 0 : s.members.has(whoKey(me)));
+    };
     /** 引导化身的发言只许落在本群 room (白名单里的 chat_say / chat_reply)。 */
     const guideOutsideRoom = (res: import("node:http").ServerResponse, self: string, room: string): boolean => {
       // 引导化身 chat:<topic_id>#guide 的「本群」= 该频道的 topic room (2026-11-27: 频道没有 room)。
@@ -2185,6 +2198,20 @@ const main = async (): Promise<void> => {
       if (guideOutsideRoom(res, self, target.room)) return;
       if (refuseReception(res, "POST /room/say", self, { rooms: [target.room] })) return;
       roomReply(res, hub.append(target.room, { author: me, kind: "say", text, origin: "tool",
+      // .me 作为 user 的副本在 user 所在的 room 里开口 (它不是那里的成员, 也不进那里的账本): 直接按那个 room 的传输发出, 署分身名 + 标注;
+      // 发过什么在 me-room 留一行记录。只认「该用户参与的、传输能直发的」room, 别的照旧走成员门 (403)。
+      const meUser = wizards.get(self)?.kind === "me" ? meUserOfTarget(self) : undefined;
+      if (meUser && (b.room ?? "").trim() && !to?.who?.length) {
+        const rr = roomResolve(b.room);
+        const st = rr.room ? roomState(rr.room) : undefined;
+        if (rr.room && st && !isMeRoom(rr.room) && !st.members.has(whoKey(me)) && userInRoom(st, meUser) && registry.of(rr.room)?.addrOf(rr.room)) {
+          const sent = await sendChatText(rr.room, roomBubble(self, text + "\n\n" + ME_MARK));
+          if (!sent) { json(res, 502, { ok: false, reason: "发不出去: " + roomLabel(rr.room) + " 的传输拒了 (见 daemon 日志 chat notify failed)" }); return; }
+          hub.append(meRoomId(meUser), { author: me, kind: "say", text: "→ " + roomLabel(rr.room) + ": " + text, origin: "tool" }, {}, { noMirror: true });
+          json(res, 200, { ok: true, room: rr.room, spoken: true, note: "已作为你用户的分身发到 " + roomLabel(rr.room) + " (不进那个 room 的账本, me-room 留了记录)" });
+          return;
+        }
+      }
         ...(to?.who?.length ? { to: to.who } : {}), ...(b.interrupt ? { interrupt: true } : {}) }));
     });
     http.register("POST /room/ask", async (req, res) => {
@@ -2644,13 +2671,15 @@ const main = async (): Promise<void> => {
         json(res, 400, { ok: false, reason: "时间认不出 —— 写 2h / 30m / 3d、14:30 (今天)、09-30 14:30 或 ISO 时间" });
         return;
       }
-      const states = (r.room ? [roomState(r.room)!] : roomStore.ids().map((id) => roomState(id)!).filter((s) => s?.members.has(whoKey(me)))).filter(Boolean);
+      const scope = meReadScope(self, me);
+      const states = (r.room ? [roomState(r.room)!] : roomStore.ids().map((id) => roomState(id)!).filter((s) => s && (scope ? scope(s) : s.members.has(whoKey(me))))).filter(Boolean);
       if (r.room && !states.length) { json(res, 404, { ok: false, reason: "没有这个 room 的账本: " + r.room }); return; }
       const view = renderRoomRead(states, me, {
         ...(r.room ? { room: r.room } : {}),
         ...((b.from ?? "").toString().trim() ? { from: (b.from ?? "").toString().trim() } : {}),
         ...(since !== undefined ? { since } : {}),
         ...(until !== undefined ? { until } : {}),
+      if (r.room && scope && !scope(states[0]!)) { json(res, 403, { ok: false, reason: ".me 只能读你的用户参与的 room (他的单聊 / 群 / 帖子); " + roomLabel(r.room) + " 不在其中" }); return; }
         ...(b.limit !== undefined ? { limit: Number(b.limit) } : {}),
         ...(b.per !== undefined ? { per: Number(b.per) } : {}),
         ...(b.all === true ? { all: true } : {}),
@@ -2672,8 +2701,11 @@ const main = async (): Promise<void> => {
         v === undefined || v === "" ? undefined : typeof v === "number" ? v : parseWhen(v, now) ?? null;
       const since = when(b.since), until = when(b.until);
       if (since === null || until === null) { json(res, 400, { ok: false, reason: "时间认不出 —— 写 2h / 30m / 3d、14:30 (今天)、09-30 14:30 或 ISO 时间" }); return; }
-      const states = (r.room ? [roomState(r.room)] : roomStore.ids().map((id) => roomState(id))).filter((s): s is RoomState => !!s);
-      if (r.room && !states.length) { json(res, 404, { ok: false, reason: "没有这个 room 的账本: " + r.room }); return; }
+      const scope = (() => { const w = roomSelfOf(self); return w ? meReadScope(self, w) : undefined; })();
+      const all = (r.room ? [roomState(r.room)] : roomStore.ids().map((id) => roomState(id))).filter((s): s is RoomState => !!s);
+      if (r.room && !all.length) { json(res, 404, { ok: false, reason: "没有这个 room 的账本: " + r.room }); return; }
+      if (r.room && scope && !scope(all[0]!)) { json(res, 403, { ok: false, reason: ".me 只能搜你的用户参与的 room; " + roomLabel(r.room) + " 不在其中" }); return; }
+      const states = scope ? all.filter(scope) : all;
       const names = { nameOf: roomNameOf, roomLabel };
       const author = b.name ? whoRef(states, b.name, names) : undefined;
       if (b.name && !author) { json(res, 400, { ok: false, reason: "认不出这个作者: " + b.name }); return; }
@@ -3705,7 +3737,7 @@ const main = async (): Promise<void> => {
     roomStateOf = roomState;
     roomIdsOf = roomStore.ids;
     rememberBubble = rememberBubbleFrame;
-    hangBubble = (a) => bubbles.hang(a.msgid, a.room, a.row, a.handle, withTagHeader(a.principal, "⏳ 处理中…"), a.expires);
+    hangBubble = (a) => bubbles.hang(a.msgid, a.room, a.row, a.handle, withTagHeader(a.principal, "⏳ 处理中…"), a.expires, a.ledger);
     ensureRoom = ensureBoundRoom;
 
     // 领主 / 分身 (人 2026-11-18): 领主身份 → 一条领主 + 一串有序号的分身 (名字 <领主名>-N)。
