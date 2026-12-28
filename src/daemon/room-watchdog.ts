@@ -24,6 +24,7 @@
 //     把持有者全算 stale。
 //   · 日志形状 (O4): 每次扫描至多一行汇总 (全零降 debug), 不逐 wizard 刷屏; 重建试满上限
 //     保留一行 warn (罕见且是状态变化)。
+import { isHeadlessPane } from "../shared/headless.js";
 import type { Logger } from "pino";
 import { holderOf, openDuties, type RoomState } from "../shared/room.js";
 
@@ -36,8 +37,10 @@ export const parsePaneIds = (stdout: string): string[] =>
 /** 看门狗认的「该有的 pane」: 只有此刻有活 attach 的 target 才算 —— idle-reap / sleepPane 收掉 pane 后
  *  store 里还留着旧 pane id (绑定与身份要保留), 把它当「意外消失」会每轮回头重建、刷系统提醒;
  *  无 attach = 睡着的冷 wizard, 重生归 hub 的 paste。 */
+// 无头进程不在 tmux 里: list-panes 永远看不见它, 交给看门狗会被两轮确认成「意外消失」、撤掉它的 duty。
+// 它退出了也和睡着的 pane 一样 (绑定还在, 下次唤醒 --resume 重生), 所以按冷处理。
 export const watchedPaneOf = (attached: boolean, paneId: string | undefined): string | undefined =>
-  attached && paneId ? paneId : undefined;
+  attached && paneId && !isHeadlessPane(paneId) ? paneId : undefined;
 
 /** 一次 list-panes 的结果: ok=false 或 panes 为空, 对看门狗都是「这一轮什么也别判」。 */
 export interface PaneScan { ok: boolean; panes?: readonly string[]; error?: string }

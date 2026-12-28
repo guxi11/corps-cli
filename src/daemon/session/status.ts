@@ -1,3 +1,5 @@
+import { isHeadlessPane } from "../../shared/headless.js";
+import { headlessDriver } from "./driver-headless.js";
 import { agentCli } from "./cli/index.js";
 import { BRAND_EMOJI } from "../../shared/brand-ids.js";
 import { existsSync, statSync } from "node:fs";
@@ -280,13 +282,17 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
   const paneBusy = async (pane: string): Promise<boolean> =>
     !!pane && (await tmuxPaneAlive(pane)) && paneIsBusy(await capturePaneTail(pane, 12));
 
+  // 无头会话 (`hl:` pane) 的忙闲由驱动直接答: 写入到 result 之间算忙, 没有 spinner 可抓。
+  const headlessBusy = (pane: string): boolean | undefined => (isHeadlessPane(pane) ? headlessDriver()?.busy(pane) ?? false : undefined);
   const isBusy = async (target: string): Promise<boolean> => {
     const pane = paneOf(target);
+    const hl = headlessBusy(pane);
+    if (hl !== undefined) return hl;
     return !!pane && (await tmuxPaneAlive(pane)) && (idleVerdict(target) === false || await paneBusy(pane));
   };
   /** 调用方刚探过 pane 活着: 不再重复 display-message (isBusy + paneBusy 各问一遍, 一个 pane 白白多 spawn 两次)。 */
   const isBusyKnownAlive = async (target: string, pane: string): Promise<boolean> =>
-    idleVerdict(target) === false || paneIsBusy(await capturePaneTail(pane, 12));
+    headlessBusy(pane) ?? (idleVerdict(target) === false || paneIsBusy(await capturePaneTail(pane, 12)));
 
   // 「它这一轮结束了、可以投了」。注册表认得这个 pane 时以它为准: status 在整轮里
   // (工具调用之间、PreToolUse 审批 hook 挂着时) 一直是 busy, 只在轮结束那一刻翻成
@@ -316,6 +322,11 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
   };
   const parkedNow = (target: string): boolean => {
     const pane = paneOf(target);
+    // 无头: 这一轮没完 (忙) 而转录里悬着本进程发出的工具调用 = 停在审批卡上。
+    if (isHeadlessPane(pane)) {
+      const p = headlessDriver()?.info(pane);
+      return !!p?.busy && hanging(target, p.sessionId, p.startedAt);
+    }
     const live = pane ? activeBackends().map((b) => sessionOnPane(b.homeDir, pane)).find(Boolean) : undefined;
     return live?.status === "idle" && hanging(target, live.sessionId, live.startedAt);
   };
@@ -346,6 +357,8 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
       log.debug({ target, pane: paneOf(target), why: "busy" }, "idleNow: 否 — 底部 spinner/中断提示");
       return false;
     }
+    // 无头: 没在一轮里就是闲 (没有输入框 / 弹窗可判); 进程不在 = 不闲, 同 pane 不在。
+    if (isHeadlessPane(paneOf(target))) return headlessDriver()?.alive(paneOf(target)) === true;
     const registry = idleVerdict(target);
     if (registry !== undefined) {
       if (!registry) log.debug({ target, pane: paneOf(target), why: "registry" }, "idleNow: 否 — 注册表说忙");

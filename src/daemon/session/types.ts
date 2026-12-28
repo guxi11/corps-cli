@@ -1,3 +1,4 @@
+import type { DriverFactsOf } from "./headless-ports.js";
 import type { ClearAttempt } from "../handoff.js";
 import type { CardAction, ReplyHandle } from "../../shared/transport.js";
 import type { TransportRegistry } from "../transports.js";
@@ -57,6 +58,8 @@ export interface MirrorDeps {
   approvalFlows: ApprovalFlows;
   /** 会话层碰外界的口子 (probePane / spawnTmuxClaude / inject) 的替身: 只给测试用, 缺省全是真的。 */
   ports?: Partial<MirrorPorts>;
+  /** 判驱动 (wrc.headless) 要的身份事实: 领主? 群默认会话? 派生出来的? 由 index.ts 注入; 缺省 = 一律 tmux。 */
+  driverFacts?: DriverFactsOf;
 }
 
 export interface MirrorDispatchArgs {

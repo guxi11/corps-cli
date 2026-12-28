@@ -1,3 +1,6 @@
+import { isHeadlessPane } from "../shared/headless.js";
+import { createHeadlessDriver, installHeadlessDriver } from "./session/driver-headless.js";
+import { headlessAwareSpawn } from "./session/headless-ports.js";
 import { envelopeFor, parseEnvelope, renderTail } from "../shared/reminder.js";
 import { charterInContext, charterPreamble, charterToRearm } from "../shared/charter-rearm.js";
 import { agentCli, agentCliNamed, charterRidesLaunch, forkKnownAtLaunch } from "./session/cli/index.js";
@@ -34,7 +37,7 @@ import { paneIdentityMatches, paneReclaimMatches, type MirrorAttachment } from "
 import { cardPortOfRegistry } from "./card-port.js";
 import { noticeCommitFor, noticeSuffixFor } from "./notices.js";
 import { pickerPolicy } from "./picker-policy.js";
-import { markManagedPane, renameWindow, runTmux, sparePoolFencedSids, spawnTmuxClaude as realSpawnTmuxClaude } from "./spawn-tmux.js";
+import { markManagedPane, renameWindow, runTmux, setHeadlessTmux, sparePoolFencedSids, spawnTmuxClaude as realSpawnTmuxClaude } from "./spawn-tmux.js";
 import { createSpawnBreaker } from "./spawn-breaker.js";
 import { selectEffort, selectModel } from "./model-select.js";
 import { parseEffort, type Effort } from "../shared/effort.js";
@@ -84,7 +87,16 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   if (!cfg.wrc.mirror.brief) log.warn("wrc.mirror.brief=false 已退役 (非 brief 的打字机流已删除): 一律按 brief 处理, 请从 config 里删掉该键");
   if (cfg.wrc.mirror.outboundDeferMs !== undefined) log.warn({ outboundDeferMs: cfg.wrc.mirror.outboundDeferMs }, "wrc.mirror.outboundDeferMs 已退役 (只服务非 brief 的打字机流), 值被忽略, 请从 config 里删掉该键");
   // 碰外界的三个口子 (tmux 探活 / 起 pane / 贴字): 缺省是真的, 测试经 deps.ports 换替身 —— 注入门的行为用例不必真有 tmux。
-  const ports: MirrorPorts = { probePane: realProbePane, spawnTmuxClaude: realSpawnTmuxClaude, inject: realInject, ...deps.ports };
+  // 无头驱动 (wrc.headless): 进程注册表装成进程内唯一一份, runTmux / inject 认 `hl:` pane 时找它;
+  // 起会话的口子包一层先判驱动。测试换了 spawnTmuxClaude 的不包 (替身自己决定生出什么)。
+  const headless = createHeadlessDriver({ knobs: () => cfg.wrc.headless, log: log.child({ mod: "headless" }) });
+  installHeadlessDriver(headless);
+  setHeadlessTmux(headless.tmux);
+  const headlessReapTimer = setInterval(() => void headless.reapIdle().catch(() => undefined), 60_000);
+  headlessReapTimer.unref?.();
+  const spawnPort = deps.ports?.spawnTmuxClaude
+    ?? headlessAwareSpawn(realSpawnTmuxClaude, { cfg, log: log.child({ mod: "headless" }), driver: headless, factsOf: deps.driverFacts });
+  const ports: MirrorPorts = { probePane: realProbePane, inject: realInject, ...deps.ports, spawnTmuxClaude: spawnPort };
   const { probePane, spawnTmuxClaude, inject } = ports;
   const identity = deps.identity;
   const { hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow } = deps.approvalFlows;
@@ -1160,6 +1172,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     }
     if (prev && !opts?.preservePrevious) detach(prev, "/new respawn");
     respawnBreaker.reset(target); // 人主动 /new = 重新计数
+    headless.unpin(target);       // 也解除无头熔断 / 接管钉住
     // sid 由这里先定, 出生到 attach 之间挂在 inFlightSids 上 (见那里)。
     const freshSid = opts?.sessionId ?? randomUUID();
     inFlightSids.add(freshSid);
@@ -1340,7 +1353,6 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     const lg = log.child({ sub: "clone", target: args.target });
     // 克隆默认跑被克隆者此刻真在跑的那个: 记下的模型, 没记 (CLI 默认) 就取它 transcript 里的 id。
     const parentCli = backendForPath(parent.jsonlPath).name;
-    const forkedAtLaunch = forkKnownAtLaunch(parentCli);
     const model = args.model?.trim() || parent.model || lastModel(parent.jsonlPath);
     const effort = args.effort ?? parseEffort(parent.effort);
     if (args.guard && !args.guard("paste")) return { ok: false, reason: "spawn guard withdrew permission", inherited: false };
@@ -1358,6 +1370,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       systemPrompt: args.systemPrompt,
     });
     if (!r.ok) return { ok: false, reason: r.reason, inherited: false };
+    // 无头 clone 在启动行上就定了子 sid (`--fork-session --session-id`), 与 codex 一样不用去目录里等分叉文件。
+    const forkedAtLaunch = forkKnownAtLaunch(parentCli) || isHeadlessPane(r.tmuxPane);
     // 开场白 + 等分叉期间 pane 活着却没绑定: 挂上 spawningPanes, 别被孤儿清扫当尸体收掉。
     const pane = r.tmuxPane ?? "";
     spawningPanes.add(pane);
@@ -1871,6 +1885,10 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     shutdown: () => {
       shutdownNativePrompts();
       clearInterval(paneDriftTimer);
+      clearInterval(headlessReapTimer);
+      void headless.shutdown();
+      setHeadlessTmux(undefined);
+      installHeadlessDriver(undefined);
       for (const a of bySessionId.values()) {
         a.tail.stop();
       }

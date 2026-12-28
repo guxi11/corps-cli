@@ -84,6 +84,7 @@ import { BindGateClosed, openRoomStore, resolveHashRef, type RoomStore } from ".
 import { openShortIdLog } from "./short-id-log.js";
 import { bindCandidates, planBind, planUnbind } from "./room-bind.js";
 import { stewardRoute as resolveSteward } from "./steward.js";
+import { driverFactsFrom } from "./headless-facts.js";
 import { repairStewardInstances, unspawnedStewards } from "./steward-repair.js";
 import { createRoomWatchdog, parsePaneIds, watchedPaneOf } from "./room-watchdog.js";
 import { createBubbleTable, gcBubbles, isHandleBubble, rowOpenIn, type Bubble } from "./bubble-table.js";
@@ -520,6 +521,7 @@ const main = async (): Promise<void> => {
     identity: { birthTokenOf: (t) => wizardStore()?.get(t)?.birthToken, manifestationOf: (name, base) => manifestationOf(wizardStore(), name, base), has: (t) => !!wizardStore()?.get(t), targets: () => wizardStore()?.all().map((w) => w.target) ?? [], targetOfName: (n) => wizardStore()?.byName(n)?.target },
     approvalFlows: { hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow },
     roomOfHash: (h) => roomOfHashHook(h),
+    driverFacts: driverFactsFrom(cfg, wizardStore),
     // 轮终事件 (wiring C): mirror tail 的非 soft turn_end → room 的 F-1 轮界。
     onTurnEnd: (target) => { roomTurnEnd(target); } });
   // 群里每个 `.name` 都挂它的 rolepage (见 session-label 的 TagLinker)。正文提及

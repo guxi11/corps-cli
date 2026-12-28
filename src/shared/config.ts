@@ -228,6 +228,22 @@ const Wrc = z.object({
     })
     .default({})
     .describe("pane 启动失败 / 崩退循环的熔断: 限 respawn 频率与 pane 总数, 保护本机 pty"), { gate: "card", apply: "hot" }),
+  // 无头驱动: 常驻 `claude -p --input-format stream-json`, 不开 tmux pane。只在 spawn / 重生 / clone
+  // 那一刻判一次 (shared/headless.ts judgeDriver); 关掉后新起的都回 tmux, 已在跑的空闲回收后重生即回。
+  headless: knob(z
+    .object({
+      enabled: z.boolean().default(false).describe("总开关: 开了才会把符合 scope 的成员起成无头进程 (不占 tmux pane); 关 = 一律 tmux"),
+      scope: z.enum(["spawned", "unattended", "all"]).default("spawned").describe("spawned = 只切别的成员派生出来的 (spawn / clone / delegate); unattended = 所有非领主、非群默认会话; all = 连领主也切"),
+      backends: z.array(z.string()).default(["claude"]).describe("哪些后端可用无头驱动 (目前只验证过 claude; 其余后端写上也会在启动失败后回 tmux)"),
+      allow: z.array(z.string()).default([]).describe("一律用无头的成员名 (.name) 或 target 前缀, 越过 scope"),
+      deny: z.array(z.string()).default([]).describe("一律用 tmux 的成员名或 target 前缀, 优先于 allow"),
+      billing: z.enum(["subscription", "api"]).default("subscription").describe("subscription = 子进程环境剔除 ANTHROPIC_API_KEY (-p 下有 key 就一定用它、改按 API 计费); api = 保留"),
+      idleMin: z.number().int().nonnegative().default(30).describe("无头进程空闲多少分钟后收掉 (绑定保留, 下次唤醒 --resume 重生并重新判驱动); 0 = 不收"),
+      maxCrashes: z.number().int().nonnegative().default(3).describe("同一成员在 crashWindowMin 内无头进程异常退出达此数就钉回 tmux (/new 解除); 0 = 不熔断"),
+      crashWindowMin: z.number().int().positive().default(10).describe("无头熔断的滑动窗口 (分钟)"),
+    })
+    .default({})
+    .describe("无头驱动 (阶段 1, 仅 claude): 派生的、没人看的成员不开 tmux pane, 直接驱动常驻 CLI 进程; 审批仍走 PreToolUse hook"), { gate: "card", apply: "hot" }),
   // 机器人显示名由建机器人的人自己取, 我们无法从消息里读到。群里 @ 它 / 引用它的
   // 气泡时, WeCom 会把 `@<显示名>` 塞进正文; 配上真名才能把它从 prompt 里剥干净。
   botNames: z.array(z.string()).default([]).describe("机器人在企微里的显示名 (可多个业务别名), 用于剥掉 @; 内置 corps (旧名 wezard) 恒生效"),
