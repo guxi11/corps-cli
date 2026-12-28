@@ -24,13 +24,13 @@ const run = async (createTime: string | undefined, over: { maxInboundAgeMs?: num
   return lines;
 };
 
-assert.equal(INBOUND_MAX_AGE_MS, 120_000);
+assert.equal(INBOUND_MAX_AGE_MS, 360_000);
 assert.equal((await run(String(NOW - 6 * 3600_000))).length, 0);
 ok("过期 (6h) 丢弃");
 assert.equal((await run(String(NOW - 5_000))).length, 1);
 ok("新鲜 (5s) 放行");
-assert.equal((await run(String(NOW - 119_000))).length, 1);
-ok("阈值内 (119s) 放行");
+assert.equal((await run(String(NOW - 359_000))).length, 1);
+ok("阈值内 (359s, 盖住飞书 5min 重投档) 放行");
 assert.equal((await run(String(NOW + 60_000))).length, 1);
 ok("create_time 在未来 (时钟偏差) 放行");
 assert.equal((await run(undefined)).length, 1);

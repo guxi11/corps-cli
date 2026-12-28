@@ -69,6 +69,7 @@ import { endpointLines, endpointViews } from "../shared/transport-view.js";
 import { wecomConfigured } from "./ws.js";
 import { createWecomTransport, type TopicRoomFacts } from "./transport/wecom/index.js";
 import { createWeixinTransport } from "./transport/weixin/transport.js";
+import { SHUTDOWN_INBOUND_DRAIN_MS } from "./inflight.js";
 import { createFeishuTransport } from "./transport/feishu/index.js";
 import { createSlackTransport } from "./transport/slack/index.js";
 import { createWebTransport } from "./transport/web/index.js";
@@ -433,8 +434,10 @@ const main = async (): Promise<void> => {
   // 微信: 适配器是 wx 的宿主 (manageWx 缺省 true) —— wx.start() / wx.stop() 由 registry.start / stop 承担, 入站监听都装好之后才开收
   // (首轮 getupdates 会立刻带回 reload 期间人发的话, 游标随即前移 —— 早了就是永久丢)。pending: 卡在待决表里才算「还在等人回数字」。
   registry.register(createWeixinTransport({ wx, log: wxLog, pending: (id) => !!getPending(id), inboxDir }));
+  // 飞书入站去重表落盘位置: 每个账号一份 (默认账号 feishu-seen.json), 重启后重投的 message_id 不会被当新话再处理。
+  const feishuSeenFile = (account?: string): string => join(expandHome(cfg.daemon.stateDir), account ? `feishu-seen.${account}.json` : "feishu-seen.json");
   // 飞书 / Slack: 凭据节在 cfg.transports.* —— 没配就不注册 (of(room) 对它们的 id 前缀自然落空)。
-  if (cfg.transports.feishu) registry.register(createFeishuTransport({ cfg: cfg.transports.feishu, log: log.child({ mod: "feishu" }), inboxDir }));
+  if (cfg.transports.feishu) registry.register(createFeishuTransport({ cfg: cfg.transports.feishu, log: log.child({ mod: "feishu" }), inboxDir, seenFile: feishuSeenFile() }));
   if (cfg.transports.slack) registry.register(createSlackTransport({ cfg: cfg.transports.slack, log: log.child({ mod: "slack" }), inboxDir }));
   // web: 无条件注册 (总开关关了也在) —— `web:` room 永远不会兜底到默认企微; 它没有入站流, 写入走 daemon/web-chat.ts 的路由。
   registry.register(createWebTransport());
@@ -451,7 +454,7 @@ const main = async (): Promise<void> => {
     if (acct.kind === "wecom") continue; // 上面已起
     // 日志的 account 字段由适配器自己 child 上 (单一处), 这里只带 mod
     const o = { log: log.child({ mod: acct.kind }), inboxDir, account };
-    registry.register(acct.kind === "feishu" ? createFeishuTransport({ ...o, cfg: acct }) : createSlackTransport({ ...o, cfg: acct }));
+    registry.register(acct.kind === "feishu" ? createFeishuTransport({ ...o, cfg: acct, seenFile: feishuSeenFile(account) }) : createSlackTransport({ ...o, cfg: acct }));
   }
   /** 卡片出入口 (发卡 / 改卡 / 回话 / 可达): approval / ask / mirror 共用, 经 registry 选传输。 */
   const cardPort = cardPortOfRegistry(registry);
@@ -6122,6 +6125,10 @@ const main = async (): Promise<void> => {
     netWatch.stop();
     // 同 POST /shutdown: 先把挂着的审批长轮询了结成「稍后续接」, 再关连接。
     log.info(drainForReload(), "pending drained for reload");
+    // 先等已收下的人话处理完 (图片下载 + 落账 + 唤醒入账) 再进硬退出倒计时: 22:26 的 reload 就是在这一步之前
+    // 把正在下载图片的飞书图文吃掉的。有上限, 超时照退 (看门狗在它之后才装, 总时长 = drain 上限 + 看门狗)。
+    const stuck = await inboundPort.drain(SHUTDOWN_INBOUND_DRAIN_MS).catch(() => -1);
+    log.info({ stuck, limitMs: SHUTDOWN_INBOUND_DRAIN_MS }, stuck === 0 ? "inbound drained" : "inbound drain 超时, 仍有在途入站将被丢弃");
     // Hard-exit watchdog: http.close() blocks until every in-flight connection
     // (long-poll approvals, keep-alive) drains, which can hang forever. SIGTERM
     // (launchctl bootout / systemctl stop) must never wedge on that — force exit.
