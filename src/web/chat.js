@@ -2354,6 +2354,7 @@
     }
     var dp = dutyPill(m);
     if (dp) return dp;
+    if (m.status === 'progress') return stPill('go', '进展');
     var k = { system: '系统', trigger: '定时', 'join-req': '申请入群', file: '文件' }[m.kind];
     return k ? stPill('off', k) : '';
   };
