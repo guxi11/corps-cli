@@ -94,6 +94,7 @@ export const kindOfId = (id: string): RoomKindV2 =>
   id.startsWith("dm:") ? "dm"
   : id.startsWith("adhoc:") ? "adhoc"
   : id.startsWith("me:") ? "me"
+  : id.startsWith("web:") ? "direct"
   : id.startsWith("topic:") || (isNamespaced(id) && stripNs(id).startsWith("thread:")) ? "thread"
   : id.startsWith("user:") || (isNamespaced(id) && stripNs(id).startsWith("user:")) ? "direct"
   : "group";
@@ -110,10 +111,11 @@ export const kindOf = (roomId: string, openKind?: string): RoomKindV2 => {
 /** 这个 room 绑不绑传输 (≡ shared/room.ts isBoundRoom: 非空且不是 dm: / adhoc:)。只看 id —— 绑定与否从来不看 open 行。 */
 export const isBoundId = (roomId: string): boolean => !!roomId && !roomId.startsWith("dm:") && !roomId.startsWith("adhoc:");
 
-/** room id 归哪个传输: `feishu:` / `slack:` 前缀 → 对应传输, `chat:wx_` → weixin, 其余旧 id → wecom;
+/** room id 归哪个传输: `feishu:` / `slack:` 前缀 → 对应传输, `web:` → web, `chat:wx_` → weixin, 其余旧 id → wecom;
  *  dm: / adhoc: 不绑传输 → undefined (设计稿写「其余 → wecom」, 但没有传输的 room 不该被问到任何传输)。 */
 export const transportOfRoomId = (id: string): TransportId | undefined =>
   id.startsWith("dm:") || id.startsWith("adhoc:") ? undefined
+  : id.startsWith("web:") ? "web" // 必须在企微兜底之前: web 1:1 room 绝不能落到企微 (见 docs/design/web-transport.md §2)
   : parseNs(id)?.kind ?? (id.startsWith("chat:wx_") ? "weixin" : "wecom");
 
 /** room id 属于哪个账号: 外传输 (feishu / slack) 的 room → 账号名 (默认账号 = "default"); 企微 / 微信 / dm / adhoc 没有账号 = undefined。 */

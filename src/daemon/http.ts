@@ -7,7 +7,8 @@
 // stops other users, the token stops a model under the same uid from `curl --unix-socket`
 // around an approval card.
 // A browser cannot dial a unix socket, so an optional TCP listener (daemon.host/port)
-// stays — but it only mounts the read-only view routes (rolepage / detail / healthz);
+// stays — but it only mounts the view routes (rolepage / detail / healthz, plus the chat
+// web write routes WEB_WRITE_ROUTES that carry their own session / CSRF / transport gate);
 // everything else answers 410 there.
 // Endpoints intentionally tiny & sync-friendly.
 import { existsSync, readFileSync } from "node:fs";
@@ -18,6 +19,7 @@ import type { Logger } from "pino";
 import type { Config } from "../shared/config.js";
 import { CHAT_ROUTE_KEYS } from "../shared/chat-http.js";
 import { daemonSocketPath } from "../shared/daemon-addr.js";
+import { WEB_WRITE_ROUTES } from "../shared/web-auth.js";
 import { expandHome } from "../shared/paths.js";
 import type { DaemonWs } from "./ws.js";
 import { bindControlSocket, unlinkIfOwned, stillOwns, type BoundSocket } from "./control-socket.js";
@@ -143,8 +145,8 @@ export interface HttpServer {
   socketPath: string;
 }
 
-/** 浏览器视图能碰的路由: rolepage 一族 + 详情页 + 探活。其余一律不在 TCP 上服务。 */
-const VIEW_ROUTES: ReadonlySet<string> = new Set([...CHAT_ROUTE_KEYS, "GET /detail", "GET /healthz"]);
+/** 浏览器视图能碰的路由: rolepage 一族 (chat) + web 写入口 (WEB_WRITE_ROUTES, 自带登录会话 / CSRF / 传输门槛) + 详情页 + 探活。其余一律不在 TCP 上服务。 */
+export const VIEW_ROUTES: ReadonlySet<string> = new Set([...CHAT_ROUTE_KEYS, ...WEB_WRITE_ROUTES, "GET /detail", "GET /healthz"]);
 
 const movedReason = (sock: string): string =>
   `corps 控制面已迁到 unix socket (${sock}); 这个会话起于旧版, 需要重开 (daemon 会在它空闲时自动回收, 下一句话 --resume 重起)`;

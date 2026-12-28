@@ -440,7 +440,20 @@ const WecomAcct = z.object({
   websocketUrl: z.string().url().default("wss://openws.work.weixin.qq.com").describe("企微长连接地址"),
 }).merge(PerAccount);
 const Account = z.discriminatedUnion("kind", [FeishuAcct, SlackAcct, WecomAcct]);
+// web 接入点 (chat 页面的写入口, 契约 docs/design/web-transport.md §4.8): 没有自己的 allowFrom / approvers —— 权限永远是签发人在原 IM 实例里的 allowFrom。
+// 随 transports 整节 gate hidden; 每项热生效 (写路由每次现读)。
+const Web = z.object({
+  enabled: hot(z.boolean().default(true).describe("false = chat 页面的写路由 (登录 / 发话 / 开对话) 一律拒绝; 只读不受影响")),
+  sessionDays: hot(z.number().int().min(1).max(90).default(7).describe("登录会话有效天数 (cookie Max-Age)")),
+  allowPlainHttp: hot(z.boolean().default(false).describe("允许非 loopback / 非 tailscale 的明文 HTTP 受理写入 (局域网可被嗅探登录码与会话; 默认拒)")),
+  linkCode: hot(z.boolean().default(true).describe("IM 里 /chat 的回执是否附带「带码 chatlink」(点开自动登录); 关了只给短码")),
+  perMinute: hot(z.number().int().min(1).max(600).default(20).describe("每个会话每分钟最多发几条")),
+});
+export type WebCfg = z.output<typeof Web>;
+/** transports.web 的生效值: 没写这一节 = 全部取默认 (读侧一律走它, 别直接读 cfg.transports.web)。 */
+export const webCfgOf = (c: { transports?: { web?: Partial<WebCfg> | undefined } | undefined }): WebCfg => Web.parse(c.transports?.web ?? {});
 const Transports = z.object({
+  web: Web.optional().describe("web 接入点 (chat 页面) 的写入口开关与限额; 缺省 = 全部取默认值 (默认开, 只在本机 / tailscale / https 反代后受理写入)"),
   feishu: Feishu.merge(PerAccount).optional().describe("飞书传输 (默认实例, 账号名 default; 老形状); 缺省 = 不启用"),
   slack: Slack.merge(PerAccount).optional().describe("Slack 传输 (默认实例, 账号名 default; 老形状); 缺省 = 不启用"),
   accounts: z.record(Account).default({}).describe("命名实例: {<账号名>: {kind: feishu|slack|wecom, ...凭据}}, 同一平台可多个 bot。账号名见 shared/account-ns.ts (小写字母开头, ≤20, 不能叫 default); room / 人 id 带 `<kind>@<账号>:` 前缀, 默认实例的 id 与老版本一字不变")

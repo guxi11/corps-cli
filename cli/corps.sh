@@ -107,6 +107,8 @@ corps <subcommand>
                          bundled skills (e.g. 企微文档套件): show / reinstall / opt out / take over
   audit [.name|slot]     token/cost breakdown for the current Claude session (main + subagents);
                          .name = that member's session (same as IM `/audit <.name>`); slot = the part after # in a target key (legacy)
+  chat code [--as <principal>]
+                         issue a chat (web) login code (same as sending /chat in an IM DM; --as = issuer principal, default defaultChat)
   ext <enroll|ask|wait|inbox|ack|cancel|status|rotate>
                          outward-facing agent bridge (CoC): enroll (owner approves a card), ask a member, collect answers
   update                 npm i -g corps-cli@latest (removes the old wezard global pkg) + repoint/restart daemon + sync (one command)
@@ -624,6 +626,12 @@ case "$cmd" in
   ext)
     NODE_BIN="$(command -v node)"
     SCRIPT="$REPO_ROOT/dist/cli/ext.js"
+    [[ -f "$SCRIPT" ]] || { echo "build first: npm run build"; exit 1; }
+    exec "$NODE_BIN" "$SCRIPT" "$@"
+    ;;
+  chat)
+    NODE_BIN="$(command -v node)"
+    SCRIPT="$REPO_ROOT/dist/cli/chat.js"
     [[ -f "$SCRIPT" ]] || { echo "build first: npm run build"; exit 1; }
     exec "$NODE_BIN" "$SCRIPT" "$@"
     ;;

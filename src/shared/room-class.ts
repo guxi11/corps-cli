@@ -19,7 +19,7 @@ export interface RoomClass {
 }
 
 /** 传输的显示名 —— 「企微」二字只在这里出现一次。 */
-export const TRANSPORT_NAME: Readonly<Record<TransportId, string>> = { wecom: "企微", weixin: "微信", feishu: "飞书", slack: "Slack" };
+export const TRANSPORT_NAME: Readonly<Record<TransportId, string>> = { wecom: "企微", weixin: "微信", feishu: "飞书", slack: "Slack", web: "web" };
 
 /** 传输自己对「群 / 单聊 / 帖」的叫法 (企微保持今天的字面: 企微群 / 企微单聊 / 帖子 / 频道)。 */
 const WORDS: Readonly<Record<TransportId, { group: string; direct: string; thread: string; container: string }>> = {
@@ -27,6 +27,7 @@ const WORDS: Readonly<Record<TransportId, { group: string; direct: string; threa
   weixin: { group: "微信", direct: "微信", thread: "微信", container: "微信" },
   feishu: { group: "飞书群", direct: "飞书单聊", thread: "飞书话题", container: "飞书话题群" },
   slack: { group: "Slack 频道", direct: "Slack 私信", thread: "Slack 频道 thread", container: "Slack 频道" },
+  web: { group: "web 会话", direct: "web 会话", thread: "web 会话", container: "web 会话" },
 };
 
 const LABEL_NO_TRANSPORT: Readonly<Partial<Record<RoomKindV2, string>>> = { dm: "成员两人会话", adhoc: "临时多人 room" };

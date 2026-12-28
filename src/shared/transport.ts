@@ -60,7 +60,7 @@
 
 export { cardToMarkdown, cardMenuOf, cardAck, menuReplyToAction } from "./card.js";
 
-export type TransportId = "wecom" | "weixin" | "feishu" | "slack";
+export type TransportId = "wecom" | "weixin" | "feishu" | "slack" | "web";
 
 // ── 能力声明 ────────────────────────────────────────────────────────────────
 

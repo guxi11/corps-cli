@@ -1,5 +1,6 @@
 // Inbound text router. Hands the message off to the mirror bridge.
 import { DEFAULT_ACCOUNT, isNamedWecom, isNamespaced, parseNs } from "../shared/account-ns.js";
+import { principalOfHuman } from "../shared/user-id.js";
 import { parseMeCommand, USER_NAME_MAX } from "../shared/user-names.js";
 import type { UserNameStore } from "./user-names.js";
 import { claimGroup, claimedOwner, nativeKeyOf, type GroupClaims } from "../shared/chat-owner.js";
@@ -100,7 +101,7 @@ export const resolveName = (base: string, name: string): string => {
 // that group access. DMs collapse to just the sender.
 export const authPrincipals = (msg: BaseMessage): string[] => {
   // 命名空间 id (feishu:ou_x) 已是完整 principal, 不再套 `user:` / `chat:`。
-  const user = isNamespaced(msg.from.userid) ? msg.from.userid : `user:${msg.from.userid}`;
+  const user = principalOfHuman(msg.from.userid);
   // 话题 room (feishu:thread:<C>/<R>) 的准入也认它的容器 (feishu:chat:<C>): 群放行了, 群里的话题就不必再逐个放行。
   if (isNamespaced(msg.chatid)) return [msg.chatid, ...(parseForeignThreadId(msg.chatid) ? [parseForeignThreadId(msg.chatid)!.channel] : []), user];
   if (msg.chattype === "group" && msg.chatid) return [`chat:${msg.chatid}`, user];
@@ -138,6 +139,13 @@ const parseUseCommand = (text: string): "cli" | "wecom" | "show" | "invalid" | u
   const arg = (m[1] ?? "").toLowerCase();
   if (!arg || arg === "status") return "show";
   return arg === "cli" || arg === "wecom" ? arg : "invalid";
+};
+// `/chat` 取 web 登录码 · `/chat logout` 作废这个人的全部网页会话 (docs/design/web-transport.md §4)。
+const parseChatCommand = (text: string): "code" | "logout" | "invalid" | undefined => {
+  const m = /^\/chat(?:\s+(\S+))?\s*$/iu.exec(text.trim());
+  if (!m) return undefined;
+  const arg = (m[1] ?? "").toLowerCase();
+  return !arg ? "code" : arg === "logout" ? "logout" : "invalid";
 };
 // `/notice` 看 · `/notice clear` 清 · `/notice <文字>` 设 —— 本群 room 的公告 (账本 notice 行)。
 // 保留原文 (含大小写): 公告是人写给 wizard 的话。
@@ -283,6 +291,7 @@ const renderHelp = (): string =>
     "`/use cli` 审批交给你本地 CLI 的权限框 (企微卡停用) · `/use wecom` 交回企微 · `/use` 看当前",
     "",
     "▎称呼",
+    "`/chat` 在**单聊**里取 web 登录码 (5 分钟内有效、一次性), 到 chat 页面输入后以你自己的身份在 room 里说话 · `/chat logout` 作废你所有网页登录",
     "`/me <名字>` 设你自己的名字 (房账本 / rolepage 里显示它, 而不是一长串 id) · `/me` 看 · `/me clear` 清",
     "",
     "▎群公告",
@@ -664,6 +673,12 @@ export interface InboundOpts {
   getNotice?: (base: string) => string | undefined;
   /** 用户自设的名字表 (`/me` 读写; 房账本 / rolepage 显示用它)。缺省 = 没有这个功能。 */
   userNames?: UserNameStore;
+  /** chat (web 接入点) 的签发 / 作废 (daemon/web-chat.ts; 判定与回执文字都在它那边)。缺省 = 没有这个功能。 */
+  webChat?: {
+    /** 签发一批码并给出单聊回执文字; 拒绝 = 原因。 */
+    code: (issuer: { human: string; transport: string; account?: string }) => { ok: true; text: string } | { ok: false; reason: string };
+    logout: (issuer: { human: string; transport: string; account?: string }) => number;
+  };
   /** 授权通过的一句人话来了: 他还没昵称又没被问过就往他的**私聊**发一句一次性提示 (daemon/user-name-ask.ts; 异步、不等、不唤醒成员)。缺省 = 不问。 */
   askUserName?: (a: { id: string; transport?: string }) => void;
   /** `/new` 换会话成功之后 (学徒的 /new 被拦、spawn 失败都不触发): 给新会话挂一次性的「你换过会话」提示
@@ -982,6 +997,20 @@ export const installInboundRouter = (
         : (names.set(id, me.op === "clear" ? "" : me.name) ? (me.op === "clear" ? "已清除你的名字" : `好的, 以后叫你 ${me.name}`) : "[corps] 名字没存上, 稍后再试");
       log.info({ who, op: me.op }, "/me");
       await replyText(frame, msg, who, reply);
+      return { stop: true };
+    }
+    // Authorized `/chat` — web 登录码: 只在单聊里发 (码是凭据, 群里发等于公开); 签发前提 (本人在 allowFrom) 由 web-chat 判。
+    const chat = parseChatCommand(text);
+    if (chat) {
+      const wc = opts.webChat;
+      const issuer = { human: String(msg.from.userid), transport: line?.transport ?? "wecom", ...(line?.account ? { account: line.account } : {}) };
+      const body = !wc ? "[corps] /chat 暂不可用"
+        : chat === "invalid" ? "用法: `/chat` 取网页登录码 · `/chat logout` 作废你所有网页登录"
+        : !isDm ? "请在**单聊**里发 `/chat` (登录码是凭据, 不在群里发)"
+        : chat === "logout" ? `已作废你的 ${wc.logout(issuer)} 个网页登录`
+        : (() => { const r = wc.code(issuer); return r.ok ? r.text : `[corps] 没能签发登录码: ${r.reason}`; })();
+      log.info({ who, op: chat, dm: isDm }, "/chat");
+      await replyText(frame, msg, who, body);
       return { stop: true };
     }
     // Authorized `/use [cli|wecom]` — 审批 hook 的裁决权在企微卡片与本地 CLI 之间

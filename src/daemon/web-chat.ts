@@ -1,0 +1,367 @@
+// chat (web 接入点) 的服务端 (契约 docs/design/web-transport.md §4 / §5): 码表 + 会话存储 + 五条页面路由 + 控制面签发。
+// 判定全在 shared/web-auth.ts (纯); 这里只管状态 (码表 / 限流 / 会话住内存, 会话另落 <stateDir>/web/sessions.json 只存 hash)、
+// HTTP 边界与落账。web 写入 = 一条 origin:"inbound" + via:"web" 的人话行, 经 hub.append (与 IM 人话同一扇 judge), 不经 InboundSink。
+import { createHash, randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { join } from "node:path";
+import type { Logger } from "pino";
+import { webCfgOf, type Config } from "../shared/config.js";
+import { WEB_COOKIE, WEB_CSRF_HEADER } from "../shared/brand-ids.js";
+import { allowFromOf } from "../shared/instance-policy.js";
+import { expandHome } from "../shared/paths.js";
+import { accountOfRoomId, isBoundId, transportOfRoomId } from "../shared/room-kind.js";
+import { DAEMON, whoKey, type Draft, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
+import { dmRoomOfUser } from "../shared/user-id.js";
+import {
+  CODE_TTL_MS, EMPTY_LIMITS, clientIpOf, isLoopback, issueBatch, issuerKey, judgeCsrf, judgeIssue, judgeRedeem, judgeRoomWrite, judgeSessionRate, judgeTransport,
+  judgeWrite, longCodeOf, recordFailure, recordIssue, redeemCode, selfAllowed, sessionLive, shortCodeOf, showShort, voidAll, issuerOfPrincipal,
+  WEB_WRITE_ROUTES, type AuthLimits, type CodeTable, type Issuer, type WebSession, type WriteReq,
+} from "../shared/web-auth.js";
+import { isWebRoom, parseWebRoom, webRoomId } from "../shared/web-room.js";
+import type { Handler } from "./http.js";
+
+export const COOKIE = WEB_COOKIE;
+const MAX_BODY = 64 * 1024;
+
+export interface WizardRef { uid: string; name: string }
+
+export interface WebChatDeps {
+  /** 活配置 (transports.web 与各实例 allowFrom 每次现读, 热生效)。 */
+  cfg: () => Config;
+  log: Logger;
+  now?: () => number;
+  /** 随机字节 (测试注入); 缺省 crypto.randomBytes。 */
+  rand?: (n: number) => Uint8Array;
+  // 账本
+  state: (room: string) => RoomState | undefined;
+  roomIds: () => string[];
+  write: (room: string, ops: readonly RoomOp[]) => void;
+  append: (room: string, d: Draft) => Verdict;
+  // 名册 / 显示
+  wizardByUid: (uid: string) => WizardRef | undefined;
+  /** 名字 (带不带前导点都认) 或 uid → wizard。 */
+  wizardByNameOrUid: (q: string) => WizardRef | undefined;
+  nameOf: (human: string) => string;
+  /** 这个 room 是不是容器 (话题群 / 频道虚地址): 本期不可写。 */
+  isContainer: (room: string) => Promise<boolean>;
+  /** 给签发人的单聊发一行 (熔断告警); 失败自己吞。 */
+  notify: (issuer: Issuer, md: string) => void;
+  /** 该人单聊的 chatlink (含 `?id=` 票据, 不含 fragment); 取不到 = undefined。 */
+  linkOf: (issuer: Issuer) => string | undefined;
+  /** 落行成功后 (非重复): 冷目标起会话等; 抛错被吞。 */
+  afterWrite?: (room: string, row: Extract<Verdict, { ok: true }>["row"]) => void;
+}
+
+export type IssueResult =
+  | { ok: true; short: string; long: string; expiresAt: number; link?: string; host?: string }
+  | { ok: false; status: number; reason: string };
+
+export interface WebChat {
+  /** 五条页面路由 (WEB_WRITE_ROUTES): daemon 控制面与视图口都挂。 */
+  routes: Record<string, Handler>;
+  /** 控制面 `POST /web/code {as?}` (调用方包 guarded)。 */
+  codeRoute: Handler;
+  /** 签发一批码 (IM `/chat` 与 `corps chat code` 共用); 前提 ⚑1: 本人 principal 在其实例 allowFrom。 */
+  issue: (issuer: Issuer) => IssueResult;
+  /** `/chat logout`: 作废该人全部会话, 返回条数。 */
+  revokeAll: (issuer: Issuer) => number;
+  /** 只给测试 / 诊断。 */
+  sessionCount: () => number;
+}
+
+const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
+
+/** 单聊回执: 短码 + (带码链接) + 页面地址 + 有效期。纯文本拼装, 给 `/chat` 与 CLI 共用。 */
+export const renderReceipt = (r: { short: string; long: string; link?: string; host?: string; ttlMs: number; withLink: boolean }): string => [
+  `🔑 chat 登录码: **${showShort(r.short)}**  (${Math.round(r.ttlMs / 60_000)} 分钟内有效, 只能用一次)`,
+  ...(r.host ? [`页面地址应为 ${r.host} —— 不是这个地址就别输入。`] : []),
+  ...(r.withLink && r.link ? [`点此直接登录: ${r.link}#c=${r.long}`] : []),
+].join("\n");
+
+const hostOfLink = (url: string | undefined): string | undefined => { try { return url ? new URL(url).host : undefined; } catch { return undefined; } };
+
+const reply = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string | string[]> = {}): void => {
+  res.statusCode = status;
+  res.setHeader("content-type", "application/json");
+  res.setHeader("cache-control", "no-store");
+  for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
+  res.end(JSON.stringify(body));
+};
+
+/** 小请求体 (≤64KB) 的 JSON; 超限 / 非法 = undefined。 */
+const readJson = async (req: IncomingMessage): Promise<Record<string, unknown> | undefined> => {
+  const chunks: Buffer[] = [];
+  let n = 0;
+  for await (const c of req) {
+    n += (c as Buffer).length;
+    if (n > MAX_BODY) return undefined;
+    chunks.push(c as Buffer);
+  }
+  if (!chunks.length) return {};
+  try {
+    const v = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+  } catch { return undefined; }
+};
+
+const cookieOf = (req: IncomingMessage): string | undefined => {
+  const raw = String(req.headers.cookie ?? "");
+  const hit = raw.split(";").map((p) => p.trim()).find((p) => p.startsWith(COOKIE + "="));
+  return hit ? decodeURIComponent(hit.slice(COOKIE.length + 1)) : undefined;
+};
+
+const humanWho = (id: string): Who => ({ kind: "human", id });
+
+export const createWebChat = (deps: WebChatDeps): WebChat => {
+  const now = deps.now ?? Date.now;
+  const rand = deps.rand ?? ((n: number) => randomBytes(n));
+  const webCfg = () => webCfgOf(deps.cfg());
+  const dir = join(expandHome(deps.cfg().daemon.stateDir), "web");
+  const file = join(dir, "sessions.json");
+
+  // ── 状态 (内存): 码表 / 限流 / 会话 / 发话时刻 ──
+  let codes: CodeTable = [];
+  let limits: AuthLimits = EMPTY_LIMITS;
+  const sessions = new Map<string, WebSession>();
+  const stamps = new Map<string, number[]>();
+
+  const persist = (): void => {
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      chmodSync(dir, 0o700);
+      const tmp = `${file}.${process.pid}.tmp`;
+      writeFileSync(tmp, JSON.stringify({ sessions: [...sessions.values()] }), { mode: 0o600 });
+      renameSync(tmp, file);
+    } catch (e) { deps.log.warn({ err: (e as Error).message, file }, "web: sessions.json 写失败 (会话只在内存里, reload 后需重登)"); }
+  };
+  const load = (): void => {
+    try {
+      if (!existsSync(file)) return;
+      const j = JSON.parse(readFileSync(file, "utf8")) as { sessions?: WebSession[] };
+      for (const s of j.sessions ?? []) if (s && typeof s.hash === "string" && typeof s.human === "string" && sessionLive(s, now())) sessions.set(s.hash, s);
+    } catch (e) { deps.log.warn({ err: (e as Error).message, file }, "web: sessions.json 读失败, 当作没有会话"); }
+  };
+  load();
+
+  const dropWhere = (pred: (s: WebSession) => boolean): number => {
+    const gone = [...sessions.values()].filter(pred);
+    gone.forEach((s) => { sessions.delete(s.hash); stamps.delete(s.hash); });
+    if (gone.length) persist();
+    return gone.length;
+  };
+  const revokeAll = (i: Issuer): number => dropWhere((s) => issuerKey(s) === issuerKey(i));
+
+  const sessionOf = (req: IncomingMessage): WebSession | undefined => {
+    const c = cookieOf(req);
+    const s = c ? sessions.get(sha(c)) : undefined;
+    if (s && !sessionLive(s, now())) { dropWhere((x) => x.hash === s.hash); return undefined; }
+    if (s && now() - s.lastSeen > 5 * 60_000) { sessions.set(s.hash, { ...s, lastSeen: now() }); persist(); }
+    return s;
+  };
+
+  // ── 准入 ──
+  const selfAllowOf = (i: Issuer): string[] => allowFromOf(deps.cfg(), i.transport, i.account);
+  const principalAllowed = (i: Issuer): boolean => selfAllowed(i, selfAllowOf(i));
+  const appearedIn = (s: RoomState | undefined, human: string): boolean =>
+    !!s && (s.members.has(whoKey(humanWho(human))) || s.msgs.some((m) => m.author.kind === "human" && m.author.id === human));
+
+  const reqFor = (i: Issuer, room: string, text: string, isContainer: boolean): WriteReq => {
+    const web = isWebRoom(room);
+    const st = deps.state(room);
+    return {
+      who: i, room, text, selfAllow: selfAllowOf(i), isContainer, appeared: appearedIn(st, i.human),
+      roomAllow: web ? [] : allowFromOf(deps.cfg(), transportOfRoomId(room) ?? "wecom", accountOfRoomId(room)),
+      wizardKnown: (uid) => !!deps.wizardByUid(uid),
+    };
+  };
+
+  // ── 签发 ──
+  const issue = (issuer: Issuer): IssueResult => {
+    if (!webCfg().enabled) return { ok: false, status: 403, reason: "web 接入点已关闭 (transports.web.enabled)" };
+    if (!principalAllowed(issuer)) return { ok: false, status: 403, reason: "你不在放行名单 (allowFrom) 里, 不能签发 web 登录码" };
+    const t = now();
+    const g = judgeIssue(limits, issuer, t);
+    if (!g.ok) return { ok: false, status: g.status, reason: g.reason };
+    const batch = { short: shortCodeOf(rand(10)), long: longCodeOf(rand(32)) };
+    codes = issueBatch(codes, issuer, batch, t);
+    limits = recordIssue(limits, issuer, t);
+    const link = deps.linkOf(issuer);
+    return { ok: true, ...batch, expiresAt: t + CODE_TTL_MS, ...(link ? { link } : {}), ...(hostOfLink(link) ? { host: hostOfLink(link) } : {}) };
+  };
+
+  // ── 请求入口的公共闸 ──
+  const peerOf = (req: IncomingMessage): string | undefined => req.socket.remoteAddress;
+  const secureReq = (req: IncomingMessage): boolean =>
+    !!(req.socket as { encrypted?: boolean }).encrypted || (isLoopback(peerOf(req) ?? "") && req.headers["x-forwarded-proto"] === "https");
+  const header = (req: IncomingMessage, k: string): string | undefined => { const v = req.headers[k]; return Array.isArray(v) ? v[0] : v; };
+
+  /** 写路由 (含 login) 的闸: 总开关 → 传输安全 → CSRF。被拦 = 已回包, 返回 true。 */
+  const blocked = (req: IncomingMessage, res: ServerResponse): boolean => {
+    if (!webCfg().enabled) { reply(res, 403, { ok: false, reason: "web 接入点已关闭 (transports.web.enabled)" }); return true; }
+    const tv = judgeTransport(peerOf(req), webCfg().allowPlainHttp);
+    if (!tv.ok) { reply(res, tv.status, { ok: false, reason: tv.reason }); return true; }
+    const cv = judgeCsrf({ webHeader: header(req, WEB_CSRF_HEADER), origin: header(req, "origin"), host: header(req, "host") });
+    if (!cv.ok) { reply(res, cv.status, { ok: false, reason: cv.reason }); return true; }
+    return false;
+  };
+  const whoView = (s: Issuer) => ({ id: s.human, name: deps.nameOf(s.human), transport: s.transport, ...(s.account ? { account: s.account } : {}) });
+  const needSession = (req: IncomingMessage, res: ServerResponse): WebSession | undefined => {
+    const s = sessionOf(req);
+    if (!s) reply(res, 401, { ok: false, reason: "未登录" });
+    return s;
+  };
+
+  // ── web 1:1 room (daemon 以 DAEMON 身份开 + 入座, 幂等) ──
+  const ensureWebRoom = (human: string, w: WizardRef): string => {
+    const room = webRoomId(human, w.uid);
+    const s = deps.state(room);
+    const me: Who = { kind: "wizard", id: w.uid };
+    const hu = humanWho(human);
+    if (s && s.members.has(whoKey(me)) && s.members.has(whoKey(hu))) return room;
+    const at = now();
+    let ord = s?.nextOrd ?? 1;
+    const ops: RoomOp[] = [];
+    if (!s) ops.push({ op: "open", at, room, kind: "wecom-dm", title: `web · ${deps.nameOf(human)} ↔ .${w.name}`, by: DAEMON });
+    if (!s?.members.has(whoKey(me))) ops.push({ op: "join", at, room, who: me, ord: ord++, via: "founder", by: DAEMON });
+    if (!s?.members.has(whoKey(hu))) ops.push({ op: "join", at, room, who: hu, ord: ord++, via: "invite", by: DAEMON });
+    if (ops.length) deps.write(room, ops);
+    return room;
+  };
+
+  // ── 路由 ──
+  const me: Handler = async (req, res) => {
+    const s = sessionOf(req);
+    if (!s) { reply(res, 200, { ok: false }); return; }
+    const own = dmRoomOfUser(s.human);
+    // 可写的绑定 room 快照 (只是 UX; 服务端写入时逐条重校验): 本人的单聊 + 他出现过的绑定 room, 过一遍 §4.4 的口径
+    const rooms: string[] = [];
+    for (const id of new Set([own, ...deps.roomIds()])) {
+      if (!isBoundId(id) || isWebRoom(id) || id.startsWith("me:")) continue;
+      if (id !== own && !appearedIn(deps.state(id), s.human)) continue;
+      const v = judgeRoomWrite(reqFor(s, id, "", false));
+      if (!v.ok && "revoke" in v && v.revoke) { revokeAll(s); reply(res, 200, { ok: false }); return; }
+      if (v.ok) rooms.push(id);
+    }
+    reply(res, 200, { ok: true, who: whoView(s), rooms, anyAgent: true, perMinute: webCfg().perMinute });
+  };
+
+  const login: Handler = async (req, res) => {
+    if (blocked(req, res)) return;
+    const t = now();
+    const ip = clientIpOf(peerOf(req), header(req, "x-forwarded-for"));
+    const gate = judgeRedeem(limits, ip, t);
+    if (!gate.ok) { reply(res, 429, { ok: false, reason: gate.reason }, { "retry-after": String(Math.ceil(gate.retryAfterMs / 1000)) }); return; }
+    const body = await readJson(req);
+    const red = redeemCode(codes, body?.code, t);
+    codes = red.table;
+    if (!red.ok || !principalAllowed(red.issuer)) {
+      const f = recordFailure(limits, ip, t);
+      limits = f.limits;
+      if (f.tripped) {
+        const v = voidAll(codes, t);
+        codes = v.table;
+        v.issuers.forEach((i) => deps.notify(i, "⚠️ chat 登录码兑换失败过多, 已作废全部未使用的登录码。需要登录请重新发 /chat。"));
+        deps.log.warn({ ip, voided: v.issuers.length }, "web: 兑换失败超全局上限, 暂停兑换并作废全部未兑换的码");
+      }
+      reply(res, 401, { ok: false, reason: "登录码无效或已过期" }); // 错码 / 过期 / 已用不区分
+      return;
+    }
+    const cookie = Buffer.from(rand(32)).toString("base64url");
+    const days = webCfg().sessionDays;
+    sessions.set(sha(cookie), { ...red.issuer, hash: sha(cookie), issuedAt: t, expires: t + days * 86_400_000, lastSeen: t });
+    persist();
+    reply(res, 200, { ok: true, who: whoView(red.issuer) }, {
+      "set-cookie": `${COOKIE}=${cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${days * 86_400}${secureReq(req) ? "; Secure" : ""}`,
+    });
+  };
+
+  const logout: Handler = async (req, res) => {
+    if (blocked(req, res)) return;
+    const c = cookieOf(req);
+    if (c) dropWhere((s) => s.hash === sha(c));
+    reply(res, 200, { ok: true }, { "set-cookie": `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secureReq(req) ? "; Secure" : ""}` });
+  };
+
+  const say: Handler = async (req, res) => {
+    if (blocked(req, res)) return;
+    const s = needSession(req, res);
+    if (!s) return;
+    const b = await readJson(req);
+    const room = typeof b?.room === "string" ? b.room : "";
+    const text = typeof b?.text === "string" ? b.text : "";
+    const nonce = typeof b?.nonce === "string" ? b.nonce : "";
+    const re = typeof b?.re === "string" && b.re ? b.re : undefined;
+    if (!b || !room || !nonce || nonce.length > 128) { reply(res, 400, { ok: false, reason: "需要 room / text / nonce" }); return; }
+    const container = !isWebRoom(room) && isBoundId(room) ? await deps.isContainer(room).catch(() => false) : false;
+    const v = judgeWrite(reqFor(s, room, text, container));
+    if (!v.ok) {
+      if (v.revoke) revokeAll(s);
+      reply(res, v.status, { ok: false, reason: v.reason });
+      return;
+    }
+    const rate = judgeSessionRate(stamps.get(s.hash) ?? [], now(), webCfg().perMinute);
+    if (!rate.ok) { reply(res, 429, { ok: false, reason: rate.reason }, { "retry-after": String(Math.ceil(rate.retryAfterMs / 1000)) }); return; }
+    // web 1:1 room 由 daemon 开 + 入座 (幂等); 对方 wizard 名册上有 (judgeWrite 已验)
+    const web = parseWebRoom(room);
+    if (web) ensureWebRoom(s.human, deps.wizardByUid(web.wizardUid)!);
+    const st = deps.state(room);
+    if (!st) { reply(res, 404, { ok: false, reason: "room 不存在" }); return; }
+    if (re && !st.byId.has(re)) { reply(res, 400, { ok: false, reason: "re 指向的消息不在这个 room" }); return; }
+    stamps.set(s.hash, [...(stamps.get(s.hash) ?? []).filter((x) => now() - x < 60_000), now()]);
+    // ext = 客户端 nonce (加前缀免得与 IM msgid 撞): judge 对 inbound 的同 ext 去重 → duplicate
+    const verdict = deps.append(room, { author: humanWho(s.human), kind: "say", text: text.trim(), origin: "inbound", via: "web", ext: "web:" + nonce, ...(re ? { re: [re] } : {}) });
+    if (!verdict.ok) { reply(res, verdict.status, { ok: false, reason: verdict.reason }); return; }
+    if (!verdict.duplicate) { try { deps.afterWrite?.(room, verdict.row); } catch (e) { deps.log.warn({ err: (e as Error).message, room }, "web: afterWrite 失败 (不影响落行)"); } }
+    reply(res, 200, { ok: true, id: verdict.row.id, ...(verdict.duplicate ? { duplicate: true } : {}) });
+  };
+
+  const open: Handler = async (req, res) => {
+    if (blocked(req, res)) return;
+    const s = needSession(req, res);
+    if (!s) return;
+    const b = await readJson(req);
+    const to = typeof b?.to === "string" ? b.to.trim() : "";
+    if (!to) { reply(res, 400, { ok: false, reason: "需要 to (wizard 名或 uid)" }); return; }
+    const w = deps.wizardByNameOrUid(to);
+    if (!w) { reply(res, 404, { ok: false, reason: "名册里没有这个成员" }); return; }
+    const v = judgeRoomWrite({ ...reqFor(s, webRoomId(s.human, w.uid), "", false) });
+    if (!v.ok) {
+      if ("revoke" in v && v.revoke) revokeAll(s);
+      reply(res, v.status, { ok: false, reason: v.reason });
+      return;
+    }
+    reply(res, 200, { ok: true, room: ensureWebRoom(s.human, w) });
+  };
+
+  // ── 控制面: 签发 (guarded 由调用方包) ──
+  const codeRoute: Handler = async (req, res) => {
+    const b = await readJson(req);
+    const cfg = deps.cfg();
+    const as = typeof b?.as === "string" && b.as.trim() ? b.as.trim() : cfg.defaultChat;
+    const issuer = as ? issuerOfPrincipal(as) : undefined;
+    if (!issuer) {
+      reply(res, 400, { ok: false, reason: typeof b?.as === "string" && b.as.trim()
+        ? `--as 要人的 principal (user:<id> / feishu:ou_… / slack:U… / wecom@<名>:<id>), 收到 ${as}`
+        : "没有缺省签发人 (全局 defaultChat 不是 user: principal): 请用 --as <principal>" });
+      return;
+    }
+    const r = issue(issuer);
+    if (!r.ok) { reply(res, r.status, { ok: false, reason: r.reason }); return; }
+    const withLink = webCfg().linkCode;
+    reply(res, 200, { ok: true, who: whoView(issuer), short: showShort(r.short), expiresAt: r.expiresAt, ...(r.host ? { host: r.host } : {}),
+      ...(withLink && r.link ? { link: `${r.link}#c=${r.long}` } : {}),
+      text: renderReceipt({ short: r.short, long: r.long, ...(r.link ? { link: r.link } : {}), ...(r.host ? { host: r.host } : {}), ttlMs: CODE_TTL_MS, withLink }) });
+  };
+
+  const table: Record<string, Handler> = { "GET /api/web/me": me, "POST /api/web/login": login, "POST /api/web/logout": logout, "POST /api/web/say": say, "POST /api/web/open": open };
+  return {
+    routes: Object.fromEntries(WEB_WRITE_ROUTES.map((k) => [k, table[k]!])),
+    codeRoute, issue, revokeAll, sessionCount: () => sessions.size,
+  };
+};
+
+/** IM `/chat` 的回执 (签发成功时): 与 `corps chat code` 同一段文字。 */
+export const receiptFor = (r: Extract<IssueResult, { ok: true }>, withLink: boolean): string =>
+  renderReceipt({ short: r.short, long: r.long, ...(r.link ? { link: r.link } : {}), ...(r.host ? { host: r.host } : {}), ttlMs: CODE_TTL_MS, withLink });
+
