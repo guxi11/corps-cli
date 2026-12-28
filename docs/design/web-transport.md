@@ -1,0 +1,137 @@
+# chat: web 接入点 (web transport) —— 契约
+
+> 来源: 人 (帖 d430e2 消息 [1]; 群消息 4bb20c4c.8 / 4bb20c4c.9), 派活 `.corps-4` → `.AliceNash0` (5e4910c9.1)。
+> 方案往返: 5e4910c9.2 (初稿) · .5 (登录改为「IM 取凭据 → 页面输入」) · .6 (权限 = allowFrom)。本文件是实现的唯一依据。
+
+## 0. 一句话
+
+rolepage 改称 **chat**: 「corps 的 web 接入点 —— 看全部 room 与成员, 也能以自己的 IM 身份在里面说话」。
+IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` 只读票据链接)。
+只改 UI 文案 / 文档 / CHANGELOG; **代码标识符、`/role` 路由、`?id=` 票据一律不动**。
+
+## 1. 模型
+
+- **人 = 他在某个 IM 上的身份**。web 不发明新账号: 会话绑定一个签发人 `{human, transport, account?}`,
+  `human` 就是该人在账本里的作者 id (`Who {kind:"human", id}`: 默认企微 = 裸 userid; 飞书 / Slack / 命名企微 = 带命名空间的 id)。
+  他的准入 principal = `isNamespaced(id) ? id : "user:" + id` (与 `inbound.ts` `authPrincipals` 的 sender 同一口径; 实现时抽一个共享纯函数, 别本地再写一遍)。
+- **web 写入 = 一条人话行**, 走与 IM 入站同一扇门: `hub.append(room, {author:{kind:"human",id}, kind:"say", text, origin:"inbound", via:"web", ext:<客户端 nonce>, re?})`。
+  - 新增 MsgRow 可选字段 **`via?: "web"`** (不新增 MsgOrigin): 所有把 `origin === "inbound"` 当「人话」的读侧 (wake / duty / humanWakeTail / openingOf / perceptron / stats …, 共 ~18 处) 原样成立, 无需逐处补。
+  - 镜像规则 `mirrors()` 改为: `origin ∉ {inbound, migrate}` **或 `via === "web"`** (其余条件不变)。即 web 发进绑定 IM room 的话由 bot 代发到该 IM; IM 来的人话照旧不回发。
+  - 镜像正文头: `<显示名> · web：<正文>` (显示名 = `/me` 设的用户名表, 没有就用 id)。不加 emoji (若要加, 放 `shared/brand-ids.ts`)。不开占位气泡。
+  - 去重: 客户端每条带 `nonce` (uuid) 落 `ext`; judge 对 inbound 的 ext 去重已存在 (同 room 内同 ext 返回 duplicate)。
+- **wizard 的回复**不需要任何新逻辑: 绑定 room 照常镜像进 IM, web 靠轮询账本看到 (现有 4s tick; 发话成功后立即刷新一次)。
+
+## 2. web 1:1 room (与任一 wizard 对话)
+
+- id: **`web:<enc(human)>|<wizardUid>`**。`enc` = `me-room.ts` 的 `meUser` (无损可逆; 把它挪进 shared 供两处共用)。用 wizard 的实例 uid, 改名不换房。
+- kind: `direct` (KIND_SPECS 现成: bound、无点名人话交 host)。`kindOfId` 认 `web:` → `direct`; **`transportOfRoomId` 认 `web:` → `"web"`** (否则现在会落到 wecom 兜底 —— 这是本次最危险的一处, 测试钉死)。
+- 开房 / 复用: `POST /api/web/open {to}` → daemon 以 DAEMON 身份 open (title `web · <人名> ↔ .<wizard>`) 并让 wizard、人入座 (幂等; 已有就直接返回 id)。wizard 是唯一 wizard 成员 = host。
+- 它是账本里的一等 room: duty / 关账 / overdue / stale-gc / rolepage / 搜索照常; wizard 用 `chat_reply` / `chat_say` 答, 行 `mirrors()` 为真 → `registry.send` → web 适配器 (no-op ok)。
+- 审批卡仍落该 wizard 的 home IM (本期不在 web 上点卡)。
+
+## 3. web transport 适配器 (`daemon/transport/web/`)
+
+- `TransportId` 加 `"web"`; `owns(room) = room.startsWith("web:")`; `send` / `sendCard` 返回 `{ok:true}` 不推任何东西 (账本就是通道); caps: markdown `plain`、无 placeholder / cards:"none" / threads false / media "none" / history false。
+- 没有入站事件流 (`start` 立即 resolve): web 的写入是 HTTP 路由直接调 humanLine 同款落行函数, 不经 InboundSink (那条路要造 WeCom 形帧, 不值得)。
+- `registry` 注册它 (总开关关了也注册 —— 保证 `web:` room 永远不会兜底到企微; 关只是拒绝写路由)。
+
+## 4. 鉴权
+
+### 4.1 凭据 (登录码)
+
+- 取: 人在 IM **单聊**里发 `/chat` (群里发: 回「请在单聊里发 /chat」不签发); 或本机 `corps chat code [--as <principal>]` (控制面 socket + daemon token; 缺省签发人 = 全局 `defaultChat` 若是 `user:` principal, 否则报错要求 `--as`, 且 `--as` 的 principal 必须在某实例 allowFrom 里)。
+- 签发前提 (⚑1): 签发人**本人 principal** 在该实例 `allowFromOf(cfg, transport, account)` 里 (或含 `all`)。只靠群放行的人拿不到 (他在 IM 里也没法和 bot 单聊)。
+- 形态: **短码** 10 位 Crockford base32 (去 I L O U), 显示 `XXXXX-XXXXX`, 兑换时忽略大小写 / 空格 / 连字符; 外加同批一张 **长码** (32 字节 base64url) 只用于带码 chatlink。两张互为一批: 兑任一张, 整批作废。
+- 一次性、**5 分钟**过期; 同一签发人新签一批 → 旧批作废。只存内存 (sha256 hash → 记录), reload 后全部作废 (可接受: 再发一次 `/chat`)。
+- 单聊回执: 短码 + 带码 chatlink `<base>/role?id=<该人可用的票据>#c=<长码>` + 一句「页面地址应为 <host:port>, 不是就别输入」+ 有效期。`linkCode:false` 时不给带码链接。
+- 兑换失败 (错码 / 过期 / 已用) 一律同一个 401 文案, 不区分原因。
+
+### 4.2 防爆破 (纯判定 `shared/web-auth.ts`, 状态在 daemon 内存)
+
+- 每来源 IP: 每分钟失败 ≤ 5, 超了该 IP 429 到窗口滑过。
+- 全局: 每分钟失败 ≤ 20, 超了**暂停兑换 60s 且作废当时全部未兑换的码**, 并给每个受影响签发人的单聊发一行告警。
+- 每签发人每小时签发 ≤ 10 批。
+- 带码 chatlink 的长码同样计入失败计数。
+
+### 4.3 会话
+
+- `POST /api/web/login {code}` 成功 → `Set-Cookie: corps_chat=<32 字节随机>; HttpOnly; SameSite=Strict; Path=/; Max-Age=<sessionDays>` (+ `Secure` 当请求经 https 反代, 见 4.5)。
+- 存 `<stateDir>/web/sessions.json` (目录 0700 / 文件 0600 / 原子写), 每项 `{hash: sha256(cookie), human, transport, account?, issuedAt, expires, lastSeen}`; 不存 cookie 原文。
+- 会话身份**只取自凭据签发人**, 与打开页面用的哪张 `?id=` 票据无关: 票据只给读, 有效会话在任何票据的页面上都能显示输入框。
+- `POST /api/web/logout` 删本会话; IM 单聊 `/chat logout` 作废该人全部会话。
+
+### 4.4 每次写入重校验 (⚑2 / ⚑3)
+
+写路由 (`say` / `open`) 每次现算, 任一不过 → 403 (正文写明哪一条):
+1. 会话有效未过期;
+2. 签发人本人 principal 仍在其实例 allowFrom (或 `all`) —— 不在了: 403 **并作废他的全部会话**;
+3. 目标 room:
+   - **绑定 IM room**: (a) `authPrincipals` 口径任一命中该 room 所属实例的 allowFrom (room principal / 话题容器 / 本人), **且** (b) 此人以人作者身份在该 room 账本里出现过, 或该 room 就是他自己的单聊 (`user:<id>` / 命名空间等价)。(b) 防止代发进他不在的群; 人在不同传输上 id 不同, (b) 也天然把他限制在自己那个传输。
+   - **web 1:1 room**: room id 里的 `enc(human)` 必须等于本人 (别人的 1:1 不可写); 对方 wizard uid 必须在名册上。
+   - **dm / adhoc / me / container**: 本期一律 403。
+4. 正文 1..8000 字; 每会话每分钟 ≤ `perMinute` (缺省 20) 条。
+
+### 4.5 传输安全门槛 (每请求判)
+
+写路由 (含 login) 只在以下之一成立时受理, 否则 403 「明文 HTTP 不受理写入 (见 transports.web.allowPlainHttp)」:
+- 请求来自 loopback (含同机 https 反代);
+- 请求来自 tailscale 地址 (100.64.0.0/10 / fd7a:115c:a1e0::/48 —— wireguard 已加密);
+- `transports.web.allowPlainHttp: true` (人显式承担局域网嗅探风险)。
+
+### 4.6 CSRF / 来源
+
+- 写路由必须带 `x-corps-web: 1` 头 (跨站表单发不出自定义头), 且 `Origin` (若有) 的 host 必须等于请求 `Host`。
+- cookie `SameSite=Strict`。
+
+### 4.7 路由面
+
+- 视图端口白名单新增 `WEB_WRITE_ROUTES` (单一来源常量, 与 `CHAT_ROUTE_KEYS` 并列): `GET /api/web/me`, `POST /api/web/login`, `POST /api/web/logout`, `POST /api/web/say`, `POST /api/web/open`。
+- **只挂在 daemon 上** (控制面 socket 与视图口都注册; svr 不注册)。svr 的页面请求 `/api/web/me` 得 404 → 不显示输入框, 显示一行「在 svr 上只读; 要发话请打开本机 daemon 的 chat」(daemon 的视图口 base 若在 facts 里就给链接 —— 可选, 不阻塞)。
+- 控制面另加 `POST /web/code` (guarded, 给 `corps chat code`)。
+- 只读 `?id=` 票据持有者: 没有 cookie → 写路由 401; 只读路由行为不变。
+
+### 4.8 配置 `transports.web` (gate 跟随 transports = hidden; 热生效)
+
+```jsonc
+"web": {
+  "enabled": true,          // false = 写路由一律 403 (适配器仍注册, 见 §3)
+  "sessionDays": 7,
+  "allowPlainHttp": false,
+  "linkCode": true,         // /chat 回执是否附带码 chatlink
+  "perMinute": 20
+}
+```
+`instanceCfgOf(cfg, "web")` 必须返回 undefined (web 没有自己的 allowFrom / approvers —— 权限永远是签发人原 IM 实例的)。
+
+## 5. HTTP API (前后端契约)
+
+所有写路由: 请求头 `x-corps-web: 1`、`content-type: application/json`; 回包 `{ok:boolean, reason?:string, ...}`。
+
+| 路由 | 请求 | 成功回包 | 失败 |
+|---|---|---|---|
+| `GET /api/web/me` | (cookie) | `{ok:true, who:{id, name, transport, account?}, rooms:[<可写的绑定 room id>…], anyAgent:true, perMinute}`; 无会话 `{ok:false}` 200 | svr 上 404 |
+| `POST /api/web/login` | `{code}` (短码或长码) | `{ok:true, who:{…}}` + Set-Cookie | 401 统一文案 / 429 / 403 (门槛) |
+| `POST /api/web/logout` | `{}` | `{ok:true}` + 清 cookie | — |
+| `POST /api/web/say` | `{room, text, re?: string, nonce}` | `{ok:true, id:<行 id>, duplicate?:true}` | 401 / 403 (原因) / 429 / 400 |
+| `POST /api/web/open` | `{to: <wizard 名或 uid>}` | `{ok:true, room:<web:… id>}` | 401 / 403 / 404 (名册无此人) |
+
+`rooms` 是 4.4 ⚑2 的结果快照 (给前端决定在哪些 room 显示输入框); 服务端写入时仍逐条重校验, 前端快照只是 UX。
+
+## 6. 前端 (web/chat.js / chat.css)
+
+- 启动时 `GET /api/web/me`。fragment `#c=…` 存在 → 先 `POST /api/web/login` 并 `history.replaceState` 抹掉 fragment (无论成功与否)。
+- 无会话: 顶栏一个「输入凭据」入口 (弹框: 输入短码, 提示「在 IM 单聊里发 /chat 获取」)。404 (svr) → 不显示入口, room 视图底部一行只读说明。
+- 有会话: 顶栏显示「以 <名字> 身份 · 退出」; room 视图 (当前 room ∈ `rooms` 或是本人的 `web:` room) 底部出现输入框 (Enter 发送 / Shift+Enter 换行, 发送中禁用, 失败原样显示 reason, 成功后立即重拉该 room)。
+- 成员 (wizard) 卡片 / 名片上加「对话」按钮 → `POST /api/web/open` → 跳进返回的 room。
+- 引用回复: 消息行上「回复」把该行 id 填进 `re` (可选, 不阻塞)。
+- 文案改名: 页面标题 / 顶栏 / 说明里的 rolepage / 角色页 → chat; 链接称呼 → chatlink。
+
+## 7. 测试 (tests/, `npx tsx`)
+
+- `tests/web-auth.test.ts` (纯): 短码生成 / 规范化 / 字母表; 一次性 + 过期 + 批作废; 三层限流边界; 4.4 判定 (allowFrom 本人 / 群放行 / `all` / 未出现过的群 / 别人的 web room / dm·adhoc 403); 传输安全门槛 (loopback / tailscale / LAN / allowPlainHttp)。
+- `tests/web-transport.test.ts`: `transportOfRoomId("web:…") === "web"`、`kindOfId === "direct"`、`registry.of("web:…")` 是 web 适配器而**不是**企微; `mirrors()` 对 `via:"web"` 为真、对普通 inbound 为假; web 1:1 id 编解码可逆。
+- 路由级 (起 http handler, 不起真 daemon 亦可): 只读票据无 cookie 打写路由 401; 缺 `x-corps-web` 403; 错 Origin 403; 登录成功后 say 落行带 via:"web"; 移出 allowFrom 后 say 403 且会话作废。
+
+## 8. 不在本期
+
+跨 IM 人话互相镜像 (同 room 绑飞书 + 企微源); web 上点审批卡; SSE 推送; svr 代理写入; dm / adhoc 插话。
