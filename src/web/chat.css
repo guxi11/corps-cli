@@ -1511,3 +1511,9 @@ pre.tl-tx { padding: 6px 8px; border-radius: 6px; background: var(--card); font:
 .tl-more:hover { color: var(--accent); border-color: var(--accent) }
 .tl-end { margin: 8px 0; text-align: center; color: var(--faint); font-size: 11.5px }
 @media (max-width: 760px) { .tlv { align-items: stretch } .tl-box { width: 100vw; height: 100dvh; border-radius: 0 } .tl-hd { flex-wrap: wrap } .tl-sess { flex-basis: 100%; order: 3 } }
+/* 转发去向: 行下一排小钮, 一个去处一枚; 私聊行在自己 room 之外的 ↗ 直达。 */
+.rv-fwd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 0 2px; font-size: var(--fs-meta); color: var(--faint) }
+.rv-fwdb { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--mute); font: inherit; font-size: 11.5px; line-height: 18px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.rv-fwdb i { font-style: normal; color: var(--faint) }
+.rv-fwdb:hover { color: var(--accent); border-color: var(--accent) }
+.rv-roomtag.rv-pjump { padding: 0 3px; font-weight: 600 }

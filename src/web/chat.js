@@ -2386,6 +2386,16 @@
     return '<div class="rv-bub rv-card ' + (c.status === 'done' ? 'ok' : 'off') + '">' + bar + '<div class="rv-cb">' + (body ? '<div class="rv-tx">' + body + '</div>' : '<p class="rv-empty">(无正文)</p>') +
       (files ? '<div class="rv-files">' + files + '</div>' : '') + (m.rems || '') + artifactRow(m) + '</div></div>';
   };
+  // 被转发 / 派到别的 room 的去向 (服务端 fwd: 子行的 for = 这一行, 住在另一个 room): 一枚钮一个去处, 点了跳到被转发后的那一行。
+  var fwdHTML = function (m) {
+    var f = m.fwd;
+    if (!f || !f.length) return '';
+    return '<div class="rv-fwd"><span class="rv-fwdk">↗ 转出</span>' + f.slice(0, 4).map(function (x) {
+      var to = (x.toNames || []).map(safeName).join('、') || '?';
+      return '<button type="button" class="rv-fwdb dt-jump" data-qid="' + esc(x.id) + '" data-qroom="' + esc(x.room) + '" data-qturn="1" title="' +
+        esc((x.kind === 'task' ? '派活' : '提问') + '给 ' + to + ' · ' + (x.roomLabel || x.room) + ' · 点击跳到被转发后的那一行') + '">' + esc(to) + '<i>' + (x.kind === 'task' ? '派活' : '提问') + '</i></button>';
+    }).join('') + (f.length > 4 ? '<span class="rv-fwdk">+' + (f.length - 4) + '</span>' : '') + '</div>';
+  };
   // noDg: 同一轮说了好几句时, 活动条只挂在第一句上 (listHTML / streamHTML 按轮记)。
   var msgHTML = function (m, ctx, cont, noDg) {
     var author = nodeIdOf(m.author);
@@ -2394,7 +2404,7 @@
       : m.author.kind === 'human' ? author === D.role
       : m.author.kind === 'wizard' && (isRoleId(author) || (!!D.uid && m.author.id === D.uid));
     var to = shownTo(m, ctx), hand = isHandoff(m), prog = m.status === 'progress';
-    var room = ctx && m.roomLabel ? roomTagOf(m.room, m.roomLabel) : '';
+    var room = ctx && m.roomLabel ? roomTagOf(m.room, m.roomLabel, m.id) : '';
     // 并进来的 web 对话的行: 一枚很小的中性来源标 (同一条线, 不分两段); 行仍带自己的 room 与 id。
     var src = !ctx && D.mode === 'room' && D.roomId && m.room && m.room !== D.roomId && /^web:/.test(m.room) ? '<span class="rv-src" title="这一句来自你和 ta 的网页对话 (与这个对话合在一条线上)">网页</span>' : '';
     var head = '<div class="rv-hd"><span class="rv-au ' + esc(m.author.kind) + '" data-node="' + esc(author) + '">' + esc(m.authorName) + '</span>' +
@@ -2409,7 +2419,7 @@
       '<div class="rv-avc">' + (cont ? '' : avatarHTML(m.author, m.authorName, author)) + '</div>' +
       '<div class="rv-body">' + tools + (cont ? '' : head) +
       // 过程发生在这句话之前: 活动条 / 过程框排在头与气泡之间, 与一轮里「先过程、后回复」的时间顺序一致。
-      (cont && !noDg ? dgLine(m) : '') + bub + verdict + '</div></article>';
+      (cont && !noDg ? dgLine(m) : '') + bub + verdict + fwdHTML(m) + '</div></article>';
   };
   // 成员进出 = 居中的小号灰色系统通知 (服务端已把同类连续变动折成一条, 文案也是它写好的)。
   var noteHTML = function (n) {
@@ -2452,8 +2462,13 @@
   // 出消息的正文/工具调用是服务端渲染好的 HTML (renderTurnGroup), 直接注入 —— 工具正文
   // 仍是空壳, 展开时由 loadTool 去 /api/tool 取。
   // 私聊 (dm / adhoc, 不绑定传输) 在任何页面都只画单箭头 `A → B`, 不带 room 名; 只有绑定传输的群才把 room 嵌进箭头线。
-  var roomTagOf = function (room, label) {
-    if (isPrivateRoom(roomById(room))) return '';
+  var roomTagOf = function (room, label, id) {
+    if (isPrivateRoom(roomById(room))) {
+      // 私聊不带 room 名; 但这一行若出现在它自己的 room 之外 (wizard 页的时间轴 / 别的 room 里), 给一个 ↗ 直达它 (落点 + 能定位到 turn 就打开)。
+      return id && !(D.mode === 'room' && D.roomId === room)
+        ? '<span class="rv-roomtag rv-pjump dt-jump" role="button" tabindex="0" data-qid="' + esc(id) + '" data-qroom="' + esc(room) + '" data-qturn="1" title="跳到这条消息所在的私聊 room: ' + esc(roomNameOf(roomById(room), label)) + '">↗</span>'
+        : '';
+    }
     return '<span class="rv-roomtag" data-jump-room="' + esc(room) + '">' + esc(roomNameOf(roomById(room), label)) + '</span>';
   };
   // 一轮写进账本的那几行 = 这一轮说出去的话, 一行一颗气泡 (CLI 终句只在上面的过程框里)。
@@ -2463,11 +2478,11 @@
     return list.map(function (m, i) {
       var to = whoTags(recipientsOf(m)) || toTagOf(f);
       var head = routeHead({
-        cls: 'rv-smh', au: auOf(f), room: roomTagOf(m.room, m.roomLabel || m.room), to: to,
+        cls: 'rv-smh', au: auOf(f), room: roomTagOf(m.room, m.roomLabel || m.room, m.id), to: to,
         tail: kindStatusTail(m) + dutyTail(m) +
           '<time>' + esc(fmtDay(m.at)) + '</time>' + (i === 0 && f.meta ? '<span class="mstat">' + f.meta + '</span>' : '')
       });
-      return '<div class="rv-spk" data-said="' + esc(m.id) + '">' + head + (bubbleHTML(m) || '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>') + '</div>';
+      return '<div class="rv-spk" data-said="' + esc(m.id) + '">' + head + (bubbleHTML(m) || '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>') + fwdHTML(m) + '</div>';
     }).join('');
   };
   var toTagOf = function (f) {
@@ -2490,7 +2505,7 @@
       if (f.kind === 'mark') return '<div class="rv-mark" data-id="' + esc(f.id) + '">' + f.html + '</div>';
       if (f.kind === 'ledger') { var lr = f.row, ldup = !!(lr.turn && lr.dg && seenT[lr.turn]); if (lr.turn && lr.dg) seenT[lr.turn] = 1; return msgHTML(lr, true, false, ldup); }
       if (f.kind === 'note') return noteHTML(f);
-      var room = f.roomLabel ? roomTagOf(f.room, f.roomLabel) : '';
+      var room = f.roomLabel ? roomTagOf(f.room, f.roomLabel, f.inj && f.inj.id) : '';
       if (f.kind === 'in') {
         var inj = f.inj || null;
         var tags = (f.tags || []).map(function (t) { return chip(t, 'kind'); }).join('');
@@ -4563,9 +4578,10 @@
     var qi = t.closest('.rq-it, .dt-jump');
     if (qi) {
       if (qi.getAttribute('data-qgone')) return;
-      var qid = qi.getAttribute('data-qid'), qroom = qi.getAttribute('data-qroom') || D.roomId;
+      var qid = qi.getAttribute('data-qid'), qroom = qi.getAttribute('data-qroom') || D.roomId, qturn = !!qi.getAttribute('data-qturn');
       // 同 room 且已在页上: 直接定位; 否则走搜索跳转的同一条路 (jumpRow: 先打开那个 room, 必要时往前翻页再落点)。
-      if (D.mode === 'room' && D.roomId === qroom && rowEl(qid)) landRow(qid); else jumpRow({ id: qid, room: qroom });
+      // data-qturn (转发去向 / 私聊 ↗): 落点后顺手打开那一行对应的 turn (认得出才开)。
+      if (D.mode === 'room' && D.roomId === qroom && rowEl(qid)) { landRow(qid); if (qturn) openRowTurn(qid); } else jumpRow({ id: qid, room: qroom, openTurn: qturn });
       return;
     }
     var rb = t.closest('[data-raw-toggle]');
@@ -4701,9 +4717,14 @@
     S.hit = { id: id, until: Date.now() + 2000 };
     return true;
   };
+  /** 这一行认得出它的 turn (行上有「过程」入口) 就打开右栏的过程; 已经开着同一条就不动 (openProc 再点会关)。 */
+  var openRowTurn = function (id) {
+    var row = rowEl(id), b = row && row.querySelector('.rv-open[data-turn]');
+    if (b && !(S.proc && S.proc.msgId === id)) b.click();
+  };
   var jumpRow = function (h) {
     var land = function (left) {
-      if (landRow(h.id)) return;
+      if (landRow(h.id)) { if (h.openTurn) openRowTurn(h.id); return; }
       if (left > 0 && D.roomId === h.room && D.earlier) olderPage().then(function () { land(left - 1); });
     };
     h.room = canonRoom(h.room);
