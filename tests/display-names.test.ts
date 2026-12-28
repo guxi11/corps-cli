@@ -28,7 +28,7 @@ const recs = [
 ];
 const dm = meDisplayMap(recs, table);
 assert.equal(dm.get(recs[0]!.target), "me-z");
-assert.match(dm.get(recs[1]!.target)!, /^me-z·/, "同昵称的另一个 me 加后缀区分, 不重名");
+assert.match(dm.get(recs[1]!.target)!, /^me-z-5062$/, "同昵称的另一个 me 加后缀区分, 不重名");
 assert.equal(dm.get(recs[2]!.target), "me-zhangsan");
 assert.equal(dm.has("chat:wr1"), false);
 const shown = withDisplayNames(recs, {});
@@ -56,9 +56,57 @@ const state: any = {
 }
 // 系统行正文里的注册名读侧换成显示名 (长的先换: 带 -2 后缀的不被前缀截胡); 没有别名表 = 原样
 {
-  const f: any = { nameAliases: { "me-feishu-ou_5062c052522f336e7b3": "me-z", "me-feishu-ou_5062c052522f336e7b3-2": "me-z·5062" } };
+  const f: any = { nameAliases: { "me-feishu-ou_5062c052522f336e7b3": "me-z", "me-feishu-ou_5062c052522f336e7b3-2": "me-z-5062" } };
   const sc = aliasScrub(f);
-  assert.equal(sc({ text: "[corps] ⏰ @z 第 1 次提醒 · .me-feishu-ou_5062c052522f336e7b3 在等你; .me-feishu-ou_5062c052522f336e7b3-2 也在" }).text, "[corps] ⏰ @z 第 1 次提醒 · .me-z 在等你; .me-z·5062 也在");
+  assert.equal(sc({ text: "[corps] ⏰ @z 第 1 次提醒 · .me-feishu-ou_5062c052522f336e7b3 在等你; .me-feishu-ou_5062c052522f336e7b3-2 也在" }).text, "[corps] ⏰ @z 第 1 次提醒 · .me-z 在等你; .me-z-5062 也在");
   assert.equal(aliasScrub({} as any)({ text: "x" }).text, "x");
 }
+
+// ── 人面显示名是合法名字 token, 回复头能反解回 target (去重 / 引用路由都靠这条) ──
+import { bindTagLinker, parseTagHeader, resolveTagTarget, tagHead, shownName, displayName, linkTags } from "../src/shared/session-label.js";
+const U = (id: string, nick: string) => ({ target: "user:" + meUser(id) + "#me", name: "me-" + id.replace(/\W/g, "-"), kind: "me", id, nick });
+const odd = [
+  U("feishu:ou_aaaa0000bbbb1111cccc2222dddd3333", "张 三·Zhang"),                 // 空格 + 间隔号
+  U("feishu:ou_bbbb0000bbbb1111cccc2222dddd3333", "😀!!"),                          // 清完为空
+  U("feishu:ou_cccc0000bbbb1111cccc2222dddd3333", "abcdefghij_abcdefghij_abcdefghij"),   // 表可手写超 24 字, me- 后超 32
+  U("feishu:ou_dddd0000bbbb1111cccc2222dddd3333", "张 三·Zhang"),                 // 与第一位同昵称
+];
+const oddTable = Object.fromEntries(odd.map((r) => [r.id, r.nick]));
+const om = meDisplayMap(odd, oddTable);
+const TOKEN = /^[\p{L}\p{N}_-]{1,32}$/u;
+assert.ok([...om.values()].every((n) => TOKEN.test(n)), "显示名全是名字 token 且 ≤ 32: " + [...om.values()].join(" | "));
+assert.equal(om.get(odd[0]!.target), "me-张-三-Zhang", "空格 / 间隔号折成 -");
+assert.equal(om.get(odd[1]!.target), "me-用户bbbb", "清完为空退 me-用户<前 4 位>");
+assert.equal(Array.from(om.get(odd[2]!.target)!).length, 32, "超长截到 32");
+assert.equal(om.get(odd[3]!.target), "me-张-三-Zhang-dddd", "同名加 id 前 4 位");
+assert.equal(new Set(om.values()).size, odd.length, "互不重名");
+// 不与非 me 成员的注册名撞
+assert.equal(meDisplayMap([{ target: "chat:wr1", name: "me-z", kind: "steward" }, recs[0]!], table).get(recs[0]!.target), "me-z-5062");
+
+// 头 → 反解 → 回到 target: 模拟 daemon 的 linker (注册名优先, 认不出按显示名)
+{
+  const all = [...recs, ...odd];
+  const tb = { ...table, ...oddTable };
+  const shownMap = meDisplayMap(all, tb);
+  const byReal = new Map(all.map((r) => [r.name.toLowerCase(), r.target] as const));
+  bindTagLinker({
+    urlOf: () => undefined,
+    resolve: (n) => byReal.get(n.replace(/^\./, "").toLowerCase()) ?? [...shownMap].find(([, v]) => v.toLowerCase() === n.replace(/^\./, "").toLowerCase())?.[0],
+    nameOf: (t) => all.find((r) => r.target === t)?.name ?? "",
+    shownOf: (t) => shownMap.get(t),
+  });
+  for (const r of all.filter((x) => x.kind === "me")) {
+    const head = tagHead(r.target);
+    assert.equal(shownName(r.target), shownMap.get(r.target));
+    assert.equal(displayName(r.target), r.name, "系统面仍是注册名");
+    const parsed = parseTagHeader(head + "：正文");
+    assert.equal(parsed.tag, shownMap.get(r.target), "头里写的是显示名, 能解析出来: " + head);
+    assert.equal(resolveTagTarget(parsed.tag!, "chat:wr1"), r.target, "显示名反解回同一个 target (去重 / 引用路由)");
+    assert.equal(resolveTagTarget(r.name, "chat:wr1"), r.target, "旧头 (注册名) 仍反解得到");
+  }
+  assert.equal(tagHead("chat:wr1"), tagHead("chat:wr1"), "非 me 成员不受影响");
+  assert.ok(tagHead("chat:wr1").endsWith("corps-1"));
+  assert.match(linkTags(recs[0]!.target, "找 .me-z 看看"), /me-z/, "正文里的显示名提及也认得");
+}
+
 console.log("display-names.test: ok");

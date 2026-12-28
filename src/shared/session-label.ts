@@ -195,6 +195,9 @@ export interface TagLinker {
   resolve: (name: string, from: string) => string | undefined;
   /** target → 它的全局名字 ("" = 名册里没有)。 */
   nameOf: (target: string) => string;
+  /** 人面 (回复头 / 审批卡身份位) 的显示名, 如 me 分身的 `me-<昵称>`; undefined = 没有别名, 用 nameOf。
+   *  resolve 必须认它 (头被反解回 target); 系统面 / 寻址仍只用 nameOf。 */
+  shownOf?: (target: string) => string | undefined;
   /** 它在群里替谁说话 (定时任务执行体 = 日程主人); undefined = 替自己。 */
   voiceOf?: (target: string) => string | undefined;
   /** 它的档位 (WizardRecord.tier)。写侧不再用 (回复头的 emoji 是统一的 BRAND_EMOJI, 不随档位变); 留给 rolepage 一类展示面。 */
@@ -213,6 +216,10 @@ export const targetOfTagUrl = (url: string): string | undefined => linker?.targe
  *  不带任何记号; 记号只在人面原子 (tagHead 一族) 里出现, 调用方不许自己拼。 */
 export const displayName = (target: string | undefined): string =>
   target ? linker?.nameOf(target) || tagOfKey(target) : "";
+
+/** 人面的名字: 显示别名 (me 分身 `me-<昵称>`) 优先, 否则就是 displayName。写进 IM 的头 / 卡身份位走这里, 系统面不走。 */
+export const shownName = (target: string | undefined): string =>
+  (target ? linker?.shownOf?.(target) : undefined) || displayName(target);
 
 /** 会话 key 的形态 (`user:xxx#slot` / `chat:wr…` / 内部 `wezard:internal`) —— 它永远不是名字。 */
 export const isSessionKey = (s: string): boolean => /^(?:user|chat|group|wezard):/.test(s.trim());
@@ -286,7 +293,7 @@ export const SPEAKER_KIT: Readonly<Record<string, (...a: never[]) => string>> = 
 /** 头的裸形态 `👮 name` —— **人面专用** (企微气泡头/审批卡徽标), 系统面用
  *  displayName / stripSigil 的裸名 (§1.5 矩阵); 名字都拿不到时为空 (不写头)。 */
 export const tagHead = (target: string | undefined): string => {
-  const name = displayName(target);
+  const name = shownName(target);
   return name ? `${BRAND_EMOJI} ${name}` : "";
 };
 

@@ -41,15 +41,26 @@ export const meUserOfTarget = (target: string): string | undefined => {
 
 export interface DisplayRec { readonly target: string; readonly name: string; readonly kind?: string }
 
-/** target → 显示名, 只含 me 分身。两个人同昵称时后者加 `·<id 前 4 位>` 区分。 */
+/** 显示名里的最长字符数 —— 回复头 / 提及的名字 token 上限 (session-label NAME_CHARS {1,32}), 超了头就反解不出。 */
+const SHOWN_MAX = 32;
+/** 昵称 / id 清成名字 token 字符 (字母数字 `_` `-`): 其余连续字符折成一个 `-`, 首尾 `-` 去掉。 */
+const tokenOf = (s: string): string => s.replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "");
+const clip = (s: string, n: number): string => Array.from(s).slice(0, n).join("");
+
+/** target → 显示名, 只含 me 分身: `me-<昵称>`, 一律是合法的名字 token (回复头 / 提及能反解), 总长 ≤ 32。
+ *  昵称清成 token 字符, 清完为空退 `用户<id 前 4 位>` (企微 userid 同样先清); 两个人同名时后者加 `-<id 前 4 位>`;
+ *  也不与非 me 成员的注册名撞 (撞了同样加后缀)。 */
 export const meDisplayMap = (recs: readonly DisplayRec[], table: UserNames): ReadonlyMap<string, string> => {
-  const taken = new Set<string>();
+  const isMe = (r: DisplayRec): boolean => r.kind === "me" || ME_TARGET.test(r.target);
+  const taken = new Set(recs.filter((r) => !isMe(r)).map((r) => r.name.toLowerCase()));
   return new Map(recs.flatMap((r) => {
-    const user = r.kind === "me" || ME_TARGET.test(r.target) ? meUserOfTarget(r.target) : undefined;
+    const user = isMe(r) ? meUserOfTarget(r.target) : undefined;
     if (!user) return [];
-    const base = "me-" + (nickOf(table, user) || humanShort(user));
-    const name = taken.has(base) ? `${base}·${humanShort(user).replace(/^用户/, "").slice(0, 4)}` : base;
-    taken.add(name);
+    const who = tokenOf(nickOf(table, user)) || tokenOf(humanShort(user)) || "用户";
+    const base = clip("me-" + who, SHOWN_MAX);
+    const id4 = tokenOf(humanShort(user).replace(/^用户/, "")).slice(0, 4);
+    const name = taken.has(base.toLowerCase()) ? `${clip(base, SHOWN_MAX - 1 - id4.length)}-${id4}` : base;
+    taken.add(name.toLowerCase());
     return [[r.target, name] as const];
   }));
 };

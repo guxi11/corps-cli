@@ -35,7 +35,7 @@ const apprenticeSession = (sessionId: string): boolean =>
   isApprentice(wizardStore(), targetOfSession(sessionId) ?? "");
 import type { Handler } from "./http.js";
 import { json, readBody } from "./http.js";
-import { displayName, tagBadge, withTagHeader } from "../shared/session-label.js";
+import { shownName, tagBadge, withTagHeader } from "../shared/session-label.js";
 import { chatPolicyOf } from "./chat-name.js";
 import { isStewardTarget } from "./steward.js";
 import { wizardStore } from "./wizard.js";
@@ -159,7 +159,7 @@ const buildSource = (danger?: string, who?: string): NonNullable<Card["from"]> =
 /** 卡片身份位上写谁: wizard 的全局名 (名册里的名字, 也是它唯一的地址); 名册还没
  *  落定才退回会话名 (#tag / CC 会话名 / transcript 首条 / 短 id) —— 那是临时口径。 */
 const cardName = (chatKey?: string, transcriptPath?: string, sessionId?: string): string =>
-  (chatKey ? displayName(chatKey) : "") || sessionNameFor(chatKey, transcriptPath, sessionId);
+  (chatKey ? shownName(chatKey) : "") || sessionNameFor(chatKey, transcriptPath, sessionId);
 
 interface Rendered {
   body: string;  // wrapped in quote_area as the parameters block

@@ -562,15 +562,24 @@ const main = async (): Promise<void> => {
   // 只认真有其人的 —— 随手写的 `.gitignore` 不该变成一个开在空栏上的链接。
   const known = (t: string): boolean => bridge.chatTargets(t).includes(t);
   // 名册在下面的 mirror 块里才绑 (bindWizardStore) —— 这里全走 wizardStore() 惰性取。
+  // 人面显示名 (me 分身 `me-<昵称>`): 现算 (昵称随时会改), me 分身很少, 全表扫一遍够便宜。
+  const shownMeMap = (): ReadonlyMap<string, string> => meDisplayMap(wizardStore()?.all() ?? [], userNames.table());
+  const shownMeOf = (t: string): string | undefined => shownMeMap().get(t);
+  const shownTargetOf = (name: string): string | undefined => {
+    const k = name.replace(/^\./, "").toLowerCase();
+    return [...shownMeMap()].find(([, shown]) => shown.toLowerCase() === k)?.[0];
+  };
   bindTagLinker({
     targetOfUrl: (url) => footerTarget(url, detailRoots(cfg.daemon), known),
     urlOf: (t) => chatUrlFor(cfg.daemon, t),
     urlsOf: (t) => chatUrlsFor(cfg.daemon, t),
+    // 注册名优先; 认不出再按人面显示名 (me 分身 `me-<昵称>`) 找回 —— 头里写的是显示名, 反解 / 去重 / 引用路由都得回到同一个 target。
     resolve: (name, from) => {
-      const t = wizardStore()?.byName(name)?.target;
+      const t = wizardStore()?.byName(name)?.target ?? shownTargetOf(name);
       return t && known(t) ? t : undefined;
     },
     nameOf: (t) => settleName(wizardStore(), chatNameOf(cfg, t), t),
+    shownOf: (t) => shownMeOf(t),
     voiceOf: (t) => wizardStore()?.get(t)?.voiceOf,
     tierOf: (t) => wizardStore()?.get(t)?.tier,
   });
@@ -1727,6 +1736,11 @@ const main = async (): Promise<void> => {
       w.kind === "wizard" ? "." + (roomWizardOf(w.id)?.name ?? w.id)
         : w.kind === "human" ? displayUser(userNames.table(), w.id)
         : (extNameOf(w) ? extLabel(extNameOf(w)!) : SYSTEM_AUTHOR);
+    /** 镜像进 IM 气泡的名字 (人面): wizard 走显示名 (me 分身 `me-<昵称>`); 系统面 / 寻址仍是 roomNameOf。 */
+    const bubbleNameOf = (w: Who): string => {
+      const shown = w.kind === "wizard" ? shownMeOf(roomWizardOf(w.id)?.target ?? "") : undefined;
+      return shown ? "." + shown : roomNameOf(w);
+    };
     /** 引导化身, 或未绑定群 / 幽灵房里的成员: 不逾期催、不走 stale-gc、不收账 ——
      *  收了 / 催了只会把引导唤起再把同一个问题问人一遍 (24h 循环)。 */
     const quietWizard = (uid: string, room: string): boolean => {
@@ -1827,13 +1841,13 @@ const main = async (): Promise<void> => {
       // 收话人: 显式点名的 wizard (to) + 被答复那条消息的 wizard 作者 (re), 去掉自己与重复。
       const replied = (row.re ?? []).flatMap((id) => roomState(chat)?.msgs.find((r) => r.id === id)?.author ?? []);
       const addressees = authorTarget
-        ? [...new Set([...(row.to ?? []), ...replied].filter((w) => w.kind === "wizard" && w.id !== row.author.id).map(roomNameOf))]
+        ? [...new Set([...(row.to ?? []), ...replied].filter((w) => w.kind === "wizard" && w.id !== row.author.id).map(bubbleNameOf))]
         : [];
       // 欠人的提问 (need / 点名人的 ask): 正文头加醒目前缀 + @ 被问的人, 账本里的正文不动。
       // web 来的人话 (via:"web", 只有这类 inbound 行会镜像出去): 由 bot 代发进 IM, 正文头 `[web] <显示名>：` (webSayHead; 记号在前, 名字不在行首) 标明是谁从网页说的 (显示名走 /me 用户名表)。
       const webSaid = row.via === "web" && row.author.kind === "human";
       const body = webSaid ? (plain ? `${webSayHead(displayUser(userNames.table(), row.author.id))}${plain}` : "")
-        : plain ? humanAskHead(row, roomNameOf) + addressed(addressees, plain) : "";
+        : plain ? humanAskHead(row, bubbleNameOf) + addressed(addressees, plain) : "";
       // 头像 / 尾部署名都由 tracker 从正文头反解 —— 覆盖占位气泡也必须带这个头,
       // 否则那条气泡既没有身份也没有 rolepage 链接 (它就是人点名的那个 wizard 的答复)。
       // web 人话是「人」在说话, 不是系统行: 不套系统头。
