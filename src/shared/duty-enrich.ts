@@ -5,7 +5,7 @@
 // 抓不到 turn (老记录 / 没有 turn 的后端) = 不挂, 前端退回现状。
 import type { BoardCard, DutyBoard } from "./duty-board.js";
 import type { DutyTree, TreeNode } from "./duty-tree.js";
-import { dutyMarksOf, toRoomMsg, type CloseMark, type DutyMark, type RoomMsg } from "./room-view.js";
+import { dutyBall, dutyMarksOf, toRoomMsg, type CloseMark, type DutyBall, type DutyMark, type RoomMsg } from "./room-view.js";
 import { holderOf, sameWho, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
 import { titleOfRow } from "./row-derived.js";
 import type { LiveLine } from "./turn-digest.js";
@@ -66,7 +66,7 @@ export const enrichBoard = (board: DutyBoard, states: readonly RoomState[], n: R
 
 // ── wizard 名片: 欠谁 / 谁欠我 ──────────────────────────────────────────
 
-export interface DebtItem { msg: string; room: string; roomLabel: string; title: string; other: string; kind: string; at: number }
+export interface DebtItem { msg: string; room: string; roomLabel: string; title: string; other: string; kind: string; at: number; ball?: DutyBall }
 export interface Debts { owes: DebtItem[]; owesTotal: number; owed: DebtItem[]; owedTotal: number }
 export const DEBT_MAX = 6;
 
@@ -78,8 +78,9 @@ export const debtsOf = (states: readonly RoomState[], uid: string, n: RenderName
     .map((d) => ({ s, d, holder: holderOf(s, d) })));
   const item = (x: (typeof all)[number], other: Who | undefined): DebtItem => {
     const asked = x.s.byId.get(x.d.msg);
+    const ball = dutyBall(x.d, x.holder, (w) => n.nameOf(w));
     return {
-      msg: x.d.msg, room: x.s.id, roomLabel: n.roomLabel(x.s.id), kind: x.d.kind, at: x.d.at,
+      msg: x.d.msg, room: x.s.id, roomLabel: n.roomLabel(x.s.id), kind: x.d.kind, at: x.d.at, ...(ball ? { ball } : {}),
       title: (asked ? titleOfRow(asked) : "") || "(无正文)", other: other ? n.nameOf(other) : "",
     };
   };

@@ -79,7 +79,7 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 /* ── 左栏顶: 当前 role 的名片 (身份); 关系/日程入口是名片下、会话列表上的一排 ──── */
 .rolebar {
   /* margin 归零: 通用 header 规则带着 8px 下边距, 会把下面的入口条顶得上宽下窄。 */
-  position: relative; flex: none; margin: 0; padding: 16px 16px 14px; border-bottom: 1px solid var(--line);
+  position: relative; flex: none; margin: 0; padding: 10px 14px; border-bottom: 1px solid var(--line);
   display: flex; flex-direction: column; gap: 8px; background: var(--card);
   /* 通用 header 规则带着 flex-wrap:wrap + align-items:baseline —— 竖轴上那会让名片按内容撑宽 (max-content),
      长名字 / 长路径就冲出侧栏。 */
@@ -89,8 +89,8 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 .rolebar .id { display: flex; gap: 10px; align-items: center; min-width: 0 }
 /* 与会话项头像同一套不透明底, 放大到名片尺寸。 */
 .rolebar .id .av {
-  flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px;
-  background: var(--av-bg); box-shadow: inset 0 0 0 1px var(--av-line); font-size: 23px; line-height: 1;
+  flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px;
+  background: var(--av-bg); box-shadow: inset 0 0 0 1px var(--av-line); font-size: 19px; line-height: 1;
 }
 .rolebar .id .l { min-width: 0; display: flex; flex-direction: column; gap: 2px }
 .rolebar .id .nm { font-size: 15.5px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -974,30 +974,13 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-msg > .rv-dg .rv-dgt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .rv-msg > .rv-dg:hover { color: var(--accent); border-color: var(--accent) }
 .rv-msg > .rv-dg.on { background: var(--mine); color: var(--accent); border-color: var(--accent); font-weight: 400 }
-.rv-chip.dt { gap: 3px; border: 0; font: inherit; font-size: 11px; line-height: 17px }
-.rv-chip.dt.open { background: var(--them-soft); color: var(--ink) }
-.rv-chip.dt.open.late { background: #fdf1e3; color: #9a5b10 }
-.rv-chip.dt.ok { background: #e8f5ee; color: #1a7f3c }
-.rv-chip.dt.warn { background: #fdf1e3; color: #9a5b10 }
-.rv-chip.dt-jump { cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis }
-.rv-chip.dt-jump:hover { filter: brightness(.95); text-decoration: underline }
 /* 关账的那条回复: 引用块缩成一行 (派活的是谁、说了什么由「✓ 交代 ← …」说, 不再抄半屏原文)。 */
 .rv-quote.one .rq-it { flex-direction: row; align-items: baseline; gap: 8px; white-space: nowrap }
 .rv-quote.one .rq-who { flex: none; max-width: 40% }
 .rv-quote.one .rq-tx { flex: 1; min-width: 0 }
 
-/* wizard 名片: 现在在做什么 / 欠谁 / 谁欠它。 */
-.wz-now { margin: 6px 0 2px; padding: 6px 8px; border-radius: 8px; background: color-mix(in srgb, var(--card) 70%, var(--them)); font-size: 11.5px; line-height: 1.5; color: var(--mute); display: flex; flex-direction: column; gap: 4px }
 .wz-row { min-width: 0 }
 .wz-row.live { color: var(--ink); overflow-wrap: anywhere }
-.wz-h { display: block; font-size: 11px; color: var(--faint); letter-spacing: .02em }
-.wz-row.owes .wz-h b { color: #b42318 }
-.wz-row.owed .wz-h b { color: #0969da }
-.wz-d { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; width: 100%; text-align: left; border: 0; background: none; padding: 1px 0; font: inherit; color: var(--ink); cursor: pointer }
-.wz-d:hover .wz-t { color: var(--accent); text-decoration: underline }
-.wz-t { min-width: 0; overflow-wrap: anywhere }
-.wz-o { font-size: 11px; color: var(--faint) }
-.wz-more { display: block; font-size: 11px; color: var(--faint) }
 
 /* ── web 接入点: 会话入口 / 输入区 / 凭据弹框 (契约 docs/design/web-transport.md §6) ─────────────── */
 /* 会话入口: 顶栏右端一枚; 窄屏另有一份在会话列表页 (.in-side), 宽屏藏起来。 */
@@ -1245,10 +1228,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci > .av.tile.t0 { background: #3d6fe0 } .ci > .av.tile.t1 { background: #0f8a6c } .ci > .av.tile.t2 { background: #c06a14 } .ci > .av.tile.t3 { background: #8a49c0 }
 .ci > .av.tile.t4 { background: #c23f6c } .ci > .av.tile.t5 { background: #2b8aa3 } .ci > .av.tile.t6 { background: #66762a } .ci > .av.tile.t7 { background: #7a5f4e }
 /* 状态位 (每行至多一个): 等你 / 进行中 N / 未读数 */
-.ci-st { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 17px; white-space: nowrap }
-.ci-st.wait { background: var(--st-wait); color: #fff }
-.ci-st.go { background: var(--st-go-bg); color: var(--st-go) }
-.ci-st.go i { width: 6px; height: 6px; border-radius: 50%; background: var(--st-go) }
 .ci .ub { background: var(--st-off); }
 
 /* detail 头: 标题最多两行不截断; 副行 = 头像叠放 · 进行中 · 传输徽标 · 以谁的身份 */
@@ -1370,3 +1349,55 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   .app.proc-open .side { display: none }
   .app.proc-open .thread-in { box-sizing: border-box; width: var(--flow-w); max-width: 100%; margin-left: auto; margin-right: auto }
 }
+
+/* ── duty 统一组件 (chat-workbench §4.5): 状态词在 chat.js 的 DU 表, 颜色只在这里 (--st-* token) ── */
+.du-pill { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; box-sizing: border-box; padding: 0 7px; border: 1px solid transparent; border-radius: 999px; font: inherit; font-size: 11px; line-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle }
+button.du-pill { cursor: pointer }
+.du-pill .du-w { font-weight: 600 }
+.du-pill .du-n { font-style: normal; font-weight: 600 }
+.du-pill .du-x { margin-left: 2px; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 400; opacity: .85 }
+.du-pill .du-x::before { content: "· " }
+.du-pill.st-doing { color: var(--st-go); background: var(--st-go-bg) }
+.du-pill.st-wait { color: var(--st-wait); background: var(--st-wait-bg) }
+.du-pill.st-peer { color: var(--st-go); border-color: var(--st-go); background: transparent }
+.du-pill.st-late { color: var(--st-bad); border-color: var(--st-bad); background: transparent }
+.du-pill.st-ok { color: var(--st-ok); background: var(--st-ok-bg) }
+.du-pill.st-off { color: var(--st-off); background: var(--st-off-bg) }
+.du-pill.dt-jump:hover { filter: brightness(.95); text-decoration: underline }
+.du-pill.ci-st { flex: none; margin-left: auto }
+.du-pill.ci-st.st-wait { background: var(--st-wait); border-color: var(--st-wait); color: #fff }
+.du-wd { display: inline-flex; align-items: center; gap: 3px; flex: none }
+.du-wd .du-w { font-weight: 700 }
+.du-list { display: flex; flex-direction: column; gap: 6px }
+.du-card { display: flex; align-items: stretch; min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--card) }
+.du-card.st-wait { border-color: color-mix(in srgb, var(--st-wait) 45%, #fff); background: var(--st-wait-bg) }
+.du-card.st-late { border-color: var(--st-bad) }
+.du-card.st-ok, .du-card.st-off { background: var(--paper) }
+.du-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 7px 9px; border: 0; border-radius: 10px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer }
+.du-main:hover .du-t { color: var(--accent) }
+.du-t { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12.5px; line-height: 1.4; color: var(--ink); overflow-wrap: anywhere }
+.du-m { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; min-width: 0; font-size: 11px; color: var(--faint) }
+.du-who { min-width: 0; overflow-wrap: anywhere }
+.du-arr { opacity: .7 }
+.du-rm { font-size: 10.5px; color: var(--chat); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.du-go { flex: none; align-self: center; margin-right: 7px; padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); font: inherit; font-size: 11px; line-height: 17px; color: var(--st-ok); cursor: pointer }
+.du-go:hover { border-color: var(--st-ok) }
+.du-card.flash { animation: duflash 1.6s ease-out }
+@keyframes duflash { 0%, 40% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent) } 100% { box-shadow: none } }
+.du-fold { display: inline-flex; align-items: center; gap: 5px; margin: 6px 0 0; padding: 2px 6px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 11.5px; color: var(--mute); cursor: pointer }
+.du-fold:hover, .du-fold.on { color: var(--st-ok) }
+.du-fold.on .gs-ch, .rb-more[aria-expanded="true"] .gs-ch { transform: rotate(90deg) }
+.du-list.closed { margin-top: 6px }
+.cx-sec { margin: 0 0 14px }
+.cx-sh { margin: 0 0 6px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--mute) }
+.cx-sh b { margin-left: 2px; color: var(--faint); font-weight: 600 }
+.cx-empty { margin: 0; padding: 4px 2px; font-size: 12px; color: var(--faint) }
+.cx-more { margin: 4px 2px 0; font-size: 11px; color: var(--faint) }
+.cx-mem { margin: 0 0 14px }
+.cx-mem .wz-row.live { margin-top: 8px; padding: 6px 8px; border-radius: 8px; background: var(--paper); font-size: 11.5px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere }
+.cx-mem .cx-empty { margin-top: 6px }
+/* 名片一行: 头像 · 名字 · 状态 · 会话 · 对话 · 展开钮 (职责 / 主群 / ctx / 工作区 / 日程在展开态) */
+.rolebar .rb-more { flex: none; margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--mute); cursor: pointer }
+.rolebar .rb-more:hover { background: var(--paper); color: var(--ink) }
+.rolebar .rb-one .nl { flex-wrap: nowrap }
+.rolebar .rb-one + .facts { margin-top: 2px }

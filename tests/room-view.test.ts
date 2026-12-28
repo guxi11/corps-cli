@@ -2,7 +2,7 @@
 // 断言的是「账本行上的显式字段直译成视图」—— 不再有从 turn 记录推断谁说了什么。
 import assert from "node:assert/strict";
 import {
-  buildRoomFact, buildRoomFacts, dutyFacts, lastSaidAt, roomCreatedAt, parseWhen, renderRoomRead, roomHistory, roomKindOf, verdictFacts, whoRef, wizardMessages,
+  buildRoomFact, buildRoomFacts, dutyBall, dutyFacts, lastSaidAt, roomCreatedAt, parseWhen, renderRoomRead, roomHistory, roomKindOf, verdictFacts, whoRef, wizardMessages,
 } from "../src/shared/room-view.js";
 import { emptyRoom, whoKey, type RenderNames } from "../src/shared/room.js";
 import { H, W, room, say, uid } from "./room-fixture.js";
@@ -47,6 +47,15 @@ const NAMES: RenderNames = {
   assert.deepEqual(ds[0]!.holder, B);
   assert.equal(ds[0]!.holderName, "bob", "待交代归谁: 处理人的名字");
   assert.equal(ds[0]!.summary, "查一下配置", "开它的那一行的一行摘要");
+  assert.equal(ds[0]!.title, "查一下配置", "P4a: 卡片的题 (duty-title) 随 dutyFacts 给");
+  assert.equal(ds[0]!.ball, undefined, "处理人是 wizard 且没反问 = 球在处理人手里, 不挂 ball");
+  // 球不在处理人手里: 处理人是人 → 那个人; 处理人反问了 (最近一句 need) → 提问方; 已关的没有。
+  const nameOf = (w: { id: string }): string => NAMES.nameOf(w as never);
+  const d0 = [...G.duties.values()].find((d) => !d.closed)!;
+  assert.deepEqual(dutyBall({ ...d0, last: { status: "need", seq: 9 } }, B, nameOf), { who: A, name: "alice" }, "反问 → 球在提问方");
+  const hu = { kind: "human" as const, id: "U1" };
+  assert.equal(dutyBall(d0, hu, nameOf)?.who.id, "U1", "处理人是人 → 球在人手里");
+  assert.equal(dutyBall({ ...d0, closed: { by: "x", status: "done", at: 1 } }, hu, nameOf), undefined, "已关不挂");
   assert.equal(lastSaidAt(G).get(whoKey(A)), G.msgs[G.msgs.length - 1]!.at, "最近发言: 每人最近一条 msg 的时刻");
   assert.equal(lastSaidAt(G).has(whoKey(B)), false, "没说过话的没有记录");
   assert.ok(roomCreatedAt(G) > 0 && roomCreatedAt(G) <= G.msgs[0]!.at, "创建时刻 ≤ 首行");

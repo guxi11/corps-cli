@@ -74,7 +74,7 @@ const ROOMS = [
 const LAST_AT = { [A]: T0 + 3000, [B]: T0 + 4000, U1: T0 + 1000 };   // 每成员最近发言 (服务端 lastSaidAt)
 const memberViews = ROOMS[0].members.map((m) => ({ id: m.who.id, kind: m.who.kind, name: m.name, label: m.name, via: m.via, ord: m.ord, since: m.since, host: m.host, lastAt: LAST_AT[m.who.id] }));
 // 待交代: alice 问 bob 的一条 (服务端 dutyFacts: holderName / summary 为只读展示字段)
-const DUTIES = [{ key: "aa000001.3@wizard:" + B, msg: "aa000001.3", seq: 3, kind: "ask", at: T0 + 3000, asker: who("wizard", A), askerName: "alice", holder: who("wizard", B), holderName: "bob", slot: "wizard:" + B, summary: "查一下配置", last: { status: "progress", seq: 4 } }];
+const DUTIES = [{ key: "aa000001.3@wizard:" + B, msg: "aa000001.3", seq: 3, kind: "ask", at: T0 + 3000, asker: who("wizard", A), askerName: "alice", holder: who("wizard", B), holderName: "bob", slot: "wizard:" + B, summary: "查一下配置", title: "查一下配置", last: { status: "progress", seq: 4 } }];
 const WORLD = {
   ok: true, at: Date.now(), base: G, self: "chat:wrG#guide",
   rooms: ROOMS,   // 用例想加 room / 节点: 给 globalThis.__extraRooms / __extraNodes (见 /api/world), 不动这份基线
@@ -116,6 +116,8 @@ const wizardOf = (role, card) => {
   const full = { ok: true, at: Date.now(), role: { id, kind: "wizard", name, label: name, description: name + " 的职责", cwd: "/w/" + name, model: "m", bornAt: 1, chat: "群G", clones: [], spawns: [], forkedFrom: "", alive: true, busy: false, runningUntil: 0 },
     uid: isBob ? B : A, ledger: true, sessions: [{ sessionId: "s1", start: T0, end: 0, turns: 2, lastTs: T0 + 4000 }], session: "all", all: false, msgs: msgs.map((m) => ({ ...m, roomLabel: m.room === G ? "群G" : DM })), total: 5, rooms: ROOMS, plans: [], schedules: [], stats: undefined,
     charter: { tokens: 1234, at: T0 },
+    ...(globalThis.__debts ? { debts: globalThis.__debts[name] || { owes: [], owesTotal: 0, owed: [], owedTotal: 0 } } : {}),
+    ...(globalThis.__doing ? { doing: globalThis.__doing } : {}),
     ...(globalThis.__landing ? { landingRoom: globalThis.__landing } : {}) };
   if (!card) return full;
   // card=1: 只回名片 (与 shared/chat-http.ts 一致: 不带 msgs / total / rooms / stream)。
@@ -134,7 +136,7 @@ const server = createServer((req, res) => {
     // 名册缺席 (svr 刚重启): 回包 degraded, 名字全是 id。
     if (globalThis.__degrade) return send("application/json", JSON.stringify({ ...WORLD, degraded: true, names: {}, chatNames: {}, nodes: WORLD.nodes.map((n) => ({ ...n, name: n.target })) }));
     // __channels / __world: 频道框用例 (见「频道框」一节) 补 channels 与名字表。
-    return send("application/json", JSON.stringify({ ...WORLD, rooms: [...WORLD.rooms, ...(globalThis.__extraRooms || [])], nodes: [...WORLD.nodes, ...(globalThis.__extraNodes || [])],
+    return send("application/json", JSON.stringify({ ...WORLD, rooms: [...WORLD.rooms.map((r) => (globalThis.__ball && r.id === G ? { ...r, ball: globalThis.__ball, openDuties: 3 } : r)), ...(globalThis.__extraRooms || [])], nodes: [...WORLD.nodes, ...(globalThis.__extraNodes || [])],
       channels: globalThis.__channels || [],
       ...(globalThis.__world ? { uidTargets: { ...WORLD.uidTargets, ...globalThis.__world.uidTargets }, chatNames: { ...WORLD.chatNames, ...globalThis.__world.chatNames }, names: { ...WORLD.names, ...globalThis.__world.names }, humanNames: { ...WORLD.humanNames, ...globalThis.__world.humanNames } } : {}) }));
   }
@@ -149,6 +151,9 @@ const server = createServer((req, res) => {
     if (globalThis.__staleMembers) return send("application/json", JSON.stringify({ ...ROOM, members: ROOM.members.map((m) => globalThis.__staleMembers.includes(m.id) ? { ...m, lastAt: T0 - 3 * 86400000 } : m) }));
     // 用例要群公告: globalThis.__notice = 文字 (服务端把它放在 room 快照里)。
     if (globalThis.__notice) return send("application/json", JSON.stringify({ ...ROOM, room: { ...ROOM.room, notice: globalThis.__notice } }));
+    // P4a: __duties = 追加的开着的 duty (带 title / ball); __closedMarks = 挂在某条消息上的关账标 {msgId: [CloseMark]}。
+    if (globalThis.__duties || globalThis.__closedMarks || globalThis.__dutyMarks) return send("application/json", JSON.stringify({ ...ROOM, duties: [...DUTIES, ...(globalThis.__duties || [])],
+      msgs: ROOM.msgs.map((m) => ({ ...m, ...((globalThis.__closedMarks || {})[m.id] ? { closed: globalThis.__closedMarks[m.id] } : {}), ...((globalThis.__dutyMarks || {})[m.id] ? { duties: globalThis.__dutyMarks[m.id] } : {}) })) }));
     return send("application/json", JSON.stringify(ROOM));
   }
   if (u.pathname === "/api/wizard" && u.searchParams.get("card") === "1" && globalThis.__cardDelay) { globalThis.__cardReqs = (globalThis.__cardReqs || 0) + 1; return setTimeout(() => send0("application/json", JSON.stringify(wizardOf(u.searchParams.get("role") || "", true))), globalThis.__cardDelay); }
@@ -329,24 +334,24 @@ try {
   assert.match(by("alice").st, /空闲/, "alice 活着没在跑 = 空闲"); assert.match(by("bob").st, /空闲.*缓存已冷/, "bob 空闲且缓存冷");
   assert.match(by("alice").stCls, /st-idle/); assert.match(by("bob").stCls, /st-idle cold/, "冷是叠加在 idle 上的 class, 不再是独立的 st-stale");
   assert.match(by("bob").ago, /分钟前|刚刚/, "最近发言在行尾: " + by("bob").ago);
-  assert.equal(by("bob").due, "待交代 1", "待交代数挂在处理人 bob 的同一行"); assert.equal(by("alice").due, "");
-  assert.match(gs.head, /成员\s*3/); assert.match(gs.head, /待交代 1/, "栏头一行: 成员 N · 待交代 M: " + gs.head); assert.match(gs.headTip, /建于/, "建于时间进 tooltip");
+  assert.match(by("bob").due, /^进行中\s*1$/, "P4a: 成员行的 pill 读 duty 状态表 (进行中 N), 不再是「待交代」: " + by("bob").due); assert.equal(by("alice").due, "");
+  assert.match(gs.head, /房间/, "P4a: 房间模式栏头 = 房间: " + gs.head); assert.match(gs.headTip, /建于/, "建于时间进 tooltip");
+  const secs = await page.evaluate(() => [...document.querySelectorAll("#gside .cx-sh")].map((h) => h.textContent.replace(/\s+/g, " ").trim()));
+  assert.deepEqual(secs.slice(0, 2), ["事项 1", "成员 3"], "P4a: 事项段在成员段之上, 各带件数: " + JSON.stringify(secs));
   assert.ok(gs.noMeta, "没有离开成员的 duty 时不另起 meta 行"); assert.ok(gs.noNotice, "没有群公告就不显示");
   assert.equal(gs.openBtn, "none", "宽屏不显示「成员」抽屉入口");
-  assert.equal(await page.evaluate(() => !!document.querySelector("#gside .gs-duties")), false, "默认不展开");
+  const card0 = await page.evaluate(() => { const c = document.querySelector('#gside .du-card[data-du-card="aa000001.3"]'); return c ? { t: c.querySelector(".du-t").textContent, who: c.querySelector(".du-who").textContent.replace(/\s+/g, " "), w: c.querySelector(".du-w").textContent, st: c.querySelector(".du-pill").getAttribute("data-du") } : null; });
+  assert.deepEqual(card0, { t: "查一下配置", who: "alice → bob", w: "进行中", st: "doing" }, "P4a: 事项卡 = 标题 · 谁→谁 · 状态词: " + JSON.stringify(card0));
   await page.click('#gside .gs-due');
-  const dt = await page.evaluate(() => (document.querySelector("#gside .gs-duties .gs-dt") || {}).textContent || "");
-  assert.match(dt, /#3/); assert.match(dt, /alice/); assert.match(dt, /问/); assert.match(dt, /查一下配置/, "展开 = #seq · 提问者 · kind · 摘要: " + dt);
-  await page.click('#gside .gs-due');
-  assert.equal(await page.evaluate(() => !!document.querySelector("#gside .gs-duties")), false, "再点收起");
+  assert.equal(await page.evaluate(() => document.querySelector('#gside .du-card[data-du-card="aa000001.3"]').classList.contains("flash")), true, "点成员行的 pill = 在事项里找到并高亮它的卡");
 
   // 群公告: 成员栏顶部 📌 一段字, 默认最多两行 (超出省略), 点开展开全文, 再点收起; 空的不显示 (上面已断言)。
   globalThis.__notice = "本周重点: 把成员栏重做成一行一人。".repeat(8);
   await page.goto(base + "/role?id=t-ticket&room=" + encodeURIComponent(G), { waitUntil: "load" });
   await page.waitForSelector("#gside .gs-notice", { timeout: 5000 });
-  const nh = () => page.evaluate(() => { const e = document.querySelector("#gs-notice"), t = e.querySelector(".gs-nt"); return { h: e.getBoundingClientRect().height, lh: parseFloat(getComputedStyle(t).lineHeight), top: e === document.querySelector("#cx-body").firstElementChild, txt: e.textContent, on: e.getAttribute("aria-expanded") }; });
+  const nh = () => page.evaluate(() => { const e = document.querySelector("#gs-notice"), t = e.querySelector(".gs-nt"); return { h: e.getBoundingClientRect().height, lh: parseFloat(getComputedStyle(t).lineHeight), top: e.parentElement === document.querySelector("#cx-body").lastElementChild && e.parentElement.classList.contains("cx-foot"), txt: e.textContent, on: e.getAttribute("aria-expanded") }; });
   const n0 = await nh();
-  assert.ok(n0.top && n0.txt.startsWith("📌"), "公告在面板正文最上面 (壳头之下), 以 📌 开头: " + JSON.stringify(n0));
+  assert.ok(n0.top && n0.txt.startsWith("📌"), "P4a: 公告移到面板底部 (§4.4: 公告与绑定在底部), 以 📌 开头: " + JSON.stringify(n0));
   assert.ok(n0.h < n0.lh * 2 + 20, "默认最多两行: " + JSON.stringify(n0));
   await page.click("#gs-notice");
   const n1 = await nh();
@@ -400,7 +405,9 @@ try {
   assert.equal(await page.evaluate(() => (document.querySelector(".rv-ttl") || {}).textContent), "群G", "成员间换视角: 右栏仍是这个 room");
   await page.click('.rv-room[data-room="' + G + '"]');   // 再点选中的 room 节点 = 取消选中
   await page.waitForFunction(() => (document.querySelector(".rv-ttl") || {}).textContent === "bob 的全部聊天记录", null, { timeout: 5000 });
-  // 左栏顶上必须是「这个人」: 名字 / 状态 / 职责 / 宪章入口 —— room 图不是名片的替代品。
+  // 左栏顶上必须是「这个人」: 名字 / 状态 / 职责 / 宪章入口 —— room 图不是名片的替代品。(P4a: 名片一行, 职责 / 宪章入口在展开态)
+  await page.waitForSelector("#rb-more", { timeout: 5000 });
+  await page.click("#rb-more");
   const card = await page.evaluate(() => ({
     name: ((document.querySelector("#rb-who .nm") || {}).textContent || "").trim(),
     job: ((document.querySelector("#rb-who .job") || {}).textContent || "").trim(),
@@ -411,6 +418,7 @@ try {
   assert.match(card.job, /bob 的职责/);
   assert.match(card.charter, /1\.2k/, "宪章入口带体量: " + card.charter);
   assert.match(card.title, /bob · chat/);
+  await page.click("#rb-more");   // 收回 (展开态跨 role 保持, 后面的用例按收起态走)
   const side = await page.evaluate(() => ({
     gside: !(document.querySelector("#gside") || {}).hidden,
     mode: ((document.querySelector("#gside") || {}).className || ""),
@@ -564,7 +572,7 @@ try {
   assert.equal(slow.job, false, "占位名片没有旧人的职责");
   assert.ok(!/身份/.test(slow.sub), "§7: 副行没有「以 X 身份」: " + slow.sub);
   assert.ok(!/视角|👁/.test(slow.sub), "副行不再有「视角」/👁 字样: " + slow.sub);
-  await page.waitForFunction(() => document.querySelector("#rb-who .job"), null, { timeout: 6000 });
+  await page.waitForFunction(() => document.querySelector("#rb-who #rb-more"), null, { timeout: 6000 });
   assert.equal(await cardName(), "bob", "名片回包后是完整的新人");
   globalThis.__cardDelay = 0;
   // 选中 room 时 world 每 6s 一拍, 名片只在过了 30s 才跟着刷 (card=1 服务端不便宜): 8s 内不会再发 card 请求。
@@ -809,8 +817,7 @@ try {
   assert.equal(await gsVis(), true, "点入口: 抽屉出来");
   const sheet = await page.evaluate(() => { const r = document.querySelector("#gside").getBoundingClientRect(); return { bottom: Math.round(r.bottom), vh: innerHeight, w: Math.round(r.width), vw: innerWidth, items: document.querySelectorAll("#gside .gs-item").length }; });
   assert.ok(sheet.bottom === sheet.vh && sheet.w === sheet.vw && sheet.items === 3, "抽屉贴底铺满宽, 成员都在: " + JSON.stringify(sheet));
-  await page.click("#gside .gs-due");
-  await page.click("#gside .gs-dt");
+  await page.click("#gside .du-card .du-main");
   await page.waitForFunction(() => !document.querySelector("#gside").classList.contains("sheet") && document.querySelector('.rv-msg[data-id="aa000001.3"].hit'), null, { timeout: 5000 });
   await page.click("#gs-open"); await page.click("#gs-x");
   assert.equal(await gsVis(), false, "✕ 收回抽屉");
@@ -1303,6 +1310,102 @@ try {
       await pg.close();
     }
     globalThis.__extraRooms = []; globalThis.__extraNodes = []; globalThis.__channels = []; globalThis.__world = undefined;
+  }
+
+
+  // ── P4a: duty 统一组件 (状态表单一来源) · 房间「事项」段 · 成员模式两组 · 名片一行 ──
+  {
+    const U1 = who("human", "U1");
+    globalThis.__webMe = { id: "U1", name: "张三", transport: "web" }; globalThis.__webRooms = [G];
+    globalThis.__ball = { "human:U1": 1 };
+    // 开着: .7 球在登录人 U1 手里 (等你) · .8 两小时前派给 bob (逾期) · 基线 .3 进行中; 已关: .3 被 .4 以 done 交代。
+    globalThis.__duties = [
+      { key: "aa000001.7@human:U1", msg: "aa000001.7", seq: 7, kind: "ask", at: T0 + 6000, asker: who("wizard", A), askerName: "alice", holder: U1, holderName: "张三", slot: "human:U1", summary: "要不要发版", title: "要不要发版", ball: { who: U1, name: "张三" } },
+      { key: "aa000001.8@wizard:" + B, msg: "aa000001.8", seq: 8, kind: "task", at: Date.now() - 2 * 3600000, asker: who("wizard", A), askerName: "alice", holder: who("wizard", B), holderName: "bob", slot: "wizard:" + B, summary: "整理日志", title: "整理日志" },
+    ];
+    globalThis.__closedMarks = { "aa000001.4": [{ ask: "aa000001.3", title: "查一下配置", askerName: "alice", holderName: "bob", at: T0 + 3000, closedAt: T0 + 4000, status: "done", commits: [] }] };
+    globalThis.__dutyMarks = { "aa000001.3": [{ holderName: "bob", open: false, status: "done", at: T0 + 3000, closedAt: T0 + 4000, closeMsg: "aa000001.4" }] };
+    const pg = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    await pg.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
+    await pg.waitForSelector("#gside .du-card", { timeout: 5000 });
+    // 夹具外壳不带 chat.css (其余用例按无样式的结构断言); 这一段要量几何, 就把真样式贴上。
+    await pg.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
+    // ① 事项段在成员段之上; 等登录人的排最前, 其后 逾期 → 进行中; 词来自状态表。
+    const secs = await pg.evaluate(() => [...document.querySelectorAll("#gside .cx-sec")].map((x) => (x.querySelector(".cx-sh") || {}).textContent.replace(/\s+/g, " ").trim()));
+    assert.deepEqual(secs.slice(0, 2), ["事项 3", "成员 3"], "事项段在成员段之上: " + JSON.stringify(secs));
+    const order = await pg.evaluate(() => [...document.querySelectorAll("#cx-duties .du-list:not(.closed) .du-card")].map((c) => [c.getAttribute("data-du-card"), c.querySelector(".du-pill").getAttribute("data-du"), c.querySelector(".du-w").textContent]));
+    assert.deepEqual(order, [["aa000001.7", "wait", "等你"], ["aa000001.8", "late", "逾期"], ["aa000001.3", "doing", "进行中"]], "排序: 等你 → 逾期 → 进行中: " + JSON.stringify(order));
+    // ② 点卡 = 消息流滚到那条 ask 并高亮; 已交代折成一行, 展开后卡带「交代」跳到关账行。
+    await pg.click('#cx-duties .du-card[data-du-card="aa000001.3"] .du-main');
+    await pg.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.3"].hit'), null, { timeout: 5000 });
+    assert.equal(await pg.evaluate(() => document.querySelectorAll("#cx-duties .du-list.closed").length), 0, "已交代默认折着");
+    assert.match(await pg.evaluate(() => document.querySelector("#cx-duties .du-fold").textContent), /已交代\s*1/);
+    await pg.click("#cx-duties .du-fold");
+    await pg.click('#cx-duties .du-list.closed .du-go');
+    await pg.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.4"].hit'), null, { timeout: 5000 });
+    // ③ 状态词单一来源: 同一状态在 事项卡 / 交代卡 / 派活行 chip / 列表行 pill 里的词一字不差。
+    const words = await pg.evaluate(() => {
+      const w = (sel) => [...document.querySelectorAll(sel)].map((e) => e.textContent.trim());
+      return {
+        okCard: w('#cx-duties .du-list.closed .du-pill[data-du="ok"] .du-w'), okBar: w('.rv-msg[data-id="aa000001.4"] .rv-hbar .du-w'), okRow: w('.rv-msg[data-id="aa000001.3"] .du-pill[data-du="ok"] .du-w'),
+      };
+    });
+    assert.deepEqual([words.okCard[0], words.okBar[0], words.okRow[0]], ["已交代", "已交代", "已交代"], "已交代: 卡 / 交代卡 / 派活行 chip 同一个词: " + JSON.stringify(words));
+    const listWait = await pg.evaluate((g) => { const ci = [...document.querySelectorAll(".rv-list .ci")].find((c) => c.getAttribute("data-room") === g); const p = ci && ci.querySelector('.du-pill[data-du="wait"] .du-w'); return p ? p.textContent : ""; }, G);
+    assert.equal(listWait, "等你", "列表行的「等你」与事项卡同一个词: " + listWait);
+    // ④ 轮询不动 DOM: 打标 + 展开名片, 过一次 4s / 6s 轮询后标还在、展开还在。
+    await pg.click("#rb-more");
+    await pg.evaluate(() => { document.querySelector("#cx-duties").__keep = 1; document.querySelector("#rb-who .rb-one").__keep = 1; document.querySelector("#gside .cx-members").__keep = 1; });
+    await pg.waitForTimeout(7000);
+    const kept = await pg.evaluate(() => ({ d: !!document.querySelector("#cx-duties").__keep, c: !!document.querySelector("#rb-who .rb-one").__keep, m: !!document.querySelector("#gside .cx-members").__keep, open: document.querySelector("#rb-more").getAttribute("aria-expanded"), fold: !!document.querySelector("#cx-duties .du-list.closed") }));
+    assert.deepEqual(kept, { d: true, c: true, m: true, open: "true", fold: true }, "轮询后 DOM 节点没被换掉, 名片展开 / 事项折叠态不丢: " + JSON.stringify(kept));
+    // ⑤ 名片一行: 收起态列表首行 top 明显上移; 展开态才有职责 / facts (只此一处)。
+    const rows = async () => pg.evaluate(() => ({ top: Math.round(document.querySelector(".rv-list .ci").getBoundingClientRect().top), job: !!document.querySelector("#rb-who .job"), facts: !!document.querySelector("#rb-who .facts"), h: Math.round(document.querySelector("#rolebar").getBoundingClientRect().height) }));
+    const open = await rows();
+    await pg.click("#rb-more");
+    const shut = await rows();
+    assert.deepEqual([shut.job, shut.facts, open.job, open.facts], [false, false, true, true], "职责 / facts 只在展开态: " + JSON.stringify({ shut, open }));
+    assert.ok(shut.h <= 64 && shut.top < 220 && open.top > shut.top + 60, "名片收起 = 一行 (高度 ≤ 64, 列表首行 top < 160), 展开后列表下移: " + JSON.stringify({ shut, open }));
+    assert.equal(await pg.evaluate(() => document.querySelectorAll("#rb-who .web-talk").length), 1, "「对话」留在这一行");
+    await pg.close();
+    globalThis.__duties = undefined; globalThis.__closedMarks = undefined; globalThis.__dutyMarks = undefined; globalThis.__ball = undefined;
+
+    globalThis.__webMe = null;   // 没登录: 查看者 = 当前视角 alice, 被欠那张的球在 张三 手里 → 「等 张三」(登录成 张三 时是「等你」, 见上面)
+    // ⑥ 成员模式 (不选 room): 一行身份 + 正在 + 它欠的 / 它派出未收回的 (跨 room, 带 room 名), 没有名片内容的重复块; 点卡进那个 room 并定位。
+    globalThis.__debts = { alice: {
+      owes: [{ msg: "bb000009.1", room: DM, roomLabel: "alice 与 bob", title: "整理文档", other: "bob", kind: "ask", at: T0 }], owesTotal: 1,
+      owed: [{ msg: "aa000001.3", room: G, roomLabel: "群G", title: "查一下配置", other: "bob", kind: "ask", at: T0 + 3000, ball: { who: U1, name: "张三" } }], owedTotal: 1 } };
+    globalThis.__doing = { tool: "Bash", target: "npm test", at: Date.now() - 5000, since: Date.now() - 42000, dg: "" };
+    const mp = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    await mp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
+    await mp.waitForSelector("#gside.ctx-member .du-card", { timeout: 5000 });
+    const mem = await mp.evaluate(() => ({
+      secs: [...document.querySelectorAll("#gside .cx-sh")].map((h) => h.textContent.replace(/\s+/g, " ").trim()),
+      rooms: [...document.querySelectorAll("#gside .du-card .du-rm")].map((e) => e.textContent), doing: (document.querySelector("#gside .wz-row.live") || {}).textContent || "",
+      dupJob: !!document.querySelector("#gside .job, #gside .cx-job, #gside .facts"), states: [...document.querySelectorAll("#gside .du-card .du-pill")].map((p) => p.getAttribute("data-du") + ":" + p.querySelector(".du-w").textContent),
+    }));
+    assert.deepEqual(mem.secs, ["它欠的 1", "它派出未收回的 1"], "成员模式两组: " + JSON.stringify(mem));
+    assert.deepEqual(mem.rooms, ["alice 与 bob", "群G"], "跨 room, 每张卡带所在 room 名");
+    assert.match(mem.doing, /正在.*Bash.*npm test/, "「正在」与线程底部同一判据 (D.doing): " + mem.doing);
+    assert.equal(mem.dupJob, false, "右栏不重复名片内容 (职责 / facts)");
+    assert.deepEqual(mem.states, ["doing:进行中", "wait:等 张三"], "被欠的那张: 球在 张三 → 等 张三: " + JSON.stringify(mem.states));
+    // 成员视图 4s 一拍的轮询: 右栏 / 名片 HTML 没变就不动 DOM, 展开态不丢。
+    await mp.click("#rb-more");
+    await mp.evaluate(() => { document.querySelector("#gside .cx-mem").__keep = 1; document.querySelector("#gside .du-card").__keep = 1; document.querySelector("#rb-who .rb-one").__keep = 1; });
+    await mp.waitForTimeout(9000);
+    const keptM = await mp.evaluate(() => ({ mem: !!document.querySelector("#gside .cx-mem").__keep, card: !!document.querySelector("#gside .du-card").__keep, one: !!document.querySelector("#rb-who .rb-one").__keep, open: document.querySelector("#rb-more").getAttribute("aria-expanded") }));
+    assert.deepEqual(keptM, { mem: true, card: true, one: true, open: "true" }, "成员视图轮询后右栏 / 名片 DOM 节点没被换, 展开态不丢: " + JSON.stringify(keptM));
+    await mp.click("#rb-more");
+    await mp.click('#gside .du-card[data-du-card="aa000001.3"] .du-main');
+    await mp.waitForFunction((g) => document.querySelector('.rv-msg[data-id="aa000001.3"].hit') && /room=/.test(location.search) && decodeURIComponent(location.search).includes(g), G, { timeout: 5000 });
+    // 空组写一句空态, 不留白。
+    globalThis.__debts = { alice: { owes: [], owesTotal: 0, owed: [], owedTotal: 0 } }; globalThis.__doing = undefined;
+    await mp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
+    await mp.waitForSelector("#gside.ctx-member .cx-empty", { timeout: 5000 });
+    const empties = await mp.evaluate(() => [...document.querySelectorAll("#gside .cx-empty")].map((e) => e.textContent));
+    assert.deepEqual(empties, ["现在没在做事", "它手上没有欠着的事", "它没有派出去还没收回的事"], "空态各写一句: " + JSON.stringify(empties));
+    await mp.close();
+    globalThis.__debts = undefined; globalThis.__doing = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined;
   }
 
   assert.equal(errs.length, 0, "全程没有页面脚本错误: " + errs.join(" / "));

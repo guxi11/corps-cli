@@ -451,8 +451,17 @@ export const renderRoomRead = (
 // ── 账的两端互指 ─────────────────────────────────────────────────────
 // 房里的派活行要说「开着 / 已交代」, 回复行要说「交代了哪件事」—— 两头都从同一份 duty 事实读出, 不进账本。
 
+/** 一条开着的账此刻球在谁手里 (不在处理人手里才有): 处理人是人 = 那个人; 处理人反问了 (最近一句是 need) = 提问方。
+ *  前端 duty 状态表 (chat.js DU) 用它分「进行中 / 等人 / 等同伴」; 读时现算, 不进账本。 */
+export interface DutyBall { who: Who; name: string }
+export const dutyBall = (d: Duty, holder: Who | undefined, nameOf: (w: Who) => string): DutyBall | undefined => {
+  if (d.closed) return undefined;
+  if (holder?.kind === "human") return { who: holder, name: nameOf(holder) };
+  return d.last?.status === "need" ? { who: d.asker, name: nameOf(d.asker) } : undefined;
+};
+
 /** 派活行上的一枚标: 这条消息开出的一条账 (一条消息可派给几个人 → 几枚)。 */
-export interface DutyMark { holderName: string; open: boolean; status?: ReplyStatus; at: number; closedAt?: number; closeMsg?: string }
+export interface DutyMark { holderName: string; open: boolean; status?: ReplyStatus; at: number; closedAt?: number; closeMsg?: string; ball?: DutyBall }
 /** 回复行上的一枚标: 这一行关掉了哪件事。brief = 它说了什么 (commit / ARTIFACT, 来自回复正文)。 */
 export interface CloseMark { ask: string; title: string; askerName: string; holderName: string; at: number; closedAt: number; status: ReplyStatus; commits: string[] }
 
@@ -470,8 +479,9 @@ export const dutyMarksOf = (s: RoomState, n: RenderNames): { asks: Map<string, D
     const holder = holderOf(s, d);
     const holderName = holder ? n.nameOf(holder) : "";
     const closer = d.closed ? closers.get(d.key) : undefined;
+    const ball = dutyBall(d, holder, (w) => n.nameOf(w));
     push(asks, d.msg, {
-      holderName, open: !d.closed, at: d.at,
+      holderName, open: !d.closed, at: d.at, ...(ball ? { ball } : {}),
       ...(d.closed ? { status: d.closed.status, closedAt: d.closed.at } : {}),
       ...(closer ? { closeMsg: closer.id } : {}),
     });
@@ -539,10 +549,13 @@ export const newSessionNote = (states: readonly RoomState[], who: Who, roomLabel
  *  holderName / summary 只读展示用: 谁手上、开它的那一行的一行摘要 —— 不进账本, 不改任何语义。 */
 export const dutyFacts = (s: RoomState, n: RenderNames) => openDuties(s).map((d) => {
   const holder = holderOf(s, d);
+  const asked = s.byId.get(d.msg), ball = dutyBall(d, holder, (w) => n.nameOf(w));
   return {
     key: d.key, msg: d.msg, seq: d.seq, kind: d.kind, at: d.at,
     asker: d.asker, askerName: n.nameOf(d.asker), holder, holderName: holder ? n.nameOf(holder) : "", slot: d.slot,
     summary: dutySummary(s, d),
+    title: (asked ? titleOfRow(asked) : "") || dutySummary(s, d),
+    ...(ball ? { ball } : {}),
     ...(d.last ? { last: d.last } : {}),
   };
 });
