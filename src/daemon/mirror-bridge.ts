@@ -89,7 +89,15 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   // 碰外界的三个口子 (tmux 探活 / 起 pane / 贴字): 缺省是真的, 测试经 deps.ports 换替身 —— 注入门的行为用例不必真有 tmux。
   // 无头驱动 (wrc.headless): 进程注册表装成进程内唯一一份, runTmux / inject 认 `hl:` pane 时找它;
   // 起会话的口子包一层先判驱动。测试换了 spawnTmuxClaude 的不包 (替身自己决定生出什么)。
-  const headless = createHeadlessDriver({ knobs: () => cfg.wrc.headless, log: log.child({ mod: "headless" }) });
+  const headless = createHeadlessDriver({
+    knobs: () => cfg.wrc.headless, log: log.child({ mod: "headless" }),
+    // 熔断跳闸那一次告诉人 (同 respawnRefusal 的 ⛔): 之后这个成员都起在 tmux 上, 直到 /new。
+    onExit: (p, info) => {
+      if (!info.tripped) return;
+      const a = byTarget.get(p.target);
+      if (a) sendStandalone(a, `[mirror] ⛔ 无头进程 ${cfg.wrc.headless.crashWindowMin} 分钟内异常退出 ${cfg.wrc.headless.maxCrashes} 次, 这个成员改回 tmux pane; 发 \`/new\` 解除。最后的输出: ${info.stderrTail.trim().slice(-200) || "(无)"}`);
+    },
+  });
   installHeadlessDriver(headless);
   setHeadlessTmux(headless.tmux);
   const headlessReapTimer = setInterval(() => void headless.reapIdle().catch(() => undefined), 60_000);

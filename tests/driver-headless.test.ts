@@ -176,6 +176,10 @@ try {
   assert.match(born.tmuxPane ?? "", /^hl:/);
   assert.equal(born.sessionId, "sid-born");
   assert.equal(calls.length, 4, "tmux path untouched");
+  // 无头进程数到 hardMaxPanes 就回 tmux。
+  const capped = headlessAwareSpawn(real, { cfg: ConfigSchema.parse({ wrc: { headless: { enabled: true }, defaultCli: "claude", spawnGuard: { hardMaxPanes: 1 } } }), log, driver: d, factsOf: () => facts, planOf });
+  assert.equal((await capped(args({ sessionId: "sid-over" }))).tmuxPane, "%1", "over the cap → tmux");
+  assert.equal(calls.length, 5);
 } finally {
   await d.shutdown();
   setHeadlessTmux(undefined);

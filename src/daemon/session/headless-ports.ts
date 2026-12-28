@@ -36,6 +36,12 @@ export const headlessAwareSpawn = (real: (a: SpawnArgs) => Promise<SpawnResult>,
       if (cfg.wrc.headless.enabled) log.debug({ target, why: pin ?? v.why }, "headless: 判 tmux");
       return real(args);
     }
+    // 无头进程不占 pty, 但失控的重生循环照样会把机器吃满: 与 tmux 共用 hardMaxPanes 这条线, 到了就回 tmux (那边有自己的上限)。
+    const cap = cfg.wrc.spawnGuard.hardMaxPanes;
+    if (cap > 0 && driver.list().length >= cap) {
+      log.warn({ target, cap, live: driver.list().length }, "headless: 无头进程数已达 wrc.spawnGuard.hardMaxPanes, 回 tmux");
+      return real(args);
+    }
     const planned = (deps.planOf ?? headlessLaunchPlan)(args);
     if (!planned.ok) {
       log.warn({ target, reason: planned.reason }, "headless: 启动参数备不出, 回 tmux");
