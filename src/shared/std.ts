@@ -77,3 +77,14 @@ export const interpolate = (
   template.replace(/\{\{\s*#?([\p{L}\p{N}_-]+)\s*\}\}/gu, (whole, key: string) =>
     key in ctx ? ctx[key]! : whole,
   );
+
+/** 把异步任务排成一条队: 同一时刻只跑一个, 后来的等前一个结束 (前一个抛错不影响后面)。
+ *  给「每个调用都很重」的读路径防并发叠加用 (room_search 解压冷账本)。 */
+export const createSerial = (): (<T>(fn: () => Promise<T>) => Promise<T>) => {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = tail.then(fn, fn);
+    tail = run.catch(() => undefined);
+    return run;
+  };
+};

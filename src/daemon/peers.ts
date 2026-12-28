@@ -469,6 +469,18 @@ const pickModel = (jsonlPath: string, raw: string): string => {
   return "";
 };
 
+/** peek_peer 的正文: 一份 transcript 最近 n 个来回 (每个来回 = 问话 + 它最新的一句), 渲染成对话文本; 读不出对话 = ""。
+ *  现役会话与旧会话 (peek_peer 的 `session`) 共用这一份, 口径一致。 */
+export const peekDialogOf = (jsonlPath: string, n: number): string => {
+  const rounds = talkRounds(jsonlPath, n).slice(-n);
+  return renderDialog(rounds.flatMap((r) => (r.length > 1 ? [r[0]!, r.at(-1)!] : r)), 800, 4000);
+};
+
+/** 一份 transcript 里最后一句问话的一行摘要 (列旧会话用); 没有对话 = ""。 */
+export const lastAskOf = (jsonlPath: string, max = 60): string => {
+  try { return clipLine(talkRounds(jsonlPath, 1).at(-1)?.[0]?.text ?? "", max); } catch { return ""; }
+};
+
 /** Readable multi-turn rendering of a transcript tail — "what has been said in
  *  that session", for one agent reading another's conversation. Strictly better
  *  than a pane capture for *reading*: whole messages (the viewport truncates),

@@ -231,6 +231,7 @@ try {
     }).outputText;
     const { createKeyedScheduler } = await import("../src/shared/keyed-scheduler.js");
     const { PaneInputError } = await import("../src/daemon/pane-input.js");
+    const { memoAfter, parseActivity, pickerDue } = await import("../src/daemon/session/picker-gate.js");
     const scan = async (cli: string, approvalEnabled: boolean): Promise<string[]> => {
       const scanned: string[] = [];
       const panes = new Map([["t", { target: "t", tmuxPane: "%t", sessionId: "t", jsonlPath: "t.jsonl", injectGen: 0 }]]);
@@ -240,7 +241,7 @@ try {
         normAssistant: (t: string) => t, statSync: () => ({ mtimeMs: 0 }), cliOf: () => cli,
         log: { warn() {}, info() {}, debug() {} }, mootMirrorPicker() {}, looksLikePicker: () => false, makeClickGuard: () => async () => true,
         withPaneInput: async (_p: string, action: (live: () => boolean) => Promise<void>, opts: { guard: () => boolean }) => { if (opts.guard()) await action(opts.guard); },
-        tmuxPaneAlive: async () => true,
+        tmuxPaneAlive: async () => true, runTmux: async () => ({ ok: false, stdout: "" }), memoAfter, parseActivity, pickerDue,
         detectModalPicker: async (pane: string) => { scanned.push(pane); return { modal: false, screen: "" }; },
       });
       vm.runInContext(code, ctx);

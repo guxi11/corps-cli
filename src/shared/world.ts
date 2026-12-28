@@ -269,10 +269,12 @@ const bumpEdge = (m: Map<string, WorldEdge>, kind: WorldEdgeKind, from: string, 
  *  活着的照留: 刚 spawn 还没开口的克隆就是这样。
  *  挂在被裁者名下的后代改认最近一个留下的祖先 (clone 的上下文来源同理), 家谱不断。 */
 export const withData = (facts: WorldFacts, records: readonly DetailRecord[], _now: number): WorldFacts => {
-  const uidOfTarget = new Map(facts.wizards.filter((w) => w.uid).map((w) => [w.target, w.uid!] as const));
+  // uid → target 一次建好 (同 uid 多个 target 时先出现的赢, 与原先逐个 find 同义); 以前每个 room 成员都把整张表展开再扫一遍,
+  // 793 个 room × 成员 × wizard 是二次的, 每次 world / room 轮询白烧 ~0.3s。
+  const targetOfUid = facts.wizards.reduce((m, w) => (w.uid && !m.has(w.uid) ? m.set(w.uid, w.target) : m), new Map<string, string>());
   const inRoom = new Set((facts.rooms ?? []).flatMap((r) => r.members.flatMap((m) => {
     if (m.who.kind !== "wizard") return [];
-    const t = [...uidOfTarget].find(([, u]) => u === m.who.id)?.[0];
+    const t = targetOfUid.get(m.who.id);
     return t ? [t] : [];
   })));
   const spoke = new Set(records.filter(isTurn).map((r) => (r as { target?: string }).target).filter((t): t is string => !!t));

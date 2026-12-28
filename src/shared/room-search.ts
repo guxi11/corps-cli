@@ -145,17 +145,22 @@ const SEARCH_LIMIT = 20;
 export const SEARCH_LIMIT_MAX = 50;
 const SEARCH_SNIP = 200;
 
+const keepOf = (q: RowSearchQuery) => (m: MsgRow): boolean =>
+  (!q.author || sameWho(m.author, q.author)) && (q.since === undefined || m.at >= q.since) && (q.until === undefined || m.at < q.until);
+
+/** room_search 的命中收集 (纯): 一批 room 状态 → 命中行。分批调用 (活 room 一批、冷 room 逐个) 后拼起来交给 renderRowMatches。 */
+export const matchRowSearch = (states: Iterable<RoomState>, q: RowSearchQuery): RowMatch[] =>
+  matchRows([...states], termsOf(q.query), keepOf(q), SEARCH_SNIP);
+
 /**
  * MCP room_search 的回包 (纯文本, 同 room_read 的行形): 新的在前, 一行一条
  * `[时刻 · room] [id] 作者 → 收件人 [status]: 片段`; 命中多于 limit 时末行给往前翻的 `until`。
- * `states` = 调用方圈定的搜索范围 (全部 room 或单个)。
+ * `note` = 附在末尾的一行说明 (冷 room 没扫全时告诉调用方)。
  */
-export const renderRowSearch = (
-  states: readonly RoomState[], q: RowSearchQuery, n: RenderNames, now = Date.now(),
+export const renderRowMatches = (
+  matches: readonly RowMatch[], q: RowSearchQuery, n: RenderNames, now = Date.now(), note = "",
 ): { text: string; shown: number; total: number } => {
-  const keep = (m: MsgRow): boolean =>
-    (!q.author || sameWho(m.author, q.author)) && (q.since === undefined || m.at >= q.since) && (q.until === undefined || m.at < q.until);
-  const found = matchRows(states, termsOf(q.query), keep, SEARCH_SNIP).sort((a, b) => b.row.at - a.row.at);
+  const found = [...matches].sort((a, b) => b.row.at - a.row.at);
   const page = found.slice(0, Math.min(Math.max(1, Math.floor(q.limit ?? SEARCH_LIMIT)), SEARCH_LIMIT_MAX));
   const line = ({ row: m, snippet }: RowMatch): string =>
     "[" + stamp(m.at, now) + " · " + n.roomLabel(m.room) + "] [" + m.id + "] " + n.nameOf(m.author)
@@ -164,5 +169,77 @@ export const renderRowSearch = (
     ? "\n…还有 " + (found.length - page.length) + " 条更早的命中: 收窄 query / name / room, 或 until=\"" + new Date(page.at(-1)!.row.at).toISOString() + "\" 往前翻"
     : "";
   const head = found.length ? "命中 " + found.length + " 条 (新的在前)\n" : "没有命中: " + q.query;
-  return { text: head + page.map(line).join("\n") + more, shown: page.length, total: found.length };
+  return { text: head + page.map(line).join("\n") + more + (note ? "\n" + note : ""), shown: page.length, total: found.length };
+};
+
+/** `states` = 调用方圈定的搜索范围 (全部活 room 或单个)。 */
+export const renderRowSearch = (
+  states: readonly RoomState[], q: RowSearchQuery, n: RenderNames, now = Date.now(),
+): { text: string; shown: number; total: number } => renderRowMatches(matchRowSearch(states, q), q, n, now);
+
+// ── 冷 (已归档) room ─────────────────────────────────────────────────────
+// 归档 room 的账本在 rooms-archive/<id>.jsonl.gz, 不在 ids() 里。搜它要一个一个解压、折成状态、取命中、
+// 随即丢掉状态 (内存里同时只有一个 room 的账本); 不恢复它 (恢复会让唤醒泵 / 看门狗重新扫它)。
+// 扫描有硬上限 (按原文件字节累计), 超出的不扫但如实报数。
+
+/** 一次搜索最多解压多少原文件字节的冷账本 (≈ 内存里同时只有一个, 这里限的是 CPU / 时间)。 */
+export const COLD_SCAN_MAX_BYTES = 128 * 1024 * 1024;
+/** 一次搜索最多扫多少个冷 room。 */
+export const COLD_SCAN_MAX_ROOMS = 1000;
+/** 单个冷 room 原文件超过这么多字节就不扫 (同步折账本 + 正则会堵事件循环, 峰值内存约原文 × 3~4); 计入 oversize 并在末行报数。 */
+export const COLD_ROOM_MAX_BYTES = 16 * 1024 * 1024;
+
+/** 索引里一个冷 room 够做预筛的字段 (`ArchiveEntry` 的子集, shared 不依赖 daemon)。 */
+export interface ColdEntry { id: string; size: number; lastWriteAt: number; openedAt?: number }
+
+/**
+ * 纯: 哪些冷 room 值得解压。时间窗外的 (最后写入早于 since / 开房晚于 until) 不扫也不算「没扫到」;
+ * 其余新的在前, 累计超过字节 / 个数上限就停, 剩下的计入 skipped。
+ */
+export const planColdScan = (
+  entries: readonly ColdEntry[], q: Pick<RowSearchQuery, "since" | "until">,
+  caps: { bytes?: number; rooms?: number; room?: number } = {},
+): { pick: ColdEntry[]; skipped: number; oversize: number } => {
+  const maxBytes = caps.bytes ?? COLD_SCAN_MAX_BYTES, maxRooms = caps.rooms ?? COLD_SCAN_MAX_ROOMS, maxRoom = caps.room ?? COLD_ROOM_MAX_BYTES;
+  const inWindow = entries
+    .filter((e) => (q.since === undefined || e.lastWriteAt >= q.since) && (q.until === undefined || e.openedAt === undefined || e.openedAt < q.until))
+    .sort((a, b) => b.lastWriteAt - a.lastWriteAt);
+  const pick: ColdEntry[] = [];
+  let bytes = 0, oversize = 0;
+  for (const e of inWindow) {
+    if (pick.length >= maxRooms) break;
+    // 单个太大的不扫 (计 oversize), 后面的小 room 照常扫; 总字节放不下它也只是跳过它, 不拖累后面更小的。
+    if (e.size > maxRoom) { oversize++; continue; }
+    if (bytes + e.size > maxBytes) continue;
+    pick.push(e); bytes += e.size;
+  }
+  return { pick, skipped: inWindow.length - pick.length - oversize, oversize };
+};
+
+export interface ColdScan { matches: RowMatch[]; scanned: number; unreadable: number; skipped: number; oversize: number }
+
+/** 逐个读冷 room (read 读不出 = undefined, 计 unreadable) 取命中; `inScope` 先按成员等条件筛。 */
+export const scanColdRooms = async (
+  plan: { pick: readonly ColdEntry[]; skipped: number; oversize?: number }, q: RowSearchQuery,
+  read: (id: string) => Promise<RoomState | undefined>, inScope: (s: RoomState) => boolean = () => true,
+): Promise<ColdScan> => {
+  const { pick, skipped, oversize = 0 } = plan;
+  const out: ColdScan = { matches: [], scanned: 0, unreadable: 0, skipped, oversize };
+  for (const e of pick) {
+    const st = await read(e.id);
+    if (!st) { out.unreadable++; continue; }
+    out.scanned++;
+    if (inScope(st)) out.matches.push(...matchRowSearch([st], q));
+  }
+  return out;
+};
+
+/** 回包末行: 冷 room 没扫全才说话 (扫全了就不多这一行)。 */
+export const coldNote = (c: Pick<ColdScan, "skipped" | "unreadable"> & { oversize?: number }): string => {
+  const parts = [
+    c.oversize ? c.oversize + " 个归档 room 单个超过 " + COLD_ROOM_MAX_BYTES / 1048576 + "MB 没扫 (要看它用 room_read, 会先恢复)" : "",
+    c.skipped ? c.skipped + " 个归档 room 超出单次扫描上限没扫 (收窄 room / since / until 再搜)" : "",
+    c.unreadable ? c.unreadable + " 个归档 room 读不出 (账本损坏或刚被恢复)" : "",
+  ].filter(Boolean);
+  return parts.length ? "(" + parts.join("; ") + ")" : "";
 };

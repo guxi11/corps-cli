@@ -10,13 +10,14 @@
 // 时间范围按「开账或关账落在范围内」收已关的; 开着的 (含超时) 无论多久都在, 开账早于范围起点的标 carried。
 // 调用方只喂「已载入的 room 状态」: 冷归档 room 不在其中 (本层从不触发归档恢复)。
 import {
-  holderOf, rowText, sameWho, type Duty, type MsgRow, type RenderNames, type RoomState, type Who,
+  holderOf, sameWho, type Duty, type MsgRow, type RenderNames, type RoomState, type Who,
 } from "./room.js";
 import {
   buildClosedDone, buildDescendantActivity, buildOpenChildDuties, overdueStateOf, type OverdueThresholds,
 } from "./room-overdue.js";
 import { closersOf, dutySummary, type ChannelOf } from "./room-view.js";
-import { closeBrief, dutyTitle, type CloseBrief } from "./duty-title.js";
+import type { CloseBrief } from "./duty-title.js";
+import { briefOfRow, titleOfRow } from "./row-derived.js";
 import type { LiveLine } from "./turn-digest.js";
 import { blockerOf, buildDutyTree, type Blocker, type DutyTree, type HolderState } from "./duty-tree.js";
 
@@ -155,10 +156,10 @@ export const buildDutyBoard = (states: readonly RoomState[], q: BoardQuery, env:
       asker: d.asker, askerName: env.names.nameOf(d.asker),
       ...(holder ? { holder } : {}), holderName: holder ? env.names.nameOf(holder) : "",
       summary: dutySummary(s, d),
-      title: asked ? dutyTitle(rowText(asked)) || dutySummary(s, d) : dutySummary(s, d),
+      title: (asked && titleOfRow(asked)) || dutySummary(s, d),
       ...(asked?.files?.length ? { files: asked.files.length } : {}),
       ...(d.after?.length ? { after: d.after.length } : {}),
-      ...(closer ? { closeMsg: closer.id, brief: closeBrief(rowText(closer)) } : {}),
+      ...(closer ? { closeMsg: closer.id, brief: briefOfRow(closer) } : {}),
       ...(d.for ? { for: d.for } : {}),
       ...(d.planId ? { planId: d.planId } : {}),
       blocker,

@@ -88,7 +88,7 @@ export type SkipReason =
 /** 不收的原因; `undefined` = 满足全部判据 (还要过两拍确认与动手前复核)。 */
 export const skipReason = (
   row: ZPane,
-  c: { mainSessions: readonly string[]; now: number; idleMs: number; childCount: number; owners: number },
+  c: { mainSessions: readonly string[]; now: number; idleMs: number; childCount: number; owners: number | (() => number) },
 ): SkipReason | undefined => {
   if (c.idleMs <= 0) return "disabled";
   if (!c.mainSessions.includes(row.session)) return "other-session";
@@ -100,7 +100,8 @@ export const skipReason = (
   if (!(row.activityMs > 0)) return "activity-unknown";
   if (c.now - row.activityMs < c.idleMs) return "recent";
   if (c.childCount > 0) return "has-process";
-  if (c.owners > 0) return "bound";
+  // owners 要扫全部绑定 + 走进程树, 是最贵的一条: 传函数让它排在所有便宜判据之后才算 (绝大多数 pane 在前面就已排除)。
+  if ((typeof c.owners === "function" ? c.owners() : c.owners) > 0) return "bound";
   return undefined;
 };
 
@@ -113,20 +114,23 @@ export const childCounts = (procs: ReadonlyMap<number, ProcRow>): Map<number, nu
   return m;
 };
 
-/** `treeHas` 的实现: root 往下 (含自己) 有没有 want。 */
-export const treeHasIn = (procs: ReadonlyMap<number, ProcRow>) => (root: number, want: number): boolean => {
+/** `treeHas` 的实现: root 往下 (含自己) 有没有 want。子表在构造时建一次 —— 之前每次调用都重建
+ *  (还是逐个展开拷贝, O(P²)), 而 ownersOf 对每块 pane × 每条绑定都调一次, 一拍能同步堵主线程 ~3s。 */
+export const treeHasIn = (procs: ReadonlyMap<number, ProcRow>) => {
   const kids = new Map<number, number[]>();
-  for (const [pid, p] of procs) kids.set(p.ppid, [...(kids.get(p.ppid) ?? []), pid]);
-  const seen = new Set<number>();
-  const stack = [root];
-  while (stack.length) {
-    const p = stack.pop()!;
-    if (p === want) return true;
-    if (seen.has(p)) continue;
-    seen.add(p);
-    stack.push(...(kids.get(p) ?? []));
-  }
-  return false;
+  for (const [pid, p] of procs) { const l = kids.get(p.ppid); if (l) l.push(pid); else kids.set(p.ppid, [pid]); }
+  return (root: number, want: number): boolean => {
+    const seen = new Set<number>();
+    const stack = [root];
+    while (stack.length) {
+      const p = stack.pop()!;
+      if (p === want) return true;
+      if (seen.has(p)) continue;
+      seen.add(p);
+      stack.push(...(kids.get(p) ?? []));
+    }
+    return false;
+  };
 };
 
 /** 追加进 reclaimed-panes.jsonl 的一行 (可找回索引)。 */
@@ -177,11 +181,11 @@ export const createZombiePaneReaper = (deps: ZombieDeps) => {
   let suspects = new Map<string, { pid: number; activityMs: number }>();
   const warned = new Set<string>();
 
-  const judge = (row: ZPane, procs: ReadonlyMap<number, ProcRow>, kids: ReadonlyMap<number, number>, refs: readonly BindingRef[]): SkipReason | undefined => {
+  const judge = (row: ZPane, procs: ReadonlyMap<number, ProcRow>, kids: ReadonlyMap<number, number>, refs: readonly BindingRef[], tree: (root: number, pid: number) => boolean): SkipReason | undefined => {
     if (!procs.has(row.pid)) return "dead"; // 快照里看不到这个 shell: 认不出就不动
     return skipReason(row, {
       mainSessions: deps.mainSessions(), now: now(), idleMs: deps.idleMs(),
-      childCount: kids.get(row.pid) ?? 0, owners: ownersOf(row, refs, treeHasIn(procs)).length,
+      childCount: kids.get(row.pid) ?? 0, owners: () => ownersOf(row, refs, tree).length,
     });
   };
 
@@ -196,11 +200,12 @@ export const createZombiePaneReaper = (deps: ZombieDeps) => {
     stats.panes = listed.panes.length;
     const kids = childCounts(procs);
     const refs = deps.bindings();
+    const tree = treeHasIn(procs);
 
     const next = new Map<string, { pid: number; activityMs: number }>();
     const confirmed: ZPane[] = [];
     for (const row of listed.panes) {
-      const why = judge(row, procs, kids, refs);
+      const why = judge(row, procs, kids, refs, tree);
       if (why) { stats.skipped[why] = (stats.skipped[why] ?? 0) + 1; continue; }
       stats.candidates++;
       next.set(row.id, { pid: row.pid, activityMs: row.activityMs });
@@ -213,7 +218,7 @@ export const createZombiePaneReaper = (deps: ZombieDeps) => {
       // 复核: 候选到现在又过了一阵 (前面的 kill 也要时间), 重新看 pane、进程、绑定, 任何一项变了就放过。
       const fresh = await deps.probe(row.id);
       const freshProcs = fresh ? await deps.procs() : undefined;
-      if (!fresh || !freshProcs?.size || fresh.pid !== row.pid || judge(fresh, freshProcs, childCounts(freshProcs), deps.bindings())) {
+      if (!fresh || !freshProcs?.size || fresh.pid !== row.pid || judge(fresh, freshProcs, childCounts(freshProcs), deps.bindings(), treeHasIn(freshProcs))) {
         suspects.delete(row.id);
         continue;
       }

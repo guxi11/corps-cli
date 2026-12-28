@@ -292,7 +292,9 @@ assert.deepEqual(await mkScan().scan(), Z, "新实例不重复");
   assert.ok(tr, "绑定 room 的人话 duty 也提醒");
   store.append(bound, [{ op: "seen", at: clock, room: bound, who: E, seq: tr.seq }]);
   clock += 61 * MIN;
-  const homeNotices = (): number => store.get("chat:wrG")!.msgs.filter((m) => m.sys === "overdue-group").length;
+  // 只数「来自本 room」的 home 通知 (文本带「在 chat:wrH」): home 群还会收到别的非绑定 room 的升级行,
+  // 唤醒泵每 uid 独立 lane 后 remind 更早被 seen, 那些 room 的 group 级可能恰好落在这一轮 scan 里。
+  const homeNotices = (): number => store.get("chat:wrG")!.msgs.filter((m) => m.sys === "overdue-group" && m.text.includes("在 chat:wrH")).length;
   const homeBefore = homeNotices();
   // 只看本 room: scan 现在会 await (探忙), 期间 hub 的泵可能把别的 room 的提醒投出去 → 那边的
   // group 级是否触发取决于投递时刻, 不是这条用例要断言的东西。
