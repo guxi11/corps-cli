@@ -1,6 +1,6 @@
 // 无头驱动 (headless) 的纯核心: 哪个成员该用它 (judgeDriver)、熔断判定、启动参数 / 环境、
 // stream-json 一行的编解码。进程与注册表在 daemon/session/driver-headless.ts; 设计与实测见
-// docs/design/headless-driver.md, docs/evolve/headless-route-a-2026-12-28.md。
+// docs/design/headless-driver.md。
 
 /** 无头会话占用的「pane id」前缀。绑定 / 存储 / 锁都按 pane 字符串走, 给无头进程一个
  *  同形的 id, 会话层几乎不用知道它不是 tmux; tmux 的 pane id 永远以 `%` 开头, 不会撞。 */
