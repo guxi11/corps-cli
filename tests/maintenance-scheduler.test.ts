@@ -34,11 +34,14 @@ const ctx = vm.createContext({
   PaneInputError, agentCliNamed, process: { env: {} }, envOf: () => undefined, Date, setInterval: () => 0,
   normAssistant: (text: string) => text, statSync: () => ({ mtimeMs: 0 }), cliOf: () => "codebuddy",
   log: { warn: (e: { target: string }) => errors.push(e.target), info() {}, debug() {} },
-  mootMirrorPicker() {}, looksLikePicker: () => false, makeClickGuard: () => async () => true,
+  // 「扫描走到了收口」= 探测回来后 valid() 仍成立、进了无 modal 分支 (stop 之后晚到的探测到不了这里)。
+  mootMirrorPicker: (sid: string) => { scanned.push(`%${sid}`); }, looksLikePicker: () => false, makeClickGuard: () => async () => true,
   withPaneInput: async (_pane: string, action: (live: () => boolean) => Promise<void>, opts: { guard: () => boolean }) => {
     if (opts.guard()) await action(opts.guard);
   },
-  tmuxPaneAlive: async (pane: string) => {
+  // 哨兵每 tick 只 capture 一次 (抓到屏 = pane 活着, 不再先问 tmuxPaneAlive): 慢 / 失败 / 并发的探测现在都落在 detectModalPicker 上。
+  tmuxPaneAlive: async () => true,
+  detectModalPicker: async (pane: string) => {
     calls.set(pane, (calls.get(pane) ?? 0) + 1);
     active.set(pane, (active.get(pane) ?? 0) + 1);
     maximum = Math.max(maximum, [...active.values()].reduce((a, b) => a + b, 0));
@@ -46,10 +49,9 @@ const ctx = vm.createContext({
     try {
       if (pane === "%slow") await slow.promise;
       if (pane === "%bad" && fail) throw new Error("probe failed");
-      return true;
+      return { modal: false, screen: "", captured: true };
     } finally { active.set(pane, active.get(pane)! - 1); }
   },
-  detectModalPicker: async (pane: string) => { scanned.push(pane); return { modal: false, screen: "" }; },
 });
 vm.runInContext(code, ctx);
 const harness = ctx.harness as { pickerTick: () => void; stop: () => void };

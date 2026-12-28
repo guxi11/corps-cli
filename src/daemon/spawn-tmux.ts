@@ -109,7 +109,13 @@ export interface RunTmuxOpts {
   timeoutMs?: number;
 }
 
+/** 本进程起过多少次 tmux 子进程 (只增): 每次 spawn 都要 fork 整个 daemon (页表随常驻内存涨, 同步堵事件循环),
+ *  所以「每秒 spawn 几次」比耗时更能稳定比较改动前后 —— 耗时随机器负载漂, 次数不会。cpu-profile 采样前后各读一次。 */
+let tmuxSpawns = 0;
+export const tmuxSpawnCount = (): number => tmuxSpawns;
+
 export const runTmux = (args: string[], opts: RunTmuxOpts = {}): Promise<ExecResult> =>  new Promise((resolve) => {
+    tmuxSpawns += 1;
     // `-u`: launchd/systemd 起的 daemon 没有 LANG/LC_*, tmux 把这样的 client 当非
     // UTF-8, 输出里的控制字符一律洗成 `_` —— `-F "#{pane_id}\t…"` 的 tab 也在其中,
     // 于是按 tab 切的每一处 (boot 恢复的 pane 快照 / pane 漂移跟随 / pane 上限) 都认不出

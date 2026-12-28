@@ -24,6 +24,7 @@ import { expandHome } from "../shared/paths.js";
 import type { DaemonWs } from "./ws.js";
 import { bindControlSocket, unlinkIfOwned, stillOwns, type BoundSocket } from "./control-socket.js";
 import { drainForReload, listPending } from "./pending.js";
+import { profileFor } from "./cpu-profile.js";
 import { listenWithFallback, portsFileOf, writePorts, type PortEntry } from "../shared/ports.js";
 
 interface Ctx {
@@ -109,6 +110,8 @@ export const statusBody = (
   };
 };
 
+let profiling = false;
+
 const routes: Record<string, Handler> = {
   "GET /healthz": (_req, res, _url, { ws }) => {
     json(res, 200, { ok: true, wsConnected: ws.client.isConnected });
@@ -132,6 +135,19 @@ const routes: Record<string, Handler> = {
     await ws.shutdown();
     // 200ms 给 drain 的 reject 回调把各自的 HTTP 响应刷出去。
     setTimeout(() => process.exit(0), 200);
+  },
+  // 按需 CPU 采样 (daemon/cpu-profile.ts): body {sec} (1~300, 缺省 60); 采样期间连接一直开着, 用 curl --max-time 够长即可。
+  // 只在控制 socket 上 (视图口只挂 chatRouteTable), 且同一时刻只许一个。
+  "POST /debug/cpu-profile": async (req, res, _url, { cfg, log }) => {
+    if (profiling) return json(res, 409, { ok: false, error: "已有一次采样在跑" });
+    const b = (await readBody(req)) as { sec?: number };
+    const sec = Math.min(300, Math.max(1, Math.round(Number(b.sec) || 60)));
+    profiling = true;
+    try {
+      const run = await profileFor(sec, join(expandHome(cfg.daemon.stateDir), "profiles"));
+      log.info({ sec, ...run.report, file: run.file }, "cpu-profile done");
+      json(res, 200, { ok: true, sec, ...run });
+    } finally { profiling = false; }
   },
   // /approve and /message are wired by callers later (approval, slash).
 };

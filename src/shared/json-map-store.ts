@@ -18,6 +18,8 @@ export interface JsonMap<T> {
   /** Several keys in one write. */
   merge: (rows: Record<string, T>) => void;
   all: () => Record<string, T>;
+  /** 当前整张表的**只读**引用 (不复制)。每次写盘都换一个新对象, 所以「引用没变 = 没人写过」: 给按版本缓存的索引当失效键。调用方不许改它。 */
+  ref: () => Readonly<Record<string, T>>;
 }
 
 export interface JsonMapOptions {
@@ -81,5 +83,6 @@ export const loadJsonMap = <T>(
       if (changed.length) persist({ ...map, ...Object.fromEntries(changed) });
     },
     all: () => ({ ...map }),
+    ref: () => map,
   };
 };

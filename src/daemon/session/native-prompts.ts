@@ -351,14 +351,17 @@ export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps
     await withPaneInput(pane, async (live) => {
       const valid = () => guard() && live();
       if (!a.tmuxPane || a.migrationWatcher) return;
-      if (!(await tmuxPaneAlive(pane)) || !valid()) return;
       // Hook trust is a distinct startup gate: enumerate and display its exact
       // hash set; ordinary tool approval rules have no authority over it.
       if (reviewsHooks(a)) {
+        if (!(await tmuxPaneAlive(pane)) || !valid()) return;
         await codexHookReviewOne(a, pane, sid, gen, signal);
         return;
       }
+      // 每 5s 对每个 pane 各来一遍: 以前先 tmuxPaneAlive 再 capture-pane = 两次 fork daemon (每次约 26ms 同步堵循环),
+      // 现在只 capture 一次 —— 抓得到屏就已经证明 pane 活着; 抓不到才补问一次「是真没了还是 tmux 卡住」(后者不能去作废在途的卡)。
       const v = await detectModalPicker(pane);
+      if (!v.captured && (!(await tmuxPaneAlive(pane)) || !valid())) return;
       if (!valid()) return;
       if (!v.modal) {
         // 审批卡在途而框已消失 = 本地先按掉了 → 作废卡等待 (无卡则 no-op)。

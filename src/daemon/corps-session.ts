@@ -67,17 +67,46 @@ export const pidAlive = (pid: number): boolean => {
 // 这一关 —— 2026-12-06 的 FrankAdams0 就是被验证框架每起一个 `-p` 子进程就甩走一次。
 const fgCache = new Map<number, { at: number; fg: boolean }>();
 const FG_TTL_MS = 2000;
+
+/** pgid / tpgid 判前台 (纯): tty 的前台进程组就是它自己的进程组, 无 ctty 时 tpgid ≤ 0。 */
+export const isForeground = (pgid: number, tpgid: number): boolean =>
+  Number.isInteger(pgid) && Number.isInteger(tpgid) && tpgid > 0 && pgid === tpgid;
+
+/** `/proc/<pid>/stat` 一行里取 pgrp (第 5 列) 与 tpgid (第 8 列) (纯)。comm 在括号里且可含空格 / 括号,
+ *  所以从**最后一个** `)` 之后切: 其后依次是 state ppid pgrp session tty_nr tpgid …。解析不出 → undefined。 */
+export const parseProcStat = (raw: string): { pgid: number; tpgid: number } | undefined => {
+  const rest = raw.slice(raw.lastIndexOf(")") + 1).trim().split(/\s+/);
+  const [pgid, tpgid] = [Number(rest[2]), Number(rest[5])];
+  return Number.isInteger(pgid) && Number.isInteger(tpgid) ? { pgid, tpgid } : undefined;
+};
+
+// 为什么 Linux 上读 /proc 而不起 `ps`: execFileSync 要 fork 整个 daemon (页表随常驻内存涨, 实测 ~26ms/次, 同步堵事件循环),
+// 而 pane 漂移跟随每 3s 对每个 pane 问一次 —— 2026-12-28 的 CPU profile 里单这一项占了 daemon 墙钟的 ~13%。
+const procForeground = (pid: number): boolean | undefined => {
+  if (process.platform !== "linux") return undefined;
+  try {
+    const st = parseProcStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
+    return st ? isForeground(st.pgid, st.tpgid) : undefined;
+  } catch (e) {
+    // 进程已不在 = 与 ps 无输出同判 (不是前台); 其它读不了 (无 /proc 之类) 退回 ps。
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? false : undefined;
+  }
+};
+
 const foregroundOnTty = (pid: number): boolean => {
   const hit = fgCache.get(pid);
   if (hit && Date.now() - hit.at < FG_TTL_MS) return hit.fg;
-  let fg = true; // ps 起不来 (非预期环境) 时退回旧行为, 不把一切判死
-  try {
-    const out = execFileSync("ps", ["-o", "pgid=,tpgid=", "-p", String(pid)], { encoding: "utf8", timeout: 1000, env: { ...process.env, PATH: augmentedPath(process.env.PATH) } }).trim();
-    const [pgid, tpgid] = out.split(/\s+/).map(Number);
-    fg = pgid !== undefined && tpgid !== undefined && Number.isInteger(pgid) && Number.isInteger(tpgid) && tpgid > 0 && pgid === tpgid;
-  } catch (e) {
-    // ps 说得清 (退出码/无输出) = 进程已经不在; ps 本身找不到才算环境不支持。
-    fg = (e as NodeJS.ErrnoException).code === "ENOENT";
+  const viaProc = procForeground(pid);
+  let fg = viaProc ?? true; // ps 起不来 (非预期环境) 时退回旧行为, 不把一切判死
+  if (viaProc === undefined) {
+    try {
+      const out = execFileSync("ps", ["-o", "pgid=,tpgid=", "-p", String(pid)], { encoding: "utf8", timeout: 1000, env: { ...process.env, PATH: augmentedPath(process.env.PATH) } }).trim();
+      const [pgid, tpgid] = out.split(/\s+/).map(Number);
+      fg = pgid !== undefined && tpgid !== undefined && isForeground(pgid, tpgid);
+    } catch (e) {
+      // ps 说得清 (退出码/无输出) = 进程已经不在; ps 本身找不到才算环境不支持。
+      fg = (e as NodeJS.ErrnoException).code === "ENOENT";
+    }
   }
   if (fgCache.size > 512) fgCache.clear();
   fgCache.set(pid, { at: Date.now(), fg });

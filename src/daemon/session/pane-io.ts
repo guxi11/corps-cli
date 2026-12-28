@@ -285,14 +285,14 @@ export const extractPaneAssistantTail = (pane: string): string => {
 // Keep the full current screen from that same capture for operation context;
 // a second capture might already be a different invocation. -J joins terminal
 // wraps without reading scrollback or dropping long command arguments.
-export const detectModalPicker = async (target: string): Promise<ModalPaneVerdict & { screen: string }> => {
+export const detectModalPicker = async (target: string): Promise<ModalPaneVerdict & { screen: string; captured: boolean }> => {
   const r = await runTmux(["capture-pane", "-t", target, "-p", "-J"]);
-  if (!r.ok) return { modal: false, screen: "" };
+  if (!r.ok) return { modal: false, screen: "", captured: false };
   const lines = r.stdout.replace(/\s+$/u, "").split("\n");
   const screen = lines.join("\n");
   // Only the bottom picker may block input. Earlier completed pickers on the
   // current screen remain useful context, but must not look like a live modal.
-  return { ...isModalPane(lines.slice(-15).join("\n")), screen };
+  return { ...isModalPane(lines.slice(-15).join("\n")), screen, captured: true };
 };
 
 // 按下确认框的第 index 号选项。Claude Code 的 picker 数字键即选即确认; CodeBuddy

@@ -299,6 +299,14 @@ export const loadWizardStore = (filePath: string, bornOf: BornOf = () => undefin
   // 几毫秒就又落下一条没会话、没家谱的空壳, 名册里找得到名字却找不到人。
   const dropped = new Set<string>();
   const all = (): WizardRecord[] => Object.values(db.all());
+  // uid → 记录: room-tidy / 逾期扫描 / 投递对每个 room 的每个成员都问一遍 byUid, 以前每问一次就复制整张名册再线性找
+  // (2026-12-28 profile: 占 daemon 墙钟 ~3%)。表每次写盘都换引用, 所以按引用缓存索引, 写过才重建。
+  let uidIdx: { ref: unknown; map: Map<string, WizardRecord> } | undefined;
+  const uidIndex = (): Map<string, WizardRecord> => {
+    const ref = db.ref();
+    if (uidIdx?.ref !== ref) uidIdx = { ref, map: Object.values(ref).reduceRight((m, w) => (w.uid ? m.set(w.uid, w) : m), new Map<string, WizardRecord>()) }; // reduceRight: 重复 uid 时留最前面那条, 与原来的 find 一致
+    return uidIdx.map;
+  };
   // 这个 target 当前所属的身份: 有记录看记录, 没记录它自己就是一个新身份。
   const identityKey = (t: string): string => db.get(t)?.identity || t;
   // 领主名字空间: 领主名与 `<领主名>-<数字>` 都是分身的地址, 自由名必须绕开 (pickName/nextName 共用)。
@@ -383,7 +391,7 @@ export const loadWizardStore = (filePath: string, bornOf: BornOf = () => undefin
       return nextAutoName((name) => taken.has(foldName(name)) || inClassSpace(name, reserved) || inUse(name));
     },
     get: db.get,
-    byUid: (uid) => (isUid(uid) ? Object.values(db.all()).find((w) => w.uid === uid) : undefined),
+    byUid: (uid) => (isUid(uid) ? uidIndex().get(uid) : undefined),
     // 名字 → 身份 → 那个身份的锚点记录 (target === identity 的那条; 1:1 迁移后每身份恰有一条)。
     // 命中多个化身时挑锚点而非碰到的第一条 —— 调用方拿到的 target 恒定可复现; 挑「当前聊天的化身」
     // 是 resolveName (§2 切片二) 的事, 这里只保证名字回到一个稳定的身份入口。
