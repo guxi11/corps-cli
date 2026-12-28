@@ -146,6 +146,60 @@ export const meChannelSay = (
   return v;
 };
 
+// ── 代发 (.me 在用户所在的 room 里替他开口) ─────────────────────────────────────
+// 默认保守 (人 2026-12-28 「代发前须有用户授权, 默认先给用户草稿确认」): me 的 chat_say({room}) 先落一条
+// 草稿到 me-room (用户在自己的单聊里看得到), 用户回一句肯定 (「发」/ ok …) 后 me 用同一段文字再说一次才真发;
+// `me.proxyRooms` 里的 room 免确认直发 (config 门: card, 默认空)。授权判据全在账本里 (草稿行 + 草稿之后用户自己的
+// 肯定行 + 没发过), 不信 me 自己的断言 —— 群里别人的话进不了 me-room 的人话行, 注入不到这条线。
+/** 代发气泡正文的头标: 群里的人一眼看出这句不是用户本人说的。 */
+export const ME_PROXY_HEAD = "【.me 代发】";
+export const proxyBody = (text: string): string => ME_PROXY_HEAD + " " + text.trim() + "\n\n" + ME_MARK;
+
+const DRAFT_HEAD = "📝 草稿 (待你确认) → ";
+const DRAFT_TAIL = "(回「发」我就按这段发出去; 要改就直接告诉我)";
+/** me-room 里草稿行的正文: 第一行带目的 room 的 id (方括号), 其后到尾注之前是待发原文。 */
+export const draftText = (label: string, room: string, text: string): string =>
+  DRAFT_HEAD + label.replace(/[\[\]\n]/g, " ") + " [" + room + "]\n" + text.trim() + "\n\n" + DRAFT_TAIL;
+/** draftText 的逆; 不是草稿行 → undefined。 */
+export const parseDraft = (text: string): { room: string; text: string } | undefined => {
+  if (!text.startsWith(DRAFT_HEAD) || !text.endsWith("\n\n" + DRAFT_TAIL)) return undefined;
+  const body = text.slice(0, text.length - DRAFT_TAIL.length - 2);
+  const nl = body.indexOf("\n");
+  const m = nl > 0 ? /\[([^\[\]]+)\]$/.exec(body.slice(0, nl)) : null;
+  return m ? { room: m[1]!, text: body.slice(nl + 1) } : undefined;
+};
+const SENT_HEAD = "已代发 ";
+/** 一条草稿发出去后 me-room 里留的记录行 (一稿一发的闸靠它)。 */
+export const sentText = (draftId: string, label: string, text: string): string => SENT_HEAD + draftId + " → " + label + ": " + text.trim();
+
+/** 用户这一句是不是「发吧」: 去掉开头的 `.me` / `👮 me` 点名后, 整句只是一个肯定词。
+ *  整句匹配 (不是包含): 「别发」「先别发」「发之前改一下」都不算。 */
+export const isAffirm = (text: string): boolean =>
+  /^(?:发|发吧|发出去|发送|确认|确认发送|可以|可以发|好|好的|行|没问题|ok|okay|yes|y|send|send it|go|👍|✅)[\s!！。.~]*$/i
+    .test(text.trim().replace(/^(?:\.me|👮\s*me)\b[\s,，:：]*/i, "").trim());
+
+export type ProxyVerdict =
+  | { kind: "send"; via: "auto" | "confirmed"; draft?: string }
+  | { kind: "draft" };
+
+/** 这句代发能不能直接发: room 在免确认名单 → 发; 否则要 me-room 里有一条同 room 同正文、尚未发过的草稿,
+ *  且草稿之后用户自己说过肯定句 (inbound 人话行)。纯函数。 */
+export const proxyVerdict = (
+  meRoom: Pick<RoomState, "msgs"> | undefined, user: string, room: string, text: string, autoRooms: readonly string[],
+): ProxyVerdict => {
+  if (autoRooms.includes(room)) return { kind: "send", via: "auto" };
+  const msgs = meRoom?.msgs ?? [];
+  const want = text.trim();
+  const spent = (id: string): boolean => msgs.some((m) => m.text.startsWith(SENT_HEAD + id + " "));
+  const hit = msgs.find((m) => {
+    if (m.author.kind !== "wizard") return false;
+    const d = parseDraft(m.text);
+    return !!d && d.room === room && d.text.trim() === want && !spent(m.id)
+      && msgs.some((a) => a.seq > m.seq && a.author.kind === "human" && a.author.id === user && a.origin === "inbound" && isAffirm(a.text));
+  });
+  return hit ? { kind: "send", via: "confirmed", draft: hit.id } : { kind: "draft" };
+};
+
 export interface MeMirrorDeps {
   /** wizard uid → 会话 target (气泡作者头)。 */
   authorTargetOf: (uid: string) => string | undefined;
