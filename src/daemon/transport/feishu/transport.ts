@@ -25,7 +25,7 @@ import { makeAddr } from "./addr.js";
 import { DEFAULT_ACCOUNT, validAccountName } from "../../../shared/account-ns.js";
 import { createLarkClient } from "./sdk.js";
 import type { Api, FeishuClient, Receiver } from "./client.js";
-import { bodyOf, humanLineOf, type InboundCtx } from "./inbound.js";
+import { INBOUND_MAX_AGE_MS, bodyOf, humanLineOf, inboundAgeMs, type InboundCtx } from "./inbound.js";
 import { chunkMd, postContent, quoteBlock, toLarkMd } from "./md.js";
 import { isTopicChatInfo, type LarkCardResponse, type LarkHistoryItem } from "./types.js";
 
@@ -41,6 +41,8 @@ export interface FeishuOpts {
   /** 入站附件落盘目录; 缺省 = <tmpdir>/corps-feishu-inbox (integrate 接线时换成 daemon 的 inboxDir)。 */
   inboxDir?: string;
   now?: () => number;
+  /** 入站事件年龄上限 (ms), 缺省 INBOUND_MAX_AGE_MS; 0 = 不过滤。 */
+  maxInboundAgeMs?: number;
 }
 
 /** 「处理中」reaction 的 emoji_type (飞书表情文案「OnIt」= 收到, 在办)。 */
@@ -139,6 +141,7 @@ export const createFeishuTransport = (opts: FeishuOpts): Transport => {
   let up = false;
   let ctx: InboundCtx = { ...(cfg.botName ? { botName: cfg.botName } : {}), ...acct };
   const seenMsg = seenSet(2000);
+  const maxAge = opts.maxInboundAgeMs ?? INBOUND_MAX_AGE_MS;
   // 话题类群 (容器) 与话题的 thread_id: 事件里白送的先记下 (chat_type=topic_group / thread_id), 其余按需问一次 API 再缓存。
   // 容器没有 room, daemon 只拿它的 room id (`feishu:chat:<C>`) 来问「这是话题群吗」(isContainer)。
   const topicChats = new Map<string, boolean>();
@@ -320,6 +323,11 @@ export const createFeishuTransport = (opts: FeishuOpts): Transport => {
     if (!id || seenMsg.has(id)) return;
     seenMsg.add(id);
     const m = ev.message;
+    const age = inboundAgeMs(m.create_time, now());
+    if (maxAge > 0 && age !== undefined && age > maxAge) {
+      log.warn({ messageId: id, ageMs: age, maxAgeMs: maxAge }, "feishu inbound: 事件过期 (疑似重投), 丢弃");
+      return;
+    }
     if (m.chat_type === "topic_group") remember1(topicChats, m.chat_id, true);
     if (m.thread_id) remember1(threadIds, `${m.chat_id}/${m.root_id || m.message_id}`, m.thread_id);
     const l: HumanLine | undefined = humanLineOf(ev, ctx, now());
