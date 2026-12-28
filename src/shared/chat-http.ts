@@ -10,7 +10,7 @@
 //   GET /api/room         → 一个 room 的快照 + 历史分页 (before / limit)
 //   GET /api/wizard       → 一个 wizard 的名片 + 与它相关的消息 (它说的 + 指向它的)
 //   GET /api/turn         → 一条消息对应的那一轮的过程框 (工具调用只有摘要)
-//   GET /api/steps        → 同一轮的步骤时间线 (结构化: 类别 / 工具 / 参数摘要 / 耗时 / 状态; 右栏「过程」模式画它, 正文仍走 /api/tool)
+//   GET /api/steps        → 一轮的步骤时间线 (turn= 按轮 id; uid= 按成员取它此刻开着的那一轮, 取不到带 why) (结构化: 类别 / 工具 / 参数摘要 / 耗时 / 状态; 右栏「过程」模式画它, 正文仍走 /api/tool)
 //   GET /api/tool         → 一次工具调用的展开正文 —— 过程框的第二级, 展开时才取
 //   GET /api/charter      → 一个 wizard 出生时被压进系统提示的宪章
 //   GET /api/search       → ⌘K: 搜 room 名 / 成员 / 消息正文 (账本全量)
@@ -47,7 +47,7 @@ import { searchRooms } from "./room-search.js";
 import { classifyRoom, kindShortOf, withRoomClass } from "./room-class.js";
 import { laneDeps, type LaneDep } from "./lane-deps.js";
 import { buildDutyBoard, loadCut, roomWorthLoading, whoOfRef, type BoardCard } from "./duty-board.js";
-import { activeLine, activityLine, digestTurn, stepsOf } from "./turn-digest.js";
+import { activeLine, activityLine, currentTurnByTarget, digestTurn, stepsOf } from "./turn-digest.js";
 import { debtsOf, enrichBoard, lateOracle, msgDecorator, type TurnReader } from "./duty-enrich.js";
 import { foldWebPairs, mergedHistory } from "./web-pair.js";
 import { STALE_MS } from "./duty-tree.js";
@@ -328,7 +328,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
   /** 看板 / 名片读 turn 的口子: 谁写的这一行、一轮的摘要、某 wizard 此刻在做什么 (它最近一轮的最后一次调用)。 */
   const turnReader = (records: readonly DetailRecord[], f: WorldFacts): TurnReader => {
     const link = turnLinker(records, f);
-    const latest = records.filter(isTurn).reduce((m, r) => (r.target && !r.agent && (m.get(r.target)?.createdAt ?? 0) < r.createdAt ? m.set(r.target, r) : m), new Map<string, TurnDetailRecord>());
+    const latest = currentTurnByTarget(records);
     const targetOf = new Map(f.wizards.filter((w) => w.uid).map((w) => [w.uid!, w.target] as const));
     return {
       turnOf: link, digestOf,
@@ -681,11 +681,26 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
 
   /** 一轮的步骤时间线 (右栏「过程」模式): 结构化数据, 不是 HTML —— 每步一行由前端画, 正文点开才去 /api/tool 取。
    *  `live` = 这一轮还没收口 (前端据此继续轮询)。 */
+  const stepsJson = (r: TurnDetailRecord) => ({ ok: true, turn: r.id, steps: stepsOf(r.items, !r.closed), line: activityLine(digestTurn(r.items)), live: !r.closed });
+  /** `uid=` 按成员取它此刻开着的那一轮 (「正在」入口用): turn 标识由服务端现判, 不依赖前端手里 4s 前的 live 快照;
+   *  取不到时 `why` 说清原因 (idle = 成员没在跑 / noturn = 在忙但这一轮还没落记录 / unknown = 不认识这个成员)。 */
   const steps: SimpleHandler = withTicket((ticket, url, res) => {
+    const uid = url.searchParams.get("uid") ?? "";
+    if (uid) {
+      void getFacts(ticket).then((f) => {
+        const w = f.wizards.find((x) => x.uid === uid);
+        if (!w) { json(res, 404, { ok: false, why: "unknown", error: "不认识这个成员" }); return; }
+        const r = currentTurnByTarget(listRecent(ticket)).get(w.target);
+        if (r && !r.closed) { json(res, 200, stepsJson(r)); return; }
+        json(res, 404, w.busy
+          ? { ok: false, why: "noturn", error: "它正在跑, 但这一轮还没写进过程记录 (刚被唤醒, 或记录尚未建出); 稍后自动刷新。" }
+          : { ok: false, why: "idle", error: "它此刻没有在跑的一轮 (已收口); 最近一轮的过程在对应消息上点开。" });
+      });
+      return;
+    }
     const r = store.get(url.searchParams.get("turn") ?? "");
     if (!r || !isTurn(r) || !sees(ticket)(r)) { json(res, 404, { ok: false, error: "未找到这一轮" }); return; }
-    const d = digestTurn(r.items);
-    json(res, 200, { ok: true, turn: r.id, steps: stepsOf(r.items, !r.closed), line: activityLine(d), live: !r.closed });
+    json(res, 200, stepsJson(r));
   });
 
   const charter: SimpleHandler = withTicket((ticket, url, res) => {
