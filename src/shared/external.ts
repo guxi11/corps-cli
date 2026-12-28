@@ -386,6 +386,9 @@ export const RECEPTION_DENY: Readonly<Record<string, string>> = {
   "POST /wizard/identity": "改别人的身份",
   "POST /wizard/clone": "克隆成员 (会把上下文复制出去)",
   "POST /room/leave": "把别人移出 room",
+  // peek_peer 的 `session` 分支 (读旧会话 / 按 sid 直读): 旧会话含各个 room 的内容, 接待成员只服务外部请求, 整分支不放行。
+  // 不带 session 的 peek_peer (读现役会话) 不在此表, 口径不变。
+  "POST /peers/peek#session": "读别的成员的旧会话 (peek_peer session)",
 };
 /** 可以动自己、不能动别人的几条 (targetName 缺省 / 等于自己 → 放行)。 */
 const SELF_ONLY: ReadonlySet<string> = new Set(["POST /wizard/stop", "POST /wizard/identity", "POST /room/leave"]);

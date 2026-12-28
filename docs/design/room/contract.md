@@ -41,7 +41,7 @@
 - **原子性 (靠顺序)**: 归档 = 写 `<gz>.tmp` + fsync → 解压读回比 sha256 → **同一 tick 内**复核 (大小 / mtime / seq / 条件都没变, 否则放弃) → rename 成 gz → 写索引 (tmp + fsync + rename) → 删原文件。恢复 = 解压比 sha256 → 写 `<room>.jsonl.restore-tmp` + fsync → rename 回原文件 → 删索引行 → 删 gz。boot 自愈 (`healArchive`): 半截 `.tmp` / `.restore-tmp` 删掉; **原文件在 = 原文件为准** (gz 与索引行删掉); 有 gz 没索引行 = 从 gz 补; 有索引行没 gz = 删行。任何一步崩溃都不会两边都没有。
 - **节拍**: 搭看门狗的定时器, 每 `rooms.archive.scanMin` 分钟 (缺省 10, boot 后先等满一次) 至多一轮, 每轮 ≤ `rooms.archive.perScan` 个 (缺省 20); 判定是同步的内存 + stat, 读 / 压 / 写是异步的, 一个一个 await。
 - **管理入口** (要 daemon 口令): `GET /rooms/archive` 列索引; `POST /rooms/archive {dryRun (缺省 true), limit, idleDays, ids}`; `POST /rooms/restore {id | ids}`。CLI: `corps rooms list | archive [--run] [--limit N] [--idle-days D] [id…] | restore <id…>`。MCP 不加工具。
-- **读侧**: `/api/world` 的 rooms 里归档的照列 (索引轻状态成快照, `archived: true`), 点开走 `/api/room` 即恢复。成员页的分页历史、⌘K 正文搜索只看热集 —— 要看归档 room 的话先点开它。**独立 svr** 直接读 `svr.roomsDir`, 看不到归档的 room (列表里没有, `/api/room` 404), 直到 daemon 恢复它。
+- **读侧**: `/api/world` 的 rooms 里归档的照列 (索引轻状态成快照, `archived: true`), 点开走 `/api/room` 即恢复。成员页的分页历史、⌘K 正文搜索只看热集 —— 要看归档 room 的话先点开它。**MCP `room_search` 例外**: 它逐个解压归档 room 搜 (不恢复, 有单次扫描上限, 见 `shared/room-search.ts` `planColdScan`), 命中给 room id 与消息 id, 要读上下文再 `room_read` (那一步才恢复)。**独立 svr** 直接读 `svr.roomsDir`, 看不到归档的 room (列表里没有, `/api/room` 404), 直到 daemon 恢复它。
 - **已知限制**: 退役成员的 `leaveRooms` 只走热集, 归档 room 里它的成员行留着 (没有 duty 可撤); 恢复后若有人对它说话按 gone 处理, 与 room 里的其它离线成员同口径。
 
 ## 2. 账本行 schema (rooms/<id>.jsonl, append-only, fsync)

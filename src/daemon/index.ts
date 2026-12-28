@@ -10,7 +10,7 @@ import { TIERS, tiersForBackend, loadConfig, webCfgOf, type TierName } from "../
 import { migrateHome } from "../shared/home.js";
 import { makeLogger } from "../shared/log.js";
 import { memAvailableMb, memShortfall } from "../shared/mem-guard.js";
-import { clipLine, sleep } from "../shared/std.js";
+import { clipLine, createSerial, sleep } from "../shared/std.js";
 import { patchJsonc } from "../shared/config-writer.js";
 import { EFFORTS, parseEffort } from "../shared/effort.js";
 import { bindCliBackends, projectDirsFor, type CliBackendName } from "../shared/cli-backends.js";
@@ -49,11 +49,16 @@ import { channelBaseOf, foreignThreadRoomId, isForeignId, isTopicRoomId, parseFo
 import { channelKeyOf, channelMonitorLeaveOps, channelMonitorWanted, channelGuideJoinOps, hostJoinOps, planChannelGuideTurn, topicRoomBirthOps, type ChannelGuideTurn } from "./channel-onboarding.js";
 import { rebindChannel, reseatChannelHosts, reseatDmHost } from "./channel-rebind.js";
 import { loadMirrorStore } from "./mirror-store.js";
+import { withSidTrail } from "./sid-trail-store.js";
+import { lookupRoom } from "./room-lookup.js";
+import { isCurrentRef, peekSession, sessionPeekDenial } from "./peek-session.js";
+import { parseSessionRef } from "../shared/sid-trail.js";
 import { startMirror, type MirrorDispatchArgs } from "./mirror-bridge.js";
 import { backendFor, prewarmShell, runTmux, setTmuxTimeoutReporter, spawnTmuxClaude } from "./spawn-tmux.js";
 import { makeApprovalActionHandler, makeApproveHandler, releaseForSkipAll, requestConfirm, hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow } from "./approval.js";
 import { tailnetIp } from "./tailscale.js";
-import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setWorldFactsProvider, recordCharter, backfillCharter, lastChannelOf, setChannelRef } from "./detail.js";
+import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setWorldFactsProvider, recordCharter, backfillCharter, lastChannelOf, setChannelRef, targetOfSession } from "./detail.js";
+import { findJsonlBySid } from "./session/transcript.js";
 import { EMPTY_FACTS, type WorldFacts, type WorldFactWizard } from "../shared/world.js";
 import { clearAutoWindow, initAutoWindowPersistence, setAutoWindow } from "./session-cache.js";
 import { chatOutboundMiddleware, routeRegistryMedia, fileRouteOf, makeMessageHandler, mayCoverPlaceholder, planOutbound, registryRoomOf, topicOutboundSource } from "./outbound.js";
@@ -195,7 +200,7 @@ import { busyOf, createHandoffs, handedOff, handingOff, type Pending as PendingH
 import { coldGateOf, wakeCostOf, decide, occupies, rankCandidates, routeDiagnostics, renderCandidates, signalReasons, tierFor, type RouteRow } from "./route.js";
 import { resolveSpawnCwd } from "./spawn-cwd.js";
 import { parseWhen, planHasOpenDuty, renderRoomRead, roomKindOf, whoRef } from "../shared/room-view.js";
-import { renderRowSearch } from "../shared/room-search.js";
+import { coldNote, matchRowSearch, planColdScan, renderRowMatches, scanColdRooms } from "../shared/room-search.js";
 import { memberLabel } from "../shared/room-label.js";
 import { roomFacts, nameTable } from "./room-facts.js";
 import { waitForIdle } from "./wait-idle.js";
@@ -473,7 +478,8 @@ const main = async (): Promise<void> => {
     log: log.child({ mod: "chat-gate" }),
     maxBytes: () => cfg.wrc.mirror.chunkBytes,
   }));
-  const mirrorStore = loadMirrorStore(cfg.wrc.mirror.attachmentsFile);
+  // 包一层会话 sid 轨迹: 绑定只留当前 sid, peek_peer 读旧会话靠它认归属 (删绑定不删轨迹)。
+  const mirrorStore = withSidTrail(loadMirrorStore(cfg.wrc.mirror.attachmentsFile), join(dirname(expandHome(cfg.wrc.mirror.attachmentsFile)), "sid-trail.json"), { uidOf: (t) => wizardStore()?.get(t)?.uid, warn: (m) => log.warn(m) });
   // 定时任务表 —— 每条任务是 ~/.corps/tasks/<id>.task.mjs 一份可注入代码的配置
   // (见 shared/task-file.ts)。目录是热加载的: wizard 改完文件不用 reload 守护进程。
   const tasks = await openTaskRegistry(
@@ -1266,15 +1272,54 @@ const main = async (): Promise<void> => {
     // 顶层模式: 只有顶层 wizard 对人说话。「这一轮在为同伴干活」的唯一判据 = 它服务的那一笔
     // 的定论收给谁 (§9.5): 收给同伴的 wizard = 它在链条下面, 不对人说话; 收给群的 = 它自己
 
+    /** corps 认得的全部 sid → 所属 target: 轨迹表 + 克隆的 fork 来源 + spawn 落过宪章的 sid (charters/<sid>.md; 归属靠 24h 内的 turn 记录反查, 查不到 = "")。 */
+    const knownSidOwners = (): Map<string, string> => {
+      const out = mirrorStore.ownerOfSid();
+      for (const w of wizards.all()) if (w.clonedFrom && !out.has(w.clonedFrom)) out.set(w.clonedFrom, w.forkOf ?? w.parent ?? "");
+      try {
+        for (const f of readdirSync(join(expandHome(cfg.daemon.stateDir), "charters"))) {
+          const sid = f.endsWith(".md") ? f.slice(0, -3) : "";
+          if (sid && !out.has(sid)) out.set(sid, targetOfSession(sid) ?? "");
+        }
+      } catch { /* 没有宪章目录 */ }
+      return out;
+    };
+
     http.register("POST /peers/peek", async (req, res) => {
       const { self, body } = await readPeerBody(req);
       if (!self) { json(res, 400, { ok: false, reason: "cannot resolve caller session" }); return; }
       const addressError = unsupportedPeerAddressField(body);
       if (addressError) { json(res, 400, { ok: false, reason: addressError }); return; }
+      const turns = Math.min(Math.max(Number((body as { turns?: number }).turns ?? 6) || 6, 1), 40);
       const r = resolvePeer(self, addrOf(body));
+      // `session` (可选): 读旧会话 / 按 sid 直读 / 列会话。没给 = 下面原来的「现役会话」路径, 一字不变。
+      const sessionArg = String((body as { session?: unknown }).session ?? "").trim();
+      if (sessionArg) {
+        // 外部接待成员 / .me: 整个 session 分支不放行 (旧会话含各 room 的内容, 超出它们的读范围); 不带 session 的现役读不受影响。
+        if (refuseReception(res, "POST /peers/peek#session", self)) return;
+        const denied = sessionPeekDenial(wizards.get(self)?.kind);
+        if (denied) { json(res, 403, { ok: false, reason: denied }); return; }
+        const ref = parseSessionRef(sessionArg);
+        let knownMemo: Map<string, string> | undefined;   // knownSidOwners 要 readdir + 反查 turn store, 一次请求只算一次
+        // 成员已结束 / 已 forget (resolvePeer 找不到活会话) 时仍要认得它: 按名册、再按轨迹里的 target 键找。
+        const addr = stripSigil(addrOf(body));
+        const target = r.ok ? r.target : wizards.byName(addr)?.target ?? (addr && mirrorStore.targets().includes(addr) ? addr : undefined);
+        if (ref.kind !== "sid" && !target) { json(res, r.ok ? 400 : r.status, { ok: false, reason: r.ok ? "cannot resolve member" : r.reason, candidates: r.ok ? undefined : r.candidates }); return; }
+        if (!isCurrentRef(ref, !!target && !!mirrorStore.get(target))) {
+          const out = peekSession({
+            sidsOf: mirrorStore.sidsOf,
+            bound: (t) => !!mirrorStore.get(t),
+            ancestorOf: (t) => wizards.get(t)?.clonedFrom || undefined,
+            knownSids: () => (knownMemo ??= knownSidOwners()),
+            findJsonl: (sid) => findJsonlBySid(sid),
+            label: displayName,
+          }, ref.kind === "sid" && !r.ok ? undefined : target, sessionArg, turns);
+          json(res, out.ok ? 200 : out.status, out.ok ? { ok: true, name: target ? peerAddress(cfg, target) : "", text: out.text } : { ok: false, reason: out.reason });
+          return;
+        }
+      }
       if (!r.ok) { json(res, r.status, { ok: false, reason: r.reason, candidates: r.candidates }); return; }
       const { target, foreign } = r;
-      const turns = Math.min(Math.max(Number((body as { turns?: number }).turns ?? 6) || 6, 1), 40);
       // 对话只从 transcript 读 (正文轮次), 不刮终端: pane 是
       // 截断的视口加一层 TUI 装饰, 而「它卡在哪」transcript 答得更准 —— 不在转圈
       // 却悬着工具调用, 就是停在审批卡 / 本地弹窗上等人点。
@@ -1563,6 +1608,10 @@ const main = async (): Promise<void> => {
         return undefined;
       }
     };
+    /** 看一眼 room, 不恢复归档 (归档 room = 轻状态): 显示名 / 存在判断用。要读写一律 roomState (会先恢复)。 */
+    const roomPeek = (id: string): RoomState | undefined => {
+      try { return roomStore.peek(id); } catch { return undefined; }
+    };
     /** 这个 wizard 此刻跨 room 手上未关的 duty (host 槽位读时求值)。 */
     const heldDuties = (who: Who): Duty[] =>
       roomStore.ids().flatMap((id) => { const s = roomState(id); return s ? dutiesHeldBy(s, who) : []; });
@@ -1661,7 +1710,8 @@ const main = async (): Promise<void> => {
     };
     const roomLabel = (room: string): string => {
       // host 起的名字是显式别名, 优先于聊天名与成员拼名 (对 dm 也生效; 只影响显示, 寻址仍只认 id)。
-      const s = roomState(room);
+      // 用 roomPeek: 给一个归档 room 起显示名不该把它恢复出来 (room_search 命中冷 room 就是这条路)。
+      const s = roomPeek(room);
       if (s?.title) return s.title;
       if (isMeRoom(room)) return (chatNameOf(cfg, dmRoomOfUser(meUserOf(room))) || meUserOf(room)) + " 的 me";
       if (room.startsWith("dm:")) {
@@ -2029,12 +2079,12 @@ const main = async (): Promise<void> => {
     const roomResolve = (ref: string | undefined): { room?: string; error?: string } => {
       const raw = (ref ?? "").trim();
       if (!raw) return {};
-      if (roomState(raw)) return { room: raw };
+      if (roomPeek(raw)) return { room: raw };
       // #hash8: 注入头 / 消息 id 前缀的简写。撞车 = 有歧义, 不猜。
       const byHash = resolveHashRef(roomStore, raw);
       if (byHash) return "room" in byHash ? byHash : { error: byHash.error };
       const base = chatBaseOf(cfg, raw);
-      if (base && base !== raw && roomState(base)) return { room: base };
+      if (base && base !== raw && roomPeek(base)) return { room: base };
       return { error: "认不出这个 room: " + raw };
     };
     /** 短 id 补全的调用口: 候选 room 来自「最近投递记录」(轮终 / reload 后仍在, 见 daemon/short-id-log)。 */
@@ -2152,6 +2202,13 @@ const main = async (): Promise<void> => {
       if (wizards.get(self)?.kind !== "me") return undefined;
       const user = meUserOfTarget(self);
       return (s) => (user ? meScopeOf([s], user, me).length > 0 : s.members.has(whoKey(me)));
+    };
+    /** 路由里取 room 账本: 取不到回 404 (没有) / 503 (有但读不出, 如归档 gz 损坏), 调用方 `if (!s) return`。 */
+    const roomOrReply = (res: import("node:http").ServerResponse, room: string): RoomState | undefined => {
+      const l = lookupRoom(roomState, (id) => !!roomPeek(id), room, roomLabel(room));
+      if (l.ok) return l.state;
+      json(res, l.status, { ok: false, reason: l.reason });
+      return undefined;
     };
     const READ_ROOM_FAIL = (res: import("node:http").ServerResponse, self: string): boolean => {
       if (self) return false;
@@ -2437,7 +2494,8 @@ const main = async (): Promise<void> => {
       const b = body as { room?: string; name?: string; notice?: string; auto?: boolean };
       const r = roomResolve(b.room);
       if (r.error || !r.room) { json(res, 400, { ok: false, reason: r.error ?? "room required" }); return; }
-      const s = roomState(r.room)!;
+      const s = roomOrReply(res, r.room);
+      if (!s) return;
       if (!s.members.has(whoKey(me))) { json(res, 403, { ok: false, reason: "你不是 " + roomLabel(r.room) + " 的成员, 起不了名 / 改不了公告" }); return; }
       const auto = b.auto === true;
       // auto = 频道帖领主总结的自动短名: host 或该帖的频道领主 (wrc.channel.steward.<topic>) 可写;
@@ -2482,7 +2540,8 @@ const main = async (): Promise<void> => {
       const b = body as { room?: string; who?: string; history?: unknown };
       const r = roomResolve(b.room);
       if (r.error || !r.room) { json(res, 400, { ok: false, reason: r.error ?? "room required" }); return; }
-      const s = roomState(r.room)!;
+      const s = roomOrReply(res, r.room);
+      if (!s) return;
       const target = whoRefOf((b.who ?? "").toString());
       if (!target) { json(res, 400, { ok: false, reason: "认不出这个地址: " + (b.who ?? "") }); return; }
       if (!s.members.has(whoKey(me))) { json(res, 403, { ok: false, reason: "你不是 " + roomLabel(r.room) + " 的成员, 邀请不了别人" }); return; }
@@ -2552,7 +2611,8 @@ const main = async (): Promise<void> => {
       const b = body as { room?: string; who?: string; why?: string };
       const r = roomResolve(b.room);
       if (r.error || !r.room) { json(res, 400, { ok: false, reason: r.error ?? "room required" }); return; }
-      const s = roomState(r.room)!;
+      const s = roomOrReply(res, r.room);
+      if (!s) return;
       const ref = (b.who ?? "").toString();
       const who = ref.trim() ? whoRefOf(ref) ?? memberRefOf(s, ref) : me;
       if (!who) { json(res, 400, { ok: false, reason: "认不出这个地址: " + b.who }); return; }
@@ -2744,6 +2804,7 @@ const main = async (): Promise<void> => {
       json(res, 200, { ok: true, text: view.text, shown: view.shown, total: view.total, ...(view.earlier ? { earlier: view.earlier } : {}) });
     });
     // 全部 wizard 的历史聊天 = 全部 room 账本 (room_read 给了 room 也不验成员, 读同一口径)。
+    const coldScanSerial = createSerial();
     http.register("POST /room/search", async (req, res) => {
       const { self, body } = await readPeerBody(req);
       if (READ_ROOM_FAIL(res, self)) return;
@@ -2759,21 +2820,30 @@ const main = async (): Promise<void> => {
       const since = when(b.since), until = when(b.until);
       if (since === null || until === null) { json(res, 400, { ok: false, reason: "时间认不出 —— 写 2h / 30m / 3d、14:30 (今天)、09-30 14:30 或 ISO 时间" }); return; }
       const scope = (() => { const w = roomSelfOf(self); return w ? meReadScope(self, w) : undefined; })();
-      const all = (r.room ? [roomState(r.room)] : roomStore.ids().map((id) => roomState(id))).filter((s): s is RoomState => !!s);
-      if (r.room && !all.length) { json(res, 404, { ok: false, reason: "没有这个 room 的账本: " + r.room }); return; }
-      if (r.room && scope && !scope(all[0]!)) { json(res, 403, { ok: false, reason: ".me 只能搜你的用户参与的 room; " + roomLabel(r.room) + " 不在其中" }); return; }
+      // 活 room (盘上 *.jsonl) + 冷 room (rooms-archive 里的 gz, 不在 ids() 里): 冷的逐个解压扫、不恢复。
+      const archivedIds = new Set(roomStore.archived().keys());
+      const coldOnly = !!r.room && archivedIds.has(r.room) && !roomStore.ids().includes(r.room);
+      const all = coldOnly ? [] : (r.room ? [roomState(r.room)] : roomStore.ids().map((id) => roomState(id))).filter((s): s is RoomState => !!s);
+      if (r.room && !coldOnly && !all.length) { json(res, 404, { ok: false, reason: "没有这个 room 的账本: " + r.room }); return; }
+      const coldLite = coldOnly ? roomPeek(r.room!) : undefined;
+      if (r.room && scope && !scope(coldLite ?? all[0]!)) { json(res, 403, { ok: false, reason: ".me 只能搜你的用户参与的 room; " + roomLabel(r.room) + " 不在其中" }); return; }
       const states = scope ? all.filter(scope) : all;
       const names = { nameOf: roomNameOf, roomLabel };
-      const author = b.name ? whoRef(states, b.name, names) : undefined;
+      const author = b.name ? whoRef([...states, ...roomStore.archivedStates()], b.name, names) : undefined;
       if (b.name && !author) { json(res, 400, { ok: false, reason: "认不出这个作者: " + b.name }); return; }
-      const view = renderRowSearch(states, {
+      const rq = {
         query,
         ...(author ? { author } : {}),
         ...(since !== undefined ? { since } : {}),
         ...(until !== undefined ? { until } : {}),
         ...(b.limit !== undefined ? { limit: Number(b.limit) } : {}),
-      }, names, now);
-      json(res, 200, { ok: true, text: view.text, shown: view.shown, total: view.total });
+      };
+      const coldEntries = [...roomStore.archived().values()].filter((e) => (r.room ? e.id === r.room : true) && (!scope || ((l) => !!l && scope(l))(roomPeek(e.id))));
+      const plan = planColdScan(coldEntries, rq);
+      // 同一时刻只让一个搜索解压冷账本 (并发请求各解压 128MB 会把 3.7GB 的机器顶满); 完整状态再按 scope 复判一次 (轻状态只有成员 + 最后一行)。
+      const cold = await coldScanSerial(() => scanColdRooms(plan, rq, (id) => roomStore.readArchived(id), (st) => !scope || scope(st)));
+      const view = renderRowMatches([...matchRowSearch(states, rq), ...cold.matches], rq, names, now, coldNote(cold));
+      json(res, 200, { ok: true, text: view.text, shown: view.shown, total: view.total, ...(cold.scanned ? { coldScanned: cold.scanned } : {}) });
     });
     http.register("POST /room/watch", async (req, res) => {
       const { self, body } = await readPeerBody(req);
@@ -2784,7 +2854,8 @@ const main = async (): Promise<void> => {
       const b = body as { room?: string; on?: boolean };
       const r = roomResolve(b.room);
       if (r.error || !r.room) { json(res, 400, { ok: false, reason: r.error ?? "room required" }); return; }
-      const s = roomState(r.room)!;
+      const s = roomOrReply(res, r.room);
+      if (!s) return;
       if (!s.members.has(whoKey(me))) { json(res, 403, { ok: false, reason: "你不是 " + roomLabel(r.room) + " 的成员" }); return; }
       hub.write(r.room, [{ op: "watch", at: Date.now(), room: r.room, who: me, on: b.on !== false }]);
       json(res, 200, { ok: true, room: r.room, on: b.on !== false });

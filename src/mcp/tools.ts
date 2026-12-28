@@ -649,7 +649,7 @@ export const createCorpsServer = (): McpServer => {
     {
       title: "Search every room's history",
       description:
-        "按关键词搜**全部** room 账本 (所有 agent 与人在群 / 单聊 / dm / adhoc / 帖子里说过的话, 不限你是不是成员), 纯文本, 新的在前, 一行一条 `[时刻 · room] [<id>] 作者 → 收件人 [status]: 片段` —— 片段是命中处前后一截, 要全文 / 上下文就拿 room 与 id 去 room_read。空格分词, 各词都要命中, 不分大小写; 正文剥掉 system-reminder 后再搜, 附件按文件名也算。命中多于 `limit` 时末行给往前翻的 `until`。只搜说出来的话, 不搜工具调用过程; 频道 (topic) 历史用 read_channel。",
+        "按关键词搜**全部** room 账本 (所有 agent 与人在群 / 单聊 / dm / adhoc / 帖子里说过的话, 不限你是不是成员; **含已归档的冷 room**, 逐个解压搜、不会把它恢复回来, 太多时末行说明没扫到几个), 纯文本, 新的在前, 一行一条 `[时刻 · room] [<id>] 作者 → 收件人 [status]: 片段` —— 片段是命中处前后一截, 要全文 / 上下文就拿 room 与 id 去 room_read。空格分词, 各词都要命中, 不分大小写; 正文剥掉 system-reminder 后再搜, 附件按文件名也算。命中多于 `limit` 时末行给往前翻的 `until`。只搜说出来的话, 不搜工具调用过程; 频道 (topic) 历史用 read_channel。",
       inputSchema: currentAddressSchema({
         query: z.string().describe("关键词, 空格分开 = 都要命中。"),
         name: z.string().optional().describe("只看这个作者说的: 成员名 (`fix` / `.fix`)、uid 或 `human:<userid>`。"),
@@ -728,13 +728,14 @@ export const createCorpsServer = (): McpServer => {
     {
       title: "Read what another member has been saying",
       description:
-        "**不打扰**地读另一个成员的会话: 首行是它此刻的状态 (正在生成 / 空闲 / 停在哪个工具调用上等人点), 下面是它最近 N 个来回的正文 —— `▸` 是别人对它说的, `◂` 是它对这句最新说的一句 (跑完的是终句, 还在跑的是途中最近那句), 最后一条给得最全; 截掉的地方都标了 `…(+N)` / `…(略 N 字)…`。全部从它的 transcript 读: 只有说出来的话, 没有工具调用的过程, 回答「.fix 进展如何」「它卡在哪」, 或者判断要不要推它一把, 都读这里。这是**一个会话**的视角 (它从各处听到的都在里面); 要看**一个 room** 里谁对谁说了什么, 用 room_read。只读, 随便轮询。",
+        "**不打扰**地读另一个成员的会话: 首行是它此刻的状态 (正在生成 / 空闲 / 停在哪个工具调用上等人点), 下面是它最近 N 个来回的正文 —— `▸` 是别人对它说的, `◂` 是它对这句最新说的一句 (跑完的是终句, 还在跑的是途中最近那句), 最后一条给得最全; 截掉的地方都标了 `…(+N)` / `…(略 N 字)…`。全部从它的 transcript 读: 只有说出来的话, 没有工具调用的过程, 回答「.fix 进展如何」「它卡在哪」, 或者判断要不要推它一把, 都读这里。这是**一个会话**的视角 (它从各处听到的都在里面); 要看**一个 room** 里谁对谁说了什么, 用 room_read。只读, 随便轮询。**默认读它现在的会话**; 想读它 /new、/clear、换会话**之前**的旧会话 (或成员已结束 / 已 forget 后留下的), 给 `session`。",
       inputSchema: currentAddressSchema({
         name: z.string().describe(ADDRESS_DOC),
         turns: z.number().optional().describe("回最近多少个来回 (1-40, 默认 6); 一个来回 = 一句问话 + 它的回答。"),
+        session: z.string().optional().describe("读旧会话 (不给 = 现在的会话, 行为不变): `list` 列出它用过的会话 (序号 · sid 前缀 · 最后写入 · 最后一问) / `prev` 或 `1` 上一个、`2` 上上个 (往前数; `0` = 最近一个) / sid 前缀 (≥ 6 位, 来自 list; 也可读克隆的 fork 来源, 成员已 forget 时 name 可随便给、只靠 sid)。只读 corps 起过 / 记过的会话 (`.me` 与外部接待成员不能用 session); 旧会话没有「现在忙不忙」, 首行只标是哪个会话与最后写入时刻。"),
       }),
     },
-    async ({ name, turns }) => unwrapText("peek_peer", await daemonPost("/peers/peek", { name, ...(turns ? { turns } : {}) })),
+    async ({ name, turns, session }) => unwrapText("peek_peer", await daemonPost("/peers/peek", { name, ...(turns ? { turns } : {}), ...(session ? { session } : {}) })),
   );
 
   server.registerTool(

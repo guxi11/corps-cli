@@ -63,6 +63,11 @@ export interface RoomStore {
   archive: (id: string, o: { idleMs: number; now?: number }) => Promise<ArchiveOutcome>;
   /** 显式恢复; 没归档 = false。损坏 / 校验不符抛 RoomBroken (不删 gz)。 */
   restore: (id: string) => boolean;
+  /** 只看一眼, **不恢复**: 活 room = get; 归档 room = 索引里的轻状态 (成员 / 标题 / 最后一行)。给显示名 / 存在判断用。 */
+  peek: (id: string) => RoomState | undefined;
+  /** 读一个归档 room 的完整账本 (异步解压, 折成状态), **不恢复、不进缓存** —— 调用方用完即丢 (room_search 逐个扫冷账本)。
+   *  没归档 / 读不出 / 账本损坏 = undefined。不做 sha 校验 (只读; 校验在恢复那一步)。 */
+  readArchived: (id: string) => Promise<RoomState | undefined>;
 }
 
 export interface RoomStoreOpts {
@@ -359,6 +364,14 @@ export const openRoomStore = (dir: string, opts: RoomStoreOpts = {}): RoomStore 
       if (!arcIdx.rooms[id] || existsSync(fileOf(id))) return false;
       load(id);
       return true;
+    },
+    peek: (id) => (!cache.has(id) && arcIdx.rooms[id] && !existsSync(fileOf(id)) ? liteState(arcIdx.rooms[id]!) : load(id)),
+    readArchived: async (id) => {
+      if (!arcDir || !arcIdx.rooms[id]) return undefined;
+      try {
+        const raw = await gunzipP(await readFileP(gzFileOf(arcDir, id)));
+        return parseJournal(id, raw.toString("utf8")).reduce(applyOp, emptyRoom(id));
+      } catch { return undefined; }
     },
   };
 };

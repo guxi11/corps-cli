@@ -11,7 +11,7 @@ import { registrySnapshot, sessionOnPane, watchRegistry } from "../corps-session
 import { waitForIdle, type IdleResult } from "../wait-idle.js";
 import { labelFor, tagOfKey, baseOfKey, stripSigil, displayName, isInternalKey } from "../../shared/session-label.js";
 import { chatNameOf, listChatNames, peerAddress } from "../chat-name.js";
-import { paneIsBusy, lastRecordMs, summarizeTail, lastAssistantText, lastReply, replyToPeer as replyToPeerIn, lastContextTokens, talkRounds, openToolUses, turnClosed, renderDialog, type PeerInfo, type PeerReply } from "../peers.js";
+import { paneIsBusy, lastRecordMs, summarizeTail, lastAssistantText, lastReply, replyToPeer as replyToPeerIn, lastContextTokens, talkRounds, openToolUses, turnClosed, renderDialog, peekDialogOf, type PeerInfo, type PeerReply } from "../peers.js";
 import { capturePaneTail, readPaneInput, paneRunsShell, probePane } from "./pane-io.js";
 import type { MirrorDeps, AttachState } from "./types.js";
 import type { SessionTable } from "./table.js";
@@ -580,8 +580,7 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
     if (!jsonl || !existsSync(jsonl)) return { ok: false, reason: "它还没有 transcript (没接过第一句话) —— 在它的 room 里 chat_ask 一句就有了", busy };
     // `n` 数的是来回: 每个来回给问话和它最新的一句 (跑完的是终句, 还在跑的是途中
     // 最近说的那句) —— 途中的其余叙述不给, 那是过程不是结论。
-    const rounds = talkRounds(jsonl, n).slice(-n);
-    const dialog = renderDialog(rounds.flatMap((r) => (r.length > 1 ? [r[0]!, r.at(-1)!] : r)), 800, 4000);
+    const dialog = peekDialogOf(jsonl, n);
     const waiting = busy ? [] : openToolUses(jsonl);
     return dialog ? { ok: true, dialog, busy, waiting } : { ok: false, reason: "transcript 里还没有对话", busy, waiting };
   };
