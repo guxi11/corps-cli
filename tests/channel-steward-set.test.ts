@@ -17,6 +17,8 @@ const CONTAINER = "feishu:chat:oc_topicgrp";
 const THREAD = `feishu:thread:oc_topicgrp/om_root1`;
 const THREAD2 = `feishu:thread:oc_topicgrp/om_root2`;
 const dir = mkdtempSync(join(tmpdir(), "chan-steward-set-"));
+// planSet / loadConfig 会把 <home>/secrets.json 叠到校验里: 隔离成临时目录, 别让本机的 secrets (如缺 kind 的命名账号) 变成测试输入。
+process.env.CORPS_HOME = dir;
 const cfg = ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, daemon: { stateDir: join(dir, "state") }, defaultChat: "user:home" });
 const src = join(dir, "config.jsonc");
 writeFileSync(src, "{\n  \"bot\": { \"botId\": \"b\" }\n}\n");

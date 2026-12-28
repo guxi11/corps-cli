@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import {createTmuxBufferPaster} from '../src/daemon/tmux-buffer.ts';
 import {queuedCopies} from '../src/daemon/mirror-bridge.ts';
+import {envOf} from '../src/shared/home.ts';
 const ok=(stdout='')=>({ok:true,stdout,stderr:'',code:0});
 for(const version of ['tmux 1.8','tmux 3.4']){
  let valid=true;const commands=[];
@@ -16,7 +17,7 @@ const injectSource=readFileSync('src/daemon/session/inject.ts','utf8');
 const a=injectSource.indexOf('const injectViaTmuxText =');const b=injectSource.indexOf('const injectViaSpawn =',a);
 const code=ts.transpileModule(injectSource.slice(a,b)+'\nreturn injectViaTmuxText;', {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
 let valid=true,reads=0;const commands=[];
-const env={queuedCopies,detectModalPicker:async()=>({modal:false,screen:''}),NO_WITNESS:{status:'',submitted:()=>false},fingerprints:()=>({headFp:'effect',tailFp:''}),probeOf:s=>s,
+const env={envOf,queuedCopies,detectModalPicker:async()=>({modal:false,screen:''}),NO_WITNESS:{status:'',submitted:()=>false},fingerprints:()=>({headFp:'effect',tailFp:''}),probeOf:s=>s,
  readInputBox:async()=>({known:true,body:reads++?'effect':''}),readPaneInput:async()=>({cap:'effect',box:{known:true,body:reads++?'effect':''}}),
  pasteTmuxBuffer:async(target,text,guard)=>{assert.ok(guard());commands.push('paste');valid=false;return {ok:true};},
  captureUndimmed:async()=>'',sleep:async()=>{},runTmux:async(args)=>{commands.push(args[0]);return ok();}};

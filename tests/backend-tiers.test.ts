@@ -48,6 +48,8 @@ const internal = ConfigSchema.parse({ bot, models: { backends: {
 } } });
 assert.equal(tiersForBackend(internal, "claude-internal").hard.model, "internal");
 const dir = mkdtempSync(join(tmpdir(), "corps-tiers-"));
+// planSet / loadConfig 会把 <home>/secrets.json 叠到校验里: 隔离成临时目录, 别让本机的 secrets (如缺 kind 的命名账号) 变成测试输入。
+process.env.CORPS_HOME = dir;
 try {
   const path = join(dir, "config.jsonc");
   writeFileSync(path, JSON.stringify({ bot }));

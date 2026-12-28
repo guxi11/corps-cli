@@ -20,6 +20,8 @@ import { bareDefersToHost, liveHostOf } from "../src/daemon/bare-route.js";
 
 const DM = "feishu:user:ou_5062c052522f336e7b30bf1149610689";
 const dir = mkdtempSync(join(tmpdir(), "dm-steward-"));
+// planSet / loadConfig 会把 <home>/secrets.json 叠到校验里: 隔离成临时目录, 别让本机的 secrets (如缺 kind 的命名账号) 变成测试输入。
+process.env.CORPS_HOME = dir;
 const cfg = ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, daemon: { stateDir: join(dir, "state") }, defaultChat: "user:home" });
 const src = join(dir, "config.jsonc");
 writeFileSync(src, "{\n  \"bot\": { \"botId\": \"b\" }\n}\n");

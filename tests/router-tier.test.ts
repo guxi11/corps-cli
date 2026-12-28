@@ -80,6 +80,8 @@ assert.equal(pick.model, "invocation");
 assert.equal(pick.effort, "low");
 
 const dir = mkdtempSync(join(tmpdir(), "corps-router-tier-"));
+// planSet / loadConfig 会把 <home>/secrets.json 叠到校验里: 隔离成临时目录, 别让本机的 secrets (如缺 kind 的命名账号) 变成测试输入。
+process.env.CORPS_HOME = dir;
 try {
   const file = join(dir, "config.jsonc");
   writeFileSync(file, '// keep this comment\n' + JSON.stringify({ bot, models: { steward: "light" }, other: 42 }));

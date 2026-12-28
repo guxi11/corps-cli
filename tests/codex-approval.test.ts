@@ -83,8 +83,9 @@ const config = join(root, "config.jsonc");
 writeFileSync(config, JSON.stringify({ bot: { botId: "test", secret: "test" }, daemon: { socket: sock }, approval: { hookTimeoutSec: 5 } }));
 const input = { session_id: "codex-session", hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: "printf hello", description: "test sandbox permission" } };
 // 跑源码 (tsx) 而不是 dist: 不依赖有没有 build 过。
+// CORPS_HOME 隔离到临时目录: loadConfig 会叠 <home>/secrets.json, 本机的 (如缺 kind 的命名账号) 会让配置校验失败、hook 只吐 systemMessage。
 const runHook = (payload: unknown, socketPath = sock, extraEnv: Record<string, string> = {}): Promise<any> => new Promise((resolve, reject) => {
-  const child = spawn(process.execPath, ["--import", "tsx", "src/cli/codex-hook.ts"], { env: { ...process.env, CORPS_MANAGED: "1", CORPS_CONFIG: config, CORPS_DAEMON_SOCK: socketPath, ...extraEnv }, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(process.execPath, ["--import", "tsx", "src/cli/codex-hook.ts"], { env: { ...process.env, CORPS_MANAGED: "1", CORPS_HOME: root, CORPS_CONFIG: config, CORPS_DAEMON_SOCK: socketPath, ...extraEnv }, stdio: ["pipe", "pipe", "pipe"] });
   let out = "", err = "";
   child.stdout.on("data", (b) => { out += b; }); child.stderr.on("data", (b) => { err += b; });
   child.on("error", reject); child.on("exit", (code) => { try { assert.equal(code, 0, err); resolve(JSON.parse(out)); } catch (e) { reject(e); } });
