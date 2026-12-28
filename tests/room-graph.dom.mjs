@@ -151,6 +151,8 @@ const server = createServer((req, res) => {
     if (globalThis.__staleMembers) return send("application/json", JSON.stringify({ ...ROOM, members: ROOM.members.map((m) => globalThis.__staleMembers.includes(m.id) ? { ...m, lastAt: T0 - 3 * 86400000 } : m) }));
     // 用例要群公告: globalThis.__notice = 文字 (服务端把它放在 room 快照里)。
     if (globalThis.__notice) return send("application/json", JSON.stringify({ ...ROOM, room: { ...ROOM.room, notice: globalThis.__notice } }));
+    // P4c: __extraMsgs = 追加到群 G 的消息行 (自带 duties / reQuote / status)。
+    if (globalThis.__extraMsgs) return send("application/json", JSON.stringify({ ...ROOM, msgs: [...ROOM.msgs, ...globalThis.__extraMsgs] }));
     // P4a: __duties = 追加的开着的 duty (带 title / ball); __closedMarks = 挂在某条消息上的关账标 {msgId: [CloseMark]}。
     if (globalThis.__duties || globalThis.__closedMarks || globalThis.__dutyMarks) return send("application/json", JSON.stringify({ ...ROOM, duties: [...DUTIES, ...(globalThis.__duties || [])],
       msgs: ROOM.msgs.map((m) => ({ ...m, ...((globalThis.__closedMarks || {})[m.id] ? { closed: globalThis.__closedMarks[m.id] } : {}), ...((globalThis.__dutyMarks || {})[m.id] ? { duties: globalThis.__dutyMarks[m.id] } : {}) })) }));
@@ -208,8 +210,9 @@ try {
     items: [...document.querySelectorAll(".rv-list .ci")].map((b) => b.getAttribute("data-room")),
     names: [...document.querySelectorAll(".rv-list .ci .t")].map((t) => t.textContent.trim()),
     sbox: !!document.querySelector("#sbox"),
-    tabs: [...document.querySelectorAll("[data-nav]")].map((b) => b.getAttribute("data-nav") + ":" + b.textContent),
-    toolsInFirstHead: !!document.querySelector(".nav-seg + .lf .sp[data-dd=win]"),
+    tabs: [...document.querySelectorAll(".nav-seg [data-nav]")].map((b) => b.getAttribute("data-nav") + ":" + b.textContent),
+    tools: [...document.querySelectorAll(".nav-tools [data-nav]")].map((b) => b.getAttribute("data-nav") + ":" + b.getAttribute("aria-pressed") + ":" + !!b.title + ":" + b.textContent),
+    toolsInFirstHead: !!document.querySelector(".nav-row + .lf .sp[data-dd=win]"),
     mosaic: document.querySelectorAll(".rv-list .ci .av.mosaic").length,
     chipBound: /已绑定企微/.test((document.querySelector("#rb-who") || {}).textContent || ""),
     // 时间范围: 标题行右端一个下拉, 七档 (1h/2h/6h/12h/1d/2d/全部), 默认 2d。
@@ -223,7 +226,8 @@ try {
   assert.deepEqual(list.items, [G, DM], "群与 dm 都在最近 (按最后动静)");
   assert.equal(list.names[0], "群G", "显示名 = 聊天名");
   assert.equal(list.sbox, true, "名片下有搜索入口");
-  assert.deepEqual(list.tabs, ["chat:对话", "graph:关系图", "board:看板", "stats:统计"], "顶部分段导航: 对话 | 关系图 | 看板 | 统计");
+  assert.deepEqual(list.tabs, ["chat:对话", "graph:关系图"], "分段导航只留视图切换: 对话 | 关系图");
+  assert.deepEqual(list.tools, ["board:false:true:看板", "stats:false:true:统计"], "看板 / 统计是同一行右侧的面板按钮 (aria-pressed, 有 title 与短标签), 不在分段里");
   assert.equal(list.toolsInFirstHead, true, "时间范围收在导航下面的筛选行");
   assert.equal(list.mosaic, 2, "群头像 = 成员头像拼块");
   assert.equal(list.chipBound, false, "名片上不再有「已绑定企微」chip");
@@ -368,7 +372,7 @@ try {
     return { q: art.querySelector(".rv-bub .rv-quote .rq-it .rq-tx")?.textContent, who: art.querySelector(".rq-who")?.textContent, items: art.querySelectorAll(".rv-quote .rq-it").length, more: art.querySelector(".rq-more")?.textContent, head: (art.querySelector(".rv-hd") || art.querySelector(".rv-mh")).textContent, restHidden: art.querySelector(".rq-rest").hidden };
   });
   assert.equal(qt.q, "查一下配置"); assert.equal(qt.who, "alice");
-  assert.equal(qt.more, "+2", "多 re 折成 +N: " + JSON.stringify(qt));
+  assert.equal(qt.more, "等 3 条", "多 re 并进 chip 尾部「等 N 条」(N = 引用总数): " + JSON.stringify(qt));
   assert.ok(!/答/.test(qt.head) && !/↩/.test(qt.head), "头部没有「答」与裸 id: " + qt.head);
   await page.click('.rv-msg[data-id="aa000001.4"] .rq-more');
   assert.equal(await page.evaluate(() => document.querySelector('.rv-msg[data-id="aa000001.4"] .rq-rest').hidden), false, "点 +N 展开其余");
@@ -827,8 +831,8 @@ try {
   // ── 热修 1: 分段导航在 DOM 里恒只有一个节点 (曾经图的「只换标题行」分支把 导航 + 标题行 整块塞回 .convs-h, 每变一次时间窗 / 计数就多长一条) ──
   {
     const pg = await browser.newPage({ viewport: { width: 1300, height: 800 } });
-    const navN = () => pg.evaluate(() => ({ navs: document.querySelectorAll(".nav-seg").length, btns: document.querySelectorAll("[data-nav]").length }));
-    const one = async (why) => assert.deepEqual(await navN(), { navs: 1, btns: 4 }, "分段导航恰好 1 个 (.nav-seg ×1, [data-nav] ×4): " + why);
+    const navN = () => pg.evaluate(() => ({ rows: document.querySelectorAll(".nav-row").length, navs: document.querySelectorAll(".nav-seg").length, seg: document.querySelectorAll(".nav-seg [data-nav]").length, tools: document.querySelectorAll(".nav-tools [data-nav]").length }));
+    const one = async (why) => assert.deepEqual(await navN(), { rows: 1, navs: 1, seg: 2, tools: 2 }, "导航恰好 1 行 (.nav-row ×1): 分段 2 项 + 面板按钮 2 个, 各恒 1 份: " + why);
     await pg.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
     await pg.waitForSelector(".rv-list .ci", { timeout: 5000 });
     await one("初始 (列表)");
@@ -1462,6 +1466,95 @@ try {
     assert.deepEqual(empties, ["现在没在做事", "它手上没有欠着的事", "它没有派出去还没收回的事"], "空态各写一句: " + JSON.stringify(empties));
     await mp.close();
     globalThis.__debts = undefined; globalThis.__doing = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined;
+  }
+
+  // ── P4c: 导航收紧 (分段 2 项 + 面板按钮) · need 的琥珀只给仍在等人的 · 逾期标归属 · 引用 chip · 标题成员去重 ──
+  {
+    const U1 = who("human", "U1");
+    const long = "的定义是自己的长期分身，能作为user的副本自动在user所在的room里说话，看user所看的内容。你按照这个设计思路来细化和实现吧。";
+    globalThis.__webMe = { id: "U1", name: "张三", transport: "web" }; globalThis.__webRooms = [G];
+    const now = Date.now();
+    const mk = (id, seq, au, extra) => ({ id, seq, at: now - 600000 + seq * 1000, room: G, author: au, authorName: au.kind === "human" ? "张三" : "alice", ord: 1, speak: au.kind === "human" ? "human" : "member", kind: au.kind === "human" ? "say" : "reply", origin: au.kind === "human" ? "inbound" : "tool", ...extra });
+    globalThis.__extraMsgs = [
+      // 已回的 need (账已关, 人名下) → 普通成员消息 + 灰「已回复」; 仍在等的 need (账开着) → 琥珀「需要回复」。
+      mk("cc000001.1", 11, who("wizard", A), { text: "我要确认一件事 A", to: [U1], status: "need", duties: [{ holderName: "张三", open: false, status: "done", at: now - 590000, closedAt: now - 580000 }] }),
+      mk("cc000001.2", 12, who("wizard", A), { text: "我要确认一件事 B", to: [U1], status: "need", duties: [{ holderName: "张三", open: true, at: now - 500000, ball: { who: U1, name: "张三" } }] }),
+      // 人自己的话上: 球在人手里 (成员反问了他) 不画「等你 / 逾期」; 成员欠着的逾期写清「谁欠谁」。
+      mk("cc000001.3", 13, U1, { text: "人说一句 (成员反问了, 球在人手里)", duties: [{ holderName: "alice", open: true, at: now - 2 * 3600000, ball: { who: U1, name: "张三" } }] }),
+      mk("cc000001.4", 14, U1, { text: "人说一句 (成员两小时没交代)", duties: [{ holderName: "alice", open: true, at: now - 2 * 3600000 }] }),
+      // 引用 chip: 摘要很长 + 三条 re。
+      mk("cc000001.5", 15, who("wizard", A), { text: "收到", status: "progress" }),
+      mk("cc000001.6", 16, who("wizard", A), { text: "多条引用的回复", re: ["cc000001.4", "cc000001.3", "cc000001.2"],
+        reQuote: [{ id: "cc000001.4", author: U1, authorName: "张三", snippet: long, at: now, room: G }, { id: "cc000001.3", author: U1, authorName: "张三", snippet: "短", at: now, room: G }, { id: "cc000001.2", author: who("wizard", A), authorName: "alice", snippet: "x", at: now, room: G }] }),
+    ];
+    const pg = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    await pg.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
+    await pg.waitForSelector('.rv-msg[data-id="cc000001.6"]', { timeout: 5000 });
+    await pg.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
+    // ① 导航: 分段 2 项 + 面板按钮同一行 (按钮在右), 选中态互相区分; 再点一次面板按钮 = 关面板。
+    const nav = () => pg.evaluate(() => {
+      const r = (e) => { const b = e.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), h: Math.round(b.height) }; };
+      const seg = document.querySelector(".nav-seg"), tools = document.querySelector(".nav-tools"), segOn = seg.querySelector(".on"), tool = tools.querySelector('[data-nav="board"]');
+      return { seg: r(seg), tools: r(tools), row: r(document.querySelector(".nav-row")), segBtn: seg.querySelectorAll("button").length, pressed: [...tools.querySelectorAll("button")].map((b) => b.getAttribute("aria-pressed")),
+        segOnBg: getComputedStyle(segOn).backgroundColor, toolBorder: getComputedStyle(tool).borderTopColor, toolBg: getComputedStyle(tool).backgroundColor, labels: [...tools.querySelectorAll("button")].map((b) => b.title.length > 0 && b.getAttribute("aria-label")), svg: tools.querySelectorAll("svg").length };
+    });
+    const n0 = await nav();
+    assert.equal(n0.segBtn, 2); assert.equal(n0.svg, 2, "面板按钮是内联 svg 图标, 不是 emoji");
+    assert.ok(n0.tools.l >= n0.seg.r && Math.abs(n0.tools.t - n0.seg.t) < 8 && n0.row.h <= 36, "面板按钮在分段右侧同一行, 行高 ≤ 36: " + JSON.stringify(n0));
+    assert.deepEqual(n0.labels, ["看板", "统计"], "按钮有 title 与 aria-label");
+    await pg.click('.nav-tools [data-nav="board"]');
+    await pg.waitForTimeout(400);
+    const n1 = await nav();
+    assert.deepEqual(n1.pressed, ["true", "false"], "点看板 → 看板 aria-pressed: " + await pg.evaluate(() => location.href + " | " + (document.querySelector(".convs") || {}).innerHTML.slice(0, 700) + " | pane hidden: " + [...document.querySelectorAll("#board-in")].map((e) => e.parentNode.hidden)));
+    assert.notEqual(n1.toolBorder, n0.toolBorder, "按钮选中态 = 着色描边, 与分段的填充底区分: " + JSON.stringify([n0.toolBorder, n1.toolBorder]));
+    assert.equal(await pg.evaluate(() => document.querySelector(".nav-seg .on").getAttribute("data-nav")), "chat", "面板开着, 分段仍亮着底下的列表视图");
+    await pg.click('.nav-tools [data-nav="board"]');
+    await pg.waitForTimeout(400);
+    assert.deepEqual((await nav()).pressed, ["false", "false"], "再点一次 = 关面板");
+    await pg.waitForSelector('.rv-msg[data-id="cc000001.6"]', { timeout: 5000 });
+    // ② need: 账还开着 = 琥珀 + 「需要回复」; 账已关 = 普通消息 + 灰「已回复」。
+    const needs = await pg.evaluate(() => ["cc000001.1", "cc000001.2"].map((id) => {
+      const a = document.querySelector('.rv-msg[data-id="' + id + '"]'), p = a.querySelector(".rv-hd .du-pill");
+      return { amber: a.classList.contains("st-need"), w: p && p.querySelector(".du-w").textContent, st: p && p.getAttribute("data-du"), bg: p && getComputedStyle(p).backgroundColor, bub: getComputedStyle(a.querySelector(".rv-bub")).backgroundColor };
+    }));
+    assert.deepEqual([needs[0].amber, needs[0].w, needs[0].st], [false, "已回复", "replied"], "已回的 need: 普通消息 + 灰「已回复」: " + JSON.stringify(needs[0]));
+    assert.deepEqual([needs[1].amber, needs[1].w, needs[1].st], [true, "需要回复", "need"], "仍在等的 need: 琥珀 + 「需要回复」: " + JSON.stringify(needs[1]));
+    assert.notEqual(needs[0].bub, needs[1].bub, "两种 need 的气泡底色不同 (琥珀只给仍在等人的)");
+    assert.notEqual(needs[0].bg, needs[1].bg);
+    // ③ 逾期标归属: 人的话上球在人手里 → 不画; 成员欠的逾期 → 画在派活行, 写清「谁欠谁」。
+    const owe = await pg.evaluate(() => ["cc000001.3", "cc000001.4"].map((id) => { const p = document.querySelector('.rv-msg[data-id="' + id + '"] .rv-hd .du-pill'); return p ? [p.getAttribute("data-du"), p.textContent.replace(/\s+/g, " ").trim()] : null; }));
+    assert.equal(owe[0], null, "人自己的话上不挂「等你 / 逾期」(球在人手里, 该看的是成员那条 need): " + JSON.stringify(owe));
+    assert.equal(owe[1][0], "late"); assert.match(owe[1][1], /逾期.*alice 欠 张三/, "逾期写清谁欠谁: " + owe[1][1]);
+    // ④ 引用 chip: 宽度随内容, 不撑满; 摘要截到 28 字; 「等 3 条」在同一个 chip 里; hover 有全文。
+    const q = await pg.evaluate(() => {
+      const art = document.querySelector('.rv-msg[data-id="cc000001.6"]'), chip = art.querySelector(".rv-quote .rq-chip"), it = chip.querySelector(".rq-it"), tx = chip.querySelector(".rq-tx");
+      return { chipW: Math.round(chip.getBoundingClientRect().width), bubW: Math.round(document.querySelector("#thread-in").getBoundingClientRect().width), tx: tx.textContent, title: it.title, more: chip.querySelector(".rq-more")?.textContent, moreIn: !!chip.querySelector(".rq-more"), chips: art.querySelectorAll(".rq-chip").length };
+    });
+    assert.equal(q.chips, 1); assert.ok(q.moreIn && q.more === "等 3 条", "「等 N 条」并进同一个 chip: " + JSON.stringify(q));
+    assert.ok([...q.tx].length <= 28, "摘要截到 28 字: " + q.tx);
+    assert.ok(q.title.includes(long.slice(-10)), "hover 给全文: " + q.title);
+    assert.ok(q.chipW < q.bubW * 0.7, "chip 宽度随内容 (按 28 字封顶), 不占满整行 (对照消息区宽): " + JSON.stringify(q));
+    await pg.click('.rv-msg[data-id="cc000001.6"] .rq-it');
+    await pg.waitForFunction(() => document.querySelector('.rv-msg[data-id="cc000001.4"]').classList.contains("hit"), null, { timeout: 3000 });
+    await pg.click('.rv-msg[data-id="cc000001.6"] .rq-more');
+    assert.equal(await pg.evaluate(() => document.querySelector('.rv-msg[data-id="cc000001.6"] .rq-rest').hidden), false, "点「等 N 条」展开其余");
+    await pg.close();
+    globalThis.__extraMsgs = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined;
+    // ⑤ 标题成员去重: 一个人的两种 id 写法显示同名时, 只算一位; 页面文本里没有 ou_ / feishu-ou。
+    const meId = "w" + "9".padStart(12, "0");
+    globalThis.__extraRooms = [roomFact("dm:" + meId + "|x", "dm", [
+      { who: who("wizard", meId), name: "me-z", via: "founder", since: 1, ord: 1, host: true },
+      { who: who("human", "feishu-ou_5062c052522f336e7b30bf"), name: "z", via: "invite", since: 2, ord: 2, host: false },
+      { who: who("human", "feishu:ou_5062c052522f336e7b30bf1149610689"), name: "z", via: "inbound", since: 3, ord: 3, host: false },
+    ], who("wizard", meId))];
+    const tp = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    await tp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
+    await tp.waitForSelector(".rv-list .ci", { timeout: 5000 });
+    const titles = await tp.evaluate(() => [...document.querySelectorAll(".rv-list .ci .t")].map((t) => t.textContent.trim()));
+    assert.ok(titles.includes("me-z ↔ z"), "标题成员按名字去重: " + JSON.stringify(titles));
+    assert.ok(!/ou_|feishu-ou/.test(await tp.evaluate(() => document.body.innerText)), "页面文本里没有原始开放 id");
+    await tp.close();
+    globalThis.__extraRooms = [];
   }
 
   assert.equal(errs.length, 0, "全程没有页面脚本错误: " + errs.join(" / "));

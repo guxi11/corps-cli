@@ -187,7 +187,7 @@
   // room 的名字 = 它的显示名 (host 起的 title > 聊天名 > 没起名的 dm / adhoc 用成员名 > 一个短代号)。
   // 不再有「私聊」「临时 room」兜底: 认不出是哪件事。成员名拼法与 shared/room-label.ts 同口径。
   var memberNames = function (r) {
-    var ns = (r && r.members || []).map(function (m) { return safeName(m.name); }).filter(Boolean);
+    var ns = (r && r.members || []).map(function (m) { return safeName(m.name); }).filter(function (n, i, a) { return n && a.indexOf(n) === i; });   // 同名只算一位 (与 shared/room-label.ts 同口径)
     if (ns.length <= 1) return ns[0] || '';
     if (ns.length === 2) return ns.join(' ↔ ');
     return ns.slice(0, 3).join('·') + (ns.length > 3 ? ' 等' + ns.length + '人' : '');
@@ -1342,25 +1342,36 @@
     return !!r.bound || !isPrivateRoom(r) ||
       (r.members || []).some(function (m) { return m.who && m.who.kind === 'human'; });
   };
-  // 顶部分段导航: 对话 | 关系图 | 看板 | 统计 —— 四个视图是平级的, 不是列表的附属小字。
-  // 当前态 = 看板 / 统计面板开着就是它们, 否则看侧栏是列表还是图。
+  // 顶部一行导航: 左 = 分段「对话 | 关系图」(换列表视图, 恒一个选中); 右 = 「看板」「统计」两个图标按钮 (打开 / 关闭一个面板, aria-pressed,
+  // 选中态是描边 + 着色, 与分段的白底填充区分)。面板开着时分段仍亮着底下的列表视图 (点它 = 关面板回列表)。
   var NAV = [
     ['chat', '对话', '聊天列表: 按「等我 → 进行中 → 最近」分组'],
     ['graph', '关系图', '关系图: room 与成员的二部图'],
-    ['board', '看板', 'duty 看板: 按状态与时间范围看每一条账 (开着 / 已超时 / 已完成 / 已取消)'],
-    ['stats', '统计', '统计: 按模型的用量 (tokens/分钟)、调用耗时与 tok/s、并行数'],
   ];
-  var navCur = function () { return S.pane === 'board' ? 'board' : S.pane === 'stats' ? 'stats' : S.view === 'graph' ? 'graph' : 'chat'; };
+  var PANELS = [
+    ['board', '看板', 'duty 看板: 按状态与时间范围看每一条账 (开着 / 已超时 / 已完成 / 已取消)',
+      '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2" y="2.5" width="3.2" height="11" rx="1" fill="currentColor"/><rect x="6.4" y="2.5" width="3.2" height="7" rx="1" fill="currentColor"/><rect x="10.8" y="2.5" width="3.2" height="9" rx="1" fill="currentColor"/></svg>'],
+    ['stats', '统计', '统计: 按模型的用量 (tokens/分钟)、调用耗时与 tok/s、并行数',
+      '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V4M11.5 11V6.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>'],
+  ];
+  var navCur = function () { return S.view === 'graph' ? 'graph' : 'chat'; };
+  var panelCur = function () { return S.pane === 'board' ? 'board' : S.pane === 'stats' ? 'stats' : ''; };
   var sideNav = function () {
-    var cur = navCur();
-    return '<nav class="nav-seg" role="tablist" aria-label="视图">' + NAV.map(function (n) {
+    var cur = navCur(), open = panelCur();
+    return '<div class="nav-row"><nav class="nav-seg" role="tablist" aria-label="视图">' + NAV.map(function (n) {
       return '<button type="button" role="tab" class="' + (n[0] === cur ? 'on' : '') + '" aria-selected="' + (n[0] === cur) + '" data-nav="' + n[0] + '" title="' + esc(n[2]) + '">' + n[1] + '</button>';
-    }).join('') + '</nav>';
+    }).join('') + '</nav><div class="nav-tools" role="group" aria-label="面板">' + PANELS.map(function (n) {
+      return '<button type="button" class="nav-tool' + (n[0] === open ? ' on' : '') + '" aria-pressed="' + (n[0] === open) + '" data-nav="' + n[0] + '" title="' + esc(n[2]) + '" aria-label="' + esc(n[1]) + '">' + n[3] + '<span>' + n[1] + '</span></button>';
+    }).join('') + '</div></div>';
   };
   var goNav = function (v) {
-    if (v === navCur()) return;
-    if (v === 'board' || v === 'stats') { setReading(true); setPane(v); return; }
-    if (S.pane === 'board' || S.pane === 'stats') setPane('msgs');   // 先回消息面板 (它会重画侧栏), 再换列表 / 图
+    if (v === 'board' || v === 'stats') {
+      if (S.pane === v) { setPane('msgs'); return; }   // 再点一次 = 关面板
+      setReading(true); setPane(v); return;
+    }
+    var wasPanel = S.pane === 'board' || S.pane === 'stats';
+    if (v === navCur() && !wasPanel) return;
+    if (wasPanel) setPane('msgs');   // 先回消息面板 (它会重画侧栏), 再换列表 / 图
     setSide(v === 'graph' ? 'graph' : 'list');
   };
   // 列表筛选 (全部 / 有人 / 仅成员) + 时间范围: 同一行, 选择记 localStorage。原「群聊 / 会话」分组降为这里的筛选。
@@ -1576,6 +1587,9 @@
     late: { word: '逾期', hint: '开着超过 1 小时还没交代' },
     ok: { word: '已交代', ic: '✓', hint: '处理人已 done / passed 关账' },
     off: { word: '已取消', ic: '⊘', hint: '处理人以 canceled 关账' },
+    // 一条 need (成员反问人) 自己的两态: 它在人名下开的账还开着 = 仍在等人 (琥珀); 人已回 (账已关) = 中性灰。duState 不产出它们, 由 needSt 按账本读。
+    need: { word: '需要回复', hint: '成员在等你回复这一条 (它在你名下开的账还开着)' },
+    replied: { word: '已回复', hint: '你已经回复过这一条 (账已关)' },
   };
   // o = { open, status, at, ball: { who, name } | null }; 已关: canceled → off, 其余 → ok。球在人手里恒是 wait (逾期也不盖掉: 人才是要动的那个)。
   var duState = function (o) {
@@ -2113,17 +2127,20 @@
   // 气泡: 正文 (markdown) + 附件 + 折叠成标签的 reminder (<envelope · x> / <roster> …, 点开看原文)。
   // 引用块: 这条消息答的是哪一条 (re) —— 发话人 + 首行摘要, 点击跳到原消息。取代头部的「答」小标与裸 id; 只在 chat detail 里, 企微侧不变。
   // 多个 re 只画第一条, 其余收成「+N」(点开看全); 服务端 lookup 不到的 (较早已裁掉) 降级成「↩ 较早的消息」。
+  var QUOTE_MAX = 28;   // chip 里摘要的字数上限, 全文在 hover (title)
   var quoteItem = function (q) {
     var who = q.missing ? '' : '<span class="rq-who ' + (q.author && q.author.kind === 'human' ? 'human' : 'wizard') + '">' + esc(safeName(q.authorName || '')) + '</span>';
-    var tx = q.missing ? '<span class="rq-tx rq-gone">↩ 较早的消息</span>' : '<span class="rq-tx">' + esc(q.snippet || '(无正文)') + '</span>';
-    return '<button type="button" class="rq-it" data-qid="' + esc(q.id) + '" data-qroom="' + esc(q.room || '') + '"' + (q.missing ? ' data-qgone="1"' : '') + '>' + who + tx + '</button>';
+    var tx = q.missing ? '<span class="rq-tx rq-gone">↩ 较早的消息</span>' : '<span class="rq-tx">' + esc(clipText(q.snippet || '(无正文)', QUOTE_MAX)) + '</span>';
+    var full = q.missing ? '较早的消息 (已不在这一页)' : safeName(q.authorName || '') + ': ' + (q.snippet || '(无正文)');
+    return '<button type="button" class="rq-it" data-qid="' + esc(q.id) + '" data-qroom="' + esc(q.room || '') + '"' + (q.missing ? ' data-qgone="1"' : '') + ' title="' + esc(full) + '">' + who + tx + '</button>';
   };
+  // 一枚紧凑 chip: `↩ 谁: 摘要… 等 N 条` —— 宽度随内容, 「等 N 条」并在同一个 chip 的尾部 (点它展开其余几条, 点前半跳到被引行)。
   var quoteHTML = function (m) {
     var qs = m.reQuote;
     if (!qs || !qs.length) return '';
     var rest = qs.slice(1);
-    return '<div class="rv-quote' + (m.closed && m.closed.length ? ' one' : '') + '">' + quoteItem(qs[0]) +
-      (rest.length ? '<button type="button" class="rq-more" aria-expanded="false" title="还引用了另外 ' + rest.length + ' 条">+' + rest.length + '</button>' : '') +
+    return '<div class="rv-quote' + (m.closed && m.closed.length ? ' one' : '') + '"><span class="rq-chip">' + quoteItem(qs[0]) +
+      (rest.length ? '<button type="button" class="rq-more" aria-expanded="false" title="还引用了另外 ' + rest.length + ' 条 (点开看全)">等 ' + (rest.length + 1) + ' 条</button>' : '') + '</span>' +
       (rest.length ? '<div class="rq-rest" hidden>' + rest.map(quoteItem).join('') + '</div>' : '') + '</div>';
   };
   // 头部尾巴: 「答」「done」是引用块 / 常态本身已说明的, 不再画小标; 留有语义的状态 (progress / need / error / canceled / passed) 与其它 kind (问 / 派 / 系统 …)。
@@ -2184,17 +2201,29 @@
     if (!ds.length) return '';
     var open = ds.filter(function (d) { return d.open; });
     var nm = function (d) { return safeName(d.holderName || '?'); };
-    if (open.length) {
-      var oldest = Math.min.apply(null, open.map(function (d) { return d.at; }));
-      var worst = open.map(duOfMark).sort(function (a, b) { return DU_RANK.indexOf(duState(a)) - DU_RANK.indexOf(duState(b)); })[0];
-      var who = open.slice(0, 2).map(nm).join(', ') + (open.length > 2 ? ' 等 ' + open.length + ' 人' : '');
-      return duPill(Object.assign({}, worst, { at: oldest }), { x: who + ' · ' + bdDur(srvNow() - oldest), title: '这条账还开着: ' + open.map(nm).join(', ') + ' 还没交代' });
+    // 人自己的话上不画「球在人手里」: 成员反问了他 (账的最近一句是 need), 该提醒的是成员那条 need 行 (它自己有「需要回复」), 在这里再标一次「等你 / 逾期」是把别人欠的账记到了人头上。
+    var owing = open.filter(function (d) { return !(m.author && m.author.kind === 'human' && d.ball && d.ball.who && d.ball.who.kind === 'human'); });
+    if (open.length && !owing.length) return '';
+    if (owing.length) {
+      var oldest = Math.min.apply(null, owing.map(function (d) { return d.at; }));
+      var worst = owing.map(duOfMark).sort(function (a, b) { return DU_RANK.indexOf(duState(a)) - DU_RANK.indexOf(duState(b)); })[0];
+      var who = owing.slice(0, 2).map(nm).join(', ') + (owing.length > 2 ? ' 等 ' + owing.length + ' 人' : '');
+      // 逾期写清谁欠谁: 处理人欠派活人 (这行的作者)。
+      var debt = duState(worst) === 'late' && m.authorName ? ' 欠 ' + safeName(m.authorName) : '';
+      return duPill(Object.assign({}, worst, { at: oldest }), { x: who + debt + ' · ' + bdDur(srvNow() - oldest), title: '这条账还开着: ' + owing.map(nm).join(', ') + ' 还没交代' + (debt ? ' (' + who + debt + ')' : '') });
     }
     var d0 = ds[0], okAll = ds.every(function (d) { return d.status !== 'canceled'; });
     return duPill({ open: false, status: okAll ? 'done' : 'canceled' }, { x: ds.length > 1 ? ds.length + ' 人' : nm(d0) + ' · 用时 ' + bdDur((d0.closedAt || d0.at) - d0.at) });
   };
+  // 一条 need 行此刻的态: 'need' = 它在人名下开的账还开着 (账本: m.duties 里有开着的); 'replied' = 账都关了 (人已回); 行上没有账信息 (老快照) 退回「仍在等」, 宁可多画也不藏一条真在等的。
+  var needSt = function (m) {
+    if (m.status !== 'need') return '';
+    var ds = m.duties || [];
+    return ds.length && !ds.some(function (d) { return d.open; }) ? 'replied' : 'need';
+  };
   var statusSlot = function (m) {
-    if (m.status === 'need') return stPill('wait', '需要回复');
+    var ns = needSt(m);
+    if (ns) return duPill({ st: ns });
     if (m.status === 'error') return stPill('bad', '出错');
     if (!(m.closed && m.closed.length)) {
       if (m.status === 'canceled' || m.status === 'passed') return duPill({ open: false, status: m.status });
@@ -2249,7 +2278,7 @@
     var v = D.verdicts && D.verdicts[m.id];
     var verdict = v ? '<div class="rv-verdict">感知 → ' + esc((v.toNames || []).join(', ')) + (v.why ? ' · ' + esc(v.why) : '') + '</div>' : '';
     var bub = hand ? handoffHTML(m) : (bubbleHTML(m, { noQuote: prog }) || '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>');
-    return '<article class="rv-msg wb ' + (me ? 'me' : 'them') + ' k-' + esc(m.kind) + (prog ? ' st-prog' : '') + (m.status === 'need' ? ' st-need' : '') + (m.status === 'error' ? ' st-err' : '') + (hand ? ' hand' : '') + (cont ? ' cont' : '') + '" data-id="' + esc(m.id) + '">' +
+    return '<article class="rv-msg wb ' + (me ? 'me' : 'them') + ' k-' + esc(m.kind) + (prog ? ' st-prog' : '') + (needSt(m) === 'need' ? ' st-need' : '') + (m.status === 'error' ? ' st-err' : '') + (hand ? ' hand' : '') + (cont ? ' cont' : '') + '" data-id="' + esc(m.id) + '">' +
       '<div class="rv-avc">' + (cont ? '' : avatarHTML(m.author, m.authorName, author)) + '</div>' +
       '<div class="rv-body">' + tools + (cont ? '' : head) +
       // 过程发生在这句话之前: 活动条 / 过程框排在头与气泡之间, 与一轮里「先过程、后回复」的时间顺序一致。
@@ -4294,7 +4323,7 @@
     var j = t.closest('[data-jump-room]');
     if (j) { goRoom(j.getAttribute('data-jump-room')); return; }
     var qm = t.closest('.rq-more');
-    if (qm) { var qr = qm.parentNode.querySelector('.rq-rest'); if (qr) { qr.hidden = !qr.hidden; qm.setAttribute('aria-expanded', qr.hidden ? 'false' : 'true'); qm.classList.toggle('on', !qr.hidden); } return; }
+    if (qm) { var qr = qm.closest('.rv-quote').querySelector('.rq-rest'); if (qr) { qr.hidden = !qr.hidden; qm.setAttribute('aria-expanded', qr.hidden ? 'false' : 'true'); qm.classList.toggle('on', !qr.hidden); } return; }
     var qi = t.closest('.rq-it, .dt-jump');
     if (qi) {
       if (qi.getAttribute('data-qgone')) return;
@@ -5021,7 +5050,7 @@
   };
   var webReplyBtn = function (m) {
     if (WEB.state !== 'authed' || !webCan(m.room || D.roomId) || D.mode !== 'room') return '';
-    var snip = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    var snip = clipText(String(m.text || '').replace(/\s+/g, ' ').trim(), QUOTE_MAX);   // 与消息顶部引用 chip 同一个上限
     return '<button type="button" class="rv-rep" data-web="reply" data-id="' + esc(m.id) + '" data-who="' + esc(m.authorName || '') + '" data-snip="' + esc(snip) + '" title="回复这一条">↩ 回复</button>';
   };
   var webInit = function () {

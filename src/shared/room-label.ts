@@ -4,7 +4,7 @@
 
 /** 两位 `A ↔ B`; 三位 `A·B·C`; 更多 `A·B·C 等N人`; 一位只有名字; 没有成员给空串 (调用方再退回短代号)。 */
 export const memberLabel = (names: readonly string[]): string => {
-  const ns = names.filter(Boolean);
+  const ns = names.filter((n, i) => n && names.indexOf(n) === i);   // 同名只算一位 (一个人的两种 id 写法)
   if (ns.length <= 1) return ns[0] ?? "";
   if (ns.length === 2) return ns.join(" ↔ ");
   return ns.slice(0, 3).join("·") + (ns.length > 3 ? ` 等${ns.length}人` : "");

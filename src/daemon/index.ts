@@ -208,6 +208,7 @@ import { waitForIdle } from "./wait-idle.js";
 import { loadUserNames } from "./user-names.js";
 import { createNameAsker } from "./user-name-ask.js";
 import { displayUser, humanNamesOf, lastHumanOf, normUserName } from "../shared/user-names.js";
+import { humanAliasNames, meDisplayMap, withDisplayNames } from "../shared/display-names.js";
 import { applyOnboarding, bindSteward, GUIDE_DESC, guideCandidatesOf, renderClassCatalog, guideHandoffOps, guideOf, guideTargetOf, isGuideManifestation, judgeOnboarding, loadOnboardingStore, needsOnboarding, planOnboardBind, renderGuideOpening, renderGuideRetry, renderOnboardingDone, rewriteStewardBindings, setChannelName, type OnboardingBound } from "./onboarding.js";
 import { reminderToken, startPlanReminders, type PlanReminderCandidate } from "./plan-reminders.js";
 
@@ -1991,7 +1992,10 @@ const main = async (): Promise<void> => {
       wizardByUid: (uid) => { const r = wizards.byUid(uid); return r?.uid && r.name ? { uid: r.uid, name: r.name } : undefined; },
       wizardByNameOrUid: (q) => {
         const k = q.replace(/^\./, "");
-        const r = wizards.byUid(k) ?? wizards.byName(k);
+        // 前端拿到的是显示名 (me-<昵称>): 真名认不出时按显示名回找, 寻址仍落到真记录。
+        const shownMe = meDisplayMap(wizards.all(), userNames.table());
+        const byShown = wizards.all().find((w) => shownMe.get(w.target)?.toLowerCase() === k.toLowerCase());
+        const r = wizards.byUid(k) ?? wizards.byName(k) ?? byShown;
         return r?.uid && r.name ? { uid: r.uid, name: r.name } : undefined;
       },
       nameOf: (human) => displayUser(userNames.table(), human),
@@ -4167,6 +4171,9 @@ const main = async (): Promise<void> => {
       const anchorSelf = cfg.defaultChat || m.chatRoster("").at(0)?.base || "";
       const peers = await m.worldPeers(anchorSelf);
       const known = wizards.all();
+      // 显示名层: me 分身的注册名是 id 拼的 (me-feishu-ou_…), rolepage 里一律显示 me-<昵称>; 注册名 / 寻址不动。
+      const shownMe = meDisplayMap(known, userNames.table());
+      const shown = (target: string, real: string): string => shownMe.get(target) ?? real;
       const byTarget = new Map(known.map((w) => [w.target, w] as const));
       const seen = new Set(peers.map((p) => p.target));
       // 「卡在审批」以 daemon 手里的 pending 为准 —— 审批长轮询期间 pane 照样在转圈,
@@ -4187,7 +4194,7 @@ const main = async (): Promise<void> => {
           ...(w ? { identity: identityOfRec(w) } : {}),
           // room 账本里一切 wizard 引用都用 uid (room-ui): 随快照带给 svr / 前端。
           ...(w?.uid ? { uid: w.uid } : {}),
-          name: settleName(wizards, chatNameOf(cfg, p.target), p.target),
+          name: shown(p.target, settleName(wizards, chatNameOf(cfg, p.target), p.target)),
           description: w?.description ?? "",
           chat: chatNameOf(cfg, p.target) || p.chat,
           cwd: p.cwd,
@@ -4226,7 +4233,7 @@ const main = async (): Promise<void> => {
           // 账本里一切 wizard 引用都是 uid: 休眠 / 收掉的也得带上, 否则图把它的 uid 认成另一个「未知」幽灵节点,
           // 真身 (没有 uid) 与幽灵并排画两个, 状态各说各话。
           ...(w.uid ? { uid: w.uid } : {}),
-          name: settleName(wizards, chatNameOf(cfg, w.target), w.target),
+          name: shown(w.target, settleName(wizards, chatNameOf(cfg, w.target), w.target)),
           description: w.description,
           chat: chatNameOf(cfg, w.target),
           cwd: "", model: "", cli: "",
@@ -4277,6 +4284,7 @@ const main = async (): Promise<void> => {
         // 用户自设的名字 (user-names.json) 盖过它。
         humanNames: {
           ...Object.fromEntries(wx.list().map((a) => [`human:${a.chatId}`, chatNameOf(cfg, `chat:${a.chatId}`)] as const).filter(([, n]) => n)),
+          ...humanAliasNames(userNames.table()),
           ...humanNamesOf(userNames.table()),
         },
         weixin: wx.list().map((a) => ({
@@ -4285,12 +4293,12 @@ const main = async (): Promise<void> => {
         })),
         // room 账本快照 + 名字表: rolepage 关系图 / room 视图的唯一来源 (room-ui)。
         // 坏账本跳过并留日志 —— 一个坏文件不该让整张图消失。
-        rooms: roomFacts(roomStore, wizards.all(), {
+        rooms: roomFacts(roomStore, withDisplayNames(known, userNames.table()), {
           chatName: (base) => { const tr = parseTopicRoomId(base); return tr ? topicRoomLabel(tr, channelNameOf(cfg, tr.channel)) : channelNameOfBase(cfg, base) || chatNameOf(cfg, base); },
           channelOf: channelRefWithHost,
           onBroken: (room, err) => log.warn({ mod: "room", room, err: errText(err) }, "room-facts: 坏账本跳过"),
         }),
-        names: nameTable(wizards.all()),
+        names: nameTable(withDisplayNames(known, userNames.table())),
         // 已知频道 (没有 room 的绑定频道也要有一个框): 种子, /api/world 再并上 rooms 里归并出的。
         channels: knownChannels(cfg).map((id) => ({ id, name: channelNameOf(cfg, id) || channelBaseOf(id), ...((h) => (h ? { host: h } : {}))(hostOfChannel(id)) })),
         classes: classes.all().map((c) => ({ id: c.id, name: c.name, role: c.role, workspace: c.workspace })),

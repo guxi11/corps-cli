@@ -9,6 +9,7 @@
 //
 // 消息的「出处 / 完成 / 发言权」都在账本行上 (author / status / speak), 这里不再推断任何
 // 一样 —— 名字只是把 uid 换成给人看的写法。
+import { sameHuman } from "./display-names.js";
 import {
   dutiesHeldBy, holderOf, openDuties, roomHost, sameWho, whoKey,
   renderMsgLine, roomHash, rowText, type Duty, type FileRef, type MemberEvent, type JoinVia, type MsgKind, type MsgOrigin, type MsgRow,
@@ -160,6 +161,8 @@ export const buildRoomFact = (s: RoomState, n: RenderNames, channelOf?: ChannelO
         if (row.author.kind !== "human") continue;
         const key = "human:" + row.author.id;
         if (seen.has(key)) continue;
+        // 旧版 me-room 的人成员是有损写法的 id (feishu-ou_…), 与他说话行里的真 id 是同一个人: 不补第二个参与者。
+        if (list.some((m) => m.who.kind === "human" && sameHuman(m.who.id, row.author.id))) continue;
         const hit = said.get(key);
         if (!hit || row.at < hit.at) said.set(key, { who: row.author, at: row.at });
       }
