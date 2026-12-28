@@ -98,6 +98,8 @@ export const headerFrom = (get: (name: string) => string | undefined, suffix: st
 // 新名字、没有旧代 (只写现行名); 前端 web/chat.js 自己拼同样两个字面量 (浏览器里不能 import)。
 export const WEB_CSRF_HEADER = header("web");
 export const WEB_COOKIE = `${BRAND}_chat`;
+/** svr → daemon 转发 web 写入口时, 浏览器的真实对端地址放这个头 (写侧 `x-corps-web-client`, 读侧 headerFrom 认两代; daemon 只在请求来自控制 socket 时才信它)。 */
+export const WEB_CLIENT_SUFFIX = "web-client";
 
 // ── 自家 CLI 命令 ────────────────────────────────────────────────────
 // `corps` / `corps-cli` / `cli/corps.sh` (旧代 `wezard`) 的调用: 只认命令名在开头 (可带路径), 后面接空白或结尾。
