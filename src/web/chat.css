@@ -1039,6 +1039,19 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .wc-re .wc-ret { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .wc-re .wc-ret b { color: var(--accent); font-weight: 600 }
 .wc-rex { flex: none; border: 0; background: none; color: var(--mute); cursor: pointer; padding: 0 4px; font-size: 12px }
+/* 成员视图的落点行: 发给谁 · 哪个 room; 可点开换成「我有写权且它在座」的其它 room。 */
+.wc-dest { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 0; margin-bottom: 6px; font-size: 12px; color: var(--mute); min-width: 0 }
+.wc-dest b { color: var(--accent); font-weight: 600 }
+.wc-dcur { color: var(--ink) }
+.wc-dsel { border: 1px solid var(--line); border-radius: 999px; padding: 0 9px; background: var(--card); color: var(--ink); font-size: 12px; line-height: 20px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.wc-dsel:hover, .web-composer.dest-open .wc-dsel { border-color: var(--accent); color: var(--accent) }
+.wc-car { font-size: 10px }
+.wc-dlist { display: none; position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 30; min-width: 220px; max-width: min(420px, 100%); max-height: 260px; overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: 0 6px 24px rgba(20, 30, 50, .16) }
+.web-composer.dest-open .wc-dlist { display: block }
+.wc-dopt { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; border: 0; border-radius: 7px; padding: 6px 9px; background: none; color: var(--ink); font-size: 12.5px; text-align: left; cursor: pointer }
+.wc-dopt:hover { background: var(--them) }
+.wc-dopt.on { color: var(--accent); font-weight: 600 }
+.wc-dk { flex: none; font-size: 11px; font-weight: 400; color: var(--faint) }
 @media (max-width: 760px) {
   .web-composer { padding: 8px 12px calc(8px + env(safe-area-inset-bottom)) }
   .wc-row textarea { font-size: 16px }   /* ≥16px: iOS 聚焦时不自动放大页面 */

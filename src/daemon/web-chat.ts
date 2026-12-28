@@ -318,6 +318,10 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     const nonce = typeof b?.nonce === "string" ? b.nonce : "";
     const re = typeof b?.re === "string" && b.re ? b.re : undefined;
     if (!b || !room || !nonce || nonce.length > 128) { reply(res, 400, { ok: false, reason: "需要 room / text / nonce" }); return; }
+    // 可选收话人 (成员视图往非默认 room 说话时点名该成员, 让它被唤醒): 只认名册里的 wizard, 是不是本 room 成员由 judge 的 ⑤ 把关 (409), 写权判定不变
+    const toQ = typeof b.to === "string" ? b.to.trim() : "";
+    const toW = toQ ? deps.wizardByNameOrUid(toQ) : undefined;
+    if (toQ && !toW) { reply(res, 404, { ok: false, reason: "名册里没有这个成员" }); return; }
     const container = !isWebRoom(room) && isBoundId(room) ? await deps.isContainer(room).catch(() => false) : false;
     const v = judgeWrite(reqFor(s, room, text, container));
     if (!v.ok) {
@@ -335,7 +339,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     if (re && !st.byId.has(re)) { reply(res, 400, { ok: false, reason: "re 指向的消息不在这个 room" }); return; }
     stamps.set(s.hash, [...(stamps.get(s.hash) ?? []).filter((x) => now() - x < 60_000), now()]);
     // ext = 客户端 nonce (加前缀免得与 IM msgid 撞): judge 对 inbound 的同 ext 去重 → duplicate
-    const verdict = deps.append(room, { author: humanWho(s.human), kind: "say", text: text.trim(), origin: "inbound", via: "web", ext: "web:" + nonce, ...(re ? { re: [re] } : {}) });
+    const verdict = deps.append(room, { author: humanWho(s.human), kind: "say", text: text.trim(), origin: "inbound", via: "web", ext: "web:" + nonce, ...(toW ? { to: [{ kind: "wizard", id: toW.uid }] } : {}), ...(re ? { re: [re] } : {}) });
     if (!verdict.ok) { reply(res, verdict.status, { ok: false, reason: verdict.reason }); return; }
     if (!verdict.duplicate) { try { deps.afterWrite?.(room, verdict.row); } catch (e) { deps.log.warn({ err: (e as Error).message, room }, "web: afterWrite 失败 (不影响落行)"); } }
     reply(res, 200, { ok: true, id: verdict.row.id, ...(verdict.duplicate ? { duplicate: true } : {}) });

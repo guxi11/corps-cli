@@ -277,6 +277,13 @@ assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { to
   assert.equal(mirrors(r), true, "web 发进群的话由 bot 代发");
   assert.ok(mirrored.some((m) => m.id === r.id), "hub 把它交给了 mirror");
   assert.equal((await sayAs(cookie, { room: "user:alice", text: "我的单聊", nonce: "d-1" })).status, 200);
+  // 成员视图往非默认 room 说话: 可选 to 点名该成员 (名或 uid), 落进行的 to 里; 不在册 404, 不是本 room 成员 409 (judge ⑤), 都不落行
+  const named = await sayAs(cookie, { room: "chat:wrG", text: "点名说一句", nonce: "g-to-1", to: "bot" });
+  assert.equal(named.status, 200);
+  assert.deepEqual(store.get("chat:wrG")!.byId.get(named.json.id)!.to, [{ kind: "wizard", id: WID }], "to 落成收话人");
+  assert.equal((await sayAs(cookie, { room: "chat:wrG", text: "没 to", nonce: "g-to-2" })).status, 200);
+  assert.equal(store.get("chat:wrG")!.byId.get((await sayAs(cookie, { room: "chat:wrG", text: "没 to", nonce: "g-to-2" })).json.id)!.to, undefined, "不给 to = 老行为");
+  assert.equal((await sayAs(cookie, { room: "chat:wrG", text: "找不到", nonce: "g-to-3", to: "nobody" })).status, 404);
 }
 // 403 面: 没说过话的群 / dm / adhoc / me / 别人的 web 1:1 / 容器 / 不存在的 wizard; 正文 400
 const code403 = async (body: object): Promise<number> => (await sayAs(cookie, body)).status;

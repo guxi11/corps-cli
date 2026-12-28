@@ -152,7 +152,11 @@ const server = createServer((req, res) => {
     return send("application/json", JSON.stringify(ROOM));
   }
   if (u.pathname === "/api/wizard" && u.searchParams.get("card") === "1" && globalThis.__cardDelay) { globalThis.__cardReqs = (globalThis.__cardReqs || 0) + 1; return setTimeout(() => send0("application/json", JSON.stringify(wizardOf(u.searchParams.get("role") || "", true))), globalThis.__cardDelay); }
-  if (u.pathname === "/api/wizard") return send("application/json", JSON.stringify(wizardOf(u.searchParams.get("role") || "", u.searchParams.get("card") === "1")));
+  if (u.pathname === "/api/wizard") {
+    const w = wizardOf(u.searchParams.get("role") || "", u.searchParams.get("card") === "1");
+    // __landRows: 已落账的人话行 (发话后「轮询到真行」)
+    return send("application/json", JSON.stringify(w.msgs && globalThis.__landRows ? { ...w, msgs: [...w.msgs, ...globalThis.__landRows] } : w));
+  }
   // P3: 过程在右栏, 数据是结构化的 /api/steps (一步一行); 步骤正文仍走 /api/tool 懒加载。
   if (u.pathname === "/api/steps") return send("application/json", JSON.stringify({ ok: true, turn: u.searchParams.get("turn") || "", line: "3 步 · 读 1 · 改 1 · 跑 1", live: false, steps: [
     { id: "u1", kind: "read", name: "Read", target: "chat.js", state: "ok", ms: 400 },
@@ -162,7 +166,13 @@ const server = createServer((req, res) => {
   // 登录态: 用例设 globalThis.__webMe 才登录 (默认 404 = 只读部署)。线上 /api/web/me 的 who 只有 {id, name, transport}, 没有 kind —— 夹具照这个形状给。
   if (u.pathname === "/api/web/me") {
     if (!globalThis.__webMe) { res.statusCode = 404; return res.end("no"); }
-    return send("application/json", JSON.stringify({ ok: true, who: globalThis.__webMe, rooms: [], anyAgent: true, perMinute: 6 }));
+    return send("application/json", JSON.stringify({ ok: true, who: globalThis.__webMe, rooms: globalThis.__webRooms || [], anyAgent: true, perMinute: 6 }));
+  }
+  // 发话: 记下请求体 (用例断言落点 room / to), 回一个真行 id; 用例设 __landRow 后 /api/wizard 就带上这一行 (模拟轮询把回显换成真行)。
+  if (u.pathname === "/api/web/say" && req.method === "POST") {
+    let raw = ""; req.on("data", (c) => { raw += c; });
+    req.on("end", () => { const b = JSON.parse(raw || "{}"); (globalThis.__says = globalThis.__says || []).push(b); send0("application/json", JSON.stringify({ ok: true, id: "zz" + globalThis.__says.length + ".1" })); });
+    return;
   }
   if (u.pathname === "/api/turn") return send("application/json", JSON.stringify({ ok: true, html: '<section class="turn-group" data-key="t:t1">box</section>' }));
   if (u.pathname === "/api/tool") return send("application/json", JSON.stringify({ ok: true, html: "tool" }));
@@ -848,6 +858,96 @@ try {
     assert.ok(sides.some((x) => x[0] === "aa000001.2" && !x[1]), "视角成员 alice 的话回左: " + JSON.stringify(sides));
     await pg.close();
     globalThis.__webMe = null;
+  }
+
+  // ── P3b: 成员视图 (无 room) 底部输入框 + 落点行 ──
+  {
+    const WR = (uid) => "web:U1|" + uid;   // 登录人 U1 与成员的 web 1:1 (webEnc("U1") = "U1")
+    const mvOpen = async (pg, role, vp) => {
+      await pg.goto(base + "/role?id=t-ticket&role=" + enc(role) + "&room=", { waitUntil: "load" });
+      await pg.waitForSelector("#thread-in .rv-msg", { timeout: 5000 });
+    };
+    const dest = (pg) => pg.evaluate(() => ({
+      composer: !!document.querySelector("#web-composer") && !document.querySelector("#web-composer").hidden,
+      form: !!document.querySelector(".wc-form") && !document.querySelector(".wc-form").hidden,
+      dest: ((document.querySelector(".wc-dest") || {}).hidden ? "" : (document.querySelector(".wc-dest") || {}).textContent || "").replace(/\s+/g, " ").trim(),
+      note: ((document.querySelector(".wc-note") || {}).hidden ? "" : (document.querySelector(".wc-note") || {}).textContent || "").trim(),
+      echoes: [...document.querySelectorAll(".web-echo")].map((e) => [e.classList.contains("me"), e.querySelector(".rv-tx").textContent.trim(), e.textContent.includes("→")]),
+    }));
+    globalThis.__webMe = { id: "U1", name: "张三", transport: "web" };
+    globalThis.__webRooms = [G];   // 登录人在群 G 有写权; alice 在座, bob 也在座
+    globalThis.__says = []; globalThis.__landRows = undefined;
+    const pg = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    await pg.addInitScript(() => { localStorage.setItem("corps.role.side", "graph"); });
+    await mvOpen(pg, TA);
+    await pg.waitForFunction(() => document.querySelector(".wc-form") && !document.querySelector(".wc-form").hidden, null, { timeout: 5000 });
+    let d = await dest(pg);
+    assert.ok(d.composer && d.form, "登录态成员视图有输入框: " + JSON.stringify(d));
+    assert.match(d.dest, /^发给 alice · 你和它的对话/, "落点行明示发给谁 · 哪个 room: " + d.dest);
+    assert.equal(await pg.evaluate(() => document.querySelectorAll(".wc-dsel").length), 1, "有其它候选 room → 可展开");
+    // 发到默认 web 1:1: 请求打到 web:U1|<alice uid>, 不带 to; 回显靠右、不画「→」
+    const ta = pg.locator("#web-composer textarea");
+    await ta.fill("你好 alice"); await ta.press("Enter");
+    await pg.waitForFunction(() => document.querySelector(".web-echo"), null, { timeout: 3000 });
+    assert.equal(globalThis.__says.length, 1, "发出了一次");
+    assert.equal(globalThis.__says[0].room, WR(A), "默认落点 = 登录人与成员的 web 1:1: " + JSON.stringify(globalThis.__says[0]));
+    assert.equal(globalThis.__says[0].to, undefined, "默认 1:1 不带 to");
+    d = await dest(pg);
+    assert.deepEqual(d.echoes, [[true, "你好 alice", false]], "回显恒靠右且不画 →: " + JSON.stringify(d.echoes));
+    // 账本里出现真行 (轮询到): 回显撤掉, 真行只一份且靠右
+    globalThis.__landRows = [{ id: "zz1.1", seq: 1, at: Date.now(), room: WR(A), roomLabel: "web", author: who("human", "U1"), authorName: "张三", ord: 2, speak: "human", kind: "say", text: "你好 alice", origin: "inbound", via: "web" }];
+    await pg.waitForFunction(() => !document.querySelector(".web-echo") && document.querySelector('.rv-msg[data-id="zz1.1"]'), null, { timeout: 9000 });
+    assert.equal(await pg.evaluate(() => document.querySelectorAll('.rv-msg[data-id="zz1.1"]').length), 1, "真行不重复");
+    assert.equal(await pg.evaluate(() => document.querySelector('.rv-msg[data-id="zz1.1"]').classList.contains("me")), true, "真行靠右");
+    // 过一次轮询: 输入内容 / 焦点 / 落点都在
+    await ta.fill("没发完的草稿"); await ta.focus();
+    await pg.waitForTimeout(4800);
+    const keep = await pg.evaluate(() => ({ v: document.querySelector("#web-composer textarea").value, f: document.activeElement === document.querySelector("#web-composer textarea") }));
+    assert.deepEqual(keep, { v: "没发完的草稿", f: true }, "轮询不丢草稿 / 焦点: " + JSON.stringify(keep));
+    // 切落点: 展开 → 选群 G → 落点行变 → 草稿还在 → 发出去打到 G 且点名 alice
+    await pg.click(".wc-dsel");
+    assert.equal(await pg.evaluate(() => getComputedStyle(document.querySelector(".wc-dlist")).display), "block", "展开了候选列表");
+    const opts = await pg.evaluate(() => [...document.querySelectorAll(".wc-dopt")].map((o) => o.getAttribute("data-room")));
+    assert.deepEqual(opts, [WR(A), G], "候选 = 默认 1:1 + 登录人有写权且 alice 在座的 room (dm 没写权不在): " + JSON.stringify(opts));
+    await pg.click('.wc-dopt[data-room="' + G + '"]');
+    d = await dest(pg);
+    assert.match(d.dest, /^发给 alice · 群G/, "落点切到群 G: " + d.dest);
+    assert.equal(await pg.evaluate(() => document.querySelector("#web-composer textarea").value), "没发完的草稿", "切落点不丢字");
+    await pg.waitForTimeout(4800);   // 轮询之后落点还是 G
+    assert.match((await dest(pg)).dest, /^发给 alice · 群G/, "过一次轮询落点仍是 G");
+    await ta.press("Enter");
+    await pg.waitForFunction(() => document.querySelectorAll(".web-echo").length >= 1, null, { timeout: 3000 });
+    await pg.waitForTimeout(300);
+    assert.equal(globalThis.__says.length, 2);
+    assert.deepEqual([globalThis.__says[1].room, globalThis.__says[1].to], [G, A], "切落点后打到新 room, 点名 alice (与在群里直接 @ 它一致): " + JSON.stringify(globalThis.__says[1]));
+    // 换成员: 落点复位到「你和它的对话」
+    await pg.click('.rv-person[data-node="' + TB + '"]');
+    await pg.waitForFunction(() => (document.querySelector("#rb-who .nm") || {}).textContent?.trim() === "bob", null, { timeout: 5000 });
+    await pg.waitForFunction(() => /^发给 bob/.test(((document.querySelector(".wc-dest") || {}).textContent || "").trim()), null, { timeout: 5000 });
+    assert.match((await dest(pg)).dest, /^发给 bob · 你和它的对话/, "换成员 → 落点复位");
+    await pg.close();
+    // 没登录: 提示「输入凭据」, 没有输入框
+    globalThis.__webMe = null; globalThis.__webRooms = undefined;
+    const pa = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    await mvOpen(pa, TA);
+    await pa.waitForTimeout(400);
+    const anon = await dest(pa);
+    assert.equal(anon.form, false, "未登录: 没有输入框");
+    assert.equal(await pa.evaluate(() => !!document.querySelector("#web-composer textarea") && document.querySelector("#web-composer textarea").offsetParent !== null), false, "输入框不可见");
+    await pa.close();
+    // 窄屏: 输入框整块在屏内, 不被底部状态条盖住
+    globalThis.__webMe = { id: "U1", name: "张三", transport: "web" }; globalThis.__webRooms = [G];
+    const pm = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await pm.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=", { waitUntil: "load" });
+    await pm.waitForFunction(() => document.querySelector(".wc-form") && !document.querySelector(".wc-form").hidden, null, { timeout: 5000 });
+    const vis = await pm.evaluate(() => {
+      const r = document.querySelector("#web-composer").getBoundingClientRect(), ta = document.querySelector("#web-composer textarea").getBoundingClientRect();
+      const hit = document.elementFromPoint(ta.left + ta.width / 2, ta.top + ta.height / 2);
+      return { bottom: Math.round(r.bottom), vh: innerHeight, hitInComposer: !!(hit && hit.closest("#web-composer")) };
+    });
+    assert.ok(vis.bottom <= vis.vh && vis.hitInComposer, "窄屏输入框在屏内且没被别的东西盖住: " + JSON.stringify(vis));
+    await pm.close();
+    globalThis.__webMe = null; globalThis.__webRooms = undefined; globalThis.__says = []; globalThis.__landRows = undefined;
   }
 
   // ── 图的单页用例: 全新页面 (没有 localStorage), 加几间 fixture 之外的 room, 直接看图 ─────────────
