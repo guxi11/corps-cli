@@ -43,7 +43,7 @@ import { channelNewPost, createSelfPostLog, newPostSeatOps, newPostTopicOfRef } 
 import { createChannelTitles } from "./channel-title.js";
 import { bindChannelTitles, channelNameOf, channelNameOfBase, channelOf, channelRefOf, knownChannels, learnChannel, markChannelPostGhost, postRefOf, postsOfChannel, threadRefOf, topicRoomOf, topicRoomsOf } from "./channel-posts.js";
 import { POST_NAME_SYS, postNameDue, postNameTriggerText } from "./channel-post-name.js";
-import { owingUids } from "./idle-reap.js";
+import { ballInHandUids, owingUids } from "./idle-reap.js";
 import { healGhostRoom } from "./ghost-room.js";
 import { channelBaseOf, foreignThreadRoomId, isForeignId, isTopicRoomId, parseForeignThreadId, parseThreadRoomId, parseTopicRoomId, parseTopicRoomIdWith, topicOfChannelBase, topicRoomLabel } from "../shared/topic-room.js";
 import { channelKeyOf, channelMonitorLeaveOps, channelMonitorWanted, channelGuideJoinOps, hostJoinOps, planChannelGuideTurn, topicRoomBirthOps, type ChannelGuideTurn } from "./channel-onboarding.js";
@@ -5872,6 +5872,15 @@ const main = async (): Promise<void> => {
         : owedWake.has(target) ? "wake owed"
         : undefined;
   };
+  // 此刻名下持有未关账的 wizard uid 集 (见 idle-reap.ts owingUids)。读不出的坏 room 跳过。
+  const roomStatesNow = (): RoomState[] => {
+    const states: RoomState[] = [];
+    for (const id of roomIdsOf?.() ?? []) { try { const st = roomStateOf?.(id); if (st) states.push(st); } catch { /* 坏 room 跳过 */ } }
+    return states;
+  };
+  const owingUidsNow = (): ReadonlySet<string> => { const states = roomStatesNow(); return owingUids(states, buildClosedDone(states)); };
+  // 超 pane 上限用的更宽口径: 只有「球在自己手里」的才算欠活 (见 ballInHandUids)。
+  const ballInHandNow = (): ReadonlySet<string> => { const states = roomStatesNow(); return ballInHandUids(states, buildClosedDone(states)); };
   // 两种清扫串行: 并发时同一个 pane 会被两边各收一次 (第二次 kill-pane 失败、日志重复)。
   let reapChain: Promise<void> = Promise.resolve();
   const serialReap = (what: string, job: () => Promise<void>): void => {
@@ -5884,8 +5893,18 @@ const main = async (): Promise<void> => {
   if (cfg.wrc.mirror.maxPanes > 0) {
     const max = cfg.wrc.mirror.maxPanes;
     const sweep = (): void => serialReap("pane cap sweep", async () => {
-      const r = await bridge.reapOverflow(max, reapVeto());
-      if (r.reaped.length || r.orphans.length) log.info({ reaped: r.reaped.length, targets: r.reaped, orphans: r.orphans.length, max }, "pane cap sweep");
+      // cacheTtl 口径 (wrc.mirror.overflowKeep, 热): 保护窗 = 各会话 prompt cache TTL; 名下还有球在自己手里的未交代 duty 的另外不收
+      // (ballInHandUids: 反问了人 / 等同伴回话的不算, 它们醒来靠对方回话, 唤醒泵会 --resume)。recentTalk = 旧行为 (24h, 不加这道)。
+      const byTtl = cfg.wrc.mirror.overflowKeep === "cacheTtl";
+      const owing = byTtl ? ballInHandNow() : new Set<string>();
+      const base = reapVeto();
+      const veto = byTtl
+        ? (target: string, sid: string): string | undefined => base(target, sid) ?? (owing.has(wizardStore()?.get(target)?.uid ?? "") ? "duty in hand" : undefined)
+        : base;
+      const r = await bridge.reapOverflow(max, veto, byTtl ? { keepMs: (_t, jsonl) => (jsonl ? cacheTtlSec(jsonl) : 0) * 1000 || 300_000 } : undefined);
+      // 超限没收成时也要看得见「为什么」: 按原因计数 (recent / owes open duty / busy / watched …), 以前这里一片沉默。
+      const why = Object.values(r.skipped).reduce<Record<string, number>>((m, v) => { const k = v.replace(/\(.*?\)/, "").replace(/:.*$/, "").trim(); return { ...m, [k]: (m[k] ?? 0) + 1 }; }, {});
+      if (r.reaped.length || r.orphans.length || Object.keys(why).length) log.info({ reaped: r.reaped.length, targets: r.reaped, orphans: r.orphans.length, skippedBy: why, max, keep: cfg.wrc.mirror.overflowKeep }, "pane cap sweep");
     });
     bridge.onSpawn(sweep);
     // 定时清扫: 无绑定孤儿 (restore 丢绑定留下的老 window) 不靠 spawn 也会攒, 只在
@@ -5920,9 +5939,7 @@ const main = async (): Promise<void> => {
     const min = cfg.wrc.mirror.idleReapWaitingMin;
     if (min <= 0) return;
     serialReap("idle reap (waiting) sweep", async () => {
-      const states: RoomState[] = [];
-      for (const id of roomIdsOf?.() ?? []) { try { const st = roomStateOf?.(id); if (st) states.push(st); } catch { /* 坏 room 跳过 */ } }
-      const owing = owingUids(states, buildClosedDone(states));
+      const owing = owingUidsNow();
       const targets = new Set((wizardStore()?.all() ?? []).filter((w) => w.uid && !owing.has(w.uid)).map((w) => w.target));
       if (!targets.size) return;
       const r = await bridge.reapIdle(0, reapVeto(), { ms: min * 60_000, targets });

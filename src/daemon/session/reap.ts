@@ -87,7 +87,7 @@ export const createReaper = (table: SessionTable, deps: ReaperDeps) => {
     }
     return killed;
   };
-  const reapOverflow: Reaper["reapOverflow"] = async (max, skip) => {
+  const reapOverflow: Reaper["reapOverflow"] = async (max, skip, opts) => {
     const now = Date.now();
     const reaped: string[] = [];
     const skipped: Record<string, string> = {};
@@ -150,14 +150,17 @@ export const createReaper = (table: SessionTable, deps: ReaperDeps) => {
       const sessionId = a?.sessionId || deps.store.get(target)?.sessionId || "";
       const veto = skip?.(target, sessionId);
       if (veto) { skipped[target] = veto; continue; }
-      // 最近有人说过话: 不 kill, 也不 detach (pane/CLI/绑定全留着), 不占回收名额 —— 宁可
+      // 保护窗内有人说过话: 不 kill, 也不 detach (pane/CLI/绑定全留着), 不占回收名额 —— 宁可
       // 暂时超上限, 不把活会话换代码。曾经在这里 detach: pane 仍活着, 上限一个也没腾出来,
       // 却把内存绑定拆了 —— 而且 recent 不减 over, 一轮把所有 recent 都拆光。刚 attach、
       // 还没写 transcript 的新会话 (mtime 按此刻算, 必落这里) 被拆后 hasMirrorTarget 判无,
       // 下一条消息再起一个 pane、旧会话被换掉, 它调工具就 cannot resolve (2026-11-28 现场)。
-      if (now - mtime < RECENT_TALK_MS) {
-        skipped[target] = `recent (<${Math.round(RECENT_TALK_MS / 3.6e6)}h): kept attached`;
-        log.info({ target, sessionId, idleHours: Math.round((now - mtime) / 3.6e6), max }, "mirror pane cap — recent target kept (over cap)");
+      // 窗口长度: 缺省 24h (RECENT_TALK_MS); daemon 可按 `wrc.mirror.overflowKeep=cacheTtl` 换成各会话的 prompt cache TTL
+      // (缓存凉了再留着 pane 只是白占内存, 唤醒时 --resume 的代价才 ~2.6s) —— 24h 的窗口让线上 1561 次超限一次都没收成。
+      const keepMs = opts?.keepMs?.(target, a?.jsonlPath || deps.store.get(target)?.jsonlPath || "") ?? RECENT_TALK_MS;
+      if (now - mtime < keepMs) {
+        skipped[target] = `recent (<${keepMs >= 3_600_000 ? `${Math.round(keepMs / 3.6e6)}h` : `${Math.round(keepMs / 60_000)}min`}): kept attached`;
+        log.info({ target, sessionId, idleMin: Math.round((now - mtime) / 60_000), keepMin: Math.round(keepMs / 60_000), max }, "mirror pane cap — recent target kept (over cap)");
         continue;
       }
       const pane = paneOf(target);

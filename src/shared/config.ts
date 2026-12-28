@@ -126,6 +126,10 @@ const Mirror = z.object({
   // 复活, 对话不丢。与 /kill 的分界线就是那行 store.drop: reap 是"睡着", kill 是"死了"。
   // 名下有定时任务 / 挂着审批 / 正忙 / 人正盯着的不收, 所以实际数量可能暂时高于上限。
   maxPanes: z.number().int().nonnegative().default(20).describe("活着的会话 pane 上限, 超出从最久没动的收起; 0 = 关闭"),
+  // 超上限时「谁算还热、先别收」的口径。24h 内说过话就留 (recentTalk, 旧行为) 在多成员常驻的机器上等于上限形同虚设:
+  // 2026-12-28 实测日志里 1561 次 over cap 全因它没收成。cacheTtl = 只保护 prompt cache 还没凉的 (按各会话实际 TTL: 订阅 1h / API 5min,
+  // 读不到按 5min), 凉了就收 —— 收的只是 pane, 绑定与身份留着, 下次注入 --resume 冷启动约 2.6s (p50); 另外名下还有球在自己手里的未交代 duty 的不收。
+  overflowKeep: hot(z.enum(["cacheTtl", "recentTalk"]).default("cacheTtl").describe("pane 超上限时的保护口径: cacheTtl = 只留 prompt cache 还热 (TTL 内) 的, 其余从最久没动的收; recentTalk = 24h 内说过话的都留 (旧行为, 上限常形同虚设)")),
   paneSweepSec: z.number().int().nonnegative().default(600).describe("pane 上限定时清扫间隔 (秒), 含孤儿 pane; 0 = 只在新建成员时扫"),
   // 按空闲时间收 (与 maxPanes 互补: 数量没超, 但几个 pane 一直闲着照样每个吃 250~340MB)。
   // 同样只收 pane 不收绑定/身份, 豁免与 maxPanes 一致。daemon 每 5 分钟现读一次, 所以热生效;
@@ -198,13 +202,16 @@ const Wrc = z.object({
   tmuxPrefix: z.string().optional().describe("自动起的 tmux 主会话名 (缺省 = 现行品牌名 `corps`; 没写时 daemon 还认旧代名 wezard 的 session 里的 pane 是自己的 —— 升级用户的老 pane 住那里; 显式写了就只认这一个名字, 精确匹配。见 shared/tmux-session.ts)"),
   // 空白备用池 (daemon/spawn-tmux.ts): 一个会话的输入 (cwd / 后端 / model / effort) 在启
   // 动前就定了, 所以可以提前按这四个值冷启动好空白 CLI 白养着, 新会话直接领 —— 省掉冷启
-  // 动的 2.4–2.9s。一条备用常驻 0.3GB 起步 (CLI 本体), 本机实测 ~1.3GB —— MCP 子进程
-  // 占大头 (npx shim + 每个 server 一份), 所以默认上限压得低: 这是内存预算, 不是能力上限。
+  // 动的 2.4–2.9s (热 spawn p50 约 1.7s, p90 5s)。一条空白备用的真实内存 (2026-12-28 在 Linux 2 核 3.7GB 上
+  // 起一条与备用同参数的空白 claude 2.1.347 实测, smaps_rollup): claude PSS ~90MB (私有 ~40MB, 其余是同版本 pane 共享的
+  // 二进制代码页) + 常驻 relay PSS ~15MB (私有 ~11MB), 合计 **~105MB PSS / ~50MB 私有**, pane 下没有别的常驻 MCP 子进程。
+  // 旧注释里的「~1.27GB」是 MCP 走 npx 时代 (npx shim + 每个 server 一份) 的数, 已不成立。
+  // 内存紧 (被换出) 时 PSS 会再往下掉, 但换回要花 IO —— 备用的价值是省冷启动, 不是省内存, 内存吃紧的机器仍由 memoryGuard.spareMinMb 兜底。
   sparePool: knob(z
     .object({
       enabled: z.boolean().default(true).describe("养空白备用 CLI, 同键的新会话直接领用 (另可用 CORPS_SPARE_POOL=0 关掉)"),
       perKey: z.number().int().positive().default(2).describe("同一个 (cwd, 后端, model, effort) 最多养几条备用"),
-      maxTotal: z.number().int().nonnegative().default(2).describe("全机备用总上限; 超出按最久未用跨键淘汰。默认 2: 每个备用连 MCP 子进程实测常驻 ~1.27GB, 本机无 swap, 4 个就是 ~5GB"),
+      maxTotal: z.number().int().nonnegative().default(2).describe("全机备用总上限; 超出按最久未用跨键淘汰。默认 2: 一条空白备用实测约 105MB PSS (claude ~90 + relay ~15), 2 条约 210MB; 3.7GB 级小机器上建议关掉 (enabled=false) 或 maxTotal=1"),
       ttlMin: z.number().int().positive().default(60).describe("一条备用最多养多少分钟, 到点收掉且不补"),
     })
     .default({})
@@ -214,7 +221,7 @@ const Wrc = z.object({
   memoryGuard: knob(z
     .object({
       spawnMinMb: z.number().int().nonnegative().default(600).describe("spawn_wizard / clone_wizard / delegate 新建前主机至少要剩多少 MB 可用内存 (MemAvailable); 不足则 503 拒绝; 0 = 不设防"),
-      spareMinMb: z.number().int().nonnegative().default(1500).describe("补一条空白备用 CLI 前至少要剩多少 MB 可用内存; 备用只是提速, 门槛比新建高; 0 = 不设防"),
+      spareMinMb: z.number().int().nonnegative().default(900).describe("补一条空白备用 CLI 前至少要剩多少 MB 可用内存; 备用只是提速, 门槛比新建 (spawnMinMb) 高: 新建门槛 + 备用池满额 (maxTotal×~105MB) 的余量; 0 = 不设防"),
     })
     .default({})
     .describe("主机内存闸 (仅 Linux): 可用内存不足时不再起新的 CLI"), { gate: "card", apply: "hot" }),

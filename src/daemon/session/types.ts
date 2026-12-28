@@ -242,6 +242,8 @@ export interface MirrorBridge {
   reapOverflow: (
     max: number,
     skip?: (target: string, sessionId: string) => string | undefined,
+    /** `keepMs`: 一个 target 最后一次活动后多久内不收 (缺省 24h)。daemon 按 `wrc.mirror.overflowKeep` 传它的 prompt cache TTL。 */
+    opts?: { keepMs?: (target: string, jsonlPath: string) => number },
   ) => Promise<{ reaped: string[]; orphans: string[]; skipped: Record<string, string> }>;
   /** Kill the panes of windows named after a wizard whose spawn never finished
    *  (a reload landed mid-spawn): in the daemon's own tmux session, window name

@@ -1,7 +1,7 @@
 // 空闲回收 (wrc.mirror.idleReapMin): 阈值 + 豁免矩阵 (纯函数), 外加 bridge / index 接线的源码钉。
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { idleSkipReason, idleThresholdMs, lastActiveOf, paneBornAt, owingUids, type IdleCandidate } from "../src/daemon/idle-reap.js";
+import { idleSkipReason, idleThresholdMs, lastActiveOf, paneBornAt, owingUids, ballInHandUids, type IdleCandidate } from "../src/daemon/idle-reap.js";
 import { buildClosedDone } from "../src/shared/room-overdue.js";
 import { H, room as mkRoom, say, uid, W } from "./room-fixture.js";
 import { ConfigSchema } from "../src/shared/config.js";
@@ -91,6 +91,12 @@ assert.equal(idleSkipReason(idle({ lastActiveAt: now - 6 * MIN, watched: true })
   const r7 = mkRoom("adhoc:g", [A, C]);
   say(r7, { author: C, kind: "ask", to: [A], text: "另一件" }, { now: 0 });
   assert.deepEqual(calc(r1, r7), [A.id, B.id].sort(), "跨 room: A 在 r7 持有 → 欠; B 在 r1 持有 → 欠; C 只派出 → 不欠");
+  // ballInHandUids (超 pane 上限用, 比 owingUids 宽): 只数「球在自己手里」的
+  const inHand = (...ss: ReturnType<typeof mkRoom>[]): string[] => [...ballInHandUids(ss, buildClosedDone(ss))].sort();
+  assert.deepEqual(inHand(r1), [B.id], "A 派给 B: 球在 B 手里 → B; 派出方 A 不算");
+  assert.deepEqual(inHand(r2), [], "账关了 → 没有");
+  assert.deepEqual(inHand(r4), [B.id], "r4 此刻 A 已补充回应 → 球回到 holder B 手里");
+  assert.deepEqual(inHand(r5), [], "A 对人 need: 球在人手里 → A 醒来靠人回话, 不算球在手里 (owingUids 严格口径下它仍算欠)");
   // 人派的账 (human asker) 也是 holder 欠活
   const r8 = mkRoom("chat:wr_h", [A, P]);
   say(r8, { author: P, kind: "say", text: "帮我看下" }, { now: 0 });
@@ -264,7 +270,8 @@ assert.ok(statusSrc.includes("live.startedAt)") && (statusSrc.match(/hanging\(ta
   const w = idx.slice(a, idx.indexOf("setInterval(waitingSweep"));
   assert.ok(a >= 0 && w.length > 0, "waitingSweep 切片");
   assert.ok(w.includes("cfg.wrc.mirror.idleReapWaitingMin"), "每轮现读 idleReapWaitingMin (热生效)");
-  assert.ok(w.includes("owingUids(") && w.includes("reapVeto()"), "名单来自账本判据, 豁免与 idleReapMin 共用");
+  assert.ok(w.includes("owingUidsNow()") && w.includes("reapVeto()"), "名单来自账本判据 (owingUidsNow = owingUids 的共用取数), 豁免与 idleReapMin 共用");
+  assert.ok(idx.includes("owingUids(states, buildClosedDone(states))"), "共用取数仍走 owingUids 账本判据");
   assert.ok(w.includes("reapIdle(0,"), "独立于 idleReapMin: 普通档传 0, 只有等待名单是候选");
   assert.ok(!/notify|sendText|replyStream|sendMessage/.test(w), "只打日志, 不往群里发");
 }
