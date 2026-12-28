@@ -13,6 +13,8 @@ import { withImageClipboard, pasteVerifiedImage } from "../image-input.js";
 import { withPaneInput } from "../pane-input.js";
 import { backendForPath, type CliBackend } from "../../shared/cli-backends.js";
 import { runTmux } from "../spawn-tmux.js";
+import { isHeadlessPane } from "../../shared/headless.js";
+import { injectHeadless } from "./headless-ports.js";
 import { hasRegistry, markTranscript, probeOf, sessionOfPid, sessionOnPane, submittedEventSince } from "../corps-session.js";
 import { type InputIdentity, type DispatchGuard, type PhysicalInputGuard, type InjectResult, type InjectArgs, setMacClipboardImage, detectModalPicker, fingerprints, type InputBox, queuedCopies, captureUndimmed, readPaneInput, readInputBox, hostPidOnPane, SESSION_READY_TIMEOUT_MS, awaitSession, type SubmitWitness, NO_WITNESS, witnessFor } from "./pane-io.js";
 
@@ -591,6 +593,8 @@ const injectViaSpawn = async (args: InjectArgs): Promise<InjectResult> => {
 
 export const inject = async (args: InjectArgs): Promise<InjectResult> => {
   const target = (args.tmuxTarget ?? "").trim();
+  // 无头会话没有 TTY: 写 stdin、等回显 (driver-headless)。不进 pane 输入锁 —— 那把锁护的是 tmux 输入框。
+  if (isHeadlessPane(target)) return injectHeadless(args);
   if (!target) {
     if (args.requireIdle) return { ok: false, retryable: true, reason: "idle delivery requires a live pane" };
     try {

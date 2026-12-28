@@ -1,6 +1,6 @@
 import { recordCodexPaneSession } from "../shared/codex.js";
 import { codexHookLaunchArgs, codexHookCommand, prepareCodexSession, codexSandboxLaunchArgs, codexSandboxMode, codexSandboxArgConflict } from "../shared/codex-hooks.js";
-import { envOf, envPair, newEnvName } from "../shared/home.js";
+import { envFor, envOf, envPair, newEnvName } from "../shared/home.js";
 // Auto-spawn helper for mirror mode.
 //
 // Goal: from a WeCom inbound, materialize a fresh `claude` process inside a
@@ -49,6 +49,7 @@ import { isModalPane } from "../shared/modal-pane.js";
 import { prepareSessionHooks, sessionHookArgs, type SessionHookSpec } from "../shared/session-hooks.js";
 import { daemonSocketPath } from "../shared/daemon-addr.js";
 import { MCP_SERVER, PANE_MARK } from "../shared/brand-ids.js";
+import { isHeadlessPane } from "../shared/headless.js";
 import { mcpEntry, prepareSessionMcp, sessionMcpArgs, type SessionMcpSpec } from "../shared/session-mcp.js";
 import { prepareSessionSkills, readSkillManifest, sessionSkillArgs, skillScopeKey, skillTransportOf, type SessionSkillSpec } from "../shared/session-skills.js";
 
@@ -60,7 +61,7 @@ export const backendFor = (cfg: Config): CliBackend => {
   return backend;
 };
 
-interface ExecResult {
+export interface ExecResult {
   ok: boolean;
   stdout: string;
   stderr: string;
@@ -116,7 +117,23 @@ export interface RunTmuxOpts {
 let tmuxSpawns = 0;
 export const tmuxSpawnCount = (): number => tmuxSpawns;
 
-export const runTmux = (args: string[], opts: RunTmuxOpts = {}): Promise<ExecResult> =>  new Promise((resolve) => {
+/** 无头会话的「pane」(`hl:…`, shared/headless.ts) 不在 tmux 里。所有 `-t hl:…` 的调用都在这里截住,
+ *  交给无头驱动按语义回答 (探活 / 收掉 / Esc 中断), 一条也不发给 tmux —— 否则 tmux 一句
+ *  "can't find pane" 会让各处把它当死 pane 去重生。驱动没装上时一律按「没有这个 pane」回。 */
+export type HeadlessTmux = (args: readonly string[]) => Promise<ExecResult>;
+let headlessTmux: HeadlessTmux | undefined;
+export const setHeadlessTmux = (fn: HeadlessTmux | undefined): void => { headlessTmux = fn; };
+const headlessTarget = (args: readonly string[]): boolean => {
+  const i = args.indexOf("-t");
+  return i >= 0 && isHeadlessPane(args[i + 1]);
+};
+
+export const runTmux = (args: string[], opts: RunTmuxOpts = {}): Promise<ExecResult> =>
+  headlessTarget(args)
+    ? (headlessTmux?.(args) ?? Promise.resolve({ ok: false, stdout: "", stderr: `can't find pane: ${args[args.indexOf("-t") + 1]}`, code: 1 }))
+    : runRealTmux(args, opts);
+
+const runRealTmux = (args: string[], opts: RunTmuxOpts): Promise<ExecResult> =>  new Promise((resolve) => {
     tmuxSpawns += 1;
     // `-u`: launchd/systemd 起的 daemon 没有 LANG/LC_*, tmux 把这样的 client 当非
     // UTF-8, 输出里的控制字符一律洗成 `_` —— `-F "#{pane_id}\t…"` 的 tab 也在其中,
@@ -1524,4 +1541,74 @@ export const spawnTmuxClaude = async (args: SpawnArgs): Promise<SpawnResult> => 
     void ensureSpare(args.cfg, args.log, cwd, args.model, args.effort, skillTransportOf(args.target));
   }
   return result;
+};
+
+// ── 无头驱动的启动参数 ───────────────────────────────────────────────
+// 与 tmux pane 同一套按会话注入 (hook / MCP / skill / extraArgs / model / effort / 宪章落盘 /
+// 工作区预信任), 只是不经 shell、不进 pane: 进程本身由 daemon/session/driver-headless.ts 起。
+
+export interface HeadlessLaunch {
+  bin: string;
+  argv: string[];
+  /** 追加在 daemon 自身环境上的变量 (剥 API key / tmux 变量由驱动按 billing 做)。 */
+  env: Record<string, string>;
+  cwd: string;
+  backend: CliBackendName;
+  sessionId: string;
+  jsonlPath: string;
+  /** 实际传给 --model 的串 ("" = CLI 默认)。 */
+  model: string;
+  effort?: Effort;
+}
+
+/** 起一个无头会话要的一切。fork 也在启动时就定下子会话的 sid (`--fork-session --session-id`, 实测
+ *  claude 2.1.347 支持) —— 不必像 tmux 那样先说一句话再去目录里等分叉文件。 */
+export const headlessLaunchPlan = (args: SpawnArgs): { ok: true; plan: HeadlessLaunch } | { ok: false; reason: string } => {
+  const { cfg, log, resumeSessionId, sessionId: freshSessionId, cwdOverride, cli, model, effort, systemPrompt, forkSession, target } = args;
+  const backend = resumeSessionId && cli ? resolveCliBackend({ ...cfg.wrc, defaultCli: cli }) : backendFor(cfg);
+  if (!isClaudeFamily(backend.name)) return { ok: false, reason: `无头驱动不支持后端 ${backend.name}` };
+  activateBackend(backend);
+  const cwd = expandHome((cwdOverride ?? "").trim() || cfg.wrc.cwd);
+  const projectDir = spawnProjectDir(backend, cwd);
+  try {
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(projectDir, { recursive: true });
+  } catch (e) {
+    return { ok: false, reason: `prepare cwd failed: ${(e as Error).message}` };
+  }
+  trustWorkspace(backend.bin, cwd, log, { allow: cfg.wrc.externalImports.allow, homes: [expandHome(backend.homeDir)] });
+  const sessionId = !resumeSessionId ? freshSessionId ?? randomUUID() : forkSession ? randomUUID() : resumeSessionId;
+  const jsonlPath = join(projectDir, `${sessionId}.jsonl`);
+  charterArg(cfg, backend, sessionId, systemPrompt, log);
+  const hooks = sessionHooksFor(cfg, log);
+  const mcp = sessionMcpFor(cfg, log);
+  const skills = sessionSkillsFor(cfg, log, skillTransportOf(target));
+  const wanted = model?.trim() ?? "";
+  const effortArg = effort && backend.effortFlag ? effort : undefined;
+  const stateDir = expandHome(cfg.daemon.stateDir);
+  const tmpDir = join(stateDir, "tmp");
+  let tmpOk = true;
+  try { mkdirSync(tmpDir, { recursive: true, mode: 0o700 }); chmodSync(tmpDir, 0o700); } catch { tmpOk = false; }
+  const argv = [
+    ...(resumeSessionId
+      ? ["--resume", resumeSessionId, ...(forkSession ? ["--fork-session", "--session-id", sessionId] : [])]
+      : ["--session-id", sessionId]),
+    ...(hooks ? sessionHookArgs(backend.name, hooks) : []),
+    ...(mcp ? sessionMcpArgs(mcp) : []),
+    ...(skills ? sessionSkillArgs(backend.name, skills) : []),
+    ...(wanted && backend.modelFlag ? [backend.modelFlag, wanted] : []),
+    ...(effortArg && backend.effortFlag ? [backend.effortFlag, effortArg] : []),
+    ...cfg.wrc.extraArgs,
+  ];
+  const env: Record<string, string> = {
+    ...envFor("CORPS_MANAGED", "1"),
+    ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+    ...envFor("CORPS_DAEMON_SOCK", daemonSocketPath(cfg)),
+    ...envFor("CORPS_STATE_DIR", stateDir),
+    ...envFor("CORPS_HOOK_TIMEOUT", String(cfg.approval.hookTimeoutSec)),
+    DISABLE_AUTOUPDATER: "1",
+    ...(backend.name === "tclaude" ? { TCLAUDE_SKIP_UPDATE: "1" } : {}),
+    ...(tmpOk ? { CLAUDE_CODE_TMPDIR: tmpDir } : {}),
+  };
+  return { ok: true, plan: { bin: backend.bin, argv, env, cwd, backend: backend.name, sessionId, jsonlPath, model: wanted, ...(effortArg ? { effort: effortArg } : {}) } };
 };

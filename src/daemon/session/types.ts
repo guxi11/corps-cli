@@ -1,3 +1,4 @@
+import type { DriverFactsOf } from "./headless-ports.js";
 import type { ClearAttempt } from "../handoff.js";
 import type { CardAction, ReplyHandle } from "../../shared/transport.js";
 import type { TransportRegistry } from "../transports.js";
@@ -57,6 +58,8 @@ export interface MirrorDeps {
   approvalFlows: ApprovalFlows;
   /** 会话层碰外界的口子 (probePane / spawnTmuxClaude / inject) 的替身: 只给测试用, 缺省全是真的。 */
   ports?: Partial<MirrorPorts>;
+  /** 判驱动 (wrc.headless) 要的身份事实: 领主? 群默认会话? 派生出来的? 由 index.ts 注入; 缺省 = 一律 tmux。 */
+  driverFacts?: DriverFactsOf;
 }
 
 export interface MirrorDispatchArgs {
@@ -206,6 +209,10 @@ export interface MirrorBridge {
    *  the pane cap's reap — the next inbound resurrects it via the dead-pane
    *  `--resume` path with its whole context (reap = asleep, /kill = dead). */
   sleepPane: (target: string) => Promise<{ ok: boolean; reason?: string }>;
+  /** 人要看一个无头成员: 停掉它的无头进程, 同一个 sid 在 tmux 里 `--resume` 起来 (钉一次 tmux;
+   *  之后这块 pane 空闲回收、下次唤醒重生时重新判驱动)。正忙时除非 force 否则拒绝 (force = 先中断这一轮)。
+   *  已经在 tmux 上的回 ok 与现有 pane。 */
+  takeover: (target: string, opts?: { force?: boolean }) => Promise<{ ok: boolean; pane?: string; reason?: string }>;
   /** 会话最后一次真活跃的时刻: transcript 最后一条带 timestamp 的记录, 没有 (刚起) 才回落
    *  文件 mtime; 0 = 没有会话 / 读不到。不要直接用 mtime —— 闲置会话的 jsonl 会被外部碰新
    *  (见 peers.ts `lastRecordMs`)。 */

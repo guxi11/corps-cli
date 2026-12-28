@@ -90,6 +90,7 @@ corps <subcommand>
   rooms archive [--run] [--limit N] [--idle-days D] [id…]
                        cold-room archive: dry-run by default (lists what would move); --run really archives
   rooms restore <id…>  restore archived rooms now (any by-id access restores them anyway)
+  takeover <name> [--force]   无头成员交给人看: 停无头进程, 同一会话在 tmux 里 --resume (正忙时 --force 先中断)
   rooms gc [--run] [--min-idle-min N] [--human-wait-min N] [--max N] [--include-busy] [--room id…]
                        stale-duty 批量收账: 缺省 dry-run 只列候选; --run 才经 daemon 的写入口落 canceled
                        (silent, 不唤醒处理人)。判据见 shared/room-stale.ts: 空闲 ≥ 阈值、血缘无未关子件、
@@ -341,6 +342,13 @@ case "$cmd" in
     http_post /message "$body"
     ;;
   pending) http_get /pending | jq . 2>/dev/null || http_get /pending ;;
+  takeover)
+    # 无头成员 (wrc.headless) 交给人看: 停无头进程, 同 sid 在 tmux 里 --resume。口令现读 <home>/daemon-token。
+    name="${1:-}"; [[ -n "$name" ]] || { echo "usage: corps takeover <name> [--force]"; exit 1; }
+    force=false; [[ "${2:-}" == "--force" ]] && force=true
+    tok="$(cat "$CORPS_DIR/daemon-token" 2>/dev/null || true)"
+    body=$(jq -nc --arg n "$name" --argjson f "$force" '{name:$n,force:$f}')
+    curl -sS --noproxy '*' --unix-socket "$SOCK" --max-time 120 -X POST -H "x-corps-token: $tok" -H 'content-type: application/json' -d "$body" "http://corps/mirror/takeover" | (jq . 2>/dev/null || cat) ;;
   rooms)
     # 归档管理走控制 socket 的口令路由 (POST /rooms/*), 口令现读 <home>/daemon-token。
     tok="$(cat "$CORPS_DIR/daemon-token" 2>/dev/null || true)"
