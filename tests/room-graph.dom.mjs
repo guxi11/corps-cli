@@ -605,6 +605,8 @@ try {
   await page.goBack();
   await page.waitForFunction(() => (document.querySelector("#rb-who .nm") || {}).textContent?.trim() === "alice", null, { timeout: 5000 });
   assert.equal(q().get("role"), TA, "返回: 视角回到 alice"); assert.equal(q().get("room"), G, "返回: room 选中仍是 G");
+  // 名片先换、消息流随后才按新视角重画: 等它重画完再断言 (直接读会偶发读到 bob 视角下的靠右行)。
+  await page.waitForFunction(() => [...document.querySelectorAll("#thread-in .rv-msg.me")].map((m) => m.getAttribute("data-id")).join() === "aa000001.2,aa000001.3", null, { timeout: 5000 });
   assert.deepEqual(await meAuthors(), ["aa000001.2", "aa000001.3"]);
   await goListView();
 
