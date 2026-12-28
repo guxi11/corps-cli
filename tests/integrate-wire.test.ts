@@ -145,7 +145,7 @@ import { ackClaim } from "../src/daemon/claim.js";
   assert.equal(new Set(fr.map((f) => (f as any).headers.req_id)).size, 3);
 }
 
-// 4. 提及事实随帧: 私聊 = single; mention 事实在 body; inbound 直接信它 (@bot 不靠文本、私聊不当群、@别人而没 @bot 才丢)
+// 4. 提及事实随帧: 私聊 = single; mention 事实在 body; inbound 直接信它 (@bot 不靠文本、私聊不当群、@别人而没 @bot 飞书走软规则: 放行并记 atOthers)
 {
   const dm = framesOfLine(line({ transport: "feishu", isDm: true, addr: { kind: "direct", chat: "ou_1" }, sender: { id: "feishu:ou_1" }, mentionsBot: true, mentionsOthers: [] }), "feishu:user:ou_1")[0] as any;
   assert.equal(dm.body.chattype, "single", "私聊不当群");
@@ -157,12 +157,18 @@ import { ackClaim } from "../src/daemon/claim.js";
   port.message(fl({ text: "请让 Alice 看下", mentionsBot: true, mentionsOthers: ["Alice"] }));
   port.message(fl({ text: "@本机无关 的 token 例如 @foo", mentionsBot: false, mentionsOthers: [] }));
   await settle();
-  const got = dispatched.slice(before) as unknown as Array<{ text: string; mentionBot?: boolean }>;
-  assert.equal(got.length, 3, "只丢「@ 了别人而没 @ bot」那一句");
+  const got = dispatched.slice(before) as unknown as Array<{ text: string; mentionBot?: boolean; atOthers?: string[] }>;
+  // 飞书是软规则 (13e29c4 取代 1563c41 的硬丢弃): 「@ 了别人而没 @ bot」那一句照常 dispatch, 行上记 atOthers (唤醒尾巴据此提示), 不再整条丢弃。
+  assert.equal(got.length, 4, "四句都 dispatch, 没有被丢的 (飞书软规则)");
   assert.equal(got[0]!.mentionBot, true, "适配器说 @ 了 bot → mention:bot (正文里没有 @token)");
-  assert.equal(got[1]!.mentionBot, true, "@bot 又 @ 别人: 放行");
-  assert.equal(got[2]!.mentionBot, undefined, "没 @ 的话不记 mention, 也不把 @foo 当 bot 名剥掉");
-  assert.ok(got[2]!.text.includes("@foo"));
+  assert.equal(got[0]!.atOthers, undefined, "@ 了 bot 的不记 atOthers");
+  assert.equal(got[1]!.mentionBot, undefined, "@ 了别人没 @ bot: 放行但不记 mention:bot");
+  assert.deepEqual(got[1]!.atOthers, ["Alice"], "@ 了别人而没 @ bot: 行上记被 @ 的人 (唤醒尾巴提示「不是对你说的」)");
+  assert.equal(got[2]!.mentionBot, true, "@bot 又 @ 别人: 放行");
+  assert.equal(got[2]!.atOthers, undefined, "@ 了 bot 就不是「说给别人的」, 不记 atOthers");
+  assert.equal(got[3]!.mentionBot, undefined, "没 @ 的话不记 mention, 也不把 @foo 当 bot 名剥掉");
+  assert.equal(got[3]!.atOthers, undefined, "没 @ 任何人不记 atOthers");
+  assert.ok(got[3]!.text.includes("@foo"));
 }
 
 // 5. 分段启动 + 带超时的停: 企微先起, 其余晚起; 卡住的 stop 不拖住关机
