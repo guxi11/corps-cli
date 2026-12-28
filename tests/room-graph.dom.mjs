@@ -1387,6 +1387,7 @@ try {
     // ① 事项段在成员段之上; 等登录人的排最前, 其后 逾期 → 进行中; 词来自状态表。
     const secs = await pg.evaluate(() => [...document.querySelectorAll("#gside .cx-sec")].map((x) => (x.querySelector(".cx-sh") || {}).textContent.replace(/\s+/g, " ").trim()));
     assert.deepEqual(secs.slice(0, 2), ["事项 3", "成员 3"], "事项段在成员段之上: " + JSON.stringify(secs));
+    assert.equal(await pg.evaluate(() => document.querySelectorAll("#gside section").length), 0, "右栏不用 <section>: 页面共用样式给 section 白底 + 边框 (detail-render), 会把每段框成一张卡");
     const order = await pg.evaluate(() => [...document.querySelectorAll("#cx-duties .du-list:not(.closed) .du-card")].map((c) => [c.getAttribute("data-du-card"), c.querySelector(".du-pill").getAttribute("data-du"), c.querySelector(".du-w").textContent]));
     assert.deepEqual(order, [["aa000001.7", "wait", "等你"], ["aa000001.8", "late", "逾期"], ["aa000001.3", "doing", "进行中"]], "排序: 等你 → 逾期 → 进行中: " + JSON.stringify(order));
     // ② 点卡 = 消息流滚到那条 ask 并高亮; 已交代折成一行, 展开后卡带「交代」跳到关账行。
@@ -1439,6 +1440,7 @@ try {
       dupJob: !!document.querySelector("#gside .job, #gside .cx-job, #gside .facts"), states: [...document.querySelectorAll("#gside .du-card .du-pill")].map((p) => p.getAttribute("data-du") + ":" + p.querySelector(".du-w").textContent),
     }));
     assert.deepEqual(mem.secs, ["它欠的 1", "它派出未收回的 1"], "成员模式两组: " + JSON.stringify(mem));
+    assert.equal(await mp.evaluate(() => document.querySelectorAll("#gside section").length), 0, "成员模式同样不用 <section>");
     assert.deepEqual(mem.rooms, ["alice 与 bob", "群G"], "跨 room, 每张卡带所在 room 名");
     assert.match(mem.doing, /正在.*Bash.*npm test/, "「正在」与线程底部同一判据 (D.doing): " + mem.doing);
     assert.equal(mem.dupJob, false, "右栏不重复名片内容 (职责 / facts)");

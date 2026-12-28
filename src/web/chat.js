@@ -1740,9 +1740,9 @@
     var fold = ds.closed.length
       ? '<button type="button" class="du-fold' + (folded ? '' : ' on') + '" data-du-fold="1" aria-expanded="' + (folded ? 'false' : 'true') + '" title="最近关掉的账 (已加载的消息里): 点开看, 点卡定位到派活行, 点「交代」到关账行">' +
         esc(DU.ok.word) + ' ' + (ds.closed.length - offN) + (offN ? ' · ' + esc(DU.off.word) + ' ' + offN : '') + '<i class="gs-ch"></i></button>' : '';
-    return '<section class="cx-sec cx-duties" id="cx-duties"><h3 class="cx-sh" title="本 room 里还开着的 duty: chat_ask / 派活 / 人话开出、处理人还没 chat_reply done · passed · canceled">事项 <b>' + ds.open.length + '</b></h3>' +
+    return '<div class="cx-sec cx-duties" id="cx-duties"><h3 class="cx-sh" title="本 room 里还开着的 duty: chat_ask / 派活 / 人话开出、处理人还没 chat_reply done · passed · canceled">事项 <b>' + ds.open.length + '</b></h3>' +
       (ds.open.length ? '<div class="du-list">' + dutyCardsHTML(ds.open) + '</div>' : '<p class="cx-empty">没有未决事项</p>') + fold +
-      (ds.closed.length && !folded ? '<div class="du-list closed">' + dutyCardsHTML(ds.closed.slice(0, 12)) + '</div>' : '') + '</section>';
+      (ds.closed.length && !folded ? '<div class="du-list closed">' + dutyCardsHTML(ds.closed.slice(0, 12)) + '</div>' : '') + '</div>';
   };
   // 点卡 / 「交代」: 消息流滚到那一行并高亮 (jumpRow 同一条路径); 窄屏先收起 sheet。
   // 右栏在 .main 之外: 从这里发起的跳转要显式标成「从 detail 区发起」(S.fromMain), 才会压返回栈、顶栏才有「返回」。
@@ -1823,9 +1823,9 @@
     var title = '<span class="gs-hl"' + (D.createdAt ? ' title="' + esc('建于 ' + fmtDay(D.createdAt)) + '"' : '') + '>房间</span>';
     // 自上而下: 事项 (要人动手的在最前) → 成员 → 公告 / 绑定 (低频, 在底部)。
     var html = dutySectionHTML() +
-      '<section class="cx-sec cx-members"><h3 class="cx-sh">成员 <b>' + D.members.length + '</b></h3><div class="gs-list">' + rows + '</div>' +
-      (orphan > 0 ? '<div class="gs-meta"><span>另有 ' + orphan + ' 条在已离开的成员名下</span></div>' : '') + '</section>' +
-      ((noticeEl || srcEl) ? '<section class="cx-sec cx-foot">' + noticeEl + srcEl + '</section>' : '');
+      '<div class="cx-sec cx-members"><h3 class="cx-sh">成员 <b>' + D.members.length + '</b></h3><div class="gs-list">' + rows + '</div>' +
+      (orphan > 0 ? '<div class="gs-meta"><span>另有 ' + orphan + ' 条在已离开的成员名下</span></div>' : '') + '</div>' +
+      ((noticeEl || srcEl) ? '<div class="cx-sec cx-foot">' + noticeEl + srcEl + '</div>' : '');
     if (putBody('room', html)) {
       gside.querySelectorAll('[data-node]').forEach(function (el) { el.onclick = function () { setGsSheet(false); goRole(el.getAttribute('data-node')); }; });
       gside.querySelectorAll('[data-due]').forEach(function (el) {
@@ -1889,9 +1889,9 @@
       (d.since ? ' · 已 ' + esc(bdDur(srvNow() - d.since)) : '') + (d.dg ? ' · ' + esc(d.dg) : '') + '</span></div>' : '<p class="cx-empty">现在没在做事</p>';
   };
   var debtGroup = function (title, tip, items, total, mk, empty) {
-    return '<section class="cx-sec"><h3 class="cx-sh" title="' + esc(tip) + '">' + title + ' <b>' + total + '</b></h3>' +
+    return '<div class="cx-sec"><h3 class="cx-sh" title="' + esc(tip) + '">' + title + ' <b>' + total + '</b></h3>' +
       (items.length ? '<div class="du-list">' + dutyCardsHTML(items.map(mk), { room: true }) + '</div>' : '<p class="cx-empty">' + empty + '</p>') +
-      (total > items.length ? '<p class="cx-more">另 ' + (total - items.length) + ' 条 · 在看板里看全部</p>' : '') + '</section>';
+      (total > items.length ? '<p class="cx-more">另 ' + (total - items.length) + ' 条 · 在看板里看全部</p>' : '') + '</div>';
   };
   var drawMemberPanel = function () {
     var w = D.wizard, me = safeName(w.name || w.id), ds = D.debts || { owes: [], owesTotal: 0, owed: [], owedTotal: 0 };
