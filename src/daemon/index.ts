@@ -1554,8 +1554,14 @@ const main = async (): Promise<void> => {
         return [{ identity, name: wizardStore()?.classes?.get(identity)?.name ?? w.name }];
       });
     /** 损坏的 room 文件 (RoomBroken) 不挡 boot, 也不参与任何判定 —— 只记一行。 */
+    // 同一个坏账本每次判定都会被读到 (唤醒泵 / 看门狗 / 催办各一遍), 同一错误只记一次, 否则日志里一天几千行同一条。
+    const brokenWarned = new Map<string, string>();
     const roomState = (id: string): RoomState | undefined => {
-      try { return roomStore.get(id); } catch (e) { log.warn({ mod: "room", room: id, err: errText(e) }, "room: 账本损坏, 跳过"); return undefined; }
+      try { return roomStore.get(id); } catch (e) {
+        const err = errText(e);
+        if (brokenWarned.get(id) !== err) { brokenWarned.set(id, err); log.warn({ mod: "room", room: id, err }, "room: 账本损坏, 跳过 (同一错误只记一次)"); }
+        return undefined;
+      }
     };
     /** 这个 wizard 此刻跨 room 手上未关的 duty (host 槽位读时求值)。 */
     const heldDuties = (who: Who): Duty[] =>

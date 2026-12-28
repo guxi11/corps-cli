@@ -24,6 +24,7 @@ import type { SessionTable } from "./table.js";
 import type { CardPort } from "../card-port.js";
 import type { PickerPress } from "../../shared/native-modal.js";
 import { hookReviewCard, hookReviewProgressCard } from "./hook-review-cards.js";
+import { memoAfter, parseActivity, pickerDue, type GateMemo } from "./picker-gate.js";
 
 export interface NativePromptsDeps extends MirrorDeps {
   transportOf: (room: string) => Transport | undefined;
@@ -342,7 +343,10 @@ export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps
   //   - 其它 → 把框转成标准审批卡发到本 chat (runMirrorPickerFlow), 点击后代按
   //     对应选项; 本地先按掉则 moot 作废卡。代按/发卡都发 chat 回执留痕。
   // CORPS_PICKER_SENTINEL=0 整体关闭。
-  const pickerOne = async (a: AttachState, pane: string, sid: string, gen: number, signal: AbortSignal): Promise<void> => {
+  // 抓屏门 (picker-gate.ts): pane → 上次抓屏时的 tmux 活动时间; 上回抓到确认框的 pane 每拍都抓。
+  const gateMemo = new Map<string, GateMemo>();
+  const modalSeen = new Set<string>();
+  const pickerOne = async (a: AttachState, pane: string, sid: string, gen: number, signal: AbortSignal, stamp?: { act: number | undefined; now: number }): Promise<void> => {
     // `corps use cli` 同一票否决: 本地原生框是给人的, daemon 代按就等于审批没回退。
     const guard = () => maintenanceValid(a, pane, sid, gen, signal)
       && (reviewsHooks(a) || (cfg.approval.enabled && readHookMode(cfg.daemon.stateDir) === "wecom"))
@@ -361,6 +365,10 @@ export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps
       // 每 5s 对每个 pane 各来一遍: 以前先 tmuxPaneAlive 再 capture-pane = 两次 fork daemon (每次约 26ms 同步堵循环),
       // 现在只 capture 一次 —— 抓得到屏就已经证明 pane 活着; 抓不到才补问一次「是真没了还是 tmux 卡住」(后者不能去作废在途的卡)。
       const v = await detectModalPicker(pane);
+      // 记账只在真抓到屏之后: 被抢占 / 抓不到的这拍不能让下一拍误以为「看过了」。
+      const memo = v.captured && stamp ? memoAfter(stamp.act, stamp.now) : undefined;
+      if (memo) gateMemo.set(pane, memo); else gateMemo.delete(pane);
+      if (v.captured && v.modal) modalSeen.add(pane); else modalSeen.delete(pane);
       if (!v.captured && (!(await tmuxPaneAlive(pane)) || !valid())) return;
       if (!valid()) return;
       if (!v.modal) {
@@ -483,21 +491,33 @@ export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps
       });
     }, { guard });
   };
-  const pickerTick = (): void => {
-    if (envOf("CORPS_PICKER_SENTINEL") === "0") return;
-    for (const a of byTarget.values()) {
-      if (!a.tmuxPane || (!reviewsHooks(a) && (!cfg.approval.enabled || readHookMode(cfg.daemon.stateDir) === "cli"))) continue;
-      const pane = a.tmuxPane, sid = a.sessionId, gen = a.injectGen ?? 0;
-      void maintenance.schedule(`picker:${a.target}`, pane, (signal) => pickerOne(a, pane, sid, gen, signal))
-        ?.catch((e: unknown) => {
-          if (maintenanceValid(a, pane, sid, gen, maintenance.signal)) a.pickerSentinelFp = undefined;
-          // 真实输入抢占维护任务是预期行为 (pane-input canceled), 不是故障。
-          const preempted = e instanceof PaneInputError && e.code === "canceled";
-          (preempted ? log.debug : log.warn).call(log, { target: a.target, err: (e as Error).message }, "picker sentinel tick failed");
-        });
-    }
+  let pickerTicking = false;
+  const pickerTick = async (): Promise<void> => {
+    if (envOf("CORPS_PICKER_SENTINEL") === "0" || pickerTicking) return;
+    pickerTicking = true;
+    try {
+      const live = [...byTarget.values()].filter((a) => a.tmuxPane && (reviewsHooks(a) || (cfg.approval.enabled && readHookMode(cfg.daemon.stateDir) !== "cli")));
+      // 一次 list-panes 取全场活动时间 (替代逐 pane 一次 capture-pane fork); 取不到 = 不门控, 退回每拍全抓。
+      const snap = live.length ? await runTmux(["list-panes", "-a", "-F", "#{pane_id}\t#{window_activity}"]) : undefined;
+      const acts = snap?.ok ? parseActivity(snap.stdout) : undefined;
+      if (acts) for (const k of [...gateMemo.keys(), ...modalSeen]) if (!acts.has(k)) { gateMemo.delete(k); modalSeen.delete(k); }
+      const now = Date.now();
+      for (const a of live) {
+        const pane = a.tmuxPane!, sid = a.sessionId, gen = a.injectGen ?? 0;
+        const act = acts?.get(pane);
+        // codex hook 审查走自己的读屏, 不进门; 其余 pane 静止且上回不是确认框就跳过这拍。
+        if (!reviewsHooks(a) && !pickerDue({ memo: gateMemo.get(pane), act, now, modal: modalSeen.has(pane) })) continue;
+        void maintenance.schedule(`picker:${a.target}`, pane, (signal) => pickerOne(a, pane, sid, gen, signal, { act, now }))
+          ?.catch((e: unknown) => {
+            if (maintenanceValid(a, pane, sid, gen, maintenance.signal)) a.pickerSentinelFp = undefined;
+            // 真实输入抢占维护任务是预期行为 (pane-input canceled), 不是故障。
+            const preempted = e instanceof PaneInputError && e.code === "canceled";
+            (preempted ? log.debug : log.warn).call(log, { target: a.target, err: (e as Error).message }, "picker sentinel tick failed");
+          });
+      }
+    } finally { pickerTicking = false; }
   };
-  const pickerTimer = setInterval(() => void pickerTick(), 5_000);
+  const pickerTimer = setInterval(() => void pickerTick().catch((e: unknown) => log.warn({ err: errText(e) }, "picker sentinel tick crashed")), 5_000);
 
   // 审批卡点击后的代按回调。点击与本地按键之间隔着人的反应时间, 必须重读屏并
   // 校验仍是**同一个调用**的确认框 —— 期间本地按掉旧框又弹了新框的话, 盲按就是

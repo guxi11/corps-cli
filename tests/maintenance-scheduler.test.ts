@@ -5,6 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import { createKeyedScheduler } from "../src/shared/keyed-scheduler.js";
 import { agentCliNamed } from "../src/daemon/session/cli/index.js";
+import { memoAfter, parseActivity, pickerDue } from "../src/daemon/session/picker-gate.js";
 
 // Execute the production maintenance closures with controlled pane probes. This
 // keeps tmux/WeCom out of the test while exercising the actual tick wiring.
@@ -41,6 +42,8 @@ const ctx = vm.createContext({
   },
   // 哨兵每 tick 只 capture 一次 (抓到屏 = pane 活着, 不再先问 tmuxPaneAlive): 慢 / 失败 / 并发的探测现在都落在 detectModalPicker 上。
   tmuxPaneAlive: async () => true,
+  // 取不到活动时间 = 不门控 (退回每拍全抓), 下面的并发 / 抢占断言照旧; 门控本身在文件末尾单测。
+  runTmux: async () => ({ ok: false, stdout: "" }), memoAfter, parseActivity, pickerDue,
   detectModalPicker: async (pane: string) => {
     calls.set(pane, (calls.get(pane) ?? 0) + 1);
     active.set(pane, (active.get(pane) ?? 0) + 1);
@@ -106,5 +109,40 @@ for (const cancelAt of ["read", "settle", "arrow"] as const) {
   await pressContext.press("%pane", verdict, 1, () => live);
   assert.deepEqual(keys, cancelAt === "read" ? [] : cancelAt === "settle" ? ["1"] : ["1", "Up"]);
   assert.equal(keys.includes("Enter"), false, "no confirmation after the transaction loses liveness");
+}
+
+// 抓屏门 (picker-gate.ts) 接在真实的 pickerTick 上: 静止 pane 只在首拍与兜底期抓, 忙的 / 上回是确认框的每拍抓。
+{
+  let clock = 1_800_000_000_000;
+  const nowSec = () => Math.floor(clock / 1000);
+  const acts: Record<string, number> = { "%1": nowSec() - 3600, "%2": nowSec(), "%3": nowSec() - 3600 };
+  const caps = new Map<string, number>();
+  let listOk = true;
+  const gatePanes = new Map(["q", "b", "m"].map((t, i) => [t, { target: t, tmuxPane: `%${i + 1}`, sessionId: t, jsonlPath: `${t}.jsonl`, injectGen: 0 }]));
+  const gctx = vm.createContext({
+    createKeyedScheduler, client: { on() {} }, byTarget: gatePanes, cfg: { wrc: { mirror: {} }, approval: { enabled: true }, daemon: { stateDir: "/unused" } }, readHookMode: () => "wecom",
+    PaneInputError, agentCliNamed, process: { env: {} }, envOf: () => undefined, Date: { now: () => clock }, setInterval: () => 0,
+    normAssistant: (text: string) => text, statSync: () => ({ mtimeMs: 0 }), cliOf: () => "codebuddy",
+    log: { warn() {}, info() {}, debug() {} }, mootMirrorPicker() {}, looksLikePicker: () => false, makeClickGuard: () => async () => true,
+    hasMirrorPicker: () => true,
+    withPaneInput: async (_pane: string, action: (live: () => boolean) => Promise<void>, opts: { guard: () => boolean }) => { if (opts.guard()) await action(opts.guard); },
+    tmuxPaneAlive: async () => true, memoAfter, parseActivity, pickerDue,
+    runTmux: async () => (listOk ? { ok: true, stdout: Object.entries(acts).map(([p, a]) => `${p}\t${a}`).join("\n") } : { ok: false, stdout: "" }),
+    detectModalPicker: async (pane: string) => { caps.set(pane, (caps.get(pane) ?? 0) + 1); return { modal: pane === "%3", screen: "x", captured: true }; },
+  });
+  vm.runInContext(code, gctx);
+  const g = gctx.harness as { pickerTick: () => Promise<void>; stop: () => void };
+  const tick = async (advanceMs = 5000) => { clock += advanceMs; acts["%2"] = nowSec(); await g.pickerTick(); await flush(); await flush(); };
+  await tick(); await tick(); await tick();
+  assert.equal(caps.get("%1"), 1, "静止 pane: 首拍抓一次, 之后跳过");
+  assert.equal(caps.get("%2"), 3, "有输出的 pane 每拍都抓");
+  assert.equal(caps.get("%3"), 3, "上回抓到确认框的 pane 每拍都抓 (发卡重试 / 本地按掉作废卡)");
+  acts["%1"] = nowSec() + 1; await tick();
+  assert.equal(caps.get("%1"), 2, "静止 pane 一有输出 (活动时间变了) 下一拍就抓");
+  await tick(30_000);
+  assert.equal(caps.get("%1"), 3, "兜底刷新期到了, 静止 pane 也抓一次");
+  listOk = false; const before = caps.get("%1")!; await tick();
+  assert.equal(caps.get("%1"), before + 1, "list-panes 失败: 不门控, 退回每拍全抓");
+  g.stop();
 }
 console.log("maintenance scheduler: independent probes, shared pane serialization, dedup, errors and stop passed");

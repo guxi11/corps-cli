@@ -268,6 +268,30 @@ const harness = (w: World, over: { perScan?: number; idleMs?: number; recordThro
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
+// ── 主线程卡顿回归: owners 惰性 + 子表只建一次 ──────────────
+{
+  let called = 0;
+  const lazy = (): number => { called++; return 1; };
+  assert.equal(skipReason(pane({ managed: false }), ctx({ owners: lazy as unknown as number })), "unmanaged");
+  assert.equal(called, 0, "更便宜的判据已排除时不算 owners (最贵的一条)");
+  assert.equal(skipReason(pane(), { ...ctx(), owners: lazy }), "bound");
+  assert.equal(called, 1, "走到最后一条才算, 且只算一次");
+  // 本机形状: 43 块 pane × 1067 条绑定 × 230 个进程。旧实现每拍 ~1.7s 同步堵主线程, 现在应在毫秒级。
+  const big = new Map<number, ProcRow>(Array.from({ length: 230 }, (_, i) => [1001 + i, { ppid: i < 43 ? 1 : 1044 + (i % 40), cmd: "x" }] as const));
+  const many: BindingRef[] = Array.from({ length: 1067 }, (_, i) => ({ target: `t${i}`, pane: `%9${i}`, pid: String(5000 + i), cliPid: 7000 + i }));
+  const panes = Array.from({ length: 43 }, (_, i) => pane({ id: `%${i}`, pid: 1001 + i, window: `w${i}` }));
+  const reaper = createZombiePaneReaper({
+    now: () => NOW, mainSessions: () => ["corps"], idleMs: () => IDLE, perScan: () => 0,
+    listPanes: async () => ({ ok: true, panes }), probe: async () => undefined, procs: async () => big,
+    bindings: () => many, record: () => {}, killPane: async () => ({ ok: true }),
+  });
+  const t0 = performance.now();
+  const st = await reaper.scan();
+  const ms = performance.now() - t0;
+  assert.equal(st.candidates, 43, "无人认领的 43 块空壳都是候选");
+  assert.ok(ms < 150, `一拍扫描应是毫秒级, 实测 ${ms.toFixed(0)}ms`);
+}
+
 // ── procStartedAtMs: Linux 上读自己 ≈ 进程启动时刻 ─────────
 if (process.platform === "linux") {
   const t = procStartedAtMs(process.pid);

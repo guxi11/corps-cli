@@ -6,8 +6,8 @@
 import type { BoardCard, DutyBoard } from "./duty-board.js";
 import type { DutyTree, TreeNode } from "./duty-tree.js";
 import { dutyMarksOf, toRoomMsg, type CloseMark, type DutyMark, type RoomMsg } from "./room-view.js";
-import { holderOf, rowText, sameWho, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
-import { dutyTitle } from "./duty-title.js";
+import { holderOf, sameWho, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
+import { titleOfRow } from "./row-derived.js";
 import type { LiveLine } from "./turn-digest.js";
 
 export interface TurnReader {
@@ -80,7 +80,7 @@ export const debtsOf = (states: readonly RoomState[], uid: string, n: RenderName
     const asked = x.s.byId.get(x.d.msg);
     return {
       msg: x.d.msg, room: x.s.id, roomLabel: n.roomLabel(x.s.id), kind: x.d.kind, at: x.d.at,
-      title: (asked ? dutyTitle(rowText(asked)) : "") || "(无正文)", other: other ? n.nameOf(other) : "",
+      title: (asked ? titleOfRow(asked) : "") || "(无正文)", other: other ? n.nameOf(other) : "",
     };
   };
   const byAge = (a: DebtItem, b: DebtItem): number => a.at - b.at;

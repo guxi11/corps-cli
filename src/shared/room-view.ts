@@ -20,7 +20,7 @@ import { kindOfId, transportOfRoomId, type RoomKindV2 } from "./room-kind.js";
 import { stripSigil } from "./session-label.js";
 import { channelBaseOf } from "./topic-room.js";
 import { clipLine, pad2, stripMdMarks } from "./std.js";
-import { closeBrief, dutyTitle } from "./duty-title.js";
+import { briefOfRow, headOfRow, lineOfRow, titleOfRow } from "./row-derived.js";
 
 // ── 快照 ───────────────────────────────────────────────────────────────
 
@@ -109,8 +109,8 @@ export const roomKindOf = (s: RoomState): RoomKind => s.kind ?? KIND_BY_PREFIX(s
 /** 第一条人话 (author 是人、有正文) 的缩略: 去 corps 尾巴 / markdown, 折空白, 超长截断加 …。 */
 export const FIRST_ASK_CHARS = 20;
 export const firstAskOf = (s: RoomState): string => {
-  const row = s.msgs.find((m) => m.author.kind === "human" && stripMdMarks(rowText(m)));
-  const t = row ? stripMdMarks(rowText(row)) : "";
+  const row = s.msgs.find((m) => m.author.kind === "human" && headOfRow(m));
+  const t = row ? headOfRow(row) : "";
   const cs = Array.from(t);
   return cs.length > FIRST_ASK_CHARS ? cs.slice(0, FIRST_ASK_CHARS).join("") + "…" : t;
 };
@@ -121,9 +121,9 @@ export const buildRoomFact = (s: RoomState, n: RenderNames, channelOf?: ChannelO
   const chRef = channelOf?.(s.id);
   const kind: RoomKind = chRef ? (chRef.post ? "topic-post" : "channel") : roomKindOf(s);
   const lastRow = s.msgs[s.msgs.length - 1];
-  const preview = lastRow && stripMdMarks(lastRow.files?.length && !rowText(lastRow).trim()
-    ? "📎 " + lastRow.files.map((f) => f.name).join(", ")
-    : rowText(lastRow)).slice(0, 80);
+  const preview = lastRow && (lastRow.files?.length && !rowText(lastRow).trim()
+    ? stripMdMarks("📎 " + lastRow.files.map((f) => f.name).join(", ")).slice(0, 80)
+    : headOfRow(lastRow).slice(0, 80));
   return {
     id: s.id,
     kind,
@@ -131,7 +131,7 @@ export const buildRoomFact = (s: RoomState, n: RenderNames, channelOf?: ChannelO
     ...(s.alias ? { alias: s.alias } : {}),
     ...(chRef ? {
       ...(chRef.post ? { rootPost: chRef.post } : {}),
-      ...(chRef.post && firstAskOf(s) ? { firstAsk: firstAskOf(s) } : {}),
+      ...((first) => (chRef.post && first ? { firstAsk: first } : {}))(chRef.post ? firstAskOf(s) : ""),
       channel: { id: chRef.channel, name: n.roomLabel(channelBaseOf(chRef.channel)), ...(chRef.host ? { host: chRef.host } : {}) },
     } : {}),
     notice: s.notice ?? "",
@@ -465,8 +465,8 @@ export const dutyMarksOf = (s: RoomState, n: RenderNames): { asks: Map<string, D
     if (d.closed && closer) {
       const asked = s.byId.get(d.msg);
       push(closes, closer.id, {
-        ask: d.msg, title: asked ? dutyTitle(rowText(asked)) : "", askerName: n.nameOf(d.asker), holderName, at: d.at, closedAt: d.closed.at, status: d.closed.status,
-        commits: closeBrief(rowText(closer)).commits,
+        ask: d.msg, title: asked ? titleOfRow(asked) : "", askerName: n.nameOf(d.asker), holderName, at: d.at, closedAt: d.closed.at, status: d.closed.status,
+        commits: briefOfRow(closer).commits,
       });
     }
   }
@@ -476,7 +476,7 @@ export const dutyMarksOf = (s: RoomState, n: RenderNames): { asks: Map<string, D
 /** 开这条 duty 的那一行的一行摘要 (成员栏 / 看板卡片的「题」)。 */
 export const dutySummary = (s: RoomState, d: Duty): string => {
   const row = s.byId.get(d.msg);
-  const text = row ? stripMdMarks(rowText(row)) : "";
+  const text = row ? lineOfRow(row) : "";
   return clipLine(text || (d.kind === "join-req" ? "申请入群" : row?.files?.length ? "📎 " + row.files.map((f) => f.name).join(", ") : ""), 60);
 };
 
