@@ -69,6 +69,18 @@
   // 带账号前缀的 id 也用在 chatPolicy 的键上, 例如 "feishu@sales:chat:oc_xxx": { "steward": "<领主类名>" }
   // (同一个群在默认账号下是另一个键 "feishu:chat:oc_xxx")。
 
+  // chat 页面 (web 接入点) 的写入口: 在 IM 单聊里发 `/chat` 取登录码, 页面输入后以自己的 IM 身份在 room 里说话 / 与任一成员单聊。
+  // 权限永远是签发人在原 IM 实例里的 allowFrom, 这里没有自己的名单。以下是缺省值 (整节可省); 改了热生效。
+  //   "transports": {
+  //     "web": {
+  //       "enabled": true,          // false = 登录 / 发话 / 开对话一律拒绝 (只读照旧)
+  //       "sessionDays": 7,         // 登录会话有效天数
+  //       "allowPlainHttp": false,  // 默认只在本机 / tailscale / https 反代后受理写入; 局域网明文 HTTP 要显式放开 (码与会话可被嗅探)
+  //       "linkCode": true,         // /chat 回执是否附带「带码 chatlink」
+  //       "perMinute": 20           // 每个会话每分钟最多发几条
+  //     }
+  //   },
+
   // ── Daemon (resident process) ─────────────────────────────────────
   "daemon": {
     // 控制面 = unix socket (hook / MCP / CLI 都走它; 空 = <stateDir>/run/daemon.sock, 路径 ≤103 字节)。

@@ -65,6 +65,7 @@ import { createWecomTransport, type TopicRoomFacts } from "./transport/wecom/ind
 import { createWeixinTransport } from "./transport/weixin/transport.js";
 import { createFeishuTransport } from "./transport/feishu/index.js";
 import { createSlackTransport } from "./transport/slack/index.js";
+import { createWebTransport } from "./transport/web/index.js";
 import { cardPortOfRegistry } from "./card-port.js";
 import { openSilentPlaceholder, type CardAction, type InboundSink, type ReplyHandle } from "../shared/transport.js";
 import { resolveInboundRoom } from "./inbound-room.js";
@@ -424,6 +425,8 @@ const main = async (): Promise<void> => {
   // 飞书 / Slack: 凭据节在 cfg.transports.* —— 没配就不注册 (of(room) 对它们的 id 前缀自然落空)。
   if (cfg.transports.feishu) registry.register(createFeishuTransport({ cfg: cfg.transports.feishu, log: log.child({ mod: "feishu" }), inboxDir }));
   if (cfg.transports.slack) registry.register(createSlackTransport({ cfg: cfg.transports.slack, log: log.child({ mod: "slack" }), inboxDir }));
+  // web: 无条件注册 (总开关关了也在) —— `web:` room 永远不会兜底到默认企微; 它没有入站流, 写入走 daemon/web-chat.ts 的路由。
+  registry.register(createWebTransport());
   // 命名企微 bot (kind:"wecom"): 各自一条长连接 + 一个适配器实例; 起不来 (认证失败 / botId 重复) 只摘该实例, 不 fatalExit。
   const namedWecomPlan = planNamedWecom(cfg);
   for (const [account, why] of namedWecomPlan.rejected) log.error({ account, reason: why }, "wecom account rejected — 不启动该实例");
