@@ -82,6 +82,24 @@ export const HEADLESS_IO_ARGS = ["-p", "--input-format", "stream-json", "--outpu
 export const userLine = (text: string, uuid: string): string =>
   JSON.stringify({ type: "user", uuid, message: { role: "user", content: [{ type: "text", text }] }, parent_tool_use_id: null }) + "\n";
 
+/** 启动探测: SDK 宿主的 `initialize` 控制请求。CLI 应答版本 / 账号 / 权限模式 (实测 ~0.9s, 早于首条回显)。
+ *  实测 claude 2.1.347 的 capabilities 里没有任何 interrupt 相关项 —— 中断是基础协议的一部分, 能应答 initialize 就够了。 */
+export const initializeLine = (requestId: string): string =>
+  JSON.stringify({ type: "control_request", request_id: requestId, request: { subtype: "initialize" } }) + "\n";
+
+export interface InitFacts { version: string; permissionMode: string; apiProvider: string; subscription: string }
+/** initialize 的应答 → 我们关心的几项; 认不出的字段一律给 ""。 */
+export const initFactsOf = (payload: unknown): InitFacts => {
+  const r = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
+  const acct = (r.account && typeof r.account === "object" ? r.account : {}) as Record<string, unknown>;
+  return { version: str(r.claude_code_version), permissionMode: str(r.current_permission_mode), apiProvider: str(acct.apiProvider), subscription: str(acct.subscriptionType) };
+};
+/** 订阅计费的自检: 账号不是 firstParty 订阅 (没有 subscriptionType / 走了 bedrock 之类) 就该说一声。不拦: 判错的代价是整个成员起不来。 */
+export const billingWarning = (billing: HeadlessKnobs["billing"], f: InitFacts): string | undefined =>
+  billing === "subscription" && (f.apiProvider !== "firstParty" || !f.subscription)
+    ? `billing=subscription 但 CLI 报 apiProvider=${f.apiProvider || "?"} subscription=${f.subscription || "无"}`
+    : undefined;
+
 export const interruptLine = (requestId: string): string =>
   JSON.stringify({ type: "control_request", request_id: requestId, request: { subtype: "interrupt" } }) + "\n";
 
@@ -89,7 +107,7 @@ export type HeadlessEvent =
   | { kind: "init"; sessionId: string; apiKeySource: string; model: string }
   | { kind: "ack"; uuid: string; sessionId: string }
   | { kind: "result"; sessionId: string; subtype: string; isError: boolean }
-  | { kind: "control"; requestId: string; ok: boolean }
+  | { kind: "control"; requestId: string; ok: boolean; payload?: unknown }
   | { kind: "other"; type: string }
   | { kind: "garbage" };
 
@@ -106,7 +124,7 @@ export const parseLine = (line: string): HeadlessEvent => {
   if (type === "result") return { kind: "result", sessionId: str(d.session_id), subtype: str(d.subtype), isError: d.is_error === true };
   if (type === "control_response") {
     const r = (d.response ?? {}) as Record<string, unknown>;
-    return { kind: "control", requestId: str(r.request_id), ok: r.subtype === "success" };
+    return { kind: "control", requestId: str(r.request_id), ok: r.subtype === "success", ...(r.response !== undefined ? { payload: r.response } : {}) };
   }
   return { kind: "other", type };
 };

@@ -19,7 +19,7 @@ let knobs = { ...ConfigSchema.parse({}).wrc.headless, enabled: true, maxCrashes:
 let clock = 1_000_000;
 const exits: Array<{ crash: boolean; tripped: boolean }> = [];
 const d = createHeadlessDriver({
-  knobs: () => knobs, log, now: () => clock, ackTimeoutMs: 800, startGraceMs: 300, stopGraceMs: 500,
+  knobs: () => knobs, log, now: () => clock, ackTimeoutMs: 800, initTimeoutMs: 800, stopGraceMs: 500,
   spawnProc: (_bin, argv, opts) => spawn(process.execPath, [fake, ...argv], opts),
   onExit: (_p, info) => exits.push({ crash: info.crash, tripped: info.tripped }),
 });
@@ -40,6 +40,8 @@ try {
   assert.equal(d.busy(pane), false);
   assert.equal(d.busy("%3"), undefined, "not my pane");
   assert.equal(d.paneOfTarget("chat:wrA#a"), pane);
+  // 启动探测的应答记下来 (版本 / 账号 / 权限模式)。
+  assert.deepEqual(d.info(pane)?.init, { version: "9.9.9-fake", permissionMode: "default", apiProvider: "firstParty", subscription: "Claude Max" });
   const seen = JSON.parse(readFileSync(envOut, "utf8")) as { key: string | null; pane: string | null; managed: string | null; args: string[] };
   assert.equal(seen.key, null, "ANTHROPIC_API_KEY stripped under billing=subscription");
   assert.equal(seen.pane, null, "TMUX_PANE stripped");
@@ -115,6 +117,18 @@ try {
   const unsure = await d.send(p4, "hello");
   assert.equal(unsure.ok, false);
   assert.equal(unsure.uncertain, true);
+
+  // ⑧b 不应答启动探测 = 起不来, 进程被收掉 (不算 crash); 账号报成非订阅照样起来 (只 warn)。
+  const crashesBefore = exits.filter((e) => e.crash).length;
+  const mute = await d.start(plan("sid-mute", { FAKE_MODE: "noinit" }), "chat:wrA#m");
+  assert.equal(mute.ok, false);
+  assert.match(!mute.ok ? mute.reason : "", /启动探测/);
+  assert.equal(d.paneOfTarget("chat:wrA#m"), undefined, "probe failure leaves no process");
+  assert.equal(exits.filter((e) => e.crash).length, crashesBefore, "a probe failure we stopped is not a crash");
+  const api = await d.start(plan("sid-api", { FAKE_MODE: "apikey" }), "chat:wrA#k");
+  assert.ok(api.ok);
+  assert.equal(d.info(api.ok ? api.pane : "")?.init?.subscription, "");
+  await d.stop(api.ok ? api.pane : "", "test");
 
   // ⑨ 起来即退 = 起不来 (带 stderr); 回显后崩 = crash, 窗口内第 2 次熔断 → 钉 tmux; unpin 解除。
   const dead = await d.start(plan("sid-5", { FAKE_MODE: "die" }), "chat:wrA#d");

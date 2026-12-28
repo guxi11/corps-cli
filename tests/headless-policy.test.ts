@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { ConfigSchema } from "../src/shared/config.js";
 import {
-  headlessEnv, HEADLESS_IO_ARGS, interruptLine, isHeadlessPane, judgeBreaker, judgeDriver, parseLine, userLine, type DriverFacts, type HeadlessKnobs,
+  billingWarning, headlessEnv, HEADLESS_IO_ARGS, initFactsOf, initializeLine, interruptLine, isHeadlessPane, judgeBreaker, judgeDriver, parseLine, userLine, type DriverFacts, type HeadlessKnobs,
 } from "../src/shared/headless.js";
 
 // 配置缺省: 关着、只切派生成员、只认 claude、订阅计费。
@@ -83,5 +83,20 @@ assert.deepEqual(parseLine(JSON.stringify({ type: "control_response", response: 
 assert.deepEqual(parseLine("not json"), { kind: "garbage" });
 assert.deepEqual(parseLine("null"), { kind: "garbage" });
 assert.deepEqual(parseLine(JSON.stringify({ type: "rate_limit_event" })), { kind: "other", type: "rate_limit_event" });
+
+// 启动探测: 编码 / 应答解析 (实测 2.1.347 的字段) / 订阅自检。
+assert.deepEqual(JSON.parse(initializeLine("i-1")), { type: "control_request", request_id: "i-1", request: { subtype: "initialize" } });
+const initResp = { type: "control_response", response: { subtype: "success", request_id: "i-1", response: {
+  claude_code_version: "2.1.347", current_permission_mode: "default", account: { apiProvider: "firstParty", subscriptionType: "Claude Max" }, capabilities: ["ui_surface_v1"] } } };
+const ev = parseLine(JSON.stringify(initResp));
+assert.equal(ev.kind, "control");
+const facts = initFactsOf(ev.kind === "control" ? ev.payload : undefined);
+assert.deepEqual(facts, { version: "2.1.347", permissionMode: "default", apiProvider: "firstParty", subscription: "Claude Max" });
+assert.deepEqual(initFactsOf(undefined), { version: "", permissionMode: "", apiProvider: "", subscription: "" });
+assert.deepEqual(initFactsOf({ account: "x" }), { version: "", permissionMode: "", apiProvider: "", subscription: "" });
+assert.equal(billingWarning("subscription", facts), undefined);
+assert.match(billingWarning("subscription", { ...facts, subscription: "" }) ?? "", /subscription=无/);
+assert.match(billingWarning("subscription", { ...facts, apiProvider: "bedrock" }) ?? "", /bedrock/);
+assert.equal(billingWarning("api", { ...facts, subscription: "" }), undefined, "api billing does not care");
 
 console.log("headless-policy: ok");

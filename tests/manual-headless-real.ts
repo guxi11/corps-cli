@@ -9,7 +9,7 @@ import { sleep } from "../src/shared/std.js";
 const cwd = process.argv[2] ?? process.cwd();
 const log = pino({ level: process.env.LOG_LEVEL ?? "info" });
 const knobs = { ...ConfigSchema.parse({}).wrc.headless, enabled: true };
-const d = createHeadlessDriver({ knobs: () => knobs, log, ackTimeoutMs: 60_000, startGraceMs: 2_000 });
+const d = createHeadlessDriver({ knobs: () => knobs, log, ackTimeoutMs: 60_000, initTimeoutMs: 45_000 });
 const until = async (ok: () => boolean, ms: number, what: string) => {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) if (ok()) return;
   throw new Error(`timeout: ${what}`);
@@ -21,6 +21,8 @@ try {
   const s = await d.start(plan(false), "manual:a");
   assert.ok(s.ok, !s.ok ? s.reason : "");
   const pane = s.ok ? s.pane : "";
+  console.log("started after", Date.now() - t0, "ms; init", d.info(pane)?.init);
+  assert.match(d.info(pane)?.init?.version ?? "", /^\d+\.\d+/);
   const r1 = await d.send(pane, "Remember the word OSPREY-3. Reply with just OK.");
   console.log("send1", r1, "ack after", Date.now() - t0, "ms");
   assert.deepEqual(r1, { ok: true });

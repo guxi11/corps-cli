@@ -32,7 +32,7 @@
 |---|---|
 | `spawn-tmux.ts` `runTmux` | 任何 `-t hl:…` 的调用都不发给 tmux, 交给驱动的 `tmux` 替身: `display-message` 答 `#{pane_id}` / `#{pane_current_command}` (其余格式答空, 不给 restore 的「窗口名 + pid 认回」留线索), `kill-pane` = 收进程, `send-keys Escape` / `C-c` = interrupt, 其余一律失败。驱动没装上时答 "can't find pane"。 |
 | `spawn-tmux.ts` `headlessLaunchPlan` | 启动参数: 与 pane 同一套按会话注入 (hook `--settings` / `--mcp-config` / skill / model / effort / `wrc.extraArgs` / 宪章落盘 / 工作区预信任), 不经 shell。环境带 `CORPS_MANAGED=1` 等 (hook 的归属门照旧认)。 |
-| `session/headless-ports.ts` `headlessAwareSpawn` | 包住 `MirrorPorts.spawnTmuxClaude`: 判驱动 → 起无头进程 → 起不来 (启动计划备不出 / 进程 1.5s 内退出) 回 tmux。无头进程数到 `wrc.spawnGuard.hardMaxPanes` 也回 tmux。 |
+| `session/headless-ports.ts` `headlessAwareSpawn` | 包住 `MirrorPorts.spawnTmuxClaude`: 判驱动 → 起无头进程 → 起不来 (启动计划备不出 / 启动探测失败) 回 tmux。无头进程数到 `wrc.spawnGuard.hardMaxPanes` 也回 tmux。 |
 | `session/inject.ts` → `injectHeadless` | `hl:` pane 不走「贴 → 看屏 → 回车 → 验」: 写一行 stdin, 等回显。guard / requireIdle / prepareText / beforeInput 同口径; 图片按 `@<路径>` 引用。 |
 | `session/status.ts` | 忙 = 驱动的 busy (写入到这一轮的 `result` 之间); 闲 = 活着且不忙; 停在审批 = 忙且转录里悬着本进程发出的工具调用。 |
 | `room-watchdog.ts` `watchedPaneOf` | 无头会话不交给看门狗: `list-panes` 永远看不见它, 否则两轮后会被判成「pane 意外消失」撤掉 duty。 |
@@ -43,6 +43,11 @@
 
 ## 3. 协议与不变量 (`session/driver-headless.ts`)
 
+- **启动探测**: 起进程后先发 `control_request {subtype: "initialize"}`, 在 `initTimeoutMs` (45s) 内应答 success 才算起来了;
+  进程先退出 / 超时 / 应答失败 = 起不来 (收掉进程, 不计 crash), 回 tmux。应答里的 `claude_code_version` /
+  `current_permission_mode` / `account.{apiProvider, subscriptionType}` 记进进程信息并打进 `headless: started` 日志;
+  `billing: subscription` 而账号不是 firstParty 订阅时 warn (不拦)。实测 2.1.347 的 `capabilities` 里**没有**任何
+  interrupt 相关项 (调研稿设想的 `interrupt_receipt_v1` 不存在) —— 中断是基础协议, 能应答 initialize 就够了。
 - **收下的证据**: 每条 user 消息带一个新 uuid, `--replay-user-messages` 会把同 uuid 回显一次 (`isReplay: true`)。
   等到回显才算 `ok`。进程在回显前退出 = 没开始处理, `retryable`; 写进去了却等不到回显 (`ackTimeoutMs`, 缺省 60s) =
   `uncertain`, **绝不自动重发** (同 tmux 路径「存疑一律不重贴」)。
@@ -70,7 +75,7 @@
 
 ## 5. 实测 (claude 2.1.347, haiku, `tests/manual-headless-real.ts`)
 
-- 冷启动到第一条回显 ~4.3s (主要是 SessionStart hook + MCP 就绪)。
+- 启动探测 (initialize) 应答 ~0.9s; 冷启动到第一条回显 ~4s (主要是 SessionStart hook + MCP 就绪)。
 - 30s 的 Bash `sleep` 中途 interrupt: 41ms 收口, 不留 sleep 子进程。
 - 收进程后同 sid `--resume`: 上下文在, sid 不变。`apiKeySource: none`。
 - `--resume X --fork-session --session-id Y`: 启动时就定子 sid, clone 不必等分叉文件。
@@ -78,7 +83,6 @@
 ## 6. 没做 / 后续
 
 - 按驱动分组的度量 (注入 → 收下、冷启动、PSS、熔断 / 接管次数) 还没写进 stats; `/status` 也还不按驱动计数。
-- 没做启动时的能力探测 (`interrupt` 是否被支持): 不支持的 CLI 会在启动 / 首条失败后回 tmux 或熔断。
 - rolepage 的「接管 / 交回」按钮、IM 的 `/attach .name` (阶段 1b)。
 - 阶段 2: `can_use_tool` 接审批卡 (放开 AskUserQuestion)、同 room 人话插队。
 - 只验证过 `claude`; claude-internal / tclaude / codebuddy / codex 本机没装。

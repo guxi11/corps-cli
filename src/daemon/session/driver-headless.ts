@@ -16,7 +16,8 @@ import type { Logger } from "pino";
 import type { Config } from "../../shared/config.js";
 import { augmentedPath } from "../../shared/exec-path.js";
 import {
-  HEADLESS_DISALLOWED, HEADLESS_IO_ARGS, HEADLESS_PANE_PREFIX, headlessEnv, interruptLine, isHeadlessPane, judgeBreaker, parseLine, userLine,
+  billingWarning, HEADLESS_DISALLOWED, HEADLESS_IO_ARGS, HEADLESS_PANE_PREFIX, headlessEnv, initFactsOf, initializeLine, interruptLine, isHeadlessPane, judgeBreaker, parseLine, userLine,
+  type InitFacts,
 } from "../../shared/headless.js";
 import type { ExecResult, HeadlessLaunch } from "../spawn-tmux.js";
 import type { InjectResult } from "./pane-io.js";
@@ -34,6 +35,8 @@ export interface HeadlessProc {
   lastActive: number;
   busy: boolean;
   apiKeySource?: string;
+  /** 启动探测 (initialize) 的应答。 */
+  init?: InitFacts;
 }
 
 interface Live extends HeadlessProc {
@@ -42,7 +45,7 @@ interface Live extends HeadlessProc {
   exited: boolean;
   stderrTail: string;
   acks: Map<string, (ok: boolean) => void>;
-  controls: Map<string, (ok: boolean) => void>;
+  controls: Map<string, (ok: boolean, payload?: unknown) => void>;
   turnWaiters: Array<() => void>;
   exitWaiters: Array<() => void>;
 }
@@ -56,8 +59,8 @@ export interface HeadlessDriverDeps {
   now?: () => number;
   /** 写入到回显的上限。冷进程的第一条要等 SessionStart hook + MCP 就绪, 实测 5~12s。 */
   ackTimeoutMs?: number;
-  /** 起进程后观察多久没退出才算起来了 (参数被拒 / 二进制不在这类错会在这段里退)。 */
-  startGraceMs?: number;
+  /** 启动探测: 等 initialize 应答多久 (实测 ~0.9s, 早于首条回显的 ~4s —— 它证明进程说这套协议, 不等于会话已完全就绪)。超时 / 先退出 = 起不来。 */
+  initTimeoutMs?: number;
   /** 收进程: 关 stdin 后等它自己退多久, 再 SIGTERM, 再 SIGKILL。 */
   stopGraceMs?: number;
   /** 进程退出 (crash = 不是我们要它退的)。 */
@@ -90,6 +93,7 @@ export interface HeadlessDriver {
 const view = (p: Live): HeadlessProc => ({
   pane: p.pane, target: p.target, sessionId: p.sessionId, jsonlPath: p.jsonlPath, cwd: p.cwd, pid: p.pid,
   startedAt: p.startedAt, lastActive: p.lastActive, busy: p.busy, ...(p.apiKeySource !== undefined ? { apiKeySource: p.apiKeySource } : {}),
+  ...(p.init ? { init: p.init } : {}),
 });
 
 const fail = (stderr: string): ExecResult => ({ ok: false, stdout: "", stderr, code: 1 });
@@ -100,7 +104,7 @@ export const createHeadlessDriver = (deps: HeadlessDriverDeps): HeadlessDriver =
   const spawnProc: SpawnProc = deps.spawnProc ?? ((bin, argv, opts) => nodeSpawn(bin, argv, opts));
   const now = deps.now ?? Date.now;
   const ackTimeoutMs = deps.ackTimeoutMs ?? 60_000;
-  const startGraceMs = deps.startGraceMs ?? 1_500;
+  const initTimeoutMs = deps.initTimeoutMs ?? 45_000;
   const stopGraceMs = deps.stopGraceMs ?? 5_000;
   const procs = new Map<string, Live>();
   const crashes = new Map<string, number[]>();
@@ -135,7 +139,7 @@ export const createHeadlessDriver = (deps: HeadlessDriverDeps): HeadlessDriver =
         finishTurn(p);
         return;
       case "control":
-        p.controls.get(ev.requestId)?.(ev.ok);
+        p.controls.get(ev.requestId)?.(ev.ok, ev.payload);
         p.controls.delete(ev.requestId);
         return;
       default:
@@ -212,11 +216,24 @@ export const createHeadlessDriver = (deps: HeadlessDriverDeps): HeadlessDriver =
     child.stderr?.on("data", (chunk: Buffer) => { p.stderrTail = (p.stderrTail + chunk.toString("utf8")).slice(-1500); });
     if (child.stdout) createInterface({ input: child.stdout }).on("line", (line) => onLine(p, line));
     procs.set(pane, p);
-    if (await waitExit(p, startGraceMs)) {
-      const reason = spawnError ? `spawn ${plan.bin}: ${spawnError.message}` : `${plan.bin} 起来后立即退出: ${p.stderrTail.slice(-300) || "(无输出)"}`;
+    // 启动探测: 能应答 initialize 才算起来了 (参数被拒 / 二进制不在 / 不说这套协议的 CLI 都在这里露馅)。
+    const probeId = randomUUID();
+    const probed = new Promise<{ ok: boolean; payload?: unknown }>((resolve) => {
+      const timer = setTimeout(() => { p.controls.delete(probeId); resolve({ ok: false }); }, initTimeoutMs);
+      p.controls.set(probeId, (ok, payload) => { clearTimeout(timer); resolve({ ok, payload }); });
+    });
+    try { child.stdin?.write(initializeLine(probeId)); } catch { /* exit 事件会收尾 */ }
+    const probe = await probed;
+    if (p.exited || !probe.ok) {
+      const reason = spawnError ? `spawn ${plan.bin}: ${spawnError.message}`
+        : p.exited ? `${plan.bin} 起来后立即退出: ${p.stderrTail.slice(-300) || "(无输出)"}`
+        : `${plan.bin} 没应答启动探测 (initialize, ${initTimeoutMs}ms): ${p.stderrTail.slice(-200) || "(无输出)"}`;
+      if (!p.exited) await stop(pane, "startup probe failed");
       return { ok: false, reason };
     }
-    log.info({ target, pane, pid: p.pid, sessionId: plan.sessionId, cwd: plan.cwd, model: plan.model || undefined }, "headless: started");
+    p.init = initFactsOf(probe.payload);
+    const warn = billingWarning(knobs().billing, p.init);
+    (warn ? log.warn : log.info).call(log, { target, pane, pid: p.pid, sessionId: plan.sessionId, cwd: plan.cwd, model: plan.model || undefined, ...p.init, ...(warn ? { warn } : {}) }, "headless: started");
     return { ok: true, pane };
   };
 
