@@ -3108,6 +3108,7 @@
     document.title = (w.label ? w.label + ' ' : '') + (w.name || w.id) + ' · chat';
     setFavicon(w.label);
   };
+  var echoHTML = null;   // web 发话的本地回显, 由 web 模块装上 (见 sendWeb)
   var renderRoom = function () {
     if (S.pane === 'board') return renderBoardPane();
     if (S.pane === 'stats') return renderStatsPane();
@@ -3122,7 +3123,7 @@
     renderUsage();
     renderGraphSide();
     var older = D.earlier ? '<button class="rv-older" id="rv-older">‹ 更早</button>' : '';
-    inner.innerHTML = older + listHTML(D.msgs, false, D.notes, D.earlier) + (S.charter ? '<section class="rv-charter">' + S.charter + '</section>' : '');
+    inner.innerHTML = older + listHTML(D.msgs, false, D.notes, D.earlier) + (echoHTML ? echoHTML(D.roomId) : '') + (S.charter ? '<section class="rv-charter">' + S.charter + '</section>' : '');
     if (S.hit && S.hit.until > Date.now()) { var hr = inner.querySelector('.rv-msg[data-id="' + cssEsc(S.hit.id) + '"]'); if (hr) hr.classList.add('hit'); }
     var o = $('#rv-older'); if (o) o.onclick = function () { olderPage(); };
     restoreOpen();
@@ -3221,9 +3222,11 @@
     if (!poll) { D.mode = 'room'; D.roomId = id; D.mode0 = 'room'; resetPane(); syncUrl(); if (D.cardRole !== D.role) loadCard(); }
     // 后发先至: 定时刷新的那一发晚于点开 / 搜索跳转回来时, 丢掉它 (不然会把视图拽回旧 room / 拽回底部)。
     var gen = poll ? S.roomGen : (S.roomGen = (S.roomGen || 0) + 1);
+    // 轮询 (4s 定时 + 发话后的 1s 加密) 不叠发: 同一 room 上一发还在路上就复用它 —— 服务端慢的时候叠发只会把它压得更慢。
+    if (poll && S.roomPoll && S.roomPoll.id === id) return S.roomPoll.p;
     var shown = false;
     if (instant && roomCache[id] && roomCache[id].ok) { applyRoom(roomCache[id]); renderRoom(); scrollBottom(); shown = true; S.roomSig = ''; }
-    return api('api/room', { room: id, limit: limit || 60 }).then(function (r) {
+    var req = api('api/room', { room: id, limit: limit || 60 }).then(function (r) {
       if (gen !== S.roomGen || D.roomId !== id) return false;
       if (!r.ok) { inner.innerHTML = '<div class="rv-none">' + esc(r.error || '加载失败') + '</div>'; if (gside) gside.hidden = true; return; }
       if (!limit || limit <= 60) cacheRoom(id, r);
@@ -3240,6 +3243,11 @@
         if (hr) hr.scrollIntoView({ block: 'center' }); else restore(st);
       } else scrollBottom();
     });
+    if (!poll) return req;
+    var slot = S.roomPoll = { id: id, p: req };
+    var clear = function () { if (S.roomPoll === slot) S.roomPoll = null; };
+    req.then(clear, clear);
+    return req;
   };
   // 名片 (api/wizard?card=1): role 的身份 / 用量 / 日程 / 宪章摘要, 不带消息与时间轴。两种视角共用: 全部记录由 loadWizard 带回同一份,
   // 选中 room 时消息来自 /api/room, 名片仍要 role 的 —— 只取这一份。D.cardRole = 这份名片属于哪个 role。
@@ -3970,7 +3978,7 @@
   // 当前 room 可写时底部出现输入框。输入框是 .main 里一块常驻 DOM (不在 #thread-in 里), 4s 轮询重绘 room 碰不到它,
   // 草稿 / 焦点 / 光标原样留着; syncComposer 只切 hidden、改提示, 从不重建 textarea。
   // 前端的 me.rooms 只是 UX 快照, 服务端每次写入都会重校验。
-  var WEB = { state: 'unknown', me: null, drafts: {}, re: null, pending: null, sending: false, opening: false, meAt: 0 };
+  var WEB = { state: 'unknown', me: null, drafts: {}, re: null, pending: null, sending: false, opening: false, meAt: 0, outbox: [], burst: null };
   var webEl = null;       // 输入区外壳 #web-composer
   var webSlots = [];      // 会话入口 (顶栏一个 + 窄屏会话列表页一个)
   // 与 daemon/me-room.ts meUser 同一写法 (无损可逆编码): 用来认「本人的 web: room」, web:<enc(human)>|<wizardUid>。
@@ -4171,24 +4179,69 @@
   };
 
   // 发话。失败 (含网络错) 原样显示 reason, 文字留在框里; 同一条内容重试沿用同一个 nonce (服务端按它去重, 不会发两遍)。
+  // 发出即显示 (本地回显): 按下发送的那一帧就把这句画在 room 底部, 不等 say 回包、更不等 /api/room 轮询 (svr 慢时那要好几秒)。
+  // 账本里出现这一行 (按 say 回包的 id, 或回包前轮询先到时按「我 + 同一段正文」) 就撤掉回显, 换成真行。失败则撤掉回显、正文放回输入框。
+  echoHTML = function (room) {
+    var meId = WEB.me && WEB.me.who ? WEB.me.who.id : '';
+    var msgs = D.roomId === room ? (D.msgs || []) : [];
+    var landed = function (o) {
+      return msgs.some(function (m) {
+        return (o.id && m.id === o.id) || (!o.id && m.author && m.author.kind === 'human' && m.author.id === meId && String(m.text || '').trim() === o.text && m.at >= o.at - 60000);
+      });
+    };
+    WEB.outbox = WEB.outbox.filter(function (o) { return !landed(o); });
+    var mine = nodeIdOf({ kind: 'human', id: meId }) === D.role;
+    return WEB.outbox.filter(function (o) { return o.room === room; }).map(function (o) {
+      return '<article class="rv-msg ' + (mine ? 'me' : 'them') + ' k-say web-echo" data-echo="' + esc(o.nonce) + '">' +
+        routeHead({ au: '<span class="rv-au human">' + esc(o.who) + '</span>', room: '', to: '', tail: '<time>' + (o.id ? '已送达' : '发送中…') + '</time>' }) +
+        '<div class="rv-bub"><div class="rv-tx"><p>' + esc(o.text).replace(/\n/g, '<br>') + '</p></div></div></article>';
+    }).join('');
+  };
+  var redrawEcho = function () {
+    if (D.mode !== 'room' || S.pane === 'board' || S.pane === 'stats' || S.pane === 'plan') return;
+    var st = scrollState(), atBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight <= 80;
+    renderRoom();
+    if (atBottom) scrollBottom(); else restore(st);
+  };
+  // 发话之后对方多半马上回: 1s 一拉、最多 30s, 看到别人在我这句之后说了话就停 (平时仍是 4s 一拍)。
+  var startBurst = function (room, id) {
+    if (WEB.burst) clearInterval(WEB.burst.t);
+    var meId = WEB.me && WEB.me.who ? WEB.me.who.id : '', until = Date.now() + 30000;
+    var b = WEB.burst = { t: setInterval(function () {
+      var i = (D.msgs || []).map(function (m) { return m.id; }).indexOf(id);
+      var answered = i >= 0 && D.msgs.slice(i + 1).some(function (m) { return !(m.author && m.author.kind === 'human' && m.author.id === meId); });
+      if (Date.now() > until || answered || D.roomId !== room || document.hidden) { clearInterval(b.t); if (WEB.burst === b) WEB.burst = null; return; }
+      if (D.mode === 'room' && Date.now() - scrollAt >= 1200) loadRoom(room, 60, false, true);
+    }, 1000) };
+  };
   var sendWeb = function () {
     var ta = webEl.querySelector('textarea'), text = ta.value.trim(), room = D.roomId;
     if (WEB.sending || !text || !webCan(room)) return;
     var re = WEB.re ? WEB.re.id : '';
     var p = WEB.pending;
     if (!p || p.room !== room || p.text !== text || p.re !== re) p = WEB.pending = { room: room, text: text, re: re, nonce: webUuid() };
-    WEB.sending = true; webEl.classList.add('sending'); ta.readOnly = true; setComposerErr('');
+    var who = WEB.me && WEB.me.who ? (WEB.me.who.name || WEB.me.who.id) : '';
+    var echo = { room: room, text: text, nonce: p.nonce, at: Date.now(), who: who, id: '' };
+    WEB.outbox = WEB.outbox.filter(function (o) { return o.nonce !== p.nonce; }).concat([echo]);
+    WEB.sending = true; webEl.classList.add('sending'); setComposerErr('');
+    ta.value = ''; WEB.drafts[room] = ''; growComposer(); ta.readOnly = true;
+    redrawEcho(); scrollBottom();
     var done = function () { WEB.sending = false; webEl.classList.remove('sending'); ta.readOnly = false; };
     webCall('POST', 'api/web/say', { room: room, text: text, re: re || undefined, nonce: p.nonce }).then(function (r) {
       done();
       if (r.body && r.body.ok) {
-        WEB.pending = null; WEB.re = null; WEB.drafts[room] = '';
-        if (D.roomId === room) { ta.value = ''; growComposer(); renderReChip(); }
-        // 成功后立即重拉该 room, 并贴底看到自己刚说的那句。
-        if (D.mode === 'room' && D.roomId === room) loadRoom(room, 60, false, true).then(function () { scrollBottom(); });
+        WEB.pending = null; WEB.re = null;
+        echo.id = r.body.id || '';
+        if (D.roomId === room) { renderReChip(); redrawEcho(); }
+        // 回包到了再补拉一次真行 (回显随之撤掉), 并开 30s 的加密轮询等对方回话。
+        if (D.mode === 'room' && D.roomId === room) loadRoom(room, 60, false, true);
+        if (echo.id) startBurst(room, echo.id);
         ta.focus();
         return;
       }
+      // 失败: 撤掉回显, 正文放回输入框 (同一段正文重试沿用同一个 nonce, 服务端按它去重)。
+      WEB.outbox = WEB.outbox.filter(function (o) { return o !== echo; });
+      if (D.roomId === room) { if (!ta.value) { ta.value = text; WEB.drafts[room] = text; growComposer(); } redrawEcho(); }
       setComposerErr(webReason(r));
       if (r.status === 401 || r.status === 403) refreshMe();   // 会话没了 / 被收回 / 不再放行: 入口跟着变
     });
