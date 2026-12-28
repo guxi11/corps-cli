@@ -23,7 +23,7 @@ export const responseFormatPolicy = (cfg: Config, context: ResponseFormatContext
 };
 
 const escRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** 正文开头自署的名字 (`me-z: …` / `.me-z： …` / `🫡 me-z: …`): 气泡头已经写了是谁, 再来一遍只是重复。
+/** 正文开头自署的名字 (`me-z: …` / `.me-z： …` / 带品牌 emoji 的写法): 气泡头已经写了是谁, 再来一遍只是重复。
  *  只剥该作者自己的名字 (注册名 / 显示名), 且剥完还有正文才剥; 别人的名字 (`corps-1: …`) 与句中名字不动。 */
 export const stripSelfName = (names: readonly string[], body: string): string => {
   const alts = [...new Set(names.filter(Boolean))].sort((a, b) => b.length - a.length).map(escRe).join("|");
