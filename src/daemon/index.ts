@@ -73,7 +73,7 @@ import { SHUTDOWN_INBOUND_DRAIN_MS } from "./inflight.js";
 import { createFeishuTransport } from "./transport/feishu/index.js";
 import { createSlackTransport } from "./transport/slack/index.js";
 import { createWebTransport } from "./transport/web/index.js";
-import { isWebRoom } from "../shared/web-room.js";
+import { isWebRoom, webShownTitle } from "../shared/web-room.js";
 import { createWebChat, receiptFor, type WebChat } from "./web-chat.js";
 import { cardPortOfRegistry } from "./card-port.js";
 import { openSilentPlaceholder, type CardAction, type InboundSink, type ReplyHandle } from "../shared/transport.js";
@@ -4337,7 +4337,7 @@ const main = async (): Promise<void> => {
           chatName: (base) => { const tr = parseTopicRoomId(base); return tr ? topicRoomLabel(tr, channelNameOf(cfg, tr.channel)) : channelNameOfBase(cfg, base) || chatNameOf(cfg, base); },
           channelOf: channelRefWithHost,
           onBroken: (room, err) => log.warn({ mod: "room", room, err: errText(err) }, "room-facts: 坏账本跳过"),
-        }).map((r) => ({ ...r, title: nameScrub(r.title), ...(r.last ? { last: { ...r.last, preview: nameScrub(r.last.preview) } } : {}) })),
+        }).map((r) => ({ ...r, title: webShownTitle(r.id, nameScrub(r.title)), ...(r.last ? { last: { ...r.last, preview: nameScrub(r.last.preview) } } : {}) })),
         names: nameTable(withDisplayNames(known, userNames.table())),
         // 已知频道 (没有 room 的绑定频道也要有一个框): 种子, /api/world 再并上 rooms 里归并出的。
         channels: knownChannels(cfg).map((id) => ({ id, name: channelNameOf(cfg, id) || channelBaseOf(id), ...((h) => (h ? { host: h } : {}))(hostOfChannel(id)) })),

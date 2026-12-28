@@ -1432,3 +1432,52 @@ button.du-pill { cursor: pointer }
 
 /* 并进同一条线的 web 对话的行: 很小的中性来源标 */
 .rv-src { flex: none; padding: 0 5px; border: 1px solid var(--line); border-radius: 999px; font-size: 10px; line-height: 15px; color: var(--faint); background: transparent }
+
+/* 列表行标题后的来源标 (网页 1:1): 标题可被省略号截, 标不被挤掉 */
+.app .ci .l1 .t { display: flex; align-items: center; gap: 6px }
+.app .ci .l1 .t .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+
+/* 窄屏列表页: 「输入凭据 / 以 X 身份」不再独占一行 (列表滚动时那一行像压在第一项上), 收进头部行的空档 (名字与右上把手之间) */
+@media (max-width: 760px) {
+  .app .web-sess.in-side { position: absolute; top: 14px; right: 44px; z-index: 6; max-width: calc(100% - 210px); padding: 0; border: 0; background: none }
+  .app .web-sess.in-side .ws-pre { display: none }
+  .app .web-sess.in-side .web-who { max-width: 7em }
+}
+
+/* ══ 左栏两排控件分层 (P4e): 三种语汇 ═══════════════════════════════════════════
+   上排 = 视图分段控件: 带底色的轨道 + 白色滑块 (整栏唯一用「填充底」表达选中的控件)
+   下排 = 文字筛选: 无底色 / 无胶囊, 选中 = 强调色 + 2px 下划线, 计数灰色等宽数字
+   看板 / 统计 = 描边按钮 (描边 = 开关面板, P4c 不动) */
+.app .convs .nav-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--them) }
+.app .nav-seg button { padding: 3px 12px; border-radius: 7px; color: var(--mute) }
+.app .nav-seg button.on { background: var(--card); color: var(--ink); font-weight: 700; box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, .08) }
+.app .lf { align-items: baseline }
+.app .lf-seg { gap: 12px }
+.app .lf-seg button { padding: 0 1px 2px; border-radius: 0; border-bottom: 2px solid transparent; background: none; color: var(--faint); font-size: 11.5px; line-height: 18px }
+.app .lf-seg button:hover { color: var(--ink) }
+.app .lf-seg button.on { background: none; color: var(--accent); border-bottom-color: var(--accent); font-weight: 600 }
+.lf-n { margin-left: 3px; font-style: normal; font-weight: 400; color: var(--faint); font-variant-numeric: tabular-nums }
+
+/* ══ 头行里的过程入口 (P4e): 名字 · 来源 · 时间 · 过程入口 · 状态位 ═══════════════════════════
+   次要元素: 与时间同字号同灰度, hover 才加深 + 下划线; 点击区高 ≥ 头行行高 (20px); 窄屏放不下整枚折到第二行 (头行本就 flex-wrap), 间距用 gap / margin。 */
+.rv-msg.wb .rv-hd .rv-au, .rv-msg.wb .rv-hd time { white-space: nowrap }
+.rv-msg.wb .rv-hd .rv-dg.in-hd { align-self: center; display: inline-flex; align-items: center; gap: 3px; width: auto; max-width: 100%; min-height: 20px; margin: 0; padding: 0 3px; border-radius: 4px; background: none; color: var(--faint); font-size: var(--fs-meta); line-height: 20px; font-variant-numeric: tabular-nums }
+.rv-msg.wb .rv-hd .rv-dg.in-hd:hover { background: none; color: var(--ink) }
+.rv-msg.wb .rv-hd .rv-dg.in-hd:hover .rv-dgt { text-decoration: underline }
+.rv-msg.wb .rv-hd .rv-dg.in-hd:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.rv-msg.wb .rv-hd .rv-dg.in-hd.on { background: none; color: var(--st-go) }
+
+/* ══ 「正在」可点 → 右栏过程 (P4e) ══════════════════════════════════════════════
+   线程底部指示的每一位 / 成员面板里的「正在」行都是 button: hover / focus 有态, 键盘 Enter / Space 原生可达 */
+.rv-typing button.ty-one { border: 0; border-radius: 8px; padding: 2px 6px; margin: -2px -6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer }
+.rv-typing button.ty-one:hover { background: var(--them) }
+.rv-typing button.ty-one:focus-visible, .cx-mem button.wz-row.live:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.rv-typing button.ty-one[aria-expanded="true"] { background: var(--st-go-bg) }
+.cx-mem button.wz-row.live { display: block; width: 100%; box-sizing: border-box; border: 0; font-family: inherit; text-align: left; cursor: pointer }
+.cx-mem button.wz-row.live:hover { background: var(--them) }
+/* 过程面板: 退化态的「当前这一步」全文 + 「有新步骤」小提示 */
+.gside .px-cur { margin: 4px 0 10px; padding: 8px 10px; border-radius: 8px; background: var(--paper); border: 1px solid var(--line) }
+.gside .px-curk { margin-bottom: 4px; font-size: var(--fs-meta); color: var(--faint) }
+.gside .px-curt { margin: 0; font: 12px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink) }
+.gside .px-new { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3; padding: 4px 12px; border: 1px solid var(--st-go); border-radius: 999px; background: var(--card); color: var(--st-go); font-size: var(--fs-meta); cursor: pointer; box-shadow: 0 1px 4px rgba(0, 0, 0, .12) }
+.gside .px-new[hidden] { display: none }

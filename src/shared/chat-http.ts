@@ -41,6 +41,7 @@ import { charterBrief, charterView } from "./charter-view.js";
 import { renderToolBody } from "./detail-render.js";
 import { streamPage } from "./stream-page.js";
 import { scrubNames } from "./display-names.js";
+import { webShownTitle } from "./web-room.js";
 import { isInjection, noteRow, renderTurnBox, roomDeco, spokenTurn, wireMsg, withNotes, wizardStream } from "./role-render.js";
 import { searchRooms } from "./room-search.js";
 import { classifyRoom, kindShortOf, withRoomClass } from "./room-class.js";
@@ -335,7 +336,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         const r = latest.get(targetOf.get(uid) ?? "");
         // 只有这一轮还开着才算「正在」: 轮已收口 = 这条记录是旧账, 不能拿它的最后一次调用 / createdAt 当此刻在做的事 (曾显示「chat_reply · 已 56m」)。
         const line = r && activeLine(r.items, r.closed);
-        return r && line ? { line, dg: digestOf(r.id), since: r.createdAt } : undefined;
+        return r && line ? { line, dg: digestOf(r.id), since: r.createdAt, turn: r.id } : undefined;
       },
     };
   };
@@ -347,7 +348,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     const archived = (rs.archived?.() ?? []).filter((s) => !live.has(s.id));
     // 账本里存的 title / 预览带着成员的注册名 (web · z ↔ .me-feishu-ou_…): 与消息正文同一张别名表换成显示名。
     const scrub = scrubNames(f.nameAliases);
-    const shown = (r: RoomFact): RoomFact => ({ ...r, title: scrub(r.title), ...(r.last ? { last: { ...r.last, preview: scrub(r.last.preview) } } : {}) });
+    const shown = (r: RoomFact): RoomFact => ({ ...r, title: webShownTitle(r.id, scrub(r.title)), ...(r.last ? { last: { ...r.last, preview: scrub(r.last.preview) } } : {}) });
     return states.length ? { ...f, rooms: buildRoomFacts(states, namesOf(f), chFrom(f), archived).map(shown) } : f;
   };
   /** provider 给的原始快照 (daemon: 带 TTL 的采集; svr: 推来的那份); 取不到 = 占位。 */
@@ -427,7 +428,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       const late = lateFor(f, now, statesNow(ticket));
       const deco = msgDecorator(all, n, late)(digestOf);
       const fact0 = buildRoomFact(s, n, chFrom(f)), nameScrub = scrubNames(f.nameAliases);
-      const fact = { ...fact0, title: nameScrub(fact0.title), ...(webs.length ? { merged: webs.map((x) => x.id) } : {}) };
+      const fact = { ...fact0, title: webShownTitle(fact0.id, nameScrub(fact0.title)), ...(webs.length ? { merged: webs.map((x) => x.id) } : {}) };
       const said = lastSaidAt(s);
       json(res, 200, {
         ok: true, at: now,
@@ -442,8 +443,8 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         // 线程底部「正在」指示 (IM 的「正在输入」): 本 room 里此刻有轮次在跑的 wizard 成员 + 它最近一次调用 + 这一轮开始于何时。
         live: ((rd) => roomMembers(fact, f.wizards, f.classes ?? []).flatMap((m) => {
           // 判据与成员栏的「工作中」同一个: 成员 busy。busy 但没有开着的轮 (轮刚开还没落记录 / 记录已收口) = 只说「正在处理」, 不带工具与时长, 不拿旧账凑数。
-          const d = m.kind === "wizard" && m.busy ? (rd.liveOf(m.id) ?? { line: { tool: "", target: "", at: 0 }, since: 0 }) : undefined;
-          return d ? [{ who: m.id, name: m.name, tool: d.line.tool, target: d.line.target, at: d.line.at, since: d.since }] : [];
+          const d = m.kind === "wizard" && m.busy ? (rd.liveOf(m.id) ?? { line: { tool: "", target: "", at: 0 }, since: 0, turn: undefined }) : undefined;
+          return d ? [{ who: m.id, name: m.name, tool: d.line.tool, target: d.line.target, at: d.line.at, since: d.since, ...(d.turn ? { turn: d.turn } : {}) }] : [];
         }))(turnReader(listRecent(ticket), f)),
         // 感知判决 (perceive op): 全量给, 前端按 msg id 挂在人话行上 (成员读侧 room_read 不出)。
         verdicts: all.flatMap((x) => verdictFacts(x, n)),
@@ -493,7 +494,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         charter: charterBrief(ticketRecords(store.list(), ticket), role),
         ...(uid && states.length ? { debts: debtsOf(states, uid, n, late) } : {}),
         // 此刻在做什么: 只给在跑的 (busy) —— 空闲的 wizard 没有「正在」。
-        ...(uid && fact?.busy ? ((): { doing?: unknown } => { const d = turnReader(records, f).liveOf(uid); return d ? { doing: { ...d.line, dg: d.dg, since: d.since } } : {}; })() : {}),
+        ...(uid && fact?.busy ? ((): { doing?: unknown } => { const d = turnReader(records, f).liveOf(uid); return d ? { doing: { ...d.line, dg: d.dg, since: d.since, ...(d.turn ? { turn: d.turn } : {}) } } : {}; })() : {}),
         ...(landingRoom ? { landingRoom } : {}),
       };
       // card=1: 只要名片 (room 视角下左上角仍是 role, 不必为它再算一遍消息与时间轴)。

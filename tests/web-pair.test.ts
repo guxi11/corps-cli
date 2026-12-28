@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { buildRoomFact, type RoomFact } from "../src/shared/room-view.js";
 import type { RenderNames } from "../src/shared/room.js";
 import { foldWebPairs, mergedHistory } from "../src/shared/web-pair.js";
-import { webRoomId } from "../src/shared/web-room.js";
+import { webRoomId, webShownTitle } from "../src/shared/web-room.js";
 import { meRoomId } from "../src/daemon/me-room.js";
 import { H, room, say, uid, W } from "./room-fixture.js";
 
@@ -71,4 +71,8 @@ const fact = (s: ReturnType<typeof room>, extra: Partial<RoomFact> = {}): RoomFa
   assert.deepEqual(mergedHistory([meRoom, web], { limit: 2, before: "no.such" }, names).msgs, [], "游标认不出 = 没有更早的了, 不是从头来过");
   assert.deepEqual(mergedHistory([meRoom], { limit: 60 }, names).msgs.map((m) => m.text), ["me 房里的话"], "只有一个 room 时就是原来的历史");
 }
+// 显示层标题: web 1:1 去掉「web · 」来源前缀 (来源由列表行「网页」标表达); 其它 room 一字不动; 账本里的 title 不改写
+assert.equal(webShownTitle(webRoomId("U1", ME), "web · z ↔ .me-z"), "z ↔ .me-z");
+assert.equal(webShownTitle("me:feishu-ou_x", "web · 开头的普通标题"), "web · 开头的普通标题", "非 web room 不动");
+assert.equal(webShownTitle(webRoomId("U1", ME), "z ↔ me-z"), "z ↔ me-z", "没有前缀 = 原样");
 console.log("web-pair ok");

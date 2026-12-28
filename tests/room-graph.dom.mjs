@@ -151,6 +151,8 @@ const server = createServer((req, res) => {
     if (globalThis.__staleMembers) return send("application/json", JSON.stringify({ ...ROOM, members: ROOM.members.map((m) => globalThis.__staleMembers.includes(m.id) ? { ...m, lastAt: T0 - 3 * 86400000 } : m) }));
     // 用例要群公告: globalThis.__notice = 文字 (服务端把它放在 room 快照里)。
     if (globalThis.__notice) return send("application/json", JSON.stringify({ ...ROOM, room: { ...ROOM.room, notice: globalThis.__notice } }));
+    // P4e: __live = 线程底部「正在」指示的数据 (room 快照里的 live[])。
+    if (globalThis.__live) return send("application/json", JSON.stringify({ ...ROOM, at: Date.now(), live: globalThis.__live }));
     // P4c: __extraMsgs = 追加到群 G 的消息行 (自带 duties / reQuote / status)。
     if (globalThis.__extraMsgs) return send("application/json", JSON.stringify({ ...ROOM, msgs: [...ROOM.msgs, ...globalThis.__extraMsgs] }));
     // P4a: __duties = 追加的开着的 duty (带 title / ball); __closedMarks = 挂在某条消息上的关账标 {msgId: [CloseMark]}。
@@ -165,6 +167,7 @@ const server = createServer((req, res) => {
     return send("application/json", JSON.stringify(w.msgs && globalThis.__landRows ? { ...w, msgs: [...w.msgs, ...globalThis.__landRows] } : w));
   }
   // P3: 过程在右栏, 数据是结构化的 /api/steps (一步一行); 步骤正文仍走 /api/tool 懒加载。
+  if (u.pathname === "/api/steps" && globalThis.__stepsFn) { globalThis.__stepsCalls = (globalThis.__stepsCalls || 0) + 1; return send("application/json", JSON.stringify(globalThis.__stepsFn(u.searchParams.get("turn") || ""))); }
   if (u.pathname === "/api/steps") return send("application/json", JSON.stringify({ ok: true, turn: u.searchParams.get("turn") || "", line: "3 步 · 读 1 · 改 1 · 跑 1", live: false, steps: [
     { id: "u1", kind: "read", name: "Read", target: "chat.js", state: "ok", ms: 400 },
     { id: "u2", kind: "edit", name: "Edit", target: "chat.css", state: "ok", ms: 1200 },
@@ -172,6 +175,7 @@ const server = createServer((req, res) => {
   ] }));
   // 登录态: 用例设 globalThis.__webMe 才登录 (默认 404 = 只读部署)。线上 /api/web/me 的 who 只有 {id, name, transport}, 没有 kind —— 夹具照这个形状给。
   if (u.pathname === "/api/web/me") {
+    if (globalThis.__webAnon) return send("application/json", JSON.stringify({ ok: false }));   // 登录页可用但没会话 = anon
     if (!globalThis.__webMe) { res.statusCode = 404; return res.end("no"); }
     return send("application/json", JSON.stringify({ ok: true, who: globalThis.__webMe, rooms: globalThis.__webRooms || [], anyAgent: true, perMinute: 6 }));
   }
@@ -1645,6 +1649,167 @@ try {
       assert.ok(g3.sameNode && g3.gs.pos !== "fixed" && g3.bodyKind === "proc" && g3.side.vis, "变宽后同一节点回到并排、过程内容还在: " + JSON.stringify(g3));
       await pg.close();
     }
+  }
+
+  // ── P4e-B: 左栏两排控件分层 (上排 = 填充轨道 + 白滑块; 下排 = 文字筛选 + 下划线 + 计数) · web 1:1 列表行的「网页」标 · 窄屏凭据入口不占行 ──
+  {
+    const WB = "web:" + "U1" + "|" + A;
+    globalThis.__extraRooms = [{ ...roomFact(WB, "dm", [{ who: who("human", "U1"), name: "张三", via: "founder", since: 1, ord: 1, host: false }, { who: who("wizard", A), name: "alice", via: "invite", since: 1, ord: 2, host: true }], undefined), title: "张三 ↔ alice" }];
+    const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
+    const pg = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
+    await pg.waitForSelector(".rv-list .ci", { timeout: 5000 });
+    await pg.addStyleTag({ content: css });
+    const cs = await pg.evaluate(() => {
+      const st = (sel) => { const e = document.querySelector(sel); const c = getComputedStyle(e); return { bg: c.backgroundColor, color: c.color, bb: c.borderBottomWidth, fw: c.fontWeight, fs: c.fontSize }; };
+      const tr = getComputedStyle(document.querySelector(".nav-seg"));
+      return { navOn: st(".nav-seg button.on"), lfOn: st(".lf-seg button.on"), lfOff: st(".lf-seg button:not(.on)"), track: tr.backgroundColor, counts: [...document.querySelectorAll(".lf-seg button")].map((b) => b.textContent.trim()),
+        webTag: (document.querySelector('.ci[data-room^="web:"] .rv-src') || {}).textContent, webTitle: (document.querySelector('.ci[data-room^="web:"] .nm') || {}).textContent };
+    });
+    assert.notEqual(cs.navOn.bg, "rgba(0, 0, 0, 0)", "上排选中项有填充底 (白滑块): " + JSON.stringify(cs.navOn));
+    assert.notEqual(cs.track, "rgba(0, 0, 0, 0)", "上排有一条带底色的轨道: " + cs.track);
+    assert.notEqual(cs.navOn.bg, cs.track, "滑块与轨道不同色");
+    assert.equal(cs.lfOn.bg, "rgba(0, 0, 0, 0)", "下排选中项没有背景: " + JSON.stringify(cs.lfOn));
+    assert.equal(cs.lfOn.bb, "2px", "下排选中 = 2px 下划线: " + JSON.stringify(cs.lfOn));
+    assert.notEqual(cs.lfOn.color, cs.lfOff.color, "下排选中 = 强调色文字, 与未选中不同: " + JSON.stringify([cs.lfOn, cs.lfOff]));
+    assert.ok(parseFloat(cs.lfOn.fs) < parseFloat(cs.navOn.fs), "下排字号比上排小一档: " + JSON.stringify([cs.lfOn.fs, cs.navOn.fs]));
+    assert.ok(cs.counts.every((t) => !/0$/.test(t) || /[1-9]0$/.test(t)) && cs.counts.some((t) => /\d$/.test(t)), "筛选项后跟计数, 0 不写: " + JSON.stringify(cs.counts));
+    assert.equal(cs.webTag, "网页", "web 1:1 的列表行带中性「网页」标");
+    await pg.close();
+    globalThis.__extraRooms = [];
+    // 窄屏: 没会话时「输入凭据」收进头部空档, 不再独占一行压在列表上
+    globalThis.__webAnon = true;
+    const pm = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await pm.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
+    await pm.addStyleTag({ content: css });
+    await pm.waitForSelector(".web-sess.in-head .web-login, .web-sess.in-side .web-login", { state: "attached", timeout: 5000 });
+    const bk = await pm.$("button.back"); if (bk) await bk.click();   // 窄屏默认落在某个 room 里: 回会话列表页
+    await pm.waitForSelector(".web-sess.in-side .web-login", { state: "visible", timeout: 5000 });
+    const mv = await pm.evaluate(() => { const b = document.querySelector(".web-sess.in-side").getBoundingClientRect(), c = document.querySelector(".convs").getBoundingClientRect(); return { pos: getComputedStyle(document.querySelector(".web-sess.in-side")).position, bBottom: Math.round(b.bottom), bRight: Math.round(b.right), cTop: Math.round(c.top), overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth }; });
+    assert.ok(mv.pos === "absolute" && mv.bBottom <= mv.cTop && mv.bRight <= 390 && !mv.overflow, "窄屏凭据入口不占行、不压列表、不横向溢出: " + JSON.stringify(mv));
+    await pm.close();
+    globalThis.__webAnon = false;
+  }
+
+  // ── P4e: 过程入口住进头行 (名字 · 时间 · 入口 · 状态位), 不再独占一行; 同一轮后续句 (无头行) 不重复画入口 ──
+  {
+    const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
+    const m0 = { ...msgs[1], kind: "say", status: undefined, re: undefined, to: undefined };
+    globalThis.__extraMsgs = [
+      { ...m0, id: "dd000009.1", seq: 40, at: T0 + 7000, text: "带过程的一句", turn: "t1", dg: "1 步 · 派 1" },
+      { ...m0, id: "dd000009.2", seq: 41, at: T0 + 7500, text: "同一轮的第二句", turn: "t1", dg: "1 步 · 派 1" },
+    ];
+    for (const [label, vp] of [["桌面", { width: 1440, height: 900 }], ["窄屏", { width: 390, height: 844 }]]) {
+      const pg = await browser.newPage({ viewport: vp });
+      await pg.goto(base + "/role?id=t-ticket&room=" + encodeURIComponent(G), { waitUntil: "load" });
+      await pg.waitForSelector('.rv-msg[data-id="dd000009.1"]', { state: "attached", timeout: 5000 });
+      await pg.addStyleTag({ content: css });
+      await pg.waitForTimeout(300);
+      const r = await pg.evaluate(() => {
+        const a = document.querySelector('.rv-msg[data-id="dd000009.1"]'), b = document.querySelector('.rv-msg[data-id="dd000009.2"]');
+        const hd = a.querySelector(".rv-hd"), dg = hd.querySelector(".rv-dg.in-hd"), t = hd.querySelector("time"), au = hd.querySelector(".rv-au");
+        const cy = (e) => { const x = e.getBoundingClientRect(); return Math.round(x.top + x.height / 2); };
+        const kids = [...hd.children].map((c) => c.tagName.toLowerCase() + (c.className ? "." + String(c.className).split(" ")[0] : ""));
+        return { has: !!dg, kids, standalone: !!a.querySelector(".rv-body > .rv-dg"), cyDg: dg && cy(dg), cyT: cy(t), cyAu: cy(au), h: dg && Math.round(dg.getBoundingClientRect().height), hdH: Math.round(hd.getBoundingClientRect().height),
+          fsDg: dg && getComputedStyle(dg).fontSize, fsT: getComputedStyle(t).fontSize, colDg: dg && getComputedStyle(dg).color, colT: getComputedStyle(t).color,
+          secondCont: b.classList.contains("cont"), secondDg: !!b.querySelector(".rv-dg"), overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth || hd.scrollWidth > hd.clientWidth + 1 };
+      });
+      assert.ok(r.has && !r.standalone, label + ": 入口在头行里、消息体上方没有独占行: " + JSON.stringify(r));
+      assert.ok(r.kids.indexOf("time") >= 0 && r.kids.findIndex((k) => k.startsWith("button")) === r.kids.indexOf("time") + 1, label + ": 头行顺序 名字 … 时间 · 入口: " + JSON.stringify(r.kids));
+      assert.ok(Math.abs(r.cyAu - r.cyT) <= 2, label + ": 名字与时间同一行: " + JSON.stringify(r));
+      assert.ok(r.h >= 20 && r.fsDg === r.fsT && r.colDg === r.colT, label + ": 点击区 ≥ 头行行高、与时间同字号同灰度: " + JSON.stringify(r));
+      assert.ok(r.secondCont && !r.secondDg, label + ": 同一轮后续句并进上一句、不重复画入口");
+      assert.ok(!r.overflow, label + ": 无横向溢出");
+      if (label === "桌面") assert.ok(Math.abs(r.cyDg - r.cyT) <= 2, "桌面: 入口与时间同一行: " + JSON.stringify(r));
+      if (label === "桌面") {
+        await pg.click('.rv-msg[data-id="dd000009.1"] .rv-hd .rv-dg');
+        await pg.waitForSelector("#cx-body .px-step", { timeout: 5000 });
+        assert.ok(await pg.evaluate(() => document.querySelector("#gside").classList.contains("ctx-proc")), "点头行入口仍开右栏过程");
+      }
+      await pg.close();
+    }
+    globalThis.__extraMsgs = undefined;
+  }
+
+  // ── P4e: 点「正在」→ 右栏原地切到进行中的过程; 新步骤只追加 (已有节点不动); 贴底 / 翻上去给提示; 收口定格; 拿不到 turn 时退化 ──
+  {
+    const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
+    const long = "git merge --ff-only wt/chat-workbench && npm run build && ./cli/corps.sh reload --some-very-long-flag-that-must-not-be-clipped";
+    const mk = (n, o = {}) => ({ ok: true, turn: "tl1", line: n + " 步 · 读 " + n + " · 41s", live: true, ...o,
+      steps: Array.from({ length: n }, (_, i) => ({ id: "s" + i, kind: "read", name: "Read", target: "f" + i + ".js", ts: Date.now() - 60000 + i, ...(i === n - 1 && o.live !== false ? { state: "run" } : { state: "ok", ms: 300 + i })})) });
+    const liveOf = (turn) => [{ who: A, name: "alice", tool: "Bash", target: long, at: Date.now(), since: Date.now() - 9000, ...(turn ? { turn } : {}) }];
+    globalThis.__live = liveOf("tl1");
+    let n = 26;
+    globalThis.__stepsFn = () => mk(n);
+    const pg = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await pg.goto(base + "/role?id=t-ticket&room=" + encodeURIComponent(G), { waitUntil: "load" });
+    await pg.addStyleTag({ content: css });
+    await pg.waitForSelector(".rv-typing .ty-one", { state: "visible", timeout: 8000 });
+    const t0 = await pg.evaluate(() => { const b = document.querySelector(".rv-typing .ty-one"); return { tag: b.tagName, label: b.getAttribute("aria-label"), exp: b.getAttribute("aria-expanded"), txt: b.textContent }; });
+    assert.equal(t0.tag, "BUTTON", "「正在」指示是 button (键盘可达)");
+    assert.ok(/正在/.test(t0.label) && /alice/.test(t0.label) && t0.exp === "false", "带 aria 标签与展开态: " + JSON.stringify(t0));
+    await pg.focus(".rv-typing .ty-one"); await pg.keyboard.press("Enter");   // 键盘 Enter 触发
+    await pg.waitForSelector("#cx-body .px-step", { timeout: 6000 });
+    const o1 = await pg.evaluate(() => { const g = document.querySelector("#gside"), b = document.querySelector("#cx-body"), last = [...b.querySelectorAll(".px-step")].at(-1);
+      window.__li = [...b.querySelectorAll(".px-step")]; window.__gs1 = g;
+      return { ctx: g.className, head: document.querySelector("#cx-head .gs-hl").textContent, sum: b.querySelector(".px-sum").textContent, lastSt: last.querySelector(".px-st").textContent, lastLive: !!last.querySelector(".px-ms.tg-dur.live"), okOnLast: !!last.querySelector(".px-st.ok"), body: b.textContent,
+        bottom: b.scrollHeight - b.scrollTop - b.clientHeight, over: b.scrollHeight > b.clientHeight, exp: document.querySelector(".rv-typing .ty-one").getAttribute("aria-expanded") }; });
+    assert.ok(/ctx-proc/.test(o1.ctx) && /进行中/.test(o1.head), "右栏原地是进行中的过程: " + JSON.stringify(o1));
+    assert.ok(/进行中/.test(o1.sum) && !/41s|已完成/.test(o1.sum + o1.body), "进行中: 没有用时合计 / 已完成: " + o1.sum);
+    assert.ok(o1.lastSt === "进行中" && o1.lastLive && !o1.okOnLast, "末步标「进行中」+ 已用时长, 无完成标: " + JSON.stringify(o1));
+    assert.ok(o1.over && o1.bottom <= 2, "进行中且没往上翻: 贴底: " + o1.bottom);
+    assert.equal(o1.exp, "true", "指示按钮 aria-expanded 跟着面板走");
+    // 展开第 1 步, 再追加步骤: 已有节点引用不变、只新增一个、展开态与正文保持
+    await pg.click("#cx-body .px-step:first-child .px-row"); await pg.waitForTimeout(400);
+    await pg.evaluate(() => { const b = document.querySelector("#cx-body"); b.scrollTop = b.scrollHeight; b.dispatchEvent(new Event("scroll")); });   // 点第 1 步时被滚到顶了: 回到底再追加
+    n = 27;
+    await pg.waitForFunction(() => document.querySelectorAll("#cx-body .px-step").length === 27, null, { timeout: 9000 });
+    const o2 = await pg.evaluate(() => { const now = [...document.querySelectorAll("#cx-body .px-step")]; return { same: window.__li.every((li, i) => now[i] === li), added: now.length - window.__li.length, open: now[0].classList.contains("open"), prevLastSt: now[25].querySelector(".px-st").textContent, prevLastMs: !!now[25].querySelector(".px-ms:not(.live)"), shell: document.querySelector("#gside") === window.__gs1, b: (() => { const b = document.querySelector("#cx-body"); return b.scrollHeight - b.scrollTop - b.clientHeight; })() }; });
+    assert.ok(o2.same && o2.added === 1 && o2.open && o2.shell, "追加一步: 已有节点引用相等、只新增一个、展开态保持: " + JSON.stringify(o2));
+    assert.ok(o2.prevLastSt === "✓" && o2.prevLastMs, "上一末步变完成并换成静态耗时: " + JSON.stringify(o2));
+    assert.ok(o2.b <= 2, "没往上翻: 追加后仍贴底: " + o2.b);
+    // 翻上去: 不抢滚动, 出「有新步骤」提示; 点它回底
+    await pg.evaluate(() => { const b = document.querySelector("#cx-body"); b.scrollTop = 0; b.dispatchEvent(new Event("scroll")); }); await pg.waitForTimeout(200);
+    n = 28;
+    await pg.waitForFunction(() => document.querySelectorAll("#cx-body .px-step").length === 28, null, { timeout: 9000 });
+    const o3 = await pg.evaluate(() => ({ top: document.querySelector("#cx-body").scrollTop, hint: !document.querySelector(".px-new").hidden }));
+    assert.ok(o3.top <= 2 && o3.hint, "翻上去了: 不抢滚动 + 有「有新步骤」提示: " + JSON.stringify(o3));
+    await pg.click(".px-new");
+    assert.ok(await pg.evaluate(() => { const b = document.querySelector("#cx-body"); return b.scrollHeight - b.scrollTop - b.clientHeight <= 2 && document.querySelector(".px-new").hidden; }), "点提示回到底");
+    // 收口: 轮结束、「正在」消失 —— 同一个面板定格成完成态, 不关不跳
+    globalThis.__live = []; globalThis.__stepsFn = () => mk(28, { live: false, line: "28 步 · 读 28 · 41s" });
+    await pg.waitForFunction(() => !/进行中/.test(document.querySelector("#cx-head .gs-hl").textContent), null, { timeout: 9000 });
+    const o4 = await pg.evaluate(() => ({ ctx: document.querySelector("#gside").className, sum: document.querySelector("#cx-body .px-sum").textContent, same: window.__li.every((li, i) => document.querySelectorAll("#cx-body .px-step")[i] === li), run: document.querySelectorAll("#cx-body .px-st.run").length, ind: !!document.querySelector(".rv-typing:not([hidden]) .ty-one") }));
+    assert.ok(/ctx-proc/.test(o4.ctx) && /28 步/.test(o4.sum) && /41s/.test(o4.sum) && !/进行中/.test(o4.sum) && o4.same && o4.run === 0, "收口: 同一面板定格为完成态 (带合计、无进行中), 节点仍是原来的: " + JSON.stringify(o4));
+    await pg.waitForFunction(() => !document.querySelector(".rv-typing:not([hidden]) .ty-one"), null, { timeout: 9000 });
+    assert.ok(await pg.evaluate(() => /ctx-proc/.test(document.querySelector("#gside").className)), "「正在」指示消失后面板仍在");
+    await pg.close();
+    // 退化: 这一轮还没有 turn 标识 / 读不到 → 显示当前这一步全文 + 「步骤明细稍后可见」; 之后拿到了换成时间线
+    globalThis.__live = liveOf(""); globalThis.__stepsFn = () => ({ ok: false, error: "no" });
+    const pf = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await pf.goto(base + "/role?id=t-ticket&room=" + encodeURIComponent(G), { waitUntil: "load" });
+    await pf.addStyleTag({ content: css });
+    await pf.waitForSelector(".rv-typing .ty-one", { state: "visible", timeout: 8000 });
+    await pf.click(".rv-typing .ty-one");
+    await pf.waitForSelector("#cx-body .px-curt", { timeout: 6000 });
+    const fb = await pf.evaluate(() => ({ t: document.querySelector("#cx-body .px-curt").textContent, w: document.querySelector("#cx-body").textContent }));
+    assert.ok(fb.t.includes(long) && /步骤明细稍后可见/.test(fb.w), "退化: 当前这一步的全文 (不截断) + 「步骤明细稍后可见」: " + JSON.stringify(fb));
+    globalThis.__live = liveOf("tl2"); globalThis.__stepsFn = () => mk(3);
+    await pf.waitForSelector("#cx-body .px-step", { timeout: 10000 });
+    assert.equal(await pf.evaluate(() => document.querySelectorAll("#cx-body .px-curt").length), 0, "拿到后换成时间线");
+    await pf.close();
+    // 成员面板里的「正在」行同样可点
+    globalThis.__live = undefined; globalThis.__stepsFn = () => mk(3);
+    globalThis.__doing = { tool: "Bash", target: "npm test", since: Date.now() - 42000, dg: "", turn: "tl3" };
+    const pmv = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await pmv.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent("chat:wrG#guide") + "&room=", { waitUntil: "load" });
+    await pmv.addStyleTag({ content: css });
+    await pmv.waitForSelector("button.wz-row.live.wz-open", { timeout: 8000 });
+    await pmv.click("button.wz-row.live.wz-open");
+    await pmv.waitForSelector("#cx-body .px-step", { timeout: 6000 });
+    assert.ok(await pmv.evaluate(() => /ctx-proc/.test(document.querySelector("#gside").className) && /进行中/.test(document.querySelector("#cx-head .gs-hl").textContent)), "成员面板的「正在」行点开 = 进行中的过程");
+    await pmv.close();
+    globalThis.__live = undefined; globalThis.__stepsFn = undefined; globalThis.__doing = undefined;
   }
 
   await browser.close();

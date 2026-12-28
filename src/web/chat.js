@@ -1392,9 +1392,13 @@
       items: WINS.map(function (w) { return { v: String(w[0]), on: w[0] === WIN, html: '<span class="id">' + w[1] + '</span>' }; }),
     });
   };
+  // 筛选行 = 轻量文字筛选 (无底色 / 无胶囊): 选中 = 强调色 + 下划线, 每项后跟该筛选下的 room 数 (灰, 0 不写)。
+  // 填充底只留给上排视图分段 (整栏唯一用「填充」表达选中的控件); 计数与列表同一个底集 (scopedRooms, 时间窗内)。
   var listFilter = function () {
+    var base = scopedRooms(), ppl = base.filter(isPeopleRoom).length;
+    var cnt = { all: base.length, people: ppl, wizard: base.length - ppl };
     return '<div class="lf"><span class="lf-seg" role="group" aria-label="筛选">' + LFS.map(function (x) {
-      return '<button type="button" class="' + (x[0] === S.lf ? 'on' : '') + '" data-lf="' + x[0] + '" title="' + esc(x[2]) + '">' + x[1] + '</button>';
+      return '<button type="button" class="' + (x[0] === S.lf ? 'on' : '') + '" data-lf="' + x[0] + '" aria-pressed="' + (x[0] === S.lf) + '" title="' + esc(x[2]) + '">' + x[1] + (cnt[x[0]] ? '<i class="lf-n">' + cnt[x[0]] + '</i>' : '') + '</button>';
     }).join('') + '</span>' + winSelect() + '</div>';
   };
   // 图的标题行 (计数 + 时间窗) 单独成件: 定时刷新只换它; 分段导航只由 sideNav() 在整栏重建时画一次。
@@ -1469,7 +1473,7 @@
     var un = unreadOf(r);
     return '<button class="ci" data-room="' + esc(r.id) + '" title="' + esc(roomTitle(r) + ' · ' + roomKindWord(r) + ' · ' + (r.members || []).length + ' 人' + (un ? ' · 未读 ' + un + ' 条' : '') + (r.openDuties ? ' · 未决 duty ' + r.openDuties + ' 件' : '')) + '">' +
       roomAvatar(r) + '<span class="b">' +
-      '<span class="l1"><span class="t"><span class="nm">' + esc(roomTitle(r)) + '</span></span>' +
+      '<span class="l1"><span class="t"><span class="nm">' + esc(roomTitle(r)) + '</span>' + (/^web:/.test(r.id) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + '</span>' +
         '<span class="ts">' + esc(r.last ? fmtAgo(r.last.at) : '') + '</span></span>' +
       '<span class="l2"><span class="pv">' + esc(pv) + '</span>' + roomStatus(r, un) + '</span>' +
       '</span></button>';
@@ -1695,8 +1699,9 @@
   // 多个处理人时挑「最该被看到」的状态: 等人 → 逾期 → 等同伴 → 进行中。
   var DU_RANK = ['wait', 'late', 'peer', 'doing', 'ok', 'passed', 'off'];
   var GEAR_SVG = '<svg class="rv-gear" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v1.8M8 12.6v1.8M1.6 8h1.8M12.6 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3"/></svg>';
-  var dgLine = function (m) {
-    return m.dg && m.turn ? '<button type="button" class="rv-open rv-dg" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="在右栏看这一轮的过程">' + GEAR_SVG + '<span class="rv-dgt">' + esc(m.dg) + '</span><i class="rv-och" aria-hidden="true"></i></button>' : '';
+  // 过程入口: 头行里的次要元素 (inHead: 与时间同字号同灰度, 无图标, hover 才加深 / 下划线); 没头行的合并句 (cont) 才退回独占一行的老样子。
+  var dgLine = function (m, inHead) {
+    return m.dg && m.turn ? '<button type="button" class="rv-open rv-dg' + (inHead ? ' in-hd' : '') + '" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="在右栏看这一轮的过程">' + (inHead ? '' : GEAR_SVG) + '<span class="rv-dgt">' + esc(m.dg) + '</span><i class="rv-och" aria-hidden="true"></i></button>' : '';
   };
 
   // 右栏头只管「这是哪个窗口」: detail = f(选中的 room, 当前 role)。
@@ -1909,8 +1914,9 @@
   // 「正在」与线程底部同一个判据 (D.doing = 此刻最近一轮的最近一次工具调用)。
   var wzDoing = function () {
     var d = D.doing;
-    return d ? '<div class="wz-row live"><i class="bt-pulse" aria-hidden="true"></i><span>正在' + (d.tool ? ': <b>' + esc(d.tool) + '</b>' : '处理') + (d.target ? ' <code>' + esc(d.target) + '</code>' : '') +
-      (d.since ? ' · 已 ' + esc(bdDur(srvNow() - d.since)) : '') + (d.dg ? ' · ' + esc(d.dg) : '') + '</span></div>' : '<p class="cx-empty">现在没在做事</p>';
+    // 整行可点 (button: 键盘 Enter / Space 原生可达): 点开 = 右栏「过程」看这一轮已做的步骤 (openLive)。
+    return d ? '<button type="button" class="wz-row live wz-open" data-doing-open="1" aria-label="查看这一轮正在做什么 (在右栏看过程)" title="在右栏看这一轮的过程"><i class="bt-pulse" aria-hidden="true"></i><span>正在' + (d.tool ? ': <b>' + esc(d.tool) + '</b>' : '处理') + (d.target ? ' <code>' + esc(d.target) + '</code>' : '') +
+      (d.since ? ' · 已 ' + esc(bdDur(srvNow() - d.since)) : '') + (d.dg ? ' · ' + esc(d.dg) : '') + '</span></button>' : '<p class="cx-empty">现在没在做事</p>';
   };
   var debtGroup = function (title, tip, items, total, mk, empty) {
     return '<div class="cx-sec"><h3 class="cx-sh" title="' + esc(tip) + '">' + title + ' <b>' + total + '</b></h3>' +
@@ -1944,6 +1950,7 @@
     ghandle.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>' + (n ? '<b class="cx-hn" title="未决事项">' + n + '</b>' : '');
     ghandle.title = '展开' + CX_TITLE[mode] + (n ? ' · 未决 ' + n : '');
     if (collapsed) return;   // 收起: 只剩把手, 内容不用画 (展开时再画)
+    if (mode !== 'proc') pxNew.hidden = true;
     var switched = gbody._mode !== mode;
     if (switched && gbody._mode) S.cx.scroll[gbody._mode] = gbody.scrollTop;
     var title;
@@ -1988,10 +1995,18 @@
   // 展开的步骤按 use id 记在 PX 里: 4s 轮询重画 / 模式切换都按它回填, 滚动位置也在重画前后保持。
   var PX = { open: {}, body: {} };
   var KIND_WORD = { read: '读', edit: '改', run: '跑', search: '搜', dispatch: '派', other: '其它' };
-  var stepHTML = function (s) {
-    var dur = s.ms !== undefined ? '<span class="px-ms">' + esc(fmtDur(s.ms)) + '</span>' : '';
-    var st = s.state === 'wait' ? '<span class="px-st wait">等审批</span>' : s.state === 'fail' ? '<span class="px-st fail">失败</span>'
+  // 一步的耗时 / 状态两枚小件单独成函数: 实时刷新时只替换这两枚 (步骤节点本身、展开的正文都不动)。进行中的一步没有 ms, 写「已用时」走 1s 的 .tg-dur.live 计时器。
+  var stepDur = function (s) {
+    return s.ms !== undefined ? '<span class="px-ms">' + esc(fmtDur(s.ms)) + '</span>'
+      : s.state === 'run' && s.ts ? '<span class="px-ms tg-dur live" data-since="' + esc(s.ts) + '">' + esc(fmtDur(Math.max(0, srvNow() - s.ts))) + '</span>' : '';
+  };
+  var stepSt = function (s) {
+    return s.state === 'wait' ? '<span class="px-st wait">等审批</span>' : s.state === 'fail' ? '<span class="px-st fail">失败</span>'
       : s.state === 'run' ? '<span class="px-st run">进行中</span>' : '<span class="px-st ok" aria-label="完成">✓</span>';
+  };
+  var stepKey = function (s) { return [s.state, s.ms, s.name, s.target].join('\u0000'); };
+  var stepHTML = function (s) {
+    var dur = stepDur(s), st = stepSt(s);
     var main = s.kind === 'dispatch'
       ? '<span class="px-tx"><span class="px-nm">→ 派给 ' + esc(s.to || '?') + '</span>' + (s.target ? '<span class="px-tg">: ' + esc(s.target) + '</span>' : '') + '</span>'
       : '<span class="px-tx"><span class="px-nm">' + esc(s.name) + '</span>' + (s.target ? '<span class="px-tg">' + esc(s.target) + '</span>' : '') + '</span>';
@@ -2002,10 +2017,21 @@
       '<div class="px-body"' + (open ? '' : ' hidden') + '>' + (open ? (PX.body[s.id] !== undefined ? PX.body[s.id] : '<div class="rv-none">加载中…</div>') : '') + '</div></li>';
   };
   var procWho = function () { return S.proc && S.proc.who ? S.proc.who : ''; };
-  var procTitle = function () {
-    var p = S.proc;
-    return '<span class="gs-hl"><b>过程</b>' + (procWho() ? ' · ' + esc(procWho()) : '') + '</span>';
-  };
+  // 头: 进行中的轮写「进行中」(不写用时合计 / 完成态); 收口后这一枚消失, 面板原地定格。
+  var procHeadHTML = function () { var p = S.proc; return '<b>过程</b>' + (procWho() ? ' · ' + esc(procWho()) : '') + (p && p.live ? '<span class="px-live">进行中</span>' : ''); };
+  var procTitle = function () { return '<span class="gs-hl">' + procHeadHTML() + '</span>'; };
+  var procSum = function (p) { return p.live ? '<span class="px-live">进行中</span> · ' + p.steps.length + ' 步' : (p.line ? esc(p.line) : '没有可画的步骤'); };
+  var tplOne = function (html) { var t = document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+  // 「有新步骤」小提示 (用户翻上去看旧步骤时不抢滚动): 住在右栏壳里, 不进 #cx-body (后者会被整体重画)。
+  var pxNew = document.createElement('button');
+  pxNew.type = 'button'; pxNew.className = 'px-new'; pxNew.hidden = true; pxNew.textContent = '有新步骤 ↓';
+  if (gside) gside.appendChild(pxNew);
+  pxNew.addEventListener('click', function () { gbody.scrollTop = gbody.scrollHeight; pxNew.hidden = true; });
+  gbody.addEventListener('scroll', function () {
+    if (!S.proc) return;
+    S.proc.stick = gbody.scrollHeight - gbody.scrollTop - gbody.clientHeight < 40;
+    if (S.proc.stick) pxNew.hidden = true;
+  });
   var loadStepBody = function (li) {
     var id = li.getAttribute('data-use'), p = S.proc;
     if (!p || PX.body[id] !== undefined) return;
@@ -2022,15 +2048,49 @@
     var top = gbody.scrollTop;
     var html;
     if (p.state === 'err') html = '<div class="rv-none">' + esc(p.err) + '</div>';
+    else if (p.state === 'pending') {
+      // 从「正在」进来、这一轮在 turn store 里还拿不到: 先给当前这一步的全文 (不截断), 之后轮询拿到了就换成时间线。
+      var c = p.cur || {};
+      html = '<div class="px-sum">' + procSum({ live: true, steps: [] }).replace(' · 0 步', '') + '</div><div class="px-cur"><div class="px-curk">当前这一步</div>' +
+        (c.tool ? '<pre class="px-curt">' + esc(c.tool + (c.target ? ' ' + c.target : '')) + '</pre>' : '<div class="rv-none">处理中…</div>') + '</div><div class="rv-none">步骤明细稍后可见</div>';
+    }
     else if (p.state !== 'ok') html = '<div class="rv-none">加载中…</div>';
-    else html = '<div class="px-sum">' + (p.line ? esc(p.line) : '没有可画的步骤') + (p.live ? ' <span class="px-live">进行中</span>' : '') + '</div>' +
-      (p.steps.length ? '<ol class="px-steps">' + p.steps.map(stepHTML).join('') + '</ol>' : '<div class="rv-none">这一轮没有工具调用 (只有对话)。</div>');
+    else html = '<div class="px-sum">' + procSum(p) + '</div>' +
+      (p.steps.length ? '<ol class="px-steps">' + p.steps.map(stepHTML).join('') + '</ol>' : '<div class="rv-none">' + (p.live ? '这一轮还没有工具调用。' : '这一轮没有工具调用 (只有对话)。') + '</div>');
     gbody.innerHTML = html;
     gbody.querySelectorAll('.px-body').forEach(function (el) { if (!el.hidden) fillMd(el); });
     gbody.querySelectorAll('.px-step.open').forEach(loadStepBody);
-    gbody.scrollTop = top;
+    if (p.state === 'ok') gbody.querySelectorAll('.px-step').forEach(function (li, k) { if (p.steps[k]) li._h = stepKey(p.steps[k]); });
+    pxNew.hidden = true;
+    gbody.scrollTop = p.live && p.stick !== false ? gbody.scrollHeight : top;   // 进行中且没往上翻: 贴底跟着最新一步
+  };
+  // 实时刷新: 只追加新步骤、只换变了的耗时 / 状态两枚小件 —— 已有的步骤节点 (含展开的正文) 一个不动, 滚动位置保持。
+  var patchProcBody = function () {
+    var p = S.proc, ol = gbody.querySelector('.px-steps'), sum = gbody.querySelector('.px-sum');
+    if (!p || !ol || !sum) { drawProcBody(); return; }
+    var h = procSum(p);
+    if (sum._h !== h) { sum.innerHTML = h; sum._h = h; }
+    var have = {}, added = 0;
+    ol.querySelectorAll('.px-step').forEach(function (li) { have[li.getAttribute('data-use')] = li; });
+    p.steps.forEach(function (st) {
+      var li = have[st.id], k = stepKey(st);
+      if (!li) { li = tplOne(stepHTML(st)); li._h = k; ol.appendChild(li); added++; return; }
+      if (li._h === k) return;
+      li._h = k;
+      li.className = 'px-step k-' + st.kind + ' st-' + st.state + (PX.open[st.id] ? ' open' : '');
+      var row = li.querySelector('.px-row'), ms = row.querySelector('.px-ms'), nd = stepDur(st), sp = row.querySelector('.px-st');
+      if (ms && nd) ms.replaceWith(tplOne(nd)); else if (ms) ms.remove(); else if (nd) row.insertBefore(tplOne(nd), sp);
+      sp.replaceWith(tplOne(stepSt(st)));
+    });
+    if (added) { if (p.stick !== false) gbody.scrollTop = gbody.scrollHeight; else pxNew.hidden = false; }
   };
   gbody.addEventListener('click', function (e) {
+    var wo = e.target.closest && e.target.closest('.wz-open');
+    if (wo) {   // 成员面板里的「正在」行
+      var d = D.doing, w = D.wizard;
+      if (d && w && D.uid) openLive({ uid: D.uid, who: safeName(w.name || w.id), turn: d.turn || '', tool: d.tool, target: d.target, since: d.since });
+      return;
+    }
     var go = e.target.closest && e.target.closest('.px-go');
     if (go) { e.stopPropagation(); var rm = go.getAttribute('data-room'), mid = go.getAttribute('data-msg'); closeProc(); jumpRow({ id: mid, room: rm }); return; }
     var row = e.target.closest && e.target.closest('.px-row');
@@ -2050,17 +2110,37 @@
     if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('px-row')) { e.preventDefault(); e.target.click(); }
   });
   gbody.addEventListener('toggle', function (e) { var d = e.target; if (d.open && d.classList && d.classList.contains('tool-call')) loadTool(d); }, true);
+  // 从「正在」进来的面板按成员 (uid) 认人: 这一轮的 turn 标识每拍从最新的 D.live / D.doing 里找, 找不到就退化成「当前这一步」。
+  var liveCurOf = function (uid) {
+    var l = (D.live || []).filter(function (x) { return x.who === uid; })[0], d = D.doing;
+    return l ? { turn: l.turn || '', tool: l.tool, target: l.target, since: l.since } : d && D.uid === uid ? { turn: d.turn || '', tool: d.tool, target: d.target, since: d.since } : null;
+  };
+  var procPending = function (p) {
+    var sig = 'pending' + JSON.stringify(p.cur || {});
+    if (p.state === 'pending' && p.sig === sig) return;
+    p.state = 'pending'; p.sig = sig; drawProcBody();
+  };
   var fetchProc = function () {
     var p = S.proc;
     if (!p) return;
+    if (p.uid && !p.turnId) {
+      var c = liveCurOf(p.uid);
+      if (c) { p.cur = c; if (c.turn) p.turnId = c.turn; }
+      if (!p.turnId) { procPending(p); return; }
+    }
     api('api/steps', { turn: p.turnId }).then(function (r) {
       if (S.proc !== p) return;
-      if (!r.ok) { p.state = 'err'; p.err = r.error || '取不到这一轮'; stopProcTimer(); drawProcBody(); return; }
-      var sig = JSON.stringify([r.steps, r.line, r.live]);
+      if (!r.ok) {
+        if (p.uid) { procPending(p); return; }   // 「正在」进来的: 读不到先退化, 下一拍再试 (计时器不停)
+        p.state = 'err'; p.err = r.error || '取不到这一轮'; stopProcTimer(); drawProcBody(); return;
+      }
+      var sig = JSON.stringify([r.steps, r.live ? '' : r.line, r.live]);   // 进行中不看 line (含不断变的合计时长)
       if (p.state === 'ok' && sig === p.sig) { if (!r.live) stopProcTimer(); return; }   // 没变: 不碰 DOM (展开的正文 / 滚动位置)
+      var again = p.state === 'ok';
       p.sig = sig; p.steps = r.steps; p.line = r.line; p.live = r.live; p.state = 'ok';
-      drawProcBody();
-      if (!r.live) stopProcTimer();
+      var hl = ghead.querySelector('.gs-hl'); if (hl) hl.innerHTML = procHeadHTML();
+      if (again) patchProcBody(); else drawProcBody();
+      if (!r.live) { stopProcTimer(); drawTyping(); }
     }).catch(function () { /* 下一拍再试 */ });
   };
   var stopProcTimer = function () { if (S.proc && S.proc.timer) { clearInterval(S.proc.timer); S.proc.timer = 0; } };
@@ -2079,13 +2159,27 @@
     fetchProc();
     S.proc.timer = setInterval(fetchProc, 4000);
   };
+  // 点「正在」(线程底部指示 / 成员面板里的行): 右栏切到过程 (同 openProc 的面板与宽度规则), 内容 = 该成员当前这一轮已执行的步骤。再点同一位 = 关闭。
+  var openLive = function (o) {
+    var id = 'live:' + o.uid;
+    if (S.proc && S.proc.msgId === id) { closeProc(); return; }
+    stopProcTimer();
+    S.proc = { msgId: id, turnId: o.turn || '', uid: o.uid, key: ctxKey(), who: o.who || '', steps: [], line: '', live: true, sig: '', state: o.turn ? 'loading' : 'pending', err: '', timer: 0, cur: { tool: o.tool, target: o.target, since: o.since }, stick: true };
+    if (isNarrow()) S.gsSheet = true;
+    gbody._mode = '';
+    renderGraphSide();
+    restoreOpen(); drawTyping();
+    fetchProc();
+    S.proc.timer = setInterval(fetchProc, 4000);
+  };
   var closeProc = function (silent) {
     stopProcTimer();
     S.proc = null;
+    pxNew.hidden = true;
     S.gsSheet = false;
     gbody._mode = '';
     setFocus(false);
-    if (!silent) { renderGraphSide(); restoreOpen(); }
+    if (!silent) { renderGraphSide(); restoreOpen(); drawTyping(); }
   };
   // 线程底部「正在」指示 (IM 的「正在输入」): 本 room 里此刻有轮次在跑的成员 + 它最近一次调用 + 已跑多久。
   // 独立于消息流的 DOM (在 .thread-box 里 #thread 之下), 轮询重画消息流碰不到它; 已跑时长走 1s 的 .tg-dur.live 计时器。
@@ -2096,12 +2190,18 @@
     var live = D.roomId && S.pane !== 'board' && S.pane !== 'stats' && S.pane !== 'plan' ? (D.live || []) : [];
     if (!live.length) { typingEl.hidden = true; typingEl._html = ''; return; }
     var html = live.slice(0, 2).map(function (l) {
-      return '<span class="ty-one">' + avatarHTML({ kind: 'wizard', id: l.who }, l.name, l.who, 'xs') + '<b>' + esc(safeName(l.name)) + '</b> ' + (l.tool ? '正在: ' + esc(l.tool) : '正在处理') + (l.target ? ' <code>' + esc(l.target) + '</code>' : '') +
-        (l.since ? ' · 已 <span class="tg-dur live" data-since="' + esc(l.since) + '">' + esc(fmtDur(Math.max(0, Date.now() - l.since))) + '</span>' : '') + '</span>';
+      var on = !!(S.proc && S.proc.msgId === 'live:' + l.who);
+      return '<button type="button" class="ty-one" data-live="' + esc(l.who) + '" aria-expanded="' + on + '" aria-label="' + esc(safeName(l.name)) + ' 正在做的事 (在右栏看这一轮的过程)" title="在右栏看这一轮的过程">' + avatarHTML({ kind: 'wizard', id: l.who }, l.name, l.who, 'xs') + '<b>' + esc(safeName(l.name)) + '</b> ' + (l.tool ? '正在: ' + esc(l.tool) : '正在处理') + (l.target ? ' <code>' + esc(l.target) + '</code>' : '') +
+        (l.since ? ' · 已 <span class="tg-dur live" data-since="' + esc(l.since) + '">' + esc(fmtDur(Math.max(0, Date.now() - l.since))) + '</span>' : '') + '</button>';
     }).join('') + (live.length > 2 ? '<span class="ty-more">等 ' + live.length + ' 位</span>' : '');
     typingEl.hidden = false;
     if (typingEl._html !== html) { typingEl.innerHTML = html; typingEl._html = html; }
   };
+  typingEl.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('.ty-one[data-live]');
+    var l = b && (D.live || []).filter(function (x) { return x.who === b.getAttribute('data-live'); })[0];
+    if (l) openLive({ uid: l.who, who: safeName(l.name), turn: l.turn || '', tool: l.tool, target: l.target, since: l.since });
+  });
   // 描边: 消息流每次重画后 (4s 轮询) 重新打上「正在看这条的过程」。
   var restoreOpen = function () {
     inner.querySelectorAll('.rv-msg.proc-on').forEach(function (a) { a.classList.remove('proc-on'); });
@@ -2287,7 +2387,7 @@
     var src = !ctx && D.mode === 'room' && D.roomId && m.room && m.room !== D.roomId && /^web:/.test(m.room) ? '<span class="rv-src" title="这一句来自你和 ta 的网页对话 (与这个对话合在一条线上)">网页</span>' : '';
     var head = '<div class="rv-hd"><span class="rv-au ' + esc(m.author.kind) + '" data-node="' + esc(author) + '">' + esc(m.authorName) + '</span>' +
       (to.length ? '<span class="rv-to">→ ' + whoTags(to) + '</span>' : '') + (room ? '<span class="rv-rm">' + room + '</span>' : '') + src +
-      '<time title="' + esc(fmtDay(m.at)) + '">' + esc(fmtDay(m.at)) + '</time>' + statusSlot(m) + '</div>';
+      '<time title="' + esc(fmtDay(m.at)) + '">' + esc(fmtDay(m.at)) + '</time>' + (noDg ? '' : dgLine(m, true)) + statusSlot(m) + '</div>';
     var turnBtn = m.turn && !m.dg ? '<button type="button" class="rv-open" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="在右栏看这一轮的过程">过程<i class="rv-och" aria-hidden="true"></i></button>' : '';
     var tools = '<div class="rv-tools">' + turnBtn + webReplyBtn(m) + '<code class="rv-id" title="消息 id (chat_reply 的 re 写它)">' + esc(m.id) + '</code></div>';
     var v = D.verdicts && D.verdicts[m.id];
@@ -2297,7 +2397,7 @@
       '<div class="rv-avc">' + (cont ? '' : avatarHTML(m.author, m.authorName, author)) + '</div>' +
       '<div class="rv-body">' + tools + (cont ? '' : head) +
       // 过程发生在这句话之前: 活动条 / 过程框排在头与气泡之间, 与一轮里「先过程、后回复」的时间顺序一致。
-      dgLine(noDg ? {} : m) + bub + verdict + '</div></article>';
+      (cont && !noDg ? dgLine(m) : '') + bub + verdict + '</div></article>';
   };
   // 成员进出 = 居中的小号灰色系统通知 (服务端已把同类连续变动折成一条, 文案也是它写好的)。
   var noteHTML = function (n) {
@@ -2330,7 +2430,8 @@
       if (x.note) { prev = null; return noteHTML(x.note); }
       var m = x.msg, dup = !!(m.turn && m.dg && seenT[m.turn]);
       if (m.turn && m.dg) seenT[m.turn] = 1;
-      var h = msgHTML(m, ctx, contOf(prev, m), dup);
+      // 带过程入口的这一句要有自己的头行 (入口住在头行里): 不并进上一句。
+      var h = msgHTML(m, ctx, contOf(prev, m) && (dup || !(m.turn && m.dg)), dup);
       prev = m;
       return h;
     }).join('');

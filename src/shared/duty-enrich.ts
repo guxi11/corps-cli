@@ -17,7 +17,7 @@ export interface TurnReader {
   /** 一轮的摘要行; 空串 = 没有可说的。 */
   digestOf: (turnId: string) => string;
   /** 某 wizard (uid) 此刻最近一轮的「正在做」; 没有 = undefined。 */
-  liveOf: (uid: string) => { line: LiveLine; dg: string; /** 这一轮开始的时刻 (「已 42s」) */ since: number } | undefined;
+  liveOf: (uid: string) => { line: LiveLine; dg: string; /** 这一轮开始的时刻 (「已 42s」) */ since: number; /** 这一轮的 turn id (前端点「正在」开过程面板用; 只读, 页面不显示) */ turn?: string } | undefined;
 }
 
 /** 「逾期」只认服务端: 与 daemon 催办 / 看板「超时」列同一个谓词 (`overdueStateOf`: 看无动静时长, 子件血缘上的活动算数,
