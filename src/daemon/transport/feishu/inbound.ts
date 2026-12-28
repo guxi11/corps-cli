@@ -90,10 +90,14 @@ const addrOfEvent = (ev: LarkMessageEvent, openId: string): Addr => {
 
 /** 被 @ 的「其他人」(真人 / 别的 bot) 的 open_id: 不含本机器人与 `@_all`; 缺 open_id 的 @ 仍是 @ (退 user_id / union_id / 占位 key), 不能因为没 id 就当没艾特。
  *  本机器人身份没取到 (botOpenId 与 botName 都缺) = 认不出哪个是我, 一律不当「别人」(fail-open, 与 wrc.botNames 为空同理), 免得 @ 我的话被丢。 */
-export const othersMentioned = (mentions: readonly LarkMention[], ctx: InboundCtx): string[] =>
+export const mentionedOthers = (mentions: readonly LarkMention[], ctx: InboundCtx): Array<{ id: string; label: string }> =>
   !ctx.botOpenId && !ctx.botName
     ? []
-    : mentions.filter((x) => x.key !== "@_all" && !isBotMention(x, ctx)).map((x) => x.id?.open_id ?? x.id?.user_id ?? x.id?.union_id ?? x.key);
+    : mentions.filter((x) => x.key !== "@_all" && !isBotMention(x, ctx)).map((x) => {
+      const id = x.id?.open_id ?? x.id?.user_id ?? x.id?.union_id ?? x.key;
+      return { id, label: x.name || id };
+    });
+export const othersMentioned = (mentions: readonly LarkMention[], ctx: InboundCtx): string[] => mentionedOthers(mentions, ctx).map((o) => o.id);
 
 /** 入站事件 → HumanLine; 不是用户发的 / 缺发言人 = undefined (机器人互发不进 room)。 */
 export const humanLineOf = (ev: LarkMessageEvent, ctx: InboundCtx = {}, now: number = Date.now()): HumanLine | undefined => {
@@ -107,6 +111,7 @@ export const humanLineOf = (ev: LarkMessageEvent, ctx: InboundCtx = {}, now: num
   const acct = ctx.account ? { account: ctx.account } : {};
   const isDm = addr.kind === "direct";
   const bot = mentions.some((x) => isBotMention(x, ctx));
+  const others = mentionedOthers(mentions, ctx);
   const at = Number(m.create_time);
   return {
     transport: "feishu",
@@ -121,7 +126,8 @@ export const humanLineOf = (ev: LarkMessageEvent, ctx: InboundCtx = {}, now: num
     ...(m.parent_id ? { replyTo: { id: m.parent_id } } : {}),
     // 单聊里每句话都是对机器人说的
     mentionsBot: isDm || bot,
-    mentionsOthers: othersMentioned(mentions, ctx).map(humanId),
+    mentionsOthers: others.map((o) => humanId(o.id)),
+    mentionLabels: others.map((o) => o.label),
     handle: {
       transport: "feishu",
       ...acct,

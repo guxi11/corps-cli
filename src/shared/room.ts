@@ -192,6 +192,8 @@ export interface MsgRow extends OpBase {
   wake: string[];
   /** 入站显式给出: "bot" = 人 @ 了机器人 (等同点名 host, 由入站按事件写, 不从正文猜)。 */
   mention?: "bot";
+  /** 入站显式给出: 这句 @ 了别人而没 @ 机器人 (被 @ 的可读名)。只读事实, 不改唤醒目标; humanWakeTail 据它给被唤醒者一句「不是对你说的」。 */
+  atOthers?: string[];
   /** 频道 room 里这一行属于哪个帖子 (post_id; 帖子 room 还没诞生时用它表达归属)。 */
   post?: string;
   /** 这一行从哪个副源进来 (副源 base principal); 缺省 = 主源 = room id (不落字段)。
@@ -644,6 +646,8 @@ export interface Draft {
   statusGiven?: boolean;
   /** 入站显式给出: "bot" = 人 @ 了机器人 (等同点名 host)。 */
   mention?: "bot";
+  /** 见 MsgRow.atOthers。 */
+  atOthers?: string[];
   /** 频道 room 里这一行属于哪个帖子 (帖子 room 诞生前, 评论都记在频道 room 并带 post)。 */
   post?: string;
   /** 这一行从哪个副源进来 (multi-source-binding §3.3): 入站时写死, 缺省 = 本 room 主源。 */
@@ -938,7 +942,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
   const draftRow: MsgRow = {
     op: "msg", at: ctx.now, room: s.id, id: msgIdOf(s.id, seq), seq, author: d.author, ord: member?.ord ?? 0, speak,
     kind: d.kind, text: d.text, ...(to.length ? { to } : {}), ...(re.length ? { re } : {}), ...(status ? { status } : {}),
-    ...(d.mention ? { mention: d.mention } : {}), ...(d.post ? { post: d.post } : {}), ...(d.src ? { src: d.src } : {}), ...(toMonitor ? { monitor: true as const } : {}),
+    ...(d.mention ? { mention: d.mention } : {}), ...(d.atOthers?.length ? { atOthers: d.atOthers } : {}), ...(d.post ? { post: d.post } : {}), ...(d.src ? { src: d.src } : {}), ...(toMonitor ? { monitor: true as const } : {}),
     ...(closes.length ? { closes } : {}), wake: [], ...(d.interrupt ? { interrupt: true } : {}),
     ...(d.for ? { for: d.for } : {}), ...(d.after?.length ? { after: d.after } : {}), ...(d.planId ? { planId: d.planId } : {}),
     ...(d.files?.length ? { files: d.files } : {}), origin: d.origin, ...(d.ext ? { ext: d.ext } : {}),

@@ -8,6 +8,8 @@
 //
 // 只在**触发行里有人话**时才挂: 同伴 / 回执 / 定时那几轮不是新来的活, 也没有 `.x` 可点名。
 import type { Config } from "../shared/config.js";
+import { renderOthersMentionHint } from "../shared/mention-filter.js";
+import { renderReminder } from "../shared/reminder.js";
 import { isBoundRoom, rowText, type MsgRow } from "../shared/room.js";
 import { allNames } from "../shared/session-label.js";
 import type { SessionDirectory } from "./session/views.js";
@@ -49,6 +51,12 @@ export interface WakeTailPorts {
 const byTarget = (ms: readonly PeerMention[]): PeerMention[] =>
   [...new Map(ms.map((m) => [m.target, m] as const)).values()];
 
+/** 软规则 (飞书, 人 2d2beac6.82): 触发这次唤醒的人话**全部**是「@ 了别人而没 @ 机器人」→ 一句提示 (只提示, 不改唤醒目标; 有一条是冲着 bot 来的就不提示)。 */
+export const atOthersPart = (human: readonly MsgRow[]): Part => () => {
+  const labels = human.every((r) => r.atOthers?.length) ? [...new Set(human.flatMap((r) => r.atOthers ?? []))] : [];
+  return { text: labels.length ? renderReminder({ corps: "hint" }, [renderOthersMentionHint(labels)]) : "", keys: [] };
+};
+
 /** 触发这次唤醒的行 → 要挂的尾巴; 没有人话行 = undefined (什么也不挂)。 */
 export const humanWakeTail = (ports: WakeTailPorts, target: string, triggers: readonly MsgRow[]): WakeTail | undefined => {
   const human = triggers.filter((r) => r.author.kind === "human");
@@ -58,7 +66,7 @@ export const humanWakeTail = (ports: WakeTailPorts, target: string, triggers: re
   const mentions = byTarget(human.flatMap((r) => ports.mentionsOf(target, rowText(r))));
   const last = human.at(-1)!;
   return {
-    lead: [...(ports.isSteward(target) ? [steward] : []), peerMentionPart(mentions, ports.cwdOf(target))],
+    lead: [...(ports.isSteward(target) ? [steward] : []), atOthersPart(human), peerMentionPart(mentions, ports.cwdOf(target))],
     // 人在哪个群说的 (账本行所在 room, 绑定 room 的 id 就是群的 base principal)。
     via: { human: { channel: last.room } },
     // 这一轮的出处: 与 turn-opening 读回的同一条「最后一条人话」, dm / adhoc 是私下 ""。live 路径靠它 (reload 才读 transcript)。

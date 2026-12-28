@@ -12,7 +12,7 @@ import { WX_REQ } from "../../shared/wx-text.js";
 
 // 提及事实 (适配器给的 HumanLine.mentionsBot / mentionsOthers) 随帧带进 inbound: 适配器已把正文里的 @bot 剥掉, 文本里没有 @token 可推,
 // inbound 对带这个字段的帧直接信它, 不再用 detectBotName / 群启发式猜 (见 inbound.ts mentionFactsOf)。
-export interface MentionFacts { bot: boolean; others: readonly string[] }
+export interface MentionFacts { bot: boolean; others: readonly string[]; labels?: readonly string[] }
 
 const bodyBase = (l: HumanLine, room: string): Record<string, unknown> => ({
   aibotid: l.transport,
@@ -21,7 +21,7 @@ const bodyBase = (l: HumanLine, room: string): Record<string, unknown> => ({
   chattype: l.isDm ? "single" : "group",
   from: { userid: l.sender.id },
   create_time: Math.floor(l.at / 1000),
-  wz_mention: { bot: l.mentionsBot, others: l.mentionsOthers } satisfies MentionFacts,
+  wz_mention: { bot: l.mentionsBot, others: l.mentionsOthers, ...(l.mentionLabels ? { labels: l.mentionLabels } : {}) } satisfies MentionFacts,
   ...(l.replyTo?.text ? { quote: { msgtype: "text", text: { content: l.replyTo.text } } } : {}),
 });
 

@@ -37,7 +37,7 @@ import { applyOnboarding, bindSteward, classifyOnboardingInput, GUIDE_DESC, GUID
 import { isApprentice } from "./apprentice.js";
 import { ensureMeWizard, meWorkspaceOf, ME_TAG } from "./me-room.js";
 import { escapeRe, truncate, uniq } from "../shared/std.js";
-import { addressedElsewhere, addressedElsewhereByFacts } from "../shared/mention-filter.js";
+import { addressedElsewhere, addressedElsewhereByFacts, atOthersOf } from "../shared/mention-filter.js";
 import { endsWithBotFooter } from "../shared/message-footer.js";
 import { hookModePath, readHookMode, writeHookMode } from "../shared/hook-mode.js";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -738,6 +738,8 @@ export const installInboundRouter = (
     if (!isGroup(msg) || sourceOf(msg) === "channel") return false;
     const facts = mentionFactsOf(msg);
     // 非企微: 适配器给的事实 —— @ 了别人且没 @ 本机器人才拦; 开头点了 `.name` (显式寻址 wizard) 照旧放行。
+    // 飞书是软规则 (人 2d2beac6.82): 照常进账本 / monitor, 只在唤醒尾巴里提示「不是对你说的」(见 send 的 atOthers) —— 这里不丢。
+    if (facts && currentLine.getStore()?.transport === "feishu") return false;
     const others = facts ? addressedElsewhereByFacts(facts, raw) : addressedElsewhere(cfg.wrc.botNames, raw);
     if (!others.length) return false;
     log.info({ msgid: msg.msgid, chat: chatPrincipal(msg), from: msg.from?.userid, others }, "inbound: @ 了别人而非本机器人, 不进 monitor (丢弃)");
@@ -1445,11 +1447,14 @@ export const installInboundRouter = (
     // §4.1: 入口源已绑 / 帖子源首触 → 落承载 room (不是入口 base), 行上写死 src / post。
     const sr = opts.sourceRoute?.(chatPrincipal(msg));
     const channel = sr?.room ?? chatPrincipal(msg);
+    // 软规则: 群里这句 @ 了别人而没 @ 本机器人 (且没显式 `.name` 寻址) → 行上记下被 @ 的是谁, 唤醒尾巴据此提示被唤醒者「不是对你说的」。
+    const facts = mentionFactsOf(msg);
+    const atOthers = facts && isGroup(msg) && !named && sourceOf(msg) !== "channel" ? atOthersOf(facts, spoken || text) : [];
     // P7-S1 只记录不动行为: 人话 dispatch 前落一行 human (同步内存记账, 落盘在后台)。
     // room 模型: 人话行的去重键 = 企微 msgid (账本行 ext), 事件表已退役。
     try {
       // 回复回到发话的这个群 —— `who` 可能住在别的聊天 (名字全局可达)。
-      await (isSlashLine(text) ? bridge.slash : bridge.humanLine)({ eventId: undefined, identity: JSON.stringify(msg), originalAt: msg.create_time ? (msg.create_time < 1e12 ? msg.create_time * 1000 : msg.create_time) : Date.now(), principal: who, text, rawText: spoken || text, images, frame, streamId: msg.msgid, handle: handleOfFrame(frame), channel, speaker: `user:${msg.from.userid}`, quoted: parseQuote(msg.quote)?.body, ...(mentionBot ? { mentionBot: true } : {}), ...(named !== undefined ? { named } : {}), ...(sr?.src && sr.room !== sr.src ? { src: sr.src } : {}), ...(sr?.post ? { post: sr.post } : {}) });
+      await (isSlashLine(text) ? bridge.slash : bridge.humanLine)({ eventId: undefined, identity: JSON.stringify(msg), originalAt: msg.create_time ? (msg.create_time < 1e12 ? msg.create_time * 1000 : msg.create_time) : Date.now(), principal: who, text, rawText: spoken || text, images, frame, streamId: msg.msgid, handle: handleOfFrame(frame), channel, speaker: `user:${msg.from.userid}`, quoted: parseQuote(msg.quote)?.body, ...(mentionBot ? { mentionBot: true } : {}), ...(atOthers.length ? { atOthers } : {}), ...(named !== undefined ? { named } : {}), ...(sr?.src && sr.room !== sr.src ? { src: sr.src } : {}), ...(sr?.post ? { post: sr.post } : {}) });
     } catch (e) {
       log.error({ err: (e as Error).message }, "bridge dispatch failed");
       try { await say(frame, msg, withTagHeader(who, `[corps] error: ${(e as Error).message}`), true); } catch { /* ignore */ }
@@ -1660,15 +1665,6 @@ export const installInboundRouter = (
       const first = frames[0]?.body;
       if (!first || !ownsChat(line, room, first)) return;
       frames.forEach(run);
-      // 通用规则: 非单聊里 @ 了别人而没 @ 本机器人 → 整条不进 monitor、不唤醒、不回话。在拆帧之前一处判 —— 帧级的 addressesOthersOnly 只看
-      // 文本 / mixed 帧, 一条「文件 + @别人」的富文本拆出的文件帧会漏过去; 也赶在同群先到先得闸之前, 免得为别人的话发「本群由另一个 bot 接待」。
-      if (!line.isDm) {
-        const others = addressedElsewhereByFacts({ bot: line.mentionsBot, others: line.mentionsOthers }, line.text);
-        if (others.length) {
-          log.debug({ msgid: line.msgId, transport: line.transport, room, from: line.sender.id, others }, "inbound: @ 了别人而非本机器人, 整条不进 monitor (丢弃)");
-          return;
-        }
-      }
     },
   };
 };

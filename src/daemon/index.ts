@@ -610,7 +610,7 @@ const main = async (): Promise<void> => {
     const v = roomHub?.append(room, { author, kind: "say", text, origin: "inbound", ext: streamId,
       ...(placeholder ? { bubble: { stream: streamId, expires: cardExpires } } : {}), ...(re.length ? { re } : {}),
       ...(a.images?.length ? { files: a.images.map((p) => ({ path: p, kind: kindOf(p), name: basename(p) })) } : {}),
-      ...(to?.length ? { to } : {}), ...(a.mentionBot ? { mention: "bot" as const } : {}),
+      ...(to?.length ? { to } : {}), ...(a.mentionBot ? { mention: "bot" as const } : {}), ...(a.atOthers?.length ? { atOthers: a.atOthers } : {}),
       ...(meSrc ? { src: meSrc } : a.src ? { src: a.src } : {}), ...(a.post ? { post: a.post } : {}) });
     if (!v || !v.ok) {
       // 被拒不回退旧路径 (wiring C): 按 verdict 原因回一行系统提示 —— 人话不能丢, 也不能绕过账本。

@@ -162,6 +162,8 @@ export interface HumanLine {
   mentionsBot: boolean;
   /** 被点名的其他人 (已带命名空间的 id)。 */
   mentionsOthers: string[];
+  /** 与 mentionsOthers 一一对应的可读名 (缺 = 退回 id); 软规则的提示用它。 */
+  mentionLabels?: string[];
   /** 开占位 / 被动回复用; 可 JSON 往返。 */
   handle?: ReplyHandle;
   /** 只给日志, 不进账本。 */
