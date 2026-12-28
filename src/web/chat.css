@@ -1156,9 +1156,10 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 
 /* 交代卡: 顶部状态栏 (绿; 取消 = 灰) · 正文 · 底部产物 (commit / ARTIFACT) */
 .rv-msg.wb .rv-card { width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--line); background: var(--card) }
-.rv-msg.wb .rv-card.ok { border-color: color-mix(in srgb, var(--st-ok) 35%, var(--line)) }
-.rv-hbar { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-width: 0; padding: 7px 14px; border: 0; background: var(--st-ok-bg); color: var(--st-ok); font-size: var(--fs-sub); line-height: 1.5; text-align: left; cursor: pointer }
-.rv-card.off .rv-hbar { background: var(--st-off-bg); color: var(--st-off) }
+.rv-msg.wb .rv-card.ok { border-color: var(--line) }
+/* 状态栏用中性灰底 + 左侧 3px 绿条 (与 need / err 同一语言): 整块绿底 + 绿框紧挨视角色 (蓝紫) 气泡时两种色相打架, 绿只留给文字与细条。 */
+.rv-hbar { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-width: 0; padding: 7px 14px; border: 0; background: var(--them); box-shadow: inset 3px 0 0 var(--st-ok); color: var(--st-ok); font-size: var(--fs-sub); line-height: 1.5; text-align: left; cursor: pointer }
+.rv-card.off .rv-hbar { background: var(--them); color: var(--st-off); box-shadow: inset 3px 0 0 var(--st-off) }
 .rv-hbar:hover { filter: brightness(.97) }
 .rv-hbar b { flex: none; font-weight: 700 }
 .rv-hbar .rv-ht { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); opacity: .85 }
