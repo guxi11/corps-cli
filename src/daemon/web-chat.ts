@@ -11,7 +11,7 @@ import { WEB_COOKIE, WEB_CSRF_HEADER } from "../shared/brand-ids.js";
 import { allowFromOf } from "../shared/instance-policy.js";
 import { expandHome } from "../shared/paths.js";
 import { accountOfRoomId, isBoundId, transportOfRoomId } from "../shared/room-kind.js";
-import { DAEMON, whoKey, type Draft, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
+import { DAEMON, leaveOps, whoKey, type Draft, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
 import { dmRoomOfUser } from "../shared/user-id.js";
 import {
   CODE_TTL_MS, EMPTY_LIMITS, clientIpOf, isLoopback, issueBatch, issuerKey, judgeCsrf, judgeIssue, judgeRedeem, judgeRoomWrite, judgeSessionRate, judgeTransport,
@@ -20,6 +20,13 @@ import {
 } from "../shared/web-auth.js";
 import { isWebRoom, parseWebRoom, webRoomId } from "../shared/web-room.js";
 import type { Handler } from "./http.js";
+
+/** web 1:1 room 里不该有 monitor (人直接对 wizard 说, 无点名人话交 host): 把已入座的请出去。
+ *  走 leaveOps —— monitor 名下人提的账转给 host (带一行 trigger 唤醒它), 不直写账本; 没有 monitor / 不是 web room = []。纯函数。 */
+export const webMonitorEvictOps = (s: RoomState | undefined, at: number): RoomOp[] =>
+  s && isWebRoom(s.id)
+    ? [...s.members.values()].filter((m) => m.role === "monitor").flatMap((m) => leaveOps(s, m.who, DAEMON, at, "web 1:1 room 不设 monitor"))
+    : [];
 
 export const COOKIE = WEB_COOKIE;
 const MAX_BODY = 64 * 1024;
@@ -66,6 +73,8 @@ export interface WebChat {
   issue: (issuer: Issuer) => IssueResult;
   /** `/chat logout`: 作废该人全部会话, 返回条数。 */
   revokeAll: (issuer: Issuer) => number;
+  /** boot 清扫: 全部已有 web room 里的 monitor 请出去 (旧版本 / 被误招的); 返回清了几个 room。 */
+  sweepMonitors: () => number;
   /** 只给测试 / 诊断。 */
   sessionCount: () => number;
 }
@@ -218,6 +227,8 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     const s = deps.state(room);
     const me: Who = { kind: "wizard", id: w.uid };
     const hu = humanWho(human);
+    const evict = webMonitorEvictOps(s, now());
+    if (evict.length) deps.write(room, evict);
     if (s && s.members.has(whoKey(me)) && s.members.has(whoKey(hu))) return room;
     const at = now();
     let ord = s?.nextOrd ?? 1;
@@ -358,6 +369,11 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
   return {
     routes: Object.fromEntries(WEB_WRITE_ROUTES.map((k) => [k, table[k]!])),
     codeRoute, issue, revokeAll, sessionCount: () => sessions.size,
+    sweepMonitors: () => deps.roomIds().filter(isWebRoom).filter((id) => {
+      const ops = webMonitorEvictOps(deps.state(id), now());
+      if (ops.length) deps.write(id, ops);
+      return ops.length > 0;
+    }).length,
   };
 };
 

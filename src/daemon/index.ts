@@ -1939,6 +1939,7 @@ const main = async (): Promise<void> => {
       linkOf: (issuer) => chatUrlFor(cfg.daemon, dmRoomOfUser(issuer.human)),
     });
     webChatPort = webChat;
+    try { const n = webChat.sweepMonitors(); if (n) roomLog.info({ rooms: n }, "web: boot 清扫 — web 1:1 room 里的 monitor 已请出"); } catch (e) { roomLog.warn({ err: errText(e) }, "web: monitor 清扫失败 (不影响启动)"); }
     for (const [key, handler] of Object.entries(webChat.routes)) http.register(key, handler);
     http.register("POST /web/code", guarded(webChat.codeRoute));
     // boot 摘 lead: leadOf 全关了的, 以及没有 leadOf 的老 lead 名下已无同伴的活 (2026-11-22 admin 选 B)。
@@ -3013,7 +3014,8 @@ const main = async (): Promise<void> => {
       // 独狼领主也要感知「没点名给它的消息是否需要它回应」, 不再按成员数、不回落 host 兜底。
       // 例外: 单聊 (人私聊 = 直接说给全局领主) / .me 独立对话 / 引导中的群与频道 (人话要落引导化身,
       // perceptron 会把它抢走)。
-      if (room.startsWith("user:") || room.startsWith("me:")) return;
+      // web 1:1 同理: 人直接对这个 wizard 说, 没有「该由谁回应」要判。
+      if (room.startsWith("user:") || room.startsWith("me:") || isWebRoom(room)) return;
       if (needsOnboarding(cfg, wizardStore(), room)) return;
       const channelKey = channelKeyOf(cfg, room);
       if (channelKey && !channelMonitorWanted(cfg, wizardStore(), channelKey)) return;

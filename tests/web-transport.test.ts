@@ -20,7 +20,7 @@ import { capsProblems } from "../src/shared/transport.js";
 import { endpointViews } from "../src/shared/transport-view.js";
 import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
-import { createWebChat, type WebChat } from "../src/daemon/web-chat.js";
+import { createWebChat, webMonitorEvictOps, type WebChat } from "../src/daemon/web-chat.js";
 import { VIEW_ROUTES } from "../src/daemon/http.js";
 import { WEB_WRITE_ROUTES } from "../src/shared/web-auth.js";
 import { WEB_COOKIE, WEB_CSRF_HEADER } from "../src/shared/brand-ids.js";
@@ -432,6 +432,83 @@ assert.equal(store.get("chat:wrOther")!.msgs.length, 0, "被拒的话没有落�
   assert.equal((await codeRoute({})).status, 200, "缺省 = defaultChat 的人");
   setWeb({ linkCode: false });
   assert.ok(!(await codeRoute({ as: "user:alice" })).json.link, "linkCode:false 不给带码链接");
+}
+
+// ── web 1:1 room 不招 monitor: 无点名人话直接交 host (人 → AliceNash0 真机实测被 perceptron 接走) ──
+{
+  const MON = uid(8);
+  const dir2 = mkdtempSync(join(tmpdir(), "web-monitor-"));
+  const store2 = openRoomStore(dir2);
+  const wiz2: Record<string, { target: string; name: string }> = { [WID]: { target: "chat:wrG#bot", name: "bot" }, [MON]: { target: "chat:wrG#monitor", name: "monitor-1" } };
+  const asked: string[] = [];
+  let hub2: ReturnType<typeof createRoomHub>;
+  const seatMonitor = (room: string): void => {
+    asked.push(room);
+    const st = store2.get(room)!;
+    hub2.write(room, [{ op: "join", at: 5, room, who: { kind: "wizard", id: MON }, ord: st.nextOrd, via: "invite", by: DAEMON, role: "monitor" }]);
+  };
+  hub2 = createRoomHub({
+    store: store2, now: () => nowMs, wizardOf: (u) => wiz2[u], nameOf: (w: Who) => (w.kind === "wizard" ? "." + (wiz2[w.id]?.name ?? w.id) : w.id), roomLabel: (r) => r,
+    mirror: async () => true, live: async () => true, idle: async () => true, activeAt: () => 0, inFlight: () => false, inApproval: () => false,
+    interrupt: async () => undefined, paste: async () => "ok",
+    ensurePerceptron: seatMonitor, // 与 index.ts 同款: 需要感知的人话来了就懒建 monitor
+  });
+  const chat2 = createWebChat({
+    cfg: () => cfg, log: pino({ level: "silent" }), now: () => nowMs, rand: bytesSeq,
+    state: (r): RoomState | undefined => store2.get(r), roomIds: store2.ids, write: (r, ops) => { hub2.write(r, ops); }, append: (r, d) => hub2.append(r, d),
+    wizardByUid: (u) => (u === WID ? { uid: u, name: "bot" } : undefined), wizardByNameOrUid: (q) => (q.replace(/^\./, "") === "bot" ? { uid: WID, name: "bot" } : undefined),
+    nameOf: (h) => h, isContainer: async () => false, notify: () => undefined, linkOf: () => undefined,
+  });
+  const H: Who = { kind: "human", id: "alice" };
+  // (1) 新 web room: 无点名人话 → wake 只有 host, 不懒建 monitor
+  chat = chat2;
+  const i = chat2.issue(alice);
+  if (!i.ok) throw new Error("issue");
+  const ck = cookieOf(await login(i.short));
+  const op = await call("POST /api/web/open", { headers: { cookie: ck }, body: { to: "bot" } });
+  const r1 = await sayAs(ck, { room: op.json.room, text: "直接对你说", nonce: "m-1" });
+  assert.equal(r1.status, 200);
+  const row1 = store2.get(op.json.room)!.byId.get(r1.json.id)!;
+  assert.deepEqual(row1.wake, [WID], "wake 只有 host wizard");
+  assert.equal(row1.monitor, undefined, "没交给 monitor");
+  assert.deepEqual(asked, [], "web room 不触发 ensurePerceptron (不懒建 monitor)");
+  assert.ok(![...store2.get(op.json.room)!.members.values()].some((m) => m.role === "monitor"), "没有 monitor 入座");
+  assert.ok(store2.get(op.json.room)!.duties.size === 1 && [...store2.get(op.json.room)!.duties.values()][0]!.slot === "host", "duty 开在 host 槽位");
+  // 对照: 同样的人话进普通绑定群, 仍会懒建 monitor (别的 room 行为不变)
+  store2.ensure("chat:wrG", { at: 1, kind: "wecom-group", by: DAEMON });
+  hub2.write("chat:wrG", [{ op: "join", at: 2, room: "chat:wrG", who: { kind: "wizard", id: WID }, ord: 1, via: "founder", by: DAEMON }]);
+  hub2.append("chat:wrG", { author: H, kind: "say", text: "群里说", origin: "inbound", ext: "g-m1" });
+  assert.deepEqual(asked, ["chat:wrG"], "普通群照旧懒建 monitor");
+
+  // (2) 历史遗留: 已有 monitor 入座的 web room (线上 web:admin|… 的情形): 人话仍直接交 host, 清扫把 monitor 请出, 它名下人提的账转给 host
+  const legacy = webRoomId("alice", WID).replace("alice", "legacy");
+  store2.ensure(legacy, { at: 1, kind: "wecom-dm", by: DAEMON });
+  hub2.write(legacy, [
+    { op: "join", at: 2, room: legacy, who: { kind: "wizard", id: WID }, ord: 1, via: "founder", by: DAEMON },
+    { op: "join", at: 3, room: legacy, who: H, ord: 2, via: "invite", by: DAEMON },
+    { op: "join", at: 4, room: legacy, who: { kind: "wizard", id: MON }, ord: 3, via: "invite", by: DAEMON, role: "monitor" },
+  ]);
+  const stale = hub2.append(legacy, { author: H, kind: "say", text: "还有 monitor 时的话", origin: "inbound", via: "web", ext: "web:l-1" });
+  assert.ok(stale.ok);
+  if (!stale.ok) throw new Error("append");
+  assert.deepEqual(stale.row.wake, [WID], "已有 monitor 入座也不再接走: wake 只有 host");
+  assert.equal(stale.row.monitor, undefined);
+  // 模拟老行为留下的账 (线上 e99ac03d.1): 人话被 monitor 接走, 判决 (perceive op) 把这条人话的 duty 开在 monitor 名下
+  const seq0 = store2.get(legacy)!.seq;
+  store2.append(legacy, [
+    { op: "msg", at: 9, room: legacy, id: "legacy.9", seq: seq0 + 1, author: H, ord: 2, speak: "free", kind: "say", text: "老的一条", wake: [MON], origin: "inbound", monitor: true } as MsgRow,
+    { op: "perceive", at: 10, room: legacy, duty: "legacy.9", to: [{ kind: "wizard", id: MON }], asker: H, by: { kind: "wizard", id: MON } },
+  ]);
+  const heldByMon = (): number => [...store2.get(legacy)!.duties.values()].filter((d) => d.slot === "wizard:" + MON && !d.closed).length;
+  assert.equal(heldByMon(), 1, "前提: monitor 名下挂着一条未关的人话账");
+  assert.equal(chat2.sweepMonitors(), 1, "清扫: 一个 web room 里有 monitor");
+  assert.ok(![...store2.get(legacy)!.members.values()].some((m) => m.role === "monitor"), "monitor 已退场");
+  assert.equal(chat2.sweepMonitors(), 0, "幂等");
+  assert.equal(heldByMon(), 0, "monitor 名下没有未关的账");
+  assert.ok([...store2.get(legacy)!.duties.values()].some((d) => d.msg === "legacy.9" && !d.closed && d.slot === "wizard:" + WID), "那条人话的账转给了 host (人提的账不丢)");
+  assert.ok(store2.get(legacy)!.msgs.some((m) => m.sys === "left-handoff" && m.wake.includes(WID)), "并有一行 trigger 唤醒 host");
+  assert.equal(webMonitorEvictOps(store2.get("chat:wrG"), 1).length, 0, "非 web room 不动");
+  assert.equal(webMonitorEvictOps(undefined, 1).length, 0);
 }
 
 // web 不是 IM 端点: /status.transports 里不列 (否则 corps init 在没有任何 IM 连上时也判就绪)

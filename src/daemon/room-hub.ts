@@ -12,6 +12,7 @@
 // → 当轮提醒一次; 再闲下来仍没交代 → 给提问者写一条系统行。
 // 带 Stop hook 的后端 (onStop) 把「提醒一次」提前到轮内: CLI 要结束时 hook 来问, 有欠账就
 // block 让它同一轮接着交代; 轮终这条路只在 hook 没来问时兜底。
+import { isWebRoom } from "../shared/web-room.js";
 import type { Logger } from "pino";
 import {
   DAEMON, afterIsFake, afterTriggerText, afterWakeDue, dutyAnswered, hasMonitor, holderOf, isBoundRoom, judge, mirrors, coversBubble, openDuties,
@@ -162,7 +163,7 @@ export const createRoomHub = (p: HubPorts) => {
     // 懒建 (2026-11-24): 第一条需要感知的人话先建 perceptron (join op 落在本 state 上), 再进 judge ——
     // judge 的 toMonitor 立刻看得见它。回调抛错不拦 append (建不成 = 照旧落 host)。
     if (p.ensurePerceptron && d.kind === "say" && d.author.kind === "human" && isBoundRoom(room)
-      && d.mention !== "bot" && !(d.to ?? []).some((t) => t.kind === "wizard") && !hasMonitor(s)) {
+      && !isWebRoom(room) && d.mention !== "bot" && !(d.to ?? []).some((t) => t.kind === "wizard") && !hasMonitor(s)) {
       try { p.ensurePerceptron(room); } catch (e) { p.log?.warn({ room, err: String(e) }, "room: ensurePerceptron 失败 (本行照旧落 host)"); }
     }
     const v = judge(s, d, {
