@@ -72,6 +72,8 @@ const rd: TurnReader = {
   assert.deepEqual([d.owesTotal, d.owedTotal], [1, 1], "已关的不算");
   assert.deepEqual([d.owes[0]!.msg, d.owes[0]!.other, d.owes[0]!.title], [x.id, "alice", "看下这个报错 线上白屏"]);
   assert.equal(d.owed[0]!.other, "alice");
+  assert.deepEqual(d.owes[0]!.otherWho, A, "对方的身份随条目给 (前端据它把名字做成可点的链接)");
+  assert.deepEqual(d.owed[0]!.otherWho, A);
   assert.deepEqual(debtsOf([s2], uid(9), names), { owes: [], owesTotal: 0, owed: [], owedTotal: 0 });
 }
 console.log("duty-enrich ok");

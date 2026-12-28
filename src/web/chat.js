@@ -1605,25 +1605,40 @@
   };
   // 数据源 → 统一模型: room 事项 (dutyFacts) / 派活行的标 (DutyMark) / 名片的欠 · 被欠 (DebtItem) / 关账标 (CloseMark)。
   var duOfFact = function (d) { return { open: true, at: d.at, ball: d.ball || null, msg: d.msg, room: D.roomId, title: d.title || d.summary, askerName: d.askerName, holderName: d.holderName, holder: d.holder, kind: d.kind, seq: d.seq }; };
+  // 欠 / 被欠: 对方的身份 (新 daemon 给 otherWho; 老 daemon 只给名字 → 按名册里的名字 (wizard 名全机唯一) 找节点, 找不到就只是一段字), 名字据此做成可点的链接。
+  var debtNid = function (x) {
+    if (x.otherWho) return nodeIdOf(x.otherWho);
+    var byName = x.other ? (W.nodes || []).filter(function (n) { return String(n.name || '').replace(/^\./, '') === x.other; })[0] : null;
+    return byName ? byName.target : '';
+  };
   var duOfDebt = function (x, asHolder, me) {
+    var nid = debtNid(x);
     return { open: true, at: x.at, ball: x.ball || null, msg: x.msg, room: x.room, roomLabel: x.roomLabel, title: x.title, kind: x.kind,
-      askerName: asHolder ? x.other : me, holderName: asHolder ? me : x.other };
+      askerName: asHolder ? x.other : me, holderName: asHolder ? me : x.other, askerNid: asHolder ? nid : '', holderNid: asHolder ? '' : nid };
   };
   var duOfClose = function (c, closeMsg, room) {
     return { open: false, status: c.status, at: c.at, closedAt: c.closedAt, msg: c.ask, closeMsg: closeMsg, room: room, title: c.title, askerName: c.askerName, holderName: c.holderName };
   };
-  var duWho = function (o) { return esc(safeName(o.askerName || '?')) + ' <span class="du-arr">→</span> ' + esc(safeName(o.holderName || '?')); };
+  // 谁 → 谁: 跨 room 的卡 (成员模式) 把「对方」做成可点的名字 (换到 ta 的视角)。
+  var duWho = function (o) {
+    var nm = function (name, nid) {
+      var t = esc(safeName(name || '?'));
+      return nid ? '<button type="button" class="du-wh" data-node="' + esc(nid) + '" title="看 ' + t + ' 的全部聊天记录">' + t + '</button>' : t;
+    };
+    return nm(o.askerName, o.askerNid) + ' <span class="du-arr">→</span> ' + nm(o.holderName, o.holderNid);
+  };
   var duAge = function (o) { return o.open ? '已 ' + bdDur(srvNow() - o.at) : '用时 ' + bdDur((o.closedAt || o.at) - o.at); };
-  // card: 标题 · 谁 → 谁 · 状态 pill · 已多久; opt.room = 带上所在 room 名 (跨 room 的成员模式); 已关的另带一枚「交代」跳到关账行。
+  // card: 标题 (点它 = 跳到派活那一行) · 状态 pill · 谁 → 谁 · 已多久; opt.room = 带上所在 room 名 (跨 room 的成员模式); 已关的另带一枚「交代」跳到关账行。
+  // 标题与名字是各自的 button, 不嵌套: 卡片其余地方的点击由 bindDutyJumps 转给标题。
   var duCard = function (o, opt) {
     opt = opt || {};
     var st = duState(o), tip = (o.kind ? (DUTY_KIND[o.kind] || o.kind) + ' · ' : '') + (o.roomLabel ? o.roomLabel + ' · ' : '') + '点击定位到派活那一行';
     return '<div class="du-card st-' + st + '" data-du-card="' + esc(o.msg) + '" data-du-holder="' + esc(o.holder ? o.holder.kind + ':' + o.holder.id : '') + '">' +
-      '<button type="button" class="du-main" data-jump-msg="' + esc(o.msg) + '" data-jump-room="' + esc(o.room || '') + '" title="' + esc(tip) + '">' +
-        '<span class="du-t">' + (esc(o.title) || '<i>(无正文)</i>') + '</span>' +
-        '<span class="du-m">' + duPill(o) + '<span class="du-who">' + duWho(o) + '</span><span class="du-age">' + esc(duAge(o)) + '</span></span>' +
+      '<div class="du-body">' +
+        '<button type="button" class="du-main" data-jump-msg="' + esc(o.msg) + '" data-jump-room="' + esc(o.room || '') + '" title="' + esc(tip) + '"><span class="du-t">' + (esc(o.title) || '<i>(无正文)</i>') + '</span></button>' +
+        '<div class="du-m">' + duPill(o) + '<span class="du-who">' + duWho(o) + '</span><span class="du-age">' + esc(duAge(o)) + '</span></div>' +
         (opt.room && o.roomLabel ? '<span class="du-rm">' + esc(o.roomLabel) + '</span>' : '') +
-      '</button>' +
+      '</div>' +
       (o.closeMsg ? '<button type="button" class="du-go" data-jump-msg="' + esc(o.closeMsg) + '" data-jump-room="' + esc(o.room || '') + '" title="跳到交代那一行">交代</button>' : '') + '</div>';
   };
   var dutyCardsHTML = function (list, opt) { return list.map(function (o) { return duCard(o, opt); }).join(''); };
@@ -1730,8 +1745,17 @@
       (ds.closed.length && !folded ? '<div class="du-list closed">' + dutyCardsHTML(ds.closed.slice(0, 12)) + '</div>' : '') + '</section>';
   };
   // 点卡 / 「交代」: 消息流滚到那一行并高亮 (jumpRow 同一条路径); 窄屏先收起 sheet。
+  // 右栏在 .main 之外: 从这里发起的跳转要显式标成「从 detail 区发起」(S.fromMain), 才会压返回栈、顶栏才有「返回」。
   var bindDutyJumps = function () {
-    gside.querySelectorAll('[data-jump-msg]').forEach(function (el) { el.onclick = function () { setGsSheet(false); jumpRow({ id: el.getAttribute('data-jump-msg'), room: el.getAttribute('data-jump-room') || D.roomId }); }; });
+    gside.querySelectorAll('[data-jump-msg]').forEach(function (el) {
+      el.onclick = function () { S.fromMain = true; setGsSheet(false); jumpRow({ id: el.getAttribute('data-jump-msg'), room: el.getAttribute('data-jump-room') || D.roomId }); };
+    });
+    gside.querySelectorAll('button.du-wh[data-node]').forEach(function (el) {
+      el.onclick = function () { S.fromMain = true; setGsSheet(false); goRole(el.getAttribute('data-node')); };
+    });
+    gside.querySelectorAll('.du-card').forEach(function (c) {
+      c.onclick = function (e) { if (e.target.closest && e.target.closest('button')) return; var m = c.querySelector('.du-main'); if (m) m.click(); };
+    });
   };
   // <group-break>: 成员栏 human / wizard 两组之间的分割线落在哪一行 (= 第一个 wizard 的下标); 两组有一组为空就没有分割线 (-1)。
   // 人在前、wizard 在后 (见排序), 所以只要首位是人、且后面有 wizard, 才有「两侧」。
@@ -2066,6 +2090,15 @@
   var membersBtn = function () {
     var n = (D.members || []).length;
     return n ? '<button type="button" class="rv-act gs-open" id="gs-open" aria-label="成员栏">👥 ' + n + ((D.duties || []).length ? '<i class="gs-pip"></i>' : '') + '</button>' : '';
+  };
+  // 选中着 room 时的「退出对话」: 清掉 room 选中, 回到当前视角成员的全部聊天记录 (压一格返回栈, 顶栏「返回」能再回来)。
+  var allRecordsBtn = function () {
+    return D.roomId && D.role && !/^human:/.test(D.role) ? '<button type="button" class="rv-act rv-all" id="rv-all" title="退出这个对话, 回到 ' + esc(roleNodeName()) + ' 的全部聊天记录">‹ 全部记录</button>' : '';
+  };
+  // 窄屏看某成员的全部记录时, 欠 / 被欠只在「成员」面板里: 入口放头右侧, 有账时带红点。
+  var memberSheetBtn = function () {
+    var ds = D.debts, n = ds ? (ds.owesTotal || 0) + (ds.owedTotal || 0) : 0;
+    return D.wizard && D.cardRole === D.role ? '<button type="button" class="rv-act gs-open" id="gs-open" aria-label="成员面板">成员' + (n ? ' · ' + n + '<i class="gs-pip"></i>' : '') + '</button>' : '';
   };
   // 一条消息 = 气泡外的一行头 (谁 → 谁 · 哪个 room · 状态 · 时刻) + 一颗气泡。
   // 头在外面是历史方案: 气泡只装正文, 身份与路由不跟着正文一起被染色。
@@ -3648,8 +3681,9 @@
     var r = D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 };
     var label = roomTitle(r);
     // 顶栏 = room 名 (最多两行, 不截断) + 副行 (成员头像叠放 · 人数 · 进行中 N · 传输徽标 · 以谁的身份看): 视角只在副行写一处; 视角的详情在左上名片, host / 成员 / 绑定在成员侧栏。
-    header(esc(label), roomSub(roomById(D.roomId) || r), membersBtn(), false, '');
+    header(esc(label), roomSub(roomById(D.roomId) || r), allRecordsBtn() + membersBtn(), false, '');
     var gso = $('#gs-open'); if (gso) gso.onclick = function () { setGsSheet(!S.gsSheet); };
+    var gall = $('#rv-all'); if (gall) gall.onclick = function () { S.fromMain = true; toggleRoom(D.roomId); };
     rolebar();
     renderUsage();
     renderGraphSide();
@@ -3710,7 +3744,8 @@
     // 没选中 room 时标题 =「<role 名> 的全部聊天记录」: 这一页 = 这个 role 在所有 room 里的记录 (不写「视角」)。
     header(plan ? '<span class="rv-lb">📅</span> 日程与计划' : esc(roleNodeName()) + ' 的全部聊天记录',
       plan ? esc(roleNodeName()) + ' 名下的定时任务与计划' : '',
-      plan ? '<button class="rv-act" id="rv-back">‹ 对话</button>' : '');
+      plan ? '<button class="rv-act" id="rv-back">‹ 对话</button>' : memberSheetBtn());
+    var gso2 = $('#gs-open'); if (gso2) gso2.onclick = function () { setGsSheet(!S.gsSheet); };
     rolebar();
     renderGraphSide();
     drawTyping();
@@ -3916,7 +3951,7 @@
     if (!on) { if (jb) jb.remove(); return; }
     if (!jb) {
       jb = document.createElement('button');
-      jb.className = 'back jb'; jb.id = 'tb-jb'; jb.setAttribute('aria-label', '返回上一个视图'); jb.title = '返回'; jb.innerHTML = BACK_SVG;
+      jb.className = 'back jb'; jb.id = 'tb-jb'; jb.setAttribute('aria-label', '返回上一个视图'); jb.title = '返回上一个视图 (浏览器后退同效)'; jb.innerHTML = BACK_SVG + '<span class="jb-t">返回</span>';
       jb.onclick = function () { history.back(); };
       chatheadEl.insertBefore(jb, chatheadEl.firstChild);
     }
@@ -4510,7 +4545,7 @@
   // 当前 room 可写时底部出现输入框。输入框是 .main 里一块常驻 DOM (不在 #thread-in 里), 4s 轮询重绘 room 碰不到它,
   // 草稿 / 焦点 / 光标原样留着; syncComposer 只切 hidden、改提示, 从不重建 textarea。
   // 前端的 me.rooms 只是 UX 快照, 服务端每次写入都会重校验。
-  var WEB = { state: 'unknown', me: null, drafts: {}, re: null, pending: null, sending: false, opening: false, meAt: 0, outbox: [], burst: null, dest: { role: '', room: '' }, destOpen: false };
+  var WEB = { state: 'unknown', me: null, drafts: {}, sel: {}, re: null, pending: null, sending: false, opening: false, meAt: 0, outbox: [], burst: null, dest: { role: '', room: '' }, destOpen: false };
   var webEl = null;       // 输入区外壳 #web-composer
   var webSlots = [];      // 会话入口 (顶栏一个 + 窄屏会话列表页一个)
   // 与 daemon/me-room.ts meUser 同一写法 (无损可逆编码): 用来认「本人的 web: room」, web:<enc(human)>|<wizardUid>。
@@ -4574,10 +4609,16 @@
   };
   var webReason = function (r) { return (r.body && (r.body.reason || r.body.error)) || ('HTTP ' + r.status); };
   var webToastEl = null, webToastT = 0;
-  var webToast = function (text) {
+  var webToast = function (text, act) {
     if (!webToastEl) { webToastEl = document.createElement('div'); webToastEl.className = 'web-toast'; webToastEl.setAttribute('role', 'status'); document.body.appendChild(webToastEl); }
-    webToastEl.textContent = text; webToastEl.classList.add('on');
-    clearTimeout(webToastT); webToastT = setTimeout(function () { webToastEl.classList.remove('on'); }, 4500);
+    webToastEl.textContent = text;
+    if (act) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'web-toast-act'; b.textContent = act.label;
+      b.onclick = function () { webToastEl.classList.remove('on'); act.go(); };
+      webToastEl.appendChild(b);
+    }
+    webToastEl.classList.add('on');
+    clearTimeout(webToastT); webToastT = setTimeout(function () { webToastEl.classList.remove('on'); }, act ? 9000 : 4500);
   };
 
   // 会话入口 (顶栏; 窄屏在会话列表页再放一份, 否则没进 room 前看不到入口)。
@@ -4589,10 +4630,9 @@
     webSlots.forEach(function (el) { if (el._html !== html) { el._html = html; el.innerHTML = html; el.hidden = !html; } });
   };
   var composerNote = function (mv) {
-    // 当前 room 在页面上时底部那一行: 只读部署 / 没会话 / 会话在但这个 room 不开放。null = 不画提示 (输入框或根本不在 room 里)。
+    // 当前 room 在页面上时底部那一行: 只读部署 / 没会话。null = 不画提示 (输入框, 或已登录但这里没有可说话的对象 —— 那就什么都不写, 不再写「不开放」)。
     if (WEB.state === 'readonly') return '这里是只读视图。要在 web 里说话, 请打开本机 daemon 的 chat (在 IM 单聊里发 /chat 取凭据)。';
     if (WEB.state === 'anon') return '<button type="button" class="web-link" data-web="login">输入凭据</button> 后可以' + (mv ? '对 ' + esc(mv) + ' 说话' : '在这个 room 里说话') + ' (在 IM 单聊里发 /chat 获取)。';
-    if (WEB.state === 'authed') return '这个 room 不开放 web 发话: 只有你所在的群 / 单聊, 以及你和成员的 web 对话可以说话。';
     return null;
   };
   var webPane = function () { return !S.pane || S.pane === 'msgs'; };
@@ -4600,13 +4640,55 @@
   var syncComposer = function () {
     try { syncComposerNow(); } catch (e) { if (window.console) console.error('chat: composer', e); }   // 输入区出错不能让 room 渲染 (header 里调它) 跟着倒
   };
+  // room 里能「对谁说」的 wizard 成员: 去掉已离开的和 monitor (perceptron 只旁听判决, 点名它没有意义)。
+  var roomWizards = function () {
+    var mons = {};
+    ((roomById(D.roomId) || {}).members || []).forEach(function (m) { if (m.role === 'monitor' && m.who) mons[m.who.id] = true; });
+    return (D.members || []).filter(function (m) { return m.kind === 'wizard' && !m.gone && !mons[m.id]; });
+  };
+  // room 视图的输入对象 (契约 docs/design/web-transport.md §6.1):
+  //   room = 我能直接发话的 room (绑定群 / 单聊 / 我的 web 对话): 发进 room 本身; 里面有多位 wizard 时多一行「对谁说」(不选 = host, 没有 host 必须选);
+  //   pm   = 我不能直接往里写的 room (dm / adhoc / 没放行 / 容器…) 但里面有 wizard: 不改写权, 改成「私聊」—— 选一位 (缺省 host) 发进「我和 ta 的 web 对话」;
+  //   null = 其余 (成员视图 / 没会话 / room 里没有 wizard)。
+  var roomCtx = function () {
+    if (D.mode !== 'room' || !D.roomId || WEB.state !== 'authed' || !WEB.me || !webPane()) return null;
+    var ws = roomWizards();
+    if (webCan(D.roomId)) return { kind: 'room', key: D.roomId, ws: ws };
+    return ws.length ? { kind: 'pm', key: D.roomId, ws: ws } : null;
+  };
+  var hostOfWs = function (ws) { return ws.filter(function (m) { return m.host; })[0] || null; };
+  var barOf = function (c) {
+    var h = hostOfWs(c.ws);
+    if (c.kind === 'room' && c.ws.length < 2) return null;
+    var first = { v: '', t: h ? h.name + ' · host (默认)' : '选一位成员…' };
+    var rest = c.ws.filter(function (m) { return !h || m.id !== h.id; }).map(function (m) { return { v: m.id, t: m.name }; });
+    if (c.kind === 'room') return { lab: '对谁说', tip: h ? '不选 = 交给 host ' + h.name + '; 选了就点名 ta' : '这个 room 没有 host, 要选一位成员', opts: [first].concat(rest) };
+    return { lab: '私聊', tip: '这个 room 不接受直接发话: 话会发进你和所选成员的 web 对话 (不是这个 room)', opts: c.ws.length === 1 ? [{ v: '', t: c.ws[0].name }] : [first].concat(rest) };
+  };
+  var drawBar = function (c) {
+    var el = webEl.querySelector('.wc-bar'), bar = c && barOf(c);
+    if (!bar) { el.hidden = true; el._sig = ''; return; }
+    var cur = WEB.sel[c.key] || '';
+    if (!bar.opts.some(function (o) { return o.v === cur; })) cur = WEB.sel[c.key] = bar.opts[0].v;
+    var sig = bar.lab + '|' + cur + '|' + bar.opts.map(function (o) { return o.v + ':' + o.t; }).join(',');
+    el.hidden = false;
+    if (el._sig === sig) return;   // 没变不重写: 下拉展开 / 焦点不被 4s 轮询打断
+    el._sig = sig;
+    el.title = bar.tip;
+    el.innerHTML = '<span class="wc-lab">' + esc(bar.lab) + '</span>' + (bar.opts.length > 1
+      ? '<select class="wc-to" aria-label="' + esc(bar.lab) + '">' + bar.opts.map(function (o) { return '<option value="' + esc(o.v) + '"' + (o.v === cur ? ' selected' : '') + '>' + esc(o.t) + '</option>'; }).join('') + '</select>'
+      : '<b class="wc-one">' + esc(bar.opts[0].t) + '</b>');
+    var sel = el.querySelector('select');
+    if (sel) sel.onchange = function () { WEB.sel[c.key] = sel.value; el._sig = ''; setComposerErr(''); };
+  };
   var syncComposerNow = function () {
     if (!webEl) return;
     var mv = D.mode !== 'room' && memberView();
     var tgt = D.mode === 'room' ? (D.roomId || '') : (mv && WEB.me ? webDest().id : '');
     // 成员视图没登录: 也要给「输入凭据」提示 (此时没有 WEB.me, 不算落点)
     var inRoom = (D.mode === 'room' ? !!tgt : mv) && webPane();
-    var writable = inRoom && WEB.state === 'authed' && !!tgt && webCan(tgt);
+    var rc = roomCtx();
+    var writable = inRoom && WEB.state === 'authed' && !!tgt && (webCan(tgt) || !!rc);
     var note = inRoom && !writable ? composerNote(mv ? roleNodeName() : '') : null;
     var form = webEl.querySelector('.wc-form'), noteEl = webEl.querySelector('.wc-note');
     webEl.hidden = !(writable || note);
@@ -4618,10 +4700,12 @@
       var ta = webEl.querySelector('textarea');
       if (webEl._room) WEB.drafts[webEl._room] = ta.value;
       webEl._room = key;
+      delete WEB.sel[key];
       ta.value = WEB.drafts[key] || '';
       WEB.re = null; WEB.pending = null; setComposerErr(''); renderReChip(); growComposer();
     }
     if (!writable) { var ta2 = webEl.querySelector('textarea'); if (webEl._room && ta2.value) WEB.drafts[webEl._room] = ta2.value; webEl._room = ''; }
+    drawBar(writable ? rc : null);
     renderDest(writable && mv);
   };
   // 落点行: `发给 <成员> · <room 名> ▾`。只有成员视图画; 候选只有缺省一个时不给下拉。HTML 没变不重写 (展开态 / 焦点不被轮询打断)。
@@ -4809,12 +4893,16 @@
   };
   var sendWeb = function () {
     var ta = webEl.querySelector('textarea'), text = ta.value.trim(), room = wcRoom(), key = wcKey();
-    if (WEB.sending || !text || !room || !webCan(room)) return;
-    // 成员视图往非默认 room 说话: 点名该成员 (与在那个 room 里直接 @ 它一致, 它才会被叫醒); 默认 1:1 里不带 (本来就只有它)。
-    var to = D.mode !== 'room' && memberView() && room !== webDefaultRoom(D.uid) ? D.uid : '';
+    if (WEB.sending || !text || !room) return;
+    var rc = D.mode === 'room' ? roomCtx() : null;
+    if (rc && rc.kind === 'pm') return sendPm(rc, ta, text, key);
+    if (!webCan(room)) return;
+    // 点名: room 视图 = 「对谁说」的选择 (空 = 不点名, 交给 host); 成员视图往非默认 room 说话 = 点名该成员 (与在那个 room 里直接 @ 它一致, 它才会被叫醒), 默认 1:1 里不带 (本来就只有它)。
+    var to = rc ? (WEB.sel[key] || '') : D.mode !== 'room' && memberView() && room !== webDefaultRoom(D.uid) ? D.uid : '';
+    if (rc && rc.ws.length > 1 && !to && !hostOfWs(rc.ws)) { setComposerErr('这个 room 没有 host, 先选一位成员'); return; }
     var re = WEB.re ? WEB.re.id : '';
     var p = WEB.pending;
-    if (!p || p.room !== room || p.text !== text || p.re !== re) p = WEB.pending = { room: room, text: text, re: re, nonce: webUuid() };
+    if (!p || p.room !== room || p.text !== text || p.re !== re || p.to !== to) p = WEB.pending = { room: room, text: text, re: re, to: to, nonce: webUuid() };
     var who = WEB.me && WEB.me.who ? (WEB.me.who.name || WEB.me.who.id) : '';
     var echo = { room: room, text: text, nonce: p.nonce, at: Date.now(), who: who, id: '' };
     WEB.outbox = WEB.outbox.filter(function (o) { return o.nonce !== p.nonce; }).concat([echo]);
@@ -4842,13 +4930,34 @@
       if (r.status === 401 || r.status === 403) refreshMe();   // 会话没了 / 被收回 / 不再放行: 入口跟着变
     });
   };
+  // 私聊: 不能直接往里写的 room 里选一位成员 (缺省 host), 话发进「我和 ta 的 web 对话」—— 写权判定一个字没动 (那个 room 本来就是我的)。
+  // 不在当前画面里回显 (落在另一个 room): 发完给一句提示 + 「打开」直达那段对话。
+  var sendPm = function (c, ta, text, key) {
+    var sel = WEB.sel[key] || '';
+    var w = c.ws.length === 1 ? c.ws[0] : sel ? c.ws.filter(function (m) { return m.id === sel; })[0] : hostOfWs(c.ws);
+    if (!w) { setComposerErr('这个 room 没有 host, 先选一位成员'); return; }
+    var p = WEB.pending;
+    if (!p || p.pm !== key + '|' + w.id || p.text !== text) p = WEB.pending = { pm: key + '|' + w.id, text: text, nonce: webUuid() };
+    WEB.sending = true; webEl.classList.add('sending'); setComposerErr(''); ta.readOnly = true;
+    var done = function () { WEB.sending = false; webEl.classList.remove('sending'); ta.readOnly = false; };
+    var fail = function (why, r) { done(); setComposerErr(why); if (r && (r.status === 401 || r.status === 403)) refreshMe(); };
+    webCall('POST', 'api/web/open', { to: w.name }).then(function (o) {
+      if (!(o.body && o.body.ok && o.body.room)) return fail(webReason(o), o);
+      var web = o.body.room;
+      return webCall('POST', 'api/web/say', { room: web, text: text, nonce: p.nonce }).then(function (r) {
+        if (!(r.body && r.body.ok)) return fail(webReason(r), r);
+        done(); WEB.pending = null; ta.value = ''; WEB.drafts[key] = ''; growComposer(); ta.focus();
+        webToast('已发给 ' + w.name + ' · 回复在你和 ta 的 web 对话里', { label: '打开', go: function () { S.fromMain = true; goRoom(web); loadWorld(); } });
+      });
+    });
+  };
   var buildComposer = function () {
     var main = $('.main'), box = main && main.querySelector('.thread-box');
     if (!main || !box) return;
     webEl = document.createElement('div');
     webEl.id = 'web-composer'; webEl.className = 'web-composer'; webEl.hidden = true;
     webEl.innerHTML = '<div class="wc-note" hidden></div>' +
-      '<div class="wc-form" hidden><div class="wc-dest" hidden></div><div class="wc-re" hidden></div>' +
+      '<div class="wc-form" hidden><div class="wc-bar" hidden></div><div class="wc-dest" hidden></div><div class="wc-re" hidden></div>' +
       '<div class="wc-row"><textarea rows="1" placeholder="说点什么… (Enter 发送 · Shift+Enter 换行)" aria-label="消息" maxlength="8000"></textarea>' +
       '<button type="button" class="wc-send" data-web="send">发送</button></div>' +
       '<div class="wc-err" role="alert" hidden></div></div>';

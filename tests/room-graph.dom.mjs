@@ -116,9 +116,9 @@ const wizardOf = (role, card) => {
   const full = { ok: true, at: Date.now(), role: { id, kind: "wizard", name, label: name, description: name + " 的职责", cwd: "/w/" + name, model: "m", bornAt: 1, chat: "群G", clones: [], spawns: [], forkedFrom: "", alive: true, busy: false, runningUntil: 0 },
     uid: isBob ? B : A, ledger: true, sessions: [{ sessionId: "s1", start: T0, end: 0, turns: 2, lastTs: T0 + 4000 }], session: "all", all: false, msgs: msgs.map((m) => ({ ...m, roomLabel: m.room === G ? "群G" : DM })), total: 5, rooms: ROOMS, plans: [], schedules: [], stats: undefined,
     charter: { tokens: 1234, at: T0 },
-    ...(globalThis.__debts ? { debts: globalThis.__debts[name] || { owes: [], owesTotal: 0, owed: [], owedTotal: 0 } } : {}),
     ...(globalThis.__doing ? { doing: globalThis.__doing } : {}),
-    ...(globalThis.__landing ? { landingRoom: globalThis.__landing } : {}) };
+    ...(globalThis.__landing ? { landingRoom: globalThis.__landing } : {}),
+    ...(globalThis.__debts ? { debts: globalThis.__debts } : {}) };
   if (!card) return full;
   // card=1: 只回名片 (与 shared/chat-http.ts 一致: 不带 msgs / total / rooms / stream)。
   const { msgs: _m, total: _t, rooms: _r, all: _a, ...rest } = full;
@@ -426,7 +426,7 @@ try {
     // session 下拉在 aa5843a 从 #rv-session 挪进名片的 #rb-sp (旧断言一直红着, 这次一并改过来)。
     sess: !!document.querySelector("#rb-who #rb-sp"),
     charterBtn: !!document.querySelector("#ch-acts #rv-charter"),
-    btns: document.querySelectorAll("#ch-acts button:not(.gs-open)").length,
+    btns: document.querySelectorAll("#ch-acts button:not(.gs-open):not(.rv-all)").length,
     ttl: (document.querySelector(".rv-ttl") || {}).textContent,
   }));
   assert.equal(side.ttl, "bob 的全部聊天记录", "未选中 room: 标题 =「<role 名> 的全部聊天记录」(不写视角)");
@@ -480,7 +480,7 @@ try {
   assert.deepEqual(await ciOn(), [G], "列表高亮选中的 room");
   assert.deepEqual(await meAuthors(), ["aa000001.2", "aa000001.3"], "A 说的两行靠右 (.me)");
   const a1 = await page.evaluate(() => ({ ttl: document.querySelector(".rv-ttl").textContent, sub: !!document.querySelector(".rv-sub"),
-    clr: (() => { const x = document.querySelector("#ch-who #rv-clr"); if (!x) return null; const r = x.getBoundingClientRect(); return { title: x.title, w: r.width, h: r.height }; })(), btns: document.querySelectorAll("#ch-acts button:not(.gs-open)").length,
+    clr: (() => { const x = document.querySelector("#ch-who #rv-clr"); if (!x) return null; const r = x.getBoundingClientRect(); return { title: x.title, w: r.width, h: r.height }; })(), btns: document.querySelectorAll("#ch-acts button:not(.gs-open):not(.rv-all)").length,
     sess: !!document.querySelector("#rb-who #rb-sp .sp"), me: (document.querySelector("#gside .gs-mem.me .nm") || {}).textContent }));
   assert.equal(a1.ttl, "群G", "标题 = room 名");
   // P1: 去向 `→ x` 只在有歧义时画; 人在群里直接说的话 (无 to / re), 唤醒的是 host/默认收件人 —— 不画收件人, 头只有「名字 · 时间」。
@@ -490,6 +490,8 @@ try {
   // P2: 副行 = 成员头像叠 + 人数 · 进行中 · 传输标 · 「以 X 身份」(视角只写这一处); 去掉了 × 与 👁 标签。
   assert.equal(a1.sub, true, "头有副行 (.rv-sub)");
   assert.equal(a1.btns, 0, "#ch-acts 里没有取消选中按钮");
+  // 「‹ 全部记录」= 退出对话回到视角成员的全部聊天记录 (人 2026-12-28): 它不是旧的 × 取消选中 (那个仍然没有), 而是显式的一个出口。
+  assert.equal(await page.evaluate(() => !!document.querySelector("#ch-acts #rv-all")), true, "选中 room 且视角是成员时, 头右侧有「全部记录」出口");
   const hd = await page.evaluate(() => ({ as: ((document.querySelector("#ch-who .rv-as") || {}).textContent || "").trim(), mem: ((document.querySelector("#ch-who .rv-mem") || {}).textContent || "").trim(), tp: !!document.querySelector("#ch-who .rv-tp"), ord: [...document.querySelectorAll("#ch-who .rv-trow > *")].map((e) => e.classList.contains("rv-ttl") ? "ttl" : "?"), noOld: !document.querySelector("#rv-clr") && !document.querySelector(".rv-pov-tag") }));
   assert.equal(hd.as, "", "§7: 副行不再写「以 X 身份」(身份只在右上角登录态一处): " + JSON.stringify(hd));
   assert.match(hd.mem, /\d+ 人/, "副行有成员人数: " + JSON.stringify(hd));
@@ -957,6 +959,58 @@ try {
     globalThis.__webMe = null; globalThis.__webRooms = undefined; globalThis.__says = []; globalThis.__landRows = undefined;
   }
 
+
+  // ── 欠 / 被欠 + 返回 + 「对谁说 / 私聊」(人 2026-12-28) ──
+  {
+    const at = Date.now() - 20 * 60000;
+    globalThis.__debts = { owes: [{ msg: "aa000001.1", room: G, roomLabel: "群G", title: "做点事", other: "bob", otherWho: { kind: "wizard", id: B }, kind: "ask", at }], owesTotal: 1, owed: [], owedTotal: 0 };
+    globalThis.__webMe = { id: "U1", name: "张三", transport: "web" }; globalThis.__webRooms = [G]; globalThis.__says = [];
+    const pg = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    await pg.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=", { waitUntil: "load" });
+    await pg.waitForSelector(".gside .du-card", { timeout: 5000 });
+    // 同一份欠 / 被欠只写一处: 右栏「成员」面板有, 左上名片 (user profile) 没有
+    assert.equal(await pg.evaluate(() => document.querySelectorAll("#rb-who .du-card, #rb-who .wz-row").length), 0, "名片里没有欠 / 被欠");
+    const it = await pg.evaluate(() => { const r = document.querySelector(".gside .du-card"); return { who: r.querySelector(".du-wh").textContent, node: r.querySelector("button.du-wh").getAttribute("data-node"), age: r.querySelector(".du-age").textContent, rm: r.querySelector(".du-rm").textContent }; });
+    assert.equal(it.who, "bob"); assert.ok(it.node, "对象名可点: " + JSON.stringify(it)); assert.match(it.age, /分钟/); assert.equal(it.rm, "群G", "P4a: 每张卡带所在 room 名");
+    // 点账 → 跳到那一行所在 room; 顶栏出现「返回」; 点它回到成员视图
+    await pg.click(".gside .du-card .du-main");
+    await pg.waitForFunction((g) => document.querySelector("#tb-jb") && /群G/.test(document.querySelector(".rv-ttl").textContent), G, { timeout: 5000 });
+    // (fixture 的外壳自带一份样式、没有 .back.jb 的显隐规则: 这里验「返回」按钮存在 + 它的动作 (= 浏览器后退) 回得去, 可见性由真页面截图验)
+    await pg.evaluate(() => document.querySelector("#tb-jb").click());
+    await pg.waitForFunction(() => /全部聊天记录/.test(document.querySelector(".rv-ttl").textContent) && !document.querySelector("#tb-jb"), null, { timeout: 5000 });
+    // 点对象名 → 换到 ta 的视角, 也有返回
+    await pg.click(".gside .du-card button.du-wh");
+    await pg.waitForFunction(() => document.querySelector("#tb-jb") && /bob/.test(document.querySelector(".rv-ttl").textContent), null, { timeout: 5000 });
+    await pg.close();
+
+    // 进了 room 后「全部记录」一键退出; 能直接发话的 room 里有多位 wizard → 「对谁说」(host 缺省, 可改选, 点名 to)
+    const pr = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    await pr.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
+    await pr.waitForSelector("#rv-all", { timeout: 5000 });
+    await pr.waitForFunction(() => document.querySelector(".wc-bar") && !document.querySelector(".wc-bar").hidden, null, { timeout: 5000 });
+    const bar = await pr.evaluate(() => ({ lab: document.querySelector(".wc-lab").textContent, opts: [...document.querySelectorAll(".wc-to option")].map((o) => o.value + ":" + o.textContent), note: document.querySelector(".wc-note").textContent }));
+    assert.equal(bar.lab, "对谁说");
+    assert.ok(bar.opts[0].startsWith(":") && /host/.test(bar.opts[0]) && bar.opts.length >= 2, "缺省 = host, 另有成员可选: " + JSON.stringify(bar));
+    await pr.selectOption(".wc-to", { index: 1 });
+    const picked = await pr.evaluate(() => document.querySelector(".wc-to").value);
+    await pr.locator("#web-composer textarea").fill("点名说一句"); await pr.locator("#web-composer textarea").press("Enter");
+    await pr.waitForFunction(() => document.querySelectorAll(".web-echo").length >= 1, null, { timeout: 3000 });
+    assert.deepEqual([globalThis.__says[0].room, globalThis.__says[0].to], [G, picked], "选了成员 → say 带 to: " + JSON.stringify(globalThis.__says[0]));
+    await pr.click("#rv-all");
+    await pr.waitForFunction(() => /全部聊天记录/.test(document.querySelector(".rv-ttl").textContent) && document.querySelector("#tb-jb"), null, { timeout: 5000 });
+    await pr.close();
+
+    // 不能直接发话的 room (没放行): 不再写「不开放」, 有 wizard 就是「私聊」(host 缺省), 发进 web 1:1
+    globalThis.__webRooms = []; globalThis.__says = [];
+    const pp = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    await pp.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
+    await pp.waitForFunction(() => document.querySelector(".wc-bar") && !document.querySelector(".wc-bar").hidden, null, { timeout: 5000 });
+    assert.equal(await pp.evaluate(() => document.querySelector(".wc-lab").textContent), "私聊");
+    assert.equal(await pp.evaluate(() => /不开放/.test(document.querySelector("#web-composer").textContent)), false, "不再出现「不开放 web 发话」");
+    await pp.close();
+    globalThis.__debts = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined; globalThis.__says = [];
+  }
+
   // ── 图的单页用例: 全新页面 (没有 localStorage), 加几间 fixture 之外的 room, 直接看图 ─────────────
   const graphOf = async (extra, win, role) => {
     globalThis.__extraRooms = extra.rooms || []; globalThis.__extraNodes = extra.nodes || [];
@@ -1372,9 +1426,9 @@ try {
 
     globalThis.__webMe = null;   // 没登录: 查看者 = 当前视角 alice, 被欠那张的球在 张三 手里 → 「等 张三」(登录成 张三 时是「等你」, 见上面)
     // ⑥ 成员模式 (不选 room): 一行身份 + 正在 + 它欠的 / 它派出未收回的 (跨 room, 带 room 名), 没有名片内容的重复块; 点卡进那个 room 并定位。
-    globalThis.__debts = { alice: {
+    globalThis.__debts = {
       owes: [{ msg: "bb000009.1", room: DM, roomLabel: "alice 与 bob", title: "整理文档", other: "bob", kind: "ask", at: T0 }], owesTotal: 1,
-      owed: [{ msg: "aa000001.3", room: G, roomLabel: "群G", title: "查一下配置", other: "bob", kind: "ask", at: T0 + 3000, ball: { who: U1, name: "张三" } }], owedTotal: 1 } };
+      owed: [{ msg: "aa000001.3", room: G, roomLabel: "群G", title: "查一下配置", other: "bob", kind: "ask", at: T0 + 3000, ball: { who: U1, name: "张三" } }], owedTotal: 1 };
     globalThis.__doing = { tool: "Bash", target: "npm test", at: Date.now() - 5000, since: Date.now() - 42000, dg: "" };
     const mp = await browser.newPage({ viewport: { width: 1300, height: 800 } });
     await mp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
@@ -1399,7 +1453,7 @@ try {
     await mp.click('#gside .du-card[data-du-card="aa000001.3"] .du-main');
     await mp.waitForFunction((g) => document.querySelector('.rv-msg[data-id="aa000001.3"].hit') && /room=/.test(location.search) && decodeURIComponent(location.search).includes(g), G, { timeout: 5000 });
     // 空组写一句空态, 不留白。
-    globalThis.__debts = { alice: { owes: [], owesTotal: 0, owed: [], owedTotal: 0 } }; globalThis.__doing = undefined;
+    globalThis.__debts = { owes: [], owesTotal: 0, owed: [], owedTotal: 0 }; globalThis.__doing = undefined;
     await mp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
     await mp.waitForSelector("#gside.ctx-member .cx-empty", { timeout: 5000 });
     const empties = await mp.evaluate(() => [...document.querySelectorAll("#gside .cx-empty")].map((e) => e.textContent));
