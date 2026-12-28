@@ -173,3 +173,15 @@ const d2 = say(DM, { author: A, kind: "reply", text: "收到", re: [d1.id], orig
 }
 
 console.log("room-view: 快照 / 分页 / W-1 与 W-2 / room_read 均按账本行直译 / 感知判决只给 rolepage");
+
+// ── P2: ball —— 球在谁手里 (chat web 「等我」组的依据) ─────────────────────────
+{
+  const G = room("chat:wrG", [A, B, H1]);
+  assert.equal(buildRoomFact(G, NAMES).ball, undefined, "没有未决 duty = 缺省字段 (老前端 / 老 svr 不受影响)");
+  say(G, { author: A, kind: "ask", to: [B], text: "查一下配置", origin: "tool" });
+  assert.deepEqual(buildRoomFact(G, NAMES).ball, { [whoKey(B)]: 1 }, "ask 开在处理人名下: 球在 bob 手里 (1 件)");
+  say(G, { author: H1, kind: "say", text: "还有别的吗", origin: "inbound" });
+  assert.deepEqual(buildRoomFact(G, NAMES).ball, { [whoKey(B)]: 1, [whoKey(A)]: 1 }, "人话开在 host (alice) 名下: 两个持球人各 1 件");
+  say(G, { author: A, kind: "ask", to: [B], text: "再查一个", origin: "tool" });
+  assert.equal(buildRoomFact(G, NAMES).ball![whoKey(B)], 2, "同一人手上多件累加");
+}

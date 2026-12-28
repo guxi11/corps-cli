@@ -56,6 +56,9 @@ export interface RoomFact {
   last?: RoomLastFact;
   /** 未决 duty 数 (读时 fold, 不落盘)。 */
   openDuties: number;
+  /** 球在谁手里 (读时 fold; 没有 = 缺省): whoKey → 他手上未决 duty 的件数。前端拿「查看者」的 key 来查 → 「等我」组 / 「等你」状态位 / 「等我 N 件」。
+   *  只有本 room 内能判的近似 —— 处理人是 wizard 且最近一句是 need (反问了别人, 球已在对方) 的不算; 跨 room 的 ballElsewhere 要 closedDone 上下文, 这里不带。 */
+  ball?: Record<string, number>;
   /** 所属频道 (读时算, 不落账本): topic room (topic:<T>/<P>) / 旧帖子 room / 存档频道 room 都给。
    *  host = 频道绑的那个身份 (wrc.channel.steward); 没绑 = 缺省。 */
   channel?: { id: string; name: string; host?: ChannelHost };
@@ -115,6 +118,14 @@ export const firstAskOf = (s: RoomState): string => {
   return cs.length > FIRST_ASK_CHARS ? cs.slice(0, FIRST_ASK_CHARS).join("") + "…" : t;
 };
 
+/** 球在谁手里: whoKey → 他手上未决 duty 的件数。处理人是 wizard 且最近一句写的是 need (在等别人补信息) 的不算它的球。 */
+export const ballHolders = (s: RoomState): Record<string, number> => openDuties(s).reduce<Record<string, number>>((acc, d) => {
+  const h = holderOf(s, d);
+  if (!h || (h.kind === "wizard" && d.last?.status === "need")) return acc;
+  const k = whoKey(h);
+  return { ...acc, [k]: (acc[k] ?? 0) + 1 };
+}, {});
+
 export const buildRoomFact = (s: RoomState, n: RenderNames, channelOf?: ChannelOf): RoomFact => {
   const host = roomHost(s);
   // 频道 / 帖子的 kind 读时算 (channel-posts 是唯一判据), 不落账本。
@@ -162,6 +173,7 @@ export const buildRoomFact = (s: RoomState, n: RenderNames, channelOf?: ChannelO
     }),
     ...(lastRow && preview ? { last: { seq: lastRow.seq, at: lastRow.at, author: lastRow.author, authorName: n.nameOf(lastRow.author), preview } } : {}),
     openDuties: openDuties(s).length,
+    ...(Object.keys(ballHolders(s)).length ? { ball: ballHolders(s) } : {}),
   };
 };
 
