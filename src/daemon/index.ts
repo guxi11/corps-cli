@@ -51,13 +51,14 @@ import { rebindChannel, reseatChannelHosts, reseatDmHost } from "./channel-rebin
 import { loadMirrorStore } from "./mirror-store.js";
 import { withSidTrail } from "./sid-trail-store.js";
 import { lookupRoom } from "./room-lookup.js";
+import { createTranscriptReader } from "./transcript-reader.js";
 import { isCurrentRef, peekSession, sessionPeekDenial } from "./peek-session.js";
 import { parseSessionRef } from "../shared/sid-trail.js";
 import { startMirror, type MirrorDispatchArgs } from "./mirror-bridge.js";
 import { backendFor, prewarmShell, runTmux, setTmuxTimeoutReporter, spawnTmuxClaude } from "./spawn-tmux.js";
 import { makeApprovalActionHandler, makeApproveHandler, releaseForSkipAll, requestConfirm, hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow } from "./approval.js";
 import { tailnetIp } from "./tailscale.js";
-import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setWorldFactsProvider, recordCharter, backfillCharter, lastChannelOf, setChannelRef, targetOfSession } from "./detail.js";
+import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, recordCharter, backfillCharter, lastChannelOf, setChannelRef, targetOfSession } from "./detail.js";
 import { findJsonlBySid } from "./session/transcript.js";
 import { EMPTY_FACTS, type WorldFacts, type WorldFactWizard } from "../shared/world.js";
 import { stabilize } from "../shared/facts-stable.js";
@@ -3919,6 +3920,8 @@ const main = async (): Promise<void> => {
     };
     // rolepage 的 room 历史路由 (room-ui 的第 4 个接线点): 坏账本按「没有这个 room」处理。
     setRoomReader({ ids: roomStore.ids, get: (id) => roomState(id), archived: roomStore.archivedStates });
+    // rolepage 的「完整上下文」: 成员的会话轨迹 (与 peek_peer session 同源) → transcript 字节读口。
+    setTranscriptReader(createTranscriptReader({ sidsOf: mirrorStore.sidsOf, bound: (t) => !!mirrorStore.get(t), ancestorOf: (t) => wizardStore()?.get(t)?.clonedFrom || undefined }));
     // 回填外层引用 (入站包装在 mirror 块之外)。
     roomHub = hub;
     roomStateOf = roomState;

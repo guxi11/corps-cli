@@ -12,6 +12,7 @@
 //   GET /api/turn         → 一条消息对应的那一轮的过程框 (工具调用只有摘要)
 //   GET /api/steps        → 一轮的步骤时间线 (turn= 按轮 id; uid= 按成员取它此刻开着的那一轮, 取不到带 why) (结构化: 类别 / 工具 / 参数摘要 / 耗时 / 状态; 右栏「过程」模式画它, 正文仍走 /api/tool)
 //   GET /api/tool         → 一次工具调用的展开正文 —— 过程框的第二级, 展开时才取
+//   GET /api/transcript   → 一个 wizard 的完整上下文历史 (整个会话 transcript 的连续时间线, 可翻页; sid= 选旧会话, at/i= 取一项全文)
 //   GET /api/charter      → 一个 wizard 出生时被压进系统提示的宪章
 //   GET /api/search       → ⌘K: 搜 room 名 / 成员 / 消息正文 (账本全量)
 //   GET /api/duties       → 看板: duty 分五列 (超时 / 开着 / 完成 / 取消·passed / 陈年), 带时间范围与当事人 / room / 频道过滤; tree=1 另给进展树 (按 for 串成的森林)
@@ -57,6 +58,7 @@ import type { DetailRecord, DetailStore, TurnDetailRecord } from "./detail-store
 import type { SeenLog } from "./seen-log.js";
 import { isParBucket, isWin, parBucketOk, type WinName } from "./stats.js";
 import type { StatsReader } from "./stats-store.js";
+import { itemAt, pageBefore, resolveSid, type ByteSource, type SessionPick } from "./transcript-view.js";
 
 export type SimpleHandler = (req: IncomingMessage, res: ServerResponse, url: URL) => void;
 
@@ -73,6 +75,15 @@ export interface RoomReader {
   archived?: () => RoomState[];
 }
 
+/** transcript 的盘上读口 (daemon 有; 独立 svr 没有 → /api/transcript 回 available:false, 前端写「此处不可用」)。 */
+export interface TranscriptReader {
+  ready?: () => boolean;
+  serves?: (src: string | undefined) => boolean;
+  /** target 的可选会话, 新 → 旧; 带最后写入时刻 / 大小 (转录已不在盘上 = 两项都缺)。 */
+  sessions: (target: string) => Array<SessionPick & { at?: number; size?: number }>;
+  open: (sid: string) => ByteSource | undefined;
+}
+
 export interface ChatRoutes {
   page: SimpleHandler;
   styles: SimpleHandler;
@@ -84,6 +95,7 @@ export interface ChatRoutes {
   turn: SimpleHandler;
   steps: SimpleHandler;
   tool: SimpleHandler;
+  transcript: SimpleHandler;
   charter: SimpleHandler;
   search: SimpleHandler;
   duties: SimpleHandler;
@@ -297,7 +309,7 @@ const ledgerIndex = (states: readonly RoomState[]): Ledger => {
   };
 };
 
-export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider, _seen?: SeenLog, rooms?: RoomReader, channelResolver?: ChannelOf, stats?: StatsReader): ChatRoutes => {
+export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider, _seen?: SeenLog, rooms?: RoomReader, channelResolver?: ChannelOf, stats?: StatsReader, transcripts?: TranscriptReader): ChatRoutes => {
   // room 账本在手边 (daemon / 同机 svr) 就以账本为准重建 rooms —— 推送快照只补认表,
   // 不然 daemon 没重启时这里会一直是旧的一份 (比如人节点缺失)。
   const liveRooms = (t: Ticket): RoomReader | undefined =>
@@ -426,7 +438,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       const hist = mergedHistory(all, { ...(url.searchParams.get("before") ? { before: url.searchParams.get("before")! } : {}), limit, ...(from ? { from } : {}) }, n);
       const link = turnLinker(listRecent(ticket), f);
       const late = lateFor(f, now, statesNow(ticket));
-      const deco = msgDecorator(all, n, late)(digestOf);
+      const deco = msgDecorator(all, n, late, statesNow(ticket))(digestOf);
       const fact0 = buildRoomFact(s, n, chFrom(f)), nameScrub = scrubNames(f.nameAliases);
       const fact = { ...fact0, title: webShownTitle(fact0.id, nameScrub(fact0.title)), ...(webs.length ? { merged: webs.map((x) => x.id) } : {}) };
       const said = lastSaidAt(s);
@@ -506,7 +518,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         ? wizardMessages(states, uid, { limit, ...(url.searchParams.get("before") ? { before: url.searchParams.get("before")! } : {}) }, n)
         : { msgs: [] as (RoomMsg & { roomLabel: string })[], total: 0 };
       const link = turnLinker(records, f);
-      const deco = msgDecorator(states, n, late)(digestOf);
+      const deco = msgDecorator(states, n, late, states)(digestOf);
       const linked = <M extends RoomMsg>(m: M) => deco({ ...m, ...(link(m) ? { turn: link(m)! } : {}) });
       // 时间轴要的是视野 (HORIZON) 内的全部账本行, 不是分页那 60 条 —— 一轮的气泡就是它写进账本的行。
       const since = now - HORIZON_MS;
@@ -703,6 +715,36 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     json(res, 200, stepsJson(r));
   });
 
+  /** 完整上下文历史: role 的某个会话 transcript 的连续时间线。
+   *  无 at: 取一页 (before= 游标, 缺省 = 最新; limit=); 有 at+i: 取那一项的全文 (列表里被截断的点开)。
+   *  sid 只能在这个 wizard 的轨迹里选 (resolveSid); 读口缺 / 不归这张票据的来源 = available:false。 */
+  const transcript: SimpleHandler = withTicket((ticket, url, res) => {
+    const reader = transcripts && (!transcripts.ready || transcripts.ready()) && (!transcripts.serves || transcripts.serves(ticket.src)) ? transcripts : undefined;
+    if (!reader) { json(res, 200, { ok: true, available: false }); return; }
+    void getFacts(ticket).then((f) => {
+      const role = pickRole(makeDirectory(listRecent(ticket), f), ticket, url);
+      // uid: 节点 (注册表里已没有的成员) 没有 target 键, 轨迹查不到。
+      const picks = role && !role.startsWith("uid:") ? reader.sessions(role) : [];
+      if (!picks.length) { json(res, 200, { ok: true, available: true, role, sessions: [], items: [], prev: 0, size: 0 }); return; }
+      const pick = resolveSid(picks, url.searchParams.get("sid") ?? "");
+      if (!pick) { json(res, 404, { ok: false, error: "这个成员没有这个会话" }); return; }
+      const src = reader.open(pick.sid);
+      if (!src) { json(res, 200, { ok: true, available: true, role, sessions: picks, sid: pick.sid, gone: true, items: [], prev: 0, size: 0 }); return; }
+      const num = (k: string): number | undefined => { const v = url.searchParams.get(k); return v !== null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : undefined; };
+      try {
+        const at = num("at");
+        if (at !== undefined) {
+          const item = itemAt(src, at, num("i") ?? 0);
+          if (!item) { json(res, 404, { ok: false, error: "这一项已读不到" }); return; }
+          json(res, 200, { ok: true, item });
+          return;
+        }
+        const page = pageBefore(src, num("before"), Math.min(Math.max(num("limit") ?? 60, 1), 200));
+        json(res, 200, { ok: true, available: true, role, sessions: picks, sid: pick.sid, ...page });
+      } catch (e) { json(res, 500, { ok: false, error: String((e as Error)?.message ?? e) }); }
+    }).catch((e: unknown) => { if (!res.headersSent) json(res, 500, { ok: false, error: String((e as Error)?.message ?? e) }); });
+  });
+
   const charter: SimpleHandler = withTicket((ticket, url, res) => {
     void getFacts(ticket).then((f) => {
       const records = ticketRecords(store.list(), ticket);
@@ -794,7 +836,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     });
   });
 
-  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), world, room, wizard, turn, steps, tool, charter, search, duties, stats: statsRoute };
+  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), world, room, wizard, turn, steps, tool, transcript, charter, search, duties, stats: statsRoute };
 };
 
 /** Path → handler map; the daemon registers each, svr dispatches through it. */
@@ -809,6 +851,7 @@ export const chatRouteTable = (routes: ChatRoutes): Record<string, SimpleHandler
   "GET /api/turn": routes.turn,
   "GET /api/steps": routes.steps,
   "GET /api/tool": routes.tool,
+  "GET /api/transcript": routes.transcript,
   "GET /api/charter": routes.charter,
   "GET /api/search": routes.search,
   "GET /api/duties": routes.duties,
@@ -818,5 +861,5 @@ export const chatRouteTable = (routes: ChatRoutes): Record<string, SimpleHandler
 /** Route keys, single-sourced so the daemon's registration can't drift. */
 export const CHAT_ROUTE_KEYS = [
   "GET /role", "GET /chat/app.css", "GET /chat/app.js", "GET /chat/vendor.js",
-  "GET /api/world", "GET /api/room", "GET /api/wizard", "GET /api/turn", "GET /api/steps", "GET /api/tool", "GET /api/charter", "GET /api/search", "GET /api/duties", "GET /api/stats",
+  "GET /api/world", "GET /api/room", "GET /api/wizard", "GET /api/turn", "GET /api/steps", "GET /api/tool", "GET /api/transcript", "GET /api/charter", "GET /api/search", "GET /api/duties", "GET /api/stats",
 ] as const;

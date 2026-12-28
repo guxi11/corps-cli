@@ -29,7 +29,7 @@ import {
   type TurnUsage,
 } from "../shared/detail-store.js";
 import { renderDetailPage, renderNotFound } from "../shared/detail-render.js";
-import { createChatRoutes, chatRouteTable, CHAT_ROUTE_KEYS, type RoomReader, type WorldFactsProvider } from "../shared/chat-http.js";
+import { createChatRoutes, chatRouteTable, CHAT_ROUTE_KEYS, type RoomReader, type TranscriptReader, type WorldFactsProvider } from "../shared/chat-http.js";
 import type { ChannelOf } from "../shared/room-view.js";
 import { EMPTY_FACTS } from "../shared/world.js";
 import { canonicalDir, daemonSourceOf } from "../shared/instance-id.js";
@@ -53,6 +53,15 @@ export const setWorldFactsProvider = (fn: WorldFactsProvider): void => { worldFa
 // 与 worldFacts 同一模式 —— 先挂闭包, room store 在 mirror 块里才 set。
 let roomReader: RoomReader | undefined;
 export const setRoomReader = (r: RoomReader): void => { roomReader = r; };
+let transcriptReader: TranscriptReader | undefined;
+/** /api/transcript 的盘上读口 (index 注入; 没有 = 该接口回 available:false)。 */
+export const setTranscriptReader = (r: TranscriptReader): void => { transcriptReader = r; };
+/** chatHandlers 在 boot 早期就建路由, 那时读口还没装上: 间接转发, 不把 undefined 钉死 (同 liveRoomReader)。 */
+const liveTranscriptReader: TranscriptReader = {
+  ready: () => !!transcriptReader,
+  sessions: (t) => transcriptReader?.sessions(t) ?? [],
+  open: (sid) => transcriptReader?.open(sid),
+};
 /** 路由在 boot 早期就建好了 (chatHandlers), 账本更晚才开 —— 传进去的必须是这个代理:
  *  每次调用都现取, 否则钉死成 undefined, 整页看不到 room 历史 (room-ui 那次的真实故障)。 */
 const liveRoomReader: RoomReader = {
@@ -485,7 +494,7 @@ export const setChannelRef = (f?: ChannelOf): void => { channelRefOfRoom = f; };
 export const chatHandlers = (): Record<string, Handler> => {
   // provider 以闭包间接引用 —— chatHandlers 在 boot 早期就被调用, 那时 mirror 块
   // 还没装上 provider; 直接把 worldFacts 传进去会把 undefined 钉死。
-  const routes = store ? chatRouteTable(createChatRoutes(store, () => (worldFacts ? worldFacts() : EMPTY_FACTS), undefined, liveRoomReader, channelRefOfRoom, statsReader)) : {};
+  const routes = store ? chatRouteTable(createChatRoutes(store, () => (worldFacts ? worldFacts() : EMPTY_FACTS), undefined, liveRoomReader, channelRefOfRoom, statsReader, liveTranscriptReader)) : {};
   const unavailable: Handler = (_req, res) => {
     res.statusCode = 503;
     res.end("detail store not ready");
