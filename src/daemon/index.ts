@@ -109,7 +109,7 @@ import { selectTidy, tidyLeaveOps } from "./room-tidy.js";
 import { createRoomHub, type RoomHub } from "./room-hub.js";
 import { createExternal, type ExternalGateway } from "./external.js";
 import { extLabel, extNameOf, extReceptionTagOf, extReceptionTargetOf, receptionDenial } from "../shared/external.js";
-import { dmRoomOfUser, ensureMeRoom, isMeRoom, meChannelSay, meRoomId, meRowMirror, meScopeOf, meUserOf, meUserOfTarget, meWorkspaceOf, ME_MARK, userInRoom } from "./me-room.js";
+import { dmRoomOfUser, draftText, ensureMeRoom, isMeRoom, meChannelSay, meRoomId, meRowMirror, meScopeOf, meUserOf, meUserOfTarget, meWorkspaceOf, proxyBody, proxyVerdict, sentText, userInRoom } from "./me-room.js";
 import { autoAdhocTarget } from "./room-auto-adhoc.js";
 import { checkRoomTarget, seatThenAppend, type SeatResult } from "./room-spawn.js";
 import {
@@ -1410,6 +1410,15 @@ const main = async (): Promise<void> => {
       const raw = (await readBody(req)) as { topic?: string; query?: string; limit?: number; since?: string; until?: string };
       const topic = String(raw.topic ?? "").trim();
       if (!topic) { json(res, 400, { ok: false, reason: "给一个频道: `chat:<topic_id>` 或裸 topic_id (频道消息的上下文头里有 topic=)" }); return; }
+      // .me 只读用户参与过的 room 所属的频道 (频道历史含他没出现过的帖子, 但频道本身他在里面; 他没出现过的频道一律不给)。
+      const callerSelf = resolveSelf(raw as Partial<{ target: string; sessionId: string; tmuxPane: string }>);
+      const callerMe = callerSelf ? roomSelfOf(callerSelf) : undefined;
+      const chScope = callerSelf && callerMe ? meReadScope(callerSelf, callerMe) : undefined;
+      if (chScope) {
+        const base = channelKeyOf(cfg, topic) || (isForeignId(topic) ? topic : channelBaseOf(topic.replace(/^chat:/, "")));
+        const ok = roomStore.ids().some((id) => { const st = roomState(id); return !!st && chScope(st) && channelKeyOf(cfg, id) === base; });
+        if (!ok) { json(res, 403, { ok: false, reason: ".me 只能读你的用户参与的频道; " + topic + " 不在其中" }); return; }
+      }
       const now = Date.now();
       const since = raw.since ? parseWhen(String(raw.since), now) : undefined;
       const until = raw.until ? parseWhen(String(raw.until), now) : undefined;
@@ -2330,10 +2339,20 @@ const main = async (): Promise<void> => {
         const rr = roomResolve(b.room);
         const st = rr.room ? roomState(rr.room) : undefined;
         if (rr.room && st && !isMeRoom(rr.room) && !st.members.has(whoKey(me)) && userInRoom(st, meUser) && registry.of(rr.room)?.addrOf(rr.room)) {
-          const sent = await sendChatText(rr.room, roomBubble(self, text + "\n\n" + ME_MARK));
+          // 代发默认要用户授权: 免确认名单 (cfg.me.proxyRooms) 之外先落草稿, 用户回「发」后同一段文字再说一次才真发。
+          const meRoom = meRoomId(meUser);
+          const verdict = proxyVerdict(roomState(meRoom), meUser, rr.room, text, cfg.me.proxyRooms);
+          if (verdict.kind === "draft") {
+            const v = hub.append(meRoom, { author: me, kind: "say", text: draftText(roomLabel(rr.room), rr.room, text), origin: "tool" });
+            if (!v.ok) { json(res, v.status, { ok: false, reason: v.reason }); return; }
+            json(res, 200, { ok: true, room: rr.room, spoken: false, drafted: true, draft: v.row.id,
+              note: "还没发: 代发要用户授权, 草稿已给用户 (id " + v.row.id + "); 他回「发」之后用同一段文字再 chat_say 一次才会发出; 他要改就按他说的重写。别在他确认前重试。" });
+            return;
+          }
+          const sent = await sendChatText(rr.room, roomBubble(self, proxyBody(text)));
           if (!sent) { json(res, 502, { ok: false, reason: "发不出去: " + roomLabel(rr.room) + " 的传输拒了 (见 daemon 日志 chat notify failed)" }); return; }
-          hub.append(meRoomId(meUser), { author: me, kind: "say", text: "→ " + roomLabel(rr.room) + ": " + text, origin: "tool" }, {}, { noMirror: true });
-          json(res, 200, { ok: true, room: rr.room, spoken: true, note: "已作为你用户的分身发到 " + roomLabel(rr.room) + " (不进那个 room 的账本, me-room 留了记录)" });
+          hub.append(meRoom, { author: me, kind: "say", text: verdict.draft ? sentText(verdict.draft, roomLabel(rr.room), text) : "→ " + roomLabel(rr.room) + " (免确认): " + text, origin: "tool" }, {}, { noMirror: true });
+          json(res, 200, { ok: true, room: rr.room, spoken: true, note: "已作为你用户的分身代发到 " + roomLabel(rr.room) + " (带「.me 代发」头标; 不进那个 room 的账本, me-room 留了记录)" });
           return;
         }
       }
@@ -2704,6 +2723,8 @@ const main = async (): Promise<void> => {
       const target = roomTargetOf(me, undefined, b.room);
       if (target.error || !target.room) { json(res, target.status ?? 400, { ok: false, reason: target.error ?? target.reason }); return; }
       const s = roomState(target.room)!;
+      const readScope = meReadScope(self, me);
+      if (readScope && !readScope(s)) { json(res, 403, { ok: false, reason: ".me 只能看你的用户参与的 room 的成员; " + roomLabel(target.room) + " 不在其中" }); return; }
       const host = roomHost(s);
       const lines = [...s.members.values()].sort((a, b2) => a.ord - b2.ord)
         .map((mm) => "· " + roomNameOf(mm.who) + (sameWho(host, mm.who) ? " (host)" : "") + " — via " + mm.via + ", " + new Date(mm.since).toLocaleString("zh-CN", { hour12: false }));
