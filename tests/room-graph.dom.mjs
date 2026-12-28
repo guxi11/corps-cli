@@ -159,6 +159,11 @@ const server = createServer((req, res) => {
     { id: "u2", kind: "edit", name: "Edit", target: "chat.css", state: "ok", ms: 1200 },
     { id: "u3", kind: "run", name: "Bash", target: "npm run build", state: "fail", ms: 3100 },
   ] }));
+  // 登录态: 用例设 globalThis.__webMe 才登录 (默认 404 = 只读部署)。线上 /api/web/me 的 who 只有 {id, name, transport}, 没有 kind —— 夹具照这个形状给。
+  if (u.pathname === "/api/web/me") {
+    if (!globalThis.__webMe) { res.statusCode = 404; return res.end("no"); }
+    return send("application/json", JSON.stringify({ ok: true, who: globalThis.__webMe, rooms: [], anyAgent: true, perMinute: 6 }));
+  }
   if (u.pathname === "/api/turn") return send("application/json", JSON.stringify({ ok: true, html: '<section class="turn-group" data-key="t:t1">box</section>' }));
   if (u.pathname === "/api/tool") return send("application/json", JSON.stringify({ ok: true, html: "tool" }));
   if (u.pathname === "/api/search") return send("application/json", JSON.stringify(SEARCH(u.searchParams.get("q") || "")));
@@ -797,6 +802,51 @@ try {
   await page.waitForFunction(() => !document.querySelector("#gside").classList.contains("sheet") && document.querySelector('.rv-msg[data-id="aa000001.3"].hit'), null, { timeout: 5000 });
   await page.click("#gs-open"); await page.click("#gs-x");
   assert.equal(await gsVis(), false, "✕ 收回抽屉");
+
+  // ── 热修 1: 分段导航在 DOM 里恒只有一个节点 (曾经图的「只换标题行」分支把 导航 + 标题行 整块塞回 .convs-h, 每变一次时间窗 / 计数就多长一条) ──
+  {
+    const pg = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    const navN = () => pg.evaluate(() => ({ navs: document.querySelectorAll(".nav-seg").length, btns: document.querySelectorAll("[data-nav]").length }));
+    const one = async (why) => assert.deepEqual(await navN(), { navs: 1, btns: 4 }, "分段导航恰好 1 个 (.nav-seg ×1, [data-nav] ×4): " + why);
+    await pg.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
+    await pg.waitForSelector(".rv-list .ci", { timeout: 5000 });
+    await one("初始 (列表)");
+    for (const v of ["graph", "board", "stats", "chat", "graph"]) {
+      await pg.click('[data-nav="' + v + '"]');
+      await pg.waitForTimeout(500);
+      await one("切到 " + v);
+    }
+    await pg.waitForSelector(".rv-person", { timeout: 5000 });
+    // 图里改时间范围 = 标题行文案变 → 走「只换标题行」分支, 这是原来多出导航的那条路径。
+    for (const v of ["2880", "0", "2880"]) {
+      await pg.click(".convs .sp[data-dd=win] .sp-btn");
+      await pg.click('.convs .sp[data-dd=win] .sp-it[data-v="' + v + '"]');
+      await pg.waitForTimeout(400);
+      await one("图里换时间范围 " + v);
+    }
+    await pg.click('.rv-person[data-node="' + TB + '"]');   // 换成员
+    await pg.waitForFunction(() => (document.querySelector("#rb-who .nm") || {}).textContent?.trim() === "bob", null, { timeout: 5000 });
+    await one("换成员");
+    await pg.waitForTimeout(4800);   // 过一次定时轮询
+    await one("过一次轮询");
+    await pg.close();
+  }
+  // ── 热修 2: 已登录时「我」= 登录人: 只有登录人的话靠右, 视角成员回左; 没登录才是「我 = 当前视角」。
+  //    /api/web/me 的 who 没有 kind, 前端按 kind 比 (恒 undefined) 才让登录人落在左边。 ──
+  {
+    globalThis.__webMe = { id: "U1", name: "张三", transport: "web" };
+    const pg = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    await pg.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
+    await pg.waitForSelector("#thread-in .rv-msg", { timeout: 5000 });
+    await pg.waitForFunction(() => document.querySelector("#thread-in .rv-msg.me"), null, { timeout: 5000 });
+    const sides = await pg.evaluate(() => [...document.querySelectorAll("#thread-in .rv-msg[data-id]")].map((m) => [m.getAttribute("data-id"), m.classList.contains("me")]));
+    const expectMe = msgs.filter((m) => m.room === G && m.author.kind === "human" && m.author.id === "U1").map((m) => m.id);
+    assert.ok(expectMe.length >= 1);
+    assert.deepEqual(sides.filter((x) => x[1]).map((x) => x[0]), expectMe, "已登录: 只有登录人 (U1) 的话靠右: " + JSON.stringify(sides));
+    assert.ok(sides.some((x) => x[0] === "aa000001.2" && !x[1]), "视角成员 alice 的话回左: " + JSON.stringify(sides));
+    await pg.close();
+    globalThis.__webMe = null;
+  }
 
   // ── 图的单页用例: 全新页面 (没有 localStorage), 加几间 fixture 之外的 room, 直接看图 ─────────────
   const graphOf = async (extra, win, role) => {

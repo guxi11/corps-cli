@@ -104,7 +104,7 @@ const dflt = makeAddr();
 {
   const mk = (account?: string) => {
     const fake = createFakeLark();
-    const t = createFeishuTransport({ cfg, log, client: fake.client, ...(account ? { account } : {}) });
+    const t = createFeishuTransport({ cfg, log, client: fake.client, maxInboundAgeMs: 0, ...(account ? { account } : {}) });
     const lines: HumanLine[] = [];
     const actions: CardAction[] = [];
     const life: Array<{ account?: string; state: string }> = [];

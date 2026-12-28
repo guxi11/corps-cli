@@ -99,6 +99,15 @@ export const mentionedOthers = (mentions: readonly LarkMention[], ctx: InboundCt
     });
 export const othersMentioned = (mentions: readonly LarkMention[], ctx: InboundCtx): string[] => mentionedOthers(mentions, ctx).map((o) => o.id);
 
+/** 入站事件超过这么久还没送到就当重投丢掉 (daemon 重启后飞书按 15s / 5min / 1h / 6h 重推同一 message_id, 内存去重集合已清空)。 */
+export const INBOUND_MAX_AGE_MS = 2 * 60_000;
+
+/** 事件年龄 (ms): create_time 缺 / 非数 = undefined (放行); 16 位微秒折成毫秒; 负值 (时钟偏差) 原样返回, 调用方只比「大于阈值」所以不会误伤。 */
+export const inboundAgeMs = (createTime: string | undefined, now: number): number | undefined => {
+  const n = Number(createTime);
+  return !Number.isFinite(n) || n <= 0 ? undefined : now - (n > 1e14 ? Math.round(n / 1000) : n);
+};
+
 /** 入站事件 → HumanLine; 不是用户发的 / 缺发言人 = undefined (机器人互发不进 room)。 */
 export const humanLineOf = (ev: LarkMessageEvent, ctx: InboundCtx = {}, now: number = Date.now()): HumanLine | undefined => {
   const m = ev.message;

@@ -206,6 +206,7 @@ export const createFeishuRig = (opts: { inboxDir?: string } = {}): ContractRig &
     log: pino({ level: "silent" }),
     client: fake.client,
     inboxDir: opts.inboxDir ?? "/tmp/corps-feishu-test-inbox",
+    maxInboundAgeMs: 0, // fixture 的 create_time 是 2020 年, 不测过期丢弃 (见 feishu-stale-inbound.test.ts)
   });
   let k = 0;
   return {

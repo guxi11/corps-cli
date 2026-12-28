@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **飞书入站重投在 daemon 重启后被当新消息重复处理 (`/cost` 被重算多次)** — 同一 `message_id` 在 18:13 / 18:19 / 19:19 被处理 3 次: 飞书未及时收到确认就按 15s / 5min / 1h / 6h 重推, 而去重集合 `seenSet` 只在内存, 每次重启即清空。`feishu/transport.ts` `onMessage` 现在丢弃 `create_time` 比当前早超过 `INBOUND_MAX_AGE_MS` (2 分钟; `createFeishuTransport({maxInboundAgeMs})` 可覆盖, 0 = 关) 的入站事件并 `warn` 一行 (message_id、ageMs); `create_time` 缺 / 非数 / 在未来 (时钟偏差) 一律放行, 不落盘去重。`/cost` / `/usage` 入口各加一行 info 日志 (transport、chat、msgid、who), 便于取证。Slack 的去重同样只在内存 (`slack/index.ts` `seen`), 未改, 另报。测试 `tests/feishu-stale-inbound.test.ts`。
+
 ## [0.3.12] - 2026-12-28
 
 ### Security

@@ -845,6 +845,11 @@ export const installInboundRouter = (
   const replySystem = async (frame: WsFrame<BaseMessage>, msg: BaseMessage, text: string): Promise<void> => {
     try { await say(frame, msg, text, true); } catch { /* ignore */ }
   };
+  /** 命令取证日志字段: 谁、哪个传输、哪个 chat、哪条消息 (飞书重投曾让 /cost 被重算多次, 事后靠它认出同一 msgid)。 */
+  const commandOrigin = (cmd: string, who: string): Record<string, unknown> => {
+    const line = currentLine.getStore();
+    return { cmd, who, transport: line?.transport ?? "wecom", ...(line ? { chat: line.addr.kind === "thread" ? line.addr.container : line.addr.chat, msgid: line.msgId } : {}) };
+  };
   /** 准入名单: 全局 wrc.allowFrom ∪ 正在处理的这条人话所属实例的 allowFrom (企微 / 微信 / 没有人话上下文 = 只有全局)。 */
   const allowNow = (): string[] => {
     const line = currentLine.getStore();
@@ -880,6 +885,7 @@ export const installInboundRouter = (
     // jsonl transcripts (ccusage-style). Read-only, no session state, so it
     // bypasses allowFrom like /id and /pwd. Real subscription %: use /usage.
     if (isCostCommand(text)) {
+      log.info(commandOrigin("/cost", who), "/cost: start");
       let body: string;
       try {
         body = renderUsageReport(computeUsage());
@@ -1043,7 +1049,7 @@ export const installInboundRouter = (
     // ack, then replace with the result.
     // 判定前再过一遍同一个 @ 剥离 (已剥过的文本幂等): 语音转写等入口传进来的是没剥过的原文。
     if (isUsageCommand(stripAt(msg, text))) {
-      log.info({ who }, "/usage panel: start");
+      log.info(commandOrigin("/usage", who), "/usage panel: start");
       const ack = async (t: string): Promise<void> => {
         try { await say(frame, msg, withTagPrefix(who, t), false); } catch (e) { log.warn({ err: (e as Error).message }, "/usage: interim ack failed"); }
       };

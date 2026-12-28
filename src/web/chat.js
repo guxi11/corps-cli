@@ -372,15 +372,20 @@
   // ── 查看者与「等我」 (chat-workbench P2) ──
   // 查看者 = web 登录人; 没登录 = 当前视角 (人或成员)。「等我」= 球在查看者手里的 room: 服务端 room 快照的 `ball` (whoKey → 他手上未决 duty 件数) 里有查看者。
   // 老 daemon / svr 推来的 world 没有 ball: 查不到 = 0, 没有「等我」组也不报错。
-  var isWebMe = function (who) { return typeof WEB !== 'undefined' && WEB.state === 'authed' && !!WEB.me && !!WEB.me.who && who.kind === WEB.me.who.kind && who.id === WEB.me.who.id; };
+  // 登录人 = /api/web/me 的 who: 服务端只给 {id, name, transport}, **没有 kind** (登录人恒是人; id = 账本里人类作者的 id)。
+  // 以前这里拿 who.kind 去比 (恒 undefined), 于是 isWebMe 永远为假: 登录人说的话落到左边、viewerKey 也成了 "undefined:<id>"。
+  var webWho = function () { return typeof WEB !== 'undefined' && WEB.state === 'authed' && WEB.me && WEB.me.who ? { kind: 'human', id: WEB.me.who.id, name: WEB.me.who.name } : null; };
+  var isWebMe = function (who) { var w = webWho(); return !!w && !!who && who.kind === w.kind && who.id === w.id; };
   var viewerKey = function () {
-    if (typeof WEB !== 'undefined' && WEB.state === 'authed' && WEB.me && WEB.me.who) return WEB.me.who.kind + ':' + WEB.me.who.id;
+    var w = webWho();
+    if (w) return w.kind + ':' + w.id;
     if (/^human:/.test(D.role || '')) return D.role;
     var uid = D.uid || (D.role ? nodeOf(D.role).uid : '');
     return uid ? 'wizard:' + uid : '';
   };
   var viewerName = function () {
-    if (typeof WEB !== 'undefined' && WEB.state === 'authed' && WEB.me && WEB.me.who) return safeName(WEB.me.who.name || WEB.me.who.id);
+    var w = webWho();
+    if (w) return safeName(w.name || w.id);
     return D.role ? roleNodeName() : '';
   };
   var ballOf = function (r) { var k = viewerKey(); return k && r.ball ? (r.ball[k] || 0) : 0; };
@@ -1303,7 +1308,8 @@
     var rec = reconcileGraph(graphModel(rooms, people, directs));
     var g = rec.g;
     S.g = g;
-    var head = sideHead((rooms.length + directs.length) + ' 个 room · ' + people.length + ' 位参与者' + (WIN ? ' (' + winLabel() + ')' : ''));
+    var label = (rooms.length + directs.length) + ' 个 room · ' + people.length + ' 位参与者' + (WIN ? ' (' + winLabel() + ')' : '');
+    var head = sideHead(label);
     var svg = convsEl.querySelector('.rv-graph');
     var first = !svg || !S.gdom;
     if (first) {
@@ -1319,7 +1325,7 @@
       // 只换标题行 (时间窗 / 计数变了), 图原样不动。
       convsEl._gh = head;
       var h = convsEl.querySelector('.convs-h');
-      if (h) { h.outerHTML = head; bindHead(); }
+      if (h) { h.outerHTML = graphHead(label); bindHead(); }
     }
     syncGraphDom(svg, g);
     // 整图排一次只在还没排过时 (首次出图 / 双击重排); 从列表切回图沿用常驻坐标, 拖过的位置不丢。
@@ -1381,9 +1387,12 @@
       return '<button type="button" class="' + (x[0] === S.lf ? 'on' : '') + '" data-lf="' + x[0] + '" title="' + esc(x[2]) + '">' + x[1] + '</button>';
     }).join('') + '</span>' + winSelect() + '</div>';
   };
-  var sideHead = function (label) {
-    return sideNav() + '<div class="convs-h"><h2><span>' + esc(label) + '</span>' + winSelect() + '</h2></div>';
+  // 图的标题行 (计数 + 时间窗) 单独成件: 定时刷新只换它; 分段导航只由 sideNav() 在整栏重建时画一次。
+  // (曾经更新分支拿 sideHead() = 导航 + 标题行 去 outerHTML 替换 .convs-h, 每次计数 / 时间窗一变就多长出一条导航。)
+  var graphHead = function (label) {
+    return '<div class="convs-h"><h2><span>' + esc(label) + '</span>' + winSelect() + '</h2></div>';
   };
+  var sideHead = function (label) { return sideNav() + graphHead(label); };
   var bindHead = function () {
     convsEl.querySelectorAll('[data-nav]').forEach(function (b) { b.onclick = function () { goNav(b.getAttribute('data-nav')); }; });
     convsEl.querySelectorAll('[data-lf]').forEach(function (b) {
@@ -2085,8 +2094,9 @@
   // noDg: 同一轮说了好几句时, 活动条只挂在第一句上 (listHTML / streamHTML 按轮记)。
   var msgHTML = function (m, ctx, cont, noDg) {
     var author = nodeIdOf(m.author);
-    // 「我」= 当前视角 (role): 它说的行靠右, 其余靠左 —— room 选中与否都一样。
-    var me = m.author.kind === 'human' ? (author === D.role || isWebMe(m.author))
+    // 「我」只有一个: 已登录 = 登录人 (只有 ta 的话靠右, 视角成员回左); 没登录 = 当前视角 (role)。room 选中与否都一样。
+    var me = webWho() ? isWebMe(m.author)
+      : m.author.kind === 'human' ? author === D.role
       : m.author.kind === 'wizard' && (isRoleId(author) || (!!D.uid && m.author.id === D.uid));
     var to = shownTo(m, ctx), hand = isHandoff(m), prog = m.status === 'progress';
     var room = ctx && m.roomLabel ? roomTagOf(m.room, m.roomLabel) : '';
