@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **pane 启动行里的 CLI 二进制按 daemon 侧 PATH 解析成绝对路径; `command not found` 不再误报成「--model 不认」** — 启动行由 pane 的交互 shell 执行, nvm 切换 node 默认版本时 rc 会重写 PATH、把别的版本的 bin 删掉 (2026-12-28 本机 `codebuddy` 只在 node 20 的 bin 里, nvm 默认切到 22 后 pane 里 `zsh: command not found: codebuddy`) → respawn 每次退 127、又被当成 `--model` 被拒重起一次、熔断后每 10 分钟往群里发一次 `[mirror] ⛔`。现在 `spawn-tmux` 用 `augmentedPath` 把 `backend.bin` 解析成绝对路径再写进启动行 (`shared/exec-path.ts` `resolveExecutable`), 并跳过多余的 `--model` 回落重起、把这类失败标成不可重试且原因里写明找不到哪个二进制; 熔断提示附上最近一次 spawn 失败原因而不是只让人「检查登录 / 配额 / 网络」。
+
 ## [0.3.11] - 2026-12-28
 
 ### Changed
