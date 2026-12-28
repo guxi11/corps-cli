@@ -14,7 +14,7 @@ export const VIEW_KEYS = {
   /** 「谁是谁」: 会话 / pane / 聊天的互查与目录。几乎所有路由都用。 */
   directory: ["targetForSession", "targetForPane", "sessionInfo", "inputSessionInfo", "hasAttach", "hasMirrorTarget", "chatTargets", "chatRoster", "resolvePeerTag", "transcripts", "getCwd", "knownCwd", "currentChannel", "currentAsker"],
   /** 「让它做事」: 注入 / 开关会话 / 打断 / 改模型。 */
-  control: ["dispatch", "injectText", "newSession", "cloneSession", "killPane", "sleepPane", "interruptPane", "setPendingCwd", "setModel", "setEffort", "armCharter"],
+  control: ["dispatch", "injectText", "newSession", "cloneSession", "killPane", "sleepPane", "takeover", "interruptPane", "setPendingCwd", "setModel", "setEffort", "armCharter"],
   /** 「它现在怎样」: 忙闲 / 在线 / 同伴 / 最近一轮说了什么 (只读)。 */
   status: ["isBusy", "idleNow", "idleVerdict", "parkedNow", "inFlight", "untilIdle", "paneAliveFor", "paneState", "paneLive", "peers", "foreignPeers", "worldPeers", "peekTurns", "lastRecordAt", "lastActivity", "lastText", "lastReply", "replyToPeer"],
   /** 「直接动 pane」: 键入 / 开关窗口 / 原生 /clear / 原生弹窗。 */

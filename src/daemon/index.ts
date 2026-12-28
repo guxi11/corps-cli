@@ -90,6 +90,7 @@ import { BindGateClosed, openRoomStore, resolveHashRef, type RoomStore } from ".
 import { openShortIdLog } from "./short-id-log.js";
 import { bindCandidates, planBind, planUnbind } from "./room-bind.js";
 import { stewardRoute as resolveSteward } from "./steward.js";
+import { driverFactsFrom } from "./headless-facts.js";
 import { repairStewardInstances, unspawnedStewards } from "./steward-repair.js";
 import { createRoomWatchdog, parsePaneIds, watchedPaneOf } from "./room-watchdog.js";
 import { createBubbleTable, gcBubbles, isHandleBubble, rowOpenIn, type Bubble } from "./bubble-table.js";
@@ -550,6 +551,7 @@ const main = async (): Promise<void> => {
     identity: { birthTokenOf: (t) => wizardStore()?.get(t)?.birthToken, manifestationOf: (name, base) => manifestationOf(wizardStore(), name, base), has: (t) => !!wizardStore()?.get(t), targets: () => wizardStore()?.all().map((w) => w.target) ?? [], targetOfName: (n) => wizardStore()?.byName(n)?.target },
     approvalFlows: { hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow },
     roomOfHash: (h) => roomOfHashHook(h),
+    driverFacts: driverFactsFrom(cfg, wizardStore),
     // 轮终事件 (wiring C): mirror tail 的非 soft turn_end → room 的 F-1 轮界。
     onTurnEnd: (target) => { roomTurnEnd(target); } });
   // 群里每个 `.name` 都挂它的 rolepage (见 session-label 的 TagLinker)。正文提及
@@ -833,6 +835,15 @@ const main = async (): Promise<void> => {
     // first inbound. Body: { target?: "user:xxx" | "chat:xxx" }. Falls back
     // to cfg.defaultChat. Same code path as the inbound auto-spawn so any
     // future fix benefits both.
+    // 人要看一个无头成员 (wrc.headless): 停掉无头进程, 同 sid 在 tmux 里 --resume。口令路由 (`corps takeover <name>`)。
+    http.register("POST /mirror/takeover", guarded(async (req, res) => {
+      const body = (await readBody(req)) as Partial<{ name: string; target: string; force: boolean }>;
+      const name = (body.name ?? "").trim().replace(/^\./, "");
+      const target = (body.target ?? "").trim() || (name ? wizardStore()?.byName(name)?.target ?? "" : "");
+      if (!target) { json(res, 404, { ok: false, reason: `no member named ${name || "(empty)"}` }); return; }
+      const r = await m.takeover(target, { force: body.force === true });
+      json(res, r.ok ? 200 : 409, { ...r, target });
+    }));
     http.register("POST /mirror/spawn", async (req, res) => {
       const body = (await readBody(req)) as Partial<{ target: string }>;
       const target = (body.target ?? cfg.defaultChat ?? "").trim();

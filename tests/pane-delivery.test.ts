@@ -20,11 +20,14 @@ type Guard = (phase?: "paste" | "submit") => boolean;
 type Args = { tmuxTarget: string; text: string; guard?: Guard; requireIdle?: () => boolean; prepareText?: () => string; beforeInput?: () => void };
 type Physical = (target: string, text: string, images: string[], log: unknown, fresh: boolean, backend: unknown, path: string, bypass: boolean, guard: Guard, eventId?: string, sessionId?: string, physicalGuard?: (phase: "paste" | "submit") => Promise<boolean>) => Promise<Result>;
 let physical: Physical = async () => ({ ok: true });
-const inject = new Function("withPaneInput", "injectViaTmux", "injectViaSpawn", "backendForPath", code)(
+// 无头分支 (`hl:` pane) 在切片开头就转走; 这里的 pane 都是 tmux 的, 替身恒否。
+const inject = new Function("withPaneInput", "injectViaTmux", "injectViaSpawn", "backendForPath", "isHeadlessPane", "injectHeadless", code)(
   (pane: string, fn: Parameters<typeof withPaneInput>[1], opts: { guard?: Guard }) => withPaneInput(pane, fn, { ...opts, timeoutMs: 100 }),
   (...args: Parameters<Physical>) => physical(...args),
   async () => ({ ok: false, reason: "spawn exited" }),
   () => ({}),
+  () => false,
+  async () => ({ ok: false, reason: "headless not expected here" }),
 ) as (args: Args) => Promise<Result>;
 const args: Args = { tmuxTarget: "%delivery", text: "receipt" };
 const deferred = () => {
