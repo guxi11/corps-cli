@@ -4787,7 +4787,7 @@
   });
 
   // ── web 接入点: 登录 / 输入框 / 对话 (契约 docs/design/web-transport.md §5·§6) ─────────────
-  // 只读部署 (svr; /api/web/me 404 或不通) 什么入口都不画; daemon 上: 无会话 → 顶栏「输入凭据」, 有会话 → 「以 X 身份 · 退出」,
+  // 只读部署 (svr; /api/web/me 404 或不通) 什么入口都不画; daemon 上: 无会话 → 顶栏「输入凭据」, 有会话 → 人头像 (点开浮层: 人名 · 退出),
   // 当前 room 可写时底部出现输入框。输入框是 .main 里一块常驻 DOM (不在 #thread-in 里), 4s 轮询重绘 room 碰不到它,
   // 草稿 / 焦点 / 光标原样留着; syncComposer 只切 hidden、改提示, 从不重建 textarea。
   // 前端的 me.rooms 只是 UX 快照, 服务端每次写入都会重校验。
@@ -4871,9 +4871,31 @@
   var renderWebSess = function () {
     var me = WEB.me, html = '';
     if (WEB.state === 'anon') html = '<button type="button" class="web-login" data-web="login">输入凭据</button>';
-    else if (me) html = '<span class="web-who" title="' + esc(me.who.id + (me.who.transport ? ' · ' + me.who.transport : '')) + '"><span class="ws-pre">以 </span><b>' + esc(me.who.name || me.who.id) + '</b><span class="ws-pre"> 身份</span></span>' +
-      '<span class="ws-dot" aria-hidden="true">·</span><button type="button" class="web-logout" data-web="logout">退出</button>';
+    else if (me) {
+      // 登录态 = 一枚人头像 (与消息行同一个 avatarHTML: 首字 + hueOf 底色) + 点开的 profile 浮层 (人名 · 退出); 不再平铺「以 X 身份 · 退出」两段字。
+      var nm = me.who.name || me.who.id, sub = me.who.id + (me.who.transport ? ' · ' + me.who.transport : '');
+      html = '<button type="button" class="web-avatar" data-web="profile" aria-haspopup="true" aria-expanded="false" aria-label="账号: ' + esc(nm) + '" title="' + esc(nm + ' · ' + sub) + '">' + avatarHTML({ kind: 'human' }, nm, '', '') + '</button>' +
+        '<div class="web-pop" role="dialog" aria-label="账号" hidden><div class="wp-who">' + avatarHTML({ kind: 'human' }, nm, '', 'sm') +
+        '<span class="wp-name"><b>' + esc(nm) + '</b><span class="wp-sub">' + esc(sub) + '</span></span></div>' +
+        '<button type="button" class="web-logout" data-web="logout">退出</button></div>';
+    }
     webSlots.forEach(function (el) { if (el._html !== html) { el._html = html; el.innerHTML = html; el.hidden = !html; } });
+  };
+  // profile 浮层开合: 只动 DOM 属性 (开合态不进 html 缓存, 4s 轮询重绘同样的 html 时不会把它关掉); open 时只开点中的那一份入口。
+  var closeProfile = function (refocus) {
+    webSlots.forEach(function (el) {
+      var b = el.querySelector('.web-avatar'), pop = el.querySelector('.web-pop');
+      if (!b || !pop || pop.hidden) return;
+      pop.hidden = true; el.classList.remove('open'); b.setAttribute('aria-expanded', 'false');
+      if (refocus) b.focus();
+    });
+  };
+  var toggleProfile = function (slot) {
+    var pop = slot.querySelector('.web-pop'), b = slot.querySelector('.web-avatar');
+    if (!pop || !b) return;
+    var open = pop.hidden;
+    closeProfile(false);
+    if (open) { pop.hidden = false; slot.classList.add('open'); b.setAttribute('aria-expanded', 'true'); }
   };
   var composerNote = function (mv) {
     // 当前 room 在页面上时底部那一行: 只读部署 / 没会话。null = 不画提示 (输入框, 或已登录但这里没有可说话的对象 —— 那就什么都不写, 不再写「不开放」)。
@@ -5262,7 +5284,8 @@
     if (!t) return;
     var a = t.getAttribute('data-web');
     if (a === 'login') openLoginModal();
-    else if (a === 'logout') webLogout();
+    else if (a === 'profile') toggleProfile(t.closest('.web-sess'));
+    else if (a === 'logout') { closeProfile(false); webLogout(); }
     else if (a === 'send') sendWeb();
     else if (a === 'unre') { WEB.re = null; renderReChip(); }
     else if (a === 'dest') { e.stopPropagation(); WEB.destOpen = !WEB.destOpen; renderDest(true); }
@@ -5280,7 +5303,9 @@
       var ta = webEl && webEl.querySelector('textarea'); if (ta) ta.focus();
     }
   }, true);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && document.querySelector('.web-sess.open')) { e.preventDefault(); closeProfile(true); } });
   document.addEventListener('mousedown', function (e) {
+    if (!(e.target && e.target.closest && e.target.closest('.web-sess.open'))) closeProfile(false);
     if (WEB.destOpen && !(e.target && e.target.closest && e.target.closest('.wc-dest'))) { WEB.destOpen = false; if (webEl) renderDest(!webEl.querySelector('.wc-dest').hidden); }
   }, true);
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && WEB.destOpen) { WEB.destOpen = false; renderDest(true); } });
