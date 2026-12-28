@@ -1,6 +1,6 @@
 // wizard 时间轴分页: 最近一页 + 游标往前翻, 同 ts 的行不跨页, 翻完无缺口无重复。
 import assert from "node:assert/strict";
-import { STREAM_PAGE, streamPage } from "../shared/stream-page.js";
+import { STREAM_PAGE, streamPage } from "../src/shared/stream-page.js";
 
 const rows = Array.from({ length: 150 }, (_, i) => ({ id: "r" + i, ts: 1000 + i }));
 

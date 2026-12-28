@@ -5,15 +5,15 @@
 //   4. registry: of() 顺序与企微兜底 / 出站中间件 / 入站汇流
 //   5. config: transports 节只加不动 bot / weixin
 import assert from "node:assert/strict";
-import { cardAck, cardMenuOf, cardToMarkdown, menuReplyToAction } from "../shared/card.js";
-import { ConfigSchema } from "../shared/config.js";
-import { resolve } from "../shared/config-meta.js";
-import { renderCard } from "../shared/wx-text.js";
-import { emptyRoom, isBoundRoom, roomMark } from "../shared/room.js";
-import { roomKindOf } from "../shared/room-view.js";
-import { KIND_SPECS, ROOM_KINDS, isBoundId, kindOf, kindOfId, supports, transportOfRoomId } from "../shared/room-kind.js";
-import { capsProblems, pickedIds, type Card, type HumanLine, type InboundSink, type Transport } from "../shared/transport.js";
-import { createTransportRegistry, type OutboundMiddleware } from "../daemon/transports.js";
+import { cardAck, cardMenuOf, cardToMarkdown, menuReplyToAction } from "../src/shared/card.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { resolve } from "../src/shared/config-meta.js";
+import { renderCard } from "../src/shared/wx-text.js";
+import { emptyRoom, isBoundRoom, roomMark } from "../src/shared/room.js";
+import { roomKindOf } from "../src/shared/room-view.js";
+import { KIND_SPECS, ROOM_KINDS, isBoundId, kindOf, kindOfId, supports, transportOfRoomId } from "../src/shared/room-kind.js";
+import { capsProblems, pickedIds, type Card, type HumanLine, type InboundSink, type Transport } from "../src/shared/transport.js";
+import { createTransportRegistry, type OutboundMiddleware } from "../src/daemon/transports.js";
 import { createFakeTransport, fakeCaps } from "./support/fake-transport.js";
 import { runTransportContract } from "./support/transport-contract.js";
 

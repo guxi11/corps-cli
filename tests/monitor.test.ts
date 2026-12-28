@@ -4,10 +4,10 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { openRoomStore } from "../daemon/rooms.js";
-import { createRoomHub } from "../daemon/room-hub.js";
-import { DAEMON, openDuties, type Who } from "../shared/room.js";
-import { MONITOR_TOOLS, monitorRefusal, renderCharter, type WizardRecord } from "../daemon/wizard.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import { createRoomHub } from "../src/daemon/room-hub.js";
+import { DAEMON, openDuties, type Who } from "../src/shared/room.js";
+import { MONITOR_TOOLS, monitorRefusal, renderCharter, type WizardRecord } from "../src/daemon/wizard.js";
 import { room as mkRoom, uid, W } from "./room-fixture.js";
 
 const M = W(uid(9));

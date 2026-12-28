@@ -1,9 +1,9 @@
 // 「做」一段的接缝: 消息装饰 (派活 / 回复 / 摘要) · 看板卡片补摘要与「正在」· wizard 名片的欠 / 被欠。
 import assert from "node:assert/strict";
-import { buildDutyBoard, type BoardEnv } from "../shared/duty-board.js";
-import { debtsOf, enrichBoard, msgDecorator, type TurnReader } from "../shared/duty-enrich.js";
-import { toRoomMsg } from "../shared/room-view.js";
-import type { RenderNames } from "../shared/room.js";
+import { buildDutyBoard, type BoardEnv } from "../src/shared/duty-board.js";
+import { debtsOf, enrichBoard, msgDecorator, type TurnReader } from "../src/shared/duty-enrich.js";
+import { toRoomMsg } from "../src/shared/room-view.js";
+import type { RenderNames } from "../src/shared/room.js";
 import { room, say, uid, W } from "./room-fixture.js";
 
 const MIN = 60_000;

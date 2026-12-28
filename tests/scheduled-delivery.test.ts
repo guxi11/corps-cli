@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
-import { deliverScheduled, type ScheduledDispatchOptions } from "../daemon/scheduled-delivery.js";
+import { deliverScheduled, type ScheduledDispatchOptions } from "../src/daemon/scheduled-delivery.js";
 
 // 生产适配器 (daemon/index.ts 的 scheduledTaskInject) 按文本切出来跑。room 模型下它只剩
 // 两条路 (cutmap G-1): fresh 起白板 runner, 其余落一条 trigger 行 —— 等待 / 重试 / 预算
 // 都归 hub 泵, 适配器不再持有队列事实。
-const source = readFileSync(new URL("../daemon/index.ts", import.meta.url), "utf8");
+const source = readFileSync(new URL("../src/daemon/index.ts", import.meta.url), "utf8");
 const start = source.indexOf("    scheduledTaskInject = async (target, text, opts) => {");
 const end = source.indexOf("    /** 到点起一个白板 wizard 执行这一枪, 跑完自动收掉。 */", start);
 assert(start >= 0 && end > start, "adapter source markers moved");

@@ -6,9 +6,9 @@ import { mkdtempSync, rmSync, symlinkSync, mkdirSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listenWithFallback, portsFileOf, readPorts, writePorts, EXIT_CONFIG } from "../shared/ports.js";
-import { daemonSourceOf } from "../shared/instance-id.js";
-import { buildChatUrl, buildDetailUrl, configureRemoteForward, detailRoot, detailRoots, linksDead, publicBaseOf, setViewPort } from "../daemon/detail.js";
+import { listenWithFallback, portsFileOf, readPorts, writePorts, EXIT_CONFIG } from "../src/shared/ports.js";
+import { daemonSourceOf } from "../src/shared/instance-id.js";
+import { buildChatUrl, buildDetailUrl, configureRemoteForward, detailRoot, detailRoots, linksDead, publicBaseOf, setViewPort } from "../src/daemon/detail.js";
 
 const HOST = "127.0.0.1";
 const tmp = mkdtempSync(join(tmpdir(), "wz-ports-"));
@@ -72,7 +72,7 @@ const run = async (): Promise<void> => {
   // ── svr: 全被占 → 退出码 78; 首选口被占 → +1 且 ports.json 写对 ────────
   const svrState = join(tmp, "svr");
   const svrArgs = (port: number, span: number): string[] =>
-    ["--import", "tsx", "svr/index.ts", "--host", HOST, "--port", String(port), "--port-span", String(span), "--state", svrState,
+    ["--import", "tsx", "src/svr/index.ts", "--host", HOST, "--port", String(port), "--port-span", String(span), "--state", svrState,
       "--rooms", join(tmp, "rooms"), "--token", "t", "--token-file", join(tmp, "svr-token"), "--log-level", "error"];
   const env = { ...process.env, CORPS_CONFIG: join(tmp, "no-config.jsonc") };
   delete env.XPC_SERVICE_NAME;

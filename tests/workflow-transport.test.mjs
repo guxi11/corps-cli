@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
-import {createTmuxBufferPaster} from '../daemon/tmux-buffer.ts';
-import {queuedCopies} from '../daemon/mirror-bridge.ts';
+import {createTmuxBufferPaster} from '../src/daemon/tmux-buffer.ts';
+import {queuedCopies} from '../src/daemon/mirror-bridge.ts';
 const ok=(stdout='')=>({ok:true,stdout,stderr:'',code:0});
 for(const version of ['tmux 1.8','tmux 3.4']){
  let valid=true;const commands=[];
@@ -12,7 +12,7 @@ for(const version of ['tmux 1.8','tmux 3.4']){
  assert.equal(r.ok,false);assert.ok(!commands.includes('paste-buffer'),'check after async load and legacy lock');
 }
 // 步 1: injectViaTmuxText 搬进 daemon/session/inject.ts (自由变量注入物理层替身, 无缝可 import → 仍切片, 只换文件)。
-const injectSource=readFileSync('daemon/session/inject.ts','utf8');
+const injectSource=readFileSync('src/daemon/session/inject.ts','utf8');
 const a=injectSource.indexOf('const injectViaTmuxText =');const b=injectSource.indexOf('const injectViaSpawn =',a);
 const code=ts.transpileModule(injectSource.slice(a,b)+'\nreturn injectViaTmuxText;', {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
 let valid=true,reads=0;const commands=[];

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { ConfigSchema, TIERS } from "../shared/config.js";
-import { pickTier } from "../shared/model-tiers.js";
-import { INTERNAL_BASE } from "../shared/session-label.js";
-import { newStewardSpec, resumedStewardSpec } from "../daemon/steward-model.js";
+import { ConfigSchema, TIERS } from "../src/shared/config.js";
+import { pickTier } from "../src/shared/model-tiers.js";
+import { INTERNAL_BASE } from "../src/shared/session-label.js";
+import { newStewardSpec, resumedStewardSpec } from "../src/daemon/steward-model.js";
 
 const bot = { botId: "test", secret: "test" };
 const target = "user:test";

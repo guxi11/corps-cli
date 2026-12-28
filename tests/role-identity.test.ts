@@ -6,9 +6,9 @@
 //
 // room 模型之后消息不再由 turn 记录重建 (见 tests/room-view.test.ts), 这一份只管名录与消息归属。
 import assert from "node:assert/strict";
-import { allMessages, makeDirectory, roleInfo, type Directory } from "../shared/role-view.js";
-import type { DetailRecord, TurnDetailRecord } from "../shared/detail-store.js";
-import type { WorldFacts } from "../shared/world.js";
+import { allMessages, makeDirectory, roleInfo, type Directory } from "../src/shared/role-view.js";
+import type { DetailRecord, TurnDetailRecord } from "../src/shared/detail-store.js";
+import type { WorldFacts } from "../src/shared/world.js";
 
 const now = Date.now();
 const aInGroupA = "chat:wrA#fix-a", bInGroupB = "chat:wrB#fix-b", other = "chat:wrA#other";

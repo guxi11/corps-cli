@@ -1,6 +1,6 @@
 // 单元测试: daemon/steward-guard.ts — 运行: npx tsx tests/steward-guard.test.ts
 import assert from "node:assert";
-import { makeStewardGuard, type StewardReject } from "../daemon/steward-guard.js";
+import { makeStewardGuard, type StewardReject } from "../src/daemon/steward-guard.js";
 
 let passed = 0;
 let failed = 0;

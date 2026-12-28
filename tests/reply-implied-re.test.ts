@@ -1,8 +1,8 @@
 // chat_reply 省略 re = 调用者此刻唯一欠着的 duty (shared/room-view.ts pickSoleOwed); 零条 / 多条报错并列候选。
 // 运行: npx tsx tests/reply-implied-re.test.ts
 import assert from "node:assert/strict";
-import { OWED_LIST_MAX, pickSoleOwed } from "../shared/room-view.js";
-import { DAEMON } from "../shared/room.js";
+import { OWED_LIST_MAX, pickSoleOwed } from "../src/shared/room-view.js";
+import { DAEMON } from "../src/shared/room.js";
 import { room, say, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), C = W(uid(3));

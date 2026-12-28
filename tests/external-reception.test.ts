@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { forceCardFor, receptionCallerOf } from "../daemon/approval.js";
-import { bindWizardStore, loadWizardStore } from "../daemon/wizard.js";
-import { evaluateAllow } from "../shared/allow-rules.js";
-import type { Config } from "../shared/config.js";
+import { forceCardFor, receptionCallerOf } from "../src/daemon/approval.js";
+import { bindWizardStore, loadWizardStore } from "../src/daemon/wizard.js";
+import { evaluateAllow } from "../src/shared/allow-rules.js";
+import type { Config } from "../src/shared/config.js";
 
 const recv = { reception: "recv", principals: ["CoC"] };
 const chatReply = "mcp__corps__chat_reply";

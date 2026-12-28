@@ -4,9 +4,9 @@
 // 硬要求「真需要审的要拦下来, 不许漏报」—— 所以每一条收紧都两侧钉住:
 //   反例 (不再发卡) = 这批真实误报的样式; 正例 (仍发卡) = 收紧前就该拦、收紧后仍必须拦的真危险。
 import assert from "node:assert";
-import { dangerOf, dangerEarlyExit, credentialAccess, pkillRisky } from "../daemon/danger.js";
-import { scrubCommand } from "../daemon/danger-scrub.js";
-import type { Config } from "../shared/config.js";
+import { dangerOf, dangerEarlyExit, credentialAccess, pkillRisky } from "../src/daemon/danger.js";
+import { scrubCommand } from "../src/daemon/danger-scrub.js";
+import type { Config } from "../src/shared/config.js";
 
 let passed = 0;
 let failed = 0;

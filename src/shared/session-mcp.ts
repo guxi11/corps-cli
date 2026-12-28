@@ -32,11 +32,11 @@ export const SESSION_MCP_FILE = "session-mcp-sock.json";
 /** 旧版产物。http 那份里是口令原文, 留在盘上就是个泄露点。 */
 export const LEGACY_MCP_FILES = ["session-mcp.json", "session-mcp-http.json"] as const;
 
-/** dist/shared → dist/mcp/<name>.js (dev tsx: shared/ → dist/mcp/<name>.js)。 */
+/** dist/shared → dist/mcp/<name>.js (dev tsx: src/shared/ → <root>/dist/mcp/<name>.js; 两种布局下 ../../dist/mcp 都指向包根的 dist)。 */
 const mcpScript = (name: string): string => {
   const here = dirname(fileURLToPath(import.meta.url));
-  return [resolve(here, "..", "mcp", name), resolve(here, "..", "dist", "mcp", name)]
-    .find((p) => existsSync(p)) ?? resolve(here, "..", "dist", "mcp", name);
+  return [resolve(here, "..", "mcp", name), resolve(here, "..", "..", "dist", "mcp", name)]
+    .find((p) => existsSync(p)) ?? resolve(here, "..", "..", "dist", "mcp", name);
 };
 
 /** 按传输选入口: relay.js (默认) 或全量 server.js —— 两个 dist 路径都是 load-bearing。 */

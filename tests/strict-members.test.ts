@@ -2,7 +2,7 @@
 // 保住旧 members 表的四条行为: join 升级式 (via/by 刷新、since/ord 保留) / 游标只进不退 /
 // 离开从每个 room 摘掉 / 列出来的只是本 room 成员 (资格按 room 隔离)。
 import assert from "node:assert/strict";
-import { applyOp, foldRoom, leaveOps, whoKey, type RoomOp } from "../shared/room.js";
+import { applyOp, foldRoom, leaveOps, whoKey, type RoomOp } from "../src/shared/room.js";
 import { H, room, say, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2));

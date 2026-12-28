@@ -5,9 +5,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openRoomStore } from "../daemon/rooms.js";
-import { createRoomHub, type PasteResult } from "../daemon/room-hub.js";
-import { DAEMON, type Who } from "../shared/room.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import { createRoomHub, type PasteResult } from "../src/daemon/room-hub.js";
+import { DAEMON, type Who } from "../src/shared/room.js";
 import { uid } from "./room-fixture.js";
 
 const store = openRoomStore(mkdtempSync(join(tmpdir(), "room-stop-")));

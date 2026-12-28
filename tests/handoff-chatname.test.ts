@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import pino from "pino";
-import { createHandoffs, FAILED_STALE_MS, handoffAdmission, SELF_GRACE_MS, SELF_SETTLE_MS, type Pending } from "../daemon/handoff.js";
+import { createHandoffs, FAILED_STALE_MS, handoffAdmission, SELF_GRACE_MS, SELF_SETTLE_MS, type Pending } from "../src/daemon/handoff.js";
 
 // 2026-11-13 人拍板: 收尾窗口不要了 —— 默认不等, 调用即 Esc; settle 只取证明静置的最小量。
 // (聊天命名那半边已删: 2026-11-16 聊天名整体下线, 见 tests/onboarding.test.ts)

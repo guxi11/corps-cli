@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openRoomStore } from "../daemon/rooms.js";
-import { openShortIdLog } from "../daemon/short-id-log.js";
-import { createRoomHub } from "../daemon/room-hub.js";
-import { expandIds, parseInjection } from "../shared/inject-view.js";
-import { DAEMON, expandMsgRef, expandMsgRefs, openDuties, renderMsgLine, roomHash, type MsgRow, type Who } from "../shared/room.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import { openShortIdLog } from "../src/daemon/short-id-log.js";
+import { createRoomHub } from "../src/daemon/room-hub.js";
+import { expandIds, parseInjection } from "../src/shared/inject-view.js";
+import { DAEMON, expandMsgRef, expandMsgRefs, openDuties, renderMsgLine, roomHash, type MsgRow, type Who } from "../src/shared/room.js";
 import { uid } from "./room-fixture.js";
 
 const H = "a1b2c3d4";

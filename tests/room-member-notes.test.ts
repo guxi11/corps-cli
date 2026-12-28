@@ -2,8 +2,8 @@
 // 纯函数, 不碰 daemon: 直接喂 RoomOp 折出的 RoomState。
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { listNames, memberNotes, noteText, NOTE_GAP_MS } from "../shared/room-view.js";
-import { applyOp, DAEMON, emptyRoom, leaveOps, type JoinVia, type MsgRow, type RenderNames, type RoomOp, type Who } from "../shared/room.js";
+import { listNames, memberNotes, noteText, NOTE_GAP_MS } from "../src/shared/room-view.js";
+import { applyOp, DAEMON, emptyRoom, leaveOps, type JoinVia, type MsgRow, type RenderNames, type RoomOp, type Who } from "../src/shared/room.js";
 
 const w = (id: string): Who => ({ kind: "wizard", id });
 const [A, B, C, D, E, F] = ["a", "b", "c", "d", "e", "f"].map(w) as [Who, Who, Who, Who, Who, Who];
@@ -119,7 +119,7 @@ const texts = (s: ReturnType<typeof fold>, involving?: string) => memberNotes(s,
 
 // ── 7. 前端合并 (web/chat.js 的 mergeNotes, 按标记截出来跑) ─────────────
 {
-  const src = readFileSync(new URL("../web/chat.js", import.meta.url), "utf8");
+  const src = readFileSync(new URL("../src/web/chat.js", import.meta.url), "utf8");
   const m = /\/\/ <notes-merge>[^\n]*\n([\s\S]*?)\/\/ <\/notes-merge>/.exec(src);
   assert.ok(m, "chat.js 里找得到 notes-merge 标记");
   const mergeNotes = new Function(m![1]!.replace("var mergeNotes =", "return") + "\n")() as (a: unknown[], b: unknown[], c?: string) => Array<{ note?: { id: string }; msg?: { id: string } }>;

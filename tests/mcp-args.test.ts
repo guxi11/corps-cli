@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { askText, listArg, withNote } from "../mcp/args.js";
+import { askText, listArg, withNote } from "../src/mcp/args.js";
 
 // ── 纯函数 ──
 assert.deepEqual(listArg(undefined), undefined);
@@ -50,7 +50,7 @@ const fake: Server = createServer((req, res) => {
 await new Promise<void>((r) => fake.listen(sock, r));
 
 try {
-  const { createCorpsServer } = await import("../mcp/tools.js");
+  const { createCorpsServer } = await import("../src/mcp/tools.js");
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
   const server = createCorpsServer();

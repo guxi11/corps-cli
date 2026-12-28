@@ -8,9 +8,9 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { installChannelEvents, mediaCountOf, sendTopicPost, sendTopicReply, type ChannelHuman } from "../daemon/channel.js";
-import { uploadMediaId } from "../daemon/aibot-media.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { installChannelEvents, mediaCountOf, sendTopicPost, sendTopicReply, type ChannelHuman } from "../src/daemon/channel.js";
+import { uploadMediaId } from "../src/daemon/aibot-media.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "channel-media-"));
 const log = pino({ level: "silent" });

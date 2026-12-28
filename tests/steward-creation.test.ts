@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
-import { present } from "../mcp/output.js";
+import { present } from "../src/mcp/output.js";
 
 // Execute the production creation and handoff functions, stopping at the process boundary.
 const extract = (file: string, start: string, end: string, name: string) => {
@@ -12,8 +12,8 @@ const extract = (file: string, start: string, end: string, name: string) => {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
 };
-const clear = extract("daemon/index.ts", "    const clearForHandoff = (target:", "    /** 交接自己", "clearForHandoff");
-const handoff = extract("daemon/index.ts", "    const handoffSelf = async (self: string, brief: string):", "    http.register(\"POST /handoff\"", "handoffSelf");
+const clear = extract("src/daemon/index.ts", "    const clearForHandoff = (target:", "    /** 交接自己", "clearForHandoff");
+const handoff = extract("src/daemon/index.ts", "    const handoffSelf = async (self: string, brief: string):", "    http.register(\"POST /handoff\"", "handoffSelf");
 // 新建会话的 spawn 规格 (router / steward 档位): 对真 startMirror 的行为用例见 tests/inject-gate.test.ts ④。
 let recorded: { jsonlPath: string; model: string; effort: string } | undefined = { jsonlPath: "/old.jsonl", model: "gpt-6-luna", effort: "high" };
 const restartEnv = {

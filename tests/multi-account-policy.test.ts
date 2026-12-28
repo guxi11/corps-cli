@@ -1,14 +1,14 @@
 // 多账号 N3 纯函数: 前缀收口 (topic-room / room-kind / room-class / stripNs) · 准入与 approvers 回落 · 同群归属。
 import assert from "node:assert/strict";
-import { ConfigSchema } from "../shared/config.js";
-import { stripNs } from "../shared/account-ns.js";
-import { CLAIM_TTL_MS, chatOwner, chatOwnerIn, claimGroup, claimedOwner, nativeGroupOf, type GroupClaims } from "../shared/chat-owner.js";
-import { allowFromOf, approverDestOf, approversOf, instanceCfgOf } from "../shared/instance-policy.js";
-import { accountOfRoomId, kindOfId, transportOfRoomId } from "../shared/room-kind.js";
-import { classifyRoom, kindLabelOf, transportNameOf } from "../shared/room-class.js";
-import { foreignThreadRoomId, isForeignId, parseForeignThreadId, parseThreadRoomId, topicRoomLabel } from "../shared/topic-room.js";
-import { isGroupBase } from "../shared/session-label.js";
-import { principalOf, approverAllowed } from "../daemon/card-port.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { stripNs } from "../src/shared/account-ns.js";
+import { CLAIM_TTL_MS, chatOwner, chatOwnerIn, claimGroup, claimedOwner, nativeGroupOf, type GroupClaims } from "../src/shared/chat-owner.js";
+import { allowFromOf, approverDestOf, approversOf, instanceCfgOf } from "../src/shared/instance-policy.js";
+import { accountOfRoomId, kindOfId, transportOfRoomId } from "../src/shared/room-kind.js";
+import { classifyRoom, kindLabelOf, transportNameOf } from "../src/shared/room-class.js";
+import { foreignThreadRoomId, isForeignId, parseForeignThreadId, parseThreadRoomId, topicRoomLabel } from "../src/shared/topic-room.js";
+import { isGroupBase } from "../src/shared/session-label.js";
+import { principalOf, approverAllowed } from "../src/daemon/card-port.js";
 
 // ── 前缀收口 ──
 assert.equal(stripNs("feishu@sales:chat:oc_x"), "chat:oc_x"); assert.equal(stripNs("feishu:chat:oc_x"), "chat:oc_x"); assert.equal(stripNs("chat:wrX"), "chat:wrX");

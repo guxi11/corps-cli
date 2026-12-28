@@ -1,9 +1,9 @@
 // duty 看板的纯函数: 分列 (超时 / 开着 / 完成 / 取消·passed) + 时间范围 + 当事人 / room / 频道过滤 + 限条数 + 预筛。
 import assert from "node:assert/strict";
-import { buildDutyBoard, loadCut, roomWorthLoading, whoOfRef, type BoardEnv } from "../shared/duty-board.js";
-import { dutyMarksOf } from "../shared/room-view.js";
-import { overdueDue, overdueStateOf } from "../shared/room-overdue.js";
-import type { RenderNames } from "../shared/room.js";
+import { buildDutyBoard, loadCut, roomWorthLoading, whoOfRef, type BoardEnv } from "../src/shared/duty-board.js";
+import { dutyMarksOf } from "../src/shared/room-view.js";
+import { overdueDue, overdueStateOf } from "../src/shared/room-overdue.js";
+import type { RenderNames } from "../src/shared/room.js";
 import { H, room, say, uid, W } from "./room-fixture.js";
 
 const MIN = 60_000;

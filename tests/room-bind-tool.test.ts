@@ -8,12 +8,12 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConfigSchema } from "../shared/config.js";
-import { applyOp, DAEMON, emptyRoom, judge, type RoomState, type Who } from "../shared/room.js";
-import { openRoomStore } from "../daemon/rooms.js";
-import { learnChannelPost } from "../daemon/channel-posts.js";
-import { bindableSource, bindCandidates, isChannelSource, planBind, planUnbind, sourceRoomOf } from "../daemon/room-bind.js";
-import { stewardRoute } from "../daemon/steward.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { applyOp, DAEMON, emptyRoom, judge, type RoomState, type Who } from "../src/shared/room.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import { learnChannelPost } from "../src/daemon/channel-posts.js";
+import { bindableSource, bindCandidates, isChannelSource, planBind, planUnbind, sourceRoomOf } from "../src/daemon/room-bind.js";
+import { stewardRoute } from "../src/daemon/steward.js";
 import { H, W, uid } from "./room-fixture.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "room-bind-"));

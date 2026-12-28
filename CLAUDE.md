@@ -16,9 +16,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 npm run build        # tsc → dist/, then chmod +x on the bin entry scripts
 npm run typecheck    # tsc --noEmit
-npm run dev:daemon   # tsx daemon/index.ts  (no install / hot iteration)
-npm run dev:cli      # tsx cli/init.ts
+npm run dev:daemon   # tsx src/daemon/index.ts  (no install / hot iteration)
+npm run dev:cli      # tsx src/cli/init.ts
 ```
+
+**Repo layout (0.3.9)**: all TypeScript and the browser front end live under `src/` — `src/{cli,daemon,mcp,shared,svr,web}`; **every bare path in this file (`daemon/approval.ts`, `shared/home.ts`, `web/chat.js` …) means `src/<that path>`** (the same goes for `docs/`, whose prose keeps the short form; markdown links are real relative links). `tsc` has `rootDir: src`, so the build output is unchanged — `dist/daemon/index.js`, `dist/mcp/relay.js`, `dist/mcp/server.js`, `dist/cli/*.js`, `dist/svr/index.js` are still the external entry paths (service templates, pane MCP configs and the `corps-*` bins point at them); `web/*` is not compiled, so a built install reads it from `<pkg>/src/web` (`shared/web-assets.ts`); it sits next to `svr/` rather than inside it because the daemon's browser view port serves the same rolepage (`shared/chat-http.ts`). Left at the root on purpose: `cli/corps.sh` (the `corps` / `corps-cli` bin and what `./cli/corps.sh` in the loop below refers to), `hooks/` (referenced by path from session hooks), `scripts/`, `launchd/`, `systemd/`, `tests/`, `site/`. The Claude plugin is `plugin/` (commands + the bundled `plugin/skills/`; `.claude-plugin/marketplace.json` stays at the root and points at `./plugin`); doc images are `docs/images/`.
 
 Tests are individual assertion scripts under `tests/`; there is no `npm test` script. Run relevant TypeScript scripts with `npx tsx tests/<name>.test.ts` after checking prerequisites. Typechecking excludes tests. Documentation changes require link and command review.
 

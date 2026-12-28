@@ -7,15 +7,15 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { bindWizardStore, identityWorkspaceOf, loadWizardStore } from "../daemon/wizard.js";
-import { openRoomStore } from "../daemon/rooms.js";
-import { createRoomHub } from "../daemon/room-hub.js";
-import { isBoundRoom, mirrors, openDuties, roomHost, type Draft, type MsgRow, type RoomOp, type Who } from "../shared/room.js";
-import { ensureMeWizard, ensureMeRoom, meChannelSay, meRowMirror, meRoomId, meTargetOf, meWorkspaceOf, namesMe, ME_MARK } from "../daemon/me-room.js";
-import { targetChatId } from "../daemon/approval.js";
+import { bindWizardStore, identityWorkspaceOf, loadWizardStore } from "../src/daemon/wizard.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import { createRoomHub } from "../src/daemon/room-hub.js";
+import { isBoundRoom, mirrors, openDuties, roomHost, type Draft, type MsgRow, type RoomOp, type Who } from "../src/shared/room.js";
+import { ensureMeWizard, ensureMeRoom, meChannelSay, meRowMirror, meRoomId, meTargetOf, meWorkspaceOf, namesMe, ME_MARK } from "../src/daemon/me-room.js";
+import { targetChatId } from "../src/daemon/approval.js";
 import { uid, W } from "./room-fixture.js";
-import { ConfigSchema } from "../shared/config.js";
-import { installInboundRouter } from "../daemon/inbound.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { installInboundRouter } from "../src/daemon/inbound.js";
 
 // ── ① 惰性身份: 首次 .me 落 kind "me" 记录, 名字不占保留字 "me", 幂等 ──────
 const ROOT = mkdtempSync(join(tmpdir(), "me-room-"));

@@ -12,18 +12,18 @@ import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
+import { ConfigSchema } from "../src/shared/config.js";
 
 const root = mkdtempSync(join(tmpdir(), "session-events-"));
 process.env.HOME = root;
-const { initDetailPersistence, recordTurnStart, getDetail } = await import("../daemon/detail.js");
-const { createBriefPresenter } = await import("../daemon/session/presenter/brief.js");
-const { createTurns } = await import("../daemon/session/turns.js");
-const { createSessionEvents } = await import("../daemon/session/events.js");
-const { NO_IDENTITY } = await import("../daemon/session/types.js");
-const approvalFlows = await import("../daemon/approval.js");
-type AttachState = import("../daemon/session/types.js").AttachState;
-type SessionEvent = import("../daemon/session/events.js").SessionEvent;
+const { initDetailPersistence, recordTurnStart, getDetail } = await import("../src/daemon/detail.js");
+const { createBriefPresenter } = await import("../src/daemon/session/presenter/brief.js");
+const { createTurns } = await import("../src/daemon/session/turns.js");
+const { createSessionEvents } = await import("../src/daemon/session/events.js");
+const { NO_IDENTITY } = await import("../src/daemon/session/types.js");
+const approvalFlows = await import("../src/daemon/approval.js");
+type AttachState = import("../src/daemon/session/types.js").AttachState;
+type SessionEvent = import("../src/daemon/session/events.js").SessionEvent;
 
 initDetailPersistence(join(root, "state"));
 const cfg = ConfigSchema.parse({ bot: { botId: "aibTEST", secret: "s" }, daemon: { stateDir: join(root, "state") }, wrc: { allowFrom: ["user:tester"], mirror: { brief: true, flushBeforeCardWaitMs: 300 } } });
@@ -175,10 +175,10 @@ console.log("  ✓ F 状态以绑定对象为键");
 
 // ── G. 门面接线 (真 startMirror + 真转录文件) ───────────────────────────────────────────────────────
 {
-  const { startMirror } = await import("../daemon/mirror-bridge.js");
-  const { loadMirrorStore } = await import("../daemon/mirror-store.js");
+  const { startMirror } = await import("../src/daemon/mirror-bridge.js");
+  const { loadMirrorStore } = await import("../src/daemon/mirror-store.js");
   const { FakeWecomClient } = await import("./support/fake-wecom-client.js");
-  const { bindCliBackends } = await import("../shared/cli-backends.js");
+  const { bindCliBackends } = await import("../src/shared/cli-backends.js");
   bindCliBackends({ ...cfg.wrc, projectsDirOverride: cfg.wrc.mirror.projectsDir });
   const logs: string[] = [];
   const log = pino({ level: "warn" }, { write: (s: string) => { logs.push(s); } });
@@ -211,7 +211,7 @@ console.log("  ✓ G 门面接线: tool-sigs 订阅方 / onContextCut 钩子");
 // ── H. 门面里的订阅方注册次序 (源码钉: 装配次序是契约, 反了 presenter 会抢在 turns 认领之前清算) ──
 {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
+  const src = readFileSync(new URL("../src/daemon/mirror-bridge.ts", import.meta.url), "utf8");
   const at = (needle: string): number => { const i = src.indexOf(needle); assert.ok(i >= 0, `门面里找不到 ${needle}`); return i; };
   const order = ['name: "tool-sigs"', "events.add(turns.observer)", "events.add(presenter.observer)", 'name: "hooks"'].map(at);
   assert.deepEqual(order, [...order].sort((x, y) => x - y), "H 订阅方次序: tool-sigs → turns → presenter → hooks");

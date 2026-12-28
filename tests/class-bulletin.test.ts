@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { appendFileSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BULLETIN_TTL_MS, createBulletinBoard, type BulletinSeen } from "../daemon/class-bulletin.js";
-import { bindNoticeBox, createNoticeBox, noticeCommitFor, noticeSuffixFor } from "../daemon/notices.js";
-import { renderCharter, type CharterArgs } from "../daemon/wizard.js";
-import { charterPreamble } from "../shared/charter-rearm.js";
-import { loadJsonMap } from "../shared/json-map-store.js";
-import { parseReminders, renderTail } from "../shared/reminder.js";
+import { BULLETIN_TTL_MS, createBulletinBoard, type BulletinSeen } from "../src/daemon/class-bulletin.js";
+import { bindNoticeBox, createNoticeBox, noticeCommitFor, noticeSuffixFor } from "../src/daemon/notices.js";
+import { renderCharter, type CharterArgs } from "../src/daemon/wizard.js";
+import { charterPreamble } from "../src/shared/charter-rearm.js";
+import { loadJsonMap } from "../src/shared/json-map-store.js";
+import { parseReminders, renderTail } from "../src/shared/reminder.js";
 
 const dir = mkdtempSync(join(tmpdir(), "bulletin-"));
 let clock = Date.parse("2026-12-05T10:00:00Z");

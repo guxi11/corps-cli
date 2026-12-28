@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadJsonMap } from "../shared/json-map-store.js";
+import { loadJsonMap } from "../src/shared/json-map-store.js";
 
 let passed = 0;
 let failed = 0;

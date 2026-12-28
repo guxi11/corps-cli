@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConfigSchema, TIERS, tiersForBackend } from "../shared/config.js";
-import { planSet, tierEvidence } from "../daemon/config-api.js";
-import { pickTier } from "../shared/model-tiers.js";
+import { ConfigSchema, TIERS, tiersForBackend } from "../src/shared/config.js";
+import { planSet, tierEvidence } from "../src/daemon/config-api.js";
+import { pickTier } from "../src/shared/model-tiers.js";
 
 const bot = { botId: "test", secret: "test" };
 const cfg = ConfigSchema.parse({ bot, wrc: { defaultCli: "codex" }, models: { backends: { claude: { tiers: { hard: { model: "legacy-opus", effort: "high" } } } } } });

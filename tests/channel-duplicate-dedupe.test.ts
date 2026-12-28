@@ -7,14 +7,14 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
+import { ConfigSchema } from "../src/shared/config.js";
 import {
   dedupNativeChannelFrame, forgetNativeChannelFrame, installChannelEvents, normChannelText,
   noteChannelFallbackRow, noteNativeChannelFrame, noteNativeRow, takeNativeRowForFallback,
   type ChannelHuman,
-} from "../daemon/channel.js";
-import { channelOfPost } from "../daemon/channel-posts.js";
-import { judge } from "../shared/room.js";
+} from "../src/daemon/channel.js";
+import { channelOfPost } from "../src/daemon/channel-posts.js";
+import { judge } from "../src/shared/room.js";
 import { H, room as mkRoom, say } from "./room-fixture.js";
 
 const log = pino({ level: "silent" });

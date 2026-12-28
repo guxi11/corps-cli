@@ -10,13 +10,13 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema, type Config } from "../shared/config.js";
-import { kindOf, transportOfRoomId } from "../shared/room-kind.js";
-import type { HumanLine, InboundSink } from "../shared/transport.js";
-import { createWecomTransport, type WecomDeps } from "../daemon/transport/wecom/index.js";
-import { learnChannel, learnChannelPost } from "../daemon/channel-posts.js";
-import { atBot } from "../daemon/inbound.js";
-import { hookReviewCard, hookReviewProgressCard } from "../daemon/mirror-bridge.js";
+import { ConfigSchema, type Config } from "../src/shared/config.js";
+import { kindOf, transportOfRoomId } from "../src/shared/room-kind.js";
+import type { HumanLine, InboundSink } from "../src/shared/transport.js";
+import { createWecomTransport, type WecomDeps } from "../src/daemon/transport/wecom/index.js";
+import { learnChannel, learnChannelPost } from "../src/daemon/channel-posts.js";
+import { atBot } from "../src/daemon/inbound.js";
+import { hookReviewCard, hookReviewProgressCard } from "../src/daemon/mirror-bridge.js";
 import { FakeWecomClient } from "./support/fake-wecom-client.js";
 import { runTransportContract, type ContractRig } from "./support/transport-contract.js";
 
@@ -231,7 +231,7 @@ await runTransportContract("wecom", makeRig);
   const cfg = mkCfg();
   const client = new FakeWecomClient();
   (client as any).wsManager = { handleFrame: () => undefined };
-  const { installChannelEvents } = await import("../daemon/channel.js");
+  const { installChannelEvents } = await import("../src/daemon/channel.js");
   installChannelEvents(client.asClient(), cfg, log, { ingest: () => undefined });
   const t = createWecomTransport({ client: client.asClient(), cfg, log, channels: () => ["TCH"] });
   // 频道里有人说话 → 记为提问者, 并把 topic_id 登记成已知频道
@@ -415,12 +415,12 @@ await runTransportContract("wecom", makeRig);
 // 文本值 (标题 / 命令 / 详情页 URL) 取自 builder 产物 —— 它们是数据; 结构 (哪个字段、key、style、tone、inert、前置 markdown) 全部手写。
 {
   const { createServer } = await import("node:http");
-  const { daemonRequest } = await import("../shared/daemon-client.js");
-  const { installApprovalEventListener, makeApproveHandler, requestConfirm, buildAskqCard, buildAskqMarkdown } = await import("../daemon/approval.js");
-  const { makeAskHandler } = await import("../daemon/ask.js");
-  const { drainForReload } = await import("../daemon/pending.js");
-  const { renderTemplateCard, cardPrelude } = await import("../daemon/transport/wecom/index.js");
-  type Card = import("../shared/transport.js").Card;
+  const { daemonRequest } = await import("../src/shared/daemon-client.js");
+  const { installApprovalEventListener, makeApproveHandler, requestConfirm, buildAskqCard, buildAskqMarkdown } = await import("../src/daemon/approval.js");
+  const { makeAskHandler } = await import("../src/daemon/ask.js");
+  const { drainForReload } = await import("../src/daemon/pending.js");
+  const { renderTemplateCard, cardPrelude } = await import("../src/daemon/transport/wecom/index.js");
+  type Card = import("../src/shared/transport.js").Card;
   const J = (x: unknown): unknown => JSON.parse(JSON.stringify(x));
   const same = (card: Card, tpl: unknown, what: string, lim?: Parameters<typeof renderTemplateCard>[1]): void =>
     assert.deepEqual(J(renderTemplateCard(card, lim)), J(tpl), `金标准 ${what}`);

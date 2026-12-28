@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { carriesMsg, parseEnvelope, parseReminders, reminderLabel, renderReminder } from "../shared/reminder.js";
+import { carriesMsg, parseEnvelope, parseReminders, reminderLabel, renderReminder } from "../src/shared/reminder.js";
 
 const envelope = '<system-reminder corps="envelope" kind="peer" from=".b" scope="private" event="e7" receipt="1" status="done">\n</system-reminder>';
 const delivery = (event: string): string => `\n<system-reminder corps="receipt-delivery" event="${event}">\n</system-reminder>`;

@@ -6,8 +6,8 @@
 // approval.ts / picker-policy.ts 的 mode==="off" 专用分支处理 (连 askRules 都压
 // 过, 语义承自旧 skipAll), 不经过本函数。
 import assert from "node:assert";
-import { dangerEarlyExit, type DangerHit } from "../daemon/danger.js";
-import type { Config } from "../shared/config.js";
+import { dangerEarlyExit, type DangerHit } from "../src/daemon/danger.js";
+import type { Config } from "../src/shared/config.js";
 
 let passed = 0;
 let failed = 0;

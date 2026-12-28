@@ -1,7 +1,7 @@
 // 方案 B: chat_ask 点名多个群外 wizard → 自动落 adhoc (daemon/room-auto-adhoc.ts + shared findSetAdhoc)。
 import assert from "node:assert/strict";
-import { applyOp, findPairAdhoc, findSetAdhoc, judge, whoKey, type RoomState, type Who } from "../shared/room.js";
-import { autoAdhocTarget } from "../daemon/room-auto-adhoc.js";
+import { applyOp, findPairAdhoc, findSetAdhoc, judge, whoKey, type RoomState, type Who } from "../src/shared/room.js";
+import { autoAdhocTarget } from "../src/daemon/room-auto-adhoc.js";
 import { H, room, uid, W } from "./room-fixture.js";
 
 const ME = W(uid(1)), A = W(uid(2)), B = W(uid(3)), C = W(uid(4));

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import type { WSClient, WsFrame } from "@wecom/aibot-node-sdk";
-import { ConfigSchema } from "../shared/config.js";
-import { bindTagLinker, parseTagHeader } from "../shared/session-label.js";
-import { endsWithBotFooter, FOOTER_GLYPHS, footerLinks, withMessageFooter, withoutMessageFooter } from "../shared/message-footer.js";
-import { getLastResponse, installResponseTracker } from "../daemon/last-response.js";
-import { footerTarget, responseFormatPolicy } from "../daemon/message-format.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { bindTagLinker, parseTagHeader } from "../src/shared/session-label.js";
+import { endsWithBotFooter, FOOTER_GLYPHS, footerLinks, withMessageFooter, withoutMessageFooter } from "../src/shared/message-footer.js";
+import { getLastResponse, installResponseTracker } from "../src/daemon/last-response.js";
+import { footerTarget, responseFormatPolicy } from "../src/daemon/message-format.js";
 
 const home = "user:admin", worker = `${home}#worker`, foreignDefault = "chat:wrOther~bot", voice = `${home}#voice`;
 const known = [home, worker, foreignDefault, voice];

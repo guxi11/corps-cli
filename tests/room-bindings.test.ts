@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BindGateClosed, openRoomStore, roomFile } from "../daemon/rooms.js";
-import { applyOp, DAEMON, emptyRoom, foldRoom, type MsgRow, type RoomOp } from "../shared/room.js";
+import { BindGateClosed, openRoomStore, roomFile } from "../src/daemon/rooms.js";
+import { applyOp, DAEMON, emptyRoom, foldRoom, type MsgRow, type RoomOp } from "../src/shared/room.js";
 import { H, room as mkRoom, say, W } from "./room-fixture.js";
 
 const A = W("w000000000001"), B = W("w000000000002"), U = H("u1");

@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { installInboundRouter } from "../daemon/inbound.js";
-import { renderSyncReport } from "../daemon/cfg-sync.js";
-import { renderAccounts } from "../daemon/weixin-cmd.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { installInboundRouter } from "../src/daemon/inbound.js";
+import { renderSyncReport } from "../src/daemon/cfg-sync.js";
+import { renderAccounts } from "../src/daemon/weixin-cmd.js";
 
 // Run the production reply closures with controlled transports, avoiding tmux
 // or live sessions.
-const inbound = readFileSync("daemon/inbound.ts", "utf8");
+const inbound = readFileSync("src/daemon/inbound.ts", "utf8");
 const transpile = (source: string): string => ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
 }).outputText;

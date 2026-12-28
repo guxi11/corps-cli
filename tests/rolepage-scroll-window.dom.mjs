@@ -26,7 +26,7 @@ if (!chromium) {
 
 const SHELL = readFileSync(join(root, "tests", "fixture-room-graph.html"), "utf8");
 // 与线上同一份脚本: chatScript() = 注入的 WZ + web/chat.js (chat.js 取默认头像要靠 WZ.tierEmoji); TS 借 tsx 跑一次拿正文。
-const APP = execFileSync(process.execPath, ["--import", "tsx", "-e", 'import { chatScript } from "./shared/chat-render.ts"; process.stdout.write(chatScript().body);'], { cwd: root, encoding: "utf8", maxBuffer: 16 << 20 });
+const APP = execFileSync(process.execPath, ["--import", "tsx", "-e", 'import { chatScript } from "./src/shared/chat-render.ts"; process.stdout.write(chatScript().body);'], { cwd: root, encoding: "utf8", maxBuffer: 16 << 20 });
 
 const A = "w" + "1".padStart(12, "0"), G = "chat:wrG", ROLE = "chat:wrG#a", T0 = Date.now() - 3600_000;
 const who = () => ({ kind: "wizard", id: A });

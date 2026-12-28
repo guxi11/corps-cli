@@ -4,12 +4,12 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openRoomStore } from "../daemon/rooms.js";
-import { createRoomHub } from "../daemon/room-hub.js";
-import { parseNoticeCommand } from "../daemon/inbound.js";
-import { renderCharter, type CharterArgs } from "../daemon/wizard.js";
-import { canNotice, DAEMON, foldRoom, judgeNotice, mirrors, NOTICE_MAX, type RoomOp, type Who } from "../shared/room.js";
-import { buildRoomFact, renderRoomRead } from "../shared/room-view.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import { createRoomHub } from "../src/daemon/room-hub.js";
+import { parseNoticeCommand } from "../src/daemon/inbound.js";
+import { renderCharter, type CharterArgs } from "../src/daemon/wizard.js";
+import { canNotice, DAEMON, foldRoom, judgeNotice, mirrors, NOTICE_MAX, type RoomOp, type Who } from "../src/shared/room.js";
+import { buildRoomFact, renderRoomRead } from "../src/shared/room-view.js";
 import { H, uid, W } from "./room-fixture.js";
 
 const A = uid(1), B = uid(2), C = uid(3);

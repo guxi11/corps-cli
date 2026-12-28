@@ -7,8 +7,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { installChannelEvents, type ChannelHuman } from "../daemon/channel.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { installChannelEvents, type ChannelHuman } from "../src/daemon/channel.js";
 
 // channel.ts 的 seen 去重表是模块级的: id 跨 run 要全局唯一。
 let n = 0;

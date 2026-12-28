@@ -2,7 +2,7 @@
 // 一条绑定 room 的人话恰好开一条 duty; 交代只认 chat_reply 的 status —— done/passed/canceled 关账,
 // need/progress 不关; 同 re 再答一次不重开也不 403 (只发言)。
 import assert from "node:assert/strict";
-import { dutiesHeldBy, openDuties, roomHost } from "../shared/room.js";
+import { dutiesHeldBy, openDuties, roomHost } from "../src/shared/room.js";
 import { H, rejects, room, say, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), out = W(uid(3));

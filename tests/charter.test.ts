@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { renderCharter, renderLeadPlaybook, renderRoster, type CharterArgs, type RosterRow } from "../daemon/wizard.js";
+import { renderCharter, renderLeadPlaybook, renderRoster, type CharterArgs, type RosterRow } from "../src/daemon/wizard.js";
 
 const base: CharterArgs = {
   self: { name: "worker", address: "worker", description: "test role", cwd: "/workspace" },
@@ -118,7 +118,7 @@ for (const tier of ["ultra", "hard", "standard", "light", "mini"]) assert.ok(ren
 
 // ── 默认注册的 MCP 工具必须都在 charter 名册里 (charter 是唯一保证进上下文的发现层) ──
 const toolNames = async (): Promise<string[]> => {
-  const { createCorpsServer } = await import("../mcp/tools.js");
+  const { createCorpsServer } = await import("../src/mcp/tools.js");
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
   const server = createCorpsServer();

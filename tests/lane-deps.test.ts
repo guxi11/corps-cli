@@ -1,7 +1,7 @@
 // 泳道依赖连线 (shared/lane-deps.ts): duty 的 for 血缘 → 泳道间「父账处理人 → 子账处理人」。
 // 运行: npx tsx tests/lane-deps.test.ts
 import assert from "node:assert/strict";
-import { laneDeps } from "../shared/lane-deps.js";
+import { laneDeps } from "../src/shared/lane-deps.js";
 import { room, say, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), C = W(uid(3));

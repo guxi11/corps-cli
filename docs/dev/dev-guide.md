@@ -7,32 +7,32 @@
 
 ## 1. 加一个 MCP 工具
 
-工具面只有一份: [mcp/tools.ts](../../mcp/tools.ts) 的 `createCorpsServer()`。stdio 与 http 两种传输都调它, 所以**两种传输都不用额外动**。
+工具面只有一份: [mcp/tools.ts](../../src/mcp/tools.ts) 的 `createCorpsServer()`。stdio 与 http 两种传输都调它, 所以**两种传输都不用额外动**。
 
 **要动的**
 
-1. [mcp/tools.ts](../../mcp/tools.ts) — 在 `createCorpsServer()` 里 `server.registerTool(name, {title, description, inputSchema}, handler)`。
+1. [mcp/tools.ts](../../src/mcp/tools.ts) — 在 `createCorpsServer()` 里 `server.registerTool(name, {title, description, inputSchema}, handler)`。
    - handler 一律是「`daemonPost(path, body)` → `unwrap(name, r)`」: 一次 POST, 不持有任何 WeCom 状态。读侧工具回的是 daemon 排好的文本, 用 `unwrapText`。
    - 要用 `z.object(...).strict()` 的写法, 用 `currentAddressSchema({...})`: 退役的 `tag` / `tags` 参数会被当场拒。
    - **`selfRef()` 不用自己调**: `daemonPost` 已把 `{sessionId, tmuxPane}` 摊进每个 POST 体。只有 `daemonGet` 不带, 所以要知道「谁在问」的工具必须走 POST。身份来源: stdio 读 env, http 读 `mcpIdentity` (`daemon/mcp-http.ts` 的 `identityOf` 从 `x-corps-pane` / `x-corps-session` 头进 ALS)。
    - **罕用工具门**: 想让它默认不占模型上下文就用 `registerRare(...)` 代替 `server.registerTool`, 只有 `CORPS_MCP_EXTRA=1` 才挂 (现有 `list_claude_sessions` / `switch_claude_session` / `list_chats`)。每个默认注册的工具都吃上下文, 先问自己值不值。
-2. [mcp/output.ts](../../mcp/output.ts) `present(tool, raw, input)` — `unwrap` 会过它。**它对 `delegate` / `chat_*` / `room_*` / `spawn_wizard` / `clone_wizard` / `wizard_identity` 等按名白名单 `pick` 回包字段**; 新工具不在表里则原样回, 不用改。但如果给已有工具的回包加字段 (如 `roomReply` 的 `closes`), 这里没列就到不了模型。
-3. daemon 侧路由, 在 [daemon/index.ts](../../daemon/index.ts) 里 `http.register("POST /<域>/<动作>", handler)` — 现有的成块在一起 (`/room/*`、`/wizard/*`、`/tasks/*`、`/config/*`)。成组的路由可以像 `registerPlanRoutes` ([daemon/plan-http.ts](../../daemon/plan-http.ts)) 那样拆文件, 再在 index.ts 里挂。
+2. [mcp/output.ts](../../src/mcp/output.ts) `present(tool, raw, input)` — `unwrap` 会过它。**它对 `delegate` / `chat_*` / `room_*` / `spawn_wizard` / `clone_wizard` / `wizard_identity` 等按名白名单 `pick` 回包字段**; 新工具不在表里则原样回, 不用改。但如果给已有工具的回包加字段 (如 `roomReply` 的 `closes`), 这里没列就到不了模型。
+3. daemon 侧路由, 在 [daemon/index.ts](../../src/daemon/index.ts) 里 `http.register("POST /<域>/<动作>", handler)` — 现有的成块在一起 (`/room/*`、`/wizard/*`、`/tasks/*`、`/config/*`)。成组的路由可以像 `registerPlanRoutes` ([daemon/plan-http.ts](../../src/daemon/plan-http.ts)) 那样拆文件, 再在 index.ts 里挂。
    - 认调用者: `const { self, body } = await readPeerBody(req)` (内部走 `resolveSelf`, 优先 pane id, 因为 sessionId 在 `/clear` 后会过期); `self` 为空就 400。room 类再 `roomSelfOf(self)` 拿 uid。
    - **写敏感状态的路由包 `guarded(...)`** (要 `x-corps-token`): 现有 `/config/set`、`/tasks/schedule`、`/claim/*`。MCP 两种传输都会带口令, 所以包了也不影响工具; 但裸 curl 就进不来。`POST /mcp` 本身已验口令。
-4. [daemon/wizard.ts](../../daemon/wizard.ts) `renderCharter` — 在 `## 我能做什么` 那段 `bullet([...])` 里加一行 **「何时用」**。
+4. [daemon/wizard.ts](../../src/daemon/wizard.ts) `renderCharter` — 在 `## 我能做什么` 那段 `bullet([...])` 里加一行 **「何时用」**。
    - 分工: charter 行回答「什么时候该选它」(Claude Code 把 MCP schema 放在 ToolSearch 后面, 只有 charter 常驻); 工具 `description` 写机制、参数、边界。两处别互相复述。
    - 稀有 / 人侧工具不进 charter (没人该主动想起它)。
-   - **工具面三处联动 (现成样例: 多源绑定 room_bind / room_unbind)**: ① 注册 [mcp/tools.ts](../../mcp/tools.ts) `server.registerTool("room_bind", …)`; ② daemon 路由 [daemon/index.ts](../../daemon/index.ts) 的 `POST /room/bind|/room/unbind` (判定在 [daemon/room-bind.ts](../../daemon/room-bind.ts), 路由只管认调用者 / 回包); ③ charter [daemon/wizard.ts](../../daemon/wizard.ts) `renderCharter` 加一行「何时用」。三处缺一处都算没做完: 只有注册 = 模型不知道何时想起; 只有 charter = 调用 404。
+   - **工具面三处联动 (现成样例: 多源绑定 room_bind / room_unbind)**: ① 注册 [mcp/tools.ts](../../src/mcp/tools.ts) `server.registerTool("room_bind", …)`; ② daemon 路由 [daemon/index.ts](../../src/daemon/index.ts) 的 `POST /room/bind|/room/unbind` (判定在 [daemon/room-bind.ts](../../src/daemon/room-bind.ts), 路由只管认调用者 / 回包); ③ charter [daemon/wizard.ts](../../src/daemon/wizard.ts) `renderCharter` 加一行「何时用」。三处缺一处都算没做完: 只有注册 = 模型不知道何时想起; 只有 charter = 调用 404。
 
 **不用动的 (默认已覆盖)**
 
-- 审批: [shared/allow-rules.ts](../../shared/allow-rules.ts) `isCorpsMcpTool` 对 `mcp__corps__*` (及旧代 `mcp__wezard__*`) 内置豁免, 不发卡。
-- 领主手刹: [daemon/steward-guard.ts](../../daemon/steward-guard.ts) 对 `corps` (及旧代 `wezard`) 自家 server 的工具一律 `free`。
-- 引导化身: [daemon/onboarding.ts](../../daemon/onboarding.ts) `GUIDE_TOOLS` 是白名单 (`chat_reply` / `chat_say` / `onboard_bind`), 新工具**默认被拒**, 符合预期。CodeBuddy 的 REPL (PTC) 由 `guideExecRefusal` 下钻脚本判内层调用 (只认同样的三件 + 纯计算), 白名单外的内层调用整条拒 —— 给白名单加工具时不用额外改, 它会自动放行新名字。
-- 按会话注入的 MCP 配置 ([shared/session-mcp.ts](../../shared/session-mcp.ts)) 不列工具名。
+- 审批: [shared/allow-rules.ts](../../src/shared/allow-rules.ts) `isCorpsMcpTool` 对 `mcp__corps__*` (及旧代 `mcp__wezard__*`) 内置豁免, 不发卡。
+- 领主手刹: [daemon/steward-guard.ts](../../src/daemon/steward-guard.ts) 对 `corps` (及旧代 `wezard`) 自家 server 的工具一律 `free`。
+- 引导化身: [daemon/onboarding.ts](../../src/daemon/onboarding.ts) `GUIDE_TOOLS` 是白名单 (`chat_reply` / `chat_say` / `onboard_bind`), 新工具**默认被拒**, 符合预期。CodeBuddy 的 REPL (PTC) 由 `guideExecRefusal` 下钻脚本判内层调用 (只认同样的三件 + 纯计算), 白名单外的内层调用整条拒 —— 给白名单加工具时不用额外改, 它会自动放行新名字。
+- 按会话注入的 MCP 配置 ([shared/session-mcp.ts](../../src/shared/session-mcp.ts)) 不列工具名。
 
-**rolepage 上显示成「提示行」(可选)**: 工具若是「派活 / 发话」性质, 在 [shared/tool-hints.ts](../../shared/tool-hints.ts) `HINT_TOOL` 正则加名字, 并在 [shared/detail-render.ts](../../shared/detail-render.ts) `hintOf` 的 `switch` 加一支。不加也能用, 只是过程框里是普通工具调用。
+**rolepage 上显示成「提示行」(可选)**: 工具若是「派活 / 发话」性质, 在 [shared/tool-hints.ts](../../src/shared/tool-hints.ts) `HINT_TOOL` 正则加名字, 并在 [shared/detail-render.ts](../../src/shared/detail-render.ts) `hintOf` 的 `switch` 加一支。不加也能用, 只是过程框里是普通工具调用。
 
 **怎么测**
 
@@ -56,7 +56,7 @@
 - 新 `op` (成员 / 元数据类, 不占 seq): 如 `name` / `notice` / `watch`。
 - 新 `MsgKind`: 最重, 见 d。
 
-**a. 类型与 fold — [shared/room.ts](../../shared/room.ts)**
+**a. 类型与 fold — [shared/room.ts](../../src/shared/room.ts)**
 
 - `MsgRow` / 各 `*Op` 接口 + `RoomOp` 联合; 新字段**必须可选** (`?`), 读的地方带缺省。
 - `Draft` (append 前的草稿) 加同名可选字段, 并在 `judge()` 里 `draftRow` 那一段显式展开 (`...(d.x ? { x: d.x } : {})`) — 不展开就不会落盘, 这是最常见的漏改。
@@ -67,13 +67,13 @@
 - **镜像进企微**: `mirrors(row)` 的规则是「绑定 room ∧ `msg` ∧ origin 非 inbound/migrate ∧ kind 非 trigger」, **新 `MsgKind` 默认会被镜像出去**。不该进群的得改这条规则 (并更新契约 §3a); 靠字段区分可见性不行 — 契约明说「没有别的例外」。
 - 要占 seq 的是 `msg`; `open/name/notice/join/leave/seen/move/watch` 不占。
 
-**b. 唯一追加门 — [daemon/room-hub.ts](../../daemon/room-hub.ts)**
+**b. 唯一追加门 — [daemon/room-hub.ts](../../src/daemon/room-hub.ts)**
 
 - `msg` 行一律 `hub.append(room, draft)` (内部 `judge` → `store.append` → `fanout` → `closedHook` / `reconcileAfter`); `join/leave/move/watch/name/notice/open` 这类结构行走 `hub.write(room, ops)` (不经 judge, 带 canceled 的 leave 仍会扇出)。别绕过它直接调 `RoomStore.append`: 会丢镜像、唤醒、after 对账。
-- HTTP 入口在 [daemon/index.ts](../../daemon/index.ts) 的 `/room/*` 块: 新字段要在对应 handler 里从 body 读出并放进 `Draft`; 回包形状由 `roomReply` 决定 (回给模型前还要过 `present`, 见 §1)。
+- HTTP 入口在 [daemon/index.ts](../../src/daemon/index.ts) 的 `/room/*` 块: 新字段要在对应 handler 里从 body 读出并放进 `Draft`; 回包形状由 `roomReply` 决定 (回给模型前还要过 `present`, 见 §1)。
 - 唤醒泵无队列: 待投递 = 账本里 `wake∋uid` 且 `seq > seen` 的行, 所以**新字段只要在行里就会被重放**, 不用另存状态。
 
-**c. 落盘兼容 — [daemon/rooms.ts](../../daemon/rooms.ts)**
+**c. 落盘兼容 — [daemon/rooms.ts](../../src/daemon/rooms.ts)**
 
 - `parseJournal`: 末尾半行丢弃、**中段坏行整个 room 失败 (`RoomBroken` → 503)**。别写会产生非 JSON 行的东西; 新字段值必须是 JSON 可序列化的。
 - 旧 jsonl 读得回的前提: 新字段可选 + 读侧带缺省 + 不改既有字段含义。改含义就得写迁移 (`shared/room-migrate.ts` 是一次性的老数据迁移, 不是版本升级机制)。
@@ -81,10 +81,10 @@
 
 **d. 读模型与显示**
 
-- [shared/room.ts](../../shared/room.ts) `renderMsgLine`: 注入头 / `room_read` 一行的样子 (只给模型看; 读侧不解析回来当事实)。想让模型看见新字段在这里加。
-- [shared/room-view.ts](../../shared/room-view.ts): `toRoomMsg` 是**字段白名单**, 线上形状 `RoomMsg` 没有的字段 rolepage 看不到 (`for` / `after` / `planId` / `interrupt` 目前就不在)。要显示就同时改 `RoomMsg` + `toRoomMsg`。`renderRoomRead` 渲染 `room_read`; `buildRoomFact` 出 room 卡; `dutyFacts` 出待办。
-- 前端 [web/chat.js](../../web/chat.js): `KIND_TAG` (kind → 中文标签, 缺了就没标签) 与 `DUTY_KIND`。路由在 [shared/chat-http.ts](../../shared/chat-http.ts) (`/api/room`、`/api/world` …), daemon 与独立 svr 共用; svr 是另一个进程, 通过 POST 收 `WorldFacts` ([shared/world.ts](../../shared/world.ts)), 新 room 级字段要进 `WorldFacts` 才到得了 svr。
-- 其它按 `kind` / `sys` 扫账本的消费者: [daemon/room-overdue.ts](../../daemon/room-overdue.ts)、[daemon/room-watchdog.ts](../../daemon/room-watchdog.ts)、[daemon/notices.ts](../../daemon/notices.ts) — 新行是否应被它们计入 (逾期 / 活动), 自己 grep 一遍。
+- [shared/room.ts](../../src/shared/room.ts) `renderMsgLine`: 注入头 / `room_read` 一行的样子 (只给模型看; 读侧不解析回来当事实)。想让模型看见新字段在这里加。
+- [shared/room-view.ts](../../src/shared/room-view.ts): `toRoomMsg` 是**字段白名单**, 线上形状 `RoomMsg` 没有的字段 rolepage 看不到 (`for` / `after` / `planId` / `interrupt` 目前就不在)。要显示就同时改 `RoomMsg` + `toRoomMsg`。`renderRoomRead` 渲染 `room_read`; `buildRoomFact` 出 room 卡; `dutyFacts` 出待办。
+- 前端 [web/chat.js](../../src/web/chat.js): `KIND_TAG` (kind → 中文标签, 缺了就没标签) 与 `DUTY_KIND`。路由在 [shared/chat-http.ts](../../src/shared/chat-http.ts) (`/api/room`、`/api/world` …), daemon 与独立 svr 共用; svr 是另一个进程, 通过 POST 收 `WorldFacts` ([shared/world.ts](../../src/shared/world.ts)), 新 room 级字段要进 `WorldFacts` 才到得了 svr。
+- 其它按 `kind` / `sys` 扫账本的消费者: [daemon/room-overdue.ts](../../src/daemon/room-overdue.ts)、[daemon/room-watchdog.ts](../../src/daemon/room-watchdog.ts)、[daemon/notices.ts](../../src/daemon/notices.ts) — 新行是否应被它们计入 (逾期 / 活动), 自己 grep 一遍。
 
 **e. 文档**: 行 schema 的真相是代码; [docs/design/room/contract.md](../design/room/contract.md) §2 是它的人读版, **改了行 schema 就同步**。镜像 / 唤醒 / 逾期规则变了同步 §3a / §3b / §4a。
 
@@ -100,7 +100,7 @@
 
 ## 3. 加一种 reminder kind
 
-reminder = 挂在一句话尾巴上的 `<system-reminder corps="<kind>" …>…</system-reminder>`。两个读者: 模型读正文; 代码只读开标签上的**属性** (所以改措辞不牵连解析)。全部定义在 [shared/reminder.ts](../../shared/reminder.ts)。
+reminder = 挂在一句话尾巴上的 `<system-reminder corps="<kind>" …>…</system-reminder>`。两个读者: 模型读正文; 代码只读开标签上的**属性** (所以改措辞不牵连解析)。全部定义在 [shared/reminder.ts](../../src/shared/reminder.ts)。
 
 **要动的**
 
@@ -108,15 +108,15 @@ reminder = 挂在一句话尾巴上的 `<system-reminder corps="<kind>" …>…<
    - 渲染时 `unregisteredAttrs` 会**静默丢掉**没登记的属性 (类型只挡字面量, 挡不住展开进来的)。属性一直不出现先查这里。
 2. `TAIL_ORDER` — 若是尾巴上的旁注块, 把名字放进去决定位置 (现序: `envelope, message-event, hint, lead, after, mention, chatlog, bulletin, roster, pending`; 信封必须打头, `parseEnvelope` 取最后一个信封)。表外的排最后。**preamble 类** (如 `charter`, 只随 pane 首条注入、不在尾巴) 不进 `TAIL_ORDER`。
 3. 写入方: `renderReminder({ corps: "<kind>", … }, lines)` (永远以 `\n` 起头 — 读侧的正则锚行首), 再交给注入口:
-   - 定时任务 / 记忆整理: 经 `opts.envelope` 或 `renderTail(envelope, …旁注)` ([daemon/mirror-bridge.ts](../../daemon/mirror-bridge.ts) `injectText`); **人话不再写信封, 也不把旁注拼进账本行** —— 人话触发的唤醒由 [daemon/wake-tail.ts](../../daemon/wake-tail.ts) `humanWakeTail` 按触发行现算 `lead` 段 (steward hint / 点名提示), 经 `injectText({tail})` 在 pane 放行后挂上, 账本行只存原话;
-   - 名册类增量: 放进 [daemon/notices.ts](../../daemon/notices.ts) 的信箱, 下一次注入随带。
-   - 要**确认送达才推进**的 (如 `bulletin` 领主公告, [daemon/class-bulletin.ts](../../daemon/class-bulletin.ts)): 作为 `createNoticeBox({bulletin})` 的一段在尾巴上现算并暂存, `injectText` 确认成功后 `noticeCommitFor(target, full)` 按真正贴进去的文本推进游标 —— 信箱「读一次即清」的语义不适用于它。
+   - 定时任务 / 记忆整理: 经 `opts.envelope` 或 `renderTail(envelope, …旁注)` ([daemon/mirror-bridge.ts](../../src/daemon/mirror-bridge.ts) `injectText`); **人话不再写信封, 也不把旁注拼进账本行** —— 人话触发的唤醒由 [daemon/wake-tail.ts](../../src/daemon/wake-tail.ts) `humanWakeTail` 按触发行现算 `lead` 段 (steward hint / 点名提示), 经 `injectText({tail})` 在 pane 放行后挂上, 账本行只存原话;
+   - 名册类增量: 放进 [daemon/notices.ts](../../src/daemon/notices.ts) 的信箱, 下一次注入随带。
+   - 要**确认送达才推进**的 (如 `bulletin` 领主公告, [daemon/class-bulletin.ts](../../src/daemon/class-bulletin.ts)): 作为 `createNoticeBox({bulletin})` 的一段在尾巴上现算并暂存, `injectText` 确认成功后 `noticeCommitFor(target, full)` 按真正贴进去的文本推进游标 —— 信箱「读一次即清」的语义不适用于它。
    - `renderTail` 只收**渲染好的块**, 块外的字会被丢, 别喂正文。
-4. 读回 (只有被代码读的才需要): `parseEnvelope` 只认 `corps=envelope` 且 `kind ∈ ENVELOPE_KINDS` (`peer|human|task`; 现在只有 `task` 有写入方, `peer` / `human` 是读老转录用的)。新的**信封种类**要同时改 `ENVELOPE_KINDS`、`Envelope.kind`、`envelopeOfAttrs`, 以及读它的 [daemon/peers.ts](../../daemon/peers.ts) (`talkTurns` / 标记归属) 与 `mirror-bridge.ts` 的 `openingOf` 一带 (无信封的 room 唤醒由 `openingOf` 经 [shared/inject-view.ts](../../shared/inject-view.ts) `humanOpening` 读回 room / 发话人)。非信封的旁注块 (hint / roster 一类) **不需要** parse。
+4. 读回 (只有被代码读的才需要): `parseEnvelope` 只认 `corps=envelope` 且 `kind ∈ ENVELOPE_KINDS` (`peer|human|task`; 现在只有 `task` 有写入方, `peer` / `human` 是读老转录用的)。新的**信封种类**要同时改 `ENVELOPE_KINDS`、`Envelope.kind`、`envelopeOfAttrs`, 以及读它的 [daemon/peers.ts](../../src/daemon/peers.ts) (`talkTurns` / 标记归属) 与 `mirror-bridge.ts` 的 `openingOf` 一带 (无信封的 room 唤醒由 `openingOf` 经 [shared/inject-view.ts](../../src/shared/inject-view.ts) `humanOpening` 读回 room / 发话人)。非信封的旁注块 (hint / roster 一类) **不需要** parse。
 5. 读侧 strip / collapse — **通常什么都不用加**:
-   - `stripMeta` ([daemon/peers.ts](../../daemon/peers.ts) `META_RE`)、`cleanUserText` ([daemon/mirror-bridge.ts](../../daemon/mirror-bridge.ts) `META_TAG_RE`)、`stripReminders` (`REMINDER_RE`) 都是按 `<system-reminder>` 标签名通吃, 与 kind 无关。**别另起标签名** — 那才需要改这三处。
-   - rolepage: [shared/detail-render.ts](../../shared/detail-render.ts) `splitReminders` → `reminderLabel` ([shared/reminder.ts](../../shared/reminder.ts)), 默认标签 = kind 名 (`<roster>`); 想要自定义标签 (如 `回执 · x · need`) 或标成机器块 (`machine`, 样式 `.rem-m`) 在 `reminderLabel` 加分支。
-   - 若该块会在首条注入前出现并要被识别 (像 charter), 看 [shared/charter-rearm.ts](../../shared/charter-rearm.ts) 是怎么用 `parseReminders` 认 `corps="charter"` 的。
+   - `stripMeta` ([daemon/peers.ts](../../src/daemon/peers.ts) `META_RE`)、`cleanUserText` ([daemon/mirror-bridge.ts](../../src/daemon/mirror-bridge.ts) `META_TAG_RE`)、`stripReminders` (`REMINDER_RE`) 都是按 `<system-reminder>` 标签名通吃, 与 kind 无关。**别另起标签名** — 那才需要改这三处。
+   - rolepage: [shared/detail-render.ts](../../src/shared/detail-render.ts) `splitReminders` → `reminderLabel` ([shared/reminder.ts](../../src/shared/reminder.ts)), 默认标签 = kind 名 (`<roster>`); 想要自定义标签 (如 `回执 · x · need`) 或标成机器块 (`machine`, 样式 `.rem-m`) 在 `reminderLabel` 加分支。
+   - 若该块会在首条注入前出现并要被识别 (像 charter), 看 [shared/charter-rearm.ts](../../src/shared/charter-rearm.ts) 是怎么用 `parseReminders` 认 `corps="charter"` 的。
 
 **vm 沙箱测试的坑** (最容易在这里栽)
 
@@ -141,7 +141,7 @@ reminder = 挂在一句话尾巴上的 `<system-reminder corps="<kind>" …>…<
 
 ## 4. 加一份**内置 skill** (随包走, spawn 时按会话挂)
 
-「只该在 corps 会话里出现」的 skill (眼下是 `wecom-unified`) 走两段: 包内 `plugin/skills/<name>/` 是随 npm 发的权威副本, 物化到 `<stateDir>/skills/<name>/` 后由 [shared/session-skills.ts](../../shared/session-skills.ts) 用 `--plugin-dir` 挂进 pane (codex 没有这个参数, 不注入)。**全机 `~/.claude/skills` / `~/.codebuddy/skills` 一个字节都不写**, 也别落到项目级 `<cwd>/.claude/skills` —— [daemon/cfg-sync.ts](../../daemon/cfg-sync.ts) 会把项目级 skills 在各后端 / 项目间同步, 等于把全局注入又装回去。
+「只该在 corps 会话里出现」的 skill (眼下是 `wecom-unified`) 走两段: 包内 `plugin/skills/<name>/` 是随 npm 发的权威副本, 物化到 `<stateDir>/skills/<name>/` 后由 [shared/session-skills.ts](../../src/shared/session-skills.ts) 用 `--plugin-dir` 挂进 pane (codex 没有这个参数, 不注入)。**全机 `~/.claude/skills` / `~/.codebuddy/skills` 一个字节都不写**, 也别落到项目级 `<cwd>/.claude/skills` —— [daemon/cfg-sync.ts](../../src/daemon/cfg-sync.ts) 会把项目级 skills 在各后端 / 项目间同步, 等于把全局注入又装回去。
 
 **要动的**
 
@@ -159,7 +159,7 @@ reminder = 挂在一句话尾巴上的 `<system-reminder corps="<kind>" …>…<
 5066898): CodeBuddy 只把 `REPL` 暴露成一个直接工具, 真正的调用在 `code` 脚本里, 只看外层名
 会把整个工具面关死。
 
-- 在 [daemon/tool-face.ts](../../daemon/tool-face.ts) 的 `TOOL_FACES` 注册一个 face:
+- 在 [daemon/tool-face.ts](../../src/daemon/tool-face.ts) 的 `TOOL_FACES` 注册一个 face:
   `{ name, match(rec), tools: ReadonlySet<string>, refuse(what) }` (`tools` 用短名, `refuse` 的
   `what` 既可能是外层工具名, 也可能是脚本里的调用拼写)。
 - 判定只走 `faceRefusal(rec, action, toolInput?)`: 没匹配 → 放行; 外层名在白名单 → 放行;

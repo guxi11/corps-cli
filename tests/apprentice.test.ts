@@ -11,8 +11,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { bindWizardStore, loadWizardStore, evictStaleName, handoffAt, renderCharter } from "../daemon/wizard.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { bindWizardStore, loadWizardStore, evictStaleName, handoffAt, renderCharter } from "../src/daemon/wizard.js";
 import {
   apprenticeOf,
   ensureApprentice,
@@ -20,12 +20,12 @@ import {
   handoffLineOf,
   isApprentice,
   patrolPrompt,
-} from "../daemon/apprentice.js";
-import { manifestationOf } from "../daemon/wizard.js";
-import { installInboundRouter } from "../daemon/inbound.js";
-import { deliverToChat } from "../daemon/outbound.js";
+} from "../src/daemon/apprentice.js";
+import { manifestationOf } from "../src/daemon/wizard.js";
+import { installInboundRouter } from "../src/daemon/inbound.js";
+import { deliverToChat } from "../src/daemon/outbound.js";
 import type { TaskRegistry, TaskDraft } from "./task-registry.js";
-import type { TaskRecord } from "../shared/task-file.js";
+import type { TaskRecord } from "../src/shared/task-file.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "apprentice-"));
 const log = pino({ level: "silent" });

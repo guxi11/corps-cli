@@ -1,6 +1,6 @@
 // shared/room-class.ts: room id (+ 旧 kind) → 语义 kind / transport / kindLabel / kindShort —— 企微维持今天的字面, 其它传输按各自叫法。
 import assert from "node:assert/strict";
-import { classifyRoom, withRoomClass } from "../shared/room-class.js";
+import { classifyRoom, withRoomClass } from "../src/shared/room-class.js";
 
 const c = (id: string, legacy?: string) => classifyRoom(id, legacy);
 const pick = (id: string, legacy?: string) => { const x = c(id, legacy); return [x.kind, x.transport, x.kindLabel, x.kindShort]; };

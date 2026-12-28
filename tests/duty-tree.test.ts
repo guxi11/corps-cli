@@ -1,8 +1,8 @@
 // 进展树: blockerOf 分类 / isStale / 按 for 串树 (跨 room、多人同 msg、成环、过滤) / 看板陈年列与 tree 回包。
 import assert from "node:assert/strict";
-import { buildDutyBoard, type BoardCard, type BoardEnv } from "../shared/duty-board.js";
-import { blockerOf, buildDutyTree, isStale, STALE_MS, type Blocker, type HolderState } from "../shared/duty-tree.js";
-import type { RenderNames } from "../shared/room.js";
+import { buildDutyBoard, type BoardCard, type BoardEnv } from "../src/shared/duty-board.js";
+import { blockerOf, buildDutyTree, isStale, STALE_MS, type Blocker, type HolderState } from "../src/shared/duty-tree.js";
+import type { RenderNames } from "../src/shared/room.js";
 import { H, room, say, uid, W } from "./room-fixture.js";
 
 const MIN = 60_000, HOUR = 60 * MIN;

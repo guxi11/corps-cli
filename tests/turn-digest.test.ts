@@ -1,7 +1,7 @@
 // 过程摘要: 调用数 / 改了哪些文件 / commit / 已推 / 耗时 / 此刻在做什么。
 import assert from "node:assert/strict";
-import { digestLine, digestTurn, liveLineOf, shortPath } from "../shared/turn-digest.js";
-import type { TurnItem } from "../shared/detail-store.js";
+import { digestLine, digestTurn, liveLineOf, shortPath } from "../src/shared/turn-digest.js";
+import type { TurnItem } from "../src/shared/detail-store.js";
 
 let n = 0;
 const use = (toolName: string, toolInput: unknown, ts: number, result?: string): TurnItem[] => {

@@ -1,8 +1,8 @@
 // 假 SlackApi: Slack 适配器测试的对端。不联网, 出站落在 posts / updates / uploads, 入站由 emit* 驱动 (经适配器注册的 SocketHandlers)。
 // 事件 / payload 的样子照 docs.slack.dev 的样例写 (message / app_mention / block_actions)。
-import { isSlackFileUrl, SlackApiError, type PostArgs, type SlackApi, type SocketHandlers, type UploadArgs } from "../../daemon/transport/slack/api.js";
-import { parseBlockId, type SlackBlock } from "../../daemon/transport/slack/blocks.js";
-import type { Card } from "../../shared/transport.js";
+import { isSlackFileUrl, SlackApiError, type PostArgs, type SlackApi, type SocketHandlers, type UploadArgs } from "../../src/daemon/transport/slack/api.js";
+import { parseBlockId, type SlackBlock } from "../../src/daemon/transport/slack/blocks.js";
+import type { Card } from "../../src/shared/transport.js";
 
 export interface PostedMessage extends PostArgs { ts: string }
 export interface UpdatedMessage { channel: string; ts: string; text: string; blocks?: unknown[] }

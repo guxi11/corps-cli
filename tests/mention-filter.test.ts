@@ -1,6 +1,6 @@
 // 群消息「艾特了别人」判定 (shared/mention-filter.ts): 有 @ 但没一个冲着本机器人、且剩下的不是资源 → 拦。
 import assert from "node:assert/strict";
-import { addressedElsewhere, addressesOthers, leadsWithName, looksLikeResource, mentionedOthers, mentionsSelf } from "../shared/mention-filter.js";
+import { addressedElsewhere, addressesOthers, leadsWithName, looksLikeResource, mentionedOthers, mentionsSelf } from "../src/shared/mention-filter.js";
 
 const BOT = ["corps", "weSingapore"];
 const others = (t: string): boolean => addressesOthers(BOT, t);
@@ -96,10 +96,10 @@ const { mkdtempSync } = await import("node:fs");
 const { tmpdir } = await import("node:os");
 const { join } = await import("node:path");
 const pino = (await import("pino")).default;
-const { ConfigSchema } = await import("../shared/config.js");
-const { installInboundRouter } = await import("../daemon/inbound.js");
-const { learnChannelPost } = await import("../daemon/channel-posts.js");
-const { bindWizardStore, loadWizardStore } = await import("../daemon/wizard.js");
+const { ConfigSchema } = await import("../src/shared/config.js");
+const { installInboundRouter } = await import("../src/daemon/inbound.js");
+const { learnChannelPost } = await import("../src/daemon/channel-posts.js");
+const { bindWizardStore, loadWizardStore } = await import("../src/daemon/wizard.js");
 
 const run = async (botNames: string[], bodies: Array<Record<string, unknown>>): Promise<number> => {
   const ROOT = mkdtempSync(join(tmpdir(), "mention-filter-"));

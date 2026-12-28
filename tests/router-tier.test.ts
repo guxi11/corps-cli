@@ -3,10 +3,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "jsonc-parser";
-import { ConfigSchema, TIERS, loadConfig } from "../shared/config.js";
-import { pickRouter, pickTier } from "../shared/model-tiers.js";
-import { configGet, planSet, tierEvidence } from "../daemon/config-api.js";
-import { patchJsonc } from "../shared/config-writer.js";
+import { ConfigSchema, TIERS, loadConfig } from "../src/shared/config.js";
+import { pickRouter, pickTier } from "../src/shared/model-tiers.js";
+import { configGet, planSet, tierEvidence } from "../src/daemon/config-api.js";
+import { patchJsonc } from "../src/shared/config-writer.js";
 
 const bot = { botId: "test", secret: "test" };
 const cfg = ConfigSchema.parse({ bot, wrc: { defaultCli: "codex" } });

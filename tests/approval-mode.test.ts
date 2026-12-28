@@ -8,8 +8,8 @@ import assert from "node:assert";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConfigSchema, migrateApprovalMode } from "../shared/config.js";
-import { configGet } from "../daemon/config-api.js";
+import { ConfigSchema, migrateApprovalMode } from "../src/shared/config.js";
+import { configGet } from "../src/daemon/config-api.js";
 
 let passed = 0;
 let failed = 0;

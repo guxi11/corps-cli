@@ -1,7 +1,7 @@
 // 占位卡头 / 冷启动对象 = 真会回话的人 (daemon/bare-route.ts replierTargetOf)。纯函数, 不联网。
 import assert from "node:assert/strict";
-import { replierTargetOf } from "../daemon/bare-route.js";
-import type { Who } from "../shared/room.js";
+import { replierTargetOf } from "../src/daemon/bare-route.js";
+import type { Who } from "../src/shared/room.js";
 
 const w = (id: string): Who => ({ kind: "wizard", id });
 const targets: Record<string, string> = { u1: "chat:t#lisct-1", u2: "chat:t#lisct-2" };

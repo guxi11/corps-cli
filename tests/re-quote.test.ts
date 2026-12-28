@@ -1,8 +1,8 @@
 // wireMsg 的 reQuote: chat detail 的引用块数据 (有 re / 多 re / 查不到 三种), 只读、不改正文。
 import assert from "node:assert/strict";
-import { wireMsg } from "../shared/role-render.js";
-import type { MsgRow } from "../shared/room.js";
-import type { RoomMsg } from "../shared/room-view.js";
+import { wireMsg } from "../src/shared/role-render.js";
+import type { MsgRow } from "../src/shared/room.js";
+import type { RoomMsg } from "../src/shared/room-view.js";
 
 const alice = { kind: "wizard", id: "wA" } as const, admin = { kind: "human", id: "U1" } as const;
 const row = (id: string, author: typeof alice | typeof admin, text: string, at: number) => ({ id, author, text, at, room: "chat:g" }) as unknown as MsgRow;

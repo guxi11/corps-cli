@@ -3,14 +3,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { chatPolicyOf } from "../daemon/chat-name.js";
-import { makeApproveHandler } from "../daemon/approval.js";
-import { answerOf, applyOnboarding, autoClassName, bindSteward, classifyOnboardingInput, GUIDE_DESC, guideHandoffOps, guideOf, guideRefusal, guideTargetOf, isGuideManifestation, judgeOnboarding, loadOnboardingStore, needsOnboarding, planOnboardBind, renderGuideOpening, renderGuideRetry, renderOnboardingDone, guideCandidatesOf, GUIDE_TWO_WAYS, validateOnboardingWorkspace, validateWorkspace, WIZARD_NAME_RE, type OnboardingInput, type OnboardingVerdict } from "../daemon/onboarding.js";
-import { bindWizardStore, identityWorkspaceOf, loadWizardStore } from "../daemon/wizard.js";
-import { loadClassStore, validClassName } from "../daemon/classes.js";
-import { stewardRoute } from "../daemon/steward.js";
-import { DAEMON, foldRoom, holderOf, mirrors, msgIdOf, openDuties, roomHost, sameWho, whoKey, type RoomOp } from "../shared/room.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { chatPolicyOf } from "../src/daemon/chat-name.js";
+import { makeApproveHandler } from "../src/daemon/approval.js";
+import { answerOf, applyOnboarding, autoClassName, bindSteward, classifyOnboardingInput, GUIDE_DESC, guideHandoffOps, guideOf, guideRefusal, guideTargetOf, isGuideManifestation, judgeOnboarding, loadOnboardingStore, needsOnboarding, planOnboardBind, renderGuideOpening, renderGuideRetry, renderOnboardingDone, guideCandidatesOf, GUIDE_TWO_WAYS, validateOnboardingWorkspace, validateWorkspace, WIZARD_NAME_RE, type OnboardingInput, type OnboardingVerdict } from "../src/daemon/onboarding.js";
+import { bindWizardStore, identityWorkspaceOf, loadWizardStore } from "../src/daemon/wizard.js";
+import { loadClassStore, validClassName } from "../src/daemon/classes.js";
+import { stewardRoute } from "../src/daemon/steward.js";
+import { DAEMON, foldRoom, holderOf, mirrors, msgIdOf, openDuties, roomHost, sameWho, whoKey, type RoomOp } from "../src/shared/room.js";
 import { room as mkRoom, say as judgeSay } from "./room-fixture.js";
 
 type Answer = Exclude<OnboardingInput, { kind: "command" }>;

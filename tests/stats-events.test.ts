@@ -2,11 +2,11 @@
 // 采样 / 事件 / 叫醒延迟进视图; 泳道 (欠账闲着 / 审批 / 标记)。
 // 运行: npx tsx tests/stats-events.test.ts
 import assert from "node:assert/strict";
-import { DAEMON, type MsgRow, type RoomOp } from "../shared/room.js";
-import { statEventsOfOps } from "../shared/stats-events.js";
-import { zombieSysOf } from "../shared/room-overdue.js";
-import { AGG_STEP, buildLanes, buildView, foldRows, type EventRow, type SampleRow, type StatRow, type TurnRow } from "../shared/stats.js";
-import { classify, memOf, owesSplitOf, sampleOf, sampledCandidatesOf } from "../daemon/stats-sampler.js";
+import { DAEMON, type MsgRow, type RoomOp } from "../src/shared/room.js";
+import { statEventsOfOps } from "../src/shared/stats-events.js";
+import { zombieSysOf } from "../src/shared/room-overdue.js";
+import { AGG_STEP, buildLanes, buildView, foldRows, type EventRow, type SampleRow, type StatRow, type TurnRow } from "../src/shared/stats.js";
+import { classify, memOf, owesSplitOf, sampleOf, sampledCandidatesOf } from "../src/daemon/stats-sampler.js";
 import { H, W, room, say, uid } from "./room-fixture.js";
 
 const A = uid(1), B = uid(2);

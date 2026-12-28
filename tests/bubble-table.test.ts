@@ -8,12 +8,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { createBubbleTable, dueHandles, gcBubbles, rowOpenIn, type Bubble, type BubbleTableDeps } from "../daemon/bubble-table.js";
-import { createTransportRegistry } from "../daemon/transports.js";
-import { createFeishuTransport } from "../daemon/transport/feishu/transport.js";
-import { applyOp, emptyRoom, type RoomOp, type Who } from "../shared/room.js";
-import { loadJsonMap } from "../shared/json-map-store.js";
-import type { HumanLine, InboundSink, OutboundMiddleware, ReplyHandle } from "../shared/transport.js";
+import { createBubbleTable, dueHandles, gcBubbles, rowOpenIn, type Bubble, type BubbleTableDeps } from "../src/daemon/bubble-table.js";
+import { createTransportRegistry } from "../src/daemon/transports.js";
+import { createFeishuTransport } from "../src/daemon/transport/feishu/transport.js";
+import { applyOp, emptyRoom, type RoomOp, type Who } from "../src/shared/room.js";
+import { loadJsonMap } from "../src/shared/json-map-store.js";
+import type { HumanLine, InboundSink, OutboundMiddleware, ReplyHandle } from "../src/shared/transport.js";
 import { asMessageEvent, createFakeLark, messageEventFixture } from "./support/fake-lark-client.js";
 
 const ok = (what: string): void => console.log(`  ✓ ${what}`);

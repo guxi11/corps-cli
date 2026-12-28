@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getDetail, initDetailPersistence, recordCloseOpenTurns, recordStatsLine, recordTurnClose, recordTurnStart, recordTurnUsage } from "../daemon/detail.js";
-import { statsDirOf, createStatsReader } from "../shared/stats-store.js";
-import { parseStatLines, type TxLine } from "../shared/stats.js";
+import { getDetail, initDetailPersistence, recordCloseOpenTurns, recordStatsLine, recordTurnClose, recordTurnStart, recordTurnUsage } from "../src/daemon/detail.js";
+import { statsDirOf, createStatsReader } from "../src/shared/stats-store.js";
+import { parseStatLines, type TxLine } from "../src/shared/stats.js";
 
 const dir = mkdtempSync(join(tmpdir(), "stats-live-"));
 const SID = "11111111-aaaa-bbbb-cccc-222222222222", TARGET = "chat:wrLive";

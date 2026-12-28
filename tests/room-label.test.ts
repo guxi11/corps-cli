@@ -1,6 +1,6 @@
 // 没起名的 room 显示成员名: 两位 A ↔ B, 三位 A·B·C, 更多 A·B·C 等N人; 绝不出现「私聊」。
 import assert from "node:assert/strict";
-import { memberLabel } from "../shared/room-label.js";
+import { memberLabel } from "../src/shared/room-label.js";
 
 assert.equal(memberLabel([]), "");
 assert.equal(memberLabel(["a"]), "a");

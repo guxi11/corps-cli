@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { applyOp, findPairAdhoc, historyCursor, planDm, seatSeenOps, unreadFor, whoKey } from "../shared/room.js";
+import { applyOp, findPairAdhoc, historyCursor, planDm, seatSeenOps, unreadFor, whoKey } from "../src/shared/room.js";
 import { H, room, say, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), C = W(uid(3)), D = W(uid(4));

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import pino from "pino";
-import { busyOf, createHandoffs, type Pending } from "../daemon/handoff.js";
+import { busyOf, createHandoffs, type Pending } from "../src/daemon/handoff.js";
 
 // 回归: 「handoff 排上后被打断, 上下文还在」——
 //  daemon 的 `idleNow` 是 true=闲, waitForIdle 的探针是 isBusy 极性 (true=忙); 接线时没翻:

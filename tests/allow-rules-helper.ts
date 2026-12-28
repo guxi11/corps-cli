@@ -1,4 +1,4 @@
-import { evaluateAllow } from "../shared/allow-rules.js";
+import { evaluateAllow } from "../src/shared/allow-rules.js";
 
 /** 测试用的投影: evaluateAllow 命中返回规则说明串, 未命中 undefined (生产侧只用 evaluateAllow 的完整裁决)。 */
 export const ruleAllows = (rules: string[], toolName: string, toolInput: unknown): string | undefined => {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { resolveSpawnCwd } from "../daemon/spawn-cwd.js";
+import { resolveSpawnCwd } from "../src/daemon/spawn-cwd.js";
 
 // 显式 cwd 不变 (空白首尾也按原样去空)。
 assert.equal(resolveSpawnCwd({ explicit: "/work/a", inherit: false, callerCwd: "/work/b" }), "/work/a");

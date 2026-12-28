@@ -1,8 +1,8 @@
 // 详情页工具正文: input / input raw / output / output raw 的分区与递归值视图。
 // 契约是「人读的那份」—— 换行照换、JSON 字符串拆开、原文另留一份 raw。
 import assert from "node:assert/strict";
-import { renderToolBody } from "../shared/detail-render.js";
-import type { TurnDetailRecord, TurnItem } from "../shared/detail-store.js";
+import { renderToolBody } from "../src/shared/detail-render.js";
+import type { TurnDetailRecord, TurnItem } from "../src/shared/detail-store.js";
 
 const code = [
   "const r = await mcp_corps.delegate({",

@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { encodeProjectDir, projectDirFor, resolveCliBackend, spawnProjectDir } from "../shared/cli-backends.js";
+import { encodeProjectDir, projectDirFor, resolveCliBackend, spawnProjectDir } from "../src/shared/cli-backends.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "symlink-enc-")));
 mkdirSync(join(root, "real", "workspace"), { recursive: true });
@@ -30,7 +30,7 @@ const ghost = join(root, "gone", "dir.x");
 assert.ok(projects(ghost).endsWith(ghost.replace(/[/.]/g, "-")), "不存在的路径按字面编码");
 
 // spawn 两处都走它。
-const spawn = readFileSync(new URL("../daemon/spawn-tmux.ts", import.meta.url), "utf8");
+const spawn = readFileSync(new URL("../src/daemon/spawn-tmux.ts", import.meta.url), "utf8");
 assert.equal(spawn.split("spawnProjectDir(").length - 1, 2, "buildSpare 与 spawnTmuxInner 都按 realpath 预测 transcript 目录");
 
 // 丢会话分支 (行为): 绑定的 pane 没了 + 转录也没了 —— 新群引导化身放掉绑定 (让下一句重开一个), 其余成员保留绑定走 fail-visible。
@@ -39,11 +39,11 @@ assert.equal(spawn.split("spawnProjectDir(").length - 1, 2, "buildSpare 与 spaw
   const { installFakeTmux } = await import("./support/fake-tmux.js");
   const tmux = installFakeTmux();
   tmux.answer({ code: 1 });
-  const { ConfigSchema } = await import("../shared/config.js");
-  const { loadMirrorStore } = await import("../daemon/mirror-store.js");
-  const { startMirror } = await import("../daemon/mirror-bridge.js");
-  const approvalFlows = await import("../daemon/approval.js");
-  const { NO_IDENTITY } = await import("../daemon/session/types.js");
+  const { ConfigSchema } = await import("../src/shared/config.js");
+  const { loadMirrorStore } = await import("../src/daemon/mirror-store.js");
+  const { startMirror } = await import("../src/daemon/mirror-bridge.js");
+  const approvalFlows = await import("../src/daemon/approval.js");
+  const { NO_IDENTITY } = await import("../src/daemon/session/types.js");
   const { FakeWecomClient } = await import("./support/fake-wecom-client.js");
   const pino = (await import("pino")).default;
   const cfg = ConfigSchema.parse({ bot: { botId: "t", secret: "s" }, daemon: { stateDir: join(root, "state") }, wrc: { allowFrom: ["user:tester"], cwd: root } });

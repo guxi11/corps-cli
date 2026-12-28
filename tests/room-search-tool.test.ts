@@ -1,10 +1,10 @@
 // room_search (MCP) 的纯核: renderRowSearch —— 跨 room、作者 / 时间筛、新的在前、limit + 往前翻提示。
 // 另核 ⌘K 的 searchRooms 抽出 matchRows 后行为不变 (消息命中仍新的在前、带片段)。
 import assert from "node:assert/strict";
-import { renderRowSearch, searchRooms } from "../shared/room-search.js";
-import { buildRoomFact } from "../shared/room-view.js";
+import { renderRowSearch, searchRooms } from "../src/shared/room-search.js";
+import { buildRoomFact } from "../src/shared/room-view.js";
 import { H, room, say, W } from "./room-fixture.js";
-import type { RenderNames } from "../shared/room.js";
+import type { RenderNames } from "../src/shared/room.js";
 
 const a = W("wa"), b = W("wb"), h = H("alice");
 const names: RenderNames = { nameOf: (w) => (w.kind === "wizard" ? "." + w.id : w.id), roomLabel: (id) => "R:" + id };

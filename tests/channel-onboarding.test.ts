@@ -10,15 +10,15 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConfigSchema } from "../shared/config.js";
-import { applyOp, DAEMON, emptyRoom, leaveOps, openDuties, roomHost, whoKey, type RoomState } from "../shared/room.js";
-import { loadWizardStore } from "../daemon/wizard.js";
-import { learnChannel, learnChannelPost, postsOfChannel } from "../daemon/channel-posts.js";
-import { loadOnboardingStore } from "../daemon/onboarding.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { applyOp, DAEMON, emptyRoom, leaveOps, openDuties, roomHost, whoKey, type RoomState } from "../src/shared/room.js";
+import { loadWizardStore } from "../src/daemon/wizard.js";
+import { learnChannel, learnChannelPost, postsOfChannel } from "../src/daemon/channel-posts.js";
+import { loadOnboardingStore } from "../src/daemon/onboarding.js";
 import {
   channelGuideJoinOps, channelKeyOf, channelMonitorLeaveOps, channelMonitorWanted, channelOnboardingNeeded,
   hostJoinOps, planChannelGuideTurn, topicRoomBirthOps,
-} from "../daemon/channel-onboarding.js";
+} from "../src/daemon/channel-onboarding.js";
 import { H, room as mkRoom, say, uid, W } from "./room-fixture.js";
 
 const cfgOf = (dir: string, channelSteward: Record<string, string> = {}) =>

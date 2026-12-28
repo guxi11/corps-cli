@@ -9,9 +9,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
 import type { WSClient } from "@wecom/aibot-node-sdk";
-import { ConfigSchema } from "../shared/config.js";
-import { daemonRequest } from "../shared/daemon-client.js";
-import { makeApproveHandler, installApprovalEventListener } from "../daemon/approval.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { daemonRequest } from "../src/shared/daemon-client.js";
+import { makeApproveHandler, installApprovalEventListener } from "../src/daemon/approval.js";
 
 const log = pino({ level: "silent" });
 const cfg = ConfigSchema.parse({

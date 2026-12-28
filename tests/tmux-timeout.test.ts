@@ -9,7 +9,7 @@
 //   3. stdin 变体 (load-buffer -, 注入路径在用) 仍然把文本正确喂进去。
 // 用真 tmux 而不是 mock: 被测的正是"子进程不返回"这一真实行为, mock 掉就没了。
 import assert from "node:assert";
-import { runTmux, setTmuxTimeoutReporter } from "../daemon/spawn-tmux.js";
+import { runTmux, setTmuxTimeoutReporter } from "../src/daemon/spawn-tmux.js";
 
 let passed = 0;
 let failed = 0;

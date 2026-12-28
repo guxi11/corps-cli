@@ -3,7 +3,7 @@
 // (2026-11-20 实录: 6b664ebb.252/.255 两条 ask wake 为空)。这里钉住两件事:
 // idList 不造出假 id; after 为空列表时这一行照常唤醒被点名的人。
 import assert from "node:assert/strict";
-import { foldRoom, idList, judge, type RoomOp } from "../shared/room.js";
+import { foldRoom, idList, judge, type RoomOp } from "../src/shared/room.js";
 import { uid, W } from "./room-fixture.js";
 
 const A = uid(1), B = uid(2);

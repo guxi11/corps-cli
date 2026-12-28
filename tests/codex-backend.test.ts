@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { codexSessions, normalizeCodex } from "../shared/codex.js";
-import { bindCliBackends, backendForPath, resolveCliBackend } from "../shared/cli-backends.js";
-import { submittedSince, probeOf } from "../daemon/corps-session.js";
-import { ConfigSchema } from "../shared/config.js";
-import { talkRounds } from "../daemon/peers.js";
+import { codexSessions, normalizeCodex } from "../src/shared/codex.js";
+import { bindCliBackends, backendForPath, resolveCliBackend } from "../src/shared/cli-backends.js";
+import { submittedSince, probeOf } from "../src/daemon/corps-session.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { talkRounds } from "../src/daemon/peers.js";
 
 const wrap = (payload: unknown) => ({ type: "response_item", timestamp: "2026-10-11T00:00:00Z", payload });
 assert.equal(normalizeCodex(wrap({ type: "message", role: "developer", content: [] })), null);

@@ -9,19 +9,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BRANDS, BRAND_ALT, BUILTIN_BOT_NAMES, MCP_ALLOW_RULES, MCP_SERVER, canonServer, header, headerFrom, headerNames, skillIsOurs, systemHeadRe, SYSTEM_HEAD, isOurToolRef, PANE_MARK, PANE_MARKS, PANE_MARK_FORMAT, SYSTEM_AUTHOR, canonicalToolName, isOurMcpTool, isSystemAuthor, kindOf, stripMcpPrefix,
-} from "../shared/brand-ids.js";
-import { evaluateAllow, ruleMatchesAny } from "../shared/allow-rules.js";
-import { callsInExec } from "../shared/tool-hints.js";
-import { execToolRefusal } from "../daemon/exec-surface.js";
-import { makeStewardGuard } from "../daemon/steward-guard.js";
-import { selfConfigWriteOf } from "../daemon/danger.js";
-import { codexSelfCallBypass } from "../shared/codex-approval.js";
-import { prepareSessionMcp } from "../shared/session-mcp.js";
-import { carriesMsg, parseEnvelope, parseReminders, renderReminder, stripLegacyTail, stripReminders, withMsg } from "../shared/reminder.js";
-import { charterPreamble } from "../shared/charter-rearm.js";
-import { DAEMON, renderMsgLine, type MsgRow } from "../shared/room.js";
-import { humanOpening, parseInjection } from "../shared/inject-view.js";
-import { parsePaneRows, PANE_FORMAT } from "../daemon/zombie-panes.js";
+} from "../src/shared/brand-ids.js";
+import { evaluateAllow, ruleMatchesAny } from "../src/shared/allow-rules.js";
+import { callsInExec } from "../src/shared/tool-hints.js";
+import { execToolRefusal } from "../src/daemon/exec-surface.js";
+import { makeStewardGuard } from "../src/daemon/steward-guard.js";
+import { selfConfigWriteOf } from "../src/daemon/danger.js";
+import { codexSelfCallBypass } from "../src/shared/codex-approval.js";
+import { prepareSessionMcp } from "../src/shared/session-mcp.js";
+import { carriesMsg, parseEnvelope, parseReminders, renderReminder, stripLegacyTail, stripReminders, withMsg } from "../src/shared/reminder.js";
+import { charterPreamble } from "../src/shared/charter-rearm.js";
+import { DAEMON, renderMsgLine, type MsgRow } from "../src/shared/room.js";
+import { humanOpening, parseInjection } from "../src/shared/inject-view.js";
+import { parsePaneRows, PANE_FORMAT } from "../src/daemon/zombie-panes.js";
 
 // 两代名字 (字面量故意写在测试里: 这里就是要钉住线上标识)。
 const GENS = ["corps", "wezard"] as const;

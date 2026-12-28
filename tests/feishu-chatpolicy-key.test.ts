@@ -1,9 +1,9 @@
 // 飞书 / Slack 群 id (`feishu:chat:oc_…`) 当 chatPolicy 键: config 层认得, steward 绑定解析命中 ①。
 import assert from "node:assert/strict";
-import { ConfigSchema } from "../shared/config.js";
-import { chatBaseOf, chatPolicyOf } from "../daemon/chat-name.js";
-import { pinChatKeys } from "../daemon/config-api.js";
-import { appointedSteward } from "../daemon/steward.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { chatBaseOf, chatPolicyOf } from "../src/daemon/chat-name.js";
+import { pinChatKeys } from "../src/daemon/config-api.js";
+import { appointedSteward } from "../src/daemon/steward.js";
 
 const FS = "feishu:chat:oc_60f0d5f3680c5cb51888478a60d72111";
 const cfg = ConfigSchema.parse({

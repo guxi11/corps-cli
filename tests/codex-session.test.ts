@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { prepareCodexSession } from "../shared/codex-hooks.js";
+import { prepareCodexSession } from "../src/shared/codex-hooks.js";
 import { skipWithoutCodex } from "./support/codex-bin.js";
 
 // Real Codex CLI, isolated state, no credentials or model turns.

@@ -2,9 +2,9 @@
 // 服务端对名册里查不到的 wizard 回落 `.uid前缀`, 不发裸 uid (shared/room.ts unnamedWizard + chat-http namesOf + room-facts namesFor)。
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { unnamedWizard } from "../shared/room.js";
+import { unnamedWizard } from "../src/shared/room.js";
 
-const src = readFileSync(new URL("../web/chat.js", import.meta.url), "utf8");
+const src = readFileSync(new URL("../src/web/chat.js", import.meta.url), "utf8");
 const m = /\/\/ <board-notice>\n([\s\S]*?)\/\/ <\/board-notice>/.exec(src);
 assert.ok(m, "chat.js 里找得到 board-notice 标记");
 const unresolved = new Function(m![1]!.replace("var bdUnresolved =", "return") + "\n")() as (role: string, who: string) => boolean;
@@ -18,8 +18,8 @@ assert.equal(unnamedWizard("w8bac683ef1f3"), ".w8bac68", "uid → .前7位");
 assert.equal(unnamedWizard("alice"), "alice", "不是 uid 的原样 (已是名字 / 旧 key)");
 
 // 两处 nameOf 都走回落
-const chatHttp = readFileSync(new URL("../shared/chat-http.ts", import.meta.url), "utf8");
-const roomFacts = readFileSync(new URL("../daemon/room-facts.ts", import.meta.url), "utf8");
+const chatHttp = readFileSync(new URL("../src/shared/chat-http.ts", import.meta.url), "utf8");
+const roomFacts = readFileSync(new URL("../src/daemon/room-facts.ts", import.meta.url), "utf8");
 assert.match(chatHttp, /\?\? unnamedWizard\(w\.id\)/, "chat-http namesOf 回落 unnamedWizard");
 assert.match(roomFacts, /\?\? unnamedWizard\(w\.id\)/, "room-facts namesFor 回落 unnamedWizard");
 console.log("board-unresolved ok");

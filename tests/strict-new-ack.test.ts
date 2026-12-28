@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { installInboundRouter } from "../daemon/inbound.js";
-import { bindTagLinker, createdAck, parseTagHeader } from "../shared/session-label.js";
-import { BRAND_EMOJI } from "../shared/brand-ids.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { installInboundRouter } from "../src/daemon/inbound.js";
+import { bindTagLinker, createdAck, parseTagHeader } from "../src/shared/session-label.js";
+import { BRAND_EMOJI } from "../src/shared/brand-ids.js";
 
 // room 口径 (fix-task §8.3): /new 的会话边界确认只有一种形态 —— mirror 的
 // pushProjectInfo 发 createdAck (裸 `🫡 <name> created`, 不带 [corps] 前缀),
@@ -91,7 +91,7 @@ const session = (policy: Record<string, unknown>, spawn: Spawn = async () => ({ 
 
 // 1c) created 由 mirror 拼 (同一份 createdAck), 调用点钉住。
 {
-  const mirrorSrc = readFileSync("daemon/mirror-bridge.ts", "utf8");
+  const mirrorSrc = readFileSync("src/daemon/mirror-bridge.ts", "utf8");
   assert.match(mirrorSrc, /pushProjectInfo\(target, createdAck\(target\)\)/,
     "created 从 target 取身份名与记号 (createdAck → tagHead), 不带系统前缀, 全群唯一形态");
 }

@@ -5,14 +5,14 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import type { HumanLine, Transport } from "../shared/transport.js";
-import { isGroupBase } from "../shared/session-label.js";
-import { DAEMON, foldRoom, type RoomOp, type RoomState, type Who } from "../shared/room.js";
-import { bareDefersToHost, liveHostOf } from "../daemon/bare-route.js";
-import { installInboundRouter } from "../daemon/inbound.js";
-import { needsOnboarding } from "../daemon/onboarding.js";
-import { bindWizardStore, loadWizardStore } from "../daemon/wizard.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import type { HumanLine, Transport } from "../src/shared/transport.js";
+import { isGroupBase } from "../src/shared/session-label.js";
+import { DAEMON, foldRoom, type RoomOp, type RoomState, type Who } from "../src/shared/room.js";
+import { bareDefersToHost, liveHostOf } from "../src/daemon/bare-route.js";
+import { installInboundRouter } from "../src/daemon/inbound.js";
+import { needsOnboarding } from "../src/daemon/onboarding.js";
+import { bindWizardStore, loadWizardStore } from "../src/daemon/wizard.js";
 
 // ── ① 判定: 群 id 形状 ──────────────────────────────────────────
 assert.equal(isGroupBase("chat:wrX"), true);

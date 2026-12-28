@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { runMigrate } from "../cli/migrate-rooms.js";
-import { dmRoomId, uidOf } from "../shared/room.js";
+import { runMigrate } from "../src/cli/migrate-rooms.js";
+import { dmRoomId, uidOf } from "../src/shared/room.js";
 
 const NOW = 1_700_000_000_000;
 const HOUR = 3_600_000;

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { ConfigSchema } from "../shared/config.js";
-import { allNames, bindTagLinker, parseTagHeader, stripSigil } from "../shared/session-label.js";
-import { withMessageFooter } from "../shared/message-footer.js";
-import { addressed, footerTarget, responseFormatPolicy, responsePrincipal, roomBubble, withBubbleFooter } from "../daemon/message-format.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { allNames, bindTagLinker, parseTagHeader, stripSigil } from "../src/shared/session-label.js";
+import { withMessageFooter } from "../src/shared/message-footer.js";
+import { addressed, footerTarget, responseFormatPolicy, responsePrincipal, roomBubble, withBubbleFooter } from "../src/daemon/message-format.js";
 const a = "user:admin", b = "chat:wrOther~bot", worker = `${a}#worker`, voice = `${a}#voice`;
 const known = [a, b, worker, voice];
 const cfg = ConfigSchema.parse({ bot: { botId: "test", secret: "test" }, chats: { corps: a, other: b } });

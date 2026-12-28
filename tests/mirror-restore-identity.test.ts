@@ -10,7 +10,7 @@
 // target 不 kill 也不 detach, 孤儿清扫放过 store 还绑着的 pane。
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { paneIdentityMatches, paneReclaimMatches } from "../daemon/mirror-store.js";
+import { paneIdentityMatches, paneReclaimMatches } from "../src/daemon/mirror-store.js";
 
 // ── ① 纯判据: %N 核对 ──
 // 老记录 (两样都没存): 只认 pane id, 向后兼容。
@@ -48,7 +48,7 @@ assert.equal(paneReclaimMatches({ tmuxPid: "100" }, { window: "whatever", pid: "
 assert.equal(paneReclaimMatches({}, { window: "w", pid: "100" }, tree), false, "老记录无凭据 → 不认回");
 
 // ── ③ 源码钉: 静默 heal 退役 + 保留绑定 + 人可见提示 ──
-const src = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
+const src = readFileSync(new URL("../src/daemon/mirror-bridge.ts", import.meta.url), "utf8");
 const restore = (() => {
   const a = src.indexOf("const restoreFromStore = async");
   const b = src.indexOf("// We re-attach lazily on demand too", a);
@@ -75,13 +75,13 @@ assert.ok(restore.includes("paneIdentityMatches"), "restore 用窗口名+pid 核
 assert.ok(src.includes("#{pane_id}\\t#{pane_current_path}\\t#{window_name}\\t#{pane_pid}"),
   "boot 快照带上 window_name / pane_pid");
 assert.ok(src.includes("refreshPaneIdentity"), "attach/respawn 后异步补存窗口名+pid+CLI pid");
-const store = readFileSync(new URL("../daemon/mirror-store.ts", import.meta.url), "utf8");
+const store = readFileSync(new URL("../src/daemon/mirror-store.ts", import.meta.url), "utf8");
 assert.ok(store.includes("tmuxWindow?: string") && store.includes("tmuxPid?: string") && store.includes("cliPid?: number"),
   "持久化记录有 tmuxWindow/tmuxPid/cliPid");
 
 // ── ④ 源码钉: pane cap 对最近活跃不收不拆; 孤儿清扫放过 store 绑定的 pane ──
 // 步 2: reap* 住进 daemon/session/reap.ts (createReaper)
-const reapSrc = readFileSync(new URL("../daemon/session/reap.ts", import.meta.url), "utf8");
+const reapSrc = readFileSync(new URL("../src/daemon/session/reap.ts", import.meta.url), "utf8");
 const reaper = (() => {
   const a = reapSrc.indexOf("const reapOverflow: Reaper[\"reapOverflow\"]");
   assert.ok(a >= 0, "reapOverflow 切片");
@@ -92,9 +92,9 @@ assert.ok(reaper.includes("RECENT_TALK_MS") && reaper.includes("recent target ke
 assert.ok(reaper.includes("storeBoundPanes.has(pane)"), "孤儿清扫放过 store 还绑着的 pane (detach-only 的前提)");
 // ── ④b createReaper.reapOverflow 真函数: 超上限时最久没动的收, 最近活跃的不收也不 detach ──
 {
-  const { createReaper } = await import("../daemon/session/reap.js");
-  const { createSessionTable } = await import("../daemon/session/table.js");
-  const { ConfigSchema } = await import("../shared/config.js");
+  const { createReaper } = await import("../src/daemon/session/reap.js");
+  const { createSessionTable } = await import("../src/daemon/session/table.js");
+  const { ConfigSchema } = await import("../src/shared/config.js");
   const HOUR = 3_600_000;
   const store = { get: () => undefined, all: () => ({}), drop: () => {} } as never;
   const table = createSessionTable(store);

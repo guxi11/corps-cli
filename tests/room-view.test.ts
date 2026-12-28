@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import {
   buildRoomFact, buildRoomFacts, dutyFacts, lastSaidAt, roomCreatedAt, parseWhen, renderRoomRead, roomHistory, roomKindOf, verdictFacts, whoRef, wizardMessages,
-} from "../shared/room-view.js";
-import { emptyRoom, whoKey, type RenderNames } from "../shared/room.js";
+} from "../src/shared/room-view.js";
+import { emptyRoom, whoKey, type RenderNames } from "../src/shared/room.js";
 import { H, W, room, say, uid } from "./room-fixture.js";
 
 const A = W(uid(1));
@@ -159,7 +159,7 @@ const d2 = say(DM, { author: A, kind: "reply", text: "收到", re: [d1.id], orig
 {
   const G = room("chat:wrG", [A, B]);
   const q = say(G, { author: H1, kind: "say", text: "谁来搭把手", origin: "inbound" });
-  const { applyOp } = await import("../shared/room.js");
+  const { applyOp } = await import("../src/shared/room.js");
   applyOp(G, { op: "perceive", at: 5_000, room: G.id, duty: q.id, to: [A, B], asker: H1, by: W(uid(9)), why: "A 懂这块, B 在跟" });
   const vs = verdictFacts(G, NAMES);
   assert.equal(vs.length, 1);

@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { WSClient } from "@wecom/aibot-node-sdk";
 import type { Logger } from "pino";
-import type { TaskRecord, TaskState } from "../shared/task-file.js";
-import type { TaskRegistry } from "../daemon/task-registry.js";
-import { startScheduler } from "../daemon/tasks.js";
+import type { TaskRecord, TaskState } from "../src/shared/task-file.js";
+import type { TaskRegistry } from "../src/daemon/task-registry.js";
+import { startScheduler } from "../src/daemon/tasks.js";
 
 const deferred = () => {
   let resolve!: () => void;

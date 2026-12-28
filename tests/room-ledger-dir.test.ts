@@ -5,9 +5,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { runMigrate } from "../cli/migrate-rooms.js";
-import { loadConfig } from "../shared/config.js";
-import { roomsDirOf } from "../shared/room.js";
+import { runMigrate } from "../src/cli/migrate-rooms.js";
+import { loadConfig } from "../src/shared/config.js";
+import { roomsDirOf } from "../src/shared/room.js";
 
 // ① 推导本身: <stateDir>/rooms, ~ 展开按进程 HOME。
 assert.equal(roomsDirOf("~/.corps/state"), join(homedir(), ".corps", "state", "rooms"));
@@ -23,10 +23,10 @@ assert.equal(injected.roomsDir, join(home, "state", "rooms"), "注入 stateDir �
 
 // ③ 源码钉: 三个入口都从 roomsDirOf 推导, 不许再出现本地拼的 rooms 路径。
 const src = (rel: string): string => readFileSync(new URL(rel, import.meta.url), "utf8");
-const daemonSrc = src("../daemon/index.ts");
+const daemonSrc = src("../src/daemon/index.ts");
 assert.ok(daemonSrc.includes("roomsDirOf(cfg.daemon.stateDir)"), "daemon 用 roomsDirOf(cfg.daemon.stateDir)");
 assert.ok(!daemonSrc.includes('join(expandHome(cfg.daemon.stateDir), "rooms")'), "daemon 不许本地拼账本路径");
-const migrateSrc = src("../cli/migrate-rooms.ts");
+const migrateSrc = src("../src/cli/migrate-rooms.ts");
 assert.ok(migrateSrc.includes("roomsDirOf("), "迁移用 roomsDirOf");
 assert.ok(!migrateSrc.includes('join(home, "rooms")'), "迁移不许从 home 拼 <home>/rooms");
 const observeSrc = src("../scripts/archive/room-cutover/observe.mjs");

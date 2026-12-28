@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { present } from "../mcp/output.js";
-import { scrubUndefinedName, withMessageFooter } from "../shared/message-footer.js";
+import { present } from "../src/mcp/output.js";
+import { scrubUndefinedName, withMessageFooter } from "../src/shared/message-footer.js";
 
 // 派活回包必须自带一句可直接复述的人话, 且任何字段都不能是 "undefined" / "null" 拼出来的句子 ——
 // 群里「已经交给 .undefined」的实录就是从这里漏出去的 (模型在 REPL 拿到的是字符串, 取 .name 得 undefined)。

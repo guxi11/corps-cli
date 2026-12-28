@@ -3,7 +3,7 @@
 // 「确认框已变更」→ 人在卡上点 ✅ 静默失败 + 反复重发卡。这里守住四条边界:
 // 同一调用 + 框外噪声变化 → 允许; 参数不同 → 拒; 认不出 → 拒; 框消失 → 拒。
 import assert from "node:assert/strict";
-import { modalCallFingerprint, isModalPane } from "../shared/modal-pane.js";
+import { modalCallFingerprint, isModalPane } from "../src/shared/modal-pane.js";
 
 let passed = 0;
 let failed = 0;

@@ -8,12 +8,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
 import type { WSClient } from "@wecom/aibot-node-sdk";
-import { ConfigSchema, KEEP_CARD_DELETE_REMOTE, KEEP_CARD_FORCE_PUSH } from "../shared/config.js";
-import { makeApproveHandler, releaseForSkipAll } from "../daemon/approval.js";
-import { keepCardOf } from "../daemon/danger.js";
-import { listPending, resolvePending } from "../daemon/pending.js";
-import { parseConfirmContext } from "../shared/modal-pane.js";
-import { pickerPolicy } from "../daemon/picker-policy.js";
+import { ConfigSchema, KEEP_CARD_DELETE_REMOTE, KEEP_CARD_FORCE_PUSH } from "../src/shared/config.js";
+import { makeApproveHandler, releaseForSkipAll } from "../src/daemon/approval.js";
+import { keepCardOf } from "../src/daemon/danger.js";
+import { listPending, resolvePending } from "../src/daemon/pending.js";
+import { parseConfirmContext } from "../src/shared/modal-pane.js";
+import { pickerPolicy } from "../src/daemon/picker-policy.js";
 
 const log = pino({ level: "silent" });
 const mkCfg = () => ConfigSchema.parse({ bot: { botId: "t", secret: "t" }, defaultChat: "user:tester", approval: {

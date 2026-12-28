@@ -10,9 +10,9 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { bindWizardStore, loadWizardStore } from "../daemon/wizard.js";
-import { composeInbound, installInboundRouter } from "../daemon/inbound.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { bindWizardStore, loadWizardStore } from "../src/daemon/wizard.js";
+import { composeInbound, installInboundRouter } from "../src/daemon/inbound.js";
 
 const DIGEST = readFileSync(join(import.meta.dirname, "fixtures/channel-post-digest.txt"), "utf8");
 assert.ok(DIGEST.startsWith("频道：") && DIGEST.length > 1500, "fixture 就是那帧的摘要 (1803 字符)");

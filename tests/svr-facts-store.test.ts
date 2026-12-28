@@ -3,8 +3,8 @@ import assert from "node:assert";
 import { mkdtempSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadFacts, saveFacts } from "../svr/facts-store.js";
-import { EMPTY_FACTS } from "../shared/world.js";
+import { loadFacts, saveFacts } from "../src/svr/facts-store.js";
+import { EMPTY_FACTS } from "../src/shared/world.js";
 
 const dir = mkdtempSync(join(tmpdir(), "facts-"));
 const p = join(dir, "facts.json");

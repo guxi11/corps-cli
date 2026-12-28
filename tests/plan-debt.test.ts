@@ -1,7 +1,7 @@
 // plan 闲时提醒抑制: owner 持有 或 作为 asker 派出的、带该 planId 的 open duty 都算欠账。
 import assert from "node:assert/strict";
-import { planHasOpenDuty } from "../shared/room-view.js";
-import { applyOp, type Who } from "../shared/room.js";
+import { planHasOpenDuty } from "../src/shared/room-view.js";
+import { applyOp, type Who } from "../src/shared/room.js";
 import { room as mkRoom, say, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), C = W(uid(3));

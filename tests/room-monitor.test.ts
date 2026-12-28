@@ -1,6 +1,6 @@
 // room perceptron 纯核心 (§2.1 + 2026-11-24 门控): 成员角色、host 跳过、人话只唤醒感知器、门控 (候选 ≥2)。
 import assert from "node:assert/strict";
-import { applyOp, DAEMON, dutiesOpenedBy, hostOf, mirrors, openDuties, renderMsgLine, roomHost, say as _noop, type MsgRow, type Who } from "../shared/room.js";
+import { applyOp, DAEMON, dutiesOpenedBy, hostOf, mirrors, openDuties, renderMsgLine, roomHost, say as _noop, type MsgRow, type Who } from "../src/shared/room.js";
 import { H, rejects, room as mkRoom, say, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), M = W(uid(9)), H1 = H("u1");

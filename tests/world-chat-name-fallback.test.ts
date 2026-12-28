@@ -1,8 +1,8 @@
 // 群名兜底 + 会话下拉 key + world 不再输出 edges。
 import assert from "node:assert/strict";
-import { buildWorld, withChatNameFallback, EMPTY_FACTS, type WorldFacts } from "../shared/world.js";
-import { spanKey } from "../shared/role-view.js";
-import { unreadCount, type RoomState } from "../shared/room.js";
+import { buildWorld, withChatNameFallback, EMPTY_FACTS, type WorldFacts } from "../src/shared/world.js";
+import { spanKey } from "../src/shared/role-view.js";
+import { unreadCount, type RoomState } from "../src/shared/room.js";
 
 const w = (target: string, name: string, cwd: string) => ({ target, name, cwd }) as WorldFacts["wizards"][number];
 const f: WorldFacts = {

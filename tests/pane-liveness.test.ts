@@ -16,8 +16,8 @@ import { installFakeTmux } from "./support/fake-tmux.js";
 
 // runTmux 的硬超时在 import 时读 env: 假 tmux 必须先装好、超时先设短, 再动态 import 被测模块。
 const tmux = installFakeTmux({ timeoutMs: 600 });
-const { paneLiveness } = await import("../daemon/session/pane-io.js");
-const { runTmux } = await import("../daemon/spawn-tmux.js");
+const { paneLiveness } = await import("../src/daemon/session/pane-io.js");
+const { runTmux } = await import("../src/daemon/spawn-tmux.js");
 
 /** 让假 tmux 对下一次 display-message 给定答案, 再问被测函数。 */
 const probeWith = async (

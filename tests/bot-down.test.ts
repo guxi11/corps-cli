@@ -8,10 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
 import type { WSClient } from "@wecom/aibot-node-sdk";
-import { ConfigSchema } from "../shared/config.js";
-import { daemonRequest } from "../shared/daemon-client.js";
-import { codexHookOutput } from "../shared/codex-approval.js";
-import { makeApproveHandler, botDown } from "../daemon/approval.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { daemonRequest } from "../src/shared/daemon-client.js";
+import { codexHookOutput } from "../src/shared/codex-approval.js";
+import { makeApproveHandler, botDown } from "../src/daemon/approval.js";
 
 // 纯函数: botDown 只有一种答案, 与 guard / codex 无关。
 assert.deepEqual(botDown("ws_disconnected"), { decision: "pass", reason: "ws_disconnected:no_auto_allow" });

@@ -2,8 +2,8 @@
 // members 游标表、chat-record 批。保留「批」的行为断言 (游标之后 / 触发全文 / 预算 / 已读不重投),
 // 另留 reminder 词汇面 (chatlog 属性)、passed 终态与 room 工具面。
 import assert from "node:assert/strict";
-import { applyOp, renderMsgLine, UNREAD_BUDGET, unreadFor, type Who } from "../shared/room.js";
-import { REMINDER_KINDS, TAIL_ORDER, parseEnvelope, parseReminders, renderReminder, renderTail, reminderLabel, stripReminders } from "../shared/reminder.js";
+import { applyOp, renderMsgLine, UNREAD_BUDGET, unreadFor, type Who } from "../src/shared/room.js";
+import { REMINDER_KINDS, TAIL_ORDER, parseEnvelope, parseReminders, renderReminder, renderTail, reminderLabel, stripReminders } from "../src/shared/reminder.js";
 import { H, room, say, uid, W } from "./room-fixture.js";
 
 const me = W(uid(1));
@@ -69,7 +69,7 @@ say(s, { author: me, text: "我自己说的" }); // 自己的发言不进批
 
 // ── 4. room 工具面: 沟通口子是 chat_* + room_*, 旧的 chat_members / read_chat / tell_peer 退场 ──
 const toolNames = async (): Promise<string[]> => {
-  const { createCorpsServer } = await import("../mcp/tools.js");
+  const { createCorpsServer } = await import("../src/mcp/tools.js");
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
   const server = createCorpsServer();

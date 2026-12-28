@@ -7,11 +7,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConfigSchema } from "../shared/config.js";
-import { applyOp, DAEMON } from "../shared/room.js";
-import { buildRoomFact, firstAskOf } from "../shared/room-view.js";
-import { channelNameOf, channelNameOfBase } from "../daemon/channel-posts.js";
-import { setChannelName } from "../daemon/onboarding.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { applyOp, DAEMON } from "../src/shared/room.js";
+import { buildRoomFact, firstAskOf } from "../src/shared/room-view.js";
+import { channelNameOf, channelNameOfBase } from "../src/daemon/channel-posts.js";
+import { setChannelName } from "../src/daemon/onboarding.js";
 import { H, room as mkRoom, say, uid, W } from "./room-fixture.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "channel-name-"));

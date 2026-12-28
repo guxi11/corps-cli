@@ -2,7 +2,7 @@
 // (from 是作者而不是消息 id; 没有「游标之后未读」模式; 缺省 = 跨 room 合并)。
 // 运行: npx tsx tests/room-tool-schema.test.ts
 import assert from "node:assert/strict";
-import { createCorpsServer } from "../mcp/tools.js";
+import { createCorpsServer } from "../src/mcp/tools.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 

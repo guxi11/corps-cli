@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { ConfigSchema } from "../shared/config.js";
-import { modalFingerprint, parseConfirmContext, parseModalOptions, pickAutoAllowAnswer, isModalPane } from "../shared/modal-pane.js";
-import { dispatchPickerPolicy, pickerPolicy, pressNoticeOf } from "../daemon/picker-policy.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { modalFingerprint, parseConfirmContext, parseModalOptions, pickAutoAllowAnswer, isModalPane } from "../src/shared/modal-pane.js";
+import { dispatchPickerPolicy, pickerPolicy, pressNoticeOf } from "../src/daemon/picker-policy.js";
 
 const cfg = () => ConfigSchema.parse({ bot: { botId: "test", secret: "test" } });
 const frame = (command: string, tool = "Bash") => `

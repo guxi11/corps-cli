@@ -15,7 +15,7 @@ import {
   ROSTER_L2_CHARS,
   type CharterArgs,
   type RosterRow,
-} from "../daemon/wizard.js";
+} from "../src/daemon/wizard.js";
 
 const NOW = 1_800_000_000_000;
 const row = (o: Partial<RosterRow> & { target: string }): RosterRow => ({

@@ -2,11 +2,11 @@
 // 用法: `await runTransportContract("feishu", () => createFeishuRig(...))` —— make 返回的 rig 把「怎么让这个传输收到一条入站 / 一次点击」
 // 「出站落到哪能看见」这些只有实现自己知道的东西递出来, 契约本身只读 Transport 公共面。假传输见 ./fake-transport.ts。
 import assert from "node:assert/strict";
-import { isBoundId, kindOf, transportOfRoomId } from "../../shared/room-kind.js";
+import { isBoundId, kindOf, transportOfRoomId } from "../../src/shared/room-kind.js";
 import {
   capsProblems, pickedIds,
   type Card, type CardAction, type HumanLine, type MediaRef, type Transport,
-} from "../../shared/transport.js";
+} from "../../src/shared/transport.js";
 
 export interface ContractRig {
   transport: Transport;

@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openRoomStore } from "../daemon/rooms.js";
-import { createRoomHub } from "../daemon/room-hub.js";
-import { leadSettled } from "../daemon/wizard.js";
-import { DAEMON, type Who } from "../shared/room.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import { createRoomHub } from "../src/daemon/room-hub.js";
+import { leadSettled } from "../src/daemon/wizard.js";
+import { DAEMON, type Who } from "../src/shared/room.js";
 import { uid } from "./room-fixture.js";
 
 // ── 1. 判据 ──

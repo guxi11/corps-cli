@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { demoChannelWorld } from "./fixture-channel-world.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const SRC = readFileSync(join(root, "web", "chat.js"), "utf8");
+const SRC = readFileSync(join(root, "src", "web", "chat.js"), "utf8");
 const WORLD = JSON.parse(readFileSync(join(root, "tests", "fixture-graph-world.json"), "utf8"));
 
 const load = (world, panel) => {

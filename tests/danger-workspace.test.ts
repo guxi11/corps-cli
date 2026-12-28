@@ -6,8 +6,8 @@ import assert from "node:assert";
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { dangerOf } from "../daemon/danger.js";
-import type { Config } from "../shared/config.js";
+import { dangerOf } from "../src/daemon/danger.js";
+import type { Config } from "../src/shared/config.js";
 
 let passed = 0;
 let failed = 0;

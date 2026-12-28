@@ -1,7 +1,7 @@
 // 起于旧控制面的 pane 回收: argv 判据 (纯函数) + 一拍的行为 (空闲才 sleep / 忙的等下一拍 / 不碰无痕迹的)
 // 运行: npx tsx tests/legacy-panes.test.ts
 import assert from "node:assert/strict";
-import { createLegacyPaneReaper, isLegacyCtlArgs, legacyPaneIds, parsePanePids, type ProcRow } from "../daemon/legacy-panes.js";
+import { createLegacyPaneReaper, isLegacyCtlArgs, legacyPaneIds, parsePanePids, type ProcRow } from "../src/daemon/legacy-panes.js";
 
 // ── isLegacyCtlArgs ────────────────────────────────────────
 const S = "/home/u/.corps/state";

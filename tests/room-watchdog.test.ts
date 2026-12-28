@@ -7,9 +7,9 @@ import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openRoomStore } from "../daemon/rooms.js";
-import { createRoomWatchdog, parsePaneIds, REVIVE_MAX, watchedPaneOf } from "../daemon/room-watchdog.js";
-import { DAEMON, openDuties, type Who } from "../shared/room.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import { createRoomWatchdog, parsePaneIds, REVIVE_MAX, watchedPaneOf } from "../src/daemon/room-watchdog.js";
+import { DAEMON, openDuties, type Who } from "../src/shared/room.js";
 import { uid } from "./room-fixture.js";
 
 // ── §1: parsePaneIds (fixture 来源: tmux list-panes -a -F '#{pane_id}', 2026-11-19 19:00:49 +0800, 本机 48 pane) ──

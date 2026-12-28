@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { anchorOf, IDENTITY_FIELDS, identityFieldsOf, loadWizardStore, MEMORY_MAX, reconcileKin } from "../daemon/wizard.js";
+import { anchorOf, IDENTITY_FIELDS, identityFieldsOf, loadWizardStore, MEMORY_MAX, reconcileKin } from "../src/daemon/wizard.js";
 
 const ROOT = mkdtempSync(join(homedir(), ".tmp-identity-kin-"));
 try {

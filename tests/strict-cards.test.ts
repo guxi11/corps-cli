@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { makeAskHandler } from "../daemon/ask.js";
-import { makeApproveHandler } from "../daemon/approval.js";
-import { drainForReload } from "../daemon/pending.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { makeAskHandler } from "../src/daemon/ask.js";
+import { makeApproveHandler } from "../src/daemon/approval.js";
+import { drainForReload } from "../src/daemon/pending.js";
 
 // P7-S2 判据⑦: strict 群里非成员的审批卡 / 提问卡 100% 直接进群 ——
 // 出站门只拦「模型的发言」(mirror 的流/standalone/终句), 卡片是守护进程发的

@@ -10,17 +10,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
 import { installFakeTmux } from "./support/fake-tmux.js";
-import { ConfigSchema } from "../shared/config.js";
-import { bindCliBackends } from "../shared/cli-backends.js";
-import type { MirrorPorts } from "../daemon/session/ensure-pane.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { bindCliBackends } from "../src/shared/cli-backends.js";
+import type { MirrorPorts } from "../src/daemon/session/ensure-pane.js";
 
 installFakeTmux();
-const { loadMirrorStore } = await import("../daemon/mirror-store.js");
-const { startMirror } = await import("../daemon/mirror-bridge.js");
-const approvalFlows = await import("../daemon/approval.js");
-const { NO_IDENTITY } = await import("../daemon/session/types.js");
-const { VIEW_KEYS } = await import("../daemon/session/views.js");
-const { inboundViewOf } = await import("../daemon/inbound.js");
+const { loadMirrorStore } = await import("../src/daemon/mirror-store.js");
+const { startMirror } = await import("../src/daemon/mirror-bridge.js");
+const approvalFlows = await import("../src/daemon/approval.js");
+const { NO_IDENTITY } = await import("../src/daemon/session/types.js");
+const { VIEW_KEYS } = await import("../src/daemon/session/views.js");
+const { inboundViewOf } = await import("../src/daemon/inbound.js");
 
 const root = mkdtempSync(join(tmpdir(), "bridge-views-"));
 const cfg = ConfigSchema.parse({

@@ -5,9 +5,9 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, utimesSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { entryOf, gzFileOf, sha256, writeIndexSync } from "../daemon/room-archive.js";
-import { DAEMON, applyOp, emptyRoom, type RoomOp } from "../shared/room.js";
-import { createLedgerReader } from "../svr/room-reader.js";
+import { entryOf, gzFileOf, sha256, writeIndexSync } from "../src/daemon/room-archive.js";
+import { DAEMON, applyOp, emptyRoom, type RoomOp } from "../src/shared/room.js";
+import { createLedgerReader } from "../src/svr/room-reader.js";
 import { H, W, uid } from "./room-fixture.js";
 
 const base = mkdtempSync(join(tmpdir(), "svr-room-reader-"));

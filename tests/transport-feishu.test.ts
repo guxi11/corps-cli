@@ -5,14 +5,14 @@
 //   4. 点击回调 → CardAction
 //   5. 适配器行为: 出站路径 (create / reply / 话题 / 引用 / 附件) · 占位 · 改卡 · 去重 · 启动失败 · 历史
 import assert from "node:assert/strict";
-import { cardAck, menuReplyToAction } from "../shared/card.js";
-import { kindOf } from "../shared/room-kind.js";
-import { capsProblems, pickedIds, type Card, type CardAction, type HumanLine, type InboundSink } from "../shared/transport.js";
-import { addrOf, humanId, roomOf } from "../daemon/transport/feishu/addr.js";
-import { actionOfCallback, clipBytes, larkCardJson, renderLarkCard } from "../daemon/transport/feishu/card.js";
-import { humanLineOf } from "../daemon/transport/feishu/inbound.js";
-import { chunkMd, postContent, toLarkMd } from "../daemon/transport/feishu/md.js";
-import { FEISHU_CAPS, createFeishuTransport, renderHistory } from "../daemon/transport/feishu/transport.js";
+import { cardAck, menuReplyToAction } from "../src/shared/card.js";
+import { kindOf } from "../src/shared/room-kind.js";
+import { capsProblems, pickedIds, type Card, type CardAction, type HumanLine, type InboundSink } from "../src/shared/transport.js";
+import { addrOf, humanId, roomOf } from "../src/daemon/transport/feishu/addr.js";
+import { actionOfCallback, clipBytes, larkCardJson, renderLarkCard } from "../src/daemon/transport/feishu/card.js";
+import { humanLineOf } from "../src/daemon/transport/feishu/inbound.js";
+import { chunkMd, postContent, toLarkMd } from "../src/daemon/transport/feishu/md.js";
+import { FEISHU_CAPS, createFeishuTransport, renderHistory } from "../src/daemon/transport/feishu/transport.js";
 import { BOT_OPEN_ID, asCardEvent, asMessageEvent, cardEventFixture, createFakeLark, createFeishuRig, messageEventFixture } from "./support/fake-lark-client.js";
 import { runTransportContract } from "./support/transport-contract.js";
 import pino from "pino";

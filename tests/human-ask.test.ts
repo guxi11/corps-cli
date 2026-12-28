@@ -1,8 +1,8 @@
 // 欠人的提问: 首发前缀 (humanAskHead) 与催办行 (humanRemindText) 的纯函数断言。
 import assert from "node:assert/strict";
-import { humanAskHead, humanAsked, humanRemindText, waited } from "../shared/human-ask.js";
-import type { Who } from "../shared/room.js";
-import { displayUser } from "../shared/user-names.js";
+import { humanAskHead, humanAsked, humanRemindText, waited } from "../src/shared/human-ask.js";
+import type { Who } from "../src/shared/room.js";
+import { displayUser } from "../src/shared/user-names.js";
 
 const wiz: Who = { kind: "wizard", id: "u1" }, ann: Who = { kind: "human", id: "ou_ann" }, sys = { kind: "system", id: "corps" } as unknown as Who;
 const name = (w: Who): string => (w.id === "ou_ann" ? "安安" : w.id);

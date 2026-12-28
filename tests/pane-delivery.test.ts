@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { mock } from "node:test";
 import ts from "typescript";
-import { withPaneInput } from "../daemon/pane-input.js";
+import { withPaneInput } from "../src/daemon/pane-input.js";
 
 // Exercise the actual transport boundary with controlled physical I/O.
 // 步 1: `inject` 搬进了 daemon/session/inject.ts; 它靠自由变量 injectViaTmux / injectViaSpawn 注入物理层替身,
 // 模块里没有这道缝 (加缝 = 改逻辑), 所以这一段仍按源码切片, 只把读取的文件换成新位置。
 // injectText 一侧的门 (探活 / 重生 / 撤权 / 失败原样交回) 已改成对真 startMirror 的行为用例: tests/inject-gate.test.ts。
-const injectSource = readFileSync(new URL("../daemon/session/inject.ts", import.meta.url), "utf8");
+const injectSource = readFileSync(new URL("../src/daemon/session/inject.ts", import.meta.url), "utf8");
 const start = injectSource.indexOf("const inject = async (");
 const end = injectSource.indexOf("// ── Per-session injection queue", start);
 assert(start >= 0 && end > start);

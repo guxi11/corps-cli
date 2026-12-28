@@ -4,9 +4,9 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ConfigSchema } from "../shared/config.js";
-import { bindChannelTitles, channelNameOf, channelNameOfBase } from "../daemon/channel-posts.js";
-import { createChannelTitles } from "../daemon/channel-title.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { bindChannelTitles, channelNameOf, channelNameOfBase } from "../src/daemon/channel-posts.js";
+import { createChannelTitles } from "../src/daemon/channel-title.js";
 
 const FC = "feishu:chat:oc_abc";
 const cfgOf = (name: Record<string, string> = {}, chats: Record<string, string> = {}) =>

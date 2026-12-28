@@ -1,10 +1,10 @@
 // room 成员列表 (shared/group-members.ts): 读 room 账本的 join 行, 补名册的活体状态与类名。
 import assert from "node:assert/strict";
-import { isGroupChat, roomMembers } from "../shared/group-members.js";
-import type { RoomFact } from "../shared/room-view.js";
+import { isGroupChat, roomMembers } from "../src/shared/group-members.js";
+import type { RoomFact } from "../src/shared/room-view.js";
 import { H, W, uid } from "./room-fixture.js";
-import type { WorldFactClass, WorldFactWizard } from "../shared/world.js";
-import { uidOf } from "../shared/room.js";
+import type { WorldFactClass, WorldFactWizard } from "../src/shared/world.js";
+import { uidOf } from "../src/shared/room.js";
 
 const A = W(uid(1));
 const B = W(uid(2));

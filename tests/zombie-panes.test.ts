@@ -7,7 +7,7 @@ import { join } from "node:path";
 import {
   appendReclaimed, childCounts, createZombiePaneReaper, ownersOf, PANE_FORMAT, parsePaneRows, procStartedAtMs, skipReason, treeHasIn,
   type BindingRef, type ProcRow, type ReclaimedRecord, type ZPane,
-} from "../daemon/zombie-panes.js";
+} from "../src/daemon/zombie-panes.js";
 
 const HOUR = 3600_000;
 const NOW = Date.UTC(2026, 10, 30, 12, 0, 0);

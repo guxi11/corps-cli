@@ -7,12 +7,12 @@ import { createServer as createNetServer, connect } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConfigSchema } from "../shared/config.js";
-import { daemonSocketPath, clientSocketPath, socketFromEnv, sockPathProblem } from "../shared/daemon-addr.js";
-import { daemonRequest } from "../shared/daemon-client.js";
-import { bindControlSocket, probeSocket, unlinkIfOwned, ControlSocketError } from "../daemon/control-socket.js";
-import { startHttp } from "../daemon/http.js";
-import { portsFileOf, readPorts } from "../shared/ports.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { daemonSocketPath, clientSocketPath, socketFromEnv, sockPathProblem } from "../src/shared/daemon-addr.js";
+import { daemonRequest } from "../src/shared/daemon-client.js";
+import { bindControlSocket, probeSocket, unlinkIfOwned, ControlSocketError } from "../src/daemon/control-socket.js";
+import { startHttp } from "../src/daemon/http.js";
+import { portsFileOf, readPorts } from "../src/shared/ports.js";
 
 const root = mkdtempSync(join(tmpdir(), "wz-ctl-"));
 const modeOf = (p: string): number => lstatSync(p).mode & 0o777;

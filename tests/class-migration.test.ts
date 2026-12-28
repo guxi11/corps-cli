@@ -11,8 +11,8 @@ import {
   loadClassStore,
   migrateClasses,
   planClasses,
-} from "../daemon/classes.js";
-import { identityWorkspaceOf, instancesOf, loadWizardStore, pickName } from "../daemon/wizard.js";
+} from "../src/daemon/classes.js";
+import { identityWorkspaceOf, instancesOf, loadWizardStore, pickName } from "../src/daemon/wizard.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "class-mig-"));
 const scratch = (name: string): string => {

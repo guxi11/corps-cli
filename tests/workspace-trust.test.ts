@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { startupConfirmation, startupDialog, workspaceTrustConfig, workspaceTrustPrompt, codebuddyTrustPrompt } from "../shared/workspace-trust.js";
+import { startupConfirmation, startupDialog, workspaceTrustConfig, workspaceTrustPrompt, codebuddyTrustPrompt } from "../src/shared/workspace-trust.js";
 
 const cwd = "/private/tmp/authorized-workspace";
 // Isolated Claude trust picker; the verified post-confirmation screen reports v2.1.296 (default is No).

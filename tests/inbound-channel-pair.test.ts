@@ -6,11 +6,11 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { installInboundRouter, type InboundOpts } from "../daemon/inbound.js";
-import { learnChannelPost } from "../daemon/channel-posts.js";
-import { bindWizardStore, loadWizardStore } from "../daemon/wizard.js";
-import { baseOfKey } from "../shared/session-label.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { installInboundRouter, type InboundOpts } from "../src/daemon/inbound.js";
+import { learnChannelPost } from "../src/daemon/channel-posts.js";
+import { bindWizardStore, loadWizardStore } from "../src/daemon/wizard.js";
+import { baseOfKey } from "../src/shared/session-label.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "inbound-ch-pair-"));
 const cfg = ConfigSchema.parse({

@@ -1,7 +1,7 @@
 // 单元测试: shared/mem-guard.ts — 运行: npx tsx tests/mem-guard.test.ts
 import assert from "node:assert";
-import { ConfigSchema } from "../shared/config.js";
-import { memShortfall, parseMemAvailableMb } from "../shared/mem-guard.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { memShortfall, parseMemAvailableMb } from "../src/shared/mem-guard.js";
 
 const MEMINFO = "MemTotal:        3808256 kB\nMemFree:          205824 kB\nMemAvailable:    1474560 kB\nBuffers:           12345 kB\n";
 

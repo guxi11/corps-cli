@@ -4,11 +4,11 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { envFor, envNames, envOf, envPair, homeDir, migrateHome, realFs, treeStats, type MigrateFs } from "../shared/home.js";
-import { bindControlSocket } from "../daemon/control-socket.js";
-import { daemonRequest } from "../shared/daemon-client.js";
-import { socketFromEnv } from "../shared/daemon-addr.js";
-import { codexHookCommand, isCorpsCodexHook } from "../shared/codex-hooks.js";
+import { envFor, envNames, envOf, envPair, homeDir, migrateHome, realFs, treeStats, type MigrateFs } from "../src/shared/home.js";
+import { bindControlSocket } from "../src/daemon/control-socket.js";
+import { daemonRequest } from "../src/shared/daemon-client.js";
+import { socketFromEnv } from "../src/shared/daemon-addr.js";
+import { codexHookCommand, isCorpsCodexHook } from "../src/shared/codex-hooks.js";
 
 // 状态目录 wezard → corps: 迁移 / 派生 / 环境变量的两代回落。
 const SH = "corps.sh"; // cli/<SH>: 重命名文件时只改这一处
@@ -279,7 +279,7 @@ try {
   // ── ⑧ 代码里不许再写死 "~/.wezard…" 字符串字面量 (一律走 homeRef / homeDir) ──
   const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) =>
     e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith(".ts") ? [join(d, e.name)] : []);
-  const offenders = ["shared", "cli", "daemon", "mcp", "svr"].flatMap((d) => walk(join(process.cwd(), d))).filter((f) => !f.endsWith("shared/home.ts"))
+  const offenders = ["shared", "cli", "daemon", "mcp", "svr"].flatMap((d) => walk(join(process.cwd(), "src", d))).filter((f) => !f.endsWith("shared/home.ts"))
     .filter((f) => readFileSync(f, "utf8").split("\n").some((l) =>
       /^\s*(\/\/|\*|\/\*)/.test(l) ? false : /["']~\/\.wezard/.test(l.replace(/`[^`]*`/g, ""))));
   assert.deepEqual(offenders, [], "这些文件还写死了旧 home 字面量");

@@ -11,8 +11,8 @@ import { URL } from "node:url";
 process.env.CORPS_MCP_DISCOVERY_MS = "60";
 process.env.CORPS_DAEMON_SOCK = join(mkdtempSync(join(tmpdir(), "wz-nosock-")), "absent.sock");
 
-const { registerMcpHttp } = await import("../daemon/mcp-http.js");
-const { DAEMON_TOKEN_HEADER } = await import("../shared/daemon-token.js");
+const { registerMcpHttp } = await import("../src/daemon/mcp-http.js");
+const { DAEMON_TOKEN_HEADER } = await import("../src/shared/daemon-token.js");
 
 const TOKEN = "tkn";
 const sock = join(mkdtempSync(join(tmpdir(), "wz-disc-")), "d.sock");
@@ -25,7 +25,7 @@ const log: any = {
 const gaps: Array<{ sessionId?: string; tmuxPane?: string }> = [];
 const routes = new Map<string, (req: any, res: any, url: URL) => unknown>();
 const fakeHttp = { register: (k: string, h: any) => routes.set(k, h) } as any;
-const { json } = await import("../daemon/http.js");
+const { json } = await import("../src/daemon/http.js");
 registerMcpHttp(fakeHttp, { tokenOk: (req) => req.headers[DAEMON_TOKEN_HEADER] === TOKEN, log, onToolsListMissing: (ident) => gaps.push(ident) });
 
 const server: Server = createServer(async (req, res) => {

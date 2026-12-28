@@ -3,13 +3,13 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { URL } from "node:url";
-import { createChatRoutes, type SimpleHandler } from "../shared/chat-http.js";
-import type { DetailRecord, DetailStore, TurnDetailRecord } from "../shared/detail-store.js";
-import type { WorldFacts } from "../shared/world.js";
+import { createChatRoutes, type SimpleHandler } from "../src/shared/chat-http.js";
+import type { DetailRecord, DetailStore, TurnDetailRecord } from "../src/shared/detail-store.js";
+import type { WorldFacts } from "../src/shared/world.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appendStat, createStatsReader } from "../shared/stats-store.js";
+import { appendStat, createStatsReader } from "../src/shared/stats-store.js";
 import { H, W, room, say, uid } from "./room-fixture.js";
 
 const now = Date.now();

@@ -8,9 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
 import type { WSClient } from "@wecom/aibot-node-sdk";
-import { ConfigSchema } from "../shared/config.js";
-import { makeApproveHandler, releaseForSkipAll } from "../daemon/approval.js";
-import { listPending, resolvePending } from "../daemon/pending.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { makeApproveHandler, releaseForSkipAll } from "../src/daemon/approval.js";
+import { listPending, resolvePending } from "../src/daemon/pending.js";
 
 const log = pino({ level: "silent" });
 const cfg = ConfigSchema.parse({ bot: { botId: "t", secret: "t" }, defaultChat: "user:tester", approval: {

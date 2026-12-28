@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import pino from "pino";
-import { createHandoffs, type Pending } from "../daemon/handoff.js";
+import { createHandoffs, type Pending } from "../src/daemon/handoff.js";
 
 // 回归: corps-1 的 handoff 失败 ——
 //  (1) pane 注册表报的原生 sid 会抖, self 交接等了几分钟后 sid 变了, /clear 前的校验永久放弃;

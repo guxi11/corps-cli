@@ -10,11 +10,11 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { kindOf, transportOfRoomId } from "../shared/room-kind.js";
-import { capsProblems, type Card, type CardAction, type HumanLine, type InboundSink, type Transport } from "../shared/transport.js";
-import type { Weixin, WxInbound } from "../daemon/weixin.js";
-import { humanLineOf, isEmptyInbound } from "../daemon/transport/weixin/inbound.js";
-import { WEIXIN_CAPS, createWeixinTransport } from "../daemon/transport/weixin/transport.js";
+import { kindOf, transportOfRoomId } from "../src/shared/room-kind.js";
+import { capsProblems, type Card, type CardAction, type HumanLine, type InboundSink, type Transport } from "../src/shared/transport.js";
+import type { Weixin, WxInbound } from "../src/daemon/weixin.js";
+import { humanLineOf, isEmptyInbound } from "../src/daemon/transport/weixin/inbound.js";
+import { WEIXIN_CAPS, createWeixinTransport } from "../src/daemon/transport/weixin/transport.js";
 import { runTransportContract, type ContractRig } from "./support/transport-contract.js";
 
 const ok = (what: string): void => console.log(`  ✓ ${what}`);

@@ -1,15 +1,15 @@
-import { PaneInputError } from "../daemon/pane-input.js";
+import { PaneInputError } from "../src/daemon/pane-input.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
-import { createKeyedScheduler } from "../shared/keyed-scheduler.js";
-import { agentCliNamed } from "../daemon/session/cli/index.js";
+import { createKeyedScheduler } from "../src/shared/keyed-scheduler.js";
+import { agentCliNamed } from "../src/daemon/session/cli/index.js";
 
 // Execute the production maintenance closures with controlled pane probes. This
 // keeps tmux/WeCom out of the test while exercising the actual tick wiring.
 // 步 2: 哨兵 / 维护池搬进 daemon/session/native-prompts.ts (createNativePrompts), 切片的源码文件跟着换。
-const source = readFileSync(new URL("../daemon/session/native-prompts.ts", import.meta.url), "utf8");
+const source = readFileSync(new URL("../src/daemon/session/native-prompts.ts", import.meta.url), "utf8");
 const start = source.indexOf("  const maintenance = createKeyedScheduler(4);");
 const end = source.indexOf("  const pickerTimer =", start);
 assert(start >= 0 && end > start);
@@ -78,7 +78,7 @@ assert.equal(calls.get("%fast"), count);
 // Exercise the production multi-key picker helper: cancellation during a read
 // or settle must fence the next numeric/arrow/Enter side effect.
 // 步 1: pressModalIndex 搬进了 daemon/session/pane-io.ts, 切片的源码文件跟着换。
-const paneIoSource = readFileSync(new URL("../daemon/session/pane-io.ts", import.meta.url), "utf8");
+const paneIoSource = readFileSync(new URL("../src/daemon/session/pane-io.ts", import.meta.url), "utf8");
 const pressStart = paneIoSource.indexOf("const pressModalIndex = async (");
 const pressEnd = paneIoSource.indexOf("\n// 「聊聊这个」", pressStart);
 assert(pressStart >= 0 && pressEnd > pressStart);

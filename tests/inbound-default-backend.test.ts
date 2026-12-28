@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { bindCliBackends } from "../shared/cli-backends.js";
-import { installInboundRouter } from "../daemon/inbound.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { bindCliBackends } from "../src/shared/cli-backends.js";
+import { installInboundRouter } from "../src/daemon/inbound.js";
 
 const handlers = new Map<string, (...args: any[]) => Promise<void>>();
 const calls: any[][] = [];

@@ -1,10 +1,10 @@
 // 没填企微凭据 (只接飞书 / Slack) 时: 不建长连接、ready 立即成立、status 标 unconfigured, daemon 不会因企微 fatal 退出。
 import assert from "node:assert/strict";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { startWs, wecomConfigured } from "../daemon/ws.js";
-import { statusBody } from "../daemon/http.js";
-import { endpointViews } from "../shared/transport-view.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { startWs, wecomConfigured } from "../src/daemon/ws.js";
+import { statusBody } from "../src/daemon/http.js";
+import { endpointViews } from "../src/shared/transport-view.js";
 
 const cfg = ConfigSchema.parse({});
 assert.equal(wecomConfigured(cfg.bot), false);

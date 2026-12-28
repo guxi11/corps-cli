@@ -15,22 +15,22 @@
 //   ④ 两条入站连发、第二条在第一条 spawn 未完成时到达: 只起一个 pane, 两条都贴进它;
 //   ⑤ 领主新化身首次起会话成功后 freshSteward 清掉: /new 或首条裸文本之后, 绑定一时不在内存里,
 //      后续裸文本不再触发新 spawn。
-import { isOurTmuxSession } from "../shared/tmux-session.js";
+import { isOurTmuxSession } from "../src/shared/tmux-session.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ts from "typescript";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { bindWizardStore, loadWizardStore } from "../daemon/wizard.js";
-import { installInboundRouter } from "../daemon/inbound.js";
-import { createReaper } from "../daemon/session/reap.js";
-import { createSessionTable } from "../daemon/session/table.js";
-import { createBirth } from "../daemon/session/birth.js";
-import { BIRTH_WAIT_MS } from "../daemon/session/inject.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { bindWizardStore, loadWizardStore } from "../src/daemon/wizard.js";
+import { installInboundRouter } from "../src/daemon/inbound.js";
+import { createReaper } from "../src/daemon/session/reap.js";
+import { createSessionTable } from "../src/daemon/session/table.js";
+import { createBirth } from "../src/daemon/session/birth.js";
+import { BIRTH_WAIT_MS } from "../src/daemon/session/inject.js";
 
-const src = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
+const src = readFileSync(new URL("../src/daemon/mirror-bridge.ts", import.meta.url), "utf8");
 const slice = (from: string, to: string): string => {
   const a = src.indexOf(from);
   const b = a >= 0 ? src.indexOf(to, a) : -1;

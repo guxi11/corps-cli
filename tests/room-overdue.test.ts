@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openRoomStore } from "../daemon/rooms.js";
-import { createRoomHub } from "../daemon/room-hub.js";
-import { createOverdueScan } from "../daemon/room-overdue.js";
-import { applyOp, DAEMON, type MsgRow, type Who } from "../shared/room.js";
-import { buildClosedDone, buildDescendantActivity, buildOpenChildDuties, groupSysOf, overdueDue, overdueStateOf, zombieSysOf } from "../shared/room-overdue.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import { createRoomHub } from "../src/daemon/room-hub.js";
+import { createOverdueScan } from "../src/daemon/room-overdue.js";
+import { applyOp, DAEMON, type MsgRow, type Who } from "../src/shared/room.js";
+import { buildClosedDone, buildDescendantActivity, buildOpenChildDuties, groupSysOf, overdueDue, overdueStateOf, zombieSysOf } from "../src/shared/room-overdue.js";
 import { H, room as mkRoom, say, uid, W } from "./room-fixture.js";
 
 const MIN = 60_000;

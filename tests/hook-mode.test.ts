@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
-import { hookModePath, readHookMode, writeHookMode } from "../shared/hook-mode.js";
+import { hookModePath, readHookMode, writeHookMode } from "../src/shared/hook-mode.js";
 
 // 预期行为:
 //  - 开关文件 / 环境变量 = cli  → hook exit 0 且 stdout 为空 (不给 CLI 任何 decision)

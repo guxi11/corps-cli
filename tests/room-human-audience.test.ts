@@ -1,7 +1,7 @@
 // send_file 的落点判据: 绑定 room 本来就镜像进企微 (有人可见); dm / adhoc 只在 rolepage,
 // 只有当前成员里真有人 (kind === "human") 才算有人看得见。
 import assert from "node:assert/strict";
-import { applyOp, hasHumanAudience, leaveOps } from "../shared/room.js";
+import { applyOp, hasHumanAudience, leaveOps } from "../src/shared/room.js";
 import { H, room, uid, W } from "./room-fixture.js";
 
 const X = W(uid(1)), Y = W(uid(2));

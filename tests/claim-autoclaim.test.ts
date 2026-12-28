@@ -1,7 +1,7 @@
 // 自动认领 (daemon/claim.ts shouldAutoClaim): 全空老配置照旧认领; 命名账号永不认领; 任一实例 allowFrom 非空 = 已有人管, 不认领。
 import assert from "node:assert/strict";
-import { ConfigSchema } from "../shared/config.js";
-import { shouldAutoClaim } from "../daemon/claim.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { shouldAutoClaim } from "../src/daemon/claim.js";
 
 const mk = (over: Record<string, unknown> = {}) => ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, ...over });
 const feishu = { appId: "a", appSecret: "s" };

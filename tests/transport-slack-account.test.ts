@@ -2,11 +2,11 @@
 // 假 client, 不联网。
 import assert from "node:assert/strict";
 import pino from "pino";
-import type { Card, CardAction, HumanLine, InboundSink } from "../shared/transport.js";
-import { addrOfRoom, makeSlackAddr, ownsRoom, roomOfAddr, userIdOf, whoOf } from "../daemon/transport/slack/addr.js";
-import { clickOf } from "../daemon/transport/slack/blocks.js";
-import { humanLineOf } from "../daemon/transport/slack/inbound.js";
-import { createSlackTransport } from "../daemon/transport/slack/index.js";
+import type { Card, CardAction, HumanLine, InboundSink } from "../src/shared/transport.js";
+import { addrOfRoom, makeSlackAddr, ownsRoom, roomOfAddr, userIdOf, whoOf } from "../src/daemon/transport/slack/addr.js";
+import { clickOf } from "../src/daemon/transport/slack/blocks.js";
+import { humanLineOf } from "../src/daemon/transport/slack/inbound.js";
+import { createSlackTransport } from "../src/daemon/transport/slack/index.js";
 import { ALICE, BOT, createFakeSlack } from "./support/fake-slack-api.js";
 
 const ok = (what: string): void => console.log(`  ✓ [slack-account] ${what}`);

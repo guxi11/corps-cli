@@ -1,6 +1,6 @@
 // 一条账的题 (第一句而非第一行) 与交代摘要 (第一句 + commit + ARTIFACT)。
 import assert from "node:assert/strict";
-import { closeBrief, dutyTitle, firstSentence } from "../shared/duty-title.js";
+import { closeBrief, dutyTitle, firstSentence } from "../src/shared/duty-title.js";
 
 // ── firstSentence ──
 assert.equal(firstSentence("修好导出按钮。再补一个测试。"), "修好导出按钮 再补一个测试", "不够长就并上下一句");

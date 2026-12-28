@@ -4,10 +4,10 @@
 //   npx tsx scripts/after-fake-audit.ts [--since 2026-11-20T11:05+08:00] [--json]
 // 不写任何文件 (只读账本 / 名册)。
 import { existsSync, readFileSync } from "node:fs";
-import { loadConfig } from "../shared/config.js";
-import { expandHome } from "../shared/paths.js";
-import { openRoomStore } from "../daemon/rooms.js";
-import { afterIsFake, afterWakeDue, dutyKey, roomsDirOf, sameWho, uidOf, whoKey, type RoomState, type Who } from "../shared/room.js";
+import { loadConfig } from "../src/shared/config.js";
+import { expandHome } from "../src/shared/paths.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import { afterIsFake, afterWakeDue, dutyKey, roomsDirOf, sameWho, uidOf, whoKey, type RoomState, type Who } from "../src/shared/room.js";
 
 const arg = (k: string): string | undefined => { const i = process.argv.indexOf(k); return i < 0 ? undefined : process.argv[i + 1]; };
 const since = arg("--since") ? Date.parse(arg("--since")!) : 0;

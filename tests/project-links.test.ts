@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { encodeProjectDir, sameProjectDir } from "../shared/cli-backends.js";
-import { linkLegacyProjects, planProjectLinks, realLinkFs, type LinkFs, type ProjectRoot } from "../shared/project-links.js";
+import { encodeProjectDir, sameProjectDir } from "../src/shared/cli-backends.js";
+import { linkLegacyProjects, planProjectLinks, realLinkFs, type LinkFs, type ProjectRoot } from "../src/shared/project-links.js";
 
 const ok = (what: string): void => console.log(`  ✓ ${what}`);
 const claude = (root: string): ProjectRoot => ({ root, encode: (p) => p.replace(/[/.]/g, "-") });

@@ -1,6 +1,6 @@
 // 单元测试: shared/claude-config-path.ts — 运行: npx tsx tests/claude-config-path.test.ts
 import assert from "node:assert";
-import { claudeConfigWrite, isClaudeConfigPath } from "../shared/claude-config-path.js";
+import { claudeConfigWrite, isClaudeConfigPath } from "../src/shared/claude-config-path.js";
 
 let passed = 0;
 let failed = 0;

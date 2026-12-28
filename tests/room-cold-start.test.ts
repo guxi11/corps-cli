@@ -8,10 +8,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openRoomStore, type RoomStore } from "../daemon/rooms.js";
-import { createRoomHub, type PasteResult } from "../daemon/room-hub.js";
-import { coldStartVerdict } from "../daemon/steward.js";
-import { DAEMON, type Who } from "../shared/room.js";
+import { openRoomStore, type RoomStore } from "../src/daemon/rooms.js";
+import { createRoomHub, type PasteResult } from "../src/daemon/room-hub.js";
+import { coldStartVerdict } from "../src/daemon/steward.js";
+import { DAEMON, type Who } from "../src/shared/room.js";
 import { uid } from "./room-fixture.js";
 
 // ── 判据 ──────────────────────────────────────────────────────────────

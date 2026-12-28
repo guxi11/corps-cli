@@ -8,10 +8,10 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { URL } from "node:url";
-import { createChatRoutes, type SimpleHandler } from "../shared/chat-http.js";
-import type { DetailStore, DetailRecord, TurnDetailRecord } from "../shared/detail-store.js";
-import type { WorldFacts } from "../shared/world.js";
-import { buildRoomFacts } from "../shared/room-view.js";
+import { createChatRoutes, type SimpleHandler } from "../src/shared/chat-http.js";
+import type { DetailStore, DetailRecord, TurnDetailRecord } from "../src/shared/detail-store.js";
+import type { WorldFacts } from "../src/shared/world.js";
+import { buildRoomFacts } from "../src/shared/room-view.js";
 import { H, W, room, say, uid } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), H1 = H("U1");

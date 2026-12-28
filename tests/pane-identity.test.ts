@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bindWizardStore, loadWizardStore, manifestationOf, rosterCensus, rosterL0, type WizardStore } from "../daemon/wizard.js";
-import { windowLabel } from "../shared/session-label.js";
+import { bindWizardStore, loadWizardStore, manifestationOf, rosterCensus, rosterL0, type WizardStore } from "../src/daemon/wizard.js";
+import { windowLabel } from "../src/shared/session-label.js";
 
 // ── 身份夹具: 同一身份 (identity = chat:AAA#fix) 在 A、B 两群各一条化身 ──────
 const ROOT = mkdtempSync(join(tmpdir(), "pane-identity-"));

@@ -1,9 +1,9 @@
 // wireMsg 的 wakeTo: 人在群里直接说的话 (无 to / 无 re) 的收件人 = 账本行上 wake 记的那一行当时唤醒了谁。
 // 只给人话; 有 to / 有 reTo 的不带; wizard 自己的行不带; wake 为空不带 (前端退回只画 `A —room→`)。
 import assert from "node:assert/strict";
-import { wireMsg } from "../shared/role-render.js";
-import type { MsgRow, Who } from "../shared/room.js";
-import type { RoomMsg } from "../shared/room-view.js";
+import { wireMsg } from "../src/shared/role-render.js";
+import type { MsgRow, Who } from "../src/shared/room.js";
+import type { RoomMsg } from "../src/shared/room-view.js";
 import { H, W, room, say, uid } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), U = H("U1");

@@ -5,11 +5,11 @@
 // 运行: npx tsx tests/new-session-note.test.ts
 import assert from "node:assert/strict";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { installInboundRouter } from "../daemon/inbound.js";
-import { createNoticeBox, seenOf } from "../daemon/notices.js";
-import { NEW_SESSION_ROOMS_MAX, newSessionNote } from "../shared/room-view.js";
-import { applyOp, whoKey } from "../shared/room.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { installInboundRouter } from "../src/daemon/inbound.js";
+import { createNoticeBox, seenOf } from "../src/daemon/notices.js";
+import { NEW_SESSION_ROOMS_MAX, newSessionNote } from "../src/shared/room-view.js";
+import { applyOp, whoKey } from "../src/shared/room.js";
 import { room, say, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2));

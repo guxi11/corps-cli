@@ -8,11 +8,11 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConfigSchema } from "../shared/config.js";
-import { applyOp, DAEMON, emptyRoom, openDuties, roomHost, type RoomState } from "../shared/room.js";
-import { loadClassStore } from "../daemon/classes.js";
-import { loadWizardStore, type WizardStore } from "../daemon/wizard.js";
-import { rebindChannel } from "../daemon/channel-rebind.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { applyOp, DAEMON, emptyRoom, openDuties, roomHost, type RoomState } from "../src/shared/room.js";
+import { loadClassStore } from "../src/daemon/classes.js";
+import { loadWizardStore, type WizardStore } from "../src/daemon/wizard.js";
+import { rebindChannel } from "../src/daemon/channel-rebind.js";
 
 const TOPIC = "CiReBindTestAAAA";
 const BASE = "chat:" + TOPIC;

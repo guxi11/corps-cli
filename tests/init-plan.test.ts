@@ -1,10 +1,10 @@
 // corps init 选端点的纯核心: 「选择 + 现有 config/secrets → 补丁」, 不联网不碰盘。
 import assert from "node:assert/strict";
 import { parse as parseJsonc } from "jsonc-parser";
-import { previewPatch } from "../shared/config-writer.js";
-import { accountNameError, appIdError, configuredLabels, endpointFromFlags, listPrefixError, parseList, planEndpoints, type EndpointInput, type ExistingFiles } from "../shared/init-plan.js";
-import { endpointLines, endpointViews } from "../shared/transport-view.js";
-import { ConfigSchema } from "../shared/config.js";
+import { previewPatch } from "../src/shared/config-writer.js";
+import { accountNameError, appIdError, configuredLabels, endpointFromFlags, listPrefixError, parseList, planEndpoints, type EndpointInput, type ExistingFiles } from "../src/shared/init-plan.js";
+import { endpointLines, endpointViews } from "../src/shared/transport-view.js";
+import { ConfigSchema } from "../src/shared/config.js";
 
 const APP = "cli_0123456789abcdef";
 const APP2 = "cli_fedcba9876543210";

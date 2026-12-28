@@ -7,9 +7,9 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import pino from "pino";
 import type { WSClient } from "@wecom/aibot-node-sdk";
-import { ConfigSchema } from "../shared/config.js";
-import { codexHookOutput, codexApprovalRequest, codexSelfCallBypass } from "../shared/codex-approval.js";
-import { makeApproveHandler, installApprovalEventListener } from "../daemon/approval.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { codexHookOutput, codexApprovalRequest, codexSelfCallBypass } from "../src/shared/codex-approval.js";
+import { makeApproveHandler, installApprovalEventListener } from "../src/daemon/approval.js";
 
 for (const event of ["PreToolUse", "PermissionRequest"] as const) {
   const allowed = codexHookOutput(event, { decision: "allow", reason: "allow" }) as any;
@@ -84,7 +84,7 @@ writeFileSync(config, JSON.stringify({ bot: { botId: "test", secret: "test" }, d
 const input = { session_id: "codex-session", hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: "printf hello", description: "test sandbox permission" } };
 // 跑源码 (tsx) 而不是 dist: 不依赖有没有 build 过。
 const runHook = (payload: unknown, socketPath = sock, extraEnv: Record<string, string> = {}): Promise<any> => new Promise((resolve, reject) => {
-  const child = spawn(process.execPath, ["--import", "tsx", "cli/codex-hook.ts"], { env: { ...process.env, CORPS_MANAGED: "1", CORPS_CONFIG: config, CORPS_DAEMON_SOCK: socketPath, ...extraEnv }, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(process.execPath, ["--import", "tsx", "src/cli/codex-hook.ts"], { env: { ...process.env, CORPS_MANAGED: "1", CORPS_CONFIG: config, CORPS_DAEMON_SOCK: socketPath, ...extraEnv }, stdio: ["pipe", "pipe", "pipe"] });
   let out = "", err = "";
   child.stdout.on("data", (b) => { out += b; }); child.stderr.on("data", (b) => { err += b; });
   child.on("error", reject); child.on("exit", (code) => { try { assert.equal(code, 0, err); resolve(JSON.parse(out)); } catch (e) { reject(e); } });

@@ -4,19 +4,19 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConfigSchema } from "../shared/config.js";
+import { ConfigSchema } from "../src/shared/config.js";
 import {
   applyOp, DAEMON, emptyRoom, openDuties, roomHost, wakeTargets, whoKey,
   type MsgRow, type RoomOp, type RoomState, type Who,
-} from "../shared/room.js";
-import { isDmBase } from "../shared/session-label.js";
-import { loadClassStore } from "../daemon/classes.js";
-import { loadWizardStore, renderCharter, renderRoster, type CharterArgs, type RosterRow } from "../daemon/wizard.js";
-import { applyHot, pinChatKeys, planSet } from "../daemon/config-api.js";
-import { reseatChannelHosts, reseatDmHost } from "../daemon/channel-rebind.js";
-import { dmReceptionIdentity, stewardBindingError, stewardRoute } from "../daemon/steward.js";
-import { guideCandidatesOf, renderClassCatalog } from "../daemon/onboarding.js";
-import { bareDefersToHost, liveHostOf } from "../daemon/bare-route.js";
+} from "../src/shared/room.js";
+import { isDmBase } from "../src/shared/session-label.js";
+import { loadClassStore } from "../src/daemon/classes.js";
+import { loadWizardStore, renderCharter, renderRoster, type CharterArgs, type RosterRow } from "../src/daemon/wizard.js";
+import { applyHot, pinChatKeys, planSet } from "../src/daemon/config-api.js";
+import { reseatChannelHosts, reseatDmHost } from "../src/daemon/channel-rebind.js";
+import { dmReceptionIdentity, stewardBindingError, stewardRoute } from "../src/daemon/steward.js";
+import { guideCandidatesOf, renderClassCatalog } from "../src/daemon/onboarding.js";
+import { bareDefersToHost, liveHostOf } from "../src/daemon/bare-route.js";
 
 const DM = "feishu:user:ou_5062c052522f336e7b30bf1149610689";
 const dir = mkdtempSync(join(tmpdir(), "dm-steward-"));

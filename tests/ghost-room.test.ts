@@ -2,9 +2,9 @@
 // 收掉 —— 配对条目标 ghost、未决 duty 静默 canceled、guide 离群、引导会话/身份收掉、在途引导清掉;
 // 非幽灵 (没 guide / 已绑 / 非群 kind) 不动。
 import assert from "node:assert/strict";
-import { DAEMON, applyOp, judge, openDuties, whoKey, type Draft, type JudgeCtx, type RoomOp, type RoomState, type Verdict } from "../shared/room.js";
-import { roomKindOf } from "../shared/room-view.js";
-import { GHOST_HEAL_TEXT, healGhostRoom } from "../daemon/ghost-room.js";
+import { DAEMON, applyOp, judge, openDuties, whoKey, type Draft, type JudgeCtx, type RoomOp, type RoomState, type Verdict } from "../src/shared/room.js";
+import { roomKindOf } from "../src/shared/room-view.js";
+import { GHOST_HEAL_TEXT, healGhostRoom } from "../src/daemon/ghost-room.js";
 import { H, W, room, say, uid } from "./room-fixture.js";
 
 const G = W(uid(7));

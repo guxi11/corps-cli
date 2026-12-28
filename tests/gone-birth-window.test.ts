@@ -4,7 +4,7 @@
 // 还进群了; guide 随后正常起来并提问 —— 纯误报。
 // 运行: npx tsx tests/gone-birth-window.test.ts
 import assert from "node:assert/strict";
-import { unattachedVerdict } from "../daemon/mirror-bridge.js";
+import { unattachedVerdict } from "../src/daemon/mirror-bridge.js";
 
 // 真没绑定、也不在出生: gone (stop_wizard end / /kill 之后要有人重生或改派)。
 assert.deepEqual(unattachedVerdict(false, false), {

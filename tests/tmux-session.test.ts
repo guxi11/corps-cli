@@ -1,9 +1,9 @@
 // tmux 主 session 名: 缺省连旧代名一起认 (升级用户的老 pane), 显式写了精确匹配; 写永远用现行值。
 import assert from "node:assert/strict";
-import { BRAND, BRANDS } from "../shared/brand-ids.js";
-import { ConfigSchema } from "../shared/config.js";
-import { isOurTmuxSession, tmuxSessionOf, tmuxSessionsOurs } from "../shared/tmux-session.js";
-import { skipReason, type ZPane } from "../daemon/zombie-panes.js";
+import { BRAND, BRANDS } from "../src/shared/brand-ids.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { isOurTmuxSession, tmuxSessionOf, tmuxSessionsOurs } from "../src/shared/tmux-session.js";
+import { skipReason, type ZPane } from "../src/daemon/zombie-panes.js";
 
 const ok = (what: string): void => console.log(`  ✓ ${what}`);
 const unset = { wrc: {} };

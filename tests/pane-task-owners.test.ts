@@ -3,11 +3,11 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ts from "typescript";
-import { loadWizardStore } from "../daemon/wizard.js";
+import { loadWizardStore } from "../src/daemon/wizard.js";
 
 // Use the actual sweep's owner selection with the real persisted wizard store.
 // Task files keep target keys, which must continue to work after a rename.
-const source = readFileSync("daemon/index.ts", "utf8");
+const source = readFileSync("src/daemon/index.ts", "utf8");
 const start = source.indexOf("    const taskOwners = new Set(");
 const end = source.indexOf("    const pendingSids", start);
 assert.ok(start > 0 && end > start);

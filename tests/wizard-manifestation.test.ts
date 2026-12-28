@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bindWizardStore, identityOf, loadWizardStore, manifestationOf, type WizardStore } from "../daemon/wizard.js";
-import { resolveName } from "../daemon/inbound.js";
+import { bindWizardStore, identityOf, loadWizardStore, manifestationOf, type WizardStore } from "../src/daemon/wizard.js";
+import { resolveName } from "../src/daemon/inbound.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "wiz-manifest-"));
 const file = join(ROOT, "wizards.json");

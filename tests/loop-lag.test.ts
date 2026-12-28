@@ -1,7 +1,7 @@
 // 事件循环延迟监控: 同步堵一下 → warn 一条 (带 inflight 路由与数字), 并进 /status.eventLoopLagMs。
 import assert from "node:assert/strict";
-import { startLoopLagMonitor, lagExceeds } from "../daemon/loop-lag.js";
-import { statusBody, inflightRoutes } from "../daemon/http.js";
+import { startLoopLagMonitor, lagExceeds } from "../src/daemon/loop-lag.js";
+import { statusBody, inflightRoutes } from "../src/daemon/http.js";
 
 assert.equal(lagExceeds({ p99: 600, max: 10 }, 500, 1000), true, "p99 超线");
 assert.equal(lagExceeds({ p99: 10, max: 1500 }, 500, 1000), true, "单发长停顿 (进不了 p99) 也要报");

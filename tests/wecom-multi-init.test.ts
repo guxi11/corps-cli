@@ -1,9 +1,9 @@
 // `corps init` 接命名企微 bot: 纯核心 (shared/init-plan.ts) —— 补丁落点 / 前缀校验 / botId 去重 / 幂等 / 暗号目标 / 非交互 flags。
 // 运行: npx tsx tests/wecom-multi-init.test.ts
 import assert from "node:assert/strict";
-import { ConfigSchema } from "../shared/config.js";
-import { configuredLabels, endpointFromFlags, planEndpoints, type EndpointInput, type ExistingFiles, type Plan } from "../shared/init-plan.js";
-import { previewPatch } from "../shared/config-writer.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { configuredLabels, endpointFromFlags, planEndpoints, type EndpointInput, type ExistingFiles, type Plan } from "../src/shared/init-plan.js";
+import { previewPatch } from "../src/shared/config-writer.js";
 import { parse as parseJsonc } from "jsonc-parser";
 
 const EMPTY: ExistingFiles = { config: {}, secrets: {} };

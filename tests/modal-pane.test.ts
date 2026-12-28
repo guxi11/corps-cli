@@ -1,6 +1,6 @@
 // 单元测试: shared/modal-pane.ts — 运行: npx tsx tests/modal-pane.test.ts
 import assert from "node:assert";
-import { isModalPane, parseModalOptions, pickModalAnswer } from "../shared/modal-pane.js";
+import { isModalPane, parseModalOptions, pickModalAnswer } from "../src/shared/modal-pane.js";
 
 let passed = 0;
 let failed = 0;

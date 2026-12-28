@@ -1,9 +1,9 @@
 // 聪明度只认档位: smartsOf 的定级口径 + tierOfModel 的反查 + buildWorld 把 tier / lead / 模型附注带到节点上。
 import assert from "node:assert/strict";
-import { ConfigSchema } from "../shared/config.js";
-import { tierOfModel } from "../shared/model-tiers.js";
-import { levelOfTier, smartsOf } from "../shared/smarts.js";
-import { buildWorld, EMPTY_FACTS, type WorldFacts } from "../shared/world.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { tierOfModel } from "../src/shared/model-tiers.js";
+import { levelOfTier, smartsOf } from "../src/shared/smarts.js";
+import { buildWorld, EMPTY_FACTS, type WorldFacts } from "../src/shared/world.js";
 
 // 本机 codebuddy 的档位表: light / standard 同模型不同 effort; ultra = opus·high —— 老口径按
 // 「opus + high」推成 4 级, 正是人看到的那个错。现在 ultra 只由档位表决定。

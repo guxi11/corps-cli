@@ -1,9 +1,9 @@
-// Static web assets (web/*.css, web/*.js) — the front end lives in real files
+// Static web assets (src/web/*.css, src/web/*.js) — the front end lives in real files
 // instead of template literals inside TS, so it gets syntax highlighting, no
 // backslash escaping, and edits that don't need a `tsc` pass.
 //
-// 解析路径要同时命中三种布局: 源码跑 (tsx: shared/ → ../web)、编译后跑
-// (dist/shared/ → ../../web)、npm 包安装 (同后者, 见 package.json files[])。
+// 解析路径要同时命中三种布局: 源码跑 (tsx: src/shared/ → ../web)、编译后跑
+// (dist/shared/ → ../../src/web: tsc 不拷静态资源)、npm 包安装 (同后者, 见 package.json files[])。
 // 内容按 mtime 缓存: 命中时零 IO, 改文件即时生效 (daemon 不必重启)。
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-const WEB_DIR = [join(HERE, "..", "web"), join(HERE, "..", "..", "web")]
+const WEB_DIR = [join(HERE, "..", "web"), join(HERE, "..", "..", "src", "web")]
   .find((p) => existsSync(join(p, "chat.js")));
 
 export interface Asset { body: string; type: string; etag: string }

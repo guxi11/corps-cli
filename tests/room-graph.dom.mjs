@@ -30,7 +30,7 @@ if (!chromium) {
 const SHELL = readFileSync(join(root, "tests", "fixture-room-graph.html"), "utf8");
 // 与线上同一份脚本: chat-render 的 chatScript() = 注入的 WZ (发言头原子 + 档位 emoji) + web/chat.js —— chat.js 取默认头像 / 图例 emoji 要靠 WZ.tierEmoji,
 // 单读 web/chat.js 会缺它。chatScript 是 TS, 借 tsx 跑一次拿正文 (tsx 与 playwright 同是 devDependency)。
-const APP = execFileSync(process.execPath, ["--import", "tsx", "-e", 'import { chatScript } from "./shared/chat-render.ts"; process.stdout.write(chatScript().body);'], { cwd: root, encoding: "utf8", maxBuffer: 16 << 20 });
+const APP = execFileSync(process.execPath, ["--import", "tsx", "-e", 'import { chatScript } from "./src/shared/chat-render.ts"; process.stdout.write(chatScript().body);'], { cwd: root, encoding: "utf8", maxBuffer: 16 << 20 });
 
 // ── fixture 负载 (与 tests/room-view-api.test.ts 同形) ─────────────────
 const A = "w" + "1".padStart(12, "0"), B = "w" + "2".padStart(12, "0");

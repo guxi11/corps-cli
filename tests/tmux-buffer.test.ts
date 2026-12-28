@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { createTmuxBufferPaster } from "../daemon/tmux-buffer.js";
-import { parseTmuxVersion, type runTmux } from "../daemon/spawn-tmux.js";
+import { createTmuxBufferPaster } from "../src/daemon/tmux-buffer.js";
+import { parseTmuxVersion, type runTmux } from "../src/daemon/spawn-tmux.js";
 
 type Result = Awaited<ReturnType<typeof runTmux>>;
 const ok = (stdout = ""): Result => ({ ok: true, stdout, stderr: "", code: 0 });

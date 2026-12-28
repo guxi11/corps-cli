@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRotatingSink, makeLogger, rotateFiles } from "../shared/log.js";
+import { createRotatingSink, makeLogger, rotateFiles } from "../src/shared/log.js";
 
 const base = mkdtempSync(join(tmpdir(), "log-rotate-"));
 const lines = (f: string): string[] => (existsSync(f) ? readFileSync(f, "utf8").split("\n").filter(Boolean) : []);

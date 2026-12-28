@@ -6,10 +6,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConfigSchema } from "../shared/config.js";
-import { chatPolicyOf } from "../daemon/chat-name.js";
-import { loadWizardStore } from "../daemon/wizard.js";
-import { appointedSteward, isStewardTarget, markGlobalSteward, stewardIdentityOf, stewardRoute } from "../daemon/steward.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { chatPolicyOf } from "../src/daemon/chat-name.js";
+import { loadWizardStore } from "../src/daemon/wizard.js";
+import { appointedSteward, isStewardTarget, markGlobalSteward, stewardIdentityOf, stewardRoute } from "../src/daemon/steward.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "steward-"));
 const cfgOf = (steward?: Record<string, string>) => ConfigSchema.parse({

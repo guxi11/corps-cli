@@ -1,8 +1,8 @@
 // 单元测试: respawn 熔断 + 旧 shell pane 回收 — 运行: npx tsx tests/spawn-breaker.test.ts
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ConfigSchema } from "../shared/config.js";
-import { createSpawnBreaker, judge } from "../daemon/spawn-breaker.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { createSpawnBreaker, judge } from "../src/daemon/spawn-breaker.js";
 import { installFakeTmux } from "./support/fake-tmux.js";
 
 const L = { maxAttempts: 3, windowMs: 600_000 };
@@ -40,7 +40,7 @@ assert.deepEqual(g, { maxRespawns: 4, windowMin: 10, hardMaxPanes: 120 });
 // retireShellPane: 真函数 + 真 runTmux, PATH 最前放假 tmux (tests/support/fake-tmux.ts) 回放 display-message 的答案;
 // 只收带 @corps_managed (或旧 @corps_managed) 且前台是 shell 的。
 const tmux = installFakeTmux();
-const { retireShellPane } = await import("../daemon/session/pane-io.js");
+const { retireShellPane } = await import("../src/daemon/session/pane-io.js");
 const run = async (display: { ok: boolean; stdout: string }): Promise<string[][]> => {
   tmux.answer({ stdout: display.stdout, code: display.ok ? 0 : 1 });
   const before = tmux.calls().length;
@@ -54,7 +54,7 @@ assert.equal((await run({ ok: false, stdout: "" })).length, 0, "tmux can't say �
 
 // 接线: 两个入口 (injectText / dispatch) 共用 ensurePane 这一道门 —— 熔断合计封顶、成功后收旧壳见 inject-gate.test / ensure-pane.test;
 // 这里只钉门外的两条: 失败的 spawn 不补暖 shell; pane 总数闸在建 pane 之前。
-const spawnSrc = readFileSync(new URL("../daemon/spawn-tmux.ts", import.meta.url), "utf8");
+const spawnSrc = readFileSync(new URL("../src/daemon/spawn-tmux.ts", import.meta.url), "utf8");
 assert.ok(spawnSrc.includes("if (result.ok && warmEnabled()"), "no prewarm after a failed spawn");
 assert.ok(spawnSrc.indexOf("hardMaxPanes") < spawnSrc.indexOf("let created = await create();"), "pane cap checked before create");
 

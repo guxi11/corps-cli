@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { ConfigSchema } from "../shared/config.js";
-import { makeAddr } from "../daemon/transport/feishu/addr.js";
-import { makeSlackAddr } from "../daemon/transport/slack/addr.js";
-import { accountOfId, instanceKey, isNamespaced, nsPrefix, parseInstanceKey, parseNs, stripAccount, validAccountName, withAccount } from "../shared/account-ns.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { makeAddr } from "../src/daemon/transport/feishu/addr.js";
+import { makeSlackAddr } from "../src/daemon/transport/slack/addr.js";
+import { accountOfId, instanceKey, isNamespaced, nsPrefix, parseInstanceKey, parseNs, stripAccount, validAccountName, withAccount } from "../src/shared/account-ns.js";
 
 assert.deepEqual(parseNs("feishu:chat:oc_x"), { kind: "feishu", account: "default", rest: "chat:oc_x" }, "老前缀 = 默认账号");
 assert.deepEqual(parseNs("slack@ops-2:thread:C1/1700000000.000100"), { kind: "slack", account: "ops-2", rest: "thread:C1/1700000000.000100" });

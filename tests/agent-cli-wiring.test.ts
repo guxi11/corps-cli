@@ -20,16 +20,16 @@ const root = mkdtempSync(join(tmpdir(), "agent-cli-wiring-"));
 process.env.HOME = root; // codebuddy 的转录根 (~/.codebuddy/projects) 落进临时目录, backendForPath 才认得出
 process.env.CODEX_HOME = join(root, "codex-home"); // 必须先于 cli-backends 载入: codex 的转录根在模块初始化时读它
 const tmux = installFakeTmux();
-const { ConfigSchema } = await import("../shared/config.js");
-const { bindCliBackends } = await import("../shared/cli-backends.js");
-const { loadMirrorStore } = await import("../daemon/mirror-store.js");
-const { startMirror, startMirrorTail } = await import("../daemon/mirror-bridge.js");
-const approvalFlows = await import("../daemon/approval.js");
-const { NO_IDENTITY } = await import("../daemon/session/types.js");
+const { ConfigSchema } = await import("../src/shared/config.js");
+const { bindCliBackends } = await import("../src/shared/cli-backends.js");
+const { loadMirrorStore } = await import("../src/daemon/mirror-store.js");
+const { startMirror, startMirrorTail } = await import("../src/daemon/mirror-bridge.js");
+const approvalFlows = await import("../src/daemon/approval.js");
+const { NO_IDENTITY } = await import("../src/daemon/session/types.js");
 const { FakeWecomClient } = await import("./support/fake-wecom-client.js");
-const { normalizeCodex } = await import("../shared/codex.js");
-const { inject } = await import("../daemon/session/inject.js");
-const { agentCliNamed } = await import("../daemon/session/cli/index.js");
+const { normalizeCodex } = await import("../src/shared/codex.js");
+const { inject } = await import("../src/daemon/session/inject.js");
+const { agentCliNamed } = await import("../src/daemon/session/cli/index.js");
 
 const log = pino({ level: "silent" });
 const mkCfg = (over: Record<string, unknown> = {}) => ConfigSchema.parse({
@@ -222,15 +222,15 @@ try {
 
   // ── ⑤ 维护哨兵: hook 审查的后端在审批关着时照扫 ──────────────────────────
   {
-    const source = readFileSync(new URL("../daemon/session/native-prompts.ts", import.meta.url), "utf8");
+    const source = readFileSync(new URL("../src/daemon/session/native-prompts.ts", import.meta.url), "utf8");
     const start = source.indexOf("  const maintenance = createKeyedScheduler(4);");
     const end = source.indexOf("  const pickerTimer =", start);
     assert(start >= 0 && end > start);
     const code = ts.transpileModule(source.slice(start, end) + "\nglobalThis.harness={pickerTick,stop:()=>maintenance.stop()};", {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
     }).outputText;
-    const { createKeyedScheduler } = await import("../shared/keyed-scheduler.js");
-    const { PaneInputError } = await import("../daemon/pane-input.js");
+    const { createKeyedScheduler } = await import("../src/shared/keyed-scheduler.js");
+    const { PaneInputError } = await import("../src/daemon/pane-input.js");
     const scan = async (cli: string, approvalEnabled: boolean): Promise<string[]> => {
       const scanned: string[] = [];
       const panes = new Map([["t", { target: "t", tmuxPane: "%t", sessionId: "t", jsonlPath: "t.jsonl", injectGen: 0 }]]);

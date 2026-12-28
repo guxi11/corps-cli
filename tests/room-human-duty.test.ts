@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openRoomStore } from "../daemon/rooms.js";
-import { createRoomHub } from "../daemon/room-hub.js";
-import { createOverdueScan } from "../daemon/room-overdue.js";
-import { dutiesHeldBy, DAEMON, foldRoom, openDuties, quotedRowIds, applyOp, type RoomOp, type Who } from "../shared/room.js";
-import { groupSysOf, overdueDue } from "../shared/room-overdue.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import { createRoomHub } from "../src/daemon/room-hub.js";
+import { createOverdueScan } from "../src/daemon/room-overdue.js";
+import { dutiesHeldBy, DAEMON, foldRoom, openDuties, quotedRowIds, applyOp, type RoomOp, type Who } from "../src/shared/room.js";
+import { groupSysOf, overdueDue } from "../src/shared/room-overdue.js";
 import { H, rejects, room, say, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), C = W(uid(3)), T1 = H("T1"), T2 = H("T2");

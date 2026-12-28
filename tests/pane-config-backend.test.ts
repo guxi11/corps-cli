@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { ConfigSchema } from "../shared/config.js";
-import { bindCliBackends, resolveCliBackend } from "../shared/cli-backends.js";
-import { backendFor } from "../daemon/spawn-tmux.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { bindCliBackends, resolveCliBackend } from "../src/shared/cli-backends.js";
+import { backendFor } from "../src/daemon/spawn-tmux.js";
 
 // A stale process registry must not override the current configuration.
 bindCliBackends({ defaultCli: "claude" });

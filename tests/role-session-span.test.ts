@@ -3,8 +3,8 @@
 // 事故 (2026-11-13): 一条 sessionId 为空的轮夹在中间, 同一 sid 被劈成两段两行; spanOf 取第一段,
 // 在下拉里选它只剩那一小段窗口 (现场 19 秒), 后面的历史像丢了。
 import assert from "node:assert";
-import { inSpan, sessionsOf } from "../shared/role-view.js";
-import type { TurnDetailRecord } from "../shared/detail-store.js";
+import { inSpan, sessionsOf } from "../src/shared/role-view.js";
+import type { TurnDetailRecord } from "../src/shared/detail-store.js";
 
 let passed = 0;
 let failed = 0;

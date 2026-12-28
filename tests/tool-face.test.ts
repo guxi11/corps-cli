@@ -1,10 +1,10 @@
 // 受限会话的工具面电池 —— 对 tool-face.ts 里注册的**每一个** face 自动跑同一组断言。
 // 新注册一个 face 就自动获得全套 (不用再写一遍「REPL 里能调什么」)。
 import assert from "node:assert/strict";
-import { GUIDE_DESC } from "../daemon/onboarding.js";
-import { FACE_META_TOOLS, TOOL_FACES, faceOf, faceRefusal } from "../daemon/tool-face.js";
-import { makeStewardGuard } from "../daemon/steward-guard.js";
-import type { WizardRecord } from "../daemon/wizard.js";
+import { GUIDE_DESC } from "../src/daemon/onboarding.js";
+import { FACE_META_TOOLS, TOOL_FACES, faceOf, faceRefusal } from "../src/daemon/tool-face.js";
+import { makeStewardGuard } from "../src/daemon/steward-guard.js";
+import type { WizardRecord } from "../src/daemon/wizard.js";
 
 /** 每个 face 一个能匹配它的记录 (新增 face 时在这里补一条)。 */
 const REC_FOR: Record<string, () => WizardRecord> = {

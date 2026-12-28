@@ -2,9 +2,9 @@
 // PATH=/path/to/tmux-1.8:$PATH npx tsx tests/tmux-buffer-live.test.ts
 // Add CORPS_TEST_TMUX_VERSION='tmux 3.4' to exercise real 1.8 after a wrong probe.
 import assert from "node:assert/strict";
-import { createTmuxBufferPaster } from "../daemon/tmux-buffer.js";
-import { parseTmuxVersion, runTmux } from "../daemon/spawn-tmux.js";
-import { sleep } from "../shared/std.js";
+import { createTmuxBufferPaster } from "../src/daemon/tmux-buffer.js";
+import { parseTmuxVersion, runTmux } from "../src/daemon/spawn-tmux.js";
+import { sleep } from "../src/shared/std.js";
 
 // tmux 1.8 puts sockets under macOS's long $TMPDIR; keep sun_path under 104 bytes.
 const socket = `wzb-${process.pid}`;

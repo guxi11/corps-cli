@@ -5,10 +5,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openRoomStore } from "../daemon/rooms.js";
-import { createRoomHub } from "../daemon/room-hub.js";
-import { openShortIdLog } from "../daemon/short-id-log.js";
-import { DAEMON, type Who } from "../shared/room.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import { createRoomHub } from "../src/daemon/room-hub.js";
+import { openShortIdLog } from "../src/daemon/short-id-log.js";
+import { DAEMON, type Who } from "../src/shared/room.js";
 import { uid } from "./room-fixture.js";
 
 const A = uid(1), B = uid(2);

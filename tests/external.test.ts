@@ -6,8 +6,8 @@ import {
   localDayStart, mergePrincipals, mergedSection, nextLocalDayStart, parseExtIndex, parseExtRegistry, overdueOwnerRoom,
   quotaAlertSys, receptionDenial, redactText, secretsInJson, serializeExtRegistry,
   type ExtPrincipal, type ExtRequest, type ExtSection, type ReceptionAction,
-} from "../shared/external.js";
-import { DAEMON, dutyKey, foldRoom, whoKey, type MsgRow, type RoomOp, type Who } from "../shared/room.js";
+} from "../src/shared/external.js";
+import { DAEMON, dutyKey, foldRoom, whoKey, type MsgRow, type RoomOp, type Who } from "../src/shared/room.js";
 
 const ROOM = "adhoc:1234abcd";
 const UID = "w0123456789ab";

@@ -61,16 +61,16 @@ const advance = async (ms: number): Promise<void> => {
 };
 
 // ── 模块 (动态加载: 要等上面的环境就位) ─────────────────────────────────
-const { ConfigSchema } = await import("../../shared/config.js");
-const { bindCliBackends } = await import("../../shared/cli-backends.js");
-const { startMirror } = await import("../../daemon/mirror-bridge.js");
-const { loadMirrorStore } = await import("../../daemon/mirror-store.js");
-const { initDetailPersistence } = await import("../../daemon/detail.js");
-import type { Addr, Card, OutMsg, Placeholder, ReplyHandle, SendResult, Transport } from "../../shared/transport.js";
-import type { MirrorDeps } from "../../daemon/mirror-bridge.js";
+const { ConfigSchema } = await import("../../src/shared/config.js");
+const { bindCliBackends } = await import("../../src/shared/cli-backends.js");
+const { startMirror } = await import("../../src/daemon/mirror-bridge.js");
+const { loadMirrorStore } = await import("../../src/daemon/mirror-store.js");
+const { initDetailPersistence } = await import("../../src/daemon/detail.js");
+import type { Addr, Card, OutMsg, Placeholder, ReplyHandle, SendResult, Transport } from "../../src/shared/transport.js";
+import type { MirrorDeps } from "../../src/daemon/mirror-bridge.js";
 import { FakeWecomClient } from "./fake-wecom-client.js";
-import * as approvalFlows from "../../daemon/approval.js";
-import { NO_IDENTITY } from "../../daemon/session/types.js";
+import * as approvalFlows from "../../src/daemon/approval.js";
+import { NO_IDENTITY } from "../../src/daemon/session/types.js";
 
 // ── 夹具格式 ─────────────────────────────────────────────────────────────
 export type Backend = "claude" | "codebuddy" | "codex";

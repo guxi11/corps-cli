@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { displayUser, humanDisplay, humanNamesOf, lastHumanOf, normUserName, parseMeCommand, userKeyOf, userNameOf, withUserName, USER_NAME_MAX } from "../shared/user-names.js";
-import { loadUserNames, userNamesFile } from "../daemon/user-names.js";
-import { renderGuideOpening } from "../daemon/onboarding.js";
-import { renderMsgLine, type MsgRow, type Who } from "../shared/room.js";
+import { displayUser, humanDisplay, humanNamesOf, lastHumanOf, normUserName, parseMeCommand, userKeyOf, userNameOf, withUserName, USER_NAME_MAX } from "../src/shared/user-names.js";
+import { loadUserNames, userNamesFile } from "../src/daemon/user-names.js";
+import { renderGuideOpening } from "../src/daemon/onboarding.js";
+import { renderMsgLine, type MsgRow, type Who } from "../src/shared/room.js";
 
 // ── 规整 ─────────────────────────────────────────────────────────────
 assert.equal(normUserName("  “张三”  "), "张三");

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const src = readFileSync(new URL("../web/chat.js", import.meta.url), "utf8");
+const src = readFileSync(new URL("../src/web/chat.js", import.meta.url), "utf8");
 const m = /\/\/ <group-break>[^\n]*\n([\s\S]*?)\/\/ <\/group-break>/.exec(src);
 assert.ok(m, "chat.js 里找得到 group-break 标记");
 const groupBreak = new Function(m![1]!.replace("var groupBreak =", "return") + "\n")() as (xs: Array<{ kind: string }>) => number;

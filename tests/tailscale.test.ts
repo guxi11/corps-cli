@@ -1,7 +1,7 @@
 // tailscale 入口的纯函数部分。运行: npx tsx tests/tailscale.test.ts
 import assert from "node:assert/strict";
-import { isTailnetIp, parseTailnetIp, swapHostForTailnet, withTailscale } from "../shared/tailscale.js";
-import { detailRoots } from "../daemon/detail.js";
+import { isTailnetIp, parseTailnetIp, swapHostForTailnet, withTailscale } from "../src/shared/tailscale.js";
+import { detailRoots } from "../src/daemon/detail.js";
 
 const IP = "100.88.1.120";
 

@@ -13,24 +13,24 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { bindWizardStore, loadWizardStore } from "../daemon/wizard.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { bindWizardStore, loadWizardStore } from "../src/daemon/wizard.js";
 import {
   appointedChannelSteward,
   isStewardTarget,
   stewardIdentityOf,
   stewardRoute,
-} from "../daemon/steward.js";
+} from "../src/daemon/steward.js";
 import {
   botAuthors,
   installChannelEvents,
   installChannelTransport,
   registerTopic,
   type ChannelHuman,
-} from "../daemon/channel.js";
-import { formatChannelContext } from "../daemon/channel-context.js";
-import { installInboundRouter } from "../daemon/inbound.js";
-import type { ChannelMsg } from "../daemon/channel-store.js";
+} from "../src/daemon/channel.js";
+import { formatChannelContext } from "../src/daemon/channel-context.js";
+import { installInboundRouter } from "../src/daemon/inbound.js";
+import type { ChannelMsg } from "../src/daemon/channel-store.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "channel-steward-"));
 const log = pino({ level: "silent" });

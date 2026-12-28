@@ -9,10 +9,10 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { targetChatId } from "../daemon/approval.js";
-import { installChannelEvents, installChannelTransport, registerTopic } from "../daemon/channel.js";
-import { learnChannelPost } from "../daemon/channel-posts.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { targetChatId } from "../src/daemon/approval.js";
+import { installChannelEvents, installChannelTransport, registerTopic } from "../src/daemon/channel.js";
+import { learnChannelPost } from "../src/daemon/channel-posts.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "channel-topic-card-"));
 const log = pino({ level: "silent" });

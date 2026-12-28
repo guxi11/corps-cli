@@ -1,7 +1,7 @@
 // 过程框收起态的头: 「N 次工具调用 · 改 … · commit …」, 不再只是个数。
 import assert from "node:assert/strict";
-import { renderTurnBox } from "../shared/role-render.js";
-import type { TurnDetailRecord, TurnItem } from "../shared/detail-store.js";
+import { renderTurnBox } from "../src/shared/role-render.js";
+import type { TurnDetailRecord, TurnItem } from "../src/shared/detail-store.js";
 
 const items: TurnItem[] = [
   { t: "tool_use", toolUseId: "a", toolName: "Edit", toolInput: { file_path: "/p/a/README.md" }, ts: 1000 },

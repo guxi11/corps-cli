@@ -1,6 +1,6 @@
 // 契约 §2: 发言权 / status 写入权 / duty 派生 / 覆盖检查 / 唤醒 / 去重 / host / 镜像 / uid。
 import assert from "node:assert/strict";
-import { applyOp, coversBubble, dmRoomId, hostOf, isUid, mirrors, openDuties, roomHost, uidOf, wakeTargets, msgIdOf, parseMsgId, roomHash, type MsgRow } from "../shared/room.js";
+import { applyOp, coversBubble, dmRoomId, hostOf, isUid, mirrors, openDuties, roomHost, uidOf, wakeTargets, msgIdOf, parseMsgId, roomHash, type MsgRow } from "../src/shared/room.js";
 import { H, rejects, room, say, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), C = W(uid(3)), out = W(uid(7)), human = H("T1");

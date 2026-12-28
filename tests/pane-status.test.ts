@@ -8,14 +8,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import pino from "pino";
 import { installFakeTmux } from "./support/fake-tmux.js";
-import { ConfigSchema } from "../shared/config.js";
-import { bindCliBackends } from "../shared/cli-backends.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { bindCliBackends } from "../src/shared/cli-backends.js";
 
 const tmux = installFakeTmux();
-const { loadMirrorStore } = await import("../daemon/mirror-store.js");
-const { startMirror } = await import("../daemon/mirror-bridge.js");
-const approvalFlows = await import("../daemon/approval.js");
-const { NO_IDENTITY } = await import("../daemon/session/types.js");
+const { loadMirrorStore } = await import("../src/daemon/mirror-store.js");
+const { startMirror } = await import("../src/daemon/mirror-bridge.js");
+const approvalFlows = await import("../src/daemon/approval.js");
+const { NO_IDENTITY } = await import("../src/daemon/session/types.js");
 const { FakeWecomClient } = await import("./support/fake-wecom-client.js");
 
 const root = mkdtempSync(join(tmpdir(), "pane-status-"));

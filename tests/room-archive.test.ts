@@ -4,10 +4,10 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { gzFileOf, healArchive, restoreTmpOf } from "../daemon/room-archive.js";
-import { openRoomStore, RoomBroken, type RoomStore } from "../daemon/rooms.js";
-import { DAEMON, dmRoomId, judge, msgIdOf, roomHash, type Draft, type Who } from "../shared/room.js";
-import { buildRoomFacts } from "../shared/room-view.js";
+import { gzFileOf, healArchive, restoreTmpOf } from "../src/daemon/room-archive.js";
+import { openRoomStore, RoomBroken, type RoomStore } from "../src/daemon/rooms.js";
+import { DAEMON, dmRoomId, judge, msgIdOf, roomHash, type Draft, type Who } from "../src/shared/room.js";
+import { buildRoomFacts } from "../src/shared/room-view.js";
 
 const W = (id: string): Who => ({ kind: "wizard", id });
 const uid = (n: number): string => "w" + n.toString(16).padStart(12, "0");

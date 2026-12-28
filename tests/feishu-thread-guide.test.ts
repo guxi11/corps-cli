@@ -6,13 +6,13 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import type { HumanLine, Transport } from "../shared/transport.js";
-import { installInboundRouter } from "../daemon/inbound.js";
-import { channelOf } from "../daemon/channel-posts.js";
-import { bindSteward, needsOnboarding } from "../daemon/onboarding.js";
-import { appointedChannelSteward, appointedSteward } from "../daemon/steward.js";
-import { bindWizardStore, loadWizardStore } from "../daemon/wizard.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import type { HumanLine, Transport } from "../src/shared/transport.js";
+import { installInboundRouter } from "../src/daemon/inbound.js";
+import { channelOf } from "../src/daemon/channel-posts.js";
+import { bindSteward, needsOnboarding } from "../src/daemon/onboarding.js";
+import { appointedChannelSteward, appointedSteward } from "../src/daemon/steward.js";
+import { bindWizardStore, loadWizardStore } from "../src/daemon/wizard.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "feishu-thread-guide-"));
 const cfg = ConfigSchema.parse({

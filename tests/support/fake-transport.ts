@@ -1,13 +1,13 @@
 // 内存假传输: 契约测试的参照实现, 之后 cut-* / 适配器节点的测试也拿它当对端。
 // 它假扮 feishu / slack (room id 用命名空间前缀 `feishu:chat:…` / `slack:user:…` / `…:thread:<c>/<root>`),
 // 这样 registry 的 of(room) 与 room-kind 的 transportOfRoomId 能一起被测。所有出站落在 outbox, 入站由 rig 驱动。
-import { DEFAULT_ACCOUNT, nsPrefix } from "../../shared/account-ns.js";
-import { menuReplyToAction } from "../../shared/card.js";
-import { cardToMarkdown } from "../../shared/card.js";
+import { DEFAULT_ACCOUNT, nsPrefix } from "../../src/shared/account-ns.js";
+import { menuReplyToAction } from "../../src/shared/card.js";
+import { cardToMarkdown } from "../../src/shared/card.js";
 import type {
   Addr, Card, CardAction, CardRef, DownloadResult, HumanLine, InboundSink, MediaRef, OutMsg, Placeholder, ReplyHandle, SendResult,
   Transport, TransportCaps, TransportId, TransportStatus,
-} from "../../shared/transport.js";
+} from "../../src/shared/transport.js";
 import type { ContractRig } from "./transport-contract.js";
 
 export const fakeCaps = (over: Partial<TransportCaps> = {}): TransportCaps => ({

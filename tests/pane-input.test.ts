@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mock } from "node:test";
-import { withPaneInput, PaneInputError } from "../daemon/pane-input.js";
+import { withPaneInput, PaneInputError } from "../src/daemon/pane-input.js";
 
 const latch = () => {
   let release!: () => void;

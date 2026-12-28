@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { carriesMsg, envelopeFor, renderTail, withMsg } from "../shared/reminder.js";
-import { markTranscript, submittedEventSince } from "../daemon/corps-session.js";
+import { carriesMsg, envelopeFor, renderTail, withMsg } from "../src/shared/reminder.js";
+import { markTranscript, submittedEventSince } from "../src/daemon/corps-session.js";
 
 // 回归: 无信封注入 (handoff 简报) 带 eventId 却不挂标记 → 提交确认永远 "转录里没有这一笔"。
 const id = "handoff:abc:carry";

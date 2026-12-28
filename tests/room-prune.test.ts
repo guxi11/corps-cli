@@ -1,8 +1,8 @@
 // room-prune: chat room 的成员清理规则 (host / duty / 近期发言 / 默认身份 / 领主 / 订阅 保留,
 // 迁移带进来的历史实例与名册已无记录的 uid 离开)。
 import assert from "node:assert/strict";
-import { applyOp, foldRoom, msgIdOf, openDuties, roomHost, type MsgRow, type RoomState, type Who } from "../shared/room.js";
-import { pruneLeaveOps, selectRoomPrune, type PruneCtx } from "../daemon/room-prune.js";
+import { applyOp, foldRoom, msgIdOf, openDuties, roomHost, type MsgRow, type RoomState, type Who } from "../src/shared/room.js";
+import { pruneLeaveOps, selectRoomPrune, type PruneCtx } from "../src/daemon/room-prune.js";
 import { H, uid, W } from "./room-fixture.js";
 
 const T0 = 1_000_000_000_000;

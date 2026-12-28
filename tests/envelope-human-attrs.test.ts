@@ -1,7 +1,7 @@
 // 人话信封 (2026-11-22 删): 写侧没了 —— 谁说的 = 账本行作者, 哪个群 = room 唤醒头。
 // 读侧保留: 老转录 / 老账本行里的人话信封 (含 chat / chat-key 老属性) 仍读回, rolepage 老数据不丢频道归属。
 import assert from "node:assert/strict";
-import { envelopeAttrs, parseEnvelope, renderReminder } from "../shared/reminder.js";
+import { envelopeAttrs, parseEnvelope, renderReminder } from "../src/shared/reminder.js";
 
 assert.equal("human" in envelopeAttrs, false, "写侧: 没有人话信封的渲染器");
 assert.deepEqual(Object.keys(envelopeAttrs), ["task"], "信封只剩定时任务在写");

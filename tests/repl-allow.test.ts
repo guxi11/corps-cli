@@ -6,7 +6,7 @@
 // 现在按内层调用判: 档位跟着内层操作走 (与 danger.ts 的内层命令判定同一原则)。
 // 两侧都要钉住: 内层全被规则覆盖的要放行 (降噪), 认不出/未覆盖的必须发卡 (安全)。
 import assert from "node:assert";
-import { alwaysAllowRulesFor, evaluateAllow, ruleMatchesAny, CORPS_MCP_BUILTIN } from "../shared/allow-rules.js";
+import { alwaysAllowRulesFor, evaluateAllow, ruleMatchesAny, CORPS_MCP_BUILTIN } from "../src/shared/allow-rules.js";
 
 let passed = 0;
 let failed = 0;

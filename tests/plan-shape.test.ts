@@ -1,7 +1,7 @@
 // plan 形状体检: 串行链 / 宽判定 + R1~R7 正反例。
 import assert from "node:assert/strict";
-import { planReport } from "../shared/plan-shape.js";
-import { PlanTaskSchema, type PlanTask } from "../shared/plan.js";
+import { planReport } from "../src/shared/plan-shape.js";
+import { PlanTaskSchema, type PlanTask } from "../src/shared/plan.js";
 
 const t = (id: string, o: Partial<PlanTask> = {}): PlanTask => PlanTaskSchema.parse({ id, title: id, ...o });
 const rep = (tasks: PlanTask[]) => planReport(tasks, { freshCtx: 25_000 });

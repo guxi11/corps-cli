@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openRoomStore } from "../daemon/rooms.js";
-import { createRoomHub, type RoomHub } from "../daemon/room-hub.js";
-import { DAEMON, afterSatisfied, dutiesOpenedBy, msgIdOf, openDuties, type MsgRow, type RoomOp, type Who } from "../shared/room.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import { createRoomHub, type RoomHub } from "../src/daemon/room-hub.js";
+import { DAEMON, afterSatisfied, dutiesOpenedBy, msgIdOf, openDuties, type MsgRow, type RoomOp, type Who } from "../src/shared/room.js";
 import { uid } from "./room-fixture.js";
 
 const dir = mkdtempSync(join(tmpdir(), "room-after-"));

@@ -2,8 +2,8 @@
 // reply 跟所 re 那一行的 src (缺省 = 主源 = room id), say / file / notify 回主源;
 // 占位气泡盖在人话行的发生源上。src 缺省路径必须逐字节 = P2 之前的现行为。
 import assert from "node:assert/strict";
-import { bubbleSourceOf, outboundSourceOf, type MsgRow } from "../shared/room.js";
-import { planOutbound, type OutboundDeps } from "../daemon/outbound.js";
+import { bubbleSourceOf, outboundSourceOf, type MsgRow } from "../src/shared/room.js";
+import { planOutbound, type OutboundDeps } from "../src/daemon/outbound.js";
 
 const R = "chat:wrG";                       // 群 room (主源 = 群)
 const POST_ROOM = "chat:opkP";              // 帖子 room (主源 = 帖子)

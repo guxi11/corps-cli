@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HumanLine, InboundSink, Transport } from "../shared/transport.js";
-import { createTransportRegistry } from "../daemon/transports.js";
+import type { HumanLine, InboundSink, Transport } from "../src/shared/transport.js";
+import { createTransportRegistry } from "../src/daemon/transports.js";
 import { createFakeTransport } from "./support/fake-transport.js";
 
 const mk = (id: "feishu" | "slack", account?: string) => createFakeTransport({ id, ...(account ? { account } : {}) });
@@ -102,7 +102,7 @@ try {
     "bot": { "botId": "b", "secret": "s" },
     "transports": { "accounts": { "sales": { "kind": "feishu", "appId": "cli_sales" }, "ops": { "kind": "slack", "botToken": "xoxb-1" } } } }`);
   writeFileSync(join(dir, "secrets.json"), JSON.stringify({ transports: { accounts: { sales: { appSecret: "sec-sales" }, ops: { appToken: "xapp-1" } } } }));
-  const { loadConfig } = await import("../shared/config.js");
+  const { loadConfig } = await import("../src/shared/config.js");
   assert.throws(() => { writeFileSync(join(dir, "secrets.json"), "{}"); loadConfig(cfgPath); }, /appSecret/, "没有 secrets 时缺凭据 = 校验失败 (反证合并确实起作用)");
   writeFileSync(join(dir, "secrets.json"), JSON.stringify({ transports: { accounts: { sales: { appSecret: "sec-sales" }, ops: { appToken: "xapp-1" } } } }));
   const { transports } = loadConfig(cfgPath).config;

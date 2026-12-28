@@ -1,14 +1,14 @@
 // 空闲回收 (wrc.mirror.idleReapMin): 阈值 + 豁免矩阵 (纯函数), 外加 bridge / index 接线的源码钉。
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { idleSkipReason, idleThresholdMs, lastActiveOf, paneBornAt, owingUids, type IdleCandidate } from "../daemon/idle-reap.js";
-import { buildClosedDone } from "../shared/room-overdue.js";
+import { idleSkipReason, idleThresholdMs, lastActiveOf, paneBornAt, owingUids, type IdleCandidate } from "../src/daemon/idle-reap.js";
+import { buildClosedDone } from "../src/shared/room-overdue.js";
 import { H, room as mkRoom, say, uid, W } from "./room-fixture.js";
-import { ConfigSchema } from "../shared/config.js";
+import { ConfigSchema } from "../src/shared/config.js";
 import { mkdtempSync, writeFileSync, utimesSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lastRecordMs, openToolUses } from "../daemon/peers.js";
+import { lastRecordMs, openToolUses } from "../src/daemon/peers.js";
 
 const MIN = 60_000;
 const now = 1_000_000_000_000;
@@ -34,7 +34,7 @@ assert.equal(idleSkipReason(idle({ inFlight: true }), now, idleMs), "in flight",
 // ── ③ 配置: 默认 60, 热生效 ──
 const cfg = ConfigSchema.parse({ bot: { botId: "b", secret: "s" } });
 assert.equal(cfg.wrc.mirror.idleReapMin, 60, "idleReapMin 默认 60 分钟");
-const conf = readFileSync(new URL("../shared/config.ts", import.meta.url), "utf8");
+const conf = readFileSync(new URL("../src/shared/config.ts", import.meta.url), "utf8");
 assert.match(conf, /idleReapMin: hot\(/, "idleReapMin 标记为热生效");
 assert.equal(cfg.wrc.mirror.idleReapWaitingMin, 5, "idleReapWaitingMin 默认 5 分钟");
 assert.match(conf, /idleReapWaitingMin: hot\(/, "idleReapWaitingMin 标记为热生效");
@@ -99,10 +99,10 @@ assert.equal(idleSkipReason(idle({ lastActiveAt: now - 6 * MIN, watched: true })
 
 
 // ── ④ 源码钉: bridge 侧 ──
-const src = readFileSync(new URL("../daemon/mirror-bridge.ts", import.meta.url), "utf8");
+const src = readFileSync(new URL("../src/daemon/mirror-bridge.ts", import.meta.url), "utf8");
 // 步 2 之后 reap* / 忙闲判定各有自己的模块: 门面只剩装配与活动时钟
-const reapSrc = readFileSync(new URL("../daemon/session/reap.ts", import.meta.url), "utf8");
-const statusSrc = readFileSync(new URL("../daemon/session/status.ts", import.meta.url), "utf8");
+const reapSrc = readFileSync(new URL("../src/daemon/session/reap.ts", import.meta.url), "utf8");
+const statusSrc = readFileSync(new URL("../src/daemon/session/status.ts", import.meta.url), "utf8");
 const reaper = (() => {
   const a = reapSrc.indexOf("const reapIdle: Reaper[\"reapIdle\"]");
   const b = reapSrc.indexOf("const reapUnborn", a);
@@ -121,7 +121,7 @@ assert.ok(/const feedItem = \(a: AttachState, item: RenderItem\): void => \{\s*t
 assert.equal((src.match(/touch\((?:a\.)?target\);\s*rememberInject\(/g) ?? []).length, 2, "两条注入路径落 pane 前刷新活动时钟");
 
 // ── ⑤ 源码钉: index 接线现读配置 ──
-const idx = readFileSync(new URL("../daemon/index.ts", import.meta.url), "utf8");
+const idx = readFileSync(new URL("../src/daemon/index.ts", import.meta.url), "utf8");
 const wiring = idx.slice(idx.indexOf("const idleSweep = (): void => {"), idx.indexOf("setInterval(idleSweep"));
 assert.ok(wiring.includes("cfg.wrc.mirror.idleReapMin"), "每轮现读 idleReapMin (热生效)");
 assert.ok(wiring.includes("reapVeto()"), "与 maxPanes 共用豁免");
@@ -199,8 +199,8 @@ assert.ok(statusSrc.includes("live.startedAt)") && (statusSrc.match(/hanging\(ta
 
 // ── ⑨ createReaper 真函数 (步 2: reap* 从闭包里拆出来后, 不再靠源码切片): 假绑定表 + 假 pane 快照直接驱动 ──
 {
-  const { createReaper } = await import("../daemon/session/reap.js");
-  const { createSessionTable } = await import("../daemon/session/table.js");
+  const { createReaper } = await import("../src/daemon/session/reap.js");
+  const { createSessionTable } = await import("../src/daemon/session/table.js");
   const drops: string[] = [];
   const store = { get: () => undefined, all: () => ({}), drop: (k: string) => { drops.push(k); } } as never;
   const table = createSessionTable(store);

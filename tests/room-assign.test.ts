@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRoomHub } from "../daemon/room-hub.js";
-import { openRoomStore } from "../daemon/rooms.js";
-import { activateRefOf, applyOp, DAEMON, foldRoom, isHostRef, judgeActivate, openDuties, roomHost, wasActivated, type AssignOp, type PerceiveOp, type RoomOp, type Who } from "../shared/room.js";
+import { createRoomHub } from "../src/daemon/room-hub.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import { activateRefOf, applyOp, DAEMON, foldRoom, isHostRef, judgeActivate, openDuties, roomHost, wasActivated, type AssignOp, type PerceiveOp, type RoomOp, type Who } from "../src/shared/room.js";
 import { room as mkRoom, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), M = W(uid(9)), H1: Who = { kind: "human", id: "u1" };

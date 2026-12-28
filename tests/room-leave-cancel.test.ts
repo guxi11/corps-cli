@@ -1,6 +1,6 @@
 // 契约 §4: 成员离开 → daemon 写 canceled reply (closes 记上), 唤醒提问者; host 槽位随 host 求值落到下一位。
 import assert from "node:assert/strict";
-import { applyOp, dutiesHeldBy, foldRoom, holderOf, leaveOps, mirrors, openDuties, roomHost, type MsgRow, type RoomOp } from "../shared/room.js";
+import { applyOp, dutiesHeldBy, foldRoom, holderOf, leaveOps, mirrors, openDuties, roomHost, type MsgRow, type RoomOp } from "../src/shared/room.js";
 import { H, room, say, uid, W } from "./room-fixture.js";
 
 const X = W(uid(1)), Y = W(uid(2)), Z = W(uid(3));

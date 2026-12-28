@@ -10,9 +10,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { installChannelEvents, noteNativeChannelFrame, type ChannelHuman } from "../daemon/channel.js";
-import { channelOfPost, postRefOf } from "../daemon/channel-posts.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { installChannelEvents, noteNativeChannelFrame, type ChannelHuman } from "../src/daemon/channel.js";
+import { channelOfPost, postRefOf } from "../src/daemon/channel-posts.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "channel-native-"));
 const log = pino({ level: "silent" });
@@ -86,7 +86,7 @@ assert.equal(ingested[3]!.room, "topic:topicT/p1", "已配对但旧帖子 room �
 assert.equal(ingested[3]!.mention, "bot");
 
 // ⑦ 端到端: inbound 的最外层 "message" 回调认出 compat_info.source=channel 并记账。
-const { installInboundRouter } = await import("../daemon/inbound.js");
+const { installInboundRouter } = await import("../src/daemon/inbound.js");
 const handlers = new Map<string, (f: unknown) => unknown>();
 const bridge = { hasMirrorTarget: () => false, status: () => ({ mirrors: [] }), getCwd: () => ({ runningCwd: "", pendingCwd: "", defaultCwd: "" }), chatRoster: () => [], peers: async () => [] };
 installInboundRouter({ on: (e: string, h: (f: unknown) => unknown) => handlers.set(e, h), replyStream: async () => ({}) } as never, cfg, log, bridge as never, join(ROOT, "unused.jsonc"), (() => {}) as never);

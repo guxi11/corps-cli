@@ -7,8 +7,8 @@ import { join } from "node:path";
 import {
   AGG_STEP, DUR_SPEC, PAR_BUCKETS, PAR_STEP, TPS_SPEC, buildParCoarse, buildParFine, buildView, parBucketOk, createCallTracker, dedupeRows, foldRows, histAdd, histCount, histMerge, histQuantile, mergeBuckets, parseStatLines,
   type CallRow, type StatRow, type TurnRow, type TxLine,
-} from "../shared/stats.js";
-import { appendStat, createStatsReader, dayBuckets, dayOf, pruneStats } from "../shared/stats-store.js";
+} from "../src/shared/stats.js";
+import { appendStat, createStatsReader, dayBuckets, dayOf, pruneStats } from "../src/shared/stats-store.js";
 
 const T0 = Date.parse("2026-12-01T00:00:00Z");
 const iso = (ms: number): string => new Date(ms).toISOString();

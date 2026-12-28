@@ -25,8 +25,8 @@ const goodHome = homeWith("home-ok", TOKEN);
 process.env.CORPS_DAEMON_SOCK = sock; // 进程内 MCP 工具 (daemonPost) 回打自己
 
 // 先设好 env 再 import: 工具层每次调用现读它, 但保险起见放在前面。
-const { registerMcpHttp } = await import("../daemon/mcp-http.js");
-const { json, readBody } = await import("../daemon/http.js");
+const { registerMcpHttp } = await import("../src/daemon/mcp-http.js");
+const { json, readBody } = await import("../src/daemon/http.js");
 
 const routes = new Map<string, (req: any, res: any, url: URL) => unknown>();
 const fakeHttp = { register: (k: string, h: any) => routes.set(k, h) } as any;
@@ -47,7 +47,7 @@ const listen = (s: Server): Promise<void> => new Promise((r) => s.listen(sock, r
 
 interface Relay { child: ChildProcess; send: (m: unknown) => void; next: (ms?: number) => Promise<any>; none: (ms: number) => Promise<void>; close: () => Promise<void> }
 const startRelay = (env: Record<string, string>): Relay => {
-  const child = spawn(process.execPath, ["--import", "tsx", "mcp/relay.ts"], {
+  const child = spawn(process.execPath, ["--import", "tsx", "src/mcp/relay.ts"], {
     env: { PATH: process.env.PATH!, CORPS_DAEMON_SOCK: sock, ...env },
     stdio: ["pipe", "pipe", "pipe"],
   });

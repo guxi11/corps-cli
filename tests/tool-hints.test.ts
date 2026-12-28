@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { callsInExec, execHintCalls, toolReplies } from "../shared/tool-hints.js";
-import { hintOf, hintsOf, renderTurnGroup } from "../shared/detail-render.js";
-import { renderTurnBox } from "../shared/role-render.js";
-import type { TurnDetailRecord, TurnItem } from "../shared/detail-store.js";
+import { callsInExec, execHintCalls, toolReplies } from "../src/shared/tool-hints.js";
+import { hintOf, hintsOf, renderTurnGroup } from "../src/shared/detail-render.js";
+import { renderTurnBox } from "../src/shared/role-render.js";
+import type { TurnDetailRecord, TurnItem } from "../src/shared/detail-store.js";
 
 const wrap = (value: unknown) => JSON.stringify([{ type: "input_text", text: "Script completed" },
   { type: "input_text", text: JSON.stringify({ content: [{ type: "text", text: JSON.stringify(value) }] }) }]);

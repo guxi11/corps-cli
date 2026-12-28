@@ -1,7 +1,7 @@
 // /usage 并发合并: 同一时刻只跑一次 (in-flight), 完成即清, 不是结果缓存。
 // 运行: npx tsx tests/quota-pane.test.ts
 import assert from "node:assert/strict";
-import { makeSingleFlight } from "../daemon/quota.js";
+import { makeSingleFlight } from "../src/daemon/quota.js";
 
 const main = async (): Promise<void> => {
   const flight = makeSingleFlight<number>();

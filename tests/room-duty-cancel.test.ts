@@ -1,8 +1,8 @@
 // room_duty_cancel 的判定: 权限 = 提问者 / host / 人; 条件 = 处理人已 ended 或逾期过 groupMin;
 // 处理人是人的 duty 不收。落账 (daemon canceled reply 关账并唤醒提问者) 用 judge 验证一次。
 import assert from "node:assert/strict";
-import { judgeDutyCancel } from "../daemon/room-duty-cancel.js";
-import { judge, type Who } from "../shared/room.js";
+import { judgeDutyCancel } from "../src/daemon/room-duty-cancel.js";
+import { judge, type Who } from "../src/shared/room.js";
 import { H, room, say, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), C = W(uid(3)), U = H("U1");

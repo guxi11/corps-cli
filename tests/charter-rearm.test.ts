@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CLI_BACKEND_DEFAULTS } from "../shared/cli-backends.js";
-import { charterFacts, charterInContext, charterInContextOf, charterPreamble, charterToRearm, shouldRearmCharter } from "../shared/charter-rearm.js";
-import { loadMirrorStore, type MirrorAttachment } from "../daemon/mirror-store.js";
+import { CLI_BACKEND_DEFAULTS } from "../src/shared/cli-backends.js";
+import { charterFacts, charterInContext, charterInContextOf, charterPreamble, charterToRearm, shouldRearmCharter } from "../src/shared/charter-rearm.js";
+import { loadMirrorStore, type MirrorAttachment } from "../src/daemon/mirror-store.js";
 
 const claude = CLI_BACKEND_DEFAULTS.claude.normalizeTranscriptLine;
 const codebuddy = CLI_BACKEND_DEFAULTS.codebuddy.normalizeTranscriptLine;

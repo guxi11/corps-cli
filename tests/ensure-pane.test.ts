@@ -3,9 +3,9 @@
 // 钉住两边曾各写一份、合并时取了哪一边的每个分支 (见 CHANGELOG 第 3 步)。
 import assert from "node:assert/strict";
 import pino from "pino";
-import { bindCliBackends } from "../shared/cli-backends.js";
-import { createEnsurePane, type EnsurePaneDeps } from "../daemon/session/ensure-pane.js";
-import type { AttachState } from "../daemon/session/types.js";
+import { bindCliBackends } from "../src/shared/cli-backends.js";
+import { createEnsurePane, type EnsurePaneDeps } from "../src/daemon/session/ensure-pane.js";
+import type { AttachState } from "../src/daemon/session/types.js";
 
 type Probe = { state: "session" | "shell" | "gone" | "unknown" };
 const log = pino({ level: "silent" });

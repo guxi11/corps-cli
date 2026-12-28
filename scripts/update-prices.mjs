@@ -5,7 +5,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 const SRC = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
-const OUT = new URL("../shared/model-prices.ts", import.meta.url);
+const OUT = new URL("../src/shared/model-prices.ts", import.meta.url);
 
 const src = process.argv[2]
   ? JSON.parse(readFileSync(process.argv[2], "utf8"))

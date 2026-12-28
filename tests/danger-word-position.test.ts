@@ -9,8 +9,8 @@
 // 收紧的代价是可能漏报, 所以两侧都要钉住: 下面每条「误报侧」都是收紧前会发卡的
 // 真实命令, 每条「漏报侧」都是收紧后仍必须发卡的真实危险命令。
 import assert from "node:assert";
-import { dangerOf } from "../daemon/danger.js";
-import type { Config } from "../shared/config.js";
+import { dangerOf } from "../src/daemon/danger.js";
+import type { Config } from "../src/shared/config.js";
 
 let passed = 0;
 let failed = 0;

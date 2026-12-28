@@ -6,11 +6,11 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { applyOp } from "../shared/room.js";
-import { atBot, installInboundRouter } from "../daemon/inbound.js";
-import { learnChannelPost } from "../daemon/channel-posts.js";
-import { bindWizardStore, loadWizardStore } from "../daemon/wizard.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { applyOp } from "../src/shared/room.js";
+import { atBot, installInboundRouter } from "../src/daemon/inbound.js";
+import { learnChannelPost } from "../src/daemon/channel-posts.js";
+import { bindWizardStore, loadWizardStore } from "../src/daemon/wizard.js";
 import { H, room as mkRoom, say, uid, W } from "./room-fixture.js";
 
 const NAMES = ["corps"];

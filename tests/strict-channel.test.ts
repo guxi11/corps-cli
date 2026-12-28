@@ -6,9 +6,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { channelOutboundOf, installChannelEvents, installChannelTransport, isTopicChat, registerTopic, sendTopicPost, sendTopicReply, sendTopicReplyOrPost } from "../daemon/channel.js";
-import { channelOfPost, learnChannelPost, postRefOf } from "../daemon/channel-posts.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { channelOutboundOf, installChannelEvents, installChannelTransport, isTopicChat, registerTopic, sendTopicPost, sendTopicReply, sendTopicReplyOrPost } from "../src/daemon/channel.js";
+import { channelOfPost, learnChannelPost, postRefOf } from "../src/daemon/channel-posts.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "strict-channel-"));
 const log = pino({ level: "silent" });

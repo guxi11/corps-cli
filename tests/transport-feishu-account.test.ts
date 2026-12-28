@@ -2,11 +2,11 @@
 // 假 client, 不联网。
 import assert from "node:assert/strict";
 import pino from "pino";
-import type { CardAction, HumanLine, InboundSink, Card } from "../shared/transport.js";
-import { addrOf as defAddrOf, humanId as defHumanId, owns as defOwns, openIdOf as defOpenIdOf, roomOf as defRoomOf, makeAddr } from "../daemon/transport/feishu/addr.js";
-import { actionOfCallback } from "../daemon/transport/feishu/card.js";
-import { humanLineOf } from "../daemon/transport/feishu/inbound.js";
-import { createFeishuTransport } from "../daemon/transport/feishu/transport.js";
+import type { CardAction, HumanLine, InboundSink, Card } from "../src/shared/transport.js";
+import { addrOf as defAddrOf, humanId as defHumanId, owns as defOwns, openIdOf as defOpenIdOf, roomOf as defRoomOf, makeAddr } from "../src/daemon/transport/feishu/addr.js";
+import { actionOfCallback } from "../src/daemon/transport/feishu/card.js";
+import { humanLineOf } from "../src/daemon/transport/feishu/inbound.js";
+import { createFeishuTransport } from "../src/daemon/transport/feishu/transport.js";
 import { asCardEvent, asMessageEvent, cardEventFixture, createFakeLark, messageEventFixture } from "./support/fake-lark-client.js";
 
 const ok = (what: string): void => console.log(`  ✓ [feishu-account] ${what}`);

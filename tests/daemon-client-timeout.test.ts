@@ -6,8 +6,8 @@ import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { daemonRequest, timeoutMessage } from "../shared/daemon-client.js";
-import { timeoutForPath } from "../mcp/tools.js";
+import { daemonRequest, timeoutMessage } from "../src/shared/daemon-client.js";
+import { timeoutForPath } from "../src/mcp/tools.js";
 
 const dir = mkdtempSync(join(tmpdir(), "dc-to-"));
 const sock = join(dir, "d.sock");

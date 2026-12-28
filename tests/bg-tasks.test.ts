@@ -1,9 +1,9 @@
 // 后台任务计时: 环形缓冲 / 超线 warn (限频) / 同步段 vs 总耗时 / 抛错与拒绝透传 / 聚合 / loop-lag 告警带 background。
 // 运行: npx tsx tests/bg-tasks.test.ts
 import assert from "node:assert/strict";
-import { createBgTracker, summarize } from "../daemon/bg-tasks.js";
-import { startLoopLagMonitor } from "../daemon/loop-lag.js";
-import { createToolLatency, percentile } from "../daemon/tool-latency.js";
+import { createBgTracker, summarize } from "../src/daemon/bg-tasks.js";
+import { startLoopLagMonitor } from "../src/daemon/loop-lag.js";
+import { createToolLatency, percentile } from "../src/daemon/tool-latency.js";
 
 let t = 1_000_000;
 const clock = (): number => t;

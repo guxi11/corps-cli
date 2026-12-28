@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { memoryPath, workspaceRootOf } from "../daemon/wizard-memory.js";
+import { memoryPath, workspaceRootOf } from "../src/daemon/wizard-memory.js";
 
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), "wsroot-")));
 const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...a], { cwd, stdio: "pipe" });

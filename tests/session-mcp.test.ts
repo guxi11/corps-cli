@@ -8,8 +8,8 @@ import assert from "node:assert";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as mod from "../shared/session-mcp.js";
-import { prepareSessionMcp, removeLegacyMcpFiles, sessionMcpArgs } from "../shared/session-mcp.js";
+import * as mod from "../src/shared/session-mcp.js";
+import { prepareSessionMcp, removeLegacyMcpFiles, sessionMcpArgs } from "../src/shared/session-mcp.js";
 
 type McpFile = { mcpServers: Record<string, Record<string, unknown>> };
 

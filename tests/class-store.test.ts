@@ -13,7 +13,7 @@ import {
   normPath,
   parseInstanceName,
   validClassName,
-} from "../daemon/classes.js";
+} from "../src/daemon/classes.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "class-store-"));
 try {

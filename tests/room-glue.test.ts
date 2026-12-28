@@ -1,8 +1,8 @@
 // index.ts 的两处胶水 (daemon/room-glue.ts): chat_reply 的 re 解析 (给了键 vs 没给键 / 回包带 re) 与 /new 提示钩子。
 // 运行: npx tsx tests/room-glue.test.ts
 import assert from "node:assert/strict";
-import { makeNewSessionNoteHook, resolveReplyRe } from "../daemon/room-glue.js";
-import { applyOp } from "../shared/room.js";
+import { makeNewSessionNoteHook, resolveReplyRe } from "../src/daemon/room-glue.js";
+import { applyOp } from "../src/shared/room.js";
 import { room, say, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2));

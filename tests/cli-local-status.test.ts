@@ -4,7 +4,7 @@
 // 现场 (2026-11-24): 人在 CLI 里切模型, 群里冒出一条 "Switched this session to …" ——
 // 老判据只认 "Set model to / Kept model as / Switch model", codebuddy 的回执换了说法就漏网。
 import assert from "node:assert/strict";
-import { isCliRetryNotice, isCliStateReceipt } from "../shared/cli-local-status.js";
+import { isCliRetryNotice, isCliStateReceipt } from "../src/shared/cli-local-status.js";
 
 // ── 真机转录里出现过的原文: 全部要吞 ──
 const receipts = [

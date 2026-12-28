@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { statusBody } from "../daemon/http.js";
-import { appendJsonlRotating, createPaneCensus, dirTally, fdCount, memo, metricsLine, parsePaneCensus, startMetricsSampler, storeSizes } from "../daemon/store-metrics.js";
+import { statusBody } from "../src/daemon/http.js";
+import { appendJsonlRotating, createPaneCensus, dirTally, fdCount, memo, metricsLine, parsePaneCensus, startMetricsSampler, storeSizes } from "../src/daemon/store-metrics.js";
 
 const base = mkdtempSync(join(tmpdir(), "store-metrics-"));
 const rooms = join(base, "rooms");

@@ -9,14 +9,14 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { isTopicRoomId, parseTopicRoomId, topicRoomId, topicRoomLabel } from "../shared/topic-room.js";
-import type { MsgRow } from "../shared/room.js";
-import { planOutbound } from "../daemon/outbound.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { isTopicRoomId, parseTopicRoomId, topicRoomId, topicRoomLabel } from "../src/shared/topic-room.js";
+import type { MsgRow } from "../src/shared/room.js";
+import { planOutbound } from "../src/daemon/outbound.js";
 import {
   channelOf, channelRefOf, knownChannels, learnChannel, learnChannelPost, markChannelPostGhost, postBaseOf, postRefOf, topicRoomOf, topicRoomsOf,
-} from "../daemon/channel-posts.js";
-import { channelOutboundOf, installChannelEvents, type ChannelHuman } from "../daemon/channel.js";
+} from "../src/daemon/channel-posts.js";
+import { channelOutboundOf, installChannelEvents, type ChannelHuman } from "../src/daemon/channel.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "topic-room-of-"));
 const log = pino({ level: "silent" });

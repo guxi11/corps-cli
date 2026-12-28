@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConfigSchema } from "../shared/config.js";
-import { resolve } from "../shared/config-meta.js";
-import { codexSandboxMode, codexSandboxLaunchArgs, codexSandboxArgConflict, prepareCodexSession } from "../shared/codex-hooks.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { resolve } from "../src/shared/config-meta.js";
+import { codexSandboxMode, codexSandboxLaunchArgs, codexSandboxArgConflict, prepareCodexSession } from "../src/shared/codex-hooks.js";
 
 const base = { bot: { botId: "test", secret: "test" } };
 assert.equal(ConfigSchema.parse(base).wrc.cliBackends.codex.disableSandbox, false);

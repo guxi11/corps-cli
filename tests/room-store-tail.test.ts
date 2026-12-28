@@ -6,8 +6,8 @@ import fs, { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "no
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openRoomStore } from "../daemon/rooms.js";
-import type { MsgRow, RoomOp } from "../shared/room.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import type { MsgRow, RoomOp } from "../src/shared/room.js";
 
 const dir = mkdtempSync(join(tmpdir(), "room-tail-"));
 const A = "dm:a|b";

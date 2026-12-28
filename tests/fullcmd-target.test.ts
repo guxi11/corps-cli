@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
 import type { WSClient } from "@wecom/aibot-node-sdk";
-import { ConfigSchema } from "../shared/config.js";
-import { bindCardChannel, installApprovalEventListener } from "../daemon/approval.js";
-import { createPending, resolvePending } from "../daemon/pending.js";
-import { initDetailPersistence, recordApproval } from "../daemon/detail.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { bindCardChannel, installApprovalEventListener } from "../src/daemon/approval.js";
+import { createPending, resolvePending } from "../src/daemon/pending.js";
+import { initDetailPersistence, recordApproval } from "../src/daemon/detail.js";
 
 // 「📄 展开完整命令」的回送目标 = 卡片自己的会话身份 (pending → resolved 快照 →
 // 24h detail 记录), 不能回落 defaultChat。覆盖: 1:1 单聊 / 群 / slot 子会话 /

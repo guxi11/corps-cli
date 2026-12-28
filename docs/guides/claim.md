@@ -2,7 +2,7 @@
 
 新装的 corps 谁都不认识: `allowFrom` 是空的, 没有人能驱动本机。**暗号**是让第一个人合法进门的唯一一条路 —— 管理员把一句只有自己知道的话发给机器人, 发这句话的人就成为这个接入层的第一位授权者。
 
-> 实现: [`daemon/claim.ts`](../../daemon/claim.ts) (IO 与状态) · [`shared/claim-policy.ts`](../../shared/claim-policy.ts) (纯判定) · 入口 [`daemon/inbound.ts`](../../daemon/inbound.ts) `gate` · 测试 [`tests/claim-per-transport.test.ts`](../../tests/claim-per-transport.test.ts)
+> 实现: [`daemon/claim.ts`](../../src/daemon/claim.ts) (IO 与状态) · [`shared/claim-policy.ts`](../../src/shared/claim-policy.ts) (纯判定) · 入口 [`daemon/inbound.ts`](../../src/daemon/inbound.ts) `gate` · 测试 [`tests/claim-per-transport.test.ts`](../../tests/claim-per-transport.test.ts)
 
 ## 规则一览
 
@@ -27,7 +27,7 @@
 | 命名账号 `wecom#b2` | `transports.accounts.b2.allowFrom` += `wecom@b2:<userid>` | `transports.accounts.b2.defaultChat` = `wecom@b2:user:<userid>`; 全局 `defaultChat` 为空时补 (与飞书一致, 不为空不动) |
 
 - 写的是**这个实例**自己的名单 (全局名单只有企微 / 微信用), 所以一次飞书认领不会让这个人在 Slack / 企微上也被放行。
-- 前缀与 [`shared/account-ns.ts`](../../shared/account-ns.ts) 的 `NS_RE` 一致: 默认账号 `feishu:`, 命名账号 `feishu@<账号>:`。
+- 前缀与 [`shared/account-ns.ts`](../../src/shared/account-ns.ts) 的 `NS_RE` 一致: 默认账号 `feishu:`, 命名账号 `feishu@<账号>:`。
 - 实例的 `defaultChat` 是审批卡没有镜像会话时的去处 (`approvers[0]` 之后、全局 `defaultChat` 之前, 见 `approverDestOf`)。
 - 先落盘 (`config.jsonc`), 成功后才改内存名单; 写盘失败 = 不放人, 暗号仍可再试。
 

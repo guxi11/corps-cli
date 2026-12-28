@@ -6,9 +6,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { installChannelEvents, installChannelTransport, rawReplyStream } from "../daemon/channel.js";
-import { learnChannelPost } from "../daemon/channel-posts.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { installChannelEvents, installChannelTransport, rawReplyStream } from "../src/daemon/channel.js";
+import { learnChannelPost } from "../src/daemon/channel-posts.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "channel-no-stream-"));
 const log = pino({ level: "silent" });

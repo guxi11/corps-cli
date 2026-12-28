@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FIRSTNAMES, LASTNAMES, LAP, autoNameAt, fullNameAt, loadAutoNames } from "../daemon/wizard-names.js";
-import { loadWizardStore, referencedTargets, slotInUse } from "../daemon/wizard.js";
+import { FIRSTNAMES, LASTNAMES, LAP, autoNameAt, fullNameAt, loadAutoNames } from "../src/daemon/wizard-names.js";
+import { loadWizardStore, referencedTargets, slotInUse } from "../src/daemon/wizard.js";
 
 // ── 表: 每个首字母一个, first A→Y, last A→Z ─────────────────────────────
 const initials = (xs: readonly string[]): string => xs.map((x) => x[0]).join("");

@@ -6,12 +6,12 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { bindWizardStore, loadWizardStore } from "../daemon/wizard.js";
-import { appointedChannelSteward, stewardIdentityOf, stewardRoute } from "../daemon/steward.js";
-import { bindSteward, GUIDE_DESC, needsOnboarding, settleChannelSteward } from "../daemon/onboarding.js";
-import { channelOf, channelOfPost, learnChannelPost, postsOfChannel } from "../daemon/channel-posts.js";
-import { installInboundRouter } from "../daemon/inbound.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { bindWizardStore, loadWizardStore } from "../src/daemon/wizard.js";
+import { appointedChannelSteward, stewardIdentityOf, stewardRoute } from "../src/daemon/steward.js";
+import { bindSteward, GUIDE_DESC, needsOnboarding, settleChannelSteward } from "../src/daemon/onboarding.js";
+import { channelOf, channelOfPost, learnChannelPost, postsOfChannel } from "../src/daemon/channel-posts.js";
+import { installInboundRouter } from "../src/daemon/inbound.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "channel-scope-"));
 const cfgOf = (dir: string, chatPolicy: Record<string, { steward: string }> = {}) => ConfigSchema.parse({

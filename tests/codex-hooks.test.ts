@@ -3,8 +3,8 @@ import { mkdtempSync, writeFileSync, appendFileSync, readFileSync, rmSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "jsonc-parser";
-import { inspectCodexHooks, codexHookLaunchArgs, codexHookCommand, isCorpsCodexHook, shellQuote } from "../shared/codex-hooks.js";
-import { syncCodexHooks } from "../cli/codex-sync.js";
+import { inspectCodexHooks, codexHookLaunchArgs, codexHookCommand, isCorpsCodexHook, shellQuote } from "../src/shared/codex-hooks.js";
+import { syncCodexHooks } from "../src/cli/codex-sync.js";
 import { skipWithoutCodex } from "./support/codex-bin.js";
 
 const root = mkdtempSync(join(tmpdir(), "corps-codex-hooks-"));

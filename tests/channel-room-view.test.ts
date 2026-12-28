@@ -3,8 +3,8 @@
 // 都带 channel = {id, name, host?}; /api/world 的 channels 把它们按频道归并 (buildChannelFacts), 给图上画框。
 // 删除说明: 旧断言「频道 room 自己没有 channel 指针」随新口径改成「存档频道 room 也属于该频道」。
 import assert from "node:assert/strict";
-import { applyOp, DAEMON } from "../shared/room.js";
-import { buildChannelFacts, buildRoomFact, buildRoomFacts } from "../shared/room-view.js";
+import { applyOp, DAEMON } from "../src/shared/room.js";
+import { buildChannelFacts, buildRoomFact, buildRoomFacts } from "../src/shared/room-view.js";
 import { room as mkRoom, uid, W } from "./room-fixture.js";
 
 const N = { nameOf: (w: { id: string }) => w.id, roomLabel: (r: string) => (r === "chat:T1" ? "研发频道" : r) };

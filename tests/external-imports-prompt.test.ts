@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { externalImportsPrompt } from "../shared/workspace-trust.js";
+import { externalImportsPrompt } from "../src/shared/workspace-trust.js";
 
 // Claude Code v2.1.331 启动期「Allow external CLAUDE.md file imports?」框的真屏
 // (2026-12-08, tclaude 包裹的原生二进制, 200x60)。触发源是祖先链上的

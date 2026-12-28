@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { dropDim, parseInputBox } from "../daemon/mirror-bridge.js";
+import { dropDim, parseInputBox } from "../src/daemon/mirror-bridge.js";
 
 const codex = (body: string) => `› old transcript\n• reply\n\n› ${body}\n\n  GPT-6.1-Sol low · ~/project · task\n  ← for agents · ? for shortcuts\n\n`;
 assert.deepEqual(parseInputBox(codex("hello")), { known: true, body: "hello" });

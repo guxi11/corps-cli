@@ -11,16 +11,16 @@ import {
   migrateClasses,
   planClasses,
   renderClassReport,
-} from "../daemon/classes.js";
+} from "../src/daemon/classes.js";
 import {
   identityEditRefusal,
   loadWizardStore,
   manifestationOf,
   openInstance,
   renameNotice,
-} from "../daemon/wizard.js";
-import { stewardRoute } from "../daemon/steward.js";
-import { rewriteStewardBindings } from "../daemon/onboarding.js";
+} from "../src/daemon/wizard.js";
+import { stewardRoute } from "../src/daemon/steward.js";
+import { rewriteStewardBindings } from "../src/daemon/onboarding.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "class-routing-"));
 const dirOf = (name: string): string => { const d = join(ROOT, name); mkdirSync(d, { recursive: true }); return d; };

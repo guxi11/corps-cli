@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { applyOp, DAEMON, dmRoomId, emptyRoom, judge, type Draft, type JudgeCtx, type MsgRow, type RoomState, type Who } from "../shared/room.js";
+import { applyOp, DAEMON, dmRoomId, emptyRoom, judge, type Draft, type JudgeCtx, type MsgRow, type RoomState, type Who } from "../src/shared/room.js";
 
 export const W = (id: string): Who => ({ kind: "wizard", id });
 export const H = (id: string): Who => ({ kind: "human", id });

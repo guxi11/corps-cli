@@ -13,13 +13,13 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema, type Config } from "../shared/config.js";
-import type { Card, CardAction, OutMsg, SendResult } from "../shared/transport.js";
-import { daemonRequest } from "../shared/daemon-client.js";
-import { approverAllowed, cardPortOfClient, makeClickGuard, principalOf, type CardPort } from "../daemon/card-port.js";
-import { installApprovalEventListener, makeApprovalActionHandler, makeApproveHandler } from "../daemon/approval.js";
-import { makeAskActionHandler } from "../daemon/ask.js";
-import { createPending, drainForReload } from "../daemon/pending.js";
+import { ConfigSchema, type Config } from "../src/shared/config.js";
+import type { Card, CardAction, OutMsg, SendResult } from "../src/shared/transport.js";
+import { daemonRequest } from "../src/shared/daemon-client.js";
+import { approverAllowed, cardPortOfClient, makeClickGuard, principalOf, type CardPort } from "../src/daemon/card-port.js";
+import { installApprovalEventListener, makeApprovalActionHandler, makeApproveHandler } from "../src/daemon/approval.js";
+import { makeAskActionHandler } from "../src/daemon/ask.js";
+import { createPending, drainForReload } from "../src/daemon/pending.js";
 import { FakeWecomClient } from "./support/fake-wecom-client.js";
 
 const log = pino({ level: "silent" });
@@ -269,7 +269,7 @@ const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 20));
 // 审查卡的 builder / 点击处理都在 MirrorBridge 闭包里 (要真 codex pane 才走得到), 这里钉住闸的位置: 同一个 makeClickGuard,
 // 在「授信 / 跳过」分支里、置 busy 与任何改卡 / 授信动作之前; 「review」(只读) 的分支在闸之前直接返回。
 {
-  const src = readFileSync(new URL("../daemon/session/native-prompts.ts", import.meta.url), "utf8");
+  const src = readFileSync(new URL("../src/daemon/session/native-prompts.ts", import.meta.url), "utf8");
   assert.match(src, /import \{ (?:cardPortOfRegistry, )?makeClickGuard \} from "\.\.\/card-port\.js";/, "复用 card-port 的 makeClickGuard, 不另写一个");
   assert.equal((src.match(/makeClickGuard\(/g) ?? []).length, 1, "native-prompts 里只有一处造闸");
   const fn = src.slice(src.indexOf("const onHookReviewAction"));

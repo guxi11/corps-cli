@@ -1,7 +1,7 @@
 // 契约 §2 的 status 写入权, 2026-12-27 分析 §3: 别人回给我的 need 降级成线程回复 (说明「未关账」),
 // 其余 403 逐条写明原因 (谁何时关的 / 是 say 还是 trigger / 处理人是谁)。运行: npx tsx tests/room-reply-reasons.test.ts
 import assert from "node:assert/strict";
-import { DAEMON, applyOp, explainNotMine, judge, needAddressedTo, openDuties, type Draft, type JudgeCtx, type MsgRow, type Who } from "../shared/room.js";
+import { DAEMON, applyOp, explainNotMine, judge, needAddressedTo, openDuties, type Draft, type JudgeCtx, type MsgRow, type Who } from "../src/shared/room.js";
 import { H, rejects, room, say, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), C = W(uid(3)), human = H("T1");

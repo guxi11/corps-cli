@@ -4,11 +4,11 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import type { HumanLine, Transport } from "../shared/transport.js";
-import { installInboundRouter } from "../daemon/inbound.js";
-import { framesOfLine } from "../daemon/transport/line-frame.js";
-import { bindWizardStore, loadWizardStore } from "../daemon/wizard.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import type { HumanLine, Transport } from "../src/shared/transport.js";
+import { installInboundRouter } from "../src/daemon/inbound.js";
+import { framesOfLine } from "../src/daemon/transport/line-frame.js";
+import { bindWizardStore, loadWizardStore } from "../src/daemon/wizard.js";
 
 const line = (over: Partial<HumanLine> = {}): HumanLine => ({
   transport: "weixin", addr: { kind: "group", chat: "wx_a" }, isDm: false, sender: { id: "wx_a" },
@@ -98,10 +98,10 @@ console.log("integrate-wire: 非企微入站翻帧 / 回话与下载走传输 / 
 
 // ═══════════ 返修 (reviewer 7 条 + 次要) ═══════════
 import { readFileSync } from "node:fs";
-import { openSilentPlaceholder } from "../shared/transport.js";
-import { createTransportRegistry } from "../daemon/transports.js";
-import { routeRegistryMedia } from "../daemon/outbound.js";
-import { ackClaim } from "../daemon/claim.js";
+import { openSilentPlaceholder } from "../src/shared/transport.js";
+import { createTransportRegistry } from "../src/daemon/transports.js";
+import { routeRegistryMedia } from "../src/daemon/outbound.js";
+import { ackClaim } from "../src/daemon/claim.js";
 
 // 1. 占位: 只对 caps.placeholder.silent 的传输开; 飞书 / Slack 式「open 落一条消息」的传输不开 (没人持句柄收口 = 每句人话留一条孤儿)
 {
@@ -116,22 +116,22 @@ import { ackClaim } from "../daemon/claim.js";
   assert.equal(await openSilentPlaceholder(mk("slack", false), h), false);
   assert.equal(await openSilentPlaceholder(undefined, h), false);
   assert.deepEqual(opened, ["weixin"], "只有 silent 的开过");
-  const wx = readFileSync(new URL("../daemon/transport/weixin/transport.ts", import.meta.url), "utf8");
+  const wx = readFileSync(new URL("../src/daemon/transport/weixin/transport.ts", import.meta.url), "utf8");
   assert.match(wx, /placeholder: \{ windowMs: 24 \* 3600_000, silent: true \}/, "微信的 typing 占位声明 silent");
 }
 
 // 2. 源码守卫: mirror 的 plan / askq / picker 卡流不再传 client (传了就回落 cardPortOfClient → 飞书 / Slack 的卡发到企微 chatid、微信卡进已删入站半边的旧账)
 {
   // 步 2: picker 流程搬进 daemon/session/native-prompts.ts (approval 的流程入口由门面作为 approvalFlows 注入, 类型上本模块拿不到 client); plan / askq 在 onItem 里, 随步 4a 搬进 daemon/session/presenter/brief.ts。
-  const native = readFileSync(new URL("../daemon/session/native-prompts.ts", import.meta.url), "utf8");
-  const brief = readFileSync(new URL("../daemon/session/presenter/brief.ts", import.meta.url), "utf8");
+  const native = readFileSync(new URL("../src/daemon/session/native-prompts.ts", import.meta.url), "utf8");
+  const brief = readFileSync(new URL("../src/daemon/session/presenter/brief.ts", import.meta.url), "utf8");
   for (const [f, src] of [["runMirrorPlanFlow", brief], ["runMirrorAskqFlow", brief], ["runMirrorPickerFlow", native]] as const) {
     const call = new RegExp(`${f}\\(\\{([\\s\\S]*?)\\n\\s{8,12}\\}\\)`).exec(src)?.[1] ?? "";
     assert.ok(call, `${f} 调用点找得到`);
     assert.ok(!/^\s*client,?$/m.test(call), `${f} 不传 client`);
     assert.match(call, /^\s*cards,?$/m, `${f} 传 registry 卡片端口`);
   }
-  const idx = readFileSync(new URL("../daemon/index.ts", import.meta.url), "utf8");
+  const idx = readFileSync(new URL("../src/daemon/index.ts", import.meta.url), "utf8");
   assert.ok(!/client: ws\.client, cards: cardPort/.test(idx), "index.ts 不再同时传 client");
 }
 

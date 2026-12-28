@@ -17,7 +17,7 @@ const {
   TemplateError,
   MAX_TEMPLATE_BYTES,
   MAX_PARAM_VALUE_BYTES,
-} = await tsImport("../shared/task-template.ts", import.meta.url);
+} = await tsImport("../src/shared/task-template.ts", import.meta.url);
 
 // 每个用例独立的工作区 (baseDir) + 一个工作区外的真实文件 (realpath 要能走通才会
 // 轮到包含检查, 否则先报 not found, 测不到越界分支)。

@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { normalizeClaude } from "../shared/cli-backends.js";
-import { openToolUses } from "../daemon/peers.js";
+import { normalizeClaude } from "../src/shared/cli-backends.js";
+import { openToolUses } from "../src/daemon/peers.js";
 
 const blob = (role: string, content: unknown[]) => ({ type: "api-request-blob", sessionId: "s", hash: "h" + Math.random(), message: { role, content } });
 assert.equal(normalizeClaude(blob("assistant", [{ type: "tool_use", id: "t1", name: "Bash" }])), null);

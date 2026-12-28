@@ -1,7 +1,7 @@
 // room-tidy: 名册已无的 uid 任何 room 都退; dm / adhoc 里交差的执行者退; 绑定 room 不按闲置清。
 import assert from "node:assert/strict";
-import { applyOp, foldRoom, msgIdOf, roomHost, type MsgRow, type RoomState, type Who } from "../shared/room.js";
-import { selectTidy, tidyLeaveOps, type TidyCtx } from "../daemon/room-tidy.js";
+import { applyOp, foldRoom, msgIdOf, roomHost, type MsgRow, type RoomState, type Who } from "../src/shared/room.js";
+import { selectTidy, tidyLeaveOps, type TidyCtx } from "../src/daemon/room-tidy.js";
 import { uid, W } from "./room-fixture.js";
 
 const T0 = 1_000_000_000_000;

@@ -1,11 +1,11 @@
 // 停滞账的判定与收账 (2026-12-11): 陈旧 GC 的判据 (shared/room-stale)、人名下 duty 到顶自动收账、
 // 停审批卡的升级。三个都是纯函数, 用 fixture 直接构造账本行。
 import assert from "node:assert/strict";
-import { DAEMON, applyOp, type MsgRow } from "../shared/room.js";
-import { buildClosedDone, buildDescendantActivity, buildOpenChildDuties, groupSysOf, overdueDue, parkedOverdue } from "../shared/room-overdue.js";
-import { staleDutyDue } from "../shared/room-stale.js";
-import { staleGcAutoDue } from "../daemon/room-stale-gc.js";
-import { ConfigSchema } from "../shared/config.js";
+import { DAEMON, applyOp, type MsgRow } from "../src/shared/room.js";
+import { buildClosedDone, buildDescendantActivity, buildOpenChildDuties, groupSysOf, overdueDue, parkedOverdue } from "../src/shared/room-overdue.js";
+import { staleDutyDue } from "../src/shared/room-stale.js";
+import { staleGcAutoDue } from "../src/daemon/room-stale-gc.js";
+import { ConfigSchema } from "../src/shared/config.js";
 import { H, W, room, say, uid } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), C = W(uid(3)), T = H("T1");

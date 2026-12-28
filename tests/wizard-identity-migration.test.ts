@@ -13,8 +13,8 @@ import {
   migrateIdentities,
   referencedTargets,
   type WizardStore,
-} from "../daemon/wizard.js";
-import { foldLegacyRoutes } from "../shared/legacy-routes.js";
+} from "../src/daemon/wizard.js";
+import { foldLegacyRoutes } from "../src/shared/legacy-routes.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "wiz-ident-"));
 const scratch = (name: string): string => { const d = join(ROOT, name); mkdirSync(d, { recursive: true }); return d; };

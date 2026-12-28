@@ -12,14 +12,14 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
+import { ConfigSchema } from "../src/shared/config.js";
 
-const { initDetailPersistence, recordTurnStart, getDetail } = await import("../daemon/detail.js");
-const { createBriefPresenter } = await import("../daemon/session/presenter/brief.js");
-const { createTurns } = await import("../daemon/session/turns.js");
-const { createSessionEvents } = await import("../daemon/session/events.js");
-const { NO_IDENTITY } = await import("../daemon/session/types.js");
-const approvalFlows = await import("../daemon/approval.js");
+const { initDetailPersistence, recordTurnStart, getDetail } = await import("../src/daemon/detail.js");
+const { createBriefPresenter } = await import("../src/daemon/session/presenter/brief.js");
+const { createTurns } = await import("../src/daemon/session/turns.js");
+const { createSessionEvents } = await import("../src/daemon/session/events.js");
+const { NO_IDENTITY } = await import("../src/daemon/session/types.js");
+const approvalFlows = await import("../src/daemon/approval.js");
 
 initDetailPersistence(mkdtempSync(join(tmpdir(), "strict-outbound-")));
 

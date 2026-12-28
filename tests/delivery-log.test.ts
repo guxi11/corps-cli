@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DELIVERY_KEEP_MS, deliveryLogPath, openDeliveryLog, type DeliveryEvent } from "../daemon/delivery-log.js";
-import { openRoomStore } from "../daemon/rooms.js";
-import { createRoomHub, type PasteResult } from "../daemon/room-hub.js";
-import { DAEMON, type Who } from "../shared/room.js";
+import { DELIVERY_KEEP_MS, deliveryLogPath, openDeliveryLog, type DeliveryEvent } from "../src/daemon/delivery-log.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import { createRoomHub, type PasteResult } from "../src/daemon/room-hub.js";
+import { DAEMON, type Who } from "../src/shared/room.js";
 import { uid } from "./room-fixture.js";
 
 const dir = mkdtempSync(join(tmpdir(), "delivery-log-"));

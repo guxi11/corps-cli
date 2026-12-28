@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createKeyedScheduler } from "../shared/keyed-scheduler.js";
+import { createKeyedScheduler } from "../src/shared/keyed-scheduler.js";
 
 const deferred = () => {
   let resolve!: () => void;

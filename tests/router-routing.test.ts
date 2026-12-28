@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { contextMaterials } from "../daemon/peers.js";
-import { commonStems, decide, isSmallTask, occupies, rankCandidates, renderCandidates, signalReasons, tierFor, type RouteRow } from "../daemon/route.js";
+import { contextMaterials } from "../src/daemon/peers.js";
+import { commonStems, decide, isSmallTask, occupies, rankCandidates, renderCandidates, signalReasons, tierFor, type RouteRow } from "../src/daemon/route.js";
 
 const now = 1_000_000;
 const ttlMs = 60_000;

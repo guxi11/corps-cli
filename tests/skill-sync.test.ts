@@ -8,7 +8,7 @@ import { join } from "node:path";
 import {
   bundleRoot, bundledSkillNames, clearSkillHold, materializeSkill, packageVersion, pinSkill, planSkillMerge, readStamps,
   removeSkill, scanSkillDir, signatureOf, skillDirOf, type SkillFile,
-} from "../shared/skill-sync.js";
+} from "../src/shared/skill-sync.js";
 
 const f = (rel: string, sha: string): SkillFile => ({ rel, sha });
 const bundled = [f("SKILL.md", "a1"), f("references/x.md", "b1")];

@@ -7,11 +7,11 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { BRAND_EMOJI, DEFAULT_TIER, SIGIL_SRC, TIER_EMOJI, tierEmoji } from "../shared/brand-ids.js";
-import { chatScript, renderChatPage } from "../shared/chat-render.js";
+import { BRAND_EMOJI, DEFAULT_TIER, SIGIL_SRC, TIER_EMOJI, tierEmoji } from "../src/shared/brand-ids.js";
+import { chatScript, renderChatPage } from "../src/shared/chat-render.js";
 import {
   allNames, bindTagLinker, chatHead, createdAck, linkTags, nameTokenRe, parseTagHeader, rawTagHeader, stripSigil, tagBadge, tagHead, unlinkTags, withLinkedTagHeader, withTagHeader,
-} from "../shared/session-label.js";
+} from "../src/shared/session-label.js";
 
 const ULTRA = "\u{1F934}";                          // 🤴
 const HARD = "\u{1F9D1}\u200D\u2708\uFE0F";         // 🧑‍✈️ (ZWJ 序列, 带 VS16)
@@ -139,7 +139,7 @@ assert.equal(linkTags("chat:a#u", `${BRAND} hh 看下`).includes(`[${BRAND} hh](
       if (text.includes(BRAND) || /\\u\{1FAE1\}/i.test(text)) hits.push(full.slice(root.length + 1));
     }
   };
-  for (const d of ["daemon", "shared", "mcp", "web", "cli", "hooks", "scripts"]) walk(join(root, d));
+  for (const d of ["src", "hooks", "scripts"]) walk(join(root, d));
   assert.deepEqual(hits, [], "🫡 字面量只在 shared/brand-ids.ts");
 }
 

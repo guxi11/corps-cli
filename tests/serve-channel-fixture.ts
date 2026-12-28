@@ -3,7 +3,7 @@
 // 用法 (一条命令只跑一件事, 截完 kill): npx tsx tests/serve-channel-fixture.ts [端口, 缺省 0 = 随机]
 //   启动后第一行打印 http://127.0.0.1:<port>/role?id=demo —— 把它交给 `node scripts/shot.mjs --url …`。
 import { createServer } from "node:http";
-import { chatScript, chatStyles, chatVendor, renderChatPage } from "../shared/chat-render.js";
+import { chatScript, chatStyles, chatVendor, renderChatPage } from "../src/shared/chat-render.js";
 import { demoChannelWorld } from "./fixture-channel-world.mjs";
 
 const server = createServer((req, res) => {

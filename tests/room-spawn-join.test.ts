@@ -1,7 +1,7 @@
 // room? 参数的顺序: 验 room 目标 → 入座 → append (daemon/room-spawn.ts), 用真 judge / 真 fold。
 import assert from "node:assert/strict";
-import { applyOp, judge, whoKey, type RoomState, type Who } from "../shared/room.js";
-import { checkRoomTarget, seatThenAppend } from "../daemon/room-spawn.js";
+import { applyOp, judge, whoKey, type RoomState, type Who } from "../src/shared/room.js";
+import { checkRoomTarget, seatThenAppend } from "../src/daemon/room-spawn.js";
 import { room, uid, W } from "./room-fixture.js";
 
 const ME = W(uid(1)), KID = W(uid(2));

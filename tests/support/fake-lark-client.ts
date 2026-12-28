@@ -1,11 +1,11 @@
 // 假飞书 client: 实现 daemon/transport/feishu/client.ts 的 FeishuClient, 所有出站落在 sent[], 入站由 emit* 驱动 —— 测试不联网。
 // 事件样例按官方文档的 JSON 写 (嵌套的 {schema, header, event}), 经 flattenEvent 摊平后交给处理器, 与 SDK 派发形状一致。
 import pino from "pino";
-import { failOf, type Api, type FeishuClient, type FeishuHandlers, type Receiver } from "../../daemon/transport/feishu/client.js";
-import { flattenEvent, type LarkCardEvent, type LarkHistoryItem, type LarkMessageEvent } from "../../daemon/transport/feishu/types.js";
-import type { Card, HumanLine } from "../../shared/transport.js";
+import { failOf, type Api, type FeishuClient, type FeishuHandlers, type Receiver } from "../../src/daemon/transport/feishu/client.js";
+import { flattenEvent, type LarkCardEvent, type LarkHistoryItem, type LarkMessageEvent } from "../../src/daemon/transport/feishu/types.js";
+import type { Card, HumanLine } from "../../src/shared/transport.js";
 import type { ContractRig } from "./transport-contract.js";
-import { createFeishuTransport } from "../../daemon/transport/feishu/transport.js";
+import { createFeishuTransport } from "../../src/daemon/transport/feishu/transport.js";
 
 export const BOT_OPEN_ID = "ou_bot_self";
 

@@ -7,7 +7,7 @@ import assert from "node:assert";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { prepareSessionHooks, sessionHookArgs } from "../shared/session-hooks.js";
+import { prepareSessionHooks, sessionHookArgs } from "../src/shared/session-hooks.js";
 
 const dir = mkdtempSync(join(tmpdir(), "corps-session-hooks-"));
 try {

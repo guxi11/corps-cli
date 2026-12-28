@@ -6,7 +6,7 @@ import { join } from "node:path";
 import {
   cacheTtlSec, contextMaterials, lastContextTokens, lastExchange, lastModel, makeStatMemo,
   peersMemoClear, peersMemoStats, recentAsks, summarizeTail,
-} from "../daemon/peers.js";
+} from "../src/daemon/peers.js";
 
 const dir = mkdtempSync(join(tmpdir(), "peers-memo-"));
 const path = join(dir, "s.jsonl");

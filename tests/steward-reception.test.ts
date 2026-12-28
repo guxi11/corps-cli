@@ -6,9 +6,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { ConfigSchema } from "../shared/config.js";
-import { bindWizardStore, loadWizardStore } from "../daemon/wizard.js";
-import { installInboundRouter } from "../daemon/inbound.js";
+import { ConfigSchema } from "../src/shared/config.js";
+import { bindWizardStore, loadWizardStore } from "../src/daemon/wizard.js";
+import { installInboundRouter } from "../src/daemon/inbound.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "reception-"));
 const cfg = ConfigSchema.parse({

@@ -1,8 +1,8 @@
 // room 起名: name op 只改显示别名 —— fold 可增量覆盖, 寻址 (id / 成员 / seq) 一律不动,
 // 改名的权限只认当前 host (人也不行)。
 import assert from "node:assert/strict";
-import { canRename, foldRoom, roomHost, type RoomOp } from "../shared/room.js";
-import { buildRoomFact } from "../shared/room-view.js";
+import { canRename, foldRoom, roomHost, type RoomOp } from "../src/shared/room.js";
+import { buildRoomFact } from "../src/shared/room-view.js";
 import { uid, W } from "./room-fixture.js";
 
 const A = uid(1), B = uid(2), C = uid(3);

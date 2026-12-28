@@ -9,21 +9,21 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConfigSchema } from "../shared/config.js";
+import { ConfigSchema } from "../src/shared/config.js";
 import {
   channelBaseOf, foreignThreadRoomId, isForeignId, isTopicRoomId, parseForeignThreadId, parseThreadRoomId, parseTopicRoomId, topicOfChannelBase, topicRoomLabel,
-} from "../shared/topic-room.js";
-import { kindOf, kindOfId, specOf, transportOfRoomId } from "../shared/room-kind.js";
-import { channelNameOf, channelOf, channelRefOf, knownChannels, topicRoomsOf } from "../daemon/channel-posts.js";
-import { channelKeyOf, channelMonitorWanted } from "../daemon/channel-onboarding.js";
-import { appointedChannelSteward, stewardIdentityOf } from "../daemon/steward.js";
-import { loadWizardStore } from "../daemon/wizard.js";
-import { channelNewPost, newPostChannelOf, newPostTopicOfRef } from "../daemon/channel-newpost.js";
-import { planOutbound, registryRoomOf } from "../daemon/outbound.js";
-import { createTransportRegistry } from "../daemon/transports.js";
-import { DAEMON, type Verdict } from "../shared/room.js";
+} from "../src/shared/topic-room.js";
+import { kindOf, kindOfId, specOf, transportOfRoomId } from "../src/shared/room-kind.js";
+import { channelNameOf, channelOf, channelRefOf, knownChannels, topicRoomsOf } from "../src/daemon/channel-posts.js";
+import { channelKeyOf, channelMonitorWanted } from "../src/daemon/channel-onboarding.js";
+import { appointedChannelSteward, stewardIdentityOf } from "../src/daemon/steward.js";
+import { loadWizardStore } from "../src/daemon/wizard.js";
+import { channelNewPost, newPostChannelOf, newPostTopicOfRef } from "../src/daemon/channel-newpost.js";
+import { planOutbound, registryRoomOf } from "../src/daemon/outbound.js";
+import { createTransportRegistry } from "../src/daemon/transports.js";
+import { DAEMON, type Verdict } from "../src/shared/room.js";
 import { createFakeTransport } from "./support/fake-transport.js";
-import { authPrincipals } from "../daemon/inbound.js";
+import { authPrincipals } from "../src/daemon/inbound.js";
 
 const ok = (what: string): void => console.log(`  ✓ ${what}`);
 const ROOT = mkdtempSync(join(tmpdir(), "feishu-topic-"));

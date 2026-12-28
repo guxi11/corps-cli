@@ -1,6 +1,6 @@
 // `corps audit <arg>`: 名字 (.name) 优先, 其次旧的 #slot 形式。运行: npx tsx tests/audit-pick.test.ts
 import assert from "node:assert/strict";
-import { pickMirror } from "../daemon/audit.js";
+import { pickMirror } from "../src/daemon/audit.js";
 
 const mirrors = [
   { sessionId: "a", jsonlPath: "a", target: "chat:wr1" },
