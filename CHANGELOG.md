@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.3.11] - 2026-12-28
+
 ### Changed
 - **skill 只对对应传输的会话携带 (人 a519e283.455)** — 以前 `skills/wecom-unified` 被无差别 `--plugin-dir` 注入每个会话, 飞书 / Slack 的 pane 也背着企微 skill。现在包里多一张清单 `skills/transports.json` (`{"wecom-unified": ["wecom"]}`), 写明哪个 skill 只给哪种 IM 的会话; **没列在清单里的 skill (含用户自己放进 `<stateDir>/skills` 的) 照旧所有传输都带**, skill 目录本体 / 物化布局 (`<stateDir>/skills/<name>`, stamp) 一字未动, 所以老装机不用迁移、也不会出现重复目录。spawn 时 (冷启动 / `--resume` 重生 / 克隆 / 备用池 / 一次性 `--resume -p` 注入) 用会话 target 的 home 群判所属传输 (`skillTransportOf` = `transportOfRoomId(baseOfKey(target))`: 私有成员 / `#slot` 也按 home 群), 只挂清单允许的。**判不出传输 (没给 target、daemon 内部会话) = 不带受限的 skill**: 企微 skill 对别的传输没用, 而「判不出」只会发生在非 IM 会话上, 误带的代价 (多一批无用工具知识) 比误漏小, 但这里选更保守的不带。插件壳由单个 `session-skill-plugin/` 改为按分档的 `session-skill-plugins/<wecom|_>/` (飞书 / Slack / 微信 / 认不出共用 `_`); 备用池的键多了这一档, 飞书会话不会领到带企微 skill 的备用。**已在跑的 pane 不动** (启动行还指着旧壳 `session-skill-plugin/`, 留着不删), 下次 spawn / resume 生效。测试 `tests/session-skills-transport.test.ts`。
 - **服务模板目录合并: `systemd/` + `launchd/` → `deploy/{systemd,launchd}/` (人 a519e283.452)** — 子目录与模板文件名不变; `scripts/install.sh` 渲染路径、`package.json` `files`、CLAUDE.md / `docs/guides/usage.md` 里的引用同步。`cli/corps.sh` 位置不动; 已安装的 unit / plist 是渲染后的副本, 不受影响, 下次 `install.sh` 才读新路径。
@@ -277,7 +279,8 @@
 - **`wezard update` / `uninstall` 跟上 npm 包名 `corps-cli`, 并迁走旧全局包** — `cli/wezard.sh update` 的 `npm view` / `npm root -g` 下的目录 / `npm i -g` / 各条提示全部改为 `corps-cli` (命令名 `wezard*`、状态目录、插件与 marketplace 名 `wezard@wezard-local` 不变); `uninstall` 末尾提示、重装提示、帮助行同步。机器上全局装的还是旧包 `wezard` 时, 它们与 corps-cli 提供同名 bin, 直接 `npm i -g corps-cli` 会 `EEXIST`: 现在「已是最新」只按 corps-cli 的全局目录判, 有旧包 (哪怕 corps-cli 已最新) 一律算需要更新, 并**先 `npm uninstall -g` 旧包 (有 corps-cli 则一并卸, 让重装重建 bin 链), 再 `npm i -g corps-cli@<ver>`**, 不用 `--force` —— 实测先 `--force` 装新包、再卸旧包会把新包的 `wezard` bin 链一并删掉。update 本身可能就跑在旧包目录里的脚本上: bash 已把整段 `case` 解析进内存、被 unlink 的文件靠已打开的 fd 照读, 之后只 `exec` 新副本的 `__update-finish`; 装新包失败则尽力把原先那个包装回去并退出非 0。`__update-finish` 认得 daemon 的 unit / plist 仍指向 `…/node_modules/wezard`, 打印专门提示并 repoint 到新目录 (这类路径不再可能被误判成 dev 检出); 若 Claude 的 `wezard-local` marketplace (目录源, 绝对路径) 仍指向旧包目录, 打印重新注册的命令 (只提示不自动改)。`scripts/postinstall.sh` / `install.sh` / `uninstall.sh` 不含包名或全局目录名依赖, 未改。
   - 测试: `tests/update-pkg-migrate.test.ts` (新: 假 `npm` 放进 PATH 驱动真的 `wezard.sh update`, 断言 npm 调用及顺序 —— 只装旧 `wezard` / 已是最新 corps-cli / 旧版 corps-cli, 另含脚本跑在被卸的旧包目录里、装新包失败回装、corps-cli 旁残留旧包、`__update-finish` 认旧目录)。
 
-[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.10...HEAD
+[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.11...HEAD
+[0.3.11]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.10...corps-v0.3.11
 [0.3.10]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.9...corps-v0.3.10
 [0.3.9]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.8...corps-v0.3.9
 [0.3.8]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.7...corps-v0.3.8
