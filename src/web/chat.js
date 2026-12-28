@@ -1579,24 +1579,26 @@
   // 一件 duty 在哪儿出现都读这一张表: 状态词 / 图标字 / 颜色 (颜色在 chat.css 的 .du-pill.st-* 与 --st-* token, 与这里的状态键一一对应)。
   // 三种形态共用它: pill (列表行 · 成员行 · 派活行头 · 派活行下的账 chip), card (右栏事项 · 成员模式的欠 / 被欠), 交代卡 (消息流里的关账回复)。
   // 判据只用服务端已有字段: open / status / at / ball (球不在处理人手里: 处理人是人, 或处理人反问了提问方 → dutyBall)。不改账本。
-  var DU_LATE_MS = 3600000;   // 开着超过这么久没交代算逾期 (与催办 remindMin 的缺省同量级; 前端不知道配置)
+  // 「逾期」只认服务端的 late (dutyFacts / DutyMark / DebtItem 上, 口径 = daemon 催办: 看无动静时长, 子件血缘上的活动算数, 处理人忙着不算) ——
+  // 前端不再按「开账多久」自己猜: 没有 late 就是「进行中」(蓝), 不画红框。
   var DU = {
     doing: { word: '进行中', hint: '球在处理人手里, 正在做' },
     wait: { word: '等', hint: '球在人手里: 处理人是人, 或成员反问了人' },
     peer: { word: '等', hint: '球在同伴手里: 处理人反问了提问方, 等对方回话' },
-    late: { word: '逾期', hint: '开着超过 1 小时还没交代' },
-    ok: { word: '已交代', ic: '✓', hint: '处理人已 done / passed 关账' },
+    late: { word: '逾期', hint: '处理人这条账已久无动静 (按催办口径, 由服务端判定)' },
+    ok: { word: '已交代', ic: '✓', hint: '处理人已 done 关账' },
+    passed: { word: '无需答复', ic: '⊘', hint: '处理人以 passed 关账: 这件事无需答复 (不算交付)' },
     off: { word: '已取消', ic: '⊘', hint: '处理人以 canceled 关账' },
     // 一条 need (成员反问人) 自己的两态: 它在人名下开的账还开着 = 仍在等人 (琥珀); 人已回 (账已关) = 中性灰。duState 不产出它们, 由 needSt 按账本读。
     need: { word: '需要回复', hint: '成员在等你回复这一条 (它在你名下开的账还开着)' },
     replied: { word: '已回复', hint: '你已经回复过这一条 (账已关)' },
   };
-  // o = { open, status, at, ball: { who, name } | null }; 已关: canceled → off, 其余 → ok。球在人手里恒是 wait (逾期也不盖掉: 人才是要动的那个)。
+  // o = { open, status, at, late, ball: { who, name } | null }; 已关: canceled → off, passed → passed (无需答复, 单列不与已交代同词), 其余 → ok。球在人手里恒是 wait (逾期也不盖掉: 人才是要动的那个)。
   var duState = function (o) {
-    if (!o.open) return o.status === 'canceled' ? 'off' : 'ok';
+    if (!o.open) return o.status === 'canceled' ? 'off' : o.status === 'passed' ? 'passed' : 'ok';
     var b = o.ball;
     if (b && b.who && b.who.kind === 'human') return 'wait';
-    if (o.at && srvNow() - o.at > DU_LATE_MS) return 'late';
+    if (o.late) return 'late';
     return b ? 'peer' : 'doing';
   };
   var duIsMe = function (b) { var k = viewerKey(); return !!(k && b && b.who && b.who.kind + ':' + b.who.id === k); };
@@ -1618,7 +1620,7 @@
       duWordHTML(st, o) + (opt.n ? '<em class="du-n">' + opt.n + '</em>' : '') + (opt.x ? '<span class="du-x">' + esc(opt.x) + '</span>' : '') + '</' + (opt.attrs ? 'button' : 'span') + '>';
   };
   // 数据源 → 统一模型: room 事项 (dutyFacts) / 派活行的标 (DutyMark) / 名片的欠 · 被欠 (DebtItem) / 关账标 (CloseMark)。
-  var duOfFact = function (d) { return { open: true, at: d.at, ball: d.ball || null, msg: d.msg, room: D.roomId, title: d.title || d.summary, askerName: d.askerName, holderName: d.holderName, holder: d.holder, kind: d.kind, seq: d.seq }; };
+  var duOfFact = function (d) { return { open: true, late: !!d.late, at: d.at, ball: d.ball || null, msg: d.msg, room: D.roomId, title: d.title || d.summary, askerName: d.askerName, holderName: d.holderName, holder: d.holder, kind: d.kind, seq: d.seq }; };
   // 欠 / 被欠: 对方的身份 (新 daemon 给 otherWho; 老 daemon 只给名字 → 按名册里的名字 (wizard 名全机唯一) 找节点, 找不到就只是一段字), 名字据此做成可点的链接。
   var debtNid = function (x) {
     if (x.otherWho) return nodeIdOf(x.otherWho);
@@ -1627,7 +1629,7 @@
   };
   var duOfDebt = function (x, asHolder, me) {
     var nid = debtNid(x);
-    return { open: true, at: x.at, ball: x.ball || null, msg: x.msg, room: x.room, roomLabel: x.roomLabel, title: x.title, kind: x.kind,
+    return { open: true, late: !!x.late, at: x.at, ball: x.ball || null, msg: x.msg, room: x.room, roomLabel: x.roomLabel, title: x.title, kind: x.kind,
       askerName: asHolder ? x.other : me, holderName: asHolder ? me : x.other, askerNid: asHolder ? nid : '', holderNid: asHolder ? '' : nid };
   };
   var duOfClose = function (c, closeMsg, room) {
@@ -1660,7 +1662,7 @@
   // ── 账的两端互指 + 过程摘要条 ──
   // 派活行说「开着 / 已交代」, 回复行说「交代了哪件事」: 数据是服务端从 duty 事实读出来挂在消息上的 (m.duties / m.closed), 不进账本。
   // 过程摘要 (m.dg) 是一行人话: 几次调用 / 改了哪些文件 / commit / 耗时 —— 收起态就看得出做了什么, 点开才是原始日志。
-  var duOfMark = function (d) { return { open: d.open, status: d.status, at: d.at, closedAt: d.closedAt, ball: d.ball || null }; };
+  var duOfMark = function (d) { return { open: d.open, late: !!d.late, status: d.status, at: d.at, closedAt: d.closedAt, ball: d.ball || null }; };
   var dutyTail = function (m) {
     var out = '', ds = m.duties || [];
     var open = ds.filter(function (d) { return d.open; }), closed = ds.filter(function (d) { return !d.open; });
@@ -1685,7 +1687,7 @@
     return out;
   };
   // 多个处理人时挑「最该被看到」的状态: 等人 → 逾期 → 等同伴 → 进行中。
-  var DU_RANK = ['wait', 'late', 'peer', 'doing', 'ok', 'off'];
+  var DU_RANK = ['wait', 'late', 'peer', 'doing', 'ok', 'passed', 'off'];
   var GEAR_SVG = '<svg class="rv-gear" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v1.8M8 12.6v1.8M1.6 8h1.8M12.6 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3"/></svg>';
   var dgLine = function (m) {
     return m.dg && m.turn ? '<button type="button" class="rv-open rv-dg" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="在右栏看这一轮的过程">' + GEAR_SVG + '<span class="rv-dgt">' + esc(m.dg) + '</span><i class="rv-och" aria-hidden="true"></i></button>' : '';
@@ -1750,10 +1752,12 @@
   };
   var dutySectionHTML = function () {
     var ds = roomDuties(), folded = !S.duFold[D.roomId];
-    var offN = ds.closed.filter(function (o) { return duState(o) === 'off'; }).length;
+    var cnt = function (st) { return ds.closed.filter(function (o) { return duState(o) === st; }).length; };
+    // 折叠行: 已交代 N · 无需答复 N · 已取消 N (为 0 的不写)
+    var foldTxt = ['ok', 'passed', 'off'].map(function (st) { var n = cnt(st); return n ? DU[st].word + ' ' + n : ''; }).filter(Boolean).join(' · ');
     var fold = ds.closed.length
       ? '<button type="button" class="du-fold' + (folded ? '' : ' on') + '" data-du-fold="1" aria-expanded="' + (folded ? 'false' : 'true') + '" title="最近关掉的账 (已加载的消息里): 点开看, 点卡定位到派活行, 点「交代」到关账行">' +
-        esc(DU.ok.word) + ' ' + (ds.closed.length - offN) + (offN ? ' · ' + esc(DU.off.word) + ' ' + offN : '') + '<i class="gs-ch"></i></button>' : '';
+        esc(foldTxt) + '<i class="gs-ch"></i></button>' : '';
     return '<div class="cx-sec cx-duties" id="cx-duties"><h3 class="cx-sh" title="本 room 里还开着的 duty: chat_ask / 派活 / 人话开出、处理人还没 chat_reply done · passed · canceled">事项 <b>' + ds.open.length + '</b></h3>' +
       (ds.open.length ? '<div class="du-list">' + dutyCardsHTML(ds.open) + '</div>' : '<p class="cx-empty">没有未决事项</p>') + fold +
       (ds.closed.length && !folded ? '<div class="du-list closed">' + dutyCardsHTML(ds.closed.slice(0, 12)) + '</div>' : '') + '</div>';
@@ -2251,14 +2255,14 @@
   };
   var handoffHTML = function (m) {
     var c = m.closed[0], ok = c.status === 'done' || c.status === 'passed';
-    var st = ok ? 'ok' : 'off';   // 状态词来自同一张 DU 表, 与 pill / 事项卡一字不差
+    var st = c.status === 'passed' ? 'passed' : ok ? 'ok' : 'off';   // 状态词来自同一张 DU 表, 与 pill / 事项卡一字不差
     var bar = '<button type="button" class="rv-hbar dt-jump" data-qid="' + esc(c.ask) + '" data-qroom="' + esc(m.room || '') + '" title="点击跳到' + esc(safeName(c.askerName || '?')) + '派活的那一行">' +
       '<span class="du-wd st-' + st + '" data-du="' + st + '">' + duWordHTML(st) + '</span>' + (c.title ? '<span class="rv-ht">' + esc(clipText(c.title, 60)) + '</span>' : '') +
       (m.closed.length > 1 ? '<span class="rv-hm">+' + (m.closed.length - 1) + '</span>' : '') +
       '<span class="rv-hd2">用时 ' + esc(bdDur(c.closedAt - c.at)) + '</span></button>';
     var body = m.text && m.text.trim() ? md(m.text) : '';
     var files = (m.files || []).map(function (f) { return chip('📎 ' + f.name, 'file'); }).join('');
-    return '<div class="rv-bub rv-card ' + (ok ? 'ok' : 'off') + '">' + bar + '<div class="rv-cb">' + (body ? '<div class="rv-tx">' + body + '</div>' : '<p class="rv-empty">(无正文)</p>') +
+    return '<div class="rv-bub rv-card ' + (c.status === 'done' ? 'ok' : 'off') + '">' + bar + '<div class="rv-cb">' + (body ? '<div class="rv-tx">' + body + '</div>' : '<p class="rv-empty">(无正文)</p>') +
       (files ? '<div class="rv-files">' + files + '</div>' : '') + (m.rems || '') + artifactRow(m) + '</div></div>';
   };
   // noDg: 同一轮说了好几句时, 活动条只挂在第一句上 (listHTML / streamHTML 按轮记)。
@@ -2563,9 +2567,9 @@
     ['overdue', '已超时', '开着, 且距最后一次活动超过催办阈值 (与 daemon 的催办同口径)'],
     ['open', '开着', '开着, 没到超时'],
     ['done', DU.ok.word, '处理人以 done 关账'],
-    ['dropped', DU.off.word + ' / passed', '处理人以 canceled / passed 关账 (没做, 不算交付)'],
+    ['dropped', DU.off.word + ' / ' + DU.passed.word, '处理人以 canceled / passed 关账 (没做, 不算交付)'],
   ];
-  var BD_CLOSE = { canceled: DU.off.word, passed: 'passed', done: DU.ok.word };
+  var BD_CLOSE = { canceled: DU.off.word, passed: DU.passed.word, done: DU.ok.word };
   // view: 'tree' = 进展树 (按 for 把一件事的人话 / 派 / 子派串起来) | 'cols' = 四列账 + 陈年折叠条; blk = 树的 chip 过滤 (空 = 不滤); showStale = 展开陈年。
   var BD_VIEW_KEY = 'corps.role.boardView';
   var B = { who: '', win: -1, scope: 'role', room: '', channel: '', limit: 30, data: null, err: '', loading: false, gen: 0, at: 0,

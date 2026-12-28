@@ -200,3 +200,9 @@
 - **标题里「用户 5062·用户 5062·z」的第二个根因**: 旧版 me-room 用 `normalizeTag` 把飞书 id 截成 `feishu-ou_5062…` 写进 join 行, 人说话的作者 id 却是真 id `feishu:ou_5062…`, 同一个人变成两个成员 (名字表只认真 id → 一个叫 z、一个叫「用户 5062」)。同样在显示层解决: `humanAliasNames` 给昵称表补旧写法的别名键, `sameHuman()` 认回同一个人 (`room-view` 不再把「说过话的真 id」补成第二个参与者), 标题 (`memberLabel` / 前端 `memberNames`) 同名只算一位。新版 me-room 用 `meUser` 无损编码, 这个问题只剩老数据。
 - **账本里写死的注册名也换**: daemon 写的系统行正文 (overdue 提醒 `.me-feishu-ou_…`)、web 1:1 room 的存量 title (`web · z ↔ .me-feishu-ou_…`)、最后一句预览带着注册名, 不能靠改显示名解决 —— daemon 随世界快照带 `WorldFacts.nameAliases` (注册名 → 显示名, 只含被换名的 me 分身), `chat-http` 出 room / wizard 消息、重建 rooms 时按它换 (`scrubNames`, 长名先换; svr 合并快照时透传); 账本不改。线上用 `scripts/shot.mjs --forbid 'ou_[0-9a-f]|feishu-ou'` 守着: 页面可见文本里零命中才出图。
 - **遗留**: 老 me-room 的 join 行里还是有损 id (没迁移, 显示层兜住); 成员数 / 头像里的「同一个人两个 id」只在 `buildRoomFacts` 里去重了说话人那一支, 两个 id 都在 join 行里的更老形态不处理。
+
+### P4a 返修 (2026-12-28, 验收遗留 2 / 3)
+
+- **逾期只认服务端**: 前端常量 `DU_LATE_MS` (开账满 1 小时) 删掉 —— 线上有人正在推进的账也成片标红, 且与 daemon 口径不符。现在 `dutyFacts` / `DutyMark` / `DebtItem` 上多一个可选 `late: true`, 由路由边界 (`chat-http.ts` `lateFor` → `duty-enrich.ts` `lateOracle`) 调 `shared/room-overdue.ts` 已有的 `overdueStateOf` 算 (同看板「超时」列: 看无动静时长, 子件 `for` 血缘上的活动算数, 球在人手里 / 子件还开着不算; 阈值取 `WorldFacts.overdueMin`, 即 `rooms.overdue.remindMin / groupMin`), 再加一条「处理人此刻在跑一轮 (busy 且没停在审批卡上) 不算」—— 与催办扫描「忙的这一轮不催」同义。`room-overdue.ts` 签名没动; 判据只有这一份, 前端 / room-view 都不另写。没有 `late` = 「进行中 · 已 N」蓝色, 不画红框; 人话行上的「X 欠 Y」逾期标走同一字段。
+- **passed 单列**: DU 表多一项 `passed` (词「无需答复」, 中性灰, 与 off 同色不同词), 不再与「已交代」同词; 交代卡的状态栏 / 派活行 chip / 事项卡一字不差; 看板仍放在非交付那一列 (词也换成「无需答复」)。事项段折叠行写成「已交代 N · 无需答复 N · 已取消 N」(为 0 的不写)。
+- 遗留不变: 「已交代 N」只数已加载消息里的关账标; 公告折叠留给 P4 第二段 / P5。

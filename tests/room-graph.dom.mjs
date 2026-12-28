@@ -1376,12 +1376,15 @@ try {
     const U1 = who("human", "U1");
     globalThis.__webMe = { id: "U1", name: "张三", transport: "web" }; globalThis.__webRooms = [G];
     globalThis.__ball = { "human:U1": 1 };
-    // 开着: .7 球在登录人 U1 手里 (等你) · .8 两小时前派给 bob (逾期) · 基线 .3 进行中; 已关: .3 被 .4 以 done 交代。
+    // 开着: .7 球在登录人 U1 手里 (等你) · .8 服务端判了 late (逾期) · .9 开了 3 小时但服务端没给 late (= 进行中, 前端不再按时长猜) · 基线 .3 进行中;
+    // 已关: .3 被 .4 以 done 交代, .1 被 .2 以 passed 关 (无需答复, 与已交代不同词)。
     globalThis.__duties = [
       { key: "aa000001.7@human:U1", msg: "aa000001.7", seq: 7, kind: "ask", at: T0 + 6000, asker: who("wizard", A), askerName: "alice", holder: U1, holderName: "张三", slot: "human:U1", summary: "要不要发版", title: "要不要发版", ball: { who: U1, name: "张三" } },
-      { key: "aa000001.8@wizard:" + B, msg: "aa000001.8", seq: 8, kind: "task", at: Date.now() - 2 * 3600000, asker: who("wizard", A), askerName: "alice", holder: who("wizard", B), holderName: "bob", slot: "wizard:" + B, summary: "整理日志", title: "整理日志" },
+      { key: "aa000001.8@wizard:" + B, msg: "aa000001.8", seq: 8, kind: "task", at: Date.now() - 2 * 3600000, asker: who("wizard", A), askerName: "alice", holder: who("wizard", B), holderName: "bob", slot: "wizard:" + B, summary: "整理日志", title: "整理日志", late: true },
+      { key: "aa000001.9@wizard:" + B, msg: "aa000001.9", seq: 9, kind: "task", at: Date.now() - 3 * 3600000, asker: who("wizard", A), askerName: "alice", holder: who("wizard", B), holderName: "bob", slot: "wizard:" + B, summary: "慢活", title: "慢活" },
     ];
-    globalThis.__closedMarks = { "aa000001.4": [{ ask: "aa000001.3", title: "查一下配置", askerName: "alice", holderName: "bob", at: T0 + 3000, closedAt: T0 + 4000, status: "done", commits: [] }] };
+    globalThis.__closedMarks = { "aa000001.4": [{ ask: "aa000001.3", title: "查一下配置", askerName: "alice", holderName: "bob", at: T0 + 3000, closedAt: T0 + 4000, status: "done", commits: [] }],
+      "aa000001.2": [{ ask: "aa000001.1", title: "谁来搭把手", askerName: "张三", holderName: "alice", at: T0 + 1000, closedAt: T0 + 2000, status: "passed", commits: [] }] };
     globalThis.__dutyMarks = { "aa000001.3": [{ holderName: "bob", open: false, status: "done", at: T0 + 3000, closedAt: T0 + 4000, closeMsg: "aa000001.4" }] };
     const pg = await browser.newPage({ viewport: { width: 1300, height: 800 } });
     await pg.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
@@ -1390,16 +1393,18 @@ try {
     await pg.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
     // ① 事项段在成员段之上; 等登录人的排最前, 其后 逾期 → 进行中; 词来自状态表。
     const secs = await pg.evaluate(() => [...document.querySelectorAll("#gside .cx-sec")].map((x) => (x.querySelector(".cx-sh") || {}).textContent.replace(/\s+/g, " ").trim()));
-    assert.deepEqual(secs.slice(0, 2), ["事项 3", "成员 3"], "事项段在成员段之上: " + JSON.stringify(secs));
+    assert.deepEqual(secs.slice(0, 2), ["事项 4", "成员 3"], "事项段在成员段之上: " + JSON.stringify(secs));
     assert.equal(await pg.evaluate(() => document.querySelectorAll("#gside section").length), 0, "右栏不用 <section>: 页面共用样式给 section 白底 + 边框 (detail-render), 会把每段框成一张卡");
     const order = await pg.evaluate(() => [...document.querySelectorAll("#cx-duties .du-list:not(.closed) .du-card")].map((c) => [c.getAttribute("data-du-card"), c.querySelector(".du-pill").getAttribute("data-du"), c.querySelector(".du-w").textContent]));
-    assert.deepEqual(order, [["aa000001.7", "wait", "等你"], ["aa000001.8", "late", "逾期"], ["aa000001.3", "doing", "进行中"]], "排序: 等你 → 逾期 → 进行中: " + JSON.stringify(order));
+    assert.deepEqual(order, [["aa000001.7", "wait", "等你"], ["aa000001.8", "late", "逾期"], ["aa000001.9", "doing", "进行中"], ["aa000001.3", "doing", "进行中"]], "排序: 等你 → 逾期 (只认服务端 late) → 进行中 (开 3 小时没 late 也是进行中): " + JSON.stringify(order));
     // ② 点卡 = 消息流滚到那条 ask 并高亮; 已交代折成一行, 展开后卡带「交代」跳到关账行。
     await pg.click('#cx-duties .du-card[data-du-card="aa000001.3"] .du-main');
     await pg.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.3"].hit'), null, { timeout: 5000 });
     assert.equal(await pg.evaluate(() => document.querySelectorAll("#cx-duties .du-list.closed").length), 0, "已交代默认折着");
-    assert.match(await pg.evaluate(() => document.querySelector("#cx-duties .du-fold").textContent), /已交代\s*1/);
+    assert.equal((await pg.evaluate(() => document.querySelector("#cx-duties .du-fold").textContent)).replace(/\s+/g, " ").trim(), "已交代 1 · 无需答复 1", "折叠行: 已交代 N · 无需答复 N (为 0 的不写)");
     await pg.click("#cx-duties .du-fold");
+    const passedCard = await pg.evaluate(() => { const p = document.querySelector('#cx-duties .du-list.closed .du-pill[data-du="passed"]'); return p ? { w: p.querySelector(".du-w").textContent, col: getComputedStyle(p).color, ok: getComputedStyle(document.querySelector('#cx-duties .du-list.closed .du-pill[data-du="ok"]')).color } : null; });
+    assert.ok(passedCard && passedCard.w === "无需答复" && passedCard.col !== passedCard.ok, "passed 单列: 词「无需答复」, 颜色与已交代不同 (灰): " + JSON.stringify(passedCard));
     await pg.click('#cx-duties .du-list.closed .du-go');
     await pg.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.4"].hit'), null, { timeout: 5000 });
     // ③ 状态词单一来源: 同一状态在 事项卡 / 交代卡 / 派活行 chip / 列表行 pill 里的词一字不差。
@@ -1481,7 +1486,7 @@ try {
       mk("cc000001.2", 12, who("wizard", A), { text: "我要确认一件事 B", to: [U1], status: "need", duties: [{ holderName: "张三", open: true, at: now - 500000, ball: { who: U1, name: "张三" } }] }),
       // 人自己的话上: 球在人手里 (成员反问了他) 不画「等你 / 逾期」; 成员欠着的逾期写清「谁欠谁」。
       mk("cc000001.3", 13, U1, { text: "人说一句 (成员反问了, 球在人手里)", duties: [{ holderName: "alice", open: true, at: now - 2 * 3600000, ball: { who: U1, name: "张三" } }] }),
-      mk("cc000001.4", 14, U1, { text: "人说一句 (成员两小时没交代)", duties: [{ holderName: "alice", open: true, at: now - 2 * 3600000 }] }),
+      mk("cc000001.4", 14, U1, { text: "人说一句 (成员两小时没交代, 服务端判 late)", duties: [{ holderName: "alice", open: true, at: now - 2 * 3600000, late: true }] }),
       // 引用 chip: 摘要很长 + 三条 re。
       mk("cc000001.5", 15, who("wizard", A), { text: "收到", status: "progress" }),
       mk("cc000001.6", 16, who("wizard", A), { text: "多条引用的回复", re: ["cc000001.4", "cc000001.3", "cc000001.2"],

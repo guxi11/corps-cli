@@ -464,15 +464,19 @@ export const dutyBall = (d: Duty, holder: Who | undefined, nameOf: (w: Who) => s
 };
 
 /** 派活行上的一枚标: 这条消息开出的一条账 (一条消息可派给几个人 → 几枚)。 */
-export interface DutyMark { holderName: string; open: boolean; status?: ReplyStatus; at: number; closedAt?: number; closeMsg?: string; ball?: DutyBall }
+export interface DutyMark { holderName: string; open: boolean; status?: ReplyStatus; at: number; closedAt?: number; closeMsg?: string; ball?: DutyBall; late?: true }
 /** 回复行上的一枚标: 这一行关掉了哪件事。brief = 它说了什么 (commit / ARTIFACT, 来自回复正文)。 */
 export interface CloseMark { ask: string; title: string; askerName: string; holderName: string; at: number; closedAt: number; status: ReplyStatus; commits: string[] }
+
+/** 逾期判决 (读时现算, 不进账本): 口径只在 shared/room-overdue.ts (`overdueStateOf`), 由路由边界 (duty-enrich `lateOracle`) 建好传进来;
+ *  不传 = 不给 `late` (前端据此画「进行中」, 不自己猜)。 */
+export type LateOf = (d: Duty) => boolean;
 
 /** 关账行索引: duty key → 关掉它的那一行 (MsgRow.closes 是完成的唯一事实)。 */
 export const closersOf = (s: RoomState): Map<string, MsgRow> =>
   new Map(s.msgs.flatMap((m) => (m.closes ?? []).map((k) => [k, m] as const)));
 
-export const dutyMarksOf = (s: RoomState, n: RenderNames): { asks: Map<string, DutyMark[]>; closes: Map<string, CloseMark[]> } => {
+export const dutyMarksOf = (s: RoomState, n: RenderNames, late?: LateOf): { asks: Map<string, DutyMark[]>; closes: Map<string, CloseMark[]> } => {
   const closers = closersOf(s);
   const asks = new Map<string, DutyMark[]>();
   const closes = new Map<string, CloseMark[]>();
@@ -484,7 +488,7 @@ export const dutyMarksOf = (s: RoomState, n: RenderNames): { asks: Map<string, D
     const closer = d.closed ? closers.get(d.key) : undefined;
     const ball = dutyBall(d, holder, (w) => n.nameOf(w));
     push(asks, d.msg, {
-      holderName, open: !d.closed, at: d.at, ...(ball ? { ball } : {}),
+      holderName, open: !d.closed, at: d.at, ...(ball ? { ball } : {}), ...(!d.closed && late?.(d) ? { late: true as const } : {}),
       ...(d.closed ? { status: d.closed.status, closedAt: d.closed.at } : {}),
       ...(closer ? { closeMsg: closer.id } : {}),
     });
@@ -550,7 +554,7 @@ export const newSessionNote = (states: readonly RoomState[], who: Who, roomLabel
 
 /** duty 的归一化形状 (rolepage 的成员栏「待交代」/ room 头部的待办数)。
  *  holderName / summary 只读展示用: 谁手上、开它的那一行的一行摘要 —— 不进账本, 不改任何语义。 */
-export const dutyFacts = (s: RoomState, n: RenderNames) => openDuties(s).map((d) => {
+export const dutyFacts = (s: RoomState, n: RenderNames, late?: LateOf) => openDuties(s).map((d) => {
   const holder = holderOf(s, d);
   const asked = s.byId.get(d.msg), ball = dutyBall(d, holder, (w) => n.nameOf(w));
   return {
@@ -559,6 +563,7 @@ export const dutyFacts = (s: RoomState, n: RenderNames) => openDuties(s).map((d)
     summary: dutySummary(s, d),
     title: (asked ? titleOfRow(asked) : "") || dutySummary(s, d),
     ...(ball ? { ball } : {}),
+    ...(late?.(d) ? { late: true as const } : {}),
     ...(d.last ? { last: d.last } : {}),
   };
 });

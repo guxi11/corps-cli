@@ -47,7 +47,7 @@ import { classifyRoom, kindShortOf, withRoomClass } from "./room-class.js";
 import { laneDeps, type LaneDep } from "./lane-deps.js";
 import { buildDutyBoard, loadCut, roomWorthLoading, whoOfRef, type BoardCard } from "./duty-board.js";
 import { activeLine, activityLine, digestTurn, stepsOf } from "./turn-digest.js";
-import { debtsOf, enrichBoard, msgDecorator, type TurnReader } from "./duty-enrich.js";
+import { debtsOf, enrichBoard, lateOracle, msgDecorator, type TurnReader } from "./duty-enrich.js";
 import { STALE_MS } from "./duty-tree.js";
 import { chatScript, chatStyles, chatVendor, renderChatPage } from "./chat-render.js";
 import type { Asset } from "./web-assets.js";
@@ -362,6 +362,17 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     return rs ? rs.ids().flatMap((id) => { try { const s = rs.get(id); return s ? [s] : []; } catch { return []; } }) : [];
   };
 
+  /** 「逾期」判决 (只认服务端, 口径 = daemon 催办 / 看板超时列): 对全体已载入的 room 建一次血缘索引, 按 room 取判决函数。
+   *  阈值取 facts.overdueMin (svr 靠它与 daemon 对齐, 老快照缺省 60 / 120); 处理人此刻在跑一轮 (busy 且没停在审批卡上) 不算逾期。 */
+  const lateFor = (f: WorldFacts, now: number, states: readonly RoomState[]) => {
+    const uids = new Set(f.wizards.flatMap((w) => (w.uid ? [w.uid] : [])));
+    const live = new Map(f.wizards.flatMap((w) => (w.uid ? [[w.uid, !!w.busy && !w.parked] as const] : [])));
+    return lateOracle(states, {
+      now, thresholds: { remindMs: (f.overdueMin?.remind ?? 60) * 60_000, groupMs: (f.overdueMin?.group ?? 120) * 60_000 },
+      known: (uid) => uids.has(uid) || !!f.names?.[uid], working: (uid) => live.get(uid) ?? false,
+    });
+  };
+
   const page: SimpleHandler = (_req, res) => {
     res.statusCode = 200;
     res.setHeader("content-type", "text/html; charset=utf-8");
@@ -408,7 +419,8 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       const from = fromRef ? whoRef([s], fromRef, n) : undefined;
       const hist = roomHistory(s, { ...(url.searchParams.get("before") ? { before: url.searchParams.get("before")! } : {}), limit, ...(from ? { from } : {}) }, n);
       const link = turnLinker(listRecent(ticket), f);
-      const deco = msgDecorator([s], n)(digestOf);
+      const late = lateFor(f, now, statesNow(ticket));
+      const deco = msgDecorator([s], n, late)(digestOf);
       const fact0 = buildRoomFact(s, n, chFrom(f)), nameScrub = scrubNames(f.nameAliases);
       const fact = { ...fact0, title: nameScrub(fact0.title) };
       const said = lastSaidAt(s);
@@ -421,7 +433,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
           const at = said.get((m.kind === "wizard" ? "wizard:" : "human:") + m.id);
           return at ? { ...m, lastAt: at } : m;
         }),
-        duties: dutyFacts(s, n),
+        duties: dutyFacts(s, n, late(s)),
         // 线程底部「正在」指示 (IM 的「正在输入」): 本 room 里此刻有轮次在跑的 wizard 成员 + 它最近一次调用 + 这一轮开始于何时。
         live: ((rd) => roomMembers(fact, f.wizards, f.classes ?? []).flatMap((m) => {
           // 判据与成员栏的「工作中」同一个: 成员 busy。busy 但没有开着的轮 (轮刚开还没落记录 / 记录已收口) = 只说「正在处理」, 不带工具与时长, 不拿旧账凑数。
@@ -456,6 +468,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       const raw = url.searchParams.get("limit");
       const limit = raw && Number.isFinite(Number(raw)) ? Number(raw) : DEFAULT_LIMIT;
       const states = statesNow(ticket);
+      const late = lateFor(f, now, states);
       // 票据的落点 room (detail link 进来「选中该 role + 该群聊」): turn 票据 = 这一轮说话的那个聊天, 其余 = 票据 wizard 的 home 群。
       // 只在它是现存 room 时给; 该 role 是不是它的成员留给前端判 (换 role 时不一定是)。
       const landing = ticket.turn ? channelOf(ticket.turn) : baseOfKey(ticket.selfTarget);
@@ -473,7 +486,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         schedules,
         stats: roleStats(records, role, now, span),
         charter: charterBrief(ticketRecords(store.list(), ticket), role),
-        ...(uid && states.length ? { debts: debtsOf(states, uid, n) } : {}),
+        ...(uid && states.length ? { debts: debtsOf(states, uid, n, late) } : {}),
         // 此刻在做什么: 只给在跑的 (busy) —— 空闲的 wizard 没有「正在」。
         ...(uid && fact?.busy ? ((): { doing?: unknown } => { const d = turnReader(records, f).liveOf(uid); return d ? { doing: { ...d.line, dg: d.dg, since: d.since } } : {}; })() : {}),
         ...(landingRoom ? { landingRoom } : {}),
@@ -487,7 +500,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         ? wizardMessages(states, uid, { limit, ...(url.searchParams.get("before") ? { before: url.searchParams.get("before")! } : {}) }, n)
         : { msgs: [] as (RoomMsg & { roomLabel: string })[], total: 0 };
       const link = turnLinker(records, f);
-      const deco = msgDecorator(states, n)(digestOf);
+      const deco = msgDecorator(states, n, late)(digestOf);
       const linked = <M extends RoomMsg>(m: M) => deco({ ...m, ...(link(m) ? { turn: link(m)! } : {}) });
       // 时间轴要的是视野 (HORIZON) 内的全部账本行, 不是分页那 60 条 —— 一轮的气泡就是它写进账本的行。
       const since = now - HORIZON_MS;

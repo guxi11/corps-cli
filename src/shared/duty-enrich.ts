@@ -5,8 +5,9 @@
 // 抓不到 turn (老记录 / 没有 turn 的后端) = 不挂, 前端退回现状。
 import type { BoardCard, DutyBoard } from "./duty-board.js";
 import type { DutyTree, TreeNode } from "./duty-tree.js";
-import { dutyBall, dutyMarksOf, toRoomMsg, type CloseMark, type DutyBall, type DutyMark, type RoomMsg } from "./room-view.js";
-import { holderOf, sameWho, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
+import { dutyBall, dutyMarksOf, toRoomMsg, type CloseMark, type DutyBall, type DutyMark, type LateOf, type RoomMsg } from "./room-view.js";
+import { buildClosedDone, buildDescendantActivity, buildOpenChildDuties, overdueStateOf, type OverdueThresholds } from "./room-overdue.js";
+import { holderOf, sameWho, type Duty, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
 import { titleOfRow } from "./row-derived.js";
 import type { LiveLine } from "./turn-digest.js";
 
@@ -19,17 +20,33 @@ export interface TurnReader {
   liveOf: (uid: string) => { line: LiveLine; dg: string; /** 这一轮开始的时刻 (「已 42s」) */ since: number } | undefined;
 }
 
+/** 「逾期」只认服务端: 与 daemon 催办 / 看板「超时」列同一个谓词 (`overdueStateOf`: 看无动静时长, 子件血缘上的活动算数,
+ *  球在人手里 / 子件还开着不算) —— 前端不再按「开账满多久」自己猜。再加一条: 处理人此刻在跑一轮 (busy 且没停在审批卡上)
+ *  就不算逾期, 与催办扫描「忙的这一轮不催」同义。索引 (血缘 / 子件 / 前置) 对传进来的全体 room 建一次。 */
+export interface LateEnv { now: number; thresholds: OverdueThresholds; known?: (uid: string) => boolean; working?: (uid: string) => boolean }
+export const lateOracle = (states: readonly RoomState[], env: LateEnv): ((s: RoomState) => LateOf) => {
+  const descendant = buildDescendantActivity(states);
+  const openChild = buildOpenChildDuties(states, env.known);
+  const closedDone = buildClosedDone(states);
+  return (s) => (d: Duty) => {
+    if (d.closed || d.kind === "join-req") return false;
+    const h = holderOf(s, d);
+    if (h?.kind === "wizard" && env.working?.(h.id)) return false;
+    return overdueStateOf(s, d, env.now, env.thresholds, env.known, descendant, openChild, closedDone).overdue;
+  };
+};
+
 export interface MsgExtras { duties?: DutyMark[]; closed?: CloseMark[]; dg?: string }
 
 /** 按 room 懒算标 (一个 wizard 页的消息横跨很多 room, 不为没出现的 room 付账)。 */
-export const msgDecorator = (states: readonly RoomState[], n: RenderNames) => {
+export const msgDecorator = (states: readonly RoomState[], n: RenderNames, late?: (s: RoomState) => LateOf) => {
   const byRoom = new Map(states.map((s) => [s.id, s] as const));
   const memo = new Map<string, ReturnType<typeof dutyMarksOf>>();
   const marks = (room: string): ReturnType<typeof dutyMarksOf> => {
     const hit = memo.get(room);
     if (hit) return hit;
     const s = byRoom.get(room);
-    const m = s ? dutyMarksOf(s, n) : { asks: new Map<string, DutyMark[]>(), closes: new Map<string, CloseMark[]>() };
+    const m = s ? dutyMarksOf(s, n, late?.(s)) : { asks: new Map<string, DutyMark[]>(), closes: new Map<string, CloseMark[]>() };
     memo.set(room, m);
     return m;
   };
@@ -67,12 +84,12 @@ export const enrichBoard = (board: DutyBoard, states: readonly RoomState[], n: R
 // ── wizard 名片: 欠谁 / 谁欠我 ──────────────────────────────────────────
 
 /** `otherWho` = 对方的身份 (名字之外再给一个可寻址的 id, 前端据它把名字做成可点的链接; 旧前端不读它)。 */
-export interface DebtItem { msg: string; room: string; roomLabel: string; title: string; other: string; otherWho?: { kind: string; id: string }; kind: string; at: number; ball?: DutyBall }
+export interface DebtItem { msg: string; room: string; roomLabel: string; title: string; other: string; otherWho?: { kind: string; id: string }; kind: string; at: number; ball?: DutyBall; late?: true }
 export interface Debts { owes: DebtItem[]; owesTotal: number; owed: DebtItem[]; owedTotal: number }
 export const DEBT_MAX = 6;
 
 /** 这个 wizard 此刻开着的账: 它欠别人的 (它是处理人) 与别人欠它的 (它是提问方); 最老的在前, 各截 DEBT_MAX 条。 */
-export const debtsOf = (states: readonly RoomState[], uid: string, n: RenderNames): Debts => {
+export const debtsOf = (states: readonly RoomState[], uid: string, n: RenderNames, late?: (s: RoomState) => LateOf): Debts => {
   const me = { kind: "wizard" as const, id: uid };
   const all = states.flatMap((s) => [...s.duties.values()]
     .filter((d) => !d.closed && d.kind !== "join-req")
@@ -81,7 +98,7 @@ export const debtsOf = (states: readonly RoomState[], uid: string, n: RenderName
     const asked = x.s.byId.get(x.d.msg);
     const ball = dutyBall(x.d, x.holder, (w) => n.nameOf(w));
     return {
-      msg: x.d.msg, room: x.s.id, roomLabel: n.roomLabel(x.s.id), kind: x.d.kind, at: x.d.at, ...(ball ? { ball } : {}),
+      msg: x.d.msg, room: x.s.id, roomLabel: n.roomLabel(x.s.id), kind: x.d.kind, at: x.d.at, ...(ball ? { ball } : {}), ...(late?.(x.s)(x.d) ? { late: true as const } : {}),
       title: (asked ? titleOfRow(asked) : "") || "(无正文)", other: other ? n.nameOf(other) : "",
       ...(other ? { otherWho: { kind: other.kind, id: other.id } } : {}),
     };

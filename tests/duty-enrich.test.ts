@@ -1,8 +1,8 @@
 // 「做」一段的接缝: 消息装饰 (派活 / 回复 / 摘要) · 看板卡片补摘要与「正在」· wizard 名片的欠 / 被欠。
 import assert from "node:assert/strict";
 import { buildDutyBoard, type BoardEnv } from "../src/shared/duty-board.js";
-import { debtsOf, enrichBoard, msgDecorator, type TurnReader } from "../src/shared/duty-enrich.js";
-import { toRoomMsg } from "../src/shared/room-view.js";
+import { debtsOf, enrichBoard, lateOracle, msgDecorator, type TurnReader } from "../src/shared/duty-enrich.js";
+import { dutyFacts, toRoomMsg } from "../src/shared/room-view.js";
 import type { RenderNames } from "../src/shared/room.js";
 import { room, say, uid, W } from "./room-fixture.js";
 
@@ -76,4 +76,23 @@ const rd: TurnReader = {
   assert.deepEqual(d.owed[0]!.otherWho, A);
   assert.deepEqual(debtsOf([s2], uid(9), names), { owes: [], owesTotal: 0, owed: [], owedTotal: 0 });
 }
+// ── 逾期只认服务端: late 与催办 / 看板同一个谓词, 忙着的处理人不算 ──
+{
+  const open = (now: number, working?: (u: string) => boolean) => {
+    const late = lateOracle([s], { now, thresholds: T, working });
+    return { late, facts: dutyFacts(s, names, late(s)), marks: msgDecorator([s], names, late)(rd.digestOf)({ ...toRoomMsg(t2, names) }).duties![0]!, debts: debtsOf([s], B.id, names, late) };
+  };
+  const young = open(4 * MIN + 59 * MIN);          // 开账 59 分钟: 没到 remindMin
+  assert.equal(young.facts[0]!.late, undefined, "不到 remindMin 不给 late");
+  assert.equal(young.marks.late, undefined);
+  assert.equal(young.debts.owes[0]!.late, undefined);
+  const old = open(4 * MIN + 61 * MIN);            // 过了 remindMin 无动静
+  assert.equal(old.facts[0]!.late, true, "dutyFacts 带 late");
+  assert.equal(old.marks.late, true, "DutyMark 带 late");
+  assert.equal(old.debts.owes[0]!.late, true, "DebtItem 带 late");
+  assert.equal(open(4 * MIN + 61 * MIN, (u) => u === B.id).facts[0]!.late, undefined, "处理人此刻在跑一轮: 不算逾期 (催办扫描也不催忙的)");
+  assert.equal(dutyFacts(s, names)[0]!.late, undefined, "不传判决 = 不给 late");
+  assert.equal(msgDecorator([s], names)(rd.digestOf)({ ...toRoomMsg(t1, names) }).duties![0]!.late, undefined, "已关的账没有 late");
+}
+
 console.log("duty-enrich ok");

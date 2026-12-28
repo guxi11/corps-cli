@@ -1382,7 +1382,7 @@ button.du-pill { cursor: pointer }
 .du-pill.st-peer { color: var(--st-go); border-color: var(--st-go); background: transparent }
 .du-pill.st-late { color: var(--st-bad); border-color: var(--st-bad); background: transparent }
 .du-pill.st-ok { color: var(--st-ok); background: var(--st-ok-bg) }
-.du-pill.st-off { color: var(--st-off); background: var(--st-off-bg) }
+.du-pill.st-off, .du-pill.st-passed { color: var(--st-off); background: var(--st-off-bg) }
 .du-pill.st-need { color: var(--st-wait); background: var(--st-wait-bg); font-weight: 600 }
 .du-pill.st-replied { color: var(--st-off); background: var(--st-off-bg) }
 .du-pill.dt-jump:hover { filter: brightness(.95); text-decoration: underline }
@@ -1394,7 +1394,7 @@ button.du-pill { cursor: pointer }
 .du-card { display: flex; align-items: stretch; min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--card) }
 .du-card.st-wait { border-color: color-mix(in srgb, var(--st-wait) 45%, #fff); background: var(--st-wait-bg) }
 .du-card.st-late { border-color: var(--st-bad) }
-.du-card.st-ok, .du-card.st-off { background: var(--paper) }
+.du-card.st-ok, .du-card.st-off, .du-card.st-passed { background: var(--paper) }
 .du-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 7px 9px; cursor: pointer }
 .du-main { display: block; width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer }
 .du-body:hover .du-t { color: var(--accent) }
