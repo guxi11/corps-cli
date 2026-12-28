@@ -383,11 +383,6 @@
     var uid = D.uid || (D.role ? nodeOf(D.role).uid : '');
     return uid ? 'wizard:' + uid : '';
   };
-  var viewerName = function () {
-    var w = webWho();
-    if (w) return safeName(w.name || w.id);
-    return D.role ? roleNodeName() : '';
-  };
   var ballOf = function (r) { var k = viewerKey(); return k && r.ball ? (r.ball[k] || 0) : 0; };
   var SVGNS = 'http://www.w3.org/2000/svg';
   // 节点统一大小 (外接圆半径 NODE_R), 聪明程度不再靠大小, 改用多边形边数 (见 polySides / polyPts): 半径进力模拟 (rOf) 与帽子的落点。
@@ -3527,18 +3522,16 @@
     setFavicon(w.label);
   };
   var echoHTML = null;   // web 发话的本地回显, 由 web 模块装上 (见 sendWeb)
-  // detail 头的副行 (chat-workbench §4.2): 成员头像叠放 + 人数 · 进行中 N · 传输徽标 · 以 x 身份。
+  // detail 头的副行 (chat-workbench §4.2): 成员头像叠放 + 人数 · 进行中 N · 传输徽标 (身份只在右上角登录态写一处, §7)。
   var roomSub = function (r) {
     var ms = D.members || [];
     var stack = ms.slice(0, 4).map(function (m) { return avatarHTML({ kind: m.kind }, m.name, nodeIdOf({ kind: m.kind, id: m.id }), 'xs'); }).join('');
     var n = ms.length || (r.members || []).length;
     var duties = (D.duties || []).length || r.openDuties || 0;
     var tp = r.transport ? (r.kindLabel || TRANSPORT_WORD[r.transport] || r.transport) : '仅本地';
-    var who = viewerName();
     return (n ? '<span class="rv-mem" title="' + esc(ms.map(function (m) { return m.name; }).join('、')) + '"><span class="av-stack">' + stack + '</span>' + n + ' 人</span>' : '') +
       (duties ? '<span class="rv-st go" title="本 room 还有 ' + duties + ' 件未决事项">进行中 ' + duties + '</span>' : '') +
-      '<span class="rv-tp" title="' + esc(r.transport ? '承载传输: ' + (TRANSPORT_WORD[r.transport] || r.transport) : '不绑定任何 IM, 只在 web / rolepage 里') + '">' + esc(tp) + '</span>' +
-      (who ? '<span class="rv-as" title="' + esc('当前视角: ' + who + ' (消息按 ta 的位置排左右, 自己说的靠右)') + '">以 ' + esc(who) + ' 身份</span>' : '');
+      '<span class="rv-tp" title="' + esc(r.transport ? '承载传输: ' + (TRANSPORT_WORD[r.transport] || r.transport) : '不绑定任何 IM, 只在 web / rolepage 里') + '">' + esc(tp) + '</span>';
   };
   var TRANSPORT_WORD = { wecom: '企微', weixin: '微信', feishu: '飞书', slack: 'Slack', web: 'web' };
   var renderRoom = function () {

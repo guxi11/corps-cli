@@ -1250,7 +1250,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .av-x.xs { width: 20px; height: 20px; font-size: 11px; border-radius: 6px }
 .av-x.xs.av-h { border-radius: 50%; font-size: 10px }
 .rv-tp { padding: 0 6px; border-radius: var(--r-chip); background: var(--them); color: var(--mute); font-size: 11px; line-height: 18px }
-.rv-as { color: var(--faint) }
 
 /* 空态: 工作台摘要 */
 .home { max-width: 640px; margin: 0 auto; padding: 8px 4px 24px }

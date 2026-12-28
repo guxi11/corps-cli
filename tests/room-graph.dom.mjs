@@ -473,7 +473,7 @@ try {
   assert.equal(a1.sub, true, "头有副行 (.rv-sub)");
   assert.equal(a1.btns, 0, "#ch-acts 里没有取消选中按钮");
   const hd = await page.evaluate(() => ({ as: ((document.querySelector("#ch-who .rv-as") || {}).textContent || "").trim(), mem: ((document.querySelector("#ch-who .rv-mem") || {}).textContent || "").trim(), tp: !!document.querySelector("#ch-who .rv-tp"), ord: [...document.querySelectorAll("#ch-who .rv-trow > *")].map((e) => e.classList.contains("rv-ttl") ? "ttl" : "?"), noOld: !document.querySelector("#rv-clr") && !document.querySelector(".rv-pov-tag") }));
-  assert.equal(hd.as, "以 alice 身份", "视角只在副行写一处: " + JSON.stringify(hd));
+  assert.equal(hd.as, "", "§7: 副行不再写「以 X 身份」(身份只在右上角登录态一处): " + JSON.stringify(hd));
   assert.match(hd.mem, /\d+ 人/, "副行有成员人数: " + JSON.stringify(hd));
   assert.ok(hd.tp, "副行有传输徽标");
   assert.deepEqual(hd.ord, ["ttl"], "标题行只有标题: " + JSON.stringify(hd));
@@ -552,7 +552,7 @@ try {
   const slow = await page.evaluate(() => ({ name: ((document.querySelector("#rb-who .nm") || {}).textContent || "").trim(), job: !!document.querySelector("#rb-who .job"), sub: (document.querySelector(".rv-sub") || {}).textContent || "" }));
   assert.equal(slow.name, "bob", "新名片在路上时不画旧人 (alice), 先用新 role 的名字占位: " + JSON.stringify(slow));
   assert.equal(slow.job, false, "占位名片没有旧人的职责");
-  assert.match(slow.sub, /以 bob 身份/, "P2: 视角只在副行写「以 bob 身份」一处 (新 role 的名字, 不是旧人): " + slow.sub);
+  assert.ok(!/身份/.test(slow.sub), "§7: 副行没有「以 X 身份」: " + slow.sub);
   assert.ok(!/视角|👁/.test(slow.sub), "副行不再有「视角」/👁 字样: " + slow.sub);
   await page.waitForFunction(() => document.querySelector("#rb-who .job"), null, { timeout: 6000 });
   assert.equal(await cardName(), "bob", "名片回包后是完整的新人");
