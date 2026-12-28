@@ -22,7 +22,7 @@
   var convsEl = $('#convs'), thread = $('#thread'), inner = $('#thread-in');
   var gside = $('#gside'), chWho = $('#ch-who'), chActs = $('#ch-acts');
 
-  var W = { at: 0, rooms: [], nodes: [], channels: [], uidTargets: {}, chatNames: {}, names: {}, degraded: false };
+  var W = { at: 0, rooms: [], webMerged: {}, nodes: [], channels: [], uidTargets: {}, chatNames: {}, names: {}, degraded: false };
   var D = { mode: '', roomId: '', role: '', uid: '', at: 0, msgs: [], notes: [], total: 0, earlier: '', room: null, label: '', members: [], duties: [], verdicts: {}, wizard: null, sessions: [], session: 'all', ledger: true, plans: [], schedules: [], charterBrief: null, stream: null, streamOld: [], streamMore: false, streamSess: '', streamSig: '', stats: null };
   var S = { charter: null, sim: null, gsig: '', gmap: null, elById: null, lines: null, view: 'list' };
   var SIDE_KEY = 'corps.role.side';
@@ -232,7 +232,11 @@
   var roomHasRole = function (r, isRole) {
     return !!r && (r.members || []).some(function (m) { return isRole(nodeIdOf(m.who), m.who); });
   };
+  // 一个对话一个 item: 同一对 (人, 成员) 的 web 1:1 在读侧并进它们已有的两人对话 (服务端 webMerged: web room id → 主 room id)。
+  // 任何拿着 web room id 来的入口 (深链 / 搜索命中 / 事项跳转 / 提示里的「打开」) 都先换成主 room, 列表里就只有那一条。
+  var canonRoom = function (id) { return (W.webMerged && W.webMerged[id]) || id; };
   var roomById = function (id) {
+    id = canonRoom(id);
     for (var i = 0; i < W.rooms.length; i++) if (W.rooms[i].id === id) return W.rooms[i];
     return null;
   };
@@ -2274,8 +2278,10 @@
       : m.author.kind === 'wizard' && (isRoleId(author) || (!!D.uid && m.author.id === D.uid));
     var to = shownTo(m, ctx), hand = isHandoff(m), prog = m.status === 'progress';
     var room = ctx && m.roomLabel ? roomTagOf(m.room, m.roomLabel) : '';
+    // 并进来的 web 对话的行: 一枚很小的中性来源标 (同一条线, 不分两段); 行仍带自己的 room 与 id。
+    var src = !ctx && D.mode === 'room' && D.roomId && m.room && m.room !== D.roomId && /^web:/.test(m.room) ? '<span class="rv-src" title="这一句来自你和 ta 的网页对话 (与这个对话合在一条线上)">网页</span>' : '';
     var head = '<div class="rv-hd"><span class="rv-au ' + esc(m.author.kind) + '" data-node="' + esc(author) + '">' + esc(m.authorName) + '</span>' +
-      (to.length ? '<span class="rv-to">→ ' + whoTags(to) + '</span>' : '') + (room ? '<span class="rv-rm">' + room + '</span>' : '') +
+      (to.length ? '<span class="rv-to">→ ' + whoTags(to) + '</span>' : '') + (room ? '<span class="rv-rm">' + room + '</span>' : '') + src +
       '<time title="' + esc(fmtDay(m.at)) + '">' + esc(fmtDay(m.at)) + '</time>' + statusSlot(m) + '</div>';
     var turnBtn = m.turn && !m.dg ? '<button type="button" class="rv-open" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="在右栏看这一轮的过程">过程<i class="rv-och" aria-hidden="true"></i></button>' : '';
     var tools = '<div class="rv-tools">' + turnBtn + webReplyBtn(m) + '<code class="rv-id" title="消息 id (chat_reply 的 re 写它)">' + esc(m.id) + '</code></div>';
@@ -3858,6 +3864,7 @@
   // poll = 定时刷新 (tick), 区别于人点开: 回包与上一份没有差别就一个字也不碰 DOM; 有差别时滚动位置在「替换 innerHTML 的那一刻」现取现还
   // (旧写法在发请求前取、回包后还: 请求在路上时用户滚过的距离被拽回去 —— 远端 svr 上每 4s 一次、可见), 只有贴底才跟随新内容。
   var loadRoom = function (id, limit, instant, poll) {
+    id = canonRoom(id);
     // room = 选中态, role 不动 (名片 / 宪章属于 role); 名片没跟上这个 role 就补取一次。
     if (!poll) { D.mode = 'room'; D.roomId = id; D.mode0 = 'room'; resetPane(); syncUrl(); if (D.cardRole !== D.role) loadCard(); }
     // 后发先至: 定时刷新的那一发晚于点开 / 搜索跳转回来时, 丢掉它 (不然会把视图拽回旧 room / 拽回底部)。
@@ -4022,7 +4029,7 @@
     return roomHasRole(roomById(roomId), function (nid, who) { return nid === target || ('uid:' + (who && who.id)) === target; });
   };
   // 选中 room (role 不变); 先 loadRoom (同步改选中态) 再重画图一次, 之前先画再 load, 取回来 renderRoom 又画一遍。
-  var goRoom = function (id, limit) { pushNav(); setReading(true); markSeen(id); var p = loadRoom(id, limit, true); if (S.view === 'graph' && S.gdom) renderGraph(); return p; };
+  var goRoom = function (id, limit) { id = canonRoom(id); pushNav(); setReading(true); markSeen(id); var p = loadRoom(id, limit, true); if (S.view === 'graph' && S.gdom) renderGraph(); return p; };
   // 清选中: 看当前 role 在所有 room 的记录。列表高亮 / 图的 on·sel 立即同步, detail 等 wizard 回包再换。
   var clearRoom = function () {
     if (!D.roomId) return Promise.resolve(false);
@@ -4300,7 +4307,7 @@
       // 名册缺席 (svr 刚重启, 还没收到 daemon 推来的快照): 这份回包里的名字全是 id。已有一份好的就原样留着, 不拿 id 覆盖;
       // 没有好的 (首屏) 就用占位名先画, 2s 后重取, 名册一到立刻补上 —— 不让 id 当名字露出来。
       if (r.degraded && W.good) { W.degraded = true; scheduleWorldRetry(); return r; }
-      W.at = r.at; W.rooms = r.rooms || []; W.nodes = (r.nodes || []).map(function (n) { return n.name && ID_LIKE.test(n.name) ? Object.assign({}, n, { name: safeName(n.name) }) : n; });
+      W.at = r.at; W.rooms = r.rooms || []; W.webMerged = r.webMerged || {}; W.nodes = (r.nodes || []).map(function (n) { return n.name && ID_LIKE.test(n.name) ? Object.assign({}, n, { name: safeName(n.name) }) : n; });
       W.channels = r.channels || []; W.uidTargets = r.uidTargets || {}; W.chatNames = r.chatNames || {}; W.names = r.names || {}; W.degraded = !!r.degraded;
       if (!r.degraded) W.good = true; else scheduleWorldRetry();
       S.worldTag = !r.degraded && r.etag ? { role: wrole, etag: r.etag } : null;
@@ -4474,6 +4481,7 @@
       if (landRow(h.id)) return;
       if (left > 0 && D.roomId === h.room && D.earlier) olderPage().then(function () { land(left - 1); });
     };
+    h.room = canonRoom(h.room);
     goRoom(h.room).then(function () { land(20); });
   };
 
@@ -4696,7 +4704,8 @@
     var first = { v: '', t: h ? h.name + ' · host (默认)' : '选一位成员…' };
     var rest = c.ws.filter(function (m) { return !h || m.id !== h.id; }).map(function (m) { return { v: m.id, t: m.name }; });
     if (c.kind === 'room') return { lab: '对谁说', tip: h ? '不选 = 交给 host ' + h.name + '; 选了就点名 ta' : '这个 room 没有 host, 要选一位成员', opts: [first].concat(rest) };
-    return { lab: '私聊', tip: '这个 room 不接受直接发话: 话会发进你和所选成员的 web 对话 (不是这个 room)', opts: c.ws.length === 1 ? [{ v: '', t: c.ws[0].name }] : [first].concat(rest) };
+    var mr = roomById(D.roomId), joined = !!(mr && mr.merged && mr.merged.length);
+    return { lab: '私聊', tip: joined ? '话会走你和 ta 的网页对话, 回复与这个对话合在同一条线上' : '这个 room 不接受直接发话: 话会发进你和所选成员的 web 对话 (不是这个 room)', opts: c.ws.length === 1 ? [{ v: '', t: c.ws[0].name }] : [first].concat(rest) };
   };
   var drawBar = function (c) {
     var el = webEl.querySelector('.wc-bar'), bar = c && barOf(c);
@@ -4980,7 +4989,21 @@
       return webCall('POST', 'api/web/say', { room: web, text: text, nonce: p.nonce }).then(function (r) {
         if (!(r.body && r.body.ok)) return fail(webReason(r), r);
         done(); WEB.pending = null; ta.value = ''; WEB.drafts[key] = ''; growComposer(); ta.focus();
-        webToast('已发给 ' + w.name + ' · 回复在你和 ta 的 web 对话里', { label: '打开', go: function () { S.fromMain = true; goRoom(web); loadWorld(); } });
+        // 这个 web 对话并进当前这条线 (一个对话一个 item): 不跳走, 刷新当前 room 就看得到, 并加密轮询等回话。
+        // 第一次发时 web 对话刚建, 世界快照里还没有「并进」关系: 先重取世界再判。
+        var landed = function () {
+          if (D.mode === 'room' && canonRoom(web) === D.roomId) {
+            loadRoom(D.roomId, 60, false, true);
+            if (r.body.id) startBurst(D.roomId, r.body.id);
+            return true;
+          }
+          return false;
+        };
+        if (landed()) return;
+        return Promise.resolve(loadWorld()).then(function () {
+          if (landed()) return;
+          webToast('已发给 ' + w.name + ' · 回复在你和 ta 的 web 对话里', { label: '打开', go: function () { S.fromMain = true; goRoom(web); loadWorld(); } });
+        });
       });
     });
   };

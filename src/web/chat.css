@@ -1427,3 +1427,6 @@ button.du-pill { cursor: pointer }
 .rolebar .rb-more:hover { background: var(--paper); color: var(--ink) }
 .rolebar .rb-one .nl { flex-wrap: nowrap }
 .rolebar .rb-one + .facts { margin-top: 2px }
+
+/* 并进同一条线的 web 对话的行: 很小的中性来源标 */
+.rv-src { flex: none; padding: 0 5px; border: 1px solid var(--line); border-radius: 999px; font-size: 10px; line-height: 15px; color: var(--faint); background: transparent }

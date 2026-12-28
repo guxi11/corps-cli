@@ -33,7 +33,7 @@ import { memberLabel } from "./room-label.js";
 import { isTurn, turnDone } from "./chat-view.js";
 import { buildWorld, EMPTY_FACTS, withChatNameFallback, withData, type WorldFacts } from "./world.js";
 import { factsDigest } from "./facts-stable.js";
-import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, verdictFacts, type ChannelOf, lastSaidAt, memberNotes, roomCreatedAt, roomHistory, whoRef, wizardMessages, wokeRows, type RoomFact, type RoomMsg } from "./room-view.js";
+import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, verdictFacts, type ChannelOf, lastSaidAt, memberNotes, roomCreatedAt, whoRef, wizardMessages, wokeRows, type RoomFact, type RoomMsg } from "./room-view.js";
 import { roomHash, unnamedWizard, unreadCount, type MsgRow, type RenderNames, type RoomState } from "./room.js";
 import { channelOf, makeDirectory, roleInfo, roleStats, sessionsOf, spanKey, type SessionSpan } from "./role-view.js";
 import { roomMembers } from "./group-members.js";
@@ -48,6 +48,7 @@ import { laneDeps, type LaneDep } from "./lane-deps.js";
 import { buildDutyBoard, loadCut, roomWorthLoading, whoOfRef, type BoardCard } from "./duty-board.js";
 import { activeLine, activityLine, digestTurn, stepsOf } from "./turn-digest.js";
 import { debtsOf, enrichBoard, lateOracle, msgDecorator, type TurnReader } from "./duty-enrich.js";
+import { foldWebPairs, mergedHistory } from "./web-pair.js";
 import { STALE_MS } from "./duty-tree.js";
 import { chatScript, chatStyles, chatVendor, renderChatPage } from "./chat-render.js";
 import type { Asset } from "./web-assets.js";
@@ -417,12 +418,16 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       const limit = raw && Number.isFinite(Number(raw)) ? Number(raw) : DEFAULT_LIMIT;
       const fromRef = url.searchParams.get("from");
       const from = fromRef ? whoRef([s], fromRef, n) : undefined;
-      const hist = roomHistory(s, { ...(url.searchParams.get("before") ? { before: url.searchParams.get("before")! } : {}), limit, ...(from ? { from } : {}) }, n);
+      // 一个对话一个 item: 并进这个两人对话的 web 1:1 (web-pair.ts) 的账本也读进来, 两边的行按时间合成一条线 (每行仍带自己的 room 与 id)。
+      const webIds = Object.entries(foldWebPairs(f.rooms ?? []).into).filter(([, m]) => m === s.id).map(([w]) => w);
+      const webs = webIds.flatMap((w) => { try { const x = ledger.get(w); return x ? [x] : []; } catch { return []; } });
+      const all = [s, ...webs];
+      const hist = mergedHistory(all, { ...(url.searchParams.get("before") ? { before: url.searchParams.get("before")! } : {}), limit, ...(from ? { from } : {}) }, n);
       const link = turnLinker(listRecent(ticket), f);
       const late = lateFor(f, now, statesNow(ticket));
-      const deco = msgDecorator([s], n, late)(digestOf);
+      const deco = msgDecorator(all, n, late)(digestOf);
       const fact0 = buildRoomFact(s, n, chFrom(f)), nameScrub = scrubNames(f.nameAliases);
-      const fact = { ...fact0, title: nameScrub(fact0.title) };
+      const fact = { ...fact0, title: nameScrub(fact0.title), ...(webs.length ? { merged: webs.map((x) => x.id) } : {}) };
       const said = lastSaidAt(s);
       json(res, 200, {
         ok: true, at: now,
@@ -433,7 +438,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
           const at = said.get((m.kind === "wizard" ? "wizard:" : "human:") + m.id);
           return at ? { ...m, lastAt: at } : m;
         }),
-        duties: dutyFacts(s, n, late(s)),
+        duties: all.flatMap((x) => dutyFacts(x, n, late(x))),
         // 线程底部「正在」指示 (IM 的「正在输入」): 本 room 里此刻有轮次在跑的 wizard 成员 + 它最近一次调用 + 这一轮开始于何时。
         live: ((rd) => roomMembers(fact, f.wizards, f.classes ?? []).flatMap((m) => {
           // 判据与成员栏的「工作中」同一个: 成员 busy。busy 但没有开着的轮 (轮刚开还没落记录 / 记录已收口) = 只说「正在处理」, 不带工具与时长, 不拿旧账凑数。
@@ -441,10 +446,10 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
           return d ? [{ who: m.id, name: m.name, tool: d.line.tool, target: d.line.target, at: d.line.at, since: d.since }] : [];
         }))(turnReader(listRecent(ticket), f)),
         // 感知判决 (perceive op): 全量给, 前端按 msg id 挂在人话行上 (成员读侧 room_read 不出)。
-        verdicts: verdictFacts(s, n),
+        verdicts: all.flatMap((x) => verdictFacts(x, n)),
         // 成员进出 (系统通知): 全量给 (一个 room 的进出再多也是几十条), 前端按 at 插进已加载那一段消息里。
         notes: memberNotes(s, n),
-        msgs: hist.msgs.map(wireMsg(ledgerIndex([s]).lookup, n.nameOf)).map(aliasScrub(f)).map((m) => deco({ ...m, ...(link(m) ? { turn: link(m)! } : {}) })),
+        msgs: hist.msgs.map(wireMsg(ledgerIndex(all).lookup, n.nameOf)).map(aliasScrub(f)).map((m) => deco({ ...m, ...(link(m) ? { turn: link(m)! } : {}) })),
         total: hist.total,
         ...(hist.earlier ? { earlier: hist.earlier } : {}),
       });
@@ -581,14 +586,14 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     // 未读 = 当前查看的 role 在每个 room 里游标之后别人说的行数 (room 账本的 member.seen); 只有 wizard 有游标。
     const uid = f.wizards.find((x) => x.target === self)?.uid ?? (self.startsWith("uid:") ? self.slice(4) : "");
     const byRoom = new Map(states.map((s) => [s.id, s] as const));
-    const withUnread = (r: RoomFact) => {
-      const s = uid ? byRoom.get(r.id) : undefined;
-      return { ...withRoomClass(r), unread: s ? unreadCount(s, { kind: "wizard", id: uid }) : 0 };
-    };
+    // 一个对话一个 item: 同一对 (人, 成员) 的 web 1:1 并进它们已有的两人对话 (读侧, 账本不动); 未读 = 两边相加。
+    const pair = foldWebPairs(w.rooms);
+    const unreadIn = (id: string): number => { const s = uid ? byRoom.get(id) : undefined; return s ? unreadCount(s, { kind: "wizard", id: uid }) : 0; };
+    const withUnread = (r: RoomFact) => ({ ...withRoomClass(r), unread: [r.id, ...(r.merged ?? [])].reduce((n, id) => n + unreadIn(id), 0) });
     const body: Record<string, unknown> = {
-      ...w, rooms: w.rooms.map(withUnread), plans: w.plans.map(publicPlan),
+      ...w, rooms: pair.rooms.map(withUnread), webMerged: pair.into, plans: w.plans.map(publicPlan),
       // 频道 (不是 room): 一组 topic room + host 身份, 前端图上画框用。种子 = daemon 推来的已知频道。
-      channels: buildChannelFacts(w.rooms, f.channels ?? []),
+      channels: buildChannelFacts(pair.rooms, f.channels ?? []),
       // 名字表: room 成员只有 id (uid / userid), 图上与消息里的显示名都从这里取。
       chatNames: f.chatNames, names: f.names ?? {}, humanNames: f.humanNames ?? {},
     };

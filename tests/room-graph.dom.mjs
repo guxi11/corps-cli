@@ -136,7 +136,7 @@ const server = createServer((req, res) => {
     // 名册缺席 (svr 刚重启): 回包 degraded, 名字全是 id。
     if (globalThis.__degrade) return send("application/json", JSON.stringify({ ...WORLD, degraded: true, names: {}, chatNames: {}, nodes: WORLD.nodes.map((n) => ({ ...n, name: n.target })) }));
     // __channels / __world: 频道框用例 (见「频道框」一节) 补 channels 与名字表。
-    return send("application/json", JSON.stringify({ ...WORLD, rooms: [...WORLD.rooms.map((r) => (globalThis.__ball && r.id === G ? { ...r, ball: globalThis.__ball, openDuties: 3 } : r)), ...(globalThis.__extraRooms || [])], nodes: [...WORLD.nodes, ...(globalThis.__extraNodes || [])],
+    return send("application/json", JSON.stringify({ ...WORLD, rooms: [...WORLD.rooms.map((r) => (globalThis.__ball && r.id === G ? { ...r, ball: globalThis.__ball, openDuties: 3 } : globalThis.__webMerged && r.id === G ? { ...r, merged: Object.keys(globalThis.__webMerged) } : r)), ...(globalThis.__extraRooms || [])], webMerged: globalThis.__webMerged || {}, nodes: [...WORLD.nodes, ...(globalThis.__extraNodes || [])],
       channels: globalThis.__channels || [],
       ...(globalThis.__world ? { uidTargets: { ...WORLD.uidTargets, ...globalThis.__world.uidTargets }, chatNames: { ...WORLD.chatNames, ...globalThis.__world.chatNames }, names: { ...WORLD.names, ...globalThis.__world.names }, humanNames: { ...WORLD.humanNames, ...globalThis.__world.humanNames } } : {}) }));
   }
@@ -1560,6 +1560,31 @@ try {
     assert.ok(!/ou_|feishu-ou/.test(await tp.evaluate(() => document.body.innerText)), "页面文本里没有原始开放 id");
     await tp.close();
     globalThis.__extraRooms = [];
+  }
+
+  // ── P4d: 一个对话一个 item —— 服务端把同一对 (人, 成员) 的 web 1:1 并进主 room (rooms 里只有主 room, 带 merged; webMerged: web id → 主 id);
+  //    前端: 拿 web room id 来的入口 (深链) 落到主 room · 并进来的行带小来源标 · 页面里没有「web ·」前缀 ──
+  {
+    const WEBID = "web:~ZmVpc2h1Om91XzUw|" + A;
+    globalThis.__webMerged = { [WEBID]: G };
+    globalThis.__extraMsgs = [{ ...msgs.filter((m) => m.room === G)[0], id: "dd000001.1", seq: 31, room: WEBID, text: "网页上说的一句", at: T0 + 9000 }];
+    const pg = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    await pg.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(WEBID), { waitUntil: "load" });
+    await pg.waitForSelector('.rv-msg[data-id="dd000001.1"]', { timeout: 5000 });
+    const st = await pg.evaluate((w) => ({
+      on: [...document.querySelectorAll(".rv-list .ci.on")].map((c) => c.getAttribute("data-room")),
+      webItems: document.querySelectorAll('.rv-list .ci[data-room="' + w + '"]').length,
+      src: [...document.querySelectorAll(".rv-msg")].map((m) => [m.getAttribute("data-id"), !!m.querySelector(".rv-src"), (m.querySelector(".rv-src") || {}).textContent || ""]).filter((x) => x[1]),
+      url: new URL(location.href).searchParams.get("room"),
+      txt: document.body.innerText,
+    }), WEBID);
+    assert.deepEqual(st.on, [G], "拿 web room id 的深链: 选中的是主 room, 不是第二个 item: " + JSON.stringify(st.on));
+    assert.equal(st.webItems, 0, "列表里没有那个 web room 的 item");
+    assert.equal(st.url, G, "地址栏也是主 room");
+    assert.deepEqual(st.src, [["dd000001.1", true, "网页"]], "只有并进来的 web 行带来源标 (主 room 自己的行没有): " + JSON.stringify(st.src));
+    assert.ok(!/web ·/.test(st.txt), "页面文本没有「web ·」前缀");
+    await pg.close();
+    globalThis.__webMerged = undefined; globalThis.__extraMsgs = undefined;
   }
 
   assert.equal(errs.length, 0, "全程没有页面脚本错误: " + errs.join(" / "));

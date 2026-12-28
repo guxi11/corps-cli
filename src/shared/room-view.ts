@@ -69,6 +69,8 @@ export interface RoomFact {
   firstAsk?: string;
   /** 绑进本 room 的副源 (multi-source-binding; fold 出 bindings, unbind 即消失)。 */
   sources: RoomSourceFact[];
+  /** 并进这个两人对话的 web 1:1 room id (同一对 (人, 成员) 一个 item, 见 web-pair.ts); 缺省 = 没有。 */
+  merged?: string[];
   /** 已归档 (契约 §1a): 这条快照来自归档索引, 没有载入账本; 点开 (/api/room) 时 daemon 先恢复。 */
   archived?: true;
 }
