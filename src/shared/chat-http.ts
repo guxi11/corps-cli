@@ -24,8 +24,8 @@
 //   1. 登录: 请求必须带有效的 web 会话 (cookie, 登录码经 IM `/chat` / `corps chat code` 签发, daemon/web-chat.ts); 没有 = 401 {login:true}。
 //      daemon 读自己的会话表, svr 经控制 socket 问 daemon (svr/view-auth.ts); 没配 access 的部署同样一律 401 —— 缺省是拒绝, 不是放行。
 //   2. 票据: ?id= 仍是一条不可猜的记录 id, 但现在只负责「定位」(落点 role / room 与来源 daemon), 不再是看全部的凭据。
-// 通过之后, 账本状态 / 过程记录 / 名册快照三份输入按登录人的 duty 链裁一次 (shared/view-scope.ts; 链外的 room、成员、轮次、
-// 工具详情、搜索命中都不存在), 下游路由只见得到裁过的。算不出链 (没有账本读口) = 503, 不给。
+// 通过之后, 账本状态 / 过程记录 / 名册快照三份输入按登录人的可见 room 裁一次 (shared/view-scope.ts: 他所在的 room ∪ 他的 duty 链走过的 room, 整间可见;
+// 范围外的 room、成员、轮次、工具详情、搜索命中都不存在), 下游路由只见得到裁过的。算不出范围 (没有账本读口) = 503, 不给。
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { SYSTEM_AUTHOR } from "./brand-ids.js";
 import { createHash } from "node:crypto";
@@ -39,7 +39,7 @@ import { buildWorld, EMPTY_FACTS, withChatNameFallback, withData, type WorldFact
 import { factsDigest } from "./facts-stable.js";
 import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, verdictFacts, type ChannelOf, lastSaidAt, memberNotes, roomCreatedAt, toRoomMsg, whoRef, wizardMessages, wokeRows, type RoomFact, type RoomMsg } from "./room-view.js";
 import { roomHash, unnamedWizard, unreadCount, whoKey, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
-import { chainScope, scopeFacts, scopeStates, visibleTurnIds, type ViewScope } from "./view-scope.js";
+import { scopeFacts, scopeStates, viewScope, visibleTurnIds, type ViewScope } from "./view-scope.js";
 import { channelOf, makeDirectory, roleInfo, roleStats, sessionsOf, spanKey, type SessionSpan } from "./role-view.js";
 import { roomMembers } from "./group-members.js";
 import { charterBrief, charterView } from "./charter-view.js";
@@ -104,7 +104,7 @@ export interface ChatRoutes {
   search: SimpleHandler;
   duties: SimpleHandler;
   stats: SimpleHandler;
-  /** `/detail?id=` 这种不走路由表的单条详情页的闸: 登录了、且这条记录在登录人的链上才放行 (非 turn 的记录 = 工具 / 审批原文, 一律不给)。 */
+  /** `/detail?id=` 这种不走路由表的单条详情页的闸: 登录了、且这条记录在登录人的可见范围内才放行 (非 turn 的记录 = 工具 / 审批原文, 一律不给)。 */
   canView: (req: IncomingMessage, url: URL) => Promise<{ ok: true } | { ok: false; status: 401 | 403 | 404 | 503; error: string }>;
 }
 
@@ -150,7 +150,7 @@ const recentFacts = (f: WorldFacts, records: readonly DetailRecord[], now: numbe
 // store、旧 daemon 推来的) 不分区, 维持原来的合并视图 —— 这是兼容, 不是放宽。
 const srcOf = (r: DetailRecord): string | undefined => (r as { src?: string }).src || undefined;
 const sameSrc = (src: string | undefined) => (r: DetailRecord): boolean => !src || !srcOf(r) || srcOf(r) === src;
-/** 这张票据 + 这个登录人看得见的那一条: 同来源, 且在登录人的链上 (view 没挂 = 还在建视图的路上, 只比来源)。 */
+/** 这张票据 + 这个登录人看得见的那一条: 同来源, 且在登录人的可见范围内 (view 没挂 = 还在建视图的路上, 只比来源)。 */
 const sees = (t: Ticket) => (r: DetailRecord): boolean => sameSrc(t.src)(r) && (!t.view || t.view.recordOk(r));
 const ticketRecords = (records: readonly DetailRecord[], t: Ticket): DetailRecord[] => records.filter(sees(t));
 
@@ -393,7 +393,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     const rs = liveRooms(t);
     if (!rs) return f;
     const live = new Set(states.map((s) => s.id));
-    // 冷归档的 room 读不到行, 也就算不出链: 裁剪过的视角不带它们。
+    // 冷归档的 room 读不到行, 也就算不出可见范围: 裁剪过的视角不带它们。
     const archived = t.view && !t.view.all ? [] : (rs.archived?.() ?? []).filter((s) => !live.has(s.id));
     // 账本里存的 title / 预览带着成员的注册名 (web · z ↔ .me-feishu-ou_…): 与消息正文同一张别名表换成显示名。
     const scrub = scrubNames(f.nameAliases);
@@ -425,7 +425,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       const byId = new Map(states.map((s) => [s.id, s] as const));
       return { viewer, all: true, states, recordOk: () => true, facts: (f) => f, roleOk: () => true, stateOf: (id) => liveRooms(t)?.get(id) ?? byId.get(id), key };
     }
-    // 没有账本 (svr 读不到 daemon 的 rooms 目录) 就算不出链: 宁可什么都不给。
+    // 没有账本 (svr 读不到 daemon 的 rooms 目录) 就算不出可见范围: 宁可什么都不给。
     if (!liveRooms(t)) return undefined;
     const states = ledgerStates(t);
     const records = ticketRecords(recentRecords(store.list(), Date.now() - HORIZON_MS), t);
@@ -434,19 +434,19 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     const hit = viewMemo.get(key);
     if (hit && hit.sig === sig) return hit.view;
     const f = derive(raw, t, records, states);
-    const scope: ViewScope = chainScope(states, viewer.who);
+    const scope: ViewScope = viewScope(states, viewer.who);
     const scoped = scopeStates(states, scope);
     const n = namesOf(f), link = turnLinker(records, f);
     const turns = visibleTurnIds(states.flatMap((s) => s.msgs.filter((m) => m.author.kind === "wizard").flatMap((m) => {
       const id = link(toRoomMsg(m, n));
-      return id ? [[id, scope.rows.get(s.id)?.has(m.id) ?? false] as const] : [];
+      return id ? [[id, scope.rooms.has(s.id)] as const] : [];
     })));
     const turnTargets = new Set(records.filter(isTurn).filter((r) => turns.has(r.id) && r.target).map((r) => r.target!));
     const rooms = new Set(scoped.map((s) => s.id));
     const scopedF = scopeFacts(f, { scope, rooms, turnTargets });
     const targets = new Set(scopedF.wizards.map((w) => w.target));
     const byId = new Map(scoped.map((s) => [s.id, s] as const));
-    // 轮次只认链上的; 其余记录只留不带内容的票据与可见成员自己的 (宪章 / 断点 / 出身), 工具 / 审批 / 贴出一律不给。
+    // 轮次只认写进可见 room 的; 其余记录只留不带内容的票据与可见成员自己的 (宪章 / 断点 / 出身), 工具 / 审批 / 贴出一律不给。
     const recordOk = (r: DetailRecord): boolean =>
       isTurn(r) ? turns.has(r.id) : r.kind === "chat" || (["charter", "mark", "clone", "spawn"].includes(r.kind) && targets.has((r as { target?: string }).target ?? ""));
     const view: View = {
@@ -812,7 +812,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
    *  无 at: 取一页 (before= 游标, 缺省 = 最新; limit=); 有 at+i: 取那一项的全文 (列表里被截断的点开)。
    *  sid 只能在这个 wizard 的轨迹里选 (resolveSid); 读口缺 / 不归这张票据的来源 = available:false。 */
   const transcript: SimpleHandler = withTicket((ticket, url, res) => {
-    // 完整 transcript 是 wizard 一整个会话的流水, 跨所有链: 链裁剪过的登录人读不到 (available:false, 前端写「此处不可用」)。
+    // 完整 transcript 是 wizard 一整个会话的流水, 跨所有 room: 裁剪过的登录人读不到 (available:false, 前端写「此处不可用」)。
     const reader = ticket.view!.all && transcripts && (!transcripts.ready || transcripts.ready()) && (!transcripts.serves || transcripts.serves(ticket.src)) ? transcripts : undefined;
     if (!reader) { json(res, 200, { ok: true, available: false }); return; }
     void getFacts(ticket).then((f) => {
@@ -906,7 +906,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     const u = Number(url.searchParams.get("until"));
     const until = Number.isFinite(u) && u > 0 ? u : undefined;
     // 泳道只在 6h / 24h 窗口给, 且要显式 lanes=1 (数字表 / 三张图不为它多读原始行)。
-    // 泳道逐个 wizard 列出全机的活动, 不分链: 裁剪过的登录人不给 (只给不点名的汇总数字)。
+    // 泳道逐个 wizard 列出全机的活动, 不分 room: 裁剪过的登录人不给 (只给不点名的汇总数字)。
     const lanes = url.searchParams.get("lanes") === "1" && ticket.view!.all ? reader.lanes?.(win, until) : undefined;
     // 并行图的桶宽: 不合窗口跨度的组合 (或读不了) 就不给, 前端退回窗口自带的步长。
     const pb = url.searchParams.get("bucket") ?? "";
@@ -938,7 +938,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     const view = await buildView(ticket, viewer);
     if (!view) return { ok: false, status: 503, error: "算不出你可见的范围" };
     const rec = store.get(url.searchParams.get("id") ?? "");
-    return rec && isTurn(rec) && view.recordOk(rec) ? { ok: true } : { ok: false, status: 403, error: "这条记录不在你的对话链上" };
+    return rec && isTurn(rec) && view.recordOk(rec) ? { ok: true } : { ok: false, status: 403, error: "这条记录不在你的可见范围内" };
   };
 
   return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), world, room, wizard, turn, steps, tool, transcript, charter, search, duties, stats: statsRoute, canView };

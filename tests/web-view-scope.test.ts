@@ -1,5 +1,6 @@
-// web 视图的登录闸与可见范围: 无登录一律拒绝; 登录人只看得到自己所在的 duty 链 (shared/view-scope.ts 纯函数 + shared/chat-http.ts 路由边界)。
-//   链 = 人对 a 说话 → a 的回复 duty → a chat_ask b (for 着人的那句) → b 的 duty …, 顺 re / for 往下数。
+// web 视图的登录闸与可见范围: 无登录一律拒绝; 可见粒度是 room —— 登录人所在的 room ∪ 他的 duty 链走过的 room, 整间可见, 范围外一概不存在
+// (shared/view-scope.ts 纯函数 + shared/chat-http.ts 路由边界)。
+//   链 = 人对 a 说话 → a 的回复 duty → a chat_ask b (for 着人的那句) → b 的 duty …, 顺 re / for 往下数; 链只用来找 room。
 import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { URL } from "node:url";
@@ -7,8 +8,8 @@ import { createChatRoutes, type Authn, type SimpleHandler } from "../src/shared/
 import type { DetailRecord, DetailStore, TurnDetailRecord } from "../src/shared/detail-store.js";
 import type { WorldFacts } from "../src/shared/world.js";
 import { buildRoomFacts } from "../src/shared/room-view.js";
-import type { RenderNames } from "../src/shared/room.js";
-import { chainScope, scopeFacts, scopeState, visibleTurnIds } from "../src/shared/view-scope.js";
+import { applyOp, DAEMON, type RenderNames } from "../src/shared/room.js";
+import { chainRooms, scopeFacts, scopeStates, viewScope, visibleTurnIds } from "../src/shared/view-scope.js";
 import { H, W, room, say, uid } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), C = W(uid(3)), H1 = H("U1"), H2 = H("U2");
@@ -26,40 +27,47 @@ const r2 = say(DM, { author: B, kind: "reply", text: "B做完H1的", re: [k1.id]
 const k2 = say(DM, { author: A, kind: "ask", to: [B], text: "H2链上的活", for: x1.id, origin: "tool" });
 const r4 = say(DM, { author: B, kind: "reply", text: "B做完H2的", re: [k2.id], origin: "tool" });
 // 只有 H2 的 room: SECRET 成员 C 只在这里
-const G2 = room("chat:wrH2", [C, H2]);
+const G2 = room("chat:wrH2", [C, H2, A]);
 const s1 = say(G2, { author: H2, kind: "say", text: "SECRET-H2-ONLY", origin: "inbound" });
-say(G2, { author: C, kind: "reply", text: "SECRET-C回话", re: [s1.id], origin: "tool" });
+const sc = say(G2, { author: C, kind: "reply", text: "SECRET-C回话", re: [s1.id], origin: "tool" });
+// 轮次夹具要的行 (一轮只认「回包里第一次出现这个行 id」的那一轮, 所以每个轮次各用自己的行)
+const m1 = say(G, { author: A, kind: "reply", text: "混写1", re: [r1.id], origin: "tool" });
+const m2 = say(G, { author: A, kind: "reply", text: "混写2", re: [x1.id], origin: "tool" });
+const c1 = say(G, { author: A, kind: "reply", text: "跨写G", re: [r1.id], origin: "tool" });
+const c2 = say(G2, { author: A, kind: "reply", text: "SECRET-跨写G2", re: [s1.id], origin: "tool" });
 // 一条同时 re 两边的回复: 两边都可见, 祖先不连带
 const both = say(G, { author: B, kind: "reply", text: "同时回两位", re: [r1.id, x1.id], origin: "tool" });
 
-const ROOMS = [G, DM, G2];
+// 只有 U3 在的房间: 成员即可见 (即使没说过话); 退出后仍可见 (永久)
+const GM = room("chat:wrGM", [A, H("U3")]);
+say(GM, { author: A, kind: "say", text: "只有U3在的房间", origin: "tool" });
+const ROOMS = [G, DM, G2, GM];
 const ids = (s: { msgs: { id: string }[] } | undefined): string[] => (s?.msgs ?? []).map((m) => m.id);
 
-// ── 纯函数: 链集合 ───────────────────────────────────────────────────
-const s1scope = chainScope(ROOMS, H1);
-const s2scope = chainScope(ROOMS, H2);
-assert.deepEqual([...(s1scope.rows.get(G.id) ?? [])].sort(), [r1.id, r3.id, both.id].sort(), "H1 在群里只有自己链上的行");
-assert.deepEqual([...(s1scope.rows.get(DM.id) ?? [])].sort(), [k1.id, r2.id].sort(), "for 血缘跨 room: H1 的 ask 链落在 dm 里");
-assert.equal(s1scope.rows.has(G2.id), false, "只出现在别人链上的 room 不出现");
-assert.ok(!s1scope.who.has("wizard:" + C.id) && !s1scope.who.has("human:U2"), "链外成员 / 别的人不在可见成员里");
-assert.ok(s1scope.who.has("wizard:" + A.id) && s1scope.who.has("wizard:" + B.id) && s1scope.who.has("human:U1"), "链上的成员 + 自己");
-assert.deepEqual([...(s2scope.rows.get(G.id) ?? [])].sort(), [x1.id, x2.id, both.id].sort());
-assert.ok(s2scope.rows.has(G2.id));
-assert.ok(!s1scope.rows.get(G.id)!.has(z.id) && !s1scope.rows.get(G.id)!.has(x1.id), "没有 re / for 的群播与别人的话不在链上");
-// 成员视角: 被点名 (to) 就在链上, 它的回复也是
-const bScope = chainScope(ROOMS, B);
-assert.ok(bScope.rows.get(DM.id)!.has(k1.id) && bScope.rows.get(DM.id)!.has(r2.id) && bScope.rows.get(DM.id)!.has(k2.id), "wizard 视角: 被点名的 ask + 自己的回复");
-assert.ok(!bScope.rows.get(G.id)?.has(r1.id), "wizard 视角不向上溯源 (祖先不进链)");
-assert.equal(chainScope(ROOMS, H("NOBODY")).rows.size, 0, "没说过话的人什么都看不到");
-
-// ── 纯函数: 状态裁剪 ─────────────────────────────────────────────────
-const gScoped = scopeState(G, s1scope)!;
-assert.deepEqual(ids(gScoped).sort(), [r1.id, r3.id, both.id].sort());
-assert.equal(gScoped.byId.has(x1.id), false);
-assert.ok(![...gScoped.members.keys()].includes("human:U2"), "裁剪后的成员不含链外的人");
-assert.equal(scopeState(G2, s1scope), undefined, "没有可见行的 room 整间不给");
-assert.equal(gScoped.bindings.size, 0);
-assert.deepEqual(visibleTurnIds([["t1", true], ["t1", true], ["t2", true], ["t2", false], ["t3", false]]), new Set(["t1"]), "轮里混着链外的行 → 整轮不给");
+// ── 纯函数: 链涉及的 room / 可见 room 集合 ────────────────────────────
+const set = (xs: Iterable<string>): string[] => [...xs].sort();
+assert.deepEqual(set(chainRooms(ROOMS, H1)), set([G.id, DM.id]), "H1 的链: 群 + for 血缘落进的 dm (他不在 dm 里)");
+assert.deepEqual(set(chainRooms(ROOMS, H2)), set([G.id, DM.id, G2.id]));
+const v1 = viewScope(ROOMS, H1), v2 = viewScope(ROOMS, H2);
+assert.deepEqual(set(v1.rooms), set([G.id, DM.id]), "可见 room = 所在 room ∪ 链涉及的 room");
+assert.ok(!v1.rooms.has(G2.id) && !v1.rooms.has(GM.id), "别人的 room 不出现");
+assert.deepEqual(set(v2.rooms), set([G.id, DM.id, G2.id]));
+for (const k of ["wizard:" + A.id, "wizard:" + B.id, "human:U1", "human:U2"]) assert.ok(v1.who.has(k), "可见 room 里的成员 / 作者都在: " + k);
+assert.ok(!v1.who.has("wizard:" + C.id) && !v1.who.has("human:U3"), "只出现在范围外 room 的人不在");
+assert.ok(v2.who.has("wizard:" + C.id));
+// 链只用来找 room: 成员视角 —— wizard 被点名的 dm / 自己所在的群
+assert.deepEqual(set(viewScope(ROOMS, B).rooms), set([G.id, DM.id]));
+// 成员即可见, 没说过话也行; 退出后仍可见 (everMembers, 永久)
+assert.deepEqual(set(viewScope(ROOMS, H("U3")).rooms), [GM.id]);
+applyOp(GM, { op: "leave", at: 9_000, room: GM.id, who: H("U3"), by: DAEMON });
+assert.ok(!GM.members.has("human:U3") && viewScope(ROOMS, H("U3")).rooms.has(GM.id), "退出后仍可见");
+assert.equal(viewScope(ROOMS, H("NOBODY")).rooms.size, 0, "不是成员、也没有链的人什么都看不到");
+// 范围内的 room 整间原样给 (含别人的行), 范围外不给
+const shown = scopeStates(ROOMS, v1);
+assert.deepEqual(shown.map((x) => x.id).sort(), set([G.id, DM.id]));
+assert.equal(shown.find((x) => x.id === G.id), G, "整间可见: 不再按行裁剪");
+assert.equal(ids(shown.find((x) => x.id === G.id)).length, G.msgs.length);
+assert.deepEqual(visibleTurnIds([["t1", true], ["t1", true], ["t2", true], ["t2", false], ["t3", false]]), new Set(["t1"]), "轮写进了范围外的 room → 整轮不给");
 
 // ── 纯函数: 名册裁剪 ─────────────────────────────────────────────────
 const now = Date.now();
@@ -79,11 +87,11 @@ const facts: WorldFacts = {
   names: { [A.id]: "alice", [B.id]: "bob", [C.id]: "SECRET-C", U1: "张一", U2: "李二" },
   humanNames: { "human:U1": "张一", "human:U2": "李二" },
 };
-const sf = scopeFacts(facts, { scope: s1scope, rooms: new Set([G.id, DM.id]), turnTargets: new Set() });
-assert.deepEqual(sf.wizards.map((w) => w.name).sort(), ["alice", "bob"], "链外成员不在名册");
+const sf = scopeFacts(facts, { scope: v1, rooms: v1.rooms, turnTargets: new Set() });
+assert.deepEqual(sf.wizards.map((w) => w.name).sort(), ["alice", "bob"], "范围外成员不在名册");
 assert.equal(sf.schedules.length, 0, "日程不给");
 assert.ok(!JSON.stringify(sf).includes("SECRET"), "名册 / 名字表 / 聊天名里没有链外的东西");
-assert.ok(!("human:U2" in (sf.humanNames ?? {})));
+assert.ok("human:U2" in (sf.humanNames ?? {}) && !("human:U3" in (sf.humanNames ?? {})), "同房间的人在, 范围外的人不在");
 
 // ── 路由边界 ─────────────────────────────────────────────────────────
 const toolResult = (rowId: string, ts: number) => ({ t: "tool_result" as const, toolUseId: "u" + ts, body: JSON.stringify({ ok: true, id: rowId }), ts });
@@ -94,14 +102,15 @@ const turn = (id: string, target: string, rowIds: string[]): TurnDetailRecord =>
 const records: DetailRecord[] = [
   { kind: "chat", id: "tk", createdAt: now - 9000, target: "chat:wrG#a" } as DetailRecord,
   turn("tA-h1", "chat:wrG#a", [r3.id]),            // 只写了 H1 链上的行
-  turn("tA-h2", "chat:wrG#a", [x2.id]),            // 只写了 H2 链上的行
-  turn("tA-mix", "chat:wrG#a", [r3.id, x2.id]),    // 混着写 → 两边都不给
+  turn("tA-h2", "chat:wrG#a", [x2.id]),            // 写进群里回 H2 的行: 群对两位都可见 → 都给
+  turn("tA-mix", "chat:wrG#a", [m1.id, m2.id]),
   turn("tB-h1", "chat:wrG#b", [r2.id]),
-  turn("tC", "chat:wrH2#c", [s1.id]),
+  turn("tC", "chat:wrH2#c", [sc.id]),
+  turn("tCross", "chat:wrG#a", [c1.id, c2.id]),    // 一半写进 H1 可见的群, 一半写进范围外的 room → H1 不给, H2 给
 ];
 const store = { get: (id: string) => records.find((r) => r.id === id), list: () => records } as unknown as DetailStore;
 const rooms = { ids: () => ROOMS.map((r) => r.id), get: (id: string) => ROOMS.find((r) => r.id === id) };
-const COOKIES: Record<string, string> = { h1: "U1", h2: "U2", ghost: "NOBODY" };
+const COOKIES: Record<string, string> = { h1: "U1", h2: "U2", u3: "U3", ghost: "NOBODY" };
 const authn: Authn = (req) => { const c = /sess=(\w+)/.exec(String(req.headers.cookie ?? ""))?.[1]; const id = c ? COOKIES[c] : undefined; return id ? { who: { kind: "human", id } } : undefined; };
 const routes = createChatRoutes(store, () => facts, undefined, rooms, undefined, undefined, undefined, { authn });
 
@@ -127,62 +136,67 @@ const run = async (): Promise<void> => {
   assert.equal((await call(routes.world, "id=nope", "h1")).status, 404, "已登录但票据无效 = 404 (票据仍是定位的前提)");
   assert.deepEqual((await routes.canView({ headers: {} } as IncomingMessage, new URL("http://x/?id=tA-h1"))), { ok: false, status: 401, error: "需要先登录 (在 IM 单聊里发 /chat 获取登录码)" });
 
-  // H1: 只看得到自己链上的
+  // H1: 所在的群整间可见 (含 H2 的行); 链走过的 dm 整间可见; 范围外的 room 不存在
+  const texts = (r: { body: { msgs: { text: string }[] } }): string[] => r.body.msgs.map((m) => m.text).sort();
   const rm = await call(routes.room, "id=tk&room=chat:wrG", "h1");
   assert.equal(rm.status, 200);
-  assert.deepEqual(rm.body.msgs.map((m: { text: string }) => m.text).sort(), ["H1的需求", "回H1", "同时回两位"].sort(), "群里只有 H1 链上的行");
-  assert.ok(!rm.body.members.some((m: { id: string }) => m.id === "U2"), "成员栏没有链外的人");
-  assert.deepEqual((await call(routes.room, "id=tk&room=dm:" + [A.id, B.id].sort().join("|"), "h1")).body.msgs.map((m: { text: string }) => m.text).sort(),
-    ["B做完H1的", "H1链上的活"].sort(), "dm 里人看不见的过程, 属于他发起的链就可见");
-  assert.equal((await call(routes.room, "id=tk&room=chat:wrH2", "h1")).status, 404, "链外的 room 读不到");
-  assert.equal((await call(routes.room, "id=tk&room=chat:wrG", "ghost")).status, 404, "没有任何链的人看不到任何 room");
+  assert.deepEqual(texts(rm), ["H1的需求", "H2的需求", "回H1", "回H2", "同时回两位", "无关群播", "混写1", "混写2", "跨写G"].sort(), "H1 是群成员: 整个账本可见");
+  assert.ok(rm.body.members.some((m: { id: string }) => m.id === "U2"), "同房间的人在成员栏");
+  const DMID = "dm:" + [A.id, B.id].sort().join("|");
+  assert.deepEqual(texts(await call(routes.room, "id=tk&room=" + DMID, "h1")), ["B做完H1的", "B做完H2的", "H1链上的活", "H2链上的活"].sort(),
+    "他不在的 dm, 因链走过而整间可见 (含别的链的行)");
+  assert.equal((await call(routes.room, "id=tk&room=chat:wrH2", "h1")).status, 404, "范围外的 room 读不到");
+  assert.equal((await call(routes.room, "id=tk&room=chat:wrH2", "h2")).status, 200);
+  assert.equal((await call(routes.room, "id=tk&room=chat:wrG", "ghost")).status, 404, "不是成员也没有链的人看不到任何 room");
+  assert.equal((await call(routes.room, "id=tk&room=chat:wrGM", "u3")).status, 200, "成员即使没说过话也可见");
+  assert.equal((await call(routes.room, "id=tk&room=chat:wrGM", "h1")).status, 404);
 
   const w = await call(routes.world, "id=tk&role=alice", "h1");
   assert.equal(w.status, 200);
-  assert.deepEqual(w.body.rooms.map((r: { id: string }) => r.id).sort(), [DM.id, G.id].sort());
+  assert.deepEqual(w.body.rooms.map((r: { id: string }) => r.id).sort(), [DMID, G.id].sort());
   const targets = w.body.nodes.map((n: { target: string }) => n.target);
-  assert.ok(!targets.includes("human:U2") && !targets.includes("chat:wrH2#c"), "世界里没有链外的人 / 成员: " + targets.join());
-  assert.ok(targets.includes("human:U1") && targets.includes("chat:wrG#a") && targets.includes("chat:wrG#b"));
-  assert.ok(!JSON.stringify(w.body).includes("SECRET"), "world 整包没有链外的字");
+  assert.ok(!targets.includes("chat:wrH2#c") && !targets.includes("human:U3"), "世界里没有只在范围外 room 出现的人 / 成员: " + targets.join());
+  assert.ok(targets.includes("human:U1") && targets.includes("human:U2") && targets.includes("chat:wrG#a") && targets.includes("chat:wrG#b"), "可见 room 里出现的成员都在");
+  assert.ok(!JSON.stringify(w.body).includes("SECRET"), "world 整包没有范围外的字");
+  assert.ok(JSON.stringify((await call(routes.world, "id=tk&role=alice", "h2")).body).includes("SECRET-群"), "H2 的世界里有它");
 
   const sr = await call(routes.search, "id=tk&q=H2", "h1");
-  assert.equal(sr.body.msgs.length, 0, "搜索里没有别人链上的话");
+  assert.ok(sr.body.msgs.length > 0, "可见 room 里别人的话搜得到");
   const sec = (await call(routes.search, "id=tk&q=SECRET", "h1")).body;
-  assert.equal(sec.msgs.length + sec.rooms.length, 0, "按链外的字搜, 消息 / room / 成员都没有命中");
+  assert.equal(sec.msgs.length + sec.rooms.length, 0, "按范围外的字搜, 消息 / room / 成员都没有命中");
   assert.ok(!JSON.stringify({ ...sec, q: "" }).includes("SECRET"));
-  assert.ok((await call(routes.search, "id=tk&q=H2", "h2")).body.msgs.length > 0, "H2 自己搜得到");
+  assert.ok((await call(routes.search, "id=tk&q=SECRET", "h2")).body.msgs.length > 0, "H2 自己搜得到");
 
   const du = await call(routes.duties, "id=tk", "h1");
   assert.equal(du.status, 200);
-  assert.ok(!JSON.stringify(du.body).includes("H2链上的活") && !JSON.stringify(du.body).includes("SECRET"), "看板没有别人链上的 duty");
+  assert.ok(!JSON.stringify(du.body).includes("SECRET"), "看板没有范围外 room 的 duty");
 
-  // 轮次 / 工具 / 宪章
-  assert.equal((await call(routes.turn, "id=tk&turn=tA-h1", "h1")).status, 200, "链上的轮次可见");
-  assert.equal((await call(routes.turn, "id=tk&turn=tB-h1", "h1")).status, 200);
-  for (const t of ["tA-h2", "tA-mix", "tC"]) {
-    assert.equal((await call(routes.turn, "id=tk&turn=" + t, "h1")).status, 404, t + " 不在 H1 的链上 → 404");
+  // 轮次 / 工具 / 宪章: 轮写进的 room 全部可见才给
+  for (const t of ["tA-h1", "tA-h2", "tA-mix", "tB-h1"]) assert.equal((await call(routes.turn, "id=tk&turn=" + t, "h1")).status, 200, t + " 写进的 room 都可见 → 可见");
+  for (const t of ["tC", "tCross"]) {
+    assert.equal((await call(routes.turn, "id=tk&turn=" + t, "h1")).status, 404, t + " 写进了范围外的 room → 404");
     assert.equal((await call(routes.steps, "id=tk&turn=" + t, "h1")).status, 404);
     assert.equal((await call(routes.tool, "id=tk&turn=" + t + "&use=u1", "h1")).status, 404, t + " 工具详情不给");
+    assert.equal((await call(routes.turn, "id=tk&turn=" + t, "h2")).status, 200, t + " H2 的范围里全有 → 给");
   }
-  assert.equal((await call(routes.turn, "id=tk&turn=tA-h2", "h2")).status, 200, "H2 看得到它自己链上的轮次");
-  assert.equal((await call(routes.turn, "id=tk&turn=tA-mix", "h2")).status, 404, "混着写的轮两边都不给");
+  assert.equal((await call(routes.turn, "id=tk&turn=tA-h1", "ghost")).status, 404, "没有任何 room 的人没有任何轮次");
   assert.equal((await call(routes.tool, "id=tk&turn=tA-h1&use=u1", "h1")).status, 200);
   const ch = await call(routes.charter, "id=tk&role=chat:wrH2%23c", "h1");
-  assert.ok(ch.body.none || ch.body.role !== "chat:wrH2#c", "链外成员的宪章 / 视角不给 (退回登录人自己)");
+  assert.ok(ch.body.none || ch.body.role !== "chat:wrH2#c", "范围外成员的宪章 / 视角不给 (退回登录人自己)");
   const wz = await call(routes.wizard, "id=tk&role=chat:wrH2%23c", "h1");
-  assert.ok(!JSON.stringify(wz.body).includes("SECRET") && !/TOOLTXT-(tA-h2|tA-mix|tC)/.test(JSON.stringify(wz.body)), "按名指向链外成员, 名片 / 消息 / 过程里也没有它");
+  assert.ok(!JSON.stringify(wz.body).includes("SECRET") && !/TOOLTXT-(tC|tCross)/.test(JSON.stringify(wz.body)), "按名指向范围外成员, 名片 / 消息 / 过程里也没有它");
   const wa = await call(routes.wizard, "id=tk&role=alice", "h1");
   assert.equal(wa.status, 200);
-  assert.ok(!/TOOLTXT-(tA-h2|tA-mix|tC)|H2的需求|回H2|无关群播|SECRET/.test(JSON.stringify(wa.body)), "可见成员的页面里也只有 H1 链上的轮次 / 行");
-  assert.ok(JSON.stringify(wa.body).includes("回H1"), "自己链上的行在");
-  assert.equal((await call(routes.transcript, "id=tk&role=alice", "h1")).body.available, false, "整个会话 transcript 跨链, 不给");
+  assert.ok(!/TOOLTXT-(tC|tCross)|SECRET/.test(JSON.stringify(wa.body)), "可见成员的页面里没有范围外 room 的轮次 / 行");
+  assert.ok(JSON.stringify(wa.body).includes("回H2"), "可见 room 的行在 (整 room 可见)");
+  assert.equal((await call(routes.transcript, "id=tk&role=alice", "h1")).body.available, false, "整个会话 transcript 跨 room, 不给");
   const stats = await call(routes.stats, "id=tk&lanes=1", "h1");
   assert.equal(stats.status, 200);
   assert.equal(stats.body.lanes, undefined, "泳道逐个成员列全机活动, 不给");
 
   // 详情页闸
   assert.equal((await routes.canView({ headers: { cookie: "sess=h1" } } as IncomingMessage, new URL("http://x/?id=tA-h1"))).ok, true);
-  const denied = await routes.canView({ headers: { cookie: "sess=h1" } } as IncomingMessage, new URL("http://x/?id=tA-h2"));
+  const denied = await routes.canView({ headers: { cookie: "sess=h1" } } as IncomingMessage, new URL("http://x/?id=tC"));
   assert.equal(denied.ok, false);
   assert.equal(!denied.ok && denied.status, 403);
   // 没配 access 的部署 = 一律拒绝, 不是放行
