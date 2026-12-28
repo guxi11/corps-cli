@@ -34,6 +34,7 @@
 - **rolepage 名片上的「上下文」按钮与完整上下文浮层 (人 [1] 第 8 条)** — 完整记录并工具调用已在 chat detail 里内联展示, 不另设浮层; `GET /api/transcript` 读口保留 (无前端入口)。
 
 ### Fixed
+- **`config_set` 放权项确认卡: `.me` 分身 (批准人在飞书等非企微传输) 的卡不再落回企微 (errcode=93006 invalid chatid) (`.corps-19` → `.AliceKing0`)** — 非企微用户的 me target 是 `user:~<base64url(feishu:ou_…)>#me`, 发卡 / 可达性判定用的 `roomOf` 剥掉 `#me` 后把 `user:~…` 直接交给 registry, 没有适配器认得它, 落回企微当 chatid → 93006, 确认卡发不出、配置写不进。`approval.ts` `roomOf` 现在先把 `user:~<enc>` 还原成该用户真实的私聊 room (`dmRoomOfUser(unmeUser(enc))`, 如 `feishu:user:ou_…`), 卡经 `registry.sendCard` 投飞书, 点击回调沿原有 confirm 路径关账并落盘; 企微 / 其它 key 逐字不变, 不新增任何无卡旁路。同一处也修了 `.me` 的其它走 `roomOf` 的卡 (审批 / 提问)。测试 `tests/confirm-card-me-feishu.test.ts`。
 - **rolepage: 进行中 turn 的「过程」面板永远显示「处理中… / 步骤明细稍后可见」 (人 [1])** — 两处叠加: `turnReader.liveOf` 按纯 createdAt 取成员最新一轮, 更晚的已收口记录会压住仍开着的长轮 (现改 `currentTurnByTarget`: 开着的轮优先); 前端 `fetchProc` 进来拿不到 turn 就走 pending 兜底、之后只靠 4s 前的 room 快照, 从不直接问服务端 (现 `/api/steps?uid=` 由服务端按成员现判当前轮, 取不到带 `why: noturn|idle|unknown`, 前端每拍按 uid 取并增量刷新)。
 - **rolepage: progress 状态的回复不再渲染成「左蓝竖条、无气泡」的引用样子 (人 [1])** — 那是 `chat.css` `.rv-msg.wb.st-prog .rv-bub` 的刻意降权样式 (chat 工作台 P1: 结论 > 进展 > 过程), 但蓝条与 `.rq-chip` 引用块同形被读成引用; 改成与普通消息一致的气泡 + 头行小「进展」chip。
 - **rolepage wizard 页: 同作者跨 room 的连续行不再并成无头行** — 否则 room 标与私聊 ↗ 没处挂。

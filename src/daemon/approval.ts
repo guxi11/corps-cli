@@ -4,6 +4,7 @@ import type { Logger } from "pino";
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { type Config } from "../shared/config.js";
 import { approverDestOf } from "../shared/instance-policy.js";
+import { dmRoomOfUser, unmeUser } from "../shared/user-id.js";
 import { createPending, getPending, getResolvedSnapshot, listPending, resolvePending, resolvePendingsByChat, failPending, stashResolved, markCardSent, isReloadError, type Decision } from "./pending.js";
 import {
   cacheGet,
@@ -76,9 +77,17 @@ export const targetChatId = (key: string): string => {
 };
 
 /** 卡片真正要去的 room (按频道换算、去 #slot 之后) —— CardPort 以 room 为地址, 由传输自己解出原生 chatid。 */
-const roomOf = (key: string): string => {
+export const roomOf = (key: string): string => {
   const principal = cardChannel?.(key) || key;
-  return principal.split("#")[0] ?? principal;
+  return meDmRoomOf(principal.split("#")[0] ?? principal);
+};
+
+/** me 会话的 base (`user:~<base64url>`, 非企微用户的 id 无损编码, 见 shared/user-id.ts) → 该用户真实的私聊 room
+ *  (`feishu:user:ou_…` 等)。不还原的话 registry.of 认不出这串 `~…`, 落回企微 → errcode=93006 invalid chatid,
+ *  卡发不出 (config_set 放权项确认卡就是这么挂的)。别的 key 原样。 */
+const meDmRoomOf = (room: string): string => {
+  const m = /^user:(~[^#]+)$/.exec(room);
+  return m ? dmRoomOfUser(unmeUser(m[1]!)) : room;
 };
 
 /** 卡片真正要去的那个聊天 (按频道换算之后) 此刻送得到吗 —— 微信 chat 不看企微长连接 (由 CardPort 按聊天判)。 */
