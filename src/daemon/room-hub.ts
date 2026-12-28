@@ -148,6 +148,8 @@ export const createRoomHub = (p: HubPorts) => {
   const backoffMsOf = (attempts: number): number => Math.min(DELIVERY_FAIL_BASE_MS * 2 ** Math.max(0, attempts - 1), DELIVERY_FAIL_MAX_BACKOFF_MS);
   let running: Promise<void> | undefined;
   let again = false;
+  /** 最近一次还没被某一轮泵接走的 kick 时刻 (0 = 没有): 轮起点用它算「kick 到开跑等了多久」。 */
+  let kickedAt = 0;
 
   const state = (room: string): RoomState | undefined => p.store.get(room);
   const closedHook = (): void => { try { p.onClosed?.(); } catch (e) { p.log?.warn({ err: (e as Error).message }, "room: onClosed 失败 (不影响 append)"); } };
@@ -580,6 +582,7 @@ export const createRoomHub = (p: HubPorts) => {
 
   /** 串行泵: 跑着时再踢只记一笔「再来一轮」, 返回的是正在跑的那一轮 (调用方 await 到它跑完)。 */
   const pump = (): Promise<void> => {
+    if (!kickedAt) kickedAt = now();
     if (running) { again = true; return running; }
     running = drain().finally(() => { running = undefined; });
     return running;
@@ -588,13 +591,25 @@ export const createRoomHub = (p: HubPorts) => {
     {
       do {
         again = false;
+        // 轮界日志 (队头阻塞取证): 一轮里最慢的那个 deliver 拖住了多少人、新 kick 在门外等了多久。
+        // 只在慢的时候写 info (≥1s), 平时静默。
+        const roundAt = now();
+        const waitedMs = kickedAt ? roundAt - kickedAt : 0;
+        kickedAt = 0;
         const work = [...pending().entries()].filter(([uid]) => !inflight.has(uid));
+        const durs: { uid: string; target?: string; durMs: number }[] = [];
         await Promise.all(work.map(async ([uid, rooms]) => {
           inflight.add(uid);
+          const t0 = now();
           try { await deliver(uid, rooms); }
           catch (e) { p.log?.warn({ uid, err: String(e) }, "room: 唤醒投递失败, 下轮重试"); }
-          finally { inflight.delete(uid); }
+          finally { inflight.delete(uid); durs.push({ uid, target: p.wizardOf(uid)?.target, durMs: now() - t0 }); }
         }));
+        const roundMs = now() - roundAt;
+        if (work.length && (roundMs >= 1000 || waitedMs >= 1000)) {
+          const slow = durs.reduce((a, b) => (b.durMs > a.durMs ? b : a), durs[0]!);
+          p.log?.info({ size: work.length, roundMs, kickWaitMs: waitedMs, slowUid: slow.uid, slowTarget: slow.target, slowMs: slow.durMs, again }, "room: pump round");
+        }
       } while (again);
     }
   };
