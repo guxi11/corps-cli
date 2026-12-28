@@ -1,10 +1,10 @@
 // 「做」一段的接缝: 消息装饰 (派活 / 回复 / 摘要) · 看板卡片补摘要与「正在」· wizard 名片的欠 / 被欠。
 import assert from "node:assert/strict";
 import { buildDutyBoard, type BoardEnv } from "../src/shared/duty-board.js";
-import { debtsOf, enrichBoard, lateOracle, msgDecorator, type TurnReader } from "../src/shared/duty-enrich.js";
+import { debtsOf, enrichBoard, fwdIndex, lateOracle, msgDecorator, type TurnReader } from "../src/shared/duty-enrich.js";
 import { dutyFacts, toRoomMsg } from "../src/shared/room-view.js";
 import type { RenderNames } from "../src/shared/room.js";
-import { room, say, uid, W } from "./room-fixture.js";
+import { H, room, say, uid, W } from "./room-fixture.js";
 
 const MIN = 60_000;
 const A = W(uid(1)), B = W(uid(2));
@@ -93,6 +93,26 @@ const rd: TurnReader = {
   assert.equal(open(4 * MIN + 61 * MIN, (u) => u === B.id).facts[0]!.late, undefined, "处理人此刻在跑一轮: 不算逾期 (催办扫描也不催忙的)");
   assert.equal(dutyFacts(s, names)[0]!.late, undefined, "不传判决 = 不给 late");
   assert.equal(msgDecorator([s], names)(rd.digestOf)({ ...toRoomMsg(t1, names) }).duties![0]!.late, undefined, "已关的账没有 late");
+}
+
+// ── 转发去向 (fwd): 子行的 `for` 指回父行, 且住在别的 room ──
+{
+  const G = room("chat:wrG", [A, B, H("U1")]);
+  const human = say(G, { author: H("U1"), kind: "say", text: "把首页改一下", origin: "inbound" }, { now: 1 * MIN });
+  const same = say(G, { author: A, kind: "ask", to: [B], text: "同房的追问", for: human.id }, { now: 2 * MIN });
+  const D = room("dm:x", [A, B]);
+  const kid = say(D, { author: A, kind: "task", to: [B], text: "改首页第二屏", for: human.id }, { now: 3 * MIN });
+  const kid2 = say(D, { author: A, kind: "ask", to: [B], text: "再确认配色", for: human.id }, { now: 4 * MIN });
+  const unrelated = say(D, { author: A, kind: "task", to: [B], text: "无血缘" }, { now: 5 * MIN });
+  const idx = fwdIndex([G, D], names);
+  assert.deepEqual(idx.get(human.id)!.map((x) => x.id), [same.id, kid.id, kid2.id], "按时间: 全体子行");
+  assert.equal(idx.get(unrelated.id), undefined);
+  const deco = msgDecorator([G], names, undefined, [G, D])(rd.digestOf);
+  const m = deco({ ...toRoomMsg(human, names) });
+  assert.deepEqual(m.fwd!.map((x) => [x.id, x.room, x.roomLabel, x.toNames]), [[kid.id, "dm:x", "L:dm:x", ["bob"]], [kid2.id, "dm:x", "L:dm:x", ["bob"]]], "只挂落在别的 room 的子行 (同房那条不算转发)");
+  assert.equal(deco({ ...toRoomMsg(same, names) }).fwd, undefined, "没派出子行的行不挂");
+  assert.equal(msgDecorator([G], names)(rd.digestOf)({ ...toRoomMsg(human, names) }).fwd, undefined, "没给全体账本 (svr 无读口) = 不挂, 不报错");
+  assert.equal(JSON.stringify(deco({ ...toRoomMsg(human, names) })).includes('"text":"改首页第二屏"'), false, "只带指针, 不带子行正文");
 }
 
 console.log("duty-enrich ok");

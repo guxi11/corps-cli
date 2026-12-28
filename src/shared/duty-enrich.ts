@@ -7,7 +7,7 @@ import type { BoardCard, DutyBoard } from "./duty-board.js";
 import type { DutyTree, TreeNode } from "./duty-tree.js";
 import { dutyBall, dutyMarksOf, toRoomMsg, type CloseMark, type DutyBall, type DutyMark, type LateOf, type RoomMsg } from "./room-view.js";
 import { buildClosedDone, buildDescendantActivity, buildOpenChildDuties, overdueStateOf, type OverdueThresholds } from "./room-overdue.js";
-import { holderOf, sameWho, type Duty, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
+import { holderOf, sameWho, type Duty, type MsgKind, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
 import { titleOfRow } from "./row-derived.js";
 import type { LiveLine } from "./turn-digest.js";
 
@@ -36,11 +36,24 @@ export const lateOracle = (states: readonly RoomState[], env: LateEnv): ((s: Roo
   };
 };
 
-export interface MsgExtras { duties?: DutyMark[]; closed?: CloseMark[]; dg?: string }
+/** 一行被转发 / 派到别的 room 之后落在哪: 子行 (ask / task) 的 `for` = 这一行的 id, 且住在另一个 room (dm / adhoc / 另一个群)。
+ *  纯读: `for` 血缘本来就在账本里 (催办与看板树都在用), 不改写入格式。前端据 (id, room) 走现成的跳行逻辑。 */
+export interface FwdMark { id: string; room: string; roomLabel: string; kind: MsgKind; toNames: string[]; at: number }
+export interface MsgExtras { duties?: DutyMark[]; closed?: CloseMark[]; dg?: string; fwd?: FwdMark[] }
+
+/** 全体账本 → 父行 id → 它派出去的子行。建一次, 之后按行查。 */
+export const fwdIndex = (states: readonly RoomState[], n: RenderNames): Map<string, FwdMark[]> =>
+  states.flatMap((s) => s.msgs.filter((r) => r.for && (r.kind === "ask" || r.kind === "task")))
+    .sort((a, b) => a.at - b.at)
+    .reduce((acc, r) => acc.set(r.for!, [...(acc.get(r.for!) ?? []), {
+      id: r.id, room: r.room, roomLabel: n.roomLabel(r.room), kind: r.kind, toNames: (r.to ?? []).map((w) => n.nameOf(w)), at: r.at,
+    }]), new Map<string, FwdMark[]>());
 
 /** 按 room 懒算标 (一个 wizard 页的消息横跨很多 room, 不为没出现的 room 付账)。 */
-export const msgDecorator = (states: readonly RoomState[], n: RenderNames, late?: (s: RoomState) => LateOf) => {
+export const msgDecorator = (states: readonly RoomState[], n: RenderNames, late?: (s: RoomState) => LateOf, world?: readonly RoomState[]) => {
   const byRoom = new Map(states.map((s) => [s.id, s] as const));
+  // 转发去向要看全体账本 (子行在别的 room): 没给 world 就不挂 (svr 没有账本读口时前端照旧)。
+  const fwd = world ? fwdIndex(world, n) : undefined;
   const memo = new Map<string, ReturnType<typeof dutyMarksOf>>();
   const marks = (room: string): ReturnType<typeof dutyMarksOf> => {
     const hit = memo.get(room);
@@ -54,7 +67,8 @@ export const msgDecorator = (states: readonly RoomState[], n: RenderNames, late?
     const mk = marks(m.room);
     const a = mk.asks.get(m.id), c = mk.closes.get(m.id);
     const dg = m.turn ? digestOf(m.turn) : "";
-    return { ...m, ...(a ? { duties: a } : {}), ...(c ? { closed: c } : {}), ...(dg ? { dg } : {}) };
+    const f = (fwd?.get(m.id) ?? []).filter((x) => x.room !== m.room);
+    return { ...m, ...(a ? { duties: a } : {}), ...(c ? { closed: c } : {}), ...(dg ? { dg } : {}), ...(f.length ? { fwd: f } : {}) };
   };
 };
 

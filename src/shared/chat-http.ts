@@ -438,7 +438,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       const hist = mergedHistory(all, { ...(url.searchParams.get("before") ? { before: url.searchParams.get("before")! } : {}), limit, ...(from ? { from } : {}) }, n);
       const link = turnLinker(listRecent(ticket), f);
       const late = lateFor(f, now, statesNow(ticket));
-      const deco = msgDecorator(all, n, late)(digestOf);
+      const deco = msgDecorator(all, n, late, statesNow(ticket))(digestOf);
       const fact0 = buildRoomFact(s, n, chFrom(f)), nameScrub = scrubNames(f.nameAliases);
       const fact = { ...fact0, title: webShownTitle(fact0.id, nameScrub(fact0.title)), ...(webs.length ? { merged: webs.map((x) => x.id) } : {}) };
       const said = lastSaidAt(s);
@@ -518,7 +518,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         ? wizardMessages(states, uid, { limit, ...(url.searchParams.get("before") ? { before: url.searchParams.get("before")! } : {}) }, n)
         : { msgs: [] as (RoomMsg & { roomLabel: string })[], total: 0 };
       const link = turnLinker(records, f);
-      const deco = msgDecorator(states, n, late)(digestOf);
+      const deco = msgDecorator(states, n, late, states)(digestOf);
       const linked = <M extends RoomMsg>(m: M) => deco({ ...m, ...(link(m) ? { turn: link(m)! } : {}) });
       // 时间轴要的是视野 (HORIZON) 内的全部账本行, 不是分页那 60 条 —— 一轮的气泡就是它写进账本的行。
       const since = now - HORIZON_MS;
