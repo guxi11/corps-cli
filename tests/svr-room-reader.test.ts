@@ -112,5 +112,27 @@ assert.deepEqual(ar.archived!(), []);
 // 13. 没有归档目录 → 一切照旧
 assert.deepEqual(createLedgerReader(dir, undefined, { archiveDir: join(base, "nope") }).archived!(), []);
 
+// 14. 默认上限罩得住「全部活 room 之和」: /api/world 每次顺序扫全部 room, LRU 比工作集小 = 每遍全未命中 (旧默认 16MB 的现场)。
+//    3 份各 ~6MB (合计 > 旧上限 16MB): 第二遍必须零重读, 且某份追加后只重读那一份、读得到新行。
+{
+  const wd = join(base, "ws"); mkdirSync(wd);
+  const pad = "x".repeat(150);
+  const wf = (id: string): string => join(wd, encodeURIComponent(id) + ".jsonl");
+  const heavy = (id: string, n: number): string => lines(ops(id, n).map((o) => (o.op === "msg" ? { ...o, text: pad } : o) as RoomOp));
+  const ids = ["dm:h1", "dm:h2", "dm:h3"];
+  ids.forEach((id) => writeFileSync(wf(id), heavy(id, 28000)));
+  const rd = createLedgerReader(wd);
+  const scan = (): number => ids.reduce((n, id) => n + rd.get(id)!.msgs.length, 0);
+  assert.equal(scan(), 3 * 28000);
+  assert.ok(rd.stats().bytes > 16 * 1024 * 1024, "工作集超过旧的 16MB 上限");
+  const reads0 = rd.stats().reads;
+  assert.equal(scan(), 3 * 28000);
+  assert.equal(rd.stats().reads, reads0, "第二遍全命中, 不重读");
+  assert.equal(rd.stats().evictions, 0);
+  appendFileSync(wf("dm:h2"), lines([{ op: "msg", id: "late", seq: 99999, at: 9e9, room: "dm:h2", author: H("U1"), kind: "say", text: "后到的行", wake: [], origin: "inbound" } as unknown as RoomOp]));
+  assert.equal(scan(), 3 * 28000 + 1, "追加后读到新行");
+  assert.equal(rd.stats().reads, reads0 + 1, "只重读变了的那一份");
+}
+
 rmSync(base, { recursive: true, force: true });
 console.log("svr-room-reader: ok");

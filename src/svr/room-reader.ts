@@ -14,13 +14,18 @@ import { ARCHIVE_INDEX, gzFileOf, liteState, sha256, type ArchiveIndex } from ".
 export interface LedgerReaderOpts {
   /** 缓存最多几个 room (默认 1024)。 */
   maxEntries?: number;
-  /** 缓存里账本原文字节数之和的上限 (默认 16MB; 折出的 heap 约为它的 2.5 倍)。 */
+  /** 缓存里账本原文字节数之和的上限 (默认 64MB; 折出的 heap 约为它的 2.7 倍)。
+   *  必须罩住「全部活 room 的原文之和」: /api/world 每次顺序扫全部 room, LRU 比这个工作集小 = 每次全未命中
+   *  (实测 23MB 账本配 16MB 上限: 命中 0, 每扫一遍重读重折 575 份 ≈ 3s; 罩得住后一遍 40~150ms)。
+   *  所以上限要留够账本增长的余量 —— 账本由 daemon 的归档收口, 不会无界涨。 */
   maxBytes?: number;
   /** 归档目录; 缺省 = 账本目录同级的 rooms-archive。 */
   archiveDir?: string;
 }
 export interface LedgerStats { entries: number; bytes: number; hits: number; reads: number; gzReads: number; evictions: number }
 export type LedgerReader = RoomReader & { stats: () => LedgerStats };
+
+const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
 
 interface Entry { sig: string; size: number; state: RoomState }
 
@@ -33,7 +38,7 @@ const fold = (id: string, raw: string): RoomState =>
 
 export const createLedgerReader = (dir: string, serves?: RoomReader["serves"], opts: LedgerReaderOpts = {}): LedgerReader => {
   const maxEntries = opts.maxEntries ?? 1024;
-  const maxBytes = opts.maxBytes ?? 16 * 1024 * 1024;
+  const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
   const arcDir = opts.archiveDir ?? join(dirname(dir), "rooms-archive");
   const cache = new Map<string, Entry>();   // Map 的插入序 = LRU 序: 命中时删了重插
   let bytes = 0;
