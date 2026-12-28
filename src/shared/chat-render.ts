@@ -103,7 +103,6 @@ export const renderChatPage = (): string =>
     <footer class="usage" id="ch-usage" hidden></footer>
   </main>
   <aside class="gside" id="gside" hidden aria-label="上下文面板">
-    <div class="cx-resize" id="cx-resize" title="拖动调整宽度" hidden></div>
     <div class="cx-shell">
       <header class="cx-head" id="cx-head"></header>
       <div class="cx-body" id="cx-body"></div>

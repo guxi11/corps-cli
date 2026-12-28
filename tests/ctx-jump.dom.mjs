@@ -1,6 +1,6 @@
-// 完整上下文历史 (B) + 转发去向跳转 (C) 的 DOM 验收 —— 起本地 http 夹具 (下面的 fixture 是 room-graph.dom.mjs 同名夹具的拷贝 + /api/transcript),
+// 转发去向跳转 (C) + 名片不再有「上下文」钮 (B) 的 DOM 验收 —— 起本地 http 夹具 (下面的 fixture 是 room-graph.dom.mjs 同名夹具的拷贝),
 // playwright 直接加载本 worktree 的 src/web/chat.js / chat.css, 不碰线上 daemon。playwright 不在 node_modules 就跳过。
-// 截图: WZ_SHOT_DIR=<目录> 时把 b-timeline / b-mobile / c-fwd-chip / c-fwd-landed 存进去。
+// 截图: WZ_SHOT_DIR=<目录> 时把 c-fwd-chip / c-fwd-landed 存进去。
 // 跑法: LD_LIBRARY_PATH=$HOME/.cache/corps-shot-libs/root/usr/lib/x86_64-linux-gnu node tests/ctx-jump.dom.mjs
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -192,22 +192,6 @@ const server = createServer((req, res) => {
   if (u.pathname === "/api/turn") return send("application/json", JSON.stringify({ ok: true, html: '<section class="turn-group" data-key="t:t1">box</section>' }));
   if (u.pathname === "/api/tool") return send("application/json", JSON.stringify({ ok: true, html: "tool" }));
   if (u.pathname === "/api/search") return send("application/json", JSON.stringify(SEARCH(u.searchParams.get("q") || "")));
-  // 完整上下文历史: 两个会话 (新 = 120 条, 旧 = 6 条), 带一条被截断的长回复; before 游标 = 行序号 (夹具自己的编码, 与线上的字节偏移无关)。
-  if (u.pathname === "/api/transcript") {
-    globalThis.__trReqs = (globalThis.__trReqs || []).concat(u.search);
-    if (globalThis.__trOff) return send("application/json", JSON.stringify({ ok: true, available: false }));
-    const SESS = [{ sid: "bbbb2222-0000", age: 0, current: true, at: T0, size: 52_000 }, { sid: "aaaa1111-0000", age: 1, current: false, at: T0 - 86400000, size: 9000 }];
-    const sid = u.searchParams.get("sid") || SESS[0].sid;
-    if (u.searchParams.get("at")) return send("application/json", JSON.stringify({ ok: true, item: { at: 1, i: 0, ts: T0, k: u.searchParams.get("i") === "2" ? "tool" : "text", text: u.searchParams.get("i") === "2" ? '{\n  "command": "ls -la"\n}' : "长回复全文 " + "字".repeat(1800) } }));
-    const all = sid.startsWith("aaaa")
-      ? Array.from({ length: 6 }, (_, i) => ({ at: i, i: 0, ts: T0 - 86400000 + i * 1000, k: i % 2 ? "text" : "user", text: "旧会话第 " + i + " 条" }))
-      : [{ at: 0, i: 0, ts: T0, k: "user", text: "", tags: ["charter"] }, { at: 0, i: 1, ts: T0, k: "user", text: "你好" },
-         ...Array.from({ length: 117 }, (_, i) => ({ at: i + 1, i: i % 3 === 2 ? 2 : 0, ts: T0 + (i + 1) * 1000, k: i % 3 === 0 ? "user" : i % 3 === 1 ? "text" : "tool", name: i % 3 === 2 ? "Bash" : undefined, text: i === 100 ? "长回复开头 " + "字".repeat(200) : "第 " + i + " 条" + (i % 3 === 2 ? " ls" : ""), ...(i === 100 ? { more: 1806 } : {}) })),
-         { at: 200, i: 0, ts: T0 + 200000, k: "result", name: "Bash", id: "x", text: "total 8" }];
-    const before = Number(u.searchParams.get("before") || all.length), limit = 60;
-    const page = all.slice(Math.max(0, before - limit), before);
-    return send("application/json", JSON.stringify({ ok: true, available: true, role: u.searchParams.get("role"), sessions: SESS, sid, items: page, prev: Math.max(0, before - limit), size: 1 }));
-  }
   res.statusCode = 404; res.end("no");
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -273,68 +257,16 @@ try {
     assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join("; "));
   }
 
-  // ── B: 完整上下文历史 —— 名片「上下文」钮 → 浮层时间线 / 翻页 / 展开 / 旧会话 / 不可用降级 ──
+  // ── B: 名片上没有「上下文」钮 (完整记录就在 chat detail 里: 气泡之间的工具调用内联展开, 不另设浮层) ──
   {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errs = [];
     page.on("pageerror", (e) => errs.push(String(e)));
     await page.goto(base + "/role?id=t-ticket&role=" + enc("chat:wrG#guide") + "&room=", { waitUntil: "load" });
     await page.addStyleTag({ content: css });
-    await page.waitForSelector("#rb-ctx", { timeout: 8000 });
-    await page.click("#rb-ctx");
-    await page.waitForSelector(".tlv .tl-it", { timeout: 8000 });
-    const first = await page.evaluate(() => ({
-      n: document.querySelectorAll(".tlv .tl-it").length,
-      opts: [...document.querySelectorAll(".tl-sess option")].map((o) => o.textContent),
-      older: !!document.querySelector("[data-tl-older]"),
-      atBottom: (() => { const b = document.querySelector(".tl-body"); return b.scrollHeight - b.scrollTop - b.clientHeight < 4; })(),
-      last: document.querySelector(".tlv .tl-it:last-child")?.textContent || "",
-    }));
-    assert.equal(first.n, 60, "只给最新一页");
-    assert.ok(first.older && first.atBottom, "有「更早」钮, 视口在底部");
-    assert.ok(/当前 · bbbb2222/.test(first.opts[0]) && /往前第 1 个 · aaaa1111/.test(first.opts[1]), "会话下拉: 当前 + 旧会话: " + first.opts.join(" | "));
-    assert.ok(/total 8/.test(first.last), "最后一项是最新的");
-    await page.screenshot({ path: process.env.WZ_SHOT_DIR ? join(process.env.WZ_SHOT_DIR, "b-timeline.png") : "/dev/null" }).catch(() => {});
-
-    // 翻页: 滚到顶、以首条为锚点, 点「更早」→ 条数涨、锚点在视口里没动 (新页接在它上面, 不把人弹走)
-    const before = await page.evaluate(() => { const b = document.querySelector(".tl-body"); b.scrollTop = 0; const it = b.querySelector(".tl-it"); return { n: b.querySelectorAll(".tl-it").length, top: it.getBoundingClientRect().top, txt: it.textContent }; });
-    await page.evaluate(() => document.querySelector("[data-tl-older]").click());
-    await page.waitForFunction((n) => document.querySelectorAll(".tlv .tl-it").length > n, before.n, { timeout: 8000 });
-    const after = await page.evaluate((txt) => { const it = [...document.querySelectorAll(".tlv .tl-it")].find((x) => x.textContent === txt); return it ? it.getBoundingClientRect().top : null; }, before.txt);
-    assert.ok(after !== null && Math.abs(after - before.top) < 3, "翻页后原来的首条没动: " + before.top + " → " + after);
-    assert.equal(await page.evaluate(() => document.querySelectorAll(".tlv .tl-it").length), 120 - 0, "两页接起来 = 全部 (无重复)");
-    const endState = await page.evaluate(() => ({ older: !!document.querySelector("[data-tl-older]"), end: /会话开头/.test(document.querySelector(".tl-body").textContent), head: document.querySelector(".tl-body").textContent.slice(0, 80) }));
-    assert.ok(!endState.older && endState.end, "翻到头: 「会话开头」 " + JSON.stringify(endState));
-    assert.ok(await page.evaluate(() => /charter/.test(document.querySelector(".tl-it .rv-chip")?.textContent || "") && !/你是 corps/.test(document.querySelector(".tl-body").textContent)), "charter 折成标签, 不铺原文");
-
-    // 展开: 被截断的长文 → 取全文; tool → 入参全文
-    await page.click('[data-tl-more]');
-    await page.waitForFunction(() => /长回复全文 字{1800}/.test(document.querySelector(".tl-body").textContent) && !document.querySelector("[data-tl-more]"), null, { timeout: 8000 });
-    await page.click("[data-tl-tool]");
-    await page.waitForFunction(() => /"command": "ls -la"/.test(document.querySelector("pre.tl-tx")?.textContent || ""), null, { timeout: 8000 });
-
-    // 旧会话
-    await page.selectOption(".tl-sess", { index: 1 });
-    await page.waitForFunction(() => /旧会话第 5 条/.test(document.querySelector(".tl-body").textContent), null, { timeout: 8000 });
-    assert.equal(await page.evaluate(() => document.querySelectorAll(".tlv .tl-it").length), 6);
-    assert.ok((globalThis.__trReqs || []).some((q) => q.includes("sid=aaaa1111-0000")), "旧会话按 sid 请求");
-
-    // Esc 关闭; 再开 = 回最新会话
-    await page.keyboard.press("Escape");
-    assert.equal(await page.evaluate(() => !!document.querySelector(".tlv")), false, "Esc 关浮层");
-
-    // 降级: 读口不可用
-    globalThis.__trOff = true;
-    await page.click("#rb-ctx");
-    await page.waitForFunction(() => /此处不可用/.test(document.querySelector(".tlv .tl-body")?.textContent || ""), null, { timeout: 8000 });
-    await page.keyboard.press("Escape");
-    globalThis.__trOff = false;
-
-    // 窄屏: 浮层铺满, 会话下拉另起一行
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(() => document.querySelector("#rb-ctx") && document.querySelector("#rb-ctx").click());
-    await page.waitForSelector(".tlv .tl-it", { timeout: 8000 }).catch(() => {});
-    await page.screenshot({ path: process.env.WZ_SHOT_DIR ? join(process.env.WZ_SHOT_DIR, "b-mobile.png") : "/dev/null" }).catch(() => {});
+    await page.waitForSelector("#rb-more", { timeout: 8000 });
+    await page.click("#rb-more");
+    assert.equal(await page.evaluate(() => !!document.querySelector("#rb-ctx, .rb-ctx, .tlv")), false, "名片 (收起 / 展开) 上都没有「上下文」钮, 也没有浮层");
     assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join("; "));
     await page.close();
   }

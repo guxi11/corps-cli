@@ -90,7 +90,7 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 /* 与会话项头像同一套不透明底, 放大到名片尺寸。 */
 .rolebar .id .av {
   flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px;
-  background: var(--av-bg); box-shadow: inset 0 0 0 1px var(--av-line); font-size: 19px; line-height: 1;
+  background: var(--av-bg); box-shadow: inset 0 0 0 .5px var(--av-line); font-size: 19px; line-height: 1;
 }
 .rolebar .id .l { min-width: 0; display: flex; flex-direction: column; gap: 2px }
 .rolebar .id .nm { font-size: 15.5px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -195,7 +195,7 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 /* 群聊头像 = 参与者头像拼图: 1 格居中, 2 格左右, 3/4 格田字。 */
 .mosaic {
   display: grid !important; width: 34px; height: 34px; border-radius: 10px; overflow: hidden; flex: none;
-  background: #eef1f6; border: 1px solid var(--line); gap: 1px; padding: 1px;
+  background: #eef1f6; border: .5px solid var(--line); gap: .5px; padding: .5px;
   font-size: 13px !important; line-height: 1 !important;
 }
 .mosaic i { font-style: normal; display: grid; place-items: center; background: var(--av-bg); min-width: 0; min-height: 0 }
@@ -244,7 +244,7 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 }
 .ci > .av {
   flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px;
-  background: var(--av-bg); box-shadow: inset 0 0 0 1px var(--av-line); font-size: 20px; line-height: 1;
+  background: var(--av-bg); box-shadow: inset 0 0 0 .5px var(--av-line); font-size: 20px; line-height: 1;
 }
 .ci .b { min-width: 0; flex: 1; overflow: hidden }
 .ci .l1 { display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap }
@@ -1087,7 +1087,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* 头像: 28 (消息) / 24 (成员栏) —— wizard 圆角方 + tier emoji, 人 圆形 + 名字首字, 系统 灰圆 + 齿轮。 */
 .av-x { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; font-size: 15px; line-height: 1; user-select: none; cursor: pointer }
 .av-x.sm { width: 24px; height: 24px; font-size: 13px }
-.av-w { border-radius: 8px; background: color-mix(in srgb, var(--ink) 5%, #fff); border: 1px solid var(--line); box-sizing: border-box }
+.av-w { border-radius: 8px; background: color-mix(in srgb, var(--ink) 5%, #fff); border: .5px solid var(--line); box-sizing: border-box }
 .av-h { border-radius: 50%; color: #fff; font-size: 12.5px; font-weight: 600 }
 .av-x.sm.av-h { font-size: 11.5px }
 .av-h.h0 { background: #3d6fe0 } .av-h.h1 { background: #0f8a6c } .av-h.h2 { background: #c06a14 } .av-h.h3 { background: #8a49c0 }
@@ -1228,22 +1228,21 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .nav-tool:hover { color: var(--ink); border-color: #00000033 }
 .nav-tool.on { color: var(--st-go); border-color: var(--st-go); background: var(--st-go-bg); font-weight: 600 }
 .nav-tool svg { flex: none }
-/* 筛选行: 全部 / 有人 / 仅成员 + 时间范围 */
+/* 筛选行: 按状态 (全部 / 进行中 / 已交代) + 时间范围 */
 .lf { display: flex; align-items: center; gap: 8px; margin: 8px 10px 0 }
 .lf-seg { display: inline-flex; gap: 2px }
 .lf-seg button { border: 0; border-radius: var(--r-chip); padding: 1px 8px; background: none; color: var(--mute); font-size: 12px; line-height: 20px; cursor: pointer }
 .lf-seg button:hover { color: var(--ink) }
 .lf-seg button.on { background: var(--them); color: var(--ink); font-weight: 600 }
 .lf .sp[data-dd="win"] { margin-left: auto }
-/* 按 duty 树分组: 第一行是根 room, 右侧折叠图标管下游; 其余行按血缘缩进 */
-.lf-mode { flex: none; border: 1px solid var(--line); border-radius: var(--r-chip); padding: 0 7px; background: none; color: var(--mute); font-size: 12px; line-height: 18px; cursor: pointer }
-.lf-mode:hover { color: var(--ink) }
-.lf-mode.on { color: var(--accent); border-color: var(--accent); font-weight: 600 }
 /* 树与树之间不留空, 列表连续排布; 层级只靠子级缩进 */
 .tg > h2 { margin-top: 6px }
 .tg .ci.d1 { margin-left: 12px; width: calc(100% - 12px) }
 .tg .ci.d2 { margin-left: 24px; width: calc(100% - 24px) }
-.ci-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin: -4px -6px -4px 0; border-radius: 8px; color: var(--mute); cursor: pointer }
+/* 折叠图标住在第一行、时间左边 (有下游的行才有) */
+.ci-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin: -5px 0; align-self: center; border-radius: 7px; color: var(--mute); cursor: pointer }
+.ci .l1 .ci-fold + .ts { margin-left: 0 }
+.ci .l1 .t { flex: 1 }
 .ci-fold:hover, .ci-fold:focus-visible { background: var(--paper); color: var(--ink); outline: none }
 .ci-fold i { width: 0; height: 0; border-left: 4.5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .12s }
 .ci-fold.open i { transform: rotate(90deg) }
@@ -1263,6 +1262,20 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci > .av.tile.t4 { background: #c23f6c } .ci > .av.tile.t5 { background: #2b8aa3 } .ci > .av.tile.t6 { background: #66762a } .ci > .av.tile.t7 { background: #7a5f4e }
 /* 状态位 (每行至多一个): 等你 / 进行中 N / 未读数 */
 .ci .ub { background: var(--st-off); }
+/* 对话列表 = 领主树: 顶层头像 = 领地名前两字 + 领主色 (--lh 是领主名哈希出的色相); 成员行头像 = 那位成员, 小一号 */
+.ci.top > .av.lord { background: hsl(var(--lh, 220) 48% 42%); color: #fff; font-size: 13px; font-weight: 600; letter-spacing: -.02em; box-shadow: none }
+.ci.kid > .av.mem { width: 30px; height: 30px; border-radius: 9px; font-size: 17px }
+.ci .ci-who { color: var(--ink); font-weight: 500 }
+/* 进行中 ⇄ 已交代: 进行中 = 左缘蓝条 + 蓝色脉动点 + 标题墨色加粗; 已交代 = 无左条、头像与标题淡出、灰色 ✓ */
+.ci.st-run::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 2px; border-radius: 2px; background: var(--st-go) }
+.ci-run, .ci-ok { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: 11px; line-height: 17px; white-space: nowrap }
+.ci-run { color: var(--st-go); font-weight: 600 }
+.ci-run i { width: 6px; height: 6px; border-radius: 50%; background: var(--st-go); animation: pulse 1.4s infinite }
+.ci-ok { color: var(--st-off) }
+.ci-ok i { font-style: normal; font-weight: 700 }
+.ci.st-done .t .nm { color: var(--mute); font-weight: 500 }
+.ci.st-done > .av { opacity: .7; filter: saturate(.5) }
+.ci.st-done .pv { color: var(--faint) }
 
 /* detail 头: 标题最多两行不截断; 副行 = 头像叠放 · 进行中 · 传输徽标 · 以谁的身份 */
 .chathead { min-height: 0; align-items: flex-start }
@@ -1272,7 +1285,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .chathead .rv-sub { gap: 4px 10px; margin-top: 4px }
 .chathead .rv-mem { display: inline-flex; align-items: center; gap: 6px; color: var(--mute) }
 .av-stack { display: inline-flex }
-.av-stack .av-x { margin-left: -6px; box-shadow: 0 0 0 2px var(--card); cursor: default }
+.av-stack .av-x { margin-left: -6px; box-shadow: 0 0 0 1px var(--card); cursor: default }
 .av-stack .av-x:first-child { margin-left: 0 }
 .av-x.xs { width: 20px; height: 20px; font-size: 11px; border-radius: 6px }
 .av-x.xs.av-h { border-radius: 50%; font-size: 10px }
@@ -1305,7 +1318,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 @media (min-width: 761px) {
   .app .gside { display: flex; flex-direction: column; width: 300px; padding: 0; overflow: hidden; position: relative; background: var(--card) }
   .app .gside[hidden] { display: none }
-  .app .gside.ctx-proc { max-width: 50vw }
   /* 收起: 壳本身不占布局 (0 宽、无边框); 展开把手在中间 view 的标题栏里 (.chathead .cx-handle) */
   .app .gside.collapsed { width: 0; padding: 0; border-left: 0; overflow: visible }
 }
@@ -1322,18 +1334,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .chathead .cx-handle { position: relative; order: 99; flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--mute); cursor: pointer }
 .chathead .cx-handle[hidden] { display: none }
 .chathead .cx-handle:hover { background: var(--them); color: var(--ink) }
-/* 标题栏里的按钮 (全部记录 / 输入凭据 / 展开把手) 相对整栏垂直居中: 标题两行时也不贴顶 */
-.chathead { align-items: center }
-.chathead .ch-who { align-self: center }
-.chathead .back { margin-top: 0 }
-.gside .cx-hn { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--st-wait); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center }
-.gside .cx-resize { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; touch-action: none }
-.gside .cx-resize:hover, .gside .cx-resize:active { background: color-mix(in srgb, var(--accent) 25%, transparent) }
-.gside .cx-mem .cx-mn { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
-.gside .cx-mem .nm { font-weight: 600; color: var(--ink) }
-.gside .cx-job { margin: 8px 0 6px; font-size: var(--fs-sub); line-height: 1.5; color: var(--mute) }
-.gside .gs-notice { margin-top: 0 }
-
 /* 未决数 = 图标右上角的橙色小角标 (不与箭头并排) */
 .chathead .cx-handle svg { width: 16px; height: 16px }
 .chathead .cx-hn { position: absolute; top: -3px; right: -3px; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box; border-radius: 7px; background: var(--st-wait); color: #fff; font-size: 9.5px; font-weight: 600; line-height: 14px; text-align: center; box-shadow: 0 0 0 2px var(--card) }
@@ -1345,32 +1345,42 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .chathead .rv-act:hover, .chathead .rv-act.on { background: var(--them); color: var(--ink) }
 .chathead .web-sess .web-login { border: 1px solid var(--accent); background: var(--mine); color: var(--accent); font-weight: 600 }
 .chathead .web-sess .web-login:hover { background: var(--accent); color: #fff }
-/* 过程模式: 步骤时间线 */
-.gside .px-sum { padding: 2px 2px 10px; font-size: var(--fs-sub); color: var(--mute) }
-.gside .px-live { margin-left: 4px; padding: 0 6px; border-radius: var(--r-chip); background: var(--st-go-bg); color: var(--st-go); font-size: var(--fs-meta) }
-.gside .px-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px }
-.gside .px-row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px 4px 6px; border-radius: 8px; cursor: pointer }
-.gside .px-row:hover { background: var(--them) }
-.gside .px-step.open > .px-row { background: var(--them) }
-.gside .px-k { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: var(--faint); color: #fff; font-size: 11px; font-weight: 600 }
-.gside .k-read .px-k { background: #64748b } .gside .k-search .px-k { background: #0e7490 } .gside .k-edit .px-k { background: #4f46e5 }
-.gside .k-run .px-k { background: #374151 } .gside .k-dispatch .px-k { background: #7c3aed } .gside .k-other .px-k { background: #9aa3af }
-.gside .px-tx { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap }
-.gside .px-nm { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; font-weight: 600; color: var(--ink) }
-.gside .px-tg { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--mute) }
-.gside .k-dispatch .px-tg { font-family: inherit }
-.gside .px-ms { flex: none; font-size: var(--fs-meta); color: var(--faint); font-variant-numeric: tabular-nums }
-.gside .px-st { flex: none; font-size: var(--fs-meta) }
-.gside .px-st.ok { color: var(--st-ok) }
-.gside .px-st.run { color: var(--st-go) }
-.gside .px-st.fail { padding: 0 6px; border-radius: var(--r-chip); background: var(--st-bad-bg); color: var(--st-bad); font-weight: 600 }
-.gside .px-st.wait { padding: 0 6px; border-radius: var(--r-chip); background: var(--st-wait-bg); color: var(--st-wait); font-weight: 600 }
-.gside .st-fail > .px-row { background: var(--st-bad-bg) }
-.gside .st-wait > .px-row { background: var(--st-wait-bg); box-shadow: inset 2px 0 0 var(--st-wait) }
-.gside .px-go { flex: none; width: 22px; height: 22px; border: 0; border-radius: 6px; background: none; color: var(--accent); cursor: pointer; font-size: 13px }
-.gside .px-go:hover { background: var(--mine) }
-.gside .px-body { margin: 2px 0 8px 30px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); max-height: 360px; overflow: auto; font-size: 12px; min-width: 0 }
-.gside .px-body pre { white-space: pre-wrap; overflow-wrap: anywhere }
+/* 标题栏里的按钮 (全部记录 / 输入凭据 / 展开把手) 相对整栏垂直居中: 标题两行时也不贴顶 */
+.chathead { align-items: center }
+.chathead .ch-who { align-self: center }
+.chathead .back { margin-top: 0 }
+.gside .cx-hn { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--st-wait); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center }
+.gside .cx-mem .cx-mn { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+.gside .cx-mem .nm { font-weight: 600; color: var(--ink) }
+.gside .cx-job { margin: 8px 0 6px; font-size: var(--fs-sub); line-height: 1.5; color: var(--mute) }
+.gside .gs-notice { margin-top: 0 }
+
+/* 过程 (工具调用): 内联在 chat detail 里 (消息的头与气泡之间 / 线程底部「正在」之上), 没有另设的面板 */
+.rv-inproc .px-sum { padding: 2px 2px 10px; font-size: var(--fs-sub); color: var(--mute) }
+.rv-inproc .px-live { margin-left: 4px; padding: 0 6px; border-radius: var(--r-chip); background: var(--st-go-bg); color: var(--st-go); font-size: var(--fs-meta) }
+.rv-inproc .px-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px }
+.rv-inproc .px-row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px 4px 6px; border-radius: 8px; cursor: pointer }
+.rv-inproc .px-row:hover { background: var(--them) }
+.rv-inproc .px-step.open > .px-row { background: var(--them) }
+.rv-inproc .px-k { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: var(--faint); color: #fff; font-size: 11px; font-weight: 600 }
+.rv-inproc .k-read .px-k { background: #64748b } .rv-inproc .k-search .px-k { background: #0e7490 } .rv-inproc .k-edit .px-k { background: #4f46e5 }
+.rv-inproc .k-run .px-k { background: #374151 } .rv-inproc .k-dispatch .px-k { background: #7c3aed } .rv-inproc .k-other .px-k { background: #9aa3af }
+.rv-inproc .px-tx { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap }
+.rv-inproc .px-nm { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; font-weight: 600; color: var(--ink) }
+.rv-inproc .px-tg { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--mute) }
+.rv-inproc .k-dispatch .px-tg { font-family: inherit }
+.rv-inproc .px-ms { flex: none; font-size: var(--fs-meta); color: var(--faint); font-variant-numeric: tabular-nums }
+.rv-inproc .px-st { flex: none; font-size: var(--fs-meta) }
+.rv-inproc .px-st.ok { color: var(--st-ok) }
+.rv-inproc .px-st.run { color: var(--st-go) }
+.rv-inproc .px-st.fail { padding: 0 6px; border-radius: var(--r-chip); background: var(--st-bad-bg); color: var(--st-bad); font-weight: 600 }
+.rv-inproc .px-st.wait { padding: 0 6px; border-radius: var(--r-chip); background: var(--st-wait-bg); color: var(--st-wait); font-weight: 600 }
+.rv-inproc .st-fail > .px-row { background: var(--st-bad-bg) }
+.rv-inproc .st-wait > .px-row { background: var(--st-wait-bg); box-shadow: inset 2px 0 0 var(--st-wait) }
+.rv-inproc .px-go { flex: none; width: 22px; height: 22px; border: 0; border-radius: 6px; background: none; color: var(--accent); cursor: pointer; font-size: 13px }
+.rv-inproc .px-go:hover { background: var(--mine) }
+.rv-inproc .px-body { margin: 2px 0 8px 30px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); max-height: 360px; overflow: auto; font-size: 12px; min-width: 0 }
+.rv-inproc .px-body pre { white-space: pre-wrap; overflow-wrap: anywhere }
 
 /* 正在看过程的那条消息: 视角色描边 */
 .rv-msg.wb.proc-on > .rv-body { box-shadow: -3px 0 0 var(--accent); border-radius: 4px }
@@ -1383,23 +1393,18 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-typing .ty-one b { color: var(--ink) }
 .rv-typing code { max-width: 36ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px }
 .thread-box:has(.rv-typing:not([hidden])) .to-bottom { bottom: 52px }
+/* 内联的步骤清单: 比气泡窄一档的浅底, 左侧一道细线与消息正文区分; 「正在」那块在线程底部, 限高自己滚 */
+.rv-inproc { margin: 2px 0 4px; padding: 4px 6px 6px; border-left: 2px solid var(--line); border-radius: 0 8px 8px 0; background: color-mix(in srgb, var(--paper) 70%, transparent); min-width: 0; max-width: min(100%, 720px) }
+.rv-inproc .px-sum { padding: 2px 2px 6px }
+.thread-box .rv-live { flex: none; max-height: 40vh; overflow: auto; padding: 4px 16px 0; border-top: 1px solid var(--line); background: var(--card) }
+.thread-box .rv-live[hidden] { display: none }
 
 /* 窄屏: 右栏 = 全屏 sheet (房间 / 成员 / 过程共用) */
 @media (max-width: 760px) {
   .app .gside.sheet:not([hidden]) { display: flex; flex-direction: column; position: fixed; inset: 0; width: auto; max-height: none; z-index: 30; padding: 0; border: 0; border-radius: 0; box-shadow: none }
-  .gside.sheet .cx-resize, .gside.sheet .cx-handle, .gside.sheet .cx-col { display: none }
+  .gside.sheet .cx-handle, .gside.sheet .cx-col { display: none }
   .gside.sheet .cx-head { padding-top: max(8px, env(safe-area-inset-top)) }
   .gside.sheet .cx-body { padding-bottom: calc(12px + env(safe-area-inset-bottom)) }
-  .gside.sheet .px-row { min-height: 40px }
-  .gside.sheet .px-body { margin-left: 0 }
-}
-
-/* 过程 (P4e): 左栏不让位, 右栏原地加宽, 中间主区让出 (chat.js procRoom: 主区保 440px)。
-   宽屏但腾不出 320px 面板时 (.ov) 退回全屏 sheet, 与窄屏同。 */
-@media (min-width: 761px) {
-  .app .gside.ov:not([hidden]) { display: flex; flex-direction: column; position: fixed; inset: 0; width: auto; max-width: none; max-height: none; z-index: 30; padding: 0; border: 0; border-radius: 0; box-shadow: none }
-  .gside.ov .cx-resize, .gside.ov .cx-handle, .gside.ov .cx-col { display: none }
-  .gside.ov .px-body { margin-left: 0 }
 }
 
 /* ── duty 统一组件 (chat-workbench §4.5): 状态词在 chat.js 的 DU 表, 颜色只在这里 (--st-* token) ── */
@@ -1497,52 +1502,12 @@ button.du-pill { cursor: pointer }
 .rv-msg.wb .rv-hd .rv-dg.in-hd:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 .rv-msg.wb .rv-hd .rv-dg.in-hd.on { background: none; color: var(--st-go) }
 
-/* ══ 「正在」可点 → 右栏过程 (P4e) ══════════════════════════════════════════════
-   线程底部指示的每一位 / 成员面板里的「正在」行都是 button: hover / focus 有态, 键盘 Enter / Space 原生可达 */
+/* 「正在」指示的每一位是 button: hover / focus 有态, 键盘 Enter / Space 原生可达; 点开在它上方摊出这一轮的步骤 */
 .rv-typing button.ty-one { border: 0; border-radius: 8px; padding: 2px 6px; margin: -2px -6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer }
 .rv-typing button.ty-one:hover { background: var(--them) }
-.rv-typing button.ty-one:focus-visible, .cx-mem button.wz-row.live:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+
+.rv-typing button.ty-one:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 .rv-typing button.ty-one[aria-expanded="true"] { background: var(--st-go-bg) }
-.cx-mem button.wz-row.live { display: block; width: 100%; box-sizing: border-box; border: 0; font-family: inherit; text-align: left; cursor: pointer }
-.cx-mem button.wz-row.live:hover { background: var(--them) }
-/* 过程面板: 退化态的「当前这一步」全文 + 「有新步骤」小提示 */
-.gside .px-cur { margin: 4px 0 10px; padding: 8px 10px; border-radius: 8px; background: var(--paper); border: 1px solid var(--line) }
-.gside .px-curk { margin-bottom: 4px; font-size: var(--fs-meta); color: var(--faint) }
-.gside .px-curt { margin: 0; font: 12px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink) }
-.gside .px-new { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3; padding: 4px 12px; border: 1px solid var(--st-go); border-radius: 999px; background: var(--card); color: var(--st-go); font-size: var(--fs-meta); cursor: pointer; box-shadow: 0 1px 4px rgba(0, 0, 0, .12) }
-.gside .px-new[hidden] { display: none }
-/* 完整上下文历史: 名片上的「上下文」钮 + 浮层时间线 (GET /api/transcript)。 */
-.rolebar .rb-ctx { flex: none; margin-left: auto; height: 22px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--mute); font: inherit; font-size: 11.5px; cursor: pointer }
-.rolebar .rb-ctx:hover { color: var(--accent); border-color: var(--accent) }
-.rolebar .rb-ctx + .rb-more { margin-left: 4px }
-.tlv { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: #1c243066 }
-.tl-box { display: flex; flex-direction: column; width: min(940px, 96vw); height: min(88vh, 900px); border-radius: 12px; background: var(--card); box-shadow: 0 12px 40px #0004; overflow: hidden }
-.tl-hd { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line) }
-.tl-ti { flex: none; font-size: 14px }
-.tl-sess { flex: 1; min-width: 0; max-width: 100%; height: 26px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); font: inherit; font-size: 12px }
-.tl-x { flex: none; width: 28px; height: 28px; border: 0; border-radius: 6px; background: none; color: var(--mute); font-size: 14px; cursor: pointer }
-.tl-x:hover { background: var(--paper); color: var(--ink) }
-.tl-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 14px 14px }
-.tl-it { margin: 8px 0; padding: 6px 10px; border-radius: 8px; background: var(--them-soft, var(--paper)); min-width: 0; overflow-wrap: anywhere }
-.tl-it.k-user { background: var(--mine) }
-.tl-it.k-text { background: var(--them) }
-.tl-it.k-tool, .tl-it.k-result, .tl-it.k-think, .tl-it.k-note { background: var(--paper); font-size: 12.5px }
-.tl-it.k-think .tl-tx { color: var(--faint); font-style: italic }
-.tl-it.cut { display: flex; justify-content: center; gap: 8px; background: none; color: var(--faint); font-size: 11.5px; border-top: 1px dashed var(--line); border-radius: 0 }
-.tl-h { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 11.5px; color: var(--faint) }
-.tl-k { font-weight: 600; color: var(--mute) }
-.tl-nm { color: var(--accent); font-weight: 600 }
-.tl-h time { margin-left: auto }
-.tl-tx { margin: 3px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; color: var(--ink); font-family: inherit }
-pre.tl-tx { padding: 6px 8px; border-radius: 6px; background: var(--card); font: 12px/1.5 ui-monospace, Menlo, monospace; max-height: 420px; overflow: auto }
-.tl-it.k-result .tl-tx { font: 12px/1.5 ui-monospace, Menlo, monospace; color: var(--mute); max-height: 240px; overflow: auto }
-.tl-tool { display: block; width: 100%; margin-top: 2px; padding: 0; border: 0; background: none; text-align: left; font: 12px/1.5 ui-monospace, Menlo, monospace; color: var(--ink); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.tl-tool.on { white-space: normal }
-.tl-tool:hover { color: var(--accent) }
-.tl-more { margin-top: 4px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--mute); font: inherit; font-size: 11px; line-height: 18px; cursor: pointer }
-.tl-more:hover { color: var(--accent); border-color: var(--accent) }
-.tl-end { margin: 8px 0; text-align: center; color: var(--faint); font-size: 11.5px }
-@media (max-width: 760px) { .tlv { align-items: stretch } .tl-box { width: 100vw; height: 100dvh; border-radius: 0 } .tl-hd { flex-wrap: wrap } .tl-sess { flex-basis: 100%; order: 3 } }
 /* 转发去向: 行下一排小钮, 一个去处一枚; 私聊行在自己 room 之外的 ↗ 直达。 */
 .rv-fwd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 0 2px; font-size: var(--fs-meta); color: var(--faint) }
 .rv-fwdb { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--mute); font: inherit; font-size: 11.5px; line-height: 18px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }

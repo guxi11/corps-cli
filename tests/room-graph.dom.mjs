@@ -71,6 +71,8 @@ const ROOMS = [
     { who: who("human", "U2"), name: "李四", via: "inbound", since: 6, ord: 1, host: false },
   ], undefined, T0 - 3 * 86400000),
 ];
+// 对话列表的顶层来自 duty 树: 用例要在列表里看到某些 room, 给 globalThis.__tree = treeOf([room id…]) (每个 room 一棵单卡树, 处理人 alice, 未收口)。
+const treeOf = (ids) => ids.map((id) => ({ card: { key: "k:" + id, msg: "k." + id, room: id, holder: who("wizard", A), holderName: "alice", title: "t " + id, openedAt: T0, blocker: "running" }, children: [], summary: "running", descendants: 0, closed: 0 }));
 const LAST_AT = { [A]: T0 + 3000, [B]: T0 + 4000, U1: T0 + 1000 };   // 每成员最近发言 (服务端 lastSaidAt)
 const memberViews = ROOMS[0].members.map((m) => ({ id: m.who.id, kind: m.who.kind, name: m.name, label: m.name, via: m.via, ord: m.ord, since: m.since, host: m.host, lastAt: LAST_AT[m.who.id] }));
 // 待交代: alice 问 bob 的一条 (服务端 dutyFacts: holderName / summary 为只读展示字段)
@@ -80,7 +82,7 @@ const WORLD = {
   rooms: ROOMS,   // 用例想加 room / 节点: 给 globalThis.__extraRooms / __extraNodes (见 /api/world), 不动这份基线
   uidTargets: { [A]: "chat:wrG#guide", [B]: "chat:wrG#worker" },
   nodes: [
-    { target: "chat:wrG#guide", kind: "wizard", uid: A, name: "alice", label: "alice", base: G, tag: "guide", chat: "群G", busy: false, alive: true, lastTs: T0 + 4000, rels: [] },
+    { target: "chat:wrG#guide", kind: "wizard", uid: A, name: "alice", label: "alice", base: G, tag: "guide", chat: "群G", cwd: "/w/wezard", busy: false, alive: true, lastTs: T0 + 4000, rels: [] },
     { target: "chat:wrG#worker", kind: "wizard", uid: B, name: "bob", label: "bob", base: G, tag: "worker", chat: "群G", busy: false, alive: true, cacheCold: true, lastTs: T0 + 5000, rels: [] },
     { target: "human:U1", kind: "human", name: "张三", label: "👤", base: "", tag: "", chat: "", busy: false, alive: false, lastTs: T0 + 1000, rels: [] },
   ],
@@ -167,6 +169,7 @@ const server = createServer((req, res) => {
     return send("application/json", JSON.stringify(w.msgs && globalThis.__landRows ? { ...w, msgs: [...w.msgs, ...globalThis.__landRows] } : w));
   }
   // P3: 过程在右栏, 数据是结构化的 /api/steps (一步一行); 步骤正文仍走 /api/tool 懒加载。
+  if (u.pathname === "/api/duties" && globalThis.__tree) return send("application/json", JSON.stringify({ ok: true, tree: { roots: globalThis.__tree }, columns: [], loaded: 0, archived: 0 }));
   if (u.pathname === "/api/steps" && globalThis.__stepsFn) { globalThis.__stepsCalls = (globalThis.__stepsCalls || 0) + 1; return send("application/json", JSON.stringify(globalThis.__stepsFn(u.searchParams.get("turn") || ""))); }
   if (u.pathname === "/api/steps") return send("application/json", JSON.stringify({ ok: true, turn: u.searchParams.get("turn") || "", line: "3 步 · 读 1 · 改 1 · 跑 1", live: false, steps: [
     { id: "u1", kind: "read", name: "Read", target: "chat.js", state: "ok", ms: 400 },
@@ -217,7 +220,10 @@ try {
     tabs: [...document.querySelectorAll(".nav-seg [data-nav]")].map((b) => b.getAttribute("data-nav") + ":" + b.textContent),
     tools: [...document.querySelectorAll(".nav-tools [data-nav]")].map((b) => b.getAttribute("data-nav") + ":" + b.getAttribute("aria-pressed") + ":" + !!b.title + ":" + b.textContent),
     toolsInFirstHead: !!document.querySelector(".nav-row + .lf .sp[data-dd=win]"),
+    lordAv: [...document.querySelectorAll(".rv-list .ci.top > .av.lord")].map((e) => e.textContent),
     mosaic: document.querySelectorAll(".rv-list .ci .av.mosaic").length,
+    filters: [...document.querySelectorAll(".lf-seg button")].map((b) => b.getAttribute("data-lf") + ":" + b.textContent.trim()),
+    lfMode: !!document.querySelector(".lf-mode"),
     chipBound: /已绑定企微/.test((document.querySelector("#rb-who") || {}).textContent || ""),
     // 时间范围: 标题行右端一个下拉, 七档 (1h/2h/6h/12h/1d/2d/全部), 默认 2d。
     win: (() => {
@@ -225,15 +231,18 @@ try {
       return sp ? { label: sp.querySelector(".sp-btn").textContent.trim(), items: [...sp.querySelectorAll(".sp-it")].map((b) => b.textContent.trim()) } : null;
     })(),
   }));
-  // P2: 分组按注意力 (等我 → 进行中 → 最近); 夹具里没有未决 duty, 全在「最近」。原「群聊 / 会话」降为筛选 (全部 / 有人 / 仅成员)。
-  assert.deepEqual(list.heads, ["最近2"], "列表按注意力分组: " + JSON.stringify(list));
-  assert.deepEqual(list.items, [G, DM], "群与 dm 都在最近 (按最后动静)");
+  // 对话列表只有一种结构 = 领主树 (没有分组标题); 筛选 = 按状态 (全部 / 进行中 / 已交代), 没有「树」开关。夹具里没有 duty 树: 顶层退回「有人参与的 room」, 群 G 在, 只有 wizard 的 dm 不在。
+  assert.deepEqual(list.heads, [], "没有分组标题: " + JSON.stringify(list));
+  assert.deepEqual(list.items, [G], "顶层 = 有人参与的 room; 只有 wizard 的 dm 不是对话顶层");
+  assert.deepEqual(list.filters, ["all:全部1", "run:进行中", "done:已交代1"], "按状态筛选 + 计数 (0 不写): " + JSON.stringify(list.filters));
+  assert.equal(list.lfMode, false, "没有「树」开关");
+  assert.deepEqual(list.lordAv, ["WE"], "顶层头像 = 领地 (领主工作目录) 名前两字: " + JSON.stringify(list.lordAv));
   assert.equal(list.names[0], "群G", "显示名 = 聊天名");
   assert.equal(list.sbox, true, "名片下有搜索入口");
   assert.deepEqual(list.tabs, ["chat:对话", "graph:关系图"], "分段导航只留视图切换: 对话 | 关系图");
   assert.deepEqual(list.tools, ["board:false:true:看板", "stats:false:true:统计"], "看板 / 统计是同一行右侧的面板按钮 (aria-pressed, 有 title 与短标签), 不在分段里");
   assert.equal(list.toolsInFirstHead, true, "时间范围收在导航下面的筛选行");
-  assert.equal(list.mosaic, 2, "群头像 = 成员头像拼块");
+  assert.equal(list.mosaic, 0, "顶层头像不再是成员拼块");
   assert.equal(list.chipBound, false, "名片上不再有「已绑定企微」chip");
   assert.deepEqual(list.win && list.win.items, ["1h", "2h", "6h", "12h", "1d", "2d", "全部"], "时间范围七档: " + JSON.stringify(list.win));
   assert.equal(list.win && list.win.label, "2d", "默认 2d");
@@ -241,18 +250,18 @@ try {
   // 换成「全部」: 老 room 出来, 选择记进 localStorage; 再换回 2d 继续后面的验收。
   await page.click(".convs .sp[data-dd=win] .sp-btn");
   await page.click('.convs .sp[data-dd=win] .sp-it[data-v="0"]');
-  await page.waitForFunction(() => document.querySelectorAll(".rv-list .ci").length === 3, null, { timeout: 5000 });
+  await page.waitForFunction(() => document.querySelectorAll(".rv-list .ci").length === 2, null, { timeout: 5000 });
   const all = await page.evaluate(() => ({
     items: [...document.querySelectorAll(".rv-list .ci")].map((b) => b.getAttribute("data-room")),
     label: document.querySelector(".convs .sp[data-dd=win] .sp-btn").textContent.trim(),
     saved: localStorage.getItem("corps.role.winMin"),
   }));
-  assert.deepEqual(all.items, [G, DM, OLD], "「全部」= 整本账 (同在「最近」, 按最后动静: G, DM, OLD): " + JSON.stringify(all));
+  assert.deepEqual(all.items, [G, OLD], "「全部」= 整本账 (有人参与的 room: G, OLD): " + JSON.stringify(all));
   assert.equal(all.label, "全部");
   assert.equal(all.saved, "0", "时间范围记在 localStorage");
   await page.click(".convs .sp[data-dd=win] .sp-btn");
   await page.click('.convs .sp[data-dd=win] .sp-it[data-v="2880"]');
-  await page.waitForFunction(() => document.querySelectorAll(".rv-list .ci").length === 2, null, { timeout: 5000 });
+  await page.waitForFunction(() => document.querySelectorAll(".rv-list .ci").length === 1, null, { timeout: 5000 });
   // 切到图: 视图记在 localStorage, 之后的页面都是图。
   await page.click('[data-nav="graph"]');
   await page.waitForSelector(".rv-person", { timeout: 5000 });
@@ -315,7 +324,7 @@ try {
   await page.click('[data-nav="chat"]');
   await page.waitForSelector(".rv-list .ci", { timeout: 5000 });
   const oldL = await page.evaluate(() => [...document.querySelectorAll(".rv-list .ci")].map((b) => b.getAttribute("data-room")));
-  assert.deepEqual(oldL, [G, DM, OLD], "列表: 与图同一口径, 选中的老 room 也在: " + JSON.stringify(oldL));
+  assert.deepEqual(oldL, [G, OLD], "列表: 与图同一口径, 选中的老 room 也在: " + JSON.stringify(oldL));
   await page.click('[data-nav="graph"]');
   await page.waitForSelector(".rv-person", { timeout: 5000 });
   await page.goto(base + "/role?id=t-ticket&room=" + encodeURIComponent(G), { waitUntil: "load" });   // 回到 G 接后面的成员栏验收
@@ -384,24 +393,23 @@ try {
   await page.click('.rv-msg[data-id="aa000001.4"] .rv-quote .rq-it');
   await page.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.3"]').classList.contains("hit"), null, { timeout: 3000 });
 
-  // P3: 点一条消息的活动条 → 右栏「过程」模式 (消息内不再展开, 没有 .rv-box); 同一条再点 = 关, 回到房间模式。
+  // P3: 点一条消息的活动条 → 在这条消息里内联摊开这一轮的步骤 (头与气泡之间; 右栏不变, 没有另设的面板); 同一条再点 = 收起。
   await page.click(".rv-open");
-  await page.waitForSelector("#cx-body .px-step", { timeout: 5000 });
-  const po = await page.evaluate(() => { const b = document.querySelector(".rv-open"), art = b.closest(".rv-msg"); const kids = [...art.querySelector(".rv-body").children]; return { on: b.classList.contains("on"), exp: b.getAttribute("aria-expanded"), edge: art.classList.contains("proc-on"), box: !!document.querySelector(".rv-box"), steps: document.querySelectorAll("#cx-body .px-step").length, fail: document.querySelectorAll("#cx-body .px-step.st-fail").length, appProc: document.querySelector("#app").classList.contains("proc-open"), headIdx: kids.findIndex((e) => e.classList.contains("rv-hd")), btnIdx: kids.findIndex((e) => e.contains(b)), bubIdx: kids.findIndex((e) => e.classList.contains("rv-bub")) }; });
+  await page.waitForSelector(".rv-msg .rv-inproc .px-step", { timeout: 5000 });
+  const po = await page.evaluate(() => { const b = document.querySelector(".rv-open"), art = b.closest(".rv-msg"); const kids = [...art.querySelector(".rv-body").children]; const host = art.querySelector(".rv-inproc"); return { on: b.classList.contains("on"), exp: b.getAttribute("aria-expanded"), edge: art.classList.contains("proc-on"), box: !!document.querySelector(".rv-box"), steps: host.querySelectorAll(".px-step").length, fail: host.querySelectorAll(".px-step.st-fail").length, appProc: document.querySelector("#app").classList.contains("proc-open"), gsProc: /ctx-proc/.test(document.querySelector("#gside").className), cxProc: !!document.querySelector("#cx-body .px-step"), hostIdx: kids.indexOf(host), headIdx: kids.findIndex((e) => e.classList.contains("rv-hd")), btnIdx: kids.findIndex((e) => e.contains(b)), bubIdx: kids.findIndex((e) => e.classList.contains("rv-bub")) }; });
   assert.ok(po.on && po.exp === "true" && po.edge, "打开后活动条高亮 + aria-expanded + 消息带视角色边: " + JSON.stringify(po));
-  assert.equal(po.box, false, "消息内没有过程框 (.rv-box 已删)");
-  assert.equal(po.steps, 3, "右栏时间线一步一行: " + JSON.stringify(po));
+  assert.equal(po.box, false, "没有旧的过程框 (.rv-box 已删)");
+  assert.equal(po.steps, 3, "内联清单一步一行: " + JSON.stringify(po));
   assert.equal(po.fail, 1, "失败步标红 (.st-fail)");
-  assert.ok(po.appProc, "#app 带 proc-open (右栏自动展开)");
-  // 夹具里的消息没有 dg 活动条, 入口是 .rv-tools 里的「过程」钮 (悬浮工具条, 排在 body 最前); 有 dg 时活动条在头与气泡之间 (P1)。
-  assert.ok(po.headIdx < po.bubIdx && po.btnIdx >= 0, "头在气泡之前, 入口按钮在消息里: " + JSON.stringify(po));
-  await page.click("#cx-body .px-step.k-edit .px-row");
-  await page.waitForSelector("#cx-body .px-step.k-edit .px-body:not([hidden])", { timeout: 5000 });
-  await page.click(".rv-open");   // 再点同一条 = 关
-  await page.waitForFunction(() => !document.querySelector("#app").classList.contains("proc-open"), null, { timeout: 5000 });
+  assert.ok(!po.appProc && !po.gsProc && !po.cxProc, "过程只在 chat detail 里: 右栏没有过程模式: " + JSON.stringify(po));
+  assert.ok(po.headIdx < po.hostIdx && po.hostIdx < po.bubIdx && po.btnIdx >= 0, "头在前、过程清单在头与气泡之间: " + JSON.stringify(po));
+  await page.click(".rv-msg .rv-inproc .px-step.k-edit .px-row");
+  await page.waitForSelector(".rv-msg .rv-inproc .px-step.k-edit .px-body:not([hidden])", { timeout: 5000 });
+  await page.click(".rv-open");   // 再点同一条 = 收起
+  await page.waitForFunction(() => !document.querySelector(".rv-inproc"), null, { timeout: 5000 });
   assert.equal(await page.evaluate(() => document.querySelector(".rv-open").classList.contains("on")), false, "收起后恢复常态");
   await page.click(".rv-open");
-  await page.waitForSelector("#cx-body .px-step", { timeout: 5000 });
+  await page.waitForSelector(".rv-msg .rv-inproc .px-step", { timeout: 5000 });
 
   // 点 wizard 节点 (bob 是 G 的成员): 视角换成 bob, room 选中保留; 再点 ✕ 取消选中 → 看 bob 的全部聊天记录 (只看与我相关)。
   await page.click('.rv-person[data-node="chat:wrG#worker"]');
@@ -594,7 +602,8 @@ try {
   assert.deepEqual(await ciOn(), [G], "旧链接 ?room=G: 选中 G");
   assert.equal(q().get("role"), TA, "role 补进 URL");
   await page.goto(base + "/role?id=t-ticket&role=" + enc(DM), { waitUntil: "load" });
-  await page.waitForFunction((id) => document.querySelector('.rv-list .ci.on[data-room="' + id + '"]'), DM, { timeout: 5000 });
+  await page.waitForFunction((id) => new URLSearchParams(location.search).get("room") === id, DM, { timeout: 5000 });   // 只有 wizard 的 dm 不是对话顶层, 列表里没有它的行: 看地址栏
+  await page.waitForFunction(() => (document.querySelector("#rb-who .nm") || {}).textContent?.trim() === "alice", null, { timeout: 5000 });
   assert.equal(await cardName(), "alice", "?role=<dm id>: 名片是 wizard 不是 room");
   assert.equal(q().get("room"), DM); assert.equal(q().get("role"), TA, "dm 的成员里落点 alice 在 → 用它");
   // 落点 role 不是该 room 的成员 → 用 host: OLD 里只有一个人 (李四, human) 没有 wizard —— 退到第一个 human 成员。
@@ -1188,6 +1197,7 @@ try {
   const dutyRoom = { ...roomFact("adhoc:duty3", "adhoc", mem3([A, B, C]), who("wizard", A)), openDuties: 3, unread: 0 };
   const unreadRecent = { ...unreadMine, last: { seq: 9, at: Date.now() - 60_000 } };   // 图只画窗口内有消息的 room, 红点要在窗口内的 room 上看
   globalThis.__extraRooms = [unreadRecent, dutyRoom]; globalThis.__extraNodes = [];
+  globalThis.__tree = treeOf(["adhoc:duty3", "adhoc:unmine", HM]);
   const pgD = await browser.newPage({ viewport: { width: 1100, height: 800 } });
   await pgD.addInitScript(() => localStorage.setItem("corps.role.side", "graph"));
   await pgD.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
@@ -1199,17 +1209,17 @@ try {
   await pgD.waitForSelector(".rv-list .ci", { timeout: 5000 });
   const badges = await pgD.evaluate(() => ({
     nums: Object.fromEntries([...document.querySelectorAll(".rv-list .ci")].map((b) => [b.getAttribute("data-room"), (b.querySelector(".ub") || {}).textContent || ""])),
-    tip: document.querySelector('.rv-list .ci[data-room="adhoc:duty3"]').getAttribute("title"),
+    run: !!document.querySelector('.rv-list .ci[data-room="adhoc:duty3"] .ci-run'),
     unTip: (document.querySelector('.rv-list .ci[data-room="adhoc:unmine"] .ub') || {}).title,
   }));
   assert.equal(badges.nums["adhoc:unmine"], "2", "列表角标 = 未读数: " + JSON.stringify(badges));
   assert.equal(dots["adhoc:unmine"], "2", "图上红点同一个数: " + JSON.stringify(dots));
   assert.equal(badges.nums[HM], dots[HM], "两处一致 (HM): " + JSON.stringify([badges.nums, dots]));
   assert.equal(badges.nums["adhoc:duty3"], "", "只有未决 duty、没有未读 → 列表不再画角标");
-  assert.match(badges.tip, /未决 duty 3 件/, "duty 数在悬停提示里: " + badges.tip);
+  assert.equal(badges.run, true, "有未收口的账 → 行尾「进行中」: " + JSON.stringify(badges));
   assert.match(badges.unTip, /未读 2 条/, "角标悬停: " + badges.unTip);
   await pgD.close();
-  globalThis.__extraRooms = []; globalThis.__extraNodes = [];
+  globalThis.__extraRooms = []; globalThis.__extraNodes = []; globalThis.__tree = undefined;
 
   // ── 图里点 room 的选中规则: 视角 role 在该 room 里 = 有关联 (role 保留); 不在 = 无关联 (清旧 role 选中, 视角换成该 room 的成员) ──
   {
@@ -1295,10 +1305,10 @@ try {
     await pg.click('[data-nav="chat"]');
     await pg.waitForSelector(".rv-list .ci", { timeout: 5000 });
     const avatars = await pg.evaluate(() => Object.fromEntries([...document.querySelectorAll(".rv-list .ci")].map((b) => [b.getAttribute("data-room"), (b.querySelector(".av") || {}).textContent])));
-    // P2: 频道 / 帖子的头像 = 标题前两字 + 8 色底 (.av.tile), 不再用文档 / #️⃣ 图标 (图上的节点图标不变)。
-    assert.deepEqual([avatars[CH], avatars[P]], ["群C", "帖P"], "列表头像: 频道 / 帖子 = 标题前两字: " + JSON.stringify(avatars));
-    const tiles = await pg.evaluate((ids) => ids.map((id) => !!document.querySelector('.rv-list .ci[data-room="' + id + '"] .av.tile')), [CH, P]);
-    assert.deepEqual(tiles, [true, true], "频道 / 帖子头像是 .av.tile 色块");
+    // 没有领主的顶层 (频道 / 帖子): 头像 = 标题前两字 + 色块 (.av.lord, 底色由 room id 稳定哈希), 不再用文档 / #️⃣ 图标 (图上的节点图标不变)。
+    assert.deepEqual([avatars[CH], avatars[P]], ["群C", "WE"], "列表头像: 没有领主的频道 = 标题前两字; 帖子的 host 是 alice (领主, 领地 /w/wezard) = 领地名前两字: " + JSON.stringify(avatars));
+    const tiles = await pg.evaluate((ids) => ids.map((id) => !!document.querySelector('.rv-list .ci[data-room="' + id + '"] .av.lord')), [CH, P]);
+    assert.deepEqual(tiles, [true, true], "频道 / 帖子头像是 .av.lord 色块");
     await pg.close();
     globalThis.__extraRooms = []; globalThis.__extraNodes = []; globalThis.__channels = [];
   }
@@ -1590,65 +1600,35 @@ try {
   assert.equal(errs.length, 0, "全程没有页面脚本错误: " + errs.join(" / "));
   console.log("room-graph.dom: " + JSON.stringify(counts) + " —— 节点数 = room + 参与者, 过程框与 wizard 视图可点开; 左栏名片与深链选中 role 正常");
 } finally {
-  // ── P4e: 过程只在右栏这一个容器里 —— 原地换内容并加宽, 左栏不收起, 主区让出; 关闭回到打开前的内容与宽度 ──
+  // ── 过程只在 chat detail 里内联: 打开 / 收起都不动左栏与右栏 (宽度、节点、class 一概不变) ──
   {
     globalThis.__duties = [];
     const enc = encodeURIComponent, TA = "chat:wrG#guide";
-    const geo = (pg) => pg.evaluate(() => {
-      const r = (sel) => { const e = document.querySelector(sel); if (!e) return null; const b = e.getBoundingClientRect(); const cs = getComputedStyle(e); return { w: Math.round(b.width), l: Math.round(b.left), vis: cs.display !== "none" && !e.hidden, pos: cs.position }; };
-      return { side: r(".side"), main: r(".main"), gs: r("#gside"), cls: document.querySelector("#gside").className, title: ((document.querySelector("#cx-head .gs-head") || {}).textContent || "").replace(/\s+/g, " ").trim(), sameNode: document.querySelector("#gside") === window.__gs0, bodyKind: document.querySelector("#cx-body .px-step") ? "proc" : "other", bodyText: ((document.querySelector("#cx-body") || {}).textContent || "").replace(/\s+/g, " ").trim().slice(0, 40) };
-    });
     const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
-    const open = async (pg, url, collapsed) => {
+    const snap = (pg) => pg.evaluate(() => { const r = (sel) => { const b = document.querySelector(sel).getBoundingClientRect(); return [Math.round(b.left), Math.round(b.width)]; }; return { side: r(".side"), gs: r("#gside"), cls: document.querySelector("#gside").className, app: document.querySelector("#app").className, inproc: document.querySelectorAll(".rv-inproc .px-step").length }; });
+    const roundTrip = async (label, url, collapsed) => {
+      const pg = await browser.newPage({ viewport: { width: 1440, height: 900 } });
       if (collapsed) await pg.addInitScript(() => { localStorage.setItem("corps.role.ctxCollapsed", "1"); });
       await pg.goto(base + url, { waitUntil: "load" });
       await pg.waitForSelector(".rv-open", { timeout: 5000, state: "attached" });
       await pg.addStyleTag({ content: css });
-      await pg.evaluate(() => { window.__gs0 = document.querySelector("#gside"); });
       await pg.waitForTimeout(300);
-    };
-    const roundTrip = async (label, url, collapsed) => {
-      const pg = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-      await open(pg, url, collapsed);
-      const g0 = await geo(pg);
+      const g0 = await snap(pg);
       await pg.evaluate(() => document.querySelector(".rv-open").click());   // 真样式下入口是悬浮工具条 (hover 才显), 直接触发
-      await pg.waitForSelector("#cx-body .px-step", { timeout: 5000 });
-      const g1 = await geo(pg);
-      assert.ok(g1.side.vis && g1.side.w === g0.side.w && g1.side.l === g0.side.l, label + ": 打开过程后左栏仍在、宽度不变: " + JSON.stringify([g0.side, g1.side]));
-      assert.ok(g1.sameNode, label + ": 右栏是同一个节点 (不卸载重建)");
-      assert.ok(g1.gs.vis && g1.gs.w > g0.gs.w && g1.gs.pos !== "fixed", label + ": 右栏加宽、仍在文档流里: " + JSON.stringify([g0.gs, g1.gs]));
-      assert.ok(g1.main.w >= 440, label + ": 主区让出但保 ≥440 可读宽度: " + JSON.stringify(g1.main));
-      assert.equal(g1.bodyKind, "proc", label + ": 内容是过程");
-      assert.ok(/过程/.test(g1.title), label + ": 头是「过程」: " + g1.title);
-      assert.ok(!/ov/.test(g1.cls.split(" ").join(" ")) || !g1.cls.split(" ").includes("ov"), label + ": 够宽时不走 sheet");
-      await pg.click("#cx-close");
-      await pg.waitForFunction(() => !document.querySelector("#gside").classList.contains("ctx-proc"), null, { timeout: 5000 }).catch(async (e) => { throw new Error(label + ": 关闭后过程没退: " + JSON.stringify(await pg.evaluate(() => ({ cls: document.querySelector("#gside").className, app: document.querySelector("#app").className, head: document.querySelector("#cx-head").textContent, body: document.querySelector("#cx-body").innerHTML.slice(0, 200) })))); });
-      const g2 = await geo(pg);
-      assert.ok(g2.sameNode, label + ": 关闭后仍是同一个节点");
-      assert.equal(g2.gs.w, g0.gs.w, label + ": 关闭后右栏回到原宽度: " + JSON.stringify([g0.gs, g2.gs]));
-      assert.equal(g2.side.w, g0.side.w, label + ": 关闭后左栏宽度仍不变");
-      if (!collapsed) assert.equal(g2.title, g0.title, label + ": 关闭后右栏头回到打开前: " + JSON.stringify([g0.title, g2.title]));   // 收起态不画内容 (展开时再画), 头文字不比
-      if (collapsed) assert.ok(g0.gs.w <= 34, "收起态是 32px 把手 (含边线): " + g0.gs.w);
-      assert.equal(g2.cls, g0.cls, label + ": 关闭后右栏 class 回到打开前: " + JSON.stringify([g0.cls, g2.cls]));
+      await pg.waitForSelector(".rv-inproc .px-step", { timeout: 5000 });
+      const g1 = await snap(pg);
+      assert.ok(g1.inproc > 0, label + ": 步骤摊在消息里");
+      assert.deepEqual([g1.side, g1.gs, g1.cls, g1.app], [g0.side, g0.gs, g0.cls, g0.app], label + ": 打开过程后左栏 / 右栏的位置、宽度、class 都不变: " + JSON.stringify([g0, g1]));
+      assert.equal(await pg.evaluate(() => !!document.querySelector("#cx-close, #cx-back, .px-new, #cx-resize")), false, label + ": 没有过程面板的控件");
+      await pg.evaluate(() => document.querySelector(".rv-open").click());
+      await pg.waitForFunction(() => !document.querySelector(".rv-inproc"), null, { timeout: 5000 });
+      const g2 = await snap(pg);
+      assert.deepEqual([g2.side, g2.gs, g2.cls], [g0.side, g0.gs, g0.cls], label + ": 收起后仍不变");
       return pg;
     };
     await (await roundTrip("房间模式", "/role?id=t-ticket&room=" + enc(G), false)).close();
     await (await roundTrip("成员模式", "/role?id=t-ticket&role=" + enc(TA), false)).close();
     await (await roundTrip("右栏原本收起", "/role?id=t-ticket&room=" + enc(G), true)).close();
-    // 断点: 视口 < 左栏 + 440 + 320 时退回全屏 sheet (同窄屏); 变宽后同一个节点回到并排。
-    {
-      const pg = await browser.newPage({ viewport: { width: 900, height: 800 } });
-      await open(pg, "/role?id=t-ticket&room=" + enc(G), false);
-      await pg.evaluate(() => document.querySelector(".rv-open").click());   // 真样式下入口是悬浮工具条 (hover 才显), 直接触发
-      await pg.waitForSelector("#cx-body .px-step", { timeout: 5000 });
-      const gs = await geo(pg);
-      assert.ok(gs.cls.split(" ").includes("ov") && gs.gs.pos === "fixed" && gs.gs.w === 900, "放不下时退回全屏 sheet: " + JSON.stringify(gs));
-      await pg.setViewportSize({ width: 1440, height: 900 });
-      await pg.waitForFunction(() => !document.querySelector("#gside").classList.contains("ov"), null, { timeout: 3000 });
-      const g3 = await geo(pg);
-      assert.ok(g3.sameNode && g3.gs.pos !== "fixed" && g3.bodyKind === "proc" && g3.side.vis, "变宽后同一节点回到并排、过程内容还在: " + JSON.stringify(g3));
-      await pg.close();
-    }
   }
 
   // ── P4e-B: 左栏两排控件分层 (上排 = 填充轨道 + 白滑块; 下排 = 文字筛选 + 下划线 + 计数) · web 1:1 列表行的「网页」标 · 窄屏凭据入口不占行 ──
@@ -1723,15 +1703,15 @@ try {
       if (label === "桌面") assert.ok(Math.abs(r.cyDg - r.cyT) <= 2, "桌面: 入口与时间同一行: " + JSON.stringify(r));
       if (label === "桌面") {
         await pg.click('.rv-msg[data-id="dd000009.1"] .rv-hd .rv-dg');
-        await pg.waitForSelector("#cx-body .px-step", { timeout: 5000 });
-        assert.ok(await pg.evaluate(() => document.querySelector("#gside").classList.contains("ctx-proc")), "点头行入口仍开右栏过程");
+        await pg.waitForSelector('.rv-msg[data-id="dd000009.1"] .rv-inproc .px-step', { timeout: 5000 });
+        assert.ok(await pg.evaluate(() => !/ctx-proc/.test(document.querySelector("#gside").className)), "点头行入口 = 在这条消息里内联摊开, 右栏不开过程");
       }
       await pg.close();
     }
     globalThis.__extraMsgs = undefined;
   }
 
-  // ── P4e: 点「正在」→ 右栏原地切到进行中的过程; 新步骤只追加 (已有节点不动); 贴底 / 翻上去给提示; 收口定格; 拿不到 turn 时退化 ──
+  // ── 点「正在」→ 线程底部摊出进行中的过程 (.rv-live, 在「正在」指示之上); 新步骤只追加 (已有节点不动); 收口定格; 拿不到 turn 时退化 ──
   {
     const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
     const long = "git merge --ff-only wt/chat-workbench && npm run build && ./cli/corps.sh reload --some-very-long-flag-that-must-not-be-clipped";
@@ -1745,71 +1725,148 @@ try {
     await pg.goto(base + "/role?id=t-ticket&room=" + encodeURIComponent(G), { waitUntil: "load" });
     await pg.addStyleTag({ content: css });
     await pg.waitForSelector(".rv-typing .ty-one", { state: "visible", timeout: 8000 });
-    const t0 = await pg.evaluate(() => { const b = document.querySelector(".rv-typing .ty-one"); return { tag: b.tagName, label: b.getAttribute("aria-label"), exp: b.getAttribute("aria-expanded"), txt: b.textContent }; });
+    const t0 = await pg.evaluate(() => { const b = document.querySelector(".rv-typing .ty-one"); return { tag: b.tagName, label: b.getAttribute("aria-label"), exp: b.getAttribute("aria-expanded"), txt: b.textContent, live: document.querySelector(".rv-live").hidden }; });
     assert.equal(t0.tag, "BUTTON", "「正在」指示是 button (键盘可达)");
-    assert.ok(/正在/.test(t0.label) && /alice/.test(t0.label) && t0.exp === "false", "带 aria 标签与展开态: " + JSON.stringify(t0));
+    assert.ok(/正在/.test(t0.label) && /alice/.test(t0.label) && t0.exp === "false" && t0.live, "带 aria 标签与展开态, 没点之前清单是收着的: " + JSON.stringify(t0));
     await pg.focus(".rv-typing .ty-one"); await pg.keyboard.press("Enter");   // 键盘 Enter 触发
-    await pg.waitForSelector("#cx-body .px-step", { timeout: 6000 });
-    const o1 = await pg.evaluate(() => { const g = document.querySelector("#gside"), b = document.querySelector("#cx-body"), last = [...b.querySelectorAll(".px-step")].at(-1);
-      window.__li = [...b.querySelectorAll(".px-step")]; window.__gs1 = g;
-      return { ctx: g.className, head: document.querySelector("#cx-head .gs-hl").textContent, sum: b.querySelector(".px-sum").textContent, lastSt: last.querySelector(".px-st").textContent, lastLive: !!last.querySelector(".px-ms.tg-dur.live"), okOnLast: !!last.querySelector(".px-st.ok"), body: b.textContent,
-        bottom: b.scrollHeight - b.scrollTop - b.clientHeight, over: b.scrollHeight > b.clientHeight, exp: document.querySelector(".rv-typing .ty-one").getAttribute("aria-expanded") }; });
-    assert.ok(/ctx-proc/.test(o1.ctx) && /进行中/.test(o1.head), "右栏原地是进行中的过程: " + JSON.stringify(o1));
-    assert.ok(/进行中/.test(o1.sum) && !/41s|已完成/.test(o1.sum + o1.body), "进行中: 没有用时合计 / 已完成: " + o1.sum);
+    await pg.waitForSelector(".rv-live .px-step", { timeout: 6000 });
+    const o1 = await pg.evaluate(() => { const lv = document.querySelector(".rv-live"), last = [...lv.querySelectorAll(".px-step")].at(-1);
+      window.__li = [...lv.querySelectorAll(".px-step")];
+      return { vis: !lv.hidden, ctx: document.querySelector("#gside").className, sum: lv.querySelector(".px-sum").textContent, lastSt: last.querySelector(".px-st").textContent, lastLive: !!last.querySelector(".px-ms.tg-dur.live"), okOnLast: !!last.querySelector(".px-st.ok"),
+        above: lv.getBoundingClientRect().bottom <= document.querySelector(".rv-typing").getBoundingClientRect().top + 1, exp: document.querySelector(".rv-typing .ty-one").getAttribute("aria-expanded") }; });
+    assert.ok(o1.vis && !/ctx-proc/.test(o1.ctx) && o1.above, "清单在线程底部 (「正在」之上), 右栏不开过程: " + JSON.stringify(o1));
+    assert.ok(/进行中/.test(o1.sum) && !/41s/.test(o1.sum), "进行中: 没有用时合计: " + o1.sum);
     assert.ok(o1.lastSt === "进行中" && o1.lastLive && !o1.okOnLast, "末步标「进行中」+ 已用时长, 无完成标: " + JSON.stringify(o1));
-    assert.ok(o1.over && o1.bottom <= 2, "进行中且没往上翻: 贴底: " + o1.bottom);
-    assert.equal(o1.exp, "true", "指示按钮 aria-expanded 跟着面板走");
-    // 展开第 1 步, 再追加步骤: 已有节点引用不变、只新增一个、展开态与正文保持
-    await pg.click("#cx-body .px-step:first-child .px-row"); await pg.waitForTimeout(400);
-    await pg.evaluate(() => { const b = document.querySelector("#cx-body"); b.scrollTop = b.scrollHeight; b.dispatchEvent(new Event("scroll")); });   // 点第 1 步时被滚到顶了: 回到底再追加
+    assert.equal(o1.exp, "true", "指示按钮 aria-expanded 跟着清单走");
+    // 展开第 1 步, 再追加步骤: 展开态保持、步骤数涨到 27
+    await pg.click(".rv-live .px-step:first-child .px-row"); await pg.waitForTimeout(400);
     n = 27;
-    await pg.waitForFunction(() => document.querySelectorAll("#cx-body .px-step").length === 27, null, { timeout: 9000 });
-    const o2 = await pg.evaluate(() => { const now = [...document.querySelectorAll("#cx-body .px-step")]; return { same: window.__li.every((li, i) => now[i] === li), added: now.length - window.__li.length, open: now[0].classList.contains("open"), prevLastSt: now[25].querySelector(".px-st").textContent, prevLastMs: !!now[25].querySelector(".px-ms:not(.live)"), shell: document.querySelector("#gside") === window.__gs1, b: (() => { const b = document.querySelector("#cx-body"); return b.scrollHeight - b.scrollTop - b.clientHeight; })() }; });
-    assert.ok(o2.same && o2.added === 1 && o2.open && o2.shell, "追加一步: 已有节点引用相等、只新增一个、展开态保持: " + JSON.stringify(o2));
+    await pg.waitForFunction(() => document.querySelectorAll(".rv-live .px-step").length === 27, null, { timeout: 9000 });
+    const o2 = await pg.evaluate(() => { const now = [...document.querySelectorAll(".rv-live .px-step")]; return { open: now[0].classList.contains("open"), prevLastSt: now[25].querySelector(".px-st").textContent, prevLastMs: !!now[25].querySelector(".px-ms") }; });
+    assert.ok(o2.open, "追加一步后第 1 步仍是展开的: " + JSON.stringify(o2));
     assert.ok(o2.prevLastSt === "✓" && o2.prevLastMs, "上一末步变完成并换成静态耗时: " + JSON.stringify(o2));
-    assert.ok(o2.b <= 2, "没往上翻: 追加后仍贴底: " + o2.b);
-    // 翻上去: 不抢滚动, 出「有新步骤」提示; 点它回底
-    await pg.evaluate(() => { const b = document.querySelector("#cx-body"); b.scrollTop = 0; b.dispatchEvent(new Event("scroll")); }); await pg.waitForTimeout(200);
-    n = 28;
-    await pg.waitForFunction(() => document.querySelectorAll("#cx-body .px-step").length === 28, null, { timeout: 9000 });
-    const o3 = await pg.evaluate(() => ({ top: document.querySelector("#cx-body").scrollTop, hint: !document.querySelector(".px-new").hidden }));
-    assert.ok(o3.top <= 2 && o3.hint, "翻上去了: 不抢滚动 + 有「有新步骤」提示: " + JSON.stringify(o3));
-    await pg.click(".px-new");
-    assert.ok(await pg.evaluate(() => { const b = document.querySelector("#cx-body"); return b.scrollHeight - b.scrollTop - b.clientHeight <= 2 && document.querySelector(".px-new").hidden; }), "点提示回到底");
-    // 收口: 轮结束、「正在」消失 —— 同一个面板定格成完成态, 不关不跳
-    globalThis.__live = []; globalThis.__stepsFn = () => mk(28, { live: false, line: "28 步 · 读 28 · 41s" });
-    await pg.waitForFunction(() => !/进行中/.test(document.querySelector("#cx-head .gs-hl").textContent), null, { timeout: 9000 });
-    const o4 = await pg.evaluate(() => ({ ctx: document.querySelector("#gside").className, sum: document.querySelector("#cx-body .px-sum").textContent, same: window.__li.every((li, i) => document.querySelectorAll("#cx-body .px-step")[i] === li), run: document.querySelectorAll("#cx-body .px-st.run").length, ind: !!document.querySelector(".rv-typing:not([hidden]) .ty-one") }));
-    assert.ok(/ctx-proc/.test(o4.ctx) && /28 步/.test(o4.sum) && /41s/.test(o4.sum) && !/进行中/.test(o4.sum) && o4.same && o4.run === 0, "收口: 同一面板定格为完成态 (带合计、无进行中), 节点仍是原来的: " + JSON.stringify(o4));
-    await pg.waitForFunction(() => !document.querySelector(".rv-typing:not([hidden]) .ty-one"), null, { timeout: 9000 });
-    assert.ok(await pg.evaluate(() => /ctx-proc/.test(document.querySelector("#gside").className)), "「正在」指示消失后面板仍在");
+    // 收口: 轮结束、「正在」消失 —— 清单随指示一起收掉
+    globalThis.__live = []; globalThis.__stepsFn = () => mk(27, { live: false, line: "27 步 · 读 27 · 41s" });
+    await pg.waitForFunction(() => document.querySelector(".rv-live").hidden && document.querySelector(".rv-typing").hidden, null, { timeout: 9000 });
     await pg.close();
-    // 退化: 这一轮还没有 turn 标识 / 读不到 → 显示当前这一步全文 + 「步骤明细稍后可见」; 之后拿到了换成时间线
+    // 退化: 这一轮还没有 turn 标识 / 读不到 → 清单里说明「正在向服务端取」; 之后拿到了换成时间线
     globalThis.__live = liveOf(""); globalThis.__stepsFn = () => ({ ok: false, error: "no" });
     const pf = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await pf.goto(base + "/role?id=t-ticket&room=" + encodeURIComponent(G), { waitUntil: "load" });
     await pf.addStyleTag({ content: css });
     await pf.waitForSelector(".rv-typing .ty-one", { state: "visible", timeout: 8000 });
     await pf.click(".rv-typing .ty-one");
-    await pf.waitForSelector("#cx-body .px-curt", { timeout: 6000 });
-    const fb = await pf.evaluate(() => ({ t: document.querySelector("#cx-body .px-curt").textContent, w: document.querySelector("#cx-body").textContent }));
-    assert.ok(fb.t.includes(long) && /步骤明细稍后可见/.test(fb.w), "退化: 当前这一步的全文 (不截断) + 「步骤明细稍后可见」: " + JSON.stringify(fb));
+    await pf.waitForFunction(() => /no/.test((document.querySelector(".rv-live") || {}).textContent || ""), null, { timeout: 6000 });
+    assert.equal(await pf.evaluate(() => document.querySelectorAll(".rv-live .px-step").length), 0, "退化态没有步骤");
     globalThis.__live = liveOf("tl2"); globalThis.__stepsFn = () => mk(3);
-    await pf.waitForSelector("#cx-body .px-step", { timeout: 10000 });
-    assert.equal(await pf.evaluate(() => document.querySelectorAll("#cx-body .px-curt").length), 0, "拿到后换成时间线");
+    await pf.waitForSelector(".rv-live .px-step", { timeout: 10000 });
     await pf.close();
-    // 成员面板里的「正在」行同样可点
+    // 成员面板里的「正在」行只是状态行 (不再是按钮: 过程不在右栏)
     globalThis.__live = undefined; globalThis.__stepsFn = () => mk(3);
     globalThis.__doing = { tool: "Bash", target: "npm test", since: Date.now() - 42000, dg: "", turn: "tl3" };
     const pmv = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await pmv.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent("chat:wrG#guide") + "&room=", { waitUntil: "load" });
     await pmv.addStyleTag({ content: css });
-    await pmv.waitForSelector("button.wz-row.live.wz-open", { timeout: 8000 });
-    await pmv.click("button.wz-row.live.wz-open");
-    await pmv.waitForSelector("#cx-body .px-step", { timeout: 6000 });
-    assert.ok(await pmv.evaluate(() => /ctx-proc/.test(document.querySelector("#gside").className) && /进行中/.test(document.querySelector("#cx-head .gs-hl").textContent)), "成员面板的「正在」行点开 = 进行中的过程");
+    await pmv.waitForSelector(".cx-mem .wz-row.live", { timeout: 8000 });
+    assert.ok(await pmv.evaluate(() => document.querySelector(".cx-mem .wz-row.live").tagName !== "BUTTON" && !document.querySelector("button.wz-open")), "成员面板的「正在」是状态行, 不是入口");
     await pmv.close();
     globalThis.__live = undefined; globalThis.__stepsFn = undefined; globalThis.__doing = undefined;
+  }
+
+  // ── 对话列表 = 领主树: 顶层 = 一次对话 (头像 = 领地名前两字 + 领主色), 下层 = 领主派给成员的活 (头像 = 成员, 标题 = 首次派的话); 折叠图标在时间左边; 按状态筛选; 进行中 / 已交代视觉不同 ──
+  {
+    const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
+    const enc = encodeURIComponent, HMX = "dm:lord2";
+    globalThis.__extraRooms = [roomFact(HMX, "wecom-dm", [
+      { who: who("wizard", B), name: "bob", via: "founder", since: 7, ord: 1, host: true },
+      { who: who("human", "U1"), name: "张三", via: "inbound", since: 8, ord: 2, host: false },
+    ], who("wizard", B), T0 + 2000)];
+    const card = (key, room, holder, name, title, closed) => ({ key, msg: key, room, holder: who("wizard", holder), holderName: name, title, openedAt: T0, blocker: closed ? "done" : "running", ...(closed ? { closedAt: T0 + 1000, brief: { line: "收到, 已办妥" } } : {}) });
+    const node = (c, children = []) => ({ card: c, children, summary: c.blocker, descendants: children.length, closed: 0 });
+    const treeOf2 = (closed) => [
+      node(card("r1", G, A, "alice", "总结一下", closed), [node(card("c1", DM, B, "bob", "查一下配置", closed))]),
+      node(card("r2", HMX, B, "bob", "第二位领主的对话", closed)),
+    ];
+    const open = async (tree, vp = { width: 1440, height: 900 }) => {
+      globalThis.__tree = tree;
+      const pg = await browser.newPage({ viewport: vp });
+      const errs = [];
+      pg.on("pageerror", (e) => errs.push(String(e)));
+      await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
+      await pg.addStyleTag({ content: css });
+      await pg.waitForSelector(".rv-list .ci.kid, .rv-list .ci.top.st-done", { timeout: 8000 });
+      pg._errs = errs;
+      return pg;
+    };
+    // 进行中的树
+    const pg = await open(treeOf2(false));
+    const R = await pg.evaluate(([g, hmx]) => {
+      const q = (sel) => document.querySelector(sel);
+      const g0 = q('.ci.top[data-room="' + g + '"]'), g1 = q('.ci.top[data-room="' + hmx + '"]'), kid = q('.ci.kid[data-role="chat:wrG#worker"]');
+      const fold = g0.querySelector(".l1 .ci-fold");
+      const grp = g0.parentElement;
+      const hue = (e) => e.querySelector(".av.lord").style.getPropertyValue("--lh");
+      return {
+        tops: document.querySelectorAll(".ci.top").length, kids: document.querySelectorAll(".ci.kid").length,
+        letters: [g0, g1].map((e) => e.querySelector(".av.lord").textContent), hues: [hue(g0), hue(g1)],
+        kidAv: kid.querySelector(".av.mem").textContent, kidTitle: kid.querySelector(".nm").textContent, kidWho: kid.querySelector(".ci-who").textContent,
+        sameGroup: kid.parentElement === grp && kid.previousElementSibling === g0, depth: kid.classList.contains("d1"),
+        foldBeforeTs: !!fold && fold.nextElementSibling === g0.querySelector(".l1 .ts"), foldOnKid: !!q(".ci.kid .ci-fold"), foldOnPlain: !!g1.querySelector(".ci-fold"),
+        st: [g0, g1, kid].map((e) => e.className.match(/st-(run|done)/)[1]), chips: [g0, kid].map((e) => !!e.querySelector(".ci-run")),
+        lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.getAttribute("data-lf") + ":" + b.textContent.trim()),
+        title0: g0.querySelector(".nm").textContent,
+      };
+    }, [G, HMX]);
+    assert.deepEqual([R.tops, R.kids], [3, 1], "两个顶层 (两位领主的对话) + 一个成员行; 第三个顶层是不在任何树里、有人参与的 room (兜底, 无下游): " + JSON.stringify(R));
+    assert.deepEqual(R.letters, ["WE", "BO"], "顶层头像 = 领地名前两字 (alice 的 cwd /w/wezard → WE; bob 没有 cwd → 领主名 → BO)");
+    assert.notEqual(R.hues[0], R.hues[1], "两位领主的底色不同: " + JSON.stringify(R.hues));
+    assert.equal(R.kidAv, "bob", "成员行头像 = 那位成员");
+    assert.equal(R.kidTitle, "查一下配置", "成员行标题 = 领主首次派给 ta 的那句话");
+    assert.equal(R.kidWho, "bob", "成员名在第二行");
+    assert.ok(R.sameGroup && R.depth, "成员行紧跟在顶层之后、缩一层: " + JSON.stringify(R));
+    assert.ok(R.foldBeforeTs && !R.foldOnPlain && !R.foldOnKid, "有下游的行把折叠图标放在时间左边, 没有下游的不画: " + JSON.stringify(R));
+    assert.deepEqual(R.st, ["run", "run", "run"], "未收口 = 进行中");
+    assert.deepEqual(R.chips, [true, true], "行尾「进行中」标");
+    assert.deepEqual(R.lf, ["all:全部3", "run:进行中2", "done:已交代1"], "按状态筛选 + 计数 (兜底那个没有未决账 = 已交代): " + JSON.stringify(R.lf));
+    // 筛「已交代」: 只剩兜底那个; 筛「进行中」: 两棵树都在、已交代的不在
+    await pg.click('[data-lf="done"]');
+    await pg.waitForFunction(() => document.querySelectorAll(".rv-list .ci").length === 1 && !document.querySelector(".ci.st-run"), null, { timeout: 4000 });
+    await pg.click('[data-lf="run"]');
+    await pg.waitForFunction(() => document.querySelectorAll(".ci.top").length === 2 && document.querySelectorAll(".ci.kid").length === 1 && !document.querySelector(".ci.st-done"), null, { timeout: 4000 });
+    await pg.click('[data-lf="all"]');
+    // 折叠: 点图标只折叠下游, 不开 room
+    await pg.click('.ci.top[data-room="' + G + '"] .ci-fold');
+    await pg.waitForFunction(() => !document.querySelector(".ci.kid"), null, { timeout: 4000 });
+    assert.equal(await pg.evaluate(() => new URLSearchParams(location.search).get("room") || ""), "", "点折叠图标不选中 room");
+    await pg.click('.ci.top[data-room="' + G + '"] .ci-fold');
+    await pg.waitForSelector(".ci.kid", { timeout: 4000 });
+    // 点成员行 = 这位成员的全部记录 (没有选中 room)
+    await pg.click(".ci.kid");
+    await pg.waitForFunction(() => (document.querySelector("#rb-who .nm") || {}).textContent?.trim() === "bob" && document.querySelector(".ci.kid.on"), null, { timeout: 5000 });
+    assert.equal(await pg.evaluate(() => new URLSearchParams(location.search).get("room") || ""), "", "成员行 = 看 ta 的全部记录, 不选 room");
+    // 点顶层 = 那次对话的 room
+    await pg.click('.ci.top[data-room="' + G + '"]');
+    await pg.waitForFunction((g) => document.querySelector('.ci.top.on[data-room="' + g + '"]') && new URLSearchParams(location.search).get("room") === g, G, { timeout: 5000 });
+    assert.deepEqual(pg._errs, [], "页面无脚本错误: " + pg._errs.join("; "));
+    await pg.close();
+    // 已交代的树: 默认收起、淡出, 行尾「✓ 已交代」, 没有进行中标
+    const pd = await open(treeOf2(true));
+    const D2 = await pd.evaluate((g) => {
+      const g0 = document.querySelector('.ci.top[data-room="' + g + '"]');
+      const cs = (e, sel) => getComputedStyle(e.querySelector(sel));
+      return { kids: document.querySelectorAll(".ci.kid").length, st: g0.className.match(/st-(run|done)/)[1], ok: !!g0.querySelector(".ci-ok"), run: !!g0.querySelector(".ci-run"), foldOpen: g0.querySelector(".ci-fold").classList.contains("open"),
+        nmWeight: cs(g0, ".nm").fontWeight, avOpacity: getComputedStyle(g0.querySelector(".av")).opacity, lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.textContent.trim()) };
+    }, G);
+    assert.deepEqual([D2.kids, D2.st, D2.ok, D2.run, D2.foldOpen], [0, "done", true, false, false], "已交代: 默认收起、✓ 已交代、没有进行中标: " + JSON.stringify(D2));
+    assert.ok(Number(D2.nmWeight) < 600 && Number(D2.avOpacity) < 1, "已交代的标题变细、头像淡出: " + JSON.stringify(D2));
+    assert.deepEqual(D2.lf, ["全部3", "进行中", "已交代3"], "已交代计数: " + JSON.stringify(D2.lf));
+    await pd.close();
+    // 头像边线是发丝 (0.5px)
+    {
+      const css0 = css;
+      assert.ok(/\.ci > \.av \{[^}]*inset 0 0 0 \.5px/.test(css0) && /\.mosaic \{[^}]*border: \.5px/.test(css0), "头像边线 0.5px");
+    }
+    globalThis.__extraRooms = []; globalThis.__tree = undefined;
   }
 
   await browser.close();
