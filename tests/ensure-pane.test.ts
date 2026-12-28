@@ -2,6 +2,8 @@
 // injectText (room 泵 / 同伴 / 定时任务) 与 dispatch (斜杠命令) 共用这一道门; 这里用假的 tmux 口子直接驱动它,
 // 钉住两边曾各写一份、合并时取了哪一边的每个分支 (见 CHANGELOG 第 3 步)。
 import assert from "node:assert/strict";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import pino from "pino";
 import { bindCliBackends } from "../src/shared/cli-backends.js";
 import { createEnsurePane, type EnsurePaneDeps } from "../src/daemon/session/ensure-pane.js";
@@ -12,7 +14,7 @@ const log = pino({ level: "silent" });
 
 const mk = (over: {
   probe?: Probe; spawn?: Record<string, unknown>; refusal?: string; missing?: string; killOk?: boolean;
-  codexPane?: string; jsonl?: string; owed?: string | undefined; baseline?: string[];
+  codexPane?: string; jsonl?: string; owed?: string | undefined; baseline?: string[]; defaultCli?: string;
 } = {}) => {
   const calls: string[] = [];
   const stored: Array<Record<string, unknown>> = [];
@@ -21,7 +23,7 @@ const mk = (over: {
   const killed: string[][] = [];
   const pendings: Array<string | undefined> = [];
   const deps = {
-    cfg: {} as never, log, store: { set: (_t: string, r: Record<string, unknown>) => { stored.push(r); } } as never,
+    cfg: { wrc: { defaultCli: over.defaultCli ?? "claude" } } as never, log, store: { set: (_t: string, r: Record<string, unknown>) => { stored.push(r); } } as never,
     ports: {
       probePane: (async () => { calls.push("probe"); return over.probe ?? { state: "session" }; }) as never,
       spawnTmuxClaude: (async (args: Record<string, unknown>) => { calls.push("spawn"); calls.push(`cli:${args.cli}`); return over.spawn ?? { ok: true, tmuxPane: "%new", tmuxSession: "s-new", cwd: "/w2", model: "m2" }; }) as never,
@@ -154,10 +156,26 @@ for (const [retryable, expected] of [[undefined, true], [true, true], [false, fa
   assert.deepEqual(t.pendings, [undefined]);
   bindCliBackends({ defaultCli: "codex", projectsDirOverride: "/tmp/ensure-pane-codex-root" });
   try {
-    const c = mk({ probe: { state: "gone" }, jsonl: "/tmp/ensure-pane-codex-root/2026/rollout-x.jsonl" });
+    const c = mk({ probe: { state: "gone" }, jsonl: "/tmp/ensure-pane-codex-root/2026/rollout-x.jsonl", defaultCli: "codex" });
     await c.ensure(c.a, { permitted: yes });
     assert.deepEqual(c.pendings, [undefined], "codex 不重挂宪章 (developer_instructions 已带)");
     assert.ok(c.calls.includes("cli:codex"), "按转录路径认后端");
+  } finally { bindCliBackends({}); }
+}
+// ── 旧绑定后端 ≠ 当前默认 CLI (codebuddy 绑定 vs defaultCli=tclaude): 不重生, 不耗熔断, 提示 /new ──
+{
+  bindCliBackends({ defaultCli: "tclaude" });
+  try {
+    const old = mk({ probe: { state: "gone" }, defaultCli: "tclaude", jsonl: join(homedir(), ".codebuddy/projects/p/s.jsonl") });
+    const r = await old.ensure(old.a, { permitted: yes }) as { kind: string; retryable: boolean; reason: string };
+    assert.equal(r.kind, "skipped");
+    assert.equal(r.retryable, false);
+    assert.match(r.reason, /旧绑定后端 codebuddy ≠ 当前默认 tclaude/);
+    assert.match(r.reason, /\/new/);
+    assert.ok(!old.calls.includes("spawn") && !old.calls.includes("breaker"), "旧后端绑定不重生、不耗熔断");
+    const cur = mk({ probe: { state: "gone" }, defaultCli: "tclaude", jsonl: join(homedir(), ".tclaude/projects/p/s.jsonl") });
+    assert.equal((await cur.ensure(cur.a, { permitted: yes })).ok, true, "当前默认后端照常重生");
+    assert.ok(cur.calls.includes("cli:tclaude"));
   } finally { bindCliBackends({}); }
 }
 // spawn 没回 tmuxSession: 沿用旧的 (原 injectText 口径; 原 dispatch 会当失败)

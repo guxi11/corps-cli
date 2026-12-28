@@ -1,5 +1,5 @@
 import { dirname } from "node:path";
-import { backendForPath } from "../../shared/cli-backends.js";
+import { backendForPath, resolveCliBackend } from "../../shared/cli-backends.js";
 import { charterRidesLaunch } from "./cli/index.js";
 import { displayName } from "../../shared/session-label.js";
 import type { spawnTmuxClaude as SpawnTmuxClaude, runTmux as RunTmux } from "../spawn-tmux.js";
@@ -87,6 +87,12 @@ export const createEnsurePane = (deps: EnsurePaneDeps) => {
     // reads as churn that isn't happening.
     const missing = resumeTranscriptMissing(a.jsonlPath, respawnCli);
     if (missing) return { ok: false, kind: "skipped", retryable: false, reason: `respawn skipped: ${missing}` };
+    // 旧绑定后端不是当前默认 CLI (如已退役的 codebuddy 绑定): 不替它重生 —— 起来还是旧 CLI。
+    // 不消耗熔断额度; 提示 /new (新会话恒用 defaultCli)。
+    const activeCli = resolveCliBackend(cfg.wrc).name;
+    if (respawnCli !== activeCli) {
+      return { ok: false, kind: "skipped", retryable: false, reason: `respawn skipped: 旧绑定后端 ${respawnCli} ≠ 当前默认 ${activeCli}; 发 /new 开新会话` };
+    }
     const refusal = respawnRefusal(a);
     if (refusal) return { ok: false, kind: "breaker", retryable: true, reason: `respawn 已熔断: ${refusal}` };
     log.warn({ target, sessionId: sid, oldPane: a.tmuxPane, oldSession: a.tmuxSession, why: probe.state }, "mirror: pane not alive, respawning");

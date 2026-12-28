@@ -5077,6 +5077,12 @@ const main = async (): Promise<void> => {
       return true;
     };
 
+    // perceptron 身份是 daemon 自建 (ensurePerceptron 写死 parent: undefined), 任一 wizard 可结束它 ——
+    // 离场后下一条没点名的人话 ensurePerceptron 会按当前默认 CLI 懒建新 monitor, 无逃逸风险。
+    // 首条 monitor 记录 (chat:…#monitor) 的 kind 仍是旧值 worker, 以 target 的 #monitor 标签一并认。
+    const endableMonitor = (target: string, rec: WizardRecord | undefined): boolean =>
+      rec?.kind === "monitor" || tagOfKey(target) === "monitor";
+
     http.register("POST /wizard/stop", async (req, res) => {
       const { self, body } = await readPeerBody(req);
       if (!self) { json(res, 400, { ok: false, reason: "cannot resolve caller session" }); return; }
@@ -5100,7 +5106,7 @@ const main = async (): Promise<void> => {
         try {
         const blocked = planRetirementBlock(cold.target);
         if (blocked) { json(res, blocked.status, { ok: false, reason: blocked.reason }); return; }
-        if (cold.target !== self && wizards.get(cold.target)?.parent !== self) { json(res, 403, { ok: false, reason: "only the member itself or its direct parent may end it" }); return; }
+        if (cold.target !== self && wizards.get(cold.target)?.parent !== self && !endableMonitor(cold.target, wizards.get(cold.target))) { json(res, 403, { ok: false, reason: "only the member itself or its direct parent may end it" }); return; }
         if (b.forget && childrenOf(wizards.all(), cold.target).length) { json(res, 409, { ok: false, reason: "end child members before forgetting their parent" }); return; }
         const forgotten = b.forget ? forgetWizard(cold.target) : false;
         if (b.forget && !forgotten) { const again = planRetirementBlock(cold.target); json(res, again?.status ?? 409, { ok: false, reason: again?.reason ?? "member retirement is blocked" }); return; }
@@ -5133,7 +5139,7 @@ const main = async (): Promise<void> => {
         const blocked = planRetirementBlock(target);
         if (blocked) { json(res, blocked.status, { ok: false, reason: blocked.reason }); return; }
       }
-      if (end && target !== self && victimRec?.parent !== self) { json(res, 403, { ok: false, reason: "only the member itself or its direct parent may end it" }); return; }
+      if (end && target !== self && victimRec?.parent !== self && !endableMonitor(target, victimRec)) { json(res, 403, { ok: false, reason: "only the member itself or its direct parent may end it" }); return; }
       if (end && b.forget && childrenOf(wizards.all(), target).length) { json(res, 409, { ok: false, reason: "end child members before forgetting their parent" }); return; }
       if (!end && target === self) { json(res, 400, { ok: false, reason: "打断自己没有意义 —— 你就是正在生成的那一个" }); return; }
       // 按件号撤回自己派的那一件 (room 模型): daemon 代写一条 canceled reply 关掉 duty,

@@ -144,13 +144,14 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
     // paneOf (not byTarget.get) so a binding surviving only in the persisted
     // store — e.g. after a reload that couldn't re-attach — is still killable.
     const a = byTarget.get(target);
+    const stored = deps.store.get(target);
     const pane = a?.tmuxPane || paneOf(target);
-    const sid = a?.sessionId ?? deps.store.get(target)?.sessionId;
+    const sid = a?.sessionId ?? stored?.sessionId;
     const birth = identity.birthTokenOf(target);
     const same = (): boolean => byTarget.get(target) === a && (a?.tmuxPane || paneOf(target)) === pane
       && (a?.sessionId ?? deps.store.get(target)?.sessionId) === sid && identity.birthTokenOf(target) === birth;
     const replaced = { ok: false, reason: "target identity changed during pane cleanup; cleanup withheld" };
-    if (!a && !pane) return { ok: false, reason: "no session bound to target" };
+    if (!a && !pane && !stored) return { ok: false, reason: "no session bound to target" };
     if (pane && (await tmuxPaneAlive(pane))) {
       if (!same()) return replaced;
       // Esc first, like /stop: a mid-generation CLI gets a beat to unwind and
