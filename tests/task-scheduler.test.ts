@@ -104,4 +104,29 @@ try {
   await new Promise((r) => setTimeout(r, 50));
   rmSync(dir, { recursive: true, force: true });
 }
-console.log("task scheduler: slow gate isolation, same-target FIFO, task dedup and stop passed");
+// 定时任务预告 / 失败提醒走注入的 notify (registry 出站), 不走只认裸 chatid 的 deliverToChat:
+// topic 帖 room 的 chatid 超过 64 字节, 直发会被企微 40058 拒 (2026-12-26/27/28 每天 10:00)。
+{
+  const notices: Array<{ target: string; md: string }> = [];
+  const target = "topic:CiBoUO2pR77WWMsfRHOqEzQG1GvEzM46f5+rbC3tIFzfWhAB/CiCDv8F4b/nyVE0OS12FRV4+ovuyMyPxNaLryjNyocWIIRAB#tpmt-306";
+  const rec = task("notify-routing", target, { quiet: false });
+  const states = new Map([[rec.id, { createdAt: Date.now() - 2000 } as TaskState]]);
+  const registry = {
+    list: () => [rec],
+    stateOf: (id: string) => states.get(id)!,
+    patchState: (id: string, patch: Partial<TaskState>) => states.set(id, { ...states.get(id), ...patch }),
+    remove: () => {},
+  } as unknown as TaskRegistry;
+  const s = startScheduler({
+    client, registry, log, fallbackTarget: () => "user:one",
+    inject: async () => ({ ok: false, reason: "boom" }),
+    notify: async (t, md) => { notices.push({ target: t, md }); return true; },
+  });
+  s.tick();
+  await until(() => notices.length >= 2);
+  assert.equal(notices[0]!.target, target);
+  assert.match(notices[0]!.md, /定时任务/);
+  assert.match(notices[1]!.md, /注入失败/);
+  s.stop();
+}
+console.log("task scheduler: slow gate isolation, same-target FIFO, task dedup, notify routing and stop passed");

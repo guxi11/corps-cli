@@ -91,14 +91,19 @@ interface SchedulerDeps {
   fallbackTarget: (t: TaskRecord) => string;
   /** 会话绑定恢复完毕之后才允许投递。 */
   ready?: Promise<void>;
+  /** 预告 / 失败提醒的进群出口。缺省 deliverToChat 只认 @wecom 裸 chatid: topic 帖 room 的
+   *  `topic:<频道>/<帖>` 去前缀后仍 >64 字节，会被企微 40058 拒。index.ts 注入 sendChatText
+   *  (按 transport registry 分流: topic 帖走评论根帖)。 */
+  notify?: (target: string, markdown: string) => Promise<boolean>;
 }
 
-const announce = async (client: WSClient, target: string, markdown: string): Promise<void> => {
+const announce = async (client: WSClient, target: string, markdown: string, notify?: SchedulerDeps["notify"]): Promise<void> => {
+  if (notify) { await notify(target, markdown); return; }
   // 进群出站走唯一接缝 (v3 §7): 将来切工具出站只改 deliverToChat 一处。
   await deliverToChat(client, baseOfKey(target), markdown);
 };
 
-export const startScheduler = ({ client, registry, log, inject, cwdOf, fallbackTarget, ready }: SchedulerDeps): { stop: () => void; tick: () => void } => {
+export const startScheduler = ({ client, registry, log, inject, cwdOf, fallbackTarget, ready, notify }: SchedulerDeps): { stop: () => void; tick: () => void } => {
   const fires = createKeyedScheduler(4);
   // Gates use task slots; only the injection needs the target's exclusive slot.
   const injections = createKeyedScheduler(4);
@@ -159,7 +164,7 @@ export const startScheduler = ({ client, registry, log, inject, cwdOf, fallbackT
       });
       log.info({ id: t.id, err: v.error }, v.error ? "task gate errored, holding fire" : "task gate said no, holding fire");
       if (first) {
-        await announce(client, target, `⏰ 定时任务 \`${t.id}\` 的 gate 出错, 本轮未放枪 (下次照常重试):\n> ${v.error!.split("\n")[0]!.slice(0, 200)}\n修它: \`${t.file}\``)
+        await announce(client, target, `⏰ 定时任务 \`${t.id}\` 的 gate 出错, 本轮未放枪 (下次照常重试):\n> ${v.error!.split("\n")[0]!.slice(0, 200)}\n修它: \`${t.file}\``, notify)
           .catch(() => {});
       }
       return undefined;
@@ -187,7 +192,7 @@ export const startScheduler = ({ client, registry, log, inject, cwdOf, fallbackT
     const sent = consumers.schedule(t.id, resource, async (dispatchSignal) => {
       const guard = () => !dispatchSignal.aborted && current(t)?.enabled === true;
       if (!guard()) return undefined;
-      if (!t.quiet) await announce(client, target, `⏰ **定时任务** · ${describeTrigger(t.trigger)}${how}\n> ${prompt.split("\n")[0]!.slice(0, 120)}`)
+      if (!t.quiet) await announce(client, target, `⏰ **定时任务** · ${describeTrigger(t.trigger)}${how}\n> ${prompt.split("\n")[0]!.slice(0, 120)}`, notify)
         .catch((e: unknown) => log.warn({ id: t.id, err: (e as Error).message }, "task announce failed"));
       if (!guard()) return undefined;
       return inject(target, prompt, {
@@ -216,7 +221,7 @@ export const startScheduler = ({ client, registry, log, inject, cwdOf, fallbackT
       restoreAfterStop = withdrawn && (!r || (!r.ok && r.retryable === true && !r.uncertain));
       if (!r || signal.aborted) return;
       log.info({ id: t.id, target, ok: r.ok, reason: r.reason }, "scheduled task fired");
-      if (!r.ok) await announce(client, target, `⏰ 定时任务注入失败:${r.reason ?? "unknown"}`).catch(() => {});
+      if (!r.ok) await announce(client, target, `⏰ 定时任务注入失败:${r.reason ?? "unknown"}`, notify).catch(() => {});
     }).catch((e: unknown) => failed(t, e)).finally(() => finish(t, restoreAfterStop));
     return true;
   };
