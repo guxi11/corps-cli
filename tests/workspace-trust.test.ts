@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { externalIncludesWithin, startupConfirmation, startupDialog, workspaceTrustConfig, workspaceTrustPrompt, codebuddyTrustPrompt } from "../src/shared/workspace-trust.js";
+import { canonicalPath, externalIncludesWithin, startupConfirmation, startupDialog, workspaceTrustConfig, workspaceTrustPrompt, codebuddyTrustPrompt } from "../src/shared/workspace-trust.js";
 
 const cwd = "/private/tmp/authorized-workspace";
 // Isolated Claude trust picker; the verified post-confirmation screen reports v2.1.296 (default is No).
@@ -120,6 +120,19 @@ try {
   assert.equal(workspaceTrustPrompt(claude.replace(cwd, physical), "claude", alias, realpathSync)?.choice, 1);
   assert.equal(workspaceTrustPrompt(claude.replace(cwd, root), "claude", alias, realpathSync), undefined);
 } finally { rmSync(root, { recursive: true, force: true }); }
+
+// macOS 大小写不敏感盘: JS realpathSync 保留传入大小写 (写进 .claude.json 的键与 CLI
+// getcwd() 的盘上真实大小写对不上 → 信任框照弹); canonicalPath 取 OS realpath, 大小写归一。
+if (process.platform === "darwin") {
+  const caseRoot = mkdtempSync(join(tmpdir(), "corps-trust-case-"));
+  try {
+    mkdirSync(join(caseRoot, "MixedCase"));
+    const upper = canonicalPath(join(caseRoot, "MixedCase"));
+    assert.equal(canonicalPath(upper.toLowerCase()), upper);
+    const screen = claude.replace(cwd, upper);
+    assert.equal(workspaceTrustPrompt(screen, "claude", upper.toLowerCase(), canonicalPath)?.choice, 1);
+  } finally { rmSync(caseRoot, { recursive: true, force: true }); }
+}
 
 // 外部 CLAUDE.md 导入预授权: 祖先链上的 CLAUDE.md 是 Project memory, 不算外部导入;
 // 它的 @import 目标仍须落在 cwd 或 allow 内, 其它来源文件 (cwd/.claude/rules 等) 的校验不变。
