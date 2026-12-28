@@ -16,12 +16,18 @@
 // independent (a slow tools/call never blocks the next line). 202 / empty body
 // (notifications) writes nothing. A daemon that is down is retried for ~15s (a reload
 // gap), then every request with an id gets a JSON-RPC error instead of hanging.
-import { request } from "node:http";
+import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import { socketFromEnv } from "../shared/daemon-addr.js";
 import { DAEMON_TOKEN_HEADER, readDaemonToken } from "../shared/daemon-token.js";
 import { envOf } from "../shared/home.js";
 import { header } from "../shared/brand-ids.js";
+
+// 为什么 http 不用静态 `import`: 在 ESM 里 `import … from "node:http"` 会走 ESM 对内建模块的包装, 每个 pane 白多
+// ~5MB 私有内存 (2026-12-28 实测 node 22: 空 ESM 6.9MB → import http 12.0MB; 同一个 http 用 createRequire 加载
+// 只有 7.3MB, 与 CJS require 一样)。relay 每个 pane 一个进程, 所以走 require。**别改回静态 import。**
+// 其余内建 (readline / fs / os / path / net) 的静态 import 实测各 <0.3MB, 不用管。
+const { request } = createRequire(import.meta.url)("node:http") as typeof import("node:http");
 
 // CORPS_RELAY_RETRY_MS 只给测试缩短窗口用。
 const RETRY_WINDOW_MS = Number(envOf("CORPS_RELAY_RETRY_MS")) || 15_000;
