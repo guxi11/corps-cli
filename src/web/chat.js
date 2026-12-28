@@ -3794,7 +3794,7 @@
     var html = '<div class="id rb-one' + (open ? ' open' : '') + '"><span class="av">' + esc(w.label || WZ.tierEmoji()) + '</span><span class="l">' +
       '<span class="nl"><span class="cp" title="' + esc('点击复制 ' + (w.name || w.id) + (w.id && w.id !== w.name ? ' · ' + w.id : '')) + '"><span class="nm">' + esc(safeName(w.name || w.id)) + '</span></span>' +
       '<span id="rb-st">' + st + '</span><span id="rb-sp">' + sess + '</span>' + (w.kind === 'wizard' ? webTalkBtn(w.name || w.id, 'web-talk') : '') +
-      '<button type="button" class="rb-more" id="rb-more" aria-expanded="' + (open ? 'true' : 'false') + '" aria-label="' + (open ? '收起名片' : '展开名片') + '" title="' + (open ? '收起' : '展开: 职责 · 主群 · 创建者 · ctx · 工作区 · 日程') + '"><i class="gs-ch"></i></button></span>' +
+      (w.kind === 'wizard' ? ctxBtn() : '') + '<button type="button" class="rb-more" id="rb-more" aria-expanded="' + (open ? 'true' : 'false') + '" aria-label="' + (open ? '收起名片' : '展开名片') + '" title="' + (open ? '收起' : '展开: 职责 · 主群 · 创建者 · ctx · 工作区 · 日程') + '"><i class="gs-ch"></i></button></span>' +
       '</span></div>' +
       (open ? (facts ? '<span class="facts">' + facts + '</span>' : '') + (w.description ? '<p class="job">' + esc(w.description) + '</p>' : '') : '');
     var fresh = el._html !== html;
@@ -4392,6 +4392,113 @@
       redraw();
     });
   };
+
+  // ══ 完整上下文历史 (GET /api/transcript) ═══════════════════════════════
+  // 看一个成员整个会话 transcript 的连续时间线 (用户注入 / 回复 / 工具调用与结果), 不是某条回答关联的那几步 ——
+  // 入口 = 名片上的「上下文」钮, 浮层打开; 会话下拉可选 /clear · /new 之前的旧会话 (数据在 sid 轨迹里)。
+  // 默认只给最新一页, 「更早」往前翻; 长文本 / 工具结果被截断时点「展开」再取全文 (/api/transcript?at=&i=)。
+  var TL = { role: '', sid: '', sessions: [], items: [], prev: 0, size: 0, msg: '', loading: false, gen: 0 };
+  var tlEl = null;
+  var ctxBtn = function () {
+    return '<button type="button" class="rb-ctx" id="rb-ctx" title="完整上下文历史: 这个成员整个会话读到 / 写过的全部记录 (含 /clear · /new 之前的旧会话)">上下文</button>';
+  };
+  var tlKB = function (n) { return n < 1048576 ? Math.max(1, Math.round(n / 1024)) + 'KB' : (n / 1048576).toFixed(1) + 'MB'; };
+  var tlSessLabel = function (s) {
+    var tag = s.fork ? 'fork 来源' : s.current ? '当前' : s.age === 0 ? '最近一个 (已无活会话)' : '往前第 ' + s.age + ' 个';
+    return tag + ' · ' + String(s.sid).slice(0, 8) + (s.at ? ' · ' + fmtDay(s.at) + ' · ' + tlKB(s.size || 0) : ' · 转录已不在盘上');
+  };
+  var TL_WHO = { user: '输入', text: '回复', think: '思考', tool: '调用', result: '结果', note: '' };
+  var tlItemHTML = function (it, n) {
+    var time = '<time title="' + esc(fmtDay(it.ts)) + '">' + esc(fmtDay(it.ts)) + '</time>';
+    if (it.k === 'cut') return '<div class="tl-it cut" data-n="' + n + '"><span>' + esc(it.text) + '</span>' + time + '</div>';
+    var tags = (it.tags || []).map(function (g) { return '<span class="rv-chip" title="已折叠的系统提示块, 不铺开原文">' + esc(g) + '</span>'; }).join('');
+    var more = it.more ? '<button type="button" class="tl-more" data-tl-more="' + n + '">展开全文 · ' + it.more + ' 字</button>' : '';
+    var head = '<div class="tl-h"><span class="tl-k">' + esc(TL_WHO[it.k] || '') + '</span>' + (it.name ? '<b class="tl-nm">' + esc(it.name) + '</b>' : '') + tags + (it.err ? '<span class="rv-chip bad">出错</span>' : '') + time + '</div>';
+    var body = it.k === 'text' ? '<div class="rv-tx">' + md(it.text) + '</div>'
+      : it.k === 'tool' ? '<button type="button" class="tl-tool' + (it.open ? ' on' : '') + '" data-tl-tool="' + n + '">' + esc(it.text) + '</button>' + (it.open ? '<pre class="tl-tx">' + esc(it.full == null ? '加载中…' : it.full) + '</pre>' : '')
+      : it.text ? '<div class="tl-tx">' + esc(it.text) + '</div>' : '';
+    return '<div class="tl-it k-' + it.k + '" data-n="' + n + '">' + head + body + (it.k === 'tool' ? '' : more) + '</div>';
+  };
+  var tlPaint = function () {
+    if (!tlEl) return;
+    var body = tlEl.querySelector('.tl-body');
+    var sel = tlEl.querySelector('.tl-sess');
+    if (sel) sel.innerHTML = TL.sessions.map(function (s) { return '<option value="' + esc(s.sid) + '"' + (s.sid === TL.sid ? ' selected' : '') + '>' + esc(tlSessLabel(s)) + '</option>'; }).join('');
+    var older = TL.prev ? '<button type="button" class="rv-older" data-tl-older="1">' + (TL.loading ? '读取中…' : '↑ 更早') + '</button>'
+      : TL.items.length ? '<div class="tl-end">— 会话开头 —</div>' : '';
+    var list = TL.items.map(tlItemHTML).join('');
+    body.innerHTML = older + (list || (TL.loading ? '<div class="rv-none">读取中…</div>' : '<div class="rv-none">' + esc(TL.msg || '这个会话里没有可显示的内容') + '</div>'));
+  };
+  /** 取一页: older = 往前翻 (before=prev, 新页接在前面并保持视口不跳); 否则取最新一页并滚到底。 */
+  var tlLoad = function (older) {
+    if (TL.loading && older) return;
+    var gen = ++TL.gen;
+    TL.loading = true;
+    if (!older) { TL.items = []; TL.prev = 0; TL.msg = ''; }
+    tlPaint();
+    api('api/transcript', { role: TL.role, sid: TL.sid, before: older ? TL.prev : '' }).then(function (r) {
+      if (gen !== TL.gen) return;
+      TL.loading = false;
+      var body = tlEl && tlEl.querySelector('.tl-body');
+      var h0 = body ? body.scrollHeight : 0;
+      if (!r || r.ok === false) { TL.msg = (r && r.error) || '读取失败'; }
+      else if (r.available === false) { TL.msg = '此处不可用: 这个部署没有 transcript 读口 (只有 daemon 本机能读会话转录)'; TL.sessions = []; }
+      else {
+        TL.sessions = r.sessions || []; TL.sid = r.sid || TL.sid; TL.size = r.size || 0; TL.prev = r.prev || 0;
+        TL.items = older ? (r.items || []).concat(TL.items) : (r.items || []);
+        TL.msg = r.gone ? '这个会话的转录已不在盘上 (CLI 清理过?), 读不到' : !TL.sessions.length ? '这个成员没有记过会话 (轨迹从新版起才开始记)' : '';
+      }
+      tlPaint();
+      if (body) body.scrollTop = older ? body.scrollTop + (body.scrollHeight - h0) : body.scrollHeight;
+    }).catch(function () { if (gen !== TL.gen) return; TL.loading = false; TL.msg = '读取失败 (网络)'; tlPaint(); });
+  };
+  var tlRepaintOne = function (n) {
+    var el = tlEl && tlEl.querySelector('.tl-it[data-n="' + n + '"]');
+    if (el) el.outerHTML = tlItemHTML(TL.items[n], n);
+  };
+  /** 点「展开」: 取这一项全文换进去 (tool = 入参全文, 展开 / 收起切换)。 */
+  var tlExpand = function (n, tool) {
+    var it = TL.items[n];
+    if (!it) return;
+    if (tool) {
+      it.open = !it.open;
+      tlRepaintOne(n);
+      if (!it.open || it.full != null) return;
+    }
+    api('api/transcript', { role: TL.role, sid: TL.sid, at: it.at, i: it.i }).then(function (r) {
+      var full = r && r.ok && r.item ? r.item.text : '(取不到全文: ' + ((r && r.error) || '读取失败') + ')';
+      if (tool) it.full = full; else { it.text = full; delete it.more; }
+      tlRepaintOne(n);
+    }).catch(function () { if (tool) it.full = '(取不到全文: 网络)'; tlRepaintOne(n); });
+  };
+  var tlClose = function () {
+    if (!tlEl) return;
+    TL.gen++; TL.loading = false;
+    tlEl.remove(); tlEl = null;
+  };
+  var tlOpen = function () {
+    if (tlEl) tlClose();
+    TL.role = D.role || ''; TL.sid = ''; TL.sessions = [];
+    var nm = (D.wizard && (D.wizard.name || D.wizard.id)) || TL.role;
+    tlEl = document.createElement('div');
+    tlEl.className = 'tlv';
+    tlEl.innerHTML = '<div class="tl-box" role="dialog" aria-label="完整上下文历史"><div class="tl-hd"><b class="tl-ti">完整上下文 · ' + esc(safeName(nm)) + '</b>' +
+      '<select class="tl-sess" aria-label="会话"></select><button type="button" class="rv-act" data-tl-fresh="1" title="重新读取最新内容">↻</button><button type="button" class="tl-x" data-tl-close="1" aria-label="关闭">✕</button></div>' +
+      '<div class="tl-body"></div></div>';
+    document.body.appendChild(tlEl);
+    tlEl.onclick = function (e) {
+      var t = e.target;
+      if (t === tlEl || t.closest('[data-tl-close]')) { tlClose(); return; }
+      if (t.closest('[data-tl-fresh]')) { tlLoad(false); return; }
+      if (t.closest('[data-tl-older]')) { tlLoad(true); return; }
+      var m = t.closest('[data-tl-more]'); if (m) { tlExpand(Number(m.getAttribute('data-tl-more')), false); return; }
+      var o = t.closest('[data-tl-tool]'); if (o) tlExpand(Number(o.getAttribute('data-tl-tool')), true);
+    };
+    tlEl.querySelector('.tl-sess').onchange = function (e) { TL.sid = e.target.value; tlLoad(false); };
+    tlLoad(false);
+  };
+  document.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('#rb-ctx')) tlOpen(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && tlEl) tlClose(); });
 
   // ── 世界 ───────────────────────────────────────────────────────────
   var worldReq = null;
