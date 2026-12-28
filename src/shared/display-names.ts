@@ -64,3 +64,9 @@ export const withDisplayNames = <R extends DisplayRec>(recs: readonly R[], table
 export const humanAliasNames = (table: UserNames): Record<string, string> =>
   Object.fromEntries(Object.entries(table).flatMap(([id, n]) =>
     [...new Set(formsOf(id))].filter((f) => f !== id).map((f) => ["human:" + f, n] as const)));
+
+/** 文本里的注册名换成显示名 (长的先换, 免得带 -2 后缀的被前缀截胡); 别名表空 = 原样。 */
+export const scrubNames = (aliases: Readonly<Record<string, string>> | undefined) => {
+  const pairs = Object.entries(aliases ?? {}).sort((a, b) => b[0].length - a[0].length);
+  return (text: string): string => (pairs.length && text ? pairs.reduce((t, [real, shown]) => t.split(real).join(shown), text) : text);
+};

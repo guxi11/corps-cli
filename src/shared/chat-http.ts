@@ -40,6 +40,7 @@ import { roomMembers } from "./group-members.js";
 import { charterBrief, charterView } from "./charter-view.js";
 import { renderToolBody } from "./detail-render.js";
 import { streamPage } from "./stream-page.js";
+import { scrubNames } from "./display-names.js";
 import { isInjection, noteRow, renderTurnBox, roomDeco, spokenTurn, wireMsg, withNotes, wizardStream } from "./role-render.js";
 import { searchRooms } from "./room-search.js";
 import { classifyRoom, kindShortOf, withRoomClass } from "./room-class.js";
@@ -202,9 +203,8 @@ const namesOf = (f: WorldFacts): RenderNames => {
 
 /** 账本里 daemon 写的系统行正文带着成员的注册名 (`.me-feishu-ou_…`): 读侧按 facts.nameAliases 换成显示名 (注册名长的先换, 免得被它的前缀截胡)。 */
 export const aliasScrub = (f: WorldFacts) => {
-  const pairs = Object.entries(f.nameAliases ?? {}).sort((a, b) => b[0].length - a[0].length);
-  return <M extends { text: string }>(m: M): M =>
-    pairs.length && m.text ? { ...m, text: pairs.reduce((t, [real, shown]) => t.split(real).join(shown), m.text) } : m;
+  const scrub = scrubNames(f.nameAliases);
+  return <M extends { text: string }>(m: M): M => (m.text ? { ...m, text: scrub(m.text) } : m);
 };
 
 /** 提示行里的去处: 起过名 / 有聊天名就用名字; 没名字的 dm / adhoc 用成员名 (与前端 roomTitle 同口径), 其余一个短代号。 */
