@@ -11,7 +11,7 @@ import { bindWizardStore, identityWorkspaceOf, loadWizardStore } from "../src/da
 import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
 import { isBoundRoom, mirrors, openDuties, roomHost, type Draft, type MsgRow, type RoomOp, type Who } from "../src/shared/room.js";
-import { ensureMeWizard, ensureMeRoom, meChannelSay, meRowMirror, meRoomId, meTargetOf, meWorkspaceOf, namesMe, ME_MARK } from "../src/daemon/me-room.js";
+import { ensureMeWizard, ensureMeRoom, meChannelSay, meRowMirror, meRoomId, meTargetOf, meWorkspaceOf, namesMe, ME_MARK, meMark, meNote } from "../src/daemon/me-room.js";
 import { targetChatId } from "../src/daemon/approval.js";
 import { uid, W } from "./room-fixture.js";
 import { ConfigSchema } from "../src/shared/config.js";
@@ -125,9 +125,19 @@ const row = (over: Partial<MsgRow>): MsgRow => ({ op: "msg", at: 1, room: "me:te
 assert.equal(await meRowMirror(row({}), undefined, mdeps), true);
 assert.equal(sent.length, 1, "无占位 → 兜底私发用户 DM");
 assert.equal(sent[0]!.principal, "user:tester");
-assert.equal(ME_MARK, "独立对话 · 不入本群记录", "标注是短版");
-assert.ok(sent[0]!.md.endsWith(ME_MARK), "标注在正文末尾");
+assert.equal(ME_MARK, "独立对话 · 非本人原话", "标注是短版");
+assert.ok(sent[0]!.md.endsWith("\n\n" + meMark()), "标注在正文末尾, 与正文空一行");
+assert.equal(meMark(), "（独立对话 · 非本人原话）", "无方言信息 = 全角括号");
 assert.ok(sent[0]!.md.indexOf(ME_MARK) > sent[0]!.md.indexOf("正文"), "标注排在正文之后");
+// 方言: 认斜体的传输 (飞书 lark / Slack mrkdwn) 用 _（…）_; 企微 / 微信 / plain 退成全角括号, 不留裸下划线
+assert.equal(meNote("x", "lark"), "_（x）_");
+assert.equal(meNote("x", "mrkdwn"), "_（x）_");
+for (const d of ["wecom", "plain"] as const) assert.equal(meNote("x", d), "（x）", d + " 不支持斜体 → 括号");
+for (const [dialect, want] of [["lark", "_（" + ME_MARK + "）_"], ["wecom", "（" + ME_MARK + "）"]] as const) {
+  const got: string[] = [];
+  await meRowMirror(row({}), undefined, { ...mdeps, notify: (_p: string, md: string) => { got.push(md); }, dialectOf: () => dialect });
+  assert.ok(got[0]!.endsWith("\n\n" + want), dialect + " 的实际出站尾注: " + JSON.stringify(got[0]));
+}
 assert.equal(await meRowMirror(row({}), v1.row, mdeps), true);
 assert.equal(covered.length, 1, "有占位 → 覆盖 (回发生地), 不私发");
 assert.equal(covered[0]!.msgid, v1.row.ext);
@@ -155,7 +165,7 @@ const beforeSent = sent.length;
 assert.equal(await meRowMirror(row({ re: ["me:tester#h1"] }), undefined, chanDeps), true);
 assert.equal(chanCalls.length, 1, "行上 src 是频道 → 交回原帖评论");
 assert.equal(chanCalls[0]!.to, "chat:topic1|p1");
-assert.ok(chanCalls[0]!.md.endsWith(ME_MARK), "评论仍在正文末尾带标注");
+assert.ok(chanCalls[0]!.md.endsWith(meMark()), "评论仍在正文末尾带标注");
 assert.ok(chanCalls[0]!.md.indexOf(ME_MARK) > chanCalls[0]!.md.indexOf("正文"), "评论里标注排在正文之后");
 assert.equal(sent.length, beforeSent, "评论路径不再兜底私聊");
 assert.equal(await meRowMirror(row({ re: ["me:tester#h1"] }), undefined, { ...chanDeps, replyToSource: async () => false }), true);

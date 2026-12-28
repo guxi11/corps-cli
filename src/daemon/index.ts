@@ -1792,6 +1792,7 @@ const main = async (): Promise<void> => {
           coverBubble,
           sendMedia: (principal, f) => sendMedia(principal, f),
           notify: (principal, md) => notifyChat(principal, md),
+          dialectOf: (room) => registry.of(baseOfKey(room))?.caps.markdown,
           rowById: (room, id) => roomState(room)?.byId.get(id),
           // 人被 .me 点名的位置是频道 / 帖子 (那行带 src): 评论回那条原帖, 被企微拒就回退
           // 发新帖并带引用标注 (人 2026-11-24 拍板) —— 不再把答案发去私聊。
@@ -2370,7 +2371,7 @@ const main = async (): Promise<void> => {
               note: "还没发: 代发要用户授权, 草稿已给用户 (id " + v.row.id + "); 他回「发」之后用同一段文字再 chat_say 一次才会发出; 他要改就按他说的重写。别在他确认前重试。" });
             return;
           }
-          const sent = await sendChatText(rr.room, roomBubble(self, proxyBody(text)));
+          const sent = await sendChatText(rr.room, roomBubble(self, proxyBody(text, registry.of(rr.room)?.caps.markdown)));
           if (!sent) { json(res, 502, { ok: false, reason: "发不出去: " + roomLabel(rr.room) + " 的传输拒了 (见 daemon 日志 chat notify failed)" }); return; }
           hub.append(meRoom, { author: me, kind: "say", text: verdict.draft ? sentText(verdict.draft, roomLabel(rr.room), text) : "→ " + roomLabel(rr.room) + " (免确认): " + text, origin: "tool" }, {}, { noMirror: true });
           json(res, 200, { ok: true, room: rr.room, spoken: true, note: "已作为你用户的分身代发到 " + roomLabel(rr.room) + " (带「.me 代发」头标; 不进那个 room 的账本, me-room 留了记录)" });

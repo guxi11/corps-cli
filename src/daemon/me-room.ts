@@ -21,13 +21,24 @@ import { dirname } from "node:path";
 import { DAEMON, whoKey, type Draft, type FileRef, type MsgRow, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
 import { allNames, keyOf, normalizeTag } from "../shared/session-label.js";
 import { dmRoomOfUser, meUser, unmeUser } from "../shared/user-id.js";
+import type { MarkdownDialect } from "../shared/transport.js";
 import { roomBubble } from "./message-format.js";
 import type { WizardStore } from "./wizard.js";
 
 /** 保留别名: `.me` / `👮 me` 路由到说话人自己的克隆 (inbound resolve 分流)。 */
 export const ME_TAG = "me";
-/** me 回复的末尾固定标注: 让人一眼看出这是独立在外的 .me 对话、不进本群记录。 */
-export const ME_MARK = "独立对话 · 不入本群记录";
+/** me 回复的末尾固定标注文字 (括号内): 让人一眼看出这是独立在外的 .me 对话、不是本人原话。 */
+export const ME_MARK = "独立对话 · 非本人原话";
+/** 代发气泡的头标文字 (括号内)。 */
+export const ME_PROXY_LABEL = ".me 代发";
+
+/** 旁注样式 (标注 / 头标共用, 一处统一): 明显不是正文的一行小字。
+ *  方言认斜体 (lark / mrkdwn) → `_（…）_`; 不认 (企微 markdown 没有斜体 / 微信纯文本) → 退成全角括号 `（…）`,
+ *  不留裸下划线。 */
+export const meNote = (text: string, dialect: MarkdownDialect = "plain"): string =>
+  dialect === "lark" || dialect === "mrkdwn" ? "_（" + text + "）_" : "（" + text + "）";
+/** 回复末尾标注 (与正文空一行由调用方拼)。 */
+export const meMark = (dialect?: MarkdownDialect): string => meNote(ME_MARK, dialect);
 
 export { dmRoomOfUser, meUser, unmeUser };
 export const meRoomId = (userid: string): string => "me:" + meUser(userid);
@@ -152,8 +163,8 @@ export const meChannelSay = (
 // `me.proxyRooms` 里的 room 免确认直发 (config 门: card, 默认 ["*"] = 全部, 见 PROXY_ALL)。授权判据全在账本里 (草稿行 + 草稿之后用户自己的
 // 肯定行 + 没发过), 不信 me 自己的断言 —— 群里别人的话进不了 me-room 的人话行, 注入不到这条线。
 /** 代发气泡正文的头标: 群里的人一眼看出这句不是用户本人说的。 */
-export const ME_PROXY_HEAD = "【.me 代发】";
-export const proxyBody = (text: string): string => ME_PROXY_HEAD + " " + text.trim() + "\n\n" + ME_MARK;
+export const proxyHead = (dialect?: MarkdownDialect): string => meNote(ME_PROXY_LABEL, dialect);
+export const proxyBody = (text: string, dialect?: MarkdownDialect): string => proxyHead(dialect) + " " + text.trim() + "\n\n" + meMark(dialect);
 
 const DRAFT_HEAD = "📝 草稿 (待你确认) → ";
 const DRAFT_TAIL = "(回「发」我就按这段发出去; 要改就直接告诉我)";
@@ -209,6 +220,8 @@ export interface MeMirrorDeps {
   /** 覆盖发生地的占位气泡 (用户 .me 行的 frame)。 */
   coverBubble: (msgid: string, md: string) => Promise<boolean>;
   sendMedia: (principal: string, f: { path: string; kind: "image" | "file" | "voice" | "video"; name: string; description?: string }) => Promise<{ ok: boolean; reason?: string }>;
+  /** room 的出站 markdown 方言 (决定旁注用斜体还是全角括号); 缺省 = plain (括号)。 */
+  dialectOf?: (room: string) => MarkdownDialect | undefined;
   /** 发到一个 room / 私聊 (markdown; 发生地或兜底的用户单聊, 由传输自己选路)。 */
   notify: (principal: string, md: string) => void;
   /** me-room 账本里按 id 取行 —— 用来找被答复的那句人话, 看它有没有 src (发生地)。 */
@@ -220,14 +233,17 @@ export interface MeMirrorDeps {
 
 /** me-room 出站 (roomMirror 的 me 分支): 占位气泡覆盖 > 人话发生在频道/帖子就评论回原帖
  *  (被拒回退新帖) > 发回人话的**发生地** (行上 src, 群 / 单聊 / 飞书话题各走各的传输) > 认不出发生地才回用户单聊。
- *  正文末尾带 ME_MARK 标注。空正文无文件不出站 (与 mirrors() 同口径)。 */
+ *  正文末尾带 meMark 标注。空正文无文件不出站 (与 mirrors() 同口径)。 */
 export const meRowMirror = async (row: MsgRow, cover: MsgRow | undefined, d: MeMirrorDeps): Promise<boolean> => {
   const authorTarget = row.author.kind === "wizard" ? d.authorTargetOf(row.author.id) : undefined;
   const text = row.text.trim();
   const files = row.files ?? [];
   if (!text && !files.length) return false;
   const plain = text || (files.length ? "📎 " + files.map((f) => f.name).join(", ") : "");
-  const md = roomBubble(authorTarget, plain + "\n\n" + ME_MARK);
+  // 方言按「发生地」定 (占位卡 / 人话行的 src), 认不出才按用户单聊。
+  const said0 = (row.re ?? []).map((id) => d.rowById?.(row.room, id)).find((r) => r?.author.kind === "human" && r.src);
+  const dialect = d.dialectOf?.((cover?.src ?? said0?.src) || dmRoomOfUser(meUserOf(row.room)));
+  const md = roomBubble(authorTarget, plain + "\n\n" + meMark(dialect));
   if (cover?.ext && text && await d.coverBubble(cover.ext, md)) return true;
   // 人话是在频道 / 帖子里点的名 (那行带 src): 答复评论回原帖, 被拒回退新帖 (带引用),
   // 不再发私聊 (人 2026-11-24 拍板「评论回原帖」)。私聊只留给认不出发生地的情形。

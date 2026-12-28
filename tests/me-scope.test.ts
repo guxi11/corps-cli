@@ -6,7 +6,7 @@
 //   E. 行渲染带「发生地」, 宪章写明分身职责
 import assert from "node:assert/strict";
 import { createBubbleTable, rowOpenIn, type Bubble } from "../src/daemon/bubble-table.js";
-import { dmRoomOfUser, ensureMeWizard, meRoomId, meRowMirror, meScopeOf, meTargetOf, meUser, meUserOf, meUserOfTarget, unmeUser, userInRoom, ME_MARK } from "../src/daemon/me-room.js";
+import { dmRoomOfUser, ensureMeWizard, meRoomId, meRowMirror, meScopeOf, meTargetOf, meUser, meUserOf, meUserOfTarget, unmeUser, userInRoom, meMark } from "../src/daemon/me-room.js";
 import { renderCharter, loadWizardStore, type CharterArgs } from "../src/daemon/wizard.js";
 import { renderMsgLine, type MsgRow, type RoomState, type Who } from "../src/shared/room.js";
 import { loadJsonMap } from "../src/shared/json-map-store.js";
@@ -108,7 +108,7 @@ const ME = W(uid(9));
     assert.equal(await meRowMirror(reply(["h"]), undefined, deps()), true);
     assert.equal(sent.length, 1);
     assert.equal(sent[0]!.principal, src, "发回人话的发生地: " + src);
-    assert.ok(sent[0]!.md.endsWith(ME_MARK), "署分身标注, 不冒充本人");
+    assert.ok(sent[0]!.md.endsWith(meMark()), "署分身标注, 不冒充本人");
   }
   // 文件同样走发生地
   rows.set("h", humanRow("h", "feishu:chat:oc_g"));
