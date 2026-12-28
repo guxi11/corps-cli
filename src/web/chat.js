@@ -4033,6 +4033,9 @@
   var webPane = function () { return !S.pane || S.pane === 'msgs'; };
   // 每次 header() 重画与会话状态变化后调: 只切显隐与提示, 不碰 textarea。
   var syncComposer = function () {
+    try { syncComposerNow(); } catch (e) { if (window.console) console.error('chat: composer', e); }   // 输入区出错不能让 room 渲染 (header 里调它) 跟着倒
+  };
+  var syncComposerNow = function () {
     if (!webEl) return;
     var inRoom = D.mode === 'room' && !!D.roomId && webPane();
     var writable = inRoom && WEB.state === 'authed' && webCan(D.roomId);
@@ -4070,6 +4073,16 @@
     ta.style.height = Math.min(ta.scrollHeight, 150) + 'px';
     if (pinned) scrollBottom();   // 输入区长高挤的是消息区: 原本贴底的继续贴底
   };
+  // 会话态变了要重画的那几处 (名片 / 成员栏 / 消息行)。启动流程还没走完时不插队: 带码 chatlink 的 login 与首轮 world / wizard / room 是并发的,
+  // me 先回来就在 boot 中途重画一遍, 与 boot 自己的渲染交错 (D 只填了一半); 记成 dirty, boot 收尾后补一次。重画出错只丢这一次, 不连累别的。
+  var webRedraw = function () {
+    if (!WEB.booted || !WEB.dirty) return;
+    WEB.dirty = false;
+    try {
+      rolebar(); renderGraphSide();
+      if (D.mode === 'room' && D.room && S.pane !== 'board' && S.pane !== 'stats') { var st0 = scrollState(); renderRoom(); restore(st0); }
+    } catch (e) { if (window.console) console.error('chat: web redraw', e); }
+  };
   var refreshMe = function () {
     return webCall('GET', 'api/web/me').then(function (r) {
       WEB.meAt = Date.now();
@@ -4082,11 +4095,8 @@
       renderWebSess(); syncComposer();
       // 名片 / 成员行上的「对话」按钮、消息行的「回复」都是渲染时按会话态决定画不画的: 会话态 (谁 / 哪些 room 可写) 变了才重画, 贴着当前滚动位置。
       var sig = WEB.state + '|' + (WEB.me ? WEB.me.who.id + '|' + (WEB.me.rooms || []).join(',') : '');
-      if (sig !== WEB.sig) {
-        WEB.sig = sig;
-        rolebar(); renderGraphSide();
-        if (D.mode === 'room' && D.room && S.pane !== 'board' && S.pane !== 'stats') { var st0 = scrollState(); renderRoom(); restore(st0); }
-      }
+      if (sig !== WEB.sig) { WEB.sig = sig; WEB.dirty = true; }
+      webRedraw();
       return WEB.state;
     });
   };
@@ -4224,6 +4234,9 @@
     return '<button type="button" class="rv-rep" data-web="reply" data-id="' + esc(m.id) + '" data-who="' + esc(m.authorName || '') + '" data-snip="' + esc(snip) + '" title="回复这一条">↩ 回复</button>';
   };
   var webInit = function () {
+    try { webInitNow(); } catch (e) { if (window.console) console.error('chat: web init', e); }   // web 模块起不来也不能挡住启动
+  };
+  var webInitNow = function () {
     var head = $('#chathead'), side = $('.side'), sideBody = $('.side-body');
     var mk = function (cls) { var el = document.createElement('div'); el.className = 'web-sess ' + cls; el.hidden = true; return el; };
     if (head) { var a = mk('in-head'); head.appendChild(a); webSlots.push(a); }
@@ -4279,7 +4292,8 @@
     });
   };
   var boot = function () {
-    return bootMain().then(function () { if (location.hash === '#stats') { setReading(true); setPane('stats'); } });
+    return bootMain().then(function () { if (location.hash === '#stats') { setReading(true); setPane('stats'); } })
+      .then(function () { WEB.booted = true; webRedraw(); }, function (e) { WEB.booted = true; throw e; });
   };
   var showFirstRoom = function () {
       var first = (W.rooms || [])[0];
