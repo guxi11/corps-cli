@@ -143,6 +143,8 @@ const server = createServer((req, res) => {
       ...(globalThis.__world ? { uidTargets: { ...WORLD.uidTargets, ...globalThis.__world.uidTargets }, chatNames: { ...WORLD.chatNames, ...globalThis.__world.chatNames }, names: { ...WORLD.names, ...globalThis.__world.names }, humanNames: { ...WORLD.humanNames, ...globalThis.__world.humanNames } } : {}) }));
   }
   if (u.pathname === "/api/room") {
+    // __roomOnly = { members, msgs }: 整间 room 换成这套成员 / 消息 (current member 兜底用例: 纯人 room)。
+    if (globalThis.__roomOnly) return send("application/json", JSON.stringify({ ...ROOM, at: Date.now(), members: globalThis.__roomOnly.members, msgs: globalThis.__roomOnly.msgs, duties: [] }));
     // 滚动测试: 一百多条消息, 每次回包最后一条的正文都变 (模拟进行中的一轮 / 新消息), 逼 detail 每 4s 真重渲染一次。
     if (globalThis.__bulk) {
       const base = msgs.filter((m) => m.room === G)[0];
@@ -866,8 +868,7 @@ try {
     await one("过一次轮询");
     await pg.close();
   }
-  // ── 热修 2: 已登录时「我」= 登录人: 只有登录人的话靠右, 视角成员回左; 没登录才是「我 = 当前视角」。
-  //    /api/web/me 的 who 没有 kind, 前端按 kind 比 (恒 undefined) 才让登录人落在左边。 ──
+  // ── current member (视角主体): room 视图下已登录也一样 —— 主体 (视角成员) 自己的话靠右, 登录人 (user) 与别的成员回左。 ──
   {
     globalThis.__webMe = { id: "U1", name: "张三", transport: "web" };
     const pg = await browser.newPage({ viewport: { width: 1300, height: 800 } });
@@ -875,12 +876,58 @@ try {
     await pg.waitForSelector("#thread-in .rv-msg", { timeout: 5000 });
     await pg.waitForFunction(() => document.querySelector("#thread-in .rv-msg.me"), null, { timeout: 5000 });
     const sides = await pg.evaluate(() => [...document.querySelectorAll("#thread-in .rv-msg[data-id]")].map((m) => [m.getAttribute("data-id"), m.classList.contains("me")]));
-    const expectMe = msgs.filter((m) => m.room === G && m.author.kind === "human" && m.author.id === "U1").map((m) => m.id);
-    assert.ok(expectMe.length >= 1);
-    assert.deepEqual(sides.filter((x) => x[1]).map((x) => x[0]), expectMe, "已登录: 只有登录人 (U1) 的话靠右: " + JSON.stringify(sides));
-    assert.ok(sides.some((x) => x[0] === "aa000001.2" && !x[1]), "视角成员 alice 的话回左: " + JSON.stringify(sides));
+    assert.deepEqual(sides.filter((x) => x[1]).map((x) => x[0]), ["aa000001.2", "aa000001.3"], "已登录: 视角成员 alice 的话靠右, 登录人 (U1) 与 bob 回左: " + JSON.stringify(sides));
     await pg.close();
     globalThis.__webMe = null;
+  }
+
+  // ── 视角主体 4 种取法 × (气泡左右 + 输入区对齐 + 无「发给」) ──
+  {
+    const WR = "web:U1|" + A;
+    const enc2 = encodeURIComponent;
+    globalThis.__webMe = { id: "U1", name: "张三", transport: "web" };
+    // 先量几何要真样式: 每页都贴 chat.css, 宽 2000 让 640px 上限生效
+    const probe = async (url, wait) => {
+      const pg = await browser.newPage({ viewport: { width: 2000, height: 800 } });
+      await pg.goto(base + url, { waitUntil: "load" });
+      await pg.waitForSelector("#thread-in .rv-msg[data-id]", { timeout: 5000 });
+      await pg.waitForFunction(() => document.querySelector(".wc-form") && !document.querySelector(".wc-form").hidden, null, { timeout: 5000 });
+      await pg.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
+      const r = await pg.evaluate(() => {
+        const c = document.querySelector("#web-composer").getBoundingClientRect(), f = document.querySelector(".wc-form").getBoundingClientRect();
+        return { me: [...document.querySelectorAll("#thread-in .rv-msg.wb[data-id]")].filter((m) => m.classList.contains("me")).map((m) => m.getAttribute("data-id")),
+          all: [...document.querySelectorAll("#thread-in .rv-msg.wb[data-id]")].map((m) => m.getAttribute("data-id")),
+          left: Math.round(f.left - c.left), right: Math.round(c.right - f.right), txt: document.querySelector("#web-composer").textContent };
+      });
+      await pg.close();
+      assert.ok(!/发给/.test(r.txt), url + " 输入区没有「发给」文案: " + r.txt);
+      return r;
+    };
+    // 1) 成员视图 (没选 room): 主体 = D.role
+    globalThis.__webRooms = [G];
+    let r = await probe("/role?id=t-ticket&role=" + enc2(TA) + "&room=");
+    assert.deepEqual(r.me, msgs.filter((m) => m.author.id === A).map((m) => m.id), "成员视图: 主体 alice 的行靠右"); assert.ok(r.right > r.left + 50, "成员视图输入区靠左: " + JSON.stringify(r));
+    // 2) room 视图, D.role 是该 room 的成员 (非 host 的 bob): 主体 = bob, 不是 host alice
+    r = await probe("/role?id=t-ticket&role=" + enc2(TB) + "&room=" + enc2(G));
+    assert.deepEqual(r.me, ["aa000001.4"], "room 视图 D.role=bob (成员): 只有 bob 的话靠右: " + JSON.stringify(r)); assert.ok(r.right > r.left + 50, "输入区靠左: " + JSON.stringify(r));
+    // 3) room 视图, D.role 不是该 room 成员 (人 / 别处的 wizard) → 退 host alice
+    r = await probe("/role?id=t-ticket&role=" + enc2("human:U2") + "&room=" + enc2(G));
+    assert.deepEqual(r.me, ["aa000001.2", "aa000001.3"], "D.role 非成员: 退 host (alice) 靠右: " + JSON.stringify(r)); assert.ok(r.right > r.left + 50, "输入区靠左: " + JSON.stringify(r));
+    // 3b) 没有 host 时退第一个 wizard 成员 (ord 最小的 bob 在前)
+    globalThis.__roomOnly = { members: [{ id: B, kind: "wizard", name: "bob", label: "bob", via: "founder", ord: 1, since: 1, host: false }, { id: A, kind: "wizard", name: "alice", label: "alice", via: "invite", ord: 2, since: 2, host: false }, { id: "U1", kind: "human", name: "张三", label: "张三", via: "inbound", ord: 3, since: 3, host: false }],
+      msgs: msgs.filter((m) => m.room === G) };
+    r = await probe("/role?id=t-ticket&role=" + enc2("human:U2") + "&room=" + enc2(G));
+    assert.deepEqual(r.me, ["aa000001.4"], "没有 host: 退第一个 wizard 成员 (bob): " + JSON.stringify(r)); assert.ok(r.right > r.left + 50, "输入区靠左: " + JSON.stringify(r));
+    // 4) 纯人 room (没有 wizard): 无主体, 旧布局 —— 已登录 = 登录人 (U1) 靠右, 其余靠左, 输入区整宽不靠左, 仍无「发给」
+    const HR = "chat:wrHumans";
+    globalThis.__webRooms = [HR];
+    globalThis.__roomOnly = { members: [{ id: "U2", kind: "human", name: "李四", label: "李四", via: "inbound", ord: 1, since: 1, host: false }, { id: "U1", kind: "human", name: "张三", label: "张三", via: "inbound", ord: 2, since: 2, host: false }],
+      msgs: [{ id: "hh000001.1", seq: 1, at: T0 + 1000, room: HR, roomLabel: "人群", author: who("human", "U2"), authorName: "李四", ord: 1, speak: "human", kind: "say", text: "有人吗", origin: "inbound" },
+        { id: "hh000001.2", seq: 2, at: T0 + 2000, room: HR, roomLabel: "人群", author: who("human", "U1"), authorName: "张三", ord: 2, speak: "human", kind: "say", text: "在", origin: "inbound" }] };
+    r = await probe("/role?id=t-ticket&role=" + enc2("human:U2") + "&room=" + enc2(HR));
+    assert.deepEqual(r.me, ["hh000001.2"], "纯人 room 无主体: 保持旧布局, 登录人靠右: " + JSON.stringify(r));
+    assert.ok(Math.abs(r.right - r.left) <= 2, "纯人 room 输入区不靠左 (整宽): " + JSON.stringify(r));
+    globalThis.__roomOnly = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined;
   }
 
   // ── P3b: 成员视图 (无 room) 底部输入框 + 落点行 ──
@@ -906,7 +953,24 @@ try {
     await pg.waitForFunction(() => document.querySelector(".wc-form") && !document.querySelector(".wc-form").hidden, null, { timeout: 5000 });
     let d = await dest(pg);
     assert.ok(d.composer && d.form, "登录态成员视图有输入框: " + JSON.stringify(d));
-    assert.match(d.dest, /^发给 alice · 你和它的对话/, "落点行明示发给谁 · 哪个 room: " + d.dest);
+    assert.match(d.dest, /^你和它的对话/, "落点行只写 room (不再有「发给 xx」): " + d.dest);
+    assert.ok(!/发给/.test(d.dest) && !(await pg.evaluate(() => document.querySelector("#web-composer").textContent.includes("发给"))), "成员视图输入区没有「发给」文案");
+    // 视角翻转: 成员 alice 自己的行靠右 (.me), 与它对话的人 / 其它成员回左; 输入区收窄靠左
+    const mvSides = await pg.evaluate(() => [...document.querySelectorAll("#thread-in .rv-msg.wb[data-id]")].map((m) => [m.getAttribute("data-id"), m.classList.contains("me")]));
+    const aliceRows = msgs.filter((m) => m.author.kind === "wizard" && m.author.id === A).map((m) => m.id);
+    assert.ok(mvSides.length > 0, "成员视图有账本行");
+    mvSides.forEach(([id, me]) => assert.equal(me, aliceRows.includes(id), "成员视图: 只有 alice 自己的行靠右 " + id));
+    // 夹具外壳不带 chat.css: 量几何要另开一页把真样式贴上 (不影响本页后面的无样式断言)
+    const pgs = await browser.newPage({ viewport: { width: 2000, height: 800 } });
+    await mvOpen(pgs, TA);
+    await pgs.waitForFunction(() => document.querySelector(".wc-form") && !document.querySelector(".wc-form").hidden, null, { timeout: 5000 });
+    await pgs.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
+    const geo = await pgs.evaluate(() => {
+      const c = document.querySelector("#web-composer").getBoundingClientRect(), f = document.querySelector(".wc-form").getBoundingClientRect();
+      return { left: Math.round(f.left - c.left), right: Math.round(c.right - f.right), mv: document.querySelector("#web-composer").classList.contains("mv"), w: Math.round(c.width) };
+    });
+    assert.ok(geo.right > geo.left + 50, "输入区靠左 (右侧留白明显大于左侧): " + JSON.stringify(geo));
+    await pgs.close();
     assert.equal(await pg.evaluate(() => document.querySelectorAll(".wc-dsel").length), 1, "有其它候选 room → 可展开");
     // 发到默认 web 1:1: 请求打到 web:U1|<alice uid>, 不带 to; 回显靠右、不画「→」
     const ta = pg.locator("#web-composer textarea");
@@ -916,12 +980,12 @@ try {
     assert.equal(globalThis.__says[0].room, WR(A), "默认落点 = 登录人与成员的 web 1:1: " + JSON.stringify(globalThis.__says[0]));
     assert.equal(globalThis.__says[0].to, undefined, "默认 1:1 不带 to");
     d = await dest(pg);
-    assert.deepEqual(d.echoes, [[true, "你好 alice", false]], "回显恒靠右且不画 →: " + JSON.stringify(d.echoes));
+    assert.deepEqual(d.echoes, [[false, "你好 alice", false]], "成员视图回显在左 (人是客体) 且不画 →: " + JSON.stringify(d.echoes));
     // 账本里出现真行 (轮询到): 回显撤掉, 真行只一份且靠右
     globalThis.__landRows = [{ id: "zz1.1", seq: 1, at: Date.now(), room: WR(A), roomLabel: "web", author: who("human", "U1"), authorName: "张三", ord: 2, speak: "human", kind: "say", text: "你好 alice", origin: "inbound", via: "web" }];
     await pg.waitForFunction(() => !document.querySelector(".web-echo") && document.querySelector('.rv-msg[data-id="zz1.1"]'), null, { timeout: 9000 });
     assert.equal(await pg.evaluate(() => document.querySelectorAll('.rv-msg[data-id="zz1.1"]').length), 1, "真行不重复");
-    assert.equal(await pg.evaluate(() => document.querySelector('.rv-msg[data-id="zz1.1"]').classList.contains("me")), true, "真行靠右");
+    assert.equal(await pg.evaluate(() => document.querySelector('.rv-msg[data-id="zz1.1"]').classList.contains("me")), false, "成员视图真行 (登录人说的) 在左");
     // 过一次轮询: 输入内容 / 焦点 / 落点都在
     await ta.fill("没发完的草稿"); await ta.focus();
     await pg.waitForTimeout(4800);
@@ -934,10 +998,10 @@ try {
     assert.deepEqual(opts, [WR(A), G], "候选 = 默认 1:1 + 登录人有写权且 alice 在座的 room (dm 没写权不在): " + JSON.stringify(opts));
     await pg.click('.wc-dopt[data-room="' + G + '"]');
     d = await dest(pg);
-    assert.match(d.dest, /^发给 alice · 群G/, "落点切到群 G: " + d.dest);
+    assert.match(d.dest, /^群G/, "落点切到群 G: " + d.dest);
     assert.equal(await pg.evaluate(() => document.querySelector("#web-composer textarea").value), "没发完的草稿", "切落点不丢字");
     await pg.waitForTimeout(4800);   // 轮询之后落点还是 G
-    assert.match((await dest(pg)).dest, /^发给 alice · 群G/, "过一次轮询落点仍是 G");
+    assert.match((await dest(pg)).dest, /^群G/, "过一次轮询落点仍是 G");
     await ta.press("Enter");
     await pg.waitForFunction(() => document.querySelectorAll(".web-echo").length >= 1, null, { timeout: 3000 });
     await pg.waitForTimeout(300);
@@ -946,8 +1010,8 @@ try {
     // 换成员: 落点复位到「你和它的对话」
     await pg.click('.rv-person[data-node="' + TB + '"]');
     await pg.waitForFunction(() => (document.querySelector("#rb-who .nm") || {}).textContent?.trim() === "bob", null, { timeout: 5000 });
-    await pg.waitForFunction(() => /^发给 bob/.test(((document.querySelector(".wc-dest") || {}).textContent || "").trim()), null, { timeout: 5000 });
-    assert.match((await dest(pg)).dest, /^发给 bob · 你和它的对话/, "换成员 → 落点复位");
+    await pg.waitForFunction(() => /^你和它的对话/.test(((document.querySelector(".wc-dest") || {}).textContent || "").trim()) && document.querySelector("#rb-who .nm").textContent.trim() === "bob", null, { timeout: 5000 });
+    assert.match((await dest(pg)).dest, /^你和它的对话/, "换成员 → 落点复位");
     await pg.close();
     // 没登录: 提示「输入凭据」, 没有输入框
     globalThis.__webMe = null; globalThis.__webRooms = undefined;
