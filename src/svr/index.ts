@@ -36,6 +36,8 @@ import { createStatsReader, statsDirOf } from "../shared/stats-store.js";
 import { canonicalDir } from "../shared/instance-id.js";
 import { DEFAULT_PORT_SPAN, EXIT_CONFIG, listenWithFallback, portsFileOf, writePorts } from "../shared/ports.js";
 import { envOf, homeRef } from "../shared/home.js";
+import { clientSocketPath, socketFromEnv } from "../shared/daemon-addr.js";
+import { forwardWeb, isWebRoute } from "./web-forward.js";
 
 interface Args {
   host: string;
@@ -47,6 +49,8 @@ interface Args {
   roomsDir: string;
   /** daemon 的统计目录 (只读); 缺省跟着 daemon.stateDir。 */
   statsDir: string;
+  /** 同机 daemon 的控制 socket (chat 的 web 写入口原样转给它; 缺省按配置里 daemon 的 stateDir 推, 见 shared/daemon-addr.ts)。 */
+  daemonSock: string;
   tokenFile: string;
   token?: string;
   logLevel: pino.Level;
@@ -62,6 +66,7 @@ const buildDefaults = (): Args => {
     stateDir: homeRef("svr"),
     roomsDir: homeRef("state", "rooms"),
     statsDir: homeRef("state", "stats"),
+    daemonSock: socketFromEnv(),
     tokenFile: homeRef("svr-token"),
     logLevel: "info",
   };
@@ -76,6 +81,7 @@ const buildDefaults = (): Args => {
       // 账本目录跟着同一份配置里 daemon 的 stateDir 走 (以前写死 ~/.corps/state/rooms, daemon 换了 stateDir 就读空)。
       roomsDir: envOf("CORPS_ROOMS_DIR") || s.roomsDir || roomsDirOf(config.daemon.stateDir),
       statsDir: envOf("CORPS_STATS_DIR") || s.statsDir || statsDirOf(config.daemon.stateDir),
+      daemonSock: clientSocketPath(config),
       tokenFile: s.tokenFile || fallback.tokenFile,
       token: s.token || undefined,
       logLevel: (s.logLevel as pino.Level) || fallback.logLevel,
@@ -97,6 +103,7 @@ const parseArgs = (argv: readonly string[]): Args => {
       case "--state": a.stateDir = v!; i++; break;
       case "--rooms": a.roomsDir = v!; i++; break;
       case "--stats": a.statsDir = v!; i++; break;
+      case "--daemon-sock": a.daemonSock = v!; i++; break;
       case "--token": a.token = v!; i++; break;
       case "--token-file": a.tokenFile = v!; i++; break;
       case "--log-level": a.logLevel = v! as pino.Level; i++; break;
@@ -119,6 +126,7 @@ Defaults come from ~/.corps/config.jsonc (svr.*) when present; CLI overrides.
   --port-span <n>    port taken → try +1 … +n (default ${DEFAULT_PORT_SPAN}); all taken → exit ${EXIT_CONFIG}
   --state <dir>      state dir    (default ~/.corps/svr)
   --rooms <dir>      daemon 的 room 账本 (只读, default <daemon.stateDir>/rooms)
+  --daemon-sock <p>  同机 daemon 的控制 socket (chat 的 web 写入口转给它; default <daemon.stateDir>/run/daemon.sock)
   --token <t>        bearer token (default: generate + persist to --token-file)
   --token-file <p>   token persist path (default ~/.corps/svr-token)
   --log-level <lvl>  pino level   (default info)
@@ -229,6 +237,8 @@ const main = async (): Promise<void> => {
         json(res, 200, { ok: true });
         return;
       }
+      // chat 的 web 写入口: 原样转给同机 daemon (鉴权全在 daemon), svr 不碰。
+      if (isWebRoute(req.method, url.pathname)) { await forwardWeb(req, res, expandHome(args.daemonSock)); return; }
       const chatHandler = chat[`${req.method ?? "GET"} ${url.pathname}`];
       if (chatHandler) { chatHandler(req, res, url); return; }
       if (req.method === "GET" && url.pathname === "/detail") {

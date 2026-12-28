@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type { Logger } from "pino";
 import { webCfgOf, type Config } from "../shared/config.js";
 import { WEB_COOKIE, WEB_CSRF_HEADER } from "../shared/brand-ids.js";
+import { trustedPeerOf } from "../shared/web-forward.js";
 import { allowFromOf } from "../shared/instance-policy.js";
 import { expandHome } from "../shared/paths.js";
 import { accountOfRoomId, isBoundId, transportOfRoomId } from "../shared/room-kind.js";
@@ -200,7 +201,8 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
   };
 
   // ── 请求入口的公共闸 ──
-  const peerOf = (req: IncomingMessage): string | undefined => req.socket.remoteAddress;
+  // 对端地址: 视图口 TCP 就是 socket 对端; 控制 socket 来的才信 svr 转发头里的真实客户端地址 (见 shared/web-forward.ts)
+  const peerOf = (req: IncomingMessage): string | undefined => trustedPeerOf(req.socket.remoteAddress, (n) => header(req, n));
   const secureReq = (req: IncomingMessage): boolean =>
     !!(req.socket as { encrypted?: boolean }).encrypted || (isLoopback(peerOf(req) ?? "") && req.headers["x-forwarded-proto"] === "https");
   const header = (req: IncomingMessage, k: string): string | undefined => { const v = req.headers[k]; return Array.isArray(v) ? v[0] : v; };

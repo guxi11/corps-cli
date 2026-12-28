@@ -78,6 +78,12 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 - 请求来自 tailscale 地址 (100.64.0.0/10 / fd7a:115c:a1e0::/48 —— wireguard 已加密);
 - `transports.web.allowPlainHttp: true` (人显式承担局域网嗅探风险)。
 
+**「请求来自」的地址从哪来** (门槛、`clientIpOf` 限流键、`Secure` 判断都按同一个地址):
+- 请求直接打到 daemon 的**视图口 TCP**: 就是 TCP 对端地址 (`req.socket.remoteAddress`)。
+- 请求来自**控制 socket** (没有对端地址): 本机进程 (`corps` CLI / 测试) 视同 loopback; **svr 转发来的**请求带 `x-corps-web-client: <浏览器到 svr 的 TCP 对端地址>` (头名走 `shared/brand-ids.ts` 的 `WEB_CLIENT_SUFFIX`, 写 `x-corps-web-client`, 读侧 `headerFrom` 认旧代), daemon 取它当对端地址。**daemon 只在请求来自控制 socket 时才读这个头; 来自视图口 TCP 的一律忽略** (浏览器能随便发头, 控制 socket 才是 0600 的信任边界)。svr 转发时先丢掉浏览器自带的同名头再写真实对端地址; svr 取不到对端地址 = `unknown`, daemon 当公网处理 (不是 loopback / tailscale)。
+- 同机反代: 对端地址是 loopback 时 `x-forwarded-for` 取最后一项当限流用的来源 IP、`x-forwarded-proto: https` 决定 `Secure` (规则仍是 `clientIpOf` 那一套; svr 把这两个头原样转给 daemon, svr 自己前面有同机反代时对端 = 反代 = loopback, 与直连 daemon 同口径)。
+- 因此 svr 转来的公网明文请求, `allowPlainHttp: false` 时仍是 403; 人要让公网明文 chatlink 登录后能发话, 要显式开 `allowPlainHttp` (默认仍 false)。
+
 ### 4.6 CSRF / 来源
 
 - 写路由必须带 `x-corps-web: 1` 头 (跨站表单发不出自定义头), 且 `Origin` (若有) 的 host 必须等于请求 `Host`。
@@ -86,7 +92,7 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 ### 4.7 路由面
 
 - 视图端口白名单新增 `WEB_WRITE_ROUTES` (单一来源常量, 与 `CHAT_ROUTE_KEYS` 并列): `GET /api/web/me`, `POST /api/web/login`, `POST /api/web/logout`, `POST /api/web/say`, `POST /api/web/open`。
-- **只挂在 daemon 上** (控制面 socket 与视图口都注册; svr 不注册)。svr 的页面请求 `/api/web/me` 得 404 → 不显示输入框, 显示一行「在 svr 上只读; 要发话请打开本机 daemon 的 chat」(daemon 的视图口 base 若在 facts 里就给链接 —— 可选, 不阻塞)。
+- **服务只在 daemon** (控制面 socket 与视图口都注册)。**svr 把 `WEB_WRITE_ROUTES` 原样转发给同机 daemon 的控制 socket, 鉴权全在 daemon** (svr 不做任何校验 / 不存任何状态): 目标 socket 用 `shared/daemon-addr.ts` 按 svr 所读配置里 daemon 的 stateDir (`daemon.socket` / env `CORPS_DAEMON_SOCK` 优先) 推出, 可用 `--daemon-sock` 覆盖; 方法 / 路径 / body (≤64KB, 超了 413) / `Cookie` / `Host` / `Origin` / `x-corps-web` / `x-forwarded-for` / `x-forwarded-proto` / `content-type` 原样带过去, 其余头 (含 svr 的 bearer、浏览器夹带的控制面凭据) 不带; 状态码 / 响应头 (含 `Set-Cookie`) / body 原样带回。真实客户端地址见 §4.5。daemon 不在 / socket 不通: `GET /api/web/me` → **404** (前端据此退回只读, 显示一行「在 svr 上只读」), 写路由 → **502**。
 - 控制面另加 `POST /web/code` (guarded, 给 `corps chat code`)。
 - 只读 `?id=` 票据持有者: 没有 cookie → 写路由 401; 只读路由行为不变。
 
@@ -109,7 +115,7 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 
 | 路由 | 请求 | 成功回包 | 失败 |
 |---|---|---|---|
-| `GET /api/web/me` | (cookie) | `{ok:true, who:{id, name, transport, account?}, rooms:[<可写的绑定 room id>…], anyAgent:true, perMinute}`; 无会话 `{ok:false}` 200 | svr 上 404 |
+| `GET /api/web/me` | (cookie) | `{ok:true, who:{id, name, transport, account?}, rooms:[<可写的绑定 room id>…], anyAgent:true, perMinute}`; 无会话 `{ok:false}` 200 | daemon 不可达时 (svr 转发) 404 |
 | `POST /api/web/login` | `{code}` (短码或长码) | `{ok:true, who:{…}}` + Set-Cookie | 401 统一文案 / 429 / 403 (门槛) |
 | `POST /api/web/logout` | `{}` | `{ok:true}` + 清 cookie | — |
 | `POST /api/web/say` | `{room, text, re?: string, nonce}` | `{ok:true, id:<行 id>, duplicate?:true}` | 401 / 403 (原因) / 429 / 400 |
@@ -120,7 +126,7 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 ## 6. 前端 (web/chat.js / chat.css)
 
 - 启动时 `GET /api/web/me`。fragment `#c=…` 存在 → 先 `POST /api/web/login` 并 `history.replaceState` 抹掉 fragment (无论成功与否)。
-- 无会话: 顶栏一个「输入凭据」入口 (弹框: 输入短码, 提示「在 IM 单聊里发 /chat 获取」)。404 (svr) → 不显示入口, room 视图底部一行只读说明。
+- 无会话: 顶栏一个「输入凭据」入口 (弹框: 输入短码, 提示「在 IM 单聊里发 /chat 获取」)。404 (svr 连不上 daemon) → 不显示入口, room 视图底部一行只读说明。
 - 有会话: 顶栏显示「以 <名字> 身份 · 退出」; room 视图 (当前 room ∈ `rooms` 或是本人的 `web:` room) 底部出现输入框 (Enter 发送 / Shift+Enter 换行, 发送中禁用, 失败原样显示 reason, 成功后立即重拉该 room)。
 - 成员 (wizard) 卡片 / 名片上加「对话」按钮 → `POST /api/web/open` → 跳进返回的 room。
 - 引用回复: 消息行上「回复」把该行 id 填进 `re` (可选, 不阻塞)。
@@ -134,4 +140,4 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 
 ## 8. 不在本期
 
-跨 IM 人话互相镜像 (同 room 绑飞书 + 企微源); web 上点审批卡; SSE 推送; svr 代理写入; dm / adhoc 插话。
+跨 IM 人话互相镜像 (同 room 绑飞书 + 企微源); web 上点审批卡; SSE 推送; dm / adhoc 插话。
