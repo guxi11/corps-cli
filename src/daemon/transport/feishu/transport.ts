@@ -4,7 +4,8 @@
 // caps 取值 (逐项对应官方文档的核实结论, 见 CHANGELOG / 交付说明):
 //   markdown "lark"                post 富文本的 md 标签 (CommonMark + GFM)
 //   maxTextBytes 12_000            post / 卡片内容上限 30KB (230025), 留足 JSON 转义的余量
-//   placeholder windowMs 30min     「先发卡片再 patch」; 飞书没有企微 6 分钟那样的流式窗口, 30 分钟是我们自己给的上限 (之后收掉气泡, 不让它永远转圈)
+//   placeholder windowMs 30min     「先发卡片再 patch」只剩 replyOnInbound / 斜杠命令 brief 这类「就地回一句」在用 (不挂 hold: 人话的「处理中」不再发卡)
+//   ack windowMs 30min             人话的「处理中」= 给入站那条消息加一个 reaction (OnIt), 不发新消息、聊天列表 / 引用里也不会出现 `[卡片]`; 答复前摘掉, 没人摘就到点撤
 //   cards "native"                 卡片 JSON 2.0, 回调 card.action.trigger 走长连接
 //   cardUpdateWindowMs 14 天       PATCH 更新卡片「仅支持 14 天内发送的消息」(230031)
 //   threads / createThread true    reply_in_thread; 群里发一条顶层消息, 之后对它 reply_in_thread 就是一个话题
@@ -16,7 +17,7 @@ import { tmpdir } from "node:os";
 import type { Logger } from "pino";
 import type { Config } from "../../../shared/config.js";
 import type {
-  Addr, Card, CardAction, CardRef, DownloadResult, HistoryQuery, HumanLine, InboundSink, MediaRef, OutFile, OutMsg, Placeholder,
+  Ack, Addr, Card, CardAction, CardRef, DownloadResult, HistoryQuery, HumanLine, InboundSink, MediaRef, OutFile, OutMsg, Placeholder,
   ReplyHandle, SendResult, Transport, TransportCaps, TransportStatus,
 } from "../../../shared/transport.js";
 import { actionOfCallback, larkCardJson, markdownCardJson, renderLarkCard } from "./card.js";
@@ -42,10 +43,14 @@ export interface FeishuOpts {
   now?: () => number;
 }
 
+/** 「处理中」reaction 的 emoji_type (飞书表情文案「OnIt」= 收到, 在办)。 */
+export const ACK_EMOJI = "OnIt";
+
 export const FEISHU_CAPS: TransportCaps = {
   markdown: "lark",
   maxTextBytes: 12_000,
-  placeholder: { windowMs: 30 * 60_000, hold: true },
+  placeholder: { windowMs: 30 * 60_000 },
+  ack: { windowMs: 30 * 60_000 },
   cards: "native",
   cardUpdateWindowMs: 14 * 24 * 3_600_000,
   threads: true,
@@ -237,8 +242,8 @@ export const createFeishuTransport = (opts: FeishuOpts): Transport => {
   };
 
   // ── 占位气泡: 先发一张「处理中」卡, 答复到了 patch 成正文; 到点 / reload 后撤回 ──
-  const dataOf = (h: ReplyHandle): { chatId?: string; messageId?: string; root?: string; openId?: string; placeholder?: string } =>
-    (h.data ?? {}) as { chatId?: string; messageId?: string; root?: string; openId?: string; placeholder?: string };
+  const dataOf = (h: ReplyHandle): { chatId?: string; messageId?: string; root?: string; openId?: string; placeholder?: string; reaction?: string } =>
+    (h.data ?? {}) as { chatId?: string; messageId?: string; root?: string; openId?: string; placeholder?: string; reaction?: string };
   const addrOfHandle = (d: ReturnType<typeof dataOf>): Addr | undefined =>
     d.root && d.chatId ? { kind: "thread", container: d.chatId, root: d.root }
     : d.openId ? { kind: "direct", chat: d.openId }
@@ -284,6 +289,28 @@ export const createFeishuTransport = (opts: FeishuOpts): Transport => {
       if (!d.placeholder) return;
       const r = await api.remove(d.placeholder);
       if (!r.ok) log.warn({ messageId: d.placeholder, reason: r.reason }, "feishu placeholder close (撤回) 被拒");
+    },
+  };
+
+  // ── 「处理中」记号: 给入站那条消息加 reaction, 答复前 / 到点摘掉 (不发消息, 所以没有 cover) ──
+  const ack: Ack = {
+    open: async (h) => {
+      const d = dataOf(h);
+      if (!d.messageId) return undefined;
+      const r = await api.react(d.messageId, ACK_EMOJI);
+      if (!r.ok) {
+        // 多半是应用没开 reaction 写权限 (开放平台 → 权限管理); 答复照常发, 只是少一个「处理中」记号
+        log.warn({ messageId: d.messageId, reason: r.reason, code: "code" in r ? r.code : undefined }, "feishu ack (reaction) 添加被拒");
+        return undefined;
+      }
+      return { transport: "feishu", ...acct, data: { ...d, reaction: r.reactionId } };
+    },
+    close: async (h) => {
+      const d = dataOf(h);
+      if (!d.messageId || !d.reaction) return;
+      const r = await api.unreact(d.messageId, d.reaction);
+      // 消息已撤回 / reaction 已被摘: 记一笔就行, 没有可补救的
+      if (!r.ok) log.warn({ messageId: d.messageId, reason: r.reason }, "feishu ack (reaction) 摘除被拒");
     },
   };
 
@@ -421,6 +448,7 @@ export const createFeishuTransport = (opts: FeishuOpts): Transport => {
     send,
     createThread,
     placeholder,
+    ack,
     sendCard,
     updateCard,
     download,

@@ -7,6 +7,9 @@
 ### Fixed
 - **pane 启动行里的 CLI 二进制按 daemon 侧 PATH 解析成绝对路径; `command not found` 不再误报成「--model 不认」** — 启动行由 pane 的交互 shell 执行, nvm 切换 node 默认版本时 rc 会重写 PATH、把别的版本的 bin 删掉 (2026-12-28 本机 `codebuddy` 只在 node 20 的 bin 里, nvm 默认切到 22 后 pane 里 `zsh: command not found: codebuddy`) → respawn 每次退 127、又被当成 `--model` 被拒重起一次、熔断后每 10 分钟往群里发一次 `[mirror] ⛔`。现在 `spawn-tmux` 用 `augmentedPath` 把 `backend.bin` 解析成绝对路径再写进启动行 (`shared/exec-path.ts` `resolveExecutable`), 并跳过多余的 `--model` 回落重起、把这类失败标成不可重试且原因里写明找不到哪个二进制; 熔断提示附上最近一次 spawn 失败原因而不是只让人「检查登录 / 配额 / 网络」。
 
+### Changed
+- **飞书「处理中」从占位卡改成 reaction (人拍板: 卡片表现不好, 聊天列表 / 引用 / 通知里会显示成 `[卡片]`)** — 人话入站落行后, daemon 不再往飞书发「⏳ 处理中…」卡, 改成给**那条入站消息**加一个 `OnIt` 表情回复 (`POST /im/v1/messages/:id/reactions`), 不发新消息; 答复前 (第一条 `re` 它的 reply / 到期 / 账关了没人 `re` / reload 后过期项) 摘掉 (`DELETE …/reactions/:reaction_id`), 答复照常是一条普通 post 消息。契约: `shared/transport.ts` 新增 `caps.ack` + `Transport.ack {open, close}` (记号型, 没有 cover); `FeishuApi` 加 `react` / `unreact` (`sdk.ts` 走 `im.messageReaction`); 飞书 caps 摘掉 `placeholder.hold`、加 `ack: {windowMs: 30min}`; `daemon/bubble-table.ts` 的句柄项加 `ack:true` (落盘, reload 后知道怎么摘), `cover` 对它 = 摘记号并返回 false (调用方走普通发送); `heldWindowOf` 优先看 `ack`。**需要人去开放平台给应用开通 reaction 写权限** (权限管理里搜 `reactions`, 疑为 `im:message.reactions:write_only`, 开通后在版本管理里发布); 没开时 `ack.open` 被拒只记一条 warn、不进表, 其余照常 (只是少了「处理中」标记)。不需要订阅事件 (只有 *接收* reaction 事件才要)。仍留着占位卡的只有「就地回一句」: `replyOnInbound` / 斜杠命令的 brief 气泡 (它们要的是一条带文字的消息, 不是记号)。测试 `tests/transport-feishu.test.ts` (ack 加 / 摘 / 降级) · `tests/bubble-table.test.ts` F 节。
+
 ## [0.3.11] - 2026-12-28
 
 ### Changed

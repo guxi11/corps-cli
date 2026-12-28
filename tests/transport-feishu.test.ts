@@ -444,6 +444,33 @@ const parse = (s: { content: string }): J => JSON.parse(s.content);
   ok("占位: 先发卡再 patch / 超长答复 / close 撤回");
 }
 {
+  // 「处理中」记号: 给入站消息加 reaction, 不发消息; close 摘掉
+  const { fake, t, lines, sink } = mk();
+  await t.start(sink);
+  assert.deepEqual(t.caps.ack, { windowMs: 30 * 60_000 }, "飞书声明 ack");
+  assert.equal(t.caps.placeholder?.hold, undefined, "人话的「处理中」不再走占位卡 (hold 摘了)");
+  fake.handlers()!.message(asMessageEvent(messageEventFixture({})));
+  const h0 = lines[0]!.handle!;
+  const nSent = fake.sent.length;
+  const h1 = (await t.ack!.open(h0))!;
+  assert.ok(h1, "加上了");
+  assert.equal(fake.sent.length, nSent, "reaction 不发消息 (没有 [卡片])");
+  assert.equal(fake.patches.length, 0);
+  assert.equal(fake.reactions.length, 1);
+  assert.match(fake.reactions[0]!, new RegExp(`^${lines[0]!.msgId}:OnIt:rx_`), "加在入站那条消息上, 类型 OnIt");
+  assert.deepEqual(JSON.parse(JSON.stringify(h1)), h1, "句柄可 JSON 往返 (落 bubble-frames.json 扛 reload)");
+  await t.ack!.close(h1);
+  assert.deepEqual(fake.reactions, [], "摘掉了");
+  await t.ack!.close(h1); // 摘两次 / 已被摘: 接口拒了也只记日志, 不抛
+  await t.ack!.close(h0); // 没打过记号的句柄: 不动
+  assert.equal(fake.unreactCalls.length, 2, "没 reaction id 的句柄不发 DELETE");
+  assert.equal(await t.ack!.open({ transport: "feishu", data: {} }), undefined, "句柄没有消息 id = 打不上");
+  fake.denyReactions();
+  assert.equal(await t.ack!.open(h0), undefined, "没开 reaction 权限 = undefined, 不抛 (答复照常发)");
+  assert.deepEqual(fake.reactions, []);
+  ok("ack: reaction 加 / 摘 / 句柄 JSON 往返 / 无权限 · 缺 id = 静默降级");
+}
+{
   // 占位气泡: open 首帧 + update 非终态刷新
   const { fake, t, lines, sink } = mk();
   await t.start(sink);

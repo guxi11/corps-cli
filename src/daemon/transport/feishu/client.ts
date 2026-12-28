@@ -19,6 +19,10 @@ export interface FeishuApi {
   patch(messageId: string, content: string): Promise<Api>;
   /** DELETE /im/v1/messages/:id —— 撤回自己发的消息 (收掉占位气泡)。 */
   remove(messageId: string): Promise<Api>;
+  /** POST /im/v1/messages/:id/reactions —— 给一条消息加表情回复 (「处理中」标记; 不发新消息)。需要 im:message.reactions:write_only 一类写权限, 没开 = ApiFail。 */
+  react(messageId: string, emoji: string): Promise<Api<{ reactionId: string }>>;
+  /** DELETE /im/v1/messages/:id/reactions/:reaction_id —— 摘掉自己加的表情回复。 */
+  unreact(messageId: string, reactionId: string): Promise<Api>;
   /** POST /im/v1/images (≤10MB)。 */
   uploadImage(path: string): Promise<Api<{ key: string }>>;
   /** POST /im/v1/files (≤30MB); fileType ∈ opus|mp4|pdf|doc|xls|ppt|stream。 */

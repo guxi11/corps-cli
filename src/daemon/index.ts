@@ -444,15 +444,16 @@ const main = async (): Promise<void> => {
   /** 入站句柄属于企微 (或没带句柄 = 老调用方, 按企微帧处理)。room 账本的「流式占位气泡」(frame 记表 + 第一条 re 它的 reply 覆盖) 是企微 stream 窗口的玩法,
    *  别的传输没有这套 —— 它们的人话不挂气泡行, 答复照常发; 只在传输有「正在输入」之类的占位能力时亮一下。 */
   const isWecomHandle = (h?: ReplyHandle): boolean => !h || (h.transport === "wecom" && !isNamedWecom(h));
-  /** 只对「open 不落消息」的传输 (caps.placeholder.silent: 微信的正在输入) 亮; 会落一条真消息的 (飞书卡 / Slack ⏳) 没人持句柄收口, 一律不开。 */
+  /** 只对「open 不落消息」的传输 (caps.placeholder.silent: 微信的正在输入) 亮; 会落一条真消息的 (Slack ⏳) 没人持句柄收口, 一律不开 (飞书的 reaction 记号走 heldWindowOf / bubble-table, 不在这条)。 */
   const typingOn = (h?: ReplyHandle): void => {
     if (h && !isWecomHandle(h)) void openSilentPlaceholder(registry.byId(h.transport, h.account), h);
   };
-  /** 这条人话的占位该由 daemon 持句柄收口吗 (传输声明了 caps.placeholder.hold 且不是静默型)? 是 → 返回该传输的窗口 ms (卡的 expires = now + 它); 否 = undefined。
-   *  飞书「处理中」卡走这条 (bubble-table.ts 的句柄项); 企微走 frame 表, 微信走 typingOn, Slack 没声明 hold 仍不开。 */
+  /** 这条人话的「处理中」标记该由 daemon 持句柄收口吗? 传输有 `ack` (飞书 reaction: 不发消息) 或声明了 caps.placeholder.hold 且不是静默型 (占位卡)? 是 → 返回该传输的窗口 ms (expires = now + 它); 否 = undefined。
+   *  都走 bubble-table.ts 的句柄项; 企微走 frame 表, 微信走 typingOn, Slack 没声明 hold / ack 仍不开。 */
   const heldWindowOf = (h?: ReplyHandle): number | undefined => {
     if (!h || isWecomHandle(h)) return undefined;
     const t = registry.byId(h.transport, h.account);
+    if (t?.ack && t.caps.ack) return t.caps.ack.windowMs;
     const ph = t?.caps.placeholder;
     return t?.placeholder && ph?.hold && !ph.silent ? ph.windowMs : undefined;
   };
@@ -1578,6 +1579,8 @@ const main = async (): Promise<void> => {
       // 与 sendChatText 同口径: 先挂 .name 链接, 页脚 / 分页 / 空消息 gate 由 registry 的出站中间件补
       coverCard: (room, h, md) => registry.coverPlaceholder(room, h, { md: linkTags(room, md) }),
       closeCard: async (h) => { await registry.byId(h.transport, h.account)?.placeholder?.close(h); },
+      openAck: (h) => registry.byId(h.transport, h.account)?.ack?.open(h) ?? Promise.resolve(undefined),
+      closeAck: async (h) => { await registry.byId(h.transport, h.account)?.ack?.close(h); },
       rowOpen: (room, row) => {
         try {
           return rowOpenIn(roomState(room), row);
@@ -3742,7 +3745,7 @@ const main = async (): Promise<void> => {
     roomStateOf = roomState;
     roomIdsOf = roomStore.ids;
     rememberBubble = rememberBubbleFrame;
-    hangBubble = (a) => bubbles.hang(a.msgid, a.room, a.row, a.handle, withTagHeader(a.principal, "⏳ 处理中…"), a.expires, a.ledger);
+    hangBubble = (a) => bubbles.hang(a.msgid, a.room, a.row, a.handle, withTagHeader(a.principal, "⏳ 处理中…"), a.expires, a.ledger, !!registry.byId(a.handle.transport, a.handle.account)?.ack);
     ensureRoom = ensureBoundRoom;
 
     // 领主 / 分身 (人 2026-11-18): 领主身份 → 一条领主 + 一串有序号的分身 (名字 <领主名>-N)。

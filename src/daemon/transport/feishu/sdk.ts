@@ -61,6 +61,13 @@ const makeApi = (c: Client): FeishuApi => ({
 
   remove: (messageId) => call(() => c.im.message.delete({ path: { message_id: messageId } }), noBody),
 
+  react: (messageId, emoji) =>
+    call(() => c.im.messageReaction.create({ path: { message_id: messageId }, data: { reaction_type: { emoji_type: emoji } } }), (b) => ({
+      reactionId: String((b.data as { reaction_id?: string } | undefined)?.reaction_id ?? ""),
+    })).then((r) => (r.ok && !r.reactionId ? failOf("reaction 没返回 reaction_id") : r)),
+
+  unreact: (messageId, reactionId) => call(() => c.im.messageReaction.delete({ path: { message_id: messageId, reaction_id: reactionId } }), noBody),
+
   uploadImage: async (path) => {
     const size = (await stat(path).catch(() => undefined))?.size;
     if (size === undefined) return failOf(`文件不存在: ${path}`);
