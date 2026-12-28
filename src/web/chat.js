@@ -2462,6 +2462,25 @@
       (files ? '<div class="rv-files">' + files + '</div>' : '') + (m.rems || '') + artifactRow(m) + '</div></div>';
   };
   // 被转发 / 派到别的 room 的去向 (服务端 fwd: 子行的 for = 这一行, 住在另一个 room): 一枚钮一个去处, 点了跳到被转发后的那一行。
+  // ── current member (视角主体) ──
+  // 无论打开的是某成员的全部记录还是某个 room, 都有一个视角主体, user 只是它视角里的来客: 它的话靠右, 输入区 (user 在说话) 靠左。
+  // 取法 (纯函数, 返回「这个人是不是 current member」的判断; 没有主体返回 null):
+  //   成员视图 (没选 room): D.role 本人;
+  //   room 视图: D.role 是该 room 的 wizard 成员 → 它; 否则 room 的 host (wizard); 再否则 room 里第一个 wizard 成员。
+  //   纯人 room (没有 wizard) = 无主体: 调用方保持旧布局 (人 / 视角 me 靠右, 其余靠左, 输入区靠右), 同样不写「发给 xx」。
+  var viewMember = function (o) {
+    if (!o.inRoom) return o.isRole ? function (w) { return !!w && w.kind === 'wizard' && o.isRole(w); } : null;
+    var wz = (o.members || []).filter(function (m) { return m.kind === 'wizard'; });
+    var pick = wz.filter(o.isRole)[0] || wz.filter(function (m) { return m.host; })[0] || wz[0];
+    return pick ? function (w) { return !!w && w.kind === 'wizard' && w.id === pick.id; } : null;
+  };
+  // 这一页的主体判断 (回显 / 气泡 / 输入区共用)。成员视图只在 D.role 是 wizard 时有主体 (人的主页 / human 角色页没有)。
+  var curMember = function () {
+    var inRoom = D.mode === 'room' && !!D.roomId;
+    if (!inRoom && !(D.mode === 'wizard' && !D.roomId && !!D.role && !/^human:/.test(D.role))) return null;
+    var isRole = function (w) { return isRoleId(nodeIdOf({ kind: w.kind, id: w.id })) || (!!D.uid && w.id === D.uid && w.kind === 'wizard'); };
+    return viewMember({ inRoom: inRoom, members: D.members, isRole: isRole });
+  };
   var fwdHTML = function (m) {
     var f = m.fwd;
     if (!f || !f.length) return '';
@@ -2472,13 +2491,12 @@
     }).join('') + (f.length > 4 ? '<span class="rv-fwdk">+' + (f.length - 4) + '</span>' : '') + '</div>';
   };
   // noDg: 同一轮说了好几句时, 活动条只挂在第一句上 (listHTML / streamHTML 按轮记)。
-  // 成员视图 = 打开的是某个 member 的全部记录 (wizard 页, 没选中 room); 比 memberView() 宽: 只看版面, 不要求名片已就绪 / 非 home。
-  var mvSide = function () { return D.mode === 'wizard' && !D.roomId && !!D.role && !/^human:/.test(D.role); };
   var msgHTML = function (m, ctx, cont, noDg) {
     var author = nodeIdOf(m.author);
     // 「我」只有一个: 已登录 = 登录人 (只有 ta 的话靠右, 视角成员回左); 没登录 = 当前视角 (role)。room 选中与否都一样。
-    // 例外: 成员视图 (renderWizard, 没选 room) 视角翻转 —— 靠右的是这位成员自己 (含它的 progress / 出消息), 与它对话的人 (含已登录的我) 回左。
-    var me = mvSide() ? m.author.kind === 'wizard' && (isRoleId(author) || (!!D.uid && m.author.id === D.uid))
+    // 有 current member (视角主体) 时视角翻转: 靠右的是它自己的话, user (含已登录的我) 与别的成员都回左; room 视图 / 成员视图同一套。没有 (纯人 room) 才走下面旧的「我」判定。
+    var cur = curMember();
+    var me = cur ? cur(m.author)
       : webWho() ? isWebMe(m.author)
       : m.author.kind === 'human' ? author === D.role
       : m.author.kind === 'wizard' && (isRoleId(author) || (!!D.uid && m.author.id === D.uid));
@@ -4956,7 +4974,7 @@
       WEB.re = null; WEB.pending = null; setComposerErr(''); renderReChip(); growComposer();
     }
     if (!writable) { var ta2 = webEl.querySelector('textarea'); if (webEl._room && ta2.value) WEB.drafts[webEl._room] = ta2.value; webEl._room = ''; }
-    webEl.classList.toggle('mv', writable && mv);   // 成员视图: 输入区靠左, 与靠右的成员气泡对立
+    webEl.classList.toggle('vm-left', writable && !!curMember());   // 有视角主体: 输入区靠左, 与靠右的主体气泡对立 (纯人 room 无主体, 仍整宽)
     drawBar(writable ? rc : null);
     renderDest(writable && mv);
   };
@@ -5123,7 +5141,7 @@
     // 与账本行同一套消息行结构 (头像栏 / 头行 / 气泡), 且一定靠右: 回显是网页登录人自己刚说的话。
     var meNode = nodeIdOf({ kind: 'human', id: meId });
     return WEB.outbox.filter(function (o) { return o.room === room; }).map(function (o) {
-      return '<article class="rv-msg wb ' + (mvSide() ? 'them' : 'me') + ' k-say web-echo" data-echo="' + esc(o.nonce) + '">' +
+      return '<article class="rv-msg wb ' + (curMember() ? 'them' : 'me') + ' k-say web-echo" data-echo="' + esc(o.nonce) + '">' +
         '<div class="rv-avc">' + avatarHTML({ kind: 'human', id: meId }, o.who, meNode) + '</div>' +
         '<div class="rv-body"><div class="rv-hd"><span class="rv-au human">' + esc(o.who) + '</span><time>' + (o.id ? '已送达' : '发送中…') + '</time></div>' +
         '<div class="rv-bub"><div class="rv-tx"><p>' + esc(o.text).replace(/\n/g, '<br>') + '</p></div></div></div></article>';
