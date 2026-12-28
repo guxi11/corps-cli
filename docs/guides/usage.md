@@ -88,6 +88,16 @@ corps ext status · rotate <名字>              # 诊断 / 换口令 (需要 da
 
 支持 `claude` / `claude-internal` / `tclaude` / `codebuddy` / `codex`。daemon 可同时读取不同后端的现有会话；新 pane 的 CLI 统一由 `wrc.defaultCli` 决定（缺省 `claude`），`/new [model] [第一句]` 可选择模型并开始新会话。各后端读自己的 `models.backends.<backend>.tiers`；原生 clone 按父会话实际后端处理 fork。
 
+**按档位换后端（可选，缺省不启用）**：档位可带 `cli`，让某一档的**白板成员**（`spawn_wizard` / `delegate` / 空白 `clone_wizard`）改用另一个 CLI 后端，`wrc.defaultCli` 不变；不写 = 行为不变。路由行写在默认后端的档位表里，`model` / `effort` 是目标 CLI 的名字。继承上下文的 clone（fork 必须同后端）、领主 / monitor、已在跑的 pane 与其余档位都不受影响。例如让 standard 档走 tclaude 接 DeepSeek（`scripts/tclaude-deepseek.sh` 装成 `~/.local/bin/tclaude`，密钥只读 `DEEPSEEK_API_KEY` 或 `secrets.json` 的 `deepseek.apiKey`，不进仓库）：
+
+```jsonc
+"models": { "backends": { "claude": { "tiers": {
+  "standard": { "model": "deepseek-flash[1m]", "effort": "high", "cli": "tclaude" }
+} } } }
+```
+
+热生效，撤掉 `cli` 一项即回退。未实测：DeepSeek 端点对多文件改动 / 长链工具调用的稳定性；路由成员之后 `/new` 会回到默认后端。
+
 **Codex**：安装 Codex CLI，先在终端完成 `codex login` 和工作目录信任确认，再设置 `~/.corps/config.jsonc`：
 
 ```jsonc
