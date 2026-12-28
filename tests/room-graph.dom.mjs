@@ -185,6 +185,11 @@ const server = createServer((req, res) => {
     return send("application/json", JSON.stringify({ ok: true, who: globalThis.__webMe, rooms: globalThis.__webRooms || [], anyAgent: true, perMinute: 6 }));
   }
   // 发话: 记下请求体 (用例断言落点 room / to), 回一个真行 id; 用例设 __landRow 后 /api/wizard 就带上这一行 (模拟轮询把回显换成真行)。
+  // 退出: 记一次请求, 之后 /api/web/me 回 anon (模拟会话被清)。
+  if (u.pathname === "/api/web/logout" && req.method === "POST") {
+    globalThis.__logouts = (globalThis.__logouts || 0) + 1; globalThis.__webMe = null; globalThis.__webAnon = true;
+    return send("application/json", JSON.stringify({ ok: true }));
+  }
   if (u.pathname === "/api/web/say" && req.method === "POST") {
     let raw = ""; req.on("data", (c) => { raw += c; });
     req.on("end", () => { const b = JSON.parse(raw || "{}"); (globalThis.__says = globalThis.__says || []).push(b); send0("application/json", JSON.stringify({ ok: true, id: "zz" + globalThis.__says.length + ".1" })); });
@@ -928,6 +933,54 @@ try {
     assert.deepEqual(r.me, ["hh000001.2"], "纯人 room 无主体: 保持旧布局, 登录人靠右: " + JSON.stringify(r));
     assert.ok(Math.abs(r.right - r.left) <= 2, "纯人 room 输入区不靠左 (整宽): " + JSON.stringify(r));
     globalThis.__roomOnly = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined;
+  }
+
+  // ── 右上角 profile avatar: 登录态 = 一枚人头像按钮, 点开浮层 (人名 · 退出); 无「以 X 身份」/ 裸「退出」文字 ──
+  {
+    const enc = encodeURIComponent, TA = "chat:wrG#guide";
+    for (const [label, vp] of [["桌面", { width: 1440, height: 900 }], ["窄屏", { width: 390, height: 844 }]]) {
+      globalThis.__webMe = { id: "U1", name: "张三", transport: "web" }; globalThis.__webAnon = false; globalThis.__logouts = 0;
+      const pg = await browser.newPage({ viewport: vp });
+      await pg.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
+      await pg.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
+      await pg.waitForSelector(".web-sess.in-head .web-avatar", { state: "visible", timeout: 5000 });
+      const st = () => pg.evaluate(() => {
+        const sl = document.querySelector(".web-sess.in-head"), b = sl.querySelector(".web-avatar"), pop = sl.querySelector(".web-pop");
+        const r = pop.hidden ? null : pop.getBoundingClientRect(), br = b.getBoundingClientRect(), hd = document.querySelector("#chathead").getBoundingClientRect();
+        return { txt: pop.hidden ? sl.innerText.trim() : "", expanded: b.getAttribute("aria-expanded"), haspopup: b.getAttribute("aria-haspopup"), tag: b.tagName,
+          av: (b.querySelector(".av-h") || {}).textContent, hue: /\bh\d\b/.test((b.querySelector(".av-h") || {}).className || ""),
+          open: !pop.hidden, popTxt: pop.textContent.replace(/\s+/g, " ").trim(), logout: !!pop.querySelector(".web-logout"),
+          rightAligned: r ? Math.abs(r.right - br.right) <= 2 : null, below: r ? r.top >= br.bottom : null, inView: r ? r.left >= 0 && r.right <= innerWidth : null,
+          headOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth, avInHead: br.right <= hd.right + 1 && br.top >= hd.top - 1 && br.bottom <= hd.bottom + 1, focus: document.activeElement === b };
+      });
+      let r = await st();
+      assert.ok(r.tag === "BUTTON" && r.av === "张" && r.hue && r.haspopup === "true" && r.expanded === "false", label + ": avatar 是 button (首字 + hue 底色, aria-haspopup / expanded=false): " + JSON.stringify(r));
+      assert.ok(!/以\s*张三|身份|退出/.test(r.txt) && r.txt === "张", label + ": 右上角没有「以 … 身份」/ 裸「退出」文字: " + JSON.stringify(r.txt));
+      assert.ok(!r.open && !r.headOverflow && r.avInHead, label + ": 默认浮层关、标题栏不挤: " + JSON.stringify(r));
+      await pg.click(".web-sess.in-head .web-avatar");
+      r = await st();
+      assert.ok(r.open && r.expanded === "true" && r.logout && /张三/.test(r.popTxt) && /退出/.test(r.popTxt), label + ": 点 avatar 出浮层 (人名 + 退出): " + JSON.stringify(r));
+      assert.ok(r.rightAligned && r.below && r.inView && !r.headOverflow, label + ": 浮层锚在 avatar 下方、右对齐、不出屏: " + JSON.stringify(r));
+      await pg.mouse.click(vp.width / 2, vp.height - 40);   // 点外部 (页面底部)
+      r = await st();
+      assert.ok(!r.open && r.expanded === "false", label + ": 点浮层外部关闭: " + JSON.stringify(r));
+      await pg.click(".web-sess.in-head .web-avatar");
+      assert.ok((await st()).open, label + ": 再点开");
+      await pg.click(".web-sess.in-head .web-avatar");
+      assert.ok(!(await st()).open, label + ": 再点 avatar = 收起");
+      await pg.click(".web-sess.in-head .web-avatar");
+      await pg.keyboard.press("Escape");
+      r = await st();
+      assert.ok(!r.open && r.expanded === "false" && r.focus, label + ": Esc 关闭, 焦点回 avatar: " + JSON.stringify(r));
+      await pg.focus(".web-sess.in-head .web-avatar"); await pg.keyboard.press("Enter");
+      assert.ok((await st()).open, label + ": 键盘 Enter 可开");
+      await pg.click(".web-sess.in-head .web-pop .web-logout");
+      await pg.waitForSelector(".web-sess.in-head .web-login", { state: "visible", timeout: 5000 });
+      assert.equal(await pg.evaluate(() => document.querySelectorAll(".web-sess .web-avatar").length === 0), true, label + ": 退出后 avatar 消失, 回「输入凭据」");
+      assert.equal(globalThis.__logouts, 1, label + ": 点退出发了一次 POST /api/web/logout");
+      await pg.close();
+    }
+    globalThis.__webMe = null; globalThis.__webAnon = false; globalThis.__logouts = 0;
   }
 
   // ── P3b: 成员视图 (无 room) 底部输入框 + 落点行 ──
