@@ -14,8 +14,8 @@ export const userKeyOf = (id: string): string => String(id ?? "").trim().replace
 export const USER_NAME_MAX = 24;
 
 const SIGIL_RE = new RegExp(SIGIL_SRC, "u");
-/** 名字会不会被当成别人: 含 wizard 回复头的 emoji (🫡 / 档位 emoji / 旧 🧙)、冒号 (半 / 全角: 回复头的 `名字：`)、或就是系统作者 (`corps` / 旧名 `wezard`, 不分大小写)。
- *  人名会被 bot 放进 IM 气泡和 rolepage —— 这三类拼得出 `🫡 corps-4：` 头或让人话行看起来像系统行。 */
+/** 名字会不会被当成别人: 含 wizard 回复头的 emoji (品牌 emoji / 档位 emoji / 旧代: SIGIL_SRC)、冒号 (半 / 全角: 回复头的 `名字：`)、或就是系统作者 (`corps` / 旧名 `wezard`, 不分大小写)。
+ *  人名会被 bot 放进 IM 气泡和 rolepage —— 这三类拼得出 `<品牌 emoji> corps-4：` 头或让人话行看起来像系统行。 */
 const impersonates = (s: string): boolean => SIGIL_RE.test(s) || /[:\uff1a]/u.test(s) || isSystemAuthor(s.toLowerCase());
 
 /** 人写的名字 → 规整名; 不合法 (空 / 过长 / 含换行与控制符) = ""。去引号 / 首尾空白, 剥习惯性的 `@` `#` `.` 前缀
