@@ -2436,9 +2436,10 @@
   // </notes-merge>
   // 同一作者 3 分钟内的连续消息合并 (省头像与头行); 夹着系统通知、交代卡、或换了作者就断开。
   // 派活行 (m.duties) 不并: 它的状态 pill 住在头行里, 并进上一句就看不到这件事的状态了。
+  // 不在同一个 room 的也不并: 并了就没有头行, room 标 / 私聊的 ↗ 直达都没处挂 (wizard 页上一条群里的话紧跟着一条私聊)。
   var CONT_MS = 180000;
   var contOf = function (prev, m) {
-    return !!prev && prev.author.kind === m.author.kind && prev.author.id === m.author.id && m.at - prev.at < CONT_MS && !isHandoff(prev) && !isHandoff(m) && !(m.duties && m.duties.length) && !(m.turn && prev.turn && m.turn !== prev.turn);
+    return !!prev && prev.author.kind === m.author.kind && prev.author.id === m.author.id && prev.room === m.room && m.at - prev.at < CONT_MS && !isHandoff(prev) && !isHandoff(m) && !(m.duties && m.duties.length) && !(m.turn && prev.turn && m.turn !== prev.turn);
   };
   var listHTML = function (msgs, ctx, notes, earlier) {
     if (!msgs.length) return '<div class="rv-none">这里还没有消息。</div>';
@@ -4450,7 +4451,7 @@
       if (gen !== TL.gen) return;
       TL.loading = false;
       var body = tlEl && tlEl.querySelector('.tl-body');
-      var h0 = body ? body.scrollHeight : 0;
+      var h0 = body ? body.scrollHeight : 0, top0 = body ? body.scrollTop : 0;   // 重绘 (innerHTML) 会把 scrollTop 清到 0: 先记下
       if (!r || r.ok === false) { TL.msg = (r && r.error) || '读取失败'; }
       else if (r.available === false) { TL.msg = '此处不可用: 这个部署没有 transcript 读口 (只有 daemon 本机能读会话转录)'; TL.sessions = []; }
       else {
@@ -4459,7 +4460,7 @@
         TL.msg = r.gone ? '这个会话的转录已不在盘上 (CLI 清理过?), 读不到' : !TL.sessions.length ? '这个成员没有记过会话 (轨迹从新版起才开始记)' : '';
       }
       tlPaint();
-      if (body) body.scrollTop = older ? body.scrollTop + (body.scrollHeight - h0) : body.scrollHeight;
+      if (body) body.scrollTop = older ? top0 + (body.scrollHeight - h0) : body.scrollHeight;
     }).catch(function () { if (gen !== TL.gen) return; TL.loading = false; TL.msg = '读取失败 (网络)'; tlPaint(); });
   };
   var tlRepaintOne = function (n) {
