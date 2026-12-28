@@ -185,6 +185,7 @@ import { loadJsonMap } from "../shared/json-map-store.js";
 import { loadPlans, PlanError } from "./plans.js";
 import type { PlanStore } from "./plans.js";
 import { registerPlanRoutes } from "./plan-http.js";
+import { registerUserNameRoutes } from "./user-name-http.js";
 import { renderReminder } from "../shared/reminder.js";
 import { busyOf, createHandoffs, handedOff, handingOff, type Pending as PendingHandoff } from "./handoff.js";
 import { coldGateOf, wakeCostOf, decide, occupies, rankCandidates, routeDiagnostics, renderCandidates, signalReasons, tierFor, type RouteRow } from "./route.js";
@@ -195,6 +196,7 @@ import { memberLabel } from "../shared/room-label.js";
 import { roomFacts, nameTable } from "./room-facts.js";
 import { waitForIdle } from "./wait-idle.js";
 import { loadUserNames } from "./user-names.js";
+import { createNameAsker } from "./user-name-ask.js";
 import { displayUser, humanNamesOf, lastHumanOf, normUserName } from "../shared/user-names.js";
 import { applyOnboarding, bindSteward, GUIDE_DESC, guideCandidatesOf, renderClassCatalog, guideHandoffOps, guideOf, guideTargetOf, isGuideManifestation, judgeOnboarding, loadOnboardingStore, needsOnboarding, planOnboardBind, renderGuideOpening, renderGuideRetry, renderOnboardingDone, rewriteStewardBindings, setChannelName, type OnboardingBound } from "./onboarding.js";
 import { reminderToken, startPlanReminders, type PlanReminderCandidate } from "./plan-reminders.js";
@@ -501,6 +503,8 @@ const main = async (): Promise<void> => {
   let newSessionNoteHook: InboundOpts["afterNew"];
   // 用户自设的名字 (id → name): /me 与引导的 onboard_bind userName 写, 房账本渲染 / rolepage 事实读。
   const userNames = loadUserNames(cfg.daemon.stateDir);
+  // 没昵称的人头一次说话时, 往他与 bot 的私聊发一次性提示 (不进群、不唤醒成员; 问过落盘)。
+  const nameAsker = createNameAsker({ stateDir: cfg.daemon.stateDir, names: userNames, registry, log });
   let getNoticeHook: InboundOpts["getNotice"];
   /** 引导在途状态 (onboarding.json): inbound 与 /onboarding/bind 共用这一份, 不各读各的盘。 */
   const onboarding = loadOnboardingStore(cfg);
@@ -640,6 +644,7 @@ const main = async (): Promise<void> => {
     getNotice: (base) => (getNoticeHook ? getNoticeHook(base) : undefined),
     setNotice: (base, text, by) => (setNoticeHook ? setNoticeHook(base, text, by) : { ok: false, reason: "room 接线还没就绪, 稍后再试" }),
     userNames,
+    askUserName: nameAsker.observe,
     afterNew: (who) => newSessionNoteHook?.(who),
   });
   // 频道（topic）事件层：接在 inbound 之后，让频道消息复用同一套 gate / route / mirror。
@@ -3851,6 +3856,13 @@ const main = async (): Promise<void> => {
       const target = body.target?.trim();
       return { self: bound && (!target || target === bound) ? bound : "", body };
     };
+    // 成员替人记昵称 (MCP user_name_set): 与 `/me` 同一张 user-names 表, 只许改自己所在 room 里说过话的人。
+    registerUserNameRoutes(http, {
+      names: userNames,
+      read: readPeerBody,
+      whoOf: roomSelfOf,
+      roomsOf: () => roomStore.ids().map((id) => roomState(id)).filter((s): s is RoomState => !!s),
+    });
     registerPlanRoutes(http, {
       store: planApiStore,
       read: readPlanBody,

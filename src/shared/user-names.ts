@@ -56,3 +56,45 @@ export const lastHumanOf = (rooms: ReadonlyArray<{ msgs: ReadonlyArray<{ author:
   rooms
     .flatMap((s) => s.msgs.filter((m) => m.author.kind === "human"))
     .reduce<{ id: string; at: number } | undefined>((best, m) => (!best || (m.at ?? m.seq) >= best.at ? { id: m.author.id, at: m.at ?? m.seq } : best), undefined)?.id;
+
+// ── 引导人设昵称: daemon 一次性私聊提示 (daemon/user-name-ask.ts 是 IO 壳, 判据都在这里) ──
+
+/** 「问过」表的一行: asked = 提示送达过 (永久, 之后不再问); tried / reason = 上次没送到的时刻与原因 (节流用, 不算问过)。 */
+export interface NameAskRow { readonly asked?: number; readonly tried?: number; readonly reason?: string }
+
+/** 私聊不可达后同一个人再试的最短间隔: 免得他每说一句话都去打一次平台 API。 */
+export const NAME_ASK_RETRY_MS = 24 * 3600_000;
+
+/** 要不要此刻去问: 已有昵称 / 问过 / 上次没送到还没过节流窗 = 不问。纯函数。 */
+export const decideNameAsk = (a: { named: boolean; row?: NameAskRow; now: number; retryMs?: number }): "ask" | "skip" =>
+  a.named || a.row?.asked !== undefined ? "skip"
+  : a.row?.tried !== undefined && a.now - a.row.tried < (a.retryMs ?? NAME_ASK_RETRY_MS) ? "skip"
+  : "ask";
+
+/** 人 id → 他与 bot 的私聊 room id: 企微 `user:<id>`; 带传输命名空间的 id (`feishu:ou_x` / `wecom@b:x` / `slack:U…`) → `<ns>:user:<id>`。 */
+export const dmRoomOfHuman = (userid: string): string => {
+  const id = userid.trim();
+  const i = id.indexOf(":");
+  return i > 0 ? id.slice(0, i) + ":user:" + id.slice(i + 1) : "user:" + id;
+};
+
+/** 平台给的显示名 → 能放进提示里的候选; 不合法 (空 / 过长 / 含控制符) 或含反引号 (会拆坏提示里的 `/me …` 行内码) = ""。 */
+export const askCandidate = (raw: unknown): string => {
+  const n = normUserName(raw);
+  return n && !n.includes("`") ? n : "";
+};
+
+/** 私聊里的那句话: 带候选 (飞书显示名) 就当默认建议, 没有就问一句通用的。两种都说清怎么答、不答也行、只问一次。 */
+export const renderNameAsk = (candidate = ""): string =>
+  candidate
+    ? `你好, 怎么称呼你? 大家在群里看到的是你的账号 id。平台上你叫「${candidate}」, 要用它就回复 \`/me ${candidate}\`; 想换个叫法就回 \`/me 你想要的名字\`。不想设就不用管, 我只问这一次, 之后随时可发 \`/me\` 改。`
+    : "你好, 怎么称呼你? 大家在群里看到的是你的账号 id。回复 `/me 名字` 就行 (1-24 个字); 不想设就不用管, 我只问这一次, 之后随时可发 `/me` 改。";
+
+/** 成员「记住用户名字」要改的那个人: who 可以是账本里的人 id、`human:` / `user:` 前缀写法, 或他已有的昵称 (唯一时); 都认不出 = undefined。 */
+export const resolveUserRef = (table: UserNames, known: ReadonlyArray<string>, ref: string): string | undefined => {
+  const key = userKeyOf(ref);
+  if (!key) return undefined;
+  if (known.includes(key)) return key;
+  const byName = known.filter((id) => table[id] === key);
+  return byName.length === 1 ? byName[0] : undefined;
+};

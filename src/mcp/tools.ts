@@ -1135,5 +1135,19 @@ export const createCorpsServer = (): McpServer => {
       })),
   );
 
+  server.registerTool(
+    "user_name_set",
+    {
+      title: "Remember what a human wants to be called",
+      description:
+        "记下一个人的称呼 (他在 corps 里的名字): 之后 room 账本里他的话、rolepage、催办 @ 都显示它, 而不是一长串账号 id。与人自己发的 `/me <名字>` 写同一张表。只在人**明说**了 (「以后叫我 X」「我叫 X」) 时用, 别替他编; 1-24 个字。`who` 写他在账本行里的 id (或他现在的昵称); 你所在的 room 里不止一个人说过话时务必带 who, 省略 = 取你所在 room 里最近说话的那个人。只能给你所在 room 里说过话的人起名。人想清掉就让他发 `/me clear`。",
+      inputSchema: {
+        name: z.string().describe("他想被怎么称呼 (1-24 字, 不含换行)。"),
+        who: z.string().optional().describe("要改的是谁: 账本行 `[id] 作者: …` 里的作者 id, 或他现在的昵称; 省略 = 你所在 room 里最近说话的人。"),
+      },
+    },
+    async ({ name, who }) => unwrap("user_name_set", await daemonPost("/user/name", { name, ...(who ? { who } : {}) })),
+  );
+
   return server;
 };

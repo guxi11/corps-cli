@@ -664,6 +664,8 @@ export interface InboundOpts {
   getNotice?: (base: string) => string | undefined;
   /** 用户自设的名字表 (`/me` 读写; 房账本 / rolepage 显示用它)。缺省 = 没有这个功能。 */
   userNames?: UserNameStore;
+  /** 授权通过的一句人话来了: 他还没昵称又没被问过就往他的**私聊**发一句一次性提示 (daemon/user-name-ask.ts; 异步、不等、不唤醒成员)。缺省 = 不问。 */
+  askUserName?: (a: { id: string; transport?: string }) => void;
   /** `/new` 换会话成功之后 (学徒的 /new 被拦、spawn 失败都不触发): 给新会话挂一次性的「你换过会话」提示
    *  (index.ts 按账本 seen 游标算 N, 走 notices 信箱, 随它的第一条注入进去; 不进账本 / 不进气泡)。缺省 = 不挂。 */
   afterNew?: (who: string) => void;
@@ -971,6 +973,8 @@ export const installInboundRouter = (
     }
     // Authorized `/me` 看 · `/me <名字>` 设 · `/me clear` 清 —— 说话人自己的显示名 (id → name 表)。
     const me = parseMeCommand(text);
+    // 人正在设名字的这一句不再提醒他设名字。
+    if (!me) opts.askUserName?.({ id: String(msg.from.userid), transport: currentLine.getStore()?.transport });
     if (me) {
       const id = String(msg.from.userid);
       const names = opts.userNames;
