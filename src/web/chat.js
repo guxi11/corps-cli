@@ -1406,7 +1406,7 @@
     var cnt = { all: base.length, people: ppl, wizard: base.length - ppl };
     return '<div class="lf"><span class="lf-seg" role="group" aria-label="筛选">' + LFS.map(function (x) {
       return '<button type="button" class="' + (x[0] === S.lf ? 'on' : '') + '" data-lf="' + x[0] + '" aria-pressed="' + (x[0] === S.lf) + '" title="' + esc(x[2]) + '">' + x[1] + (cnt[x[0]] ? '<i class="lf-n">' + cnt[x[0]] + '</i>' : '') + '</button>';
-    }).join('') + '</span>' + winSelect() + '</div>';
+    }).join('') + '</span><button type="button" class="lf-mode' + (TG.mode === 'tree' ? ' on' : '') + '" data-lgm="1" aria-pressed="' + (TG.mode === 'tree') + '" title="' + esc(TG.mode === 'tree' ? '按 duty 树分组 (点一下改回按状态分组)' : '按状态分组 (点一下改成按 duty 树分组)') + '">树</button>' + winSelect() + '</div>';
   };
   // 图的标题行 (计数 + 时间窗) 单独成件: 定时刷新只换它; 分段导航只由 sideNav() 在整栏重建时画一次。
   // (曾经更新分支拿 sideHead() = 导航 + 标题行 去 outerHTML 替换 .convs-h, 每次计数 / 时间窗一变就多长出一条导航。)
@@ -1422,6 +1422,24 @@
         try { localStorage.setItem(LF_KEY, S.lf); } catch (e) { /* 隐私模式 */ }
         convsEl._html = '';
         renderSide();
+      };
+    });
+    convsEl.querySelectorAll('[data-lgm]').forEach(function (b) {
+      b.onclick = function () {
+        TG.mode = TG.mode === 'tree' ? 'attn' : 'tree';
+        try { localStorage.setItem(TGM_KEY, TG.mode); } catch (e) { /* 隐私模式 */ }
+        TG.at = 0;
+        convsEl._html = '';
+        renderSide();
+      };
+    });
+    convsEl.querySelectorAll('[data-tfold]').forEach(function (b) {
+      b.onclick = function () {
+        var k = b.getAttribute('data-tfold'), g = ((TG.data && TG.data.roots) || []).filter(function (r) { return r.card.key === k; })[0];
+        TG.fold[k] = (g ? tgOpen({ key: k, summary: g.summary }) : false) ? 0 : 1;
+        tgSave((TG.data ? TG.data.roots : []).reduce(function (o, r) { o[r.card.key] = 1; return o; }, {}));
+        convsEl._html = '';
+        renderList();
       };
     });
     bindDropdown(convsEl, 'win', function (v) {
@@ -1474,13 +1492,15 @@
     if (un) return '<b class="ub" title="' + esc('未读 ' + un + ' 条') + '">' + (un > 99 ? '99+' : un) + '</b>';
     return '';
   };
-  var roomItem = function (r) {
+  var roomItem = function (r, o) {
     // 选中态不进 HTML (切 room 时整张列表因此重建 ~25-80ms): 由 syncListSel 单独切 class。
+    // o = 树分组里的位置 (深度缩进 + 这个 room 在这棵树里卡在谁); 平铺分组不传。
     var pv = r.last ? (r.last.authorName ? safeName(r.last.authorName) + ': ' : '') + r.last.preview : '';
     var un = unreadOf(r);
-    return '<button class="ci" data-room="' + esc(r.id) + '" title="' + esc(roomTitle(r) + ' · ' + roomKindWord(r) + ' · ' + (r.members || []).length + ' 人' + (un ? ' · 未读 ' + un + ' 条' : '') + (r.openDuties ? ' · 未决 duty ' + r.openDuties + ' 件' : '')) + '">' +
+    var bk = o && o.bk && BK[o.bk];
+    return '<button class="ci' + (o && o.depth ? ' d' + o.depth : '') + '" data-room="' + esc(r.id) + '" title="' + esc(roomTitle(r) + ' · ' + roomKindWord(r) + ' · ' + (r.members || []).length + ' 人' + (un ? ' · 未读 ' + un + ' 条' : '') + (r.openDuties ? ' · 未决 duty ' + r.openDuties + ' 件' : '') + (bk ? ' · ' + bk[0] + ': ' + bk[2] : '')) + '">' +
       roomAvatar(r) + '<span class="b">' +
-      '<span class="l1"><span class="t"><span class="nm">' + esc(roomTitle(r)) + '</span>' + (/^web:/.test(r.id) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + '</span>' +
+      '<span class="l1"><span class="t"><span class="nm">' + esc(roomTitle(r)) + '</span>' + (/^web:/.test(r.id) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + (bk ? '<span class="ci-bk" style="--bk:' + bk[1] + '">' + esc(bk[0]) + '</span>' : '') + '</span>' +
         '<span class="ts">' + esc(r.last ? fmtAgo(r.last.at) : '') + '</span></span>' +
       '<span class="l2"><span class="pv">' + esc(pv) + '</span>' + roomStatus(r, un) + '</span>' +
       '</span></button>';
@@ -1497,18 +1517,83 @@
     return by;
   };
   var bindRoomItem = function (e) { e.onclick = function () { toggleRoom(e.getAttribute('data-room')); }; };
+  // ── 按 duty tree 分组 ──
+  // 数据 = 看板用的 /api/duties?tree=1 (服务端已按 for 血缘把 duty 串成森林); 一棵树 = 一组, 树里每张 duty 卡所在的 room = 组里一行 (按树的先后序, 缩进 = 离根几层)。
+  // 一个 room 只归一棵树 (先到先得, 树按「最该被看到」排); 不在任何树里的 room 进「其他」。取不到 / 老 daemon 没有 tree 时退回上面按注意力的三组。
+  // 折叠态记在 localStorage (只存被人点过的; 没点过的: 整棵都已关 / 陈年默认收, 在办的默认开)。
+  var TG_KEY = 'corps.role.listTreeFold', TGM_KEY = 'corps.role.listMode', TG_MS = 15000;
+  var TG = { data: null, at: 0, win: null, busy: false, fold: {}, mode: 'tree' };
+  try { TG.fold = JSON.parse(localStorage.getItem(TG_KEY) || '{}') || {}; } catch (e) { /* 隐私模式 / 坏值 */ }
+  try { if (localStorage.getItem(TGM_KEY) === 'attn') TG.mode = 'attn'; } catch (e) { /* 隐私模式 */ }
+  var TG_RANK = ['human', 'approval', 'cold', 'idle', 'peer', 'running', 'stale', 'done', 'dropped'];
+  var tgClosed = function (b) { return b === 'done' || b === 'dropped' || b === 'stale'; };
+  var tgOpen = function (g) { return g.key in TG.fold ? !!TG.fold[g.key] : !tgClosed(g.summary); };
+  var tgSave = function (live) {
+    if (Object.keys(TG.fold).length > 300) TG.fold = Object.keys(TG.fold).reduce(function (o, k) { if (live[k]) o[k] = TG.fold[k]; return o; }, {});
+    try { localStorage.setItem(TG_KEY, JSON.stringify(TG.fold)); } catch (e) { /* 隐私模式 */ }
+  };
+  var loadSideTree = function () {
+    if (TG.busy || TG.mode !== 'tree' || (TG.win === WIN && Date.now() - TG.at < TG_MS)) return;
+    TG.busy = true; TG.at = Date.now(); TG.win = WIN;
+    api('api/duties', { since: winCut() || '', tree: '1', limit: 1 }).then(function (r) {
+      TG.busy = false;
+      TG.data = r && r.ok && r.tree ? r.tree : null;
+      if (S.view !== 'graph') renderList();
+    }).catch(function () { TG.busy = false; });
+  };
+  // 纯函数: 森林 + 可见 room 表 → 组 (含各 room 的深度 / 卡在谁) + 没归任何树的 room。
+  var treeGroups = function (roots, rooms) {
+    var byId = rooms.reduce(function (o, r) { o[r.id] = r; return o; }, {}), claimed = {};
+    var cards = function (n, d) { return [{ c: n.card, d: d }].concat(n.children.reduce(function (a, k) { return a.concat(cards(k, d + 1)); }, [])); };
+    var groups = roots.map(function (root) {
+      var pos = {}, order = [];
+      cards(root, 0).forEach(function (x) {
+        var id = x.c.room;
+        if (!byId[id] || claimed[id]) return;
+        if (!pos[id]) { pos[id] = { depth: Math.min(x.d, 2), bk: x.c.blocker }; order.push(id); return; }
+        if (TG_RANK.indexOf(x.c.blocker) < TG_RANK.indexOf(pos[id].bk)) pos[id].bk = x.c.blocker;
+      });
+      order.forEach(function (id) { claimed[id] = 1; });
+      return { key: root.card.key, root: root, summary: root.summary, items: order.map(function (id) { return { r: byId[id], o: pos[id] }; }) };
+    }).filter(function (g) { return g.items.length; });
+    return { groups: groups, other: rooms.filter(function (r) { return !claimed[r.id]; }) };
+  };
+  var treeHead = function (g) {
+    var c = g.root.card, k = BK[g.summary] || BK.idle, open = tgOpen(g), n = g.root.descendants;
+    var un = g.items.reduce(function (a, x) { return a + unreadOf(x.r); }, 0);
+    return '<button type="button" class="tg-h' + (open ? ' open' : '') + '" data-tfold="' + esc(g.key) + '" aria-expanded="' + open + '" style="--bk:' + k[1] + '" title="' +
+      esc((c.title || c.summary || '') + ' · ' + k[0] + ': ' + k[2] + (n ? ' · 下游 ' + n + ' 条, 已交代 ' + g.root.closed : '') + ' · 点击' + (open ? '收起' : '展开')) + '">' +
+      '<i class="tg-ch" aria-hidden="true"></i><span class="tg-t">' + (esc(c.title || c.summary) || '<i>(无正文)</i>') + '</span>' +
+      (n ? '<span class="tg-sum">' + g.root.closed + '/' + n + '</span>' : '') +
+      '<span class="tg-bk">' + esc(k[0]) + '</span>' +
+      (!open && un ? '<b class="ub">' + (un > 99 ? '99+' : un) + '</b>' : '') +
+      '<span class="tg-n">' + g.items.length + '</span></button>';
+  };
   var renderList = function () {
     gStop();
+    loadSideTree();
     var rooms = scopedRooms().filter(lfPass);
+    var tree = TG.mode === 'tree' && TG.data ? treeGroups(TG.data.roots, rooms) : null;
     var by = groupRooms(rooms);
     var its = {};
-    rooms.forEach(function (r) { its[r.id] = roomItem(r); });
-    var wrap = function (item) {
-      var body = LGROUPS.map(function (g) {
+    var meta = tree ? tree.groups.reduce(function (m, g) { g.items.forEach(function (x) { m[x.r.id] = x.o; }); return m; }, {}) : {};
+    rooms.forEach(function (r) { its[r.id] = roomItem(r, meta[r.id]); });
+    var NONE = '<div class="rv-none">这个范围里没有 room —— 换个时间范围或筛选看看。</div>';
+    var treeBody = function (item) {
+      var gs = tree.groups.map(function (g) {
+        return '<section class="tg' + (tgOpen(g) ? ' open' : '') + '">' + treeHead(g) + (tgOpen(g) ? g.items.map(function (x) { return item(x.r); }).join('') : '') + '</section>';
+      }).join('');
+      var other = tree.other.length ? '<section class="tg other"><h2 class="lg-recent" title="不在任何 duty 树里的 room"><span>其他</span><span>' + tree.other.length + '</span></h2>' + tree.other.map(item).join('') + '</section>' : '';
+      return gs + other || NONE;
+    };
+    var attnBody = function (item) {
+      return LGROUPS.map(function (g) {
         var list = by[g[0]];
         return list.length ? '<h2 class="lg-' + g[0] + '" title="' + esc(g[2]) + '"><span>' + g[1] + '</span><span>' + list.length + '</span></h2>' + list.map(item).join('') : '';
-      }).join('') || '<div class="rv-none">这个范围里没有 room —— 换个时间范围或筛选看看。</div>';
-      return sideNav() + listFilter() + '<div class="rv-list">' + body + '</div>';
+      }).join('') || NONE;
+    };
+    var wrap = function (item) {
+      return sideNav() + listFilter() + '<div class="rv-list">' + (tree ? treeBody(item) : attnBody(item)) + '</div>';
     };
     var html = wrap(function (r) { return its[r.id]; });
     // 骨架 = 标题 / 开关 / room 的顺序, 条目内容留空: 骨架没变时只有个别条目的内容 (未读角标 / 预览 / 时间) 变了。

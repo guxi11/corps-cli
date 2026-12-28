@@ -1234,6 +1234,23 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .lf-seg button:hover { color: var(--ink) }
 .lf-seg button.on { background: var(--them); color: var(--ink); font-weight: 600 }
 .lf .sp[data-dd="win"] { margin-left: auto }
+/* 按 duty 树分组: 一棵树 = 一节 (可折叠), 头 = 根 duty 题 + 已交代 + 整体卡在谁 + room 数; 行按血缘缩进 */
+.lf-mode { flex: none; border: 1px solid var(--line); border-radius: var(--r-chip); padding: 0 7px; background: none; color: var(--mute); font-size: 12px; line-height: 18px; cursor: pointer }
+.lf-mode:hover { color: var(--ink) }
+.lf-mode.on { color: var(--accent); border-color: var(--accent); font-weight: 600 }
+.tg { margin-top: 6px }
+.tg > h2 { margin-top: 10px }
+.tg-h { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; margin: 0; padding: 6px 8px; border: 0; border-left: 3px solid var(--bk, var(--line)); border-radius: 0 8px 8px 0; background: var(--paper); color: var(--ink); font: inherit; text-align: left; cursor: pointer }
+.tg-h:hover { background: var(--them) }
+.tg-ch { flex: none; width: 0; height: 0; border-left: 4px solid currentColor; border-top: 3.5px solid transparent; border-bottom: 3.5px solid transparent; color: var(--mute); transition: transform .12s }
+.tg-h.open .tg-ch { transform: rotate(90deg) }
+.tg-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 600 }
+.tg-sum, .tg-n { flex: none; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums }
+.tg-bk { flex: none; font-size: 10.5px; line-height: 16px; padding: 0 6px; border-radius: 999px; color: var(--bk, var(--mute)); background: color-mix(in srgb, var(--bk, var(--mute)) 12%, transparent) }
+.tg-h .ub { flex: none }
+.tg .ci.d1 { margin-left: 12px; width: calc(100% - 12px) }
+.tg .ci.d2 { margin-left: 24px; width: calc(100% - 24px) }
+.ci .ci-bk { flex: none; font-size: 10.5px; line-height: 15px; padding: 0 5px; border-radius: 999px; color: var(--bk, var(--mute)); background: color-mix(in srgb, var(--bk, var(--mute)) 12%, transparent); font-weight: 500 }
 /* 分组标题: 按注意力。等我 = 琥珀, 进行中 = 蓝, 最近 = 中性 */
 .convs h2.lg-wait > span:first-child { color: var(--st-wait); font-weight: 600 }
 .convs h2.lg-doing > span:first-child { color: var(--st-go); font-weight: 600 }
