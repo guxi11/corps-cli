@@ -2472,10 +2472,14 @@
     }).join('') + (f.length > 4 ? '<span class="rv-fwdk">+' + (f.length - 4) + '</span>' : '') + '</div>';
   };
   // noDg: 同一轮说了好几句时, 活动条只挂在第一句上 (listHTML / streamHTML 按轮记)。
+  // 成员视图 = 打开的是某个 member 的全部记录 (wizard 页, 没选中 room); 比 memberView() 宽: 只看版面, 不要求名片已就绪 / 非 home。
+  var mvSide = function () { return D.mode === 'wizard' && !D.roomId && !!D.role && !/^human:/.test(D.role); };
   var msgHTML = function (m, ctx, cont, noDg) {
     var author = nodeIdOf(m.author);
     // 「我」只有一个: 已登录 = 登录人 (只有 ta 的话靠右, 视角成员回左); 没登录 = 当前视角 (role)。room 选中与否都一样。
-    var me = webWho() ? isWebMe(m.author)
+    // 例外: 成员视图 (renderWizard, 没选 room) 视角翻转 —— 靠右的是这位成员自己 (含它的 progress / 出消息), 与它对话的人 (含已登录的我) 回左。
+    var me = mvSide() ? m.author.kind === 'wizard' && (isRoleId(author) || (!!D.uid && m.author.id === D.uid))
+      : webWho() ? isWebMe(m.author)
       : m.author.kind === 'human' ? author === D.role
       : m.author.kind === 'wizard' && (isRoleId(author) || (!!D.uid && m.author.id === D.uid));
     var to = shownTo(m, ctx), hand = isHandoff(m), prog = m.status === 'progress';
@@ -4952,17 +4956,17 @@
       WEB.re = null; WEB.pending = null; setComposerErr(''); renderReChip(); growComposer();
     }
     if (!writable) { var ta2 = webEl.querySelector('textarea'); if (webEl._room && ta2.value) WEB.drafts[webEl._room] = ta2.value; webEl._room = ''; }
+    webEl.classList.toggle('mv', writable && mv);   // 成员视图: 输入区靠左, 与靠右的成员气泡对立
     drawBar(writable ? rc : null);
     renderDest(writable && mv);
   };
-  // 落点行: `发给 <成员> · <room 名> ▾`。只有成员视图画; 候选只有缺省一个时不给下拉。HTML 没变不重写 (展开态 / 焦点不被轮询打断)。
+  // 落点行: `<room 名> ▾` (不再写「发给 <成员>」: 输入区本身靠左就是在对这位成员说)。只有成员视图画; 候选只有缺省一个时不给下拉。HTML 没变不重写 (展开态 / 焦点不被轮询打断)。
   var renderDest = function (on) {
     var el = webEl.querySelector('.wc-dest');
     el.hidden = !on;
     if (!on) { WEB.destOpen = false; webEl.classList.remove('dest-open'); return; }
     var ds = webDests(), cur = webDest(), many = ds.length > 1;
-    var html = '<span class="wc-dt">发给 <b>' + esc(roleNodeName()) + '</b> · </span>' +
-      (many ? '<button type="button" class="wc-dsel" data-web="dest" aria-haspopup="listbox" aria-expanded="' + (WEB.destOpen ? 'true' : 'false') + '" title="换一个发话的 room">' + esc(cur.name) + ' <span class="wc-car" aria-hidden="true">▾</span></button>'
+    var html = (many ? '<button type="button" class="wc-dsel" data-web="dest" aria-haspopup="listbox" aria-expanded="' + (WEB.destOpen ? 'true' : 'false') + '" title="换一个发话的 room">' + esc(cur.name) + ' <span class="wc-car" aria-hidden="true">▾</span></button>'
         : '<span class="wc-dcur">' + esc(cur.name) + '</span>') +
       (many ? '<div class="wc-dlist" role="listbox">' + ds.map(function (d) {
         return '<button type="button" role="option" class="wc-dopt' + (d.id === cur.id ? ' on' : '') + '" data-web="dest-pick" data-room="' + esc(d.id) + '" aria-selected="' + (d.id === cur.id) + '">' +
@@ -5119,7 +5123,7 @@
     // 与账本行同一套消息行结构 (头像栏 / 头行 / 气泡), 且一定靠右: 回显是网页登录人自己刚说的话。
     var meNode = nodeIdOf({ kind: 'human', id: meId });
     return WEB.outbox.filter(function (o) { return o.room === room; }).map(function (o) {
-      return '<article class="rv-msg wb me k-say web-echo" data-echo="' + esc(o.nonce) + '">' +
+      return '<article class="rv-msg wb ' + (mvSide() ? 'them' : 'me') + ' k-say web-echo" data-echo="' + esc(o.nonce) + '">' +
         '<div class="rv-avc">' + avatarHTML({ kind: 'human', id: meId }, o.who, meNode) + '</div>' +
         '<div class="rv-body"><div class="rv-hd"><span class="rv-au human">' + esc(o.who) + '</span><time>' + (o.id ? '已送达' : '发送中…') + '</time></div>' +
         '<div class="rv-bub"><div class="rv-tx"><p>' + esc(o.text).replace(/\n/g, '<br>') + '</p></div></div></div></article>';

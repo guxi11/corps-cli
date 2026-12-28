@@ -906,7 +906,24 @@ try {
     await pg.waitForFunction(() => document.querySelector(".wc-form") && !document.querySelector(".wc-form").hidden, null, { timeout: 5000 });
     let d = await dest(pg);
     assert.ok(d.composer && d.form, "登录态成员视图有输入框: " + JSON.stringify(d));
-    assert.match(d.dest, /^发给 alice · 你和它的对话/, "落点行明示发给谁 · 哪个 room: " + d.dest);
+    assert.match(d.dest, /^你和它的对话/, "落点行只写 room (不再有「发给 xx」): " + d.dest);
+    assert.ok(!/发给/.test(d.dest) && !(await pg.evaluate(() => document.querySelector("#web-composer").textContent.includes("发给"))), "成员视图输入区没有「发给」文案");
+    // 视角翻转: 成员 alice 自己的行靠右 (.me), 与它对话的人 / 其它成员回左; 输入区收窄靠左
+    const mvSides = await pg.evaluate(() => [...document.querySelectorAll("#thread-in .rv-msg.wb[data-id]")].map((m) => [m.getAttribute("data-id"), m.classList.contains("me")]));
+    const aliceRows = msgs.filter((m) => m.author.kind === "wizard" && m.author.id === A).map((m) => m.id);
+    assert.ok(mvSides.length > 0, "成员视图有账本行");
+    mvSides.forEach(([id, me]) => assert.equal(me, aliceRows.includes(id), "成员视图: 只有 alice 自己的行靠右 " + id));
+    // 夹具外壳不带 chat.css: 量几何要另开一页把真样式贴上 (不影响本页后面的无样式断言)
+    const pgs = await browser.newPage({ viewport: { width: 2000, height: 800 } });
+    await mvOpen(pgs, TA);
+    await pgs.waitForFunction(() => document.querySelector(".wc-form") && !document.querySelector(".wc-form").hidden, null, { timeout: 5000 });
+    await pgs.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
+    const geo = await pgs.evaluate(() => {
+      const c = document.querySelector("#web-composer").getBoundingClientRect(), f = document.querySelector(".wc-form").getBoundingClientRect();
+      return { left: Math.round(f.left - c.left), right: Math.round(c.right - f.right), mv: document.querySelector("#web-composer").classList.contains("mv"), w: Math.round(c.width) };
+    });
+    assert.ok(geo.right > geo.left + 50, "输入区靠左 (右侧留白明显大于左侧): " + JSON.stringify(geo));
+    await pgs.close();
     assert.equal(await pg.evaluate(() => document.querySelectorAll(".wc-dsel").length), 1, "有其它候选 room → 可展开");
     // 发到默认 web 1:1: 请求打到 web:U1|<alice uid>, 不带 to; 回显靠右、不画「→」
     const ta = pg.locator("#web-composer textarea");
@@ -916,12 +933,12 @@ try {
     assert.equal(globalThis.__says[0].room, WR(A), "默认落点 = 登录人与成员的 web 1:1: " + JSON.stringify(globalThis.__says[0]));
     assert.equal(globalThis.__says[0].to, undefined, "默认 1:1 不带 to");
     d = await dest(pg);
-    assert.deepEqual(d.echoes, [[true, "你好 alice", false]], "回显恒靠右且不画 →: " + JSON.stringify(d.echoes));
+    assert.deepEqual(d.echoes, [[false, "你好 alice", false]], "成员视图回显在左 (人是客体) 且不画 →: " + JSON.stringify(d.echoes));
     // 账本里出现真行 (轮询到): 回显撤掉, 真行只一份且靠右
     globalThis.__landRows = [{ id: "zz1.1", seq: 1, at: Date.now(), room: WR(A), roomLabel: "web", author: who("human", "U1"), authorName: "张三", ord: 2, speak: "human", kind: "say", text: "你好 alice", origin: "inbound", via: "web" }];
     await pg.waitForFunction(() => !document.querySelector(".web-echo") && document.querySelector('.rv-msg[data-id="zz1.1"]'), null, { timeout: 9000 });
     assert.equal(await pg.evaluate(() => document.querySelectorAll('.rv-msg[data-id="zz1.1"]').length), 1, "真行不重复");
-    assert.equal(await pg.evaluate(() => document.querySelector('.rv-msg[data-id="zz1.1"]').classList.contains("me")), true, "真行靠右");
+    assert.equal(await pg.evaluate(() => document.querySelector('.rv-msg[data-id="zz1.1"]').classList.contains("me")), false, "成员视图真行 (登录人说的) 在左");
     // 过一次轮询: 输入内容 / 焦点 / 落点都在
     await ta.fill("没发完的草稿"); await ta.focus();
     await pg.waitForTimeout(4800);
@@ -934,10 +951,10 @@ try {
     assert.deepEqual(opts, [WR(A), G], "候选 = 默认 1:1 + 登录人有写权且 alice 在座的 room (dm 没写权不在): " + JSON.stringify(opts));
     await pg.click('.wc-dopt[data-room="' + G + '"]');
     d = await dest(pg);
-    assert.match(d.dest, /^发给 alice · 群G/, "落点切到群 G: " + d.dest);
+    assert.match(d.dest, /^群G/, "落点切到群 G: " + d.dest);
     assert.equal(await pg.evaluate(() => document.querySelector("#web-composer textarea").value), "没发完的草稿", "切落点不丢字");
     await pg.waitForTimeout(4800);   // 轮询之后落点还是 G
-    assert.match((await dest(pg)).dest, /^发给 alice · 群G/, "过一次轮询落点仍是 G");
+    assert.match((await dest(pg)).dest, /^群G/, "过一次轮询落点仍是 G");
     await ta.press("Enter");
     await pg.waitForFunction(() => document.querySelectorAll(".web-echo").length >= 1, null, { timeout: 3000 });
     await pg.waitForTimeout(300);
@@ -946,8 +963,8 @@ try {
     // 换成员: 落点复位到「你和它的对话」
     await pg.click('.rv-person[data-node="' + TB + '"]');
     await pg.waitForFunction(() => (document.querySelector("#rb-who .nm") || {}).textContent?.trim() === "bob", null, { timeout: 5000 });
-    await pg.waitForFunction(() => /^发给 bob/.test(((document.querySelector(".wc-dest") || {}).textContent || "").trim()), null, { timeout: 5000 });
-    assert.match((await dest(pg)).dest, /^发给 bob · 你和它的对话/, "换成员 → 落点复位");
+    await pg.waitForFunction(() => /^你和它的对话/.test(((document.querySelector(".wc-dest") || {}).textContent || "").trim()) && document.querySelector("#rb-who .nm").textContent.trim() === "bob", null, { timeout: 5000 });
+    assert.match((await dest(pg)).dest, /^你和它的对话/, "换成员 → 落点复位");
     await pg.close();
     // 没登录: 提示「输入凭据」, 没有输入框
     globalThis.__webMe = null; globalThis.__webRooms = undefined;
