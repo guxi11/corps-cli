@@ -26,8 +26,14 @@ fi
 # 独立的配置家: 转录 / 会话注册表 / 信任标记都在这里 (cli-backends.ts 的 tclaude 家目录)。
 export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.tclaude}"
 mkdir -p "$CLAUDE_CONFIG_DIR"
-# 全新家目录首次起会问主题 / 登录: 用 token 认证, 先标记 onboarding 已完成 (只在没有该文件时写)。
-[[ -e "$CLAUDE_CONFIG_DIR/.claude.json" ]] || printf '{"hasCompletedOnboarding":true}\n' > "$CLAUDE_CONFIG_DIR/.claude.json"
+# 全新家目录首次起会问主题 / 登录: 用 token 认证, 把 onboarding 标成已完成。corps 起 pane 前已经往
+# .claude.json 写了信任标记 (文件已存在), 所以是合并而不是「没有才写」; 幂等, 先写临时文件再换。
+cj="$CLAUDE_CONFIG_DIR/.claude.json"
+if [[ -s "$cj" ]] && command -v jq >/dev/null 2>&1; then
+  jq '.hasCompletedOnboarding = true' "$cj" > "$cj.tmp.$$" && mv "$cj.tmp.$$" "$cj" || rm -f "$cj.tmp.$$"
+elif [[ ! -e "$cj" ]]; then
+  printf '{"hasCompletedOnboarding":true}\n' > "$cj"
+fi
 
 unset ANTHROPIC_API_KEY
 export ANTHROPIC_BASE_URL="${DEEPSEEK_BASE_URL:-https://api.deepseek.com/anthropic}"
