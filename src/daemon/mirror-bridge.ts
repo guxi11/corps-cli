@@ -775,14 +775,22 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   // 「pane 不在 → --resume 重生」, CLI 起不来 / 一起来就退时这是个无限循环。窗口内超限就
   // 不再开 pane (retryable: 窗口滑出后 pump 的下一轮自然恢复), 封堵的第一次发群里一条提示。
   const respawnBreaker = createSpawnBreaker(() => ({ maxAttempts: cfg.wrc.spawnGuard.maxRespawns, windowMs: cfg.wrc.spawnGuard.windowMin * 60_000 }));
+  /** 最近一次 spawn 失败的原因 (崩溃 / PATH / 找不到二进制各有不同): 带进熔断提示,
+   *  否则人只能看到一句笼统的「检查登录 / 配额 / 网络」。 */
+  const lastSpawnFailure = new Map<string, string>();
   const respawnRefusal = (a: AttachState): string | undefined => {
     const v = respawnBreaker.gate(a.target);
     if (v.allow) return undefined;
     const min = Math.max(1, Math.ceil((v.retryAt - Date.now()) / 60_000));
     const reason = `pane 在 ${cfg.wrc.spawnGuard.windowMin} 分钟内已重生 ${v.attempts} 次仍没稳住 (CLI 起不来或一起来就退出), 暂停自动重生约 ${min} 分钟`;
-    log.warn({ target: a.target, sessionId: a.sessionId, attempts: v.attempts, retryAt: v.retryAt }, "mirror: respawn 熔断, 暂停重生");
-    if (v.first) sendStandalone(a, `[mirror] ⛔ ${reason}。请在本机检查 CLI 能否正常启动 (登录 / 配额 / 网络); 想立刻换新会话发 \`/new\`。`);
+    const last = lastSpawnFailure.get(a.target);
+    log.warn({ target: a.target, sessionId: a.sessionId, attempts: v.attempts, retryAt: v.retryAt, lastFailure: last }, "mirror: respawn 熔断, 暂停重生");
+    if (v.first) sendStandalone(a, `[mirror] ⛔ ${reason}。${last ? `上次失败: ${last.slice(0, 200)}; ` : ""}请在本机检查 CLI 能否正常启动 (登录 / 配额 / 网络); 想立刻换新会话发 \`/new\`。`);
     return reason;
+  };
+  const noteSpawnFailure = (target: string, pane: { ok: boolean; kind?: string; reason?: string }): void => {
+    if (pane.ok) lastSpawnFailure.delete(target);
+    else if (pane.kind === "spawn") lastSpawnFailure.set(target, pane.reason ?? "");
   };
 
   // `panes` = boot 快照; 给了就不再为每个 principal 单独问 tmux。lazy 调用方
@@ -1636,6 +1644,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       const generation = a.injectGen ?? 0;
       const permitted = (): boolean => permission() && byTarget.get(target) === a && a.sessionId === sid && (a.injectGen ?? 0) === generation;
       const pane = await ensurePane(a, { permitted, noRespawn: opts?.noRespawn });
+      noteSpawnFailure(target, pane);
       if (!pane.ok) return { ok: false, retryable: pane.retryable, reason: pane.reason, ...(pane.uncertain ? { uncertain: true as const } : {}) };
       const fresh = pane.fresh;
       if (!permitted()) return denied;
@@ -1986,6 +1995,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         const permitted = (): boolean => byTarget.get(a.target) === a && (a.injectGen ?? 0) === myGen && (!guard || guard());
         let probedFresh = false;
         const pane = await ensurePane(a, { permitted, skipForkWatch: armMigration, recheckAfterProbe: false, afterProbe: () => { probedFresh = a.justSpawned === true; a.justSpawned = false; } });
+        noteSpawnFailure(a.target, pane);
         if (!pane.ok && pane.kind === "withdrawn") {
           // A stop or replacement during startup revokes this birth before binding (ensurePane 已清掉新 pane)。
           onSubmitted?.(pane.stage === "spawn"

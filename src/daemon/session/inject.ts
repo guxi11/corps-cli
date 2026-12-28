@@ -217,6 +217,11 @@ const injectViaTmuxText = async (target: string, text: string, log: Logger, fres
   const witnessQuiet = witness.status === "" || witness.status === "busy" || text.trimStart().startsWith("/");
   const WITNESS_ONLY_MS = witnessQuiet ? 0 : freshSpawn ? 2500 : 1000;
   const requireEventEvidence = !!eventId && !text.trimStart().startsWith("/");
+  // 冷启动首贴之后额外等它落地的窗口。CLI 进程一起就写注册表 idle (spawn-tmux 据此报
+  // ready), 但真正开始读 stdin 可能还要初始化十几秒到几十秒 (2026-12-27/28 定时任务:
+  // 2.6s 报 ready, 26s 后 TUI 才吃下粘贴)。这段窗口里粘贴排在 TTY 输入队列里, 不能
+  // 判成「输入框为空」重贴第二份 (就绪后会出现两份), 也不该提前回空车; 多等它落地。
+  const FRESH_PASTE_PENDING_MS = freshSpawn ? 54_000 : 0;
   // 粘贴迟到的追加观察窗: 只走在「本来就要判 uncertain」的那条路上, 正常注入不付这笔。
   const LATE_LAND_MS = 15_000;
   const LATE_POLL_MS = 250;
@@ -320,6 +325,14 @@ const injectViaTmuxText = async (target: string, text: string, log: Logger, fres
     // that inconclusive probe by the catch-up budget instead of waiting 6s
     // and then sleeping another 2.5s before the first Enter.
     pasteSeen = await sawLanded(boxVerify ? PASTE_VERIFY_MS : POST_PASTE_SETTLE_FALLBACK_MS);
+    if (!pasteSeen && boxVerify && FRESH_PASTE_PENDING_MS > 0) {
+      log.info({ target, headFp }, "mirror inject: 冷启动输入框尚未接收粘贴, 继续等落地 (不重贴)");
+      pasteSeen = await sawLanded(FRESH_PASTE_PENDING_MS);
+      if (!pasteSeen) {
+        log.warn({ target, headFp, waitedMs: Date.now() - pastedAt }, "mirror inject: 冷启动粘贴始终未落地, 判不确定并停止输入");
+        return { ok: false, uncertain: true, reason: "冷启动会话尚未接收输入, 消息未送达 (已停止继续输入, 不会自动重发)" };
+      }
+    }
   }
   if (!pasteSeen && requireEventEvidence) {
     // 事件注入不重贴, 但也绝不能把一份可能已进框的粘贴撂下不交: CodeBuddy 在轮次交接 (提交 /
@@ -607,13 +620,13 @@ export const inject = async (args: InjectArgs): Promise<InjectResult> => {
 type Job = () => Promise<void>;
 export const queues = new Map<string, Promise<void>>();
 /** Ceiling for one whole inject job (respawn + paste + submit verification).
- *  Worst legitimate case is a cold `--resume` respawn (~8s) plus a fresh-spawn
- *  inject with both paste re-try and both cleared-polls (~30s), so 90s is ~2.5x
- *  headroom. Past that the job is wedged, and holding the queue is strictly
- *  worse than dropping the turn: every later message in that chat would queue
- *  behind it forever. Well under brief's 350s bubble ceiling so the user still
- *  gets an error bubble rather than a silent stream timeout. */
-export const INJECT_JOB_TIMEOUT_MS = 90_000;
+ *  Worst legitimate case is a cold spawn whose CLI reports registry idle before
+ *  it starts reading stdin: paste landing can take up to ~60s (FRESH_PASTE_PENDING_MS)
+ *  plus submit confirmation/retries; 120s leaves headroom. Past that the job is
+ *  wedged, and holding the queue is strictly worse than dropping the turn: every
+ *  later message in that chat would queue behind it forever. Well under brief's
+ *  350s bubble ceiling so the user still gets an error bubble. */
+export const INJECT_JOB_TIMEOUT_MS = 120_000;
 /** 没有绑定的 pane 静默多久才算孤儿。刚 spawn、还没 attach 的 pane (并发 fan-out 时
  *  别人的 sweep 会撞见它) 在这段时间里一直有输出, 远大于一次 spawn → attach 的耗时。 */
 export const ORPHAN_GRACE_MS = 10 * 60_000;

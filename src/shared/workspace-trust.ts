@@ -13,7 +13,11 @@ const object = (value: unknown): value is Record<string, unknown> =>
 
 /** Patch only cwd trust/onboarding; extra includes remain separately authorized. */
 const within = (p: string, root: string): boolean => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep);
-const realOrUndefined = (p: string): string | undefined => { try { return realpathSync(p); } catch { return undefined; } };
+/** 规范盘上路径: 解析软链并取盘上真实大小写。JS 的 realpathSync 会保留调用方传入的大小写,
+ *  而 CLI 用 getcwd() 拿到的是盘上真实大小写 —— macOS 大小写不敏感盘上,
+ *  `/Users/…/guxi11/…` 与 `/Users/…/Guxi11/…` 是同一个目录却键不同 (信任标记写不中、框认不出)。 */
+export const canonicalPath = (p: string): string => realpathSync.native(p);
+const realOrUndefined = (p: string): string | undefined => { try { return canonicalPath(p); } catch { return undefined; } };
 const mdFilesUnder = (dir: string): string[] => {
   try {
     return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>

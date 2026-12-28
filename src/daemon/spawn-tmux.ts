@@ -36,7 +36,7 @@ import type { Logger } from "pino";
 import { loadConfig, type Config } from "../shared/config.js";
 import { expandHome } from "../shared/paths.js";
 import { tmuxSessionOf } from "../shared/tmux-session.js";
-import { tmuxClientEnv } from "../shared/exec-path.js";
+import { augmentedPath, resolveExecutable, tmuxClientEnv } from "../shared/exec-path.js";
 import { sleep } from "../shared/std.js";
 import { isSessionKey, windowLabel } from "../shared/session-label.js";
 import { activateBackend, isClaudeFamily, resolveCliBackend, spawnProjectDir, type CliBackend, type CliBackendName } from "../shared/cli-backends.js";
@@ -44,7 +44,7 @@ import { selectModel } from "./model-select.js";
 import type { Effort } from "../shared/effort.js";
 import { hasRegistry, sessionOnPane } from "./corps-session.js";
 import { memAvailableMb, memShortfall } from "../shared/mem-guard.js";
-import { codebuddyTrustPrompt, externalImportsPrompt, externalIncludesWithin, startupConfirmation, startupDialog, workspaceTrustPrompt, workspaceTrustConfig } from "../shared/workspace-trust.js";
+import { canonicalPath, codebuddyTrustPrompt, externalImportsPrompt, externalIncludesWithin, startupConfirmation, startupDialog, workspaceTrustPrompt, workspaceTrustConfig } from "../shared/workspace-trust.js";
 import { isModalPane } from "../shared/modal-pane.js";
 import { prepareSessionHooks, sessionHookArgs, type SessionHookSpec } from "../shared/session-hooks.js";
 import { daemonSocketPath } from "../shared/daemon-addr.js";
@@ -87,6 +87,8 @@ const DUPLICATE_SESSION_RE = /duplicate session/;
 const SESSION_GONE_RE = /can't find session|no server running|session not found/;
 // `--resume <sid>` on a sid whose transcript is gone: no model / flag change can fix it.
 const NO_CONVERSATION_RE = /No conversation found/;
+// 启动行由 shell 执行，找不到二进制时 shell 退 127 并在屏上留 "…: command not found"。
+const NOT_FOUND_RE = /exit 127\b|:\s*command not found/u;
 
 export const TMUX_TIMEOUT_MS = ((): number => {
   const raw = Number(envOf("CORPS_TMUX_TIMEOUT_MS"));
@@ -554,7 +556,8 @@ const buildSpare = async (
   try {
     mkdirSync(dir, { recursive: true });
     mkdirSync(projectDir, { recursive: true });
-    trustWorkspace(spec.backend.bin, dir, log, { allow: cfg.wrc.externalImports.allow, homes: [expandHome(spec.backend.homeDir)] });
+    const launchBin = resolveExecutable(spec.backend.bin, augmentedPath(process.env.PATH));
+    trustWorkspace(launchBin, dir, log, { allow: cfg.wrc.externalImports.allow, homes: [expandHome(spec.backend.homeDir)] });
     const probe = await tmuxProbeResult();
     if (!probe.ok) { poolRemove(sessionId); return; }
     const ver = parseTmuxVersion(probe.stdout);
@@ -581,7 +584,7 @@ const buildSpare = async (
       ...(spec.effort && spec.backend.effortFlag ? [spec.backend.effortFlag, spec.effort] : []),
       ...cfg.wrc.extraArgs,
     ].map(shQuote);
-    const cmd = [...envPrefix, shQuote(spec.backend.bin), ...argv].join(" ");
+    const cmd = [...envPrefix, shQuote(launchBin), ...argv].join(" ");
     const line = `${supportsC ? cmd : `cd ${shQuote(dir)} && ${cmd}`}${EXIT_TAIL}`;
     const sent = await runTmux(["send-keys", "-t", pane, line, "Enter"]);
     if (!sent.ok) {
@@ -666,8 +669,8 @@ const claimSpare = async (
   // 外部导入框: 名字直说 —— 与人看到的框一致, 而不是笼统的「startup confirmation」。
   if (externalImportsPrompt(screen)) return reject("external imports prompt on screen (等人点)");
   if (startupConfirmation(screen)) return reject("startup confirmation on screen");
-  if (workspaceTrustPrompt(screen, want.backend.name, want.cwd, realpathSync)) return reject("workspace trust prompt on screen");
-  if (codebuddyTrustPrompt(screen, want.cwd, realpathSync)) return reject("codebuddy trust prompt on screen");
+  if (workspaceTrustPrompt(screen, want.backend.name, want.cwd, canonicalPath)) return reject("workspace trust prompt on screen");
+  if (codebuddyTrustPrompt(screen, want.cwd, canonicalPath)) return reject("codebuddy trust prompt on screen");
   if (isModalPane(screen).modal) return reject("modal on screen");
   if (!tuiUp) return reject("no input box");
   // 主 session 可能刚被 reap 掉 (最后一个 pane 收掉时 tmux 连 session 一起销毁): 先把它
@@ -837,7 +840,7 @@ export const answerWorkspaceTrust = async (pane: string, backend: CliBackendName
     return r.ok ? r.stdout : "";
   };
   // screen = 调用方本拍刚读过的那一屏, 省掉一次白读; 按键之后的复读必须重新读。
-  const before = workspaceTrustPrompt(screen ?? await capture(), backend, cwd, realpathSync);
+  const before = workspaceTrustPrompt(screen ?? await capture(), backend, cwd, canonicalPath);
   if (!before) return false;
   if (before.selected !== before.choice) {
     const moved = await runTmux(["send-keys", "-t", pane, before.selected < before.choice ? "Down" : "Up"]);
@@ -845,7 +848,7 @@ export const answerWorkspaceTrust = async (pane: string, backend: CliBackendName
     await sleep(150);
   }
   // Re-read even if Yes was already selected: a local key may have changed the picker.
-  const after = workspaceTrustPrompt(await capture(), backend, cwd, realpathSync);
+  const after = workspaceTrustPrompt(await capture(), backend, cwd, canonicalPath);
   if (!after || after.selected !== after.choice || after.directory !== before.directory
     || after.labels.join("\n") !== before.labels.join("\n")) return false;
   const pressed = await runTmux(["send-keys", "-t", pane, "Enter"]);
@@ -866,14 +869,14 @@ export const answerCodebuddyTrust = async (pane: string, cwd: string, log: Logge
     return r.ok ? r.stdout : "";
   };
   // screen = 调用方本拍刚读过的那一屏; 按键之后的复读照旧现读 (要看的是框有没有消失)。
-  const before = codebuddyTrustPrompt(screen ?? await capture(), cwd, realpathSync);
+  const before = codebuddyTrustPrompt(screen ?? await capture(), cwd, canonicalPath);
   if (!before) return false;
   const key = before.selected === 0 ? "Enter" : "1";
   const sent = await runTmux(["send-keys", "-t", pane, key]);
   if (!sent.ok) return false;
   await sleep(600);
   const after = await capture();
-  if (codebuddyTrustPrompt(after, cwd, realpathSync) !== undefined) return false;
+  if (codebuddyTrustPrompt(after, cwd, canonicalPath) !== undefined) return false;
   if (cliExit(after)) return false;
   log.info({ pane, cwd, key }, "codebuddy trust: confirmed folder-only trust");
   return true;
@@ -1099,7 +1102,7 @@ export const trustWorkspace = (
   const candidates = claudeConfigCandidates(claudeBin);
   const target: string = candidates.find(existsSync) ?? candidates[0]!;
   try {
-    const directory = realpathSync(cwd);
+    const directory = canonicalPath(cwd);
     const original = existsSync(target) ? readFileSync(target, "utf8") : "{}\n";
     // 外部导入放行只按 allow 白名单预置: 全部导入都在白名单里才写, 否则留给人点确认框。
     const approveExternal = !!external && externalIncludesWithin(directory, external.allow, external.homes);
@@ -1160,6 +1163,10 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
     ? resolveCliBackend({ ...cfg.wrc, defaultCli: cli })
     : backendFor(cfg);
   activateBackend(backend);
+  // 启动行由 pane 的交互 shell 执行，它的 rc 会重写 PATH（nvm 切 node 版本时把
+  // 别的版本的 bin 删掉）；能由 daemon 这侧解析的二进制直接钉绝对路径，免得
+  // 「daemon 找得到 / pane 里 command not found」。
+  const launchBin = resolveExecutable(backend.bin, augmentedPath(process.env.PATH));
   const cwd = expandHome((cwdOverride ?? "").trim() || cfg.wrc.cwd);
   const projectDir = spawnProjectDir(backend, cwd);
   let sessionId = resumeSessionId ?? freshSessionId ?? randomUUID();
@@ -1197,7 +1204,7 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
   // this folder?" / onboarding prompts — those prompts swallow paste-buffer
   // injects and the approval card never fires. Best-effort: log + continue
   // on failure (worst case the user clicks through the prompts manually).
-  if (backend.name !== "codex") trustWorkspace(backend.bin, cwd, log, { allow: cfg.wrc.externalImports.allow, homes: [expandHome(backend.homeDir)] });
+  if (backend.name !== "codex") trustWorkspace(launchBin, cwd, log, { allow: cfg.wrc.externalImports.allow, homes: [expandHome(backend.homeDir)] });
 
   let codexApprovalArgs: string[] = [];
   const sandboxDisabled = cfg.wrc.cliBackends.codex.disableSandbox;
@@ -1207,10 +1214,10 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
     if (conflict) return { ok: false, retryable: false, reason: `Codex extraArgs ${conflict} conflicts with wrc.cliBackends.codex.disableSandbox; remove the shortcut and use the sandbox config` };
     const hookEntry = fileURLToPath(new URL("../cli/codex-hook.js", import.meta.url));
     const command = codexHookCommand(loadConfig().sourcePath, daemonSocketPath(cfg), hookEntry);
-    try { codexApprovalArgs = await codexHookLaunchArgs(backend.bin, cwd, command, cfg.approval.hookTimeoutSec + 10, cfg.approval.enabled); }
+    try { codexApprovalArgs = await codexHookLaunchArgs(launchBin, cwd, command, cfg.approval.hookTimeoutSec + 10, cfg.approval.enabled); }
     catch (e) { return { ok: false, reason: `Codex approval hooks unavailable: ${(e as Error).message}` }; }
     try {
-      const native = await prepareCodexSession(backend.bin, cwd, winName, [...codexApprovalArgs, ...codexSandboxArgs], {
+      const native = await prepareCodexSession(launchBin, cwd, winName, [...codexApprovalArgs, ...codexSandboxArgs], {
         resumeSessionId, forkSession, model, systemPrompt, sandboxMode: codexSandboxMode(sandboxDisabled),
       });
       sessionId = native.sessionId;
@@ -1349,7 +1356,7 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
       ...cfg.wrc.extraArgs.filter((arg) => backend.name !== "codex" || !arg.startsWith("--disallowedTools")),
       ...codexSandboxArgs,
     ].map(shQuote);
-    const cmd = [...envPrefix, shQuote(backend.bin), ...argv].filter(Boolean).join(" ");
+    const cmd = [...envPrefix, shQuote(launchBin), ...argv].filter(Boolean).join(" ");
     // Old tmux couldn't set the pane's start-dir via `-c`; cd into it first.
     return `${supportsC ? cmd : `cd ${shQuote(cwd)} && ${cmd}`}${EXIT_TAIL}`;
   };
@@ -1432,6 +1439,12 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
   charterArg(cfg, backend, sessionId, systemPrompt, log);
   const first: Launched = spare ? { ok: true, pane: spare.pane, ready: true } : await launch(flagModel);
   if (!first.ok) return { ok: false, reason: first.reason };
+  // Shell 里根本找不到这个二进制 (exit 127 / command not found): 不是 --model 被拒,
+  // 不带 --model 重起也只会多开一个 pane 并把原因说偏 (日志里会被当成模型不认)。
+  if (first.failure && NOT_FOUND_RE.test(first.failure)) {
+    log.warn({ tmuxPane: first.pane, bin: backend.bin, resolvedBin: launchBin, reason: first.failure }, "spawn-tmux: CLI binary not found in pane shell");
+    return { ok: false, retryable: false, reason: `找不到 CLI 可执行文件 '${backend.bin}' (pane 里 command not found; 检查 PATH 与 nvm 当前 node 版本): ${first.failure}` };
+  }
   // A transcript that no longer exists will fail the bare relaunch exactly the
   // same way — and every retry by a caller would open (and tear down) one more
   // pane. Say so once, non-retryable; only a human /new replaces the session.

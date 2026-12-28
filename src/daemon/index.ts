@@ -479,6 +479,26 @@ const main = async (): Promise<void> => {
     log.child({ mod: "tasks" }),
     (added, removed) => log.info({ added, removed }, "task files changed"),
   );
+  // Push a plain markdown bubble into a chat. `base` may carry a `#tag` —
+  // a tagged key strips down to the same WeCom chatid as its base.
+  // 头不走 withTagHeader 的那些 (relay / notify) 正文里的 tag 在这里挂链;
+  // 已挂过的 linkTags 认得出, 不会再套一层。
+  const chatIdOf = (t: string): string => baseOfKey(t).replace(/^(user|chat|group):/, "");
+  /** 一段 markdown 发进 `base` 这个聊天, 返回送出与否。registry 认得出地址的 (企微群 / 单聊 / 帖子) 走 of(room).send ——
+   *  footer / 空消息 gate / 记账 / 等连接都在它的 chat-gate 中间件里; 认不出的 (微信 chat:wx_…, 没有适配器) 退回 client (微信分流补丁在它里面)。 */
+  const sendChatText = async (base: string, markdown: string): Promise<boolean> => {
+    const room = baseOfKey(base);
+    const md = linkTags(base, markdown);
+    if (registry.of(room)?.addrOf(room)) {
+      const r = await registry.send(room, { md });
+      if (!r.ok) log.warn({ room, reason: r.reason }, "chat notify failed");
+      return r.ok;
+    }
+    const chatId = chatIdOf(base);
+    try { await ws.client.sendMessage(chatId, { msgtype: "markdown", markdown: { content: md } }); return true; }
+    catch (e) { log.warn({ chatId, err: errText(e) }, "chat notify failed"); return false; }
+  };
+  const notifyChat = (base: string, markdown: string): void => { void sendChatText(base, markdown); };
   let handoffAllowed: (target: string) => boolean = () => false;
   // room 接线 (wiring A/B): mirror 块里建好后回填 —— 入站包装在更外层, 只能这样拿到。
   let roomHub: RoomHub | undefined;
@@ -1018,30 +1038,10 @@ const main = async (): Promise<void> => {
       return { self: resolveSelf(body), body };
     };
 
-    // Push a plain markdown bubble into a chat. `base` may carry a `#tag` — a
-    // tagged key strips down to the same WeCom chatid as its base.
-    // 头不走 withTagHeader 的那些 (relay / notify) 正文里的 tag 在这里挂链;
-    // 已挂过的 linkTags 认得出, 不会再套一层。
-    const chatIdOf = (t: string): string => baseOfKey(t).replace(/^(user|chat|group):/, "");
     // 出站媒体只经这一个口子 (通道无关, 见 media.ts); 别的通道接进来时在这里按 principal 分流。
     // 绑定过的微信群聊走微信 (上限不同, 校验也跟着各通道走 —— planFor)。
     const media = routeRegistryMedia(registry, routeSendMedia(wx, weixinSendMedia(wx), aibotSendMedia(ws.client, log.child({ mod: "media" }))));
     const sendMedia: SendMedia = media.send;
-    /** 一段 markdown 发进 `base` 这个聊天, 返回送出与否。registry 认得出地址的 (企微群 / 单聊 / 帖子) 走 of(room).send ——
-     *  footer / 空消息 gate / 记账 / 等连接都在它的 chat-gate 中间件里; 认不出的 (微信 chat:wx_…, 没有适配器) 退回 client (微信分流补丁在它里面)。 */
-    const sendChatText = async (base: string, markdown: string): Promise<boolean> => {
-      const room = baseOfKey(base);
-      const md = linkTags(base, markdown);
-      if (registry.of(room)?.addrOf(room)) {
-        const r = await registry.send(room, { md });
-        if (!r.ok) log.warn({ room, reason: r.reason }, "chat notify failed");
-        return r.ok;
-      }
-      const chatId = chatIdOf(base);
-      try { await ws.client.sendMessage(chatId, { msgtype: "markdown", markdown: { content: md } }); return true; }
-      catch (e) { log.warn({ chatId, err: errText(e) }, "chat notify failed"); return false; }
-    };
-    const notifyChat = (base: string, markdown: string): void => { void sendChatText(base, markdown); };
     // 新群引导化身没有工具面 (onboarding.ts guideRefusal)。审批层已全拒, 但审批关掉或
     // corps use cli 时 hook 不问 daemon —— 改运行形态 / 另起会话 / 驱动别人的路由在这里再兜
     // 一道。撞上即按引导异常收尸: 拒掉这次调用, 杀 pane + drop 记录, 群里不留一个「等指令」
@@ -5123,6 +5123,12 @@ const main = async (): Promise<void> => {
       return true;
     };
 
+    // perceptron 身份是 daemon 自建 (ensurePerceptron 写死 parent: undefined), 任一 wizard 可结束它 ——
+    // 离场后下一条没点名的人话 ensurePerceptron 会按当前默认 CLI 懒建新 monitor, 无逃逸风险。
+    // 首条 monitor 记录 (chat:…#monitor) 的 kind 仍是旧值 worker, 以 target 的 #monitor 标签一并认。
+    const endableMonitor = (target: string, rec: WizardRecord | undefined): boolean =>
+      rec?.kind === "monitor" || tagOfKey(target) === "monitor";
+
     http.register("POST /wizard/stop", async (req, res) => {
       const { self, body } = await readPeerBody(req);
       if (!self) { json(res, 400, { ok: false, reason: "cannot resolve caller session" }); return; }
@@ -5146,7 +5152,7 @@ const main = async (): Promise<void> => {
         try {
         const blocked = planRetirementBlock(cold.target);
         if (blocked) { json(res, blocked.status, { ok: false, reason: blocked.reason }); return; }
-        if (cold.target !== self && wizards.get(cold.target)?.parent !== self) { json(res, 403, { ok: false, reason: "only the member itself or its direct parent may end it" }); return; }
+        if (cold.target !== self && wizards.get(cold.target)?.parent !== self && !endableMonitor(cold.target, wizards.get(cold.target))) { json(res, 403, { ok: false, reason: "only the member itself or its direct parent may end it" }); return; }
         if (b.forget && childrenOf(wizards.all(), cold.target).length) { json(res, 409, { ok: false, reason: "end child members before forgetting their parent" }); return; }
         const forgotten = b.forget ? forgetWizard(cold.target) : false;
         if (b.forget && !forgotten) { const again = planRetirementBlock(cold.target); json(res, again?.status ?? 409, { ok: false, reason: again?.reason ?? "member retirement is blocked" }); return; }
@@ -5179,7 +5185,7 @@ const main = async (): Promise<void> => {
         const blocked = planRetirementBlock(target);
         if (blocked) { json(res, blocked.status, { ok: false, reason: blocked.reason }); return; }
       }
-      if (end && target !== self && victimRec?.parent !== self) { json(res, 403, { ok: false, reason: "only the member itself or its direct parent may end it" }); return; }
+      if (end && target !== self && victimRec?.parent !== self && !endableMonitor(target, victimRec)) { json(res, 403, { ok: false, reason: "only the member itself or its direct parent may end it" }); return; }
       if (end && b.forget && childrenOf(wizards.all(), target).length) { json(res, 409, { ok: false, reason: "end child members before forgetting their parent" }); return; }
       if (!end && target === self) { json(res, 400, { ok: false, reason: "打断自己没有意义 —— 你就是正在生成的那一个" }); return; }
       // 按件号撤回自己派的那一件 (room 模型): daemon 代写一条 canceled reply 关掉 duty,
@@ -5734,7 +5740,9 @@ const main = async (): Promise<void> => {
       // 内没闲下来就放弃自动回收 (它大概率还在干一个长活), 留给人手动处理 ——
       // 比杀掉一个还在跑的 pane 安全。
       void (async () => {
-        const idle = await waitForIdle(runner, m.isBusy, 30 * 60_000, () => false);
+        // 冷启动的 CLI 可能在注入真正落地前已报 registry idle (见 inject.ts 冷启动等待):
+        // ramp 给足 100s，避免注入还在等输入框时就判「已闲」把 pane 收掉 (2026-12-27/28)。
+        const idle = await waitForIdle(runner, m.isBusy, 30 * 60_000, () => false, { rampMs: 100_000 });
         if (!idle.idle) {
           log.warn({ runner, reason: idle.reason }, "task runner: 30min 未闲下来, 放弃自动回收");
           return;
@@ -5843,6 +5851,9 @@ const main = async (): Promise<void> => {
     cwdOf: (t) => { const c = bridge.getCwd(t); return c.runningCwd || c.pendingCwd || c.defaultCwd; },
     // 没写 target 的日程兜底到排班者那个机器人的默认聊天 (副机器人没配就不放枪, 不冒用主机器人)。
     fallbackTarget: (t) => cfg.defaultChat.trim(),
+    // 预告 / 失败提醒走 registry 出站: topic 帖 room 的 `topic:<频道>/<帖>` 去前缀后仍 >64 字节,
+    // 旧的 deliverToChat 直发会 40058 (2026-12-26/27/28 定时任务日志里每天 10:00 那条)。
+    notify: (target, markdown) => sendChatText(target, markdown),
   });
 
   // 共享记忆整理 — daemon 内建, 不进任务表 / 日程, 不出任何气泡。

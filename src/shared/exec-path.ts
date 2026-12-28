@@ -3,7 +3,8 @@
 // ENOENTs in production while working fine under `npm run dev:daemon`.
 // The daemon's own Node bin dir comes first: an nvm-installed `claude` sits
 // next to the node that is running us.
-import { dirname } from "node:path";
+import { accessSync, constants as fsConstants, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 const BASE_EXTRAS = [
   dirname(process.execPath),
@@ -19,6 +20,25 @@ export const augmentedPath = (orig: string | undefined, extras: readonly string[
     .flatMap((p) => p.split(":"))
     .filter((p) => p !== "" && !seen.has(p) && (seen.add(p), true))
     .join(":");
+};
+
+/** Resolve a bare executable name on `pathEnv` to its absolute path; return
+ *  the input unchanged when it already carries a `/` or is not found.
+ *  The pane's interactive shell rewrites PATH (nvm switching node versions
+ *  strips the other versions' bin dirs), so launch lines should pin the
+ *  absolute path whenever the daemon side can resolve one. */
+export const resolveExecutable = (bin: string, pathEnv: string | undefined): string => {
+  if (!bin || bin.includes("/")) return bin;
+  for (const dir of (pathEnv ?? "").split(":")) {
+    if (!dir) continue;
+    const candidate = join(dir, bin);
+    try {
+      if (!statSync(candidate).isFile()) continue;
+      accessSync(candidate, fsConstants.X_OK);
+      return candidate;
+    } catch { /* not here — keep looking */ }
+  }
+  return bin;
 };
 
 // The daemon is a tmux *client* of the pane server, never a process seated in
