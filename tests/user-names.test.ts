@@ -7,6 +7,8 @@ import { loadUserNames, userNamesFile } from "../src/daemon/user-names.js";
 import { renderGuideOpening } from "../src/daemon/onboarding.js";
 import { createNameAsker, nameAsksFile } from "../src/daemon/user-name-ask.js";
 import { setUserName } from "../src/daemon/user-name-http.js";
+import { BRAND_EMOJI, TIER_EMOJI, webSayHead } from "../src/shared/brand-ids.js";
+import { parseTagHeader } from "../src/shared/session-label.js";
 import { renderMsgLine, type MsgRow, type Who } from "../src/shared/room.js";
 
 // ── 规整 ─────────────────────────────────────────────────────────────
@@ -17,6 +19,18 @@ assert.equal(normUserName(""), "");
 assert.equal(normUserName("a\nb"), "", "换行不合法");
 assert.equal(normUserName("x".repeat(USER_NAME_MAX)), "x".repeat(USER_NAME_MAX));
 assert.equal(normUserName("x".repeat(USER_NAME_MAX + 1)), "", "过长不合法");
+
+// ── 冒充: 名字不能拼出 wizard 的回复头 / 系统作者 (web 镜像头会把它放进 IM 气泡) ──
+for (const bad of ["🫡 corps-4：", "🫡corps-4", ...Object.values(TIER_EMOJI).map((e) => e + " fix"), "🧙 old", `x${BRAND_EMOJI}`, "a:b", "a：b", "corps", "CORPS", "wezard", "@corps"])
+  assert.equal(normUserName(bad), "", `拒绝冒充名: ${bad}`);
+assert.equal(normUserName("corps-4"), "corps-4", "只是长得像的名字照旧可用");
+assert.deepEqual(parseMeCommand("/me 🫡 corps-4："), { op: "invalid", raw: "🫡 corps-4：" });
+// 镜像头固定前缀在前: 即使表里躺着存量的坏名字 (规整前写入), 镜像出的正文也不会被认成 wizard 头
+for (const name of ["🫡 corps-4：", "🫡 corps-4:", ".corps-4：", "`🫡 corps-4`：", "[🫡 corps-4](http://x)："]) {
+  const body = webSayHead(name) + "你好";
+  assert.equal(parseTagHeader(body).fromBot, false, `不是 wizard 头: ${body}`);
+}
+assert.equal(webSayHead("爱丽丝"), "[web] 爱丽丝：");
 
 // ── 键 / 增删 / 显示 ─────────────────────────────────────────────────
 const OPEN = "feishu:ou_9f8e7d6c5b4a39281706f5e4d3c2b1a0";

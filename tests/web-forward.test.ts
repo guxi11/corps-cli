@@ -13,7 +13,7 @@ import { WEB_CLIENT_SUFFIX, WEB_CSRF_HEADER, header } from "../src/shared/brand-
 import { ConfigSchema, webCfgOf, type Config } from "../src/shared/config.js";
 import { DAEMON, type Who } from "../src/shared/room.js";
 import { WEB_WRITE_ROUTES } from "../src/shared/web-auth.js";
-import { forwardHeadersOf, responseHeadersOf, trustedPeerOf } from "../src/shared/web-forward.js";
+import { forwardHeadersOf, isControlRequest, markControlRequest, responseHeadersOf, trustedPeerOf } from "../src/shared/web-forward.js";
 import { forwardWeb, isWebRoute } from "../src/svr/web-forward.js";
 import { createWebChat } from "../src/daemon/web-chat.js";
 import { openRoomStore } from "../src/daemon/rooms.js";
@@ -49,13 +49,20 @@ assert.equal(CLIENT, "x-corps-web-client");
 // 对端地址何时可信
 {
   const get = (v?: string) => (n: string): string | undefined => (n === CLIENT ? v : undefined);
-  assert.equal(trustedPeerOf("203.0.113.9", get("127.0.0.1")), "203.0.113.9", "TCP 来的: 头被忽略");
-  assert.equal(trustedPeerOf("127.0.0.1", get("8.8.8.8")), "127.0.0.1", "loopback TCP 也忽略");
-  assert.equal(trustedPeerOf(undefined, get("8.8.8.8")), "8.8.8.8", "控制 socket 来的: 信");
-  assert.equal(trustedPeerOf(undefined, get(" 100.64.0.9 ")), "100.64.0.9");
-  assert.equal(trustedPeerOf(undefined, get()), undefined, "没带头 = 本机进程");
-  assert.equal(trustedPeerOf(undefined, get("")), undefined);
-  assert.equal(trustedPeerOf(undefined, (n) => (n === "x-wezard-web-client" ? "8.8.4.4" : undefined)), "8.8.4.4", "读侧认旧代头名");
+  assert.equal(trustedPeerOf(false, "203.0.113.9", get("127.0.0.1")), "203.0.113.9", "TCP 来的: 头被忽略");
+  assert.equal(trustedPeerOf(false, "127.0.0.1", get("8.8.8.8")), "127.0.0.1", "loopback TCP 也忽略");
+  assert.equal(trustedPeerOf(false, undefined, get()), "unknown", "视图口来的、socket 对端已取不到 (RST): 当公网, 不是本机");
+  assert.equal(trustedPeerOf(false, undefined, get("127.0.0.1")), "unknown", "视图口来的永远不读头, 即使对端地址取不到");
+  assert.equal(trustedPeerOf(true, undefined, get("8.8.8.8")), "8.8.8.8", "控制 socket 来的: 信");
+  assert.equal(trustedPeerOf(true, undefined, get(" 100.64.0.9 ")), "100.64.0.9");
+  assert.equal(trustedPeerOf(true, undefined, get()), undefined, "没带头 = 本机进程");
+  assert.equal(trustedPeerOf(true, undefined, get("")), undefined);
+  assert.equal(trustedPeerOf(true, undefined, (n) => (n === "x-wezard-web-client" ? "8.8.4.4" : undefined)), "8.8.4.4", "读侧认旧代头名");
+  // 打标按 listener (WeakSet), 不看 socket 属性
+  const tcpReq = {}, ctlReq = {};
+  markControlRequest(ctlReq);
+  assert.equal(isControlRequest(ctlReq), true);
+  assert.equal(isControlRequest(tcpReq), false, "没打过标的 (视图口) 不是控制请求");
 }
 
 // ── 2/3. 假 daemon (真 web-chat 路由挂在 unix socket 与 TCP 视图口) + svr 转发 ──
@@ -78,15 +85,16 @@ const chat = createWebChat({
   wizardByUid: (u) => (u === WID ? { uid: u, name: "bot" } : undefined), wizardByNameOrUid: () => ({ uid: WID, name: "bot" }),
   nameOf: (h) => h, isContainer: async () => false, notify: () => undefined, linkOf: () => "http://svr.example:17891/role?id=T",
 });
-const serve = (): Server => createServer((req, res) => {
+const serve = (control: boolean): Server => createServer((req, res) => {
+  if (control) markControlRequest(req); // 与 daemon/http.ts 一样: 按 listener 打标
   const h = chat.routes[`${req.method} ${(req.url ?? "").split("?")[0]}`];
   if (!h) { res.statusCode = 404; res.end("{}"); return; }
   void h(req, res, new URL(req.url ?? "/", "http://x"), undefined as never);
 });
 const sock = join(dir, "d.sock");
-const unixSrv = serve();
+const unixSrv = serve(true);
 await new Promise<void>((r) => unixSrv.listen(sock, r));
-const tcpSrv = serve();
+const tcpSrv = serve(false);
 await new Promise<void>((r) => tcpSrv.listen(0, "127.0.0.1", r));
 const tcpPort = (tcpSrv.address() as { port: number }).port;
 

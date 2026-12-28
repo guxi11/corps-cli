@@ -115,7 +115,7 @@ import { addressed, footerTarget, responseFormatPolicy, roomBubble, withBubbleFo
 import { procSnapshot as procSnapshotRaw, scanClaudeSessions as scanClaudeSessionsRaw } from "./session-scan.js";
 import { createLegacyPaneReaper, parsePanePids } from "./legacy-panes.js";
 import { appendReclaimed, createZombiePaneReaper, PANE_FORMAT, parsePaneRows, procStartedAtMs, type BindingRef } from "./zombie-panes.js";
-import { SIGIL_SRC, SYSTEM_AUTHOR, headerFrom, systemHeadRe } from "../shared/brand-ids.js";
+import { SIGIL_SRC, SYSTEM_AUTHOR, headerFrom, systemHeadRe, webSayHead } from "../shared/brand-ids.js";
 import { removeLegacyMcpFiles } from "../shared/session-mcp.js";
 import {
   startScheduler,
@@ -1747,9 +1747,9 @@ const main = async (): Promise<void> => {
         ? [...new Set([...(row.to ?? []), ...replied].filter((w) => w.kind === "wizard" && w.id !== row.author.id).map(roomNameOf))]
         : [];
       // 欠人的提问 (need / 点名人的 ask): 正文头加醒目前缀 + @ 被问的人, 账本里的正文不动。
-      // web 来的人话 (via:"web", 只有这类 inbound 行会镜像出去): 由 bot 代发进 IM, 正文头 `<显示名> · web：` 标明是谁从网页说的 (显示名走 /me 用户名表)。
+      // web 来的人话 (via:"web", 只有这类 inbound 行会镜像出去): 由 bot 代发进 IM, 正文头 `[web] <显示名>：` (webSayHead; 记号在前, 名字不在行首) 标明是谁从网页说的 (显示名走 /me 用户名表)。
       const webSaid = row.via === "web" && row.author.kind === "human";
-      const body = webSaid ? (plain ? `${displayUser(userNames.table(), row.author.id)} · web：${plain}` : "")
+      const body = webSaid ? (plain ? `${webSayHead(displayUser(userNames.table(), row.author.id))}${plain}` : "")
         : plain ? humanAskHead(row, roomNameOf) + addressed(addressees, plain) : "";
       // 头像 / 尾部署名都由 tracker 从正文头反解 —— 覆盖占位气泡也必须带这个头,
       // 否则那条气泡既没有身份也没有 rolepage 链接 (它就是人点名的那个 wizard 的答复)。

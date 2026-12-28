@@ -4148,6 +4148,28 @@
     setTimeout(function () { inp.focus(); }, 0);
   };
 
+  // 已登录状态下打开带码链接: 写明会替换当前身份, 点「确认登录」才兑换 (码在 fragment 里已被抹掉, 取消 = 码作废不用)。
+  // 服务端不预览码属于谁 (预览要么消耗码、要么给匿名人一个「码 → 身份」的探针), 所以只写得出当前身份; 新身份登录后顶栏显示。
+  var confirmReplaceLogin = function (redeem) {
+    return new Promise(function (resolve) {
+      var cur = (WEB.me && WEB.me.who && (WEB.me.who.name || WEB.me.who.id)) || '';
+      var m = document.createElement('div');
+      m.className = 'web-modal';
+      m.innerHTML = '<div class="wm-card" role="dialog" aria-modal="true" aria-labelledby="wm-t2">' +
+        '<h3 id="wm-t2">换一个身份登录?</h3>' +
+        '<p class="wm-hint">这个链接带着另一份登录凭据: 确认后会用它的账号登录, <b>替换当前的 ' + esc(cur) + '</b> (登录后顶栏显示新身份)。不是你自己从 IM 里 /chat 取的链接就取消。</p>' +
+        '<div class="wm-err" role="alert" hidden></div>' +
+        '<div class="wm-btns"><button type="button" class="wm-cancel">取消</button><button type="button" class="wm-ok">确认登录</button></div></div>';
+      document.body.appendChild(m);
+      var done = function (v) { m.remove(); resolve(v); };
+      m.querySelector('.wm-cancel').onclick = function () { done(''); };
+      m.addEventListener('mousedown', function (e) { if (e.target === m) done(''); });
+      m.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); done(''); } });
+      m.querySelector('.wm-ok').onclick = function () { redeem().then(done); };
+      setTimeout(function () { m.querySelector('.wm-cancel').focus(); }, 0);
+    });
+  };
+
   // 发话。失败 (含网络错) 原样显示 reason, 文字留在框里; 同一条内容重试沿用同一个 nonce (服务端按它去重, 不会发两遍)。
   var sendWeb = function () {
     var ta = webEl.querySelector('textarea'), text = ta.value.trim(), room = D.roomId;
@@ -4248,9 +4270,12 @@
       try { code = decodeURIComponent(m[1]); } catch (e) { code = m[1]; }
       try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* 忽略 */ }
     }
-    var first = code
-      ? webCall('POST', 'api/web/login', { code: code }).then(function (r) { return r.body && r.body.ok ? '' : (r.status === 404 ? '' : webReason(r)); })
-      : Promise.resolve('');
+    var redeem = function () {
+      return webCall('POST', 'api/web/login', { code: code }).then(function (r) { return r.body && r.body.ok ? '' : (r.status === 404 ? '' : webReason(r)); });
+    };
+    // 已登录时不自动兑换: 带码链接可能是别人发来的 (登录 CSRF —— 点开就成了发链接那个人), 弹框让人确认要不要换身份。
+    var first = !code ? Promise.resolve('')
+      : refreshMe().then(function (st) { return st === 'authed' ? confirmReplaceLogin(redeem) : redeem(); });
     first.then(function (err) {
       return refreshMe().then(function (st) { if (err && st === 'anon') openLoginModal('链接里的凭据没能登录: ' + err + '。请输入 /chat 发来的短码。'); });
     });

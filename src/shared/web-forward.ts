@@ -20,7 +20,13 @@ export const responseHeadersOf = (upstream: Headers): Record<string, string | st
   Object.fromEntries(Object.entries(upstream).flatMap(([k, v]) =>
     v === undefined || ["connection", "transfer-encoding", "content-length", "keep-alive"].includes(k.toLowerCase()) ? [] : [[k, v] as [string, string | string[]]]));
 
-/** daemon 一侧的「请求对端地址」: TCP 来的 (socket 有对端地址 = 视图口) 就是它本身, **忽略** WEB_CLIENT 头 (浏览器能随便发);
- *  控制 socket 来的 (没有对端地址) 才信 svr 转来的头; 没带头 = undefined (本机进程, 视同 loopback)。 */
-export const trustedPeerOf = (socketRemote: string | undefined, get: (name: string) => string | undefined): string | undefined =>
-  socketRemote !== undefined ? socketRemote : headerFrom(get, WEB_CLIENT_SUFFIX)?.trim() || undefined;
+/** 控制 socket 上收到的请求 (按 listener 打标, 不看 socket 属性): 视图口 TCP 的请求永远不在这里面。 */
+const fromControl = new WeakSet<object>();
+export const markControlRequest = (req: object): void => { fromControl.add(req); };
+export const isControlRequest = (req: object): boolean => fromControl.has(req);
+
+/** daemon 一侧的「请求对端地址」: 只有控制 socket 来的 (listener 打过标) 才信 svr 转来的 WEB_CLIENT 头, 没带头 = undefined (本机进程, 视同 loopback);
+ *  视图口来的一律用 socket 对端, **永远不读**那个头 (浏览器能随便发); 对端地址取不到 (连接已被销毁) = "unknown" (当公网, 不是本机)。
+ *  不再靠 `remoteAddress === undefined` 判断是不是控制 socket —— TCP 连接在 handler 之前被 RST 时它也是 undefined。 */
+export const trustedPeerOf = (control: boolean, socketRemote: string | undefined, get: (name: string) => string | undefined): string | undefined =>
+  control ? headerFrom(get, WEB_CLIENT_SUFFIX)?.trim() || undefined : socketRemote ?? "unknown";

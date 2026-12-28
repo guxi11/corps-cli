@@ -1,7 +1,7 @@
 // shared/web-auth.ts (纯): 登录码 / 批 / 三层限流 / §4.4 写入判定 / §4.5 传输门槛 / CSRF。契约 docs/design/web-transport.md §4、§7。
 import assert from "node:assert/strict";
 import {
-  CODE_TTL_MS, EMPTY_LIMITS, LIMITS, SHORT_ALPHABET, clientIpOf, hashCode, issuerOfPrincipal, WEB_WRITE_ROUTES, isLoopback, isTailscale, issueBatch, judgeCsrf, judgeIssue, judgeRedeem, judgeRoomWrite,
+  CODE_TTL_MS, EMPTY_LIMITS, LIMITS, SHORT_ALPHABET, clientIpOf, ipKeyOf, hashCode, issuerOfPrincipal, WEB_WRITE_ROUTES, isLoopback, isTailscale, issueBatch, judgeCsrf, judgeIssue, judgeRedeem, judgeRoomWrite,
   judgeSessionRate, judgeTransport, judgeWrite, longCodeOf, normalizeCode, recordFailure, recordIssue, redeemCode, shortCodeOf, showShort, voidAll,
   type CodeTable, type Issuer, type WriteReq,
 } from "../src/shared/web-auth.js";
@@ -170,6 +170,20 @@ assert.equal(clientIpOf("127.0.0.1", "6.6.6.6, 1.2.3.4"), "1.2.3.4");
 assert.equal(clientIpOf("127.0.0.1", undefined), "127.0.0.1");
 assert.equal(clientIpOf("192.168.1.9", "1.2.3.4"), "192.168.1.9", "非 loopback 对端不信 XFF");
 assert.equal(clientIpOf(undefined, "1.2.3.4"), "local");
+// IPv6 按 /64 聚合: 同一 /64 的不同地址是同一个键, 不同 /64 / v4 不受影响
+assert.equal(clientIpOf("2001:db8:1:2:aaaa:bbbb:cccc:dddd", undefined), clientIpOf("2001:db8:1:2::1", undefined));
+assert.equal(clientIpOf("2001:db8:1:2::1", undefined), "2001:db8:1:2::/64");
+assert.notEqual(clientIpOf("2001:db8:1:3::1", undefined), clientIpOf("2001:db8:1:2::1", undefined));
+assert.equal(clientIpOf("::1", "2001:DB8:0:0:1::5"), "2001:db8:0:0::/64", "反代后的 XFF 末项同样聚合 (大小写 / 零压缩不影响)");
+assert.equal(ipKeyOf("::ffff:1.2.3.4"), "::ffff:1.2.3.4", "v4-mapped 原样");
+assert.equal(ipKeyOf("1.2.3.4"), "1.2.3.4");
+assert.equal(ipKeyOf("unknown"), "unknown");
+{
+  // 同一 /64 里换地址凑失败 → 仍按一个 IP 计, 5 次后 429
+  let l = EMPTY_LIMITS;
+  for (let i = 0; i < LIMITS.ipPerWindow; i++) l = recordFailure(l, clientIpOf(`2001:db8:9:9::${i + 1}`, undefined), 1000).limits;
+  assert.equal(judgeRedeem(l, clientIpOf("2001:db8:9:9::ffff", undefined), 1001).ok, false, "同 /64 换地址绕不过每 IP 限流");
+}
 
 // ── CSRF / 来源 ──
 assert.equal(judgeCsrf({ webHeader: "1", host: "h:1" }).ok, true, "无 Origin 放行 (非浏览器)");

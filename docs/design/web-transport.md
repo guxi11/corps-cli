@@ -17,7 +17,7 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 - **web 写入 = 一条人话行**, 走与 IM 入站同一扇门: `hub.append(room, {author:{kind:"human",id}, kind:"say", text, origin:"inbound", via:"web", ext:<客户端 nonce>, re?})`。
   - 新增 MsgRow 可选字段 **`via?: "web"`** (不新增 MsgOrigin): 所有把 `origin === "inbound"` 当「人话」的读侧 (wake / duty / humanWakeTail / openingOf / perceptron / stats …, 共 ~18 处) 原样成立, 无需逐处补。
   - 镜像规则 `mirrors()` 改为: `origin ∉ {inbound, migrate}` **或 `via === "web"`** (其余条件不变)。即 web 发进绑定 IM room 的话由 bot 代发到该 IM; IM 来的人话照旧不回发。
-  - 镜像正文头: `<显示名> · web：<正文>` (显示名 = `/me` 设的用户名表, 没有就用 id)。不加 emoji (若要加, 放 `shared/brand-ids.ts`)。不开占位气泡。
+  - 镜像正文头: `[web] <显示名>：<正文>` (`webSayHead`, `shared/brand-ids.ts`; 显示名 = `/me` 设的用户名表, 没有就用 id)。**记号在前、名字永远不在行首** —— 否则名字 `🫡 corps-4：` 会拼出 session-label 的 `SIGIL name：` 回复头, 被认成 wizard 的气泡 (引用路由 / 署名反解); 同时 `normUserName` 拒掉 SIGIL emoji / 半全角冒号 / 系统作者名 (`corps` 等)。不加 emoji。不开占位气泡。
   - 去重: 客户端每条带 `nonce` (uuid) 落 `ext`; judge 对 inbound 的 ext 去重已存在 (同 room 内同 ext 返回 duplicate)。
 - **wizard 的回复**不需要任何新逻辑: 绑定 room 照常镜像进 IM, web 靠轮询账本看到 (现有 4s tick; 发话成功后立即刷新一次)。
 
@@ -66,7 +66,7 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 1. 会话有效未过期;
 2. 签发人本人 principal 仍在其实例 allowFrom (或 `all`) —— 不在了: 403 **并作废他的全部会话**;
 3. 目标 room:
-   - **绑定 IM room**: (a) `authPrincipals` 口径任一命中该 room 所属实例的 allowFrom (room principal / 话题容器 / 本人), **且** (b) 此人以人作者身份在该 room 账本里出现过, 或该 room 就是他自己的单聊 (`user:<id>` / 命名空间等价)。(b) 防止代发进他不在的群; 人在不同传输上 id 不同, (b) 也天然把他限制在自己那个传输。
+   - **绑定 IM room**: (a) `authPrincipals` 口径任一命中该 room 所属实例的 allowFrom (room principal / 话题容器 / 本人), **且** (b) 此人以人作者身份在该 room 账本里出现过 (**只认他在 IM 里亲口说的 `origin:"inbound"` 且非 `via:"web"` 的行; 「是成员」不算** —— host 能 `room_invite` 任意 human 入座), 或该 room 就是他自己的单聊 (`user:<id>` / 命名空间等价)。(b) 防止代发进他不在的群; 人在不同传输上 id 不同, (b) 也天然把他限制在自己那个传输。
    - **web 1:1 room**: room id 里的 `enc(human)` 必须等于本人 (别人的 1:1 不可写); 对方 wizard uid 必须在名册上。
    - **dm / adhoc / me / container**: 本期一律 403。
 4. 正文 1..8000 字; 每会话每分钟 ≤ `perMinute` (缺省 20) 条。
@@ -80,7 +80,7 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 
 **「请求来自」的地址从哪来** (门槛、`clientIpOf` 限流键、`Secure` 判断都按同一个地址):
 - 请求直接打到 daemon 的**视图口 TCP**: 就是 TCP 对端地址 (`req.socket.remoteAddress`)。
-- 请求来自**控制 socket** (没有对端地址): 本机进程 (`corps` CLI / 测试) 视同 loopback; **svr 转发来的**请求带 `x-corps-web-client: <浏览器到 svr 的 TCP 对端地址>` (头名走 `shared/brand-ids.ts` 的 `WEB_CLIENT_SUFFIX`, 写 `x-corps-web-client`, 读侧 `headerFrom` 认旧代), daemon 取它当对端地址。**daemon 只在请求来自控制 socket 时才读这个头; 来自视图口 TCP 的一律忽略** (浏览器能随便发头, 控制 socket 才是 0600 的信任边界)。svr 转发时先丢掉浏览器自带的同名头再写真实对端地址; svr 取不到对端地址 = `unknown`, daemon 当公网处理 (不是 loopback / tailscale)。
+- 请求来自**控制 socket** (daemon/http.ts 按 listener 给请求打标 `markControlRequest`, 不看 `remoteAddress`; 视图口 TCP 的请求永远不读下面的头, 对端地址取不到 = `unknown` 当公网): 本机进程 (`corps` CLI / 测试) 视同 loopback; **svr 转发来的**请求带 `x-corps-web-client: <浏览器到 svr 的 TCP 对端地址>` (头名走 `shared/brand-ids.ts` 的 `WEB_CLIENT_SUFFIX`, 写 `x-corps-web-client`, 读侧 `headerFrom` 认旧代), daemon 取它当对端地址。**daemon 只在请求来自控制 socket 时才读这个头; 来自视图口 TCP 的一律忽略** (浏览器能随便发头, 控制 socket 才是 0600 的信任边界)。svr 转发时先丢掉浏览器自带的同名头再写真实对端地址; svr 取不到对端地址 = `unknown`, daemon 当公网处理 (不是 loopback / tailscale)。
 - 同机反代: 对端地址是 loopback 时 `x-forwarded-for` 取最后一项当限流用的来源 IP、`x-forwarded-proto: https` 决定 `Secure` (规则仍是 `clientIpOf` 那一套; svr 把这两个头原样转给 daemon, svr 自己前面有同机反代时对端 = 反代 = loopback, 与直连 daemon 同口径)。
 - 因此 svr 转来的公网明文请求, `allowPlainHttp: false` 时仍是 403; 人要让公网明文 chatlink 登录后能发话, 要显式开 `allowPlainHttp` (默认仍 false)。
 
@@ -125,7 +125,7 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 
 ## 6. 前端 (web/chat.js / chat.css)
 
-- 启动时 `GET /api/web/me`。fragment `#c=…` 存在 → 先 `POST /api/web/login` 并 `history.replaceState` 抹掉 fragment (无论成功与否)。
+- 启动时 `GET /api/web/me`。fragment `#c=…` 存在 → 先 `history.replaceState` 抹掉 fragment (无论成功与否), 再 `POST /api/web/login`; **已登录时不自动兑换** (带码链接可能是别人发来的 = 登录 CSRF): 弹框写明会替换当前身份, 点「确认登录」才兑换 (服务端不预览码属于谁, 所以框里只写得出当前身份)。
 - 无会话: 顶栏一个「输入凭据」入口 (弹框: 输入短码, 提示「在 IM 单聊里发 /chat 获取」)。404 (svr 连不上 daemon) → 不显示入口, room 视图底部一行只读说明。
 - 有会话: 顶栏显示「以 <名字> 身份 · 退出」; room 视图 (当前 room ∈ `rooms` 或是本人的 `web:` room) 底部出现输入框 (Enter 发送 / Shift+Enter 换行, 发送中禁用, 失败原样显示 reason, 成功后立即重拉该 room)。
 - 成员 (wizard) 卡片 / 名片上加「对话」按钮 → `POST /api/web/open` → 跳进返回的 room。
@@ -141,3 +141,5 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 ## 8. 不在本期
 
 跨 IM 人话互相镜像 (同 room 绑飞书 + 企微源); web 上点审批卡; SSE 推送; dm / adhoc 插话。
+
+**遗留 (安全审查 2026-12-28, 人拍板不做)**: N1 `trustProxy` —— 明文门槛与限流键看的是「最后一跳」: peer 是 loopback / tailscale 就放行、不看 `x-forwarded-proto`, 同机明文反代 / frp / ssh -R 隧道后面的公网明文写入照样过门槛 (`allowPlainHttp:false` 形同没开), 纯 TCP 隧道不追加 XFF 时每 IP 限流可用换 XFF 绕过 (全局 20 次那层仍兜住)。要收紧需显式配置 `trustProxy` (loopback 带 XFF 时要求 `x-forwarded-proto: https` 才算加密); 现在会开 `allowPlainHttp` 的部署不受影响。
