@@ -1270,11 +1270,11 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci > .av.tile.t4 { background: #c23f6c } .ci > .av.tile.t5 { background: #2b8aa3 } .ci > .av.tile.t6 { background: #66762a } .ci > .av.tile.t7 { background: #7a5f4e }
 /* 状态位 (每行至多一个): 等你 / 进行中 N / 未读数 */
 .ci .ub { background: var(--st-off); }
-/* 对话列表 = 领主树: 顶层头像 = 领地名全名 (按字重分档缩字 + 换行, 不撑大头像) + 领地色 (--lc 取自 chat.js 的固定色表, 与白字对比度够; 同一领地同色); 成员行头像 = 那位成员, 小一号 */
-.ci.top > .av.lord { background: var(--lc, #546477); color: #fff; font-size: 13px; font-weight: 600; letter-spacing: -.02em; box-shadow: none; box-sizing: border-box; padding: 2px; overflow: hidden; text-align: center; line-height: 1.05; overflow-wrap: anywhere; word-break: break-word }
-.ci.top > .av.lord[data-n="2"] { font-size: 11px }
-.ci.top > .av.lord[data-n="3"] { font-size: 9px; letter-spacing: -.03em }
-.ci.top > .av.lord[data-n="4"] { font-size: 6px; letter-spacing: -.02em; line-height: 1; padding: 1px }
+/* 对话列表 = 领主树: 顶层头像 = 领地名全名 (terrLayout 按最长不可断片段缩字 + 只在词边界换行, 不撑大头像) + 领地色 (--lc 取自 chat.js 的固定色表, 与白字对比度够; 同一领地同色); 成员行头像 = 那位成员, 小一号 */
+.ci.top > .av.lord { background: var(--lc, #546477); color: #fff; font-weight: 600; letter-spacing: -.03em; box-shadow: none; box-sizing: border-box; padding: 1px; overflow: hidden; text-align: center; line-height: 1.05 }
+/* 换行由 chat.js terrLayout 算好, 每行一个 .ln 且不再折行: 词不会被拆, 字号随最长不可断片段缩放 */
+.ci.top > .av.lord .tx { display: block }
+.ci.top > .av.lord .ln { display: block; white-space: nowrap }
 .ci.kid > .av.mem { width: 30px; height: 30px; border-radius: 9px; font-size: 17px }
 .ci .ci-who { color: var(--ink); font-weight: 500 }
 /* 进行中 ⇄ 已交代: 进行中 = 蓝色脉动点 + 标题墨色加粗; 已交代 = 头像与标题淡出、灰色 ✓ */
@@ -1350,6 +1350,11 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* 标题栏右侧按钮一套: 同高 28 · 同圆角 8 · 间距 8。次要 (全部记录 / 成员 / 展开把手) = 无边框幽灵; 「输入凭据」= 主按钮 (accent 描边 + 浅底)。 */
 .chathead .ch-acts, .chathead .web-sess { gap: 8px }
 .chathead .rv-act:not(.gs-open), .chathead .web-sess button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 10px; border-radius: 8px; font: inherit; font-size: 12px; line-height: 1; white-space: nowrap }
+/* 窄屏标题只占一行: 右侧「成员 N」/ avatar 不让位, 标题自己省略 (不在「记 / 录」之间折行) */
+@media (max-width: 760px) {
+  .chathead .ch-who, .chathead .ch-who .rv-trow { min-width: 0 }
+  .chathead .rv-ttl { display: block; min-width: 0; font-size: 15px; white-space: nowrap; text-overflow: ellipsis; overflow-wrap: normal }
+}
 @media (max-width: 760px) { .chathead .gs-open { box-sizing: border-box; height: 28px; padding: 0 10px; border-radius: 8px; font: inherit; font-size: 12px; line-height: 1 } }
 .chathead .rv-act { border: 0; background: none; color: var(--mute) }
 .chathead .rv-act:hover, .chathead .rv-act.on { background: var(--them); color: var(--ink) }

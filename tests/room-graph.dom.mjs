@@ -112,11 +112,11 @@ const wizardOf = (role, card) => {
     return { ok: true, at: Date.now(), role: { id: role, kind: "human", name: nm, label: "👤", description: "", clones: [], spawns: [], alive: false, busy: false },
       uid: "", ledger: true, sessions: [], session: "all", plans: [], schedules: [], charter: null, ...(card ? {} : { all: false, msgs: [], total: 0, rooms: ROOMS }) };
   }
-  const isBob = /worker|bob/.test(role);
-  const id = isBob ? "chat:wrG#worker" : "chat:wrG#guide";
-  const name = isBob ? "bob" : "alice";
+  const isBob = /worker|bob/.test(role), isSam = /#sam$/.test(role);   // sam: 窄屏标题用例的长名成员
+  const id = isSam ? "chat:wrG#sam" : isBob ? "chat:wrG#worker" : "chat:wrG#guide";
+  const name = isSam ? "SamDavis0" : isBob ? "bob" : "alice";
   const full = { ok: true, at: Date.now(), role: { id, kind: "wizard", name, label: name, description: name + " 的职责", cwd: "/w/" + name, model: "m", bornAt: 1, chat: "群G", clones: [], spawns: [], forkedFrom: "", alive: true, busy: false, runningUntil: 0 },
-    uid: isBob ? B : A, ledger: true, sessions: [{ sessionId: "s1", start: T0, end: 0, turns: 2, lastTs: T0 + 4000 }], session: "all", all: false, msgs: msgs.map((m) => ({ ...m, roomLabel: m.room === G ? "群G" : DM })), total: 5, rooms: ROOMS, plans: [], schedules: [], stats: undefined,
+    uid: isSam ? "w" + "7".padStart(12, "0") : isBob ? B : A, ledger: true, sessions: [{ sessionId: "s1", start: T0, end: 0, turns: 2, lastTs: T0 + 4000 }], session: "all", all: false, msgs: msgs.map((m) => ({ ...m, roomLabel: m.room === G ? "群G" : DM })), total: 5, rooms: ROOMS, plans: [], schedules: [], stats: undefined,
     charter: { tokens: 1234, at: T0 },
     ...(globalThis.__doing ? { doing: globalThis.__doing } : {}),
     ...(globalThis.__landing ? { landingRoom: globalThis.__landing } : {}),
@@ -1943,14 +1943,6 @@ try {
         titles: [g0, g1].map((e) => e.getAttribute("title")),
         avSize: [g0, g1].map((e) => { const a = e.querySelector(".av.lord"); return [a.offsetWidth, a.offsetHeight]; }),
         rowH: [g0, g1].map((e) => e.offsetHeight),
-        // 长名: 把顶层头像换成各档长度的领地名 (档位 data-n 与 chat.js terrTier 同口径), 量它不溢出、头像与行高不变
-        long: [["1", "AB"], ["2", "wezard-x"], ["3", "corps-cli-main"], ["3", "领地名字很长的项目"], ["4", "my-long-project-name-xyz"], ["4", "领地名字非常非常长的一个项目目录名"]].map(([n, txt]) => {
-          const a = g1.querySelector(".av.lord"), h0 = g1.offsetHeight, w0 = a.offsetWidth, ah0 = a.offsetHeight, was = [a.textContent, a.getAttribute("data-n")];
-          a.setAttribute("data-n", n); a.textContent = txt;
-          const o = { txt, overW: a.scrollWidth - a.clientWidth, overH: a.scrollHeight - a.clientHeight, row: g1.offsetHeight - h0, av: [a.offsetWidth - w0, a.offsetHeight - ah0] };
-          a.textContent = was[0]; a.setAttribute("data-n", was[1]);
-          return o;
-        }),
         kidAv: kid.querySelector(".av.mem").textContent, kidTitle: kid.querySelector(".nm").textContent, kidWho: kid.querySelector(".ci-who").textContent,
         sameGroup: kid.parentElement === grp && kid.previousElementSibling === g0, depth: kid.classList.contains("d1"),
         foldBeforeTs: !!fold && fold.nextElementSibling === g0.querySelector(".l1 .ts"), foldOnKid: !!q(".ci.kid .ci-fold"), foldOnPlain: !!g1.querySelector(".ci-fold"),
@@ -1965,7 +1957,6 @@ try {
     assert.ok(R.before.every((c) => c === "none" || c === "normal"), "列表项没有 ::before 左缘条: " + JSON.stringify(R.before));
     assert.ok(R.titles[0].includes("领地 wezard") && R.titles[1].includes("领地 bob"), "title 里仍写领地全名: " + JSON.stringify(R.titles));
     assert.deepEqual(R.avSize, [[36, 36], [36, 36]], "头像尺寸不变: " + JSON.stringify(R.avSize));
-    R.long.forEach((o) => assert.ok(o.overW <= 1 && o.overH <= 1 && o.row === 0 && o.av[0] === 0 && o.av[1] === 0, "长名头像不溢出、不撑大头像 / 行高: " + JSON.stringify(o)));
     assert.notEqual(R.hues[0], R.hues[1], "不同领地 (wezard / bob) 的底色不同: " + JSON.stringify(R.hues));
     assert.ok(/^#[0-9a-f]{6}$/.test(R.hues[0]) && /^#[0-9a-f]{6}$/.test(R.hues[1]), "颜色取自固定色表: " + JSON.stringify(R.hues));
     assert.equal(R.kidAv, "bob", "成员行头像 = 那位成员");
@@ -2016,6 +2007,90 @@ try {
       assert.ok(/\.ci > \.av \{[^}]*inset 0 0 0 \.5px/.test(css0) && /\.mosaic \{[^}]*border: \.5px/.test(css0), "头像边线 0.5px");
     }
     globalThis.__extraRooms = []; globalThis.__tree = undefined;
+  }
+
+  // ── 顶层领主头像: 领地名只在词边界 (连字符后 / 空格) 换行, 不在词中间断; 字号随最长不可断片段缩放 (≥ 7px), 不溢出 36×36; 汉字名不留孤字; 底色取自固定色表
+  {
+    const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
+    const NAMES = ["wezard", "lisct-remote", "delegate", "remote", "corps-cli-main", "long-project-xyz", "my project", "AB", "领地", "领地名", "项目目录名", "领地名字很长的项目", "wezard 项目", "Supercalifragilisticexpialidocious"];
+    const uidOf = (i) => "LA" + i, roomOf = (i) => "dm:lordav" + i;
+    globalThis.__extraNodes = NAMES.map((n, i) => ({ target: "chat:wrAV#" + i, kind: "wizard", uid: uidOf(i), name: "lord" + i, label: "lord" + i, base: "chat:wrAV", tag: String(i), chat: "", cwd: "/w/" + n, busy: false, alive: true, lastTs: T0 + 100 + i, rels: [] }));
+    globalThis.__extraRooms = NAMES.map((n, i) => roomFact(roomOf(i), "wecom-dm", [
+      { who: who("wizard", uidOf(i)), name: "lord" + i, via: "founder", since: 7, ord: 1, host: true },
+      { who: who("human", "U1"), name: "张三", via: "inbound", since: 8, ord: 2, host: false },
+    ], who("wizard", uidOf(i)), T0 + 100 + i));
+    const card = (i) => ({ key: "av" + i, msg: "av" + i, room: roomOf(i), holder: who("wizard", uidOf(i)), holderName: "lord" + i, title: "t" + i, openedAt: T0, blocker: "running" });
+    globalThis.__tree = NAMES.map((_, i) => ({ card: card(i), children: [], summary: "running", descendants: 0, closed: 0 }));
+    const runAt = async (vp) => {
+      const pg = await browser.newPage({ viewport: vp });
+      const errs = [];
+      pg.on("pageerror", (e) => errs.push(String(e)));
+      // 头像排版按页面真字体量: 样式要在 chat.js 首次渲染之前就位 (线上 <link> 先于脚本), 不能像别的用例那样 load 之后再贴
+      await pg.addInitScript((c) => { const add = () => { const st = document.createElement("style"); st.textContent = c; document.documentElement.appendChild(st); }; if (document.documentElement) add(); else new MutationObserver((_, o) => { if (document.documentElement) { o.disconnect(); add(); } }).observe(document, { childList: true }); }, css);
+      await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
+      await pg.waitForSelector(".ci.top .av.lord", { state: "attached", timeout: 8000 });
+      if (vp.width <= 760) { await pg.click("button.back"); await pg.waitForSelector(".ci.top .av.lord", { state: "visible", timeout: 8000 }); }   // 窄屏左栏要先点返回
+      const rows = await pg.evaluate((rooms) => rooms.map((id) => {
+        const av = document.querySelector('.ci.top[data-room="' + id + '"] .av.lord'), box = av.getBoundingClientRect();
+        const lns = [...av.querySelectorAll(".ln")];
+        // 每行文字的真实排版盒 (Range), 与头像内容框 (去掉 1px padding) 比
+        const ext = lns.map((l) => { const r = document.createRange(); r.selectNodeContents(l); const b = r.getBoundingClientRect(); return { l: b.left - box.left - 1, r: box.right - 1 - b.right, b: box.bottom - 1 - b.bottom, t: b.top - box.top - 1 }; });
+        return { text: av.textContent, lines: lns.map((l) => l.textContent), fs: parseFloat(getComputedStyle(av).fontSize), size: [av.offsetWidth, av.offsetHeight], lc: av.style.getPropertyValue("--lc"), bg: getComputedStyle(av).backgroundColor, ext, wrap: getComputedStyle(lns[0]).whiteSpace, row: av.closest(".ci").offsetHeight };
+      }), NAMES.map((_, i) => roomOf(i)));
+      assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join("; "));
+      await pg.close();
+      return rows;
+    };
+    const TERR_COLORS = ["#2f5fd0", "#b4530c", "#0e7c6b", "#7b3fc4", "#c2255c", "#5c7c1a", "#0b7285", "#a8361f", "#4c4fcf", "#9c2fa8", "#2b7a3d", "#546477", "#8a6d00"];
+    for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      const rows = await runAt(vp);
+      rows.forEach((r, i) => {
+        const nm = NAMES[i], ctx = " [" + vp.width + "px " + nm + "] " + JSON.stringify(r);
+        assert.equal(r.text, nm, "头像展示领地全名 (空格留在行尾, 只是断点)" + ctx);
+        assert.deepEqual(r.size, [36, 36], "头像尺寸不变" + ctx);
+        assert.ok(r.fs >= 7 && r.fs <= 13, "字号 7~13px" + ctx);
+        assert.equal(r.wrap, "nowrap", "每行自己不再折行" + ctx);
+        r.ext.forEach((e) => assert.ok(e.l >= -.6 && e.r >= -.6 && e.t >= -.6 && e.b >= -.6, "每行都落在头像内容框里 (不溢出)" + ctx));
+        assert.ok(TERR_COLORS.includes(r.lc) && /^rgb/.test(r.bg), "底色取自固定色表" + ctx);
+        // 词内不断: 每个由连字符 / 空格切出的英文片段必须整段在同一行 (最后一个超长单词例外, 它走 7px 硬切的最后手段)
+        if (nm.length < 30) nm.split(/(?<=-)|\s+/).filter((t) => /^[\x21-\x7e]+$/.test(t)).forEach((t) => assert.ok(r.lines.some((l) => l.includes(t)), "英文片段「" + t + "」不被拆行" + ctx));
+        // 汉字名: 不留单字孤行 (整名 ≥ 2 字时)
+        if (/^[\u4e00-\u9fff]+$/.test(nm) && nm.length >= 2) assert.ok(r.lines.every((l) => l.length >= 2), "汉字名不留孤字" + ctx);
+      });
+      const by = Object.fromEntries(NAMES.map((n, i) => [n, rows[i]]));
+      assert.deepEqual(by.wezard.lines, ["wezard"], "wezard 一行, 不断成 weza/rd: " + JSON.stringify(by.wezard));
+      assert.deepEqual(by["lisct-remote"].lines, ["lisct-", "remote"], "lisct-remote 只在连字符后换行: " + JSON.stringify(by["lisct-remote"]));
+      assert.deepEqual([by.delegate.lines.length, by.remote.lines.length], [1, 1], "delegate / remote 各占一行");
+      assert.deepEqual(by["项目目录名"].lines.map((l) => l.length), [3, 2], "5 字汉字名分 3+2");
+      assert.deepEqual(by["领地名字很长的项目"].lines.map((l) => l.length).reduce((a, b) => a + b), 9, "汉字名全部展示");
+      assert.ok(by.wezard.fs >= by.delegate.fs && by.AB.fs > by.wezard.fs, "字号按最长不可断片段缩放: 短词不小于长词: " + vp.width + JSON.stringify([by.AB, by.wezard.fs, by.delegate.fs]));
+      assert.ok(rows.every((r) => r.row === rows[0].row), "行高不被头像撑开");
+    }
+    globalThis.__extraRooms = []; globalThis.__extraNodes = []; globalThis.__tree = undefined;
+  }
+
+  // ── 窄屏 chat detail 标题: 「<名> 的全部聊天记录」恒单行 (放不下就省略号, 不在「记 / 录」之间折行), 右侧操作区位置不动
+  {
+    const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
+    globalThis.__extraNodes = [{ target: "chat:wrG#sam", kind: "wizard", uid: "w" + "7".padStart(12, "0"), name: "SamDavis0", label: "SamDavis0", base: G, tag: "sam", chat: "群G", cwd: "/w/sam", busy: false, alive: true, lastTs: T0 + 200, rels: [] }];
+    for (const width of [390, 360, 320]) {
+      const pg = await browser.newPage({ viewport: { width, height: 844 } });
+      await pg.addInitScript((c) => { const add = () => { const st = document.createElement("style"); st.textContent = c; document.documentElement.appendChild(st); }; if (document.documentElement) add(); else new MutationObserver((_, o) => { if (document.documentElement) { o.disconnect(); add(); } }).observe(document, { childList: true }); }, css);
+      await pg.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent("chat:wrG#sam") + "&room=", { waitUntil: "load" });
+      await pg.waitForFunction(() => /SamDavis0/.test((document.querySelector(".chathead .rv-ttl") || {}).textContent || ""), null, { timeout: 8000 });
+      const T = await pg.evaluate(() => {
+        const t = document.querySelector(".chathead .rv-ttl"), cs = getComputedStyle(t), head = document.querySelector(".chathead"), acts = document.querySelector(".chathead .ch-acts");
+        const tr = t.getBoundingClientRect(), ar = acts ? acts.getBoundingClientRect() : null, hr = head.getBoundingClientRect();
+        return { text: t.textContent, h: t.offsetHeight, lh: parseFloat(cs.lineHeight), ws: cs.whiteSpace, to: cs.textOverflow, ov: cs.overflow, fs: cs.fontSize, right: tr.right, actsLeft: ar ? ar.left : null, headRight: hr.right, vw: innerWidth, scrollX: document.documentElement.scrollWidth };
+      });
+      assert.equal(T.text, "SamDavis0 的全部聊天记录", "标题文字不变: " + JSON.stringify(T));
+      assert.ok(T.h <= T.lh + 1, "标题只占一行 (高度 ≤ 行高): " + width + JSON.stringify(T));
+      assert.ok(T.ws === "nowrap" && T.to === "ellipsis" && T.ov === "hidden", "放不下时省略号, 不折行: " + JSON.stringify(T));
+      assert.ok(T.actsLeft === null || T.right <= T.actsLeft + .5, "标题不压右侧操作区: " + JSON.stringify(T));
+      assert.ok(T.scrollX <= T.vw, "页面不横向溢出: " + JSON.stringify(T));
+      await pg.close();
+    }
+    globalThis.__extraNodes = [];
   }
 
   await browser.close();

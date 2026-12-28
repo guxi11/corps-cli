@@ -1514,12 +1514,68 @@
   var cardDone = function (c) { return !!c.closedAt || c.blocker === 'done' || c.blocker === 'dropped'; };
   var nodeByUid = function (uid) { var ns = W.nodes || []; for (var i = 0; i < ns.length; i++) if (ns[i].uid === uid) return ns[i]; return null; };
   var holderNode = function (who) { return who && who.kind === 'wizard' ? nodeByUid(who.id) : null; };
-  // 领地名 = 领主工作目录的最后一段 (没有 cwd 才退回领主名); 头像里展示它的全部内容, 字号按「字重」分档 (CSS 的 [data-n]) 自适应。
+  // 领地名 = 领主工作目录的最后一段 (没有 cwd 才退回领主名); 头像里展示它的全部内容, 换行与字号由下面的 terrLayout 算。
   var terrName = function (lord) { var seg = String(lord && lord.cwd || '').split('/').filter(Boolean); return seg.length ? seg[seg.length - 1] : safeName(lord && lord.name || '') || '?'; };
-  // 字重: 全角 (汉字 / 假名 / 全角符号) 算 2, 其余 1 —— 头像里一行放得下的字数与它成反比; 档位 1..4 对应 CSS 里字号 13 / 11 / 9 / 6px。
-  var terrTier = function (name) {
-    var w = Array.from(name || '?').reduce(function (n, c) { return n + (/[\u1100-\u11ff\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/.test(c) || c.codePointAt(0) > 0xffff ? 2 : 1); }, 0);
-    return w <= 4 ? 1 : w <= 8 ? 2 : w <= 14 ? 3 : 4;
+  // 领地名排进 36×36 头像 (内容框 34px): 换行只发生在「词边界」—— 连字符之后 / 空格处, 汉字逐字可断; 绝不在英文词中间断。
+  // 字号 = 能放下的最大值 (13 → 7px, 半像素一档): 最长不可断片段要一行放得下, 行数 × 行高也要放得下; 汉字名按行数均分 (5 字 3+2, 不留单字孤行)。
+  // 返回 {fs, lines}; 宽度是按字形估的 em 数 (略偏宽, 宁小勿溢), 真实排版由 dom 测试量。
+  var FULLW = /[\u1100-\u11ff\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/;
+  var isFull = function (c) { return FULLW.test(c) || c.codePointAt(0) > 0xffff; };
+  var glyphEm = function (c) {
+    return isFull(c) ? 1 : /[iljtf.,;:'|!1I]/.test(c) ? .38 : c === '-' ? .42 : c === 'r' ? .46 : /[mwMW@%]/.test(c) ? .95 : /[A-Z0-9]/.test(c) ? .7 : .6;
+  };
+  // 宽度优先用 canvas 按页面真字体量 (列表在窄屏是隐藏的, DOM 里量不到); 没有 canvas 才退回上面的字形估值。letter-spacing -.03em 按字扣。
+  var emCtx;
+  var measureEm = function (txt) {
+    if (emCtx === undefined) { try { emCtx = document.createElement('canvas').getContext('2d'); } catch (e) { emCtx = null; } }
+    if (emCtx) emCtx.font = '600 100px ' + getComputedStyle(document.body).fontFamily;
+    return emCtx ? emCtx.measureText(txt).width / 100 - .03 * Array.from(txt).length : null;
+  };
+  var TERR_W = 33, TERR_H = 33, TERR_LH = 1.05;
+  var termEm = function (t) { var x = t.trim(), m = measureEm(x); return m === null ? Array.from(x).reduce(function (n, c) { return n + glyphEm(c); }, 0) : m; };
+  // 可断片段: 汉字各自一片; 英文 / 数字一段, 连字符归前一片 (「lisct-」「remote」), 空白只做分隔。
+  var terrTokens = function (name) {
+    var out = [], cur = '', flush = function () { if (cur) out.push(cur); cur = ''; };
+    Array.from(name).forEach(function (c) {
+      if (isFull(c)) { flush(); out.push(c); }
+      else if (/\s/.test(c)) { if (cur) { cur += ' '; flush(); } else if (out.length && !/ $/.test(out[out.length - 1])) out[out.length - 1] += ' '; }   // 空格留在前一片末尾: 只是断点, 文字内容不丢
+      else { cur += c; if (c === '-') flush(); }
+    });
+    flush();
+    return out;
+  };
+  var terrFit = function (tokens, fs) {
+    var cap = TERR_W / fs, full = tokens.every(function (t) { return isFull(t.trim()); });
+    var lines;
+    if (full) {   // 纯汉字: 先定行数, 再均分
+      var per = Math.max(1, Math.floor(cap)), n = Math.ceil(tokens.length / per), at = 0;
+      lines = []; for (var i = 0; i < n; i++) { var k = Math.floor(tokens.length / n) + (i < tokens.length % n ? 1 : 0); lines.push(tokens.slice(at, at + k)); at += k; }
+    } else {      // 混排: 贪心装行; 末行只剩一个汉字时从上一行借一片, 不留孤字
+      lines = [[]]; var w = 0;
+      tokens.forEach(function (t) {
+        var tw = termEm(t); if (w && w + tw > cap) { lines.push([]); w = 0; }
+        lines[lines.length - 1].push(t); w += tw;
+      });
+      var last = lines[lines.length - 1], prev = lines[lines.length - 2];
+      if (prev && last.length === 1 && isFull(last[0]) && prev.length > 1 && isFull(prev[prev.length - 1])) last.unshift(prev.pop());
+    }
+    var lone = full && tokens.length > 1 && lines.some(function (l) { return l.length === 1; });   // 汉字名宁可再缩字号, 也不留孤字
+    var ok = !lone && tokens.every(function (t) { return termEm(t) <= cap; }) && lines.length * fs * TERR_LH <= TERR_H;
+    return { ok: ok, fs: fs, lines: lines.map(function (l) { return l.join(''); }) };
+  };
+  var terrLayout = function (name) {
+    var tokens = terrTokens(String(name || '?').trim()), res = null;
+    for (var fs = 13; fs >= 7 && !(res && res.ok); fs -= .5) res = terrFit(tokens, fs);
+    if (res.ok) return res;
+    // 7px 仍放不下 (超长单词): 最后手段才在词内硬切, 按每行放得下的字数切开。
+    var chars = Array.from(tokens.join('')), out = [], cur = '', w = 0;
+    chars.forEach(function (c) { var cw = c === ' ' ? 0 : glyphEm(c) * 7; if (cur && w + cw > TERR_W) { out.push(cur); cur = ''; w = 0; } cur += c; w += cw; });
+    if (cur) out.push(cur);
+    return { fs: 7, lines: out };
+  };
+  var terrAvatar = function (name, col) {
+    var L = terrLayout(name);
+    return '<span class="av lord" style="--lc:' + col + ';font-size:' + L.fs + 'px" aria-hidden="true"><span class="tx">' + L.lines.map(function (l) { return '<span class="ln">' + esc(l) + '</span>'; }).join('') + '</span></span>';
   };
   // 领地色: 一张固定色表 (每一色与白字对比度 ≥ 4.8, 色相拉开), 按领地名归色 —— 同一领地的所有领主同一色, 不同领地尽量不同色。
   // 领地名的稳定哈希给起点, 按名字序依次占色、撞了顺延到下一个空色 (≤ 表长个领地时两两不同; 同一批领地在任何机器 / 刷新下颜色不变)。
@@ -1606,7 +1662,7 @@
       title = r ? roomTitle(r) : t.room;
       // 没有领主的 room (没挂在任何 duty 树上、room 也没有 wizard host): 头像退回标题前两字, 底色由 room id 稳定哈希。
       var cols = terrColors(S.terrNames || []), terr = t.node ? terrName(t.node) : title, col = t.node && cols[terr] ? cols[terr] : TERR_COLORS[strHash(t.room) % TERR_COLORS.length];
-      av = '<span class="av lord" data-n="' + terrTier(terr) + '" style="--lc:' + col + '" aria-hidden="true">' + esc(terr) + '</span>';
+      av = terrAvatar(terr, col);
       pv = r && r.last ? (r.last.authorName ? safeName(r.last.authorName) + ': ' : '') + r.last.preview : '';
       tip = title + ' · ' + (lordName ? '领主 ' + lordName + ' · ' : '') + '领地 ' + terr;
       // 顶层 = 领主的分身: 点它看这位分身的全部记录 (同成员行); data-room 留着给选中态 / 未读 / 测试定位。
