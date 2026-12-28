@@ -2059,7 +2059,7 @@
       // 从「正在」进来、这一轮在 turn store 里还拿不到: 先给当前这一步的全文 (不截断), 之后轮询拿到了就换成时间线。
       var c = p.cur || {};
       html = '<div class="px-sum">' + procSum({ live: true, steps: [] }).replace(' · 0 步', '') + '</div><div class="px-cur"><div class="px-curk">当前这一步</div>' +
-        (c.tool ? '<pre class="px-curt">' + esc(c.tool + (c.target ? ' ' + c.target : '')) + '</pre>' : '<div class="rv-none">处理中…</div>') + '</div><div class="rv-none">步骤明细稍后可见</div>';
+        (c.tool ? '<pre class="px-curt">' + esc(c.tool + (c.target ? ' ' + c.target : '')) + '</pre>' : '<div class="rv-none">处理中…</div>') + '</div><div class="rv-none">' + esc(p.why || '正在向服务端取这一轮的步骤…') + '</div>';
     }
     else if (p.state !== 'ok') html = '<div class="rv-none">加载中…</div>';
     else html = '<div class="px-sum">' + procSum(p) + '</div>' +
@@ -2122,29 +2122,33 @@
     var l = (D.live || []).filter(function (x) { return x.who === uid; })[0], d = D.doing;
     return l ? { turn: l.turn || '', tool: l.tool, target: l.target, since: l.since } : d && D.uid === uid ? { turn: d.turn || '', tool: d.tool, target: d.target, since: d.since } : null;
   };
-  var procPending = function (p) {
-    var sig = 'pending' + JSON.stringify(p.cur || {});
+  var procPending = function (p, why) {
+    var sig = 'pending' + JSON.stringify(p.cur || {}) + (why || '');
     if (p.state === 'pending' && p.sig === sig) return;
-    p.state = 'pending'; p.sig = sig; drawProcBody();
+    p.state = 'pending'; p.sig = sig; p.why = why || ''; drawProcBody();
   };
   var fetchProc = function () {
     var p = S.proc;
     if (!p) return;
-    if (p.uid && !p.turnId) {
-      var c = liveCurOf(p.uid);
-      if (c) { p.cur = c; if (c.turn) p.turnId = c.turn; }
-      if (!p.turnId) { procPending(p); return; }
-    }
-    api('api/steps', { turn: p.turnId }).then(function (r) {
+    // 「正在」进来的 (uid): 每拍让服务端按成员现判它开着的那一轮 —— 不拿 4s 前的 D.live 快照里的 turn 标识 (拿不到 / 过期都会让面板停在「处理中」)。
+    var q = p.uid ? { uid: p.uid } : { turn: p.turnId };
+    if (p.uid) { var c = liveCurOf(p.uid); if (c) p.cur = c; }
+    api('api/steps', q).then(function (r) {
       if (S.proc !== p) return;
       if (!r.ok) {
-        if (p.uid) { procPending(p); return; }   // 「正在」进来的: 读不到先退化, 下一拍再试 (计时器不停)
-        p.state = 'err'; p.err = r.error || '取不到这一轮'; stopProcTimer(); drawProcBody(); return;
+        if (!p.uid) { p.state = 'err'; p.err = r.error || '取不到这一轮'; stopProcTimer(); drawProcBody(); return; }
+        if (r.why === 'idle' && p.state === 'ok') {   // 看着看着这一轮收口了: 定格已有步骤, 不再轮询
+          p.live = false; p.line = p.steps.length + ' 步 · 已结束';
+          var hl0 = ghead.querySelector('.gs-hl'); if (hl0) hl0.innerHTML = procHeadHTML();
+          stopProcTimer(); drawProcBody(); drawTyping(); return;
+        }
+        procPending(p, r.error || ''); return;   // 读不到先退化并说清原因, 下一拍再试 (计时器不停)
       }
-      var sig = JSON.stringify([r.steps, r.live ? '' : r.line, r.live]);   // 进行中不看 line (含不断变的合计时长)
+      var sig = JSON.stringify([r.turn, r.steps, r.live ? '' : r.line, r.live]);   // 进行中不看 line (含不断变的合计时长)
       if (p.state === 'ok' && sig === p.sig) { if (!r.live) stopProcTimer(); return; }   // 没变: 不碰 DOM (展开的正文 / 滚动位置)
-      var again = p.state === 'ok';
-      p.sig = sig; p.steps = r.steps; p.line = r.line; p.live = r.live; p.state = 'ok';
+      var again = p.state === 'ok' && p.turnId === r.turn;   // 换了一轮 (成员接了新活) 就整块重画
+      p.turnId = r.turn;
+      p.sig = sig; p.steps = r.steps; p.line = r.line; p.live = r.live; p.state = 'ok'; p.why = '';
       var hl = ghead.querySelector('.gs-hl'); if (hl) hl.innerHTML = procHeadHTML();
       if (again) patchProcBody(); else drawProcBody();
       if (!r.live) { stopProcTimer(); drawTyping(); }
@@ -2171,7 +2175,7 @@
     var id = 'live:' + o.uid;
     if (S.proc && S.proc.msgId === id) { closeProc(); return; }
     stopProcTimer();
-    S.proc = { msgId: id, turnId: o.turn || '', uid: o.uid, key: ctxKey(), who: o.who || '', steps: [], line: '', live: true, sig: '', state: o.turn ? 'loading' : 'pending', err: '', timer: 0, cur: { tool: o.tool, target: o.target, since: o.since }, stick: true };
+    S.proc = { msgId: id, turnId: o.turn || '', uid: o.uid, key: ctxKey(), who: o.who || '', steps: [], line: '', live: true, sig: '', state: 'pending', why: '', err: '', timer: 0, cur: { tool: o.tool, target: o.target, since: o.since }, stick: true };
     if (isNarrow()) S.gsSheet = true;
     gbody._mode = '';
     renderGraphSide();
