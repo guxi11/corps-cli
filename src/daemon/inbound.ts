@@ -1,5 +1,6 @@
 // Inbound text router. Hands the message off to the mirror bridge.
 import { DEFAULT_ACCOUNT, isNamedWecom, isNamespaced, parseNs } from "../shared/account-ns.js";
+import { principalOfHuman } from "../shared/user-id.js";
 import { parseMeCommand, USER_NAME_MAX } from "../shared/user-names.js";
 import type { UserNameStore } from "./user-names.js";
 import { claimGroup, claimedOwner, nativeKeyOf, type GroupClaims } from "../shared/chat-owner.js";
@@ -100,7 +101,7 @@ export const resolveName = (base: string, name: string): string => {
 // that group access. DMs collapse to just the sender.
 export const authPrincipals = (msg: BaseMessage): string[] => {
   // 命名空间 id (feishu:ou_x) 已是完整 principal, 不再套 `user:` / `chat:`。
-  const user = isNamespaced(msg.from.userid) ? msg.from.userid : `user:${msg.from.userid}`;
+  const user = principalOfHuman(msg.from.userid);
   // 话题 room (feishu:thread:<C>/<R>) 的准入也认它的容器 (feishu:chat:<C>): 群放行了, 群里的话题就不必再逐个放行。
   if (isNamespaced(msg.chatid)) return [msg.chatid, ...(parseForeignThreadId(msg.chatid) ? [parseForeignThreadId(msg.chatid)!.channel] : []), user];
   if (msg.chattype === "group" && msg.chatid) return [`chat:${msg.chatid}`, user];

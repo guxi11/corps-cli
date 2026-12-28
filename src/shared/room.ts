@@ -208,6 +208,8 @@ export interface MsgRow extends OpBase {
   planId?: string;
   files?: FileRef[];
   origin: MsgOrigin;
+  /** 这句人话是从 web 接入点写进来的 (origin 仍是 inbound, 读侧的「人话」判据原样成立); 只有 mirrors() 认它: web 发进绑定 IM room 的话要由 bot 代发出去。 */
+  via?: "web";
   ext?: string;
   bubble?: { stream: string; expires: number };
   /** daemon 系统行的机器语义 (undelivered / left …), 用于去重, 不给模型推断。 */
@@ -574,11 +576,11 @@ export const msgClosedDone = (s: RoomState, msg: string): boolean => {
 
 // ── 镜像规则 (§3a) ─────────────────────────────────────────────────────
 
-/** 一行进企微 ⇔ room 绑定了传输 ∧ 是 msg ∧ origin ∉ {inbound, migrate} ∧ kind ≠ trigger
+/** 一行进企微 ⇔ room 绑定了传输 ∧ 是 msg ∧ (origin ∉ {inbound, migrate} ∨ via = web) ∧ kind ≠ trigger
  *  ∧ 有内容 (正文或文件至少一样)。空正文无文件的行 (纯 status 关账, 2026-11-23 人报: 空交代被发成
  *  只有身份头的空评论) 不出站 —— 账本里它照常存在并关账, 只是没东西可给人看。 */
 export const mirrors = (row: RoomOp): boolean =>
-  row.op === "msg" && isBoundRoom(row.room) && row.origin !== "inbound" && row.origin !== "migrate" && row.kind !== "trigger"
+  row.op === "msg" && isBoundRoom(row.room) && ((row.origin !== "inbound" && row.origin !== "migrate") || (row.via === "web" && row.origin === "inbound")) && row.kind !== "trigger"
   && (String(row.text ?? "").trim() !== "" || (row.files?.length ?? 0) > 0);
 
 // ── 出站: 一行的目标源 (§4.2, 纯判定; 传输句柄由 daemon 注入) ──────────
@@ -657,6 +659,8 @@ export interface Draft {
   after?: string[];
   planId?: string;
   files?: FileRef[];
+  /** 见 MsgRow.via。 */
+  via?: "web";
   ext?: string;
   bubble?: { stream: string; expires: number };
   sys?: string;
@@ -945,7 +949,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
     ...(d.mention ? { mention: d.mention } : {}), ...(d.atOthers?.length ? { atOthers: d.atOthers } : {}), ...(d.post ? { post: d.post } : {}), ...(d.src ? { src: d.src } : {}), ...(toMonitor ? { monitor: true as const } : {}),
     ...(closes.length ? { closes } : {}), wake: [], ...(d.interrupt ? { interrupt: true } : {}),
     ...(d.for ? { for: d.for } : {}), ...(d.after?.length ? { after: d.after } : {}), ...(d.planId ? { planId: d.planId } : {}),
-    ...(d.files?.length ? { files: d.files } : {}), origin: d.origin, ...(d.ext ? { ext: d.ext } : {}),
+    ...(d.files?.length ? { files: d.files } : {}), origin: d.origin, ...(d.via ? { via: d.via } : {}), ...(d.ext ? { ext: d.ext } : {}),
     ...(d.bubble ? { bubble: d.bubble } : {}), ...(d.sys ? { sys: d.sys } : {}),
   };
   const want = ctx.silent && isDaemon ? [] : wakeTargets(s, draftRow, ctx);
