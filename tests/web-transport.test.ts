@@ -17,6 +17,7 @@ import { isWebRoom, parseWebRoom, webRoomId } from "../src/shared/web-room.js";
 import { createWebTransport, WEB_CAPS } from "../src/daemon/transport/web/index.js";
 import { createTransportRegistry } from "../src/daemon/transports.js";
 import { capsProblems } from "../src/shared/transport.js";
+import { endpointViews } from "../src/shared/transport-view.js";
 import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
 import { createWebChat, type WebChat } from "../src/daemon/web-chat.js";
@@ -423,6 +424,12 @@ assert.equal(store.get("chat:wrOther")!.msgs.length, 0, "被拒的话没有落�
   assert.equal((await codeRoute({})).status, 200, "缺省 = defaultChat 的人");
   cfg.transports.web.linkCode = false;
   assert.ok(!(await codeRoute({ as: "user:alice" })).json.link, "linkCode:false 不给带码链接");
+}
+
+// web 不是 IM 端点: /status.transports 里不列 (否则 corps init 在没有任何 IM 连上时也判就绪)
+{
+  const views = endpointViews({ wecom: { up: false }, web: { up: true }, feishu: { up: true } }, { wecom: true, weixin: false });
+  assert.deepEqual(Object.keys(views).sort(), ["feishu", "wecom"]);
 }
 
 console.log("web-transport.test.ts ok");

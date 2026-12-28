@@ -21,7 +21,8 @@ export const endpointViews = (
   on: EndpointSwitches,
 ): Record<string, EndpointView> =>
   Object.fromEntries(
-    Object.entries(status).map(([key, st]) => {
+    // web 不是 IM 端点 (常驻、无连接可断): 算进「就绪」会让 corps init 在没有任何 IM 连上时也判就绪, 所以不列。
+    Object.entries(status).filter(([key]) => parseInstanceKey(key).kind !== "web").map(([key, st]) => {
       const { kind, account } = parseInstanceKey(key);
       // 命名企微 bot 能出现在 registry 里就是配了凭据 (schema 要求 botId / secret 非空); 「没填」只可能是默认 bot
       const configured = kind === "wecom" && account === DEFAULT_ACCOUNT ? on.wecom : kind === "weixin" ? on.weixin : true;

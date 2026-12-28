@@ -542,10 +542,10 @@ const main = async (): Promise<void> => {
   // 重开的空档里 resume 回旧 sid。
   // 宪章守卫 (见「改配置会不会动到宪章」): 要等下面宪章渲染那一块立起来才有; 之前 (启动时那次自动补名) 只写不比对。
   let guardCharter: CharterGuard = (write) => ({ r: write(), note: Promise.resolve("") });
-  // 首次授权暗号 (docs/guides/claim.md): 每个接入层实例各一条; 名单为空又没配暗号的实例 (企微 / 飞书 / Slack / 命名账号) 此刻各生成一条, 只在 secrets.json 与这行启动日志里出现一次。
+  // 首次授权暗号 (docs/guides/claim.md): 每个接入层实例各一条 (web 不是 IM 接入层: 没有自己的名单, 不认领); 名单为空又没配暗号的实例 (企微 / 飞书 / Slack / 命名账号) 此刻各生成一条, 只在 secrets.json 与这行启动日志里出现一次。
   const claims = createClaimGuard(cfg);
   const claimLog = log.child({ mod: "claim" });
-  const madeClaims = claims.ensurePhrases(registry.all().filter((t) => t.id !== "weixin").map((t) => ({ transport: t.id, ...(t.account ? { account: t.account } : {}) })));
+  const madeClaims = claims.ensurePhrases(registry.all().filter((t) => t.id !== "weixin" && t.id !== "web").map((t) => ({ transport: t.id, ...(t.account ? { account: t.account } : {}) })));
   for (const [key, phrase] of Object.entries(madeClaims)) claimLog.warn({ instance: key }, `首次授权暗号 (一次性, 已写入 secrets.json 的 claim.phrases.${key}): 在该接入层上 **单聊** 发给机器人: ${phrase}`);
   if (claims.armedKeys().length) claimLog.info({ instances: claims.armedKeys() }, "claim armed (暗号见 secrets.json / 配置的 claim.phrases)");
   // 两扇门 (见 inbound.ts InboundBridge): slash 是会话控制 (/new /clear ...), 不落账本, 照旧直接进 pane; 其余人话走 humanLine。
