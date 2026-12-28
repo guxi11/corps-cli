@@ -66,7 +66,8 @@ export const enrichBoard = (board: DutyBoard, states: readonly RoomState[], n: R
 
 // ── wizard 名片: 欠谁 / 谁欠我 ──────────────────────────────────────────
 
-export interface DebtItem { msg: string; room: string; roomLabel: string; title: string; other: string; kind: string; at: number }
+/** `otherWho` = 对方的身份 (名字之外再给一个可寻址的 id, 前端据它把名字做成可点的链接; 旧前端不读它)。 */
+export interface DebtItem { msg: string; room: string; roomLabel: string; title: string; other: string; otherWho?: { kind: string; id: string }; kind: string; at: number }
 export interface Debts { owes: DebtItem[]; owesTotal: number; owed: DebtItem[]; owedTotal: number }
 export const DEBT_MAX = 6;
 
@@ -81,6 +82,7 @@ export const debtsOf = (states: readonly RoomState[], uid: string, n: RenderName
     return {
       msg: x.d.msg, room: x.s.id, roomLabel: n.roomLabel(x.s.id), kind: x.d.kind, at: x.d.at,
       title: (asked ? titleOfRow(asked) : "") || "(无正文)", other: other ? n.nameOf(other) : "",
+      ...(other ? { otherWho: { kind: other.kind, id: other.id } } : {}),
     };
   };
   const byAge = (a: DebtItem, b: DebtItem): number => a.at - b.at;

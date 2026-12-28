@@ -290,7 +290,8 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .chathead .back:hover { color: var(--accent) }
 .chathead .back svg { display: block }
 /* 跳过来之后的返回 (移交行): 同一副无框箭头, 宽屏也露出。 */
-.chathead .back.jb { display: inline-flex }
+.chathead .back.jb { display: inline-flex; width: auto; gap: 2px; padding: 0 10px 0 6px; font-size: 13px; line-height: 1 }
+.chathead .back.jb .jb-t { white-space: nowrap }
 .chathead .back.jb:hover { color: var(--accent) }
 /* 有跳转返回时窄屏只留它一个箭头: 先回跳转前; 没有它时 #tb-back 才是回会话列表。 */
 .chathead:has(.back.jb) #tb-back { display: none }
@@ -993,10 +994,22 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .wz-h { display: block; font-size: 11px; color: var(--faint); letter-spacing: .02em }
 .wz-row.owes .wz-h b { color: #b42318 }
 .wz-row.owed .wz-h b { color: #0969da }
-.wz-d { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; width: 100%; text-align: left; border: 0; background: none; padding: 1px 0; font: inherit; color: var(--ink); cursor: pointer }
+.wz-row.owes, .wz-row.owed { display: flex; flex-direction: column; gap: 5px }
+.wz-row.owed { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--line) }
+.wz-it { display: flex; flex-direction: column; gap: 1px; min-width: 0 }
+.wz-d { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 0; font: inherit; color: var(--ink); cursor: pointer }
 .wz-d:hover .wz-t { color: var(--accent); text-decoration: underline }
-.wz-t { min-width: 0; overflow-wrap: anywhere }
-.wz-o { font-size: 11px; color: var(--faint) }
+.wz-t { display: block; min-width: 0; overflow-wrap: anywhere; line-height: 1.45 }
+/* meta 行: 方向箭头 (欠 = 红 →, 被欠 = 蓝 ←) · 对方名 (可点) · 已开多久 (靠右, 等宽数字) */
+.wz-m { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; line-height: 18px; color: var(--faint) }
+.wz-dir { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 16px; padding: 0 4px; border-radius: 999px; font-size: 11px; line-height: 1; font-weight: 600 }
+.wz-row.owes .wz-dir { background: #fdecec; color: #b42318 }
+.wz-row.owed .wz-dir { background: #eaf2ff; color: #0969da }
+.wz-who { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--mute) }
+button.wz-who { cursor: pointer }
+button.wz-who:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 2px }
+.wz-age { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap }
+.wz-more { font-size: 11px; color: var(--faint) }
 .wz-more { display: block; font-size: 11px; color: var(--faint) }
 
 /* ── web 接入点: 会话入口 / 输入区 / 凭据弹框 (契约 docs/design/web-transport.md §6) ─────────────── */
@@ -1039,6 +1052,15 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .wc-re .wc-ret { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .wc-re .wc-ret b { color: var(--accent); font-weight: 600 }
 .wc-rex { flex: none; border: 0; background: none; color: var(--mute); cursor: pointer; padding: 0 4px; font-size: 12px }
+/* 「对谁说 / 私聊」: 输入框上方一行, 标签 + 下拉 (只有一个对象时是一行字) */
+.wc-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; min-width: 0; font-size: 12px; color: var(--mute) }
+.wc-lab { flex: none; color: var(--faint) }
+.wc-one { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink) }
+.wc-to { min-width: 0; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; font-weight: 600; padding: 2px 6px }
+.wc-to:focus { outline: none; border-color: var(--accent) }
+.web-toast.on:has(.web-toast-act) { pointer-events: auto }
+.web-toast-act { margin-left: 10px; border: 0; border-radius: 6px; padding: 1px 8px; background: #ffffff24; color: #fff; font: inherit; cursor: pointer }
+.web-toast-act:hover { background: #ffffff3d }
 /* 成员视图的落点行: 发给谁 · 哪个 room; 可点开换成「我有写权且它在座」的其它 room。 */
 .wc-dest { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 0; margin-bottom: 6px; font-size: 12px; color: var(--mute); min-width: 0 }
 .wc-dest b { color: var(--accent); font-weight: 600 }
@@ -1055,7 +1077,8 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .wc-dk { flex: none; font-size: 11px; font-weight: 400; color: var(--faint) }
 @media (max-width: 760px) {
   .web-composer { padding: 8px 12px calc(8px + env(safe-area-inset-bottom)) }
-  .wc-row textarea { font-size: 16px }   /* ≥16px: iOS 聚焦时不自动放大页面 */
+  .wc-row textarea { font-size: 16px }
+  .wc-to { font-size: 16px }   /* ≥16px: iOS 聚焦时不自动放大页面 */
 }
 
 /* 「对话」按钮 (名片 / 成员栏) 与消息行的「回复」。 */
