@@ -509,6 +509,7 @@ const Claim = z.object({
 const Tier = z.object({
   model: z.string().default("").describe("当前后端的模型名或 ID; Claude 可用 haiku / sonnet / opus; 空 = CLI 默认"),
   effort: z.enum(EFFORTS).optional().describe("推理档位; 省略 = CLI 默认"),
+  cli: z.enum(CLI_NAMES).optional().describe("这一档改用哪个 CLI 后端起白板成员 (如 standard 走 tclaude 接 DeepSeek); 省略 = 跟 wrc.defaultCli。只管新 spawn / delegate 的白板成员: clone 继承来源后端、领主 / monitor / 已在跑的 pane 不受影响; 写在默认后端的档位表里, model / effort 是这个 CLI 的模型名"),
 });
 export const TIERS = ["mini", "light", "standard", "hard", "ultra"] as const;
 export type TierName = (typeof TIERS)[number];
