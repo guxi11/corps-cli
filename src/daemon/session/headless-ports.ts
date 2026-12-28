@@ -29,7 +29,7 @@ export const headlessAwareSpawn = (real: (a: SpawnArgs) => Promise<SpawnResult>,
     const facts = target ? deps.factsOf?.(target) : undefined;
     // 交接 (handoffId) 要靠 pane 选项记交接身份, 只走 tmux。
     if (!facts || args.handoffId) return real(args);
-    const backend = args.resumeSessionId && args.cli ? args.cli : resolveCliBackend(cfg.wrc).name;
+    const backend = args.cli ? args.cli : resolveCliBackend(cfg.wrc).name;
     const pin = driver.takePin(target);
     const v = judgeDriver(cfg.wrc.headless, { ...facts, target, backend, pinnedTmux: !!pin });
     if (v.driver !== "headless") {

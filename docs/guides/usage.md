@@ -88,6 +88,19 @@ corps ext status · rotate <名字>              # 诊断 / 换口令 (需要 da
 
 支持 `claude` / `claude-internal` / `tclaude` / `codebuddy` / `codex`。daemon 可同时读取不同后端的现有会话；新 pane 的 CLI 统一由 `wrc.defaultCli` 决定（缺省 `claude`），`/new [model] [第一句]` 可选择模型并开始新会话。各后端读自己的 `models.backends.<backend>.tiers`；原生 clone 按父会话实际后端处理 fork。
 
+**按档位换后端（可选，缺省不启用）**：档位可带 `route: {cli, model, effort?}`，让这一档的**白板成员**（`spawn_wizard` / `delegate` / 空白 `clone_wizard`）改用另一个 CLI 后端起，`wrc.defaultCli` 不变；不写 = 行为不变。本档自己的 `model` / `effort` 仍是默认后端的原生值，领主 / monitor（`models.router` 的档位）、带上下文的 clone（fork 必须同后端）、已在跑的 pane 和其余档位都不受影响。例如让 light 档的白板成员走 tclaude 接 DeepSeek（`scripts/tclaude-deepseek.sh` 装成 `~/.local/bin/tclaude`，密钥只读 `DEEPSEEK_API_KEY` 或 `secrets.json` 的 `deepseek.apiKey`，不进仓库）：
+
+```jsonc
+"models": { "backends": { "claude": { "tiers": {
+  "light": { "model": "sonnet", "effort": "medium",
+             "route": { "cli": "tclaude", "model": "deepseek-flash[1m]" } }
+} } } }
+```
+
+热生效，撤掉 `route` 即回退。看是否生效: 成员的 `wizard_whoami` / 名册里的模型是 `deepseek-flash[1m]`，转录落在 `~/.tclaude/projects/`；失败信号是首轮报「issue with the selected model」、pane 停在 onboarding、或退出码 78（没密钥）。
+
+未实测：DeepSeek 端点对多文件改动 / 长链工具调用的稳定性；路由成员之后 `/new` 会回到默认后端。
+
 **Codex**：安装 Codex CLI，先在终端完成 `codex login` 和工作目录信任确认，再设置 `~/.corps/config.jsonc`：
 
 ```jsonc

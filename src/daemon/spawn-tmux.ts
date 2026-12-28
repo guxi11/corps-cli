@@ -1026,8 +1026,8 @@ export interface SpawnArgs {
    *  Mirror mode persists this in mirror-attachments.json so /new respawns
    *  in the user-bound project, not the global default. */
   cwdOverride?: string;
-  /** Owner of a resumed transcript, used to select its original backend.
-   *  Fresh panes always use the configured backend. */
+  /** Backend to launch: a resumed transcript's original owner, or — for a fresh
+   *  pane — the tier's routed `cli` (models.*.tiers.<tier>.cli). Omitted = wrc.defaultCli. */
   cli?: CliBackendName;
   /** Model to put the pane on. Lets sibling `#tag` sessions in one chat run on
    *  different models (a graph node can pick opus for design, haiku for lint).
@@ -1176,7 +1176,8 @@ const charterArg = (cfg: Config, backend: CliBackend, sessionId: string, charter
 };
 
 const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessionId, handoffId, windowName, cwdOverride, cli, model, effort, systemPrompt, forkSession, target }: SpawnArgs): Promise<SpawnResult> => {
-  const backend = resumeSessionId && cli
+  // 点名了后端就用它 (resume 认转录的原后端; 全新会话认档位 `cli` 改道, 不点名 = wrc.defaultCli)。
+  const backend = cli
     ? resolveCliBackend({ ...cfg.wrc, defaultCli: cli })
     : backendFor(cfg);
   activateBackend(backend);
@@ -1565,7 +1566,7 @@ export interface HeadlessLaunch {
  *  claude 2.1.347 支持) —— 不必像 tmux 那样先说一句话再去目录里等分叉文件。 */
 export const headlessLaunchPlan = (args: SpawnArgs): { ok: true; plan: HeadlessLaunch } | { ok: false; reason: string } => {
   const { cfg, log, resumeSessionId, sessionId: freshSessionId, cwdOverride, cli, model, effort, systemPrompt, forkSession, target } = args;
-  const backend = resumeSessionId && cli ? resolveCliBackend({ ...cfg.wrc, defaultCli: cli }) : backendFor(cfg);
+  const backend = cli ? resolveCliBackend({ ...cfg.wrc, defaultCli: cli }) : backendFor(cfg);
   if (!isClaudeFamily(backend.name)) return { ok: false, reason: `无头驱动不支持后端 ${backend.name}` };
   activateBackend(backend);
   const cwd = expandHome((cwdOverride ?? "").trim() || cfg.wrc.cwd);
