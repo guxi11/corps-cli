@@ -22,7 +22,7 @@
 
 - **人的协作**：群就是工作台。几个人在同一个群里提需求、追进度、点审批卡；每个成员的回复都署名 `🫡 名字：`，`.名字` 就能点它。
 - **agent 的协作**：一个群里住着多个有名字、有职责、有记忆的成员。没点名的话由领主接，自己答或派给对口的人；派出去的活不用守着，对方干完会回来交代。
-- **看得清**：每个成员有自己的页面（rolepage）：它说了什么、每一轮怎么做的、和谁说过话、计划到哪一步。
+- **看得清**：每个成员有自己的页面（[chat](docs/guides/rolepage.md)）：它说了什么、每一轮怎么做的、和谁说过话、计划到哪一步；登录后还能直接在页面里说话。
 - **把关**：危险操作（强推 / `DROP` / 删数据卷 / 敏感路径）弹一张审批卡等你点。
 
 ## 快速开始
@@ -60,7 +60,7 @@ corps init
 | 想了解 | 看 |
 | --- | --- |
 | 成员、room、duty、领主、派活与交代 | [docs/guides/members.md](docs/guides/members.md) |
-| 成员页面（rolepage） | [docs/guides/rolepage.md](docs/guides/rolepage.md) |
+| chat（web 接入点：看全部 room 与成员，也能在里面说话） | [docs/guides/rolepage.md](docs/guides/rolepage.md) |
 | 审批粒度、危险名单、`approval.*` | [审批配置](docs/guides/approval-config.md) |
 | 定时任务、说人话改配置、文件、多 CLI、部署、命令速查、常见问题 | [docs/guides/usage.md](docs/guides/usage.md) |
 | 接入飞书 / Slack / 企业微信、多账号 | [docs/guides/transports.md](docs/guides/transports.md) |

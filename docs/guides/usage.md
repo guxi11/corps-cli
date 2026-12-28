@@ -15,7 +15,7 @@
 ```
 
 - **IM → CLI**：消息由守护进程 `tmux paste-buffer` 进 CLI 的输入框——这是唯一能让群里的消息出现在你本机窗口里的通路。图片随消息一起贴进去；尾巴上那段 `<system-reminder>` 是守护进程顺手捎给成员的群况（谁在、忙不忙），不占一轮对话。
-- **CLI → IM**：成员在群里说话只通过 room 工具；你一发消息，群里先挂一个「处理中」气泡，第一条回复把它覆盖。每一轮的工具调用与思考过程记进 [rolepage](rolepage.md)，不刷群。审批卡、投票卡和 `[mirror]` 通知由守护进程直接推。
+- **CLI → IM**：成员在群里说话只通过 room 工具；你一发消息，群里先挂一个「处理中」气泡，第一条回复把它覆盖。每一轮的工具调用与思考过程记进 [chat](rolepage.md)，不刷群。审批卡、投票卡和 `[mirror]` 通知由守护进程直接推。
 - **随时接管**：`tmux ls` 找到会话、`tmux attach -t <会话名>` 回到那个 pane 接着干（会话名 = `wrc.tmuxPrefix` + `-<短 id>`）。所有成员住在同一个 tmux session 的不同窗口里。
 - **重启即续**：电脑重启 / tmux 关了 / daemon 崩了都不掉档：下一条消息自动 `--resume` 把会话拉起来，欠着的话与交代按游标接着投。
 
@@ -35,7 +35,7 @@
 | 我设了什么定时 | 列出任务、时间和下次触发时刻 |
 | 取消那个定时 | 删掉任务 |
 
-认得的说法：`每天 8:00`、`每个工作日晚上9:30`、`每周三下午3点`、`每隔两小时`、`每 30 分钟`、`20 分钟后`、`明早 9 点`、`白天每小时`。每个成员排的任务列在它 rolepage 的「日程」里。
+认得的说法：`每天 8:00`、`每个工作日晚上9:30`、`每周三下午3点`、`每隔两小时`、`每 30 分钟`、`20 分钟后`、`明早 9 点`、`白天每小时`。每个成员排的任务列在它 chat 页的「日程」里。
 
 **任务就是一个文件**：`~/.corps/tasks/<id>.task.mjs`，导出 `when`（何时）/ `gate`（放枪前的检查，可以跑命令，返回 `false` 这一轮就不放，既不花一个 pane 也不出气泡）/ `prompt` / `target`、`fresh` / `quiet`。成员直接编辑它，存盘即生效；gate 在带超时的子进程里跑，卡死不会拖住别的日程。原理见[技术说明](../design/architecture.md#定时任务)。
 
@@ -80,7 +80,7 @@ corps ext wait <req> · inbox · ack <req…> · cancel <req>
 corps ext status · rotate <名字>              # 诊断 / 换口令 (需要 daemon 口令)
 ```
 
-`corps start` 之后外部 agent 就能连：首次连接（带 `--as <名字>`）CLI 自动登记——凭本机的 daemon 口令，不推卡、不需要人点。登记时 daemon 自建一个专属的**接待成员**（`ext-<名>`），外部请求只在它名下开 duty，再由它自己 `delegate`；每个调用方的请求落进它自己的一间 room，接待成员和这间 room 在 rolepage 上可见。接待成员被收紧：除 corps 自家工具外的每个调用都单次发审批卡；改配置、绑 room、排日程、停别的成员等一律拒绝；交还给外部的答案会抹掉口令、密钥形态的字符串；每个调用方有每分钟 / 每天 / 同时未结的额度（缺省 10 / 50 / 5）。配置在 `external.*`（缺省开；在 `principals` 里手写某个调用方 `enabled: false` 即停用它）。设计与安全模型见[技术说明](../design/architecture.md#外部-agent-接入corps-ext)。
+`corps start` 之后外部 agent 就能连：首次连接（带 `--as <名字>`）CLI 自动登记——凭本机的 daemon 口令，不推卡、不需要人点。登记时 daemon 自建一个专属的**接待成员**（`ext-<名>`），外部请求只在它名下开 duty，再由它自己 `delegate`；每个调用方的请求落进它自己的一间 room，接待成员和这间 room 在 chat 上可见。接待成员被收紧：除 corps 自家工具外的每个调用都单次发审批卡；改配置、绑 room、排日程、停别的成员等一律拒绝；交还给外部的答案会抹掉口令、密钥形态的字符串；每个调用方有每分钟 / 每天 / 同时未结的额度（缺省 10 / 50 / 5）。配置在 `external.*`（缺省开；在 `principals` 里手写某个调用方 `enabled: false` 即停用它）。设计与安全模型见[技术说明](../design/architecture.md#外部-agent-接入corps-ext)。
 
 ---
 
@@ -116,8 +116,8 @@ corps ext status · rotate <名字>              # 诊断 / 换口令 (需要 da
 ## 运行与部署
 
 - **三个进程**：常驻 **daemon**（唯一持有各 IM 的长连接；macOS launchd / Linux `systemd --user`）、**hook**（`pre-tool-use.sh`，每次工具调用阻塞式长轮询）、每个 pane 一个小的 **MCP relay**（只用 node 内建模块，几 MB）。hook 与 MCP 都是**按会话注入**的，全机的 CLI settings 里不留 corps 任何东西；`corps sync` 只负责清理老版本写下的注册（codex 目标例外）。
-- **控制面是 unix socket**（缺省 `<stateDir>/run/daemon.sock`，目录 0700、socket 0600）：别的用户连不上，daemon 重启的空隙里也没有可被抢占的端口。**浏览器视图口**（`daemon.host` / `daemon.port`，缺省 `127.0.0.1:17890`）只读、只挂 rolepage 与详情页；被占就从 `port` 起逐个 +1，实际端口写进 `<stateDir>/run/ports.json`，链接以它为准；`daemon.port: 0` 关掉视图口。详见[技术说明](../design/architecture.md#控制面unix-socket-与浏览器视图口)。
-- **独立 svr（可选）**：`corps svr` 起一个只读的详情 / rolepage 服务，部署在大家都够得着的机器上，daemon 用 `daemon.detailRemoteBase` 把记录推过去。同一台机器上的多个 daemon 可以共用一个 svr，票据只看自己那个 daemon 的记录。
+- **控制面是 unix socket**（缺省 `<stateDir>/run/daemon.sock`，目录 0700、socket 0600）：别的用户连不上，daemon 重启的空隙里也没有可被抢占的端口。**浏览器视图口**（`daemon.host` / `daemon.port`，缺省 `127.0.0.1:17890`）只读、只挂 chat 与详情页；被占就从 `port` 起逐个 +1，实际端口写进 `<stateDir>/run/ports.json`，链接以它为准；`daemon.port: 0` 关掉视图口。详见[技术说明](../design/architecture.md#控制面unix-socket-与浏览器视图口)。
+- **独立 svr（可选）**：`corps svr` 起一个只读的详情 / chat 服务（svr 上不能说话；要在 web 里说话请用 daemon 自己的视图口，见 [chat](rolepage.md#在-web-里说话)），部署在大家都够得着的机器上，daemon 用 `daemon.detailRemoteBase` 把记录推过去。同一台机器上的多个 daemon 可以共用一个 svr，票据只看自己那个 daemon 的记录。
 - **小内存机的护栏**：空闲超过 `wrc.mirror.idleReapMin`（60 分钟）的 pane 自动收起（保留绑定，下一条消息 `--resume`）；名下没有任何未办结事项的成员（只在等别人交代，或什么事都没有）更短：空闲超过 `wrc.mirror.idleReapWaitingMin`（5 分钟，`0` 关闭，热生效）就收，有定时任务、挂着审批、有人正看着或正忙的都不收；活 pane 超过 `wrc.mirror.maxPanes`（20）从最久没动的收；Linux 上新建成员前看一眼可用内存（`wrc.memoryGuard`），不够就明说，不把整机推进抖动。**失控重生的熔断**（`wrc.spawnGuard`）：CLI 起不来 / 一起来就退时，同一个成员在 `windowMin`（10 分钟）内重生满 `maxRespawns`（4）次就暂停，群里提示一次，窗口滑出后自动恢复（`/new` 重新计数）；旧 pane 只剩 shell 壳时随重生收掉；tmux 全机 pane 到 `hardMaxPanes`（120）不再新建；都设 `0` 即不设防。详见[技术说明](../design/architecture.md#pane-护栏小内存机与失控的重生循环)。**备用池**（`wrc.sparePool`）提前冷启动好空白 CLI，新会话直接领用，省掉 2~3 秒的冷启动。
 - **fd 与重启**：launchd plist 必须带 `SoftResourceLimits.NumberOfFiles`（模板已设 65536）；Linux 上 `loginctl enable-linger <用户>` 保证 ssh 断开后 daemon 不被停掉（`scripts/install.sh` 会检查）。
 
@@ -159,7 +159,7 @@ corps wx [list|bind|unbind]   # 微信 ClawBot：终端扫码绑定 / 查看 / �
 corps ext <enroll|ask|wait|inbox|ack|cancel|status|rotate>   # 外部 agent 接入
 corps skills [list|install|remove|pin|unpin|update]           # 内置 skill 的落地状态
 corps audit               # 当前会话 token / 成本明细（含 subagent）
-corps svr                 # 起独立的详情 / rolepage 服务
+corps svr                 # 起独立的详情 / chat 服务（只读）
 corps config-path         # 当前使用的配置文件
 corps sync / unsync       # 清掉老版本写进全机的 hook / MCP / env（现在都按会话注入）；codex 目标会写 / 移除它的 hook
 corps update              # 升级：npm 装新版 + 重指 daemon + 清理旧注册
@@ -193,7 +193,7 @@ corps version
 **Q: Linux 上 ssh 一断 daemon 就停了？**
 没开 linger：`loginctl enable-linger <用户>`。
 
-**Q: rolepage 链接打不开 / 端口不对？**
+**Q: chatlink 打不开 / 端口不对？**
 视图口被占会自动换端口，实际端口在 `<stateDir>/run/ports.json`，卡片里的链接已经跟着换；手动拼 URL 时以它为准。
 
 **Q: 企业微信审批日志出现 `93006 invalid chatid`？**
