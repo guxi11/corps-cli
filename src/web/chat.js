@@ -57,6 +57,8 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   };
+  // 稳定哈希 → 8 色之一 (人头像底色 / 帖子 room 头像底色, 同一个名字 / id 永远同一色)。
+  var hueOf = function (s) { var h = 0; s = String(s == null ? '' : s); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h % 8; };
   var api = function (path, params, signal) {
     var p = new URLSearchParams();
     if (TOKEN) p.set('id', TOKEN);
@@ -167,7 +169,7 @@
   // 没设显示名的外传输用户, 名字是 `me-feishu-ou_5062c0…` 这类由 open id 拼出来的东西: 永不露原始 id, 取不到名字就只留 4 位短 hash (全 id 在服务端 / tooltip)。
   var OPENID = /(?:[a-z]+-)*(?:ou|oc|om)_([0-9a-f]{6,})[0-9a-f]*/gi;
   var safeName = function (s) {
-    s = String(s == null ? '' : s).replace(OPENID, function (_, h) { return '用户 ' + h.slice(0, 4); });
+    s = String(s == null ? '' : s).replace(/^(?:feishu|slack|wecom|weixin)(?:@[^:]+)?:(?:user|chat|thread):/i, '').replace(OPENID, function (_, h) { return '用户 ' + h.slice(0, 4); });
     if (!ID_LIKE.test(s)) return s;
     var h = s.indexOf('#');
     return h >= 0 && h < s.length - 1 ? s.slice(h + 1) : '…';
@@ -367,6 +369,21 @@
     var n = r.unread || 0;
     return n ? Math.max(0, Math.min(n, (r.last ? r.last.seq : 0) - (seenSeq[r.id] || 0))) : 0;
   };
+  // ── 查看者与「等我」 (chat-workbench P2) ──
+  // 查看者 = web 登录人; 没登录 = 当前视角 (人或成员)。「等我」= 球在查看者手里的 room: 服务端 room 快照的 `ball` (whoKey → 他手上未决 duty 件数) 里有查看者。
+  // 老 daemon / svr 推来的 world 没有 ball: 查不到 = 0, 没有「等我」组也不报错。
+  var isWebMe = function (who) { return typeof WEB !== 'undefined' && WEB.state === 'authed' && !!WEB.me && !!WEB.me.who && who.kind === WEB.me.who.kind && who.id === WEB.me.who.id; };
+  var viewerKey = function () {
+    if (typeof WEB !== 'undefined' && WEB.state === 'authed' && WEB.me && WEB.me.who) return WEB.me.who.kind + ':' + WEB.me.who.id;
+    if (/^human:/.test(D.role || '')) return D.role;
+    var uid = D.uid || (D.role ? nodeOf(D.role).uid : '');
+    return uid ? 'wizard:' + uid : '';
+  };
+  var viewerName = function () {
+    if (typeof WEB !== 'undefined' && WEB.state === 'authed' && WEB.me && WEB.me.who) return safeName(WEB.me.who.name || WEB.me.who.id);
+    return D.role ? roleNodeName() : '';
+  };
+  var ballOf = function (r) { var k = viewerKey(); return k && r.ball ? (r.ball[k] || 0) : 0; };
   var SVGNS = 'http://www.w3.org/2000/svg';
   // 节点统一大小 (外接圆半径 NODE_R), 聪明程度不再靠大小, 改用多边形边数 (见 polySides / polyPts): 半径进力模拟 (rOf) 与帽子的落点。
   var NODE_R = 10;
@@ -1324,11 +1341,34 @@
     return !!r.bound || !isPrivateRoom(r) ||
       (r.members || []).some(function (m) { return m.who && m.who.kind === 'human'; });
   };
-  // 视图开关照 main 的「聊天 / 关系」小开关 (.vt): 列表下挂在第一个分组标题右端, 图下挂在图的标题行。
-  // 一对图标: 同一套 14px 线描 (stroke 1.5, 圆头), 列表 = 三行带点的条目, 图 = 三个节点连成一张网。
-  var LIST_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="3" cy="4" r=".9" fill="currentColor" stroke="none"/><circle cx="3" cy="8" r=".9" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r=".9" fill="currentColor" stroke="none"/><path d="M6.5 4H14M6.5 8H14M6.5 12H14"/></svg>';
-  var TREE_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 5.2 4.6 10.8M8 5.2l3.4 5.6M5.6 12.4h4.8"/><circle cx="8" cy="4" r="2" fill="var(--card)"/><circle cx="3.8" cy="12.4" r="2" fill="var(--card)"/><circle cx="12.2" cy="12.4" r="2" fill="var(--card)"/></svg>';
-  // 时间范围下拉: 列表与图共用 (main 的 .sp 小下拉), 挂在标题行右端、视图开关左边。
+  // 顶部分段导航: 对话 | 关系图 | 看板 | 统计 —— 四个视图是平级的, 不是列表的附属小字。
+  // 当前态 = 看板 / 统计面板开着就是它们, 否则看侧栏是列表还是图。
+  var NAV = [
+    ['chat', '对话', '聊天列表: 按「等我 → 进行中 → 最近」分组'],
+    ['graph', '关系图', '关系图: room 与成员的二部图'],
+    ['board', '看板', 'duty 看板: 按状态与时间范围看每一条账 (开着 / 已超时 / 已完成 / 已取消)'],
+    ['stats', '统计', '统计: 按模型的用量 (tokens/分钟)、调用耗时与 tok/s、并行数'],
+  ];
+  var navCur = function () { return S.pane === 'board' ? 'board' : S.pane === 'stats' ? 'stats' : S.view === 'graph' ? 'graph' : 'chat'; };
+  var sideNav = function () {
+    var cur = navCur();
+    return '<nav class="nav-seg" role="tablist" aria-label="视图">' + NAV.map(function (n) {
+      return '<button type="button" role="tab" class="' + (n[0] === cur ? 'on' : '') + '" aria-selected="' + (n[0] === cur) + '" data-nav="' + n[0] + '" title="' + esc(n[2]) + '">' + n[1] + '</button>';
+    }).join('') + '</nav>';
+  };
+  var goNav = function (v) {
+    if (v === navCur()) return;
+    if (v === 'board' || v === 'stats') { setReading(true); setPane(v); return; }
+    if (S.pane === 'board' || S.pane === 'stats') setPane('msgs');   // 先回消息面板 (它会重画侧栏), 再换列表 / 图
+    setSide(v === 'graph' ? 'graph' : 'list');
+  };
+  // 列表筛选 (全部 / 有人 / 仅成员) + 时间范围: 同一行, 选择记 localStorage。原「群聊 / 会话」分组降为这里的筛选。
+  var LF_KEY = 'corps.role.listFilter';
+  var LFS = [['all', '全部', '所有 room'], ['people', '有人', '有人参与: 绑定传输的群 / 单聊 / 帖子, 或有人发过话的 room'], ['wizard', '仅成员', '只有 agent: dm / adhoc']];
+  S.lf = 'all';
+  try { var lfSaved = localStorage.getItem(LF_KEY); if (LFS.some(function (x) { return x[0] === lfSaved; })) S.lf = lfSaved; } catch (e) { /* 隐私模式 */ }
+  var lfPass = function (r) { return S.lf === 'people' ? isPeopleRoom(r) : S.lf === 'wizard' ? !isPeopleRoom(r) : true; };
+  // 时间范围下拉: 列表与图共用 (main 的 .sp 小下拉)。
   var winSelect = function () {
     return dropdown('win', {
       ic: '⏱', end: true, title: '时间范围: 只列这段时间内有动静的 room (正在看的 room、有未读的 room、留着待交代 duty 的 room 照常显示); 图上只画这段时间内有消息的 room 及其成员',
@@ -1336,22 +1376,24 @@
       items: WINS.map(function (w) { return { v: String(w[0]), on: w[0] === WIN, html: '<span class="id">' + w[1] + '</span>' }; }),
     });
   };
-  var BOARD_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="3.2" height="10" rx="1"/><rect x="6.4" y="3" width="3.2" height="6.5" rx="1"/><rect x="10.8" y="3" width="3.2" height="8.2" rx="1"/></svg>';
-  var sideTools = function () {
-    var graph = S.view === 'graph';
-    return winSelect() +
-      '<button class="vt" data-side="' + (graph ? 'list' : 'graph') + '" title="' + (graph ? '换成聊天列表' : '换成关系图') + '">' +
-      (graph ? LIST_SVG + '列表' : TREE_SVG + '图') + '</button>' +
-      '<button class="vt' + (S.pane === 'board' ? ' on' : '') + '" data-board="1" title="duty 看板: 按状态与时间范围看每一条账 (开着 / 已超时 / 已完成 / 已取消)">' + BOARD_SVG + '看板</button>' +
-      '<button class="vt' + (S.pane === 'stats' ? ' on' : '') + '" data-stats="1" title="统计: 按模型的用量 (tokens/分钟)、调用耗时与 tok/s、并行数">' + STATS_SVG + '统计</button>';
+  var listFilter = function () {
+    return '<div class="lf"><span class="lf-seg" role="group" aria-label="筛选">' + LFS.map(function (x) {
+      return '<button type="button" class="' + (x[0] === S.lf ? 'on' : '') + '" data-lf="' + x[0] + '" title="' + esc(x[2]) + '">' + x[1] + '</button>';
+    }).join('') + '</span>' + winSelect() + '</div>';
   };
   var sideHead = function (label) {
-    return '<div class="convs-h"><h2><span>' + esc(label) + '</span>' + sideTools() + '</h2></div>';
+    return sideNav() + '<div class="convs-h"><h2><span>' + esc(label) + '</span>' + winSelect() + '</h2></div>';
   };
   var bindHead = function () {
-    convsEl.querySelectorAll('[data-side]').forEach(function (b) { b.onclick = function () { setSide(b.getAttribute('data-side')); }; });
-    convsEl.querySelectorAll('[data-stats]').forEach(function (b) { b.onclick = function () { setReading(true); setPane(S.pane === 'stats' ? 'msgs' : 'stats'); }; });
-    convsEl.querySelectorAll('[data-board]').forEach(function (b) { b.onclick = function () { setReading(true); setPane(S.pane === 'board' ? 'msgs' : 'board'); }; });
+    convsEl.querySelectorAll('[data-nav]').forEach(function (b) { b.onclick = function () { goNav(b.getAttribute('data-nav')); }; });
+    convsEl.querySelectorAll('[data-lf]').forEach(function (b) {
+      b.onclick = function () {
+        S.lf = b.getAttribute('data-lf');
+        try { localStorage.setItem(LF_KEY, S.lf); } catch (e) { /* 隐私模式 */ }
+        convsEl._html = '';
+        renderSide();
+      };
+    });
     bindDropdown(convsEl, 'win', function (v) {
       WIN = +v;
       try { localStorage.setItem(WIN_KEY, String(WIN)); } catch (e) { /* 隐私模式 */ }
@@ -1370,41 +1412,73 @@
   // 头像照 main 的群头像: 前 4 位成员的头像拼成一块 (单人 room 就是那一位)。
   // 例外: 频道 / 帖子是传输形态, 列表里也要一眼认出 —— 头像换成它们自己的图标 (成员拼块认不出「这是频道还是群」)。
   var memberLabel = function (m) { return m.who && m.who.kind === 'human' ? '👤' : (nodeOf(nodeIdOf(m.who)).label || WZ.tierEmoji()); };
+  // 帖子 / 频道: 标题前两字 + 由 room id 稳定哈希出的 8 色底 (取代千篇一律的文档图标); 其余 room 仍是前 4 位成员头像拼成的一块。
+  var roomLetter = function (r) {
+    var t = Array.from(roomTitle(r) || '#');
+    var cs = t.filter(function (c) { return /[\p{L}\p{N}]/u.test(c); });
+    return (cs.length ? cs.slice(0, 2).join('') : t[0] || '#').toUpperCase();   // 前两个字: 只一个字时同字同色的帖子分不开
+  };
+  // 底色: id 哈希给起点; 同样两个字、同一色的帖子 (「bind host…」「bind workspace…」) 按 id 序顺延到下一个空色, 保证两两可区分。
+  // 对全部 room 算一遍 (不是只对当前列表), 换筛选 / 时间窗不会让颜色跳。
+  var tileHues = function () {
+    if (S.tileFor === W.rooms) return S.tileHue;
+    var used = {}, out = {};
+    (W.rooms || []).filter(function (r) { return isContainer(r) || isThread(r); }).sort(function (a, b) { return a.id < b.id ? -1 : 1; }).forEach(function (r) {
+      var key = roomLetter(r), taken = used[key] || (used[key] = {}), h = hueOf(r.id), i = 0;
+      while (taken[h] && i++ < 8) h = (h + 1) % 8;
+      taken[h] = true; out[r.id] = h;
+    });
+    S.tileFor = W.rooms; S.tileHue = out;
+    return out;
+  };
   var roomAvatar = function (r) {
-    if (isContainer(r) || isThread(r)) return '<span class="av">' + esc(roomIcon(r)) + '</span>';
+    if (isContainer(r) || isThread(r)) { var th = tileHues()[r.id]; return '<span class="av tile t' + (th === undefined ? hueOf(r.id) : th) + '" aria-hidden="true">' + esc(roomLetter(r)) + '</span>'; }
     var ms = (r.members || []).slice(0, 4);
     if (!ms.length) return '<span class="av">' + esc(roomIcon(r)) + '</span>';
     return '<span class="av mosaic n' + ms.length + '" aria-hidden="true">' + ms.map(function (m) { return '<i>' + esc(memberLabel(m)) + '</i>'; }).join('') + '</span>';
   };
+  // 每行状态位三选一 (优先级从高到低): 等你 (琥珀, 球在查看者手里) → 进行中 N (蓝点 + 未决 duty 数) → 未读数 (灰底数字)。都没有 = 留空。
+  var roomStatus = function (r, un) {
+    if (ballOf(r)) return '<b class="ci-st wait" title="球在你手里: 有 ' + ballOf(r) + ' 件事等你交代 / 回复">等你</b>';
+    if (r.openDuties > 0) return '<b class="ci-st go" title="本 room 还有 ' + r.openDuties + ' 件未决事项"><i></i>进行中 ' + r.openDuties + '</b>';
+    if (un) return '<b class="ub" title="' + esc('未读 ' + un + ' 条') + '">' + (un > 99 ? '99+' : un) + '</b>';
+    return '';
+  };
   var roomItem = function (r) {
     // 选中态不进 HTML (切 room 时整张列表因此重建 ~25-80ms): 由 syncListSel 单独切 class。
-    var pv = r.last ? (r.last.authorName ? r.last.authorName + ': ' : '') + r.last.preview : '';
-    var nm = isPrivateRoom(r) ? 'wizard' : 'chat';
-    // 角标 = 未读数 (与图上红点同一个数, 见 unreadOf); 原来角标上的「未决 duty 数」挪进悬停提示, 成员栏的「待交代」仍在。
+    var pv = r.last ? (r.last.authorName ? safeName(r.last.authorName) + ': ' : '') + r.last.preview : '';
     var un = unreadOf(r);
     return '<button class="ci" data-room="' + esc(r.id) + '" title="' + esc(roomTitle(r) + ' · ' + roomKindWord(r) + ' · ' + (r.members || []).length + ' 人' + (un ? ' · 未读 ' + un + ' 条' : '') + (r.openDuties ? ' · 未决 duty ' + r.openDuties + ' 件' : '')) + '">' +
       roomAvatar(r) + '<span class="b">' +
-      '<span class="l1"><span class="t"><span class="nm ' + nm + '">' + esc(roomTitle(r)) + '</span></span>' +
+      '<span class="l1"><span class="t"><span class="nm">' + esc(roomTitle(r)) + '</span></span>' +
         '<span class="ts">' + esc(r.last ? fmtAgo(r.last.at) : '') + '</span></span>' +
-      '<span class="l2"><span class="pv">' + esc(pv) + '</span>' +
-        (un ? '<b class="ub" title="' + esc('未读 ' + un + ' 条' + (r.openDuties ? ' · 未决 duty ' + r.openDuties + ' 件' : '')) + '">' + (un > 99 ? '99+' : un) + '</b>' : '') + '</span>' +
+      '<span class="l2"><span class="pv">' + esc(pv) + '</span>' + roomStatus(r, un) + '</span>' +
       '</span></button>';
+  };
+  // 分组按注意力: 等我 (球在查看者手里; 空则不画) → 进行中 (有未决 duty) → 最近。组内沿用 scopedRooms 的「最后动静」序。
+  var LGROUPS = [
+    ['wait', '等我', '球在你手里: 有事等你交代 / 回复'],
+    ['doing', '进行中', '有未决事项, 球不在你手里'],
+    ['recent', '最近', '其余 room, 按最后动静排序'],
+  ];
+  var groupRooms = function (rooms) {
+    var by = { wait: [], doing: [], recent: [] };
+    rooms.forEach(function (r) { by[ballOf(r) ? 'wait' : r.openDuties > 0 ? 'doing' : 'recent'].push(r); });
+    return by;
   };
   var bindRoomItem = function (e) { e.onclick = function () { toggleRoom(e.getAttribute('data-room')); }; };
   var renderList = function () {
     gStop();
-    var rooms = scopedRooms();
-    var groups = rooms.filter(isPeopleRoom), convs = rooms.filter(function (r) { return !isPeopleRoom(r); });
+    var rooms = scopedRooms().filter(lfPass);
+    var by = groupRooms(rooms);
     var its = {};
     rooms.forEach(function (r) { its[r.id] = roomItem(r); });
-    // 照 main: 分组标题「群聊 N」「会话 N」, 开关挂在第一个标题的右端; 空着的那一组不画。
-    var sec = function (title, tip, list, item) {
-      return list.length ? '<h2 title="' + esc(tip) + '"><span>' + title + '</span><span>' + list.length + '</span></h2>' + list.map(item).join('') : '';
-    };
     var wrap = function (item) {
-      var body = sec('群聊', '有人参与: 绑定传输的群 / 单聊 / 帖子, 或有人发过话的 room', groups, item) +
-        sec('会话', '只有 agent: dm / adhoc', convs, item) || '<h2><span>群聊</span><span>0</span></h2>';
-      return '<div class="rv-list">' + body.replace('</h2>', sideTools() + '</h2>') + '</div>';
+      var body = LGROUPS.map(function (g) {
+        var list = by[g[0]];
+        return list.length ? '<h2 class="lg-' + g[0] + '" title="' + esc(g[2]) + '"><span>' + g[1] + '</span><span>' + list.length + '</span></h2>' + list.map(item).join('') : '';
+      }).join('') || '<div class="rv-none">这个范围里没有 room —— 换个时间范围或筛选看看。</div>';
+      return sideNav() + listFilter() + '<div class="rv-list">' + body + '</div>';
     };
     var html = wrap(function (r) { return its[r.id]; });
     // 骨架 = 标题 / 开关 / room 的顺序, 条目内容留空: 骨架没变时只有个别条目的内容 (未读角标 / 预览 / 时间) 变了。
@@ -1476,6 +1550,7 @@
     var app = $('#app');
     if (app) app.classList.toggle('side-list', S.view !== 'graph');
     applySbw();
+    if (typeof drawHome === 'function' && isHome()) drawHome();   // 世界快照每 6s 来一次: 空态的件数跟着走 (没变不动 DOM)
     if (S.pbView !== S.view) { S.pbView = S.view; S.panelBox = null; }   // 列表 / 图两种视角的侧栏宽度不同: 换视角后重读一次面板尺寸
     if (S.view === 'graph') renderGraph(); else renderList();
   };
@@ -1702,7 +1777,6 @@
   // 一行 = 头像栏 + 消息体。消息体自上而下: 头行 (名字 · 时间 · 至多 1 个状态) → 活动条 / 过程框 (产出这句话的那一轮, 挂在消息内部) → 气泡。
   // 三种权重: 人话 / 普通发言 = 标准气泡; progress = 紧凑行 (无引用、细蓝条); 关账回复 (m.closed) = 交代卡。
   // 「回复」「过程」「行 id」收进 hover 才出现的行内工具条 (触屏常显)。去向 `→ x` 只在有歧义时画。
-  var hueOf = function (s) { var h = 0; s = String(s == null ? '' : s); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h % 8; };
   // 头像: wizard = 圆角方 + tier emoji (名册节点的 label, 不在前端写 emoji 字面量); 人 = 圆形 + 名字首字 (底色按名字稳定哈希); 其余 (corps 系统) = 灰色齿轮。
   var avatarHTML = function (who, name, nid, cls) {
     var k = who && who.kind, node = nid ? ' data-node="' + esc(nid) + '"' : '';
@@ -1785,7 +1859,7 @@
   var msgHTML = function (m, ctx, cont) {
     var author = nodeIdOf(m.author);
     // 「我」= 当前视角 (role): 它说的行靠右, 其余靠左 —— room 选中与否都一样。
-    var me = m.author.kind === 'human' ? author === D.role
+    var me = m.author.kind === 'human' ? (author === D.role || isWebMe(m.author))
       : m.author.kind === 'wizard' && (isRoleId(author) || (!!D.uid && m.author.id === D.uid));
     var to = shownTo(m, ctx), hand = isHandoff(m), prog = m.status === 'progress';
     var room = ctx && m.roomLabel ? roomTagOf(m.room, m.roomLabel) : '';
@@ -3100,6 +3174,7 @@
     return { top: thread.scrollTop, pinned: thread.scrollHeight - thread.scrollTop - thread.clientHeight < 90, anchor: anchor };
   };
   var restore = function (st) {
+    if (typeof isHome === 'function' && isHome()) return;   // 空态摘要自己管滚动 (drawHome)
     if (st.pinned) { thread.scrollTop = thread.scrollHeight; return; }
     if (st.anchor) {
       for (var i = 0; i < inner.children.length; i++) {
@@ -3111,7 +3186,7 @@
     }
     thread.scrollTop = st.top;
   };
-  var scrollBottom = function () { thread.scrollTop = thread.scrollHeight; };
+  var scrollBottom = function () { thread.scrollTop = typeof isHome === 'function' && isHome() ? 0 : thread.scrollHeight; };   // 空态摘要从顶读起, 不是贴底
   // 左上角 = 这一页的主张: 站在谁的位置上 (role, 视角), 它一睁眼背着什么 (宪章), 家在哪、什么时候出生。
   // 永远是 role 的名片: 选中 room 只换右侧的 detail, 不换名片。
   var fact = function (ic, txt, tip, attr, tone) {
@@ -3180,7 +3255,7 @@
     // 选中 room 时不挂: session 只作用于「全部记录」那一页。
     var sess = !D.roomId && (D.sessions || []).length > 1 ? sessPicker() : '';
     el.innerHTML = '<div class="id"><span class="av">' + esc(w.label || WZ.tierEmoji()) + '</span><span class="l">' +
-      '<span class="nl"><span class="cp" title="' + esc('点击复制 ' + (w.name || w.id)) + '"><span class="nm">' + esc(w.name || w.id) + '</span></span>' +
+      '<span class="nl"><span class="cp" title="' + esc('点击复制 ' + (w.name || w.id) + (w.id && w.id !== w.name ? ' · ' + w.id : '')) + '"><span class="nm">' + esc(safeName(w.name || w.id)) + '</span></span>' +
       '<span id="rb-st">' + st + '</span><span id="rb-sp">' + sess + '</span>' + (w.kind === 'wizard' ? webTalkBtn(w.name || w.id, 'web-talk') : '') + '</span>' +
       (facts ? '<span class="facts">' + facts + '</span>' : '') +
       '</span></div>' + (w.description ? '<p class="job">' + esc(w.description) + '</p>' : '') + wzNow();
@@ -3201,15 +3276,28 @@
     document.title = (w.label ? w.label + ' ' : '') + (w.name || w.id) + ' · chat';
     setFavicon(w.label);
   };
+  // detail 头的副行 (chat-workbench §4.2): 成员头像叠放 + 人数 · 进行中 N · 传输徽标 · 以 x 身份。
+  var roomSub = function (r) {
+    var ms = D.members || [];
+    var stack = ms.slice(0, 4).map(function (m) { return avatarHTML({ kind: m.kind }, m.name, nodeIdOf({ kind: m.kind, id: m.id }), 'xs'); }).join('');
+    var n = ms.length || (r.members || []).length;
+    var duties = (D.duties || []).length || r.openDuties || 0;
+    var tp = r.transport ? (r.kindLabel || TRANSPORT_WORD[r.transport] || r.transport) : '仅本地';
+    var who = viewerName();
+    return (n ? '<span class="rv-mem" title="' + esc(ms.map(function (m) { return m.name; }).join('、')) + '"><span class="av-stack">' + stack + '</span>' + n + ' 人</span>' : '') +
+      (duties ? '<span class="rv-st go" title="本 room 还有 ' + duties + ' 件未决事项">进行中 ' + duties + '</span>' : '') +
+      '<span class="rv-tp" title="' + esc(r.transport ? '承载传输: ' + (TRANSPORT_WORD[r.transport] || r.transport) : '不绑定任何 IM, 只在 web / rolepage 里') + '">' + esc(tp) + '</span>' +
+      (who ? '<span class="rv-as" title="' + esc('当前视角: ' + who + ' (消息按 ta 的位置排左右, 自己说的靠右)') + '">以 ' + esc(who) + ' 身份</span>' : '');
+  };
+  var TRANSPORT_WORD = { wecom: '企微', weixin: '微信', feishu: '飞书', slack: 'Slack', web: 'web' };
   var renderRoom = function () {
     if (S.pane === 'board') return renderBoardPane();
     if (S.pane === 'stats') return renderStatsPane();
     if (S.pane === 'plan') return renderWizard(true);   // 日程是 role 的另一面: 选中着 room 也照样画它
     var r = D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 };
     var label = roomTitle(r);
-    // 顶栏 = room 名 (+ 有 role 时一枚「👁 role 名」与 ×): 视角的详情在左上名片; host / 成员 / 绑定在成员侧栏。
-    header(esc(label), '', membersBtn(), !!D.role,
-      D.role ? '<span class="rv-pov-tag" title="' + esc('当前视角: ' + roleNodeName() + ' (消息按 ta 的位置排左右, 自己说的靠右)') + '">👁 ' + esc(roleNodeName()) + '</span>' : '');
+    // 顶栏 = room 名 (最多两行, 不截断) + 副行 (成员头像叠放 · 人数 · 进行中 N · 传输徽标 · 以谁的身份看): 视角只在副行写一处; 视角的详情在左上名片, host / 成员 / 绑定在成员侧栏。
+    header(esc(label), roomSub(roomById(D.roomId) || r), membersBtn(), false, '');
     var gso = $('#gs-open'); if (gso) gso.onclick = function () { setGsSheet(!S.gsSheet); };
     rolebar();
     renderUsage();
@@ -3222,9 +3310,47 @@
     renderSide();
   };
   var LOADING_HTML = '<div class="rv-none rv-loading">加载中…</div>';
+  // ── 空态 (没选 room、也没有一位 wizard 的时间轴可看): 一张工作台摘要 ──
+  // 「等我 N 件 · 进行中 M 件」+ 等我的 room + 最近 room 入口, 不留白。N / M 是件数 (未决 duty), 来自 room 快照的 ball / openDuties。
+  // 人视角 / 没有视角时才画; wizard 视角的「全部聊天记录」时间轴本身就是它的首页。
+  var isHome = function () { return !D.roomId && (!S.pane || S.pane === 'msgs') && (!D.role || /^human:/.test(D.role)); };
+  var HOME_N = 6;
+  var homeHTML = function () {
+    var rooms = (W.rooms || []).slice().sort(function (a, b) { return (b.last ? b.last.at : 0) - (a.last ? a.last.at : 0); });
+    var wait = rooms.filter(ballOf), rest = rooms.filter(function (r) { return !ballOf(r); });
+    var waitN = wait.reduce(function (n, r) { return n + ballOf(r); }, 0);
+    var doing = rest.filter(function (r) { return r.openDuties > 0; });
+    var doingN = doing.reduce(function (n, r) { return n + r.openDuties; }, 0);
+    var sec = function (cls, title, list) {
+      return list.length ? '<section class="hm-sec ' + cls + '"><h3>' + title + ' <span>' + list.length + '</span></h3>' + list.slice(0, HOME_N).map(roomItem).join('') + '</section>' : '';
+    };
+    var recent = rest.filter(function (r) { return !(r.openDuties > 0); }).slice(0, HOME_N);
+    return '<div class="home"><div class="hm-sum">' +
+      (viewerKey() ? '<div class="hm-card wait' + (waitN ? ' has' : '') + '"><b>' + waitN + '</b><span>件等我</span></div>' : '') +
+      '<div class="hm-card go' + (doingN ? ' has' : '') + '"><b>' + doingN + '</b><span>件进行中</span></div></div>' +
+      sec('wait', '等我的', wait) + sec('doing', '进行中', doing) + sec('recent', '最近', recent) +
+      (rooms.length ? '' : '<div class="rv-none">还没有 room —— 说一句话, 或者在群里 .name 点名一个成员。</div>') + '</div>';
+  };
+  var drawHome = function () {
+    var html = homeHTML();
+    var cur = inner.firstElementChild;
+    if (cur && cur.classList.contains('home') && inner._homeHtml === html) return;
+    var fresh = !(cur && cur.classList.contains('home')), top = thread.scrollTop;
+    inner.innerHTML = html; inner._homeHtml = html;
+    thread.scrollTop = fresh ? 0 : top;   // 从别的页 (时间轴 / room) 切过来: 回到摘要顶
+    inner.querySelectorAll('[data-room]').forEach(bindRoomItem);
+    inner.querySelectorAll('.home .ci').forEach(function (e) { e.classList.remove('on'); });
+  };
   var renderWizard = function (skipBody) {
     if (S.pane === 'board') return renderBoardPane();
     if (S.pane === 'stats') return renderStatsPane();
+    if (isHome()) {
+      header('工作台', '', '');
+      rolebar(); renderGraphSide(); renderUsage();
+      drawHome();
+      renderSide();
+      return;
+    }
     var w = D.wizard || { name: D.role, label: WZ.tierEmoji() };
     var plan = S.pane === 'plan';
     // 顶栏只有标题与视角切换: 模型 / 在线 / 职责都属于这个 role, 在左上名片 (模型在底部用量条上)。
@@ -3839,7 +3965,7 @@
   var toBottom = $('#to-bottom'), tbRaf = 0;
   var syncToBottom = function () {
     tbRaf = 0;
-    if (toBottom) toBottom.hidden = thread.scrollHeight - thread.scrollTop - thread.clientHeight <= 80;
+    if (toBottom) toBottom.hidden = (typeof isHome === 'function' && isHome()) || thread.scrollHeight - thread.scrollTop - thread.clientHeight <= 80;
   };
   var askSyncToBottom = function () { if (!tbRaf) tbRaf = requestAnimationFrame(syncToBottom); };
   if (toBottom) {

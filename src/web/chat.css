@@ -1210,3 +1210,71 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   .rv-hbar { flex-wrap: wrap; row-gap: 2px }
   .rv-hbar .rv-ht { flex-basis: 100%; order: 3; white-space: normal }
 }
+
+/* ══ 工作台 P2: 导航 / 列表 / detail 头 / 空态 (docs/design/chat-workbench-redesign.md §4.1 · §4.2) ═══════ */
+/* 顶部分段导航: 对话 | 关系图 | 看板 | 统计 */
+.convs .nav-seg { display: flex; gap: 2px; margin: 8px 8px 2px; padding: 3px; border-radius: 9px; background: #0000000a }
+.nav-seg button { flex: 1; min-width: 0; border: 0; border-radius: 7px; padding: 4px 0; background: none; color: var(--mute); font-size: 12.5px; line-height: 20px; cursor: pointer; white-space: nowrap }
+.nav-seg button:hover { color: var(--ink) }
+.nav-seg button.on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px #0000001f }
+/* 筛选行: 全部 / 有人 / 仅成员 + 时间范围 */
+.lf { display: flex; align-items: center; gap: 8px; margin: 8px 10px 0 }
+.lf-seg { display: inline-flex; gap: 2px }
+.lf-seg button { border: 0; border-radius: var(--r-chip); padding: 1px 8px; background: none; color: var(--mute); font-size: 12px; line-height: 20px; cursor: pointer }
+.lf-seg button:hover { color: var(--ink) }
+.lf-seg button.on { background: var(--them); color: var(--ink); font-weight: 600 }
+.lf .sp[data-dd="win"] { margin-left: auto }
+/* 分组标题: 按注意力。等我 = 琥珀, 进行中 = 蓝, 最近 = 中性 */
+.convs h2.lg-wait > span:first-child { color: var(--st-wait); font-weight: 600 }
+.convs h2.lg-doing > span:first-child { color: var(--st-go); font-weight: 600 }
+.convs h2.lg-recent > span:first-child { color: var(--mute); font-weight: 600 }
+/* 列表行: 标题一律墨色, 类型交给头像; 头像 36 */
+.ci > .av { width: 36px; height: 36px; border-radius: 10px }
+.ci .t, .ci .t .nm { color: var(--ink); font-weight: 600 }
+.ci .l2 { margin-top: 1px }
+.ci > .av.tile { border-radius: 10px; color: #fff; font-size: 13px; font-weight: 600; letter-spacing: -.02em; box-shadow: none }
+.ci > .av.tile.t0 { background: #3d6fe0 } .ci > .av.tile.t1 { background: #0f8a6c } .ci > .av.tile.t2 { background: #c06a14 } .ci > .av.tile.t3 { background: #8a49c0 }
+.ci > .av.tile.t4 { background: #c23f6c } .ci > .av.tile.t5 { background: #2b8aa3 } .ci > .av.tile.t6 { background: #66762a } .ci > .av.tile.t7 { background: #7a5f4e }
+/* 状态位 (每行至多一个): 等你 / 进行中 N / 未读数 */
+.ci-st { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 17px; white-space: nowrap }
+.ci-st.wait { background: var(--st-wait); color: #fff }
+.ci-st.go { background: var(--st-go-bg); color: var(--st-go) }
+.ci-st.go i { width: 6px; height: 6px; border-radius: 50%; background: var(--st-go) }
+.ci .ub { background: var(--st-off); }
+
+/* detail 头: 标题最多两行不截断; 副行 = 头像叠放 · 进行中 · 传输徽标 · 以谁的身份 */
+.chathead { min-height: 0; align-items: flex-start }
+.chathead .ch-who { align-items: flex-start }
+.chathead .back { margin-top: 2px }
+.chathead .rv-ttl { font-size: 16px; line-height: 22px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }
+.chathead .rv-sub { gap: 4px 10px; margin-top: 4px }
+.chathead .rv-mem { display: inline-flex; align-items: center; gap: 6px; color: var(--mute) }
+.av-stack { display: inline-flex }
+.av-stack .av-x { margin-left: -6px; box-shadow: 0 0 0 2px var(--card); cursor: default }
+.av-stack .av-x:first-child { margin-left: 0 }
+.av-x.xs { width: 20px; height: 20px; font-size: 11px; border-radius: 6px }
+.av-x.xs.av-h { border-radius: 50%; font-size: 10px }
+.rv-tp { padding: 0 6px; border-radius: var(--r-chip); background: var(--them); color: var(--mute); font-size: 11px; line-height: 18px }
+.rv-as { color: var(--faint) }
+
+/* 空态: 工作台摘要 */
+.home { max-width: 640px; margin: 0 auto; padding: 8px 4px 24px }
+.hm-sum { display: flex; gap: 12px; margin-bottom: 18px }
+.hm-card { flex: 1; display: flex; align-items: baseline; gap: 8px; padding: 14px 16px; border-radius: var(--r-card); background: var(--paper); border: 1px solid var(--line); color: var(--mute) }
+.hm-card b { font-size: 28px; line-height: 1; font-weight: 600; color: var(--faint); font-variant-numeric: tabular-nums }
+.hm-card.wait.has { background: var(--st-wait-bg); border-color: color-mix(in srgb, var(--st-wait) 30%, var(--line)); color: var(--st-wait) }
+.hm-card.wait.has b { color: var(--st-wait) }
+.hm-card.go.has { background: var(--st-go-bg); border-color: color-mix(in srgb, var(--st-go) 30%, var(--line)); color: var(--st-go) }
+.hm-card.go.has b { color: var(--st-go) }
+.hm-sec { margin-bottom: 14px }
+.hm-sec h3 { margin: 0 4px 4px; font-size: 12px; font-weight: 600; color: var(--mute) }
+.hm-sec h3 span { font-weight: 400; color: var(--faint) }
+.hm-sec.wait h3 { color: var(--st-wait) }
+.hm-sec.doing h3 { color: var(--st-go) }
+@media (max-width: 760px) { .hm-sum { gap: 8px } .hm-card { padding: 10px 12px } .hm-card b { font-size: 22px } }
+/* 头: 标题在上、副行在下 (原来是并排) */
+.chathead .ch-who { flex-direction: column; gap: 0; align-items: stretch }
+.chathead .ch-who .rv-trow { min-width: 0 }
+.thread-in > .home { width: 100%; box-sizing: border-box; min-width: 0 }
+.home .hm-sec, .home .hm-card, .home .ci { min-width: 0 }
+.home .ci { max-width: 100% }

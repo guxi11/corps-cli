@@ -136,6 +136,8 @@
 
 验收: 列表首屏不滚动就能看到全部「等我」; 每行最多一个状态位; 帖子 room 头像两两可区分; 未选 room 时右栏非空。
 
+**已落 (P2 契约)**: `RoomFact.ball?: Record<whoKey, number>` (`shared/room-view.ts` `ballHolders`) —— whoKey = `kind:id`, 值 = 该 room 内球在此人手里的未结 duty 数; 无未结则整个字段省略。只加字段, 既有字段不变; wizard 处理人的 duty 最后一行是 `need` (球已回给提问者) 不计; 只看 room 内, 不用跨 room 的 `ballElsewhere`。`/api/world` 与推给 svr 的 `WorldFacts.rooms` 原样透传 (`chat-http.ts` 共用), 旧 daemon / svr 没有该字段时前端「等我」组不出现、不报错。前端「我」= 网页登录人 `kind:id`, 否则当前视角 (`human:` 角色 / wizard uid) —— `viewerKey()`。帖子 / 频道 room 的头像 = 标题前两字 + 8 色底 (id 哈希起点, 同字同色按 id 序顺延, `tileHues()`), 全局算一遍所以换筛选不跳色。列表筛选 (全部 / 有人 / 仅成员) 记 localStorage `corps.role.listFilter`; 空态 `isHome()` = 无 room 选中、消息页、视角为人或无视角。
+
 ### P3 — 上下文面板的壳 + 过程进右栏
 
 改动: §4.4 的面板壳 (三种模式、收起、加宽、窄屏 sheet); §4.3 (活动条点击 → 右栏「过程」模式, 消息内不再展开); `turn-digest` 补类别计数; `role-render` 输出步骤行结构; 线程底部「正在」指示。壳先于 P4, 因为事项段与成员模式都住在它里面。
