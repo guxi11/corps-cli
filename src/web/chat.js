@@ -1609,7 +1609,8 @@
       terrLine = '<span class="ci-terr" style="--lc:' + col + '">' + esc(terr) + '</span>';
       pv = r && r.last ? (r.last.authorName ? safeName(r.last.authorName) + ': ' : '') + r.last.preview : '';
       tip = title + ' · ' + (lordName ? '领主 ' + lordName + ' · ' : '') + '领地 ' + terr;
-      attrs = ' data-room="' + esc(t.room) + '"';
+      // 顶层 = 领主的分身: 点它看这位分身的全部记录 (同成员行); data-room 留着给选中态 / 未读 / 测试定位。
+      attrs = ' data-room="' + esc(t.room) + '"' + (t.node && t.node.target ? ' data-role="' + esc(t.node.target) + '"' : '');
     } else {
       var node = t.node, nid = node ? node.target : '';
       title = t.title || '(没有标题)';
@@ -1707,7 +1708,9 @@
   var syncListSel = function () {
     convsEl.querySelectorAll('.ci').forEach(function (e) {
       var role = e.getAttribute('data-role');
-      var on = role ? !D.roomId && !!D.role && isRoleId(role) : !!D.roomId && e.getAttribute('data-room') === D.roomId;
+      var top = e.classList.contains('top'), room = e.getAttribute('data-room');
+      // 顶层同时认两种选中: 打开着它的 room, 或在看它那位领主分身的全部记录 (data-role)。
+      var on = (top && !!D.roomId && room === D.roomId) || (role ? !D.roomId && !!D.role && isRoleId(role) : !!D.roomId && room === D.roomId);
       if (e.classList.contains('on') !== on) e.classList.toggle('on', on);
     });
   };

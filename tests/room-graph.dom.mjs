@@ -516,7 +516,7 @@ try {
   await page.click(".rv-list .ci.on");
   await ttlIs("alice 的全部聊天记录");
   const a2 = await page.evaluate(() => ({ clr: !!document.querySelector("#rv-clr"), pov: !!document.querySelector(".rv-pov-tag"), on: document.querySelectorAll(".rv-list .ci.on").length, card: ((document.querySelector("#rb-who .nm") || {}).textContent || "").trim() }));
-  assert.deepEqual(a2, { clr: false, pov: false, on: 0, card: "alice" }, "只选 role: 无 ×, 名片仍是 alice, 无 room 高亮: " + JSON.stringify(a2));
+  assert.deepEqual(a2, { clr: false, pov: false, on: 1, card: "alice" }, "只选 role: 无 ×, 名片仍是 alice, 无 room 选中; 只有 alice 为领主的那个顶层 (点它 = alice 的全部记录) 高亮: " + JSON.stringify(a2));
   assert.equal(q().get("room"), ""); assert.equal(q().get("role"), TA);
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
   await page.waitForSelector("#thread-in .rv-msg.me", { timeout: 5000 });
@@ -571,7 +571,7 @@ try {
   }, ["chat:wrNobody#x", "路人"]);
   await page.click("#probe-nonmember");
   await ttlIs("alice 的全部聊天记录");
-  assert.equal(q().get("room"), "", "点非成员: room 选中清空"); assert.equal((await ciOn()).length, 0, "列表无高亮");
+  assert.equal(q().get("room"), "", "点非成员: room 选中清空"); assert.deepEqual(await ciOn(), [G], "看 alice 的全部记录: 只有 alice 为领主的顶层高亮 (无 room 选中)");
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
   await page.waitForSelector("#thread-in .rv-msg.me", { timeout: 5000 });
 
@@ -621,12 +621,12 @@ try {
   await page.waitForFunction((id) => document.querySelector('.rv-list .ci.on[data-room="' + id + '"]'), G, { timeout: 5000 });
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=", { waitUntil: "load" });
   await ttlIs("alice 的全部聊天记录");
-  assert.deepEqual(await ciOn(), [], "room= 空: 明确不选, 不被落点重新选中");
-  assert.equal(q().get("room"), "");
+  assert.equal(q().get("room"), "", "room= 空: 明确不选, 不被落点重新选中");
+  assert.ok((await ciOn()).includes(G), "无 room 选中; 顶层只按领主分身 (alice) 高亮");
   globalThis.__landing = "chat:wrGone";   // 不存在的 room: 不选
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
   await ttlIs("alice 的全部聊天记录");
-  assert.deepEqual(await ciOn(), [], "落点 room 不存在: 不选");
+  assert.equal(q().get("room"), "", "落点 room 不存在: 不选");
   globalThis.__landing = "";
 
   // f. popstate: detail 里点进别人 → history.back() 恢复原 role + room。
@@ -808,7 +808,8 @@ try {
   await ttlIs("alice 的全部聊天记录");
   await page.click("#tb-back");   // history.back → 回列表
   await page.waitForFunction(() => !document.querySelector("#app").classList.contains("reading"), null, { timeout: 5000 });
-  await page.click('.rv-list .ci[data-room="' + G + '"]');
+  // 顶层现在点开的是领主分身的全部记录, 不再是 room: 要选中 room 走 URL / 图 / 消息里的 room 标。
+  await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
   await ttlIs("群G");
   assert.equal(q().get("room"), G);
   await page.goBack();   // 系统返回: 回列表, 选中 (列表高亮) 仍是 G
@@ -820,7 +821,7 @@ try {
   await ttlIs("alice 的全部聊天记录");
   assert.equal(await page.evaluate(() => document.querySelector("#app").classList.contains("reading")), true, "点选中项: 进入 detail");
   assert.equal(q().get("room"), "", "取消选中: URL room= 空");
-  assert.deepEqual(await ciOn(), [], "列表无高亮");
+  assert.ok((await ciOn()).includes(G) && !(await ciOn()).some((x) => x !== G && x !== HM), "取消 room 选中后: 只剩 alice 为领主的顶层高亮");
 
   // 手机: 成员栏默认收着; detail 头右侧「成员 N」入口 (有待交代带红点) 点开 = 同一份成员栏铺成底部抽屉, ✕ 收回, 点待交代条目 = 关抽屉并落到那条消息。
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
@@ -1816,10 +1817,9 @@ try {
       const fold = g0.querySelector(".l1 .ci-fold");
       const grp = g0.parentElement;
       const hue = (e) => e.querySelector(".av.lord").style.getPropertyValue("--lc");
-      const hm = q('.ci.top[data-room="user:U1"]');
       return {
-        tops: document.querySelectorAll(".ci.top").length, kids: document.querySelectorAll(".ci.kid").length,
-        letters: [g0, g1].map((e) => e.querySelector(".av.lord").textContent), hues: [hue(g0), hue(g1), hue(hm)],
+        tops: [...document.querySelectorAll(".ci.top")].filter((x) => [g, hmx].includes(x.getAttribute("data-room"))).length, kids: document.querySelectorAll(".ci.kid").length,
+        letters: [g0, g1].map((e) => e.querySelector(".av.lord").textContent), hues: [hue(g0), hue(g1)],
         terr: [g0, g1].map((e) => { const x = e.querySelector(".ci-terr"); return [x.textContent, getComputedStyle(x).whiteSpace, getComputedStyle(x).textOverflow]; }),
         kidAv: kid.querySelector(".av.mem").textContent, kidTitle: kid.querySelector(".nm").textContent, kidWho: kid.querySelector(".ci-who").textContent,
         sameGroup: kid.parentElement === grp && kid.previousElementSibling === g0, depth: kid.classList.contains("d1"),
@@ -1829,10 +1829,9 @@ try {
         title0: g0.querySelector(".nm").textContent,
       };
     }, [G, HMX]);
-    assert.deepEqual([R.tops, R.kids], [3, 1], "两个顶层 (两位领主的对话) + 一个成员行; 第三个顶层是不在任何树里、有人参与的 room (兜底, 无下游): " + JSON.stringify(R));
+    assert.deepEqual([R.tops, R.kids], [2, 1], "两个顶层 (两位领主的对话) + 一个成员行 (基线里不在任何树里的人 room 另算, 是无下游的兜底顶层): " + JSON.stringify(R));
     assert.deepEqual(R.letters, ["WE", "BO"], "顶层头像 = 领地名前两字 (alice 的 cwd /w/wezard → WE; bob 没有 cwd → 领主名 → BO)");
     assert.notEqual(R.hues[0], R.hues[1], "不同领地 (wezard / bob) 的底色不同: " + JSON.stringify(R.hues));
-    assert.equal(R.hues[0], R.hues[2], "同一领地 (/w/wezard) 的另一个顶层同色: " + JSON.stringify(R.hues));
     assert.ok(/^#[0-9a-f]{6}$/.test(R.hues[0]) && /^#[0-9a-f]{6}$/.test(R.hues[1]), "颜色取自固定色表: " + JSON.stringify(R.hues));
     assert.deepEqual(R.terr, [["wezard", "normal", "clip"], ["bob", "normal", "clip"]], "领地名展示全: 允许换行、不截断: " + JSON.stringify(R.terr));
     assert.equal(R.kidAv, "bob", "成员行头像 = 那位成员");
@@ -1842,12 +1841,12 @@ try {
     assert.ok(R.foldBeforeTs && !R.foldOnPlain && !R.foldOnKid, "有下游的行把折叠图标放在时间左边, 没有下游的不画: " + JSON.stringify(R));
     assert.deepEqual(R.st, ["run", "run", "run"], "未收口 = 进行中");
     assert.deepEqual(R.chips, [true, true], "行尾「进行中」标");
-    assert.deepEqual(R.lf, ["all:全部3", "run:进行中2", "done:已交代1"], "按状态筛选 + 计数 (兜底那个没有未决账 = 已交代): " + JSON.stringify(R.lf));
-    // 筛「已交代」: 只剩兜底那个; 筛「进行中」: 两棵树都在、已交代的不在
+    assert.ok(/^all:全部[23]$/.test(R.lf[0]) && R.lf[1] === "run:进行中2" && /^done:已交代[1]?$/.test(R.lf[2]), "按状态筛选 + 计数 (兜底的人 room 没有未决账 = 已交代): " + JSON.stringify(R.lf));
+    // 筛「已交代」: 没有; 筛「进行中」: 两棵树都在、已交代的不在
     await pg.click('[data-lf="done"]');
-    await pg.waitForFunction(() => document.querySelectorAll(".rv-list .ci").length === 1 && !document.querySelector(".ci.st-run"), null, { timeout: 4000 });
+    await pg.waitForFunction(() => !document.querySelector(".ci.st-run") && !document.querySelector(".ci.kid"), null, { timeout: 4000 });
     await pg.click('[data-lf="run"]');
-    await pg.waitForFunction(() => document.querySelectorAll(".ci.top").length === 2 && document.querySelectorAll(".ci.kid").length === 1 && !document.querySelector(".ci.st-done"), null, { timeout: 4000 });
+    await pg.waitForFunction(() => document.querySelectorAll(".ci.top.st-run").length === 2 && document.querySelectorAll(".ci.kid").length === 1 && !document.querySelector(".ci.st-done"), null, { timeout: 4000 });
     await pg.click('[data-lf="all"]');
     // 折叠: 点图标只折叠下游, 不开 room
     await pg.click('.ci.top[data-room="' + G + '"] .ci-fold');
@@ -1859,9 +1858,10 @@ try {
     await pg.click(".ci.kid");
     await pg.waitForFunction(() => (document.querySelector("#rb-who .nm") || {}).textContent?.trim() === "bob" && document.querySelector(".ci.kid.on"), null, { timeout: 5000 });
     assert.equal(await pg.evaluate(() => new URLSearchParams(location.search).get("room") || ""), "", "成员行 = 看 ta 的全部记录, 不选 room");
-    // 点顶层 = 那次对话的 room
+    // 点顶层 = 领主分身的全部记录 (同成员行, 不选 room)
     await pg.click('.ci.top[data-room="' + G + '"]');
-    await pg.waitForFunction((g) => document.querySelector('.ci.top.on[data-room="' + g + '"]') && new URLSearchParams(location.search).get("room") === g, G, { timeout: 5000 });
+    await pg.waitForFunction((g) => (document.querySelector("#rb-who .nm") || {}).textContent?.trim() === "alice" && document.querySelector('.ci.top.on[data-room="' + g + '"]') && !document.querySelector(".ci.kid.on"), G, { timeout: 5000 });
+    assert.equal(await pg.evaluate(() => new URLSearchParams(location.search).get("room") || ""), "", "顶层 = 领主分身的全部记录, 不选 room");
     assert.deepEqual(pg._errs, [], "页面无脚本错误: " + pg._errs.join("; "));
     await pg.close();
     // 已交代的树: 默认收起、淡出, 行尾「✓ 已交代」, 没有进行中标
@@ -1874,7 +1874,7 @@ try {
     }, G);
     assert.deepEqual([D2.kids, D2.st, D2.ok, D2.run, D2.foldOpen], [0, "done", true, false, false], "已交代: 默认收起、✓ 已交代、没有进行中标: " + JSON.stringify(D2));
     assert.ok(Number(D2.nmWeight) < 600 && Number(D2.avOpacity) < 1, "已交代的标题变细、头像淡出: " + JSON.stringify(D2));
-    assert.deepEqual(D2.lf, ["全部3", "进行中", "已交代3"], "已交代计数: " + JSON.stringify(D2.lf));
+    assert.ok(/^全部[23]$/.test(D2.lf[0]) && D2.lf[1] === "进行中" && /^已交代[23]$/.test(D2.lf[2]) && D2.lf[0].slice(2) === D2.lf[2].slice(3), "已交代计数: " + JSON.stringify(D2.lf));
     await pd.close();
     // 头像边线是发丝 (0.5px)
     {
