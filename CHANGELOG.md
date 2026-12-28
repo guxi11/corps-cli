@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Changed
+- **介绍页改由本仓 GitHub Actions 直接部署到 GitHub Pages, 不再镜像到 `guxi11/guxi11.github.io` (人 z)** — 新增 `.github/workflows/pages.yml`: push 到 `main` 且 `site/**` 变动 (或手动 `workflow_dispatch`) 时 `configure-pages` → `upload-pages-artifact` (path `site`) → `deploy-pages`, `concurrency` 防并发部署。**线上地址变了: `https://guxi11.com/corps/` → `https://guxi11.com/corps-cli/`** (`guxi11.github.io` 绑了自定义域 `guxi11.com`, 项目页挂在其下); `site/index.html` 的 canonical / `og:url` / `og:image` 与 README 的演示页链接同步改; 站内资源本来就是相对路径 (`./assets/…`), 子路径下不受影响。仓库 Settings → Pages 的 Source 须为 "GitHub Actions"。
+
+### Removed
+- **`scripts/sync-site.sh`** — 镜像到 `guxi11.github.io` 的 `corps/` 子目录的脚本, 由上面的 workflow 取代。io 仓里旧的 `corps/` 目录由人确认后另行删除 (在那之前 `guxi11.com/corps/` 仍可访问)。
+
 ## [0.3.12] - 2026-12-28
 
 ### Security
