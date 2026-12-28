@@ -115,11 +115,25 @@ export const eventsOf = (items: readonly TurnItem[]): ToolEvent[] => {
 
 export const digestTurn = (items: readonly TurnItem[]): TurnDigest => digestEvents(eventsOf(items));
 
+/** 命令开头的「铺垫」: 变量赋值 (`S=/a/b …;` / `B=$(cmd …) &&` / `X="a b" `) 与 `cd <dir> &&` —— 读不出在干什么, 摘要里先剥掉 (反复剥, 直到碰到正事)。 */
+const LEAD = /^\s*(?:(?:export\s+)?[A-Za-z_]\w*=(?:\$\([^)]*\)|"[^"]*"|'[^']*'|\S*)\s*(?:;|&&)?|cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:;|&&))\s*/;
+export const stripLead = (cmd: string): string => {
+  let cur = cmd;
+  for (let n = 0; n < 12; n++) { const next = cur.replace(LEAD, ""); if (next === cur) break; cur = next; }
+  return cur.trim() ? cur : cmd;   // 剥光了 (整条都是赋值) = 保留原样, 总比空着强
+};
+
+/** Bash 的摘要: 优先工具入参里的 description (一句人话); 没有才用命令 (剥掉铺垫后取首行裁 56 字)。 */
+export const bashSummary = (input: Record<string, unknown>): string => {
+  const d = strOrEmpty(input.description);
+  return d ? clipLine(d, 56) : clipLine(stripLead(strOrEmpty(input.command)), 56);
+};
+
 /** 调用的「对象」: 文件 → 短路径; 命令 → 首行截断; 搜索 → 关键词; MCP 工具 → 空 (名字本身就说明了)。 */
 const targetOf = (e: ToolEvent): string => {
   const i = asRecord(e.input);
   const n = e.name.toLowerCase();
-  if (isBash(e.name)) return clipLine(strOrEmpty(i.command).replace(/^\s*cd\s+\S+\s*&&\s*/, ""), 56);
+  if (isBash(e.name)) return bashSummary(i);
   if (n === "read" || EDIT_TOOLS.has(n)) { const p = strOrEmpty(i.file_path) || strOrEmpty(i.notebook_path) || strOrEmpty(i.path); return p ? shortPath(p) : ""; }
   if (n === "grep" || n === "glob") return clipLine(strOrEmpty(i.pattern), 40);
   if (n === "websearch") return clipLine(strOrEmpty(i.query), 40);
@@ -132,6 +146,12 @@ export const liveLineOf = (items: readonly TurnItem[]): LiveLine | undefined => 
   const last = eventsOf(items).sort((a, b) => a.ts - b.ts).at(-1);
   return last ? { tool: toolLabel(last.name), target: targetOf(last), at: last.ts } : undefined;
 };
+
+/** 「正在」指示的行: 只在这一轮还没收口时给; 取最近一次非 room 工具的调用 (chat_reply / chat_say 不是在「干活」),
+ *  一件也没有 (刚开轮 / 只发过话) = 空 tool, 前端写「处理中」。轮已收口 = 不给 (成员空闲 / 休眠时那是旧账, 不是此刻在跑)。 */
+export const activeLine = (items: readonly TurnItem[], closed: boolean): LiveLine | undefined =>
+  closed ? undefined : (liveLineOf(items.filter((i) => i.t !== "tool_use" || !isRoomTool(i.toolName))) ?? { tool: "", target: "", at: 0 });
+
 
 const fmtMs = (ms: number): string => {
   const s = Math.round(ms / 1000);
@@ -172,6 +192,8 @@ export interface Step {
   id: string; kind: StepKind; name: string;
   /** 参数摘要: 文件短路径 / 命令首 56 字 / 关键词; 派活类 = 活的标题 (第一句)。 */
   target: string;
+  /** hover 用的完整命令 (只有 Bash, 摘要用了 description 或剥过铺垫时才给; 裁到 600 字)。 */
+  full?: string;
   /** 耗时 (有回包才有)。 */
   ms?: number;
   /** ok 完成 · fail 失败 (红) · run 还在跑 · wait 等审批 (琥珀, 置顶)。 */
@@ -210,6 +232,7 @@ export const stepsOf = (items: readonly TurnItem[], live = true): Step[] => {
     return {
       id: u.toolUseId, kind, name: toolLabel(u.toolName), ts: u.ts,
       ...(kind === "dispatch" ? dispatchTarget(u, r?.body) : { target: targetOf(ev) }),
+      ...(isBash(u.toolName) && strOrEmpty(asRecord(u.toolInput).command) ? { full: strOrEmpty(asRecord(u.toolInput).command).slice(0, 600) } : {}),
       ...(r ? { ms: Math.max(0, r.ts - u.ts) } : {}),
       state: waiting.has(u.toolUseId) ? "wait" : !r ? (live ? "run" : "ok") : FAIL_BODY.test(r.body) ? "fail" : "ok",
     };

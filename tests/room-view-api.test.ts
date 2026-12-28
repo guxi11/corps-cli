@@ -179,6 +179,31 @@ const run = async (): Promise<void> => {
   });
   assert.equal(svrDuties, 503);
 
+  // (夹具的 ticket 轮 closed、createdAt = now-1s: 下面开着的轮必须比它更新, 才是该成员「最近一轮」)
+  // ── /api/room 的 live (线程底部「正在」): 成员 busy 且这一轮没收口才给; 收口 / 空闲 = 不给, 时长 = 本轮已用 ──
+  {
+    const turn = (id: string, closed: boolean, createdAt: number, items: unknown[]): TurnDetailRecord => ({ kind: "turn", id, createdAt, updatedAt: now, closed,
+      target: "chat:wrG#guide", sessionId: "s1", userQuery: "x", items } as unknown as TurnDetailRecord);
+    const tu = (id: string, name: string, input: unknown, ts: number) => ({ t: "tool_use", toolUseId: id, toolName: name, toolInput: input, ts });
+    const liveOf = async (busy: boolean, recs: TurnDetailRecord[]) => {
+      const f2: WorldFacts = { ...facts, wizards: [{ ...facts.wizards[0]!, busy }, facts.wizards[1]!] };
+      const st = { get: (id: string) => (id === "t-ticket" ? ticket : recs.find((r) => r.id === id)), list: () => [ticket, ...recs] } as unknown as DetailStore;
+      const r2 = createChatRoutes(st, () => f2, undefined, rooms);
+      return (await get(r2.room, "id=t-ticket&room=chat:wrG")).live as Array<{ name: string; tool: string; target: string; since: number }>;
+    };
+    const old = turn("t-old", true, now - 56 * 60_000, [tu("u1", "mcp__corps__chat_reply", { re: "x" }, now - 56 * 60_000)]);
+    const stale = await liveOf(true, [old]);
+    assert.deepEqual(stale.map((x) => [x.tool, x.target, x.since]), [["", "", 0]], "轮已收口但成员 busy: 只说「正在处理」, 不拿旧账 (chat_reply / 56 分钟) 当「正在」");
+    const open = turn("t-open", false, now - 200, [tu("u2", "Bash", { command: "S=/a/b; npm test", description: "跑测试" }, now - 100)]);
+    const on = await liveOf(true, [old, open]);
+    assert.equal(on.length, 1);
+    assert.deepEqual([on[0]!.name, on[0]!.tool, on[0]!.target, on[0]!.since], ["alice", "Bash", "跑测试", now - 200], "开着的轮: 最近一次工具 + 摘要是人话, 时长从本轮开始算");
+    assert.deepEqual(await liveOf(false, [old, open]), [], "成员不忙 (空闲 / 休眠) 就不给");
+    const quiet = turn("t-q", false, now - 200, [tu("u3", "mcp__corps__chat_reply", { re: "x" }, now - 100)]);
+    const q = await liveOf(true, [quiet]);
+    assert.deepEqual([q[0]!.tool, q[0]!.target], ["", ""], "开着的轮里只发过话: 不写 chat_reply, tool 为空 (前端「正在处理」)");
+  }
+
   // ── 路由表: 旧接口不再存在 ──────────────────────────────────────────
   const table = chatRouteTable(routes);
   assert.ok(table["GET /api/room"] && table["GET /api/wizard"] && table["GET /api/duties"]);

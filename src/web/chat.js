@@ -1833,7 +1833,7 @@
     var go = s.kind === 'dispatch' && s.room && s.msg ? '<button type="button" class="px-go" data-room="' + esc(s.room) + '" data-msg="' + esc(s.msg) + '" title="打开派活的那个 room">↗</button>' : '';
     var open = !!PX.open[s.id];
     return '<li class="px-step k-' + esc(s.kind) + ' st-' + esc(s.state) + (open ? ' open' : '') + '" data-use="' + esc(s.id) + '">' +
-      '<div class="px-row" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '"><span class="px-k" title="' + esc(KIND_WORD[s.kind] || '') + '">' + esc(KIND_WORD[s.kind] || '') + '</span>' + main + dur + st + go + '</div>' +
+      '<div class="px-row" role="button"' + (s.full ? ' title="' + esc(s.full) + '"' : '') + ' tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '"><span class="px-k" title="' + esc(KIND_WORD[s.kind] || '') + '">' + esc(KIND_WORD[s.kind] || '') + '</span>' + main + dur + st + go + '</div>' +
       '<div class="px-body"' + (open ? '' : ' hidden') + '>' + (open ? (PX.body[s.id] !== undefined ? PX.body[s.id] : '<div class="rv-none">加载中…</div>') : '') + '</div></li>';
   };
   var procWho = function () { return S.proc && S.proc.who ? S.proc.who : ''; };
@@ -1932,8 +1932,8 @@
     var live = D.roomId && S.pane !== 'board' && S.pane !== 'stats' && S.pane !== 'plan' ? (D.live || []) : [];
     if (!live.length) { typingEl.hidden = true; typingEl._html = ''; return; }
     var html = live.slice(0, 2).map(function (l) {
-      return '<span class="ty-one">' + avatarHTML({ kind: 'wizard', id: l.who }, l.name, l.who, 'xs') + '<b>' + esc(safeName(l.name)) + '</b> 正在: ' + esc(l.tool) + (l.target ? ' <code>' + esc(l.target) + '</code>' : '') +
-        ' · 已 <span class="tg-dur live" data-since="' + esc(l.since) + '">' + esc(fmtDur(Math.max(0, Date.now() - l.since))) + '</span></span>';
+      return '<span class="ty-one">' + avatarHTML({ kind: 'wizard', id: l.who }, l.name, l.who, 'xs') + '<b>' + esc(safeName(l.name)) + '</b> ' + (l.tool ? '正在: ' + esc(l.tool) : '正在处理') + (l.target ? ' <code>' + esc(l.target) + '</code>' : '') +
+        (l.since ? ' · 已 <span class="tg-dur live" data-since="' + esc(l.since) + '">' + esc(fmtDur(Math.max(0, Date.now() - l.since))) + '</span>' : '') + '</span>';
     }).join('') + (live.length > 2 ? '<span class="ty-more">等 ' + live.length + ' 位</span>' : '');
     typingEl.hidden = false;
     if (typingEl._html !== html) { typingEl.innerHTML = html; typingEl._html = html; }
@@ -3459,7 +3459,7 @@
   };
   var wzNow = function () {
     var d = D.doing, ds = D.debts;
-    var doing = d ? '<div class="wz-row live"><i class="bt-pulse" aria-hidden="true"></i><span>正在 <b>' + esc(d.tool) + '</b>' + (d.target ? ' <code>' + esc(d.target) + '</code>' : '') + ' · ' + esc(fmtAgo(d.at)) + (d.dg ? ' · ' + esc(d.dg) : '') + '</span></div>' : '';
+    var doing = d ? '<div class="wz-row live"><i class="bt-pulse" aria-hidden="true"></i><span>正在' + (d.tool ? ' <b>' + esc(d.tool) + '</b>' : '处理') + (d.target ? ' <code>' + esc(d.target) + '</code>' : '') + ' · ' + esc(fmtAgo(d.at || d.since)) + (d.dg ? ' · ' + esc(d.dg) : '') + '</span></div>' : '';
     var debts = ds ? wzDebts('欠', 'owes', ds.owes, ds.owesTotal, '→') + wzDebts('被欠', 'owed', ds.owed, ds.owedTotal, '←') : '';
     return doing || debts ? '<div class="wz-now">' + doing + debts + '</div>' : '';
   };

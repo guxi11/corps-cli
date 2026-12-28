@@ -1,6 +1,6 @@
 // 过程摘要: 调用数 / 改了哪些文件 / commit / 已推 / 耗时 / 此刻在做什么。
 import assert from "node:assert/strict";
-import { activityLine, digestLine, digestTurn, isRoomTool, kindOfTool, liveLineOf, shortPath, stepsOf } from "../src/shared/turn-digest.js";
+import { activeLine, activityLine, bashSummary, stripLead, digestLine, digestTurn, isRoomTool, kindOfTool, liveLineOf, shortPath, stepsOf } from "../src/shared/turn-digest.js";
 import type { TurnItem } from "../src/shared/detail-store.js";
 
 let n = 0;
@@ -121,5 +121,31 @@ assert.equal(kindOfTool("mcp__corps__delegate"), "dispatch"); assert.equal(kindO
   // 回包里的 tool_use_error = 失败
   assert.equal(stepsOf(use("mcp__corps__room_open", {}, 0, "<tool_use_error>nope</tool_use_error>"))[0]!.state, "fail");
   assert.deepEqual(stepsOf([]), []);
+}
+
+// ── 时间线摘要: Bash 优先 description, 否则剥掉开头的变量赋值 / cd 铺垫 ──
+{
+  assert.equal(bashSummary({ command: "S=/home/x/.corps/state/tmp/a/b; python3 $S/c.py", description: "回放缓存统计" }), "回放缓存统计", "有 description 就用它");
+  assert.equal(bashSummary({ command: "S=/home/x/.corps/state/tmp/a/b/scratchpad; B=$(readlink -f ~/.local/bin/claude); ls $B $S" }), "ls $B $S", "连续赋值 (含 $(…)) 剥光");
+  assert.equal(bashSummary({ command: "cd /p/x && S=/a/b && npm test -- --run" }), "npm test -- --run", "cd && 与赋值混着剥");
+  assert.equal(bashSummary({ command: 'X="a b" git status' }), "git status", "引号值的赋值");
+  assert.equal(bashSummary({ command: "export FOO=1; echo hi" }), "echo hi", "export 也算铺垫");
+  assert.equal(bashSummary({ command: "S=/only/an/assignment" }), "S=/only/an/assignment", "整条都是赋值: 保留原样");
+  assert.equal(stripLead("ls -la"), "ls -la");
+  assert.equal(bashSummary({ command: "echo " + "x".repeat(100) }).length <= 57, true, "仍裁长");
+  // 时间线 / 正在 都走它; hover 给完整命令
+  const st = stepsOf(use("Bash", { command: "S=/a/b; ls $S", description: "列目录" }, 0, "ok"))[0]!;
+  assert.equal(st.target, "列目录");
+  assert.equal(st.full, "S=/a/b; ls $S");
+  assert.equal(stepsOf(use("Read", { file_path: "/a/b.ts" }, 0, "x"))[0]!.full, undefined);
+}
+
+// ── activeLine: 「正在」只在这一轮没收口时给, 且不把 room 工具当「在干活」 ──
+{
+  const items = [...use("Bash", { command: "npm test" }, 5), ...use("mcp__corps__chat_reply", { re: "x" }, 9)];
+  assert.equal(activeLine(items, true), undefined, "轮已收口 = 不给 (旧账)");
+  assert.deepEqual(activeLine(items, false), { tool: "Bash", target: "npm test", at: 5 }, "跳过 chat_reply, 取最近一次真正的工具");
+  assert.deepEqual(activeLine(use("mcp__corps__chat_reply", { re: "x" }, 9), false), { tool: "", target: "", at: 0 }, "只发过话 = 空 tool (前端写「处理中」)");
+  assert.deepEqual(activeLine([], false), { tool: "", target: "", at: 0 }, "刚开轮");
 }
 console.log("turn-digest ok");

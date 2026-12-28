@@ -43,7 +43,7 @@ import { searchRooms } from "./room-search.js";
 import { classifyRoom, kindShortOf, withRoomClass } from "./room-class.js";
 import { laneDeps, type LaneDep } from "./lane-deps.js";
 import { buildDutyBoard, loadCut, roomWorthLoading, whoOfRef, type BoardCard } from "./duty-board.js";
-import { activityLine, digestTurn, liveLineOf, stepsOf } from "./turn-digest.js";
+import { activeLine, activityLine, digestTurn, stepsOf } from "./turn-digest.js";
 import { debtsOf, enrichBoard, msgDecorator, type TurnReader } from "./duty-enrich.js";
 import { STALE_MS } from "./duty-tree.js";
 import { chatScript, chatStyles, chatVendor, renderChatPage } from "./chat-render.js";
@@ -323,7 +323,8 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       turnOf: link, digestOf,
       liveOf: (uid) => {
         const r = latest.get(targetOf.get(uid) ?? "");
-        const line = r && liveLineOf(r.items);
+        // 只有这一轮还开着才算「正在」: 轮已收口 = 这条记录是旧账, 不能拿它的最后一次调用 / createdAt 当此刻在做的事 (曾显示「chat_reply · 已 56m」)。
+        const line = r && activeLine(r.items, r.closed);
         return r && line ? { line, dg: digestOf(r.id), since: r.createdAt } : undefined;
       },
     };
@@ -411,7 +412,8 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         duties: dutyFacts(s, n),
         // 线程底部「正在」指示 (IM 的「正在输入」): 本 room 里此刻有轮次在跑的 wizard 成员 + 它最近一次调用 + 这一轮开始于何时。
         live: ((rd) => roomMembers(fact, f.wizards, f.classes ?? []).flatMap((m) => {
-          const d = m.kind === "wizard" && m.busy ? rd.liveOf(m.id) : undefined;
+          // 判据与成员栏的「工作中」同一个: 成员 busy。busy 但没有开着的轮 (轮刚开还没落记录 / 记录已收口) = 只说「正在处理」, 不带工具与时长, 不拿旧账凑数。
+          const d = m.kind === "wizard" && m.busy ? (rd.liveOf(m.id) ?? { line: { tool: "", target: "", at: 0 }, since: 0 }) : undefined;
           return d ? [{ who: m.id, name: m.name, tool: d.line.tool, target: d.line.target, at: d.line.at, since: d.since }] : [];
         }))(turnReader(listRecent(ticket), f)),
         // 感知判决 (perceive op): 全量给, 前端按 msg id 挂在人话行上 (成员读侧 room_read 不出)。
@@ -461,7 +463,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         charter: charterBrief(ticketRecords(store.list(), ticket), role),
         ...(uid && states.length ? { debts: debtsOf(states, uid, n) } : {}),
         // 此刻在做什么: 只给在跑的 (busy) —— 空闲的 wizard 没有「正在」。
-        ...(uid && fact?.busy ? ((): { doing?: unknown } => { const d = turnReader(records, f).liveOf(uid); return d ? { doing: { ...d.line, dg: d.dg } } : {}; })() : {}),
+        ...(uid && fact?.busy ? ((): { doing?: unknown } => { const d = turnReader(records, f).liveOf(uid); return d ? { doing: { ...d.line, dg: d.dg, since: d.since } } : {}; })() : {}),
         ...(landingRoom ? { landingRoom } : {}),
       };
       // card=1: 只要名片 (room 视角下左上角仍是 role, 不必为它再算一遍消息与时间轴)。
