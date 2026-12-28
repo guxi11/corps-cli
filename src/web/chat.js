@@ -506,7 +506,7 @@
   var gFrameBox = function (f, X, Y) {
     var minW = frameTitle(f).w + 24;
     var x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-    f.nodes.forEach(function (p) {
+    f.nodes.concat(f.mons || []).forEach(function (p) {
       var hh = (p.h || 26) / 2 + 3, hw = p.w / 2 + 3, x = X(p), y = Y(p);
       x0 = Math.min(x0, x - hw); x1 = Math.max(x1, x + hw); y0 = Math.min(y0, y - hh); y1 = Math.max(y1, y + hh);
     });
@@ -534,13 +534,18 @@
     });
     var add = function (l) { if (!seen[l.key]) { seen[l.key] = true; links.push(l); } };
     // monitor = room 的感知器: 每个 (room, monitor) 一个小卫星节点贴在 room 胶囊旁, 不论 room 是群 / 单聊 / 帖子 (不再只挂在频道框标题上)。
-    // 同一个 monitor 在多个 room 里各有一颗, 点哪颗都打开同一个 monitor 页。
+    // 同一个 monitor 身份在同一频道框里只有一颗 (框内各 topic room 共用它, 各连一条边); 不在频道里的 room 仍各挂一颗, 点哪颗都打开同一个 monitor 页。
+    var monIn = {};   // 频道 id → 该频道共用的 monitor 节点 id 列表 (给框用)
     rooms.forEach(function (r) {
       (r.members || []).forEach(function (m) {
         var t = m.role === 'monitor' && m.who ? nodeIdOf(m.who) : '';
         if (!t) return;
-        var id = 'm:' + r.id + '|' + t;
-        nodes.push({ id: id, ref: nodeOf(t), name: m.name || nodeOf(t).name, mon: true, isRoom: false, w: 0, r: MON_R });
+        var cid = r.channel && r.channel.id, id = 'm:' + (cid ? 'c:' + cid : r.id) + '|' + t;
+        if (!have[id]) {
+          have[id] = true;
+          nodes.push({ id: id, ref: nodeOf(t), name: m.name || nodeOf(t).name, mon: true, isRoom: false, w: 0, r: MON_R });
+          if (cid) (monIn[cid] = monIn[cid] || []).push(id);
+        }
         add({ key: 'mon|' + r.id + '|' + t, a: 'r:' + r.id, b: id, room: r.id, mon: true });
       });
     });
@@ -555,6 +560,7 @@
     // 频道框: 每个频道一个 hub + 连向框内各 room 的虚拟边 (不画)。归属由框表达, 不再有「帖子 → 频道 room」的弱连线。
     var frames = channelFrames(rooms);
     frames.forEach(function (f) {
+      f.monIds = monIn[f.cid] || [];
       nodes.push({ id: f.id, hub: true, ref: f, isRoom: false, w: 0, r: 0 });
       f.rooms.forEach(function (rid) { add({ key: 'f|' + f.id + '|' + rid, a: f.id, b: 'r:' + rid, room: rid, virt: true }); });
     });
@@ -615,8 +621,9 @@
     var frames = (model.frames || []).map(function (f) {
       f.hub = next[f.id];
       f.nodes = f.rooms.map(function (rid) { return next['r:' + rid]; }).filter(Boolean);
+      f.mons = (f.monIds || []).map(function (id) { return next[id]; }).filter(Boolean);
       f.set = {};
-      f.nodes.forEach(function (n) { f.set[n.id] = true; });
+      f.nodes.concat(f.mons).forEach(function (n) { f.set[n.id] = true; });
       return f;
     });
     return { g: { nodes: model.nodes.map(function (n) { return next[n.id]; }), links: links, frames: frames, hw: hw, hh: hh }, changed: changed };
@@ -729,7 +736,7 @@
       // 窄长的面板 (手机 / 左栏) 优先上下错开、宽面板优先左右错开: 框很大, 沿面板的短边排会把图撑出画布。
       var horiz = g.hh >= g.hw ? ox < oy * 0.4 : ox < oy * 2.5, sg = horiz ? ((A.x0 + A.x1) < (B.x0 + B.x1) ? -1 : 1) : ((A.y0 + A.y1) < (B.y0 + B.y1) ? -1 : 1), m2 = (horiz ? ox : oy) * s / 2;
       var mv = function (f, dir) {
-        f.nodes.forEach(function (p) { if (p.fx == null) { if (horiz) p.x += dir * m2; else p.y += dir * m2; } });
+        f.nodes.concat(f.mons || []).forEach(function (p) { if (p.fx == null) { if (horiz) p.x += dir * m2; else p.y += dir * m2; } });
       };
       mv(fs[a], sg); mv(fs[c], -sg);
     }

@@ -1255,7 +1255,7 @@ try {
   {
     const CH = "chat:CiCMchan", P = "chat:opkPost1", MU = "w" + "9".padStart(12, "0");
     globalThis.__extraRooms = [
-      roomFact(CH, "channel", [{ who: who("wizard", MU), name: "mon", via: "invite", since: 1, ord: 1, host: false, role: "monitor" }], undefined),
+      { ...roomFact(CH, "channel", [{ who: who("wizard", MU), name: "mon", via: "invite", since: 1, ord: 1, host: false, role: "monitor" }], undefined), channel: { id: "CiCMchan", name: "研发频道" } },
       { ...roomFact(P, "topic-post", [{ who: who("wizard", A), name: "alice", via: "founder", since: 1, ord: 1, host: true }, { who: who("wizard", MU), name: "mon", via: "invite", since: 1, ord: 2, host: false, role: "monitor" }], who("wizard", A)), channel: { id: "CiCMchan", name: "研发频道" }, rootPost: "p1" },
     ];
     // 频道框标题的名字只认 W.channels 或频道自己 room 的人起 title (room.channel.name 可能掺了 cwd 自动名, 前端不再用它) —— 所以频道名要从 channels 供。
@@ -1284,8 +1284,8 @@ try {
     assert.deepEqual(ch.frames, ["CiCMchan"], "帖子 room 带 channel → 画出它的频道框: " + JSON.stringify(ch.frames));
     assert.ok(/研发频道/.test(ch.frameTitles[0]) && /未绑领主/.test(ch.frameTitles[0]) && !/🎩/.test(ch.frameTitles[0]), "框标题 = 频道名 + 未绑领主 (文字里没有 🎩): " + JSON.stringify(ch.frameTitles));
     assert.equal(ch.archs, 1, "kind=channel 的旧频道 room 是存档样式 (.arch)");
-    // monitor = room 的感知器: 每个 (room, monitor) 一个小卫星节点贴在 room 旁 (这里频道 room 与帖子 room 各一颗), 不再挂在频道框标题上。
-    assert.deepEqual(ch.monNodes.map((n) => n.nid).sort(), [`m:${CH}|uid:${MU}`, `m:${P}|uid:${MU}`].sort(), "两个 room 旁各有一颗 monitor 卫星: " + JSON.stringify(ch.monNodes));
+    // monitor = room 的感知器: 同一频道框里的 room (这里频道 room 与帖子 room) 共用同一个 monitor 身份, 只画一颗卫星 (按 (频道, monitor) 去重), 不再挂在频道框标题上。
+    assert.deepEqual(ch.monNodes.map((n) => n.nid), [`m:c:CiCMchan|uid:${MU}`], "同频道两个 room 共用一颗 monitor 卫星: " + JSON.stringify(ch.monNodes));
     assert.ok(ch.monNodes.every((n) => n.node === ch.monNodes[0].node && /👁 mon/.test(n.text)), "卫星写 monitor 名, 点开是同一个 monitor: " + JSON.stringify(ch.monNodes));
     assert.equal(ch.monChips, 0, "频道框标题里不再有 monitor chip");
     assert.equal(ch.monHat, 0, "monitor 不戴帽子 (领主冠 / 队长帽)");
