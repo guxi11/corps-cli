@@ -446,7 +446,7 @@ const parse = (s: { content: string }): J => JSON.parse(s.content);
   assert.equal(fake.sent.length, nSent, "reaction 不发消息 (没有 [卡片])");
   assert.equal(fake.patches.length, 0);
   assert.equal(fake.reactions.length, 1);
-  assert.match(fake.reactions[0]!, new RegExp(`^${lines[0]!.msgId}:OnIt:rx_`), "加在入站那条消息上, 类型 OnIt");
+  assert.match(fake.reactions[0]!, new RegExp(`^${lines[0]!.msgId}:Get:rx_`), "加在入站那条消息上, 类型 Get");
   assert.deepEqual(JSON.parse(JSON.stringify(h1)), h1, "句柄可 JSON 往返 (落 bubble-frames.json 扛 reload)");
   await t.ack!.close(h1);
   assert.deepEqual(fake.reactions, [], "摘掉了");

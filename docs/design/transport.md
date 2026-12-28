@@ -162,7 +162,7 @@ interface Transport {
 |---|---|---|---|---|
 | 接入方式 | WS 长连 | HTTP 长轮询 | `@larksuiteoapi/node-sdk` WS 长连事件, 无需公网 | `@slack/socket-mode` + web-api, 无需公网 |
 | markdown | 企微方言 | plain | lark md (卡片内) | mrkdwn |
-| placeholder | ✓ 6 min | 「正在输入」 | 卡片 patch (只剩「就地回一句」用); 人话的「处理中」= `ack` (给入站消息加 reaction `OnIt`, 不发消息, 答复前摘) | `chat.update` 伪流式 |
+| placeholder | ✓ 6 min | 「正在输入」 | 卡片 patch (只剩「就地回一句」用); 人话的「处理中」= `ack` (给入站消息加 reaction `Get`, 不发消息, 答复前摘) | `chat.update` 伪流式 |
 | cards / 更新窗口 | native / 5s | menu / — | native / 长 | Block Kit / 长 (3s 内 ack) |
 | threads / createThread | ✓ (频道 API) / ✓ | ✗ | ✓ (`reply_in_thread`, 话题群) / ✓ | ✓ (`thread_ts`) / ✓ (发顶层消息) |
 | replyToId | ✗ (只有引用文本) | ✗ | ✓ `parent_id` | ✓ `thread_ts` |

@@ -6,7 +6,7 @@
 //   maxTextBytes 12_000            post / 卡片内容上限 30KB (230025), 留足 JSON 转义的余量
 //   placeholder null               没有占位气泡: 「先发 interactive 卡再 patch」会让聊天列表 / 引用里显示 `[卡片]`, 整条退役 ——
 //                                  replyOnInbound / 斜杠命令 brief 拿不到占位就退成一条普通 post 文字消息 (registry.send)
-//   ack windowMs 30min             人话的「处理中」= 给入站那条消息加一个 reaction (OnIt), 不发新消息、聊天列表 / 引用里也不会出现 `[卡片]`; 答复前摘掉, 没人摘就到点撤
+//   ack windowMs 30min             人话的「处理中」= 给入站那条消息加一个 reaction (Get), 不发新消息、聊天列表 / 引用里也不会出现 `[卡片]`; 答复前摘掉, 没人摘就到点撤
 //   cards "native"                 卡片 JSON 2.0, 回调 card.action.trigger 走长连接
 //   cardUpdateWindowMs 14 天       PATCH 更新卡片「仅支持 14 天内发送的消息」(230031)
 //   threads / createThread true    reply_in_thread; 群里发一条顶层消息, 之后对它 reply_in_thread 就是一个话题
@@ -49,8 +49,8 @@ export interface FeishuOpts {
   seenFile?: string;
 }
 
-/** 「处理中」reaction 的 emoji_type (飞书表情文案「OnIt」= 收到, 在办)。 */
-export const ACK_EMOJI = "OnIt";
+/** 「处理中」reaction 的 emoji_type (飞书表情「Get」= 收到)。 */
+export const ACK_EMOJI = "Get";
 
 export const FEISHU_CAPS: TransportCaps = {
   markdown: "lark",
