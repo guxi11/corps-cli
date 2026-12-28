@@ -76,7 +76,10 @@ export const withMessageFooter = (content: string, policy?: MessageFooterPolicy)
   const clean = footerTarget ? withoutMessageFooter(content) : content;
   // A previously generated footer owns the identity. A body link at the start stays body content.
   const raw = rawTagHeader(clean);
-  const header = !footerTarget || (raw && !raw.url && resolveTagTarget(raw.tag, policy.principal) === footerTarget) ? raw : undefined;
+  // 头上自带链接 (帖子 branch 的 linkTags 会把头包成 markdown 链接) 解析到同一发话人时也算自家头,
+  // 否则整段含旧头被当正文再叠一个裸头。
+  const rawTarget = raw && (raw.url ? targetOfTagUrl(raw.url) : resolveTagTarget(raw.tag, policy.principal));
+  const header = !footerTarget || (raw && rawTarget === footerTarget) ? raw : undefined;
   const sender = footerTarget || (header?.url ? targetOfTagUrl(header.url) : header && resolveTagTarget(header.tag, policy.principal));
   if (!sender) return content;
   // 已带尾部 = 原样复用 (幂等); 头上自带链接 = 以它的票据挂全部入口; 否则挂该发话人的全部入口。

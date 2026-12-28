@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import type { WSClient, WsFrame } from "@wecom/aibot-node-sdk";
 import { ConfigSchema } from "../src/shared/config.js";
-import { bindTagLinker, parseTagHeader } from "../src/shared/session-label.js";
+import { bindTagLinker, headed, linkTags, ownHead, parseTagHeader } from "../src/shared/session-label.js";
 import { endsWithBotFooter, FOOTER_GLYPHS, footerLinks, withMessageFooter, withoutMessageFooter } from "../src/shared/message-footer.js";
 import { getLastResponse, installResponseTracker } from "../src/daemon/last-response.js";
-import { footerTarget, responseFormatPolicy } from "../src/daemon/message-format.js";
+import { footerTarget, responseFormatPolicy, withBubbleFooter } from "../src/daemon/message-format.js";
 
 const home = "user:admin", worker = `${home}#worker`, foreignDefault = "chat:wrOther~bot", voice = `${home}#voice`;
 const known = [home, worker, foreignDefault, voice];
@@ -42,6 +42,14 @@ for (const glyph of ["✦", "✨"]) for (const u of ["https://foreign.test/role?
 }
 // 头后紧跟的链接名是对话对象 (peer 后缀), 一并剥掉。
 assert.deepEqual(parseTagHeader(`[.old](${urlOf(worker)}): ${bodyLink}`), { fromBot: true, tag: "worker", body: "" });
+// ── 帖子 branch: index.ts 先 withBubbleFooter 再 linkTags 把头包成链接, 中间件对 thread 地址再补一次 ──
+{
+  const postRoom = "topic:T1/P1";
+  const pre = linkTags(home, withBubbleFooter(headed(ownHead(home), "hello"), home));
+  assert.equal(withBubbleFooter(pre, postRoom), bare(home, "hello"), "帖子 branch 经两次 footer 只留一个头");
+  assert.equal(withBubbleFooter(bare(home, "hello"), postRoom), bare(home, "hello"), "裸头正文再补幂等");
+  assert.equal(withMessageFooter(`${head(home)}hello`, policy), bare(home, "hello"), "群聊路径不回归");
+}
 
 const calls: string[] = [];
 const client = {
