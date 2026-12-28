@@ -215,11 +215,23 @@ export const judgeTransport = (remote: string | undefined, allowPlainHttp: boole
     ? { ok: true }
     : { ok: false, status: 403, reason: "明文 HTTP 不受理写入 (见 transports.web.allowPlainHttp)" };
 
-/** 限流用的来源 IP: 同机反代 (对端是 loopback) 时取 X-Forwarded-For 最后一项 (反代自己追加的那条), 否则就是对端。 */
+/** IPv6 → 所在 /64 (前 4 组, 补零展开后的 `a:b:c:d::/64`); IPv4 / v4-mapped / 非地址原样。一个 /64 在攻击者手里等于无数个 IP, 按地址限流等于没限。 */
+export const ipKeyOf = (addr: string): string => {
+  if (!addr.includes(":") || v4Of(addr)) return addr;
+  const [head = "", tail] = addr.toLowerCase().split("::");
+  const side = (x: string): string[] => (x ? x.split(":") : []);
+  const h = side(head);
+  const groups = tail === undefined ? h : [...h, ...Array<string>(Math.max(0, 8 - h.length - side(tail).length)).fill("0"), ...side(tail)];
+  return groups.length === 8 && groups.every((g) => /^[0-9a-f]{1,4}$/.test(g))
+    ? groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":") + "::/64"
+    : addr;
+};
+
+/** 限流用的来源 IP: 同机反代 (对端是 loopback) 时取 X-Forwarded-For 最后一项 (反代自己追加的那条), 否则就是对端; IPv6 按 /64 聚合 (ipKeyOf)。 */
 export const clientIpOf = (remote: string | undefined, xff: string | undefined): string => {
   if (remote === undefined) return "local";
   const last = xff?.split(",").map((s) => s.trim()).filter(Boolean).pop();
-  return isLoopback(remote) && last ? last : remote;
+  return ipKeyOf(isLoopback(remote) && last ? last : remote);
 };
 
 /** CSRF: 必带 `x-corps-web: 1` (WEB_CSRF_HEADER), 且 Origin (若有) 的 host 等于请求 Host。 */

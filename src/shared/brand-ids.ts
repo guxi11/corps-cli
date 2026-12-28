@@ -100,6 +100,9 @@ export const WEB_CSRF_HEADER = header("web");
 export const WEB_COOKIE = `${BRAND}_chat`;
 /** svr → daemon 转发 web 写入口时, 浏览器的真实对端地址放这个头 (写侧 `x-corps-web-client`, 读侧 headerFrom 认两代; daemon 只在请求来自控制 socket 时才信它)。 */
 export const WEB_CLIENT_SUFFIX = "web-client";
+/** web 人话镜像进 IM 的正文头: `[web] <显示名>：<正文>`。固定记号在行首、名字在后 —— 人起的名字 (`/me`) 永远不在行首,
+ *  拼不出 session-label 的 `SIGIL name：` 回复头 (否则会被认成 wizard 的气泡: 引用路由 / 署名反解)。 */
+export const webSayHead = (displayName: string): string => `[web] ${displayName}：`;
 
 // ── 自家 CLI 命令 ────────────────────────────────────────────────────
 // `corps` / `corps-cli` / `cli/corps.sh` (旧代 `wezard`) 的调用: 只认命令名在开头 (可带路径), 后面接空白或结尾。

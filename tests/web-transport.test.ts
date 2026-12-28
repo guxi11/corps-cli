@@ -21,6 +21,7 @@ import { endpointViews } from "../src/shared/transport-view.js";
 import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
 import { createWebChat, webMonitorEvictOps, type WebChat } from "../src/daemon/web-chat.js";
+import { markControlRequest } from "../src/shared/web-forward.js";
 import { VIEW_ROUTES } from "../src/daemon/http.js";
 import { WEB_WRITE_ROUTES } from "../src/shared/web-auth.js";
 import { WEB_COOKIE, WEB_CSRF_HEADER } from "../src/shared/brand-ids.js";
@@ -144,6 +145,7 @@ const call = async (route: string, o: { remote?: string | undefined; unix?: bool
     headers: { host: "127.0.0.1:7788", ...(o.csrf === false ? {} : { [WEB_CSRF_HEADER]: "1" }), ...o.headers },
     socket: { remoteAddress: o.unix ? undefined : (o.remote ?? "127.0.0.1") },
   }) as unknown as IncomingMessage;
+  if (o.unix) markControlRequest(req); // 控制 socket = 按 listener 打标 (daemon/http.ts)
   const headers: Record<string, string | string[]> = {};
   let status = 0; let text = "";
   const res = {
@@ -279,6 +281,12 @@ assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { to
 // 403 面: 没说过话的群 / dm / adhoc / me / 别人的 web 1:1 / 容器 / 不存在的 wizard; 正文 400
 const code403 = async (body: object): Promise<number> => (await sayAs(cookie, body)).status;
 assert.equal(await code403({ room: "chat:wrOther", text: "x", nonce: "z1" }), 403, "代发进他没说过话的群");
+// I2: 被 room_invite 拉进来 (成员) 但从没在 IM 里说过话 → 仍然 403, 也不在 /me 的 rooms 里
+hub.write("chat:wrOther", [{ op: "join", at: 3, room: "chat:wrOther", who: { kind: "human", id: "alice" }, ord: 2, via: "invite", by: DAEMON }]);
+assert.ok(store.get("chat:wrOther")!.members.has("human:alice"), "alice 已是成员");
+assert.equal(await code403({ room: "chat:wrOther", text: "x", nonce: "z1b" }), 403, "成员资格不算「在 IM 里说过话」");
+assert.ok(!(await call("GET /api/web/me", { headers: { cookie } })).json.rooms.includes("chat:wrOther"), "me 快照里也没有");
+assert.equal(store.get("chat:wrOther")!.msgs.length, 0);
 assert.equal(await code403({ room: "dm:a|b", text: "x", nonce: "z2" }), 403);
 assert.equal(await code403({ room: "adhoc:abc", text: "x", nonce: "z3" }), 403);
 assert.equal(await code403({ room: "me:alice", text: "x", nonce: "z4" }), 403);
@@ -403,12 +411,43 @@ assert.equal(store.get("chat:wrOther")!.msgs.length, 0, "被拒的话没有落�
   nowMs += 61_000;
   assert.equal((await login(i.short, { headers: { "x-forwarded-for": "8.8.8.8" } })).status, 401, "熔断时作废的码, 恢复后也兑不了");
 }
+// 熔断告警对同一签发人 10 分钟一条: 再熔断一次 (间隔 > 熔断暂停 60s, < 10min) 不再发
+{
+  const before = notified.filter((m) => m.startsWith("alice:") && m.includes("已作废")).length;
+  nowMs += 61_000;
+  const i = chat.issue(alice);
+  if (!i.ok) throw new Error("issue");
+  for (let n = 0; n < 21; n++) await login("AAAAA-AAAAA", { headers: { "x-forwarded-for": `9.8.${n}.1` } });
+  assert.equal(notified.filter((m) => m.startsWith("alice:") && m.includes("已作废")).length, before, "10 分钟内第二次熔断不再告警");
+  nowMs += 10 * 60_000;
+  const j = chat.issue(alice);
+  if (!j.ok) throw new Error("issue");
+  for (let n = 0; n < 21; n++) await login("AAAAA-AAAAA", { headers: { "x-forwarded-for": `9.7.${n}.1` } });
+  assert.equal(notified.filter((m) => m.startsWith("alice:") && m.includes("已作废")).length, before + 1, "过了窗口再熔断才再告警");
+  nowMs += 61_000;
+}
 // 每签发人每小时 ≤ 10 批
 {
   nowMs += 3_700_000;
   const results = Array.from({ length: 11 }, () => chat.issue({ human: "alice", transport: "wecom" }));
   assert.equal(results.filter((r) => r.ok).length, 10, "一小时内 10 批");
   assert.ok(!results.at(-1)!.ok, "第 11 批被拒");
+}
+
+// N5: 过期会话落盘时就丢 (不等 boot / 再次使用)
+{
+  nowMs += 3_700_000;
+  const i = chat.issue(alice);
+  if (!i.ok) throw new Error("issue");
+  const stale = cookieOf(await login(i.short));
+  nowMs += 8 * 86_400_000; // 过了 sessionDays
+  const j = chat.issue(alice);
+  if (!j.ok) throw new Error("issue");
+  const fresh = cookieOf(await login(j.short)); // 登录 → persist
+  void stale;
+  const onDisk = JSON.parse(readFileSync(join(dir, "web", "sessions.json"), "utf8")) as { sessions: { expires: number }[] };
+  assert.ok(onDisk.sessions.every((x) => x.expires > nowMs), "盘上没有过期会话");
+  assert.ok(fresh);
 }
 
 // 控制面签发: 缺省签发人 / --as / 非人 principal

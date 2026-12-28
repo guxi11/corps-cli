@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { Logger } from "pino";
 import { webCfgOf, type Config } from "../shared/config.js";
 import { WEB_COOKIE, WEB_CSRF_HEADER } from "../shared/brand-ids.js";
-import { trustedPeerOf } from "../shared/web-forward.js";
+import { isControlRequest, trustedPeerOf } from "../shared/web-forward.js";
 import { allowFromOf } from "../shared/instance-policy.js";
 import { expandHome } from "../shared/paths.js";
 import { accountOfRoomId, isBoundId, transportOfRoomId } from "../shared/room-kind.js";
@@ -123,6 +123,9 @@ const cookieOf = (req: IncomingMessage): string | undefined => {
 
 const humanWho = (id: string): Who => ({ kind: "human", id });
 
+/** 熔断告警对同一签发人的最小间隔 (10 分钟)。 */
+const TRIP_ALERT_GAP_MS = 10 * 60_000;
+
 export const createWebChat = (deps: WebChatDeps): WebChat => {
   const now = deps.now ?? Date.now;
   const rand = deps.rand ?? ((n: number) => randomBytes(n));
@@ -135,12 +138,15 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
   let limits: AuthLimits = EMPTY_LIMITS;
   const sessions = new Map<string, WebSession>();
   const stamps = new Map<string, number[]>();
+  const alertedAt = new Map<string, number>();
 
   const persist = (): void => {
     try {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       chmodSync(dir, 0o700);
       const tmp = `${file}.${process.pid}.tmp`;
+      // 过期的会话落盘时就丢 (内存里也清): 否则只有 boot 和该 cookie 再次被用时才清
+      for (const s of [...sessions.values()]) if (!sessionLive(s, now())) { sessions.delete(s.hash); stamps.delete(s.hash); }
       writeFileSync(tmp, JSON.stringify({ sessions: [...sessions.values()] }), { mode: 0o600 });
       renameSync(tmp, file);
     } catch (e) { deps.log.warn({ err: (e as Error).message, file }, "web: sessions.json 写失败 (会话只在内存里, reload 后需重登)"); }
@@ -173,8 +179,10 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
   // ── 准入 ──
   const selfAllowOf = (i: Issuer): string[] => allowFromOf(deps.cfg(), i.transport, i.account);
   const principalAllowed = (i: Issuer): boolean => selfAllowed(i, selfAllowOf(i));
+  // 契约 §4.4(b): 只认「此人在 IM 里亲口说过话」—— 以人作者身份落的 inbound 行, 且不是他自己从 web 发的 (via:"web")。
+  // **不认「是成员」**: host wizard 能 room_invite 任意 human 入座, 成员资格不是他在这个 IM 里出现过的证据。
   const appearedIn = (s: RoomState | undefined, human: string): boolean =>
-    !!s && (s.members.has(whoKey(humanWho(human))) || s.msgs.some((m) => m.author.kind === "human" && m.author.id === human));
+    !!s && s.msgs.some((m) => m.author.kind === "human" && m.author.id === human && m.origin === "inbound" && m.via !== "web");
 
   const reqFor = (i: Issuer, room: string, text: string, isContainer: boolean): WriteReq => {
     const web = isWebRoom(room);
@@ -202,7 +210,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
 
   // ── 请求入口的公共闸 ──
   // 对端地址: 视图口 TCP 就是 socket 对端; 控制 socket 来的才信 svr 转发头里的真实客户端地址 (见 shared/web-forward.ts)
-  const peerOf = (req: IncomingMessage): string | undefined => trustedPeerOf(req.socket.remoteAddress, (n) => header(req, n));
+  const peerOf = (req: IncomingMessage): string | undefined => trustedPeerOf(isControlRequest(req), req.socket.remoteAddress, (n) => header(req, n));
   const secureReq = (req: IncomingMessage): boolean =>
     !!(req.socket as { encrypted?: boolean }).encrypted || (isLoopback(peerOf(req) ?? "") && req.headers["x-forwarded-proto"] === "https");
   const header = (req: IncomingMessage, k: string): string | undefined => { const v = req.headers[k]; return Array.isArray(v) ? v[0] : v; };
@@ -274,7 +282,11 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
       if (f.tripped) {
         const v = voidAll(codes, t);
         codes = v.table;
-        v.issuers.forEach((i) => deps.notify(i, "⚠️ chat 登录码兑换失败过多, 已作废全部未使用的登录码。需要登录请重新发 /chat。"));
+        // 同一签发人 TRIP_ALERT_GAP_MS 内只告警一条: 熔断能被无凭据的人反复按下, 告警不能变成骚扰通道
+        v.issuers.filter((i) => t - (alertedAt.get(issuerKey(i)) ?? -Infinity) >= TRIP_ALERT_GAP_MS).forEach((i) => {
+          alertedAt.set(issuerKey(i), t);
+          deps.notify(i, "⚠️ chat 登录码兑换失败过多, 已作废全部未使用的登录码。需要登录请重新发 /chat。");
+        });
         deps.log.warn({ ip, voided: v.issuers.length }, "web: 兑换失败超全局上限, 暂停兑换并作废全部未兑换的码");
       }
       reply(res, 401, { ok: false, reason: "登录码无效或已过期" }); // 错码 / 过期 / 已用不区分

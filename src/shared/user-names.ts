@@ -4,6 +4,7 @@
 // `<stateDir>/user-names.json`。纯函数在这里 (解析 / 规整 / 不可变更新 / 显示), 文件 IO 在
 // daemon/user-names.ts。没设名字的人一律显示原 id —— 读侧永远 `displayUser`, 不另做 fallback。
 import type { Who } from "./room.js";
+import { SIGIL_SRC, isSystemAuthor } from "./brand-ids.js";
 
 export type UserNames = Readonly<Record<string, string>>;
 
@@ -12,11 +13,16 @@ export const userKeyOf = (id: string): string => String(id ?? "").trim().replace
 
 export const USER_NAME_MAX = 24;
 
+const SIGIL_RE = new RegExp(SIGIL_SRC, "u");
+/** 名字会不会被当成别人: 含 wizard 回复头的 emoji (🫡 / 档位 emoji / 旧 🧙)、冒号 (半 / 全角: 回复头的 `名字：`)、或就是系统作者 (`corps` / 旧名 `wezard`, 不分大小写)。
+ *  人名会被 bot 放进 IM 气泡和 rolepage —— 这三类拼得出 `🫡 corps-4：` 头或让人话行看起来像系统行。 */
+const impersonates = (s: string): boolean => SIGIL_RE.test(s) || /[:\uff1a]/u.test(s) || isSystemAuthor(s.toLowerCase());
+
 /** 人写的名字 → 规整名; 不合法 (空 / 过长 / 含换行与控制符) = ""。去引号 / 首尾空白, 剥习惯性的 `@` `#` `.` 前缀
  *  (`.name` 是成员的地址, 人名不占它), 内部空白折成一个。 */
 export const normUserName = (raw: unknown): string => {
   const s = String(raw ?? "").trim().replace(/^[\s'"‘’“”`]+|[\s'"‘’“”`]+$/gu, "").replace(/^[@#.]+/, "").trim();
-  return s.length > 0 && s.length <= USER_NAME_MAX && !/[\p{Cc}\n]/u.test(s) ? s.replace(/\s+/g, " ") : "";
+  return s.length > 0 && s.length <= USER_NAME_MAX && !/[\p{Cc}\n]/u.test(s) && !impersonates(s) ? s.replace(/\s+/g, " ") : "";
 };
 
 /** 不可变更新: name 为空 = 删除这个人的名字。 */

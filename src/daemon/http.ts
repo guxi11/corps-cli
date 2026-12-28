@@ -25,6 +25,7 @@ import type { DaemonWs } from "./ws.js";
 import { bindControlSocket, unlinkIfOwned, stillOwns, type BoundSocket } from "./control-socket.js";
 import { drainForReload, listPending } from "./pending.js";
 import { profileFor } from "./cpu-profile.js";
+import { markControlRequest } from "../shared/web-forward.js";
 import { listenWithFallback, portsFileOf, writePorts, type PortEntry } from "../shared/ports.js";
 
 interface Ctx {
@@ -194,6 +195,7 @@ export const startHttp = (ctx: Ctx): HttpServer => {
 
   /** viewOnly: TCP 视图监听 —— 只放行 VIEW_ROUTES, 其余 410。 */
   const listener = (viewOnly: boolean) => async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    if (!viewOnly) markControlRequest(req); // 按 listener 打标: web 写入口只在这类请求上信 svr 转来的真实客户端地址
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
     const key = `${req.method ?? "GET"} ${url.pathname}`;
     if (viewOnly && !VIEW_ROUTES.has(key)) {
