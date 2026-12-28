@@ -1,0 +1,428 @@
+// web 传输 + chat 写入口 (契约 docs/design/web-transport.md §2 §3 §4 §5 §7):
+//   1. room-kind / registry / mirrors / config: `web:` 永远不落到企微; via:"web" 的人话才镜像
+//   2. 路由级 (真 hub + 真 room store, 假 req/res 直调 handler): 401 / 403 / 429 / 登录 / 落行 / 去重 / 移出 allowFrom 作废会话 / 传输门槛 / 重载后会话仍在
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import pino from "pino";
+import { ConfigSchema, type Config } from "../src/shared/config.js";
+import { instanceCfgOf } from "../src/shared/instance-policy.js";
+import { classifyRoom } from "../src/shared/room-class.js";
+import { isBoundId, kindOf, kindOfId, transportOfRoomId } from "../src/shared/room-kind.js";
+import { DAEMON, mirrors, type MsgRow, type RoomState, type Who } from "../src/shared/room.js";
+import { isWebRoom, parseWebRoom, webRoomId } from "../src/shared/web-room.js";
+import { createWebTransport, WEB_CAPS } from "../src/daemon/transport/web/index.js";
+import { createTransportRegistry } from "../src/daemon/transports.js";
+import { capsProblems } from "../src/shared/transport.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import { createRoomHub } from "../src/daemon/room-hub.js";
+import { createWebChat, type WebChat } from "../src/daemon/web-chat.js";
+import { VIEW_ROUTES } from "../src/daemon/http.js";
+import { WEB_WRITE_ROUTES } from "../src/shared/web-auth.js";
+import { createFakeTransport } from "./support/fake-transport.js";
+import { uid } from "./room-fixture.js";
+
+// ── 1. kind / 传输 / registry ───────────────────────────────────────────
+const WID = uid(7);
+const wroom = webRoomId("alice", WID);
+assert.equal(wroom, `web:alice|${WID}`);
+assert.equal(transportOfRoomId(wroom), "web", "web: 不能落到企微兜底");
+assert.equal(kindOfId(wroom), "direct");
+assert.equal(kindOf(wroom, "wecom-dm"), "direct");
+assert.ok(isBoundId(wroom));
+assert.deepEqual(classifyRoom(wroom, "wecom-dm"), { kind: "direct", transport: "web", kindLabel: "web 会话", kindShort: "单聊" });
+for (const h of ["alice", "feishu:ou_x", "名字", "x".repeat(50)]) assert.deepEqual(parseWebRoom(webRoomId(h, WID)), { human: h, wizardUid: WID });
+assert.ok(isWebRoom(wroom) && !isWebRoom("chat:wr1") && !isWebRoom("user:web"));
+// 原有 id 的传输归属不被带偏
+assert.equal(transportOfRoomId("chat:wr1"), "wecom");
+assert.equal(transportOfRoomId("feishu:chat:oc_1"), "feishu");
+assert.equal(transportOfRoomId("dm:a|b"), undefined);
+
+assert.deepEqual(capsProblems(WEB_CAPS), []);
+{
+  const web = createWebTransport();
+  assert.equal(web.id, "web");
+  assert.ok(web.owns(wroom) && !web.owns("chat:wr1") && !web.owns("feishu:chat:oc_1"));
+  assert.deepEqual(web.addrOf(wroom), { kind: "direct", chat: wroom });
+  assert.equal(web.addrOf("chat:wr1"), undefined);
+  assert.equal(web.roomOf(web.addrOf(wroom)!), wroom, "addrOf / roomOf 互逆");
+  assert.deepEqual(await web.send({ kind: "direct", chat: wroom }, { md: "x" }), { ok: true });
+  // registry: 有企微兜底的情形下, web: 也必须是 web 适配器而不是企微
+  const reg = createTransportRegistry();
+  const fake = createFakeTransport({ id: "feishu" });
+  reg.register(fake.transport);
+  reg.register(web);
+  assert.equal(reg.of(wroom)?.id, "web");
+  assert.equal(reg.of("feishu:chat:oc_1")?.id, "feishu", "别的传输不受影响");
+  assert.deepEqual(await reg.send(wroom, { md: "hi" }), { ok: true });
+  assert.equal(fake.outbox.length, 0, "web room 的出站不会漏到别的传输");
+  // 没有企微实例时 web 仍认领 (无条件注册)
+  const reg2 = createTransportRegistry();
+  reg2.register(web);
+  assert.equal(reg2.of(wroom)?.id, "web");
+  assert.equal(reg2.of("chat:wr1"), undefined, "无企微 → 旧 id 无传输 (不会被 web 误收)");
+}
+
+// ── mirrors: via:"web" 的人话镜像, 普通 inbound 不 ──
+const row = (over: Partial<MsgRow>): MsgRow => ({
+  op: "msg", at: 1, room: "chat:wr1", id: "r.1", seq: 1, author: { kind: "human", id: "alice" }, ord: 1, speak: "free", kind: "say", text: "hi", wake: [], origin: "inbound", ...over,
+} as MsgRow);
+assert.equal(mirrors(row({})), false, "普通 inbound 不回发");
+assert.equal(mirrors(row({ via: "web" })), true, "web 来的人话由 bot 代发");
+assert.equal(mirrors(row({ via: "web", text: "  " })), false, "空正文仍不出站");
+assert.equal(mirrors(row({ via: "web", room: "dm:a|b" })), false, "未绑定 room 不镜像");
+assert.equal(mirrors(row({ via: "web", origin: "migrate" })), false);
+assert.equal(mirrors(row({ origin: "tool", author: { kind: "wizard", id: WID } })), true, "wizard 行照旧");
+assert.equal(mirrors(row({ origin: "inbound", kind: "trigger", via: "web" })), false, "trigger 不镜像");
+
+// ── 配置 ──
+const mkCfg = (dir: string, allow: string[] = ["user:alice"]): Config =>
+  ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, wrc: { allowFrom: allow }, daemon: { stateDir: dir } });
+{
+  const c = mkCfg("/tmp/x");
+  assert.deepEqual(c.transports.web, { enabled: true, sessionDays: 7, allowPlainHttp: false, linkCode: true, perMinute: 20 });
+  assert.equal(instanceCfgOf(c, "web"), undefined, "web 没有自己的 allowFrom / approvers");
+  assert.equal(ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, transports: { web: { perMinute: 5 } } }).transports.web.perMinute, 5);
+  assert.throws(() => ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, transports: { web: { sessionDays: 0 } } }));
+}
+
+// ── 2. 路由级 ───────────────────────────────────────────────────────────
+const dir = mkdtempSync(join(tmpdir(), "web-transport-"));
+const cfg = mkCfg(dir);
+const store = openRoomStore(join(dir, "rooms"));
+const wiz: Record<string, { target: string; name: string }> = { [WID]: { target: "chat:wrG#bot", name: "bot" } };
+let nowMs = 1_000_000;
+const mirrored: MsgRow[] = [];
+const pasted: string[] = [];
+const hub = createRoomHub({
+  store, now: () => nowMs,
+  wizardOf: (u) => wiz[u],
+  nameOf: (w: Who) => (w.kind === "wizard" ? "." + (wiz[w.id]?.name ?? w.id) : w.id),
+  roomLabel: (r) => r,
+  mirror: async (r) => { mirrored.push(r); return true; },
+  live: async () => true, idle: async () => true, activeAt: () => 0, inFlight: () => false, inApproval: () => false,
+  interrupt: async () => undefined,
+  paste: async (_t, text) => { pasted.push(text); return "ok"; },
+});
+// 一个 alice 说过话的企微群, 与她的单聊
+store.ensure("chat:wrG", { at: 1, kind: "wecom-group", by: DAEMON });
+hub.write("chat:wrG", [{ op: "join", at: 2, room: "chat:wrG", who: { kind: "wizard", id: WID }, ord: 1, via: "founder", by: DAEMON }]);
+hub.append("chat:wrG", { author: { kind: "human", id: "alice" }, kind: "say", text: "先说一句", origin: "inbound", ext: "wecom-msg-1" });
+store.ensure("chat:wrOther", { at: 1, kind: "wecom-group", by: DAEMON }); // alice 没说过话的群
+hub.write("chat:wrOther", [{ op: "join", at: 2, room: "chat:wrOther", who: { kind: "wizard", id: WID }, ord: 1, via: "founder", by: DAEMON }]);
+store.ensure("user:alice", { at: 1, kind: "wecom-dm", by: DAEMON });
+hub.write("user:alice", [{ op: "join", at: 2, room: "user:alice", who: { kind: "wizard", id: WID }, ord: 1, via: "founder", by: DAEMON }]);
+store.ensure("dm:a|b", { at: 1, kind: "dm", by: DAEMON });
+const notified: string[] = [];
+const bytesSeq = (() => { let n = 0; return (len: number): Uint8Array => Uint8Array.from({ length: len }, (_, i) => (++n * 31 + i * 7) & 255); })();
+const mkChat = (): WebChat => createWebChat({
+  cfg: () => cfg, log: pino({ level: "silent" }), now: () => nowMs, rand: bytesSeq,
+  state: (r): RoomState | undefined => store.get(r), roomIds: store.ids,
+  write: (r, ops) => { hub.write(r, ops); }, append: (r, d) => hub.append(r, d),
+  wizardByUid: (u) => (wiz[u] ? { uid: u, name: wiz[u]!.name } : undefined),
+  wizardByNameOrUid: (q) => { const k = q.replace(/^\./, ""); const e = Object.entries(wiz).find(([u, w]) => u === k || w.name === k); return e ? { uid: e[0], name: e[1].name } : undefined; },
+  nameOf: (h) => (h === "alice" ? "爱丽丝" : h),
+  isContainer: async (r) => r === "chat:wrContainer",
+  notify: (i, md) => { notified.push(i.human + ": " + md); },
+  linkOf: () => "http://127.0.0.1:7788/role?id=TICKET",
+});
+let chat = mkChat();
+
+interface Out { status: number; headers: Record<string, string | string[]>; json: any }
+const call = async (route: string, o: { remote?: string | undefined; unix?: boolean; headers?: Record<string, string>; body?: unknown; csrf?: boolean } = {}): Promise<Out> => {
+  const payload = o.body === undefined ? "" : JSON.stringify(o.body);
+  const req = Object.assign(Readable.from(payload ? [Buffer.from(payload)] : []), {
+    headers: { host: "127.0.0.1:7788", ...(o.csrf === false ? {} : { "x-corps-web": "1" }), ...o.headers },
+    socket: { remoteAddress: o.unix ? undefined : (o.remote ?? "127.0.0.1") },
+  }) as unknown as IncomingMessage;
+  const headers: Record<string, string | string[]> = {};
+  let status = 0; let text = "";
+  const res = {
+    set statusCode(v: number) { status = v; }, get statusCode() { return status; },
+    setHeader: (k: string, v: string | string[]) => { headers[k.toLowerCase()] = v; },
+    end: (s?: string) => { text = s ?? ""; },
+  } as unknown as ServerResponse;
+  await chat.routes[route]!(req, res, new URL("http://x/"), undefined as never);
+  return { status, headers, json: text ? JSON.parse(text) : undefined };
+};
+const alice = { human: "alice", transport: "wecom" };
+const cookieOf = (o: Out): string => String(o.headers["set-cookie"]).split(";")[0]!;
+const login = async (code: string, more: Parameters<typeof call>[1] = {}): Promise<Out> => call("POST /api/web/login", { body: { code }, ...more });
+const sayAs = (cookie: string, body: object, more: Parameters<typeof call>[1] = {}): Promise<Out> =>
+  call("POST /api/web/say", { headers: { cookie }, body, ...more });
+
+// 路由面: 五条都在白名单里, 且 svr 不会注册 (这里只验视图白名单)
+for (const k of WEB_WRITE_ROUTES) assert.ok(VIEW_ROUTES.has(k), k + " 在视图白名单");
+assert.ok(!VIEW_ROUTES.has("POST /web/code"), "签发只在控制面");
+assert.deepEqual(Object.keys(chat.routes).sort(), [...WEB_WRITE_ROUTES].sort());
+
+// 无会话: me 200 {ok:false}; 写路由 401
+assert.deepEqual((await call("GET /api/web/me")).json, { ok: false });
+assert.equal((await sayAs("", { room: "user:alice", text: "x", nonce: "n0" })).status, 401, "只读票据持有者无 cookie → 401");
+assert.equal((await call("POST /api/web/open", { body: { to: "bot" } })).status, 401);
+// CSRF / 来源
+assert.equal((await sayAs("", { room: "user:alice", text: "x", nonce: "n0" }, { csrf: false })).status, 403, "缺 x-corps-web");
+assert.equal((await sayAs("", { room: "user:alice", text: "x", nonce: "n0" }, { headers: { origin: "https://evil.example" } })).status, 403, "错 Origin");
+assert.equal((await login("ZZZZZ-ZZZZZ", { csrf: false })).status, 403, "login 也要 x-corps-web");
+
+// 签发前提 ⚑1: 不在 allowFrom 的人拿不到码
+const nobody = chat.issue({ human: "mallory", transport: "wecom" });
+assert.ok(!nobody.ok && nobody.status === 403);
+// 只靠群放行的人也拿不到
+cfg.wrc.allowFrom.push("chat:wrG");
+assert.ok(!chat.issue({ human: "bob", transport: "wecom" }).ok);
+cfg.wrc.allowFrom.pop();
+
+// 登录: 错码 401 (统一文案); 对码 200 + cookie 属性
+const bad = await login("AAAAA-AAAAA");
+assert.equal(bad.status, 401);
+const issued = chat.issue(alice);
+assert.ok(issued.ok);
+if (!issued.ok) throw new Error("unreachable");
+assert.equal(issued.host, "127.0.0.1:7788");
+assert.equal(issued.expiresAt, nowMs + 5 * 60_000);
+const bad2 = await login(issued.short.slice(0, 9) + (issued.short.endsWith("A") ? "B" : "A"));
+assert.equal(bad2.status, 401);
+assert.deepEqual(bad2.json, bad.json, "错码 / 过期 / 已用: 同一个文案");
+const ok = await login(issued.short.toLowerCase());
+assert.equal(ok.status, 200);
+assert.deepEqual(ok.json.who, { id: "alice", name: "爱丽丝", transport: "wecom" });
+const setCookie = String(ok.headers["set-cookie"]);
+assert.match(setCookie, /^corps_chat=[A-Za-z0-9_-]{43}; HttpOnly; SameSite=Strict; Path=\/; Max-Age=604800$/);
+assert.ok(!/Secure/.test(setCookie), "明文 loopback 不带 Secure");
+const cookie = cookieOf(ok);
+assert.equal((await login(issued.short)).status, 401, "一次性: 再兑失败");
+assert.equal((await login(issued.long)).status, 401, "同批长码也已作废");
+// 经 https 反代时带 Secure
+{
+  const i2 = chat.issue(alice);
+  if (!i2.ok) throw new Error("issue");
+  const viaProxy = await login(i2.long, { headers: { "x-forwarded-proto": "https" } });
+  assert.equal(viaProxy.status, 200, "长码同样可兑");
+  assert.match(String(viaProxy.headers["set-cookie"]), /; Secure$/);
+  await call("POST /api/web/logout", { headers: { cookie: cookieOf(viaProxy) } });
+}
+
+// sessions.json: 0600 / 目录 0700 / 只存 hash
+{
+  const f = join(dir, "web", "sessions.json");
+  assert.equal(statSync(f).mode & 0o777, 0o600);
+  assert.equal(statSync(join(dir, "web")).mode & 0o777, 0o700);
+  const raw = readFileSync(f, "utf8");
+  assert.ok(!raw.includes(cookie.split("=")[1]!), "盘上不存 cookie 原文");
+  assert.match(raw, /"hash":"[0-9a-f]{64}"/);
+}
+
+// me: 本人单聊 + 说过话的群 (没说过的群 / dm 不在)
+const me = await call("GET /api/web/me", { headers: { cookie } });
+assert.equal(me.json.ok, true);
+assert.deepEqual(me.json.who, { id: "alice", name: "爱丽丝", transport: "wecom" });
+assert.deepEqual([...me.json.rooms].sort(), ["chat:wrG", "user:alice"]);
+assert.equal(me.json.anyAgent, true);
+assert.equal(me.json.perMinute, 20);
+
+// open: 任一 wizard 的 1:1 (名字带点也认); 幂等; 不存在 404
+const o1 = await call("POST /api/web/open", { headers: { cookie }, body: { to: ".bot" } });
+assert.equal(o1.status, 200);
+assert.equal(o1.json.room, wroom);
+assert.equal(store.get(wroom)!.title, "web · 爱丽丝 ↔ .bot");
+assert.deepEqual([...store.get(wroom)!.members.keys()].sort(), ["human:alice", "wizard:" + WID]);
+const o2 = await call("POST /api/web/open", { headers: { cookie }, body: { to: WID } });
+assert.equal(o2.json.room, wroom, "按 uid 也行, 幂等");
+assert.equal(store.get(wroom)!.seq, 0, "再 open 不多写行");
+assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { to: "ghost" } })).status, 404);
+
+// say → 落行 (via web / origin inbound / ext = nonce), 唤醒 wizard host, web room 不镜像出去 (没有传输要推)
+{
+  const s1 = await sayAs(cookie, { room: wroom, text: "你好 bot", nonce: "n-1" });
+  assert.equal(s1.status, 200);
+  const r = store.get(wroom)!.byId.get(s1.json.id)!;
+  assert.equal(r.via, "web");
+  assert.equal(r.origin, "inbound");
+  assert.equal(r.ext, "web:n-1");
+  assert.deepEqual(r.author, { kind: "human", id: "alice" });
+  assert.deepEqual(r.wake, [WID], "未点名的人话交 host (唯一 wizard 成员)");
+  await hub.pump();
+  assert.ok(pasted.some((t) => t.includes("你好 bot")), "wizard 收到了");
+  // 同 nonce 重投 → duplicate, 同一行
+  const dup = await sayAs(cookie, { room: wroom, text: "你好 bot", nonce: "n-1" });
+  assert.equal(dup.status, 200);
+  assert.equal(dup.json.duplicate, true);
+  assert.equal(dup.json.id, s1.json.id);
+  assert.equal(store.get(wroom)!.msgs.length, 1);
+  // 引用: re 必须是本 room 的行
+  assert.equal((await sayAs(cookie, { room: wroom, text: "引用", nonce: "n-2", re: "no.such" })).status, 400);
+  assert.equal((await sayAs(cookie, { room: wroom, text: "引用", nonce: "n-3", re: s1.json.id })).status, 200);
+}
+// say 到绑定 IM room: 说过话的群 / 自己的单聊 OK; 落行带 via 且 mirrors() 为真
+{
+  const g = await sayAs(cookie, { room: "chat:wrG", text: "从网页说一句", nonce: "g-1" });
+  assert.equal(g.status, 200);
+  const r = store.get("chat:wrG")!.byId.get(g.json.id)!;
+  assert.equal(r.via, "web");
+  assert.equal(mirrors(r), true, "web 发进群的话由 bot 代发");
+  assert.ok(mirrored.some((m) => m.id === r.id), "hub 把它交给了 mirror");
+  assert.equal((await sayAs(cookie, { room: "user:alice", text: "我的单聊", nonce: "d-1" })).status, 200);
+}
+// 403 面: 没说过话的群 / dm / adhoc / me / 别人的 web 1:1 / 容器 / 不存在的 wizard; 正文 400
+const code403 = async (body: object): Promise<number> => (await sayAs(cookie, body)).status;
+assert.equal(await code403({ room: "chat:wrOther", text: "x", nonce: "z1" }), 403, "代发进他没说过话的群");
+assert.equal(await code403({ room: "dm:a|b", text: "x", nonce: "z2" }), 403);
+assert.equal(await code403({ room: "adhoc:abc", text: "x", nonce: "z3" }), 403);
+assert.equal(await code403({ room: "me:alice", text: "x", nonce: "z4" }), 403);
+assert.equal(await code403({ room: webRoomId("bob", WID), text: "x", nonce: "z5" }), 403, "别人的 web 1:1");
+assert.equal(await code403({ room: webRoomId("alice", uid(99)), text: "x", nonce: "z6" }), 403, "名册无此 wizard");
+assert.equal(await code403({ room: "chat:wrContainer", text: "x", nonce: "z7" }), 403, "容器");
+assert.equal(await code403({ room: wroom, text: "", nonce: "z8" }), 400);
+assert.equal(await code403({ room: wroom, text: "x".repeat(8001), nonce: "z9" }), 400);
+assert.equal(await code403({ room: wroom, text: "x" }), 400, "缺 nonce");
+assert.equal(store.get("chat:wrOther")!.msgs.length, 0, "被拒的话没有落行");
+
+// 每会话限速
+{
+  nowMs += 61_000; // 前面的发话滑出窗口
+  cfg.transports.web.perMinute = 2;
+  const sent = store.get(wroom)!.msgs.length;
+  assert.equal((await sayAs(cookie, { room: wroom, text: "r1", nonce: "rate-1" })).status, 200);
+  assert.equal((await sayAs(cookie, { room: wroom, text: "r2", nonce: "rate-2" })).status, 200);
+  const lim = await sayAs(cookie, { room: wroom, text: "r3", nonce: "rate-3" });
+  assert.equal(lim.status, 429);
+  assert.ok(lim.headers["retry-after"]);
+  assert.equal(store.get(wroom)!.msgs.length, sent + 2, "429 的话不落行");
+  cfg.transports.web.perMinute = 20;
+  nowMs += 61_000;
+}
+
+// 传输安全门槛: LAN 明文 403, allowPlainHttp 放开, tailscale / unix socket 放行
+{
+  const i3 = chat.issue(alice);
+  if (!i3.ok) throw new Error("issue");
+  const lan = await login(i3.short, { remote: "192.168.1.20" });
+  assert.equal(lan.status, 403);
+  assert.match(lan.json.reason, /allowPlainHttp/);
+  assert.equal((await sayAs(cookie, { room: wroom, text: "x", nonce: "lan-1" }, { remote: "192.168.1.20" })).status, 403);
+  assert.equal((await call("GET /api/web/me", { headers: { cookie }, remote: "192.168.1.20" })).json.ok, true, "只读 me 不受门槛");
+  assert.equal((await login(i3.short, { remote: "100.101.5.5" })).status, 200, "tailscale 放行 (码仍有效: LAN 那次没兑)");
+  cfg.transports.web.allowPlainHttp = true;
+  const i4 = chat.issue(alice);
+  if (!i4.ok) throw new Error("issue");
+  assert.equal((await login(i4.short, { remote: "192.168.1.20" })).status, 200, "allowPlainHttp 显式放开");
+  cfg.transports.web.allowPlainHttp = false;
+  const i5 = chat.issue(alice);
+  if (!i5.ok) throw new Error("issue");
+  assert.equal((await login(i5.short, { unix: true })).status, 200, "控制面 unix socket 视同本机");
+}
+
+// 总开关: enabled=false → 写路由 403 / 不签发; 只读 me 照常
+{
+  cfg.transports.web.enabled = false;
+  assert.equal((await sayAs(cookie, { room: wroom, text: "x", nonce: "off-1" })).status, 403);
+  assert.equal((await login("ZZZZZ-ZZZZZ")).status, 403);
+  assert.ok(!chat.issue(alice).ok);
+  cfg.transports.web.enabled = true;
+}
+
+// 重载 (新实例读同一个 sessions.json): 会话仍在; 过期会话作废
+{
+  chat = mkChat();
+  assert.equal((await call("GET /api/web/me", { headers: { cookie } })).json.ok, true, "重载后会话仍有效");
+  nowMs += 8 * 86_400_000;
+  assert.equal((await call("GET /api/web/me", { headers: { cookie } })).json.ok, false, "过期 → 无会话");
+  assert.equal((await sayAs(cookie, { room: wroom, text: "x", nonce: "exp-1" })).status, 401);
+  chat = mkChat();
+}
+
+// 登出 / /chat logout
+{
+  const i = chat.issue(alice);
+  if (!i.ok) throw new Error("issue");
+  const c1 = cookieOf(await login(i.short));
+  const i2 = chat.issue(alice);
+  if (!i2.ok) throw new Error("issue");
+  const c2 = cookieOf(await login(i2.short));
+  const out = await call("POST /api/web/logout", { headers: { cookie: c1 } });
+  assert.equal(out.status, 200);
+  assert.match(String(out.headers["set-cookie"]), /Max-Age=0/);
+  assert.equal((await sayAs(c1, { room: wroom, text: "x", nonce: "lo-1" })).status, 401, "登出后 401");
+  assert.equal((await sayAs(c2, { room: wroom, text: "x", nonce: "lo-2" })).status, 200, "另一会话不受影响");
+  assert.equal(chat.revokeAll(alice), 1, "/chat logout 作废他的全部会话");
+  assert.equal((await sayAs(c2, { room: wroom, text: "x", nonce: "lo-3" })).status, 401);
+}
+
+// 移出 allowFrom: 下一次写 403 且全部会话作废
+{
+  const i = chat.issue(alice);
+  if (!i.ok) throw new Error("issue");
+  const c = cookieOf(await login(i.short));
+  const j = chat.issue(alice);
+  if (!j.ok) throw new Error("issue");
+  const c2 = cookieOf(await login(j.short));
+  assert.equal((await sayAs(c, { room: wroom, text: "还在", nonce: "af-1" })).status, 200);
+  cfg.wrc.allowFrom = [];
+  const gone = await sayAs(c, { room: wroom, text: "已被移出", nonce: "af-2" });
+  assert.equal(gone.status, 403);
+  assert.match(gone.json.reason, /放行名单/);
+  assert.equal(chat.sessionCount(), 0, "他的全部会话作废");
+  assert.equal((await sayAs(c2, { room: wroom, text: "x", nonce: "af-3" })).status, 401, "另一个会话也死了");
+  assert.equal(store.get(wroom)!.msgs.some((m) => m.text === "已被移出"), false);
+  cfg.wrc.allowFrom = ["user:alice"];
+}
+
+// 防爆破: 同 IP 一分钟 5 次失败后 429 (连对码也不理); 别的 IP 不受影响
+{
+  nowMs += 120_000;
+  for (let i = 0; i < 6; i++) assert.equal((await login("AAAAA-AAAAA", { remote: "10.9.9.9" })).status, 403, "非 loopback 明文: 门槛先拒, 不计入失败 (不会被拿来烧别人的额度)");
+  const noisy = { headers: { "x-forwarded-for": "6.6.6.6" } };
+  for (let i = 0; i < 5; i++) assert.equal((await login("AAAAA-AAAAA", noisy)).status, 401);
+  const i = chat.issue(alice);
+  if (!i.ok) throw new Error("issue");
+  const blocked = await login(i.short, noisy);
+  assert.equal(blocked.status, 429, "6.6.6.6 已失败 5 次");
+  assert.ok(blocked.headers["retry-after"]);
+  assert.equal((await login(i.short, { headers: { "x-forwarded-for": "7.7.7.7" } })).status, 200, "别的来源 IP 照常 (码没被 429 烧掉)");
+}
+// 全局熔断: 一分钟内失败 > 20 → 暂停兑换并作废全部未兑换的码, 通知签发人
+{
+  nowMs += 120_000;
+  const i = chat.issue(alice);
+  if (!i.ok) throw new Error("issue");
+  for (let n = 0; n < 21; n++) await login("AAAAA-AAAAA", { headers: { "x-forwarded-for": `9.9.${n}.1` } });
+  assert.ok(notified.some((m) => m.startsWith("alice:") && m.includes("已作废")), "给受影响的签发人单聊发告警");
+  nowMs += 61_000;
+  assert.equal((await login(i.short, { headers: { "x-forwarded-for": "8.8.8.8" } })).status, 401, "熔断时作废的码, 恢复后也兑不了");
+}
+// 每签发人每小时 ≤ 10 批
+{
+  nowMs += 3_700_000;
+  const results = Array.from({ length: 11 }, () => chat.issue({ human: "alice", transport: "wecom" }));
+  assert.equal(results.filter((r) => r.ok).length, 10, "一小时内 10 批");
+  assert.ok(!results.at(-1)!.ok, "第 11 批被拒");
+}
+
+// 控制面签发: 缺省签发人 / --as / 非人 principal
+{
+  nowMs += 3_700_000;
+  const codeRoute = (b: object): Promise<Out> => new Promise((resolve) => {
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(b))]), { headers: {}, socket: { remoteAddress: undefined } }) as unknown as IncomingMessage;
+    let status = 0; let text = "";
+    const res = { set statusCode(v: number) { status = v; }, setHeader: () => undefined, end: (s?: string) => { text = s ?? ""; resolve({ status, headers: {}, json: JSON.parse(text) }); } } as unknown as ServerResponse;
+    void chat.codeRoute(req, res, new URL("http://x/"), undefined as never);
+  });
+  const r1 = await codeRoute({ as: "user:alice" });
+  assert.equal(r1.status, 200);
+  assert.match(r1.json.short, /^[0-9A-Z]{5}-[0-9A-Z]{5}$/);
+  assert.match(r1.json.link, /^http:\/\/127\.0\.0\.1:7788\/role\?id=TICKET#c=[A-Za-z0-9_-]{43}$/);
+  assert.match(r1.json.text, /页面地址应为 127\.0\.0\.1:7788/);
+  assert.equal((await codeRoute({})).status, 400, "没有缺省签发人 (defaultChat 空) → 要求 --as");
+  assert.equal((await codeRoute({ as: "chat:wrG" })).status, 400, "群 principal 不是人");
+  assert.equal((await codeRoute({ as: "user:stranger" })).status, 403, "不在 allowFrom");
+  cfg.defaultChat = "user:alice";
+  assert.equal((await codeRoute({})).status, 200, "缺省 = defaultChat 的人");
+  cfg.transports.web.linkCode = false;
+  assert.ok(!(await codeRoute({ as: "user:alice" })).json.link, "linkCode:false 不给带码链接");
+}
+
+console.log("web-transport.test.ts ok");
