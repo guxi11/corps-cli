@@ -7,6 +7,7 @@
 // 本文件无 IO: 账本行的类型、fold (行 → 状态)、append 前的判定 (ACL / status 写入权 /
 // 覆盖检查 / 去重 / 唤醒 / 预算)、host 求值、镜像规则、uid 与 room id 的派生。落盘在
 // daemon/rooms.ts, 接线在 daemon/room-hub.ts。
+import { isWebRoom } from "./web-room.js";
 import { createHash } from "node:crypto";
 import { SYSTEM_AUTHOR } from "./brand-ids.js";
 import { join } from "node:path";
@@ -941,7 +942,8 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
   // 单领主也要感知) 时交给它处置 (只唤醒它, 不在 host 槽位开 duty, 不回落 host); 否则照旧落 host
   // (没有 perceptron 的 room: 单聊 / .me / 引导中)。迁移重放的行不进感知。
   const toMonitor = isHuman && d.kind === "say" && isBoundRoom(s.id) && d.mention !== "bot"
-    && d.origin !== "migrate" && !to.some((t) => t.kind === "wizard") && hasMonitor(s) && perceptronWanted(s);
+    && d.origin !== "migrate" && !to.some((t) => t.kind === "wizard") && hasMonitor(s) && perceptronWanted(s)
+    && !isWebRoom(s.id); // web 1:1 = 人直接对这个 wizard 说, 不经感知: 即使历史上有 monitor 入过座, 无点名人话也直接交 host
   const seq = s.seq + 1;
   const draftRow: MsgRow = {
     op: "msg", at: ctx.now, room: s.id, id: msgIdOf(s.id, seq), seq, author: d.author, ord: member?.ord ?? 0, speak,
