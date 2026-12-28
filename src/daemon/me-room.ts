@@ -20,7 +20,7 @@
 import { dirname } from "node:path";
 import { DAEMON, whoKey, type Draft, type FileRef, type MsgRow, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
 import { allNames, keyOf, normalizeTag } from "../shared/session-label.js";
-import { meUser, unmeUser } from "../shared/user-id.js";
+import { dmRoomOfUser, meUser, unmeUser } from "../shared/user-id.js";
 import { roomBubble } from "./message-format.js";
 import type { WizardStore } from "./wizard.js";
 
@@ -29,7 +29,7 @@ export const ME_TAG = "me";
 /** me 回复的末尾固定标注: 让人一眼看出这是独立在外的 .me 对话、不进本群记录。 */
 export const ME_MARK = "独立对话 · 不入本群记录";
 
-export { meUser, unmeUser };
+export { dmRoomOfUser, meUser, unmeUser };
 export const meRoomId = (userid: string): string => "me:" + meUser(userid);
 export const isMeRoom = (room: string): boolean => room.startsWith("me:");
 /** me-room 的用户 (真实 id, 与入站人话行的 author.id 同一写法)。 */
@@ -39,13 +39,6 @@ export const meUserOfTarget = (target: string): string | undefined => {
   const m = /^user:([^#]+)#me$/.exec(target);
   return m ? unmeUser(m[1]!) : undefined;
 };
-/** 用户的私聊 room (出站兜底: 认不出发生地时回这里): 企微 `user:<id>`; 带传输命名空间的人 id (`feishu:ou_x` / `wecom@b:x` / `slack:U…`) → `<ns>:user:<id>`。 */
-export const dmRoomOfUser = (userid: string): string => {
-  const id = userid.trim();
-  const i = id.indexOf(":");
-  return i > 0 ? id.slice(0, i) + ":user:" + id.slice(i + 1) : "user:" + id;
-};
-
 /** 这个 room 是不是该用户「看得到」的: 他在座 (人成员) / 他在里面说过话 / 它就是他的单聊。
  *  .me 的读权限边界就是它 —— 超出这条线 (别人的私聊、别的群) 一律不给。纯函数。 */
 export const userInRoom = (s: Pick<RoomState, "id" | "members" | "msgs">, user: string): boolean =>

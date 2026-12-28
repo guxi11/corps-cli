@@ -16,3 +16,11 @@ export const unmeUser = (enc: string): string => enc.startsWith("~") ? Buffer.fr
 /** 人 (账本里的作者 id) 的准入 principal: 带命名空间的 id (飞书 / Slack / 命名企微) 本身就是; 默认企微的裸 userid 套 `user:`。
  *  inbound 的 authPrincipals 与 web 登录 / 写入的 allowFrom 判定同用这一处。 */
 export const principalOfHuman = (id: string): string => (isNamespaced(id) ? id : `user:${id}`);
+
+/** 用户的私聊 room (出站兜底: 认不出发生地时回这里): 企微 `user:<id>`; 带传输命名空间的人 id (`feishu:ou_x` / `wecom@b:x` / `slack:U…`) → `<ns>:user:<id>`。 */
+export const dmRoomOfUser = (userid: string): string => {
+  const id = userid.trim();
+  const i = id.indexOf(":");
+  return i > 0 ? id.slice(0, i) + ":user:" + id.slice(i + 1) : "user:" + id;
+};
+
