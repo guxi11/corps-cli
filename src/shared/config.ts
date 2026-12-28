@@ -31,8 +31,8 @@ const Bot = z.object({
 const Daemon = z.object({
   // 控制面是 unix socket (只挡得住别的 uid, TCP 回环挡不住); host/port 退成浏览器视图的只读监听。
   socket: knob(z.string().default("").describe("守护进程控制面 unix socket 路径; 空 = <stateDir>/run/daemon.sock (路径须 ≤103 字节, 所在目录须是自己的)"), { gate: "card" }),
-  host: knob(z.string().default("127.0.0.1").describe("浏览器视图 (rolepage / 详情页) 只读监听地址"), { gate: "card" }),
-  port: knob(z.number().int().min(0).max(65535).default(17890).describe("浏览器视图 (rolepage / 详情页) 只读监听端口; 0 = 不开视图监听 (控制面不走它, 被占用也只告警)"), { gate: "card" }),
+  host: knob(z.string().default("127.0.0.1").describe("浏览器视图 (chat / 详情页) 监听地址: 只读页面 + chat 写入口 (写入自带登录 / CSRF / 明文门槛, 见 transports.web)"), { gate: "card" }),
+  port: knob(z.number().int().min(0).max(65535).default(17890).describe("浏览器视图 (chat / 详情页) 监听端口; 0 = 不开视图监听 (chat 也随之不可写) (控制面不走它, 被占用也只告警)"), { gate: "card" }),
   portSpan: knob(z.number().int().min(0).max(1000).default(20).describe("视图端口被占时从 port 起逐个 +1 再试的次数 (0 = 只试 port); 实际口写进 <stateDir>/run/ports.json, 链接跟着它走; 全被占只告警"), { gate: "card" }),
   // 每个 pane 一个全量 MCP server 子进程是多余的一份注册表 (本机实测 RssAnon ≈ 33MB/pane);
   // relay 只用 node 内建模块把 stdio 转成 daemon socket 上的 POST /mcp (≈ 7~9MB/pane),
@@ -53,13 +53,13 @@ const Daemon = z.object({
   detailPublicBase: knob(z.string().default("").describe("工具调用 / 授权详情页链接的根 URL; 空 = http://<host>:<port> 回环"), { gate: "card", apply: "hot" }),
   // 多个入口 (局域网 / 公网 …): 就是一串 URL, 各条一视同仁; 气泡尾部按序全挂 (第一条 ✦, 往后依次换别的 emoji)。
   // 第一条是主链接 (卡片 / 气泡头 / 身份识别都用它)。非空时取代 detailPublicBase; 空 = 老的单值行为。
-  detailLinks: knob(z.array(z.string()).default([]).describe("详情 / rolepage 链接的根 URL 列表, 气泡尾部按序同时展示 (第一条主链接); 空 = 只用 detailPublicBase 一条"), { gate: "card", apply: "hot" }),
+  detailLinks: knob(z.array(z.string()).default([]).describe("详情 / chatlink 链接的根 URL 列表, 气泡尾部按序同时展示 (第一条主链接); 空 = 只用 detailPublicBase 一条"), { gate: "card", apply: "hot" }),
   // 每次 record*() 后 fire-and-forget POST 到 <base>/d 存到远端 store, 链接根也换成 <base>。
   // 用这条路径解决 daemon (公司内网) 和 chat 用户 (移动网络) 不同网段的场景。
   detailRemoteBase: knob(z.string().default("").describe("远端 detail svr (corps svr) 地址; 空 = 不转发, 详情走本机"), { gate: "card" }),
   detailRemoteToken: knob(z.string().default("").describe("远端 detail svr 的口令"), { gate: "hidden" }),
   // 本机装了 tailscale 且在线时, 在链接旁多挂一个 tailnet 版 (同一页面, 主机换成 `tailscale ip -4`; 探测失败 = 不出)。
-  tailscaleLink: knob(z.boolean().default(true).describe("探测到本机 tailscale 在线时, 在详情 / rolepage 链接旁多挂一个 tailnet 版 (主入口是 http 根时把主机换成本机 tailnet IP, 口不变; 假定该根指向本机的 svr / 视图口)"), { gate: "card", apply: "hot" }),
+  tailscaleLink: knob(z.boolean().default(true).describe("探测到本机 tailscale 在线时, 在详情 / chatlink 链接旁多挂一个 tailnet 版 (主入口是 http 根时把主机换成本机 tailnet IP, 口不变; 假定该根指向本机的 svr / 视图口)"), { gate: "card", apply: "hot" }),
   tailscaleBase: knob(z.string().default("").describe("显式的 tailscale 入口根 URL (如 http://100.x.y.z:17891), 非空时原样追加、不探测; 空 = 自动由主入口换主机"), { gate: "card", apply: "hot" }),
   detailLinksInMirror: hot(z.boolean().default(true).describe("镜像消息里把每个 tool_use 行包成指向详情页的链接")),
 });
@@ -164,7 +164,7 @@ const Channel = z.object({
   steward: hot(z.record(z.string(), z.string()).default({}).describe("频道领主表: 裸 topic_id → 成员身份名 (参数写裸名)。频道专用的绑定键, 不写 chatPolicy (那是群聊/单聊的); 绑定后该频道裸消息路由到这个身份在频道的化身 (没有就自动开一个, 目录 = 身份的工作区), 领主手闸跟随绑定。缺省 = 频道现存默认会话; 新频道由全局领主接待。热生效")),
   // 频道名 (与 steward 表同形): rolepage 的频道框标题 / 帖子 room 兜底名里的「频道名」。
   // 缺省回落到存量冻结标签 chats["…"]=chat:<topic_id> (channelNameOf), 都没有 = topic_id 前 8 位。
-  name: hot(z.record(z.string(), z.string()).default({}).describe("频道名表: 裸 topic_id → 频道显示名 (rolepage 频道框标题; 帖子 room 没有自己的名字时的兜底前缀)。不写 = 回落到 chats 里旧的 chat:<topic_id> 标签, 再没有 = topic_id 前 8 位。不进宪章, 改名不需要 handoff。热生效")),
+  name: hot(z.record(z.string(), z.string()).default({}).describe("频道名表: 裸 topic_id → 频道显示名 (chat 页频道框标题; 帖子 room 没有自己的名字时的兜底前缀)。不写 = 回落到 chats 里旧的 chat:<topic_id> 标签, 再没有 = topic_id 前 8 位。不进宪章, 改名不需要 handoff。热生效")),
 }).default({});
 
 const Wrc = z.object({
