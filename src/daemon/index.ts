@@ -556,13 +556,13 @@ const main = async (): Promise<void> => {
       ? ensureMeRoom({ state: (r) => roomStateOf?.(r), write: (r, ops) => { roomHub?.write(r, ops); }, meUid: () => routed.uid }, author.id)
       : undefined;
     const room = meRoom ?? (ensureRoom ? ensureRoom(baseOfKey(a.channel!), a.principal) : baseOfKey(a.channel!));
+    // .me 的「发生地」: 他说这句话的 room (所有平台都记在行的 src 上 —— 唤醒头带出, me 要上文先 room_read 它; 出站也按它选路)。
+    // 频道 / 帖子自带的 a.src 优先; 占位卡开在发生地, 账 (rowOpen) 仍查 me-room (bubble-table 的 ledger)。
+    const meSrc = meRoom ? (a.src ?? baseOfKey(a.channel!)) : undefined;
     // 点名 (.name 路由到别的 wizard): 先拉进 room (via mention), duty 开给它;
     // 领主接待轮 (routed 就是 host) 不点名 → duty 按 §2 落 host。
     let to: Who[] | undefined;
     if (routed?.uid && roomStateOf) {
-    // .me 的「发生地」: 他说这句话的 room (所有平台都记在行的 src 上 —— 唤醒头带出, me 要上文先 room_read 它; 出站也按它选路)。
-    // 频道 / 帖子自带的 a.src 优先; 占位卡开在发生地, 账 (rowOpen) 仍查 me-room (bubble-table 的 ledger)。
-    const meSrc = meRoom ? (a.src ?? baseOfKey(a.channel!)) : undefined;
       const w: Who = { kind: "wizard", id: routed.uid };
       let st = roomStateOf(room);
       // 人没点名且 room 已有 live host: 这句交给 host (wake 规则), 不把不在 room 的 routed (退群的接待人) 拉回来。
@@ -1304,12 +1304,12 @@ const main = async (): Promise<void> => {
       const readScope = meReadScope(self, me);
       const states = (room ? [roomState(room)!] : roomStore.ids().map((id) => roomState(id)!).filter((s) => s && (readScope ? readScope(s) : s.members.has(whoKey(me))))).filter(Boolean);
       if (room && !states.length) { json(res, 404, { ok: false, reason: "没有这个 room 的账本: " + room }); return; }
+      if (room && readScope && !readScope(states[0]!)) { json(res, 403, { ok: false, reason: ".me 只能读你的用户参与的 room; " + roomLabel(room) + " 不在其中" }); return; }
       const names = { nameOf: roomNameOf, roomLabel };
       const view = renderRoomRead(states, me, {
         ...(room ? { room } : {}),
         ...(from ? { from: fromRef } : {}),
         ...(since !== undefined ? { since } : {}),
-      if (room && readScope && !readScope(states[0]!)) { json(res, 403, { ok: false, reason: ".me 只能读你的用户参与的 room; " + roomLabel(room) + " 不在其中" }); return; }
         ...(until !== undefined ? { until } : {}),
         ...(b.limit !== undefined ? { limit: Number(b.limit) } : {}),
         ...(b.per !== undefined ? { per: Number(b.per) } : {}),
@@ -2093,11 +2093,6 @@ const main = async (): Promise<void> => {
         ...(v.duplicate ? { duplicate: true } : {}), ...(!v.duplicate && v.note ? { note: v.note } : {}) });
       else json(res, v.status, { ok: false, reason: v.reason });
     };
-    const READ_ROOM_FAIL = (res: import("node:http").ServerResponse, self: string): boolean => {
-      if (self) return false;
-      json(res, 400, { ok: false, reason: "cannot resolve caller session" });
-      return true;
-    };
     /** .me 的读权限边界 (「user 的副本, 看 user 所看」): 调用者是 me → 只许读该用户参与的 room (他的单聊 / 群 / 帖子 / 说过话的地方, 含别人在里面说的话)
      *  + me 自己坐着的 (它的 dm / adhoc / me-room); 别人的私聊、别的群一律不给。非 me 调用者返回 undefined = 照旧口径 (不在这里设限)。
      *  认不出用户 (旧版截断过的 me target) → 只剩 me 自己坐着的, 宁窄勿宽。 */
@@ -2105,6 +2100,11 @@ const main = async (): Promise<void> => {
       if (wizards.get(self)?.kind !== "me") return undefined;
       const user = meUserOfTarget(self);
       return (s) => (user ? meScopeOf([s], user, me).length > 0 : s.members.has(whoKey(me)));
+    };
+    const READ_ROOM_FAIL = (res: import("node:http").ServerResponse, self: string): boolean => {
+      if (self) return false;
+      json(res, 400, { ok: false, reason: "cannot resolve caller session" });
+      return true;
     };
     /** 引导化身的发言只许落在本群 room (白名单里的 chat_say / chat_reply)。 */
     const guideOutsideRoom = (res: import("node:http").ServerResponse, self: string, room: string): boolean => {
@@ -2198,11 +2198,6 @@ const main = async (): Promise<void> => {
         roomReply(res, out.verdict, { post: out.post, ...(out.warning ? { warning: out.warning } : {}) });
         return;
       }
-      const target = roomTargetOf(me, to?.who, b.room);
-      if (target.error || !target.room) { json(res, target.status ?? 400, { ok: false, reason: target.error ?? target.reason }); return; }
-      if (guideOutsideRoom(res, self, target.room)) return;
-      if (refuseReception(res, "POST /room/say", self, { rooms: [target.room] })) return;
-      roomReply(res, hub.append(target.room, { author: me, kind: "say", text, origin: "tool",
       // .me 作为 user 的副本在 user 所在的 room 里开口 (它不是那里的成员, 也不进那里的账本): 直接按那个 room 的传输发出, 署分身名 + 标注;
       // 发过什么在 me-room 留一行记录。只认「该用户参与的、传输能直发的」room, 别的照旧走成员门 (403)。
       const meUser = wizards.get(self)?.kind === "me" ? meUserOfTarget(self) : undefined;
@@ -2217,6 +2212,11 @@ const main = async (): Promise<void> => {
           return;
         }
       }
+      const target = roomTargetOf(me, to?.who, b.room);
+      if (target.error || !target.room) { json(res, target.status ?? 400, { ok: false, reason: target.error ?? target.reason }); return; }
+      if (guideOutsideRoom(res, self, target.room)) return;
+      if (refuseReception(res, "POST /room/say", self, { rooms: [target.room] })) return;
+      roomReply(res, hub.append(target.room, { author: me, kind: "say", text, origin: "tool",
         ...(to?.who?.length ? { to: to.who } : {}), ...(b.interrupt ? { interrupt: true } : {}) }));
     });
     http.register("POST /room/ask", async (req, res) => {
@@ -2679,12 +2679,12 @@ const main = async (): Promise<void> => {
       const scope = meReadScope(self, me);
       const states = (r.room ? [roomState(r.room)!] : roomStore.ids().map((id) => roomState(id)!).filter((s) => s && (scope ? scope(s) : s.members.has(whoKey(me))))).filter(Boolean);
       if (r.room && !states.length) { json(res, 404, { ok: false, reason: "没有这个 room 的账本: " + r.room }); return; }
+      if (r.room && scope && !scope(states[0]!)) { json(res, 403, { ok: false, reason: ".me 只能读你的用户参与的 room (他的单聊 / 群 / 帖子); " + roomLabel(r.room) + " 不在其中" }); return; }
       const view = renderRoomRead(states, me, {
         ...(r.room ? { room: r.room } : {}),
         ...((b.from ?? "").toString().trim() ? { from: (b.from ?? "").toString().trim() } : {}),
         ...(since !== undefined ? { since } : {}),
         ...(until !== undefined ? { until } : {}),
-      if (r.room && scope && !scope(states[0]!)) { json(res, 403, { ok: false, reason: ".me 只能读你的用户参与的 room (他的单聊 / 群 / 帖子); " + roomLabel(r.room) + " 不在其中" }); return; }
         ...(b.limit !== undefined ? { limit: Number(b.limit) } : {}),
         ...(b.per !== undefined ? { per: Number(b.per) } : {}),
         ...(b.all === true ? { all: true } : {}),

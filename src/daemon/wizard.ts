@@ -1253,7 +1253,6 @@ export const renderCharter = (a: CharterArgs): string => {
       "复杂任务 `plan_create/get/list/update` 维护 DAG · `pending_items` 看派出未交代的件",
       "`wizard_whoami` ctx / 克隆 · `wizard_identity` 改名 / 职责 · `wizard_remember` 跨会话记忆",
       "`user_name_set` 人明说「以后叫我 X」时记下他的称呼 (与他自己发 `/me` 同一张表; 别替他编)",
-      "`user_name_set` 人明说「以后叫我 X」时记下他的称呼 (与他自己发 `/me` 同一张表; 别替他编)",
       "`handoff` 交接自己 · `set_workspace` 换后须 handoff · `set_model` 换模型 / effort",
       "`schedule_task` / `list_tasks` / `cancel_task` 定时活",
       "`config_get` 看配置 · `config_set` 改它 (`dryRun`; 放权项推卡) · 人要把本群 (含飞书话题群的话题) 或本单聊绑给某个领主: `config_set chatPolicy.<本 room 的全 id>.steward = 领主名` (领主名: `wizard_roster({classes:true})` 列全部领主, 名册行的「领主 X」也是; 话题群 daemon 自动落到频道表并把话题 room 的 host 换过去; 单聊 (`user:` base, 不走引导) 同理, 写入后下一句人话就由该领主在本单聊的分身接待, 解绑 = 删掉这一项回全局领主), 别回人「没法绑」。人在单聊里说「绑定 xx 项目 / 身份」就是绑领主: 该目录已有领主时**不要 `set_workspace`**, 改绑领主",
