@@ -1234,13 +1234,12 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .lf-seg button:hover { color: var(--ink) }
 .lf-seg button.on { background: var(--them); color: var(--ink); font-weight: 600 }
 .lf .sp[data-dd="win"] { margin-left: auto }
-/* 按 duty 树分组: 一棵树 = 一节 (左侧细条标整体卡在谁); 第一行是根 room, 右侧折叠图标管下游; 其余行按血缘缩进 */
+/* 按 duty 树分组: 第一行是根 room, 右侧折叠图标管下游; 其余行按血缘缩进 */
 .lf-mode { flex: none; border: 1px solid var(--line); border-radius: var(--r-chip); padding: 0 7px; background: none; color: var(--mute); font-size: 12px; line-height: 18px; cursor: pointer }
 .lf-mode:hover { color: var(--ink) }
 .lf-mode.on { color: var(--accent); border-color: var(--accent); font-weight: 600 }
-.tg { margin-top: 6px; border-left: 3px solid var(--bk, var(--line)); border-radius: 3px }
-.tg.other { border-left-color: transparent }
-.tg > h2 { margin-top: 10px }
+/* 树与树之间不留空, 列表连续排布; 层级只靠子级缩进 */
+.tg > h2 { margin-top: 6px }
 .tg .ci.d1 { margin-left: 12px; width: calc(100% - 12px) }
 .tg .ci.d2 { margin-left: 24px; width: calc(100% - 24px) }
 .ci-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin: -4px -6px -4px 0; border-radius: 8px; color: var(--mute); cursor: pointer }

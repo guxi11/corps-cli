@@ -1588,10 +1588,10 @@
     var NONE = '<div class="rv-none">这个范围里没有 room —— 换个时间范围或筛选看看。</div>';
     var treeBody = function (item) {
       var gs = tree.groups.map(function (g) {
-        var k = BK[g.summary] || BK.idle, rest = tgOpen(g) ? g.items : g.items.slice(0, 1);
-        return '<section class="tg" style="--bk:' + k[1] + '">' + rest.map(function (x) { return item(x.r); }).join('') + '</section>';
+        var rest = tgOpen(g) ? g.items : g.items.slice(0, 1);
+        return '<div class="tg">' + rest.map(function (x) { return item(x.r); }).join('') + '</div>';
       }).join('');
-      var other = tree.other.length ? '<section class="tg other"><h2 class="lg-recent" title="不在任何 duty 树里的 room"><span>其他</span><span>' + tree.other.length + '</span></h2>' + tree.other.map(item).join('') + '</section>' : '';
+      var other = tree.other.length ? '<div class="tg other"><h2 class="lg-recent" title="不在任何 duty 树里的 room"><span>其他</span><span>' + tree.other.length + '</span></h2>' + tree.other.map(item).join('') + '</div>' : '';
       return gs + other || NONE;
     };
     var attnBody = function (item) {
