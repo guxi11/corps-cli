@@ -1,4 +1,5 @@
-// 群消息「艾特了别人」判定 (shared/mention-filter.ts): 有 @ 但没一个冲着本机器人、且剩下的不是资源 → 拦。
+// 群消息「艾特了别人」判定 (shared/mention-filter.ts): 有 @ 但没一个冲着本机器人、且剩下的不是资源 → 认定「说给别人的」。
+// 软规则 (人 2d2beac6.82 / .94): 认定后不丢, 行上记 atOthers, 唤醒尾巴提示被唤醒者; 端到端段按这个读。
 import assert from "node:assert/strict";
 import { addressedElsewhere, addressesOthers, leadsWithName, looksLikeResource, mentionedOthers, mentionsSelf } from "../src/shared/mention-filter.js";
 
@@ -91,7 +92,7 @@ assert.equal(mentionsSelf(BOT, "@src/foo.ts 看下"), false, "路径不是点名
 
 console.log("mention-filter ok");
 
-// ── 端到端: installInboundRouter 在 dispatch 之前拦 ──────────────────────
+// ── 端到端: installInboundRouter 照常 dispatch, 认定「说给别人的」就带 atOthers ──────────────────────
 const { mkdtempSync } = await import("node:fs");
 const { tmpdir } = await import("node:os");
 const { join } = await import("node:path");
@@ -101,7 +102,7 @@ const { installInboundRouter } = await import("../src/daemon/inbound.js");
 const { learnChannelPost } = await import("../src/daemon/channel-posts.js");
 const { bindWizardStore, loadWizardStore } = await import("../src/daemon/wizard.js");
 
-const run = async (botNames: string[], bodies: Array<Record<string, unknown>>): Promise<number> => {
+const run = async (botNames: string[], bodies: Array<Record<string, unknown>>): Promise<Array<string[] | undefined>> => {
   const ROOT = mkdtempSync(join(tmpdir(), "mention-filter-"));
   const cfg = ConfigSchema.parse({
     bot: { botId: "test", secret: "test" },
@@ -116,11 +117,11 @@ const run = async (botNames: string[], bodies: Array<Record<string, unknown>>): 
   store.upsert("user:home", { identity: "user:home", name: "gsw", description: "全局领主", kind: "global-steward", bornAt: 1 });
   store.upsert("chat:G#fix", { identity: "chat:G#fix", name: "fix", description: "工人", bornAt: 2 });
   const handlers = new Map<string, (f: unknown) => Promise<void>>();
-  let dispatched = 0;
+  const dispatched: Array<string[] | undefined> = [];
   const bridge = {
     hasMirrorTarget: () => true, isOpenBubbleQuote: () => false, status: () => ({ mirrors: [] }),
     getCwd: () => ({ runningCwd: "/repo", defaultCwd: "/repo" }), newSession: async () => ({ ok: true }),
-    slash: async () => undefined, humanLine: async () => { dispatched++; },
+    slash: async () => undefined, humanLine: async (a: { atOthers?: string[] }) => { dispatched.push(a.atOthers); },
     chatRoster: () => [], peers: async () => [], interruptPane: async () => ({ ok: true }),
     killPane: async () => ({ ok: true }), submitPane: async () => ({ ok: true }),
   };
@@ -130,13 +131,14 @@ const run = async (botNames: string[], bodies: Array<Record<string, unknown>>): 
   return dispatched;
 };
 const t = (content: string, over: Record<string, unknown> = {}) => ({ text: { content }, ...over });
-assert.equal(await run(["weSingapore"], [t("@张三 看下"), t("@张三 @src/foo.ts"), t("@张三​/log")]), 0, "艾特别人: 不 dispatch (含零宽分隔 + 斜杠命令)");
-assert.equal(await run(["weSingapore"], [t("@weSingapore 看下"), t("@张三 @weSingapore 看下"), t("@src/foo.ts 看下"), t("看下"), t("@weSingapore​/log")]), 5, "机器人 / 机器人+别人 / 只有路径 / 无艾特 / 零宽艾特机器人: 放行");
-assert.equal(await run(["weSingapore"], [t("分析一下", { compat_info: { source: "channel" } }), t(".fix 请 @张三 也看下")]), 2, "频道原生帧 / 开头 .name: 放行");
-assert.equal(await run([], [t("@weSingapore 看下")]), 1, "botNames 未配: fail-open, 不拦");
-assert.equal(await run(["weSingapore"], [t("@张三 看下", { chattype: "single", chatid: undefined })]), 1, "单聊不拦");
+const flat = (r: Array<string[] | undefined>): string => JSON.stringify(r);
+assert.equal(flat(await run(["weSingapore"], [t("@张三 看下"), t("@张三 @src/foo.ts"), t("@张三​/log")])), flat([["张三"], ["张三"], ["张三"]]), "艾特别人: 照常 dispatch, 带 atOthers (含零宽分隔 + 斜杠命令)");
+assert.equal(flat(await run(["weSingapore"], [t("@weSingapore 看下"), t("@张三 @weSingapore 看下"), t("@src/foo.ts 看下"), t("看下"), t("@weSingapore​/log")])), flat([undefined, undefined, undefined, undefined, undefined]), "机器人 / 机器人+别人 / 只有路径 / 无艾特 / 零宽艾特机器人: 不提示");
+assert.equal(flat(await run(["weSingapore"], [t("分析一下", { compat_info: { source: "channel" } }), t(".fix 请 @张三 也看下")])), flat([undefined, undefined]), "频道原生帧 / 开头 .name: 不提示");
+assert.equal(flat(await run([], [t("@weSingapore 看下"), t("@张三 看下")])), flat([undefined, undefined]), "botNames 未配: fail-open, 不提示");
+assert.equal(flat(await run(["weSingapore"], [t("@张三 看下", { chattype: "single", chatid: undefined })])), flat([undefined]), "单聊不提示");
 // 别的 corps 机器人的回复 (出站收尾 `[✦](…/role?id=…)`) 不是人话: 群 / 单聊都不激活任何 wizard。
-assert.equal(await run(["weSingapore"], [t("结论先说 [✦](https://bubble.top/role?id=tmwn1&role=chat%3AG%23x)", { chattype: "group", chatid: "G" })]), 0, "其他机器人回复: 群里不 dispatch");
-assert.equal(await run(["weSingapore"], [t("结论先说\n\n[✦](https://bubble.top/role?id=tmwn1&role=chat%3AG%23x)", { chattype: "single", chatid: undefined })]), 0, "其他机器人回复: 单聊不 dispatch");
+assert.equal((await run(["weSingapore"], [t("结论先说 [✦](https://bubble.top/role?id=tmwn1&role=chat%3AG%23x)", { chattype: "group", chatid: "G" })])).length, 0, "其他机器人回复: 群里不 dispatch");
+assert.equal((await run(["weSingapore"], [t("结论先说\n\n[✦](https://bubble.top/role?id=tmwn1&role=chat%3AG%23x)", { chattype: "single", chatid: undefined })])).length, 0, "其他机器人回复: 单聊不 dispatch");
 
 console.log("mention-filter e2e ok");

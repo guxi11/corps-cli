@@ -1,5 +1,6 @@
-// 飞书入站「@ 了别人而没 @ 本机器人」的**软规则** (人 2d2beac6.82): 照常进账本 / monitor (不丢信息), 行上记 atOthers,
-// 唤醒尾巴给被唤醒者一句「不是对你说的, 默认不回应」; 不改唤醒目标。
+// 「@ 了别人而没 @ 本机器人」的**软规则** (人 2d2beac6.82 / .94, 所有传输通用: 飞书 / Slack / 命名企微 / 默认企微 / 频道):
+// 照常进账本 / monitor (不丢信息), 行上记 atOthers, 唤醒尾巴给被唤醒者一句「不是对你说的, 默认不回应」; 不改唤醒目标。
+// 默认企微 (文本判据) 与频道在 mention-filter.test.ts / channel-mention-filter.test.ts; 这里是适配器 + sink 层。
 // 四层: ① 纯判据 + 措辞 ② 飞书适配器 (@all / 缺 id / bot 身份未知 / 可读名) ③ wake-tail 的提示部件 ④ 真 inbound sink (行上记没记、Slack 旧硬门不变)。
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -14,6 +15,7 @@ import type { MsgRow } from "../src/shared/room.js";
 import { W, H, room, say, uid } from "./room-fixture.js";
 import { installInboundRouter } from "../src/daemon/inbound.js";
 import { humanLineOf, mentionedOthers, othersMentioned } from "../src/daemon/transport/feishu/inbound.js";
+import { humanLineOf as slackLineOf } from "../src/daemon/transport/slack/inbound.js";
 import { createTransportRegistry } from "../src/daemon/transports.js";
 import { bindWizardStore, loadWizardStore } from "../src/daemon/wizard.js";
 import { createFakeTransport } from "./support/fake-transport.js";
@@ -51,6 +53,15 @@ const lm = humanLineOf(asMessageEvent(messageEventFixture({ message: { content: 
 assert.deepEqual(lm.mentionLabels, ["Bob"]); assert.deepEqual(lm.mentionsOthers, ["feishu:ou_bob"]);
 assert.deepEqual(mentionedOthers([m("@_user_1", "ou_x")], ctx), [{ id: "ou_x", label: "ou_x" }], "没有名字退 id");
 
+// Slack 适配器: `<@U9|bob>` 带名字就用名字, 没有退 user id; @ 本 bot 不算别人
+const slackEv = (text: string, extra: Record<string, unknown> = {}) => ({ type: "message", user: "UALICE", channel: "C1", channel_type: "channel", ts: "1700000000.000100", text, ...extra });
+{
+  const l = slackLineOf(slackEv("<@U9|bob> 看下 <@U8>"), { botUserId: "UBOT" })!;
+  assert.deepEqual(l.mentionsOthers, ["slack:U9", "slack:U8"]); assert.deepEqual(l.mentionLabels, ["bob", "U8"]);
+  const b = slackLineOf(slackEv("<@UBOT> <@U9|bob> hi"), { botUserId: "UBOT" })!;
+  assert.equal(b.mentionsBot, true); assert.deepEqual(b.mentionLabels, ["bob"], "本 bot 不在 labels 里");
+}
+
 // ── ③ wake-tail ──
 const row = (author: "human" | "wizard", atOthers?: string[]): MsgRow => ({ op: "msg", at: 1, room: "feishu:chat:oc_1", id: "r1", seq: 1, author: { kind: author, id: "ou_alice" } as never, ord: 0, speak: "ok", kind: "say", text: "看下", wake: [], origin: "inbound", ...(atOthers ? { atOthers } : {}) } as never);
 const ports = { isSteward: () => false, mentionsOf: () => [], cwdOf: () => "/repo" };
@@ -80,12 +91,14 @@ const ROOT = mkdtempSync(join(tmpdir(), "others-mention-"));
 const cfg = ConfigSchema.parse({
   bot: { botId: "t", secret: "t" }, daemon: { stateDir: join(ROOT, "state") },
   wrc: { allowFrom: ["feishu:ou_alice", "slack:ou_alice"], mirror: { inboxDir: join(ROOT, "inbox") } },   // 不配 defaultChat: 群不走新群引导, 话直接交给会话层
-  transports: { feishu: { appId: "a", appSecret: "s" }, slack: { botToken: "xoxb-1", appToken: "xapp-1" } },
+  transports: { feishu: { appId: "a", appSecret: "s" }, slack: { botToken: "xoxb-1", appToken: "xapp-1" }, accounts: { b2: { kind: "wecom", botId: "B2", secret: "S2", allowFrom: ["wecom@b2:alice"] } } },
 });
 bindWizardStore(loadWizardStore(join(ROOT, "wizards.json")));
-const def = createFakeTransport({ id: "feishu" }), slack = createFakeTransport({ id: "slack" });
+const def = createFakeTransport({ id: "feishu" }), slack = createFakeTransport({ id: "slack" }), wb2 = createFakeTransport({ id: "wecom", account: "b2" });
 const registry = createTransportRegistry();
-for (const r of [def, slack]) registry.register(r.transport);
+for (const r of [def, slack, wb2]) registry.register(r.transport);
+const logs: string[] = [];
+const logsAll = (): string => logs.join("\n");
 const dispatched: Array<Record<string, unknown>> = [];   // 真正交给会话层的人话 (bridge.humanLine 的入参)
 const bridge = {
   hasMirrorTarget: () => true, isOpenBubbleQuote: () => false, status: () => ({ mirrors: [] }), sessionInfo: () => undefined,
@@ -94,7 +107,7 @@ const bridge = {
   armCharter: () => undefined, chatRoster: () => [], peers: async () => [], interruptPane: async () => ({ ok: true }), killPane: async () => ({ ok: true }), submitPane: async () => ({ ok: true }),
 };
 const client = { on: () => undefined, replyStream: async () => ({}), downloadFile: async () => { throw new Error("x"); } };
-const port = installInboundRouter(client as never, cfg, pino({ level: process.env.DBG ? "info" : "silent" }), bridge as never, join(ROOT, "unused.jsonc"),
+const port = installInboundRouter(client as never, cfg, pino({ level: "debug" }, { write: (l: string) => { logs.push(l); } }), bridge as never, join(ROOT, "unused.jsonc"),
   (<T>(write: () => T) => ({ r: write(), note: Promise.resolve("") })) as never, {
     viaSink: true, transports: registry, guideInbound: async () => ({ ok: true }), sourceRoute: () => undefined,
   } as never);
@@ -137,9 +150,18 @@ assert.equal((await one(def, { mentionsOthers: [bob], addr: { kind: "direct", ch
   const r = await send(def, { mentionsOthers: [bob], mentionLabels: ["Bob"], files: [{ kind: "file", ref: "om_1/fk", name: "a.pdf" }] });
   assert.ok(r.length >= 1 && r.every((x) => (x.atOthers as string[] | undefined)?.[0] === "Bob"), "文件帧也进, 也带 atOthers");
 }
-// 只有飞书改软: Slack 群里 @ 了别人仍按旧硬门丢 (不在本次范围)
-assert.equal((await send(slack as never, { sender: { id: "slack:ou_alice", name: "alice" } })).length, 1, "Slack 基线: 无 @ 的话照常进");
-assert.equal((await send(slack as never, { sender: { id: "slack:ou_alice", name: "alice" }, mentionsOthers: ["slack:U9"] })).length, 0, "Slack: 旧硬门不变");
+// 其余传输同一规则 (结构化提及): Slack / 命名企微 bot 的群话 @ 了别人而没 @ 本 bot → 照常进, 带 atOthers
+{
+  const r = await one(slack as never, { sender: { id: "slack:ou_alice", name: "alice" }, mentionsOthers: ["slack:U9"], mentionLabels: ["bob"] });
+  assert.deepEqual(r.atOthers, ["bob"], "Slack: 照常进 + atOthers");
+  assert.equal((await one(slack as never, { sender: { id: "slack:ou_alice", name: "alice" }, mentionsOthers: ["slack:U9"], mentionLabels: ["bob"], mentionsBot: true })).atOthers, undefined, "Slack: 同时 @ bot 不记");
+  assert.equal((await one(slack as never, { sender: { id: "slack:ou_alice", name: "alice" }, mentionsOthers: ["slack:U9"], mentionLabels: ["bob"], addr: { kind: "direct", chat: "ou_alice" }, isDm: true })).atOthers, undefined, "Slack 单聊: 不记");
+  const n = await one(wb2 as never, { sender: { id: "wecom@b2:alice", name: "alice" }, mentionsOthers: ["张三"] });
+  assert.deepEqual(n.atOthers, ["张三"], "命名企微 bot: 照常进 + atOthers (适配器的名字当可读名)");
+  assert.equal((await one(wb2 as never, { sender: { id: "wecom@b2:alice", name: "alice" }, mentionsOthers: ["张三"], mentionsBot: true })).atOthers, undefined, "命名企微: 同时 @ bot 不记");
+}
+// 残留的硬门已删: 没有任何路径在 @ 别人时丢弃 (日志里也不再有「不进 monitor (丢弃)」)
+assert.ok(!logsAll().includes("不进 monitor"), "inbound 不再有 @ 别人的丢弃日志");
 
 console.log("inbound-others-mention ok");
 process.exit(0);

@@ -47,7 +47,7 @@ export const stripBotMention = (c: MentionCtx, s: MentionScene, text: string): s
 /** 人 @ 了机器人 (≡ inbound.ts atBot): 频道原生帧 (企微只为 @ 的那一句发) 或正文里真有一个机器人名。 */
 export const mentionsBotIn = (c: MentionCtx, s: MentionScene, text: string): boolean => s.channel || !!botNameIn(c, s, text);
 
-/** 群里这句 @ 了别人而没 @ 本机器人 → 被艾特的名字 (≡ inbound.ts addressesOthersOnly 的判据; 单聊 / 频道原生帧恒空)。 */
+/** 群里这句 @ 了别人而没 @ 本机器人 → 被艾特的名字 (≡ inbound.ts atOthersFor 的判据; 单聊 / 频道原生帧恒空)。 */
 export const othersMentionedIn = (c: MentionCtx, s: MentionScene, text: string): string[] =>
   !s.group || s.channel ? [] : addressedElsewhere(c.botNames, text);
 

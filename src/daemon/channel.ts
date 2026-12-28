@@ -659,6 +659,8 @@ export interface ChannelHuman {
   files?: Array<{ path: string; name: string }>;
   /** 人 @ 了机器人 (等同点名 host)。 */
   mention?: "bot";
+  /** 软规则: 这条 @ 了别人而没 @ 本机器人 (被 @ 的可读名, 含「本帖已闩锁」时沿用的那几个); 账本行记 atOthers, 唤醒尾巴提示被唤醒者「不是对你说的」。 */
+  atOthers?: string[];
 }
 
 export interface ChannelFacts {
@@ -685,11 +687,11 @@ export const installChannelEvents = (client: WSClient, cfg: Config, log: Logger,
   /** 帖级闩锁 (topic room / post → 已闩锁): 本帖出现过明确 @ 别人 (非本机器人) 的消息后, 之后没明确
    *  @ 本机器人的消息都不进 monitor, 直到出现明确 @ corps 的消息才解除。内存态 (与 `seen` 同口径):
    *  daemon 重启后从「未闩锁」重新积累 —— 跨重启的持久化不做, 见 CHANGELOG 遗留。 */
-  const latched = new Set<string>();
-  const latchOf = (room: string, on: boolean): void => {
-    if (on) latched.add(room);
+  const latched = new Map<string, string[]>();   // room → 闩上时被 @ 的可读名 (之后的无 @ 消息沿用它们给提示)
+  const latchOf = (room: string, on: boolean, labels: string[] = []): void => {
+    if (on) latched.set(room, labels);
     else latched.delete(room);
-    if (latched.size > 3000) latched.delete(latched.values().next().value!);
+    if (latched.size > 3000) latched.delete(latched.keys().next().value!);
   };
 
   /** 落一行人话; 没有 ingest (旧接线 / 测试桩) 就只记日志 —— 静默丢话是不允许的。 */
@@ -700,36 +702,36 @@ export const installChannelEvents = (client: WSClient, cfg: Config, log: Logger,
       log.info({ room: e0.room, msgid: e0.msgid }, "channel: 其他机器人的回复 (corps 出站收尾), 不激活任何 wizard");
       return;
     }
-    // 非 @ 机器人的帖子 / 评论里 @ 了别人 → 不是说给我们的, 在落行 (= 进 perceptron / 催生 topic room) 之前丢掉,
-    // 只记一条 info; 频道历史 (record) 照记。topic_at_bot 的兜底行带 mention:"bot", 不判。
-    // 判据不 fail-open: 机器人名 = 内置名 + `wrc.botNames`, 后者没配也照样拦 (没人叫得出名字就不是冲我们来的)。
-    // 开头点了 `.name` 放行; `@` 后是路径 / 扩展名形状 / 代码里的 @ 由 mentionedOthers 自己剔掉。
+    // 软规则 (人 2d2beac6.82 / .94, 与各传输同一口径): 非 @ 机器人的帖子 / 评论里 @ 了别人 → 照常落行 (进 perceptron / 催生 topic room),
+    // 行上记 atOthers, 唤醒尾巴提示被唤醒者「不是对你说的, 默认不要回应」—— 不再丢弃。topic_at_bot 的兜底行带 mention:"bot", 不判。
+    // 判据不 fail-open: 机器人名 = 内置名 + `wrc.botNames`, 后者没配也照样判 (没人叫得出名字就不是冲我们来的)。
+    // 开头点了 `.name` 不提示; `@` 后是路径 / 扩展名形状 / 代码里的 @ 由 mentionedOthers 自己剔掉。
     // 频道正文里的 `${inline_mention:<id>}` 结构化标记 (cleanContent 已剥成空) 带着 id: 点的是本机器人
     // (cfg.bot.botId) = 目标明确, 等同 mention:"bot" —— 直达 host, 不再交给 perceptron 判「指不指向自己」;
-    // 只有别人的 id = 说给别人的, 丢弃; 裸标记 (没 id) 说不清点的是谁, 照旧丢弃。
-    // 帖级闩锁: 明确 @ 别人 → 闩上; 之后无明确 @ 本机器人的消息一律丢, 只有明确 @ corps (或 @全员)
+    // 只有别人的 id = 说给别人的; 裸标记 (没 id) 说不清点的是谁, 记成「其他人」。
+    // 帖级闩锁: 明确 @ 别人 → 闩上; 之后无明确 @ 本机器人的消息沿用闩上时的名字继续提示, 只有明确 @ corps (或 @全员)
     // 才解除。`.name` / @别人 / 裸标记都不解除; 首条帖文与后续评论同一个 room, 所以闩锁按 room 记。
     const botNames = [...BUILTIN_BOT_NAMES, ...(cfg.wrc.botNames ?? [])];
     const ids = mentionIds(rawContent);
     const selfMention = !!cfg.bot.botId && ids.includes(cfg.bot.botId);
-    const e: ChannelHuman = selfMention && e0.mention !== "bot" ? { ...e0, mention: "bot" } : e0;
+    let e: ChannelHuman = selfMention && e0.mention !== "bot" ? { ...e0, mention: "bot" } : e0;
     const lead = leadsWithName(e.text);
     if (e.mention === "bot" || (!lead && (selfMention || mentionsSelf(botNames, e.text)))) {
-      // 明确 @ 了本机器人: 放行, 并解除本帖闩锁。
+      // 明确 @ 了本机器人: 照常, 并解除本帖闩锁。
       latchOf(e.room, false);
     } else if (!lead) {
       const others = ids.length
         ? ids.filter((id) => id !== cfg.bot.botId)
-        : hasBareMention(rawContent) ? ["<inline_mention>"]
+        : hasBareMention(rawContent) ? ["其他人"]
           : mentionedOthers(botNames, e.text);
       if (others.length) {
-        latchOf(e.room, true);
-        log.info({ room: e.room, msgid: e.msgid, others, structured: ids.length > 0 }, "channel: @ 了别人而非本机器人, 不进 monitor (丢弃, 本帖闩锁)");
-        return;
-      }
-      if (latched.has(e.room)) {
-        log.info({ room: e.room, msgid: e.msgid }, "channel: 本帖已闩锁 (曾 @ 别人), 无 @ 本机器人的消息不进 monitor (丢弃)");
-        return;
+        const labels = others.slice(0, 5).map((x) => x.slice(0, 40));
+        latchOf(e.room, true, labels);
+        log.info({ room: e.room, msgid: e.msgid, others, structured: ids.length > 0 }, "channel: @ 了别人而非本机器人, 照常落行并标 atOthers (本帖闩锁)");
+        e = { ...e, atOthers: labels };
+      } else if (latched.has(e.room)) {
+        log.info({ room: e.room, msgid: e.msgid }, "channel: 本帖已闩锁 (曾 @ 别人), 无 @ 本机器人的消息照常落行并标 atOthers");
+        e = { ...e, atOthers: latched.get(e.room)! };
       }
     }
     if (!facts?.ingest) {

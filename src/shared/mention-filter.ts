@@ -94,6 +94,10 @@ export const addressedElsewhereByFacts = (facts: MentionFactsLike, text: string)
 export const atOthersOf = (facts: MentionFactsLike, text: string): string[] =>
   addressedElsewhereByFacts(facts, text).map((id, i) => facts.labels?.[facts.others.indexOf(id)] || id).slice(0, 5).map((s) => s.slice(0, 40));
 
+/** 软规则的判据 (默认企微, 只有正文): 同 `addressedElsewhere` (机器人名没配 → 空, 开头 `.name` → 空), 取被艾特的名字。 */
+export const atOthersByText = (configuredBotNames: readonly string[], text: string): string[] =>
+  addressedElsewhere(configuredBotNames, text).slice(0, 5).map((s) => s.slice(0, 40));
+
 /** 软规则的提示 (单句, 挂在被唤醒者这一轮的尾巴里): 这条 @ 了别人, 默认不回应, 除非确实该由自己回应。 */
 export const renderOthersMentionHint = (labels: readonly string[]): string =>
   `这条消息 @ 了 ${labels.join("、")}, 不是对你说的; 默认不要回应, 除非确实该由你回应 (例如被点名 / 你持有相关 duty / 对方的活明显归你)。`;

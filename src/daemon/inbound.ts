@@ -37,7 +37,7 @@ import { applyOnboarding, bindSteward, classifyOnboardingInput, GUIDE_DESC, GUID
 import { isApprentice } from "./apprentice.js";
 import { ensureMeWizard, meWorkspaceOf, ME_TAG } from "./me-room.js";
 import { escapeRe, truncate, uniq } from "../shared/std.js";
-import { addressedElsewhere, addressedElsewhereByFacts, atOthersOf } from "../shared/mention-filter.js";
+import { atOthersByText, atOthersOf } from "../shared/mention-filter.js";
 import { endsWithBotFooter } from "../shared/message-footer.js";
 import { hookModePath, readHookMode, writeHookMode } from "../shared/hook-mode.js";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -730,20 +730,15 @@ export const installInboundRouter = (
   // 已知的机器人名只随配置变; 下面所有入站路径共用这一个剥离器。
   const botNames = [...BUILTIN_BOT_NAMES, ...cfg.wrc.botNames.filter(Boolean)];
   const stripAt = (msg: BaseMessage, text: string): string => maybeStripMentions(botNames, msg, text);
-  /** 群里这句 @ 了别人而没 @ 本机器人 → 不是说给我们的, 在任何 gate / room / monitor 之前丢掉 (只记一条 info,
-   *  不回话、不开 room)。判据见 shared/mention-filter.ts。三种情形放行: ① 机器人名没配 (`wrc.botNames` 空 ——
-   *  本机器人叫什么消息里没有字段, 认不出「是不是我」就不拦, 否则 @ 真名的话会被当成别人); ② 频道原生
-   *  帧 (企微只为 @ 机器人的那句发, 本就冲着我们); ③ 开头点了 `.name` (显式寻址 wizard, 正文里 @ 谁只是提及)。 */
-  const addressesOthersOnly = (msg: BaseMessage, raw: string): boolean => {
-    if (!isGroup(msg) || sourceOf(msg) === "channel") return false;
+  /** 软规则 (人 2d2beac6.82 / .94, 所有传输通用): 群里这句 @ 了别人而没 @ 本机器人 → 被 @ 的可读名, 记到账本行 `atOthers`,
+   *  唤醒尾巴据此提示被唤醒者「不是对你说的」(wake-tail.ts) —— 只提示, 不丢、不改唤醒目标。空 = 不是这种情形。
+   *  判据只有 shared/mention-filter.ts 一份: 结构化传输 (飞书 / Slack / 命名企微) 吃适配器给的事实 (`wz_mention`), 默认企微只有正文,
+   *  按 `wrc.botNames` 判 —— 机器人名没配 (认不出「是不是我」) 就不提示。不判的: 单聊, 频道原生帧 (企微只为 @ 机器人的那句发),
+   *  开头点了 `.name` (显式寻址 wizard, `named`; 正文里 @ 谁只是提及)。`raw` = 剥 @ 之前的正文。 */
+  const atOthersFor = (msg: BaseMessage, raw: string, named: boolean): string[] => {
+    if (named || !isGroup(msg) || sourceOf(msg) === "channel") return [];
     const facts = mentionFactsOf(msg);
-    // 非企微: 适配器给的事实 —— @ 了别人且没 @ 本机器人才拦; 开头点了 `.name` (显式寻址 wizard) 照旧放行。
-    // 飞书是软规则 (人 2d2beac6.82): 照常进账本 / monitor, 只在唤醒尾巴里提示「不是对你说的」(见 send 的 atOthers) —— 这里不丢。
-    if (facts && currentLine.getStore()?.transport === "feishu") return false;
-    const others = facts ? addressedElsewhereByFacts(facts, raw) : addressedElsewhere(cfg.wrc.botNames, raw);
-    if (!others.length) return false;
-    log.info({ msgid: msg.msgid, chat: chatPrincipal(msg), from: msg.from?.userid, others }, "inbound: @ 了别人而非本机器人, 不进 monitor (丢弃)");
-    return true;
+    return facts ? atOthersOf(facts, raw) : atOthersByText(cfg.wrc.botNames, raw);
   };
 
   // Render /pwd output from the live attachment + persisted store (bridge.getCwd).
@@ -1441,20 +1436,17 @@ export const installInboundRouter = (
   };
   /** `text` 进 prompt (可带引用前缀); `spoken` = 人自己打的那部分, 账本人话行只存它;
    *  `mentionBot` = 这句 @ 了机器人 (见 atBot) —— 账本行记 mention:"bot", 不再交给 monitor 判决。 */
-  const send = async (frame: WsFrame<BaseMessage>, msg: BaseMessage, who: string, text: string, images: string[] = [], spoken = "", mentionBot = false, named?: boolean): Promise<void> => {
+  const send = async (frame: WsFrame<BaseMessage>, msg: BaseMessage, who: string, text: string, images: string[] = [], spoken = "", mentionBot = false, named?: boolean, atOthers: readonly string[] = []): Promise<void> => {
     // 账本行只存人的原话: 信封已删 (谁说的 = 行作者, 哪个群 = 行所在 room), 领主自查 / 点名提示 /
     // 名册增量这些提醒尾巴也不在这里拼 —— 它们在唤醒渲染那一刻才挂 (wake-tail.ts / room-hub)。
     // §4.1: 入口源已绑 / 帖子源首触 → 落承载 room (不是入口 base), 行上写死 src / post。
     const sr = opts.sourceRoute?.(chatPrincipal(msg));
     const channel = sr?.room ?? chatPrincipal(msg);
-    // 软规则: 群里这句 @ 了别人而没 @ 本机器人 (且没显式 `.name` 寻址) → 行上记下被 @ 的是谁, 唤醒尾巴据此提示被唤醒者「不是对你说的」。
-    const facts = mentionFactsOf(msg);
-    const atOthers = facts && isGroup(msg) && !named && sourceOf(msg) !== "channel" ? atOthersOf(facts, spoken || text) : [];
     // P7-S1 只记录不动行为: 人话 dispatch 前落一行 human (同步内存记账, 落盘在后台)。
     // room 模型: 人话行的去重键 = 企微 msgid (账本行 ext), 事件表已退役。
     try {
       // 回复回到发话的这个群 —— `who` 可能住在别的聊天 (名字全局可达)。
-      await (isSlashLine(text) ? bridge.slash : bridge.humanLine)({ eventId: undefined, identity: JSON.stringify(msg), originalAt: msg.create_time ? (msg.create_time < 1e12 ? msg.create_time * 1000 : msg.create_time) : Date.now(), principal: who, text, rawText: spoken || text, images, frame, streamId: msg.msgid, handle: handleOfFrame(frame), channel, speaker: `user:${msg.from.userid}`, quoted: parseQuote(msg.quote)?.body, ...(mentionBot ? { mentionBot: true } : {}), ...(atOthers.length ? { atOthers } : {}), ...(named !== undefined ? { named } : {}), ...(sr?.src && sr.room !== sr.src ? { src: sr.src } : {}), ...(sr?.post ? { post: sr.post } : {}) });
+      await (isSlashLine(text) ? bridge.slash : bridge.humanLine)({ eventId: undefined, identity: JSON.stringify(msg), originalAt: msg.create_time ? (msg.create_time < 1e12 ? msg.create_time * 1000 : msg.create_time) : Date.now(), principal: who, text, rawText: spoken || text, images, frame, streamId: msg.msgid, handle: handleOfFrame(frame), channel, speaker: `user:${msg.from.userid}`, quoted: parseQuote(msg.quote)?.body, ...(mentionBot ? { mentionBot: true } : {}), ...(atOthers.length ? { atOthers: [...atOthers] } : {}), ...(named !== undefined ? { named } : {}), ...(sr?.src && sr.room !== sr.src ? { src: sr.src } : {}), ...(sr?.post ? { post: sr.post } : {}) });
     } catch (e) {
       log.error({ err: (e as Error).message }, "bridge dispatch failed");
       try { await say(frame, msg, withTagHeader(who, `[corps] error: ${(e as Error).message}`), true); } catch { /* ignore */ }
@@ -1486,7 +1478,6 @@ export const installInboundRouter = (
       log.info({ msgid: msg.msgid, chat: chatPrincipal(msg), from: msg.from?.userid }, "inbound: 其他机器人的回复 (corps 出站收尾), 不激活任何 wizard");
       return;
     }
-    if (addressesOthersOnly(msg, raw)) return;
     if (await guideGate(frame, msg, stripAt(msg, raw))) return;
     const { text, tag, promoted, who, spoken } = route(msg, stripAt(msg, raw));
     const known = bridge.hasMirrorTarget(who);
@@ -1496,7 +1487,7 @@ export const installInboundRouter = (
     if (!known) log.info({ body: msg }, "rx text — unknown chat (raw)");
     const { stop } = await gate(frame, msg, text, who, tag);
     if (stop) return;
-    await send(frame, msg, who, text, [], spoken, atBot(botNames, msg, raw), tag !== "");
+    await send(frame, msg, who, text, [], spoken, atBot(botNames, msg, raw), tag !== "", atOthersFor(msg, raw, tag !== ""));
   };
 
   const onImage = async (frame: WsFrame<ImageMessage>): Promise<void> => {
@@ -1518,7 +1509,7 @@ export const installInboundRouter = (
     // each via macOS clipboard + Ctrl+V into the live TTY (matches Claude
     // Code's documented image paste flow → image content block, no Read tool
     // turn). Spawn-mode falls back to `@<path>` automatically.
-    await send(frame, msg, who, text, [path], "", atBot(botNames, msg, ""), tag !== "");
+    await send(frame, msg, who, text, [path], "", atBot(botNames, msg, ""), tag !== "", atOthersFor(msg, "", tag !== ""));
   };
 
   const onMixed = async (frame: WsFrame<MixedMessage>): Promise<void> => {
@@ -1535,7 +1526,6 @@ export const installInboundRouter = (
       log.info({ msgid: msg.msgid, chat: chatPrincipal(msg), from: msg.from?.userid }, "inbound: 其他机器人的回复 (corps 出站收尾), 不激活任何 wizard");
       return;
     }
-    if (addressesOthersOnly(msg, rawText)) return;
     if (await guideGate(frame, msg, stripAt(msg, rawText))) return;
     const { tag, who } = route(msg, stripAt(msg, rawText));
     const { stop } = await gate(frame, msg, "", who, tag);
@@ -1567,7 +1557,7 @@ export const installInboundRouter = (
     // consumed above; leaving it in would leak into Claude) and attaches the
     // quote only when it isn't already in the target's context.
     const composed = composeInbound(msg, texts.join("\n"), quoteInContext, stripAt, resolve);
-    await send(frame, msg, who, composed.text, images, composed.spoken, atBot(botNames, msg, rawText), tag !== "");
+    await send(frame, msg, who, composed.text, images, composed.spoken, atBot(botNames, msg, rawText), tag !== "", atOthersFor(msg, rawText, tag !== ""));
   };
 
   // 文件 / 视频 (企微只在单聊里推): 落进 inbox, 以一行 `[文件: 路径 (大小)]` 注入 —— 不走剪贴板,
@@ -1584,7 +1574,7 @@ export const installInboundRouter = (
       const got = await downloadToInbox(dl, url, aeskey, msg.msgid, 0);
       // 丢了也照样告诉 agent (同 mixed): 那条流留给 bridge 回这一轮。
       const line = got ? attachmentLine(kind, got.path, got.bytes) : `[对方发来一个${kind === "file" ? "文件" : "视频"}, 下载失败 —— 请让发送者重发]`;
-      await send(frame, msg, who, [text, line].filter(Boolean).join("\n"), [], "", atBot(botNames, msg, ""), tag !== "");
+      await send(frame, msg, who, [text, line].filter(Boolean).join("\n"), [], "", atBot(botNames, msg, ""), tag !== "", atOthersFor(msg, "", tag !== ""));
     };
   const onFile = onAttachment("file", (m) => (m as FileMessage).file);
   const onVideo = onAttachment("video", (m) => (m as VideoMessage).video);
@@ -1598,7 +1588,7 @@ export const installInboundRouter = (
     const { text, tag, who } = route(msg, heard);
     const { stop } = await gate(frame, msg, text, who, tag);
     if (stop) return;
-    await send(frame, msg, who, text ? `[语音转写] ${text}` : "[对方发来一段语音, 没有转写文本]", [], "", atBot(botNames, msg, heard), tag !== "");
+    await send(frame, msg, who, text ? `[语音转写] ${text}` : "[对方发来一段语音, 没有转写文本]", [], "", atBot(botNames, msg, heard), tag !== "", atOthersFor(msg, heard, tag !== ""));
   };
 
   // template_card_event is handled in approval module; no listener here.

@@ -55,6 +55,10 @@ export const mediaOf = (files: unknown): MediaRef[] =>
 /** ts "1355517523.000005" → 毫秒。 */
 export const tsToMs = (ts: string): number => Math.round(Number.parseFloat(ts) * 1000);
 
+/** 被 @ 的人的可读名: `<@U1|name>` 里带的名字, 没有就退 user id (软规则的提示用)。 */
+const labelOf = (raw: string, id: string): string =>
+  new RegExp(`<@${id}\\|([^>]+)>`).exec(raw)?.[1] || id;
+
 /** 一条 message / app_mention 事件 → HumanLine; 不是人话 (自己 / 别的 bot / 编辑 / 入群提示 …) = undefined。 */
 export const humanLineOf = (event: unknown, ctx: InboundCtx): HumanLine | undefined => {
   const e = rec(event);
@@ -80,6 +84,7 @@ export const humanLineOf = (event: unknown, ctx: InboundCtx): HumanLine | undefi
   const nameRe = ctx.botName ? new RegExp(`(^|\\s)@${ctx.botName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`, "g") : undefined;
   const named = !!nameRe && new RegExp(nameRe.source).test(raw);
   const mentioned = mentionIds(raw);
+  const others = mentioned.filter((id) => id !== ctx.botUserId);
   const stripped = nameRe ? raw.replace(nameRe, "$1") : raw;
 
   return {
@@ -93,7 +98,8 @@ export const humanLineOf = (event: unknown, ctx: InboundCtx): HumanLine | undefi
     files: mediaOf(e.files),
     ...(inThread ? { replyTo: { id: threadTs! } } : {}),
     mentionsBot: e.type === "app_mention" || mentioned.includes(ctx.botUserId) || named,
-    mentionsOthers: mentioned.filter((id) => id !== ctx.botUserId).map(whoOf),
+    mentionsOthers: others.map(whoOf),
+    mentionLabels: others.map((id) => labelOf(raw, id)),
     // 句柄只放 JSON 安全的原始事实 (无 undefined 值): 占位 / 回复靠它回到同一个 channel + 话题
     handle: { transport: "slack", ...acct, data: { channel, ts, ...(inThread ? { thread_ts: threadTs } : {}) } },
     raw: event,

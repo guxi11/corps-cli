@@ -1,7 +1,9 @@
-// 频道的非 @ 帖子 / 评论 (topic_event / topic_reply_event) 里 @ 了别人而非本机器人 → ingest 前丢弃。
-// 放行: 开头点 .name、艾特了本机器人 (内置名 + botNames)、只有路径 / 扩展名形状、代码里的 @、topic_at_bot 兜底行。
-// 不 fail-open: botNames 没配也拦; 只有 `${inline_mention}` 结构化标记 (正文被剥空) 也拦。
-// 帖级闩锁: 本帖出现过明确 @ 别人后, 之后没有明确 @ corps 的消息都不进 monitor; 明确 @ corps 才解除。
+// 频道的非 @ 帖子 / 评论 (topic_event / topic_reply_event) 里 @ 了别人而非本机器人 → 软规则 (人 2d2beac6.82 / .94): 照常 ingest,
+// 行上带 atOthers (被 @ 的可读名), 唤醒尾巴提示被唤醒者「不是对你说的」; 不再丢弃。
+// 不提示: 开头点 .name、艾特了本机器人 (内置名 + botNames)、只有路径 / 扩展名形状、代码里的 @、topic_at_bot 兜底行。
+// 不 fail-open: botNames 没配也判; 只有 `${inline_mention}` 结构化标记 (正文被剥空) 也判 (名字退成「其他人」/ id)。
+// 帖级闩锁: 本帖出现过明确 @ 别人后, 之后没有明确 @ corps 的消息沿用那几个名字继续提示; 明确 @ corps 才解除。
+// 仍丢弃的只有「别的 corps 机器人的回复」(不是人话)。
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -72,82 +74,87 @@ const runSeq = async (botNames: string[], steps: Array<{ kind: "post" | "reply";
 };
 
 const B = ["weSingapore"];
+/** 每条 ingest 的 atOthers (无 = null), 按落行顺序。 */
+const marks = (hs: ChannelHuman[]): Array<string[] | null> => hs.map((h) => h.atOthers ?? null);
+const none = (hs: ChannelHuman[]): boolean => hs.every((h) => !h.atOthers);
 for (const kind of ["post", "reply"] as const) {
-  assert.equal((await run(B, ["@张三 看下", "@张三 @src/foo.ts"], kind)).length, 0, kind + ": 艾特别人 → 不落行");
-  assert.equal((await run(B, ["@weSingapore 看下", "@张三 @weSingapore 一起", "@src/foo.ts 看下", "看下", "```java\n@Override\n```", "`@Component` 注解"], kind)).length, 6,
-    kind + ": 机器人 / 机器人+别人 / 只有路径 / 无艾特 / 代码块里的 @ → 放行");
-  assert.equal((await run([], ["@张三 看下"], kind)).length, 0, kind + ": botNames 未配也拦 (不 fail-open)");
-  assert.equal((await run(B, ["请 ${inline_mention:u1} 看下"], kind)).length, 0, kind + ": 只有结构化 @ 标记 → 丢弃");
-  assert.equal((await run([], ["请 ${inline_mention:u1} 看下"], kind)).length, 0, kind + ": botNames 未配 + 只有结构化标记 → 丢弃");
-  assert.equal((await run([], ["看下"], kind)).length, 1, kind + ": botNames 未配且无 @ → 放行");
-  assert.equal((await run([], ["@src/foo.ts 看下", "@corps 看下"], kind)).length, 2, kind + ": botNames 未配, 只有路径 / 内置机器人名 → 放行");
+  const o1 = await run(B, ["@张三 看下", "@张三 @src/foo.ts"], kind);
+  assert.equal(o1.length, 2, kind + ": 艾特别人 → 照常落行 (不丢)");
+  assert.ok(o1.every((h) => h.atOthers?.[0] === "张三"), kind + ": 且带 atOthers=张三");
+  const pass = await run(B, ["@weSingapore 看下", "@张三 @weSingapore 一起", "@src/foo.ts 看下", "看下", "```java\n@Override\n```", "`@Component` 注解"], kind);
+  assert.equal(pass.length, 6, kind + ": 都落行"); assert.ok(none(pass), kind + ": 机器人 / 机器人+别人 / 只有路径 / 无艾特 / 代码块里的 @ → 不提示");
+  const o2 = await run([], ["@张三 看下"], kind);
+  assert.deepEqual(marks(o2), [["张三"]], kind + ": botNames 未配也判 (不 fail-open)");
+  assert.deepEqual(marks(await run(B, ["请 ${inline_mention:u1} 看下"], kind)), [["u1"]], kind + ": 只有结构化 @ 标记 → 提示 (名字退 id)");
+  assert.deepEqual(marks(await run([], ["请 ${inline_mention:u1} 看下"], kind)), [["u1"]], kind + ": botNames 未配 + 只有结构化标记 → 提示");
+  assert.deepEqual(marks(await run(B, ["请 ${inline_mention} 看下"], kind)), [["其他人"]], kind + ": 裸标记说不清点的是谁 → 「其他人」");
+  const free = await run([], ["看下", "@src/foo.ts 看下", "@corps 看下"], kind);
+  assert.ok(free.length === 3 && none(free), kind + ": botNames 未配, 无 @ / 路径 / 内置机器人名 → 不提示");
   // 结构化标记带 id: 点的是本机器人 (cfg.bot.botId) = 目标明确 → 直达 host, 不交给 perceptron。
   const self = await run(B, ["请 ${inline_mention:test} 看下"], kind);
-  assert.equal(self.length, 1, kind + ": 结构化 @ 本机器人 → 放行");
-  assert.equal(self[0]?.mention, "bot", kind + ": 结构化 @ 本机器人 → mention:bot (直达 host)");
-  assert.equal((await run(B, ["请 ${inline_mention:aibOther0001} 看下"], kind)).length, 0, kind + ": 结构化 @ 别的机器人 → 丢弃");
-  // 企微选中式 @ 的真实渲染 (2026-12-01 实录 e9efdfe3 / a3236749 / d9b94f63, 三条都进了 monitor):
-  // `@名字` + U+200B (常翻倍) + 人给那个机器人打的斜杠命令。名字与 `/log` 黏成一个路径形状
-  // token 被资源判据剔掉 → 门以为没叫任何人 → 落行唤醒 monitor。零宽归一后按「艾特别人」丢弃。
-  assert.equal((await run(B, ["@项目助手​/log", "@项目助手​/loh", "@项目助手​​/sync template"], kind)).length, 0,
-    kind + ": 零宽分隔的艾特别人 + 斜杠命令 → 丢弃 (实录形态)");
-  assert.equal((await run(B, ["@weSingapore​/log"], kind)).length, 1, kind + ": 零宽分隔的艾特本机器人 → 放行");
-  // 别的 corps 机器人的回复 (出站收尾 `[✦](…/role?id=…)`) 不是人话 → 不激活任何 wizard。
+  assert.equal(self.length, 1, kind + ": 结构化 @ 本机器人 → 落行");
+  assert.equal(self[0]?.mention, "bot", kind + ": 结构化 @ 本机器人 → mention:bot (直达 host)"); assert.ok(none(self));
+  assert.deepEqual(marks(await run(B, ["请 ${inline_mention:aibOther0001} 看下"], kind)), [["aibOther0001"]], kind + ": 结构化 @ 别的机器人 → 提示");
+  // 企微选中式 @ 的真实渲染 (2026-12-01 实录): `@名字` + U+200B + 斜杠命令。零宽归一后按「艾特别人」判 (旧版名字与 `/log` 黏成路径形状被漏判)。
+  const zw = await run(B, ["@项目助手​/log", "@项目助手​/loh", "@项目助手​​/sync template"], kind);
+  assert.ok(zw.length === 3 && zw.every((h) => h.atOthers?.[0] === "项目助手"), kind + ": 零宽分隔的艾特别人 + 斜杠命令 → 提示 (实录形态)");
+  const zs = await run(B, ["@weSingapore​/log"], kind);
+  assert.ok(zs.length === 1 && none(zs), kind + ": 零宽分隔的艾特本机器人 → 不提示");
+  // 别的 corps 机器人的回复 (出站收尾 `[✦](…/role?id=…)`) 不是人话 → 不激活任何 wizard (仍丢弃)。
   assert.equal((await run(B, ["结论 [✦](https://bubble.top/role?id=x&role=chat%3AG%23x)"], kind)).length, 0, kind + ": 其他机器人回复 (corps link) → 丢弃");
   assert.equal((await run([], ["结论 [✦](https://bubble.top/role?id=x&role=chat%3AG%23x)"], kind)).length, 0, kind + ": 其他机器人回复 → 丢弃 (botNames 未配也拦)");
 }
 
 // ── 帖级闩锁 ────────────────────────────────────────────────────────────
-// 2026-12-04 实录: 首条帖文 `@项目助手 当前频道的创建人是谁` 只 @ 了别的机器人, 后续消息也不该被感知。
-// 首条帖文 (结构化 @ 别人) → 闩上; 闩锁期内无 @ 的消息丢弃; 明确 @ corps 解除, 之后恢复。
-assert.equal((await runSeq(B, [
+// 2026-12-04 实录: 首条帖文 `@项目助手 当前频道的创建人是谁` 只 @ 了别的机器人, 后续消息也不是说给我们的。
+// 软规则: 首条帖文 @ 别人 → 闩上; 闩锁期内无 @ 的消息照常落行并沿用名字提示; 明确 @ corps 解除, 之后不提示。
+assert.deepEqual(marks(await runSeq(B, [
   { kind: "post", content: "@张三 首帖" },
   { kind: "reply", content: "看下" },
   { kind: "reply", content: "再补一句" },
-])).length, 0, "首条帖文 @ 别人 → 闩锁; 期内无 @ 的评论 → 丢弃");
+])), [["张三"], ["张三"], ["张三"]], "首条帖文 @ 别人 → 闩锁; 期内无 @ 的评论照常落行, 沿用名字提示");
 
-assert.equal((await runSeq(B, [
+assert.deepEqual(marks(await runSeq(B, [
   { kind: "post", content: "请 ${inline_mention:aibOther0001} 看下" },
   { kind: "reply", content: "看下" },
-  { kind: "reply", content: "还有这个" },
-])).length, 0, "首条帖文结构化 @ 别人 → 闩锁; 期内无 @ 的评论 → 丢弃");
+])), [["aibOther0001"], ["aibOther0001"]], "结构化 @ 别人 → 闩锁, 评论沿用");
 
-assert.equal((await runSeq(B, [
+assert.deepEqual(marks(await runSeq(B, [
   { kind: "post", content: "@张三 首帖" },
   { kind: "reply", content: "看下" },
   { kind: "reply", content: "@corps 处理下" },
   { kind: "reply", content: "补充" },
-])).length, 2, "明确 @ corps → 解除闩锁, 之后普通消息放行");
+])), [["张三"], ["张三"], null, null], "明确 @ corps → 解除闩锁, 之后不提示");
 
-assert.equal((await runSeq(B, [
+assert.deepEqual(marks(await runSeq(B, [
   { kind: "post", content: "请 ${inline_mention:aibOther0001} 看下" },
   { kind: "reply", content: "@weSingapore 处理下" },
   { kind: "reply", content: "补充" },
-])).length, 2, "结构化 @ 别人后, @ 配置的机器人名同样解除");
+])), [["aibOther0001"], null, null], "结构化 @ 别人后, @ 配置的机器人名同样解除");
 
-assert.equal((await runSeq(B, [
+assert.deepEqual(marks(await runSeq(B, [
   { kind: "post", content: "@张三 首帖" },
   { kind: "reply", content: "@all 都看下" },
   { kind: "reply", content: "补充" },
-])).length, 2, "@全员 = 明确点本机器人 → 解除");
+])), [["张三"], null, null], "@全员 = 明确点本机器人 → 解除");
 
-// .name 寻址闩锁期内照常放行, 但不算「明确 @ corps」: 不解除, 后面的普通消息仍丢。
-assert.equal((await runSeq(B, [
+// .name 寻址闩锁期内不提示 (显式寻址 wizard), 但不算「明确 @ corps」: 不解除, 后面的普通消息仍提示。
+assert.deepEqual(marks(await runSeq(B, [
   { kind: "post", content: "@张三 首帖" },
   { kind: "reply", content: ".corpsd-53 看下" },
   { kind: "reply", content: "普通消息" },
-])).length, 1, ".name 放行但不解除闩锁");
+])), [["张三"], null, ["张三"]], ".name 不提示但不解除闩锁");
 
 // 闩锁按 room 记: 另一帖 (另一个 post id) 不受影响。
-assert.equal((await runSeq(B, [
+assert.deepEqual(marks(await runSeq(B, [
   { kind: "post", content: "@张三 首帖" },
   { kind: "post", content: "看下", post: "P-other" },
-])).length, 1, "另一帖的普通消息不受本帖闩锁影响");
+])), [["张三"], null], "另一帖的普通消息不受本帖闩锁影响");
 
-// 同时 @ 别人与本机器人 → 明确点了我: 放行 (且不闩锁)。
-assert.equal((await runSeq(B, [
+// 同时 @ 别人与本机器人 → 明确点了我: 不提示 (且不闩锁)。
+assert.deepEqual(marks(await runSeq(B, [
   { kind: "post", content: "@张三 @weSingapore 一起看下" },
   { kind: "reply", content: "看下" },
-])).length, 2, "@别人 + @本机器人 → 放行, 不闩锁");
+])), [null, null], "@别人 + @本机器人 → 不提示, 不闩锁");
 
 console.log("channel mention filter ok");

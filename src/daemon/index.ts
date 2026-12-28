@@ -3140,7 +3140,7 @@ const main = async (): Promise<void> => {
       }
       const v = hub.append(e.room, {
         author: { kind: "human", id: e.author }, kind: "say", text, origin: "inbound",
-        ...(e.mention ? { mention: e.mention } : {}), ...(mediaFiles.length ? { files: mediaFiles } : {}),
+        ...(e.mention ? { mention: e.mention } : {}), ...(e.atOthers?.length ? { atOthers: e.atOthers } : {}), ...(mediaFiles.length ? { files: mediaFiles } : {}),
         ...(e.msgid ? { ext: e.msgid } : {}),
       });
       if (!v.ok) roomLog.warn({ room: e.room, msgid: e.msgid, reason: v.reason }, "channel: 人话落行被拒");

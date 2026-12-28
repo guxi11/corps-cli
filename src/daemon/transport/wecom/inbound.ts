@@ -103,7 +103,7 @@ export const humanLineOf = (frame: Frame, ctx: InboundCtx): HumanLine | undefine
     text: got.text,
     files: got.files,
     ...(quoted && !digest ? { replyTo: { text: quoted } } : {}),
-    // 今天是先 addressesOthersOnly 丢弃、再 atBot: 被丢的那句 atBot 的「群里第一个 @token 就是机器人名」猜测会把 @别人 当成 @机器人,
+    // 软规则下 (inbound.ts atOthersFor) 这句照常进账本; atBot 的「群里第一个 @token 就是机器人名」猜测会把 @别人 当成 @机器人,
     // 归一后两个字段不自相矛盾 —— 说给别人的话 mentionsBot=false; 没被丢的行两者与 inbound 现行判定一致。
     mentionsBot: others.length === 0 && mentionsBotIn(ctx, scene, got.raw),
     mentionsOthers: others,
