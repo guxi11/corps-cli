@@ -2,12 +2,12 @@
 
 | 文件 | 用在哪 |
 | --- | --- |
-| `icon.svg` | 方形图标 (深底盾翼徽 + 绿 + 一点金)。头像 / favicon / 应用图标。`site/assets/logo.svg`、`docs/images/logo.svg` 是它的拷贝 |
+| `icon.svg` | 方形图标 (深底 + 透视方阵 + 一点金)。头像 / favicon / 应用图标。`site/assets/logo.svg`、`docs/images/logo.svg` 是它的拷贝 |
 | `mark.svg` | 仅图形、透明底。已有底色的地方 (深色页脚、徽章、贴纸) |
-| `logo-light.svg` / `logo-dark.svg` | 横版主 logo (盾翼徽图标 + 单线字标), 浅底 / 深底各一份。README 顶部用 |
+| `logo-light.svg` / `logo-dark.svg` | 横版主 logo (透视方阵图标 + 单线字标), 浅底 / 深底各一份。README 顶部用 |
 | `png/` | 导出位图: `icon-{512,256,180,64,32,16}.png`、`mark-512.png`、`logo-{light,dark}-1000.png` |
-| `compare.png` / `preview.png` | 三个方向的对比图 / 现用 logo 的深浅底预览 |
-| `alt/` | 备选稿, 不在任何页面使用: `wedge.svg` 方阵 · `standard.svg` 军团旗标 · `v-chevrons.svg` 上一版军衔 V 形 · `march.svg` · `person-cap.svg` |
+| `compare.png` / `preview.png` | 三个方阵变体的对比图 / 现用 logo 的深浅底预览 |
+| `alt/` | 备选稿, 不在任何页面使用: `grid.svg` 规整 3×3 · `charge.svg` 冲锋楔阵 · `shield-wings.svg` 盾翼徽 · `v-chevrons.svg` 军衔 V 形 · 更早的 `wedge.svg` · `standard.svg` · `march.svg` · `person-cap.svg` |
 
 色: 品牌绿 `#07C160` · 强调金 `#FFD24A` (透明底 mark 用 `#E5A400`) · 底 / 细节深墨 `#0F2B1D` · 描边 `#2A4A39` · 字标深墨 `#0F2B1D` / 浅墨 `#E7EEE8`。
 

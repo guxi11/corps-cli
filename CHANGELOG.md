@@ -5,7 +5,7 @@
 ## [Unreleased]
 
 ### Added
-- **新 logo「盾翼徽」+ 品牌套件 `docs/brand/` (人 2d2beac6.100 / .105)** — 要的是「有纪律、强大的军团」: 对称的盾 (纪律) + 两侧三羽翼 (力量) + 一颗金星 (领队) + 盾心一道军衔杠 (命令行的提示符), 深底 + 品牌绿 `#07C160` + 一点金, 深浅页面上都是一块稳重的徽章, 16px 仍是「绿色盾翼 + 一点金」。源是 SVG: `icon.svg` (方形图标) / `mark.svg` (仅图形、透明底) / `logo-light.svg` · `logo-dark.svg` (横版主 logo, 字标全是描边路径, 不依赖字体); 导出的 PNG 在 `docs/brand/png/` (icon 512 / 256 / 180 / 64 / 32 / 16、mark、横版 1000 宽); 三个方向的对比图 `docs/brand/compare.png`, 备选稿在 `docs/brand/alt/` (`wedge.svg` 方阵 · `standard.svg` 军团旗标 · `v-chevrons.svg` 上一版军衔 V 形 · 另有更早的 `march.svg` / `person-cap.svg`)。接进: README 顶部 (深浅色 `<picture>`)、`site/` 介绍页 (顶栏 / 页脚 / SVG favicon + 32px PNG favicon + apple-touch-icon / 重做的 `og.png`)、`docs/images/logo.svg` · `icon.png` 换成新图标。旧 wezard 时期的魔法帽草图 `logo-{a,b,c}.svg` 挪到 `docs/archive/brand-wezard-hats/`。
+- **新 logo「透视方阵」+ 品牌套件 `docs/brand/` (人 2d2beac6.100 / .105 / .107)** — 要的是「有纪律、强大的军团」, 走方阵思路: 四排三列完全一致的方块向远处收拢 (整齐划一 + 纵深 = 一个整体), 最前排居中的领头单元是金色并带 `›` (命令行的呼应); 深底 + 品牌绿 `#07C160` + 一点金, 单元数量克制 (12 块), 16px 仍是「绿色梯形阵 + 一点金」。源是 SVG: `icon.svg` (方形图标) / `mark.svg` (仅图形、透明底) / `logo-light.svg` · `logo-dark.svg` (横版主 logo, 字标全是描边路径, 不依赖字体); 导出的 PNG 在 `docs/brand/png/` (icon 512 / 256 / 180 / 64 / 32 / 16、mark、横版 1000 宽); 三个方阵变体的对比图 `docs/brand/compare.png`, 备选稿在 `docs/brand/alt/` (`grid.svg` 规整 3×3 · `charge.svg` 冲锋楔阵 · `shield-wings.svg` 盾翼徽 · `v-chevrons.svg` 军衔 V 形 · 另有 `wedge.svg` / `standard.svg` / `march.svg` / `person-cap.svg` 更早的探索)。接进: README 顶部 (深浅色 `<picture>`)、`site/` 介绍页 (顶栏 / 页脚 / SVG favicon + 32px PNG favicon + apple-touch-icon / 重做的 `og.png`)、`docs/images/logo.svg` · `icon.png` 换成新图标。旧 wezard 时期的魔法帽草图 `logo-{a,b,c}.svg` 挪到 `docs/archive/brand-wezard-hats/`。
 
 ## [0.3.10] - 2026-12-28
 
