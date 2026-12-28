@@ -64,9 +64,9 @@ export const chatScript = (): Asset => {
   return { body: `${KIT.body}${own?.body ?? ""}`, type: "text/javascript; charset=utf-8", etag: etagOf([KIT, own]) };
 };
 
-/** 页签图标 (进了具体 role 后 chat.js 会换成该 role 的头像): standard 的人物 emoji, 与气泡头回落一致。 */
+/** 页签图标: corps logo 小尺寸版 (docs/brand/icon-small.svg, ≤48px 用的 10 点三角), 所有 role 同一枚, 不随 role 换。 */
 const FAVICON = encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text x="50" y="50" font-size="86" text-anchor="middle" dominant-baseline="central">${tierEmoji()}</text></svg>`,
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect x="4" y="4" width="504" height="504" rx="72" fill="#F4F6F0" stroke="#C5CFBC" stroke-width="8"/><circle cx="121.7" cy="256.0" r="55.5" fill="#F2B01E" stroke="#B9800A" stroke-width="7"/><circle cx="215.2" cy="202.0" r="43.0" fill="#0A8A47"/><circle cx="215.2" cy="310.0" r="43.0" fill="#0A8A47"/><circle cx="308.8" cy="148.0" r="43.0" fill="#0A8A47"/><circle cx="308.8" cy="256.0" r="43.0" fill="#0A8A47"/><circle cx="308.8" cy="364.0" r="43.0" fill="#0A8A47"/><circle cx="402.3" cy="94.0" r="43.0" fill="#0A8A47"/><circle cx="402.3" cy="202.0" r="43.0" fill="#0A8A47"/><circle cx="402.3" cy="310.0" r="43.0" fill="#0A8A47"/><circle cx="402.3" cy="418.0" r="43.0" fill="#0A8A47"/></svg>`,
 );
 
 export const renderChatPage = (): string =>

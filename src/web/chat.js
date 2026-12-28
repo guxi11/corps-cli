@@ -3926,7 +3926,6 @@
       });
     }
     document.title = (w.label ? w.label + ' ' : '') + (w.name || w.id) + ' · chat';
-    setFavicon(w.label);
   };
   var echoHTML = null;   // web 发话的本地回显, 由 web 模块装上 (见 sendWeb)
   // detail 头的副行 (chat-workbench §4.2): 成员头像叠放 + 人数 · 进行中 N · 传输徽标 (身份只在右上角登录态写一处, §7)。
@@ -4481,14 +4480,6 @@
       el.textContent = fmtDur(Math.floor(Math.max(0, Date.now() + off - Number(el.getAttribute('data-since'))) / 1000) * 1000);
     });
   }, 1000);
-  // favicon = 当前 role 的头像 emoji。
-  var setFavicon = function (emoji) {
-    if (!emoji) return;
-    var link = document.querySelector('link[rel="icon"]') || document.head.appendChild(Object.assign(document.createElement('link'), { rel: 'icon' }));
-    link.type = 'image/svg+xml';
-    link.href = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text x="50" y="50" font-size="86" text-anchor="middle" dominant-baseline="central">' + esc(emoji) + '</text></svg>');
-  };
-
   // ── 宪章 ───────────────────────────────────────────────────────────
   // 按当前选中态重画 detail: 选中 room → 它的账本, 否则 role 的全部记录。
   var redraw = function () { if (D.roomId) renderRoom(); else renderWizard(); };
