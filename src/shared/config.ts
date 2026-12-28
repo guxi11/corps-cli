@@ -583,6 +583,11 @@ export const ChatPolicy = z.object({
 }).passthrough(); // room 模型 (契约 §7): 旧出站门键已废 —— 忽略 (boot 时 warn), 不拒启动
 export type ChatPolicy = z.infer<typeof ChatPolicy>;
 
+/** .me (用户的长期分身) 的放权项。 */
+export const Me = z.object({
+  proxyRooms: z.array(z.string()).default([]).describe(".me 免确认代发的 room 名单 (room 全 id, 如 `chat:wr…` / `feishu:chat:oc_…` / `topic:<频道>/<帖>`; 不支持通配): 名单内 .me 用 chat_say({room}) 在用户所在的这个 room 里直接以「【.me 代发】」署名发出, 不先给用户草稿; 其余 room 一律先落草稿到 .me 的私聊 room, 用户回「发」后才发。默认空 = 全部先确认"),
+});
+
 // gate 的分界线是「放权」: 谁能驱动本机 (allowFrom)、审批怎么判 (approval.*)、跑哪个
 // 二进制带什么参数 (cliBackends / extraArgs —— 一个 --dangerously-skip-permissions
 // 就绕过了整个审批)、往哪写别的 settings (sync)、把什么暴露到哪 (监听地址 / 详情外送 /
@@ -642,6 +647,7 @@ export const ConfigSchema = z.object({
   transports: knob(Transports.default({}).describe("新增 IM 传输 (飞书 / Slack / 命名企微 bot) 的凭据与开关; 默认企微 bot / 微信仍用 bot / weixin"), { gate: "hidden" }),
   claim: knob(Claim.default({}).describe("首次授权暗号: 每个接入层各一条一次性暗号 (docs/guides/claim.md)"), { gate: "hidden" }),
   external: knob(External.default({}).describe("外部 agent 接入 (CoC): 总开关 + 调用方与接待成员; 口令在 <corps home>/external/"), { gate: "card", apply: "hot" }),
+  me: knob(Me.default({}).describe(".me 用户长期分身的放权项 (代发免确认名单)"), { gate: "card", apply: "hot" }),
   svr: Svr.default({}).describe("独立详情中转服务 (corps svr); svr 自己启动时读, 改完重启 svr 才生效"),
 });
 
