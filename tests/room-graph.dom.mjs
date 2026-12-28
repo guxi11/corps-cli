@@ -153,6 +153,12 @@ const server = createServer((req, res) => {
   }
   if (u.pathname === "/api/wizard" && u.searchParams.get("card") === "1" && globalThis.__cardDelay) { globalThis.__cardReqs = (globalThis.__cardReqs || 0) + 1; return setTimeout(() => send0("application/json", JSON.stringify(wizardOf(u.searchParams.get("role") || "", true))), globalThis.__cardDelay); }
   if (u.pathname === "/api/wizard") return send("application/json", JSON.stringify(wizardOf(u.searchParams.get("role") || "", u.searchParams.get("card") === "1")));
+  // P3: 过程在右栏, 数据是结构化的 /api/steps (一步一行); 步骤正文仍走 /api/tool 懒加载。
+  if (u.pathname === "/api/steps") return send("application/json", JSON.stringify({ ok: true, turn: u.searchParams.get("turn") || "", line: "3 步 · 读 1 · 改 1 · 跑 1", live: false, steps: [
+    { id: "u1", kind: "read", name: "Read", target: "chat.js", state: "ok", ms: 400 },
+    { id: "u2", kind: "edit", name: "Edit", target: "chat.css", state: "ok", ms: 1200 },
+    { id: "u3", kind: "run", name: "Bash", target: "npm run build", state: "fail", ms: 3100 },
+  ] }));
   if (u.pathname === "/api/turn") return send("application/json", JSON.stringify({ ok: true, html: '<section class="turn-group" data-key="t:t1">box</section>' }));
   if (u.pathname === "/api/tool") return send("application/json", JSON.stringify({ ok: true, html: "tool" }));
   if (u.pathname === "/api/search") return send("application/json", JSON.stringify(SEARCH(u.searchParams.get("q") || "")));
@@ -323,9 +329,9 @@ try {
   globalThis.__notice = "本周重点: 把成员栏重做成一行一人。".repeat(8);
   await page.goto(base + "/role?id=t-ticket&room=" + encodeURIComponent(G), { waitUntil: "load" });
   await page.waitForSelector("#gside .gs-notice", { timeout: 5000 });
-  const nh = () => page.evaluate(() => { const e = document.querySelector("#gs-notice"), t = e.querySelector(".gs-nt"); return { h: e.getBoundingClientRect().height, lh: parseFloat(getComputedStyle(t).lineHeight), top: e === document.querySelector("#gside").firstElementChild, txt: e.textContent, on: e.getAttribute("aria-expanded") }; });
+  const nh = () => page.evaluate(() => { const e = document.querySelector("#gs-notice"), t = e.querySelector(".gs-nt"); return { h: e.getBoundingClientRect().height, lh: parseFloat(getComputedStyle(t).lineHeight), top: e === document.querySelector("#cx-body").firstElementChild, txt: e.textContent, on: e.getAttribute("aria-expanded") }; });
   const n0 = await nh();
-  assert.ok(n0.top && n0.txt.startsWith("📌"), "公告在成员栏最上面, 以 📌 开头: " + JSON.stringify(n0));
+  assert.ok(n0.top && n0.txt.startsWith("📌"), "公告在面板正文最上面 (壳头之下), 以 📌 开头: " + JSON.stringify(n0));
   assert.ok(n0.h < n0.lh * 2 + 20, "默认最多两行: " + JSON.stringify(n0));
   await page.click("#gs-notice");
   const n1 = await nh();
@@ -350,16 +356,28 @@ try {
   await page.click('.rv-msg[data-id="aa000001.4"] .rv-quote .rq-it');
   await page.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.3"]').classList.contains("hit"), null, { timeout: 3000 });
 
-  // 点一条消息的「过程」→ 服务端渲染的过程框进来
+  // P3: 点一条消息的活动条 → 右栏「过程」模式 (消息内不再展开, 没有 .rv-box); 同一条再点 = 关, 回到房间模式。
+  const flowH = () => page.evaluate(() => document.querySelector("#thread-in").getBoundingClientRect().height);
+  const h0 = await flowH();
   await page.click(".rv-open");
-  await page.waitForSelector(".rv-box .turn-group", { timeout: 5000 });
-  const po = await page.evaluate(() => { const b = document.querySelector(".rv-open"), art = b.closest(".rv-msg"); const kids = [...art.querySelector(".rv-body").children]; return { on: b.classList.contains("on"), exp: b.getAttribute("aria-expanded"), boxIdx: kids.findIndex((e) => e.classList.contains("rv-box")), headIdx: kids.findIndex((e) => e.classList.contains("rv-hd")), bubIdx: kids.findIndex((e) => e.classList.contains("rv-bub")) }; });
-  assert.ok(po.on && po.exp === "true", "展开后「过程」按钮高亮 + aria-expanded: " + JSON.stringify(po));
-  assert.ok(po.headIdx < po.boxIdx && po.boxIdx < po.bubIdx, "P1: 头 → (活动条 / 过程框) → 气泡: " + JSON.stringify(po));
-  await page.click(".rv-open");
+  await page.waitForSelector("#cx-body .px-step", { timeout: 5000 });
+  const po = await page.evaluate(() => { const b = document.querySelector(".rv-open"), art = b.closest(".rv-msg"); const kids = [...art.querySelector(".rv-body").children]; return { on: b.classList.contains("on"), exp: b.getAttribute("aria-expanded"), edge: art.classList.contains("proc-on"), box: !!document.querySelector(".rv-box"), steps: document.querySelectorAll("#cx-body .px-step").length, fail: document.querySelectorAll("#cx-body .px-step.st-fail").length, appProc: document.querySelector("#app").classList.contains("proc-open"), headIdx: kids.findIndex((e) => e.classList.contains("rv-hd")), btnIdx: kids.findIndex((e) => e.contains(b)), bubIdx: kids.findIndex((e) => e.classList.contains("rv-bub")) }; });
+  assert.ok(po.on && po.exp === "true" && po.edge, "打开后活动条高亮 + aria-expanded + 消息带视角色边: " + JSON.stringify(po));
+  assert.equal(po.box, false, "消息内没有过程框 (.rv-box 已删)");
+  assert.equal(po.steps, 3, "右栏时间线一步一行: " + JSON.stringify(po));
+  assert.equal(po.fail, 1, "失败步标红 (.st-fail)");
+  assert.ok(po.appProc, "#app 带 proc-open (右栏自动展开)");
+  // 夹具里的消息没有 dg 活动条, 入口是 .rv-tools 里的「过程」钮 (悬浮工具条, 排在 body 最前); 有 dg 时活动条在头与气泡之间 (P1)。
+  assert.ok(po.headIdx < po.bubIdx && po.btnIdx >= 0, "头在气泡之前, 入口按钮在消息里: " + JSON.stringify(po));
+  assert.equal(await flowH(), h0, "开过程前后消息流高度不变");
+  await page.click("#cx-body .px-step.k-edit .px-row");
+  await page.waitForSelector("#cx-body .px-step.k-edit .px-body:not([hidden])", { timeout: 5000 });
+  await page.click(".rv-open");   // 再点同一条 = 关
+  await page.waitForFunction(() => !document.querySelector("#app").classList.contains("proc-open"), null, { timeout: 5000 });
   assert.equal(await page.evaluate(() => document.querySelector(".rv-open").classList.contains("on")), false, "收起后恢复常态");
+  assert.equal(await flowH(), h0, "关过程后消息流高度仍不变");
   await page.click(".rv-open");
-  await page.waitForSelector(".rv-box .turn-group", { timeout: 5000 });
+  await page.waitForSelector("#cx-body .px-step", { timeout: 5000 });
 
   // 点 wizard 节点 (bob 是 G 的成员): 视角换成 bob, room 选中保留; 再点 ✕ 取消选中 → 看 bob 的全部聊天记录 (只看与我相关)。
   await page.click('.rv-person[data-node="chat:wrG#worker"]');
@@ -380,6 +398,8 @@ try {
   assert.match(card.title, /bob · chat/);
   const side = await page.evaluate(() => ({
     gside: !(document.querySelector("#gside") || {}).hidden,
+    mode: ((document.querySelector("#gside") || {}).className || ""),
+    memPanel: !!document.querySelector("#cx-body .cx-mem"),
     // session 下拉在 aa5843a 从 #rv-session 挪进名片的 #rb-sp (旧断言一直红着, 这次一并改过来)。
     sess: !!document.querySelector("#rb-who #rb-sp"),
     charterBtn: !!document.querySelector("#ch-acts #rv-charter"),
@@ -388,7 +408,8 @@ try {
   }));
   assert.equal(side.ttl, "bob 的全部聊天记录", "未选中 room: 标题 =「<role 名> 的全部聊天记录」(不写视角)");
   assert.equal(side.btns, 0, "右栏头没有「只看与我相关 / 全部消息」「取消选中」按钮");
-  assert.equal(side.gside, false, "看 wizard 时成员列收起");
+  // P3: 看 wizard 时右栏壳进「成员」模式 (名片占位), 不再整列收起。
+  assert.ok(side.gside && /ctx-member/.test(side.mode) && side.memPanel, "看 wizard 时右栏是成员模式 (名片占位): " + JSON.stringify(side));
   assert.equal(side.sess, true, "全部会话 (session 切换) 在左上名片里");
   assert.equal(side.charterBtn, false, "宪章不再占右栏头");
 

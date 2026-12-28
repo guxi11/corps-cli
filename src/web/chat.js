@@ -3850,7 +3850,8 @@
     if (!D.roomId) return Promise.resolve(false);
     S.roomGen = (S.roomGen || 0) + 1;   // 在路上的 room 刷新作废
     var p = loadWizard(D.role);
-    if (gside) { gside.hidden = true; gside.innerHTML = ''; }
+    // 只清壳里的内容, 不动壳本身 (gside.innerHTML='' 会把 #cx-head / #cx-body 一并删掉, 之后 ghead / gbody 引用的就是游离节点)。
+    if (gside) { gside.hidden = true; ghead.innerHTML = ''; gbody.innerHTML = ''; gbody._mode = ''; }
     showSwitching();   // 里头 renderSide 已把列表 / 图的选中同步掉
     return p;
   };
