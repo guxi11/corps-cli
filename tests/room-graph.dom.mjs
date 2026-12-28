@@ -1629,6 +1629,16 @@ try {
     await (await roundTrip("房间模式", "/role?id=t-ticket&room=" + enc(G), false)).close();
     await (await roundTrip("成员模式", "/role?id=t-ticket&role=" + enc(TA), false)).close();
     await (await roundTrip("右栏原本收起", "/role?id=t-ticket&room=" + enc(G), true)).close();
+    // 「回到底部」在 chat detail (thread-box) 左下角, 只有向下箭头图标, 无文字 —— 要真样式才量得出位置。
+    {
+      const pg = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await pg.goto(base + "/role?id=t-ticket&room=" + enc(G), { waitUntil: "load" });
+      await pg.addStyleTag({ content: css });
+      const tb = await pg.evaluate(() => { const b = document.querySelector("#to-bottom"); b.hidden = false; const r = b.getBoundingClientRect(), box = b.parentElement.getBoundingClientRect(); return { text: b.textContent.trim(), svg: b.querySelectorAll("svg").length, left: r.left - box.left, right: box.right - r.right, bottom: box.bottom - r.bottom }; });
+      assert.equal(tb.text, "", "回到底部: 无文字"); assert.equal(tb.svg, 1, "回到底部: 只含一个箭头图标");
+      assert.ok(tb.left <= 24 && tb.left < tb.right && tb.bottom <= 64, "回到底部: 在 chat detail 左下角 " + JSON.stringify(tb));
+      await pg.close();
+    }
   }
 
   // ── P4e-B: 左栏两排控件分层 (上排 = 填充轨道 + 白滑块; 下排 = 文字筛选 + 下划线 + 计数) · web 1:1 列表行的「网页」标 · 窄屏凭据入口不占行 ──

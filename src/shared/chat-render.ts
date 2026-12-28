@@ -90,7 +90,7 @@ export const renderChatPage = (): string =>
       <div class="ch-acts" id="ch-acts"></div>
       <button type="button" class="cx-handle" id="cx-handle" aria-label="展开上下文面板" title="展开" hidden></button>
     </header>
-    <div class="thread-box"><div class="thread" id="thread"><div class="thread-in" id="thread-in"></div></div><button type="button" class="to-bottom" id="to-bottom" hidden>回到底部</button></div>
+    <div class="thread-box"><div class="thread" id="thread"><div class="thread-in" id="thread-in"></div></div><button type="button" class="to-bottom" id="to-bottom" aria-label="回到底部" title="回到底部" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3v10M3.5 8.5 8 13l4.5-4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
     <div class="pane" id="pane-world" hidden>
       <div class="wtools" id="wtools"></div>
       <div class="wscroll" id="wscroll"><div class="wmap" id="wmap"></div></div>
