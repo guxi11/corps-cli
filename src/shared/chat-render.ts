@@ -101,7 +101,14 @@ export const renderChatPage = (): string =>
     <div class="pane" id="pane-stats" hidden><div class="board-in st-in" id="stats-in"></div></div>
     <footer class="usage" id="ch-usage" hidden></footer>
   </main>
-  <aside class="gside" id="gside" hidden aria-label="成员"></aside>
+  <aside class="gside" id="gside" hidden aria-label="上下文面板">
+    <div class="cx-resize" id="cx-resize" title="拖动调整宽度" hidden></div>
+    <button type="button" class="cx-handle" id="cx-handle" aria-label="展开上下文面板" title="展开"></button>
+    <div class="cx-shell">
+      <header class="cx-head" id="cx-head"></header>
+      <div class="cx-body" id="cx-body"></div>
+    </div>
+  </aside>
 </div>
 <footer class="usage page" id="pg-usage" hidden></footer>
 <script src="chat/vendor.js" defer></script>

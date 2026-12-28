@@ -1,6 +1,6 @@
 // 过程摘要: 调用数 / 改了哪些文件 / commit / 已推 / 耗时 / 此刻在做什么。
 import assert from "node:assert/strict";
-import { digestLine, digestTurn, liveLineOf, shortPath } from "../src/shared/turn-digest.js";
+import { activityLine, digestLine, digestTurn, isRoomTool, kindOfTool, liveLineOf, shortPath, stepsOf } from "../src/shared/turn-digest.js";
 import type { TurnItem } from "../src/shared/detail-store.js";
 
 let n = 0;
@@ -78,4 +78,48 @@ assert.deepEqual(liveLineOf(use("Edit", { file_path: "/p/site/index.html" }, 5 *
 assert.deepEqual(liveLineOf([...use("Read", { file_path: "/a/b.ts" }, 1), ...use("Bash", { command: "cd /p/x && npm test -- --run" }, 9)]), { tool: "Bash", target: "npm test -- --run", at: 9 });
 assert.deepEqual(liveLineOf(use("mcp__corps__chat_reply", { re: "x" }, 3)), { tool: "chat_reply", target: "", at: 3 });
 assert.equal(liveLineOf(use("Grep", { pattern: "foo.*bar" }, 3))!.target, "foo.*bar");
+
+// ── P3: 活动条按类别计数 + 时间线步骤 ──
+{
+  const its: TurnItem[] = [
+    ...use("Read", { file_path: "/p/a/x.ts" }, 0, "x"),
+    ...use("Read", { file_path: "/p/a/y.ts" }, 1 * S, "x"),
+    ...use("Grep", { pattern: "foo" }, 2 * S, "x"),
+    ...use("Edit", { file_path: "/p/web/chat.css", old_string: "a", new_string: "b" }, 3 * S, "ok"),
+    ...use("Edit", { file_path: "/p/shared/approval.ts" }, 4 * S, "ok"),
+    ...use("Bash", { command: "git commit -q -m x" }, 20 * S, "[wt/x 1a2b3c4] x"),
+    ...use("mcp__corps__chat_reply", { re: "1", text: "done" }, 21 * S, '{"ok":true}'),
+  ];
+  const d = digestTurn(its);
+  assert.equal(d.calls, 7, "calls 仍含 room 工具 (旧口径)");
+  assert.equal(d.steps, 6, "进时间线的步数不含 room 工具");
+  assert.deepEqual(d.cats, { read: 2, edit: 2, run: 1, search: 1, dispatch: 0, other: 0 });
+  assert.equal(activityLine(d), "6 步 · 读 2 · 搜 1 · 改 2 (chat.css, approval.ts) · 跑 1 · commit 1a2b3c4 · 21s");
+  assert.equal(activityLine(digestTurn(use("mcp__corps__chat_say", { text: "hi" }, 0, "{}"))), "", "只有 room 工具 = 没有过程条");
+  assert.equal(activityLine(digestTurn([])), "");
+}
+assert.ok(isRoomTool("mcp__corps__chat_reply") && isRoomTool("mcp__wezard__notify") && !isRoomTool("mcp__corps__chat_ask"));
+assert.equal(kindOfTool("mcp__corps__delegate"), "dispatch"); assert.equal(kindOfTool("MultiEdit"), "edit"); assert.equal(kindOfTool("apply_patch"), "other");
+{
+  const items2: TurnItem[] = [
+    ...use("Read", { file_path: "/p/a/x.ts" }, 0, "src"),
+    ...use("Bash", { command: "npm test" }, 1000, "Exit code 1\nboom"),
+    ...use("mcp__corps__chat_reply", { re: "1", text: "x" }, 2000, "{}"),
+    ...use("mcp__corps__chat_ask", { to: "IrisVance0", text: "请复核 Phase 1 的改动。细节见 plan。" }, 3000, '{"ok":true,"room":"adhoc:025d0073","id":"9022196c.3","name":"IrisVance0"}'),
+    ...use("Bash", { command: "rm -rf build" }, 4000),
+    { t: "approval", approvalId: "a1", toolName: "Bash", ts: 4001 },
+  ];
+  const st = stepsOf(items2);
+  assert.deepEqual(st.map((s) => s.name), ["Bash", "Read", "Bash", "chat_ask"], "room 工具不进; 等审批的置顶");
+  assert.equal(st[0]!.state, "wait"); assert.equal(st[0]!.target, "rm -rf build"); assert.equal(st[0]!.ms, undefined);
+  assert.equal(st[1]!.state, "ok"); assert.equal(st[1]!.ms, 1); assert.equal(st[1]!.target, "a/x.ts");
+  assert.equal(st[2]!.state, "fail", "Exit code 非 0 = 失败");
+  assert.deepEqual([st[3]!.kind, st[3]!.to, st[3]!.room, st[3]!.msg, st[3]!.target], ["dispatch", "IrisVance0", "adhoc:025d0073", "9022196c.3", "请复核 Phase 1 的改动"], "派活类: 派给谁 / 哪个 room / 题");
+  // 没回包又没审批 = 还在跑
+  assert.equal(stepsOf(use("Read", { file_path: "/a" }, 0))[0]!.state, "run");
+  assert.equal(stepsOf(use("Read", { file_path: "/a" }, 0), false)[0]!.state, "ok", "已收口的轮里没回包的调用不留永远转圈的步骤");
+  // 回包里的 tool_use_error = 失败
+  assert.equal(stepsOf(use("mcp__corps__room_open", {}, 0, "<tool_use_error>nope</tool_use_error>"))[0]!.state, "fail");
+  assert.deepEqual(stepsOf([]), []);
+}
 console.log("turn-digest ok");

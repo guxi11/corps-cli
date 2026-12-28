@@ -16,7 +16,7 @@ export interface TurnReader {
   /** 一轮的摘要行; 空串 = 没有可说的。 */
   digestOf: (turnId: string) => string;
   /** 某 wizard (uid) 此刻最近一轮的「正在做」; 没有 = undefined。 */
-  liveOf: (uid: string) => { line: LiveLine; dg: string } | undefined;
+  liveOf: (uid: string) => { line: LiveLine; dg: string; /** 这一轮开始的时刻 (「已 42s」) */ since: number } | undefined;
 }
 
 export interface MsgExtras { duties?: DutyMark[]; closed?: CloseMark[]; dg?: string }

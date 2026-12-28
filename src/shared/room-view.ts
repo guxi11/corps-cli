@@ -109,8 +109,9 @@ const KIND_BY_PREFIX = (id: string): RoomKind =>
 export const roomKindOf = (s: RoomState): RoomKind => s.kind ?? KIND_BY_PREFIX(s.id);
 
 
-/** 第一条人话 (author 是人、有正文) 的缩略: 去 corps 尾巴 / markdown, 折空白, 超长截断加 …。 */
-export const FIRST_ASK_CHARS = 20;
+/** 第一条人话 (author 是人、有正文) 的缩略: 去 corps 尾巴 / markdown, 折空白, 超长截断加 …。
+ *  60 字: 它是帖子 room 的名字, detail 头要完整显示 (最多两行); 列表里一行放不下由 CSS 的 ellipsis 去裁 —— 不在服务端裁短 (原 20 字让头部「…」截在半句)。 */
+export const FIRST_ASK_CHARS = 60;
 export const firstAskOf = (s: RoomState): string => {
   const row = s.msgs.find((m) => m.author.kind === "human" && stripMdMarks(rowText(m)));
   const t = row ? stripMdMarks(rowText(row)) : "";

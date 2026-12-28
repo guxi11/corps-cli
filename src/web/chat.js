@@ -24,7 +24,7 @@
 
   var W = { at: 0, rooms: [], nodes: [], channels: [], uidTargets: {}, chatNames: {}, names: {}, degraded: false };
   var D = { mode: '', roomId: '', role: '', uid: '', at: 0, msgs: [], notes: [], total: 0, earlier: '', room: null, label: '', members: [], duties: [], verdicts: {}, wizard: null, sessions: [], session: 'all', ledger: true, plans: [], schedules: [], charterBrief: null, stream: null, streamOld: [], streamMore: false, streamSess: '', streamSig: '', stats: null };
-  var S = { openTurns: {}, charter: null, sim: null, gsig: '', gmap: null, elById: null, lines: null, view: 'list' };
+  var S = { charter: null, sim: null, gsig: '', gmap: null, elById: null, lines: null, view: 'list' };
   var SIDE_KEY = 'corps.role.side';
   try { if (localStorage.getItem(SIDE_KEY) === 'graph') S.view = 'graph'; } catch (e) { /* 隐私模式 */ }
   // 时间范围 (列表与图共用, 见 roomInScope): 只按 room 的最后动静切 —— 有未决 duty / 有未读的 room 与正在看的 room 照旧总在; 成员不单独过窗口, 跟着 room 走。
@@ -1591,7 +1591,7 @@
   };
   var GEAR_SVG = '<svg class="rv-gear" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v1.8M8 12.6v1.8M1.6 8h1.8M12.6 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3"/></svg>';
   var dgLine = function (m) {
-    return m.dg && m.turn ? '<button type="button" class="rv-open rv-dg" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="展开 / 收起这一轮的过程">' + GEAR_SVG + '<span class="rv-dgt">' + esc(m.dg) + '</span><i class="rv-och" aria-hidden="true"></i></button>' : '';
+    return m.dg && m.turn ? '<button type="button" class="rv-open rv-dg" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="在右栏看这一轮的过程">' + GEAR_SVG + '<span class="rv-dgt">' + esc(m.dg) + '</span><i class="rv-och" aria-hidden="true"></i></button>' : '';
   };
 
   // 右栏头只管「这是哪个窗口」: detail = f(选中的 room, 当前 role)。
@@ -1646,10 +1646,8 @@
     return firstWz > 0 ? firstWz : -1;
   };
   // </group-break>
-  var renderGraphSide = function () {
-    if (!gside) return;
-    if (!D.roomId || S.pane === 'plan' || S.pane === 'board' || S.pane === 'stats' || !(D.members || []).length) { gside.hidden = true; gside.innerHTML = ''; S.gsSheet = false; gside.classList.remove('sheet'); return; }
-    gside.hidden = false;
+  // 「房间」模式的内容 (壳见 renderGraphSide): 公告 · 绑定 · 成员 (事项段是 P4)。
+  var drawRoomPanel = function () {
     var duties = D.duties || [], byHolder = {};
     duties.forEach(function (d) { if (d.holder) (byHolder[d.holder.kind + ':' + d.holder.id] = byHolder[d.holder.kind + ':' + d.holder.id] || []).push(d); });
     var held = 0;
@@ -1704,21 +1702,249 @@
           (post ? '📝' : '💬') + ' ' + esc(s.name) + '</' + tag + '>';
       }).join('') + '</div>' : '';
     var noticeEl = notice ? '<button type="button" class="gs-notice' + (noticeOpen ? ' on' : '') + '" id="gs-notice" aria-expanded="' + (noticeOpen ? 'true' : 'false') + '" title="群公告 · 点击' + (noticeOpen ? '收起' : '展开全文') + '"><span class="gs-np">📌</span><span class="gs-nt">' + esc(notice) + '</span></button>' : '';
-    gside.innerHTML = noticeEl + '<div class="gs-head"><span class="gs-hl"' + (D.createdAt ? ' title="' + esc('建于 ' + fmtDay(D.createdAt)) + '"' : '') + '>成员 <b>' + D.members.length + '</b>' +
-      (duties.length ? ' · <span class="gs-duty" title="本 room 里还开着的 duty 总数: chat_ask / 派活 / 人话开出、处理人还没 chat_reply done · passed · canceled">待交代 ' + duties.length + '</span>' : '') + '</span>' +
-      '<button type="button" class="gs-x" id="gs-x" aria-label="关闭成员栏">✕</button></div>' +
+    var title = '<span class="gs-hl"' + (D.createdAt ? ' title="' + esc('建于 ' + fmtDay(D.createdAt)) + '"' : '') + '>成员 <b>' + D.members.length + '</b>' +
+      (duties.length ? ' · <span class="gs-duty" title="本 room 里还开着的 duty 总数: chat_ask / 派活 / 人话开出、处理人还没 chat_reply done · passed · canceled">待交代 ' + duties.length + '</span>' : '') + '</span>';
+    gbody.innerHTML = noticeEl +
       (orphan > 0 ? '<div class="gs-meta"><span>另有 ' + orphan + ' 条在已离开的成员名下</span></div>' : '') +
       srcEl +
       '<div class="gs-list">' + rows + '</div>';
-    gside.classList.toggle('sheet', S.gsSheet);
     gside.querySelectorAll('[data-node]').forEach(function (el) { el.onclick = function () { setGsSheet(false); goRole(el.getAttribute('data-node')); }; });
     gside.querySelectorAll('[data-due]').forEach(function (el) { el.onclick = function () { var k = el.getAttribute('data-due'); S.gsOpen[k] = !S.gsOpen[k]; renderGraphSide(); }; });
     gside.querySelectorAll('[data-jump-msg]').forEach(function (el) { el.onclick = function () { setGsSheet(false); jumpRow({ id: el.getAttribute('data-jump-msg'), room: D.roomId }); }; });
     gside.querySelectorAll('[data-src-room]').forEach(function (el) { el.onclick = function () { setGsSheet(false); goRoom(el.getAttribute('data-src-room')); }; });
-    var gx = $('#gs-x'); if (gx) gx.onclick = function () { setGsSheet(false); };
     var gn = $('#gs-notice'); if (gn) gn.onclick = function () { S.gsNotice[D.roomId] = !S.gsNotice[D.roomId]; renderGraphSide(); };
+    return title;
   };
-  var setGsSheet = function (on) { S.gsSheet = !!on; if (gside) gside.classList.toggle('sheet', S.gsSheet); };
+  // ═══ 右栏 = 上下文面板的壳 (chat-workbench §4.4) ═══════════════════════════
+  // 三种模式共用一个壳: 房间 (选中了 room) · 成员 (没选 room、聚焦一位 wizard) · 过程 (点了某条消息的活动条)。
+  // 壳的规矩: 头部一枚收起按钮, 收起后只剩贴右沿的 32px 把手 (带未决事项数), 收起态记 localStorage;
+  // 「过程」打开时自动展开并加宽 (默认 520, 可拖, 上限视口 50%), 关闭后回到之前的模式与收起态 ——
+  // 过程模式里不改 S.cx.collapsed, 所以关闭即还原, 不用另存「之前」。窄屏 = 全屏 sheet (S.gsSheet)。
+  var CX_KEY = 'corps.role.ctxCollapsed', PW_KEY = 'corps.role.procW';
+  var lsGet = function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  var lsSet = function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 隐私模式 */ } };
+  S.cx = { collapsed: lsGet(CX_KEY) === '1', w: +lsGet(PW_KEY) || 520, scroll: {} };
+  S.proc = null;
+  var gbody = $('#cx-body'), ghead = $('#cx-head'), ghandle = $('#cx-handle'), gresize = $('#cx-resize');
+  var isNarrow = function () { return !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches); };
+  var procWidth = function () { return Math.max(320, Math.min(Math.floor(window.innerWidth * 0.5), S.cx.w)); };
+  var ctxKey = function () { return D.roomId + '|' + D.role; };
+  var ctxMode = function () {
+    if (S.pane === 'plan' || S.pane === 'board' || S.pane === 'stats') return '';
+    if (S.proc && S.proc.key !== ctxKey()) closeProc(true);   // 换了 room / role: 那条消息已不在眼前, 过程随之关闭
+    if (S.proc) return 'proc';
+    if (D.roomId && (D.members || []).length) return 'room';
+    if (!D.roomId && D.role && D.wizard && D.cardRole === D.role && !/^human:/.test(D.role)) return 'member';
+    return '';
+  };
+  // 把手上的数: 房间 = 本 room 开着的 duty; 成员 = 它欠的 + 被欠的 (P4 起是面板里的事项段)。
+  var ctxCount = function (mode) {
+    if (mode === 'room') return (D.duties || []).length;
+    var ds = D.debts;
+    return mode === 'member' && ds ? (ds.owesTotal || 0) + (ds.owedTotal || 0) : 0;
+  };
+  var CX_TITLE = { room: '房间', member: '成员', proc: '过程' };
+  // 「消息流高度在开关前后不变」: 过程面板加宽会把消息列挤窄、整条流重新折行。宽屏上腾得出地方时 (视口 - 面板 ≥ 流宽 + 边距),
+  // 过程打开期间把左栏列表让出来, 消息列钉在开之前的宽度 (--flow-w) —— 流一个像素不动。腾不出就照常重排 (窄一点的桌面)。
+  var appEl = $('#app');
+  var setFocus = function (w) {
+    if (!appEl) return;
+    appEl.classList.toggle('proc-open', !!w);
+    if (w) appEl.style.setProperty('--flow-w', w + 'px'); else appEl.style.removeProperty('--flow-w');
+  };
+  // 「成员」模式: 现有名片内容的占位 (职责 · 现在在做什么 · 欠 / 被欠); duty 列表与跳转是 P4。
+  var drawMemberPanel = function () {
+    var w = D.wizard;
+    var st = w.busy ? '<span class="rv-chip go">执行中</span>' : w.waiting && w.waiting.length ? '<span class="rv-chip warn">等审批</span>' : w.alive ? '<span class="rv-chip ok">在线</span>' : '<span class="rv-chip">冷</span>';
+    gbody.innerHTML = '<div class="cx-mem"><div class="cx-mn">' + avatarHTML({ kind: 'wizard' }, w.name || w.id, w.id, 'sm') + '<span class="nm">' + esc(safeName(w.name || w.id)) + '</span>' + st + '</div>' +
+      (w.description ? '<p class="cx-job">' + esc(w.description) + '</p>' : '') + wzNow() + '</div>';
+    gbody.querySelectorAll('.wz-d').forEach(function (b) { b.onclick = function () { setGsSheet(false); jumpRow({ id: b.getAttribute('data-msg'), room: b.getAttribute('data-room') }); }; });
+    return '<span class="gs-hl">成员 <b>' + esc(safeName(w.name || w.id)) + '</b></span>';
+  };
+  // 壳: 决定画不画、画哪种、收没收起; 内容由各模式的 draw* 写进 #cx-body。
+  // 过程模式的正文自己管 (展开的步骤正文 / 滚动位置不能被 4s 轮询的重画洗掉): 这里只在「刚切进来」时画一次。
+  var renderGraphSide = function () {
+    if (!gside) return;
+    var mode = ctxMode();
+    if (!mode) { gside.hidden = true; gside.className = 'gside'; gbody.innerHTML = ''; gbody._mode = ''; ghead.innerHTML = ''; setFocus(0); if (S.gsSheet) { S.gsSheet = false; } return; }
+    gside.hidden = false;
+    var collapsed = mode !== 'proc' && S.cx.collapsed && !isNarrow();   // 窄屏没有把手, 面板是 sheet
+    var wide = mode === 'proc' && !isNarrow();
+    gside.className = 'gside ctx-' + mode + (collapsed ? ' collapsed' : '') + (S.gsSheet ? ' sheet' : '');
+    gside.style.width = wide ? procWidth() + 'px' : '';
+    gresize.hidden = !wide;
+    setFocus(wide && S.proc ? S.proc.freeze : 0);
+    var n = ctxCount(mode);
+    ghandle.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>' + (n ? '<b class="cx-hn" title="未决事项">' + n + '</b>' : '');
+    ghandle.title = '展开' + CX_TITLE[mode] + (n ? ' · 未决 ' + n : '');
+    if (collapsed) return;   // 收起: 只剩把手, 内容不用画 (展开时再画)
+    var switched = gbody._mode !== mode;
+    if (switched && gbody._mode) S.cx.scroll[gbody._mode] = gbody.scrollTop;
+    var title;
+    if (mode === 'proc') { if (switched) drawProcBody(); title = procTitle(); }
+    else { title = mode === 'room' ? drawRoomPanel() : drawMemberPanel(); }
+    gbody._mode = mode;
+    var btns = mode === 'proc'
+      ? '<button type="button" class="cx-btn" id="cx-close" aria-label="关闭过程" title="关闭过程 (回到之前的模式)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>'
+      : '<button type="button" class="cx-btn cx-col" id="cx-collapse" aria-label="收起" title="收起 (右沿留一条把手)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3l5 5-5 5"/></svg></button>' +
+        '<button type="button" class="gs-x" id="gs-x" aria-label="关闭面板">✕</button>';
+    var back = mode === 'proc' ? '<button type="button" class="cx-btn cx-back" id="cx-back" aria-label="返回" title="返回之前的模式"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg></button>' : '';
+    ghead.innerHTML = '<div class="gs-head cx-' + mode + '">' + back + title + '<span class="gs-hbtns">' + btns + '</span></div>';
+    var el;
+    if ((el = $('#cx-collapse'))) el.onclick = function () { S.cx.collapsed = true; lsSet(CX_KEY, '1'); renderGraphSide(); };
+    if ((el = $('#cx-close'))) el.onclick = function () { closeProc(); };
+    if ((el = $('#cx-back'))) el.onclick = function () { closeProc(); };
+    if ((el = $('#gs-x'))) el.onclick = function () { setGsSheet(false); };
+    if (switched) gbody.scrollTop = S.cx.scroll[mode] || 0;
+  };
+  ghandle.addEventListener('click', function () { S.cx.collapsed = false; lsSet(CX_KEY, '0'); renderGraphSide(); });
+  var setGsSheet = function (on) {
+    if (!on && S.proc) { closeProc(); return; }
+    S.gsSheet = !!on;
+    if (gside) gside.classList.toggle('sheet', S.gsSheet);
+  };
+  // 拖左沿改宽度: 面板贴着视口右沿, 所以宽度 = 视口宽 - 指针 x; 夹在 [320, 视口 50%]。
+  gresize.addEventListener('pointerdown', function (e) {
+    e.preventDefault();
+    gresize.setPointerCapture(e.pointerId);
+    var move = function (ev) { S.cx.w = Math.max(320, Math.min(Math.floor(window.innerWidth * 0.5), window.innerWidth - ev.clientX)); gside.style.width = S.cx.w + 'px'; };
+    var up = function () { gresize.removeEventListener('pointermove', move); gresize.removeEventListener('pointerup', up); lsSet(PW_KEY, String(S.cx.w)); };
+    gresize.addEventListener('pointermove', move);
+    gresize.addEventListener('pointerup', up);
+  });
+
+  // ── 过程模式: 一轮的步骤时间线 (chat-workbench §4.3) ──────────────────────────
+  // 数据 = /api/steps (结构化, 一步一行: 类别 · 工具名 · 参数摘要 · 耗时 · 状态); 点一步才取正文 (/api/tool 懒加载)。
+  // 等审批的步服务端已置顶; room 工具 (chat_reply / chat_say / notify) 不在里面 —— 它们的产物就是消息流里的气泡。
+  // 展开的步骤按 use id 记在 PX 里: 4s 轮询重画 / 模式切换都按它回填, 滚动位置也在重画前后保持。
+  var PX = { open: {}, body: {} };
+  var KIND_WORD = { read: '读', edit: '改', run: '跑', search: '搜', dispatch: '派', other: '其它' };
+  var stepHTML = function (s) {
+    var dur = s.ms !== undefined ? '<span class="px-ms">' + esc(fmtDur(s.ms)) + '</span>' : '';
+    var st = s.state === 'wait' ? '<span class="px-st wait">等审批</span>' : s.state === 'fail' ? '<span class="px-st fail">失败</span>'
+      : s.state === 'run' ? '<span class="px-st run">进行中</span>' : '<span class="px-st ok" aria-label="完成">✓</span>';
+    var main = s.kind === 'dispatch'
+      ? '<span class="px-tx"><span class="px-nm">→ 派给 ' + esc(s.to || '?') + '</span>' + (s.target ? '<span class="px-tg">: ' + esc(s.target) + '</span>' : '') + '</span>'
+      : '<span class="px-tx"><span class="px-nm">' + esc(s.name) + '</span>' + (s.target ? '<span class="px-tg">' + esc(s.target) + '</span>' : '') + '</span>';
+    var go = s.kind === 'dispatch' && s.room && s.msg ? '<button type="button" class="px-go" data-room="' + esc(s.room) + '" data-msg="' + esc(s.msg) + '" title="打开派活的那个 room">↗</button>' : '';
+    var open = !!PX.open[s.id];
+    return '<li class="px-step k-' + esc(s.kind) + ' st-' + esc(s.state) + (open ? ' open' : '') + '" data-use="' + esc(s.id) + '">' +
+      '<div class="px-row" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '"><span class="px-k" title="' + esc(KIND_WORD[s.kind] || '') + '">' + esc(KIND_WORD[s.kind] || '') + '</span>' + main + dur + st + go + '</div>' +
+      '<div class="px-body"' + (open ? '' : ' hidden') + '>' + (open ? (PX.body[s.id] !== undefined ? PX.body[s.id] : '<div class="rv-none">加载中…</div>') : '') + '</div></li>';
+  };
+  var procWho = function () { return S.proc && S.proc.who ? S.proc.who : ''; };
+  var procTitle = function () {
+    var p = S.proc;
+    return '<span class="gs-hl"><b>过程</b>' + (procWho() ? ' · ' + esc(procWho()) : '') + '</span>';
+  };
+  var loadStepBody = function (li) {
+    var id = li.getAttribute('data-use'), p = S.proc;
+    if (!p || PX.body[id] !== undefined) return;
+    api('api/tool', { turn: p.turnId, use: id }).then(function (r) {
+      PX.body[id] = r.ok ? r.html : '<div class="rv-none">' + esc(r.error || '取不到') + '</div>';
+      var el = gbody.querySelector('.px-step[data-use="' + cssEsc(id) + '"] .px-body');
+      if (el && PX.open[id]) { el.innerHTML = PX.body[id]; fillMd(el); }
+    }).catch(function () { delete PX.body[id]; });
+  };
+  // 过程模式的正文: 摘要行 + 时间线。只在数据变了 / 刚切进来时重画; 重画前后保持滚动位置。
+  var drawProcBody = function () {
+    var p = S.proc;
+    if (!p) return;
+    var top = gbody.scrollTop;
+    var html;
+    if (p.state === 'err') html = '<div class="rv-none">' + esc(p.err) + '</div>';
+    else if (p.state !== 'ok') html = '<div class="rv-none">加载中…</div>';
+    else html = '<div class="px-sum">' + (p.line ? esc(p.line) : '没有可画的步骤') + (p.live ? ' <span class="px-live">进行中</span>' : '') + '</div>' +
+      (p.steps.length ? '<ol class="px-steps">' + p.steps.map(stepHTML).join('') + '</ol>' : '<div class="rv-none">这一轮没有工具调用 (只有对话)。</div>');
+    gbody.innerHTML = html;
+    gbody.querySelectorAll('.px-body').forEach(function (el) { if (!el.hidden) fillMd(el); });
+    gbody.querySelectorAll('.px-step.open').forEach(loadStepBody);
+    gbody.scrollTop = top;
+  };
+  gbody.addEventListener('click', function (e) {
+    var go = e.target.closest && e.target.closest('.px-go');
+    if (go) { e.stopPropagation(); var rm = go.getAttribute('data-room'), mid = go.getAttribute('data-msg'); closeProc(); jumpRow({ id: mid, room: rm }); return; }
+    var row = e.target.closest && e.target.closest('.px-row');
+    if (!row) return;
+    var li = row.parentNode, id = li.getAttribute('data-use'), now = !PX.open[id];
+    PX.open[id] = now;
+    li.classList.toggle('open', now);
+    row.setAttribute('aria-expanded', now ? 'true' : 'false');
+    var body = li.querySelector('.px-body');
+    body.hidden = !now;
+    if (now) {
+      body.innerHTML = PX.body[id] !== undefined ? PX.body[id] : '<div class="rv-none">加载中…</div>';
+      if (PX.body[id] !== undefined) fillMd(body); else loadStepBody(li);
+    }
+  });
+  gbody.addEventListener('keydown', function (e) {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('px-row')) { e.preventDefault(); e.target.click(); }
+  });
+  gbody.addEventListener('toggle', function (e) { var d = e.target; if (d.open && d.classList && d.classList.contains('tool-call')) loadTool(d); }, true);
+  var fetchProc = function () {
+    var p = S.proc;
+    if (!p) return;
+    api('api/steps', { turn: p.turnId }).then(function (r) {
+      if (S.proc !== p) return;
+      if (!r.ok) { p.state = 'err'; p.err = r.error || '取不到这一轮'; stopProcTimer(); drawProcBody(); return; }
+      var sig = JSON.stringify([r.steps, r.line, r.live]);
+      if (p.state === 'ok' && sig === p.sig) { if (!r.live) stopProcTimer(); return; }   // 没变: 不碰 DOM (展开的正文 / 滚动位置)
+      p.sig = sig; p.steps = r.steps; p.line = r.line; p.live = r.live; p.state = 'ok';
+      drawProcBody();
+      if (!r.live) stopProcTimer();
+    }).catch(function () { /* 下一拍再试 */ });
+  };
+  var stopProcTimer = function () { if (S.proc && S.proc.timer) { clearInterval(S.proc.timer); S.proc.timer = 0; } };
+  // 点活动条: 右栏切到「过程」, 对应消息描视角色边; 再点同一条 / 面板返回 = 关闭。
+  var openProc = function (msgId, turnId, art) {
+    if (S.proc && S.proc.msgId === msgId) { closeProc(); return; }
+    stopProcTimer();
+    var au = art && art.querySelector('.rv-au');
+    S.proc = { msgId: msgId, turnId: turnId, key: ctxKey(), who: au ? au.textContent.trim() : '', steps: [], line: '', live: false, sig: '', state: 'loading', err: '', timer: 0 };
+    if (isNarrow()) S.gsSheet = true;
+    else { var fw = inner.clientWidth; S.proc.freeze = fw && window.innerWidth - procWidth() >= fw + 48 ? fw : 0; }
+    gbody._mode = '';
+    renderGraphSide();
+    restoreOpen();
+    // 面板加宽会让消息流变窄重排: 把正在看的那条留在视野里。
+    if (art && !isNarrow()) requestAnimationFrame(function () { art.scrollIntoView({ block: 'nearest' }); });
+    fetchProc();
+    S.proc.timer = setInterval(fetchProc, 4000);
+  };
+  var closeProc = function (silent) {
+    stopProcTimer();
+    S.proc = null;
+    S.gsSheet = false;
+    gbody._mode = '';
+    setFocus(0);
+    if (!silent) { renderGraphSide(); restoreOpen(); }
+  };
+  // 线程底部「正在」指示 (IM 的「正在输入」): 本 room 里此刻有轮次在跑的成员 + 它最近一次调用 + 已跑多久。
+  // 独立于消息流的 DOM (在 .thread-box 里 #thread 之下), 轮询重画消息流碰不到它; 已跑时长走 1s 的 .tg-dur.live 计时器。
+  var typingEl = document.createElement('div');
+  typingEl.className = 'rv-typing'; typingEl.hidden = true;
+  if (thread.parentNode) thread.parentNode.appendChild(typingEl);
+  var drawTyping = function () {
+    var live = D.roomId && S.pane !== 'board' && S.pane !== 'stats' && S.pane !== 'plan' ? (D.live || []) : [];
+    if (!live.length) { typingEl.hidden = true; typingEl._html = ''; return; }
+    var html = live.slice(0, 2).map(function (l) {
+      return '<span class="ty-one">' + avatarHTML({ kind: 'wizard', id: l.who }, l.name, l.who, 'xs') + '<b>' + esc(safeName(l.name)) + '</b> 正在: ' + esc(l.tool) + (l.target ? ' <code>' + esc(l.target) + '</code>' : '') +
+        ' · 已 <span class="tg-dur live" data-since="' + esc(l.since) + '">' + esc(fmtDur(Math.max(0, Date.now() - l.since))) + '</span></span>';
+    }).join('') + (live.length > 2 ? '<span class="ty-more">等 ' + live.length + ' 位</span>' : '');
+    typingEl.hidden = false;
+    if (typingEl._html !== html) { typingEl.innerHTML = html; typingEl._html = html; }
+  };
+  // 描边: 消息流每次重画后 (4s 轮询) 重新打上「正在看这条的过程」。
+  var restoreOpen = function () {
+    inner.querySelectorAll('.rv-msg.proc-on').forEach(function (a) { a.classList.remove('proc-on'); });
+    inner.querySelectorAll('.rv-open[aria-expanded="true"]').forEach(function (b) { b.setAttribute('aria-expanded', 'false'); b.classList.remove('on'); });
+    if (!S.proc) return;
+    var a = inner.querySelector('.rv-msg[data-id="' + cssEsc(S.proc.msgId) + '"]');
+    if (!a) return;
+    a.classList.add('proc-on');
+    var b = a.querySelector('.rv-open');
+    if (b) { b.setAttribute('aria-expanded', 'true'); b.classList.add('on'); }
+  };
   // 窄屏入口: detail 头右侧「成员 N」(有待交代时带红点); 宽屏 CSS 把它藏起来。
   var membersBtn = function () {
     var n = (D.members || []).length;
@@ -1856,7 +2082,8 @@
     return '<div class="rv-bub rv-card ' + (ok ? 'ok' : 'off') + '">' + bar + '<div class="rv-cb">' + (body ? '<div class="rv-tx">' + body + '</div>' : '<p class="rv-empty">(无正文)</p>') +
       (files ? '<div class="rv-files">' + files + '</div>' : '') + (m.rems || '') + artifactRow(m) + '</div></div>';
   };
-  var msgHTML = function (m, ctx, cont) {
+  // noDg: 同一轮说了好几句时, 活动条只挂在第一句上 (listHTML / streamHTML 按轮记)。
+  var msgHTML = function (m, ctx, cont, noDg) {
     var author = nodeIdOf(m.author);
     // 「我」= 当前视角 (role): 它说的行靠右, 其余靠左 —— room 选中与否都一样。
     var me = m.author.kind === 'human' ? (author === D.role || isWebMe(m.author))
@@ -1866,7 +2093,7 @@
     var head = '<div class="rv-hd"><span class="rv-au ' + esc(m.author.kind) + '" data-node="' + esc(author) + '">' + esc(m.authorName) + '</span>' +
       (to.length ? '<span class="rv-to">→ ' + whoTags(to) + '</span>' : '') + (room ? '<span class="rv-rm">' + room + '</span>' : '') +
       '<time title="' + esc(fmtDay(m.at)) + '">' + esc(fmtDay(m.at)) + '</time>' + statusSlot(m) + '</div>';
-    var turnBtn = m.turn && !m.dg ? '<button type="button" class="rv-open" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="展开 / 收起这一轮的过程">过程<i class="rv-och" aria-hidden="true"></i></button>' : '';
+    var turnBtn = m.turn && !m.dg ? '<button type="button" class="rv-open" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="在右栏看这一轮的过程">过程<i class="rv-och" aria-hidden="true"></i></button>' : '';
     var tools = '<div class="rv-tools">' + turnBtn + webReplyBtn(m) + '<code class="rv-id" title="消息 id (chat_reply 的 re 写它)">' + esc(m.id) + '</code></div>';
     var v = D.verdicts && D.verdicts[m.id];
     var verdict = v ? '<div class="rv-verdict">感知 → ' + esc((v.toNames || []).join(', ')) + (v.why ? ' · ' + esc(v.why) : '') + '</div>' : '';
@@ -1875,7 +2102,7 @@
       '<div class="rv-avc">' + (cont ? '' : avatarHTML(m.author, m.authorName, author)) + '</div>' +
       '<div class="rv-body">' + tools + (cont ? '' : head) +
       // 过程发生在这句话之前: 活动条 / 过程框排在头与气泡之间, 与一轮里「先过程、后回复」的时间顺序一致。
-      dgLine(m) + '<div class="rv-box" hidden></div>' + bub + verdict + '</div></article>';
+      dgLine(noDg ? {} : m) + bub + verdict + '</div></article>';
   };
   // 成员进出 = 居中的小号灰色系统通知 (服务端已把同类连续变动折成一条, 文案也是它写好的)。
   var noteHTML = function (n) {
@@ -1902,11 +2129,13 @@
   };
   var listHTML = function (msgs, ctx, notes, earlier) {
     if (!msgs.length) return '<div class="rv-none">这里还没有消息。</div>';
-    var prev = null;
+    var prev = null, seenT = {};
     return mergeNotes(msgs, notes, earlier).map(function (x) {
       if (x.note) { prev = null; return noteHTML(x.note); }
-      var h = msgHTML(x.msg, ctx, contOf(prev, x.msg));
-      prev = x.msg;
+      var m = x.msg, dup = !!(m.turn && m.dg && seenT[m.turn]);
+      if (m.turn && m.dg) seenT[m.turn] = 1;
+      var h = msgHTML(m, ctx, contOf(prev, m), dup);
+      prev = m;
       return h;
     }).join('');
   };
@@ -1938,11 +2167,19 @@
   var auOf = function (f) {
     return '<span class="rv-au wizard" data-node="' + esc(f.from || '') + '">' + esc(f.fromLabel || WZ.tierEmoji()) + ' ' + esc(f.fromName || D.role) + '</span>';
   };
+  // 只有活动条没有气泡的出消息行 (这一轮没往账本写话, 但有过程可看): 与账本行同一套结构, 点活动条在右栏看过程。
+  var procRowHTML = function (f) {
+    var nm = f.fromName || D.role;
+    return '<article class="rv-msg wb me proc-only" data-id="' + esc(f.id) + '"><div class="rv-avc">' + avatarHTML({ kind: 'wizard', id: f.from }, nm, f.from || '') + '</div>' +
+      '<div class="rv-body"><div class="rv-hd"><span class="rv-au wizard" data-node="' + esc(f.from || '') + '">' + esc(nm) + '</span><time title="' + esc(fmtDay(f.ts)) + '">' + esc(fmtDay(f.ts)) + '</time></div>' +
+      dgLine({ dg: f.dg, turn: f.turn }) + '</div></article>';
+  };
   var streamHTML = function (rows) {
     if (!rows.length) return '<div class="rv-none">这里还没有消息。</div>';
+    var seenT = {};
     return rows.map(function (f) {
       if (f.kind === 'mark') return '<div class="rv-mark" data-id="' + esc(f.id) + '">' + f.html + '</div>';
-      if (f.kind === 'ledger') return msgHTML(f.row, true);
+      if (f.kind === 'ledger') { var lr = f.row, ldup = !!(lr.turn && lr.dg && seenT[lr.turn]); if (lr.turn && lr.dg) seenT[lr.turn] = 1; return msgHTML(lr, true, false, ldup); }
       if (f.kind === 'note') return noteHTML(f);
       var room = f.roomLabel ? roomTagOf(f.room, f.roomLabel) : '';
       if (f.kind === 'in') {
@@ -1971,6 +2208,9 @@
       // 出一侧: 过程框在上, 写进账本的气泡在下, 每颗气泡头顶自带「我 → 群 → 说给谁」(见 spokenHTML)。
       // 过程框本身不挂头; 只有这一轮什么都没说出去时才在框上留一行头 (去向 = 私聊 / 谁), 否则框就无主了。
       var said = f.said || [];
+      // 出消息 = 与账本行同一套消息行结构 (头像栏 / 头行 / 活动条 / 气泡); 过程不再内联 —— 活动条点开在右栏「过程」里看。
+      if (said.length) return said.map(function (sm) { var dup = !!(sm.turn && sm.dg && seenT[sm.turn]); if (sm.turn && sm.dg) seenT[sm.turn] = 1; return msgHTML(sm, true, false, dup); }).join('');
+      if (f.proc) { if (!f.turn || !f.dg || seenT[f.turn]) return ''; seenT[f.turn] = 1; return procRowHTML(f); }
       // 同一轮摊开成多段 (工具调用块 / 终句 / 气泡) 时, 轮次头只在最早那段画一次。
       var head = said.length || f.headless ? '' : routeHead({
         au: auOf(f), room: room, to: toTagOf(f),
@@ -1978,7 +2218,7 @@
           (f.meta ? '<span class="mstat">' + f.meta + '</span>' : '')
       });
       return '<article class="rv-msg me" data-id="' + esc(f.id) + '">' + head +
-        (f.html ? '<div class="rv-box rv-turn">' + f.html + '</div>' : '') + spokenHTML(said, f) + '</article>';
+        (f.html ? '<div class="rv-turn">' + f.html + '</div>' : '') + spokenHTML(said, f) + '</article>';
     }).join('');
   };
   // 轮询每 4s 重画一次; 时间轴没变就别动 DOM (展开的工具正文 / 滚动位置都会被打断)。
@@ -3302,6 +3542,7 @@
     rolebar();
     renderUsage();
     renderGraphSide();
+    drawTyping();
     var older = D.earlier ? '<button class="rv-older" id="rv-older">‹ 更早</button>' : '';
     inner.innerHTML = older + listHTML(D.msgs, false, D.notes, D.earlier) + (S.charter ? '<section class="rv-charter">' + S.charter + '</section>' : '');
     if (S.hit && S.hit.until > Date.now()) { var hr = inner.querySelector('.rv-msg[data-id="' + cssEsc(S.hit.id) + '"]'); if (hr) hr.classList.add('hit'); }
@@ -3361,6 +3602,7 @@
       plan ? '<button class="rv-act" id="rv-back">‹ 对话</button>' : '');
     rolebar();
     renderGraphSide();
+    drawTyping();
     renderUsage();
     if (plan) { renderPlan(); return; }  // 正文在日程栏里, 时间轴的 DOM 原样留着
     if (skipBody) return;  // 时间轴没变: 头更新了, 正文留给 DOM (展开态 / 滚动位置不受打扰)
@@ -3410,6 +3652,7 @@
     D.verdicts = {}; (r.verdicts || []).forEach(function (v) { D.verdicts[v.msg] = v; });
     D.msgs = (r.msgs || []).map(function (m) { return m && m.authorName && ID_LIKE.test(m.authorName) ? Object.assign({}, m, { authorName: safeName(m.authorName) }) : m; });
     D.notes = r.notes || [];
+    D.live = r.live || [];
     D.total = r.total || 0; D.earlier = r.earlier || ''; D.at = r.at;
   };
   // 每个 room 最近一次的回包: 点开时先用它即时渲染 (不等网络), 后台照常取新的盖上去。只存 60 条的首页, 最多 12 个 room。
@@ -3446,8 +3689,9 @@
       if (gen !== S.roomGen || D.roomId !== id) return false;
       if (!r.ok) { inner.innerHTML = '<div class="rv-none">' + esc(r.error || '加载失败') + '</div>'; if (gside) gside.hidden = true; return; }
       if (!limit || limit <= 60) cacheRoom(id, r);
-      var sig = id + '|' + JSON.stringify(Object.assign({}, r, { at: 0 }));
-      if (poll && sig === S.roomSig) { D.at = r.at; return false; }
+      // live (谁正在做什么) 不参与「有没有变」: 它每调一次工具就变, 只刷新底部指示行, 不为它重画整条消息流。
+      var sig = id + '|' + JSON.stringify(Object.assign({}, r, { at: 0, live: 0 }));
+      if (poll && sig === S.roomSig) { D.at = r.at; D.live = r.live || []; drawTyping(); return false; }
       S.roomSig = sig;
       var st = scrollState();
       var prevMsgs = D.msgs, prevEarlier = D.earlier;
@@ -3662,62 +3906,6 @@
     });
   };
 
-  // ── 过程框 ─────────────────────────────────────────────────────────
-  // 「过程」按钮的开合态: 高亮底 + 箭头转向 + aria-expanded, 手机上也一眼分得清。
-  var syncOpenBtn = function (a, open) {
-    var b = a && a.querySelector('.rv-open');
-    if (!b) return;
-    b.classList.toggle('on', !!open);
-    b.setAttribute('aria-expanded', open ? 'true' : 'false');
-  };
-  // 过程框在头之上: 在它里面展开 / 收起会把下面的头和气泡推走。以按钮为锚, 把它在视口里的位置补回来, 人眼不用追。
-  var holdY = function (a, fn) {
-    var b = a.querySelector('.rv-open'), y0 = b ? b.getBoundingClientRect().top : 0;
-    fn();
-    if (b) thread.scrollTop += b.getBoundingClientRect().top - y0;
-  };
-  var restoreOpen = function () {
-    Object.keys(S.openTurns).forEach(function (id) {
-      var a = inner.querySelector('.rv-msg[data-id="' + cssEsc(id) + '"]');
-      if (!a) return;
-      var box = a.querySelector('.rv-box');
-      if (!box) return;
-      box.hidden = false;
-      box.innerHTML = S.openTurns[id];
-      fillMd(box);
-      applyFold(box);
-      syncOpenBtn(a, true);
-    });
-  };
-  // 展开态按消息 id 记在 S.openTurns 里, 每次重画都按它回填 —— 4s 的轮询会把 innerHTML
-  // 整个换掉, 只写 DOM 的话展开会闪一下就被收起。
-  var setBox = function (id, html) {
-    S.openTurns[id] = html;
-    var a = inner.querySelector('.rv-msg[data-id="' + cssEsc(id) + '"]');
-    if (!a) return;
-    var box = a.querySelector('.rv-box');
-    if (!box) return;
-    box.hidden = false;
-    box.innerHTML = html;
-    fillMd(box);
-    applyFold(box);
-    syncOpenBtn(a, true);
-  };
-  /** id = 消息 id (定位那一条的盒子), turnId = 产出它的那一轮 (取过程框)。 */
-  var toggleTurn = function (id, turnId) {
-    var a = inner.querySelector('.rv-msg[data-id="' + cssEsc(id) + '"]');
-    if (!a) return;
-    var box = a.querySelector('.rv-box');
-    if (!box) return;
-    if (!box.hidden) { holdY(a, function () { box.hidden = true; delete S.openTurns[id]; syncOpenBtn(a, false); }); return; }
-    if (S.openTurns[id]) { holdY(a, function () { setBox(id, S.openTurns[id]); }); return; }
-    holdY(a, function () { setBox(id, '<div class="rv-none">加载中…</div>'); });
-    api('api/turn', { turn: turnId }).then(function (r) {
-      var a2 = inner.querySelector('.rv-msg[data-id="' + cssEsc(id) + '"]');
-      var html = r.ok ? r.html : '<div class="rv-none">' + esc(r.error || '取不到这一轮') + '</div>';
-      if (a2) holdY(a2, function () { setBox(id, html); }); else setBox(id, html);
-    });
-  };
   // 工具调用正文: 过程框里的 .tool-body 是空壳 (data-lazy-turn / data-lazy-use), 展开那一刻才取。
   var loadTool = function (d) {
     var body = d.querySelector('.tool-body');
@@ -3952,7 +4140,7 @@
     var b = t.closest('.rv-open');
     if (b) {
       var msg = t.closest('.rv-msg');
-      toggleTurn(msg.getAttribute('data-id'), b.getAttribute('data-turn'));
+      openProc(msg.getAttribute('data-id'), b.getAttribute('data-turn'), msg);
       return;
     }
   });
@@ -4545,7 +4733,7 @@
       inner.innerHTML = '<div class="rv-none">还没有 room —— 说一句话, 或者在群里 .name 点名一个成员。</div>';
   };
   // ── 样式: 本页新加的 DOM 只在 chat.js 里, 样式也一并带上 (不改 web/chat.css, 无构建) ──
-  var CSS = ".side-body { flex: 1; min-height: 0; display: flex }\n.convs { flex: 1; min-width: 0; overflow: auto; padding: 0 }\n.rv-list { padding: 2px 8px 16px }\n.convs-h { padding: 2px 8px 0 }\n.convs-h h2 { margin-top: 6px }\n.convs h2 > span:nth-of-type(2) { flex: none }\n.convs h2 .vt + .vt { margin-left: 0 }\n.convs h2 .vt.on { color: var(--accent) }\n.convs h2 .vt svg { flex: none }\n@media (min-width: 761px) { .app.side-list .side { width: max(332px, 25vw) } }\n/* 滚动条: 支持 ::-webkit-scrollbar 的 (Chrome / Safari) 走伪元素; 其余 (Firefox) 走标准属性。不能两套并设: Chrome 121+ / Safari 18.2+ 见到 scrollbar-width / scrollbar-color 就让 ::-webkit-scrollbar 整个失效。 */\n@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: var(--line) transparent } }\n::-webkit-scrollbar { width: 8px; height: 8px }\n::-webkit-scrollbar-track { background: transparent }\n::-webkit-scrollbar-thumb { background: var(--line); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box }\n::-webkit-scrollbar-thumb:hover { background-color: var(--faint) }\n::-webkit-scrollbar-corner { background: transparent }\n.thread-in, .gside, .rolebar, .rv-mh { overflow-wrap: anywhere }\n.rv-bub { min-width: 0; overflow-wrap: anywhere }\n.rv-files { min-width: 0 }\n.rv-files .rv-chip { white-space: normal; overflow-wrap: anywhere; max-width: 100%; line-height: 1.45; padding: 1px 7px }\n.rv-mh > * { min-width: 0 }\n.gs-mem .nm { white-space: normal; overflow-wrap: anywhere }\n.gs-cls { min-width: 0; overflow-wrap: anywhere }\n.rv-list .ci .l2 .rv-chip { flex: none }\n.rv-msg.hit .rv-bub { animation: hit 1.6s ease-out }\n.rv-graph { display: block; font: 11.5px/1 -apple-system, BlinkMacSystemFont, sans-serif; cursor: grab; touch-action: none; user-select: none }\n.rv-edge { stroke: #c9d2df; stroke-width: 1 }\n.rv-edge.unread { stroke: #f2a7ad; stroke-width: 1.6 }\n.rv-edge.on { stroke: var(--accent); stroke-width: 1.6 }\n.rv-hit { stroke: transparent; stroke-width: 12; cursor: pointer }\n.rv-node { cursor: grab }\n.rv-tap { fill: transparent; stroke: none; pointer-events: all }\n.rv-room rect { fill: var(--them); stroke: var(--line) }\n.rv-room text { fill: var(--ink) }\n.rv-room.on > text { fill: var(--accent); font-weight: 700 }\n.rv-person .sh, .smi .sh { fill: var(--card); stroke: var(--mute); stroke-width: 1.6 }\n.rv-person .rv-emo { font-size: 17px; fill: initial }\n.rv-person.human .rv-nm { fill: var(--human); font-weight: 600 }\n.rv-person.wizard.st-working .sh, .smi.st-working .sh { fill: #2da44e; stroke: #1a7f37 }\n.rv-body { transform-box: fill-box; transform-origin: center }\n.rv-person.wizard.st-working .rv-body { animation: rvbreath 1.8s ease-in-out infinite }\n@keyframes rvbreath { 0%, 100% { transform: scale(.88) } 50% { transform: scale(1.14) } }\n.rv-person.wizard.st-blocked .sh, .smi.st-blocked .sh { fill: #e8336d; stroke: #b3124a }\n.rv-person.wizard.st-idle .sh, .smi.st-idle .sh { fill: #e4e7ec; stroke: #7d8795 }\n.rv-person.wizard.fade .sh { animation: rvfade 180s linear var(--fd, 0ms) 1 }\n@keyframes rvfade { from { fill: #ffb020; stroke: #d97706 } to { fill: #e4e7ec; stroke: #7d8795 } }\n.rv-legend .wz.fresh { background: #ffb020; border-color: #d97706 }\n.rv-person.wizard.st-asleep .sh, .smi.st-asleep .sh { fill: #f6f7f9; stroke: #b9c0ca; stroke-dasharray: 3 2.5 }\n.rv-person.wizard.cold .sh, .smi.cold .sh { fill: #fff; stroke: #c9d0da; stroke-width: 1 }\n.rv-person.wizard.st-asleep text { fill: var(--faint) }\n.rv-lord .lb { fill: #f5b301; stroke: #6b4a00; stroke-width: 2.4; stroke-linejoin: round }\n.rv-lord .lj { fill: #f5b301; stroke: #6b4a00; stroke-width: 2 }\n.rv-lord .lr { fill: #c9372c }\n.rv-captain .cd { fill: #1f8f4f; stroke: #0a3d26; stroke-width: 2.4; stroke-linejoin: round }\n.rv-captain .cs { fill: none; stroke: #fff; stroke-opacity: .3; stroke-width: 2.4; stroke-linecap: round }\n.rv-captain .cb { fill: #0f5a38; stroke: #0a3d26; stroke-width: 2.4; stroke-linejoin: round }\n.rv-captain .cv { fill: #0a3d26; stroke: #0a3d26; stroke-width: 2; stroke-linejoin: round }\n.rv-captain .cg { fill: #f5b301; stroke: #6b4a00; stroke-width: 1.8 }\n.rv-captain .cx { fill: #fff6d6 }\ng.rv-lord, g.rv-captain { pointer-events: none }\n.rv-legend .lgcap, .rv-legend .lglord, .rv-legend .lgedge { flex: none }\n.rv-edge.host { stroke-width: 3 }\n.rv-edge.host:not(.on):not(.unread) { stroke: #7b8798 }\n.rv-ftcrown { pointer-events: none }\n.rv-room .rv-un circle { fill: #cf222e }\n.rv-room .rv-un text { fill: #fff; font-size: 9px; font-weight: 600 }\n.rv-edge.direct { stroke: #9aa7ba; stroke-width: 1.4 }\n.rv-frame rect { fill: var(--cf, #7c4dcc10); stroke: var(--cs, #b9a6e0); stroke-width: 1.1; stroke-dasharray: 6 4 }\n.rv-ftl { font-size: 12px; font-weight: 600; fill: #5b3f8f; pointer-events: none; paint-order: stroke; stroke: #f7f4fd; stroke-width: 3.5px; stroke-linejoin: round }\n.rv-ftl .fh { font-weight: 400; fill: #7c6aa6 }\n.rv-ftl .fh.none { fill: var(--faint); font-style: italic }\n.monview .rv-rawpre { max-height: none }\n.rv-mon .sh { stroke-width: 1.3 }\n.rv-mon text.rv-nm { font-size: 10.5px; fill: var(--mute) }\n.rv-mon.on text.rv-nm { fill: var(--accent); font-weight: 700 }\n.rv-room.arch { opacity: .6 }\n.rv-room.arch rect { stroke-dasharray: 3 2.5; fill: var(--card) }\n.rv-legend .lg.frm { width: 13px; height: 9px; border: 1.2px dashed #b9a6e0; background: #7c4dcc10; border-radius: 3px }\n.rv-edge.sel { stroke: var(--accent); stroke-width: 3 }\n.rv-person.wizard.on .rv-nm, .rv-person.human.on .rv-nm { fill: var(--accent); font-weight: 700 }\n.rv-legend { display: flex; flex-wrap: wrap; gap: 3px 10px; padding: 4px 10px 8px; font-size: 11px; color: var(--faint) }\n.rv-legend span { display: inline-flex; align-items: center; gap: 4px }\n.rv-legend .lg { display: inline-block; width: 9px; height: 9px; border: 1.6px solid var(--mute); box-sizing: border-box }\n.rv-legend .wz { border-radius: 50% }\n.rv-legend .wz.working { background: #2da44e; border-color: #1a7f37 }\n.rv-legend .wz.idle { background: #e4e7ec; border-color: #7d8795 }\n.rv-legend .wz.blocked { background: #e8336d; border-color: #b3124a }\n.rv-legend .wz.cold { background: #fff; border: 1px solid #c9d0da }\n.rv-legend .wz.asleep { background: #f6f7f9; border-style: dashed; border-color: #b9c0ca }\n.rv-legend .lgemo { font-size: 11px; line-height: 1 }\n.rv-legend .lgpoly { flex: none }\n.rv-legend .lgpoly polygon, .rv-legend .lgpoly circle { fill: #e4e7ec; stroke: #7d8795; stroke-width: 1.4; stroke-linejoin: round }\n.smi { flex: none; vertical-align: -4px }\n.smi:not([class*=st-]) .sh { fill: #e4e7ec; stroke: #8a93a0 }\n.rolebar .facts .fx-smi { display: inline-flex; align-items: center; cursor: help }\n.rolebar .facts .lord { color: #b07d00 }\n.rolebar .facts .lead { color: #1c6b40 }\n.rolebar .facts .fx-gear { vertical-align: -2px }\n.rv-person text { fill: var(--ink); font-size: 12px }\n.rv-person text.rv-nm { font-size: 12px; paint-order: stroke; stroke: var(--card); stroke-width: 3.5px; stroke-linejoin: round }\n.rv-room text { font-size: 13px; line-height: 16px }\n.rv-person.ghost .sh { fill: #f6f7f9; stroke: #c9d0da; stroke-dasharray: 3 2.5 }\n.rv-person.ghost text { fill: var(--faint) }\n.rv-ttl { font-size: 15.5px; line-height: 22px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }\n.rv-sub { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-top: 3px; font-size: 11.5px; color: var(--mute) }\n.rv-lb { font-size: 15px }\n.rv-chip { display: inline-flex; align-items: center; padding: 0 6px; border-radius: 999px; background: var(--them); color: var(--mute); font-size: 11px; line-height: 17px; white-space: nowrap }\n.rv-chip.ok { background: #e8f5ee; color: #1a7f3c }\n.rv-chip.warn { background: #fdf1e3; color: #9a5b10 }\n.rv-chip.ask, .rv-chip.bad { background: #fdecec; color: #b42318 }\n.rv-chip.go { background: var(--mine); color: var(--accent) }\n.rv-chip.file { background: var(--them-soft) }\n.rv-chip.re { background: transparent; color: var(--faint); border: 1px solid var(--line) }\n.rv-act { border: 1px solid var(--line); background: var(--card); border-radius: 7px; padding: 2px 9px; font-size: 12px; cursor: pointer; color: var(--mute) }\n.rv-act:hover, .rv-act.on { color: var(--accent); border-color: var(--accent) }\n/* 图右侧的成员列: 点开一个 room 才有, 看 wizard 时收起。 */\n.gside { flex: none; width: 252px; min-height: 0; overflow: auto; border-left: 1px solid var(--line); background: var(--card); padding: 8px }\n.gs-gear { flex: none; display: inline-flex; align-items: center; line-height: 1 }\n.gside[hidden] { display: none }\n.gs-head { display: flex; align-items: center; gap: 8px; padding: 0 2px 4px; color: var(--faint); font-size: 12px; line-height: 20px }\n.gs-hl { min-width: 0 }\n.gs-hn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: auto }\n.gs-x { display: none; flex: none; margin-left: auto; width: 32px; height: 32px; border: 0; background: none; color: var(--mute); font-size: 15px; cursor: pointer }\n.gs-hn + .gs-x { margin-left: 0 }\n.gs-meta { display: flex; flex-wrap: wrap; gap: 0 8px; padding: 0 2px 4px; color: var(--faint); font-size: 11px; line-height: 1.6 }\n.gs-notice { display: flex; align-items: flex-start; gap: 5px; width: 100%; margin: 0 0 6px; padding: 5px 8px; border: 0; border-radius: 8px; background: #fff8e1; color: #6b4a00; font: inherit; font-size: 11.5px; line-height: 1.5; text-align: left; cursor: pointer }\n.gs-notice:hover { background: #fff3cd }\n.gs-np { flex: none; font-size: 11px }\n.gs-nt { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical }\n.gs-notice.on .gs-nt { display: block; -webkit-line-clamp: unset; overflow: visible }\n.gs-srcs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 6px; padding: 4px 6px; border-radius: 8px; background: var(--paper); font-size: 11.5px; line-height: 1.5 }\n.gs-sbt { flex: none; color: var(--faint); font-size: 10.5px }\n.gs-src { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; background: var(--card); color: var(--mute); font: inherit; font-size: 11px; line-height: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }\n.gs-src.post { border-color: #cbb7ea; color: #5b3f8f; background: #f6f1fd }\nbutton.gs-src { cursor: pointer }\nbutton.gs-src:hover { color: var(--accent); border-color: var(--accent) }\n.gs-head b { color: var(--mute); font-weight: 600 }\n.gs-duty { color: #b42318; font-weight: 600 }\n.gs-list { padding-top: 2px }\n.gs-item { border-radius: 6px }\n.gs-item.grp { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--paper) }\n.gs-row { display: flex; align-items: center; gap: 4px; min-width: 0; border-radius: 6px; padding-right: 6px }\n.gs-row:hover { background: var(--paper) }\n.gs-ago { flex: none; min-width: 2.6em; text-align: right; color: var(--faint); font-size: 10.5px; white-space: nowrap; cursor: pointer }\n.gs-ago.none { opacity: .6 }\n.gs-role { flex: none; font-size: 11px; line-height: 1; width: 10px; text-align: center; opacity: .8 }\n.gs-blk { margin-left: -2px; font-weight: 600; font-size: 10.5px; color: #b3124a }\n.gs-due.on { background: #b42318; color: #fff }\n.gs-ch { width: 0; height: 0; border-left: 3.5px solid currentColor; border-top: 3px solid transparent; border-bottom: 3px solid transparent; transition: transform .12s }\n.gs-due.on .gs-ch { transform: rotate(90deg) }\n.gs-duties { display: flex; flex-direction: column; gap: 2px; margin: 2px 4px 4px 10px; padding-left: 6px; border-left: 2px solid #f3c6c6 }\n.gs-dt { display: flex; flex-direction: column; gap: 0; text-align: left; border: 0; border-radius: 5px; padding: 2px 6px; background: none; cursor: pointer; font: inherit; color: inherit }\n.gs-dt:hover { background: var(--paper) }\n.gs-dq { font-size: 10.5px; color: var(--mute) }\n.gs-dq b { color: #b42318; font-weight: 600 }\n.gs-ds { font-size: 11px; line-height: 1.45; color: var(--ink); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical }\n.gs-open { display: none }\n.gs-pip { display: inline-block; width: 6px; height: 6px; margin-left: 4px; border-radius: 50%; background: #cf222e; vertical-align: 2px }\n.gs-list { display: flex; flex-direction: column; gap: 2px }\n.gs-mem { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; padding: 5px 6px; border: 0; border-radius: 6px; background: none; color: var(--ink); text-align: left; cursor: pointer }\n.gs-mem .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px }\n.gs-mem.human .nm { color: var(--human) }\n.gs-mem.busy .nm { color: var(--accent) }\n.gs-mem.gone .nm { color: var(--faint); font-style: italic }\n.gs-item:has(.gs-mem.gone) .gs-ago { opacity: .6 }\n.gs-cls { flex: none; color: var(--faint); font-size: 10.5px }\n.gs-row:has(.gs-mem.me), .gs-row:has(.gs-mem.me):hover { background: var(--mine) }\n.gs-item.out .gs-mem .nm, .gs-item.out .gs-mem.human .nm, .gs-item.out .gs-mem.busy .nm { color: var(--faint) }\n.gs-item.out .gs-ago, .gs-item.out .gs-role, .gs-item.out .gs-gear, .gs-item.out .smi { opacity: .6 }\n.gs-pov { flex: none; font-size: 11px; line-height: 1 }\n.gs-due { flex: none; display: inline-flex; align-items: center; gap: 3px; border: 0; border-radius: 999px; padding: 0 6px; background: #fdecec; color: #b42318; font-size: 10.5px; line-height: 17px; cursor: pointer }\n@media (max-width: 760px) { .gside { display: none } .gs-open { display: inline-flex; align-items: center } .gside.sheet:not([hidden]) { display: block; position: fixed; left: 0; right: 0; bottom: 0; width: auto; max-height: 72vh; z-index: 30; border-left: 0; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; box-shadow: 0 -10px 32px #0003; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)) } .gside.sheet .gs-x { display: inline-block } .gside.sheet .gs-mem { padding: 10px 6px } .gside.sheet .gs-dt { padding: 5px 6px } .gside.sheet .gs-due { padding: 3px 10px } .gside.sheet .gs-ago { font-size: 11.5px } .gside.sheet .gs-row { gap: 8px } }\n.rv-older { display: block; margin: 8px auto; border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 2px 12px; font-size: 12px; color: var(--mute); cursor: pointer }\n/* 一条消息: 头在气泡外 (谁 → 谁 · room · 时刻), 气泡只装正文。 */\n.rv-msg { display: flex; flex-direction: column; gap: 3px; margin: 10px 0; min-width: 0 }\n.rv-msg > .rv-mh { padding: 0 2px }\n.rv-bub { align-self: flex-start; max-width: min(88%, 720px); padding: 8px 13px; background: var(--them); border: 0; border-radius: 14px }\n.rv-msg.me .rv-bub { align-self: flex-end; background: var(--mine) }\n.rv-msg.k-system .rv-bub { background: var(--them-soft, var(--them)) }\n.rv-msg.me .rv-turn .bubbles > .say { align-self: flex-end }\n.rv-mh { display: flex; flex-wrap: wrap; gap: 3px 8px; align-items: center; font-size: 11.5px; color: var(--mute) }\n.rv-path { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; min-width: 0 }\n.rv-arr { color: var(--faint); white-space: nowrap }\n.rv-arr::before { content: '→' }\n.rv-via::before { content: '—' }\n.rv-via::after { content: '→' }\n.rv-msg.me > .rv-mh, .rv-msg.me .rv-spk > .rv-mh { flex-direction: row-reverse }\n.rv-msg.me .rv-path { flex-direction: row-reverse }\n.rv-msg.me .rv-arr::before { content: '←' }\n.rv-msg.me .rv-via::before { content: '←' }\n.rv-msg.me .rv-via::after { content: '—' }\n.rv-msg.me .rv-rawbtn { margin-left: 0 }\n.rv-au { font-weight: 600; color: var(--ink); cursor: pointer }\n.rv-au:hover { text-decoration: underline dotted var(--faint); text-underline-offset: 3px }\n.rv-au.human { color: var(--human) }\n.rv-au.daemon { color: var(--corps) }\n.rv-tag { color: var(--accent); cursor: pointer }\n.rv-roomtag { color: var(--chat); cursor: pointer; font-size: 11px; margin: 0 1px }\n.rv-roomtag:hover { text-decoration: underline dotted; text-underline-offset: 3px }\n.rv-mh time { color: var(--faint) }\n.rv-open { border: 1px solid var(--line); background: transparent; border-radius: 6px; padding: 0 6px; font-size: 11px; color: var(--faint); cursor: pointer }\n.rv-open:hover { color: var(--accent); border-color: var(--accent) }\n.rv-quote { margin: 0 0 6px; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; min-width: 0 }\n.rv-quote .rq-it { flex: 1; min-width: 0; max-width: 100%; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; gap: 1px; text-align: left; border: 0; border-radius: 8px; padding: 4px 8px; background: #0000000a; font: inherit; cursor: pointer; color: inherit }\n.rv-quote .rq-it:hover { background: #00000012 }\n.rv-quote .rq-who { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 600; color: var(--accent) }\n.rv-quote .rq-who.human { color: var(--human) }\n.rv-quote .rq-tx { display: block; min-width: 0; max-width: 100%; font-size: 12px; line-height: 1.45; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }\n.rv-quote .rq-gone { font-style: italic; color: var(--faint); cursor: default }\n.rv-quote .rq-more { flex: none; align-self: center; border: 0; border-radius: 999px; padding: 0 7px; font-size: 11px; line-height: 18px; background: #0000000a; color: var(--mute); cursor: pointer }\n.rv-quote .rq-more.on { color: var(--accent); background: var(--mine) }\n.rv-quote .rq-rest { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px }\n.rv-quote .rq-rest[hidden] { display: none }\n.rv-open { display: inline-flex; align-items: center; gap: 4px }\n.rv-och { width: 0; height: 0; border-left: 4px solid currentColor; border-top: 3.5px solid transparent; border-bottom: 3.5px solid transparent; transition: transform .12s }\n.rv-open.on { background: var(--mine); color: var(--accent); border-color: var(--accent); font-weight: 600 }\n.rv-open.on .rv-och { transform: rotate(90deg) }\n.rv-tx { font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; color: #1f2328 }\n.rv-tx > :first-child { margin-top: 0 }\n.rv-tx > :last-child { margin-bottom: 0 }\n.rv-tx p { margin: .6em 0 }\n.rv-tx h1, .rv-tx h2, .rv-tx h3, .rv-tx h4 { margin: 1em 0 .4em; font-weight: 600; line-height: 1.35 }\n.rv-tx h1 { font-size: 1.4em }\n.rv-tx h2 { font-size: 1.2em }\n.rv-tx h3 { font-size: 1.05em }\n.rv-tx h4 { font-size: 1em }\n.rv-tx ul, .rv-tx ol { margin: .6em 0; padding-left: 1.6em }\n.rv-tx li { margin: .2em 0 }\n.rv-tx li > p { margin: .2em 0 }\n.rv-tx code { background: #0000000d; border-radius: 4px; padding: 1px 5px; font-size: .9em; font-family: ui-monospace, Menlo, monospace }\n.rv-tx pre { background: #ffffffb3; border-radius: 8px; padding: 8px 10px; margin: .6em 0; overflow: auto; font-size: 12.5px; line-height: 1.5 }\n.rv-tx pre code { background: transparent; padding: 0; font-size: inherit }\n.rv-tx blockquote { margin: .6em 0; padding: .1em 1em; border-left: 3px solid #0000001f; color: #656d76 }\n.rv-tx table { border-collapse: collapse; margin: .7em 0; display: block; overflow: auto; max-width: 100% }\n.rv-tx th, .rv-tx td { border: 1px solid #0000001a; padding: 5px 10px }\n.rv-tx th { background: #0000000a; font-weight: 600 }\n.rv-tx hr { border: 0; border-top: 1px solid #0000001a; margin: .9em 0 }\n.rv-tx a { color: #0969da; text-decoration: none }\n.rv-tx a:hover { text-decoration: underline }\n.rv-empty { color: var(--faint); font-size: 12px; margin: 0 }\n.rv-box { margin-top: 4px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 10px; background: var(--card) }\n.rv-box[hidden] { display: none }\n.rv-turn { margin: 0; padding: 0; border: 0; background: none }\n.rv-turn .turn-group { margin: 0 }\n.rv-mark { margin: 10px 12px; display: flex; justify-content: center }\n.rv-box .turn-group { margin: 0 }\n.rv-none { padding: 14px; color: var(--faint); font-size: 12.5px }\n.rv-note { margin: 8px 12px; padding: 7px 10px; border-radius: 8px; background: #fdf1e3; color: #9a5b10; font-size: 12px }\n.rv-charter { margin: 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 12px }\n.rv-charter h4 { margin: 6px 0 2px; font-size: 11.5px; color: var(--faint); font-weight: 600 }\n.rv-charter h5 { margin: 8px 0 2px; font-size: 11.5px; color: var(--faint) }\n.rv-charter pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; color: var(--mute) }\n/* 一轮写进账本的气泡: 过程框下面, 靠自己那一侧; 多颗时各带一行小头 (去处 / 定论)。 */\n.rv-spk { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; min-width: 0 }\n.rv-msg.me .rv-spk { align-items: flex-end }\n.rv-smh { font-size: 11px }\n.rv-smh time { margin-left: 6px }\n.rv-files { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px }\n/* reminder 标签收在气泡底: 默认只露种类, 点开看原文。 */\n.rv-bub .rems { padding: 4px 0 0 }\n.rv-bub .rem-raw { max-height: 360px; overflow: auto }\n.rv-mh .mstat { display: inline-flex; gap: 6px; align-items: center; color: var(--faint) }\n.ho-who[data-node], .ho-line[data-node] { cursor: pointer }\n/* 标题行: room 名 × 👁 role 名 —— ×「取消选择 room」夹在两者之间, 消除的是前者。× 触控区 32px (窄屏不挤标题: 标题先让位 min-width:0), 字形 14px, 与返回键 chevron 同一套线描。 */\n.rv-trow { display: flex; align-items: center; gap: 2px; min-width: 0 }\n.rv-trow .rv-ttl { min-width: 0; flex: 0 1 auto }\n.rv-pov-tag { flex: 0 1 auto; min-width: 4.2em; max-width: 45%; margin-left: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 400; color: var(--faint) }\n.rv-clr { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin: -5px 0; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--mute); cursor: pointer }\n.rv-clr:hover, .rv-clr:focus-visible { color: var(--ink); background: var(--paper) }\n.rv-clr svg { display: block }\n.rv-sys { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 0 8px; margin: 8px 12px; padding: 0 4px; min-width: 0; color: var(--faint); font-size: 11.5px; line-height: 1.6; text-align: center; overflow-wrap: anywhere }\n.rv-sys time { flex: none; font-size: 10.5px; opacity: .8 }\n.rv-sys.remove > span { color: var(--mute) }";
+  var CSS = ".side-body { flex: 1; min-height: 0; display: flex }\n.convs { flex: 1; min-width: 0; overflow: auto; padding: 0 }\n.rv-list { padding: 2px 8px 16px }\n.convs-h { padding: 2px 8px 0 }\n.convs-h h2 { margin-top: 6px }\n.convs h2 > span:nth-of-type(2) { flex: none }\n.convs h2 .vt + .vt { margin-left: 0 }\n.convs h2 .vt.on { color: var(--accent) }\n.convs h2 .vt svg { flex: none }\n@media (min-width: 761px) { .app.side-list .side { width: max(332px, 25vw) } }\n/* 滚动条: 支持 ::-webkit-scrollbar 的 (Chrome / Safari) 走伪元素; 其余 (Firefox) 走标准属性。不能两套并设: Chrome 121+ / Safari 18.2+ 见到 scrollbar-width / scrollbar-color 就让 ::-webkit-scrollbar 整个失效。 */\n@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: var(--line) transparent } }\n::-webkit-scrollbar { width: 8px; height: 8px }\n::-webkit-scrollbar-track { background: transparent }\n::-webkit-scrollbar-thumb { background: var(--line); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box }\n::-webkit-scrollbar-thumb:hover { background-color: var(--faint) }\n::-webkit-scrollbar-corner { background: transparent }\n.thread-in, .gside, .rolebar, .rv-mh { overflow-wrap: anywhere }\n.rv-bub { min-width: 0; overflow-wrap: anywhere }\n.rv-files { min-width: 0 }\n.rv-files .rv-chip { white-space: normal; overflow-wrap: anywhere; max-width: 100%; line-height: 1.45; padding: 1px 7px }\n.rv-mh > * { min-width: 0 }\n.gs-mem .nm { white-space: normal; overflow-wrap: anywhere }\n.gs-cls { min-width: 0; overflow-wrap: anywhere }\n.rv-list .ci .l2 .rv-chip { flex: none }\n.rv-msg.hit .rv-bub { animation: hit 1.6s ease-out }\n.rv-graph { display: block; font: 11.5px/1 -apple-system, BlinkMacSystemFont, sans-serif; cursor: grab; touch-action: none; user-select: none }\n.rv-edge { stroke: #c9d2df; stroke-width: 1 }\n.rv-edge.unread { stroke: #f2a7ad; stroke-width: 1.6 }\n.rv-edge.on { stroke: var(--accent); stroke-width: 1.6 }\n.rv-hit { stroke: transparent; stroke-width: 12; cursor: pointer }\n.rv-node { cursor: grab }\n.rv-tap { fill: transparent; stroke: none; pointer-events: all }\n.rv-room rect { fill: var(--them); stroke: var(--line) }\n.rv-room text { fill: var(--ink) }\n.rv-room.on > text { fill: var(--accent); font-weight: 700 }\n.rv-person .sh, .smi .sh { fill: var(--card); stroke: var(--mute); stroke-width: 1.6 }\n.rv-person .rv-emo { font-size: 17px; fill: initial }\n.rv-person.human .rv-nm { fill: var(--human); font-weight: 600 }\n.rv-person.wizard.st-working .sh, .smi.st-working .sh { fill: #2da44e; stroke: #1a7f37 }\n.rv-body { transform-box: fill-box; transform-origin: center }\n.rv-person.wizard.st-working .rv-body { animation: rvbreath 1.8s ease-in-out infinite }\n@keyframes rvbreath { 0%, 100% { transform: scale(.88) } 50% { transform: scale(1.14) } }\n.rv-person.wizard.st-blocked .sh, .smi.st-blocked .sh { fill: #e8336d; stroke: #b3124a }\n.rv-person.wizard.st-idle .sh, .smi.st-idle .sh { fill: #e4e7ec; stroke: #7d8795 }\n.rv-person.wizard.fade .sh { animation: rvfade 180s linear var(--fd, 0ms) 1 }\n@keyframes rvfade { from { fill: #ffb020; stroke: #d97706 } to { fill: #e4e7ec; stroke: #7d8795 } }\n.rv-legend .wz.fresh { background: #ffb020; border-color: #d97706 }\n.rv-person.wizard.st-asleep .sh, .smi.st-asleep .sh { fill: #f6f7f9; stroke: #b9c0ca; stroke-dasharray: 3 2.5 }\n.rv-person.wizard.cold .sh, .smi.cold .sh { fill: #fff; stroke: #c9d0da; stroke-width: 1 }\n.rv-person.wizard.st-asleep text { fill: var(--faint) }\n.rv-lord .lb { fill: #f5b301; stroke: #6b4a00; stroke-width: 2.4; stroke-linejoin: round }\n.rv-lord .lj { fill: #f5b301; stroke: #6b4a00; stroke-width: 2 }\n.rv-lord .lr { fill: #c9372c }\n.rv-captain .cd { fill: #1f8f4f; stroke: #0a3d26; stroke-width: 2.4; stroke-linejoin: round }\n.rv-captain .cs { fill: none; stroke: #fff; stroke-opacity: .3; stroke-width: 2.4; stroke-linecap: round }\n.rv-captain .cb { fill: #0f5a38; stroke: #0a3d26; stroke-width: 2.4; stroke-linejoin: round }\n.rv-captain .cv { fill: #0a3d26; stroke: #0a3d26; stroke-width: 2; stroke-linejoin: round }\n.rv-captain .cg { fill: #f5b301; stroke: #6b4a00; stroke-width: 1.8 }\n.rv-captain .cx { fill: #fff6d6 }\ng.rv-lord, g.rv-captain { pointer-events: none }\n.rv-legend .lgcap, .rv-legend .lglord, .rv-legend .lgedge { flex: none }\n.rv-edge.host { stroke-width: 3 }\n.rv-edge.host:not(.on):not(.unread) { stroke: #7b8798 }\n.rv-ftcrown { pointer-events: none }\n.rv-room .rv-un circle { fill: #cf222e }\n.rv-room .rv-un text { fill: #fff; font-size: 9px; font-weight: 600 }\n.rv-edge.direct { stroke: #9aa7ba; stroke-width: 1.4 }\n.rv-frame rect { fill: var(--cf, #7c4dcc10); stroke: var(--cs, #b9a6e0); stroke-width: 1.1; stroke-dasharray: 6 4 }\n.rv-ftl { font-size: 12px; font-weight: 600; fill: #5b3f8f; pointer-events: none; paint-order: stroke; stroke: #f7f4fd; stroke-width: 3.5px; stroke-linejoin: round }\n.rv-ftl .fh { font-weight: 400; fill: #7c6aa6 }\n.rv-ftl .fh.none { fill: var(--faint); font-style: italic }\n.monview .rv-rawpre { max-height: none }\n.rv-mon .sh { stroke-width: 1.3 }\n.rv-mon text.rv-nm { font-size: 10.5px; fill: var(--mute) }\n.rv-mon.on text.rv-nm { fill: var(--accent); font-weight: 700 }\n.rv-room.arch { opacity: .6 }\n.rv-room.arch rect { stroke-dasharray: 3 2.5; fill: var(--card) }\n.rv-legend .lg.frm { width: 13px; height: 9px; border: 1.2px dashed #b9a6e0; background: #7c4dcc10; border-radius: 3px }\n.rv-edge.sel { stroke: var(--accent); stroke-width: 3 }\n.rv-person.wizard.on .rv-nm, .rv-person.human.on .rv-nm { fill: var(--accent); font-weight: 700 }\n.rv-legend { display: flex; flex-wrap: wrap; gap: 3px 10px; padding: 4px 10px 8px; font-size: 11px; color: var(--faint) }\n.rv-legend span { display: inline-flex; align-items: center; gap: 4px }\n.rv-legend .lg { display: inline-block; width: 9px; height: 9px; border: 1.6px solid var(--mute); box-sizing: border-box }\n.rv-legend .wz { border-radius: 50% }\n.rv-legend .wz.working { background: #2da44e; border-color: #1a7f37 }\n.rv-legend .wz.idle { background: #e4e7ec; border-color: #7d8795 }\n.rv-legend .wz.blocked { background: #e8336d; border-color: #b3124a }\n.rv-legend .wz.cold { background: #fff; border: 1px solid #c9d0da }\n.rv-legend .wz.asleep { background: #f6f7f9; border-style: dashed; border-color: #b9c0ca }\n.rv-legend .lgemo { font-size: 11px; line-height: 1 }\n.rv-legend .lgpoly { flex: none }\n.rv-legend .lgpoly polygon, .rv-legend .lgpoly circle { fill: #e4e7ec; stroke: #7d8795; stroke-width: 1.4; stroke-linejoin: round }\n.smi { flex: none; vertical-align: -4px }\n.smi:not([class*=st-]) .sh { fill: #e4e7ec; stroke: #8a93a0 }\n.rolebar .facts .fx-smi { display: inline-flex; align-items: center; cursor: help }\n.rolebar .facts .lord { color: #b07d00 }\n.rolebar .facts .lead { color: #1c6b40 }\n.rolebar .facts .fx-gear { vertical-align: -2px }\n.rv-person text { fill: var(--ink); font-size: 12px }\n.rv-person text.rv-nm { font-size: 12px; paint-order: stroke; stroke: var(--card); stroke-width: 3.5px; stroke-linejoin: round }\n.rv-room text { font-size: 13px; line-height: 16px }\n.rv-person.ghost .sh { fill: #f6f7f9; stroke: #c9d0da; stroke-dasharray: 3 2.5 }\n.rv-person.ghost text { fill: var(--faint) }\n.rv-ttl { font-size: 15.5px; line-height: 22px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }\n.rv-sub { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-top: 3px; font-size: 11.5px; color: var(--mute) }\n.rv-lb { font-size: 15px }\n.rv-chip { display: inline-flex; align-items: center; padding: 0 6px; border-radius: 999px; background: var(--them); color: var(--mute); font-size: 11px; line-height: 17px; white-space: nowrap }\n.rv-chip.ok { background: #e8f5ee; color: #1a7f3c }\n.rv-chip.warn { background: #fdf1e3; color: #9a5b10 }\n.rv-chip.ask, .rv-chip.bad { background: #fdecec; color: #b42318 }\n.rv-chip.go { background: var(--mine); color: var(--accent) }\n.rv-chip.file { background: var(--them-soft) }\n.rv-chip.re { background: transparent; color: var(--faint); border: 1px solid var(--line) }\n.rv-act { border: 1px solid var(--line); background: var(--card); border-radius: 7px; padding: 2px 9px; font-size: 12px; cursor: pointer; color: var(--mute) }\n.rv-act:hover, .rv-act.on { color: var(--accent); border-color: var(--accent) }\n/* 图右侧的成员列: 点开一个 room 才有, 看 wizard 时收起。 */\n.gside { flex: none; width: 252px; min-height: 0; overflow: auto; border-left: 1px solid var(--line); background: var(--card); padding: 8px }\n.gs-gear { flex: none; display: inline-flex; align-items: center; line-height: 1 }\n.gside[hidden] { display: none }\n.gs-head { display: flex; align-items: center; gap: 8px; padding: 0 2px 4px; color: var(--faint); font-size: 12px; line-height: 20px }\n.gs-hl { min-width: 0 }\n.gs-hn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: auto }\n.gs-x { display: none; flex: none; margin-left: auto; width: 32px; height: 32px; border: 0; background: none; color: var(--mute); font-size: 15px; cursor: pointer }\n.gs-hn + .gs-x { margin-left: 0 }\n.gs-meta { display: flex; flex-wrap: wrap; gap: 0 8px; padding: 0 2px 4px; color: var(--faint); font-size: 11px; line-height: 1.6 }\n.gs-notice { display: flex; align-items: flex-start; gap: 5px; width: 100%; margin: 0 0 6px; padding: 5px 8px; border: 0; border-radius: 8px; background: #fff8e1; color: #6b4a00; font: inherit; font-size: 11.5px; line-height: 1.5; text-align: left; cursor: pointer }\n.gs-notice:hover { background: #fff3cd }\n.gs-np { flex: none; font-size: 11px }\n.gs-nt { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical }\n.gs-notice.on .gs-nt { display: block; -webkit-line-clamp: unset; overflow: visible }\n.gs-srcs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 6px; padding: 4px 6px; border-radius: 8px; background: var(--paper); font-size: 11.5px; line-height: 1.5 }\n.gs-sbt { flex: none; color: var(--faint); font-size: 10.5px }\n.gs-src { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; background: var(--card); color: var(--mute); font: inherit; font-size: 11px; line-height: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }\n.gs-src.post { border-color: #cbb7ea; color: #5b3f8f; background: #f6f1fd }\nbutton.gs-src { cursor: pointer }\nbutton.gs-src:hover { color: var(--accent); border-color: var(--accent) }\n.gs-head b { color: var(--mute); font-weight: 600 }\n.gs-duty { color: #b42318; font-weight: 600 }\n.gs-list { padding-top: 2px }\n.gs-item { border-radius: 6px }\n.gs-item.grp { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--paper) }\n.gs-row { display: flex; align-items: center; gap: 4px; min-width: 0; border-radius: 6px; padding-right: 6px }\n.gs-row:hover { background: var(--paper) }\n.gs-ago { flex: none; min-width: 2.6em; text-align: right; color: var(--faint); font-size: 10.5px; white-space: nowrap; cursor: pointer }\n.gs-ago.none { opacity: .6 }\n.gs-role { flex: none; font-size: 11px; line-height: 1; width: 10px; text-align: center; opacity: .8 }\n.gs-blk { margin-left: -2px; font-weight: 600; font-size: 10.5px; color: #b3124a }\n.gs-due.on { background: #b42318; color: #fff }\n.gs-ch { width: 0; height: 0; border-left: 3.5px solid currentColor; border-top: 3px solid transparent; border-bottom: 3px solid transparent; transition: transform .12s }\n.gs-due.on .gs-ch { transform: rotate(90deg) }\n.gs-duties { display: flex; flex-direction: column; gap: 2px; margin: 2px 4px 4px 10px; padding-left: 6px; border-left: 2px solid #f3c6c6 }\n.gs-dt { display: flex; flex-direction: column; gap: 0; text-align: left; border: 0; border-radius: 5px; padding: 2px 6px; background: none; cursor: pointer; font: inherit; color: inherit }\n.gs-dt:hover { background: var(--paper) }\n.gs-dq { font-size: 10.5px; color: var(--mute) }\n.gs-dq b { color: #b42318; font-weight: 600 }\n.gs-ds { font-size: 11px; line-height: 1.45; color: var(--ink); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical }\n.gs-open { display: none }\n.gs-pip { display: inline-block; width: 6px; height: 6px; margin-left: 4px; border-radius: 50%; background: #cf222e; vertical-align: 2px }\n.gs-list { display: flex; flex-direction: column; gap: 2px }\n.gs-mem { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; padding: 5px 6px; border: 0; border-radius: 6px; background: none; color: var(--ink); text-align: left; cursor: pointer }\n.gs-mem .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px }\n.gs-mem.human .nm { color: var(--human) }\n.gs-mem.busy .nm { color: var(--accent) }\n.gs-mem.gone .nm { color: var(--faint); font-style: italic }\n.gs-item:has(.gs-mem.gone) .gs-ago { opacity: .6 }\n.gs-cls { flex: none; color: var(--faint); font-size: 10.5px }\n.gs-row:has(.gs-mem.me), .gs-row:has(.gs-mem.me):hover { background: var(--mine) }\n.gs-item.out .gs-mem .nm, .gs-item.out .gs-mem.human .nm, .gs-item.out .gs-mem.busy .nm { color: var(--faint) }\n.gs-item.out .gs-ago, .gs-item.out .gs-role, .gs-item.out .gs-gear, .gs-item.out .smi { opacity: .6 }\n.gs-pov { flex: none; font-size: 11px; line-height: 1 }\n.gs-due { flex: none; display: inline-flex; align-items: center; gap: 3px; border: 0; border-radius: 999px; padding: 0 6px; background: #fdecec; color: #b42318; font-size: 10.5px; line-height: 17px; cursor: pointer }\n@media (max-width: 760px) { .gside { display: none } .gs-open { display: inline-flex; align-items: center } .gside.sheet:not([hidden]) { display: block; position: fixed; left: 0; right: 0; bottom: 0; width: auto; max-height: 72vh; z-index: 30; border-left: 0; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; box-shadow: 0 -10px 32px #0003; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)) } .gside.sheet .gs-x { display: inline-block } .gside.sheet .gs-mem { padding: 10px 6px } .gside.sheet .gs-dt { padding: 5px 6px } .gside.sheet .gs-due { padding: 3px 10px } .gside.sheet .gs-ago { font-size: 11.5px } .gside.sheet .gs-row { gap: 8px } }\n.rv-older { display: block; margin: 8px auto; border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 2px 12px; font-size: 12px; color: var(--mute); cursor: pointer }\n/* 一条消息: 头在气泡外 (谁 → 谁 · room · 时刻), 气泡只装正文。 */\n.rv-msg { display: flex; flex-direction: column; gap: 3px; margin: 10px 0; min-width: 0 }\n.rv-msg > .rv-mh { padding: 0 2px }\n.rv-bub { align-self: flex-start; max-width: min(88%, 720px); padding: 8px 13px; background: var(--them); border: 0; border-radius: 14px }\n.rv-msg.me .rv-bub { align-self: flex-end; background: var(--mine) }\n.rv-msg.k-system .rv-bub { background: var(--them-soft, var(--them)) }\n.rv-msg.me .rv-turn .bubbles > .say { align-self: flex-end }\n.rv-mh { display: flex; flex-wrap: wrap; gap: 3px 8px; align-items: center; font-size: 11.5px; color: var(--mute) }\n.rv-path { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; min-width: 0 }\n.rv-arr { color: var(--faint); white-space: nowrap }\n.rv-arr::before { content: '→' }\n.rv-via::before { content: '—' }\n.rv-via::after { content: '→' }\n.rv-msg.me > .rv-mh, .rv-msg.me .rv-spk > .rv-mh { flex-direction: row-reverse }\n.rv-msg.me .rv-path { flex-direction: row-reverse }\n.rv-msg.me .rv-arr::before { content: '←' }\n.rv-msg.me .rv-via::before { content: '←' }\n.rv-msg.me .rv-via::after { content: '—' }\n.rv-msg.me .rv-rawbtn { margin-left: 0 }\n.rv-au { font-weight: 600; color: var(--ink); cursor: pointer }\n.rv-au:hover { text-decoration: underline dotted var(--faint); text-underline-offset: 3px }\n.rv-au.human { color: var(--human) }\n.rv-au.daemon { color: var(--corps) }\n.rv-tag { color: var(--accent); cursor: pointer }\n.rv-roomtag { color: var(--chat); cursor: pointer; font-size: 11px; margin: 0 1px }\n.rv-roomtag:hover { text-decoration: underline dotted; text-underline-offset: 3px }\n.rv-mh time { color: var(--faint) }\n.rv-open { border: 1px solid var(--line); background: transparent; border-radius: 6px; padding: 0 6px; font-size: 11px; color: var(--faint); cursor: pointer }\n.rv-open:hover { color: var(--accent); border-color: var(--accent) }\n.rv-quote { margin: 0 0 6px; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; min-width: 0 }\n.rv-quote .rq-it { flex: 1; min-width: 0; max-width: 100%; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; gap: 1px; text-align: left; border: 0; border-radius: 8px; padding: 4px 8px; background: #0000000a; font: inherit; cursor: pointer; color: inherit }\n.rv-quote .rq-it:hover { background: #00000012 }\n.rv-quote .rq-who { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 600; color: var(--accent) }\n.rv-quote .rq-who.human { color: var(--human) }\n.rv-quote .rq-tx { display: block; min-width: 0; max-width: 100%; font-size: 12px; line-height: 1.45; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }\n.rv-quote .rq-gone { font-style: italic; color: var(--faint); cursor: default }\n.rv-quote .rq-more { flex: none; align-self: center; border: 0; border-radius: 999px; padding: 0 7px; font-size: 11px; line-height: 18px; background: #0000000a; color: var(--mute); cursor: pointer }\n.rv-quote .rq-more.on { color: var(--accent); background: var(--mine) }\n.rv-quote .rq-rest { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px }\n.rv-quote .rq-rest[hidden] { display: none }\n.rv-open { display: inline-flex; align-items: center; gap: 4px }\n.rv-och { width: 0; height: 0; border-left: 4px solid currentColor; border-top: 3.5px solid transparent; border-bottom: 3.5px solid transparent; transition: transform .12s }\n.rv-open.on { background: var(--mine); color: var(--accent); border-color: var(--accent); font-weight: 600 }\n.rv-open.on .rv-och { transform: rotate(90deg) }\n.rv-tx { font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; color: #1f2328 }\n.rv-tx > :first-child { margin-top: 0 }\n.rv-tx > :last-child { margin-bottom: 0 }\n.rv-tx p { margin: .6em 0 }\n.rv-tx h1, .rv-tx h2, .rv-tx h3, .rv-tx h4 { margin: 1em 0 .4em; font-weight: 600; line-height: 1.35 }\n.rv-tx h1 { font-size: 1.4em }\n.rv-tx h2 { font-size: 1.2em }\n.rv-tx h3 { font-size: 1.05em }\n.rv-tx h4 { font-size: 1em }\n.rv-tx ul, .rv-tx ol { margin: .6em 0; padding-left: 1.6em }\n.rv-tx li { margin: .2em 0 }\n.rv-tx li > p { margin: .2em 0 }\n.rv-tx code { background: #0000000d; border-radius: 4px; padding: 1px 5px; font-size: .9em; font-family: ui-monospace, Menlo, monospace }\n.rv-tx pre { background: #ffffffb3; border-radius: 8px; padding: 8px 10px; margin: .6em 0; overflow: auto; font-size: 12.5px; line-height: 1.5 }\n.rv-tx pre code { background: transparent; padding: 0; font-size: inherit }\n.rv-tx blockquote { margin: .6em 0; padding: .1em 1em; border-left: 3px solid #0000001f; color: #656d76 }\n.rv-tx table { border-collapse: collapse; margin: .7em 0; display: block; overflow: auto; max-width: 100% }\n.rv-tx th, .rv-tx td { border: 1px solid #0000001a; padding: 5px 10px }\n.rv-tx th { background: #0000000a; font-weight: 600 }\n.rv-tx hr { border: 0; border-top: 1px solid #0000001a; margin: .9em 0 }\n.rv-tx a { color: #0969da; text-decoration: none }\n.rv-tx a:hover { text-decoration: underline }\n.rv-empty { color: var(--faint); font-size: 12px; margin: 0 }\n.rv-turn { margin: 0; padding: 0; border: 0; background: none }\n.rv-turn .turn-group { margin: 0 }\n.rv-mark { margin: 10px 12px; display: flex; justify-content: center }\n.rv-none { padding: 14px; color: var(--faint); font-size: 12.5px }\n.rv-note { margin: 8px 12px; padding: 7px 10px; border-radius: 8px; background: #fdf1e3; color: #9a5b10; font-size: 12px }\n.rv-charter { margin: 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 12px }\n.rv-charter h4 { margin: 6px 0 2px; font-size: 11.5px; color: var(--faint); font-weight: 600 }\n.rv-charter h5 { margin: 8px 0 2px; font-size: 11.5px; color: var(--faint) }\n.rv-charter pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; color: var(--mute) }\n/* 一轮写进账本的气泡: 过程框下面, 靠自己那一侧; 多颗时各带一行小头 (去处 / 定论)。 */\n.rv-spk { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; min-width: 0 }\n.rv-msg.me .rv-spk { align-items: flex-end }\n.rv-smh { font-size: 11px }\n.rv-smh time { margin-left: 6px }\n.rv-files { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px }\n/* reminder 标签收在气泡底: 默认只露种类, 点开看原文。 */\n.rv-bub .rems { padding: 4px 0 0 }\n.rv-bub .rem-raw { max-height: 360px; overflow: auto }\n.rv-mh .mstat { display: inline-flex; gap: 6px; align-items: center; color: var(--faint) }\n.ho-who[data-node], .ho-line[data-node] { cursor: pointer }\n/* 标题行: room 名 × 👁 role 名 —— ×「取消选择 room」夹在两者之间, 消除的是前者。× 触控区 32px (窄屏不挤标题: 标题先让位 min-width:0), 字形 14px, 与返回键 chevron 同一套线描。 */\n.rv-trow { display: flex; align-items: center; gap: 2px; min-width: 0 }\n.rv-trow .rv-ttl { min-width: 0; flex: 0 1 auto }\n.rv-pov-tag { flex: 0 1 auto; min-width: 4.2em; max-width: 45%; margin-left: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 400; color: var(--faint) }\n.rv-clr { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin: -5px 0; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--mute); cursor: pointer }\n.rv-clr:hover, .rv-clr:focus-visible { color: var(--ink); background: var(--paper) }\n.rv-clr svg { display: block }\n.rv-sys { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 0 8px; margin: 8px 12px; padding: 0 4px; min-width: 0; color: var(--faint); font-size: 11.5px; line-height: 1.6; text-align: center; overflow-wrap: anywhere }\n.rv-sys time { flex: none; font-size: 10.5px; opacity: .8 }\n.rv-sys.remove > span { color: var(--mute) }";
   var injectStyle = function () {
     if (document.getElementById('rv-style')) return;
     var s = document.createElement('style');

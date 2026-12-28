@@ -4,6 +4,7 @@
 // 抓不全就是没有: 只认 Claude 系 CLI 的 Edit / Write / MultiEdit / NotebookEdit 与 Bash 的 git 输出;
 // codex 等别的后端的工具名认不出来, 摘要里就只剩调用数与耗时, 不报错、不瞎猜。
 import type { TurnItem } from "./detail-store.js";
+import { firstSentence } from "./duty-title.js";
 import { clipLine, strOrEmpty, uniq } from "./std.js";
 
 type Use = Extract<TurnItem, { t: "tool_use" }>;
@@ -25,7 +26,14 @@ export interface TurnDigest {
   pushed: boolean;
   /** 首尾两条调用之间的毫秒; 只有一条 = 0。 */
   ms: number;
+  /** 按动作类别计的步数 (读 / 改 / 跑 / 搜 / 派 / 其它); 不含 room 工具 —— 它们的产物就是下面的气泡。 */
+  cats: Record<StepKind, number>;
+  /** 进时间线的步数 = cats 之和 (calls 减去 room 工具)。 */
+  steps: number;
 }
+
+/** 动作类别: 活动条收起态按它计数, 过程时间线按它配图标。 */
+export type StepKind = "read" | "edit" | "run" | "search" | "dispatch" | "other";
 
 /** 此刻在做什么: 最后一次调用。 */
 export interface LiveLine { tool: string; target: string; at: number }
@@ -58,6 +66,27 @@ const COMMIT_FAILED = /nothing (?:added )?to commit|^\s*(?:error|fatal):/m;
 
 const shaIn = (re: RegExp, s: string): string[] => [...s.matchAll(re)].map((m) => m[1]!.slice(0, 7));
 
+const toolLabel = (name: string): string => name.replace(/^mcp__.+?__/, "");
+
+/** room 工具的产物就是账本里的那条气泡, 时间线 / 步数里再画一遍是噪声。 */
+const ROOM_TOOLS = new Set(["chat_reply", "chat_say", "notify"]);
+export const isRoomTool = (name: string): boolean => ROOM_TOOLS.has(toolLabel(name).toLowerCase());
+
+const DISPATCH_TOOLS = new Set(["delegate", "spawn_wizard", "clone_wizard", "chat_ask"]);
+const SEARCH_TOOLS = new Set(["grep", "glob", "websearch", "webfetch", "toolsearch"]);
+
+export const kindOfTool = (name: string): StepKind => {
+  const n = toolLabel(name).toLowerCase();
+  if (DISPATCH_TOOLS.has(n)) return "dispatch";
+  if (EDIT_TOOLS.has(n)) return "edit";
+  if (n === "read" || n === "notebookread") return "read";
+  if (n === "bash") return "run";
+  if (SEARCH_TOOLS.has(n)) return "search";
+  return "other";
+};
+
+const emptyCats = (): Record<StepKind, number> => ({ read: 0, edit: 0, run: 0, search: 0, dispatch: 0, other: 0 });
+
 export const digestEvents = (events: readonly ToolEvent[]): TurnDigest => {
   const bash = events.filter((e) => isBash(e.name));
   const gitBash = bash.filter((e) => /\bgit\b/.test(strOrEmpty(asRecord(e.input).command)));
@@ -67,8 +96,10 @@ export const digestEvents = (events: readonly ToolEvent[]): TurnDigest => {
   const committed = bash.some((e) => GIT_COMMIT.test(strOrEmpty(asRecord(e.input).command)) && !COMMIT_FAILED.test(e.result ?? ""));
   const pushed = bash.some((e) => PUSH_OUT.test(e.result ?? ""));
   const ts = events.map((e) => e.ts);
+  const shown = events.filter((e) => !isRoomTool(e.name));
+  const cats = shown.reduce((acc, e) => ({ ...acc, [kindOfTool(e.name)]: acc[kindOfTool(e.name)] + 1 }), emptyCats());
   return {
-    calls: events.length,
+    calls: events.length, cats, steps: shown.length,
     files: paths.slice(0, FILES_MAX), filesMore: Math.max(0, paths.length - FILES_MAX),
     commits, committed, pushed,
     ms: ts.length > 1 ? Math.max(...ts) - Math.min(...ts) : 0,
@@ -97,8 +128,6 @@ const targetOf = (e: ToolEvent): string => {
   return "";
 };
 
-const toolLabel = (name: string): string => name.replace(/^mcp__.+?__/, "");
-
 export const liveLineOf = (items: readonly TurnItem[]): LiveLine | undefined => {
   const last = eventsOf(items).sort((a, b) => a.ts - b.ts).at(-1);
   return last ? { tool: toolLabel(last.name), target: targetOf(last), at: last.ts } : undefined;
@@ -117,3 +146,73 @@ export const digestLine = (d: TurnDigest): string => [
   d.pushed ? "已推" : "",
   d.ms >= 1000 ? fmtMs(d.ms) : "",
 ].filter(Boolean).join(" · ");
+
+const base = (p: string): string => p.split("/").pop() ?? p;
+const CAT_WORD: readonly (readonly [Exclude<StepKind, "other">, string])[] = [["read", "读"], ["search", "搜"], ["edit", "改"], ["run", "跑"], ["dispatch", "派"]];
+
+/** 活动条收起态一行: `5 步 · 读 3 · 改 2 (approval.ts, chat.css) · commit a1b2c3 · 已推 · 48s` —— 按动作类别计数, 不是只报次数。
+ *  只有 room 工具 (0 步) = 空: 气泡本身就是产物, 不再挂一条空的过程条。 */
+export const activityLine = (d: TurnDigest): string => {
+  if (!d.steps) return "";
+  const nFiles = d.files.length + d.filesMore;
+  const fileTag = d.files.length ? ` (${d.files.map(base).join(", ")}${d.filesMore ? ` +${d.filesMore}` : ""})` : "";
+  const cat = ([k, w]: readonly [StepKind, string]): string =>
+    k === "edit" && nFiles ? `${w} ${nFiles}${fileTag}` : d.cats[k] ? `${w} ${d.cats[k]}` : "";
+  return [
+    `${d.steps} 步`,
+    ...CAT_WORD.map(cat),
+    d.commits.length ? `commit ${d.commits.join(" ")}` : d.committed ? "已提交" : "",
+    d.pushed ? "已推" : "",
+    d.ms >= 1000 ? fmtMs(d.ms) : "",
+  ].filter(Boolean).join(" · ");
+};
+
+/** 时间线上的一步。room 工具不进 (见 isRoomTool); 步骤正文不在这里 —— 点开才由 /api/tool 取。 */
+export interface Step {
+  id: string; kind: StepKind; name: string;
+  /** 参数摘要: 文件短路径 / 命令首 56 字 / 关键词; 派活类 = 活的标题 (第一句)。 */
+  target: string;
+  /** 耗时 (有回包才有)。 */
+  ms?: number;
+  /** ok 完成 · fail 失败 (红) · run 还在跑 · wait 等审批 (琥珀, 置顶)。 */
+  state: "ok" | "fail" | "run" | "wait";
+  ts: number;
+  /** 派活类: 派给谁 / 派到哪个 room 哪一行 (从工具回包里取, 取不到就缺省 —— 不猜)。 */
+  to?: string; room?: string; msg?: string;
+}
+
+const FAIL_BODY = /^\s*(?:<tool_use_error>|Exit code [1-9]\d*\b|Error:)/;
+
+const dispatchTarget = (e: Use, body: string | undefined): Pick<Step, "target" | "to" | "room" | "msg"> => {
+  const i = asRecord(e.toolInput);
+  const raw = i.to ?? i.name ?? i.names;
+  const asked = Array.isArray(raw) ? raw.map(strOrEmpty).filter(Boolean).join(", ") : strOrEmpty(raw);
+  const res = (() => { try { return asRecord(JSON.parse(body ?? "")); } catch { return {}; } })();
+  const to = (asked || strOrEmpty(res.name)).replace(/^\./, "");
+  const room = strOrEmpty(res.room), msg = strOrEmpty(res.id) || strOrEmpty(res.event);
+  const title = firstSentence(strOrEmpty(i.text) || strOrEmpty(i.task) || strOrEmpty(i.description));
+  return { target: title, ...(to ? { to } : {}), ...(room ? { room } : {}), ...(msg ? { msg } : {}) };
+};
+
+/** 一轮的 items → 时间线: 每个 tool_use 一步, 按发生先后; 等审批的置顶 (人唯一需要立刻动手的过程信息)。
+ *  live = 这一轮还没收口: 没回包的调用只有此时才是「还在跑」; 已收口的轮里它没等到回包 (被打断 / 会话重启), 照完成画, 不留一个永远转圈的步骤。 */
+export const stepsOf = (items: readonly TurnItem[], live = true): Step[] => {
+  const uses = items.filter((i): i is Use => i.t === "tool_use");
+  const results = new Map(items.filter((i): i is Result => i.t === "tool_result").map((r) => [r.toolUseId, r] as const));
+  // 审批项只记工具名: 还没有决定的那条 = 同名、还没回包的最后一次调用在等它。
+  const waiting = new Set(items
+    .filter((i): i is Extract<TurnItem, { t: "approval" }> => i.t === "approval" && !i.decision)
+    .flatMap((a) => uses.filter((u) => u.toolName === a.toolName && !results.has(u.toolUseId)).slice(-1).map((u) => u.toolUseId)));
+  const steps = uses.filter((u) => !isRoomTool(u.toolName)).map((u): Step => {
+    const r = results.get(u.toolUseId);
+    const kind = kindOfTool(u.toolName);
+    const ev: ToolEvent = { name: u.toolName, input: u.toolInput, ts: u.ts };
+    return {
+      id: u.toolUseId, kind, name: toolLabel(u.toolName), ts: u.ts,
+      ...(kind === "dispatch" ? dispatchTarget(u, r?.body) : { target: targetOf(ev) }),
+      ...(r ? { ms: Math.max(0, r.ts - u.ts) } : {}),
+      state: waiting.has(u.toolUseId) ? "wait" : !r ? (live ? "run" : "ok") : FAIL_BODY.test(r.body) ? "fail" : "ok",
+    };
+  });
+  return [...steps.filter((s) => s.state === "wait"), ...steps.filter((s) => s.state !== "wait")];
+};

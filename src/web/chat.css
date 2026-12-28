@@ -899,8 +899,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 
 /* ── P7-S3 严格群治理面板 (govbar): 成员 / 游标 / 欠账, 钉在聊天头下面 ── */
 
-/* 消息头「过程」展开的 .rv-box 只是个挂载点: 里面的 .steps 已经是虚线过程框, 再描一层就成了框套框。 */
-.rv-msg > .rv-box { padding: 0; border: 0; border-radius: 0; background: none }
 
 /* 统计视图 (web/chat.js「统计视图」): 表 + 三张共用时间轴的图 */
 .st-in { gap: 14px }
@@ -1173,9 +1171,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-gear { flex: none; color: var(--faint) }
 .rv-dg.on .rv-gear { color: inherit }
 /* 过程框: 没有外框 (虚线只留给「草稿 / 未发出」); 里面的步骤块也是实线细框。 */
-.rv-msg.wb .rv-box { align-self: stretch; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; min-width: 0 }
-.rv-msg.wb .rv-box:not([hidden]) { width: min(100%, 720px) }
-.rv-msg.wb .rv-box .steps { border-style: solid; border-color: var(--line); background: var(--card) }
 
 /* 成员栏 (300 宽): 头像 · 全名 / 状态词 · 最近发言; 「对话」「待交代」按钮不抢位置。 */
 .app .gside { width: 300px; padding: 8px 10px }
@@ -1278,3 +1273,87 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .thread-in > .home { width: 100%; box-sizing: border-box; min-width: 0 }
 .home .hm-sec, .home .hm-card, .home .ci { min-width: 0 }
 .home .ci { max-width: 100% }
+
+/* ══ 工作台 P3: 右栏 = 上下文面板的壳 (房间 / 成员 / 过程) ═══════════════════════
+   选择器带 .app / .gside 前缀: 特异性高于 chat.js 末尾内嵌的那份 CSS (它在 chat.css 之后注入)。 */
+@media (min-width: 761px) {
+  .app .gside { display: flex; flex-direction: column; width: 300px; padding: 0; overflow: hidden; position: relative; background: var(--card) }
+  .app .gside[hidden] { display: none }
+  .app .gside.ctx-proc { max-width: 50vw }
+  .app .gside.collapsed { width: 32px }
+}
+.gside .cx-shell { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column }
+.gside .cx-head { flex: none; padding: 8px 10px; border-bottom: 1px solid var(--line); min-height: 20px }
+.gside .cx-head .gs-head { padding: 0; gap: 6px; min-height: 28px }
+.gside .cx-head .gs-hl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute) }
+.gside .cx-head .gs-hl b { color: var(--ink) }
+.gside .gs-hbtns { margin-left: auto; display: flex; align-items: center; gap: 2px; flex: none }
+.gside .cx-btn { flex: none; width: 28px; height: 28px; display: inline-grid; place-items: center; border: 0; border-radius: 7px; background: none; color: var(--mute); cursor: pointer }
+.gside .cx-btn:hover { background: var(--them); color: var(--ink) }
+.gside .cx-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px }
+.gside .cx-handle { display: none }
+.gside.collapsed .cx-shell { display: none }
+.gside.collapsed .cx-handle { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; height: 100%; padding: 12px 0; border: 0; background: var(--card); color: var(--mute); cursor: pointer }
+.gside.collapsed .cx-handle:hover { background: var(--them); color: var(--ink) }
+.gside .cx-hn { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--st-wait); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center }
+.gside .cx-resize { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; touch-action: none }
+.gside .cx-resize:hover, .gside .cx-resize:active { background: color-mix(in srgb, var(--accent) 25%, transparent) }
+.gside .cx-mem .cx-mn { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+.gside .cx-mem .nm { font-weight: 600; color: var(--ink) }
+.gside .cx-job { margin: 8px 0 6px; font-size: var(--fs-sub); line-height: 1.5; color: var(--mute) }
+.gside .gs-notice { margin-top: 0 }
+
+/* 过程模式: 步骤时间线 */
+.gside .px-sum { padding: 2px 2px 10px; font-size: var(--fs-sub); color: var(--mute) }
+.gside .px-live { margin-left: 4px; padding: 0 6px; border-radius: var(--r-chip); background: var(--st-go-bg); color: var(--st-go); font-size: var(--fs-meta) }
+.gside .px-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px }
+.gside .px-row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px 4px 6px; border-radius: 8px; cursor: pointer }
+.gside .px-row:hover { background: var(--them) }
+.gside .px-step.open > .px-row { background: var(--them) }
+.gside .px-k { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: var(--faint); color: #fff; font-size: 11px; font-weight: 600 }
+.gside .k-read .px-k { background: #64748b } .gside .k-search .px-k { background: #0e7490 } .gside .k-edit .px-k { background: #4f46e5 }
+.gside .k-run .px-k { background: #374151 } .gside .k-dispatch .px-k { background: #7c3aed } .gside .k-other .px-k { background: #9aa3af }
+.gside .px-tx { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap }
+.gside .px-nm { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; font-weight: 600; color: var(--ink) }
+.gside .px-tg { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--mute) }
+.gside .k-dispatch .px-tg { font-family: inherit }
+.gside .px-ms { flex: none; font-size: var(--fs-meta); color: var(--faint); font-variant-numeric: tabular-nums }
+.gside .px-st { flex: none; font-size: var(--fs-meta) }
+.gside .px-st.ok { color: var(--st-ok) }
+.gside .px-st.run { color: var(--st-go) }
+.gside .px-st.fail { padding: 0 6px; border-radius: var(--r-chip); background: var(--st-bad-bg); color: var(--st-bad); font-weight: 600 }
+.gside .px-st.wait { padding: 0 6px; border-radius: var(--r-chip); background: var(--st-wait-bg); color: var(--st-wait); font-weight: 600 }
+.gside .st-fail > .px-row { background: var(--st-bad-bg) }
+.gside .st-wait > .px-row { background: var(--st-wait-bg); box-shadow: inset 2px 0 0 var(--st-wait) }
+.gside .px-go { flex: none; width: 22px; height: 22px; border: 0; border-radius: 6px; background: none; color: var(--accent); cursor: pointer; font-size: 13px }
+.gside .px-go:hover { background: var(--mine) }
+.gside .px-body { margin: 2px 0 8px 30px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); max-height: 360px; overflow: auto; font-size: 12px; min-width: 0 }
+.gside .px-body pre { white-space: pre-wrap; overflow-wrap: anywhere }
+
+/* 正在看过程的那条消息: 视角色描边 */
+.rv-msg.wb.proc-on > .rv-body { box-shadow: -3px 0 0 var(--accent); border-radius: 4px }
+.rv-msg.wb.proc-on .rv-dg { background: var(--st-go-bg); color: var(--st-go) }
+
+/* 线程底部「正在」指示 */
+.thread-box .rv-typing { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 6px 16px; border-top: 1px solid var(--line); background: var(--card); font-size: var(--fs-sub); color: var(--mute) }
+.thread-box .rv-typing[hidden] { display: none }
+.rv-typing .ty-one { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100% }
+.rv-typing .ty-one b { color: var(--ink) }
+.rv-typing code { max-width: 36ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px }
+.thread-box:has(.rv-typing:not([hidden])) .to-bottom { bottom: 52px }
+
+/* 窄屏: 右栏 = 全屏 sheet (房间 / 成员 / 过程共用) */
+@media (max-width: 760px) {
+  .app .gside.sheet:not([hidden]) { display: flex; flex-direction: column; position: fixed; inset: 0; width: auto; max-height: none; z-index: 30; padding: 0; border: 0; border-radius: 0; box-shadow: none }
+  .gside.sheet .cx-resize, .gside.sheet .cx-handle, .gside.sheet .cx-col { display: none }
+  .gside.sheet .cx-head { padding-top: max(8px, env(safe-area-inset-top)) }
+  .gside.sheet .cx-body { padding-bottom: calc(12px + env(safe-area-inset-bottom)) }
+  .gside.sheet .px-row { min-height: 40px }
+  .gside.sheet .px-body { margin-left: 0 }
+}
+
+/* 过程打开期间 (宽屏腾得出地方时): 左栏列表让位, 消息列钉在开之前的宽度 —— 消息流不重排、高度不变 (见 setFocus)。 */
+@media (min-width: 761px) {
+  .app.proc-open .side { display: none }
+  .app.proc-open .thread-in { box-sizing: border-box; width: var(--flow-w); max-width: 100%; margin-left: auto; margin-right: auto }
+}

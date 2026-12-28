@@ -10,6 +10,7 @@
 //   GET /api/room         → 一个 room 的快照 + 历史分页 (before / limit)
 //   GET /api/wizard       → 一个 wizard 的名片 + 与它相关的消息 (它说的 + 指向它的)
 //   GET /api/turn         → 一条消息对应的那一轮的过程框 (工具调用只有摘要)
+//   GET /api/steps        → 同一轮的步骤时间线 (结构化: 类别 / 工具 / 参数摘要 / 耗时 / 状态; 右栏「过程」模式画它, 正文仍走 /api/tool)
 //   GET /api/tool         → 一次工具调用的展开正文 —— 过程框的第二级, 展开时才取
 //   GET /api/charter      → 一个 wizard 出生时被压进系统提示的宪章
 //   GET /api/search       → ⌘K: 搜 room 名 / 成员 / 消息正文 (账本全量)
@@ -42,7 +43,7 @@ import { searchRooms } from "./room-search.js";
 import { classifyRoom, kindShortOf, withRoomClass } from "./room-class.js";
 import { laneDeps, type LaneDep } from "./lane-deps.js";
 import { buildDutyBoard, loadCut, roomWorthLoading, whoOfRef, type BoardCard } from "./duty-board.js";
-import { digestLine, digestTurn, liveLineOf } from "./turn-digest.js";
+import { activityLine, digestTurn, liveLineOf, stepsOf } from "./turn-digest.js";
 import { debtsOf, enrichBoard, msgDecorator, type TurnReader } from "./duty-enrich.js";
 import { STALE_MS } from "./duty-tree.js";
 import { chatScript, chatStyles, chatVendor, renderChatPage } from "./chat-render.js";
@@ -76,6 +77,7 @@ export interface ChatRoutes {
   room: SimpleHandler;
   wizard: SimpleHandler;
   turn: SimpleHandler;
+  steps: SimpleHandler;
   tool: SimpleHandler;
   charter: SimpleHandler;
   search: SimpleHandler;
@@ -307,7 +309,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     const key = `${r.id}:${r.updatedAt}`;
     const hit = dgCache.get(key);
     if (hit !== undefined) return hit;
-    const line = digestLine(digestTurn(r.items));
+    const line = activityLine(digestTurn(r.items));
     if (dgCache.size >= DG_CACHE_MAX) dgCache.clear();
     dgCache.set(key, line);
     return line;
@@ -322,7 +324,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       liveOf: (uid) => {
         const r = latest.get(targetOf.get(uid) ?? "");
         const line = r && liveLineOf(r.items);
-        return r && line ? { line, dg: digestOf(r.id) } : undefined;
+        return r && line ? { line, dg: digestOf(r.id), since: r.createdAt } : undefined;
       },
     };
   };
@@ -407,6 +409,11 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
           return at ? { ...m, lastAt: at } : m;
         }),
         duties: dutyFacts(s, n),
+        // 线程底部「正在」指示 (IM 的「正在输入」): 本 room 里此刻有轮次在跑的 wizard 成员 + 它最近一次调用 + 这一轮开始于何时。
+        live: ((rd) => roomMembers(fact, f.wizards, f.classes ?? []).flatMap((m) => {
+          const d = m.kind === "wizard" && m.busy ? rd.liveOf(m.id) : undefined;
+          return d ? [{ who: m.id, name: m.name, tool: d.line.tool, target: d.line.target, at: d.line.at, since: d.since }] : [];
+        }))(turnReader(listRecent(ticket), f)),
         // 感知判决 (perceive op): 全量给, 前端按 msg id 挂在人话行上 (成员读侧 room_read 不出)。
         verdicts: verdictFacts(s, n),
         // 成员进出 (系统通知): 全量给 (一个 room 的进出再多也是几十条), 前端按 at 插进已加载那一段消息里。
@@ -561,6 +568,15 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     });
   });
 
+  /** 一轮的步骤时间线 (右栏「过程」模式): 结构化数据, 不是 HTML —— 每步一行由前端画, 正文点开才去 /api/tool 取。
+   *  `live` = 这一轮还没收口 (前端据此继续轮询)。 */
+  const steps: SimpleHandler = withTicket((ticket, url, res) => {
+    const r = store.get(url.searchParams.get("turn") ?? "");
+    if (!r || !isTurn(r) || !sees(ticket)(r)) { json(res, 404, { ok: false, error: "未找到这一轮" }); return; }
+    const d = digestTurn(r.items);
+    json(res, 200, { ok: true, turn: r.id, steps: stepsOf(r.items, !r.closed), line: activityLine(d), live: !r.closed });
+  });
+
   const charter: SimpleHandler = withTicket((ticket, url, res) => {
     void getFacts(ticket).then((f) => {
       const records = ticketRecords(store.list(), ticket);
@@ -652,7 +668,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     });
   });
 
-  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), world, room, wizard, turn, tool, charter, search, duties, stats: statsRoute };
+  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), world, room, wizard, turn, steps, tool, charter, search, duties, stats: statsRoute };
 };
 
 /** Path → handler map; the daemon registers each, svr dispatches through it. */
@@ -665,6 +681,7 @@ export const chatRouteTable = (routes: ChatRoutes): Record<string, SimpleHandler
   "GET /api/room": routes.room,
   "GET /api/wizard": routes.wizard,
   "GET /api/turn": routes.turn,
+  "GET /api/steps": routes.steps,
   "GET /api/tool": routes.tool,
   "GET /api/charter": routes.charter,
   "GET /api/search": routes.search,
@@ -675,5 +692,5 @@ export const chatRouteTable = (routes: ChatRoutes): Record<string, SimpleHandler
 /** Route keys, single-sourced so the daemon's registration can't drift. */
 export const CHAT_ROUTE_KEYS = [
   "GET /role", "GET /chat/app.css", "GET /chat/app.js", "GET /chat/vendor.js",
-  "GET /api/world", "GET /api/room", "GET /api/wizard", "GET /api/turn", "GET /api/tool", "GET /api/charter", "GET /api/search", "GET /api/duties", "GET /api/stats",
+  "GET /api/world", "GET /api/room", "GET /api/wizard", "GET /api/turn", "GET /api/steps", "GET /api/tool", "GET /api/charter", "GET /api/search", "GET /api/duties", "GET /api/stats",
 ] as const;

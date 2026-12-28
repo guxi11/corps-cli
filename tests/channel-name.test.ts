@@ -2,14 +2,14 @@
 //   ① channelNameOf: 新表 > 旧冻结标签 chats[…]=chat:<T> > "";channelNameOfBase 只认 chat:<T> 形式
 //   ② setChannelName: 写内存 + 写 jsonc (热读), 空串清除 (文件里没有这一项也不抛)
 //   ③ 账本 fold: name op 空 title = 清名字
-//   ④ firstAskOf / buildRoomFact: 第一条人话 ~20 字缩略, 帖子 room 才带; 去 markdown / 折空白; 没人话 = 缺省
+//   ④ firstAskOf / buildRoomFact: 第一条人话缩略 (FIRST_ASK_CHARS 字), 帖子 room 才带; 去 markdown / 折空白; 没人话 = 缺省
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigSchema } from "../src/shared/config.js";
 import { applyOp, DAEMON } from "../src/shared/room.js";
-import { buildRoomFact, firstAskOf } from "../src/shared/room-view.js";
+import { buildRoomFact, FIRST_ASK_CHARS, firstAskOf } from "../src/shared/room-view.js";
 import { channelNameOf, channelNameOfBase } from "../src/daemon/channel-posts.js";
 import { setChannelName } from "../src/daemon/onboarding.js";
 import { H, room as mkRoom, say, uid, W } from "./room-fixture.js";
@@ -64,9 +64,11 @@ assert.equal(firstAskOf(t), "", "没人说话 = 空");
 assert.equal(buildRoomFact(t, N, chOf).firstAsk, undefined, "空 = 不带字段");
 say(t, { author: W(uid(1)), text: "我先说" }); // wizard 的话不算
 assert.equal(firstAskOf(t), "");
-say(t, { author: H("alice"), text: "  **帮我\n看看**   这个   报错 为什么 CI 一直红 红 红 红\n" }, { origin: "inbound" } as never);
+const LONG = "帮我 看看 这个 报错 为什么 CI 一直红 红 红 红 " + "红".repeat(60);
+say(t, { author: H("alice"), text: "  **帮我\n看看**   这个   报错 为什么 CI 一直红 红 红 红 " + "红".repeat(60) + "\n" }, { origin: "inbound" } as never);
 const f = buildRoomFact(t, N, chOf);
-assert.equal(f.firstAsk, Array.from("帮我 看看 这个 报错 为什么 CI 一直红 红 红 红").slice(0, 20).join("") + "…");
+assert.equal(f.firstAsk, Array.from(LONG.trim()).slice(0, FIRST_ASK_CHARS).join("") + "…");
+assert.ok(Array.from(f.firstAsk ?? "").length === FIRST_ASK_CHARS + 1, "超过 FIRST_ASK_CHARS 才截");
 say(t, { author: H("bob"), text: "第二个人" });
 assert.equal(buildRoomFact(t, N, chOf).firstAsk, f.firstAsk, "只取第一条");
 const short = mkRoom("topic:T1/p2", [W(uid(1))]);

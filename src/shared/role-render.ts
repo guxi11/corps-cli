@@ -9,6 +9,7 @@
 //
 // room 模型下一句话是不是「说出去了」只看账本: 写进账本的行 (chat_reply / chat_say / notify /
 // send_file) 才是气泡; CLI 终句零语义, 只是过程框里的一段原话 (aside)。
+import { activityLine, digestTurn } from "./turn-digest.js";
 import { escHtml, hashStr, renderCutMark, renderStepRun, renderTurnGroup, splitReminders, turnAtoms, turnUsageChips, type HandoffDeco, type HandoffStatus, type TurnAtom, type TurnFragment } from "./detail-render.js";
 import { isTurn, staleAt, turnDone } from "./chat-view.js";
 import type { DetailRecord, TurnDetailRecord } from "./detail-store.js";
@@ -174,12 +175,18 @@ export interface StreamRow {
   sig?: string;
   /** 同一轮摊开的后续片段 (工具调用块 / 终句 / 气泡): 轮次头只在第一段画一次。 */
   headless?: boolean;
+  /** 出消息: 这一轮的 id + 活动条一行 (按类别计数)。点活动条在右栏「过程」模式里看时间线 (/api/steps), 不再把过程框内联进流里。 */
+  turn?: string;
+  dg?: string;
+  /** html 是一段工具调用块 (renderStepRun): 前端不再内联它 —— 过程只在右栏。终句 / 子 agent 的 html 不带这个标记, 照旧内联。 */
+  proc?: boolean;
 }
 
 const sigOf = (r: StreamRow): string => hashStr([
   r.html ?? "", r.meta ?? "", r.text ?? "", r.rems ?? "",
-  ...(r.said ?? []).map((m) => m.id + (m.status ?? "") + m.text),
-  r.row ? r.row.id + (r.row.status ?? "") + (r.row.turn ?? "") : "",
+  ...(r.said ?? []).map((m) => m.id + (m.status ?? "") + m.text + ((m as { dg?: string }).dg ?? "")),
+  r.row ? r.row.id + (r.row.status ?? "") + (r.row.turn ?? "") + ((r.row as { dg?: string }).dg ?? "") : "",
+  r.dg ?? "", r.proc ? "p" : "",
   r.inj ? [r.inj.id, r.inj.status ?? "", (r.inj.re ?? []).join(","), r.inj.raw ?? "", r.inj.note ?? ""].join("\u0001") : "",
 ].join("\u0000"));
 
@@ -317,12 +324,15 @@ export const wizardStream = (
     const spot = first ? where(first.room, first.roomLabel) : where(injRoom ?? m.channel);
     const meta = turnUsageChips(r, now);
     // 出消息的公共半边: 谁 → 哪 → 说给谁 + 本轮的账。真正的碎片 (过程块 / 终句 / 气泡) 按自己的时刻排。
+    const dgLine = activityLine(digestTurn(r.items));
     const common = {
       kind: "out" as const, ...ends, ...spot,
       // 账本时代的出消息说给谁由气泡 (账本行) 自己交代; 老轮次照旧按派活链推。
       ...(era || said.length ? {} : toEnds),
       ...(era ? { era: true } : {}),
       staleAt: r.closed ? 0 : staleAt(r),
+      turn: r.id,
+      ...(dgLine ? { dg: dgLine } : {}),
     };
     // 一轮按时间摊开: 片段 (工具调用 / 终句 / 子 agent) 与这一轮写进账本的气泡各按自己的时刻
     // 排进同一条流 —— 排序主键是时间, 不是「轮」: 还在长的过程块不能把后到的消息压在自己下面。
@@ -333,7 +343,7 @@ export const wizardStream = (
       ...said.map((s): Ev => ({ at: s.at, said: s })),
     ].sort((a, b) => a.at - b.at || (a.said ? 1 : 0) - (b.said ? 1 : 0));
     if (!evs.length) {
-      return [{ ...common, id: m.id, ts: m.ts, html: live ? renderTurnGroup(spoken, now, [], false, deco).html : "", meta }];
+      return [{ ...common, id: m.id, ts: m.ts, ...(live ? { proc: true } : {}), html: live ? renderTurnGroup(spoken, now, [], false, deco).html : "", meta }];
     }
     // 相邻两段工具调用之间插过一条消息 (入消息 / 账本行) 就断开: 连续且中间无消息的才合成一个紧凑块。
     // 例外 = 这一轮末尾的 final text (无工具调用的纯文字片段): 中间只隔着本轮自己写进账本的
@@ -377,7 +387,7 @@ export const wizardStream = (
       if (head.said) return { ...base, id: `${m.id}:s${k}`, said: [head.said] };
       const atom = head.atom!;
       return atom.kind === "step"
-        ? { ...base, html: renderStepRun(run.map((e) => e.atom as Extract<TurnAtom, { kind: "step" }>), settledAt(run)) }
+        ? { ...base, proc: true, html: renderStepRun(run.map((e) => e.atom as Extract<TurnAtom, { kind: "step" }>), settledAt(run)) }
         : { ...base, html: atom.html };
     });
   };
