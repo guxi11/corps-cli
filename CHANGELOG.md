@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### Added
+- **rolepage: wizard 页「上下文」按钮 — 看一个成员完整会话 transcript 的连续时间线 (人 [1], `.corps-16` → `.FrankQuincy0`)** — 新增 `GET /api/transcript?role=&sid=&before=&limit=` (`daemon/transcript-reader.ts` 读口 + `shared/transcript-view.ts` 纯函数: 行折叠 / 从文件尾按字节游标分页 / 取全文 / 旧会话选择); 浮层带会话下拉 (含 /clear、/new 之前的旧会话与 fork 来源)、「更早」翻页、「展开全文」; reminder / charter 折成标签; svr 无读口时回 `available:false` 显示「此处不可用」。
+- **rolepage: 转发 / 派活行可点击跳到被转发后的 room** — 读模型 `msgDecorator` 给 ask/task 行挂 `fwd` 指针 (落在别的 room 的子行, 不带正文, 账本写入格式不变), 行下「↗ 转出 xx 派活」钮与私聊行头 ↗ 复用 `.dt-jump` / `jumpRow` 落到目标行并打开其 turn。
+
+### Fixed
+- **rolepage: 进行中 turn 的「过程」面板永远显示「处理中… / 步骤明细稍后可见」 (人 [1])** — 两处叠加: `turnReader.liveOf` 按纯 createdAt 取成员最新一轮, 更晚的已收口记录会压住仍开着的长轮 (现改 `currentTurnByTarget`: 开着的轮优先); 前端 `fetchProc` 进来拿不到 turn 就走 pending 兜底、之后只靠 4s 前的 room 快照, 从不直接问服务端 (现 `/api/steps?uid=` 由服务端按成员现判当前轮, 取不到带 `why: noturn|idle|unknown`, 前端每拍按 uid 取并增量刷新)。
+- **rolepage: progress 状态的回复不再渲染成「左蓝竖条、无气泡」的引用样子 (人 [1])** — 那是 `chat.css` `.rv-msg.wb.st-prog .rv-bub` 的刻意降权样式 (chat 工作台 P1: 结论 > 进展 > 过程), 但蓝条与 `.rq-chip` 引用块同形被读成引用; 改成与普通消息一致的气泡 + 头行小「进展」chip。
+- **rolepage wizard 页: 同作者跨 room 的连续行不再并成无头行** — 否则 room 标与私聊 ↗ 没处挂。
+
 ## [0.3.13] - 2026-12-28
 
 ### Added
