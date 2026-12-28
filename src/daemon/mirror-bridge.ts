@@ -1144,6 +1144,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       handoffId?: string;
       /** Withdraw agent-created births before replacing or binding a pane. */
       guard?: () => boolean;
+      /** 白板 spawn 按档位 `cli` 改道时点名的后端; 省略 = wrc.defaultCli (/new、领主、交接都不传)。 */
+      cli?: CliBackendName;
     },
   ): Promise<{ ok: boolean; reason?: string; sessionId?: string; cwd?: string; info?: string; model?: string; modelWarning?: string; effort?: Effort }> => {
     if (opts?.guard && !opts.guard()) return { ok: false, reason: "spawn guard withdrew permission" };
@@ -1175,7 +1177,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     // or per-call / tier CLI values. Keep the old path only for model/effort reset.
     const boundPath = prev?.jsonlPath ?? rec?.jsonlPath;
     const base = baseOfKey(target);
-    const effCli = resolveCliBackend(cfg.wrc).name;
+    const effCli = opts?.cli ?? resolveCliBackend(cfg.wrc).name;
     // 领主 (群的默认会话) 固定按 models.router 起, 压过显式模型及绑定里记下的 effort;
     // `/new`、换目录、交接重开都是让改过的档位生效的那一下。
     // 已在跑的领主不动 (换模型会让缓存整份重读); 死 pane 重生见 respawnSpec。
@@ -1359,7 +1361,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     const canInherit = args.inherit !== false && !!p?.sessionId && !!p.jsonlPath && existsSync(p.jsonlPath) && sameCwd;
     if (!canInherit) {
       const r = await newSession(args.target, args.windowName, {
-        model: args.model, effort: args.effort, cwd: args.cwd, systemPrompt: args.systemPrompt, silent: true, guard: args.guard ? () => args.guard!("paste") : undefined,
+        model: args.model, effort: args.effort, cwd: args.cwd, systemPrompt: args.systemPrompt, silent: true, cli: args.cli, guard: args.guard ? () => args.guard!("paste") : undefined,
       });
       return { ...r, inherited: false };
     }
