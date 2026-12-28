@@ -1,14 +1,8 @@
 #!/bin/sh
-# Refresh the Claude Code plugin clone after `npm install -g` so the
-# marketplace copy at ~/.claude/plugins/marketplaces/corps-local/ stays
-# in lockstep with the npm global install. Silent no-op in any irrelevant
-# context (local dev install, claude not on PATH, marketplace never added).
-# Must never fail npm install.
+# `npm install -g` 之后清掉老版本 `corps init` 留在 Claude 家族 CLI 里的全局插件 / marketplace (corps@corps-local、
+# 改名前的 wezard@wezard-local): corps 不再注册全局插件, 留着只会剩两条死链的 /corps:* 斜杠命令。
+# 幂等、静默 (claude 不在 PATH / 本地开发安装 / 没装过插件都是 no-op)。绝不能让 npm install 失败。
 
 [ "$npm_config_global" = "true" ] || exit 0
-command -v claude >/dev/null 2>&1 || exit 0
-
-claude plugin marketplace update corps-local >/dev/null 2>&1 || true
-# 改名前登记过的旧名 marketplace 若还在, 也顺手刷新 (没有就是静默 no-op)。
-claude plugin marketplace update wezard-local >/dev/null 2>&1 || true
+sh "$(dirname "$0")/plugin-cleanup.sh" || true
 exit 0

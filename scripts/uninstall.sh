@@ -2,7 +2,6 @@
 set -uo pipefail
 HOME_DIR="$HOME"
 OS="$(uname -s)"
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
 
 # label | systemd unit | entry script (for the pkill sweep)
 # 两代名字都清 (corps / wezard): 改名前装的机器上可能只有旧的, 装过新版的只有新的, 半途升级的并存。
@@ -14,19 +13,10 @@ SERVICES=(
   "com.wezard.svr|wezard-svr.service|dist/svr/index.js"
 )
 
-# Best-effort: drop the Claude Code plugin + marketplace registration installed
-# by `corps init` (and the legacy wezard@wezard-local one from before the rename). Tries both `claude` and `claude-internal` since either
-# could have been used at install time. All failures are non-fatal — uninstall
-# must keep going even if claude binaries are gone.
-for bin in claude claude-internal; do
-  command -v "$bin" >/dev/null 2>&1 || continue
-  for plugin in corps@corps-local wezard@wezard-local; do
-    "$bin" plugin uninstall "$plugin" 2>/dev/null && \
-      echo "[uninstall] $bin: plugin $plugin uninstalled" || true
-  done
-  "$bin" plugin marketplace remove "$REPO" 2>/dev/null && \
-    echo "[uninstall] $bin: marketplace removed" || true
-done
+# Best-effort: drop the legacy Claude Code plugin + marketplace registration that old `corps init` versions installed
+# (corps@corps-local, and wezard@wezard-local from before the rename). Both `claude` and `claude-internal` are tried; nothing
+# here may fail the uninstall (scripts/plugin-cleanup.sh is idempotent and silent when claude is absent).
+sh "$(dirname "$0")/plugin-cleanup.sh" || true
 
 for svc in "${SERVICES[@]}"; do
   IFS='|' read -r LABEL UNIT ENTRY <<< "$svc"

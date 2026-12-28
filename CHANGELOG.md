@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Removed
+- **不再注册全局 Claude 插件 / marketplace; `/corps:audit`、`/corps:update` 两条斜杠命令移除 (人 a519e283.445)** — hooks / MCP / skills 早已全由 spawn 参数按会话注入, 全局插件只剩这两条斜杠命令在用 (RoseFord0 只读分析 794c88a8.2)。删 `.claude-plugin/marketplace.json`、`plugin/commands/`、`plugin/.claude-plugin/`; `corps init` 不再跑 `claude plugin marketplace add` / `plugin install` (`installPlugin` 删除), 没有 claude 的机器上 init 也不再因此报错。`corps audit` / `corps update` 命令本身不受影响, 在终端里照用。
+- **包内置 skill 目录 `plugin/skills/` 挪回顶层 `skills/`** (`corps init` / `corps skills` 拷进 `<stateDir>/skills` 的源; `shared/skill-sync.ts` `bundleRoot`、`package.json` `files`、dev-guide 同步)。
+
+### Changed
+- **老用户机器上遗留的插件由 `scripts/plugin-cleanup.sh` 清掉** — 卸 `corps@corps-local` / `wezard@wezard-local` 与 `corps-local` / `wezard-local` marketplace (`claude` 与 `claude-internal` 都试), 幂等、静默 (CLI 不在 PATH 就跳过, 没装过什么都不输出, 失败不报错, 只有真清掉东西才打印一行)。调用点: npm `postinstall` (全局安装时, 取代原来的 `marketplace update`)、`corps init`、`corps update` 收尾 (取代只打印提示的老逻辑)、`corps uninstall`。这样升级后不会留下指向死链的 `/corps:*` 命令。
+
 ## [0.3.9] - 2026-12-28
 
 ### Added

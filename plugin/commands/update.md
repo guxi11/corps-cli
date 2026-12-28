@@ -1,6 +1,0 @@
----
-description: 更新 corps 到最新版（npm 全局包 + 守护进程 + hook/MCP 注册），已最新则无操作
-allowed-tools: Bash(corps:*)
----
-
-!`corps update`

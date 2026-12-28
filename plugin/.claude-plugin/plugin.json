@@ -1,8 +1,0 @@
-{
-  "name": "corps",
-  "version": "0.3.9",
-  "description": "Your local AI coding agents as a team in WeCom / Feishu / Slack / WeChat group chats: people and agents collaborate in rooms, with approval cards for risky tool calls and skills for WeCom docs.",
-  "author": {
-    "name": "zyy"
-  }
-}

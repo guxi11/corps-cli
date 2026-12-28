@@ -75,7 +75,6 @@ const settingsPathFor = (kind: AgentKind): string =>
   kind === "codex"
     ? `${process.env.CODEX_HOME ?? "~/.codex"}/hooks.json`
     : CLI_BACKEND_DEFAULTS[kind].settingsPath;
-const claudeBinFor = (kind: AgentKind): string => CLI_BACKEND_DEFAULTS[kind].bin;
 // sync.targets[].kind: claude 家族 (claude / claude-internal / tclaude),
 // collapse 为 "claude" (settingsPath 已表达具体后端语义)。
 const syncKindFor = (kind: AgentKind): "claude" | "codebuddy" | "codex" =>
@@ -181,45 +180,12 @@ const warnIfLanBlocked = async (base: string, ip: string): Promise<void> => {
   }
 };
 
-// Register the local repo as a Claude Code marketplace and install the
-// `corps` plugin from it: `plugin/commands/*.md` + the MCP server declared in
-// `plugin/.claude-plugin/plugin.json`. 审批 hook **不再**由插件全局注册 —— 它由
-// spawn 按会话注入 (shared/session-hooks.ts), 否则每个人自己开的 CLI 会话也会
-// 每次工具调用都跑一遍 corps 的脚本。Idempotent: marketplace add re-uses the
-// existing entry, install upgrades in place (老安装里的 hooks/hooks.json 会随
-// 插件目录一起失效/被覆盖).
-//
-// 失败即 throw — 没装上 MCP 等于整套工具链路废掉,继续往下跑只会让用户看到
-// 假的"✅ 引导完成",再被 auto mode 拦截一脸懵。
-// status 为 null 的两种真实原因: spawn 失败 (error, 多为 ENOENT —— bin 是
-// alias/函数或不在继承的 PATH 里) 或进程被信号杀死。两者都不是「退出码」,
-// 必须分开报,否则用户拿到 null 一脸懵。
-const describeSpawn = (r: ReturnType<typeof spawnSync>): string =>
-  r.error ? `无法启动 (${r.error.message})`
-  : r.signal ? `被信号 ${r.signal} 杀死`
-  : `退出码 ${r.status}`;
-
-const installPlugin = (claudeBin: string): void => {
-  log(c.dim(`  注册 marketplace + 安装插件 (${claudeBin}) ...`));
-  const m = spawnSync(claudeBin, ["plugin", "marketplace", "add", REPO], { stdio: "inherit" });
-  if (m.status !== 0) {
-    throw new Error(
-      `plugin marketplace add 失败 (${describeSpawn(m)}) — hook 无法注册。\n` +
-      `  若提示无法启动: ${claudeBin} 不在 PATH 或是 shell alias/函数, 请用绝对路径重试。\n` +
-      `  手动: ${claudeBin} plugin marketplace add ${REPO}`,
-    );
-  }
-  // 改名前登记过的旧插件 / marketplace (`wezard@wezard-local`): 新旧同名命令 (/wezard:*) 会并存, 尽力卸掉; 没有就静默失败。
-  spawnSync(claudeBin, ["plugin", "uninstall", "wezard@wezard-local"], { stdio: "ignore" });
-  spawnSync(claudeBin, ["plugin", "marketplace", "remove", "wezard-local"], { stdio: "ignore" });
-  const i = spawnSync(claudeBin, ["plugin", "install", "corps@corps-local", "--scope", "user"], { stdio: "inherit" });
-  if (i.status !== 0) {
-    throw new Error(
-      `plugin install 失败 (${describeSpawn(i)}) — hook 无法注册。\n` +
-      `  常见原因: ${claudeBin} 版本过旧,不支持当前插件源类型 — 请先升级 ${claudeBin} 后重试 init。\n` +
-      `  手动: ${claudeBin} plugin install corps@corps-local --scope user`,
-    );
-  }
+// 不再向任何 CLI 注册全局插件 (人 a519e283.445): 审批 hook / MCP / skills 都由 spawn 按会话注入
+// (shared/session-hooks.ts / session-mcp.ts / session-skills.ts), 以前 `plugin install corps@corps-local` 只剩两条斜杠命令
+// (/corps:audit /corps:update) 在用。这里只清老用户机器上遗留的那份插件 + marketplace (scripts/plugin-cleanup.sh:
+// 幂等、静默, claude 不在 PATH 就跳过), 失败不挡 init。
+const cleanupLegacyPlugin = (): void => {
+  spawnSync("sh", [`${REPO}/scripts/plugin-cleanup.sh`], { stdio: "inherit" });
 };
 
 // 就绪 = 至少一个已配置的端点连上 (企微看 wsConnected, 其余看 /status.transports); 老 daemon 没有 transports 字段, 退回只看 wsConnected。
@@ -553,7 +519,7 @@ const main = async (): Promise<void> => {
   if (enableHook) await importClaudePerms(settingsPathFor(primary), true);
 
 // ── Step 1d: 内置 skill 落地 ──────────────────────────────────────────
-// 包内 plugin/skills/ (企微文档套件) 拷进 <stateDir>/skills, spawn 时按会话挂进 pane
+// 包内 skills/ (企微文档套件) 拷进 <stateDir>/skills, spawn 时按会话挂进 pane
 // (shared/session-skills.ts)。默认装、不询问 (2026-11-22 人拍板); 不想要的用
 // "corps skills remove", 之后不再装回。它首次使用会自己装 wecom-cli 并走审批卡,
 // 这里只保证"知识"到位 —— 所以离线 / 没装 CLI 的用户也不该在这一步失败。
@@ -578,12 +544,7 @@ const installBundledSkills = (): void => {
   installBundledSkills();
   ensureBuild();
   if (enableHook) runSync();
-  // marketplace 插件只存在于 claude 家族 (只提供 plugin/commands/*, 不再带 hook 或 MCP);
-  // codebuddy 没有插件市场, 装插件必然失败。
-  if (enableHook) {
-    const pluginBins = [...new Set(agentKinds.filter((k) => k !== "codebuddy" && k !== "codex").map(claudeBinFor))];
-    for (const bin of pluginBins) installPlugin(bin);
-  }
+  if (enableHook) cleanupLegacyPlugin();
   installSvr();
   await waitSvrReady(SVR_PORT, 20_000);
   log(c.green(`  ✓ svr ready — 详情/会话链接根: ${c.bold(svrBase)}`));

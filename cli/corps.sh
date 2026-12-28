@@ -109,8 +109,8 @@ corps <subcommand>
                          .name = that member's session (same as IM `/audit <.name>`); slot = the part after # in a target key (legacy)
   ext <enroll|ask|wait|inbox|ack|cancel|status|rotate>
                          outward-facing agent bridge (CoC): enroll (owner approves a card), ask a member, collect answers
-  update                 npm i -g corps-cli@latest (removes the old wezard global pkg) + repoint/restart daemon + sync (one command, see /corps:update)
-  uninstall              full teardown: stop daemon + unsync + plugin uninstall + remove daemon (run before `npm uninstall -g corps-cli`)
+  update                 npm i -g corps-cli@latest (removes the old wezard global pkg) + repoint/restart daemon + sync (one command)
+  uninstall              full teardown: stop daemon + unsync + legacy plugin cleanup + remove daemon (run before `npm uninstall -g corps-cli`)
                          add `--purge` to also delete the state dir (~/.corps)
   version                print corps version
   help
@@ -483,8 +483,8 @@ case "$cmd" in
     fi
     [[ -f "$NPM_PKG/cli/corps.sh" ]] \
       || { echo "[corps] $NPM_PKG/cli/corps.sh missing after install" >&2; exit 1; }
-    # postinstall (run by npm above) refreshed the Claude plugin marketplace
-    # copy — hook/MCP/commands in ~/.claude/plugins are already on the new tag.
+    # postinstall (run by npm above) already dropped any legacy global Claude plugin
+    # (scripts/plugin-cleanup.sh); hook/MCP/skills are injected per session at spawn.
     grep -qE '^[[:space:]]*__update-finish\)' "$NPM_PKG/cli/corps.sh" \
       || { echo "[corps] installed copy missing __update-finish" >&2; exit 1; }
     exec bash "$NPM_PKG/cli/corps.sh" __update-finish "$FROM_LABEL"
@@ -561,18 +561,11 @@ case "$cmd" in
       "$(command -v node)" "$REPO_ROOT/dist/cli/sync.js" \
         || echo "[corps] sync failed — run 'corps sync' manually" >&2
     fi
-    # Claude's `corps-local` (legacy: `wezard-local`) marketplace is a DIRECTORY source (an absolute path
-    # into the package, see init.ts) — if it still names a pre-rename dir, the
-    # plugin's plugin/commands/* can no longer refresh. Hint only: re-adding a marketplace
-    # under the same name is the claude CLI's call, not something to automate blind.
-    for d in "$HOME_DIR/.claude" "$HOME_DIR/.claude-internal"; do
-      for n in $LEGACY_PKGS; do
-        grep -qs "/node_modules/$n\"" "$d/plugins/known_marketplaces.json" && {
-          echo "[corps] $d: marketplace still points at the old package dir — run 'corps init' (registers corps-local and drops the legacy wezard-local) or: claude plugin marketplace add $REPO_ROOT && claude plugin install corps@corps-local --scope user" >&2
-          break; }
-      done
-    done
-    echo "[corps] update done. Hook code refreshes per tool call; restart running sessions to pick up the new MCP server & commands."
+    # Older `corps init` versions registered a global Claude plugin (`corps@corps-local`, before the rename
+    # `wezard@wezard-local`) that only carried the /corps:audit /corps:update slash commands. corps no longer
+    # registers any plugin, so drop the leftover — idempotent, silent when claude is not on PATH.
+    sh "$REPO_ROOT/scripts/plugin-cleanup.sh" || true
+    echo "[corps] update done. Hook code refreshes per tool call; restart running sessions to pick up the new MCP server."
     ;;
   uninstall)
     # Order matters: stop the daemon FIRST so it can't rewrite settings/lock
