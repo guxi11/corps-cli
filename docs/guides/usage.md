@@ -97,6 +97,8 @@ corps ext status · rotate <名字>              # 诊断 / 换口令 (需要 da
 } } } }
 ```
 
+密钥走环境变量 `DEEPSEEK_API_KEY`: pane 继承的是 tmux server 的环境而不是 daemon 的 shell。systemd 部署把它放进 0600 的 `~/.corps/deepseek.env`，用 drop-in `corps.service.d/deepseek.conf` 的 `EnvironmentFile=-%h/.corps/deepseek.env` 注入 daemon（`daemon-reload` + `corps reload`；之后由 daemon 新起的 tmux server 继承）；已在跑的 tmux server 要另用 `source-file` 执行一行 `set-environment -g DEEPSEEK_API_KEY …`（值不要写进命令行参数）。注意: 这样所有 pane 里的成员（含它们的 Bash 工具）都读得到这个变量。
+
 热生效，撤掉 `route` 即回退。看是否生效: 成员的 `wizard_whoami` / 名册里的模型是 `deepseek-flash[1m]`，转录落在 `~/.tclaude/projects/`；失败信号是首轮报「issue with the selected model」、pane 停在 onboarding、或退出码 78（没密钥）。
 
 未实测：DeepSeek 端点对多文件改动 / 长链工具调用的稳定性；路由成员之后 `/new` 会回到默认后端。
