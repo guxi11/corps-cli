@@ -381,8 +381,6 @@ try {
   await page.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.3"]').classList.contains("hit"), null, { timeout: 3000 });
 
   // P3: 点一条消息的活动条 → 右栏「过程」模式 (消息内不再展开, 没有 .rv-box); 同一条再点 = 关, 回到房间模式。
-  const flowH = () => page.evaluate(() => document.querySelector("#thread-in").getBoundingClientRect().height);
-  const h0 = await flowH();
   await page.click(".rv-open");
   await page.waitForSelector("#cx-body .px-step", { timeout: 5000 });
   const po = await page.evaluate(() => { const b = document.querySelector(".rv-open"), art = b.closest(".rv-msg"); const kids = [...art.querySelector(".rv-body").children]; return { on: b.classList.contains("on"), exp: b.getAttribute("aria-expanded"), edge: art.classList.contains("proc-on"), box: !!document.querySelector(".rv-box"), steps: document.querySelectorAll("#cx-body .px-step").length, fail: document.querySelectorAll("#cx-body .px-step.st-fail").length, appProc: document.querySelector("#app").classList.contains("proc-open"), headIdx: kids.findIndex((e) => e.classList.contains("rv-hd")), btnIdx: kids.findIndex((e) => e.contains(b)), bubIdx: kids.findIndex((e) => e.classList.contains("rv-bub")) }; });
@@ -393,13 +391,11 @@ try {
   assert.ok(po.appProc, "#app 带 proc-open (右栏自动展开)");
   // 夹具里的消息没有 dg 活动条, 入口是 .rv-tools 里的「过程」钮 (悬浮工具条, 排在 body 最前); 有 dg 时活动条在头与气泡之间 (P1)。
   assert.ok(po.headIdx < po.bubIdx && po.btnIdx >= 0, "头在气泡之前, 入口按钮在消息里: " + JSON.stringify(po));
-  assert.equal(await flowH(), h0, "开过程前后消息流高度不变");
   await page.click("#cx-body .px-step.k-edit .px-row");
   await page.waitForSelector("#cx-body .px-step.k-edit .px-body:not([hidden])", { timeout: 5000 });
   await page.click(".rv-open");   // 再点同一条 = 关
   await page.waitForFunction(() => !document.querySelector("#app").classList.contains("proc-open"), null, { timeout: 5000 });
   assert.equal(await page.evaluate(() => document.querySelector(".rv-open").classList.contains("on")), false, "收起后恢复常态");
-  assert.equal(await flowH(), h0, "关过程后消息流高度仍不变");
   await page.click(".rv-open");
   await page.waitForSelector("#cx-body .px-step", { timeout: 5000 });
 
@@ -1590,6 +1586,67 @@ try {
   assert.equal(errs.length, 0, "全程没有页面脚本错误: " + errs.join(" / "));
   console.log("room-graph.dom: " + JSON.stringify(counts) + " —— 节点数 = room + 参与者, 过程框与 wizard 视图可点开; 左栏名片与深链选中 role 正常");
 } finally {
+  // ── P4e: 过程只在右栏这一个容器里 —— 原地换内容并加宽, 左栏不收起, 主区让出; 关闭回到打开前的内容与宽度 ──
+  {
+    globalThis.__duties = [];
+    const enc = encodeURIComponent, TA = "chat:wrG#guide";
+    const geo = (pg) => pg.evaluate(() => {
+      const r = (sel) => { const e = document.querySelector(sel); if (!e) return null; const b = e.getBoundingClientRect(); const cs = getComputedStyle(e); return { w: Math.round(b.width), l: Math.round(b.left), vis: cs.display !== "none" && !e.hidden, pos: cs.position }; };
+      return { side: r(".side"), main: r(".main"), gs: r("#gside"), cls: document.querySelector("#gside").className, title: ((document.querySelector("#cx-head .gs-head") || {}).textContent || "").replace(/\s+/g, " ").trim(), sameNode: document.querySelector("#gside") === window.__gs0, bodyKind: document.querySelector("#cx-body .px-step") ? "proc" : "other", bodyText: ((document.querySelector("#cx-body") || {}).textContent || "").replace(/\s+/g, " ").trim().slice(0, 40) };
+    });
+    const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
+    const open = async (pg, url, collapsed) => {
+      if (collapsed) await pg.addInitScript(() => { localStorage.setItem("corps.role.ctxCollapsed", "1"); });
+      await pg.goto(base + url, { waitUntil: "load" });
+      await pg.waitForSelector(".rv-open", { timeout: 5000, state: "attached" });
+      await pg.addStyleTag({ content: css });
+      await pg.evaluate(() => { window.__gs0 = document.querySelector("#gside"); });
+      await pg.waitForTimeout(300);
+    };
+    const roundTrip = async (label, url, collapsed) => {
+      const pg = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await open(pg, url, collapsed);
+      const g0 = await geo(pg);
+      await pg.evaluate(() => document.querySelector(".rv-open").click());   // 真样式下入口是悬浮工具条 (hover 才显), 直接触发
+      await pg.waitForSelector("#cx-body .px-step", { timeout: 5000 });
+      const g1 = await geo(pg);
+      assert.ok(g1.side.vis && g1.side.w === g0.side.w && g1.side.l === g0.side.l, label + ": 打开过程后左栏仍在、宽度不变: " + JSON.stringify([g0.side, g1.side]));
+      assert.ok(g1.sameNode, label + ": 右栏是同一个节点 (不卸载重建)");
+      assert.ok(g1.gs.vis && g1.gs.w > g0.gs.w && g1.gs.pos !== "fixed", label + ": 右栏加宽、仍在文档流里: " + JSON.stringify([g0.gs, g1.gs]));
+      assert.ok(g1.main.w >= 440, label + ": 主区让出但保 ≥440 可读宽度: " + JSON.stringify(g1.main));
+      assert.equal(g1.bodyKind, "proc", label + ": 内容是过程");
+      assert.ok(/过程/.test(g1.title), label + ": 头是「过程」: " + g1.title);
+      assert.ok(!/ov/.test(g1.cls.split(" ").join(" ")) || !g1.cls.split(" ").includes("ov"), label + ": 够宽时不走 sheet");
+      await pg.click("#cx-close");
+      await pg.waitForFunction(() => !document.querySelector("#gside").classList.contains("ctx-proc"), null, { timeout: 5000 }).catch(async (e) => { throw new Error(label + ": 关闭后过程没退: " + JSON.stringify(await pg.evaluate(() => ({ cls: document.querySelector("#gside").className, app: document.querySelector("#app").className, head: document.querySelector("#cx-head").textContent, body: document.querySelector("#cx-body").innerHTML.slice(0, 200) })))); });
+      const g2 = await geo(pg);
+      assert.ok(g2.sameNode, label + ": 关闭后仍是同一个节点");
+      assert.equal(g2.gs.w, g0.gs.w, label + ": 关闭后右栏回到原宽度: " + JSON.stringify([g0.gs, g2.gs]));
+      assert.equal(g2.side.w, g0.side.w, label + ": 关闭后左栏宽度仍不变");
+      if (!collapsed) assert.equal(g2.title, g0.title, label + ": 关闭后右栏头回到打开前: " + JSON.stringify([g0.title, g2.title]));   // 收起态不画内容 (展开时再画), 头文字不比
+      if (collapsed) assert.ok(g0.gs.w <= 34, "收起态是 32px 把手 (含边线): " + g0.gs.w);
+      assert.equal(g2.cls, g0.cls, label + ": 关闭后右栏 class 回到打开前: " + JSON.stringify([g0.cls, g2.cls]));
+      return pg;
+    };
+    await (await roundTrip("房间模式", "/role?id=t-ticket&room=" + enc(G), false)).close();
+    await (await roundTrip("成员模式", "/role?id=t-ticket&role=" + enc(TA), false)).close();
+    await (await roundTrip("右栏原本收起", "/role?id=t-ticket&room=" + enc(G), true)).close();
+    // 断点: 视口 < 左栏 + 440 + 320 时退回全屏 sheet (同窄屏); 变宽后同一个节点回到并排。
+    {
+      const pg = await browser.newPage({ viewport: { width: 900, height: 800 } });
+      await open(pg, "/role?id=t-ticket&room=" + enc(G), false);
+      await pg.evaluate(() => document.querySelector(".rv-open").click());   // 真样式下入口是悬浮工具条 (hover 才显), 直接触发
+      await pg.waitForSelector("#cx-body .px-step", { timeout: 5000 });
+      const gs = await geo(pg);
+      assert.ok(gs.cls.split(" ").includes("ov") && gs.gs.pos === "fixed" && gs.gs.w === 900, "放不下时退回全屏 sheet: " + JSON.stringify(gs));
+      await pg.setViewportSize({ width: 1440, height: 900 });
+      await pg.waitForFunction(() => !document.querySelector("#gside").classList.contains("ov"), null, { timeout: 3000 });
+      const g3 = await geo(pg);
+      assert.ok(g3.sameNode && g3.gs.pos !== "fixed" && g3.bodyKind === "proc" && g3.side.vis, "变宽后同一节点回到并排、过程内容还在: " + JSON.stringify(g3));
+      await pg.close();
+    }
+  }
+
   await browser.close();
   server.close();
 }

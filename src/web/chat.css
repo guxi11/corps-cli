@@ -1364,10 +1364,12 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   .gside.sheet .px-body { margin-left: 0 }
 }
 
-/* 过程打开期间 (宽屏腾得出地方时): 左栏列表让位, 消息列钉在开之前的宽度 —— 消息流不重排、高度不变 (见 setFocus)。 */
+/* 过程 (P4e): 左栏不让位, 右栏原地加宽, 中间主区让出 (chat.js procRoom: 主区保 440px)。
+   宽屏但腾不出 320px 面板时 (.ov) 退回全屏 sheet, 与窄屏同。 */
 @media (min-width: 761px) {
-  .app.proc-open .side { display: none }
-  .app.proc-open .thread-in { box-sizing: border-box; width: var(--flow-w); max-width: 100%; margin-left: auto; margin-right: auto }
+  .app .gside.ov:not([hidden]) { display: flex; flex-direction: column; position: fixed; inset: 0; width: auto; max-width: none; max-height: none; z-index: 30; padding: 0; border: 0; border-radius: 0; box-shadow: none }
+  .gside.ov .cx-resize, .gside.ov .cx-handle, .gside.ov .cx-col { display: none }
+  .gside.ov .px-body { margin-left: 0 }
 }
 
 /* ── duty 统一组件 (chat-workbench §4.5): 状态词在 chat.js 的 DU 表, 颜色只在这里 (--st-* token) ── */

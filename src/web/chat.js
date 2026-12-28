@@ -1559,6 +1559,7 @@
         rs.onpointermove = rs.onpointerup = rs.onpointercancel = null;
         rs.classList.remove('drag'); document.body.classList.remove('sb-dragging');
         try { localStorage.setItem(sbwKey(), String(Math.round(sideEl.getBoundingClientRect().width))); } catch (er) { /* 无痕 */ }
+        if (typeof reflowProc === 'function') reflowProc();
       };
       rs.onpointerup = rs.onpointercancel = done;
     };
@@ -1569,6 +1570,7 @@
     var app = $('#app');
     if (app) app.classList.toggle('side-list', S.view !== 'graph');
     applySbw();
+    if (typeof reflowProc === 'function') reflowProc();   // 视角切换会换左栏宽度 (列表 / 图各记各的), 过程面板跟着重算
     if (typeof drawHome === 'function' && isHome()) drawHome();   // 世界快照每 6s 来一次: 空态的件数跟着走 (没变不动 DOM)
     if (S.pbView !== S.view) { S.pbView = S.view; S.panelBox = null; }   // 列表 / 图两种视角的侧栏宽度不同: 换视角后重读一次面板尺寸
     if (S.view === 'graph') renderGraph(); else renderList();
@@ -1877,7 +1879,12 @@
   S.proc = null;
   var gbody = $('#cx-body'), ghead = $('#cx-head'), ghandle = $('#cx-handle'), gresize = $('#cx-resize');
   var isNarrow = function () { return !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches); };
-  var procWidth = function () { return Math.max(320, Math.min(Math.floor(window.innerWidth * 0.5), S.cx.w)); };
+  // 过程面板的宽度账 (P4e): 左栏不让位, 中间主区让出 —— 主区保 MAIN_MIN 的可读宽度, 面板拿剩下的 (≤ 视口 50%, ≥ PROC_MIN)。
+  // procRoom() = 这一刻面板最多能拿多少; 不到 PROC_MIN = 放不下, 退回全屏 sheet (同窄屏)。断点随左栏宽度走: 视口 ≥ 左栏 + MAIN_MIN + PROC_MIN。
+  var MAIN_MIN = 440, PROC_MIN = 320;
+  var sideNow = function () { var sd = document.querySelector('.side'); return sd ? Math.round(sd.getBoundingClientRect().width) : 0; };
+  var procRoom = function () { return Math.min(Math.floor(window.innerWidth * 0.5), window.innerWidth - sideNow() - MAIN_MIN); };
+  var procWidth = function () { return Math.max(PROC_MIN, Math.min(procRoom(), S.cx.w)); };
   var ctxKey = function () { return D.roomId + '|' + D.role; };
   var ctxMode = function () {
     if (S.pane === 'plan' || S.pane === 'board' || S.pane === 'stats') return '';
@@ -1894,14 +1901,9 @@
     return mode === 'member' && ds ? (ds.owesTotal || 0) + (ds.owedTotal || 0) : 0;
   };
   var CX_TITLE = { room: '房间', member: '成员', proc: '过程' };
-  // 「消息流高度在开关前后不变」: 过程面板加宽会把消息列挤窄、整条流重新折行。宽屏上腾得出地方时 (视口 - 面板 ≥ 流宽 + 边距),
-  // 过程打开期间把左栏列表让出来, 消息列钉在开之前的宽度 (--flow-w) —— 流一个像素不动。腾不出就照常重排 (窄一点的桌面)。
+  // 过程打开时 #app 带 proc-open (只是状态记号, 没有样式): 左栏照旧在, 右栏原地加宽, 中间主区让出 (见 procRoom)。
   var appEl = $('#app');
-  var setFocus = function (w) {
-    if (!appEl) return;
-    appEl.classList.toggle('proc-open', !!w);
-    if (w) appEl.style.setProperty('--flow-w', w + 'px'); else appEl.style.removeProperty('--flow-w');
-  };
+  var setFocus = function (on) { if (appEl) appEl.classList.toggle('proc-open', !!on); };
   // 「成员」模式 (chat-workbench §4.4): 不重复左上名片 (名片只留一行, 详情在名片的展开态) —— 这里只写一行身份 · 正在做什么 · 它欠的 · 它派出未收回的。
   // 欠 / 被欠来自名片的 debts (跨 room, 每张卡带所在 room 名, 点卡进那个 room 并定位到派活行); 空组写一句空态, 不留白。
   // 「正在」与线程底部同一个判据 (D.doing = 此刻最近一轮的最近一次工具调用)。
@@ -1929,14 +1931,15 @@
   var renderGraphSide = function () {
     if (!gside) return;
     var mode = ctxMode();
-    if (!mode) { gside.hidden = true; gside.className = 'gside'; gbody.innerHTML = ''; gbody._mode = ''; gbody._k = ''; ghead.innerHTML = ''; setFocus(0); if (S.gsSheet) { S.gsSheet = false; } return; }
+    if (!mode) { gside.hidden = true; gside.className = 'gside'; gbody.innerHTML = ''; gbody._mode = ''; gbody._k = ''; ghead.innerHTML = ''; setFocus(false); if (S.gsSheet) { S.gsSheet = false; } return; }
     gside.hidden = false;
     var collapsed = mode !== 'proc' && S.cx.collapsed && !isNarrow();   // 窄屏没有把手, 面板是 sheet
-    var wide = mode === 'proc' && !isNarrow();
-    gside.className = 'gside ctx-' + mode + (collapsed ? ' collapsed' : '') + (S.gsSheet ? ' sheet' : '');
+    var wide = mode === 'proc' && !isNarrow() && procRoom() >= PROC_MIN;
+    var ov = mode === 'proc' && !isNarrow() && !wide;   // 宽屏但腾不出 PROC_MIN: 退回全屏 sheet (同窄屏)
+    gside.className = 'gside ctx-' + mode + (collapsed ? ' collapsed' : '') + (S.gsSheet ? ' sheet' : '') + (ov ? ' ov' : '');
     gside.style.width = wide ? procWidth() + 'px' : '';
     gresize.hidden = !wide;
-    setFocus(wide && S.proc ? S.proc.freeze : 0);
+    setFocus(mode === 'proc');
     var n = ctxCount(mode);
     ghandle.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>' + (n ? '<b class="cx-hn" title="未决事项">' + n + '</b>' : '');
     ghandle.title = '展开' + CX_TITLE[mode] + (n ? ' · 未决 ' + n : '');
@@ -1960,6 +1963,9 @@
     if ((el = $('#gs-x'))) el.onclick = function () { setGsSheet(false); };
     if (switched) gbody.scrollTop = S.cx.scroll[mode] || 0;
   };
+  // 视口 / 左栏宽度一变, 过程面板的宽度账要重算 (够就同一节点改宽, 不够就退 sheet, 反之亦然); 正文不重画。
+  var reflowProc = function () { if (S.proc && typeof renderGraphSide === 'function') renderGraphSide(); };
+  window.addEventListener('resize', reflowProc);
   ghandle.addEventListener('click', function () { S.cx.collapsed = false; lsSet(CX_KEY, '0'); renderGraphSide(); });
   var setGsSheet = function (on) {
     if (!on && S.proc) { closeProc(); return; }
@@ -2065,12 +2071,11 @@
     var au = art && art.querySelector('.rv-au');
     S.proc = { msgId: msgId, turnId: turnId, key: ctxKey(), who: au ? au.textContent.trim() : '', steps: [], line: '', live: false, sig: '', state: 'loading', err: '', timer: 0 };
     if (isNarrow()) S.gsSheet = true;
-    else { var fw = inner.clientWidth; S.proc.freeze = fw && window.innerWidth - procWidth() >= fw + 48 ? fw : 0; }
     gbody._mode = '';
     renderGraphSide();
     restoreOpen();
     // 面板加宽会让消息流变窄重排: 把正在看的那条留在视野里。
-    if (art && !isNarrow()) requestAnimationFrame(function () { art.scrollIntoView({ block: 'nearest' }); });
+    if (art && !isNarrow() && !gside.classList.contains('ov')) requestAnimationFrame(function () { art.scrollIntoView({ block: 'nearest' }); });
     fetchProc();
     S.proc.timer = setInterval(fetchProc, 4000);
   };
@@ -2079,7 +2084,7 @@
     S.proc = null;
     S.gsSheet = false;
     gbody._mode = '';
-    setFocus(0);
+    setFocus(false);
     if (!silent) { renderGraphSide(); restoreOpen(); }
   };
   // 线程底部「正在」指示 (IM 的「正在输入」): 本 room 里此刻有轮次在跑的成员 + 它最近一次调用 + 已跑多久。
