@@ -3,6 +3,7 @@
 // 这里只做「给定状态 → 判定 / 新状态」。
 import { createHash } from "node:crypto";
 import { DEFAULT_ACCOUNT, parseNs } from "./account-ns.js";
+import { WEB_CSRF_HEADER } from "./brand-ids.js";
 import { parseThreadRoomId, channelBaseOf } from "./topic-room.js";
 import { dmRoomOfUser, principalOfHuman } from "./user-id.js";
 import { parseWebRoom } from "./web-room.js";
@@ -221,9 +222,9 @@ export const clientIpOf = (remote: string | undefined, xff: string | undefined):
   return isLoopback(remote) && last ? last : remote;
 };
 
-/** CSRF: 必带 x-corps-web: 1, 且 Origin (若有) 的 host 等于请求 Host。 */
+/** CSRF: 必带 `x-corps-web: 1` (WEB_CSRF_HEADER), 且 Origin (若有) 的 host 等于请求 Host。 */
 export const judgeCsrf = (h: { webHeader?: string; origin?: string; host?: string }): WriteVerdict => {
-  if (h.webHeader !== "1") return { ok: false, status: 403, reason: "缺 x-corps-web 头" };
+  if (h.webHeader !== "1") return { ok: false, status: 403, reason: `缺 ${WEB_CSRF_HEADER} 头` };
   if (h.origin !== undefined) {
     const oh = (() => { try { return new URL(h.origin!).host; } catch { return undefined; } })();
     if (!oh || oh !== h.host) return { ok: false, status: 403, reason: "来源 (Origin) 与 Host 不符" };

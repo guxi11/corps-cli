@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import pino from "pino";
-import { ConfigSchema, type Config } from "../src/shared/config.js";
+import { ConfigSchema, webCfgOf, type Config } from "../src/shared/config.js";
 import { instanceCfgOf } from "../src/shared/instance-policy.js";
 import { classifyRoom } from "../src/shared/room-class.js";
 import { isBoundId, kindOf, kindOfId, transportOfRoomId } from "../src/shared/room-kind.js";
@@ -23,6 +23,7 @@ import { createRoomHub } from "../src/daemon/room-hub.js";
 import { createWebChat, type WebChat } from "../src/daemon/web-chat.js";
 import { VIEW_ROUTES } from "../src/daemon/http.js";
 import { WEB_WRITE_ROUTES } from "../src/shared/web-auth.js";
+import { WEB_COOKIE, WEB_CSRF_HEADER } from "../src/shared/brand-ids.js";
 import { createFakeTransport } from "./support/fake-transport.js";
 import { uid } from "./room-fixture.js";
 
@@ -84,9 +85,11 @@ const mkCfg = (dir: string, allow: string[] = ["user:alice"]): Config =>
   ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, wrc: { allowFrom: allow }, daemon: { stateDir: dir } });
 {
   const c = mkCfg("/tmp/x");
-  assert.deepEqual(c.transports.web, { enabled: true, sessionDays: 7, allowPlainHttp: false, linkCode: true, perMinute: 20 });
+  assert.equal(c.transports.web, undefined, "没写这一节: 配置形状与老版本一字不变");
+  assert.deepEqual(webCfgOf(c), { enabled: true, sessionDays: 7, allowPlainHttp: false, linkCode: true, perMinute: 20 });
   assert.equal(instanceCfgOf(c, "web"), undefined, "web 没有自己的 allowFrom / approvers");
-  assert.equal(ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, transports: { web: { perMinute: 5 } } }).transports.web.perMinute, 5);
+  assert.equal(webCfgOf(ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, transports: { web: { perMinute: 5 } } })).perMinute, 5);
+  assert.equal(webCfgOf(ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, transports: { web: { perMinute: 5 } } })).enabled, true, "部分节: 其余取默认");
   assert.throws(() => ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, transports: { web: { sessionDays: 0 } } }));
 }
 
@@ -130,13 +133,15 @@ const mkChat = (): WebChat => createWebChat({
   notify: (i, md) => { notified.push(i.human + ": " + md); },
   linkOf: () => "http://127.0.0.1:7788/role?id=TICKET",
 });
+/** transports.web 是可选节: 测试里整节替换 (webCfgOf 每次现读, 与热配置同路径)。 */
+const setWeb = (patch: Record<string, unknown>): void => { cfg.transports.web = { ...webCfgOf(cfg), ...patch }; };
 let chat = mkChat();
 
 interface Out { status: number; headers: Record<string, string | string[]>; json: any }
 const call = async (route: string, o: { remote?: string | undefined; unix?: boolean; headers?: Record<string, string>; body?: unknown; csrf?: boolean } = {}): Promise<Out> => {
   const payload = o.body === undefined ? "" : JSON.stringify(o.body);
   const req = Object.assign(Readable.from(payload ? [Buffer.from(payload)] : []), {
-    headers: { host: "127.0.0.1:7788", ...(o.csrf === false ? {} : { "x-corps-web": "1" }), ...o.headers },
+    headers: { host: "127.0.0.1:7788", ...(o.csrf === false ? {} : { [WEB_CSRF_HEADER]: "1" }), ...o.headers },
     socket: { remoteAddress: o.unix ? undefined : (o.remote ?? "127.0.0.1") },
   }) as unknown as IncomingMessage;
   const headers: Record<string, string | string[]> = {};
@@ -167,7 +172,9 @@ assert.equal((await call("POST /api/web/open", { body: { to: "bot" } })).status,
 // CSRF / 来源
 assert.equal((await sayAs("", { room: "user:alice", text: "x", nonce: "n0" }, { csrf: false })).status, 403, "缺 x-corps-web");
 assert.equal((await sayAs("", { room: "user:alice", text: "x", nonce: "n0" }, { headers: { origin: "https://evil.example" } })).status, 403, "错 Origin");
-assert.equal((await login("ZZZZZ-ZZZZZ", { csrf: false })).status, 403, "login 也要 x-corps-web");
+assert.equal((await login("ZZZZZ-ZZZZZ", { csrf: false })).status, 403, "login 也要 CSRF 头");
+assert.equal(WEB_CSRF_HEADER, "x-corps-web");
+assert.equal(WEB_COOKIE, "corps_chat");
 
 // 签发前提 ⚑1: 不在 allowFrom 的人拿不到码
 const nobody = chat.issue({ human: "mallory", transport: "wecom" });
@@ -192,7 +199,8 @@ const ok = await login(issued.short.toLowerCase());
 assert.equal(ok.status, 200);
 assert.deepEqual(ok.json.who, { id: "alice", name: "爱丽丝", transport: "wecom" });
 const setCookie = String(ok.headers["set-cookie"]);
-assert.match(setCookie, /^corps_chat=[A-Za-z0-9_-]{43}; HttpOnly; SameSite=Strict; Path=\/; Max-Age=604800$/);
+assert.ok(setCookie.startsWith(WEB_COOKIE + "="));
+assert.match(setCookie, /^[a-z]+_chat=[A-Za-z0-9_-]{43}; HttpOnly; SameSite=Strict; Path=\/; Max-Age=604800$/);
 assert.ok(!/Secure/.test(setCookie), "明文 loopback 不带 Secure");
 const cookie = cookieOf(ok);
 assert.equal((await login(issued.short)).status, 401, "一次性: 再兑失败");
@@ -285,7 +293,7 @@ assert.equal(store.get("chat:wrOther")!.msgs.length, 0, "被拒的话没有落�
 // 每会话限速
 {
   nowMs += 61_000; // 前面的发话滑出窗口
-  cfg.transports.web.perMinute = 2;
+  setWeb({ perMinute: 2 });
   const sent = store.get(wroom)!.msgs.length;
   assert.equal((await sayAs(cookie, { room: wroom, text: "r1", nonce: "rate-1" })).status, 200);
   assert.equal((await sayAs(cookie, { room: wroom, text: "r2", nonce: "rate-2" })).status, 200);
@@ -293,7 +301,7 @@ assert.equal(store.get("chat:wrOther")!.msgs.length, 0, "被拒的话没有落�
   assert.equal(lim.status, 429);
   assert.ok(lim.headers["retry-after"]);
   assert.equal(store.get(wroom)!.msgs.length, sent + 2, "429 的话不落行");
-  cfg.transports.web.perMinute = 20;
+  setWeb({ perMinute: 20 });
   nowMs += 61_000;
 }
 
@@ -307,11 +315,11 @@ assert.equal(store.get("chat:wrOther")!.msgs.length, 0, "被拒的话没有落�
   assert.equal((await sayAs(cookie, { room: wroom, text: "x", nonce: "lan-1" }, { remote: "192.168.1.20" })).status, 403);
   assert.equal((await call("GET /api/web/me", { headers: { cookie }, remote: "192.168.1.20" })).json.ok, true, "只读 me 不受门槛");
   assert.equal((await login(i3.short, { remote: "100.101.5.5" })).status, 200, "tailscale 放行 (码仍有效: LAN 那次没兑)");
-  cfg.transports.web.allowPlainHttp = true;
+  setWeb({ allowPlainHttp: true });
   const i4 = chat.issue(alice);
   if (!i4.ok) throw new Error("issue");
   assert.equal((await login(i4.short, { remote: "192.168.1.20" })).status, 200, "allowPlainHttp 显式放开");
-  cfg.transports.web.allowPlainHttp = false;
+  setWeb({ allowPlainHttp: false });
   const i5 = chat.issue(alice);
   if (!i5.ok) throw new Error("issue");
   assert.equal((await login(i5.short, { unix: true })).status, 200, "控制面 unix socket 视同本机");
@@ -319,11 +327,11 @@ assert.equal(store.get("chat:wrOther")!.msgs.length, 0, "被拒的话没有落�
 
 // 总开关: enabled=false → 写路由 403 / 不签发; 只读 me 照常
 {
-  cfg.transports.web.enabled = false;
+  setWeb({ enabled: false });
   assert.equal((await sayAs(cookie, { room: wroom, text: "x", nonce: "off-1" })).status, 403);
   assert.equal((await login("ZZZZZ-ZZZZZ")).status, 403);
   assert.ok(!chat.issue(alice).ok);
-  cfg.transports.web.enabled = true;
+  setWeb({ enabled: true });
 }
 
 // 重载 (新实例读同一个 sessions.json): 会话仍在; 过期会话作废
@@ -422,7 +430,7 @@ assert.equal(store.get("chat:wrOther")!.msgs.length, 0, "被拒的话没有落�
   assert.equal((await codeRoute({ as: "user:stranger" })).status, 403, "不在 allowFrom");
   cfg.defaultChat = "user:alice";
   assert.equal((await codeRoute({})).status, 200, "缺省 = defaultChat 的人");
-  cfg.transports.web.linkCode = false;
+  setWeb({ linkCode: false });
   assert.ok(!(await codeRoute({ as: "user:alice" })).json.link, "linkCode:false 不给带码链接");
 }
 

@@ -93,6 +93,12 @@ export const header = (suffix: string): string => headerNames(suffix)[0]!;
 export const headerFrom = (get: (name: string) => string | undefined, suffix: string): string | undefined =>
   headerNames(suffix).map(get).find((v) => v !== undefined && v !== "");
 
+// ── chat (web 接入点) ────────────────────────────────────────────────
+// 浏览器 ↔ daemon: 写路由必带的 CSRF 头 `x-corps-web: 1` 与会话 cookie `corps_chat` (docs/design/web-transport.md §4.3 / §4.6)。
+// 新名字、没有旧代 (只写现行名); 前端 web/chat.js 自己拼同样两个字面量 (浏览器里不能 import)。
+export const WEB_CSRF_HEADER = header("web");
+export const WEB_COOKIE = `${BRAND}_chat`;
+
 // ── 自家 CLI 命令 ────────────────────────────────────────────────────
 // `corps` / `corps-cli` / `cli/corps.sh` (旧代 `wezard`) 的调用: 只认命令名在开头 (可带路径), 后面接空白或结尾。
 const SELF_CLI_RE = new RegExp(`^\\s*(?:[^\\s]*/)?(?:${BRAND_ALT})(?:-cli)?(?:\\.sh)?(?:\\s|$)`);

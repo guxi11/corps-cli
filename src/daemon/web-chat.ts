@@ -6,7 +6,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { Logger } from "pino";
-import type { Config } from "../shared/config.js";
+import { webCfgOf, type Config } from "../shared/config.js";
+import { WEB_COOKIE, WEB_CSRF_HEADER } from "../shared/brand-ids.js";
 import { allowFromOf } from "../shared/instance-policy.js";
 import { expandHome } from "../shared/paths.js";
 import { accountOfRoomId, isBoundId, transportOfRoomId } from "../shared/room-kind.js";
@@ -20,7 +21,7 @@ import {
 import { isWebRoom, parseWebRoom, webRoomId } from "../shared/web-room.js";
 import type { Handler } from "./http.js";
 
-export const COOKIE = "corps_chat";
+export const COOKIE = WEB_COOKIE;
 const MAX_BODY = 64 * 1024;
 
 export interface WizardRef { uid: string; name: string }
@@ -115,7 +116,7 @@ const humanWho = (id: string): Who => ({ kind: "human", id });
 export const createWebChat = (deps: WebChatDeps): WebChat => {
   const now = deps.now ?? Date.now;
   const rand = deps.rand ?? ((n: number) => randomBytes(n));
-  const webCfg = () => deps.cfg().transports.web;
+  const webCfg = () => webCfgOf(deps.cfg());
   const dir = join(expandHome(deps.cfg().daemon.stateDir), "web");
   const file = join(dir, "sessions.json");
 
@@ -200,7 +201,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     if (!webCfg().enabled) { reply(res, 403, { ok: false, reason: "web 接入点已关闭 (transports.web.enabled)" }); return true; }
     const tv = judgeTransport(peerOf(req), webCfg().allowPlainHttp);
     if (!tv.ok) { reply(res, tv.status, { ok: false, reason: tv.reason }); return true; }
-    const cv = judgeCsrf({ webHeader: header(req, "x-corps-web"), origin: header(req, "origin"), host: header(req, "host") });
+    const cv = judgeCsrf({ webHeader: header(req, WEB_CSRF_HEADER), origin: header(req, "origin"), host: header(req, "host") });
     if (!cv.ok) { reply(res, cv.status, { ok: false, reason: cv.reason }); return true; }
     return false;
   };

@@ -6,7 +6,7 @@ import { timingSafeEqual, randomBytes, randomUUID } from "node:crypto";
 import { loadOrCreateSvrToken } from "../shared/svr-token.js";
 import { DAEMON_TOKEN_FILE, DAEMON_TOKEN_HEADER } from "../shared/daemon-token.js";
 import { homedir } from "node:os";
-import { TIERS, tiersForBackend, loadConfig, type TierName } from "../shared/config.js";
+import { TIERS, tiersForBackend, loadConfig, webCfgOf, type TierName } from "../shared/config.js";
 import { migrateHome } from "../shared/home.js";
 import { makeLogger } from "../shared/log.js";
 import { memAvailableMb, memShortfall } from "../shared/mem-guard.js";
@@ -654,7 +654,7 @@ const main = async (): Promise<void> => {
     webChat: {
       code: (i) => {
         const r = webChatPort?.issue(i) ?? ({ ok: false, status: 503, reason: "web 接入点还没就绪, 稍后再试" } as const);
-        return r.ok ? { ok: true, text: receiptFor(r, cfg.transports.web.linkCode) } : { ok: false, reason: r.reason };
+        return r.ok ? { ok: true, text: receiptFor(r, webCfgOf(cfg).linkCode) } : { ok: false, reason: r.reason };
       },
       logout: (i) => webChatPort?.revokeAll(i) ?? 0,
     },
