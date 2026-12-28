@@ -4423,7 +4423,7 @@ const main = async (): Promise<void> => {
         memory: wizards.get(target)?.memory ?? [],
         // config_set 的前后对比 (forDiff) 只看不暂存: 那份宪章不会贴进任何 pane。
         bulletins: bulletins.charter(target, !forDiff),
-        tiers: forDiff ? [] : TIERS.map((n) => { const s = tiersForBackend(cfg, o.cli ?? m.sessionInfo(target)?.cli)[n]; return `${n}=${s.model || "默认"}${s.effort ? `·${s.effort}` : ""}`; }),
+        tiers: forDiff ? [] : TIERS.map((n) => { const s = tiersForBackend(cfg, o.cli ?? m.sessionInfo(target)?.cli)[n]; return `${n}=${s.model || "默认"}${s.effort ? `·${s.effort}` : ""}${s.cli ? `@${s.cli}` : ""}`; }),
         notice: roomState(baseOfKey(target))?.notice ?? "",
         chatMemory: sharedMemory("chat", baseOfKey(target)),
         workspaceMemory: (() => {
@@ -5124,7 +5124,8 @@ const main = async (): Promise<void> => {
       });
       const forkBackend = inherit && sourceInfo && existsSync(sourceInfo.jsonlPath)
         && (!spawnCwd || expandHome(spawnCwd) === sourceInfo.cwd) ? sourceInfo.cli : undefined;
-      const pick = pickTier(cfg, b.tier, { model: b.model, effort: askedEffort }, forkBackend);
+      // 继承上下文的克隆 (哪怕 fork 退化) 留在来源后端; 只有白板成员才让档位的 `cli` 字段改道。
+      const pick = pickTier(cfg, b.tier, { model: b.model, effort: askedEffort }, forkBackend ?? (inherit ? sourceInfo?.cli : undefined));
       if (!pick.ok) return { status: 400, body: pick };
       const effort = pick.effort;
       // 别人的会话 fork 不出来就是失败, 不能像克隆自己那样悄悄退化成白板 —— 调用方
