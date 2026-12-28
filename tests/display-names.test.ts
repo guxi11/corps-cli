@@ -4,6 +4,7 @@ import { humanAliasNames, humanShort, meDisplayMap, nickOf, sameHuman, withDispl
 import { meUser } from "../src/shared/user-id.js";
 import { buildRoomFacts } from "../src/shared/room-view.js";
 import { memberLabel } from "../src/shared/room-label.js";
+import { aliasScrub } from "../src/shared/chat-http.js";
 
 const REAL = "feishu:ou_5062c052522f336e7b30bf1149610689";
 const LEGACY = "feishu-ou_5062c052522f336e7b30bf";   // 旧版 normalizeTag 截 32 的写法
@@ -52,5 +53,12 @@ const state: any = {
 {
   const f = buildRoomFacts([state], { nameOf: (w: any) => w.kind === "human" ? "z" : "me-z", roomLabel: (r: string) => r }, undefined, []);
   assert.equal(f[0]!.members.length, 2, "旧写法的人成员 + 真 id 说话人 = 同一个人, 只算一位: " + JSON.stringify(f[0]!.members.map((m: any) => m.who.id)));
+}
+// 系统行正文里的注册名读侧换成显示名 (长的先换: 带 -2 后缀的不被前缀截胡); 没有别名表 = 原样
+{
+  const f: any = { nameAliases: { "me-feishu-ou_5062c052522f336e7b3": "me-z", "me-feishu-ou_5062c052522f336e7b3-2": "me-z·5062" } };
+  const sc = aliasScrub(f);
+  assert.equal(sc({ text: "[corps] ⏰ @z 第 1 次提醒 · .me-feishu-ou_5062c052522f336e7b3 在等你; .me-feishu-ou_5062c052522f336e7b3-2 也在" }).text, "[corps] ⏰ @z 第 1 次提醒 · .me-z 在等你; .me-z·5062 也在");
+  assert.equal(aliasScrub({} as any)({ text: "x" }).text, "x");
 }
 console.log("display-names.test: ok");

@@ -173,6 +173,7 @@ const mergeFacts = (fresh: readonly FactsPush[]): WorldFacts => {
     chatNames: Object.assign({}, ...fresh.map((p) => p.facts.chatNames)) as Record<string, string>,
     // 人名 / 微信 / room 账本快照 / 名字表 / 类表 —— 合并时被整个丢掉就等于远端没有这些面。
     ...(fresh.some((p) => p.facts.humanNames) ? { humanNames: Object.assign({}, ...fresh.map((p) => p.facts.humanNames ?? {})) } : {}),
+    ...(fresh.some((p) => p.facts.nameAliases) ? { nameAliases: Object.assign({}, ...fresh.map((p) => p.facts.nameAliases ?? {})) } : {}),
     ...(fresh.some((p) => p.facts.weixin?.length) ? { weixin: uniq(fresh.flatMap((p) => [...(p.facts.weixin ?? [])]), (x) => x.base) } : {}),
     // room 快照按 id 去重: 同一个 room 只可能由它所在的那台机器推出来。
     ...(fresh.some((p) => p.facts.rooms?.length) ? { rooms: uniq(fresh.flatMap((p) => [...(p.facts.rooms ?? [])]), (r) => r.id) } : {}),

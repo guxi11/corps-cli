@@ -109,6 +109,8 @@ export interface WorldFacts {
   chatNames: Readonly<Record<string, string>>;
   /** human id (human:x) → 显示名; 不在表里的显示裸 id。老 daemon 推来的快照没有。 */
   humanNames?: Readonly<Record<string, string>>;
+  /** 注册名 → 显示名 (只有被换了名的成员, 现为 me 分身): 账本里 daemon 写的系统行正文带着注册名 (`.me-feishu-ou_…`), 读侧按它换成显示名。老 daemon 没有 = 不换。 */
+  nameAliases?: Readonly<Record<string, string>>;
   /** 微信 ClawBot 通道的账号状态, 每个绑定的微信用户一个群 (chat:wx_…)。 */
   weixin?: readonly WorldFactWeixin[];
   /** 领主表 —— 群成员列表用它标出分身所属的领主。老 daemon 快照没有 = 只画名字。 */

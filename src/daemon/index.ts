@@ -4293,6 +4293,7 @@ const main = async (): Promise<void> => {
         },
         // 微信用户的发话人 id 就是它那个群的 chatId: 名字跟着群名走。
         // 用户自设的名字 (user-names.json) 盖过它。
+        nameAliases: Object.fromEntries([...shownMe].flatMap(([t, disp]) => (byTarget.get(t)?.name ? [[byTarget.get(t)!.name, disp] as const] : []))),
         humanNames: {
           ...Object.fromEntries(wx.list().map((a) => [`human:${a.chatId}`, chatNameOf(cfg, `chat:${a.chatId}`)] as const).filter(([, n]) => n)),
           ...humanAliasNames(userNames.table()),

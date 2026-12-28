@@ -200,6 +200,13 @@ const namesOf = (f: WorldFacts): RenderNames => {
   };
 };
 
+/** 账本里 daemon 写的系统行正文带着成员的注册名 (`.me-feishu-ou_…`): 读侧按 facts.nameAliases 换成显示名 (注册名长的先换, 免得被它的前缀截胡)。 */
+export const aliasScrub = (f: WorldFacts) => {
+  const pairs = Object.entries(f.nameAliases ?? {}).sort((a, b) => b[0].length - a[0].length);
+  return <M extends { text: string }>(m: M): M =>
+    pairs.length && m.text ? { ...m, text: pairs.reduce((t, [real, shown]) => t.split(real).join(shown), m.text) } : m;
+};
+
 /** 提示行里的去处: 起过名 / 有聊天名就用名字; 没名字的 dm / adhoc 用成员名 (与前端 roomTitle 同口径), 其余一个短代号。 */
 const roomShortOf = (f: WorldFacts) => {
   const titleOf = new Map((f.rooms ?? []).map((r) => [r.id, r.title] as const));
@@ -421,7 +428,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         verdicts: verdictFacts(s, n),
         // 成员进出 (系统通知): 全量给 (一个 room 的进出再多也是几十条), 前端按 at 插进已加载那一段消息里。
         notes: memberNotes(s, n),
-        msgs: hist.msgs.map(wireMsg(ledgerIndex([s]).lookup, n.nameOf)).map((m) => deco({ ...m, ...(link(m) ? { turn: link(m)! } : {}) })),
+        msgs: hist.msgs.map(wireMsg(ledgerIndex([s]).lookup, n.nameOf)).map(aliasScrub(f)).map((m) => deco({ ...m, ...(link(m) ? { turn: link(m)! } : {}) })),
         total: hist.total,
         ...(hist.earlier ? { earlier: hist.earlier } : {}),
       });
@@ -470,7 +477,8 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       // card=1: 只要名片 (room 视角下左上角仍是 role, 不必为它再算一遍消息与时间轴)。
       if (url.searchParams.get("card") === "1") { json(res, 200, card); return; }
       const lx = ledgerIndex(states);
-      const wire = wireMsg(lx.lookup, n.nameOf);
+      const scrub = aliasScrub(f), wireOne = wireMsg(lx.lookup, n.nameOf);
+      const wire = <M extends RoomMsg>(m: M) => scrub(wireOne(m));
       const hist = uid && states.length
         ? wizardMessages(states, uid, { limit, ...(url.searchParams.get("before") ? { before: url.searchParams.get("before")! } : {}) }, n)
         : { msgs: [] as (RoomMsg & { roomLabel: string })[], total: 0 };
