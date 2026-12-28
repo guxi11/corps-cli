@@ -29,9 +29,9 @@ assert.equal(projectDirFor("/nonexistent/projects/x.jsonl", viaLink) === project
 const ghost = join(root, "gone", "dir.x");
 assert.ok(projects(ghost).endsWith(ghost.replace(/[/.]/g, "-")), "不存在的路径按字面编码");
 
-// spawn 两处都走它。
+// spawn 三处都走它 (tmux 新建 / 备用 / 无头启动计划)。
 const spawn = readFileSync(new URL("../src/daemon/spawn-tmux.ts", import.meta.url), "utf8");
-assert.equal(spawn.split("spawnProjectDir(").length - 1, 2, "buildSpare 与 spawnTmuxInner 都按 realpath 预测 transcript 目录");
+assert.equal(spawn.split("spawnProjectDir(").length - 1, 3, "buildSpare / spawnTmuxInner / headlessLaunchPlan 都按 realpath 预测 transcript 目录");
 
 // 丢会话分支 (行为): 绑定的 pane 没了 + 转录也没了 —— 新群引导化身放掉绑定 (让下一句重开一个), 其余成员保留绑定走 fail-visible。
 // 真 startMirror + 假 tmux (display-message 一律「pane 不在」) + 临时 store; isGuide 由 index.ts 注入的那个谓词。

@@ -17,6 +17,8 @@ export interface HeadlessSpawnDeps {
   log: Logger;
   driver: HeadlessDriver;
   factsOf?: DriverFactsOf;
+  /** 启动参数的来源 (缺省 headlessLaunchPlan: 会写 stateDir 下的会话 hook / MCP 文件、预信任工作区); 测试换替身。 */
+  planOf?: typeof headlessLaunchPlan;
 }
 
 /** spawnTmuxClaude 的外层: 同签名, 判成 headless 时返回 `hl:` pane。 */
@@ -34,7 +36,7 @@ export const headlessAwareSpawn = (real: (a: SpawnArgs) => Promise<SpawnResult>,
       if (cfg.wrc.headless.enabled) log.debug({ target, why: pin ?? v.why }, "headless: 判 tmux");
       return real(args);
     }
-    const planned = headlessLaunchPlan(args);
+    const planned = (deps.planOf ?? headlessLaunchPlan)(args);
     if (!planned.ok) {
       log.warn({ target, reason: planned.reason }, "headless: 启动参数备不出, 回 tmux");
       return real(args);
