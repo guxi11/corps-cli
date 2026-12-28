@@ -1,7 +1,7 @@
 // shared/web-auth.ts (纯): 登录码 / 批 / 三层限流 / §4.4 写入判定 / §4.5 传输门槛 / CSRF。契约 docs/design/web-transport.md §4、§7。
 import assert from "node:assert/strict";
 import {
-  CODE_TTL_MS, EMPTY_LIMITS, LIMITS, SHORT_ALPHABET, clientIpOf, hashCode, isLoopback, isTailscale, issueBatch, judgeCsrf, judgeIssue, judgeRedeem, judgeRoomWrite,
+  CODE_TTL_MS, EMPTY_LIMITS, LIMITS, SHORT_ALPHABET, clientIpOf, hashCode, issuerOfPrincipal, WEB_WRITE_ROUTES, isLoopback, isTailscale, issueBatch, judgeCsrf, judgeIssue, judgeRedeem, judgeRoomWrite,
   judgeSessionRate, judgeTransport, judgeWrite, longCodeOf, normalizeCode, recordFailure, recordIssue, redeemCode, shortCodeOf, showShort, voidAll,
   type CodeTable, type Issuer, type WriteReq,
 } from "../src/shared/web-auth.js";
@@ -178,5 +178,17 @@ assert.equal(judgeCsrf({ webHeader: "0", host: "h:1" }).ok, false);
 assert.equal(judgeCsrf({ webHeader: "1", origin: "http://h:1", host: "h:1" }).ok, true);
 assert.equal(judgeCsrf({ webHeader: "1", origin: "https://evil.com", host: "h:1" }).ok, false, "错 Origin");
 assert.equal(judgeCsrf({ webHeader: "1", origin: "null", host: "h:1" }).ok, false);
+
+// ── 人 principal → 签发人 ──
+assert.deepEqual(issuerOfPrincipal("user:zs"), { human: "zs", transport: "wecom" });
+assert.deepEqual(issuerOfPrincipal("feishu:ou_x"), { human: "feishu:ou_x", transport: "feishu" });
+assert.deepEqual(issuerOfPrincipal("slack@t:U1"), { human: "slack@t:U1", transport: "slack", account: "t" });
+assert.deepEqual(issuerOfPrincipal("wecom@b2:zs"), { human: "wecom@b2:zs", transport: "wecom", account: "b2" });
+for (const bad of ["chat:wrG", "feishu:chat:oc_x", "feishu:user:ou_x", "feishu:thread:a/b", "dm:a|b", "zs", "", "user:"]) assert.equal(issuerOfPrincipal(bad), undefined, bad);
+for (const [h, t] of [["zs", "wecom"], ["feishu:ou_x", "feishu"]] as const) {
+  const i = issuerOfPrincipal(principalOfHuman(h))!;
+  assert.equal(i.human, h); assert.equal(i.transport, t);
+}
+assert.equal(new Set(WEB_WRITE_ROUTES).size, 5);
 
 console.log("web-auth.test.ts ok");

@@ -2,6 +2,7 @@
 // 三层限流, 每次写入的重校验 (§4.4), 传输安全门槛 (§4.5)。随机数与时间都由调用方注入 —— 状态住 daemon/web-chat.ts 的内存里,
 // 这里只做「给定状态 → 判定 / 新状态」。
 import { createHash } from "node:crypto";
+import { DEFAULT_ACCOUNT, parseNs } from "./account-ns.js";
 import { parseThreadRoomId, channelBaseOf } from "./topic-room.js";
 import { dmRoomOfUser, principalOfHuman } from "./user-id.js";
 import { parseWebRoom } from "./web-room.js";
@@ -43,6 +44,16 @@ export const hashCode = (code: string): string => createHash("sha256").update(co
 
 /** 签发人 = 他在某个 IM 上的身份 (human = 账本里的作者 id)。 */
 export interface Issuer { human: string; transport: string; account?: string }
+/** 人的 principal (`user:<id>` / `feishu:ou_x` / `wecom@b2:zs` / `slack@t:U1`) → 签发人; 群 / 单聊 room principal / 认不出 = undefined。
+ *  `corps chat code --as` 与 IM `/chat` 的发话人同一口径 (principalOfHuman 的逆)。 */
+export const issuerOfPrincipal = (p: string): Issuer | undefined => {
+  const t = p.trim();
+  const ns = parseNs(t);
+  if (!ns) return /^user:[^:#\s]+$/.test(t) ? { human: t.slice("user:".length), transport: "wecom" } : undefined;
+  if (/^(chat|thread|user):/.test(ns.rest) || !ns.rest) return undefined;
+  return { human: t, transport: ns.kind, ...(ns.account !== DEFAULT_ACCOUNT ? { account: ns.account } : {}) };
+};
+
 export const issuerKey = (i: Issuer): string => `${i.transport}|${i.account ?? ""}|${i.human}`;
 
 export const CODE_TTL_MS = 5 * 60_000;
@@ -152,9 +163,12 @@ export type WriteVerdict = { ok: true } | { ok: false; status: 400 | 403; reason
 
 const inAllow = (allow: readonly string[], ps: readonly string[]): boolean => allow.includes("all") || ps.some((p) => allow.includes(p));
 
+/** ⚑1 / ⚑2: 签发人本人的 principal 在其实例 allowFrom (或含 all)。签发前与每次写入都判它。 */
+export const selfAllowed = (who: Issuer, selfAllow: readonly string[]): boolean => inAllow(selfAllow, [principalOfHuman(who.human)]);
+
 /** 一个 room 对该人「发话」的口径准入 (不含正文校验): 给 /api/web/me 的 rooms 快照和 judgeWrite 共用。 */
 export const judgeRoomWrite = (r: Omit<WriteReq, "text">): WriteVerdict => {
-  if (!inAllow(r.selfAllow, [principalOfHuman(r.who.human)]))
+  if (!selfAllowed(r.who, r.selfAllow))
     return { ok: false, status: 403, reason: "你已不在放行名单里, 登录已作废", revoke: true };
   const web = parseWebRoom(r.room);
   if (web) {
@@ -216,3 +230,9 @@ export const judgeCsrf = (h: { webHeader?: string; origin?: string; host?: strin
   }
   return { ok: true };
 };
+
+/** 视图端口 (浏览器) 与控制面都挂的 web 路由 (单一来源; 与 shared/chat-http.ts 的 CHAT_ROUTE_KEYS 并列)。svr 不注册它们 (404 = 页面只读)。
+ *  POST /web/code 是控制面专属 (guarded), 不在此列。 */
+export const WEB_WRITE_ROUTES = [
+  "GET /api/web/me", "POST /api/web/login", "POST /api/web/logout", "POST /api/web/say", "POST /api/web/open",
+] as const;

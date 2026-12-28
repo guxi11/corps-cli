@@ -66,6 +66,8 @@ import { createWeixinTransport } from "./transport/weixin/transport.js";
 import { createFeishuTransport } from "./transport/feishu/index.js";
 import { createSlackTransport } from "./transport/slack/index.js";
 import { createWebTransport } from "./transport/web/index.js";
+import { isWebRoom } from "../shared/web-room.js";
+import { createWebChat, receiptFor, type WebChat } from "./web-chat.js";
 import { cardPortOfRegistry } from "./card-port.js";
 import { openSilentPlaceholder, type CardAction, type InboundSink, type ReplyHandle } from "../shared/transport.js";
 import { resolveInboundRoom } from "./inbound-room.js";
@@ -480,6 +482,8 @@ const main = async (): Promise<void> => {
   // room 接线 (wiring A/B): mirror 块里建好后回填 —— 入站包装在更外层, 只能这样拿到。
   let roomHub: RoomHub | undefined;
   let roomStateOf: ((id: string) => RoomState | undefined) | undefined;
+  /** chat (web 接入点) 的服务端: room 块装好后才有; inbound 的 `/chat` 经它签发 / 作废。 */
+  let webChatPort: WebChat | undefined;
   let roomIdsOf: (() => string[]) | undefined;
   let rememberBubble: ((msgid: string, frame: unknown, expires: number) => void) | undefined;
   /** 落行后给人话挂一张持句柄的占位卡 (room 块里回填; 见 heldWindowOf)。 */
@@ -647,6 +651,13 @@ const main = async (): Promise<void> => {
     getNotice: (base) => (getNoticeHook ? getNoticeHook(base) : undefined),
     setNotice: (base, text, by) => (setNoticeHook ? setNoticeHook(base, text, by) : { ok: false, reason: "room 接线还没就绪, 稍后再试" }),
     userNames,
+    webChat: {
+      code: (i) => {
+        const r = webChatPort?.issue(i) ?? ({ ok: false, status: 503, reason: "web 接入点还没就绪, 稍后再试" } as const);
+        return r.ok ? { ok: true, text: receiptFor(r, cfg.transports.web.linkCode) } : { ok: false, reason: r.reason };
+      },
+      logout: (i) => webChatPort?.revokeAll(i) ?? 0,
+    },
     askUserName: nameAsker.observe,
     afterNew: (who) => newSessionNoteHook?.(who),
   });
@@ -1718,6 +1729,8 @@ const main = async (): Promise<void> => {
           },
         });
       }
+      // web 1:1 room: 账本本身就是通道 (网页靠轮询账本看到答复), 没有任何东西要推 (web 适配器的 send 也是 no-op ok)。
+      if (isWebRoom(row.room)) return true;
       const chat = row.room;
       // 出站目标源 (设计稿 §4.2): reply 跟所 re 那行的 src (缺省 = 主源), say / file / notify 回主源。
       // src 缺省路径 = out === chat = 现行为, 存量账本一比特不变。
@@ -1731,10 +1744,14 @@ const main = async (): Promise<void> => {
         ? [...new Set([...(row.to ?? []), ...replied].filter((w) => w.kind === "wizard" && w.id !== row.author.id).map(roomNameOf))]
         : [];
       // 欠人的提问 (need / 点名人的 ask): 正文头加醒目前缀 + @ 被问的人, 账本里的正文不动。
-      const body = plain ? humanAskHead(row, roomNameOf) + addressed(addressees, plain) : "";
+      // web 来的人话 (via:"web", 只有这类 inbound 行会镜像出去): 由 bot 代发进 IM, 正文头 `<显示名> · web：` 标明是谁从网页说的 (显示名走 /me 用户名表)。
+      const webSaid = row.via === "web" && row.author.kind === "human";
+      const body = webSaid ? (plain ? `${displayUser(userNames.table(), row.author.id)} · web：${plain}` : "")
+        : plain ? humanAskHead(row, roomNameOf) + addressed(addressees, plain) : "";
       // 头像 / 尾部署名都由 tracker 从正文头反解 —— 覆盖占位气泡也必须带这个头,
       // 否则那条气泡既没有身份也没有 rolepage 链接 (它就是人点名的那个 wizard 的答复)。
-      const md = roomBubble(authorTarget, body);
+      // web 人话是「人」在说话, 不是系统行: 不套系统头。
+      const md = webSaid ? body : roomBubble(authorTarget, body);
       const plan = planOutbound(out, row, {
         wxOwns: (id) => wx.owns(id),
         isTopic: isChannelRoom,
@@ -1903,6 +1920,27 @@ const main = async (): Promise<void> => {
     http.register("POST /external/rotate", guarded(external.rotateRoute()));
     http.register("GET /external/status", guarded(external.statusRoute()));
     external.syncTokens();
+    // chat (web 接入点) 的写入口 (契约 docs/design/web-transport.md): 五条页面路由控制面与视图口都挂 (视图口的白名单 = WEB_WRITE_ROUTES),
+    // 签发 (`corps chat code`) 只在控制面且要 daemon 口令。落行走 hub.append (与 IM 人话同一扇 judge); 冷目标由唤醒泵的 coldStart 接。
+    const webChat = createWebChat({
+      cfg: () => cfg, log: log.child({ mod: "web" }),
+      state: roomState, roomIds: roomStore.ids,
+      write: (room, ops) => { hub.write(room, ops); },
+      append: (room, d) => hub.append(room, d),
+      wizardByUid: (uid) => { const r = wizards.byUid(uid); return r?.uid && r.name ? { uid: r.uid, name: r.name } : undefined; },
+      wizardByNameOrUid: (q) => {
+        const k = q.replace(/^\./, "");
+        const r = wizards.byUid(k) ?? wizards.byName(k);
+        return r?.uid && r.name ? { uid: r.uid, name: r.name } : undefined;
+      },
+      nameOf: (human) => displayUser(userNames.table(), human),
+      isContainer: async (room) => !!(await registry.of(room)?.isContainer?.(room)),
+      notify: (issuer, md) => { void registry.send(dmRoomOfUser(issuer.human), { md }).catch(() => undefined); },
+      linkOf: (issuer) => chatUrlFor(cfg.daemon, dmRoomOfUser(issuer.human)),
+    });
+    webChatPort = webChat;
+    for (const [key, handler] of Object.entries(webChat.routes)) http.register(key, handler);
+    http.register("POST /web/code", guarded(webChat.codeRoute));
     // boot 摘 lead: leadOf 全关了的, 以及没有 leadOf 的老 lead 名下已无同伴的活 (2026-11-22 admin 选 B)。
     try { settleLeads(true); } catch (e) { log.warn({ mod: "lead", err: errText(e) }, "lead: boot 清扫失败 (不影响启动)"); }
     // boot 对账: 停机期间 / 旧版本落下的 after 欠账 (前置已 done、被点名者没被叫过) 补一条 trigger 行。
