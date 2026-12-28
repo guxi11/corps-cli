@@ -344,7 +344,10 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     const states = rs.ids().flatMap((id) => { try { const s = rs.get(id); return s ? [s] : []; } catch { return []; } });
     const live = new Set(states.map((s) => s.id));
     const archived = (rs.archived?.() ?? []).filter((s) => !live.has(s.id));
-    return states.length ? { ...f, rooms: buildRoomFacts(states, namesOf(f), chFrom(f), archived) } : f;
+    // 账本里存的 title / 预览带着成员的注册名 (web · z ↔ .me-feishu-ou_…): 与消息正文同一张别名表换成显示名。
+    const scrub = scrubNames(f.nameAliases);
+    const shown = (r: RoomFact): RoomFact => ({ ...r, title: scrub(r.title), ...(r.last ? { last: { ...r.last, preview: scrub(r.last.preview) } } : {}) });
+    return states.length ? { ...f, rooms: buildRoomFacts(states, namesOf(f), chFrom(f), archived).map(shown) } : f;
   };
   /** provider 给的原始快照 (daemon: 带 TTL 的采集; svr: 推来的那份); 取不到 = 占位。 */
   const rawFacts = (t: Ticket): Promise<WorldFacts> => Promise.resolve(facts ? facts(t.src) : EMPTY_FACTS).catch(() => EMPTY_FACTS);
@@ -406,7 +409,8 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       const hist = roomHistory(s, { ...(url.searchParams.get("before") ? { before: url.searchParams.get("before")! } : {}), limit, ...(from ? { from } : {}) }, n);
       const link = turnLinker(listRecent(ticket), f);
       const deco = msgDecorator([s], n)(digestOf);
-      const fact = buildRoomFact(s, n, chFrom(f));
+      const fact0 = buildRoomFact(s, n, chFrom(f)), nameScrub = scrubNames(f.nameAliases);
+      const fact = { ...fact0, title: nameScrub(fact0.title) };
       const said = lastSaidAt(s);
       json(res, 200, {
         ok: true, at: now,
