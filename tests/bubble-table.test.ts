@@ -2,7 +2,7 @@
 //   A. 飞书人话: open → 第一条 re 它的 reply cover (成功不再另发) / open 没开成 / cover 被拒撤卡
 //   B. 防孤儿: 到期 close / duty 关账没人 re 它 → close / reload 后过期项清表 / cover 与 sweep 并发不互相撤
 //   C. 企微 frame 项一字不变
-//   D. registry.coverPlaceholder 走出站中间件 (页脚 / 分页) 对真飞书适配器
+//   D. 飞书没有占位气泡 (coverPlaceholder = false); registry.coverPlaceholder 对有占位的传输走出站中间件 (页脚 / 分页)
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +13,7 @@ import { createTransportRegistry } from "../src/daemon/transports.js";
 import { createFeishuTransport } from "../src/daemon/transport/feishu/transport.js";
 import { applyOp, emptyRoom, type RoomOp, type Who } from "../src/shared/room.js";
 import { loadJsonMap } from "../src/shared/json-map-store.js";
-import type { HumanLine, InboundSink, OutboundMiddleware, ReplyHandle } from "../src/shared/transport.js";
+import type { HumanLine, InboundSink, OutboundMiddleware, ReplyHandle, Transport } from "../src/shared/transport.js";
 import { asMessageEvent, createFakeLark, messageEventFixture } from "./support/fake-lark-client.js";
 
 const ok = (what: string): void => console.log(`  ✓ ${what}`);
@@ -207,69 +207,42 @@ const rig = (over: Partial<BubbleTableDeps> & { path?: string; openOk?: boolean;
   ok("企微 frame 项: 记 / 盖 / 过期 / 失败 与改前一致, sweep 不碰");
 }
 
-// ── D. registry.coverPlaceholder × 真飞书适配器 + 出站中间件 ─────────
+// ── D. registry.coverPlaceholder 走出站中间件 (页脚 / 分页); 飞书没有占位气泡 (不再发 interactive 卡) ─────────
 {
   const fake = createFakeLark();
   const feishu = createFeishuTransport({ cfg: { appId: "cli_a5fb0ae6a4000000", appSecret: "s", domain: "feishu", botName: "" }, log: pino({ level: "silent" }), client: fake.client, inboxDir: join(dir, "inbox"), now: () => 5 });
   const lines: HumanLine[] = [];
   const sink: InboundSink = { message: (l) => lines.push(l), action: () => undefined, lifecycle: () => undefined };
   await feishu.start(sink);
-  const reg = createTransportRegistry();
-  reg.register(feishu);
-  const mw: OutboundMiddleware = { name: "foot", before: (_c, m) => ({ ...m, md: m.md + "\n\n— footer" }) };
-  reg.use(mw);
   fake.handlers()!.message(asMessageEvent(messageEventFixture({ message: { message_id: "om_h1", chat_id: "oc_1", chat_type: "group", content: JSON.stringify({ text: "@_user_1 hi" }) } })));
-  const line = lines[0]!;
-  const room = reg.roomOfLine(line)!;
-  assert.equal(room, "feishu:chat:oc_1");
-  // 与 index.ts 的 openCard / coverCard / closeCard 同接线
-  const store = loadJsonMap<Bubble>(file(), (rows) => gcBubbles(rows, Date.now()), { strict: true });
-  const infos: string[] = [];
-  const t = createBubbleTable({
-    store,
-    coverFrame: async () => undefined,
-    openCard: (h, md) => reg.byId(h.transport, h.account)!.placeholder!.open(h, md),
-    coverCard: (rm, h, md) => reg.coverPlaceholder(rm, h, { md }),
-    closeCard: async (h) => { await reg.byId(h.transport, h.account)!.placeholder!.close(h); },
-    rowOpen: () => true,
-    log: { info: (_o, m) => infos.push(m), warn: (_o, m) => infos.push("WARN " + m) },
-  });
-  t.hang("om_h1", room, "r1", line.handle!, "🧙 .w ⏳ 处理中…", Date.now() + 60_000);
-  await tick(); await tick();
-  const card = fake.sent.at(-1)!;
-  assert.equal(card.msgType, "interactive");
-  assert.ok(card.content.includes("处理中"), "首帧是「处理中」卡");
-  assert.equal(await t.cover("om_h1", "🧙 .w\n\n结论"), true);
-  assert.equal(fake.patches.length, 1, "整卡 PATCH 成正文");
-  assert.ok(fake.patches[0]!.content.includes("结论") && fake.patches[0]!.content.includes("— footer"), "盖上去的正文过了出站中间件 (页脚)");
-  assert.equal(fake.sent.length, 1, "盖成功就不另发");
-  // 到期撤卡
-  t.hang("om_h2", room, "r2", line.handle!, "x", Date.now() - 1);
-  await tick(); await tick();
-  await t.sweep();
-  assert.equal(fake.removed.length, 1, "到期撤回 = 删那条卡");
-  // 空答复被中间件丢 → false (卡由调用方 / sweep 善后)
-  const drop: OutboundMiddleware = { name: "gate", before: () => ({ drop: "empty" }) };
+  const room = "feishu:chat:oc_1";
+  assert.equal(feishu.caps.placeholder, null, "飞书不声明占位气泡 (发 interactive 卡会在聊天列表 / 引用里显示 [卡片])");
+  assert.equal(feishu.placeholder, undefined);
+  const regF = createTransportRegistry();
+  regF.register(feishu);
+  assert.equal(await regF.coverPlaceholder(room, lines[0]!.handle!, { md: "x" }), false, "没有占位可盖 = false, 调用方退回普通发送");
+  assert.equal(fake.sent.length, 0);
+  assert.equal(fake.patches.length, 0);
+
+  // 有占位的传输 (假的; 企微 / 微信 / Slack 同形): 盖上去的正文过出站中间件
+  const covers: string[] = [];
+  const withPh: Transport = {
+    ...feishu,
+    caps: { ...feishu.caps, placeholder: { windowMs: 60_000, hold: true } },
+    placeholder: { open: async (h) => h, cover: async (_h, md) => { covers.push(md); return true; }, close: async () => undefined },
+  };
+  const reg = createTransportRegistry();
+  reg.register(withPh);
+  reg.use({ name: "foot", before: (_c, m) => ({ ...m, md: m.md + "\n\n— footer" }) });
+  assert.equal(await reg.coverPlaceholder(room, lines[0]!.handle!, { md: "🧙 .w\n\n结论" }), true);
+  assert.ok(covers[0]!.includes("结论") && covers[0]!.includes("— footer"), "盖上去的正文过了出站中间件 (页脚)");
+  // 空答复被中间件丢 → false
   const reg2 = createTransportRegistry();
-  reg2.register(feishu);
-  reg2.use(drop);
-  const h = (await feishu.placeholder!.open(line.handle!))!;
-  assert.equal(await reg2.coverPlaceholder(room, h, { md: "" }), false);
-  assert.equal(await reg.coverPlaceholder("dm:a|b", h, { md: "x" }), false, "room 没传输 = false");
-  // 适配器 open / cover / close 失败有日志: 用带记录的 log 复核
-  const warns: string[] = [];
-  const fake2 = createFakeLark();
-  const f2 = createFeishuTransport({ cfg: { appId: "cli_a5fb0ae6a4000000", appSecret: "s", domain: "feishu", botName: "" }, log: { child: () => ({}) as never, warn: (_o: unknown, m: string) => warns.push(m), info: () => undefined, debug: () => undefined, error: () => undefined } as never, client: fake2.client, inboxDir: join(dir, "inbox2"), now: () => 5 });
-  const lines2: HumanLine[] = [];
-  await f2.start({ ...sink, message: (l) => lines2.push(l) });
-  fake2.handlers()!.message(asMessageEvent(messageEventFixture({ message: { message_id: "om_h9", chat_id: "oc_1", chat_type: "group", content: JSON.stringify({ text: "@_user_1 hi" }) } })));
-  const hh = (await f2.placeholder!.open(lines2[0]!.handle!))!;
-  fake2.expirePatches();
-  assert.equal(await f2.placeholder!.update!(hh, "x"), false);
-  assert.equal(await f2.placeholder!.cover(hh, "x"), false);
-  assert.equal(await f2.placeholder!.cover({ transport: "feishu", data: {} }, "x"), false);
-  assert.ok(warns.filter((w) => /update 被拒|cover 被拒|没有占位消息 id/.test(w)).length >= 3, "update / cover 被拒不再静默: " + warns.join(" | "));
-  ok("registry.coverPlaceholder 走中间件盖卡 / 到期撤卡 / 被 gate 丢 → false; 适配器 patch 被拒有 warn");
+  reg2.register(withPh);
+  reg2.use({ name: "gate", before: () => ({ drop: "empty" }) } as OutboundMiddleware);
+  assert.equal(await reg2.coverPlaceholder(room, lines[0]!.handle!, { md: "" }), false);
+  assert.equal(await reg.coverPlaceholder("dm:a|b", lines[0]!.handle!, { md: "x" }), false, "room 没传输 = false");
+  ok("registry.coverPlaceholder: 飞书无占位 = false (不发卡); 有占位的传输走中间件盖 / 被 gate 丢 → false");
 }
 
 // ── F. 记号型 (飞书 reaction, ack:true): 不发消息, cover = 摘记号 + 返回 false (答复走普通发送); 到期 / 关账 / 开不成 ──

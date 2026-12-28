@@ -152,11 +152,11 @@ const dflt = makeAddr();
   assert.equal(s.actions[0]!.actor, "feishu@sales:ou_alice");
   assert.equal(s.actions[0]!.handle.account, "sales");
 
-  // 占位气泡句柄带 account
-  const ph = await s.t.placeholder!.open(s.lines[0]!.handle);
+  // 「处理中」记号句柄带 account
+  const ph = await s.t.ack!.open(s.lines[0]!.handle);
   assert.equal(ph?.account, "sales");
   assert.equal(ph?.transport, "feishu");
-  const phd = await d.t.placeholder!.open(d.lines[0]!.handle);
+  const phd = await d.t.ack!.open(d.lines[0]!.handle);
   assert.equal(phd !== undefined && "account" in phd, false, "默认实例的句柄不盖 account");
 
   // 话题 / 容器: 命名账号按自己前缀处理

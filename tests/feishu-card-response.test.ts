@@ -17,7 +17,7 @@ import type { Card, CardAction, InboundSink } from "../src/shared/transport.js";
 import { makeApprovalActionHandler, requestConfirm } from "../src/daemon/approval.js";
 import { cardPortOfRegistry } from "../src/daemon/card-port.js";
 import { createTransportRegistry } from "../src/daemon/transports.js";
-import { markdownCardJson, renderLarkCard } from "../src/daemon/transport/feishu/card.js";
+import { renderLarkCard } from "../src/daemon/transport/feishu/card.js";
 import { createFeishuTransport } from "../src/daemon/transport/feishu/transport.js";
 import type { LarkCardResponse } from "../src/daemon/transport/feishu/types.js";
 import { asCardEvent, cardEventFixture, createFakeLark } from "./support/fake-lark-client.js";
@@ -196,14 +196,6 @@ const rig = async (action: (a: CardAction, t: Rig["t"]) => void | Promise<void>)
   assert.equal((resp2!.card!.data as J).header.template, "grey");
   assert.ok(lines.some((l) => l.msg === "feishu card click: callback response" && l.response === "card"));
   ok("端到端: 确认卡点击 → 回调响应即终态卡 (灰/按钮禁用) → PATCH 兜底; 重复点也有响应");
-}
-
-// ── 5. 占位卡 PATCH 前提 ─────────────────────────────────────────────────────
-{
-  const j = JSON.parse(markdownCardJson("⏳ 处理中…")) as J;
-  assert.equal(j.schema, "2.0");
-  assert.equal(j.config.update_multi, true, "占位卡声明 update_multi (PATCH 前提), 不用再补字段");
-  ok("占位卡 JSON 已带 config.update_multi");
 }
 
 console.log("feishu-card-response: all passed");

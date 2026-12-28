@@ -419,29 +419,18 @@ const parse = (s: { content: string }): J => JSON.parse(s.content);
   ok("入站去重 (message_id / event_id) / 点击补 addr / 掉线重连状态 / stop");
 }
 {
-  // 占位气泡
+  // 没有占位气泡: 不再发 interactive 卡 (聊天列表 / 引用里的 [卡片]); 「就地回一句」退成普通 post 文字
   const { fake, t, lines, sink } = mk();
   await t.start(sink);
+  assert.equal(t.caps.placeholder, null, "飞书不声明占位气泡");
+  assert.equal(t.placeholder, undefined, "也没有 placeholder 对象 (调用方据此退回普通发送)");
   fake.handlers()!.message(asMessageEvent(messageEventFixture({ message: { thread_id: "omt_1", root_id: "om_root1" } })));
-  const h0 = lines[0]!.handle!;
-  const h1 = (await t.placeholder!.open(h0))!;
-  assert.ok(h1, "开占位");
-  assert.equal(fake.sent.at(-1)!.msgType, "interactive");
-  assert.deepEqual([fake.sent.at(-1)!.replyTo, fake.sent.at(-1)!.inThread], [lines[0]!.msgId, true], "话题里回复入站那条");
-  assert.deepEqual(JSON.parse(JSON.stringify(h1)), h1);
-  assert.equal(await t.placeholder!.cover(h1, "答复 **正文**"), true);
-  assert.ok(parse(fake.patches.at(-1)!).body.elements[0].content.includes("答复 **正文**"));
-  const longAnswer = Array.from({ length: 6 }, () => "字".repeat(3000)).join("\n");
-  const nBefore = fake.sent.length;
-  assert.equal(await t.placeholder!.cover(h1, longAnswer), true);
-  assert.ok(fake.sent.length > nBefore, "超长答复: 第一块盖占位, 余下的往后发");
-  await t.placeholder!.close(h1);
-  assert.deepEqual(fake.removed, [(h1.data as J).placeholder], "到点收掉占位气泡");
-  await t.placeholder!.close(h0); // 没开过占位的句柄: 不抛不动作
-  assert.equal(fake.removed.length, 1);
-  assert.equal(await t.placeholder!.cover(h0, "x"), false, "没有占位可盖 = false");
-  assert.equal(await t.placeholder!.open({ transport: "feishu", data: {} }), undefined, "句柄缺地址 = 开不了");
-  ok("占位: 先发卡再 patch / 超长答复 / close 撤回");
+  const r = await t.send({ kind: "thread", container: "oc_1", root: "om_root1" }, { md: "答复 **正文**" });
+  assert.ok(r.ok);
+  assert.equal(fake.sent.at(-1)!.msgType, "post", "答复是 post 文字, 不是 interactive");
+  assert.equal(fake.sent.filter((m) => m.msgType === "interactive").length, 0, "整个过程没发过卡");
+  assert.equal(lines.length, 1);
+  ok("无占位: caps.placeholder = null, 答复走 post");
 }
 {
   // 「处理中」记号: 给入站消息加 reaction, 不发消息; close 摘掉
@@ -471,29 +460,21 @@ const parse = (s: { content: string }): J => JSON.parse(s.content);
   ok("ack: reaction 加 / 摘 / 句柄 JSON 往返 / 无权限 · 缺 id = 静默降级");
 }
 {
-  // 占位气泡: open 首帧 + update 非终态刷新
-  const { fake, t, lines, sink } = mk();
-  await t.start(sink);
-  fake.handlers()!.message(asMessageEvent(messageEventFixture({})));
-  const h0 = lines[0]!.handle!;
-  const text = (m: { content: string }): string => parse(m).body.elements[0].content;
-  await t.placeholder!.open(h0);
-  assert.ok(text(fake.sent.at(-1)!).includes("处理中"), "没给 md = 「处理中」");
-  const h1 = (await t.placeholder!.open(h0, "[详情](https://x/d?t=1) **…**"))!;
-  assert.ok(text(fake.sent.at(-1)!).includes("[详情](https://x/d?t=1)"), "给了 md = 首帧是它 (链接头不丢)");
-  assert.ok(!text(fake.sent.at(-1)!).includes("处理中"));
-  const nPatch = fake.patches.length;
-  assert.equal(await t.placeholder!.update!(h1, "读文件 a.ts…"), true);
-  assert.equal(fake.patches.length, nPatch + 1, "update = 对占位消息 PATCH 一次");
-  assert.ok(text(fake.patches.at(-1)!).includes("读文件 a.ts…"));
-  assert.equal(await t.placeholder!.update!(h1, "跑测试…"), true, "可反复刷新");
-  assert.equal(await t.placeholder!.update!(h1, ""), true, "空串不打断 (卡片不收空 markdown)");
-  assert.equal(await t.placeholder!.update!(h0, "x"), false, "没开过占位的句柄 = false, 不 PATCH");
-  assert.equal(fake.patches.length, nPatch + 3);
-  assert.equal(await t.placeholder!.cover(h1, "终稿"), true, "update 之后照常 cover 收口");
-  fake.expirePatches();
-  assert.equal(await t.placeholder!.update!(h1, "x"), false, "接口拒绝 (超 14 天) = false, 不抛");
-  ok("占位: open 首帧 / update 非终态刷新 / 无占位 · 被拒 = false");
+  // send_file 上限 (飞书): 图片 10MB / 文件 30MB, 超了在上传前当场拒 (不联网), 并告诉人怎么改; 企微数字另在 media.ts
+  const { mkdtempSync, truncateSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { createLarkClient } = await import("../src/daemon/transport/feishu/sdk.js");
+  const api = createLarkClient({ appId: "cli_a5fb0ae6a4000000", appSecret: "s", domain: "feishu", botName: "" }, pino({ level: "silent" })).api;
+  const d = mkdtempSync(join(tmpdir(), "feishu-size-"));
+  const big = (name: string, mb: number): string => { const f = join(d, name); writeFileSync(f, ""); truncateSync(f, mb * 1024 * 1024 + 1); return f; };
+  const img = await api.uploadImage(big("a.png", 10));
+  assert.ok(!img.ok && /图片 .*超过 10MB 上限/.test(img.reason) && img.reason.includes('kind:"file"') && img.reason.includes("30MB"), "图片 >10MB 报错并指向 kind:file / 30MB: " + (img.ok ? "" : img.reason));
+  const file = await api.uploadFile(big("a.zip", 30), "stream", "a.zip");
+  assert.ok(!file.ok && /文件 .*超过 30MB 上限/.test(file.reason), "文件 >30MB 报错: " + (file.ok ? "" : file.reason));
+  const toolsSrc = (await import("node:fs")).readFileSync(new URL("../src/mcp/tools.ts", import.meta.url), "utf8");
+  assert.ok(/send_file[\s\S]*?企微 图片 \/ 视频 mp4 ≤10MB[\s\S]*?飞书 图片 ≤10MB、文件 ≤30MB/.test(toolsSrc), "send_file 描述按传输分开写上限");
+  ok("send_file 上限: 飞书图 10MB / 文件 30MB 预检 + 工具描述分传输");
 }
 {
   // 启动失败 / 下载 / 历史 / 名字

@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Changed
+- **飞书不再发 interactive 卡: 斜杠命令 / 人话的 brief 气泡与 `replyOnInbound` 改成普通 post 文字消息 (人 813a797d.13, 去掉最后的 `[卡片]` 显示)** — 飞书适配器整个摘掉占位气泡 (`caps.placeholder = null`、没有 `Transport.placeholder`; 删 `FeishuApi.remove` / `markdownCardJson` 与占位的 `patchPlaceholder` / 分块覆盖代码)。调用方本来就为「传输没有占位」留了退路, 不用再加分支: `replyOnInbound` 开不了占位 → `registry.send` 一条普通消息 (话题里仍落在话题); brief 气泡 `startBriefTurn` 拿不到占位 → 无句柄、`placeholderWindowOf` = 0 (不挂 `hardTimer`、没有进度 `update`), 收口 `finishBubble` 走既有的 standalone 兜底发 `链接 正文` (带详情链接头), 且该传输压根没有占位时不再当失败记 `brief: bubble finish failed` warn。「处理中」记号仍是 reaction (`Transport.ack`)。企微 / 微信 / Slack 的占位行为不变。测试: `tests/transport-feishu.test.ts` (无占位 · 答复是 post) · `tests/bubble-table.test.ts` D 节 (飞书无占位 → `coverPlaceholder` = false、不发卡; 有占位传输走中间件) · `tests/transport-feishu-account.test.ts` (ack 句柄带 account)。
+- **`send_file` 工具描述按传输写上限** — 企微 图片 / 视频 mp4 ≤10MB、语音 amr ≤2MB、文件 ≤20MB; 飞书 图片 ≤10MB、文件 ≤30MB (`mcp/tools.ts`); 飞书适配器图片超 10MB 的报错补一句「大图改 `kind:"file"` (上限 30MB)」(与企微的提示对齐)。测试 `tests/transport-feishu.test.ts` (真 sdk client 的上传前预检 + 描述断言)。
+
 ### Fixed
 - **飞书入站重投在 daemon 重启后被当新消息重复处理 (`/cost` 被重算多次)** — 同一 `message_id` 在 18:13 / 18:19 / 19:19 被处理 3 次: 飞书未及时收到确认就按 15s / 5min / 1h / 6h 重推, 而去重集合 `seenSet` 只在内存, 每次重启即清空。`feishu/transport.ts` `onMessage` 现在丢弃 `create_time` 比当前早超过 `INBOUND_MAX_AGE_MS` (2 分钟; `createFeishuTransport({maxInboundAgeMs})` 可覆盖, 0 = 关) 的入站事件并 `warn` 一行 (message_id、ageMs); `create_time` 缺 / 非数 / 在未来 (时钟偏差) 一律放行, 不落盘去重。`/cost` / `/usage` 入口各加一行 info 日志 (transport、chat、msgid、who), 便于取证。Slack 的去重同样只在内存 (`slack/index.ts` `seen`), 未改, 另报。测试 `tests/feishu-stale-inbound.test.ts`。
 

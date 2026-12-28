@@ -42,7 +42,7 @@ const keyOf = (field: "image_key" | "file_key") => (b: FeishuBody): { key: strin
 });
 const needKey = (r: Api<{ key: string }>): Api<{ key: string }> => (r.ok && !r.key ? failOf("上传没返回 key") : r);
 
-const tooBig = (what: string, n: number, max: number): ApiFail => failOf(`${what} ${(n / MB).toFixed(1)}MB 超过 ${max / MB}MB 上限`);
+const tooBig = (what: string, n: number, max: number, fix = ""): ApiFail => failOf(`${what} ${(n / MB).toFixed(1)}MB 超过 ${max / MB}MB 上限${fix ? `, ${fix}` : ""}`);
 
 const makeApi = (c: Client): FeishuApi => ({
   botInfo: () =>
@@ -59,7 +59,6 @@ const makeApi = (c: Client): FeishuApi => ({
 
   patch: (messageId, content) => call(() => c.im.message.patch({ path: { message_id: messageId }, data: { content } }), noBody),
 
-  remove: (messageId) => call(() => c.im.message.delete({ path: { message_id: messageId } }), noBody),
 
   react: (messageId, emoji) =>
     call(() => c.im.messageReaction.create({ path: { message_id: messageId }, data: { reaction_type: { emoji_type: emoji } } }), (b) => ({
@@ -71,7 +70,7 @@ const makeApi = (c: Client): FeishuApi => ({
   uploadImage: async (path) => {
     const size = (await stat(path).catch(() => undefined))?.size;
     if (size === undefined) return failOf(`文件不存在: ${path}`);
-    if (size === 0 || size > IMAGE_MAX) return size === 0 ? failOf("空文件") : tooBig("图片", size, IMAGE_MAX);
+    if (size === 0 || size > IMAGE_MAX) return size === 0 ? failOf("空文件") : tooBig("图片", size, IMAGE_MAX, `大图改 kind:\"file\" (上限 ${FILE_MAX / MB}MB)`);
     return call(() => c.im.image.create({ data: { image_type: "message", image: createReadStream(path) } }), keyOf("image_key")).then(needKey);
   },
 

@@ -281,7 +281,8 @@ export const createBriefPresenter = (deps: BriefDeps) => {
         // 给 WeCom 客户端留一点时间完成打字机动画, 再放行 standalone 队列。
         await new Promise<void>((r) => setTimeout(r, BUBBLE_FINISH_SETTLE_MS));
       } catch (e) {
-        log.warn({ sessionId: a.sessionId, err: (e as Error).message }, "brief: bubble finish failed; standalone fallback");
+        // 传输压根没有占位气泡 (飞书: 不发 interactive 卡, 免得显示 [卡片]) 是常态, 直接发普通消息, 不当失败记 warn
+        if (transportOf(b.room)?.placeholder) log.warn({ sessionId: a.sessionId, err: (e as Error).message }, "brief: bubble finish failed; standalone fallback");
         if (content.trim()) raw ? sendRaw(a, content) : sendStandalone(a, content);
       }
     })();

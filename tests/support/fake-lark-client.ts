@@ -23,7 +23,6 @@ export interface FakeLark {
   client: FeishuClient;
   sent: Sent[];
   patches: Array<{ id: string; content: string }>;
-  removed: string[];
   /** 加过 / 摘过的 reaction: add = 现存的 (`<messageId>:<emoji>:<reactionId>`), 摘掉就从里面去掉; unreactCalls = 每次摘的调用。 */
   reactions: string[];
   unreactCalls: string[];
@@ -52,7 +51,6 @@ export interface FakeLark {
 export const createFakeLark = (): FakeLark => {
   const sent: Sent[] = [];
   const patches: FakeLark["patches"] = [];
-  const removed: string[] = [];
   const reactions: string[] = [];
   const unreactCalls: string[] = [];
   let reactDenied = false;
@@ -88,7 +86,6 @@ export const createFakeLark = (): FakeLark => {
       create: async (to, msgType, content) => out({ how: "create", to, msgType, content }),
       reply: async (replyTo, msgType, content, inThread) => out({ how: "reply", replyTo, inThread, msgType, content }),
       patch: async (id, content) => (expired ? failOf("Message can only be modified within 14 days after sending.", { code: 230031 }) : (patches.push({ id, content }), { ok: true })),
-      remove: async (id) => { removed.push(id); return { ok: true }; },
       react: async (id, emoji) => {
         if (reactDenied) return failOf("Access denied. One of the following scopes is required: [im:message.reactions:write_only]", { code: 99991672 });
         const rid = `rx_${++n}`;
@@ -119,7 +116,7 @@ export const createFakeLark = (): FakeLark => {
   };
 
   return {
-    client, sent, patches, removed, reactions, unreactCalls, denyReactions: () => { reactDenied = true; }, uploads, history, listCalls, chats, chatInfoCalls, threads, names,
+    client, sent, patches, reactions, unreactCalls, denyReactions: () => { reactDenied = true; }, uploads, history, listCalls, chats, chatInfoCalls, threads, names,
     handlers: () => h,
     breakNext: (retryable = true) => { broken = { retryable }; },
     expirePatches: () => { expired = true; },

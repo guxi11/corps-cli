@@ -4,7 +4,8 @@
 // caps 取值 (逐项对应官方文档的核实结论, 见 CHANGELOG / 交付说明):
 //   markdown "lark"                post 富文本的 md 标签 (CommonMark + GFM)
 //   maxTextBytes 12_000            post / 卡片内容上限 30KB (230025), 留足 JSON 转义的余量
-//   placeholder windowMs 30min     「先发卡片再 patch」只剩 replyOnInbound / 斜杠命令 brief 这类「就地回一句」在用 (不挂 hold: 人话的「处理中」不再发卡)
+//   placeholder null               没有占位气泡: 「先发 interactive 卡再 patch」会让聊天列表 / 引用里显示 `[卡片]`, 整条退役 ——
+//                                  replyOnInbound / 斜杠命令 brief 拿不到占位就退成一条普通 post 文字消息 (registry.send)
 //   ack windowMs 30min             人话的「处理中」= 给入站那条消息加一个 reaction (OnIt), 不发新消息、聊天列表 / 引用里也不会出现 `[卡片]`; 答复前摘掉, 没人摘就到点撤
 //   cards "native"                 卡片 JSON 2.0, 回调 card.action.trigger 走长连接
 //   cardUpdateWindowMs 14 天       PATCH 更新卡片「仅支持 14 天内发送的消息」(230031)
@@ -17,10 +18,10 @@ import { tmpdir } from "node:os";
 import type { Logger } from "pino";
 import type { Config } from "../../../shared/config.js";
 import type {
-  Ack, Addr, Card, CardAction, CardRef, DownloadResult, HistoryQuery, HumanLine, InboundSink, MediaRef, OutFile, OutMsg, Placeholder,
+  Ack, Addr, Card, CardAction, CardRef, DownloadResult, HistoryQuery, HumanLine, InboundSink, MediaRef, OutFile, OutMsg,
   ReplyHandle, SendResult, Transport, TransportCaps, TransportStatus,
 } from "../../../shared/transport.js";
-import { actionOfCallback, larkCardJson, markdownCardJson, renderLarkCard } from "./card.js";
+import { actionOfCallback, larkCardJson, renderLarkCard } from "./card.js";
 import { makeAddr } from "./addr.js";
 import { DEFAULT_ACCOUNT, validAccountName } from "../../../shared/account-ns.js";
 import { createLarkClient } from "./sdk.js";
@@ -51,7 +52,7 @@ export const ACK_EMOJI = "OnIt";
 export const FEISHU_CAPS: TransportCaps = {
   markdown: "lark",
   maxTextBytes: 12_000,
-  placeholder: { windowMs: 30 * 60_000 },
+  placeholder: null,
   ack: { windowMs: 30 * 60_000 },
   cards: "native",
   cardUpdateWindowMs: 14 * 24 * 3_600_000,
@@ -244,56 +245,9 @@ export const createFeishuTransport = (opts: FeishuOpts): Transport => {
     return true;
   };
 
-  // ── 占位气泡: 先发一张「处理中」卡, 答复到了 patch 成正文; 到点 / reload 后撤回 ──
-  const dataOf = (h: ReplyHandle): { chatId?: string; messageId?: string; root?: string; openId?: string; placeholder?: string; reaction?: string } =>
-    (h.data ?? {}) as { chatId?: string; messageId?: string; root?: string; openId?: string; placeholder?: string; reaction?: string };
-  const addrOfHandle = (d: ReturnType<typeof dataOf>): Addr | undefined =>
-    d.root && d.chatId ? { kind: "thread", container: d.chatId, root: d.root }
-    : d.openId ? { kind: "direct", chat: d.openId }
-    : d.chatId ? { kind: "group", chat: d.chatId }
-    : undefined;
-
-  /** 中立 md → 飞书方言 → 按 maxTextBytes 分块; 至少一块 (空串 = " ", 卡片不接受空 markdown)。 */
-  const chunksOf = (md: string): [string, ...string[]] => {
-    const [first = " ", ...rest] = chunkMd(toLarkMd(md), caps.maxTextBytes);
-    return [first, ...rest];
-  };
-  /** 把一块 md 整卡 PATCH 到句柄上的占位消息 (update / cover 共用); 没开过占位 / 接口拒绝 = false。 */
-  const patchPlaceholder = async (h: ReplyHandle, md: string, what: "update" | "cover"): Promise<boolean> => {
-    const id = dataOf(h).placeholder;
-    if (!id) { log.warn({ what }, "feishu placeholder: 句柄里没有占位消息 id, 没法 patch"); return false; }
-    const r = await api.patch(id, markdownCardJson(md));
-    if (!r.ok) log.warn({ what, messageId: id, reason: r.reason }, `feishu placeholder ${what} 被拒`);
-    return r.ok;
-  };
-
-  const placeholder: Placeholder = {
-    open: async (h, md) => {
-      const d = dataOf(h);
-      const addr = addrOfHandle(d);
-      if (!addr) return undefined;
-      // 回复入站那条 (话题里自动落进话题, 群 / 单聊里是带引用的回复); 首帧 = 调用方给的文本 (brief 的链接头), 没给才是「处理中」
-      const r = await post(destOf(addr, d.messageId), "interactive", markdownCardJson(md ? chunksOf(md)[0] : "⏳ 处理中…"));
-      if (!r.ok) log.warn({ reason: r.reason }, "feishu placeholder open 被拒");
-      return r.ok ? { transport: "feishu", ...acct, data: { ...d, placeholder: r.messageId } } : undefined;
-    },
-    // 非终态刷新 (进度行): 整卡 PATCH 同一条占位消息, 单块即止 (进度行不分页); 没占位 / 被拒 = false
-    update: (h, md) => patchPlaceholder(h, chunksOf(md)[0], "update"),
-    cover: async (h, md) => {
-      const d = dataOf(h);
-      const addr = addrOfHandle(d);
-      const [first, ...rest] = chunksOf(md);
-      if (!(await patchPlaceholder(h, first, "cover"))) return false;
-      // 超长答复: 第一块盖在占位卡上, 余下的照常往后发
-      return !rest.length || !addr ? true : (await send(addr, { md: rest.join("\n") })).ok;
-    },
-    close: async (h) => {
-      const d = dataOf(h);
-      if (!d.placeholder) return;
-      const r = await api.remove(d.placeholder);
-      if (!r.ok) log.warn({ messageId: d.placeholder, reason: r.reason }, "feishu placeholder close (撤回) 被拒");
-    },
-  };
+  // ── 句柄数据 (入站带来, ack 句柄在其上加 reaction id) ──
+  const dataOf = (h: ReplyHandle): { chatId?: string; messageId?: string; root?: string; openId?: string; reaction?: string } =>
+    (h.data ?? {}) as { chatId?: string; messageId?: string; root?: string; openId?: string; reaction?: string };
 
   // ── 「处理中」记号: 给入站那条消息加 reaction, 答复前 / 到点摘掉 (不发消息, 所以没有 cover) ──
   const ack: Ack = {
@@ -455,7 +409,6 @@ export const createFeishuTransport = (opts: FeishuOpts): Transport => {
 
     send,
     createThread,
-    placeholder,
     ack,
     sendCard,
     updateCard,

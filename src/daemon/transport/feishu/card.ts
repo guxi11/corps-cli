@@ -140,10 +140,6 @@ export const renderLarkCard = (card: Card): J => {
 
 export const larkCardJson = (card: Card): string => JSON.stringify(renderLarkCard(card));
 
-/** 占位气泡 / 收口答复用的最小卡: 只有一段 markdown。 */
-export const markdownCardJson = (md: string): string =>
-  JSON.stringify({ schema: "2.0", config: { update_multi: true }, body: { elements: [markdown(md || " ")] } });
-
 // ── 点击 → CardAction ───────────────────────────────────────────────────────
 
 const asValue = (v: unknown): Partial<CallbackValue> | undefined => {
