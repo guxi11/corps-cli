@@ -4,16 +4,16 @@
    那片空白是一道门 —— 点下去就换成对方的视角。其余一律安静。 */
 
 :root {
-  --paper: #eef1f5;   /* 对话底 —— 冷灰, 让白色与视角色的两种气泡都站得住 */
+  --paper: #f7f8fa;   /* 页面底 —— 近白; 对话区是白底 (--card), 别人的气泡 (--them) 与视角色气泡 (--mine) 各沉一档 */
   --card: #fff;
   --ink: #1c2430;
   --mute: #6a7483;
   --faint: #9aa3af;
   --line: #d9dee6;
-  --them: #f3f4f6;    /* 别人说的话 —— 浅灰 */
+  --them: #f2f4f7;    /* 别人说的话 —— 浅灰 */
   --them-soft: #e8eaee;
   --them-line: #d9dce2;
-  --mine: #eef3fd;    /* 当前视角说的话 */
+  --mine: color-mix(in srgb, var(--accent) 8%, #fff);    /* 当前视角说的话: 视角色 8% 底 */
   --mine-soft: #e2eafa;  /* 它内部还要再沉一档的块 (代码/结果/折叠头) */
   --mine-line: #c9d7f3;
   --accent: #2f55c9;  /* 视角色: 名字的点、选中态、自己的气泡描边 */
@@ -26,6 +26,16 @@
   --av-bg: var(--card);
   --av-line: var(--line);
   --av-hot: color-mix(in srgb, var(--accent) 14%, var(--card));
+  /* 状态色只有这五个, 且只用于状态 (docs/design/chat-workbench-redesign.md §3): 进行 · 等人 · 完成 · 异常 / 逾期 · 取消 (中性灰); 各带一档 10% 淡底。 */
+  --st-go: #2f6fed; --st-wait: #b7791f; --st-ok: #1a7f4b; --st-bad: #c0392b; --st-off: #6b7480;
+  --st-go-bg: color-mix(in srgb, var(--st-go) 10%, #fff);
+  --st-wait-bg: color-mix(in srgb, var(--st-wait) 12%, #fff);
+  --st-ok-bg: color-mix(in srgb, var(--st-ok) 10%, #fff);
+  --st-bad-bg: color-mix(in srgb, var(--st-bad) 10%, #fff);
+  --st-off-bg: color-mix(in srgb, var(--st-off) 10%, #fff);
+  /* 字号 / 圆角 */
+  --fs-body: 14px; --fs-sub: 12.5px; --fs-meta: 11.5px;
+  --r-chip: 6px; --r-card: 10px;
 }
 
 html { height: 100% }
@@ -1062,3 +1072,141 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .wm-btns .wm-ok:disabled { opacity: .5; cursor: default }
 .web-toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 70; transform: translate(-50%, 12px); max-width: min(90vw, 420px); padding: 8px 14px; border-radius: 10px; background: #1c2430; color: #fff; font-size: 12.5px; line-height: 1.5; opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s; overflow-wrap: anywhere }
 .web-toast.on { opacity: .95; transform: translate(-50%, 0) }
+
+
+/* ══ 工作台 P1: 消息行 + 成员栏 (docs/design/chat-workbench-redesign.md §3 / §4.2 / §4.4) ═══════════════════
+   本段的选择器都带 .rv-msg.wb / .gside / .app 前缀, 特异性高于 chat.js 末尾内嵌的那份 CSS (它在 chat.css 之后注入, 同级会盖过这里)。
+   P5 清理时再把两处合并。 */
+.thread { background: var(--card) }
+/* 头像: 28 (消息) / 24 (成员栏) —— wizard 圆角方 + tier emoji, 人 圆形 + 名字首字, 系统 灰圆 + 齿轮。 */
+.av-x { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; font-size: 15px; line-height: 1; user-select: none; cursor: pointer }
+.av-x.sm { width: 24px; height: 24px; font-size: 13px }
+.av-w { border-radius: 8px; background: color-mix(in srgb, var(--ink) 5%, #fff); border: 1px solid var(--line); box-sizing: border-box }
+.av-h { border-radius: 50%; color: #fff; font-size: 12.5px; font-weight: 600 }
+.av-x.sm.av-h { font-size: 11.5px }
+.av-h.h0 { background: #3d6fe0 } .av-h.h1 { background: #0f8a6c } .av-h.h2 { background: #c06a14 } .av-h.h3 { background: #8a49c0 }
+.av-h.h4 { background: #c23f6c } .av-h.h5 { background: #2b8aa3 } .av-h.h6 { background: #66762a } .av-h.h7 { background: #7a5f4e }
+.av-s { border-radius: 50%; background: #e4e7ec; color: var(--mute); cursor: default }
+
+/* 一行 = 头像栏 + 消息体; 我 (当前视角) 的话整行镜像, 靠右。 */
+.rv-msg.wb { flex-direction: row; align-items: flex-start; gap: 10px; margin: 0; padding: 0; position: relative }
+.rv-msg.wb.me { flex-direction: row-reverse }
+.rv-msg.wb.cont { margin-top: -10px }
+.rv-avc { flex: none; width: 28px; padding-top: 1px }
+.rv-msg.wb .rv-body { position: relative; flex: 0 1 auto; display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: min(calc(100% - 38px), 760px) }
+.rv-msg.wb.me .rv-body { align-items: flex-end }
+.rv-msg.wb.hand .rv-body { flex: 1 1 auto; max-width: min(calc(100% - 38px), 720px) }
+
+/* 头行: 名字 · 时间 · 至多 1 个状态。去向只在有歧义时才有 (.rv-to)。 */
+.rv-msg.wb .rv-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; max-width: 100%; font-size: var(--fs-meta); line-height: 20px; color: var(--mute) }
+.rv-msg.wb.me .rv-hd { flex-direction: row-reverse }
+.rv-msg.wb .rv-au, .rv-msg.wb .rv-au.human, .rv-msg.wb .rv-au.daemon { font-size: 13px; font-weight: 600; color: var(--ink) }
+.rv-msg.wb .rv-to { color: var(--faint); min-width: 0; overflow-wrap: anywhere }
+.rv-msg.wb .rv-to .rv-tag { color: var(--mute) }
+.rv-msg.wb .rv-rm { font-size: var(--fs-meta) }
+.rv-msg.wb .rv-hd time { color: var(--faint); font-variant-numeric: tabular-nums }
+.rv-st { display: inline-flex; align-items: center; max-width: min(100%, 28em); padding: 0 7px; border-radius: var(--r-chip); font-size: 11px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.rv-st.go { color: var(--st-go); background: var(--st-go-bg) }
+.rv-st.wait { color: var(--st-wait); background: var(--st-wait-bg); font-weight: 600 }
+.rv-st.ok { color: var(--st-ok); background: var(--st-ok-bg) }
+.rv-st.bad { color: var(--st-bad); background: var(--st-bad-bg); font-weight: 600 }
+.rv-st.off { color: var(--st-off); background: var(--st-off-bg) }
+
+/* hover 才出现的行内工具条 (回复 / 过程 / 行 id); 触屏没有 hover, 常显按钮、藏 id。 */
+.rv-tools { position: absolute; top: -13px; right: 0; z-index: 2; display: none; align-items: center; gap: 4px; padding: 1px 4px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 8px #0000001a }
+.rv-msg.wb.me .rv-tools { right: auto; left: 0 }
+.rv-msg.wb:hover .rv-tools, .rv-msg.wb:focus-within .rv-tools { display: inline-flex }
+.rv-tools .rv-id { font: 11px/18px ui-monospace, Menlo, monospace; color: var(--faint); padding: 0 2px }
+.rv-tools .rv-open { border: 0; padding: 0 4px; line-height: 18px }
+.rv-tools .rv-rep { line-height: 18px }
+@media (hover: none) {
+  .rv-tools { position: static; display: inline-flex; order: 9; padding: 0; border: 0; box-shadow: none; background: none }
+  .rv-tools .rv-id { display: none }
+  .rv-tools:not(:has(button)) { display: none }
+}
+
+/* 气泡 */
+.rv-msg.wb .rv-bub { align-self: flex-start; max-width: 100%; box-sizing: border-box; padding: 9px 14px; border: 0; border-radius: var(--r-card); background: var(--them) }
+.rv-msg.wb.me .rv-bub { align-self: flex-end; background: var(--mine) }
+.rv-msg.wb.k-system .rv-bub { background: var(--paper) }
+.rv-msg.wb .rv-tx { font-size: var(--fs-body); line-height: 1.6 }
+.rv-msg.wb .rv-verdict { padding: 0 2px; font-size: var(--fs-meta); color: var(--faint) }
+/* 引用: 永远一行 `↩ 谁: 摘要` (点击跳到原消息)。 */
+.rv-msg.wb .rv-quote { margin: 0 0 6px; flex-wrap: nowrap }
+.rv-msg.wb .rv-quote .rq-it { flex-direction: row; align-items: baseline; gap: 5px; padding: 2px 8px; border-radius: 5px; background: #0000000a; border-left: 2px solid var(--line) }
+.rv-msg.wb .rv-quote .rq-it::before { content: '↩'; flex: none; color: var(--faint); font-size: 11px }
+.rv-msg.wb .rv-quote .rq-who { flex: 0 1 auto; max-width: 45%; font-size: var(--fs-meta); color: var(--mute) }
+.rv-msg.wb .rv-quote .rq-who.human { color: var(--mute) }
+.rv-msg.wb .rv-quote .rq-who::after { content: ':' }
+.rv-msg.wb .rv-quote .rq-tx { flex: 1 1 0; font-size: var(--fs-meta) }
+.rv-msg.wb .rv-quote .rq-rest { flex-basis: 100% }
+/* progress: 紧凑行 —— 无引用、12.5、左侧 2px 蓝条。 */
+.rv-msg.wb.st-prog .rv-bub { padding: 1px 0 1px 10px; border-radius: 0; background: none; border-left: 2px solid var(--st-go) }
+.rv-msg.wb.st-prog .rv-tx { font-size: var(--fs-sub); line-height: 1.55; color: var(--mute) }
+/* need / error: 琥珀 / 红色细条 + 淡底, 一眼看出球在谁手里 */
+.rv-msg.wb.st-need .rv-bub { background: var(--st-wait-bg); box-shadow: inset 3px 0 0 var(--st-wait) }
+.rv-msg.wb.st-err .rv-bub { background: var(--st-bad-bg); box-shadow: inset 3px 0 0 var(--st-bad) }
+
+/* 交代卡: 顶部状态栏 (绿; 取消 = 灰) · 正文 · 底部产物 (commit / ARTIFACT) */
+.rv-msg.wb .rv-card { width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--line); background: var(--card) }
+.rv-msg.wb .rv-card.ok { border-color: color-mix(in srgb, var(--st-ok) 35%, var(--line)) }
+.rv-hbar { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-width: 0; padding: 7px 14px; border: 0; background: var(--st-ok-bg); color: var(--st-ok); font-size: var(--fs-sub); line-height: 1.5; text-align: left; cursor: pointer }
+.rv-card.off .rv-hbar { background: var(--st-off-bg); color: var(--st-off) }
+.rv-hbar:hover { filter: brightness(.97) }
+.rv-hbar b { flex: none; font-weight: 700 }
+.rv-hbar .rv-ht { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); opacity: .85 }
+.rv-hbar .rv-hm { flex: none; font-size: 11px; opacity: .85 }
+.rv-hbar .rv-hd2 { flex: none; margin-left: auto; font-size: var(--fs-meta); opacity: .9 }
+.rv-cb { padding: 10px 14px 12px }
+.rv-arts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line) }
+.rv-art { max-width: 100%; box-sizing: border-box; padding: 0 8px; border-radius: var(--r-chip); background: var(--them); color: var(--ink); font: 11.5px/20px ui-monospace, Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.rv-art::before { color: var(--faint); font-family: -apple-system, BlinkMacSystemFont, sans-serif }
+.rv-art.commit::before { content: 'commit ' }
+.rv-art.file::before { content: '产物 ' }
+
+/* 活动条: 挂在产出它的那条消息里 (头行之下、气泡之上), 一行、无框; 点开才是过程。 */
+.rv-msg.wb .rv-dg { display: inline-flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; box-sizing: border-box; margin: 0; padding: 1px 8px 1px 6px; border: 0; border-radius: var(--r-chip); background: none; color: var(--mute); font-size: 12px; line-height: 20px; text-align: left; cursor: pointer }
+.rv-msg.wb.me .rv-dg { align-self: flex-end }
+.rv-msg.wb .rv-dg:hover { background: var(--them); color: var(--ink) }
+.rv-msg.wb .rv-dg.on { background: var(--st-go-bg); color: var(--st-go); font-weight: 400 }
+.rv-msg.wb .rv-dg .rv-dgt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.rv-gear { flex: none; color: var(--faint) }
+.rv-dg.on .rv-gear { color: inherit }
+/* 过程框: 没有外框 (虚线只留给「草稿 / 未发出」); 里面的步骤块也是实线细框。 */
+.rv-msg.wb .rv-box { align-self: stretch; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; min-width: 0 }
+.rv-msg.wb .rv-box:not([hidden]) { width: min(100%, 720px) }
+.rv-msg.wb .rv-box .steps { border-style: solid; border-color: var(--line); background: var(--card) }
+
+/* 成员栏 (300 宽): 头像 · 全名 / 状态词 · 最近发言; 「对话」「待交代」按钮不抢位置。 */
+.app .gside { width: 300px; padding: 8px 10px }
+.gside .gs-row { gap: 4px; padding-right: 2px; border-radius: 8px }
+.gside .gs-mem { align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px }
+.gside .gs-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px }
+.gside .gs-l1 { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; min-width: 0 }
+.gside .gs-mem .nm { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; font-size: 13px; font-weight: 600; color: var(--ink) }
+.gside .gs-mem.human .nm, .gside .gs-mem.busy .nm { color: var(--ink) }
+.gside .gs-mem.gone .nm { color: var(--faint); font-weight: 400 }
+.gside .gs-l2 { display: flex; align-items: center; gap: 8px; font-size: var(--fs-meta); line-height: 1.5; color: var(--mute) }
+.gs-sw { display: inline-flex; align-items: center; gap: 5px }
+.gs-sw i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--st-off); box-sizing: border-box }
+.gs-sw.st-working { color: var(--st-go) } .gs-sw.st-working i { background: var(--st-go) }
+.gs-sw.st-blocked { color: var(--st-wait); font-weight: 600 } .gs-sw.st-blocked i { background: var(--st-wait) }
+.gs-sw.st-idle i { background: #b3bbc6 }
+.gs-sw.st-asleep { color: var(--faint) } .gs-sw.st-asleep i { background: none; border: 1.5px solid #b3bbc6 }
+.gs-sw.human { color: var(--faint) }
+.gside .gs-ago { min-width: 0; margin: 0; text-align: left; color: var(--faint); font-size: var(--fs-meta) }
+.gside .gs-ago.none { display: none }
+.gs-acts { flex: none; display: inline-flex; align-items: center; gap: 4px }
+.gs-acts .web-talk { opacity: 0 }
+.gs-row:hover .web-talk, .gs-row:focus-within .web-talk { opacity: 1 }
+@media (hover: none) { .gs-acts .web-talk { opacity: 1 } }
+
+/* 窄屏: 头像与间距缩一档, 消息体吃满剩余宽度 */
+@media (max-width: 760px) {
+  .rv-msg.wb { gap: 8px }
+  .rv-avc { width: 24px }
+  .rv-msg.wb .av-x { width: 24px; height: 24px; font-size: 13px }
+  .rv-msg.wb .rv-body, .rv-msg.wb.hand .rv-body { max-width: calc(100% - 32px) }
+  .rv-hbar { flex-wrap: wrap; row-gap: 2px }
+  .rv-hbar .rv-ht { flex-basis: 100%; order: 3; white-space: normal }
+}

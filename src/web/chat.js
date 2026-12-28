@@ -164,8 +164,10 @@
   // 名册还没到 (svr 刚重启, 下一次推送最长 30s 才来) / 名字取不到时, 服务端会拿 id 当名字: 会话 key、uid、room id 永远不是名字。
   // 与 shared/session-label.ts 的 displayName 同一条回落: 有 `#slot` 就用 slot, 否则宁可显示省略号占位也不露 id。
   var ID_LIKE = /^(?:uid|user|chat|group|wezard|dm|adhoc):|^w[0-9a-f]{12}$/;
+  // 没设显示名的外传输用户, 名字是 `me-feishu-ou_5062c0…` 这类由 open id 拼出来的东西: 永不露原始 id, 取不到名字就只留 4 位短 hash (全 id 在服务端 / tooltip)。
+  var OPENID = /(?:[a-z]+-)*(?:ou|oc|om)_([0-9a-f]{6,})[0-9a-f]*/gi;
   var safeName = function (s) {
-    s = String(s == null ? '' : s);
+    s = String(s == null ? '' : s).replace(OPENID, function (_, h) { return '用户 ' + h.slice(0, 4); });
     if (!ID_LIKE.test(s)) return s;
     var h = s.indexOf('#');
     return h >= 0 && h < s.length - 1 ? s.slice(h + 1) : '…';
@@ -183,7 +185,7 @@
   // room 的名字 = 它的显示名 (host 起的 title > 聊天名 > 没起名的 dm / adhoc 用成员名 > 一个短代号)。
   // 不再有「私聊」「临时 room」兜底: 认不出是哪件事。成员名拼法与 shared/room-label.ts 同口径。
   var memberNames = function (r) {
-    var ns = (r && r.members || []).map(function (m) { return m.name; }).filter(Boolean);
+    var ns = (r && r.members || []).map(function (m) { return safeName(m.name); }).filter(Boolean);
     if (ns.length <= 1) return ns[0] || '';
     if (ns.length === 2) return ns.join(' ↔ ');
     return ns.slice(0, 3).join('·') + (ns.length > 3 ? ' 等' + ns.length + '人' : '');
@@ -1512,8 +1514,9 @@
     });
     return out;
   };
+  var GEAR_SVG = '<svg class="rv-gear" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v1.8M8 12.6v1.8M1.6 8h1.8M12.6 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3"/></svg>';
   var dgLine = function (m) {
-    return m.dg && m.turn ? '<button type="button" class="rv-open rv-dg" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="展开 / 收起这一轮的过程"><span class="rv-dgt">' + esc(m.dg) + '</span><i class="rv-och" aria-hidden="true"></i></button>' : '';
+    return m.dg && m.turn ? '<button type="button" class="rv-open rv-dg" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="展开 / 收起这一轮的过程">' + GEAR_SVG + '<span class="rv-dgt">' + esc(m.dg) + '</span><i class="rv-och" aria-hidden="true"></i></button>' : '';
   };
 
   // 右栏头只管「这是哪个窗口」: detail = f(选中的 room, 当前 role)。
@@ -1544,7 +1547,7 @@
   // 每成员: 名字 · 角色 (领主冠 / 队长帽 / 人 / 成员) · 状态 (忙 / 闲 / 冷 / 等审批, 色同关系图) ; 下一行 聪明度 · 最近发言;
   // 名下有「待交代」(= 本 room 账本里 chat_ask / 派活 / 人话开出、他还没 chat_reply done|passed|canceled 的 duty) 的挂一枚可展开的红标。
   // 窄屏 (≤760px) 没有第三列的位置: detail 头右侧一个「成员 N」入口, 把同一份 HTML 当底部抽屉铺出来。
-  var GS_ST = { working: '忙', blocked: '等审批', idle: '闲', asleep: '休眠' };
+  var GS_WORD = { working: '工作中', blocked: '等审批', idle: '空闲', asleep: '休眠' };
   var DUTY_KIND = { ask: '问', task: '派', human: '人话', need: '反问', 'join-req': '入群申请' };
   S.gsOpen = S.gsOpen || {}; S.gsNotice = S.gsNotice || {}; S.gsSheet = false;
   var memberKey = function (m) { return m.kind + ':' + m.id; };
@@ -1592,22 +1595,23 @@
       var mine = byHolder[memberKey(m)] || [], open = !!S.gsOpen[memberKey(m)] && mine.length;
       held += mine.length;
       var cls = 'gs-mem ' + m.kind + (m.busy ? ' busy' : m.alive ? ' alive' : '') + (m.host ? ' host' : '') + (me ? ' me' : '') + (m.gone ? ' gone' : '');
-      // 一行: 状态点 · 名字 · 视角 / host / lead 图标 · (待交代) · 最近发言。学历 / 后端 / 入群方式进 tooltip; 「成员」这种默认值不写。
-      var badges = (me ? '<span class="gs-pov" title="当前视角">👁</span>' : '') +
-        gearBadge(nd.steward, m.host, nd.lead);
-      // 最左边的图标: 人 = 👤; wizard = 按状态着色的聪明程度多边形 (与关系图节点同一套 fill / 虚线), 状态文字进 hover。
+      // 两行: 头像 · 全名 (+ 视角 / host / lead 小标) / 状态词 (带状态色点) · 最近发言。学历 / 后端 / 入群方式进 tooltip; 「对话」「待交代」等按钮在 hover / 选中时才出现。
+      var badges = (me ? '<span class="gs-pov" title="当前视角">👁</span>' : '') + gearBadge(nd.steward, m.host, nd.lead);
       var stWord = st ? (ST_WORD[st] || '') + (cold ? ' · ' + COLD_WORD : '') : '';
-      var lead = m.kind === 'human' ? '<span class="gs-role" title="人">👤</span>' : smartsIcon(nd.smarts, st, cold, stWord) + (st === 'blocked' ? '<b class="gs-blk">等审批</b>' : '');
-      var tip = [(ST_WORD[st] || '') + (cold ? ' · ' + COLD_WORD : ''), smartsTip(nd)].filter(Boolean).join(' · ');
+      var tip = [stWord, smartsTip(nd)].filter(Boolean).join(' · ');
       var tipAll = viaText(m) + (tip ? '\n' + tip : '') + (me ? '\n当前视角' : '');
-      var ago = m.lastAt ? '<span class="gs-ago" data-node="' + esc(nid) + '" title="本 room 最近一条发言: ' + esc(fmtDay(m.lastAt)) + '">' + esc(fmtAgo(m.lastAt).replace(' ', '')) + '</span>' : '<span class="gs-ago none" data-node="' + esc(nid) + '" title="还没发言">—</span>';
+      var lead = avatarHTML({ kind: m.kind }, m.name, nid, 'sm');
+      var stLine = m.kind === 'human' ? '<span class="gs-sw human">人</span>' : '<span class="gs-sw st-' + esc(st || 'idle') + (cold ? ' cold' : '') + '"><i></i>' + esc(GS_WORD[st] || '') + '</span>';
+      var ago = '<span class="gs-ago' + (m.lastAt ? '' : ' none') + '" data-node="' + esc(nid) + '" title="' + (m.lastAt ? '本 room 最近一条发言: ' + esc(fmtDay(m.lastAt)) : '还没发言') + '">' + (m.lastAt ? esc(fmtAgo(m.lastAt).replace(' ', '')) : '') + '</span>';
       var due = mine.length
         ? '<button type="button" class="gs-due' + (open ? ' on' : '') + '" data-due="' + esc(memberKey(m)) + '" aria-expanded="' + (open ? 'true' : 'false') + '" title="本 room 里开给 ta、ta 还没 chat_reply 交代 (done / passed / canceled) 的 duty">待交代 ' + mine.length + '<i class="gs-ch"></i></button>' : '';
       // 时间范围 A: 本 room 里最近一次发言落在所选范围之外 (含还没发言) 的成员, 整行文字淡灰 —— 只是提示「这位在窗口里没动静」, 图不动。
       var quiet = !!WIN && !inWin(m.lastAt);
       return '<div class="gs-item' + (quiet ? ' out' : '') + (idx === firstWz ? ' grp' : '') + '"' + (quiet ? ' title="' + esc('窗口 (' + winLabel() + ') 内没有发言') + '"' : '') + '>' +
         '<div class="gs-row"><button class="' + cls + '" data-node="' + esc(nid) + '" title="' + esc(tipAll) + '">' + lead +
-        '<span class="nm">' + esc(m.name) + (m.foreign ? ' ↗' : '') + '</span>' + badges + '</button>' + due + (m.kind === 'wizard' && !m.gone ? webTalkBtn(m.name, 'web-talk sm') : '') + ago + '</div>' +
+        '<span class="gs-tx"><span class="gs-l1"><span class="nm">' + esc(m.name) + (m.foreign ? ' ↗' : '') + '</span>' + badges + '</span>' +
+        '<span class="gs-l2">' + stLine + ago + '</span></span></button>' +
+        '<span class="gs-acts">' + due + (m.kind === 'wizard' && !m.gone ? webTalkBtn(m.name, 'web-talk sm') : '') + '</span></div>' +
         (open ? '<div class="gs-duties">' + mine.map(dutyHTML).join('') + '</div>' : '') + '</div>';
     }).join('');
     var orphan = duties.length - held;
@@ -1677,14 +1681,8 @@
     var st = m.status && m.status !== 'done' ? chip(m.status, 'st ' + (ST_CLS[m.status] || '')) : '';
     return chip(k, 'kind') + st;
   };
-  // 感知判决 (perceive op): 这条人话被 perceptron 判给了谁、为什么 —— 只在人话行头部露一枚 chip。
-  var verdictTail = function (m) {
-    var v = D.verdicts[m.id];
-    if (!v) return '';
-    return chip('感知 → ' + (v.toNames || []).join(', ') + (v.why ? ' · ' + v.why : ''), 'kind');
-  };
-  var bubbleHTML = function (m) {
-    var quote = quoteHTML(m);
+  var bubbleHTML = function (m, o) {
+    var quote = o && o.noQuote ? '' : quoteHTML(m);
     var files = (m.files || []).map(function (f) { return chip('📎 ' + f.name, 'file'); }).join('');
     var body = m.text && m.text.trim() ? md(m.text) : '';
     if (!body && !files && !m.rems && !quote) return '';
@@ -1700,26 +1698,110 @@
     if (!o.to && o.room) path += arrow;
     return '<div class="rv-mh' + (o.cls ? ' ' + o.cls : '') + '"><span class="rv-path">' + path + '</span>' + (o.tail || '') + '</div>';
   };
-  var msgHTML = function (m, ctx) {
+  // ── 工作台消息行 (chat-workbench-redesign §4.2) ──
+  // 一行 = 头像栏 + 消息体。消息体自上而下: 头行 (名字 · 时间 · 至多 1 个状态) → 活动条 / 过程框 (产出这句话的那一轮, 挂在消息内部) → 气泡。
+  // 三种权重: 人话 / 普通发言 = 标准气泡; progress = 紧凑行 (无引用、细蓝条); 关账回复 (m.closed) = 交代卡。
+  // 「回复」「过程」「行 id」收进 hover 才出现的行内工具条 (触屏常显)。去向 `→ x` 只在有歧义时画。
+  var hueOf = function (s) { var h = 0; s = String(s == null ? '' : s); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h % 8; };
+  // 头像: wizard = 圆角方 + tier emoji (名册节点的 label, 不在前端写 emoji 字面量); 人 = 圆形 + 名字首字 (底色按名字稳定哈希); 其余 (corps 系统) = 灰色齿轮。
+  var avatarHTML = function (who, name, nid, cls) {
+    var k = who && who.kind, node = nid ? ' data-node="' + esc(nid) + '"' : '';
+    if (k === 'human') {
+      var ch = Array.from(String(name || '?').replace(/^[.@]/, ''))[0] || '?';
+      return '<span class="av-x av-h h' + hueOf(name) + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true">' + esc(ch.toUpperCase()) + '</span>';
+    }
+    if (k === 'wizard') return '<span class="av-x av-w' + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true">' + esc(nodeOf(nid).label || WZ.tierEmoji()) + '</span>';
+    return '<span class="av-x av-s' + (cls ? ' ' + cls : '') + '" aria-hidden="true">' + GEAR_SVG + '</span>';
+  };
+  var whoKey = function (w) { return w.kind + ':' + w.id; };
+  var sameWho = function (a, b) {
+    if (a.length !== b.length) return false;
+    var set = {}; a.forEach(function (w) { set[whoKey(w)] = 1; });
+    return b.every(function (w) { return set[whoKey(w)]; });
+  };
+  // 去向: 显式 to > 唤醒了不止一个人的 wakeTo。答提问人 (to 与 reTo 一致) 是默认情况不画; 只有两个人的 room 里单收件人也不画。
+  var shownTo = function (m, ctx) {
+    var list = m.to && m.to.length ? m.to : (m.wakeTo && m.wakeTo.length > 1 ? m.wakeTo : []);
+    if (!list.length) return [];
+    if (m.reTo && m.reTo.length && sameWho(list, m.reTo)) return [];
+    if (!ctx && list.length === 1 && (D.members || []).length <= 2) return [];
+    return list;
+  };
+  // 头行状态位: 至多一个。优先级 需要回复 / 出错 > 取消 / passed > 这条派活的账 > 系统类 kind。
+  var stPill = function (cls, text, title) { return '<span class="rv-st ' + cls + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + esc(text) + '</span>'; };
+  var dutyPill = function (m) {
+    var ds = m.duties || [];
+    if (!ds.length) return '';
+    var now = srvNow(), open = ds.filter(function (d) { return d.open; });
+    var nm = function (d) { return safeName(d.holderName || '?'); };
+    if (open.length) {
+      var oldest = Math.min.apply(null, open.map(function (d) { return d.at; })), late = now - oldest > 3600000;
+      var who = open.slice(0, 2).map(nm).join(', ') + (open.length > 2 ? ' 等 ' + open.length + ' 人' : '');
+      return stPill(late ? 'bad' : 'go', (late ? '逾期 ' : '进行中 · ') + who + ' · ' + bdDur(now - oldest), '这条账还开着: ' + open.map(nm).join(', ') + ' 还没交代');
+    }
+    var d0 = ds[0], okAll = ds.every(function (d) { return d.status === 'done' || d.status === 'passed'; });
+    return stPill(okAll ? 'ok' : 'off', ds.length > 1 ? (okAll ? '全部已交代 · ' : '已收口 · ') + ds.length + ' 人' : (okAll ? '已交代 · ' : '已取消 · ') + nm(d0) + ' · 用时 ' + bdDur((d0.closedAt || d0.at) - d0.at));
+  };
+  var statusSlot = function (m) {
+    if (m.status === 'need') return stPill('wait', '需要回复');
+    if (m.status === 'error') return stPill('bad', '出错');
+    if (!(m.closed && m.closed.length)) {
+      if (m.status === 'canceled') return stPill('off', '已取消');
+      if (m.status === 'passed') return stPill('off', 'passed');
+    }
+    var dp = dutyPill(m);
+    if (dp) return dp;
+    var k = { system: '系统', trigger: '定时', 'join-req': '申请入群', file: '文件' }[m.kind];
+    return k ? stPill('off', k) : '';
+  };
+  // 交代卡: 一条关账回复 (m.closed 非空, 服务端按账本折出来的) —— 顶部状态栏说「交代了哪件事 · 用时」, 底部是产物 (commit / ARTIFACT:)。
+  // 产物从正文里取: `commit <sha>` 与 `ARTIFACT: <路径>` 是交代的书写约定 (见 charter), 不另加字段。
+  var isHandoff = function (m) { return !!(m.closed && m.closed.length && (m.status === 'done' || m.status === 'passed' || m.status === 'canceled')); };
+  var artifactsOf = function (text) {
+    var t = String(text || ''), commits = [], files = [], m, uniq = function (arr, v) { if (arr.indexOf(v) < 0) arr.push(v); };
+    var cre = /\bcommit[s]?\s*[:：]?\s*`?([0-9a-f]{7,40})\b/gi, are = /ARTIFACT\s*[:：]\s*`?([^\s`,;，；]+)/g;
+    while ((m = cre.exec(t))) uniq(commits, m[1].slice(0, 9));
+    while ((m = are.exec(t))) uniq(files, m[1]);
+    return { commits: commits, files: files };
+  };
+  var artifactRow = function (m) {
+    var a = artifactsOf(m.text);
+    var chips = a.commits.map(function (c) { return '<span class="rv-art commit" title="commit ' + esc(c) + '">' + esc(c) + '</span>'; }).concat(
+      a.files.map(function (f) { return '<span class="rv-art file" title="' + esc(f) + '">' + esc(f.split('/').pop() || f) + '</span>'; }));
+    return chips.length ? '<div class="rv-arts">' + chips.join('') + '</div>' : '';
+  };
+  var handoffHTML = function (m) {
+    var c = m.closed[0], ok = c.status === 'done' || c.status === 'passed';
+    var word = c.status === 'canceled' ? '已取消' : c.status === 'passed' ? '已 pass' : '交代';
+    var bar = '<button type="button" class="rv-hbar dt-jump" data-qid="' + esc(c.ask) + '" data-qroom="' + esc(m.room || '') + '" title="点击跳到' + esc(safeName(c.askerName || '?')) + '派活的那一行">' +
+      '<b>' + (ok ? '✓ ' : '⊘ ') + word + '</b>' + (c.title ? '<span class="rv-ht">' + esc(clipText(c.title, 60)) + '</span>' : '') +
+      (m.closed.length > 1 ? '<span class="rv-hm">+' + (m.closed.length - 1) + '</span>' : '') +
+      '<span class="rv-hd2">用时 ' + esc(bdDur(c.closedAt - c.at)) + '</span></button>';
+    var body = m.text && m.text.trim() ? md(m.text) : '';
+    var files = (m.files || []).map(function (f) { return chip('📎 ' + f.name, 'file'); }).join('');
+    return '<div class="rv-bub rv-card ' + (ok ? 'ok' : 'off') + '">' + bar + '<div class="rv-cb">' + (body ? '<div class="rv-tx">' + body + '</div>' : '<p class="rv-empty">(无正文)</p>') +
+      (files ? '<div class="rv-files">' + files + '</div>' : '') + (m.rems || '') + artifactRow(m) + '</div></div>';
+  };
+  var msgHTML = function (m, ctx, cont) {
     var author = nodeIdOf(m.author);
     // 「我」= 当前视角 (role): 它说的行靠右, 其余靠左 —— room 选中与否都一样。
     var me = m.author.kind === 'human' ? author === D.role
       : m.author.kind === 'wizard' && (isRoleId(author) || (!!D.uid && m.author.id === D.uid));
-    var to = whoTags(recipientsOf(m));
-    // 有引用块时不再画裸 id 小标 (↩ 166); 没有 reQuote (老回包) 才退回。
-    var re = m.reQuote ? '' : (m.re || []).map(function (id) { return chip('↩ ' + String(id).split('.').pop(), 're'); }).join('');
+    var to = shownTo(m, ctx), hand = isHandoff(m), prog = m.status === 'progress';
     var room = ctx && m.roomLabel ? roomTagOf(m.room, m.roomLabel) : '';
-    var turn = m.turn && !m.dg ? '<button class="rv-open" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="展开 / 收起这一轮的过程">过程<i class="rv-och" aria-hidden="true"></i></button>' : '';
-    var bub = bubbleHTML(m) || '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>';
-    return '<article class="rv-msg ' + (me ? 'me' : 'them') + ' k-' + esc(m.kind) + '" data-id="' + esc(m.id) + '">' +
-      // 过程发生在这句话之前: 过程框排在头与气泡之上 (框 → 头 → 气泡), 与一轮里「先过程、后回复」的时间顺序一致。
-      '<div class="rv-box" hidden></div>' + dgLine(m) +
-      routeHead({
-        au: '<span class="rv-au ' + esc(m.author.kind) + '" data-node="' + esc(author) + '">' + esc(m.authorName) + '</span>',
-        room: room, to: to,
-        tail: '<time>' + esc(fmtDay(m.at)) + '</time>' + turn + kindStatusTail(m) + dutyTail(m) + re + verdictTail(m) + webReplyBtn(m)
-      }) + bub +
-      '</article>';
+    var head = '<div class="rv-hd"><span class="rv-au ' + esc(m.author.kind) + '" data-node="' + esc(author) + '">' + esc(m.authorName) + '</span>' +
+      (to.length ? '<span class="rv-to">→ ' + whoTags(to) + '</span>' : '') + (room ? '<span class="rv-rm">' + room + '</span>' : '') +
+      '<time title="' + esc(fmtDay(m.at)) + '">' + esc(fmtDay(m.at)) + '</time>' + statusSlot(m) + '</div>';
+    var turnBtn = m.turn && !m.dg ? '<button type="button" class="rv-open" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="展开 / 收起这一轮的过程">过程<i class="rv-och" aria-hidden="true"></i></button>' : '';
+    var tools = '<div class="rv-tools">' + turnBtn + webReplyBtn(m) + '<code class="rv-id" title="消息 id (chat_reply 的 re 写它)">' + esc(m.id) + '</code></div>';
+    var v = D.verdicts && D.verdicts[m.id];
+    var verdict = v ? '<div class="rv-verdict">感知 → ' + esc((v.toNames || []).join(', ')) + (v.why ? ' · ' + esc(v.why) : '') + '</div>' : '';
+    var bub = hand ? handoffHTML(m) : (bubbleHTML(m, { noQuote: prog }) || '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>');
+    return '<article class="rv-msg wb ' + (me ? 'me' : 'them') + ' k-' + esc(m.kind) + (prog ? ' st-prog' : '') + (m.status === 'need' ? ' st-need' : '') + (m.status === 'error' ? ' st-err' : '') + (hand ? ' hand' : '') + (cont ? ' cont' : '') + '" data-id="' + esc(m.id) + '">' +
+      '<div class="rv-avc">' + (cont ? '' : avatarHTML(m.author, m.authorName, author)) + '</div>' +
+      '<div class="rv-body">' + tools + (cont ? '' : head) +
+      // 过程发生在这句话之前: 活动条 / 过程框排在头与气泡之间, 与一轮里「先过程、后回复」的时间顺序一致。
+      dgLine(m) + '<div class="rv-box" hidden></div>' + bub + verdict + '</div></article>';
   };
   // 成员进出 = 居中的小号灰色系统通知 (服务端已把同类连续变动折成一条, 文案也是它写好的)。
   var noteHTML = function (n) {
@@ -1739,9 +1821,20 @@
     return out;
   };
   // </notes-merge>
+  // 同一作者 3 分钟内的连续消息合并 (省头像与头行); 夹着系统通知、交代卡、或换了作者就断开。
+  var CONT_MS = 180000;
+  var contOf = function (prev, m) {
+    return !!prev && prev.author.kind === m.author.kind && prev.author.id === m.author.id && m.at - prev.at < CONT_MS && !isHandoff(prev) && !isHandoff(m) && !(m.turn && prev.turn && m.turn !== prev.turn);
+  };
   var listHTML = function (msgs, ctx, notes, earlier) {
     if (!msgs.length) return '<div class="rv-none">这里还没有消息。</div>';
-    return mergeNotes(msgs, notes, earlier).map(function (x) { return x.note ? noteHTML(x.note) : msgHTML(x.msg, ctx); }).join('');
+    var prev = null;
+    return mergeNotes(msgs, notes, earlier).map(function (x) {
+      if (x.note) { prev = null; return noteHTML(x.note); }
+      var h = msgHTML(x.msg, ctx, contOf(prev, x.msg));
+      prev = x.msg;
+      return h;
+    }).join('');
   };
   // ── wizard 时间轴: 轮次为主线 (入 = 问的那句, 出 = 回复 + 过程框), 账本行挂在轮上 ──
   // 出消息的正文/工具调用是服务端渲染好的 HTML (renderTurnGroup), 直接注入 —— 工具正文
