@@ -261,6 +261,9 @@ export interface Duty {
 export interface RoomState {
   id: string;
   kind?: RoomKind;
+  /** 已折进来的 op 数 (applyOp 每步 +1)。seq 只数消息行, `seen` / join / 改名 / 公告 都不占 seq,
+   *  读侧要判「这个 room 变过没有」(world 整包缓存的签名) 只能看它。不落盘、不进语义。 */
+  rev?: number;
   /** 显示别名 (host 起), 不是索引: 寻址永远用 id。 */
   title?: string;
   /** 自动短名 (频道帖领主总结; 显式 title 优先, 这个只作回落), 寻址不用它。 */
@@ -425,6 +428,7 @@ export const applyOp = (s: RoomState, op: RoomOp): RoomState => {
       break;
     }
   }
+  s.rev = (s.rev ?? 0) + 1;
   return s;
 };
 

@@ -24,13 +24,15 @@
 // 票据可以看全部 role (单用户部署, 名册本来就对每个 wizard 敞开)。
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { SYSTEM_AUTHOR } from "./brand-ids.js";
-import { gzipSync } from "node:zlib";
+import { createHash } from "node:crypto";
+import { gzip, gzipSync } from "node:zlib";
 import type { URL } from "node:url";
 import { baseOfKey } from "./session-label.js";
 import { channelBaseOf } from "./topic-room.js";
 import { memberLabel } from "./room-label.js";
 import { isTurn, turnDone } from "./chat-view.js";
 import { buildWorld, EMPTY_FACTS, withChatNameFallback, withData, type WorldFacts } from "./world.js";
+import { factsDigest } from "./facts-stable.js";
 import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, verdictFacts, type ChannelOf, lastSaidAt, memberNotes, roomCreatedAt, roomHistory, whoRef, wizardMessages, wokeRows, type RoomFact, type RoomMsg } from "./room-view.js";
 import { roomHash, unnamedWizard, unreadCount, type MsgRow, type RenderNames, type RoomState } from "./room.js";
 import { channelOf, makeDirectory, roleInfo, roleStats, sessionsOf, spanKey, type SessionSpan } from "./role-view.js";
@@ -337,14 +339,13 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     const archived = (rs.archived?.() ?? []).filter((s) => !live.has(s.id));
     return states.length ? { ...f, rooms: buildRoomFacts(states, namesOf(f), chFrom(f), archived) } : f;
   };
+  /** provider 给的原始快照 (daemon: 带 TTL 的采集; svr: 推来的那份); 取不到 = 占位。 */
+  const rawFacts = (t: Ticket): Promise<WorldFacts> => Promise.resolve(facts ? facts(t.src) : EMPTY_FACTS).catch(() => EMPTY_FACTS);
+  /** 原始快照 → 这张票据看到的快照 (账本现读的 rooms 盖上去、按记录裁掉久未活动的)。 */
+  const deriveFacts = (f: WorldFacts, t: Ticket, records: readonly DetailRecord[] = listRecent(t)): WorldFacts =>
+    withData(recentFacts(roomsNow(withChatNameFallback(f), t), records, Date.now()), records, Date.now());
   const getFacts = (t: Ticket): Promise<WorldFacts> =>
-    Promise.resolve(facts ? facts(t.src) : EMPTY_FACTS)
-      .then((f) => {
-        const now = Date.now();
-        const records = listRecent(t);
-        return withData(recentFacts(roomsNow(withChatNameFallback(f), t), records, now), records, now);
-      })
-      .catch(() => EMPTY_FACTS);
+    rawFacts(t).then((f) => deriveFacts(f, t)).catch(() => EMPTY_FACTS);
   const listRecent = (t: Ticket): DetailRecord[] => ticketRecords(recentRecords(store.list(), Date.now() - HORIZON_MS), t);
   const statesNow = (t: Ticket): RoomState[] => {
     const rs = liveRooms(t);
@@ -524,27 +525,104 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     });
   });
 
+  // ── /api/world 整包缓存 + 分段省略 ───────────────────────────────────
+  // 载荷 ~1.4MB, 构建 + 序列化 + 压缩约 0.2s 主线程, 前端每 6s 轮询一次, 而绝大多数拍里变的只是几个节点的 lastTs / ctx。
+  // 所以三层: ① 输入签名没变 (快照内容 / 记录 / 各 room 的 op 数) 就整包复用 (含压好的字节);
+  // ② 前端带 `since=<上次的 etag>` 且内容没变, 只回 {unchanged:true};
+  // ③ 内容变了, 前端再带 `have=rooms:<tag>,…` (手里各大块的标签), 没变的大块 (rooms / plans / names …) 不再重传,
+  //    回包 `same:[…]` 点名「这几块沿用你手里的」。老前端不带 since / have → 照旧全量; 老服务端不认它们 → 前端收到的仍是全量。
+  // etag / tag = 内容摘要 (不含 at), 与签名无关, 所以时间过期后重建出同样的内容照样判「没变」。
+  /** 可省略的大块 (合起来占载荷九成以上); 其余字段小, 每次都带。 */
+  const WORLD_BIG = ["rooms", "nodes", "plans", "uidTargets", "names"] as const;
+  interface WorldMemo { sig: string; builtAt: number; etag: string; at: number; tags: Record<string, string>; parts: Record<string, string>; small: string; gz: Map<string, Buffer> }
+  const worldMemo = new Map<string, WorldMemo>();
+  /** (来源 × 视角) 条数上限: 每条 ~1.7MB (原文 + gzip), 看的人不会多。 */
+  const WORLD_MEMO_MAX = 8;
+  /** 世界里有随时间自己变的字段 (runningUntil / 「相关」6h 窗 / 3 天视界): 签名没变也最多复用这么久。 */
+  const WORLD_MEMO_AGE_MS = 20_000;
+  const digest8 = (parts: readonly string[]): string => parts.reduce((h, x) => h.update(x), createHash("md5")).digest("base64url").slice(0, 16);
+  /** 输入签名: 快照内容摘要 + 可见记录 (条数与更新时刻) + 每个 room 的 (id, 已折 op 数) + 归档数。
+   *  room 用 rev 而不是 seq: seen / join / 改名 / 公告都不占 seq, 却会改 unread 与成员。 */
+  const worldSig = (raw: WorldFacts, records: readonly DetailRecord[], states: readonly RoomState[], archived: number): string => {
+    const recs = records.reduce((h, r) => Math.imul(h ^ (lastTsOf(r) % 0x7fffffff), 16777619) | 0, records.length);
+    const rooms = states.reduce((h, s) => h.update(s.id).update(String(s.rev ?? s.seq)).update(","), createHash("md5"));
+    return [factsDigest(raw), recs, states.length, archived, rooms.digest("base64url")].join(":");
+  };
+  /** 构建响应, 按块序列化 (大块各一段 JSON, 其余合成 small), 并给每块一个内容标签。 */
+  const buildWorldMemo = (raw: WorldFacts, ticket: Ticket, url: URL, records: readonly DetailRecord[], states: readonly RoomState[], sig: string, now: number): WorldMemo => {
+    const f = ((): WorldFacts => { try { return deriveFacts(raw, ticket, records); } catch { return EMPTY_FACTS; } })();
+    const self = pickRole(makeDirectory(records, f), ticket, url);
+    const { at, ...w } = buildWorld(records, f, { base: baseOfKey(self), self }, Date.now());
+    // 未读 = 当前查看的 role 在每个 room 里游标之后别人说的行数 (room 账本的 member.seen); 只有 wizard 有游标。
+    const uid = f.wizards.find((x) => x.target === self)?.uid ?? (self.startsWith("uid:") ? self.slice(4) : "");
+    const byRoom = new Map(states.map((s) => [s.id, s] as const));
+    const withUnread = (r: RoomFact) => {
+      const s = uid ? byRoom.get(r.id) : undefined;
+      return { ...withRoomClass(r), unread: s ? unreadCount(s, { kind: "wizard", id: uid }) : 0 };
+    };
+    const body: Record<string, unknown> = {
+      ...w, rooms: w.rooms.map(withUnread), plans: w.plans.map(publicPlan),
+      // 频道 (不是 room): 一组 topic room + host 身份, 前端图上画框用。种子 = daemon 推来的已知频道。
+      channels: buildChannelFacts(w.rooms, f.channels ?? []),
+      // 名字表: room 成员只有 id (uid / userid), 图上与消息里的显示名都从这里取。
+      chatNames: f.chatNames, names: f.names ?? {}, humanNames: f.humanNames ?? {},
+    };
+    const big = new Set<string>(WORLD_BIG);
+    const parts = Object.fromEntries(WORLD_BIG.map((k) => [k, JSON.stringify(body[k])]));
+    const small = JSON.stringify(Object.fromEntries(Object.entries(body).filter(([k]) => !big.has(k))));
+    const tags = Object.fromEntries(WORLD_BIG.map((k) => [k, digest8([parts[k]!])]));
+    return { sig, builtAt: now, at, tags, parts, small, etag: digest8([small, ...WORLD_BIG.map((k) => parts[k]!)]), gz: new Map() };
+  };
+  /** 前端手里各大块的标签 (`have=rooms:ab,plans:cd`); 认不得的键丢掉。 */
+  const haveOf = (url: URL): Map<string, string> =>
+    new Map((url.searchParams.get("have") ?? "").split(",").map((x) => x.split(":") as [string, string | undefined])
+      .filter((kv): kv is [string, string] => (WORLD_BIG as readonly string[]).includes(kv[0]) && !!kv[1]));
+  /** 组装回包: 标签对得上的大块省掉, 点名在 same 里。返回 (字节, 变体键 —— 缓存压缩结果用)。 */
+  const assembleWorld = (m: WorldMemo, have: ReadonlyMap<string, string>): { raw: Buffer; variant: string } => {
+    const same = WORLD_BIG.filter((k) => have.get(k) === m.tags[k]);
+    const inner = m.small.slice(1, -1);
+    const text = `{"ok":true,"at":${m.at},"etag":"${m.etag}","tags":${JSON.stringify(m.tags)}${same.length ? `,"same":${JSON.stringify(same)}` : ""}${inner ? "," + inner : ""}`
+      + WORLD_BIG.filter((k) => !same.includes(k)).map((k) => `,"${k}":${m.parts[k]}`).join("") + "}";
+    return { raw: Buffer.from(text), variant: same.join(",") };
+  };
+  const sendWorld = (res: ServerResponse, m: WorldMemo, have: ReadonlyMap<string, string>): void => {
+    const { raw, variant } = assembleWorld(m, have);
+    res.statusCode = 200;
+    res.setHeader("content-type", "application/json; charset=utf-8");
+    res.setHeader("cache-control", "no-store");
+    if (raw.length < GZIP_MIN || !wantsGzip(res)) { res.end(raw); return; }
+    res.setHeader("content-encoding", "gzip");
+    res.setHeader("vary", "accept-encoding");
+    const cached = m.gz.get(variant);
+    if (cached) { res.end(cached); return; }
+    // 压 1.4MB 约 35ms: 丢给线程池, 不占主线程; 压好的存回缓存 (按省略了哪几块分档), 之后每个浏览器直接发。
+    gzip(raw, (err, z) => {
+      if (err) { res.removeHeader("content-encoding"); res.end(raw); return; }
+      m.gz.set(variant, z);
+      res.end(z);
+    });
+  };
+
   /** 关系图: room 二部图 + 家谱图层。 */
   const world: SimpleHandler = withTicket((ticket, url, res) => {
-    void getFacts(ticket).then((f) => {
+    void rawFacts(ticket).then((raw) => {
       const records = listRecent(ticket);
-      const self = pickRole(makeDirectory(records, f), ticket, url);
-      const { at, ...w } = buildWorld(records, f, { base: baseOfKey(self), self }, Date.now());
-      // 未读 = 当前查看的 role 在每个 room 里游标之后别人说的行数 (room 账本的 member.seen); 只有 wizard 有游标。
-      const uid = f.wizards.find((x) => x.target === self)?.uid ?? (self.startsWith("uid:") ? self.slice(4) : "");
-      const byRoom = new Map(statesNow(ticket).map((s) => [s.id, s] as const));
-      const withUnread = (r: RoomFact) => {
-        const s = uid ? byRoom.get(r.id) : undefined;
-        return { ...withRoomClass(r), unread: s ? unreadCount(s, { kind: "wizard", id: uid }) : 0 };
-      };
-      json(res, 200, {
-        ok: true, at, ...w, rooms: w.rooms.map(withUnread), plans: w.plans.map(publicPlan),
-        // 频道 (不是 room): 一组 topic room + host 身份, 前端图上画框用。种子 = daemon 推来的已知频道。
-        channels: buildChannelFacts(w.rooms, f.channels ?? []),
-        // 名字表: room 成员只有 id (uid / userid), 图上与消息里的显示名都从这里取。
-        chatNames: f.chatNames, names: f.names ?? {}, humanNames: f.humanNames ?? {},
-      });
-    });
+      const states = statesNow(ticket);
+      // 来源也进键: 多 daemon 共 svr 时两个来源的同名视角不能互用。
+      const key = [ticket.src ?? "", ticket.selfTarget, url.searchParams.get("role") ?? ""].join("\u0000");
+      const sig = worldSig(raw, records, states, liveRooms(ticket)?.archived?.().length ?? 0);
+      const now = Date.now();
+      const hit = worldMemo.get(key);
+      const m = hit && hit.sig === sig && now - hit.builtAt < WORLD_MEMO_AGE_MS ? hit : (() => {
+        const fresh = buildWorldMemo(raw, ticket, url, records, states, sig, now);
+        worldMemo.delete(key);
+        worldMemo.set(key, fresh);
+        for (const k of [...worldMemo.keys()].slice(0, Math.max(0, worldMemo.size - WORLD_MEMO_MAX))) worldMemo.delete(k);
+        return fresh;
+      })();
+      if (url.searchParams.get("since") === m.etag) { json(res, 200, { ok: true, unchanged: true, etag: m.etag }); return; }
+      sendWorld(res, m, haveOf(url));
+    }).catch((e: unknown) => { if (!res.headersSent) json(res, 500, { ok: false, error: String((e as Error)?.message ?? e) }); });
   });
 
   const tool: SimpleHandler = withTicket((ticket, url, res) => {
