@@ -60,6 +60,7 @@ import { tailnetIp } from "./tailscale.js";
 import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setWorldFactsProvider, recordCharter, backfillCharter, lastChannelOf, setChannelRef, targetOfSession } from "./detail.js";
 import { findJsonlBySid } from "./session/transcript.js";
 import { EMPTY_FACTS, type WorldFacts, type WorldFactWizard } from "../shared/world.js";
+import { stabilize } from "../shared/facts-stable.js";
 import { clearAutoWindow, initAutoWindowPersistence, setAutoWindow } from "./session-cache.js";
 import { chatOutboundMiddleware, routeRegistryMedia, fileRouteOf, makeMessageHandler, mayCoverPlaceholder, planOutbound, registryRoomOf, topicOutboundSource } from "./outbound.js";
 import { chatOwnerIn } from "../shared/chat-owner.js";
@@ -4304,7 +4305,8 @@ const main = async (): Promise<void> => {
       if (!worldCache || now - worldCache.at > WORLD_TTL_MS) {
         worldCache = {
           at: now,
-          facts: collectWorldFacts().then((f) => (lastGood = f), () => lastGood),
+          // 内容没变就沿用上一份对象: 下游 (/api/world 整包缓存) 按对象身份缓存摘要, 不必每 5s 重算。
+          facts: collectWorldFacts().then((f) => (lastGood = stabilize(lastGood, f)), () => lastGood),
         };
       }
       return worldCache.facts;

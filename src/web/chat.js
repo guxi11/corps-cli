@@ -4106,9 +4106,21 @@
     if (worldReq && S.worldRole === wrole) return worldReq;
     S.worldRole = wrole;
     var wgen = S.worldGen = (S.worldGen || 0) + 1;
-    worldReq = api('api/world', { role: wrole }).then(function (r) {
+    // since = 手里这份世界的 etag (同一视角才带): 内容没变服务端只回 {unchanged:true}, 不再每 6s 传 / 解析 ~1.4MB。老服务端不认 since, 照常回全量。
+    var wsince = S.worldTag && S.worldTag.role === wrole ? S.worldTag.etag : '';
+    // have = 手里各大块 (rooms / nodes / plans …) 的标签: 内容变了但某块没变时, 服务端点名 same:[…] 不再重传那块, 这里用手里的补回去。
+    var wsec = S.worldSec && S.worldSec.role === wrole ? S.worldSec.parts : {};
+    var whave = Object.keys(wsec).map(function (k) { return k + ':' + wsec[k].tag; }).join(',');
+    worldReq = api('api/world', { role: wrole, since: wsince, have: whave }).then(function (r) {
       if (wgen !== S.worldGen) return r;
       worldReq = null;
+      if (r.ok && r.same && r.same.length) r = Object.assign({}, r, r.same.reduce(function (o, k) { if (wsec[k]) o[k] = wsec[k].val; return o; }, {}));
+      if (r.ok && r.unchanged && wsince) {
+        // 世界没变: 手里的 W 就是最新, 只做每拍本来就要做的两件事 (重画侧栏的相对时间 / 名片 30s 一刷)。
+        renderSide();
+        if (D.roomId && D.role && Date.now() - (S.cardAt || 0) > 30000) loadCard();
+        return r;
+      }
       if (!r.ok) { convsEl.innerHTML = '<div class="rv-none">' + esc(r.error || '世界视图加载失败') + '</div>'; return; }
       // 名册缺席 (svr 刚重启, 还没收到 daemon 推来的快照): 这份回包里的名字全是 id。已有一份好的就原样留着, 不拿 id 覆盖;
       // 没有好的 (首屏) 就用占位名先画, 2s 后重取, 名册一到立刻补上 —— 不让 id 当名字露出来。
@@ -4116,6 +4128,8 @@
       W.at = r.at; W.rooms = r.rooms || []; W.nodes = (r.nodes || []).map(function (n) { return n.name && ID_LIKE.test(n.name) ? Object.assign({}, n, { name: safeName(n.name) }) : n; });
       W.channels = r.channels || []; W.uidTargets = r.uidTargets || {}; W.chatNames = r.chatNames || {}; W.names = r.names || {}; W.degraded = !!r.degraded;
       if (!r.degraded) W.good = true; else scheduleWorldRetry();
+      S.worldTag = !r.degraded && r.etag ? { role: wrole, etag: r.etag } : null;
+      S.worldSec = !r.degraded && r.tags ? { role: wrole, parts: Object.keys(r.tags).reduce(function (o, k) { if (r[k] !== undefined) o[k] = { tag: r.tags[k], val: r[k] }; return o; }, {}) } : null;
       // 日程栏要的 plans / 定时任务: 名册快照里就是全量 (带 gate 与出错), 每 6s 一次, 开着就看得到最新。
       W.plans = r.plans || []; W.schedules = r.schedules || [];
       renderSide();

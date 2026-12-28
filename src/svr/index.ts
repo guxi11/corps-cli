@@ -30,6 +30,7 @@ import { openSeenLog } from "../shared/seen-log.js";
 import { EMPTY_FACTS, type WorldFacts } from "../shared/world.js";
 import { resolvePublicHost } from "../shared/lan-ip.js";
 import { loadFacts, saveFacts } from "./facts-store.js";
+import { stabilize } from "../shared/facts-stable.js";
 import { loadConfig } from "../shared/config.js";
 import { roomsDirOf } from "../shared/room.js";
 import { createStatsReader, statsDirOf } from "../shared/stats-store.js";
@@ -203,13 +204,22 @@ const main = async (): Promise<void> => {
   // 最多旧 30s, 与平时一样新; 停机久了的自然过期, 不会让陈旧名册冒充现状。
   const factsPath = join(stateDir, "facts.json");
   const factsBySource = loadFacts(factsPath, Date.now(), FACTS_TTL_MS);
+  const mergeMemo = new Map<string, { parts: readonly WorldFacts[]; out: WorldFacts }>();
   // src = 票据的来源 daemon: 只给它自己那一份 (没推过 / 过期了 = 缺席, 不拿别的 daemon 的名册顶上 ——
   // 同机多 daemon 的 target / room id / 名字可能相同, 合并会互相覆盖)。没有 src 的票据 (旧 daemon 签的) 看合并视图。
   const currentFacts = (src?: string): WorldFacts => {
     const cut = Date.now() - FACTS_TTL_MS;
     for (const [k] of [...factsBySource].filter(([, v]) => v.at <= cut)) factsBySource.delete(k);
     const fresh = [...factsBySource].filter(([k]) => !src || k === src);
-    return fresh.length ? mergeFacts(fresh.map(([source, v]) => ({ source, facts: v.facts }))) : EMPTY_FACTS;
+    if (!fresh.length) return EMPTY_FACTS;
+    // 合并结果按各来源快照的对象身份缓存 (见下: 推送内容没变就沿用旧对象): 同一份输入不再每个请求拼一遍新对象,
+    // /api/world 的整包缓存才认得出「没变」。
+    const parts = fresh.map(([, v]) => v.facts);
+    const memo = mergeMemo.get(src ?? "");
+    if (memo && memo.parts.length === parts.length && parts.every((p, i) => p === memo.parts[i])) return memo.out;
+    const out = mergeFacts(fresh.map(([source, v]) => ({ source, facts: v.facts })));
+    mergeMemo.set(src ?? "", { parts, out });
+    return out;
   };
   // Chat 视图 (SPA + JSON API + SSE) 与 daemon 完全同源 —— svr 侧的记录是 POST /d
   // 推过来的, store.subscribe 一样会触发, 所以远端浏览也是实时的。
@@ -273,7 +283,8 @@ const main = async (): Promise<void> => {
         try { parsed = JSON.parse(body.toString("utf8")); }
         catch { json(res, 400, { ok: false, error: "invalid json" }); return; }
         if (!isFactsPush(parsed)) { json(res, 400, { ok: false, error: "invalid world facts" }); return; }
-        factsBySource.set(parsed.source, { at: Date.now(), facts: parsed.facts, ...(typeof parsed.roomsDir === "string" && parsed.roomsDir ? { roomsDir: parsed.roomsDir } : {}), ...(typeof parsed.statsDir === "string" && parsed.statsDir ? { statsDir: parsed.statsDir } : {}) });
+        // 内容与上一份相同就沿用旧对象 (只刷新 at): 下游缓存按对象身份认「没变」。
+        factsBySource.set(parsed.source, { at: Date.now(), facts: stabilize(factsBySource.get(parsed.source)?.facts, parsed.facts), ...(typeof parsed.roomsDir === "string" && parsed.roomsDir ? { roomsDir: parsed.roomsDir } : {}), ...(typeof parsed.statsDir === "string" && parsed.statsDir ? { statsDir: parsed.statsDir } : {}) });
         try { saveFacts(factsPath, factsBySource); }
         catch (e) { log.warn({ err: (e as Error).message }, "persist world facts failed"); }
         log.debug({ source: parsed.source, wizards: parsed.facts.wizards.length }, "world facts stored");
