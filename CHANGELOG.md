@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.3.9] - 2026-12-28
+
 ### Added
 - **`.me` 重定位为用户的长期分身 (user 的副本), 看 user 所看、在 user 所在的 room 说话 (人 2d2beac6.79; 设计 [docs/design/me-avatar.md](docs/design/me-avatar.md))** — ① **读**: `room_read` / `room_search` (及 `chats/read`) 对 kind `me` 的调用者收窄成「该用户参与的 room」(`me-room.ts` `meScopeOf` / `userInRoom`: 他的单聊、他在里面说过话 / 以人在座的群·帖子·dm·adhoc, 含别人的话, 再加 me 自己坐着的); 缺省不带 `room` 列的就是这批, 给了范围外的 `room` → 403; 别人的私聊 / 别的群 / 别人的 me-room 不可见 (非 me 调用者口径不变)。② **说**: me 作为分身 `chat_say({room})` 到用户所在、传输能直发的 room → 按那个 room 的传输发 (署分身名 + 「独立对话」标注, 不冒充本人; 不进那个 room 的账本, me-room 留一行记录)。③ **发生地**: 入站落行时 `.me` 的人话行 `src` = 他说话的 room (所有平台; 此前只有频道 / 帖子才记), 唤醒头里每行带 `‹发生地 …›` (`renderMsgLine`); me 的宪章新增「我是用户的全局分身」一章 (要上文先 `room_read` 发生地)。
 - **引导没昵称的人设昵称 (人 2d2beac6.75 / .86)** — 一个授权通过的人头一次说话 (任一 room, 群里也算)、又还没昵称时, daemon 往**他与 bot 的私聊**发一句一次性系统提示 (不唤醒成员、不进账本、不占模型一轮、不退回群里): 平台能给显示名 (飞书 `resolveName`, 要通讯录权限) 就当默认候选 —「平台上你叫『张三』, 要用它就回复 `/me 张三`」, 取不到静默退回通用问法「回复 `/me 名字` 就行」。「问过」落 `<stateDir>/user-name-asks.json` (reload 后不重复, 问过永不再问, 已有昵称不问, 每人只问自己); 私聊发不出去 (平台拒 / 用户不可达) **不写已问过**, 记一笔 `tried`, 同一人 24h 内不再打平台 API; 没连上 / 认不出私聊地址不打 API 也不记; 微信 ClawBot (一人一个群聊, 没有私聊) 不问; 人正在发 `/me` 的那一句不问。新 MCP 工具 `user_name_set({name, who?})` (路由 `POST /user/name`, charter 工具表加一行): 人明说「以后叫我 X」时成员替他记, 与 `/me` 同一张 `user-names.json`; `who` 写账本行里的人 id 或他现有昵称, 省略 = 调用者所在 room 里最近说话的人, 只许改调用者所在 room 里说过话的人。纯判据 (`decideNameAsk` / `renderNameAsk` / `dmRoomOfHuman` / `askCandidate` / `resolveUserRef`) 在 `shared/user-names.ts`, IO 壳 `daemon/user-name-ask.ts`, 路由 `daemon/user-name-http.ts`, 测试 `tests/user-names.test.ts`。
@@ -25,6 +27,7 @@
 ### Fixed
 - **飞书里 `.me` 的「处理中」占位卡被撤回 + 答复丢失 (人 2d2beac6.69)** — 根因: 占位卡的 `room` 记成了 `me:…` (人话落在私有 me-room), `registry.coverPlaceholder` 按它找传输地址, 企微适配器对 `me:` 的 `addrOf` 是 undefined → 盖卡失败 → bubble-table 「撤回卡后走普通发送」(飞书里的「corps recalled a message」), 普通发送又把答复当企微私聊发给被截断的假 id (93006)。现在 `HandleBubble` 多一个可选 `ledger` (落账 room): 盖卡 / 撤回走发生地 room (传输认得), `rowOpen` 判「账关了没」查 `ledger` (me-room); 同 room 时不写该字段 (旧表项不变)。
 - **「@ 了别人而没 @ 本机器人」改软规则, 所有传输通用: 照常进账本 / monitor, 唤醒尾巴提示「不是对你说的」(人 2d2beac6.81 / .82 / .94)** — 取代同日先落的硬过滤 (1563c41: 整条丢弃) 与更早就有的帧级硬门 (`inbound.ts` `addressesOthersOnly`, 已删), 也取代频道帖的硬门 + 帖级闩锁 (`channel.ts`, 闩锁保留但只管提示): 人的意思是「让 monitor 识别出这种情况后倾向于不响应, 除非自己该回应」, 所以不再丢信息。判据只有 `shared/mention-filter.ts` 一份: 结构化传输 (飞书 / Slack / 命名企微 bot) 吃适配器给的提及事实 (`HumanLine.mentionsOthers` + 可读名 `mentionLabels`; 飞书取 `mentions[].name`, Slack 取 `<@U1|name>` 里的名字、没有退 user id, 命名企微是正文里的 `@名字`), `atOthersOf`; 默认企微只有正文, `atOthersByText` 按 `wrc.botNames` 判 (名字没配 = 认不出「是不是我」→ 不提示); 频道帖沿用 `mentionedOthers` / 结构化 `inline_mention` id (裸标记记成「其他人」)。群 / 话题帖里识别出「@ 了别人 · 没 @ 本 bot · 开头没点 `.name`」时, 账本行记可选字段 `atOthers` (被 @ 的可读名), `daemon/wake-tail.ts` `humanWakeTail` 在**触发这次唤醒的人话全部**带 `atOthers` 时给被唤醒者挂一句 `hint` 提醒 (措辞 `renderOthersMentionHint`: 「这条消息 @ 了 <名字或 id>, 不是对你说的; 默认不要回应, 除非确实该由你回应 (例如被点名 / 你持有相关 duty / 对方的活明显归你)」)。只提示, 不改唤醒目标, 不新增静默丢弃 (仍丢的只有「别的 corps 机器人的回复」); 同时 @ 本 bot · 开头 `.name` · `@所有人` · 单聊 · 企微频道原生帧都不提示。飞书适配器 `mentionedOthers`: `@_all` 不算别人, 缺 `open_id` 的 @ 退 `user_id` / `union_id` / 占位 key 仍算 @; bot 身份取不到时 fail-open。测试 `tests/inbound-others-mention.test.ts` (适配器 / wake-tail / 账本 / 飞书·Slack·命名企微 sink)、`tests/mention-filter.test.ts` (默认企微端到端)、`tests/channel-mention-filter.test.ts` (频道帖 + 闩锁)。
+- **`src/daemon/index.ts` 里 `.me` 重定位 (7480f55) 提交后留下的代码错位 (`tsc --noEmit` 过不了)** — `meSrc` 声明、`.me` 读 room 的 403 判定行、`READ_ROOM_FAIL` 等几段落进了不该在的块 / 对象字面量里, 归位 (纯行位移, 无内容增删); `wizard.ts` 删一行 `user_name_set` 的工具提示。
 
 ## [0.3.8] - 2026-12-28
 
@@ -258,7 +261,8 @@
 - **`wezard update` / `uninstall` 跟上 npm 包名 `corps-cli`, 并迁走旧全局包** — `cli/wezard.sh update` 的 `npm view` / `npm root -g` 下的目录 / `npm i -g` / 各条提示全部改为 `corps-cli` (命令名 `wezard*`、状态目录、插件与 marketplace 名 `wezard@wezard-local` 不变); `uninstall` 末尾提示、重装提示、帮助行同步。机器上全局装的还是旧包 `wezard` 时, 它们与 corps-cli 提供同名 bin, 直接 `npm i -g corps-cli` 会 `EEXIST`: 现在「已是最新」只按 corps-cli 的全局目录判, 有旧包 (哪怕 corps-cli 已最新) 一律算需要更新, 并**先 `npm uninstall -g` 旧包 (有 corps-cli 则一并卸, 让重装重建 bin 链), 再 `npm i -g corps-cli@<ver>`**, 不用 `--force` —— 实测先 `--force` 装新包、再卸旧包会把新包的 `wezard` bin 链一并删掉。update 本身可能就跑在旧包目录里的脚本上: bash 已把整段 `case` 解析进内存、被 unlink 的文件靠已打开的 fd 照读, 之后只 `exec` 新副本的 `__update-finish`; 装新包失败则尽力把原先那个包装回去并退出非 0。`__update-finish` 认得 daemon 的 unit / plist 仍指向 `…/node_modules/wezard`, 打印专门提示并 repoint 到新目录 (这类路径不再可能被误判成 dev 检出); 若 Claude 的 `wezard-local` marketplace (目录源, 绝对路径) 仍指向旧包目录, 打印重新注册的命令 (只提示不自动改)。`scripts/postinstall.sh` / `install.sh` / `uninstall.sh` 不含包名或全局目录名依赖, 未改。
   - 测试: `tests/update-pkg-migrate.test.ts` (新: 假 `npm` 放进 PATH 驱动真的 `wezard.sh update`, 断言 npm 调用及顺序 —— 只装旧 `wezard` / 已是最新 corps-cli / 旧版 corps-cli, 另含脚本跑在被卸的旧包目录里、装新包失败回装、corps-cli 旁残留旧包、`__update-finish` 认旧目录)。
 
-[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.8...HEAD
+[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.9...HEAD
+[0.3.9]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.8...corps-v0.3.9
 [0.3.8]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.7...corps-v0.3.8
 [0.3.7]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.6...corps-v0.3.7
 [0.3.6]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.5...corps-v0.3.6
