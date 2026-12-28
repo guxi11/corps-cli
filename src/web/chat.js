@@ -1528,6 +1528,7 @@
     chActs.innerHTML = acts || '';
     var b = $('#rv-back'); if (b) b.onclick = function () { setPane('msgs'); };
     var x = $('#rv-clr'); if (x) x.onclick = function () { if (D.roomId) toggleRoom(D.roomId); };
+    syncComposer();   // web 输入区的显隐跟着「画的是哪个 room」走
   };
   var nodeNameOf = function (who) {
     if (!who) return '';
@@ -1606,7 +1607,7 @@
       var quiet = !!WIN && !inWin(m.lastAt);
       return '<div class="gs-item' + (quiet ? ' out' : '') + (idx === firstWz ? ' grp' : '') + '"' + (quiet ? ' title="' + esc('窗口 (' + winLabel() + ') 内没有发言') + '"' : '') + '>' +
         '<div class="gs-row"><button class="' + cls + '" data-node="' + esc(nid) + '" title="' + esc(tipAll) + '">' + lead +
-        '<span class="nm">' + esc(m.name) + (m.foreign ? ' ↗' : '') + '</span>' + badges + '</button>' + due + ago + '</div>' +
+        '<span class="nm">' + esc(m.name) + (m.foreign ? ' ↗' : '') + '</span>' + badges + '</button>' + due + (m.kind === 'wizard' && !m.gone ? webTalkBtn(m.name, 'web-talk sm') : '') + ago + '</div>' +
         (open ? '<div class="gs-duties">' + mine.map(dutyHTML).join('') + '</div>' : '') + '</div>';
     }).join('');
     var orphan = duties.length - held;
@@ -1716,7 +1717,7 @@
       routeHead({
         au: '<span class="rv-au ' + esc(m.author.kind) + '" data-node="' + esc(author) + '">' + esc(m.authorName) + '</span>',
         room: room, to: to,
-        tail: '<time>' + esc(fmtDay(m.at)) + '</time>' + turn + kindStatusTail(m) + dutyTail(m) + re + verdictTail(m)
+        tail: '<time>' + esc(fmtDay(m.at)) + '</time>' + turn + kindStatusTail(m) + dutyTail(m) + re + verdictTail(m) + webReplyBtn(m)
       }) + bub +
       '</article>';
   };
@@ -1948,6 +1949,7 @@
     else if (D.roomId && S.pane !== 'plan') renderRoom(); else renderWizard(true);
     try { history.replaceState(null, '', location.pathname + location.search + (S.pane === 'stats' ? '#stats' : '')); } catch (e) { /* 忽略 */ }
     renderSide();   // 侧栏标题行的「看板」开关跟着亮灭
+    syncComposer();
   };
   if (planEl) planEl.parentNode.hidden = true;
   var boardEl = $('#board-in');
@@ -3056,7 +3058,7 @@
     if (!w || D.cardRole !== D.role) {
       if (!D.role) { el.innerHTML = ''; return; }
       var ph = nodeOf(D.role);
-      document.title = (ph.label ? ph.label + ' ' : '') + (ph.name || D.role) + ' 的视角';
+      document.title = (ph.label ? ph.label + ' ' : '') + (ph.name || D.role) + ' · chat';
       el.innerHTML = '<div class="id"><span class="av">' + esc(ph.label || WZ.tierEmoji()) + '</span><span class="l"><span class="nl"><span class="nm">' + esc(ph.name || D.role) + '</span></span></span></div>';
       return;
     }
@@ -3086,7 +3088,7 @@
     var sess = !D.roomId && (D.sessions || []).length > 1 ? sessPicker() : '';
     el.innerHTML = '<div class="id"><span class="av">' + esc(w.label || WZ.tierEmoji()) + '</span><span class="l">' +
       '<span class="nl"><span class="cp" title="' + esc('点击复制 ' + (w.name || w.id)) + '"><span class="nm">' + esc(w.name || w.id) + '</span></span>' +
-      '<span id="rb-st">' + st + '</span><span id="rb-sp">' + sess + '</span></span>' +
+      '<span id="rb-st">' + st + '</span><span id="rb-sp">' + sess + '</span>' + (w.kind === 'wizard' ? webTalkBtn(w.name || w.id, 'web-talk') : '') + '</span>' +
       (facts ? '<span class="facts">' + facts + '</span>' : '') +
       '</span></div>' + (w.description ? '<p class="job">' + esc(w.description) + '</p>' : '') + wzNow();
     el.querySelectorAll('.wz-d').forEach(function (b) { b.onclick = function () { jumpRow({ id: b.getAttribute('data-msg'), room: b.getAttribute('data-room') }); }; });
@@ -3103,7 +3105,7 @@
       x.onclick = a === 'charter' ? function () { toggleCharter(); }
         : function () { setPane(S.pane === 'plan' ? 'msgs' : 'plan'); };
     });
-    document.title = (w.label ? w.label + ' ' : '') + (w.name || w.id) + ' 的视角';
+    document.title = (w.label ? w.label + ' ' : '') + (w.name || w.id) + ' · chat';
     setFavicon(w.label);
   };
   var renderRoom = function () {
@@ -3144,7 +3146,7 @@
     if (plan) { renderPlan(); return; }  // 正文在日程栏里, 时间轴的 DOM 原样留着
     if (skipBody) return;  // 时间轴没变: 头更新了, 正文留给 DOM (展开态 / 滚动位置不受打扰)
     var older = D.stream && D.streamMore ? '<button class="rv-older" id="rv-older">‹ 更早</button>' : '';
-    var note = D.ledger ? '' : '<div class="rv-note">这个部署没有 room 账本 — 只能看名片, 看不到消息 (要历史请打开 daemon 的 rolepage)。</div>';
+    var note = D.ledger ? '' : '<div class="rv-note">这个部署没有 room 账本 — 只能看名片, 看不到消息 (要历史请打开 daemon 的 chat)。</div>';
     var ot = openTools();
     inner.innerHTML = note + older + (D.wizLoading ? LOADING_HTML : D.stream ? streamHTML(D.streamOld.concat(D.stream)) : listHTML(D.msgs, true)) + (S.charter ? '<section class="rv-charter">' + S.charter + '</section>' : '');
     var ob = $('#rv-older'); if (ob) ob.onclick = function () { olderPage(); };
@@ -3963,6 +3965,286 @@
     } else if (Q.open && e.key === 'Escape') { e.preventDefault(); closeSearch(); }
   });
 
+  // ── web 接入点: 登录 / 输入框 / 对话 (契约 docs/design/web-transport.md §5·§6) ─────────────
+  // 只读部署 (svr; /api/web/me 404 或不通) 什么入口都不画; daemon 上: 无会话 → 顶栏「输入凭据」, 有会话 → 「以 X 身份 · 退出」,
+  // 当前 room 可写时底部出现输入框。输入框是 .main 里一块常驻 DOM (不在 #thread-in 里), 4s 轮询重绘 room 碰不到它,
+  // 草稿 / 焦点 / 光标原样留着; syncComposer 只切 hidden、改提示, 从不重建 textarea。
+  // 前端的 me.rooms 只是 UX 快照, 服务端每次写入都会重校验。
+  var WEB = { state: 'unknown', me: null, drafts: {}, re: null, pending: null, sending: false, opening: false, meAt: 0 };
+  var webEl = null;       // 输入区外壳 #web-composer
+  var webSlots = [];      // 会话入口 (顶栏一个 + 窄屏会话列表页一个)
+  // 与 daemon/me-room.ts meUser 同一写法 (无损可逆编码): 用来认「本人的 web: room」, web:<enc(human)>|<wizardUid>。
+  var webEnc = function (id) {
+    if (/^[\p{L}\p{N}_-]{1,32}$/u.test(id)) return id;
+    try {
+      var bin = ''; new TextEncoder().encode(id).forEach(function (b) { bin += String.fromCharCode(b); });
+      return '~' + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    } catch (e) { return id; }
+  };
+  var webOwnRoom = function (room) {
+    return !!WEB.me && room.indexOf('web:') === 0 && room.slice(4).split('|')[0] === webEnc(WEB.me.who.id);
+  };
+  var webCan = function (room) {
+    return !!WEB.me && !!room && ((WEB.me.rooms || []).indexOf(room) >= 0 || webOwnRoom(room));
+  };
+  var webUuid = function () {
+    var c = window.crypto;
+    if (c && c.randomUUID) { try { return c.randomUUID(); } catch (e) { /* 非安全上下文没有 */ } }
+    var b = new Uint8Array(16);
+    if (c && c.getRandomValues) c.getRandomValues(b); else for (var i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256);
+    b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+    var h = Array.prototype.map.call(b, function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join('');
+    return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+  };
+  // 一次请求 → {status, body}; 网络错 status=0。写请求带 CSRF 头与 same-origin cookie。
+  var webCall = function (method, path, body) {
+    var opt = { method: method, cache: 'no-store', credentials: 'same-origin', headers: {} };
+    if (method !== 'GET') { opt.headers['x-corps-web'] = '1'; opt.headers['content-type'] = 'application/json'; opt.body = JSON.stringify(body || {}); }
+    return fetch(path, opt).then(function (r) {
+      return r.text().then(function (t) {
+        var j = null; try { j = t ? JSON.parse(t) : null; } catch (e) { /* 非 JSON (反代错误页) */ }
+        return { status: r.status, body: j || { ok: false, reason: 'HTTP ' + r.status } };
+      });
+    }, function () { return { status: 0, body: { ok: false, reason: '网络不通, 稍后重试' } }; });
+  };
+  var webReason = function (r) { return (r.body && (r.body.reason || r.body.error)) || ('HTTP ' + r.status); };
+  var webToastEl = null, webToastT = 0;
+  var webToast = function (text) {
+    if (!webToastEl) { webToastEl = document.createElement('div'); webToastEl.className = 'web-toast'; webToastEl.setAttribute('role', 'status'); document.body.appendChild(webToastEl); }
+    webToastEl.textContent = text; webToastEl.classList.add('on');
+    clearTimeout(webToastT); webToastT = setTimeout(function () { webToastEl.classList.remove('on'); }, 4500);
+  };
+
+  // 会话入口 (顶栏; 窄屏在会话列表页再放一份, 否则没进 room 前看不到入口)。
+  var renderWebSess = function () {
+    var me = WEB.me, html = '';
+    if (WEB.state === 'anon') html = '<button type="button" class="web-login" data-web="login">输入凭据</button>';
+    else if (me) html = '<span class="web-who" title="' + esc(me.who.id + (me.who.transport ? ' · ' + me.who.transport : '')) + '"><span class="ws-pre">以 </span><b>' + esc(me.who.name || me.who.id) + '</b><span class="ws-pre"> 身份</span></span>' +
+      '<span class="ws-dot" aria-hidden="true">·</span><button type="button" class="web-logout" data-web="logout">退出</button>';
+    webSlots.forEach(function (el) { if (el._html !== html) { el._html = html; el.innerHTML = html; el.hidden = !html; } });
+  };
+  var composerNote = function () {
+    // 当前 room 在页面上时底部那一行: 只读部署 / 没会话 / 会话在但这个 room 不开放。null = 不画提示 (输入框或根本不在 room 里)。
+    if (WEB.state === 'readonly') return '这里是只读视图。要在 web 里说话, 请打开本机 daemon 的 chat (在 IM 单聊里发 /chat 取凭据)。';
+    if (WEB.state === 'anon') return '<button type="button" class="web-link" data-web="login">输入凭据</button> 后可以在这个 room 里说话 (在 IM 单聊里发 /chat 获取)。';
+    if (WEB.state === 'authed') return '这个 room 不开放 web 发话: 只有你所在的群 / 单聊, 以及你和成员的 web 对话可以说话。';
+    return null;
+  };
+  var webPane = function () { return !S.pane || S.pane === 'msgs'; };
+  // 每次 header() 重画与会话状态变化后调: 只切显隐与提示, 不碰 textarea。
+  var syncComposer = function () {
+    if (!webEl) return;
+    var inRoom = D.mode === 'room' && !!D.roomId && webPane();
+    var writable = inRoom && WEB.state === 'authed' && webCan(D.roomId);
+    var note = inRoom && !writable ? composerNote() : null;
+    var form = webEl.querySelector('.wc-form'), noteEl = webEl.querySelector('.wc-note');
+    webEl.hidden = !(writable || note);
+    form.hidden = !writable;
+    noteEl.hidden = !note;
+    if (note && noteEl._html !== note) { noteEl._html = note; noteEl.innerHTML = note; }
+    if (writable && webEl._room !== D.roomId) {   // 换 room: 草稿跟着 room 走, 回复引用 / 失败状态清掉
+      var ta = webEl.querySelector('textarea');
+      if (webEl._room) WEB.drafts[webEl._room] = ta.value;
+      webEl._room = D.roomId;
+      ta.value = WEB.drafts[D.roomId] || '';
+      WEB.re = null; WEB.pending = null; setComposerErr(''); renderReChip(); growComposer();
+    }
+    if (!writable) { var ta2 = webEl.querySelector('textarea'); if (webEl._room && ta2.value) WEB.drafts[webEl._room] = ta2.value; webEl._room = ''; }
+  };
+  var setComposerErr = function (t) {
+    var el = webEl && webEl.querySelector('.wc-err');
+    if (el) { el.textContent = t || ''; el.hidden = !t; }
+  };
+  var renderReChip = function () {
+    var el = webEl && webEl.querySelector('.wc-re');
+    if (!el) return;
+    if (!WEB.re) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    el.innerHTML = '<span class="wc-ret">↩ 回复 <b>' + esc(WEB.re.who) + '</b>' + (WEB.re.snippet ? ': ' + esc(WEB.re.snippet) : '') + '</span><button type="button" class="wc-rex" data-web="unre" aria-label="取消回复">✕</button>';
+  };
+  var growComposer = function () {
+    var ta = webEl && webEl.querySelector('textarea');
+    if (!ta) return;
+    var pinned = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 90;
+    ta.style.height = 'auto';
+    ta.style.height = Math.min(ta.scrollHeight, 150) + 'px';
+    if (pinned) scrollBottom();   // 输入区长高挤的是消息区: 原本贴底的继续贴底
+  };
+  var refreshMe = function () {
+    return webCall('GET', 'api/web/me').then(function (r) {
+      WEB.meAt = Date.now();
+      var prev = WEB.state;
+      if (r.status === 404 || r.status === 0) {
+        // 404 = 只读部署 (永久); 网络错 = 先前确认过的状态不动 (一次抖动不该把入口收掉), 没确认过才当只读。
+        if (r.status === 404 || prev === 'unknown') { WEB.state = 'readonly'; WEB.me = null; }
+      } else if (r.body && r.body.ok && r.body.who) { WEB.state = 'authed'; WEB.me = r.body; }
+      else { WEB.state = 'anon'; WEB.me = null; }
+      renderWebSess(); syncComposer();
+      // 名片 / 成员行上的「对话」按钮、消息行的「回复」都是渲染时按会话态决定画不画的: 会话态 (谁 / 哪些 room 可写) 变了才重画, 贴着当前滚动位置。
+      var sig = WEB.state + '|' + (WEB.me ? WEB.me.who.id + '|' + (WEB.me.rooms || []).join(',') : '');
+      if (sig !== WEB.sig) {
+        WEB.sig = sig;
+        rolebar(); renderGraphSide();
+        if (D.mode === 'room' && D.room && S.pane !== 'board' && S.pane !== 'stats') { var st0 = scrollState(); renderRoom(); restore(st0); }
+      }
+      return WEB.state;
+    });
+  };
+  var webLogin = function (code) {
+    return webCall('POST', 'api/web/login', { code: code }).then(function (r) {
+      if (r.body && r.body.ok) return refreshMe().then(function () { return { ok: true }; });
+      return { ok: false, reason: webReason(r) };
+    });
+  };
+  var webLogout = function () {
+    return webCall('POST', 'api/web/logout', {}).then(function () { WEB.re = null; return refreshMe(); }).then(function () { renderReChip(); });
+  };
+
+  // 输入凭据的弹框。
+  var webModal = null;
+  var closeLoginModal = function () { if (webModal) { webModal.remove(); webModal = null; } };
+  var openLoginModal = function (err) {
+    if (webModal) { var e0 = webModal.querySelector('.wm-err'); if (err) { e0.textContent = err; e0.hidden = false; } return; }
+    var m = document.createElement('div');
+    m.className = 'web-modal';
+    m.innerHTML = '<div class="wm-card" role="dialog" aria-modal="true" aria-labelledby="wm-t">' +
+      '<h3 id="wm-t">输入凭据</h3>' +
+      '<p class="wm-hint">在 IM 单聊里发 <code>/chat</code> 获取, 格式 <code>XXXXX-XXXXX</code> (5 分钟内有效, 只能用一次)。</p>' +
+      '<input class="wm-in" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="64" placeholder="XXXXX-XXXXX" aria-label="凭据">' +
+      '<div class="wm-err" role="alert"' + (err ? '' : ' hidden') + '>' + esc(err || '') + '</div>' +
+      '<div class="wm-btns"><button type="button" class="wm-cancel">取消</button><button type="button" class="wm-ok">登录</button></div></div>';
+    document.body.appendChild(m);
+    webModal = m;
+    var inp = m.querySelector('.wm-in'), ok = m.querySelector('.wm-ok'), eEl = m.querySelector('.wm-err'), busy = false, comp = false;
+    var fail = function (t) { eEl.textContent = t; eEl.hidden = !t; };
+    var submit = function () {
+      var code = inp.value.trim();
+      if (busy || !code) { if (!code) fail('请输入凭据'); return; }
+      busy = true; ok.disabled = true; inp.readOnly = true; fail('');
+      webLogin(code).then(function (r) {
+        if (r.ok) { closeLoginModal(); webToast('已登录'); return; }
+        busy = false; ok.disabled = false; inp.readOnly = false; fail(r.reason); inp.focus(); inp.select();
+      });
+    };
+    ok.onclick = submit;
+    m.querySelector('.wm-cancel').onclick = closeLoginModal;
+    m.addEventListener('mousedown', function (e) { if (e.target === m) closeLoginModal(); });
+    inp.addEventListener('compositionstart', function () { comp = true; });
+    inp.addEventListener('compositionend', function () { comp = false; });
+    inp.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { e.preventDefault(); closeLoginModal(); }
+      else if (e.key === 'Enter' && !comp && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); submit(); }
+    });
+    setTimeout(function () { inp.focus(); }, 0);
+  };
+
+  // 发话。失败 (含网络错) 原样显示 reason, 文字留在框里; 同一条内容重试沿用同一个 nonce (服务端按它去重, 不会发两遍)。
+  var sendWeb = function () {
+    var ta = webEl.querySelector('textarea'), text = ta.value.trim(), room = D.roomId;
+    if (WEB.sending || !text || !webCan(room)) return;
+    var re = WEB.re ? WEB.re.id : '';
+    var p = WEB.pending;
+    if (!p || p.room !== room || p.text !== text || p.re !== re) p = WEB.pending = { room: room, text: text, re: re, nonce: webUuid() };
+    WEB.sending = true; webEl.classList.add('sending'); ta.readOnly = true; setComposerErr('');
+    var done = function () { WEB.sending = false; webEl.classList.remove('sending'); ta.readOnly = false; };
+    webCall('POST', 'api/web/say', { room: room, text: text, re: re || undefined, nonce: p.nonce }).then(function (r) {
+      done();
+      if (r.body && r.body.ok) {
+        WEB.pending = null; WEB.re = null; WEB.drafts[room] = '';
+        if (D.roomId === room) { ta.value = ''; growComposer(); renderReChip(); }
+        // 成功后立即重拉该 room, 并贴底看到自己刚说的那句。
+        if (D.mode === 'room' && D.roomId === room) loadRoom(room, 60, false, true).then(function () { scrollBottom(); });
+        ta.focus();
+        return;
+      }
+      setComposerErr(webReason(r));
+      if (r.status === 401 || r.status === 403) refreshMe();   // 会话没了 / 被收回 / 不再放行: 入口跟着变
+    });
+  };
+  var buildComposer = function () {
+    var main = $('.main'), box = main && main.querySelector('.thread-box');
+    if (!main || !box) return;
+    webEl = document.createElement('div');
+    webEl.id = 'web-composer'; webEl.className = 'web-composer'; webEl.hidden = true;
+    webEl.innerHTML = '<div class="wc-note" hidden></div>' +
+      '<div class="wc-form" hidden><div class="wc-re" hidden></div>' +
+      '<div class="wc-row"><textarea rows="1" placeholder="说点什么… (Enter 发送 · Shift+Enter 换行)" aria-label="消息" maxlength="8000"></textarea>' +
+      '<button type="button" class="wc-send" data-web="send">发送</button></div>' +
+      '<div class="wc-err" role="alert" hidden></div></div>';
+    box.parentNode.insertBefore(webEl, box.nextSibling);
+    var ta = webEl.querySelector('textarea'), comp = false;
+    ta.addEventListener('input', function () { growComposer(); if (webEl._room) WEB.drafts[webEl._room] = ta.value; if (WEB.pending) setComposerErr(''); });
+    ta.addEventListener('compositionstart', function () { comp = true; });
+    ta.addEventListener('compositionend', function () { comp = false; });
+    ta.addEventListener('keydown', function (e) {
+      // IME 组字中 Enter 是选词 (Safari 的 compositionend 之后那一下 keyCode 仍是 229), 不发。
+      if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !comp && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendWeb(); }
+    });
+    window.addEventListener('resize', growComposer);
+  };
+  // 点击分发: 入口 / 输入区 / 对话按钮 / 回复按钮都是 data-web 动作, 一处委托 (顶栏、名片、成员栏、消息行重画后仍有效)。
+  var openChat = function (to, btn) {
+    if (WEB.opening || !to) return;
+    WEB.opening = true; if (btn) btn.disabled = true;
+    webCall('POST', 'api/web/open', { to: to }).then(function (r) {
+      WEB.opening = false; if (btn) btn.disabled = false;
+      if (r.body && r.body.ok && r.body.room) {
+        // 新房在 world 里要等下一拍才出现: 先直接按 id 打开, 再补一次 world。
+        goRoom(r.body.room); loadWorld();
+        refreshMe();
+      } else {
+        webToast('无法对话: ' + webReason(r));
+        if (r.status === 401 || r.status === 403) refreshMe();
+      }
+    });
+  };
+  document.addEventListener('click', function (e) {
+    var t = e.target && e.target.closest ? e.target.closest('[data-web]') : null;
+    if (!t) return;
+    var a = t.getAttribute('data-web');
+    if (a === 'login') openLoginModal();
+    else if (a === 'logout') webLogout();
+    else if (a === 'send') sendWeb();
+    else if (a === 'unre') { WEB.re = null; renderReChip(); }
+    else if (a === 'open') { e.stopPropagation(); openChat(t.getAttribute('data-to'), t); }
+    else if (a === 'reply') {
+      e.stopPropagation();
+      WEB.re = { id: t.getAttribute('data-id'), who: t.getAttribute('data-who') || '', snippet: t.getAttribute('data-snip') || '' };
+      renderReChip();
+      var ta = webEl && webEl.querySelector('textarea'); if (ta) ta.focus();
+    }
+  }, true);
+  // 「对话」按钮 / 「回复」按钮的 HTML (渲染时问一下会话态; 没会话就不画)。
+  var webTalkBtn = function (name, cls) {
+    return WEB.state === 'authed' && name ? '<button type="button" class="' + cls + '" data-web="open" data-to="' + esc(name) + '" title="与 ' + esc(name) + ' 对话 (在 web 里开一个 1:1 room)">对话</button>' : '';
+  };
+  var webReplyBtn = function (m) {
+    if (WEB.state !== 'authed' || !webCan(m.room || D.roomId) || D.mode !== 'room') return '';
+    var snip = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    return '<button type="button" class="rv-rep" data-web="reply" data-id="' + esc(m.id) + '" data-who="' + esc(m.authorName || '') + '" data-snip="' + esc(snip) + '" title="回复这一条">↩ 回复</button>';
+  };
+  var webInit = function () {
+    var head = $('#chathead'), side = $('.side'), sideBody = $('.side-body');
+    var mk = function (cls) { var el = document.createElement('div'); el.className = 'web-sess ' + cls; el.hidden = true; return el; };
+    if (head) { var a = mk('in-head'); head.appendChild(a); webSlots.push(a); }
+    if (side && sideBody) { var b = mk('in-side'); side.insertBefore(b, sideBody); webSlots.push(b); }
+    buildComposer();
+    // 带码 chatlink: 先抹掉 fragment (成功与否都抹, 不留在地址栏 / 历史里), 再兑换。
+    var m = /(?:^|[#&])c=([^&]+)/.exec(location.hash || ''), code = '';
+    if (m) {
+      try { code = decodeURIComponent(m[1]); } catch (e) { code = m[1]; }
+      try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* 忽略 */ }
+    }
+    var first = code
+      ? webCall('POST', 'api/web/login', { code: code }).then(function (r) { return r.body && r.body.ok ? '' : (r.status === 404 ? '' : webReason(r)); })
+      : Promise.resolve('');
+    first.then(function (err) {
+      return refreshMe().then(function (st) { if (err && st === 'anon') openLoginModal('链接里的凭据没能登录: ' + err + '。请输入 /chat 发来的短码。'); });
+    });
+    setInterval(function () { if (!document.hidden && WEB.state !== 'readonly' && Date.now() - WEB.meAt > 60000) refreshMe(); }, 15000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden && WEB.state !== 'readonly' && Date.now() - WEB.meAt > 20000) refreshMe(); });
+  };
+
   // ── 启动 ───────────────────────────────────────────────────────────
   // 没指定 room 的链接选哪个人当视角: 票据落点那位若是该 room 的成员就用它, 否则 host → 第一个 wizard 成员 → 第一个 human 成员 → 落点本人。
   var pickRoleForRoom = function (roomId, landing) {
@@ -4014,5 +4296,6 @@
     document.head.appendChild(s);
   };
   injectStyle();
+  webInit();
   boot();
 })();

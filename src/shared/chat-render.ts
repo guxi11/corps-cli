@@ -72,7 +72,7 @@ const FAVICON = encodeURIComponent(
 export const renderChatPage = (): string =>
   `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>${tierEmoji()} 对话现场</title>
+<title>${tierEmoji()} chat</title>
 <link rel="icon" href="data:image/svg+xml,${FAVICON}">
 <link rel="stylesheet" href="chat/app.css">
 </head><body>
