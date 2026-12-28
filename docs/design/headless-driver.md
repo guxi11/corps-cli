@@ -4,7 +4,7 @@
 `claude -p --input-format stream-json --output-format stream-json --verbose --replay-user-messages` 子进程。
 转录照旧由 CLI 写进 `<projectsDir>/<cwd>/<sid>.jsonl`, 所以 tail / turn store / room-hub / rolepage 一行不改。
 默认关 (`wrc.headless.enabled: false`)。调研与原型实测 (延迟、内存、订阅条款、各后端矩阵) 见
-`docs/evolve/headless-route-a-2026-12-28.md` (调研稿, 未入库)。
+调研稿 `headless-route-a-2026-12-28` (主 checkout 的 docs/evolve 目录下, 未入库)。
 
 ## 1. 什么时候用
 
