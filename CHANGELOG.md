@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.3.12] - 2026-12-28
+
 ### Security
 - **chat web 接入点安全审查返修 (I1 / I2 + N2–N5)** — I1: `/me` 设成 `🫡 corps-4：` 的人从 web 发进绑定群, 镜像头 `<名> · web：` 会拼出 `SIGIL name：` 回复头, 被当成 wizard 的气泡 (引用路由 / 署名反解); 镜像头改成固定前缀在前的 `[web] <名>：` (`webSayHead`, `shared/brand-ids.ts`), 且 `normUserName` 拒掉 SIGIL emoji、半 / 全角冒号和系统作者名 (`corps` / `wezard`, 不分大小写)。I2: web 写权的「在该 room 出现过」不再认 `members.has(human)` (host `room_invite` 任意 human 就能给他 web 写权), 只认他以作者身份落的 `origin:"inbound"` 且非 `via:"web"` 的行 (契约 §4.4(b) 本义)。N2: 「请求来自控制 socket」改按 listener 打标 (`markControlRequest`), 不再靠 `remoteAddress === undefined`; 视图口永远不读 `x-corps-web-client`, 对端地址取不到 = `unknown` (当公网)。N3: 限流 / 熔断的每 IP 键对 IPv6 按 /64 聚合, 熔断告警对同一签发人 10 分钟一条。N4: 已登录时打开带 `#c=` 的链接不再自动兑换, 弹框确认「替换当前身份」。N5: 会话表落盘时滤掉过期项。N1 (`trustProxy`) 不做, 记入契约 §8。**BREAKING (小)**: 含冒号 / emoji 头 / `corps` 的既有 `/me` 名字读表时按非法处理, 显示回落成原 id。
 
@@ -319,7 +321,8 @@
 - **`wezard update` / `uninstall` 跟上 npm 包名 `corps-cli`, 并迁走旧全局包** — `cli/wezard.sh update` 的 `npm view` / `npm root -g` 下的目录 / `npm i -g` / 各条提示全部改为 `corps-cli` (命令名 `wezard*`、状态目录、插件与 marketplace 名 `wezard@wezard-local` 不变); `uninstall` 末尾提示、重装提示、帮助行同步。机器上全局装的还是旧包 `wezard` 时, 它们与 corps-cli 提供同名 bin, 直接 `npm i -g corps-cli` 会 `EEXIST`: 现在「已是最新」只按 corps-cli 的全局目录判, 有旧包 (哪怕 corps-cli 已最新) 一律算需要更新, 并**先 `npm uninstall -g` 旧包 (有 corps-cli 则一并卸, 让重装重建 bin 链), 再 `npm i -g corps-cli@<ver>`**, 不用 `--force` —— 实测先 `--force` 装新包、再卸旧包会把新包的 `wezard` bin 链一并删掉。update 本身可能就跑在旧包目录里的脚本上: bash 已把整段 `case` 解析进内存、被 unlink 的文件靠已打开的 fd 照读, 之后只 `exec` 新副本的 `__update-finish`; 装新包失败则尽力把原先那个包装回去并退出非 0。`__update-finish` 认得 daemon 的 unit / plist 仍指向 `…/node_modules/wezard`, 打印专门提示并 repoint 到新目录 (这类路径不再可能被误判成 dev 检出); 若 Claude 的 `wezard-local` marketplace (目录源, 绝对路径) 仍指向旧包目录, 打印重新注册的命令 (只提示不自动改)。`scripts/postinstall.sh` / `install.sh` / `uninstall.sh` 不含包名或全局目录名依赖, 未改。
   - 测试: `tests/update-pkg-migrate.test.ts` (新: 假 `npm` 放进 PATH 驱动真的 `wezard.sh update`, 断言 npm 调用及顺序 —— 只装旧 `wezard` / 已是最新 corps-cli / 旧版 corps-cli, 另含脚本跑在被卸的旧包目录里、装新包失败回装、corps-cli 旁残留旧包、`__update-finish` 认旧目录)。
 
-[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.11...HEAD
+[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.12...HEAD
+[0.3.12]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.11...corps-v0.3.12
 [0.3.11]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.10...corps-v0.3.11
 [0.3.10]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.9...corps-v0.3.10
 [0.3.9]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.8...corps-v0.3.9
