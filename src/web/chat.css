@@ -159,9 +159,8 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 .sp-it.all { border-bottom: 1px solid var(--line); border-radius: 6px 6px 0 0; margin-bottom: 3px }
 
 /* ── 用量条: 一组轮次的总账 ─────────────────────────────────────────
-   一个组件两处挂: 整页页脚 (wizard 的总账) / 聊天窗口底 (人与某个 wizard 这段往来的账)。
-   永远单行: 主人 · 模型 · 指标 · 图例, I/O 分布是贴顶的色带 (兼作上边线)。排不下时 chat.js 的 fitUsage
-   按容器宽度一级级加 f-* 藏掉次要的 (分布文字 → 名字 → 耗时), 不按视口断点。 */
+   挂在 chat detail 底部 (不写 role 名)。永远单行: 模型 · 指标 · 图例, I/O 分布是贴顶的色带 (兼作上边线)。排不下时 chat.js 的 fitUsage
+   按容器宽度一级级加 f-* 藏掉次要的 (计数 → 分布文字), 不按视口断点。 */
 .usage {
   /* 整条只有一个字号、一个间隔: 指标、模型名、主人、图例都用它。 */
   --u-gap: 14px;
@@ -173,8 +172,6 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 }
 .usage b { font-weight: 400; color: var(--ink) }
 .usage > * { flex: none }
-.usage .u-who { display: flex; align-items: center; gap: 4px; max-width: 200px }
-.usage .u-nm { overflow: hidden; text-overflow: ellipsis; color: var(--faint) }
 .usage .u-lb { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--accent) }
 .usage .u-ef { margin-left: -4px; white-space: nowrap; color: var(--mute) }
 .usage .u-ic { font-style: normal; margin-right: 4px }
@@ -190,7 +187,7 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 .usage .leg { margin-left: auto }
 .usage .lg { display: flex; align-items: center; gap: 4px; white-space: nowrap }
 .usage .lg i { width: 7px; height: 7px; border-radius: 50%; flex: none }
-.usage.f-cnt .kv-turns, .usage.f-cnt .kv-tools, .usage.f-cnt .kv-api, .usage.f-leg .leg, .usage.f-nm .u-nm { display: none }
+.usage.f-cnt .kv-turns, .usage.f-cnt .kv-tools, .usage.f-cnt .kv-api, .usage.f-leg .leg { display: none }
 
 /* 群聊头像 = 参与者头像拼图: 1 格居中, 2 格左右, 3/4 格田字。 */
 .mosaic {
@@ -408,7 +405,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
     .thread { padding-bottom: calc(12px + env(safe-area-inset-bottom)) }
   .to-bottom { bottom: calc(12px + env(safe-area-inset-bottom)) }
   .usage { padding: 8px 12px }
-  .usage.page { padding-bottom: calc(8px + env(safe-area-inset-bottom)) }
+  .usage { padding-bottom: calc(8px + env(safe-area-inset-bottom)) }
 }
 
 /* UA 的 [hidden] 规则和 `.gbar{display:flex}` 这类类选择器同权重, 而作者样式
@@ -1262,10 +1259,12 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci > .av.tile.t4 { background: #c23f6c } .ci > .av.tile.t5 { background: #2b8aa3 } .ci > .av.tile.t6 { background: #66762a } .ci > .av.tile.t7 { background: #7a5f4e }
 /* 状态位 (每行至多一个): 等你 / 进行中 N / 未读数 */
 .ci .ub { background: var(--st-off); }
-/* 对话列表 = 领主树: 顶层头像 = 领地名前两字 + 领主色 (--lh 是领主名哈希出的色相); 成员行头像 = 那位成员, 小一号 */
-.ci.top > .av.lord { background: hsl(var(--lh, 220) 48% 42%); color: #fff; font-size: 13px; font-weight: 600; letter-spacing: -.02em; box-shadow: none }
+/* 对话列表 = 领主树: 顶层头像 = 领地名前两字 + 领地色 (--lc 取自 chat.js 的固定色表, 与白字对比度够; 同一领地同色); 成员行头像 = 那位成员, 小一号 */
+.ci.top > .av.lord { background: var(--lc, #546477); color: #fff; font-size: 13px; font-weight: 600; letter-spacing: -.02em; box-shadow: none }
 .ci.kid > .av.mem { width: 30px; height: 30px; border-radius: 9px; font-size: 17px }
 .ci .ci-who { color: var(--ink); font-weight: 500 }
+/* 领地名 (项目名) 展示全: 允许换行, 不截断; 用领地色 */
+.ci .ci-terr { display: block; margin-top: 1px; font-size: 11px; line-height: 1.35; font-weight: 600; color: var(--lc); white-space: normal; overflow-wrap: anywhere }
 /* 进行中 ⇄ 已交代: 进行中 = 左缘蓝条 + 蓝色脉动点 + 标题墨色加粗; 已交代 = 无左条、头像与标题淡出、灰色 ✓ */
 .ci.st-run::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 2px; border-radius: 2px; background: var(--st-go) }
 .ci-run, .ci-ok { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: 11px; line-height: 17px; white-space: nowrap }

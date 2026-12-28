@@ -1805,10 +1805,12 @@ try {
       const g0 = q('.ci.top[data-room="' + g + '"]'), g1 = q('.ci.top[data-room="' + hmx + '"]'), kid = q('.ci.kid[data-role="chat:wrG#worker"]');
       const fold = g0.querySelector(".l1 .ci-fold");
       const grp = g0.parentElement;
-      const hue = (e) => e.querySelector(".av.lord").style.getPropertyValue("--lh");
+      const hue = (e) => e.querySelector(".av.lord").style.getPropertyValue("--lc");
+      const hm = q('.ci.top[data-room="user:U1"]');
       return {
         tops: document.querySelectorAll(".ci.top").length, kids: document.querySelectorAll(".ci.kid").length,
-        letters: [g0, g1].map((e) => e.querySelector(".av.lord").textContent), hues: [hue(g0), hue(g1)],
+        letters: [g0, g1].map((e) => e.querySelector(".av.lord").textContent), hues: [hue(g0), hue(g1), hue(hm)],
+        terr: [g0, g1].map((e) => { const x = e.querySelector(".ci-terr"); return [x.textContent, getComputedStyle(x).whiteSpace, getComputedStyle(x).textOverflow]; }),
         kidAv: kid.querySelector(".av.mem").textContent, kidTitle: kid.querySelector(".nm").textContent, kidWho: kid.querySelector(".ci-who").textContent,
         sameGroup: kid.parentElement === grp && kid.previousElementSibling === g0, depth: kid.classList.contains("d1"),
         foldBeforeTs: !!fold && fold.nextElementSibling === g0.querySelector(".l1 .ts"), foldOnKid: !!q(".ci.kid .ci-fold"), foldOnPlain: !!g1.querySelector(".ci-fold"),
@@ -1819,7 +1821,10 @@ try {
     }, [G, HMX]);
     assert.deepEqual([R.tops, R.kids], [3, 1], "两个顶层 (两位领主的对话) + 一个成员行; 第三个顶层是不在任何树里、有人参与的 room (兜底, 无下游): " + JSON.stringify(R));
     assert.deepEqual(R.letters, ["WE", "BO"], "顶层头像 = 领地名前两字 (alice 的 cwd /w/wezard → WE; bob 没有 cwd → 领主名 → BO)");
-    assert.notEqual(R.hues[0], R.hues[1], "两位领主的底色不同: " + JSON.stringify(R.hues));
+    assert.notEqual(R.hues[0], R.hues[1], "不同领地 (wezard / bob) 的底色不同: " + JSON.stringify(R.hues));
+    assert.equal(R.hues[0], R.hues[2], "同一领地 (/w/wezard) 的另一个顶层同色: " + JSON.stringify(R.hues));
+    assert.ok(/^#[0-9a-f]{6}$/.test(R.hues[0]) && /^#[0-9a-f]{6}$/.test(R.hues[1]), "颜色取自固定色表: " + JSON.stringify(R.hues));
+    assert.deepEqual(R.terr, [["wezard", "normal", "clip"], ["bob", "normal", "clip"]], "领地名展示全: 允许换行、不截断: " + JSON.stringify(R.terr));
     assert.equal(R.kidAv, "bob", "成员行头像 = 那位成员");
     assert.equal(R.kidTitle, "查一下配置", "成员行标题 = 领主首次派给 ta 的那句话");
     assert.equal(R.kidWho, "bob", "成员名在第二行");

@@ -11,9 +11,7 @@
 // 只管一个会话 —— 头上写这个群聊/私聊是什么, 下面是消息。关系与日程都是当前 role
 // 的, 所以入口挂在名片上, 视图在右栏里换显。
 //
-// 用量条 (.usage) 是同一个组件的两个挂载点, 跟着「这本账是谁的」走: wizard 的总账
-// 属于整页 (#pg-usage, 横跨两栏的页脚); 人自己不跑轮次, 账属于它点开的那个窗口
-// (#ch-usage, 右栏底)。
+// 用量条 (.usage, #pg-usage) 住在 chat detail 的底部 (main 内, 不横跨左栏), 不写 role 名 (名字已在名片 / 标题上)。
 import { createHash } from "node:crypto";
 import { SHARED_CSS, TURN_CSS } from "./detail-render.js";
 import { readAsset, type Asset } from "./web-assets.js";
@@ -100,7 +98,7 @@ export const renderChatPage = (): string =>
     <div class="pane" id="pane-plan" hidden><div class="plan-in" id="plan-in"></div></div>
     <div class="pane" id="pane-board" hidden><div class="board-in" id="board-in"></div></div>
     <div class="pane" id="pane-stats" hidden><div class="board-in st-in" id="stats-in"></div></div>
-    <footer class="usage" id="ch-usage" hidden></footer>
+    <footer class="usage" id="pg-usage" hidden></footer>
   </main>
   <aside class="gside" id="gside" hidden aria-label="上下文面板">
     <div class="cx-shell">
@@ -109,7 +107,6 @@ export const renderChatPage = (): string =>
     </div>
   </aside>
 </div>
-<footer class="usage page" id="pg-usage" hidden></footer>
 <script src="chat/vendor.js" defer></script>
 <script src="chat/app.js" defer></script>
 </body></html>`;

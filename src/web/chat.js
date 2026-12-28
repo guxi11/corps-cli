@@ -1520,18 +1520,20 @@
     var t = Array.from(name || '?'), cs = t.filter(function (c) { return /[\p{L}\p{N}]/u.test(c); });
     return (cs.length ? cs.slice(0, 2).join('') : t[0] || '?').toUpperCase();
   };
-  // 领主色: 名字的稳定哈希给起点 (0-359°), 与已占色相差不到 24° 的顺延 —— 按名字序依次占, 同一批领主在任何机器 / 刷新下颜色不变, 且两两可区分。
-  var lordHues = function (names) {
+  // 领地色: 一张固定色表 (每一色与白字对比度 ≥ 4.8, 色相拉开), 按领地名归色 —— 同一领地的所有领主同一色, 不同领地尽量不同色。
+  // 领地名的稳定哈希给起点, 按名字序依次占色、撞了顺延到下一个空色 (≤ 表长个领地时两两不同; 同一批领地在任何机器 / 刷新下颜色不变)。
+  var TERR_COLORS = ['#2f5fd0', '#b4530c', '#0e7c6b', '#7b3fc4', '#c2255c', '#5c7c1a', '#0b7285', '#a8361f', '#4c4fcf', '#9c2fa8', '#2b7a3d', '#546477', '#8a6d00'];
+  var strHash = function (nm) { var h = 0; for (var i = 0; i < nm.length; i++) h = (h * 131 + nm.charCodeAt(i)) >>> 0; return h; };
+  var terrColors = function (names) {
     var key = names.join('\u0001');
-    if (S.lordKey === key) return S.lordHue;
-    var taken = [], out = {};
+    if (S.terrKey === key) return S.terrColor;
+    var used = {}, out = {};
     names.slice().sort().forEach(function (nm) {
-      var h = 0; for (var i = 0; i < nm.length; i++) h = (h * 131 + nm.charCodeAt(i)) >>> 0;
-      h = h % 360;
-      for (var k = 0; k < 15 && taken.some(function (t) { var d = Math.abs(t - h); return Math.min(d, 360 - d) < 24; }); k++) h = (h + 25) % 360;
-      taken.push(h); out[nm] = h;
+      var i = strHash(nm) % TERR_COLORS.length, k = 0;
+      while (used[i] && k++ < TERR_COLORS.length) i = (i + 1) % TERR_COLORS.length;
+      used[i] = true; out[nm] = TERR_COLORS[i];
     });
-    S.lordKey = key; S.lordHue = out;
+    S.terrKey = key; S.terrColor = out;
     return out;
   };
   // 一组并列的子 duty (同一父下) → 成员行: 按处理人合并, 一位一行; 标题 = 最早那张卡的标题 (领主首次派的话); 它们各自派出去的活是下一层。
@@ -1598,12 +1600,13 @@
     var r = roomById(t.room), un = (r ? unreadOf(r) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x) : 0); }, 0);
     var f = t.kids.length ? { key: t.key, open: tgOpen(t), kids: kidCount(t) } : null;
     if (f && !f.open) un += kidUnread(t);   // 收起时下游的未读并到这一行上
-    var lordName = t.node ? safeName(t.node.name) : '', title, av, pv, tip, attrs;
+    var lordName = t.node ? safeName(t.node.name) : '', title, av, pv, tip, attrs, terrLine = '';
     if (isTop) {
       title = r ? roomTitle(r) : t.room;
       // 没有领主的 room (没挂在任何 duty 树上、room 也没有 wizard host): 头像退回标题前两字, 底色由 room id 稳定哈希。
-      var hues = lordHues(S.lordNames || []), terr = t.node ? terrName(t.node) : title, hue = lordName && hues[lordName] !== undefined ? hues[lordName] : hueOf(t.room) * 45;
-      av = '<span class="av lord" style="--lh:' + hue + '" aria-hidden="true">' + esc(terrLetters(terr)) + '</span>';
+      var cols = terrColors(S.terrNames || []), terr = t.node ? terrName(t.node) : title, col = t.node && cols[terr] ? cols[terr] : TERR_COLORS[strHash(t.room) % TERR_COLORS.length];
+      av = '<span class="av lord" style="--lc:' + col + '" aria-hidden="true">' + esc(terrLetters(terr)) + '</span>';
+      terrLine = '<span class="ci-terr" style="--lc:' + col + '">' + esc(terr) + '</span>';
       pv = r && r.last ? (r.last.authorName ? safeName(r.last.authorName) + ': ' : '') + r.last.preview : '';
       tip = title + ' · ' + (lordName ? '领主 ' + lordName + ' · ' : '') + '领地 ' + terr;
       attrs = ' data-room="' + esc(t.room) + '"';
@@ -1619,7 +1622,7 @@
     var at = isTop ? (r && r.last ? r.last.at : 0) : t.at;
     return '<button class="ci ' + (isTop ? 'top' : 'kid') + (t.depth ? ' d' + t.depth : '') + ' st-' + t.st + (f ? ' root' : '') + '" data-k="' + esc(t.key) + '"' + attrs + ' title="' + esc(tip) + '">' + av + '<span class="b">' +
       '<span class="l1"><span class="t"><span class="nm">' + esc(title) + '</span>' + (isTop && /^web:/.test(t.room) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + '</span>' + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
-      '<span class="l2"><span class="pv">' + (isTop ? esc(pv) : pv) + '</span>' + itemStatus(t, un, isTop ? r : null) + '</span></span></button>';
+      '<span class="l2"><span class="pv">' + (isTop ? esc(pv) : pv) + '</span>' + itemStatus(t, un, isTop ? r : null) + '</span>' + terrLine + '</span></button>';
   };
   // 点成员行: 清掉 room 选中, 看这位成员的全部对话记录 (goRole 在 ta 是选中 room 的成员时会留着 room, 这里要的恰恰相反)。
   var openMember = function (target) {
@@ -1655,11 +1658,11 @@
     var rooms = scopedRooms();
     var roots = TG.data ? TG.data.roots : [];
     var tops = topsOf(roots, rooms);
-    // 领主名册 (配色与折叠态的存活判断都按它): 所有标了领主的节点 + 这一批顶层的领主。
+    // 领地名册 (配色按它): 所有标了领主的节点的领地 + 这一批顶层的领主的领地。
     var names = {};
-    (W.nodes || []).forEach(function (n) { if (n.steward) names[safeName(n.name)] = 1; });
-    tops.forEach(function (t) { if (t.node) names[safeName(t.node.name)] = 1; });
-    S.lordNames = Object.keys(names);
+    (W.nodes || []).forEach(function (n) { if (n.steward) names[terrName(n)] = 1; });
+    tops.forEach(function (t) { if (t.node) names[terrName(t.node)] = 1; });
+    S.terrNames = Object.keys(names);
     var live = {};
     var mark = function (t) { live[t.key] = 1; t.kids.forEach(mark); };
     tops.forEach(mark); S.lordKeys = Object.keys(live);
@@ -4373,7 +4376,7 @@
       .join('\n').replace(/\n+$/, '');
     return '<span class="kv kv-cost" title="' + esc(tip) + '" data-tip="' + esc(ICON.cost + ' ' + txt) + '"><i class="u-ic">' + ICON.cost + '</i><b>' + esc(txt) + '</b></span>';
   };
-  var usageHTML = function (t, who) {
+  var usageHTML = function (t) {
     var u = t.usage || {};
     var segs = SEGS.filter(function (s) { return u[s[0]] > 0; });
     var total = segs.reduce(function (a, s) { return a + u[s[0]]; }, 0);
@@ -4397,17 +4400,15 @@
           return '<span class="lg" title="' + s[1] + ' ' + fmtTok(u[s[0]]) + ' · ' + pct(u[s[0]]) + '"><i style="background:' + s[2] + '"></i>' + s[3] + '<b>' + fmtTok(u[s[0]]) + '</b></span>';
         }).join('') + '</span>'
       : '';
-    // 条首是账的主人 (头像 + 名字), 再是模型: 这本账是谁、拿什么跑出来的。
-    return '<span class="u-who" title="' + esc(who.name) + '">' + esc(who.label || WZ.tierEmoji()) +
-        '<span class="u-nm" data-tip="' + esc(who.name) + '">' + esc(who.name) + '</span></span>' +
-      '<span class="u-lb" title="' + esc(t.model || '') + '">' + esc(t.modelLabel || t.model || '用量') + '</span>' +
+    // 条在 chat detail 底部, 不写 role 名 (名字已在名片 / 标题上); 条首是模型。
+    return '<span class="u-lb" title="' + esc(t.model || '') + '">' + esc(t.modelLabel || t.model || '用量') + '</span>' +
       (t.effort ? '<span class="u-ef" title="effort 档位">' + esc(t.effort) + '</span>' : '') +
       '<span class="u-kvs">' + costKv(u) + kv('turns', t.turns, t.turns) + kv('tools', u.tools, u.tools) + kv('api', u.calls, u.calls) +
         kv('ctx', u.ctx, fmtTok(u.ctx)) + '</span>' + io;
   };
-  // 永远单行: 排不下就一级级藏 (计数 → 分布文字 → 名字), 宽度回来再放出来; 藏起来的进整条的 title。
-  var UFOLD = ['f-cnt', 'f-leg', 'f-nm'];
-  var UFOLDED = { 'f-cnt': '.kv-turns, .kv-tools, .kv-api', 'f-leg': '.leg', 'f-nm': '.u-nm' };
+  // 永远单行: 排不下就一级级藏 (计数 → 分布文字), 宽度回来再放出来; 藏起来的进整条的 title。
+  var UFOLD = ['f-cnt', 'f-leg'];
+  var UFOLDED = { 'f-cnt': '.kv-turns, .kv-tools, .kv-api', 'f-leg': '.leg' };
   var fitUsage = function (el) {
     if (el.hidden) return;
     var over = function () { return el.scrollWidth > el.clientWidth; };
@@ -4428,8 +4429,8 @@
     el._ro.observe(el);
   };
   // 没变就不碰 DOM: 轮询每 4s 来一次, 重建会把悬停中的 tooltip 蹭掉。
-  var putUsage = function (el, t, who) {
-    var html = t ? usageHTML(t, who) : '';
+  var putUsage = function (el, t) {
+    var html = t ? usageHTML(t) : '';
     if (!el || el._html === html) return;
     var pinned = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 90;
     el._html = html; el.innerHTML = html; el.hidden = !html;
@@ -4439,7 +4440,7 @@
   // 账属于 role: 选中 room 与否都显示它的账。
   var renderUsage = function () {
     var w = D.cardRole === D.role ? D.wizard : null;   // 名片还是上一个人的 (刚换视角): 用量区先空着, 不画旧人
-    putUsage($('#pg-usage'), w && w.kind === 'wizard' ? D.stats : null, { name: w ? w.name || w.id : '', label: w ? w.label : '' });
+    putUsage($('#pg-usage'), w && w.kind === 'wizard' ? D.stats : null);
   };
   // 进行中那一轮的耗时: 服务端只给开始时刻, 这里每秒按它走表 (与服务端 fmtDuration 同一写法)。
   var fmtDur = function (ms) {
