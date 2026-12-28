@@ -1306,7 +1306,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   .app .gside { display: flex; flex-direction: column; width: 300px; padding: 0; overflow: hidden; position: relative; background: var(--card) }
   .app .gside[hidden] { display: none }
   .app .gside.ctx-proc { max-width: 50vw }
-  /* 收起: 壳本身不占布局 (0 宽、无边框), 把手作为浮层贴在页面右缘 */
+  /* 收起: 壳本身不占布局 (0 宽、无边框); 展开把手在中间 view 的标题栏里 (.chathead .cx-handle) */
   .app .gside.collapsed { width: 0; padding: 0; border-left: 0; overflow: visible }
 }
 .gside .cx-shell { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column }
@@ -1318,10 +1318,14 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .gside .cx-btn { flex: none; width: 28px; height: 28px; display: inline-grid; place-items: center; border: 0; border-radius: 7px; background: none; color: var(--mute); cursor: pointer }
 .gside .cx-btn:hover { background: var(--them); color: var(--ink) }
 .gside .cx-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px }
-.gside .cx-handle { display: none }
 .gside.collapsed .cx-shell { display: none }
-.gside.collapsed .cx-handle { position: absolute; top: 80px; right: 0; z-index: 8; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 28px; padding: 8px 0; border: 1px solid var(--line); border-right: 0; border-radius: 10px 0 0 10px; background: var(--card); box-shadow: 0 2px 10px #0000001a; color: var(--mute); cursor: pointer }
-.gside.collapsed .cx-handle:hover { background: var(--them); color: var(--ink) }
+.chathead .cx-handle { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 7px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--mute); cursor: pointer }
+.chathead .cx-handle[hidden] { display: none }
+.chathead .cx-handle:hover { background: var(--them); color: var(--ink) }
+/* 标题栏里的按钮 (全部记录 / 输入凭据 / 展开把手) 相对整栏垂直居中: 标题两行时也不贴顶 */
+.chathead { align-items: center }
+.chathead .ch-who { align-self: center }
+.chathead .back { margin-top: 0 }
 .gside .cx-hn { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--st-wait); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center }
 .gside .cx-resize { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; touch-action: none }
 .gside .cx-resize:hover, .gside .cx-resize:active { background: color-mix(in srgb, var(--accent) 25%, transparent) }

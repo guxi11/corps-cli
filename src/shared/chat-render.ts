@@ -90,6 +90,7 @@ export const renderChatPage = (): string =>
       <button class="back" id="tb-back" aria-label="返回会话列表"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg></button>
       <div class="ch-who" id="ch-who"></div>
       <div class="ch-acts" id="ch-acts"></div>
+      <button type="button" class="cx-handle" id="cx-handle" aria-label="展开上下文面板" title="展开" hidden></button>
     </header>
     <div class="thread-box"><div class="thread" id="thread"><div class="thread-in" id="thread-in"></div></div><button type="button" class="to-bottom" id="to-bottom" hidden>回到底部</button></div>
     <div class="pane" id="pane-world" hidden>
@@ -103,7 +104,6 @@ export const renderChatPage = (): string =>
   </main>
   <aside class="gside" id="gside" hidden aria-label="上下文面板">
     <div class="cx-resize" id="cx-resize" title="拖动调整宽度" hidden></div>
-    <button type="button" class="cx-handle" id="cx-handle" aria-label="展开上下文面板" title="展开"></button>
     <div class="cx-shell">
       <header class="cx-head" id="cx-head"></header>
       <div class="cx-body" id="cx-body"></div>

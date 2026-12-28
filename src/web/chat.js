@@ -2037,7 +2037,7 @@
   var renderGraphSide = function () {
     if (!gside) return;
     var mode = ctxMode();
-    if (!mode) { gside.hidden = true; gside.className = 'gside'; gbody.innerHTML = ''; gbody._mode = ''; gbody._k = ''; ghead.innerHTML = ''; setFocus(false); if (S.gsSheet) { S.gsSheet = false; } return; }
+    if (!mode) { ghandle.hidden = true; gside.hidden = true; gside.className = 'gside'; gbody.innerHTML = ''; gbody._mode = ''; gbody._k = ''; ghead.innerHTML = ''; setFocus(false); if (S.gsSheet) { S.gsSheet = false; } return; }
     gside.hidden = false;
     var collapsed = mode !== 'proc' && S.cx.collapsed && !isNarrow();   // 窄屏没有把手, 面板是 sheet
     var wide = mode === 'proc' && !isNarrow() && procRoom() >= PROC_MIN;
@@ -2048,6 +2048,7 @@
     setFocus(mode === 'proc');
     var n = ctxCount(mode);
     ghandle.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>' + (n ? '<b class="cx-hn" title="未决事项">' + n + '</b>' : '');
+    ghandle.hidden = !collapsed;   // 把手住在中间 view 的标题栏里 (chat-render), 只在收起时露面
     ghandle.title = '展开' + CX_TITLE[mode] + (n ? ' · 未决 ' + n : '');
     if (collapsed) return;   // 收起: 只剩把手, 内容不用画 (展开时再画)
     if (mode !== 'proc') pxNew.hidden = true;
