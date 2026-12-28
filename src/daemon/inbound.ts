@@ -826,7 +826,7 @@ export const installInboundRouter = (
     const line = currentLine.getStore();
     if (isDefaultWecomLine(line) || !line) { await client.replyStream(frame, msg.msgid, text, finish); return; }
     if (finish) { await opts.transports?.send(chatPrincipal(msg), { md: text }); return; }
-    // 非 finish = 进度帧: 只有「open 不落消息」的传输 (caps.placeholder.silent) 才亮; 会落真消息的 (飞书卡 / Slack ⏳) 没人收口, 不开。
+    // 非 finish = 进度帧: 只有「open 不落消息」的传输 (caps.placeholder.silent) 才亮; 会落真消息的 (Slack ⏳) 没人收口, 不开 (飞书 reaction 记号由 bubble-table 收口)。
     await openSilentPlaceholder(opts.transports?.byId(line.transport, line.account), line.handle);
   };
   /** 非企微人话的认领回执出口 (企微 = undefined: 照旧 client.sendMessage)。 */

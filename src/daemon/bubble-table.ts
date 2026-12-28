@@ -2,9 +2,10 @@
 //
 // 两种占位共用一张表、一套收口 (第一条 re 这行人话的 reply 来 cover; 没人 cover 就到期 / 关账 / reload 后清掉):
 //   · 企微: {frame, expires} —— stream 帧, 收口 = replyStream(finish)。窗口 6 分钟, 过了企微自己会收, 表里只管过期回收。
-//   · 传输句柄 (飞书): {handle, room, row, expires} —— 一张真消息卡, 收口 = placeholder.cover (整卡改成正文)。
-//     它**不会自己消失**, 所以必须有人兜底撤回: 到期没人 cover / 这行人话的 duty 关了却没有 re 它的 reply (chat_say 答的) /
-//     reload 后表里剩下的过期项 —— 都在 sweep 里 close (撤回卡) 并清表。这是当初「飞书卡 / Slack ⏳ 一律不开」的原因, 补上它才敢开。
+//   · 传输句柄 (飞书): {handle, room, row, expires} —— 入站消息上的一个「处理中」记号 (飞书 = reaction, `ack:true`), 或一张真消息卡 (老形态, 收口 = placeholder.cover 整卡改成正文)。
+//     它们**不会自己消失**, 所以必须有人兜底摘掉: 到期没人 cover / 这行人话的 duty 关了却没有 re 它的 reply (chat_say 答的) /
+//     reload 后表里剩下的过期项 —— 都在 sweep 里 close (撤回卡 / 摘 reaction) 并清表。这是当初「飞书卡 / Slack ⏳ 一律不开」的原因, 补上它才敢开。
+//     `ack` 项没有「盖」: 记号不是一条消息, cover = 摘掉它并返回 false, 调用方照常把答复走普通发送。
 //
 // 本模块只管表与时机, 不认识企微 SDK / 传输: 真正的 open / cover / close 全从 deps 注入 (测试 = 假实现)。
 import type { JsonMap } from "../shared/json-map-store.js";
@@ -15,7 +16,7 @@ import { errMsg } from "../shared/std.js";
 export interface FrameBubble { frame: Record<string, unknown>; expires: number }
 /** `room` = 卡所在的传输 room (盖卡 / 撤回按它找传输地址); `ledger` = 这行人话落账的 room, 与 `room` 不同才写 ——
  *  .me 的人话落在私有 me-room (没有传输地址), 卡却开在发生地, 账 (rowOpen) 要查 me-room、盖卡要走发生地。 */
-export interface HandleBubble { handle: ReplyHandle; room: string; row: string; expires: number; ledger?: string }
+export interface HandleBubble { handle: ReplyHandle; room: string; row: string; expires: number; ledger?: string; /** 记号型 (reaction): 开 / 摘走 openAck / closeAck, cover 不盖只摘。缺 = 老形态的卡。 */ ack?: true }
 export type Bubble = FrameBubble | HandleBubble;
 
 export const isHandleBubble = (b: Bubble): b is HandleBubble => "handle" in b;
@@ -62,6 +63,10 @@ export interface BubbleTableDeps {
   coverCard: (room: string, h: ReplyHandle, md: string) => Promise<boolean>;
   /** 传输: 撤回卡。 */
   closeCard: (h: ReplyHandle) => Promise<void>;
+  /** 传输: 给入站消息打「处理中」记号 (飞书 reaction); 返回带「怎么摘」的新句柄, 打不上 = undefined。 */
+  openAck: (h: ReplyHandle) => Promise<ReplyHandle | undefined>;
+  /** 传输: 摘掉记号。 */
+  closeAck: (h: ReplyHandle) => Promise<void>;
   /** 这行人话的 duty 还有没有未关的 (true 还有 / false 全关了 / undefined 读不到)。 */
   rowOpen: (room: string, row: string) => boolean | undefined;
   now?: () => number;
@@ -81,8 +86,8 @@ export const createBubbleTable = (d: BubbleTableDeps) => {
   const retire = async (msgid: string, b: HandleBubble, why: string): Promise<void> => {
     drop(msgid);
     try {
-      await d.closeCard(b.handle);
-      d.log?.info({ room: b.room, msgid, row: b.row, why }, "bubble: 占位卡已撤回");
+      await (b.ack ? d.closeAck : d.closeCard)(b.handle);
+      d.log?.info({ room: b.room, msgid, row: b.row, why, ...(b.ack ? { ack: true } : {}) }, b.ack ? "bubble: 处理中记号已摘" : "bubble: 占位卡已撤回");
     } catch (e) {
       d.log?.warn({ room: b.room, msgid, row: b.row, why, err: errMsg(e) }, "bubble: 占位卡撤回失败 (表项已清)");
     }
@@ -103,13 +108,13 @@ export const createBubbleTable = (d: BubbleTableDeps) => {
   };
 
   /** 传输: 开卡并按人话行记表。不等: 句柄落表前来的 cover 会等它 (opening)。开不成只记日志 —— 答复照常走普通发送。 */
-  const hang = (msgid: string, room: string, row: string, handle: ReplyHandle, md: string, expires: number, ledger?: string): void => {
+  const hang = (msgid: string, room: string, row: string, handle: ReplyHandle, md: string, expires: number, ledger?: string, ack?: boolean): void => {
     if (!msgid?.trim()) return;
     const p = (async () => {
       try {
-        const h = await d.openCard(handle, md);
-        if (!h) { d.log?.warn({ room, msgid, row }, "bubble: 占位卡没开成 (传输拒了), 答复走普通发送"); return; }
-        d.store.set(msgid, { handle: h, room, row, expires, ...(ledger && ledger !== room ? { ledger } : {}) });
+        const h = await (ack ? d.openAck(handle) : d.openCard(handle, md));
+        if (!h) { d.log?.warn({ room, msgid, row, ...(ack ? { ack: true } : {}) }, "bubble: 占位卡没开成 (传输拒了), 答复走普通发送"); return; }
+        d.store.set(msgid, { handle: h, room, row, expires, ...(ledger && ledger !== room ? { ledger } : {}), ...(ack ? { ack: true as const } : {}) });
         d.log?.info({ room, msgid, row }, "bubble: 占位卡已开");
       } catch (e) {
         d.log?.warn({ room, msgid, row, err: errMsg(e) }, "bubble: 占位卡开卡失败, 答复走普通发送");
@@ -122,6 +127,8 @@ export const createBubbleTable = (d: BubbleTableDeps) => {
 
   const coverHandle = async (msgid: string, b: HandleBubble, md: string): Promise<boolean> => {
     drop(msgid);
+    // 记号型: 答复要发成一条普通消息, 这里只负责摘记号 (到期的同样摘); 永远 false = 调用方走普通发送
+    if (b.ack) { await retire(msgid, b, b.expires <= now() ? "expired-at-cover" : "answered").catch(() => undefined); return false; }
     if (b.expires <= now()) {
       await retire(msgid, b, "expired-at-cover").catch(() => undefined);
       return false;

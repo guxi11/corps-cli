@@ -77,6 +77,9 @@ export interface TransportCaps {
    *  声明它 = 保证 cover / close 在真机上收得了口 (飞书卡)。Slack ⏳ 的 close 只是改字不撤回, 暂不声明。
    *  流式占位气泡; null = hub 不开占位 (此时 Transport.placeholder 必须不存在)。 */
   placeholder: { windowMs: number; silent?: boolean; hold?: boolean } | null;
+  /** 「收到 / 处理中」标记 (飞书 reaction): 只在入站那条消息上做个记号, **不发新消息**; 与 placeholder 不同, 答复到了不是盖它而是摘掉它, 答复照常走普通发送。
+   *  windowMs = 没人摘时的兜底到点撤销 (bubble-table 的 expires); 缺 = 不做标记。 须与 Transport.ack 同进退。 */
+  ack?: { windowMs: number };
   /** native 原生按钮卡 / menu 编号菜单降级 (人回数字) / none 不支持 (sendCard 退成纯文本)。 */
   cards: "native" | "menu" | "none";
   /** 点击后能改卡多久 (企微 5000); null = 不限或不支持改卡。 */
@@ -96,6 +99,7 @@ export interface TransportCaps {
 export const capsProblems = (c: TransportCaps): string[] => [
   ...(c.maxTextBytes > 0 ? [] : ["maxTextBytes 必须 > 0"]),
   ...(c.placeholder && !(c.placeholder.windowMs > 0) ? ["placeholder.windowMs 必须 > 0"] : []),
+  ...(c.ack && !(c.ack.windowMs > 0) ? ["ack.windowMs 必须 > 0"] : []),
   ...(c.createThread && !c.threads ? ["createThread 需要 threads"] : []),
   ...(c.cardUpdateWindowMs !== null && c.cards === "none" ? ["cards:none 没有可改的卡, cardUpdateWindowMs 应为 null"] : []),
   ...(c.cardUpdateWindowMs !== null && !(c.cardUpdateWindowMs > 0) ? ["cardUpdateWindowMs 必须 > 0 或 null"] : []),
@@ -286,6 +290,14 @@ export interface Placeholder {
   close(h: ReplyHandle): Promise<void>;
 }
 
+/** 入站消息上的「处理中」记号 (caps.ack 非空才有): 不落新消息, 所以没有 cover —— 答复照常发, 到点 / 答复前摘掉记号即可。 */
+export interface Ack {
+  /** 给句柄指向的入站消息打记号; 返回带上「怎么摘」的新句柄, 打不上 (没权限 / 消息已撤回 / 句柄缺消息 id) = undefined。不抛。 */
+  open(h: ReplyHandle): Promise<ReplyHandle | undefined>;
+  /** 摘掉记号 (open 回的句柄); 已经没了 / 没权限也不抛。 */
+  close(h: ReplyHandle): Promise<void>;
+}
+
 export interface HistoryQuery { query?: string; limit?: number; since?: number; until?: number }
 
 export interface Transport {
@@ -316,6 +328,8 @@ export interface Transport {
   createThread?(container: string, m: OutMsg): Promise<SendResult & { root?: string }>;
   /** 流式占位气泡 (caps.placeholder 非 null 才有)。 */
   placeholder?: Placeholder;
+  /** 入站消息上的「处理中」记号 (caps.ack 非空才有)。 */
+  ack?: Ack;
   /** 发卡。caps.cards 为 "none" 时退成 cardToMarkdown 纯文本; "menu" 时发编号菜单并自己把人回的数字翻成 CardAction。 */
   sendCard(addr: Addr, c: Card): Promise<SendResult>;
   /** 卡该落哪 (企微帖子里的卡改投提问者单聊这类规则住这里)。 */
@@ -337,7 +351,7 @@ export interface Transport {
   roomTitle?(room: string): Promise<string | undefined>;
 }
 
-/** 只在 open 不落可见消息的传输 (caps.placeholder.silent: 微信「正在输入」) 上开占位; 会落真消息的 (飞书卡 / Slack ⏳) 没人持句柄收口, 不开。永不抛。 */
+/** 只在 open 不落可见消息的传输 (caps.placeholder.silent: 微信「正在输入」) 上开占位; 会落真消息的 (Slack ⏳) 没人持句柄收口, 不开 (飞书的 reaction 记号 = Transport.ack, 由 daemon 的 bubble-table 持句柄收口)。永不抛。 */
 export const openSilentPlaceholder = async (t: Transport | undefined, h: ReplyHandle | undefined): Promise<boolean> => {
   if (!t || !h || !t.caps.placeholder?.silent || !t.placeholder) return false;
   try { await t.placeholder.open(h); return true; } catch { return false; }

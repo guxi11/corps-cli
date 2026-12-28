@@ -24,6 +24,11 @@ export interface FakeLark {
   sent: Sent[];
   patches: Array<{ id: string; content: string }>;
   removed: string[];
+  /** 加过 / 摘过的 reaction: add = 现存的 (`<messageId>:<emoji>:<reactionId>`), 摘掉就从里面去掉; unreactCalls = 每次摘的调用。 */
+  reactions: string[];
+  unreactCalls: string[];
+  /** 让之后的 react 一律失败 (没开 reaction 权限: 99991672)。 */
+  denyReactions(): void;
   uploads: Array<{ kind: "image" | "file"; path: string; fileType?: string; name?: string }>;
   handlers(): FeishuHandlers | undefined;
   /** 让下一次 create / reply 失败。 */
@@ -48,6 +53,9 @@ export const createFakeLark = (): FakeLark => {
   const sent: Sent[] = [];
   const patches: FakeLark["patches"] = [];
   const removed: string[] = [];
+  const reactions: string[] = [];
+  const unreactCalls: string[] = [];
+  let reactDenied = false;
   const uploads: FakeLark["uploads"] = [];
   const history: LarkHistoryItem[] = [];
   const listCalls: FakeLark["listCalls"] = [];
@@ -81,6 +89,19 @@ export const createFakeLark = (): FakeLark => {
       reply: async (replyTo, msgType, content, inThread) => out({ how: "reply", replyTo, inThread, msgType, content }),
       patch: async (id, content) => (expired ? failOf("Message can only be modified within 14 days after sending.", { code: 230031 }) : (patches.push({ id, content }), { ok: true })),
       remove: async (id) => { removed.push(id); return { ok: true }; },
+      react: async (id, emoji) => {
+        if (reactDenied) return failOf("Access denied. One of the following scopes is required: [im:message.reactions:write_only]", { code: 99991672 });
+        const rid = `rx_${++n}`;
+        reactions.push(`${id}:${emoji}:${rid}`);
+        return { ok: true, reactionId: rid };
+      },
+      unreact: async (id, rid) => {
+        unreactCalls.push(`${id}:${rid}`);
+        const i = reactions.findIndex((x) => x.startsWith(`${id}:`) && x.endsWith(`:${rid}`));
+        if (i < 0) return failOf("reaction not found", { code: 231004 });
+        reactions.splice(i, 1);
+        return { ok: true };
+      },
       uploadImage: async (path) => (path.includes("huge") ? failOf("图片超过 10MB") : (uploads.push({ kind: "image", path }), { ok: true, key: `img_${uploads.length}` })),
       uploadFile: async (path, fileType, name) => (uploads.push({ kind: "file", path, fileType, name }), { ok: true, key: `file_${uploads.length}` }),
       download: async ({ messageId, key, dest }) => (key.startsWith("file_missing") ? failOf("resource not found", { code: 234001 }) : { ok: true, path: `${dest}#${messageId}` }),
@@ -98,7 +119,7 @@ export const createFakeLark = (): FakeLark => {
   };
 
   return {
-    client, sent, patches, removed, uploads, history, listCalls, chats, chatInfoCalls, threads, names,
+    client, sent, patches, removed, reactions, unreactCalls, denyReactions: () => { reactDenied = true; }, uploads, history, listCalls, chats, chatInfoCalls, threads, names,
     handlers: () => h,
     breakNext: (retryable = true) => { broken = { retryable }; },
     expirePatches: () => { expired = true; },

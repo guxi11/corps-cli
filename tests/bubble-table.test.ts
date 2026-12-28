@@ -39,6 +39,8 @@ const rig = (over: Partial<BubbleTableDeps> & { path?: string; openOk?: boolean;
     openCard: async (h, md) => { calls.push(`open:${md}`); return over.openOk === false ? undefined : opened("ph_" + (h.data as { messageId: string }).messageId); },
     coverCard: async (room, h, md) => { calls.push(`cover:${room}:${(h.data as { placeholder: string }).placeholder}:${md}`); return over.coverOk !== false; },
     closeCard: async (h) => { calls.push(`close:${(h.data as { placeholder: string }).placeholder}`); },
+    openAck: async (h) => { calls.push("ack-open"); return over.openOk === false ? undefined : { ...h, data: { ...(h.data as object), reaction: "rx_1" } }; },
+    closeAck: async (h) => { calls.push(`ack-close:${(h.data as { reaction: string }).reaction}`); },
     rowOpen: (_room, row) => open.get(row),
     log: { info: (_o, m) => logs.push("info " + m), warn: (_o, m) => logs.push("warn " + m) },
     ...over,
@@ -268,6 +270,64 @@ const rig = (over: Partial<BubbleTableDeps> & { path?: string; openOk?: boolean;
   assert.equal(await f2.placeholder!.cover({ transport: "feishu", data: {} }, "x"), false);
   assert.ok(warns.filter((w) => /update 被拒|cover 被拒|没有占位消息 id/.test(w)).length >= 3, "update / cover 被拒不再静默: " + warns.join(" | "));
   ok("registry.coverPlaceholder 走中间件盖卡 / 到期撤卡 / 被 gate 丢 → false; 适配器 patch 被拒有 warn");
+}
+
+// ── F. 记号型 (飞书 reaction, ack:true): 不发消息, cover = 摘记号 + 返回 false (答复走普通发送); 到期 / 关账 / 开不成 ──
+{
+  const room = "feishu:chat:oc_1";
+  const r = rig();
+  r.open.set("r1", true);
+  r.t.hang("m1", room, "r1", H, "⏳ 处理中…", 5_000, undefined, true);
+  await tick();
+  assert.deepEqual(r.calls, ["ack-open"], "走 openAck, 不开卡");
+  assert.equal((r.store.get("m1") as { ack?: boolean }).ack, true, "表项记 ack:true (reload 后知道怎么摘)");
+  assert.deepEqual(JSON.parse(JSON.stringify(r.store.all())), r.store.all());
+  assert.equal(await r.t.cover("m1", "答复"), false, "记号型没有「盖」: 返回 false, 调用方照常发答复");
+  assert.deepEqual(r.calls.slice(1), ["ack-close:rx_1"], "cover 只摘记号, 不碰 coverCard / closeCard");
+  assert.equal(r.store.get("m1"), undefined, "摘了就清表");
+  assert.equal(await r.t.cover("m1", "再来"), false, "第二次: 表里没有 = false");
+  assert.equal(r.calls.length, 2, "不重复摘");
+
+  // 到期没人答 → sweep 摘记号
+  const r2 = rig();
+  r2.open.set("r1", true);
+  r2.t.hang("m1", room, "r1", H, "x", 5_000, undefined, true);
+  await tick();
+  r2.clock.now = 6_000;
+  await r2.t.sweep();
+  assert.deepEqual(r2.calls, ["ack-open", "ack-close:rx_1"], "到期 → 摘记号 (不是撤卡)");
+  assert.equal(r2.store.get("m1"), undefined);
+
+  // duty 关了没人 re 它 (chat_say 答的) → 摘
+  const r3 = rig();
+  r3.open.set("r1", true);
+  r3.t.hang("m1", room, "r1", H, "x", 50_000, undefined, true);
+  await tick();
+  await r3.t.sweep();
+  assert.deepEqual(r3.calls, ["ack-open"], "账还挂着 = 不动");
+  r3.open.set("r1", false);
+  await r3.t.sweep();
+  assert.deepEqual(r3.calls, ["ack-open", "ack-close:rx_1"], "账关了 = 摘记号");
+
+  // reload: 带 ack 的过期项 → 摘 (不是 closeCard)
+  const path = file();
+  const r4 = rig({ path });
+  r4.open.set("r1", true);
+  r4.t.hang("m1", room, "r1", H, "x", 5_000, undefined, true);
+  await tick();
+  const t4 = rig({ path });
+  t4.clock.now = 9_000;
+  await t4.t.sweep();
+  assert.deepEqual(t4.calls, ["ack-close:rx_1"], "reload 后过期的记号照样摘");
+
+  // 打不上记号 (没权限): 不进表, 答复走普通发送
+  const r5 = rig({ openOk: false });
+  r5.t.hang("m1", room, "r1", H, "x", 5_000, undefined, true);
+  await tick();
+  assert.equal(r5.store.get("m1"), undefined);
+  assert.equal(await r5.t.cover("m1", "答复"), false);
+  assert.deepEqual(r5.calls, ["ack-open"]);
+  ok("ack 记号: open → cover 只摘并返回 false / 到期 · 关账 · reload 摘 / 打不上 = 不进表");
 }
 
 // ── E. 话题群 (有 monitor): 人话行交给 monitor 还没判时 duty 为空, 不能当「已了结」把刚开的卡撤回 ──
