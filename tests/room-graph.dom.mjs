@@ -238,7 +238,7 @@ try {
   assert.deepEqual(list.items, [G], "顶层 = 有人参与的 room; 只有 wizard 的 dm 不是对话顶层");
   assert.deepEqual(list.filters, ["all:全部1", "run:进行中", "done:已交代1"], "按状态筛选 + 计数 (0 不写): " + JSON.stringify(list.filters));
   assert.equal(list.lfMode, false, "没有「树」开关");
-  assert.deepEqual(list.lordAv, ["WE"], "顶层头像 = 领地 (领主工作目录) 名前两字: " + JSON.stringify(list.lordAv));
+  assert.deepEqual(list.lordAv, ["wezard"], "顶层头像 = 领地 (领主工作目录) 全名: " + JSON.stringify(list.lordAv));
   assert.equal(list.names[0], "群G", "显示名 = 聊天名");
   assert.equal(list.sbox, true, "名片下有搜索入口");
   assert.deepEqual(list.tabs, ["chat:对话", "graph:关系图"], "分段导航只留视图切换: 对话 | 关系图");
@@ -1370,8 +1370,9 @@ try {
     await pg.click('[data-nav="chat"]');
     await pg.waitForSelector(".rv-list .ci", { timeout: 5000 });
     const avatars = await pg.evaluate(() => Object.fromEntries([...document.querySelectorAll(".rv-list .ci")].map((b) => [b.getAttribute("data-room"), (b.querySelector(".av") || {}).textContent])));
-    // 没有领主的顶层 (频道 / 帖子): 头像 = 标题前两字 + 色块 (.av.lord, 底色由 room id 稳定哈希), 不再用文档 / #️⃣ 图标 (图上的节点图标不变)。
-    assert.deepEqual([avatars[CH], avatars[P]], ["群C", "WE"], "列表头像: 没有领主的频道 = 标题前两字; 帖子的 host 是 alice (领主, 领地 /w/wezard) = 领地名前两字: " + JSON.stringify(avatars));
+    // 没有领主的顶层 (频道 / 帖子): 头像 = 标题全名 + 色块 (.av.lord, 底色由 room id 稳定哈希), 不再用文档 / #️⃣ 图标 (图上的节点图标不变)。
+    const chTitle = await pg.evaluate((c) => document.querySelector('.rv-list .ci[data-room="' + c + '"] .nm').textContent, CH);
+    assert.deepEqual([avatars[CH], avatars[P]], [chTitle, "wezard"], "列表头像: 没有领主的频道 = 标题全名; 帖子的 host 是 alice (领主, 领地 /w/wezard) = 领地全名: " + JSON.stringify(avatars));
     const tiles = await pg.evaluate((ids) => ids.map((id) => !!document.querySelector('.rv-list .ci[data-room="' + id + '"] .av.lord')), [CH, P]);
     assert.deepEqual(tiles, [true, true], "频道 / 帖子头像是 .av.lord 色块");
     await pg.close();
@@ -1884,7 +1885,19 @@ try {
       return {
         tops: [...document.querySelectorAll(".ci.top")].filter((x) => [g, hmx].includes(x.getAttribute("data-room"))).length, kids: document.querySelectorAll(".ci.kid").length,
         letters: [g0, g1].map((e) => e.querySelector(".av.lord").textContent), hues: [hue(g0), hue(g1)],
-        terr: [g0, g1].map((e) => { const x = e.querySelector(".ci-terr"); return [x.textContent, getComputedStyle(x).whiteSpace, getComputedStyle(x).textOverflow]; }),
+        terrEls: document.querySelectorAll(".ci-terr").length,
+        before: [g0, g1, kid].map((e) => getComputedStyle(e, "::before").content),
+        titles: [g0, g1].map((e) => e.getAttribute("title")),
+        avSize: [g0, g1].map((e) => { const a = e.querySelector(".av.lord"); return [a.offsetWidth, a.offsetHeight]; }),
+        rowH: [g0, g1].map((e) => e.offsetHeight),
+        // 长名: 把顶层头像换成各档长度的领地名 (档位 data-n 与 chat.js terrTier 同口径), 量它不溢出、头像与行高不变
+        long: [["1", "AB"], ["2", "wezard-x"], ["3", "corps-cli-main"], ["3", "领地名字很长的项目"], ["4", "my-long-project-name-xyz"], ["4", "领地名字非常非常长的一个项目目录名"]].map(([n, txt]) => {
+          const a = g1.querySelector(".av.lord"), h0 = g1.offsetHeight, w0 = a.offsetWidth, ah0 = a.offsetHeight, was = [a.textContent, a.getAttribute("data-n")];
+          a.setAttribute("data-n", n); a.textContent = txt;
+          const o = { txt, overW: a.scrollWidth - a.clientWidth, overH: a.scrollHeight - a.clientHeight, row: g1.offsetHeight - h0, av: [a.offsetWidth - w0, a.offsetHeight - ah0] };
+          a.textContent = was[0]; a.setAttribute("data-n", was[1]);
+          return o;
+        }),
         kidAv: kid.querySelector(".av.mem").textContent, kidTitle: kid.querySelector(".nm").textContent, kidWho: kid.querySelector(".ci-who").textContent,
         sameGroup: kid.parentElement === grp && kid.previousElementSibling === g0, depth: kid.classList.contains("d1"),
         foldBeforeTs: !!fold && fold.nextElementSibling === g0.querySelector(".l1 .ts"), foldOnKid: !!q(".ci.kid .ci-fold"), foldOnPlain: !!g1.querySelector(".ci-fold"),
@@ -1894,10 +1907,14 @@ try {
       };
     }, [G, HMX]);
     assert.deepEqual([R.tops, R.kids], [2, 1], "两个顶层 (两位领主的对话) + 一个成员行 (基线里不在任何树里的人 room 另算, 是无下游的兜底顶层): " + JSON.stringify(R));
-    assert.deepEqual(R.letters, ["WE", "BO"], "顶层头像 = 领地名前两字 (alice 的 cwd /w/wezard → WE; bob 没有 cwd → 领主名 → BO)");
+    assert.deepEqual(R.letters, ["wezard", "bob"], "顶层头像文字 = 领地名全名 (alice 的 cwd /w/wezard; bob 没有 cwd → 领主名)");
+    assert.equal(R.terrEls, 0, "不再有行尾 .ci-terr 项目名");
+    assert.ok(R.before.every((c) => c === "none" || c === "normal"), "列表项没有 ::before 左缘条: " + JSON.stringify(R.before));
+    assert.ok(R.titles[0].includes("领地 wezard") && R.titles[1].includes("领地 bob"), "title 里仍写领地全名: " + JSON.stringify(R.titles));
+    assert.deepEqual(R.avSize, [[36, 36], [36, 36]], "头像尺寸不变: " + JSON.stringify(R.avSize));
+    R.long.forEach((o) => assert.ok(o.overW <= 1 && o.overH <= 1 && o.row === 0 && o.av[0] === 0 && o.av[1] === 0, "长名头像不溢出、不撑大头像 / 行高: " + JSON.stringify(o)));
     assert.notEqual(R.hues[0], R.hues[1], "不同领地 (wezard / bob) 的底色不同: " + JSON.stringify(R.hues));
     assert.ok(/^#[0-9a-f]{6}$/.test(R.hues[0]) && /^#[0-9a-f]{6}$/.test(R.hues[1]), "颜色取自固定色表: " + JSON.stringify(R.hues));
-    assert.deepEqual(R.terr, [["wezard", "normal", "clip"], ["bob", "normal", "clip"]], "领地名展示全: 允许换行、不截断: " + JSON.stringify(R.terr));
     assert.equal(R.kidAv, "bob", "成员行头像 = 那位成员");
     assert.equal(R.kidTitle, "查一下配置", "成员行标题 = 领主首次派给 ta 的那句话");
     assert.equal(R.kidWho, "bob", "成员名在第二行");

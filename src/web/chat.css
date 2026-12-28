@@ -1261,14 +1261,14 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci > .av.tile.t4 { background: #c23f6c } .ci > .av.tile.t5 { background: #2b8aa3 } .ci > .av.tile.t6 { background: #66762a } .ci > .av.tile.t7 { background: #7a5f4e }
 /* 状态位 (每行至多一个): 等你 / 进行中 N / 未读数 */
 .ci .ub { background: var(--st-off); }
-/* 对话列表 = 领主树: 顶层头像 = 领地名前两字 + 领地色 (--lc 取自 chat.js 的固定色表, 与白字对比度够; 同一领地同色); 成员行头像 = 那位成员, 小一号 */
-.ci.top > .av.lord { background: var(--lc, #546477); color: #fff; font-size: 13px; font-weight: 600; letter-spacing: -.02em; box-shadow: none }
+/* 对话列表 = 领主树: 顶层头像 = 领地名全名 (按字重分档缩字 + 换行, 不撑大头像) + 领地色 (--lc 取自 chat.js 的固定色表, 与白字对比度够; 同一领地同色); 成员行头像 = 那位成员, 小一号 */
+.ci.top > .av.lord { background: var(--lc, #546477); color: #fff; font-size: 13px; font-weight: 600; letter-spacing: -.02em; box-shadow: none; box-sizing: border-box; padding: 2px; overflow: hidden; text-align: center; line-height: 1.05; overflow-wrap: anywhere; word-break: break-word }
+.ci.top > .av.lord[data-n="2"] { font-size: 11px }
+.ci.top > .av.lord[data-n="3"] { font-size: 9px; letter-spacing: -.03em }
+.ci.top > .av.lord[data-n="4"] { font-size: 6px; letter-spacing: -.02em; line-height: 1; padding: 1px }
 .ci.kid > .av.mem { width: 30px; height: 30px; border-radius: 9px; font-size: 17px }
 .ci .ci-who { color: var(--ink); font-weight: 500 }
-/* 领地名 (项目名) 展示全: 允许换行, 不截断; 用领地色 */
-.ci .ci-terr { display: block; margin-top: 1px; font-size: 11px; line-height: 1.35; font-weight: 600; color: var(--lc); white-space: normal; overflow-wrap: anywhere }
-/* 进行中 ⇄ 已交代: 进行中 = 左缘蓝条 + 蓝色脉动点 + 标题墨色加粗; 已交代 = 无左条、头像与标题淡出、灰色 ✓ */
-.ci.st-run::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 2px; border-radius: 2px; background: var(--st-go) }
+/* 进行中 ⇄ 已交代: 进行中 = 蓝色脉动点 + 标题墨色加粗; 已交代 = 头像与标题淡出、灰色 ✓ */
 .ci-run, .ci-ok { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: 11px; line-height: 17px; white-space: nowrap }
 .ci-run { color: var(--st-go); font-weight: 600 }
 .ci-run i { width: 6px; height: 6px; border-radius: 50%; background: var(--st-go); animation: pulse 1.4s infinite }
