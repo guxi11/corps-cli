@@ -130,7 +130,6 @@ const BUSY_ESCALATE_MAX_MULT = 8;
 export const createRoomHub = (p: HubPorts) => {
   const now = (): number => p.now?.() ?? Date.now();
   const turns = new Map<string, TurnWake>();      // uid → 本轮
-  const inflight = new Set<string>();              // uid 正在被粘贴
   const uncertain = new Map<string, Set<string>>(); // uid → 上次不确定投递过的 room
   const reminded = new Set<string>();              // duty key: 已提醒过 (轮终贴提醒 / Stop hook 拦一次)
   const stopChecked = new Map<string, number>();   // uid → 它的 Stop hook 最近一次来问的时刻
@@ -146,10 +145,6 @@ export const createRoomHub = (p: HubPorts) => {
   const deliveryLogged = new Map<string, string>(); // uid|room|msg → 上次写进 delivery.jsonl 的 result|reason
   const failKey = (uid: string, room: string, msg: string): string => uid + "|" + room + "|" + msg;
   const backoffMsOf = (attempts: number): number => Math.min(DELIVERY_FAIL_BASE_MS * 2 ** Math.max(0, attempts - 1), DELIVERY_FAIL_MAX_BACKOFF_MS);
-  let running: Promise<void> | undefined;
-  let again = false;
-  /** 最近一次还没被某一轮泵接走的 kick 时刻 (0 = 没有): 轮起点用它算「kick 到开跑等了多久」。 */
-  let kickedAt = 0;
 
   const state = (room: string): RoomState | undefined => p.store.get(room);
   const closedHook = (): void => { try { p.onClosed?.(); } catch (e) { p.log?.warn({ err: (e as Error).message }, "room: onClosed 失败 (不影响 append)"); } };
@@ -580,39 +575,50 @@ export const createRoomHub = (p: HubPorts) => {
     if (!v.ok) p.log?.warn({ room: chat, msg: d.msg, reason: v.reason }, "room: 默认聊天回落通知被拒");
   };
 
-  /** 串行泵: 跑着时再踢只记一笔「再来一轮」, 返回的是正在跑的那一轮 (调用方 await 到它跑完)。 */
-  const pump = (): Promise<void> => {
-    if (!kickedAt) kickedAt = now();
-    if (running) { again = true; return running; }
-    running = drain().finally(() => { running = undefined; });
-    return running;
-  };
-  const drain = async (): Promise<void> => {
-    {
-      do {
-        again = false;
-        // 轮界日志 (队头阻塞取证): 一轮里最慢的那个 deliver 拖住了多少人、新 kick 在门外等了多久。
-        // 只在慢的时候写 info (≥1s), 平时静默。
-        const roundAt = now();
-        const waitedMs = kickedAt ? roundAt - kickedAt : 0;
-        kickedAt = 0;
-        const work = [...pending().entries()].filter(([uid]) => !inflight.has(uid));
-        const durs: { uid: string; target?: string; durMs: number }[] = [];
-        await Promise.all(work.map(async ([uid, rooms]) => {
-          inflight.add(uid);
+  /** 每个 uid 一条独立 lane: 一个目标的慢投递 (冷 pane 重生 / 迟到粘贴, 动辄 10 多秒) 不再拖住
+   *  别人 —— 旧泵一轮 `await Promise.all` 等最慢的那个, 期间的新 kick 只记一笔「再来一轮」,
+   *  实测 delivery 15–45s 长尾 (7.5%) 即此。同一 uid 仍严格串行 (lanes 即旧 inflight): lane 跑着
+   *  再来 kick 只记 rerun, 本次 deliver 结束后按账本重算再跑一遍, 所以不丢唤醒、也不并发重复投。
+   *  pump() 返回的是「所有 lane 都跑空」, 与旧语义一致 (调用方 await 到投递落定)。 */
+  const lanes = new Map<string, Promise<void>>();
+  // 占位要早于 lane 的第一行代码: deliver 的同步段里就可能 kick (append → fanout), 那时 lanes 还没登记。
+  const laneBusy = new Set<string>();
+  const rerun = new Set<string>();
+
+  const runLane = (uid: string, first: Map<string, MsgRow[]>): void => {
+    laneBusy.add(uid);
+    const lane: Promise<void> = (async (): Promise<void> => {
+      let rooms: Map<string, MsgRow[]> | undefined = first;
+      try {
+        while (rooms) {
           const t0 = now();
           try { await deliver(uid, rooms); }
           catch (e) { p.log?.warn({ uid, err: String(e) }, "room: 唤醒投递失败, 下轮重试"); }
-          finally { inflight.delete(uid); durs.push({ uid, target: p.wizardOf(uid)?.target, durMs: now() - t0 }); }
-        }));
-        const roundMs = now() - roundAt;
-        if (work.length && (roundMs >= 1000 || waitedMs >= 1000)) {
-          const slow = durs.reduce((a, b) => (b.durMs > a.durMs ? b : a), durs[0]!);
-          p.log?.info({ size: work.length, roundMs, kickWaitMs: waitedMs, slowUid: slow.uid, slowTarget: slow.target, slowMs: slow.durMs, again }, "room: pump round");
+          const durMs = now() - t0;
+          // 慢投递日志 (取证): 平时静默, ≥1s 才写; others = 此刻还有几条 lane 同时在跑 (旧实现里它们是被串住的)。
+          if (durMs >= 1000) p.log?.info({ uid, target: p.wizardOf(uid)?.target, durMs, others: laneBusy.size - 1 }, "room: deliver slow");
+          rooms = rerun.delete(uid) ? pending().get(uid) : undefined;
         }
-      } while (again);
+      } finally {
+        // 与最后一次 rerun 检查同步地摘占位: 之后到的 kick 必定看到「没人在跑」而起新 lane, 不会记进一个已退出的 lane。
+        rerun.delete(uid);
+        laneBusy.delete(uid);
+      }
+    })().finally(() => { if (lanes.get(uid) === lane) lanes.delete(uid); });
+    lanes.set(uid, lane);
+  };
+  /** 一次扫账: 没在跑的有待唤醒就起 lane, 在跑的记 rerun。 */
+  const scan = (): void => {
+    for (const [uid, rooms] of pending()) {
+      if (laneBusy.has(uid)) rerun.add(uid);
+      else runLane(uid, rooms);
     }
   };
+  const settled = async (): Promise<void> => {
+    while (lanes.size) await Promise.allSettled([...lanes.values()]);
+  };
+  /** 同步扫账 + 起 lane (与旧泵一样 kick 当场就开跑, 不多等一个 tick), 返回「所有 lane 跑空」。 */
+  const pump = (): Promise<void> => { scan(); return settled(); };
   const kick = (): void => { void pump(); };
 
   // ── 轮界 (§5, F-1) ──────────────────────────────────────────────────
