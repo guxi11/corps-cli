@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// corps skills —— 内置 skill (包内 skills/) 的落地状态, 以及人主动的三种操作:
+// corps skills —— 内置 skill (包内 plugin/skills/) 的落地状态, 以及人主动的三种操作:
 // 不想要了 (remove) / 我自己管 (pin) / 强制重装 (install --force)。
 // 自动路径不在这里: corps init 收尾和每次 spawn 前的 ensureBundledSkills 都会物化,
 // 所以 list 只是给人看一眼的镜子。拉 GitHub 的 update 是二期 (一期跟发版)。
@@ -39,7 +39,7 @@ const diffCount = (installed: Array<{ rel: string; sha: string }>, bundled: Arra
 const list = (dir: string): void => {
   const names = bundledSkillNames();
   if (!names.length) {
-    console.log(c.yellow("包内没有内置 skill (skills/ 目录缺失?)"));
+    console.log(c.yellow("包内没有内置 skill (plugin/skills/ 目录缺失?)"));
     return;
   }
   const stamps = readStamps(dir);

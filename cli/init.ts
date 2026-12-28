@@ -182,8 +182,8 @@ const warnIfLanBlocked = async (base: string, ip: string): Promise<void> => {
 };
 
 // Register the local repo as a Claude Code marketplace and install the
-// `corps` plugin from it: `commands/*.md` + the MCP server declared in
-// `.claude-plugin/plugin.json`. 审批 hook **不再**由插件全局注册 —— 它由
+// `corps` plugin from it: `plugin/commands/*.md` + the MCP server declared in
+// `plugin/.claude-plugin/plugin.json`. 审批 hook **不再**由插件全局注册 —— 它由
 // spawn 按会话注入 (shared/session-hooks.ts), 否则每个人自己开的 CLI 会话也会
 // 每次工具调用都跑一遍 corps 的脚本。Idempotent: marketplace add re-uses the
 // existing entry, install upgrades in place (老安装里的 hooks/hooks.json 会随
@@ -553,7 +553,7 @@ const main = async (): Promise<void> => {
   if (enableHook) await importClaudePerms(settingsPathFor(primary), true);
 
 // ── Step 1d: 内置 skill 落地 ──────────────────────────────────────────
-// 包内 skills/ (企微文档套件) 拷进 <stateDir>/skills, spawn 时按会话挂进 pane
+// 包内 plugin/skills/ (企微文档套件) 拷进 <stateDir>/skills, spawn 时按会话挂进 pane
 // (shared/session-skills.ts)。默认装、不询问 (2026-11-22 人拍板); 不想要的用
 // "corps skills remove", 之后不再装回。它首次使用会自己装 wecom-cli 并走审批卡,
 // 这里只保证"知识"到位 —— 所以离线 / 没装 CLI 的用户也不该在这一步失败。
@@ -578,7 +578,7 @@ const installBundledSkills = (): void => {
   installBundledSkills();
   ensureBuild();
   if (enableHook) runSync();
-  // marketplace 插件只存在于 claude 家族 (只提供 commands/*, 不再带 hook 或 MCP);
+  // marketplace 插件只存在于 claude 家族 (只提供 plugin/commands/*, 不再带 hook 或 MCP);
   // codebuddy 没有插件市场, 装插件必然失败。
   if (enableHook) {
     const pluginBins = [...new Set(agentKinds.filter((k) => k !== "codebuddy" && k !== "codex").map(claudeBinFor))];

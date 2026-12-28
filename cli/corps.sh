@@ -563,7 +563,7 @@ case "$cmd" in
     fi
     # Claude's `corps-local` (legacy: `wezard-local`) marketplace is a DIRECTORY source (an absolute path
     # into the package, see init.ts) — if it still names a pre-rename dir, the
-    # plugin's commands/* can no longer refresh. Hint only: re-adding a marketplace
+    # plugin's plugin/commands/* can no longer refresh. Hint only: re-adding a marketplace
     # under the same name is the claude CLI's call, not something to automate blind.
     for d in "$HOME_DIR/.claude" "$HOME_DIR/.claude-internal"; do
       for n in $LEGACY_PKGS; do

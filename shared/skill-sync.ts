@@ -192,7 +192,7 @@ const pkgRoot = (): string => {
   return resolve(here, "..", "..");
 };
 
-export const bundleRoot = (): string => join(pkgRoot(), "skills");
+export const bundleRoot = (): string => join(pkgRoot(), "plugin", "skills");
 
 let versionCache: string | undefined;
 export const packageVersion = (): string => {

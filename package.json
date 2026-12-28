@@ -34,7 +34,7 @@
   },
   "files": [
     ".claude-plugin/marketplace.json",
-    ".claude-plugin/plugin.json",
+    "plugin/.claude-plugin/plugin.json",
     "cli/corps.sh",
     "dist/cli/init.js",
     "dist/cli/init.js.map",
@@ -69,7 +69,7 @@
     "web/hljs-github.min.css",
     "hooks/pre-tool-use.sh",
     "hooks/stop.sh",
-    "skills/**",
+    "plugin/skills/**",
     "scripts/home-lib.sh",
     "scripts/install.sh",
     "scripts/uninstall.sh",
@@ -79,8 +79,8 @@
     "systemd/corps.service.template",
     "systemd/corps-svr.service.template",
     "docs/config.example.jsonc",
-    "commands/audit.md",
-    "commands/update.md",
+    "plugin/commands/audit.md",
+    "plugin/commands/update.md",
     "README.md",
     "CLAUDE.md",
     "LICENSE"

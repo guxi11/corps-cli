@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "corps",
-      "source": "./",
+      "source": "./plugin",
       "description": "Your local AI coding agents as a team in your group chats.",
       "category": "productivity"
     }
