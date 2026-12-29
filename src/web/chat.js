@@ -1918,12 +1918,24 @@
     return q;
   };
   var bindRoomItem = function (e) {
+    // 点 / 触到右滑行以外的地方: 收起已露出的完成勾子 (只挂一次)
+    if (!bindRoomItem._swBind) {
+      bindRoomItem._swBind = 1;
+      document.addEventListener('touchstart', function (ev) {
+        var tg = ev.target;
+        if (tg && tg.closest && tg.closest('.ci.swiped')) return;
+        convsEl.querySelectorAll('.ci.swiped').forEach(function (x) { x.classList.remove('swiped'); });
+      }, { passive: true });
+    }
     var role = e.getAttribute('data-role');
     // 点话题 (摘要) = 这个 room; 点行的其余部分 = 这位成员 (没有成员的行本来就开 room)。
     // 选中态挂在「被点的那一行」(data-k → S.selKey): 同一成员可能有多行, 只有点的那行亮 (见 syncListSel)。
     e.onclick = function (ev) {
-      // 窄屏右滑露出的 ✓ 区: 点行先收起, 不跳转
-      if (e.classList.contains('swiped')) { e.classList.remove('swiped'); return; }
+      // 刚滑完手指抬起, 浏览器补发的 click: 吞掉 (否则会把刚露出的 ✓ 又收回去)
+      if (swFired && Date.now() - swFired < 500) { swFired = 0; return; }
+      // 行处于右滑态时点行: 收起勾子, 但照常选中 / 进 room (不吞掉这一下点击)
+      if (e.classList.contains('swiped')) { e.classList.remove('swiped'); clearSwipe(e); }
+      else clearSwipe(e);
       // 同一行两种点击: 点话题 ([data-pick="room"]) = 开 room; 点行其余 = 看这位成员 (没有 role 的行只有 room)。
       // 已选中的行再点同一种目标 = 不响应、不刷新; 窄屏只回 detail。换成另一种目标照常切 (room ↔ 成员)。
       var toRoom = !role || !!(ev && ev.target.closest && ev.target.closest('[data-pick="room"]'));
@@ -1935,18 +1947,32 @@
       if (toRoom) goRoom(e.getAttribute('data-room')); else openMember(role);
       if (markIds.length && e.getAttribute('data-k') && S.view !== 'graph') renderList();
     };
-    // 窄屏右滑 item: 露出宽屏同款的完成勾子 (.ci.swiped); 左滑或点别处收起。只在顶层行有勾子
-    var clearSwipe = function () { convsEl.querySelectorAll('.ci.swiped').forEach(function (x) { x.classList.remove('swiped'); }); };
-    var swx = 0, swy = 0, swOn = false, swFired = false;
-    e.addEventListener('touchstart', function (ev) { var t = ev.touches[0]; swx = t.clientX; swy = t.clientY; swOn = true; swFired = false; }, { passive: true });
-    e.addEventListener('touchmove', function (ev) {
-      if (!swOn) return;
-      var t = ev.touches[0], dx = t.clientX - swx, dy = t.clientY - swy;
-      if (Math.abs(dy) > Math.abs(dx)) { swOn = false; return; }   // 竖滑是滚列表, 不抢
-      if (dx > 36) { clearSwipe(); e.classList.add('swiped'); swOn = false; swFired = true; }
-      else if (dx < -36) { e.classList.remove('swiped'); swOn = false; swFired = true; }
+    // 窄屏右滑 item: 露出宽屏同款的完成勾子 (.ci.swiped); 左滑或点别处收起。
+    // 真机要点: 手指一开始常带竖分量 (抖动), 方向要等走够 8px 再判, 别一上来就按竖滑放弃;
+    // 判定横滑后 touchmove 用 passive:false 并 preventDefault, 别让浏览器把手势抢去 (iOS 回退/横滚);
+    // CSS .ci 上有 touch-action: pan-y, 竖向滚动仍归浏览器。
+    var clearSwipe = function (keep) { convsEl.querySelectorAll('.ci.swiped').forEach(function (x) { if (x !== keep) x.classList.remove('swiped'); }); };
+    var swx = 0, swy = 0, swAxis = '', swFired = 0;
+    e.addEventListener('touchstart', function (ev) {
+      clearSwipe(e);
+      if (ev.touches.length !== 1) { swAxis = 'v'; return; }   // 多指 (捏合等) 不接
+      var t = ev.touches[0]; swx = t.clientX; swy = t.clientY; swAxis = '';
     }, { passive: true });
-    e.addEventListener('touchend', function () { swOn = false; }, { passive: true });
+    e.addEventListener('touchmove', function (ev) {
+      if (swAxis === 'v') return;
+      if (!ev.touches.length) return;
+      var t = ev.touches[0], dx = t.clientX - swx, dy = t.clientY - swy;
+      if (!swAxis) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;       // 还没定方向, 等指头走一点
+        swAxis = Math.abs(dx) >= Math.abs(dy) ? 'h' : 'v';
+        if (swAxis === 'v') return;                              // 竖滑是滚列表, 不抢
+      }
+      if (ev.cancelable) ev.preventDefault();
+      if (dx > 36) { clearSwipe(e); e.classList.add('swiped'); swFired = Date.now(); swAxis = 'v'; }
+      else if (dx < -36) { e.classList.remove('swiped'); swFired = Date.now(); swAxis = 'v'; }
+    }, { passive: false });
+    e.addEventListener('touchend', function () { swAxis = ''; }, { passive: true });
+    e.addEventListener('touchcancel', function () { swAxis = ''; }, { passive: true });
     var dn = e.querySelector('[data-cdone]');
     if (dn) {
       var toggleDone = function (ev) {
