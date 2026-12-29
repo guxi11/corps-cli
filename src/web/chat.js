@@ -1816,7 +1816,9 @@
     var at = isTop ? (r && r.last ? r.last.at : 0) : t.at;
     // 详情区标题照抄选中 item 的标题 (成员：summary), 记下这里算好的文案与对应 room 供 renderRoom / renderWizard 用。
     if (meta) meta[t.key] = { key: t.key, room: t.room, role: (t.node && t.node.target) || '', mem: memName, topic: title, top: !!isTop };
-    var doneBtn = isTop ? '<span class="ci-done" aria-hidden="true"><span class="ci-done-ic" role="button" tabindex="0" data-cdone="1" title="' + esc(chatDone(t.room) ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(chatDone(t.room) ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span></span>' : '';
+    // 已标记完成 = 实心绿勾 (常显); 未标记 = 空心勾 (hover 才显). 状态随 chatDone 走, 点勾子取消 / 标记后重新渲染即回显。
+    var doneOn = isTop && chatDone(t.room);
+    var doneBtn = isTop ? '<span class="ci-done' + (doneOn ? ' on' : '') + '" aria-hidden="true"><span class="ci-done-ic' + (doneOn ? ' on' : '') + '" role="button" tabindex="0" data-cdone="1" title="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span></span>' : '';
     return '<button class="ci ' + (isTop ? 'top' : 'kid') + (t.depth ? ' d' + t.depth : '') + ' st-' + t.st + (f ? ' root' : '') + '" data-k="' + esc(t.key) + '"' + attrs + ' title="' + esc(tip) + '">' + av + '<span class="b">' +
       '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span>' + (isTop && /^web:/.test(t.room) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + '</span>' + (f && isTop && t.nDown ? '<span class="ci-nm" title="' + esc('下游一共 ' + t.nDown + ' 条账, 已交代 ' + t.nClosed + ' 条') + '">' + t.nClosed + '/' + t.nDown + '</span>' : '') + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
       '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, un, isTop ? r : null) + '</span></span>' + doneBtn + '</button>';

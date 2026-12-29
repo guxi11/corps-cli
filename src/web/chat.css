@@ -1055,7 +1055,12 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-msg.wb .rv-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; max-width: 100%; font-size: var(--fs-meta); line-height: 20px; color: var(--mute) }
 .rv-msg.wb.me .rv-hd { flex-direction: row-reverse }
 .rv-msg.wb .rv-au, .rv-msg.wb .rv-au.human, .rv-msg.wb .rv-au.daemon { font-size: 13px; font-weight: 600; color: var(--ink) }
-.rv-msg.wb .rv-to { color: var(--faint); min-width: 0; overflow-wrap: anywhere }
+.rv-msg.wb .rv-to { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 4px; color: var(--faint); min-width: 0; overflow-wrap: anywhere }
+.rv-msg.wb .rv-arw { order: -1 }
+.rv-msg.wb .rv-arw::before { content: '→' }
+/* 当前成员自己的话整行靠右: 去向箭头转成 ← 并移到收件人后面 (视觉上 收件人 ← 发送人) */
+.rv-msg.wb.me .rv-arw { order: 0 }
+.rv-msg.wb.me .rv-arw::before { content: '←' }
 .rv-msg.wb .rv-to .rv-tag { color: var(--mute) }
 .rv-msg.wb .rv-rm { font-size: var(--fs-meta) }
 .rv-msg.wb .rv-hd time { color: var(--faint); font-variant-numeric: tabular-nums }
@@ -1219,7 +1224,8 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   border-radius: 0 9px 9px 0; background: linear-gradient(to right, rgba(242, 244, 248, 0), #f2f4f8 62%);
   opacity: 0; pointer-events: none; transition: opacity .12s;
 }
-.ci:hover .ci-done, .ci-done:focus-within { opacity: 1 }
+.ci:hover .ci-done, .ci-done:focus-within, .ci-done.on { opacity: 1 }
+.ci.on .ci-done { background: linear-gradient(to right, rgba(234, 240, 252, 0), #eaf0fc 62%) }
 .ci.on:hover .ci-done { background: linear-gradient(to right, rgba(225, 233, 250, 0), #e1e9fa 62%) }
 .ci .ci-fold { position: relative; z-index: 3 }
 .ci-done-ic {
@@ -1229,8 +1235,11 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   pointer-events: none; transition: background .12s, color .12s;
 }
 .ci-done-ic i { font-style: normal }
-.ci:hover .ci-done-ic, .ci-done-ic:focus-visible { pointer-events: auto }
-.ci-done-ic:hover, .ci-done-ic:focus-visible { background: var(--st-ok); color: #fff }
+.ci:hover .ci-done-ic, .ci-done-ic:focus-visible, .ci-done-ic.on { pointer-events: auto }
+.ci-done-ic:hover, .ci-done-ic:focus-visible { background: var(--st-ok-bg) }
+/* 已标记 (已完成): 实心绿底白勾, 常显; 未标记: 空心勾, hover 才显. */
+.ci-done-ic.on { background: var(--st-ok); border-color: var(--st-ok); color: #fff }
+.ci-done-ic.on:hover, .ci-done-ic.on:focus-visible { background: #166a3f; border-color: #166a3f }
 .rv-list .ci, .home .ci { margin-bottom: 2px }
 /* 话题 (摘要) 是单独的点击区: 悬停换浅底 + 圆角, 与整行 hover 区分开; tooltip 里写明这是 room */
 .ci .t .nm[data-pick="room"] { border-radius: 5px; padding: 1px 4px; margin: -1px -4px; transition: background .1s }
