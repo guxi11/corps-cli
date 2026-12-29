@@ -1186,7 +1186,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* 状态位 (每行至多一个): 等你 / 进行中 N / 未读数 */
 .ci .ub { background: #d9380f; color: #fff; font-weight: 700 }   /* 未读数是行里唯一该抢眼的东西: 视角色实底白字, 不再是退到背景里的灰 */
 /* 对话列表 = 领主树: 顶层头像 = 领地名全名 (terrLayout 按最长不可断片段缩字 + 只在词边界换行, 不撑大头像) + 领地色 (--lc 取自 chat.js 的固定色表, 与白字对比度够; 同一领地同色); 成员行头像 = 那位成员, 小一号 */
-.ci.top > .av.lord { background: var(--lc, #546477); color: #fff; font-weight: 600; letter-spacing: -.03em; box-shadow: none; box-sizing: border-box; padding: 1px; overflow: hidden; text-align: center; line-height: 1.05 }
+.ci.top > .av.lord { background: var(--lc, #546477); color: #fff; font-weight: 600; letter-spacing: -.03em; box-shadow: none; box-sizing: border-box; padding: 3px; overflow: hidden; text-align: center; line-height: 1.05 }
 /* 换行由 chat.js terrLayout 算好, 每行一个 .ln 且不再折行: 词不会被拆, 字号随最长不可断片段缩放 */
 .ci.top > .av.lord .tx { display: block }
 .ci.top > .av.lord .ln { display: block; white-space: nowrap }

@@ -1541,8 +1541,8 @@
   var holderNode = function (who) { return who && who.kind === 'wizard' ? nodeByUid(who.id) : null; };
   // 领地名 = 领主工作目录的最后一段 (没有 cwd 才退回领主名); 头像里展示它的全部内容, 换行与字号由下面的 terrLayout 算。
   var terrName = function (lord) { var seg = String(lord && lord.cwd || '').split('/').filter(Boolean); return seg.length ? seg[seg.length - 1] : safeName(lord && lord.name || '') || '?'; };
-  // 领地名排进 36×36 头像 (内容框 34px): 换行只发生在「词边界」—— 连字符之后 / 空格处, 汉字逐字可断; 绝不在英文词中间断。
-  // 字号 = 能放下的最大值 (13 → 7px, 半像素一档): 最长不可断片段要一行放得下, 行数 × 行高也要放得下; 汉字名按行数均分 (5 字 3+2, 不留单字孤行)。
+  // 领地名排进 36×36 头像 (内容框 30px, 四周各留 3px 不贴圆角边): 换行只发生在「词边界」—— 连字符之后 / 空格处, 汉字逐字可断; 绝不在英文词中间断。
+  // 字号 = 能放下的最大值 (13 → 6px, 半像素一档): 最长不可断片段要一行放得下, 行数 × 行高也要放得下; 汉字名按行数均分 (5 字 3+2, 不留单字孤行)。
   // 返回 {fs, lines}; 宽度是按字形估的 em 数 (略偏宽, 宁小勿溢), 真实排版由 dom 测试量。
   var FULLW = /[\u1100-\u11ff\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/;
   var isFull = function (c) { return FULLW.test(c) || c.codePointAt(0) > 0xffff; };
@@ -1556,7 +1556,7 @@
     if (emCtx) emCtx.font = '600 100px ' + getComputedStyle(document.body).fontFamily;
     return emCtx ? emCtx.measureText(txt).width / 100 - .03 * Array.from(txt).length : null;
   };
-  var TERR_W = 33, TERR_H = 33, TERR_LH = 1.05;
+  var TERR_W = 29, TERR_H = 29, TERR_LH = 1.05;   // 36px 头像 − 2×3px 内边距 − 1px 余量: 文字离圆角方块的边留 ≥ 3px
   var termEm = function (t) { var x = t.trim(), m = measureEm(x); return m === null ? Array.from(x).reduce(function (n, c) { return n + glyphEm(c); }, 0) : m; };
   // 可断片段: 汉字各自一片; 英文 / 数字一段, 连字符归前一片 (「lisct-」「remote」), 空白只做分隔。
   var terrTokens = function (name) {
@@ -1590,13 +1590,13 @@
   };
   var terrLayout = function (name) {
     var tokens = terrTokens(String(name || '?').trim()), res = null;
-    for (var fs = 13; fs >= 7 && !(res && res.ok); fs -= .5) res = terrFit(tokens, fs);
+    for (var fs = 13; fs >= 6 && !(res && res.ok); fs -= .5) res = terrFit(tokens, fs);
     if (res.ok) return res;
-    // 7px 仍放不下 (超长单词): 最后手段才在词内硬切, 按每行放得下的字数切开。
+    // 6px 仍放不下 (超长单词): 最后手段才在词内硬切, 按每行放得下的字数切开。
     var chars = Array.from(tokens.join('')), out = [], cur = '', w = 0;
-    chars.forEach(function (c) { var cw = c === ' ' ? 0 : glyphEm(c) * 7; if (cur && w + cw > TERR_W) { out.push(cur); cur = ''; w = 0; } cur += c; w += cw; });
+    chars.forEach(function (c) { var cw = c === ' ' ? 0 : glyphEm(c) * 6; if (cur && w + cw > TERR_W) { out.push(cur); cur = ''; w = 0; } cur += c; w += cw; });
     if (cur) out.push(cur);
-    return { fs: 7, lines: out };
+    return { fs: 6, lines: out };
   };
   var terrAvatar = function (name, col) {
     var L = terrLayout(name);
@@ -1691,15 +1691,23 @@
   };
   var topsOf = function (roots, rooms) {
     var byId = rooms.reduce(function (o, r) { o[r.id] = r; return o; }, {}), claimed = {}, tops = [], at = {};
+    // 归并到链顶: 服务端给的 topRoom = 这条账沿 re / for 往上 (跨 room) 到链顶那行所在的 room (dm 里的活 → 最初说起它的那间群 / 单聊)。
+    // 链顶 room 不在这批可见 room 里 (出了时间窗 / 没权限) 就退回自己所在的 room, 不凭空丢账。归过去的根不再是顶层本身, 而是它名下的一位成员行。
     graftDup(roots || []).forEach(function (root) {
-      var rid = root.card.room, i = at[rid];
-      if (i === undefined) { at[rid] = tops.length; tops.push({ room: rid, roots: [root] }); } else tops[i].roots.push(root);
+      var top = root.card.topRoom && byId[root.card.topRoom] ? root.card.topRoom : root.card.room, i = at[top];
+      if (i === undefined) { at[top] = tops.length; tops.push({ room: top, roots: [], moved: [] }); }
+      tops[at[top]][top === root.card.room ? 'roots' : 'moved'].push(root);
     });
     var out = tops.map(function (g) {
-      var kids = kidsOf(g.roots.reduce(function (a, r) { return a.concat(r.children); }, []), 1, g.room);
-      // n / m = 服务端数的下游总账数 / 已交代数 (按账, 不按并过的成员行)。
+      var kids = kidsOf(g.roots.reduce(function (a, r) { return a.concat(r.children); }, []).concat(g.moved), 1, g.room);
+      // n / m = 服务端数的下游总账数 / 已交代数 (按账, 不按并过的成员行); 归并来的根自己也是下游的一条账。
       var nm = g.roots.reduce(function (a, r) { return { n: a.n + (r.descendants || 0), m: a.m + (r.closed || 0) }; }, { n: 0, m: 0 });
-      return Object.assign({ key: g.room, depth: 0, room: g.room, rooms: [], kids: kids, holder: g.roots[0].card.holder, node: holderNode(g.roots[0].card.holder), nDown: nm.n, nClosed: nm.m },
+      nm = g.moved.reduce(function (a, r) { return { n: a.n + 1 + (r.descendants || 0), m: a.m + (cardDone(r.card) ? 1 : 0) + (r.closed || 0) }; }, nm);
+      // 顶层的「成员」: 有原生根 = 它的持有人; 全是归并来的 = 这间 room 的 host (没有就取归并账的提问者, 即在这间 room 里被叫起来派活的那位)。
+      var rm = roomById(g.room), host = rm && rm.host && rm.host.kind === 'wizard' ? rm.host : null;
+      var asker = g.moved[0] && g.moved[0].card.asker && g.moved[0].card.asker.kind === 'wizard' ? g.moved[0].card.asker : null;
+      var holder = g.roots[0] ? g.roots[0].card.holder : host || asker;
+      return Object.assign({ key: g.room, depth: 0, room: g.room, rooms: [], kids: kids, holder: holder, node: holderNode(holder), nDown: nm.n, nClosed: nm.m },
         factsOf(g.roots.map(function (r) { return r.card; }), kids));
     }).filter(function (t) {
       var seen = allRooms(t).filter(function (id) { return byId[id]; });
