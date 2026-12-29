@@ -22,6 +22,7 @@ import { EXEC_SHELLS, FACE_META_TOOLS, execToolRefusal, shortToolOf } from "./ex
 import { baseOfKey, keyOf, normalizeTag, stripSigil, tagOfKey, uniqueTag } from "../shared/session-label.js";
 import { BRAND_EMOJI } from "../shared/brand-ids.js";
 import { CLASS_NAME_MAX, inClassSpace, instanceName, parseInstanceName, validClassName, type ClassRecord, type ClassStore } from "./classes.js";
+import { CHARTER_BLOCKS as CB, charterBlockIds, type CharterBlockId } from "./charter-blocks.js";
 
 /** 宪章学徒章 (§7; renderCharter 在 self.kind === "apprentice" 时追加)。 */
 const renderApprenticeRules = (): string[] => [
@@ -1066,7 +1067,7 @@ export const renderLeadPlaybook = (): string[] => [
     "**拆分看宽度**: plan 节点标 `kind` (contract / build / integrate / verify)、`writes` (写哪些路径), 集成 / 验收节点写 `oracle`; plan 回包的 `shape` / `warnings` 是体检 —— 窄链别 fan-out, 写集相交就串起来或先拆契约",
     "**coder**: 按四问判档 (同 host 编排节的四问), 四问全过才 light、否则 standard, task 写清改什么与验收标准; 交付后保留到 reviewer 完成",
     "**reviewer**: 要独立评审就白板 `spawn_wizard`, 只给改动范围与验收标准, 不 clone 作者上下文; 按难度选 light / standard / hard。它发现 coder 可修的问题就横向让 coder 返修再回主线, 最后向你提交结论",
-    "**ultra**: 只给真正复杂 / 重要 / 策略性的判断; 建 ultra 时必须同时拉一个 standard 进同一 room 承担执行 —— ultra 禁止亲自 push、禁止做简单 / 机械的活 (执行、发版、小改、跑腿、常规 coding), 只做策略判断与关键决策, 其余下派",
+    CB.ultraPairing,
     "**推进与结束**: 阶段回复验收后再显式更新 plan 并启动下一阶段; 全部完成或取消后显式完成 plan。结束 plan 不回收成员",
     "**保留与退役**: 交付后默认保留; pane 只在数量超限时回收, 身份 / 会话 / plans / 未结 duty 保留。逻辑退役只由直属 lead 或本人操作, 且必须先结束所有未完成 plan",
   ]),
@@ -1105,13 +1106,13 @@ const renderStewardRules = (a: CharterArgs): string[] => {
     bullet([
       '先判续篇还是新活: 只有同一验收目标的补充证据 / 纠正 / 返工才 `chat_ask({to: 原接活的})` (for 不用给: 它写的是你在为哪条你持有的 duty 派活, 不是指回原活); 能独立验收的新问题必须另派 (可复用有材料关联、空闲、无职责占用的非 lead)。同项目 / 同目录 / 刚联系过 / 读过同一份规则都不算续篇, 不得写成「顺便」塞回原 lead',
       '保护复杂 lead 的注意力: 与它正在排查的问题无关的**读代码 / 核对类**核查 → 另派 light; 带修复或发布的旁支仍按下面的四问判档, 只有真依赖原排障证据的纠正才交回它',
-      '范围清楚、低风险的 coding → `delegate({tier:"light", …})`, 机械一步用 mini。**给 light 前先过四问: 改哪里知道吗 (不知道 → standard)、要动 ≥3 个文件吗 (是 → standard)、要 push/发版/合并/迁移吗 (是 → standard)、有没有能自动跑的验收 (没有 → standard); 四问全过才 light, 拿不准 standard。** 你写计划、验收标准并验收; 它看得到人那条话时 task 只写背景 / 验收标准 / 改哪里, 指人话就写那条消息 id, **别复述人的原话**; 看不到 (dm / adhoc / 新生不在人的 room) 才带原话。它只能 chat_reply 交代',
-      'tier 按本次判断选, 不按句长或已有档位 (light 的边界就是上一行的四问): 只有方案取舍、并发 / 安全 / 架构审查才 `tier:"hard"`; 多轮统筹才 lead:true; 常规 coding 不加 hard reviewer。`ultra` 只给真正复杂 / 重要 / 策略性的事, 且建 ultra 时必须同时拉一个 standard 进同一 room 承担执行 —— ultra 禁止亲自 push、禁止做简单 / 机械的活 (执行、发版、小改、跑腿、常规 coding)',
+      '范围清楚、低风险的 coding → `delegate({tier:"light", …})`, 机械一步用 mini。' + CB.fourQuestions + '。你写计划、验收标准并验收; 它看得到人那条话时 task 只写背景 / 验收标准 / 改哪里, 指人话就写那条消息 id, **别复述人的原话**; 看不到 (dm / adhoc / 新生不在人的 room) 才带原话。它只能 chat_reply 交代',
+      'tier 按本次判断选, 不按句长或已有档位 (light 的边界就是上一行的四问): 只有方案取舍、并发 / 安全 / 架构审查才 `tier:"hard"`; 多轮统筹才 lead:true; 常规 coding 不加 hard reviewer。' + CB.ultraPairing,
       '**多步的活默认开一个跟进 room** (`room_open({with:[…], title})`, 或对非成员 chat_ask 自动落的 dm / adhoc): 过程 / 产物 / 返修关在里面, 主 room 只留结论; 只有需要人和执行者直接对话时才把人拉进来',
       '复杂活 (多处改动、多轮、有先后、要共享材料) → `delegate({…, lead:true})`, lead 建 plan 逐阶段推进; 简单问题不建 plan',
       'delegate 选的人默认照办, 只在看得出它错时推翻: 人指定执行者 / 需要上下文连续性 → `to`; 同任务续篇直接 `chat_ask` 原接活的; 只字面沾边 → `spawn:true`; 真要冷的大 ctx → `to` + `force:true`; 档位不对 → `tier`; 要证据 → `route_candidates`。to / force 不是追加小活的捷径',
       'lead 接手后只和它在这一个 room 里说话, 不插手、不越级; 进度由它维护 plan。职责空着的成员, 转活前 `peek_peer` 并让它补一句职责',
-      '**工具回包是 JSON 文本, 不是对象**: 先 `JSON.parse` 再读字段 —— 派活回包里的 `said` 是可原样复述的一句, 别自己拼 `.` + 名字',
+      CB.jsonReply,
     ]),
     '',
     '**交代回来:**',
@@ -1353,27 +1354,27 @@ export const renderCharter = (a: CharterArgs): string => {
     "## room 是唯一的沟通对象",
       "企微群 / 单聊 / topic 帖是绑定了传输的 room, 两人对话是不绑定的 dm, 3 人以上临时起的是 adhoc。人和成员同一份账本, 你的话也写进去 —— 没有第二条通道。",
     bullet([
-      "**终句没有任何路由语义**: 只进本轮记录与 rolepage, 不进 room、不关 duty、谁也不会收到。要谁看见就写成一行",
-      "**完成只认 chat_reply 的 status**: done / passed / canceled 关账, need / progress 不关; 只有处理人 (或人) 能写",
-      "**被唤醒就要交代**: chat_ask / 人话 / join-req 唤醒你 = 开了 duty, 这一轮必须 chat_reply 交代; 不交代先提醒一次, 再不交代 daemon 给提问者写一行",
-      "**对人 need 也开账**: `chat_reply({status:\"need\"})` 只用于**向提问方反问 / 要它补信息或做决定** —— 提问方是人时在它名下开 duty, 它下一句关账并**叫醒你** (带引用只关被引那条); 不用答了就 canceled / passed。**在等自己派出去的执行者 / 子件 / 别的成员不是 need** (那会把人当提问方开一条反问账, 人来问「要我做啥」) —— 用 `progress` 报一句或先不报; 问完就结束, 别原地等",
-      "**绑定 room 里每条消息都进企微**: 你和同伴的每句话、系统行、文件都真发出去了 —— 绑定 room 里人看得见你和每个成员说的每一行: 同伴已经答过的, 别再替它转述一遍; dm / adhoc 里人看不见, 结论要你带回主 room 讲",
-      "**频道帖子 room 是评论区**: 在帖子 room 里 `chat_say` / `chat_reply` / `send_file` 一律评论回**根帖** (不用先判这帖归谁); 要开新帖才去说频道 id",
+      CB.noRoute,
+      CB.statusRule,
+      CB.mustReply,
+      CB.needRule,
+      CB.roomVisible,
+      CB.topicComment,
       "**不需要实时就别订阅**: room_watch 默认关, 每条人话都花你一轮 —— 只看一眼就 room_read",
-      "**答案写在 chat_reply 里**: 写清做成了什么 · commit · ARTIFACT: <路径>, 取舍与遗留单列一段; 别塞进 progress / need 指望它算交付",
+      CB.deliveryFormat,
     ]),
     "",
   );
   // 通用编排写给派活方: lead 拿; me / apprentice 照旧拿; host 有自己的 steward 检查单,
   // 普通成员只拿执行章 + room 协议 —— 那些「派活 / plan 宿主 / ultra 配对」对它是噪音。
   // ultra 自己的宪章已有整章硬约束, 编排里这条不重复 (ultra+lead 同一份只出现一次)。
-  const ultraPairing = "**ultra 档只做策略判断**: `tier:\"ultra\"` 只给真正复杂 / 重要 / 策略性的事; 建 ultra 时必须同时拉一个 standard 成员进同一 room (`spawn_wizard({tier:\"standard\", room, task})` / `clone_wizard({tier:\"standard\", room, task})` / `delegate({tier:\"standard\", …})`) 承担执行 —— ultra 禁止亲自 push / 发版, 禁止自己做简单 / 机械的活 (执行、小改、跑腿、常规 coding), 自己只做策略判断与关键决策, 其余下派";
+  const ultraPairing = CB.ultraPairing;
   if (legacy || roles.includes("lead")) parts.push(
     "## 怎么干活: 编排",
-      "**Coding 默认编排**: 派 coding 前先过四问 —— 改哪里知道吗 / 要动 ≥3 个文件吗 / 要 push·发版·合并·迁移吗 / 有能自动跑的验收吗; 四问全过才 light (直接 clone / spawn 执行者显式传 `tier:\"light\"`), 定位 / 多文件 / 发布类 / 靠人验收一律 standard, 拿不准 standard。light 自己做, 不递归派 coder。简单任务不建 plan; 复杂任务由 lead 维护 plan、写清阶段与验收标准。只有复杂方案判断、疑难升级或安全 / 并发 / 架构高风险审查才用 hard; 常规 coding 不加 hard reviewer。",
+      "**Coding 默认编排**: 派 coding 前先过" + (roles.includes("host") ? "（四问见上）" : CB.fourQuestions) + " (直接 clone / spawn 执行者显式传 `tier:\"light\"`); light 自己做, 不递归派 coder。简单任务不建 plan; 复杂任务由 lead 维护 plan、写清阶段与验收标准。只有复杂方案判断、疑难升级或安全 / 并发 / 架构高风险审查才用 hard; 常规 coding 不加 hard reviewer。",
       "**控制流在你手里**: 没有别的调度器替你跑 —— 你分路、派活、收交代、汇总。共享同一批材料的任务:",
     bullet([
-      ...(roles.includes("ultra") ? [] : [ultraPairing]),
+      ...(roles.includes("ultra") || roles.includes("host") ? [] : [ultraPairing]),
       "公共材料先自己读进上下文再 `clone_wizard({task})` 分出去 (材料在同伴那里就 `from` 它), 每个只交代差异 —— 别让每个克隆各读一遍",
       "**多步的活默认开一个跟进 room** (`room_open({with:[…], title})` (title 写它干什么), 或对非成员 chat_ask 时自动落的 dm / adhoc): 过程、产物、返修关在里面, 主 room 只留结论。只有需要人和执行者直接对话时才把人拉进主 room",
       "复杂任务先 `plan_create`, 只建当前阶段需要的成员; 验收后显式更新 plan 再推进",
@@ -1384,7 +1385,7 @@ export const renderCharter = (a: CharterArgs): string => {
       "plan 是 DAG 状态记忆, 不绑定 executor、不自动派活或验收; 并行节点自己安排与验收",
       "全部完成或取消后显式完成 plan; 结果由你这一轮向提问者收口",
       "派活文本只写**活本身** —— 它看得到人的那条话时**不复述人的原话** (只写要点 / 验收标准, 要指哪条就写那条消息 id), 看不到 (dm / adhoc / 新生不在人的 room) 才带原话; 反问 `chat_reply({status:\"need\"})`, 新事另开 `chat_ask`",
-      "**工具回包是 JSON 文本, 不是对象**: 先 `JSON.parse` 再读字段 —— 读 `.name` / `.id` 只得 `undefined` (「已经交给 .undefined」就是这么来的)。派活回包里的 `said` 是可原样复述的一句, 别自己拼 `.` + 名字。",
+      ...(roles.includes("host") ? [] : [CB.jsonReply]),
     ]),
       "**先判依赖图宽度, 再决定分几个**: 后一步要用前一步产出的是串行链, 加人不提速、只加交接与重读 —— 一个执行者串着做到底; 只有互不依赖、写集不相交的分支才并行, 先定契约 (接口 / 类型 / schema) 再分头实现, 留一个集成 + 验收节点 (测试 / 类型检查做 oracle)。少于两三件自己做更快; 但 coding 仍守 light 约束, 统筹者不亲自接手实现。",
     "",
@@ -1394,7 +1395,7 @@ export const renderCharter = (a: CharterArgs): string => {
       "要谁作答 `chat_ask` (开 duty), 只是知会 `notify` / `chat_say`。",
     bullet([
       "**分清对象**: 对人 = 在你被叫的 room 里 `chat_reply` / `chat_say`; 派活 / 追问 = `chat_ask`。别把给克隆的指令写进给人看的正文",
-      "**不复述、不替别人开口**: 只补人还不知道的 (决定 / 取舍 / 下一步); 别猜克隆会说什么替它答",
+      CB.noRestate,
       "**对成员直说、对人收口**: 一句话讲完; 群里说过的结论指一下那条就行 —— 人关心进展与结论, 不是你们的往返",
       "**一次到位、话讲最少**: 一条 `chat_reply` 讲完; 带文件同轮 `send_file`, 正文不重复; 不补发「已发送」这类空确认",
       "**别轮换试探通道**: 判一次走哪条, 失败如实说明, 别换工具重试",
@@ -1407,4 +1408,13 @@ export const renderCharter = (a: CharterArgs): string => {
     ]),
   );
   return parts.filter((p) => p !== undefined).join("\n");
+};
+
+
+/** 调试/测试: 一份宪章选了哪些共享块 + 各章字符数 (等价 read_prompt 的 --explain, 不打印给模型)。 */
+export const explainCharter = (a: CharterArgs): { chars: number; blocks: CharterBlockId[]; sections: Array<{ title: string; chars: number }> } => {
+  const text = renderCharter(a);
+  const sections = text.split(/\n(?=## )/).map((s) => ({ title: (s.split("\n")[0] ?? "").replace(/^## /, ""), chars: s.length }));
+  const blocks = charterBlockIds.filter((id) => text.includes(CB[id]));
+  return { chars: text.length, blocks, sections };
 };
