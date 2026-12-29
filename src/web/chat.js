@@ -1893,13 +1893,15 @@
     // 点话题 (摘要) = 这个 room; 点行的其余部分 = 这位成员 (没有成员的行本来就开 room)。
     // 选中态挂在「被点的那一行」(data-k → S.selKey): 同一成员可能有多行, 只有点的那行亮 (见 syncListSel)。
     e.onclick = function (ev) {
-      // 已选中的 chat item 再点 = 不响应、不刷新; 窄屏从列表再点它只回 detail (不重新拉数据)。
-      if (e.classList.contains('on')) { if (appEl && !appEl.classList.contains('reading')) setReading(true); return; }
+      // 同一行两种点击: 点话题 ([data-pick="room"]) = 开 room; 点行其余 = 看这位成员 (没有 role 的行只有 room)。
+      // 已选中的行再点同一种目标 = 不响应、不刷新; 窄屏只回 detail。换成另一种目标照常切 (room ↔ 成员)。
+      var toRoom = !role || !!(ev && ev.target.closest && ev.target.closest('[data-pick="room"]'));
+      if (e.classList.contains('on') && (toRoom ? !!D.roomId : !D.roomId)) { if (appEl && !appEl.classList.contains('reading')) setReading(true); return; }
       S.selKey = e.getAttribute('data-k') || '';
       // 点这一行 = 查看者已看: 把该行涉及的 room (含收起时并进来的下游) 都标已读, 并立即重画让角标当场消失。
       var markIds = (e.getAttribute('data-rooms') || e.getAttribute('data-room') || '').split(/\s+/).filter(Boolean);
       markIds.forEach(function (id) { markSeen(id); });
-      if (role && !(ev && ev.target.closest && ev.target.closest('[data-pick="room"]'))) openMember(role); else goRoom(e.getAttribute('data-room'));
+      if (toRoom) goRoom(e.getAttribute('data-room')); else openMember(role);
       if (markIds.length && e.getAttribute('data-k') && S.view !== 'graph') renderList();
     };
     var dn = e.querySelector('[data-cdone]');
@@ -2882,7 +2884,7 @@
     }
     var dp = dutyPill(m);
     if (dp) return dp;
-    if (m.status === 'progress') return stPill('go', '进展');
+    if (m.status === 'progress') return stPill('go', '进行中');
     var k = { system: '系统', trigger: '定时', 'join-req': '申请入群', file: '文件' }[m.kind];
     return k ? stPill('off', k) : '';
   };
