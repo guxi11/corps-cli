@@ -232,7 +232,8 @@ body.sb-dragging { cursor: col-resize; user-select: none }
   display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; overflow: hidden;
   padding: 8px 10px; border: 0; border-radius: 9px; background: transparent; cursor: pointer;
 }
-.ci.on { background: #eaf0fc }
+.ci:hover { background: #fff4e6 }
+.ci.on { background: #ffe8cc }
 .ci { position: relative }
 .ci > .av {
   flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px;
@@ -1174,28 +1175,32 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .convs h2.lg-recent > span:first-child { color: var(--mute); font-weight: 600 }
 /* 列表行: 标题一律墨色, 类型交给头像; 头像 36 */
 .ci > .av { width: 36px; height: 36px; border-radius: 10px }
-.ci .t, .ci .t .nm { color: var(--ink); font-weight: 600 }
+.ci .t, .ci .t .nm { color: #141a24; font-weight: 600 }
+.ci .pv { color: #3f4a5a }
+/* 话题 (摘要) 是单独的点击区: 悬停下划线告诉人它和行的其余部分去处不同 */
+.ci .t .nm[data-pick="room"]:hover { text-decoration: underline; text-decoration-color: #d9380f; text-underline-offset: 3px }
 .ci .l2 { margin-top: 1px }
 .ci > .av.tile { border-radius: 10px; color: #fff; font-size: 13px; font-weight: 600; letter-spacing: -.02em; box-shadow: none }
-.ci > .av.tile.t0 { background: #3d6fe0 } .ci > .av.tile.t1 { background: #0f8a6c } .ci > .av.tile.t2 { background: #c06a14 } .ci > .av.tile.t3 { background: #8a49c0 }
-.ci > .av.tile.t4 { background: #c23f6c } .ci > .av.tile.t5 { background: #2b8aa3 } .ci > .av.tile.t6 { background: #66762a } .ci > .av.tile.t7 { background: #7a5f4e }
+.ci > .av.tile.t0 { background: #2563eb } .ci > .av.tile.t1 { background: #0a7f5c } .ci > .av.tile.t2 { background: #cf3f08 } .ci > .av.tile.t3 { background: #8e33e0 }
+.ci > .av.tile.t4 { background: #d81b60 } .ci > .av.tile.t5 { background: #0a7aa6 } .ci > .av.tile.t6 { background: #4f7a00 } .ci > .av.tile.t7 { background: #b45309 }
 /* 状态位 (每行至多一个): 等你 / 进行中 N / 未读数 */
-.ci .ub { background: var(--accent); }   /* 未读数是行里唯一该抢眼的东西: 视角色实底白字, 不再是退到背景里的灰 */
+.ci .ub { background: #d9380f; color: #fff; font-weight: 700 }   /* 未读数是行里唯一该抢眼的东西: 视角色实底白字, 不再是退到背景里的灰 */
 /* 对话列表 = 领主树: 顶层头像 = 领地名全名 (terrLayout 按最长不可断片段缩字 + 只在词边界换行, 不撑大头像) + 领地色 (--lc 取自 chat.js 的固定色表, 与白字对比度够; 同一领地同色); 成员行头像 = 那位成员, 小一号 */
 .ci.top > .av.lord { background: var(--lc, #546477); color: #fff; font-weight: 600; letter-spacing: -.03em; box-shadow: none; box-sizing: border-box; padding: 1px; overflow: hidden; text-align: center; line-height: 1.05 }
 /* 换行由 chat.js terrLayout 算好, 每行一个 .ln 且不再折行: 词不会被拆, 字号随最长不可断片段缩放 */
 .ci.top > .av.lord .tx { display: block }
 .ci.top > .av.lord .ln { display: block; white-space: nowrap }
 .ci.kid > .av.mem { width: 30px; height: 30px; border-radius: 9px; font-size: 17px }
-.ci .ci-who { color: var(--ink); font-weight: 500 }
 /* 进行中 ⇄ 已交代: 进行中 = 蓝色脉动点 + 标题墨色加粗; 已交代 = 头像与标题淡出、灰色 ✓ */
 .ci-run, .ci-ok { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: auto; font-size: 12px; line-height: 1 }
 /* 进行中 = 健康绿 (#1f9d55 对白底 ≥3:1, 图标够用); 已交代 = 中性灰 ✓, 比绿点淡, 一眼分得开。 */
-.ci-run i { width: 8px; height: 8px; border-radius: 50%; background: #1f9d55; animation: pulse 1.4s infinite }
+.ci-run i { width: 9px; height: 9px; border-radius: 50%; background: #10b348; box-shadow: 0 0 0 3px #10b3482e; animation: pulse 1.4s infinite }
 .ci-ok { color: var(--faint) }
 .ci-ok i { font-style: normal; font-weight: 700 }
 @media (prefers-reduced-motion: reduce) { .ci-run i { animation: none } }
-.ci.st-done .t .nm { color: var(--mute); font-weight: 500 }
+.ci.st-done .t .nm { color: #3f4a5a; font-weight: 500 }
+.ci.st-done > .av { opacity: .85; filter: saturate(.75) }
+.ci.st-done .pv { color: var(--mute) }
 /* 卡在谁: 进行中的点按 blocker 着色 (--bk 由 BK 表给); 在跑沿用绿色脉动点 .ci-run, 其余静止 —— 一眼分得出是在干活还是在等。陈年 = 灰空心点, 行整体置灰。 */
 .ci-bk { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: auto }
 .ci-bk i { width: 8px; height: 8px; border-radius: 50%; background: var(--bk, #1f9d55) }
@@ -1215,8 +1220,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .tg-stale:hover { color: var(--ink) }
 .tg-stale b { font-weight: 600; font-variant-numeric: tabular-nums }
 .tg-cut { margin: 8px 12px; font-size: 11.5px; color: var(--faint) }
-.ci.st-done > .av { opacity: .7; filter: saturate(.5) }
-.ci.st-done .pv { color: var(--faint) }
 
 /* detail 头: 标题最多两行不截断; 副行 = 头像叠放 · 进行中 · 传输徽标 · 以谁的身份 */
 .chathead { min-height: 0; align-items: flex-start }
@@ -1469,12 +1472,12 @@ button.du-pill { cursor: pointer }
 .rv-fwdb:hover { color: var(--accent); border-color: var(--accent) }
 .rv-roomtag.rv-pjump { padding: 0 3px; font-weight: 600 }
 
-/* 领地名 (列表顶层行 title 的前缀, 「领地：话题」): 领地整段不缩 (只在极端窄时自己省略), 话题吃掉剩余宽度并先被省略。 */
-.ci .t.has-land { display: flex; align-items: baseline }
-.ci .t.has-land > .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.ci .ci-land { flex: 0 0 auto; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--lc, var(--ink)) }
+/* 成员名 (列表顶层行 title 的前缀, 「成员：话题」; 话题 = room 摘要, 单独可点开 room): 领地整段不缩 (只在极端窄时自己省略), 话题吃掉剩余宽度并先被省略。 */
+.ci .t.has-mem { display: flex; align-items: baseline }
+.ci .t.has-mem > .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ci .ci-mem { flex: 0 0 auto; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--lc, var(--ink)) }
 .ci .ci-sep { flex: none; margin: 0 -.12em 0 -.3em; font-weight: 400; color: var(--mute) }   /* 全角「：」两侧自带约 .3em 空白, 往里收一收才贴得上领地名 */
-.ci.st-done .ci-land { font-weight: 600; opacity: .85 }
+.ci.st-done .ci-mem { font-weight: 600; opacity: .85 }
 
 /* 系统 / 定时提醒 (corps 写的行, .by-sys): 默认折成一行安静的小字 (尾部 ▾), 点气泡展开; 重复的提醒文案不再和人的汇报同权重。 */
 .rv-msg.wb.by-sys .rv-bub { position: relative; cursor: pointer; padding: 5px 28px 5px 12px; background: transparent; box-shadow: inset 0 0 0 1px var(--line); font-size: var(--fs-sub); color: var(--mute) }

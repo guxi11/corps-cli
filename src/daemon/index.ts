@@ -13,7 +13,7 @@ import { memAvailableMb, memShortfall } from "../shared/mem-guard.js";
 import { clipLine, createSerial, sleep } from "../shared/std.js";
 import { patchJsonc } from "../shared/config-writer.js";
 import { EFFORTS, parseEffort } from "../shared/effort.js";
-import { bindCliBackends, projectDirsFor, type CliBackendName } from "../shared/cli-backends.js";
+import { bindCliBackends, isClaudeFamily, projectDirsFor, resolveCliBackend, type CliBackendName } from "../shared/cli-backends.js";
 import { bindCodexStateDir } from "../shared/codex.js";
 import { isNamedWecom } from "../shared/account-ns.js";
 import { startWs, type DaemonWs } from "./ws.js";
@@ -41,6 +41,7 @@ import { inboundLine, inboundViewOf, installInboundRouter, type GuideInbound, ty
 import { installChannelTransport, installChannelEvents, rawReplyStream, readChannel, isTopicChat, channelOutboundOf, sendTopicPost, sendTopicPostRaw, sendTopicReply, sendTopicReplyOrPost, dedupNativeChannelFrame, noteNativeRow, takeNativeRowForFallback, noteChannelFallbackRow, type ChannelHuman, type TopicMedia } from "./channel.js";
 import { channelNewPost, createSelfPostLog, newPostSeatOps, newPostTopicOfRef } from "./channel-newpost.js";
 import { createChannelTitles } from "./channel-title.js";
+import { claudeOneShot, createRoomSummaries } from "./room-summary.js";
 import { bindChannelTitles, channelNameOf, channelNameOfBase, channelOf, channelRefOf, knownChannels, learnChannel, markChannelPostGhost, postRefOf, postsOfChannel, threadRefOf, topicRoomOf, topicRoomsOf } from "./channel-posts.js";
 import { POST_NAME_SYS, postNameDue, postNameTriggerText } from "./channel-post-name.js";
 import { ballInHandUids, owingUids } from "./idle-reap.js";
@@ -204,7 +205,7 @@ import { renderReminder } from "../shared/reminder.js";
 import { busyOf, createHandoffs, handedOff, handingOff, type Pending as PendingHandoff } from "./handoff.js";
 import { coldGateOf, wakeCostOf, decide, occupies, rankCandidates, routeDiagnostics, renderCandidates, signalReasons, tierFor, type RouteRow } from "./route.js";
 import { resolveSpawnCwd } from "./spawn-cwd.js";
-import { parseWhen, planHasOpenDuty, renderRoomRead, roomKindOf, whoRef } from "../shared/room-view.js";
+import { parseWhen, planHasOpenDuty, renderRoomRead, roomKindOf, whoRef, type RoomFact } from "../shared/room-view.js";
 import { coldNote, matchRowSearch, planColdScan, renderRowMatches, scanColdRooms } from "../shared/room-search.js";
 import { memberLabel } from "../shared/room-label.js";
 import { roomFacts, nameTable } from "./room-facts.js";
@@ -4249,6 +4250,29 @@ const main = async (): Promise<void> => {
     // 活体状态要一个 pane 一次 tmux, 而这条路由会被前端定时轮询, 几十个 wizard
     // 就是几十次 shell-out。所以整份快照带一个短 TTL 缓存: 页面上的呼吸灯晚几秒
     // 亮起无所谓, 把 tmux 打爆则会连累所有正在跑的会话。
+    // room 一句话摘要 (对话列表标题): 只在 claude 系 CLI 上生成 (一次性 `claude -p`); 关掉 / 别的 CLI / 失败 = 空串, 前端回落到标题。
+    let summaryNames: Record<string, string> = {};
+    const roomSummaries = createRoomSummaries({
+      stateOf: roomState,
+      nameOf: (w) => summaryNames[w.id] ?? w.id,
+      generate: (prompt) => claudeOneShot(resolveCliBackend(cfg.wrc).bin, cfg.rooms?.summary?.model ?? "haiku", expandHome(cfg.daemon.stateDir))(prompt),
+      file: join(expandHome(cfg.daemon.stateDir), "room-summaries.json"),
+      refreshMs: (cfg.rooms?.summary?.refreshMin ?? 10) * 60_000,
+      onFail: (room, err) => log.warn({ mod: "room-summary", room, err: errText(err) }, "room 摘要生成失败 (回落标题, 稍后重试)"),
+    });
+    const summaryOn = (): boolean => (cfg.rooms?.summary?.enabled ?? true) && isClaudeFamily(resolveCliBackend(cfg.wrc).name);
+    const SUMMARY_ACTIVE_MS = 7 * 86_400_000;   // 只给近一周有动静的 room 生成: 冷 room 不值一次模型调用
+    const withSummary = (r: RoomFact): RoomFact => {
+      const sm = summaryOn() ? roomSummaries.get(r.id) : "";
+      return sm ? { ...r, summary: sm } : r;
+    };
+    const summarize = (rooms: RoomFact[], names: Record<string, string>): RoomFact[] => {
+      if (!summaryOn()) return rooms;
+      summaryNames = names;
+      const since = Date.now() - SUMMARY_ACTIVE_MS;
+      roomSummaries.warm(rooms.filter((r) => !r.archived && r.last && r.last.at >= since).sort((a, b) => b.last!.at - a.last!.at).map((r) => r.id));
+      return rooms.map(withSummary);
+    };
     const WORLD_TTL_MS = 5_000;
     let worldCache: { at: number; facts: Promise<WorldFacts> } | undefined;
     const collectWorldFacts = async (): Promise<WorldFacts> => {
@@ -4384,12 +4408,12 @@ const main = async (): Promise<void> => {
         })),
         // room 账本快照 + 名字表: rolepage 关系图 / room 视图的唯一来源 (room-ui)。
         // 坏账本跳过并留日志 —— 一个坏文件不该让整张图消失。
-        rooms: roomFacts(roomStore, withDisplayNames(known, userNames.table()), {
+        rooms: summarize(roomFacts(roomStore, withDisplayNames(known, userNames.table()), {
           humanName: (id) => nickOf(userNames.table(), id) || id,   // 成员名单里的人也走昵称 (含旧版有损 id 写法); 没昵称仍是 id, 前端再遮成「用户 xxxx」
           chatName: (base) => { const tr = parseTopicRoomId(base); return tr ? topicRoomLabel(tr, channelNameOf(cfg, tr.channel)) : channelNameOfBase(cfg, base) || chatNameOf(cfg, base); },
           channelOf: channelRefWithHost,
           onBroken: (room, err) => log.warn({ mod: "room", room, err: errText(err) }, "room-facts: 坏账本跳过"),
-        }).map((r) => ({ ...r, title: webShownTitle(r.id, nameScrub(r.title)), ...(r.last ? { last: { ...r.last, preview: nameScrub(r.last.preview) } } : {}) })),
+        }).map((r) => ({ ...r, title: webShownTitle(r.id, nameScrub(r.title)), ...(r.last ? { last: { ...r.last, preview: nameScrub(r.last.preview) } } : {}) })), nameTable(withDisplayNames(known, userNames.table()))),
         names: nameTable(withDisplayNames(known, userNames.table())),
         // 已知频道 (没有 room 的绑定频道也要有一个框): 种子, /api/world 再并上 rooms 里归并出的。
         channels: knownChannels(cfg).map((id) => ({ id, name: channelNameOf(cfg, id) || channelBaseOf(id), ...((h) => (h ? { host: h } : {}))(hostOfChannel(id)) })),
