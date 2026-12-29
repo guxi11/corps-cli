@@ -30,7 +30,8 @@ const normal = renderCharter({
   chat: "", principal: "chat:x", inherited: false, siblings: [], memory: [],
   chatMemory: "", workspaceMemory: "", steward: false, stewardBudget: 0, lead: false, tiers: [],
 });
-assert.ok(normal.includes("## 怎么干活: 编排"));
+assert.ok(normal.includes("## 我是执行者 (普通成员)"), "普通成员宪章带执行章");
+assert.ok(!normal.includes("## 怎么干活: 编排"), "普通成员宪章不带通用编排 (角色切片: 编排只给派活方)");
 assert.ok(!normal.includes("room_activate"), "room_activate 不进普通 wizard 的工具清单");
 
 // ② 工具面: 五件放行, 其余 (含 REPL / 内置工具 / 别的 MCP 工具) 全拒; 非 monitor 不受影响。

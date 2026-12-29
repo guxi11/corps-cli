@@ -16,6 +16,9 @@ const chapter = (text: string, heading: string) => {
   return text.slice(start, next < 0 ? undefined : next);
 };
 const charter = renderCharter(base);
+const host = renderCharter({ ...base, steward: true });
+const lead = renderCharter({ ...base, lead: true });
+const ultra = renderCharter({ ...base, tier: "ultra" });
 assert.match(charter, /worker/);
 assert.match(charter, /user:admin/);
 assert.match(charter, /\/workspace/);
@@ -25,10 +28,30 @@ for (const stale of ["开工前先问", "默认兜底目录", "keep:true"]) {
 for (const retired of ["tell_peer", "read_chat", "chat_members", "顶层模式", "严格模式", "RESULT:", "public:true"]) {
   assert.ok(!charter.includes(retired), `charter must not mention retired routing: ${retired}`);
 }
-assert.match(charter, /room_open\(\{with:\[…\], title\}\)/, "charter: 开 room 要给 title (写它在干什么)");
-for (const tool of ["wizard_roster", "delegate", "chat_ask", "chat_reply", "chat_say", "room_open", "room_read", "room_watch", "handoff"]) {
+assert.match(host, /room_open\(\{with:\[…\], title\}\)/, "charter: 开 room 要给 title (写它在干什么)");
+for (const tool of ["wizard_roster", "chat_ask", "chat_reply", "chat_say", "room_open", "room_read", "room_watch", "handoff"]) {
   assert.ok(charter.includes(tool), `charter must advertise ${tool}`);
 }
+// 角色切片: 普通成员 (executor) 只拿执行章 + room 协议, 派活方规矩与派活工具不进它的宪章;
+// host / lead 各自带自己的章与工具面。
+assert.ok(hasHeading(charter, "## 我是执行者 (普通成员)"), "普通成员带执行章");
+assert.ok(!hasHeading(charter, "## 怎么干活: 编排"), "普通成员不带通用编排章 (写给派活方)");
+assert.ok(!hasHeading(charter, "## 我是这个 room 的 host (L1)"), "普通成员不带 host 章");
+assert.ok(!hasHeading(charter, "## 我是这件活的 lead"), "普通成员不带 lead 章");
+assert.ok(!charter.includes("建 ultra 时必须同时拉一个 standard"), "普通成员不带 ultra 配对规则");
+for (const tool of ["delegate", "route_candidates", "plan_create", "plan_update", "room_approve", "room_name", "room_bind", "room_unbind"]) {
+  assert.ok(!charter.includes(tool), `executor charter must not advertise dispatch/host tool: ${tool}`);
+}
+for (const tool of ["delegate", "route_candidates", "plan_create", "plan_update"]) {
+  assert.ok(lead.includes(tool), `lead charter must advertise dispatch tool: ${tool}`);
+  assert.ok(host.includes(tool), `host charter must advertise dispatch tool: ${tool}`);
+}
+for (const tool of ["room_approve", "room_name", "room_bind", "room_unbind"]) {
+  assert.ok(host.includes(tool), `host charter must advertise host tool: ${tool}`);
+  assert.ok(!lead.includes(tool), `lead charter must not advertise host tool: ${tool}`);
+}
+assert.ok(!hasHeading(host, "## 怎么干活: 编排"), "host 已由 steward 检查单覆盖, 不再带通用编排章");
+assert.ok(hasHeading(host, "## 我是这个 room 的 host (L1)"));
 assert.ok(charter.includes("ARTIFACT:"), "charter must mention ARTIFACT:");
 assert.ok(!charter.includes("wait_peer"), "charter must not name the retired wait_peer tool");
 // 频道改造 (docs/design/channel-topic-rooms.md): 频道没有 room, 每个帖子一个 room, 回话 = 评论根帖;
@@ -38,7 +61,7 @@ assert.ok(charter.includes("chat_say") && charter.includes("chat:<topic_id>") &&
 assert.ok(!charter.includes("没有「发新帖」"), "charter: 不再说没有发新帖这个动作");
 assert.ok(charter.includes("评论回**根帖**"), "charter: 帖子 room 是评论区");
 
-const codingChapter = chapter(charter, "## 怎么干活: 编排");
+const codingChapter = chapter(lead, "## 怎么干活: 编排");
 assert.ok(codingChapter.includes("**Coding 默认编排**"));
 for (const fragment of ["四问全过才 light", "拿不准 standard", 'tier:"light"', "不递归派 coder"])
   assert.ok(codingChapter.includes(fragment), `coding light-default contract must include ${fragment}`);
@@ -54,16 +77,19 @@ for (const fragment of ["一个节点一个 worktree", "spawn_wizard({cwd, task}
   assert.ok(codingChapter.includes(fragment), `worktree guidance must include ${fragment}`);
 
 // ultra 档硬约束 (2026-12-15): ultra 只做策略判断与关键决策, 禁止亲自 push / 做简单机械活;
-// 建 ultra 时必须同时拉一个 standard 进同一 room 承担执行 —— 所有 wizard 的编排章都带这条,
-// ultra 自己的宪章另有一节专属硬约束 (CharterArgs.tier === "ultra")。
+// 建 ultra 时必须同时拉一个 standard 进同一 room 承担执行 —— 派活方 (lead 编排 / host 检查单)
+// 的宪章带这条; ultra 自己的宪章另有一节专属硬约束 (CharterArgs.tier === "ultra")。
 const ULTRA_HEADING = "## 我是 ultra 档: 只做策略判断与关键决策 (硬约束)";
 for (const fragment of ["ultra 档只做策略判断", "建 ultra 时必须同时拉一个 standard", "spawn_wizard({tier:\"standard\", room, task})", "clone_wizard({tier:\"standard\", room, task})", "delegate({tier:\"standard", "ultra 禁止亲自 push", "禁止自己做简单 / 机械的活"])
-  assert.ok(codingChapter.includes(fragment), `ultra pairing rule must be in every charter: ${fragment}`);
+  assert.ok(codingChapter.includes(fragment), `ultra pairing rule must be in lead orchestration: ${fragment}`);
+for (const fragment of ["建 ultra 时必须同时拉一个 standard", "ultra 禁止亲自 push"])
+  assert.ok(chapter(host, "## 我是这个 room 的 host (L1)").includes(fragment), `ultra pairing rule must be in host contract: ${fragment}`);
 assert.ok(!hasHeading(charter, ULTRA_HEADING), "非 ultra 档不带 ultra 专属章");
 assert.ok(!hasHeading(renderCharter({ ...base, tier: "standard" }), ULTRA_HEADING), "standard 不带 ultra 专属章");
 assert.ok(!hasHeading(renderCharter({ ...base, tier: "hard" }), ULTRA_HEADING), "hard 不带 ultra 专属章");
-const ultra = renderCharter({ ...base, tier: "ultra" });
 assert.ok(hasHeading(ultra, ULTRA_HEADING), "ultra 档宪章带专属硬约束章");
+assert.ok(!hasHeading(ultra, "## 我是执行者 (普通成员)"), "ultra 不带执行章 (不叫它亲手干活)");
+assert.ok(!hasHeading(ultra, "## 怎么干活: 编排"), "ultra 的硬约束只出现一次 (编排里那条配对规则不重复)");
 const ultraChapter = chapter(ultra, ULTRA_HEADING);
 for (const fragment of ["禁止亲自执行", "不亲自 push", "不做简单 / 机械的活", "常规 coding", 'spawn_wizard({tier:"standard"', 'clone_wizard({tier:"standard"', 'delegate({tier:"standard"', "只做策略判断与关键决策", "其余下派"])
   assert.ok(ultraChapter.includes(fragment), `ultra hard-constraint chapter must include ${fragment}`);
@@ -99,9 +125,9 @@ assert.ok(
   "「用你自己的话讲」是复述的许可, 已换成按 room 种类区分",
 );
 
-const lead = renderCharter({ ...base, lead: true });
 assert.ok(!hasHeading(charter, "## 我是这件活的 lead"));
 assert.ok(hasHeading(lead, "## 我是这件活的 lead"));
+assert.ok(hasHeading(lead, "## 怎么干活: 编排"));
 assert.ok(!hasHeading(lead, "## 我是这个 room 的 host (L1)"));
 const leadChapter = chapter(lead, "## 我是这件活的 lead");
 for (const fragment of ["chat_reply", "chat_ask", "status"])
@@ -140,14 +166,17 @@ const charterExempt: Record<string, string> = {
 };
 {
   const registered = await toolNames();
-  const advertised = new Set(expandSlashForms(renderCharter(base)).split(/[^A-Za-z0-9_]+/));
+  // 按角色装配: 默认工具不必挤进同一份宪章, 但每个工具至少要在它能用的那类角色宪章里列出
+  // (executor = 普通成员; host / lead / ultra 各自的工具面)。monitor / guide 的专属工具豁免。
+  const roleCharters = [charter, host, lead, ultra, renderCharter({ ...base, self: { ...base.self, kind: "me" } }), renderCharter({ ...base, self: { ...base.self, kind: "apprentice" } })];
+  const advertised = new Set(roleCharters.flatMap((t) => expandSlashForms(t).split(/[^A-Za-z0-9_]+/)));
   const missing = registered.filter((n) => !advertised.has(n) && !(n in charterExempt));
-  assert.deepEqual(missing, [], `default MCP tools missing from charter: ${missing.join(", ")}`);
+  assert.deepEqual(missing, [], `default MCP tools missing from every role charter: ${missing.join(", ")}`);
   const stale = Object.keys(charterExempt).filter((n) => !registered.includes(n));
   assert.deepEqual(stale, [], `charterExempt names no longer registered: ${stale.join(", ")}`);
 }
 
-assert.ok(charter.includes("先判依赖图宽度"), "宪章按依赖图宽度判拆分");
+assert.ok(lead.includes("先判依赖图宽度"), "lead 宪章按依赖图宽度判拆分");
 assert.ok(renderLeadPlaybook().join("\n").includes("拆分看宽度"), "lead 打法含拆分看宽度");
 
 // 面向模型的宪章文案用 corps 概念「成员」, 不再出现旧词 wizard / wezard —— 只有标识符引用
