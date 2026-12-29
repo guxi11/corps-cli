@@ -1922,6 +1922,8 @@
     // 点话题 (摘要) = 这个 room; 点行的其余部分 = 这位成员 (没有成员的行本来就开 room)。
     // 选中态挂在「被点的那一行」(data-k → S.selKey): 同一成员可能有多行, 只有点的那行亮 (见 syncListSel)。
     e.onclick = function (ev) {
+      // 窄屏右滑露出的 ✓ 区: 点行先收起, 不跳转
+      if (e.classList.contains('swiped')) { e.classList.remove('swiped'); return; }
       // 同一行两种点击: 点话题 ([data-pick="room"]) = 开 room; 点行其余 = 看这位成员 (没有 role 的行只有 room)。
       // 已选中的行再点同一种目标 = 不响应、不刷新; 窄屏只回 detail。换成另一种目标照常切 (room ↔ 成员)。
       var toRoom = !role || !!(ev && ev.target.closest && ev.target.closest('[data-pick="room"]'));
@@ -1933,6 +1935,18 @@
       if (toRoom) goRoom(e.getAttribute('data-room')); else openMember(role);
       if (markIds.length && e.getAttribute('data-k') && S.view !== 'graph') renderList();
     };
+    // 窄屏右滑 item: 露出宽屏同款的完成勾子 (.ci.swiped); 左滑或点别处收起。只在顶层行有勾子
+    var clearSwipe = function () { convsEl.querySelectorAll('.ci.swiped').forEach(function (x) { x.classList.remove('swiped'); }); };
+    var swx = 0, swy = 0, swOn = false, swFired = false;
+    e.addEventListener('touchstart', function (ev) { var t = ev.touches[0]; swx = t.clientX; swy = t.clientY; swOn = true; swFired = false; }, { passive: true });
+    e.addEventListener('touchmove', function (ev) {
+      if (!swOn) return;
+      var t = ev.touches[0], dx = t.clientX - swx, dy = t.clientY - swy;
+      if (Math.abs(dy) > Math.abs(dx)) { swOn = false; return; }   // 竖滑是滚列表, 不抢
+      if (dx > 36) { clearSwipe(); e.classList.add('swiped'); swOn = false; swFired = true; }
+      else if (dx < -36) { e.classList.remove('swiped'); swOn = false; swFired = true; }
+    }, { passive: true });
+    e.addEventListener('touchend', function () { swOn = false; }, { passive: true });
     var dn = e.querySelector('[data-cdone]');
     if (dn) {
       var toggleDone = function (ev) {
