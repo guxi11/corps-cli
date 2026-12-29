@@ -12,6 +12,7 @@ import { renderOthersMentionHint } from "../shared/mention-filter.js";
 import { renderReminder } from "../shared/reminder.js";
 import { isBoundRoom, rowText, type MsgRow } from "../shared/room.js";
 import { allNames } from "../shared/session-label.js";
+import { postNameHintText } from "./channel-post-name.js";
 import type { SessionDirectory } from "./session/views.js";
 import { chatNameOf, isGuideTag, stewardTierOf } from "./chat-name.js";
 import type { Part, WakeTail } from "./notices.js";
@@ -46,6 +47,10 @@ export interface WakeTailPorts {
   mentionsOf: (who: string, text: string) => PeerMention[];
   /** 收件人自己的工作区: 同工作区的同伴点名行不重复写 cwd。 */
   cwdOf: (target: string) => string;
+  /** 这个 room 此刻该不该请 target (它的帖子领主) 起一次短名 (频道帖 ∧ 无名 ∧ 没提示过 ∧ target 是该帖领主)。不给 = 不挂。 */
+  postNameDue?: (target: string, room: string) => boolean;
+  /** 提示已渲染进这次注入: 落去重标记 (必须异步落账 —— 这时 room-hub 正在投递, 不能在渲染里重入 append)。 */
+  markPostNamed?: (room: string) => void;
 }
 
 const byTarget = (ms: readonly PeerMention[]): PeerMention[] =>
@@ -57,6 +62,14 @@ export const atOthersPart = (human: readonly MsgRow[]): Part => () => {
   return { text: labels.length ? renderReminder({ corps: "hint" }, [renderOthersMentionHint(labels)]) : "", keys: [] };
 };
 
+/** 频道帖起短名: 触发这次唤醒的人话落在还没有短名的帖子 room、且被唤醒的是它的领主 → 一次性 hint
+ *  (人的话本来就要唤醒领主, 提示顺风车, 不另起一轮、不落给人看的行)。渲染即算用掉, 标记落账本去重。 */
+export const postNamePart = (ports: WakeTailPorts, target: string, human: readonly MsgRow[]): Part => () => {
+  const rooms = [...new Set(human.map((r) => r.room))].filter((room) => ports.postNameDue?.(target, room) === true);
+  rooms.forEach((room) => ports.markPostNamed?.(room));
+  return { text: rooms.length ? renderReminder({ corps: "hint" }, rooms.map(postNameHintText)) : "", keys: [] };
+};
+
 /** 触发这次唤醒的行 → 要挂的尾巴; 没有人话行 = undefined (什么也不挂)。 */
 export const humanWakeTail = (ports: WakeTailPorts, target: string, triggers: readonly MsgRow[]): WakeTail | undefined => {
   const human = triggers.filter((r) => r.author.kind === "human");
@@ -66,7 +79,7 @@ export const humanWakeTail = (ports: WakeTailPorts, target: string, triggers: re
   const mentions = byTarget(human.flatMap((r) => ports.mentionsOf(target, rowText(r))));
   const last = human.at(-1)!;
   return {
-    lead: [...(ports.isSteward(target) ? [steward] : []), atOthersPart(human), peerMentionPart(mentions, ports.cwdOf(target))],
+    lead: [...(ports.isSteward(target) ? [steward] : []), atOthersPart(human), postNamePart(ports, target, human), peerMentionPart(mentions, ports.cwdOf(target))],
     // 人在哪个群说的 (账本行所在 room, 绑定 room 的 id 就是群的 base principal)。
     via: { human: { channel: last.room } },
     // 这一轮的出处: 与 turn-opening 读回的同一条「最后一条人话」, dm / adhoc 是私下 ""。live 路径靠它 (reload 才读 transcript)。

@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Changed
+- **频道帖自动起名: 提示改搭领主被人话唤醒的顺风车, 且对人隐藏** — 原先帖子有了文字就落一条 `to:[领主]`、`sys:"post-name"` 的 trigger 行单独唤醒领主 (chat 页显示成作者 corps、标「定时」的一整段指令, 还多占领主一轮)。现 `wake-tail.ts` `postNamePart`: 领主因这个帖子里的人话被唤醒时, 那次注入末尾挂一条一次性 `corps="hint"` (带 room id + `room_name({…auto:true})`), 渲染即算用掉并异步落一条**不唤醒**的去重标记行 (`sys:"post-name"`, 无 `to`) —— 一帖一次, 重启 / reload 读账本不重发; `maybeTriggerPostName` 与四处调用点已删。`isPostNameMarker` (`room-view.ts`) 把标记行 (含旧形态带 `to` 的老行) 从 `roomHistory` / `wizardMessages` / `wokeRows` 与房间预览里滤掉, chat 页不再出现; 账本里照留, `room_read` 仍可见。注意: 不再因 wizard 发帖 / 代发 (无人话) 单独触发, 这类帖要等领主下一次被人话唤醒时才起名 (之前的 `firstAsk` 兜底不变)。`tests/post-name-hint.test.ts`。
+
 ## [0.3.18] - 2026-12-29
 
 ### Added

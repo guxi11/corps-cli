@@ -43,7 +43,7 @@ import { channelNewPost, createSelfPostLog, newPostSeatOps, newPostTopicOfRef } 
 import { createChannelTitles } from "./channel-title.js";
 import { claudeOneShot, createRoomSummaries } from "./room-summary.js";
 import { bindChannelTitles, channelNameOf, channelNameOfBase, channelOf, channelRefOf, knownChannels, learnChannel, markChannelPostGhost, postRefOf, postsOfChannel, threadRefOf, topicRoomOf, topicRoomsOf } from "./channel-posts.js";
-import { POST_NAME_SYS, postNameDue, postNameTriggerText } from "./channel-post-name.js";
+import { POST_NAME_SYS, postNameDue, postNameMarkerText } from "./channel-post-name.js";
 import { ballInHandUids, owingUids } from "./idle-reap.js";
 import { healGhostRoom } from "./ghost-room.js";
 import { channelBaseOf, foreignThreadRoomId, isForeignId, isTopicRoomId, parseForeignThreadId, parseThreadRoomId, parseTopicRoomId, parseTopicRoomIdWith, topicOfChannelBase, topicRoomLabel } from "../shared/topic-room.js";
@@ -281,8 +281,9 @@ const main = async (): Promise<void> => {
   // (docs/design/channel-topic-rooms.md §3.1)。频道自己没有 room, 「首次见到」只记已知频道名单 (channel.ts)。
   let channelIngest: ((e: ChannelHuman) => void) | undefined;
   let channelRoomFor: ((topicId: string, postId: string, opk?: string) => string) | undefined;
-  /** 频道帖子新内容落账后请领主总结短名 (room 块里回填; 见 channel-post-name.ts)。 */
-  let postNameTrigger: ((room: string) => void) | undefined;
+  /** 频道帖子短名: 唤醒尾巴里问「这个 room 该不该请 target 起名」/ 提示渲染后落去重标记 (room 块里回填; 见 channel-post-name.ts)。 */
+  let postNameDueFor: ((target: string, room: string) => boolean) | undefined;
+  let postNameMark: ((room: string) => void) | undefined;
   /** 频道帖子配对落定后的自愈口子 (room 块里回填; 清理配对超时误生的引导幽灵房)。 */
   let channelPairedHook: ((opk: string, topicId: string, postId: string) => void) | undefined;
   /** 自己刚发的新帖 post_id (最近 N 个): channel.ts 的 topic_event 命中就不当人话落行 (!asker 之外的双保险)。 */
@@ -689,7 +690,6 @@ const main = async (): Promise<void> => {
     if (heldMs !== undefined && a.handle && !v.duplicate) hangBubble?.({ msgid: streamId, room: meSrc ?? room, row: v.row.id, handle: a.handle, principal: replier, expires: cardExpires, ...(meSrc ? { ledger: room } : {}) });
     if (fromChannel) noteNativeRow({ room, author: author.id, text: baseText, msgid: streamId });
     // 冷目标 (会话还没起): pump 贴不进没有绑定的 pane, 先起一个; pump 30s 重 kick 会接上。
-    postNameTrigger?.(room);
     if (!bridge.hasMirrorTarget(replier)) {
       const store = wizardStore();
       if (store) void bridge.newSession(replier, settleName(store, chatNameOf(cfg, replier), replier) || replier, { silent: true })
@@ -1976,7 +1976,7 @@ const main = async (): Promise<void> => {
       },
       onClosed: () => { settleLeads(); void bubbles.sweep(); },
       replyHintWindow: () => cfg.rooms?.replyHint?.window ?? 10,
-      tailOf: (target, triggers) => humanWakeTail(wakeTailPorts(cfg, m), target, triggers),
+      tailOf: (target, triggers) => humanWakeTail({ ...wakeTailPorts(cfg, m), postNameDue: (t, r) => postNameDueFor?.(t, r) === true, markPostNamed: (r) => postNameMark?.(r) }, target, triggers),
       // 感知懒建 (2026-11-24): 人话需要感知而本 room 还没有 perceptron 时, append 先建再判 (见 ensurePerceptron)。
       ensurePerceptron: (room: string) => { ensurePerceptron(room); },
       // dm / adhoc 里人看不见的系统行 (undelivered): 没有 home 群时回落默认聊天, 让人也能看见。
@@ -2386,7 +2386,6 @@ const main = async (): Promise<void> => {
         });
         if (!out.ok) { json(res, out.status, { ok: false, reason: out.reason }); return; }
         if (!("room" in out)) { json(res, 200, { ok: true, warning: out.warning }); return; }
-        postNameTrigger?.(out.room);
         roomReply(res, out.verdict, { post: out.post, ...(out.warning ? { warning: out.warning } : {}) });
         return;
       }
@@ -2418,7 +2417,6 @@ const main = async (): Promise<void> => {
           const landed = hub.append(rr.room, proxyRow(meUser, text, sent.msgId, to));
           if (!landed.ok) log.warn({ mod: "room", room: rr.room, reason: landed.reason }, "me: 代发已发出但落账被拒 (成员不会被唤醒)");
           else if (!landed.duplicate) {
-            postNameTrigger?.(rr.room);
             const tr = registry.of(rr.room);
             const replier = replierTargetOf({ to: landed.row.to, host: (() => { const s1 = roomState(rr.room); return s1 ? roomHost(s1) : undefined; })(),
               targetOf: (uid) => wizardStore()?.byUid(uid)?.target, fallback: rr.room });
@@ -3401,7 +3399,6 @@ const main = async (): Promise<void> => {
       if (!v.ok) roomLog.warn({ room: e.room, msgid: e.msgid, reason: v.reason }, "channel: 人话落行被拒");
       else {
         if (e.mention === "bot") noteChannelFallbackRow({ room: e.room, author: e.author, text: e.text });
-        postNameTrigger?.(e.room);
       }
     };
     /** §4.1 入站源解析 (inbound 的 resolve / send 用): base 是入站发生地 (群 / 帖子群)。
@@ -3939,23 +3936,25 @@ const main = async (): Promise<void> => {
         if (ops.length) hub.write(room, ops);
       }
     };
-    /** 频道帖子短名: 新内容落账后请该帖的领主读帖总结一次 (落一条不镜像的 trigger 行叫它)。
-     *  跳过条件 (postNameDue): 已有显式 title / 自动短名 / 已触发过 / 还没有文字; 频道引导期不触发;
-     *  存量帖不做批量回填 —— 下一次有新内容时走同一惰性路径, 没动静的继续用 firstAsk 兜底。 */
-    const maybeTriggerPostName = (room: string): void => {
+    /** 频道帖子短名: 领主被这个帖子里的人话唤醒时, 那次注入末尾挂一句一次性 hint 请它读帖起短名 (wake-tail 的
+     *  postNamePart); 不单独唤醒领主。该不该挂 = postNameDue (无显式 title / 自动短名 / 没提示过 / 已有文字)
+     *  ∧ 是频道帖 ∧ 频道有监控领主 ∧ 被唤醒的恰是这个帖子的领主。引导期 / 存量帖不特殊处理: 下一次领主被人话唤醒时同一条惰性路径。 */
+    postNameDueFor = (target, room) => {
       const s = roomState(room);
-      if (!s || !postNameDue(s)) return;
-      if (!postRefOf(cfg, room)?.post) return;
+      if (!s || !postNameDue(s) || !postRefOf(cfg, room)?.post) return false;
       const key = channelKeyOf(cfg, room);
-      if (!key || !channelMonitorWanted(cfg, wizardStore(), key)) return;
-      seatChannelRoom(room, key);
+      if (!key || !channelMonitorWanted(cfg, wizardStore(), key)) return false;
       const steward = roomStewardOf(room, key);
-      if (!steward || wizards.byUid(steward.id)?.endedAt !== undefined) return;
-      const v = hub.append(room, { author: DAEMON, kind: "trigger", origin: "daemon", sys: POST_NAME_SYS, to: [steward], text: postNameTriggerText(room) });
-      if (v.ok) roomLog.info({ room, steward: roomWizardOf(steward.id)?.target ?? steward.id }, "post-name: 已请领主读帖起短名");
-      else roomLog.warn({ room, reason: v.reason }, "post-name: 触发领主起短名被拒");
+      return !!steward && wizards.byUid(steward.id)?.endedAt === undefined && (roomWizardOf(steward.id)?.target ?? steward.id) === target;
     };
-    postNameTrigger = maybeTriggerPostName;
+    /** 去重标记: 一条不唤醒 (无 to)、不镜像、对人隐藏的 trigger 行。异步落: 渲染发生在 room-hub 投递途中, 不在里面重入 append。 */
+    postNameMark = (room) => {
+      queueMicrotask(() => {
+        const v = hub.append(room, { author: DAEMON, kind: "trigger", origin: "daemon", sys: POST_NAME_SYS, text: postNameMarkerText });
+        if (v.ok) roomLog.info({ room }, "post-name: 已随人话唤醒提示领主起短名");
+        else roomLog.warn({ room, reason: v.reason }, "post-name: 去重标记落账被拒 (下次唤醒可能重提示)");
+      });
+    };
     /** 引导落定: 领主进 room → 引导名下 duty 全部转给它并唤醒 → 引导离开 → 完成系统行。对引导所在的
      *  **每个** room 做一遍 (群 = 一个; 频道 = 它住过的每个 topic room, 领主各用本 room 的分身)。
      *  false = 引导不在任何 room 里 (老流程 / 没走过 room), 调用方自己回一句。 */
