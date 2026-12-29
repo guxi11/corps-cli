@@ -2217,7 +2217,26 @@
     return (mem ? '<span class="rv-ttl-mem">' + esc(mem) + '</span><span class="rv-ttl-sep">：</span>' : '') +
       '<span class="rv-ttl-sum" role="button" tabindex="0" data-room-go="' + esc(it.room) + '" title="' + esc(ttl + ' · 点击进入对应的 room') + '">' + esc(it.topic) + '</span>';
   };
-  var detailTitle = function (plain, roomOnly) { var it = selectedListItem(); return it ? itemTitleHTML(it, roomOnly) : plain; };
+  var EDIT_SVG = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.3l2.5 2.5-7.9 7.9-3 .5.5-3z"/><path d="M9.6 3.9l2.5 2.5"/></svg>';
+  var roomEditBtn = '<button type="button" class="rv-ttl-edit" id="rv-ttl-edit" title="怎么给这个 room 改名" aria-label="怎么给这个 room 改名">' + EDIT_SVG + '</button>';
+  var detailTitle = function (plain, roomOnly) {
+    var it = selectedListItem();
+    var html = it ? itemTitleHTML(it, roomOnly) : plain;
+    return roomOnly ? html + roomEditBtn : html;
+  };
+  // room 改名的提示 (人不能直接改; 点标题旁的 edit 图标显示): 告诉人在群里找本 room 的 host。
+  var roomRenameHint = function () {
+    var rm = roomById(D.roomId) || D.room || {};
+    var h = rm.host && rm.host.kind === 'wizard' ? (nodeByUid(rm.host.id) || {}) : null;
+    var hn = h && h.name ? h.name : '';
+    return (hn ? '改名：在群里 @' + hn + '（本 room 的 host）' : '改名：在群里 @本 room 的 host') +
+      ' 说「把本 room 改名为 xxx」，它用 room_name 改（room 名只是显示别名，寻址仍用 id）。';
+  };
+  var bindRoomEdit = function (root) {
+    var eb = root && root.querySelector('#rv-ttl-edit'), hint = $('#rv-ttl-hint');
+    if (!eb || !hint) return;
+    eb.onclick = function (ev) { ev.stopPropagation(); hint.hidden = !hint.hidden; eb.classList.toggle('on', !hint.hidden); };
+  };
   var bindTitleLinks = function (root) {
     root.querySelectorAll('[data-room-go]').forEach(function (s) {
       var go = function (ev) {
@@ -2240,6 +2259,7 @@
     if (el._html === html) return;
     el._html = html; el.innerHTML = html;
     bindTitleLinks(el);
+    bindRoomEdit(chWho);
   };
   var header = function (title, sub, acts, clearRoomBtn, pov) {
     chWho.innerHTML = '<div class="rv-trow"><div class="rv-ttl">' + title + '</div>' +
@@ -2247,6 +2267,7 @@
       (sub ? '<div class="rv-sub">' + sub + '</div>' : '');
     var ttlEl = chWho.querySelector('.rv-ttl');
     if (ttlEl) { ttlEl._html = title; bindTitleLinks(ttlEl); }
+    bindRoomEdit(chWho);
     chActs.innerHTML = acts || '';
     var b = $('#rv-back'); if (b) b.onclick = function () { setPane('msgs'); };
     var x = $('#rv-clr'); if (x) x.onclick = function () { if (D.roomId) toggleRoom(D.roomId); };
@@ -4217,6 +4238,9 @@
     var label = roomTitle(r);
     // 顶栏 = room 标题 (选中列表条目时用它的 summary, 不带成员前缀; 没有选中条目时回落 room 名) + 副行 (成员头像叠放 · 人数 · 进行中 N · 传输徽标)。
     header(detailTitle(esc(label), true), roomSub(roomById(D.roomId) || r), membersBtn(), false, '');
+    var tr = chWho.querySelector('.rv-trow');
+    if (tr) tr.insertAdjacentHTML('afterend', '<div class="rv-ttl-hint" id="rv-ttl-hint" hidden>' + esc(roomRenameHint()) + '</div>');
+    bindRoomEdit(chWho);
     var gso = $('#gs-open'); if (gso) gso.onclick = function () { setGsSheet(!S.gsSheet); };
     rolebar();
     renderUsage();

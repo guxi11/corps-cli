@@ -1687,3 +1687,10 @@ button.du-pill { cursor: pointer }
   .ci-done-ic::after { content: ""; position: absolute; inset: -6px }
   .ci-done-ic.on { color: var(--st-ok); border-color: var(--st-ok) }
 }
+
+/* 详情头标题旁的改名提示按钮 (room 视角): 点开一行 hint 告诉人怎么让 host 改名 */
+.chathead .rv-ttl-edit { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin: -3px 0 -3px 4px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--faint); vertical-align: middle; cursor: pointer }
+.chathead .rv-ttl-edit:hover, .chathead .rv-ttl-edit:focus-visible, .chathead .rv-ttl-edit.on { color: var(--accent); background: var(--hot); outline: none }
+.chathead .rv-ttl-edit svg { display: block }
+.chathead .rv-ttl-hint { margin-top: 4px; padding: 6px 10px; border-radius: 8px; background: var(--paper); color: var(--mute); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere }
+.chathead .rv-ttl-hint[hidden] { display: none }
