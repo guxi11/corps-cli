@@ -976,7 +976,9 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 @media (max-width: 760px) {
   .web-composer { padding: 8px 12px calc(8px + env(safe-area-inset-bottom)) }
   .wc-bub textarea { font-size: 16px }
-  .wc-row .wc-bar { max-width: 50% }   /* 窄屏优先保住输入框宽度 */
+  /* 窄屏不再和输入框挤一行: 允许换行, 「对谁说」独占上一行 (可伸缩), 输入框保住整行宽度 */
+  .wc-row { flex-wrap: wrap }
+  .wc-row .wc-bar { order: -1; flex: 1 1 100%; max-width: 100%; margin: 0 0 4px }
   .wc-topt { font-size: 15px; padding: 9px 11px }
 }
 
