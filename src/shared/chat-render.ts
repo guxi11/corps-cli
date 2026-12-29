@@ -18,6 +18,7 @@ import { SHARED_CSS, TURN_CSS } from "./detail-render.js";
 import { readAsset, type Asset } from "./web-assets.js";
 import { SPEAKER_KIT } from "./session-label.js";
 import { DEFAULT_TIER, TIER_EMOJI, tierEmoji } from "./brand-ids.js";
+import { packageVersion } from "./skill-sync.js";
 
 /** 拼出来的资源的 ETag = 各片 ETag 之和 —— 任一片变了整体都失效, 缺片记 `-`。 */
 const etagOf = (parts: readonly (Asset | undefined)[]): string =>
@@ -68,17 +69,26 @@ const FAVICON = encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect x="4" y="4" width="504" height="504" rx="72" fill="#F4F6F0" stroke="#C5CFBC" stroke-width="8"/><circle cx="121.7" cy="256.0" r="55.5" fill="#F2B01E" stroke="#B9800A" stroke-width="7"/><circle cx="215.2" cy="202.0" r="43.0" fill="#0A8A47"/><circle cx="215.2" cy="310.0" r="43.0" fill="#0A8A47"/><circle cx="308.8" cy="148.0" r="43.0" fill="#0A8A47"/><circle cx="308.8" cy="256.0" r="43.0" fill="#0A8A47"/><circle cx="308.8" cy="364.0" r="43.0" fill="#0A8A47"/><circle cx="402.3" cy="94.0" r="43.0" fill="#0A8A47"/><circle cx="402.3" cy="202.0" r="43.0" fill="#0A8A47"/><circle cx="402.3" cy="310.0" r="43.0" fill="#0A8A47"/><circle cx="402.3" cy="418.0" r="43.0" fill="#0A8A47"/></svg>`,
 );
 
+/** 官网地址的唯一常量: 页内 logo 链接用它 (README / site 里的同一地址是文档, 不走这里)。 */
+export const OFFICIAL_SITE_URL = "https://guxi11.com/corps-cli/";
+
+/** 页签标题: 版本取包内 package.json, 读不到 (packageVersion 退 0.0.0) 就不带版本。 */
+export const chatPageTitle = (version: string = packageVersion()): string =>
+  version && version !== "0.0.0" ? `Corps Chats v${version}` : "Corps Chats";
+
+const escHtml = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] as string);
+
 export const renderChatPage = (): string =>
   `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>${tierEmoji()} chat</title>
+<title>${escHtml(chatPageTitle())}</title>
 <link rel="icon" href="data:image/svg+xml,${FAVICON}">
 <link rel="stylesheet" href="chat/app.css">
 </head><body>
 <div class="app" id="app">
   <aside class="side">
     <header class="side-head" id="side-head">
-      <h1 class="side-title">Chats</h1>
+      <h1 class="side-title"><a class="side-logo" href="${OFFICIAL_SITE_URL}" target="_blank" rel="noopener" aria-label="corps 官网" title="corps 官网"></a>Chats</h1>
     </header>
     <div class="side-body">
       <nav class="convs" id="convs" aria-label="会话"></nav>

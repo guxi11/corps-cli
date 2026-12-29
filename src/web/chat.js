@@ -4092,7 +4092,7 @@
       if (!D.role) { el.innerHTML = ''; el._html = ''; return; }
       el._html = '';
       var ph = nodeOf(D.role);
-      document.title = (ph.label ? ph.label + ' ' : '') + (ph.name || D.role) + ' · chat';
+      document.title = (ph.label ? ph.label + ' ' : '') + (ph.name || D.role) + ' · ' + BASE_TITLE;
       el.innerHTML = '<div class="id"><span class="av">' + esc(ph.label || WZ.tierEmoji()) + '</span><span class="l"><span class="nl"><span class="nm">' + esc(ph.name || D.role) + '</span></span></span></div>';
       return;
     }
@@ -4147,7 +4147,7 @@
           : function () { setPane(S.pane === 'plan' ? 'msgs' : 'plan'); };
       });
     }
-    document.title = (w.label ? w.label + ' ' : '') + (w.name || w.id) + ' · chat';
+    document.title = (w.label ? w.label + ' ' : '') + (w.name || w.id) + ' · ' + BASE_TITLE;
   };
   var echoHTML = null;   // web 发话的本地回显, 由 web 模块装上 (见 sendWeb)
   // detail 头的副行 (chat-workbench §4.2): 成员头像叠放 + 人数 · 进行中 N · 传输徽标 (身份只在右上角登录态写一处, §7)。
@@ -4901,6 +4901,7 @@
   sbox.className = 'sbox'; sbox.type = 'button'; sbox.id = 'sbox';
   sbox.innerHTML = '<span class="ic">' + SEARCH_SVG + '</span><span class="lb">搜索 room、成员、消息</span><kbd>' + KBD + '</kbd>';
   sbox.onclick = function () { openSearch(); };
+  var BASE_TITLE = document.title;   // 服务端注入的 `Corps Chats v<版本>`; 各 role 页签标题挂在它前面, 不在前端写死版本
   var sideHeadEl = $('#side-head');
   if (sideHeadEl) sideHeadEl.appendChild(sbox);
 

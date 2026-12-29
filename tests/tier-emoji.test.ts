@@ -156,7 +156,7 @@ assert.equal(WZ.tierEmoji(), STANDARD);
 assert.equal(WZ.said("x"), "x：", "原有的发言头原子仍在");
 assert.ok(!/[\u{1F9D9}]/u.test(script), "chat.js 里不再有写死的旧 🧙");
 const page = renderChatPage();
-assert.ok(page.includes(`<title>${STANDARD} chat</title>`), "页签标题带 standard 的 emoji");
+assert.ok(/<title>Corps Chats( v[^<]+)?<\/title>/.test(page), "页签标题是 Corps Chats v<版本> (不再带 tier emoji)");
 assert.ok(page.includes('rel="icon"') && !page.includes(encodeURIComponent(STANDARD)), "静态 favicon 是 corps logo (28a376f5), 不再是 emoji");
 
 console.log("tier-emoji.test: ok");

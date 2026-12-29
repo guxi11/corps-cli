@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Changed
+- **chats 页: 左上 corps logo 链官网, 页签标题带版本** — logo 由 `.side-title::before` 伪元素改成真 `<a class="side-logo" target="_blank" rel="noopener">` 指向 `OFFICIAL_SITE_URL` (`shared/chat-render.ts` 唯一常量); `<title>` 由服务端注入 `Corps Chats v<package.json version>` (`chatPageTitle`, 读不到版本退 `Corps Chats`), 各 role 页签标题改为 `<名字> · Corps Chats v<版本>` (前端取页面初始 title, 不写死版本)。
+
 ## [0.3.15] - 2026-12-29
 
 ### Added
