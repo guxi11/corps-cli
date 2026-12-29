@@ -5029,9 +5029,17 @@
       .map(function (r) { return { id: r.id, name: roomNameOf(r), def: false }; });
     return [{ id: def, name: '你和它的对话', def: true }].concat(rest);
   };
+  // 当前 chat item (侧栏被点的那一行; 没点过 / 已不属当前 role 就回落高亮的那一行) 携带的 room。
+  var selItemRoom = function () {
+    var its = S.selItems || {}, pick = S.selKey ? its[S.selKey] : null;
+    if (!pick || !isRoleId(pick.role)) pick = (S.selOrder || []).map(function (k) { return its[k]; }).filter(function (it) { return it && isRoleId(it.role); })[0] || null;
+    return (pick && pick.room) || '';
+  };
   var webDest = function () {
     var ds = webDests(), sel = WEB.dest.role === D.role ? WEB.dest.room : '';
-    return ds.filter(function (d) { return d.id === sel; })[0] || ds[0];
+    var pick = ds.filter(function (d) { return d.id === sel; })[0];
+    if (!pick) { var rm = selItemRoom(); pick = rm ? ds.filter(function (d) { return d.id === rm; })[0] : null; }
+    return pick || ds[0];   // ds[0] = 1:1 单聊, 只在没有可用的 chat item room 时兜底
   };
   // 输入框此刻对着哪个 room (空 = 这一页没有输入框) 与草稿的键 (成员视图的草稿跟着成员走, 切落点不丢字)。
   var wcRoom = function () {
