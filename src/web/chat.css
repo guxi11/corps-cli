@@ -1299,9 +1299,9 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* 已完成视图里已标记完成的行: hover 勾子变红, 表示点击会取消已完成 (移除)。 */
 .ci:hover .ci-done-ic.on, .ci-done-ic.on:focus-visible { color: var(--st-bad) }
 .rv-list .ci, .home .ci { margin-bottom: 2px }
-/* 话题 (摘要) 是单独的点击区: 悬停换浅底 + 圆角, 与整行 hover 区分开; tooltip 里写明这是 room */
+/* 话题 (摘要) 是单独的点击区: 悬停换浅底 + 圆角 + 蓝色虚线下划线, 与整行 hover 区分开; tooltip 里写明这是 room */
 .ci .t .nm[data-pick="room"] { border-radius: 5px; padding: 1px 4px; margin: -1px -4px; transition: background .1s }
-.ci .t .nm[data-pick="room"]:hover { background: #e2e8f4; text-decoration: none }
+.ci .t .nm[data-pick="room"]:hover { background: #e2e8f4; text-decoration: underline dashed var(--accent); text-decoration-thickness: 1.5px; text-underline-offset: 3px }
 .ci.on .t .nm[data-pick="room"]:hover { background: #d3def4 }
 .ci .l2 { margin-top: 1px; padding: 0 4px }
 .ci > .av.tile { border-radius: 10px; color: #fff; font-size: 13px; font-weight: 600; letter-spacing: -.02em; box-shadow: none }
