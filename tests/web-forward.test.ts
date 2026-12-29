@@ -3,7 +3,7 @@
 //   2. 信任边界: 控制 socket 来的才信 WEB_CLIENT 头, 视图口 TCP 来的一律忽略
 //   3. 端到端: 假浏览器 → svr forwardWeb → (unix socket) → 真 web-chat 路由; 公网地址 + allowPlainHttp 关 → 403, 开 → 通过; daemon 不在 → me 404 / 写 502
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -215,5 +215,48 @@ const fakeBrowser = async (route: string, o: { peer?: string | undefined; header
 // 请求体过大 (> 64KB) → 413, 不转发
 assert.equal((await fakeBrowser("POST /api/web/say", { body: { text: "x".repeat(70_000) } })).status, 413);
 
+// ── rolepage 图片 (GET /api/web/media): 账本行 files 引用过的收件箱外真实路径也放行 ──
+{
+  const rawBuf = (path: string, headers: Record<string, string>): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }> => new Promise((resolve, reject) => {
+    const req = request({ socketPath: sock, method: "GET", path, headers: { host: "svr.example:17891", ...headers } }, (r) => {
+      const cs: Buffer[] = [];
+      r.on("data", (c: Buffer) => cs.push(c));
+      r.on("end", () => resolve({ status: r.statusCode ?? 0, headers: r.headers, body: Buffer.concat(cs) }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+  const shots = join(dir, "shots");
+  mkdirSync(shots, { recursive: true });
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("panel")]);
+  const img = join(shots, "panel.png"), other = join(shots, "unreferenced.png");
+  writeFileSync(img, png); writeFileSync(other, png);
+  symlinkSync(other, join(shots, "link.png"));
+  // alice 在 user:alice 是成员; 该 room 一条账本行 files 引用收件箱外的原路径 (与 send_file 落账一致)
+  hub.write("user:alice", [{ op: "join", at: 2, room: "user:alice", who: { kind: "human", id: "alice" }, ord: 0, via: "founder", by: DAEMON }]);
+  store.ensure("user:bob", { at: 1, kind: "wecom-dm", by: DAEMON });
+  hub.write("user:bob", [{ op: "join", at: 2, room: "user:bob", who: { kind: "wizard", id: WID }, ord: 1, via: "founder", by: DAEMON }]);
+  hub.append("user:alice", { author: { kind: "wizard", id: WID }, kind: "file", text: "", origin: "tool", files: [{ path: img, kind: "image", name: "panel.png" }] });
+  hub.append("user:bob", { author: { kind: "wizard", id: WID }, kind: "file", text: "", origin: "tool", files: [{ path: other, kind: "image", name: "unreferenced.png" }] });
+  const login = await loginRaw("unix");
+  assert.equal(login.status, 200);
+  const cookie = String(login.headers["set-cookie"]).split(";")[0]!;
+  const get = (p: string, h: Record<string, string> = { cookie }) => rawBuf("/api/web/media?path=" + encodeURIComponent(p), h);
+  assert.equal((await get(img, {})).status, 401, "没登录");
+  const ok = await get(img);
+  assert.equal(ok.status, 200, "引用过的收件箱外图片: 200");
+  assert.equal(ok.headers["content-type"], "image/png");
+  assert.deepEqual(ok.body, png, "原样返回文件字节");
+  assert.equal((await get(other)).status, 404, "别人 room 引用、alice 看不到的路径: 404");
+  assert.equal((await get(join(shots, "link.png"))).status, 404, "指向未引用文件的符号链接: realpath 不在引用里 → 404");
+  assert.equal((await get(shots)).status, 404, "目录: 404 (只读单个普通文件)");
+  assert.equal((await get(join(shots, "nope.png"))).status, 404, "不存在的路径: 404");
+  // 同一条 room 里由人自己发的图片 (作者 = 登录人): 他写的行是 viewScope 的种子, 该 room 整间可见
+  store.ensure("user:own", { at: 1, kind: "wecom-dm", by: DAEMON });
+  hub.write("user:own", [{ op: "join", at: 2, room: "user:own", who: { kind: "wizard", id: WID }, ord: 1, via: "founder", by: DAEMON }]);
+  const own = join(shots, "own.png"); writeFileSync(own, png);
+  hub.append("user:own", { author: { kind: "human", id: "alice" }, kind: "say", text: "", origin: "inbound", files: [{ path: own, kind: "image", name: "own.png" }] });
+  assert.equal((await get(own)).status, 200, "人自己发的行引用的文件 (duty 链可见的 room): 200");
+}
 await Promise.all([new Promise((r) => unixSrv.close(r)), new Promise((r) => tcpSrv.close(r))]);
 console.log("web-forward.test.ts ok");

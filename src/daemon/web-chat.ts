@@ -14,6 +14,7 @@ import { expandHome } from "../shared/paths.js";
 import { accountOfRoomId, isBoundId, transportOfRoomId } from "../shared/room-kind.js";
 import { DAEMON, leaveOps, whoKey, type Draft, type FileRef, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
 import { dmRoomOfUser } from "../shared/user-id.js";
+import { viewScope } from "../shared/view-scope.js";
 import {
   CODE_TTL_MS, EMPTY_LIMITS, addLinkBatch, clientIpOf, isLoopback, issueBatch, issuerKey, judgeCsrf, judgeIssue, judgeRedeem, judgeRoomWrite, judgeSessionRate, judgeTransport,
   judgeWrite, longCodeOf, recordFailure, recordIssue, redeemCode, selfAllowed, sessionLive, shortCodeOf, showShort, voidAll, issuerOfPrincipal,
@@ -163,6 +164,14 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
       const root = realpathSync(inboxDir());
       const real = realpathSync(p);
       if (real === root || !real.startsWith(root + sep)) return undefined;
+      return statSync(real).isFile() ? real : undefined;
+    } catch { return undefined; }
+  };
+  /** 任意已存在普通文件的真实路径 (realpath 解析符号链接后再判 isFile; 目录 / 非常规文件 = undefined)。 */
+  const realFileOf = (p: string): string | undefined => {
+    if (!p) return undefined;
+    try {
+      const real = realpathSync(p);
       return statSync(real).isFile() ? real : undefined;
     } catch { return undefined; }
   };
@@ -497,25 +506,22 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     reply(res, 200, { ok: true, file: { path: real, kind: "image", name } });
   };
 
-  /** 图片读取 (rolepage 缩略图): 登录会话 + 文件必须在收件箱里 + 被这位登录人看得到的某条账本行引用。 */
+  /** 图片读取 (rolepage 缩略图): 登录会话 + 被这位登录人看得到的某条账本行 files 引用的普通文件。
+   *  收件箱内的附件照旧; 账本里引用过的真实路径 (如 send_file 落的 ~/.corps/shots/… 原路径) 同样放行 ——
+   *  只认「账本行 files.path 或其 realpath 与该文件 realpath 精确相等」, 目录 / 符号链接外逃 / 未引用的路径一律 404。 */
   const media: Handler = (req, res) => {
     if (!webCfg().enabled) { reply(res, 403, { ok: false, reason: "web 接入点已关闭 (transports.web.enabled)" }); return; }
     const s = sessionOf(req);
     if (!s) { reply(res, 401, { ok: false, reason: "未登录" }); return; }
     const u = new URL(req.url ?? "/", "http://local");
     const asked = u.searchParams.get("path") ?? "";
-    const real = inboxFileOf(asked);
+    const real = realFileOf(asked);
     if (!real) { reply(res, 404, { ok: false, reason: "没有这个图片" }); return; }
-    const who = whoKey(humanWho(s.human));
-    const base = basename(real);
-    let ref = false;
-    for (const id of deps.roomIds()) {
-      const st = deps.state(id);
-      if (!st) continue;
-      const mem = st.members.has(who);
-      if (st.msgs.some((m) => m.files?.some((f) => (f.path === real || f.path === asked || (basename(f.path) === base && inboxFileOf(f.path) === real)))
-        && (mem || (m.author.kind === "human" && m.author.id === s.human)))) { ref = true; break; }
-    }
+    const sameFile = (fpath: string): boolean => fpath === real || fpath === asked || realFileOf(fpath) === real;
+    // 可见性按 rolepage 同一套 viewScope (成员 room ∪ 观看者 duty 链走过的 room; 集合内整间可见) —— 与「你看得到的那一行」一致。
+    const states = deps.roomIds().map((id) => deps.state(id)).filter((st): st is NonNullable<typeof st> => !!st);
+    const scope = viewScope(states, humanWho(s.human));
+    const ref = states.some((st) => scope.rooms.has(st.id) && st.msgs.some((m) => m.files?.some((f) => sameFile(f.path))));
     if (!ref) { reply(res, 404, { ok: false, reason: "没有这个图片" }); return; }
     const ct = ({ ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".heic": "image/heic" } as Record<string, string>)[extname(real).toLowerCase()] ?? "application/octet-stream";
     let buf: Buffer;
