@@ -1817,9 +1817,7 @@
       : t.st === 'stale' ? '<span class="ci-bk stale" role="img" title="' + esc('陈年: ' + BK.stale[2]) + '" aria-label="陈年"><i aria-hidden="true"></i></span>'
       : k && t.bk !== 'running' ? '<span class="ci-bk ' + t.bk + '" style="--bk:' + k[1] + '" role="img" title="' + esc(k[0] + ': ' + k[2]) + '" aria-label="' + esc(k[0]) + '"><i aria-hidden="true"></i></span>'
       : '<span class="ci-run" role="img" title="' + (k ? '进行中 · 在跑: ' + k[2] : '进行中: 还有事项没交代') + '" aria-label="进行中"><i aria-hidden="true"></i></span>';
-    // 静默: 没在跑的开着的账最近一次动静距今 (≥ 5 分钟才写); 红 = 已过催办阈值 (late 在 factsOf 里已剔掉在跑的)。
-    var idle = t.st === 'run' && t.idle >= 300000 ? '<span class="ci-idle' + (t.late ? ' late' : '') + '" title="' + esc('已 ' + durText(t.idle) + ' 没有动静' + (t.late ? ' · 超过催办阈值' : '')) + '">⏱ ' + esc(durText(t.idle)) + '</span>' : '';
-    return wait + idle + (wait ? '' : chip);
+    return wait + (wait ? '' : chip);
   };
   // 在跑的账的「正在: 工具 对象 · 多久前」(同一份服务端 live 行, 来自持有人最近一次工具调用)。
   var liveHTML = function (l) {

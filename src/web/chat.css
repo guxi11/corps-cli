@@ -1268,7 +1268,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci-fold:hover, .ci-fold:focus-visible { background: var(--paper); color: var(--ink); outline: none }
 .ci-fold i { width: 0; height: 0; border-left: 4.5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .12s }
 .ci-fold.open i { transform: rotate(90deg) }
-.ci .ci-bk { flex: none; font-size: 10.5px; line-height: 15px; padding: 0 5px; border-radius: 999px; color: var(--bk, var(--mute)); background: color-mix(in srgb, var(--bk, var(--mute)) 12%, transparent); font-weight: 500 }
 /* 行尾「进行中 N」只留图标 + 数字 (词在 title 里) */
 .du-pill.ci-st.st-doing .du-w { display: none }
 /* 分组标题: 按注意力。等我 = 琥珀, 进行中 = 蓝, 最近 = 中性 */
@@ -1336,10 +1335,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci-bk { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: auto }
 .ci-bk i { width: 8px; height: 8px; border-radius: 50%; background: var(--bk, #1f9d55) }
 .ci-bk.stale i { background: none; border: 1.5px solid var(--faint); width: 7px; height: 7px }
-/* 静默: 没在跑的开着的账多久没动静; 红 = 过了催办阈值 (在跑的账不进这条, 见 factsOf) */
-.ci-idle { flex: none; font-size: 11.5px; color: var(--mute); font-variant-numeric: tabular-nums; white-space: nowrap }
-.ci-idle.late { color: #b42318; font-weight: 600 }
-.ci-idle + .ci-bk, .ci-idle + .ci-ok { margin-left: 0 }
 /* 一行里「正在: 工具 对象 · 多久前」(取代预览句); 根行的 已交代/下游总数 */
 .ci-live { color: #898b8e }
 .ci-live code { font-size: 11.5px; background: none; padding: 0; color: #898b8e }
