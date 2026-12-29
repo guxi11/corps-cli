@@ -3937,7 +3937,7 @@
     var open = !!S.rbOpen;
     var html = '<div class="id rb-one' + (open ? ' open' : '') + '"><span class="av">' + esc(w.label || WZ.tierEmoji()) + '</span><span class="l">' +
       '<span class="nl"><span class="cp" title="' + esc('点击复制 ' + (w.name || w.id) + (w.id && w.id !== w.name ? ' · ' + w.id : '')) + '"><span class="nm">' + esc(safeName(w.name || w.id)) + '</span></span>' +
-      '<span id="rb-st">' + st + '</span><span id="rb-sp">' + sess + '</span>' + (w.kind === 'wizard' ? webTalkBtn(w.name || w.id, 'web-talk') : '') +
+      '<span id="rb-st">' + st + '</span><span id="rb-sp">' + sess + '</span>' +
       '<button type="button" class="rb-more" id="rb-more" aria-expanded="' + (open ? 'true' : 'false') + '" aria-label="' + (open ? '收起名片' : '展开名片') + '" title="' + (open ? '收起' : '展开: 职责 · 主群 · 创建者 · ctx · 工作区 · 日程') + '"><i class="gs-ch"></i></button></span>' +
       '</span></div>' +
       (open ? (facts ? '<span class="facts">' + facts + '</span>' : '') + (w.description ? '<p class="job">' + esc(w.description) + '</p>' : '') : '');

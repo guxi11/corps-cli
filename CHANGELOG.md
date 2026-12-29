@@ -9,6 +9,7 @@
 - **chat 对话列表: 每个 room 一句话摘要 (`.corps-26` → `.QuinnAdams0`)** — daemon 后台对近 7 天有动静的 room 用一次性 `claude -p --model haiku` (不落会话 / 不挂 MCP / 不读用户 hooks, `daemon/room-summary.ts`) 生成 ≤24 字摘要, 缓存在 `<stateDir>/room-summaries.json`, 账本前进且距上次满 `rooms.summary.refreshMin` (10) 分钟才重生成, 失败 5 分钟后重试; 随 `RoomFact.summary` 进 `/api/world`, 生成不挡列表 (没有 / 失败 = 回落现有标题)。新配置 `rooms.summary.{enabled,model,refreshMin}` (仅 claude 系 CLI 生效)。
 
 ### Changed
+- **chat 左上名片去掉「对话」按钮** — `rolebar()` 不再在名片一行渲染 `.web-talk` (z 要求); 房间成员行 (`.gs-acts .web-talk.sm`) 的「对话」入口与 composer 落点不变; 死掉的 `margin-left: 8px` 名片专用样式删除, `.web-talk` 基础样式保留给成员栏用。
 - **chat 对话列表 item 样式收尾**: 行 hover 浅底 (`#f2f4f8`, 选中态 `#eaf0fc` 不变、`.on:hover` 略深), 话题段 (`.nm[data-pick="room"]`) hover 换圆角浅底; 标题改为纯黑 `#000` (已交代行同), 第二行仍 `--faint`; item 之间 2px 间距; 顶层 / 成员行 tooltip 与话题段自身 title 标明这是 room (保留领地 / 未读 / 未决 duty / 点击说明), home 摘要 room 行 title 也带 `room ·`。
 - **chat 对话列表 item 重做**: 标题改为「成员：话题」(成员 = 该行默认看的那位, 取领地色; 话题 = room 摘要, 成员行是首次派的那句话), 点整行 = 选中成员, 点话题段 = 选中 room (`data-pick="room"`); 第二行不再展示成员 / 说话人 (更淡的 `--faint`); 成员名与标题同为普通文本色、不加粗; 头像色表 (领地色 / 无领主 tile) 改偏暖偏艳 (橙 / 红 / 玫 / 琥珀为主, 对白字对比度 ≥4.7), 选中态不变。CSS 类 `ci-land` / `has-land` 更名 `ci-mem` / `has-mem`, `ci-who` 删除。
 
