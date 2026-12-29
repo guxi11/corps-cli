@@ -24,7 +24,7 @@
 
   var W = { at: 0, rooms: [], webMerged: {}, nodes: [], channels: [], uidTargets: {}, chatNames: {}, names: {}, degraded: false };
   var D = { mode: '', roomId: '', role: '', uid: '', at: 0, msgs: [], notes: [], total: 0, earlier: '', room: null, label: '', members: [], duties: [], verdicts: {}, wizard: null, sessions: [], session: 'all', ledger: true, plans: [], schedules: [], charterBrief: null, stream: null, streamOld: [], streamMore: false, streamSess: '', streamSig: '', stats: null };
-  var S = { charter: null, selKey: '', charterTop: null, sim: null, gsig: '', gmap: null, elById: null, lines: null, view: 'list' };
+  var S = { charter: null, selKey: '', noSel: false, charterTop: null, sim: null, gsig: '', gmap: null, elById: null, lines: null, view: 'list' };
   var SIDE_KEY = 'corps.role.side';
   try { if (localStorage.getItem(SIDE_KEY) === 'graph') S.view = 'graph'; } catch (e) { /* 隐私模式 */ }
   // 时间范围 (列表与图共用, 见 roomInScope): 只按 room 的最后动静切 —— 有未决 duty / 有未读的 room 与正在看的 room 照旧总在; 成员不单独过窗口, 跟着 room 走。
@@ -1816,7 +1816,7 @@
     var at = isTop ? (r && r.last ? r.last.at : 0) : t.at;
     // 详情区标题照抄选中 item 的标题 (成员：summary), 记下这里算好的文案与对应 room 供 renderRoom / renderWizard 用。
     if (meta) meta[t.key] = { key: t.key, room: t.room, role: (t.node && t.node.target) || '', mem: memName, topic: title, top: !!isTop };
-    var doneBtn = isTop ? '<span class="ci-done" role="button" tabindex="0" data-cdone="1" title="' + esc(chatDone(t.room) ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(chatDone(t.room) ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span>' : '';
+    var doneBtn = isTop ? '<span class="ci-done" aria-hidden="true"><span class="ci-done-ic" role="button" tabindex="0" data-cdone="1" title="' + esc(chatDone(t.room) ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(chatDone(t.room) ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span></span>' : '';
     return '<button class="ci ' + (isTop ? 'top' : 'kid') + (t.depth ? ' d' + t.depth : '') + ' st-' + t.st + (f ? ' root' : '') + '" data-k="' + esc(t.key) + '"' + attrs + ' title="' + esc(tip) + '">' + av + '<span class="b">' +
       '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span>' + (isTop && /^web:/.test(t.room) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + '</span>' + (f && isTop && t.nDown ? '<span class="ci-nm" title="' + esc('下游一共 ' + t.nDown + ' 条账, 已交代 ' + t.nClosed + ' 条') + '">' + t.nClosed + '/' + t.nDown + '</span>' : '') + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
       '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, un, isTop ? r : null) + '</span></span>' + doneBtn + '</button>';
@@ -1824,6 +1824,7 @@
   // 点成员行: 清掉 room 选中, 看这位成员的全部对话记录 (goRole 在 ta 是选中 room 的成员时会留着 room, 这里要的恰恰相反)。
   var openMember = function (target) {
     pushNav(); setReading(true);
+    S.noSel = false;
     if (D.roomId) {
       S.roomGen = (S.roomGen || 0) + 1;
       if (gside) { gside.hidden = true; ghead.innerHTML = ''; gbody.innerHTML = ''; gbody._mode = ''; }
@@ -1837,8 +1838,10 @@
   var bindRoomItem = function (e) {
     var role = e.getAttribute('data-role');
     // 点话题 (摘要) = 这个 room; 点行的其余部分 = 这位成员 (没有成员的行本来就开 room)。
+    // 已选中的那行 (.on) 再点 = 反选: 清掉选中、右栏回到工作台 (无任何选中项)。
     // 选中态挂在「被点的那一行」(data-k → S.selKey): 同一成员可能有多行, 只有点的那行亮 (见 syncListSel)。
     e.onclick = function (ev) {
+      if (e.classList.contains('on')) { deselectItem(); return; }
       S.selKey = e.getAttribute('data-k') || '';
       if (role && !(ev && ev.target.closest && ev.target.closest('[data-pick="room"]'))) openMember(role); else toggleRoom(e.getAttribute('data-room'));
     };
@@ -1940,12 +1943,14 @@
     var matches = function (e) { var r = e.getAttribute('data-role'); return !!r && !!D.role && isRoleId(r); };
     // 没选中 room = 在看某成员的全部记录: 高亮挂在被点的那一行 (S.selKey), 不是所有同成员的行。
     // 深链 / 刷新没有 selKey, 或残留的 selKey 已不属于当前 role (从图 / 搜索 / 链接跳来): 回落第一行匹配的 —— 永远只亮一行。
-    var sel = S.selKey ? rows.filter(function (e) { return matches(e) && e.getAttribute('data-k') === S.selKey; })[0] : null;
-    if (!sel) sel = rows.filter(matches)[0] || null;
+    // 反选后 (S.noSel, 没有任何选中项): 一行都不亮, 右栏画工作台。
+    var none = !D.roomId && S.noSel;
+    var sel = none ? null : (S.selKey ? rows.filter(function (e) { return matches(e) && e.getAttribute('data-k') === S.selKey; })[0] : null);
+    if (!none && !sel) sel = rows.filter(matches)[0] || null;
     rows.forEach(function (e) {
       var top = e.classList.contains('top'), room = e.getAttribute('data-room');
       // 顶层同时认两种选中: 打开着它的 room (D.roomId), 或在看它那位领主 / 成员分身的全部记录 (S.selKey 那一行)。
-      var on = D.roomId ? (top && room === D.roomId) : (e === sel);
+      var on = none ? false : D.roomId ? (top && room === D.roomId) : (e === sel);
       if (e.classList.contains('on') !== on) e.classList.toggle('on', on);
     });
   };
@@ -2341,6 +2346,7 @@
   var isNarrow = function () { return !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches); };
   var ctxMode = function () {
     if (S.pane === 'plan' || S.pane === 'stats') return '';
+    if (isHome()) return '';   // 工作台（没有任何选中项）没有房间 / 成员面板
     if (D.roomId && (D.members || []).length) return 'room';
     if (!D.roomId && D.role && D.wizard && D.cardRole === D.role && !/^human:/.test(D.role)) return 'member';
     return '';
@@ -4122,8 +4128,8 @@
   var LOADING_HTML = '<div class="rv-none rv-loading">加载中…</div>';
   // ── 空态 (没选 room、也没有一位 wizard 的时间轴可看): 一张工作台摘要 ──
   // 「等我 N 件 · 进行中 M 件」+ 等我的 room + 最近 room 入口, 不留白。N / M 是件数 (未决 duty), 来自 room 快照的 ball / openDuties。
-  // 人视角 / 没有视角时才画; wizard 视角的「全部聊天记录」时间轴本身就是它的首页。
-  var isHome = function () { return !D.roomId && (!S.pane || S.pane === 'msgs') && (!D.role || /^human:/.test(D.role)); };
+  // 人视角 / 没有视角 / 反选后 (没有任何选中项, S.noSel) 才画; wizard 视角的「全部聊天记录」时间轴本身就是它的首页。
+  var isHome = function () { return !D.roomId && (!S.pane || S.pane === 'msgs') && (S.noSel || !D.role || /^human:/.test(D.role)); };
   var HOME_N = 6;
   var homeHTML = function () {
     var rooms = (W.rooms || []).slice().sort(function (a, b) { return (b.last ? b.last.at : 0) - (a.last ? a.last.at : 0); });
@@ -4250,7 +4256,7 @@
   var loadRoom = function (id, limit, instant, poll) {
     id = canonRoom(id);
     // room = 选中态, role 不动 (名片 / 宪章属于 role); 名片没跟上这个 role 就补取一次。
-    if (!poll) { D.mode = 'room'; D.roomId = id; D.mode0 = 'room'; resetPane(); syncUrl(); if (D.cardRole !== D.role) loadCard(); }
+    if (!poll) { D.mode = 'room'; D.roomId = id; D.mode0 = 'room'; S.noSel = false; resetPane(); syncUrl(); if (D.cardRole !== D.role) loadCard(); }
     // 后发先至: 定时刷新的那一发晚于点开 / 搜索跳转回来时, 丢掉它 (不然会把视图拽回旧 room / 拽回底部)。
     var gen = poll ? S.roomGen : (S.roomGen = (S.roomGen || 0) + 1);
     // 轮询 (4s 定时 + 发话后的 1s 加密) 不叠发: 同一 room 上一发还在路上就复用它 —— 服务端慢的时候叠发只会把它压得更慢。
@@ -4394,6 +4400,7 @@
     // 返回回列表: 浏览器退到的那一格 URL 是压栈时的旧 URL, 而选中态没变 —— 把 URL 改回与当前 role / room 一致, 复制 / 刷新才不丢选中。
     if (e.k === 'list') { setReading(false); syncUrl(); return; }
     S.fromMain = false;
+    S.noSel = false;
     // 视角与选中态一起恢复: role 先落定 (名片按它取), 再按 room 有无选画哪一页。
     var moved = adoptRole(e.role);
     var back = e.room ? loadRoom(e.room, 60) : loadWizard(e.role, true);
@@ -4430,10 +4437,20 @@
     pushNav(); setReading(true);
     return clearRoom();
   };
+  // 列表里再点一次已选中的 chat item = 反选: 清掉 room / 成员选中 (S.noSel), 没有选中项 → 右栏工作台。
+  var deselectItem = function () {
+    pushNav(); setReading(true);
+    S.selKey = ''; S.noSel = true;
+    if (D.roomId) return clearRoom();
+    var p = loadWizard(D.role);
+    showSwitching();
+    return p;
+  };
   // 换视角: 新 role 还是选中 room 的成员 → 选中保留, 用新 role 重画这个 room (「我」换人); 否则清选中, 看它的全部记录。
   var goRole = function (target, keepScroll) {
     if (!target) return loadWizard('', keepScroll);
     pushNav(); setReading(true);
+    S.noSel = false;
     var room = D.roomId, keep = !!room && isMemberOf(room, target);
     adoptRole(target);
     if (keep) { var p = loadRoom(room, 60, true); if (S.view === 'graph' && S.gdom) renderGraph(); return p; }

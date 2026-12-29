@@ -526,11 +526,11 @@ try {
   assert.ok(hd.noOld, "没有 × (#rv-clr) 与 👁 视角标");
   assert.equal(a1.me, "alice", "成员列里当前视角那行带 .me");
   assert.equal(q().get("role"), TA); assert.equal(q().get("room"), G);
-  // a'. 再点一次选中的 room (列表里高亮的那行): 只清 room、保留 role —— 标题回「A 的全部聊天记录」, 无 × / 视角标, 列表无高亮, URL room= 空 role 不变。再回到 ?role=A&room=G 接后面的用例。
+  // a'. 再点一次选中的 room (列表里高亮的那行) = 反选: 清掉 room 选中, 没有任何选中项 → 右栏工作台, 列表一行都不亮, URL room= 空 role 不变。再回到 ?role=A&room=G 接后面的用例。
   await page.click(".rv-list .ci.on");
-  await ttlIs("alice 的全部聊天记录");
-  const a2 = await page.evaluate(() => ({ clr: !!document.querySelector("#rv-clr"), pov: !!document.querySelector(".rv-pov-tag"), on: document.querySelectorAll(".rv-list .ci.on").length, card: ((document.querySelector("#rb-who .nm") || {}).textContent || "").trim() }));
-  assert.deepEqual(a2, { clr: false, pov: false, on: 1, card: "alice" }, "只选 role: 无 ×, 名片仍是 alice, 无 room 选中; 只有 alice 为领主的那个顶层 (点它 = alice 的全部记录) 高亮: " + JSON.stringify(a2));
+  await ttlIs("工作台");
+  const a2 = await page.evaluate(() => ({ clr: !!document.querySelector("#rv-clr"), pov: !!document.querySelector(".rv-pov-tag"), on: document.querySelectorAll(".rv-list .ci.on").length, home: !!document.querySelector("#thread-in .home"), card: ((document.querySelector("#rb-who .nm") || {}).textContent || "").trim() }));
+  assert.deepEqual(a2, { clr: false, pov: false, on: 0, home: true, card: "alice" }, "反选后无任何选中项: 工作台, 列表无高亮, 名片仍是 alice: " + JSON.stringify(a2));
   assert.equal(q().get("room"), ""); assert.equal(q().get("role"), TA);
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
   await page.waitForSelector("#thread-in .rv-msg.me", { timeout: 5000 });
@@ -809,10 +809,15 @@ try {
   const vis = (sel) => page.evaluate((q) => { const e = document.querySelector(q); return !!e && getComputedStyle(e).display !== "none"; }, sel);
   assert.equal(await vis(".side"), true, "窄屏默认看到列表");
   assert.equal(await vis(".main"), false, "窄屏默认不显示 detail");
+  // 已选中的行再点 = 反选 → 工作台 (空选态); 工作台上的 room 行点开回到 chat detail。
   await page.click(".rv-list .ci");
-  await page.waitForSelector(".rv-msg", { timeout: 5000 });
-  assert.equal(await vis(".main"), true, "点进聊天后窄屏能看到 chat detail");
+  await page.waitForSelector("#thread-in .home", { timeout: 5000 });
+  assert.equal(await vis(".main"), true, "点进 detail 后窄屏能看到 chat detail");
   assert.equal(await vis(".side"), false, "进入 detail 后列表收起");
+  await page.click("#thread-in .home .ci");
+  await page.waitForSelector("#thread-in .rv-msg", { timeout: 5000 });
+  assert.equal(await vis(".main"), true, "工作台点 room 进入 chat detail");
+  assert.equal(await vis(".side"), false, "进入 room detail 后列表收起");
   await page.click("#tb-back");
   assert.equal(await vis(".side"), true, "‹ 返回列表");
   assert.equal(await vis(".main"), false);
@@ -830,12 +835,12 @@ try {
   await page.waitForFunction(() => !document.querySelector("#app").classList.contains("reading"), null, { timeout: 5000 });
   assert.deepEqual(await ciOn(), [G], "返回列表后选中态没变");
   assert.equal(q().get("room"), G, "URL 与选中态一致 (复制 / 刷新不丢选中): " + page.url());
-  // 手机上取消选中的唯一入口: 列表里再点选中的 room = 取消选中并进入 detail (role 的全部记录), 不再是「回 detail 但保持选中」。
+  // 手机上再点选中的 room = 反选: 取消选中并进入 detail (工作台), 列表一行都不亮。
   await page.click('.rv-list .ci[data-room="' + G + '"]');
-  await ttlIs("alice 的全部聊天记录");
+  await ttlIs("工作台");
   assert.equal(await page.evaluate(() => document.querySelector("#app").classList.contains("reading")), true, "点选中项: 进入 detail");
   assert.equal(q().get("room"), "", "取消选中: URL room= 空");
-  assert.ok((await ciOn()).includes(G) && !(await ciOn()).some((x) => x !== G && x !== HM), "取消 room 选中后: 只剩 alice 为领主的顶层高亮");
+  assert.deepEqual(await ciOn(), [], "反选后列表没有高亮行");
 
   // 手机: 成员栏默认收着; detail 头右侧「成员 N」入口 (有待交代带红点) 点开 = 同一份成员栏铺成底部抽屉, ✕ 收回, 点待交代条目 = 关抽屉并落到那条消息。
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
