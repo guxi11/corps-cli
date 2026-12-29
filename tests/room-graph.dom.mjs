@@ -1654,7 +1654,7 @@ try {
       clean: [...document.querySelectorAll("#gside .cx-clean")].map((e) => e.textContent),
       secs: document.querySelectorAll("#gside .cx-sh").length,
     }));
-    assert.deepEqual(empties, { empties: ["现在没在做事"], clean: ["✓两清 · 手上没有未交代的事"], secs: 0 }, "双空 = 一块两清状态卡, 不再有两组标题: " + JSON.stringify(empties));
+    assert.deepEqual(empties, { empties: ["此刻空闲 · 没有正在做的事"], clean: ["✓两清 · 手上没有未交代的事"], secs: 0 }, "双空 = 一块两清状态卡, 不再有两组标题: " + JSON.stringify(empties));
     globalThis.__debts = { owes: [], owesTotal: 0, owed: [{ msg: "ee000001.1", room: G, roomLabel: "群G", title: "查一下配置", other: "bob", kind: "ask", at: T0 }], owedTotal: 1 };
     await mp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
     await mp.waitForSelector("#gside.ctx-member .du-card", { timeout: 5000 });

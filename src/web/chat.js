@@ -2420,7 +2420,7 @@
   // 「正在」与线程底部同一个判据 (D.doing = 此刻最近一轮的最近一次工具调用)。
   var wzDoing = function () {
     var d = D.doing;
-    if (!d) return '<div class="cx-mem"><p class="cx-empty">现在没在做事</p></div>';
+    if (!d) return '<div class="cx-mem"><p class="cx-empty cx-idle"><span class="cx-idle-ic" aria-hidden="true"></span>此刻空闲 · 没有正在做的事</p></div>';
     var meta = [(d.since ? '已 ' + durText(srvNow() - d.since) : ''), d.dg || ''].filter(Boolean).join(' · ');
     return '<div class="cx-mem"><div class="wz-row live cx-doing">' +
       '<div class="cx-doing-hd"><i class="bt-pulse" aria-hidden="true"></i><span class="cx-doing-k">正在' + (d.tool ? ': <b>' + esc(d.tool) + '</b>' : '处理') + (d.target ? ' <code>' + esc(d.target) + '</code>' : '') + '</span></div>' +
