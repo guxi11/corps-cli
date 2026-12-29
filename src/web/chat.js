@@ -2063,7 +2063,8 @@
   var duOfDebt = function (x, asHolder, me) {
     var nid = debtNid(x);
     return { open: true, late: !!x.late, at: x.at, ball: x.ball || null, msg: x.msg, room: x.room, roomLabel: x.roomLabel, title: x.title, kind: x.kind,
-      askerName: asHolder ? x.other : me, holderName: asHolder ? me : x.other, askerNid: asHolder ? nid : '', holderNid: asHolder ? '' : nid };
+      askerName: asHolder ? x.other : me, holderName: asHolder ? me : x.other, askerNid: asHolder ? nid : '', holderNid: asHolder ? '' : nid,
+      onlyOther: true, otherName: x.other, otherNid: nid };
   };
   var duOfClose = function (c, closeMsg, room) {
     return { open: false, status: c.status, at: c.at, closedAt: c.closedAt, msg: c.ask, closeMsg: closeMsg, room: room, title: c.title, askerName: c.askerName, holderName: c.holderName };
@@ -2074,6 +2075,8 @@
       var t = esc(safeName(name || '?'));
       return nid ? '<button type="button" class="du-wh" data-node="' + esc(nid) + '" title="看 ' + t + ' 的全部聊天记录">' + t + '</button>' : t;
     };
+    // 成员右栏的账卡 (只有对方是「别人」): 当前成员已在名片上, 这里只写对方是谁, 不再「当前成员 → 对方」重复一遍。
+    if (o.onlyOther) return nm(o.otherName, o.otherNid);
     return nm(o.askerName, o.askerNid) + ' <span class="du-arr">→</span> ' + nm(o.holderName, o.holderNid);
   };
   var duAge = function (o) { return o.open ? '已 ' + durText(srvNow() - o.at) : '用时 ' + durText((o.closedAt || o.at) - o.at); };
