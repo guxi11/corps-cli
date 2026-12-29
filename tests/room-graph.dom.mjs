@@ -1378,6 +1378,16 @@ try {
   assert.equal(badges.nums["adhoc:duty3"], "", "只有未决 duty、没有未读 → 列表不再画角标");
   assert.equal(badges.run, true, "有未收口的账 → 行尾「进行中」: " + JSON.stringify(badges));
   assert.match(badges.unTip, /未读 2 条/, "角标悬停: " + badges.unTip);
+  // 查看者未读: 点该行 (openMember 路径) 立即消角标, 刷新后仍消 (seenSeq 按查看者落 localStorage)。
+  await pgD.click('.rv-list .ci[data-room="adhoc:unmine"]');
+  await pgD.waitForFunction(() => !document.querySelector('.rv-list .ci[data-room="adhoc:unmine"] .ub'), null, { timeout: 3000 });
+  await pgD.reload({ waitUntil: "load" });
+  await pgD.waitForSelector(".rv-room", { timeout: 5000 });
+  await pgD.click('[data-nav="chat"]');
+  await pgD.waitForSelector(".rv-list .ci", { timeout: 5000 });
+  await pgD.waitForTimeout(300);
+  const afterReload = await pgD.evaluate(() => (document.querySelector('.rv-list .ci[data-room="adhoc:unmine"] .ub') || {}).textContent || "");
+  assert.equal(afterReload, "", "点击后刷新该行不再亮红点: " + afterReload);
   await pgD.close();
   globalThis.__extraRooms = []; globalThis.__extraNodes = []; globalThis.__tree = undefined;
 

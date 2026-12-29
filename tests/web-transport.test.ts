@@ -307,6 +307,31 @@ assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { to
   chat = mkChat();
 }
 
+// seen (查看者未读游标): 401 / 403 / GET 空 / POST 存并 clamp 到 room.seq / 只增不减 / 落盘跨实例
+{
+  const g0 = await call("GET /api/web/seen", { headers: { cookie } });
+  assert.equal(g0.status, 200);
+  assert.deepEqual(g0.json, { ok: true, seen: {} }, "初始没有游标");
+  assert.equal((await call("GET /api/web/seen")).status, 401, "无会话 401");
+  setWeb({ enabled: false });
+  assert.equal((await call("GET /api/web/seen", { headers: { cookie } })).status, 403, "web 关 403");
+  setWeb({ enabled: true });
+  const roomSeq = store.get("chat:wrG")!.seq;
+  assert.ok(roomSeq >= 1, "chat:wrG 有消息");
+  const p1 = await call("POST /api/web/seen", { headers: { cookie }, body: { room: "chat:wrG", seq: roomSeq + 99 } });
+  assert.equal(p1.status, 200);
+  assert.equal(p1.json.seen["chat:wrG"], roomSeq, "clamp 到 room 当前 seq");
+  const p2 = await call("POST /api/web/seen", { headers: { cookie }, body: { room: "chat:wrG", seq: 0 } });
+  assert.equal(p2.json.seen["chat:wrG"], roomSeq, "游标只增不减");
+  assert.equal((await call("POST /api/web/seen", { headers: { cookie }, body: { room: "chat:ghost", seq: 1 } })).status, 404, "room 不存在 404");
+  assert.equal((await call("POST /api/web/seen", { headers: { cookie }, body: { room: "chat:wrG", seq: -1 } })).status, 400, "非法 seq 400");
+  assert.equal((await call("POST /api/web/seen", { body: { room: "chat:wrG", seq: 1 } })).status, 401);
+  assert.equal((await call("POST /api/web/seen", { headers: { cookie }, body: { room: "chat:wrG", seq: 1 }, csrf: false })).status, 403, "缺 x-corps-web");
+  chat = mkChat();   // 重建实例 (模拟 daemon 重启): seen.json 落盘仍在
+  const g1 = await call("GET /api/web/seen", { headers: { cookie } });
+  assert.deepEqual(g1.json, { ok: true, seen: { "chat:wrG": roomSeq } }, "游标落盘跨实例");
+}
+
 // say → 落行 (via web / origin inbound / ext = nonce), 唤醒 wizard host, web room 不镜像出去 (没有传输要推)
 {
   const s1 = await sayAs(cookie, { room: wroom, text: "你好 bot", nonce: "n-1" });

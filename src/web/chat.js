@@ -359,15 +359,51 @@
   };
   var ST_WORD = { working: '工作中', blocked: '等人审批 (停在审批框)', idle: '空闲', asleep: '休眠 (pane 不在, 下一句会重新拉起)' };
   var COLD_WORD = '缓存已冷 (下一句要重写缓存)';
-  // 未读 = 服务端按当前查看 role 在该 room 的游标算的条数 (r.unread), 点开该 room 后在本机清零 (seenSeq 记下当时的 seq),
-  // 之后只数点开之后新来的。正开着的 room 恒为 0。
-  // 聊天列表的行有自己的成员 (领主 / 成员 wizard): 传 uid 就取该成员在这间 room 的未读 (r.unreadBy[uid]),
-  // 跟当前查看的 role 无关 —— 页面一打开就显示, 不必先点开那一行切视角。
-  var SEEN_KEY = 'corps.role.seenSeq';
-  var seenSeq = (function () { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '{}') || {}; } catch (e) { return {}; } })();
+  // 未读 = 「查看者未读」: 登录人 / 视角自己在每间 room 的游标 (localStorage 按 viewer 存; web 登录人另经
+  // GET/POST /api/web/seen 落服务端, 跨浏览器持久)。点开该 room 时推进游标并上报 (markSeen); 正开着的 room 恒为 0。
+  // 首次见到某间 room 时用服务端旧口径未读数 (r.unread / r.unreadBy[uid]) 反推起点 (迁移), 之后只认查看者游标。
+  var SEEN_KEY = 'corps.role.seenSeq.v2';
+  var SEEN_LEGACY_KEY = 'corps.role.seenSeq';
+  var readJsonStore = function (k) { try { var o = JSON.parse(localStorage.getItem(k) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } };
+  var seenStore = readJsonStore(SEEN_KEY);
+  var legacySeen = readJsonStore(SEEN_LEGACY_KEY);
+  var seenViewerKey = function () { var w = webWho(); return w ? 'human:' + w.id : 'role:' + (D.role || ''); };
+  var saveSeenStore = function () { try { localStorage.setItem(SEEN_KEY, JSON.stringify(seenStore)); } catch (e) { /* 无痕 */ } };
+  var seenMap = function () {
+    var k = seenViewerKey(), m = seenStore[k];
+    if (!m || typeof m !== 'object' || Array.isArray(m)) m = seenStore[k] = {};
+    return m;
+  };
+  var seenPush = null, seenPushT = 0;
+  var flushSeenPush = function () {
+    var batch = seenPush; seenPush = null;
+    if (!batch || !webWho()) return;
+    Object.keys(batch).forEach(function (id) { webCall('POST', 'api/web/seen', { room: id, seq: batch[id] }); });
+  };
+  var scheduleSeenPush = function (id, seq) {
+    if (!webWho()) return;
+    if (!seenPush) seenPush = {};
+    if (!(id in seenPush) || seq > seenPush[id]) seenPush[id] = seq;
+    clearTimeout(seenPushT); seenPushT = setTimeout(flushSeenPush, 400);
+  };
   var markSeen = function (id) {
     var r = roomById(id), q = r && r.last ? r.last.seq : 0;
-    if (q > (seenSeq[id] || 0)) { seenSeq[id] = q; try { localStorage.setItem(SEEN_KEY, JSON.stringify(seenSeq)); } catch (e) { /* 无痕 */ } }
+    if (!(q > 0)) return;
+    var m = seenMap();
+    if (q > (m[id] || 0)) { m[id] = q; saveSeenStore(); scheduleSeenPush(id, q); }
+  };
+  // 登录后拉一次服务端的查看者游标 (跨浏览器), 与本地取高水位。
+  var seenLoadedFor = '';
+  var loadServerSeen = function () {
+    var w = webWho();
+    if (!w || seenLoadedFor === w.id) return;
+    seenLoadedFor = w.id;
+    webCall('GET', 'api/web/seen').then(function (r) {
+      if (!(r.body && r.body.ok && r.body.seen && typeof r.body.seen === 'object')) return;
+      var m = seenMap(), changed = false;
+      Object.keys(r.body.seen).forEach(function (id) { var q = Number(r.body.seen[id]) || 0; if (q > (m[id] || 0)) { m[id] = q; changed = true; } });
+      if (changed) { saveSeenStore(); if (S.view !== 'graph') renderList(); else renderGraph(); }
+    });
   };
   // 视角不在这间 room 里就没有「未读」: 服务端对非成员的游标是 0, 会把整本账都数成未读 (别人的 dm 也一屏红点), 前端只认视角自己是成员的 room。
   var viewerIn = function (r) {
@@ -375,13 +411,23 @@
   };
   var unreadOf = function (r, uid) {
     if (D.roomId === r.id) { markSeen(r.id); return 0; }
-    var n;
-    if (uid && r.unreadBy) n = r.unreadBy[uid] || 0;
-    else {
-      if (!viewerIn(r)) return 0;
-      n = r.unread || 0;
+    if (!uid && !viewerIn(r)) return 0;
+    var seq = r.last ? r.last.seq : 0;
+    if (!(seq > 0)) return 0;
+    var m = seenMap();
+    if (!(r.id in m)) {
+      // 首次见到这间 room (本查看者还没游标): 用服务端旧口径未读数反推起点并落档; 之后只认查看者游标。
+      var n0 = 0;
+      if (uid && r.unreadBy) n0 = r.unreadBy[uid] || 0;
+      else if (r.unread) n0 = r.unread || 0;
+      n0 = Math.max(0, Math.min(n0, seq));
+      var base = seq - n0;
+      if (legacySeen[r.id] > base) base = Math.min(seq, legacySeen[r.id]);
+      m[r.id] = base; saveSeenStore(); scheduleSeenPush(r.id, base);
+      return seq - base;
     }
-    return n ? Math.max(0, Math.min(n, (r.last ? r.last.seq : 0) - (seenSeq[r.id] || 0))) : 0;
+    var d = seq - m[r.id];
+    return d > 0 ? d : 0;
   };
   // ── 查看者与「等我」 (chat-workbench P2) ──
   // 查看者 = web 登录人; 没登录 = 当前视角 (人或成员)。「等我」= 球在查看者手里的 room: 服务端 room 快照的 `ball` (whoKey → 他手上未决 duty 件数) 里有查看者。
@@ -1765,6 +1811,12 @@
     return kids.filter(function (k) { return pred(k) || (k.kids || []).length; }).map(function (k) { return Object.assign({}, k, { kids: pruneKids(k.kids, pred) }); }).filter(function (k) { return pred(k) || k.kids.length; });
   };
   var kidCount = function (t) { return t.kids.reduce(function (n, k) { return n + 1 + kidCount(k); }, 0); };
+  // 一行涉及的 room: 自己的 + t.rooms; withKids (收起时未读并到本行) 连下游一起。
+  var nodeRoomIds = function (t, withKids) {
+    var out = [t.room].concat(t.rooms || []);
+    if (withKids) t.kids.forEach(function (k) { out = out.concat(nodeRoomIds(k, true)); });
+    return out.filter(function (x, i, a) { return !!x && a.indexOf(x) === i; });
+  };
   var kidUnread = function (t) { return t.kids.reduce(function (n, k) { var uid = k.holder && k.holder.kind === 'wizard' ? k.holder.id : ''; return n + k.rooms.reduce(function (m, id) { var r = roomById(id); return m + (r ? unreadOf(r, uid) : 0); }, 0) + kidUnread(k); }, 0); };
   // 折叠图标 (在时间左边): 外层是 <button class="ci">, 里面不能再嵌 button, 用 span[role=button]; 点它只折叠 / 展开该行的下游, 不开 room / 成员。
   var foldIcon = function (f) {
@@ -1794,6 +1846,7 @@
     var un = (r ? unreadOf(r, uid) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x, uid) : 0); }, 0);
     var f = t.kids.length ? { key: t.key, open: tgOpen(t), kids: kidCount(t) } : null;
     if (f && !f.open) un += kidUnread(t);   // 收起时下游的未读并到这一行上
+    var markRooms = nodeRoomIds(t, !!f && !f.open);   // 点这一行要标已读的 room (含收起时并进来的下游)
     var lordName = t.node ? safeName(t.node.name) : '', title, av, pv, pvHtml, tip, attrs, land = '', roomTip = '', memName = '';
     if (isTop) {
       var roomName = r ? roomTitle(r) : t.room;
@@ -1833,7 +1886,7 @@
     var doneOn = isTop && chatDone(t.room);
     // 完成勾子只在「已交代」(st === 'done') 的对话行显示, 其余状态不显示。
     var doneBtn = isTop && t.st === 'done' ? '<span class="ci-done' + (doneOn ? ' on' : '') + '" aria-hidden="true"><span class="ci-done-ic' + (doneOn ? ' on' : '') + '" role="button" tabindex="0" data-cdone="1" title="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span></span>' : '';
-    return '<button class="ci ' + (isTop ? 'top' : 'kid') + (t.depth ? ' d' + t.depth : '') + ' st-' + t.st + (f ? ' root' : '') + '" data-k="' + esc(t.key) + '"' + attrs + ' title="' + esc(tip) + '">' + av + unreadBadge(un) + '<span class="b">' +
+    return '<button class="ci ' + (isTop ? 'top' : 'kid') + (t.depth ? ' d' + t.depth : '') + ' st-' + t.st + (f ? ' root' : '') + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + attrs + ' title="' + esc(tip) + '">' + av + unreadBadge(un) + '<span class="b">' +
       '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span>' + (isTop && /^web:/.test(t.room) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + '</span>' + (f && isTop && t.nDown ? '<span class="ci-nm" title="' + esc('下游一共 ' + t.nDown + ' 条账, 已交代 ' + t.nClosed + ' 条') + '">' + t.nClosed + '/' + t.nDown + '</span>' : '') + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
       '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, isTop ? r : null) + '</span></span>' + doneBtn + '</button>';
   };
@@ -1859,7 +1912,11 @@
     e.onclick = function (ev) {
       if (e.classList.contains('on')) { deselectItem(); return; }
       S.selKey = e.getAttribute('data-k') || '';
+      // 点这一行 = 查看者已看: 把该行涉及的 room (含收起时并进来的下游) 都标已读, 并立即重画让角标当场消失。
+      var markIds = (e.getAttribute('data-rooms') || e.getAttribute('data-room') || '').split(/\s+/).filter(Boolean);
+      markIds.forEach(function (id) { markSeen(id); });
       if (role && !(ev && ev.target.closest && ev.target.closest('[data-pick="room"]'))) openMember(role); else toggleRoom(e.getAttribute('data-room'));
+      if (markIds.length && e.getAttribute('data-k') && S.view !== 'graph') renderList();
     };
     var dn = e.querySelector('[data-cdone]');
     if (dn) {
@@ -5356,6 +5413,7 @@
       } else if (r.body && r.body.ok && r.body.who) { WEB.state = 'authed'; WEB.me = r.body; }
       else { WEB.state = 'anon'; WEB.me = null; }
       renderWebSess(); syncComposer();
+      if (WEB.state === 'authed') loadServerSeen();
       // 数据路由 401 过 (需要登录才能看): 登上了就重载取数, 还没登就弹凭据框。10s 内重载过不再重载 (会话与数据路由对不上时别循环)。
       if (WEB.gate) {
         if (WEB.state === 'authed') {

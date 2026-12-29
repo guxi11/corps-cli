@@ -421,6 +421,50 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     reply(res, 200, { ok: true, stewards: list });
   };
 
+  // 查看者未读游标: 按登录人 (web viewer) 记每间 room 已看到哪条 seq, 落盘跨浏览器持久。
+  // 红点口径统一为「查看者未读」: 不再用 wizard 成员的 member.seen (那只在唤醒投递时推进)。
+  const seenRoutes = (() => {
+    const seenFile = join(dir, "seen.json");
+    let byHuman: Record<string, Record<string, number>> = (() => {
+      try { const o = JSON.parse(readFileSync(seenFile, "utf8")) as unknown; return o && typeof o === "object" && !Array.isArray(o) ? (o as Record<string, Record<string, number>>) : {}; } catch { return {}; }
+    })();
+    const persistSeen = (): void => {
+      try {
+        mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
+        const tmp = `${seenFile}.${process.pid}.tmp`;
+        writeFileSync(tmp, JSON.stringify(byHuman), { mode: 0o600 });
+        renameSync(tmp, seenFile);
+      } catch { /* 落盘失败不挡读 */ }
+    };
+    const get: Handler = (req, res) => {
+      if (!webCfg().enabled) { reply(res, 403, { ok: false, reason: "web 接入点已关闭 (transports.web.enabled)" }); return; }
+      const s = needSession(req, res);
+      if (!s) return;
+      reply(res, 200, { ok: true, seen: byHuman[s.human] ?? {} });
+    };
+    const post: Handler = async (req, res) => {
+      if (blocked(req, res)) return;
+      const s = needSession(req, res);
+      if (!s) return;
+      const b = await readJson(req);
+      const room = typeof b?.room === "string" ? b.room : "";
+      const seqIn = typeof b?.seq === "number" && Number.isFinite(b.seq) ? Math.floor(b.seq) : NaN;
+      if (!room || room.length > 512 || !Number.isFinite(seqIn) || seqIn < 0) { reply(res, 400, { ok: false, reason: "需要 room / seq" }); return; }
+      const st = deps.state(room);
+      if (!st) { reply(res, 404, { ok: false, reason: "room 不存在" }); return; }
+      const seq = Math.min(seqIn, st.seq);
+      const m = (byHuman[s.human] ??= {});
+      if (seq > (m[room] ?? 0)) {
+        m[room] = seq;
+        const keys = Object.keys(m);
+        if (keys.length > 500) keys.sort((a, c) => (m[a] ?? 0) - (m[c] ?? 0)).slice(0, keys.length - 500).forEach((k) => { delete m[k]; });
+        persistSeen();
+      }
+      reply(res, 200, { ok: true, seen: { [room]: m[room] } });
+    };
+    return { get, post };
+  })();
+
   /** 图片上传: 浏览器把选/粘的图片以 data URL (base64) POST 上来 → 按现有附件机制落进收件箱 → 回 FileRef 给 say。 */
   const upload: Handler = async (req, res) => {
     if (blocked(req, res)) return;
@@ -530,7 +574,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     reply(res, 200, v ? { ok: true, who: { human: v.human, transport: v.transport, ...(v.account ? { account: v.account } : {}) } } : { ok: false });
   };
 
-  const table: Record<string, Handler> = { "GET /api/web/me": me, "GET /api/web/stewards": stewardsRoute, "POST /api/web/login": login, "POST /api/web/logout": logout, "POST /api/web/say": say, "POST /api/web/open": open, "POST /api/web/upload": upload, "GET /api/web/media": media };
+  const table: Record<string, Handler> = { "GET /api/web/me": me, "GET /api/web/stewards": stewardsRoute, "POST /api/web/login": login, "POST /api/web/logout": logout, "POST /api/web/say": say, "POST /api/web/open": open, "POST /api/web/upload": upload, "GET /api/web/media": media, "GET /api/web/seen": seenRoutes.get, "POST /api/web/seen": seenRoutes.post };
   return {
     routes: Object.fromEntries(WEB_WRITE_ROUTES.map((k) => [k, table[k]!])),
     codeRoute, issue, mintLinkCode, revokeAll, viewerOf, whoRoute, sessionCount: () => sessions.size,
