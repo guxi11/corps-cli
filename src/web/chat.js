@@ -7,7 +7,7 @@
 //
 // 数据面 (全部 GET, ?id= 是票据): /api/world · /api/room · /api/wizard · /api/turn · /api/tool
 // 左栏两种视图可切换 (人 2026-11-20): 列表 = room 按「群聊」(有人参与) /「会话」(只有 wizard)
-// 两组, 图 = 上面的二部图; 名片下是搜索入口 (⌘K: room 名 / 成员 / 消息)。
+// 两组, 图 = 上面的二部图; 左栏顶行是「Chats」标题 + 右侧搜索提示 (⌘K: room 名 / 成员 / 消息)。
 // 视角状态 (room / role / all) 全在 URL 里; 左栏视图记在 localStorage。
 //
 // 无构建步骤: 保持 var / function 写法, 直接被浏览器加载。
@@ -2239,8 +2239,8 @@
   var CX_KEY = 'corps.role.ctxCollapsed';
   var lsGet = function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } };
   var lsSet = function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 隐私模式 */ } };
-  // 右栏 (成员 / 它欠的) 默认: 没人动过它时, 视口 < 1600 收起 (1440 的桌面里正文只剩 ~780px); 展开 / 收起一次后记住人的选择。把手上带未决数。
-  S.cx = { collapsed: lsGet(CX_KEY) === null ? window.innerWidth < 1600 : lsGet(CX_KEY) === '1', scroll: {} };
+  // 右栏 (成员 / 它欠的) 默认展开; 收起一次后记住人的选择 (`corps.role.ctxCollapsed = 1`)。把手上带未决数。
+  S.cx = { collapsed: lsGet(CX_KEY) === '1', scroll: {} };
   var gbody = $('#cx-body'), ghead = $('#cx-head'), ghandle = $('#cx-handle');
   var isNarrow = function () { return !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches); };
   var ctxMode = function () {
@@ -4702,7 +4702,7 @@
   setInterval(function () { if (!document.hidden) loadWorld(); }, WORLD_MS);
 
   // ══ 搜索 (⌘K / Ctrl+K) ═══════════════════════════════════════════════
-  // 照 main 的行为: 名片下一个入口, 点开 / ⌘K 弹居中面板; 一次搜三样 —— room 名 (→ 打开)、成员 (→ 它的视角)、
+  // 搜索 (⌘K): 左栏顶行「Chats」标题右侧的一行提示 (点击 / 快捷键开居中面板); 一次搜三样 —— room 名 (→ 打开)、成员 (→ 它的视角)、
   // 消息正文 (→ 打开那个 room 并定位到那一句)。空查询列最近的 room, 面板本身就是键盘快速切换器。
   var MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   var KBD = MAC ? '⌘K' : 'Ctrl K';
@@ -4711,7 +4711,8 @@
   sbox.className = 'sbox'; sbox.type = 'button'; sbox.id = 'sbox';
   sbox.innerHTML = '<span class="ic">' + SEARCH_SVG + '</span><span class="lb">搜索 room、成员、消息</span><kbd>' + KBD + '</kbd>';
   sbox.onclick = function () { openSearch(); };
-  if ($('#rolebar')) $('#rolebar').parentNode.insertBefore(sbox, $('#rolebar').nextSibling);
+  var sideHeadEl = $('#side-head');
+  if (sideHeadEl) sideHeadEl.appendChild(sbox);
 
   var Q = { open: false, q: '', done: null, enter: false, items: [], sel: 0, gen: 0, timer: 0 };
   var sk = document.body.appendChild(document.createElement('div'));
@@ -5462,7 +5463,11 @@
     var head = $('#chathead'), side = $('.side'), sideBody = $('.side-body');
     var mk = function (cls) { var el = document.createElement('div'); el.className = 'web-sess ' + cls; el.hidden = true; return el; };
     if (head) { var a = mk('in-head'); head.appendChild(a); webSlots.push(a); }
-    if (side && sideBody) { var b = mk('in-side'); side.insertBefore(b, sideBody); webSlots.push(b); }
+    if (side && sideBody) {
+      var b = mk('in-side'), sh = $('#side-head');
+      if (sh) sh.appendChild(b); else side.insertBefore(b, sideBody);
+      webSlots.push(b);
+    }
     buildComposer();
     // 带码 chatlink: 先抹掉 fragment (成功与否都抹, 不留在地址栏 / 历史里), 再兑换。
     //   #c= = /chat 回执里的码; #l= = bot 发给本人单聊的链接自带的一次性码。

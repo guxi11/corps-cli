@@ -69,6 +69,16 @@ button { font: inherit; color: inherit }
   display: flex; flex-direction: column; min-height: 0;
 }
 
+/* ── 左栏顶: Chats 标题 + 同一行右侧的搜索提示 (搜索框已弱化成 hint) ──── */
+.side-head {
+  flex: none; display: flex; align-items: center; gap: 10px; min-width: 0;
+  padding: 12px 14px 6px; background: var(--card);
+}
+.side-head .side-title {
+  margin: 0; flex: none; font-size: 17px; line-height: 22px; font-weight: 700;
+  color: var(--ink); letter-spacing: -.01em; white-space: nowrap;
+}
+
 /* 侧栏右缘的拖拽条: 宽屏才有, 双击恢复默认宽度。 */
 .sb-rs { position: absolute; top: 0; right: -4px; bottom: 0; width: 8px; z-index: 6; cursor: col-resize; touch-action: none }
 .sb-rs::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: var(--accent); opacity: 0; transition: opacity .12s }
@@ -719,22 +729,22 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .gt.skip { color: #57606a; background: #eaeef2 }
 .gt.err { color: #fff; background: #cf222e }
 
-/* ── 搜索 (⌘K): 名片下、关系/日程入口上的搜索框 + 居中浮层 ──────────────
-   入口与会话项同圆角, 无边框, 只靠浅灰底与侧栏白底区分; 悬停 / 键盘聚焦都只是底色再沉一档, 不描边。
-   浮层的结果行沿用会话项的两行读法。 */
+/* ── 搜索 (⌘K): 标题行右侧的一行提示 (不是独立搜索框 / 输入区) + 居中浮层 ──
+   提示只用一枚小图标 + 浅灰文字 + 快捷键, 无边框无底色; 悬停 / 焦点略加深。 */
 .sbox {
-  flex: none; display: flex; align-items: center; gap: 8px; margin: 10px 10px 4px; padding: 8px 11px;
-  border: 0; border-radius: 9px; background: var(--paper); color: var(--faint);
-  cursor: pointer; text-align: left; transition: background .12s, color .12s;
+  flex: 0 1 auto; margin-left: auto; min-width: 0; display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 4px; border: 0; border-radius: 6px; background: none; color: var(--faint);
+  cursor: pointer; text-align: left; transition: color .12s;
 }
-.sbox:hover, .sbox:focus-visible { background: var(--them-soft); color: var(--mute); outline: none }
+.sbox:hover, .sbox:focus-visible { color: var(--mute); outline: none }
 .sbox .ic, .sk-in .ic { flex: none; display: inline-flex }
-.sbox .ic svg, .sk-in .ic svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round }
-.sbox .lb { flex: 1; min-width: 0; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.sbox .ic svg, .sk-in .ic svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round }
+.sbox .lb { flex: 0 1 auto; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .sbox kbd, .sk kbd {
   flex: none; font: 500 10.5px/1 ui-sans-serif, system-ui, -apple-system, sans-serif; color: var(--mute);
   padding: 3px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; background: var(--card);
 }
+.sbox kbd { padding: 2px 4px; font-size: 10px; opacity: .85 }
 
 .sk {
   position: fixed; inset: 0; z-index: 900; display: flex; justify-content: center; align-items: flex-start;
@@ -1285,6 +1295,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   .app .gside.collapsed { width: 0; padding: 0; border-left: 0; overflow: visible }
 }
 .gside .cx-shell { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column }
+.gside .rolebar { padding: 10px 10px 8px }
 .gside .cx-head { flex: none; padding: 8px 10px; border-bottom: 1px solid var(--line); min-height: 20px }
 .gside .cx-head .gs-head { padding: 0; gap: 6px; min-height: 28px }
 .gside .cx-head .gs-hl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute) }
@@ -1440,9 +1451,10 @@ button.du-pill { cursor: pointer }
 .app .ci .l1 .t { display: flex; align-items: center; gap: 6px }
 .app .ci .l1 .t .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis }
 
-/* 窄屏列表页: 「输入凭据 / 头像」不再独占一行 (列表滚动时那一行像压在第一项上), 收进头部行的空档 (名字与右上把手之间) */
+/* 窄屏列表页: 「输入凭据 / 头像」收进 Chats 标题行右端 (随标题行排, 不再浮在列表上) */
 @media (max-width: 760px) {
-  .app .web-sess.in-side { position: absolute; top: 14px; right: 44px; z-index: 6; max-width: calc(100% - 210px); padding: 0; border: 0; background: none }
+  .app .web-sess.in-side { padding: 0; border: 0; background: none; margin-left: 0 }
+  .gside.sheet .rolebar { padding-top: max(10px, env(safe-area-inset-top)) }
 }
 
 /* ══ 左栏两排控件分层 (P4e): 三种语汇 ═══════════════════════════════════════════

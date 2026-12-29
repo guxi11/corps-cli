@@ -7,7 +7,8 @@
 // 资源 URL 一律用相对路径 —— svr 常挂在反代子路径下 (如 /wc/role), 绝对路径会 404。
 // /role 与 /chat 同在根下, 所以两者都能用同一个 `chat/app.js`。
 //
-// 左栏顶上是**当前 role** 的名片 (身份 + 关系/日程入口), 下面是它的会话列表; 右栏
+// 左栏顶上是「Chats」标题 (右侧一行搜索提示), 下面直接是会话列表; 当前 role 的名片
+// (身份 + 关系/日程入口) 住在右侧上下文面板顶部 (成员侧栏, 默认展开)。右栏
 // 只管一个会话 —— 头上写这个群聊/私聊是什么, 下面是消息。关系与日程都是当前 role
 // 的, 所以入口挂在名片上, 视图在右栏里换显。
 //
@@ -76,8 +77,8 @@ export const renderChatPage = (): string =>
 </head><body>
 <div class="app" id="app">
   <aside class="side">
-    <header class="rolebar" id="rolebar">
-      <div class="who" id="rb-who"></div>
+    <header class="side-head" id="side-head">
+      <h1 class="side-title">Chats</h1>
     </header>
     <div class="side-body">
       <nav class="convs" id="convs" aria-label="会话"></nav>
@@ -100,6 +101,9 @@ export const renderChatPage = (): string =>
   </main>
   <aside class="gside" id="gside" hidden aria-label="上下文面板">
     <div class="cx-shell">
+      <header class="rolebar" id="rolebar">
+        <div class="who" id="rb-who"></div>
+      </header>
       <header class="cx-head" id="cx-head"></header>
       <div class="cx-body" id="cx-body"></div>
       <footer class="usage" id="cx-usage" hidden></footer>
