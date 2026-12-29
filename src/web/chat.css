@@ -1167,20 +1167,25 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-msg.wb.st-err .rv-bub { background: var(--st-bad-bg); box-shadow: inset 3px 0 0 var(--st-bad) }
 
 /* 交代卡: 顶部状态栏 (绿; 取消 = 灰) · 正文 · 底部产物 (commit / ARTIFACT) */
-.rv-msg.wb .rv-card { width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--line); background: var(--card) }
+.rv-msg.wb .rv-card { width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: 0 1px 2px rgba(15, 23, 42, .04) }
 .rv-msg.wb .rv-card.ok { border-color: var(--line) }
-/* 状态栏用中性灰底 + 左侧 3px 绿条 (与 need / err 同一语言): 整块绿底 + 绿框紧挨视角色 (蓝紫) 气泡时两种色相打架, 绿只留给文字与细条。 */
-.rv-hbar { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-width: 0; padding: 7px 14px; border: 0; background: var(--them); box-shadow: inset 3px 0 0 var(--st-ok); color: var(--st-ok); font-size: var(--fs-sub); line-height: 1.5; text-align: left; cursor: pointer }
-.rv-card.off .rv-hbar { background: var(--them); color: var(--st-off); box-shadow: inset 3px 0 0 var(--st-off) }
-.rv-hbar:hover { filter: brightness(.97) }
-.rv-hbar b { flex: none; font-weight: 700 }
+/* 交代卡头: 淡绿/淡灰底 + 底部分隔线; 状态词做成小圆角 chip, 事由墨色, 用时淡灰 —— 整行不再用状态色, 绿只留在 chip 上。 */
+.rv-hbar { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-width: 0; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--st-ok-bg) 55%, var(--card)); color: var(--ink); font-size: var(--fs-sub); line-height: 1.5; text-align: left; cursor: pointer; transition: background .12s }
+.rv-card.off .rv-hbar { background: var(--paper); color: var(--ink) }
+.rv-hbar:hover { background: color-mix(in srgb, var(--st-ok-bg) 85%, var(--card)); filter: none }
+.rv-card.off .rv-hbar:hover { background: var(--them); filter: none }
+.rv-hbar .du-wd { gap: 3px; padding: 1px 8px 1px 6px; border-radius: 999px; background: var(--card); box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent); font-size: 11px; line-height: 17px; white-space: nowrap }
+.rv-hbar .du-wd.st-ok { color: var(--st-ok) }
+.rv-hbar .du-wd.st-off, .rv-hbar .du-wd.st-passed { color: var(--st-off) }
+.rv-hbar .du-wd .du-w { font-weight: 600 }
+.rv-hbar b { flex: none; font-weight: 600 }
 .rv-hbar .rv-hh { flex: 1 1 auto; display: flex; align-items: baseline; min-width: 0 }
-.rv-hbar .rv-ht { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); opacity: .85 }
-.rv-hbar .rv-hw { flex: none; color: var(--ink); opacity: .85; white-space: nowrap }
-.rv-hbar .rv-hp { flex: none; color: var(--mute) }
-.rv-hbar .rv-hm { flex: none; font-size: 11px; opacity: .85 }
-.rv-hbar .rv-hd2 { flex: none; margin-left: auto; font-size: var(--fs-meta); opacity: .9 }
-.rv-cb { padding: 10px 14px 12px }
+.rv-hbar .rv-ht { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 500 }
+.rv-hbar .rv-hw { flex: none; color: var(--mute); white-space: nowrap }
+.rv-hbar .rv-hp { flex: none; color: var(--faint) }
+.rv-hbar .rv-hm { flex: none; font-size: 11px; color: var(--faint) }
+.rv-hbar .rv-hd2 { flex: none; margin-left: auto; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums }
+.rv-cb { padding: 11px 14px 13px }
 .rv-arts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line) }
 .rv-art { max-width: 100%; box-sizing: border-box; padding: 0 8px; border-radius: var(--r-chip); background: var(--them); color: var(--ink); font: 11.5px/20px ui-monospace, Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .rv-art::before { color: var(--faint); font-family: -apple-system, BlinkMacSystemFont, sans-serif }
