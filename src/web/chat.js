@@ -423,6 +423,10 @@
       n0 = Math.max(0, Math.min(n0, seq));
       var base = seq - n0;
       if (legacySeen[r.id] > base) base = Math.min(seq, legacySeen[r.id]);
+      // 不带 uid 的调用 (图 / 选中) 看不到成员自己的数: room 里有成员未读比这个数大时先不落盘, 否则起点被定成 seq,
+      // 之后列表里带 uid 的那一行 (领主 / 成员) 就永远取不到自己的 unreadBy。
+      var memMax = uid || !r.unreadBy ? 0 : Math.max.apply(null, [0].concat(Object.keys(r.unreadBy).map(function (k) { return r.unreadBy[k] || 0; })));
+      if (memMax > n0) return seq - base;
       m[r.id] = base; saveSeenStore(); scheduleSeenPush(r.id, base);
       return seq - base;
     }

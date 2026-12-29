@@ -1374,6 +1374,8 @@ try {
   assert.deepEqual(notLone.pov, ["alice"]);
   // 6D) 列表角标与图上红点是同一个未读数; 原来角标上的未决 duty 数挪进悬停提示。
   // 6E) 行带 unreadBy: 列表每一行按自己的成员 (领主 / 成员 wizard) 取未读 —— 页面一打开就显示, 不必先点开那一行切视角。
+  //     未读是查看者游标 (f04121a3), 首次见到某间 room 才用 unreadBy 反推起点; 本页先开图 (side=graph), 图的 unreadOf 不带成员 uid,
+  //     它不能先把起点定死 (否则列表里 bob 那行永远是 0): 图首次见到带 unreadBy 的 room 只算不落盘, 等列表带 uid 来取。
   const dutyRoom = { ...roomFact("adhoc:duty3", "adhoc", mem3([A, B, C]), who("wizard", A)), openDuties: 3, unread: 0 };
   const unreadRecent = { ...unreadMine, last: { seq: 9, at: Date.now() - 60_000 } };   // 图只画窗口内有消息的 room, 红点要在窗口内的 room 上看
   // 视角是 alice: 这间 room 里 alice 的未读是 0、成员 bob 有 4 条 —— 行的持有人是 bob, 角标显示 4 (不点它、不切视角)。
@@ -1386,7 +1388,8 @@ try {
   const pgD = await browser.newPage({ viewport: { width: 1100, height: 800 } });
   // 未读 = last.seq − 查看者游标 (f04121a3), 游标存 localStorage、整个 context 共用: 这一页要验「首次见到这些 room 的未读」, 先清游标。
   await pgD.addInitScript(() => { localStorage.removeItem("corps.role.seenSeq.v2"); localStorage.setItem("corps.role.side", "graph"); });
-  await pgD.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
+  // 落在 chat:wrG (不在这几行里): 成员页 (room= 空) 会把第一行 role 匹配的行当「选中行」, 选中行角标恒为 0 (b6ba7cc0), 第一行 adhoc:unmine 就验不到了。
+  await pgD.goto(base + "/role?id=t-ticket&room=" + encodeURIComponent(G), { waitUntil: "load" });
   await pgD.waitForSelector(".rv-room", { timeout: 5000 });
   await pgD.waitForTimeout(300);
   const dotsOf = () => pgD.evaluate(() => Object.fromEntries([...document.querySelectorAll(".rv-room")].map((n) => [n.getAttribute("data-room"), (n.querySelector(".rv-un text") || {}).textContent || ""])));
