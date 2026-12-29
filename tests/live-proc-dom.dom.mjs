@@ -35,6 +35,8 @@ const now = Date.now();
 const role = "chat:wrG#alice";
 const bashUse = (id, ts) => ({ t: "tool_use", toolUseId: id, toolName: "Bash", toolInput: { command: "git status" }, ts });
 const editUse = (id, ts) => ({ t: "tool_use", toolUseId: id, toolName: "Edit", toolInput: { file_path: "/w/src/a.ts" }, ts });
+const LONG = "人 z 补充 (原话: 「注意好像改坏了未读红点的位置」): 左栏对话列表改版后未读红点位置错了 (之前在行右侧, 现在被挤到名字后面, 窄屏下还会被截掉) 请排查并修复, 修完截图确认";
+const dispatchUse = (id, ts) => ({ t: "tool_use", toolUseId: id, toolName: "delegate", toolInput: { to: "XavierGreen0", text: LONG }, ts });
 let updatedAt = now;
 let turn = { kind: "turn", id: "t-open", createdAt: now - 5000, updatedAt: ++updatedAt, closed: false, target: role, sessionId: "s-1", userQuery: "q", items: [bashUse("u-bash", now - 4000)] };
 let records = [{ kind: "chat", id: "tk", createdAt: now - 9000, target: role }, turn];
@@ -57,7 +59,7 @@ const server = createServer((req, res) => {
     stepPolls++;
     // 第 2 拍起这一轮多了一步 Edit (仍是执行中): 轮询应把它带进过程块。
     if (stepPolls >= 2 && turn.items.length === 1) {
-      turn = { ...turn, items: [...turn.items, editUse("u-edit", Date.now())], updatedAt: ++updatedAt };
+      turn = { ...turn, items: [...turn.items, editUse("u-edit", Date.now()), dispatchUse("u-disp", Date.now())], updatedAt: ++updatedAt };
       records = [records[0], turn];
     }
   }
@@ -90,6 +92,16 @@ try {
   await page.waitForFunction(() => [...document.querySelectorAll(".rv-tproc .px-step .px-nm")].some((e) => e.textContent === "Edit"), null, { timeout: 9000 });
   const second = await page.evaluate(() => [...document.querySelectorAll(".rv-tproc .px-step")].map((li) => li.querySelector(".px-nm")?.textContent));
   assert.ok(second.includes("Bash") && second.includes("Edit"), "轮询后步骤更新: " + JSON.stringify(second));
+
+  // 长参数的步骤行 (含「→ 派给 X : …」) 一律单行行内省略, 不折成两行 (全部记录视图 .rv-tproc 也一样)。
+  await page.waitForSelector(".rv-tproc .px-step.k-dispatch", { timeout: 9000 });
+  const rows = await page.evaluate(() => [...document.querySelectorAll(".rv-tproc .px-step .px-row")].map((r) => {
+    const tg = r.querySelector(".px-tg"), cs = tg && getComputedStyle(tg);
+    return { h: Math.round(r.getBoundingClientRect().height), ws: cs ? cs.whiteSpace : "", to: cs ? cs.textOverflow : "", clipped: tg ? tg.scrollWidth > tg.clientWidth : false, disp: r.parentElement.classList.contains("k-dispatch") };
+  }));
+  assert.ok(rows.some((r) => r.disp), "有派活行: " + JSON.stringify(rows));
+  assert.ok(rows.every((r) => r.h <= 40), "每步一行 (不折行): " + JSON.stringify(rows));
+  assert.ok(rows.filter((r) => r.disp).every((r) => r.ws === "nowrap" && r.to === "ellipsis" && r.clipped), "派活行长参数行内省略: " + JSON.stringify(rows));
 
   // 点底部「正在」: liveEl 块经 /api/steps?uid= 也拿到同一轮步骤 (不落 pending)。
   await page.click(".rv-typing .ty-one");
