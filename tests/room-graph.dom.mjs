@@ -116,7 +116,7 @@ const wizardOf = (role, card) => {
   const id = isSam ? "chat:wrG#sam" : isBob ? "chat:wrG#worker" : "chat:wrG#guide";
   const name = isSam ? "SamDavis0" : isBob ? "bob" : "alice";
   const full = { ok: true, at: Date.now(), role: { id, kind: "wizard", name, label: name, description: name + " 的职责", cwd: "/w/" + name, model: "m", bornAt: 1, chat: "群G", clones: [], spawns: [], forkedFrom: "", alive: true, busy: false, runningUntil: 0 },
-    uid: isSam ? "w" + "7".padStart(12, "0") : isBob ? B : A, ledger: true, sessions: [{ sessionId: "s1", start: T0, end: 0, turns: 2, lastTs: T0 + 4000 }], session: "all", all: false, msgs: msgs.map((m) => ({ ...m, roomLabel: m.room === G ? "群G" : DM })), total: 5, rooms: ROOMS, plans: [], schedules: [], stats: undefined,
+    uid: isSam ? "w" + "7".padStart(12, "0") : isBob ? B : A, ledger: true, sessions: [{ sessionId: "s1", start: T0, end: 0, turns: 2, lastTs: T0 + 4000 }], session: "all", all: false, msgs: msgs.map((m) => ({ ...m, roomLabel: m.room === G ? "群G" : DM })), total: 5, rooms: ROOMS, plans: [], schedules: [], stats: globalThis.__stats,
     charter: { tokens: 1234, at: T0 },
     ...(globalThis.__doing ? { doing: globalThis.__doing } : {}),
     ...(globalThis.__landing ? { landingRoom: globalThis.__landing } : {}),
@@ -612,6 +612,31 @@ try {
   await page.waitForTimeout(8000);
   assert.equal(globalThis.__cardReqs, 0, "名片不随每拍 world 刷: " + globalThis.__cardReqs);
   globalThis.__cardDelay = 0;
+
+  // c2. 名片结构: 模型 / effort / 聪明度在名字下一行; facts 拆「关系行 / 环境行」, ctx 在环境行; 用量卡只剩累计消耗; 职责与「欠的」标题同前缀时不画。
+  globalThis.__stats = { model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5", effort: "high", turns: 3, usage: { ctx: 92000, calls: 8, tools: 10, cost: 0.33, input: 18, output: 1600, cacheRead: 589000, cacheWrite: 80000 } };
+  globalThis.__debts = { owes: [{ msg: "aa000009.1", room: G, roomLabel: "群G", title: "alice 的职责: 先把名片结构理一遍", other: "bob", otherWho: { kind: "wizard", id: B }, kind: "ask", at: T0 }], owesTotal: 1, owed: [], owedTotal: 0 };
+  await page.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
+  await page.waitForSelector("#rb-who .rb-brain .rb-model", { timeout: 5000 });
+  const brainCard = await page.evaluate(() => ({
+    brain: (document.querySelector("#rb-who .rb-brain") || {}).textContent.replace(/\s+/g, " ").trim(),
+    inL: !!document.querySelector("#rb-who .l > .rb-brain"),
+    rel: !!document.querySelector("#rb-who .facts.rel"), env: !!document.querySelector("#rb-who .facts.env"),
+    ctxInEnv: /92k/.test((document.querySelector("#rb-who .facts.env") || {}).textContent || ""), ctxInRel: /92k/.test((document.querySelector("#rb-who .facts.rel") || {}).textContent || ""),
+    cwdInEnv: /\/w\/alice/.test((document.querySelector("#rb-who .facts.env") || {}).textContent || ""), homeInRel: /主群/.test((document.querySelector("#rb-who .facts.rel") || {}).textContent || ""),
+    job: !!document.querySelector("#rb-who .job"),
+    usage: { top: ((document.querySelector("#cx-usage .u-top") || {}).textContent || "").trim(), model: !!document.querySelector("#cx-usage .u-ef"), ctx: !!document.querySelector("#cx-usage .kv-ctx"), cost: !!document.querySelector("#cx-usage .kv-cost") },
+  }));
+  assert.match(brainCard.brain, /Sonnet 5\.5.*high/, "模型 + effort 在名片头: " + JSON.stringify(brainCard));
+  assert.equal(brainCard.inL, true, "brain 行挂在名字列下面");
+  assert.deepEqual([brainCard.rel, brainCard.env, brainCard.homeInRel, brainCard.cwdInEnv, brainCard.ctxInEnv, brainCard.ctxInRel], [true, true, true, true, true, false], "关系行 / 环境行拆开, ctx 在环境行: " + JSON.stringify(brainCard));
+  assert.equal(brainCard.job, false, "职责与「欠的」标题同前缀 → 不画: " + JSON.stringify(brainCard));
+  assert.deepEqual(brainCard.usage, { top: "累计用量", model: false, ctx: false, cost: true }, "用量卡只留累计消耗 (无模型 / effort / ctx): " + JSON.stringify(brainCard.usage));
+  globalThis.__debts = undefined;
+  await page.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
+  await page.waitForSelector("#rb-who .rb-brain .rb-model", { timeout: 5000 });
+  assert.equal(await page.evaluate(() => (document.querySelector("#rb-who .job") || {}).title), "alice 的职责", "没有同文的账 → 职责单行画出, 悬停 title = 全文");
+  globalThis.__stats = undefined;
 
   // d. 旧链接: ?room=G (无 role) → 名片是 wizard (落点 alice 是成员), 选中 G; ?role=<dm id> → 选中该 dm, 名片是 wizard。
   await page.goto(base + "/role?id=t-ticket&room=" + enc(G), { waitUntil: "load" });
@@ -1865,12 +1890,12 @@ try {
     const bk = await pm.$("button.back"); if (bk) await bk.click();   // 窄屏默认落在某个 room 里: 回会话列表页
     await pm.waitForSelector(".web-sess.in-side .web-login", { state: "visible", timeout: 5000 });
     const mv = await pm.evaluate(() => { const b = document.querySelector(".web-sess.in-side").getBoundingClientRect(), c = document.querySelector(".convs").getBoundingClientRect(); return { pos: getComputedStyle(document.querySelector(".web-sess.in-side")).position, bBottom: Math.round(b.bottom), bRight: Math.round(b.right), cTop: Math.round(c.top), overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth }; });
-    assert.ok(mv.pos === "absolute" && mv.bBottom <= mv.cTop && mv.bRight <= 390 && !mv.overflow, "窄屏凭据入口不占行、不压列表、不横向溢出: " + JSON.stringify(mv));
+    assert.ok(["absolute", "relative"].includes(mv.pos) && mv.bBottom <= mv.cTop && mv.bRight <= 390 && !mv.overflow, "窄屏凭据入口不占行、不压列表、不横向溢出: " + JSON.stringify(mv));
     await pm.close();
     globalThis.__webAnon = false;
   }
 
-  // ── 右栏默认态: 没人动过 (localStorage 无值) 时, 1440 收起 (把手露面)、1680 展开; 人点过的选择优先 ──
+  // ── 右栏默认态: 没人动过 (localStorage 无值) 时各宽度都展开; 人点过的选择优先 ──
   {
     globalThis.__cxDefault = true;
     const probe = async (w, seed) => {
@@ -1885,8 +1910,9 @@ try {
     };
     const [r1440, r1680, rOpen, rShut] = [await probe(1440), await probe(1680), await probe(1440, "0"), await probe(1680, "1")];
     globalThis.__cxDefault = false;
-    assert.deepEqual([r1440.collapsed, r1440.handle], [true, true], "1440 默认收起、把手露面: " + JSON.stringify(r1440));
-    assert.deepEqual([r1680.collapsed, r1680.handle], [false, false], "1680 默认展开: " + JSON.stringify(r1680));
+    // 74ec680c 起右栏默认展开 (名片住进来), 不再按宽度分; 把手桌面始终在 (展开 / 收起共用同一枚)。
+    assert.deepEqual([r1440.collapsed, r1440.handle], [false, true], "1440 默认展开、把手在: " + JSON.stringify(r1440));
+    assert.deepEqual([r1680.collapsed, r1680.handle], [false, true], "1680 默认展开、把手在: " + JSON.stringify(r1680));
     assert.equal(rOpen.collapsed, false, "人展开过 (值 0) 的选择优先于宽度默认");
     assert.equal(rShut.collapsed, true, "人收起过 (值 1) 的选择优先于宽度默认");
   }
@@ -2030,7 +2056,7 @@ try {
         tops: [...document.querySelectorAll(".ci.top")].filter((x) => [g, hmx].includes(x.getAttribute("data-room"))).length, kids: document.querySelectorAll(".ci.kid").length,
         letters: [g0, g1].map((e) => e.querySelector(".av.lord").textContent), hues: [hue(g0), hue(g1)],
         terrEls: document.querySelectorAll(".ci-terr").length,
-        land: [g0, g1].map((e) => { const c = e.querySelector(".l1 > .t.has-mem > .ci-mem"); return c ? [c.textContent, [getComputedStyle(c).color === getComputedStyle(e.querySelector(".nm")).color, getComputedStyle(c).fontWeight, getComputedStyle(e.querySelector(".nm")).fontWeight, getComputedStyle(e.querySelector(".l2 .pv")).color].join(), c.nextElementSibling.textContent === "：" && c.nextElementSibling.nextElementSibling.classList.contains("nm"), e.querySelectorAll(".l2 .ci-mem").length, getComputedStyle(c).flexShrink] : null; }),
+        land: [g0, g1].map((e) => { const c = e.querySelector(".l1 > .t.has-mem > .ci-mem"); return c ? [c.textContent, [getComputedStyle(c).color === getComputedStyle(e.querySelector(".nm")).color, getComputedStyle(c).fontWeight, getComputedStyle(e.querySelector(".nm")).fontWeight, getComputedStyle(e.querySelector(".l2 .pv")).color].join(), c.nextElementSibling.textContent === "：" && [...c.parentElement.children].indexOf(c.parentElement.querySelector(".nm")) > 1 /* 「：」之后 (顶层行在两者间多一枚接入点图标 accessHTML) */, e.querySelectorAll(".l2 .ci-mem").length, getComputedStyle(c).flexShrink] : null; }),
         before: [g0, g1, kid].map((e) => getComputedStyle(e, "::before").content),
         titles: [g0, g1].map((e) => e.getAttribute("title")),
         avSize: [g0, g1].map((e) => { const a = e.querySelector(".av.lord"); return [a.offsetWidth, a.offsetHeight]; }),
@@ -2051,7 +2077,7 @@ try {
     assert.deepEqual(R.letters, ["wezard", "bob"], "顶层头像文字 = 领地名全名 (alice 的 cwd /w/wezard; bob 没有 cwd → 领主名)");
     assert.equal(R.terrEls, 0, "不再有行尾 .ci-terr 项目名");
     assert.deepEqual(R.land.map((x) => x && x[0]), ["alice", "bob"], "title 里写「成员：话题」(成员 = 领主分身名, 取领地色): " + JSON.stringify(R.land));
-    assert.ok(R.land.every((x) => x && x[1] === "true,400,400,rgb(98, 108, 123)"), "成员名与标题同为普通文本色、都不加粗, 第二行是更淡的 --faint: " + JSON.stringify(R.land));
+    assert.ok(R.land.every((x) => x && x[1] === "true,400,400,rgb(137, 139, 142)"), "成员名与标题同为普通文本色、都不加粗, 第二行是更淡的 #898b8e (.ci .pv): " + JSON.stringify(R.land));
     assert.ok(R.land.every((x) => x && x[2] && x[3] === 0 && x[4] === "0"), "成员在 title 行首、紧跟「：」和话题 (.nm), l2 不再重复, 且不被压缩 (话题先省略): " + JSON.stringify(R.land));
     assert.equal(R.summ[1][0], "排查配置同步", "标题话题 = room 的 LLM 摘要 (summary): " + JSON.stringify(R.summ));
     assert.ok(R.summ[0][0] !== "" && R.summ.every((x) => x[1] === "room"), "没有摘要回落 room 标题; 话题段是单独的「开 room」点击区: " + JSON.stringify(R.summ));

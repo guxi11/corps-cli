@@ -110,19 +110,18 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 .rolebar .id { display: flex; gap: 10px; align-items: center; min-width: 0 }
 /* 与会话项头像同一套不透明底, 放大到名片尺寸。 */
 .rolebar .id .av {
-  flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px;
-  background: var(--av-bg); box-shadow: inset 0 0 0 .5px var(--av-line); font-size: 19px; line-height: 1;
+  flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px;
+  background: var(--av-bg); box-shadow: inset 0 0 0 .5px var(--av-line); font-size: 26px; line-height: 1;
 }
 .rolebar .id .l { min-width: 0; display: flex; flex-direction: column; gap: 2px }
 .rolebar .id .nm { font-size: 15.5px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 /* 职责: 一块浅灰底的文字块, 与上面的名字 / facts 隔开一段; 最多三行, 溢出的点一下展开 / 收起。 */
 .rolebar .job {
-  margin: 8px 0 0; padding: 7px 10px; font-size: 12.5px; line-height: 1.65; color: var(--mute); word-break: break-word;
-  background: var(--paper); border-radius: 8px; position: relative;
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  margin: 6px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--mute); word-break: break-word; position: relative;
+  display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
 }
-.rolebar .job.more { cursor: pointer; padding-right: 22px }
-.rolebar .job.more::after { content: "▾"; position: absolute; right: 8px; bottom: 5px; font-size: 10px; color: var(--faint) }
+.rolebar .job.more { cursor: pointer; padding-right: 16px }
+.rolebar .job.more::after { content: "▾"; position: absolute; right: 2px; top: 0; font-size: 10px; color: var(--faint) }
 .rolebar .job.more:hover { color: var(--ink) }
 .rolebar .job.open { display: block; -webkit-line-clamp: unset; overflow: visible }
 .rolebar .job.open::after { content: "▴" }
@@ -130,6 +129,16 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 .rolebar .facts { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 11.5px; line-height: 1.75; color: var(--faint); min-width: 0 }
 /* 每条自身不折行; 独占一行仍超宽 (长路径 / 长群名) 才省略。 */
 .rolebar .facts span { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis }
+/* 关系行不省略: 主群名可折两行 (其余 span 仍单行); 环境行保持单行省略 */
+.rolebar .facts.rel span { white-space: normal; overflow-wrap: anywhere; overflow: visible }
+.rolebar .facts.rel .fx-home { flex: 1 1 9em; min-width: 9em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+.rolebar .facts + .facts { margin-top: 0 }
+/* 名字下一行小字: 模型 · effort · 聪明度 */
+.rolebar .rb-brain { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; line-height: 20px; color: var(--faint) }
+.rolebar .rb-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 500 }
+.rolebar .rb-ef { flex: none; padding: 0 7px; border-radius: 999px; background: var(--them); font-size: 11.5px; line-height: 18px }
+.rolebar .rb-brain .fx-smi { flex: none }
+.rolebar .rb-brain .smi { width: 19px; height: 19px }
 .rolebar .facts .fx { cursor: pointer }
 .rolebar .facts .fx:hover, .rolebar .facts .fx.on { color: var(--accent) }
 .rolebar .facts .fx.bad { color: #cf222e }
@@ -1494,7 +1503,7 @@ button.du-pill { cursor: pointer }
 .cx-mem .cx-empty { margin: 0 }
 /* 名片: 头像 · 名字 · 状态 · 会话 一行, 其下 facts + 职责常开 */
 .rolebar .rb-one .nl { flex-wrap: nowrap }
-.rolebar .rb-one + .facts { margin-top: 2px }
+.rolebar .rb-one + .job, .rolebar .rb-one + .facts { margin-top: 4px }
 
 /* 并进同一条线的 web 对话的行: 很小的中性来源标 */
 .rv-src { flex: none; padding: 0 5px; border: 1px solid var(--line); border-radius: 999px; font-size: 10px; line-height: 15px; color: var(--faint); background: transparent }

@@ -4099,7 +4099,8 @@
   // 名字取 room 列表里显示的那个 (host 起的别名优先), 没有才用服务端给的聊天名; 都没有就不画, 不拿 id 凑数。
   var homeFact = function (w) {
     var hr = w.chatId ? roomById(w.chatId) : null, nm = hr ? roomNameOf(hr, w.chat) : w.chat;
-    return nm ? fact('🏠', '主群 ' + nm, '主群: ' + nm + ' (这个成员常驻的聊天; ' + (w.chatId || '') + ')') : '';
+    // fx-home: 关系行里排最后、吃掉本行剩下的宽度 (最多两行), 不把创建者挤到下一行。
+    return nm ? '<span class="fx-home" title="' + esc('主群: ' + nm + ' (这个成员常驻的聊天; ' + (w.chatId || '') + ')') + '">🏠 ' + esc('主群 ' + nm) + '</span>' : '';
   };
   var rolebar = function () {
     var el = $('#rb-who');
@@ -4120,16 +4121,14 @@
     var pf = schedulesForRole().length ? planFact() : null;
     // lead / 聪明程度在名册快照 (world) 的节点上; 快照还没到 (svr 刚重启) 时 nodeOf 给的占位没有这两项, 名片就不画。
     var nd = nodeOf(w.id);
-    var facts = [
-      homeFact(w),
+    var us = D.stats && D.stats.usage || {};
+    // 关系行: 它是谁的什么 (主群 / 创建者 / 领主 / 队长) —— 不省略, 主群名可折两行。环境行: 它在哪、多重 (工作区 / 出生 / 宪章 / ctx / 日程)。
+    var rel = [
       w.parent && w.parent.name ? fact('👤', '创建者 ' + w.parent.name, '创建者: ' + w.parent.name + ' (spawn / clone 出它的成员, 管理上的 parent)') : '',
       born ? fact('🐣', fmtAgo(born), '出生于 ' + fmtDay(born)) : '',
-      nd.kind !== 'human' ? '<span class="fx-smi" title="' + esc(smartsTip(nd)) + '">' + smartsIcon(nd.smarts) + '</span>' : '',
       cb ? fact('📜', '≈' + fmtTok(cb.tokens), '宪章 ≈' + fmtTok(cb.tokens) + ' token · ' + fmtClock(cb.at) + ' 压进系统提示 · 点开看全文', 'charter') : '',
-      w.cwd ? fact('🗂️', shortCwd(w.cwd), w.cwd) : '',
+      us.ctx ? fact('📄', fmtTok(us.ctx), '上下文 ' + fmtTok(us.ctx) + ' — 最近一次请求送入的 input + 缓存') : '',
       pf ? fact(pf[0], pf[1], pf[2], pf[3], pf[4]) : '',
-      nd.steward ? '<span class="lord" title="领主: 它是所在聊天此刻的领主分身 (绑定一块领地的那一位)">' + gearIcon('lord', 'fx-gear') + ' 领主</span>' : '',
-      nd.lead ? '<span class="lead" title="队长 (lead): 被派来领一件复杂活 (daemon 在 lead 派活时记下, 不能自封)">' + gearIcon('captain', 'fx-gear') + ' 队长 · lead</span>' : '',
     ].filter(Boolean).join('');
     var st = w.busy ? '<span class="rv-chip go">执行中</span>'
       : w.waiting && w.waiting.length ? '<span class="rv-chip warn">等审批 ' + esc(w.waiting.join(',')) + '</span>'
@@ -4138,19 +4137,20 @@
     // 会话切换 = main 的那个下拉 (name 右边): 只有一段就没什么可选, 不挂。
     // 选中 room 时不挂: session 只作用于「全部记录」那一页。
     var sess = !D.roomId && (D.sessions || []).length > 1 ? sessPicker() : '';
-    // 名片 = 头像 · 名字 · 状态 · 会话 一行, 下面直接铺 facts + 职责 (不再折叠: 人要的是一眼看全, 不是再点一下)。
+    // 名片 = 头像 · 名字 · 状态 · 会话 (下一行: 模型 · effort · 聪明度), 其下 职责 (单行) / 关系行 / 环境行, 不折叠。
     // 6s 一次的名片刷新照原样重画 (没变就不动 DOM, 见下 _html 比较), 焦点 / 会话下拉不丢。
     var html = '<div class="id rb-one"><span class="av">' + esc(w.label || WZ.tierEmoji()) + '</span><span class="l">' +
       '<span class="nl"><span class="cp" title="' + esc('点击复制 ' + (w.name || w.id) + (w.id && w.id !== w.name ? ' · ' + w.id : '')) + '"><span class="nm">' + esc(safeName(w.name || w.id)) + '</span></span>' +
-      '<span id="rb-st">' + st + '</span><span id="rb-sp">' + sess + '</span></span>' +
+      '<span id="rb-st">' + st + '</span><span id="rb-sp">' + sess + '</span></span>' + brain +
       '</span></div>' +
-      (facts ? '<span class="facts">' + facts + '</span>' : '') + (w.description ? '<p class="job">' + esc(w.description) + '</p>' : '');
+      (w.description && !dupJob ? '<p class="job" title="' + esc(w.description) + '">' + esc(w.description) + '</p>' : '') +
+      (rel ? '<span class="facts rel">' + rel + '</span>' : '') + (env ? '<span class="facts env">' + env + '</span>' : '');
     var fresh = el._html !== html;
     if (fresh) {
       el._html = html; el.innerHTML = html;
       var jb = el.querySelector('.job');
       if (jb) {
-        if (jb.scrollHeight > jb.clientHeight + 1) { jb.classList.add('more'); jb.title = '点击展开 / 收起'; }
+        if (jb.scrollHeight > jb.clientHeight + 1) jb.classList.add('more');   // 悬停 title = 全文; 点开 = 就地展开
         jb.onclick = function () { if (jb.classList.contains('more')) jb.classList.toggle('open'); };
       }
       var cp = el.querySelector('.cp');
@@ -4226,6 +4226,12 @@
     applyFold(inner);
     reopenTools(ot);
     if (isMonitorRole()) openMonitorView(inner);
+      nd.steward ? '<span class="lord" title="领主: 它是所在聊天此刻的领主分身 (绑定一块领地的那一位)">' + gearIcon('lord', 'fx-gear') + ' 领主</span>' : '',
+      nd.lead ? '<span class="lead" title="队长 (lead): 被派来领一件复杂活 (daemon 在 lead 派活时记下, 不能自封)">' + gearIcon('captain', 'fx-gear') + ' 队长 · lead</span>' : '',
+      homeFact(w),
+    ].filter(Boolean).join('');
+    var env = [
+      w.cwd ? fact('🗂️', shortCwd(w.cwd), w.cwd) : '',
     inner.classList.toggle('monview', isMonitorRole());
     restoreOpen();
     renderSide();
@@ -4234,6 +4240,19 @@
   var isMonitorRole = function () {
     var nd = D.wizard && D.cardRole === D.role ? D.wizard : null;
     if (nd && nd.tag === 'monitor') return true;
+    // 模型 + effort + 聪明度: 它「是什么脑子」, 属于身份头 (名字下一行小字), 不属于累计消耗的用量卡。
+    var ms = D.stats || {};
+    var brain = (ms.modelLabel || ms.model || ms.effort || nd.kind !== 'human') ? '<span class="rb-brain">' +
+      (ms.modelLabel || ms.model ? '<span class="rb-model" title="' + esc(ms.model || '') + '">' + esc(ms.modelLabel || ms.model) + '</span>' : '') +
+      (ms.effort ? '<span class="rb-ef" title="effort 档位">' + esc(ms.effort) + '</span>' : '') +
+      (nd.kind !== 'human' ? '<span class="fx-smi" title="' + esc(smartsTip(nd)) + '">' + smartsIcon(nd.smarts) + '</span>' : '') + '</span>' : '';
+    // 职责与「欠的」标题同文 / 同前缀 (一次性执行者的职责就是派活摘要) 时不画: 同一句话在名片 / 事项卡 / 中栏消息里出现三遍。
+    var norm = function (x) { return String(x || '').replace(/\s+/g, ' ').replace(/(…|\.{3})$/, '').trim(); };
+    var jobN = norm(w.description);
+    var dupJob = !!jobN && ((D.debts && D.debts.owes) || []).some(function (x) {
+      var t = norm(x.title);
+      return Math.min(t.length, jobN.length) >= 6 && (t.indexOf(jobN) === 0 || jobN.indexOf(t) === 0);
+    });
     return (W.rooms || []).some(function (r) {
       return (r.members || []).some(function (m) { return m.role === 'monitor' && m.who && isRoleId(nodeIdOf(m.who)); });
     });
@@ -4601,9 +4620,9 @@
     ['cacheRead', '缓存读', 'var(--line)', '缓存读'], ['input', '新输入 (未走缓存)', 'var(--accent)', '新输入'],
     ['output', '输出', 'var(--human)', '输出'], ['cacheWrite', '缓存写', 'var(--priv)', '缓存写'],
   ];
-  var TIP = { turns: '对话轮数', tools: '工具调用次数', api: 'API 请求次数', ctx: '上下文 — 最近一次请求送入的 input + 缓存' };
-  var ICON = { cost: '💰', turns: '💬', tools: '🛠️', api: '⇄', ctx: '📄' };
-  var LABEL = { cost: '费用', turns: '轮次', tools: '工具', api: '请求', ctx: '上下文' };
+  var TIP = { turns: '对话轮数', tools: '工具调用次数', api: 'API 请求次数' };
+  var ICON = { cost: '💰', turns: '💬', tools: '🛠️', api: '⇄' };
+  var LABEL = { cost: '费用', turns: '轮次', tools: '工具', api: '请求' };
   var fmtUsd = function (n) { return n < .01 ? '<$0.01' : '$' + (n < 10 ? n.toFixed(2) : n < 1000 ? n.toFixed(1) : Math.round(n)); };
   var BILL = [['input', 'in', 'in'], ['output', 'out', 'out'], ['cacheWrite', 'cw', 'cacheWrite'], ['cacheRead', 'cr', 'cacheRead']];
   var usd4 = function (n) { return '$' + (n >= 100 ? n.toFixed(2) : n.toFixed(4)); };
@@ -4653,11 +4672,9 @@
           return '<span class="lg" title="' + s[1] + ' ' + fmtTok(u[s[0]]) + ' · ' + pct(u[s[0]]) + '"><i style="background:' + s[2] + '"></i>' + s[3] + '<b>' + fmtTok(u[s[0]]) + '</b></span>';
         }).join('') + '</span></div>'
       : '';
-    // 卡在成员右栏底部, 不写 role 名 (名字已在名片 / 标题上); 卡首是模型。
-    return '<div class="u-card"><div class="u-top"><span class="u-lb" title="' + esc(t.model || '') + '">' + esc(t.modelLabel || t.model || '用量') + '</span>' +
-      (t.effort ? '<span class="u-ef" title="effort 档位">' + esc(t.effort) + '</span>' : '') + '</div>' +
-      '<div class="u-kvs">' + costKv(u) + kv('turns', t.turns, t.turns) + kv('tools', u.tools, u.tools) + kv('api', u.calls, u.calls) +
-        kv('ctx', u.ctx, fmtTok(u.ctx)) + '</div>' + io + '</div>';
+    // 卡在成员右栏底部, 不写 role 名 (名字已在名片 / 标题上); 只留累计消耗 (模型 / effort 在名片头, ctx 在名片环境行)。
+    return '<div class="u-card"><div class="u-top"><span class="u-lb">累计用量</span></div>' +
+      '<div class="u-kvs">' + costKv(u) + kv('turns', t.turns, t.turns) + kv('tools', u.tools, u.tools) + kv('api', u.calls, u.calls) + '</div>' + io + '</div>';
   };
   // 没变就不碰 DOM: 轮询每 4s 来一次, 重建会把悬停中的 tooltip 蹭掉。
   var putUsage = function (el, t) {

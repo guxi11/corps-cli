@@ -244,13 +244,15 @@ try {
     p3.on("pageerror", (e) => errs.push(String(e)));
     await p3.goto(base + "/role?id=t-ticket&role=" + enc("chat:wrG#worker") + "&room=", { waitUntil: "load" });
     await p3.addStyleTag({ content: css });
-    await p3.waitForSelector(".rv-pjump", { timeout: 8000 });
+    // 32b4aa7c 起 wizard 页里私聊行的去处 = 箭头中间的「DM」room 标 (rv-via-rm, 点它打开该 room); 不再有「↗」钮 (rv-pjump)。
+    const dmTag = '.rv-via-rm[data-jump-room="' + DM + '"]';
+    await p3.waitForSelector(dmTag, { timeout: 8000 });
     await p3.screenshot({ path: process.env.WZ_SHOT_DIR ? join(process.env.WZ_SHOT_DIR, "c-wizard-page.png") : "/dev/null" }).catch(() => {});
-    assert.equal(await p3.evaluate(() => document.querySelector(".rv-pjump").getAttribute("data-qroom")), DM);
+    assert.equal(await p3.evaluate((sel) => document.querySelector(sel).textContent.trim(), dmTag), "DM", "dm 的 room 标只写「DM」");
     // 不用 locator.click: 鼠标移上去会弹出行的 hover 工具条 (既有设计, 压在头行上沿), 盖住小图标的中心点。
-    await p3.evaluate(() => document.querySelector(".rv-pjump").click());
-    await p3.waitForFunction(() => document.querySelector(".rv-msg.hit"), null, { timeout: 8000 });
-    assert.ok((await p3.evaluate(() => location.search)).includes(enc(DM)), "↗ 跳进 dm room");
+    await p3.evaluate((sel) => document.querySelector(sel).click(), dmTag);
+    await p3.waitForFunction((id) => decodeURIComponent(location.search).includes("room=" + id), DM, { timeout: 8000 });
+    assert.ok((await p3.evaluate(() => location.search)).includes(enc(DM)), "DM 标跳进 dm room");
     await p3.close();
     await p2.close();
     delete msgs[0].fwd;
