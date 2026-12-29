@@ -1066,15 +1066,18 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-st.bad { color: var(--st-bad); background: var(--st-bad-bg); font-weight: 600 }
 .rv-st.off { color: var(--st-off); background: var(--st-off-bg) }
 
-/* hover 才出现的行内工具条 (回复 / 过程 / 行 id); 触屏没有 hover, 常显按钮、藏 id。 */
-.rv-tools { position: absolute; top: -13px; right: 0; z-index: 2; display: none; align-items: center; gap: 4px; padding: 1px 4px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 8px #0000001a }
-.rv-msg.wb.me .rv-tools { right: auto; left: 0 }
+/* hover 才出现的行内工具条 (过程 / 回复 / 行 id): 挂在头行尾端, 与 sender 行同高 (20px) 同线, 不另起悬浮框; 触屏没有 hover, 常显按钮、藏 id。 */
+.rv-tools { display: none; align-items: center; gap: 4px; height: 20px; font: 11px/20px ui-monospace, Menlo, monospace; color: var(--faint) }
 .rv-msg.wb:hover .rv-tools, .rv-msg.wb:focus-within .rv-tools { display: inline-flex }
-.rv-tools .rv-id { font: 11px/18px ui-monospace, Menlo, monospace; color: var(--faint); padding: 0 2px }
-.rv-tools .rv-open { border: 0; padding: 0 4px; line-height: 18px }
-.rv-tools .rv-rep { line-height: 18px }
+.rv-msg.wb .rv-hd .rv-tools { margin-left: auto }
+.rv-msg.wb.me .rv-hd .rv-tools { margin-left: 0; margin-right: auto }
+.rv-msg.wb.cont .rv-tools { position: absolute; top: -13px; right: 0; z-index: 2; padding: 0 4px; background: var(--card) }
+.rv-msg.wb.me.cont .rv-tools { right: auto; left: 0 }
+.rv-tools .rv-id { font: inherit; color: var(--faint); padding: 0 2px }
+.rv-tools .rv-open { border: 0; padding: 0 4px; line-height: 20px }
+.rv-tools .rv-rep { line-height: 20px }
 @media (hover: none) {
-  .rv-tools { position: static; display: inline-flex; order: 9; padding: 0; border: 0; box-shadow: none; background: none }
+  .rv-tools { display: inline-flex }
   .rv-tools .rv-id { display: none }
   .rv-tools:not(:has(button)) { display: none }
 }
@@ -1111,6 +1114,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-hbar:hover { filter: brightness(.97) }
 .rv-hbar b { flex: none; font-weight: 700 }
 .rv-hbar .rv-ht { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); opacity: .85 }
+.rv-hbar .rv-hw { flex: none; font-size: var(--fs-meta); color: var(--mute); white-space: nowrap }
 .rv-hbar .rv-hm { flex: none; font-size: 11px; opacity: .85 }
 .rv-hbar .rv-hd2 { flex: none; margin-left: auto; font-size: var(--fs-meta); opacity: .9 }
 .rv-cb { padding: 10px 14px 12px }
