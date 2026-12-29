@@ -321,9 +321,12 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
   // 会话已退出) 返回 undefined, 交给 pane 裁决。
   const idleVerdict = (target: string): boolean | undefined => {
     const path = jsonlOf(target);
+    const fromTranscript = path ? agentCli(backendForPath(path)).idleFromTranscript?.(path, paneOf(target)) : undefined;
+    return fromTranscript ?? registryVerdict(target);
+  };
+  /** 注册表这一层 (不含转录旁证)。 */
+  const registryVerdict = (target: string): boolean | undefined => {
     const pane = paneOf(target);
-    const fromTranscript = path ? agentCli(backendForPath(path)).idleFromTranscript?.(path, pane) : undefined;
-    if (fromTranscript !== undefined) return fromTranscript;
     const live = pane ? activeBackends().map((b) => sessionOnPane(b.homeDir, pane)).find(Boolean) : undefined;
     if (!live) return undefined;
     if (live.status === "busy") return false;
@@ -379,7 +382,9 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
     }
     // 无头: 没在一轮里就是闲 (没有输入框 / 弹窗可判); 进程不在 = 不闲, 同 pane 不在。
     if (isHeadlessPane(paneOf(target))) return headlessDriver()?.alive(paneOf(target)) === true;
-    const registry = idleVerdict(target);
+    // 转录旁证 (claude / codebuddy 的「确定闲」) 不够格替掉下面的 pane 存活 / 弹窗 / 输入框检查, 只认注册表。
+    const jsonl = jsonlOf(target);
+    const registry = jsonl && agentCli(backendForPath(jsonl)).idleFromTranscriptSoft ? registryVerdict(target) : idleVerdict(target);
     if (registry !== undefined) {
       if (!registry) log.debug({ target, pane: paneOf(target), why: "registry" }, "idleNow: 否 — 注册表说忙");
       return registry;

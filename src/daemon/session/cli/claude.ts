@@ -8,6 +8,7 @@ import { expandHome } from "../../../shared/paths.js";
 import { prepareSessionHooks, sessionHookArgs } from "../../../shared/session-hooks.js";
 import { prepareSessionSkills, sessionSkillArgs, skillTransportOf } from "../../../shared/session-skills.js";
 import type { AgentCli, AgentCliCaps, HeadlessSpec, NativeClear, SessionRef } from "./types.js";
+import { idleFromTranscriptFile } from "./transcript-idle.js";
 
 /** `<dir>/<sid>.jsonl` 平铺布局 (claude / codebuddy 共用): 目录读不出就是没有。 */
 export const flatSessionsIn = (dir: string): SessionRef[] => {
@@ -116,6 +117,10 @@ export const claudeCli = (backend: CliBackend, registry: ClaudeRegistry = REAL_R
   sessionsIn: (dir) => flatSessionsIn(dir),
   findSession: flatFindSession,
   headless: (spec) => printResumePlan(backend, spec),
+  // 注册表说 busy 的 pane 转录再像闲也不翻案; 其余只在转录确定闲时答 true (见 transcript-idle.ts)。
+  idleFromTranscript: (jsonlPath, pane) =>
+    idleFromTranscriptFile(jsonlPath, !!pane && registry.sessionOnPane(backend.homeDir, pane)?.status === "busy"),
+  idleFromTranscriptSoft: true,
   nativeClear: claudeClear(backend, registry),
   paneIdentityMissing: "Claude pane session identity is unavailable; refusing event injection before input exposure because the receiving session/transcript cannot be verified",
 });

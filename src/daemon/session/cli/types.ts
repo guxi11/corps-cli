@@ -154,6 +154,9 @@ export interface AgentCli {
   commandPids?(snapshot: Pick<PsSnap, "commands">): Set<number>;
   /** 转录里自带的轮生命周期说这个 pane 此刻闲 (true) / 忙 (false); 说不准 = undefined, 交给注册表 / pane。 */
   idleFromTranscript?(jsonlPath: string, pane: string): boolean | undefined;
+  /** `idleFromTranscript` 只是旁证 (claude / codebuddy: 只会答「确定闲」, 轮终记录 + 无悬挂工具 + 静默): `idleVerdict` 取它,
+   *  但 `idleNow` 不凭它跳过 pane 存活 / 弹窗 / 输入框检查。codex 的生命周期事件是硬信号, 不带这个标。 */
+  readonly idleFromTranscriptSoft?: true;
   /** `caps.nativeConfirm` 为 independent 时回给调用方的原因: press = 代按被拒, modal = 读屏答复被拒。 */
   readonly independentConfirm?: { press: string; modal: string };
   /** 注入前认不出 pane 会话身份时回给调用方的原因。 */

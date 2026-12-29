@@ -8,6 +8,7 @@ import { liveSessionPids, sessionOfPid } from "../../corps-session.js";
 import { panePidOf, psSnap, registeredPidUnder } from "../pane-io.js";
 import type { AgentCli, AgentCliCaps, NativeClear } from "./types.js";
 import { flatFindSession, flatSessionsIn, printResumePlan } from "./claude.js";
+import { idleFromTranscriptFile } from "./transcript-idle.js";
 
 const CAPS: AgentCliCaps = {
   // 中途叙述与终句同形, 只能靠静默期确认。实测叙述→function_call 间隔 4-8ms, 1s 已含 fs.watch
@@ -126,6 +127,9 @@ export const codebuddyCli = (backend: CliBackend): AgentCli => ({
   sessionsIn: (dir) => flatSessionsIn(dir),
   findSession: flatFindSession,
   headless: (spec) => printResumePlan(backend, spec),
+  // 注册表没有 status (说不出忙): 全凭转录, 且只答「确定闲」; 说不准回落 pane / spinner。
+  idleFromTranscript: (jsonlPath) => idleFromTranscriptFile(jsonlPath, false),
+  idleFromTranscriptSoft: true,
   nativeClear: codebuddyClear(backend),
   paneIdentityMissing: "CodeBuddy pane hosts no live registered CLI process; refusing event injection before input exposure",
 });
