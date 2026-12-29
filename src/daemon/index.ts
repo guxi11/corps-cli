@@ -1984,6 +1984,7 @@ const main = async (): Promise<void> => {
       paste: async (target, text, tail) => {
         const r = await m.injectText(target, text, wakeInjectOpts(tail));
         if (r.ok) roomActivityTouch(target); // 注入成功 = 该 wizard 有新事件, 看门狗的 stale 窗口重置
+        else roomLog.warn({ target, reason: r.reason, retryable: r.retryable, ...(r.uncertain ? { uncertain: true } : {}) }, "room: 唤醒注入未成功 (injectText 原因)");
         return r.ok ? "ok" : r.uncertain ? "uncertain" : r.gone ? "gone" : r.modal ? "modal" : "failed";
       },
       // 帖子 / 频道 room 的分身、perceptron 只落记录、不预起 pane: 泵第一次唤醒它时报 gone 时
