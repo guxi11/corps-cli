@@ -2740,7 +2740,12 @@
   // 一行 = 头像栏 + 消息体。消息体自上而下: 头行 (名字 · 时间 · 至多 1 个状态) → 活动条 / 过程框 (产出这句话的那一轮, 挂在消息内部) → 气泡。
   // 三种权重: 人话 / 普通发言 = 标准气泡; progress = 紧凑行 (无引用、细蓝条); 关账回复 (m.closed) = 交代卡。
   // 「回复」「过程」「行 id」收进 hover 才出现的行内工具条 (触屏常显)。去向 `→ x` 只在有歧义时画。
-  // 头像: wizard = 圆角方 + tier emoji (名册节点的 label, 不在前端写 emoji 字面量); 人 = 圆形 + 名字首字 (底色按名字稳定哈希); 其余 (corps 系统) = 灰色齿轮。
+  // 头像: wizard = 圆角方 + tier emoji (名册节点的 label, 不在前端写 emoji 字面量); 人 = 圆形 + 名字首字 (底色按名字稳定哈希); 系统作者 corps = 圆角方 + corps logo (见 chat.css --corps-logo); 其余 daemon (定时 / 外部) = 灰色齿轮。
+  var SYSTEM_IDS = { corps: 1, wezard: 1 };
+  var isCorpsWho = function (who) {
+    var k = who && who.kind;
+    return k === 'system' || (k === 'daemon' && (!who.id || !!SYSTEM_IDS[who.id]));
+  };
   var avatarHTML = function (who, name, nid, cls) {
     var k = who && who.kind, node = nid ? ' data-node="' + esc(nid) + '"' : '';
     if (k === 'human') {
@@ -2748,7 +2753,13 @@
       return '<span class="av-x av-h h' + hueOf(name) + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true">' + esc(ch.toUpperCase()) + '</span>';
     }
     if (k === 'wizard') return '<span class="av-x av-w' + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true">' + esc(nodeOf(nid).label || WZ.tierEmoji()) + '</span>';
+    if (isCorpsWho(who)) return '<span class="av-x av-c' + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true"></span>';
     return '<span class="av-x av-s' + (cls ? ' ' + cls : '') + '" aria-hidden="true">' + GEAR_SVG + '</span>';
+  };
+  // 搜索结果里的 30px 头像: 与消息栏同一口径 —— 系统作者 corps 用 logo, 人 👤, 其余节点 emoji。
+  var hitAvHTML = function (who, human) {
+    if (isCorpsWho(who)) return '<span class="av av-c" aria-hidden="true"></span>';
+    return '<span class="av">' + (human ? '👤' : esc(nodeOf(nodeIdOf(who)).label || WZ.tierEmoji())) + '</span>';
   };
   var whoKey = function (w) { return w.kind + ':' + w.id; };
   var sameWho = function (a, b) {
@@ -2981,7 +2992,9 @@
     return f.to ? '<span class="rv-tag" data-node="' + esc(f.to) + '">' + esc(f.toName || f.to) + '</span>' : '';
   };
   var auOf = function (f) {
-    return '<span class="rv-au wizard" data-node="' + esc(f.from || '') + '">' + esc(f.fromLabel || WZ.tierEmoji()) + ' ' + esc(f.fromName || D.role) + '</span>';
+    var sys = f.from === 'system:';
+    return '<span class="rv-au wizard" data-node="' + esc(f.from || '') + '">' +
+      (sys ? '<i class="au-c" aria-hidden="true"></i>' : esc(f.fromLabel || WZ.tierEmoji()) + ' ') + esc(f.fromName || D.role) + '</span>';
   };
   // 独立的「过程块」(wizard 的全部聊天记录): 气泡之间的工具调用不再挂在气泡头行 / 头像栏上,
   // 而是一块单独折叠的淡条 (键 t:<首轮 turn>); 相邻无气泡隔开的几行 / 几轮并成一块。点开由 /api/steps 取完整步骤清单。
@@ -3038,10 +3051,11 @@
           ? '<button type="button" class="rv-rawbtn" data-raw-toggle title="' + esc('注入原文' + (inj.note ? ' · ' + inj.note : '')) + '">⟨/⟩</button>'
           : '';
         var rawBody = inj && inj.raw ? '<pre class="rv-rawpre">' + esc(inj.raw) + '</pre>' : '';
+        var sysAu = f.from === 'system:';
         out.push('<article class="rv-msg them" data-id="' + esc(f.id) + '">' +
           routeHead({
-            au: '<span class="rv-au' + (f.from === 'system:' ? ' daemon' : /^human:/.test(f.from || '') ? ' human' : '') + '" data-node="' + esc(f.from === 'system:' ? '' : f.from) + '">' +
-              esc(f.fromLabel || '👤') + ' ' + esc(f.fromName || f.from) + '</span>',
+            au: '<span class="rv-au' + (sysAu ? ' daemon' : /^human:/.test(f.from || '') ? ' human' : '') + '" data-node="' + esc(sysAu ? '' : f.from) + '">' +
+              (sysAu ? '<i class="au-c" aria-hidden="true"></i>' : esc(f.fromLabel || '👤') + ' ') + esc(f.fromName || f.from) + '</span>',
             room: room, to: toTagOf(f),
             tail: '<time>' + esc(fmtDay(f.ts)) + '</time>' + injchips + tags + raw
           }) +
@@ -4897,7 +4911,7 @@
     var human = m.who.kind === 'human';
     return {
       kind: 'role',
-      html: '<span class="av">' + (human ? '👤' : esc(nodeOf(nodeIdOf(m.who)).label || WZ.tierEmoji())) + '</span><span class="b"><span class="l1">' +
+      html: hitAvHTML(m.who, human) + '<span class="b"><span class="l1">' +
         '<span class="nm ' + (human ? 'human' : 'wizard') + '">' + hl(m.name, q) + '</span><span class="k">切到视角</span></span>' +
         '<span class="pv">在 ' + m.rooms + ' 个 room' + (m.lastAt ? ' · 最近 ' + esc(fmtAgo(m.lastAt)) : '') + '</span></span>',
       go: function () { goRole(nodeIdOf(m.who)); },
@@ -4909,7 +4923,7 @@
     var to = (h.toNames || []).length ? ' → <span class="nm">' + esc(h.toNames.join('、')) + '</span>' : '';
     return {
       kind: 'msg',
-      html: '<span class="av">' + (human ? '👤' : esc(nodeOf(nodeIdOf(h.author)).label || WZ.tierEmoji())) + '</span><span class="b"><span class="l1">' +
+      html: hitAvHTML(h.author, human) + '<span class="b"><span class="l1">' +
         '<span class="said"><span class="nm ' + (human ? 'human' : 'wizard') + '">' + esc(h.authorName) + '</span>' + to + '</span>' + skTs(h.at) + '</span>' +
         '<span class="sn">' + hl(h.snippet, q) + '</span>' +
         '<span class="l3"><span class="where' + (h.group ? '' : ' priv') + '"><i>' + esc(roomIconOf(h.room, h.group, h.roomKind)) + '</i>' +

@@ -22,6 +22,8 @@
   --chat: #7d6410;    /* 群名 —— 暗金, 与 role 名 (墨色 + 视角色的点) 分开: 群是频道不是 role */
   --corps: #6b3fa0;  /* 系统 corps (守护进程与认不出的发话方) —— 紫金: 紫起金收, 两端都压暗到正文对比度 */
   --corps-gold: #9a6a00;
+  /* corps logo 的唯一内联副本: 复用 docs/brand/icon-small.svg (≤48px 的 10 点版, 与页签图标同一枚; 该文件不在 src/web 下发路径, 按现有惯用做法内联 data URI 随 CSS 走)。 */
+  --corps-logo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect x='4' y='4' width='504' height='504' rx='72' fill='%23F4F6F0' stroke='%23C5CFBC' stroke-width='8'/%3E%3Ccircle cx='121.7' cy='256.0' r='55.5' fill='%23F2B01E' stroke='%23B9800A' stroke-width='7'/%3E%3Ccircle cx='215.2' cy='202.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='215.2' cy='310.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='308.8' cy='148.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='308.8' cy='256.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='308.8' cy='364.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='402.3' cy='94.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='402.3' cy='202.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='402.3' cy='310.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='402.3' cy='418.0' r='43.0' fill='%230A8A47'/%3E%3C/svg%3E");
   /* 头像底: 不透明, 且由 card/accent 推出 —— 叠在选中/高亮/关系图任何底色上都不变色, 换主题时随 token 走。 */
   --av-bg: var(--card);
   --av-line: var(--line);
@@ -74,7 +76,7 @@ button { font: inherit; color: inherit }
   flex: none; display: flex; align-items: center; gap: 10px; min-width: 0;
   padding: 12px 14px 6px; background: var(--card);
 }
-/* 标题左侧的 corps logo: 复用 docs/brand/icon-small.svg (≤48px 的 10 点版, 与页签图标同一枚), 内联 data URI 随 CSS 走。 */
+/* 标题左侧的 corps logo: 复用 docs/brand/icon-small.svg (≤48px 的 10 点版, 与页签图标同一枚), 内联 data URI 随 CSS 走 (见 --corps-logo)。 */
 .side-head .side-title {
   margin: 0; flex: none; display: inline-flex; align-items: center; gap: 7px;
   font-size: 17px; line-height: 22px; font-weight: 700;
@@ -82,7 +84,7 @@ button { font: inherit; color: inherit }
 }
 .side-head .side-title::before {
   content: ""; flex: none; width: 22px; height: 22px;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect x='4' y='4' width='504' height='504' rx='72' fill='%23F4F6F0' stroke='%23C5CFBC' stroke-width='8'/%3E%3Ccircle cx='121.7' cy='256.0' r='55.5' fill='%23F2B01E' stroke='%23B9800A' stroke-width='7'/%3E%3Ccircle cx='215.2' cy='202.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='215.2' cy='310.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='308.8' cy='148.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='308.8' cy='256.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='308.8' cy='364.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='402.3' cy='94.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='402.3' cy='202.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='402.3' cy='310.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='402.3' cy='418.0' r='43.0' fill='%230A8A47'/%3E%3C/svg%3E") center / contain no-repeat;
+  background: var(--corps-logo) center / contain no-repeat;
 }
 
 /* 侧栏右缘的拖拽条: 宽屏才有, 双击恢复默认宽度。 */
@@ -1034,7 +1036,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
    本段的选择器都带 .rv-msg.wb / .gside / .app 前缀, 特异性高于 chat.js 末尾内嵌的那份 CSS (它在 chat.css 之后注入, 同级会盖过这里)。
    P5 清理时再把两处合并。 */
 .thread { background: var(--card) }
-/* 头像: 28 (消息) / 24 (成员栏) —— wizard 圆角方 + tier emoji, 人 圆形 + 名字首字, 系统 灰圆 + 齿轮。 */
+/* 头像: 28 (消息) / 24 (成员栏) —— wizard 圆角方 + tier emoji, 人 圆形 + 名字首字, 系统作者 corps 圆角方 + corps logo, 其余系统 (定时 / 外部) 灰圆 + 齿轮。 */
 .av-x { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; font-size: 15px; line-height: 1; user-select: none; cursor: pointer }
 .av-x.sm { width: 24px; height: 24px; font-size: 13px }
 .av-w { border-radius: 8px; background: color-mix(in srgb, var(--ink) 5%, #fff); border: .5px solid var(--line); box-sizing: border-box }
@@ -1043,6 +1045,10 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .av-h.h0 { background: #3d6fe0 } .av-h.h1 { background: #0f8a6c } .av-h.h2 { background: #c06a14 } .av-h.h3 { background: #8a49c0 }
 .av-h.h4 { background: #c23f6c } .av-h.h5 { background: #2b8aa3 } .av-h.h6 { background: #66762a } .av-h.h7 { background: #7a5f4e }
 .av-s { border-radius: 50%; background: #e4e7ec; color: var(--mute); cursor: default }
+.av-c { border-radius: 8px; background: var(--corps-logo) center / contain no-repeat; cursor: default }
+.sk-it > .av.av-c { background: var(--corps-logo) center / contain no-repeat }
+/* 系统作者在时间轴头行里的行内标识 (旧式消息头没有头像栏): 同一枚 logo, 替换原先的 tier emoji 占位。 */
+.au-c { display: inline-block; width: 14px; height: 14px; margin-right: 3px; vertical-align: -2px; border-radius: 4px; background: var(--corps-logo) center / contain no-repeat }
 
 /* 一行 = 头像栏 + 消息体; 我 (当前视角) 的话整行镜像, 靠右。 */
 .rv-msg.wb { flex-direction: row; align-items: flex-start; gap: 10px; margin: 0; padding: 0; position: relative }
