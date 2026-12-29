@@ -799,9 +799,9 @@ export const hintOf = (use: ToolUse, result: ToolResult | undefined): Hint | und
     // 回包的 id 就是这条 ask 在账本里的行 id —— 提示行凭它挂上 duty 的交代 (rolepage 的 deco.status)。
     case "chat_ask": return handoffFrom("tell", { ...a, name: str(a.name) ?? (Array.isArray(a.to) ? a.to[0] : a.to) }, j && { ...j, event: str(j.event) ?? str(j.id) }, out);
     case "delegate": return a.dryRun ? undefined : handoffFrom("dispatch", a, j, out);
-    case "clone_wizard": case "spawn_wizard": {
-      const via = tool === "clone_wizard" ? "clone" : "spawn";
-      return str(a.task) ? handoffFrom(via, a, j, out)
+    case "spawn": case "clone_wizard": case "spawn_wizard": {
+      const via = tool === "clone_wizard" || (tool === "spawn" && str(a.from)) ? "clone" : "spawn";
+      return str(a.text) ?? str(a.task) ? handoffFrom(via, a, j, out)
         : { k: "born", via, ...out, name: stripSigil(str(j?.name) ?? str(a.name) ?? ""), text: str(a.description) ?? "" };
     }
     case "stop_wizard": return { k: "stop", ...out, name: stripSigil(str(j?.name) ?? str(a.name) ?? ""), end: (str(j?.mode) ?? str(a.mode) ?? "end") === "end", forgotten: j?.forgotten === true, turn: str(a.turn) };

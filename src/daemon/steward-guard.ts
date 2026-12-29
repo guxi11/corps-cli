@@ -2,7 +2,7 @@
 // 它一接到活就忘 —— 自己改一片代码, 全群排在它后面。所以在 PreToolUse 上由守护进程拦:
 // 改文件 / 开子代理一律拒; 读代码放行 (人 2026-10-20 定的口径: 只拦「写」这一面)。
 // 其余自己查 (状态命令、外部工具) 每轮限 budget 次。
-// 拒的理由写成改道说明 —— 模型读 deny reason 就知道下一步是 delegate。
+// 拒的理由写成改道说明 —— 模型读 deny reason 就知道下一步是派出去 (spawn / chat_ask)。
 
 import { isOurToolRef } from "../shared/brand-ids.js";
 import { BASH_CMD, unquote } from "../shared/repl-script.js";
@@ -94,7 +94,7 @@ const commandOf = (toolName: string, toolInput: unknown): string => {
   return text.replace(/\s+/g, " ").trim().slice(0, 120);
 };
 
-const DELEGATE = "`delegate({task, name, description})` 交出去 (task 写目标加你知道的背景; 接活者在同一个 room 看得到人的话时别复述原话, 只写补充与验收标准)";
+const DELEGATE = "`spawn({description, text, tier})` 新起一个、或 `chat_ask({to, text})` 交给已有的人 (text 写目标加你知道的背景; 接活者在同一个 room 看得到人的话时别复述原话, 只写补充与验收标准)";
 const handsReason = (toolName: string): string =>
   toolName === "REPL"
     ? `你是这个群的领主, 这段 REPL 在亲手干活 (写文件 / 开子代理) —— 领主一律不做, 用 ${DELEGATE}。这是守护进程拦的, 重试结果一样。`

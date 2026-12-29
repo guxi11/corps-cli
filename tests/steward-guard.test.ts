@@ -90,10 +90,10 @@ t("REPL 开子代理 → 拒", () => {
 t("REPL 又读又写 → 按写拒", () => {
   assert.ok(probe("REPL", repl('await Read({ file_path: "/a" }); await Write({ file_path: "/b", content: "x" }); return 1;')));
 });
-t("REPL 非读 Bash 吃配额, 超额拒且理由指向 delegate", () => {
+t("REPL 非读 Bash 吃配额, 超额拒且理由指向 spawn / chat_ask", () => {
   const rs = runN(5, "REPL", repl('return await Bash({ command: "npm install" });'));
   assert.equal(rs[3], undefined);
-  assert.ok(rs[4]?.reason.includes("delegate"));
+  assert.ok(rs[4]?.reason.includes("spawn(") && rs[4]?.reason.includes("chat_ask("));
 });
 t("REPL 纯计算 (无可识别调用) 仍按 look 吃配额", () => {
   const rs = runN(5, "REPL", repl("return 1 + 1;"));

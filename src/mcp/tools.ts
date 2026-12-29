@@ -18,7 +18,7 @@ import { DAEMON_TOKEN_HEADER, readDaemonToken } from "../shared/daemon-token.js"
 import { EFFORTS } from "../shared/effort.js";
 import { TIERS } from "../shared/config.js";
 import { present, recovery } from "./output.js";
-import { askText, listArg, withNote } from "./args.js";
+import { askText, delegateRoute, listArg, spawnText, withNote } from "./args.js";
 import { envOf } from "../shared/home.js";
 import { MCP_SERVER } from "../shared/brand-ids.js";
 
@@ -141,7 +141,7 @@ const unwrapCandidates = (r: DaemonReply) =>
 // 地址语法只有一套, 每个吃地址的工具都把它原样重述一遍: 模型单看一个 schema
 // 时没有别的地方能学到它, 而猜出来的地址会安静地指向另一个 wizard 的终端。
 const ADDRESS_DOC =
-  "成员的名字 —— 全机唯一, 它就是地址: 写裸名 `'fix'` 即可 (人面前的气泡头显示 `" + BRAND_EMOJI + " fix`, 所有成员同一个 emoji, 不随档位变; 成员之间与 rolepage 都显示裸名; 带 `'.fix'` 前缀也认, 旧的带 emoji 前缀写法同样认), 不分它住在哪个群。`''` = 你这个聊天的默认成员。永远别自己拼 key: wizard_roster / spawn_wizard / clone_wizard 返回的名字 (或 409 里的 `address`) 原样传回来。";
+  "成员的名字 —— 全机唯一, 它就是地址: 写裸名 `'fix'` 即可 (人面前的气泡头显示 `" + BRAND_EMOJI + " fix`, 所有成员同一个 emoji, 不随档位变; 成员之间与 rolepage 都显示裸名; 带 `'.fix'` 前缀也认, 旧的带 emoji 前缀写法同样认), 不分它住在哪个群。`''` = 你这个聊天的默认成员。永远别自己拼 key: wizard_roster / spawn 返回的名字 (或 409 里的 `address`) 原样传回来。";
 
 // 生 wizard 的三个工具共用: 模型名是口语, 落地的是 `/model` 列表里最接近的那一项。
 const MODEL_DOC =
@@ -182,71 +182,59 @@ const ASK_KIND_DOC =
 const handoffSelf = (tool: string, brief: string) =>
   daemonPost("/wizard/handoff-self", { brief }).then((r) => unwrap(tool, r));
 
-const DELEGATE_DESC =
-      "派活一步到位: 给 task 或 taskFile+params。产出是一条 chat_ask —— 选中的成员收到一条 duty, 只能用 chat_reply 交代, 没有别的回执通道; 返回实际决定、目标、room 与档位, dryRun 只返回决定与简短理由。lead 只在复杂任务使用。planId 只记录 event 与 plan 的关联，daemon 不会代替 owner 推进 DAG。\n" +
-      "先按验收目标分清独立新活和原任务续篇。独立新活另派不等于强制新生, 允许复用近期实际材料相关、空闲且无职责占用的非 lead; 按本次难度派, 不因同项目、公共 AGENTS.md/CLAUDE.md 或词面重叠塞给已有 lead。自动复用要求实质上下文证据、无 lead/任务占用、成本合适; 其余白板 spawn。难度看所需判断而非句长。给 light 前先过四问: 改哪里知道吗 / 要动 ≥3 个文件吗 / 要 push·发版·合并·迁移吗 / 有能自动跑的验收吗; 四问全过才 light, 定位、多文件、发布类、靠人验收一律 standard, 拿不准 standard; 只有复杂方案判断、疑难升级或安全/并发/架构等高风险审查才显式 hard。\n" +
-      "task 不复述提问者所在 room 里人已经说过的话: 接活者就在那个 room、人的原话它看得到时, 只写人话里没有的补充 (目标 / 验收标准 / 指哪条消息 id); 只有它看不到那条话 (dm / adhoc, 或新生不在那个 room) 才带原话。\n" +
-      "你不同意就**显式推翻**: `to` 用于人明确指定或已确认必需的上下文连续性, `spawn:true` 硬要新的, `force:true` 只越过缓存成本门控, 不放宽自动复用的相关性。后一步依赖前一步产出的串行链整件交给一个执行者 (或 lead), 别拆成多次 delegate 接力; 复杂任务用 `lead:true`: lead 建 plan，按阶段创建执行者并验收；简单任务直接派活、不建 plan。并行改同一仓库的多个执行者要各自的 git worktree: delegate 不能指定目录, 这种活由 lead 建 worktree 后用 `spawn_wizard({cwd, task})` 派 (见其 `cwd`)。回包里的 `name` 是落定的执行者名字。\n" +
-      DISPATCH_SAID_DOC + RESULT_IS_JSON_TEXT;
-
+// delegate 已退役 (人拍板 2026-12-29: 自动选人 40 天零复用, 不修它, 删): 只剩别名给缓存了旧工具表的 pane,
+// 带 `to` 转 chat_ask, 其余转 spawn (args.ts `delegateRoute`)。schema 照旧 (strict: 旧调用的每个字段都得认得),
+// 描述只给一句 —— 别名不进 tools/list, 没有模型会读到它。
 const DELEGATE_SCHEMA = {
-      // task 与 taskFile 二选一 (§8): 不存在「task 作摘要」的用法 —— 旧 daemon 会把
-      // task 当正文投出去, 摘要进 pane 就等于静默丢卡。选人/选档/description 由
-      // daemon 用展开文本或 params.header 派生 (阶段 2)。
-      task: z.string().optional().describe("这件活的正文, 与 `taskFile` 二选一。给了 `taskFile` 就别再给 task —— 守护进程用展开后的全文派生选人与默认 description。写清目标与交付, 带文件名 / 模块名帮助找上下文。接活者就在提问者所在的 room、人的原话它看得到时, 别复述原话 —— 只写补充与验收标准, 要指就写那条消息 id。公共规则文件或同目录不构成复用理由; 不要把独立核查改写成原 lead 的附加交付。"),
-      taskFile: z.string().optional().describe("模板文件路径, **相对你的工作区**的相对路径 (绝对路径与 `~` 开头一律 400)。给了它, 投递正文由 daemon 用模板 + `params` 展开; 与 `task` 至少给一个。"),
-      params: z.record(z.string()).optional().describe("`taskFile` 模板里 `{{name}}` 占位符的参数值 (全为字符串)。缺参数 / 多余参数都会被 400 拒绝。"),
-      for: z.string().optional().describe(FOR_DOC),
-      name: z.string().optional().describe("可选的新成员短名, 不是已有执行者的地址 (指定已有执行者用 to)。推荐省略或空白，新建时由 daemon 分配全机唯一中性英文名，职责另存; 复用时忽略。"),
-      description: z.string().optional().describe("可选的新成员职责, 一句话。省略或空白 = 取 task 摘要; 复用时忽略。"),
-      tier: z.enum(TIERS).optional().describe("本次任务难度及 spawn 档位 (mini / light / standard / hard / ultra)。给 light 前先过四问 (改哪里知道吗 / 要动 ≥3 个文件吗 / 要 push·发版·合并·迁移吗 / 有能自动跑的验收吗): 四问全过才 light, 其余 standard, 拿不准 standard; lead 默认 hard。只有复杂方案判断、疑难升级或安全/并发/架构等高风险审查才 hard; ultra 只给真正复杂 / 重要 / 策略性的事, 且建 ultra 时必须同时拉一个 standard 进同一 room 承担执行 (ultra 禁止亲自 push、禁止做简单 / 机械的活)。显式 tier 覆盖默认, 按所需判断而非句长选。复用已有成员不会切换它的模型。"),
-      to: z.string().optional().describe("显式选定已有成员 (名字), 绕过自动选人。仅在人明确指定执行者或必需上下文已确认时使用; 不能仅因同项目或已有 lead 在场。原任务续篇用 chat_ask 指回原活。"),
-      spawn: z.boolean().optional().describe("推翻默认: 不看候选, 一定白板 spawn。"),
-      force: z.boolean().optional().describe("越过冷门控: 缓存冷且 ctx ≥100k 的候选默认不转; 确认这件活真依赖它那段上下文才给 true。"),
-      lead: z.boolean().optional().describe("复杂任务由 lead 统筹并逐阶段维护 plan；简单任务不要建 plan。产出是一条 chat_ask —— 结果由你在它交代后自己收口。"),
-      planId: z.string().optional().describe("这次派活归属的 plan id。仅关联event供owner的闲时提醒判断，不会自动推进plan；补充同一event时沿用关联。"),
-      room: z.string().optional().describe(ROOM_DOC + " 给了就把这条 chat_ask 落在这个 room (选中的子 agent 以 spawn 免审入群; 你须是该 room 成员)。"),
-      dryRun: z.boolean().optional().describe("只要默认决定与理由, 不执行。"),
-    };
-
-const runDelegate = async (tool: string, a: z.infer<z.ZodObject<typeof DELEGATE_SCHEMA>>) => {
-  if (a.task === undefined && a.taskFile === undefined)
-    return fail(`${tool}: ` + "`task` 与 `taskFile` 至少给一个 (后者是相对你工作区的模板路径, 由 daemon 展开)");
-  return unwrap(tool, await daemonPost("/dispatch", a));
+  task: z.string().optional(), taskFile: z.string().optional(), params: z.record(z.string()).optional(),
+  for: z.string().optional(), name: z.string().optional(), description: z.string().optional(),
+  tier: z.enum(TIERS).optional(), to: z.string().optional(), spawn: z.boolean().optional(), force: z.boolean().optional(),
+  lead: z.boolean().optional(), planId: z.string().optional(), room: z.string().optional(), dryRun: z.boolean().optional(),
 };
 
-// 生孩子与克隆是两个操作, 不是一个开关的两档: 一个白纸起步、可以去别的目录;
-// 一个 fork 调用方此刻的上下文、必须留在原地。拆成两个工具, 模型选的是动词,
-// 而不是在一个布尔上猜。两者落到同一条路由 (`inherit` 由工具定死)。
+const runDelegate = async (a: z.infer<z.ZodObject<typeof DELEGATE_SCHEMA>>) => {
+  const r = delegateRoute(a);
+  if (!r.ok) return fail(`delegate: ${r.error}`);
+  return unwrap(r.tool, await daemonPost(r.path, r.body));
+};
+
+// 生一个成员只有一个动词 `spawn`: 不给 `from` = 白板起步 (可去别的目录 `cwd`), 给 `from` = fork 那个成员此刻的
+// 上下文 (必须留在它的工作区)。以前拆成 spawn_wizard / clone_wizard 两个工具, 实测 40 天 clone 只调了 2 次 ——
+// 「带不带上下文」由一个有名字的参数说清楚, 比两个几乎同形的工具便宜。两者落到同一条路由 (`inherit` = 有没有 from)。
 const offspringShape = {
   description: z.string().describe("它负责什么, 一句话。它会写进它的系统提示, 也会出现在名册里让别人看到。"),
   name: z.string().optional().describe("它的名字 (如 'docs'、'fix', 带不带 '.' 都行)。全机唯一。推荐省略，由 daemon 分配中性英文名，职责另存。"),
-  task: z.string().optional().describe("就位后立刻开一条 duty 派下去 (等同一次 chat_ask)。省略则它就位待命。"),
-  // 出生投递 (bearAs 内直接 acceptPeerDispatch) 不经 tell 的模板展开入口 —— 第一期
-  // 不接 taskFile。声明出来是为了显式报错: 没声明的字段会被 zod 静默剥掉, 调用方
-  // 会以为模板生效了而实际投出去的是空/残正文。
-  taskFile: z.string().optional().describe("(第一期不支持, 传了报错) 模板正文请改用 delegate 的 `taskFile`+`params`。"),
-  params: z.record(z.string()).optional().describe("(第一期不支持, 传了报错) 同 `taskFile`。"),
+  text: z.string().optional().describe("就位后立刻开一条 duty 派下去的正文 (等同一次 chat_ask)。省略则它就位待命。"),
+  task: z.string().optional().describe("`text` 的旧名。"),
   chat: z.string().optional().describe("把它生在另一个聊天里 (wizard_roster 里的 home 聊天名)。省略 = 你自己的聊天, 这是绝大多数情况。"),
-  tier: z.enum(TIERS).optional().describe("按难度选档 (由轻到重), 按 wrc.defaultCli 取 `models.backends.<backend>.tiers` 的 model / effort; mini = 机械一步, light = 范围清楚的低风险 coding / 跑腿, standard = 其他常规任务, hard = 复杂方案判断、疑难升级或安全/并发/架构等高风险审查, ultra = 只给真正复杂 / 重要 / 策略性的架构取舍、疑难排障与关键决策 (禁止 ultra 亲自 push、禁止做简单 / 机械的活; 建 ultra 时同时拉一个 standard 进同一 room 承担执行)。给 light 前先过四问 (改哪里知道吗 / 要动 ≥3 个文件吗 / 要 push·发版·合并·迁移吗 / 有能自动跑的验收吗): 四问全过才 light, 其余 standard; 省略时保持 CLI 默认 (clone 继承来源档位); 显式 model / effort 优先。返回里的 via 说明每项来自显式、档位还是继承。当前各档见宪章或 config_get({path:'models'})。"),
+  tier: z.enum(TIERS).optional().describe("按难度选档, 轻→重 mini / light / standard / hard / ultra, 怎么选见宪章「编排」(四问); 按 wrc.defaultCli 取 `models.backends.<backend>.tiers` 的 model / effort。省略 = CLI 默认 (fork 时继承来源档位); 显式 model / effort 优先, 回包的 via 说明每项来自哪里。"),
   model: z.string().optional().describe(MODEL_DOC),
   effort: z.enum(EFFORTS).optional().describe(EFFORT_DOC),
-  planId: z.string().optional().describe("若task属于现有plan，指定plan id以关联派活event；plan仍由owner显式更新。"),
+  planId: z.string().optional().describe("若这件活属于现有plan，指定plan id以关联派活event；plan仍由owner显式更新。"),
   for: z.string().optional().describe(FOR_DOC),
   room: z.string().optional().describe(ROOM_DOC + " 给了就让它在那个 room 里入座 (via spawn, 免审) 并把这件活落在那儿 (你须是该 room 成员; 认不出 / 不是成员在生之前就拒, 派活失败回包 dispatched:false + dispatchError); 省略 = 你的 room。"),
 };
 
-type Offspring = { lead?: boolean; description: string; name?: string; task?: string; taskFile?: string; params?: Record<string, string>; from?: string; cwd?: string; chat?: string; room?: string; model?: string; effort?: string; tier?: string; planId?: string; for?: string };
+const CWD_DOC = "它的工作区绝对路径 (只对白板; 给了 `from` 就留在来源的工作区, 两者同给报错)。省略 = 跟你同一个目录。创建后仍归你管理。并行改同一仓库的执行者用它指向各自的 git worktree: 你先建 (`git worktree add .claude/worktrees/<slug> -b wt/<slug> <基线>`, 基线写明是 HEAD 还是 main), 再把这个绝对路径传来。约定: 执行者只在该目录与分支里改、提交, 不 push、不碰主工作区; **合并与清理归你** —— 在主工作区按序 `git merge --no-ff wt/<slug>`, 冲突自己解 (看不懂语义就 chat_ask 回原执行者), 跑完测试再 `git worktree remove` + `git branch -d`, 并 stop_wizard 它。注意: ① worktree 是干净检出, 没有 node_modules / dist / .env —— 依赖不变时软链主仓的 node_modules, 改了依赖才在里面装; ② 工作区记忆 (读 / `wizard_remember scope=workspace`) 的 key 会把 worktree 折回主仓 (约定位置 `.claude/worktrees/<x>` 或任意 git linked worktree), 所以它读写的就是主仓那份, 正文里不用复述; ③ 本机仅 3.7GB 内存, 同时活着的 worktree 执行者别超过两个, 交差即收。";
+const LEAD_DOC = "true = 它负责统筹复杂任务；只创建当前阶段需要的成员，用 plan_create({steps}) 拆步。配 `tier:\"hard\"`。";
+const FROM_DOC = "fork 谁此刻的上下文 —— 成员的名字 ('fix' / '.fix'; 写你自己的名字 = fork 你自己)。它开局就拥有来源读过的一切, 来源毫发无损; 仍归你管 (占你的名额), 留在来源的工作区。来源必须已经有会话 (说过话), 否则 409; 来源正在干活时拿到的是它此刻为止的上下文。省略 = 白板, 不带任何人的上下文。";
 
-const bear = (tool: string, inherit: boolean) => async (a: Offspring) => {
-  // 见 offspringShape 的 taskFile 注释: 出生投递没有模板展开这一站。
+type Offspring = { lead?: boolean; description: string; name?: string; text?: string; task?: string; taskFile?: string; params?: Record<string, string>; from?: string; cwd?: string; chat?: string; room?: string; model?: string; effort?: string; tier?: string; planId?: string; for?: string };
+
+/** `inherit` 由调用的那个名字定: `spawn` = 有没有 from; 旧别名 spawn_wizard / clone_wizard 照旧定死。 */
+const bear = (tool: "spawn" | "spawn_wizard" | "clone_wizard") => async (a: Offspring) => {
+  // 旧别名的 schema 还声明 taskFile / params, 只为显式报错: 出生投递没有模板展开这一站。
   if (a.taskFile !== undefined || a.params !== undefined)
-    return fail(`taskFile not supported on ${tool}; use delegate`);
-  return unwrap(inherit ? "clone_wizard" : "spawn_wizard", await daemonPost("/wizard/clone", {
+    return fail(`taskFile not supported on ${tool}; 把正文写进 text`);
+  const body = spawnText(a);
+  if (!body.ok) return fail(`${tool} failed: ${body.error}`);
+  const inherit = tool === "clone_wizard" || (tool === "spawn" && !!a.from?.trim());
+  if (tool === "spawn" && inherit && a.cwd) return fail("spawn failed: `from` (fork 上下文) 必须留在来源的工作区, 不能同时给 `cwd` —— 要去别的目录就白板 spawn (不给 from)");
+  return unwrap(tool, await daemonPost("/wizard/clone", {
     inherit,
     description: a.description,
     ...(a.name ? { name: a.name } : {}),
-    ...(a.task ? { task: a.task } : {}),
+    ...(body.text ? { task: body.text } : {}),
     ...(a.from ? { from: a.from } : {}),
     ...(a.planId ? { planId: a.planId } : {}),
     ...(a.cwd ? { cwd: a.cwd } : {}),
@@ -262,16 +250,30 @@ const bear = (tool: string, inherit: boolean) => async (a: Offspring) => {
 
 const OFFSPRING_TAIL =
   "选 `tier:\"ultra\"` 时只给真正复杂 / 重要 / 策略性的事, 并同时拉一个 `tier:\"standard\"` 进同一 room 承担执行 (ultra 禁止亲自 push、禁止做简单 / 机械的活)。" +
-  "名字全局唯一: 撞上的成员静默超过一天就直接顶掉它、名字归新的; 撞上一个还在的成员返回 409, 附 `alive` / `busy` / `idleForMs` —— 据此分辨它是真在干活 (换个名字) 还是冷绑定 (先 stop_wizard 再同名重生); 返回里的 `name` 是落定的名字。 它自己也能再生克隆, 层级不限; 名下同时活着的有上限。" + " " + DISPATCH_SAID_DOC + RESULT_IS_JSON_TEXT;
+  "名字全局唯一: 撞上的成员静默超过一天就直接顶掉它、名字归新的; 撞上一个还在的成员返回 409, 附 `alive` / `busy` / `idleForMs` —— 据此分辨它是真在干活 (换个名字) 还是冷绑定 (先 stop_wizard 再同名重生); 返回里的 `name` 是落定的名字。 它自己也能再生成员, 层级不限; 名下同时活着的有上限。" + " " + DISPATCH_SAID_DOC + RESULT_IS_JSON_TEXT;
+
+/** 旧 spawn_wizard / clone_wizard 的入参 (别名期: 旧调用的每个字段都得认得, strict 才不误拒)。 */
+const legacyOffspringShape = {
+  ...offspringShape,
+  taskFile: z.string().optional(),
+  params: z.record(z.string()).optional(),
+};
 
 // Every call builds a fresh server: the SDK binds one server to one transport (and
 // JSON-RPC ids are per-connection), so a daemon-side http endpoint that serves many
 // clients must not share a registry across them.
-export const createCorpsServer = (): McpServer => {
+//
+// `aliases`: 已摘牌的旧工具名 (delegate / spawn_wizard / clone_wizard / notify / route_candidates) 只挂在
+// **tools/call** 请求上 —— 在跑的 pane 开局就缓存了旧工具表, 它们调旧名仍要成功; 新开的 pane 走 tools/list,
+// 看不见它们 (每个列出来的工具都占模型上下文)。daemon 的 http 入口每个请求一个 server, 按请求方法决定;
+// stdio 入口 (mcp/server.ts) 进程即会话, 列表与调用同源, 不挂。下一个版本删别名路由。
+export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer => {
   const server = new McpServer(
     { name: MCP_SERVER, version: "0.0.1" },
     { capabilities: { tools: {} } },
   );
+  const registerAlias: typeof server.registerTool =
+    opts.aliases ? server.registerTool.bind(server) : ((() => undefined) as never);
 
   // 人侧 / 罕用的工具 (30 天零调用: 本机会话清单与改接、聊天目录) 不进默认
   // 工具面 —— 每个注册的工具都占模型的上下文, 而这些要么人在 IM 里有对应命令 (`/sessions`
@@ -356,7 +358,7 @@ export const createCorpsServer = (): McpServer => {
 
   server.registerTool("plan_create", {
     title: "Create a plan (a batch of self-dispatched duties)",
-    description: "为复杂任务立计划 = 一次开出 N 条 duty 给自己 (或指定成员): 每步 `{key, text, after?: [前面步骤的 key], to?, oracle?}`, 按序落账, 回 key → 消息 id。`after` 只许指前面的步骤 (或已有 duty 的完整消息 id), 前置全 done 之前该步不唤醒, 前置 done 后 daemon 恰叫醒处理人一次 (「轮到你了」); `to` 缺省 = 你自己 (自派步骤只记账, 不进企微、不算回合末欠账)。轮到某步时自己做, 或 chat_ask / delegate 派子件 (带 `for=<该步 id>`), 做完 chat_reply done 关该步; 步骤要改就 chat_ask 带 `amend=<id>` 原位改 text / after / to, 不想做了 chat_reply canceled。`for` 缺省 = 本轮唤醒你的那条 duty (这些步骤挂在它名下); `room` 缺省 = 本轮缺省 room。`oracle` 写进该步正文 (判据)。(plan 记录已退役, 旧写法 title / tasks 不再接受。)",
+    description: "为复杂任务立计划 = 一次开出 N 条 duty 给自己 (或指定成员): 每步 `{key, text, after?: [前面步骤的 key], to?, oracle?}`, 按序落账, 回 key → 消息 id。`after` 只许指前面的步骤 (或已有 duty 的完整消息 id), 前置全 done 之前该步不唤醒, 前置 done 后 daemon 恰叫醒处理人一次 (「轮到你了」); `to` 缺省 = 你自己 (自派步骤只记账, 不进企微、不算回合末欠账)。轮到某步时自己做, 或 chat_ask / spawn 派子件 (带 `for=<该步 id>`), 做完 chat_reply done 关该步; 步骤要改就 chat_ask 带 `amend=<id>` 原位改 text / after / to, 不想做了 chat_reply canceled。`for` 缺省 = 本轮唤醒你的那条 duty (这些步骤挂在它名下); `room` 缺省 = 本轮缺省 room。`oracle` 写进该步正文 (判据)。(plan 记录已退役, 旧写法 title / tasks 不再接受。)",
     inputSchema: {
       room: z.string().optional().describe(ROOM_DOC),
       for: z.string().optional().describe(FOR_DOC),
@@ -390,15 +392,20 @@ export const createCorpsServer = (): McpServer => {
     {
       title: "Say something in a room",
       description:
-        "在一个 room 里说一句 (不开 duty、不关账)。绑定 room 里这一行就真的进企微; dm / adhoc 只在 rolepage。派活 ack / 中间进展 / 只是想让别人看见一句话, 都用它。`to` 只指出对谁说, 不唤醒、不开 duty —— 要对方交代就用 chat_ask。room 给 `chat:<topic_id>` (已知频道 id; 频道本身没有 room) = 在该频道发新帖: 帖子发出后开 `topic:<频道>/<post_id>` room (你入座); 飞书话题群同理 —— room 给话题群的 id `feishu:chat:<chat_id>` = 在群里开新话题, 开 `feishu:thread:<chat_id>/<根消息 id>` room, 这句话记在新 room 里, 回包带 `room` / `post`; 发帖失败 → 报错、不落行; 发出了但拿不到 post_id → 回包 ok 带 `warning`、没有新 room。除此之外, 帖子 room 里说话一律评论回根帖。",
+        "在一个 (或一组) room 里说一句 (不开 duty、不关账、不唤醒谁)。绑定 room 里这一行就真的进企微; dm / adhoc 只在 rolepage。派活 ack / 中间进展 / 只是想让别人看见一句话 / 长活跑完通知另一个群, 都用它。`to` 只指出对谁说, 不唤醒、不开 duty —— 要对方交代就用 chat_ask。room 给 `chat:<topic_id>` (已知频道 id; 频道本身没有 room) = 在该频道发新帖: 帖子发出后开 `topic:<频道>/<post_id>` room (你入座); 飞书话题群同理 —— room 给话题群的 id `feishu:chat:<chat_id>` = 在群里开新话题, 开 `feishu:thread:<chat_id>/<根消息 id>` room, 这句话记在新 room 里, 回包带 `room` / `post`; 发帖失败 → 报错、不落行; 发出了但拿不到 post_id → 回包 ok 带 `warning`、没有新 room。除此之外, 帖子 room 里说话一律评论回根帖。",
       inputSchema: currentAddressSchema({
-        room: z.string().optional().describe(ROOM_DOC),
-        text: z.string().describe("要说的话 (markdown)"),
+        room: z.union([z.string(), z.array(z.string())]).optional().describe(ROOM_DOC + " 给一组 = 同一句发进每个 room (只给人看: 不能带 `to` / `interrupt`; 认不出的整条拒绝并列出来, 不会部分送达)。"),
+        text: z.string().describe("要说的话 (markdown)。头 (是谁说的) 由守护进程自动加, 别自己写。"),
         to: z.union([z.string(), z.array(z.string())]).optional().describe(TO_DOC),
         interrupt: z.boolean().optional().describe(INTERRUPT_DOC),
       }),
     },
     async ({ room, text, to, interrupt }) => {
+      // 多个 room = 原 notify 的落点与权限 (/room/notify: 逐个 room 认、整条要么全落要么全拒)。
+      if (Array.isArray(room)) {
+        if (to !== undefined || interrupt) return fail("chat_say failed: room 给了一组时只是发给人看, 不能带 `to` / `interrupt` —— 要点名就对单个 room 说");
+        return unwrap("chat_say", await daemonPost("/room/notify", { room, markdown: text }));
+      }
       const names = listArg(to);
       return unwrapNoted("chat_say", await daemonPost("/room/say", {
         ...(room ? { room } : {}),
@@ -419,7 +426,7 @@ export const createCorpsServer = (): McpServer => {
         to: z.union([z.string(), z.array(z.string())]).optional().describe(TO_DOC + " 开新 duty 时必填; 带 `amend` 时 = 改派给这一个成员。"),
         amend: z.string().optional().describe("原位修改一条仍开着的 duty (填它的消息 id) —— 不开新账: `text` 换正文、`after` 整份换前置 (无环; 空数组 = 清掉)、`to` 改派给另一个成员, 至少给一样。只有这条 duty 的提问方 / 本 room 的 host / 处理人的直属 parent 能改; 处理人不是你时 daemon 会叫醒它去读新的全文。省去「撤掉重开 + 下游级联重开」。"),
         text: z.string().optional().describe("(开新 duty 时必填) 这件活 / 这一问的正文。写清目标、交付与验收; 对方看不到你这一轮的上下文 —— 但它和你在同一个 room 时人说过的原话它看得到, 别复述 (要指就写那条消息 id); 只有它看不到那条话 (dm / adhoc / 不在那个 room) 才带原话。"),
-        task: z.string().optional().describe("`text` 的别名 (delegate / spawn_wizard / clone_wizard 管正文叫 task); 请写 text。"),
+        task: z.string().optional().describe("`text` 的旧名; 请写 text。"),
         kind: z.enum(["ask", "task"]).optional().describe(ASK_KIND_DOC),
         after: z.array(z.string()).describe("前置: 这些消息 id 的 duty 全部 done 之前不唤醒它 (跨 room 也行)。省略 = 无前置。").optional(),
         for: z.string().optional().describe(FOR_DOC),
@@ -734,7 +741,7 @@ export const createCorpsServer = (): McpServer => {
     {
       title: "List every chat and its sessions",
       description:
-        "(罕用 · 同 IM `/chats`) 每个聊天的名字与住在那里的成员。只在要给 notify / spawn 的 `chat` 找聊天名时用; 找成员用 wizard_roster。",
+        "(罕用 · 同 IM `/chats`) 每个聊天的名字与住在那里的成员。只在要给 chat_say / spawn 找聊天名时用; 找成员用 wizard_roster。",
       inputSchema: {},
     },
     async () => unwrap("list_chats", await daemonPost("/chats/list", {})),
@@ -779,26 +786,10 @@ export const createCorpsServer = (): McpServer => {
       })),
   );
 
-  server.registerTool(
-    "notify",
-    {
-      title: "Post a message into a room for people to read",
-      description:
-        "把一段 markdown 发进一个或多个 room **给人看**: 不唤醒任何成员、不点名、不开 duty。绑定 room 里它作为一条消息进企微 (气泡头自动署你的名字), dm / adhoc 只在 rolepage。和 chat_say 的区别只在落点: notify 发去别的 room, chat_say 说在你此刻所在的 room。长活跑完通知另一个群、批量克隆收工后把汇总播给发起方、定时任务把结论送到该看的人那里, 都用它。\n" +
-        "给谁看是 room 的事 —— 说话的对象是 room, 不再是某个收件人。",
-      inputSchema: currentAddressSchema({
-        room: z
-          .union([z.string(), z.array(z.string())])
-          .optional()
-          .describe(ROOM_DOC + " 可以给一组; 认不出的整条拒绝并列出来, 不会部分送达。省略 = 唤醒你这一轮的 room。"),
-        markdown: z.string().describe("正文, markdown。头 (是谁发的) 由守护进程自动加, 别自己写。"),
-      }),
-    },
-    async ({ room, markdown }) =>
-      unwrap("notify", await daemonPost("/room/notify", {
-        ...(room === undefined ? {} : { room: Array.isArray(room) ? room : [room] }),
-        markdown,
-      })),
+  // notify 并入 chat_say (room 给数组 / 别的 room 走同一条 /room/notify 路由): 只留别名。
+  registerAlias("notify", { title: "notify (merged into chat_say)", description: "已并入 chat_say。",
+    inputSchema: currentAddressSchema({ room: z.union([z.string(), z.array(z.string())]).optional(), markdown: z.string() }) },
+    async ({ room, markdown }) => unwrap("notify", await daemonPost("/room/notify", { ...(room === undefined ? {} : { room: Array.isArray(room) ? room : [room] }), markdown })),
   );
 
   server.registerTool(
@@ -806,7 +797,7 @@ export const createCorpsServer = (): McpServer => {
     {
       title: "Send a local file / image into a room",
       description:
-        "把本机一个文件作为**图片 / 文件 / 语音 / 视频消息**发进 room —— notify 的媒体版, 同样不唤醒谁、不开 duty。截图、图表、导出报表、日志包要给人时用它, 别只在回复里写一个本地路径 (人那边打不开)。\n" +
+        "把本机一个文件作为**图片 / 文件 / 语音 / 视频消息**发进 room —— chat_say 的媒体版, 同样不唤醒谁、不开 duty。截图、图表、导出报表、日志包要给人时用它, 别只在回复里写一个本地路径 (人那边打不开)。\n" +
         "`kind` 省略按扩展名定: png/jpg/jpeg/gif → image, mp4 → video, amr → voice, 其余 → file。上限按 room 所在传输: 企微 图片 / 视频 mp4 ≤10MB、语音只收 amr ≤2MB、文件 ≤20MB; 飞书 图片 ≤10MB、文件 ≤30MB。超了直接报错并告诉你怎么改 (大图改 `kind:\"file\"`)。\n" +
         "`re` 只把这行挂到那条消息的线程上 —— 它不关任何 duty, 要交代就另调 chat_reply。\n" +
         "**只能发往有人看得见的 room**: 绑定企微的群 / 单聊 / 频道帖照常; dm / adhoc 这类只在 rolepage 里存在的 room 会被拒绝 (文件到不了人那边), 要给人就发去绑定 room。",
@@ -982,7 +973,7 @@ export const createCorpsServer = (): McpServer => {
         to: z.string().optional().describe("要改谁: 成员的地址 (分身名 / 领主名, 例如 `corps-2` 或 `.corps-2`)。不传 = 改自己。"),
         name: z.string().optional().describe("新名字, 1-32 位字母/数字/`_`/`-`, 全机唯一。分身 = 新领主名 (不以 -数字 结尾)。不改就别传。"),
         description: z.string().optional().describe("一句话职责, 例如 '盯 corps 主仓的重构与发版'。不改就别传。"),
-        expertise: z.string().optional().describe("一句话专长: 熟哪块代码 / 领域, 例如 'rolepage 前端 (web/chat.js · role-view)'。名册与 delegate 候选行都显示它, 任务与它重叠时可据此选择。传 '-' 清掉。"),
+        expertise: z.string().optional().describe("一句话专长: 熟哪块代码 / 领域, 例如 'rolepage 前端 (web/chat.js · role-view)'。名册显示它, 派活时可据此选人。传 '-' 清掉。"),
       }),
     },
     async ({ to, name, description, expertise }) =>
@@ -1023,25 +1014,13 @@ export const createCorpsServer = (): McpServer => {
       })),
   );
 
-  server.registerTool(
-    "route_candidates",
-    {
-      title: "Who could take this task",
-      description:
-        "一件活要不要转给已有成员时调它。只返回按 limit 截断的候选文本，不包含完整诊断或未展示候选。候选排序不等于推荐追加任务；独立新活按本次难度 delegate，同一验收目标的续篇直接 chat_ask 原来接活的那个。",
-      inputSchema: {
-        task: z.string().describe("这件活及验收目标, 原话或一句概括都行。文件名 / 模块名 / 函数名帮助找线索; 公共规则文件、同工作区和关键词重叠不证明是同一任务。"),
-        cwd: z.string().optional().describe("这件活落在哪个工作区。省略 = 你自己的工作区。"),
-        tier: z.enum(TIERS).optional().describe("与 delegate 相同的本次任务档位；省略按任务判断。"),
-        force: z.boolean().optional().describe("与 delegate 相同，仅越过冷缓存成本门槛。"),
-        limit: z.number().optional().describe("最多列几个候选 (1-20, 默认 5)。"),
-      },
-    },
+  registerAlias("route_candidates", { title: "route_candidates (retired alias)", description: "已摘牌 (下个版本删)。",
+    inputSchema: { task: z.string(), cwd: z.string().optional(), tier: z.enum(TIERS).optional(), force: z.boolean().optional(), limit: z.number().optional() } },
     async ({ task, cwd, limit, tier, force }) =>
       unwrapCandidates(await daemonPost("/wizard/route", { task, ...(tier ? { tier } : {}), ...(force !== undefined ? { force } : {}), ...(cwd ? { cwd } : {}), ...(limit ? { limit } : {}) })),
   );
 
-  server.registerTool("delegate", { title: "Delegate a task (default decision by the daemon)", description: DELEGATE_DESC, inputSchema: currentAddressSchema(DELEGATE_SCHEMA) }, (a) => runDelegate("delegate", a));
+  registerAlias("delegate", { title: "delegate (retired alias)", description: "已退役: 带 to 转 chat_ask, 其余转 spawn。", inputSchema: currentAddressSchema(DELEGATE_SCHEMA) }, runDelegate);
   // 换模型和 spawn 时挑模型是同一条路: 守护进程在目标 pane 里打开 `/model` 列表,
   // 读出这台 CLI 此刻真有的每一项, 挑最接近的, 方向键移过去选中。
   server.registerTool(
@@ -1065,45 +1044,34 @@ export const createCorpsServer = (): McpServer => {
   );
 
   server.registerTool(
-    "spawn_wizard",
+    "spawn",
     {
-      title: "Spawn a blank child 成员",
+      title: "Spawn a child 成员 (blank, or forked from a member's context)",
       description:
-        "**从白板生**一个子成员 —— 新的 tmux pane、自己的全局名字 (裸名)、自己的职责, 归你管 (家谱里挂在你名下)。它**不继承你的任何上下文**, 只拿到身份。适合干一件与你手头无关的事, 或者要去别的目录 (`cwd`) / 别的聊天里干活。要一个开局就带着你读过的材料的, 用 clone_wizard。\n" +
-        "带上 `task` 就是在它就位的同时开一条 duty (等同一次 chat_ask), 省一次往返; 不带它就位待命, 之后用 chat_ask 找它。返回 name、cwd、继承状态、实际模型/档位与警告。" +
+        "生一个子成员 —— 新的 tmux pane、自己的全局名字 (裸名)、自己的职责, 归你管 (家谱里挂在你名下)。不给 `from` = **白板**, 不继承任何人的上下文, 只拿到身份 (可以去别的目录 `cwd` / 别的聊天); 给 `from` = **fork** 那个成员此刻的上下文, 开局就带着它读过的材料 (公共材料读一次再分出去)。\n" +
+        "带上 `text` 就是在它就位的同时开一条 duty (等同一次 chat_ask), 省一次往返; 不带它就位待命, 之后用 chat_ask 找它。已有成员接活不用它, 直接 chat_ask。返回 name、cwd、继承状态、实际模型/档位与警告。" +
         OFFSPRING_TAIL,
       inputSchema: currentAddressSchema({
         ...offspringShape,
-        cwd: z.string().optional().describe("它的工作区绝对路径。省略 = 跟你同一个目录。创建后仍归你管理。并行改同一仓库的执行者用它指向各自的 git worktree: 你先建 (`git worktree add .claude/worktrees/<slug> -b wt/<slug> <基线>`, 基线写明是 HEAD 还是 main), 再把这个绝对路径传来。约定: 执行者只在该目录与分支里改、提交, 不 push、不碰主工作区; **合并与清理归你** —— 在主工作区按序 `git merge --no-ff wt/<slug>`, 冲突自己解 (看不懂语义就 chat_ask 回原执行者), 跑完测试再 `git worktree remove` + `git branch -d`, 并 stop_wizard 它。注意: ① worktree 是干净检出, 没有 node_modules / dist / .env —— 依赖不变时软链主仓的 node_modules, 改了依赖才在里面装; ② 工作区记忆 (读 / `wizard_remember scope=workspace`) 的 key 会把 worktree 折回主仓 (约定位置 `.claude/worktrees/<x>` 或任意 git linked worktree), 所以它读写的就是主仓那份, task 里不用复述; ③ 本机仅 3.7GB 内存, 同时活着的 worktree 执行者别超过两个, 交差即收。"),
-        lead: z.boolean().optional().describe("true = 它负责统筹复杂任务；只创建当前阶段需要的成员，并由它显式维护 plan。配 `tier:\"hard\"`。"),
+        from: z.string().optional().describe(FROM_DOC),
+        cwd: z.string().optional().describe(CWD_DOC),
+        lead: z.boolean().optional().describe(LEAD_DOC),
       }),
     },
-    bear("spawn_wizard", false),
+    bear("spawn"),
   );
-
-  server.registerTool(
-    "clone_wizard",
-    {
-      title: "Clone a member, context and all",
-      description:
-        "**克隆**一个成员 —— fork 它此刻的上下文: 克隆开局就拥有它已经读过的一切 (规范、目录结构、刚啃完的那份文档), 不必重读; 被克隆的那个毫发无损。默认克隆你自己; `from` 点名就克隆别的成员 (比如一个已经把某个模块啃透的同伴) —— 克隆仍归你管 (占你的名额), 只是上下文来自它。克隆留在被克隆者的工作区。\n" +
-        "要白纸一张、或要去别的目录, 用 spawn_wizard。被克隆者正在干活时, 克隆拿到的是它此刻为止的上下文 —— 想要它读完再分: 等它那条 chat_reply, 或看 wizard_roster 的忙闲。\n" +
-        "带上 `task` 就是在它就位的同时开一条 duty (分叉本来就由第一句话触发, 省一次往返)。返回 name、cwd、继承状态、实际模型/档位与警告。" +
-        OFFSPRING_TAIL,
-      inputSchema: currentAddressSchema({
-        ...offspringShape,
-        from: z.string().optional().describe("克隆谁 —— 成员的名字 ('fix' / '.fix')。省略 = 克隆你自己。它必须已经有会话 (说过话), 否则返回 409。"),
-      }),
-    },
-    bear("clone_wizard", true),
-  );
+  // 旧名 (别名期): 缓存了旧工具表的 pane 仍调得通, 新 pane 看不见 —— 见 createCorpsServer 的 aliases。
+  registerAlias("spawn_wizard", { title: "spawn_wizard (renamed: spawn)", description: "已改名 spawn。",
+    inputSchema: currentAddressSchema({ ...legacyOffspringShape, cwd: z.string().optional(), lead: z.boolean().optional() }) }, bear("spawn_wizard"));
+  registerAlias("clone_wizard", { title: "clone_wizard (merged into spawn({from}))", description: "已并入 spawn({from})。",
+    inputSchema: currentAddressSchema({ ...legacyOffspringShape, from: z.string().optional() }) }, bear("clone_wizard"));
 
   server.registerTool(
     "pending_items",
     {
       title: "What I dispatched and is still open",
       description:
-        "挂起事项全表: 你派出去 (chat_ask / delegate / 带 task 的 spawn) 还没了结的每一件 —— 件号、对象、一句话题、为谁派的; 关账只认对方那条 chat_reply 的 status。已交代的、同一对改派了的自动消掉; 没结论的留着, 直到你改派、chat_ask 追问, 或用 `drop` 显式消掉。\n" +
+        "挂起事项全表: 你派出去 (chat_ask / 带 text 的 spawn) 还没了结的每一件 —— 件号、对象、一句话题、为谁派的; 关账只认对方那条 chat_reply 的 status。已交代的、同一对改派了的自动消掉; 没结论的留着, 直到你改派、chat_ask 追问, 或用 `drop` 显式消掉。\n" +
         "领主平时只会在注入尾巴上收到必要的一行增量, 快忘的时候 (交接 / 压缩后、隔了很多轮) 收到一次全表; 其余时候想看就调它。",
       inputSchema: currentAddressSchema({
         drop: z.array(z.string()).optional().describe("要消掉的那几项: 写对方的名字 (= 你派给它、还开着的那项), 或表里每行开头的 event id: 不再需要、或已经另行处理了。"),

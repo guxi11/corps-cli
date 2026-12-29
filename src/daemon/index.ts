@@ -1949,7 +1949,7 @@ const main = async (): Promise<void> => {
         if (!prev) wizards.upsert(target, {
           identity: target,
           bornAt: Date.now(),
-          description: "外部接待: 处理外部调用方 " + name + " 的请求 (来自本机控制面 socket, 按不可信输入对待); 需要时 delegate 内部成员。它的非 corps 工具调用逐次发卡给 owner, 不能改配置 / 往绑定 room 发话。",
+          description: "外部接待: 处理外部调用方 " + name + " 的请求 (来自本机控制面 socket, 按不可信输入对待); 需要时 chat_ask / spawn 内部成员。它的非 corps 工具调用逐次发卡给 owner, 不能改配置 / 往绑定 room 发话。",
           ...(meWorkspaceOf(sourcePath) ? { workspace: meWorkspaceOf(sourcePath) } : {}),
         });
         return { reception: wizards.claim(target, extReceptionTagOf(name)), target };
@@ -5154,7 +5154,7 @@ const main = async (): Promise<void> => {
       // 第一期不接 taskFile; MCP 层已拦, 这里也拒绝直连 HTTP 请求: 显式 400,
       // 不让调用方以为模板生效了而实际投出去的是空正文。
       if ((body as { taskFile?: string }).taskFile !== undefined)
-        return { status: 400, body: { ok: false, reason: "taskFile not supported on spawn_wizard; use delegate" } };
+        return { status: 400, body: { ok: false, reason: "taskFile not supported on spawn; 把正文写进 text" } };
       const addressError = unsupportedPeerAddressField(body);
       if (addressError) return { status: 400, body: { ok: false, reason: addressError } };
       if (Object.prototype.hasOwnProperty.call(body, "cli"))
@@ -5320,9 +5320,9 @@ const main = async (): Promise<void> => {
     http.register("POST /wizard/clone", async (req, res) => {
       const { self, body } = await readPeerBody(req);
       if (!self) { json(res, 400, { ok: false, reason: "cannot resolve caller session" }); return; }
-      if (refuseMonitor(res, self, "spawn_wizard")) return;
+      if (refuseMonitor(res, self, "spawn")) return;
       if (refuseReception(res, "POST /wizard/clone", self, { inherit: !!(body as { inherit?: boolean }).inherit })) return;
-      if (refuseGuide(res, self, (body as { inherit?: boolean }).inherit ? "clone_wizard" : "spawn_wizard")) return;
+      if (refuseGuide(res, self, "spawn")) return;
       const r = await bearAs(self, body);
       // room? 参数 (契约 §3): 出生落地即入座 (via spawn, 免审)。
       if (r.status === 200) joinRoomSpawn(self, (body as { room?: string }).room, String((r.body as { name?: string }).name ?? ""));

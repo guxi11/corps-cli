@@ -13,6 +13,13 @@
 - **BREAKING · 无新 plan 暂停 / 退休拦截语义**: 新写法的步骤就是 duty —— 没有 `paused`, 结束一个带未完成自派步骤的成员不再 409, 按 duty 规则撤账 (`leaveOps`); 旧 plan store 里已有的 plan 行为不变。
 
 - **提问方撤回自己问出去的 duty = `chat_reply({re, status:"canceled"})` (处理人是 wizard 也行)** — `judge` 的 `retirable` 原只认「开在人名下」, 现在不论处理人是谁, 提问方对自己问出去的账写显式 `canceled` / `passed` 即关账 (`done` 仍只有处理人 / 人能写); 被撤的 wizard 处理人由 judge 补进 `to`、`wakeTargets` 叫醒它知道一声。`pending_items.drop` 与 `room_duty_cancel` (提问者自己收自己的账, 不再设逾期 / 处理人已结束的闸; host 代收仍走原闸) 内部都转成这一条 `chat_reply canceled`; `room_duty_cancel` 暂不删。duty 的修改 / 撤回入口收敛为 `chat_ask({amend})` + `chat_reply(canceled)`, 不另起 `duty_amend`。
+- **BREAKING (MCP 工具面): 派活只剩两个动词 —— 问已有的人 `chat_ask`、生一个人 `spawn`** — 工具 45 → 41, tools/list 89,071 → 72,887 字节 (−18%)。人拍板见主群 msg 13 / 16, 方案 dm f4ef7936 [2]。
+  - `spawn_wizard` **改名 `spawn`**, 并吸收 `clone_wizard`: 不给 `from` = 白板, 给 `from` = fork 那个成员此刻的上下文 (写自己的名字 = fork 自己; `from` 与 `cwd` 同给报错)。第一件活的正文改叫 `text` (`task` 旧名静默收, 两者不同值才报错)。
+  - **删 `delegate`** (含 daemon 自动选人, 40 天零复用, 不修): 带 `to` 的用法就是 `chat_ask`, 其余就是 `spawn`。
+  - `notify` 并入 `chat_say`: `room` 可给一组 / 别的 room, 走原 `/room/notify` 的落点与权限 (一组 room 时不能带 `to` / `interrupt`)。`route_candidates` 摘牌。
+  - **别名期**: 上述五个旧名从 tools/list 摘掉, 但 daemon http 入口对 tools/call 请求照旧挂着 (`createCorpsServer({aliases})`, `daemon/mcp-http.ts` 按请求方法决定) —— 在跑的 pane 缓存了旧工具表, 调旧名仍成功 (`delegate` 带 `to` 转 chat_ask, 其余转白板 spawn: 缺 `tier` 给 standard, `lead` 给 hard; `taskFile` / `dryRun` 不再支持)。stdio 入口不挂。下个版本删别名路由与 `daemon/route.ts` 的候选逻辑。
+  - 宪章派活段 / 工具名册 / 领主手册 / ultra 硬约束 / lead 打法 / 领主手刹拒绝理由全部改指 `spawn` / `chat_ask` / `chat_say`; 「四问」不再在 spawn 的 tier 描述里重复。golden 字节 73,216 → 72,197 (executor 7970→7967 · host 12685→12465 · host-lead 17016→16783 · lead 12690→12493 · me 14652→14455 · ultra 8203→8034)。
+  - 读侧 (rolepage 提示行 / 克隆分叉点 / turn digest / 工具延迟趋势) 认新名 `spawn` (带 `from` = clone), 旧名照认。`tests/tool-aliases.test.ts`。
 
 ### Added
 - **原位修改一条开着的 duty (`amend`)** — 提问方 / 本 room 的 host / 处理人的直属 parent / 人可对仍开着的 `ask` / `task` 原位改 `text` / `after` / `to` (改派, 单收件人), 免去「撤掉重开 + 下游级联重开」。账本新增 `amend` op (`AmendOp`; 不占 seq、不镜像, fold 里覆盖该行的 text / after / to 并记 `amendedAt`, 老账本无此 op 照常重放); `judgeAmend` (纯) 校验权限、`after` 无环 (含跨 room 链)、改派对象须是成员、已关账 409、无变化 400; `hub.amend` 落盘后处理人不是修改者且改了正文 / 改派 / 清空前置 → 写一条 `sys:"amended"` 的 trigger 叫它读新全文, 改了 `after` → `reconcileAfter` 补唤醒。入口复用 `chat_ask` 的新参数 `amend=<消息 id>` (此时 `to` 可选、`text` / `after` / `to` 至少给一样), **没有新增工具**; rolepage 消息行标「✎ 已改」(`RoomMsg.amendedAt` / `self` 透出)。

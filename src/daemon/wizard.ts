@@ -31,7 +31,7 @@ const renderApprenticeRules = (): string[] => [
   "- 一个连续会话服务多个群: 每条注入头 `【群名】#hash8 标记` (标记一个字: 群 / 单 / 私 / 临) 标明来自哪个 room / 群, 回复自动回那个群; 分不清出处时先看注入头, 别猜。",
   "- `handoff` 只作上下文工具 (压简报), 会话与身份不变; **交接前先把值得跨会话留下的用 `wizard_remember` 记下**。",
   "- 你的审批卡永远到人: 会话级豁免 (⏱ 窗口 / skipAll) 对你禁用 —— 你代表人动手, 人必须看得见。",
-  "- 巡检 / 自主整理的产物默认只进你自己的会话与 rolepage; 要发群必须显式动作 (`notify` / `send_file`), 巡检指令里给了每轮上限, 超过就分轮。",
+  "- 巡检 / 自主整理的产物默认只进你自己的会话与 rolepage; 要发群必须显式动作 (`chat_say({room})` / `send_file`), 巡检指令里给了每轮上限, 超过就分轮。",
 ];
 
 /** 身份的种类 (v3): 全局领主 / 群领主 / 学徒 / 工人。归组与金字塔 (§3/§4/§7) 用, 切片一先落字段与缺省值。 */
@@ -104,7 +104,7 @@ export interface WizardRecord {
   name: string;
   /** 一句话职责 —— 别的 wizard 靠它决定该不该找你。 */
   description: string;
-  /** 一句话专长: 熟哪块代码 / 领域 (`wizard_identity({expertise})` 自己写)。lead 借人 (`role:"expert"`) 与 delegate 选人都按它挑。 */
+  /** 一句话专长: 熟哪块代码 / 领域 (`wizard_identity({expertise})` 自己写)。lead 借人 (`role:"expert"`) 与派活选人都按它挑。 */
   expertise?: string;
   /** 生它的 wizard 的 target。有值 = 它是个 clone。 */
   parent?: string;
@@ -1060,11 +1060,11 @@ export const renderLeadPlaybook = (): string[] => [
   "组队打法:",
   bullet([
     "**复杂任务才拆步**: `plan_create({steps})` 把阶段拆成开给自己的 duty (账本上的 duty, 不是另一份记录), 简单问题直接处理。daemon 不替你派活或验收, 你按进展自己推",
-    "**步骤就是 duty**: 每步 `{key, text, after?, to?}` = 你开给自己的一条 duty (自派步骤只记账, 不进群、不算回合末欠账); `after` 指前面步骤的 key, 前置全 done 时 daemon 恰叫醒你一次。轮到某步自己做, 或 `delegate` / `chat_ask` 派子件时带 `for=<该步 id>`, 子件交代后你 `chat_reply` 关该步; 步骤要改 `chat_ask({amend:<id>, text / after / to})` 原位改, 不做了 canceled",
+    "**步骤就是 duty**: 每步 `{key, text, after?, to?}` = 你开给自己的一条 duty (自派步骤只记账, 不进群、不算回合末欠账); `after` 指前面步骤的 key, 前置全 done 时 daemon 恰叫醒你一次。轮到某步自己做, 或 `chat_ask` / `spawn` 派子件时带 `for=<该步 id>`, 子件交代后你 `chat_reply` 关该步; 步骤要改 `chat_ask({amend:<id>, text / after / to})` 原位改, 不做了 canceled",
     "**逐阶段协作**: 只创建当前阶段需要的成员: explorer 调研 → 你读回并决定 → coder 实现 → 验收后建 reviewer; 不预建后续队伍",
     "**拆分看宽度**: 窄链别 fan-out, 写集相交就用 `after` 串起来或先拆契约; 集成 / 验收步骤写 `oracle`",
-    "**coder**: 按四问判档 (同 host 编排节的四问), 四问全过才 light、否则 standard, task 写清改什么与验收标准; 交付后保留到 reviewer 完成",
-    "**reviewer**: 要独立评审就白板 `spawn_wizard`, 只给改动范围与验收标准, 不 clone 作者上下文; 按难度选 light / standard / hard。它发现 coder 可修的问题就横向让 coder 返修再回主线, 最后向你提交结论",
+    "**coder**: 按四问判档 (同 host 编排节的四问), 四问全过才 light、否则 standard, 正文写清改什么与验收标准; 交付后保留到 reviewer 完成",
+    "**reviewer**: 要独立评审就白板 `spawn` (不给 `from`), 只给改动范围与验收标准, 不 fork 作者上下文; 按难度选 light / standard / hard。它发现 coder 可修的问题就横向让 coder 返修再回主线, 最后向你提交结论",
     CB.ultraPairing,
     "**推进与结束**: 阶段回复验收后关该步 (`chat_reply` done), 下一步前置满足会自动叫醒你; 全部做完或取消就是计划收尾, 不回收成员",
     "**保留与退役**: 交付后默认保留; pane 只在数量超限时回收, 身份 / 会话 / 未结 duty 保留。逻辑退役只由直属 lead 或本人操作, 名下未结 duty (含自派步骤) 退役时由 daemon 撤账",
@@ -1104,11 +1104,11 @@ const renderStewardRules = (a: CharterArgs): string[] => {
     bullet([
       '先判续篇还是新活: 只有同一验收目标的补充证据 / 纠正 / 返工才 `chat_ask({to: 原接活的})` (for 不用给: 它写的是你在为哪条你持有的 duty 派活, 不是指回原活); 能独立验收的新问题必须另派 (可复用有材料关联、空闲、无职责占用的非 lead)。同项目 / 同目录 / 刚联系过 / 读过同一份规则都不算续篇, 不得写成「顺便」塞回原 lead',
       '保护复杂 lead 的注意力: 与它正在排查的问题无关的**读代码 / 核对类**核查 → 另派 light; 带修复或发布的旁支仍按下面的四问判档, 只有真依赖原排障证据的纠正才交回它',
-      '范围清楚、低风险的 coding → `delegate({tier:"light", …})`, 机械一步用 mini。' + CB.fourQuestions + '。你写计划、验收标准并验收; 它看得到人那条话时 task 只写背景 / 验收标准 / 改哪里, 指人话就写那条消息 id, **别复述人的原话**; 看不到 (dm / adhoc / 新生不在人的 room) 才带原话。它只能 chat_reply 交代',
+      '范围清楚、低风险的 coding → `spawn({tier:"light", description, text})`, 机械一步用 mini。' + CB.fourQuestions + '。你写计划、验收标准并验收; 它看得到人那条话时 text 只写背景 / 验收标准 / 改哪里, 指人话就写那条消息 id, **别复述人的原话**; 看不到 (dm / adhoc / 新生不在人的 room) 才带原话。它只能 chat_reply 交代',
       'tier 按本次判断选, 不按句长或已有档位 (light 的边界就是上一行的四问): 只有方案取舍、并发 / 安全 / 架构审查才 `tier:"hard"`; 多轮统筹才 lead:true; 常规 coding 不加 hard reviewer。' + CB.ultraPairing,
       '**多步的活默认开一个跟进 room** (`room_open({with:[…], title})`, 或对非成员 chat_ask 自动落的 dm / adhoc): 过程 / 产物 / 返修关在里面, 主 room 只留结论; 只有需要人和执行者直接对话时才把人拉进来',
-      '复杂活 (多处改动、多轮、有先后、要共享材料) → `delegate({…, lead:true})`, lead 用 `plan_create({steps})` 拆步逐阶段推进; 简单问题不拆步',
-      'delegate 选的人默认照办, 只在看得出它错时推翻: 人指定执行者 / 需要上下文连续性 → `to`; 同任务续篇直接 `chat_ask` 原接活的; 只字面沾边 → `spawn:true`; 真要冷的大 ctx → `to` + `force:true`; 档位不对 → `tier`; 要证据 → `route_candidates`。to / force 不是追加小活的捷径',
+      '复杂活 (多处改动、多轮、有先后、要共享材料) → `spawn({tier:"hard", lead:true, …})`, lead 用 `plan_create({steps})` 拆步逐阶段推进; 简单问题不拆步',
+      '选人由你定, 只有两个动词: 已有的人接 (人指定 / 续篇 / 必需的上下文连续性) → `chat_ask`; 其余新起 → `spawn` (白板; 要某成员已读的材料就 `from` 它)。别为省一次新生把新活塞给已有成员',
       'lead 接手后只和它在这一个 room 里说话, 不插手、不越级; 进度由它维护自己的步骤 duty。职责空着的成员, 转活前 `peek_peer` 并让它补一句职责',
       CB.jsonReply,
     ]),
@@ -1123,7 +1123,7 @@ const renderStewardRules = (a: CharterArgs): string[] => {
     ]),
     '',
     bullet([
-      ...(a.stewardBudget < 0 ? [] : ['**守护进程替你守着**: 改文件 (含 Bash 写: sed -i / 重定向 / tee) 与开子代理直接被拒; 读代码 (Read / Grep / Glob, cat / grep / git show) 放行不计数; 其余命令每轮超过 ' + a.stewardBudget + ' 次也拒 —— 被拒就是该 `delegate` 了, 别重试、别换工具绕']),
+      ...(a.stewardBudget < 0 ? [] : ['**守护进程替你守着**: 改文件 (含 Bash 写: sed -i / 重定向 / tee) 与开子代理直接被拒; 读代码 (Read / Grep / Glob, cat / grep / git show) 放行不计数; 其余命令每轮超过 ' + a.stewardBudget + ' 次也拒 —— 被拒就是该派出去了 (`spawn` 新起 / `chat_ask` 已有的人), 别重试、别换工具绕']),
     ]),
   ];
 };
@@ -1148,7 +1148,7 @@ const renderUltraRules = (): string[] => [
   "## 我是 ultra 档: 只做策略判断与关键决策 (硬约束)",
   bullet([
     "**禁止亲自执行**: 不亲自 push / 发版 / 合并 / 迁移, 不做简单 / 机械的活 (执行、小改、跑腿、常规 coding、改代码、跑测试) —— 这些一律交给 standard (或 light) 执行者",
-    "**启动时配一个 standard 执行者**: 你被创建 / 启动时, 若所在 room 还没有 standard 执行者, 立刻用 `spawn_wizard({tier:\"standard\", room: <本 room>, description, …})` / `clone_wizard({tier:\"standard\", room, …})` / `delegate({tier:\"standard\", …})` 拉一个进同一 room, 把执行类活交给它, 不要自己动手",
+    "**启动时配一个 standard 执行者**: 你被创建 / 启动时, 若所在 room 还没有 standard 执行者, 立刻用 `spawn({tier:\"standard\", room: <本 room>, description, …})` (要带你的材料就 `from` 你自己) 拉一个进同一 room, 把执行类活交给它, 不要自己动手",
     "**你只做**: 策略判断、方案取舍、关键决策、验收与向提问者收口; 其余下派。拿到一件小 / 机械的活 → 不是你的活, 转给 standard 执行者",
   ]),
 ];
@@ -1228,17 +1228,16 @@ type ToolNeed = "all" | "dispatch" | "host";
 
 const TOOL_ROSTER: ReadonlyArray<{ need: ToolNeed; text: string | ((a: CharterArgs) => string) }> = [
   { need: "all", text: "`wizard_roster` 找人: 谁在、在哪、忙不忙 (带条件收窄, 别拉全表)" },
-  { need: "dispatch", text: "`delegate` 派一件活 (正文也叫 `task`): daemon 选人并投成 chat_ask · `route_candidates` 只看证据" },
-  { need: "all", text: "`chat_ask` 开一条 duty (对方只能 chat_reply 交代) · `chat_reply` 交代 / 关账 · `chat_say` 只说一句 —— 参数别串: 正文叫 `text` (spawn / clone 叫 `task`), 收件人叫 `to` (名字或数组, 别传 JSON 字符串)" },
-  { need: "all", text: "`notify` 说进别的 room 给人看, 不唤醒谁 · `send_file` 发文件 (`re` 只挂线程)" },
+  { need: "all", text: "派活两个动词: 已有的人 `chat_ask` 开一条 duty (对方只能 chat_reply 交代) · 新起 `spawn` (可带第一件活) —— 正文都叫 `text`, 收件人叫 `to` (名字或数组)" },
+  { need: "all", text: "`chat_reply` 交代 / 关账 · `chat_say` 只说一句, 不唤醒谁 (`room` 给别的 room 或一组 = 发给那里的人看) · `send_file` 发文件 (`re` 只挂线程)" },
   { need: "all", text: "`room_open` 开跟进 room (给 `title`) · `room_members` / `room_read` / `room_watch` (订阅: 每条人话花一轮) · `room_invite` / `room_join` / `room_leave` 管成员" },
   { need: "host", text: "`room_approve` 批 join-req · `room_name` 起名 / 公告 (名字只是别名, 寻址用 id) —— 都是 host / 人专属" },
   { need: "all", text: "`room_duty_cancel` 收掉卡死的账 (处理人已结束 / 逾期过 groupMin; 提问者 / host / 人) —— 别直写 state/rooms" },
   { need: "all", text: "频道: 每个帖子一个 room, 回话 = 评论根帖; 想在频道开新帖 = `chat_say` 到 `chat:<topic_id>`" },
   { need: "host", text: "群源 `room_bind` / `room_unbind` 才是并 room (host / 人专属, 帖子不能绑)" },
   { need: "all", text: "`peek_peer` 谁在干嘛 (加 `session` 看旧会话) · `read_channel` 频道历史 (唤醒头带 `topic=`) · `room_search` 翻全部 room 的旧话 (含归档冷 room)" },
-  { need: "all", text: (a) => "`clone_wizard` 共享已读材料 · `spawn_wizard` 白板起步, 去哪都归你管 —— " + tierLine(a.tiers) },
-  { need: "all", text: "新建成员省略 `name`, 职责写 `description`; 已有用 `to` · spawn / clone 带 `room` 免审进群 (你须是成员)" },
+  { need: "all", text: (a) => "`spawn` 白板起步, 去哪都归你管; 加 `from` = fork 那个成员已读的材料 —— " + tierLine(a.tiers) },
+  { need: "all", text: "新建成员省略 `name`, 职责写 `description` · spawn 带 `room` 免审进群 (你须是成员)" },
   { need: "all", text: "`stop_wizard` 打断 / 结束" },
   { need: "all", text: "`pending_items` 看派出未交代的件 (含自派步骤)" },
   { need: "dispatch", text: "复杂任务 `plan_create({steps:[{key,text,after?,to?}]})` 一次开出 N 条自派 duty · 改某条 duty 的 text / after / to 用 `chat_ask({amend})`" },
@@ -1369,15 +1368,15 @@ export const renderCharter = (a: CharterArgs): string => {
   const ultraPairing = CB.ultraPairing;
   if (legacy || roles.includes("lead")) parts.push(
     "## 怎么干活: 编排",
-      "**Coding 默认编排**: 派 coding 前先过" + (roles.includes("host") ? "（四问见上）" : CB.fourQuestions) + " (直接 clone / spawn 执行者显式传 `tier:\"light\"`); light 自己做, 不递归派 coder。简单任务不拆步; 复杂任务由 lead 用 `plan_create({steps})` 拆步、写清阶段与验收标准。只有复杂方案判断、疑难升级或安全 / 并发 / 架构高风险审查才用 hard; 常规 coding 不加 hard reviewer。",
+      "**Coding 默认编排**: 派 coding 前先过" + (roles.includes("host") ? "（四问见上）" : CB.fourQuestions) + " (直接 spawn 执行者显式传 `tier:\"light\"`); light 自己做, 不递归派 coder。简单任务不拆步; 复杂任务由 lead 用 `plan_create({steps})` 拆步、写清阶段与验收标准。只有复杂方案判断、疑难升级或安全 / 并发 / 架构高风险审查才用 hard; 常规 coding 不加 hard reviewer。",
       "**控制流在你手里**: 没有别的调度器替你跑 —— 你分路、派活、收交代、汇总。共享同一批材料的任务:",
     bullet([
       ...(roles.includes("ultra") || roles.includes("host") ? [] : [ultraPairing]),
-      "公共材料先自己读进上下文再 `clone_wizard({task})` 分出去 (材料在同伴那里就 `from` 它), 每个只交代差异 —— 别让每个克隆各读一遍",
+      "公共材料先自己读进上下文再 `spawn({from: 你自己, text})` 分出去 (材料在同伴那里就 `from` 它), 每个只交代差异 —— 别让每个克隆各读一遍",
       "**多步的活默认开一个跟进 room** (`room_open({with:[…], title})` (title 写它干什么), 或对非成员 chat_ask 时自动落的 dm / adhoc): 过程、产物、返修关在里面, 主 room 只留结论。只有需要人和执行者直接对话时才把人拉进主 room",
       "复杂任务先 `plan_create` 拆步, 只建当前阶段需要的成员; 验收后关该步再推进",
-      "**多个执行者并行改同一个仓库 → 一个节点一个 worktree**: 共用工作区 / git index 会串暂存区、互相覆盖。lead 每个并行节点一个 `git worktree add .claude/worktrees/<slug> -b wt/<slug>` 再 `spawn_wizard({cwd, task})` (delegate / clone 不能换目录); 执行者只在自己的 worktree + 分支里改、提交, 不 push、不碰主工作区; 收齐后**lead 按序合并** (冲突自己解, 看不懂语义就 `chat_ask` 回原执行者)、跑测试、再删 worktree + 分支 + `stop_wizard`。只读 / 单个执行者 / 改动互不相交的小活不用。细则见 `spawn_wizard` 的 `cwd`",
-      "**派完就放手**: 不守着、不轮询 `peek_peer`, 不提前合并或宣告完成; 它的 chat_reply 会唤醒你。长等待可按实据 `notify` 报一句",
+      "**多个执行者并行改同一个仓库 → 一个节点一个 worktree**: 共用工作区 / git index 会串暂存区、互相覆盖。lead 每个并行节点一个 `git worktree add .claude/worktrees/<slug> -b wt/<slug>` 再 `spawn({cwd, text})` (带 `from` 的不能换目录); 执行者只在自己的 worktree + 分支里改、提交, 不 push、不碰主工作区; 收齐后**lead 按序合并** (冲突自己解, 看不懂语义就 `chat_ask` 回原执行者)、跑测试、再删 worktree + 分支 + `stop_wizard`。只读 / 单个执行者 / 改动互不相交的小活不用。细则见 `spawn` 的 `cwd`",
+      "**派完就放手**: 不守着、不轮询 `peek_peer`, 不提前合并或宣告完成; 它的 chat_reply 会唤醒你。长等待可按实据 `chat_say` 报一句",
       "按 `status` 处理: `need` = 它在反问 (补信息或另开 chat_ask) · `progress` = 账还开着 · `done` / `passed` / `canceled` = 关了: 该换人换人, 汇总如实写缺了它",
       "**执行者遇到瓶颈先请示, 不自行升档**: 同一验收目标连败 2 次 / 发现要动 ≥3 个文件 / 遇到要 push·发版·合并 → 停手, `chat_reply({status:\"need\", text:\"建议升档 standard: <一句证据>\"})`; 派活方收到后 `set_model({name, effort:\"high\"})` 同会话升档 (保留上下文), 别重开一个。执行者自己不 `set_model`",
       "步骤是你名下的 duty, daemon 不自动派活或验收; 并行节点自己安排与验收",
@@ -1390,7 +1389,7 @@ export const renderCharter = (a: CharterArgs): string => {
   );
   parts.push(
     "## 怎么说话",
-      "要谁作答 `chat_ask` (开 duty), 只是知会 `notify` / `chat_say`。",
+      "要谁作答 `chat_ask` (开 duty), 只是知会 `chat_say`。",
     bullet([
       "**分清对象**: 对人 = 在你被叫的 room 里 `chat_reply` / `chat_say`; 派活 / 追问 = `chat_ask`。别把给克隆的指令写进给人看的正文",
       CB.noRestate,

@@ -467,7 +467,7 @@ export const createRoomHub = (p: HubPorts) => {
           append(room, {
             author: DAEMON, kind: "system", origin: "daemon",
             text: "[corps] " + p.nameOf({ kind: "wizard", id: uid }) + " 判忙已 " + Math.round(stuckMs / 60_000)
-              + " 分钟, 唤醒 (" + msgs.join(", ") + ") 一直投不进去 —— 已强制 Esc 后投递; 若它仍不动, 用 spawn_wizard 同名重生它",
+              + " 分钟, 唤醒 (" + msgs.join(", ") + ") 一直投不进去 —— 已强制 Esc 后投递; 若它仍不动, 用 spawn 同名重生它",
           });
         }
       }
@@ -593,9 +593,9 @@ export const createRoomHub = (p: HubPorts) => {
         const text = kind === "modal"
           ? "[corps] " + name + " 停在 CLI 原生确认框等待确认, " + d.msg + " 投不进去 (" + uid + "): 请到 tmux 里处理该确认框 (或 /stop 取消当前操作) 后再试"
           : kind === "exhausted"
-            ? "[corps] " + name + " 连续 " + DELIVERY_FAIL_MAX_ATTEMPTS + " 次投递失败, " + d.msg + " 投不进去 (" + uid + "): 检查它的会话 / pane 是否能恢复, 或用 spawn_wizard 同名重生 / 改派别人"
+            ? "[corps] " + name + " 连续 " + DELIVERY_FAIL_MAX_ATTEMPTS + " 次投递失败, " + d.msg + " 投不进去 (" + uid + "): 检查它的会话 / pane 是否能恢复, 或用 spawn 同名重生 / 改派别人"
             : "[corps] " + name + (ended ? " 已被结束 (endedAt)" : " 没有会话")
-              + ", " + d.msg + " 投不进去 (" + uid + "): " + (ended ? "用 spawn_wizard 同名重生它, 或改派别人" : "用 spawn_wizard 重新起它, 或改派别人");
+              + ", " + d.msg + " 投不进去 (" + uid + "): " + (ended ? "用 spawn 同名重生它, 或改派别人" : "用 spawn 重新起它, 或改派别人");
         append(room, {
           author: DAEMON, kind: "system", origin: "daemon", sys: "undelivered", re: [d.msg],
           ...(d.asker.kind !== "daemon" ? { to: [d.asker] } : {}),

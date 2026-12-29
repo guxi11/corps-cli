@@ -649,7 +649,7 @@ export { parseEnvelope, type Envelope };
  *  就忘。只挂人的话 —— 回执、同伴、定时那几轮不是新来的活; 一行就够, 细则在宪章。 */
 export const renderStewardHint = (): string =>
   renderReminder({ corps: "hint" }, [
-    "领主自查: 闲聊/已知的自己答; 要看代码才答得了的先 delegate 派出去。",
+    "领主自查: 闲聊/已知的自己答; 要看代码才答得了的先派出去 (spawn / chat_ask)。",
   ]);
 
 

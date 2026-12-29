@@ -28,10 +28,12 @@ const wizardBriefs = (value: unknown): unknown => Array.isArray(value)
 // 的 REPL 里 `await mcp.corps.delegate(...)` 拿到的是**字符串** (实录: d = "{\"ok\":true,\"name\":\"TessDavis\",…}"),
 // 模型写 `已经交给 .${d.name}` 就成 .undefined。名字在回包里一直是落定的 (claimSlot 出生前就分配),
 // 问题只在读法 —— 所以回包自带一句现成的人话; 名字真缺时也给一句人话, 不再是 undefined / null 拼的句子。
-const DISPATCH_TOOLS = new Set(["delegate", "chat_ask", "spawn_wizard", "clone_wizard"]);
+const DISPATCH_TOOLS = new Set(["delegate", "chat_ask", "spawn", "spawn_wizard", "clone_wizard"]);
+/** 生成员的工具: 现名 spawn, 别名期还有旧名 spawn_wizard / clone_wizard。 */
+const SPAWN_TOOLS: ReadonlySet<string> = new Set(["spawn", "spawn_wizard", "clone_wizard"]);
 
 const namelessSaid = (tool: string): string =>
-  tool === "spawn_wizard" || tool === "clone_wizard"
+  SPAWN_TOOLS.has(tool)
     ? "已起了一个新的执行者 (名字稍后出现在名册里)"
     : "已交给一个刚起的执行者 (名字稍后出现在名册里)";
 
@@ -40,7 +42,7 @@ const dispatchSaid = (tool: string, source: Row): string => {
   const names = [...new Set(raw.filter((x): x is string => typeof x === "string" && x.trim() !== ""))];
   if (!names.length) return namelessSaid(tool);
   const who = names.map((n) => (n.startsWith("human:") ? `人 ${n.slice(6)}` : `.${n}`)).join(", ");
-  return tool === "spawn_wizard" || tool === "clone_wizard" ? `已起了 ${who}` : `已交给 ${who}`;
+  return SPAWN_TOOLS.has(tool) ? `已起了 ${who}` : `已交给 ${who}`;
 };
 
 /** 派活回包补上 `said`; 其余工具原样返回。`source` 是 daemon 的原始回包 (名字没被 pick 掉之前)。 */
@@ -68,10 +70,10 @@ export const present = (tool: string, raw: unknown, input?: Row): unknown => {
   if (tool === "chat_ask")
     return withSaid("chat_ask", pick(row, ["ok", "room", "id", "seq", "name", "names", "duplicate", "degraded", "woke", "reason"]), row);
   if (tool === "chat_say" || tool === "chat_reply" || tool === "room_watch")
-    return pick(row, ["ok", "room", "id", "seq", "status", "re", "duplicate", "degraded", "woke", "reason", "note"]);
+    return pick(row, ["ok", "room", "rooms", "id", "seq", "status", "re", "duplicate", "degraded", "woke", "reason", "note"]);
   if (tool === "room_open" || tool === "room_invite" || tool === "room_join" || tool === "room_approve" || tool === "room_leave" || tool === "room_duty_cancel" || tool === "room_activate" || tool === "notify" || tool === "send_file")
     return pick(row, ["ok", "room", "id", "msg", "to", "who", "members", "holder", "canceled", "woken", "sent", "held", "bytes", "visible", "reason"]);
-  if (tool === "spawn_wizard" || tool === "clone_wizard") return withSaid(tool, pick(row, ["ok", "name", "cwd", "inherited", "model", "effort", "tier", "modelWarning", "dispatched", "queued", "event", "eventId", "planId", "warnings", "warning"]), row);
+  if (SPAWN_TOOLS.has(tool)) return withSaid(tool, pick(row, ["ok", "name", "cwd", "inherited", "model", "effort", "tier", "modelWarning", "dispatched", "queued", "event", "eventId", "planId", "warnings", "warning"]), row);
   if (tool === "wizard_identity") {
     const result: Row = { ...pick(row, ["ok", "name", "renamed", "class", "note"]) };
     if (input?.description !== undefined && String(input.description).trim()) result.description = row.description;

@@ -209,7 +209,7 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
     // A 群的化身, 不串 B 群的); 身份在本聊天没有化身时回落锚点化身 (旧世界的跨群寻址)。
     const named = identity.manifestationOf(raw, baseOfKey(self));
     if (named && all.includes(named)) return hit(named);
-    if (named) return { ok: false, reason: `member '${raw}' exists but its session is not running — respawn it (spawn_wizard) or pick another` };
+    if (named) return { ok: false, reason: `member '${raw}' exists but its session is not running — respawn it (spawn) or pick another` };
     return {
       ok: false,
       reason: `no member named '${raw}' — wizard_roster lists every name`,

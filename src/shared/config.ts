@@ -221,7 +221,7 @@ const Wrc = z.object({
   // 整机重启), 而不是干净地 OOM。起之前看一眼 MemAvailable, 不够就明说。仅 Linux 生效。
   memoryGuard: knob(z
     .object({
-      spawnMinMb: z.number().int().nonnegative().default(600).describe("spawn_wizard / clone_wizard / delegate 新建前主机至少要剩多少 MB 可用内存 (MemAvailable); 不足则 503 拒绝; 0 = 不设防"),
+      spawnMinMb: z.number().int().nonnegative().default(600).describe("spawn 新建前主机至少要剩多少 MB 可用内存 (MemAvailable); 不足则 503 拒绝; 0 = 不设防"),
       spareMinMb: z.number().int().nonnegative().default(900).describe("补一条空白备用 CLI 前至少要剩多少 MB 可用内存; 备用只是提速, 门槛比新建 (spawnMinMb) 高: 新建门槛 + 备用池满额 (maxTotal×~105MB) 的余量; 0 = 不设防"),
     })
     .default({})
@@ -241,7 +241,7 @@ const Wrc = z.object({
   headless: knob(z
     .object({
       enabled: z.boolean().default(false).describe("总开关: 开了才会把符合 scope 的成员起成无头进程 (不占 tmux pane); 关 = 一律 tmux"),
-      scope: z.enum(["spawned", "unattended", "all"]).default("spawned").describe("spawned = 只切别的成员派生出来的 (spawn / clone / delegate); unattended = 所有非领主、非群默认会话; all = 连领主也切"),
+      scope: z.enum(["spawned", "unattended", "all"]).default("spawned").describe("spawned = 只切别的成员派生出来的 (spawn); unattended = 所有非领主、非群默认会话; all = 连领主也切"),
       backends: z.array(z.string()).default(["claude"]).describe("哪些后端可用无头驱动 (目前只验证过 claude; 其余后端写上也会在启动失败后回 tmux)"),
       allow: z.array(z.string()).default([]).describe("一律用无头的成员名 (.name) 或 target 前缀, 越过 scope"),
       deny: z.array(z.string()).default([]).describe("一律用 tmux 的成员名或 target 前缀, 优先于 allow"),
@@ -516,7 +516,7 @@ const Tier = z.object({
     cli: z.enum(CLI_NAMES).describe("改用哪个 CLI 后端"),
     model: z.string().default("").describe("那个 CLI 的模型名 (如 tclaude 接 DeepSeek 写 deepseek-flash[1m])"),
     effort: z.enum(EFFORTS).optional().describe("省略 = 沿用这一档本身的 effort"),
-  }).optional().describe("这一档的**白板成员** (spawn / delegate / 空白 clone, 没点名后端) 改用另一个 CLI 起; 本档的 model / effort 仍是默认后端的原生值 —— 领主 / monitor / 带上下文的 clone / 已在跑的 pane 照旧读它们, 不受路由影响。省略 = 不路由"),
+  }).optional().describe("这一档的**白板成员** (不带 from 的 spawn, 没点名后端) 改用另一个 CLI 起; 本档的 model / effort 仍是默认后端的原生值 —— 领主 / monitor / 带上下文的 clone / 已在跑的 pane 照旧读它们, 不受路由影响。省略 = 不路由"),
 });
 export const TIERS = ["mini", "light", "standard", "hard", "ultra"] as const;
 export type TierName = (typeof TIERS)[number];
@@ -563,7 +563,7 @@ const Models = z.object({
 // 口令不在这里 (在 <corps home>/external/<名字>.token, 0600), 配置只决定谁能进、进多少; 登记免审批 (首连凭 daemon 口令自动登记, 见 external-gateway.md 第 4 步)。
 const ExternalPrincipal = z.object({
   name: z.string().regex(/^[\w.-]+$/, "只许字母数字 _ - .").describe("调用方名字 (账本里的作者 = ext:<名字>, 也是口令文件名)"),
-  reception: z.string().min(1).describe("接待成员的名字: 外部请求只在这一个成员名下开 duty, 它再自己 delegate"),
+  reception: z.string().min(1).describe("接待成员的名字: 外部请求只在这一个成员名下开 duty, 它再自己 chat_ask / spawn"),
   owner: z.string().default("").describe("调用方的归属 room id (绑定 room, 如主群 chat:…): 逾期与额度告警发到这里; 空 = 不通知"),
   enabled: z.boolean().default(true).describe("关掉 = 这个调用方一律 403, 不影响别的"),
   perMinute: z.number().int().min(1).default(10).describe("每分钟最多新请求数 (超出 429)"),
@@ -591,7 +591,7 @@ export const PrincipalPolicy = z.object({
 export type PrincipalPolicy = z.infer<typeof PrincipalPolicy>;
 
 export const ChatPolicy = z.object({
-  stewardBudget: z.number().int().min(-1).default(4).describe("群领主的手闸: 每轮自己跑命令 / 外部工具的次数上限 (读文件类命令不计), 用完拒并叫它 delegate; 改文件、开子代理一律拒, 读代码放行。-1 = 不设闸"),
+  stewardBudget: z.number().int().min(-1).default(4).describe("群领主的手闸: 每轮自己跑命令 / 外部工具的次数上限 (读文件类命令不计), 用完拒并叫它派出去 (spawn / chat_ask); 改文件、开子代理一律拒, 读代码放行。-1 = 不设闸"),
   principalTier: knob(z.enum(["full", "readonly"]).default("full").describe("按人降权的本群缺省档: 说话人没写进 principals、或这一轮认不出说话人 (定时任务 / 同伴唤醒 / 人在终端前敲的) 时用它。full = 不限制 (缺省, 行为同没配); readonly = 一律按只读 (见 principals)。热生效"), { gate: "card", apply: "hot" }),
   principals: knob(z.record(z.string(), PrincipalPolicy).default({}).describe("按人降权: 说话人 id → 权限档。键写 allowFrom 里的 id (企微 userid, 带不带 `user:` 前缀都认; 飞书 / Slack 写带命名空间的 `feishu:ou_…`)。tier=readonly 的人触发的轮, 守护进程在审批手闸处拒绝写 / 删 / 执行类工具 (Edit / Write / 子代理 / 非只读 Bash / 不认识的第三方工具 / config_set / set_workspace), 读代码、读类命令、协作工具 (chat_* / delegate …) 照常。缺省 tier = full。热生效"), { gate: "card", apply: "hot" }),
   steward: z.string().optional().describe("这个聊天的领主: 成员身份名 (参数写裸名)。绑定后该群裸消息路由到这个身份在本群的化身 (没有化身就自动开一个, 目录 = 身份的工作区), 领主手闸跟随绑定。缺省 = 该聊天现存的默认会话; 还没有任何会话的新聊天由全局领主接待。换领主 = config_set 这一项, 热生效。群聊/单聊专用 —— 频道 (topic) 的领主写 wrc.channel.steward"),

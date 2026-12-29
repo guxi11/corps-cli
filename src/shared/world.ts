@@ -307,8 +307,11 @@ const lineageOf = (c: CharterRecord, targetOf: (name: string) => string | undefi
   return { parent, kind: /^生的子/.test(m[2]!) ? "spawn" : "clone", ...(forkOf ? { forkOf } : {}) };
 };
 
-const CLONE_TOOL = /(?:^|__)clone_wizard$/;
 type ToolUseItem = Extract<TurnItem, { t: "tool_use" }>;
+/** 一次 fork 上下文的出生调用: 现名 `spawn({from})`, 旧名 clone_wizard (老 transcript / 别名期的 pane)。 */
+const isCloneCall = (u: ToolUseItem): boolean =>
+  /(?:^|__)clone_wizard$/.test(u.toolName) ||
+  (/(?:^|__)spawn$/.test(u.toolName) && !!u.toolInput && typeof u.toolInput === "object" && !!String((u.toolInput as Record<string, unknown>).from ?? "").trim());
 const parseObj = (s: string): Record<string, unknown> | undefined => {
   try { const v: unknown = JSON.parse(s); return v && typeof v === "object" ? (v as Record<string, unknown>) : undefined; } catch { return undefined; }
 };
@@ -325,7 +328,7 @@ const msgIdOf = (r: TurnDetailRecord): string => r.id + ":" + (r.items.length ||
  *  就是那次调用 —— 按名字认, 认不出名字取离出生最近的那次; 否则落到出生前最近的那一句。 */
 export const clonePointOf = (rs: readonly TurnDetailRecord[], origin: string, name: string, bornAt: number, byCall: boolean): ClonePoint => {
   const calls = byCall
-    ? rs.flatMap((r) => r.items.filter((it): it is ToolUseItem => it.t === "tool_use" && CLONE_TOOL.test(it.toolName)).map((u) => ({ r, u })))
+    ? rs.flatMap((r) => r.items.filter((it): it is ToolUseItem => it.t === "tool_use" && isCloneCall(it)).map((u) => ({ r, u })))
     : [];
   const near = (ts: number): number => Math.abs(ts - bornAt);
   const call = calls.find((c) => clonedName(c.r, c.u) === name) ??

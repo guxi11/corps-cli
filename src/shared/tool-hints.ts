@@ -3,7 +3,7 @@ import { parse } from "acorn";
 import { canonicalToolName, isOurMcpTool } from "./brand-ids.js";
 import { stripSigil } from "./session-label.js";
 
-export const HINT_TOOL = /(?:^|__)(delegate|clone_wizard|spawn_wizard|stop_wizard|schedule_task|chat_ask|chat_reply|chat_say|notify|send_file)$/;
+export const HINT_TOOL = /(?:^|__)(delegate|clone_wizard|spawn_wizard|spawn|stop_wizard|schedule_task|chat_ask|chat_reply|chat_say|notify|send_file)$/;
 export type Facts = Record<string, unknown>;
 export const objectOf = (v: unknown): Facts | undefined =>
   v !== null && typeof v === "object" && !Array.isArray(v) ? v as Facts : undefined;
@@ -155,7 +155,7 @@ const nameOf = (v: unknown): string => typeof v === "string" ? stripSigil(v) : "
 const matches = (c: HintCall, r: Facts): boolean => {
   const tool = HINT_TOOL.exec(c.toolName)?.[1];
   if (tool === "delegate") return r.decision === "spawn" || r.decision === "existing";
-  if (tool === "spawn_wizard" || tool === "clone_wizard")
+  if (tool === "spawn" || tool === "spawn_wizard" || tool === "clone_wizard")
     return r.ok === true && !r.decision && typeof r.name === "string" && typeof r.cwd === "string" && typeof r.inherited === "boolean";
   if (tool === "stop_wizard") return typeof r.name === "string" && typeof r.mode === "string";
   // room 口子: 成功回包一定带 room 与新行的 id (delivered / chat / sent 是旧口径, 过渡期照认)。

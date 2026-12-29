@@ -72,7 +72,7 @@ const toolLabel = (name: string): string => name.replace(/^mcp__.+?__/, "");
 const ROOM_TOOLS = new Set(["chat_reply", "chat_say", "notify"]);
 export const isRoomTool = (name: string): boolean => ROOM_TOOLS.has(toolLabel(name).toLowerCase());
 
-const DISPATCH_TOOLS = new Set(["delegate", "spawn_wizard", "clone_wizard", "chat_ask"]);
+const DISPATCH_TOOLS = new Set(["delegate", "spawn", "spawn_wizard", "clone_wizard", "chat_ask"]);
 const SEARCH_TOOLS = new Set(["grep", "glob", "websearch", "webfetch", "toolsearch"]);
 
 export const kindOfTool = (name: string): StepKind => {

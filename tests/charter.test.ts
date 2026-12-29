@@ -39,10 +39,14 @@ assert.ok(!hasHeading(charter, "## 怎么干活: 编排"), "普通成员不带�
 assert.ok(!hasHeading(charter, "## 我是这个 room 的 host (L1)"), "普通成员不带 host 章");
 assert.ok(!hasHeading(charter, "## 我是这件活的 lead"), "普通成员不带 lead 章");
 assert.ok(!charter.includes("建 ultra 时必须同时拉一个 standard"), "普通成员不带 ultra 配对规则");
-for (const tool of ["delegate", "route_candidates", "plan_create", "room_approve", "room_name", "room_bind", "room_unbind"]) {
+for (const tool of ["plan_create", "room_approve", "room_name", "room_bind", "room_unbind"]) {
   assert.ok(!charter.includes(tool), `executor charter must not advertise dispatch/host tool: ${tool}`);
 }
-for (const tool of ["delegate", "route_candidates", "plan_create"]) {
+// 命令面简化 (2026-12-29): 派活只剩 chat_ask / spawn 两个动词; 摘牌的旧名不进任何宪章 (别名只为缓存了旧表的 pane)。
+for (const text of [charter, lead, host, ultra])
+  for (const retired of ["delegate", "route_candidates", "spawn_wizard", "clone_wizard", "`notify`"])
+    assert.ok(!text.includes(retired), `charter must not advertise retired tool: ${retired}`);
+for (const tool of ["spawn", "chat_ask", "plan_create"]) {
   assert.ok(lead.includes(tool), `lead charter must advertise dispatch tool: ${tool}`);
   assert.ok(host.includes(tool), `host charter must advertise dispatch tool: ${tool}`);
 }
@@ -72,15 +76,15 @@ for (const fragment of ["多步的活默认开一个跟进 room", "只有需要�
   "工具回包是 JSON 文本, 不是对象", "已经交给 .undefined", "派活回包里的 `said`"])
   assert.ok(codingChapter.includes(fragment), `orchestration contract must include ${fragment}`);
 
-// worktree 并行 (docs/design/worktree-parallel.md): 宪章只写「何时用 + 谁合并」, 机制在 spawn_wizard 的 cwd 描述里。
-for (const fragment of ["一个节点一个 worktree", "spawn_wizard({cwd, task})", "lead 按序合并", "不 push、不碰主工作区"])
+// worktree 并行 (docs/design/worktree-parallel.md): 宪章只写「何时用 + 谁合并」, 机制在 spawn 的 cwd 描述里。
+for (const fragment of ["一个节点一个 worktree", "spawn({cwd, text})", "lead 按序合并", "不 push、不碰主工作区"])
   assert.ok(codingChapter.includes(fragment), `worktree guidance must include ${fragment}`);
 
 // ultra 档硬约束 (2026-12-15): ultra 只做策略判断与关键决策, 禁止亲自 push / 做简单机械活;
 // 建 ultra 时必须同时拉一个 standard 进同一 room 承担执行 —— 派活方 (lead 编排 / host 检查单)
 // 的宪章带这条; ultra 自己的宪章另有一节专属硬约束 (CharterArgs.tier === "ultra")。
 const ULTRA_HEADING = "## 我是 ultra 档: 只做策略判断与关键决策 (硬约束)";
-for (const fragment of ["ultra 档只做策略判断", "建 ultra 时必须同时拉一个 standard", "spawn_wizard({tier:\"standard\", room, task})", "clone_wizard({tier:\"standard\", room, task})", "delegate({tier:\"standard", "ultra 禁止亲自 push", "禁止自己做简单 / 机械的活"])
+for (const fragment of ["ultra 档只做策略判断", "建 ultra 时必须同时拉一个 standard", "spawn({tier:\"standard\", room, text})", "ultra 禁止亲自 push", "禁止自己做简单 / 机械的活"])
   assert.ok(codingChapter.includes(fragment), `ultra pairing rule must be in lead orchestration: ${fragment}`);
 for (const fragment of ["建 ultra 时必须同时拉一个 standard", "ultra 禁止亲自 push"])
   assert.ok(chapter(host, "## 我是这个 room 的 host (L1)").includes(fragment), `ultra pairing rule must be in host contract: ${fragment}`);
@@ -91,7 +95,7 @@ assert.ok(hasHeading(ultra, ULTRA_HEADING), "ultra 档宪章带专属硬约束�
 assert.ok(!hasHeading(ultra, "## 我是执行者 (普通成员)"), "ultra 不带执行章 (不叫它亲手干活)");
 assert.ok(!hasHeading(ultra, "## 怎么干活: 编排"), "ultra 的硬约束只出现一次 (编排里那条配对规则不重复)");
 const ultraChapter = chapter(ultra, ULTRA_HEADING);
-for (const fragment of ["禁止亲自执行", "不亲自 push", "不做简单 / 机械的活", "常规 coding", 'spawn_wizard({tier:"standard"', 'clone_wizard({tier:"standard"', 'delegate({tier:"standard"', "只做策略判断与关键决策", "其余下派"])
+for (const fragment of ["禁止亲自执行", "不亲自 push", "不做简单 / 机械的活", "常规 coding", 'spawn({tier:"standard"', "只做策略判断与关键决策", "其余下派"])
   assert.ok(ultraChapter.includes(fragment), `ultra hard-constraint chapter must include ${fragment}`);
 assert.ok(renderLeadPlaybook().join("\n").includes("建 ultra 时必须同时拉一个 standard"), "lead 打法带 ultra 配对规则");
 
@@ -106,7 +110,7 @@ for (const steward of [false, true]) {
   assert.ok(!hasHeading(rendered, "## 本群开着严格模式"), "严格模式节退役");
 }
 const stewardChapter = chapter(renderCharter({ ...base, steward: true }), "## 我是这个 room 的 host (L1)");
-for (const fragment of ["分派、收回执、向人交代", "chat_ask", "chat_reply", "多步的活默认开一个跟进 room", "delegate"])
+for (const fragment of ["分派、收回执、向人交代", "chat_ask", "chat_reply", "多步的活默认开一个跟进 room", "spawn"])
   assert.ok(stewardChapter.includes(fragment), `host contract must include ${fragment}`);
 // 同一个 room 里 host 复述 member 的话 (2026-11-24 人报): 可见性要按 room 种类写死 —— 绑定 room 人看得见
 // 每个成员的话, 关账只补新信息; dm / adhoc 人看不见, 结论才要带回主 room。

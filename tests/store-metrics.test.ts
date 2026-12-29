@@ -71,7 +71,7 @@ assert.equal(line.panes.total, 2);
 assert.equal(line.rooms.archived, 2);
 assert.equal(line.wizards, 3);
 assert.equal(line.toolP50Ms.wizard_roster.p50, 800);
-assert.equal(line.toolP50Ms.delegate.p50, null);
+assert.equal(line.toolP50Ms.spawn.p50, null);
 assert.equal(line.slowTasks[0].name, "room-overdue");
 assert.ok(line.rssMb > 0);
 assert.ok(typeof line.at === "string" && line.ts === 1_700_000_000_000);

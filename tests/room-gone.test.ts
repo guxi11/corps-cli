@@ -55,7 +55,7 @@ const row = sysRows()[0]!;
 assert.deepEqual(row.re, [ask]);
 assert.ok(row.wake.includes(A), "唤醒提问者");
 assert.match(row.text, /没有会话/);
-assert.match(row.text, /spawn_wizard/);
+assert.match(row.text, /spawn 同名重生|spawn 重新起/);
 assert.equal(seenB(), seen0, "游标不推: 重生后照样读得到");
 assert.equal(warns.filter((w) => w.result === "gone").length, 1, "gone 打一次 warn");
 

@@ -146,7 +146,7 @@ export const renderNotice = (n: Notice, cwd = ""): string => {
     case "job":
       return `job ${n.name}${kv("job", clip(n.job))}`;
     case "chat":
-      return `chat ${val(n.name)} auto-named (usable as \`chat\` in notify / spawn_wizard)`;
+      return `chat ${val(n.name)} auto-named (usable as \`chat\` in spawn / as a chat_say room)`;
     case "note":
       return `note ${n.text}`;
   }

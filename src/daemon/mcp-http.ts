@@ -91,7 +91,8 @@ const handlePost = (log: Logger, tokenOk: (req: IncomingMessage) => boolean, onT
   const ident = identityOf(req);
   const rpcs = rpcOf(body);
   const viaRelay = !!headerOf(req, RELAY_HEADER);
-  const server = createCorpsServer();
+  // 旧工具名的别名只挂给 tools/call: 在跑的 pane 缓存了旧表, 调旧名要通; tools/list 不列它们 (见 createCorpsServer)。
+  const server = createCorpsServer({ aliases: !rpcs.some((r) => r.method === "tools/list") });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   // 请求结束就收掉这一对: 不关的话每个请求都留一个 transport + 一份注册表。
   res.on("close", () => {

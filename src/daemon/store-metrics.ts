@@ -125,9 +125,9 @@ export interface MetricsDeps {
   now?: () => number;
 }
 
-/** 工具延迟看多长一段: 比采样间隔长, 慢工具 (delegate) 一个 5 分钟窗里可能一个样本都没有。 */
+/** 工具延迟看多长一段: 比采样间隔长, 慢工具 (spawn) 一个 5 分钟窗里可能一个样本都没有。 */
 const LATENCY_WINDOW_MS = 30 * 60_000;
-const TREND_TOOLS = ["wizard_roster", "delegate"] as const;
+const TREND_TOOLS = ["wizard_roster", "spawn"] as const;
 
 /** 一行趋势 (纯数据, 取走 loop-lag 峰值有副作用 —— 每行一次)。 */
 export const metricsLine = (d: MetricsDeps, now: number): Record<string, unknown> => {
