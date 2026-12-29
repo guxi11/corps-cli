@@ -1216,30 +1216,31 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci .pv { color: var(--faint) }
 .ci:hover { background: #f2f4f8 }
 .ci.on:hover { background: #e1e9fa }
-/* 已完成勾子: 悬停行时右侧渐显 (由透明渐变到不透明的行底色) + 勾子, 点它把这条对话标记为已完成 / 取消已完成。
-   渐隐底与勾子外框一律不吃事件, 只有勾子本身 (悬停 / 聚焦时) 是热区: 折叠按钮与行点击照常; 折叠按钮抬到渐隐底之上。 */
+/* 已完成勾子: 悬停行时右侧渐显 (由透明渐变到不透明的行底色, 更快到不透明) + 勾子, 点它把这条对话标记为已完成 / 取消已完成。
+   渐隐底与勾子外框一律不吃事件, 只有勾子本身 (悬停 / 聚焦时) 是热区: 折叠按钮与行点击照常; 折叠按钮抬到渐隐底之上。
+   勾子样式: 行 hover 时为灰色简单 ✓ (无外圈装饰), hover 勾子本身变绿; 已标记 (on) = 实心绿底白勾常显。 */
 .ci-done {
   position: absolute; top: 0; right: 0; bottom: 0; z-index: 2; width: 96px;
   display: flex; align-items: center; justify-content: flex-end; padding-right: 12px;
-  border-radius: 0 9px 9px 0; background: linear-gradient(to right, rgba(242, 244, 248, 0), #f2f4f8 62%);
+  border-radius: 0 9px 9px 0; background: linear-gradient(to right, rgba(242, 244, 248, 0) 0%, rgba(242, 244, 248, .78) 26%, #f2f4f8 50%);
   opacity: 0; pointer-events: none; transition: opacity .12s;
 }
 .ci:hover .ci-done, .ci-done:focus-within, .ci-done.on { opacity: 1 }
-.ci.on .ci-done { background: linear-gradient(to right, rgba(234, 240, 252, 0), #eaf0fc 62%) }
-.ci.on:hover .ci-done { background: linear-gradient(to right, rgba(225, 233, 250, 0), #e1e9fa 62%) }
+.ci.on .ci-done { background: linear-gradient(to right, rgba(234, 240, 252, 0) 0%, rgba(234, 240, 252, .78) 26%, #eaf0fc 50%) }
+.ci.on:hover .ci-done { background: linear-gradient(to right, rgba(225, 233, 250, 0) 0%, rgba(225, 233, 250, .78) 26%, #e1e9fa 50%) }
 .ci .ci-fold { position: relative; z-index: 3 }
 .ci-done-ic {
   display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
-  border: 1.5px solid var(--st-ok); background: var(--card); color: var(--st-ok);
-  font-style: normal; font-size: 11px; font-weight: 700; line-height: 1; cursor: pointer;
+  border: 0; background: transparent; color: var(--mute);
+  font-style: normal; font-size: 13px; font-weight: 700; line-height: 1; cursor: pointer;
   pointer-events: none; transition: background .12s, color .12s;
 }
 .ci-done-ic i { font-style: normal }
 .ci:hover .ci-done-ic, .ci-done-ic:focus-visible, .ci-done-ic.on { pointer-events: auto }
-.ci-done-ic:hover, .ci-done-ic:focus-visible { background: var(--st-ok-bg) }
-/* 已标记 (已完成): 实心绿底白勾, 常显; 未标记: 空心勾, hover 才显. */
-.ci-done-ic.on { background: var(--st-ok); border-color: var(--st-ok); color: #fff }
-.ci-done-ic.on:hover, .ci-done-ic.on:focus-visible { background: #166a3f; border-color: #166a3f }
+.ci-done-ic:hover, .ci-done-ic:focus-visible { color: var(--st-ok) }
+/* 已标记 (已完成): 实心绿底白勾, 常显; 未标记: 灰色裸 ✓, hover 勾子才变绿. */
+.ci-done-ic.on { background: var(--st-ok); color: #fff }
+.ci-done-ic.on:hover, .ci-done-ic.on:focus-visible { background: #166a3f; color: #fff }
 .rv-list .ci, .home .ci { margin-bottom: 2px }
 /* 话题 (摘要) 是单独的点击区: 悬停换浅底 + 圆角, 与整行 hover 区分开; tooltip 里写明这是 room */
 .ci .t .nm[data-pick="room"] { border-radius: 5px; padding: 1px 4px; margin: -1px -4px; transition: background .1s }
