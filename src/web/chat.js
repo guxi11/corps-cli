@@ -1816,7 +1816,7 @@
     var at = isTop ? (r && r.last ? r.last.at : 0) : t.at;
     // 详情区标题照抄选中 item 的标题 (成员：summary), 记下这里算好的文案与对应 room 供 renderRoom / renderWizard 用。
     if (meta) meta[t.key] = { key: t.key, room: t.room, role: (t.node && t.node.target) || '', mem: memName, topic: title, top: !!isTop };
-    // 已标记完成 = 实心绿勾 (常显); 未标记 = 空心勾 (hover 才显). 状态随 chatDone 走, 点勾子取消 / 标记后重新渲染即回显。
+    // 已标记完成 / 未标记都是同一枚勾子, 悬停行才显. 状态随 chatDone 走, 点勾子取消 / 标记后重新渲染即回显。
     var doneOn = isTop && chatDone(t.room);
     // 完成勾子只在「已交代」(st === 'done') 的对话行显示, 其余状态不显示。
     var doneBtn = isTop && t.st === 'done' ? '<span class="ci-done' + (doneOn ? ' on' : '') + '" aria-hidden="true"><span class="ci-done-ic' + (doneOn ? ' on' : '') + '" role="button" tabindex="0" data-cdone="1" title="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span></span>' : '';
