@@ -11,7 +11,7 @@ import { bindWizardStore, identityWorkspaceOf, loadWizardStore } from "../src/da
 import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
 import { isBoundRoom, mirrors, openDuties, roomHost, type Draft, type MsgRow, type RoomOp, type Who } from "../src/shared/room.js";
-import { ensureMeWizard, ensureMeRoom, meChannelSay, latestSaidOf, meRowMirror, meRoomId, meTargetOf, meWorkspaceOf, namesMe, ME_MARK, meMark, meNote } from "../src/daemon/me-room.js";
+import { ensureMeWizard, ensureMeRoom, meChannelSay, latestSaidOf, meRowMirror, meRoomId, meTargetOf, meWorkspaceOf, namesMe, ME_MARK, meMark, meNote, stripMeMark } from "../src/daemon/me-room.js";
 import { targetChatId } from "../src/daemon/approval.js";
 import { uid, W } from "./room-fixture.js";
 import { ConfigSchema } from "../src/shared/config.js";
@@ -129,15 +129,17 @@ assert.equal(ME_MARK, "独立会话", "标注是短版");
 assert.ok(sent[0]!.md.endsWith("\n\n" + meMark()), "标注在正文末尾, 与正文空一行");
 assert.equal(meMark(), "（独立会话）", "无方言信息 = 全角括号");
 assert.ok(sent[0]!.md.indexOf(ME_MARK) > sent[0]!.md.indexOf("正文"), "标注排在正文之后");
-// 方言: 认斜体的传输 (飞书 lark / Slack mrkdwn) 用 _（…）_; 企微 / 微信 / plain 退成全角括号, 不留裸下划线
-assert.equal(meNote("x", "lark"), "_（x）_");
-assert.equal(meNote("x", "mrkdwn"), "_（x）_");
-for (const d of ["wecom", "plain"] as const) assert.equal(meNote("x", d), "（x）", d + " 不支持斜体 → 括号");
-for (const [dialect, want] of [["lark", "_（" + ME_MARK + "）_"], ["wecom", "（" + ME_MARK + "）"]] as const) {
+// 不再斜体: 任何方言都是全角括号纯文本, 无 `_` / `*` / `<i>`
+assert.equal(meNote("x"), "（x）");
+assert.ok(!/[_*]|<i>/.test(meMark()), "标注无斜体记号");
+// 标注只出现一次: 模型把旧标注 (全角 / 旧版斜体, 可连续多个) 抄进自己的正文, 出站不再叠第二个
+for (const dup of ["正文\n\n（独立会话）", "正文 （独立会话） （独立会话）", "正文\n\n_（独立会话）_"]) {
   const got: string[] = [];
-  await meRowMirror(row({}), undefined, { ...mdeps, notify: (_p: string, md: string) => { got.push(md); }, dialectOf: () => dialect });
-  assert.ok(got[0]!.endsWith("\n\n" + want), dialect + " 的实际出站尾注: " + JSON.stringify(got[0]));
+  await meRowMirror(row({ text: dup }), undefined, { ...mdeps, notify: (_p: string, md: string) => { got.push(md); } });
+  assert.equal(got[0]!.split(ME_MARK).length - 1, 1, "标注只一个: " + JSON.stringify(got[0]));
+  assert.ok(got[0]!.endsWith("\n\n" + meMark()) && !got[0]!.includes("_"), JSON.stringify(got[0]));
 }
+assert.equal(stripMeMark("正文"), "正文");
 assert.equal(await meRowMirror(row({}), v1.row, mdeps), true);
 assert.equal(covered.length, 1, "有占位 → 覆盖 (回发生地), 不私发");
 assert.equal(covered[0]!.msgid, v1.row.ext);

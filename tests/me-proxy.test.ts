@@ -4,7 +4,8 @@
 //   C. proxyVerdict: 名单为空 → draft; 免确认名单 / 通配 "*" → auto; 草稿 + 用户肯定句 → confirmed; 一稿一发; 改了字 / 别的 room / 别人的肯定 / 肯定在草稿之前 都不算
 //   D. 代发气泡带「.me 代发」头标; 配置默认 ["*"] (全部免确认) 且是放权项 (card); 显式名单 / [] 收紧
 import assert from "node:assert/strict";
-import { draftText, isAffirm, meRoomId, PROXY_ALL, proxyHead, parseDraft, proxyBody, proxyVerdict, sentText } from "../src/daemon/me-room.js";
+import { rowText } from "../src/shared/room.js";
+import { draftText, isAffirm, meRoomId, PROXY_ALL, proxyHead, parseDraft, proxyAddressee, proxyRow, proxyBody, proxyVerdict, sentText } from "../src/daemon/me-room.js";
 import { withMessageFooter } from "../src/shared/message-footer.js";
 import { ConfigSchema } from "../src/shared/config.js";
 import { resolve } from "../src/shared/config-meta.js";
@@ -87,6 +88,15 @@ const GROUP = "feishu:chat:oc_group";
   const r = resolve(ConfigSchema, ["me", "proxyRooms"]);
   assert.equal(r?.gate, "card", "放权项要人点卡");
   assert.equal(r?.apply, "hot");
+  // 头标只出现一次: 模型把头标抄进正文 (账本 1b9d77b1.300 的根因) 也只落一个; 点名照样认得出
+  assert.equal(proxyBody("[.me 代发] 你好"), "[.me 代发] 你好");
+  assert.equal(proxyBody("[.me 代发] [.me 代发] 你好"), "[.me 代发] 你好");
+  assert.equal(proxyAddressee("[.me 代发] .loop-4 干活"), "loop-4", "带头标抄入的正文点名仍可识别");
+  const landed = proxyRow(USER, "[.me 代发] .loop-4 干活", "om_1", undefined);
+  assert.equal(landed.text, "[.me 代发] .loop-4 干活", "落账行只有一个头标");
+  // 老账本里已存双头标的行: 读侧折成一个 (不改写账本); 非代发行不受影响
+  assert.equal(rowText({ text: "[.me 代发] [.me 代发] .loop-4 干活", origin: "inbound", via: "me-proxy" }), "[.me 代发] .loop-4 干活");
+  assert.equal(rowText({ text: "[.me 代发] [.me 代发] x", origin: "inbound" }), "[.me 代发] [.me 代发] x", "非 me-proxy 行原样");
   ok("D. 头标 / 配置默认全部免确认且走卡");
 }
 console.log("me-proxy: ok");

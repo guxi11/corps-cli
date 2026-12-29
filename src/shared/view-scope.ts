@@ -21,7 +21,24 @@ export interface ViewScope {
 }
 
 /** 一行挂在哪些行下面: 它回复的 (re) 与它为之派出的 (for)。 */
-const parentsOf = (m: MsgRow): string[] => [...(m.re ?? []), ...(m.for ? [m.for] : [])];
+export const parentsOf = (m: MsgRow): string[] => [...(m.re ?? []), ...(m.for ? [m.for] : [])];
+
+/** 沿 re / for 一路往上 (跨 room) 找链顶, 返回链顶那一行所在的 room; 往上走不通 (没有父 / 父不在已载入的 room) = 它自己所在的 room。
+ *  与 chainRooms 同一张血缘, 方向相反: 列表要把 dm 里的账归到「这件事最初是在哪儿说起的」那间 room。 */
+export const chainTopRoomOf = (states: readonly RoomState[]): ((room: string, msgId: string) => string) => {
+  const byId = new Map(states.flatMap((s) => s.msgs.map((m) => [m.id, { m, room: s.id }] as const)));
+  return (room, msgId) => {
+    const seen = new Set<string>();
+    let at = { room, m: byId.get(msgId)?.m };
+    while (at.m && !seen.has(at.m.id) && seen.size < 32) {
+      seen.add(at.m.id);
+      const up = parentsOf(at.m).map((id) => byId.get(id)).find((x) => x && !seen.has(x.m.id));
+      if (!up) break;
+      at = { room: up.room, m: up.m };
+    }
+    return at.room;
+  };
+};
 
 /** 观看者的种子行: 他写的 / 点名他的 / 他名下或他提的 duty 的开账行。 */
 const seedsOf = (s: RoomState, me: Who): string[] => [

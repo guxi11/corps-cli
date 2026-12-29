@@ -20,6 +20,7 @@ import type { CloseBrief } from "./duty-title.js";
 import { briefOfRow, titleOfRow } from "./row-derived.js";
 import type { LiveLine } from "./turn-digest.js";
 import { blockerOf, buildDutyTree, type Blocker, type DutyTree, type HolderState } from "./duty-tree.js";
+import { chainTopRoomOf } from "./view-scope.js";
 
 export type BoardColumn = "open" | "overdue" | "done" | "dropped" | "stale";
 
@@ -52,6 +53,8 @@ export interface BoardCard {
   live?: LiveLine;
   /** 血缘 / 计划: 账本上本来就有的两个字段, 原样透传 (树靠 for 串, planId 只是记录)。 */
   for?: string;
+  /** 沿 re / for 往上 (跨 room) 到链顶那行所在的 room; 只在它不是本 room 时才有 (dm 里的活归回最初说起它的那间 room)。 */
+  topRoom?: string;
   planId?: string;
   /** 此刻卡在谁身上 (见 duty-tree.ts blockerOf)。 */
   blocker: Blocker;
@@ -128,6 +131,7 @@ export const buildDutyBoard = (states: readonly RoomState[], q: BoardQuery, env:
   const descendant = buildDescendantActivity(states);
   const openChild = buildOpenChildDuties(states, env.known);
   const closedDone = buildClosedDone(states);
+  const topRoomOf = chainTopRoomOf(states);
   const closers = new Map<RoomState, Map<string, MsgRow>>();
   const closerOf = (s: RoomState, d: Duty): MsgRow | undefined => {
     const idx = closers.get(s) ?? closersOf(s);
@@ -148,6 +152,7 @@ export const buildDutyBoard = (states: readonly RoomState[], q: BoardQuery, env:
     const blocker = blockerOf(facts, holder?.kind === "wizard" ? env.holderState?.(holder.id) : undefined, { openChild: open && openChild(d.msg), holderGone: gone, staleMs: env.staleMs });
     const asked = s.byId.get(d.msg);
     const closer = d.closed ? closerOf(s, d) : undefined;
+    const top = topRoomOf(s.id, d.msg);
     return {
       key: d.key, msg: d.msg, seq: d.seq, room: s.id, roomLabel: env.names.roomLabel(s.id),
       ...(ch ? { channel: { id: ch.channel, name: env.channelName?.(ch.channel) ?? env.names.roomLabel("chat:" + ch.channel) } } : {}),
@@ -161,6 +166,7 @@ export const buildDutyBoard = (states: readonly RoomState[], q: BoardQuery, env:
       ...(d.after?.length ? { after: d.after.length } : {}),
       ...(closer ? { closeMsg: closer.id, brief: briefOfRow(closer) } : {}),
       ...(d.for ? { for: d.for } : {}),
+      ...(top !== s.id ? { topRoom: top } : {}),
       ...(d.planId ? { planId: d.planId } : {}),
       blocker,
       openedAt: d.at,

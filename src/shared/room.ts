@@ -1061,7 +1061,18 @@ const fromTag = (m: MsgRow, n: RenderNames): string => {
 };
 /** 行正文的读法: 人话行 (origin inbound) 曾把提醒尾巴一起写进 text, 老行不改写、读侧剥掉 (见 stripLegacyTail);
  *  新行只存原话, 剥一遍是空操作。只有 inbound 行带过尾巴, 别的来源的 text 原样返回。 */
-export const rowText = (m: Pick<MsgRow, "text" | "origin">): string => (m.origin === "inbound" ? stripLegacyTail(m.text) : m.text);
+/** .me 代发头标文字 (方括号内); 写侧 (daemon/me-room.ts) 与读侧去重共用这一处。 */
+export const PROXY_HEAD_LABEL = ".me 代发";
+const PROXY_HEAD_RE = new RegExp("^(?:\\s*\\[" + PROXY_HEAD_LABEL.replace(".", "\\.") + "\\])+\\s*");
+/** 去掉正文开头的代发头标 (可连续多个; 没有则原样)。模型常把头标抄进自己的正文, 再被代发拼一次就成了两遍。 */
+export const stripProxyHead = (text: string): string => text.replace(PROXY_HEAD_RE, "");
+/** 老账本里已存成 `[.me 代发] [.me 代发] 正文` 的行: 读侧折成一个头标 (不改写账本)。 */
+const dedupeProxyHead = (text: string): string => {
+  const m = PROXY_HEAD_RE.exec(text);
+  return m ? "[" + PROXY_HEAD_LABEL + "] " + text.slice(m[0].length) : text;
+};
+export const rowText = (m: Pick<MsgRow, "text" | "origin"> & { via?: string }): string =>
+  m.via === "me-proxy" ? dedupeProxyHead(stripLegacyTail(m.text)) : m.origin === "inbound" ? stripLegacyTail(m.text) : m.text;
 /** 行 id 的短形: 同一个 room 的块里 hash 段每行都重复, 只留 seq (块头已有 #hash8)。
  *  `hash` = 本块的 roomHash; 给了且 id 的前缀正好是它才短 —— 老路径 / 跨 room 一律全形。 */
 const shortId = (hash: string | undefined, id: string): string | undefined =>
