@@ -43,6 +43,22 @@ assert.equal(await bridge.paneAliveFor("user:tester"), false, "pane 不在 (#{pa
 tmux.screen({ paneId: "%live" });
 assert.equal(await bridge.paneAliveFor("user:nobody"), false, "没有绑定: 否");
 
+// ── isBusy: session log 优先, pane 截屏只作兜底 ──
+tmux.screen({ capture: "● previous answer\n\n────────────────────────────\n❯ \n────────────────────────────\n  ? for shortcuts\n" });
+const toolUse = { parentUuid: "u0", isSidechain: false, type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu1", name: "Bash", input: { command: "sleep 10" } }] }, timestamp: new Date().toISOString() };
+const toolResult = { parentUuid: "u0", isSidechain: false, type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu1", content: "ok" }] }, timestamp: new Date().toISOString() };
+writeFileSync(jsonlPath, JSON.stringify(toolUse) + "\n");
+assert.equal(await bridge.isBusy("user:tester"), true, "transcript 悬着 tool_use: 工具在跑 = 忙 (即使 pane 截屏没有任何 spinner)");
+writeFileSync(jsonlPath, JSON.stringify(toolUse) + "\n" + JSON.stringify(toolResult) + "\n");
+assert.equal(await bridge.isBusy("user:tester"), false, "tool_result 已落盘: 不忙");
+tmux.screen({ command: "zsh\n" });
+writeFileSync(jsonlPath, JSON.stringify(toolUse) + "\n");
+assert.equal(await bridge.isBusy("user:tester"), false, "前台是 shell: 旧进程留下的悬空调用不算忙");
+tmux.screen({ command: "claude\n" });
+writeFileSync(jsonlPath, "");
+tmux.screen({ capture: "● previous answer\n\n────────────────────────────\n❯ \n────────────────────────────\n  ? for shortcuts\n✻ Working… (12m 31s · esc to interrupt)\n" });
+assert.equal(await bridge.isBusy("user:tester"), true, "pane 兜底: spinner 脚注也判忙");
+
 // ── usageOnPane ──
 const sendKeys = (): string[][] => tmux.calls().filter((c) => c[0] === "send-keys");
 const composer = (body: string) => `● previous answer\n\n────────────────────────────\n❯ ${body}\n────────────────────────────\n  ? for shortcuts`;

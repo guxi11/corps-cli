@@ -23,7 +23,7 @@ export interface TurnReader {
 /** 「逾期」只认服务端: 与 daemon 催办 / 看板「超时」列同一个谓词 (`overdueStateOf`: 看无动静时长, 子件血缘上的活动算数,
  *  球在人手里 / 子件还开着不算) —— 前端不再按「开账满多久」自己猜。再加一条: 处理人此刻在跑一轮 (busy 且没停在审批卡上)
  *  就不算逾期, 与催办扫描「忙的这一轮不催」同义。索引 (血缘 / 子件 / 前置) 对传进来的全体 room 建一次。 */
-export interface LateEnv { now: number; thresholds: OverdueThresholds; known?: (uid: string) => boolean; working?: (uid: string) => boolean }
+export interface LateEnv { now: number; thresholds: OverdueThresholds; known?: (uid: string) => boolean; working?: (uid: string) => boolean; sessionActivity?: (uid: string) => number }
 export const lateOracle = (states: readonly RoomState[], env: LateEnv): ((s: RoomState) => LateOf) => {
   const descendant = buildDescendantActivity(states);
   const openChild = buildOpenChildDuties(states, env.known);
@@ -32,7 +32,7 @@ export const lateOracle = (states: readonly RoomState[], env: LateEnv): ((s: Roo
     if (d.closed || d.kind === "join-req") return false;
     const h = holderOf(s, d);
     if (h?.kind === "wizard" && env.working?.(h.id)) return false;
-    return overdueStateOf(s, d, env.now, env.thresholds, env.known, descendant, openChild, closedDone).overdue;
+    return overdueStateOf(s, d, env.now, env.thresholds, env.known, descendant, openChild, closedDone, env.sessionActivity).overdue;
   };
 };
 

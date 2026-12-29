@@ -285,15 +285,34 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
 
   // 无头会话 (`hl:` pane) 的忙闲由驱动直接答: 写入到 result 之间算忙, 没有 spinner 可抓。
   const headlessBusy = (pane: string): boolean | undefined => (isHeadlessPane(pane) ? headlessDriver()?.busy(pane) ?? false : undefined);
+  /** session log 里悬着工具调用 (发了 tool_use 还没等回 tool_result) = 工具正在执行 —— 这是「在跑」
+   *  最硬的证据, 且优先于 pane 截屏: 长工具调用期间 transcript 不写行, 注册表可能还不认这个 pane
+   *  (codebuddy), 而 pane 脚注可能认不出 (非 Claude 后端 / 被调暗 / 自定义 TUI)。
+   *  只认当前 CLI 进程发出的调用 (注册表 live 的 startedAt 口径); 注册表不认得时要求前台不是
+   *  shell —— 上一个进程留下的悬空调用不算。 */
+  const transcriptBusy = async (target: string, pane: string): Promise<boolean> => {
+    const live = pane ? activeBackends().map((b) => sessionOnPane(b.homeDir, pane)).find(Boolean) : undefined;
+    if (live) return hanging(target, live.sessionId, live.startedAt);
+    const jsonl = jsonlOf(target);
+    if (!jsonl || !existsSync(jsonl) || !openToolUses(jsonl).length) return false;
+    return !(await paneRunsShell(pane));
+  };
+  const isBusyProbe = async (target: string, pane: string): Promise<boolean> => {
+    const verdict = idleVerdict(target);
+    if (verdict === false) return true;
+    // 注册表认不出这个 pane (codebuddy / 旧版 / 会话已换): 先看 session log 里悬着的工具调用, 再看 pane 截屏。
+    if (verdict === undefined && await transcriptBusy(target, pane)) return true;
+    return paneIsBusy(await capturePaneTail(pane, 12));
+  };
   const isBusy = async (target: string): Promise<boolean> => {
     const pane = paneOf(target);
     const hl = headlessBusy(pane);
     if (hl !== undefined) return hl;
-    return !!pane && (await tmuxPaneAlive(pane)) && (idleVerdict(target) === false || await paneBusy(pane));
+    return !!pane && (await tmuxPaneAlive(pane)) && isBusyProbe(target, pane);
   };
   /** 调用方刚探过 pane 活着: 不再重复 display-message (isBusy + paneBusy 各问一遍, 一个 pane 白白多 spawn 两次)。 */
   const isBusyKnownAlive = async (target: string, pane: string): Promise<boolean> =>
-    headlessBusy(pane) ?? (idleVerdict(target) === false || paneIsBusy(await capturePaneTail(pane, 12)));
+    headlessBusy(pane) ?? isBusyProbe(target, pane);
 
   // 「它这一轮结束了、可以投了」。注册表认得这个 pane 时以它为准: status 在整轮里
   // (工具调用之间、PreToolUse 审批 hook 挂着时) 一直是 busy, 只在轮结束那一刻翻成

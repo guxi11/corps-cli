@@ -12,7 +12,7 @@
 // 不自动 canceled —— 完成只认显式关账。
 import type { Logger } from "pino";
 import { baseOfKey } from "../shared/session-label.js";
-import { DAEMON, isBoundRoom, type Draft, type JudgeCtx, type RoomState, type Verdict, type Who } from "../shared/room.js";
+import { DAEMON, holderOf, isBoundRoom, openDuties, type Draft, type JudgeCtx, type RoomState, type Verdict, type Who } from "../shared/room.js";
 import { buildClosedDone, buildDescendantActivity, buildOpenChildDuties, groupSysOf, overdueDue, parkedOverdue, zombieSysOf, type OverdueHit, STATUS_GUIDE, SYS_OVERDUE_GROUP, SYS_OVERDUE_REMIND } from "../shared/room-overdue.js";
 import { humanRemindText } from "../shared/human-ask.js";
 import { overdueOwnerRoom } from "../shared/external.js";
@@ -34,6 +34,10 @@ export interface OverdueDeps {
   /** 处理人这一轮还在跑 / 停在审批框上 (isBusy 把 parked 也算忙): 忙就不催, 等它闲下来。
    *  缺省 = 都不忙 (单测 / 只读部署)。 */
   isBusy?: (uid: string) => Promise<boolean> | boolean;
+  /** 处理人 session log 里最后一次活动的时刻 (epoch ms: transcript 最新记录; 在飞工具调用视为此刻)。
+   *  账本上没新行不代表没在干活 —— 长 turn 里工具调用一直在写 transcript, 催办计时先看它。
+   *  缺省 = 不看 session log, 退回账本口径。 */
+  sessionActiveAt?: (uid: string) => Promise<number> | number;
   /** 处理人停在审批卡上 (等人点卡): 它不是「在干活」, 却因为算忙而被逾期扫描整条跳过 ——
    *  一张卡挂一天也永远不会有任何提醒。这类 holder 由 parkedOverdue 补一次 group 行 (不唤醒)。 */
   isParked?: (uid: string) => Promise<boolean> | boolean;
@@ -176,8 +180,22 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
         parkedCache.set(uid, parked);
         return parked;
       };
+      // session log 活动 (transcript 最新记录 / 在飞工具调用) 并入「最后活动」: 每个 wizard holder 一轮探一次,
+      // 探不出来按 0 (退回账本口径); 时刻不晚于本轮 now。
+      const activityCache = new Map<string, number>();
+      if (p.sessionActiveAt) {
+        const holders = new Set<string>();
+        for (const [, s] of states) for (const d of openDuties(s)) { const h = holderOf(s, d); if (h?.kind === "wizard") holders.add(h.id); }
+        await Promise.all([...holders].map(async (uid) => {
+          try {
+            const at = await p.sessionActiveAt!(uid);
+            if (typeof at === "number" && Number.isFinite(at) && at > 0) activityCache.set(uid, Math.min(at, now));
+          } catch { /* 读不到 = 0 */ }
+        }));
+      }
+      const sessionActivity = (uid: string): number => activityCache.get(uid) ?? 0;
       for (const [room, s] of states) {
-        for (const hit of overdueDue(s, now, o, known, descendant, openChild, closedDone, p.quietWizard)) {
+        for (const hit of overdueDue(s, now, o, known, descendant, openChild, closedDone, p.quietWizard, sessionActivity)) {
           // 忙 = 这一轮还在跑 / 停在审批框上: 不落提醒, 等它闲下来下一轮再判 (去重认账本, 不认内存)。
           if (await busyOf(hit.holder.id)) continue;
           // 一条 duty 一个 try: hub.append 遇损坏 room 的 state() 会直接抛, 一条坏的不饿死后面的。

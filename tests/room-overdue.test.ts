@@ -681,4 +681,50 @@ const prog = (s: S, ask: MsgRow, at: number): void => { say(s, { author: B, kind
   assert.equal((await local.scan()).group, 0, "同一间隔内不重复");
 }
 
+// session log 活动并入「最后活动」: 账本上没新行但 transcript 在写 / 悬着工具调用 → 不判没动静; 从它起重新计时
+{
+  const { s, ask } = mk();
+  const act = (at: number) => (u: string) => (u === B.id ? at : 0);
+  const lv = (now: number, at?: number, a = s) => overdueDue(a, now, O, undefined, undefined, undefined, undefined, undefined, at === undefined ? undefined : act(at)).filter((h) => h.duty.msg === ask.id).map((h) => h.level);
+  assert.deepEqual(lv(70 * MIN, 65 * MIN), [], "session log 5 分钟前还在写 → 不算 70 分钟无动静");
+  assert.deepEqual(lv(70 * MIN, 10 * MIN), ["remind"], "session log 安静满 60 分钟 → 照催");
+  // 被催过又动了 (session log 晚于提醒行): 计时从 session 活动起算, 不被旧提醒行永久压住
+  daemonRow(s, "overdue-remind", 61 * MIN, ask.id, [B]);
+  assert.deepEqual(lv(70 * MIN), [], "旧口径: 提醒已落 → 不再提醒");
+  assert.deepEqual(lv(120 * MIN, 65 * MIN), [], "session 活动 (65) 晚于提醒行 (61): 还没到 60 分钟");
+  assert.deepEqual(lv(184 * MIN, 65 * MIN), [], "上次催过, 退避: 下一次间隔 = 60×2");
+  assert.deepEqual(lv(185 * MIN, 65 * MIN), ["remind"], "从 session 活动起 120 分钟 → 重新提醒");
+  const duty = [...s.duties.values()].find((d) => d.msg === ask.id)!;
+  assert.equal(overdueStateOf(s, duty, 100 * MIN, O, undefined, undefined, undefined, undefined, act(50 * MIN)).overdue, false, "看板口径同样认 session 活动");
+  assert.equal(overdueStateOf(s, duty, 100 * MIN, O).overdue, true, "不给 session 活动 = 旧口径");
+}
+
+// daemon 扫描: session log 还在写 → 不落提醒; session log 也安静满阈值才催
+{
+  const r = "adhoc:sess";
+  store.ensure(r, { at: 1, kind: "adhoc", by: DAEMON });
+  hub.write(r, [
+    { op: "join", at: 1, room: r, who: A, ord: 1, via: "founder", by: DAEMON },
+    { op: "join", at: 2, room: r, who: B, ord: 2, via: "spawn", by: A },
+  ]);
+  const k = hub.append(r, { author: A, kind: "ask", to: [B], text: "session 在写" });
+  assert.ok(k.ok);
+  const base = clock;
+  let activeAt = base;
+  const sc = createOverdueScan({
+    log, now: () => clock, thresholds: () => ({ remindMin: 3, groupMin: 120 }), rooms: () => [r],
+    stateOf: (id) => store.get(id), append: (id, d, extra) => hub.append(id, d, extra),
+    wizardOf: (u) => names[u], nameOf, roomLabel: (id) => id,
+    sessionActiveAt: (u) => (u === B.id ? activeAt : 0),
+  });
+  clock = base + 3 * MIN;
+  activeAt = clock - 30_000;
+  await sc.scan();
+  assert.equal(remindsIn(r), 0, "session log 30 秒前还在写 → 不判没动静");
+  clock += 3 * MIN;
+  activeAt = clock - 31 * MIN;
+  await sc.scan();
+  assert.equal(remindsIn(r), 1, "session log 也安静满阈值 → 催");
+}
+
 console.log("room-overdue ok");

@@ -472,9 +472,12 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
   const lateFor = (f: WorldFacts, now: number, states: readonly RoomState[]) => {
     const uids = new Set(f.wizards.flatMap((w) => (w.uid ? [w.uid] : [])));
     const live = new Map(f.wizards.flatMap((w) => (w.uid ? [[w.uid, !!w.busy && !w.parked] as const] : [])));
+    // session log 的活动 (transcript 最新记录) 并入逾期计时: 还在跑的不算「没动静」。
+    const active = new Map(f.wizards.flatMap((w) => (w.uid ? [[w.uid, w.lastActivity ?? 0] as const] : [])));
     return lateOracle(states, {
       now, thresholds: { remindMs: (f.overdueMin?.remind ?? 60) * 60_000, groupMs: (f.overdueMin?.group ?? 120) * 60_000 },
       known: (uid) => uids.has(uid) || !!f.names?.[uid], working: (uid) => live.get(uid) ?? false,
+      sessionActivity: (uid) => active.get(uid) ?? 0,
     });
   };
 

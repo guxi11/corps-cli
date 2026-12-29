@@ -63,6 +63,10 @@ const touches = (r: MsgRow, d: Duty): boolean => r.id === d.msg || (r.re ?? []).
 /** 子件活动查询: msg id → 它名下派出去的子件 (含孙辈) 最近一次活动的时刻, 没有 = 0。 */
 export type DescendantActivity = (msgId: string) => number;
 
+/** session log 里处理人最后一次活动的时刻 (epoch ms: transcript 最新记录 / 在飞工具调用视为此刻)。
+ *  账本上没有新行不代表没在干活 —— 长 turn 里工具调用一直在写 transcript, 计时把它并入「最后活动」。 */
+export type SessionActivity = (uid: string) => number;
+
 const MAX_LINEAGE_DEPTH = 5;
 
 /** 跨 room 建 `for` 血缘索引: 每条带 `for` 的 msg 行挂到 children[for]; 子件活动 = 子行自身 at 与其 room 里
@@ -106,18 +110,19 @@ export const buildOpenChildDuties = (states: Iterable<RoomState>, known: (uid: s
   return (id) => (parents.get(id) ?? []).some((c) => blocking.has(c));
 };
 
-const lastActivity = (s: RoomState, d: Duty, holder: Who, descendant: DescendantActivity): number => Math.max(
+const lastActivity = (s: RoomState, d: Duty, holder: Who, descendant: DescendantActivity, sessionActivity?: SessionActivity): number => Math.max(
     d.at,
     descendant(d.msg),
     d.movedAt ?? 0,
     d.slot === HOST_SLOT ? (s.members.get(whoKey(holder))?.since ?? 0) : 0,
+    sessionActivity?.(holder.id) ?? 0,
     ...s.msgs.filter((r) => touches(r, d) && (sameWho(r.author, holder) || sameWho(r.author, d.asker))).map((r) => r.at),
   );
 
 /** 这条 duty 距「最后一次活动」过了多久 (无 holder 时从开账算)。陈旧 GC 与逾期扫描共用同一口径。 */
-export const dutyIdleMs = (s: RoomState, d: Duty, now: number, descendant: DescendantActivity = () => 0): number => {
+export const dutyIdleMs = (s: RoomState, d: Duty, now: number, descendant: DescendantActivity = () => 0, sessionActivity?: SessionActivity): number => {
   const holder = holderOf(s, d);
-  return now - (holder ? lastActivity(s, d, holder, descendant) : d.at);
+  return now - (holder ? lastActivity(s, d, holder, descendant, sessionActivity) : d.at);
 };
 
 /** 跨 room 建「这条消息是否已以 done 关账」索引 (带 after 的 duty 判前置用; 与 room-hub 的 closedDoneAnywhere 同义)。 */
@@ -174,6 +179,7 @@ export const overdueDue = (
   s: RoomState, now: number, o: OverdueThresholds, known: (uid: string) => boolean = () => true,
   descendantActivity: DescendantActivity = () => 0, openChild: OpenChildDuties = () => false,
   closedDone: (msg: string) => boolean = () => true, quietWizard: QuietWizard = () => false,
+  sessionActivity?: SessionActivity,
 ): OverdueHit[] =>
   openDuties(s).flatMap((duty): OverdueHit[] => {
     const holder = holderOf(s, duty);
@@ -183,7 +189,7 @@ export const overdueDue = (
       if (duty.asker.kind === "wizard" && !s.members.has(whoKey(duty.asker))) return [];
       // 引导化身开的账: 可以催人, 但到顶不收账 —— 收了会唤醒引导重问, 24h 循环。
       const quietAsk = duty.asker.kind === "wizard" && quietWizard(duty.asker.id, s.id);
-      const last = lastActivity(s, duty, holder, descendantActivity);
+      const last = lastActivity(s, duty, holder, descendantActivity, sessionActivity);
       // 人名下可重复: 第 k 次 (k ≥ 1) 的间隔 = groupMs × backoff^(k-1); 计数按「自 last 起已落了几行」,
       // 人 / 提问者的一句新话把 last 前移即清零。到达 humanMaxReminds 后不再落 (0 = 不设上限)。
       const rows = groupRowsTo(s, duty, holder, last);
@@ -212,7 +218,7 @@ export const overdueDue = (
     if (quietWizard(holder.id, s.id) || (duty.asker.kind === "wizard" && quietWizard(duty.asker.id, s.id))) return [];
     // 下游还开着: 先催下游 (它自己也在这一轮被逐条判定), 上游两级都不催。
     if (openChild(duty.msg)) return [];
-    const last = lastActivity(s, duty, holder, descendantActivity);
+    const last = lastActivity(s, duty, holder, descendantActivity, sessionActivity);
     const idleMs = now - last;
     const ball = ballElsewhere(s, duty, holder, closedDone);
     if (ball === "human") return [];
@@ -247,11 +253,11 @@ export const overdueDue = (
 export const overdueStateOf = (
   s: RoomState, duty: Duty, now: number, o: OverdueThresholds, known: (uid: string) => boolean = () => true,
   descendantActivity: DescendantActivity = () => 0, openChild: OpenChildDuties = () => false,
-  closedDone: (msg: string) => boolean = () => true,
+  closedDone: (msg: string) => boolean = () => true, sessionActivity?: SessionActivity,
 ): { overdue: boolean; idleMs: number } => {
   const holder = holderOf(s, duty);
   if (duty.kind === "join-req" || !holder || (holder.kind !== "human" && !s.members.has(whoKey(holder)))) return { overdue: false, idleMs: now - duty.at };
-  const idleMs = now - lastActivity(s, duty, holder, descendantActivity);
+  const idleMs = now - lastActivity(s, duty, holder, descendantActivity, sessionActivity);
   const past = (ms: number): boolean => ms > 0 && idleMs >= ms;
   if (holder.kind === "human") {
     return { overdue: !(duty.asker.kind === "wizard" && !s.members.has(whoKey(duty.asker))) && past(o.groupMs), idleMs };
