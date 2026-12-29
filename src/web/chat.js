@@ -1469,7 +1469,7 @@
   S.lf = 'all';
   try { var lfSaved = localStorage.getItem(LF_KEY); if (LFS.some(function (x) { return x[0] === lfSaved; })) S.lf = lfSaved; } catch (e) { /* 隐私模式 */ }
   // 已完成: 人点勾子把一条对话从列表里收起来, 记 localStorage (room id → 标记完成时的最后消息基线 {at, seq}), 只在「已完成」筛选里能看到。
-  // 之后该对话又有新消息 (最后消息的 at / seq 晚于 / 多于基线) 就自动移除标记, 回到正常列表。
+  // 标记一旦打上就一直留着, 之后来了新消息也不自动取消, 直到人手动再点勾子取消。
   var DONE_KEY = 'corps.role.listDone';
   var doneMap = (function () { try { var o = JSON.parse(localStorage.getItem(DONE_KEY) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } })();
   var saveDone = function () { try { localStorage.setItem(DONE_KEY, JSON.stringify(doneMap)); } catch (e) { /* 隐私模式 */ } };
@@ -1480,14 +1480,12 @@
     if (doneMap[id]) delete doneMap[id]; else doneMap[id] = lastOfRoom(id);
     saveDone();
   };
-  // 渲染前清掉已过期的标记: 旧版只存 1 的先补记当前基线; 有更新的消息 (at 更晚或 seq 更大) 的删标记并落盘。
+  // 渲染前补齐旧版只存 1 的标记 (补记当前基线); 已过的标记不再因新消息删除 (见上)。
   var pruneDone = function () {
     var changed = false;
     Object.keys(doneMap).forEach(function (id) {
       var b = doneMap[id];
-      if (!b || typeof b !== 'object') { doneMap[id] = lastOfRoom(id); changed = true; return; }
-      var l = lastOfRoom(id);
-      if (l.at > (b.at || 0) || l.seq > (b.seq || 0)) { delete doneMap[id]; changed = true; }
+      if (!b || typeof b !== 'object') { doneMap[id] = lastOfRoom(id); changed = true; }
     });
     if (changed) saveDone();
   };
@@ -1884,8 +1882,8 @@
     if (meta) meta[t.key] = { key: t.key, room: t.room, role: (t.node && t.node.target) || '', mem: memName, topic: title, top: !!isTop };
     // 已标记完成 / 未标记都是同一枚勾子, 悬停行才显. 状态随 chatDone 走, 点勾子取消 / 标记后重新渲染即回显。
     var doneOn = isTop && chatDone(t.room);
-    // 完成勾子只在「已交代」(st === 'done') 的对话行显示, 其余状态不显示。
-    var doneBtn = isTop && t.st === 'done' ? '<span class="ci-done' + (doneOn ? ' on' : '') + '" aria-hidden="true"><span class="ci-done-ic' + (doneOn ? ' on' : '') + '" role="button" tabindex="0" data-cdone="1" title="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span></span>' : '';
+    // 完成勾子所有顶层对话行都显示 (任何状态都能标记完成)。
+    var doneBtn = isTop ? '<span class="ci-done' + (doneOn ? ' on' : '') + '" aria-hidden="true"><span class="ci-done-ic' + (doneOn ? ' on' : '') + '" role="button" tabindex="0" data-cdone="1" title="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span></span>' : '';
     return '<button class="ci ' + (isTop ? 'top' : 'kid') + (t.depth ? ' d' + t.depth : '') + ' st-' + t.st + (f ? ' root' : '') + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + attrs + ' title="' + esc(tip) + '">' + av + unreadBadge(un) + '<span class="b">' +
       '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span>' + (isTop && /^web:/.test(t.room) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + '</span>' + (f && isTop && t.nDown ? '<span class="ci-nm" title="' + esc('下游一共 ' + t.nDown + ' 条账, 已交代 ' + t.nClosed + ' 条') + '">' + t.nClosed + '/' + t.nDown + '</span>' : '') + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
       '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, isTop ? r : null) + '</span></span>' + doneBtn + '</button>';
@@ -1955,8 +1953,7 @@
     var live = {};
     var mark = function (t) { live[t.key] = 1; t.kids.forEach(mark); };
     tops.forEach(mark); S.lordKeys = Object.keys(live);
-    // 手工标记已完成的对话单独归一类: 不进其它筛选, 只在「已完成」里显示 (陈年与否不再区分)。
-    // 先按最新消息清掉「标记后又来了新消息」的条目, 让它回到正常列表。
+    // 手工标记已完成的对话单独归一类: 不进其它筛选, 只在「已完成」里显示 (陈年与否不再区分, 新消息也不自动取消)。
     pruneDone();
     var doneTops = tops.filter(function (t) { return chatDone(t.room); });
     var rest = tops.filter(function (t) { return !chatDone(t.room); });
