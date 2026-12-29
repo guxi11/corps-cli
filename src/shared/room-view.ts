@@ -12,7 +12,7 @@
 import { sameHuman } from "./display-names.js";
 import {
   dutiesHeldBy, holderOf, openDuties, roomHost, sameWho, whoKey,
-  renderMsgLine, roomHash, rowText, type Duty, type FileRef, type MemberEvent, type JoinVia, type MsgKind, type MsgOrigin, type MsgRow,
+  renderMsgLine, roomHash, rowText, POST_NAME_SYS, type Duty, type FileRef, type MemberEvent, type JoinVia, type MsgKind, type MsgOrigin, type MsgRow,
   type ReplyStatus, type RenderNames, type RoomKind, type RoomState, type SpeakBasis, type Who,
   isBoundRoom,
 } from "./room.js";
@@ -76,6 +76,9 @@ export interface RoomFact {
   summary?: string;
   /** 已归档 (契约 §1a): 这条快照来自归档索引, 没有载入账本; 点开 (/api/room) 时 daemon 先恢复。 */
   archived?: true;
+  /** 还在初始化: 帖子 room 的起短名 trigger 已落下, 但还没有名字 (title / alias), 也没有 wizard 在账本里开过口
+   *  (名字仍回落到「帖子 xxxx」; chats 列表不展示)。 */
+  initializing?: true;
 }
 
 /** 一条绑定源的显示形状: 群 / 频道帖; 有名用名, 无名用 id 简写。 */
@@ -133,6 +136,12 @@ export const ballHolders = (s: RoomState): Record<string, number> => openDuties(
   return { ...acc, [k]: (acc[k] ?? 0) + 1 };
 }, {});
 
+/** 帖子 room 还在初始化: 起短名的 trigger 已落, 但还没有显式名 / 自动短名, 也还没有 wizard 在账本里开过口。 */
+const isInitializing = (s: RoomState): boolean =>
+  !s.title && !s.alias
+  && s.msgs.some((m) => m.kind === "trigger" && m.sys === POST_NAME_SYS)
+  && !s.msgs.some((m) => m.author.kind === "wizard");
+
 export const buildRoomFact = (s: RoomState, n: RenderNames, channelOf?: ChannelOf): RoomFact => {
   const host = roomHost(s);
   // 频道 / 帖子的 kind 读时算 (channel-posts 是唯一判据), 不落账本。
@@ -183,6 +192,7 @@ export const buildRoomFact = (s: RoomState, n: RenderNames, channelOf?: ChannelO
     ...(lastRow && preview ? { last: { seq: lastRow.seq, at: lastRow.at, author: lastRow.author, authorName: n.nameOf(lastRow.author), preview } } : {}),
     openDuties: openDuties(s).length,
     ...(Object.keys(ballHolders(s)).length ? { ball: ballHolders(s) } : {}),
+    ...(isInitializing(s) ? { initializing: true as const } : {}),
   };
 };
 

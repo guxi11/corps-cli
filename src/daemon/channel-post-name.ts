@@ -2,10 +2,10 @@
 // 在本 room 的实例) 读一遍帖子内容、总结一个短名, 经 room_name({auto:true}) 落到 alias op
 // (与显式 title 分开存, 显式 title 永远优先)。这里只放纯判定与文案; 触发 (落 trigger 行) 在
 // index.ts 的 room 块里 (它持有 hub / 名册 / 绑定)。
-import { rowText, type RoomState } from "../shared/room.js";
+import { POST_NAME_SYS, rowText, type RoomState } from "../shared/room.js";
 
 /** trigger 行的机器语义 (去重 / 查账用): 一个 room 最多一条 = 只总结一次。 */
-export const POST_NAME_SYS = "post-name";
+export { POST_NAME_SYS };
 
 /** 这条帖子 room 该不该请领主总结一次短名 (纯): 没显式 title、没自动短名、没触发过、且已有可读文字。
  *  「是频道帖」「频道已绑领主」由调用方判, 这里只管 room 自己的状态。 */
