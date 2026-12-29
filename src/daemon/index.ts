@@ -81,6 +81,8 @@ import { createWebChat, receiptFor, type WebChat } from "./web-chat.js";
 import { cardPortOfRegistry } from "./card-port.js";
 import { openSilentPlaceholder, type CardAction, type InboundSink, type ReplyHandle, type SendResult } from "../shared/transport.js";
 import { resolveInboundRoom } from "./inbound-room.js";
+import { evidenceProbeIn } from "./evidence-probe.js";
+import { evidenceRefusal, verifyEvidence, type EvidenceMode } from "../shared/evidence.js";
 import { makeCardHandler, makeAskHandler, makeAskActionHandler } from "./ask.js";
 import { drainForReload, getPending, listPending } from "./pending.js";
 import {
@@ -117,7 +119,7 @@ import { dmRoomOfUser, draftText, ensureMeRoom, isMeRoom, latestSaidOf, meChanne
 import { autoAdhocTarget } from "./room-auto-adhoc.js";
 import { checkRoomTarget, seatThenAppend, type SeatResult } from "./room-spawn.js";
 import {
-  DAEMON, activateRefOf, adhocRoomId, bubbleSourceOf, canRename, dmPeers, dmRoomId, expandMsgRefs as sharedExpandRefs, findPairAdhoc, hasHumanAudience, hasMonitor, holderOf, idList, isUid, judgeActivate, judgeNotice, leaveOps, dutiesHeldBy, outboundSourceOf, perceptronCandidates, planDm, quotedRowIds, seatSeenOps, openDuties, roomHost, roomsArchiveDirOf, roomsDirOf, sameWho, whoKey,
+  DAEMON, activateRefOf, adhocRoomId, dutyKey, bubbleSourceOf, canRename, dmPeers, dmRoomId, expandMsgRefs as sharedExpandRefs, findPairAdhoc, hasHumanAudience, hasMonitor, holderOf, idList, isUid, judgeActivate, judgeNotice, leaveOps, dutiesHeldBy, outboundSourceOf, perceptronCandidates, planDm, quotedRowIds, seatSeenOps, openDuties, roomHost, roomsArchiveDirOf, roomsDirOf, sameWho, whoKey,
   type Duty, type MsgRow, type ReplyStatus, type RoomOp, type RoomState, type Verdict, type Who,
 } from "../shared/room.js";
 import { CLASS_NAME_MAX, loadClassMerges, loadClassStore, migrateClasses, parseInstanceName, planClasses, renderClassReport, validClassName, type ClassMigration } from "./classes.js";
@@ -2471,8 +2473,21 @@ const main = async (): Promise<void> => {
         json(res, 400, { ok: false, reason: "status 只认 done / need / progress / passed / canceled (error 只有 daemon 能写)" });
         return;
       }
-      roomReply(res, hub.append(rooms[0]!, { author: me, kind: "reply", text: (b.text ?? "").toString(), re, origin: "tool",
-        ...(status ? { status: status as ReplyStatus, statusGiven: true } : {}) }), rr.extra);
+      const replyText = (b.text ?? "").toString();
+      // 验收证据核验 (judge 之前, judge 保持纯): 处理人在 task 类 duty 上交 done, 交代里点名的 commit / ARTIFACT 要核得到。
+      // warn = 行上记 unverified 不拒收; block = 409; 逃生口 = 正文里写 evidence:skip。
+      const evMode = (cfg.rooms?.evidence?.mode ?? "warn") as EvidenceMode;
+      const st = roomState(rooms[0]!);
+      const closesTaskDone = !!st && (status === "done" || (!status && !!replyText.trim()))
+        && re.some((id) => st.duties.get(dutyKey(id, whoKey(me)))?.kind === "task" && !st.duties.get(dutyKey(id, whoKey(me)))?.closed);
+      const ev = evMode !== "off" && closesTaskDone
+        ? await verifyEvidence(replyText, evidenceProbeIn(identityWorkspaceOf(wizards, self) || ((c) => c.runningCwd || c.defaultCwd)(m.getCwd(self))))
+        : undefined;
+      if (ev?.unverified.length && evMode === "block") { json(res, 409, { ok: false, reason: evidenceRefusal(ev.unverified) }); return; }
+      roomReply(res, hub.append(rooms[0]!, { author: me, kind: "reply", text: replyText, re, origin: "tool",
+        ...(status ? { status: status as ReplyStatus, statusGiven: true } : {}),
+        ...(ev?.unverified.length ? { unverified: ev.unverified } : {}) }),
+        { ...rr.extra, ...(ev?.unverified.length ? { evidence: { unverified: ev.unverified, note: "这些证据在本机核不到, 已在行上标 unverified (未拒收); 不在本机的写 evidence:skip" } } : {}) });
     });
     http.register("POST /room/notify", async (req, res) => {
       const { self, body } = await readPeerBody(req);

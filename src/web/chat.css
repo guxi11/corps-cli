@@ -1148,6 +1148,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-art::before { color: var(--faint); font-family: -apple-system, BlinkMacSystemFont, sans-serif }
 .rv-art.commit::before { content: 'commit ' }
 .rv-art.file::before { content: '产物 ' }
+.rv-art.unv { background: transparent; color: var(--warn, #b45309); border: 1px solid currentColor; line-height: 18px }
 
 /* 活动条: 挂在产出它的那条消息里 (头行之下、气泡之上), 一行、无框; 点开才是过程。 */
 .rv-msg.wb .rv-dg { display: inline-flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; box-sizing: border-box; margin: 0; padding: 1px 8px 1px 6px; border: 0; border-radius: var(--r-chip); background: none; color: var(--mute); font-size: 12px; line-height: 20px; text-align: left; cursor: pointer }

@@ -216,6 +216,8 @@ export interface MsgRow extends OpBase {
   bubble?: { stream: string; expires: number };
   /** daemon 系统行的机器语义 (undelivered / left …), 用于去重, 不给模型推断。 */
   sys?: string;
+  /** done 交代里点名、但核不到的证据 (commit / ARTIFACT 条目标签): daemon 在 judge 之前核验 (shared/evidence.ts), 警告而非拒收; 缺省 = 没核到问题或没核。 */
+  unverified?: string[];
 }
 /** 把一个副源 (信息源 base principal: 群 / 频道帖子) 绑进本 room: 该源的入站落本 room,
  *  re 到本 room 的回复按源回出去。事实只在账本里 (fold 出 bindings); room 字段必须就是承载
@@ -672,6 +674,8 @@ export interface Draft {
   ext?: string;
   bubble?: { stream: string; expires: number };
   sys?: string;
+  /** 见 MsgRow.unverified。 */
+  unverified?: string[];
 }
 
 export interface JudgeCtx {
@@ -966,6 +970,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
     ...(d.for ? { for: d.for } : {}), ...(d.after?.length ? { after: d.after } : {}), ...(d.planId ? { planId: d.planId } : {}),
     ...(d.files?.length ? { files: d.files } : {}), origin: d.origin, ...(d.via ? { via: d.via } : {}), ...(d.ext ? { ext: d.ext } : {}),
     ...(d.bubble ? { bubble: d.bubble } : {}), ...(d.sys ? { sys: d.sys } : {}),
+    ...(d.unverified?.length ? { unverified: d.unverified } : {}),
   };
   const want = ctx.silent && isDaemon ? [] : wakeTargets(s, draftRow, ctx);
   const budget = ctx.budget ?? WAKE_BUDGET;

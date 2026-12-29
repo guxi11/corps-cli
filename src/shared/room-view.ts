@@ -222,6 +222,8 @@ export interface RoomMsg {
   files?: FileRef[];
   origin: MsgOrigin;
   sys?: string;
+  /** done 交代里核不到的证据 (见 MsgRow.unverified), rolepage 在行上标出来。 */
+  unverified?: string[];
   /** 人话行上的占位气泡 (第一条 re 它的 reply 覆盖它)。 */
   bubble?: boolean;
   /** 产出这条消息的那一轮 (调用方按 author + 时刻补; 没有 = 点不开过程框)。 */
@@ -243,7 +245,7 @@ export const toRoomMsg = (m: MsgRow, n: RenderNames): RoomMsg => ({
   id: m.id, seq: m.seq, at: m.at, room: m.room, author: m.author, authorName: n.nameOf(m.author), ord: m.ord, speak: m.speak,
   kind: m.kind, text: rowText(m), ...(m.to?.length ? { to: m.to } : {}), ...(m.re?.length ? { re: m.re } : {}),
   ...(m.status ? { status: m.status } : {}), ...(m.files?.length ? { files: m.files } : {}), origin: m.origin,
-  ...(m.sys ? { sys: m.sys } : {}), ...(m.bubble ? { bubble: true } : {}), ...originOf(m),
+  ...(m.sys ? { sys: m.sys } : {}), ...(m.unverified?.length ? { unverified: m.unverified } : {}), ...(m.bubble ? { bubble: true } : {}), ...originOf(m),
 });
 
 export interface HistoryQuery {

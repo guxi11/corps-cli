@@ -124,6 +124,15 @@
     }
   },
 
+  // ── rooms (账本 / 唤醒 / 逾期; 只列常调的, 全量见 shared/config.ts) ─────
+  "rooms": {
+    // 验收证据核验: wizard 在 task 类 duty 上交 done 时, 正文点名的 commit sha (在它 workspace 的仓里
+    // git cat-file -e) 与 `ARTIFACT: <路径>` 要核得到。warn (缺省) = 核不到的在账本行上记 unverified、
+    // rolepage 标「⚠ 未核到」, 不拒收; block = 核不到回 409; off = 不核。别仓 / 远端的证据在正文写
+    // 一行 `evidence:skip` 跳过。没点名任何证据 = 不核。chat_reply 现读, 改了立刻生效。
+    "evidence": { "mode": "warn" }
+  },
+
   // ── PreToolUse approval (all tools → button card; align with auth-helper) ─
   "approval": {
     "enabled": true,
