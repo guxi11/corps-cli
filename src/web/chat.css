@@ -1005,21 +1005,33 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 }
 
 /* 输入区: 常驻在 .thread-box 之下, 不在会被轮询重画的 #thread-in 里。 */
-.web-composer { flex: none; border-top: 1px solid var(--line); background: var(--card); padding: 8px 20px 10px }
+.web-composer { flex: none; background: var(--card); padding: 6px 20px 12px }   /* 输入框上方不画分割线: 气泡自己的轮廓就是边界 */
 .web-composer[hidden], .web-composer [hidden] { display: none }
 .wc-note { font-size: 12px; line-height: 1.6; color: var(--faint); text-align: center; padding: 2px 0 }
 .wc-note .web-link, .web-link { border: 0; background: none; padding: 0; font-size: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px }
-.wc-row { display: flex; gap: 8px; align-items: flex-end }
-.wc-row textarea {
-  flex: 1; min-width: 0; resize: none; box-sizing: border-box; max-height: 150px; padding: 8px 11px;
-  border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink);
-  font: inherit; font-size: 14px; line-height: 1.5; outline: none; overflow-y: auto;
+.wc-row { display: flex; gap: 10px; align-items: flex-end }
+/* 输入气泡: 圆角胶囊, 轮廓在气泡上 (textarea 自己无边框 —— 以前边框算进 border-box 高度, 单行就差 2px 出滚动条); 发送钮在气泡里右侧, 有输入才出现。 */
+.wc-bub { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 6px; box-sizing: border-box; min-height: 42px; padding: 4px 5px 4px 16px; border: 1px solid var(--line); border-radius: 21px; background: var(--card); transition: border-color .12s, box-shadow .12s }
+.wc-bub:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent) }
+.wc-bub textarea {
+  flex: 1; min-width: 0; resize: none; box-sizing: border-box; max-height: 150px; padding: 7px 0; margin: 0;
+  border: 0; background: transparent; color: var(--ink);
+  font: inherit; font-size: 14px; line-height: 1.5; outline: none; overflow-y: hidden;
+  scrollbar-width: thin; scrollbar-color: var(--line) transparent;   /* 超过 max-height 才滚动 (JS 切 overflow-y), 且滚动条细而淡 */
 }
-.wc-row textarea:focus { border-color: var(--accent) }
-.web-composer.sending textarea { background: var(--them); color: var(--mute) }
-.wc-send { flex: none; height: 36px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font-size: 13px; cursor: pointer }
+.wc-bub textarea::-webkit-scrollbar { width: 6px }
+.wc-bub textarea::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px }
+.wc-bub textarea::-webkit-scrollbar-track { background: transparent }
+.web-composer.sending .wc-bub { background: var(--them) }
+.web-composer.sending textarea { color: var(--mute) }
+.wc-send { flex: none; align-self: flex-end; height: 32px; padding: 0 16px; border: 0; border-radius: 16px; background: var(--accent); color: #fff; font-size: 13px; cursor: pointer }
+.wc-send[hidden] { display: none }
 .wc-send:hover { filter: brightness(1.08) }
 .web-composer.sending .wc-send { opacity: .5; pointer-events: none }
+/* 输入框左边的登录人头像 (登录后顶栏不再放): 底边与气泡底对齐; profile 浮层向上弹、靠左。 */
+.web-sess.in-comp { flex: none; align-self: flex-end; margin: 0 0 5px }
+.web-sess.in-comp .web-avatar { width: 32px; height: 32px }
+.web-sess.in-comp .web-pop { top: auto; bottom: calc(100% + 8px); left: 0; right: auto }
 .wc-err { margin-top: 5px; padding: 5px 9px; border-radius: 8px; background: #fdecec; color: #b42318; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere }
 .wc-re { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; padding: 4px 8px; border-radius: 8px; background: var(--them); font-size: 12px; color: var(--mute); min-width: 0 }
 .wc-re .wc-ret { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -1035,7 +1047,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .web-toast-act { margin-left: 10px; border: 0; border-radius: 6px; padding: 1px 8px; background: #ffffff24; color: #fff; font: inherit; cursor: pointer }
 .web-toast-act:hover { background: #ffffff3d }
 /* 成员视图的落点行: 发给谁 · 哪个 room; 可点开换成「我有写权且它在座」的其它 room。 */
-.wc-dest { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 0; margin-bottom: 6px; font-size: 12px; color: var(--mute); min-width: 0 }
+.wc-dest { position: relative; flex: none; align-self: center; display: flex; align-items: center; max-width: 11em; font-size: 12px; color: var(--mute); min-width: 0 }   /* 气泡里左侧的落点胶囊 (仅有多个可换的落点时才画) */
 .wc-dest b { color: var(--accent); font-weight: 600 }
 .wc-dcur { color: var(--ink) }
 .wc-dsel { border: 1px solid var(--line); border-radius: 999px; padding: 0 9px; background: var(--card); color: var(--ink); font-size: 12px; line-height: 20px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -1051,7 +1063,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .wc-dk { flex: none; font-size: 11px; font-weight: 400; color: var(--faint) }
 @media (max-width: 760px) {
   .web-composer { padding: 8px 12px calc(8px + env(safe-area-inset-bottom)) }
-  .wc-row textarea { font-size: 16px }
+  .wc-bub textarea { font-size: 16px }
   .wc-to { font-size: 16px }   /* ≥16px: iOS 聚焦时不自动放大页面 */
 }
 
@@ -1546,5 +1558,6 @@ button.du-pill { cursor: pointer }
 @media (max-width: 760px) {
   /* 输入区压成一行: 去掉上下多余留白, 把「你和它的对话」选择条并入同一行的节奏里 */
   .web-composer { padding: 6px 12px calc(8px + env(safe-area-inset-bottom)) }
-  .wc-row textarea { padding: 6px 10px }
+  .wc-bub textarea { padding: 6px 0 }
+  .wc-dest { max-width: 5.5em }
 }

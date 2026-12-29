@@ -4964,8 +4964,14 @@
         '<span class="wp-name"><b>' + esc(nm) + '</b><span class="wp-sub">' + esc(sub) + '</span></span></div>' +
         '<button type="button" class="web-logout" data-web="logout">退出</button></div>';
     }
-    webSlots.forEach(function (el) { if (el._html !== html) { el._html = html; el.innerHTML = html; el.hidden = !html; } });
+    // 登录后的人头像住在输入框左边 (in-comp); 顶栏 (in-head) 只在没登录时放「输入凭据」, 输入区不可见 (没有可说话的 room) 时才退回在顶栏放头像, 否则这个入口 (含退出) 就无处可点。
+    var av = me && WEB.state !== 'anon' ? html : '';
+    webSlots.forEach(function (el) {
+      var h = el.classList.contains('in-comp') ? av : el.classList.contains('in-head') && av && compShown() ? '' : html;
+      if (el._html !== h) { el._html = h; el.innerHTML = h; el.hidden = !h; }
+    });
   };
+  var compShown = function () { var f = webEl && webEl.querySelector('.wc-form'); return !!(webEl && !webEl.hidden && f && !f.hidden); };
   // profile 浮层开合: 只动 DOM 属性 (开合态不进 html 缓存, 4s 轮询重绘同样的 html 时不会把它关掉); open 时只开点中的那一份入口。
   var closeProfile = function (refocus) {
     webSlots.forEach(function (el) {
@@ -5062,6 +5068,8 @@
     webEl.classList.toggle('vm-left', writable && !!curMember());   // 有视角主体: 输入区靠左, 与靠右的主体气泡对立 (纯人 room 无主体, 仍整宽)
     drawBar(writable ? rc : null);
     renderDest(writable && mv);
+    var shown = compShown();
+    if (webEl._shown !== shown) { webEl._shown = shown; renderWebSess(); }
   };
   // 落点行: `<room 名> ▾` (不再写「发给 <成员>」: 输入区本身靠左就是在对这位成员说)。只有成员视图画; 候选只有缺省一个时不给下拉。HTML 没变不重写 (展开态 / 焦点不被轮询打断)。
   var renderDest = function (on) {
@@ -5069,6 +5077,8 @@
     el.hidden = !on;
     if (!on) { WEB.destOpen = false; webEl.classList.remove('dest-open'); return; }
     var ds = webDests(), cur = webDest(), many = ds.length > 1;
+    // 只有缺省一个落点时它只是一行「你和它的对话」: 没有功能, 不占行; 有多个可换时才作为气泡里左侧的小胶囊露出 (下拉向上展开)。
+    if (!many) { el.hidden = true; if (el._html) { el._html = ''; el.innerHTML = ''; } WEB.destOpen = false; webEl.classList.remove('dest-open'); return; }
     var html = (many ? '<button type="button" class="wc-dsel" data-web="dest" aria-haspopup="listbox" aria-expanded="' + (WEB.destOpen ? 'true' : 'false') + '" title="换一个发话的 room">' + esc(cur.name) + ' <span class="wc-car" aria-hidden="true">▾</span></button>'
         : '<span class="wc-dcur">' + esc(cur.name) + '</span>') +
       (many ? '<div class="wc-dlist" role="listbox">' + ds.map(function (d) {
@@ -5095,6 +5105,8 @@
     var pinned = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 90;
     ta.style.height = 'auto';
     ta.style.height = Math.min(ta.scrollHeight, 150) + 'px';
+    ta.style.overflowY = ta.scrollHeight > 150 ? 'auto' : 'hidden';   // 超过 max-height 才出滚动条 (且样式在 CSS 里收得很细)
+    var sb = webEl.querySelector('.wc-send'); if (sb) sb.hidden = !ta.value.trim();   // 没有输入不显示「发送」
     if (pinned) scrollBottom();   // 输入区长高挤的是消息区: 原本贴底的继续贴底
   };
   // 会话态变了要重画的那几处 (名片 / 成员栏 / 消息行)。启动流程还没走完时不插队: 带码 chatlink 的 login 与首轮 world / wizard / room 是并发的,
@@ -5333,11 +5345,12 @@
     webEl = document.createElement('div');
     webEl.id = 'web-composer'; webEl.className = 'web-composer'; webEl.hidden = true;
     webEl.innerHTML = '<div class="wc-note" hidden></div>' +
-      '<div class="wc-form" hidden><div class="wc-bar" hidden></div><div class="wc-dest" hidden></div><div class="wc-re" hidden></div>' +
-      '<div class="wc-row"><textarea rows="1" placeholder="' + (isNarrow() ? '说点什么…' : '说点什么… (Enter 发送 · Shift+Enter 换行)') + '" aria-label="消息" maxlength="8000"></textarea>' +
-      '<button type="button" class="wc-send" data-web="send">发送</button></div>' +
+      '<div class="wc-form" hidden><div class="wc-bar" hidden></div><div class="wc-re" hidden></div>' +
+      '<div class="wc-row"><div class="web-sess in-comp" hidden></div><div class="wc-bub"><div class="wc-dest" hidden></div><textarea rows="1" placeholder="' + (isNarrow() ? '说点什么…' : '说点什么… (Enter 发送 · Shift+Enter 换行)') + '" aria-label="消息" maxlength="8000"></textarea>' +
+      '<button type="button" class="wc-send" data-web="send" hidden>发送</button></div></div>' +
       '<div class="wc-err" role="alert" hidden></div></div>';
     box.parentNode.insertBefore(webEl, box.nextSibling);
+    webSlots.push(webEl.querySelector('.web-sess.in-comp'));
     var ta = webEl.querySelector('textarea'), comp = false;
     ta.addEventListener('input', function () { growComposer(); if (webEl._room) WEB.drafts[webEl._room] = ta.value; if (WEB.pending) setComposerErr(''); });
     ta.addEventListener('compositionstart', function () { comp = true; });
