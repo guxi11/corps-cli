@@ -1726,14 +1726,18 @@
       tops[at[top]][top === root.card.room ? 'roots' : 'moved'].push(root);
     });
     var out = tops.map(function (g) {
-      var kids = kidsOf(g.roots.reduce(function (a, r) { return a.concat(r.children); }, []).concat(g.moved), 1, g.room);
+      // 顶层的「成员」: 优先取本 room 的 host (它在原生根里的话); 否则有原生根 = 第一个根的持有人; 全是归并来的 = host (没有就取归并账的提问者)。
+      var rm = roomById(g.room), host = rm && rm.host && rm.host.kind === 'wizard' ? rm.host : null;
+      var sameWho = function (a, b) { return !!a && !!b && a.kind === b.kind && a.id === b.id; };
+      var hostRoot = host ? g.roots.filter(function (r) { return sameWho(r.card.holder, host); })[0] : null;
+      var asker = g.moved[0] && g.moved[0].card.asker && g.moved[0].card.asker.kind === 'wizard' ? g.moved[0].card.asker : null;
+      var holder = hostRoot ? hostRoot.card.holder : g.roots[0] ? g.roots[0].card.holder : host || asker;
+      // 同一 room 里没有 for 血缘、各自成根的账 (如 reload 后派活丢了 for): 持有人不同于顶层的根也当成员行, 不静默丢。
+      var rest = g.roots.filter(function (r) { return !sameWho(r.card.holder, holder); });
+      var kids = kidsOf(g.roots.reduce(function (a, r) { return a.concat(r.children); }, []).concat(g.moved, rest), 1, g.room);
       // n / m = 服务端数的下游总账数 / 已交代数 (按账, 不按并过的成员行); 归并来的根自己也是下游的一条账。
       var nm = g.roots.reduce(function (a, r) { return { n: a.n + (r.descendants || 0), m: a.m + (r.closed || 0) }; }, { n: 0, m: 0 });
-      nm = g.moved.reduce(function (a, r) { return { n: a.n + 1 + (r.descendants || 0), m: a.m + (cardDone(r.card) ? 1 : 0) + (r.closed || 0) }; }, nm);
-      // 顶层的「成员」: 有原生根 = 它的持有人; 全是归并来的 = 这间 room 的 host (没有就取归并账的提问者, 即在这间 room 里被叫起来派活的那位)。
-      var rm = roomById(g.room), host = rm && rm.host && rm.host.kind === 'wizard' ? rm.host : null;
-      var asker = g.moved[0] && g.moved[0].card.asker && g.moved[0].card.asker.kind === 'wizard' ? g.moved[0].card.asker : null;
-      var holder = g.roots[0] ? g.roots[0].card.holder : host || asker;
+      nm = g.moved.concat(rest).reduce(function (a, r) { return { n: a.n + 1 + (r.descendants || 0), m: a.m + (cardDone(r.card) ? 1 : 0) + (r.closed || 0) }; }, nm);
       return Object.assign({ key: g.room, depth: 0, room: g.room, rooms: [], kids: kids, holder: holder, node: holderNode(holder), nDown: nm.n, nClosed: nm.m },
         factsOf(g.roots.map(function (r) { return r.card; }), kids));
     }).filter(function (t) {

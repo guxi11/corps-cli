@@ -69,6 +69,20 @@ mkRoom(R1); mkRoom(R2); mkRoom(R3);
   assert.deepEqual(makeHub().defaultRoom(B), { many: [] }, "轮终标记也是落盘的: 再重启仍没有");
 }
 
+// ②a' 重启后 defaultFor 同样回落 persistedTurn: 本轮被 R1 的 ask 唤醒且该 duty 仍开着 → 派活缺省 for 指向它
+{
+  const hub = makeHub();
+  at += 1000;
+  const v = hub.append(R1, { author: WA, kind: "ask", origin: "tool", to: [WB], text: "血缘活" });
+  assert.ok(v.ok);
+  const id = v.row.id;
+  await hub.pump();
+  const reloaded = makeHub();
+  assert.deepEqual(reloaded.turnRooms(B), [], "前提: 重启后内存 turns 是空的");
+  assert.equal(reloaded.resolveFor(B), id, "重启后 defaultFor 从落盘投递归属本轮唤醒的 duty");
+  await reloaded.onIdle(B);
+}
+
 // ②b 它闲着 (不在一轮中): 即使记录里有批次 (上一轮没走到 turn_end, pane 被杀 / 崩溃) 也不回落 → 无缺省, 400 要求显式给
 {
   const hub = makeHub();

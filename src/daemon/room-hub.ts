@@ -751,17 +751,22 @@ export const createRoomHub = (p: HubPorts) => {
    *  恰好一条才返回, 零条 / 多条 → undefined —— 多条有歧义, 不猜。 */
   const defaultFor = (uid: string): string | undefined => {
     const t = turns.get(uid);
-    if (!t?.msgs.size) return undefined;
+    // 内存里没有本轮 (daemon reload 清空了 turns) 时, 与 defaultRoom / turnMsgIds 同一回落口径:
+    // 它此刻确实在一轮中就读落盘投递记录还原本轮 room 与被贴进来的消息 id; 闲着 / 不确定 = 没有。
+    const shown = t ? [] : persistedTurn(uid);
+    const rooms: Iterable<string> = t ? t.rooms : new Set(shown.map((b) => b.room));
+    const msgs: ReadonlySet<string> = t ? t.msgs : new Set(shown.flatMap((b) => b.seqs.map((q) => msgIdOf(b.room, q))));
+    if (!msgs.size) return undefined;
     const who: Who = { kind: "wizard", id: uid };
     const ids = new Set<string>();
     const stateOfMsg = (msg: string): RoomState | undefined => {
       try { const room = p.store.roomOfMsg(msg); return room ? state(room) : undefined; } catch { return undefined; }
     };
-    for (const room of t.rooms) {
+    for (const room of rooms) {
       let s: RoomState | undefined;
       try { s = state(room); } catch { continue; }
       if (!s) continue;
-      const woke = (msg: string): boolean => t.msgs.has(msg) || [...t.msgs].some((id) => {
+      const woke = (msg: string): boolean => msgs.has(msg) || [...msgs].some((id) => {
         const r = s!.byId.get(id);
         return r?.kind === "trigger" && (r.re ?? []).includes(msg);
       });
@@ -770,7 +775,7 @@ export const createRoomHub = (p: HubPorts) => {
         .forEach((d) => ids.add(d.msg));
     }
     // 传递: 本轮贴进来的 reply → 它答的子件 C (我派的) → C.for = D (我持有且开着)。
-    for (const id of t.msgs) {
+    for (const id of msgs) {
       const reply = stateOfMsg(id)?.byId.get(id);
       if (reply?.kind !== "reply") continue;
       for (const cid of reply.re ?? []) {
