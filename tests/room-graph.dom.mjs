@@ -2036,7 +2036,7 @@ try {
         avSize: [g0, g1].map((e) => { const a = e.querySelector(".av.lord"); return [a.offsetWidth, a.offsetHeight]; }),
         rowH: [g0, g1].map((e) => e.offsetHeight),
         kidAv: kid.querySelector(".av.mem").textContent, kidTitle: kid.querySelector(".nm").textContent, kidWho: kid.querySelector(".ci-mem").textContent, kidPv: kid.querySelector(".l2 .pv").textContent,
-        sameGroup: kid.parentElement === grp && kid.previousElementSibling === g0, depth: kid.classList.contains("d1"),
+        sameGroup: kid.parentElement === grp && kid.previousElementSibling === g0, depth: kid.style.getPropertyValue("--lv") === "1" && !!kid.querySelector(".tr .g.own"),
         foldBeforeTs: !!fold && fold.nextElementSibling === g0.querySelector(".l1 .ts"), foldOnKid: !!q(".ci.kid .ci-fold"), foldOnPlain: !!g1.querySelector(".ci-fold"),
         st: [g0, g1, kid].map((e) => e.className.match(/st-(run|done)/)[1]), chips: [g0, kid].map((e) => !!e.querySelector(".ci-run")),
         lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.getAttribute("data-lf") + ":" + b.textContent.trim()),
@@ -2044,7 +2044,7 @@ try {
         summ: [g0, g1].map((e) => [e.querySelector(".nm").textContent, e.querySelector(".nm").getAttribute("data-pick"), e.querySelector(".l2 .pv").textContent]),
         chipText: [g0, g1].map((e) => { const c = e.querySelector(".ci-run, .ci-ok"); return [c.className, c.textContent.trim(), c.getAttribute("aria-label"), c.getAttribute("title") ? 1 : 0]; }),
         divider: [g0, kid].map((e) => getComputedStyle(e, "::after").content),
-        indent: kid.getBoundingClientRect().left - g0.getBoundingClientRect().left, kidFits: kid.getBoundingClientRect().right <= g0.getBoundingClientRect().right + 0.5,
+        indent: kid.querySelector(".av").getBoundingClientRect().left - g0.querySelector(".av").getBoundingClientRect().left, railOff: Math.abs(kid.querySelector(".tr .g").getBoundingClientRect().left + 0.75 - (g0.querySelector(".av").getBoundingClientRect().left + g0.querySelector(".av").getBoundingClientRect().width / 2)), kidFits: kid.getBoundingClientRect().right <= g0.getBoundingClientRect().right + 0.5,
       };
     }, [G, HMX]);
     assert.deepEqual([R.tops, R.kids], [2, 1], "两个顶层 (两位领主的对话) + 一个成员行 (基线里不在任何树里的人 room 另算, 是无下游的兜底顶层): " + JSON.stringify(R));
@@ -2071,7 +2071,7 @@ try {
     assert.deepEqual(R.chips, [true, true], "行尾「进行中」标");
     assert.deepEqual(R.chipText.map((c) => c.slice(1)), [["", "进行中", 1], ["", "进行中", 1]], "状态标只剩图标: 无文字, 语义在 aria-label / title: " + JSON.stringify(R.chipText));
     assert.deepEqual(R.divider, ["none", "none"], "列表行之间没有分割线 (.ci::after 已去掉)");
-    assert.ok(R.indent >= 16 && R.indent <= 20 && R.kidFits, "子级缩进 18px 且不溢出父行: " + JSON.stringify([R.indent, R.kidFits]));
+    assert.ok(R.indent >= 24 && R.indent <= 32 && R.kidFits && R.railOff <= 1.5, "子行头像比父行右缩 28px (树线, 不是 margin)、不溢出父行, 竖线落在父头像中线上: " + JSON.stringify([R.indent, R.railOff, R.kidFits]));
     assert.ok(/^all:全部[23]$/.test(R.lf[0]) && R.lf[1] === "run:进行中2" && R.lf[2] === "stuck:卡住" && /^done:已交代[1]?$/.test(R.lf[3]), "按状态筛选 + 计数 (兜底的人 room 没有未决账 = 已交代): " + JSON.stringify(R.lf));
     // 筛「已交代」: 没有; 筛「进行中」: 两棵树都在、已交代的不在
     await pg.click('[data-lf="done"]');

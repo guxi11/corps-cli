@@ -1501,7 +1501,7 @@
   // 填充底只留给上排视图分段 (整栏唯一用「填充」表达选中的控件); 计数 = 列表顶层 (领主对话) 的个数, 与列表同一个底集 (时间窗内)。
   var listFilter = function (cnt) {
     return '<div class="lf"><span class="lf-seg" role="group" aria-label="按状态筛选">' + LFS.map(function (x) {
-      return '<button type="button" class="' + (x[0] === S.lf ? 'on' : '') + '" data-lf="' + x[0] + '" aria-pressed="' + (x[0] === S.lf) + '" title="' + esc(x[2]) + '">' + x[1] + (cnt[x[0]] ? '<i class="lf-n">' + cnt[x[0]] + '</i>' : '') + '</button>';
+      return '<button type="button" class="' + (x[0] === S.lf ? 'on' : '') + (cnt[x[0]] ? '' : ' zero') + '" data-lf="' + x[0] + '" aria-pressed="' + (x[0] === S.lf) + '" title="' + esc(x[2]) + '">' + x[1] + (cnt[x[0]] ? '<i class="lf-n">' + cnt[x[0]] + '</i>' : '') + '</button>';
     }).join('') + '</span>' + winSelect() + '</div>';
   };
   // 图的标题行 (计数 + 时间窗) 单独成件: 定时刷新只换它; 分段导航只由 sideNav() 在整栏重建时画一次。
@@ -1850,7 +1850,18 @@
       return '<span class="ci-api ci-api-' + esc(a.transport) + '" role="img" title="' + esc('接入点: ' + t) + '" aria-label="' + esc(t) + '">' + (ACCESS_SVG[a.transport] || '') + '</span>';
     }).join('') + '</span>';
   };
-  var itemHTML = function (t, isTop, meta, anc, isSel) {
+  // 树线 (VSCode 缩进线式): guides[j] = 第 j+1 层的祖先 (含自己) 后面还有没有兄弟。
+  // 祖先层: 还有兄弟 → 竖线贯穿本行; 自己这层: 竖线到行中 (最后一个) 或贯穿 (后面还有), 再拐一道横线指向头像。线只画在行的左内边距里, 不占布局。
+  // stub = 本行自己带着展开的下游: 在头像下面接一小段竖线 (x = 自己头像中线), 把父行和第一个子行连上。
+  var treeGuides = function (g, stub) {
+    g = g || [];
+    var lines = g.map(function (more, j) {
+      var own = j === g.length - 1;
+      return own ? '<i class="g own' + (more ? ' f' : '') + '" style="--j:' + j + '"></i>' : more ? '<i class="g f" style="--j:' + j + '"></i>' : '';
+    }).join('') + (stub ? '<i class="g stub" style="--j:' + g.length + '"></i>' : '');
+    return lines ? '<span class="tr" aria-hidden="true">' + lines + '</span>' : '';
+  };
+  var itemHTML = function (t, isTop, meta, anc, isSel, guides) {
     var r = roomById(t.room), uid = t.holder && t.holder.kind === 'wizard' ? t.holder.id : '';
     var un = (r ? unreadOf(r, uid) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x, uid) : 0); }, 0);
     var f = t.kids.length ? { key: t.key, open: tgOpen(t), kids: kidCount(t) } : null;
@@ -1903,7 +1914,7 @@
     var doneOn = isTop && chatDone(t.room);
     // 完成勾子所有顶层对话行都显示 (任何状态都能标记完成)。
     var doneBtn = isTop ? '<span class="ci-done' + (doneOn ? ' on' : '') + '" aria-hidden="true"><span class="ci-done-ic' + (doneOn ? ' on' : '') + '" role="button" tabindex="0" data-cdone="1" title="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span></span>' : '';
-    return '<button class="ci ' + (isTop ? 'top' : 'kid') + (t.depth ? ' d' + t.depth : '') + ' st-' + t.st + (f ? ' root' : '') + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + attrs + ' title="' + esc(tip) + '">' + av + unreadBadge(un) + '<span class="b">' +
+    return '<button class="ci ' + (isTop ? 'top' : 'kid') + ' st-' + t.st + (f ? ' root' : '') + '" style="--lv:' + (guides || []).length + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + attrs + ' title="' + esc(tip) + '">' + treeGuides(guides, !!f && f.open) + av + unreadBadge(un) + '<span class="b">' +
       '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + (isTop ? accessHTML(r) : '') + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span></span>' + (f && isTop && t.nDown ? '<span class="ci-nm" title="' + esc('下游一共 ' + t.nDown + ' 条账, 已交代 ' + t.nClosed + ' 条') + '">' + t.nClosed + '/' + t.nDown + '</span>' : '') + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
       '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, isTop ? r : null) + '</span></span>' + doneBtn + '</button>';
   };
@@ -2021,19 +2032,19 @@
     var pred = { run: function (k) { return k.st === 'run'; }, stuck: function (k) { return BK_STUCK.indexOf(k.bk) >= 0 && k.st === 'run'; }, done: function (k) { return k.st === 'done'; } };
     var shown = S.lf === 'completed' ? doneTops : S.lf === 'all' ? fresh : fresh.filter(function (t) { return pred[S.lf](t); }).map(function (t) { return S.lf === 'done' ? t : Object.assign({}, t, { kids: pruneKids(t.kids, pred[S.lf]) }); });
     var its = {}, keys = [], meta = {}, collected = [];
-    var rows = function (t, isTop, anc) {
-      collected.push({ t: t, isTop: isTop, anc: anc });
+    var rows = function (t, isTop, anc, guides) {
+      collected.push({ t: t, isTop: isTop, anc: anc, guides: guides });
       var kids = t.kids.length && tgOpen(t) ? t.kids : [];
       if (!kids.length) return [t];
       var rm = roomById(t.room);
       // 给下游带上去: 祖先的 room 与 room 最近消息预览 (用来判断成员行是否在重复抄同一句)
       var next = { rooms: (anc ? anc.rooms : []).concat([t.room]), pvs: (anc ? anc.pvs : []).concat([rm && rm.last ? rm.last.preview : '']) };
-      return [t].concat(kids.reduce(function (a, k) { return a.concat(rows(k, false, next)); }, []));
+      return [t].concat(kids.reduce(function (a, k, i) { return a.concat(rows(k, false, next, (guides || []).concat([i < kids.length - 1]))); }, []));
     };
-    var groups = shown.map(function (t) { return rows(t, true); });
+    var groups = shown.map(function (t) { return rows(t, true, null, []); });
     // 陈年折叠条 (只在「全部」「进行中」下出): 展开后按同一种行画, 行置灰 (.st-stale)。
     var showStale = (S.lf === 'all' || S.lf === 'run') && stale.length > 0;
-    var staleGroups = showStale && S.staleOpen ? stale.map(function (t) { return rows(t, true); }) : [];
+    var staleGroups = showStale && S.staleOpen ? stale.map(function (t) { return rows(t, true, null, []); }) : [];
     // 选中行的 key (与 syncListSel 同一口径: 开着的 room → 顶层行; 成员页 → S.selKey 匹配当前 role 的行, 否则第一行匹配的)。
     var selKey = '';
     if (!D.roomId) {
@@ -2044,7 +2055,7 @@
     }
     collected.forEach(function (x) {
       var isSel = D.roomId ? (x.isTop && x.t.room === D.roomId) : (x.t.key === selKey);
-      its[x.t.key] = itemHTML(x.t, x.isTop, meta, x.anc, isSel);
+      its[x.t.key] = itemHTML(x.t, x.isTop, meta, x.anc, isSel, x.guides);
       keys.push(x.t.key);
     });
     var staleBar = showStale ? '<button type="button" class="tg-stale" data-stale="1" aria-expanded="' + !!S.staleOpen + '" title="' + esc(BK.stale[2]) + '">' + (S.staleOpen ? '▾' : '▸') + ' 陈年 <b>' + stale.length + '</b></button>' : '';

@@ -36,6 +36,7 @@
   --st-ok-bg: color-mix(in srgb, var(--st-ok) 10%, #fff);
   --st-bad-bg: color-mix(in srgb, var(--st-bad) 10%, #fff);
   --st-off-bg: color-mix(in srgb, var(--st-off) 10%, #fff);
+  --rail: #c9d1db;    /* 列表树线 */
   /* 字号 / 圆角 */
   --fs-body: 14px; --fs-sub: 12.5px; --fs-meta: 12px;
   --r-chip: 6px; --r-card: 10px;
@@ -260,7 +261,7 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 }
 .ci.on { background: #e7f4ec }
 .ci { position: relative; --av: 36px; --avh: 18px }
-.ci.kid { --av: 30px; --avh: 15px }
+.ci.kid { --av: 28px; --avh: 14px }
 .ci > .av {
   flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px;
   background: var(--av-bg); box-shadow: inset 0 0 0 .5px var(--av-line); font-size: 20px; line-height: 1;
@@ -1159,10 +1160,18 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .lf-seg button:hover { color: var(--ink) }
 .lf-seg button.on { background: var(--them); color: var(--ink); font-weight: 600 }
 .lf .sp[data-dd="win"] { margin-left: auto }
-/* 树与树之间不留空, 列表连续排布; 层级只靠子级缩进 */
+/* 树与树之间不留空, 列表连续排布; 层级靠「树线」(.tr, VSCode 缩进线式) + 子行缩进 + 子行缩小淡化。
+   行与行之间不再留 margin 缝 (缝会把竖线截成虚线): 行距并进上下 padding, hover / 选中底仍是一整块圆角。
+   坐标 (行内): 顶层头像 36 居中 x=28; 子行第 n 层左内边距 38+(n-1)*24, 头像 28 居中 = 52+(n-1)*24 = 下一层的竖线 x。 */
 .tg > h2 { margin-top: 6px }
-.tg .ci.d1 { margin-left: 18px; width: calc(100% - 18px) }
-.tg .ci.d2 { margin-left: 36px; width: calc(100% - 36px) }
+.rv-list .ci { margin-bottom: 0; padding-top: 9px; padding-bottom: 9px }
+.rv-list .tg:has(.ci.kid) { margin: 4px 0 }
+.rv-list .ci.kid { padding-left: calc(38px + (var(--lv, 1) - 1) * 24px) }
+.ci .tr { position: absolute; inset: 0; pointer-events: none }
+.ci .tr .g { position: absolute; top: 0; bottom: 0; left: calc(28px + var(--j, 0) * 24px - 0.75px); width: 1.5px; background: var(--rail) }
+.ci .tr .g.own:not(.f) { bottom: 50%; width: 8px; background: none; border: solid var(--rail); border-width: 0 0 1.5px 1.5px; border-radius: 0 0 0 6px; box-sizing: border-box }
+.ci .tr .g.stub { top: calc(50% + var(--avh) + 1px) }
+.ci .tr .g.own.f::after { content: ''; position: absolute; left: 0; top: 50%; width: 8px; height: 1.5px; background: var(--rail) }
 /* 折叠图标住在第一行、时间左边 (有下游的行才有) */
 .ci-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin: -5px 0; align-self: center; border-radius: 7px; color: var(--mute); cursor: pointer }
 .ci .l1 .ci-fold + .ts { margin-left: 0 }
@@ -1215,7 +1224,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   .ci-done-ic:hover { color: var(--st-ok) }
   .ci:hover .ci-done-ic.on { color: var(--st-bad) }
 }
-.rv-list .ci { margin-bottom: 2px }
 /* 话题 (摘要) 是单独的点击区: 悬停标题本身换浅橘底 + 圆角 + 蓝色虚线下划线; tooltip 里写明这是 room。
    只认标题元素自己的 :hover (r13 纠正) —— 悬停成员名前缀 / 冒号 / 行空白处不变色。选中行用深一档的橘。 */
 .ci .t .nm[data-pick="room"] { border-radius: 5px; padding: 1px 4px; margin: -1px -4px; transition: background .1s }
@@ -1231,7 +1239,11 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* 换行由 chat.js terrLayout 算好, 每行一个 .ln 且不再折行: 词不会被拆, 字号随最长不可断片段缩放 */
 .ci.top > .av.lord .tx { display: block }
 .ci.top > .av.lord .ln { display: block; white-space: nowrap }
-.ci.kid > .av.mem { width: 30px; height: 30px; border-radius: 9px; font-size: 17px }
+.ci.kid > .av.mem { width: 28px; height: 28px; border-radius: 8px; font-size: 16px }
+/* 子行 = 次要信息: 标题 / 预览各小半号 (顶层 14 / 12.5 → 13.5 / 12), 层级一眼分开 */
+.ci.kid .t, .ci.kid .t .nm { font-size: 13.5px }
+.ci.kid .pv { font-size: 12px }
+.ci.kid .ts { font-size: 11.5px }
 /* 进行中 ⇄ 已交代: 进行中 = 蓝色脉动点 + 标题墨色加粗; 已交代 = 头像与标题淡出、灰色 ✓ */
 .ci-run, .ci-ok { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: auto; font-size: 12px; line-height: 1 }
 /* 进行中 = 健康绿 (#1f9d55 对白底 ≥3:1, 图标够用); 已交代 = 中性灰 ✓, 比绿点淡, 一眼分得开。 */
@@ -1510,12 +1522,21 @@ button.du-pill { cursor: pointer }
 .app .convs .nav-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--them) }
 .app .nav-seg button { padding: 3px 12px; border-radius: 7px; color: var(--mute) }
 .app .nav-seg button.on { background: var(--card); color: var(--ink); font-weight: 700; box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, .08) }
-.app .lf { align-items: baseline }
-.app .lf-seg { gap: 12px }
-.app .lf-seg button { padding: 0 1px 2px; border-radius: 0; border-bottom: 2px solid transparent; background: none; color: var(--faint); font-size: 11.5px; line-height: 18px }
+.app .lf { align-items: flex-end; gap: 6px; border-bottom: 1px solid var(--line) }
+.app .lf .sp[data-dd="win"] { margin-bottom: 4px }
+.app .lf-seg { flex: 1; min-width: 0; gap: 12px; overflow-x: auto; scrollbar-width: none }
+.app .lf-seg::-webkit-scrollbar { display: none }
+.app .lf-seg button { position: relative; flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 0 0 6px; border-radius: 0; border-bottom: 2px solid transparent; background: none; color: var(--mute); font-size: 12.5px; line-height: 18px; white-space: nowrap }
+.app .lf-seg button.zero { color: var(--faint) }
 .app .lf-seg button:hover { color: var(--ink) }
 .app .lf-seg button.on { background: none; color: var(--accent); border-bottom-color: var(--accent); font-weight: 600 }
-.lf-n { margin-left: 3px; font-style: normal; font-weight: 400; color: var(--faint); font-variant-numeric: tabular-nums }
+/* 「已完成」是人手动收起的归档, 不是状态: 与前面四个状态之间隔一道竖线 */
+.app .lf-seg button[data-lf="completed"] { margin-left: 2px; padding-left: 12px }
+.app .lf-seg button[data-lf="completed"]::before { content: ''; position: absolute; left: 0; top: 2px; bottom: 9px; width: 1px; background: var(--line) }
+/* 计数 = 小药丸 (GitHub counter): 灰底; 选中跟主题色; 「卡住」有数时恒琥珀色 —— 是要人动手的那一项 */
+.lf-n { min-width: 16px; padding: 0 5px; border-radius: 8px; background: #0000000a; color: var(--mute); font-size: 10.5px; font-style: normal; font-weight: 500; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums }
+.lf-seg button.on .lf-n { background: color-mix(in srgb, var(--accent) 14%, #fff); color: var(--accent) }
+.lf-seg button[data-lf="stuck"] .lf-n { background: var(--st-wait-bg); color: var(--st-wait) }
 
 /* ══ 头行里的过程入口 (P4e): 名字 · 来源 · 时间 · 过程入口 · 状态位 ═══════════════════════════
    次要元素: 与时间同字号同灰度, hover 才加深 + 下划线; 点击区高 ≥ 头行行高 (20px); 窄屏放不下整枚折到第二行 (头行本就 flex-wrap), 间距用 gap / margin。 */
