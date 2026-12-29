@@ -437,18 +437,23 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     const scope: ViewScope = viewScope(states, viewer.who);
     const scoped = scopeStates(states, scope);
     const n = namesOf(f), link = turnLinker(records, f);
-    const turns = visibleTurnIds(states.flatMap((s) => s.msgs.filter((m) => m.author.kind === "wizard").flatMap((m) => {
+    const links = states.flatMap((s) => s.msgs.filter((m) => m.author.kind === "wizard").flatMap((m) => {
       const id = link(toRoomMsg(m, n));
       return id ? [[id, scope.rooms.has(s.id)] as const] : [];
-    })));
+    }));
+    const turns = visibleTurnIds(links);
+    const linkedTurns = new Set(links.map(([id]) => id));
     const turnTargets = new Set(records.filter(isTurn).filter((r) => turns.has(r.id) && r.target).map((r) => r.target!));
     const rooms = new Set(scoped.map((s) => s.id));
     const scopedF = scopeFacts(f, { scope, rooms, turnTargets });
     const targets = new Set(scopedF.wizards.map((w) => w.target));
     const byId = new Map(scoped.map((s) => [s.id, s] as const));
-    // 轮次只认写进可见 room 的; 其余记录只留不带内容的票据与可见成员自己的 (宪章 / 断点 / 出身), 工具 / 审批 / 贴出一律不给。
+    // 轮次只认写进可见 room 的; 执行中的轮还没写出任何账本行时 (第一条 chat_reply / chat_say 之前) 不在 links 里 ——
+    // 对可见的 wizard 放行它开着的记录: 成员视图的「正在」/ 实时过程块 / /api/steps?uid= 都靠当前轮才能看到正在跑什么。
+    // 其余记录只留不带内容的票据与可见成员自己的 (宪章 / 断点 / 出身), 工具 / 审批 / 贴出一律不给。
     const recordOk = (r: DetailRecord): boolean =>
-      isTurn(r) ? turns.has(r.id) : r.kind === "chat" || (["charter", "mark", "clone", "spawn"].includes(r.kind) && targets.has((r as { target?: string }).target ?? ""));
+      isTurn(r) ? turns.has(r.id) || (!r.closed && !!r.target && targets.has(r.target) && !linkedTurns.has(r.id))
+        : r.kind === "chat" || (["charter", "mark", "clone", "spawn"].includes(r.kind) && targets.has((r as { target?: string }).target ?? ""));
     const view: View = {
       viewer, all: false, states: scoped, recordOk, key,
       facts: (x) => scopeFacts(x, { scope, rooms, turnTargets }),
