@@ -160,7 +160,7 @@ export const createRoomHub = (p: HubPorts) => {
     // 懒建 (2026-11-24): 第一条需要感知的人话先建 perceptron (join op 落在本 state 上), 再进 judge ——
     // judge 的 toMonitor 立刻看得见它。回调抛错不拦 append (建不成 = 照旧落 host)。
     if (p.ensurePerceptron && d.kind === "say" && d.author.kind === "human" && isBoundRoom(room)
-      && !isWebRoom(room) && d.mention !== "bot" && !(d.to ?? []).some((t) => t.kind === "wizard") && !hasMonitor(s)) {
+      && !isWebRoom(room) && d.via !== "web" && d.mention !== "bot" && !(d.to ?? []).some((t) => t.kind === "wizard") && !hasMonitor(s)) {
       try { p.ensurePerceptron(room); } catch (e) { p.log?.warn({ room, err: String(e) }, "room: ensurePerceptron 失败 (本行照旧落 host)"); }
     }
     const v = judge(s, d, {

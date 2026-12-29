@@ -612,6 +612,16 @@ assert.equal(store.get("chat:wrOther")!.msgs.length, 0, "被拒的话没有落�
   hub2.append("chat:wrG", { author: H, kind: "say", text: "群里说", origin: "inbound", ext: "g-m1" });
   assert.deepEqual(asked, ["chat:wrG"], "普通群照旧懒建 monitor");
 
+  // (1b) 绑定 room 里的 web 发话 (via:"web") 也不懒建 monitor / 不上报感知, 直达 host
+  store2.ensure("chat:wrWeb2", { at: 1, kind: "wecom-group", by: DAEMON });
+  hub2.write("chat:wrWeb2", [{ op: "join", at: 2, room: "chat:wrWeb2", who: { kind: "wizard", id: WID }, ord: 1, via: "founder", by: DAEMON }]);
+  const askedBefore = asked.length;
+  const rw = hub2.append("chat:wrWeb2", { author: H, kind: "say", text: "web 发的", origin: "inbound", via: "web", ext: "web:w-1" });
+  assert.ok(rw.ok); if (!rw.ok) throw new Error("append");
+  assert.deepEqual(rw.row.wake, [WID], "web 发话直达 host, 不经 monitor");
+  assert.equal(rw.row.monitor, undefined);
+  assert.equal(asked.length, askedBefore, "web 发话不触发 ensurePerceptron (不懒建 monitor)");
+
   // (2) 历史遗留: 已有 monitor 入座的 web room (线上 web:admin|… 的情形): 人话仍直接交 host, 清扫把 monitor 请出, 它名下人提的账转给 host
   const legacy = webRoomId("alice", WID).replace("alice", "legacy");
   store2.ensure(legacy, { at: 1, kind: "wecom-dm", by: DAEMON });

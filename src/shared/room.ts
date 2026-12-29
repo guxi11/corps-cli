@@ -976,6 +976,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
   // (没有 perceptron 的 room: 单聊 / .me / 引导中)。迁移重放的行不进感知。
   const toMonitor = isHuman && d.kind === "say" && isBoundRoom(s.id) && d.mention !== "bot"
     && d.origin !== "migrate" && !to.some((t) => t.kind === "wizard") && hasMonitor(s) && perceptronWanted(s)
+    && d.via !== "web" // web 输入框发的话目标明确 (当前 room 的 host / 点名成员), 一律不经感知: 即使绑定的 room 里有 monitor, 也直达 host
     && !isWebRoom(s.id); // web 1:1 = 人直接对这个 wizard 说, 不经感知: 即使历史上有 monitor 入过座, 无点名人话也直接交 host
   const seq = s.seq + 1;
   const draftRow: MsgRow = {

@@ -52,6 +52,15 @@ const withMonitor = () => {
   assert.deepEqual(openDuties(s), []);
 }
 
+// ②d web 输入框发的话 (via:"web") 目标明确: 即使绑定 room 里有 monitor 也直达 host, 不进感知
+{
+  const s = withMonitor();
+  const row = say(s, { author: H1, kind: "say", text: "web 里发的", via: "web" });
+  assert.equal(row.monitor, undefined, "web 发话不进感知");
+  assert.deepEqual(row.wake, [A.id], "直达 host");
+  assert.deepEqual(openDuties(s).map((d) => d.slot), ["host"], "duty 开在 host 槽位");
+}
+
 // ③ @ 了机器人的人话直达 host (即使有 monitor), 照旧开 host 槽位 duty
 {
   const s = withMonitor();
