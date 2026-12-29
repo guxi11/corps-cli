@@ -361,6 +361,8 @@
   var COLD_WORD = '缓存已冷 (下一句要重写缓存)';
   // 未读 = 服务端按当前查看 role 在该 room 的游标算的条数 (r.unread), 点开该 room 后在本机清零 (seenSeq 记下当时的 seq),
   // 之后只数点开之后新来的。正开着的 room 恒为 0。
+  // 聊天列表的行有自己的成员 (领主 / 成员 wizard): 传 uid 就取该成员在这间 room 的未读 (r.unreadBy[uid]),
+  // 跟当前查看的 role 无关 —— 页面一打开就显示, 不必先点开那一行切视角。
   var SEEN_KEY = 'corps.role.seenSeq';
   var seenSeq = (function () { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '{}') || {}; } catch (e) { return {}; } })();
   var markSeen = function (id) {
@@ -371,10 +373,14 @@
   var viewerIn = function (r) {
     return (r.members || []).some(function (m) { return isRoleId(nodeIdOf(m.who)); });
   };
-  var unreadOf = function (r) {
+  var unreadOf = function (r, uid) {
     if (D.roomId === r.id) { markSeen(r.id); return 0; }
-    if (!viewerIn(r)) return 0;
-    var n = r.unread || 0;
+    var n;
+    if (uid && r.unreadBy) n = r.unreadBy[uid] || 0;
+    else {
+      if (!viewerIn(r)) return 0;
+      n = r.unread || 0;
+    }
     return n ? Math.max(0, Math.min(n, (r.last ? r.last.seq : 0) - (seenSeq[r.id] || 0))) : 0;
   };
   // ── 查看者与「等我」 (chat-workbench P2) ──
@@ -1526,7 +1532,7 @@
   // 首页摘要里的 room 行 (等我 / 进行中 / 最近): 平铺, 没有层级; 对话列表的行是下面的 itemHTML。
   var roomItem = function (r) {
     var pv = r.last ? (r.last.authorName ? safeName(r.last.authorName) + ': ' : '') + r.last.preview : '';
-    var un = unreadOf(r);
+    var un = unreadOf(r, r.host && r.host.kind === 'wizard' ? r.host.id : '');
     return '<button class="ci" data-room="' + esc(r.id) + '" title="' + esc('room · ' + roomTitle(r) + ' · ' + roomKindWord(r) + ' · ' + (r.members || []).length + ' 人' + (un ? ' · 未读 ' + un + ' 条' : '') + (r.openDuties ? ' · 未决 duty ' + r.openDuties + ' 件' : '')) + '">' +
       roomAvatar(r) + (ballOf(r) || r.openDuties > 0 ? '' : unreadBadge(un)) + '<span class="b">' +
       '<span class="l1"><span class="t"><span class="nm" title="' + esc('打开 room：' + roomTitle(r)) + '">' + esc(roomTitle(r)) + '</span>' + (/^web:/.test(r.id) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + '</span>' +
@@ -1759,7 +1765,7 @@
     return kids.filter(function (k) { return pred(k) || (k.kids || []).length; }).map(function (k) { return Object.assign({}, k, { kids: pruneKids(k.kids, pred) }); }).filter(function (k) { return pred(k) || k.kids.length; });
   };
   var kidCount = function (t) { return t.kids.reduce(function (n, k) { return n + 1 + kidCount(k); }, 0); };
-  var kidUnread = function (t) { return t.kids.reduce(function (n, k) { return n + k.rooms.reduce(function (m, id) { var r = roomById(id); return m + (r ? unreadOf(r) : 0); }, 0) + kidUnread(k); }, 0); };
+  var kidUnread = function (t) { return t.kids.reduce(function (n, k) { var uid = k.holder && k.holder.kind === 'wizard' ? k.holder.id : ''; return n + k.rooms.reduce(function (m, id) { var r = roomById(id); return m + (r ? unreadOf(r, uid) : 0); }, 0) + kidUnread(k); }, 0); };
   // 折叠图标 (在时间左边): 外层是 <button class="ci">, 里面不能再嵌 button, 用 span[role=button]; 点它只折叠 / 展开该行的下游, 不开 room / 成员。
   var foldIcon = function (f) {
     return '<span class="ci-fold' + (f.open ? ' open' : '') + '" role="button" tabindex="0" data-tfold="' + esc(f.key) + '" data-open="' + (f.open ? 1 : 0) + '" aria-expanded="' + f.open +
@@ -1784,7 +1790,8 @@
     return '<span class="ci-live"><i class="bt-pulse" aria-hidden="true"></i>正在 <b>' + esc(l.tool) + '</b>' + (l.target ? ' <code>' + esc(clipText(l.target, 40)) + '</code>' : '') + ' · ' + esc(fmtAgo(l.at)) + '</span>';
   };
   var itemHTML = function (t, isTop, meta) {
-    var r = roomById(t.room), un = (r ? unreadOf(r) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x) : 0); }, 0);
+    var r = roomById(t.room), uid = t.holder && t.holder.kind === 'wizard' ? t.holder.id : '';
+    var un = (r ? unreadOf(r, uid) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x, uid) : 0); }, 0);
     var f = t.kids.length ? { key: t.key, open: tgOpen(t), kids: kidCount(t) } : null;
     if (f && !f.open) un += kidUnread(t);   // 收起时下游的未读并到这一行上
     var lordName = t.node ? safeName(t.node.name) : '', title, av, pv, pvHtml, tip, attrs, land = '', roomTip = '', memName = '';

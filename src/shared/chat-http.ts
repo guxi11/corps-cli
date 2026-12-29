@@ -703,7 +703,24 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     // 一个对话一个 item: 同一对 (人, 成员) 的 web 1:1 并进它们已有的两人对话 (读侧, 账本不动); 未读 = 两边相加。
     const pair = foldWebPairs(w.rooms);
     const unreadIn = (id: string): number => { const s = uid ? byRoom.get(id) : undefined; return s ? unreadCount(s, { kind: "wizard", id: uid }) : 0; };
-    const withUnread = (r: RoomFact) => ({ ...withRoomClass(r), unread: [r.id, ...(r.merged ?? [])].reduce((n, id) => n + unreadIn(id), 0) });
+    // 每个 wizard 成员各自在这个 room 的未读数 (同一口径): 聊天列表每一行按自己的成员/领主取, 不必先点开 (切视角) 才看得到。
+    const unreadByIn = (id: string): Record<string, number> => {
+      const s = byRoom.get(id);
+      if (!s) return {};
+      const out: Record<string, number> = {};
+      for (const m of s.members.values()) {
+        if (m.who.kind !== "wizard") continue;
+        const n = unreadCount(s, m.who);
+        if (n > 0) out[m.who.id] = n;
+      }
+      return out;
+    };
+    const unreadByOf = (r: RoomFact): Record<string, number> => [r.id, ...(r.merged ?? [])].reduce((acc, id) => {
+      const m = unreadByIn(id);
+      for (const k of Object.keys(m)) acc[k] = (acc[k] ?? 0) + m[k]!;
+      return acc;
+    }, {} as Record<string, number>);
+    const withUnread = (r: RoomFact) => ({ ...withRoomClass(r), unread: [r.id, ...(r.merged ?? [])].reduce((n, id) => n + unreadIn(id), 0), unreadBy: unreadByOf(r) });
     const body: Record<string, unknown> = {
       ...w, rooms: pair.rooms.map(withUnread), webMerged: pair.into, plans: w.plans.map(publicPlan),
       // 频道 (不是 room): 一组 topic room + host 身份, 前端图上画框用。种子 = daemon 推来的已知频道。

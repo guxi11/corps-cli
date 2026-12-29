@@ -58,6 +58,8 @@ const run = async (): Promise<void> => {
   assert.equal(w1.ok, true);
   assert.ok(w1.etag && typeof w1.etag === "string", "回包带 etag");
   assert.equal(w1.rooms.length, 1);
+  // unreadBy: 每个 wizard 成员各自的未读数 (与 unread 同口径, 但不随查看 role 变) —— 聊天列表每一行按自己的成员取, 不用点开切视角。
+  assert.deepEqual(w1.rooms[0].unreadBy, { [A.id]: 1, [B.id]: 1 }, "unreadBy: 张三说了一句, 两个 wizard 成员各 1 条未读");
 
   // 2. 输入没变: 整包复用 (at 不动 = 没有重建)
   await sleep(15);
@@ -87,6 +89,8 @@ const run = async (): Promise<void> => {
   const w3 = await world("id=t1&role=alice");
   assert.notEqual(w3.etag, w1.etag, "seen 之后 etag 变 (unread 变了)");
   assert.ok(w3.rooms[0].unread <= before);
+  assert.equal(w3.rooms[0].unreadBy[A.id], undefined, "alice 的 seen 推进后它自己的 unreadBy 项消失");
+  assert.equal(w3.rooms[0].unreadBy[B.id], 1, "bob 的未读不受 alice 的 seen 影响");
   assert.equal((await world("id=t1&role=alice&since=" + encodeURIComponent(w1.etag))).unchanged, undefined, "旧 etag 不再判没变");
 
   // 6. 新消息 → 失效

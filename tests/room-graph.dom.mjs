@@ -1345,10 +1345,16 @@ try {
   assert.equal(notLone.people.filter((n) => n === "alice").length, 1, "视角已在图里不重复画: " + JSON.stringify(notLone));
   assert.deepEqual(notLone.pov, ["alice"]);
   // 6D) 列表角标与图上红点是同一个未读数; 原来角标上的未决 duty 数挪进悬停提示。
+  // 6E) 行带 unreadBy: 列表每一行按自己的成员 (领主 / 成员 wizard) 取未读 —— 页面一打开就显示, 不必先点开那一行切视角。
   const dutyRoom = { ...roomFact("adhoc:duty3", "adhoc", mem3([A, B, C]), who("wizard", A)), openDuties: 3, unread: 0 };
   const unreadRecent = { ...unreadMine, last: { seq: 9, at: Date.now() - 60_000 } };   // 图只画窗口内有消息的 room, 红点要在窗口内的 room 上看
-  globalThis.__extraRooms = [unreadRecent, dutyRoom]; globalThis.__extraNodes = [];
-  globalThis.__tree = treeOf(["adhoc:duty3", "adhoc:unmine", HM]);
+  // 视角是 alice: 这间 room 里 alice 的未读是 0、成员 bob 有 4 条 —— 行的持有人是 bob, 角标显示 4 (不点它、不切视角)。
+  const unreadBob = { ...roomFact("adhoc:bobunread", "adhoc", mem3([A, B, C]), who("wizard", B), Date.now() - 60_000), last: { seq: 9, at: Date.now() - 60_000 }, unread: 0, unreadBy: { [B]: 4 } };
+  globalThis.__extraRooms = [unreadRecent, dutyRoom, unreadBob]; globalThis.__extraNodes = [];
+  globalThis.__tree = treeOf(["adhoc:duty3", "adhoc:unmine", HM]).concat([{
+    card: { key: "k:adhoc:bobunread", msg: "k.bobunread", room: "adhoc:bobunread", holder: who("wizard", B), holderName: "bob", title: "bob 的对话", openedAt: T0, blocker: "running" },
+    children: [], summary: "running", descendants: 0, closed: 0,
+  }]);
   const pgD = await browser.newPage({ viewport: { width: 1100, height: 800 } });
   await pgD.addInitScript(() => localStorage.setItem("corps.role.side", "graph"));
   await pgD.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
@@ -1362,8 +1368,11 @@ try {
     nums: Object.fromEntries([...document.querySelectorAll(".rv-list .ci")].map((b) => [b.getAttribute("data-room"), (b.querySelector(".ub") || {}).textContent || ""])),
     run: !!document.querySelector('.rv-list .ci[data-room="adhoc:duty3"] .ci-run'),
     unTip: (document.querySelector('.rv-list .ci[data-room="adhoc:unmine"] .ub') || {}).title,
+    unTipBob: (document.querySelector('.rv-list .ci[data-room="adhoc:bobunread"] .ub') || {}).title,
   }));
   assert.equal(badges.nums["adhoc:unmine"], "2", "列表角标 = 未读数: " + JSON.stringify(badges));
+  assert.equal(badges.nums["adhoc:bobunread"], "4", "unreadBy: 行按自己的成员 bob 取未读, 视角还是 alice、没点这一行就显示: " + JSON.stringify(badges));
+  assert.match(badges.unTipBob, /未读 4 条/, "unreadBy 角标悬停: " + badges.unTipBob);
   assert.equal(dots["adhoc:unmine"], "2", "图上红点同一个数: " + JSON.stringify(dots));
   assert.equal(badges.nums[HM], dots[HM], "两处一致 (HM): " + JSON.stringify([badges.nums, dots]));
   assert.equal(badges.nums["adhoc:duty3"], "", "只有未决 duty、没有未读 → 列表不再画角标");
