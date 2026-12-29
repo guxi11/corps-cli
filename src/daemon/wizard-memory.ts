@@ -122,8 +122,8 @@ const appendJsonl = (path: string, row: object): boolean => {
 /** 投一条提议。 */
 export const proposeMemory = (path: string, p: MemoryProposal): boolean => appendJsonl(path, p);
 
-/** 宪章里每份共享记忆的字数上限。超了只截头并指路 —— 压短是整理者的活, 不是渲染器的。 */
-export const CHARTER_MEMORY_MAX = 4000;
+/** 宪章里每份共享记忆的字数上限 (8000: 仓库/群级规则攒多了 4000 会截掉最新几条)。超了只截头并指路 —— 压短是整理者的活, 不是渲染器的。 */
+export const CHARTER_MEMORY_MAX = 8000;
 
 export const clipForCharter = (text: string, path: string, max: number = CHARTER_MEMORY_MAX): string =>
   text.length <= max ? text : `${text.slice(0, max).replace(/\n[^\n]*$/, "")}\n- …(超长截断, 全文见 \`${path}\`)`;
