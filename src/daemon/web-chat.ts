@@ -20,6 +20,7 @@ import {
   WEB_WRITE_ROUTES, type AuthLimits, type CodeTable, type Issuer, type WebSession, type WriteReq,
 } from "../shared/web-auth.js";
 import { isWebRoom, parseWebRoom, webRoomId } from "../shared/web-room.js";
+import { leadingMe } from "../shared/web-me.js";
 import type { Handler } from "./http.js";
 
 /** web 1:1 room 里不该有 monitor (人直接对 wizard 说, 无点名人话交 host): 把已入座的请出去。
@@ -65,6 +66,10 @@ export interface WebChatDeps {
   afterWrite?: (room: string, row: Extract<Verdict, { ok: true }>["row"]) => void;
   /** 创建 chat 可选的领主分组 (缺省 = 空数组)。 */
   stewards?: () => StewardGroup[];
+  /** `.me` 前缀路由: 拿到 (并幂等开出) 该人的 me-room 与 me 会话 target; 缺省 / 返回 undefined = 不启用分流。 */
+  ensureMe?: (human: string) => { room: string; target: string; uid: string } | undefined;
+  /** me 冷目标起会话 (与频道 meChannelSay 的 ensureSession 同一条路); 抛错被吞。 */
+  wakeMe?: (target: string) => void;
 }
 
 export type IssueResult =
@@ -350,6 +355,17 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     }
     const rate = judgeSessionRate(stamps.get(s.hash) ?? [], now(), webCfg().perMinute);
     if (!rate.ok) { reply(res, 429, { ok: false, reason: rate.reason }, { "retry-after": String(Math.ceil(rate.retryAfterMs / 1000)) }); return; }
+    // `.me` 前缀: 发到本人的 me-room (发生地 = 当前 room, 落在行 src 上); 当前 room 零行, 不带 to, re 忽略 (指向另一本账)。
+    // 同 nonce 重投在 me-room 按 ext 去重。缺 ensureMe = 不启用分流, 照旧落当前 room。
+    const meDest = leadingMe(text) ? deps.ensureMe?.(s.human) : undefined;
+    if (meDest) {
+      const verdict = deps.append(meDest.room, { author: humanWho(s.human), kind: "say", text: text.trim(), origin: "inbound", via: "web", ext: "web:" + nonce, src: room });
+      if (!verdict.ok) { reply(res, verdict.status, { ok: false, reason: verdict.reason }); return; }
+      stamps.set(s.hash, [...(stamps.get(s.hash) ?? []).filter((x) => now() - x < 60_000), now()]);
+      if (!verdict.duplicate) { try { deps.wakeMe?.(meDest.target); } catch (e) { deps.log.warn({ err: (e as Error).message, target: meDest.target }, "web: wakeMe 失败 (不影响落行)"); } }
+      reply(res, 200, { ok: true, id: verdict.row.id, me: true, room: meDest.room, ...(verdict.duplicate ? { duplicate: true } : {}) });
+      return;
+    }
     // web 1:1 room 由 daemon 开 + 入座 (幂等); 对方 wizard 名册上有 (judgeWrite 已验)
     const web = parseWebRoom(room);
     if (web) ensureWebRoom(s.human, deps.wizardByUid(web.wizardUid)!);

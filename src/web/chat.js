@@ -5444,6 +5444,17 @@
     }, []) : (D.msgs || []);   // 没有时间线 (无 turn store 的部署) 时看的是消息列表
     return rows.filter(function (m) { return m.room === room; });
   };
+  // `.me` 路由回显: 发到全局 me 的消息不在当前 room 账本里 (对方回复在 me-room), 本 room 原地保留气泡展示,
+  // 按 room 记 localStorage (每 room 最近 50 条), 刷新后仍显示。
+  var ME_ECHO_KEY = 'wz.meEcho', ME_ECHO_CAP = 50;
+  var meEchoMap = (function () { try { var o = JSON.parse(localStorage.getItem(ME_ECHO_KEY) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } })();
+  var saveMeEcho = function () { try { localStorage.setItem(ME_ECHO_KEY, JSON.stringify(meEchoMap)); } catch (e) { /* 隐私模式 */ } };
+  var addMeEcho = function (room, o) {
+    var list = (meEchoMap[room] || []).filter(function (x) { return x && x.nonce !== o.nonce; })
+      .concat([{ nonce: o.nonce, text: o.text, at: o.at, who: o.who, id: o.id || '' }]);
+    meEchoMap[room] = list.slice(-ME_ECHO_CAP);
+    saveMeEcho();
+  };
   echoHTML = function (room) {
     var meId = WEB.me && WEB.me.who ? WEB.me.who.id : '';
     var msgs = poolOf(room);
@@ -5455,12 +5466,20 @@
     WEB.outbox = WEB.outbox.filter(function (o) { return !landed(o); });
     // 与账本行同一套消息行结构 (头像栏 / 头行 / 气泡), 且一定靠右: 回显是网页登录人自己刚说的话。
     var meNode = nodeIdOf({ kind: 'human', id: meId });
-    return WEB.outbox.filter(function (o) { return o.room === room; }).map(function (o) {
+    var outHtml = WEB.outbox.filter(function (o) { return o.room === room; }).map(function (o) {
       return '<article class="rv-msg wb ' + (curMember() ? 'them' : 'me') + ' k-say web-echo" data-echo="' + esc(o.nonce) + '">' +
         '<div class="rv-avc">' + avatarHTML({ kind: 'human', id: meId }, o.who, meNode) + '</div>' +
         '<div class="rv-body"><div class="rv-hd"><span class="rv-au human">' + esc(o.who) + '</span><time>' + (o.id ? '已送达' : '发送中…') + '</time></div>' +
         '<div class="rv-bub"><div class="rv-tx"><p>' + esc(o.text).replace(/\n/g, '<br>') + '</p></div></div></div></article>';
     }).join('');
+    // 已发给全局 me 的气泡: 不属于本 room 账本, 不会被「落地」撤掉; 头部标明去向。
+    var meHtml = (meEchoMap[room] || []).map(function (o) {
+      return '<article class="rv-msg wb ' + (curMember() ? 'them' : 'me') + ' k-say web-echo web-me-echo" data-me-echo="' + esc(o.nonce) + '">' +
+        '<div class="rv-avc">' + avatarHTML({ kind: 'human', id: meId }, o.who, meNode) + '</div>' +
+        '<div class="rv-body"><div class="rv-hd"><span class="rv-au human">' + esc(o.who) + '</span><time title="已发给全局 me · 独立会话">已发给全局 me · 独立会话</time></div>' +
+        '<div class="rv-bub"><div class="rv-tx"><p>' + esc(o.text).replace(/\n/g, '<br>') + '</p></div></div></div></article>';
+    }).join('');
+    return outHtml + meHtml;
   };
   var redrawEcho = function () {
     if (S.pane === 'stats' || S.pane === 'plan') return;
@@ -5507,6 +5526,14 @@
       if (r.body && r.body.ok) {
         WEB.pending = null; WEB.re = null;
         echo.id = r.body.id || '';
+        if (r.body.me) {
+          // 已发给全局 me: 本 room 账本没有这一行 (回复在 me-room), 原地保留气泡并持久化; 不重拉本 room、不开加密轮询。
+          WEB.outbox = WEB.outbox.filter(function (o) { return o !== echo; });
+          addMeEcho(room, echo);
+          if (wcRoom() === room) { renderReChip(); redrawEcho(); }
+          ta.focus();
+          return;
+        }
         if (wcRoom() === room) { renderReChip(); redrawEcho(); }
         // 回包到了再补拉一次真行 (回显随之撤掉), 并开 30s 的加密轮询等对方回话。
         if (D.mode === 'room' && D.roomId === room) loadRoom(room, 60, false, true);
@@ -5539,6 +5566,7 @@
       return webCall('POST', 'api/web/say', { room: web, text: text, nonce: p.nonce }).then(function (r) {
         if (!(r.body && r.body.ok)) return fail(webReason(r), r);
         done(); WEB.pending = null; ta.value = ''; WEB.drafts[key] = ''; growComposer(); ta.focus();
+        if (r.body.me) { webToast('已发给全局 me · 回复在独立会话里'); return; }
         // 这个 web 对话并进当前这条线 (一个对话一个 item): 不跳走, 刷新当前 room 就看得到, 并加密轮询等回话。
         // 第一次发时 web 对话刚建, 世界快照里还没有「并进」关系: 先重取世界再判。
         var landed = function () {

@@ -115,7 +115,7 @@ import { selectTidy, tidyLeaveOps } from "./room-tidy.js";
 import { createRoomHub, type RoomHub } from "./room-hub.js";
 import { createExternal, type ExternalGateway } from "./external.js";
 import { extLabel, extNameOf, extReceptionTagOf, extReceptionTargetOf, receptionDenial } from "../shared/external.js";
-import { dmRoomOfUser, draftText, ensureMeRoom, isMeRoom, latestSaidOf, meChannelSay, meRoomId, meRowMirror, meScopeOf, proxyAddressee, proxyRow, meUserOf, meUserOfTarget, meWorkspaceOf, proxyBody, proxyVerdict, sentText, userInRoom } from "./me-room.js";
+import { dmRoomOfUser, draftText, ensureMeRoom, ensureMeWizard, isMeRoom, latestSaidOf, meChannelSay, meRoomId, meRowMirror, meScopeOf, proxyAddressee, proxyRow, meUserOf, meUserOfTarget, meWorkspaceOf, proxyBody, proxyVerdict, sentText, userInRoom } from "./me-room.js";
 import { autoAdhocTarget } from "./room-auto-adhoc.js";
 import { checkRoomTarget, seatThenAppend, type SeatResult } from "./room-spawn.js";
 import {
@@ -2058,6 +2058,22 @@ const main = async (): Promise<void> => {
             uid: w.uid!, name: w.name, target: w.target, description: w.description || c.description,
           })),
         })),
+      // web 输入框的 `.me` 前缀: 幂等落 me wizard 记录 + 开 me-room (成员 human + me wizard), 与频道 meChannelSay 同一套。
+      ensureMe: (human) => {
+        const target = ensureMeWizard(wizards, human, meWorkspaceOf(sourcePath));
+        const uid = wizards.get(target)?.uid;
+        if (!uid) return undefined;
+        const room = ensureMeRoom({ state: roomState, write: (r, ops) => { hub.write(r, ops); }, meUid: () => uid }, human);
+        return { room, target, uid };
+      },
+      // me 冷着就起会话 (与 channelIngest 的 ensureSession 同一条路, 工作区取记录上的 meWorkspaceOf)。
+      wakeMe: (target) => {
+        const store = wizardStore();
+        if (!store || m.hasMirrorTarget(target)) return;
+        const cwd = identityWorkspaceOf(store, target) || undefined;
+        void m.newSession(target, settleName(store, chatNameOf(cfg, target), target) || target, { silent: true, ...(cwd ? { cwd } : {}) })
+          .catch(() => undefined);
+      },
     });
     webChatPort = webChat;
     // rolepage 的读路由认的登录人 = web 会话 (同一张表): 没有会话一律 401。svr 那边靠控制面 GET /web/who 问到这里。
