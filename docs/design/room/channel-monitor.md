@@ -66,8 +66,8 @@
   - 频道 room: 第一次见到这个频道时建;
   - 帖子 room: 帖子 room 诞生时建。
 - **工具面硬限** (参照 approval.ts:2140 guideRefusal, REPL 下钻同 25179b4):
-  - 只放行 room_read、read_channel、wizard_roster、room_activate、handoff;
-  - 其余工具一律拒绝, 包括 chat_say / chat_reply / chat_ask / notify / send_file / 改文件。
+  - 只放行 room_read (含翻频道历史; 旧别名 read_channel 仍放行)、wizard_roster、room_activate、handoff;
+  - 其余工具一律拒绝, 包括 chat_say (含发文件) / chat_reply / chat_ask / 改文件 (旧别名 notify / send_file 同样拒)。
 - **MCP 新工具 room_activate({re, to?})**: re 是最后一条用户消息的 id, to 是名字; 不给 to = 不回应。判决只落 assign op + daemon.log, **不写消息行**(2026-11-23)。charter 里给 monitor 一段专用说明, 其它成员的 charter 不列这个工具。
 - **失败处理**: monitor 没确认收到 (粘贴失败 / uncertain / pane 死了) → 不投递给任何人; 游标不动, 由 wake pump 重试, pane 死了按冷启动重生。
   - 不写 undelivered 行, 不回落 host; 日志在状态变化时记一行 warn。

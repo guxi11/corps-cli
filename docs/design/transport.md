@@ -64,7 +64,7 @@ interface TransportCaps {
   createThread: boolean;                              // 能主动开新帖并拿回 id
   replyToId: boolean;                                 // 入站引用带真消息 id (否则只有文本)
   media: "upload-then-send" | "inline" | "none";
-  history: boolean;                                   // 能拉容器历史 (read_channel)
+  history: boolean;                                   // 能拉容器历史 (room_read 读频道 id)
 }
 
 // 地址: room 种类相关的部分, 由 transport 从 room id 解出 / 编码回去

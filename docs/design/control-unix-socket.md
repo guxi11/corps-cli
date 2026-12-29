@@ -42,7 +42,7 @@ rolepage / 详情页是给浏览器看的, 浏览器连不了 unix socket, 本�
 
 ### 3. MCP: 默认改为 socket relay (方案 i 的轻量版)
 
-`type:"http"` 的 MCP 客户端只能连 URL, 连不了 unix socket; 而任何留给 MCP 的 TCP 端口都能在重启空窗被抢占 —— 抢占者收走请求头里的口令, 之后就能以任意 pane 身份调全套工具 (含 config_set)。客户端无法校验服务端身份, 鉴权补不上这个洞。所以 (ii) 与 (iii) 都否决, 走 stdio, 但不用整套 SDK server:
+`type:"http"` 的 MCP 客户端只能连 URL, 连不了 unix socket; 而任何留给 MCP 的 TCP 端口都能在重启空窗被抢占 —— 抢占者收走请求头里的口令, 之后就能以任意 pane 身份调全套工具 (含 `config` 写入)。客户端无法校验服务端身份, 鉴权补不上这个洞。所以 (ii) 与 (iii) 都否决, 走 stdio, 但不用整套 SDK server:
 
 - 新增 `mcp/relay.ts` → `dist/mcp/relay.js`: **只用 node 内建模块** (`node:http`、`node:readline`), 不 import SDK / zod。
   stdin 每行一条 JSON-RPC → `POST /mcp` 经 socket (`Accept: application/json, text/event-stream`, `content-type: application/json`,

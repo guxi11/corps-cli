@@ -113,7 +113,7 @@ flowchart LR
 
 bot 被拉进一个新群，会先由一个**引导会话**在群里问一件事：领主的工作区。给一个合法目录（以 `/` 或 `~` 开头）就完成绑定——daemon 在这个群里新建领主（目录上已有本 bot 的领主身份就直接绑它），自动取一个中性英文名，写入 `chatPolicy.<群>.steward`，引导会话当场收掉。你也可以一句话办完三件事：「给当前群聊命名为 demo，并绑定 workspace 为 ~/dev/myapp，然后给新的 host 命名 api」。引导会话没有工具面，只负责把 daemon 的指令说成人话；单聊不引导，默认接待者是全局领主。
 
-成员的名字由它自己起（对它说「以后你就叫 sanitizer」）；改别人用 `wizard_identity({to})`，直属 lead 或领主可改。要换这个群的领主，对领主说「把这个群的领主换成 .xxx」，它会改 `chatPolicy.<群>.steward`（热生效）。`/name`、`/chats` 命令已下线，群只用 chat id 标识。
+成员的名字由它自己起（对它说「以后你就叫 sanitizer」）；改别人用 `wizard_whoami({to, name})`，直属 lead 或领主可改。要换这个群的领主，对领主说「把这个群的领主换成 .xxx」，它会改 `chatPolicy.<群>.steward`（热生效）。`/name`、`/chats` 命令已下线，群只用 chat id 标识。
 
 **群公告**：`/notice <文字>` 给本群立一条公告（≤500 字），群里所有成员一直知道；`/notice` 看当前，`/notice clear` 清除。
 

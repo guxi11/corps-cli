@@ -28,7 +28,7 @@ admin 原话 (经 `.wezard-1` 转): 「另外，在channel里，我想了下，�
 2. **频道没有 room**。频道剩下的只有一条事实: **频道 → host 身份** (`wrc.channel.steward.<topic_id>` = 类名, 现有配置项, 不新增存储)。
 3. topic room 的 host = 该身份在**本 room** 的实例 (沿用 2026-11-23 「不同 room 不同实例」), 不预起 pane, 首次唤醒冷启动。
 4. 删: 频道首触接待、`room_fork`、`rooms.binding.decideTimeoutMin`、帖子源 `room_bind`、帖子 host 补拉进频道 room。**BREAKING**, 见 §7。
-5. 留: 群源 `room_bind` / `room_unbind` (P4, 与频道无关)、`read_channel` (频道历史仍有用, 按 topic_id 读)、perceptron 机制。
+5. 留: 群源 `room_bind` / `room_unbind` (P4, 与频道无关)、`read_channel` (频道历史仍有用, 按 topic_id 读; 现并入 `room_read({room:"chat:<topic_id>"})`)、perceptron 机制。
 6. 图: 同一频道的 topic room 用一个**框** (hull) 包起来, 框标题 = 频道名 + 🎩 host 身份; 旧频道 room (存量, 只读) 画在框内的角上。
 
 ## 2. 数据模型
@@ -47,15 +47,15 @@ topicRoomId(topic, post) = "topic:" + topic + "/" + post        // 新建一律�
 ### 2.2 频道 → host 身份
 
 - 存储: **`wrc.channel.steward.<topic_id>` = 类名** (现有, 经 `config-writer` 写, hot)。不新增文件、不在任何账本里。
-- 写入口 (都已存在): `onboard_bind` (频道引导)、`POST /mirror/channel/rebind` (换绑工作区)、`config_set wrc.channel.steward.<topic>` (人 / 有权 wizard)。
+- 写入口 (都已存在): `onboard_bind` (频道引导)、`POST /mirror/channel/rebind` (换绑工作区)、`config` 工具写 `wrc.channel.steward.<topic>` (人 / 有权 wizard; 原 config_set)。
 - 换绑语义: 与现行 `rebindChannel` 同 —— 新类在**每个**该频道的 topic room 的实例坐到最前 (ord ≤ 1, 即 host); 旧 host 不离开、不 cancel 它手上的件。
 - 「仅能绑定一种」: 一个频道一个类名 (映射值是字符串, 天然唯一)。频道级不再有成员表 / 账本 / perceptron。
 
 ### 2.3 频道元数据 (不是 room)
 
-需要一个「已知频道」的列表给图做框标题、给 read_channel / 引导认频道: 继续用 `channel-posts.json` 里 `chat:<topic_id> → {channel, post:""}` 那条 (`learnChannelRoom` 现在就写它, 改名 `learnChannel`)。频道显示名 (2026-11-27 补): **`wrc.channel.name.<topic_id>`** (record, 与 steward 表同形, hot; `config_set` 可改, 引导 `onboard_bind` 的 `roomName` 对频道也落进它) > 旧的冻结标签 `chats["…"]=chat:<topic_id>` (人起的名字不迁) > topic_id 前 8 位 (`daemon/channel-posts.ts` `channelNameOf`)。**不改 `chatNameOf`** —— 它进宪章、还决定默认会话的 `settleName`, 频道名只是 rolepage 的展示用字, 改名不需要 handoff。
+需要一个「已知频道」的列表给图做框标题、给 read_channel (现 `room_read` 读频道 id) / 引导认频道: 继续用 `channel-posts.json` 里 `chat:<topic_id> → {channel, post:""}` 那条 (`learnChannelRoom` 现在就写它, 改名 `learnChannel`)。频道显示名 (2026-11-27 补): **`wrc.channel.name.<topic_id>`** (record, 与 steward 表同形, hot; `config` 工具可改, 引导 `onboard_bind` 的 `roomName` 对频道也落进它) > 旧的冻结标签 `chats["…"]=chat:<topic_id>` (人起的名字不迁) > topic_id 前 8 位 (`daemon/channel-posts.ts` `channelNameOf`)。**不改 `chatNameOf`** —— 它进宪章、还决定默认会话的 `settleName`, 频道名只是 rolepage 的展示用字, 改名不需要 handoff。
 
-帖子 room 的显示名 (rolepage): 显式 `title` (`room_name`) > 旧聊天名 > **该 room 第一条人话的缩略** (~20 字, 服务端读账本算, `RoomFact.firstAsk`; 独立 svr 同源) > `帖 xxxxxx`。频道名已在频道框标题上, 帖子名里不再重复「频道名 · 帖 xxxxxx」; 同一频道里撞名追加 `· 帖xxxxxx` 消歧。`room_name` 传空串 = 清掉 title (回落到上面几级)。
+帖子 room 的显示名 (rolepage): 显式 `title` (`room_name`, 现 `room_open({room, title})`) > 旧聊天名 > **该 room 第一条人话的缩略** (~20 字, 服务端读账本算, `RoomFact.firstAsk`; 独立 svr 同源) > `帖 xxxxxx`。频道名已在频道框标题上, 帖子名里不再重复「频道名 · 帖 xxxxxx」; 同一频道里撞名追加 `· 帖xxxxxx` 消歧。`title` 传空串 = 清掉 title (回落到上面几级)。
 
 频道框上的 host 显示口径: 频道表绑定 > 接待口径的有效身份 (`stewardIdentityOf`: 含 `chatPolicy` 老绑定与频道键默认会话) > 各 room 现任 host 的类 (只在前两者都没有时按多数推断, 一写上表就以表为准, 不随 host 换人闪烁) > 才写「未绑 host」。
 
@@ -90,7 +90,7 @@ topicRoomOf({topic, post, opk?}) =
 
 ### 3.2 出站
 
-- topic room: `chat_say` / `chat_reply` / `send_file` / `notify` **一律 `send_reply` 评论回根帖** (现帖子 room 语义, 被拒回退新帖带引用的兜底保留)。`planOutbound` 对 `topic:` 前缀直接从 id 取 (topic, post), 旧 `chat:<opk>` 帖子 room 照旧查 channel-posts。
+- topic room: `chat_say` (含发文件, 原 send_file / notify) / `chat_reply` **一律 `send_reply` 评论回根帖** (现帖子 room 语义, 被拒回退新帖带引用的兜底保留)。`planOutbound` 对 `topic:` 前缀直接从 id 取 (topic, post), 旧 `chat:<opk>` 帖子 room 照旧查 channel-posts。
 - 删 `channelOutboundOf` 的「频道 room 里 re 评论 = 评论回原帖, 否则发新帖」分支 —— 只剩存量频道 room 用它 (§6)。
 - **wizard 主动发新帖** (以前 = 频道 room 里 `chat_say`): 推荐 `chat_say({room:"chat:<topic_id>", text})` —— 频道 id 当一个「开新帖」的虚地址: daemon `send_post` 拿回 `post_id`, 开 `topic:<T>/<post_id>` (调用方作 founder, 频道 host 实例若不是它则另行入座), 这行落进新 room。见 §9-③。定时任务 / notify 指向频道同理。
 - 审批卡: 频道不支持按钮卡, 仍按 `lastAsker` 改投问话人私聊 (现状)。
@@ -129,7 +129,7 @@ topicRoomOf({topic, post, opk?}) =
 | `room_unbind` | 留 | 群源 + 存量帖子源 |
 | `planChannelBackfill` (帖子 host 补拉进频道 room) | **删** | 没有频道 room |
 | `latestSrcOf` 缺省源 | 留给群源 | 帖子不再有 src |
-| `read_channel` | 留 | topic room 唤醒头补 `topic=<topic_id>`, 参数不变 |
+| `read_channel` | 留 (现并入 `room_read`, room 给频道 id) | topic room 唤醒头补 `topic=<topic_id>`, 参数不变 |
 | `chat_say` / `chat_reply` 频道语义 | **改 BREAKING** | topic room 一律评论根帖; 开新帖 = `chat_say({room:"chat:<topic_id>"})` |
 | `POST /mirror/channel/rebind` | 改 | 不再要求频道 room 存在; 遍历 topic room 坐新类实例 |
 | charter 行「频道 @ 先交你判…」 | 改 | 换成一行「频道: 每个帖子一个 room, 回话 = 评论根帖, 开新帖 = chat_say 频道 id」 |

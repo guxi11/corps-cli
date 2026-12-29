@@ -24,7 +24,7 @@
 - **placeholder**: 设计稿写「`chat.update` 伪流式」。实际是「先发 `⏳ …`, 答复来了 `chat.update` 一次覆盖」(不是流式); `windowMs` 取 10 分钟是**自设的收尾期** (Slack 没有流式窗口), 到点 `close` 把占位改成「本轮已结束」。
 - **cardUpdateWindowMs**: 「~无限」→ `null` (无文档化时限, 且可能因团队设置失败)。
 - **replyToId**: `true`, 但 Slack 只有「话题根」这一种引用, 没有逐条引用; `HumanLine.replyTo.id` = `thread_ts`。
-- **history**: `false`。`conversations.history` / `replies` 能拉历史, 但「按关键词搜」只有 `search.messages` (要 user token), 与 `read_channel` 的 `query` 对不上, 本节点不做。
+- **history**: `false`。`conversations.history` / `replies` 能拉历史, 但「按关键词搜」只有 `search.messages` (要 user token), 与 `room_read` 读频道时的 `query` 对不上, 本节点不做。
 
 ## 真机冒烟: admin 要在 Slack app 里配什么
 

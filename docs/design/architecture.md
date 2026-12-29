@@ -139,7 +139,7 @@ flowchart LR
 - **名字全局可达，回复落在发话的 room**：人在群 B 里 `.fix`，而 `.fix` 的 home 是群 A——这句话以人话行写进群 B 的账本并唤醒 `.fix`（它随这条消息以 `mention` 方式成为群 B 的成员），`.fix` 用 `chat_reply({re})` 交代，落点就是那条消息所在的群 B。本轮 `recordTurnStart` 同时在 turn 记录里记下 `channel = 群 B`，rolepage 据此归档；一轮的终句本身**谁也送不到**，只进 turn 记录。在 home 群说话、没点名，道理相同。
 - **只有开头的未知名字会造人**：句中一个没人叫的 `.x`（`a.ts`、`.gitignore`）原样透传，只有消息开头的那个才在本聊天开一个新 slot。名称只按全局名册解析；新建 slot 避开已有身份占用，不再按旧同名 slot 回退唤醒会话。
 - **引用即路由**：出站气泡的署名头统一是 `🫡 名字：`（🫡 是 corps 的品牌 emoji，所有成员同一个，不随档位变；档位只在 rolepage 展示），由 `parseTagHeader` 反解；读侧仍认旧的 `.name:`、档位 emoji 头与 🧙 头（存量气泡 / 引用）；`✦` footer 通过稳定 role key 识别发话方。引用一条气泡 = 跟那个成员说话；旧 `#tag`、箭头头部及旧本地 slot 回退不再识别。
-- **工作区是身份的属性**：`set_workspace` 只把新目录记成身份的 `pendingCwd`，不再驱动交接；此后新开的会话 / 克隆落在该目录，在跑的那个成员待当前任务收尾后 `handoff` 自己才带着简报在新目录重开（没有活 pane 时直接在新目录起）。
+- **工作区是身份的属性**：换目录 = `handoff({brief, cwd})`（旧的 `set_workspace` 已并入）：先把新目录记成身份的 `pendingCwd`，此后新开的会话 / 克隆落在该目录，这次交接就在新目录起一个 CLI 带着简报接回（没有活 pane 时直接在新目录起）。
 - **聊天名只剩显示标签**：群不再起名（`/name`、`/chats` 与按工作区自动补名的写入侧已整体下线，见 `daemon/chat-name.ts` 的冻结说明）；存量已命名的群保留为纯显示标签，`chatNameOf` 照读，`chatBaseOf` 仍能把存量名解析回 principal，仅此而已。`notify` 往哪个群发、`spawn_wizard({chat})` 把 home 设在哪个群，一律以聊天的 principal（`chat:…` / `user:…`）标识。
 - **多 CLI 并存**：会话身份就是 jsonl 路径，daemon 由路径反推写它的 CLI，`--resume` 二进制、jsonl schema、project-dir 编码全部由此派生；新 pane 统一取 `wrc.defaultCli`，当前 `/new` 不再按单次参数选择 CLI；原生 clone 的后端约束仍按父 transcript 处理。
 
@@ -368,7 +368,7 @@ sequenceDiagram
 | --- | --- | --- |
 | 立计划 | `plan_create({steps})` → `POST /room/steps`（`shared/duty-steps.ts` 校验） | 一次落 N 条自派 duty，回 key → 消息 id；`for` 缺省 = 本轮唤醒你的那条 duty |
 | 改某步 | `chat_ask({amend})` | 原位改 text / after / to；asker、host、处理人的直属 parent、人可改 |
-| 不做了 | 提问方 `chat_reply` canceled | `pending_items.drop` / `room_duty_cancel` 内部转到此入口 |
+| 不做了 | 提问方 `chat_reply` canceled | 旧的 `pending_items.drop` / `room_duty_cancel` 只剩在跑会话的别名调用，内部转到此入口 |
 | 看进度 | `pending_items` · rolepage 事项栏 | 自派步骤折叠进根 duty 的「↓依赖」 |
 
 自派行（`MsgRow.self`）只记账：不镜像进企微、不算回合末欠账、排队中的步骤不算逾期。
@@ -407,7 +407,7 @@ spawn/clone 的 parent 始终是调用者；跨 cwd/chat 创建、从其他成�
 - **turn 的 `channel`**：每一轮 turn 记录仍带一个 `channel`——这一轮的输入是在哪个聊天说的（`""` = 成员之间的私聊轮）。它只用来给 rolepage 归档，以及让服务于这一轮的后续注入（审批恢复、交接简报）沿用同一个频道；它不再决定任何回复发到哪儿。
 - **迁移**：`cli/migrate-rooms.ts` 经 `shared/room-migrate.ts` 把旧的路由账 / 聊天记录折成账本行，幂等（消息行带确定键 `mig:<sha8>`，结构行从现有状态判定，第二次跑必定 0 行），源文件只读；旧 `routes.jsonl` 只由 `shared/legacy-routes.ts` 只读折叠，不参与运行时。
 
-**频道（topic）**是企微的另一种传输：`daemon/channel.ts` 在 SDK 丢掉 `topic_event` 之前接住「频道里 @ 了机器人」，翻成普通文本交给 inbound。**每个帖子一个 room**（id = `topic:<topic_id>/<post_id>`，从帖子的第一条事件起就是自己的 room，`shared/topic-room.ts`），频道本身**没有 room**，只绑一个 host 身份：`wrc.channel.steward.<topic_id>` 是领主，每个帖子 room 坐这个领主在本 room 的分身（不预起 pane，首次唤醒冷启动）。入站解析顺序（`topicRoomOf`）：bind > 已存在的 topic room > 旧 `chat:<opk>` 帖子 room > 配对反查 > 新 id；旧帖子 room 照用、旧频道 room 成只读存档，不改写任何账本。出站一律评论回根帖；成员想在频道开新帖，`chat_say` 到 `chat:<topic_id>`（须是频道 host 分身或存档频道 room 成员，拿到 `post_id` 才开新 room）。perceptron 每个频道共享一个（`chat:<topic_id>#monitor`），入座该频道所有帖子 room（见下）。群源的 `room_bind` / `room_unbind` 仍可把一个群并进已有 room，帖子不能绑；早先的首触判定、`room_fork` 与 `rooms.binding.decideTimeoutMin` 已删除（旧键忽略，启动时 warn）。关系图把同一个频道的 room 框起来，标题带领主冠 + 领主名。`channel-store.ts` 为每个频道存一份有界的本地缓存（`wrc.channel.history.*`），`read_channel` 先读缓存、不够再回填 / 搜索；帖子里的图片与内嵌文件也会随消息收进来。
+**频道（topic）**是企微的另一种传输：`daemon/channel.ts` 在 SDK 丢掉 `topic_event` 之前接住「频道里 @ 了机器人」，翻成普通文本交给 inbound。**每个帖子一个 room**（id = `topic:<topic_id>/<post_id>`，从帖子的第一条事件起就是自己的 room，`shared/topic-room.ts`），频道本身**没有 room**，只绑一个 host 身份：`wrc.channel.steward.<topic_id>` 是领主，每个帖子 room 坐这个领主在本 room 的分身（不预起 pane，首次唤醒冷启动）。入站解析顺序（`topicRoomOf`）：bind > 已存在的 topic room > 旧 `chat:<opk>` 帖子 room > 配对反查 > 新 id；旧帖子 room 照用、旧频道 room 成只读存档，不改写任何账本。出站一律评论回根帖；成员想在频道开新帖，`chat_say` 到 `chat:<topic_id>`（须是频道 host 分身或存档频道 room 成员，拿到 `post_id` 才开新 room）。perceptron 每个频道共享一个（`chat:<topic_id>#monitor`），入座该频道所有帖子 room（见下）。群源的 `room_bind` / `room_unbind` 仍可把一个群并进已有 room，帖子不能绑；早先的首触判定、`room_fork` 与 `rooms.binding.decideTimeoutMin` 已删除（旧键忽略，启动时 warn）。关系图把同一个频道的 room 框起来，标题带领主冠 + 领主名。`channel-store.ts` 为每个频道存一份有界的本地缓存（`wrc.channel.history.*`），`room_read` 读频道 id（原 `read_channel`）先读缓存、不够再回填 / 搜索；帖子里的图片与内嵌文件也会随消息收进来。
 
 #### perceptron：谁该回应没点名的人话
 
@@ -440,7 +440,7 @@ spawn/clone 的 parent 始终是调用者；跨 cwd/chat 创建、从其他成�
 
 ```mermaid
 flowchart TD
-    entry["handoff (self)<br/>或 handoff({name}) 交接别人 (other)"] --> gate["立闸 handingOff<br/>闸内一切注入都等 handedOff"]
+    entry["handoff (self)<br/>或 handoff({name}) 交接别人 (other)<br/>name 参数已摘牌, 只剩在跑会话的旧调用"] --> gate["立闸 handingOff<br/>闸内一切注入都等 handedOff"]
     gate --> waiting["waiting: 等它停下"]
     waiting -- "self" --> restarting["restarting: 持久化阶段"]
     waiting -- "other" --> briefing["briefing: 请它写简报<br/>等 idle 取 lastText"]
@@ -501,7 +501,7 @@ flowchart LR
 - **when = 时钟 + 守卫**：`every` / `daily` / `at` 产出时刻，`between` / `onDays` / `not` 只否决，`and(时钟, …守卫)` 取交集——这就是「白天每小时」「工作日 9:30」能表达的原因。它是一棵可渲染、可存盘的小语法树（`shared/trigger.ts`）而不是闭包，所以日程能显示成「每 1 小时 · 08:00-21:00」。人话（「每个工作日晚上 9:30」「每隔两小时」「20 分钟后」「明早 9 点」）由 `shared/schedule-spec.ts` 解析，认不出会报错并给出写法。
 - **gate 在子进程里跑、带超时**：它是成员写的、会 shell out 的代码，一个卡死的 gate 不能拖住别的日程。超时、抛错、崩溃是同一个裁决——这一轮不放枪；返回 `false` 不花一个 pane、也不出任何气泡，这就是「有事才处理」不再每轮白起一个成员的办法。gate 报错只在「好→坏」转变时发一条气泡，免得坏掉的 gate 沉默得像「今天没事」。
 - **投给谁**：缺省每次起一个白板成员执行、做完自动收掉（`fresh`）；点名 `name` 则投进已有会话，它正忙就等这一轮结束，最多等 30 分钟，仍忙才另起。`quiet`（「有事才说」）下不预告、私下跑，终句只是 `QUIET` 就什么也不发。
-- 日程归排班的成员（`owner`），在它的 rolepage「日程」里可见；`schedule_task` / `list_tasks` / `cancel_task` 是它的 MCP 入口。
+- 日程归排班的成员（`owner`），在它的 rolepage「日程」里可见；`schedule_task` / `list_tasks`（`cancel` 参数删一条）是它的 MCP 入口。
 
 ---
 
@@ -537,7 +537,7 @@ corps ext status · rotate <名字>       # 诊断 / 换口令, 需要 daemon �
 
 ## pane 护栏：小内存机与失控的重生循环
 
-一个成员一个 tmux pane、一个 pane 一个 CLI 进程，所以「pane 太多」和「pane 起不来还反复起」是两类不同的失控，护栏也分两组。除另注明外都在 `wrc.*`，都能 `config_set`（放权项，要人点卡），热生效，`0` = 不设防。
+一个成员一个 tmux pane、一个 pane 一个 CLI 进程，所以「pane 太多」和「pane 起不来还反复起」是两类不同的失控，护栏也分两组。除另注明外都在 `wrc.*`，都能用 `config` 工具改（放权项，要人点卡），热生效，`0` = 不设防。
 
 **一、数量与内存**（pane 开着，吃的是内存）
 
@@ -560,20 +560,20 @@ corps ext status · rotate <名字>       # 诊断 / 换口令, 需要 daemon �
 
 ## 配置：说人话改，放权要人点
 
-成员读写配置只有两个工具，都由 `ConfigSchema`（zod）驱动，不维护第二份字段清单：
+成员读写配置只有一个工具 `config`（旧的 `config_get` / `config_set` 只剩在跑会话的别名调用），由 `ConfigSchema`（zod）驱动，不维护第二份字段清单：
 
-- **`config_get({path?})` 渐进披露**：不给 path 列各节一行说明；给了就列这一层子项的类型、当前值、默认值、说明，标出 ✋（改动要人确认）、↻（需 reload）、*（不同于默认）。说明取自字段的 `.describe()`，✋ / ↻ 由 `shared/config-meta.ts` 的 `knob` 标在 schema 上、沿树继承。`models` 下附各档模型的本周 / 今日用量；`chatPolicy.<聊天名>` 先换成它指向的 principal 再查。
-- **`config_set({path, value, op: set|add|remove|unset, dryRun})`**：整份配置（叠上 secrets）过 zod 才写，经 `config-writer` 落盘保留注释；`dryRun` 回改前改后与 jsonc 行级 diff；热生效项写完即装进活的 cfg。
+- **读 = `config({path?})`，渐进披露**：不给 path 列各节一行说明；给了就列这一层子项的类型、当前值、默认值、说明，标出 ✋（改动要人确认）、↻（需 reload）、*（不同于默认）。说明取自字段的 `.describe()`，✋ / ↻ 由 `shared/config-meta.ts` 的 `knob` 标在 schema 上、沿树继承。`models` 下附各档模型的本周 / 今日用量；`chatPolicy.<聊天名>` 先换成它指向的 principal 再查。
+- **改 = `config({path, value, op: set|add|remove|unset, dryRun})`**（给了 `value` 或 `op` 才是写）：整份配置（叠上 secrets）过 zod 才写，经 `config-writer` 落盘保留注释；`dryRun` 回改前改后与 jsonc 行级 diff；热生效项写完即装进活的 cfg。
 
 分级的界线是「放权」——谁能驱动本机、审批怎么判、跑哪个二进制带什么参数：
 
 | 级别 | 路径 | 怎么改 |
 | --- | --- | --- |
 | 不可读写 | `bot.*`、认领口令、`secrets.json` 里出现的路径 | —— |
-| 放权项 ✋ | `wrc.allowFrom`、`approval.*`、`wrc.cliBackends` / `wrc.extraArgs`、`sync`、监听与外送地址（`daemon.*`、`svr.*`）、`weixin.enabled`、`external`、`defaultChat` | 守护进程**自己**推确认卡，人点了才落盘——不经 hook，`approval.mode: skip_all` 也压不过；卡在请求里等 4 分钟，之后回 pending，迟到的确认照常落盘并捎给调用方 |
+| 放权项 ✋ | `wrc.allowFrom`、`approval.*`、`wrc.cliBackends` / `wrc.extraArgs`、`sync`、监听与外送地址（`daemon.*`、`svr.*`）、`weixin.enabled`、`external`、`defaultChat` | 守护进程**自己**推确认卡，人点了才落盘——不经 hook，`approval.mode: skip_all` 也压不过；卡在请求里等约 45 秒，之后回 pending，迟到的确认照常落盘并捎给调用方 |
 | 其余 | 模型档位、`chatPolicy.*`、mirror 的各项开关… | 直接写 |
 
-**改配置可能改宪章**：宪章是出生快照，改了配置活着的成员看不到。`config_set` 落盘前后各渲染一遍有会话的成员的宪章，按 `## ` 段比对——不靠字段清单，任何进宪章的配置都覆盖（自认是出生快照的档位行不比）。受影响的在回包里点名，调用方自己受影响就直说这一轮收尾后 `handoff`，其余各挂一条提醒随下一条消息到。群改领主（`chatPolicy.<群>.steward`）、新群引导落定等会改宪章的写入点走同一个 `guardCharter`。
+**改配置可能改宪章**：宪章是出生快照，改了配置活着的成员看不到。`config` 写入落盘前后各渲染一遍有会话的成员的宪章，按 `## ` 段比对——不靠字段清单，任何进宪章的配置都覆盖（自认是出生快照的档位行不比）。受影响的在回包里点名，调用方自己受影响就直说这一轮收尾后 `handoff`，其余各挂一条提醒随下一条消息到。群改领主（`chatPolicy.<群>.steward`）、新群引导落定等会改宪章的写入点走同一个 `guardCharter`。
 
 **写敏感状态的路由要口令**：`/config/set`、`/claim/start`、`/claim/reset`、`/tasks/schedule` 在 socket 权限（0600，只有本用户连得上）之上再只认带 `x-corps-token` 头、值等于 `~/.corps/daemon-token`（0600，daemon 开机生成）的请求；corps 自己的 MCP relay 与 CLI 每次现读它，同一用户下被诱导去 `curl --unix-socket` 的模型拿不到它，一律 403。PreToolUse hook 对 corps CLI 的免审也只认整条命令就是一次只读子命令、不含 shell 元字符。
 
@@ -588,7 +588,7 @@ corps ext status · rotate <名字>       # 诊断 / 换口令, 需要 daemon �
 
 - claude.ai 远程连接器 (Gmail / Drive / Docs 等) 不再靠 `--disallowedTools` 摘, 而是启动行带 `ENABLE_CLAUDEAI_MCP_SERVERS=false` 整个不连。
 - 不用 `--strict-mcp-config`：它连用户配的 MCP（lisct 等）一起丢掉，而 Chrome 的那段系统提示照旧在。Chrome 整套（`--no-chrome`，省 2.4k）没摘：weclaude 的成员用它验 rolepage。`ListAgents` / `ReportFindings`（/code-review 用）、binote、corps、lisct MCP 都在用，留着。
-- 想恢复某个工具：显式写 `wrc.extraArgs` 会**整份覆盖**默认值、不合并——把默认那串抄过去、删掉那一项再 `config_set`（放权项，要人点卡）；写 `[]` 就全恢复。只对新起的 pane 生效，`--resume` 续上的会话可能沿用它录下的工具表。
+- 想恢复某个工具：显式写 `wrc.extraArgs` 会**整份覆盖**默认值、不合并——把默认那串抄过去、删掉那一项再用 `config` 写回（放权项，要人点卡）；写 `[]` 就全恢复。只对新起的 pane 生效，`--resume` 续上的会话可能沿用它录下的工具表。
 - `extraArgs` 对所有 CLI 后端都追加：codebuddy / claude-internal 是否认 `--disallowedTools=` 这种写法**未验证**，用这两个后端的机器先试一个 pane。
 
 ---

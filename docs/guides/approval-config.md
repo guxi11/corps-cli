@@ -1,6 +1,6 @@
 # 审批配置说明
 
-corps 的 PreToolUse 审批（卡片推进群聊）由 `~/.corps/config.jsonc` 的 `approval` 段控制。本文覆盖审批粒度、规则与危险名单、完整判定链，以及几类「不走普通卡」的特殊调用。每个键的类型 / 默认值 / 说明可用 `config_get({path:"approval"})` 现查；`docs/config.example.jsonc` 是带注释的样例。
+corps 的 PreToolUse 审批（卡片推进群聊）由 `~/.corps/config.jsonc` 的 `approval` 段控制。本文覆盖审批粒度、规则与危险名单、完整判定链，以及几类「不走普通卡」的特殊调用。每个键的类型 / 默认值 / 说明可用 `config({path:"approval"})` 现查；`docs/config.example.jsonc` 是带注释的样例。
 
 ## 审批粒度：`approval.mode`
 
@@ -88,7 +88,7 @@ corps 的 PreToolUse 审批（卡片推进群聊）由 `~/.corps/config.jsonc` �
 }
 ```
 
-优先级：`denyRules` > `askRules` > 内置危险规则 > `credentialAllow`——白名单只让「内置凭据规则」不再命中，命中 `denyRules`（拒绝）或 `askRules`（每次问）的调用不因它而免卡；`allowPatterns` 仍是整条放行，更粗。**热生效**：经 `config_set` 修改立即生效，手改配置文件需 reload；改它属放权项，改动走人点卡。CodeBuddy 原生权限框的代按路径拿不到 cwd，那里相对路径条目不命中（绝对路径 / `~` / `**` 条目照常）。
+优先级：`denyRules` > `askRules` > 内置危险规则 > `credentialAllow`——白名单只让「内置凭据规则」不再命中，命中 `denyRules`（拒绝）或 `askRules`（每次问）的调用不因它而免卡；`allowPatterns` 仍是整条放行，更粗。**热生效**：经 `config` 工具修改立即生效，手改配置文件需 reload；改它属放权项，改动走人点卡。CodeBuddy 原生权限框的代按路径拿不到 cwd，那里相对路径条目不命中（绝对路径 / `~` / `**` 条目照常）。
 
 ### workspace 内放行 `workspaceAllow`
 
@@ -160,7 +160,7 @@ flowchart TD
 - **原生权限框代按**：CodeBuddy 等的「本地面板先行」里，你在卡上点过 ✅ 的调用，daemon 会替你按下 pane 里那个原生框，迟到的 hook 上报不再发第二张卡（图中「刚点过 ✅」）。代按成功后要不要往聊天里贴一条由 `approval.pressNotices` 决定：`off`（缺省，只写日志）/ `unseen`（只报入参没看全的）/ `all`。
 - **`askRules` 不会被 `danger` 档顺带关掉**：只要有任何别的必发卡理由，`danger` 档的早退就不触发。
 - **机器人断线不放行**：企微 WS 没连上时发不出卡，daemon 回 `pass`，hook 译成「什么都不答」——与 hook 够不着 daemon 同口径，交回 CLI 自己的权限流程（允许规则命中就跑，否则弹本地原生框），**绝不 allow**；危险名单 / `askRules` / `.claude/**` 守卫 / 普通工具一视同仁（Codex 见下：`PreToolUse` 没有 ask，普通工具被拒；沙箱权限回到 Codex 原生确认）。它不走 `fallbackOnError`，所以把 `fallbackOnError` 设成 `allow` 也换不来断线期间的放行。想让断线期间也由 CLI 全权处理，把 `approval.enabled` 设 `false` 或用 `corps use cli`。
-- **`set_model scope:"default"`**（改 CLI 全局默认模型）视同危险：必发卡，只有你开的 `skip_all` 与 bypass 压得过它；`config_set` 不走这里，见「运行时切换」。
+- **`set_model scope:"default"`**（改 CLI 全局默认模型；`scope` 已从工具面摘掉，只剩在跑会话的旧调用会带）视同危险：必发卡，只有你开的 `skip_all` 与 bypass 压得过它；`config` 工具的写入不走这里，见「运行时切换」。
 
 ## 特殊调用
 
@@ -183,10 +183,10 @@ flowchart TD
 }
 ```
 
-- **readonly 的人触发的轮**：`Edit` / `Write` / `MultiEdit` / `NotebookEdit` / `Agent` / `Task`、非只读的 Bash（含 REPL 里的写 / 执行）、不认识的第三方工具、`config_set` / `set_workspace` 一律 deny，reason 写明是谁、哪一档、哪个配置键。读代码、只读命令、`WebFetch` / `WebSearch`、corps 协作工具（`chat_*` / `delegate` / `notify` …）照常。
+- **readonly 的人触发的轮**：`Edit` / `Write` / `MultiEdit` / `NotebookEdit` / `Agent` / `Task`、非只读的 Bash（含 REPL 里的写 / 执行）、不认识的第三方工具、`config` 的写入（给了 `value` / `op`）/ `handoff({cwd})` 换目录一律 deny，reason 写明是谁、哪一档、哪个配置键。读代码、只读命令、`WebFetch` / `WebSearch`、corps 协作工具（`chat_*` / `spawn` / `room_read` …）照常。
 - **说话人取法**：mirror 当前轮的发话人（`currentAsker`：入站人话行 / room 唤醒尾巴里最后一条人话的 `user:<id>`），群取他说话的那个群；键写 `zhangsan` 或 `user:zhangsan` 都认，飞书 / Slack 写带命名空间的 id。**认不出说话人（定时任务、同伴 `chat_ask` 唤醒、人在终端前直接敲）= 按该群 `principalTier`，不放宽**。
 - **已知缺口**：readonly 的人经领主 `delegate` 出去的活，接活的 wizard 那一轮没有人话行，认不出说话人，吃的是 `principalTier`。要把这条路也堵上，把该群 `principalTier` 设成 `readonly`、再给能放权的人单独写 `"tier":"full"`。
-- **改档位本身要人点卡**：`principals` / `principalTier` 是放权项（`config_set` 走卡片确认），wizard 不能给自己或别人偷偷升档；readonly 说话人的轮里 `config_set` 本身也被拒。
+- **改档位本身要人点卡**：`principals` / `principalTier` 是放权项（`config` 写入走卡片确认），wizard 不能给自己或别人偷偷升档；readonly 说话人的轮里 `config` 写入本身也被拒。
 - **不是沙箱**：它只拦经审批 hook 的工具调用；`Bash` 里的间接写（脚本调用、解释器）靠上面的「非只读 Bash 一律拒」兜住，但拦不住 wizard 自己的常驻进程。
 
 **OS 层隔离不在 corps 里做。** 所有 wizard 默认以同一个 unix 用户运行，同一台开发机上互不信任的人之间要真隔离，请用部署手段：每个信任域一个 unix 用户、各自一份 `~/.corps` 与 daemon（`CORPS_HOME` 不同、`daemon.socket` 不同、bot 凭据各自一份），仓库 / 密钥目录用文件系统权限隔开；按人降权只是同一个信任域内「谁说的话能让 wizard 动手」的软闸，不替代这层。
@@ -231,13 +231,13 @@ CC / CodeBuddy 的子代理（Task/Agent 工具 spawn）在内部做工具调用
 
 ## 运行时切换
 
-IM 里直接对 Agent 说人话，它调 MCP `config_set({path, value})`：
+IM 里直接对 Agent 说人话，它调 MCP `config({path, value})`（不给 `value` / `op` = 只读）：
 
 | 说 | 效果 |
 | --- | --- |
-| 「只审危险操作」 | `config_set({path:"approval.mode", value:"danger"})` |
-| 「每次调用都要我确认」 | `config_set({path:"approval.mode", value:"all"})` |
-| 「跳过所有审批」 | `config_set({path:"approval.mode", value:"skip_all"})` |
-| 「这类命令以后都放行」 | `config_set({path:"approval.allowRules", op:"add", value:"Bash(git log *)"})`（在卡上点 `✅总是` 也会生成一条） |
+| 「只审危险操作」 | `config({path:"approval.mode", value:"danger"})` |
+| 「每次调用都要我确认」 | `config({path:"approval.mode", value:"all"})` |
+| 「跳过所有审批」 | `config({path:"approval.mode", value:"skip_all"})` |
+| 「这类命令以后都放行」 | `config({path:"approval.allowRules", op:"add", value:"Bash(git log *)"})`（在卡上点 `✅总是` 也会生成一条） |
 
-`approval.*` 属于**放权项**：守护进程自己推一张确认卡，人点了才落盘——确认卡不经 hook，所以 `skip_all` 也压不过它；卡在请求里等 4 分钟，之后回 pending，迟到的确认照常落盘。落盘经 zod 整份校验、保留 `config.jsonc` 的注释，内存同步更新，`corps reload` 后仍保持。先 `config_get({path:"approval"})` 看每一项的当前值、默认值与说明；`dryRun:true` 预演改前改后的 diff。
+`approval.*` 属于**放权项**：守护进程自己推一张确认卡，人点了才落盘——确认卡不经 hook，所以 `skip_all` 也压不过它；卡在请求里等约 45 秒，之后回 pending，迟到的确认照常落盘。落盘经 zod 整份校验、保留 `config.jsonc` 的注释，内存同步更新，`corps reload` 后仍保持。先 `config({path:"approval"})` 看每一项的当前值、默认值与说明；`dryRun:true` 预演改前改后的 diff。

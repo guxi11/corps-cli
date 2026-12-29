@@ -5,9 +5,9 @@
 
 ## 三件事
 
-1. **看 user 所看 (读)** — 对 kind `me` 的调用者, `room_read` / `room_search` (及 `chats/read`) 的范围 = 该用户参与的 room:
+1. **看 user 所看 (读)** — 对 kind `me` 的调用者, `room_read` (含 `query` 搜索, 原 room_search) 及 `chats/read` 的范围 = 该用户参与的 room:
    他的单聊 (`dmRoomOfUser`)、他在座的 room (人成员)、他在里面说过话的群 / 帖子 / dm / adhoc, 再加 me 自己坐着的 (它与同伴的 dm、me-room)。
-   纯函数在 `src/daemon/me-room.ts` (`userInRoom` / `meScopeOf`), 路由侧一个 `meReadScope(self, me)` 谓词 (`src/daemon/index.ts`) 套在读路由上: `room_read` / `room_search` / `chats/read` / `room_members` (范围外 403), 以及 `read_channel` (频道键须是某个在范围内的 room 所属的频道, 否则 403)。
+   纯函数在 `src/daemon/me-room.ts` (`userInRoom` / `meScopeOf`), 路由侧一个 `meReadScope(self, me)` 谓词 (`src/daemon/index.ts`) 套在读路由上: `room_read` (含原 room_search / room_members 两条路由) / `chats/read` (范围外 403), 以及读频道 (`room_read` 给频道 id, 原 read_channel; 频道键须是某个在范围内的 room 所属的频道, 否则 403)。
    范围外的 `room` → 403; 不带 `room` 的 `room_read` 列的就是这批。其他成员 (非 me) 的读口径一字不变。
 2. **在 user 所在的 room 说话 (写)** — 两条路:
    - 答 user: `chat_reply` 落 me-room, `meRowMirror` 按人话行的 `src` (发生地) 出站: 先盖占位卡, 频道 / 帖子评论回原帖, 其余发到发生地 room (飞书话题 / 单聊 / 企微群各走各的传输), 认不出发生地才回用户真实单聊; 答复 / 主动发言没有 `re` 到人话行时 (定时巡检), `meRowMirror` 先回退到 me-room 里**最近一句带 `src` 的人话行**的发生地 (`latestSaidOf`), 取不到才回单聊 (2026-12-29 人 2d2beac6.146)。

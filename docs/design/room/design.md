@@ -44,6 +44,8 @@
 
 ### 1.2 工具面 (wizard 唯一的出站口)
 
+> 设计稿时期的工具表, 保留原貌。现行工具面见 [contract.md §3](contract.md): room_invite / room_join 并入 `room_open({room, with})`, room_members 并入 `room_read` 头部, send_file 并入 `chat_say({file})`, join-req 由 host `chat_reply` done / canceled 批; 旧名只在 tools/call 上作别名照收 (在跑会话用), 下一个 minor 版本删。
+
 | 工具 | 语义 | 取代 |
 |---|---|---|
 | chat_say({room?, text, to?, expect?:"reply"\|"none", after?, planId?}) | 在 room 里发言; 带 to 且 expect:"reply" (缺省) 就为每个 to 开一条 duty | tell_peer (task/ask/fyi)、notify、chat_say、chat_ask |

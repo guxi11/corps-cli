@@ -15,9 +15,11 @@
    - handler 一律是「`daemonPost(path, body)` → `unwrap(name, r)`」: 一次 POST, 不持有任何 WeCom 状态。读侧工具回的是 daemon 排好的文本, 用 `unwrapText`。
    - 要用 `z.object(...).strict()` 的写法, 用 `currentAddressSchema({...})`: 退役的 `tag` / `tags` 参数会被当场拒。
    - **`selfRef()` 不用自己调**: `daemonPost` 已把 `{sessionId, tmuxPane}` 摊进每个 POST 体。只有 `daemonGet` 不带, 所以要知道「谁在问」的工具必须走 POST。身份来源: stdio 读 env, http 读 `mcpIdentity` (`daemon/mcp-http.ts` 的 `identityOf` 从 `x-corps-pane` / `x-corps-session` 头进 ALS)。
-   - **罕用工具门**: 想让它默认不占模型上下文就用 `registerRare(...)` 代替 `server.registerTool`, 只有 `CORPS_MCP_EXTRA=1` 才挂 (现有 `list_claude_sessions` / `switch_claude_session` / `list_chats`)。每个默认注册的工具都吃上下文, 先问自己值不值。
-2. [mcp/output.ts](../../src/mcp/output.ts) `present(tool, raw, input)` — `unwrap` 会过它。**它对 `delegate` / `chat_*` / `room_*` / `spawn_wizard` / `clone_wizard` / `wizard_identity` 等按名白名单 `pick` 回包字段**; 新工具不在表里则原样回, 不用改。但如果给已有工具的回包加字段 (如 `roomReply` 的 `closes`), 这里没列就到不了模型。
-3. daemon 侧路由, 在 [daemon/index.ts](../../src/daemon/index.ts) 里 `http.register("POST /<域>/<动作>", handler)` — 现有的成块在一起 (`/room/*`、`/wizard/*`、`/tasks/*`、`/config/*`)。成组的路由可以像 `registerPlanRoutes` ([daemon/plan-http.ts](../../src/daemon/plan-http.ts)) 那样拆文件, 再在 index.ts 里挂。
+   - **每个列出来的工具 / 参数都吃上下文**, 先问自己值不值; 能并进已有工具的参数就别另开一个 (`send_file` → `chat_say({file})`、`config_get` / `config_set` → `config` 都是这么并的)。原来的罕用工具门 (`registerRare` / `CORPS_MCP_EXTRA`) 已删。
+   - **只有某角色能调的工具**放进 `ROLE_TOOLS` (现有 `room_activate` 只列给 perceptron、`onboard_bind` 只列给新群引导会话), 默认面不列, 由 `daemon/tool-face.ts` 按调用方 pane 认角色再列。
+   - **摘牌 / 删参数要留兼容**: 旧工具名用 `registerAlias(...)`、旧参数包进 `legacy({...})` —— 只在 **tools/call** (`SurfaceOpts.aliases`) 时注册, tools/list 不列; 在跑的 pane 开局缓存了旧 schema, 少认一个就是 -32602。别名留到下一个 minor 版本。
+2. [mcp/output.ts](../../src/mcp/output.ts) `present(tool, raw, input)` — `unwrap` 会过它。**它对 `chat_*` / `room_*` / `spawn` / `wizard_whoami` 等 (连同别名期的旧名) 按名白名单 `pick` 回包字段**; 新工具不在表里则原样回, 不用改。但如果给已有工具的回包加字段 (如 `roomReply` 的 `closes`), 这里没列就到不了模型。
+3. daemon 侧路由, 在 [daemon/index.ts](../../src/daemon/index.ts) 里 `http.register("POST /<域>/<动作>", handler)` — 现有的成块在一起 (`/room/*`、`/wizard/*`、`/tasks/*`、`/config/*`)。成组的路由可以像 `registerPlanRetiredRoutes` ([daemon/plan-retire.ts](../../src/daemon/plan-retire.ts)) 那样拆文件, 再在 index.ts 里挂。
    - 认调用者: `const { self, body } = await readPeerBody(req)` (内部走 `resolveSelf`, 优先 pane id, 因为 sessionId 在 `/clear` 后会过期); `self` 为空就 400。room 类再 `roomSelfOf(self)` 拿 uid。
    - **写敏感状态的路由包 `guarded(...)`** (要 `x-corps-token`): 现有 `/config/set`、`/tasks/schedule`、`/claim/*`。MCP 两种传输都会带口令, 所以包了也不影响工具; 但裸 curl 就进不来。`POST /mcp` 本身已验口令。
 4. [daemon/wizard.ts](../../src/daemon/wizard.ts) `renderCharter` — 在 `## 我能做什么` 那段 `bullet([...])` 里加一行 **「何时用」**。
@@ -179,7 +181,7 @@ reminder = 挂在一句话尾巴上的 `<system-reminder corps="<kind>" …>…<
 
 - **改 daemon 后**: `npm run build && ./cli/corps.sh reload && systemctl --user restart corps-svr.service` (macOS 用 `launchctl kickstart -k "gui/$(id -u)/com.corps.svr"`)。`reload` 只重启 daemon, 不动 svr; 只改了 rolepage / svr 数据面时 svr 也要重启才生效。先 `npm run typecheck`, 它不含 tests。
 - **测试**是单个脚本, 没有 `npm test`: `npx tsx tests/<f>.test.ts` (`.mjs` 用 `node`)。改哪块跑哪块, 并看 [docs/archive/room/test-baseline.md](../archive/room/test-baseline.md) 里的基线。
-- **改 charter**: 改 `renderCharter` 的代码本身**不会**通知在跑的成员 — 它们只在 `/new`、`/clear`、压缩、死 pane 重生、spare 池认领时重新读到。但经 `config_set` 改配置、而 charter 里读了该配置时, daemon 会渲染前后两份 charter 并让受影响的成员 (和调用者) `handoff`。因此动 charter 相关配置要**攒成一批**再改, 别逐项 `config_set` 把全员折腾几遍; 档位行被当作出生快照, 改档位不触发。
+- **改 charter**: 改 `renderCharter` 的代码本身**不会**通知在跑的成员 — 它们只在 `/new`、`/clear`、压缩、死 pane 重生、spare 池认领时重新读到。但经 `config` 工具改配置、而 charter 里读了该配置时, daemon 会渲染前后两份 charter 并让受影响的成员 (和调用者) `handoff`。因此动 charter 相关配置要**攒成一批**再改, 别逐项 `config` 写入把全员折腾几遍; 档位行被当作出生快照, 改档位不触发。
 - **前端改动** (`web/chat.js` / `web/chat.css` / rolepage 渲染): 改完 build + reload (它截的是正在跑的 daemon) 后 `node scripts/shot.mjs --role <名字>` 截图, 用 `Read` 亲眼看; 窄屏加 `--mobile`; 首次先 `sh scripts/shot-setup.sh`。本机内存小, 截图脚本有单实例锁, 别多个克隆同时截。
 - **共用工作区提交**: 多个成员共用一个 git index, 提交前用临时 index 只放自己的文件 (`I=$(mktemp); GIT_INDEX_FILE=$I git read-tree HEAD; GIT_INDEX_FILE=$I git add <paths>; GIT_INDEX_FILE=$I git diff --cached --stat; GIT_INDEX_FILE=$I git commit …; git reset -q -- <paths>`)。别用 `git stash`。
 - **版本号变更必须同步 [CHANGELOG.md](../../CHANGELOG.md)** (见 CLAUDE.md「Release / changelog」)。

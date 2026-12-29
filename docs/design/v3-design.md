@@ -88,7 +88,7 @@ P1 曾把 🧙‍♂️ 记号铺到全部显示面; 人随后拍板修正: wiza
 - `WizardRecord` 增加字段 `identity` (身份 id) + `role`; **同一身份的多条 wizard 记录 (每群一条) 共享 identity id**。target 字符串形状**不变** (`chat:xxx#slot` 里的 slot 语义变为「身份在该群的化身槽」), 因此 routes / message-events / tasks / plans 的 owner 全部无需改写, **兼容读旧账**。
 - `identity` 的归组键 = **角色 + workspace** (`role` 是人给的职责名, `workspace` 是目录): 同角色同目录的两个调用点命名, 落到同一身份; 名字唯一性从 wizard 级**升到身份级** (`byName` → 身份; 寻址 `名字 → 身份 → 在当前 chat 的化身, 无则按身份的 workspace spawn`)。
 - 「跨群隔离会话」= 同一身份在不同 chat 各有一条化身 (各自 pane / transcript / 上下文); peers / busy / roster 按身份聚合, 化身可展开。
-- **set_workspace + handoff 流程退役**: workspace 是身份属性, 新化身的目录来自身份, 不再有「默认兜底目录」与 cwd 问句 (charter cwdUnconfirmed 段删除)。`set_workspace` 工具保留但语义变为「改身份的 workspace, 此后新建化身生效」; `handoff` 保留为纯上下文管理 (清上下文 + 简报), 不再是换目录必经路。
+- **set_workspace + handoff 流程退役**: workspace 是身份属性, 新化身的目录来自身份, 不再有「默认兜底目录」与 cwd 问句 (charter cwdUnconfirmed 段删除)。`set_workspace` 工具保留但语义变为「改身份的 workspace, 此后新建化身生效」 (现已并入 `handoff({brief, cwd})`); `handoff` 保留为纯上下文管理 (清上下文 + 简报), 不再是换目录必经路。
 - 群管家指定: 见 §3。
 
 ### 2.3 落点

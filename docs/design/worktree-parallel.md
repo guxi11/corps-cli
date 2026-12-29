@@ -39,9 +39,9 @@
 - 新增一条工作区记忆提议 (`wizard_remember scope=workspace`, 由整理者合并): 并行改同一仓库优先 worktree, 临时 index 只在共享工作区里兜底。
 - 一个 worktree 里的执行者读写的是**主仓那份**工作区记忆 (key 经 `workspaceRootOf` 折回主仓, 见 §4 ①, admin 675 已拍板并实现), lead 的 task 不必再复述仓库规矩。
 
-### 宪章变更影响评估 (config_set 式)
+### 宪章变更影响评估 (`config` 写入式)
 宪章随首条消息注入, 运行中的成员看不到新文字。受影响面:
-- **已在跑的成员** (含当前 lead / 管家): 不会知道 worktree 引导, 直到 `/clear`、压缩、`handoff` 或 pane 死后 `--resume` 重武装 (`armCharter`)。**没有强推机制** —— 本次改的是源码常量不是配置, `config_set` 的「通知受影响者 handoff」不会触发。
+- **已在跑的成员** (含当前 lead / 管家): 不会知道 worktree 引导, 直到 `/clear`、压缩、`handoff` 或 pane 死后 `--resume` 重武装 (`armCharter`)。**没有强推机制** —— 本次改的是源码常量不是配置, `config` 写入的「通知受影响者 handoff」不会触发。
 - **新生成员 / `/new` / 备用池认领**: 立即带新宪章。
 - 风险低: 新增只是一条引导, 不改任何工具行为、不改既有条目; 旧宪章的成员行为与今天完全一致。想让当前几个编排者立刻生效, 可对它们 `chat_say` 一句 (见回包), 不必全体 handoff。
 - 宪章多一条 ≈ 330 字, 每个成员每次冷启动多付这些 token; 已把机制挪进工具描述控制宪章增量。

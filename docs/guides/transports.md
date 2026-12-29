@@ -21,7 +21,7 @@ corps 的主入口是飞书。Slack、企业微信、个人微信是可选的其
 
 1. **在平台侧建应用**，拿到凭据：飞书见[第 2 节](#2-飞书自建应用)，Slack 见[第 3 节](#3-slack-应用)。
 2. **写配置**：不含密钥的部分进 `~/.corps/config.jsonc`，凭据进 `~/.corps/secrets.json`（见[第 4 节](#4-配置与凭据)）。
-3. **`corps reload`**。`transports` 不是热配置，`config_set` / `config_get` 也看不到、改不了它（整节对成员隐藏），只能手改文件再 reload。reload 后用 `corps logs` 找 `transport lifecycle`：`state=up` 是连上了，`state=fatal` 带原因（凭据错、飞书没开机器人能力、`appId` 形状不对等）。**一个平台起不来只记 fatal，不拖垮别的平台**。
+3. **`corps reload`**。`transports` 不是热配置，成员的 `config` 工具也看不到、改不了它（整节对成员隐藏），只能手改文件再 reload。reload 后用 `corps logs` 找 `transport lifecycle`：`state=up` 是连上了，`state=fatal` 带原因（凭据错、飞书没开机器人能力、`appId` 形状不对等）。**一个平台起不来只记 fatal，不拖垮别的平台**。
 4. **放行人**：在新平台里给机器人发 `/id`（免准入），它回当前聊天和你自己的 id；把要放行的 id 写进 `wrc.allowFrom`。没放行的人说话，机器人会回「未授权」并附上同样的 id，照抄即可。
    - 名单还空着时也可以用**首次授权暗号**：每个接入层（含命名账号）各有一条一次性暗号，名单为空时首次启动随机生成写进 `secrets.json`（键 `claim.phrases.<实例键>`，如 `feishu` / `feishu#sales`），在该平台**单聊**机器人发出它的人进该实例的 `allowFrom`。「第一个来的人自动放行」默认关，命名账号永不自动认领，群里发暗号无效。规则见 [docs/guides/claim.md](claim.md)。
 5. **审批人**：`approval.approvers` 既是审批卡的去处（第一项），也是「谁点了才算数」的名单。多 bot 时见[第 5 节](#5-多账号命名账号)。
@@ -56,7 +56,7 @@ corps 的主入口是飞书。Slack、企业微信、个人微信是可选的其
 | 发消息、回复、话题里回复、更新占位卡片、撤回占位卡片 | `im.message.create` / `reply` / `patch` / `delete` | 以应用身份发送、更新、撤回消息类权限 |
 | 发图片 / 文件（图 ≤10MB，文件 ≤30MB） | `im.image.create` / `im.file.create` | 上传图片、上传文件类权限 |
 | 下载人发来的图片 / 文件 | `im.messageResource.get` | 获取消息中资源文件类权限 |
-| 拉群 / 话题的历史（`read_channel`、话题 room 的上下文） | `im.message.list` / `im.message.get` | 读取历史消息类权限 |
+| 拉群 / 话题的历史（`room_read` 读频道 / 话题群容器、话题 room 的上下文） | `im.message.list` / `im.message.get` | 读取历史消息类权限 |
 | 判断是不是话题群 | `im.chat.get` | 读取群信息类权限 |
 | 把 `open_id` 显示成人名 | `contact.user.get` | 读取通讯录用户信息类权限；**可选**，没有就退回显示 id |
 
@@ -112,7 +112,7 @@ corps 的主入口是飞书。Slack、企业微信、个人微信是可选的其
     "feishu": { "domain": "feishu" },   // 国际版写 "lark"
     "slack": { "botName": "" }          // 留空 = 按 auth.test 取到的 bot user id 判断 @
   },
-  "weixin": { "enabled": true },        // 可选；放权项，用 config_set 会推确认卡
+  "weixin": { "enabled": true },        // 可选；放权项，用 config 工具改会推确认卡
   "wrc": { "allowFrom": ["user:<企微userid>", "feishu:<open_id>", "slack:<U…>"] }
 }
 ```
@@ -141,7 +141,7 @@ corps 的主入口是飞书。Slack、企业微信、个人微信是可选的其
 | `transports.slack.botToken` / `appToken` | 是 | `xoxb-…` / `xapp-…`（Socket Mode 用） |
 | `transports.slack.signingSecret` / `botName` | 否 | Socket Mode 可不填 |
 | `transports.<feishu\|slack>.approvers` / `allowFrom` | 否 | 本实例的审批人 / 额外放行名单，见[第 5 节](#5-多账号命名账号) |
-| `weixin.enabled` | 否 | 缺省 `false`；放权项（`config_set` 推确认卡） |
+| `weixin.enabled` | 否 | 缺省 `false`；放权项（`config` 工具改会推确认卡） |
 
 **凭据缺项**会让整份配置校验失败，报错带路径（例如 `transports.feishu.appId: Required`）。
 
@@ -181,7 +181,7 @@ corps 的主入口是飞书。Slack、企业微信、个人微信是可选的其
 }
 ```
 
-**账号名**：`^[a-z][a-z0-9_-]{0,19}$`——小写字母开头、只含小写字母 / 数字 / `_` / `-`、至多 20 个字符，**不能叫 `default`**。不合法就是配置校验失败。`kind` 只认 `feishu` / `slack` / `wecom`；写在 `config.jsonc` 里能一眼看出有哪些账号（写进 `secrets.json` 也能合并出来，但 `config_get` 看不到）。
+**账号名**：`^[a-z][a-z0-9_-]{0,19}$`——小写字母开头、只含小写字母 / 数字 / `_` / `-`、至多 20 个字符，**不能叫 `default`**。不合法就是配置校验失败。`kind` 只认 `feishu` / `slack` / `wecom`；写在 `config.jsonc` 里能一眼看出有哪些账号（写进 `secrets.json` 也能合并出来，但 `config` 工具看不到）。
 
 **id 前缀**：默认账号的 id 与老版本**一字不变**（`feishu:…`），命名账号带账号段：
 
@@ -211,7 +211,7 @@ Slack 同形：`slack:chat:<C…>` / `slack:user:<U…>` / `slack:thread:<C…>/
 }
 ```
 
-可用的领主名，向成员询问即可（让它查领主目录）。飞书话题群的话题不走 `chatPolicy`，领主落在 `wrc.channel.steward.<群>`；对成员说「把这个话题绑给 xxx」，它用 `config_set chatPolicy.<话题 room 全 id>.steward` 时 daemon 会自动改写过去。
+可用的领主名，向成员询问即可（让它查领主目录）。飞书话题群的话题不走 `chatPolicy`，领主落在 `wrc.channel.steward.<群>`；对成员说「把这个话题绑给 xxx」，它用 `config` 工具写 `chatPolicy.<话题 room 全 id>.steward` 时 daemon 会自动改写过去。
 
 **同一个群被两个 bot 同时加入：先到先得**。账本里最早建立的那个 bot 成为这个群的主人；另一个 bot 收到该群的人话会丢弃（不落账本、不唤醒成员），并在该群发一次「本群已由 bot X 接待，这个 bot 在本群不会回应」（只对已准入的人发，不会被陌生人刷屏）。单聊不冲突——同一个人私聊两个 bot 是两个不同的 room。
 
@@ -249,7 +249,7 @@ Slack 同形：`slack:chat:<C…>` / `slack:user:<U…>` / `slack:thread:<C…>/
 - **命名企微 bot 的范围**：只支持私聊和普通群。**没有频道 / 话题帖**（`caps.threads=false`，频道只属于默认 bot）、**没有微信**；**不装企微的补丁栈**（频道出站 / `installResponseTracker` / `weixin-port` 是按默认 client 装的），footer / 空消息 gate / 分页 / 记最后一条由 registry 的出站中间件统一覆盖，入站走 registry sink → 翻成同形帧 → 同一套 gate / route（回话经 `registry.send`，**非流式**：占位气泡由 daemon 持句柄收口，不是默认 bot 那种逐步更新的流）。
 - **`botId` 全局唯一**：同一个企微 bot 在两处连接，服务端会踢掉旧连接且 SDK 被踢后不再重连。命名账号的 `botId` 与默认 bot 或另一个命名账号重复时，**该命名账号启动时被拒**（`corps logs` 里 `wecom account rejected`），不会拖垮别的；`corps init` 也会当场拒。
 - **多 daemon 共用同一个 bot 会互相踢**：每个命名 bot 只能由一个 daemon 连接。
-- **命名企微的媒体上限沿用企微 aibot 的校验**（`planMedia`，`send_file` 预检就按它，超限当场拒），文件经该 bot 自己的连接上传。
+- **命名企微的媒体上限沿用企微 aibot 的校验**（`planMedia`，`chat_say({file})` 预检就按它，超限当场拒），文件经该 bot 自己的连接上传。
 - **被摘的命名 bot（认证失败 / 被踢 / 已停）**：出站立即失败（`account_detached`，不重试、不等连接），切网不再替它重连，它在同群里让出主人位（只数还活着的实例的 room，别的 bot 照常接待并重新落主）。配置里删掉的账号同理。
 - **定时任务的「预告」不会发给命名企微的目标**：`tasks.ts` 的 announce 仍直连默认 client，命名账号的 target 会被拒（日志里 `deliverToChat refused`），任务本身照常触发。与飞书同属补丁栈遗留。
 - **个人微信只有一份全局配置**。要多个微信号，对不同的号各发一次 `/wx bind`，上限 `weixin.maxAccounts`。
