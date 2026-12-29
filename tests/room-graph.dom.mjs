@@ -1137,11 +1137,14 @@ try {
     await pr.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
     await pr.waitForSelector("#rv-all", { timeout: 5000 });
     await pr.waitForFunction(() => document.querySelector(".wc-bar") && !document.querySelector(".wc-bar").hidden, null, { timeout: 5000 });
-    const bar = await pr.evaluate(() => ({ lab: document.querySelector(".wc-lab").textContent, opts: [...document.querySelectorAll(".wc-to option")].map((o) => o.value + ":" + o.textContent), note: document.querySelector(".wc-note").textContent }));
+    const bar = await pr.evaluate(() => ({ lab: document.querySelector(".wc-lab").textContent, opts: [...document.querySelectorAll(".wc-topt")].map((o) => o.getAttribute("data-val") + ":" + o.querySelector(".wc-tott").textContent), note: document.querySelector(".wc-note").textContent }));
     assert.equal(bar.lab, "对谁说");
     assert.ok(bar.opts[0].startsWith(":") && /host/.test(bar.opts[0]) && bar.opts.length >= 2, "缺省 = host, 另有成员可选: " + JSON.stringify(bar));
-    await pr.selectOption(".wc-to", { index: 1 });
-    const picked = await pr.evaluate(() => document.querySelector(".wc-to").value);
+    await pr.click(".wc-to");
+    await pr.waitForSelector(".wc-pick.open .wc-topt", { timeout: 3000 });
+    const picked = await pr.evaluate(() => document.querySelectorAll(".wc-pick.open .wc-topt")[1].getAttribute("data-val"));
+    await pr.click(".wc-pick.open .wc-topt:nth-child(2)");
+    assert.equal(await pr.evaluate(() => !!document.querySelector(".wc-pick.open")), false, "选完收起下拉");
     await pr.locator("#web-composer textarea").fill("点名说一句"); await pr.locator("#web-composer textarea").press("Enter");
     await pr.waitForFunction(() => document.querySelectorAll(".web-echo").length >= 1, null, { timeout: 3000 });
     assert.deepEqual([globalThis.__says[0].room, globalThis.__says[0].to], [G, picked], "选了成员 → say 带 to: " + JSON.stringify(globalThis.__says[0]));

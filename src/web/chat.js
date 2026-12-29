@@ -4749,7 +4749,7 @@
   // 当前 room 可写时底部出现输入框。输入框是 .main 里一块常驻 DOM (不在 #thread-in 里), 4s 轮询重绘 room 碰不到它,
   // 草稿 / 焦点 / 光标原样留着; syncComposer 只切 hidden、改提示, 从不重建 textarea。
   // 前端的 me.rooms 只是 UX 快照, 服务端每次写入都会重校验。
-  var WEB = { state: 'unknown', me: null, drafts: {}, sel: {}, re: null, pending: null, sending: false, opening: false, meAt: 0, outbox: [], burst: null, dest: { role: '', room: '' }, destOpen: false };
+  var WEB = { state: 'unknown', me: null, drafts: {}, sel: {}, re: null, pending: null, sending: false, opening: false, meAt: 0, outbox: [], burst: null, dest: { role: '', room: '' }, destOpen: false, toOpen: '' };
   var webEl = null;       // 输入区外壳 #web-composer
   var webSlots = [];      // 会话入口 (顶栏一个 + 窄屏会话列表页一个)
   // 与 daemon/me-room.ts meUser 同一写法 (无损可逆编码): 用来认「本人的 web: room」, web:<enc(human)>|<wizardUid>。
@@ -4900,19 +4900,22 @@
   };
   var drawBar = function (c) {
     var el = webEl.querySelector('.wc-bar'), bar = c && barOf(c);
-    if (!bar) { el.hidden = true; el._sig = ''; return; }
+    if (!bar) { el.hidden = true; el._sig = ''; WEB.toOpen = ''; return; }
     var cur = WEB.sel[c.key] || '';
     if (!bar.opts.some(function (o) { return o.v === cur; })) cur = WEB.sel[c.key] = bar.opts[0].v;
-    var sig = bar.lab + '|' + cur + '|' + bar.opts.map(function (o) { return o.v + ':' + o.t; }).join(',');
+    var open = WEB.toOpen === c.key && bar.opts.length > 1, curOpt = bar.opts.filter(function (o) { return o.v === cur; })[0] || bar.opts[0];
+    var sig = bar.lab + '|' + cur + '|' + (open ? '1' : '') + '|' + bar.opts.map(function (o) { return o.v + ':' + o.t; }).join(',');
     el.hidden = false;
     if (el._sig === sig) return;   // 没变不重写: 下拉展开 / 焦点不被 4s 轮询打断
     el._sig = sig;
     el.title = bar.tip;
     el.innerHTML = '<span class="wc-lab">' + esc(bar.lab) + '</span>' + (bar.opts.length > 1
-      ? '<select class="wc-to" aria-label="' + esc(bar.lab) + '">' + bar.opts.map(function (o) { return '<option value="' + esc(o.v) + '"' + (o.v === cur ? ' selected' : '') + '>' + esc(o.t) + '</option>'; }).join('') + '</select>'
+      ? '<div class="wc-pick' + (open ? ' open' : '') + '"><button type="button" class="wc-to" data-web="to" aria-haspopup="listbox" aria-expanded="' + (open ? 'true' : 'false') + '" aria-label="' + esc(bar.lab) + '"><span class="wc-tot">' + esc(curOpt.t) + '</span><span class="wc-car" aria-hidden="true">▾</span></button>' +
+        '<div class="wc-tolist" role="listbox" aria-label="' + esc(bar.lab) + '">' + bar.opts.map(function (o) {
+          var on = o.v === cur;
+          return '<button type="button" role="option" class="wc-topt' + (on ? ' on' : '') + '" data-web="to-pick" data-val="' + esc(o.v) + '" aria-selected="' + (on ? 'true' : 'false') + '"><span class="wc-tott">' + esc(o.t) + '</span><span class="wc-tick" aria-hidden="true">' + (on ? '✓' : '') + '</span></button>';
+        }).join('') + '</div></div>'
       : '<b class="wc-one">' + esc(bar.opts[0].t) + '</b>');
-    var sel = el.querySelector('select');
-    if (sel) sel.onchange = function () { WEB.sel[c.key] = sel.value; el._sig = ''; setComposerErr(''); };
   };
   var syncComposerNow = function () {
     if (!webEl) return;
@@ -4933,7 +4936,7 @@
       var ta = webEl.querySelector('textarea');
       if (webEl._room) WEB.drafts[webEl._room] = ta.value;
       webEl._room = key;
-      delete WEB.sel[key];
+      delete WEB.sel[key]; WEB.toOpen = '';
       ta.value = WEB.drafts[key] || '';
       WEB.re = null; WEB.pending = null; setComposerErr(''); renderReChip(); growComposer();
     }
@@ -5259,6 +5262,17 @@
     else if (a === 'logout') { closeProfile(false); webLogout(); }
     else if (a === 'send') sendWeb();
     else if (a === 'unre') { WEB.re = null; renderReChip(); }
+    else if (a === 'to') {
+      e.stopPropagation();
+      var rcT = roomCtx();
+      if (rcT) { WEB.toOpen = WEB.toOpen === rcT.key ? '' : rcT.key; syncComposer(); }
+    }
+    else if (a === 'to-pick') {
+      e.stopPropagation();
+      var rcP = roomCtx();
+      if (rcP) { WEB.sel[rcP.key] = t.getAttribute('data-val') || ''; WEB.toOpen = ''; setComposerErr(''); syncComposer(); }
+      var tb = webEl && webEl.querySelector('textarea'); if (tb) tb.focus();
+    }
     else if (a === 'dest') { e.stopPropagation(); WEB.destOpen = !WEB.destOpen; renderDest(true); }
     else if (a === 'dest-pick') {
       e.stopPropagation();
@@ -5278,8 +5292,12 @@
   document.addEventListener('mousedown', function (e) {
     if (!(e.target && e.target.closest && e.target.closest('.web-sess.open'))) closeProfile(false);
     if (WEB.destOpen && !(e.target && e.target.closest && e.target.closest('.wc-dest'))) { WEB.destOpen = false; if (webEl) renderDest(!webEl.querySelector('.wc-dest').hidden); }
+    if (WEB.toOpen && !(e.target && e.target.closest && e.target.closest('.wc-pick'))) { WEB.toOpen = ''; syncComposer(); }
   }, true);
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && WEB.destOpen) { WEB.destOpen = false; renderDest(true); } });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && WEB.destOpen) { WEB.destOpen = false; renderDest(true); }
+    if (e.key === 'Escape' && WEB.toOpen) { WEB.toOpen = ''; syncComposer(); }
+  });
   // 「对话」按钮 / 「回复」按钮的 HTML (渲染时问一下会话态; 没会话就不画)。
   var webTalkBtn = function (name, cls) {
     return WEB.state === 'authed' && name ? '<button type="button" class="' + cls + '" data-web="open" data-to="' + esc(name) + '" title="与 ' + esc(name) + ' 对话 (在 web 里开一个 1:1 room)">对话</button>' : '';
