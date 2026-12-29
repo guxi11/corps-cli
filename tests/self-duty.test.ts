@@ -224,4 +224,20 @@ assert.equal(openDuties(st()).some((d) => d.msg === s2.id), false);
   assert.equal(d.owed.length, 0, "自派步骤不是「别人欠我」");
 }
 
+// ⑩ 提问方撤回自己问出去的 duty = chat_reply canceled (处理人是 wizard 也行); done 仍只有处理人能写
+{
+  tick();
+  const job = ok(hub.append(room, { author: W(A), kind: "task", origin: "tool", to: [W(B)], text: "要撤回的活" }));
+  await hub.pump();
+  const stranger = hub.append(room, { author: W(C), kind: "reply", origin: "tool", re: [job.id], status: "canceled", statusGiven: true, text: "别人撤" });
+  assert.equal(stranger.ok, false, "不是提问方也不是处理人: 不能撤");
+  const doneByAsker = hub.append(room, { author: W(A), kind: "reply", origin: "tool", re: [job.id], status: "done", statusGiven: true, text: "我替它交代" });
+  assert.equal(doneByAsker.ok, false, "提问方不能替处理人 done");
+  tick();
+  const cancel = ok(hub.append(room, { author: W(A), kind: "reply", origin: "tool", re: [job.id], status: "canceled", statusGiven: true, text: "不需要了" }));
+  assert.deepEqual(cancel.closes, [job.id + "@wizard:" + B], "提问方撤回关账");
+  assert.deepEqual(cancel.wake, [B], "处理人被叫醒知道撤了");
+  assert.equal(openDuties(st()).some((d) => d.msg === job.id), false);
+}
+
 console.log("self-duty ok");

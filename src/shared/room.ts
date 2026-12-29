@@ -552,6 +552,13 @@ const judgeAddressees = (s: RoomState, d: Draft, re: readonly string[], status: 
     if ((d.to ?? []).some((t) => t.kind === "wizard")) return [];
     return uniqWho(openDuties(s).filter((x) => re.includes(x.msg) && holderMatches(s, x, d.author)).map((x) => x.asker).filter((a) => a.kind === "human"));
   }
+  // 提问者撤回 (canceled / passed) 一条 wizard 名下的账: 处理人可能正在做它, 叫它知道一声 (与点名同义)。
+  if (d.kind === "reply" && d.author.kind === "wizard" && (status === "canceled" || status === "passed"))
+    return uniqWho(closes.flatMap((k) => {
+      const du = s.duties.get(k);
+      const h = du ? holderOf(s, du) : undefined;
+      return h?.kind === "wizard" && !sameWho(h, d.author) && s.members.has(whoKey(h)) ? [h] : [];
+    }));
   if (d.kind === "say" && d.author.kind === "human")
     return uniqWho([
       ...closes.flatMap((k) => { const a = s.duties.get(k)?.asker; return a?.kind === "wizard" && s.members.has(whoKey(a)) ? [a] : []; }),
@@ -916,9 +923,10 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
   let note: string | undefined;
   if (d.kind === "reply") {
     if (d.statusGiven && d.status === "error" && !isDaemon) return fail(403, "error 只有 daemon 能写");
-    // 提问方可以撤回自己开在人名下的账 (不再需要了): 只认显式的 canceled / passed, done 仍只有人 (或人话关账) 能写。
+    // 提问方可以撤回自己问出去的账 (不再需要了; 处理人是人还是 wizard 都一样 —— 2026-12-29 起撤一条 duty 就是
+    // 提问者对它 chat_reply canceled): 只认显式的 canceled / passed, done 仍只有处理人 (或人话关账) 能写。
     const retire = !!d.statusGiven && (d.status === "canceled" || d.status === "passed");
-    const retirable = (x: Duty): boolean => retire && holderOf(s, x)?.kind === "human" && sameWho(x.asker, d.author);
+    const retirable = (x: Duty): boolean => retire && sameWho(x.asker, d.author);
     const mine = (id: string): Duty[] => openDuties(s).filter((x) => x.msg === id && (isHuman || isDaemon ? true : holderMatches(s, x, d.author) || retirable(x)));
     const holds = targets.map((id) => ({ id, duties: mine(id) }));
     const holdsAny = holds.some((h) => h.duties.length);
@@ -1061,6 +1069,8 @@ export const wakeTargets = (s: RoomState, row: MsgRow, ctx: Pick<JudgeCtx, "clos
     case "reply": {
       if (row.status === "progress") break;
       for (const id of row.re ?? []) add(s.byId.get(id)?.author);
+      // 提问者撤回 (judge 把被撤的处理人补进 to): 叫醒它, 免得它接着做一件已经不要的活。
+      if (row.status === "canceled" || row.status === "passed") named.forEach(add);
       break;
     }
     case "trigger": named.forEach(add); break;

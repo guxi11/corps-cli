@@ -2834,6 +2834,16 @@ const main = async (): Promise<void> => {
       const roomId = roomStore.roomOfMsg(msg);
       const s = roomId ? roomState(roomId) : undefined;
       if (!roomId || !s) { json(res, 400, { ok: false, reason: "认不出的消息 id: " + msg }); return; }
+      // 提问者收自己问出去的账 = chat_reply canceled (judge 直接认, 没有逾期 / 处理人已结束的闸); 闸只留给 host 代收。
+      const mineAsked = openDuties(s).find((d) => d.msg === msg && d.kind !== "join-req" && sameWho(d.asker, me));
+      if (mineAsked) {
+        const why0 = (b.reason ?? "").toString().trim();
+        const row = hub.append(roomId, { author: me, kind: "reply", re: [msg], status: "canceled", statusGiven: true, origin: "tool", text: why0 || "不需要了" });
+        if (!row.ok) { json(res, row.status ?? 500, { ok: false, reason: row.reason }); return; }
+        roomLog.info({ room: roomId, msg, by: me.id, why: why0 }, "room: 提问者撤回自己的 duty (room_duty_cancel → chat_reply canceled)");
+        json(res, 200, { ok: true, room: roomId, msg, canceled: true, ...(row.row.wake.length ? { woken: true } : {}) });
+        return;
+      }
       const v = judgeDutyCancel(s, msg, me, {
         now: Date.now(),
         groupMin: cfg.rooms?.overdue?.groupMin ?? 120,
@@ -5662,9 +5672,10 @@ const main = async (): Promise<void> => {
           if (drop.includes(d.msg) && owner === self) {
             // 消项 = 调用方自己写 passed (自己是 asker, 不是 holder —— judge 不给关别人名下的账,
             // 但人可以对任何 duty 写; 这里用 daemon 代写, 与 stop_wizard 撤回同一口径)。
-            const v = hub.append(room, { author: DAEMON, kind: "reply", re: [d.msg],
-              text: "[corps] " + displayName(self) + " 消掉这项: " + ((b.why ?? "").toString().trim() || "不再等了"),
-              status: "passed", statusGiven: true, origin: "daemon" });
+            // 就是提问者自己对这条 chat_reply canceled (judge 认提问者撤回自己问出去的账), 只是换个入口。
+            const v = hub.append(room, { author: me, kind: "reply", re: [d.msg],
+              text: "消掉这项: " + ((b.why ?? "").toString().trim() || "不再等了"),
+              status: "canceled", statusGiven: true, origin: "tool" });
             if (v.ok) dropped.push(d.msg);
           } else mine.push(label);
         }
