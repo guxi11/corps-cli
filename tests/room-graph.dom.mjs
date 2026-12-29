@@ -171,7 +171,7 @@ const server = createServer((req, res) => {
     return send("application/json", JSON.stringify(w.msgs && globalThis.__landRows ? { ...w, msgs: [...w.msgs, ...globalThis.__landRows] } : w));
   }
   // P3: 过程在右栏, 数据是结构化的 /api/steps (一步一行); 步骤正文仍走 /api/tool 懒加载。
-  if (u.pathname === "/api/duties" && globalThis.__tree) return send("application/json", JSON.stringify({ ok: true, tree: { roots: globalThis.__tree }, columns: [], loaded: 0, archived: 0 }));
+  if (u.pathname === "/api/duties" && globalThis.__tree) return send("application/json", JSON.stringify({ ok: true, tree: { roots: globalThis.__tree, total: globalThis.__treeTotal ?? globalThis.__tree.length }, columns: [], loaded: 0, archived: 0 }));
   if (u.pathname === "/api/steps" && globalThis.__stepsFn) { globalThis.__stepsCalls = (globalThis.__stepsCalls || 0) + 1; return send("application/json", JSON.stringify(globalThis.__stepsFn(u.searchParams.get("turn") || ""))); }
   if (u.pathname === "/api/steps") return send("application/json", JSON.stringify({ ok: true, turn: u.searchParams.get("turn") || "", line: "3 步 · 读 1 · 改 1 · 跑 1", live: false, steps: [
     { id: "u1", kind: "read", name: "Read", target: "chat.js", state: "ok", ms: 400 },
@@ -248,7 +248,7 @@ try {
   // 对话列表只有一种结构 = 领主树 (没有分组标题); 筛选 = 按状态 (全部 / 进行中 / 已交代), 没有「树」开关。夹具里没有 duty 树: 顶层退回「有人参与的 room」, 群 G 在, 只有 wizard 的 dm 不在。
   assert.deepEqual(list.heads, [], "没有分组标题: " + JSON.stringify(list));
   assert.deepEqual(list.items, [G], "顶层 = 有人参与的 room; 只有 wizard 的 dm 不是对话顶层");
-  assert.deepEqual(list.filters, ["all:全部1", "run:进行中", "done:已交代1"], "按状态筛选 + 计数 (0 不写): " + JSON.stringify(list.filters));
+  assert.deepEqual(list.filters, ["all:全部1", "run:进行中", "stuck:卡住", "done:已交代1"], "按状态筛选 + 计数 (0 不写): " + JSON.stringify(list.filters));
   assert.equal(list.lfMode, false, "没有「树」开关");
   assert.deepEqual(list.lordAv, ["wezard"], "顶层头像 = 领地 (领主工作目录) 全名: " + JSON.stringify(list.lordAv));
   assert.equal(list.names[0], "群G", "显示名 = 聊天名");
@@ -2015,7 +2015,7 @@ try {
     assert.deepEqual(R.chipText.map((c) => c.slice(1)), [["", "进行中", 1], ["", "进行中", 1]], "状态标只剩图标: 无文字, 语义在 aria-label / title: " + JSON.stringify(R.chipText));
     assert.deepEqual(R.divider, ["none", "none"], "列表行之间没有分割线 (.ci::after 已去掉)");
     assert.ok(R.indent >= 16 && R.indent <= 20 && R.kidFits, "子级缩进 18px 且不溢出父行: " + JSON.stringify([R.indent, R.kidFits]));
-    assert.ok(/^all:全部[23]$/.test(R.lf[0]) && R.lf[1] === "run:进行中2" && /^done:已交代[1]?$/.test(R.lf[2]), "按状态筛选 + 计数 (兜底的人 room 没有未决账 = 已交代): " + JSON.stringify(R.lf));
+    assert.ok(/^all:全部[23]$/.test(R.lf[0]) && R.lf[1] === "run:进行中2" && R.lf[2] === "stuck:卡住" && /^done:已交代[1]?$/.test(R.lf[3]), "按状态筛选 + 计数 (兜底的人 room 没有未决账 = 已交代): " + JSON.stringify(R.lf));
     // 筛「已交代」: 没有; 筛「进行中」: 两棵树都在、已交代的不在
     await pg.click('[data-lf="done"]');
     await pg.waitForFunction(() => !document.querySelector(".ci.st-run") && !document.querySelector(".ci.kid"), null, { timeout: 4000 });
@@ -2049,13 +2049,114 @@ try {
     assert.equal(D2.okText, "", "已交代标: 只有 ✓ 图标 (文字在 aria-label)"); assert.equal(D2.okLabel, "已交代");
     assert.deepEqual([D2.kids, D2.st, D2.ok, D2.run, D2.foldOpen], [0, "done", true, false, false], "已交代: 默认收起、✓ 已交代、没有进行中标: " + JSON.stringify(D2));
     assert.ok(Number(D2.nmWeight) < 600 && Number(D2.avOpacity) < 1, "已交代的标题变细、头像淡出: " + JSON.stringify(D2));
-    assert.ok(/^全部[23]$/.test(D2.lf[0]) && D2.lf[1] === "进行中" && /^已交代[23]$/.test(D2.lf[2]) && D2.lf[0].slice(2) === D2.lf[2].slice(3), "已交代计数: " + JSON.stringify(D2.lf));
+    assert.ok(/^全部[23]$/.test(D2.lf[0]) && D2.lf[1] === "进行中" && D2.lf[2] === "卡住" && /^已交代[23]$/.test(D2.lf[3]) && D2.lf[0].slice(2) === D2.lf[3].slice(3), "已交代计数: " + JSON.stringify(D2.lf));
     await pd.close();
     // 头像边线是发丝 (0.5px)
     {
       const css0 = css;
       assert.ok(/\.ci > \.av \{[^}]*inset 0 0 0 \.5px/.test(css0) && /\.mosaic \{[^}]*border: \.5px/.test(css0), "头像边线 0.5px");
     }
+    globalThis.__extraRooms = []; globalThis.__tree = undefined;
+  }
+
+  // ── 对话列表吸收了看板的能力: 状态点按 blocker 着色 (卡住 = 等人 / 卡审批 / 休眠 / 闲着)、静默 (红 = 过催办阈值, 在跑的不标红)、在跑行写「正在…」、已交代行写 brief + commit、
+  //    根行 已交代/下游总数、「卡住」过滤、陈年收进底部折叠条 (置灰)、进展树被 treeLimit 截断时有脚注。
+  {
+    const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
+    const R1 = "dm:lb1", R2 = "dm:lb2", R3 = "dm:lb3", R4 = "dm:lb4";
+    globalThis.__extraRooms = [[R1, A], [R2, B], [R3, A], [R4, B]].map(([id, h], i) => roomFact(id, "wecom-dm", [
+      { who: who("wizard", h), name: h === A ? "alice" : "bob", via: "founder", since: 7, ord: 1, host: true },
+      { who: who("human", "U1"), name: "张三", via: "inbound", since: 8, ord: 2, host: false },
+    ], who("wizard", h), T0 + 100 + i));
+    const c = (key, room, holder, name, title, extra) => ({ key, msg: key, room, holder: who("wizard", holder), holderName: name, title, openedAt: T0, blocker: "running", ...extra });
+    const nd = (card, children = [], d = {}) => ({ card, children, summary: card.blocker, descendants: children.length, closed: children.filter((k) => k.card.closedAt).length, ...d });
+    globalThis.__tree = [
+      nd(c("lb-r1", R1, A, "alice", "卡住的对话", { blocker: "peer" }), [nd(c("lb-k1", DM, B, "bob", "查配置", { blocker: "idle", idleMs: 40 * 60000, column: "overdue" }))]),
+      nd(c("lb-r2", R2, B, "bob", "在跑的对话", { blocker: "running", idleMs: 1000, live: { tool: "Bash", target: "npm test", at: Date.now() - 5000 } }), [
+        nd(c("lb-k2", G, A, "alice", "已办完的子活", { blocker: "done", closedAt: T0 + 1000, brief: { line: "已办完", commits: ["abc1234"] } })),
+      ]),
+      nd(c("lb-r3", R3, A, "alice", "陈年的对话", { blocker: "stale", idleMs: 30 * 3600000 })),
+      nd(c("lb-r4", R4, B, "bob", "交代完的对话", { blocker: "done", closedAt: T0 + 1000 })),
+    ];
+    globalThis.__treeTotal = 75;
+    const pg = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errs = [];
+    pg.on("pageerror", (e) => errs.push(String(e)));
+    await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
+    await pg.addStyleTag({ content: css });
+    await pg.waitForSelector('.rv-list .ci.top[data-room="' + R1 + '"]', { timeout: 8000 });
+    const L = await pg.evaluate(([r1, r2, r3, r4]) => {
+      const q = (sel) => document.querySelector(sel), top = (r) => q('.ci.top[data-room="' + r + '"]');
+      const t1 = top(r1), t2 = top(r2);
+      const kid1 = q('.ci.kid[data-role="chat:wrG#worker"]'), kid2 = [...document.querySelectorAll(".ci.kid")].find((e) => /已办完/.test(e.textContent));
+      const late = t1.querySelector(".ci-idle.late");
+      return {
+        lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.getAttribute("data-lf") + ":" + b.textContent.trim()),
+        t1bk: t1.querySelector(".ci-bk") && t1.querySelector(".ci-bk").className, t1nm: (t1.querySelector(".ci-nm") || {}).textContent, kid1bk: kid1 && kid1.querySelector(".ci-bk") && kid1.querySelector(".ci-bk").className,
+        late: late && [late.textContent.trim(), getComputedStyle(late).color], t1idle: !!t1.querySelector(".ci-idle"),
+        t2live: (t2.querySelector(".ci-live") || {}).textContent, t2run: !!t2.querySelector(".ci-run"), t2idle: !!t2.querySelector(".ci-idle"),
+        kid2: kid2 && [kid2.className.includes("st-done"), kid2.querySelector(".pv").textContent],
+        stale: (q(".tg-stale") || {}).textContent, staleRow: !!top(r3), doneRow: !!top(r4),
+        cut: (q(".tg-cut") || {}).textContent,
+      };
+    }, [R1, R2, R3, R4]);
+    assert.equal(L.lf.join("|").replace(/\s+/g, ""), "all:全部4|run:进行中2|stuck:卡住1|done:已交代2", "计数 (基线里不在树里的人 room 另算一个已交代): 全部 4 (陈年不计) · 进行中 2 · 卡住 1 · 已交代 2: " + JSON.stringify(L.lf));
+    assert.ok(/ci-bk idle/.test(L.t1bk || "") && /ci-bk idle/.test(L.kid1bk || ""), "根与成员行都带「闲着」点 (根取下游里最该被看到的): " + JSON.stringify(L));
+    assert.equal(L.t1nm, "0/1", "根行 已交代/下游总数");
+    assert.ok(L.late && /40 分钟/.test(L.late[0]) && L.late[1] === "rgb(180, 35, 24)", "没在跑的逾期账: 静默 40 分钟, 红: " + JSON.stringify(L.late));
+    assert.ok(/正在\s*Bash/.test(L.t2live || "") && L.t2run && !L.t2idle, "在跑: 写「正在 Bash …」、绿脉动点、没有静默钟 (在跑不标红也不报静默): " + JSON.stringify(L));
+    assert.ok(L.kid2 && L.kid2[0] && /已办完 · abc1234/.test(L.kid2[1]), "已交代的成员行: brief + commit: " + JSON.stringify(L.kid2));
+    assert.ok(/陈年\s*1/.test(L.stale || "") && !L.staleRow && L.doneRow, "陈年收进底部折叠条, 默认不展开; 已交代的留在主列表: " + JSON.stringify(L));
+    assert.ok(/最靠前的 4 棵 \(共 75 棵\)/.test(L.cut || ""), "进展树被截断时有脚注: " + L.cut);
+    // 展开陈年: 行置灰 (.st-stale), 灰空心点
+    await pg.click(".tg-stale");
+    if (process.env.CORPS_TEST_SHOT) await pg.screenshot({ path: process.env.CORPS_TEST_SHOT + "/list.png", clip: { x: 0, y: 0, width: 460, height: 560 } });   // 自验用: 看一眼列表长什么样
+    const S1 = await pg.evaluate((r3) => { const e = document.querySelector('.ci.top[data-room="' + r3 + '"]'); return e && [e.classList.contains("st-stale"), !!e.querySelector(".ci-bk.stale"), Number(getComputedStyle(e.querySelector(".av")).opacity) < 1]; }, R3);
+    assert.deepEqual(S1, [true, true, true], "展开后陈年行置灰: " + JSON.stringify(S1));
+    // 「卡住」过滤: 只剩球卡着的那一棵
+    await pg.click('.lf-seg button[data-lf="stuck"]');
+    const F = await pg.evaluate(() => ({ tops: [...document.querySelectorAll(".ci.top")].map((e) => e.getAttribute("data-room")), stale: !!document.querySelector(".tg-stale") }));
+    assert.deepEqual(F.tops.filter((x) => x.startsWith("dm:lb")), ["dm:lb1"], "卡住只留 R1 这棵: " + JSON.stringify(F));
+    assert.equal(F.stale, false, "卡住视图没有陈年条");
+    assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join("; "));
+    await pg.evaluate(() => localStorage.removeItem("corps.role.listFilter"));
+    await pg.close();
+    globalThis.__extraRooms = []; globalThis.__tree = undefined; globalThis.__treeTotal = undefined;
+  }
+
+  // ── 同一个 room 只出现一次: 一条没有 `for` 的根账 (人点名成员的话) 与领主树下挂在同一个 room 的子账, 不再一个是顶层行、一个是成员行。
+  //    根整棵嫁接到子账的兄弟位置, 同一处理人的两条账并成一行, 根自己的下游跟着并进来。
+  {
+    const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
+    const RL = "dm:dd1", RS = "dm:dd2", RS2 = "dm:dd3";
+    globalThis.__extraRooms = [[RL, A], [RS, B], [RS2, A]].map(([id, h], i) => roomFact(id, "wecom-dm", [
+      { who: who("wizard", h), name: h === A ? "alice" : "bob", via: "founder", since: 7, ord: 1, host: true },
+      { who: who("human", "U1"), name: "张三", via: "inbound", since: 8, ord: 2, host: false },
+    ], who("wizard", h), T0 + 100 + i));
+    const c = (key, room, holder, name, title, extra) => ({ key, msg: key, room, holder: who("wizard", holder), holderName: name, title, openedAt: T0, blocker: "running", ...extra });
+    const nd = (card, children = []) => ({ card, children, summary: card.blocker, descendants: children.length, closed: 0 });
+    globalThis.__tree = [
+      nd(c("dd-lord", RL, A, "alice", "领主的对话"), [nd(c("dd-kid", RS, B, "bob", "领主派给 bob 的活", { openedAt: T0 + 1 }))]),
+      nd(c("dd-dup", RS, B, "bob", "人点名 bob 的话", { openedAt: T0 + 2 }), [nd(c("dd-sub", RS2, A, "alice", "bob 再派出去的活", { openedAt: T0 + 3 }))]),
+    ];
+    const pg = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errs = [];
+    pg.on("pageerror", (e) => errs.push(String(e)));
+    await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
+    await pg.addStyleTag({ content: css });
+    await pg.waitForSelector('.rv-list .ci.top[data-room="' + RL + '"]', { timeout: 8000 });
+    const D = await pg.evaluate(([rl, rs, rs2]) => {
+      const q = (sel) => document.querySelector(sel), kids = [...document.querySelectorAll(".ci.kid")].map((e) => [e.getAttribute("data-role"), e.className.match(/\bd(\d)\b/)?.[1] || "", e.querySelector(".nm").textContent]);
+      return { dupTop: !!q('.ci.top[data-room="' + rs + '"]'), lordTop: !!q('.ci.top[data-room="' + rl + '"]'), kids, nm: (q('.ci.top[data-room="' + rl + '"] .ci-nm') || {}).textContent };
+    }, [RL, RS, RS2]);
+    assert.equal(D.dupTop, false, "挂在领主下的 room 不再自成顶层行: " + JSON.stringify(D));
+    assert.ok(D.lordTop, "领主的对话仍是顶层");
+    assert.equal(D.kids.filter((k) => k[0] === "chat:wrG#worker").length, 1, "bob 在领主下只有一行 (两条账并成一行): " + JSON.stringify(D.kids));
+    assert.equal(D.kids.filter((k) => k[0] === "chat:wrG#guide").length, 1, "根自己的下游 (bob 再派给 alice 的活) 跟着并进来, 挂在 bob 行下: " + JSON.stringify(D.kids));
+    assert.equal(D.nm, "0/3", "n/m 数的是嫁接后的整棵: " + D.nm);
+    if (process.env.CORPS_TEST_SHOT) await pg.screenshot({ path: process.env.CORPS_TEST_SHOT + "/dedup.png", clip: { x: 0, y: 0, width: 460, height: 360 } });
+    assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join("; "));
+    await pg.close();
     globalThis.__extraRooms = []; globalThis.__tree = undefined;
   }
 

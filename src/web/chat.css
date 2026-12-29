@@ -1292,6 +1292,25 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci-ok i { font-style: normal; font-weight: 700 }
 @media (prefers-reduced-motion: reduce) { .ci-run i { animation: none } }
 .ci.st-done .t .nm { color: var(--mute); font-weight: 500 }
+/* 卡在谁: 进行中的点按 blocker 着色 (--bk 由 BK 表给); 在跑沿用绿色脉动点 .ci-run, 其余静止 —— 一眼分得出是在干活还是在等。陈年 = 灰空心点, 行整体置灰。 */
+.ci-bk { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: auto }
+.ci-bk i { width: 8px; height: 8px; border-radius: 50%; background: var(--bk, #1f9d55) }
+.ci-bk.stale i { background: none; border: 1.5px solid var(--faint); width: 7px; height: 7px }
+/* 静默: 没在跑的开着的账多久没动静; 红 = 过了催办阈值 (在跑的账不进这条, 见 factsOf) */
+.ci-idle { flex: none; font-size: 11.5px; color: var(--mute); font-variant-numeric: tabular-nums; white-space: nowrap }
+.ci-idle.late { color: #b42318; font-weight: 600 }
+.ci-idle + .ci-bk, .ci-idle + .ci-ok { margin-left: 0 }
+/* 一行里「正在: 工具 对象 · 多久前」(取代预览句); 根行的 已交代/下游总数 */
+.ci-live { color: var(--ink); }
+.ci-live code { font-size: 11.5px; background: none; padding: 0; color: var(--mute) }
+.ci-nm { flex: none; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums }
+.ci.st-stale .t .nm { color: var(--mute); font-weight: 500 }
+.ci.st-stale > .av { opacity: .55; filter: grayscale(1) }
+.ci.st-stale .pv { color: var(--faint) }
+.tg-stale { display: block; width: 100%; margin: 8px 0 2px; padding: 4px 12px; border: 0; background: none; text-align: left; font: inherit; font-size: 12px; color: var(--faint); cursor: pointer }
+.tg-stale:hover { color: var(--ink) }
+.tg-stale b { font-weight: 600; font-variant-numeric: tabular-nums }
+.tg-cut { margin: 8px 12px; font-size: 11.5px; color: var(--faint) }
 .ci.st-done > .av { opacity: .7; filter: saturate(.5) }
 .ci.st-done .pv { color: var(--faint) }
 
