@@ -1245,7 +1245,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci .t .nm[data-pick="room"] { border-radius: 5px; padding: 1px 4px; margin: -1px -4px; transition: background .1s }
 .ci .t .nm[data-pick="room"]:hover { background: #e2e8f4; text-decoration: none }
 .ci.on .t .nm[data-pick="room"]:hover { background: #d3def4 }
-.ci .l2 { margin-top: 1px }
+.ci .l2 { margin-top: 1px; padding: 0 4px }
 .ci > .av.tile { border-radius: 10px; color: #fff; font-size: 13px; font-weight: 600; letter-spacing: -.02em; box-shadow: none }
 .ci > .av.tile.t0 { background: #cf3f08 } .ci > .av.tile.t1 { background: #d81b60 } .ci > .av.tile.t2 { background: #b45309 } .ci > .av.tile.t3 { background: #a16207 }
 .ci > .av.tile.t4 { background: #c026d3 } .ci > .av.tile.t5 { background: #dc2626 } .ci > .av.tile.t6 { background: #9a3412 } .ci > .av.tile.t7 { background: #be185d }
@@ -1276,8 +1276,8 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci-idle.late { color: #b42318; font-weight: 600 }
 .ci-idle + .ci-bk, .ci-idle + .ci-ok { margin-left: 0 }
 /* 一行里「正在: 工具 对象 · 多久前」(取代预览句); 根行的 已交代/下游总数 */
-.ci-live { color: var(--ink); }
-.ci-live code { font-size: 11.5px; background: none; padding: 0; color: var(--mute) }
+.ci-live { color: var(--faint); }
+.ci-live code { font-size: 11.5px; background: none; padding: 0; color: var(--faint) }
 .ci-nm { flex: none; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums }
 .ci.st-stale .t .nm { color: var(--mute); font-weight: 500 }
 .ci.st-stale > .av { opacity: .55; filter: grayscale(1) }
