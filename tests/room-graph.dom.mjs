@@ -1126,6 +1126,15 @@ try {
     assert.equal(await pg.evaluate(() => document.querySelectorAll("#rb-who .du-card, #rb-who .wz-row").length), 0, "名片里没有欠 / 被欠");
     const it = await pg.evaluate(() => { const r = document.querySelector(".gside .du-card"); return { hd: r.querySelector(".du-hd").textContent, who: r.querySelector(".du-wh").textContent, node: r.querySelector("button.du-wh").getAttribute("data-node"), age: r.querySelector(".du-age").textContent, rm: !!r.querySelector(".du-rm") }; });
     assert.equal(it.hd, "bob：做点事", "member 名在事项前面, 冒号分隔: " + JSON.stringify(it)); assert.equal(it.who, "bob"); assert.ok(it.node, "对象名可点: " + JSON.stringify(it)); assert.match(it.age, /分钟/); assert.equal(it.rm, false, "不展示 room / workspace 名");
+    // member 名与事项内容是 inline 流动 (同一行接续, 不是左右分块): 真样式下量名字与标题首行的位置。
+    await pg.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
+    const lay = await pg.evaluate(() => {
+      const r = document.querySelector(".gside .du-card"), nm = r.querySelector(".du-hd .du-wh"), t = r.querySelector(".du-t");
+      const a = nm.getBoundingClientRect(), range = document.createRange(); range.selectNodeContents(t);
+      const b = range.getClientRects()[0];
+      return { sameLine: Math.abs(b.top - a.top) <= 4 && b.left >= a.right, mainTag: r.querySelector(".du-main").tagName };
+    });
+    assert.ok(lay.sameLine && lay.mainTag === "SPAN", "member 名与事项内容 inline 同一行 (不左右分块): " + JSON.stringify(lay));
     // 点账 → 跳到那一行所在 room; 顶栏出现「返回」; 点它回到成员视图
     await pg.click(".gside .du-card .du-main");
     await pg.waitForFunction((g) => document.querySelector("#tb-jb") && /群G/.test(document.querySelector(".rv-ttl").textContent), G, { timeout: 5000 });

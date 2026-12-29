@@ -2087,8 +2087,11 @@
   var duCard = function (o, opt) {
     opt = opt || {};
     var st = duState(o), tip = (o.kind ? (DUTY_KIND[o.kind] || o.kind) + ' · ' : '') + (o.roomLabel ? o.roomLabel + ' · ' : '') + '点击定位到派活那一行';
-    var main = '<button type="button" class="du-main" data-jump-msg="' + esc(o.msg) + '" data-jump-room="' + esc(o.room || '') + '" title="' + esc(tip) + '"><span class="du-t">' + (esc(o.title) || '<i>(无正文)</i>') + '</span></button>';
-    // 成员模式的账卡 (onlyOther): 具体 member 名放在事项前面, 冒号分隔; 不再展示 room 名 (它是 workspace 名)。
+    // 成员模式的账卡 (onlyOther): 具体 member 名放在事项前面, 冒号分隔, 名字与事项内联流动 (不左右分块); 不再展示 room 名 (它是 workspace 名)。
+    // 标题用 span (button 在浏览器里恒为 inline-block, 接在名字后面会另起一行): 点击仍走 [data-jump-msg] 绑定。
+    var main = o.onlyOther
+      ? '<span class="du-main" role="button" tabindex="0" data-jump-msg="' + esc(o.msg) + '" data-jump-room="' + esc(o.room || '') + '" title="' + esc(tip) + '"><span class="du-t">' + (esc(o.title) || '<i>(无正文)</i>') + '</span></span>'
+      : '<button type="button" class="du-main" data-jump-msg="' + esc(o.msg) + '" data-jump-room="' + esc(o.room || '') + '" title="' + esc(tip) + '"><span class="du-t">' + (esc(o.title) || '<i>(无正文)</i>') + '</span></button>';
     var head = o.onlyOther ? '<div class="du-hd">' + duWho(o) + '<span class="du-sep">：</span>' + main + '</div>' : main;
     var who = o.onlyOther ? '' : '<span class="du-who">' + duWho(o) + '</span>';
     return '<div class="du-card st-' + st + '" data-du-card="' + esc(o.msg) + '" data-du-holder="' + esc(o.holder ? o.holder.kind + ':' + o.holder.id : '') + '">' +
@@ -2256,12 +2259,13 @@
   var bindDutyJumps = function () {
     gside.querySelectorAll('[data-jump-msg]').forEach(function (el) {
       el.onclick = function () { S.fromMain = true; setGsSheet(false); jumpRow({ id: el.getAttribute('data-jump-msg'), room: el.getAttribute('data-jump-room') || D.roomId }); };
+      if (el.tagName !== 'BUTTON') el.onkeydown = function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); el.click(); } };
     });
     gside.querySelectorAll('button.du-wh[data-node]').forEach(function (el) {
       el.onclick = function () { S.fromMain = true; setGsSheet(false); goRole(el.getAttribute('data-node')); };
     });
     gside.querySelectorAll('.du-card').forEach(function (c) {
-      c.onclick = function (e) { if (e.target.closest && e.target.closest('button')) return; var m = c.querySelector('.du-main'); if (m) m.click(); };
+      c.onclick = function (e) { if (e.target.closest && e.target.closest('button, [data-jump-msg]')) return; var m = c.querySelector('.du-main'); if (m) m.click(); };
     });
   };
   // <group-break>: 成员栏 human / wizard 两组之间的分割线落在哪一行 (= 第一个 wizard 的下标); 两组有一组为空就没有分割线 (-1)。
