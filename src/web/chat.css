@@ -1432,7 +1432,7 @@ button.du-pill { cursor: pointer }
 @keyframes duflash { 0%, 40% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent) } 100% { box-shadow: none } }
 .du-fold { display: inline-flex; align-items: center; gap: 5px; margin: 6px 0 0; padding: 2px 6px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 11.5px; color: var(--mute); cursor: pointer }
 .du-fold:hover, .du-fold.on { color: var(--st-ok) }
-.du-fold.on .gs-ch, .rb-more[aria-expanded="true"] .gs-ch { transform: rotate(90deg) }
+.du-fold.on .gs-ch { transform: rotate(90deg) }
 .du-list.closed { margin-top: 6px }
 .cx-sec { margin: 0 0 14px }
 .cx-sh { margin: 0 0 6px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--mute) }
@@ -1480,9 +1480,7 @@ button.du-pill { cursor: pointer }
 .cx-doing-k code { font: 11.5px/1.4 ui-monospace, Menlo, monospace; background: #0000000d; border-radius: 4px; padding: 0 4px; color: var(--ink) }
 .cx-doing-m { padding-left: 13px; font-size: 11.5px; line-height: 1.5; color: var(--faint); font-variant-numeric: tabular-nums }
 .cx-mem .cx-empty { margin: 0 }
-/* 名片一行: 头像 · 名字 · 状态 · 会话 · 对话 · 展开钮 (职责 / 主群 / ctx / 工作区 / 日程在展开态) */
-.rolebar .rb-more { flex: none; margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--mute); cursor: pointer }
-.rolebar .rb-more:hover { background: var(--paper); color: var(--ink) }
+/* 名片: 头像 · 名字 · 状态 · 会话 一行, 其下 facts + 职责常开 */
 .rolebar .rb-one .nl { flex-wrap: nowrap }
 .rolebar .rb-one + .facts { margin-top: 2px }
 

@@ -4127,19 +4127,16 @@
     // 会话切换 = main 的那个下拉 (name 右边): 只有一段就没什么可选, 不挂。
     // 选中 room 时不挂: session 只作用于「全部记录」那一页。
     var sess = !D.roomId && (D.sessions || []).length > 1 ? sessPicker() : '';
-    // 名片收成一行 (头像 · 名字 · 状态 · 会话 · 对话 · 展开钮); 职责 / 主群 / 创建者 / ctx / cwd / 日程 / 领主 只在展开态 (chat-workbench §7), 不在右栏重复。
-    // 展开态记在 S.rbOpen, 6s 一次的名片刷新照原样重画 (没变就不动 DOM, 见下 _html 比较), 所以展开 / 焦点 / 会话下拉都不丢。
-    var open = !!S.rbOpen;
-    var html = '<div class="id rb-one' + (open ? ' open' : '') + '"><span class="av">' + esc(w.label || WZ.tierEmoji()) + '</span><span class="l">' +
+    // 名片 = 头像 · 名字 · 状态 · 会话 一行, 下面直接铺 facts + 职责 (不再折叠: 人要的是一眼看全, 不是再点一下)。
+    // 6s 一次的名片刷新照原样重画 (没变就不动 DOM, 见下 _html 比较), 焦点 / 会话下拉不丢。
+    var html = '<div class="id rb-one"><span class="av">' + esc(w.label || WZ.tierEmoji()) + '</span><span class="l">' +
       '<span class="nl"><span class="cp" title="' + esc('点击复制 ' + (w.name || w.id) + (w.id && w.id !== w.name ? ' · ' + w.id : '')) + '"><span class="nm">' + esc(safeName(w.name || w.id)) + '</span></span>' +
-      '<span id="rb-st">' + st + '</span><span id="rb-sp">' + sess + '</span>' +
-      '<button type="button" class="rb-more" id="rb-more" aria-expanded="' + (open ? 'true' : 'false') + '" aria-label="' + (open ? '收起名片' : '展开名片') + '" title="' + (open ? '收起' : '展开: 职责 · 主群 · 创建者 · ctx · 工作区 · 日程') + '"><i class="gs-ch"></i></button></span>' +
+      '<span id="rb-st">' + st + '</span><span id="rb-sp">' + sess + '</span></span>' +
       '</span></div>' +
-      (open ? (facts ? '<span class="facts">' + facts + '</span>' : '') + (w.description ? '<p class="job">' + esc(w.description) + '</p>' : '') : '');
+      (facts ? '<span class="facts">' + facts + '</span>' : '') + (w.description ? '<p class="job">' + esc(w.description) + '</p>' : '');
     var fresh = el._html !== html;
     if (fresh) {
       el._html = html; el.innerHTML = html;
-      var mb = $('#rb-more'); if (mb) mb.onclick = function () { S.rbOpen = !S.rbOpen; rolebar(); };
       var jb = el.querySelector('.job');
       if (jb) {
         if (jb.scrollHeight > jb.clientHeight + 1) { jb.classList.add('more'); jb.title = '点击展开 / 收起'; }

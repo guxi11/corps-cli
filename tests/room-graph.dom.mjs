@@ -436,8 +436,7 @@ try {
   await page.click('.rv-room[data-room="' + G + '"]');   // 再点选中的 room 节点 = 取消选中
   await page.waitForFunction(() => (document.querySelector(".rv-ttl") || {}).textContent === "bob 的全部聊天记录", null, { timeout: 5000 });
   // 左栏顶上必须是「这个人」: 名字 / 状态 / 职责 / 宪章入口 —— room 图不是名片的替代品。(P4a: 名片一行, 职责 / 宪章入口在展开态)
-  await page.waitForSelector("#rb-more", { timeout: 5000 });
-  await page.click("#rb-more");
+  await page.waitForSelector("#rb-who .job", { timeout: 5000 });
   const card = await page.evaluate(() => ({
     name: ((document.querySelector("#rb-who .nm") || {}).textContent || "").trim(),
     job: ((document.querySelector("#rb-who .job") || {}).textContent || "").trim(),
@@ -448,7 +447,6 @@ try {
   assert.match(card.job, /bob 的职责/);
   assert.match(card.charter, /1\.2k/, "宪章入口带体量: " + card.charter);
   assert.match(card.title, /bob · chat/);
-  await page.click("#rb-more");   // 收回 (展开态跨 role 保持, 后面的用例按收起态走)
   const side = await page.evaluate(() => ({
     gside: !(document.querySelector("#gside") || {}).hidden,
     mode: ((document.querySelector("#gside") || {}).className || ""),
@@ -606,7 +604,7 @@ try {
   assert.equal(slow.job, false, "占位名片没有旧人的职责");
   assert.ok(!/身份/.test(slow.sub), "§7: 副行没有「以 X 身份」: " + slow.sub);
   assert.ok(!/视角|👁/.test(slow.sub), "副行不再有「视角」/👁 字样: " + slow.sub);
-  await page.waitForFunction(() => document.querySelector("#rb-who #rb-more"), null, { timeout: 6000 });
+  await page.waitForFunction(() => document.querySelector("#rb-who .rb-one"), null, { timeout: 6000 });
   assert.equal(await cardName(), "bob", "名片回包后是完整的新人");
   globalThis.__cardDelay = 0;
   // 选中 room 时 world 每 6s 一拍, 名片只在过了 30s 才跟着刷 (card=1 服务端不便宜): 8s 内不会再发 card 请求。
@@ -1612,18 +1610,13 @@ try {
     const listWait = await pg.evaluate((g) => { const ci = [...document.querySelectorAll(".rv-list .ci")].find((c) => c.getAttribute("data-room") === g); const p = ci && ci.querySelector('.du-pill[data-du="wait"] .du-w'); return p ? p.textContent : ""; }, G);
     assert.equal(listWait, "等你", "列表行的「等你」与事项卡同一个词: " + listWait);
     // ④ 轮询不动 DOM: 打标 + 展开名片, 过一次 4s / 6s 轮询后标还在、展开还在。
-    await pg.click("#rb-more");
     await pg.evaluate(() => { document.querySelector("#cx-duties").__keep = 1; document.querySelector("#rb-who .rb-one").__keep = 1; document.querySelector("#gside .cx-members").__keep = 1; });
     await pg.waitForTimeout(7000);
-    const kept = await pg.evaluate(() => ({ d: !!document.querySelector("#cx-duties").__keep, c: !!document.querySelector("#rb-who .rb-one").__keep, m: !!document.querySelector("#gside .cx-members").__keep, open: document.querySelector("#rb-more").getAttribute("aria-expanded"), fold: !!document.querySelector('#cx-duties .du-pill[data-du="passed"]') }));
-    assert.deepEqual(kept, { d: true, c: true, m: true, open: "true", fold: true }, "轮询后 DOM 节点没被换掉, 名片展开 / 依赖树筛选态不丢: " + JSON.stringify(kept));
-    // ⑤ 名片一行: 收起态列表首行 top 明显上移; 展开态才有职责 / facts (只此一处)。
-    const rows = async () => pg.evaluate(() => ({ top: Math.round(document.querySelector(".rv-list .ci").getBoundingClientRect().top), job: !!document.querySelector("#rb-who .job"), facts: !!document.querySelector("#rb-who .facts"), h: Math.round(document.querySelector("#rolebar").getBoundingClientRect().height) }));
-    const open = await rows();
-    await pg.click("#rb-more");
-    const shut = await rows();
-    assert.deepEqual([shut.job, shut.facts, open.job, open.facts], [false, false, true, true], "职责 / facts 只在展开态: " + JSON.stringify({ shut, open }));
-    assert.ok(shut.h <= 64 && shut.top < 220 && open.top > shut.top + 60, "名片收起 = 一行 (高度 ≤ 64, 列表首行 top < 160), 展开后列表下移: " + JSON.stringify({ shut, open }));
+    const kept = await pg.evaluate(() => ({ d: !!document.querySelector("#cx-duties").__keep, c: !!document.querySelector("#rb-who .rb-one").__keep, m: !!document.querySelector("#gside .cx-members").__keep, fold: !!document.querySelector('#cx-duties .du-pill[data-du="passed"]') }));
+    assert.deepEqual(kept, { d: true, c: true, m: true, fold: true }, "轮询后 DOM 节点没被换掉, 依赖树筛选态不丢: " + JSON.stringify(kept));
+    // ⑤ 名片常开: 职责 / facts 一直在 (没有折叠钮)。
+    const open = await pg.evaluate(() => ({ job: !!document.querySelector("#rb-who .job"), facts: !!document.querySelector("#rb-who .facts"), more: !!document.querySelector("#rb-more") }));
+    assert.deepEqual(open, { job: true, facts: true, more: false }, "职责 / facts 常开, 名片没有展开钮: " + JSON.stringify(open));
     assert.equal(await pg.evaluate(() => document.querySelectorAll("#rb-who .web-talk").length), 0, "名片里不再有「对话」按钮 (入口在房间成员行 / composer)");
     await pg.close();
     globalThis.__duties = undefined; globalThis.__closedMarks = undefined; globalThis.__dutyMarks = undefined; globalThis.__ball = undefined; globalThis.__roomGraph = undefined;
@@ -1650,12 +1643,10 @@ try {
     assert.equal(mem.dupJob, false, "右栏不重复名片内容 (职责 / facts)");
     assert.deepEqual(mem.states, ["doing:进行中", "wait:等 张三"], "被欠的那张: 球在 张三 → 等 张三: " + JSON.stringify(mem.states));
     // 成员视图 4s 一拍的轮询: 右栏 / 名片 HTML 没变就不动 DOM, 展开态不丢。
-    await mp.click("#rb-more");
     await mp.evaluate(() => { document.querySelector("#gside .cx-mem").__keep = 1; document.querySelector("#gside .du-card").__keep = 1; document.querySelector("#rb-who .rb-one").__keep = 1; });
     await mp.waitForTimeout(9000);
-    const keptM = await mp.evaluate(() => ({ mem: !!document.querySelector("#gside .cx-mem").__keep, card: !!document.querySelector("#gside .du-card").__keep, one: !!document.querySelector("#rb-who .rb-one").__keep, open: document.querySelector("#rb-more").getAttribute("aria-expanded") }));
-    assert.deepEqual(keptM, { mem: true, card: true, one: true, open: "true" }, "成员视图轮询后右栏 / 名片 DOM 节点没被换, 展开态不丢: " + JSON.stringify(keptM));
-    await mp.click("#rb-more");
+    const keptM = await mp.evaluate(() => ({ mem: !!document.querySelector("#gside .cx-mem").__keep, card: !!document.querySelector("#gside .du-card").__keep, one: !!document.querySelector("#rb-who .rb-one").__keep }));
+    assert.deepEqual(keptM, { mem: true, card: true, one: true }, "成员视图轮询后右栏 / 名片 DOM 节点没被换: " + JSON.stringify(keptM));
     await mp.click('#gside .du-card[data-du-card="aa000001.3"] .du-main');
     await mp.waitForFunction((g) => document.querySelector('.rv-msg[data-id="aa000001.3"].hit') && /room=/.test(location.search) && decodeURIComponent(location.search).includes(g), G, { timeout: 5000 });
     // 两组都为 0: 合成一块「两清」正向状态, 不写两段灰字; 只有一组为 0 时该组写一句淡绿对勾提示。

@@ -264,9 +264,8 @@ try {
     page.on("pageerror", (e) => errs.push(String(e)));
     await page.goto(base + "/role?id=t-ticket&role=" + enc("chat:wrG#guide") + "&room=", { waitUntil: "load" });
     await page.addStyleTag({ content: css });
-    await page.waitForSelector("#rb-more", { timeout: 8000 });
-    await page.click("#rb-more");
-    assert.equal(await page.evaluate(() => !!document.querySelector("#rb-ctx, .rb-ctx, .tlv")), false, "名片 (收起 / 展开) 上都没有「上下文」钮, 也没有浮层");
+    await page.waitForSelector("#rb-who .rb-one", { timeout: 8000 });
+    assert.equal(await page.evaluate(() => !!document.querySelector("#rb-ctx, .rb-ctx, .tlv")), false, "名片上没有「上下文」钮, 也没有浮层");
     assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join("; "));
     await page.close();
   }
