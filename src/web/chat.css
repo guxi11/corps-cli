@@ -260,7 +260,7 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 .ci .l1 { display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap }
 .ci .t { font-size: 14px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .ci .ts { margin-left: auto; flex: none; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums }
-.ci .pv { display: block; font-size: 12.5px; color: #595b5e; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ci .pv { display: block; font-size: 12.5px; color: #898b8e; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .ci .pv:empty { display: none }
 .ci .tag { font-size: 10.5px; border-radius: 4px; padding: 0 4px; flex: none }
 /* 头像与名字是进入那个 role 视角的入口 —— 侧栏项、会话头、消息行同一种读法。
@@ -1229,7 +1229,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* 列表行: 标题纯黑 (#000), 类型交给头像; 头像 36; 行间 2px; hover 浅底 (选中态见 .ci.on / .ci.on:hover) */
 .ci > .av { width: 36px; height: 36px; border-radius: 10px }
 .ci .t, .ci .t .nm { color: #000; font-weight: 400 }
-.ci .pv { color: #595b5e }
+.ci .pv { color: #898b8e }
 .ci:hover { background: #f2f4f8 }
 .ci.on:hover { background: #e1e9fa }
 /* 已完成勾子: 悬停行时右侧渐显 (由透明渐变到不透明的行底色, 更快到不透明) + 勾子, 点它把这条对话标记为已完成 / 取消已完成。
@@ -1282,7 +1282,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 @media (prefers-reduced-motion: reduce) { .ci-run i { animation: none } }
 .ci.st-done .t .nm { color: #000; font-weight: 400 }
 .ci.st-done > .av { opacity: .7; filter: saturate(.5) }
-.ci.st-done .pv { color: #595b5e }
+.ci.st-done .pv { color: #898b8e }
 /* 卡在谁: 进行中的点按 blocker 着色 (--bk 由 BK 表给); 在跑沿用绿色脉动点 .ci-run, 其余静止 —— 一眼分得出是在干活还是在等。陈年 = 灰空心点, 行整体置灰。 */
 .ci-bk { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: auto }
 .ci-bk i { width: 8px; height: 8px; border-radius: 50%; background: var(--bk, #1f9d55) }
@@ -1292,12 +1292,12 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci-idle.late { color: #b42318; font-weight: 600 }
 .ci-idle + .ci-bk, .ci-idle + .ci-ok { margin-left: 0 }
 /* 一行里「正在: 工具 对象 · 多久前」(取代预览句); 根行的 已交代/下游总数 */
-.ci-live { color: #595b5e }
-.ci-live code { font-size: 11.5px; background: none; padding: 0; color: #595b5e }
+.ci-live { color: #898b8e }
+.ci-live code { font-size: 11.5px; background: none; padding: 0; color: #898b8e }
 .ci-nm { flex: none; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums }
 .ci.st-stale .t .nm { color: var(--mute); font-weight: 500 }
 .ci.st-stale > .av { opacity: .55; filter: grayscale(1) }
-.ci.st-stale .pv { color: #595b5e }
+.ci.st-stale .pv { color: #898b8e }
 .tg-stale { display: block; width: 100%; margin: 8px 0 2px; padding: 4px 12px; border: 0; background: none; text-align: left; font: inherit; font-size: 12px; color: var(--faint); cursor: pointer }
 .tg-stale:hover { color: var(--ink) }
 .tg-stale b { font-weight: 600; font-variant-numeric: tabular-nums }
