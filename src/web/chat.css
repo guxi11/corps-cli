@@ -233,12 +233,7 @@ body.sb-dragging { cursor: col-resize; user-select: none }
   padding: 8px 10px; border: 0; border-radius: 9px; background: transparent; cursor: pointer;
 }
 .ci.on { background: #eaf0fc }
-/* 下分割线: 每一项自己的下边线 (侧栏项、群下子项、关系图卡片一律), 两端收到内容边距。 */
 .ci { position: relative }
-.ci::after {
-  content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 1px;
-  background: var(--line); opacity: .6; pointer-events: none;
-}
 .ci > .av {
   flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px;
   background: var(--av-bg); box-shadow: inset 0 0 0 .5px var(--av-line); font-size: 20px; line-height: 1;
@@ -1245,8 +1240,8 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .lf .sp[data-dd="win"] { margin-left: auto }
 /* 树与树之间不留空, 列表连续排布; 层级只靠子级缩进 */
 .tg > h2 { margin-top: 6px }
-.tg .ci.d1 { margin-left: 12px; width: calc(100% - 12px) }
-.tg .ci.d2 { margin-left: 24px; width: calc(100% - 24px) }
+.tg .ci.d1 { margin-left: 18px; width: calc(100% - 18px) }
+.tg .ci.d2 { margin-left: 36px; width: calc(100% - 36px) }
 /* 折叠图标住在第一行、时间左边 (有下游的行才有) */
 .ci-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin: -5px 0; align-self: center; border-radius: 7px; color: var(--mute); cursor: pointer }
 .ci .l1 .ci-fold + .ts { margin-left: 0 }
@@ -1278,11 +1273,12 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci.kid > .av.mem { width: 30px; height: 30px; border-radius: 9px; font-size: 17px }
 .ci .ci-who { color: var(--ink); font-weight: 500 }
 /* 进行中 ⇄ 已交代: 进行中 = 蓝色脉动点 + 标题墨色加粗; 已交代 = 头像与标题淡出、灰色 ✓ */
-.ci-run, .ci-ok { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: 11px; line-height: 17px; white-space: nowrap }
-.ci-run { color: var(--st-go); font-weight: 600 }
-.ci-run i { width: 6px; height: 6px; border-radius: 50%; background: var(--st-go); animation: pulse 1.4s infinite }
-.ci-ok { color: var(--st-off) }
+.ci-run, .ci-ok { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: auto; font-size: 12px; line-height: 1 }
+/* 进行中 = 健康绿 (#1f9d55 对白底 ≥3:1, 图标够用); 已交代 = 中性灰 ✓, 比绿点淡, 一眼分得开。 */
+.ci-run i { width: 8px; height: 8px; border-radius: 50%; background: #1f9d55; animation: pulse 1.4s infinite }
+.ci-ok { color: var(--faint) }
 .ci-ok i { font-style: normal; font-weight: 700 }
+@media (prefers-reduced-motion: reduce) { .ci-run i { animation: none } }
 .ci.st-done .t .nm { color: var(--mute); font-weight: 500 }
 .ci.st-done > .av { opacity: .7; filter: saturate(.5) }
 .ci.st-done .pv { color: var(--faint) }

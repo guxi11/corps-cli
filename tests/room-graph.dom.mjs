@@ -1949,6 +1949,9 @@ try {
         st: [g0, g1, kid].map((e) => e.className.match(/st-(run|done)/)[1]), chips: [g0, kid].map((e) => !!e.querySelector(".ci-run")),
         lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.getAttribute("data-lf") + ":" + b.textContent.trim()),
         title0: g0.querySelector(".nm").textContent,
+        chipText: [g0, g1].map((e) => { const c = e.querySelector(".ci-run, .ci-ok"); return [c.className, c.textContent.trim(), c.getAttribute("aria-label"), c.getAttribute("title") ? 1 : 0]; }),
+        divider: [g0, kid].map((e) => getComputedStyle(e, "::after").content),
+        indent: kid.getBoundingClientRect().left - g0.getBoundingClientRect().left, kidFits: kid.getBoundingClientRect().right <= g0.getBoundingClientRect().right + 0.5,
       };
     }, [G, HMX]);
     assert.deepEqual([R.tops, R.kids], [2, 1], "两个顶层 (两位领主的对话) + 一个成员行 (基线里不在任何树里的人 room 另算, 是无下游的兜底顶层): " + JSON.stringify(R));
@@ -1966,6 +1969,9 @@ try {
     assert.ok(R.foldBeforeTs && !R.foldOnPlain && !R.foldOnKid, "有下游的行把折叠图标放在时间左边, 没有下游的不画: " + JSON.stringify(R));
     assert.deepEqual(R.st, ["run", "run", "run"], "未收口 = 进行中");
     assert.deepEqual(R.chips, [true, true], "行尾「进行中」标");
+    assert.deepEqual(R.chipText.map((c) => c.slice(1)), [["", "进行中", 1], ["", "进行中", 1]], "状态标只剩图标: 无文字, 语义在 aria-label / title: " + JSON.stringify(R.chipText));
+    assert.deepEqual(R.divider, ["none", "none"], "列表行之间没有分割线 (.ci::after 已去掉)");
+    assert.ok(R.indent >= 16 && R.indent <= 20 && R.kidFits, "子级缩进 18px 且不溢出父行: " + JSON.stringify([R.indent, R.kidFits]));
     assert.ok(/^all:全部[23]$/.test(R.lf[0]) && R.lf[1] === "run:进行中2" && /^done:已交代[1]?$/.test(R.lf[2]), "按状态筛选 + 计数 (兜底的人 room 没有未决账 = 已交代): " + JSON.stringify(R.lf));
     // 筛「已交代」: 没有; 筛「进行中」: 两棵树都在、已交代的不在
     await pg.click('[data-lf="done"]');
@@ -1994,9 +2000,10 @@ try {
     const D2 = await pd.evaluate((g) => {
       const g0 = document.querySelector('.ci.top[data-room="' + g + '"]');
       const cs = (e, sel) => getComputedStyle(e.querySelector(sel));
-      return { kids: document.querySelectorAll(".ci.kid").length, st: g0.className.match(/st-(run|done)/)[1], ok: !!g0.querySelector(".ci-ok"), run: !!g0.querySelector(".ci-run"), foldOpen: g0.querySelector(".ci-fold").classList.contains("open"),
+      return { kids: document.querySelectorAll(".ci.kid").length, st: g0.className.match(/st-(run|done)/)[1], ok: !!g0.querySelector(".ci-ok"), run: !!g0.querySelector(".ci-run"), okText: g0.querySelector(".ci-ok").textContent.trim().replace("✓", ""), okLabel: g0.querySelector(".ci-ok").getAttribute("aria-label"), foldOpen: g0.querySelector(".ci-fold").classList.contains("open"),
         nmWeight: cs(g0, ".nm").fontWeight, avOpacity: getComputedStyle(g0.querySelector(".av")).opacity, lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.textContent.trim()) };
     }, G);
+    assert.equal(D2.okText, "", "已交代标: 只有 ✓ 图标 (文字在 aria-label)"); assert.equal(D2.okLabel, "已交代");
     assert.deepEqual([D2.kids, D2.st, D2.ok, D2.run, D2.foldOpen], [0, "done", true, false, false], "已交代: 默认收起、✓ 已交代、没有进行中标: " + JSON.stringify(D2));
     assert.ok(Number(D2.nmWeight) < 600 && Number(D2.avOpacity) < 1, "已交代的标题变细、头像淡出: " + JSON.stringify(D2));
     assert.ok(/^全部[23]$/.test(D2.lf[0]) && D2.lf[1] === "进行中" && /^已交代[23]$/.test(D2.lf[2]) && D2.lf[0].slice(2) === D2.lf[2].slice(3), "已交代计数: " + JSON.stringify(D2.lf));
