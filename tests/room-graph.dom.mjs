@@ -1124,8 +1124,8 @@ try {
     await pg.waitForSelector(".gside .du-card", { timeout: 5000 });
     // 同一份欠 / 被欠只写一处: 右栏「成员」面板有, 左上名片 (user profile) 没有
     assert.equal(await pg.evaluate(() => document.querySelectorAll("#rb-who .du-card, #rb-who .wz-row").length), 0, "名片里没有欠 / 被欠");
-    const it = await pg.evaluate(() => { const r = document.querySelector(".gside .du-card"); return { who: r.querySelector(".du-wh").textContent, node: r.querySelector("button.du-wh").getAttribute("data-node"), age: r.querySelector(".du-age").textContent, rm: r.querySelector(".du-rm").textContent }; });
-    assert.equal(it.who, "bob"); assert.ok(it.node, "对象名可点: " + JSON.stringify(it)); assert.match(it.age, /分钟/); assert.equal(it.rm, "群G", "P4a: 每张卡带所在 room 名");
+    const it = await pg.evaluate(() => { const r = document.querySelector(".gside .du-card"); return { hd: r.querySelector(".du-hd").textContent, who: r.querySelector(".du-wh").textContent, node: r.querySelector("button.du-wh").getAttribute("data-node"), age: r.querySelector(".du-age").textContent, rm: !!r.querySelector(".du-rm") }; });
+    assert.equal(it.hd, "bob：做点事", "member 名在事项前面, 冒号分隔: " + JSON.stringify(it)); assert.equal(it.who, "bob"); assert.ok(it.node, "对象名可点: " + JSON.stringify(it)); assert.match(it.age, /分钟/); assert.equal(it.rm, false, "不展示 room / workspace 名");
     // 点账 → 跳到那一行所在 room; 顶栏出现「返回」; 点它回到成员视图
     await pg.click(".gside .du-card .du-main");
     await pg.waitForFunction((g) => document.querySelector("#tb-jb") && /群G/.test(document.querySelector(".rv-ttl").textContent), G, { timeout: 5000 });
@@ -1588,7 +1588,7 @@ try {
     globalThis.__duties = undefined; globalThis.__closedMarks = undefined; globalThis.__dutyMarks = undefined; globalThis.__ball = undefined;
 
     globalThis.__webMe = null;   // 没登录: 查看者 = 当前视角 alice, 被欠那张的球在 张三 手里 → 「等 张三」(登录成 张三 时是「等你」, 见上面)
-    // ⑥ 成员模式 (不选 room): 一行身份 + 正在 + 它欠的 / 它派出未收回的 (跨 room, 带 room 名), 没有名片内容的重复块; 点卡进那个 room 并定位。
+    // ⑥ 成员模式 (不选 room): 一行身份 + 正在 + 它欠的 / 它派出未收回的 (member 名在事项前, 冒号分隔; 不展示 room / workspace 名), 没有名片内容的重复块; 点卡进那个 room 并定位。
     globalThis.__debts = {
       owes: [{ msg: "bb000009.1", room: DM, roomLabel: "alice 与 bob", title: "整理文档", other: "bob", kind: "ask", at: T0 }], owesTotal: 1,
       owed: [{ msg: "aa000001.3", room: G, roomLabel: "群G", title: "查一下配置", other: "bob", kind: "ask", at: T0 + 3000, ball: { who: U1, name: "张三" } }], owedTotal: 1 };
@@ -1598,12 +1598,13 @@ try {
     await mp.waitForSelector("#gside.ctx-member .du-card", { timeout: 5000 });
     const mem = await mp.evaluate(() => ({
       secs: [...document.querySelectorAll("#gside .cx-sh")].map((h) => h.textContent.replace(/\s+/g, " ").trim()),
-      rooms: [...document.querySelectorAll("#gside .du-card .du-rm")].map((e) => e.textContent), doing: (document.querySelector("#gside .wz-row.live") || {}).textContent || "",
+      heads: [...document.querySelectorAll("#gside .du-card .du-hd")].map((e) => e.textContent), rooms: document.querySelectorAll("#gside .du-card .du-rm").length, doing: (document.querySelector("#gside .wz-row.live") || {}).textContent || "",
       dupJob: !!document.querySelector("#gside .job, #gside .cx-job, #gside .facts"), states: [...document.querySelectorAll("#gside .du-card .du-pill")].map((p) => p.getAttribute("data-du") + ":" + p.querySelector(".du-w").textContent),
     }));
     assert.deepEqual(mem.secs, ["它欠的 1", "它派出未收回的 1"], "成员模式两组: " + JSON.stringify(mem));
     assert.equal(await mp.evaluate(() => document.querySelectorAll("#gside section").length), 0, "成员模式同样不用 <section>");
-    assert.deepEqual(mem.rooms, ["alice 与 bob", "群G"], "跨 room, 每张卡带所在 room 名");
+    assert.deepEqual(mem.heads, ["bob：整理文档", "bob：查一下配置"], "member 名在事项前面, 冒号分隔: " + JSON.stringify(mem));
+    assert.equal(mem.rooms, 0, "成员卡不展示 room / workspace 名");
     assert.match(mem.doing, /正在.*Bash.*npm test/, "「正在」与线程底部同一判据 (D.doing): " + mem.doing);
     assert.equal(mem.dupJob, false, "右栏不重复名片内容 (职责 / facts)");
     assert.deepEqual(mem.states, ["doing:进行中", "wait:等 张三"], "被欠的那张: 球在 张三 → 等 张三: " + JSON.stringify(mem.states));

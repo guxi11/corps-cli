@@ -2087,11 +2087,15 @@
   var duCard = function (o, opt) {
     opt = opt || {};
     var st = duState(o), tip = (o.kind ? (DUTY_KIND[o.kind] || o.kind) + ' · ' : '') + (o.roomLabel ? o.roomLabel + ' · ' : '') + '点击定位到派活那一行';
+    var main = '<button type="button" class="du-main" data-jump-msg="' + esc(o.msg) + '" data-jump-room="' + esc(o.room || '') + '" title="' + esc(tip) + '"><span class="du-t">' + (esc(o.title) || '<i>(无正文)</i>') + '</span></button>';
+    // 成员模式的账卡 (onlyOther): 具体 member 名放在事项前面, 冒号分隔; 不再展示 room 名 (它是 workspace 名)。
+    var head = o.onlyOther ? '<div class="du-hd">' + duWho(o) + '<span class="du-sep">：</span>' + main + '</div>' : main;
+    var who = o.onlyOther ? '' : '<span class="du-who">' + duWho(o) + '</span>';
     return '<div class="du-card st-' + st + '" data-du-card="' + esc(o.msg) + '" data-du-holder="' + esc(o.holder ? o.holder.kind + ':' + o.holder.id : '') + '">' +
       '<div class="du-body">' +
-        '<button type="button" class="du-main" data-jump-msg="' + esc(o.msg) + '" data-jump-room="' + esc(o.room || '') + '" title="' + esc(tip) + '"><span class="du-t">' + (esc(o.title) || '<i>(无正文)</i>') + '</span></button>' +
-        '<div class="du-m">' + duPill(o) + '<span class="du-who">' + duWho(o) + '</span><span class="du-age">' + esc(duAge(o)) + '</span></div>' +
-        (opt.room && o.roomLabel ? '<span class="du-rm">' + esc(o.roomLabel) + '</span>' : '') +
+        head +
+        '<div class="du-m">' + duPill(o) + who + '<span class="du-age">' + esc(duAge(o)) + '</span></div>' +
+        (opt.room && o.roomLabel && !o.onlyOther ? '<span class="du-rm">' + esc(o.roomLabel) + '</span>' : '') +
       '</div>' +
       (o.closeMsg ? '<button type="button" class="du-go" data-jump-msg="' + esc(o.closeMsg) + '" data-jump-room="' + esc(o.room || '') + '" title="跳到交代那一行">交代</button>' : '') + '</div>';
   };
@@ -2837,8 +2841,11 @@
     var c = m.closed[0], ok = c.status === 'done' || c.status === 'passed';
     var st = c.status === 'passed' ? 'passed' : ok ? 'ok' : 'off';   // 状态词来自同一张 DU 表, 与 pill / 事项卡一字不差
     var bar = '<button type="button" class="rv-hbar dt-jump" data-qid="' + esc(c.ask) + '" data-qroom="' + esc(m.room || '') + '" title="点击跳到' + esc(safeName(c.askerName || '?')) + '派活的那一行">' +
-      '<span class="du-wd st-' + st + '" data-du="' + st + '">' + duWordHTML(st) + '</span>' + (c.title ? '<span class="rv-ht">' + esc(clipText(c.title, 60)) + '</span>' : '') +
-      (c.askerName ? '<span class="rv-hw" title="交代任务者: ' + esc(safeName(c.askerName)) + '">' + esc(safeName(c.askerName)) + ' 派</span>' : '') +
+      '<span class="du-wd st-' + st + '" data-du="' + st + '">' + duWordHTML(st) + '</span>' +
+      '<span class="rv-hh">' +
+        (c.askerName ? '<span class="rv-hw" title="拍单 / 交代任务者: ' + esc(safeName(c.askerName)) + '">' + esc(safeName(c.askerName)) + '</span><span class="rv-hp">：</span>' : '') +
+        (c.title ? '<span class="rv-ht">' + esc(clipText(c.title, 60)) + '</span>' : '') +
+      '</span>' +
       (m.closed.length > 1 ? '<span class="rv-hm">+' + (m.closed.length - 1) + '</span>' : '') +
       '<span class="rv-hd2">用时 ' + esc(durText(c.closedAt - c.at)) + '</span></button>';
     var body = m.text && m.text.trim() ? md(m.text) : '';
