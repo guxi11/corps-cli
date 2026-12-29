@@ -28,8 +28,8 @@ for (const stale of ["开工前先问", "默认兜底目录", "keep:true"]) {
 for (const retired of ["tell_peer", "read_chat", "chat_members", "顶层模式", "严格模式", "RESULT:", "public:true"]) {
   assert.ok(!charter.includes(retired), `charter must not mention retired routing: ${retired}`);
 }
-assert.match(host, /room_open\(\{with:\[…\], title\}\)/, "charter: 开 room 要给 title (写它在干什么)");
-for (const tool of ["wizard_roster", "chat_ask", "chat_reply", "chat_say", "room_open", "room_read", "room_watch", "handoff"]) {
+assert.match(host, /room\(\{with:\[…\], title\}\)/, "charter: 开 room 要给 title (写它在干什么)");
+for (const tool of ["wizard_roster", "chat_ask", "chat_reply", "chat_say", "`room`", "room_read", "room_watch", "handoff"]) {
   assert.ok(charter.includes(tool), `charter must advertise ${tool}`);
 }
 // 角色切片: 普通成员 (executor) 只拿执行章 + room 协议, 派活方规矩与派活工具不进它的宪章;
@@ -39,7 +39,7 @@ assert.ok(!hasHeading(charter, "## 怎么干活: 编排"), "普通成员不带�
 assert.ok(!hasHeading(charter, "## 我是这个 room 的 host (L1)"), "普通成员不带 host 章");
 assert.ok(!hasHeading(charter, "## 我是这件活的 lead"), "普通成员不带 lead 章");
 assert.ok(!charter.includes("建 ultra 时必须同时拉一个 standard"), "普通成员不带 ultra 配对规则");
-for (const tool of ["plan_create", "room_open({room, title, notice})", "room_bind", "room_unbind"]) {
+for (const tool of ["plan_create", "room({room, title, notice})", "room_bind", "room_unbind"]) {
   assert.ok(!charter.includes(tool), `executor charter must not advertise dispatch/host tool: ${tool}`);
 }
 // 命令面简化 (2026-12-29): 派活只剩 chat_ask / spawn 两个动词; 摘牌的旧名不进任何宪章 (别名只为缓存了旧表的 pane)。
@@ -47,13 +47,13 @@ for (const text of [charter, lead, host, ultra])
   for (const retired of ["delegate", "route_candidates", "spawn_wizard", "clone_wizard", "`notify`",
     // 命令面二期 (2026-12-30): 并进别的工具的旧名同样不进宪章。
     "room_approve", "room_name", "room_invite", "room_join", "room_members", "room_search", "read_channel", "room_duty_cancel",
-    "send_file", "set_workspace", "wizard_identity", "cancel_task", "config_get", "config_set"])
+    "send_file", "room_open", "set_workspace", "wizard_identity", "cancel_task", "config_get", "config_set"])
     assert.ok(!text.includes(retired), `charter must not advertise retired tool: ${retired}`);
 for (const tool of ["spawn", "chat_ask", "plan_create"]) {
   assert.ok(lead.includes(tool), `lead charter must advertise dispatch tool: ${tool}`);
   assert.ok(host.includes(tool), `host charter must advertise dispatch tool: ${tool}`);
 }
-for (const tool of ["room_open({room, title, notice})", "room_bind", "room_unbind"]) {
+for (const tool of ["room({room, title, notice})", "room_bind", "room_unbind"]) {
   assert.ok(host.includes(tool), `host charter must advertise host tool: ${tool}`);
   assert.ok(!lead.includes(tool), `lead charter must not advertise host tool: ${tool}`);
 }

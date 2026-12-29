@@ -394,7 +394,7 @@ spawn/clone 的 parent 始终是调用者；跨 cwd/chat 创建、从其他成�
 | 企微群 / 单聊 / 微信 | 聊天的 base principal 原样（`chat:…` / `user:…`） | 绑定：`msg` 行镜像进企微 |
 | 频道 / 频道帖子 | 频道 `chat:<topic_id>`（kind `channel`）；帖子是它自己的 `chat:opk…`（kind `topic-post`），是频道下的评论区 | 绑定：出站按动作发新帖或评论（见下） |
 | 两个成员 | `dm:` + 两个成员**稳定 uid** 排序后 `|` 拼接（同一对唯一；名字与 target 绝不进 id） | 不绑定，只在 rolepage |
-| 三人以上临时 | `adhoc:` + 8 位 hex，只能 `room_open` 显式开 | 不绑定 |
+| 三人以上临时 | `adhoc:` + 8 位 hex，只能 `room` 显式开 | 不绑定 |
 
 - **账本**：一个 room 一份 `<stateDir>/rooms/<id>.jsonl`（`roomsDirOf` 是唯一推导，谁都不许再本地 `join` 一个 rooms 出来），每次 append 同步 fsync。撕裂的尾行丢弃，中段坏行使这个 room 拒绝读写（503）——账本是完成与发言的唯一事实，宁停不错。状态是行的 fold，内存里随 append 增量推进。
 - **行**：结构行（op）有 `open` / `name` / `notice`（群公告）/ `join` / `leave` / `seen` / `move` / `watch` / `perceive`（perceptron 的判决）/ `bind` / `unbind`（信息源与 room 的绑定），再加 `msg`；`msg` 的 `kind` 有 `say` / `ask` / `task` / `reply` / `file` / `join-req` / `system` / `trigger`，作者是 `human` / `wizard`（id 为成员 uid，改名不变）/ `daemon`，`origin` 是 `inbound` / `tool` / `daemon` / `migrate`。

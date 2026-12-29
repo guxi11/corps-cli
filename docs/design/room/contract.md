@@ -12,7 +12,7 @@
 | 绑定传输 (企微群 / 企微单聊 / 微信) | **= 现有 base principal 原样** | `chat:wrkSF…` · `user:T0388…` |
 | 频道帖子 (2026-11-27 起, 每帖一个 room) | **`topic:<topic_id>/<post_id>`** (`shared/topic-room.ts`); 由 (频道, 帖子) 算出, 不依赖 opk, 第一条事件就能定 id | `topic:wrabc…/pst_9f…` |
 | 成员两人 (无绑定) | `dm:` + 两个成员的**稳定身份 uid** 字典序 `|` 拼接 —— 同一对唯一、复用 | `dm:w3f9a0c12e4b7|w8d21be07aa95` |
-| 3 人以上临时 (无绑定) | `adhoc:` + 8 位随机 hex, room_open 显式开, 或 chat_ask 点名多个群外成员时按成员集合复用 / 新开 | `adhoc:9f3c01ab` |
+| 3 人以上临时 (无绑定) | `adhoc:` + 8 位随机 hex, `room` 工具显式开, 或 chat_ask 点名多个群外成员时按成员集合复用 / 新开 | `adhoc:9f3c01ab` |
 
 - 绑定 room 沿用 base principal: 与 chatPolicy / chat-name / members.json / chat-records 同一键空间, 迁移零换键; 聊天名照样能当 room 参数。
 - **room id 与显示名彻底解耦 (硬约束)**: 现有 target / identity 键都带名字 tag (`chat:wr…#LeoAdams`), 不能进 room id。新增成员字段 `uid` (wizards.json, 不含名字, 一旦写入永不改):
@@ -37,7 +37,7 @@
 - **条件 (全满足才归, 拿不准就不归)**: id 以 `dm:` / `adhoc:` 开头 (**绑定 room —— 企微群 / 单聊 / topic 帖 / 微信 —— 一律不归档**) · 没有绑定源 · 没有开着的 duty · 每个成员 `seen` 游标之后都没有点了它的行 (唤醒泵不欠任何投递) · 文件 mtime **且**最后一行的 `at` 都早于 `rooms.archive.idleDays` 天 (缺省 30, 0 = 关; 判定见 `daemon/room-archive.ts` `archiveVeto`)。
 - **落点**: `<stateDir>/rooms-archive/<encodeURIComponent(id)>.jsonl.gz` (原文件逐字节 gzip, sha256 校验) + `<stateDir>/rooms-archive/index.json` (每个归档 room 一行: id、成员 (含 seen)、标题、行数、原大小 / gz 大小、校验和、最后写入时刻、归档时刻、最后一行 (正文截断) )。目录与 `rooms/` 同级 (`roomsArchiveDirOf`), `ids()` 只扫 `rooms/*.jsonl`, 归档的天然不在热集里。索引是派生缓存: 坏了从 gz 重建。
 - **之后**: boot 不读它, 唤醒泵 / 看门狗 / overdue / 名册的跨 room 扫描都看不见它 (它没有欠账, 看不见也不丢事)。它的 roomHash 仍在 hash 索引里: 消息 id / `#hash8` 反查照常认到它。
-- **恢复 (透明)**: `RoomStore.get` 遇到「文件没有、索引里有」就先恢复再读 —— `ensure` / `append` / `room_read` / `room_open({room, with})` / `chat_ask` / `chat_say` 到它、dm 两人再对话 (`dmRoomId` 是确定的)、`#hash` / 消息 id 寻址、rolepage `/api/room` 都经它, 调用方无感。「找成员恰好是这几位的 adhoc」(两人 dm 变多人之后的落点 / 自动 adhoc) 把归档的轻状态也当候选, 选中即恢复, 不另开新 room。恢复写出的文件 mtime = 此刻, 所以 idle 计时重置。校验和不符 / gz 读不出 = 这个 room fail closed (RoomBroken, 503), gz 原地不动。
+- **恢复 (透明)**: `RoomStore.get` 遇到「文件没有、索引里有」就先恢复再读 —— `ensure` / `append` / `room_read` / `room({room, with})` / `chat_ask` / `chat_say` 到它、dm 两人再对话 (`dmRoomId` 是确定的)、`#hash` / 消息 id 寻址、rolepage `/api/room` 都经它, 调用方无感。「找成员恰好是这几位的 adhoc」(两人 dm 变多人之后的落点 / 自动 adhoc) 把归档的轻状态也当候选, 选中即恢复, 不另开新 room。恢复写出的文件 mtime = 此刻, 所以 idle 计时重置。校验和不符 / gz 读不出 = 这个 room fail closed (RoomBroken, 503), gz 原地不动。
 - **原子性 (靠顺序)**: 归档 = 写 `<gz>.tmp` + fsync → 解压读回比 sha256 → **同一 tick 内**复核 (大小 / mtime / seq / 条件都没变, 否则放弃) → rename 成 gz → 写索引 (tmp + fsync + rename) → 删原文件。恢复 = 解压比 sha256 → 写 `<room>.jsonl.restore-tmp` + fsync → rename 回原文件 → 删索引行 → 删 gz。boot 自愈 (`healArchive`): 半截 `.tmp` / `.restore-tmp` 删掉; **原文件在 = 原文件为准** (gz 与索引行删掉); 有 gz 没索引行 = 从 gz 补; 有索引行没 gz = 删行。任何一步崩溃都不会两边都没有。
 - **节拍**: 搭看门狗的定时器, 每 `rooms.archive.scanMin` 分钟 (缺省 10, boot 后先等满一次) 至多一轮, 每轮 ≤ `rooms.archive.perScan` 个 (缺省 20); 判定是同步的内存 + stat, 读 / 压 / 写是异步的, 一个一个 await。
 - **管理入口** (要 daemon 口令): `GET /rooms/archive` 列索引; `POST /rooms/archive {dryRun (缺省 true), limit, idleDays, ids}`; `POST /rooms/restore {id | ids}`。CLI: `corps rooms list | archive [--run] [--limit N] [--idle-days D] [id…] | restore <id…>`。MCP 不加工具。
@@ -89,7 +89,7 @@ type Who = { kind: "human"; id: string /*userid*/ }
 { op: "notice"; text: string;  by: Who }     // 群公告, 每 room 一条; 空 (或纯空白) = 清除; 状态是 fold 出来的, 不另存文件
 ```
 
-**群公告**: 让 room 里所有成员一直知道一句话 (本周重点 / 某条规矩)。`text` 空白折成单空格, 上限 `NOTICE_MAX` = 500 字。改的权限同起名 —— 成员只有当前 host (`room_open({room, notice})`, 非 host 403); 人不受此限, 在企微里 `/notice <文字>` 设 / `/notice` 看 / `/notice clear` 清 (inbound 的 allowFrom 门授权, 改的是本群 room)。与现有相同 = 无变化, 不落行。一次有效改动: ① 写 `notice` 行; ② 追加一条 daemon `system` 行 (`sys:"notice"`, 「📌 群公告: …」/「📌 群公告已清除」, 不唤醒任何人; 绑定 room 照 §3a 镜像进企微); ③ 在跑的成员 (除改的人自己) 经 `notices` 在下一次注入时随 system-reminder 带一行, 不额外唤醒。读侧: 新成员的 charter 里 home 群 room 的公告占一节「本群公告」(没有就不出现); `RoomFact.notice` (`/api/room` 的 `room`、`/api/world` 的 room 节点) 与 `room_read` 单 room 输出头部 (`📌 群公告: …`) 都带它。
+**群公告**: 让 room 里所有成员一直知道一句话 (本周重点 / 某条规矩)。`text` 空白折成单空格, 上限 `NOTICE_MAX` = 500 字。改的权限同起名 —— 成员只有当前 host (`room({room, notice})`, 非 host 403); 人不受此限, 在企微里 `/notice <文字>` 设 / `/notice` 看 / `/notice clear` 清 (inbound 的 allowFrom 门授权, 改的是本群 room)。与现有相同 = 无变化, 不落行。一次有效改动: ① 写 `notice` 行; ② 追加一条 daemon `system` 行 (`sys:"notice"`, 「📌 群公告: …」/「📌 群公告已清除」, 不唤醒任何人; 绑定 room 照 §3a 镜像进企微); ③ 在跑的成员 (除改的人自己) 经 `notices` 在下一次注入时随 system-reminder 带一行, 不额外唤醒。读侧: 新成员的 charter 里 home 群 room 的公告占一节「本群公告」(没有就不出现); `RoomFact.notice` (`/api/room` 的 `room`、`/api/world` 的 room 节点) 与 `room_read` 单 room 输出头部 (`📌 群公告: …`) 都带它。
 
 **duty 不落第二份数据**, fold 时派生:
 - 开: ask / task 行对每个 `to` 各开一条; 绑定 room 里**没点名的人话**开一条给 host; 人话 `.name` 点名开给被点名者; join-req 开给 **host (读时求值)**。
@@ -125,20 +125,20 @@ chat_reply({ re: string|string[], text?, status?: "done"|"need"|"progress"|"pass
             // 唯一完成信号; room 由 re 定; 写入权见 §2: 只有 holder (和人), 别人给 status → 403
 ```
 
-> 旧名 `notify` / `send_file` / `room_invite` / `room_join` / `room_name` / `room_approve` / `room_duty_cancel` / `room_members` / `room_search` / `read_channel` 及已删的旧参数只在 tools/call 上作别名照收 (在跑会话缓存了旧 schema), tools/list 不再列, 下一个 minor 版本删。
+> 旧名 `room_open` (已改名 `room`) / `notify` / `send_file` / `room_invite` / `room_join` / `room_name` / `room_approve` / `room_duty_cancel` / `room_members` / `room_search` / `read_channel` 及已删的旧参数只在 tools/call 上作别名照收 (在跑会话缓存了旧 schema), tools/list 不再列, 下一个 minor 版本删。
 
 缺省 room 的落点规则 (chat_ask / chat_say 带 to):
 - to 全是触发 room 的成员 → 触发 room;
 - 单个 to 不在 → 自动落 `dm:<我>|<它>` (D-1);
-- 多个 to 有非成员 → 400, 让先 room_open。
+- 多个 to 有非成员 → 400, 让先用 `room` 工具开。
 
 管理面:
-- `room_open({ with: string[], title? })` (不给 `room`): 开 adhoc, 调用方 ord=1 即 host。`title` 不强制但强烈建议 (写这个 room 在干什么); 没起名的 dm / adhoc 在 rolepage 上显示成员名 (`A ↔ B` / `A·B·C` / `A·B·C 等N人`, `shared/room-label.ts`), 不再有「私聊」兜底; 响应里带一句 `hint` 提醒用 `room_open({room, title})` 补名。
-- `room_open({ room, with, history? })` (原 room_invite): host / 人 / 拉自己直属子成员立即入; 其余成员邀请转成 join-req。
-- `room_open({ room, with: [自己], reason })` (原 room_join): 写 join-req, 唤醒 host。
-- `room_open({ room, title?, notice?, auto? })` (原 room_name): 改显示名 / 群公告, 仅 host / 人。
+- `room({ with: string[], title? })` (不给 `room`): 开 adhoc, 调用方 ord=1 即 host。`title` 不强制但强烈建议 (写这个 room 在干什么); 没起名的 dm / adhoc 在 rolepage 上显示成员名 (`A ↔ B` / `A·B·C` / `A·B·C 等N人`, `shared/room-label.ts`), 不再有「私聊」兜底; 响应里带一句 `hint` 提醒用 `room({room, title})` 补名。
+- `room({ room, with, history? })` (原 room_invite): host / 人 / 拉自己直属子成员立即入; 其余成员邀请转成 join-req。
+- `room({ room, with: [自己], reason })` (原 room_join): 写 join-req, 唤醒 host。
+- `room({ room, title?, notice?, auto? })` (原 room_name): 改显示名 / 群公告, 仅 host / 人。
 - 批 join-req (原 room_approve): 仅 host / 人 —— host 对那条 join-req `chat_reply({ re, status: "done" })` = 放进来, `"canceled"` = 拒。
-- `room_leave({ room, who? })`: 缺省自己; host / 人可移出别人。交接 = 先把接手方拉进来 (`room_open({room, with})`), 再自己 `room_leave` (`room_transfer` 已删; 老账本里的 move 行仍由 fold 折叠)。
+- `room_leave({ room, who? })`: 缺省自己; host / 人可移出别人。交接 = 先把接手方拉进来 (`room({room, with})`), 再自己 `room_leave` (`room_transfer` 已删; 老账本里的 move 行仍由 fold 折叠)。
 - 收卡死的账 (原 room_duty_cancel): `chat_reply({ re, status: "canceled", text: 理由 })` —— 提问者随时可撤; 处理人已被显式结束 (`endedAt`) 或 duty 逾期超过 `rooms.overdue.groupMin` 时, 本 room 的 host / 人也可收; daemon 写一条 `sys:"duty-cancel"` 的 canceled reply (唤醒提问者)。**不要直写 `state/rooms/*.jsonl`** (被 CLI 对工作区外写入的分类器拦, 且本就不属于模型)。**`stop_wizard` 的 end 已自动收账**: 成员退出各 room, 名下 duty 由 daemon 落 canceled (人问的转下一位 host)。
 - `room_read({ room?, query?, from?, since?, until?, limit?, all?, per? })` (取代 read_chat; 默认 W-1): 头部列成员 / host / 未决 duty 数 (原 room_members); `query` = 关键词搜 (原 room_search); `room` 给频道 id (`chat:<topic_id>` / `feishu:chat:<id>`) = 翻 / 搜频道历史 (原 read_channel)。
 - `room_watch({ room, on })`: B-3 订阅, 默认关。
@@ -187,7 +187,7 @@ export const hostOf = (members: readonly { who: Who; ord: number }[]): string | 
 //             无绑定 room 无人 → 归档
 ```
 
-- 新群: guide 以 founder 入群 (ord=1) 即 host。交接 host = guide 用 room_open({room, with}) 拉进人指定的成员, 然后 room_leave 自己 → host 自然落到下一位。
+- 新群: guide 以 founder 入群 (ord=1) 即 host。交接 host = guide 用 room({room, with}) 拉进人指定的成员, 然后 room_leave 自己 → host 自然落到下一位。
 - 人不进 host 排序, 但拥有 host 的全部权限。
 - 未决 join-req 的 holder 读时 = hostOf(当前成员), host 换人自动归新 host, 无转交状态。
 - 离开: 离开者手上该 room 的未结 duty, **提问者是人 → 转给下一位 host** (一条 `move` op 把 duty 挪到它的槽位 + 一条 `kind:"trigger" sys:"left-handoff"` 行唤醒它, 正文复述人的原话; trigger 不进群), 不取消、不发「没有答案了」; 提问者是成员 (或 room 里已没有别的成员) → 由 daemon 写 status:"canceled" 的系统 reply (`closes` 记上), 唤醒提问者。

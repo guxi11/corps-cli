@@ -66,7 +66,7 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 1. 会话有效未过期;
 2. 签发人本人 principal 仍在其实例 allowFrom (或 `all`) —— 不在了: 403 **并作废他的全部会话**;
 3. 目标 room:
-   - **绑定 IM room**: (a) `authPrincipals` 口径任一命中该 room 所属实例的 allowFrom (room principal / 话题容器 / 本人), **且** (b) 此人以人作者身份在该 room 账本里出现过 (**只认他在 IM 里亲口说的 `origin:"inbound"` 且非 `via:"web"` 的行; 「是成员」不算** —— host 能 `room_open({room, with})` 拉任意 human 入座), 或该 room 就是他自己的单聊 (`user:<id>` / 命名空间等价)。(b) 防止代发进他不在的群; 人在不同传输上 id 不同, (b) 也天然把他限制在自己那个传输。
+   - **绑定 IM room**: (a) `authPrincipals` 口径任一命中该 room 所属实例的 allowFrom (room principal / 话题容器 / 本人), **且** (b) 此人以人作者身份在该 room 账本里出现过 (**只认他在 IM 里亲口说的 `origin:"inbound"` 且非 `via:"web"` 的行; 「是成员」不算** —— host 能 `room({room, with})` 拉任意 human 入座), 或该 room 就是他自己的单聊 (`user:<id>` / 命名空间等价)。(b) 防止代发进他不在的群; 人在不同传输上 id 不同, (b) 也天然把他限制在自己那个传输。
    - **web 1:1 room**: room id 里的 `enc(human)` 必须等于本人 (别人的 1:1 不可写); 对方 wizard uid 必须在名册上。
    - **dm / adhoc / me / container**: 本期一律 403。
 4. 正文 1..8000 字; 每会话每分钟 ≤ `perMinute` (缺省 20) 条。

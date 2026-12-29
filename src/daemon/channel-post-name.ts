@@ -1,5 +1,5 @@
 // 频道帖的自动短名: 帖子 room 还没有显式名时, 由该频道的领主 (wrc.channel.steward.<topic_id>
-// 在本 room 的实例) 读一遍帖子内容、总结一个短名, 经 room_name({auto:true}) 落到 alias op
+// 在本 room 的实例) 读一遍帖子内容、总结一个短名, 经 room({room, title, auto:true}) (旧 room_name auto) 落到 alias op
 // (与显式 title 分开存, 显式 title 永远优先)。这里只放纯判定与文案。
 // 提示不单独唤醒领主: 它是领主被人话唤醒那次注入末尾的一次性 hint (wake-tail.ts 的 postNamePart),
 // 提示一经渲染就落一条不唤醒、对人隐藏的 trigger 行作去重标记 (一帖一次, 重启 / reload 不重发)。
@@ -18,7 +18,7 @@ export const postNameDue = (s: RoomState): boolean =>
 /** 随人话唤醒挂给领主的 hint 正文: 带完整 room id, 明确 auto:true 与「不要在频道发言」。 */
 export const postNameHintText = (room: string): string =>
   "这是频道帖子 room, 还没有短名。读一遍这个 room 的帖子与评论, 用不超过 16 个字的短名概括主题 "
-  + "(直接给短名, 不带频道名、不加引号), 调用一次 room_name({room:\"" + room + "\", name:\"<短名>\", auto:true}); "
+  + "(直接给短名, 不带频道名、不加引号), 调用一次 room({room:\"" + room + "\", title:\"<短名>\", auto:true}); "
   + "已有显式名字时会被忽略。只做这一次, 不要为此在频道里发言或回复; 本轮仍照常回应人的话。";
 
 /** 去重标记行的正文 (只给 room_read / 账本读者看, 不唤醒谁)。 */

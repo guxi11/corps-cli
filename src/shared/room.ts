@@ -892,7 +892,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
   else if (isHuman) speak = "human";
   else if (member) speak = "member";
   else if (d.kind === "join-req") speak = "join-req";
-  else return fail(403, "非成员: 先 room_open({room, with:[你自己]}) 申请入群 (或请 host / 人邀请你)");
+  else return fail(403, "非成员: 先 room({room, with:[你自己]}) 申请入群 (或请 host / 人邀请你)");
   // activate 是 monitor 唯一能写的 trigger 行 (它的判决), 其余 trigger / system 只有 daemon 能写。
   const activate = d.kind === "trigger" && d.sys === "activate";
   if (!isDaemon && (d.kind === "system" || (d.kind === "trigger" && !activate))) return fail(403, d.kind + " 行只有 daemon 能写");

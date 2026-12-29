@@ -38,7 +38,7 @@
 
 **怎么测**
 
-- `npx tsx tests/charter.test.ts` — 断言核心工具名出现在 charter 里 (`wizard_roster` / `delegate` / `chat_*` / `room_open|read|watch` / `handoff`), 并**反向核对「`createCorpsServer()` 默认注册的每个工具都出现在 charter 名册里」** (只给引导 / monitor 用的 `onboard_bind` / `room_activate` 在 `charterExempt` 豁免; 豁免项若已不再注册同样失败) —— 漏写 charter 行这条测试会红。
+- `npx tsx tests/charter.test.ts` — 断言核心工具名出现在 charter 里 (`wizard_roster` / `chat_*` / `room` / `room_read|watch` / `handoff`), 并**反向核对「`createCorpsServer()` 默认注册的每个工具都出现在 charter 名册里」** (只给引导 / monitor 用的 `onboard_bind` / `room_activate` 在 `charterExempt` 豁免; 豁免项若已不再注册同样失败) —— 漏写 charter 行这条测试会红。
 - `npx tsx tests/chat-record.test.ts` 第 4 节的 `toolNames()` 是现成的探针 (`createCorpsServer()` + `InMemoryTransport` + `client.listTools()`), 想断言「新工具在清单里 / `registerRare` 的不在」就照抄它。
 - `npx tsx tests/tool-hints.test.ts` (改了 `HINT_TOOL` / `hintOf` 时); `npx tsx tests/session-mcp.test.ts` (只测注入配置, 不测工具清单)。
 - 路由本身: 起 daemon 后 `curl` 或在真实 pane 里调一次; 带口令的路由先 `cat ~/.corps/daemon-token` 当 `x-corps-token`。

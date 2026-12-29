@@ -16,12 +16,12 @@ import { room, say, uid, W } from "./room-fixture.js";
 
 const DEFAULT = [
   "chat_ask", "chat_reply", "chat_say", "config", "handoff", "list_tasks", "peek_peer", "pending_items", "plan_create",
-  "room_bind", "room_leave", "room_open", "room_read", "room_unbind", "room_watch", "schedule_task", "set_model",
+  "room", "room_bind", "room_leave", "room_read", "room_unbind", "room_watch", "schedule_task", "set_model",
   "spawn", "stop_wizard", "user_name_set", "wizard_remember", "wizard_roster", "wizard_whoami",
 ];
 const ALIASES = [
   "delegate", "spawn_wizard", "clone_wizard", "notify", "route_candidates", "plan_get", "plan_list", "plan_update",
-  "send_file", "room_name", "room_invite", "room_join", "room_approve", "room_duty_cancel", "room_members", "room_search",
+  "send_file", "room_open", "room_name", "room_invite", "room_join", "room_approve", "room_duty_cancel", "room_members", "room_search",
   "read_channel", "set_workspace", "cancel_task", "config_get", "config_set", "wizard_identity",
 ];
 /** 删掉的参数: 不进 tools/list 的 schema。 */
@@ -102,21 +102,23 @@ try {
   assert.equal(r.reqs[0]!.body.query, "关键词");
   assert.equal(r.reqs[0]!.body.from, "bob");
   await same(["cancel_task", { id: "t1" }], ["list_tasks", { cancel: "t1" }], "cancel_task → list_tasks({cancel})");
+  await same(["room_open", { with: ["bob"], title: "T" }], ["room", { with: ["bob"], title: "T" }], "room_open → room (改名, 旧名别名)");
+  await same(["room_name", { room: "adhoc:x", name: "T", auto: true }], ["room", { room: "adhoc:x", title: "T", auto: true }], "room_name auto → room({title, auto})");
   await same(["config_get", { path: "a.b" }], ["config", { path: "a.b" }], "config_get → config (读)");
   await same(["config_set", { path: "a.b", value: 1, dryRun: true }], ["config", { path: "a.b", value: 1, dryRun: true }], "config_set → config (改)");
   await same(["config_set", { path: "a.b", op: "unset" }], ["config", { path: "a.b", op: "unset" }], "unset 不带 value 也是改");
   await same(["wizard_identity", { description: "d" }], ["wizard_whoami", { description: "d" }], "wizard_identity → wizard_whoami");
   r = await call("wizard_whoami", {});
   assert.deepEqual(r.reqs.map((x) => x.path), ["/wizard/whoami"], "不带参数 = 读");
-  await same(["room_name", { room: "adhoc:x", name: "T", notice: "N" }], ["room_open", { room: "adhoc:x", title: "T", notice: "N" }], "room_name → room_open({room, title})");
-  await same(["room_invite", { room: "adhoc:x", who: "bob", history: "none" }], ["room_open", { room: "adhoc:x", with: ["bob"], history: "none" }], "room_invite → room_open({room, with})");
-  r = await call("room_open", { room: "adhoc:x", with: ["me"], reason: "想进" });
+  await same(["room_name", { room: "adhoc:x", name: "T", notice: "N" }], ["room", { room: "adhoc:x", title: "T", notice: "N" }], "room_name → room_open({room, title})");
+  await same(["room_invite", { room: "adhoc:x", who: "bob", history: "none" }], ["room", { room: "adhoc:x", with: ["bob"], history: "none" }], "room_invite → room_open({room, with})");
+  r = await call("room", { room: "adhoc:x", with: ["me"], reason: "想进" });
   assert.deepEqual(r.reqs.map((x) => [x.path, x.body.who, x.body.reason]), [["/room/invite", "me", "想进"]], "申请加入 = 拉自己 (daemon 认出是自己转 join-req)");
-  r = await call("room_open", { room: "adhoc:x", title: "T", with: ["a", "b"] });
+  r = await call("room", { room: "adhoc:x", title: "T", with: ["a", "b"] });
   assert.deepEqual(r.reqs.map((x) => x.path), ["/room/name", "/room/invite", "/room/invite"], "改名 + 拉两人");
-  r = await call("room_open", { room: "adhoc:x" });
+  r = await call("room", { room: "adhoc:x" });
   assert.ok(r.error && !r.reqs.length, "给了 room 没说改什么 → 拒");
-  r = await call("room_open", { title: "T" });
+  r = await call("room", { title: "T" });
   assert.ok(r.error && !r.reqs.length, "开新 room 要 with");
   r = await call("handoff", { brief: "简报", cwd: "/w" });
   assert.deepEqual(r.reqs.map((x) => x.path), ["/mirror/workspace", "/wizard/handoff-self"], "handoff({cwd}) = 先记工作区再交接");

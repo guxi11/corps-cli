@@ -71,7 +71,7 @@ export const present = (tool: string, raw: unknown, input?: Row): unknown => {
     return withSaid("chat_ask", pick(row, ["ok", "room", "id", "seq", "name", "names", "duplicate", "degraded", "woke", "reason"]), row);
   if (tool === "chat_say" || tool === "chat_reply" || tool === "room_watch")
     return pick(row, ["ok", "room", "rooms", "id", "seq", "status", "re", "duplicate", "degraded", "woke", "reason", "note"]);
-  if (tool === "room_open" || tool === "room_invite" || tool === "room_join" || tool === "room_approve" || tool === "room_leave" || tool === "room_duty_cancel" || tool === "room_activate" || tool === "notify" || tool === "send_file")
+  if (tool === "room" || tool === "room_open" || tool === "room_invite" || tool === "room_join" || tool === "room_approve" || tool === "room_leave" || tool === "room_duty_cancel" || tool === "room_activate" || tool === "notify" || tool === "send_file")
     return pick(row, ["ok", "room", "id", "msg", "to", "who", "members", "holder", "canceled", "woken", "sent", "held", "bytes", "visible", "reason"]);
   if (SPAWN_TOOLS.has(tool)) return withSaid(tool, pick(row, ["ok", "name", "cwd", "inherited", "model", "effort", "tier", "modelWarning", "dispatched", "queued", "event", "eventId", "planId", "warnings", "warning"]), row);
   if (tool === "wizard_identity") {

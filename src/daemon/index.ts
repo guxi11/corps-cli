@@ -2228,7 +2228,7 @@ const main = async (): Promise<void> => {
           }, me, to, opts.autoAdhoc.interrupt);
           return "room" in r ? { room: r.room } : r;
         }
-        return { status: 400, reason: "多个 to 里有缺省 room 之外的人 — 先 room_open (给 room 就是往已有 room 拉人), 或显式给 room" };
+        return { status: 400, reason: "多个 to 里有缺省 room 之外的人 — 先 room 工具 (给 room 就是往已有 room 拉人), 或显式给 room" };
       }
       if (d.room) return { room: d.room };
       return { status: 400, reason: d.many.length > 1
@@ -2597,7 +2597,7 @@ const main = async (): Promise<void> => {
       if (inv.error) { json(res, 400, { ok: false, reason: inv.error }); return; }
       const id = openAdhoc(me, inv.who!, (b.title ?? "").toString().trim());
       json(res, 200, { ok: true, room: id, id, members: [me, ...inv.who!].map(roomNameOf),
-        ...((b.title ?? "").toString().trim() ? {} : { hint: "这个 room 没有名字, rolepage 上只显示成员名; 用 room_open({room, title}) 补一个, 写它在干什么" }) });
+        ...((b.title ?? "").toString().trim() ? {} : { hint: "这个 room 没有名字, rolepage 上只显示成员名; 用 room({room, title}) 补一个, 写它在干什么" }) });
     });
     /** 改群公告 (空串 = 清除): 落 notice 行 → 发一条 system 行 (绑定 room 会镜像进企微) → 在跑的 wizard 成员
      *  经 notices 带一行提示 (下一次注入随 system-reminder 到, 不唤醒)。权限由调用方判 (wizard 走 canNotice, 人走 /notice)。
@@ -5011,8 +5011,8 @@ const main = async (): Promise<void> => {
     http.register("POST /dispatch", async (req, res) => {
       const { self, body } = await readPeerBody(req);
       if (!self) { json(res, 400, { ok: false, reason: "cannot resolve caller session" }); return; }
-      if (refuseMonitor(res, self, "delegate")) return;
-      if (refuseGuide(res, self, "delegate")) return;
+      if (refuseMonitor(res, self, "chat_ask / spawn")) return;
+      if (refuseGuide(res, self, "chat_ask / spawn")) return;
       const addressError = unsupportedPeerAddressField(body);
       if (addressError) { json(res, 400, { ok: false, reason: addressError }); return; }
       if (Object.prototype.hasOwnProperty.call(body, "cli")) { json(res, 400, { ok: false, reason: "cli is unsupported; dispatch uses the configured backend" }); return; }

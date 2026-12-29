@@ -2326,7 +2326,7 @@
     var h = rm.host && rm.host.kind === 'wizard' ? (nodeByUid(rm.host.id) || {}) : null;
     var hn = h && h.name ? h.name : '';
     return (hn ? '改名：在群里 @' + hn + '（本 room 的 host）' : '改名：在群里 @本 room 的 host') +
-      ' 说「把本 room 改名为 xxx」，它用 room_name 改（room 名只是显示别名，寻址仍用 id）。';
+      ' 说「把本 room 改名为 xxx」，它用 room({room, title}) 改（room 名只是显示别名，寻址仍用 id）。';
   };
   var bindRoomEdit = function (root) {
     var eb = root && root.querySelector('#rv-ttl-edit'), hint = $('#rv-ttl-hint');

@@ -19,7 +19,7 @@ export const autoAdhocTarget = (
   const others = [...new Map(to.filter((t) => t.id !== me.id).map((t) => [t.id, t])).values()];
   if (!others.length) return { status: 400, reason: "to 里只有你自己" };
   if (interrupt && !others.every((t) => isDirectParent(deps.parentUidOf, me, t)))
-    return { status: 403, reason: "自动建的 room 不给 host 打断权: interrupt 只有被点名者的直属 parent 能用 — 先 room_open 自己开一个 room, 或去掉 interrupt" };
+    return { status: 403, reason: "自动建的 room 不给 host 打断权: interrupt 只有被点名者的直属 parent 能用 — 先用 room 工具自己开一个 room, 或去掉 interrupt" };
   const room = findSetAdhoc(deps.states(), [me.id, ...others.map((t) => t.id)]) ?? deps.open(me, others);
   return { room };
 };

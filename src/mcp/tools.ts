@@ -162,7 +162,7 @@ const HISTORY_DOC =
 const historyArg = () => z.union([z.literal("none"), z.literal("all"), z.number().int().min(1), z.string().regex(/^from:.+/)]).optional().describe(HISTORY_DOC);
 const ROOM_DOC =
   "room: 绑定了企微传输的群 / 单聊 / topic 帖写 base principal 原样 (`chat:…` / `user:…`) 或聊天名; " +
-  "`dm:…` 是你和某个成员的两人 room, `adhoc:…` 是 room_open 开的临时 room。缺省 = 唤醒你这一轮的那条消息所在的 room; " +
+  "`dm:…` 是你和某个成员的两人 room, `adhoc:…` 是 room 工具开的临时 room。缺省 = 唤醒你这一轮的那条消息所在的 room; " +
   "本轮由多个 room 一起唤醒时必须显式给 (否则 400)。绑定 room 里每条消息都真的进企微, dm / adhoc 只在 rolepage。";
 
 const TO_DOC =
@@ -472,17 +472,18 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
   // ── room 管理面 ──────────────────────────────────────────────────────────
   // 开 / 改一个 room 是一个动词: 不给 room = 开新的 adhoc; 给 room = 改它 (拉人 / 申请入群 / 起名 / 公告)。
   // 改的几步仍各走原路由 (权限与 join-req 规则都在 daemon 侧, 与旧 room_invite / room_join / room_name 同一口径)。
-  register(
-    "room_open",
+  // 工具名就叫 `room` (人 2026-12-30 主群 msg 42 / 82096251.49): 开与管理是一个动词; 旧名 room_open 只挂 tools/call。
+  for (const [tool, reg] of [["room", register], ["room_open", registerAlias]] as const) reg(
+    tool,
     {
-      title: "Open an adhoc room, or change an existing one",
-      description:
-        "不给 `room` = 开一个 `adhoc:…` 临时 room 并把 `with` 里的人拉进来 (你按 ord=1 入座, 是这个 room 的 host)。多步的活默认开一个跟进 room 把事情关在里面 —— 只有需要人和执行者直接对话时, 才把人拉进主 room。room 没有绑定传输, 消息只在 rolepage 可见。**开 room 请起个名字** (`title`): 写这个 room 在干什么, rolepage 的关系图 / 列表上就显示它; 不给则只显示成员名 (`A·B·C`)。\n" +
-        "给 `room` = 改一个已有 room: `with` 拉人进来 (host / 人 / 拉自己直属的子成员时立即入座; 其余转成一条 join-req 等 host 批); `with` 写**你自己** = 申请加入 (`reason` 给 host 看; 批准前你在那里说的话落不成行); `title` 改显示名 (`\"\"` 清掉; 只是别名, 不参与寻址) · `notice` 设群公告 (一句话, 所有成员一直看得到; `\"\"` 清除) —— 这两项只有 host 能改。",
+      title: "Open or manage a room",
+      description: tool === "room_open" ? "已改名 room (开 / 管理 room)。" :
+        "开 / 管理 room。不给 `room` = 开一个 `adhoc:…` 临时 room 并把 `with` 里的人拉进来 (你按 ord=1 入座, 是这个 room 的 host)。多步的活默认开一个跟进 room 把事情关在里面 —— 只有需要人和执行者直接对话时, 才把人拉进主 room。room 没有绑定传输, 消息只在 rolepage 可见。**开 room 请起个名字** (`title`): 写这个 room 在干什么, rolepage 的关系图 / 列表上就显示它; 不给则只显示成员名 (`A·B·C`)。\n" +
+        "给 `room` = 管理一个已有 room (原 room_invite / room_join / room_name 都在这里): **起名 / 发公告 = `room({room, title, notice})`**; `with` 拉人进来 (host / 人 / 拉自己直属的子成员时立即入座; 其余转成一条 join-req 等 host 批); `with` 写**你自己** = 申请加入 (`reason` 给 host 看; 批准前你在那里说的话落不成行); `title` 改显示名 (`\"\"` 清掉; 只是别名, 不参与寻址) · `notice` 设群公告 (一句话, 所有成员一直看得到; `\"\"` 清除) —— 这两项只有 host 能改。",
       inputSchema: currentAddressSchema({
         room: z.string().optional().describe("要改的已有 room (" + ROOM_DOC + ")。省略 = 开新的 adhoc room。"),
         with: z.array(z.string()).optional().describe("拉进来的成员名 (裸名)。开新 room 时必填; 改已有 room 时写自己 = 申请加入。"),
-        title: z.string().optional().describe("room 的名字: 这个 room 在干什么, 一句话 (如「账单迁移 review」), 最多 60 字。开新 room 时强烈建议给。"),
+        title: z.string().optional().describe("room 的名字: 这个 room 在干什么, 一句话 (如「账单迁移 review」), 最多 60 字。开新 room 时强烈建议给; 给了 `room` = 给那个已有 room 改名 (`\"\"` 清掉, host 专属)。"),
         notice: z.string().optional().describe("(只对已有 room) 群公告正文, 最多 500 字; 空串 = 清除。"),
         reason: z.string().optional().describe("(申请加入时) 为什么需要进来, 一句话。"),
         history: historyArg(),
@@ -491,34 +492,34 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
     },
     async ({ room, with: members, title, notice, reason, history, auto }) => {
       if (!room) {
-        if (!members?.length) return fail("room_open failed: 开新 room 要给 `with` (拉进来的成员); 改已有 room 请给 `room`");
-        return unwrap("room_open", await daemonPost("/room/open", { with: members, ...(title ? { title } : {}) }));
+        if (!members?.length) return fail(`${tool} failed: 开新 room 要给 \`with\` (拉进来的成员); 改已有 room 请给 \`room\``);
+        return unwrap(tool, await daemonPost("/room/open", { with: members, ...(title ? { title } : {}) }));
       }
       const steps: Record<string, unknown>[] = [];
       if (title !== undefined || notice !== undefined || auto !== undefined) {
         const r = await daemonPost("/room/name", { room, ...(title !== undefined ? { name: title } : {}), ...(notice !== undefined ? { notice } : {}), ...(auto !== undefined ? { auto } : {}) });
-        if (!r.j.ok) return unwrap("room_open", r);
+        if (!r.j.ok) return unwrap(tool, r);
         steps.push({ name: present("room_name", r.j) });
       }
       for (const who of members ?? []) {
         const r = await daemonPost("/room/invite", { room, who, ...(reason ? { reason } : {}), ...(history !== undefined ? { history } : {}) });
-        if (!r.j.ok) return fail(`room_open failed (${who}): ${(r.j.reason ?? r.j.error ?? `http ${r.status}`) as string}${steps.length || members!.indexOf(who) ? "\n前面几步已生效: " + JSON.stringify(steps) : ""}`);
+        if (!r.j.ok) return fail(`${tool} failed (${who}): ${(r.j.reason ?? r.j.error ?? `http ${r.status}`) as string}${steps.length || members!.indexOf(who) ? "\n前面几步已生效: " + JSON.stringify(steps) : ""}`);
         steps.push({ [who]: present("room_invite", r.j) });
       }
-      if (!steps.length) return fail("room_open failed: 给了 `room` 却没说改什么 —— 给 `with` / `title` / `notice` 至少一样");
+      if (!steps.length) return fail(`${tool} failed: 给了 \`room\` 却没说改什么 —— 给 \`with\` / \`title\` / \`notice\` 至少一样`);
       return ok({ ok: true, room, steps });
     },
   );
-  registerAlias("room_name", { title: "room_name (merged into room_open({room}))", description: "已并入 room_open({room, title, notice})。",
+  registerAlias("room_name", { title: "room_name (merged into room({room, title, notice}))", description: "已并入 room({room, title, notice, auto})。",
     inputSchema: currentAddressSchema({ room: z.string(), name: z.string().optional(), notice: z.string().optional(), auto: z.boolean().optional() }) },
     async ({ room, name, notice, auto }) =>
       unwrap("room_name", await daemonPost("/room/name", { room, ...(name !== undefined ? { name } : {}), ...(notice !== undefined ? { notice } : {}), ...(auto !== undefined ? { auto } : {}) })),
   );
-  registerAlias("room_invite", { title: "room_invite (merged into room_open({room, with}))", description: "已并入 room_open({room, with})。",
+  registerAlias("room_invite", { title: "room_invite (merged into room({room, with}))", description: "已并入 room({room, with})。",
     inputSchema: currentAddressSchema({ room: z.string(), who: z.string(), history: historyArg() }) },
     async ({ room, who, history }) => unwrap("room_invite", await daemonPost("/room/invite", { room, who, ...(history !== undefined ? { history } : {}) })),
   );
-  registerAlias("room_join", { title: "room_join (merged into room_open({room, with:[自己]}))", description: "已并入 room_open({room, with:[自己], reason})。",
+  registerAlias("room_join", { title: "room_join (merged into room({room, with:[自己]}))", description: "已并入 room({room, with:[自己], reason})。",
     inputSchema: currentAddressSchema({ room: z.string(), reason: z.string() }) },
     async ({ room, reason }) => unwrap("room_join", await daemonPost("/room/join", { room, reason })),
   );
@@ -634,7 +635,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
     "room_bind",
     {
       title: "Bind an info source into this room (host / human only)",
-      description: "把一个**群聊**信息源绑进本 room (多对一): 之后那个群的消息落这本账, 这里的回复按源回群。源 = base principal: 群 chat:<群id>。**频道帖子不能绑** (400): 频道里每个帖子天然是自己的 room (topic:<频道>/<帖子>), 回话 = 评论根帖; 想让别人参与就 room_open({room, with}) / chat_ask。**谁可以绑**: 目标 room 的 host 或人; 判定者不是目标 host 时先 chat_ask 那个 host, 让它自己调本工具。硬门: 同机器人 / 一源只能绑一个 room (想换先 room_unbind) / 目标 room 必须有 host / 源必须是群 / 源不能就是目标 room 的主源。source 省略 = 本 room 最近一条带源的人话的源。why 写一句判定理由 (审计落在 bind 行上)。",
+      description: "把一个**群聊**信息源绑进本 room (多对一): 之后那个群的消息落这本账, 这里的回复按源回群。源 = base principal: 群 chat:<群id>。**频道帖子不能绑** (400): 频道里每个帖子天然是自己的 room (topic:<频道>/<帖子>), 回话 = 评论根帖; 想让别人参与就 room({room, with}) / chat_ask。**谁可以绑**: 目标 room 的 host 或人; 判定者不是目标 host 时先 chat_ask 那个 host, 让它自己调本工具。硬门: 同机器人 / 一源只能绑一个 room (想换先 room_unbind) / 目标 room 必须有 host / 源必须是群 / 源不能就是目标 room 的主源。source 省略 = 本 room 最近一条带源的人话的源。why 写一句判定理由 (审计落在 bind 行上)。",
       inputSchema: currentAddressSchema({
         source: z.string().optional().describe("要绑的源 base principal: chat:<群id> (群; 频道帖子不能绑)。省略 = 本 room 最近一条带 src 的人话的源。"),
         room: z.string().optional().describe("绑进哪个 room: 缺省 = 唤醒你这一轮的 room; 显式给别的 room 时只有它的 host / 人能成功。"),

@@ -59,8 +59,8 @@ await hub.pump();
 assert.equal(pasted.length, 1, "(b) 人话本来就唤醒领主: 只有这一次注入");
 {
   const full = rendered(pasted[0]!);
-  assert.ok(full.includes('corps="hint"') && full.includes('room_name({room:"' + room + '"') && full.includes("auto:true"), "(b) hint 带 room id 与 auto:true");
-  assert.ok(!pasted[0]!.text.includes("room_name"), "(b) 账本行 / 唤醒正文本身不含提示");
+  assert.ok(full.includes('corps="hint"') && full.includes('room({room:"' + room + '"') && full.includes("auto:true"), "(b) hint 带 room id 与 auto:true");
+  assert.ok(!pasted[0]!.text.includes("room({room"), "(b) 账本行 / 唤醒正文本身不含提示");
 }
 await Promise.resolve();
 const marker = store.get(room)!.msgs.filter((m) => m.kind === "trigger" && m.sys === POST_NAME_SYS);
@@ -72,14 +72,14 @@ assert.equal(pasted.length, 1, "(b) 标记行没有引起额外投递");
 assert.ok(hub.append(room, { author: human, kind: "say", origin: "inbound", text: "再补一句" }).ok);
 await hub.pump();
 assert.equal(pasted.length, 2);
-assert.ok(!rendered(pasted[1]!).includes("room_name"), "(b) 第二句人话不再提示");
+assert.ok(!rendered(pasted[1]!).includes("auto:true"), "(b) 第二句人话不再提示");
 assert.equal(marks.length, 1, "(b) 只标记过一次");
 
 // (c) 不是该帖领主 / 不是人话触发
 {
   const rows = store.get(room)!.msgs.filter((m) => m.author.kind === "human");
   const other = humanWakeTail({ ...ports, postNameDue: (t, r) => ports.postNameDue(t, r) }, "chat:wrG#b", rows);
-  assert.ok(!other!.lead.map((p) => p(() => false).text).join("").includes("room_name"), "(c) 非领主不挂");
+  assert.ok(!other!.lead.map((p) => p(() => false).text).join("").includes("auto:true"), "(c) 非领主不挂");
   const nonHuman = humanWakeTail(ports, "chat:wrG", store.get(room)!.msgs.filter((m) => m.author.kind !== "human"));
   assert.equal(nonHuman, undefined, "(c) 没有人话触发 = 什么也不挂");
 }
@@ -88,7 +88,7 @@ assert.equal(marks.length, 1, "(b) 只标记过一次");
   const rows = store.get(room)!.msgs.filter((m) => m.author.kind === "human");
   const t = humanWakeTail(fresh, "chat:wrG", [rows[0]!, rows[1]!])!;
   const text = t.lead.map((p) => p(() => false).text).join("");
-  assert.equal(text.split("room_name(").length - 1, 1, "(c) 同一 room 的多句人话只提示一次");
+  assert.equal(text.split("auto:true").length - 1, 1, "(c) 同一 room 的多句人话只提示一次");
 }
 
 // (d) 对人隐藏

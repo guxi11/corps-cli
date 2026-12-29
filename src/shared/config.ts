@@ -653,7 +653,7 @@ export const ConfigSchema = z.object({
       refreshMin: z.number().int().min(1).default(10).describe("账本有新消息后, 距上次生成至少这么多分钟才重新生成"),
     }).default({}).describe("room 一句话摘要 (每轮 facts 现读; 缓存在 <stateDir>/room-summaries.json)"),
     tidy: z.object({
-      settleMin: z.number().int().min(0).default(360).describe("room 成员自动清退 (daemon/room-tidy.ts): 非绑定 room (dm / adhoc) 里的 agent 成员不是 host / dm 两端、名下没有未结 duty、没有自己开出去未关的 duty、没订阅、游标之后没有叫它的行, 且这么多分钟没动静 (说话 / 刚入群), 由 daemon 写 leave (「交差退群」); 退了的人被 room_invite / spawn|delegate 带 room 点名照常回来。名册里已无此身份的 uid 不看这个值, 任何 room 都退。0 = 只清名册已无的, 不清闲置"),
+      settleMin: z.number().int().min(0).default(360).describe("room 成员自动清退 (daemon/room-tidy.ts): 非绑定 room (dm / adhoc) 里的 agent 成员不是 host / dm 两端、名下没有未结 duty、没有自己开出去未关的 duty、没订阅、游标之后没有叫它的行, 且这么多分钟没动静 (说话 / 刚入群), 由 daemon 写 leave (「交差退群」); 退了的人被 room({room, with}) / spawn 带 room 点名照常回来。名册里已无此身份的 uid 不看这个值, 任何 room 都退。0 = 只清名册已无的, 不清闲置"),
       perScan: z.number().int().min(1).max(200).default(20).describe("每拍 (看门狗节拍) 最多处理几个 room"),
     }).default({}).describe("room 成员自动清退 (每拍现读)"),
     zombiePanes: z.object({

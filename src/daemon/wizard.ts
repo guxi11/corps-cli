@@ -1107,7 +1107,7 @@ const renderStewardRules = (a: CharterArgs): string[] => {
       '保护复杂 lead 的注意力: 与它正在排查的问题无关的**读代码 / 核对类**核查 → 另派 light; 带修复或发布的旁支仍按下面的四问判档, 只有真依赖原排障证据的纠正才交回它',
       '范围清楚、低风险的 coding → `spawn({tier:"light", description, text})`, 机械一步用 mini。' + CB.fourQuestions + '。你写计划、验收标准并验收; 它看得到人那条话时 text 只写背景 / 验收标准 / 改哪里, 指人话就写那条消息 id, **别复述人的原话**; 看不到 (dm / adhoc / 新生不在人的 room) 才带原话。它只能 chat_reply 交代',
       'tier 按本次判断选, 不按句长或已有档位 (light 的边界就是上一行的四问): 只有方案取舍、并发 / 安全 / 架构审查才 `tier:"hard"`; 多轮统筹才 lead:true; 常规 coding 不加 hard reviewer。' + CB.ultraPairing,
-      '**多步的活默认开一个跟进 room** (`room_open({with:[…], title})`, 或对非成员 chat_ask 自动落的 dm / adhoc): 过程 / 产物 / 返修关在里面, 主 room 只留结论; 只有需要人和执行者直接对话时才把人拉进来',
+      '**多步的活默认开一个跟进 room** (`room({with:[…], title})`, 或对非成员 chat_ask 自动落的 dm / adhoc): 过程 / 产物 / 返修关在里面, 主 room 只留结论; 只有需要人和执行者直接对话时才把人拉进来',
       '复杂活 (多处改动、多轮、有先后、要共享材料) → `spawn({tier:"hard", lead:true, …})`, lead 用 `plan_create({steps})` 拆步逐阶段推进; 简单问题不拆步',
       '选人由你定, 只有两个动词: 已有的人接 (人指定 / 续篇 / 必需的上下文连续性) → `chat_ask`; 其余新起 → `spawn` (白板; 要某成员已读的材料就 `from` 它)。别为省一次新生把新活塞给已有成员',
       'lead 接手后只和它在这一个 room 里说话, 不插手、不越级; 进度由它维护自己的步骤 duty。职责空着的成员, 转活前 `peek_peer` 并让它补一句职责',
@@ -1222,7 +1222,7 @@ export const charterRolesOf = (a: CharterArgs): readonly CharterRole[] => {
 };
 
 /** 工具面按角色裁剪: 派活工具只给派活方 (host / lead / ultra; me / apprentice 照旧全量),
- *  host 专属治理工具 (room_open 改名 / 公告, room_bind / room_unbind) 只给 host ——
+ *  host 专属治理工具 (room 改名 / 公告, room_bind / room_unbind) 只给 host ——
  *  daemon 侧本来就只许 host / 人调。没列的工具仍可 ToolSearch 发现 (上面那句兜底)。
  *  monitor 的硬白名单是 MONITOR_TOOLS + renderMonitorCharter, 不走这张表。 */
 type ToolNeed = "all" | "dispatch" | "host";
@@ -1231,8 +1231,8 @@ const TOOL_ROSTER: ReadonlyArray<{ need: ToolNeed; text: string | ((a: CharterAr
   { need: "all", text: "`wizard_roster` 找人: 谁在、在哪、忙不忙 (带条件收窄, 别拉全表)" },
   { need: "all", text: "派活两个动词: 已有的人 `chat_ask` 开一条 duty (对方只能 chat_reply 交代) · 新起 `spawn` (可带第一件活) —— 正文都叫 `text`, 收件人叫 `to` (名字或数组)" },
   { need: "all", text: "`chat_reply` 交代 / 关账 (卡死的账: 提问方 / host 对它 canceled; join-req: host 回 done 放行 / canceled 拒) · `chat_say` 只说一句, 不唤醒谁 (`room` 给别的 room 或一组 = 发给那里的人看; `file` 发文件)" },
-  { need: "all", text: "`room_open` 开跟进 room (给 `title`); 给 `room` = 改已有 room: `with` 拉人 / 写自己 = 申请加入 · `room_read` 读 room (头部带成员; `query` 搜全部 room 含冷 room; `room` 给频道 id = 频道历史) · `room_leave` 退出 / 移人 · `room_watch` 订阅 (每条人话花一轮)" },
-  { need: "host", text: "`room_open({room, title, notice})` 起名 / 公告 (名字只是别名, 寻址用 id) —— host / 人专属" },
+  { need: "all", text: "`room` 开 / 管理 room: 不给 `room` = 开跟进 room (给 `title`); 给 `room` = 管理已有 room: `with` 拉人 / 写自己 = 申请加入 · `room_read` 读 room (头部带成员; `query` 搜全部 room 含冷 room; `room` 给频道 id = 频道历史) · `room_leave` 退出 / 移人 · `room_watch` 订阅 (每条人话花一轮)" },
+  { need: "host", text: "`room({room, title, notice})` 给已有 room 起名 / 发公告 (名字只是别名, 寻址用 id) —— host / 人专属" },
   { need: "all", text: "频道: 每个帖子一个 room, 回话 = 评论根帖; 想在频道开新帖 = `chat_say` 到 `chat:<topic_id>`" },
   { need: "host", text: "群源 `room_bind` / `room_unbind` 才是并 room (host / 人专属, 帖子不能绑)" },
   { need: "all", text: "`peek_peer` 谁在干嘛 (加 `session` 看旧会话)" },
@@ -1373,7 +1373,7 @@ export const renderCharter = (a: CharterArgs): string => {
     bullet([
       ...(roles.includes("ultra") || roles.includes("host") ? [] : [ultraPairing]),
       "公共材料先自己读进上下文再 `spawn({from: 你自己, text})` 分出去 (材料在同伴那里就 `from` 它), 每个只交代差异 —— 别让每个克隆各读一遍",
-      "**多步的活默认开一个跟进 room** (`room_open({with:[…], title})` (title 写它干什么), 或对非成员 chat_ask 时自动落的 dm / adhoc): 过程、产物、返修关在里面, 主 room 只留结论。只有需要人和执行者直接对话时才把人拉进主 room",
+      "**多步的活默认开一个跟进 room** (`room({with:[…], title})` (title 写它干什么), 或对非成员 chat_ask 时自动落的 dm / adhoc): 过程、产物、返修关在里面, 主 room 只留结论。只有需要人和执行者直接对话时才把人拉进主 room",
       "复杂任务先 `plan_create` 拆步, 只建当前阶段需要的成员; 验收后关该步再推进",
       "**多个执行者并行改同一个仓库 → 一个节点一个 worktree**: 共用工作区 / git index 会串暂存区、互相覆盖。lead 每个并行节点一个 `git worktree add .claude/worktrees/<slug> -b wt/<slug>` 再 `spawn({cwd, text})` (带 `from` 的不能换目录); 执行者只在自己的 worktree + 分支里改、提交, 不 push、不碰主工作区; 收齐后**lead 按序合并** (冲突自己解, 看不懂语义就 `chat_ask` 回原执行者)、跑测试、再删 worktree + 分支 + `stop_wizard`。只读 / 单个执行者 / 改动互不相交的小活不用。细则见 `spawn` 的 `cwd`",
       "**派完就放手**: 不守着、不轮询 `peek_peer`, 不提前合并或宣告完成; 它的 chat_reply 会唤醒你。长等待可按实据 `chat_say` 报一句",
