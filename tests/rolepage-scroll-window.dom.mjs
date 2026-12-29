@@ -10,7 +10,6 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
-import { acquireBrowserGate } from "../scripts/browser-gate.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const loadChromium = async () => {
@@ -72,10 +71,7 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = "http://127.0.0.1:" + server.address().port;
 
-// 全机同一时刻只许 1 个浏览器任务 (scripts/browser-gate.mjs); 排队拿锁, 退出 / 信号 / 异常时杀浏览器并放锁。
-const gate = await acquireBrowserGate({ tag: "rolepage-scroll-window.dom.mjs" });
 const browser = await chromium.launch({ channel: "chrome" }).catch(() => chromium.launch());
-gate.guard(browser);
 try {
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
   const errs = [];

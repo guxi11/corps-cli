@@ -4,10 +4,6 @@
 
 ## [Unreleased]
 
-### Added
-- **本机重任务闸门扩到 tsc 与任意重脚本 (人 2d2beac6.160「纳入吧」, `.corps-3` → `.DavidMiller0`)** — 复用 `scripts/browser-gate.mjs` 的同一把锁 (`browser.lock`, 不另起一套、不改文件名, 老 `shot.mjs` 持有者照样互斥): 新增包装入口 `node scripts/browser-gate.mjs run [--tag 名] -- <cmd…>` (`runGated`: 取锁 → 新进程组里执行 → 无论正常 / 非 0 / 信号 / 启动失败都放锁并杀整组子进程; 退出码透传, 被信号杀 = 128+n, 命令起不来 127, **等锁超过 `CORPS_BROWSER_LOCK_WAIT_SEC` (900s) 不执行、以 75 退出并报「等浏览器锁超时 … 未执行: <cmd>」**, 不静默硬跑)。`npm run build` / `npm run typecheck` 改走它 (只包 `tsc`, `chmod` 在锁外), 全机同一时刻只许 1 个 tsc / 浏览器 / 大脚本。**重入**: `run` 给子进程设 `CORPS_HEAVY_GATE_HELD=<持锁 pid>`, 子进程里再 `acquire` 时若锁文件确是该 pid 且它活着就放行 (`run -- npm run build` 不自锁); 伪造 / 过期的 pid 不放行。嵌套规则: 持锁期间别排队等另一个闸门任务。成员自写的 python 等重脚本无法在代码里拦, 约定包 `run` (CLAUDE.md「前端验证」段 + `docs/dev/dev-guide.md`)。测试 `tests/browser-gate.test.ts` 增: 重入 / 伪造持锁 pid / 退出码透传 / 信号 / 起不来 / 超时 75 且不起进程 / 两个 run 串行 (只起 `node -e` 轻进程, 不起 tsc 与浏览器)。
-- **本机重任务闸门: 全机同一时刻只许 1 个浏览器任务 (人 2d2beac6.151「做吧」, `.corps-3` → `.YaraIrwin0`)** — 本机 2 核 3.7GB, 多个成员并发跑 playwright chromium (截图 / `tests/*.dom.mjs`) 把负载顶到 10; 原来只有 `shot.mjs` 自带单实例锁, 直接跑 dom 测试不受约束。新增 `scripts/browser-gate.mjs` (纯 JS, 仅 node 内建): 锁文件 `<home>/state/browser.lock` = `{pid, ts, tag}`, 持有者每 30s 刷新 ts; **陈旧** = 持有者进程已死 / ts 超过 ttl (`CORPS_BROWSER_LOCK_TTL_SEC`, 默认 600s), 后来者直接抢; 活锁则每 1s 排队重试, 超过等待上限 (`CORPS_BROWSER_LOCK_WAIT_SEC`, 默认 900s) 抛 `BROWSER_GATE_TIMEOUT`。持锁者无论正常 / 异常 / `SIGINT|SIGTERM|SIGHUP` / `process.exit` 都先 SIGKILL 已登记的浏览器 (`gate.guard(browser)`) 再放锁 (只删自己的锁)。**残留回收** `reapOrphans`: 只杀 playwright 的 chromium (`chrome-headless-shell` / `ms-playwright` / `playwright_chromiumdev_profile`) 且存活 ≥10 分钟且为孤儿 (ppid 为 1 或父进程已不在进程表) 的根及其后代, 本进程与 keep 子树豁免, 取锁时顺手调一次; 也可手动 `node scripts/browser-gate.mjs reap [--dry-run] [--min-age-min N]`、`status`。`scripts/shot.mjs` 改用同一把锁 (取代原 `~/.corps/shots/.lock`, 不再「已有一个在跑就立刻失败」而是排队), `tests/{room-graph,ctx-jump,rolepage-scroll-window}.dom.mjs` 起浏览器前取锁。测试 `tests/browser-gate.test.ts` (互斥 / 陈旧抢占 / 排队超时 / 残留判定, 不起浏览器)。
-
 ## [0.3.14] - 2026-12-29
 
 ### Added

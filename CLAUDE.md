@@ -47,8 +47,7 @@ node scripts/shot.mjs --role <…> --click 'text=A ↔ B'         # 点进某个
 - 要先 `npm run build && ./cli/corps.sh reload`: 它截的是**正在跑的**守护进程。票据现从 `<stateDir>/details.jsonl` 取, 不用自己找, 也别把带 `?id=` 的 URL 贴进日志或仓库。
 - 截完用 `Read` 看图, 要给人看就 `send_file` 发进群。
 - 首次 (或换机器) 先 `sh scripts/shot-setup.sh`: 不用 sudo, 装 chromium-headless-shell + 缺的系统库 + 中文/emoji 字体到用户目录 (~310MB 盘)。`NODE_ENV=production` 的机器要 `npm install --include=dev` (playwright 是 devDependency)。
-- **内存**: 本机 3.7GB, 一次截图峰值 ~300MB; 全机同一时刻只许 1 个浏览器任务: `shot.mjs` 与 `tests/*.dom.mjs` 共用 `scripts/browser-gate.mjs` 的锁 (`<home>/state/browser.lock`, 后来者排队, 持有者死亡 / 10 分钟无心跳即陈旧可抢; 取锁时顺手回收孤儿 chromium, 手动 `node scripts/browser-gate.mjs reap`)。新写起浏览器的脚本也要 `acquireBrowserGate()`。用完即关, 无常驻进程。
-- **重任务闸门 (同一把锁, 不止浏览器)**: `npm run build` / `npm run typecheck` 已内置经 `node scripts/browser-gate.mjs run --tag … -- tsc …`, 全机同一时刻只许 1 个 tsc / 浏览器 / 大脚本; 直接敲裸 `tsc` / `npx tsc` 不受约束, 别这么跑。**成员自己写的大 python / 重脚本 (scratchpad 里的 `compose.py` 之类) 也要包一层**: `node scripts/browser-gate.mjs run --tag <名> -- python3 x.py` (取锁 → 执行 → 无论怎么退出都放锁, 退出码透传, 排队超过 `CORPS_BROWSER_LOCK_WAIT_SEC` (900s) 不执行并以 **75** 退出 + 明确报错, 不会静默硬跑)。子进程环境带 `CORPS_HEAVY_GATE_HELD=<持锁 pid>`, 它里面再过闸门 (如 `run -- npm run build`) 会重入放行, 不自锁。**别嵌套等另一个闸门任务**: 持锁期间不要再去排队别的闸门任务 (同一把锁, 树外嵌套会死等到超时) —— 先 build (放锁) 再截图, 别把它们写进同一个 `run` 里。`node scripts/browser-gate.mjs status` 看谁持锁。
+- **内存**: 本机 3.7GB, 一次截图峰值 ~300MB; 脚本带单实例锁, 并发只许 1 个, 别在多个成员里同时截。用完即关, 无常驻进程。
 - `tests/room-graph.dom.mjs` 现在能起浏览器跑了 (目前还有一处 fixture 缩放断言过期, 见 CHANGELOG): `LD_LIBRARY_PATH=$HOME/.cache/corps-shot-libs/root/usr/lib/x86_64-linux-gnu node tests/room-graph.dom.mjs`。
 
 改动清单 (加 MCP 工具 / room 行类型 / reminder kind 各要动哪几处, 含 vm 沙箱测试的坑): [docs/dev/dev-guide.md](docs/dev/dev-guide.md)。
