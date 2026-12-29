@@ -211,6 +211,13 @@ const launchOpts = existsSync(shotLibs)
   ? { env: { ...process.env, LD_LIBRARY_PATH: [shotLibs, process.env.LD_LIBRARY_PATH].filter(Boolean).join(":") }, args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] }
   : {};
 const browser = await chromium.launch({ channel: "chrome", ...launchOpts }).catch(() => chromium.launch(launchOpts));
+// 右栏 (成员 / 它欠的) 在 < 1600 的桌面默认收起 (没人动过它时); 其余断言都要看到面板, 所以新页面一律先固定成展开态 —— 「默认收起」本身由 globalThis.__cxDefault 打开后单独断言。
+const newPage0 = browser.newPage.bind(browser);
+browser.newPage = async (o) => {
+  const pg = await newPage0(o);
+  if (!globalThis.__cxDefault) await pg.addInitScript(() => { try { localStorage.setItem("corps.role.ctxCollapsed", "0"); } catch (e) { /* 无 localStorage */ } });
+  return pg;
+};
 try {
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
   const errs = [];
@@ -1800,6 +1807,27 @@ try {
     globalThis.__webAnon = false;
   }
 
+  // ── 右栏默认态: 没人动过 (localStorage 无值) 时, 1440 收起 (把手露面)、1680 展开; 人点过的选择优先 ──
+  {
+    globalThis.__cxDefault = true;
+    const probe = async (w, seed) => {
+      const pg = await browser.newPage({ viewport: { width: w, height: 900 } });
+      if (seed !== undefined) await pg.addInitScript((v) => { try { localStorage.setItem("corps.role.ctxCollapsed", v); } catch (e) { /* 忽略 */ } }, seed);
+      await pg.goto(base + "/role?id=t-ticket&room=" + encodeURIComponent(G), { waitUntil: "load" });
+      await pg.waitForSelector(".rv-msg", { state: "attached", timeout: 5000 });
+      await pg.waitForTimeout(300);
+      const r = await pg.evaluate(() => ({ collapsed: !!document.querySelector(".gside.collapsed"), handle: !!document.querySelector("#cx-handle") && !document.querySelector("#cx-handle").hidden }));
+      await pg.close();
+      return r;
+    };
+    const [r1440, r1680, rOpen, rShut] = [await probe(1440), await probe(1680), await probe(1440, "0"), await probe(1680, "1")];
+    globalThis.__cxDefault = false;
+    assert.deepEqual([r1440.collapsed, r1440.handle], [true, true], "1440 默认收起、把手露面: " + JSON.stringify(r1440));
+    assert.deepEqual([r1680.collapsed, r1680.handle], [false, false], "1680 默认展开: " + JSON.stringify(r1680));
+    assert.equal(rOpen.collapsed, false, "人展开过 (值 0) 的选择优先于宽度默认");
+    assert.equal(rShut.collapsed, true, "人收起过 (值 1) 的选择优先于宽度默认");
+  }
+
   // ── P4e: 过程入口住进头行 (名字 · 时间 · 入口 · 状态位), 不再独占一行; 同一轮后续句 (无头行) 不重复画入口 ──
   {
     const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
@@ -1939,6 +1967,7 @@ try {
         tops: [...document.querySelectorAll(".ci.top")].filter((x) => [g, hmx].includes(x.getAttribute("data-room"))).length, kids: document.querySelectorAll(".ci.kid").length,
         letters: [g0, g1].map((e) => e.querySelector(".av.lord").textContent), hues: [hue(g0), hue(g1)],
         terrEls: document.querySelectorAll(".ci-terr").length,
+        land: [g0, g1].map((e) => { const c = e.querySelector(".l2 > .ci-land"); return c ? [c.textContent, c.style.getPropertyValue("--lc"), c.previousElementSibling === null] : null; }),
         before: [g0, g1, kid].map((e) => getComputedStyle(e, "::before").content),
         titles: [g0, g1].map((e) => e.getAttribute("title")),
         avSize: [g0, g1].map((e) => { const a = e.querySelector(".av.lord"); return [a.offsetWidth, a.offsetHeight]; }),
@@ -1957,6 +1986,9 @@ try {
     assert.deepEqual([R.tops, R.kids], [2, 1], "两个顶层 (两位领主的对话) + 一个成员行 (基线里不在任何树里的人 room 另算, 是无下游的兜底顶层): " + JSON.stringify(R));
     assert.deepEqual(R.letters, ["wezard", "bob"], "顶层头像文字 = 领地名全名 (alice 的 cwd /w/wezard; bob 没有 cwd → 领主名)");
     assert.equal(R.terrEls, 0, "不再有行尾 .ci-terr 项目名");
+    assert.deepEqual(R.land.map((x) => x && x[0]), ["wezard", "bob"], "l2 行首写领地名 (一级信息, 与头像全名同源): " + JSON.stringify(R.land));
+    assert.deepEqual(R.land.map((x) => x && x[1]), R.hues, "领地名取领地色 (与头像同色): " + JSON.stringify(R.land));
+    assert.ok(R.land.every((x) => x && x[2]), "领地名在 l2 的行首 (预览之前)");
     assert.ok(R.before.every((c) => c === "none" || c === "normal"), "列表项没有 ::before 左缘条: " + JSON.stringify(R.before));
     assert.ok(R.titles[0].includes("领地 wezard") && R.titles[1].includes("领地 bob"), "title 里仍写领地全名: " + JSON.stringify(R.titles));
     assert.deepEqual(R.avSize, [[36, 36], [36, 36]], "头像尺寸不变: " + JSON.stringify(R.avSize));

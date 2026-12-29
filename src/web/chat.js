@@ -1658,12 +1658,14 @@
     var r = roomById(t.room), un = (r ? unreadOf(r) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x) : 0); }, 0);
     var f = t.kids.length ? { key: t.key, open: tgOpen(t), kids: kidCount(t) } : null;
     if (f && !f.open) un += kidUnread(t);   // 收起时下游的未读并到这一行上
-    var lordName = t.node ? safeName(t.node.name) : '', title, av, pv, tip, attrs;
+    var lordName = t.node ? safeName(t.node.name) : '', title, av, pv, tip, attrs, land = '';
     if (isTop) {
       title = r ? roomTitle(r) : t.room;
       // 没有领主的 room (没挂在任何 duty 树上、room 也没有 wizard host): 头像退回标题前两字, 底色由 room id 稳定哈希。
       var cols = terrColors(S.terrNames || []), terr = t.node ? terrName(t.node) : title, col = t.node && cols[terr] ? cols[terr] : TERR_COLORS[strHash(t.room) % TERR_COLORS.length];
       av = terrAvatar(terr, col);
+      // 领地名同时是行里的一级信息: 头像里的字最小 7px 扫不动, l2 行首再写一遍 (领地色字、领主名在 title) —— 没有领主的 room 没有领地, 不写 (标题已经是它的名字)。
+      land = t.node ? '<span class="ci-land" style="--lc:' + col + '" title="' + esc('领地 ' + terr + (lordName ? ' · 领主 ' + lordName : '')) + '">' + esc(terr) + '</span>' : '';
       pv = r && r.last ? (r.last.authorName ? safeName(r.last.authorName) + ': ' : '') + r.last.preview : '';
       tip = title + ' · ' + (lordName ? '领主 ' + lordName + ' · ' : '') + '领地 ' + terr;
       // 顶层 = 领主的分身: 点它看这位分身的全部记录 (同成员行); data-room 留着给选中态 / 未读 / 测试定位。
@@ -1680,7 +1682,7 @@
     var at = isTop ? (r && r.last ? r.last.at : 0) : t.at;
     return '<button class="ci ' + (isTop ? 'top' : 'kid') + (t.depth ? ' d' + t.depth : '') + ' st-' + t.st + (f ? ' root' : '') + '" data-k="' + esc(t.key) + '"' + attrs + ' title="' + esc(tip) + '">' + av + '<span class="b">' +
       '<span class="l1"><span class="t"><span class="nm">' + esc(title) + '</span>' + (isTop && /^web:/.test(t.room) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + '</span>' + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
-      '<span class="l2"><span class="pv">' + (isTop ? esc(pv) : pv) + '</span>' + itemStatus(t, un, isTop ? r : null) + '</span></span></button>';
+      '<span class="l2">' + land + '<span class="pv">' + (isTop ? esc(pv) : pv) + '</span>' + itemStatus(t, un, isTop ? r : null) + '</span></span></button>';
   };
   // 点成员行: 清掉 room 选中, 看这位成员的全部对话记录 (goRole 在 ta 是选中 room 的成员时会留着 room, 这里要的恰恰相反)。
   var openMember = function (target) {
@@ -2111,7 +2113,8 @@
   var CX_KEY = 'corps.role.ctxCollapsed';
   var lsGet = function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } };
   var lsSet = function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 隐私模式 */ } };
-  S.cx = { collapsed: lsGet(CX_KEY) === '1', scroll: {} };
+  // 右栏 (成员 / 它欠的) 默认: 没人动过它时, 视口 < 1600 收起 (1440 的桌面里正文只剩 ~780px); 展开 / 收起一次后记住人的选择。把手上带未决数。
+  S.cx = { collapsed: lsGet(CX_KEY) === null ? window.innerWidth < 1600 : lsGet(CX_KEY) === '1', scroll: {} };
   var gbody = $('#cx-body'), ghead = $('#cx-head'), ghandle = $('#cx-handle');
   var isNarrow = function () { return !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches); };
   var ctxMode = function () {
@@ -2368,7 +2371,7 @@
   // 窄屏看某成员的全部记录时, 欠 / 被欠只在「成员」面板里: 入口放头右侧, 有账时带红点。
   var memberSheetBtn = function () {
     var ds = D.debts, n = ds ? (ds.owesTotal || 0) + (ds.owedTotal || 0) : 0;
-    return D.wizard && D.cardRole === D.role ? '<button type="button" class="rv-act gs-open" id="gs-open" aria-label="成员面板">成员' + (n ? ' · ' + n + '<i class="gs-pip"></i>' : '') + '</button>' : '';
+    return D.wizard && D.cardRole === D.role ? '<button type="button" class="rv-act gs-open" id="gs-open" aria-label="成员面板">成员' + (n ? '<b class="gs-n" title="欠 / 被欠 ' + n + ' 件事, 点开看">待办 ' + n + '</b>' : '') + '</button>' : '';
   };
   // 一条消息 = 气泡外的一行头 (谁 → 谁 · 哪个 room · 状态 · 时刻) + 一颗气泡。
   // 头在外面是历史方案: 气泡只装正文, 身份与路由不跟着正文一起被染色。
@@ -2569,7 +2572,7 @@
     var v = D.verdicts && D.verdicts[m.id];
     var verdict = v ? '<div class="rv-verdict">感知 → ' + esc((v.toNames || []).join(', ')) + (v.why ? ' · ' + esc(v.why) : '') + '</div>' : '';
     var bub = hand ? handoffHTML(m) : (bubbleHTML(m, { noQuote: prog }) || '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>');
-    return '<article class="rv-msg wb ' + (me ? 'me' : 'them') + ' k-' + esc(m.kind) + (prog ? ' st-prog' : '') + (needSt(m) === 'need' ? ' st-need' : '') + (m.status === 'error' ? ' st-err' : '') + (hand ? ' hand' : '') + (cont ? ' cont' : '') + '" data-id="' + esc(m.id) + '">' +
+    return '<article class="rv-msg wb ' + (me ? 'me' : 'them') + ' k-' + esc(m.kind) + (prog ? ' st-prog' : '') + (needSt(m) === 'need' ? ' st-need' : '') + (m.status === 'error' ? ' st-err' : '') + (hand ? ' hand' : '') + (cont ? ' cont' : '') + (m.author && (m.author.kind === 'system' || m.author.kind === 'daemon') ? ' by-sys' : '') + '" data-id="' + esc(m.id) + '">' +
       '<div class="rv-avc">' + (cont ? '' : avatarHTML(m.author, m.authorName, author)) + '</div>' +
       '<div class="rv-body">' + tools + (cont ? '' : head) +
       // 过程发生在这句话之前: 活动条 / 过程框排在头与气泡之间, 与一轮里「先过程、后回复」的时间顺序一致。
@@ -4622,6 +4625,9 @@
       if (D.mode === 'room' && D.roomId === qroom && rowEl(qid)) { landRow(qid); if (qturn) openRowTurn(qid); } else jumpRow({ id: qid, room: qroom, openTurn: qturn });
       return;
     }
+    // 系统 / 定时提醒 (corps 写的行) 默认折成两行, 点气泡展开 / 收起: 同一段提醒文案反复出现, 不该和人的汇报抢版面。
+    var sb = t.closest('.rv-msg.by-sys .rv-bub');
+    if (sb && !t.closest('a, button, [data-qid], .rv-quote')) { sb.closest('.rv-msg').classList.toggle('open'); return; }
     var rb = t.closest('[data-raw-toggle]');
     if (rb) { var ra = rb.closest('.rv-msg'); if (ra) { ra.classList.toggle('raw'); rb.classList.toggle('on'); } return; }
     var b = t.closest('.rv-open');
@@ -5328,7 +5334,7 @@
     webEl.id = 'web-composer'; webEl.className = 'web-composer'; webEl.hidden = true;
     webEl.innerHTML = '<div class="wc-note" hidden></div>' +
       '<div class="wc-form" hidden><div class="wc-bar" hidden></div><div class="wc-dest" hidden></div><div class="wc-re" hidden></div>' +
-      '<div class="wc-row"><textarea rows="1" placeholder="说点什么… (Enter 发送 · Shift+Enter 换行)" aria-label="消息" maxlength="8000"></textarea>' +
+      '<div class="wc-row"><textarea rows="1" placeholder="' + (isNarrow() ? '说点什么…' : '说点什么… (Enter 发送 · Shift+Enter 换行)') + '" aria-label="消息" maxlength="8000"></textarea>' +
       '<button type="button" class="wc-send" data-web="send">发送</button></div>' +
       '<div class="wc-err" role="alert" hidden></div></div>';
     box.parentNode.insertBefore(webEl, box.nextSibling);

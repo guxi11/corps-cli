@@ -186,7 +186,7 @@ export const SHARED_CSS = `
   .codeview{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
     font-size:12.5px;line-height:1.5;padding:8px 0}
   .codeview .row{display:grid;grid-template-columns:56px 1fr;min-width:0}
-  .codeview .ln{color:#8c959f;text-align:right;padding:0 8px;
+  .codeview .ln{color:#626c7b;text-align:right;padding:0 8px;
     user-select:none;font-variant-numeric:tabular-nums}
   .codeview .txt{padding:0 8px;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
   .diff{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
@@ -196,7 +196,7 @@ export const SHARED_CSS = `
   .diff .row.del{background:#ffebe9}
   .diff .row.hunk{background:#ddf4ff;color:#0969da;
     grid-template-columns:1fr;padding:1px 12px}
-  .diff .ln{color:#8c959f;text-align:right;padding:0 6px;
+  .diff .ln{color:#626c7b;text-align:right;padding:0 6px;
     user-select:none;font-variant-numeric:tabular-nums}
   .diff .sign{text-align:center;color:#656d76;user-select:none}
   .diff .row.add .sign{color:#1a7f37}
@@ -220,8 +220,8 @@ export const SHARED_CSS = `
   .vt-k::after{content:":";color:#afb8c1}
   .vt-v{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;color:#1f2328}
   .vt-str{white-space:pre-wrap;overflow-wrap:anywhere}
-  .vt-empty{color:#8c959f}
-  .vt-more{color:#8c959f;font-style:italic;padding:2px 0}
+  .vt-empty{color:#626c7b}
+  .vt-more{color:#626c7b;font-style:italic;padding:2px 0}
   .vt-flag{display:inline-block;font-size:10px;line-height:14px;color:#8250df;
     border:1px solid #8250df33;border-radius:3px;padding:0 4px;margin-right:6px;
     letter-spacing:.3px;vertical-align:1px}
@@ -433,7 +433,7 @@ const TURN_CSS = `
   /* 带着工具调用的那次应答里的话: 是过程的一部分, 留在框里, 没有自己的框。 */
   .bubble.note{background:transparent;border:0;border-radius:0}
   .bubble.note .md-body{padding:2px 6px;font-size:13.5px}
-  .tool-summary .ts{flex:none;color:#9aa3af;font-size:10.5px;font-variant-numeric:tabular-nums;
+  .tool-summary .ts{flex:none;color:#626c7b;font-size:11.5px;font-variant-numeric:tabular-nums;
     font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
   /* ── 过程框: 终句之前的那些 API 应答 —— 途中的话、工具调用、审批、子 agent ——
      连着的收进一个虚线框。框头与框内空白是开关 (chat.js), 框里的每一行照旧各管各的展开。 ── */
@@ -441,7 +441,7 @@ const TURN_CSS = `
   .steps>.bubbles{gap:2px}
   .steps .bubble,.steps .turn-group{cursor:auto}
   .steps-head{display:flex;align-items:baseline;gap:8px;width:100%;padding:2px 6px;
-    border:0;background:none;cursor:pointer;text-align:left;font-size:11.5px;color:#8c959f;
+    border:0;background:none;cursor:pointer;text-align:left;font-size:11.5px;color:#626c7b;
     font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
   .steps-head:hover{color:#57606a}
   .steps-head::after{content:"›";margin-left:auto;font-size:14px;color:#b1bac4;
@@ -454,7 +454,7 @@ const TURN_CSS = `
   .bubble-head{display:flex;align-items:center;gap:8px;padding:10px 14px;
     font-size:13px;color:#1f2328;flex-wrap:wrap}
   .bubble-head .role{font-weight:600}
-  .bubble-head .ts{margin-left:auto;color:#8c959f;font-size:11px;
+  .bubble-head .ts{margin-left:auto;color:#626c7b;font-size:12px;
     font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
   .bubble-head .compact{color:#656d76;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
     font-size:12.5px;overflow:hidden;text-overflow:ellipsis;max-width:100%}
@@ -479,7 +479,7 @@ const TURN_CSS = `
   .md-body a:hover{text-decoration:underline}
   .bubble details{border-top:1px solid #eaeef2}
   .bubble details summary{background:#f6f8fa;border-bottom:0}
-  .typing{color:#8c959f;font-style:italic;font-size:12.5px;padding:0 2px}
+  .typing{color:#626c7b;font-style:italic;font-size:12.5px;padding:0 2px}
   .typing::after{content:"";display:inline-block;width:6px;height:6px;
     background:#8c959f;border-radius:50%;margin-left:6px;
     animation:blink 1.2s infinite}
@@ -513,7 +513,7 @@ const TURN_CSS = `
   .tool-arg{color:#656d76;min-width:0;flex:0 1 auto;
     font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .tool-dur{color:#8c959f;font-size:11px;flex:none;
+  .tool-dur{color:#626c7b;font-size:12px;flex:none;
     font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
   .tool-summary .ts{margin-left:auto}
   .tool-body{padding:8px 0 4px 16px;margin:2px 0 0 9px;
@@ -527,7 +527,7 @@ const TURN_CSS = `
   .tool-result-line .corner{color:#b1bac4;margin-right:6px}
   .tool-result-line .add{color:#1a7f37;font-weight:600}
   .tool-result-line .del{color:#cf222e;font-weight:600}
-  .tool-result-line .more{color:#8c959f}
+  .tool-result-line .more{color:#626c7b}
   .tool-result-line .run{color:#9a6700}
   /* ── 移交提示: 系统行, 不是消息 —— 没有底色与边框, 小一号 ── */
   .handoff{font-size:11.5px;line-height:18px;color:#656d76}
@@ -541,9 +541,9 @@ const TURN_CSS = `
     text-transform:none;letter-spacing:0;user-select:auto}
   details.handoff>.ho-line::before{content:none}
   .handoff .ho-line::-webkit-details-marker{display:none}
-  .handoff .ho-first{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:#8c959f}
+  .handoff .ho-first{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:#626c7b}
   .handoff .ho-chev{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;
-    border-radius:4px;color:#8c959f;cursor:pointer;transition:transform .12s}
+    border-radius:4px;color:#626c7b;cursor:pointer;transition:transform .12s}
   .handoff .ho-chev:hover{color:#1f2328;background:#0000000d}
   .handoff .ho-chev svg{width:10px;height:10px}
   .handoff[open] .ho-chev{transform:rotate(90deg)}
@@ -561,9 +561,9 @@ const TURN_CSS = `
   .handoff .ho-arrow.st-need{color:#9a6700}
   .handoff .ho-arrow.st-error{color:#bc4c00}
   .handoff .ho-arrow.st-fail{color:#cf222e}
-  .handoff .ho-arrow.st-plain{color:#8c959f}
+  .handoff .ho-arrow.st-plain{color:#626c7b}
   .handoff .ho-nm{color:#1f2328;font-weight:500}
-  .handoff .ho-turn{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;color:#8c959f}
+  .handoff .ho-turn{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;color:#626c7b}
   .handoff .ho-tag{border-radius:4px;padding:0 5px;font-size:10.5px;line-height:16px;background:#f1f3f6;color:#656d76}
   .handoff .ho-tag.pub{color:#0969da;background:#0969da12}
   .handoff .ho-tag.xfer{color:#8250df;background:#8250df14}
@@ -576,7 +576,7 @@ const TURN_CSS = `
   .tg-cut::before{flex:0 0 14px}
   .tg-cut::after{flex:1}
   .tg-cut .s{opacity:.6}
-  .tg-cut.switch{color:#8c959f}
+  .tg-cut.switch{color:#626c7b}
   .tg-cut.switch::before,.tg-cut.switch::after{border-top-color:#d0d7de}
   /* ── subagent 归属条 ── 绿色贯穿线 (断点=黄/子 agent=绿); 卡片整体
      缩进+左边框, 让时间轴上"父 turn 内嵌套的子 turn"一眼可辨。 */
@@ -593,7 +593,7 @@ const TURN_CSS = `
     padding:2px 0}
   .tg-mark::before,.tg-mark::after{content:"";flex:1;border-top:1px dashed #d4a72c99}
   .tg-mark .s{opacity:.55}
-  .tg-mark.cut-switch{color:#8c959f}
+  .tg-mark.cut-switch{color:#626c7b}
   .tg-mark.cut-switch::before,.tg-mark.cut-switch::after{border-top-color:#d0d7de}
 `;
 
