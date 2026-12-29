@@ -93,6 +93,8 @@ export const present = (tool: string, raw: unknown, input?: Row): unknown => {
   if (tool === "route_candidates") return typeof row.text === "string"
     ? { text: row.text.replace("; diagnostics 保留全量。", "。") }
     : {};
+  // 新写法 (steps): 回的是 key → 消息 id 的对照, 没有 plan 记录可摘要。
+  if (tool === "plan_create" && Array.isArray(row.steps)) return pick(row, ["ok", "room", "for", "steps", "forNote"]);
   if (tool === "plan_create" || tool === "plan_get" || tool === "plan_update") return {
     ...pick(row, ["ok", "shape", "warnings"]), ...(row.plan === undefined ? {} : { plan: planBrief(row.plan) }),
   };

@@ -3034,6 +3034,8 @@
       a.files.map(function (f) { return '<span class="rv-art file" title="' + esc(f) + '">' + esc(f.split('/').pop() || f) + '</span>'; }));
     // 验收证据核验 (warn): daemon 在这条 done 上记了核不到的 commit / 产物, 照实标出来 (没拒收)。
     if (m.unverified && m.unverified.length) chips.push('<span class="rv-art unv" title="daemon 在处理人 workspace 里没核到这些证据; 不在本机的可在正文写 evidence:skip">⚠ 未核到: ' + esc(m.unverified.join('、')) + '</span>');
+    // 被提问方 / host / parent 原位改过 (chat_ask amend): 正文已是改后的, 标一下免得对不上自己读过的版本。
+    if (m.amendedAt) chips.push('<span class="rv-art amd" title="这条 duty 被原位修改过 (正文 / 前置 / 处理人), 显示的是最新版">✎ 已改</span>');
     return chips.length ? '<div class="rv-arts">' + chips.join('') + '</div>' : '';
   };
   var handoffHTML = function (m) {

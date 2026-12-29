@@ -32,7 +32,7 @@
 - `clone_wizard` 共享已读材料 · `spawn_wizard` 白板起步, 去哪都归你管 —— 按难度给 `tier`, 轻→重: light=haiku·low 跑腿 / standard=sonnet·high 常规
 - 新建成员省略 `name`, 职责写 `description`; 已有用 `to` · spawn / clone 带 `room` 免审进群 (你须是成员)
 - `stop_wizard` 打断 / 结束
-- `plan_get` / `plan_list` 读计划 (只有 owner 能写, 其他成员只读) · `pending_items` 看派出未交代的件
+- `pending_items` 看派出未交代的件 · `plan_get` / `plan_list` 读旧 plan 记录 (已弃用)
 - `wizard_whoami` ctx / 克隆 · `wizard_identity` 改名 / 职责 · `wizard_remember` 跨会话记忆
 - `user_name_set` 人明说「以后叫我 X」时记下他的称呼 (与他自己发 `/me` 同一张表; 别替他编)
 - `handoff` 交接自己 · `set_workspace` 换后须 handoff · `set_model` 换模型 / effort

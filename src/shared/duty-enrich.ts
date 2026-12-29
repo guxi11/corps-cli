@@ -131,7 +131,14 @@ export const debtsOf = (states: readonly RoomState[], uid: string, n: RenderName
     };
   };
   const byAge = (a: DebtItem, b: DebtItem): number => a.at - b.at;
-  const owes = all.filter((x) => x.holder && sameWho(x.holder, me)).map((x) => item(x, x.d.asker)).sort(byAge);
-  const owed = all.filter((x) => sameWho(x.d.asker, me)).map((x) => item(x, x.holder)).sort(byAge);
+  // 自派步骤 (plan 的一步 = 开给自己的 duty) 没有「别人欠我」: 不进 owed; 它挂在我持有的根 duty 下 (for) 时
+  // 折叠进那一条的 ↓依赖 里, 不再单列一张账卡 —— 7 步计划不该把名片刷成 7 张。
+  const selfStep = (x: (typeof all)[number]): boolean => !!x.holder && sameWho(x.holder, x.d.asker);
+  const foldedUnderRoot = (x: (typeof all)[number]): boolean => {
+    const root = x.d.for ? byMsg.get(x.d.for) : undefined;
+    return selfStep(x) && !!root && !!root.holder && sameWho(root.holder, me);
+  };
+  const owes = all.filter((x) => x.holder && sameWho(x.holder, me) && !foldedUnderRoot(x)).map((x) => item(x, x.d.asker)).sort(byAge);
+  const owed = all.filter((x) => sameWho(x.d.asker, me) && !selfStep(x)).map((x) => item(x, x.holder)).sort(byAge);
   return { owes: owes.slice(0, DEBT_MAX), owesTotal: owes.length, owed: owed.slice(0, DEBT_MAX), owedTotal: owed.length };
 };

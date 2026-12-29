@@ -208,6 +208,7 @@ import { renderReminder } from "../shared/reminder.js";
 import { busyOf, createHandoffs, handedOff, handingOff, type Pending as PendingHandoff } from "./handoff.js";
 import { coldGateOf, wakeCostOf, decide, occupies, rankCandidates, routeDiagnostics, renderCandidates, signalReasons, tierFor, type RouteRow } from "./route.js";
 import { resolveSpawnCwd } from "./spawn-cwd.js";
+import { planStepsOf } from "../shared/duty-steps.js";
 import { parseWhen, planHasOpenDuty, renderRoomRead, roomKindOf, whoRef, type RoomFact } from "../shared/room-view.js";
 import { coldNote, matchRowSearch, planColdScan, renderRowMatches, scanColdRooms } from "../shared/room-search.js";
 import { memberLabel } from "../shared/room-label.js";
@@ -2258,6 +2259,11 @@ const main = async (): Promise<void> => {
     const roomTargetOf = (me: Who, to: Who[] | undefined, ref: string | undefined, opts: { autoAdhoc?: { interrupt: boolean } } = {}): { room?: string; error?: string; status?: number; reason?: string } => {
       if (ref?.trim()) return roomResolve(ref);
       const d = hub.defaultRoom(me.id);
+      // 只点自己 = 自派步骤 (plan 的一步): 没有「跟自己的 dm」, 落在显式 room / 本轮缺省 room, 都没有就让调用方指一个。
+      if (to?.length && to.every((t) => sameWho(t, me))) {
+        if (d.room) return { room: d.room };
+        return { status: 400, reason: "自派步骤要落在一个 room 里: 本轮没有缺省 room — 显式给 room" };
+      }
       if (to?.length) {
         if (d.room) {
           const s = roomState(d.room);
@@ -2456,7 +2462,27 @@ const main = async (): Promise<void> => {
       if (READ_ROOM_FAIL(res, self)) return;
       const me = roomSelfOf(self);
       if (!me) { json(res, 400, { ok: false, reason: "caller 不在名册上, 没有 uid" }); return; }
-      const b = body as { room?: string; to?: string[]; text?: string; kind?: string; after?: string[]; for?: string; planId?: string; interrupt?: boolean };
+      const b = body as { room?: string; to?: string[]; text?: string; kind?: string; after?: string[]; for?: string; planId?: string; interrupt?: boolean; amend?: string };
+      // amend = 原位改一条仍开着的 duty (text / after / to 都可选, 至少给一样): 不开新账, 判权限 / 无环在 judgeAmend。
+      if (b.amend) {
+        const ref = expandMsgRefs(self, [String(b.amend)]);
+        if (ref.error) { json(res, 400, { ok: false, reason: ref.error }); return; }
+        const id = ref.ids![0]!;
+        const room = roomStore.roomOfMsg(id);
+        if (!room) { json(res, 400, { ok: false, reason: "amend 的消息认不出: " + id }); return; }
+        const toRef = b.to?.length ? whosOf(b.to) : undefined;
+        if (toRef?.error) { json(res, 400, { ok: false, reason: toRef.error }); return; }
+        if (toRef?.who && toRef.who.length > 1) { json(res, 400, { ok: false, reason: "amend 的 to 只能改派给一个成员" }); return; }
+        const afterRefs = b.after ? expandMsgRefs(self, idList(b.after)) : undefined;
+        if (afterRefs?.error) { json(res, 400, { ok: false, reason: afterRefs.error }); return; }
+        const v = hub.amend(room, { by: me, msg: id,
+          ...(b.text?.toString().trim() ? { text: b.text.toString() } : {}),
+          ...(afterRefs ? { after: afterRefs.ids! } : {}),
+          ...(toRef?.who?.[0] ? { to: toRef.who[0] } : {}) });
+        if (!v.ok) json(res, v.status, { ok: false, reason: v.reason });
+        else json(res, 200, { ok: true, room, amended: id, changed: v.changed });
+        return;
+      }
       const text = (b.text ?? "").toString();
       if (!text.trim()) { json(res, 400, { ok: false, reason: "text required" }); return; }
       const to = whosOf(b.to ?? []);
@@ -2482,6 +2508,38 @@ const main = async (): Promise<void> => {
         ? (v.row.to ?? []).map((w) => w.kind === "wizard" ? peerAddress(cfg, wizards.byUid(w.id)?.target ?? w.id) : w.id).filter(Boolean)
         : [];
       roomReply(res, v, { ...(names.length === 1 ? { name: names[0], names } : names.length ? { names } : {}), ...(forNote ? { forNote } : {}) });
+    });
+    // plan_create 的新写法 (批量语法糖): 一个 plan = owner 开给自己的 N 条 duty。按序各落一条 task 行
+    // (to 缺省 = 自己, for = 根 duty, after = 前面步骤的 id), 回 key → 消息 id; after 只许指前面的步骤, 所以天然无环。
+    // 不另存 plan 记录、不写 planId —— 步骤就是账本上的 duty, 状态 = duty 开 / 关。
+    http.register("POST /room/steps", async (req, res) => {
+      const { self, body } = await readPeerBody(req);
+      if (READ_ROOM_FAIL(res, self)) return;
+      const me = roomSelfOf(self);
+      if (!me) { json(res, 400, { ok: false, reason: "caller 不在名册上, 没有 uid" }); return; }
+      const b = body as { room?: string; for?: string; steps?: Array<{ key?: string; text?: string; after?: string[]; to?: string | string[]; kind?: string }> };
+      const steps = Array.isArray(b.steps) ? b.steps : [];
+      const plan = planStepsOf(steps);
+      if (!plan.ok) { json(res, 400, { ok: false, reason: plan.reason }); return; }
+      const tos = steps.map((st) => (st.to === undefined || (Array.isArray(st.to) && !st.to.length) ? undefined : whosOf(Array.isArray(st.to) ? st.to : [st.to])));
+      const badTo = tos.find((t) => t?.error);
+      if (badTo?.error) { json(res, 400, { ok: false, reason: badTo.error }); return; }
+      const target = roomTargetOf(me, [me], b.room);
+      if (target.error || !target.room) { json(res, target.status ?? 400, { ok: false, reason: target.error ?? target.reason }); return; }
+      if (refuseReception(res, "POST /room/steps", self, { rooms: [target.room] })) return;
+      const { for: forOf, note: forNote } = hub.resolveForEx(me.id, b.for);
+      const created: Array<{ key: string; id: string; to: string; after: string[] }> = [];
+      const idOfKey = new Map<string, string>();
+      for (const [i, st] of plan.steps.entries()) {
+        const after = st.after.map((k) => idOfKey.get(k) ?? k);
+        const to = tos[i]?.who?.length ? tos[i]!.who! : [me];
+        const v = hub.append(target.room, { author: me, kind: "task", text: st.text, origin: "tool", to,
+          ...(after.length ? { after } : {}), ...(forOf ? { for: forOf } : {}) });
+        if (!v.ok) { json(res, v.status, { ok: false, reason: "第 " + (i + 1) + " 步 (" + st.key + ") 落账被拒: " + v.reason, created }); return; }
+        idOfKey.set(st.key, v.row.id);
+        created.push({ key: st.key, id: v.row.id, to: to.map((w) => w.id).join(","), after });
+      }
+      json(res, 200, { ok: true, room: target.room, ...(forOf ? { for: forOf } : {}), steps: created, ...(forNote ? { forNote } : {}) });
     });
     http.register("POST /room/reply", async (req, res) => {
       const { self, body } = await readPeerBody(req);

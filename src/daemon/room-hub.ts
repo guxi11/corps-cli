@@ -15,9 +15,9 @@
 import { isWebRoom } from "../shared/web-room.js";
 import type { Logger } from "pino";
 import {
-  DAEMON, afterIsFake, afterTriggerText, afterWakeDue, dutyAnswered, hasMonitor, holderOf, isBoundRoom, judge, mirrors, coversBubble, openDuties,
-  renderMsgLine, replyHintDue, sameWho, unreadFor, whoKey, type Draft, type Duty, type JudgeCtx, type MsgRow, type RoomOp, type RoomState, type Verdict, type Who,
-  isDirectParent, msgIdOf, roomHash, roomMark,
+  DAEMON, judgeAmend, afterIsFake, afterTriggerText, afterWakeDue, dutyAnswered, hasMonitor, holderOf, isBoundRoom, judge, mirrors, coversBubble, openDuties,
+  renderMsgLine, replyHintDue, sameWho, unreadFor, whoKey, type AmendDraft, type AmendVerdict, type Draft, type Duty, type JudgeCtx, type MsgRow, type RoomOp, type RoomState, type Verdict, type Who,
+  afterSatisfied, isDirectParent, msgIdOf, roomHash, roomMark,
 } from "../shared/room.js";
 import type { WakeTail } from "./notices.js";
 import type { RoomStore } from "./rooms.js";
@@ -252,6 +252,32 @@ export const createRoomHub = (p: HubPorts) => {
     }
     if (written.length) p.log?.info({ written, msgIds: due.map((x) => x.msg) }, "room: after 前置满足, 补唤醒");
     return { due, written };
+  };
+
+  /** 原位修改一条开着的 duty (judgeAmend 判权限 / after 无环, 通过才写 amend op)。
+   *  处理人不是修改者且改了 text / to → 写一条 trigger 叫它去读新的全文 (它名下的账变了, 不告诉它等于白改);
+   *  改了 after → 前置此刻满足而它从没被叫过, 交给 reconcileAfter 补唤醒。 */
+  const amend = (room: string, draft: AmendDraft): AmendVerdict => {
+    const s = state(room);
+    if (!s) return { ok: false, status: 400, reason: "没有这个 room: " + room };
+    const v = judgeAmend(s, draft, {
+      now: now(),
+      isParent: (parent, child) => isDirectParent((u) => p.wizardOf(u)?.parentUid, parent, child),
+      afterOf: (msg) => { const r = p.store.roomOfMsg(msg); return r ? state(r)?.byId.get(msg)?.after ?? [] : undefined; },
+    });
+    if (!v.ok) return v;
+    p.store.append(room, [v.op]);
+    const holder = v.holder;
+    const row = state(room)?.byId.get(draft.msg);
+    if (holder?.kind === "wizard" && !sameWho(holder, draft.by) && row && (v.changed.includes("to") || v.changed.includes("text") || (v.changed.includes("after") && !row.after?.length))
+      && afterSatisfied(row.after, closedDoneAnywhere)) {
+      append(room, {
+        author: DAEMON, kind: "trigger", origin: "daemon", sys: "amended", to: [holder], re: [draft.msg],
+        text: "[corps] " + p.nameOf(draft.by) + " 改了你名下的 " + draft.msg + " (" + v.changed.map((c) => ({ text: "正文", after: "前置", to: "改派给你" })[c]).join(" / ") + "), 现在的全文:\n" + row.text,
+      }, { budget: Number.MAX_SAFE_INTEGER });
+    }
+    if (v.changed.includes("after")) reconcileAfter({ only: [draft.msg] });
+    return v;
   };
 
   const markReplied = (uid: string, row: MsgRow): void => {
@@ -647,6 +673,8 @@ export const createRoomHub = (p: HubPorts) => {
       if (!s || !me) continue;
       for (const d of openDuties(s)) {
         if (!sameWho(holderOf(s, d), who)) continue;
+        // 自派步骤 (plan 的一步 = 开给自己的 duty) 不算「回合末欠账」: 它是 owner 自己的待办, 没有提问方在等这一轮的交代。
+        if (sameWho(d.asker, who)) continue;
         const row = s.byId.get(d.msg);
         // 原 ask 唤醒过它, 或 after / overdue 的 trigger 行 (re 原 ask) 唤醒过它;
         // monitor 判决 (assign) 开的账没有 trigger 行, 人话行自己就是叫醒它的那一行。
@@ -840,7 +868,7 @@ export const createRoomHub = (p: HubPorts) => {
     } catch { return undefined; }
   };
 
-  return { append, write, pump, kick, onIdle, onStop, defaultRoom, turnMsgIds, defaultFor, resolveFor, resolveForEx, planIdVia, pending, isBoundRoom, reconcileAfter, turnRooms, msgRoomsOfSeq };
+  return { append, amend, write, pump, kick, onIdle, onStop, defaultRoom, turnMsgIds, defaultFor, resolveFor, resolveForEx, planIdVia, pending, isBoundRoom, reconcileAfter, turnRooms, msgRoomsOfSeq };
 };
 
 export type RoomHub = ReturnType<typeof createRoomHub>;

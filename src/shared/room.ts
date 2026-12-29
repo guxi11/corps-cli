@@ -167,6 +167,9 @@ export interface LeaveOp extends OpBase { op: "leave"; who: Who; by: Who; why?: 
 /** batch: true = 一次成功的唤醒投递写下的游标 (入座时的 history 游标不带) —— 「最近 N 次唤醒」的计数来源。 */
 export interface SeenOp extends OpBase { op: "seen"; who: Who; seq: number; batch?: true }
 export interface MoveOp extends OpBase { op: "move"; duty: string; from: Who; to: Who; by: Who }
+/** 原位修改一条仍开着的 ask / task (judgeAmend 判过权限与 after 无环才会落): 覆盖那一行的 text / after,
+ *  `to` = 改派 (单收件人, 等价 move + 改行上的 to)。不占 seq、不镜像; 行本身不改写盘上的原文, 只在 fold 里覆盖 (重放一致)。 */
+export interface AmendOp extends OpBase { op: "amend"; duty: string; by: Who; text?: string; after?: string[]; to?: Who }
 export interface WatchOp extends OpBase { op: "watch"; who: Who; on: boolean }
 /** 旧 monitor 判决 (单目标; 读侧重放兼容, 新代码不再写): 不写 msg 行, 直接给 re 那条人话在 `to` 名下开 duty。 */
 export interface AssignOp extends OpBase { op: "assign"; duty: string; to: Who; asker: Who; by: Who }
@@ -207,6 +210,11 @@ export interface MsgRow extends OpBase {
   for?: string;
   after?: string[];
   planId?: string;
+  /** 自派行: ask / task 的收话人全是作者自己 (plan 的一步 = owner 开给自己的一条 duty), 或 reply / system 的 re 全指向自派行。
+   *  只记账: 不镜像进企微 (否则一个 N 步计划在群里刷 N 行 + N 行交代)。judge 落定, 重放照抄。 */
+  self?: true;
+  /** 最近一次被 amend 原位改过 (fold 写, 不落在行里): 读侧标「已改」。 */
+  amendedAt?: number;
   files?: FileRef[];
   origin: MsgOrigin;
   /** 这句人话是从 web 接入点写进来的 (origin 仍是 inbound, 读侧的「人话」判据原样成立); 只有 mirrors() 认它: web 发进绑定 IM room 的话要由 bot 代发出去。
@@ -225,7 +233,7 @@ export interface MsgRow extends OpBase {
 export interface BindOp extends OpBase { op: "bind"; source: string; by: Who; why?: string }
 /** 解绑: 该源回落恒等 (自己那条 1:1 room), 不立即补开任何东西 (lazy)。 */
 export interface UnbindOp extends OpBase { op: "unbind"; source: string; by: Who; why?: string }
-export type RoomOp = OpenOp | NameOp | AliasOp | NoticeOp | JoinOp | LeaveOp | SeenOp | MoveOp | WatchOp | AssignOp | PerceiveOp | BindOp | UnbindOp | MsgRow;
+export type RoomOp = OpenOp | NameOp | AliasOp | NoticeOp | JoinOp | LeaveOp | SeenOp | MoveOp | AmendOp | WatchOp | AssignOp | PerceiveOp | BindOp | UnbindOp | MsgRow;
 
 // ── fold ───────────────────────────────────────────────────────────────
 
@@ -389,6 +397,26 @@ export const applyOp = (s: RoomState, op: RoomOp): RoomState => {
       s.duties.delete(from.key);
       const key = dutyKey(op.duty, slotOfWho(op.to));
       s.duties.set(key, { ...from, key, slot: slotOfWho(op.to), movedAt: op.at });
+      break;
+    }
+    case "amend": {
+      const row = s.byId.get(op.duty);
+      if (!row) break;
+      if (op.text !== undefined) row.text = op.text;
+      const ds = [...s.duties.values()].filter((d) => d.msg === op.duty && !d.closed);
+      if (op.after !== undefined) {
+        if (op.after.length) row.after = [...op.after]; else delete row.after;
+        ds.forEach((d) => { if (op.after!.length) d.after = [...op.after!]; else delete d.after; });
+      }
+      if (op.to && ds.length === 1) {
+        const from = ds[0]!;
+        s.duties.delete(from.key);
+        const key = dutyKey(op.duty, slotOfWho(op.to));
+        s.duties.set(key, { ...from, key, slot: slotOfWho(op.to), movedAt: op.at });
+        row.to = [op.to];
+        if (sameWho(op.to, row.author)) row.self = true; else delete row.self;
+      }
+      row.amendedAt = op.at;
       break;
     }
     case "assign": {
@@ -590,10 +618,10 @@ export const msgClosedDone = (s: RoomState, msg: string): boolean => {
 // ── 镜像规则 (§3a) ─────────────────────────────────────────────────────
 
 /** 一行进企微 ⇔ room 绑定了传输 ∧ 是 msg ∧ (origin ∉ {inbound, migrate} ∨ via = web) ∧ kind ≠ trigger
- *  ∧ 有内容 (正文或文件至少一样)。空正文无文件的行 (纯 status 关账, 2026-11-23 人报: 空交代被发成
+ *  ∧ 非自派行 (`self`) ∧ 有内容 (正文或文件至少一样)。空正文无文件的行 (纯 status 关账, 2026-11-23 人报: 空交代被发成
  *  只有身份头的空评论) 不出站 —— 账本里它照常存在并关账, 只是没东西可给人看。 */
 export const mirrors = (row: RoomOp): boolean =>
-  row.op === "msg" && isBoundRoom(row.room) && ((row.origin !== "inbound" && row.origin !== "migrate") || (row.via === "web" && row.origin === "inbound")) && row.kind !== "trigger"
+  row.op === "msg" && !row.self && isBoundRoom(row.room) && ((row.origin !== "inbound" && row.origin !== "migrate") || (row.via === "web" && row.origin === "inbound")) && row.kind !== "trigger"
   && (String(row.text ?? "").trim() !== "" || (row.files?.length ?? 0) > 0);
 
 // ── 出站: 一行的目标源 (§4.2, 纯判定; 传输句柄由 daemon 注入) ──────────
@@ -829,6 +857,12 @@ export const explainNotMine = (s: RoomState, id: string, nameOf: (w: Who) => str
   }
 };
 
+/** 这行是不是自派行 (见 MsgRow.self): 派给自己的 ask / task, 或只答 / 只说自派行的 reply / system。 */
+export const isSelfRow = (s: RoomState, kind: MsgKind, author: Who, to: readonly Who[], re: readonly string[]): boolean =>
+  kind === "ask" || kind === "task"
+    ? to.length > 0 && to.every((t) => sameWho(t, author))
+    : (kind === "reply" || kind === "system") && re.length > 0 && re.every((id) => !!s.byId.get(id)?.self);
+
 /** 判定一条发言能不能落成行; 能 → 算好 seq / id / ord / speak / closes / wake。纯函数。 */
 export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
   const member = s.members.get(whoKey(d.author));
@@ -987,6 +1021,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
     && d.origin !== "migrate" && !to.some((t) => t.kind === "wizard") && hasMonitor(s) && perceptronWanted(s)
     && d.via !== "web" // web 输入框发的话目标明确 (当前 room 的 host / 点名成员), 一律不经感知: 即使绑定的 room 里有 monitor, 也直达 host
     && !isWebRoom(s.id); // web 1:1 = 人直接对这个 wizard 说, 不经感知: 即使历史上有 monitor 入过座, 无点名人话也直接交 host
+  const self = isSelfRow(s, d.kind, d.author, to, re);
   const seq = s.seq + 1;
   const draftRow: MsgRow = {
     op: "msg", at: ctx.now, room: s.id, id: msgIdOf(s.id, seq), seq, author: d.author, ord: member?.ord ?? 0, speak,
@@ -994,6 +1029,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
     ...(d.mention ? { mention: d.mention } : {}), ...(d.atOthers?.length ? { atOthers: d.atOthers } : {}), ...(d.post ? { post: d.post } : {}), ...(d.src ? { src: d.src } : {}), ...(toMonitor ? { monitor: true as const } : {}),
     ...(closes.length ? { closes } : {}), wake: [], ...(d.interrupt ? { interrupt: true } : {}),
     ...(d.for ? { for: d.for } : {}), ...(d.after?.length ? { after: d.after } : {}), ...(d.planId ? { planId: d.planId } : {}),
+    ...(self ? { self: true as const } : {}),
     ...(d.files?.length ? { files: d.files } : {}), origin: d.origin, ...(d.via ? { via: d.via } : {}), ...(d.ext ? { ext: d.ext } : {}),
     ...(d.bubble ? { bubble: d.bubble } : {}), ...(d.sys ? { sys: d.sys } : {}),
     ...(d.unverified?.length ? { unverified: d.unverified } : {}),
@@ -1042,6 +1078,76 @@ export const wakeTargets = (s: RoomState, row: MsgRow, ctx: Pick<JudgeCtx, "clos
   return out;
 };
 
+// ── 原位修改 (amend) ───────────────────────────────────────────────────
+
+export interface AmendDraft { by: Who; msg: string; text?: string; after?: string[]; to?: Who }
+export interface AmendCtx {
+  now: number;
+  /** 直属 parent 判定 (与 JudgeCtx.isParent 同口径)。 */
+  isParent?: (parent: Who, child: Who) => boolean;
+  /** 一条消息的 after (跨 room); 认不出这条消息 = undefined。缺省只查本 room。 */
+  afterOf?: (msg: string) => readonly string[] | undefined;
+}
+export type AmendVerdict =
+  | { ok: true; op: AmendOp; holder?: Who; changed: Array<"text" | "after" | "to"> }
+  | { ok: false; status: 400 | 403 | 409; reason: string };
+
+/** after 改成 `next` 后, 从它们出发沿 after 能不能走回 `msg` (成环)。 */
+const afterReaches = (msg: string, next: readonly string[], afterOf: (id: string) => readonly string[] | undefined): boolean => {
+  const seen = new Set<string>();
+  const walk = (ids: readonly string[]): boolean => ids.some((id) => {
+    if (id === msg) return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return walk(afterOf(id) ?? []);
+  });
+  return walk(next);
+};
+
+/** 谁能改一条开着的 duty: 提问方 (作者) / 本 room 的 host / 处理人的直属 parent / 人。纯函数, 不落盘。 */
+export const judgeAmend = (s: RoomState, d: AmendDraft, ctx: AmendCtx): AmendVerdict => {
+  const fail = (status: 400 | 403 | 409, reason: string): AmendVerdict => ({ ok: false, status, reason });
+  const row = s.byId.get(d.msg);
+  if (!row) return fail(400, "amend 的消息不在这个 room: " + d.msg);
+  if (row.kind !== "ask" && row.kind !== "task") return fail(400, d.msg + " 不是 chat_ask 开的 duty (" + row.kind + "), 不能改");
+  const open = openDuties(s).filter((x) => x.msg === d.msg && (x.kind === "ask" || x.kind === "task"));
+  if (!open.length) return fail(409, d.msg + " 已经关账, 不能改 —— 要重做就重新 chat_ask");
+  const holders = open.map((x) => holderOf(s, x)).filter((w): w is Who => !!w);
+  const allowed = d.by.kind === "human" || sameWho(row.author, d.by) || sameWho(roomHost(s), d.by)
+    || holders.some((h) => !!ctx.isParent?.(d.by, h));
+  if (!allowed) return fail(403, "只有提问方 / 本 room 的 host / 处理人的直属 parent 能改这条 duty");
+  const memberOf = s.members.get(whoKey(d.by));
+  if (d.by.kind === "wizard" && !memberOf) return fail(403, "非成员不能改");
+
+  const text = d.text === undefined ? undefined : d.text.trim();
+  if (text !== undefined && !text) return fail(400, "text 不能改成空");
+  const afterOf = (id: string): readonly string[] | undefined => ctx.afterOf?.(id) ?? (s.byId.has(id) ? s.byId.get(id)!.after ?? [] : undefined);
+  const after = d.after === undefined ? undefined : [...new Set(d.after)];
+  if (after) {
+    if (after.includes(d.msg)) return fail(400, "after 不能指向自己");
+    const unknown = after.filter((id) => id !== FAKE_AFTER_ID && afterOf(id) === undefined);
+    if (unknown.length) return fail(400, "after 里这些消息认不出: " + unknown.join(", "));
+    if (afterReaches(d.msg, after, afterOf)) return fail(409, "after 成环: 前置链最终依赖这条 duty 自己");
+  }
+  if (d.to) {
+    if (open.length !== 1) return fail(409, "这条 duty 有多个处理人, 不能原位改派 (先 canceled 再重开)");
+    if (d.to.kind !== "wizard" || !s.members.has(whoKey(d.to))) return fail(409, "改派的对象必须是本 room 的 wizard 成员: " + d.to.id);
+  }
+  const to = d.to && !sameWho(holders[0], d.to) ? d.to : undefined;
+  const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+  const changed: Array<"text" | "after" | "to"> = [
+    ...(text !== undefined && text !== row.text ? ["text" as const] : []),
+    ...(after && !sameList(after, row.after ?? []) ? ["after" as const] : []),
+    ...(to ? ["to" as const] : []),
+  ];
+  if (!changed.length) return fail(400, "没有要改的 (text / after / to 都与现状相同或没给)");
+  return {
+    ok: true, changed, holder: to ?? holders[0],
+    op: { op: "amend", at: ctx.now, room: s.id, duty: d.msg, by: d.by,
+      ...(changed.includes("text") ? { text } : {}), ...(changed.includes("after") ? { after } : {}), ...(to ? { to } : {}) },
+  };
+};
+
 // ── 离开 (§4): 人提的账交给下一位 host, 其余由 daemon 写 canceled ──────
 
 /** 成员离开要落的行。每条它名下 (静态槽位) 未关的 duty:
@@ -1075,7 +1181,7 @@ export const leaveOps = (s: RoomState, who: Who, by: Who, now: number, why = "")
       op: "msg", at: now, room: s.id, id: msgIdOf(s.id, seq), seq, author: DAEMON, ord: 0, speak: "daemon",
       kind: "reply", text: "[corps] " + who.id + " 已离开" + (why ? " (" + why + ")" : "") + ", 这条没有答案了", re: [msg],
       status: "canceled", closes: ds.map((d) => d.key), wake: asker.kind === "wizard" && !sameWho(asker, who) ? [asker.id] : [],
-      origin: "daemon", sys: "left",
+      origin: "daemon", sys: "left", ...(ask?.self ? { self: true as const } : {}),
     } satisfies MsgRow);
   }
   return [...rows, ...moves, { op: "leave", at: now, room: s.id, who, by, ...(why ? { why } : {}) }];

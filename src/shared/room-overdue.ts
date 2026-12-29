@@ -154,6 +154,10 @@ export const ballElsewhere = (s: RoomState, d: Duty, holder: Who, closedDone: (m
     ? "wizard" : false;
 };
 
+/** 自派步骤还在排队 (holder 即 asker ∧ 前置未满足): 没人在等它, 也没人该被催 —— 逾期 / 看板都不当停滞。 */
+export const queuedSelf = (d: Duty, holder: Who, closedDone: (msg: string) => boolean): boolean =>
+  sameWho(holder, d.asker) && !!d.after?.length && !afterSatisfied(d.after, closedDone);
+
 /** 退避的锚点: 最后一条非 progress 的实质行 (holder 的 need / error / 提问者的补充 ...); progress 与 daemon 行不算。 */
 const anchorOf = (s: RoomState, d: Duty, holder: Who): number => Math.max(
   d.at, d.movedAt ?? 0,
@@ -219,7 +223,7 @@ export const overdueDue = (
     // 引导化身 / 未绑定幽灵房: 不催 (催它只会把同一个问题再问一遍)。
     if (quietWizard(holder.id, s.id) || (duty.asker.kind === "wizard" && quietWizard(duty.asker.id, s.id))) return [];
     // 下游还开着: 先催下游 (它自己也在这一轮被逐条判定), 上游两级都不催。
-    if (openChild(duty.msg)) return [];
+    if (openChild(duty.msg) || queuedSelf(duty, holder, closedDone)) return [];
     const last = lastActivity(s, duty, holder, descendantActivity, sessionActivity);
     const idleMs = now - last;
     const ball = ballElsewhere(s, duty, holder, closedDone);
@@ -264,7 +268,7 @@ export const overdueStateOf = (
   if (holder.kind === "human") {
     return { overdue: !(duty.asker.kind === "wizard" && !s.members.has(whoKey(duty.asker))) && past(o.groupMs), idleMs };
   }
-  if (holder.kind !== "wizard" || !known(holder.id) || openChild(duty.msg)) return { overdue: false, idleMs };
+  if (holder.kind !== "wizard" || !known(holder.id) || openChild(duty.msg) || queuedSelf(duty, holder, closedDone)) return { overdue: false, idleMs };
   const ball = ballElsewhere(s, duty, holder, closedDone);
   if (ball === "human") return { overdue: false, idleMs };
   return { overdue: past(o.groupMs) || (ball === false && past(o.remindMs)), idleMs };
@@ -283,7 +287,7 @@ export const parkedOverdue = (
   o.groupMs <= 0 ? [] : openDuties(s).flatMap((duty): OverdueHit[] => {
     const holder = holderOf(s, duty);
     if (duty.kind === "join-req" || !holder || holder.kind !== "wizard" || !s.members.has(whoKey(holder)) || !known(holder.id)) return [];
-    if (openChild(duty.msg)) return [];
+    if (openChild(duty.msg) || queuedSelf(duty, holder, closedDone)) return [];
     if (ballElsewhere(s, duty, holder, closedDone) === "human") return [];
     const last = lastActivity(s, duty, holder, descendantActivity);
     const idleMs = now - last;

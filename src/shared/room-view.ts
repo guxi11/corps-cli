@@ -219,6 +219,10 @@ export interface RoomMsg {
   speak: SpeakBasis;
   kind: MsgKind;
   text: string;
+  /** 这一行被 amend 原位改过的时刻 (text / after / to 已是改后的)。 */
+  amendedAt?: number;
+  /** 自派行 (plan 的一步 = 开给自己的 duty): 只记账, 不进企微。 */
+  self?: true;
   to?: Who[];
   re?: string[];
   status?: ReplyStatus;
@@ -246,7 +250,7 @@ export const originOf = (m: MsgRow): Pick<RoomMsg, "src" | "srcClass"> => {
 
 export const toRoomMsg = (m: MsgRow, n: RenderNames): RoomMsg => ({
   id: m.id, seq: m.seq, at: m.at, room: m.room, author: m.author, authorName: n.nameOf(m.author), ord: m.ord, speak: m.speak,
-  kind: m.kind, text: rowText(m), ...(m.to?.length ? { to: m.to } : {}), ...(m.re?.length ? { re: m.re } : {}),
+  kind: m.kind, text: rowText(m), ...(m.amendedAt ? { amendedAt: m.amendedAt } : {}), ...(m.self ? { self: true as const } : {}), ...(m.to?.length ? { to: m.to } : {}), ...(m.re?.length ? { re: m.re } : {}),
   ...(m.status ? { status: m.status } : {}), ...(m.files?.length ? { files: m.files } : {}), origin: m.origin,
   ...(m.sys ? { sys: m.sys } : {}), ...(m.unverified?.length ? { unverified: m.unverified } : {}), ...(m.bubble ? { bubble: true } : {}), ...originOf(m),
 });

@@ -237,6 +237,9 @@ const offspringShape = {
   room: z.string().optional().describe(ROOM_DOC + " 给了就让它在那个 room 里入座 (via spawn, 免审) 并把这件活落在那儿 (你须是该 room 成员; 认不出 / 不是成员在生之前就拒, 派活失败回包 dispatched:false + dispatchError); 省略 = 你的 room。"),
 };
 
+/** 旧 plan 记录的入参 (title / tasks / requestId), 只为兼容旧写法; title 在这里是可选的 —— 新写法不带它。 */
+const PlanLegacyShape = { ...PlanInputSchema.shape, title: PlanInputSchema.shape.title.optional() };
+
 type Offspring = { lead?: boolean; description: string; name?: string; task?: string; taskFile?: string; params?: Record<string, string>; from?: string; cwd?: string; chat?: string; room?: string; model?: string; effort?: string; tier?: string; planId?: string; for?: string };
 
 const bear = (tool: string, inherit: boolean) => async (a: Offspring) => {
@@ -356,10 +359,26 @@ export const createCorpsServer = (): McpServer => {
   );
 
   server.registerTool("plan_create", {
-    title: "Create a plan",
-    description: "为复杂任务创建自己的可变 DAG 计划。计划只记录状态，不自动派活或验收；可先创建空任务图，再逐步补全。task.executor 可选，写执行者成员的全局名字 (.name，带不带点都行)，由你自己指派 —— daemon 不自动填。节点可标 kind / writes / oracle; 回包的 shape (依赖图宽度与关键路径) 与 warnings 是只读体检, 不拦写入。",
-    inputSchema: PlanInputSchema.shape,
-  }, async (a) => unwrap("plan_create", await daemonPost("/plans/create", a as Record<string, unknown>)));
+    title: "Create a plan (a batch of self-dispatched duties)",
+    description: "为复杂任务立计划 = 一次开出 N 条 duty 给自己 (或指定成员): 每步 `{key, text, after?: [前面步骤的 key], to?, oracle?}`, 按序落账, 回 key → 消息 id。`after` 只许指前面的步骤 (或已有 duty 的完整消息 id), 前置全 done 之前该步不唤醒, 前置 done 后 daemon 恰叫醒处理人一次 (「轮到你了」); `to` 缺省 = 你自己 (自派步骤只记账, 不进企微、不算回合末欠账)。轮到某步时自己做, 或 chat_ask / delegate 派子件 (带 `for=<该步 id>`), 做完 chat_reply done 关该步; 步骤要改就 chat_ask 带 `amend=<id>` 原位改 text / after / to, 不想做了 chat_reply canceled。`for` 缺省 = 本轮唤醒你的那条 duty (这些步骤挂在它名下); `room` 缺省 = 本轮缺省 room。`oracle` 写进该步正文 (判据)。(旧写法 title / tasks 仍可用, 走旧 plan 记录 —— 已弃用, 不要新开。)",
+    inputSchema: {
+      room: z.string().optional().describe(ROOM_DOC),
+      for: z.string().optional().describe(FOR_DOC),
+      steps: z.array(z.object({
+        key: z.string().describe("步骤代号 (本次调用内唯一), 供后面步骤的 after 引用"),
+        text: z.string().describe("这一步要做什么 (写清目标与交付)"),
+        after: z.array(z.string()).optional().describe("前置: 前面步骤的 key (或已有 duty 的完整消息 id)"),
+        to: z.union([z.string(), z.array(z.string())]).optional().describe("执行者; 缺省 = 你自己 (自派步骤)"),
+        oracle: z.string().optional().describe("判据: 证明这一步做完的命令或标准"),
+      })).optional(),
+      ...PlanLegacyShape,
+    },
+  }, async (a) => {
+    const { steps, room, for: lineage, ...legacy } = a as { steps?: unknown[]; room?: string; for?: string } & Record<string, unknown>;
+    if (steps) return unwrap("plan_create", await daemonPost("/room/steps", { steps, ...(room ? { room } : {}), ...(lineage ? { for: lineage } : {}) }));
+    if (typeof legacy.title !== "string" || !legacy.title.trim()) return fail("plan_create failed: 给 steps (新写法), 或 title + tasks (旧写法)");
+    return unwrap("plan_create", await daemonPost("/plans/create", legacy));
+  });
   server.registerTool("plan_get", {
     title: "Get a plan",
     description: "读取 plan 完整任务图、依赖、进度和当前 revision。",
@@ -410,8 +429,9 @@ export const createCorpsServer = (): McpServer => {
         "向 room 里的一个或多个成员开一条 duty —— 派活、提问、催一件没交代的事都走它; 也可点名本 room 的人 (`human:<userid>`) 向人提问 —— 人名下的 duty 不用 chat_reply, 人在本 room 的下一句话就关账 (带企微引用只关被引用的那条) 并唤醒你, 不需要了就对那条 id chat_reply canceled / passed。对方只能用 chat_reply 交代 (done / passed / canceled 才关账)。缺省 room 的落点: `to` 全是本 room 成员 → 本 room; 单个 `to` 不是成员 → 自动落你和它的 dm room; 多个 `to` 里有不在本 room 的 agent → 按成员集合 {你 + 它们} 复用或新开一个 adhoc (你是 host, 不会把它们拉进缺省群; 这条分支里 `interrupt` 只给被点名者的直属 parent); `to` 里含人且不全在缺省 room → 400, 要先在同一个 room。回包的 `id` 就是这一行的消息 id, 之后可以用 room_read 查、用 chat_reply 答; 回包还带落定的收件人名 (`name` / `names`)。" + DISPATCH_SAID_DOC + RESULT_IS_JSON_TEXT,
       inputSchema: currentAddressSchema({
         room: z.string().optional().describe(ROOM_DOC),
-        to: z.union([z.string(), z.array(z.string())]).describe(TO_DOC),
-        text: z.string().optional().describe("(必填) 这件活 / 这一问的正文。写清目标、交付与验收; 对方看不到你这一轮的上下文 —— 但它和你在同一个 room 时人说过的原话它看得到, 别复述 (要指就写那条消息 id); 只有它看不到那条话 (dm / adhoc / 不在那个 room) 才带原话。"),
+        to: z.union([z.string(), z.array(z.string())]).optional().describe(TO_DOC + " 开新 duty 时必填; 带 `amend` 时 = 改派给这一个成员。"),
+        amend: z.string().optional().describe("原位修改一条仍开着的 duty (填它的消息 id) —— 不开新账: `text` 换正文、`after` 整份换前置 (无环; 空数组 = 清掉)、`to` 改派给另一个成员, 至少给一样。只有这条 duty 的提问方 / 本 room 的 host / 处理人的直属 parent 能改; 处理人不是你时 daemon 会叫醒它去读新的全文。省去「撤掉重开 + 下游级联重开」。"),
+        text: z.string().optional().describe("(开新 duty 时必填) 这件活 / 这一问的正文。写清目标、交付与验收; 对方看不到你这一轮的上下文 —— 但它和你在同一个 room 时人说过的原话它看得到, 别复述 (要指就写那条消息 id); 只有它看不到那条话 (dm / adhoc / 不在那个 room) 才带原话。"),
         task: z.string().optional().describe("`text` 的别名 (delegate / spawn_wizard / clone_wizard 管正文叫 task); 请写 text。"),
         kind: z.enum(["ask", "task"]).optional().describe(ASK_KIND_DOC),
         after: z.array(z.string()).describe("前置: 这些消息 id 的 duty 全部 done 之前不唤醒它 (跨 room 也行)。省略 = 无前置。").optional(),
@@ -420,7 +440,17 @@ export const createCorpsServer = (): McpServer => {
         interrupt: z.boolean().optional().describe(INTERRUPT_DOC),
       }),
     },
-    async ({ room, to, text, task, kind, after, for: lineage, planId, interrupt }) => {
+    async ({ room, to, amend, text, task, kind, after, for: lineage, planId, interrupt }) => {
+      if (amend) {
+        const names = listArg(to);
+        return unwrapNoted("chat_ask", await daemonPost("/room/ask", {
+          amend,
+          ...(names?.list.length ? { to: names.list } : {}),
+          ...((text ?? task)?.trim() ? { text: (text ?? task)! } : {}),
+          ...(after ? { after } : {}),
+        }), [names?.unpacked ? UNPACKED_NOTE("to") : undefined]);
+      }
+      if (!to) return fail("chat_ask failed: to required (开新 duty 要点名; 只改一条已有的 duty 请给 amend)");
       const body = askText({ text, task });
       if (!body.ok) return fail(`chat_ask failed: ${body.error}`);
       const names = listArg(to)!;
