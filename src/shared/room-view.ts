@@ -221,7 +221,7 @@ export interface RoomMsg {
 }
 
 /** me-room 的人话行才有「发生地」: 账本行本来就带 src, 这里只是把它放进读侧输出, 不动账本格式。 */
-const originOf = (m: MsgRow): Pick<RoomMsg, "src" | "srcClass"> => {
+export const originOf = (m: MsgRow): Pick<RoomMsg, "src" | "srcClass"> => {
   if (!m.src || m.author.kind !== "human" || !m.room.startsWith("me:")) return {};
   const c = classifyRoom(m.src);
   return { src: m.src, srcClass: { kind: c.kind, kindShort: c.kindShort } };

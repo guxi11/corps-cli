@@ -2551,7 +2551,8 @@
   // me-room 里用户的话带「他在哪个 room 说的」(服务端 m.src, 账本行本来就有; 只有种类 m.srcClass, 名字不下发)。
   // 名字按本页看得到的 room 取 (roomById 是按查看范围裁过的世界): 看得到 = 「room 名 · 种类」且可点跳过去; 看不到 = 只给种类短代号, 不可点, 也不泄露 room 名。
   // 同一发生地连着说好几句只在第一句挂 (调用方传上一句的 src); 小号弱化字, 不进气泡, 不抢正文。
-  var originOf = function (m) { return m && m.src && m.author && m.author.kind === 'human' ? String(m.src) : ''; };
+  // 只有服务端给了 src 的行才有 (me-room 里的人话); 账本行与时间轴的注入行 (kind 'in') 同一口径。
+  var originOf = function (m) { return m && m.src ? String(m.src) : ''; };
   var originHTML = function (m, prevSrc) {
     var src = originOf(m);
     if (!src || src === prevSrc) return '';
@@ -2682,6 +2683,7 @@
       if (f.kind === 'note') return noteHTML(f);
       var room = f.roomLabel ? roomTagOf(f.room, f.roomLabel, f.inj && f.inj.id) : '';
       if (f.kind === 'in') {
+        var prevOrigin = lastSrc; if (originOf(f)) lastSrc = originOf(f);
         var inj = f.inj || null;
         var tags = (f.tags || []).map(function (t) { return chip(t, 'kind'); }).join('');
         // 注入拆出来的行: 账本行 id / 答的哪几行 / 交代状态都在头上一眼看到。
@@ -2702,7 +2704,7 @@
             room: room, to: toTagOf(f),
             tail: '<time>' + esc(fmtDay(f.ts)) + '</time>' + injchips + tags + raw
           }) +
-          bubbleHTML({ text: f.text, rems: f.rems }) + rawBody + '</article>';
+          bubbleHTML({ text: f.text, rems: f.rems }) + originHTML(f, prevOrigin) + rawBody + '</article>';
       }
       // 出一侧: 过程框在上, 写进账本的气泡在下, 每颗气泡头顶自带「我 → 群 → 说给谁」(见 spokenHTML)。
       // 过程框本身不挂头; 只有这一轮什么都没说出去时才在框上留一行头 (去向 = 私聊 / 谁), 否则框就无主了。
