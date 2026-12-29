@@ -39,18 +39,21 @@ assert.ok(!hasHeading(charter, "## 怎么干活: 编排"), "普通成员不带�
 assert.ok(!hasHeading(charter, "## 我是这个 room 的 host (L1)"), "普通成员不带 host 章");
 assert.ok(!hasHeading(charter, "## 我是这件活的 lead"), "普通成员不带 lead 章");
 assert.ok(!charter.includes("建 ultra 时必须同时拉一个 standard"), "普通成员不带 ultra 配对规则");
-for (const tool of ["plan_create", "room_approve", "room_name", "room_bind", "room_unbind"]) {
+for (const tool of ["plan_create", "room_open({room, title, notice})", "room_bind", "room_unbind"]) {
   assert.ok(!charter.includes(tool), `executor charter must not advertise dispatch/host tool: ${tool}`);
 }
 // 命令面简化 (2026-12-29): 派活只剩 chat_ask / spawn 两个动词; 摘牌的旧名不进任何宪章 (别名只为缓存了旧表的 pane)。
 for (const text of [charter, lead, host, ultra])
-  for (const retired of ["delegate", "route_candidates", "spawn_wizard", "clone_wizard", "`notify`"])
+  for (const retired of ["delegate", "route_candidates", "spawn_wizard", "clone_wizard", "`notify`",
+    // 命令面二期 (2026-12-30): 并进别的工具的旧名同样不进宪章。
+    "room_approve", "room_name", "room_invite", "room_join", "room_members", "room_search", "read_channel", "room_duty_cancel",
+    "send_file", "set_workspace", "wizard_identity", "cancel_task", "config_get", "config_set"])
     assert.ok(!text.includes(retired), `charter must not advertise retired tool: ${retired}`);
 for (const tool of ["spawn", "chat_ask", "plan_create"]) {
   assert.ok(lead.includes(tool), `lead charter must advertise dispatch tool: ${tool}`);
   assert.ok(host.includes(tool), `host charter must advertise dispatch tool: ${tool}`);
 }
-for (const tool of ["room_approve", "room_name", "room_bind", "room_unbind"]) {
+for (const tool of ["room_open({room, title, notice})", "room_bind", "room_unbind"]) {
   assert.ok(host.includes(tool), `host charter must advertise host tool: ${tool}`);
   assert.ok(!lead.includes(tool), `lead charter must not advertise host tool: ${tool}`);
 }
@@ -162,16 +165,8 @@ const expandSlashForms = (text: string) =>
   text.replace(/\b([a-z]+_)([a-z]+(?:\/[a-z]+)+)/g, (_m, prefix: string, rest: string) =>
     rest.split("/").map((s) => prefix + s).join(" "));
 // 豁免表: 不进 charter 的默认工具, 每项写明理由; 名字若已不在工具清单里, 测试同样失败 (防腐烂)。
-const charterExempt: Record<string, string> = {
-  // 只给新群引导化身用, 见 daemon/onboarding.ts GUIDE_TOOLS
-  onboard_bind: "onboarding guide only",
-  // 只给 room 的 monitor 用, 见 daemon/wizard.ts MONITOR_TOOLS + renderMonitorCharter
-  room_activate: "room monitor only",
-  // plan 记录已退役, 三个桩只为在跑 pane 缓存的 schema; 不进任何宪章 (daemon 回「已退役」)。
-  plan_get: "retired stub",
-  plan_list: "retired stub",
-  plan_update: "retired stub",
-};
+// (只给引导 / perceptron 的 onboard_bind / room_activate 按角色挂载, 默认面本来就不列; plan 桩只挂给 tools/call。)
+const charterExempt: Record<string, string> = {};
 {
   const registered = await toolNames();
   // 按角色装配: 默认工具不必挤进同一份宪章, 但每个工具至少要在它能用的那类角色宪章里列出

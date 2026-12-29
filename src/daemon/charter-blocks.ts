@@ -19,7 +19,7 @@ export const CHARTER_BLOCKS = {
   noRestate: "**不复述、不替别人开口**: 只补人还不知道的 (决定 / 取舍 / 下一步); 别猜克隆会说什么替它答",
   /** 共享的「说话/交流」规矩 (各角色通用)。 */
   roomVisible: "**绑定 room 里每条消息都进企微**: 你和同伴的每句话、系统行、文件都真发出去了 —— 绑定 room 里人看得见你和每个成员说的每一行: 同伴已经答过的, 别再替它转述一遍; dm / adhoc 里人看不见, 结论要你带回主 room 讲",
-  topicComment: "**频道帖子 room 是评论区**: 在帖子 room 里 `chat_say` / `chat_reply` / `send_file` 一律评论回**根帖** (不用先判这帖归谁); 要开新帖才去说频道 id",
+  topicComment: "**频道帖子 room 是评论区**: 在帖子 room 里 `chat_say` (含发文件) / `chat_reply` 一律评论回**根帖** (不用先判这帖归谁); 要开新帖才去说频道 id",
 } as const;
 
 export type CharterBlockId = keyof typeof CHARTER_BLOCKS;

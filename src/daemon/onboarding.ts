@@ -554,10 +554,10 @@ export const guideCandidatesOf = (classes: readonly ClassRecord[]): GuideCandida
  *  不截断 (引导话术才截, 那里是塞给没有读工具的引导化身); 没有候选 = 明说没有, 不回空串。 */
 export const renderClassCatalog = (cs: readonly (GuideCandidate & { instances?: readonly string[] })[]): string =>
   cs.length
-    ? "领主 (" + cs.length + "): 绑定写领主名, 例如 `config_set chatPolicy.<本 room 全 id>.steward = <领主名>` (单聊 / 群 / 话题群同一条路, 不用 set_workspace)\n"
+    ? "领主 (" + cs.length + "): 绑定写领主名, 例如 `config({path:\"chatPolicy.<本 room 全 id>.steward\", value:\"<领主名>\"})` (单聊 / 群 / 话题群同一条路, 不用换工作区)\n"
       + cs.map((c) => "· " + c.name + (c.workspace ? " @ " + c.workspace : "") + (c.description ? " — " + c.description : "")
         + (c.instances?.length ? " · 分身 " + c.instances.join(" ") : "")).join("\n")
-    : "本机还没有领主 —— 给目录新建 (群里走引导; 单聊 / 已有会话用 set_workspace 换目录)";
+    : "本机还没有领主 —— 给目录新建 (群里走引导; 单聊 / 已有会话用 handoff({brief, cwd}) 换目录)";
 
 const CANDIDATE_MAX = 8;
 

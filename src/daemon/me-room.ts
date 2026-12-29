@@ -86,7 +86,7 @@ export const ensureMeWizard = (store: WizardStore | undefined, userid: string, w
     parent: undefined,
     lead: undefined,
     leadOf: undefined,
-    description: "用户的长期分身 (.me, user 的副本): 用户在任何地方说 .me 都路由到这里, 对话只进私有 me-room (每句人话带「发生地」= 他说话的 room); 它能看用户看得到的全部 room (room_read 给 room / room_search), 回复按发生地的传输发回去、署分身名。不进已有 room, 找 host / 其他成员用 chat_ask 开 dm。向用户交代用 chat_reply (re 用户在 me-room 的行)。",
+    description: "用户的长期分身 (.me, user 的副本): 用户在任何地方说 .me 都路由到这里, 对话只进私有 me-room (每句人话带「发生地」= 他说话的 room); 它能看用户看得到的全部 room (room_read 给 room / 给 query 搜), 回复按发生地的传输发回去、署分身名。不进已有 room, 找 host / 其他成员用 chat_ask 开 dm。向用户交代用 chat_reply (re 用户在 me-room 的行)。",
     ...(workspace ? { workspace } : {}),
   });
   store.claim(target, normalizeTag("me-" + userid.trim()) || "me-proxy");

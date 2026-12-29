@@ -473,7 +473,7 @@ const parse = (s: { content: string }): J => JSON.parse(s.content);
   const file = await api.uploadFile(big("a.zip", 30), "stream", "a.zip");
   assert.ok(!file.ok && /文件 .*超过 30MB 上限/.test(file.reason), "文件 >30MB 报错: " + (file.ok ? "" : file.reason));
   const toolsSrc = (await import("node:fs")).readFileSync(new URL("../src/mcp/tools.ts", import.meta.url), "utf8");
-  assert.ok(/send_file[\s\S]*?企微 图片 \/ 视频 mp4 ≤10MB[\s\S]*?飞书 图片 ≤10MB、文件 ≤30MB/.test(toolsSrc), "send_file 描述按传输分开写上限");
+  assert.ok(/"chat_say"[\s\S]*?企微图片 \/ 视频 ≤10MB[\s\S]*?飞书图片 ≤10MB、文件 ≤30MB/.test(toolsSrc), "发文件 (chat_say file) 描述按传输分开写上限");
   ok("send_file 上限: 飞书图 10MB / 文件 30MB 预检 + 工具描述分传输");
 }
 {

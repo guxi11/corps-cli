@@ -80,10 +80,10 @@ const toolNames = async (): Promise<string[]> => {
 };
 {
   const base = await toolNames();
-  for (const n of ["chat_say", "chat_ask", "chat_reply", "room_open", "room_read", "room_members", "room_watch"]) {
+  for (const n of ["chat_say", "chat_ask", "chat_reply", "room_open", "room_read", "room_leave", "room_watch"]) {
     assert.ok(base.includes(n), "room 口子 " + n + " 在工具面");
   }
-  for (const gone of ["chat_members", "read_chat", "tell_peer"]) {
+  for (const gone of ["chat_members", "read_chat", "tell_peer", "room_members"]) {
     assert.ok(!base.includes(gone), gone + " 已退役");
   }
 }

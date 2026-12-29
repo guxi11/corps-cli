@@ -10,8 +10,16 @@ export type PrincipalTier = "full" | "readonly";
 
 /** readonly 也放行的非 corps 工具: 只读取外部信息 / 只读后台任务输出。其余不认识的 (第三方 MCP 等) 当写处理 —— 宁严勿宽。 */
 const READONLY_OK = new Set(["WebFetch", "WebSearch", "TaskOutput", "BashOutput", "TaskList", "TaskGet"]);
-/** corps 工具里 readonly 不许碰的: 改配置 (含自己的档位) 与换工作区。派活 / 说话类照常 (领主就靠 delegate 办事)。 */
+/** corps 工具里 readonly 不许碰的: 改配置 (含自己的档位) 与换工作区。派活 / 说话类照常 (领主就靠 chat_ask 办事)。
+ *  旧名 (别名期仍调得通) 整个拒; 合并后的工具按参数判写的那一面: config 给了 value / op = 改, handoff 给了 cwd = 换目录。 */
 const OURS_DENIED = new Set(["config_set", "set_workspace"]);
+const oursWrites = (short: string, input: unknown): boolean => {
+  if (OURS_DENIED.has(short)) return true;
+  const a = input !== null && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  if (short === "config") return a.value !== undefined || a.op !== undefined;
+  if (short === "handoff") return typeof a.cwd === "string" && a.cwd.trim() !== "";
+  return false;
+};
 
 /** 说话人 id 的可能写法: `user:abc` 与 `abc` 等价, 带命名空间的 (`feishu:ou_x`) 原样。 */
 const idForms = (who: string): string[] => [who, who.replace(/^user:/, ""), who.startsWith("user:") ? who : `user:${who}`];
@@ -26,7 +34,7 @@ export const tierOf = (policy: Pick<ChatPolicy, "principals" | "principalTier">,
 
 /** readonly 下这个调用算不算「写 / 删 / 执行」(要拒)。 */
 const mutates = (toolName: string, toolInput: unknown): boolean => {
-  if (OURS_DENIED.has(stripMcpPrefix(toolName))) return true;
+  if (oursWrites(stripMcpPrefix(toolName), toolInput)) return true;
   const kind = kindOf(toolName, toolInput);
   if (kind === "free") return false;
   if (kind === "hands") return true;

@@ -107,7 +107,7 @@ import { pruneLeaveOps, selectRoomPrune } from "./room-prune.js";
 import { createOverdueScan } from "./room-overdue.js";
 import { createStaleGc, staleGcAutoDue } from "./room-stale-gc.js";
 import { ballElsewhere, buildClosedDone, buildDescendantActivity, overdueStateOf } from "../shared/room-overdue.js";
-import { judgeDutyCancel } from "./room-duty-cancel.js";
+import { judgeDutyCancel, replyDetour } from "./room-duty-cancel.js";
 import { openDeliveryLog } from "./delivery-log.js";
 import { makeNewSessionNoteHook, resolveReplyRe } from "./room-glue.js";
 import { isStale } from "../shared/duty-tree.js";
@@ -192,7 +192,7 @@ import {
   type WizardBrief,
   type WizardRecord,
 } from "./wizard.js";
-import { faceRefusal } from "./tool-face.js";
+import { faceOf, faceRefusal } from "./tool-face.js";
 import { activeRows, bindNoticeBox, createNoticeBox, createSeenRing, gcSeen, chatAudience, hears, type Notice, type Subject, type Part, type SeenRow, type TimedSnapRow, type Via } from "./notices.js";
 import { cacheTouchMs, cacheTtlSec, contextMaterials, firstStamp, lastContextTokens, lastExchange, lastModel, recentAsks } from "./peers.js";
 import { expandHome } from "../shared/paths.js";
@@ -820,7 +820,8 @@ const main = async (): Promise<void> => {
   // onToolsListMissing: initialize 后 30s 没见 tools/list → 在它会话的下一次注入挂一行提示
   // (实现挂在下面 notices 就绪之后, 这里只留钩子)。
   let mcpToolGap: ((ident: { sessionId?: string; tmuxPane?: string }) => void) | undefined;
-  registerMcpHttp(http, { tokenOk, log: log.child({ mod: "mcp-http" }), onToolsListMissing: (ident) => mcpToolGap?.(ident) });
+  let mcpFace: ((ident: { sessionId?: string; tmuxPane?: string }) => ReadonlySet<string> | undefined) | undefined;
+  registerMcpHttp(http, { tokenOk, log: log.child({ mod: "mcp-http" }), onToolsListMissing: (ident) => mcpToolGap?.(ident), faceOf: (ident) => mcpFace?.(ident) });
   const guarded = (h: Handler): Handler => async (req, res, url, ctx) => {
     if (tokenOk(req)) return h(req, res, url, ctx);
     json(res, 403, { ok: false, reason: `这条路由要出示 ${DAEMON_TOKEN_FILE} 里的口令 (header ${DAEMON_TOKEN_HEADER}); 正在跑的成员若是旧版 MCP 进程, 重开会话即可` });
@@ -891,6 +892,8 @@ const main = async (): Promise<void> => {
       if (pane) return m.targetForPane(pane) ?? "";
       return b.sessionId?.trim() ? m.targetForSession(b.sessionId.trim()) ?? "" : "";
     };
+    // tools/list 按角色列: 受限会话 (引导 / perceptron) 只看得见自己的白名单 (tool-face.ts)。
+    mcpFace = (ident) => { const t = resolveSelf(ident); return t ? faceOf(wizardStore()?.get(t))?.tools : undefined; };
     // ── Session discovery / switching (conversational, via MCP tools) ───────
     // GET /sessions/list — enumerate live claude sessions in tmux + a one-line
     // "what is it doing" summary each, with a stable animal-emoji label. The
@@ -1401,8 +1404,8 @@ const main = async (): Promise<void> => {
     });
 
     // 频道历史 (read_channel): 注入的上下文不够时, wizard 自己按频道翻 / 搜。
-    http.register("POST /channel/read", async (req, res) => {
-      const raw = (await readBody(req)) as { topic?: string; query?: string; limit?: number; since?: string; until?: string };
+    /** 频道历史 (企微 topic / 飞书 / Slack 话题群)。room_read 给频道 id 时也落到这里 (旧 read_channel 的路由保留)。 */
+    const channelRead = async (res: import("node:http").ServerResponse, raw: { topic?: string; query?: string; limit?: number; since?: string; until?: string }): Promise<void> => {
       const topic = String(raw.topic ?? "").trim();
       if (!topic) { json(res, 400, { ok: false, reason: "给一个频道: `chat:<topic_id>` 或裸 topic_id (频道消息的上下文头里有 topic=)" }); return; }
       // .me 只读用户参与过的 room 所属的频道 (频道历史含他没出现过的帖子, 但频道本身他在里面; 他没出现过的频道一律不给)。
@@ -1442,7 +1445,17 @@ const main = async (): Promise<void> => {
         ...(until !== undefined ? { until } : {}),
       });
       json(res, r.ok ? 200 : 400, r);
-    });
+    };
+    http.register("POST /channel/read", async (req, res) => channelRead(res, (await readBody(req)) as Parameters<typeof channelRead>[1]));
+    /** 一个 room 引用是不是**频道** (企微频道 id / 已认出的话题群, 或传输说它是容器): 频道本身没有 room,
+     *  读它 = 读频道历史, 说它 = 开新帖。 */
+    const channelReadRef = async (ref: string | undefined): Promise<string | undefined> => {
+      const raw = (ref ?? "").trim();
+      if (!raw) return undefined;
+      const known = newPostTopicOfRef(raw, (x) => roomResolve(x).room, (base) => channelOf(cfg, base));
+      if (known) return raw;
+      return isForeignId(raw) && (await registry.of(raw)?.isContainer?.(raw).catch(() => false)) ? raw : undefined;
+    };
 
     // 跟另一个 wizard 说一句话 (chat_ask): 「说」而不是「发送并等待」, 调用方写进 room 账本就返回,
     // 对方干完用 chat_reply 交代 (room 账本上的 duty 关账)。
@@ -1466,7 +1479,7 @@ const main = async (): Promise<void> => {
     /** 原地交接被拒的统一说法: 为什么不行 + 还能走的路。拒绝发生在写任何交接记录之前 ——
      *  一次按下去却认不出结果的 /clear, 只会换来一条假的 restarting 墓碑。 */
     const inPlaceClearRefusal = (why?: string): string =>
-      `原地 handoff 已拒绝 (上下文未清空, 也没留交接记录): ${why ?? "这个后端没有可核验的原地 /clear 完成信号"}。还能走: ① 想换目录的话 set_workspace({cwd}) 先记下 (此后新会话生效), 再 handoff —— daemon 在新 CLI 进程的新目录接简报; ② 让人在 CLI 里发 /new 另起会话, 再在该会话里接着干。`;
+      `原地 handoff 已拒绝 (上下文未清空, 也没留交接记录): ${why ?? "这个后端没有可核验的原地 /clear 完成信号"}。还能走: ① 想换目录的话 handoff({brief, cwd}) —— daemon 在新 CLI 进程的新目录接简报; ② 让人在 CLI 里发 /new 另起会话, 再在该会话里接着干。`;
 
     /** 交接自己: 调用即受理 —— 简报由调用方给, daemon 排队等它这一轮说完后再动手; 已有一场在
      *  执行就排队到它之后 (不拒绝), 残余失败记录不参与 self 准入 (见 handoff.ts)。/handoff 点名
@@ -2215,7 +2228,7 @@ const main = async (): Promise<void> => {
           }, me, to, opts.autoAdhoc.interrupt);
           return "room" in r ? { room: r.room } : r;
         }
-        return { status: 400, reason: "多个 to 里有缺省 room 之外的人 — 先 room_open / room_invite, 或显式给 room" };
+        return { status: 400, reason: "多个 to 里有缺省 room 之外的人 — 先 room_open (给 room 就是往已有 room 拉人), 或显式给 room" };
       }
       if (d.room) return { room: d.room };
       return { status: 400, reason: d.many.length > 1
@@ -2498,6 +2511,10 @@ const main = async (): Promise<void> => {
         return;
       }
       const replyText = (b.text ?? "").toString();
+      // 两种旧入口并进 chat_reply (命令面二期: room_approve / room_duty_cancel), 各走原来的判定 (replyDetour)。
+      const detour = roomState(rooms[0]!) ? replyDetour(roomState(rooms[0]!)!, re, me, status) : undefined;
+      if (detour?.kind === "approve") { approveJoin(res, me, re[0]!, detour.accept, (b as { history?: unknown }).history, replyText); return; }
+      if (detour?.kind === "cancel") { dutyCancel(res, me, re[0]!, replyText.trim()); return; }
       // 验收证据核验 (judge 之前, judge 保持纯): 处理人在 task 类 duty 上交 done, 交代里点名的 commit / ARTIFACT 要核得到。
       // warn = 行上记 unverified 不拒收; block = 409; 逃生口 = 正文里写 evidence:skip。
       const evMode = (cfg.rooms?.evidence?.mode ?? "warn") as EvidenceMode;
@@ -2580,7 +2597,7 @@ const main = async (): Promise<void> => {
       if (inv.error) { json(res, 400, { ok: false, reason: inv.error }); return; }
       const id = openAdhoc(me, inv.who!, (b.title ?? "").toString().trim());
       json(res, 200, { ok: true, room: id, id, members: [me, ...inv.who!].map(roomNameOf),
-        ...((b.title ?? "").toString().trim() ? {} : { hint: "这个 room 没有名字, rolepage 上只显示成员名; 用 room_name 补一个, 写它在干什么" }) });
+        ...((b.title ?? "").toString().trim() ? {} : { hint: "这个 room 没有名字, rolepage 上只显示成员名; 用 room_open({room, title}) 补一个, 写它在干什么" }) });
     });
     /** 改群公告 (空串 = 清除): 落 notice 行 → 发一条 system 行 (绑定 room 会镜像进企微) → 在跑的 wizard 成员
      *  经 notices 带一行提示 (下一次注入随 system-reminder 到, 不唤醒)。权限由调用方判 (wizard 走 canNotice, 人走 /notice)。
@@ -2664,13 +2681,19 @@ const main = async (): Promise<void> => {
       if (refuseReception(res, "POST /room/invite", self)) return;
       const me = roomSelfOf(self);
       if (!me) { json(res, 400, { ok: false, reason: "caller 不在名册上, 没有 uid" }); return; }
-      const b = body as { room?: string; who?: string; history?: unknown };
+      const b = body as { room?: string; who?: string; history?: unknown; reason?: string };
       const r = roomResolve(b.room);
       if (r.error || !r.room) { json(res, 400, { ok: false, reason: r.error ?? "room required" }); return; }
       const s = roomOrReply(res, r.room);
       if (!s) return;
       const target = whoRefOf((b.who ?? "").toString());
       if (!target) { json(res, 400, { ok: false, reason: "认不出这个地址: " + (b.who ?? "") }); return; }
+      // 拉自己 = 申请加入 (room_open({room, with:[自己], reason}); 旧 room_join): 写 join-req 唤醒 host。
+      if (sameWho(target, me)) {
+        if (s.members.has(whoKey(me))) { json(res, 409, { ok: false, reason: "你已是 " + roomLabel(r.room) + " 的成员" }); return; }
+        roomReply(res, hub.append(r.room, { author: me, kind: "join-req", text: (b.reason ?? "").toString().trim() || "申请加入", origin: "tool" }));
+        return;
+      }
       if (!s.members.has(whoKey(me))) { json(res, 403, { ok: false, reason: "你不是 " + roomLabel(r.room) + " 的成员, 邀请不了别人" }); return; }
       if (s.members.has(whoKey(target))) { json(res, 409, { ok: false, reason: roomNameOf(target) + " 已是成员" }); return; }
       const host = roomHost(s);
@@ -2684,10 +2707,10 @@ const main = async (): Promise<void> => {
         return;
       }
       // 其余成员的邀请转成 join-req, 等 host 批 (room_approve)。
-      // history 在这条路上不生效: 入座时刻的可读范围由 host 在 room_approve 时选。
+      // history 在这条路上不生效: 入座时刻的可读范围由 host 批准时决定 (缺省 all)。
       const v = hub.append(r.room, { author: target, kind: "join-req", text: "受邀加入 (由 " + roomNameOf(me) + " 邀请)", origin: "tool" });
       if (v.ok && b.history !== undefined) {
-        json(res, 200, { ok: true, room: v.row.room, id: v.row.id, seq: v.row.seq, woke: v.row.wake, note: "已转成 join-req, 你给的 history 没有生效 — 由 host 在 room_approve 时选" });
+        json(res, 200, { ok: true, room: v.row.room, id: v.row.id, seq: v.row.seq, woke: v.row.wake, note: "已转成 join-req, 你给的 history 没有生效 — 由 host 批准时决定 (缺省 all)" });
         return;
       }
       roomReply(res, v);
@@ -2703,6 +2726,23 @@ const main = async (): Promise<void> => {
       if (r.error || !r.room) { json(res, 400, { ok: false, reason: r.error ?? "room required" }); return; }
       roomReply(res, hub.append(r.room, { author: me, kind: "join-req", text: (b.reason ?? "").toString().trim() || "申请加入", origin: "tool" }));
     });
+    /** host 批一条 join-req (旧 room_approve; 现在 = host 对 join-req chat_reply done / canceled)。 */
+    const approveJoin = (res: import("node:http").ServerResponse, me: Who, re: string, accept: boolean, history: unknown, text?: string): void => {
+      const roomId = re ? roomStore.roomOfMsg(re) : undefined;
+      const s = roomId ? roomState(roomId) : undefined;
+      const row = s?.byId.get(re);
+      if (!roomId || !s || !row || row.kind !== "join-req") { json(res, 400, { ok: false, reason: "re 要指向一条 join-req 消息 id" }); return; }
+      if (!sameWho(roomHost(s), me)) { json(res, 403, { ok: false, reason: "只有本 room 的 host 能批" }); return; }
+      if (accept) {
+        const at = Date.now();
+        const seen = seatSeenOps(s, row.author, at, history);
+        if (!Array.isArray(seen)) { json(res, 400, { ok: false, reason: seen.error }); return; }
+        hub.write(roomId, [{ op: "join", at, room: roomId, who: row.author, ord: s.nextOrd, via: "approve", by: me }, ...seen]);
+      }
+      // 批 / 驳都以 host 的 reply 落定那条 join-req duty, 申请人被唤醒看到结果。
+      roomReply(res, hub.append(roomId, { author: me, kind: "reply", re: [re],
+        text: text?.trim() || (accept ? "已批准入群, 欢迎 " + roomNameOf(row.author) : "未批准入群"), status: "done", statusGiven: true, origin: "tool" }));
+    };
     http.register("POST /room/approve", async (req, res) => {
       const { self, body } = await readPeerBody(req);
       if (READ_ROOM_FAIL(res, self)) return;
@@ -2712,22 +2752,7 @@ const main = async (): Promise<void> => {
       const b = body as { re?: string; accept?: boolean; history?: unknown };
       const approveRef = expandMsgRefs(self, [(b.re ?? "").toString().trim()]);
       if (approveRef.error) { json(res, 400, { ok: false, reason: approveRef.error }); return; }
-      const re = approveRef.ids![0] ?? "";
-      const roomId = re ? roomStore.roomOfMsg(re) : undefined;
-      const s = roomId ? roomState(roomId) : undefined;
-      const row = s?.byId.get(re);
-      if (!roomId || !s || !row || row.kind !== "join-req") { json(res, 400, { ok: false, reason: "re 要指向一条 join-req 消息 id" }); return; }
-      if (!sameWho(roomHost(s), me)) { json(res, 403, { ok: false, reason: "只有本 room 的 host 能批" }); return; }
-      const accept = b.accept !== false;
-      if (accept) {
-        const at = Date.now();
-        const seen = seatSeenOps(s, row.author, at, b.history);
-        if (!Array.isArray(seen)) { json(res, 400, { ok: false, reason: seen.error }); return; }
-        hub.write(roomId, [{ op: "join", at, room: roomId, who: row.author, ord: s.nextOrd, via: "approve", by: me }, ...seen]);
-      }
-      // 批 / 驳都以 host 的 reply 落定那条 join-req duty, 申请人被唤醒看到结果。
-      roomReply(res, hub.append(roomId, { author: me, kind: "reply", re: [re],
-        text: accept ? "已批准入群, 欢迎 " + roomNameOf(row.author) : "未批准入群", status: "done", statusGiven: true, origin: "tool" }));
+      approveJoin(res, me, approveRef.ids![0] ?? "", b.accept !== false, b.history);
     });
     http.register("POST /room/leave", async (req, res) => {
       const { self, body } = await readPeerBody(req);
@@ -2763,14 +2788,17 @@ const main = async (): Promise<void> => {
       if (refs.error) { json(res, 400, { ok: false, reason: refs.error }); return; }
       const re = refs.ids!;
       if (re.length !== 1) { json(res, 400, { ok: false, reason: "re 只收一条 (要收掉的那条 duty 的消息 id)" }); return; }
-      const msg = re[0]!;
+      dutyCancel(res, me, re[0]!, (b.reason ?? "").toString().trim());
+    });
+    /** 收一条卡死的 duty (旧 room_duty_cancel; 现在 = 提问者 / host 对它 chat_reply canceled)。 */
+    const dutyCancel = (res: import("node:http").ServerResponse, me: Who, msg: string, why: string): void => {
       const roomId = roomStore.roomOfMsg(msg);
       const s = roomId ? roomState(roomId) : undefined;
       if (!roomId || !s) { json(res, 400, { ok: false, reason: "认不出的消息 id: " + msg }); return; }
       // 提问者收自己问出去的账 = chat_reply canceled (judge 直接认, 没有逾期 / 处理人已结束的闸); 闸只留给 host 代收。
       const mineAsked = openDuties(s).find((d) => d.msg === msg && d.kind !== "join-req" && sameWho(d.asker, me));
       if (mineAsked) {
-        const why0 = (b.reason ?? "").toString().trim();
+        const why0 = why;
         const row = hub.append(roomId, { author: me, kind: "reply", re: [msg], status: "canceled", statusGiven: true, origin: "tool", text: why0 || "不需要了" });
         if (!row.ok) { json(res, row.status ?? 500, { ok: false, reason: row.reason }); return; }
         roomLog.info({ room: roomId, msg, by: me.id, why: why0 }, "room: 提问者撤回自己的 duty (room_duty_cancel → chat_reply canceled)");
@@ -2785,7 +2813,6 @@ const main = async (): Promise<void> => {
       });
       if (!v.ok) { json(res, v.status, { ok: false, reason: v.reason }); return; }
       const holderRec = wizards.byUid(v.holder.id);
-      const why = (b.reason ?? "").toString().trim();
       const row = hub.append(roomId, {
         author: DAEMON, kind: "reply", re: [msg], status: "canceled", statusGiven: true, origin: "daemon", sys: "duty-cancel",
         text: "[corps] " + roomNameOf(me) + " 收掉了这条"
@@ -2795,7 +2822,7 @@ const main = async (): Promise<void> => {
       if (!row.ok) { json(res, row.status ?? 500, { ok: false, reason: row.reason }); return; }
       roomLog.info({ room: roomId, msg, holder: v.holder.id, by: me.id, ended: v.ended, idleMin: Math.round(v.idleMs / 60_000), why }, "room: duty 被收掉");
       json(res, 200, { ok: true, room: roomId, msg, holder: holderRec?.name || v.holder.id, canceled: true, ...(row.row.wake.length ? { woken: true } : {}) });
-    });
+    };
     // CLI 的 Stop hook (hooks/stop.sh) 在它要结束这一轮时来问: 唤醒它的 duty 有没有交代。
     // 回 {decision:"block", reason} = 让它同一轮接着 chat_reply; 回 {} = 放行。认不出调用方也放行 ——
     // 这条路只能催, 不能把一个 pane 卡在「结束不了」里。
@@ -2816,6 +2843,12 @@ const main = async (): Promise<void> => {
       const extra = r.block ? handoffStopLine(self) : "";
       json(res, 200, r.block ? { decision: "block", reason: extra ? r.block + "\n\n" + extra : r.block } : {});
     });
+    /** room_read 头部的一行成员: 加入序、host、未决 duty 数。 */
+    const membersLine = (s: RoomState): string => {
+      const host = roomHost(s);
+      const names = [...s.members.values()].sort((a, b2) => a.ord - b2.ord).map((mm) => roomNameOf(mm.who) + (sameWho(host, mm.who) ? " (host)" : ""));
+      return "成员 " + names.length + ": " + names.join(" · ") + " — 未决 duty " + openDuties(s).length;
+    };
     http.register("POST /room/members", async (req, res) => {
       const { self, body } = await readPeerBody(req);
       if (READ_ROOM_FAIL(res, self)) return;
@@ -2916,7 +2949,14 @@ const main = async (): Promise<void> => {
       if (READ_ROOM_FAIL(res, self)) return;
       const me = roomSelfOf(self);
       if (!me) { json(res, 400, { ok: false, reason: "caller 不在名册上, 没有 uid" }); return; }
-      const b = body as { room?: string; from?: string; since?: number | string; until?: number | string; limit?: number; all?: boolean; per?: number };
+      const b = body as { room?: string; from?: string; since?: number | string; until?: number | string; limit?: number; all?: boolean; per?: number; query?: string };
+      // room_read 一个动词三种读法 (命令面二期): room 是频道 → 频道历史 (旧 read_channel); 带 query → 搜全部 room (旧 room_search)。
+      const channel = await channelReadRef(b.room);
+      if (channel) {
+        await channelRead(res, { ...(body as Record<string, unknown>), topic: channel } as Parameters<typeof channelRead>[1]);
+        return;
+      }
+      if ((b.query ?? "").toString().trim()) { await roomSearch(res, self, { ...body, ...(b.from ? { name: b.from } : {}) } as PeerBody); return; }
       const now = Date.now();
       const r = b.room ? roomResolve(b.room) : { room: undefined as string | undefined };
       if (r.error) { json(res, 400, { ok: false, reason: r.error }); return; }
@@ -2940,13 +2980,13 @@ const main = async (): Promise<void> => {
         ...(b.per !== undefined ? { per: Number(b.per) } : {}),
         ...(b.all === true ? { all: true } : {}),
       }, { nameOf: roomNameOf, roomLabel }, now);
-      json(res, 200, { ok: true, text: view.text, shown: view.shown, total: view.total, ...(view.earlier ? { earlier: view.earlier } : {}) });
+      // 给了 room 时头部带一行成员 (旧 room_members): 读一个 room 时几乎总想知道谁在、谁是 host。
+      const head = r.room ? membersLine(states[0]!) + "\n" : "";
+      json(res, 200, { ok: true, text: head + view.text, shown: view.shown, total: view.total, ...(view.earlier ? { earlier: view.earlier } : {}) });
     });
     // 全部 wizard 的历史聊天 = 全部 room 账本 (room_read 给了 room 也不验成员, 读同一口径)。
     const coldScanSerial = createSerial();
-    http.register("POST /room/search", async (req, res) => {
-      const { self, body } = await readPeerBody(req);
-      if (READ_ROOM_FAIL(res, self)) return;
+    const roomSearch = async (res: import("node:http").ServerResponse, self: string, body: PeerBody): Promise<void> => {
       const b = body as { query?: string; name?: string; room?: string; since?: number | string; until?: number | string; limit?: number };
       const query = (b.query ?? "").toString().trim();
       if (!query) { json(res, 400, { ok: false, reason: "query required" }); return; }
@@ -2983,6 +3023,11 @@ const main = async (): Promise<void> => {
       const cold = await coldScanSerial(() => scanColdRooms(plan, rq, (id) => roomStore.readArchived(id), (st) => !scope || scope(st)));
       const view = renderRowMatches([...matchRowSearch(states, rq), ...cold.matches], rq, names, now, coldNote(cold));
       json(res, 200, { ok: true, text: view.text, shown: view.shown, total: view.total, ...(cold.scanned ? { coldScanned: cold.scanned } : {}) });
+    };
+    http.register("POST /room/search", async (req, res) => {
+      const { self, body } = await readPeerBody(req);
+      if (READ_ROOM_FAIL(res, self)) return;
+      await roomSearch(res, self, body);
     });
     http.register("POST /room/watch", async (req, res) => {
       const { self, body } = await readPeerBody(req);
@@ -5640,8 +5685,9 @@ const main = async (): Promise<void> => {
       json(res, 200, { ok: true, removed: renderTask(gone, state) });
     });
 
-    // 确认卡在请求里最多等 4 分钟 (留出 fetch 5 分钟收头的余量), 卡本身半小时有效。
-    const CONFIRM_INLINE_MS = 240_000;
+    // 确认卡在请求里最多等 45 秒, 卡本身半小时有效。上限要低于 MCP 回环的慢路由超时 (mcp/tools.ts SLOW_TIMEOUT_MS
+    // 60s): 以前等 4 分钟, 调用方 60s 就报超时 (34 天 20 次失败里 7 次), 而卡其实还挂着 —— 先回 pending 才对。
+    const CONFIRM_INLINE_MS = 45_000;
     const CONFIRM_TIMEOUT_MS = 30 * 60_000;
     // computeUsage 要扫一周的 transcript, 一分钟内的连问共用一份。
     let usageMemo: { at: number; u: TierUsage } | undefined;
@@ -5665,7 +5711,7 @@ const main = async (): Promise<void> => {
       return [
         "键写聊天名或 principal 都行, 落盘换成 principal:",
         ...set.map(line),
-        ...(rest ? [`其余 ${rest} 个已命名聊天没写, 按默认 (顶层模式关) —— 查某个: config_get({path:"chatPolicy.<聊天名>"})`] : []),
+        ...(rest ? [`其余 ${rest} 个已命名聊天没写, 按默认 (顶层模式关) —— 查某个: config({path:"chatPolicy.<聊天名>"})`] : []),
       ];
     };
     const configEvidence = (p: string[]): string[] => [
@@ -5800,7 +5846,7 @@ const main = async (): Promise<void> => {
           // 新加的调用方在第一次调用之前就要有口令文件可读 (agent 拿不到口令就发不出请求)。
           external.syncTokens();
           return now;
-        }, (now) => now.ok ? { what: `\`config_set ${now.path.join(".")}\``, self: caller, byHuman, reload: now.apply === "reload", after: charterUnder(now) } : undefined);
+        }, (now) => now.ok ? { what: `\`config ${now.path.join(".")}\``, self: caller, byHuman, reload: now.apply === "reload", after: charterUnder(now) } : undefined);
         return now.ok ? { ...now, charter: await note } : now;
       };
       const done = (now: Plan & { charter: string }): string =>
@@ -5837,7 +5883,7 @@ const main = async (): Promise<void> => {
         json(res, 200, { ok: true, text, confirmed: inline });
         return;
       }
-      void decided.then(async (yes) => notices.post([self], `config_set 的确认卡有结果了: ${await settle(yes)}`))
+      void decided.then(async (yes) => notices.post([self], `config 的确认卡有结果了: ${await settle(yes)}`))
         .catch((e: unknown) => log.warn({ err: errText(e) }, "config_set: 迟到的确认落盘失败"));
       json(res, 200, { ok: true, pending: true, text: `确认卡已发到群里, 还没人点 (卡 ${CONFIRM_TIMEOUT_MS / 60_000} 分钟内有效)。点了之后守护进程自动落盘, 结果会捎在你下一条收到的消息上 —— 不用重发。\n${renderPlan(pl)}` });
     }));

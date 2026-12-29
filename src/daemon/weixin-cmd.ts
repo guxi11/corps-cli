@@ -178,7 +178,7 @@ export const makeWxCommands = (d: CmdDeps) => async (ctx: WxCmdCtx, cmd: WxComma
   if (cmd.verb === "help") return ctx.reply(HELP);
   if (cmd.verb === "list") return ctx.reply(renderAccounts(cfg, wx.list()));
   if (cmd.verb === "bind") {
-    if (!cfg.weixin.enabled) return ctx.reply("[corps] 微信通道未开启: 先 `config_set weixin.enabled=true` (放权项, 会推卡确认), reload 后再 `/wx bind`");
+    if (!cfg.weixin.enabled) return ctx.reply("[corps] 微信通道未开启: 先 `config({path:\"weixin.enabled\", value:true})` (放权项, 会推卡确认), reload 后再 `/wx bind`");
     const r = wx.startBind(ctx.sender, cmd.name, wecomBindSink(d, ctx.chat), ctx.chat);
     return r.ok ? undefined : ctx.reply(`[corps] ${r.reason}`);
   }

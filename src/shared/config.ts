@@ -293,7 +293,7 @@ const Danger = z.object({
     + "判定口径 (任一过不了就照旧发卡): 相对路径 / ~ / $HOME 先展开, `..` 先归一再比, 再 realpath (软链指到 workspace 外不算); 带 $VAR / $(…) / 通配 / 子 shell / cd 之后的相对路径解不出, 不算; "
     + "workspace 根本身 (truncate .)、任何 `.git` 内目标、workspace 外的绝对路径不放行; find 须带筛选条件 (-name / -path / -newer / -mtime …), 无筛选的 `find . -delete` 照拦, -L / -follow / -fprint* / 非 rm 的 -exec 照拦。"
     + "只摘这两条规则 —— 同一条命令里的别的危险动作 (sudo / 强杀 / 凭据文件 …) 不受影响; rm / git 丢弃改动本来就不在危险名单里。false = 关掉, 回到只按命令文本判。"
-    + "仅对带会话 cwd 的 hook 调用生效 (CodeBuddy 原生框代按没有 cwd, 不适用)。热生效: 经 config_set 改立即生效。",
+    + "仅对带会话 cwd 的 hook 调用生效 (CodeBuddy 原生框代按没有 cwd, 不适用)。热生效: 经 config 工具改立即生效。",
   ),
   allowPatterns: z.array(z.string()).default([]).describe("豁免正则, 优先级最高 (整条调用放行, 粗粒度: 任一命令匹配则这次调用的所有危险规则一并豁免 —— 只想放行凭据文件的读 / 拷贝请用 credentialAllow)"),
   credentialAllow: z.array(z.union([
@@ -306,7 +306,7 @@ const Danger = z.object({
     "凭据文件白名单 (默认空): 只豁免内置「凭据文件」这一条规则, SSH 密钥 / 提权 / 强杀 / 删除等其他规则不受影响; 写入 (重定向 / tee / sed -i / cp 到凭据文件)、外发 (scp / curl -d @ / nc / host:) 与脚本直读永远照拦。"
     + "条目 = 路径 glob 字符串 (支持 ~ 与 $HOME; ** 跨目录, * 不跨 /; 相对路径按该次调用的会话 cwd 解析; 命令里带 $VAR / $(…) 的路径解析不出, 不命中), 如 \"**/.wt/*/.env\"; 或对象 {path, verbs}, verbs ⊆ copy (cp / mv 到任意本机位置, 含改名与 /tmp, 不含 host:) / read-masked (cat·grep 等读出内容, 但须接 cut·sed·awk·wc 等下游或赋给变量, 不原样回显; 守护进程验证不了下游参数) / list (元数据类, 默认已放行, 此值只为显式声明)。"
     + "优先级: denyRules > askRules > 内置危险规则 > credentialAllow (命中 askRules / denyRules 的调用不因白名单而免卡); allowPatterns 仍是整条放行。"
-    + "热生效: 经 config_set 改立即生效; 手改配置文件要 reload 才被守护进程读到。Read / Write / Edit 工具直接碰凭据文件不受白名单影响。改它属放权项, 走人点卡。"
+    + "热生效: 经 config 工具改立即生效; 手改配置文件要 reload 才被守护进程读到。Read / Write / Edit 工具直接碰凭据文件不受白名单影响。改它属放权项, 走人点卡。"
   ),
 });
 
@@ -593,8 +593,8 @@ export type PrincipalPolicy = z.infer<typeof PrincipalPolicy>;
 export const ChatPolicy = z.object({
   stewardBudget: z.number().int().min(-1).default(4).describe("群领主的手闸: 每轮自己跑命令 / 外部工具的次数上限 (读文件类命令不计), 用完拒并叫它派出去 (spawn / chat_ask); 改文件、开子代理一律拒, 读代码放行。-1 = 不设闸"),
   principalTier: knob(z.enum(["full", "readonly"]).default("full").describe("按人降权的本群缺省档: 说话人没写进 principals、或这一轮认不出说话人 (定时任务 / 同伴唤醒 / 人在终端前敲的) 时用它。full = 不限制 (缺省, 行为同没配); readonly = 一律按只读 (见 principals)。热生效"), { gate: "card", apply: "hot" }),
-  principals: knob(z.record(z.string(), PrincipalPolicy).default({}).describe("按人降权: 说话人 id → 权限档。键写 allowFrom 里的 id (企微 userid, 带不带 `user:` 前缀都认; 飞书 / Slack 写带命名空间的 `feishu:ou_…`)。tier=readonly 的人触发的轮, 守护进程在审批手闸处拒绝写 / 删 / 执行类工具 (Edit / Write / 子代理 / 非只读 Bash / 不认识的第三方工具 / config_set / set_workspace), 读代码、读类命令、协作工具 (chat_* / delegate …) 照常。缺省 tier = full。热生效"), { gate: "card", apply: "hot" }),
-  steward: z.string().optional().describe("这个聊天的领主: 成员身份名 (参数写裸名)。绑定后该群裸消息路由到这个身份在本群的化身 (没有化身就自动开一个, 目录 = 身份的工作区), 领主手闸跟随绑定。缺省 = 该聊天现存的默认会话; 还没有任何会话的新聊天由全局领主接待。换领主 = config_set 这一项, 热生效。群聊/单聊专用 —— 频道 (topic) 的领主写 wrc.channel.steward"),
+  principals: knob(z.record(z.string(), PrincipalPolicy).default({}).describe("按人降权: 说话人 id → 权限档。键写 allowFrom 里的 id (企微 userid, 带不带 `user:` 前缀都认; 飞书 / Slack 写带命名空间的 `feishu:ou_…`)。tier=readonly 的人触发的轮, 守护进程在审批手闸处拒绝写 / 删 / 执行类工具 (Edit / Write / 子代理 / 非只读 Bash / 不认识的第三方工具 / 改配置 / 换工作区), 读代码、读类命令、协作工具 (chat_* / spawn …) 照常。缺省 tier = full。热生效"), { gate: "card", apply: "hot" }),
+  steward: z.string().optional().describe("这个聊天的领主: 成员身份名 (参数写裸名)。绑定后该群裸消息路由到这个身份在本群的化身 (没有化身就自动开一个, 目录 = 身份的工作区), 领主手闸跟随绑定。缺省 = 该聊天现存的默认会话; 还没有任何会话的新聊天由全局领主接待。换领主 = 用 config 工具改这一项, 热生效。群聊/单聊专用 —— 频道 (topic) 的领主写 wrc.channel.steward"),
 }).passthrough(); // room 模型 (契约 §7): 旧出站门键已废 —— 忽略 (boot 时 warn), 不拒启动
 export type ChatPolicy = z.infer<typeof ChatPolicy>;
 
@@ -611,7 +611,7 @@ export const ConfigSchema = z.object({
   bot: knob(Bot.default({}).describe("企微机器人凭据 (可省: 只接飞书 / Slack 时不写)"), { gate: "hidden" }),
   defaultChat: knob(z.string().default("").describe("出站默认聊天 (没有更具体去向时推往这里)"), { gate: "card", apply: "hot" }),
   chats: hot(Chats.default({}).describe("聊天名 (已冻结, 2026-11-16 起不再写入): 名字 → base principal, 仅作存量显示标签; 新聊天一律用 principal 标识, 聊天命名路径 (/name / name_chat / 自动补名) 已下线")),
-  chatPolicy: hot(z.record(z.string(), ChatPolicy).default({ corps: { stewardBudget: 4 } }).describe("群聊级策略: base principal (`chat:wr…` / `user:…`) → 领主绑定与手闸预算 (room 模型后只剩这两项); config_set 写聊天名会换成它的 principal 落盘")),
+  chatPolicy: hot(z.record(z.string(), ChatPolicy).default({ corps: { stewardBudget: 4 } }).describe("群聊级策略: base principal (`chat:wr…` / `user:…`) → 领主绑定与手闸预算 (room 模型后只剩这两项); 经 config 工具写聊天名会换成它的 principal 落盘")),
   rooms: hot(z.object({
     watchdog: z.object({
       intervalSec: z.number().int().min(10).default(60).describe("room 看门狗的扫描间隔 (秒); 正常轮终走 turn_end 事件, 看门狗只兜漏事件与 pane 消失"),

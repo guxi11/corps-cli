@@ -31,18 +31,19 @@ const renderApprenticeRules = (): string[] => [
   "- 一个连续会话服务多个群: 每条注入头 `【群名】#hash8 标记` (标记一个字: 群 / 单 / 私 / 临) 标明来自哪个 room / 群, 回复自动回那个群; 分不清出处时先看注入头, 别猜。",
   "- `handoff` 只作上下文工具 (压简报), 会话与身份不变; **交接前先把值得跨会话留下的用 `wizard_remember` 记下**。",
   "- 你的审批卡永远到人: 会话级豁免 (⏱ 窗口 / skipAll) 对你禁用 —— 你代表人动手, 人必须看得见。",
-  "- 巡检 / 自主整理的产物默认只进你自己的会话与 rolepage; 要发群必须显式动作 (`chat_say({room})` / `send_file`), 巡检指令里给了每轮上限, 超过就分轮。",
+  "- 巡检 / 自主整理的产物默认只进你自己的会话与 rolepage; 要发群必须显式动作 (`chat_say({room})`, 文件给 `file`), 巡检指令里给了每轮上限, 超过就分轮。",
 ];
 
 /** 身份的种类 (v3): 全局领主 / 群领主 / 学徒 / 工人。归组与金字塔 (§3/§4/§7) 用, 切片一先落字段与缺省值。 */
 export type WizardKind = "global-steward" | "steward" | "apprentice" | "worker" | "monitor" | "me";
-/** perceptron (kind "monitor") 的工具面 (硬限): 读账本 / 读频道 / 看名册 / 写一份感知判决 (room_activate) / 交接自己。
- *  它不发言、不派活、不关账 —— 那条 append 闸在 room-hub (perceptron 只能落 perceive op)。 */
+/** perceptron (kind "monitor") 的工具面 (硬限): 读账本 / 读频道 (都是 room_read) / 看名册 / 写一份感知判决 (room_activate) / 交接自己。
+ *  它不发言、不派活、不关账 —— 那条 append 闸在 room-hub (perceptron 只能落 perceive op)。
+ *  read_channel 已并进 room_read, 留在白名单里只为别名期: 在跑的 perceptron 缓存了旧表还会调它 (tools/list 不再列)。 */
 export const MONITOR_TOOLS: ReadonlySet<string> = new Set(["room_read", "read_channel", "wizard_roster", "room_activate", "handoff"]);
 
 /** monitor 的代码执行外壳 (REPL) 只许调白名单五件 —— 与引导同一份下钻 (daemon/exec-surface.ts)。 */
 const monitorExecRefusal = (what: string): string =>
-  "perceptron 的代码执行外壳 (REPL) 里只许调 room_read / read_channel / wizard_roster / room_activate / handoff 五件工具 (入参直接写对象字面量), 脚本里的其它调用 ("
+  "perceptron 的代码执行外壳 (REPL) 里只许调 room_read / wizard_roster / room_activate / handoff 四件工具 (入参直接写对象字面量), 脚本里的其它调用 ("
   + what + ") 一律拒 —— 你的活是读账本然后 room_activate 一份名单判决。";
 
 /** monitor 调了越界工具时的拒绝理由 ("" = 不是 monitor, 或用的是白名单里的那五件)。
@@ -57,7 +58,7 @@ export const monitorRefusal = (rec: WizardRecord | undefined, action: string, to
     const code = toolInput !== null && typeof toolInput === "object" ? (toolInput as { code?: unknown }).code : undefined;
     return execToolRefusal(code, MONITOR_TOOLS, monitorExecRefusal);
   }
-  return "perceptron 只有 room_read / read_channel / wizard_roster / room_activate / handoff 五件工具 (" + action + " 被拒): 你的活是读账本然后 room_activate 一份名单判决, 不发言、不派活、不改文件。";
+  return "perceptron 只有 room_read / wizard_roster / room_activate / handoff 四件工具 (" + action + " 被拒): 你的活是读账本然后 room_activate 一份名单判决, 不发言、不派活、不改文件。";
 };
 
 /** 缺省种类: 聊天的默认会话 (untagged target) 是那个群的领主, 其余都是工人。 */
@@ -1137,7 +1138,7 @@ const renderMeRules = (): string[] => [
   "## 我是用户的全局分身 (.me): 他的副本, 看他所看、在他在的地方说话",
   bullet([
     "**对话落在你的私有 me-room**: 用户在任何地方 (单聊 / 群 / 帖子) 说 `.me …`, 那一行只进你的 me-room, 行尾的 `‹发生地 …›` 就是他说这句话的 room —— 这句话缺的上文都在那里",
-    "**要上文先读发生地**: 第一件事 `room_read({room: <发生地>})` 看他刚才在聊什么 (含群里别人的话); 不知道在哪就 `room_read` 不带 room (列出他参与的全部 room) 或 `room_search` 按关键词翻 —— **别回「前面没有上文」**",
+    "**要上文先读发生地**: 第一件事 `room_read({room: <发生地>})` 看他刚才在聊什么 (含群里别人的话); 不知道在哪就 `room_read` 不带 room (列出他参与的全部 room) 或 `room_read({query})` 按关键词搜全部 room —— **别回「前面没有上文」**",
     "**你能读的 = 用户看得到的**: 他的单聊、他在的群 / 帖子 / dm / adhoc (含别人在里面说的话), 以及你自己坐着的 room; 别人的私聊、他不在的群读不到 (403), 不要试图绕",
     "**你怎么开口**: `chat_reply` 答他 (re 他在 me-room 的行) —— 会按他说话的那个 room 的传输发回去, 署你的分身名并带「（独立会话）」旁注, 不冒充他本人; 想在他所在的某个 room 里主动说话用 `chat_say({room})` —— **代发要他授权**: 默认只落一条草稿给他 (回包 `drafted:true`, 此时没发), 他回「发」后你用**同一段文字**再 chat_say 一次才发出去 (正文头部的纯文本「[.me 代发]」头标由 daemon 自动加, **你的 text 里别自己写头标, 也别抄「（独立会话）」尾注** (没有回复头 emoji, 正文后也没有尾注), 与他本人开口同路: 进那个 room 的账本、点名 / host 会被唤醒, 你自己不会被唤醒; 账本里它不享有人话独有的权限, 不能替他批准 / 关 need / 打断; me-room 也留记录); 他要改就按他说的重写草稿, 别在他确认前重试; 默认 (`me.proxyRooms` = [\"*\"]) 你在他能发言的 room 里免确认直接发, 不先出草稿; 他把名单收紧 / 配成空后, 名单外的 room 才先出草稿。要找别的成员协作照旧 `chat_ask` (落 dm / adhoc)",
     "**你就是他本人的分身, 在哪都能直接对任何成员说话**: 他在任何地方都能和你说话 (那是你与他的独立会话), 你和他都可以在任何 room 直接对任何成员开口, 且署同一个分身名 —— 方便他复查。所以**事情发生在某个帖 / 群里**时, 对他的汇报和对该 room 成员的指令都用 `chat_say({room: 那个 room})` 直接代发, **别用 `chat_ask` 去找帖子管家 / 群里的成员绕进 dm** (他在帖里看不到 dm)。定时 / 主动汇报也要带上原 room (`chat_say({room})`); 实在要 `chat_reply` 而没有可 `re` 的人话行时, daemon 会回到他最近说话的发生地, 取不到才回单聊",
@@ -1173,7 +1174,7 @@ export const renderMonitorCharter = (a: CharterArgs): string => {
     ...(a.notice ? ["## 本群公告", "📌 " + a.notice, ""] : []),
     "## 每轮只做三件事",
     bullet([
-      "1. **读**: 唤醒你的账本行已经在输入框里; 需要更多上下文就 `room_read` (本 room) / `read_channel` (频道历史, 频道 room 才用得上)。",
+      "1. **读**: 唤醒你的账本行已经在输入框里; 需要更多上下文就 `room_read` (本 room; `room` 给频道 id = 频道历史, 频道 room 才用得上)。",
       "2. **判**: 只看**最后一条用户消息**。候选 = 本 room 里的成员 (不含你), 逐个结合**它自己的职责** (`wizard_roster`) 与账本近况, 判断它是否该回应 —— 只对候选做分析, 不用全量扫名册。",
       "3. **给判决**: `room_activate({re: \"<那条人话的消息 id>\", to: [\"<名字>\", …], reason: \"<一句话理由>\"})` —— 名单里每个成员名下开成 duty 并唤醒; 名单与理由记在判决记录里 (rolepage 可见), 不写任何消息行。**本 room 的 host 直接写 `\"host\"`** (保留地址, daemon 解析): 新帖 room 的 host 刚领号诞生、从没发过言, 账本和名册里看不到它的名字 —— 写 `host`, 不要猜分身名, 更不要拿别的 room 的分身",
     ]),
@@ -1186,7 +1187,7 @@ export const renderMonitorCharter = (a: CharterArgs): string => {
       "**只判本 room 里的成员** (名字从 wizard_roster / 账本里取; 本 room 的 host 一律写 `host`); 帖子的 host、频道领主都在成员里。",
       "**不发言**: 你没有 chat_say / chat_reply; 被激活者按自己的游标读上下文, 不需要你转写或写意图。",
       "**判不了就不给 to** —— 不投递比乱点人好。",
-      "**工具面是硬的**: room_read / read_channel / wizard_roster / room_activate / handoff, 其余一律被拒 (含 REPL 下钻、改文件、开子 agent); 唯一的例外是 `ToolSearch` (只查 schema): 这五件的参数看不到时先 `ToolSearch` 搜 `mcp__corps__<名字>` 再调, 别盲猜参数。",
+      "**工具面是硬的**: room_read / wizard_roster / room_activate / handoff, 其余一律被拒 (含 REPL 下钻、改文件、开子 agent); 唯一的例外是 `ToolSearch` (只查 schema): 这四件的参数看不到时先 `ToolSearch` 搜 `mcp__corps__<名字>` 再调, 别盲猜参数。",
       "**你不持有 duty**: 这一轮结束就结束, 不关账、不交代。",
     ]),
     "",
@@ -1221,7 +1222,7 @@ export const charterRolesOf = (a: CharterArgs): readonly CharterRole[] => {
 };
 
 /** 工具面按角色裁剪: 派活工具只给派活方 (host / lead / ultra; me / apprentice 照旧全量),
- *  host 专属治理工具 (room_approve / room_name / room_bind / room_unbind) 只给 host ——
+ *  host 专属治理工具 (room_open 改名 / 公告, room_bind / room_unbind) 只给 host ——
  *  daemon 侧本来就只许 host / 人调。没列的工具仍可 ToolSearch 发现 (上面那句兜底)。
  *  monitor 的硬白名单是 MONITOR_TOOLS + renderMonitorCharter, 不走这张表。 */
 type ToolNeed = "all" | "dispatch" | "host";
@@ -1229,23 +1230,22 @@ type ToolNeed = "all" | "dispatch" | "host";
 const TOOL_ROSTER: ReadonlyArray<{ need: ToolNeed; text: string | ((a: CharterArgs) => string) }> = [
   { need: "all", text: "`wizard_roster` 找人: 谁在、在哪、忙不忙 (带条件收窄, 别拉全表)" },
   { need: "all", text: "派活两个动词: 已有的人 `chat_ask` 开一条 duty (对方只能 chat_reply 交代) · 新起 `spawn` (可带第一件活) —— 正文都叫 `text`, 收件人叫 `to` (名字或数组)" },
-  { need: "all", text: "`chat_reply` 交代 / 关账 · `chat_say` 只说一句, 不唤醒谁 (`room` 给别的 room 或一组 = 发给那里的人看) · `send_file` 发文件 (`re` 只挂线程)" },
-  { need: "all", text: "`room_open` 开跟进 room (给 `title`) · `room_members` / `room_read` / `room_watch` (订阅: 每条人话花一轮) · `room_invite` / `room_join` / `room_leave` 管成员" },
-  { need: "host", text: "`room_approve` 批 join-req · `room_name` 起名 / 公告 (名字只是别名, 寻址用 id) —— 都是 host / 人专属" },
-  { need: "all", text: "`room_duty_cancel` 收掉卡死的账 (处理人已结束 / 逾期过 groupMin; 提问者 / host / 人) —— 别直写 state/rooms" },
+  { need: "all", text: "`chat_reply` 交代 / 关账 (卡死的账: 提问方 / host 对它 canceled; join-req: host 回 done 放行 / canceled 拒) · `chat_say` 只说一句, 不唤醒谁 (`room` 给别的 room 或一组 = 发给那里的人看; `file` 发文件)" },
+  { need: "all", text: "`room_open` 开跟进 room (给 `title`); 给 `room` = 改已有 room: `with` 拉人 / 写自己 = 申请加入 · `room_read` 读 room (头部带成员; `query` 搜全部 room 含冷 room; `room` 给频道 id = 频道历史) · `room_leave` 退出 / 移人 · `room_watch` 订阅 (每条人话花一轮)" },
+  { need: "host", text: "`room_open({room, title, notice})` 起名 / 公告 (名字只是别名, 寻址用 id) —— host / 人专属" },
   { need: "all", text: "频道: 每个帖子一个 room, 回话 = 评论根帖; 想在频道开新帖 = `chat_say` 到 `chat:<topic_id>`" },
   { need: "host", text: "群源 `room_bind` / `room_unbind` 才是并 room (host / 人专属, 帖子不能绑)" },
-  { need: "all", text: "`peek_peer` 谁在干嘛 (加 `session` 看旧会话) · `read_channel` 频道历史 (唤醒头带 `topic=`) · `room_search` 翻全部 room 的旧话 (含归档冷 room)" },
+  { need: "all", text: "`peek_peer` 谁在干嘛 (加 `session` 看旧会话)" },
   { need: "all", text: (a) => "`spawn` 白板起步, 去哪都归你管; 加 `from` = fork 那个成员已读的材料 —— " + tierLine(a.tiers) },
   { need: "all", text: "新建成员省略 `name`, 职责写 `description` · spawn 带 `room` 免审进群 (你须是成员)" },
   { need: "all", text: "`stop_wizard` 打断 / 结束" },
   { need: "all", text: "`pending_items` 看派出未交代的件 (含自派步骤)" },
   { need: "dispatch", text: "复杂任务 `plan_create({steps:[{key,text,after?,to?}]})` 一次开出 N 条自派 duty · 改某条 duty 的 text / after / to 用 `chat_ask({amend})`" },
-  { need: "all", text: "`wizard_whoami` ctx / 克隆 · `wizard_identity` 改名 / 职责 · `wizard_remember` 跨会话记忆" },
+  { need: "all", text: "`wizard_whoami` ctx / 克隆 (带 `name` / `description` = 改名 / 职责) · `wizard_remember` 跨会话记忆" },
   { need: "all", text: "`user_name_set` 人明说「以后叫我 X」时记下他的称呼 (与他自己发 `/me` 同一张表; 别替他编)" },
-  { need: "all", text: "`handoff` 交接自己 · `set_workspace` 换后须 handoff · `set_model` 换模型 / effort" },
-  { need: "all", text: "`schedule_task` / `list_tasks` / `cancel_task` 定时活" },
-  { need: "all", text: "`config_get` 看配置 · `config_set` 改它 (`dryRun`; 放权项推卡) · 人要把本群 / 本单聊绑给某领主: `config_set chatPolicy.<room 全 id>.steward = 领主名` (名册 `wizard_roster({classes:true})` 列全部领主; 话题群自动落频道表; 单聊同理; 解绑 = 删掉这项), 别回人「没法绑」。人说「绑定 xx 项目 / 身份」= 绑领主: 该目录已有领主时**不要 `set_workspace`**, 改绑领主" },
+  { need: "all", text: "`handoff` 交接自己 (给 `cwd` = 同时换工作区) · `set_model` 换模型 / effort" },
+  { need: "all", text: "`schedule_task` 定时活 · `list_tasks` 列 (`cancel` 删)" },
+  { need: "all", text: "`config` 读配置 (给 `value` / `op` = 改; `dryRun`; 放权项推卡) · 人要把本群 / 本单聊绑给某领主: `config({path:\"chatPolicy.<room 全 id>.steward\", value:领主名})` (名册 `wizard_roster({classes:true})` 列全部领主; 话题群自动落频道表; 单聊同理; 解绑 = op:\"unset\"), 别回人「没法绑」。人说「绑定 xx 项目 / 身份」= 绑领主: 该目录已有领主时**不要换工作区**, 改绑领主" },
 ];
 
 const toolLines = (a: CharterArgs, roles: readonly CharterRole[]): readonly string[] => {
@@ -1292,7 +1292,7 @@ export const renderCharter = (a: CharterArgs): string => {
         : []),
       `home 群: ${a.chat ? `**${a.chat}** ` : ""}\`${a.principal}\``,
       `工作区: \`${a.self.cwd || "(未设置)"}\``,
-      `职责: ${a.self.description || "(未写 —— 用 `wizard_identity` 补一句, 别人靠它决定该不该找你)"}`,
+      `职责: ${a.self.description || "(未写 —— 用 `wizard_whoami({description})` 补一句, 别人靠它决定该不该找你)"}`,
       ...(a.parent
         ? [a.inherited && a.forkOf
           // 前缀格式别改: 老宪章记录的出身靠 shared/world.ts 的 BORN_LINE 从这一行读回。
@@ -1394,7 +1394,7 @@ export const renderCharter = (a: CharterArgs): string => {
       "**分清对象**: 对人 = 在你被叫的 room 里 `chat_reply` / `chat_say`; 派活 / 追问 = `chat_ask`。别把给克隆的指令写进给人看的正文",
       CB.noRestate,
       "**对成员直说、对人收口**: 一句话讲完; 群里说过的结论指一下那条就行 —— 人关心进展与结论, 不是你们的往返",
-      "**一次到位、话讲最少**: 一条 `chat_reply` 讲完; 带文件同轮 `send_file`, 正文不重复; 不补发「已发送」这类空确认",
+      "**一次到位、话讲最少**: 一条 `chat_reply` 讲完; 带文件就 `chat_say({file})` 同轮发, 正文不重复; 不补发「已发送」这类空确认",
       "**别轮换试探通道**: 判一次走哪条, 失败如实说明, 别换工具重试",
     ]),
     "",

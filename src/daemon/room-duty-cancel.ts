@@ -47,3 +47,21 @@ export const judgeDutyCancel = (s: RoomState, msg: string, me: Who, ctx: DutyCan
   }
   return { ok: true, duty, holder, idleMs, ended };
 };
+
+/** chat_reply 落到旧入口的分流 (命令面二期: room_approve / room_duty_cancel 并进 chat_reply), 各自仍走原判定:
+ *  - `approve`: 回的是别人的 join-req, status done / canceled —— join-req 是 host 名下的 duty, done = 放进来、canceled = 拒
+ *    (申请人对自己的 join-req canceled = 撤回, 走常规);
+ *  - `cancel`: 单条 canceled, 而你既不是提问方也不是处理人 —— 代收卡死的账 (judgeDutyCancel 判 host / 逾期 / 已结束);
+ *  - undefined: 常规 reply (judge 判)。 */
+export type ReplyDetour = { kind: "approve"; accept: boolean } | { kind: "cancel" } | undefined;
+
+export const replyDetour = (s: RoomState, re: readonly string[], me: Who, status: string): ReplyDetour => {
+  if (re.length !== 1) return undefined;
+  const msg = re[0]!;
+  const row = s.byId.get(msg);
+  if (row?.kind === "join-req" && !sameWho(row.author, me) && (status === "done" || status === "canceled"))
+    return { kind: "approve", accept: status === "done" };
+  if (status !== "canceled") return undefined;
+  const open = openDuties(s).filter((d) => d.msg === msg);
+  return open.length && !open.some((d) => sameWho(d.asker, me) || sameWho(holderOf(s, d), me)) ? { kind: "cancel" } : undefined;
+};

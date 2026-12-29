@@ -465,7 +465,7 @@ export const renderRoomRead = (
   const since = whenOf(q.since, now);
   const until = whenOf(q.until, now);
   const limit = q.limit ?? 50;
-  const per = q.per ?? 500;
+  const per = q.per ?? 2000;
   const from = q.from ? whoRef(states, q.from, n) : undefined;
   const pool = q.room ? states.filter((s) => s.id === q.room || n.roomLabel(s.id) === q.room) : states;
   if (!pool.length) return { text: "没有这个 room: " + (q.room ?? ""), shown: 0, total: 0 };

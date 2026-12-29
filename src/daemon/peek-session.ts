@@ -41,7 +41,7 @@ const statOf = (path: string | undefined): { at: number; size: number } | undefi
 /** `.me` (kind=me) 的 peek_peer 只许读现役会话: 它的读范围是「用户所在的 room」, 旧会话 / 按 sid 直读会越出这条线。undefined = 放行。 */
 export const sessionPeekDenial = (callerKind: string | undefined): string | undefined =>
   callerKind === "me"
-    ? ".me 不能用 peek_peer 的 session 读旧会话 / 按 sid 读 —— 旧会话含各个 room 的内容, 超出 .me 只看用户所在 room 的范围; 要上文用 room_read / room_search"
+    ? ".me 不能用 peek_peer 的 session 读旧会话 / 按 sid 读 —— 旧会话含各个 room 的内容, 超出 .me 只看用户所在 room 的范围; 要上文用 room_read (给 query 就是搜)"
     : undefined;
 
 /** 这个调用要走旧会话分支吗: 只有「0 / last = 当前」且有活绑定时, 它就是 peek_peer 原来的行为。 */

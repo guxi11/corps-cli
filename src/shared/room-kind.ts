@@ -59,7 +59,7 @@ export const KIND_SPECS: Readonly<Record<RoomKindV2, KindSpec>> = {
   container: {
     bound: false, wakeHostOnHuman: false, onboarding: false, hostByContainer: true, writable: false, mark: "群",
     requires: ["createThread"], wants: ["history"],
-    degrade: "不是可写 room, 只是开新帖的地址 + host 领主的绑定点; 无 history 则 read_channel 不可用",
+    degrade: "不是可写 room, 只是开新帖的地址 + host 领主的绑定点; 无 history 则读不了频道历史 (room_read 给频道 id)",
   },
   me: {
     bound: true, wakeHostOnHuman: true, onboarding: false, hostByContainer: false, writable: true, mark: "单",

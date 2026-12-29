@@ -142,7 +142,7 @@ export const configGet = (
   }
   const head = p.length
     ? `${p.join(".")} · ${r.desc}${r.gate === "card" ? "  ✋" : ""}`
-    : `corps 配置 (${sourcePath}) —— config_get({path}) 逐层展开; config_set({path, value, dryRun:true}) 先看 diff 再改`;
+    : `corps 配置 (${sourcePath}) —— config({path}) 逐层展开; config({path, value, dryRun:true}) 先看 diff 再改`;
   const kids = childKeys(r.core)
     .map((k) => resolve(ConfigSchema, [...p, k])!)
     .filter((c) => visible(c, secrets))
@@ -197,7 +197,7 @@ const parseOp = (op: string | undefined): Op | undefined =>
 /** 算一次写入的全部后果而不落盘: 校验 (整份配置过 zod)、改前改后、jsonc diff、gate / apply。 */
 export const planSet = (cfg: Config, sourcePath: string, req: SetReq): Plan | Err => {
   const p = parsePath(req.path);
-  if (!p.length) return { ok: false, reason: "path 必填, 例如 'models.backends.claude.tiers.light.model'; 不知道有哪些就先 config_get()" };
+  if (!p.length) return { ok: false, reason: "path 必填, 例如 'models.backends.claude.tiers.light.model'; 不知道有哪些就先 config() 读" };
   const secrets = readSecrets();
   const r = resolve(ConfigSchema, p);
   if (!r) return { ok: false, reason: missing(p, secrets) };

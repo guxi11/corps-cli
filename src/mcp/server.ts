@@ -4,6 +4,6 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createCorpsServer } from "./tools.js";
 
-const server = createCorpsServer();
+const server = createCorpsServer({ face: "all" });
 const transport = new StdioServerTransport();
 await server.connect(transport);

@@ -53,7 +53,8 @@ try {
   const { createCorpsServer } = await import("../src/mcp/tools.js");
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
-  const server = createCorpsServer();
+  // tools/call 面 (http 入口按请求方法建的那一份): 旧参数 (task 等) 作隐藏参数照收。
+  const server = createCorpsServer({ aliases: true });
   const client = new Client({ name: "probe", version: "0" }, { capabilities: {} });
   const [t1, t2] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(t1), client.connect(t2)]);

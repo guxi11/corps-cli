@@ -19,7 +19,6 @@ import { EFFORTS } from "../shared/effort.js";
 import { TIERS } from "../shared/config.js";
 import { present, recovery } from "./output.js";
 import { askText, delegateRoute, listArg, spawnText, withNote } from "./args.js";
-import { envOf } from "../shared/home.js";
 import { MCP_SERVER } from "../shared/brand-ids.js";
 
 // daemon 内回打自己与 pane 里的 stdio 走同一条路径: resolveSelf 复用, 不改。
@@ -126,6 +125,9 @@ const unwrapNoted = (name: string, r: DaemonReply, notes: readonly (string | und
   const note = notes.filter((n): n is string => !!n).join(" ");
   return r.j.ok && note ? ok(withNote(present(name, r.j), note)) : unwrap(name, r);
 };
+/** 并进来的旧动作: 回包按旧工具的形状整理 (`presenter`), 报错仍署现在的工具名。 */
+const unwrapVia = (tool: string, presenter: string, r: DaemonReply, input?: Record<string, unknown>) =>
+  r.j.ok ? ok(present(presenter, r.j, input)) : unwrap(tool, r);
 const UNPACKED_NOTE = (param: string): string => `\`${param}\` 收到的是 JSON 字符串形式的数组, 已按数组收下; 下次直接传数组。`;
 
 // 读侧工具 (名册 / 对话 / 聊天记录) 的回执是守护进程排好的**文本**, 原样交出去:
@@ -252,6 +254,9 @@ const OFFSPRING_TAIL =
   "选 `tier:\"ultra\"` 时只给真正复杂 / 重要 / 策略性的事, 并同时拉一个 `tier:\"standard\"` 进同一 room 承担执行 (ultra 禁止亲自 push、禁止做简单 / 机械的活)。" +
   "名字全局唯一: 撞上的成员静默超过一天就直接顶掉它、名字归新的; 撞上一个还在的成员返回 409, 附 `alive` / `busy` / `idleForMs` —— 据此分辨它是真在干活 (换个名字) 还是冷绑定 (先 stop_wizard 再同名重生); 返回里的 `name` 是落定的名字。 它自己也能再生成员, 层级不限; 名下同时活着的有上限。" + " " + DISPATCH_SAID_DOC + RESULT_IS_JSON_TEXT;
 
+/** spawn 列出来的入参: 去掉已删的 task (text 的旧名) / planId (plan 记录已退役) —— 它们只作隐藏参数收。 */
+const { task: _task, planId: _planId, ...spawnShape } = offspringShape;
+
 /** 旧 spawn_wizard / clone_wizard 的入参 (别名期: 旧调用的每个字段都得认得, strict 才不误拒)。 */
 const legacyOffspringShape = {
   ...offspringShape,
@@ -259,106 +264,39 @@ const legacyOffspringShape = {
   params: z.record(z.string()).optional(),
 };
 
+/** 工具面怎么建。daemon 的 http 入口一个请求一个 server, 按请求方法分; stdio 入口进程即会话。
+ *  - `aliases`: 这是一次 **tools/call** —— 已摘牌的旧工具名 (别名) 与已删的旧参数 (隐藏参数) 一律照收:
+ *    在跑的 pane 开局就缓存了旧工具表 / 旧 schema, zod 是 strict 的, 少认一个字段就是 -32602。
+ *  - `face`: **tools/list** 列哪些: 受限会话的白名单 (daemon/tool-face.ts, 由调用方的 pane 认出);
+ *    缺省 = 默认面 (不含按角色挂载的 ROLE_TOOLS); `"all"` = 全部 (stdio: 认不出角色, 列与调同源)。
+ *  每个列出来的工具 / 参数都占每个会话的上下文, 所以别名与隐藏参数只给 tools/call。 */
+export type SurfaceOpts = { aliases?: boolean; face?: ReadonlySet<string> | "all" };
+
+/** 只有某个角色能调的工具 (daemon 侧本来就 403 其余人): 默认面不列, 只列给那个角色的 face。 */
+export const ROLE_TOOLS: ReadonlySet<string> = new Set(["room_activate", "onboard_bind"]);
+
 // Every call builds a fresh server: the SDK binds one server to one transport (and
 // JSON-RPC ids are per-connection), so a daemon-side http endpoint that serves many
 // clients must not share a registry across them.
-//
-// `aliases`: 已摘牌的旧工具名 (delegate / spawn_wizard / clone_wizard / notify / route_candidates) 只挂在
-// **tools/call** 请求上 —— 在跑的 pane 开局就缓存了旧工具表, 它们调旧名仍要成功; 新开的 pane 走 tools/list,
-// 看不见它们 (每个列出来的工具都占模型上下文)。daemon 的 http 入口每个请求一个 server, 按请求方法决定;
-// stdio 入口 (mcp/server.ts) 进程即会话, 列表与调用同源, 不挂。下一个版本删别名路由。
-export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer => {
+export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
   const server = new McpServer(
     { name: MCP_SERVER, version: "0.0.1" },
     { capabilities: { tools: {} } },
   );
+  const listed = (name: string): boolean =>
+    !!opts.aliases || opts.face === "all" || (opts.face ? opts.face.has(name) : !ROLE_TOOLS.has(name));
+  const register = ((name: string, ...rest: unknown[]) =>
+    listed(name) ? (server.registerTool as (...a: unknown[]) => unknown)(name, ...rest) : undefined) as typeof server.registerTool;
   const registerAlias: typeof server.registerTool =
     opts.aliases ? server.registerTool.bind(server) : ((() => undefined) as never);
+  /** 已删的旧参数: tools/call 照收 (旧 schema 缓存在跑 pane 里), tools/list 不列。字段一律 `.optional()`,
+   *  所以类型上当它在也成立 (handler 读到的就是 `X | undefined`)。 */
+  const legacy = <T extends Shape>(shape: T): T => (opts.aliases ? shape : ({} as T));
 
-  // 人侧 / 罕用的工具 (30 天零调用: 本机会话清单与改接、聊天目录) 不进默认
-  // 工具面 —— 每个注册的工具都占模型的上下文, 而这些要么人在 IM 里有对应命令 (`/sessions`
-  // `/chats`), 要么由 chat_ask / room_read 覆盖。路由都还在; `CORPS_MCP_EXTRA=1` 把它们挂回来。
-  const registerRare: typeof server.registerTool =
-    envOf("CORPS_MCP_EXTRA") === "1" ? server.registerTool.bind(server) : ((() => undefined) as never);
-
-  // v3 §2: 工作区是身份属性 —— set_workspace 只记录 (pendingCwd), 此后新开的会话/化身
-  // 在该目录启动; 不再驱动 handoff, 也不再有 keep 问句那一支。
-  server.registerTool(
-    "set_workspace",
-    {
-      title: "Set workspace directory for this identity",
-      description:
-        "设置这个成员身份的工作区 (绝对路径或 ~ 开头), **此后新开的会话/化身都在这个目录启动** (由人决定何时重开; 没有活 pane 时立即在新目录起一个)。活 CLI 进程不原地切 cwd, 当前会话不受影响、不需要 handoff; 要换目录就等下一次 /new 或 respawn。",
-      inputSchema: {
-        cwd: z.string().describe("Absolute project path, e.g. /Users/foo/projects/bar. ~ is expanded."),
-        target: z
-          .string()
-          .optional()
-          .describe(
-            'Optional target override. "vid:<userid>" / "chatid:<chatid>" / raw "user:<id>"/"chat:<id>". Empty → derive from the calling session.',
-          ),
-      },
-    },
-    async ({ cwd, target }) => {
-      const { sessionId, tmuxPane } = selfRef();
-      const normalizedTarget = normalizeTarget(target);
-      const { j } = await daemonPost("/mirror/workspace", {
-        cwd,
-        ...(normalizedTarget ? { target: normalizedTarget } : {}),
-        ...(sessionId ? { sessionId } : {}),
-        ...(tmuxPane ? { tmuxPane } : {}),
-      });
-      if (!j.ok) return fail(JSON.stringify({
-        ok: false,
-        tool: "set_workspace",
-        reason: j.reason ?? "unknown",
-        ...(j.pendingCwd ? { pendingCwd: j.pendingCwd } : {}),
-      }));
-      return ok({
-        ok: true,
-        target: j.target,
-        sessionId: j.sessionId,
-        cwd: j.cwd,
-        ...(j.pendingCwd ? { pendingCwd: j.pendingCwd, appliedTo: "future-sessions" } : {}),
-      });
-    },
-  );
-
-  // ── Session discovery / switching (conversational) ─────────────────────────
-  // These let the WeCom-side Claude answer "列出所有 claude session" / "切到 xxx
-  // 那个" / "在 /path 下新建一个 session" in natural language. The daemon does the
-  // host-wide /proc + tmux scan (an MCP tool can only see its OWN session).
-  registerRare(
-    "list_claude_sessions",
-    {
-      title: "List running agent sessions",
-      description:
-        "(人侧/罕用 · 同 IM `/sessions`) 本机 tmux 里所有 agent 会话, 含与企微无关的终端会话; 只在用户要「切换 session」时用。找成员用 wizard_roster。",
-      inputSchema: {},
-    },
-    async () => {
-      return unwrap("list_claude_sessions", await daemonGet("/sessions/list"));
-    },
-  );
-
-  registerRare(
-    "switch_claude_session",
-    {
-      title: "Switch WeCom mirror to another agent session",
-      description:
-        "(人侧/罕用 · 同 IM `/sessions <emoji|id>`) 让本聊天改接到一个已在跑的会话 (sessionId 从 list_claude_sessions 拿)。只在用户点名要切时用。",
-      inputSchema: {
-        sessionId: z.string().describe("The target session's sessionId (a UUID), as returned by list_claude_sessions."),
-      },
-    },
-    async ({ sessionId }) => {
-      return unwrap("switch_claude_session", await daemonPost("/sessions/switch", { sessionId }));
-    },
-  );
-
-  server.registerTool("plan_create", {
+  // ── 计划 = 一批自派 duty ─────────────────────────────────────────────────
+  register("plan_create", {
     title: "Create a plan (a batch of self-dispatched duties)",
-    description: "为复杂任务立计划 = 一次开出 N 条 duty 给自己 (或指定成员): 每步 `{key, text, after?: [前面步骤的 key], to?, oracle?}`, 按序落账, 回 key → 消息 id。`after` 只许指前面的步骤 (或已有 duty 的完整消息 id), 前置全 done 之前该步不唤醒, 前置 done 后 daemon 恰叫醒处理人一次 (「轮到你了」); `to` 缺省 = 你自己 (自派步骤只记账, 不进企微、不算回合末欠账)。轮到某步时自己做, 或 chat_ask / spawn 派子件 (带 `for=<该步 id>`), 做完 chat_reply done 关该步; 步骤要改就 chat_ask 带 `amend=<id>` 原位改 text / after / to, 不想做了 chat_reply canceled。`for` 缺省 = 本轮唤醒你的那条 duty (这些步骤挂在它名下); `room` 缺省 = 本轮缺省 room。`oracle` 写进该步正文 (判据)。(plan 记录已退役, 旧写法 title / tasks 不再接受。)",
+    description: "为复杂任务立计划 = 一次开出 N 条 duty 给自己 (或指定成员): 每步 `{key, text, after?: [前面步骤的 key], to?, oracle?}`, 按序落账, 回 key → 消息 id。`after` 只许指前面的步骤 (或已有 duty 的完整消息 id), 前置全 done 之前该步不唤醒, 前置 done 后 daemon 恰叫醒处理人一次 (「轮到你了」); `to` 缺省 = 你自己 (自派步骤只记账, 不进企微、不算回合末欠账)。轮到某步时自己做, 或 chat_ask / spawn 派子件 (带 `for=<该步 id>`), 做完 chat_reply done 关该步; 步骤要改就 chat_ask 带 `amend=<id>` 原位改 text / after / to, 不想做了 chat_reply canceled。`for` 缺省 = 本轮唤醒你的那条 duty (这些步骤挂在它名下); `room` 缺省 = 本轮缺省 room。`oracle` 写进该步正文 (判据)。",
     inputSchema: {
       room: z.string().optional().describe(ROOM_DOC),
       for: z.string().optional().describe(FOR_DOC),
@@ -376,9 +314,9 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
     if (!steps) return unwrap("plan_create", await daemonPost("/plans/create", {}));
     return unwrap("plan_create", await daemonPost("/room/steps", { steps, ...(room ? { room } : {}), ...(lineage ? { for: lineage } : {}) }));
   });
-  // 退役桩: plan 记录没了 (步骤 = duty)。留着只因在跑 pane 的 MCP schema 出生时缓存, 它们还会调; 描述压到最短, 不占新 pane 的上下文。
+  // 退役桩: plan 记录没了 (步骤 = duty)。在跑 pane 的 MCP schema 出生时缓存, 它们还会调 —— 只挂给 tools/call。
   for (const name of ["plan_get", "plan_list", "plan_update"] as const)
-    server.registerTool(name, {
+    registerAlias(name, {
       title: `${name} (retired)`,
       description: "已退役 (plan 记录并入 duty): 用 plan_create steps / chat_ask amend / pending_items。",
       inputSchema: { planId: z.string().optional(), name: z.string().optional() },
@@ -387,20 +325,31 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
   // ── chat_* / room_*: room 是唯一的沟通对象 ────────────────────────────────
   // 这组 chat_* / room_* 工具就是全部出站与全部可见性管理 —— 没有「回执」通道, 也没有终句兜底:
   // 要谁收到什么, 就写成一行; 要关一笔账, 就给 chat_reply 的 status。
-  server.registerTool(
+  register(
     "chat_say",
     {
-      title: "Say something in a room",
+      title: "Say something (or send a file) in a room",
       description:
-        "在一个 (或一组) room 里说一句 (不开 duty、不关账、不唤醒谁)。绑定 room 里这一行就真的进企微; dm / adhoc 只在 rolepage。派活 ack / 中间进展 / 只是想让别人看见一句话 / 长活跑完通知另一个群, 都用它。`to` 只指出对谁说, 不唤醒、不开 duty —— 要对方交代就用 chat_ask。room 给 `chat:<topic_id>` (已知频道 id; 频道本身没有 room) = 在该频道发新帖: 帖子发出后开 `topic:<频道>/<post_id>` room (你入座); 飞书话题群同理 —— room 给话题群的 id `feishu:chat:<chat_id>` = 在群里开新话题, 开 `feishu:thread:<chat_id>/<根消息 id>` room, 这句话记在新 room 里, 回包带 `room` / `post`; 发帖失败 → 报错、不落行; 发出了但拿不到 post_id → 回包 ok 带 `warning`、没有新 room。除此之外, 帖子 room 里说话一律评论回根帖。",
+        "在一个 (或一组) room 里说一句 (不开 duty、不关账、不唤醒谁)。绑定 room 里这一行就真的进企微; dm / adhoc 只在 rolepage。派活 ack / 中间进展 / 只是想让别人看见一句话 / 长活跑完通知另一个群, 都用它。`to` 只指出对谁说, 不唤醒、不开 duty —— 要对方交代就用 chat_ask。room 给 `chat:<topic_id>` (已知频道 id; 频道本身没有 room) = 在该频道发新帖: 帖子发出后开 `topic:<频道>/<post_id>` room (你入座); 飞书话题群同理 —— room 给话题群的 id `feishu:chat:<chat_id>` = 在群里开新话题, 开 `feishu:thread:<chat_id>/<根消息 id>` room, 这句话记在新 room 里, 回包带 `room` / `post`; 发帖失败 → 报错、不落行; 发出了但拿不到 post_id → 回包 ok 带 `warning`、没有新 room。除此之外, 帖子 room 里说话一律评论回根帖。\n" +
+        "**发文件** = 给 `file` (本机路径): 截图 / 图表 / 报表 / 日志包要给人时用它, 别只在正文里写一个本地路径 (人那边打不开); `text` 作说明先发, 类型按扩展名定 (png/jpg/gif → 图片, mp4 → 视频, amr → 语音, 其余文件; 企微图片 / 视频 ≤10MB、文件 ≤20MB; 飞书图片 ≤10MB、文件 ≤30MB; 超了报错说怎么改), `re` 只把它挂到那条消息的线程上 (不关账)。只能发往有人看得见的 room (绑定的群 / 单聊 / 帖子; dm / adhoc 拒)。",
       inputSchema: currentAddressSchema({
-        room: z.union([z.string(), z.array(z.string())]).optional().describe(ROOM_DOC + " 给一组 = 同一句发进每个 room (只给人看: 不能带 `to` / `interrupt`; 认不出的整条拒绝并列出来, 不会部分送达)。"),
-        text: z.string().describe("要说的话 (markdown)。头 (是谁说的) 由守护进程自动加, 别自己写。"),
+        room: z.union([z.string(), z.array(z.string())]).optional().describe(ROOM_DOC + " 给一组 = 同一句发进每个 room (只给人看: 不能带 `to` / `interrupt` / `file`; 认不出的整条拒绝并列出来, 不会部分送达)。"),
+        text: z.string().optional().describe("要说的话 (markdown); 带 `file` 时是文件的说明 (可省)。头 (是谁说的) 由守护进程自动加, 别自己写。"),
         to: z.union([z.string(), z.array(z.string())]).optional().describe(TO_DOC),
         interrupt: z.boolean().optional().describe(INTERRUPT_DOC),
+        file: z.string().optional().describe("要发的本机文件绝对路径 (`~` 可用)。"),
+        re: z.string().optional().describe("仅配 `file`: 挂到哪条消息的线程上 (消息 id)。"),
       }),
     },
-    async ({ room, text, to, interrupt }) => {
+    async ({ room, text, to, interrupt, file, re }) => {
+      if (file !== undefined) {
+        if (Array.isArray(room) || to !== undefined || interrupt) return fail("chat_say failed: 发文件 (`file`) 只对单个 room, 不能带 `to` / `interrupt`");
+        return unwrapVia("chat_say", "send_file", await daemonPost("/room/file", {
+          ...(room ? { room } : {}), path: file, ...(text?.trim() ? { caption: text } : {}), ...(re ? { re } : {}),
+        }));
+      }
+      if (re !== undefined) return fail("chat_say failed: `re` 只配 `file` (把文件挂到线程上); 要回一条消息用 chat_reply");
+      if (!text?.trim()) return fail("chat_say failed: text required");
       // 多个 room = 原 notify 的落点与权限 (/room/notify: 逐个 room 认、整条要么全落要么全拒)。
       if (Array.isArray(room)) {
         if (to !== undefined || interrupt) return fail("chat_say failed: room 给了一组时只是发给人看, 不能带 `to` / `interrupt` —— 要点名就对单个 room 说");
@@ -415,7 +364,15 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
       }), [names?.unpacked ? UNPACKED_NOTE("to") : undefined]);
     },
   );
-  server.registerTool(
+  registerAlias("send_file", { title: "send_file (merged into chat_say({file}))", description: "已并入 chat_say({file})。",
+    inputSchema: currentAddressSchema({ room: z.string().optional(), path: z.string(), kind: z.enum(["image", "file", "voice", "video"]).optional(), caption: z.string().optional(), title: z.string().optional(), description: z.string().optional(), re: z.string().optional() }) },
+    async ({ room, path, kind, caption, title, description, re }) =>
+      unwrap("send_file", await daemonPost("/room/file", {
+        ...(room ? { room } : {}), path, ...(kind ? { kind } : {}), ...(caption ? { caption } : {}),
+        ...(title ? { title } : {}), ...(description ? { description } : {}), ...(re ? { re } : {}),
+      })),
+  );
+  register(
     "chat_ask",
     {
       title: "Ask a member in a room (opens a duty)",
@@ -426,15 +383,16 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
         to: z.union([z.string(), z.array(z.string())]).optional().describe(TO_DOC + " 开新 duty 时必填; 带 `amend` 时 = 改派给这一个成员。"),
         amend: z.string().optional().describe("原位修改一条仍开着的 duty (填它的消息 id) —— 不开新账: `text` 换正文、`after` 整份换前置 (无环; 空数组 = 清掉)、`to` 改派给另一个成员, 至少给一样。只有这条 duty 的提问方 / 本 room 的 host / 处理人的直属 parent 能改; 处理人不是你时 daemon 会叫醒它去读新的全文。省去「撤掉重开 + 下游级联重开」。"),
         text: z.string().optional().describe("(开新 duty 时必填) 这件活 / 这一问的正文。写清目标、交付与验收; 对方看不到你这一轮的上下文 —— 但它和你在同一个 room 时人说过的原话它看得到, 别复述 (要指就写那条消息 id); 只有它看不到那条话 (dm / adhoc / 不在那个 room) 才带原话。"),
-        task: z.string().optional().describe("`text` 的旧名; 请写 text。"),
-        kind: z.enum(["ask", "task"]).optional().describe(ASK_KIND_DOC),
         after: z.array(z.string()).describe("前置: 这些消息 id 的 duty 全部 done 之前不唤醒它 (跨 room 也行)。省略 = 无前置。").optional(),
         for: z.string().optional().describe(FOR_DOC),
-        planId: z.string().optional().describe("这件活归属的 plan id, 只做关联记录 —— daemon 不替你推进 DAG。"),
         interrupt: z.boolean().optional().describe(INTERRUPT_DOC),
+        // 已删: task (text 的旧名) · kind (只是行上的标签) · planId (plan 记录已退役, 早被忽略)。
+        ...legacy({ task: z.string().optional(), kind: z.enum(["ask", "task"]).optional(), planId: z.string().optional() }),
       }),
     },
-    async ({ room, to, amend, text, task, kind, after, for: lineage, planId, interrupt }) => {
+    async (a) => {
+      const { room, to, amend, text, after, for: lineage, interrupt } = a;
+      const { task, kind } = a as { task?: string; kind?: "ask" | "task" };
       if (amend) {
         const names = listArg(to);
         return unwrapNoted("chat_ask", await daemonPost("/room/ask", {
@@ -455,18 +413,17 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
         ...(kind ? { kind } : {}),
         ...(after?.length ? { after } : {}),
         ...(lineage ? { for: lineage } : {}),
-        ...(planId ? { planId } : {}),
         ...(interrupt ? { interrupt: true } : {}),
       }), [body.note, names.unpacked ? UNPACKED_NOTE("to") : undefined]);
     },
   );
-  server.registerTool(
+  register(
     "chat_reply",
     {
       title: "Close (or field) a duty — the only completion signal",
       description:
         "答一条或多条 duty。room 由 `re` 定 —— 消息 id 全机唯一, 自带 room, 不用给。status: " + STATUS_DOC +
-        " 只有该 duty 的处理人 (或人) 能写 status —— 例外: **提问方撤回自己问出去的 duty = 对它 `status: canceled` (或 passed)**, 不用等对方, 处理人 (若是成员) 会被叫醒知道; `re` 数组里任一条不归你 → 整行 403, 理由逐条写明 (已由谁何时关账 / 是 chat_say 或 trigger 不开账 / 处理人是谁), 照着改, 别原样重试、也别再 chat_say 复述一遍。例外: 回别的成员回给你的 need (你派的活它反问了) —— need 不在你名下开账, 用 status 回它不报错, 降级成普通回复转给对方, 回包 `note` 写明「未关账」, 它交代时仍是它关你派的那条。不带 status 且你是处理人 = 有正文记 done、没正文记 passed; 不是处理人 = 普通线程回复 (不关账)。只在真要向提问方反问 / 要它补信息或做决定时用 need (提问方是人时会在它名下开一条反问账、叫它回话; 等自己派出去的执行者 / 子件 / 同伴不是 need, 用 progress 报一句, 不关账不叫醒提问方); progress 用于中间进展 (有新事实如 commit / 产物 / 结论 或等子件期间都可以报)。绑定 room 里同伴说的话人已经看见 —— 关账只补人还不知道的 (commit / 取舍 / 下一步), 别把同伴说过的结论再复述一遍; dm / adhoc 里人看不见, 结论要带回主 room。频道帖子 room (topic room) 里一律评论回根帖 —— 回话 = 评论那个帖子, re 到哪条都一样。",
+        " 只有该 duty 的处理人 (或人) 能写 status —— 例外: **提问方撤回自己问出去的 duty = 对它 `status: canceled` (或 passed)**, 不用等对方, 处理人 (若是成员) 会被叫醒知道; **收卡死的账**: 处理人已结束、或逾期过 groupMin 时, 本 room 的 host 也能对它 canceled (正文写理由; 处理人是人的不行) —— 别直写 state/rooms; **join-req** (申请 / 受邀入群) 是 host 名下的 duty: host 回 done = 放进来, canceled = 拒; `re` 数组里任一条不归你 → 整行 403, 理由逐条写明 (已由谁何时关账 / 是 chat_say 或 trigger 不开账 / 处理人是谁), 照着改, 别原样重试、也别再 chat_say 复述一遍。例外: 回别的成员回给你的 need (你派的活它反问了) —— need 不在你名下开账, 用 status 回它不报错, 降级成普通回复转给对方, 回包 `note` 写明「未关账」, 它交代时仍是它关你派的那条。不带 status 且你是处理人 = 有正文记 done、没正文记 passed; 不是处理人 = 普通线程回复 (不关账)。只在真要向提问方反问 / 要它补信息或做决定时用 need (提问方是人时会在它名下开一条反问账、叫它回话; 等自己派出去的执行者 / 子件 / 同伴不是 need, 用 progress 报一句, 不关账不叫醒提问方); progress 用于中间进展 (有新事实如 commit / 产物 / 结论 或等子件期间都可以报)。绑定 room 里同伴说的话人已经看见 —— 关账只补人还不知道的 (commit / 取舍 / 下一步), 别把同伴说过的结论再复述一遍; dm / adhoc 里人看不见, 结论要带回主 room。频道帖子 room (topic room) 里一律评论回根帖 —— 回话 = 评论那个帖子, re 到哪条都一样。",
       inputSchema: currentAddressSchema({
         re: z.union([z.string(), z.array(z.string())]).optional().describe("要答的那些消息 id (信封 / 注入的未读行头部的 `[<id>]`)。省略 = 你此刻唯一欠着的那条 duty; 欠着零条或多条会报错并列出候选 (id + 一句话题), 照着再指定。回外人的 need / 线程回复仍要显式写。"),
         text: z.string().optional().describe("答复正文; 不给 (且你是处理人) = passed。"),
@@ -483,7 +440,7 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
     },
   );
 
-  server.registerTool(
+  register(
     "onboard_bind",
     {
       title: "Bind a steward for a brand-new chat (onboarding only)",
@@ -513,78 +470,63 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
   );
 
   // ── room 管理面 ──────────────────────────────────────────────────────────
-  server.registerTool(
+  // 开 / 改一个 room 是一个动词: 不给 room = 开新的 adhoc; 给 room = 改它 (拉人 / 申请入群 / 起名 / 公告)。
+  // 改的几步仍各走原路由 (权限与 join-req 规则都在 daemon 侧, 与旧 room_invite / room_join / room_name 同一口径)。
+  register(
     "room_open",
     {
-      title: "Open an adhoc room",
+      title: "Open an adhoc room, or change an existing one",
       description:
-        "开一个 `adhoc:…` 临时 room 并把 `with` 里的人拉进来 (你按 ord=1 入座, 是这个 room 的 host)。多步的活默认开一个跟进 room 把事情关在里面 —— 只有需要人和执行者直接对话时, 才把人拉进主 room。room 没有绑定传输, 消息只在 rolepage 可见。**开 room 请起个名字** (`title`): 写这个 room 在干什么, rolepage 的关系图 / 列表上就显示它; 不给则只显示成员名 (`A·B·C`), 看不出是哪件事; 事后可用 room_name 补。",
+        "不给 `room` = 开一个 `adhoc:…` 临时 room 并把 `with` 里的人拉进来 (你按 ord=1 入座, 是这个 room 的 host)。多步的活默认开一个跟进 room 把事情关在里面 —— 只有需要人和执行者直接对话时, 才把人拉进主 room。room 没有绑定传输, 消息只在 rolepage 可见。**开 room 请起个名字** (`title`): 写这个 room 在干什么, rolepage 的关系图 / 列表上就显示它; 不给则只显示成员名 (`A·B·C`)。\n" +
+        "给 `room` = 改一个已有 room: `with` 拉人进来 (host / 人 / 拉自己直属的子成员时立即入座; 其余转成一条 join-req 等 host 批); `with` 写**你自己** = 申请加入 (`reason` 给 host 看; 批准前你在那里说的话落不成行); `title` 改显示名 (`\"\"` 清掉; 只是别名, 不参与寻址) · `notice` 设群公告 (一句话, 所有成员一直看得到; `\"\"` 清除) —— 这两项只有 host 能改。",
       inputSchema: currentAddressSchema({
-        with: z.array(z.string()).describe("拉进来的成员名 (裸名)。"),
-        title: z.string().optional().describe("room 的名字: 这个 room 在干什么, 一句话 (如「账单迁移 review」)。强烈建议给; 不给 rolepage 上只显示成员名。"),
+        room: z.string().optional().describe("要改的已有 room (" + ROOM_DOC + ")。省略 = 开新的 adhoc room。"),
+        with: z.array(z.string()).optional().describe("拉进来的成员名 (裸名)。开新 room 时必填; 改已有 room 时写自己 = 申请加入。"),
+        title: z.string().optional().describe("room 的名字: 这个 room 在干什么, 一句话 (如「账单迁移 review」), 最多 60 字。开新 room 时强烈建议给。"),
+        notice: z.string().optional().describe("(只对已有 room) 群公告正文, 最多 500 字; 空串 = 清除。"),
+        reason: z.string().optional().describe("(申请加入时) 为什么需要进来, 一句话。"),
+        history: historyArg(),
+        auto: z.boolean().optional().describe("(频道帖领主专用) true = title 只写成自动短名, 不碰显式名字。"),
       }),
     },
-    async ({ with: members, title }) =>
-      unwrap("room_open", await daemonPost("/room/open", { with: members, ...(title ? { title } : {}) })),
+    async ({ room, with: members, title, notice, reason, history, auto }) => {
+      if (!room) {
+        if (!members?.length) return fail("room_open failed: 开新 room 要给 `with` (拉进来的成员); 改已有 room 请给 `room`");
+        return unwrap("room_open", await daemonPost("/room/open", { with: members, ...(title ? { title } : {}) }));
+      }
+      const steps: Record<string, unknown>[] = [];
+      if (title !== undefined || notice !== undefined || auto !== undefined) {
+        const r = await daemonPost("/room/name", { room, ...(title !== undefined ? { name: title } : {}), ...(notice !== undefined ? { notice } : {}), ...(auto !== undefined ? { auto } : {}) });
+        if (!r.j.ok) return unwrap("room_open", r);
+        steps.push({ name: present("room_name", r.j) });
+      }
+      for (const who of members ?? []) {
+        const r = await daemonPost("/room/invite", { room, who, ...(reason ? { reason } : {}), ...(history !== undefined ? { history } : {}) });
+        if (!r.j.ok) return fail(`room_open failed (${who}): ${(r.j.reason ?? r.j.error ?? `http ${r.status}`) as string}${steps.length || members!.indexOf(who) ? "\n前面几步已生效: " + JSON.stringify(steps) : ""}`);
+        steps.push({ [who]: present("room_invite", r.j) });
+      }
+      if (!steps.length) return fail("room_open failed: 给了 `room` 却没说改什么 —— 给 `with` / `title` / `notice` 至少一样");
+      return ok({ ok: true, room, steps });
+    },
   );
-  server.registerTool(
-    "room_name",
-    {
-      title: "Name a room / set its notice (host only)",
-      description:
-        "给 room 起显示名 (`name`) 和 / 或设群公告 (`notice`), 两个至少给一个; 只有本 room 的 host 能改。`name: \"\"` 清掉名字 (帖子 room 回落到首条人话缩略, 其余回落到聊天名 / 成员名)。名字只是别名: room 的地址永远是 id (chat:… / user:… / dm:… / adhoc:…), 名字不参与寻址, 同名也不冲突; 它只出现在 rolepage、注入头与 room_read 的标签里。公告是每个 room 一条的一句话 (本周重点 / 某条规矩), 让 room 里所有成员一直知道: 改动时绑定 room 里会发一条「📌 群公告」系统行 (进企微), 在跑的成员下一次注入时随 system-reminder 收到, 新成员的宪章里带着, room_read 头部也有; `notice: \"\"` 清除; 与现有相同则无变化。host 换人后由新 host 改; 人用 `/notice`。",
-      inputSchema: currentAddressSchema({
-        room: z.string().describe(ROOM_DOC),
-        name: z.string().optional().describe("新的显示名, 一句话, 最多 60 字; 空串 = 清除。"),
-        notice: z.string().optional().describe("群公告正文, 最多 500 字 (空白会折成单个空格); 空串 = 清除。"),
-        auto: z.boolean().optional().describe("自动短名 (频道帖领主总结用): true = 只写自动短名 (不碰显式 title, 已有显式 title 时忽略), 仅该帖的频道领主 / host 可调。"),
-      }),
-    },
+  registerAlias("room_name", { title: "room_name (merged into room_open({room}))", description: "已并入 room_open({room, title, notice})。",
+    inputSchema: currentAddressSchema({ room: z.string(), name: z.string().optional(), notice: z.string().optional(), auto: z.boolean().optional() }) },
     async ({ room, name, notice, auto }) =>
       unwrap("room_name", await daemonPost("/room/name", { room, ...(name !== undefined ? { name } : {}), ...(notice !== undefined ? { notice } : {}), ...(auto !== undefined ? { auto } : {}) })),
   );
-  server.registerTool(
-    "room_invite",
-    {
-      title: "Invite someone into a room",
-      description:
-        "把 `who` 拉进 room: host / 人 / 拉自己直属的子成员时立即入群 (via invite / spawn); 其余成员的邀请转成一条 join-req, 等 host 批 (此时 history 不生效, 由 host 在 room_approve 时选)。",
-      inputSchema: currentAddressSchema({
-        room: z.string().describe(ROOM_DOC),
-        who: z.string().describe("要拉进来的成员名 (裸名)。"),
-        history: historyArg(),
-      }),
-    },
+  registerAlias("room_invite", { title: "room_invite (merged into room_open({room, with}))", description: "已并入 room_open({room, with})。",
+    inputSchema: currentAddressSchema({ room: z.string(), who: z.string(), history: historyArg() }) },
     async ({ room, who, history }) => unwrap("room_invite", await daemonPost("/room/invite", { room, who, ...(history !== undefined ? { history } : {}) })),
   );
-  server.registerTool(
-    "room_join",
-    {
-      title: "Ask to join a room",
-      description:
-        "申请加入一个你还不是成员的 room: 写一条 join-req 并唤醒 host。批准之前你在那个 room 里的话落不成行。`reason` 是给 host 看的理由, 一句话。",
-      inputSchema: currentAddressSchema({
-        room: z.string().describe(ROOM_DOC),
-        reason: z.string().describe("为什么需要进来, 一句话。"),
-      }),
-    },
+  registerAlias("room_join", { title: "room_join (merged into room_open({room, with:[自己]}))", description: "已并入 room_open({room, with:[自己], reason})。",
+    inputSchema: currentAddressSchema({ room: z.string(), reason: z.string() }) },
     async ({ room, reason }) => unwrap("room_join", await daemonPost("/room/join", { room, reason })),
   );
-  server.registerTool(
-    "room_approve",
-    {
-      title: "Approve or reject a join request",
-      description:
-        "host / 人批一条 join-req: `accept:false` 拒绝。`re` 是那条 join-req 的消息 id。",
-      inputSchema: currentAddressSchema({
-        re: z.string().describe("join-req 的消息 id。"),
-        accept: z.boolean().describe("true = 放进来, false = 拒绝。"),
-        history: historyArg(),
-      }),
-    },
+  registerAlias("room_approve", { title: "room_approve (merged into chat_reply)", description: "已并入 chat_reply (join-req 回 done / canceled)。",
+    inputSchema: currentAddressSchema({ re: z.string(), accept: z.boolean(), history: historyArg() }) },
     async ({ re, accept, history }) => unwrap("room_approve", await daemonPost("/room/approve", { re, accept, ...(history !== undefined ? { history } : {}) })),
   );
-  server.registerTool(
+  register(
     "room_leave",
     {
       title: "Leave a room (or remove someone)",
@@ -597,30 +539,15 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
     },
     async ({ room, who }) => unwrap("room_leave", await daemonPost("/room/leave", { room, ...(who ? { who } : {}) })),
   );
-  server.registerTool(
-    "room_duty_cancel",
-    {
-      title: "Cancel a stuck duty (asker / host / human only)",
-      description:
-        "收掉一条开着的 duty —— 仅在处理人已被显式结束 (endedAt) 或它逾期超过 groupMin 时可用: 由 daemon 写一条 canceled reply 并唤醒提问者。**不要直写 state/rooms/*.jsonl**: 那条路会被 CLI 对工作区外写入的权限分类器拦, 而且收账本来就该由 daemon 做。权限 = 这条 duty 的提问者 / 本 room 的 host / 人; 处理人是人的 duty 不能用它收 (要人自己回一句)。",
-      inputSchema: currentAddressSchema({
-        re: z.string().describe("要收掉的那条 duty 的消息 id (账本行首方括号里的 `[id]`)"),
-        reason: z.string().optional().describe("一句话理由 (记进账本行: 为什么收掉), 例如「处理人已结束, 活改派给 .X」"),
-      }),
-    },
+  registerAlias("room_duty_cancel", { title: "room_duty_cancel (merged into chat_reply canceled)", description: "已并入 chat_reply({re, status:\"canceled\"})。",
+    inputSchema: currentAddressSchema({ re: z.string(), reason: z.string().optional() }) },
     async ({ re, reason }) => unwrap("room_duty_cancel", await daemonPost("/room/duty-cancel", { re, ...(reason ? { reason } : {}) })),
   );
-  server.registerTool(
-    "room_members",
-    {
-      title: "Who is in this room",
-      description:
-        "列本 room 的成员 (加入序、host、各自未结 duty 数) 与已读游标。纯文本。缺省 = 唤醒你这一轮的 room。",
-      inputSchema: currentAddressSchema({ room: z.string().optional().describe(ROOM_DOC) }),
-    },
+  registerAlias("room_members", { title: "room_members (merged into room_read)", description: "已并入 room_read({room}) 的头部。",
+    inputSchema: currentAddressSchema({ room: z.string().optional() }) },
     async ({ room }) => unwrapText("room_members", await daemonPost("/room/members", { ...(room ? { room } : {}) })),
   );
-  server.registerTool(
+  register(
     "room_activate",
     {
       title: "Perceive who should answer the last human message (perceptron only)",
@@ -641,59 +568,56 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
       }));
     },
   );
-  server.registerTool(
+  // 读 / 搜 / 看成员 / 翻频道是一个动词: 怎么读由参数决定, 分流在 daemon 的 /room/read (频道 id 要问传输才认得出)。
+  register(
     "room_read",
     {
-      title: "Read a room's ledger",
+      title: "Read or search room ledgers (and channel history)",
       description:
-        "读 room 账本, 纯文本, 一行一条 (行首 `[<id>]` 就是可以拿去 chat_reply 的 id), 取最新的 `limit` 条。给 `room` = 读那个 room 的全部消息 (缺省**不是**唤醒你的那个 room, 也没有「游标之后未读」模式 —— 未读行本来就随唤醒贴给你了); 不给 `room` = 跨你所在的全部 room 合并, 且只留与你相关的 (你说的 / 点名你的 / 回你的), `all:true` 才给这些 room 的全部消息。过滤: `from` 只看某个**作者** (名字 / uid / `human:<id>`, 不是消息 id; 认不出的作者按没给处理), `since` / `until` 按时刻。想读某个成员会话里的原始对话用 peek_peer; 频道 (topic) 的历史用 read_channel。",
+        "读 room 账本, 纯文本, 一行一条 (行首 `[<id>]` 就是可以拿去 chat_reply 的 id), 取最新的 `limit` 条。给 `room` = 读那个 room 的全部消息, 头部列成员 / host / 未决 duty 数 (缺省**不是**唤醒你的那个 room, 也没有「游标之后未读」模式 —— 未读行本来就随唤醒贴给你了); 不给 `room` = 跨你所在的全部 room 合并, 且只留与你相关的 (你说的 / 点名你的 / 回你的), `all:true` 才给这些 room 的全部消息。过滤: `from` 只看某个**作者** (名字 / uid / `human:<id>`, 不是消息 id; 认不出的作者按没给处理), `since` / `until` 按时刻。\n" +
+        "`query` = 按关键词搜**全部** room (不限你是不是成员, 含已归档的冷 room; 空格分词都要命中, 新的在前, 每行一截命中片段 —— 要上下文再拿 room 读); 给了 `room` 只搜那一个。\n" +
+        "`room` 给**频道** id (企微 `chat:<topic_id>`, 帖子 room 唤醒头上的 `topic=`) 或飞书话题群容器 id (`feishu:chat:<id>`) = 翻 / 搜该频道的聊天历史 (`[HH:MM] 作者: 正文`)。\n" +
+        "想读某个成员会话里的原始对话用 peek_peer。",
       inputSchema: currentAddressSchema({
         room: z.string().optional().describe(ROOM_DOC),
+        query: z.string().optional().describe("关键词, 空格分开 = 都要命中 (不分大小写; 正文剥掉 system-reminder 后再搜, 附件按文件名也算)。"),
         from: z.string().optional().describe("只看这位作者说的: 名字 (带不带点都行) / uid / `human:<userid>`。不是消息 id。"),
         since: z.string().optional().describe("从什么时候起: `2h` / `30m` / `3d`、`14:30`、`09-30 14:30` 或 ISO 时间。"),
-        until: z.string().optional().describe("到什么时候为止 (不含), 写法同 `since`。往回翻页就把回执里给的时刻传进来。"),
-        limit: z.number().optional().describe("最多回多少条 (缺省 50, 上限 500)。"),
+        until: z.string().optional().describe("到什么时候为止 (不含), 写法同 `since`。往回翻页就把回执末行给的时刻传进来。"),
+        limit: z.number().optional().describe("最多回多少条 (读: 缺省 50, 上限 500; 搜: 缺省 20, 上限 50)。"),
         all: z.boolean().optional().describe("true = 不给 room 时也读这些 room 的全部消息, 不只与你相关的 (受 limit / 时间窗约束); 给了 room 时无影响。"),
-        per: z.number().optional().describe("单条正文最多多少字 (缺省 500); 超出的标成 `…(+N)`。"),
+        per: z.number().optional().describe("单条正文最多多少字 (缺省 2000); 超出的标成 `…(+N)`。"),
       }),
     },
-    async ({ room, from, since, until, limit, all, per }) =>
-      unwrapText("room_read", await daemonPost("/room/read", {
+    async (a) => {
+      const { room, query, from: author, since, until, limit, all, per } = a;
+      return unwrapText("room_read", await daemonPost("/room/read", {
         ...(room ? { room } : {}),
-        ...(from ? { from } : {}),
+        ...(query?.trim() ? { query } : {}),
+        ...(author ? { from: author } : {}),
         ...(since ? { since } : {}),
         ...(until ? { until } : {}),
         ...(limit ? { limit } : {}),
         ...(all ? { all } : {}),
         ...(per ? { per } : {}),
-      })),
-  );
-  server.registerTool(
-    "room_search",
-    {
-      title: "Search every room's history",
-      description:
-        "按关键词搜**全部** room 账本 (所有 agent 与人在群 / 单聊 / dm / adhoc / 帖子里说过的话, 不限你是不是成员; **含已归档的冷 room**, 逐个解压搜、不会把它恢复回来, 太多时末行说明没扫到几个), 纯文本, 新的在前, 一行一条 `[时刻 · room] [<id>] 作者 → 收件人 [status]: 片段` —— 片段是命中处前后一截, 要全文 / 上下文就拿 room 与 id 去 room_read。空格分词, 各词都要命中, 不分大小写; 正文剥掉 system-reminder 后再搜, 附件按文件名也算。命中多于 `limit` 时末行给往前翻的 `until`。只搜说出来的话, 不搜工具调用过程; 频道 (topic) 历史用 read_channel。",
-      inputSchema: currentAddressSchema({
-        query: z.string().describe("关键词, 空格分开 = 都要命中。"),
-        name: z.string().optional().describe("只看这个作者说的: 成员名 (`fix` / `.fix`)、uid 或 `human:<userid>`。"),
-        room: z.string().optional().describe("只搜这一个 room (id 或 `#hash8`); 不给 = 全部 room。"),
-        since: z.string().optional().describe("从什么时候起: `2h` / `30m` / `3d`、`14:30`、`09-30 14:30` 或 ISO 时间。"),
-        until: z.string().optional().describe("到什么时候为止 (不含), 写法同 `since`; 往前翻页就传回包末行给的值。"),
-        limit: z.number().optional().describe("最多回多少条 (1-50, 默认 20)。"),
-      }),
+      }));
     },
+  );
+  registerAlias("room_search", { title: "room_search (merged into room_read({query}))", description: "已并入 room_read({query})。",
+    inputSchema: currentAddressSchema({ query: z.string(), name: z.string().optional(), room: z.string().optional(), since: z.string().optional(), until: z.string().optional(), limit: z.number().optional() }) },
     async ({ query, name, room, since, until, limit }) =>
       unwrapText("room_search", await daemonPost("/room/search", {
-        query,
-        ...(name ? { name } : {}),
-        ...(room ? { room } : {}),
-        ...(since ? { since } : {}),
-        ...(until ? { until } : {}),
-        ...(limit ? { limit } : {}),
+        query, ...(name ? { name } : {}), ...(room ? { room } : {}), ...(since ? { since } : {}), ...(until ? { until } : {}), ...(limit ? { limit } : {}),
       })),
   );
-  server.registerTool(
+  registerAlias("read_channel", { title: "read_channel (merged into room_read)", description: "已并入 room_read({room: 频道 id})。",
+    inputSchema: { topic: z.string(), query: z.string().optional(), limit: z.number().optional(), since: z.string().optional(), until: z.string().optional() } },
+    async ({ topic, query, limit, since, until }) =>
+      unwrapText("read_channel", await daemonPost("/channel/read", {
+        topic, ...(query ? { query } : {}), ...(limit ? { limit } : {}), ...(since ? { since } : {}), ...(until ? { until } : {}),
+      })),
+  );
+  register(
     "room_watch",
     {
       title: "Subscribe to a room",
@@ -706,11 +630,11 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
     },
     async ({ room, on }) => unwrap("room_watch", await daemonPost("/room/watch", { room, on })),
   );
-  server.registerTool(
+  register(
     "room_bind",
     {
       title: "Bind an info source into this room (host / human only)",
-      description: "把一个**群聊**信息源绑进本 room (多对一): 之后那个群的消息落这本账, 这里的回复按源回群。源 = base principal: 群 chat:<群id>。**频道帖子不能绑** (400): 频道里每个帖子天然是自己的 room (topic:<频道>/<帖子>), 回话 = 评论根帖; 想让别人参与就 room_invite / chat_ask。**谁可以绑**: 目标 room 的 host 或人; 判定者不是目标 host 时先 chat_ask 那个 host, 让它自己调本工具。硬门: 同机器人 / 一源只能绑一个 room (想换先 room_unbind) / 目标 room 必须有 host / 源必须是群 / 源不能就是目标 room 的主源。source 省略 = 本 room 最近一条带源的人话的源。why 写一句判定理由 (审计落在 bind 行上)。",
+      description: "把一个**群聊**信息源绑进本 room (多对一): 之后那个群的消息落这本账, 这里的回复按源回群。源 = base principal: 群 chat:<群id>。**频道帖子不能绑** (400): 频道里每个帖子天然是自己的 room (topic:<频道>/<帖子>), 回话 = 评论根帖; 想让别人参与就 room_open({room, with}) / chat_ask。**谁可以绑**: 目标 room 的 host 或人; 判定者不是目标 host 时先 chat_ask 那个 host, 让它自己调本工具。硬门: 同机器人 / 一源只能绑一个 room (想换先 room_unbind) / 目标 room 必须有 host / 源必须是群 / 源不能就是目标 room 的主源。source 省略 = 本 room 最近一条带源的人话的源。why 写一句判定理由 (审计落在 bind 行上)。",
       inputSchema: currentAddressSchema({
         source: z.string().optional().describe("要绑的源 base principal: chat:<群id> (群; 频道帖子不能绑)。省略 = 本 room 最近一条带 src 的人话的源。"),
         room: z.string().optional().describe("绑进哪个 room: 缺省 = 唤醒你这一轮的 room; 显式给别的 room 时只有它的 host / 人能成功。"),
@@ -721,7 +645,7 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
     async ({ source, room, why, dryRun }) =>
       unwrap("room_bind", await daemonPost("/room/bind", { ...(source ? { source } : {}), ...(room ? { room } : {}), ...(why ? { why } : {}), ...(dryRun ? { dryRun: true } : {}) })),
   );
-  server.registerTool(
+  register(
     "room_unbind",
     {
       title: "Unbind an info source from this room (host / human only)",
@@ -736,18 +660,7 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
       unwrap("room_unbind", await daemonPost("/room/unbind", { source, ...(room ? { room } : {}), ...(why ? { why } : {}) })),
   );
 
-  registerRare(
-    "list_chats",
-    {
-      title: "List every chat and its sessions",
-      description:
-        "(罕用 · 同 IM `/chats`) 每个聊天的名字与住在那里的成员。只在要给 chat_say / spawn 找聊天名时用; 找成员用 wizard_roster。",
-      inputSchema: {},
-    },
-    async () => unwrap("list_chats", await daemonPost("/chats/list", {})),
-  );
-
-  server.registerTool(
+  register(
     "peek_peer",
     {
       title: "Read what another member has been saying",
@@ -762,99 +675,54 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
     async ({ name, turns, session }) => unwrapText("peek_peer", await daemonPost("/peers/peek", { name, ...(turns ? { turns } : {}), ...(session ? { session } : {}) })),
   );
 
-  server.registerTool(
-    "read_channel",
-    {
-      title: "Read a WeCom channel's history",
-      description:
-        "翻一个**频道**（企微 topic，不是群聊）的聊天历史，或者按关键词搜。频道帖子 room 的唤醒头上有 `topic=<id>` —— 注入的上下文（当前线程 + 最近若干条 + 搜索命中）不够时用它自己往前翻。先读本地缓存（daemon 为每个频道存了一份，含 reload / 断线期回填的消息）；给了 `query` 且本地不够时才走官方搜索（`aibot_topic_search` 两步：先出 jobid 再取摘要，正文再按 post_id 取回）。返回一行一条：`[HH:MM] 作者: 正文`，作者是 userid 或 `bot:<aibotid 前十位>`。这是**频道**视角；群聊 / 私聊 / dm 的账本用 room_read，单个成员的会话用 peek_peer。只读，随便查。",
-      inputSchema: {
-        topic: z.string().describe("频道 id：`chat:<topic_id>` 或裸 topic_id —— 频道消息上下文头的 `topic=` 就是它。飞书话题群: 容器 id `feishu:chat:<chat_id>` (整个群的历史) 或话题 room id `feishu:thread:<chat_id>/<根消息 id>` (只这一个话题)。"),
-        query: z.string().optional().describe("按关键词搜历史（先本地 grep，不够再走官方搜索）。不给 = 按时间翻最新若干条。"),
-        limit: z.number().optional().describe("最多回多少条（1-100，默认 20）。"),
-        since: z.string().optional().describe("从什么时候起：`2h` / `30m` / `3d`、`14:30`、`09-30 14:30` 或 ISO 时间。"),
-        until: z.string().optional().describe("到什么时候为止（不含），写法同 `since`。"),
-      },
-    },
-    async ({ topic, query, limit, since, until }) =>
-      unwrapText("read_channel", await daemonPost("/channel/read", {
-        topic,
-        ...(query ? { query } : {}),
-        ...(limit ? { limit } : {}),
-        ...(since ? { since } : {}),
-        ...(until ? { until } : {}),
-      })),
-  );
-
   // notify 并入 chat_say (room 给数组 / 别的 room 走同一条 /room/notify 路由): 只留别名。
   registerAlias("notify", { title: "notify (merged into chat_say)", description: "已并入 chat_say。",
     inputSchema: currentAddressSchema({ room: z.union([z.string(), z.array(z.string())]).optional(), markdown: z.string() }) },
     async ({ room, markdown }) => unwrap("notify", await daemonPost("/room/notify", { ...(room === undefined ? {} : { room: Array.isArray(room) ? room : [room] }), markdown })),
   );
 
-  server.registerTool(
-    "send_file",
-    {
-      title: "Send a local file / image into a room",
-      description:
-        "把本机一个文件作为**图片 / 文件 / 语音 / 视频消息**发进 room —— chat_say 的媒体版, 同样不唤醒谁、不开 duty。截图、图表、导出报表、日志包要给人时用它, 别只在回复里写一个本地路径 (人那边打不开)。\n" +
-        "`kind` 省略按扩展名定: png/jpg/jpeg/gif → image, mp4 → video, amr → voice, 其余 → file。上限按 room 所在传输: 企微 图片 / 视频 mp4 ≤10MB、语音只收 amr ≤2MB、文件 ≤20MB; 飞书 图片 ≤10MB、文件 ≤30MB。超了直接报错并告诉你怎么改 (大图改 `kind:\"file\"`)。\n" +
-        "`re` 只把这行挂到那条消息的线程上 —— 它不关任何 duty, 要交代就另调 chat_reply。\n" +
-        "**只能发往有人看得见的 room**: 绑定企微的群 / 单聊 / 频道帖照常; dm / adhoc 这类只在 rolepage 里存在的 room 会被拒绝 (文件到不了人那边), 要给人就发去绑定 room。",
-      inputSchema: currentAddressSchema({
-        room: z.string().optional().describe(ROOM_DOC),
-        path: z.string().describe("本机绝对路径 (`~` 可用)"),
-        kind: z.enum(["image", "file", "voice", "video"]).optional().describe("省略 = 按扩展名推断"),
-        caption: z.string().optional().describe("附一句说明: 先以一条带你名字的 markdown 气泡发出, 再发文件"),
-        title: z.string().optional().describe("仅视频: 标题"),
-        description: z.string().optional().describe("仅视频: 描述"),
-        re: z.string().optional().describe("挂到哪条消息的线程上 (消息 id)。"),
-      }),
-    },
-    async ({ room, path, kind, caption, title, description, re }) =>
-      unwrap("send_file", await daemonPost("/room/file", {
-        ...(room ? { room } : {}),
-        path,
-        ...(kind ? { kind } : {}),
-        ...(caption ? { caption } : {}),
-        ...(title ? { title } : {}),
-        ...(description ? { description } : {}),
-        ...(re ? { re } : {}),
-      })),
-  );
-
-  server.registerTool(
+  // 交接只交接自己 (人 2026-12-30 方案: 替别人交接 34 天零调用; 换目录并进来 = 先记下 cwd 再交接)。
+  register(
     "handoff",
     {
-      title: "Hand work over to a fresh context (yourself or another 成员)",
+      title: "Hand your work over to a fresh context",
       description:
-        "把工作压成简报并在当前轮结束后交给新上下文。没有待切换工作区时，守护进程在原 pane 清空上下文并接回简报；存在 pendingCwd 时，会启动新的 CLI 进程，在待切换目录中接回简报。\n" +
-        "**不传 `name` = 交接你自己**: 简报由你写在 `brief` 里, 守护进程给这一轮一个短收尾窗口, 到点即打断并交接 (欠着的回执会在新会话里逐笔续答, 不会丢)。交接是纯上下文管理 —— 想同时换目录就先 `set_workspace({cwd})` 记下 (此后新会话生效), handoff 会顺手在新目录接回简报。简报要写到零上下文的自己仅凭它就能接着干: 总目标 / 已完成与关键决策 / 当前状态 / 有序的下一步 / 关键文件与非显然的坑。\n" +
-        "**传 `name` = 替那个成员交接**: 守护进程让它自己写简报 (`focus` 指定要特别交代的点), 抓到后在原 pane 清空并贴回; 返回被带过去的那份简报。",
+        "把你的工作压成简报, 当前轮结束后交给新上下文: 守护进程给这一轮一个短收尾窗口, 到点即打断, 在原 pane 清空上下文并接回简报 (欠着的回执会在新会话里逐笔续答, 不会丢)。简报要写到零上下文的自己仅凭它就能接着干: 总目标 / 已完成与关键决策 / 当前状态 / 有序的下一步 / 关键文件与非显然的坑。\n" +
+        "给 `cwd` = 同时换工作区: 这个身份此后的会话都在新目录启动, 这次交接就起一个新 CLI 进程在那里接回简报。",
       inputSchema: currentAddressSchema({
-        name: z.string().optional().describe("替谁交接 —— 成员的名字 ('fix' / '.fix')。省略 = 你自己。"),
-        brief: z.string().optional().describe("交接你自己时必填: 简报全文, 自洽、具体、可执行。"),
-        focus: z.string().optional().describe("替别人交接时可选: 简报里要特别交代的点。"),
-        timeoutSec: z.number().optional().describe("替别人交接时等它写简报的上限秒数 (30-7200, 默认 600)。"),
+        brief: z.string().optional().describe("必填: 简报全文, 自洽、具体、可执行。"),
+        cwd: z.string().optional().describe("顺带换到的工作区 (绝对路径或 ~ 开头)。省略 = 留在原目录。"),
+        // 已删: 替别人交接 (name / focus / timeoutSec), 34 天零调用。
+        ...legacy({ name: z.string().optional(), focus: z.string().optional(), timeoutSec: z.number().optional() }),
       }),
     },
-    async ({ name, brief, focus, timeoutSec }) =>
-      !name
-        ? brief?.trim()
-          ? handoffSelf("handoff", brief)
-          : fail("handoff: 交接你自己要写 `brief` (零上下文也能接手的简报); 替别人交接就传 `name`")
-        : unwrap("handoff", await daemonPost("/handoff", {
-            ...(name ? { name } : {}),
-            ...(brief ? { brief } : {}),
-            ...(focus ? { focus } : {}),
-            ...(timeoutSec ? { timeoutSec } : {}),
-          })),
+    async (a) => {
+      const { brief, cwd } = a;
+      const { name, focus, timeoutSec } = a as { name?: string; focus?: string; timeoutSec?: number };
+      if (name) return unwrap("handoff", await daemonPost("/handoff", { name, ...(brief ? { brief } : {}), ...(focus ? { focus } : {}), ...(timeoutSec ? { timeoutSec } : {}) }));
+      if (!brief?.trim()) return fail("handoff: 要写 `brief` (零上下文也能接手的简报)");
+      if (cwd) {
+        const w = await daemonPost("/mirror/workspace", { cwd });
+        if (!w.j.ok) return fail(`handoff failed: 换工作区没成 (${(w.j.reason ?? `http ${w.status}`) as string}), 没有交接`);
+      }
+      return unwrap("handoff", await daemonPost("/wizard/handoff-self", { brief }));
+    },
+  );
+  // v3 §2: 工作区是身份属性 —— 只记录 (pendingCwd), 此后新开的会话在该目录启动。并入 handoff({cwd}), 留别名。
+  registerAlias("set_workspace", { title: "set_workspace (merged into handoff({cwd}))", description: "已并入 handoff({brief, cwd})。",
+    inputSchema: { cwd: z.string(), target: z.string().optional() } },
+    async ({ cwd, target }) => {
+      const normalizedTarget = normalizeTarget(target);
+      const { j } = await daemonPost("/mirror/workspace", { cwd, ...(normalizedTarget ? { target: normalizedTarget } : {}) });
+      if (!j.ok) return fail(JSON.stringify({ ok: false, tool: "set_workspace", reason: j.reason ?? "unknown", ...(j.pendingCwd ? { pendingCwd: j.pendingCwd } : {}) }));
+      return ok({ ok: true, target: j.target, sessionId: j.sessionId, cwd: j.cwd, ...(j.pendingCwd ? { pendingCwd: j.pendingCwd, appliedTo: "future-sessions" } : {}) });
+    },
   );
 
   // 定时任务 —— 到点把一句话说给一个 wizard 听。和人在群里 at 它说同一句话完全等价:
   // pane 死了会被拉起来, 它干完的活照常出现在群里和详情页。这是 claude/codebuddy 自带
   // 定时器给不了的那一半: 它们的循环活在会话里, 会话一死就没了; 这个活在 daemon 里。
-  server.registerTool(
+  register(
     "schedule_task",
     {
       title: "Schedule a prompt to run in a member session, on a recurring or one-off schedule",
@@ -882,110 +750,100 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
       })),
   );
 
-  server.registerTool(
+  register(
     "list_tasks",
     {
-      title: "List scheduled tasks on this host",
+      title: "List (or cancel) scheduled tasks on this host",
       description:
-        "列出本机所有定时任务: `id` (取消要用)、`when` (人话回显)、`next` (下次触发时刻)、`lastFired`、`runIn` (到点是新建白板成员还是注入已有会话)、目标成员的 `address` 与 `prompt`。用户问「有哪些定时任务」「我设了什么定时」「下次什么时候跑」时调它。只读。`mine:true` 只看排给你自己的。\n" +
-        "`file` 是这条任务的源码 (`~/.corps/tasks/<id>.task.mjs`) —— 要改触发条件、加 gate、暂停 (`enabled:false`) 就 Read/Edit 它, 存盘即生效。`gate` 说明这条任务有没有放枪前的探查以及上一轮的去向 (go 放了 / skip 没活 / error 炸了), `lastError` 与 `loadError` 是它上次为什么没跑成 —— 改坏了的文件也会出现在列表里, 带着理由。",
+        "列出本机所有定时任务: `id`、`when` (人话回显)、`next` (下次触发时刻)、`lastFired`、`runIn` (到点是新建白板成员还是注入已有会话)、目标成员的 `address` 与 `prompt`。用户问「有哪些定时任务」「下次什么时候跑」时调它。`mine:true` 只看排给你自己的。\n" +
+        "`file` 是这条任务的源码 (`~/.corps/tasks/<id>.task.mjs`) —— 要改触发条件、加 gate、暂停 (`enabled:false`, 留档) 就 Read/Edit 它, 存盘即生效。`gate` 说明这条任务有没有放枪前的探查以及上一轮的去向 (go 放了 / skip 没活 / error 炸了), `lastError` 与 `loadError` 是它上次为什么没跑成。\n" +
+        "`cancel: <id>` = 删掉那条定时连同任务文件 (用户说「取消那个定时」时先列出来跟他确认是哪条再删; 定时的 prompt 要求「没活就停掉这个定时」时, 到点接活的成员自己删)。删的是日程本身, 不影响正在跑的活。",
       inputSchema: {
         mine: z.boolean().optional().describe("true = 只列排给调用方自己的任务。默认列全机。"),
+        cancel: z.string().optional().describe("要删的任务 id (从列表里拿)。"),
       },
     },
-    async ({ mine }) => unwrap("list_tasks", await daemonPost("/tasks/list", { mine: mine === true })),
+    async ({ mine, cancel }) => cancel?.trim()
+      ? unwrapVia("list_tasks", "cancel_task", await daemonPost("/tasks/cancel", { id: cancel.trim() }))
+      : unwrap("list_tasks", await daemonPost("/tasks/list", { mine: mine === true })),
   );
-
-  server.registerTool(
-    "cancel_task",
-    {
-      title: "Cancel one scheduled task by id",
-      description:
-        "按 id 删掉一条定时任务 (id 从 list_tasks 拿), 连同它那份任务文件一起。用户说「取消那个定时」「别再每天跑了」时调它: 先 list_tasks 把候选念给用户确认是哪一条, 再删。删的是日程本身, 不影响任何正在跑的活。**一条定时的 prompt 要求「没活就停掉这个定时」时, 到点接活的那个成员就该自己调它**: list_tasks 按 note/prompt 认出是哪一条, 再 cancel_task。只想暂时停就改任务文件的 `enabled: false`, 留档。",
-      inputSchema: {
-        id: z.string().describe("Schedule id from list_tasks."),
-      },
-    },
+  registerAlias("cancel_task", { title: "cancel_task (merged into list_tasks({cancel}))", description: "已并入 list_tasks({cancel})。",
+    inputSchema: { id: z.string() } },
     async ({ id }) => unwrap("cancel_task", await daemonPost("/tasks/cancel", { id })),
   );
 
   // ── Config ──────────────────────────────────────────────────────────
   // 配置面: 整份 ConfigSchema 渐进式披露。说明 / 类型 / 默认 / 谁能改 / 何时生效都由守护
-  // 进程从 schema 读出来渲染, 这里不复述任何一项配置。
-  server.registerTool(
-    "config_get",
+  // 进程从 schema 读出来渲染, 这里不复述任何一项配置。读与改是一个工具: 不给 value / op 就是读。
+  const configGet = async (tool: string, path: string | undefined) => unwrapText(tool, await daemonPost("/config/get", { path: path ?? "" }));
+  const configSet = async (tool: string, a: { path: string; value?: unknown; op?: string; dryRun?: boolean }) =>
+    unwrapText(tool, await daemonPost("/config/set", {
+      path: a.path,
+      ...(a.value !== undefined ? { value: a.value } : {}),
+      ...(a.op ? { op: a.op } : {}),
+      ...(a.dryRun ? { dryRun: a.dryRun } : {}),
+    }));
+  register(
+    "config",
     {
-      title: "Read corps config",
+      title: "Read or change corps config",
       description:
-        "读 corps 守护进程的配置, 一层一层展开: 不给 path 列各节一行说明; 给 path (点分, 如 'approval.danger' / 'models.backends.<backend>.tiers.<tier>.model', 例如 'models.backends.claude.tiers.light.model') 列这一层的子项 —— 类型、当前值、默认值、说明, 以及 ✋ (改动要人在卡片上确认) / ↻ (改完要 reload 才生效) 标记, * 标出与默认不同的项; 叶子给完整详情。`models` 下附带各档模型的实际用量做依据。想给人提配置建议时先读它, 再用 config_set 的 dryRun 拿 diff。机器人凭据与口令不可见。Keywords: 设置、配置、cfg、allowFrom、审批、窗口、danger、模型分档、tier。",
+        "读 / 改 corps 守护进程的配置。**读** (不给 value / op): 一层一层展开 —— 不给 path 列各节一行说明; 给 path (点分, 如 'approval.danger' / 'models.backends.claude.tiers.light.model') 列这一层的子项: 类型、当前值、默认值、说明, ✋ (改动要人在卡片上确认) / ↻ (改完要 reload 才生效), * 标出与默认不同的项; `models` 下附各档模型的实际用量。机器人凭据与口令不可见。\n" +
+        "**改** (给 value 或 op): 先过 schema 校验 (整份配置一起验), 再写进 config.jsonc (注释保留); `dryRun:true` 只回改前→改后与 diff。✋ 项 (allowFrom、approval.*、CLI 二进制与启动参数、sync、监听 / 外送地址、defaultChat) 推一张确认卡给人, 点了才落盘 —— 约 45 秒没人点就先回 pending, 点了之后自动写, 结果捎在你下一条消息上, 别重发; 其余直接写, 热生效的写完即用, 其余回包会说要 reload。人让你「改个设置」时先读找到确切路径。Keywords: 设置、配置、cfg、allowFrom、审批、窗口、danger、模型分档、tier。",
       inputSchema: {
-        path: z.string().optional().describe("点分路径, 省略 = 顶层各节。数组项用下标 ('sync.targets.0')。"),
-      },
-    },
-    async ({ path }) => unwrapText("config_get", await daemonPost("/config/get", { path: path ?? "" })),
-  );
-
-  server.registerTool(
-    "config_set",
-    {
-      title: "Change corps config",
-      description:
-        "改一项 corps 配置: 先过 schema 校验 (整份配置一起验, 不会写出让守护进程起不来的值), 再经 config-writer 写进 config.jsonc (注释保留)。`dryRun:true` 只返回改前→改后与 jsonc diff, 不写。权限按路径分级 (config_get 里的 ✋): 放权项 —— allowFrom、approval.*、CLI 二进制与启动参数、sync、监听 / 外送地址、defaultChat —— 守护进程会推一张确认卡给人, 点了才落盘 (几分钟没人点就先回 pending, 点了之后自动写, 结果捎在你下一条消息上, 别重发); 其余直接写。热生效的项写完即用, 其余回包会说要 reload。人让你「改个设置」时先 config_get 找到确切路径。",
-      inputSchema: {
-        path: z.string().describe("点分路径, 模型档位使用 'models.backends.<backend>.tiers.<tier>.model' (例如 'models.backends.claude.tiers.light.model')；其他如 'wrc.mirror.standaloneDebounceMs'。"),
-        value: z.any().optional().describe("新值, 按该项类型给 JSON (true / 5 / \"opus\" / [\"a\"] / {...}); 写成字符串的也会按类型解析。op=unset 时省略。"),
-        op: z.enum(["set", "add", "remove", "unset"]).optional().describe("set (默认) 整体替换; add / remove 往数组里加 / 删一项 (value 可以是单项或数组); unset 删掉这一项, 回到默认值。"),
+        path: z.string().optional().describe("点分路径 (数组项用下标, 'sync.targets.0'); 读时省略 = 顶层各节, 改时必填。"),
+        value: z.any().optional().describe("新值, 按该项类型给 JSON (true / 5 / \"opus\" / [\"a\"] / {...}); 写成字符串的也会按类型解析。"),
+        op: z.enum(["set", "add", "remove", "unset"]).optional().describe("set (给了 value 时的默认) 整体替换; add / remove 往数组里加 / 删一项; unset 删掉这一项回到默认值 (不给 value)。"),
         dryRun: z.boolean().optional().describe("true = 只看 diff 与校验结果, 不写、不发卡。"),
       },
     },
-    async ({ path, value, op, dryRun }) =>
-      unwrapText("config_set", await daemonPost("/config/set", {
-        path,
-        ...(value !== undefined ? { value } : {}),
-        ...(op ? { op } : {}),
-        ...(dryRun ? { dryRun } : {}),
-      })),
+    async ({ path, value, op, dryRun }) => {
+      if (value === undefined && !op) return configGet("config", path);
+      if (!path?.trim()) return fail("config failed: 改配置要给 `path`");
+      return configSet("config", { path, value, ...(op ? { op } : {}), ...(dryRun ? { dryRun } : {}) });
+    },
   );
+  registerAlias("config_get", { title: "config_get (merged into config)", description: "已并入 config。",
+    inputSchema: { path: z.string().optional() } }, async ({ path }) => configGet("config_get", path));
+  registerAlias("config_set", { title: "config_set (merged into config)", description: "已并入 config。",
+    inputSchema: { path: z.string(), value: z.any().optional(), op: z.enum(["set", "add", "remove", "unset"]).optional(), dryRun: z.boolean().optional() } },
+    async (a) => configSet("config_set", a));
 
   // ── Wizard: 会话的身份 ─────────────────────────────────────────────────────
   // 一个绑定到聊天的会话就是一个 wizard —— 有名字、有工作区、有职责、有记忆、能生
   // 克隆。这些工具是它认识自己、认识同伴、以及扩编/收编的全部入口。身份本身在
-  // spawn 时已经写进了系统提示, 所以这里回答的是"此刻"的部分: 上下文用到哪了、
-  // 克隆还剩几个、别人是谁。
-  server.registerTool(
+  // spawn 时已经写进了宪章, 所以这里回答的是"此刻"的部分: 上下文用到哪了、
+  // 克隆还剩几个、别人是谁。读自己与改身份 (名字 / 职责 / 专长) 是一个工具: 不带参数就是读。
+  const identityShape = {
+    to: z.string().optional().describe("要改谁: 成员的地址 (分身名 / 领主名, 例如 `corps-2`)。不传 = 改自己; 改别人只有它的直属 parent 或领主分身能改。"),
+    name: z.string().optional().describe("新名字, 1-32 位字母/数字/`_`/`-`, 全机唯一。目标是分身时是**新领主名** (该领主全部分身同步改成 新领主名-N; 形如 X-3 的名字直接拒)。"),
+    description: z.string().optional().describe("一句话职责, 例如 '盯 corps 主仓的重构与发版'。"),
+    expertise: z.string().optional().describe("一句话专长: 熟哪块代码 / 领域 (名册显示它, 派活时据此选人)。传 '-' 清掉。"),
+  };
+  const setIdentity = async (tool: string, a: { to?: string; name?: string; description?: string; expertise?: string }) =>
+    unwrapVia(tool, "wizard_identity", await daemonPost("/wizard/identity", {
+      ...(a.to !== undefined ? { to: a.to } : {}),
+      ...(a.name !== undefined ? { name: a.name } : {}),
+      ...(a.description !== undefined ? { description: a.description } : {}),
+      ...(a.expertise !== undefined ? { expertise: a.expertise } : {}),
+    }), { name: a.name, description: a.description, expertise: a.expertise });
+  register(
     "wizard_whoami",
     {
-      title: "Who am I",
+      title: "Who am I (or change your name / job)",
       description:
-        "返回当前动态状态: name、cwd / pendingCwd、model、cli、effort、contextTokens、handoffSuggested、clones 与 peers。用户问你在哪、上下文是否该交接或手上有哪些克隆时调用。",
-      inputSchema: {},
+        "不带参数 = 读自己此刻的状态: name、cwd / pendingCwd、model、cli、effort、contextTokens、handoffSuggested、clones 与 peers (用户问你在哪、上下文是否该交接、手上有哪些克隆时调用)。" +
+        "带 `name` / `description` / `expertise` = 改身份 (不改的别传), 给 `to` 改别人; 返回落定名, 领主改名附领主名与分身清单。",
+      inputSchema: currentAddressSchema(identityShape),
     },
-    async () => unwrap("wizard_whoami", await daemonPost("/wizard/whoami", {})),
+    async (a) => (a.to ?? a.name ?? a.description ?? a.expertise) === undefined
+      ? unwrap("wizard_whoami", await daemonPost("/wizard/whoami", {}))
+      : setIdentity("wizard_whoami", a),
   );
+  registerAlias("wizard_identity", { title: "wizard_identity (merged into wizard_whoami)", description: "已并入 wizard_whoami。",
+    inputSchema: currentAddressSchema(identityShape) }, async (a) => setIdentity("wizard_identity", a));
 
-  server.registerTool(
-    "wizard_identity",
-    {
-      title: "Name yourself / declare your job",
-      description:
-        "修改 name、description 或 expertise。不给 to = 改自己; 给 to (分身名, 带不带点都认) = 改那个成员 —— 只有它的直属 parent 或领主分身能改。目标是分身时 name 是**新领主名** (该领主的全部分身同步成 新领主名-N, 序号不变; 形如 X-3 的名字直接拒)。返回落定名; 领主改名附领主名与分身清单。",
-      inputSchema: currentAddressSchema({
-        to: z.string().optional().describe("要改谁: 成员的地址 (分身名 / 领主名, 例如 `corps-2` 或 `.corps-2`)。不传 = 改自己。"),
-        name: z.string().optional().describe("新名字, 1-32 位字母/数字/`_`/`-`, 全机唯一。分身 = 新领主名 (不以 -数字 结尾)。不改就别传。"),
-        description: z.string().optional().describe("一句话职责, 例如 '盯 corps 主仓的重构与发版'。不改就别传。"),
-        expertise: z.string().optional().describe("一句话专长: 熟哪块代码 / 领域, 例如 'rolepage 前端 (web/chat.js · role-view)'。名册显示它, 派活时可据此选人。传 '-' 清掉。"),
-      }),
-    },
-    async ({ to, name, description, expertise }) =>
-      unwrap("wizard_identity", await daemonPost("/wizard/identity", {
-        ...(to !== undefined ? { to } : {}),
-        ...(name !== undefined ? { name } : {}),
-        ...(description !== undefined ? { description } : {}),
-        ...(expertise !== undefined ? { expertise } : {}),
-      }), undefined, { name, description, expertise }),
-  );
-
-  server.registerTool(
+  register(
     "wizard_roster",
     {
       title: "Roster pyramid: 在场 → 本群 → 全机",
@@ -1000,7 +858,7 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
         cwd: z.string().optional().describe("只看工作区路径包含这一段的成员 —— 「谁在 /path 下干活」的反查。"),
         alive: z.boolean().optional().describe("true = 只看 pane 还活着的。默认全给 (冷会话发消息就会被唤醒)。"),
         scope: z.enum(["all"]).optional().describe("升级到 L2: 全机分群概览, 每个聊天一行 (名字串, ≤60 行)。"),
-        classes: z.boolean().optional().describe("true = 只列**领主目录** (领主名 · 工作区 · 简述 · 已有分身), 不看成员。人让你把本群 / 本单聊「绑定某个项目 / 身份」时先看它: 已有对应的领主就 `config_set chatPolicy.<本 room 全 id>.steward = 领主名`, 别 set_workspace。名册行里的「领主 X」是同一个名字。"),
+        classes: z.boolean().optional().describe("true = 只列**领主目录** (领主名 · 工作区 · 简述 · 已有分身), 不看成员。人让你把本群 / 本单聊「绑定某个项目 / 身份」时先看它: 已有对应的领主就 `config({path:\"chatPolicy.<本 room 全 id>.steward\", value:领主名})`, 别换工作区。名册行里的「领主 X」是同一个名字。"),
       },
     },
     async ({ query, chat, cwd, alive, scope, classes }) =>
@@ -1023,27 +881,28 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
   registerAlias("delegate", { title: "delegate (retired alias)", description: "已退役: 带 to 转 chat_ask, 其余转 spawn。", inputSchema: currentAddressSchema(DELEGATE_SCHEMA) }, runDelegate);
   // 换模型和 spawn 时挑模型是同一条路: 守护进程在目标 pane 里打开 `/model` 列表,
   // 读出这台 CLI 此刻真有的每一项, 挑最接近的, 方向键移过去选中。
-  server.registerTool(
+  register(
     "set_model",
     {
       title: "Switch a member's model / effort",
       description:
-        "给一个**已经在跑**的成员换模型 (和/或推理档位 `effort`) —— 默认换你自己, `name` 点名就换那个成员。口语化写要什么 ('opus' / 'haiku' / 'sonnet 5' / '最新的 opus' / '默认'), 守护进程在它的 pane 里打开 `/model` 列表, 读出这台 CLI 此刻真有的每一项, 挑最接近的一项选中; 返回里的 `model` 是真正落地的那一项, `catalog` 是列表里的全部 —— 对不上时 (`ok:false`) 照着 `catalog` 重说一遍。默认只对这一个会话生效 (`scope:'session'`), 不改新开会话的默认模型; `scope:'default'` 则同时把它设成这台 CLI 此后**每个新会话**的默认模型 —— 那是全机的设置, 只在人明说「以后默认都用 X」时才用。返回里的 `scope` 是实际落在哪一档。它之后被重启也会回到这个模型上。正在干活的也能换 (从下一次请求起生效), 但换模型会让它的对话缓存整份重读一遍 —— 别来回切。用户说「换成 opus」「这个用 haiku 跑就行」「把 .fix 切到 sonnet」时调它; 你自己判断手上的活配不上/撑不起当前模型时也可以主动换。",
+        "给一个**已经在跑**的成员换模型和 / 或推理档位 `effort` (默认你自己, `name` 点名换别人), 只对这个会话生效, 它重启也沿用。口语写要什么 ('opus' / 'sonnet 5' / '最新的 opus'), 守护进程在它的 `/model` 列表里挑最接近的一项; 回包 `model` 是落地的那项, 对不上 (`ok:false`) 时照 `catalog` 重说。换模型会让它的对话缓存整份重读 —— 别来回切。",
       inputSchema: currentAddressSchema({
-        model: z.string().optional().describe("要换到哪个模型, 口语化写: 'opus' / 'haiku' / 'sonnet 5' / 'opus 4.7' / '最新的 fable' / '默认'。只写家族名 = 那个家族最新的一个。只换 effort 时省略。"),
-        effort: z.enum(EFFORTS).optional().describe("顺带 (或只) 换推理档位 —— 只对这个会话生效, 不改全机默认; 之后它重启也沿用。返回里的 `effort` 是落地的那一档。"),
-        name: z.string().optional().describe("换谁的 —— 成员的名字 ('fix' / '.fix')。省略 = 换你自己。"),
-        scope: z
-          .enum(["session", "default"])
-          .optional()
-          .describe("'session' (默认) = 只换这一个会话; 'default' = 换这个会话, 并设为此后所有新会话的默认模型 (改的是 CLI 的全局设置, 不指定模型的新成员都会跟着变)。"),
+        model: z.string().optional().describe("要换到哪个模型, 口语化写; 只写家族名 = 那个家族最新的一个。只换 effort 时省略。"),
+        effort: z.enum(EFFORTS).optional().describe("顺带 (或只) 换推理档位。"),
+        name: z.string().optional().describe("换谁的 —— 成员的名字。省略 = 换你自己。"),
+        // 已删: scope:"default" (改全机 CLI 默认归人管 / 走 config)。
+        ...legacy({ scope: z.enum(["session", "default"]).optional() }),
       }),
     },
-    async ({ model, effort, name, scope }) =>
-      unwrap("set_model", await daemonPost("/wizard/model", { ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(name ? { name } : {}), ...(scope ? { scope } : {}) })),
+    async (a) => {
+      const { model, effort, name } = a;
+      const { scope } = a as { scope?: string };
+      return unwrap("set_model", await daemonPost("/wizard/model", { ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(name ? { name } : {}), ...(scope ? { scope } : {}) }));
+    },
   );
 
-  server.registerTool(
+  register(
     "spawn",
     {
       title: "Spawn a child 成员 (blank, or forked from a member's context)",
@@ -1052,10 +911,12 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
         "带上 `text` 就是在它就位的同时开一条 duty (等同一次 chat_ask), 省一次往返; 不带它就位待命, 之后用 chat_ask 找它。已有成员接活不用它, 直接 chat_ask。返回 name、cwd、继承状态、实际模型/档位与警告。" +
         OFFSPRING_TAIL,
       inputSchema: currentAddressSchema({
-        ...offspringShape,
+        ...spawnShape,
         from: z.string().optional().describe(FROM_DOC),
         cwd: z.string().optional().describe(CWD_DOC),
         lead: z.boolean().optional().describe(LEAD_DOC),
+        // 已删: task (text 的旧名) · planId (plan 记录已退役)。
+        ...legacy({ task: z.string().optional(), planId: z.string().optional() }),
       }),
     },
     bear("spawn"),
@@ -1066,42 +927,48 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
   registerAlias("clone_wizard", { title: "clone_wizard (merged into spawn({from}))", description: "已并入 spawn({from})。",
     inputSchema: currentAddressSchema({ ...legacyOffspringShape, from: z.string().optional() }) }, bear("clone_wizard"));
 
-  server.registerTool(
+  register(
     "pending_items",
     {
       title: "What I dispatched and is still open",
       description:
-        "挂起事项全表: 你派出去 (chat_ask / 带 text 的 spawn) 还没了结的每一件 —— 件号、对象、一句话题、为谁派的; 关账只认对方那条 chat_reply 的 status。已交代的、同一对改派了的自动消掉; 没结论的留着, 直到你改派、chat_ask 追问, 或用 `drop` 显式消掉。\n" +
+        "挂起事项全表: 你派出去 (chat_ask / 带 text 的 spawn) 还没了结的每一件 —— 件号、对象、一句话题、为谁派的; 关账只认对方那条 chat_reply 的 status。已交代的、同一对改派了的自动消掉; 不再需要的对那条 id `chat_reply canceled` (提问方撤回)。\n" +
         "领主平时只会在注入尾巴上收到必要的一行增量, 快忘的时候 (交接 / 压缩后、隔了很多轮) 收到一次全表; 其余时候想看就调它。",
       inputSchema: currentAddressSchema({
-        drop: z.array(z.string()).optional().describe("要消掉的那几项: 写对方的名字 (= 你派给它、还开着的那项), 或表里每行开头的 event id: 不再需要、或已经另行处理了。"),
-        why: z.string().optional().describe("消掉的理由, 一句话 (记进账本)。"),
         name: z.string().optional().describe("看别人的挂起事项 (只读)。省略 = 你自己的。"),
+        // 已删: drop / why —— 在 daemon 里就是提问方 chat_reply canceled, 只是换了个入口。
+        ...legacy({ drop: z.array(z.string()).optional(), why: z.string().optional() }),
       }),
     },
-    async ({ drop, why, name }) =>
-      unwrapText("pending_items", await daemonPost("/pending", { ...(drop?.length ? { drop } : {}), ...(why ? { why } : {}), ...(name ? { name } : {}) })),
+    async (a) => {
+      const { name } = a;
+      const { drop, why } = a as { drop?: string[]; why?: string };
+      return unwrapText("pending_items", await daemonPost("/pending", { ...(drop?.length ? { drop } : {}), ...(why ? { why } : {}), ...(name ? { name } : {}) }));
+    },
   );
 
-  server.registerTool(
+  register(
     "stop_wizard",
     {
       title: "Interrupt or end another 成员",
       description:
-        "打断或强制结束一个成员。mode='interrupt' 只打断它当前这一轮 (等价于群里的 /stop); mode='end' 强制结束它 (等价于 /kill, 之后再找它是一个空白会话)。加 forget=true 连它的身份记录一起抹掉 (名字、职责、记忆)。",
+        "打断或强制结束一个成员。mode='interrupt' 只打断它当前这一轮 (等价于群里的 /stop); mode='end' 强制结束它 (等价于 /kill, 之后再找它是一个空白会话)。加 forget=true 连它的身份记录一起抹掉 (名字、职责、记忆)。撤回你派给它的一件活不用它: 对那条 id `chat_reply canceled`。",
       inputSchema: currentAddressSchema({
         name: z.string().describe(ADDRESS_DOC),
         mode: z.enum(["end", "interrupt"]).optional().describe("'end' 强制结束 (默认); 'interrupt' 只打断当前这一轮。"),
         forget: z.boolean().optional().describe("仅对 end 有效: 连身份记录 (名字/职责/记忆) 一起删除。默认 false —— 身份留着, 下次它回来还是它。"),
-        turn: z.string().optional().describe("仅对 interrupt, 通常不用给: 不带 turn / force 时就是撤回你派给它、还在飞的那一笔 (唯一时); 你在它手上并发两笔才写那一笔的 event id (400 会列出来)。只撤回**你自己派的**那一件:它正在做的就是这件才按 Esc; 还排着或它在做别人的活, 就只把这件记成取消, 不碰它手上那一轮。"),
-        force: z.boolean().optional().describe("仅对 interrupt: 它此刻在做别的成员派的活时, 不带 turn 的打断默认被拒 (会误伤那件); 确要打断加 true。"),
+        // 已删: turn / force (撤回自己派的那一笔 = chat_reply canceled), 34 天零调用。
+        ...legacy({ turn: z.string().optional(), force: z.boolean().optional() }),
       }),
     },
-    async ({ name, mode, forget, turn, force }) =>
-      unwrap("stop_wizard", await daemonPost("/wizard/stop", { name, ...(mode ? { mode } : {}), ...(forget ? { forget } : {}), ...(turn ? { turn } : {}), ...(force ? { force } : {}) })),
+    async (a) => {
+      const { name, mode, forget } = a;
+      const { turn, force } = a as { turn?: string; force?: boolean };
+      return unwrap("stop_wizard", await daemonPost("/wizard/stop", { name, ...(mode ? { mode } : {}), ...(forget ? { forget } : {}), ...(turn ? { turn } : {}), ...(force ? { force } : {}) }));
+    },
   );
 
-  server.registerTool(
+  register(
     "wizard_remember",
     {
       title: "Write something into your long-term memory",
@@ -1113,15 +980,17 @@ export const createCorpsServer = (opts: { aliases?: boolean } = {}): McpServer =
         scope: z.enum(["self", "chat", "workspace", "class"]).optional().describe("记在哪: self (默认, 只属于你; 分身 = 该领主所有分身共享设定) / chat (本群共享) / workspace (本工作区共享) / class (本领主公告, 同领主的分身下一条消息收到, 7 天过期)。"),
       },
     },
-    async ({ note, forget, scope }) =>
-      unwrap("wizard_remember", await daemonPost("/wizard/remember", {
+    async (a) => {
+      const { note, forget, scope } = a;
+      return unwrap("wizard_remember", await daemonPost("/wizard/remember", {
         ...(scope ? { scope } : {}),
         ...(note ? { note } : {}),
         ...(forget ? { forget } : {}),
-      })),
+      }));
+    },
   );
 
-  server.registerTool(
+  register(
     "user_name_set",
     {
       title: "Remember what a human wants to be called",

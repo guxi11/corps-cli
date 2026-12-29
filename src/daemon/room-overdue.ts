@@ -93,7 +93,7 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
     // 人名下的账: 叫不醒人, 话直接对人说 (镜像进企微); 非绑定 room 的转 home 群见下。
     const human = holder.kind === "human";
     const zombieText = (where: string): string =>
-      `[corps] 🧟 疑似僵尸账: ${holderName} 名下 ${duty.msg} (来自 ${askerName}${where}) 已 ${n} 分钟没有任何活动 —— 处理人一直没回, 可用 room_duty_cancel 或 corps rooms gc 收掉`;
+      `[corps] 🧟 疑似僵尸账: ${holderName} 名下 ${duty.msg} (来自 ${askerName}${where}) 已 ${n} 分钟没有任何活动 —— 处理人一直没回, 提问方 / host 可对它 chat_reply canceled, 或 corps rooms gc 收掉`;
     const v = p.append(room, {
       author: DAEMON, kind: "system", origin: "daemon", sys: zombie ? zombieSysOf(holder.id) : groupSysOf(holder.id), re: [duty.msg],
       text: human ? humanText()

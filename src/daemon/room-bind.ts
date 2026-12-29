@@ -51,7 +51,7 @@ export const planBind = (
   // ⑤ 源不能是目标 room 的主源 (恒等绑定没有意义)。
   if (source === room) return { ok: false, status: 400, reason: "源就是本 room 的主源, 不需要绑定" };
   // ④ 源类型 = 群。频道帖子每帖一个 room (topic:<T>/<P>), 不再并进别处。
-  if (isChannelSource(a.cfg, source)) return { ok: false, status: 400, reason: "频道帖子不能绑进别的 room: 每个帖子自己就是一个 room (topic:<频道>/<帖子>), 回话 = 评论根帖; 要拉别人进来用 room_invite / chat_ask" };
+  if (isChannelSource(a.cfg, source)) return { ok: false, status: 400, reason: "频道帖子不能绑进别的 room: 每个帖子自己就是一个 room (topic:<频道>/<帖子>), 回话 = 评论根帖; 要拉别人进来用 room_open({room, with}) / chat_ask" };
   if (!bindableSource(a.cfg, source)) return { ok: false, status: 400, reason: "这个源不能绑: 只有群聊 (chat:<群id>) 可作为源 (单聊不在本轮范围)" };
   // ③ 目标 room 存在且有 host。
   const s = a.stateOf(room);

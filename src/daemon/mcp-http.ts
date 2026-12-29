@@ -49,6 +49,11 @@ const identityOf = (req: IncomingMessage): { sessionId?: string; tmuxPane?: stri
 type Rpc = { method?: string; params?: { name?: unknown } };
 const rpcOf = (body: unknown): Rpc[] => (Array.isArray(body) ? body : [body]).filter((m): m is Rpc => !!m && typeof m === "object");
 
+/** 认角色失败只是列默认面 (多两个工具, daemon 侧照样 403), 不能让 tools/list 整个失败。 */
+const safeFace = (faceOf: FaceOf | undefined, ident: Ident, log: Logger): ReadonlySet<string> | undefined => {
+  try { return faceOf?.(ident); } catch (e) { log.warn({ err: (e as Error).message }, "mcp: 认不出调用方的工具面, 列默认面"); return undefined; }
+};
+
 /** 一个 pane / 会话的发现状态 (跨请求; 进程生命周期)。键 = pane id (会话 /clear 会换
  *  sessionId, pane 不变), 没有 pane 时退回 sessionId。 */
 type Ident = { sessionId?: string; tmuxPane?: string };
@@ -78,7 +83,10 @@ const armDiscovery = (ident: Ident, log: Logger, onMissing?: (ident: Ident) => v
   timer.unref?.();
 };
 
-const handlePost = (log: Logger, tokenOk: (req: IncomingMessage) => boolean, onToolsListMissing?: (ident: Ident) => void): Handler => async (req, res) => {
+/** 调用方的受限工具面 (daemon/tool-face.ts 的白名单); undefined = 普通成员, 列默认面。 */
+type FaceOf = (ident: Ident) => ReadonlySet<string> | undefined;
+
+const handlePost = (log: Logger, tokenOk: (req: IncomingMessage) => boolean, onToolsListMissing?: (ident: Ident) => void, faceOf?: FaceOf): Handler => async (req, res) => {
   if (!tokenOk(req)) {
     json(res, 403, {
       ok: false,
@@ -91,8 +99,10 @@ const handlePost = (log: Logger, tokenOk: (req: IncomingMessage) => boolean, onT
   const ident = identityOf(req);
   const rpcs = rpcOf(body);
   const viaRelay = !!headerOf(req, RELAY_HEADER);
-  // 旧工具名的别名只挂给 tools/call: 在跑的 pane 缓存了旧表, 调旧名要通; tools/list 不列它们 (见 createCorpsServer)。
-  const server = createCorpsServer({ aliases: !rpcs.some((r) => r.method === "tools/list") });
+  // tools/call: 旧工具名 (别名) 与旧参数一律收 —— 在跑的 pane 缓存了旧表; tools/list: 按调用方的角色列 (受限会话
+  // 只列它的白名单, 其余列默认面), 别名与隐藏参数都不列 (见 createCorpsServer)。
+  const listing = rpcs.some((r) => r.method === "tools/list");
+  const server = createCorpsServer(listing ? { face: safeFace(faceOf, ident, log) } : { aliases: true });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   // 请求结束就收掉这一对: 不关的话每个请求都留一个 transport + 一份注册表。
   res.on("close", () => {
@@ -133,8 +143,8 @@ const notAllowed = (tokenOk: (req: IncomingMessage) => boolean): Handler => asyn
   json(res, 405, { ok: false, reason: "stateless MCP endpoint: only POST /mcp is served (no SSE stream, no sessions)" });
 };
 
-export const registerMcpHttp = (http: HttpServer, opts: { tokenOk: (req: IncomingMessage) => boolean; log: Logger; onToolsListMissing?: (ident: { sessionId?: string; tmuxPane?: string }) => void }): void => {
-  const post = handlePost(opts.log, opts.tokenOk, opts.onToolsListMissing);
+export const registerMcpHttp = (http: HttpServer, opts: { tokenOk: (req: IncomingMessage) => boolean; log: Logger; onToolsListMissing?: (ident: { sessionId?: string; tmuxPane?: string }) => void; faceOf?: FaceOf }): void => {
+  const post = handlePost(opts.log, opts.tokenOk, opts.onToolsListMissing, opts.faceOf);
   http.register("POST /mcp", post);
   http.register("GET /mcp", notAllowed(opts.tokenOk));
   http.register("DELETE /mcp", notAllowed(opts.tokenOk));

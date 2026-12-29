@@ -32,7 +32,7 @@ const guideRefuse = (what: string): string =>
 
 /** room 的 perceptron: 读账本 + 一份名单判决。 */
 const monitorRefuse = (what: string): string =>
-  "perceptron 只有 room_read / read_channel / wizard_roster / room_activate / handoff 五件工具 (" + what + " 被拒): "
+  "perceptron 只有 room_read / wizard_roster / room_activate / handoff 四件工具 (" + what + " 被拒): "
   + "你的活是读账本然后 room_activate 一份名单判决, 不发言、不派活、不改文件。";
 
 export const TOOL_FACES: readonly ToolFace[] = [
