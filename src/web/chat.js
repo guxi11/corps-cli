@@ -1750,11 +1750,11 @@
   var liveHTML = function (l) {
     return '<span class="ci-live"><i class="bt-pulse" aria-hidden="true"></i>正在 <b>' + esc(l.tool) + '</b>' + (l.target ? ' <code>' + esc(clipText(l.target, 40)) + '</code>' : '') + ' · ' + esc(fmtAgo(l.at)) + '</span>';
   };
-  var itemHTML = function (t, isTop) {
+  var itemHTML = function (t, isTop, meta) {
     var r = roomById(t.room), un = (r ? unreadOf(r) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x) : 0); }, 0);
     var f = t.kids.length ? { key: t.key, open: tgOpen(t), kids: kidCount(t) } : null;
     if (f && !f.open) un += kidUnread(t);   // 收起时下游的未读并到这一行上
-    var lordName = t.node ? safeName(t.node.name) : '', title, av, pv, pvHtml, tip, attrs, land = '', roomTip = '';
+    var lordName = t.node ? safeName(t.node.name) : '', title, av, pv, pvHtml, tip, attrs, land = '', roomTip = '', memName = '';
     if (isTop) {
       var roomName = r ? roomTitle(r) : t.room;
       // 没有领主的 room (没挂在任何 duty 树上、room 也没有 wizard host): 头像退回标题前两字 (用 room 名, 不用会变的摘要), 底色由 room id 稳定哈希。
@@ -1763,6 +1763,7 @@
       // title = 「成员：话题」: 成员 = 点这行默认看的那位 (领主的分身, 普通文本色), 话题 = room 的一句话摘要 (daemon 侧 LLM 生成并缓存; 没有 / 失败 = 回落 room 标题)。
       // 点整行 = 看这位成员, 点话题部分 = 开这个 room (bindRoomItem 认 data-pick="room"); 没有成员的 room 只有话题, 点哪都是 room。
       title = (r && (r.summary || '').trim()) || roomName;
+      memName = t.node ? lordName : '';
       land = t.node ? '<span class="ci-mem" title="' + esc('成员 ' + lordName + ' · 领地 ' + terr) + '">' + esc(lordName) + '</span><span class="ci-sep">：</span>' : '';
       // 第二行 = 最近一句的正文, 不再带说话人 (说话人是谁看成员名 / 点进去看)。
       pv = r && r.last ? r.last.preview : '';
@@ -1778,6 +1779,7 @@
       var rm = roomById(t.room), lastp = rm && rm.last ? rm.last.preview : '';
       // 成员行同一个读法: 「成员：标题」(标题 = 领主首次派给 ta 的那句话, 本来就是这件事的一句话; 点它开这件事所在的 room), 第二行只剩进展 / 结果, 不再带成员名。
       var kn = safeName(t.name || (node && node.name) || '');
+      memName = kn;
       land = kn ? '<span class="ci-mem">' + esc(kn) + '</span><span class="ci-sep">：</span>' : '';
       roomTip = rm ? roomNameOf(rm, t.room) : t.room;
       pvHtml = t.live ? liveHTML(t.live) : t.brief || lastp ? esc(clipText(t.brief || lastp, 80)) : '';
@@ -1785,6 +1787,8 @@
       attrs = ' data-room="' + esc(t.room) + '"' + (nid ? ' data-role="' + esc(nid) + '"' : '');
     }
     var at = isTop ? (r && r.last ? r.last.at : 0) : t.at;
+    // 详情区标题照抄选中 item 的标题 (成员：summary), 记下这里算好的文案与对应 room 供 renderRoom / renderWizard 用。
+    if (meta) meta[t.key] = { key: t.key, room: t.room, role: (t.node && t.node.target) || '', mem: memName, topic: title, top: !!isTop };
     return '<button class="ci ' + (isTop ? 'top' : 'kid') + (t.depth ? ' d' + t.depth : '') + ' st-' + t.st + (f ? ' root' : '') + '" data-k="' + esc(t.key) + '"' + attrs + ' title="' + esc(tip) + '">' + av + '<span class="b">' +
       '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span>' + (isTop && /^web:/.test(t.room) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + '</span>' + (f && isTop && t.nDown ? '<span class="ci-nm" title="' + esc('下游一共 ' + t.nDown + ' 条账, 已交代 ' + t.nClosed + ' 条') + '">' + t.nClosed + '/' + t.nDown + '</span>' : '') + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
       '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, un, isTop ? r : null) + '</span></span></button>';
@@ -1842,9 +1846,9 @@
     var cnt = { all: fresh.length, run: fresh.filter(function (t) { return t.st === 'run'; }).length, stuck: fresh.filter(stuck).length, done: fresh.filter(function (t) { return t.st === 'done'; }).length };
     var pred = { run: function (k) { return k.st === 'run'; }, stuck: function (k) { return BK_STUCK.indexOf(k.bk) >= 0 && k.st === 'run'; }, done: function (k) { return k.st === 'done'; } };
     var shown = S.lf === 'all' ? fresh : fresh.filter(function (t) { return pred[S.lf](t); }).map(function (t) { return S.lf === 'done' ? t : Object.assign({}, t, { kids: pruneKids(t.kids, pred[S.lf]) }); });
-    var its = {}, keys = [];
+    var its = {}, keys = [], meta = {};
     var rows = function (t, isTop) {
-      its[t.key] = itemHTML(t, isTop); keys.push(t.key);
+      its[t.key] = itemHTML(t, isTop, meta); keys.push(t.key);
       return [t].concat(t.kids.length && tgOpen(t) ? t.kids.reduce(function (a, k) { return a.concat(rows(k, false)); }, []) : []);
     };
     var groups = shown.map(function (t) { return rows(t, true); });
@@ -1883,7 +1887,9 @@
       }
       convsEl._html = html; convsEl._skel = skel; convsEl._its = its;
     }
+    S.selItems = meta; S.selOrder = keys;
     syncListSel();
+    refreshDetailTitle();
   };
   var syncListSel = function () {
     var rows = Array.prototype.slice.call(convsEl.querySelectorAll('.ci'));
@@ -2070,10 +2076,56 @@
   //   选中 room   → room 名; 有 role 时同一行写成「room 名 × 👁 role 名」: × 夹在两者之间, 语义是「消除前者」(只清掉 room、保留 role), 淡色「👁 role 名」是视角的体现 (不另起副行);
   // 属于这个 role 的入口 (宪章 / 会话) 都在左上名片。取消选中 room 的入口: 这个 ×, 以及再点一次选中的 room (列表 / 图节点 / 图上的边)。
   var CLR_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+  // 详情区标题: 选中了对话列表的 item = 用该 item 的标题「成员：summary」加粗显示, summary 可点进它对应的 room;
+  // 没有选中条目 (列表没画 / 被筛掉 / 空态) 才回落到原来的 room 名 /「全部聊天记录」。
+  var selectedListItem = function () {
+    var meta = S.selItems || {}, order = S.selOrder || [], i, it;
+    if (D.roomId) {
+      var hit = S.selKey && meta[S.selKey];
+      if (hit && hit.room === D.roomId) return hit;
+      for (i = 0; i < order.length; i++) { it = meta[order[i]]; if (it && it.top && it.room === D.roomId) return it; }
+      return null;
+    }
+    var sel = S.selKey && meta[S.selKey];
+    if (sel && sel.role && isRoleId(sel.role)) return sel;
+    for (i = 0; i < order.length; i++) { it = meta[order[i]]; if (it && it.role && isRoleId(it.role)) return it; }
+    return null;
+  };
+  var itemTitleHTML = function (it) {
+    var ttl = (it.mem ? it.mem + '：' : '') + it.topic;
+    return (it.mem ? '<span class="rv-ttl-mem">' + esc(it.mem) + '</span><span class="rv-ttl-sep">：</span>' : '') +
+      '<span class="rv-ttl-sum" role="button" tabindex="0" data-room-go="' + esc(it.room) + '" title="' + esc(ttl + ' · 点击进入对应的 room') + '">' + esc(it.topic) + '</span>';
+  };
+  var detailTitle = function (plain) { var it = selectedListItem(); return it ? itemTitleHTML(it) : plain; };
+  var bindTitleLinks = function (root) {
+    root.querySelectorAll('[data-room-go]').forEach(function (s) {
+      var go = function (ev) {
+        if (ev && ev.type === 'keydown') { if (ev.key !== 'Enter' && ev.key !== ' ') return; ev.preventDefault(); }
+        var id = s.getAttribute('data-room-go');
+        if (!id || D.roomId === id) return;
+        goRoom(id);
+      };
+      s.onclick = go;
+      s.onkeydown = go;
+    });
+  };
+  // 列表条目数据变了 (tree 回包 / 摘要刷新) 只换标题文字, 不重画正文。
+  var refreshDetailTitle = function () {
+    if (S.pane === 'stats' || S.pane === 'plan' || isHome()) return;
+    var el = chWho.querySelector('.rv-ttl');
+    if (!el) return;
+    var html = D.roomId ? detailTitle(esc(roomTitle(D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 })))
+      : detailTitle(esc(roleNodeName()) + ' 的全部聊天记录');
+    if (el._html === html) return;
+    el._html = html; el.innerHTML = html;
+    bindTitleLinks(el);
+  };
   var header = function (title, sub, acts, clearRoomBtn, pov) {
     chWho.innerHTML = '<div class="rv-trow"><div class="rv-ttl">' + title + '</div>' +
       (clearRoomBtn ? '<button type="button" class="rv-clr" id="rv-clr" title="取消选择 room" aria-label="取消选择 room">' + CLR_SVG + '</button>' : '') + (pov || '') + '</div>' +
       (sub ? '<div class="rv-sub">' + sub + '</div>' : '');
+    var ttlEl = chWho.querySelector('.rv-ttl');
+    if (ttlEl) { ttlEl._html = title; bindTitleLinks(ttlEl); }
     chActs.innerHTML = acts || '';
     var b = $('#rv-back'); if (b) b.onclick = function () { setPane('msgs'); };
     var x = $('#rv-clr'); if (x) x.onclick = function () { if (D.roomId) toggleRoom(D.roomId); };
@@ -3989,8 +4041,8 @@
     if (S.pane === 'plan') return renderWizard(true);   // 日程是 role 的另一面: 选中着 room 也照样画它
     var r = D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 };
     var label = roomTitle(r);
-    // 顶栏 = room 名 (最多两行, 不截断) + 副行 (成员头像叠放 · 人数 · 进行中 N · 传输徽标 · 以谁的身份看): 视角只在副行写一处; 视角的详情在左上名片, host / 成员 / 绑定在成员侧栏。
-    header(esc(label), roomSub(roomById(D.roomId) || r), allRecordsBtn() + membersBtn(), false, '');
+    // 顶栏 = 选中列表条目的标题「成员：summary」(summary 可点进 room; 没有选中条目时回落 room 名) + 副行 (成员头像叠放 · 人数 · 进行中 N · 传输徽标)。
+    header(detailTitle(esc(label)), roomSub(roomById(D.roomId) || r), allRecordsBtn() + membersBtn(), false, '');
     var gso = $('#gs-open'); if (gso) gso.onclick = function () { setGsSheet(!S.gsSheet); };
     var gall = $('#rv-all'); if (gall) gall.onclick = function () { S.fromMain = true; toggleRoom(D.roomId); };
     rolebar();
@@ -4050,7 +4102,7 @@
     // 顶栏只有标题与视角切换: 模型 / 在线 / 职责都属于这个 role, 在左上名片 (模型在成员右栏底部的用量条上)。
     // 日程是同一个窗口的另一面 —— 标题改成「谁的日程」, 右上角回对话。
     // 没选中 room 时标题 =「<role 名> 的全部聊天记录」: 这一页 = 这个 role 在所有 room 里的记录 (不写「视角」)。
-    header(plan ? '<span class="rv-lb">📅</span> 日程与计划' : esc(roleNodeName()) + ' 的全部聊天记录',
+    header(plan ? '<span class="rv-lb">📅</span> 日程与计划' : detailTitle(esc(roleNodeName()) + ' 的全部聊天记录'),
       plan ? esc(roleNodeName()) + ' 名下的定时任务与计划' : '',
       plan ? '<button class="rv-act" id="rv-back">‹ 对话</button>' : memberSheetBtn());
     var gso2 = $('#gs-open'); if (gso2) gso2.onclick = function () { setGsSheet(!S.gsSheet); };
