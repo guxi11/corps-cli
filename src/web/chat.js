@@ -2161,7 +2161,7 @@
     var nid = debtNid(x);
     return { open: true, late: !!x.late, at: x.at, ball: x.ball || null, msg: x.msg, room: x.room, roomLabel: x.roomLabel, title: x.title, kind: x.kind,
       askerName: asHolder ? x.other : me, holderName: asHolder ? me : x.other, askerNid: asHolder ? nid : '', holderNid: asHolder ? '' : nid,
-      onlyOther: true, otherName: x.other, otherNid: nid, up: x.up || null, down: x.down || [], after: x.after || [] };
+      onlyOther: true, otherName: x.other, otherNid: nid, down: x.down || [], after: x.after || [] };
   };
   var duOfClose = function (c, closeMsg, room) {
     return { open: false, status: c.status, at: c.at, closedAt: c.closedAt, msg: c.ask, closeMsg: closeMsg, room: room, title: c.title, askerName: c.askerName, holderName: c.holderName };
@@ -2177,14 +2177,13 @@
     return nm(o.askerName, o.askerNid) + ' <span class="du-arr">→</span> ' + nm(o.holderName, o.holderNid);
   };
   var duAge = function (o) { return o.open ? '已 ' + durText(srvNow() - o.at) : '用时 ' + durText((o.closedAt || o.at) - o.at); };
-  // 依赖链 (欠 = 被依赖, 派出 = 依赖别人): 一条账的 for / after 血缘 —— ↑ 有人在等我交付这件 (这条是为 ta 派的); ↓ 这件在等别人 (它派出去的子件 / 前置 after)。只列还开着的; 点一行跳到那条账。
+  // 依赖链: 一条账在等谁 —— ↓ 它派出去的子件 (for 血缘) · ⏳ 前置 (after)。只列还开着的; 点一行跳到那条账。「被谁依赖」不画: 那是同一条关系从另一头看, 在对方那张卡上就是 ↓。
   var duDeps = function (o) {
     var line = function (cls, arrow, tip, l) {
       return '<span class="du-dep ' + cls + '" role="button" tabindex="0" data-jump-msg="' + esc(l.msg) + '" data-jump-room="' + esc(l.room || '') + '" title="' + esc(tip + ' · ' + l.title) + '">' +
         '<i aria-hidden="true">' + arrow + '</i>' + (l.who ? '<b>' + esc(safeName(l.who)) + '</b>' : '') + '<span class="du-dt">' + esc(l.title) + '</span></span>';
     };
     var rows = [];
-    if (o.up) rows.push(line('up', '↑', '被依赖: 这件是为它派的, 它在等你交付', o.up));
     (o.down || []).forEach(function (l) { rows.push(line('down', '↓', '依赖: 在等它交付', l)); });
     (o.after || []).forEach(function (l) { rows.push(line('down after', '⏳', '前置 (after): 它完成后这件才轮到', l)); });
     return rows.length ? '<div class="du-deps">' + rows.join('') + '</div>' : '';

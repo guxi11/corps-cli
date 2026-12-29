@@ -1713,12 +1713,11 @@ button.du-pill { cursor: pointer }
 .gside.collapsed .gs-rs { display: none }
 @media (max-width: 760px) { .gs-rs { display: none } }
 
-/* ── 依赖链: 账卡下的 ↑ 被依赖 / ↓ 依赖 行 ── */
+/* ── 依赖链: 账卡下的 ↓ 依赖 / ⏳ 前置 行 ── */
 .du-deps { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; min-width: 0 }
 .du-dep { display: flex; align-items: baseline; gap: 4px; min-width: 0; padding: 1px 6px; border-radius: 6px; background: var(--paper); font-size: 11px; line-height: 17px; color: var(--mute); cursor: pointer }
 .du-dep:hover { color: var(--accent) }
 .du-dep i { flex: none; font-style: normal; color: var(--faint) }
-.du-dep.up i { color: var(--st-wait) }
 .du-dep b { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink) }
 .du-dep .du-dt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 

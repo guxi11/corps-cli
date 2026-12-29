@@ -76,7 +76,7 @@ const rd: TurnReader = {
   assert.deepEqual(d.owed[0]!.otherWho, A);
   assert.deepEqual(debtsOf([s2], uid(9), names), { owes: [], owesTotal: 0, owed: [], owedTotal: 0 });
 }
-// ── 依赖链: for 血缘 (↑ 被依赖 / ↓ 依赖) 与 after 前置, 只列还开着的 ──
+// ── 依赖链: for 血缘 (↓ 依赖) 与 after 前置, 只列还开着的; 不存反向 (被依赖) ──
 {
   const s3 = room("adhoc:dep", [A, B]);
   const top = say(s3, { author: B, kind: "ask", to: [A], text: "总活。要拆" }, { now: 1 * MIN });
@@ -86,8 +86,8 @@ const rd: TurnReader = {
   const dA = debtsOf([s3], A.id, names), dB = debtsOf([s3], B.id, names);
   const owesTop = dA.owes.find((x) => x.msg === top.id)!, owedKid = dA.owed.find((x) => x.msg === kid.id)!;
   assert.deepEqual(owesTop.down?.map((l) => [l.msg, l.who, l.title]), [[kid.id, "bob", "子活一"]], "欠着的总活: 它在等自己派出去的子活 (↓)");
-  assert.equal(owesTop.up, undefined);
-  assert.deepEqual([owedKid.up?.msg, owedKid.up?.who], [top.id, "alice"], "子活: 它是为总活派的, 总活的处理人在等 (↑)");
+  assert.equal(owedKid.down, undefined, "子活本身没有子件; 反向 (被依赖) 不存, 在总活那张卡上就是 ↓");
+  assert.equal("up" in owesTop || "up" in owedKid, false);
   assert.deepEqual(dB.owes.find((x) => x.msg === post.id)!.after?.map((l) => l.msg), [pre.id], "after 前置还开着 = 依赖");
   say(s3, { author: B, kind: "reply", re: [pre.id], status: "done", statusGiven: true, text: "ok" }, { now: 5 * MIN });
   assert.equal(debtsOf([s3], B.id, names).owes.find((x) => x.msg === post.id)!.after, undefined, "前置已关: 不再列");
