@@ -152,6 +152,11 @@ body.sb-dragging { cursor: col-resize; user-select: none }
   font-variant-numeric: tabular-nums; transition: background .12s, color .12s;
 }
 .sp-btn:hover, .sp.open .sp-btn { background: var(--paper); color: var(--ink) }
+/* 带前缀图标 (时间范围 ⏱) 的下拉: 选区 (底色 / 圆角) 落在 .sp 上, 把 .sp-ic 也包进去 */
+.sp:has(> .sp-ic) { border-radius: 5px; padding: 1px 4px; align-items: center; transition: background .12s }
+.sp:has(> .sp-ic):hover, .sp:has(> .sp-ic).open { background: var(--paper) }
+.sp:has(> .sp-ic) > .sp-btn { padding: 1px 0 }
+.sp:has(> .sp-ic) > .sp-btn:hover, .sp.open:has(> .sp-ic) > .sp-btn { background: none; color: var(--ink) }
 /* 箭头用边框画, 不用 ▾ 字形 —— 字形贴着基线, 放大后总是偏下。 */
 .sp-btn .car { flex: none; display: grid; place-items: center; width: 16px; height: 16px; transition: transform .15s }
 .sp-btn .car::before { content: ""; border: 5px solid transparent; border-top: 6px solid var(--faint); border-bottom: 0 }
