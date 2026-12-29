@@ -179,6 +179,24 @@ const run = async (): Promise<void> => {
   });
   assert.equal(svrDuties, 503);
 
+  // 新铸 uid 还没进快照的 wizards/names (daemon 5s 缓存 / svr 30s 推送), 但已在 room 成员里: 不算 holderGone → 不归陈年
+  {
+    const FRESH = W(uid(9));
+    const dmFresh = room("dm:" + [A.id, FRESH.id].sort().join("|"), [A, FRESH]);
+    const freshAsk = say(dmFresh, { author: A, kind: "ask", to: [FRESH], text: "新会话第一件" }, { now: Date.now() - 1_000 });
+    const fFresh: WorldFacts = { ...facts, wizards: facts.wizards, rooms: buildRoomFacts([G, DM, dmFresh], NAMES) };
+    const roomsFresh = { ids: () => [G.id, DM.id, dmFresh.id], get: (id: string) => (id === G.id ? G : id === DM.id ? DM : id === dmFresh.id ? dmFresh : undefined) };
+    const rFresh = createChatRoutes(store, () => fFresh, undefined, roomsFresh, undefined, undefined, undefined, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) });
+    const res = await get(rFresh.duties, "id=t-ticket&tree=1&limit=5");
+    assert.equal(res.ok, true);
+    const walk = (n: any): any[] => [n, ...(n.children ?? []).flatMap(walk)];
+    const card = res.tree.roots.flatMap(walk).map((n: any) => n.card).find((c: any) => c.msg === freshAsk.id);
+    assert.ok(card, "新会话的根 duty 在树里");
+    assert.notEqual(card.blocker, "stale", "已在 room 成员里的新铸 uid 不判陈年");
+    assert.equal(card.blocker, "cold", "只是快照缺它的活体状态 (当冷处理)");
+    assert.equal(res.tree.counts.stale, 0);
+  }
+
   // (夹具的 ticket 轮 closed、createdAt = now-1s: 下面开着的轮必须比它更新, 才是该成员「最近一轮」)
   // ── /api/room 的 live (线程底部「正在」): 成员 busy 且这一轮没收口才给; 收口 / 空闲 = 不给, 时长 = 本轮已用 ──
   {

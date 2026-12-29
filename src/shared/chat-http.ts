@@ -906,6 +906,9 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       const n = namesOf(f);
       const ch = chFrom(f);
       const uids = new Set(f.wizards.flatMap((w) => (w.uid ? [w.uid] : [])));
+      // 还在账本 room 成员里的 wizard 也认: 新铸 uid 可能还没进推送来的名册快照 (daemon 5s 缓存 / svr 30s 推送),
+      // 但人已在 room 里当 host / 成员 —— 不能因快照滞后判成「名册上查无此人」而把新会话归陈年。
+      const memberUids = new Set(states.flatMap((s) => [...s.members.values()].flatMap((m) => (m.who.kind === "wizard" ? [m.who.id] : []))));
       const who = whoOfRef(url.searchParams.get("who") ?? "");
       const live = new Map(f.wizards.flatMap((w) => (w.uid ? [[w.uid, { alive: w.alive, busy: w.busy, parked: w.parked, waiting: w.waiting }] as const] : [])));
       const board = buildDutyBoard(states, {
@@ -914,7 +917,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         ...(url.searchParams.get("channel") ? { channel: url.searchParams.get("channel")! } : {}),
         ...(num("limit") !== undefined ? { limit: num("limit")! } : {}),
         ...(url.searchParams.get("tree") === "1" ? { tree: true } : {}),
-      }, { names: n, now, thresholds, known: (uid) => uids.has(uid) || !!f.names?.[uid], channelOf: ch, channelName: (id) => n.roomLabel(channelBaseOf(id)),
+      }, { names: n, now, thresholds, known: (uid) => uids.has(uid) || !!f.names?.[uid] || memberUids.has(uid), channelOf: ch, channelName: (id) => n.roomLabel(channelBaseOf(id)),
         holderState: (uid) => live.get(uid), staleMs: STALE_MS });
       // 「做」一段: 已关的账挂关账那一轮的摘要, 在跑的挂「正在: …」。一次请求里整棵树一起补, 前端不逐节点打接口。
       enrichBoard(board, states, n, turnReader(listRecent(ticket), f));
