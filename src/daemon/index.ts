@@ -64,6 +64,7 @@ import { EMPTY_FACTS, type WorldFacts, type WorldFactWizard } from "../shared/wo
 import { stabilize } from "../shared/facts-stable.js";
 import { clearAutoWindow, initAutoWindowPersistence, setAutoWindow } from "./session-cache.js";
 import { chatOutboundMiddleware, routeRegistryMedia, fileRouteOf, makeMessageHandler, mayCoverPlaceholder, planOutbound, registryRoomOf, topicOutboundSource } from "./outbound.js";
+import { loginLinkMiddleware } from "./login-link.js";
 import { chatOwnerIn } from "../shared/chat-owner.js";
 import { createTransportRegistry, isDetached } from "./transports.js";
 import { endpointLines, endpointViews } from "../shared/transport-view.js";
@@ -2049,6 +2050,8 @@ const main = async (): Promise<void> => {
     });
     webChatPort = webChat;
     // rolepage 的读路由认的登录人 = web 会话 (同一张表): 没有会话一律 401。svr 那边靠控制面 GET /web/who 问到这里。
+    // 发给本人单聊的 chatlink 带一次性登录码 (排在 chat-gate 之后: 账本 / 去重 / 分页都不见码)。
+    registry.use(loginLinkMiddleware({ mint: (who) => webChat.mintLinkCode(who) }));
     setViewAuthn((req) => { const v = webChat.viewerOf(req); return v ? { who: { kind: "human", id: v.human } } : undefined; });
     http.register("GET /web/who", webChat.whoRoute);
     try { const n = webChat.sweepMonitors(); if (n) roomLog.info({ rooms: n }, "web: boot 清扫 — web 1:1 room 里的 monitor 已请出"); } catch (e) { roomLog.warn({ err: errText(e) }, "web: monitor 清扫失败 (不影响启动)"); }

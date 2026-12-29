@@ -5448,7 +5448,8 @@
     if (side && sideBody) { var b = mk('in-side'); side.insertBefore(b, sideBody); webSlots.push(b); }
     buildComposer();
     // 带码 chatlink: 先抹掉 fragment (成功与否都抹, 不留在地址栏 / 历史里), 再兑换。
-    var m = /(?:^|[#&])c=([^&]+)/.exec(location.hash || ''), code = '';
+    //   #c= = /chat 回执里的码; #l= = bot 发给本人单聊的链接自带的一次性码。
+    var m = /(?:^|[#&])([cl])=([^&]+)/.exec(location.hash || ''), code = '', kind = m ? m[1] : '';
     if (m) {
       try { code = decodeURIComponent(m[1]); } catch (e) { code = m[1]; }
       try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* 忽略 */ }
@@ -5456,9 +5457,10 @@
     var redeem = function () {
       return webCall('POST', 'api/web/login', { code: code }).then(function (r) { return r.body && r.body.ok ? '' : (r.status === 404 ? '' : webReason(r)); });
     };
-    // 已登录时不自动兑换: 带码链接可能是别人发来的 (登录 CSRF —— 点开就成了发链接那个人), 弹框让人确认要不要换身份。
+    // 已登录时不自动兑换: 带码链接可能是别人发来的 (登录 CSRF —— 点开就成了发链接那个人)。
+    // #c= 弹框让人确认要不要换身份; #l= (每条出站链接都带) 已登录就静默丢掉 —— 不换身份, 也不每点一条链接弹一次框。
     var first = !code ? Promise.resolve('')
-      : refreshMe().then(function (st) { return st === 'authed' ? confirmReplaceLogin(redeem) : redeem(); });
+      : refreshMe().then(function (st) { return st === 'authed' ? (kind === 'l' ? '' : confirmReplaceLogin(redeem)) : redeem(); });
     first.then(function (err) {
       return refreshMe().then(function (st) { if (err && st === 'anon') openLoginModal('链接里的凭据没能登录: ' + err + '。请输入 /chat 发来的短码。'); });
     });
