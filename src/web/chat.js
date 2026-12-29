@@ -1602,9 +1602,9 @@
     var L = terrLayout(name);
     return '<span class="av lord" style="--lc:' + col + ';font-size:' + L.fs + 'px" aria-hidden="true"><span class="tx">' + L.lines.map(function (l) { return '<span class="ln">' + esc(l) + '</span>'; }).join('') + '</span></span>';
   };
-  // 领地色: 一张固定色表 (每一色与白字对比度 ≥ 4.7、饱和度 ≥ .7 (偏暖偏艳), 色相拉开), 按领地名归色 —— 同一领地的所有领主同一色, 不同领地尽量不同色。
+  // 领地色: 一张固定色表 (每一色与白字对比度 ≥ 4.7、偏暖偏艳 (橙 / 红 / 玫 / 琥珀为主), 色相拉开), 按领地名归色 —— 同一领地的所有领主同一色, 不同领地尽量不同色。
   // 领地名的稳定哈希给起点, 按名字序依次占色、撞了顺延到下一个空色 (≤ 表长个领地时两两不同; 同一批领地在任何机器 / 刷新下颜色不变)。
-  var TERR_COLORS = ['#2563eb', '#cf3f08', '#0a7f5c', '#8e33e0', '#d81b60', '#4f7a00', '#0a7aa6', '#e11d48', '#4f46e5', '#c026d3', '#b45309', '#0b7a75', '#9a6700'];
+  var TERR_COLORS = ['#cf3f08', '#e11d48', '#b45309', '#d81b60', '#a16207', '#c026d3', '#dc2626', '#9a3412', '#be185d', '#7c3aed', '#a21caf', '#92400e', '#c2410c'];
   var strHash = function (nm) { var h = 0; for (var i = 0; i < nm.length; i++) h = (h * 131 + nm.charCodeAt(i)) >>> 0; return h; };
   var terrColors = function (names) {
     var key = names.join('\u0001');
@@ -1760,10 +1760,10 @@
       // 没有领主的 room (没挂在任何 duty 树上、room 也没有 wizard host): 头像退回标题前两字 (用 room 名, 不用会变的摘要), 底色由 room id 稳定哈希。
       var cols = terrColors(S.terrNames || []), terr = t.node ? terrName(t.node) : roomName, col = t.node && cols[terr] ? cols[terr] : TERR_COLORS[strHash(t.room) % TERR_COLORS.length];
       av = terrAvatar(terr, col);
-      // title = 「成员：话题」: 成员 = 点这行默认看的那位 (领主的分身, 取领地色), 话题 = room 的一句话摘要 (daemon 侧 LLM 生成并缓存; 没有 / 失败 = 回落 room 标题)。
+      // title = 「成员：话题」: 成员 = 点这行默认看的那位 (领主的分身, 普通文本色), 话题 = room 的一句话摘要 (daemon 侧 LLM 生成并缓存; 没有 / 失败 = 回落 room 标题)。
       // 点整行 = 看这位成员, 点话题部分 = 开这个 room (bindRoomItem 认 data-pick="room"); 没有成员的 room 只有话题, 点哪都是 room。
       title = (r && (r.summary || '').trim()) || roomName;
-      land = t.node ? '<span class="ci-mem" style="--lc:' + col + '" title="' + esc('成员 ' + lordName + ' · 领地 ' + terr) + '">' + esc(lordName) + '</span><span class="ci-sep">：</span>' : '';
+      land = t.node ? '<span class="ci-mem" title="' + esc('成员 ' + lordName + ' · 领地 ' + terr) + '">' + esc(lordName) + '</span><span class="ci-sep">：</span>' : '';
       // 第二行 = 最近一句的正文, 不再带说话人 (说话人是谁看成员名 / 点进去看)。
       pv = r && r.last ? r.last.preview : '';
       pvHtml = t.live ? liveHTML(t.live) : esc(pv);
@@ -1776,8 +1776,8 @@
       av = '<span class="av mem" aria-hidden="true">' + esc(t.holder && t.holder.kind === 'human' ? '👤' : (node && node.label) || WZ.tierEmoji()) + '</span>';
       var rm = roomById(t.room), lastp = rm && rm.last ? rm.last.preview : '';
       // 成员行同一个读法: 「成员：标题」(标题 = 领主首次派给 ta 的那句话, 本来就是这件事的一句话; 点它开这件事所在的 room), 第二行只剩进展 / 结果, 不再带成员名。
-      var kn = safeName(t.name || (node && node.name) || ''), kc = node ? terrColors(S.terrNames || [])[terrName(node)] : '';
-      land = kn ? '<span class="ci-mem"' + (kc ? ' style="--lc:' + kc + '"' : '') + '>' + esc(kn) + '</span><span class="ci-sep">：</span>' : '';
+      var kn = safeName(t.name || (node && node.name) || '');
+      land = kn ? '<span class="ci-mem">' + esc(kn) + '</span><span class="ci-sep">：</span>' : '';
       pvHtml = t.live ? liveHTML(t.live) : t.brief || lastp ? esc(clipText(t.brief || lastp, 80)) : '';
       tip = kn + '：' + title + (t.st === 'done' ? ' · 已交代' : t.st === 'stale' ? ' · 陈年' : ' · 进行中' + (BK[t.bk] ? ' (' + BK[t.bk][0] + ')' : '')) + (t.dg ? ' · 做: ' + t.dg : '');
       attrs = ' data-room="' + esc(t.room) + '"' + (nid ? ' data-role="' + esc(nid) + '"' : '');
