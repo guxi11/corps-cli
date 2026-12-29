@@ -280,8 +280,8 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ub {
   position: absolute; z-index: 1; top: calc(50% - var(--avh) + 2px); left: calc(10px + var(--av) - 2px); transform: translate(-50%, -50%);
   min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px;
-  background: #fff; color: #e5484d; font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center;
-  font-variant-numeric: tabular-nums; white-space: nowrap; box-shadow: 0 0 0 1px #e5484d, 0 1px 3px rgba(0, 0, 0, .18);
+  background: #e5484d; color: #fff; font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center;
+  font-variant-numeric: tabular-nums; white-space: nowrap; box-shadow: 0 0 0 1.5px var(--card), 0 1px 3px rgba(0, 0, 0, .18);
 }
 
 /* 他人未读: 贴在名字右侧, 同一种红点、小一号 —— 换到那个 role 的视角会看到、这里没在数的未读。 */
