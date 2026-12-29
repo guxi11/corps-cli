@@ -1306,7 +1306,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci .t .nm[data-pick="room"] { border-radius: 5px; padding: 1px 4px; margin: -1px -4px; transition: background .1s }
 .ci .t .nm[data-pick="room"]:hover { background: var(--hot); text-decoration: underline dashed var(--accent); text-decoration-thickness: 1.5px; text-underline-offset: 3px }
 .ci.on .t .nm[data-pick="room"]:hover { background: #ffd3a6 }
-.ci .l2 { margin-top: 1px; padding: 0 4px }
+.ci .l2 { margin-top: 1px }
 .ci > .av.tile { border-radius: 10px; color: #fff; font-size: 13px; font-weight: 600; letter-spacing: -.02em; box-shadow: none }
 .ci > .av.tile.t0 { background: #cf3f08 } .ci > .av.tile.t1 { background: #d81b60 } .ci > .av.tile.t2 { background: #b45309 } .ci > .av.tile.t3 { background: #a16207 }
 .ci > .av.tile.t4 { background: #c026d3 } .ci > .av.tile.t5 { background: #dc2626 } .ci > .av.tile.t6 { background: #9a3412 } .ci > .av.tile.t7 { background: #be185d }
