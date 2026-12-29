@@ -2736,9 +2736,16 @@
     var st = m.status && m.status !== 'done' ? chip(m.status, 'st ' + (ST_CLS[m.status] || '')) : '';
     return chip(k, 'kind') + st;
   };
+  var fileHTML = function (f) {
+    if (f.kind === 'image') {
+      var u = 'api/web/media?path=' + encodeURIComponent(f.path || '');
+      return '<a class="rv-imgw" href="' + esc(u) + '" target="_blank" rel="noopener"><img class="rv-img" src="' + esc(u) + '" alt="' + esc(f.name || '图片') + '" title="' + esc(f.name || '') + '" loading="lazy"></a>';
+    }
+    return chip('📎 ' + f.name, 'file');
+  };
   var bubbleHTML = function (m, o) {
     var quote = o && o.noQuote ? '' : quoteHTML(m);
-    var files = (m.files || []).map(function (f) { return chip('📎 ' + f.name, 'file'); }).join('');
+    var files = (m.files || []).map(fileHTML).join('');
     var body = m.text && m.text.trim() ? md(m.text) : '';
     if (!body && !files && !m.rems && !quote) return '';
     return '<div class="rv-bub">' + quote + (body ? '<div class="rv-tx">' + body + '</div>' : '') +
@@ -2862,7 +2869,7 @@
       (m.closed.length > 1 ? '<span class="rv-hm">+' + (m.closed.length - 1) + '</span>' : '') +
       '<span class="rv-hd2">用时 ' + esc(durText(c.closedAt - c.at)) + '</span></button>';
     var body = m.text && m.text.trim() ? md(m.text) : '';
-    var files = (m.files || []).map(function (f) { return chip('📎 ' + f.name, 'file'); }).join('');
+    var files = (m.files || []).map(fileHTML).join('');
     return '<div class="rv-bub rv-card ' + (c.status === 'done' ? 'ok' : 'off') + '">' + bar + '<div class="rv-cb">' + (body ? '<div class="rv-tx">' + body + '</div>' : '<p class="rv-empty">(无正文)</p>') +
       (files ? '<div class="rv-files">' + files + '</div>' : '') + (m.rems || '') + artifactRow(m) + '</div></div>';
   };
@@ -5081,7 +5088,7 @@
   // 当前 room 可写时底部出现输入框。输入框是 .main 里一块常驻 DOM (不在 #thread-in 里), 4s 轮询重绘 room 碰不到它,
   // 草稿 / 焦点 / 光标原样留着; syncComposer 只切 hidden、改提示, 从不重建 textarea。
   // 前端的 me.rooms 只是 UX 快照, 服务端每次写入都会重校验。
-  var WEB = { state: 'unknown', me: null, drafts: {}, sel: {}, re: null, pending: null, sending: false, opening: false, meAt: 0, outbox: [], burst: null, dest: { role: '', room: '' }, destOpen: false, toOpen: '' };
+  var WEB = { state: 'unknown', me: null, drafts: {}, sel: {}, atts: {}, re: null, pending: null, sending: false, opening: false, meAt: 0, outbox: [], burst: null, dest: { role: '', room: '' }, destOpen: false, toOpen: '' };
   var webEl = null;       // 输入区外壳 #web-composer
   var webSlots = [];      // 会话入口 (顶栏一个 + 窄屏会话列表页一个)
   var webNewBtn = null;   // 「创建 chat」入口 (登录后才显示)
@@ -5280,10 +5287,11 @@
       webEl._room = key;
       delete WEB.sel[key]; WEB.toOpen = '';
       ta.value = WEB.drafts[key] || '';
-      WEB.re = null; WEB.pending = null; setComposerErr(''); renderReChip(); growComposer();
+      WEB.re = null; WEB.pending = null; setComposerErr(''); renderReChip(); renderAtts(); growComposer();
     }
     if (!writable) { var ta2 = webEl.querySelector('textarea'); if (webEl._room && ta2.value) WEB.drafts[webEl._room] = ta2.value; webEl._room = ''; }
     webEl.classList.toggle('vm-left', writable && !!curMember());   // 有视角主体: 输入区靠左, 与靠右的主体气泡对立 (纯人 room 无主体, 仍整宽)
+    renderAtts();
     drawBar(writable ? rc : null);
     renderDest(writable && mv);
     var shown = compShown();
@@ -5324,7 +5332,7 @@
     ta.style.height = 'auto';
     ta.style.height = Math.min(ta.scrollHeight, 150) + 'px';
     ta.style.overflowY = ta.scrollHeight > 150 ? 'auto' : 'hidden';   // 超过 max-height 才出滚动条 (且样式在 CSS 里收得很细)
-    var sb = webEl.querySelector('.wc-send'); if (sb) sb.hidden = !ta.value.trim();   // 没有输入不显示「发送」
+    var sb = webEl.querySelector('.wc-send'); if (sb) sb.hidden = !ta.value.trim() && !hasAtts(webEl._room);   // 没有输入也没有图片不显示「发送」
     if (pinned) scrollBottom();   // 输入区长高挤的是消息区: 原本贴底的继续贴底
   };
   // 会话态变了要重画的那几处 (名片 / 成员栏 / 消息行)。启动流程还没走完时不插队: 带码 chatlink 的 login 与首轮 world / wizard / room 是并发的,
@@ -5470,7 +5478,10 @@
       return '<article class="rv-msg wb ' + (curMember() ? 'them' : 'me') + ' k-say web-echo" data-echo="' + esc(o.nonce) + '">' +
         '<div class="rv-avc">' + avatarHTML({ kind: 'human', id: meId }, o.who, meNode) + '</div>' +
         '<div class="rv-body"><div class="rv-hd"><span class="rv-au human">' + esc(o.who) + '</span><time>' + (o.id ? '已送达' : '发送中…') + '</time></div>' +
-        '<div class="rv-bub"><div class="rv-tx"><p>' + esc(o.text).replace(/\n/g, '<br>') + '</p></div></div></div></article>';
+        '<div class="rv-bub">' + (o.text ? '<div class="rv-tx"><p>' + esc(o.text).replace(/\n/g, '<br>') + '</p></div>' : '') +
+        ((o.files && o.files.length) ? '<div class="rv-files">' + o.files.map(function (f) {
+          return '<a class="rv-imgw" href="' + esc(f.preview) + '" target="_blank" rel="noopener"><img class="rv-img" src="' + esc(f.preview) + '" alt="' + esc(f.name || '图片') + '"></a>';
+        }).join('') + '</div>' : '') + '</div></div></article>';
     }).join('');
     // 已发给全局 me 的气泡: 不属于本 room 账本, 不会被「落地」撤掉; 头部标明去向。
     var meHtml = (meEchoMap[room] || []).map(function (o) {
@@ -5502,9 +5513,59 @@
       else if (!S.wizBusy) loadWizard(D.role, true, true);
     }, 1000) };
   };
+  // ── 输入框图片附件: 选图 / 粘贴 → 预览 + 立刻 POST api/web/upload 落 inbox → 发送时随 say 带 files ──
+  var attsOf = function (key) { return (key && WEB.atts[key]) || []; };
+  var hasAtts = function (key) { return attsOf(key).length > 0; };
+  var renderAtts = function () {
+    if (!webEl) return;
+    var box = webEl.querySelector('.wc-atts'); if (!box) return;
+    var list = attsOf(webEl._room);
+    if (!list.length) { if (box._html !== '') { box._html = ''; box.innerHTML = ''; } box.hidden = true; return; }
+    box.hidden = false;
+    var html = list.map(function (a) {
+      return '<span class="wc-att-i' + (a.error ? ' bad' : '') + '">' +
+        (a.preview ? '<img src="' + esc(a.preview) + '" alt="' + esc(a.name) + '" title="' + esc(a.name) + '">' : '') +
+        (a.uploading ? '<span class="wc-att-st">上传中…</span>' : '') +
+        '<button type="button" class="wc-att-x" data-web="att-x" data-id="' + esc(a.id) + '" aria-label="移除图片 ' + esc(a.name) + '">✕</button></span>';
+    }).join('');
+    box._html = html; box.innerHTML = html;
+  };
+  var addImageFiles = function (files) {
+    var key = webEl && webEl._room; if (!key || !files || !files.length) return;
+    if (!WEB.atts[key]) WEB.atts[key] = [];
+    var list = WEB.atts[key];
+    Array.prototype.forEach.call(files, function (f) {
+      if (!f) return;
+      if (!/^image\//.test(f.type || '')) { setComposerErr('只支持图片文件 (png / jpg / gif)'); return; }
+      if (list.length >= 6) { setComposerErr('一次最多带 6 张图片'); return; }
+      if (f.size > 10 * 1024 * 1024) { setComposerErr('图片 ' + (f.name || '') + ' 超过 10MB'); return; }
+      var a = { id: webUuid(), name: f.name || ('image-' + (list.length + 1) + '.png'), preview: '', path: '', uploading: true, error: false };
+      list.push(a); setComposerErr(''); renderAtts(); growComposer();
+      var fr = new FileReader();
+      fr.onload = function () {
+        a.preview = String(fr.result || '');
+        renderAtts();
+        webCall('POST', 'api/web/upload', { name: a.name, data: a.preview, nonce: webUuid() }).then(function (r) {
+          a.uploading = false;
+          if (r.body && r.body.ok && r.body.file && r.body.file.path) {
+            a.path = r.body.file.path; if (r.body.file.name) a.name = r.body.file.name;
+          } else {
+            a.error = true; setComposerErr('图片上传失败: ' + webReason(r));
+            if (r.status === 401 || r.status === 403) refreshMe();
+          }
+          renderAtts();
+        });
+      };
+      fr.onerror = function () { a.uploading = false; a.error = true; setComposerErr('图片读取失败: ' + a.name); renderAtts(); };
+      fr.readAsDataURL(f);
+    });
+  };
   var sendWeb = function () {
     var ta = webEl.querySelector('textarea'), text = ta.value.trim(), room = wcRoom(), key = wcKey();
-    if (WEB.sending || !text || !room) return;
+    var atts = (WEB.atts[key] || []).slice();
+    if (WEB.sending || (!text && !atts.length) || !room) return;
+    if (atts.some(function (a) { return a.uploading; })) { setComposerErr('图片还在上传, 稍等一下再发'); return; }
+    if (atts.some(function (a) { return a.error || !a.path; })) { setComposerErr('有图片没上传成功, 先移除它或重选'); return; }
     var rc = D.mode === 'room' ? roomCtx() : null;
     if (rc && rc.kind === 'pm') return sendPm(rc, ta, text, key);
     if (!webCan(room)) return;
@@ -5512,19 +5573,27 @@
     var to = rc ? (WEB.sel[key] || '') : D.mode !== 'room' && memberView() && room !== webDefaultRoom(D.uid) ? D.uid : '';
     if (rc && rc.ws.length > 1 && !to && !hostOfWs(rc.ws)) { setComposerErr('这个 room 没有 host, 先选一位成员'); return; }
     var re = WEB.re ? WEB.re.id : '';
+    var attSig = atts.map(function (a) { return a.path; }).join(',');
     var p = WEB.pending;
-    if (!p || p.room !== room || p.text !== text || p.re !== re || p.to !== to) p = WEB.pending = { room: room, text: text, re: re, to: to, nonce: webUuid() };
+    if (!p || p.room !== room || p.text !== text || p.re !== re || p.to !== to || p.attSig !== attSig) p = WEB.pending = { room: room, text: text, re: re, to: to, attSig: attSig, nonce: webUuid() };
     var who = WEB.me && WEB.me.who ? (WEB.me.who.name || WEB.me.who.id) : '';
-    var echo = { room: room, text: text, nonce: p.nonce, at: Date.now(), who: who, id: '' };
+    var echo = { room: room, text: text, nonce: p.nonce, at: Date.now(), who: who, id: '', files: atts.map(function (a) { return { preview: a.preview, name: a.name }; }) };
     WEB.outbox = WEB.outbox.filter(function (o) { return o.nonce !== p.nonce; }).concat([echo]);
     WEB.sending = true; webEl.classList.add('sending'); setComposerErr('');
     ta.value = ''; WEB.drafts[key] = ''; growComposer(); ta.readOnly = true;
     redrawEcho(); scrollBottom();
     var done = function () { WEB.sending = false; webEl.classList.remove('sending'); ta.readOnly = false; };
-    webCall('POST', 'api/web/say', { room: room, text: text, re: re || undefined, to: to || undefined, nonce: p.nonce }).then(function (r) {
+    var payload = Object.assign({ room: room, text: text, re: re || undefined, to: to || undefined, nonce: p.nonce },
+      atts.length ? { files: atts.map(function (a) { return { path: a.path, name: a.name }; }) } : {});
+    webCall('POST', 'api/web/say', payload).then(function (r) {
       done();
       if (r.body && r.body.ok) {
         WEB.pending = null; WEB.re = null;
+        if (WEB.atts[key]) {
+          WEB.atts[key] = WEB.atts[key].filter(function (a) { return !atts.some(function (b) { return b.id === a.id; }); });
+          if (!WEB.atts[key].length) delete WEB.atts[key];
+        }
+        if (webEl._room === key) { renderAtts(); growComposer(); }
         echo.id = r.body.id || '';
         if (r.body.me) {
           // 已发给全局 me: 本 room 账本没有这一行 (回复在 me-room), 原地保留气泡并持久化; 不重拉本 room、不开加密轮询。
@@ -5555,17 +5624,26 @@
     var sel = WEB.sel[key] || '';
     var w = c.ws.length === 1 ? c.ws[0] : sel ? c.ws.filter(function (m) { return m.id === sel; })[0] : hostOfWs(c.ws);
     if (!w) { setComposerErr('这个 room 没有 host, 先选一位成员'); return; }
+    var atts = (WEB.atts[key] || []).slice();
+    var attSig = atts.map(function (a) { return a.path; }).join(',');
     var p = WEB.pending;
-    if (!p || p.pm !== key + '|' + w.id || p.text !== text) p = WEB.pending = { pm: key + '|' + w.id, text: text, nonce: webUuid() };
+    if (!p || p.pm !== key + '|' + w.id || p.text !== text || p.attSig !== attSig) p = WEB.pending = { pm: key + '|' + w.id, text: text, attSig: attSig, nonce: webUuid() };
     WEB.sending = true; webEl.classList.add('sending'); setComposerErr(''); ta.readOnly = true;
     var done = function () { WEB.sending = false; webEl.classList.remove('sending'); ta.readOnly = false; };
     var fail = function (why, r) { done(); setComposerErr(why); if (r && (r.status === 401 || r.status === 403)) refreshMe(); };
     webCall('POST', 'api/web/open', { to: w.name }).then(function (o) {
       if (!(o.body && o.body.ok && o.body.room)) return fail(webReason(o), o);
       var web = o.body.room;
-      return webCall('POST', 'api/web/say', { room: web, text: text, nonce: p.nonce }).then(function (r) {
+      return webCall('POST', 'api/web/say', Object.assign({ room: web, text: text, nonce: p.nonce },
+        atts.length ? { files: atts.map(function (a) { return { path: a.path, name: a.name }; }) } : {})).then(function (r) {
         if (!(r.body && r.body.ok)) return fail(webReason(r), r);
-        done(); WEB.pending = null; ta.value = ''; WEB.drafts[key] = ''; growComposer(); ta.focus();
+        done(); WEB.pending = null; ta.value = ''; WEB.drafts[key] = '';
+        if (WEB.atts[key]) {
+          WEB.atts[key] = WEB.atts[key].filter(function (a) { return !atts.some(function (b) { return b.id === a.id; }); });
+          if (!WEB.atts[key].length) delete WEB.atts[key];
+        }
+        if (webEl._room === key) { renderAtts(); growComposer(); }
+        ta.focus();
         if (r.body.me) { webToast('已发给全局 me · 回复在独立会话里'); return; }
         // 这个 web 对话并进当前这条线 (一个对话一个 item): 不跳走, 刷新当前 room 就看得到, 并加密轮询等回话。
         // 第一次发时 web 对话刚建, 世界快照里还没有「并进」关系: 先重取世界再判。
@@ -5592,13 +5670,27 @@
     webEl.id = 'web-composer'; webEl.className = 'web-composer'; webEl.hidden = true;
     webEl.innerHTML = '<div class="wc-note" hidden></div>' +
       '<div class="wc-form" hidden><div class="wc-re" hidden></div>' +
-      '<div class="wc-row"><div class="web-sess in-comp" hidden></div><div class="wc-bar" hidden></div><div class="wc-bub"><div class="wc-dest" hidden></div><textarea rows="1" placeholder="' + (isNarrow() ? '说点什么…' : '说点什么… (Enter 发送 · Shift+Enter 换行)') + '" aria-label="消息" maxlength="8000"></textarea>' +
+      '<div class="wc-atts" hidden></div>' +
+      '<div class="wc-row"><div class="web-sess in-comp" hidden></div><div class="wc-bar" hidden></div><div class="wc-bub"><div class="wc-dest" hidden></div><button type="button" class="wc-img-btn" data-web="pick-img" aria-label="添加图片" title="添加图片 (也可以直接粘贴截图)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8.5" cy="9.5" r="1.5" fill="currentColor"/><path d="M4 17l5-4 4 3 3-2 4 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><textarea rows="1" placeholder="' + (isNarrow() ? '说点什么…' : '说点什么… (Enter 发送 · Shift+Enter 换行)') + '" aria-label="消息" maxlength="8000"></textarea>' +
       '<button type="button" class="wc-send" data-web="send" hidden>发送</button></div></div>' +
+      '<input type="file" class="wc-file-in" accept="image/png,image/jpeg,image/gif" multiple hidden>' +
       '<div class="wc-err" role="alert" hidden></div></div>';
     box.parentNode.insertBefore(webEl, box.nextSibling);
     webSlots.push(webEl.querySelector('.web-sess.in-comp'));
     var ta = webEl.querySelector('textarea'), comp = false;
     ta.addEventListener('input', function () { growComposer(); if (webEl._room) WEB.drafts[webEl._room] = ta.value; if (WEB.pending) setComposerErr(''); });
+    // 粘贴截图: 剪贴板里的图片直接进附件列表 (与选图同一上路); 纯文本粘贴不拦。
+    ta.addEventListener('paste', function (e) {
+      var cd = e.clipboardData; if (!cd || !cd.items) return;
+      var fs = [];
+      for (var i = 0; i < cd.items.length; i++) {
+        var it = cd.items[i];
+        if (it.kind === 'file' && /^image[/]/.test(it.type || '')) { var f = it.getAsFile(); if (f) fs.push(f); }
+      }
+      if (fs.length) { e.preventDefault(); addImageFiles(fs); }
+    });
+    var fi = webEl.querySelector('.wc-file-in');
+    if (fi) fi.addEventListener('change', function () { addImageFiles(fi.files); fi.value = ''; });
     ta.addEventListener('compositionstart', function () { comp = true; });
     ta.addEventListener('compositionend', function () { comp = false; });
     ta.addEventListener('keydown', function (e) {
@@ -5689,6 +5781,12 @@
     else if (a === 'profile') toggleProfile(t.closest('.web-sess'));
     else if (a === 'logout') { closeProfile(false); webLogout(); }
     else if (a === 'send') sendWeb();
+    else if (a === 'pick-img') { var fip = webEl && webEl.querySelector('.wc-file-in'); if (fip) fip.click(); }
+    else if (a === 'att-x') {
+      e.stopPropagation();
+      var ak = webEl && webEl._room, aid = t.getAttribute('data-id');
+      if (ak && WEB.atts[ak]) { WEB.atts[ak] = WEB.atts[ak].filter(function (x) { return x.id !== aid; }); if (!WEB.atts[ak].length) delete WEB.atts[ak]; renderAtts(); growComposer(); setComposerErr(''); }
+    }
     else if (a === 'unre') { WEB.re = null; renderReChip(); }
     else if (a === 'to') {
       e.stopPropagation();

@@ -170,6 +170,8 @@ export interface WriteReq {
   wizardKnown: (uid: string) => boolean;
   /** 该 room 是不是容器 (话题群 / 频道的虚地址): 本期不可写。 */
   isContainer: boolean;
+  /** 随这句发出的图片附件数 (web 上传落 inbox 后传回的文件); 有附件时正文可以为空。 */
+  files?: number;
 }
 
 export type WriteVerdict = { ok: true } | { ok: false; status: 400 | 403; reason: string; /** 签发人已不在 allowFrom: 调用方作废他的全部会话。 */ revoke?: true };
@@ -202,7 +204,7 @@ export const judgeWrite = (r: WriteReq): WriteVerdict => {
   const room = judgeRoomWrite(r);
   if (!room.ok) return room;
   const len = r.text.trim().length;
-  return len >= 1 && r.text.length <= MAX_TEXT ? { ok: true } : { ok: false, status: 400, reason: `正文需 1..${MAX_TEXT} 字` };
+  return (len >= 1 || (r.files ?? 0) > 0) && r.text.length <= MAX_TEXT ? { ok: true } : { ok: false, status: 400, reason: `正文需 1..${MAX_TEXT} 字` };
 };
 
 // ── §4.5 传输安全门槛 / 来源 ───────────────────────────────────────────
@@ -260,4 +262,5 @@ export const judgeCsrf = (h: { webHeader?: string; origin?: string; host?: strin
  *  POST /web/code 是控制面专属 (guarded), 不在此列。 */
 export const WEB_WRITE_ROUTES = [
   "GET /api/web/me", "GET /api/web/stewards", "POST /api/web/login", "POST /api/web/logout", "POST /api/web/say", "POST /api/web/open",
+  "POST /api/web/upload", "GET /api/web/media",
 ] as const;

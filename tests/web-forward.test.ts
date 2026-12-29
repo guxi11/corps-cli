@@ -44,7 +44,7 @@ assert.equal(CLIENT, "x-corps-web-client");
   assert.deepEqual(responseHeadersOf({ "set-cookie": ["a=1; HttpOnly", "b=2"], "content-type": "application/json", "content-length": "5", connection: "close", "transfer-encoding": "chunked" }),
     { "set-cookie": ["a=1; HttpOnly", "b=2"], "content-type": "application/json" });
   assert.ok(isWebRoute("POST", "/api/web/say") && isWebRoute("GET", "/api/web/me") && !isWebRoute("GET", "/api/world") && !isWebRoute("GET", "/api/web/say"));
-  assert.equal(WEB_WRITE_ROUTES.filter((k) => isWebRoute(k.split(" ")[0], k.split(" ")[1]!)).length, 6);
+  assert.equal(WEB_WRITE_ROUTES.filter((k) => isWebRoute(k.split(" ")[0], k.split(" ")[1]!)).length, 8);
 }
 // 对端地址何时可信
 {
@@ -208,7 +208,7 @@ const fakeBrowser = async (route: string, o: { peer?: string | undefined; header
   const me = await fakeBrowser("GET /api/web/me", { sockPath: dead });
   assert.equal(me.status, 404);
   assert.equal(me.json.ok, false);
-  for (const r of ["POST /api/web/login", "POST /api/web/logout", "POST /api/web/say", "POST /api/web/open"]) {
+  for (const r of ["POST /api/web/login", "POST /api/web/logout", "POST /api/web/say", "POST /api/web/open", "POST /api/web/upload", "GET /api/web/media"]) {
     assert.equal((await fakeBrowser(r, { sockPath: dead, body: {} })).status, 502, r);
   }
 }

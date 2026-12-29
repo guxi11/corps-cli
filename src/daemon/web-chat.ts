@@ -2,9 +2,9 @@
 // 判定全在 shared/web-auth.ts (纯); 这里只管状态 (码表 / 限流 / 会话住内存, 会话另落 <stateDir>/web/sessions.json 只存 hash)、
 // HTTP 边界与落账。web 写入 = 一条 origin:"inbound" + via:"web" 的人话行, 经 hub.append (与 IM 人话同一扇 judge), 不经 InboundSink。
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { join } from "node:path";
+import { basename, extname, join, sep } from "node:path";
 import type { Logger } from "pino";
 import { webCfgOf, type Config } from "../shared/config.js";
 import { WEB_COOKIE, WEB_CSRF_HEADER } from "../shared/brand-ids.js";
@@ -12,7 +12,7 @@ import { isControlRequest, trustedPeerOf } from "../shared/web-forward.js";
 import { allowFromOf } from "../shared/instance-policy.js";
 import { expandHome } from "../shared/paths.js";
 import { accountOfRoomId, isBoundId, transportOfRoomId } from "../shared/room-kind.js";
-import { DAEMON, leaveOps, whoKey, type Draft, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
+import { DAEMON, leaveOps, whoKey, type Draft, type FileRef, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
 import { dmRoomOfUser } from "../shared/user-id.js";
 import {
   CODE_TTL_MS, EMPTY_LIMITS, addLinkBatch, clientIpOf, isLoopback, issueBatch, issuerKey, judgeCsrf, judgeIssue, judgeRedeem, judgeRoomWrite, judgeSessionRate, judgeTransport,
@@ -21,6 +21,7 @@ import {
 } from "../shared/web-auth.js";
 import { isWebRoom, parseWebRoom, webRoomId } from "../shared/web-room.js";
 import { leadingMe } from "../shared/web-me.js";
+import { checkMedia, inboxName, saveToInbox, sniffExt } from "./media.js";
 import type { Handler } from "./http.js";
 
 /** web 1:1 room 里不该有 monitor (人直接对 wizard 说, 无点名人话交 host): 把已入座的请出去。
@@ -32,6 +33,8 @@ export const webMonitorEvictOps = (s: RoomState | undefined, at: number): RoomOp
 
 export const COOKIE = WEB_COOKIE;
 const MAX_BODY = 64 * 1024;
+/** 图片上传 body 上限 (base64 的 10MB 图片 ≈ 13.4MB 文本); 其余写路由仍 64KB。 */
+const MAX_UPLOAD_BODY = 14 * 1024 * 1024;
 
 export interface WizardRef { uid: string; name: string }
 
@@ -116,13 +119,13 @@ const reply = (res: ServerResponse, status: number, body: unknown, headers: Reco
   res.end(JSON.stringify(body));
 };
 
-/** 小请求体 (≤64KB) 的 JSON; 超限 / 非法 = undefined。 */
-const readJson = async (req: IncomingMessage): Promise<Record<string, unknown> | undefined> => {
+/** 小请求体 (缺省 ≤64KB, 可放宽) 的 JSON; 超限 / 非法 = undefined。 */
+const readJson = async (req: IncomingMessage, max = MAX_BODY): Promise<Record<string, unknown> | undefined> => {
   const chunks: Buffer[] = [];
   let n = 0;
   for await (const c of req) {
     n += (c as Buffer).length;
-    if (n > MAX_BODY) return undefined;
+    if (n > max) return undefined;
     chunks.push(c as Buffer);
   }
   if (!chunks.length) return {};
@@ -149,6 +152,17 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
   const webCfg = () => webCfgOf(deps.cfg());
   const dir = join(expandHome(deps.cfg().daemon.stateDir), "web");
   const file = join(dir, "sessions.json");
+  const inboxDir = () => expandHome(deps.cfg().wrc.mirror.inboxDir);
+  /** 收件箱内的真实文件路径 (防目录穿越 / 符号链接外逃); 不在收件箱或不是普通文件 = undefined。 */
+  const inboxFileOf = (p: string): string | undefined => {
+    if (!p) return undefined;
+    try {
+      const root = realpathSync(inboxDir());
+      const real = realpathSync(p);
+      if (real === root || !real.startsWith(root + sep)) return undefined;
+      return statSync(real).isFile() ? real : undefined;
+    } catch { return undefined; }
+  };
 
   // ── 状态 (内存): 码表 / 限流 / 会话 / 发话时刻 ──
   let codes: CodeTable = [];
@@ -342,12 +356,29 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     const nonce = typeof b?.nonce === "string" ? b.nonce : "";
     const re = typeof b?.re === "string" && b.re ? b.re : undefined;
     if (!b || !room || !nonce || nonce.length > 128) { reply(res, 400, { ok: false, reason: "需要 room / text / nonce" }); return; }
+    // 随消息发出的图片附件: 只收 /api/web/upload 落进收件箱的图片 (路径必须在 inboxDir 内, 类型/大小按现有媒体规则复核)。
+    const filesIn = Array.isArray(b?.files) ? (b.files as unknown[]).slice(0, 8).flatMap((x) => {
+      if (!x || typeof x !== "object") return [];
+      const o = x as { path?: unknown; name?: unknown };
+      return typeof o.path === "string" ? [{ path: o.path, ...(typeof o.name === "string" ? { name: o.name } : {}) }] : [];
+    }) : [];
+    const fileRefs: FileRef[] = [];
+    for (const f of filesIn) {
+      const real = inboxFileOf(f.path);
+      if (!real) { reply(res, 400, { ok: false, reason: "附件不在收件箱里 (先在输入框选图上传)" }); return; }
+      const fallback = basename(real);
+      const rawName = f.name?.trim() || fallback;
+      const name = rawName.split(/[\/\\]/).pop()!.slice(0, 120) || fallback;
+      const bad = checkMedia("image", name, statSync(real).size);
+      if (bad) { reply(res, 400, { ok: false, reason: bad }); return; }
+      fileRefs.push({ path: real, kind: "image", name });
+    }
     // 可选收话人 (成员视图往非默认 room 说话时点名该成员, 让它被唤醒): 只认名册里的 wizard, 是不是本 room 成员由 judge 的 ⑤ 把关 (409), 写权判定不变
     const toQ = typeof b.to === "string" ? b.to.trim() : "";
     const toW = toQ ? deps.wizardByNameOrUid(toQ) : undefined;
     if (toQ && !toW) { reply(res, 404, { ok: false, reason: "名册里没有这个成员" }); return; }
     const container = !isWebRoom(room) && isBoundId(room) ? await deps.isContainer(room).catch(() => false) : false;
-    const v = judgeWrite(reqFor(s, room, text, container));
+    const v = judgeWrite({ ...reqFor(s, room, text, container), files: fileRefs.length });
     if (!v.ok) {
       if (v.revoke) revokeAll(s);
       reply(res, v.status, { ok: false, reason: v.reason });
@@ -373,8 +404,10 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     if (!st) { reply(res, 404, { ok: false, reason: "room 不存在" }); return; }
     if (re && !st.byId.has(re)) { reply(res, 400, { ok: false, reason: "re 指向的消息不在这个 room" }); return; }
     stamps.set(s.hash, [...(stamps.get(s.hash) ?? []).filter((x) => now() - x < 60_000), now()]);
+    // 图片附件: 正文里带 @<路径> (与 IM 人话同一通道, agent 能直接 Read), 账本行同时记 files (rolepage 显示缩略图)。
+    const ledgerText = text.trim() + (fileRefs.length ? (text.trim() ? "\n" : "") + fileRefs.map((f) => "@" + f.path).join(" ") : "");
     // ext = 客户端 nonce (加前缀免得与 IM msgid 撞): judge 对 inbound 的同 ext 去重 → duplicate
-    const verdict = deps.append(room, { author: humanWho(s.human), kind: "say", text: text.trim(), origin: "inbound", via: "web", ext: "web:" + nonce, ...(toW ? { to: [{ kind: "wizard", id: toW.uid }] } : {}), ...(re ? { re: [re] } : {}) });
+    const verdict = deps.append(room, { author: humanWho(s.human), kind: "say", text: ledgerText, origin: "inbound", via: "web", ext: "web:" + nonce, ...(fileRefs.length ? { files: fileRefs } : {}), ...(toW ? { to: [{ kind: "wizard", id: toW.uid }] } : {}), ...(re ? { re: [re] } : {}) });
     if (!verdict.ok) { reply(res, verdict.status, { ok: false, reason: verdict.reason }); return; }
     if (!verdict.duplicate) { try { deps.afterWrite?.(room, verdict.row); } catch (e) { deps.log.warn({ err: (e as Error).message, room }, "web: afterWrite 失败 (不影响落行)"); } }
     reply(res, 200, { ok: true, id: verdict.row.id, ...(verdict.duplicate ? { duplicate: true } : {}) });
@@ -386,6 +419,65 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     if (!s) return;
     const list = deps.stewards ? deps.stewards() : [];
     reply(res, 200, { ok: true, stewards: list });
+  };
+
+  /** 图片上传: 浏览器把选/粘的图片以 data URL (base64) POST 上来 → 按现有附件机制落进收件箱 → 回 FileRef 给 say。 */
+  const upload: Handler = async (req, res) => {
+    if (blocked(req, res)) return;
+    const s = needSession(req, res);
+    if (!s) return;
+    const b = await readJson(req, MAX_UPLOAD_BODY);
+    if (!b) { reply(res, 413, { ok: false, reason: "图片过大或请求格式不对 (图片 ≤10MB)" }); return; }
+    const raw = typeof b.data === "string" ? b.data : "";
+    const mm = /^data:[^;,]*;base64,(.*)$/is.exec(raw);
+    const b64 = mm ? mm[1]! : raw;
+    if (!b64) { reply(res, 400, { ok: false, reason: "缺少图片数据" }); return; }
+    const buf = Buffer.from(b64, "base64");
+    const ext = sniffExt(buf);
+    if (ext !== ".png" && ext !== ".jpg" && ext !== ".gif") { reply(res, 400, { ok: false, reason: "只支持 png / jpg / gif 图片" }); return; }
+    const orig = typeof b.name === "string" ? b.name : "";
+    const stem = orig.replace(/\.[^./\\]*$/, "").split(/[\\/]/).pop()!.replace(/[^\p{L}\p{N}._ -]+/gu, "_").replace(/^\.+/, "").slice(0, 80) || "image";
+    const name = stem + ext;
+    const bad = checkMedia("image", name, buf.length);
+    if (bad) { reply(res, 400, { ok: false, reason: bad }); return; }
+    const rate = judgeSessionRate(stamps.get(s.hash) ?? [], now(), webCfg().perMinute);
+    if (!rate.ok) { reply(res, 429, { ok: false, reason: rate.reason }, { "retry-after": String(Math.ceil(rate.retryAfterMs / 1000)) }); return; }
+    const id = "web-" + now().toString(36) + "-" + Buffer.from(rand(6)).toString("hex");
+    const saved = saveToInbox(inboxDir(), inboxName(id, 0, name), buf);
+    if ("reason" in saved) { reply(res, 400, { ok: false, reason: saved.reason }); return; }
+    stamps.set(s.hash, [...(stamps.get(s.hash) ?? []).filter((x) => now() - x < 60_000), now()]);
+    const real = inboxFileOf(saved.path) ?? saved.path;
+    reply(res, 200, { ok: true, file: { path: real, kind: "image", name } });
+  };
+
+  /** 图片读取 (rolepage 缩略图): 登录会话 + 文件必须在收件箱里 + 被这位登录人看得到的某条账本行引用。 */
+  const media: Handler = (req, res) => {
+    if (!webCfg().enabled) { reply(res, 403, { ok: false, reason: "web 接入点已关闭 (transports.web.enabled)" }); return; }
+    const s = sessionOf(req);
+    if (!s) { reply(res, 401, { ok: false, reason: "未登录" }); return; }
+    const u = new URL(req.url ?? "/", "http://local");
+    const asked = u.searchParams.get("path") ?? "";
+    const real = inboxFileOf(asked);
+    if (!real) { reply(res, 404, { ok: false, reason: "没有这个图片" }); return; }
+    const who = whoKey(humanWho(s.human));
+    const base = basename(real);
+    let ref = false;
+    for (const id of deps.roomIds()) {
+      const st = deps.state(id);
+      if (!st) continue;
+      const mem = st.members.has(who);
+      if (st.msgs.some((m) => m.files?.some((f) => (f.path === real || f.path === asked || (basename(f.path) === base && inboxFileOf(f.path) === real)))
+        && (mem || (m.author.kind === "human" && m.author.id === s.human)))) { ref = true; break; }
+    }
+    if (!ref) { reply(res, 404, { ok: false, reason: "没有这个图片" }); return; }
+    const ct = ({ ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".heic": "image/heic" } as Record<string, string>)[extname(real).toLowerCase()] ?? "application/octet-stream";
+    let buf: Buffer;
+    try { buf = readFileSync(real); } catch { reply(res, 404, { ok: false, reason: "没有这个图片" }); return; }
+    res.statusCode = 200;
+    res.setHeader("content-type", ct);
+    res.setHeader("content-length", String(buf.length));
+    res.setHeader("cache-control", "private, max-age=300");
+    res.end(buf);
   };
 
   const open: Handler = async (req, res) => {
@@ -438,7 +530,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     reply(res, 200, v ? { ok: true, who: { human: v.human, transport: v.transport, ...(v.account ? { account: v.account } : {}) } } : { ok: false });
   };
 
-  const table: Record<string, Handler> = { "GET /api/web/me": me, "GET /api/web/stewards": stewardsRoute, "POST /api/web/login": login, "POST /api/web/logout": logout, "POST /api/web/say": say, "POST /api/web/open": open };
+  const table: Record<string, Handler> = { "GET /api/web/me": me, "GET /api/web/stewards": stewardsRoute, "POST /api/web/login": login, "POST /api/web/logout": logout, "POST /api/web/say": say, "POST /api/web/open": open, "POST /api/web/upload": upload, "GET /api/web/media": media };
   return {
     routes: Object.fromEntries(WEB_WRITE_ROUTES.map((k) => [k, table[k]!])),
     codeRoute, issue, mintLinkCode, revokeAll, viewerOf, whoRoute, sessionCount: () => sessions.size,
