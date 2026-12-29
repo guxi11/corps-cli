@@ -2208,12 +2208,14 @@
     for (i = 0; i < order.length; i++) { it = meta[order[i]]; if (it && it.role && isRoleId(it.role)) return it; }
     return null;
   };
-  var itemTitleHTML = function (it) {
-    var ttl = (it.mem ? it.mem + '：' : '') + it.topic;
-    return (it.mem ? '<span class="rv-ttl-mem">' + esc(it.mem) + '</span><span class="rv-ttl-sep">：</span>' : '') +
+  // roomOnly: chatdetail 展示的是 room 时只给 room 标题 (不带「成员：」前缀 —— 副行已经有成员头像与人数)。
+  var itemTitleHTML = function (it, roomOnly) {
+    var mem = roomOnly ? '' : it.mem;
+    var ttl = (mem ? mem + '：' : '') + it.topic;
+    return (mem ? '<span class="rv-ttl-mem">' + esc(mem) + '</span><span class="rv-ttl-sep">：</span>' : '') +
       '<span class="rv-ttl-sum" role="button" tabindex="0" data-room-go="' + esc(it.room) + '" title="' + esc(ttl + ' · 点击进入对应的 room') + '">' + esc(it.topic) + '</span>';
   };
-  var detailTitle = function (plain) { var it = selectedListItem(); return it ? itemTitleHTML(it) : plain; };
+  var detailTitle = function (plain, roomOnly) { var it = selectedListItem(); return it ? itemTitleHTML(it, roomOnly) : plain; };
   var bindTitleLinks = function (root) {
     root.querySelectorAll('[data-room-go]').forEach(function (s) {
       var go = function (ev) {
@@ -2231,7 +2233,7 @@
     if (S.pane === 'stats' || S.pane === 'plan') return;
     var el = chWho.querySelector('.rv-ttl');
     if (!el) return;
-    var html = D.roomId ? detailTitle(esc(roomTitle(D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 })))
+    var html = D.roomId ? detailTitle(esc(roomTitle(D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 })), true)
       : detailTitle(esc(roleNodeName()) + ' 的全部聊天记录');
     if (el._html === html) return;
     el._html = html; el.innerHTML = html;
@@ -4211,8 +4213,8 @@
     if (S.pane === 'plan') return renderWizard(true);   // 日程是 role 的另一面: 选中着 room 也照样画它
     var r = D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 };
     var label = roomTitle(r);
-    // 顶栏 = 选中列表条目的标题「成员：summary」(summary 可点进 room; 没有选中条目时回落 room 名) + 副行 (成员头像叠放 · 人数 · 进行中 N · 传输徽标)。
-    header(detailTitle(esc(label)), roomSub(roomById(D.roomId) || r), membersBtn(), false, '');
+    // 顶栏 = room 标题 (选中列表条目时用它的 summary, 不带成员前缀; 没有选中条目时回落 room 名) + 副行 (成员头像叠放 · 人数 · 进行中 N · 传输徽标)。
+    header(detailTitle(esc(label), true), roomSub(roomById(D.roomId) || r), membersBtn(), false, '');
     var gso = $('#gs-open'); if (gso) gso.onclick = function () { setGsSheet(!S.gsSheet); };
     rolebar();
     renderUsage();
