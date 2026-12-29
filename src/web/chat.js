@@ -3346,7 +3346,11 @@
   var bindDropdown = function (root, id, pick) {
     var sp = root && root.querySelector('.sp[data-dd="' + id + '"]');
     if (!sp) return;
-    sp.querySelector('.sp-btn').onclick = function () { setDdOpen(DD_OPEN === id ? '' : id); };
+    var toggle = function () { setDdOpen(DD_OPEN === id ? '' : id); };
+    sp.querySelector('.sp-btn').onclick = toggle;
+    // 前缀图标 (.sp-ic, 如时间范围的 ⏱) 在按钮外, 也点得开菜单
+    var ic = sp.querySelector('.sp-ic');
+    if (ic) ic.onclick = toggle;
     sp.querySelectorAll('.sp-it').forEach(function (it) {
       it.onclick = function () { setDdOpen(''); pick(it.getAttribute('data-v')); };
     });
