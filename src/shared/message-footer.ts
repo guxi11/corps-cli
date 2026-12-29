@@ -19,6 +19,12 @@ export const footerLinks = (content: string): string[] =>
   [...(FOOTER_BLOCK.exec(content)?.[0] ?? "").matchAll(FOOTER_LINK)].map((m) => m[1]!);
 const footerUrl = (content: string): string | undefined => footerLinks(content)[0];
 
+/** 只改正文末尾那串尾部链接的 URL (按出现序给 f); 没有尾部 = 原样。 */
+export const mapFooterLinks = (content: string, f: (url: string) => string): string => {
+  const m = FOOTER_BLOCK.exec(content);
+  return m ? content.slice(0, m.index) + m[0].replace(FOOTER_LINK, (_all, url: string) => `${_all.slice(0, _all.length - url.length - 1)}${f(url)})`) : content;
+};
+
 /** 头上自带的链接 (本轮 turn 的票据) 决定票据, 入口取发话人的全部入口: 其余几条换上同一张票据。
  *  发话人没有入口 (名册 / 票据拿不到) 就只挂头上那一条。 */
 const withTicketOf = (links: readonly string[], headUrl: string): string[] => {

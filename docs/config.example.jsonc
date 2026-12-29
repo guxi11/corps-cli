@@ -77,6 +77,7 @@
   //       "sessionDays": 7,         // 登录会话有效天数
   //       "allowPlainHttp": false,  // 默认只在本机 / tailscale / https 反代后受理写入; 局域网明文 HTTP 要显式放开 (码与会话可被嗅探)
   //       "linkCode": true,         // /chat 回执是否附带「带码 chatlink」
+//       "autoLoginLink": true,    // 发给本人单聊的 chatlink 自带一次性登录码 (10 分钟, 用后即废; 群里的链接不带)
   //       "perMinute": 20           // 每个会话每分钟最多发几条
   //     }
   //   },

@@ -15,7 +15,7 @@ import { accountOfRoomId, isBoundId, transportOfRoomId } from "../shared/room-ki
 import { DAEMON, leaveOps, whoKey, type Draft, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
 import { dmRoomOfUser } from "../shared/user-id.js";
 import {
-  CODE_TTL_MS, EMPTY_LIMITS, clientIpOf, isLoopback, issueBatch, issuerKey, judgeCsrf, judgeIssue, judgeRedeem, judgeRoomWrite, judgeSessionRate, judgeTransport,
+  CODE_TTL_MS, EMPTY_LIMITS, addLinkBatch, clientIpOf, isLoopback, issueBatch, issuerKey, judgeCsrf, judgeIssue, judgeRedeem, judgeRoomWrite, judgeSessionRate, judgeTransport,
   judgeWrite, longCodeOf, recordFailure, recordIssue, redeemCode, selfAllowed, sessionLive, shortCodeOf, showShort, voidAll, issuerOfPrincipal,
   WEB_WRITE_ROUTES, type AuthLimits, type CodeTable, type Issuer, type WebSession, type WriteReq,
 } from "../shared/web-auth.js";
@@ -76,6 +76,8 @@ export interface WebChat {
   revokeAll: (issuer: Issuer) => number;
   /** boot 清扫: 全部已有 web room 里的 monitor 请出去 (旧版本 / 被误招的); 返回清了几个 room。 */
   sweepMonitors: () => number;
+  /** 给「发给该人本人单聊」的链接签一张一次性登录码 (长码, 调用方挂 `#l=`); 总开关 / autoLoginLink 关了、该人不在 allowFrom = undefined。不占 `/chat` 的签发限额, 也不顶掉他手里的 `/chat` 码。 */
+  mintLinkCode: (issuer: Issuer) => string | undefined;
   /** 这条请求的登录人 (rolepage 读路由用): 会话有效、总开关开着、本人还在 allowFrom 里才算; 否则 undefined。 */
   viewerOf: (req: IncomingMessage) => Issuer | undefined;
   /** 控制面 `GET /web/who`: svr 把浏览器的 Cookie 转来问「这是谁」(svr 自己没有会话表)。 */
@@ -210,6 +212,13 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     limits = recordIssue(limits, issuer, t);
     const link = deps.linkOf(issuer);
     return { ok: true, ...batch, expiresAt: t + CODE_TTL_MS, ...(link ? { link } : {}), ...(hostOfLink(link) ? { host: hostOfLink(link) } : {}) };
+  };
+
+  const mintLinkCode = (issuer: Issuer): string | undefined => {
+    if (!webCfg().enabled || !webCfg().autoLoginLink || !principalAllowed(issuer)) return undefined;
+    const long = longCodeOf(rand(32));
+    codes = addLinkBatch(codes, issuer, long, now());
+    return long;
   };
 
   // ── 请求入口的公共闸 ──
@@ -402,7 +411,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
   const table: Record<string, Handler> = { "GET /api/web/me": me, "POST /api/web/login": login, "POST /api/web/logout": logout, "POST /api/web/say": say, "POST /api/web/open": open };
   return {
     routes: Object.fromEntries(WEB_WRITE_ROUTES.map((k) => [k, table[k]!])),
-    codeRoute, issue, revokeAll, viewerOf, whoRoute, sessionCount: () => sessions.size,
+    codeRoute, issue, mintLinkCode, revokeAll, viewerOf, whoRoute, sessionCount: () => sessions.size,
     sweepMonitors: () => deps.roomIds().filter(isWebRoom).filter((id) => {
       const ops = webMonitorEvictOps(deps.state(id), now());
       if (ops.length) deps.write(id, ops);

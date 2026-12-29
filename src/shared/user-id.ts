@@ -24,3 +24,11 @@ export const dmRoomOfUser = (userid: string): string => {
   return i > 0 ? id.slice(0, i) + ":user:" + id.slice(i + 1) : "user:" + id;
 };
 
+
+/** dmRoomOfUser 的逆: 单聊 room id → 对端那个人的 id (账本里的作者 id); 不是单聊 (群 / 帖子 / dm: / web: …) = undefined。
+ *  企微 `user:<id>` → `<id>`; 带命名空间 `<ns>:user:<id>` → `<ns>:<id>` (ns 可含 `@账号`)。 */
+export const humanOfDmRoom = (room: string): string | undefined => {
+  const t = room.trim();
+  const m = /^(?:user:([^:#\s]+)|([a-z][a-z0-9]*(?:@[^:#\s]+)?):user:([^#\s]+))$/.exec(t);
+  return m ? (m[1] ?? `${m[2]}:${m[3]}`) : undefined;
+};

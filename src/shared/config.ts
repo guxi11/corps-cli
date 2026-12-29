@@ -470,6 +470,7 @@ const Web = z.object({
   sessionDays: hot(z.number().int().min(1).max(90).default(7).describe("登录会话有效天数 (cookie Max-Age)")),
   allowPlainHttp: hot(z.boolean().default(false).describe("允许非 loopback / 非 tailscale 的明文 HTTP 受理写入 (局域网可被嗅探登录码与会话; 默认拒)")),
   linkCode: hot(z.boolean().default(true).describe("IM 里 /chat 的回执是否附带「带码 chatlink」(点开自动登录); 关了只给短码")),
+  autoLoginLink: hot(z.boolean().default(true).describe("发给本人单聊的 chatlink 自动带一次性登录码 (`#l=…`, 10 分钟内点开自动登录, 用后即废); 群里的链接永远不带")),
   perMinute: hot(z.number().int().min(1).max(600).default(20).describe("每个会话每分钟最多发几条")),
 });
 export type WebCfg = z.output<typeof Web>;

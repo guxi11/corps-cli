@@ -104,10 +104,22 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
   "sessionDays": 7,
   "allowPlainHttp": false,
   "linkCode": true,         // /chat 回执是否附带码 chatlink
+  "autoLoginLink": true,    // 发给本人单聊的 chatlink 自带一次性登录码 (§4.9)
   "perMinute": 20
 }
 ```
 `instanceCfgOf(cfg, "web")` 必须返回 undefined (web 没有自己的 allowFrom / approvers —— 权限永远是签发人原 IM 实例的)。
+
+### 4.9 链接直接登录 (人 2d2beac6.156「不是说直接登陆吗？直接登就完了」)
+
+bot 发给**某个人本人单聊**的消息, 尾部 `/role` chatlink 自带一张一次性登录码: `<base>/role?id=<票据>#l=<长码>`。点开 → 前端抹掉 fragment → `POST /api/web/login {code}` 换 cookie → 重载取数; 之后同一浏览器再点任何链接不再提示。
+
+- **只发给本人**: 出站中间件 `daemon/login-link.ts` (排在 chat-gate 之后) 只认 `ctx.addr.kind === "direct"` 且 room id 能还原出对端那个人 (`humanOfDmRoom`, `dmRoomOfUser` 的逆: `user:<id>` / `<ns>:user:<id>`)。群 / 帖子 / dm / adhoc 里别人也能点, 带码 = 冒用身份, **连码都不签**; 群链接仍走原来的「需要先登录」提示。
+- **码**: 32 字节随机长码, 只存 sha256, 同 `/chat` 一张表一个兑换口 (`redeemCode`; 错码 / 过期 / 已用同一个 401, 计入同样的失败限流)。区别只有: 10 分钟 (`LINK_TTL_MS`) · 一条链接一张 (多入口 / 超长分页的每页各签一张, 一张用一次就废) · **不顶掉**该人手里 `/chat` 的批、也不占 `/chat` 的每小时签发额 · 每人同时有效的封顶 50 张 (超了作废最旧的) · 没有短码 (只能靠链接兑)。签发前提同 ⚑1: 本人 principal 在其实例 allowFrom 里 (不在 = 链接照发, 只是不带码)。
+- **绑定签发人**: 会话身份取自签发时绑定的人 (单聊对端), 与 `?id=` 票据无关 —— 码不放宽 view-scope, 登录后能看到什么仍由 `shared/view-scope.ts` 按这个人裁。
+- **码在 fragment 里**: 不进服务端日志 / Referer; IM 的链接预览不跑 JS, 不会把码「预览」掉。出站正文里带码的版本只存在于最后一跳 —— 账本、`last-response` 去重键、分页都只见无码的正文。码有效期内仍在聊天记录里: 它等价于「10 分钟内拿到这条消息的人可以登录成他」, 与 `/chat` 回执里的带码链接同一个暴露面。
+- **前端**: `#l=` 与 `#c=` 的区别只在已登录时 —— `#c=` 弹框确认换身份 (登录 CSRF 防线), `#l=` (每条出站链接都带) 已登录就静默丢掉 (不换身份, 也不每点一条弹一次框)。兑换失败 (过期 / 已用) 回到现有的登录提示。
+- **限制 (遗留)**: 只覆盖走 `registry.send` 的文本 (飞书 / Slack / 命名企微 / 房间镜像等); 默认企微 bot 的占位气泡走 WS 流 (`last-response` 老补丁) 与审批卡里的 `/detail` 链接 (服务端渲染的纯文本 401 页, 没有 JS 能兑码) 暂不带码。reload 后内存里的码全部作废 (再点只是回到登录提示)。关: `transports.web.autoLoginLink:false`。
 
 ## 5. HTTP API (前后端契约)
 

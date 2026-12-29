@@ -87,7 +87,7 @@ const mkCfg = (dir: string, allow: string[] = ["user:alice"]): Config =>
 {
   const c = mkCfg("/tmp/x");
   assert.equal(c.transports.web, undefined, "没写这一节: 配置形状与老版本一字不变");
-  assert.deepEqual(webCfgOf(c), { enabled: true, sessionDays: 7, allowPlainHttp: false, linkCode: true, perMinute: 20 });
+  assert.deepEqual(webCfgOf(c), { enabled: true, sessionDays: 7, allowPlainHttp: false, linkCode: true, autoLoginLink: true, perMinute: 20 });
   assert.equal(instanceCfgOf(c, "web"), undefined, "web 没有自己的 allowFrom / approvers");
   assert.equal(webCfgOf(ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, transports: { web: { perMinute: 5 } } })).perMinute, 5);
   assert.equal(webCfgOf(ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, transports: { web: { perMinute: 5 } } })).enabled, true, "部分节: 其余取默认");
@@ -575,6 +575,42 @@ assert.equal(store.get("chat:wrOther")!.msgs.length, 0, "被拒的话没有落�
   assert.ok(store2.get(legacy)!.msgs.some((m) => m.sys === "left-handoff" && m.wake.includes(WID)), "并有一行 trigger 唤醒 host");
   assert.equal(webMonitorEvictOps(store2.get("chat:wrG"), 1).length, 0, "非 web room 不动");
   assert.equal(webMonitorEvictOps(undefined, 1).length, 0);
+}
+
+// ── 链接登录码 (§4.9): 发给本人单聊的链接带的一次性码, 兑成 cookie 后能访问 /api ──
+{
+  const lc1 = chat.mintLinkCode(alice);
+  assert.ok(lc1 && /^[A-Za-z0-9_-]{43}$/.test(lc1));
+  assert.equal(chat.mintLinkCode({ human: "mallory", transport: "wecom" }), undefined, "不在 allowFrom 的人签不出");
+  const lc2 = chat.mintLinkCode(alice)!;
+  const via = await login(lc1!);
+  assert.equal(via.status, 200, "链接码换 cookie");
+  assert.equal(via.json.who.id, "alice", "身份 = 签发时绑定的那个人");
+  assert.equal(via.json.who.transport, "wecom");
+  assert.equal((await login(lc1!)).status, 401, "一次性: 再兑失败");
+  assert.equal((await call("GET /api/web/me", { headers: { cookie: cookieOf(via) } })).json.ok, true, "cookie 带着能过 me (rolepage 的 /api 读口认同一张会话表)");
+  assert.equal(chat.viewerOf({ headers: { cookie: cookieOf(via) }, socket: {} } as unknown as IncomingMessage)?.human, "alice", "viewerOf 认出登录人: /api/world 等读路由据此放行");
+  assert.equal((await login(lc2)).status, 200, "同一个人的另一张链接码互不影响");
+  // 过期 (10 分钟)
+  const lc3 = chat.mintLinkCode(alice)!;
+  nowMs += 10 * 60_000;
+  assert.equal((await login(lc3)).status, 401, "过期 → 回到登录提示");
+  // 不占 /chat 的签发限额, 也不顶掉手里的 /chat 码
+  const mine = chat.issue(alice);
+  assert.ok(mine.ok);
+  const lc4 = chat.mintLinkCode(alice)!;
+  if (mine.ok) assert.equal((await login(mine.short)).status, 200, "链接码不顶掉 /chat 的批");
+  assert.equal((await login(lc4)).status, 200);
+  // 开关: autoLoginLink=false / 总开关关 → 不签
+  setWeb({ autoLoginLink: false });
+  assert.equal(chat.mintLinkCode(alice), undefined);
+  setWeb({ autoLoginLink: true, enabled: false });
+  assert.equal(chat.mintLinkCode(alice), undefined);
+  setWeb({ enabled: true });
+  // 错码计入失败计数 (与 /chat 码同口径)
+  const lc5 = chat.mintLinkCode(alice)!;
+  assert.equal((await login(lc5.slice(0, 42) + (lc5.endsWith("A") ? "B" : "A"))).status, 401);
+  assert.equal((await login(lc5)).status, 200, "错一个字符的不会烧掉正确的码");
 }
 
 // web 不是 IM 端点: /status.transports 里不列 (否则 corps init 在没有任何 IM 连上时也判就绪)

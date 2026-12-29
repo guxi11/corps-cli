@@ -70,6 +70,18 @@ export const issueBatch = (t: CodeTable, issuer: Issuer, codes: { short: string;
   { issuer, short: hashCode(codes.short), long: hashCode(codes.long), issuedAt: now, expiresAt: now + ttlMs },
 ];
 
+/** 链接登录码 (挂在发给本人单聊的 chatlink 上, `#l=<长码>`): 与 `/chat` 的批同表同兑换口 (redeemCode 认长码), 区别只有三点 ——
+ *  不顶掉该人已有的批 (一条消息一张码, 多条链接可同时有效)、有效期更长 (LINK_TTL_MS)、每人同时有效的张数封顶 (LINK_MAX_LIVE, 超了作废最旧的)。
+ *  没有短码 (short = "" 永远对不上任何输入的 hash), 所以只能靠链接兑换。 */
+export const LINK_TTL_MS = 10 * 60_000;
+export const LINK_MAX_LIVE = 50;
+export const addLinkBatch = (t: CodeTable, issuer: Issuer, long: string, now: number, ttlMs = LINK_TTL_MS): CodeTable => {
+  const k = issuerKey(issuer);
+  const all = live(t, now);
+  const mine = all.filter((b) => issuerKey(b.issuer) === k && b.short === "").slice(-(LINK_MAX_LIVE - 1));
+  return [...all.filter((b) => issuerKey(b.issuer) !== k || b.short !== ""), ...mine, { issuer, short: "", long: hashCode(long), issuedAt: now, expiresAt: now + ttlMs }];
+};
+
 export type Redeem = { ok: true; issuer: Issuer; table: CodeTable } | { ok: false; table: CodeTable };
 
 /** 兑换: 命中任一张 → 整批作废 (一次性); 错码 / 过期 / 已用一律 ok:false (调用方不区分原因)。 */
