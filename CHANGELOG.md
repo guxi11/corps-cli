@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.3.15] - 2026-12-29
+
 ### Added
 - **按人降权: `chatPolicy.<群>.principals.<id>.tier = full|readonly` + `principalTier` 本群缺省档 (六项短板 #6, hot; 两个键都是 card 门控的放权项)** — 新 `daemon/principal-guard.ts` (纯判定) 接在 `/approve` 的领主手闸之后、matcher / allowRules / ⏱窗口 / `skip_all` 之前: readonly 的人触发的轮拒绝写 / 删 / 执行类工具 —— `Edit` / `Write` / `MultiEdit` / `NotebookEdit` / `Agent` / `Task`、非只读 Bash (复用 steward-guard 的 `kindOf`, REPL 同理)、不认识的第三方工具 (除 `WebFetch` / `WebSearch` 等少数只读)、`config_set` / `set_workspace`; 读代码 / 只读命令 / corps 协作工具 (`chat_*` / `delegate` …) 照常。deny reason 写明是谁、哪一档、哪个配置键。**说话人**取 mirror 的 `currentAsker` (经新依赖 `ApprovalDeps.askerOf`; 入站人话行 / room 唤醒尾巴里最后一条人话的 `user:<id>`), 群取他说话的那个群, 键写 `zhangsan` / `user:zhangsan` 都认; **认不出说话人 (定时任务 / 同伴 `chat_ask` 唤醒 / 终端前直接敲) 或没单独配档 = 按该群 `principalTier`, 不放宽**; 没配任何东西 = 行为不变 (缺省 full)。`principals` / `principalTier` 经 `knob({gate:"card"})` 要人点卡才能改, wizard 不能自己升档。**遗留**: readonly 的人经领主 `delegate` 出去的活, 接活 wizard 那一轮没有人话行 → 认不出说话人 → 吃 `principalTier` (要堵就把该群 `principalTier` 设 readonly 再给放权的人单写 full); 它是审批 hook 上的软闸, 不是沙箱。**OS 层隔离不做代码**, `docs/guides/approval-config.md`「按人降权」写了多 unix 用户 + 多 daemon 的部署说明。`tests/principal-guard.test.ts`; `docs/config.example.jsonc` 样例。
 - **TTY 在场检测: 人坐在终端前, 审批卡先不推手机 (`approval.presenceHoldSec`, 缺省 15, 0 = 关, 上限 300, hot)** — `flushBatch` 出卡前问 mirror 的新方法 `humanAtTerminal(sessionId, withinSec)`: 该 session 的 tmux pane 所在 session 有 client attach (`#{session_attached}`)、window / pane 都是当前 (`#{window_active}` / `#{pane_active}`)、且最近一个 client 的 `#{client_activity}` 距今 ≤ N 秒 (`shared/tty-presence.ts` 纯解析 / 判定, 无 pane / headless `hl:` / 读不出任何一项 = 不在场)。在场就最多等 N 秒 (每秒复查): 人走开 → 立刻推; 请求被了结 (Esc 杀掉 hook 连接、切 skip_all、窗口放行) → 这张卡省掉 (掉线的成员顺手以 deny 收掉 pending); 等满照常发卡。延迟期间 hook 长轮询一直挂着, 新到的同类请求照常并进同一批, 卡不丢。只管工具审批卡 (含危险卡); 问答 / 计划卡不延迟。`tests/presence-hold.test.ts`; `tests/strict-cards.test.ts` 的假 `res` 补了 `on`。
@@ -409,7 +411,8 @@
 - **`wezard update` / `uninstall` 跟上 npm 包名 `corps-cli`, 并迁走旧全局包** — `cli/wezard.sh update` 的 `npm view` / `npm root -g` 下的目录 / `npm i -g` / 各条提示全部改为 `corps-cli` (命令名 `wezard*`、状态目录、插件与 marketplace 名 `wezard@wezard-local` 不变); `uninstall` 末尾提示、重装提示、帮助行同步。机器上全局装的还是旧包 `wezard` 时, 它们与 corps-cli 提供同名 bin, 直接 `npm i -g corps-cli` 会 `EEXIST`: 现在「已是最新」只按 corps-cli 的全局目录判, 有旧包 (哪怕 corps-cli 已最新) 一律算需要更新, 并**先 `npm uninstall -g` 旧包 (有 corps-cli 则一并卸, 让重装重建 bin 链), 再 `npm i -g corps-cli@<ver>`**, 不用 `--force` —— 实测先 `--force` 装新包、再卸旧包会把新包的 `wezard` bin 链一并删掉。update 本身可能就跑在旧包目录里的脚本上: bash 已把整段 `case` 解析进内存、被 unlink 的文件靠已打开的 fd 照读, 之后只 `exec` 新副本的 `__update-finish`; 装新包失败则尽力把原先那个包装回去并退出非 0。`__update-finish` 认得 daemon 的 unit / plist 仍指向 `…/node_modules/wezard`, 打印专门提示并 repoint 到新目录 (这类路径不再可能被误判成 dev 检出); 若 Claude 的 `wezard-local` marketplace (目录源, 绝对路径) 仍指向旧包目录, 打印重新注册的命令 (只提示不自动改)。`scripts/postinstall.sh` / `install.sh` / `uninstall.sh` 不含包名或全局目录名依赖, 未改。
   - 测试: `tests/update-pkg-migrate.test.ts` (新: 假 `npm` 放进 PATH 驱动真的 `wezard.sh update`, 断言 npm 调用及顺序 —— 只装旧 `wezard` / 已是最新 corps-cli / 旧版 corps-cli, 另含脚本跑在被卸的旧包目录里、装新包失败回装、corps-cli 旁残留旧包、`__update-finish` 认旧目录)。
 
-[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.14...HEAD
+[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.15...HEAD
+[0.3.15]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.14...corps-v0.3.15
 [0.3.14]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.13...corps-v0.3.14
 [0.3.13]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.12...corps-v0.3.13
 [0.3.13]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.12...corps-v0.3.13
