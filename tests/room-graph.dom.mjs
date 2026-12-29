@@ -1580,7 +1580,7 @@ try {
     const shut = await rows();
     assert.deepEqual([shut.job, shut.facts, open.job, open.facts], [false, false, true, true], "职责 / facts 只在展开态: " + JSON.stringify({ shut, open }));
     assert.ok(shut.h <= 64 && shut.top < 220 && open.top > shut.top + 60, "名片收起 = 一行 (高度 ≤ 64, 列表首行 top < 160), 展开后列表下移: " + JSON.stringify({ shut, open }));
-    assert.equal(await pg.evaluate(() => document.querySelectorAll("#rb-who .web-talk").length), 1, "「对话」留在这一行");
+    assert.equal(await pg.evaluate(() => document.querySelectorAll("#rb-who .web-talk").length), 0, "名片里不再有「对话」按钮 (入口在房间成员行 / composer)");
     await pg.close();
     globalThis.__duties = undefined; globalThis.__closedMarks = undefined; globalThis.__dutyMarks = undefined; globalThis.__ball = undefined;
 
