@@ -4,7 +4,8 @@
 //   C. proxyVerdict: 名单为空 → draft; 免确认名单 / 通配 "*" → auto; 草稿 + 用户肯定句 → confirmed; 一稿一发; 改了字 / 别的 room / 别人的肯定 / 肯定在草稿之前 都不算
 //   D. 代发气泡带「.me 代发」头标; 配置默认 ["*"] (全部免确认) 且是放权项 (card); 显式名单 / [] 收紧
 import assert from "node:assert/strict";
-import { draftText, isAffirm, meRoomId, meMark, PROXY_ALL, proxyHead, parseDraft, proxyBody, proxyVerdict, sentText } from "../src/daemon/me-room.js";
+import { draftText, isAffirm, meRoomId, PROXY_ALL, proxyHead, parseDraft, proxyBody, proxyVerdict, sentText } from "../src/daemon/me-room.js";
+import { withMessageFooter } from "../src/shared/message-footer.js";
 import { ConfigSchema } from "../src/shared/config.js";
 import { resolve } from "../src/shared/config-meta.js";
 import { say, room, H, W, uid } from "./room-fixture.js";
@@ -71,11 +72,12 @@ const GROUP = "feishu:chat:oc_group";
 // ── D ──
 {
   const body = proxyBody("  你好 ");
-  assert.ok(body.startsWith(proxyHead() + " 你好"), "头标在最前: " + body);
-  assert.ok(body.endsWith("\n\n" + meMark()));
-  assert.equal(body, "（.me 代发） 你好\n\n（独立对话 · 非本人原话）", "plain / 企微: 全角括号");
-  assert.equal(proxyBody("你好", "wecom"), body.replace(" 你好", " 你好"), "企微 = 括号版");
-  assert.equal(proxyBody("你好", "lark"), "_（.me 代发）_ 你好\n\n_（独立对话 · 非本人原话）_", "飞书: 斜体 + 全角括号, 头标与尾注同一样式");
+  assert.equal(body, "[.me 代发] 你好", "纯文本半角中括号头标 + 原文, 无尾注");
+  assert.equal(proxyHead(), "[.me 代发]");
+  assert.ok(!body.includes("独立会话") && !/[_*🫡]/u.test(body), "不带尾注 / 斜体 / 回复头 emoji: " + body);
+  assert.equal(proxyBody.length, 1, "头标不随方言变化 (各方言一致)");
+  // 实际出站路径 (index.ts): proxyBody 直接交传输 (不过 roomBubble) → withMessageFooter 对无头正文原样放过, 不补回复头 / 署名尾
+  assert.equal(withMessageFooter(body, { principal: GROUP }), body, "无头的正文不被补头 / 尾链接");
   const cfg = ConfigSchema.parse({});
   assert.deepEqual(cfg.me.proxyRooms, [PROXY_ALL], "默认 [\"*\"]: 用户能发言的全部 room 免确认 (放大权限的默认值)");
   assert.deepEqual(ConfigSchema.parse({ me: { proxyRooms: [] } }).me.proxyRooms, [], "显式 [] = 回到先草稿");

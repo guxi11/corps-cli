@@ -125,9 +125,9 @@ const row = (over: Partial<MsgRow>): MsgRow => ({ op: "msg", at: 1, room: "me:te
 assert.equal(await meRowMirror(row({}), undefined, mdeps), true);
 assert.equal(sent.length, 1, "无占位 → 兜底私发用户 DM");
 assert.equal(sent[0]!.principal, "user:tester");
-assert.equal(ME_MARK, "独立对话 · 非本人原话", "标注是短版");
+assert.equal(ME_MARK, "独立会话", "标注是短版");
 assert.ok(sent[0]!.md.endsWith("\n\n" + meMark()), "标注在正文末尾, 与正文空一行");
-assert.equal(meMark(), "（独立对话 · 非本人原话）", "无方言信息 = 全角括号");
+assert.equal(meMark(), "（独立会话）", "无方言信息 = 全角括号");
 assert.ok(sent[0]!.md.indexOf(ME_MARK) > sent[0]!.md.indexOf("正文"), "标注排在正文之后");
 // 方言: 认斜体的传输 (飞书 lark / Slack mrkdwn) 用 _（…）_; 企微 / 微信 / plain 退成全角括号, 不留裸下划线
 assert.equal(meNote("x", "lark"), "_（x）_");

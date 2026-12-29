@@ -27,9 +27,9 @@ import type { WizardStore } from "./wizard.js";
 
 /** 保留别名: `.me` / `👮 me` 路由到说话人自己的克隆 (inbound resolve 分流)。 */
 export const ME_TAG = "me";
-/** me 回复的末尾固定标注文字 (括号内): 让人一眼看出这是独立在外的 .me 对话、不是本人原话。 */
-export const ME_MARK = "独立对话 · 非本人原话";
-/** 代发气泡的头标文字 (括号内)。 */
+/** me 回复的末尾固定标注文字 (括号内): 强调这是 .me 的独立会话、不是本人在说。 */
+export const ME_MARK = "独立会话";
+/** 代发头标文字 (方括号内)。 */
 export const ME_PROXY_LABEL = ".me 代发";
 
 /** 旁注样式 (标注 / 头标共用, 一处统一): 明显不是正文的一行小字。
@@ -162,9 +162,12 @@ export const meChannelSay = (
 // 草稿到 me-room (用户在自己的单聊里看得到), 用户回一句肯定 (「发」/ ok …) 后 me 用同一段文字再说一次才真发;
 // `me.proxyRooms` 里的 room 免确认直发 (config 门: card, 默认 ["*"] = 全部, 见 PROXY_ALL)。授权判据全在账本里 (草稿行 + 草稿之后用户自己的
 // 肯定行 + 没发过), 不信 me 自己的断言 —— 群里别人的话进不了 me-room 的人话行, 注入不到这条线。
-/** 代发气泡正文的头标: 群里的人一眼看出这句不是用户本人说的。 */
-export const proxyHead = (dialect?: MarkdownDialect): string => meNote(ME_PROXY_LABEL, dialect);
-export const proxyBody = (text: string, dialect?: MarkdownDialect): string => proxyHead(dialect) + " " + text.trim() + "\n\n" + meMark(dialect);
+/** 代发头标: 纯文本 `[.me 代发]` —— 不用旁注样式 (斜体), 各方言一致; 群里的人靠它分得出这句是分身代发。
+ *  (人 z 经 .me 单聊消息 48: 品牌 emoji 回复头只属于「回复」, 代发不带。) */
+export const proxyHead = (): string => "[" + ME_PROXY_LABEL + "]";
+/** 代发正文 = 头标 + 原文: **没有品牌 emoji 回复头** (调用方直接交 registry.send, 不过 roomBubble; 无头的正文 withMessageFooter 原样放过, 所以也没有署名尾链接)
+ *  也**没有尾注** (人 z 消息 46: 代发就是直接代他说话; `（独立会话）` 尾注只留给 me-room / 单聊里的回复)。 */
+export const proxyBody = (text: string): string => proxyHead() + " " + text.trim();
 
 const DRAFT_HEAD = "📝 草稿 (待你确认) → ";
 const DRAFT_TAIL = "(回「发」我就按这段发出去; 要改就直接告诉我)";
