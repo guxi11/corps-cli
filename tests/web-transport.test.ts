@@ -123,6 +123,7 @@ hub.write("user:alice", [{ op: "join", at: 2, room: "user:alice", who: { kind: "
 store.ensure("dm:a|b", { at: 1, kind: "dm", by: DAEMON });
 const notified: string[] = [];
 let stewardGroups: StewardGroup[] | undefined;
+let createStewardDep: ((human: string, steward: string) => { ok: true; uid: string; name: string; target: string } | { ok: false; status: number; reason: string }) | undefined;
 const bytesSeq = (() => { let n = 0; return (len: number): Uint8Array => Uint8Array.from({ length: len }, (_, i) => (++n * 31 + i * 7) & 255); })();
 const mkChat = (): WebChat => createWebChat({
   cfg: () => cfg, log: pino({ level: "silent" }), now: () => nowMs, rand: bytesSeq,
@@ -135,6 +136,7 @@ const mkChat = (): WebChat => createWebChat({
   notify: (i, md) => { notified.push(i.human + ": " + md); },
   linkOf: () => "http://127.0.0.1:7788/role?id=TICKET",
   ...(stewardGroups ? { stewards: () => stewardGroups! } : {}),
+  ...(createStewardDep ? { createSteward: createStewardDep } : {}),
 });
 /** transports.web 是可选节: 测试里整节替换 (webCfgOf 每次现读, 与热配置同路径)。 */
 const setWeb = (patch: Record<string, unknown>): void => { cfg.transports.web = { ...webCfgOf(cfg), ...patch }; };
@@ -268,7 +270,7 @@ assert.equal(o2.json.room, wroom, "按 uid 也行, 幂等");
 assert.equal(store.get(wroom)!.seq, 0, "再 open 不多写行");
 assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { to: "ghost" } })).status, 404);
 
-// stewards: 无会话 401 / web 关 403 / 缺省 dep 空数组 / 成功返回领主分组; 按实例 uid open 建本地 web room 且不外发
+// stewards: 无会话 401 / web 关 403 / 缺省 dep 空数组 / 成功返回领主列表; 按 steward 建新副本 open 并建本地 web room 且不外发
 {
   assert.equal((await call("GET /api/web/stewards")).status, 401, "无会话 401");
   assert.deepEqual((await call("GET /api/web/stewards", { headers: { cookie } })).json, { ok: true, stewards: [] }, "不传 dep → 空数组");
@@ -277,16 +279,20 @@ assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { to
   assert.equal((await call("GET /api/web/stewards")).status, 403, "web 关先于会话判定");
   setWeb({ enabled: true });
 
-  const IID = uid(12), IID2 = uid(13);
+  const IID = uid(12), IID2 = uid(13), IID3 = uid(14);
   wiz[IID] = { target: "chat:wrInst#lead-1", name: "lead-1" };
   wiz[IID2] = { target: "chat:wrInst#lead-2", name: "lead-2" };
   stewardGroups = [
-    { id: "cls-lead", name: "lead", workspace: "/w/lead", description: "lead desc", instances: [
-      { uid: IID, name: "lead-1", target: "chat:wrInst#lead-1", description: "inst one" },
-      { uid: IID2, name: "lead-2", target: "chat:wrInst#lead-2", description: "lead desc" },
-    ] },
-    { id: "cls-empty", name: "empty", workspace: "/w/empty", description: "", instances: [] },
+    { id: "cls-lead", name: "lead", workspace: "/w/lead", description: "lead desc" },
+    { id: "cls-empty", name: "empty", workspace: "/w/empty", description: "" },
   ];
+  const made: string[] = [];
+  createStewardDep = (human, ref) => {
+    made.push(human + ":" + ref);
+    if (ref !== "cls-lead" && ref !== "lead") return { ok: false, status: 404, reason: "名册里没有这个领主" };
+    wiz[IID3] = { target: "user:alice#lead-3", name: "lead-3" };
+    return { ok: true, uid: IID3, name: "lead-3", target: "user:alice#lead-3" };
+  };
   chat = mkChat();
   const sres = await call("GET /api/web/stewards", { headers: { cookie } });
   assert.equal(sres.status, 200);
@@ -303,8 +309,27 @@ assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { to
   assert.equal(store.get(instRoom)!.seq, 0, "open 不写额外行");
   assert.equal(mirrored.length, mirroredBefore, "没有镜像到其他传输");
   assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { to: "lead-2" } })).json.room, webRoomId("alice", IID2), "分身名也认");
+  // 按领主建新副本: 走 createSteward 拿新 uid, 建它自己的 web room, 回包带新副本信息; 不镜像
+  const copyRoom = webRoomId("alice", IID3);
+  const oc = await call("POST /api/web/open", { headers: { cookie }, body: { steward: "cls-lead" } });
+  assert.equal(oc.status, 200);
+  assert.equal(oc.json.room, copyRoom);
+  assert.deepEqual(oc.json.wizard, { uid: IID3, name: "lead-3" });
+  assert.deepEqual(made, ["alice:cls-lead"]);
+  assert.deepEqual([...store.get(copyRoom)!.members.keys()].sort(), ["human:alice", "wizard:" + IID3]);
+  assert.equal(store.get(copyRoom)!.seq, 0, "open 不写额外行");
+  assert.equal(mirrored.length, mirroredBefore, "没有镜像到其他传输");
+  // 领主名也认; 不认识的领主 → 404; 缺 dep → 404; 缺 to 与 steward → 400
+  const oc2 = await call("POST /api/web/open", { headers: { cookie }, body: { steward: "lead" } });
+  assert.equal(oc2.status, 200);
+  assert.equal(oc2.json.room, copyRoom);
+  assert.deepEqual(made, ["alice:cls-lead", "alice:lead"]);
+  assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { steward: "ghost" } })).status, 404);
+  assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: {} })).status, 400);
+  createStewardDep = undefined;
   stewardGroups = undefined;
   chat = mkChat();
+  assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { steward: "lead" } })).status, 404, "缺 createSteward dep → 404");
 }
 
 // seen (查看者未读游标): 401 / 403 / GET 空 / POST 存并 clamp 到 room.seq / 只增不减 / 落盘跨实例

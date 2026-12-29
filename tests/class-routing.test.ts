@@ -16,6 +16,7 @@ import {
   identityEditRefusal,
   loadWizardStore,
   manifestationOf,
+  newInstance,
   openInstance,
   renameNotice,
 } from "../src/daemon/wizard.js";
@@ -259,6 +260,23 @@ try {
     assert.ok(text.includes("## classes") && text.includes("chat:RP | rep | steward | /tmp/rep | 2 | 3"), "将建的类带实例数/游标");
     assert.ok(text.includes("## renames") && text.includes("chat:RP | rep -> rep-1 | 1"), "每条改名都列");
     assert.ok(text.includes("## conflicts") && text.includes("(none)"), "没有冲突也明说");
+  }
+
+  // ── 14. newInstance: 每次领新号新开一份, 不按 base 复用 (web「创建 chat」选领主建副本) ──
+  {
+    const d = dirOf("new-inst");
+    const cls = loadClassStore(join(d, "classes.json"));
+    cls.create({ id: "chat:ws", name: "ws", role: "steward", workspace: "/tmp/ws" });
+    const st = loadWizardStore(join(d, "wizards.json"), () => undefined, cls);
+    const t1 = newInstance(st, "user:alice", "chat:ws");
+    const t2 = newInstance(st, "user:alice", "chat:ws");
+    assert.equal(t1, "user:alice#ws-1");
+    assert.equal(t2, "user:alice#ws-2", "同一 base 再点一次 = 再领一个号");
+    assert.equal(st.get(t1!)!.name, "ws-1");
+    assert.equal(st.get(t2!)!.ordinal, 2);
+    assert.equal(st.get(t2!)!.identity, "chat:ws");
+    assert.equal(st.get(t2!)!.workspace, "/tmp/ws");
+    assert.equal(newInstance(st, "user:alice", "chat:none"), undefined, "没有领主 → undefined");
   }
 } finally {
   rmSync(ROOT, { recursive: true, force: true });

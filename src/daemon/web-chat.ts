@@ -38,9 +38,10 @@ const MAX_UPLOAD_BODY = 14 * 1024 * 1024;
 
 export interface WizardRef { uid: string; name: string }
 
-/** 「创建 chat」可选对象: 领主 (role=steward) 及其分身 (ordinal 升序)。 */
-export interface StewardInstance { uid: string; name: string; target: string; description: string }
-export interface StewardGroup { id: string; name: string; workspace: string; description: string; instances: StewardInstance[] }
+/** 「创建 chat」可选对象: 领主 (role=steward; 只列领主, 不列已有分身)。 */
+export interface StewardGroup { id: string; name: string; workspace: string; description: string }
+/** 为选中领主创建一份新副本的结果: 名字按 `<领主名>-<N>` 规则落定。 */
+export type StewardCopy = { ok: true; uid: string; name: string; target: string } | { ok: false; status: number; reason: string };
 
 export interface WebChatDeps {
   /** 活配置 (transports.web 与各实例 allowFrom 每次现读, 热生效)。 */
@@ -67,8 +68,10 @@ export interface WebChatDeps {
   linkOf: (issuer: Issuer) => string | undefined;
   /** 落行成功后 (非重复): 冷目标起会话等; 抛错被吞。 */
   afterWrite?: (room: string, row: Extract<Verdict, { ok: true }>["row"]) => void;
-  /** 创建 chat 可选的领主分组 (缺省 = 空数组)。 */
+  /** 创建 chat 可选的领主 (缺省 = 空数组)。 */
   stewards?: () => StewardGroup[];
+  /** 为选中领主创建一份新副本 (web「创建 chat」用); 缺省 = 不启用。 */
+  createSteward?: (human: string, steward: string) => StewardCopy;
   /** `.me` 前缀路由: 拿到 (并幂等开出) 该人的 me-room 与 me 会话 target; 缺省 / 返回 undefined = 不启用分流。 */
   ensureMe?: (human: string) => { room: string; target: string; uid: string } | undefined;
   /** me 冷目标起会话 (与频道 meChannelSay 的 ensureSession 同一条路); 抛错被吞。 */
@@ -530,16 +533,31 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     if (!s) return;
     const b = await readJson(req);
     const to = typeof b?.to === "string" ? b.to.trim() : "";
-    if (!to) { reply(res, 400, { ok: false, reason: "需要 to (wizard 名或 uid)" }); return; }
-    const w = deps.wizardByNameOrUid(to);
-    if (!w) { reply(res, 404, { ok: false, reason: "名册里没有这个成员" }); return; }
+    const steward = typeof b?.steward === "string" ? b.steward.trim() : "";
+    if (!to && !steward) { reply(res, 400, { ok: false, reason: "需要 to (wizard 名或 uid) 或 steward (领主 id 或名字)" }); return; }
+    let w: WizardRef | undefined;
+    if (to) {
+      w = deps.wizardByNameOrUid(to);
+      if (!w) { reply(res, 404, { ok: false, reason: "名册里没有这个成员" }); return; }
+    } else {
+      if (!deps.createSteward) { reply(res, 404, { ok: false, reason: "名册里没有这个领主" }); return; }
+      // 先验放行名单再建副本: 会话已被移出 allowFrom 的不该留下一条新记录
+      if (!selfAllowed(s, selfAllowOf(s))) {
+        revokeAll(s);
+        reply(res, 403, { ok: false, reason: "你已不在放行名单里, 登录已作废" });
+        return;
+      }
+      const made = deps.createSteward(s.human, steward);
+      if (!made.ok) { reply(res, made.status, { ok: false, reason: made.reason }); return; }
+      w = { uid: made.uid, name: made.name };
+    }
     const v = judgeRoomWrite({ ...reqFor(s, webRoomId(s.human, w.uid), "", false) });
     if (!v.ok) {
       if ("revoke" in v && v.revoke) revokeAll(s);
       reply(res, v.status, { ok: false, reason: v.reason });
       return;
     }
-    reply(res, 200, { ok: true, room: ensureWebRoom(s.human, w) });
+    reply(res, 200, { ok: true, room: ensureWebRoom(s.human, w), ...(steward && !to ? { wizard: { uid: w.uid, name: w.name } } : {}) });
   };
 
   // ── 控制面: 签发 (guarded 由调用方包) ──

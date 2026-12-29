@@ -5686,10 +5686,10 @@
     window.addEventListener('resize', growComposer);
   };
   // 点击分发: 入口 / 输入区 / 对话按钮 / 回复按钮都是 data-web 动作, 一处委托 (顶栏、名片、成员栏、消息行重画后仍有效)。
-  var openChat = function (to, btn, onOk) {
-    if (WEB.opening || !to) return;
+  var openChatReq = function (payload, btn, onOk) {
+    if (WEB.opening) return;
     WEB.opening = true; if (btn) btn.disabled = true;
-    webCall('POST', 'api/web/open', { to: to }).then(function (r) {
+    webCall('POST', 'api/web/open', payload).then(function (r) {
       WEB.opening = false; if (btn) btn.disabled = false;
       if (r.body && r.body.ok && r.body.room) {
         if (onOk) onOk();
@@ -5702,7 +5702,12 @@
       }
     });
   };
-  // 「创建 chat」弹框: 列 role=steward 的领主与分身, 点分身走 openChat (建本地 web 1:1 room, 不同步到其他接入点)。
+  var openChat = function (to, btn, onOk) {
+    if (!to) return;
+    openChatReq({ to: to }, btn, onOk);
+  };
+  // 「创建 chat」弹框: 列 role=steward 的领主 (不列已有分身), 可按领主名实时筛选; 选中 = 为它创建新副本并打开对话
+  // (只在 web 里使用, 不同步到其他接入点)。
   var createChatModal = null;
   var closeCreateChat = function () { if (createChatModal) { createChatModal.remove(); createChatModal = null; } };
   var openCreateChat = function () {
@@ -5711,16 +5716,36 @@
     m.className = 'web-modal';
     m.innerHTML = '<div class="wm-card wm-pick" role="dialog" aria-modal="true" aria-labelledby="wm-tc">' +
       '<h3 id="wm-tc">创建 chat</h3>' +
-      '<p class="wm-hint">选一位领主的分身作为对话对象 (只在 web 里使用, 不同步到其它接入点)。</p>' +
-      '<div class="wm-stewards" role="list"></div>' +
+      '<p class="wm-hint">选一位领主, 为它创建新副本作为对话对象 (只在 web 里使用, 不同步到其它接入点)。</p>' +
+      '<input class="wm-filter" type="search" placeholder="按领主名字筛选…" aria-label="按领主名字筛选" autocomplete="off" spellcheck="false">' +
+      '<div class="wm-stewards"></div>' +
       '<div class="wm-btns"><button type="button" class="wm-cancel">取消</button></div></div>';
     document.body.appendChild(m);
     createChatModal = m;
     var body = m.querySelector('.wm-stewards');
+    var fin = m.querySelector('.wm-filter');
+    var list = [];
     var close = function () { closeCreateChat(); };
     m.querySelector('.wm-cancel').onclick = close;
     m.addEventListener('mousedown', function (e) { if (e.target === m) close(); });
     m.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); close(); } });
+    var render = function () {
+      if (!list.length) { body.innerHTML = '<div class="wm-note">还没有可选的领主。</div>'; return; }
+      var q = fin.value.trim().toLowerCase();
+      var shown = q ? list.filter(function (g) { return String(g.name || '').toLowerCase().indexOf(q) >= 0; }) : list;
+      if (!shown.length) { body.innerHTML = '<div class="wm-note">没有匹配的领主。</div>'; return; }
+      body.innerHTML = shown.map(function (g) {
+        return '<button type="button" class="wm-stew" data-steward="' + esc(g.id || g.name || '') + '" title="为 ' + esc(g.name || '') + ' 创建新副本并对话">' +
+          '<span class="wm-stew-hd"><b>' + esc(g.name || '') + '</b>' +
+          (g.workspace ? '<span class="wm-ws" title="' + esc(g.workspace) + '">' + esc(g.workspace) + '</span>' : '') + '</span>' +
+          (g.description ? '<span class="wm-stew-desc">' + esc(g.description) + '</span>' : '') +
+          '</button>';
+      }).join('');
+      body.querySelectorAll('.wm-stew').forEach(function (b) {
+        b.onclick = function () { openChatReq({ steward: b.getAttribute('data-steward') }, b, close); };
+      });
+    };
+    fin.addEventListener('input', render);
     var load = function () {
       body.innerHTML = '<div class="wm-note">加载中…</div>';
       webCall('GET', 'api/web/stewards').then(function (r) {
@@ -5733,30 +5758,12 @@
           if (r.status === 401 || r.status === 403) refreshMe();
           return;
         }
-        var list = r.body.stewards;
-        if (!list.length) { body.innerHTML = '<div class="wm-note">还没有可选的领主分身。</div>'; return; }
-        body.innerHTML = list.map(function (g) {
-          var insts = g.instances || [];
-          return '<section class="wm-stew" role="listitem">' +
-            '<header class="wm-stew-hd"><b>' + esc(g.name || '') + '</b>' +
-            (g.workspace ? '<span class="wm-ws" title="' + esc(g.workspace) + '">' + esc(g.workspace) + '</span>' : '') + '</header>' +
-            (g.description ? '<div class="wm-stew-desc">' + esc(g.description) + '</div>' : '') +
-            (insts.length
-              ? '<div class="wm-insts">' + insts.map(function (it) {
-                return '<button type="button" class="wm-inst" data-inst="' + esc(it.uid) + '" title="与 ' + esc(it.name || it.uid) + ' 对话">' +
-                  '<span class="wm-inst-nm">' + esc(it.name || it.uid) + '</span>' +
-                  (it.description ? '<span class="wm-inst-desc">' + esc(it.description) + '</span>' : '') + '</button>';
-              }).join('') + '</div>'
-              : '<div class="wm-note">暂无分身</div>') +
-            '</section>';
-        }).join('');
-        body.querySelectorAll('.wm-inst').forEach(function (b) {
-          b.onclick = function () { openChat(b.getAttribute('data-inst'), b, close); };
-        });
+        list = r.body.stewards;
+        render();
       });
     };
     load();
-    setTimeout(function () { var c = m.querySelector('.wm-cancel'); if (c) c.focus(); }, 0);
+    setTimeout(function () { fin.focus(); }, 0);
   };
   document.addEventListener('click', function (e) {
     var t = e.target && e.target.closest ? e.target.closest('[data-web]') : null;
@@ -5830,9 +5837,16 @@
       var b = mk('in-side'), sh = $('#side-head');
       if (sh) sh.appendChild(b); else side.insertBefore(b, sideBody);
       webSlots.push(b);
+    }
+    // 「创建 chat」入口: Chats 标题旁的 + icon button (登录后才显示)。
+    var stTitle = $('#side-head .side-title') || $('#side-head');
+    if (stTitle) {
       var nb = document.createElement('button');
-      nb.type = 'button'; nb.className = 'c-new'; nb.setAttribute('data-web', 'new-chat'); nb.textContent = '创建 chat'; nb.hidden = true;
-      side.insertBefore(nb, sideBody);
+      nb.type = 'button'; nb.className = 'c-new'; nb.setAttribute('data-web', 'new-chat');
+      nb.setAttribute('aria-label', '创建 chat'); nb.title = '创建 chat';
+      nb.innerHTML = '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>';
+      nb.hidden = true;
+      stTitle.appendChild(nb);
       webNewBtn = nb;
     }
     buildComposer();

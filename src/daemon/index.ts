@@ -186,6 +186,7 @@ import {
   identityWorkspaceOf,
   identityEditRefusal,
   instancesOf,
+  newInstance,
   leadSettled,
   renameNotice,
   type WizardBrief,
@@ -2050,15 +2051,21 @@ const main = async (): Promise<void> => {
       isContainer: async (room) => !!(await registry.of(room)?.isContainer?.(room)),
       notify: (issuer, md) => { void registry.send(dmRoomOfUser(issuer.human), { md }).catch(() => undefined); },
       linkOf: (issuer) => chatUrlFor(cfg.daemon, dmRoomOfUser(issuer.human)),
-      // 「创建 chat」选领主分身: 只列 role=steward 的领主, 实例按 ordinal 升序。
+      // 「创建 chat」选领主: 只列 role=steward 的领主 (不列已有分身)。
       stewards: () => classes.all()
         .filter((c) => c.role === "steward")
-        .map((c) => ({
-          id: c.id, name: c.name, workspace: c.workspace, description: c.description,
-          instances: instancesOf(wizards, c.id).filter((w) => !!w.uid).map((w) => ({
-            uid: w.uid!, name: w.name, target: w.target, description: w.description || c.description,
-          })),
-        })),
+        .map((c) => ({ id: c.id, name: c.name, workspace: c.workspace, description: c.description })),
+      // 为选中领主创建新副本 (名字按 <领主名>-<N> 规则; 挂在发起人的单聊 base 下)。会话不预起:
+      // 首条人话唤醒时由泵的 coldStart 按「记录在、从没起过」冷启动 (与帖子 / 频道分身同一条路)。
+      createSteward: (human, ref) => {
+        const q = ref.trim().replace(/^\./, "");
+        const cls = classes.byName(q) ?? classes.get(q);
+        if (!cls || cls.role !== "steward") return { ok: false, status: 404, reason: "名册里没有这个领主" };
+        const target = newInstance(wizards, dmRoomOfUser(human), cls.id, anchorOf(wizards, cls.id)?.kind ?? "steward");
+        const rec = target ? wizards.get(target) : undefined;
+        if (!target || !rec?.uid || !rec.name) return { ok: false, status: 500, reason: "副本创建失败" };
+        return { ok: true, uid: rec.uid, name: rec.name, target };
+      },
       // web 输入框的 `.me` 前缀: 幂等落 me wizard 记录 + 开 me-room (成员 human + me wizard), 与频道 meChannelSay 同一套。
       ensureMe: (human) => {
         const target = ensureMeWizard(wizards, human, meWorkspaceOf(sourcePath));
