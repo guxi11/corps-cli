@@ -2287,7 +2287,7 @@
   };
   // ═══ 右栏 = 上下文面板的壳 (chat-workbench §4.4) ═══════════════════════════
   // 两种模式共用一个壳: 房间 (选中了 room) · 成员 (没选 room、聚焦一位 wizard)。工具调用 (过程) 不在这里: 只在 chat detail 的消息流里内联展开 (见下方 IP)。
-  // 壳的规矩: 头部一枚收起按钮, 收起后只剩贴右沿的 32px 把手 (带未决事项数), 收起态记 localStorage; 窄屏 = 全屏 sheet (S.gsSheet)。
+  // 壳的规矩: 收起 / 展开共用标题栏右侧的把手 (#cx-handle, 侧栏边缘小按钮; 带未决事项数), 头部 bar 里不另放收起按钮; 收起态记 localStorage; 窄屏 = 全屏 sheet (S.gsSheet)。
   var CX_KEY = 'corps.role.ctxCollapsed';
   var lsGet = function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } };
   var lsSet = function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 隐私模式 */ } };
@@ -2323,8 +2323,8 @@
   };
   var drawMemberPanel = function () {
     var w = D.wizard, me = safeName(w.name || w.id), ds = D.debts || { owes: [], owesTotal: 0, owed: [], owedTotal: 0 };
-    var st = w.busy ? '<span class="rv-chip go">执行中</span>' : w.waiting && w.waiting.length ? '<span class="rv-chip warn">等审批</span>' : w.alive ? '<span class="rv-chip ok">在线</span>' : '<span class="rv-chip">冷</span>';
-    var html = '<div class="cx-mem"><div class="cx-mn">' + avatarHTML({ kind: 'wizard' }, w.name || w.id, w.id, 'sm') + '<span class="nm">' + esc(me) + '</span>' + st + '</div>' + wzDoing() + '</div>' +
+    // 成员身份只画一次 (右侧名片 rolebar); 这里不再重复头像 / 名字 / 状态卡, 只留正在做什么与账。
+    var html = wzDoing() +
       debtGroup('它欠的', '处理人是它、还没交代的账 (跨 room)', ds.owes || [], ds.owesTotal || 0, function (x) { return duOfDebt(x, true, me); }, '它手上没有欠着的事') +
       debtGroup('它派出未收回的', '提问人是它、对方还没交代的账 (跨 room)', ds.owed || [], ds.owedTotal || 0, function (x) { return duOfDebt(x, false, me); }, '它没有派出去还没收回的事');
     if (putBody('member', html)) bindDutyJumps();
@@ -2339,23 +2339,23 @@
     var collapsed = S.cx.collapsed && !isNarrow();   // 窄屏没有把手, 面板是 sheet
     gside.className = 'gside ctx-' + mode + (collapsed ? ' collapsed' : '') + (S.gsSheet ? ' sheet' : '');
     var n = ctxCount(mode);
-    ghandle.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>' + (n ? '<b class="cx-hn" title="未决事项">' + n + '</b>' : '');
-    ghandle.hidden = !collapsed;   // 把手住在中间 view 的标题栏里 (chat-render), 只在收起时露面
-    ghandle.title = '展开' + CX_TITLE[mode] + (n ? ' · 未决 ' + n : '');
+    // 把手住在中间 view 的标题栏右侧 (chat-render), 展开 / 收起都露面: 收起时箭头朝左 (展开), 展开时朝右 (收起)。
+    ghandle.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="' + (collapsed ? 'M10 3 5 8l5 5' : 'M6 3l5 5-5 5') + '"/></svg>' + (n ? '<b class="cx-hn" title="未决事项">' + n + '</b>' : '');
+    ghandle.hidden = isNarrow();   // 窄屏是 sheet, 没有把手
+    ghandle.title = (collapsed ? '展开' : '收起') + CX_TITLE[mode] + (n ? ' · 未决 ' + n : '');
+    ghandle.setAttribute('aria-label', (collapsed ? '展开' : '收起') + '上下文面板');
     if (collapsed) return;   // 收起: 只剩把手, 内容不用画 (展开时再画)
     var switched = gbody._mode !== mode;
     if (switched && gbody._mode) S.cx.scroll[gbody._mode] = gbody.scrollTop;
     var title = mode === 'room' ? drawRoomPanel() : drawMemberPanel();
     gbody._mode = mode;
-    var btns = '<button type="button" class="cx-btn cx-col" id="cx-collapse" aria-label="收起" title="收起 (右沿留一条把手)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3l5 5-5 5"/></svg></button>' +
-      '<button type="button" class="gs-x" id="gs-x" aria-label="关闭面板">✕</button>';
+    var btns = '<button type="button" class="gs-x" id="gs-x" aria-label="关闭面板">✕</button>';
     ghead.innerHTML = '<div class="gs-head cx-' + mode + '">' + title + '<span class="gs-hbtns">' + btns + '</span></div>';
     var el;
-    if ((el = $('#cx-collapse'))) el.onclick = function () { S.cx.collapsed = true; lsSet(CX_KEY, '1'); renderGraphSide(); };
     if ((el = $('#gs-x'))) el.onclick = function () { setGsSheet(false); };
     if (switched) gbody.scrollTop = S.cx.scroll[mode] || 0;
   };
-  ghandle.addEventListener('click', function () { S.cx.collapsed = false; lsSet(CX_KEY, '0'); renderGraphSide(); });
+  ghandle.addEventListener('click', function () { S.cx.collapsed = !S.cx.collapsed; lsSet(CX_KEY, S.cx.collapsed ? '1' : '0'); renderGraphSide(); });
   var setGsSheet = function (on) {
     S.gsSheet = !!on;
     if (gside) gside.classList.toggle('sheet', S.gsSheet);

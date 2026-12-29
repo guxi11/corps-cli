@@ -1294,7 +1294,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 @media (min-width: 761px) {
   .app .gside { display: flex; flex-direction: column; width: 300px; padding: 0; overflow: hidden; position: relative; background: var(--card) }
   .app .gside[hidden] { display: none }
-  /* 收起: 壳本身不占布局 (0 宽、无边框); 展开把手在中间 view 的标题栏里 (.chathead .cx-handle) */
+  /* 收起: 壳本身不占布局 (0 宽、无边框); 展开 / 收起共用中间 view 标题栏右侧的把手 (.chathead .cx-handle) */
   .app .gside.collapsed { width: 0; padding: 0; border-left: 0; overflow: visible }
 }
 .gside .cx-shell { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column }
@@ -1304,8 +1304,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .gside .cx-head .gs-hl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute) }
 .gside .cx-head .gs-hl b { color: var(--ink) }
 .gside .gs-hbtns { margin-left: auto; display: flex; align-items: center; gap: 2px; flex: none }
-.gside .cx-btn { flex: none; width: 28px; height: 28px; display: inline-grid; place-items: center; border: 0; border-radius: 7px; background: none; color: var(--mute); cursor: pointer }
-.gside .cx-btn:hover { background: var(--them); color: var(--ink) }
 .gside .cx-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px }
 .gside.collapsed .cx-shell { display: none }
 .chathead .cx-handle { position: relative; order: 99; flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--mute); cursor: pointer }
@@ -1332,8 +1330,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .chathead .ch-who { align-self: center }
 .chathead .back { margin-top: 0 }
 .gside .cx-hn { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--st-wait); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center }
-.gside .cx-mem .cx-mn { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
-.gside .cx-mem .nm { font-weight: 600; color: var(--ink) }
 .gside .cx-job { margin: 8px 0 6px; font-size: var(--fs-sub); line-height: 1.5; color: var(--mute) }
 .gside .gs-notice { margin-top: 0 }
 
@@ -1384,7 +1380,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* 窄屏: 右栏 = 全屏 sheet (房间 / 成员 / 过程共用) */
 @media (max-width: 760px) {
   .app .gside.sheet:not([hidden]) { display: flex; flex-direction: column; position: fixed; inset: 0; width: auto; max-height: none; z-index: 30; padding: 0; border: 0; border-radius: 0; box-shadow: none }
-  .gside.sheet .cx-handle, .gside.sheet .cx-col { display: none }
+  .gside.sheet .cx-handle { display: none }
   .gside.sheet .cx-head { padding-top: max(8px, env(safe-area-inset-top)) }
   .gside.sheet .cx-body { padding-bottom: calc(12px + env(safe-area-inset-bottom)) }
 }
