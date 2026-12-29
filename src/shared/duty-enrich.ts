@@ -98,7 +98,10 @@ export const enrichBoard = (board: DutyBoard, states: readonly RoomState[], n: R
 // ── wizard 名片: 欠谁 / 谁欠我 ──────────────────────────────────────────
 
 /** `otherWho` = 对方的身份 (名字之外再给一个可寻址的 id, 前端据它把名字做成可点的链接; 旧前端不读它)。 */
-export interface DebtItem { msg: string; room: string; roomLabel: string; title: string; other: string; otherWho?: { kind: string; id: string }; kind: string; at: number; ball?: DutyBall; late?: true }
+/** 依赖链上的一环: 另一条还开着的账 (谁在做、事由是什么、在哪个 room)。 */
+export interface DebtLink { msg: string; room: string; title: string; who: string }
+/** `up` = 这条是为谁派的 (`for` 血缘, 对方还开着 = 有人在等我交付); `down` = 我为它派出去、还没交的子件, `after` = 它要等的前置 (= 我依赖别人)。三者都只列还开着的。 */
+export interface DebtItem { msg: string; room: string; roomLabel: string; title: string; other: string; otherWho?: { kind: string; id: string }; kind: string; at: number; ball?: DutyBall; late?: true; up?: DebtLink; down?: DebtLink[]; after?: DebtLink[] }
 export interface Debts { owes: DebtItem[]; owesTotal: number; owed: DebtItem[]; owedTotal: number }
 export const DEBT_MAX = 6;
 
@@ -108,11 +111,22 @@ export const debtsOf = (states: readonly RoomState[], uid: string, n: RenderName
   const all = states.flatMap((s) => [...s.duties.values()]
     .filter((d) => !d.closed && d.kind !== "join-req")
     .map((d) => ({ s, d, holder: holderOf(s, d) })));
+  const byMsg = new Map(all.map((x) => [x.d.msg, x] as const));
+  const link = (x: (typeof all)[number]): DebtLink => {
+    const row = x.s.byId.get(x.d.msg);
+    return { msg: x.d.msg, room: x.s.id, title: (row ? titleOfRow(row) : "") || "(无正文)", who: x.holder ? n.nameOf(x.holder) : "" };
+  };
+  const deps = (x: (typeof all)[number]): Pick<DebtItem, "up" | "down" | "after"> => {
+    const up = x.d.for ? byMsg.get(x.d.for) : undefined;
+    const down = all.filter((c) => c.d.for === x.d.msg).map(link);
+    const after = (x.d.after ?? []).flatMap((id) => { const a = byMsg.get(id); return a ? [link(a)] : []; });
+    return { ...(up ? { up: link(up) } : {}), ...(down.length ? { down: down.slice(0, DEBT_MAX) } : {}), ...(after.length ? { after: after.slice(0, DEBT_MAX) } : {}) };
+  };
   const item = (x: (typeof all)[number], other: Who | undefined): DebtItem => {
     const asked = x.s.byId.get(x.d.msg);
     const ball = dutyBall(x.d, x.holder, (w) => n.nameOf(w));
     return {
-      msg: x.d.msg, room: x.s.id, roomLabel: n.roomLabel(x.s.id), kind: x.d.kind, at: x.d.at, ...(ball ? { ball } : {}), ...(late?.(x.s)(x.d) ? { late: true as const } : {}),
+      msg: x.d.msg, room: x.s.id, roomLabel: n.roomLabel(x.s.id), kind: x.d.kind, at: x.d.at, ...(ball ? { ball } : {}), ...(late?.(x.s)(x.d) ? { late: true as const } : {}), ...deps(x),
       title: (asked ? titleOfRow(asked) : "") || "(无正文)", other: other ? n.nameOf(other) : "",
       ...(other ? { otherWho: { kind: other.kind, id: other.id } } : {}),
     };

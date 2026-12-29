@@ -1376,7 +1376,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* ══ 工作台 P3: 右栏 = 上下文面板的壳 (房间 / 成员 / 过程) ═══════════════════════
    选择器带 .app / .gside 前缀: 特异性高于 chat.js 末尾内嵌的那份 CSS (它在 chat.css 之后注入)。 */
 @media (min-width: 761px) {
-  .app .gside { display: flex; flex-direction: column; width: 300px; padding: 0; overflow: hidden; position: relative; background: var(--card) }
+  .app .gside { display: flex; flex-direction: column; width: var(--gs-w, 300px); padding: 0; overflow: hidden; position: relative; background: var(--card) }
   .app .gside[hidden] { display: none }
   /* 收起: 壳本身不占布局 (0 宽、无边框); 展开 / 收起共用中间 view 标题栏右侧的把手 (.chathead .cx-handle) */
   .app .gside.collapsed { width: 0; padding: 0; border-left: 0; overflow: visible }
@@ -1705,3 +1705,35 @@ button.du-pill { cursor: pointer }
 .chathead .rv-ttl-edit svg { display: block }
 .chathead .rv-ttl-hint { margin-top: 4px; padding: 6px 10px; border-radius: 8px; background: var(--paper); color: var(--mute); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere }
 .chathead .rv-ttl-hint[hidden] { display: none }
+
+/* ── 右栏拖拽条: 左缘 8px 热区 (宽屏才有, 收起时隐藏); 视觉同左栏 .sb-rs ── */
+.gs-rs { position: absolute; top: 0; bottom: 0; left: 0; width: 7px; z-index: 6; cursor: col-resize; touch-action: none }
+.gs-rs::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--accent); opacity: 0; transition: opacity .12s }
+.gs-rs:hover::after, .gs-rs.drag::after { opacity: .55 }
+.gside.collapsed .gs-rs { display: none }
+@media (max-width: 760px) { .gs-rs { display: none } }
+
+/* ── 依赖链: 账卡下的 ↑ 被依赖 / ↓ 依赖 行 ── */
+.du-deps { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; min-width: 0 }
+.du-dep { display: flex; align-items: baseline; gap: 4px; min-width: 0; padding: 1px 6px; border-radius: 6px; background: var(--paper); font-size: 11px; line-height: 17px; color: var(--mute); cursor: pointer }
+.du-dep:hover { color: var(--accent) }
+.du-dep i { flex: none; font-style: normal; color: var(--faint) }
+.du-dep.up i { color: var(--st-wait) }
+.du-dep b { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink) }
+.du-dep .du-dt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+
+/* ── 右栏 Plans 段 ── */
+.pl-card { margin: 0 0 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow: hidden }
+.pl-card.plan-state-paused { background: var(--paper) }
+.pl-h { display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 6px 9px; border: 0; background: none; font: inherit; text-align: left; cursor: pointer }
+.pl-h:hover .pl-ti { color: var(--accent) }
+.pl-ti { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.pl-pg { flex: none; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums }
+.pl-ts { margin: 0; padding: 0 9px 6px; list-style: none; display: flex; flex-direction: column; gap: 2px }
+.pl-t { display: flex; align-items: baseline; gap: 5px; min-width: 0; font-size: 11.5px; line-height: 17px; color: var(--mute) }
+.pl-b { flex: none; width: 12px; text-align: center; color: var(--faint) }
+.pl-t.tk-in_progress .pl-b { color: var(--st-go) }
+.pl-t.tk-completed .pl-b { color: var(--st-ok, #1a7f3c) }
+.pl-t.tk-completed .pl-n, .pl-t.tk-canceled .pl-n { color: var(--faint) }
+.pl-n { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.pl-d { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--faint) }

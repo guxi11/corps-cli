@@ -8,6 +8,7 @@
 //   node scripts/shot.mjs --url http://127.0.0.1:8080/x.html --full --out /tmp/x.png
 //
 // 选项: --role <名字|target|chat:…>  --room <roomId|空串> (拼进 URL 的 room=; 缺省不带)  --url <完整 URL> (与 --role 二选一)  --mobile  --full (整页)
+//       --drag <css>=<dx>[,<dy>] (可重复; 鼠标拖该元素, 如右栏拖拽条 '.gs-rs=-120')  --eval <js> (页面里求值, 结果打到 stderr)
 //       --scroll <css> (截图前把它滚到视口中间; 如 detail 里某条消息 '.rv-msg[data-id="…"]')  --click <css> (截图前先点它, 可重复; 如切到关系图)  --selector <css> (只截该元素)  --wait-for <css>  --wait <ms, 默认 1500>  --scale <dsf, 默认 1>
 //       --redact <正则> (可重复; 截图前把页面可见文本里匹配的片段包进 blur 遮罩, 如 '/tmp/claude-\S+' '/home/\w+')
 //       --mask <css>[::keep=<正则>] (可重复; 把匹配 css 的元素整个 blur —— 关系图里的群 / 人节点; 带 ::keep= 时文本匹配该正则的留着不糊, 如 'g[data-node]::keep=^\W*[A-Z][a-z]+[A-Z][a-z]+' 只留随机英文名的 wizard)
@@ -42,7 +43,7 @@ const { values: o } = parseArgs({
     role: { type: "string" }, room: { type: "string" }, url: { type: "string" }, base: { type: "string" },
     mobile: { type: "boolean", default: false }, full: { type: "boolean", default: false },
     selector: { type: "string" }, click: { type: "string", multiple: true }, "wait-for": { type: "string" }, wait: { type: "string", default: "1500" },
-    as: { type: "string" }, scale: { type: "string", default: "1" }, scroll: { type: "string" }, redact: { type: "string", multiple: true }, mask: { type: "string", multiple: true }, forbid: { type: "string", multiple: true }, out: { type: "string" }, help: { type: "boolean", short: "h", default: false },
+    as: { type: "string" }, drag: { type: "string", multiple: true }, eval: { type: "string" }, scale: { type: "string", default: "1" }, scroll: { type: "string" }, redact: { type: "string", multiple: true }, mask: { type: "string", multiple: true }, forbid: { type: "string", multiple: true }, out: { type: "string" }, help: { type: "boolean", short: "h", default: false },
   },
 });
 if (o.help || (!o.role && !o.url)) die("需要 --role <名字|target> 或 --url <URL>; 详见脚本头部注释", o.help ? 0 : 2);
@@ -219,6 +220,17 @@ try {
   if (o["wait-for"]) await page.waitForSelector(o["wait-for"], { timeout: 20_000 });
   for (const c of o.click ?? []) { await page.locator(c).first().click({ timeout: 10_000 }); await page.waitForTimeout(500); }
   await page.waitForTimeout(Math.max(0, Number(o.wait) || 0));
+  // --drag '<css>=<dx>[,<dy>]': 鼠标按住该元素中心拖 dx/dy 像素 (拖拽条 / 分隔线); --eval <js>: 在页面里求值, 结果打到 stderr。
+  for (const spec of o.drag ?? []) {
+    const [css, d = "0"] = spec.split(/=(?=-?\d)/);
+    const [dx, dy = 0] = d.split(",").map(Number);
+    const box = await page.locator(css).first().boundingBox();
+    if (!box) die(`--drag 找不到 ${css}`);
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 4 }); await page.mouse.move(x + dx, y + dy, { steps: 4 }); await page.mouse.up();
+    await page.waitForTimeout(400);
+  }
+  if (o.eval) console.error("eval:", JSON.stringify(await page.evaluate(o.eval)));
   if (o.scroll) { await page.locator(o.scroll).first().evaluate((e) => e.scrollIntoView({ block: "center" })); await page.waitForTimeout(400); }
   for (const src of o.redact ?? []) await page.evaluate(maskText, src);
   for (const spec of o.mask ?? []) await page.evaluate(maskEls, spec);

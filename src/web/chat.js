@@ -2161,7 +2161,7 @@
     var nid = debtNid(x);
     return { open: true, late: !!x.late, at: x.at, ball: x.ball || null, msg: x.msg, room: x.room, roomLabel: x.roomLabel, title: x.title, kind: x.kind,
       askerName: asHolder ? x.other : me, holderName: asHolder ? me : x.other, askerNid: asHolder ? nid : '', holderNid: asHolder ? '' : nid,
-      onlyOther: true, otherName: x.other, otherNid: nid };
+      onlyOther: true, otherName: x.other, otherNid: nid, up: x.up || null, down: x.down || [], after: x.after || [] };
   };
   var duOfClose = function (c, closeMsg, room) {
     return { open: false, status: c.status, at: c.at, closedAt: c.closedAt, msg: c.ask, closeMsg: closeMsg, room: room, title: c.title, askerName: c.askerName, holderName: c.holderName };
@@ -2177,6 +2177,18 @@
     return nm(o.askerName, o.askerNid) + ' <span class="du-arr">→</span> ' + nm(o.holderName, o.holderNid);
   };
   var duAge = function (o) { return o.open ? '已 ' + durText(srvNow() - o.at) : '用时 ' + durText((o.closedAt || o.at) - o.at); };
+  // 依赖链 (欠 = 被依赖, 派出 = 依赖别人): 一条账的 for / after 血缘 —— ↑ 有人在等我交付这件 (这条是为 ta 派的); ↓ 这件在等别人 (它派出去的子件 / 前置 after)。只列还开着的; 点一行跳到那条账。
+  var duDeps = function (o) {
+    var line = function (cls, arrow, tip, l) {
+      return '<span class="du-dep ' + cls + '" role="button" tabindex="0" data-jump-msg="' + esc(l.msg) + '" data-jump-room="' + esc(l.room || '') + '" title="' + esc(tip + ' · ' + l.title) + '">' +
+        '<i aria-hidden="true">' + arrow + '</i>' + (l.who ? '<b>' + esc(safeName(l.who)) + '</b>' : '') + '<span class="du-dt">' + esc(l.title) + '</span></span>';
+    };
+    var rows = [];
+    if (o.up) rows.push(line('up', '↑', '被依赖: 这件是为它派的, 它在等你交付', o.up));
+    (o.down || []).forEach(function (l) { rows.push(line('down', '↓', '依赖: 在等它交付', l)); });
+    (o.after || []).forEach(function (l) { rows.push(line('down after', '⏳', '前置 (after): 它完成后这件才轮到', l)); });
+    return rows.length ? '<div class="du-deps">' + rows.join('') + '</div>' : '';
+  };
   // card: 标题 (点它 = 跳到派活那一行) · 状态 pill · 谁 → 谁 · 已多久; opt.room = 带上所在 room 名 (跨 room 的成员模式); 已关的另带一枚「交代」跳到关账行。
   // 标题与名字是各自的 button, 不嵌套: 卡片其余地方的点击由 bindDutyJumps 转给标题。
   var duCard = function (o, opt) {
@@ -2194,6 +2206,7 @@
         head +
         '<div class="du-m">' + duPill(o) + who + '<span class="du-age">' + esc(duAge(o)) + '</span></div>' +
         (opt.room && o.roomLabel && !o.onlyOther ? '<span class="du-rm">' + esc(o.roomLabel) + '</span>' : '') +
+        duDeps(o) +
       '</div>' +
       (o.closeMsg ? '<button type="button" class="du-go" data-jump-msg="' + esc(o.closeMsg) + '" data-jump-room="' + esc(o.room || '') + '" title="跳到交代那一行">交代</button>' : '') + '</div>';
   };
@@ -2512,6 +2525,29 @@
         : '<p class="cx-empty cx-ok" title="' + esc(tip) + '"><span class="cx-ok-ic" aria-hidden="true">✓</span>' + empty + '</p>') +
       (total > items.length ? '<p class="cx-more">另 ' + (total - items.length) + ' 条未列出</p>' : '') + '</div>';
   };
+  // 右栏的 Plans 段: 成员名下还在进行 / 暂停的 plan (只读, 数据 = 名册快照 + 名片, 与日程栏同源); 每个 plan 一张小卡 = 标题 · 进度 · 任务清单 (状态徽标 + 「← 前置」), 点标题进完整 DAG。
+  var planSection = function () {
+    var ps = plansForRole().filter(function (p) { return p.state === 'active' || p.state === 'paused'; });
+    if (!ps.length) return '';
+    var card = function (p) {
+      var tasks = p.tasks || [], title = Object.create(null);
+      tasks.forEach(function (t) { title[t.id] = t.title; });
+      var done = tasks.filter(function (t) { return t.status === 'completed'; }).length;
+      var rows = tasks.slice(0, 12).map(function (t) {
+        var deps = (t.dependsOn || []).filter(function (d) { return title[d] !== undefined; });
+        return '<li class="pl-t tk-' + esc(t.status) + '" title="' + esc((TASK_WORD[t.status] || t.status) + ' · ' + t.title) + '"><span class="pl-b">' + esc(TASK_BADGE[t.status] || '•') + '</span>' +
+          '<span class="pl-n">' + esc(t.title) + '</span>' +
+          (deps.length ? '<span class="pl-d" title="前置: ' + esc(deps.map(function (d) { return title[d]; }).join(' / ')) + '">← ' + esc(deps.map(function (d) { return title[d]; }).join(' · ')) + '</span>' : '') + '</li>';
+      }).join('');
+      return '<div class="pl-card plan-state-' + esc(p.state) + '"><button type="button" class="pl-h" data-open-plan title="打开完整任务依赖图"><span class="pl-ti">' + esc(p.title) + '</span>' +
+        '<span class="pl-pg">' + (p.state === 'paused' ? '已暂停 · ' : '') + done + '/' + tasks.length + '</span></button>' +
+        (rows ? '<ol class="pl-ts">' + rows + '</ol>' : '') + (tasks.length > 12 ? '<p class="cx-more">另 ' + (tasks.length - 12) + ' 个任务</p>' : '') + '</div>';
+    };
+    return '<div class="cx-sec"><h3 class="cx-sh" title="成员名下进行中 / 暂停的 plan (只读)">Plans <b>' + ps.length + '</b></h3>' + ps.map(card).join('') + '</div>';
+  };
+  var bindPlanSection = function () {
+    gside.querySelectorAll('[data-open-plan]').forEach(function (el) { el.onclick = function () { setReading(true); setPane('plan'); }; });
+  };
   var drawMemberPanel = function () {
     var w = D.wizard, me = safeName(w.name || w.id), ds = D.debts || { owes: [], owesTotal: 0, owed: [], owedTotal: 0 };
     var owesT = ds.owesTotal || 0, owedT = ds.owedTotal || 0;
@@ -2521,7 +2557,8 @@
       ? '<div class="cx-sec"><div class="cx-clean" title="欠的 0 · 派出的 0"><span class="cx-clean-ic" aria-hidden="true">✓</span><span class="cx-clean-tx"><b>两清</b> · 手上没有未交代的事</span></div></div>'
       : debtGroup('欠的', '处理人是该成员、还没交代的账 (跨 room)', ds.owes || [], owesT, function (x) { return duOfDebt(x, true, me); }, '没有欠着的事') +
         debtGroup('派出的', '提问人是该成员、对方还没交代的账 (跨 room)', ds.owed || [], owedT, function (x) { return duOfDebt(x, false, me); }, '没有派出去的事'));
-    if (putBody('member', html)) bindDutyJumps();
+    html += planSection();
+    if (putBody('member', html)) { bindDutyJumps(); bindPlanSection(); }
     return '';
   };
   // 壳: 决定画不画、画哪种、收没收起; 内容由各模式的 draw* 写进 #cx-body。
@@ -2549,6 +2586,35 @@
     if ((el = $('#gs-x'))) el.onclick = function () { setGsSheet(false); };
     if (switched) gbody.scrollTop = S.cx.scroll[mode] || 0;
   };
+  // ── 右栏宽度: 拖左缘调 (localStorage wz.gsw), 双击恢复 300px; 窄屏 = sheet 不启用。宽度走 CSS 变量 --gs-w, 收起时不被盖住 (收起仍是 0 宽)。
+  var GSW_MIN = 240, GSW_MAX = 0.5, GSW_DEF = 300;
+  var gswClamp = function (w) { return Math.round(Math.max(GSW_MIN, Math.min(w, window.innerWidth * GSW_MAX))); };
+  var applyGsw = function () {
+    var w = Number(lsGet('wz.gsw')) || 0;
+    if (w && !isNarrow()) gside.style.setProperty('--gs-w', gswClamp(w) + 'px'); else gside.style.removeProperty('--gs-w');
+  };
+  if (gside && !gside.querySelector('.gs-rs')) {
+    var grs = document.createElement('div');
+    grs.className = 'gs-rs'; grs.title = '拖动调整宽度 · 双击恢复默认'; grs.setAttribute('role', 'separator'); grs.setAttribute('aria-orientation', 'vertical');
+    gside.appendChild(grs);
+    grs.onpointerdown = function (e) {
+      if (isNarrow()) return;
+      e.preventDefault();
+      var x0 = e.clientX, w0 = gside.getBoundingClientRect().width;
+      grs.setPointerCapture(e.pointerId); grs.classList.add('drag'); document.body.classList.add('sb-dragging');
+      // 右栏在右侧: 手柄在它的左缘, 往左拖 = 变宽。
+      grs.onpointermove = function (ev) { gside.style.setProperty('--gs-w', gswClamp(w0 - (ev.clientX - x0)) + 'px'); };
+      var done = function () {
+        grs.onpointermove = grs.onpointerup = grs.onpointercancel = null;
+        grs.classList.remove('drag'); document.body.classList.remove('sb-dragging');
+        lsSet('wz.gsw', String(Math.round(gside.getBoundingClientRect().width)));
+      };
+      grs.onpointerup = grs.onpointercancel = done;
+    };
+    grs.ondblclick = function () { try { localStorage.removeItem('wz.gsw'); } catch (e) { /* 无痕 */ } applyGsw(); };
+    window.addEventListener('resize', applyGsw);
+    applyGsw();
+  }
   ghandle.addEventListener('click', function () { S.cx.collapsed = !S.cx.collapsed; lsSet(CX_KEY, S.cx.collapsed ? '1' : '0'); renderGraphSide(); });
   var setGsSheet = function (on) {
     S.gsSheet = !!on;
@@ -4896,6 +4962,7 @@
       // 选中 room 时名片不随 /api/wizard 轮询: 跟着 world 这一拍刷新, 但名片本身不常变 (card=1 服务端要算名录 / 用量 / 宪章), 30s 一次足够; 换 role 时由 loadRoom 即时补取。
       if (D.roomId && D.role && Date.now() - (S.cardAt || 0) > 30000) loadCard();
       if (S.pane === 'plan') { renderPlan(); return r; }
+      if (ctxMode() === 'member') renderGraphSide();   // 右栏的 Plans 段读 W.plans: world 这一拍到了就补画 (内容没变 putBody 不碰 DOM)
       return r;
     }).catch(function () { if (wgen === S.worldGen) worldReq = null; });
     return worldReq;
