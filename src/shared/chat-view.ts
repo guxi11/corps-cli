@@ -8,6 +8,7 @@
 //
 // Nothing here touches tmux or the mirror bridge, so the standalone svr derives
 // exactly the same view from the records that were POSTed to it.
+import { contextWindowOf } from "./context-window.js";
 import { labelFor, tagOfKey } from "./session-label.js";
 import { stripReminders } from "./reminder.js";
 import type { DetailRecord, MarkDetailRecord, PostDetailRecord, TurnDetailRecord, TurnUsage } from "./detail-store.js";
@@ -55,6 +56,8 @@ export interface TagSummary {
   model?: string;
   /** 给人看的模型简名 (modelLabel): 前端不另做归一。 */
   modelLabel?: string;
+  /** 模型的上下文窗口 (token), 名片头的 ctx 占用条用它算比例; 没有模型 = 缺省。 */
+  ctxWindow?: number;
   /** 主会话实报的 effort 档位; 尚未取得时用创建 session 的参数。 */
   effort?: string;
   turns: number;
@@ -200,6 +203,7 @@ export const summarizeTag = (target: string, turns: readonly TurnDetailRecord[],
     cwd: [...turns].reverse().find((r) => r.cwd)?.cwd,
     model,
     modelLabel: model && modelLabel(model),
+    ctxWindow: model ? contextWindowOf(model) : undefined,
     effort,
     turns: main.length,
     lastTs: turns.reduce((m, r) => Math.max(m, r.updatedAt), 0),

@@ -4125,11 +4125,34 @@
     // 关系行: 它是谁的什么 (主群 / 创建者 / 领主 / 队长) —— 不省略, 主群名可折两行。环境行: 它在哪、多重 (工作区 / 出生 / 宪章 / ctx / 日程)。
     var rel = [
       w.parent && w.parent.name ? fact('👤', '创建者 ' + w.parent.name, '创建者: ' + w.parent.name + ' (spawn / clone 出它的成员, 管理上的 parent)') : '',
+      nd.steward ? '<span class="lord" title="领主: 它是所在聊天此刻的领主分身 (绑定一块领地的那一位)">' + gearIcon('lord', 'fx-gear') + ' 领主</span>' : '',
+      nd.lead ? '<span class="lead" title="队长 (lead): 被派来领一件复杂活 (daemon 在 lead 派活时记下, 不能自封)">' + gearIcon('captain', 'fx-gear') + ' 队长 · lead</span>' : '',
+      homeFact(w),
+    ].filter(Boolean).join('');
+    var env = [
+      w.cwd ? fact('🗂️', shortCwd(w.cwd), w.cwd) : '',
       born ? fact('🐣', fmtAgo(born), '出生于 ' + fmtDay(born)) : '',
       cb ? fact('📜', '≈' + fmtTok(cb.tokens), '宪章 ≈' + fmtTok(cb.tokens) + ' token · ' + fmtClock(cb.at) + ' 压进系统提示 · 点开看全文', 'charter') : '',
-      us.ctx ? fact('📄', fmtTok(us.ctx), '上下文 ' + fmtTok(us.ctx) + ' — 最近一次请求送入的 input + 缓存') : '',
       pf ? fact(pf[0], pf[1], pf[2], pf[3], pf[4]) : '',
     ].filter(Boolean).join('');
+    // 模型 + effort + 聪明度: 它「是什么脑子」, 属于身份头 (名字下一行小字), 不属于累计消耗的用量卡。
+    var ms = D.stats || {};
+    // ctx = 最近一次请求送入的 input + 缓存; 有窗口就画占用条 + 百分比 (≥60% 琥珀、≥85% 红: 快到要交接 / 压缩了)。
+    var cxPct = us.ctx && ms.ctxWindow ? Math.min(100, Math.round(us.ctx / ms.ctxWindow * 100)) : 0;
+    var ctxRow = us.ctx ? '<span class="rb-ctx' + (cxPct >= 85 ? ' hot' : cxPct >= 60 ? ' warm' : '') + '" title="' + esc('上下文 ' + fmtTok(us.ctx) + (ms.ctxWindow ? ' / ' + fmtTok(ms.ctxWindow) + ' (' + cxPct + '%)' : '') + ' — 最近一次请求送入的 input + 缓存') + '">' +
+      '<span class="rb-ctx-l">上下文</span>' + (ms.ctxWindow ? '<i class="rb-ctx-bar"><b style="width:' + Math.max(cxPct, 2) + '%"></b></i>' : '') +
+      '<span class="rb-ctx-v">' + esc(fmtTok(us.ctx)) + (ms.ctxWindow ? '<em> / ' + esc(fmtTok(ms.ctxWindow)) + ' · ' + cxPct + '%</em>' : '') + '</span></span>' : '';
+    var brain = (ms.modelLabel || ms.model || ms.effort || nd.kind !== 'human') ? '<span class="rb-brain">' +
+      (ms.modelLabel || ms.model ? '<span class="rb-model" title="' + esc(ms.model || '') + '">' + esc(ms.modelLabel || ms.model) + '</span>' : '') +
+      (ms.effort ? '<span class="rb-ef" title="effort 档位">' + esc(ms.effort) + '</span>' : '') +
+      (nd.kind !== 'human' ? '<span class="fx-smi" title="' + esc(smartsTip(nd)) + '">' + smartsIcon(nd.smarts) + '</span>' : '') + '</span>' + ctxRow : '';
+    // 职责与「欠的」标题同文 / 同前缀 (一次性执行者的职责就是派活摘要) 时不画: 同一句话在名片 / 事项卡 / 中栏消息里出现三遍。
+    var norm = function (x) { return String(x || '').replace(/\s+/g, ' ').replace(/(…|\.{3})$/, '').trim(); };
+    var jobN = norm(w.description);
+    var dupJob = !!jobN && ((D.debts && D.debts.owes) || []).some(function (x) {
+      var t = norm(x.title);
+      return Math.min(t.length, jobN.length) >= 6 && (t.indexOf(jobN) === 0 || jobN.indexOf(t) === 0);
+    });
     var st = w.busy ? '<span class="rv-chip go">执行中</span>'
       : w.waiting && w.waiting.length ? '<span class="rv-chip warn">等审批 ' + esc(w.waiting.join(',')) + '</span>'
       : w.alive ? '<span class="rv-chip ok">在线</span>' : '<span class="rv-chip">冷</span>';
@@ -4226,12 +4249,6 @@
     applyFold(inner);
     reopenTools(ot);
     if (isMonitorRole()) openMonitorView(inner);
-      nd.steward ? '<span class="lord" title="领主: 它是所在聊天此刻的领主分身 (绑定一块领地的那一位)">' + gearIcon('lord', 'fx-gear') + ' 领主</span>' : '',
-      nd.lead ? '<span class="lead" title="队长 (lead): 被派来领一件复杂活 (daemon 在 lead 派活时记下, 不能自封)">' + gearIcon('captain', 'fx-gear') + ' 队长 · lead</span>' : '',
-      homeFact(w),
-    ].filter(Boolean).join('');
-    var env = [
-      w.cwd ? fact('🗂️', shortCwd(w.cwd), w.cwd) : '',
     inner.classList.toggle('monview', isMonitorRole());
     restoreOpen();
     renderSide();
@@ -4240,19 +4257,6 @@
   var isMonitorRole = function () {
     var nd = D.wizard && D.cardRole === D.role ? D.wizard : null;
     if (nd && nd.tag === 'monitor') return true;
-    // 模型 + effort + 聪明度: 它「是什么脑子」, 属于身份头 (名字下一行小字), 不属于累计消耗的用量卡。
-    var ms = D.stats || {};
-    var brain = (ms.modelLabel || ms.model || ms.effort || nd.kind !== 'human') ? '<span class="rb-brain">' +
-      (ms.modelLabel || ms.model ? '<span class="rb-model" title="' + esc(ms.model || '') + '">' + esc(ms.modelLabel || ms.model) + '</span>' : '') +
-      (ms.effort ? '<span class="rb-ef" title="effort 档位">' + esc(ms.effort) + '</span>' : '') +
-      (nd.kind !== 'human' ? '<span class="fx-smi" title="' + esc(smartsTip(nd)) + '">' + smartsIcon(nd.smarts) + '</span>' : '') + '</span>' : '';
-    // 职责与「欠的」标题同文 / 同前缀 (一次性执行者的职责就是派活摘要) 时不画: 同一句话在名片 / 事项卡 / 中栏消息里出现三遍。
-    var norm = function (x) { return String(x || '').replace(/\s+/g, ' ').replace(/(…|\.{3})$/, '').trim(); };
-    var jobN = norm(w.description);
-    var dupJob = !!jobN && ((D.debts && D.debts.owes) || []).some(function (x) {
-      var t = norm(x.title);
-      return Math.min(t.length, jobN.length) >= 6 && (t.indexOf(jobN) === 0 || jobN.indexOf(t) === 0);
-    });
     return (W.rooms || []).some(function (r) {
       return (r.members || []).some(function (m) { return m.role === 'monitor' && m.who && isRoleId(nodeIdOf(m.who)); });
     });

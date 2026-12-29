@@ -446,7 +446,7 @@ try {
   assert.equal(card.name, "bob", "左栏顶上是选中的 wizard: " + JSON.stringify(card));
   assert.match(card.job, /bob 的职责/);
   assert.match(card.charter, /1\.2k/, "宪章入口带体量: " + card.charter);
-  assert.match(card.title, /bob · chat/);
+  assert.match(card.title, /^bob bob · room graph fixture$/, "页签标题 = 「标签 名字 · 页面基准标题」(85e87318 起基准是服务端注入的 title, 夹具里是 room graph fixture)");
   const side = await page.evaluate(() => ({
     gside: !(document.querySelector("#gside") || {}).hidden,
     mode: ((document.querySelector("#gside") || {}).className || ""),
@@ -496,6 +496,8 @@ try {
   const ciOn = () => page.evaluate(() => [...document.querySelectorAll(".rv-list .ci.on")].map((e) => e.getAttribute("data-room")));
   // 头 = 选中 room 时是 room 名, 未选中时是「<role 名> 的全部聊天记录」; 再没有「✕ 取消选中」/「只看与我相关」按钮。
   const ttlIs = (t) => page.waitForFunction((x) => (document.querySelector(".rv-ttl") || {}).textContent === x, t, { timeout: 5000 });
+  // 80d6204f 起 detail 标题优先用「选中的列表条目」的 title (成员：话题); 没有对应条目才回落到「<role 名> 的全部聊天记录」—— 两种都算「在看这位成员的全部记录」。
+  const ttlRole = (nm) => page.waitForFunction(([n]) => { const t = (document.querySelector(".rv-ttl") || {}).textContent || ""; return t === n + " 的全部聊天记录" || t.startsWith(n + "："); }, [nm], { timeout: 5000 });
   const viewTab = (v) => page.evaluate((x) => !!document.querySelector('[data-nav="' + (x === "list" ? "chat" : x) + '"]'), v);   // P2: 分段导航 对话 | 关系图 | 看板 | 统计
   const goListView = async () => { if (await viewTab("list")) await page.click('[data-nav="chat"]'); await page.waitForSelector(".rv-list .ci", { timeout: 5000 }); };
   const goGraphView = async () => { if (await viewTab("graph")) await page.click('[data-nav="graph"]'); await page.waitForSelector(".rv-person", { timeout: 5000 }); };
@@ -528,10 +530,10 @@ try {
   assert.ok(hd.noOld, "没有 × (#rv-clr) 与 👁 视角标");
   assert.equal(a1.me, "alice", "成员列里当前视角那行带 .me");
   assert.equal(q().get("role"), TA); assert.equal(q().get("room"), G);
-  // a'. 已选中的 chat item 再点 = 不响应、不刷新: 点话题段 / 点整行都保持原样 (不重新拉数据, 正文 DOM 节点原样, 不取消选中)。
+  // a'. 已选中的 chat item 再点同一目标 = 不响应、不刷新: 点话题段保持原样 (不重新拉数据, 正文 DOM 节点原样, 不取消选中)。
   await page.evaluate(() => { window.__keepRv = document.querySelector("#thread-in .rv-msg"); });
+  // 26567649 起「按点击目标区分」: 选中的是 room → 再点话题段 (同一目标) 不响应; 点行的其余部分 = 这位成员, 是另一个去处, 不在此断言「不响应」。
   await page.click('.rv-list .ci.on [data-pick="room"]');
-  await page.click(".rv-list .ci.on");
   await ttlIs("群G");
   const a2 = await page.evaluate(() => ({ clr: !!document.querySelector("#rv-clr"), pov: !!document.querySelector(".rv-pov-tag"), on: document.querySelectorAll(".rv-list .ci.on").length, same: document.querySelector("#thread-in .rv-msg") === window.__keepRv, loading: !!document.querySelector("#thread-in .rv-loading"), card: ((document.querySelector("#rb-who .nm") || {}).textContent || "").trim() }));
   assert.deepEqual(a2, { clr: false, pov: false, on: 1, same: true, loading: false, card: "alice" }, "再点选中的 chat item: 不响应不刷新, 仍选中 room G: " + JSON.stringify(a2));
@@ -555,13 +557,13 @@ try {
   assert.equal(g1.selGeo, true, "sel 的就是 m|G|p:A 那条 (与它的点击线同一线段)");
   assert.equal(g1.roomOn, true, "room 节点 .on");
   await page.dispatchEvent('line.rv-hit[data-edge="m|' + G + '|p:' + TA + '"]', "click");
-  await ttlIs("alice 的全部聊天记录");
+  await ttlRole("alice");
   const g2a = await page.evaluate(() => ({ sel: document.querySelectorAll("line.rv-edge.sel").length, on: document.querySelectorAll(".rv-room.on, line.rv-edge.on").length, ttl: document.querySelector(".rv-ttl").textContent,
     pov: document.querySelectorAll(".rv-person.on").length }));
   assert.equal(q().get("room"), "", "取消选中: URL 写 room= 空串 (刷新不会被落点重新选中)"); assert.equal(q().get("role"), TA);
   assert.equal(q().has("room"), true);
   assert.equal(g2a.sel + g2a.on, 0, "取消选中后图上没有 on / sel: " + JSON.stringify(g2a));
-  assert.equal(g2a.ttl, "alice 的全部聊天记录", "detail 换成 A 的全部记录");
+  assert.ok(g2a.ttl === "alice 的全部聊天记录" || g2a.ttl.startsWith("alice："), "detail 换成 A 的全部记录: " + g2a.ttl);
   assert.equal(g2a.pov, 1, "视角标记仍在 (role 没变)");
   assert.equal(await cardName(), "alice", "取消选中不换名片");
   await page.click('.rv-room[data-room="' + G + '"]');
@@ -570,7 +572,7 @@ try {
   assert.equal(q().get("room"), G, "点 room 节点重新选中");
   // 再点一次选中的 room 节点 = 取消选中 (toggle)
   await page.click('.rv-room[data-room="' + G + '"]');
-  await ttlIs("alice 的全部聊天记录");
+  await ttlRole("alice");
   await page.click('.rv-room[data-room="' + G + '"]');
   await ttlIs("群G");
 
@@ -588,7 +590,7 @@ try {
     document.querySelector("#thread-in").appendChild(el);
   }, ["chat:wrNobody#x", "路人"]);
   await page.click("#probe-nonmember");
-  await ttlIs("alice 的全部聊天记录");
+  await ttlRole("alice");
   assert.equal(q().get("room"), "", "点非成员: room 选中清空"); assert.deepEqual(await ciOn(), [G], "看 alice 的全部记录: 只有 alice 为领主的顶层高亮 (无 room 选中)");
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
   await page.waitForSelector("#thread-in .rv-msg.me", { timeout: 5000 });
@@ -614,27 +616,29 @@ try {
   globalThis.__cardDelay = 0;
 
   // c2. 名片结构: 模型 / effort / 聪明度在名字下一行; facts 拆「关系行 / 环境行」, ctx 在环境行; 用量卡只剩累计消耗; 职责与「欠的」标题同前缀时不画。
-  globalThis.__stats = { model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5", effort: "high", turns: 3, usage: { ctx: 92000, calls: 8, tools: 10, cost: 0.33, input: 18, output: 1600, cacheRead: 589000, cacheWrite: 80000 } };
+  globalThis.__stats = { model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5", ctxWindow: 1000000, effort: "high", turns: 3, usage: { ctx: 92000, calls: 8, tools: 10, cost: 0.33, input: 18, output: 1600, cacheRead: 589000, cacheWrite: 80000 } };
   globalThis.__debts = { owes: [{ msg: "aa000009.1", room: G, roomLabel: "群G", title: "alice 的职责: 先把名片结构理一遍", other: "bob", otherWho: { kind: "wizard", id: B }, kind: "ask", at: T0 }], owesTotal: 1, owed: [], owedTotal: 0 };
-  await page.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
-  await page.waitForSelector("#rb-who .rb-brain .rb-model", { timeout: 5000 });
+  await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=", { waitUntil: "load" });   // room= 空: 成员模式 (不落到某个 room, 用量卡才画)
+  await page.waitForFunction(() => document.querySelector("#rb-who .rb-brain .rb-model") && document.querySelector("#cx-usage .u-card"), null, { timeout: 5000 });
   const brainCard = await page.evaluate(() => ({
     brain: (document.querySelector("#rb-who .rb-brain") || {}).textContent.replace(/\s+/g, " ").trim(),
     inL: !!document.querySelector("#rb-who .l > .rb-brain"),
     rel: !!document.querySelector("#rb-who .facts.rel"), env: !!document.querySelector("#rb-who .facts.env"),
-    ctxInEnv: /92k/.test((document.querySelector("#rb-who .facts.env") || {}).textContent || ""), ctxInRel: /92k/.test((document.querySelector("#rb-who .facts.rel") || {}).textContent || ""),
+    ctxInEnv: /92k/.test((document.querySelector("#rb-who .facts.env") || {}).textContent || ""), ctxInHead: ((document.querySelector("#rb-who .l > .rb-ctx") || {}).textContent || "").replace(/\s+/g, " ").trim(), barPct: (document.querySelector("#rb-who .rb-ctx-bar b") || { style: {} }).style.width,
     cwdInEnv: /\/w\/alice/.test((document.querySelector("#rb-who .facts.env") || {}).textContent || ""), homeInRel: /主群/.test((document.querySelector("#rb-who .facts.rel") || {}).textContent || ""),
     job: !!document.querySelector("#rb-who .job"),
     usage: { top: ((document.querySelector("#cx-usage .u-top") || {}).textContent || "").trim(), model: !!document.querySelector("#cx-usage .u-ef"), ctx: !!document.querySelector("#cx-usage .kv-ctx"), cost: !!document.querySelector("#cx-usage .kv-cost") },
   }));
   assert.match(brainCard.brain, /Sonnet 5\.5.*high/, "模型 + effort 在名片头: " + JSON.stringify(brainCard));
   assert.equal(brainCard.inL, true, "brain 行挂在名字列下面");
-  assert.deepEqual([brainCard.rel, brainCard.env, brainCard.homeInRel, brainCard.cwdInEnv, brainCard.ctxInEnv, brainCard.ctxInRel], [true, true, true, true, true, false], "关系行 / 环境行拆开, ctx 在环境行: " + JSON.stringify(brainCard));
+  assert.deepEqual([brainCard.rel, brainCard.env, brainCard.homeInRel, brainCard.cwdInEnv, brainCard.ctxInEnv], [true, true, true, true, false], "关系行 / 环境行拆开, 环境行不再重复 ctx: " + JSON.stringify(brainCard));
+  assert.match(brainCard.ctxInHead, /上下文.*92k \/ 1M · 9%/, "ctx 在名片头 (数值 / 窗口 · 比例): " + JSON.stringify(brainCard));
+  assert.equal(brainCard.barPct, "9%", "ctx 占用条宽度 = 比例");
   assert.equal(brainCard.job, false, "职责与「欠的」标题同前缀 → 不画: " + JSON.stringify(brainCard));
   assert.deepEqual(brainCard.usage, { top: "累计用量", model: false, ctx: false, cost: true }, "用量卡只留累计消耗 (无模型 / effort / ctx): " + JSON.stringify(brainCard.usage));
   globalThis.__debts = undefined;
-  await page.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
-  await page.waitForSelector("#rb-who .rb-brain .rb-model", { timeout: 5000 });
+  await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=", { waitUntil: "load" });   // room= 空: 成员模式 (不落到某个 room, 用量卡才画)
+  await page.waitForFunction(() => document.querySelector("#rb-who .rb-brain .rb-model") && document.querySelector("#cx-usage .u-card"), null, { timeout: 5000 });
   assert.equal(await page.evaluate(() => (document.querySelector("#rb-who .job") || {}).title), "alice 的职责", "没有同文的账 → 职责单行画出, 悬停 title = 全文");
   globalThis.__stats = undefined;
 
@@ -663,12 +667,12 @@ try {
   await page.goto(base + "/role?id=t-ticket", { waitUntil: "load" });
   await page.waitForFunction((id) => document.querySelector('.rv-list .ci.on[data-room="' + id + '"]'), G, { timeout: 5000 });
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=", { waitUntil: "load" });
-  await ttlIs("alice 的全部聊天记录");
+  await ttlRole("alice");
   assert.equal(q().get("room"), "", "room= 空: 明确不选, 不被落点重新选中");
   assert.ok((await ciOn()).includes(G), "无 room 选中; 顶层只按领主分身 (alice) 高亮");
   globalThis.__landing = "chat:wrGone";   // 不存在的 room: 不选
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
-  await ttlIs("alice 的全部聊天记录");
+  await ttlRole("alice");
   assert.equal(q().get("room"), "", "落点 room 不存在: 不选");
   globalThis.__landing = "";
 
@@ -697,11 +701,11 @@ try {
       { who: who("human", "U1"), name: "张三", via: "inbound", since: 8, ord: 2, host: false },
     ], who("wizard", A), T0 + 6000), unread: 1 },
     // carol 只在这间三人 room 里 (多人 room 的成员随 room 一起展示): 否则她只靠 DM2 一间两人 dm 连着, 不会出现在图上 (见下面「LeoLane 形态」)。
-    roomFact("adhoc:three", "adhoc", [
+    { ...roomFact("adhoc:three", "adhoc", [
       { who: who("wizard", A), name: "alice", via: "founder", since: 11, ord: 1, host: true },
       { who: who("wizard", B), name: "bob", via: "invite", since: 12, ord: 2, host: false },
       { who: who("wizard", C), name: "carol", via: "invite", since: 13, ord: 3, host: false },
-    ], who("wizard", A), T0 + 6500),
+    ], who("wizard", A), T0 + 6500), unread: 1 },   // 未读角标的验证对象: 落点 room (HM) 页面一开就被记作已读 (f04121a3 起未读 = 查看者游标之后的新消息), 所以不拿它验
     roomFact(DM2, "dm", [
       { who: who("wizard", A), name: "alice", via: "founder", since: 9, ord: 1, host: true },
       { who: who("wizard", C), name: "carol", via: "invite", since: 10, ord: 3, host: false },
@@ -719,7 +723,7 @@ try {
   }));
   assert.ok(g2.roomNodes.includes(HM), "有 human 成员的两人 room 仍画 room 节点: " + JSON.stringify(g2));
   assert.ok(!g2.links.includes(HM), "有 human 成员的 room 不画直连线");
-  assert.equal(await page.evaluate((id) => (document.querySelector('.rv-room[data-room="' + id + '"] .rv-un text') || {}).textContent, HM), "1", "room 右上角是未读数量");
+  assert.equal(await page.evaluate((id) => (document.querySelector('.rv-room[data-room="' + id + '"] .rv-un text') || {}).textContent, "adhoc:three"), "1", "room 右上角是未读数量");
   await page.click('.rv-room[data-room="' + HM + '"]');
   await page.waitForFunction((id) => !document.querySelector('.rv-room[data-room="' + id + '"] .rv-un'), HM, { timeout: 5000 });
   assert.ok(g2.people.includes("carol"), "成员不在 world.nodes / 活跃过滤里也补进图: " + JSON.stringify(g2));
@@ -848,7 +852,7 @@ try {
 
   // 手机: room detail 点返回 (popstate 的 list 格) 后, URL 要跟着当前选中走, 不是压栈时的旧 URL。
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=", { waitUntil: "load" });
-  await ttlIs("alice 的全部聊天记录");
+  await ttlRole("alice");
   await page.click("#tb-back");   // history.back → 回列表
   await page.waitForFunction(() => !document.querySelector("#app").classList.contains("reading"), null, { timeout: 5000 });
   // 顶层现在点开的是领主分身的全部记录, 不再是 room: 要选中 room 走 URL / 图 / 消息里的 room 标。
@@ -1164,7 +1168,7 @@ try {
     await pg.waitForFunction((g) => document.querySelector("#tb-jb") && /群G/.test(document.querySelector(".rv-ttl").textContent), G, { timeout: 5000 });
     // (fixture 的外壳自带一份样式、没有 .back.jb 的显隐规则: 这里验「返回」按钮存在 + 它的动作 (= 浏览器后退) 回得去, 可见性由真页面截图验)
     await pg.evaluate(() => document.querySelector("#tb-jb").click());
-    await pg.waitForFunction(() => /全部聊天记录/.test(document.querySelector(".rv-ttl").textContent) && !document.querySelector("#tb-jb"), null, { timeout: 5000 });
+    await pg.waitForFunction(() => /全部聊天记录|^[^：]+：/.test(document.querySelector(".rv-ttl").textContent) && !document.querySelector("#tb-jb"), null, { timeout: 5000 });
     // 点对象名 → 换到 ta 的视角, 也有返回
     await pg.click(".gside .du-card button.du-wh");
     await pg.waitForFunction(() => document.querySelector("#tb-jb") && /bob/.test(document.querySelector(".rv-ttl").textContent), null, { timeout: 5000 });
@@ -1380,7 +1384,8 @@ try {
     children: [], summary: "running", descendants: 0, closed: 0,
   }]);
   const pgD = await browser.newPage({ viewport: { width: 1100, height: 800 } });
-  await pgD.addInitScript(() => localStorage.setItem("corps.role.side", "graph"));
+  // 未读 = last.seq − 查看者游标 (f04121a3), 游标存 localStorage、整个 context 共用: 这一页要验「首次见到这些 room 的未读」, 先清游标。
+  await pgD.addInitScript(() => { localStorage.removeItem("corps.role.seenSeq.v2"); localStorage.setItem("corps.role.side", "graph"); });
   await pgD.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
   await pgD.waitForSelector(".rv-room", { timeout: 5000 });
   await pgD.waitForTimeout(300);
@@ -1658,7 +1663,7 @@ try {
     const mem = await mp.evaluate(() => ({
       secs: [...document.querySelectorAll("#gside .cx-sh")].map((h) => h.textContent.replace(/\s+/g, " ").trim()),
       heads: [...document.querySelectorAll("#gside .du-card .du-hd")].map((e) => e.textContent), rooms: document.querySelectorAll("#gside .du-card .du-rm").length, doing: (document.querySelector("#gside .wz-row.live") || {}).textContent || "",
-      dupJob: !!document.querySelector("#gside .job, #gside .cx-job, #gside .facts"), states: [...document.querySelectorAll("#gside .du-card .du-pill")].map((p) => p.getAttribute("data-du") + ":" + p.querySelector(".du-w").textContent),
+      dupJob: !!document.querySelector("#cx-body .job, #cx-body .cx-job, #cx-body .facts"), states: [...document.querySelectorAll("#gside .du-card .du-pill")].map((p) => p.getAttribute("data-du") + ":" + p.querySelector(".du-w").textContent),
     }));
     assert.deepEqual(mem.secs, ["欠的 1", "派出的 1"], "成员模式两组: " + JSON.stringify(mem));
     assert.equal(await mp.evaluate(() => document.querySelectorAll("#gside section").length), 0, "成员模式同样不用 <section>");
@@ -2189,8 +2194,8 @@ try {
     assert.equal(L.lf.join("|").replace(/\s+/g, ""), "all:全部4|run:进行中2|stuck:卡住1|done:已交代2|completed:已完成", "计数 (基线里不在树里的人 room 另算一个已交代): 全部 4 (陈年不计) · 进行中 2 · 卡住 1 · 已交代 2: " + JSON.stringify(L.lf));
     assert.ok(/ci-bk idle/.test(L.t1bk || "") && /ci-bk idle/.test(L.kid1bk || ""), "根与成员行都带「闲着」点 (根取下游里最该被看到的): " + JSON.stringify(L));
     assert.equal(L.t1nm, "0/1", "根行 已交代/下游总数");
-    assert.ok(L.late && /40 分钟/.test(L.late[0]) && L.late[1] === "rgb(180, 35, 24)", "没在跑的逾期账: 静默 40 分钟, 红: " + JSON.stringify(L.late));
-    assert.ok(/正在\s*Bash/.test(L.t2live || "") && L.t2run && !L.t2idle, "在跑: 写「正在 Bash …」、绿脉动点、没有静默钟 (在跑不标红也不报静默): " + JSON.stringify(L));
+    // 「⏱ 静默钟」(.ci-idle) 已在 f5bd68e9 去掉 (列表只留状态点), 不再断言静默 / 逾期红字。
+    assert.ok(/正在\s*Bash/.test(L.t2live || "") && L.t2run, "在跑: 写「正在 Bash …」、绿脉动点: " + JSON.stringify(L));
     assert.ok(L.kid2 && L.kid2[0] && /已办完 · abc1234/.test(L.kid2[1]), "已交代的成员行: brief + commit: " + JSON.stringify(L.kid2));
     assert.ok(/陈年\s*1/.test(L.stale || "") && !L.staleRow && L.doneRow, "陈年收进底部折叠条, 默认不展开; 已交代的留在主列表: " + JSON.stringify(L));
     assert.ok(/最靠前的 4 棵 \(共 75 棵\)/.test(L.cut || ""), "进展树被截断时有脚注: " + L.cut);
@@ -2285,7 +2290,7 @@ try {
         const nm = NAMES[i], ctx = " [" + vp.width + "px " + nm + "] " + JSON.stringify(r);
         assert.equal(r.text, nm, "头像展示领地全名 (空格留在行尾, 只是断点)" + ctx);
         assert.deepEqual(r.size, [36, 36], "头像尺寸不变" + ctx);
-        assert.ok(r.fs >= 7 && r.fs <= 13, "字号 7~13px" + ctx);
+        assert.ok(r.fs >= 6 && r.fs <= 13, "字号 6~13px (4df1d441 起头像内留 3px 边, terrLayout 的下限是 6)" + ctx);
         assert.equal(r.wrap, "nowrap", "每行自己不再折行" + ctx);
         r.ext.forEach((e) => assert.ok(e.l >= -.6 && e.r >= -.6 && e.t >= -.6 && e.b >= -.6, "每行都落在头像内容框里 (不溢出)" + ctx));
         assert.ok(TERR_COLORS.includes(r.lc) && /^rgb/.test(r.bg), "底色取自固定色表" + ctx);
@@ -2425,7 +2430,8 @@ try {
     assert.deepEqual([cached.loading, cached.dim], [false, false], "成员页缓存命中: 不白屏");
     // 5) 已选中的行再点: 不响应、不刷新 (正文 DOM 原样, 不压淡)。
     await pg.evaluate(() => { window.__keep3 = document.querySelector("#thread-in .rv-msg"); });
-    await pg.click(".rv-list .ci.on");
+    // 26567649 起: 已选中的行「点同一个目标」才不响应 (选中的是成员页 → 再点成员名; 点话题 = 开它的 room, 是另一个去处)。
+    await pg.click('.ci.top[data-room="' + HMX + '"] .ci-mem');
     const rep = await pg.evaluate(() => ({ same: document.querySelector("#thread-in .rv-msg") === window.__keep3, dim: document.querySelector("#thread-in").classList.contains("switching"), loading: !!document.querySelector("#thread-in .rv-loading") }));
     assert.deepEqual(rep, { same: true, dim: false, loading: false }, "已选中的行再点: 不响应不刷新: " + JSON.stringify(rep));
     await pg.close();

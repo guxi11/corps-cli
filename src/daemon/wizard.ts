@@ -23,6 +23,8 @@ import { baseOfKey, keyOf, normalizeTag, stripSigil, tagOfKey, uniqueTag } from 
 import { BRAND_EMOJI } from "../shared/brand-ids.js";
 import { CLASS_NAME_MAX, inClassSpace, instanceName, parseInstanceName, validClassName, type ClassRecord, type ClassStore } from "./classes.js";
 import { CHARTER_BLOCKS as CB, charterBlockIds, type CharterBlockId } from "./charter-blocks.js";
+import { CONTEXT_WINDOWS, contextWindowOf } from "../shared/context-window.js";
+export { contextWindowOf };
 
 /** 宪章学徒章 (§7; renderCharter 在 self.kind === "apprentice" 时追加)。 */
 const renderApprenticeRules = (): string[] => [
@@ -818,19 +820,6 @@ export interface RosterRow extends WizardBrief {
   parent?: WizardBrief;
   clones: readonly WizardBrief[];
 }
-
-// 上下文窗口 (token)。transcript 里记的是 API 模型 id, 不带 `[1m]`, 所以按家族认:
-// 本机 transcript 实测 Claude 5 家族 (opus / sonnet / fable) 与 opus-4-8 都跑到过 50 万以上,
-// haiku-4-5 是 20 万。认不出的按 20 万 —— 宁可早提醒, 别等压缩了才说。
-const CONTEXT_WINDOWS: ReadonlyArray<readonly [RegExp, number]> = [
-  [/\[1m\]/i, 1_000_000],
-  [/haiku/i, 200_000],
-  [/(opus|sonnet|fable)[-\s]?(5|4[-.][6-9])/i, 1_000_000],
-  // codebuddy 下的非 Claude 模型
-  [/deepseek|gpt-4o|kimi|glm/i, 128_000],
-];
-export const contextWindowOf = (model: string): number =>
-  CONTEXT_WINDOWS.find(([re]) => re.test(model))?.[1] ?? 200_000;
 
 // 「先记」的线按窗口算 (六成), 它防的是自动压缩: 20 万窗口 = 12 万, 1M 窗口 = 60 万。
 // 交接线见 handoffAt —— 1M 窗口下它远早于压缩, 交接的提醒里自己带着「先记」。
