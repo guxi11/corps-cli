@@ -1711,8 +1711,9 @@
       var done = fx.st === 'done';
       var last = grp.filter(function (n) { return n.card.brief && (n.card.brief.line || (n.card.brief.commits || []).length); }).pop();
       var at = grp.reduce(function (m, n) { var rm = roomById(n.card.room); return Math.max(m, n.card.closedAt || n.card.openedAt || 0, rm && rm.last ? rm.last.at : 0); }, 0);
+      var ownBk = grp.reduce(function (a, n) { return bkWorst(a, n.card.blocker); }, '');   // 自己卡在哪 (只看本组卡, 不含下游): 没有 dg 时成员行第二行的状态词
       return Object.assign({ key: key, depth: Math.min(depth, 2), holder: c.holder, name: c.holderName || '', node: holderNode(c.holder), room: c.room, title: c.title || c.summary || '',
-        brief: done && last ? briefText(last.card.brief) : '', rooms: grp.map(function (n) { return n.card.room; }), kids: kids, at: at }, fx);
+        brief: done && last ? briefText(last.card.brief) : '', ownBk: ownBk, rooms: grp.map(function (n) { return n.card.room; }), kids: kids, at: at }, fx);
     });
   };
   var allRooms = function (t) { return [t.room].concat(t.rooms || [], (t.kids || []).reduce(function (a, k) { return a.concat(allRooms(k)); }, [])); };
@@ -1822,7 +1823,7 @@
   var liveHTML = function (l) {
     return '<span class="ci-live"><i class="bt-pulse" aria-hidden="true"></i>正在 <b>' + esc(l.tool) + '</b>' + (l.target ? ' <code>' + esc(clipText(l.target, 40)) + '</code>' : '') + ' · ' + esc(fmtAgo(l.at)) + '</span>';
   };
-  var itemHTML = function (t, isTop, meta) {
+  var itemHTML = function (t, isTop, meta, anc) {
     var r = roomById(t.room), uid = t.holder && t.holder.kind === 'wizard' ? t.holder.id : '';
     var un = (r ? unreadOf(r, uid) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x, uid) : 0); }, 0);
     var f = t.kids.length ? { key: t.key, open: tgOpen(t), kids: kidCount(t) } : null;
@@ -1852,11 +1853,17 @@
       av = '<span class="av mem" aria-hidden="true">' + esc(t.holder && t.holder.kind === 'human' ? '👤' : (node && node.label) || WZ.tierEmoji()) + '</span>';
       var rm = roomById(t.room), lastp = rm && rm.last ? rm.last.preview : '';
       // 成员行同一个读法: 「成员：标题」(标题 = 领主首次派给 ta 的那句话, 本来就是这件事的一句话; 点它开这件事所在的 room), 第二行只剩进展 / 结果, 不再带成员名。
+      // 父 / 顶层行已经显示同一句 (同 room, 或产出同一句 room 最近消息预览) 时不重复抄 lastp:
+      // 退回这条 duty 自己的摘要 / 状态 (过程摘要 dg → 自己的 blocker 状态词), 都没有就不显示第二行。
+      var dupPv = !!lastp && !!anc && (anc.rooms.indexOf(t.room) >= 0 || anc.pvs.indexOf(lastp) >= 0);
+      var ownPv = t.dg || (t.ownBk && BK[t.ownBk] ? BK[t.ownBk][0] : '');
       var kn = safeName(t.name || (node && node.name) || '');
       memName = kn;
       land = kn ? '<span class="ci-mem">' + esc(kn) + '</span><span class="ci-sep">：</span>' : '';
       roomTip = rm ? roomNameOf(rm, t.room) : t.room;
-      pvHtml = t.live ? liveHTML(t.live) : t.brief || lastp ? esc(clipText(t.brief || lastp, 80)) : '';
+      pvHtml = t.live ? liveHTML(t.live) : t.brief ? esc(clipText(t.brief, 80))
+        : lastp && !dupPv ? esc(clipText(lastp, 80))
+        : ownPv ? esc(clipText(ownPv, 80)) : '';
       tip = kn + '：' + title + ' · room ' + roomTip + (t.st === 'done' ? ' · 已交代' : t.st === 'stale' ? ' · 陈年' : ' · 进行中' + (BK[t.bk] ? ' (' + BK[t.bk][0] + ')' : '')) + (t.dg ? ' · 做: ' + t.dg : '') + ' · 点整行看成员, 点话题打开 room';
       attrs = ' data-room="' + esc(t.room) + '"' + (nid ? ' data-role="' + esc(nid) + '"' : '');
     }
@@ -1944,9 +1951,14 @@
     var pred = { run: function (k) { return k.st === 'run'; }, stuck: function (k) { return BK_STUCK.indexOf(k.bk) >= 0 && k.st === 'run'; }, done: function (k) { return k.st === 'done'; } };
     var shown = S.lf === 'completed' ? doneTops : S.lf === 'all' ? fresh : fresh.filter(function (t) { return pred[S.lf](t); }).map(function (t) { return S.lf === 'done' ? t : Object.assign({}, t, { kids: pruneKids(t.kids, pred[S.lf]) }); });
     var its = {}, keys = [], meta = {};
-    var rows = function (t, isTop) {
-      its[t.key] = itemHTML(t, isTop, meta); keys.push(t.key);
-      return [t].concat(t.kids.length && tgOpen(t) ? t.kids.reduce(function (a, k) { return a.concat(rows(k, false)); }, []) : []);
+    var rows = function (t, isTop, anc) {
+      its[t.key] = itemHTML(t, isTop, meta, anc); keys.push(t.key);
+      var kids = t.kids.length && tgOpen(t) ? t.kids : [];
+      if (!kids.length) return [t];
+      var rm = roomById(t.room);
+      // 给下游带上去: 祖先的 room 与 room 最近消息预览 (用来判断成员行是否在重复抄同一句)
+      var next = { rooms: (anc ? anc.rooms : []).concat([t.room]), pvs: (anc ? anc.pvs : []).concat([rm && rm.last ? rm.last.preview : '']) };
+      return [t].concat(kids.reduce(function (a, k) { return a.concat(rows(k, false, next)); }, []));
     };
     var groups = shown.map(function (t) { return rows(t, true); });
     // 陈年折叠条 (只在「全部」「进行中」下出): 展开后按同一种行画, 行置灰 (.st-stale)。
