@@ -5221,8 +5221,8 @@
     webEl = document.createElement('div');
     webEl.id = 'web-composer'; webEl.className = 'web-composer'; webEl.hidden = true;
     webEl.innerHTML = '<div class="wc-note" hidden></div>' +
-      '<div class="wc-form" hidden><div class="wc-bar" hidden></div><div class="wc-re" hidden></div>' +
-      '<div class="wc-row"><div class="web-sess in-comp" hidden></div><div class="wc-bub"><div class="wc-dest" hidden></div><textarea rows="1" placeholder="' + (isNarrow() ? '说点什么…' : '说点什么… (Enter 发送 · Shift+Enter 换行)') + '" aria-label="消息" maxlength="8000"></textarea>' +
+      '<div class="wc-form" hidden><div class="wc-re" hidden></div>' +
+      '<div class="wc-row"><div class="web-sess in-comp" hidden></div><div class="wc-bar" hidden></div><div class="wc-bub"><div class="wc-dest" hidden></div><textarea rows="1" placeholder="' + (isNarrow() ? '说点什么…' : '说点什么… (Enter 发送 · Shift+Enter 换行)') + '" aria-label="消息" maxlength="8000"></textarea>' +
       '<button type="button" class="wc-send" data-web="send" hidden>发送</button></div></div>' +
       '<div class="wc-err" role="alert" hidden></div></div>';
     box.parentNode.insertBefore(webEl, box.nextSibling);

@@ -941,14 +941,13 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .wc-re .wc-ret { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .wc-re .wc-ret b { color: var(--accent); font-weight: 600 }
 .wc-rex { flex: none; border: 0; background: none; color: var(--mute); cursor: pointer; padding: 0 4px; font-size: 12px }
-/* 「对谁说 / 私聊」: 输入框上方一行, 标签 + 下拉 (只有一个对象时是一行字) */
-.wc-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; min-width: 0; font-size: 12px; color: var(--mute) }
+/* 「对谁说 / 私聊」: 和输入框同一行 (靠左, 底边与气泡对齐), 小号触发器 + 浮层列表, 样式对齐名片的会话选择 (.sp-btn); 只有一个对象时是一行字 */
+.wc-bar { display: flex; align-items: center; gap: 4px; flex: 0 1 auto; align-self: flex-end; margin: 0 0 9px; min-width: 0; max-width: 45%; font-size: 12px; color: var(--mute); white-space: nowrap }
 .wc-lab { flex: none; color: var(--faint) }
 .wc-one { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink) }
 .wc-pick { position: relative; flex: 0 1 auto; min-width: 0; max-width: 100% }
-.wc-to { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; font-weight: 600; line-height: 1.4; padding: 3px 8px 3px 10px; cursor: pointer }
-.wc-to:hover, .wc-pick.open .wc-to { border-color: var(--accent); color: var(--accent) }
-.wc-to:focus { outline: none; border-color: var(--accent) }
+.wc-to { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; font-weight: 600; line-height: 1.4; padding: 3px 6px; cursor: pointer }
+.wc-to:hover, .wc-pick.open .wc-to, .wc-to:focus { background: var(--paper); color: var(--ink); outline: none }
 .wc-tot { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .wc-to .wc-car { flex: none; transition: transform .15s }
 .wc-pick.open .wc-to .wc-car { transform: rotate(180deg) }
@@ -980,7 +979,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 @media (max-width: 760px) {
   .web-composer { padding: 8px 12px calc(8px + env(safe-area-inset-bottom)) }
   .wc-bub textarea { font-size: 16px }
-  .wc-to { font-size: 16px }   /* ≥16px: iOS 聚焦时不自动放大页面 */
+  .wc-row .wc-bar { max-width: 50% }   /* 窄屏优先保住输入框宽度 */
   .wc-topt { font-size: 15px; padding: 9px 11px }
 }
 
