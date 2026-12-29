@@ -1299,12 +1299,11 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* 已完成视图里已标记完成的行: hover 勾子变红, 表示点击会取消已完成 (移除)。 */
 .ci:hover .ci-done-ic.on, .ci-done-ic.on:focus-visible { color: var(--st-bad) }
 .rv-list .ci { margin-bottom: 2px }
-/* 话题 (摘要) 是单独的点击区: 悬停换浅橘底 + 圆角 + 蓝色虚线下划线, 与整行 hover 区分开; tooltip 里写明这是 room。
-   跟着整行 hover 走 (不只 .nm 自己的 :hover): 标题 = 「成员：话题」, 悬停成员名 / 冒号 / 行空白处也算悬停在 title 上。
-   浅橘底 (--hot) 是主信号 (细虚线在低分屏上太弱, 人反馈「看着没生效」), 虚线是附加; 选中行用深一档的橘。 */
+/* 话题 (摘要) 是单独的点击区: 悬停标题本身换浅橘底 + 圆角 + 蓝色虚线下划线; tooltip 里写明这是 room。
+   只认标题元素自己的 :hover (r13 纠正) —— 悬停成员名前缀 / 冒号 / 行空白处不变色。选中行用深一档的橘。 */
 .ci .t .nm[data-pick="room"] { border-radius: 5px; padding: 1px 4px; margin: -1px -4px; transition: background .1s }
-.ci:hover .t .nm[data-pick="room"] { background: var(--hot); text-decoration: underline dashed var(--accent); text-decoration-thickness: 1.5px; text-underline-offset: 3px }
-.ci.on:hover .t .nm[data-pick="room"] { background: #ffd3a6 }
+.ci .t .nm[data-pick="room"]:hover { background: var(--hot); text-decoration: underline dashed var(--accent); text-decoration-thickness: 1.5px; text-underline-offset: 3px }
+.ci.on .t .nm[data-pick="room"]:hover { background: #ffd3a6 }
 .ci .l2 { margin-top: 1px; padding: 0 4px }
 .ci > .av.tile { border-radius: 10px; color: #fff; font-size: 13px; font-weight: 600; letter-spacing: -.02em; box-shadow: none }
 .ci > .av.tile.t0 { background: #cf3f08 } .ci > .av.tile.t1 { background: #d81b60 } .ci > .av.tile.t2 { background: #b45309 } .ci > .av.tile.t3 { background: #a16207 }
@@ -1351,10 +1350,9 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .chathead .ch-who { align-items: flex-start }
 .chathead .back { margin-top: 2px }
 .chathead .rv-ttl { font-size: 16px; line-height: 22px; font-weight: 700; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }
-/* 标题里的 summary = 可点进对应 room 的那一段 (成员名只是前缀); hover 标题任一段都画浅橘底 + 蓝色虚线下划线, 与侧栏列表行同一读法 */
+/* 标题里的 summary = 可点进对应 room 的那一段 (成员名只是前缀); 只认标题元素自己的 :hover/:focus-visible, 浅橘底 + 蓝色虚线下划线, 与侧栏列表行同一读法 */
 .chathead .rv-ttl-sum { color: inherit; cursor: pointer; border-radius: 4px; transition: background .1s }
-.chathead .rv-ttl:hover .rv-ttl-sum, .chathead .rv-ttl:focus-within .rv-ttl-sum { color: var(--accent); background: var(--hot); text-decoration: underline dashed var(--accent); text-underline-offset: 3px }
-.chathead .rv-ttl-sum:focus-visible { outline: none }
+.chathead .rv-ttl-sum:hover, .chathead .rv-ttl-sum:focus-visible { color: var(--accent); background: var(--hot); text-decoration: underline dashed var(--accent); text-underline-offset: 3px; outline: none }
 .chathead .rv-sub { gap: 4px 10px; margin-top: 4px }
 .chathead .rv-mem { display: inline-flex; align-items: center; gap: 6px; color: var(--mute) }
 .av-stack { display: inline-flex }
