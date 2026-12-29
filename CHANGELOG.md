@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.3.19] - 2026-12-29
+
 ### Changed
 - **chat 页 chat item 点击: 已选中的再点不响应不刷新; 切到别的 item 不白屏** — 列表里带 `.on` 的那行再点直接返回 (不重新拉数据、不重画正文; 窄屏从列表再点它只回 detail 显示已加载的内容), 不再调 `goRoom` / `openMember` 刷新。点其他 item: 成员页 (无 room 的「全部聊天记录」) 新增本地缓存 `wizCache` (按 role+session 存最近 8 份 `/api/wizard` 回包), 缓存命中先即时画出再后台取新鲜的回包、签名相同就只换壳不重画正文; 房间仍用 `roomCache` 先画, 新鲜回包签名相同也不再重画。没缓存时不再 `showSwitching()` 清空正文出「加载中…」白屏: 旧视图原样留着并压淡 (`.thread-in.switching`, CSS 过渡), 回包到了再换新视图并淡回。`tests/room-graph.dom.mjs` 同步 (`a'` / 移动端 / 新增点击与缓存用例)。
 - **宪章按角色装配 + 工具面按角色裁剪 (`charterRolesOf`)** — `renderCharter` (`src/daemon/wizard.ts`) 拆成具名章 + 纯选择器 `charterRolesOf(a)` (host / lead / executor / ultra / me / apprentice; monitor 仍走 `renderMonitorCharter` 整份), 按出生时定的标志装配: host (steward) 只带 steward 检查单 + room 协议 + 说话 + 工具面, 不再重复通用编排 (补入 `JSON.parse`/`said` 与按 `status` 处理两条); lead 带 lead 规矩 + 通用编排 (四问 / plan / worktree / ultra 配对); 普通成员 (executor) 新执行章 (接活 / 交付 / 中途 progress / 瓶颈请示不自行升档 / 自验) 取代通用编排, 不带派活 / lead / plan 宿主 / ultra 配对规矩; ultra 只带硬约束章、不带执行章, ultra+lead 时编排里的配对条不重复; me / apprentice 照旧。工具面按角色裁剪 (`TOOL_ROSTER`): `delegate` / `route_candidates` / `plan_create` / `plan_update` 只给 host / lead / ultra (me / apprentice 照旧全量), `room_approve` / `room_name` / `room_bind` / `room_unbind` 只给 host; 未列工具仍可 ToolSearch 发现。可变角色 (lead 摘/升、set_model、config 改 steward) 仍走派活信封, 宪章保持纯函数 (无时间戳 / 随机数, 同一状态逐字相同) 以稳定首条消息前缀缓存。`tests/charter.test.ts`、`tests/monitor.test.ts`。
@@ -450,7 +452,8 @@
 - **`wezard update` / `uninstall` 跟上 npm 包名 `corps-cli`, 并迁走旧全局包** — `cli/wezard.sh update` 的 `npm view` / `npm root -g` 下的目录 / `npm i -g` / 各条提示全部改为 `corps-cli` (命令名 `wezard*`、状态目录、插件与 marketplace 名 `wezard@wezard-local` 不变); `uninstall` 末尾提示、重装提示、帮助行同步。机器上全局装的还是旧包 `wezard` 时, 它们与 corps-cli 提供同名 bin, 直接 `npm i -g corps-cli` 会 `EEXIST`: 现在「已是最新」只按 corps-cli 的全局目录判, 有旧包 (哪怕 corps-cli 已最新) 一律算需要更新, 并**先 `npm uninstall -g` 旧包 (有 corps-cli 则一并卸, 让重装重建 bin 链), 再 `npm i -g corps-cli@<ver>`**, 不用 `--force` —— 实测先 `--force` 装新包、再卸旧包会把新包的 `wezard` bin 链一并删掉。update 本身可能就跑在旧包目录里的脚本上: bash 已把整段 `case` 解析进内存、被 unlink 的文件靠已打开的 fd 照读, 之后只 `exec` 新副本的 `__update-finish`; 装新包失败则尽力把原先那个包装回去并退出非 0。`__update-finish` 认得 daemon 的 unit / plist 仍指向 `…/node_modules/wezard`, 打印专门提示并 repoint 到新目录 (这类路径不再可能被误判成 dev 检出); 若 Claude 的 `wezard-local` marketplace (目录源, 绝对路径) 仍指向旧包目录, 打印重新注册的命令 (只提示不自动改)。`scripts/postinstall.sh` / `install.sh` / `uninstall.sh` 不含包名或全局目录名依赖, 未改。
   - 测试: `tests/update-pkg-migrate.test.ts` (新: 假 `npm` 放进 PATH 驱动真的 `wezard.sh update`, 断言 npm 调用及顺序 —— 只装旧 `wezard` / 已是最新 corps-cli / 旧版 corps-cli, 另含脚本跑在被卸的旧包目录里、装新包失败回装、corps-cli 旁残留旧包、`__update-finish` 认旧目录)。
 
-[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.18...HEAD
+[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.19...HEAD
+[0.3.19]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.18...corps-v0.3.19
 [0.3.18]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.17...corps-v0.3.18
 [0.3.17]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.16...corps-v0.3.17
 [0.3.16]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.15...corps-v0.3.16
