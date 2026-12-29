@@ -1,6 +1,6 @@
-// 成员右栏 duty 依赖图 (dutyGraphOf): 种子 = 欠的 / 派出的, 沿 for / after 补上下文, 边向 = 等的人 → 被等的; 已关只收近窗口。
+// 成员右栏 duty 依赖图 (dutyGraphOf): 森林 (for 父) + 横向 after; 种子 = 持有 / 提问, 向上 / 向下按「换处理人」计层; 看不见的祖先 = ghost。
 import assert from "node:assert/strict";
-import { CLOSED_MAX, CLOSED_WINDOW_MS, dutyGraphOf } from "../src/shared/duty-graph.js";
+import { CLOSED_MAX, CLOSED_WINDOW_MS, GHOST_TITLE, MAX_LAYERS, dutyGraphOf } from "../src/shared/duty-graph.js";
 import type { RenderNames } from "../src/shared/room.js";
 import { H, room, say, uid, W } from "./room-fixture.js";
 
@@ -17,38 +17,104 @@ const kid = say(s, { author: A, kind: "task", to: [B], text: "评审配色", for
 const other = say(s, { author: C, kind: "task", to: [B], text: "无关的活" }, { now: 5 * MIN });
 
 const g = dutyGraphOf([s], A.id, names, 10 * MIN);
-const byMsg = (m: string) => g.nodes.find((x) => x.msg === m)!;
+const nodeOf = (gr: typeof g, m: string) => gr.nodes.find((x) => x.msg === m)!;
 assert.deepEqual(g.nodes.map((x) => x.msg).sort(), [root.id, st1.id, st2.id, kid.id].sort(), "无关的账 (别人派给 B) 不进图");
-assert.equal(byMsg(root.id).role, "owes");
-assert.equal(byMsg(kid.id).role, "owed", "我派出去的");
-assert.equal(byMsg(st1.id).role, "owes", "自派步骤算我欠的, 不单独折叠");
-assert.equal(byMsg(root.id).title, "把首页改版");
-const e = (type: string, from: string, to: string) => g.edges.some((x) => x.type === type && x.from.startsWith(from) && x.to.startsWith(to));
-assert.ok(e("for", root.id, st1.id) && e("for", root.id, st2.id) && e("for", root.id, kid.id), "for: 父 → 子 (父在等子)");
-assert.ok(e("after", st2.id, st1.id), "after: 等的人 → 前置");
-assert.equal(g.edges.length, 4);
-assert.equal(byMsg(st2.id).blocked, true, "前置还开着 = 排队中");
-assert.equal(byMsg(st1.id).blocked, undefined);
-assert.equal(g.nodes.find((x) => x.msg === other.id), undefined);
+// 纵向 = for 父; 自派步骤与派给别人的子件都挂在根下; 根没有 parent (最上层画它的提问者)
+assert.equal(nodeOf(g, root.id).parent, undefined);
+assert.deepEqual([st1, st2, kid].map((r) => nodeOf(g, r.id).parent), [nodeOf(g, root.id).id, nodeOf(g, root.id).id, nodeOf(g, root.id).id]);
+assert.deepEqual([nodeOf(g, root.id).asker, nodeOf(g, root.id).askerWho], ["张三", { kind: "human", id: "U1" }], "根的提问者 (人) 在节点上, 前端画在最上层");
+// 当前成员持有的 = 焦点 (带); 它派出去的不是焦点也不淡
+assert.deepEqual([root, st1, st2].map((r) => nodeOf(g, r.id).focus), [true, true, true]);
+assert.equal(nodeOf(g, kid.id).focus, undefined);
+assert.equal(nodeOf(g, kid.id).ctx, undefined, "我派出去的不淡");
+assert.equal(nodeOf(g, kid.id).holder, "bob");
+// 横向 after: 只一种边 (等的人 → 前置), 不改 parent
+assert.deepEqual(g.after, [{ from: nodeOf(g, st2.id).id, to: nodeOf(g, st1.id).id }]);
+assert.equal(nodeOf(g, st2.id).blocked, true, "前置还开着 = 排队中");
+assert.equal(nodeOf(g, st1.id).blocked, undefined);
+assert.equal((g as unknown as { edges?: unknown }).edges, undefined);
 
-// 上下文: B 的视角, 评审那条 (asker A) 的父账 (A 的根账, 处理人 A) 作为 ctx 带上, 但 A 的自派步骤不被拉进来
+// B 的视角: 上层 (A 持有的根账, 提问者是人) 是淡色上下文; A 的自派步骤不被拉进来
 {
   const gb = dutyGraphOf([s], B.id, names, 10 * MIN);
-  assert.equal(gb.nodes.find((x) => x.msg === kid.id)!.role, "owes");
-  assert.equal(gb.nodes.find((x) => x.msg === root.id)!.role, "ctx", "别人的父账是上下文");
-  assert.ok(gb.nodes.find((x) => x.msg === other.id), "B 自己欠的无关账也是种子");
+  assert.equal(nodeOf(gb, kid.id).focus, true);
+  assert.equal(nodeOf(gb, root.id).ctx, true, "别人的上层账: 淡, 无文字标签");
+  assert.equal(gb.nodes.find((x) => x.msg === st1.id), undefined);
+  assert.ok(nodeOf(gb, other.id) && nodeOf(gb, other.id).parent === undefined, "无 for 的活照实画成断开的一棵");
 }
 
-// 已关: 关账后仍在图里 (全部 / 未完成由前端筛), blocked 随前置交代解除
+// 已关: 仍在图里; 前置交代后不再排队; 过了窗口的已关账不进图
 {
   say(s, { author: A, kind: "reply", re: [st1.id], status: "done", statusGiven: true, text: "稿已出" }, { now: 6 * MIN });
   const g2 = dutyGraphOf([s], A.id, names, 10 * MIN);
-  const n1 = g2.nodes.find((x) => x.msg === st1.id)!;
-  assert.deepEqual([n1.open, n1.status], [false, "done"]);
-  assert.equal(g2.nodes.find((x) => x.msg === st2.id)!.blocked, undefined, "前置已 done: 不再排队");
-  // 过了窗口的已关账不进图
-  const g3 = dutyGraphOf([s], A.id, names, 6 * MIN + CLOSED_WINDOW_MS + 1);
-  assert.equal(g3.nodes.find((x) => x.msg === st1.id), undefined);
+  assert.deepEqual([nodeOf(g2, st1.id).open, nodeOf(g2, st1.id).status], [false, "done"]);
+  assert.equal(nodeOf(g2, st2.id).blocked, undefined, "前置已 done: 不再排队");
+  assert.equal(dutyGraphOf([s], A.id, names, 6 * MIN + CLOSED_WINDOW_MS + 1).nodes.find((x) => x.msg === st1.id), undefined);
+}
+
+// 祖先看不见 (view-scope 已裁): ghost 占位, 链不断; 祖先是一条普通消息 (不是 duty) = 树根, 不造 ghost
+{
+  const t = room("dm:vis", [A, B]);
+  const orphan = say(t, { author: A, kind: "task", to: [B], text: "子件", for: "gone.99" }, { now: 1 * MIN });
+  const gv = dutyGraphOf([t], B.id, names, 10 * MIN);
+  const ghost = gv.nodes.find((x) => x.ghost)!;
+  assert.deepEqual([ghost.title, ghost.id], [GHOST_TITLE, "ghost:gone.99"]);
+  assert.equal(nodeOf(gv, orphan.id).parent, ghost.id);
+  assert.equal(ghost.holder + ghost.asker, "", "占位不带任何正文 / 人名");
+  const t2 = room("chat:wrV", [A, B, H("U9")]);
+  const chat = say(t2, { author: A, kind: "say", text: "随口一句" }, { now: 1 * MIN });
+  const sub = say(t2, { author: A, kind: "task", to: [B], text: "照办", for: chat.id }, { now: 2 * MIN });
+  const gp = dutyGraphOf([t2], B.id, names, 10 * MIN);
+  assert.equal(gp.nodes.some((x) => x.ghost), false);
+  assert.equal(nodeOf(gp, sub.id).parent, undefined);
+}
+
+// 层数上限: 向上 / 向下各至多 MAX_LAYERS 层 (换处理人才算一层)。C 持有第 6 条, 它问出第 7 条: 链 0..13, 0 离得 6 层、13 离得 6 层 → 都不画
+{
+  const t = room("dm:chain", [A, B, C]);
+  const hs = [A, B, A, B, A, B, C, A, B, A, B, A, B, A];
+  const ids: string[] = [];
+  hs.forEach((h, i) => {
+    ids.push(say(t, { author: i === 0 ? H("U1") : hs[i - 1]!, kind: "task", to: [h], text: "层 " + i, ...(i ? { for: ids[i - 1]! } : { origin: "inbound" as const }) }, { now: (i + 1) * MIN }).id);
+  });
+  const gc = dutyGraphOf([t], C.id, names, 100 * MIN);
+  assert.equal(MAX_LAYERS, 5);
+  assert.deepEqual(gc.nodes.map((x) => x.msg).sort(), ids.slice(1, 13).sort());
+}
+// 同一处理人的自派链不吃层数
+{
+  const t = room("dm:selfchain", [A, B]);
+  const ids: string[] = [];
+  for (let i = 0; i < 9; i++) ids.push(say(t, { author: i ? A : H("U1"), kind: "task", to: [A], text: "步 " + i, ...(i ? { for: ids[i - 1]! } : { origin: "inbound" as const }) }, { now: (i + 1) * MIN }).id);
+  const leaf = say(t, { author: A, kind: "task", to: [B], text: "叶", for: ids[8]! }, { now: 20 * MIN });
+  const gs = dutyGraphOf([t], B.id, names, 100 * MIN);
+  assert.equal(gs.nodes.length, 10, "B 持有叶; 上面 9 个同处理人的步骤合起来只算 1 层");
+  assert.ok(gs.nodes.some((x) => x.msg === leaf.id));
+}
+
+// 多收件人: 每人一条 duty, 各自成节点, 同一个 for 父
+{
+  const t = room("dm:multi", [A, B, C]);
+  const r = say(t, { author: H("U1"), kind: "task", to: [A], text: "根", origin: "inbound" }, { now: 1 * MIN });
+  const m = say(t, { author: A, kind: "ask", to: [B, C], text: "你们俩各看一眼", for: r.id }, { now: 2 * MIN });
+  const gm = dutyGraphOf([t], A.id, names, 10 * MIN);
+  const two = gm.nodes.filter((x) => x.msg === m.id);
+  assert.equal(two.length, 2);
+  assert.equal(new Set(two.map((x) => x.id)).size, 2, "按 消息 id + 处理人 去重");
+  assert.ok(two.every((x) => x.parent === nodeOf(gm, r.id).id));
+}
+
+// need: 成员向人反问开的账, 处理人是人, 是下层节点; 人同时也可以是根提问者
+{
+  const t = room("chat:wrN", [A, B, H("U1")]);
+  const r = say(t, { author: H("U1"), kind: "task", to: [A], text: "做 X", origin: "inbound" }, { now: 1 * MIN });
+  const q = say(t, { author: A, kind: "reply", re: [r.id], status: "need", statusGiven: true, text: "用哪个方案?" }, { now: 2 * MIN });
+  const gn = dutyGraphOf([t], A.id, names, 10 * MIN);
+  const nd = gn.nodes.find((x) => x.msg === q.id);
+  if (nd) {
+    assert.deepEqual([nd.holderWho, nd.askerWho.id], [{ kind: "human", id: "U1" }, A.id]);
+    assert.equal(nodeOf(gn, r.id).askerWho.kind, "human");
+  }
 }
 
 // 已关种子只留最近 CLOSED_MAX 条

@@ -1376,6 +1376,10 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   .gside.sheet .cx-handle { display: none }
   .gside.sheet .cx-head { padding-top: max(8px, env(safe-area-inset-top)) }
   .gside.sheet .cx-body { padding-bottom: calc(12px + env(safe-area-inset-bottom)) }
+  /* 成员 sheet: 名片 / 正在 / 图 / 用量卡一起纵向滚 (原来 cx-body 自己滚、被名片与用量卡挤成一小条, 图看不全) */
+  .gside.sheet.ctx-member .cx-shell { overflow-y: auto; overscroll-behavior: contain }
+  .gside.sheet.ctx-member .cx-shell > * { flex: none }
+  .gside.sheet.ctx-member .cx-body { overflow: visible }
 }
 
 /* ── duty 统一组件 (chat-workbench §4.5): 状态词在 chat.js 的 DU 表, 颜色只在这里 (--st-* token) ── */
@@ -1444,7 +1448,7 @@ button.du-pill { cursor: pointer }
 .cx-clean-ic { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: color-mix(in srgb, var(--st-ok) 16%, transparent); color: var(--st-ok); font-size: 12px; font-weight: 700; line-height: 1 }
 .cx-clean-tx b { font-weight: 600; color: var(--st-ok) }
 .cx-more { margin: 4px 2px 0; font-size: 11px; color: var(--faint) }
-/* ── 右栏 duty 依赖图: 卡片栈 + 左侧走线槽 (宽度由 --dag-gut 定); for 实线 / after 虚线, 箭头落在被等的卡上 ── */
+/* ── 右栏 duty 依赖图 (多层): 一条「带」= 同一处理人连续持有的 duty; 宽栏箭头走左侧走线槽 (--dag-gut), 窄屏 = 缩进树 (.tree, 无走线) ── */
 .cx-sh:has(.dag-seg) { display: flex; align-items: center; gap: 6px }
 .dag-seg { margin-left: auto; display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--st-off-bg) }
 .dag-seg button { padding: 0 8px; border: 0; border-radius: 999px; background: none; font: inherit; font-size: 11px; line-height: 18px; color: var(--mute); cursor: pointer }
@@ -1452,18 +1456,33 @@ button.du-pill { cursor: pointer }
 .dag-seg button.on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line) }
 .dag-lg { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; margin: 0 0 6px; font-size: 10.5px; line-height: 14px; color: var(--faint) }
 .dag-lg svg { flex: none; overflow: visible }
-.dag { position: relative; display: flex; flex-direction: column; gap: 8px; padding-left: var(--dag-gut, 24px) }
+.dag { position: relative; display: flex; flex-direction: column; gap: 6px; padding-left: var(--dag-gut, 24px) }
 .dag-svg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible }
 .dag-e { fill: none; stroke: #8f99a8; stroke-width: 1.3 }
 .dag-e.after { stroke-dasharray: 3 3 }
-.dag-ah { fill: #8f99a8 }
-.dag-dot { fill: #8f99a8 }
-.dag-n { position: relative; min-width: 0 }
-.dag-n > .du-card { height: 100% }
-.dag-r { position: absolute; z-index: 1; top: -7px; right: 8px; padding: 0 5px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); font-style: normal; font-size: 10px; line-height: 13px; color: var(--mute) }
-.dag-n.r-owes > .du-card:not(.st-ok):not(.st-off):not(.st-passed) { border-color: color-mix(in srgb, var(--st-go) 28%, var(--line)) }
-.dag-n.r-ctx > .du-card { border-style: dashed; background: var(--paper) }
-.dag-n.r-ctx .du-t { color: var(--mute) }
+.dag-ah, .dag-dot { fill: #8f99a8 }
+/* 带: 层的容器, 头一行写处理人名 (不写 欠 / 派); 焦点层 (当前成员持有) 淡绿底 + 左缘强调条, 别人的上下文带更淡 */
+.dag-b { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 5px 6px 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--card) }
+.dag-b.focus { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 8%, var(--card)); box-shadow: inset 3px 0 0 var(--accent) }
+.dag-b.ctx { background: var(--paper); border-style: dashed }
+.dag-bh { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; line-height: 14px; font-weight: 600; color: var(--faint) }
+.dag-b.focus .dag-bh { color: var(--accent) }
+.dag-n { min-width: 0; margin-left: calc(var(--bd, 0) * 10px) }
+.dag-n.ctx .du-t { color: var(--mute) }
+.dag-n.ctx .du-card { background: var(--paper) }
+/* 最上层: 根 duty 的提问者 (人 / 定时任务 / 成员自己) 一枚小标; 祖先看不见 = 虚线占位 */
+.dag-act { align-self: flex-start; margin-left: 0; padding: 0 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); font-size: 11.5px; line-height: 20px; color: var(--ink) }
+.dag-an .du-wh { font-weight: 600 }
+.dag-ghost { padding: 4px 9px; border: 1px dashed var(--line); border-radius: 10px; background: var(--paper); font-size: 11.5px; line-height: 1.4; color: var(--faint) }
+.dag-aw { display: none }
+/* 窄屏缩进树: 无走线槽; 层越深缩进越多, 带左缘一条线; after 在卡下写成一行 */
+.dag.tree { gap: 4px }
+.dag.tree .dag-b { margin-left: calc(var(--ly, 0) * 10px); border-top: 0; border-right: 0; border-bottom: 0; border-radius: 0 8px 8px 0; background: none }
+.dag.tree .dag-b.focus { background: color-mix(in srgb, var(--accent) 8%, var(--card)); box-shadow: none; border-left: 3px solid var(--accent) }
+.dag.tree .dag-b.ctx { background: none }
+.dag.tree .dag-aw { display: block; margin: 2px 0 0 4px; padding: 0; border: 0; background: none; font: inherit; font-size: 11px; line-height: 15px; color: var(--st-off); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.dag.tree .dag-aw:hover { color: var(--accent); text-decoration: underline }
+.dag.tree .dag-act { margin-left: 0 }
 /* 执行详情 (成员模式「正在…」): 一张卡 — 首行脉冲点 + 正在做什么, 次行耗时 / 步骤, 与事项卡同一套 token。 */
 .cx-mem { margin: 0 0 16px }
 .cx-mem .wz-row.live { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--paper); font-size: 12.5px; line-height: 1.5; color: var(--mute); overflow-wrap: anywhere }
