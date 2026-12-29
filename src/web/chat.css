@@ -69,6 +69,22 @@ button { font: inherit; color: inherit }
   display: flex; flex-direction: column; min-height: 0;
 }
 
+/* ── 左栏顶: Chats 标题 + 同一行右侧的搜索提示 (搜索框已弱化成 hint) ──── */
+.side-head {
+  flex: none; display: flex; align-items: center; gap: 10px; min-width: 0;
+  padding: 12px 14px 6px; background: var(--card);
+}
+/* 标题左侧的 corps logo: 复用 docs/brand/icon-small.svg (≤48px 的 10 点版, 与页签图标同一枚), 内联 data URI 随 CSS 走。 */
+.side-head .side-title {
+  margin: 0; flex: none; display: inline-flex; align-items: center; gap: 7px;
+  font-size: 17px; line-height: 22px; font-weight: 700;
+  color: var(--ink); letter-spacing: -.01em; white-space: nowrap;
+}
+.side-head .side-title::before {
+  content: ""; flex: none; width: 22px; height: 22px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect x='4' y='4' width='504' height='504' rx='72' fill='%23F4F6F0' stroke='%23C5CFBC' stroke-width='8'/%3E%3Ccircle cx='121.7' cy='256.0' r='55.5' fill='%23F2B01E' stroke='%23B9800A' stroke-width='7'/%3E%3Ccircle cx='215.2' cy='202.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='215.2' cy='310.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='308.8' cy='148.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='308.8' cy='256.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='308.8' cy='364.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='402.3' cy='94.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='402.3' cy='202.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='402.3' cy='310.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='402.3' cy='418.0' r='43.0' fill='%230A8A47'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
 /* 侧栏右缘的拖拽条: 宽屏才有, 双击恢复默认宽度。 */
 .sb-rs { position: absolute; top: 0; right: -4px; bottom: 0; width: 8px; z-index: 6; cursor: col-resize; touch-action: none }
 .sb-rs::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: var(--accent); opacity: 0; transition: opacity .12s }
@@ -280,9 +296,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .chathead .back:hover { color: var(--accent) }
 .chathead .back svg { display: block }
 /* 跳过来之后的返回 (移交行): 同一副无框箭头, 宽屏也露出。 */
-.chathead .back.jb { display: inline-flex; width: auto; gap: 2px; padding: 0 10px 0 6px; font-size: 13px; line-height: 1 }
-.chathead .back.jb .jb-t { white-space: nowrap }
-.chathead .back.jb:hover { color: var(--accent) }
+.chathead .back.jb { display: inline-flex }
 /* 有跳转返回时窄屏只留它一个箭头: 先回跳转前; 没有它时 #tb-back 才是回会话列表。 */
 .chathead:has(.back.jb) #tb-back { display: none }
 .ch-who { display: flex; gap: 11px; align-items: center; min-width: 0; flex: 1 }
@@ -719,22 +733,22 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .gt.skip { color: #57606a; background: #eaeef2 }
 .gt.err { color: #fff; background: #cf222e }
 
-/* ── 搜索 (⌘K): 名片下、关系/日程入口上的搜索框 + 居中浮层 ──────────────
-   入口与会话项同圆角, 无边框, 只靠浅灰底与侧栏白底区分; 悬停 / 键盘聚焦都只是底色再沉一档, 不描边。
-   浮层的结果行沿用会话项的两行读法。 */
+/* ── 搜索 (⌘K): 标题行右侧的一行提示 (不是独立搜索框 / 输入区) + 居中浮层 ──
+   提示只用一枚小图标 + 浅灰文字 + 快捷键, 无边框无底色; 悬停 / 焦点略加深。 */
 .sbox {
-  flex: none; display: flex; align-items: center; gap: 8px; margin: 10px 10px 4px; padding: 8px 11px;
-  border: 0; border-radius: 9px; background: var(--paper); color: var(--faint);
-  cursor: pointer; text-align: left; transition: background .12s, color .12s;
+  flex: 0 1 auto; margin-left: auto; min-width: 0; display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 4px; border: 0; border-radius: 6px; background: none; color: var(--faint);
+  cursor: pointer; text-align: left; transition: color .12s;
 }
-.sbox:hover, .sbox:focus-visible { background: var(--them-soft); color: var(--mute); outline: none }
+.sbox:hover, .sbox:focus-visible { color: var(--mute); outline: none }
 .sbox .ic, .sk-in .ic { flex: none; display: inline-flex }
-.sbox .ic svg, .sk-in .ic svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round }
-.sbox .lb { flex: 1; min-width: 0; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.sbox .ic svg, .sk-in .ic svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round }
+.sbox .lb { flex: 0 1 auto; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .sbox kbd, .sk kbd {
   flex: none; font: 500 10.5px/1 ui-sans-serif, system-ui, -apple-system, sans-serif; color: var(--mute);
   padding: 3px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; background: var(--card);
 }
+.sbox kbd { padding: 2px 4px; font-size: 10px; opacity: .85 }
 
 .sk {
   position: fixed; inset: 0; z-index: 900; display: flex; justify-content: center; align-items: flex-start;
@@ -1248,7 +1262,10 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .chathead { min-height: 0; align-items: flex-start }
 .chathead .ch-who { align-items: flex-start }
 .chathead .back { margin-top: 2px }
-.chathead .rv-ttl { font-size: 16px; line-height: 22px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }
+.chathead .rv-ttl { font-size: 16px; line-height: 22px; font-weight: 700; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }
+/* 标题里的 summary = 可点进对应 room 的那一段 (成员名只是前缀) */
+.chathead .rv-ttl-sum { color: inherit; cursor: pointer; border-radius: 4px }
+.chathead .rv-ttl-sum:hover, .chathead .rv-ttl-sum:focus-visible { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; outline: none }
 .chathead .rv-sub { gap: 4px 10px; margin-top: 4px }
 .chathead .rv-mem { display: inline-flex; align-items: center; gap: 6px; color: var(--mute) }
 .av-stack { display: inline-flex }
@@ -1289,6 +1306,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   .app .gside.collapsed { width: 0; padding: 0; border-left: 0; overflow: visible }
 }
 .gside .cx-shell { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column }
+.gside .rolebar { padding: 10px 10px 8px }
 .gside .cx-head { flex: none; padding: 8px 10px; border-bottom: 1px solid var(--line); min-height: 20px }
 .gside .cx-head .gs-head { padding: 0; gap: 6px; min-height: 28px }
 .gside .cx-head .gs-hl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute) }
@@ -1304,7 +1322,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* 未决数 = 图标右上角的橙色小角标 (不与箭头并排) */
 .chathead .cx-handle svg { width: 16px; height: 16px }
 .chathead .cx-hn { position: absolute; top: -3px; right: -3px; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box; border-radius: 7px; background: var(--st-wait); color: #fff; font-size: 9.5px; font-weight: 600; line-height: 14px; text-align: center; box-shadow: 0 0 0 2px var(--card) }
-/* 标题栏右侧按钮一套: 同高 28 · 同圆角 8 · 间距 8。次要 (全部记录 / 成员 / 展开把手) = 无边框幽灵; 「输入凭据」= 主按钮 (accent 描边 + 浅底)。 */
+/* 标题栏右侧按钮一套: 同高 28 · 同圆角 8 · 间距 8。次要 (成员 / 展开把手) = 无边框幽灵; 「输入凭据」= 主按钮 (accent 描边 + 浅底)。 */
 .chathead .ch-acts, .chathead .web-sess { gap: 8px }
 .chathead .rv-act:not(.gs-open), .chathead .web-sess button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 10px; border-radius: 8px; font: inherit; font-size: 12px; line-height: 1; white-space: nowrap }
 /* 窄屏标题只占一行: 右侧「成员 N」/ avatar 不让位, 标题自己省略 (不在「记 / 录」之间折行) */
@@ -1317,7 +1335,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .chathead .rv-act:hover, .chathead .rv-act.on { background: var(--them); color: var(--ink) }
 .chathead .web-sess .web-login { border: 1px solid var(--accent); background: var(--mine); color: var(--accent); font-weight: 600 }
 .chathead .web-sess .web-login:hover { background: var(--accent); color: #fff }
-/* 标题栏里的按钮 (全部记录 / 输入凭据 / 展开把手) 相对整栏垂直居中: 标题两行时也不贴顶 */
+/* 标题栏里的按钮 (输入凭据 / 展开把手) 相对整栏垂直居中: 标题两行时也不贴顶 */
 .chathead { align-items: center }
 .chathead .ch-who { align-self: center }
 .chathead .back { margin-top: 0 }
@@ -1334,7 +1352,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-inproc .px-row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px 4px 6px; border-radius: 8px; cursor: pointer }
 .rv-inproc .px-row:hover { background: var(--them) }
 .rv-inproc .px-step.open > .px-row { background: var(--them) }
-.rv-inproc .px-k { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: var(--faint); color: #fff; font-size: 11px; font-weight: 600 }
+.rv-inproc .px-k { flex: none; min-width: 22px; width: auto; height: 22px; padding: 0 7px; display: grid; place-items: center; border-radius: 6px; background: var(--faint); color: #fff; font-size: 11px; font-weight: 600; white-space: nowrap }
 .rv-inproc .k-read .px-k { background: #64748b } .rv-inproc .k-search .px-k { background: #0e7490 } .rv-inproc .k-edit .px-k { background: #4f46e5 }
 .rv-inproc .k-run .px-k { background: #374151 } .rv-inproc .k-dispatch .px-k { background: #7c3aed } .rv-inproc .k-other .px-k { background: #9aa3af }
 .rv-inproc .px-tx { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap }
@@ -1444,9 +1462,10 @@ button.du-pill { cursor: pointer }
 .app .ci .l1 .t { display: flex; align-items: center; gap: 6px }
 .app .ci .l1 .t .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis }
 
-/* 窄屏列表页: 「输入凭据 / 头像」不再独占一行 (列表滚动时那一行像压在第一项上), 收进头部行的空档 (名字与右上把手之间) */
+/* 窄屏列表页: 「输入凭据 / 头像」收进 Chats 标题行右端 (随标题行排, 不再浮在列表上) */
 @media (max-width: 760px) {
-  .app .web-sess.in-side { position: absolute; top: 14px; right: 44px; z-index: 6; max-width: calc(100% - 210px); padding: 0; border: 0; background: none }
+  .app .web-sess.in-side { padding: 0; border: 0; background: none; margin-left: 0 }
+  .gside.sheet .rolebar { padding-top: max(10px, env(safe-area-inset-top)) }
 }
 
 /* ══ 左栏两排控件分层 (P4e): 三种语汇 ═══════════════════════════════════════════
