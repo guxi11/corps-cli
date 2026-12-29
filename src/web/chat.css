@@ -1051,8 +1051,8 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .wm-btns .wm-ok { border-color: var(--accent); background: var(--accent); color: #fff }
 .wm-btns .wm-ok:disabled { opacity: .5; cursor: default }
 /* 「创建 chat」入口 (Chats 标题旁的 + 图标钮) 与弹框里的领主列表 */
-.c-new { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--mute); cursor: pointer }
-.c-new:hover { border-color: var(--accent); color: var(--accent) }
+.c-new { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 7px; background: var(--card); color: var(--faint); cursor: pointer; transition: border-color .12s, color .12s }
+.c-new:hover, .c-new:focus-visible { border-color: var(--line); color: var(--ink) }
 .c-new[hidden] { display: none }
 .wm-card.wm-pick { width: min(440px, 100%); max-height: min(70vh, 560px); display: flex; flex-direction: column }
 .wm-filter { width: 100%; box-sizing: border-box; flex: none; margin-bottom: 8px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 9px; font-size: 14px; color: var(--ink); background: var(--card); outline: none; -webkit-appearance: none }
