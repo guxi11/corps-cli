@@ -2882,14 +2882,15 @@
       : m.author.kind === 'human' ? author === D.role
       : m.author.kind === 'wizard' && (isRoleId(author) || (!!D.uid && m.author.id === D.uid));
     var to = shownTo(m, ctx), hand = isHandoff(m), prog = m.status === 'progress';
-    var room = ctx && m.roomLabel ? roomTagOf(m.room, m.roomLabel, m.id) : '';
+    var room = ctx && m.roomLabel ? viaRoomHTML(m.room, m.roomLabel) : '';
     // 并进来的 web 对话的行: 一枚很小的中性来源标 (同一条线, 不分两段); 行仍带自己的 room 与 id。
     var src = !ctx && D.mode === 'room' && D.roomId && m.room && m.room !== D.roomId && /^web:/.test(m.room) ? '<span class="rv-src" title="这一句来自你和 ta 的网页对话 (与这个对话合在一条线上)">网页</span>' : '';
     var turnBtn = m.turn && !m.dg ? '<button type="button" class="rv-open" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="展开这一轮的过程 (工具调用)">过程<i class="rv-och" aria-hidden="true"></i></button>' : '';
     var tools = '<div class="rv-tools">' + turnBtn + webReplyBtn(m) + '<code class="rv-id" title="消息 id (chat_reply 的 re 写它)">' + esc(m.id) + '</code></div>';
     // 工具条 (过程 / 回复 / 行 id) 挂在头行尾端: 与 sender 行同高同线, hover 才显 (无头行的合并句留在 .rv-body 里绝对定位)。
+    var arw = '<span class="rv-arw' + (room ? ' rv-via' : '') + '"' + (room ? '' : ' aria-hidden="true"') + '>' + room + '</span>';
     var head = '<div class="rv-hd"><span class="rv-au ' + esc(m.author.kind) + '" data-node="' + esc(author) + '">' + esc(m.authorName) + '</span>' +
-      (to.length ? '<span class="rv-to">→ ' + whoTags(to) + '</span>' : '') + (room ? '<span class="rv-rm">' + room + '</span>' : '') + src +
+      (to.length ? '<span class="rv-to">' + arw + '<span class="rv-tos">' + whoTags(to) + '</span></span>' : (room ? '<span class="rv-rm">' + room + '</span>' : '')) + src +
       '<time title="' + esc(fmtDay(m.at)) + '">' + esc(fmtDay(m.at)) + '</time>' + (noDg ? '' : dgLine(m, true)) + statusSlot(m) + tools + '</div>';
     var v = D.verdicts && D.verdicts[m.id];
     var verdict = v ? '<div class="rv-verdict">感知 → ' + esc((v.toNames || []).join(', ')) + (v.why ? ' · ' + esc(v.why) : '') + '</div>' : '';
@@ -2944,15 +2945,14 @@
   // 出消息的正文/工具调用是服务端渲染好的 HTML (renderTurnGroup), 直接注入 —— 工具正文
   // 仍是空壳, 展开时由 loadTool 去 /api/tool 取。
   // 私聊 (dm / adhoc, 不绑定传输) 箭头线里不嵌 room 名; 但在它自己的 room 之外 (如成员的全部聊天记录) 头上挂「↗ room 名」交代发言场景; 绑定传输的群一律把 room 名嵌进箭头线。
-  var roomTagOf = function (room, label, id) {
-    if (isPrivateRoom(roomById(room))) {
-      // 私聊不带 room 名; 但这一行若出现在它自己的 room 之外 (wizard 页的时间轴 / 别的 room 里), 给一个 ↗ 直达它 (落点 + 能定位到 turn 就打开)。
-      return id && !(D.mode === 'room' && D.roomId === room)
-        ? '<span class="rv-roomtag rv-pjump dt-jump" role="button" tabindex="0" data-qid="' + esc(id) + '" data-qroom="' + esc(room) + '" data-qturn="1" title="跳到这条消息所在的私聊 room: ' + esc(roomNameOf(roomById(room), label)) + '">↗ ' + esc(roomNameOf(roomById(room), label)) + '</span>'
-        : '';
-    }
-    return '<span class="rv-roomtag" data-jump-room="' + esc(room) + '">' + esc(roomNameOf(roomById(room), label)) + '</span>';
+  // 箭头中间展示的 room: sender —room→ target; dm room 只显示「DM」文案; 都可点击打开该 room。
+  var roomTagOf = function (room, label) {
+    var r = roomById(room), name = roomNameOf(r, label || room);
+    var word = r && r.kind === 'dm' ? 'DM' : name;
+    return '<span class="rv-roomtag rv-via-rm" role="button" tabindex="0" data-jump-room="' + esc(room) + '" title="' +
+      esc('打开 room: ' + name) + '">' + esc(word) + '</span>';
   };
+  var viaRoomHTML = function (room, label) { return roomTagOf(room, label); };
   // 一轮写进账本的那几行 = 这一轮说出去的话, 一行一颗气泡 (CLI 终句只在上面的过程框里)。
   // 每颗气泡头顶自带「我 → 群 → 收件人」: 过程框里发消息的调用不再重复这些, 所以一行也不省。
   // 这一轮的耗时 / token 统计 (f.meta) 只挂在第一颗的头上。
@@ -2960,7 +2960,7 @@
     return list.map(function (m, i) {
       var to = whoTags(recipientsOf(m)) || toTagOf(f);
       var head = routeHead({
-        cls: 'rv-smh', au: auOf(f), room: roomTagOf(m.room, m.roomLabel || m.room, m.id), to: to,
+        cls: 'rv-smh', au: auOf(f), room: roomTagOf(m.room, m.roomLabel || m.room), to: to,
         tail: kindStatusTail(m) + dutyTail(m) +
           '<time>' + esc(fmtDay(m.at)) + '</time>' + (i === 0 && f.meta ? '<span class="mstat">' + f.meta + '</span>' : '')
       });
@@ -3012,7 +3012,7 @@
       if (f.kind === 'mark') { out.push('<div class="rv-mark" data-id="' + esc(f.id) + '">' + f.html + '</div>'); continue; }
       if (f.kind === 'ledger') { var lr = f.row, ldup = !!(lr.turn && lr.dg && seenT[lr.turn]); if (lr.turn && lr.dg) seenT[lr.turn] = 1; var lh = msgHTML(lr, true, false, ldup, lastSrc); if (originOf(lr)) lastSrc = originOf(lr); out.push(lh); continue; }
       if (f.kind === 'note') { out.push(noteHTML(f)); continue; }
-      var room = f.roomLabel ? roomTagOf(f.room, f.roomLabel, f.inj && f.inj.id) : '';
+      var room = f.roomLabel ? roomTagOf(f.room, f.roomLabel) : '';
       if (f.kind === 'in') {
         var prevOrigin = lastSrc; if (originOf(f)) lastSrc = originOf(f);
         var inj = f.inj || null;

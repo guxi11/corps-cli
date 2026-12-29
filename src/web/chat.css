@@ -1056,13 +1056,21 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-msg.wb.me .rv-hd { flex-direction: row-reverse }
 .rv-msg.wb .rv-au, .rv-msg.wb .rv-au.human, .rv-msg.wb .rv-au.daemon { font-size: 13px; font-weight: 600; color: var(--ink) }
 .rv-msg.wb .rv-to { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 4px; color: var(--faint); min-width: 0; overflow-wrap: anywhere }
-.rv-msg.wb .rv-arw { order: -1 }
+.rv-msg.wb.me .rv-to { flex-direction: row-reverse }
+.rv-msg.wb .rv-arw { order: -1; display: inline-flex; align-items: center; gap: 0 2px }
 .rv-msg.wb .rv-arw::before { content: '→' }
-/* 当前成员自己的话整行靠右: 去向箭头转成 ← 并移到收件人后面 (视觉上 收件人 ← 发送人) */
+/* 箭头中间放 room: sender —room→ target */
+.rv-msg.wb .rv-arw.rv-via::before { content: '—' }
+.rv-msg.wb .rv-arw.rv-via::after { content: '→' }
+/* 当前成员自己的话整行靠右: 镜像 (target ← room — sender) */
 .rv-msg.wb.me .rv-arw { order: 0 }
 .rv-msg.wb.me .rv-arw::before { content: '←' }
+.rv-msg.wb.me .rv-arw.rv-via::before { content: '←' }
+.rv-msg.wb.me .rv-arw.rv-via::after { content: '—' }
 .rv-msg.wb .rv-to .rv-tag { color: var(--mute) }
 .rv-msg.wb .rv-rm { font-size: var(--fs-meta) }
+.rv-msg.wb .rv-via-rm { cursor: pointer; font-weight: 600 }
+.rv-msg.wb .rv-via-rm:hover { text-decoration: underline dotted; text-underline-offset: 3px }
 .rv-msg.wb .rv-hd time { color: var(--faint); font-variant-numeric: tabular-nums }
 .rv-st { display: inline-flex; align-items: center; max-width: min(100%, 28em); padding: 0 7px; border-radius: var(--r-chip); font-size: 11px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .rv-st.go { color: var(--st-go); background: var(--st-go-bg) }
