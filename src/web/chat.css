@@ -174,34 +174,36 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 .sp-it .n { flex: none; color: var(--faint); font-variant-numeric: tabular-nums }
 .sp-it.all { border-bottom: 1px solid var(--line); border-radius: 6px 6px 0 0; margin-bottom: 3px }
 
-/* ── 用量条: 一组轮次的总账 ─────────────────────────────────────────
-   挂在成员右栏 (上下文面板的成员模式) 底部 (不写 role 名), 页面其他地方不展示。窄栏里竖着排几行: 模型 · 指标 · 图例,
-   I/O 分布是贴顶的色带 (兼作上边线)。 */
+/* ── 用量卡: 一组轮次的总账 ─────────────────────────────────────────
+   挂在成员右栏 (上下文面板的成员模式) 底部 (不写 role 名), 页面其他地方不展示。
+   原来是贴底的一条 bar (等宽字体 + 顶边细色带); 现在是右栏里的一张卡: 模型 / effort 一行,
+   指标各自成小格, token 分布 (圆角色带 + 图例) 收在卡内。 */
 .usage {
-  /* 整条只有一个字号、一个间隔: 指标、模型名、主人、图例都用它。 */
-  --u-gap: 12px;
-  flex: none; display: flex; flex-direction: column; align-items: stretch; gap: 6px;
-  position: relative; padding: 8px 10px; background: var(--paper);
-  box-shadow: inset 0 1px var(--line); /* 没有分布 (total=0) 时的上边线; 有分布时被色带盖住 */
-  font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--mute);
-  font-variant-numeric: tabular-nums;
+  --u-gap: 6px;
+  flex: none; margin: 0 10px 10px; padding: 10px;
+  border: 1px solid var(--line); border-radius: var(--r-card); background: var(--paper);
+  font-family: inherit; font-size: 12px; line-height: 1.5; color: var(--mute);
 }
-.usage b { font-weight: 400; color: var(--ink) }
-.usage .u-top { display: flex; align-items: center; gap: 8px; min-width: 0 }
-.usage .u-lb { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--accent) }
-.usage .u-ef { flex: none; white-space: nowrap; color: var(--mute) }
-.usage .u-ic { font-style: normal; margin-right: 4px }
-.usage .u-kvs, .usage .leg { display: flex; flex-wrap: wrap; gap: 4px var(--u-gap) }
-.usage .kv { white-space: nowrap }
-/* I/O 分布 = bar 的上边线: 横跨整宽的细色带, 不占行, 替掉 border-top; 悬停加粗一点好瞄准某一段。 */
-.usage .bar {
-  position: absolute; left: 0; right: 0; top: 0; height: 1px; display: flex;
-  background: var(--line); transition: height .12s;
-}
-.usage .bar:hover { height: 3px }
+.usage[hidden] { display: none }
+.usage .u-card { display: flex; flex-direction: column; gap: 8px; min-width: 0 }
+.usage .u-top { display: flex; align-items: center; gap: 6px; min-width: 0 }
+.usage .u-lb { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 600; color: var(--ink) }
+.usage .u-ef { flex: none; padding: 0 6px; border-radius: 999px; background: var(--them); color: var(--mute); font-size: 11px; line-height: 18px; white-space: nowrap }
+.usage .u-kvs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--u-gap) }
+.usage .kv { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font: inherit }
+.usage .u-kv-l { display: flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; line-height: 14px; color: var(--faint) }
+.usage .u-ic { flex: none; font-style: normal; font-size: 10.5px; line-height: 1 }
+.usage .kv b { font-size: 13px; line-height: 17px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap }
+.usage .u-io { display: flex; flex-direction: column; gap: 4px; min-width: 0 }
+.usage .u-io-top { display: flex; align-items: baseline; gap: 6px; font-size: 11px; line-height: 15px; color: var(--faint) }
+.usage .u-io-h { font-weight: 600; color: var(--mute) }
+.usage .u-io-t { margin-left: auto; font-variant-numeric: tabular-nums }
+.usage .bar { display: flex; gap: 1px; height: 6px; border-radius: 999px; overflow: hidden; background: var(--them) }
 .usage .bar .seg { flex: 1 1 0; min-width: 2px; height: 100% }
-.usage .lg { display: flex; align-items: center; gap: 4px; white-space: nowrap }
+.usage .leg { display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 11px; line-height: 15px }
+.usage .lg { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--mute) }
 .usage .lg i { width: 7px; height: 7px; border-radius: 50%; flex: none }
+.usage .lg b { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums }
 
 /* 群聊头像 = 参与者头像拼图: 1 格居中, 2 格左右, 3/4 格田字。 */
 .mosaic {
@@ -1345,6 +1347,8 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .gside .cx-shell { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column }
 .gside .rolebar { padding: 10px 10px 8px }
 .gside .cx-head { flex: none; padding: 8px 10px; border-bottom: 1px solid var(--line); min-height: 20px }
+/* 成员模式: 名片已写名字, 头部那行「成员 xxx」是重复 —— 宽屏不要头 (窄屏 sheet 还留它放关闭钮)。 */
+.gside.ctx-member:not(.sheet) .cx-head { display: none }
 .gside .cx-head .gs-head { padding: 0; gap: 6px; min-height: 28px }
 .gside .cx-head .gs-hl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute) }
 .gside .cx-head .gs-hl b { color: var(--ink) }
@@ -1479,9 +1483,16 @@ button.du-pill { cursor: pointer }
 .cx-sh b { margin-left: 2px; color: var(--faint); font-weight: 600 }
 .cx-empty { margin: 0; padding: 4px 2px; font-size: 12px; color: var(--faint) }
 .cx-more { margin: 4px 2px 0; font-size: 11px; color: var(--faint) }
-.cx-mem { margin: 0 0 14px }
-.cx-mem .wz-row.live { margin-top: 8px; padding: 6px 8px; border-radius: 8px; background: var(--paper); font-size: 11.5px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere }
-.cx-mem .cx-empty { margin-top: 6px }
+/* 执行详情 (成员模式「正在…」): 一张卡 — 首行脉冲点 + 正在做什么, 次行耗时 / 步骤, 与事项卡同一套 token。 */
+.cx-mem { margin: 0 0 12px }
+.cx-mem .wz-row.live { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--paper); font-size: 12.5px; line-height: 1.5; color: var(--mute); overflow-wrap: anywhere }
+.cx-doing-hd { display: flex; align-items: center; min-width: 0 }
+.cx-doing-hd .bt-pulse { flex: none }
+.cx-doing-k { min-width: 0; color: var(--mute) }
+.cx-doing-k b { color: var(--ink); font-weight: 600 }
+.cx-doing-k code { font: 11.5px/1.4 ui-monospace, Menlo, monospace; background: #0000000d; border-radius: 4px; padding: 0 4px; color: var(--ink) }
+.cx-doing-m { padding-left: 13px; font-size: 11.5px; line-height: 1.5; color: var(--faint); font-variant-numeric: tabular-nums }
+.cx-mem .cx-empty { margin: 0; padding: 4px 2px }
 /* 名片一行: 头像 · 名字 · 状态 · 会话 · 对话 · 展开钮 (职责 / 主群 / ctx / 工作区 / 日程在展开态) */
 .rolebar .rb-more { flex: none; margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--mute); cursor: pointer }
 .rolebar .rb-more:hover { background: var(--paper); color: var(--ink) }

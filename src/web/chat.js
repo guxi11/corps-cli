@@ -2370,8 +2370,11 @@
   // 「正在」与线程底部同一个判据 (D.doing = 此刻最近一轮的最近一次工具调用)。
   var wzDoing = function () {
     var d = D.doing;
-    return d ? '<div class="wz-row live"><i class="bt-pulse" aria-hidden="true"></i><span>正在' + (d.tool ? ': <b>' + esc(d.tool) + '</b>' : '处理') + (d.target ? ' <code>' + esc(d.target) + '</code>' : '') +
-      (d.since ? ' · 已 ' + esc(durText(srvNow() - d.since)) : '') + (d.dg ? ' · ' + esc(d.dg) : '') + '</span></div>' : '<p class="cx-empty">现在没在做事</p>';
+    if (!d) return '<div class="cx-mem"><p class="cx-empty">现在没在做事</p></div>';
+    var meta = [(d.since ? '已 ' + durText(srvNow() - d.since) : ''), d.dg || ''].filter(Boolean).join(' · ');
+    return '<div class="cx-mem"><div class="wz-row live cx-doing">' +
+      '<div class="cx-doing-hd"><i class="bt-pulse" aria-hidden="true"></i><span class="cx-doing-k">正在' + (d.tool ? ': <b>' + esc(d.tool) + '</b>' : '处理') + (d.target ? ' <code>' + esc(d.target) + '</code>' : '') + '</span></div>' +
+      (meta ? '<div class="cx-doing-m">' + esc(meta) + '</div>' : '') + '</div></div>';
   };
   var debtGroup = function (title, tip, items, total, mk, empty) {
     return '<div class="cx-sec"><h3 class="cx-sh" title="' + esc(tip) + '">' + title + ' <b>' + total + '</b></h3>' +
@@ -2385,7 +2388,7 @@
       debtGroup('它欠的', '处理人是它、还没交代的账 (跨 room)', ds.owes || [], ds.owesTotal || 0, function (x) { return duOfDebt(x, true, me); }, '它手上没有欠着的事') +
       debtGroup('它派出未收回的', '提问人是它、对方还没交代的账 (跨 room)', ds.owed || [], ds.owedTotal || 0, function (x) { return duOfDebt(x, false, me); }, '它没有派出去还没收回的事');
     if (putBody('member', html)) bindDutyJumps();
-    return '<span class="gs-hl">成员 <b>' + esc(me) + '</b></span>';
+    return '';
   };
   // 壳: 决定画不画、画哪种、收没收起; 内容由各模式的 draw* 写进 #cx-body。
   var renderGraphSide = function () {
@@ -4550,11 +4553,12 @@
   // ── 用量条: 一组轮次的总账 (住在成员右栏底部; 只有成员视角的右栏有它) ──
   // 按单价从省到贵排: 缓存读 (边线色) → 新输入 → 输出 → 缓存写。
   var SEGS = [
-    ['cacheRead', '缓存读', 'var(--line)', 'cr'], ['input', '新输入 (未走缓存)', 'var(--accent)', 'in'],
-    ['output', '输出', 'var(--human)', 'out'], ['cacheWrite', '缓存写', 'var(--priv)', 'cw'],
+    ['cacheRead', '缓存读', 'var(--line)', '缓存读'], ['input', '新输入 (未走缓存)', 'var(--accent)', '新输入'],
+    ['output', '输出', 'var(--human)', '输出'], ['cacheWrite', '缓存写', 'var(--priv)', '缓存写'],
   ];
   var TIP = { turns: '对话轮数', tools: '工具调用次数', api: 'API 请求次数', ctx: '上下文 — 最近一次请求送入的 input + 缓存' };
   var ICON = { cost: '💰', turns: '💬', tools: '🛠️', api: '⇄', ctx: '📄' };
+  var LABEL = { cost: '费用', turns: '轮次', tools: '工具', api: '请求', ctx: '上下文' };
   var fmtUsd = function (n) { return n < .01 ? '<$0.01' : '$' + (n < 10 ? n.toFixed(2) : n < 1000 ? n.toFixed(1) : Math.round(n)); };
   var BILL = [['input', 'in', 'in'], ['output', 'out', 'out'], ['cacheWrite', 'cw', 'cacheWrite'], ['cacheRead', 'cr', 'cacheRead']];
   var usd4 = function (n) { return '$' + (n >= 100 ? n.toFixed(2) : n.toFixed(4)); };
@@ -4577,7 +4581,7 @@
       .concat(priced.length > 1 ? ['合计 ' + priced.map(function (b) { return usd4(b.cost); }).join(' + ') + ' = ' + usd4(u.cost)] : [])
       .concat(u.unpriced ? ['另有 ' + u.unpriced + ' 次 API 请求的模型不在价格表里, 未计入'] : [])
       .join('\n').replace(/\n+$/, '');
-    return '<span class="kv kv-cost" title="' + esc(tip) + '" data-tip="' + esc(ICON.cost + ' ' + txt) + '"><i class="u-ic">' + ICON.cost + '</i><b>' + esc(txt) + '</b></span>';
+    return '<span class="kv kv-cost" title="' + esc(tip) + '" data-tip="' + esc(ICON.cost + ' ' + txt) + '"><span class="u-kv-l"><i class="u-ic">' + ICON.cost + '</i>' + LABEL.cost + '</span><b>' + esc(txt) + '</b></span>';
   };
   var usageHTML = function (t) {
     var u = t.usage || {};
@@ -4585,14 +4589,15 @@
     var total = segs.reduce(function (a, s) { return a + u[s[0]]; }, 0);
     var kv = function (k, n, text) {
       return n ? '<span class="kv kv-' + k + '" title="' + esc(TIP[k] || k) + '" data-tip="' + esc(ICON[k] + ' ' + text) +
-        '"><i class="u-ic">' + ICON[k] + '</i><b>' + esc(text) + '</b></span>' : '';
+        '"><span class="u-kv-l"><i class="u-ic">' + ICON[k] + '</i>' + LABEL[k] + '</span><b>' + esc(text) + '</b></span>' : '';
     };
     var pct = function (n) {
       var p = n / total * 100;
       return p < .1 ? '<0.1%' : (p < 1 || p > 99 ? p.toFixed(1) : Math.round(p)) + '%';
     };
     var io = total > 0
-      ? '<span class="bar" title="' + esc(['累计 token I/O · 共 ' + fmtTok(total),
+      ? '<div class="u-io"><div class="u-io-top"><span class="u-io-h">Token 分布</span><span class="u-io-t" title="累计 token I/O">共 ' + fmtTok(total) + '</span></div>' +
+        '<span class="bar" title="' + esc(['累计 token I/O · 共 ' + fmtTok(total),
           '送入合计 (in + cr + cw) ' + fmtTok((u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0))].concat(segs.map(function (s) {
           return s[1] + ' ' + fmtTok(u[s[0]]) + ' · ' + pct(u[s[0]]);
         })).join('\n')) + '">' + segs.map(function (s) {
@@ -4601,13 +4606,13 @@
         '<span class="leg" data-tip="' + esc(segs.map(function (s) { return s[3] + ' ' + fmtTok(u[s[0]]); }).join(' · ')) + '">' +
         segs.map(function (s) {
           return '<span class="lg" title="' + s[1] + ' ' + fmtTok(u[s[0]]) + ' · ' + pct(u[s[0]]) + '"><i style="background:' + s[2] + '"></i>' + s[3] + '<b>' + fmtTok(u[s[0]]) + '</b></span>';
-        }).join('') + '</span>'
+        }).join('') + '</span></div>'
       : '';
-    // 条在成员右栏底部, 不写 role 名 (名字已在名片 / 标题上); 条首是模型。
-    return '<span class="u-top"><span class="u-lb" title="' + esc(t.model || '') + '">' + esc(t.modelLabel || t.model || '用量') + '</span>' +
-      (t.effort ? '<span class="u-ef" title="effort 档位">' + esc(t.effort) + '</span>' : '') + '</span>' +
-      '<span class="u-kvs">' + costKv(u) + kv('turns', t.turns, t.turns) + kv('tools', u.tools, u.tools) + kv('api', u.calls, u.calls) +
-        kv('ctx', u.ctx, fmtTok(u.ctx)) + '</span>' + io;
+    // 卡在成员右栏底部, 不写 role 名 (名字已在名片 / 标题上); 卡首是模型。
+    return '<div class="u-card"><div class="u-top"><span class="u-lb" title="' + esc(t.model || '') + '">' + esc(t.modelLabel || t.model || '用量') + '</span>' +
+      (t.effort ? '<span class="u-ef" title="effort 档位">' + esc(t.effort) + '</span>' : '') + '</div>' +
+      '<div class="u-kvs">' + costKv(u) + kv('turns', t.turns, t.turns) + kv('tools', u.tools, u.tools) + kv('api', u.calls, u.calls) +
+        kv('ctx', u.ctx, fmtTok(u.ctx)) + '</div>' + io + '</div>';
   };
   // 没变就不碰 DOM: 轮询每 4s 来一次, 重建会把悬停中的 tooltip 蹭掉。
   var putUsage = function (el, t) {
