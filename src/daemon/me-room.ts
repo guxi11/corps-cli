@@ -162,9 +162,10 @@ export const meChannelSay = (
 // 草稿到 me-room (用户在自己的单聊里看得到), 用户回一句肯定 (「发」/ ok …) 后 me 用同一段文字再说一次才真发;
 // `me.proxyRooms` 里的 room 免确认直发 (config 门: card, 默认 ["*"] = 全部, 见 PROXY_ALL)。授权判据全在账本里 (草稿行 + 草稿之后用户自己的
 // 肯定行 + 没发过), 不信 me 自己的断言 —— 群里别人的话进不了 me-room 的人话行, 注入不到这条线。
-/** 代发气泡正文的头标: 群里的人一眼看出这句不是用户本人说的。 */
+/** 代发气泡正文的头标: 群里的人一眼看出这句是分身代发。 */
 export const proxyHead = (dialect?: MarkdownDialect): string => meNote(ME_PROXY_LABEL, dialect);
-export const proxyBody = (text: string, dialect?: MarkdownDialect): string => proxyHead(dialect) + " " + text.trim() + "\n\n" + meMark(dialect);
+/** 代发正文 = 头标 + 原文, **不带尾注** (人 z 经 .me 单聊消息 46: 代发就是直接代他说话; `（独立会话）` 尾注只留给 me-room / 单聊里的回复)。 */
+export const proxyBody = (text: string, dialect?: MarkdownDialect): string => proxyHead(dialect) + " " + text.trim();
 
 const DRAFT_HEAD = "📝 草稿 (待你确认) → ";
 const DRAFT_TAIL = "(回「发」我就按这段发出去; 要改就直接告诉我)";
