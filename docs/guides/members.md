@@ -64,9 +64,9 @@ flowchart LR
 
 **档位**：由轻到重 `mini` / `light` / `standard` / `hard` / `ultra`，在 `models.backends.<backend>.tiers` 配置（Claude 缺省 haiku·low / sonnet·medium / sonnet·medium / opus·high / opus·max）。范围清楚的编码默认 `light`；要判断的设计、排障、审查用 `hard`。`ultra` 只给真正复杂、重要、策略性的事：ultra 成员不亲自 push、不做简单 / 机械的活（执行、发版、小改、跑腿、常规 coding），只做策略判断与关键决策，其余下派；建 ultra 时同时拉一个 `standard` 进同一个 room 承担执行。也可以直接点模型与 effort。rolepage 里成员节点的多边形边数就是它的档位。
 
-**复杂的活交给 lead，用 plan 记账**：要拆成多阶段、需要 coder 与 reviewer 配合的任务，领主交给一个 lead。lead 用 `plan_create` / `plan_get` / `plan_list` / `plan_update` 维护自己的 plan——一份带依赖的任务 DAG，状态是 `pending` / `in_progress` / `completed` / `canceled`，只有 owner 能写（`revision` 做并发保护）。**daemon 只保存、校验和提醒，从不自动派活或验收**：并行节点怎么安排、验收后怎么推进，都是 owner 自己想。派活时给 `chat_ask` / `delegate` 带 `planId` 只做关联记录；owner 手上还有这个 plan 的未交代 duty 时不会被打扰，闲着而计划没动才被提醒一次。
+**复杂的活交给 lead，用自派步骤记账**：要拆成多阶段、需要 coder 与 reviewer 配合的任务，领主交给一个 lead。lead 用 `plan_create({steps:[{key,text,after?,to?}]})` 把阶段开成给自己的一组 duty——每步就是账本上的一条 duty，`after` 指前面的步骤，前置全 done 之前该步不唤醒，done 后 daemon 恰叫醒一次；改某步用 `chat_ask({amend})`，不做了 `chat_reply canceled`，看进度用 `pending_items`。**daemon 只落账和唤醒，从不自动派活或验收**：并行节点怎么安排、验收后怎么推进，都是 owner 自己想。（旧的 plan 记录与 `plan_get` / `plan_list` / `plan_update` 已退役。）
 
-**克隆**：对 AI 说「克隆个自己去把这三个目录都扫一遍」，分出三个**带着当前上下文**的克隆并行干（`--fork-session`，原成员不受影响，克隆还能再克隆）；也可以生一个白板子成员，顺便换工作区。创建的成员始终归调用者管理；完成后默认保留，要结束只能本人或直属 parent，plan 没了结前不许退役。
+**克隆**：对 AI 说「克隆个自己去把这三个目录都扫一遍」，分出三个**带着当前上下文**的克隆并行干（`--fork-session`，原成员不受影响，克隆还能再克隆）；也可以生一个白板子成员，顺便换工作区。创建的成员始终归调用者管理；完成后默认保留，要结束只能本人或直属 parent。
 
 **名字**
 

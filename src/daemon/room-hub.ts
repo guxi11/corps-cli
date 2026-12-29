@@ -866,19 +866,7 @@ export const createRoomHub = (p: HubPorts) => {
   };
   const resolveFor = (uid: string, explicit?: string): string | undefined => resolveForEx(uid, explicit).for;
 
-  /** 派活的 planId 沿 `for` 继承: 显式写了以显式为准; 没写而 `for` 指的那条行带 planId → 用它 (只是记录, 不推进 DAG);
-   *  `for` 空 / 认不出 / 那条行没有 planId → undefined。 */
-  const planIdVia = (explicit: string | undefined, forMsg: string | undefined): string | undefined => {
-    const own = (explicit ?? "").trim();
-    if (own) return own;
-    if (!forMsg) return undefined;
-    try {
-      const room = p.store.roomOfMsg(forMsg);
-      return (room ? state(room)?.byId.get(forMsg)?.planId : undefined) || undefined;
-    } catch { return undefined; }
-  };
-
-  return { append, amend, write, pump, kick, onIdle, onStop, defaultRoom, turnMsgIds, defaultFor, resolveFor, resolveForEx, planIdVia, pending, isBoundRoom, reconcileAfter, turnRooms, msgRoomsOfSeq };
+  return { append, amend, write, pump, kick, onIdle, onStop, defaultRoom, turnMsgIds, defaultFor, resolveFor, resolveForEx, pending, isBoundRoom, reconcileAfter, turnRooms, msgRoomsOfSeq };
 };
 
 export type RoomHub = ReturnType<typeof createRoomHub>;

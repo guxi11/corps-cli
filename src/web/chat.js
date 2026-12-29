@@ -23,7 +23,7 @@
   var gside = $('#gside'), chWho = $('#ch-who'), chActs = $('#ch-acts');
 
   var W = { at: 0, rooms: [], webMerged: {}, nodes: [], channels: [], uidTargets: {}, chatNames: {}, names: {}, degraded: false };
-  var D = { mode: '', roomId: '', role: '', uid: '', at: 0, msgs: [], notes: [], total: 0, earlier: '', room: null, label: '', members: [], duties: [], verdicts: {}, wizard: null, sessions: [], session: 'all', ledger: true, plans: [], schedules: [], charterBrief: null, stream: null, streamOld: [], streamMore: false, streamSess: '', streamSig: '', stats: null };
+  var D = { mode: '', roomId: '', role: '', uid: '', at: 0, msgs: [], notes: [], total: 0, earlier: '', room: null, label: '', members: [], duties: [], verdicts: {}, wizard: null, sessions: [], session: 'all', ledger: true, schedules: [], charterBrief: null, stream: null, streamOld: [], streamMore: false, streamSess: '', streamSig: '', stats: null };
   var S = { charter: null, selKey: '', charterTop: null, sim: null, gsig: '', gmap: null, elById: null, lines: null, view: 'list' };
   var SIDE_KEY = 'corps.role.side';
   try { if (localStorage.getItem(SIDE_KEY) === 'graph') S.view = 'graph'; } catch (e) { /* 隐私模式 */ }
@@ -2570,28 +2570,6 @@
       (total > items.length ? '<p class="cx-more">另 ' + (total - items.length) + ' 条未列出</p>' : '') + '</div>';
   };
   // 右栏的 Plans 段: 成员名下还在进行 / 暂停的 plan (只读, 数据 = 名册快照 + 名片, 与日程栏同源); 每个 plan 一张小卡 = 标题 · 进度 · 任务清单 (状态徽标 + 「← 前置」), 点标题进完整 DAG。
-  var planSection = function () {
-    var ps = plansForRole().filter(function (p) { return p.state === 'active' || p.state === 'paused'; });
-    if (!ps.length) return '';
-    var card = function (p) {
-      var tasks = p.tasks || [], title = Object.create(null);
-      tasks.forEach(function (t) { title[t.id] = t.title; });
-      var done = tasks.filter(function (t) { return t.status === 'completed'; }).length;
-      var rows = tasks.slice(0, 12).map(function (t) {
-        var deps = (t.dependsOn || []).filter(function (d) { return title[d] !== undefined; });
-        return '<li class="pl-t tk-' + esc(t.status) + '" title="' + esc((TASK_WORD[t.status] || t.status) + ' · ' + t.title) + '"><span class="pl-b">' + esc(TASK_BADGE[t.status] || '•') + '</span>' +
-          '<span class="pl-n">' + esc(t.title) + '</span>' +
-          (deps.length ? '<span class="pl-d" title="前置: ' + esc(deps.map(function (d) { return title[d]; }).join(' / ')) + '">← ' + esc(deps.map(function (d) { return title[d]; }).join(' · ')) + '</span>' : '') + '</li>';
-      }).join('');
-      return '<div class="pl-card plan-state-' + esc(p.state) + '"><button type="button" class="pl-h" data-open-plan title="打开完整任务依赖图"><span class="pl-ti">' + esc(p.title) + '</span>' +
-        '<span class="pl-pg">' + (p.state === 'paused' ? '已暂停 · ' : '') + done + '/' + tasks.length + '</span></button>' +
-        (rows ? '<ol class="pl-ts">' + rows + '</ol>' : '') + (tasks.length > 12 ? '<p class="cx-more">另 ' + (tasks.length - 12) + ' 个任务</p>' : '') + '</div>';
-    };
-    return '<div class="cx-sec"><h3 class="cx-sh" title="成员名下进行中 / 暂停的 plan (只读)">Plans <b>' + ps.length + '</b></h3>' + ps.map(card).join('') + '</div>';
-  };
-  var bindPlanSection = function () {
-    gside.querySelectorAll('[data-open-plan]').forEach(function (el) { el.onclick = function () { setReading(true); setPane('plan'); }; });
-  };
   var drawMemberPanel = function () {
     var w = D.wizard, me = safeName(w.name || w.id), ds = D.debts || { owes: [], owesTotal: 0, owed: [], owedTotal: 0 };
     var owesT = ds.owesTotal || 0, owedT = ds.owedTotal || 0;
@@ -2601,8 +2579,7 @@
       ? '<div class="cx-sec"><div class="cx-clean" title="欠的 0 · 派出的 0"><span class="cx-clean-ic" aria-hidden="true">✓</span><span class="cx-clean-tx"><b>两清</b> · 手上没有未交代的事</span></div></div>'
       : debtGroup('欠的', '处理人是该成员、还没交代的账 (跨 room)', ds.owes || [], owesT, function (x) { return duOfDebt(x, true, me); }, '没有欠着的事') +
         debtGroup('派出的', '提问人是该成员、对方还没交代的账 (跨 room)', ds.owed || [], owedT, function (x) { return duOfDebt(x, false, me); }, '没有派出去的事'));
-    html += planSection();
-    if (putBody('member', html)) { bindDutyJumps(); bindPlanSection(); }
+    if (putBody('member', html)) bindDutyJumps();
     return '';
   };
   // 壳: 决定画不画、画哪种、收没收起; 内容由各模式的 draw* 写进 #cx-body。
@@ -2690,7 +2667,7 @@
     var go = s.kind === 'dispatch' && s.room && s.msg ? '<button type="button" class="px-go" data-room="' + esc(s.room) + '" data-msg="' + esc(s.msg) + '" title="打开派活的那个 room">↗</button>' : '';
     var open = !!PX.open[s.id];
     return '<li class="px-step k-' + esc(s.kind) + ' st-' + esc(s.state) + (open ? ' open' : '') + '" data-use="' + esc(s.id) + '"' + (s.turn ? ' data-turn="' + esc(s.turn) + '"' : '') + '>' +
-      '<div class="px-row" role="button"' + (s.full ? ' title="' + esc(s.full) + '"' : '') + ' tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '"><span class="px-k" title="' + esc(KIND_WORD[s.kind] || '') + '">' + esc(KIND_WORD[s.kind] || '') + '</span>' + main + dur + st + go + '</div>' +
+      '<div class="px-row" role="button"' + (s.full ? ' title="' + esc(s.full) + '"' : '') + ' tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '"><span class="px-k" role="img" title="' + esc(KIND_WORD[s.kind] || '') + '" aria-label="' + esc(KIND_WORD[s.kind] || '') + '"></span>' + main + dur + st + go + '</div>' +
       '<div class="px-body"' + (open ? '' : ' hidden') + '>' + (open ? (PX.body[s.id] !== undefined ? PX.body[s.id] : '<div class="rv-none">加载中…</div>') : '') + '</div></li>';
   };
   var ipSum = function (d) { return d.live ? '<span class="px-live">进行中</span> · ' + d.steps.length + ' 步' : (d.line ? esc(d.line) : d.steps.length + ' 步'); };
@@ -3431,31 +3408,19 @@
   var roleNodeName = function () { return (D.wizard && D.cardRole === D.role && D.wizard.name) || (nodeOf(D.role) || {}).name || D.role; };
   var canOpen = function (n) { return !!n; };
   var openNode = function (target) { if (target) goRole(target); };
-  // 两处数据源都认: 名册快照 (world, 每 6s 一次) 与这一页刚取的名片 (api/wizard)。
-  // 同一份 plan 取 revision 大的那版 —— 免得晚到的旧回包把新状态盖回去。
-  var plansForRole = function () {
-    var by = {};
-    (W.plans || []).filter(function (p) { return isRoleId(p.owner); }).forEach(function (p) { by[p.id] = p; });
-    (D.plans || []).forEach(function (p) {
-      var old = by[p.id];
-      if (!old || (p.revision || 0) >= (old.revision || 0)) by[p.id] = p;
-    });
-    return Object.keys(by).map(function (id) { return by[id]; }).sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
-  };
   // world 快照里有全量定时任务 (带 gate / 出错); 它还没到手时才退回名片里那几列。
   var schedulesForRole = function () {
     var pool = (W.schedules || []).length ? W.schedules : (D.schedules || []);
     return pool.filter(function (x) { return isRoleId(x.owner || x.createdBy || x.target); })
       .sort(function (a, b) { return (a.nextAt || 0) - (b.nextAt || 0); });
   };
-  // 名片那一行字: 下一枪几点 / 几个计划; 定时出错就改写成出错数 (染红)。
+  // 名片那一行字: 下一枪几点; 定时出错就改写成出错数 (染红)。
   var planFact = function () {
-    var ss = schedulesForRole(), ps = plansForRole();
+    var ss = schedulesForRole();
     var bad = ss.filter(broken);
-    var txt = [bad.length ? '日程 ⚠ ' + bad.length + ' 出错' : ss.length ? '日程 ' + fmtDayClock(ss[0].nextAt).replace(/^今天 /, '') : '',
-      ps.length ? ps.length + ' 个计划' : ''].filter(Boolean).join(' · ') || '日程与计划';
-    var detail = [ss.length ? ss.length + ' 条定时' : '', ps.length ? ps.length + ' 个计划' : ''].filter(Boolean).join(' · ');
-    return ['📅', txt, (detail ? detail + ' · ' : '') + '点开看日程与计划', 'plan', bad.length ? 'bad' : ''];
+    var txt = bad.length ? '日程 ⚠ ' + bad.length + ' 出错' : ss.length ? '日程 ' + fmtDayClock(ss[0].nextAt).replace(/^今天 /, '') : '日程';
+    var detail = ss.length ? ss.length + ' 条定时' : '';
+    return ['📅', txt, (detail ? detail + ' · ' : '') + '点开看日程', 'plan', bad.length ? 'bad' : ''];
   };
   // 对话 / 日程两栏互斥: 日程是当前 role 的另一面, 左栏 (room 列表) 留着。
   var resetPane = function () {
@@ -3463,7 +3428,6 @@
     thread.hidden = false;
     if (planEl && planEl.parentNode) planEl.parentNode.hidden = true;
     if (statsEl && statsEl.parentNode) statsEl.parentNode.hidden = true;
-    if (taskDetail && taskDetail.classList.contains('on')) hideTaskDetail();
   };
   var setPane = function (v) {
     if (v === 'plan' || v === 'stats') {
@@ -3968,20 +3932,6 @@
     '</div>';
   };
   var PLAN_OPEN = {};
-  // plan 节点状态徽标的字形: ○ 未动 / ◔ 进行 / ✓ 完 / ✕ 取消 —— 形状先分态, 颜色只是加强 (色弱可辨)。
-  var TASK_BADGE = { pending: '○', in_progress: '◔', completed: '✓', canceled: '✕' };
-  var TASK_WORD = { pending: '待处理', in_progress: '进行中', completed: '已完成', canceled: '已取消' };
-  var planOwnerNode = function (p) {
-    return (W.nodes || []).filter(function (n) { return n.target === p.owner; })[0] || null;
-  };
-  // 执行者解析: task.executor (wizard 全局名字, 带不带点都行, 大小写不敏感) → world 节点;
-  // 没写 → plan owner (owner: true, 展示时淡一档并标 owner); 写了但名册里认不出 → 保留名字纯文本, 不造头像。
-  var executorOf = function (t, ownerNode) {
-    if (!t.executor) return { node: ownerNode, owner: true, name: '' };
-    var want = String(t.executor).replace(/^\./, '').toLowerCase();
-    var hit = (W.nodes || []).filter(function (n) { return String(n.name || '').replace(/^\./, '').toLowerCase() === want; })[0] || null;
-    return { node: hit, owner: false, name: String(t.executor).replace(/^\./, '') };
-  };
   var taskHTML = function (x) {
     var lines = String(x.prompt || '').split('\n');
     var head = x.note || lines[0];
@@ -4008,119 +3958,9 @@
     '</article>';
   };
 
-  var drawPlanEdges = function (innerGraph) {
-    if (!innerGraph) return;
-    var svg = innerGraph.querySelector('.plan-edges');
-    var nodes = innerGraph.querySelectorAll('.plan-node');
-    if (!svg) return;
-    while (svg.firstChild) svg.removeChild(svg.firstChild);
-    var byId = Object.create(null), bounds = innerGraph.getBoundingClientRect();
-    Array.prototype.forEach.call(nodes, function (node) {
-      var box = node.getBoundingClientRect();
-      // 自上而下: 锚点是节点的下沿/上沿中点 —— 边从上游底部垂到下游顶部。
-      byId[node.getAttribute('data-task-id')] = {
-        cx: box.left + box.width / 2 - bounds.left,
-        bottom: box.bottom - bounds.top,
-        top: box.top - bounds.top
-      };
-    });
-    // 尺寸只看 inner 自身 (clientWidth/Height 已含 padding, 且 width:max-content 时就是内容宽):
-    // 不能用 scrollWidth —— svg 是 inner 的绝对定位子元素, 它自己的溢出会反过来把 scrollWidth 撑住,
-    // 缩窗后 svg 就粘在旧宽度上, 图盒出现一段滚不到底的空白。
-    var width = innerGraph.clientWidth;
-    var height = innerGraph.clientHeight;
-    svg.setAttribute('width', width); svg.setAttribute('height', height); svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
-    var markerId = 'plan-arrow-' + Array.prototype.indexOf.call(planEl.querySelectorAll('.plan-graph-inner'), innerGraph);
-    var defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
-    var marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
-    marker.setAttribute('id', markerId); marker.setAttribute('viewBox', '0 0 8 8'); marker.setAttribute('refX', '7'); marker.setAttribute('refY', '4'); marker.setAttribute('markerWidth', '5.5'); marker.setAttribute('markerHeight', '5.5'); marker.setAttribute('orient', 'auto');
-    var tip = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    tip.setAttribute('d', 'M0 0L8 4L0 8Z'); tip.setAttribute('class', 'plan-arrow-tip'); marker.appendChild(tip); defs.appendChild(marker); svg.appendChild(defs);
-    Array.prototype.forEach.call(nodes, function (node) {
-      var target = byId[node.getAttribute('data-task-id')];
-      var dependencies = [];
-      try { dependencies = JSON.parse(node.getAttribute('data-depends-on') || '[]'); } catch (e) { }
-      dependencies.forEach(function (dependency) {
-        var source = byId[dependency];
-        if (!source || !target) return;
-        var x1 = source.cx, x2 = target.cx, y1 = source.bottom, y2 = target.top, bend = Math.max(18, (y2 - y1) * 0.42);
-        var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        path.setAttribute('d', 'M' + x1 + ' ' + y1 + ' C' + x1 + ' ' + (y1 + bend) + ' ' + x2 + ' ' + (y2 - bend) + ' ' + x2 + ' ' + y2);
-        path.setAttribute('class', 'plan-edge'); path.setAttribute('marker-end', 'url(#' + markerId + ')'); svg.appendChild(path);
-      });
-    });
-  };
-  var planResizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(function (entries) {
-    entries.forEach(function (entry) { drawPlanEdges(entry.target.querySelector('.plan-graph-inner')); });
-  });
-  var redrawPlanEdges = function () {
-    if (!planEl) return;   // 没有日程栏的壳 (测试 fixture) 里窗口缩放也不该抛错
-    planEl.querySelectorAll('.plan-graph-inner').forEach(drawPlanEdges);
-  };
-  window.addEventListener('resize', redrawPlanEdges);
-
-  // ── 任务详情浮层: 卡片被压到一眼可扫, 详尽信息 (描述/依赖/进度/结果/执行者/计划账) 都在这里。
-  //    每一节都有真实数据才渲染; 没有的字段整节不出。backdrop / ✕ / Esc 三种关法。 ──
-  var taskDetail = null;
-  var hideTaskDetail = function () {
-    if (!taskDetail || !taskDetail.classList.contains('on')) return;
-    taskDetail.classList.remove('on');
-    document.removeEventListener('keydown', taskDetail._esc);
-  };
-  var showTaskDetail = function (p, t) {
-    if (!taskDetail) {
-      taskDetail = document.createElement('div');
-      taskDetail.className = 'task-detail';
-      taskDetail.innerHTML = '<div class="td-backdrop"></div><div class="td-card" role="dialog" aria-modal="true" aria-label="任务详情"></div>';
-      taskDetail.querySelector('.td-backdrop').onclick = hideTaskDetail;
-      document.body.appendChild(taskDetail);
-    }
-    var badge = function (s) {
-      return '<span class="task-badge tb-' + esc(s) + '">' + esc(TASK_BADGE[s] || '•') + ' ' + esc(TASK_WORD[s] || s) + '</span>';
-    };
-    var tasksById = Object.create(null);
-    (p.tasks || []).forEach(function (x) { tasksById[x.id] = x; });
-    var known = function (id) { return Object.prototype.hasOwnProperty.call(tasksById, id); };
-    var li = function (x) { return '<li>' + badge(x.status) + '<span title="' + esc(x.title) + '">' + esc(x.title) + '</span></li>'; };
-    var ups = (t.dependsOn || []).filter(known).map(function (id) { return li(tasksById[id]); });
-    var downs = (p.tasks || []).filter(function (x) { return (x.dependsOn || []).indexOf(t.id) >= 0; }).map(li);
-    var ex = executorOf(t, planOwnerNode(p));
-    var planState = { active: '进行中', paused: '已暂停', completed: '已完成', canceled: '已取消' }[p.state] || p.state;
-    var exBody = ex.node
-      ? '<div class="td-ex">' + wizChip(ex.node.target) + (ex.owner ? '<i class="ex-mark" title="未指派执行者, 显示 plan owner">· owner</i>' : '') + '</div>' +
-        '<div class="td-ex-meta">' + [
-          ex.node.model ? '<span title="模型 ' + esc(ex.node.model) + '">' + esc(ex.node.model) + '</span>' : '',
-          ex.node.ctx ? '<span title="上下文 — 最近一次请求送入的 input + 缓存">📄 ' + esc(fmtTok(ex.node.ctx)) + '</span>' : '',
-        ].filter(Boolean).join('<i class="pn-dot">·</i>') + '</div>'
-      : (ex.name ? '<div class="td-ex-plain" title="执行者名字此刻不在 world 名册">' + esc(ex.name) + '</div>' : '');
-    var sec = function (h, body) { return body ? '<div class="td-sec"><h5>' + h + '</h5>' + body + '</div>' : ''; };
-    taskDetail.querySelector('.td-card').innerHTML =
-      '<button class="td-close" aria-label="关闭详情">✕</button>' +
-      '<h4 title="' + esc(t.title) + '">' + esc(t.title) + '</h4>' +
-      '<div class="td-row">' + badge(t.status) +
-        (p.state === 'paused' ? '<span class="td-pause" title="整个 plan 暂停中">计划已暂停' + (p.reason ? ' · ' + esc(p.reason) : '') + '</span>' : '') + '</div>' +
-      sec('执行者', exBody) +
-      sec('上游依赖', ups.length ? '<ul>' + ups.join('') + '</ul>' : '') +
-      sec('下游任务', downs.length ? '<ul>' + downs.join('') + '</ul>' : '') +
-      sec('描述', t.description ? '<p>' + esc(t.description) + '</p>' : '') +
-      sec('进度', t.progress ? '<p>' + esc(t.progress) + '</p>' : '') +
-      sec('结果', t.result ? '<p>' + esc(t.result) + '</p>' : '') +
-      '<div class="td-foot" title="task 本身不记时间, 这里是 plan 一级的账">计划 ' + esc(p.title) + ' · ' + esc(planState) + ' · r' + esc(p.revision) +
-        ' · 更新 ' + esc(fmtDayClock(p.updatedAt)) + ' · 创建 ' + esc(fmtDayClock(p.createdAt)) + '</div>';
-    var card = taskDetail.querySelector('.td-card');
-    card.querySelector('.td-close').onclick = hideTaskDetail;
-    card.querySelectorAll('.wchip.go').forEach(function (c) {
-      c.onclick = function (ev) { ev.stopPropagation(); hideTaskDetail(); openNode(c.getAttribute('data-t')); };
-    });
-    taskDetail._esc = function (e) { if (e.key === 'Escape') hideTaskDetail(); };
-    document.addEventListener('keydown', taskDetail._esc);
-    taskDetail.classList.add('on');
-  };
-
-  // 日程与只读 plans 跟着 wizard owner 走。
+  // 日程跟着 wizard owner 走。
   var renderPlan = function () {
     var ss = schedulesForRole();
-    var ps = plansForRole();
     var bad = ss.filter(broken);
     var next = ss[0];
     var stat = function (k, v, sub, tone) {
@@ -4132,92 +3972,7 @@
       (bad.length ? stat('出错', bad.length, '见下方红色卡片', 'bad') : '') +
     '</div>';
 
-    var planCards = ps.length ? ps.map(function (p) {
-      var state = { active: '进行中', paused: '已暂停', completed: '已完成', canceled: '已取消' }[p.state] || p.state;
-      var tasks = p.tasks || [];
-      var taskTitles = Object.create(null);
-      tasks.forEach(function (task) { taskTitles[task.id] = task.title; });
-      var completed = tasks.filter(function (task) { return task.status === 'completed'; }).length;
-      var canceled = tasks.filter(function (task) { return task.status === 'canceled'; }).length;
-      var pending = tasks.filter(function (task) { return task.status === 'pending'; }).length;
-      var inProgress = tasks.filter(function (task) { return task.status === 'in_progress'; }).length;
-      var outgoing = Object.create(null), degree = Object.create(null), rank = Object.create(null);
-      tasks.forEach(function (task) { outgoing[task.id] = []; degree[task.id] = 0; rank[task.id] = 0; });
-      tasks.forEach(function (task) {
-        (task.dependsOn || []).forEach(function (id) {
-          if (!Object.prototype.hasOwnProperty.call(degree, id)) return;
-          outgoing[id].push(task.id); degree[task.id]++;
-        });
-      });
-      var ready = tasks.filter(function (task) { return degree[task.id] === 0; }).map(function (task) { return task.id; });
-      for (var qi = 0; qi < ready.length; qi++) {
-        var id = ready[qi];
-        outgoing[id].forEach(function (next) {
-          rank[next] = Math.max(rank[next], rank[id] + 1);
-          degree[next]--;
-          if (!degree[next]) ready.push(next);
-        });
-      }
-      var layers = [];
-      tasks.forEach(function (task) { (layers[rank[task.id]] || (layers[rank[task.id]] = [])).push(task); });
-      // 节点上的 model / ctx 与执行者: task.executor 优先 (executorOf), 没写 / 解不出退 plan owner;
-      // world 节点里没有它、或它没有带 usage 的轮次, 对应项就不渲染, 不造假值。
-      var ownerNode = planOwnerNode(p);
-      // 同层排序 (barycenter): 节点尽量落在它的上游正下方 —— 边更接近竖直、少交叉少穿字。
-      var above = Object.create(null);
-      layers.forEach(function (items, li) {
-        if (li) {
-          var idx = Object.create(null);
-          items.forEach(function (t, i) { idx[t.id] = i; });
-          var bar = function (t) {
-            var ds = (t.dependsOn || []).filter(function (d) { return above[d] !== undefined; });
-            return ds.length ? ds.reduce(function (s, d) { return s + above[d]; }, 0) / ds.length : idx[t.id];
-          };
-          items.sort(function (a, b) { return bar(a) - bar(b) || idx[a.id] - idx[b.id]; });
-        }
-        items.forEach(function (t, i) { above[t.id] = i; });
-      });
-      var graph = tasks.length ? '<div class="plan-graph" data-plan="' + esc(p.id) + '" role="region" aria-label="' + esc(p.title) + ' 任务依赖图，可滚动">' +
-        '<div class="plan-graph-inner"><svg class="plan-edges" aria-hidden="true"></svg><div class="plan-layers">' +
-        layers.map(function (items) {
-          return '<div class="plan-layer">' + items.map(function (t) {
-            var status = TASK_WORD[t.status] || t.status;
-            var glyph = TASK_BADGE[t.status] || '•';
-            var deps = (t.dependsOn || []).filter(function (dep) { return Object.prototype.hasOwnProperty.call(taskTitles, dep); });
-            var ex = executorOf(t, ownerNode);
-            // 第一行 meta: 徽标 | 执行者 | model·ctx (右对齐, 弹性收缩); 第二行: 标题 (两行截断)。
-            var exEl = ex.node
-              ? wizChip(ex.node.target) + (ex.owner ? '<i class="ex-mark" title="未指派执行者, 显示 plan owner">· owner</i>' : '')
-              : (ex.name ? '<span class="pn-ex-plain" title="执行者名字此刻不在 world 名册">' + esc(ex.name) + '</span>' : '');
-            var mcParts = ex.node ? [
-              ex.node.model ? '<span class="pn-model">' + esc(ex.node.model) + '</span>' : '',
-              ex.node.ctx ? '<span class="pn-ctx">ctx ' + esc(fmtTok(ex.node.ctx)) + '</span>' : '',
-            ].filter(Boolean) : [];
-            var mcTitle = ex.node ? [
-              ex.node.model ? '模型 ' + ex.node.model : '',
-              ex.node.ctx ? '上下文 ' + fmtTok(ex.node.ctx) + ' (最近一次请求送入的 input + 缓存)' : '',
-            ].filter(Boolean).join(' · ') : '';
-            // 卡片只留一眼可扫的两行 —— 其余 (描述/依赖/进度/结果/时间) 在详情浮层。
-            return '<article class="plan-node task-' + esc(t.status) + '" data-task-id="' + esc(t.id) + '" data-plan="' + esc(p.id) + '" data-depends-on="' + esc(JSON.stringify(deps)) + '" tabindex="0" role="button" aria-label="查看任务 ' + esc(t.title) + ' 详情">' +
-              '<div class="pn-meta">' +
-                '<span class="task-badge tb-' + esc(t.status) + '" title="' + esc(status) + '">' + esc(glyph) + ' ' + esc(status) + '</span>' +
-                (exEl ? '<span class="pn-ex' + (ex.owner ? ' is-owner' : '') + '">' + exEl + '</span>' : '') +
-              '</div>' +
-              '<b class="pn-title" title="' + esc(t.title) + '">' + esc(t.title) + '</b>' +
-              // footer 永远渲染: 没有 model/ctx 就留空行 —— 空行仍占位 (min-height), 保证同层卡片等高、
-              // 注脚分隔线在同层各卡同一高度; 不编占位值。
-              '<div class="pn-foot"' + (mcTitle ? ' title="' + esc(mcTitle) + '"' : '') + '>' + (mcParts.length ? mcParts.join('<i class="pn-sep">·</i>') : '') + '</div>' +
-            '</article>';
-          }).join('') + '</div>';
-        }).join('') + '</div></div></div>' : '<div class="pempty plan-graph-empty">任务图为空 · 完成 0 / 0 · 取消 0</div>';
-      return '<article class="tcard plan-state-' + esc(p.state) + '"><div class="plan-main"><h3>' + esc(p.title) + '<span class="tag plan-state-tag">' + esc(state) + ' · r' + esc(p.revision) + '</span></h3>' +
-        '<div class="pid">' + esc(p.id) + '</div>' +
-        (p.description ? '<p>' + esc(p.description) + '</p>' : '') +
-        (p.state === 'paused' && p.reason ? '<p class="plan-reason">暂停原因：' + esc(p.reason) + '</p>' : '') +
-        '<div class="plan-counts">完成 ' + completed + ' / ' + tasks.length + ' · 取消 ' + canceled + ' · 进行中 ' + inProgress + ' · 待处理 ' + pending + '</div>' +
-        '<div class="plan-graph-note">箭头从前置任务指向依赖它的任务 · 根在上、依赖逐层向下 · 点击节点看详情</div>' + graph + '</div></article>';
-    }).join('') : '<div class="pempty">' + esc(roleNodeName()) + ' 名下没有 plans</div>';
-    var html = stats + '<section class="psec"><h3>Plans<span>' + ps.length + '</span></h3>' + planCards + '</section>' +
+    var html = stats +
       '<section class="psec">' +
         '<h3>定时任务<span>' + ss.length + '</span></h3>' +
         (ss.length ? renderStrip(ss) + bad.concat(ss.filter(function (x) { return !broken(x); })).map(taskHTML).join('')
@@ -4226,37 +3981,10 @@
     // 心跳每 3s 重画一次 —— 没变就不碰 DOM (展开着的 prompt、悬停的提示都留着)。
     if (planEl._html === html) return;
     planEl._html = html;
-    // 整块替换会连滚动位置一起丢掉: 节点上的 ctx / 「几分钟前」这类值下一拍就可能变, html 一变就重建,
-    // 用户滚到一半的 DAG (或整页) 被拽回顶部 —— 看起来就是图每轮都在自己漂。节点位置本身由层级 CSS 决定,
-    // 同一份 plan 的 id / 依赖不变时布局不会变, 所以这里只把两份滚动偏移原样放回去; 换 plan 或新增节点才从头上看。
-    var pageScroll = planEl.scrollTop;
-    var graphScroll = {};
-    planEl.querySelectorAll('.plan-graph').forEach(function (gg) {
-      graphScroll[gg.getAttribute('data-plan') || ''] = [gg.scrollLeft, gg.scrollTop];
-    });
     planEl.innerHTML = html;
-    planEl.scrollTop = pageScroll;
-    planEl.querySelectorAll('.plan-graph').forEach(function (gg) {
-      var s = graphScroll[gg.getAttribute('data-plan') || ''];
-      if (s) { gg.scrollLeft = s[0]; gg.scrollTop = s[1]; }
-    });
-    if (planResizeObserver) {
-      planResizeObserver.disconnect();
-      planEl.querySelectorAll('.plan-graph').forEach(function (graph) { planResizeObserver.observe(graph); });
-    }
-    // 边按节点的实际盒位置现画; 重建后同步画一次, 不等 ResizeObserver 的那一拍 (否则中间有一帧没有箭头)。
-    redrawPlanEdges();
     planEl.querySelectorAll('.wchip.go').forEach(function (c) {
       c.onclick = function (ev) { ev.stopPropagation(); openNode(c.getAttribute('data-t')); };
     });
-    planEl.querySelectorAll('.plan-node').forEach(function (n) {
-      n.onclick = function () {
-        var p = ps.filter(function (x) { return x.id === n.getAttribute('data-plan'); })[0];
-        var t = p && (p.tasks || []).filter(function (x) { return x.id === n.getAttribute('data-task-id'); })[0];
-        if (p && t) showTaskDetail(p, t);
-      };
-    });
-    redrawPlanEdges();
     planEl.querySelectorAll('.pprompt').forEach(function (d) {
       d.ontoggle = function () { PLAN_OPEN[d.getAttribute('data-id')] = d.open; planEl._html = ''; };
     });
@@ -4328,7 +4056,7 @@
     var born = w.bornAt || (D.sessions || []).reduce(function (m, s) { return s.start && (!m || s.start < m) ? s.start : m; }, 0);
     var cb = D.charterBrief;
     // 日程排最后, 可点: 名下排了什么 (main 的口径 —— 名片是这一栏唯一的入口)。
-    var pf = schedulesForRole().length || plansForRole().length ? planFact() : null;
+    var pf = schedulesForRole().length ? planFact() : null;
     // lead / 聪明程度在名册快照 (world) 的节点上; 快照还没到 (svr 刚重启) 时 nodeOf 给的占位没有这两项, 名片就不画。
     var nd = nodeOf(w.id);
     var facts = [
@@ -4547,7 +4275,7 @@
   // 选中 room 时消息来自 /api/room, 名片仍要 role 的 —— 只取这一份。D.cardRole = 这份名片属于哪个 role。
   var applyCard = function (r) {
     D.wizard = r.role; D.uid = r.uid || ''; D.ledger = r.ledger !== false;
-    D.plans = r.plans || []; D.schedules = r.schedules || []; D.charterBrief = r.charter || null; D.stats = r.stats || null;
+    D.schedules = r.schedules || []; D.charterBrief = r.charter || null; D.stats = r.stats || null;
     D.debts = r.debts || null; D.doing = r.doing || null;
     D.sessions = r.sessions || []; D.at = r.at; D.recvAt = Date.now(); D.cardRole = D.role; S.cardAt = Date.now();
   };
@@ -4691,7 +4419,7 @@
   var adoptRole = function (role) {
     if (!role || role === D.role || (D.wizard && D.cardRole === D.role && role === D.wizard.id)) return false;
     S.charter = null; resetPane();
-    D.role = role; D.plans = []; D.schedules = []; D.stats = null;
+    D.role = role; D.schedules = []; D.stats = null;
     loadWorld();
     rolebar(); renderUsage();   // 名片 (rolebar) 还是旧人的 → 按名册先画新人的名字占位
     return true;
@@ -5007,12 +4735,12 @@
       S.worldTag = !r.degraded && r.etag ? { role: wrole, etag: r.etag } : null;
       S.worldSec = !r.degraded && r.tags ? { role: wrole, parts: Object.keys(r.tags).reduce(function (o, k) { if (r[k] !== undefined) o[k] = { tag: r.tags[k], val: r[k] }; return o; }, {}) } : null;
       // 日程栏要的 plans / 定时任务: 名册快照里就是全量 (带 gate 与出错), 每 6s 一次, 开着就看得到最新。
-      W.plans = r.plans || []; W.schedules = r.schedules || [];
+      W.schedules = r.schedules || [];
       renderSide();
       // 选中 room 时名片不随 /api/wizard 轮询: 跟着 world 这一拍刷新, 但名片本身不常变 (card=1 服务端要算名录 / 用量 / 宪章), 30s 一次足够; 换 role 时由 loadRoom 即时补取。
       if (D.roomId && D.role && Date.now() - (S.cardAt || 0) > 30000) loadCard();
       if (S.pane === 'plan') { renderPlan(); return r; }
-      if (ctxMode() === 'member') renderGraphSide();   // 右栏的 Plans 段读 W.plans: world 这一拍到了就补画 (内容没变 putBody 不碰 DOM)
+      if (ctxMode() === 'member') renderGraphSide();
       return r;
     }).catch(function () { if (wgen === S.worldGen) worldReq = null; });
     return worldReq;
@@ -5933,6 +5661,12 @@
       if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !comp && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendWeb(); }
     });
     window.addEventListener('resize', growComposer);
+    // 键盘弹起: visualViewport 比布局视口矮出一截 (>120px) 即视为弹起, 此时去掉 safe-area 垫高 (.kb-up)
+    var vv = window.visualViewport;
+    if (vv) {
+      var kbSync = function () { webEl.classList.toggle('kb-up', window.innerHeight - vv.height > 120); };
+      vv.addEventListener('resize', kbSync); kbSync();
+    }
   };
   // 点击分发: 入口 / 输入区 / 对话按钮 / 回复按钮都是 data-web 动作, 一处委托 (顶栏、名片、成员栏、消息行重画后仍有效)。
   var openChatReq = function (payload, btn, onOk) {

@@ -13,7 +13,6 @@ import { baseOfKey, labelFor, stripSigil, tagOfKey } from "./session-label.js";
 import { ctxNow, isTurn, staleAt, isGhostTurn } from "./chat-view.js";
 import { stripReminders } from "./reminder.js";
 import type { CharterLineage, CharterRecord, DetailRecord, TurnDetailRecord, TurnItem } from "./detail-store.js";
-import type { PlanRecord } from "./plan.js";
 import type { RoomFact } from "./room-view.js";
 import { smartsOf, type Smarts } from "./smarts.js";
 import { stripMdMarks } from "./std.js";
@@ -103,7 +102,8 @@ export interface WorldFactWeixin { base: string; state: "live" | "expired"; last
 
 export interface WorldFacts {
   wizards: readonly WorldFactWizard[];
-  plans: readonly PlanRecord[];
+  /** 退役 (plan → duty 统一): 恒为 []; 字段留着只因旧 svr 的 facts 校验要 Array.isArray(f.plans)。 */
+  plans: readonly never[];
   schedules: readonly WorldFactSchedule[];
   /** base → 聊天名; 没起名的不在表里。 */
   chatNames: Readonly<Record<string, string>>;
@@ -239,7 +239,7 @@ export interface WorldView {
   /** uid → target: 前端拿它把 room 成员 id 对到节点上。 */
   uidTargets: Record<string, string>;
   nodes: WorldNode[];
-  plans: PlanRecord[];
+  plans: never[];
   schedules: WorldFactSchedule[];
   /** 注册表缺席 (svr 独立部署) —— 前端据此说明「只画观测到的往来」。 */
   degraded: boolean;
@@ -472,7 +472,6 @@ export const buildWorld = (
   const linked = new Set(edges.flatMap((e) => [e.from, e.to]));
   const pinned = new Set([
     ...linked,
-    ...facts.plans.filter((p) => p.state === "active" || p.state === "paused").map((p) => p.owner),
     ...facts.schedules.flatMap((x) => [x.target, x.owner].filter(Boolean)),
   ]);
   const relevant = (n: WorldNode): boolean =>
@@ -488,7 +487,7 @@ export const buildWorld = (
     uidTargets: Object.fromEntries(uidTarget),
     nodes: shown.sort((a, b) => b.lastTs - a.lastTs)
       .map((n) => ({ ...n, rels: [...(rels.get(n.target) ?? [])].filter((x) => shownIds.has(x)) })),
-    plans: [...facts.plans].sort((a, b) => b.updatedAt - a.updatedAt),
+    plans: [],
     schedules: [...facts.schedules].sort((a, b) => a.nextAt - b.nextAt),
     degraded: !!facts.absent,
   };

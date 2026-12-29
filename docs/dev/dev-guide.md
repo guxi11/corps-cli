@@ -82,7 +82,7 @@
 **d. 读模型与显示**
 
 - [shared/room.ts](../../src/shared/room.ts) `renderMsgLine`: 注入头 / `room_read` 一行的样子 (只给模型看; 读侧不解析回来当事实)。想让模型看见新字段在这里加。
-- [shared/room-view.ts](../../src/shared/room-view.ts): `toRoomMsg` 是**字段白名单**, 线上形状 `RoomMsg` 没有的字段 rolepage 看不到 (`for` / `after` / `planId` / `interrupt` 目前就不在)。要显示就同时改 `RoomMsg` + `toRoomMsg`。`renderRoomRead` 渲染 `room_read`; `buildRoomFact` 出 room 卡; `dutyFacts` 出待办。
+- [shared/room-view.ts](../../src/shared/room-view.ts): `toRoomMsg` 是**字段白名单**, 线上形状 `RoomMsg` 没有的字段 rolepage 看不到 (`for` / `after` / `interrupt` 目前就不在)。要显示就同时改 `RoomMsg` + `toRoomMsg`。`renderRoomRead` 渲染 `room_read`; `buildRoomFact` 出 room 卡; `dutyFacts` 出待办。
 - 前端 [web/chat.js](../../src/web/chat.js): `KIND_TAG` (kind → 中文标签, 缺了就没标签) 与 `DUTY_KIND`。路由在 [shared/chat-http.ts](../../src/shared/chat-http.ts) (`/api/room`、`/api/world` …), daemon 与独立 svr 共用; svr 是另一个进程, 通过 POST 收 `WorldFacts` ([shared/world.ts](../../src/shared/world.ts)), 新 room 级字段要进 `WorldFacts` 才到得了 svr。
 - 其它按 `kind` / `sys` 扫账本的消费者: [daemon/room-overdue.ts](../../src/daemon/room-overdue.ts)、[daemon/room-watchdog.ts](../../src/daemon/room-watchdog.ts)、[daemon/notices.ts](../../src/daemon/notices.ts) — 新行是否应被它们计入 (逾期 / 活动), 自己 grep 一遍。
 

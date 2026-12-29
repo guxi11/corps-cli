@@ -39,10 +39,10 @@ assert.ok(!hasHeading(charter, "## 怎么干活: 编排"), "普通成员不带�
 assert.ok(!hasHeading(charter, "## 我是这个 room 的 host (L1)"), "普通成员不带 host 章");
 assert.ok(!hasHeading(charter, "## 我是这件活的 lead"), "普通成员不带 lead 章");
 assert.ok(!charter.includes("建 ultra 时必须同时拉一个 standard"), "普通成员不带 ultra 配对规则");
-for (const tool of ["delegate", "route_candidates", "plan_create", "plan_update", "room_approve", "room_name", "room_bind", "room_unbind"]) {
+for (const tool of ["delegate", "route_candidates", "plan_create", "room_approve", "room_name", "room_bind", "room_unbind"]) {
   assert.ok(!charter.includes(tool), `executor charter must not advertise dispatch/host tool: ${tool}`);
 }
-for (const tool of ["delegate", "route_candidates", "plan_create", "plan_update"]) {
+for (const tool of ["delegate", "route_candidates", "plan_create"]) {
   assert.ok(lead.includes(tool), `lead charter must advertise dispatch tool: ${tool}`);
   assert.ok(host.includes(tool), `host charter must advertise dispatch tool: ${tool}`);
 }
@@ -163,6 +163,10 @@ const charterExempt: Record<string, string> = {
   onboard_bind: "onboarding guide only",
   // 只给 room 的 monitor 用, 见 daemon/wizard.ts MONITOR_TOOLS + renderMonitorCharter
   room_activate: "room monitor only",
+  // plan 记录已退役, 三个桩只为在跑 pane 缓存的 schema; 不进任何宪章 (daemon 回「已退役」)。
+  plan_get: "retired stub",
+  plan_list: "retired stub",
+  plan_update: "retired stub",
 };
 {
   const registered = await toolNames();

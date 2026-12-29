@@ -104,7 +104,7 @@ assert.equal(openDuties(st()).some((d) => d.msg === s2.id), false);
   assert.deepEqual(hitsAt(child.at + 130 * 60_000), [child.id], "只催子件: 根 / 步骤 1 因为下游开着不催, 步骤 2 排队中不催");
   const board = (d: typeof step2): boolean => overdueStateOf(s, openDuties(s).find((x) => x.msg === d.id)!, step2.at + 500 * 60_000, O, () => true, buildDescendantActivity([s]), buildOpenChildDuties([s]), buildClosedDone([s])).overdue;
   assert.equal(board(step2), false, "看板: 排队中的自派步骤不显示已超时");
-  const ctx = { descendant: buildDescendantActivity([s]), openChild: buildOpenChildDuties([s]), closedDone: buildClosedDone([s]), planActive: () => false };
+  const ctx = { descendant: buildDescendantActivity([s]), openChild: buildOpenChildDuties([s]), closedDone: buildClosedDone([s]) };
   const O2 = { minIdleMs: 60 * 60_000, humanWaitMs: 60 * 60_000 };
   assert.deepEqual(staleDutyDue(s, child.at + 48 * 3_600_000, O2, ctx).map((h) => h.duty.msg), [child.id], "stale-gc 只收子件, 不收自派步骤与根");
   // 子件交代后: 步骤 1 就绪, 过了阈值会被催 (它是 owner 的待办, 催的是 owner); 步骤 2 前置仍未满足 → 仍排队

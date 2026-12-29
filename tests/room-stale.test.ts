@@ -16,7 +16,6 @@ const ctxOf = (states: ReturnType<typeof room>[]) => ({
   descendant: buildDescendantActivity(states),
   openChild: buildOpenChildDuties(states, () => true),
   closedDone: buildClosedDone(states),
-  planActive: () => false,
 });
 /** 落一条 daemon 的 system 行 (模拟逾期提醒 / 停卡通知)。 */
 const addSys = (s: ReturnType<typeof room>, at: number, sys: string, re: string[], text = "x"): MsgRow => {
@@ -48,12 +47,6 @@ const addSys = (s: ReturnType<typeof room>, at: number, sys: string, re: string[
   assert.equal(upHits(), 0, "血缘里有未关子件, 不收上游");
   say(d, { author: C, kind: "reply", status: "done", statusGiven: true, re: [down.id], text: "完" });
   assert.equal(upHits(), 1, "子件关了才收上游");
-
-  // 活跃 plan 下的账不收
-  const p = room("adhoc:00000012", [A, B]);
-  const pa = say(p, { author: A, kind: "task", to: [B], text: "计划里", planId: "p1" });
-  assert.equal(staleDutyDue(p, pa.at + 25 * 60 * MIN, O, { ...ctxOf([p]), planActive: () => true }).length, 0, "活跃 plan 不收");
-  assert.equal(staleDutyDue(p, pa.at + 25 * 60 * MIN, O, { ...ctxOf([p]), planActive: () => false }).length, 1, "plan 没了才收");
 
   // 球在人手里: B 已 need 反问 T 且 T 名下账还开着 → B 这条不算停滞
   const b = room("chat:wrU", [A, B, T]);

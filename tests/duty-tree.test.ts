@@ -154,14 +154,14 @@ const idle: HolderState = { alive: true, busy: false };
   assert.equal(keep.columns.stale.total, 0);
 }
 
-// ── 卡片透传 for / planId ──
+// ── 卡片透传 for ──
 {
   const s = room("adhoc:pass", [A, B]);
   const p = ask(s, A, B, 0);
-  const k = say(s, { author: B, kind: "ask", to: [A], text: "子", for: p.id, planId: "plan-1" } as never, { now: 1 }) as { id: string };
+  const k = say(s, { author: B, kind: "ask", to: [A], text: "子", for: p.id } as never, { now: 1 }) as { id: string };
   const b = buildDutyBoard([s], {}, env(2 * MIN));
   const c = b.columns.open.cards.find((x) => x.msg === k.id)!;
-  assert.equal(c.for, p.id); assert.equal(c.planId, "plan-1");
+  assert.equal(c.for, p.id);
   assert.equal(b.columns.open.cards.find((x) => x.msg === p.id)!.for, undefined);
 }
 

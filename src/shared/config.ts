@@ -91,7 +91,8 @@ const Mirror = z.object({
   // 名字表相反: 那是人手写的长期配置。
   wizardsFile: z.string().default(() => homeRef("wizards.json")).describe("成员名册 (名字/职责/记忆/家谱) 文件"),
   // 与 wizard 身份、receiver 消息账分开存储。
-  plansFile: z.string().default(() => homeRef("plans.jsonl")).describe("成员 DAG 计划账本文件"),
+  /** 已退役 (plan → duty 统一): 只接受不使用; 旧账本在 S4 改名 plans.jsonl.retired。 */
+  plansFile: z.string().default(() => homeRef("plans.jsonl")).describe("(已退役, 忽略) 旧 plan 账本文件"),
   // 同理扛 reload: 落在「杀了旧 pane、还没贴回简报」之间, 纯内存的话新会话就空着
   // 醒来, 简报跟着旧进程没了。
   handoffsFile: z.string().default(() => homeRef("handoffs.json")).describe("在飞交接 (handoff) 的登记文件"),

@@ -47,13 +47,6 @@ const dispatchSaid = (tool: string, source: Row): string => {
 const withSaid = (tool: string, picked: Row, source: Row): Row =>
   DISPATCH_TOOLS.has(tool) ? { ...picked, said: dispatchSaid(tool, source) } : picked;
 
-const planBrief = (value: unknown): unknown => {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  const plan = { ...(value as Row) };
-  delete plan.reminder;
-  return plan;
-};
-
 export const present = (tool: string, raw: unknown, input?: Row): unknown => {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const row = raw as Row;
@@ -93,14 +86,8 @@ export const present = (tool: string, raw: unknown, input?: Row): unknown => {
   if (tool === "route_candidates") return typeof row.text === "string"
     ? { text: row.text.replace("; diagnostics 保留全量。", "。") }
     : {};
-  // 新写法 (steps): 回的是 key → 消息 id 的对照, 没有 plan 记录可摘要。
-  if (tool === "plan_create" && Array.isArray(row.steps)) return pick(row, ["ok", "room", "for", "steps", "forNote"]);
-  if (tool === "plan_create" || tool === "plan_get" || tool === "plan_update") return {
-    ...pick(row, ["ok", "shape", "warnings"]), ...(row.plan === undefined ? {} : { plan: planBrief(row.plan) }),
-  };
-  if (tool === "plan_list") return {
-    ...pick(row, ["ok"]), ...(Array.isArray(row.plans) ? { plans: row.plans.map(planBrief) } : {}),
-  };
+  // plan_create (steps): 回的是 key → 消息 id 的对照。
+  if (tool === "plan_create") return pick(row, ["ok", "room", "for", "steps", "forNote"]);
   if (tool === "schedule_task") return {
     ...pick(row, ["ok", "id", "when", "next", "runIn", "quiet", "file", "error"]),
     ...((row.address ?? row.target) === undefined ? {} : { target: row.address ?? row.target }),

@@ -29,8 +29,6 @@ export interface StaleGcCtx {
   openChild: OpenChildDuties;
   /** 这条消息是否已全部以 done 关账 (after 前置判定)。 */
   closedDone: (msg: string) => boolean;
-  /** plan id → 这个 plan 还活着 (active / paused)。未知 = true (fail closed: 宁可少收)。 */
-  planActive: (planId: string) => boolean;
   /** 引导化身 / 未绑定幽灵房里的 wizard: 它开的或它名下的人账不走 GC (收了会唤醒引导重问)。 */
   quietWizard?: QuietWizard;
 }
@@ -63,7 +61,6 @@ export const staleDutyDue = (s: RoomState, now: number, o: StaleGcThresholds, ct
     const need = duty.asker.kind === "human" ? Math.max(o.minIdleMs, o.humanWaitMs) : o.minIdleMs;
     if (need <= 0 || idleMs < need) return [];
     if (ctx.openChild(duty.msg)) return [];
-    if (duty.planId && ctx.planActive(duty.planId)) return [];
     if (!afterSatisfied(duty.after, ctx.closedDone)) return [];
     if (holder && ballElsewhere(s, duty, holder, ctx.closedDone) === "human") return [];
     return [{

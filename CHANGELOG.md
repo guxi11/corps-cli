@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Removed
+- **BREAKING · plan 模块整体退役 (S3): 计划就是账本上的 duty** — 删 `shared/plan.ts` · `daemon/plans.ts` · `plan-http.ts` · `plan-reminders.ts` · `shared/plan-shape.ts` 及三份测试; 同时删: plan store 装配与「未结束 plan 阻止退役」(`planRetirementBlock`, 约 12 处调用点, 现在退役 = 名下 duty 按 `leaveOps` 撤账)、plan 闲时提醒与 `planDigest` 注入尾巴、`planHasOpenDuty`、`hub.planIdVia`、`leadSettled.unfinishedPlan`、stale GC / `staleDutyDue` 的 `planActive`、`view-scope` 的 `plans` 可见集、`world` / `/api/world` / `/api/wizard` 的 plan 数据 (`plans` 字段恒为 `[]`, 旧 svr 的 facts 校验要 `Array.isArray(f.plans)`)。`chat_ask` / `delegate` / `spawn_wizard` / `clone_wizard` 的 `planId` 参数仍接受但忽略, 也不再写进 duty 行 (老账本行里的 `planId` 照读); 配置 `wrc.mirror.plansFile` 仍被接受但忽略。`plan_get` / `plan_list` / `plan_update` 与 `plan_create` 的旧写法 (`title` / `tasks`) 留桩 (HTTP 410「已退役」, 回包指向 `plan_create steps` / `chat_ask amend` / `pending_items`) —— 在跑 pane 的 MCP schema 出生时缓存, 不能直接删。前端: 右栏 Plans 段、日程栏里的 plan DAG 卡与任务详情浮层删除 (日程栏只剩定时任务), 自派步骤继续折叠在事项栏根 duty 的「↓依赖」下。
+- **BREAKING · 旧 plan 账本一次性迁移 (S4)** — 启动时 (`daemon/plan-retire.ts` `retirePlanJournal`) 读旧 `plans.jsonl`: 未结束 (active / paused) 的 plan 各给 owner 一条 trigger, 列出未完成步骤 (含前置 / 执行者), 让它用 `plan_create({steps})` 重开或放弃; 已结束的不迁; 然后账本改名 `plans.jsonl.retired` (不删; 改名即「做过了」, 幂等; 失败只告警, 下次启动再试)。
+
 ### Changed
 - **BREAKING · plan 并入 duty (S1 + S2): 计划的一步 = owner 开给自己的一条 duty** — 方案见主群 / `.QuinnZane0` 审查 (plan↔duty 统一); 人已拍板接受「丢 pause 与退休拦截」。(1) **自派 duty**: `chat_ask` / `task` 的收话人只有作者自己 = 自派行 (`MsgRow.self`, judge 落定): 不唤醒、**不镜像进企微** (`mirrors()` 排除; 只答 / 只说自派行的 reply · system、owner 离开时 `leaveOps` 收账的 canceled 同), 带 `after` 的前置 `done` 后沿用既有 `afterWakeDue` 恰叫醒 owner 一次; 回合末欠账提醒 / Stop hook (`scanOwed`) 不把自派步骤算进去; 排队中 (前置未满足) 的自派步骤不算逾期 (`queuedSelf`: overdue 扫描 / 看板 / parked 升级都跳过); stale-gc 本就跳过 holder == asker。`for=该步` 的子件开着时 overdue 叶子优先只催子件, 不变。(2) **`plan_create` 改批量语法糖** `{room?, for?, steps:[{key, text, after?:[key|消息 id], to?, oracle?}]}` → 新路由 `POST /room/steps`, 按序落 N 条 `task` 行 (`to` 缺省 = 自己, `for` 缺省 = 本轮唤醒你的那条, 不写 `planId`), 回 key → 消息 id; `after` 只许指前面的步骤 (`shared/duty-steps.ts`), 天然无环。旧 `title` / `tasks` 写法与 `plan_get` / `plan_list` / `plan_update`、旧 plan store 仍在跑 (可回退, 在工具描述与宪章里标「已弃用」), S3 (拆 plan 模块) / S4 (迁移) 观察期后再做。宪章 plan 段改写 (`wizard.ts`), golden 同步。(3) 名片 `debtsOf`: 自派步骤不进「别人欠我」, 挂在持有的根 duty 下的折叠进它的 `↓依赖`, 不再单列账卡; room / 成员「事项」栏同理 (`dutyFacts` 带 `for` / `self`, 前端把挂在根下的自派步骤折进根卡的 `↓依赖`)。`tests/self-duty.test.ts`。
 - **BREAKING · 无新 plan 暂停 / 退休拦截语义**: 新写法的步骤就是 duty —— 没有 `paused`, 结束一个带未完成自派步骤的成员不再 409, 按 duty 规则撤账 (`leaveOps`); 旧 plan store 里已有的 plan 行为不变。
@@ -14,7 +18,6 @@
 - **原位修改一条开着的 duty (`amend`)** — 提问方 / 本 room 的 host / 处理人的直属 parent / 人可对仍开着的 `ask` / `task` 原位改 `text` / `after` / `to` (改派, 单收件人), 免去「撤掉重开 + 下游级联重开」。账本新增 `amend` op (`AmendOp`; 不占 seq、不镜像, fold 里覆盖该行的 text / after / to 并记 `amendedAt`, 老账本无此 op 照常重放); `judgeAmend` (纯) 校验权限、`after` 无环 (含跨 room 链)、改派对象须是成员、已关账 409、无变化 400; `hub.amend` 落盘后处理人不是修改者且改了正文 / 改派 / 清空前置 → 写一条 `sys:"amended"` 的 trigger 叫它读新全文, 改了 `after` → `reconcileAfter` 补唤醒。入口复用 `chat_ask` 的新参数 `amend=<消息 id>` (此时 `to` 可选、`text` / `after` / `to` 至少给一样), **没有新增工具**; rolepage 消息行标「✎ 已改」(`RoomMsg.amendedAt` / `self` 透出)。
 - **rolepage 右栏可拖拽调宽** — 左缘拖拽条 (`.gs-rs`), 240px ~ 窗口 50%, 宽度记 `localStorage wz.gsw`, 双击恢复 300px; 窄屏 (sheet) 不启用。(左栏早已有同款 `.sb-rs`。)
 - **右栏「欠的 / 派出的」账卡带依赖链** — `DebtItem` 新增 `down` (我为它派出去、还没交的子件, `for` 血缘) / `after` (还没完成的前置), 只列还开着的; 卡下 `↓ 依赖` / `⏳ 前置` 各一行, 点一行跳到那条账。只存「我在等谁」一个方向, 「被谁依赖」是同一关系的反面 (在对方卡上就是 ↓), 不另存不另画。
-- **右栏成员模式加 Plans 段** — 成员名下进行中 / 暂停的 plan: 标题 · 进度 · 任务清单 (状态徽标 + `← 前置`), 点标题进完整 DAG; world 每 6s 一拍到了就补画。只读。
 - `scripts/shot.mjs` 加 `--drag <css>=<dx>[,<dy>]` (鼠标拖元素, 验拖拽条) 与 `--eval <js>`。
 
 ## [0.3.20] - 2026-12-29

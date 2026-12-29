@@ -11,16 +11,14 @@ import { uid } from "./room-fixture.js";
 
 // ── 1. 判据 ──
 const facts = (o: Partial<Parameters<typeof leadSettled>[1]> = {}) =>
-  ({ open: () => false, occupied: false, unfinishedPlan: false, boot: false, ...o });
+  ({ open: () => false, occupied: false, boot: false, ...o });
 assert.equal(leadSettled({ lead: false }, facts()), false, "不是 lead 无从摘");
 assert.equal(leadSettled({ lead: true, leadOf: ["m1"] }, facts()), true, "领的那件关了 → 摘");
 assert.equal(leadSettled({ lead: true, leadOf: ["m1", "m2"] }, facts({ open: (m) => m === "m2" })), false, "领两件, 还有一件开着 → 不摘");
-assert.equal(leadSettled({ lead: true, leadOf: ["m1"] }, facts({ unfinishedPlan: true })), false, "plan 没收尾 → 不摘");
 assert.equal(leadSettled({ lead: true, leadOf: ["m1"] }, facts({ occupied: true })), true, "记着 leadOf 时只看 leadOf, 别的活不挡");
 assert.equal(leadSettled({ lead: true }, facts()), false, "老记录平时不按推断摘");
 assert.equal(leadSettled({ lead: true }, facts({ boot: true })), true, "老记录 boot 清扫: 名下没有同伴的活 → 摘");
 assert.equal(leadSettled({ lead: true }, facts({ boot: true, occupied: true })), false, "老记录 boot 清扫: 还欠同伴的活 → 不摘");
-assert.equal(leadSettled({ lead: true }, facts({ boot: true, unfinishedPlan: true })), false, "老记录 boot 清扫: plan 没收尾 → 不摘");
 
 // ── 2. hub: 关账 (任何 status) 后叫 onClosed; 不关账的行不叫; 钩子抛错不挡 append ──
 const dir = mkdtempSync(join(tmpdir(), "lead-settle-"));

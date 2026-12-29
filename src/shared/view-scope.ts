@@ -16,8 +16,6 @@ export interface ViewScope {
   rooms: ReadonlySet<string>;
   /** 可见 room 里出现过的人 / 成员 (成员表 ∪ 历史成员 ∪ 行的作者 / 点名对象, whoKey) + 观看者自己。 */
   who: ReadonlySet<string>;
-  /** 可见 room 的行带的 planId。 */
-  plans: ReadonlySet<string>;
 }
 
 /** 一行挂在哪些行下面: 它回复的 (re) 与它为之派出的 (for)。 */
@@ -73,16 +71,14 @@ export const viewScope = (states: readonly RoomState[], me: Who): ViewScope => {
   const rooms = new Set([...memberRooms(states, me), ...chainRooms(states, me)]);
   const shown = states.filter((s) => rooms.has(s.id));
   const who = new Set<string>([whoKey(me)]);
-  const plans = new Set<string>();
   for (const s of shown) {
     for (const k of [...s.members.keys(), ...s.everMembers.keys()]) who.add(k);
     for (const m of s.msgs) {
       who.add(whoKey(m.author));
       for (const t of m.to ?? []) who.add(whoKey(t));
-      if (m.planId) plans.add(m.planId);
     }
   }
-  return { rooms, who, plans };
+  return { rooms, who };
 };
 
 /** 可见 room 的状态原样给 (整间可见); 范围外的 room 不出现。 */
@@ -107,7 +103,7 @@ export interface FactsScopeIn {
 
 const inWho = (scope: ViewScope, kind: Who["kind"], id: string): boolean => scope.who.has(kind + ":" + id);
 
-/** 名册快照裁成观看者可见的那一份: 只留在可见 room 里出现过 (或有可见轮次) 的成员及其名字; 日程 / 微信号 / 领主表 / 频道种子不给; plans 只留可见行带的。 */
+/** 名册快照裁成观看者可见的那一份: 只留在可见 room 里出现过 (或有可见轮次) 的成员及其名字; 日程 / 微信号 / 领主表 / 频道种子不给; plans 已退役 (恒空)。 */
 export const scopeFacts = (f: WorldFacts, { scope, rooms, turnTargets }: FactsScopeIn): WorldFacts => {
   const wizards = f.wizards.filter((w) => (w.uid && inWho(scope, "wizard", w.uid)) || turnTargets.has(w.target));
   const uids = new Set(wizards.flatMap((w) => (w.uid ? [w.uid] : [])));
@@ -118,7 +114,7 @@ export const scopeFacts = (f: WorldFacts, { scope, rooms, turnTargets }: FactsSc
   return {
     ...f,
     wizards,
-    plans: f.plans.filter((p) => scope.plans.has(p.id)),
+    plans: [],
     schedules: [],
     chatNames: pick(f.chatNames, (k) => rooms.has(k) || bases.has(k)),
     humanNames: pick(f.humanNames, (k) => inWho(scope, "human", k.replace(/^human:/, ""))),

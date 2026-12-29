@@ -17,7 +17,6 @@ import { daemonRequest } from "../shared/daemon-client.js";
 import { DAEMON_TOKEN_HEADER, readDaemonToken } from "../shared/daemon-token.js";
 import { EFFORTS } from "../shared/effort.js";
 import { TIERS } from "../shared/config.js";
-import { PlanInputSchema, PlanUpdateSchema } from "../shared/plan.js";
 import { present, recovery } from "./output.js";
 import { askText, listArg, withNote } from "./args.js";
 import { envOf } from "../shared/home.js";
@@ -237,9 +236,6 @@ const offspringShape = {
   room: z.string().optional().describe(ROOM_DOC + " 给了就让它在那个 room 里入座 (via spawn, 免审) 并把这件活落在那儿 (你须是该 room 成员; 认不出 / 不是成员在生之前就拒, 派活失败回包 dispatched:false + dispatchError); 省略 = 你的 room。"),
 };
 
-/** 旧 plan 记录的入参 (title / tasks / requestId), 只为兼容旧写法; title 在这里是可选的 —— 新写法不带它。 */
-const PlanLegacyShape = { ...PlanInputSchema.shape, title: PlanInputSchema.shape.title.optional() };
-
 type Offspring = { lead?: boolean; description: string; name?: string; task?: string; taskFile?: string; params?: Record<string, string>; from?: string; cwd?: string; chat?: string; room?: string; model?: string; effort?: string; tier?: string; planId?: string; for?: string };
 
 const bear = (tool: string, inherit: boolean) => async (a: Offspring) => {
@@ -360,7 +356,7 @@ export const createCorpsServer = (): McpServer => {
 
   server.registerTool("plan_create", {
     title: "Create a plan (a batch of self-dispatched duties)",
-    description: "为复杂任务立计划 = 一次开出 N 条 duty 给自己 (或指定成员): 每步 `{key, text, after?: [前面步骤的 key], to?, oracle?}`, 按序落账, 回 key → 消息 id。`after` 只许指前面的步骤 (或已有 duty 的完整消息 id), 前置全 done 之前该步不唤醒, 前置 done 后 daemon 恰叫醒处理人一次 (「轮到你了」); `to` 缺省 = 你自己 (自派步骤只记账, 不进企微、不算回合末欠账)。轮到某步时自己做, 或 chat_ask / delegate 派子件 (带 `for=<该步 id>`), 做完 chat_reply done 关该步; 步骤要改就 chat_ask 带 `amend=<id>` 原位改 text / after / to, 不想做了 chat_reply canceled。`for` 缺省 = 本轮唤醒你的那条 duty (这些步骤挂在它名下); `room` 缺省 = 本轮缺省 room。`oracle` 写进该步正文 (判据)。(旧写法 title / tasks 仍可用, 走旧 plan 记录 —— 已弃用, 不要新开。)",
+    description: "为复杂任务立计划 = 一次开出 N 条 duty 给自己 (或指定成员): 每步 `{key, text, after?: [前面步骤的 key], to?, oracle?}`, 按序落账, 回 key → 消息 id。`after` 只许指前面的步骤 (或已有 duty 的完整消息 id), 前置全 done 之前该步不唤醒, 前置 done 后 daemon 恰叫醒处理人一次 (「轮到你了」); `to` 缺省 = 你自己 (自派步骤只记账, 不进企微、不算回合末欠账)。轮到某步时自己做, 或 chat_ask / delegate 派子件 (带 `for=<该步 id>`), 做完 chat_reply done 关该步; 步骤要改就 chat_ask 带 `amend=<id>` 原位改 text / after / to, 不想做了 chat_reply canceled。`for` 缺省 = 本轮唤醒你的那条 duty (这些步骤挂在它名下); `room` 缺省 = 本轮缺省 room。`oracle` 写进该步正文 (判据)。(plan 记录已退役, 旧写法 title / tasks 不再接受。)",
     inputSchema: {
       room: z.string().optional().describe(ROOM_DOC),
       for: z.string().optional().describe(FOR_DOC),
@@ -371,29 +367,20 @@ export const createCorpsServer = (): McpServer => {
         to: z.union([z.string(), z.array(z.string())]).optional().describe("执行者; 缺省 = 你自己 (自派步骤)"),
         oracle: z.string().optional().describe("判据: 证明这一步做完的命令或标准"),
       })).optional(),
-      ...PlanLegacyShape,
     },
   }, async (a) => {
-    const { steps, room, for: lineage, ...legacy } = a as { steps?: unknown[]; room?: string; for?: string } & Record<string, unknown>;
-    if (steps) return unwrap("plan_create", await daemonPost("/room/steps", { steps, ...(room ? { room } : {}), ...(lineage ? { for: lineage } : {}) }));
-    if (typeof legacy.title !== "string" || !legacy.title.trim()) return fail("plan_create failed: 给 steps (新写法), 或 title + tasks (旧写法)");
-    return unwrap("plan_create", await daemonPost("/plans/create", legacy));
+    const { steps, room, for: lineage } = a as { steps?: unknown[]; room?: string; for?: string };
+    // 旧写法 (title / tasks) 与没给 steps 的调用一并交给桩路由, 回「已退役」+ 新写法指引。
+    if (!steps) return unwrap("plan_create", await daemonPost("/plans/create", {}));
+    return unwrap("plan_create", await daemonPost("/room/steps", { steps, ...(room ? { room } : {}), ...(lineage ? { for: lineage } : {}) }));
   });
-  server.registerTool("plan_get", {
-    title: "Get a plan",
-    description: "读取 plan 完整任务图、依赖、进度和当前 revision。",
-    inputSchema: { planId: z.string().trim().min(1) },
-  }, async (a) => unwrap("plan_get", await daemonPost("/plans/get", a)));
-  server.registerTool("plan_list", {
-    title: "List plans",
-    description: "列出自己的 plans；可按成员 name 只读查询他人的 plans。",
-    inputSchema: currentAddressSchema({ name: z.string().optional() }),
-  }, async (a) => unwrap("plan_list", await daemonPost("/plans/list", a)));
-  server.registerTool("plan_update", {
-    title: "Update a plan",
-    description: "以 revision 做 CAS 更新。tasks 是整份 DAG 替换；owner 显式推进、暂停、恢复、完成或取消计划。取消不等于完成。task.executor 可选，写执行者成员的全局名字 (.name，带不带点都行) —— 不指派就不写，daemon 不自动填、不给旧记录补值；rolepage 上缺执行者的节点按 plan owner 展示。节点可标 kind / writes / oracle; 回包的 shape (依赖图宽度与关键路径) 与 warnings 是只读体检, 不拦写入。",
-    inputSchema: { planId: z.string().trim().min(1), ...PlanUpdateSchema.innerType().shape },
-  }, async (a) => unwrap("plan_update", await daemonPost("/plans/update", a as Record<string, unknown>)));
+  // 退役桩: plan 记录没了 (步骤 = duty)。留着只因在跑 pane 的 MCP schema 出生时缓存, 它们还会调; 描述压到最短, 不占新 pane 的上下文。
+  for (const name of ["plan_get", "plan_list", "plan_update"] as const)
+    server.registerTool(name, {
+      title: `${name} (retired)`,
+      description: "已退役 (plan 记录并入 duty): 用 plan_create steps / chat_ask amend / pending_items。",
+      inputSchema: { planId: z.string().optional(), name: z.string().optional() },
+    }, async (a) => unwrap(name, await daemonPost(`/plans/${name.slice(5)}`, a as Record<string, unknown>)));
 
   // ── chat_* / room_*: room 是唯一的沟通对象 ────────────────────────────────
   // 这组 chat_* / room_* 工具就是全部出站与全部可见性管理 —— 没有「回执」通道, 也没有终句兜底:

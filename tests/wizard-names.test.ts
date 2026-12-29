@@ -91,7 +91,7 @@ try {
   // 名册没有、但旧 routes 日志里还有行的 target: 候选名落到它上面就跳过 (跳过即消耗)。
   // 路由日志已冻结 (room 模型), 这里只需它那两列 (owner / wizard receiver)。
   const refs = referencedTargets({
-    events: [], tasks: [], plans: [], live: [],
+    events: [], tasks: [], live: [],
     routes: [
       { owner: "chat:a#Frank", receiver: { kind: "wizard", to: "chat:a#Grace" } },
       { owner: "chat:a#AliceAdams", receiver: { kind: "chat" } },
@@ -106,11 +106,11 @@ try {
   writeFileSync(join(dir, "seq2.json"), JSON.stringify({ version: 4, next: 25 }));
   assert.equal(loadAutoNames(join(dir, "seq2.json"))(inA), "BobBrown");
 
-  // 其它来源: 消息事件 (target / 发话方)、定时任务 (target / createdBy / owner)、plan owner、名册与绑定
+  // 其它来源: 消息事件 (target / 发话方)、定时任务 (target / createdBy / owner)、名册与绑定
   const each = referencedTargets({
     routes: [], events: ["chat:a#Jack", "chat:a#Kate"],
     tasks: [{ target: "chat:a#Leo", createdBy: "chat:a#Maya", owner: "chat:a#Noah" }],
-    plans: [{ owner: "chat:a#Olive" }], live: ["chat:a#Paul"],
+    live: ["chat:a#Olive", "chat:a#Paul"],
   });
   assert.deepEqual([...each].sort(), ["chat:a#Jack", "chat:a#Kate", "chat:a#Leo", "chat:a#Maya", "chat:a#Noah", "chat:a#Olive", "chat:a#Paul"]);
   writeFileSync(join(dir, "seq3.json"), JSON.stringify({ version: 4, next: 9 }));

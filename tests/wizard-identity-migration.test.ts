@@ -226,7 +226,6 @@ const bytes = (f: string): string => readFileSync(f, "utf8");
     routes: rows.map((r) => ({ owner: r.owner, receiver: r.receiver })),
     events: [legacyEventTarget],
     tasks: [],
-    plans: [],
     live: store.all().map((w) => w.target),
   });
   for (const t of ["chat:wrGROUPA#fix", "chat:wrGROUPB", "chat:wrGROUPB#regress"]) {

@@ -26,8 +26,6 @@ export interface StaleGcDeps {
   append: (room: string, d: Draft, extra?: Partial<JudgeCtx>, opts?: { noMirror?: boolean }) => Verdict;
   wizardOf: (uid: string) => { name: string } | undefined;
   nameOf: (w: Who) => string;
-  /** plan id → 还活着 (active / paused)。plans store 不健康时应返回 true (fail closed)。 */
-  planActive: (planId: string) => boolean;
   /** 处理人此刻正忙 (跑着这一轮 / 停在审批卡): 默认跳过, 不关一个正在被干的活。 */
   isBusy?: (uid: string) => Promise<boolean> | boolean;
   /** 引导化身 / 未绑定幽灵房: 它的账不走 GC (收了会唤醒引导重问)。缺省 = 不豁免。 */
@@ -88,7 +86,6 @@ export const createStaleGc = (p: StaleGcDeps): { run: (o?: StaleGcOpts) => Promi
         descendant: buildDescendantActivity(all),
         openChild: buildOpenChildDuties(all, known),
         closedDone: buildClosedDone(all),
-        planActive: p.planActive,
         ...(p.quietWizard ? { quietWizard: p.quietWizard } : {}),
       };
       const th = { minIdleMs: c.minIdleMin * 60_000, humanWaitMs: c.humanWaitMin * 60_000 };

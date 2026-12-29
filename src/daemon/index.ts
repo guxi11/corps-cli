@@ -200,16 +200,14 @@ import { linkLegacyProjects } from "../shared/project-links.js";
 import { tmuxSessionsOurs } from "../shared/tmux-session.js";
 import { expandTask, TemplateError, type ExpandedTask } from "../shared/task-template.js";
 import { loadJsonMap } from "../shared/json-map-store.js";
-import { loadPlans, PlanError } from "./plans.js";
-import type { PlanStore } from "./plans.js";
-import { registerPlanRoutes } from "./plan-http.js";
+import { registerPlanRetiredRoutes, retirePlanJournal } from "./plan-retire.js";
 import { registerUserNameRoutes } from "./user-name-http.js";
 import { renderReminder } from "../shared/reminder.js";
 import { busyOf, createHandoffs, handedOff, handingOff, type Pending as PendingHandoff } from "./handoff.js";
 import { coldGateOf, wakeCostOf, decide, occupies, rankCandidates, routeDiagnostics, renderCandidates, signalReasons, tierFor, type RouteRow } from "./route.js";
 import { resolveSpawnCwd } from "./spawn-cwd.js";
 import { planStepsOf } from "../shared/duty-steps.js";
-import { parseWhen, planHasOpenDuty, renderRoomRead, roomKindOf, whoRef, type RoomFact } from "../shared/room-view.js";
+import { parseWhen, renderRoomRead, roomKindOf, whoRef, type RoomFact } from "../shared/room-view.js";
 import { coldNote, matchRowSearch, planColdScan, renderRowMatches, scanColdRooms } from "../shared/room-search.js";
 import { memberLabel } from "../shared/room-label.js";
 import { roomFacts, nameTable } from "./room-facts.js";
@@ -219,7 +217,6 @@ import { createNameAsker } from "./user-name-ask.js";
 import { displayUser, humanNamesOf, lastHumanOf, normUserName } from "../shared/user-names.js";
 import { humanAliasNames, meDisplayMap, nickOf, scrubNames, withDisplayNames } from "../shared/display-names.js";
 import { applyOnboarding, bindSteward, GUIDE_DESC, guideCandidatesOf, renderClassCatalog, guideHandoffOps, guideOf, guideTargetOf, isGuideManifestation, judgeOnboarding, loadOnboardingStore, needsOnboarding, planOnboardBind, renderGuideOpening, renderGuideRetry, renderOnboardingDone, rewriteStewardBindings, setChannelName, type OnboardingBound } from "./onboarding.js";
-import { reminderToken, startPlanReminders, type PlanReminderCandidate } from "./plan-reminders.js";
 
 
 
@@ -278,7 +275,6 @@ const main = async (): Promise<void> => {
   // 定时调度器的 `inject` 真正实现, 赋值在 mirror-mode 的大块里 (要用到那里面的
   // wizards / m / notifyChat), 但 startScheduler 在那块外面接线 —— 见文件尾。
   // 记忆整理者的执行体, 同样只有 mirror 模式给得出 —— 赋值见 scheduledTaskInject 旁边。
-  let stopPlanReminders = (): void => {};
   // 频道入站的两条接线 (room 块在下面才立起来, 先留引用): 人话落 room / (频道, 帖子, opk?) → 落哪个 topic room
   // (docs/design/channel-topic-rooms.md §3.1)。频道自己没有 room, 「首次见到」只记已知频道名单 (channel.ts)。
   let channelIngest: ((e: ChannelHuman) => void) | undefined;
@@ -1142,22 +1138,6 @@ const main = async (): Promise<void> => {
         .catch((e: unknown) => log.warn({ topicId, post, err: errText(e) }, "channel post reply failed"));
     };
     const retiringWizardTargets = new Set<string>();
-    const plans: PlanStore = (() => {
-      try { return loadPlans(cfg.wrc.mirror.plansFile); }
-      catch {
-        const unavailable = (): never => { throw new PlanError(503, "plans store unavailable; repair the journal and reload"); };
-        return {
-          all: unavailable, get: unavailable, list: unavailable, create: unavailable, update: unavailable,
-          hasUnfinished: unavailable, healthy: () => false, reminded: unavailable,
-        } as unknown as PlanStore;
-      }
-    })();
-    if (!plans.healthy()) log.error({ file: cfg.wrc.mirror.plansFile }, "plans store is unhealthy; plan operations and retirement checks fail closed while receiver messaging remains active");
-    const planRetirementBlock = (owner: string): { status: number; reason: string } | undefined => {
-      if (!plans.healthy()) return { status: 503, reason: "plans store unavailable; cannot verify member ownership" };
-      try { return plans.hasUnfinished(owner) ? { status: 409, reason: "member still owns an unfinished plan" } : undefined; }
-      catch (error) { return { status: error instanceof PlanError ? error.status : 503, reason: errText(error) }; }
-    };
     handoffAllowed = () => true;
     const handoffs = createHandoffs({
       // room 模型 (wiring C): 终句零语义, 交接只管会话层 —— 清空 + 简报 + carry。
@@ -1215,22 +1195,14 @@ const main = async (): Promise<void> => {
     const ownsSlot = (s: BirthSlot): boolean => wizards.get(s.target)?.birthToken === s.token;
     const releaseSlot = (s: BirthSlot): void => {
       if (!ownsSlot(s)) return;
-      const blocked = planRetirementBlock(s.target);
-      if (blocked) {
-        log.warn({ target: s.target, reason: blocked.reason }, "birth rollback preserves wizard identity because plan retirement check is blocked");
-        wizards.upsert(s.target, { spawning: undefined });
-        return;
-      }
       wizards.drop(s.target);
     };
     const finishSlot = (s: BirthSlot): void => { if (ownsSlot(s)) wizards.upsert(s.target, { spawning: undefined }); };
-    /** 出生时的一次内存快照 (不读盘): 路由表、消息事件、定时任务、plan、名册与绑定里出现过的 target。
-     *  plan 库坏了时 forget 本就被拒, 剩下的只可能是已结束的 plan (只读展示), 不为它拦出生。 */
+    /** 出生时的一次内存快照 (不读盘): 路由表、消息事件、定时任务、名册与绑定里出现过的 target。 */
     const targetsInUse = (base: string): Set<string> => referencedTargets({
       routes: [],
       events: [],
       tasks: tasks.list(),
-      plans: plans.healthy() ? (() => { try { return plans.all(); } catch { return []; } })() : [],
       live: [...wizards.all().map((w) => w.target), ...m.chatTargets(base)],
     });
     const claimSlot = async (
@@ -1480,39 +1452,6 @@ const main = async (): Promise<void> => {
     const touchOf = (p: string): number => { try { return cacheTouchMs(p) || statSync(p).mtimeMs; } catch { return 0; } };
     const ttlOf = (p: string): number => (cacheTtlSec(p) || CACHE_TTL_FALLBACK_SEC) * 1000;
     type Reply = { status: number; body: Record<string, unknown> };
-    // plan 关联的 room 行 (wiring C): duty 的 planId 字段就是关联; 去重键换 planId 集合。
-    const planEventIds = (planId: string): string[] => roomStore.ids().flatMap((id) => {
-      const s = roomState(id);
-      return s ? s.msgs.filter((x) => x.planId === planId).map((x) => x.id) : [];
-    }).sort();
-    const planHasOutstandingDebt = (planId: string, owner: string): boolean => {
-      const uid = wizards.get(owner)?.uid;
-      if (!uid) return false;
-      return planHasOpenDuty(roomStore.ids().flatMap((id) => roomState(id) ?? []), planId, uid);
-    };
-    void m.restored.then(() => {
-      stopPlanReminders = startPlanReminders({
-        store: plans,
-        eventIds: planEventIds,
-        hasOutstandingDebt: planHasOutstandingDebt,
-        // 提醒不再走事件表 (wiring B): 去重只靠 plans.reminded 的 token。
-        hasPendingReminder: () => false,
-        idle: m.idleNow,
-        handingOff,
-        log: log.child({ mod: "plan-reminders" }),
-        enqueue: async (candidate: PlanReminderCandidate) => {
-          const { plan, token, eventId } = candidate;
-          const current = plans.get(plan.id);
-          if (!current || current.owner !== plan.owner || current.state !== "active" || current.revision !== plan.revision
-            || reminderToken(current.id, current.revision, planEventIds(current.id)) !== token
-            || planHasOutstandingDebt(current.id, current.owner) || handingOff(current.owner) || !(await m.idleNow(current.owner))) return;
-          // 提醒 = 一条 trigger 行 (cutmap G-2): 不镜像, 只唤醒 owner; 去重靠 plans.reminded 的 token。
-          fireTaskTrigger(plan.owner, `你的 plan「${plan.title}」仍处于 active 状态（revision ${plan.revision}）。请检查 DAG 进度，并在需要时显式更新、暂停或完成 plan。`, eventId);
-          plans.reminded(plan.id, plan.revision, token, eventId);
-        },
-      });
-    });
-
     // 交接队列的可观测性: 每个目标当前那场交接在哪个阶段、后面排了几场、在等什么 ——
     // 明确是排队 (已受理), 不是欠账。日志同口径 (handoff: 仍在队列 / 排队请求开工)。
     http.register("GET /handoff/status", (_req, res) => json(res, 200, { ok: true, handoffs: handoffs.status() }));
@@ -1661,7 +1600,7 @@ const main = async (): Promise<void> => {
     const heldDuties = (who: Who): Duty[] =>
       roomStore.ids().flatMap((id) => { const s = roomState(id); return s ? dutiesHeldBy(s, who) : []; });
     const dutyLine = (d: Duty): string => d.msg + " " + (d.last?.status ?? "open");
-    /** 摘 lead (方案 B, 见 leadSettled): 有 duty 关账、plan 变动后各跑一遍, boot 再跑一遍带老记录。
+    /** 摘 lead (方案 B, 见 leadSettled): 有 duty 关账后跑一遍, boot 再跑一遍带老记录。
      *  lead 全机就几个, 每个只查自己 leadOf 那几条, 不扫全表。 */
     const settleLeads = (boot = false): void => {
       for (const rec of wizards.all()) {
@@ -1672,10 +1611,7 @@ const main = async (): Promise<void> => {
           const s = room ? roomState(room) : undefined;
           return !!s && dutiesHeldBy(s, who).some((d) => d.msg === msg);
         };
-        // plan 账本坏了 (fail closed) 就当它还有没收尾的 —— 宁可晚摘, 不错摘。
-        let unfinishedPlan = true;
-        try { unfinishedPlan = plans.hasUnfinished(rec.target); } catch { /* 见上 */ }
-        const facts = { open, unfinishedPlan, boot, occupied: boot && heldDuties(who).some((d) => occupies(d, who)) };
+        const facts = { open, boot, occupied: boot && heldDuties(who).some((d) => occupies(d, who)) };
         if (!leadSettled(rec, facts)) continue;
         wizards.upsert(rec.target, { lead: undefined, leadOf: undefined });
         log.info({ mod: "lead", target: rec.target, leadOf: rec.leadOf ?? [], boot }, "lead: 领的活都关账了, 摘 lead");
@@ -2462,7 +2398,7 @@ const main = async (): Promise<void> => {
       if (READ_ROOM_FAIL(res, self)) return;
       const me = roomSelfOf(self);
       if (!me) { json(res, 400, { ok: false, reason: "caller 不在名册上, 没有 uid" }); return; }
-      const b = body as { room?: string; to?: string[]; text?: string; kind?: string; after?: string[]; for?: string; planId?: string; interrupt?: boolean; amend?: string };
+      const b = body as { room?: string; to?: string[]; text?: string; kind?: string; after?: string[]; for?: string; interrupt?: boolean; amend?: string };
       // amend = 原位改一条仍开着的 duty (text / after / to 都可选, 至少给一样): 不开新账, 判权限 / 无环在 judgeAmend。
       if (b.amend) {
         const ref = expandMsgRefs(self, [String(b.amend)]);
@@ -2496,11 +2432,8 @@ const main = async (): Promise<void> => {
       const after = afterRefs.ids!;
       // for 缺省 = 本轮唤醒它的那一条欠账 (血缘; 逾期计时靠它把子件的活动算进来)。显式给的已关账 → 同样回落。
       const { for: forOf, note: forNote } = hub.resolveForEx(me.id, b.for);
-      // planId 没写时沿 for 继承 (for 指的那条 duty 带 planId); 显式写了以显式为准。
-      const planId = hub.planIdVia(b.planId?.toString(), forOf);
       const v = hub.append(target.room, { author: me, kind: b.kind === "task" ? "task" : "ask", text, origin: "tool", to: to.who,
         ...(after.length ? { after } : {}), ...(forOf ? { for: forOf } : {}),
-        ...(planId ? { planId } : {}),
         ...(b.interrupt ? { interrupt: true } : {}) });
       // 回包里带落定的收件人名: 模型常把回包当对象直接读 `name` 去转述「已经交给 .X」,
       // 缺了它就写成 .undefined (2026-11-24 群里的实录)。
@@ -3544,6 +3477,8 @@ const main = async (): Promise<void> => {
       const v = hub.append(room, { author: DAEMON, kind: "trigger", text, to: [who], origin: "daemon", ext });
       if (!v.ok) roomLog.warn({ room, ext, reason: v.reason }, "trigger: 落行被拒");
     };
+    // plan → duty 统一: 旧 plans.jsonl 里没结束的 plan 通知 owner 后改名 .retired (一次性, 幂等)。
+    void m.restored.then(() => retirePlanJournal(cfg.wrc.mirror.plansFile, fireTaskTrigger, roomLog));
     // mirror 轮终 (事件驱动主路): 更新看门狗的活动时钟 + hub.onIdle (F-1 提醒/升级)。
     const roomWatchdog = createRoomWatchdog({
       log: roomLog, now: () => Date.now(),
@@ -3712,8 +3647,6 @@ const main = async (): Promise<void> => {
       thresholds: () => ({ minIdleMin: cfg.rooms?.staleGc?.minIdleMin ?? 1440, humanWaitMin: cfg.rooms?.staleGc?.humanWaitMin ?? 1440 }),
       rooms: roomStore.ids, stateOf: roomState, append: (room, d, extra, opts) => hub.append(room, d, extra, opts),
       wizardOf: roomWizardOf, nameOf: roomNameOf,
-      // plan store 不健康时 fail closed: 当作还活着 (不收属于未知 plan 的账)。
-      planActive: (id) => { try { const pl = plans.get(id); return !!pl && (pl.state === "active" || pl.state === "paused"); } catch { return true; } },
       isBusy: async (uid) => { const rec = roomWizardOf(uid); return rec ? await m.isBusy(rec.target) : false; },
       quietWizard,
     });
@@ -4191,32 +4124,6 @@ const main = async (): Promise<void> => {
     const ap = ensureApprentice(wizards, cfg.defaultChat, cfg.wrc.apprentice.name);
     if (ap.created) log.child({ mod: "wizard" }).info({ target: ap.target }, "apprentice anchored at home DM slot");
     else if (ap.skipped) log.child({ mod: "wizard" }).info({ reason: ap.skipped }, "apprentice not anchored (home not a DM yet)");
-    const planApiStore: PlanStore = {
-      all: () => plans.all(),
-      get: (id) => plans.get(id),
-      list: (owner) => plans.list(owner),
-      create: (owner, input, at, origin) => {
-        if (retiringWizardTargets.has(owner)) throw new PlanError(409, "member is being retired");
-        if (!wizards.get(owner)) throw new PlanError(404, "plan owner is not a registered member");
-        return plans.create(owner, input, at, origin);
-      },
-      update: (owner, id, input, at) => {
-        const plan = plans.update(owner, id, input, at);
-        try { settleLeads(); } catch (e) { log.warn({ mod: "lead", err: errText(e) }, "lead: 摘章失败 (plan 已更新)"); } // plan 收尾可能是摘章的最后一个条件
-        return plan;
-      },
-      hasUnfinished: (owner) => plans.hasUnfinished(owner),
-      healthy: () => plans.healthy(),
-      reminded: (id, revision, token, eventId, at) => plans.reminded(id, revision, token, eventId, at),
-    };
-    const readPlanBody = async (req: import("node:http").IncomingMessage): Promise<{ self: string; body: PeerBody }> => {
-      const body = await readBody(req) as PeerBody;
-      const pane = body.tmuxPane?.trim();
-      const sid = body.sessionId?.trim();
-      const bound = (pane ? m.targetForPane(pane) : undefined) ?? (sid ? m.targetForSession(sid) : undefined);
-      const target = body.target?.trim();
-      return { self: bound && (!target || target === bound) ? bound : "", body };
-    };
     // 成员替人记昵称 (MCP user_name_set): 与 `/me` 同一张 user-names 表, 只许改自己所在 room 里说过话的人。
     registerUserNameRoutes(http, {
       names: userNames,
@@ -4224,17 +4131,7 @@ const main = async (): Promise<void> => {
       whoOf: roomSelfOf,
       roomsOf: () => roomStore.ids().map((id) => roomState(id)).filter((s): s is RoomState => !!s),
     });
-    registerPlanRoutes(http, {
-      store: planApiStore,
-      read: readPlanBody,
-      resolveOwner: (name) => wizards.byName(stripSigil(name))?.target,
-      origin: (self) => {
-        // room 模型: plan 的 origin = 本轮唤醒的绑定 room; 没被唤醒过退回当前频道。
-        const uid = wizards.get(self)?.uid;
-        const d = uid ? hub.defaultRoom(uid) : undefined;
-        return { channel: d?.room && hub.isBoundRoom(d.room) ? d.room : m.currentChannel(self) };
-      },
-    });
+    registerPlanRetiredRoutes(http);
 
     // 名册增量的投递面 (见 notices.ts)。charter 只是出生那一刻的快照; 此后的成员
     // 变动从这里搭下一次注入的车进到每个在场 wizard 的上下文里, 不占一轮。
@@ -4275,16 +4172,6 @@ const main = async (): Promise<void> => {
     // pending_items 已退役 (wiring C): 挂起账 = room 的 open duty, 工具面走 /room/*;
     // 注入尾巴不再带这份摘要, 只保留空 Part 让组装处不用改。
     const pendingDigest = (_t: string, _via: Via): Part => () => ({ text: "", keys: [] });
-    const planDigest = (target: string): string[] => {
-      if (!plans.healthy()) return [];
-      const active = plans.list(target).filter((plan) => plan.state === "active" || plan.state === "paused");
-      if (!active.length) return [];
-      return [`你维护着 ${active.length} 个未结束 plan: ${active.map((plan) => {
-        const completed = plan.tasks.filter((task) => task.status === "completed").length;
-        const inProgress = plan.tasks.filter((task) => task.status === "in_progress").length;
-        return `\`${plan.title}\` (${plan.state}; ${completed}/${plan.tasks.length} completed${inProgress ? `, ${inProgress} in progress` : ""})`;
-      }).join("; ")}。plan 只记录与提醒进度；由你显式更新 DAG 和状态。`];
-    };
     // 领主公告栏: 同领主的分身之间捎一句, 随下一次注入的尾巴到 (确认贴进去才推进游标), 新会话随宪章到。
     const bulletins = createBulletinBoard({
       classOf: (t) => {
@@ -4297,7 +4184,7 @@ const main = async (): Promise<void> => {
     });
     const notices = bindNoticeBox(createNoticeBox({
       bulletin: { tail: bulletins.tail, commit: bulletins.commit },
-      probe: (t) => [...planDigest(t), ...handoffNudge(t), ...memoryNudge(t)],
+      probe: (t) => [...handoffNudge(t), ...memoryNudge(t)],
       digest: pendingDigest,
       // 群况快照只给长住的 (没有 parent): 克隆的协调人是生它的那位, 宪章里的出生快照够用。
       // 表里是这个群的常驻面: 领主、长住有职责的、领主生的 (群里的执行者)、收件人自己生的;
@@ -4358,7 +4245,7 @@ const main = async (): Promise<void> => {
     // 上一个进程生到一半就没了的身份 (spawn 途中 reload): 没会话的删掉, 腾出名字。
     // 它们的 tmux window 也一并收掉 (没人叫得到它, 只会占着 pane): 等绑定恢复完再看,
     // 免得把还没恢复的活 pane 当成没绑定; 期间名字已被新 spawn 认领的不碰。
-    const unborn = sweepUnborn(wizards, (t) => m.chatTargets(baseOfKey(t)).includes(t) || !!planRetirementBlock(t));
+    const unborn = sweepUnborn(wizards, (t) => m.chatTargets(baseOfKey(t)).includes(t));
     unborn.forEach((w) => log.child({ mod: "wizard" }).warn({ target: w.target, name: w.name }, "unborn identity swept"));
     if (unborn.length) {
       void m.restored
@@ -4492,7 +4379,7 @@ const main = async (): Promise<void> => {
       const nowDate = new Date();
       return {
         wizards: [...live, ...cold],
-        plans: plans.healthy() ? plans.all() : [],
+        plans: [],
         schedules: tasks.list().filter((x) => x.enabled).map((x) => {
           const st = tasks.stateOf(x.id);
           const loadError = tasks.errors()[x.id];
@@ -5086,7 +4973,7 @@ const main = async (): Promise<void> => {
       if (Object.prototype.hasOwnProperty.call(body, "cli")) { json(res, 400, { ok: false, reason: "cli is unsupported; dispatch uses the configured backend" }); return; }
       const retiredField = retiredOrchestrationField(body);
       if (retiredField) { json(res, 400, { ok: false, reason: retiredFieldReason(retiredField) }); return; }
-      const b = body as { task?: string; taskFile?: string; params?: Record<string, string>; name?: string; description?: string; tier?: string; to?: string; force?: boolean; lead?: boolean; spawn?: boolean; public?: boolean; dryRun?: boolean; criteria?: string; return?: string; for?: string; planId?: string; join?: { chat?: string; mode?: string } };
+      const b = body as { task?: string; taskFile?: string; params?: Record<string, string>; name?: string; description?: string; tier?: string; to?: string; force?: boolean; lead?: boolean; spawn?: boolean; public?: boolean; dryRun?: boolean; criteria?: string; return?: string; for?: string; join?: { chat?: string; mode?: string } };
       // 模板展开 (§6/§8) 必须发生在一切副作用之前 —— 选人、开根单、bearAs 全在后面:
       // 失败 400, 不留孤儿 wizard、不开路由行。taskFile 单独成立 (task 不必陪跑);
       // 选人/选档/description 用的摘要从展开文本 (或 params.header) 派生, 投递的是全文。
@@ -5102,14 +4989,6 @@ const main = async (): Promise<void> => {
       if (!text.trim()) { json(res, 400, { ok: false, reason: "task is required" }); return; }
       // room 模型 (契约 §3): delegate 的产出 = 一条 chat_ask (kind:"task"), 结论只能
       // chat_reply 交代; return/public/rejoin 参数位已退役。
-      const planId = String(b.planId ?? "").trim();
-      if (planId) {
-        if (!plans.healthy()) { json(res, 503, { ok: false, reason: "plans store unavailable; cannot associate this event" }); return; }
-        const linkedPlan = plans.get(planId);
-        if (!linkedPlan || linkedPlan.owner !== self || !["active", "paused"].includes(linkedPlan.state)) {
-          json(res, 409, { ok: false, reason: "planId must name an unfinished plan owned by the caller" }); return;
-        }
-      }
       const lead = b.lead === true;
       const force = b.force === true;
       const to = (b.to ?? "").toString().trim();
@@ -5150,10 +5029,8 @@ const main = async (): Promise<void> => {
         // lead 的层级规矩随正文带 (宪章是出生快照, 打法只这一件活用得上)。
         const body2 = lead ? text + "\n\n" + renderReminder({ corps: "lead" }, wizards.byUid(who.id)?.lead ? renderLeadPlaybook() : renderLead()) : text;
         const { for: forOf, note: forNote } = hub.resolveForEx(me.id, (b.for ?? "").toString());
-        const inheritedPlanId = hub.planIdVia(planId, forOf);
         const draft = { author: me, kind: "task" as const, text: body2, to: [who], origin: "tool" as const,
-          ...(forOf ? { for: forOf } : {}),
-          ...(inheritedPlanId ? { planId: inheritedPlanId } : {}) };
+          ...(forOf ? { for: forOf } : {}) };
         // room? 给了: 先入座再 append (judge 要求 to 是成员); 没给: 落点本来就接得住 (dm / 缺省 room)。
         const placed = roomArg
           ? seatThenAppend(target.room, () => joinRoomSpawn(self, roomArg, name), (r) => hub.append(r, draft))
@@ -5282,15 +5159,7 @@ const main = async (): Promise<void> => {
       if (addressError) return { status: 400, body: { ok: false, reason: addressError } };
       if (Object.prototype.hasOwnProperty.call(body, "cli"))
         return { status: 400, body: { ok: false, reason: "cli is unsupported; spawn and clone use the configured backend" } };
-      const b = body as { name?: string; description?: string; inherit?: boolean; from?: string; cwd?: string; chat?: string; model?: string; effort?: string; tier?: string; task?: string; lead?: boolean; planId?: string; room?: string };
-      const requestedPlanId = (b.planId ?? "").trim();
-      if (requestedPlanId && !b.task?.trim()) return { status: 400, body: { ok: false, reason: "planId requires a dispatched task" } };
-      if (requestedPlanId) {
-        if (!plans.healthy()) return { status: 503, body: { ok: false, reason: "plans store is unhealthy; cannot associate this event" } };
-        const linkedPlan = plans.get(requestedPlanId);
-        if (!linkedPlan || linkedPlan.owner !== self || !["active", "paused"].includes(linkedPlan.state))
-          return { status: 409, body: { ok: false, reason: "planId must name an unfinished plan owned by the caller" } };
-      }
+      const b = body as { name?: string; description?: string; inherit?: boolean; from?: string; cwd?: string; chat?: string; model?: string; effort?: string; tier?: string; task?: string; lead?: boolean; room?: string };
       // room? 给了: 生之前先验 (认得出 + 调用方是成员), 不合法回 4xx, 不留孤儿。
       const roomArg = (b.room ?? "").toString().trim();
       if (roomArg) {
@@ -5431,7 +5300,7 @@ const main = async (): Promise<void> => {
             const forOf = hub.resolveFor(me.id, ((b as { for?: unknown }).for ?? "").toString());
             const draft = { author: me, kind: "task" as const,
               text: task + (b.lead === true ? "\n\n" + renderReminder({ corps: "lead" }, renderLeadPlaybook()) : ""),
-              to: [{ kind: "wizard" as const, id: who }], origin: "tool" as const, ...(requestedPlanId ? { planId: requestedPlanId } : {}),
+              to: [{ kind: "wizard" as const, id: who }], origin: "tool" as const,
               ...((forOf) ? { for: forOf } : {}) };
             // room? 给了: 先入座再 append (judge 要求 to 是成员); append 被拒如实回 dispatched:false。
             const placed = roomArg
@@ -5463,10 +5332,9 @@ const main = async (): Promise<void> => {
     // 收掉一个 wizard。interrupt = 打断它这一轮 (Esc); end = 结束它并回收 pane。
     // 自己终结自己是合法的 (克隆干完活自我了结), 代价是这次工具调用不会返回 ——
     // 回执只在 rolepage (生命周期事件不进群); 同群的 wizard 从名册增量里得知。
-    /** 抹掉一个已经没有未结束计划的 wizard 身份。学徒 (§7) 永不可抹 —— 连续身份。 */
+    /** 抹掉一个 wizard 身份。学徒 (§7) 永不可抹 —— 连续身份。 */
     const forgetWizard = (target: string): boolean => {
       if (isApprentice(wizards, target)) return false;
-      if (planRetirementBlock(target)) return false;
       leaveRooms(target, "分身结束"); // room: 名下未决 duty 落 canceled, 唤醒提问者
       wizards.drop(target);
       return true;
@@ -5499,12 +5367,10 @@ const main = async (): Promise<void> => {
         if (retiringWizardTargets.has(cold.target)) { json(res, 409, { ok: false, reason: "member retirement is already in progress" }); return; }
         retiringWizardTargets.add(cold.target);
         try {
-        const blocked = planRetirementBlock(cold.target);
-        if (blocked) { json(res, blocked.status, { ok: false, reason: blocked.reason }); return; }
         if (cold.target !== self && wizards.get(cold.target)?.parent !== self && !endableMonitor(cold.target, wizards.get(cold.target))) { json(res, 403, { ok: false, reason: "only the member itself or its direct parent may end it" }); return; }
         if (b.forget && childrenOf(wizards.all(), cold.target).length) { json(res, 409, { ok: false, reason: "end child members before forgetting their parent" }); return; }
         const forgotten = b.forget ? forgetWizard(cold.target) : false;
-        if (b.forget && !forgotten) { const again = planRetirementBlock(cold.target); json(res, again?.status ?? 409, { ok: false, reason: again?.reason ?? "member retirement is blocked" }); return; }
+        if (b.forget && !forgotten) { json(res, 409, { ok: false, reason: "member retirement is blocked" }); return; }
         // 记录留着 = 「有过身份、被人明确结束」: 泵不许再替它冷启动 (room-hub 的 coldStart 判据)。
         if (!forgotten) {
           wizards.upsert(cold.target, { endedAt: Date.now() });
@@ -5530,10 +5396,6 @@ const main = async (): Promise<void> => {
       const victim = briefOf(self, target);
       // 当事人要在 forget 抹掉记录之前取 (见 subjectOf)。
       const victimRec = wizards.get(target);
-      if (end) {
-        const blocked = planRetirementBlock(target);
-        if (blocked) { json(res, blocked.status, { ok: false, reason: blocked.reason }); return; }
-      }
       if (end && target !== self && victimRec?.parent !== self && !endableMonitor(target, victimRec)) { json(res, 403, { ok: false, reason: "only the member itself or its direct parent may end it" }); return; }
       if (end && b.forget && childrenOf(wizards.all(), target).length) { json(res, 409, { ok: false, reason: "end child members before forgetting their parent" }); return; }
       if (!end && target === self) { json(res, 400, { ok: false, reason: "打断自己没有意义 —— 你就是正在生成的那一个" }); return; }
@@ -5568,7 +5430,7 @@ const main = async (): Promise<void> => {
       if (!done.ok) { json(res, 502, { ok: false, target, reason: done.reason }); return; }
       if (wizards.get(target)?.birthToken !== victimRec?.birthToken) { json(res, 409, { ok: false, target, reason: "member identity changed during stop; identity cleanup withheld" }); return; }
       const forgotten = end && b.forget ? forgetWizard(target) : false;
-      if (end && b.forget && !forgotten) { const blocked = planRetirementBlock(target); json(res, blocked?.status ?? 409, { ok: false, target, reason: blocked?.reason ?? "member retirement is blocked" }); return; }
+      if (end && b.forget && !forgotten) { json(res, 409, { ok: false, target, reason: "member retirement is blocked" }); return; }
       // 记录留着 = 「被人明确结束」: endedAt 让泵的冷启动判据认出它 (不许自动重生)。
       if (end && !forgotten && wizards.get(target)) wizards.upsert(target, { endedAt: Date.now() });
       // 同时退出各 room (P0-2): 名下每条 open duty 由 daemon 收掉 (leaveOps —— 人问的转下一位
@@ -6037,20 +5899,10 @@ const main = async (): Promise<void> => {
         if (!ownsSlot(slotR) || m.sessionInfo(runner)?.sessionId !== sessionId || retiringWizardTargets.has(runner)) return;
         retiringWizardTargets.add(runner);
         try {
-          const blocked = planRetirementBlock(runner);
-          if (blocked) {
-            log.warn({ runner, reason: blocked.reason }, "task runner retains pane and identity because its plan prevents retirement");
-            return;
-          }
           if (!ownsSlot(slotR) || m.sessionInfo(runner)?.sessionId !== sessionId) return;
           const stopped = await m.killPane(runner);
           if (!stopped.ok) {
             log.warn({ runner, reason: stopped.reason }, "task runner pane could not be reclaimed; identity retained");
-            return;
-          }
-          const after = planRetirementBlock(runner);
-          if (after) {
-            log.warn({ runner, reason: after.reason }, "task runner identity retained after pane teardown because retirement check changed");
             return;
           }
           releaseSlot(slotR);
@@ -6108,10 +5960,6 @@ const main = async (): Promise<void> => {
     // 给它的 key 开一个 ⏱ 窗口; 危险名单照旧逐条要卡, 而它的活 (读收件箱、改 md) 不在其列。
     stewardRun = async (prompt) => {
       const target = STEWARD_TARGET;
-      if (wizards.get(target)) {
-        const blocked = planRetirementBlock(target);
-        if (blocked) return { ok: false, reason: blocked.reason };
-      }
       wizards.upsert(target, { description: "共享记忆整理的一次性执行体 (守护进程内建, 不属于任何群)", bornAt: Date.now() });
       const name = wizards.rename(target, "memsteward-run");
       setAutoWindow(target, STEWARD_RUN_MS + 5 * 60_000);
@@ -6119,21 +5967,11 @@ const main = async (): Promise<void> => {
         if (retiringWizardTargets.has(target)) return r;
         retiringWizardTargets.add(target);
         try {
-          const blocked = planRetirementBlock(target);
-          if (blocked) {
-            log.warn({ target, reason: blocked.reason }, "memory steward identity and pane retained because plan retirement check is blocked");
-            return r;
-          }
           const stopped = await m.killPane(target).catch((error: unknown) => {
             log.warn({ target, err: errText(error) }, "memory steward pane cleanup failed");
             return { ok: false as const };
           });
           if (!stopped.ok) return r;
-          const after = planRetirementBlock(target);
-          if (after) {
-            log.warn({ target, reason: after.reason }, "memory steward identity retained after pane cleanup because retirement check changed");
-            return r;
-          }
           leaveRooms(target, "memory steward 收工"); // room: 名下 duty 落 canceled
           wizards.drop(target);
           return r;
@@ -6322,7 +6160,6 @@ const main = async (): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
     log.info({ signal }, "shutdown signal");
-    stopPlanReminders();
     scheduler.stop();
     steward?.stop();
     tasks.stop();

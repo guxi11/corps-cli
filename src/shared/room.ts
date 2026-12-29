@@ -209,6 +209,7 @@ export interface MsgRow extends OpBase {
   interrupt?: boolean;
   for?: string;
   after?: string[];
+  /** 老账本行带的 plan 关联 (plan 记录已退役, 只读侧容忍, 不再写)。 */
   planId?: string;
   /** 自派行: ask / task 的收话人全是作者自己 (plan 的一步 = owner 开给自己的一条 duty), 或 reply / system 的 re 全指向自派行。
    *  只记账: 不镜像进企微 (否则一个 N 步计划在群里刷 N 行 + N 行交代)。judge 落定, 重放照抄。 */
@@ -705,7 +706,6 @@ export interface Draft {
   interrupt?: boolean;
   for?: string;
   after?: string[];
-  planId?: string;
   files?: FileRef[];
   /** 见 MsgRow.via。 */
   via?: "web" | "me-proxy";
@@ -884,7 +884,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
   // .me 代发 (via:"me-proxy"): 作者记用户 (落行、wake、路由与人话同路), 但写它的是 wizard —— 人话独有的权限一概不给:
   // 只能是一句不带 re / status / for / after / interrupt / 文件的 say (这些是关账 / 打断 / 开账的入口), 下面 humanCloses 与 interrupt 也按它降级。
   const proxied = d.via === "me-proxy";
-  if (proxied && !(isHuman && d.origin === "inbound" && d.kind === "say" && !d.re?.length && !d.status && !d.interrupt && !d.for && !d.after?.length && !d.planId && !d.files?.length && !d.mention))
+  if (proxied && !(isHuman && d.origin === "inbound" && d.kind === "say" && !d.re?.length && !d.status && !d.interrupt && !d.for && !d.after?.length && !d.files?.length && !d.mention))
     return fail(400, "via:me-proxy 只能是人作者的一句纯 say (不带 re / status / interrupt / for / after / files)");
   // ① 发言权 (落盘时判, 被拒不成行)
   let speak: SpeakBasis;
@@ -1052,7 +1052,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
     kind: d.kind, text: d.text, ...(to.length ? { to } : {}), ...(re.length ? { re } : {}), ...(status ? { status } : {}),
     ...(d.mention ? { mention: d.mention } : {}), ...(d.atOthers?.length ? { atOthers: d.atOthers } : {}), ...(d.post ? { post: d.post } : {}), ...(d.src ? { src: d.src } : {}), ...(toMonitor ? { monitor: true as const } : {}),
     ...(closes.length ? { closes } : {}), wake: [], ...(d.interrupt ? { interrupt: true } : {}),
-    ...(d.for ? { for: d.for } : {}), ...(d.after?.length ? { after: d.after } : {}), ...(d.planId ? { planId: d.planId } : {}),
+    ...(d.for ? { for: d.for } : {}), ...(d.after?.length ? { after: d.after } : {}),
     ...(self ? { self: true as const } : {}),
     ...(d.files?.length ? { files: d.files } : {}), origin: d.origin, ...(d.via ? { via: d.via } : {}), ...(d.ext ? { ext: d.ext } : {}),
     ...(d.bubble ? { bubble: d.bubble } : {}), ...(d.sys ? { sys: d.sys } : {}),

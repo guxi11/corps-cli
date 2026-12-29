@@ -156,7 +156,7 @@ flowchart LR
 | [克隆](#克隆fork-上下文不是新开一个) | 公共材料读一遍，分出 N 路 | `mirror-bridge.ts` |
 | [感知](#感知快照--增量) | 名册只会越来越假 | `notices.ts` · `peers.ts` |
 | [分派](#分派默认成员是这个群的领主) | 没点名的活该给谁、用哪一档模型 | `route.ts` · `steward-guard.ts` |
-| [编排](#编排控制流留在发起方) | owner 维护的多 plan DAG、消息关联与提醒 | `plans.ts` · `plan-http.ts` · `plan-reminders.ts` |
+| [编排](#编排控制流留在发起方) | 自派 duty 步骤（plan_create steps）、amend、迁移桩 | `duty-steps.ts` · `plan-retire.ts` |
 | [room 账本](#room-账本沟通完成与唤醒) | 沟通、完成与唤醒，跨重启不丢 | `shared/room.ts` · `rooms.ts` · `room-hub.ts` · `room-watchdog.ts` |
 | [交接](#交接换会话不换身份) | 上下文大了怎么原地重开 | `handoff.ts` |
 
@@ -344,60 +344,46 @@ flowchart LR
 
 ### 编排：控制流留在发起方
 
-corps Teams 将复杂任务保存为 **owner 自己维护的可变 DAG**。一个成员可以并行拥有多个 plan；每个 plan 只有一个 owner，其他成员只能读取。daemon 提供持久化、结构校验、查询与提醒，任务拆分、派发、验收和状态推进由 owner 显式完成。
+复杂任务的「计划」就是**开给自己的一组 duty**，不再有单独的 plan 记录。`plan_create({steps:[{key,text,after?,to?}]})` 按序落 N 条自派 duty（`to` 缺省 = 自己，`after` 只许指前面的步骤）；步骤的状态就是 duty 的开 / 关，顺序就是 `after`。daemon 只负责落账、前置满足后恰叫醒处理人一次，任务拆分、派发、验收仍由 owner 显式完成。
 
-图 10｜owner 逐阶段更新 plan 与安排协作
+图 10｜owner 逐阶段推进自派步骤
 
 ```mermaid
 sequenceDiagram
-    participant W as plan owner
+    participant W as owner
     participant D as daemon
     participant K as 当前阶段的成员
-    W->>D: plan_create / plan_update
-    D->>D: 校验 DAG、revision，fsync journal
-    W->>K: 显式派发工作，带 planId
+    W->>D: plan_create({steps})
+    D->>D: 每步一条 self duty，前置未满足的不唤醒
+    D-->>W: 前置 done → 「轮到你了」
+    W->>K: chat_ask / spawn 派子件，带 for=该步 id
     K-->>W: chat_reply 交代
     Note over W: 思考并验收
-    W->>D: 显式更新任务进度、结果和 plan 状态
-    Note over W,D: 暂停只停提醒，完成计划保留成员
+    W->>D: chat_reply done 关该步（改步骤用 chat_ask amend，不做了 canceled）
 ```
 
 #### 数据与接口
 
-`shared/plan.ts` 定义 `PlanRecord`、`PlanInput`、`PlanUpdate` 与校验器。plan 保存 id、owner、title、description、tasks、state、reason、revision、创建/更新时间，以及创建时的回复上下文 origin 和内部提醒标记。每个 task 保存 id、title、description、dependsOn、status、progress、result；不绑定 executor 或 attempt。
-
-| MCP 工具 | HTTP 路由（POST） | 契约 |
+| 动作 | 入口 | 说明 |
 | --- | --- | --- |
-| `plan_create` | `/plans/create` | 创建调用者自己的 active plan，revision 从 1 开始；可先建空 DAG。可选 requestId 在 owner 内幂等，同 id 不同内容返回 409 |
-| `plan_get` | `/plans/get` | 按 planId 只读获取完整 DAG |
-| `plan_list` | `/plans/list` | 默认列自己的 plans；可按成员 name 只读查询其他 owner |
-| `plan_update` | `/plans/update` | 仅 owner 可写，revision 必须等于当前版本；tasks 替换整份 DAG。接受的更新使 revision 加一 |
+| 立计划 | `plan_create({steps})` → `POST /room/steps`（`shared/duty-steps.ts` 校验） | 一次落 N 条自派 duty，回 key → 消息 id；`for` 缺省 = 本轮唤醒你的那条 duty |
+| 改某步 | `chat_ask({amend})` | 原位改 text / after / to；asker、host、处理人的直属 parent、人可改 |
+| 不做了 | 提问方 `chat_reply` canceled | `pending_items.drop` / `room_duty_cancel` 内部转到此入口 |
+| 看进度 | `pending_items` · rolepage 事项栏 | 自派步骤折叠进根 duty 的「↓依赖」 |
 
-计划状态为 `active`、`paused`、`completed`、`canceled`；任务状态为 `pending`、`in_progress`、`completed`、`canceled`。校验拒绝重复节点、缺失依赖、自依赖与环；将任务推进到进行中或完成时，它的前置任务必须已完成。plan 只有在全部任务完成或取消后才能标为 completed；completed/canceled 是终态，之后不再更新。owner 用 `plan_update` 显式暂停、恢复、完成或取消，取消独立于完成。
+自派行（`MsgRow.self`）只记账：不镜像进企微、不算回合末欠账、排队中的步骤不算逾期。
 
-`daemon/plan-http.ts` 读取绑定 pane 优先、sessionId 次之的调用身份；拒绝 target-only 与冲突 target。创建还要求 owner 仍在注册表中且未进入退役。MCP 使用 `PlanUpdateSchema.innerType().shape` 暴露字段，HTTP 的 `safeParse` 保留业务 refine 校验。
+**已退役**：plan 记录（`shared/plan.ts` · `daemon/plans.ts` · `plan-http.ts` · `plan-reminders.ts` · `plan-shape.ts`）、plan 提醒、DAG 视图、`planId` 写入与「未结束 plan 阻止退役」。`plan_get` / `plan_list` / `plan_update` 与旧写法 `plan_create({title,tasks})` 只剩桩（HTTP 410「已退役」），因为在跑 pane 的 MCP schema 出生时缓存。`wrc.mirror.plansFile` 仍被接受但忽略。
 
-#### 持久化与故障隔离
-
-`daemon/plans.ts` 的 `loadPlans(cfg.wrc.mirror.plansFile)` 读写追加式 JSONL journal，默认 `~/.corps/plans.jsonl`。create、update、reminded 均先写 journal 并 fsync，再发布内存状态；提醒标记单独落盘，不改变 revision。回放验证 owner、origin、版本与状态，已验证的完整行可恢复，末尾不完整写入才截断。坏的完整历史、初始化失败或写入失败使 store 不健康，计划读写与退役检查返回 503，不把部分回放或空集合当成计划事实，也不覆写坏 journal；普通 receiver 服务仍可运行。世界投影仅在 store 健康时读取 plans。
-
-origin 由创建入口记录 channel 与 asker，用于提醒后的回复上下文；它不建立 plan 关联，也不计作 plan 的欠账。
-
-#### 逐输入关联与提醒
-
-- 为某个 plan 派活时，`chat_ask` / `delegate` 显式带 `planId`，它记在那条 duty 行上，只做关联记录——daemon 不据此推进 DAG、不替 owner 验收。
-- `planId` 只参与计划提醒，不改变 duty 的处理人、唤醒或关账规则。
-- `daemon/plan-reminders.ts` 默认每 30 秒检查 active plans：owner 正忙、正在交接，或 owner 名下仍有带这个 `planId` 的未关 duty（`planHasOutstandingDebt` 读 room 账本的 `openDuties`）时暂不提醒；别人派给 owner 的 duty 不算它的外派欠账。
-- token 由 plan id、revision 和关联消息 id 集合生成。入队前再次同步校验 plan 状态、版本、欠账、owner 是否空闲与是否在交接；暂停、结束或版本变化使旧提醒失效。暂停不挡普通消息或协作。
-- 提醒本身是一条 `trigger` 行：不镜像进群、只叫醒 owner；去重靠 `plans.reminded` 里持久化的 token，这个标记不改变 revision。
+**一次性迁移**（`daemon/plan-retire.ts`，启动时跑）：旧 `plans.jsonl` 里未结束（active / paused）的 plan 各给 owner 一条 trigger，列出未完成步骤，让它用 `plan_create({steps})` 重开或放弃；已结束的不迁；随后账本改名 `plans.jsonl.retired`（不删，改名即「做过了」，幂等）。
 
 #### 管理树与生命周期
 
 spawn/clone 的 parent 始终是调用者；跨 cwd/chat 创建、从其他成员 fork 上下文也一样，forkOf 只记录上下文来源。成员可以直接横向沟通与返修，随后回到自己的主流程交付；管理归属仍按直属 parent。结束身份只允许本人或直属 parent，忘记 parent 前先处理直属子成员。
 
-交付后默认保留成员，结束 plan 也不自动收队。pane 数量超限时只收 pane，保留身份、会话绑定、plans 与 receiver 状态。任何逻辑退役路径都要检查未结束 plan；active/paused plan 阻止身份删除。退役集合与创建入口共同封住异步 killPane 期间新建 plan 的竞态，自动 runner 清理、releaseSlot 与记忆整理者清理也遵守同一保护。
+交付后默认保留成员，交完活也不自动收队。pane 数量超限时只收 pane，保留身份与会话绑定。逻辑退役时名下未结 duty（含自派步骤）由 daemon 收掉（`leaveOps`），不再有 plan 阻止退役。
 
-旧的工单（jobs）、workflow runner 与 graph 执行器已删除，没有兼容入口；循环与迭代的活由 owner 更新 plan、逐轮安排。
+旧的工单（jobs）、workflow runner 与 graph 执行器已删除，没有兼容入口；循环与迭代的活由 owner 逐轮开 duty 安排。
 
 ### room 账本：沟通、完成与唤醒
 
@@ -496,7 +482,7 @@ flowchart LR
 - **侧栏**：群聊与单聊；群下展开成对子项（当前 role 与群里另一个 role 在这个群里的往来），「往来 / 全部」开关切到全部时再列出群里与它无往来的 role（淡色，点开是那个 role 在群里的全部记录）。侧栏可切成**关系图**：一棵树把家谱与对话画在一起，卡片就是会话项——排序、时刻、预览、未读、选中、忙闲共用同一份实现（`glanceOfTalk` / `convWindowOf` / `theirsOf`），改一边就是改两边。
 - **两个独立视角**：**页面视角** `role`（名片、侧栏、标题、关系图中心）只由点头像、名字及其装饰切；**详情视角** `viewpoint`（URL 参数）只管详情区里谁靠右，由点卡片 / 会话项的其余地方、移交行、各种提示行以及气泡对面的空白设。详情区里的任何一行都不切页面视角——否则读着读着整页就换了主人。
 - **未读**：会话项右边的红点只数**点开这一项看得到的**——服务端 `pendingOf` 按窗口、看的 role 与开口水位算出带消息 id 的可能未读，客户端减去已上屏的。名字旁的他人未读是**切到那个 role 之后它看得到的全部未读**（服务端 `unreadByRole` 按页面未读基线给每个 role 一份与侧栏同口径的账，随摘要下发 `peerUnread`）。已读全局只一份 `SEEN`（消息 id → 上屏时刻），片段在可见详情区上屏才记，与哪个视角、侧栏还是关系图无关，记下即两边重画。
-- **计划视图**：通过「计划 / 日程」入口只读展示 `WorldFacts.plans` 中当前 owner 的计划，含状态、任务进度、依赖标题和暂停原因；有 plans 而无日程时入口也可见。世界刷新与摘要使用一致的计划事实，active/paused owner 的已登记身份及管理祖先不因近期消息裁剪而消失。公共投影不暴露内部 reminder 标记；编辑通过 owner 的 plan API 完成。
+- **日程视图**：通过「日程」入口只读展示当前 owner 的定时任务（gate 去向、出错理由、执行目标）；plan 记录已退役，`WorldFacts.plans` 恒为 `[]`（旧 svr 校验 `Array.isArray(f.plans)`，字段保留），自派步骤在事项栏折叠进根 duty。
 - **签名与出处**：消息出处、完成状态来自账本行（`author` / `status`），不是从终句推出来的；`parseEnvelope` 读回的信封只负责认「这一行是谁、在哪个群说的」。
 - **忙闲**：空闲 / 执行中 / **等人点**（停在 daemon 发出的审批卡、提问卡上，紫色；取 daemon 的 pending，按审批认卡的同一口径归到成员）/ 已关闭。审批长轮询期间 pane 照样在转圈，不单列这一态就和真在干活分不出来。
 - **用量条**：页脚两条（当前视角、窗口对端）——模型简名与 effort（取 transcript assistant 行上的 `effort`，没有才用绑定里的，都没有不显示）、估算费用（`shared/model-prices.ts` 是 LiteLLM 价格表的快照，认不出的模型不猜价、费用前加「≥」）、轮次、工具调用、API 请求、上下文（最近一轮主会话最后一次调用送入的 input + 缓存）、cache read / input / cache write / output 分布。

@@ -120,7 +120,6 @@ const DEFAULT_LIMIT = 60;
 export const HORIZON_MS = 3 * 24 * 3600_000;
 
 const lastTsOf = (r: DetailRecord): number => (r as { updatedAt?: number }).updatedAt ?? r.createdAt;
-const publicPlan = <T extends WorldFacts["plans"][number]>({ reminder: _reminder, ...plan }: T) => plan;
 
 /** 记录侧的源头裁剪 —— 下游 (节点 / 过程框) 都只见得到这一份。 */
 const recentRecords = (records: readonly DetailRecord[], cutoff: number): DetailRecord[] =>
@@ -131,7 +130,7 @@ const recentFacts = (f: WorldFacts, records: readonly DetailRecord[], now: numbe
   const participants = new Set(records.filter(isTurn).map((r) => (r as { target?: string }).target).filter((t): t is string => !!t));
   const cutoff = now - HORIZON_MS;
   const byTarget = new Map(f.wizards.map((w) => [w.target, w] as const));
-  const retained = new Set(f.plans.filter((p) => p.state === "active" || p.state === "paused").map((p) => p.owner));
+  const retained = new Set<string>();
   const pending = [...retained];
   while (pending.length) {
     const parent = byTarget.get(pending.pop()!)?.parent;
@@ -600,7 +599,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         ledger: !!liveRooms(ticket),
         sessions: spans.map(wireSpan),
         session: span ? spanKey(span) : "all",
-        plans: f.plans.filter((p) => p.owner === role && (p.state === "active" || p.state === "paused" || p.state === "completed")).map(publicPlan),
+        plans: [],
         // 日程栏与 main 同形: gate 去向 / 出错理由 / 执行目标 / 任务文件都要, 前端按老卡片渲染。
         schedules,
         stats: roleStats(records, role, now, span),
@@ -722,7 +721,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     }, {} as Record<string, number>);
     const withUnread = (r: RoomFact) => ({ ...withRoomClass(r), access: accessPointsOf(r), unread: [r.id, ...(r.merged ?? [])].reduce((n, id) => n + unreadIn(id), 0), unreadBy: unreadByOf(r) });
     const body: Record<string, unknown> = {
-      ...w, rooms: pair.rooms.map(withUnread), webMerged: pair.into, plans: w.plans.map(publicPlan),
+      ...w, rooms: pair.rooms.map(withUnread), webMerged: pair.into, plans: [],
       // 频道 (不是 room): 一组 topic room + host 身份, 前端图上画框用。种子 = daemon 推来的已知频道。
       channels: buildChannelFacts(pair.rooms, f.channels ?? []),
       // 名字表: room 成员只有 id (uid / userid), 图上与消息里的显示名都从这里取。
