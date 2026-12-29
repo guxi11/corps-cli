@@ -248,7 +248,7 @@ try {
   // 对话列表只有一种结构 = 领主树 (没有分组标题); 筛选 = 按状态 (全部 / 进行中 / 已交代), 没有「树」开关。夹具里没有 duty 树: 顶层退回「有人参与的 room」, 群 G 在, 只有 wizard 的 dm 不在。
   assert.deepEqual(list.heads, [], "没有分组标题: " + JSON.stringify(list));
   assert.deepEqual(list.items, [G], "顶层 = 有人参与的 room; 只有 wizard 的 dm 不是对话顶层");
-  assert.deepEqual(list.filters, ["all:全部1", "run:进行中", "stuck:卡住", "done:已交代1"], "按状态筛选 + 计数 (0 不写): " + JSON.stringify(list.filters));
+  assert.deepEqual(list.filters, ["all:全部1", "run:进行中", "stuck:卡住", "done:已交代1", "completed:已完成"], "按状态筛选 + 计数 (0 不写): " + JSON.stringify(list.filters));
   assert.equal(list.lfMode, false, "没有「树」开关");
   assert.deepEqual(list.lordAv, ["wezard"], "顶层头像 = 领地 (领主工作目录) 全名: " + JSON.stringify(list.lordAv));
   assert.equal(list.names[0], "群G", "显示名 = 聊天名");
@@ -2109,7 +2109,7 @@ try {
         cut: (q(".tg-cut") || {}).textContent,
       };
     }, [R1, R2, R3, R4]);
-    assert.equal(L.lf.join("|").replace(/\s+/g, ""), "all:全部4|run:进行中2|stuck:卡住1|done:已交代2", "计数 (基线里不在树里的人 room 另算一个已交代): 全部 4 (陈年不计) · 进行中 2 · 卡住 1 · 已交代 2: " + JSON.stringify(L.lf));
+    assert.equal(L.lf.join("|").replace(/\s+/g, ""), "all:全部4|run:进行中2|stuck:卡住1|done:已交代2|completed:已完成", "计数 (基线里不在树里的人 room 另算一个已交代): 全部 4 (陈年不计) · 进行中 2 · 卡住 1 · 已交代 2: " + JSON.stringify(L.lf));
     assert.ok(/ci-bk idle/.test(L.t1bk || "") && /ci-bk idle/.test(L.kid1bk || ""), "根与成员行都带「闲着」点 (根取下游里最该被看到的): " + JSON.stringify(L));
     assert.equal(L.t1nm, "0/1", "根行 已交代/下游总数");
     assert.ok(L.late && /40 分钟/.test(L.late[0]) && L.late[1] === "rgb(180, 35, 24)", "没在跑的逾期账: 静默 40 分钟, 红: " + JSON.stringify(L.late));

@@ -1413,9 +1413,18 @@
   // 列表筛选 = 按状态 (全部 / 进行中 / 已交代) + 时间范围: 同一行, 选择记 localStorage。列表只有一种结构 —— 领主树 (见 renderList)。
   // 状态是树的状态: 一棵树 (一次对话) 里还有没交代的事项 = 进行中 (其中球卡在人 / 审批 / 没人在跑的另归「卡住」), 都交代了 = 已交代, 开着的全都陈年 (静默超 24 小时 / 持有人已不在名册) = 陈年 (置灰, 收在列表底)。
   var LF_KEY = 'corps.role.listFilter';
-  var LFS = [['all', '全部', '所有对话 (不含陈年, 陈年收在列表底部)'], ['run', '进行中', '还有事项没交代的对话'], ['stuck', '卡住', '球卡在人 / 审批卡 / 没人在跑的对话: 等人 · 卡审批 · 休眠 · 闲着'], ['done', '已交代', '事项都已交代的对话']];
+  var LFS = [['all', '全部', '所有对话 (不含陈年, 陈年收在列表底部)'], ['run', '进行中', '还有事项没交代的对话'], ['stuck', '卡住', '球卡在人 / 审批卡 / 没人在跑的对话: 等人 · 卡审批 · 休眠 · 闲着'], ['done', '已交代', '事项都已交代的对话'], ['completed', '已完成', '手动标记为已完成的对话 (不再在其它筛选里显示)']];
   S.lf = 'all';
   try { var lfSaved = localStorage.getItem(LF_KEY); if (LFS.some(function (x) { return x[0] === lfSaved; })) S.lf = lfSaved; } catch (e) { /* 隐私模式 */ }
+  // 已完成: 人点勾子把一条对话从列表里收起来, 记 localStorage (room id → 1), 只在「已完成」筛选里能看到。
+  var DONE_KEY = 'corps.role.listDone';
+  var doneMap = (function () { try { var o = JSON.parse(localStorage.getItem(DONE_KEY) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } })();
+  var chatDone = function (id) { return !!doneMap[id]; };
+  var toggleChatDone = function (id) {
+    if (!id) return;
+    if (doneMap[id]) delete doneMap[id]; else doneMap[id] = 1;
+    try { localStorage.setItem(DONE_KEY, JSON.stringify(doneMap)); } catch (e) { /* 隐私模式 */ }
+  };
   // 时间范围下拉: 列表与图共用 (main 的 .sp 小下拉)。
   var winSelect = function () {
     return dropdown('win', {
@@ -1789,9 +1798,10 @@
     var at = isTop ? (r && r.last ? r.last.at : 0) : t.at;
     // 详情区标题照抄选中 item 的标题 (成员：summary), 记下这里算好的文案与对应 room 供 renderRoom / renderWizard 用。
     if (meta) meta[t.key] = { key: t.key, room: t.room, role: (t.node && t.node.target) || '', mem: memName, topic: title, top: !!isTop };
+    var doneBtn = isTop ? '<span class="ci-done" role="button" tabindex="0" data-cdone="1" title="' + esc(chatDone(t.room) ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(chatDone(t.room) ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span>' : '';
     return '<button class="ci ' + (isTop ? 'top' : 'kid') + (t.depth ? ' d' + t.depth : '') + ' st-' + t.st + (f ? ' root' : '') + '" data-k="' + esc(t.key) + '"' + attrs + ' title="' + esc(tip) + '">' + av + '<span class="b">' +
       '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span>' + (isTop && /^web:/.test(t.room) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + '</span>' + (f && isTop && t.nDown ? '<span class="ci-nm" title="' + esc('下游一共 ' + t.nDown + ' 条账, 已交代 ' + t.nClosed + ' 条') + '">' + t.nClosed + '/' + t.nDown + '</span>' : '') + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
-      '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, un, isTop ? r : null) + '</span></span></button>';
+      '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, un, isTop ? r : null) + '</span></span>' + doneBtn + '</button>';
   };
   // 点成员行: 清掉 room 选中, 看这位成员的全部对话记录 (goRole 在 ta 是选中 room 的成员时会留着 room, 这里要的恰恰相反)。
   var openMember = function (target) {
@@ -1814,6 +1824,17 @@
       S.selKey = e.getAttribute('data-k') || '';
       if (role && !(ev && ev.target.closest && ev.target.closest('[data-pick="room"]'))) openMember(role); else toggleRoom(e.getAttribute('data-room'));
     };
+    var dn = e.querySelector('[data-cdone]');
+    if (dn) {
+      var toggleDone = function (ev) {
+        ev.stopPropagation(); ev.preventDefault();
+        toggleChatDone(e.getAttribute('data-room'));
+        convsEl._html = '';
+        renderList();
+      };
+      dn.onclick = toggleDone;
+      dn.onkeydown = function (ev) { if (ev.key === 'Enter' || ev.key === ' ') toggleDone(ev); };
+    }
     var f = e.querySelector('[data-tfold]');
     if (!f) return;
     var flip = function (ev) {
@@ -1840,12 +1861,15 @@
     var live = {};
     var mark = function (t) { live[t.key] = 1; t.kids.forEach(mark); };
     tops.forEach(mark); S.lordKeys = Object.keys(live);
+    // 手工标记已完成的对话单独归一类: 不进其它筛选, 只在「已完成」里显示 (陈年与否不再区分)。
+    var doneTops = tops.filter(function (t) { return chatDone(t.room); });
+    var rest = tops.filter(function (t) { return !chatDone(t.room); });
     // 陈年的对话不进「全部」「进行中」「卡住」的计数与主列表, 收在列表底的折叠条里; 已交代与陈年互斥。
     var stuck = function (t) { return t.st === 'run' && BK_STUCK.indexOf(t.bk) >= 0; };
-    var fresh = tops.filter(function (t) { return t.st !== 'stale'; }), stale = tops.filter(function (t) { return t.st === 'stale'; });
-    var cnt = { all: fresh.length, run: fresh.filter(function (t) { return t.st === 'run'; }).length, stuck: fresh.filter(stuck).length, done: fresh.filter(function (t) { return t.st === 'done'; }).length };
+    var fresh = rest.filter(function (t) { return t.st !== 'stale'; }), stale = rest.filter(function (t) { return t.st === 'stale'; });
+    var cnt = { all: fresh.length, run: fresh.filter(function (t) { return t.st === 'run'; }).length, stuck: fresh.filter(stuck).length, done: fresh.filter(function (t) { return t.st === 'done'; }).length, completed: doneTops.length };
     var pred = { run: function (k) { return k.st === 'run'; }, stuck: function (k) { return BK_STUCK.indexOf(k.bk) >= 0 && k.st === 'run'; }, done: function (k) { return k.st === 'done'; } };
-    var shown = S.lf === 'all' ? fresh : fresh.filter(function (t) { return pred[S.lf](t); }).map(function (t) { return S.lf === 'done' ? t : Object.assign({}, t, { kids: pruneKids(t.kids, pred[S.lf]) }); });
+    var shown = S.lf === 'completed' ? doneTops : S.lf === 'all' ? fresh : fresh.filter(function (t) { return pred[S.lf](t); }).map(function (t) { return S.lf === 'done' ? t : Object.assign({}, t, { kids: pruneKids(t.kids, pred[S.lf]) }); });
     var its = {}, keys = [], meta = {};
     var rows = function (t, isTop) {
       its[t.key] = itemHTML(t, isTop, meta); keys.push(t.key);
