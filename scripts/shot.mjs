@@ -19,9 +19,9 @@
 // 票据 (rolepage 的 `?id=`) 现取: 从守护进程自己的 details.jsonl 里取最新一条 turn 的 id —— 票据只负责定位, 看数据要另外登录 (--as, 见
 // shared/chat-http.ts), 所以不硬编码、不进仓库、不进日志 (输出里的 URL 一律把 id 抹成 <ticket>)。
 //
-// 省内存 (本机 3.7GB): 同一时刻只允许一个实例 (锁文件), 截完立刻关浏览器, 单进程 + 无 GPU / dev-shm。
+// 省内存 (本机 3.7GB): 全机同一时刻只允许一个浏览器任务 (scripts/browser-gate.mjs, 与 tests/*.dom.mjs 共用; 后来者排队), 截完立刻关浏览器, 单进程 + 无 GPU / dev-shm。
 // playwright 在 devDependencies; 浏览器装在 ~/.cache/ms-playwright (npx playwright install chromium-headless-shell)。
-import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, openSync, closeSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -29,6 +29,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { parse as parseJsonc } from "jsonc-parser";
+import { acquireBrowserGate } from "./browser-gate.mjs";
 
 const HOME = homedir();
 const expand = (p) => (p.startsWith("~") ? join(HOME, p.slice(1)) : p);
@@ -111,30 +112,14 @@ const outPath = (() => {
 })();
 mkdirSync(dirname(outPath), { recursive: true });
 
-// ── 单实例锁: 3.7GB 的机器上并发两个 chromium 会被 earlyoom 点名 ────────────────────────
-const lockFile = join(CORPS_DIR, "shots", ".lock");
-mkdirSync(dirname(lockFile), { recursive: true });
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-const takeLock = () => {
-  for (let i = 0; i < 2; i++) {
-    try { closeSync(openSync(lockFile, "wx")); writeFileSync(lockFile, String(process.pid)); return; }
-    catch {
-      const pid = Number(readFileSync(lockFile, "utf8")) || 0;
-      if (pid && alive(pid) && Date.now() - statSync(lockFile).mtimeMs < 120_000) die(`已有一个截图在跑 (pid ${pid}); 并发只允许 1 个, 等它结束`);
-      try { unlinkSync(lockFile); } catch { /* 被别人抢先清了 */ }
-    }
-  }
-  die("拿不到截图锁");
-};
-const dropLock = () => { try { unlinkSync(lockFile); } catch { /* 已无 */ } };
+// ── 全机浏览器闸门: 3.7GB 的机器上并发两个 chromium 会被 earlyoom 点名 ──────────────────
+// 与 tests/*.dom.mjs 共用同一把锁 (scripts/browser-gate.mjs): 排队等 (上限见 CORPS_BROWSER_LOCK_WAIT_SEC), 陈旧锁 / 残留 chromium 取锁时顺手收。
 
 const chromium = await loadChromium();
 if (!chromium) die("没有 playwright: 仓库里 npm i (devDependencies), 或 WZ_PLAYWRIGHT_DIR=<装了它的 node_modules>");
 
-takeLock();
-cleanup = dropLock;
-process.on("SIGINT", () => { dropLock(); process.exit(130); });
-process.on("SIGTERM", () => { dropLock(); process.exit(143); });
+const gate = await acquireBrowserGate({ tag: "shot" }).catch((e) => die(String(e?.message ?? e)));
+cleanup = gate.release;   // release 里先杀已登记的浏览器再放锁; 信号 / process.exit 路径由 gate 自己兜
 
 // 在页面里跑 (evaluate): 把匹配 src 的文本片段拆出来包进 blur 的 span。
 const maskText = (src) => {
@@ -193,7 +178,7 @@ try {
     ...(existsSync(libs) ? { env: { ...process.env, LD_LIBRARY_PATH: [libs, process.env.LD_LIBRARY_PATH].filter(Boolean).join(":") } } : {}),
     args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--disable-extensions", "--no-zygote", "--single-process", "--mute-audio"],
   });
-  cleanup = () => { dropLock(); try { browser.process()?.kill("SIGKILL"); } catch { /* 已退 */ } };
+  gate.guard(browser);
   const ctx = await browser.newContext({
     viewport: o.mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
     deviceScaleFactor: Number(o.scale) || 1,
@@ -235,5 +220,5 @@ try {
   die(redact(String(e?.message ?? e)).split("\n")[0]);
 } finally {
   await browser?.close().catch(() => {});
-  dropLock();
+  gate.release();
 }

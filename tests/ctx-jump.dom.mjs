@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import { demoChannelWorld } from "./fixture-channel-world.mjs";
+import { acquireBrowserGate } from "../scripts/browser-gate.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** playwright 不是本仓库的依赖 (rolepage 的运行环境用不到它): 本机装了就直接用, 否则跳过。
@@ -204,7 +205,10 @@ const shotLibs = ["corps", "wezard"].map(shotLibsOf).find(existsSync) ?? shotLib
 const launchOpts = existsSync(shotLibs)
   ? { env: { ...process.env, LD_LIBRARY_PATH: [shotLibs, process.env.LD_LIBRARY_PATH].filter(Boolean).join(":") }, args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] }
   : {};
+// 全机同一时刻只许 1 个浏览器任务 (scripts/browser-gate.mjs); 排队拿锁, 退出 / 信号 / 异常时杀浏览器并放锁。
+const gate = await acquireBrowserGate({ tag: "ctx-jump.dom.mjs" });
 const browser = await chromium.launch({ channel: "chrome", ...launchOpts }).catch(() => chromium.launch(launchOpts));
+gate.guard(browser);
 
 const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
 const enc = encodeURIComponent;
