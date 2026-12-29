@@ -1172,12 +1172,17 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .convs h2.lg-wait > span:first-child { color: var(--st-wait); font-weight: 600 }
 .convs h2.lg-doing > span:first-child { color: var(--st-go); font-weight: 600 }
 .convs h2.lg-recent > span:first-child { color: var(--mute); font-weight: 600 }
-/* 列表行: 标题一律墨色, 类型交给头像; 头像 36 */
+/* 列表行: 标题纯黑 (#000), 类型交给头像; 头像 36; 行间 2px; hover 浅底 (选中态见 .ci.on / .ci.on:hover) */
 .ci > .av { width: 36px; height: 36px; border-radius: 10px }
-.ci .t, .ci .t .nm { color: var(--ink); font-weight: 400 }
+.ci .t, .ci .t .nm { color: #000; font-weight: 400 }
 .ci .pv { color: var(--faint) }
-/* 话题 (摘要) 是单独的点击区: 悬停下划线告诉人它和行的其余部分去处不同 */
-.ci .t .nm[data-pick="room"]:hover { text-decoration: underline; text-decoration-color: #d9380f; text-underline-offset: 3px }
+.ci:hover { background: #f2f4f8 }
+.ci.on:hover { background: #e1e9fa }
+.rv-list .ci, .home .ci { margin-bottom: 2px }
+/* 话题 (摘要) 是单独的点击区: 悬停换浅底 + 圆角, 与整行 hover 区分开; tooltip 里写明这是 room */
+.ci .t .nm[data-pick="room"] { border-radius: 5px; padding: 1px 4px; margin: -1px -4px; transition: background .1s }
+.ci .t .nm[data-pick="room"]:hover { background: #e2e8f4; text-decoration: none }
+.ci.on .t .nm[data-pick="room"]:hover { background: #d3def4 }
 .ci .l2 { margin-top: 1px }
 .ci > .av.tile { border-radius: 10px; color: #fff; font-size: 13px; font-weight: 600; letter-spacing: -.02em; box-shadow: none }
 .ci > .av.tile.t0 { background: #cf3f08 } .ci > .av.tile.t1 { background: #d81b60 } .ci > .av.tile.t2 { background: #b45309 } .ci > .av.tile.t3 { background: #a16207 }
@@ -1197,7 +1202,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci-ok { color: var(--faint) }
 .ci-ok i { font-style: normal; font-weight: 700 }
 @media (prefers-reduced-motion: reduce) { .ci-run i { animation: none } }
-.ci.st-done .t .nm { color: var(--mute); font-weight: 400 }
+.ci.st-done .t .nm { color: #000; font-weight: 400 }
 .ci.st-done > .av { opacity: .7; filter: saturate(.5) }
 .ci.st-done .pv { color: var(--faint) }
 /* 卡在谁: 进行中的点按 blocker 着色 (--bk 由 BK 表给); 在跑沿用绿色脉动点 .ci-run, 其余静止 —— 一眼分得出是在干活还是在等。陈年 = 灰空心点, 行整体置灰。 */

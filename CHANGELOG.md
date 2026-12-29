@@ -5,12 +5,15 @@
 ## [Unreleased]
 
 ### Added
+- **chat page: 「全部聊天记录」上下文补全** — ① 宪章移到时间轴最顶, 默认收成一条淡 bar (`📜 宪章 · ≈N tokens · 日期`, 数据来自名片 `charterBrief`), 点开懒加载 `/api/charter` 全文并缓存, 4s 轮询重画不丢展开态; 左上名片的 `📜 ≈N tokens` 按钮改为定位 / 展开这块 (room 视图仍在底部展开)。② 工具调用从气泡头行小入口提升为气泡之间独立的过程块 (`.rv-tproc`): 折叠态是很淡的虚线摘要条 (`digest · 时刻`), 相邻无气泡隔开的连续过程行 / 多轮并成一块; 点开按 `/api/steps` 取完整步骤清单 (类别 · 工具名 · 目标 · 耗时 · 状态, 单步点开取 `/api/tool` 正文; target 悬停看 full; 换行显示不截断), 展开态靠右 (左边留 ≥16%, 最大宽 `min(84%, 720px)`, 窄屏 `100% - 28px` 不溢出); 4s 轮询重画后展开态经 `IP.open` / `PX.open` 保留。旧式 `.rv-turn .steps` 路径在 wizard 视图内套同一套「折叠淡 + 展开靠右 + 左留距」样式。气泡本身样式不变, 这一轮有独立过程块时气泡头不再挂小活动条。
 - **chat 对话列表: 每个 room 一句话摘要 (`.corps-26` → `.QuinnAdams0`)** — daemon 后台对近 7 天有动静的 room 用一次性 `claude -p --model haiku` (不落会话 / 不挂 MCP / 不读用户 hooks, `daemon/room-summary.ts`) 生成 ≤24 字摘要, 缓存在 `<stateDir>/room-summaries.json`, 账本前进且距上次满 `rooms.summary.refreshMin` (10) 分钟才重生成, 失败 5 分钟后重试; 随 `RoomFact.summary` 进 `/api/world`, 生成不挡列表 (没有 / 失败 = 回落现有标题)。新配置 `rooms.summary.{enabled,model,refreshMin}` (仅 claude 系 CLI 生效)。
 
 ### Changed
+- **chat 对话列表 item 样式收尾**: 行 hover 浅底 (`#f2f4f8`, 选中态 `#eaf0fc` 不变、`.on:hover` 略深), 话题段 (`.nm[data-pick="room"]`) hover 换圆角浅底; 标题改为纯黑 `#000` (已交代行同), 第二行仍 `--faint`; item 之间 2px 间距; 顶层 / 成员行 tooltip 与话题段自身 title 标明这是 room (保留领地 / 未读 / 未决 duty / 点击说明), home 摘要 room 行 title 也带 `room ·`。
 - **chat 对话列表 item 重做**: 标题改为「成员：话题」(成员 = 该行默认看的那位, 取领地色; 话题 = room 摘要, 成员行是首次派的那句话), 点整行 = 选中成员, 点话题段 = 选中 room (`data-pick="room"`); 第二行不再展示成员 / 说话人 (更淡的 `--faint`); 成员名与标题同为普通文本色、不加粗; 头像色表 (领地色 / 无领主 tile) 改偏暖偏艳 (橙 / 红 / 玫 / 琥珀为主, 对白字对比度 ≥4.7), 选中态不变。CSS 类 `ci-land` / `has-land` 更名 `ci-mem` / `has-mem`, `ci-who` 删除。
 
 ### Fixed
+- **chat 对话列表: 点一个 item 时下方同成员的行也同时亮起 (闪一下)** — 根因: 选中态按 role 身份算, 看某成员的全部聊天记录时 (没选中 room) 所有 `data-role` 指向同一成员的行都加 `.on`; 现在选中态绑定到被点的那一行 (`data-k` → `S.selKey`, `bindRoomItem` 两条点击路径都记下), 没 selKey (深链 / 刷新) 或残留 selKey 不属于当前 role 时回落第一行匹配的, 永远只亮一行; 列表局部 `outerHTML` 替换后仍按同一 key 同步。
 - **.me 代发 / 回复的标记不再重复, 也不再斜体 (人 2d2beac6.169「修复重复问题, 另外不再使用斜体」, `.corps-3` → `.FrankOwen0`)** — 根因 (账本实例: 帖子 room 行 `1b9d77b1.300` 存成 `[.me 代发] [.me 代发] .loop-4 …`, me-room 行 `f26f85e4.72` 自带 `（独立会话）` 而出站又拼了一个): 模型按 charter 字面把头标 / 尾注抄进自己的 `text`, daemon 的 `proxyBody` / `meRowMirror` 不管正文里有没有、无条件再拼一次 —— 存储与出站都叠。现在 daemon 是唯一加标记处: `proxyBody` 先剥正文开头已有的 `[.me 代发]` (`stripProxyHead`), `meRowMirror` 先剥末尾已有的 `（独立会话）` (`stripMeMark`, 兼容旧斜体形); 代发点名 (`proxyAddressee`) 也先剥头标 (原先带头标抄入时认不出被点名者); charter 明确「头标 / 尾注 daemon 自动加, 别自己写」。读侧: 老账本里已存双头标的代发行 (`via:"me-proxy"`) 经 `rowText` 折成一个头标显示, 不改写账本。斜体: `meNote` / `meMark` 去掉按方言套 `_（…）_` 的分支 (飞书 / Slack 原来是斜体), 所有方言一律全角括号纯文本; `MeMirrorDeps.dialectOf` 随之删除。测试: `tests/me-proxy.test.ts` (头标只一个 / 带头标抄入点名仍认 / 老双头标读侧折一) + `tests/me-room.test.ts` (标注只一个 / 无斜体)。
 
 ## [0.3.14] - 2026-12-29
