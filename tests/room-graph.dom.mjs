@@ -229,7 +229,7 @@ try {
   const list = await page.evaluate(() => ({
     heads: [...document.querySelectorAll(".rv-list h2")].map((h) => [...h.querySelectorAll(":scope > span:not(.sp)")].map((x) => x.textContent).join("")),
     items: [...document.querySelectorAll(".rv-list .ci")].map((b) => b.getAttribute("data-room")),
-    names: [...document.querySelectorAll(".rv-list .ci .t")].map((t) => t.textContent.trim()),
+    names: [...document.querySelectorAll(".rv-list .ci .t .nm")].map((t) => t.textContent.trim()),
     sbox: !!document.querySelector("#sbox"),
     tabs: [...document.querySelectorAll(".nav-seg [data-nav]")].map((b) => b.getAttribute("data-nav") + ":" + b.textContent),
     tools: [...document.querySelectorAll(".nav-tools [data-nav]")].map((b) => b.getAttribute("data-nav") + ":" + b.getAttribute("aria-pressed") + ":" + !!b.title + ":" + b.textContent),
@@ -1498,7 +1498,7 @@ try {
         assert.ok(r.frames.find((f) => f.id === C1.id).tip.includes("5 个 room"), "框 tooltip 说明里面有几个 room");
         await pg.click('[data-nav="chat"]');
         await pg.waitForSelector(".rv-list .ci", { timeout: 5000 });
-        const names = await pg.evaluate(() => [...document.querySelectorAll(".rv-list .ci .t")].map((t) => t.textContent.trim()));
+        const names = await pg.evaluate(() => [...document.querySelectorAll(".rv-list .ci .t .nm")].map((t) => t.textContent.trim()));
         assert.ok(["帮我看看这个报错 · 帖a1b2c3", "帮我看看这个报错 · 帖d4e5f6", "帖 g7h8i9", "帖 old001"].every((t) => names.includes(t)), "侧栏 topic room 名 = 首条人话缩略 / 撞名消歧 / 退回「帖 xxxxxx」: " + JSON.stringify(names));
       }
       await pg.close();
@@ -1691,7 +1691,7 @@ try {
     const tp = await browser.newPage({ viewport: { width: 1300, height: 800 } });
     await tp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
     await tp.waitForSelector(".rv-list .ci", { timeout: 5000 });
-    const titles = await tp.evaluate(() => [...document.querySelectorAll(".rv-list .ci .t")].map((t) => t.textContent.trim()));
+    const titles = await tp.evaluate(() => [...document.querySelectorAll(".rv-list .ci .t .nm")].map((t) => t.textContent.trim()));
     assert.ok(titles.includes("me-z ↔ z"), "标题成员按名字去重: " + JSON.stringify(titles));
     assert.ok(!/ou_|feishu-ou/.test(await tp.evaluate(() => document.body.innerText)), "页面文本里没有原始开放 id");
     await tp.close();
@@ -1967,7 +1967,7 @@ try {
         tops: [...document.querySelectorAll(".ci.top")].filter((x) => [g, hmx].includes(x.getAttribute("data-room"))).length, kids: document.querySelectorAll(".ci.kid").length,
         letters: [g0, g1].map((e) => e.querySelector(".av.lord").textContent), hues: [hue(g0), hue(g1)],
         terrEls: document.querySelectorAll(".ci-terr").length,
-        land: [g0, g1].map((e) => { const c = e.querySelector(".l2 > .ci-land"); return c ? [c.textContent, c.style.getPropertyValue("--lc"), c.previousElementSibling === null] : null; }),
+        land: [g0, g1].map((e) => { const c = e.querySelector(".l1 > .t.has-land > .ci-land"); return c ? [c.textContent, c.style.getPropertyValue("--lc"), c.nextElementSibling.textContent === "：" && c.nextElementSibling.nextElementSibling.classList.contains("nm"), e.querySelectorAll(".l2 .ci-land").length, getComputedStyle(c).flexShrink] : null; }),
         before: [g0, g1, kid].map((e) => getComputedStyle(e, "::before").content),
         titles: [g0, g1].map((e) => e.getAttribute("title")),
         avSize: [g0, g1].map((e) => { const a = e.querySelector(".av.lord"); return [a.offsetWidth, a.offsetHeight]; }),
@@ -1986,9 +1986,9 @@ try {
     assert.deepEqual([R.tops, R.kids], [2, 1], "两个顶层 (两位领主的对话) + 一个成员行 (基线里不在任何树里的人 room 另算, 是无下游的兜底顶层): " + JSON.stringify(R));
     assert.deepEqual(R.letters, ["wezard", "bob"], "顶层头像文字 = 领地名全名 (alice 的 cwd /w/wezard; bob 没有 cwd → 领主名)");
     assert.equal(R.terrEls, 0, "不再有行尾 .ci-terr 项目名");
-    assert.deepEqual(R.land.map((x) => x && x[0]), ["wezard", "bob"], "l2 行首写领地名 (一级信息, 与头像全名同源): " + JSON.stringify(R.land));
+    assert.deepEqual(R.land.map((x) => x && x[0]), ["wezard", "bob"], "title 里写「领地：话题」(领地一级信息, 与头像全名同源): " + JSON.stringify(R.land));
     assert.deepEqual(R.land.map((x) => x && x[1]), R.hues, "领地名取领地色 (与头像同色): " + JSON.stringify(R.land));
-    assert.ok(R.land.every((x) => x && x[2]), "领地名在 l2 的行首 (预览之前)");
+    assert.ok(R.land.every((x) => x && x[2] && x[3] === 0 && x[4] === "0"), "领地在 title 行首、紧跟「：」和话题 (.nm), l2 不再重复, 且不被压缩 (话题先省略): " + JSON.stringify(R.land));
     assert.ok(R.before.every((c) => c === "none" || c === "normal"), "列表项没有 ::before 左缘条: " + JSON.stringify(R.before));
     assert.ok(R.titles[0].includes("领地 wezard") && R.titles[1].includes("领地 bob"), "title 里仍写领地全名: " + JSON.stringify(R.titles));
     assert.deepEqual(R.avSize, [[36, 36], [36, 36]], "头像尺寸不变: " + JSON.stringify(R.avSize));

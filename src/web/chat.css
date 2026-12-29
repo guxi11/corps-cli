@@ -1524,10 +1524,12 @@ button.du-pill { cursor: pointer }
 .rv-fwdb:hover { color: var(--accent); border-color: var(--accent) }
 .rv-roomtag.rv-pjump { padding: 0 3px; font-weight: 600 }
 
-/* 领地名 (列表顶层行 l2 行首): 领地色字、不折行、过长省略; 与预览之间一个中点。 */
-.ci .ci-land { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; color: var(--lc, var(--mute)) }
-.ci .ci-land::after { content: "·"; margin: 0 5px; font-weight: 400; color: var(--faint) }
-.ci.st-done .ci-land { font-weight: 500; opacity: .85 }
+/* 领地名 (列表顶层行 title 的前缀, 「领地：话题」): 领地整段不缩 (只在极端窄时自己省略), 话题吃掉剩余宽度并先被省略。 */
+.ci .t.has-land { display: flex; align-items: baseline }
+.ci .t.has-land > .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ci .ci-land { flex: 0 0 auto; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--lc, var(--ink)) }
+.ci .ci-sep { flex: none; margin: 0 -.12em 0 -.3em; font-weight: 400; color: var(--mute) }   /* 全角「：」两侧自带约 .3em 空白, 往里收一收才贴得上领地名 */
+.ci.st-done .ci-land { font-weight: 600; opacity: .85 }
 
 /* 系统 / 定时提醒 (corps 写的行, .by-sys): 默认折成一行安静的小字 (尾部 ▾), 点气泡展开; 重复的提醒文案不再和人的汇报同权重。 */
 .rv-msg.wb.by-sys .rv-bub { position: relative; cursor: pointer; padding: 5px 28px 5px 12px; background: transparent; box-shadow: inset 0 0 0 1px var(--line); font-size: var(--fs-sub); color: var(--mute) }

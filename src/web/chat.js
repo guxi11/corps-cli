@@ -1664,8 +1664,8 @@
       // 没有领主的 room (没挂在任何 duty 树上、room 也没有 wizard host): 头像退回标题前两字, 底色由 room id 稳定哈希。
       var cols = terrColors(S.terrNames || []), terr = t.node ? terrName(t.node) : title, col = t.node && cols[terr] ? cols[terr] : TERR_COLORS[strHash(t.room) % TERR_COLORS.length];
       av = terrAvatar(terr, col);
-      // 领地名同时是行里的一级信息: 头像里的字最小 7px 扫不动, l2 行首再写一遍 (领地色字、领主名在 title) —— 没有领主的 room 没有领地, 不写 (标题已经是它的名字)。
-      land = t.node ? '<span class="ci-land" style="--lc:' + col + '" title="' + esc('领地 ' + terr + (lordName ? ' · 领主 ' + lordName : '')) + '">' + esc(terr) + '</span>' : '';
+      // 领地名是行 title 的一级信息: 「领地：话题」, 头像里的字最小 7px 扫不动。过长时话题先被省略、领地整段保留 (CSS .ci .t.has-land) —— 没有领主的 room 没有领地, 不写 (标题已经是它的名字)。
+      land = t.node ? '<span class="ci-land" style="--lc:' + col + '" title="' + esc('领地 ' + terr + (lordName ? ' · 领主 ' + lordName : '')) + '">' + esc(terr) + '</span><span class="ci-sep">：</span>' : '';
       pv = r && r.last ? (r.last.authorName ? safeName(r.last.authorName) + ': ' : '') + r.last.preview : '';
       tip = title + ' · ' + (lordName ? '领主 ' + lordName + ' · ' : '') + '领地 ' + terr;
       // 顶层 = 领主的分身: 点它看这位分身的全部记录 (同成员行); data-room 留着给选中态 / 未读 / 测试定位。
@@ -1681,8 +1681,8 @@
     }
     var at = isTop ? (r && r.last ? r.last.at : 0) : t.at;
     return '<button class="ci ' + (isTop ? 'top' : 'kid') + (t.depth ? ' d' + t.depth : '') + ' st-' + t.st + (f ? ' root' : '') + '" data-k="' + esc(t.key) + '"' + attrs + ' title="' + esc(tip) + '">' + av + '<span class="b">' +
-      '<span class="l1"><span class="t"><span class="nm">' + esc(title) + '</span>' + (isTop && /^web:/.test(t.room) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + '</span>' + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
-      '<span class="l2">' + land + '<span class="pv">' + (isTop ? esc(pv) : pv) + '</span>' + itemStatus(t, un, isTop ? r : null) + '</span></span></button>';
+      '<span class="l1"><span class="t' + (land ? ' has-land' : '') + '">' + land + '<span class="nm">' + esc(title) + '</span>' + (isTop && /^web:/.test(t.room) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + '</span>' + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
+      '<span class="l2"><span class="pv">' + (isTop ? esc(pv) : pv) + '</span>' + itemStatus(t, un, isTop ? r : null) + '</span></span></button>';
   };
   // 点成员行: 清掉 room 选中, 看这位成员的全部对话记录 (goRole 在 ta 是选中 room 的成员时会留着 room, 这里要的恰恰相反)。
   var openMember = function (target) {
