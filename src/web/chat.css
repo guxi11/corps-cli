@@ -1550,6 +1550,12 @@ button.du-pill { cursor: pointer }
 /* 并进同一条线的 web 对话的行: 很小的中性来源标 */
 .rv-src { flex: none; padding: 0 5px; border: 1px solid var(--line); border-radius: 999px; font-size: 10px; line-height: 15px; color: var(--faint); background: transparent }
 
+/* 列表行的接入点徽标: web / 飞书(lark) / 企微 / 微信 / Slack 小图标, 悬停看全称 */
+.ci-ap { flex: none; display: inline-flex; align-items: center; gap: 3px }
+.ci-api { flex: none; display: inline-flex; align-items: center; line-height: 0; opacity: .85 }
+.ci-api svg { display: block }
+.ci-api-web { color: var(--faint) }
+
 /* 列表行标题后的来源标 (网页 1:1): 标题可被省略号截, 标不被挤掉 */
 .app .ci .l1 .t { display: flex; align-items: center; gap: 6px }
 .app .ci .l1 .t .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis }

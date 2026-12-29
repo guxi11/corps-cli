@@ -1823,6 +1823,33 @@
   var liveHTML = function (l) {
     return '<span class="ci-live"><i class="bt-pulse" aria-hidden="true"></i>正在 <b>' + esc(l.tool) + '</b>' + (l.target ? ' <code>' + esc(clipText(l.target, 40)) + '</code>' : '') + ' · ' + esc(fmtAgo(l.at)) + '</span>';
   };
+  // 接入点徽标: 这个 room 由哪些传输承载 (服务端 access: 自身 id / 副源 sources / 并进来的 web 1:1; 老数据没有 access 时按 transport + merged 兜底)。
+  var ACCESS_WORD = { wecom: '企微', weixin: '微信', feishu: '飞书', slack: 'Slack', web: 'web' };
+  var ACCESS_SVG = {
+    web: '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.3"/><ellipse cx="8" cy="8" rx="2.4" ry="5.6" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M2.4 8h11.2M3.3 5.2h9.4M3.3 10.8h9.4" fill="none" stroke="currentColor" stroke-width="1"/></svg>',
+    wecom: '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect width="16" height="16" rx="4" fill="#0082EF"/><path d="M8 3.4c-2.7 0-4.8 1.8-4.8 4 0 1.3.7 2.4 1.9 3.1l-.5 1.9 2.1-1c.4.1.9.1 1.3.1 2.7 0 4.8-1.8 4.8-4s-2.1-4.1-4.8-4.1z" fill="#fff"/><circle cx="6.3" cy="7.4" r=".7" fill="#0082EF"/><circle cx="9.7" cy="7.4" r=".7" fill="#0082EF"/></svg>',
+    feishu: '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect width="16" height="16" rx="4" fill="#3370FF"/><path d="M3.8 11.4 11.7 3.9c.3-.3.8 0 .6.4l-2.8 7.5-2.4-1.7-1.4 1.6z" fill="#fff"/></svg>',
+    weixin: '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect width="16" height="16" rx="4" fill="#07C160"/><ellipse cx="6.6" cy="7" rx="3.2" ry="2.5" fill="#fff"/><ellipse cx="10.2" cy="9.6" rx="2.7" ry="2.1" fill="#fff" stroke="#07C160" stroke-width=".8"/><circle cx="5.5" cy="6.8" r=".5" fill="#07C160"/><circle cx="7.7" cy="6.8" r=".5" fill="#07C160"/><circle cx="9.3" cy="9.4" r=".45" fill="#07C160"/><circle cx="11" cy="9.4" r=".45" fill="#07C160"/></svg>',
+    slack: '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect width="16" height="16" rx="4" fill="#4A154B"/><path d="M6.9 3.8 5.6 12.2M10.6 3.8 9.3 12.2M3.8 6.1h8.6M3.5 9.9h8.8" fill="none" stroke="#fff" stroke-width="1.25" stroke-linecap="round"/></svg>',
+  };
+  var accessListOf = function (r) {
+    if (!r) return [];
+    if (Array.isArray(r.access)) return r.access;
+    var out = [];
+    if (r.transport) out.push({ transport: r.transport, account: r.account });
+    var web = (r.merged || []).some(function (id) { return /^web:/.test(id); }) || /^web:/.test(r.id || '');
+    if (web && !out.some(function (a) { return a.transport === 'web'; })) out.push({ transport: 'web' });
+    return out;
+  };
+  var accessHTML = function (r) {
+    var list = accessListOf(r);
+    if (!list.length) return '';
+    var word = function (a) { return (ACCESS_WORD[a.transport] || a.transport) + (a.account ? '·' + a.account : ''); };
+    return '<span class="ci-ap" aria-label="' + esc('接入点: ' + list.map(word).join(' / ')) + '">' + list.map(function (a) {
+      var t = word(a);
+      return '<span class="ci-api ci-api-' + esc(a.transport) + '" role="img" title="' + esc('接入点: ' + t) + '" aria-label="' + esc(t) + '">' + (ACCESS_SVG[a.transport] || '') + '</span>';
+    }).join('') + '</span>';
+  };
   var itemHTML = function (t, isTop, meta, anc, isSel) {
     var r = roomById(t.room), uid = t.holder && t.holder.kind === 'wizard' ? t.holder.id : '';
     var un = (r ? unreadOf(r, uid) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x, uid) : 0); }, 0);
@@ -1877,7 +1904,7 @@
     // 完成勾子所有顶层对话行都显示 (任何状态都能标记完成)。
     var doneBtn = isTop ? '<span class="ci-done' + (doneOn ? ' on' : '') + '" aria-hidden="true"><span class="ci-done-ic' + (doneOn ? ' on' : '') + '" role="button" tabindex="0" data-cdone="1" title="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span></span>' : '';
     return '<button class="ci ' + (isTop ? 'top' : 'kid') + (t.depth ? ' d' + t.depth : '') + ' st-' + t.st + (f ? ' root' : '') + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + attrs + ' title="' + esc(tip) + '">' + av + unreadBadge(un) + '<span class="b">' +
-      '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span>' + (isTop && /^web:/.test(t.room) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + '</span>' + (f && isTop && t.nDown ? '<span class="ci-nm" title="' + esc('下游一共 ' + t.nDown + ' 条账, 已交代 ' + t.nClosed + ' 条') + '">' + t.nClosed + '/' + t.nDown + '</span>' : '') + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
+      '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span>' + (isTop ? accessHTML(r) : '') + '</span>' + (f && isTop && t.nDown ? '<span class="ci-nm" title="' + esc('下游一共 ' + t.nDown + ' 条账, 已交代 ' + t.nClosed + ' 条') + '">' + t.nClosed + '/' + t.nDown + '</span>' : '') + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
       '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, isTop ? r : null) + '</span></span>' + doneBtn + '</button>';
   };
   // 点成员行: 清掉 room 选中, 看这位成员的全部对话记录 (goRole 在 ta 是选中 room 的成员时会留着 room, 这里要的恰恰相反)。
@@ -5157,7 +5184,26 @@
   // 当前 room 可写时底部出现输入框。输入框是 .main 里一块常驻 DOM (不在 #thread-in 里), 4s 轮询重绘 room 碰不到它,
   // 草稿 / 焦点 / 光标原样留着; syncComposer 只切 hidden、改提示, 从不重建 textarea。
   // 前端的 me.rooms 只是 UX 快照, 服务端每次写入都会重校验。
-  var WEB = { state: 'unknown', me: null, drafts: {}, sel: {}, atts: {}, re: null, pending: null, sending: false, opening: false, meAt: 0, outbox: [], burst: null, dest: { role: '', room: '' }, destOpen: false, toOpen: '' };
+  var WEB = { state: 'unknown', me: null, sel: {}, atts: {}, re: null, pending: null, sending: false, opening: false, meAt: 0, outbox: [], burst: null, dest: { role: '', room: '' }, destOpen: false, toOpen: '' };
+  // 输入框草稿持久化 (localStorage, 按登录人分桶, 按 wcKey 存): 刷新 / 重开页面后草稿还在; 换 room / 换成员仍各归各的。
+  var DRAFT_KEY = 'corps.role.webDraft.v1';
+  var draftStore = readJsonStore(DRAFT_KEY);
+  var draftsOf = function () {
+    var w = webWho(), k = w ? 'human:' + w.id : 'anon';
+    var m = draftStore[k];
+    if (!m || typeof m !== 'object' || Array.isArray(m)) m = draftStore[k] = {};
+    return m;
+  };
+  var saveDraftStore = function () { try { localStorage.setItem(DRAFT_KEY, JSON.stringify(draftStore)); } catch (e) { /* 无痕 / 满 */ } };
+  var draftGet = function (key) { return key ? (draftsOf()[key] || '') : ''; };
+  var draftSet = function (key, text) {
+    if (!key) return;
+    var m = draftsOf();
+    if (text) m[key] = text; else delete m[key];
+    var ks = Object.keys(m);
+    if (ks.length > 200) ks.slice(0, ks.length - 200).forEach(function (k) { delete m[k]; });
+    saveDraftStore();
+  };
   var webEl = null;       // 输入区外壳 #web-composer
   var webSlots = [];      // 会话入口 (顶栏一个 + 窄屏会话列表页一个)
   var webNewBtn = null;   // 「创建 chat」入口 (登录后才显示)
@@ -5352,13 +5398,13 @@
     var key = writable ? wcKey() : '';
     if (writable && webEl._room !== key) {   // 换 room / 换成员: 草稿跟着走, 回复引用 / 失败状态清掉
       var ta = webEl.querySelector('textarea');
-      if (webEl._room) WEB.drafts[webEl._room] = ta.value;
+      if (webEl._room) draftSet(webEl._room, ta.value);
       webEl._room = key;
       delete WEB.sel[key]; WEB.toOpen = '';
-      ta.value = WEB.drafts[key] || '';
+      ta.value = draftGet(key);
       WEB.re = null; WEB.pending = null; setComposerErr(''); renderReChip(); renderAtts(); growComposer();
     }
-    if (!writable) { var ta2 = webEl.querySelector('textarea'); if (webEl._room && ta2.value) WEB.drafts[webEl._room] = ta2.value; webEl._room = ''; }
+    if (!writable) { var ta2 = webEl.querySelector('textarea'); if (webEl._room && ta2.value) draftSet(webEl._room, ta2.value); webEl._room = ''; }
     webEl.classList.toggle('vm-left', writable && !!curMember());   // 有视角主体: 输入区靠左, 与靠右的主体气泡对立 (纯人 room 无主体, 仍整宽)
     renderAtts();
     drawBar(writable ? rc : null);
@@ -5650,7 +5696,7 @@
     var echo = { room: room, text: text, nonce: p.nonce, at: Date.now(), who: who, id: '', files: atts.map(function (a) { return { preview: a.preview, name: a.name }; }) };
     WEB.outbox = WEB.outbox.filter(function (o) { return o.nonce !== p.nonce; }).concat([echo]);
     WEB.sending = true; webEl.classList.add('sending'); setComposerErr('');
-    ta.value = ''; WEB.drafts[key] = ''; growComposer(); ta.readOnly = true;
+    ta.value = ''; draftSet(key, ''); growComposer(); ta.readOnly = true;
     redrawEcho(); scrollBottom();
     var done = function () { WEB.sending = false; webEl.classList.remove('sending'); ta.readOnly = false; };
     var payload = Object.assign({ room: room, text: text, re: re || undefined, to: to || undefined, nonce: p.nonce },
@@ -5683,7 +5729,7 @@
       }
       // 失败: 撤掉回显, 正文放回输入框 (同一段正文重试沿用同一个 nonce, 服务端按它去重)。
       WEB.outbox = WEB.outbox.filter(function (o) { return o !== echo; });
-      if (wcRoom() === room) { if (!ta.value) { ta.value = text; WEB.drafts[key] = text; growComposer(); } redrawEcho(); }
+      if (wcRoom() === room) { if (!ta.value) { ta.value = text; draftSet(key, text); growComposer(); } redrawEcho(); }
       setComposerErr(webReason(r));
       if (r.status === 401 || r.status === 403) refreshMe();   // 会话没了 / 被收回 / 不再放行: 入口跟着变
     });
@@ -5707,7 +5753,7 @@
       return webCall('POST', 'api/web/say', Object.assign({ room: web, text: text, nonce: p.nonce },
         atts.length ? { files: atts.map(function (a) { return { path: a.path, name: a.name }; }) } : {})).then(function (r) {
         if (!(r.body && r.body.ok)) return fail(webReason(r), r);
-        done(); WEB.pending = null; ta.value = ''; WEB.drafts[key] = '';
+        done(); WEB.pending = null; ta.value = ''; draftSet(key, '');
         if (WEB.atts[key]) {
           WEB.atts[key] = WEB.atts[key].filter(function (a) { return !atts.some(function (b) { return b.id === a.id; }); });
           if (!WEB.atts[key].length) delete WEB.atts[key];
@@ -5748,7 +5794,7 @@
     box.parentNode.insertBefore(webEl, box.nextSibling);
     webSlots.push(webEl.querySelector('.web-sess.in-comp'));
     var ta = webEl.querySelector('textarea'), comp = false;
-    ta.addEventListener('input', function () { growComposer(); if (webEl._room) WEB.drafts[webEl._room] = ta.value; if (WEB.pending) setComposerErr(''); });
+    ta.addEventListener('input', function () { growComposer(); if (webEl._room) draftSet(webEl._room, ta.value); if (WEB.pending) setComposerErr(''); });
     // 粘贴截图: 剪贴板里的图片直接进附件列表 (与选图同一上路); 纯文本粘贴不拦。
     ta.addEventListener('paste', function (e) {
       var cd = e.clipboardData; if (!cd || !cd.items) return;

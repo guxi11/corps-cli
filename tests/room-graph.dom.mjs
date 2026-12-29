@@ -1836,7 +1836,7 @@ try {
       const st = (sel) => { const e = document.querySelector(sel); const c = getComputedStyle(e); return { bg: c.backgroundColor, color: c.color, bb: c.borderBottomWidth, fw: c.fontWeight, fs: c.fontSize }; };
       const tr = getComputedStyle(document.querySelector(".nav-seg"));
       return { navOn: st(".nav-seg button.on"), lfOn: st(".lf-seg button.on"), lfOff: st(".lf-seg button:not(.on)"), track: tr.backgroundColor, counts: [...document.querySelectorAll(".lf-seg button")].map((b) => b.textContent.trim()),
-        webTag: (document.querySelector('.ci[data-room^="web:"] .rv-src') || {}).textContent, webTitle: (document.querySelector('.ci[data-room^="web:"] .nm') || {}).textContent };
+        webTag: [...document.querySelectorAll('.ci[data-room^="web:"] .ci-ap .ci-api')].map((e) => e.getAttribute('aria-label')), webTitle: (document.querySelector('.ci[data-room^="web:"] .nm') || {}).textContent, grpTag: [...document.querySelectorAll('.ci[data-room="chat:wrG"] .ci-ap .ci-api')].map((e) => e.getAttribute('aria-label')) };
     });
     assert.notEqual(cs.navOn.bg, "rgba(0, 0, 0, 0)", "上排选中项有填充底 (白滑块): " + JSON.stringify(cs.navOn));
     assert.notEqual(cs.track, "rgba(0, 0, 0, 0)", "上排有一条带底色的轨道: " + cs.track);
@@ -1846,7 +1846,8 @@ try {
     assert.notEqual(cs.lfOn.color, cs.lfOff.color, "下排选中 = 强调色文字, 与未选中不同: " + JSON.stringify([cs.lfOn, cs.lfOff]));
     assert.ok(parseFloat(cs.lfOn.fs) < parseFloat(cs.navOn.fs), "下排字号比上排小一档: " + JSON.stringify([cs.lfOn.fs, cs.navOn.fs]));
     assert.ok(cs.counts.every((t) => !/0$/.test(t) || /[1-9]0$/.test(t)) && cs.counts.some((t) => /\d$/.test(t)), "筛选项后跟计数, 0 不写: " + JSON.stringify(cs.counts));
-    assert.equal(cs.webTag, "网页", "web 1:1 的列表行带中性「网页」标");
+    assert.deepEqual(cs.webTag, ["web"], "web 1:1 的列表行带 web 接入点图标: " + JSON.stringify(cs.webTag));
+    assert.deepEqual(cs.grpTag, ["企微"], "企微群的列表行带企微接入点图标: " + JSON.stringify(cs.grpTag));
     await pg.close();
     globalThis.__extraRooms = [];
     // 窄屏: 没会话时「输入凭据」收进头部空档, 不再独占一行压在列表上

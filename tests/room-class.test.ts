@@ -1,6 +1,6 @@
 // shared/room-class.ts: room id (+ 旧 kind) → 语义 kind / transport / kindLabel / kindShort —— 企微维持今天的字面, 其它传输按各自叫法。
 import assert from "node:assert/strict";
-import { classifyRoom, withRoomClass } from "../src/shared/room-class.js";
+import { accessPointsOf, classifyRoom, withRoomClass } from "../src/shared/room-class.js";
 
 const c = (id: string, legacy?: string) => classifyRoom(id, legacy);
 const pick = (id: string, legacy?: string) => { const x = c(id, legacy); return [x.kind, x.transport, x.kindLabel, x.kindShort]; };
@@ -25,4 +25,10 @@ assert.deepEqual(pick("slack:thread:C1/1.2"), ["thread", "slack", "Slack 频道 
 // 出口: kind 换成语义值, 旧值落 legacyKind, 其它字段原样
 const out = withRoomClass({ id: "chat:wrG", kind: "wecom-group", title: "x" });
 assert.deepEqual([out.kind, out.legacyKind, out.transport, out.kindLabel, out.title], ["group", "wecom-group", "wecom", "企微群", "x"]);
+// 接入点: 自身传输 + 副源 + 并进来的 web 1:1, 去重; dm / adhoc 无传输 = 空
+assert.deepEqual(accessPointsOf({ id: "chat:wrG", sources: [], merged: [] }), [{ transport: "wecom" }]);
+assert.deepEqual(accessPointsOf({ id: "chat:wrG", sources: [{ id: "feishu:chat:oc_1" }], merged: ["web:~x|w1"] }), [{ transport: "wecom" }, { transport: "feishu" }, { transport: "web" }], "多接入点按出现顺序去重");
+assert.deepEqual(accessPointsOf({ id: "web:~x|w1", sources: [] }), [{ transport: "web" }]);
+assert.deepEqual(accessPointsOf({ id: "dm:a|b", sources: [] }), [], "dm / adhoc 无传输");
+assert.deepEqual(accessPointsOf({ id: "wecom@b2:chat:wrG", sources: [] }), [{ transport: "wecom", account: "b2" }], "命名账号带 account");
 console.log("room-class ok");

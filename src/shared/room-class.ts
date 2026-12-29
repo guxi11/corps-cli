@@ -70,6 +70,28 @@ export const classifyRoom = (id: string, openKind?: string): RoomClass => {
   };
 };
 
+/** 一个接入点: 承载这个 room 的传输 (+ 命名账号)。 */
+export interface RoomAccessPoint { transport: TransportId; account?: string }
+
+/** room 的接入点: 自身 id / 副源 sources / 并进来的 web 1:1 (merged) 涉及的传输, 去重按出现顺序; dm / adhoc 无传输 = 空。 */
+export const accessPointsOf = (f: { id: string; sources?: readonly { id: string }[]; merged?: readonly string[] }): RoomAccessPoint[] => {
+  const out: RoomAccessPoint[] = [];
+  const seen = new Set<string>();
+  const add = (id: string): void => {
+    const transport = transportOfRoomId(id);
+    if (!transport) return;
+    const account = accountOfRoomId(id);
+    const key = `${transport}|${account ?? ""}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ transport, ...(account && account !== DEFAULT_ACCOUNT ? { account } : {}) });
+  };
+  add(f.id);
+  for (const s of f.sources ?? []) add(s.id);
+  for (const m of f.merged ?? []) add(m);
+  return out;
+};
+
 /** 给带旧 kind 的 room 事实 / 搜索命中加上新分类: kind 换成语义值, 旧值落到 legacyKind (svr 与 daemon 互推的快照仍是旧值, 读侧一律在出口处统一翻译)。 */
 export const withRoomClass = <T extends { id: string; kind: string }>(f: T): Omit<T, "kind"> & RoomClass & { legacyKind: string } => {
   const { kind: legacyKind, ...rest } = f;

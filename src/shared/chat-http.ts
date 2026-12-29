@@ -49,7 +49,7 @@ import { scrubNames } from "./display-names.js";
 import { webShownTitle } from "./web-room.js";
 import { isInjection, noteRow, renderTurnBox, roomDeco, spokenTurn, wireMsg, withNotes, wizardStream } from "./role-render.js";
 import { searchRooms } from "./room-search.js";
-import { classifyRoom, kindShortOf, withRoomClass } from "./room-class.js";
+import { accessPointsOf, classifyRoom, kindShortOf, withRoomClass } from "./room-class.js";
 import { laneDeps, type LaneDep } from "./lane-deps.js";
 import { buildDutyBoard, loadCut, roomWorthLoading, whoOfRef, type BoardCard } from "./duty-board.js";
 import { activeLine, activityLine, currentTurnByTarget, digestTurn, stepsOf } from "./turn-digest.js";
@@ -720,7 +720,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       for (const k of Object.keys(m)) acc[k] = (acc[k] ?? 0) + m[k]!;
       return acc;
     }, {} as Record<string, number>);
-    const withUnread = (r: RoomFact) => ({ ...withRoomClass(r), unread: [r.id, ...(r.merged ?? [])].reduce((n, id) => n + unreadIn(id), 0), unreadBy: unreadByOf(r) });
+    const withUnread = (r: RoomFact) => ({ ...withRoomClass(r), access: accessPointsOf(r), unread: [r.id, ...(r.merged ?? [])].reduce((n, id) => n + unreadIn(id), 0), unreadBy: unreadByOf(r) });
     const body: Record<string, unknown> = {
       ...w, rooms: pair.rooms.map(withUnread), webMerged: pair.into, plans: w.plans.map(publicPlan),
       // 频道 (不是 room): 一组 topic room + host 身份, 前端图上画框用。种子 = daemon 推来的已知频道。
