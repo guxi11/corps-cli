@@ -1629,7 +1629,7 @@ try {
       heads: [...document.querySelectorAll("#gside .du-card .du-hd")].map((e) => e.textContent), rooms: document.querySelectorAll("#gside .du-card .du-rm").length, doing: (document.querySelector("#gside .wz-row.live") || {}).textContent || "",
       dupJob: !!document.querySelector("#gside .job, #gside .cx-job, #gside .facts"), states: [...document.querySelectorAll("#gside .du-card .du-pill")].map((p) => p.getAttribute("data-du") + ":" + p.querySelector(".du-w").textContent),
     }));
-    assert.deepEqual(mem.secs, ["它欠的 1", "它派出未收回的 1"], "成员模式两组: " + JSON.stringify(mem));
+    assert.deepEqual(mem.secs, ["欠的 1", "派出未收回的 1"], "成员模式两组: " + JSON.stringify(mem));
     assert.equal(await mp.evaluate(() => document.querySelectorAll("#gside section").length), 0, "成员模式同样不用 <section>");
     assert.deepEqual(mem.heads, ["bob：整理文档", "bob：查一下配置"], "member 名在事项前面, 冒号分隔: " + JSON.stringify(mem));
     assert.equal(mem.rooms, 0, "成员卡不展示 room / workspace 名");
@@ -1650,7 +1650,7 @@ try {
     await mp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
     await mp.waitForSelector("#gside.ctx-member .cx-empty", { timeout: 5000 });
     const empties = await mp.evaluate(() => [...document.querySelectorAll("#gside .cx-empty")].map((e) => e.textContent));
-    assert.deepEqual(empties, ["现在没在做事", "它手上没有欠着的事", "它没有派出去还没收回的事"], "空态各写一句: " + JSON.stringify(empties));
+    assert.deepEqual(empties, ["现在没在做事", "手上没有欠着的事", "没有派出去还没收回的事"], "空态各写一句: " + JSON.stringify(empties));
     await mp.close();
     globalThis.__debts = undefined; globalThis.__doing = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined;
   }

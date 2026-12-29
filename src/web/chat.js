@@ -2459,8 +2459,8 @@
     var w = D.wizard, me = safeName(w.name || w.id), ds = D.debts || { owes: [], owesTotal: 0, owed: [], owedTotal: 0 };
     // 成员身份只画一次 (右侧名片 rolebar); 这里不再重复头像 / 名字 / 状态卡, 只留正在做什么与账。
     var html = wzDoing() +
-      debtGroup('它欠的', '处理人是它、还没交代的账 (跨 room)', ds.owes || [], ds.owesTotal || 0, function (x) { return duOfDebt(x, true, me); }, '它手上没有欠着的事') +
-      debtGroup('它派出未收回的', '提问人是它、对方还没交代的账 (跨 room)', ds.owed || [], ds.owedTotal || 0, function (x) { return duOfDebt(x, false, me); }, '它没有派出去还没收回的事');
+      debtGroup('欠的', '处理人是该成员、还没交代的账 (跨 room)', ds.owes || [], ds.owesTotal || 0, function (x) { return duOfDebt(x, true, me); }, '手上没有欠着的事') +
+      debtGroup('派出未收回的', '提问人是该成员、对方还没交代的账 (跨 room)', ds.owed || [], ds.owedTotal || 0, function (x) { return duOfDebt(x, false, me); }, '没有派出去还没收回的事');
     if (putBody('member', html)) bindDutyJumps();
     return '';
   };
