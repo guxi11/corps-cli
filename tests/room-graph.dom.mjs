@@ -254,7 +254,7 @@ try {
   assert.equal(list.names[0], "群G", "显示名 = 聊天名");
   assert.equal(list.sbox, true, "名片下有搜索入口");
   assert.deepEqual(list.tabs, ["chat:对话", "graph:关系图"], "分段导航只留视图切换: 对话 | 关系图");
-  assert.deepEqual(list.tools, ["board:false:true:看板", "stats:false:true:统计"], "看板 / 统计是同一行右侧的面板按钮 (aria-pressed, 有 title 与短标签), 不在分段里");
+  assert.deepEqual(list.tools, ["stats:false:true:统计"], "统计是同一行右侧的面板按钮 (aria-pressed, 有 title 与短标签), 不在分段里");
   assert.equal(list.toolsInFirstHead, true, "时间范围收在导航下面的筛选行");
   assert.equal(list.mosaic, 0, "顶层头像不再是成员拼块");
   assert.equal(list.chipBound, false, "名片上不再有「已绑定企微」chip");
@@ -856,11 +856,11 @@ try {
   {
     const pg = await browser.newPage({ viewport: { width: 1300, height: 800 } });
     const navN = () => pg.evaluate(() => ({ rows: document.querySelectorAll(".nav-row").length, navs: document.querySelectorAll(".nav-seg").length, seg: document.querySelectorAll(".nav-seg [data-nav]").length, tools: document.querySelectorAll(".nav-tools [data-nav]").length }));
-    const one = async (why) => assert.deepEqual(await navN(), { rows: 1, navs: 1, seg: 2, tools: 2 }, "导航恰好 1 行 (.nav-row ×1): 分段 2 项 + 面板按钮 2 个, 各恒 1 份: " + why);
+    const one = async (why) => assert.deepEqual(await navN(), { rows: 1, navs: 1, seg: 2, tools: 1 }, "导航恰好 1 行 (.nav-row ×1): 分段 2 项 + 面板按钮 1 个, 各恒 1 份: " + why);
     await pg.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
     await pg.waitForSelector(".rv-list .ci", { timeout: 5000 });
     await one("初始 (列表)");
-    for (const v of ["graph", "board", "stats", "chat", "graph"]) {
+    for (const v of ["graph", "stats", "chat", "graph"]) {
       await pg.click('[data-nav="' + v + '"]');
       await pg.waitForTimeout(500);
       await one("切到 " + v);
@@ -1646,23 +1646,23 @@ try {
     // ① 导航: 分段 2 项 + 面板按钮同一行 (按钮在右), 选中态互相区分; 再点一次面板按钮 = 关面板。
     const nav = () => pg.evaluate(() => {
       const r = (e) => { const b = e.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), h: Math.round(b.height) }; };
-      const seg = document.querySelector(".nav-seg"), tools = document.querySelector(".nav-tools"), segOn = seg.querySelector(".on"), tool = tools.querySelector('[data-nav="board"]');
+      const seg = document.querySelector(".nav-seg"), tools = document.querySelector(".nav-tools"), segOn = seg.querySelector(".on"), tool = tools.querySelector('[data-nav="stats"]');
       return { seg: r(seg), tools: r(tools), row: r(document.querySelector(".nav-row")), segBtn: seg.querySelectorAll("button").length, pressed: [...tools.querySelectorAll("button")].map((b) => b.getAttribute("aria-pressed")),
         segOnBg: getComputedStyle(segOn).backgroundColor, toolBorder: getComputedStyle(tool).borderTopColor, toolBg: getComputedStyle(tool).backgroundColor, labels: [...tools.querySelectorAll("button")].map((b) => b.title.length > 0 && b.getAttribute("aria-label")), svg: tools.querySelectorAll("svg").length };
     });
     const n0 = await nav();
-    assert.equal(n0.segBtn, 2); assert.equal(n0.svg, 2, "面板按钮是内联 svg 图标, 不是 emoji");
+    assert.equal(n0.segBtn, 2); assert.equal(n0.svg, 1, "面板按钮是内联 svg 图标, 不是 emoji");
     assert.ok(n0.tools.l >= n0.seg.r && Math.abs(n0.tools.t - n0.seg.t) < 8 && n0.row.h <= 36, "面板按钮在分段右侧同一行, 行高 ≤ 36: " + JSON.stringify(n0));
-    assert.deepEqual(n0.labels, ["看板", "统计"], "按钮有 title 与 aria-label");
-    await pg.click('.nav-tools [data-nav="board"]');
+    assert.deepEqual(n0.labels, ["统计"], "按钮有 title 与 aria-label");
+    await pg.click('.nav-tools [data-nav="stats"]');
     await pg.waitForTimeout(400);
     const n1 = await nav();
-    assert.deepEqual(n1.pressed, ["true", "false"], "点看板 → 看板 aria-pressed: " + await pg.evaluate(() => location.href + " | " + (document.querySelector(".convs") || {}).innerHTML.slice(0, 700) + " | pane hidden: " + [...document.querySelectorAll("#board-in")].map((e) => e.parentNode.hidden)));
+    assert.deepEqual(n1.pressed, ["true"], "点统计 → 统计 aria-pressed");
     assert.notEqual(n1.toolBorder, n0.toolBorder, "按钮选中态 = 着色描边, 与分段的填充底区分: " + JSON.stringify([n0.toolBorder, n1.toolBorder]));
     assert.equal(await pg.evaluate(() => document.querySelector(".nav-seg .on").getAttribute("data-nav")), "chat", "面板开着, 分段仍亮着底下的列表视图");
-    await pg.click('.nav-tools [data-nav="board"]');
+    await pg.click('.nav-tools [data-nav="stats"]');
     await pg.waitForTimeout(400);
-    assert.deepEqual((await nav()).pressed, ["false", "false"], "再点一次 = 关面板");
+    assert.deepEqual((await nav()).pressed, ["false"], "再点一次 = 关面板");
     await pg.waitForSelector('.rv-msg[data-id="cc000001.6"]', { timeout: 5000 });
     // ② need: 账还开着 = 琥珀 + 「需要回复」; 账已关 = 普通消息 + 灰「已回复」。
     const needs = await pg.evaluate(() => ["cc000001.1", "cc000001.2"].map((id) => {

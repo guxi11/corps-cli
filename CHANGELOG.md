@@ -44,6 +44,7 @@
 - **介绍页改由本仓 GitHub Actions 直接部署到 GitHub Pages, 不再镜像到 `guxi11/guxi11.github.io` (人 z)** — 新增 `.github/workflows/pages.yml`: push 到 `main` 且 `site/**` 变动 (或手动 `workflow_dispatch`) 时 `configure-pages` → `upload-pages-artifact` (path `site`) → `deploy-pages`, `concurrency` 防并发部署。**线上地址变了: `https://guxi11.com/corps/` → `https://guxi11.com/corps-cli/`** (`guxi11.github.io` 绑了自定义域 `guxi11.com`, 项目页挂在其下); `site/index.html` 的 canonical / `og:url` / `og:image` 与 README 的演示页链接同步改; 站内资源本来就是相对路径 (`./assets/…`), 子路径下不受影响。仓库 Settings → Pages 的 Source 须为 "GitHub Actions"。
 
 ### Removed
+- **rolepage 的「看板」视图 (人在 `.corps-25` 帖消息 1 / 4: 看板与左栏列表是同一片 duty 森林的两套画法, 说法 / 计数 / 过滤互不一致; 评估 `.PaulZane0`, 实施 `.corps-25` → `.PaulZane0`)** — 删侧栏「看板」钮、主栏 `#pane-board` 与整块看板前端 (树 | 列两种视图、「卡在谁」chip、范围 / room / 频道下拉; `web/chat.js` 约 260 行、`chat.css` 的 `.bd-*` / `.bt-*` 看板样式、`chat-render.ts` 的 `#pane-board`)、`tests/board-unresolved.test.ts`; 导航只剩「对话 | 关系图」+「统计」。值得留的能力已并进左栏对话列表 (见 Changed)。`GET /api/duties` 与 `shared/duty-{board,tree,enrich}.ts` 及其测试**不动** (列表读它的 `tree`; `columns` / `who` / `room` / `channel` 参数留给 API 读者); `.board-in` / `.bd-bar` / `.bd-seg` / `.bd-none` / `.bt-pulse` 样式小件统计面板与名片仍在用, 保留。
 - **rolepage 名片上的「上下文」按钮与完整上下文浮层 (人 [1] 第 8 条)** — 完整记录并工具调用已在 chat detail 里内联展示, 不另设浮层; `GET /api/transcript` 读口保留 (无前端入口)。
 
 ### Fixed

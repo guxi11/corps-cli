@@ -15,7 +15,7 @@
 //   GET /api/transcript   → 一个 wizard 的完整上下文历史 (整个会话 transcript 的连续时间线, 可翻页; sid= 选旧会话, at/i= 取一项全文)
 //   GET /api/charter      → 一个 wizard 出生时被压进系统提示的宪章
 //   GET /api/search       → ⌘K: 搜 room 名 / 成员 / 消息正文 (账本全量)
-//   GET /api/duties       → 看板: duty 分五列 (超时 / 开着 / 完成 / 取消·passed / 陈年), 带时间范围与当事人 / room / 频道过滤; tree=1 另给进展树 (按 for 串成的森林)
+//   GET /api/duties       → duty 账 (前端只剩左栏对话列表读它的 tree): duty 分五列 (超时 / 开着 / 完成 / 取消·passed / 陈年), 带时间范围与当事人 / room / 频道过滤; tree=1 另给进展树 (按 for 串成的森林)
 //   GET /api/stats        → 统计视图: 按模型的用量 / 延迟 / tok/s / 并行数, win=6h/24h/7d/30d (shared/stats.ts, 读 <stateDir>/stats)
 //
 // 资源路由 (GET /role · /chat/app.*) 不校验任何东西 —— 它们是纯静态前端代码, 不含会话数据 (没登录时前端要靠它画登录框)。

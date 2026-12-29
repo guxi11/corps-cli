@@ -491,9 +491,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
    会话标题条与页脚总账只属于对话视图。 */
 .pane { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: #fafbfc }
 
-/* ══ duty 看板 ═════════════════════════════════════════════════════
-   四列: 已超时 / 开着 / 已完成 / 已取消·passed。一张卡 = 账本里的一条 duty, 点开跳到那条消息。
-   窄屏列横向滚动吸附, 一次看一列。 */
+/* ══ 面板主栏 (统计视图用; 原 duty 看板的 .bd-bar / .bd-seg / .bd-none 小件统计面板还在复用) ══════════════════
 .board-in { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px 20px; display: flex; flex-direction: column; gap: 10px }
 .bd-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; color: var(--mute) }
 .bd-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--card) }
@@ -502,86 +500,9 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .bd-seg button:hover { color: var(--accent) }
 .bd-seg button.on { background: var(--mine); color: var(--accent); font-weight: 600 }
 .bd-bar .sp-list { max-height: 50vh; overflow: auto }
-.bd-cols { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; align-items: stretch }
-.bd-col { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-radius: 10px; background: var(--them); padding: 6px 6px 8px }
-.bd-col h3 { display: flex; align-items: baseline; gap: 6px; margin: 2px 4px 6px; font-size: 12.5px; font-weight: 600; color: var(--ink) }
-.bd-col h3 b { font-weight: 600; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums }
-.bd-col.overdue h3 { color: #b42318 }
-.bd-col.overdue h3 b { color: #b42318 }
-.bd-col.done h3 { color: #1a7f3c }
-.bd-cards { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 0 2px }
-.bd-card { display: flex; flex-direction: column; gap: 4px; text-align: left; border: 1px solid var(--line); border-left-width: 3px; border-radius: 8px; padding: 7px 9px; background: var(--card); font: inherit; color: var(--ink); cursor: pointer; min-width: 0 }
-.bd-card:hover { border-color: var(--accent); box-shadow: 0 1px 6px #0000000f }
-.bd-card.overdue { border-left-color: #cf222e }
-.bd-card.open { border-left-color: var(--accent) }
-.bd-card.done { border-left-color: #2da44e }
-.bd-card.dropped { border-left-color: #b9c0ca; color: var(--mute) }
-.bd-t { font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
-.bd-t i { color: var(--faint) }
-.bd-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 4px; font-size: 11.5px; color: var(--mute); overflow-wrap: anywhere }
-.bd-arr { color: var(--faint) }
-.bd-kind { margin-left: auto; font-size: 10.5px; color: var(--faint) }
-.bd-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 5px; font-size: 11px; color: var(--faint); min-width: 0 }
-.bd-meta .rv-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis }
-.bd-age.bad { color: #b42318 }
 .bd-none { padding: 14px 4px; text-align: center; color: var(--faint); font-size: 12px }
-.bd-more { margin: 2px auto 4px }
-.bd-foot { flex: none; color: var(--faint); font-size: 11.5px }
-.bd-card.stale { border-left-color: var(--faint); color: var(--mute) }
-.bd-bk { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: 999px; font-size: 10.5px; line-height: 16px; color: var(--bk, var(--faint)); background: color-mix(in srgb, var(--bk, var(--faint)) 12%, transparent); white-space: nowrap }
-.bd-bk::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--bk, var(--faint)) }
-/* 陈年折叠条: 看板列下方 / 树底部, 默认只剩一行标题 */
-.bd-stale { flex: none; margin-top: 10px; border-radius: 10px; background: var(--them); padding: 4px 6px 6px }
-.bd-stale-h { width: 100%; text-align: left; border: 0; background: none; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--mute); cursor: pointer; padding: 4px }
-.bd-stale-h b { font-size: 11px; color: var(--faint); font-weight: 600 }
-.bd-stale-h i { font-style: normal; font-weight: 400; font-size: 11px; color: var(--faint); margin-left: 4px }
-.bd-stale-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px; padding-top: 4px }
-/* 进展树: 顶部 chip (计数 + 过滤) + 缩进列表; 每个节点的圆点色 = 它卡在谁 (--bk) */
-.bt-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 2px }
-.bt-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); padding: 2px 10px; font: inherit; font-size: 12px; color: var(--ink); cursor: pointer }
-.bt-chip i { width: 8px; height: 8px; border-radius: 50%; background: var(--bk) }
-.bt-chip b { font-weight: 600; font-variant-numeric: tabular-nums }
-.bt-chip.zero { color: var(--faint) }
-.bt-chip.zero i { opacity: .35 }
-.bt-chip:hover { border-color: var(--bk, var(--accent)) }
-.bt-chip.on { border-color: var(--bk, var(--accent)); background: color-mix(in srgb, var(--bk, var(--accent)) 12%, var(--card)) }
-.bt-chip.clr { color: var(--mute) }
-.bt-wrap { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 2px 8px }
-.bt-ul { list-style: none; margin: 0; padding: 0 }
-.bt-ul .bt-ul { margin-left: 11px; padding-left: 12px; border-left: 1px solid var(--line) }
-.bt-top > .bt-li { margin: 8px 0 14px }
-.bt-li { margin: 4px 0 }
-.bt-n { display: flex; gap: 8px; align-items: flex-start; width: 100%; text-align: left; border: 1px solid transparent; border-radius: 8px; background: none; padding: 5px 8px; font: inherit; cursor: pointer; color: var(--ink) }
-.bt-n:hover { background: var(--them) }
-.bt-n.root { background: var(--card); border-color: var(--line); border-left: 3px solid var(--bk); padding: 7px 10px }
-/* 视觉层级: 在跑 (run) / 球在别人手上 (wait: 等人·审批·等同伴) 突出; 终态 (closed: done·dropped) 弱化收紧; 休眠·闲着·陈年保持中性。 */
-.bt-n.run, .bt-n.wait { background: color-mix(in srgb, var(--bk) 9%, var(--card)); border-color: color-mix(in srgb, var(--bk) 45%, var(--line)); border-left: 3px solid var(--bk); padding-left: 10px }
-.bt-n.run { background: color-mix(in srgb, var(--bk) 14%, var(--card)); border-color: color-mix(in srgb, var(--bk) 60%, var(--line)) }
-.bt-n.run .bt-t, .bt-n.wait .bt-t { font-weight: 600 }
-.bt-n.run .bt-dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--bk) 22%, transparent) }
-.bt-n.run:hover, .bt-n.wait:hover { background: color-mix(in srgb, var(--bk) 16%, var(--card)) }
-.bt-n.closed { opacity: .58; padding-top: 2px; padding-bottom: 2px; gap: 6px; color: var(--mute) }
-.bt-n.closed:hover { opacity: .92 }
-.bt-n.closed.root { background: transparent; border-color: transparent; border-left: 3px solid color-mix(in srgb, var(--bk) 55%, var(--line)) }
-.bt-n.closed .bt-t { font-size: 11.5px; line-height: 1.35; -webkit-line-clamp: 1; font-weight: 400 }
-.bt-n.closed .bt-dot { width: 7px; height: 7px; margin-top: 4px; background: transparent; box-shadow: inset 0 0 0 1.5px var(--bk) }
-.bt-n.closed .bt-meta { font-size: 11px; color: var(--faint) }
-.bt-n.closed .bt-sum { color: var(--mute) }
-.bt-n.hit { background: color-mix(in srgb, var(--bk) 12%, var(--card)); border-color: var(--bk) }
-.bt-dot { flex: none; width: 9px; height: 9px; margin-top: 6px; border-radius: 50%; background: var(--bk) }
-.bt-body { display: flex; flex-direction: column; gap: 3px; min-width: 0 }
-.bt-t { font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
-.bt-n.root .bt-t { font-weight: 600 }
-.bt-t i { color: var(--faint) }
-.bt-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 11.5px; color: var(--mute); min-width: 0 }
-.bt-meta .rv-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis }
-.bt-sum { color: var(--ink) }
-.bt-fold { margin: 2px 0 2px 20px; font-size: 11px; color: var(--faint) }
-@media (max-width: 1100px) and (min-width: 761px) { .bd-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(260px, 1fr) } }
 @media (max-width: 760px) {
   .board-in { padding: 10px 10px 16px }
-  .bd-cols { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 8px; -webkit-overflow-scrolling: touch }
-  .bd-col { flex: 0 0 86%; scroll-snap-align: start }
 }
 
 /* 过程框里的工具行是 nowrap 的 —— 不裁一刀会把整列撑出横向滚动。 */
@@ -927,8 +848,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .st-lanes-w { overflow-x: auto; line-height: 0 }
 .st-lane-nm { fill: var(--ink); font-size: 11.5px; cursor: pointer }
 .st-lane-nm:hover { fill: var(--accent); text-decoration: underline }
-.bd-win { display: inline-flex; align-items: center; gap: 3px; padding: 0 8px; border-radius: 999px; background: var(--them); color: var(--mute); font-size: 12px; line-height: 22px; white-space: nowrap }
-.bd-win i { font-style: normal; color: var(--faint); font-size: 11px }
 /* 停滞泳道图例: 三组 (条带 / 标记 / 连线), 每组一个小标题, 组内各项 = 图上画的那个东西 */
 .st-lgs { display: flex; flex-direction: column; gap: 3px; margin: 2px 0 4px }
 .st-lgg { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; font-size: 11.5px; color: var(--mute) }
@@ -944,24 +863,9 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .bd-seg button:disabled { opacity: .38; cursor: not-allowed }
 .bd-seg button:disabled:hover { color: var(--mute) }
 
-/* ══ 派 → 做 → 交代: 一条账的三段 ══════════════════════════════════════
-   派 = 标题 + 谁派给谁 (+材料); 做 = 过程摘要 / 「正在: …」; 交代 = 关账行说了什么 + commit / 产物。
-   树节点、看板卡、房里的派活 / 回复行、wizard 名片共用这套小件。 */
-.bt-do, .bt-fin { display: block; font-size: 11.5px; line-height: 1.5; color: var(--mute); overflow-wrap: anywhere }
-.bt-do em, .bt-fin em { font-style: normal; font-size: 10.5px; color: var(--faint); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-right: 6px }
-.bt-do code, .wz-row code, .bd-card code { font: 11px/1.4 ui-monospace, monospace; background: #0000000a; border-radius: 4px; padding: 0 4px; color: var(--ink) }
-.bt-do.live { color: var(--ink) }
-.bt-do.live b { font-weight: 600 }
+/* ══ 派 → 做 → 交代: 一条账的三段 (名片「正在」行用 .bt-pulse; 列表行的「正在…」是 .ci-live): 做 = 过程摘要 / 「正在: …」, 交代 = 关账行说了什么 + commit / 产物。 */
+.wz-row code { font: 11px/1.4 ui-monospace, monospace; background: #0000000a; border-radius: 4px; padding: 0 4px; color: var(--ink) }
 .bt-pulse { display: inline-block; width: 7px; height: 7px; margin: 0 6px 1px 0; border-radius: 50%; background: #2da44e; animation: pulse 1.4s ease-in-out infinite; vertical-align: middle }
-.bt-fin.ok em { color: #1a7f3c; border-color: #b8dfc7 }
-.bt-fin.drop em { color: #9a5b10; border-color: #ecd2a8 }
-.bt-sha { color: #1a7f3c !important; background: #e8f5ee !important }
-.bt-art { display: inline-block; max-width: 100%; font-size: 11px; color: var(--accent); vertical-align: bottom; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-/* 已交代的节点不再整体发灰到读不清: 交代一行是这张卡的结论, 要看得见。 */
-.bt-n.closed { opacity: .8 }
-.bt-n.closed .bt-t { -webkit-line-clamp: 2 }
-.bt-n.closed .bt-do, .bt-n.closed .bt-fin { font-size: 11px }
-.bd-card .bt-do, .bd-card .bt-fin { margin-top: 2px }
 
 /* 房里: 过程摘要条 (收起态一行, 点开才是原始日志) + 派活 / 回复行的状态小标。 */
 .rv-msg > .rv-dg { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; margin: 4px 0 2px; padding: 4px 10px; border: 1px dashed var(--line); border-radius: 8px; background: transparent; color: var(--mute); font-size: 12px; line-height: 1.5; text-align: left; cursor: pointer }
@@ -1232,7 +1136,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 }
 
 /* ══ 工作台 P2: 导航 / 列表 / detail 头 / 空态 (docs/design/chat-workbench-redesign.md §4.1 · §4.2) ═══════ */
-/* 顶部一行导航: 分段「对话 | 关系图」(换列表视图) + 右侧「看板」「统计」图标按钮 (开 / 关面板)。与下面的筛选行同一节奏 (边距 10 · 小圆角 · 12px), 不再是灰底胶囊 */
+/* 顶部一行导航: 分段「对话 | 关系图」(换列表视图) + 右侧「统计」图标按钮 (开 / 关面板)。与下面的筛选行同一节奏 (边距 10 · 小圆角 · 12px), 不再是灰底胶囊 */
 .convs .nav-row { display: flex; align-items: center; gap: 8px; margin: 8px 10px 0 }
 .convs .nav-seg { display: inline-flex; gap: 2px; margin: 0; padding: 0; background: none }
 .nav-seg button { border: 0; border-radius: var(--r-chip); padding: 2px 10px; background: none; color: var(--mute); font-size: 13px; line-height: 20px; cursor: pointer; white-space: nowrap }
@@ -1522,7 +1426,7 @@ button.du-pill { cursor: pointer }
 /* ══ 左栏两排控件分层 (P4e): 三种语汇 ═══════════════════════════════════════════
    上排 = 视图分段控件: 带底色的轨道 + 白色滑块 (整栏唯一用「填充底」表达选中的控件)
    下排 = 文字筛选: 无底色 / 无胶囊, 选中 = 强调色 + 2px 下划线, 计数灰色等宽数字
-   看板 / 统计 = 描边按钮 (描边 = 开关面板, P4c 不动) */
+   统计 = 描边按钮 (描边 = 开关面板, P4c 不动) */
 .app .convs .nav-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--them) }
 .app .nav-seg button { padding: 3px 12px; border-radius: 7px; color: var(--mute) }
 .app .nav-seg button.on { background: var(--card); color: var(--ink); font-weight: 700; box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, .08) }

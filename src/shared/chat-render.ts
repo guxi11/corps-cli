@@ -96,7 +96,6 @@ export const renderChatPage = (): string =>
       <div class="wscroll" id="wscroll"><div class="wmap" id="wmap"></div></div>
     </div>
     <div class="pane" id="pane-plan" hidden><div class="plan-in" id="plan-in"></div></div>
-    <div class="pane" id="pane-board" hidden><div class="board-in" id="board-in"></div></div>
     <div class="pane" id="pane-stats" hidden><div class="board-in st-in" id="stats-in"></div></div>
     <footer class="usage" id="pg-usage" hidden></footer>
   </main>
