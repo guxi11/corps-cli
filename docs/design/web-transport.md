@@ -150,7 +150,7 @@ bot 发给**某个人本人单聊**的消息, 尾部 `/role` chatlink 自带一�
 
 | 画面 | 对象 | 规则 |
 |---|---|---|
-| room, 我能直接发话 (`webCan`) | room 本身 | 里面有 ≥2 位 wizard → 输入框上方「对谁说」: 缺省 = host (不选交给 host), 可改选成员 → `say.to`; 没有 host 必须选。monitor 不列 |
+| room, 我能直接发话 (`webCan`) | room 本身 | 里面有 ≥2 位 wizard → 输入框同行左侧「对谁说」: 缺省 = host (不选交给 host), 可改选成员 → `say.to`; 没有 host 必须选。monitor 不列 |
 | room, 我不能直接写 (dm / adhoc / 没放行 / 容器…) 但里面有 wizard | 「我和 ta 的 web 对话」 | 不再写「这个 room 不开放 web 发话」; 改成「私聊」: 缺省 host, 可选成员 → `POST /api/web/open {to}` 再 `say` 进那个 web 1:1 (写权 = 它本来就是我的 room); 发完 toast「已发给 X」+「打开」 |
 | 成员的「全部聊天记录」 | 落点行 (chat-workbench §7 P3b) | 默认我和 ta 的 web 1:1, 可切到我有写权且 ta 在座的 room (点名 ta) |
 

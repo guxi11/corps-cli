@@ -10,7 +10,7 @@
 ### Changed
 - **chat 对话列表 item 重做**: 标题改为「成员：话题」(成员 = 该行默认看的那位, 取领地色; 话题 = room 摘要, 成员行是首次派的那句话), 点整行 = 选中成员, 点话题段 = 选中 room (`data-pick="room"`); 第二行不再展示成员 / 说话人 (更淡的 `--faint`); 成员名与标题同为普通文本色、不加粗; 头像色表 (领地色 / 无领主 tile) 改偏暖偏艳 (橙 / 红 / 玫 / 琥珀为主, 对白字对比度 ≥4.7), 选中态不变。CSS 类 `ci-land` / `has-land` 更名 `ci-mem` / `has-mem`, `ci-who` 删除。
 
-- **chat page「对谁说」下拉换自定义样式** — 原生 `<select>` (`.wc-to`) 换成按钮 + 向上展开的 listbox (`.wc-pick` / `.wc-tolist` / `.wc-topt`), 外观与「私聊」落点下拉一致; 选项、缺省 host、`WEB.sel` 点名发话语义不变, 支持点外关闭与 Esc 收起; 窄屏选项同步放大。`tests/room-graph.dom.mjs` 改按自定义下拉点选。
+- **chat page「对谁说」下拉换自定义样式并移进输入框同行** — 原生 `<select>` (`.wc-to`) 换成按钮 + 向上展开的 listbox (`.wc-pick` / `.wc-tolist` / `.wc-topt`), 触发器改无边框小号样式对齐名片会话选择 (`.sp-btn`), 与输入框同排 (`.wc-row` 内、头像后气泡前); 选项、缺省 host、`WEB.sel` 点名发话语义不变, 支持点外关闭与 Esc 收起; 窄屏限宽保住输入框并放大选项。`tests/room-graph.dom.mjs` 改按自定义下拉点选。
 ### Fixed
 - **.me 代发 / 回复的标记不再重复, 也不再斜体 (人 2d2beac6.169「修复重复问题, 另外不再使用斜体」, `.corps-3` → `.FrankOwen0`)** — 根因 (账本实例: 帖子 room 行 `1b9d77b1.300` 存成 `[.me 代发] [.me 代发] .loop-4 …`, me-room 行 `f26f85e4.72` 自带 `（独立会话）` 而出站又拼了一个): 模型按 charter 字面把头标 / 尾注抄进自己的 `text`, daemon 的 `proxyBody` / `meRowMirror` 不管正文里有没有、无条件再拼一次 —— 存储与出站都叠。现在 daemon 是唯一加标记处: `proxyBody` 先剥正文开头已有的 `[.me 代发]` (`stripProxyHead`), `meRowMirror` 先剥末尾已有的 `（独立会话）` (`stripMeMark`, 兼容旧斜体形); 代发点名 (`proxyAddressee`) 也先剥头标 (原先带头标抄入时认不出被点名者); charter 明确「头标 / 尾注 daemon 自动加, 别自己写」。读侧: 老账本里已存双头标的代发行 (`via:"me-proxy"`) 经 `rowText` 折成一个头标显示, 不改写账本。斜体: `meNote` / `meMark` 去掉按方言套 `_（…）_` 的分支 (飞书 / Slack 原来是斜体), 所有方言一律全角括号纯文本; `MeMirrorDeps.dialectOf` 随之删除。测试: `tests/me-proxy.test.ts` (头标只一个 / 带头标抄入点名仍认 / 老双头标读侧折一) + `tests/me-room.test.ts` (标注只一个 / 无斜体)。
 
