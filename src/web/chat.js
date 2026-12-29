@@ -2316,7 +2316,7 @@
   // 展开的步骤按 use id 记在 PX 里, 摊开的轮按 key (消息 id / live:uid) 记在 IP 里: 4s 轮询整段重画后按它们回填。
   var PX = { open: {}, body: {} };
   var IP = { open: {}, data: {}, timer: 0, scope: '' };
-  var KIND_WORD = { read: '读', edit: '改', run: '跑', search: '搜', dispatch: '派', other: '其它' };
+  var KIND_WORD = { read: 'Read', edit: 'Edit', run: 'Run', search: 'Search', dispatch: 'Dispatch', other: 'Other' };
   // 耗时 / 状态两枚小件: 进行中的一步没有 ms, 写「已用时」走 1s 的 .tg-dur.live 计时器。
   var stepDur = function (s) {
     return s.ms !== undefined ? '<span class="px-ms">' + esc(fmtDur(s.ms)) + '</span>'
