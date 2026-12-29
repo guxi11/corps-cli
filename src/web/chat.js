@@ -2640,12 +2640,12 @@
   // ── wizard 时间轴: 轮次为主线 (入 = 问的那句, 出 = 回复 + 过程框), 账本行挂在轮上 ──
   // 出消息的正文/工具调用是服务端渲染好的 HTML (renderTurnGroup), 直接注入 —— 工具正文
   // 仍是空壳, 展开时由 loadTool 去 /api/tool 取。
-  // 私聊 (dm / adhoc, 不绑定传输) 在任何页面都只画单箭头 `A → B`, 不带 room 名; 只有绑定传输的群才把 room 嵌进箭头线。
+  // 私聊 (dm / adhoc, 不绑定传输) 箭头线里不嵌 room 名; 但在它自己的 room 之外 (如成员的全部聊天记录) 头上挂「↗ room 名」交代发言场景; 绑定传输的群一律把 room 名嵌进箭头线。
   var roomTagOf = function (room, label, id) {
     if (isPrivateRoom(roomById(room))) {
       // 私聊不带 room 名; 但这一行若出现在它自己的 room 之外 (wizard 页的时间轴 / 别的 room 里), 给一个 ↗ 直达它 (落点 + 能定位到 turn 就打开)。
       return id && !(D.mode === 'room' && D.roomId === room)
-        ? '<span class="rv-roomtag rv-pjump dt-jump" role="button" tabindex="0" data-qid="' + esc(id) + '" data-qroom="' + esc(room) + '" data-qturn="1" title="跳到这条消息所在的私聊 room: ' + esc(roomNameOf(roomById(room), label)) + '">↗</span>'
+        ? '<span class="rv-roomtag rv-pjump dt-jump" role="button" tabindex="0" data-qid="' + esc(id) + '" data-qroom="' + esc(room) + '" data-qturn="1" title="跳到这条消息所在的私聊 room: ' + esc(roomNameOf(roomById(room), label)) + '">↗ ' + esc(roomNameOf(roomById(room), label)) + '</span>'
         : '';
     }
     return '<span class="rv-roomtag" data-jump-room="' + esc(room) + '">' + esc(roomNameOf(roomById(room), label)) + '</span>';
@@ -5105,7 +5105,7 @@
         : '<span class="wc-dcur">' + esc(cur.name) + '</span>') +
       (many ? '<div class="wc-dlist" role="listbox">' + ds.map(function (d) {
         return '<button type="button" role="option" class="wc-dopt' + (d.id === cur.id ? ' on' : '') + '" data-web="dest-pick" data-room="' + esc(d.id) + '" aria-selected="' + (d.id === cur.id) + '">' +
-          esc(d.name) + (d.def ? '' : ' <span class="wc-dk">' + esc(d.id.indexOf('web:') === 0 ? '对话' : '群 / 会话') + '</span>') + '</button>';
+          esc(d.name) + ' <span class="wc-dk">' + esc(d.def ? '单聊' : d.id.indexOf('web:') === 0 ? '对话' : '群 / 会话') + '</span></button>';
       }).join('') + '</div>' : '');
     if (el._html !== html) { el._html = html; el.innerHTML = html; }
     webEl.classList.toggle('dest-open', WEB.destOpen && many);
