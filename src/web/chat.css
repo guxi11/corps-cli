@@ -1330,7 +1330,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-inproc .px-row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px 4px 6px; border-radius: 8px; cursor: pointer }
 .rv-inproc .px-row:hover { background: var(--them) }
 .rv-inproc .px-step.open > .px-row { background: var(--them) }
-.rv-inproc .px-k { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: var(--faint); color: #fff; font-size: 11px; font-weight: 600 }
+.rv-inproc .px-k { flex: none; min-width: 22px; width: auto; height: 22px; padding: 0 7px; display: grid; place-items: center; border-radius: 6px; background: var(--faint); color: #fff; font-size: 11px; font-weight: 600; white-space: nowrap }
 .rv-inproc .k-read .px-k { background: #64748b } .rv-inproc .k-search .px-k { background: #0e7490 } .rv-inproc .k-edit .px-k { background: #4f46e5 }
 .rv-inproc .k-run .px-k { background: #374151 } .rv-inproc .k-dispatch .px-k { background: #7c3aed } .rv-inproc .k-other .px-k { background: #9aa3af }
 .rv-inproc .px-tx { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap }
