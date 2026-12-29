@@ -287,7 +287,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci .l2 { display: flex; align-items: center; gap: 6px; min-width: 0 }
 .ci .l2 .pv { flex: 1; min-width: 0 }
 .ub {
-  position: absolute; z-index: 1; top: calc(50% - var(--avh) + 2px); left: calc(10px + var(--av) - 2px); transform: translate(-50%, -50%);
+  position: absolute; z-index: 1; top: calc(50% - var(--avh) + 2px); left: calc(var(--pl, 10px) + var(--av) - 2px); transform: translate(-50%, -50%);
   min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px;
   background: #e5484d; color: #fff; font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center;
   font-variant-numeric: tabular-nums; white-space: nowrap; box-shadow: 0 0 0 1.5px var(--card), 0 1px 3px rgba(0, 0, 0, .18);
@@ -1166,7 +1166,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .tg > h2 { margin-top: 6px }
 .rv-list .ci { margin-bottom: 0; padding-top: 9px; padding-bottom: 9px }
 .rv-list .tg:has(.ci.kid) { margin: 4px 0 }
-.rv-list .ci.kid { padding-left: calc(38px + (var(--lv, 1) - 1) * 24px) }
+.rv-list .ci.kid { --pl: calc(38px + (var(--lv, 1) - 1) * 24px); padding-left: var(--pl) }   /* --pl = 行的左内边距: 未读角标 (.ub) 跟着头像走, 别再写死 10px */
 .ci .tr { position: absolute; inset: 0; pointer-events: none }
 .ci .tr .g { position: absolute; top: 0; bottom: 0; left: calc(28px + var(--j, 0) * 24px - 0.75px); width: 1.5px; background: var(--rail) }
 .ci .tr .g.own:not(.f) { bottom: 50%; width: 8px; background: none; border: solid var(--rail); border-width: 0 0 1.5px 1.5px; border-radius: 0 0 0 6px; box-sizing: border-box }
