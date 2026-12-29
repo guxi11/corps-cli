@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Added
+- **chats 页输入框 `.me` 前缀路由到全局 me 会话** — 输入框正文 (trimStart 后) 首个 name token 恰为 `.me` (兼容 `👮 me` 记号, 沿用 `session-label` 的 `nameTokenRe`, `.metoo` / 句中出现都不算) 时, `POST /api/web/say` 不落当前 room 账本, 而是经 `ensureMe` 幂等落该用户的 me wizard + me-room (发生地 `src` = 当前 room, 同 nonce 重投按 ext 去重) 并唤醒 me 会话; 回包 `{ok:true, me:true, room}`。前端收到 `me:true` 不在当前 room 重拉 / 开加密轮询, 而是把发送气泡留在原地 (按 room 记 localStorage `wz.meEcho`, 最近 50 条, 刷新后仍在), 虚线边框 + 头部「已发给全局 me · 独立会话」标明去向。`shared/web-me.ts` `leadingMe` 纯判据; `tests/web-me-route.test.ts`。
+
 ### Fixed
 - **chats 页移动端适配 (≤760px; 桌面像素级无回退)** — (1) **已完成勾子**: 原本只在悬停行时渐显, 手机上没有 hover 永远点不到; 触屏 / 窄屏改成行右侧常驻的 32px 圆形勾子 (flex 末格, 不再盖住时间与状态, 已标记显绿)。(2) **已交代 / 已回复卡头**: 「谁：事由」原先被挤进 flex 窄栏, 「z：」与事由各占一行还悬挂缩进; 现状态词 + 用时一行, 「谁：事由」独占下一整行、自然折行。(3) **发送区**: 落点胶囊 (`.wc-dsel`) 名字吃省略号时把 ▾ 也吞了 (名字包进 `.wc-dn`, 箭头不再被裁), 窄屏宽度 5.5em→9em; 「对谁说 / 私聊」触发器与下拉项 ≥36 / 40px; 发送钮 / 图片钮加高。(4) **热区**: 回复 / 过程 / 派活 / 引用 chip / 筛选标签 / 统计 / 搜索 / 头像 / 成员按钮 / 时间范围等 20~28px 的小控件用 `::after` 隐形热区撑到 ~40px (`z-index:1` 压过后面同为 `position:relative` 的邻居, 版面不动); 折叠三角在 `overflow:hidden` 的 `.l1` 里, 用「l1 上下内边距 + 负外边距」撑高裁剪盒, 三角 30×40; 返回 / 回到底部 40px; 创建 chat / 对话·关系图分段 / 统计加高。(5) 输入区上方「正在: 工具 …」条整条不换行 (原先「正在:」「Bash」「· 已」各占一行), 目标 code 吃省略号。仅动 `src/web/chat.css` 末尾 `@media` 与 `chat.js` 一处 `.wc-dsel` 结构。
 
