@@ -670,18 +670,21 @@ const toolBody = (use: ToolUse, result: ToolResult | undefined): string => {
   const diffResultHtml = rawResult && !isRead ? tryRenderUnifiedDiff(rawResult) : "";
   const primary = [bashHtml, diffHtml, readResultHtml, diffResultHtml].filter(Boolean).join("");
   // input / output 各有两份: 人读的递归视图在前, 原文 (raw) 收在后面 —— 结构化会重排,
-  // 键序 / 大整数 / ANSI 只有原文里还准。
-  const inputSection = `${renderValueSection("input", use.toolInput, !primary)}
-${renderJsonSection(use.toolInput)}`;
+  // 键序 / 大整数 / ANSI 只有原文里还准。两块人读区块并排在前, 两份 raw 落在最末 ——
+  // 不让 raw 夹在 input 与 output 中间打断阅读顺序。
+  const inputSection = renderValueSection("input", use.toolInput, !primary);
+  const inputRawSection = renderJsonSection(use.toolInput);
   // Read 的内容与 diff 结果已经由 primary 摊开了, 不再二次结构化。
   const structured = rawResult && !isRead && !diffResultHtml ? parseContainer(rawResult) : undefined;
   const outputSection = !rawResult
     ? `<details${primary ? "" : " open"}><summary>output</summary><pre style="color:#656d76;font-style:italic;margin:0;padding:12px"><code>(尚未捕获)</code></pre></details>`
     : structured !== undefined
       ? `<details open><summary>output</summary>${valueView(structured)}</details>`
-        + `<details><summary>output raw</summary><pre><code>${ansiToHtml(rawResult)}</code></pre></details>`
       : `<details${primary && (isRead || diffResultHtml) ? "" : " open"}><summary>output</summary><pre><code>${ansiToHtml(rawResult)}</code></pre></details>`;
-  return `${primary}${inputSection}${outputSection}`;
+  const outputRawSection = structured !== undefined
+    ? `<details><summary>output raw</summary><pre><code>${ansiToHtml(rawResult)}</code></pre></details>`
+    : "";
+  return `${primary}${inputSection}${outputSection}${inputRawSection}${outputRawSection}`;
 };
 
 // ── 移交: chat_ask 把一件活交给了谁 ──

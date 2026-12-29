@@ -1,4 +1,4 @@
-// 详情页工具正文: input / input raw / output / output raw 的分区与递归值视图。
+// 详情页工具正文: input / output / input raw / output raw 的分区与递归值视图 (raw 落在最后)。
 // 契约是「人读的那份」—— 换行照换、JSON 字符串拆开、原文另留一份 raw。
 import assert from "node:assert/strict";
 import { renderToolBody } from "../src/shared/detail-render.js";
@@ -21,6 +21,11 @@ assert.match(html, /<summary>input<\/summary>/);
 assert.match(html, /<summary>input raw<\/summary>/);
 assert.match(html, /<summary>output<\/summary>/);
 assert.match(html, /<summary>output raw<\/summary>/);
+// 人读的两块在前, raw 都落在后面 (raw 不夹在 input 与 output 之间)。
+const at = (s: string) => html.indexOf(s);
+assert.ok(at("<summary>input</summary>") < at("<summary>output</summary>")
+  && at("<summary>output</summary>") < at("<summary>input raw</summary>")
+  && at("<summary>input raw</summary>") < at("<summary>output raw</summary>"), "顺序应为 input → output → input raw → output raw");
 // 代码里的换行是真换行 (不是一行转义过的 \\n); 原文那份仍在 input raw 里。
 assert.ok(html.includes("class=\"vt-str\">const r = await mcp_corps.delegate({\n  task:"), "输入字符串应按原文换行");
 assert.ok(/<summary>input raw<\/summary><pre><code>[^]*?\\\\n/.test(html), "input raw 应保留转义换行");
