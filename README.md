@@ -78,7 +78,7 @@ corps init
 
 ```bash
 git clone https://github.com/guxi11/corps-cli.git
-cd wezard && npm install
+cd corps-cli && npm install
 npm run build && npm run typecheck
 ```
 
