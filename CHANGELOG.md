@@ -2,10 +2,15 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.3.16] - 2026-12-29
 
 ### Changed
 - **chats 页: 左上 corps logo 链官网, 页签标题带版本** — logo 由 `.side-title::before` 伪元素改成真 `<a class="side-logo" target="_blank" rel="noopener">` 指向 `OFFICIAL_SITE_URL` (`shared/chat-render.ts` 唯一常量); `<title>` 由服务端注入 `Corps Chats v<package.json version>` (`chatPageTitle`, 读不到版本退 `Corps Chats`), 各 role 页签标题改为 `<名字> · Corps Chats v<版本>` (前端取页面初始 title, 不写死版本)。
+
+### Fixed
+- **chat 对话列表: 未读红点改为「查看者未读」, 点击 chat item 即消并跨端持久** — 之前红点混用服务端 wizard 成员游标 (`r.unreadBy[uid]`, 只在 wizard 被唤醒投递时推进) 与前端 localStorage 的 `seenSeq`, 点带 `data-role` 的领主树行走 `openMember` 不调 `markSeen`, 所以点了不消、刷新也不消。现在按登录人 / 视角存查看者游标 (`localStorage` 按 viewer 分桶; web 登录人另经新增 `GET/POST /api/web/seen` 落盘 `<stateDir>/web/seen.json`, 跨浏览器持久), 首次见到某间 room 用旧口径未读数反推起点迁移; 点击树行 (含 `openMember` 路径与收起节点并进来的下游 room) 调 `markSeen` 并立即重绘。`WEB_WRITE_ROUTES` 8 → 10; `tests/web-transport.test.ts` 补 seen 路由用例, `tests/room-graph.dom.mjs` 补点击消除 + 刷新仍消用例。
+- **带码 chatlink 点开不能直接登录 (`#c=` / `#l=`)** — 前端从 URL fragment 取登录码时取错了正则捕获组 (`m[1]` 是键名 `c`/`l`, 码在 `m[2]`), 把字面量 "c" 当码发 `POST /api/web/login` 一律 401「登录码无效或已过期」; 改为取 `m[2]` 后 `/chat` 回执与单聊出站链接点开即进已登录态。
+- **web 输入框发出的话不再进入 perceptron** — `shared/room.ts` judge 的 `toMonitor` 只排除了 web 1:1 room, 人在 web 里往绑定 room (群 / 频道帖) 发的人话仍会交给 monitor; 现在 `via === "web"` 一律不经感知, 直达当前 room 的 host (或点名成员) 照旧开 host 槽位 duty; `daemon/room-hub.ts` 的 `ensurePerceptron` 懒建也排除 web 发话。企微 / 频道与 `.me` 代发 (via:"me-proxy") 行为不变。`tests/room-monitor.test.ts`、`tests/web-transport.test.ts` 补用例。
 
 ## [0.3.15] - 2026-12-29
 
@@ -414,7 +419,8 @@
 - **`wezard update` / `uninstall` 跟上 npm 包名 `corps-cli`, 并迁走旧全局包** — `cli/wezard.sh update` 的 `npm view` / `npm root -g` 下的目录 / `npm i -g` / 各条提示全部改为 `corps-cli` (命令名 `wezard*`、状态目录、插件与 marketplace 名 `wezard@wezard-local` 不变); `uninstall` 末尾提示、重装提示、帮助行同步。机器上全局装的还是旧包 `wezard` 时, 它们与 corps-cli 提供同名 bin, 直接 `npm i -g corps-cli` 会 `EEXIST`: 现在「已是最新」只按 corps-cli 的全局目录判, 有旧包 (哪怕 corps-cli 已最新) 一律算需要更新, 并**先 `npm uninstall -g` 旧包 (有 corps-cli 则一并卸, 让重装重建 bin 链), 再 `npm i -g corps-cli@<ver>`**, 不用 `--force` —— 实测先 `--force` 装新包、再卸旧包会把新包的 `wezard` bin 链一并删掉。update 本身可能就跑在旧包目录里的脚本上: bash 已把整段 `case` 解析进内存、被 unlink 的文件靠已打开的 fd 照读, 之后只 `exec` 新副本的 `__update-finish`; 装新包失败则尽力把原先那个包装回去并退出非 0。`__update-finish` 认得 daemon 的 unit / plist 仍指向 `…/node_modules/wezard`, 打印专门提示并 repoint 到新目录 (这类路径不再可能被误判成 dev 检出); 若 Claude 的 `wezard-local` marketplace (目录源, 绝对路径) 仍指向旧包目录, 打印重新注册的命令 (只提示不自动改)。`scripts/postinstall.sh` / `install.sh` / `uninstall.sh` 不含包名或全局目录名依赖, 未改。
   - 测试: `tests/update-pkg-migrate.test.ts` (新: 假 `npm` 放进 PATH 驱动真的 `wezard.sh update`, 断言 npm 调用及顺序 —— 只装旧 `wezard` / 已是最新 corps-cli / 旧版 corps-cli, 另含脚本跑在被卸的旧包目录里、装新包失败回装、corps-cli 旁残留旧包、`__update-finish` 认旧目录)。
 
-[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.15...HEAD
+[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.16...HEAD
+[0.3.16]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.15...corps-v0.3.16
 [0.3.15]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.14...corps-v0.3.15
 [0.3.14]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.13...corps-v0.3.14
 [0.3.13]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.12...corps-v0.3.13
