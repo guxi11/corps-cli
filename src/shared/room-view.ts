@@ -601,6 +601,9 @@ export const dutyFacts = (s: RoomState, n: RenderNames, late?: LateOf) => openDu
     ...(ball ? { ball } : {}),
     ...(late?.(d) ? { late: true as const } : {}),
     ...(d.last ? { last: d.last } : {}),
+    // 血缘 + 自派标记: 前端把挂在根 duty 下的自派步骤折叠进根的 ↓依赖 (不单列账卡)。
+    ...(d.for ? { for: d.for } : {}),
+    ...(holder && sameWho(holder, d.asker) ? { self: true as const } : {}),
   };
 });
 

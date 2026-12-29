@@ -2366,7 +2366,14 @@
   S.duFold = S.duFold || {};
   var roomDuties = function () {
     var rank = function (o) { var st = duState(o); return st === 'wait' && duIsMe(o.ball) ? -1 : DU_RANK.indexOf(st); };
-    var open = (D.duties || []).map(duOfFact).sort(function (a, b) { return rank(a) - rank(b) || a.at - b.at; });
+    // 自派步骤 (plan 的一步 = 开给自己的 duty) 挂在本 room 还开着的根 duty 下时, 折叠进根的 ↓依赖, 不单列账卡。
+    var facts = D.duties || [], byMsg = {};
+    facts.forEach(function (f) { byMsg[f.msg] = f; });
+    var foldedUnder = function (f) { return f.self && f.for && f['for'] !== f.msg && byMsg[f['for']]; };
+    var steps = {};
+    facts.filter(foldedUnder).forEach(function (f) { (steps[f['for']] = steps[f['for']] || []).push({ msg: f.msg, room: D.roomId, title: f.title || f.summary, who: f.holderName }); });
+    var open = facts.filter(function (f) { return !foldedUnder(f); }).map(function (f) { var o = duOfFact(f); if (steps[f.msg]) o.down = steps[f.msg]; return o; })
+      .sort(function (a, b) { return rank(a) - rank(b) || a.at - b.at; });
     var closed = [];
     (D.msgs || []).forEach(function (m) { (m.closed || []).forEach(function (c) { closed.push(duOfClose(c, m.id, D.roomId)); }); });
     closed.sort(function (a, b) { return b.closedAt - a.closedAt; });
