@@ -5481,8 +5481,10 @@
     first.then(function (err) {
       return refreshMe().then(function (st) { if (err && st === 'anon') openLoginModal('链接里的凭据没能登录: ' + err + '。请输入 /chat 发来的短码。'); });
     });
-    setInterval(function () { if (!document.hidden && WEB.state !== 'readonly' && Date.now() - WEB.meAt > 60000) refreshMe(); }, 15000);
-    document.addEventListener('visibilitychange', function () { if (!document.hidden && WEB.state !== 'readonly' && Date.now() - WEB.meAt > 20000) refreshMe(); });
+    // readonly 也要继续轮询: svr 转不到 daemon (daemon 重启 / reload 的空窗) 时 /api/web/me 也回 404,
+    // 不是真的只读部署 —— daemon 回来后要能自己恢复登录态, 不能把页面永久锁死在只读。
+    setInterval(function () { if (!document.hidden && (WEB.state === 'readonly' || Date.now() - WEB.meAt > 60000)) refreshMe(); }, 15000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden && (WEB.state === 'readonly' || Date.now() - WEB.meAt > 20000)) refreshMe(); });
   };
 
   // ── 启动 ───────────────────────────────────────────────────────────
