@@ -11,7 +11,7 @@ import { bindWizardStore, identityWorkspaceOf, loadWizardStore } from "../src/da
 import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
 import { isBoundRoom, mirrors, openDuties, roomHost, type Draft, type MsgRow, type RoomOp, type Who } from "../src/shared/room.js";
-import { ensureMeWizard, ensureMeRoom, meChannelSay, meRowMirror, meRoomId, meTargetOf, meWorkspaceOf, namesMe, ME_MARK, meMark, meNote } from "../src/daemon/me-room.js";
+import { ensureMeWizard, ensureMeRoom, meChannelSay, latestSaidOf, meRowMirror, meRoomId, meTargetOf, meWorkspaceOf, namesMe, ME_MARK, meMark, meNote } from "../src/daemon/me-room.js";
 import { targetChatId } from "../src/daemon/approval.js";
 import { uid, W } from "./room-fixture.js";
 import { ConfigSchema } from "../src/shared/config.js";
@@ -172,6 +172,23 @@ assert.equal(await meRowMirror(row({ re: ["me:tester#h1"] }), undefined, { ...ch
 assert.equal(sent.length, beforeSent + 1, "认不出发生地 → 回私聊兜底");
 assert.equal(await meRowMirror(row({ re: ["nope"] }), undefined, chanDeps), true);
 assert.equal(chanCalls.length, 1, "re 不到人话行 → 私聊 (群里 .me / 主动开口)");
+// 无 re (定时 / 主动发言): 回退到 me-room 最近一句人话行的发生地; 取不到才回用户单聊 (人 2026-12-29 2d2beac6.146)。
+const said = (id: string, seq: number, over: Partial<MsgRow>): MsgRow => ({ op: "msg", at: seq, room: "me:tester", id, seq, author: H1, ord: seq, speak: "human", kind: "say", text: ".me x", wake: [], origin: "inbound", ...over });
+assert.equal(latestSaidOf(undefined), undefined);
+assert.equal(latestSaidOf([said("a", 1, {})]), undefined, "没有 src 的人话行不算发生地");
+assert.equal(latestSaidOf([said("a", 1, { src: "chat:g1" }), said("b", 2, { src: "feishu:thread:C/R" }), said("c", 3, {}), row({ src: "x" })])?.id, "b", "最近一句带 src 的人话行 (me 自己的行不算)");
+const fbSent: Array<{ principal: string; md: string }> = [];
+const fbDeps = { ...mdeps, notify: (principal: string, md: string) => { fbSent.push({ principal, md }); }, latestSaid: () => said("b", 2, { src: "feishu:thread:C/R" }) };
+assert.equal(await meRowMirror(row({}), undefined, fbDeps), true);
+assert.equal(fbSent[0]?.principal, "feishu:thread:C/R", "无 re → 发生地, 不回单聊");
+assert.equal(await meRowMirror(row({ re: ["nope"] }), undefined, fbDeps), true);
+assert.equal(fbSent[1]?.principal, "feishu:thread:C/R", "re 不到人话行也一样回退");
+assert.equal(await meRowMirror(row({}), undefined, { ...fbDeps, latestSaid: () => undefined }), true);
+assert.equal(fbSent[2]?.principal, "user:tester", "取不到发生地 → 回用户单聊");
+const fbChan: string[] = [];
+assert.equal(await meRowMirror(row({}), undefined, { ...fbDeps, latestSaid: () => said("t", 3, { src: "chat:topic1", post: "p9" }), replyToSource: async (_r: MsgRow, s: MsgRow) => { fbChan.push(String(s.src) + "|" + String(s.post)); return true; } }), true);
+assert.deepEqual(fbChan, ["chat:topic1|p9"], "回退到的发生地是频道帖 → 评论回原帖");
+assert.equal(fbSent.length, 3, "评论路径不再私发");
 
 // ── ④ 审批卡路由: me 会话 target 剥 #tag → 用户 DM chatid ────────────────
 assert.equal(targetChatId("user:tester#me"), "tester", "me 的审批卡一律到用户私聊");

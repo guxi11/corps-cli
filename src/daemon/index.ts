@@ -111,7 +111,7 @@ import { selectTidy, tidyLeaveOps } from "./room-tidy.js";
 import { createRoomHub, type RoomHub } from "./room-hub.js";
 import { createExternal, type ExternalGateway } from "./external.js";
 import { extLabel, extNameOf, extReceptionTagOf, extReceptionTargetOf, receptionDenial } from "../shared/external.js";
-import { dmRoomOfUser, draftText, ensureMeRoom, isMeRoom, meChannelSay, meRoomId, meRowMirror, meScopeOf, meUserOf, meUserOfTarget, meWorkspaceOf, proxyBody, proxyVerdict, sentText, userInRoom } from "./me-room.js";
+import { dmRoomOfUser, draftText, ensureMeRoom, isMeRoom, latestSaidOf, meChannelSay, meRoomId, meRowMirror, meScopeOf, meUserOf, meUserOfTarget, meWorkspaceOf, proxyBody, proxyVerdict, sentText, userInRoom } from "./me-room.js";
 import { autoAdhocTarget } from "./room-auto-adhoc.js";
 import { checkRoomTarget, seatThenAppend, type SeatResult } from "./room-spawn.js";
 import {
@@ -1794,6 +1794,7 @@ const main = async (): Promise<void> => {
           notify: (principal, md) => notifyChat(principal, md),
           dialectOf: (room) => registry.of(baseOfKey(room))?.caps.markdown,
           rowById: (room, id) => roomState(room)?.byId.get(id),
+          latestSaid: (room) => latestSaidOf(roomState(room)?.msgs),
           // 人被 .me 点名的位置是频道 / 帖子 (那行带 src): 评论回那条原帖, 被企微拒就回退
           // 发新帖并带引用标注 (人 2026-11-24 拍板) —— 不再把答案发去私聊。
           replyToSource: async (r, said, md) => {

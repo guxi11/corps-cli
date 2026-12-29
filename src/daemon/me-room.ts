@@ -226,6 +226,8 @@ export interface MeMirrorDeps {
   notify: (principal: string, md: string) => void;
   /** me-room 账本里按 id 取行 —— 用来找被答复的那句人话, 看它有没有 src (发生地)。 */
   rowById?: (room: string, id: string) => MsgRow | undefined;
+  /** me-room 里最近一句带发生地 (src) 的人话行 —— 答复 / 主动发言没有 re 到人话行时的发生地回退。 */
+  latestSaid?: (room: string) => MsgRow | undefined;
   /** 那句人话发生在频道 / 帖子 (行上有 src): 答复评论回原帖 (被拒由实现回退发新帖,
    *  带引用标注), 不发私聊。false = 认不出发生地, 照旧走私聊兜底。 */
   replyToSource?: (row: MsgRow, src: MsgRow, md: string) => Promise<boolean>;
@@ -234,20 +236,25 @@ export interface MeMirrorDeps {
 /** me-room 出站 (roomMirror 的 me 分支): 占位气泡覆盖 > 人话发生在频道/帖子就评论回原帖
  *  (被拒回退新帖) > 发回人话的**发生地** (行上 src, 群 / 单聊 / 飞书话题各走各的传输) > 认不出发生地才回用户单聊。
  *  正文末尾带 meMark 标注。空正文无文件不出站 (与 mirrors() 同口径)。 */
+/** me-room 账本里最近一句带发生地 (src) 的人话行; 没有 → undefined。纯函数。 */
+export const latestSaidOf = (msgs: readonly MsgRow[] | undefined): MsgRow | undefined =>
+  [...(msgs ?? [])].reverse().find((m) => m.author.kind === "human" && !!m.src);
+
 export const meRowMirror = async (row: MsgRow, cover: MsgRow | undefined, d: MeMirrorDeps): Promise<boolean> => {
   const authorTarget = row.author.kind === "wizard" ? d.authorTargetOf(row.author.id) : undefined;
   const text = row.text.trim();
   const files = row.files ?? [];
   if (!text && !files.length) return false;
   const plain = text || (files.length ? "📎 " + files.map((f) => f.name).join(", ") : "");
+  // 发生地: re 到的人话行 > me-room 最近一句人话行 (定时 / 主动发言没有 re, 人当前在哪就回哪) > 下面回用户单聊。
+  const said = (row.re ?? []).map((id) => d.rowById?.(row.room, id)).find((r) => r?.author.kind === "human" && r.src)
+    ?? d.latestSaid?.(row.room);
   // 方言按「发生地」定 (占位卡 / 人话行的 src), 认不出才按用户单聊。
-  const said0 = (row.re ?? []).map((id) => d.rowById?.(row.room, id)).find((r) => r?.author.kind === "human" && r.src);
-  const dialect = d.dialectOf?.((cover?.src ?? said0?.src) || dmRoomOfUser(meUserOf(row.room)));
+  const dialect = d.dialectOf?.((cover?.src ?? said?.src) || dmRoomOfUser(meUserOf(row.room)));
   const md = roomBubble(authorTarget, plain + "\n\n" + meMark(dialect));
   if (cover?.ext && text && await d.coverBubble(cover.ext, md)) return true;
   // 人话是在频道 / 帖子里点的名 (那行带 src): 答复评论回原帖, 被拒回退新帖 (带引用),
   // 不再发私聊 (人 2026-11-24 拍板「评论回原帖」)。私聊只留给认不出发生地的情形。
-  const said = (row.re ?? []).map((id) => d.rowById?.(row.room, id)).find((r) => r?.author.kind === "human" && r.src);
   if (said && d.replyToSource && await d.replyToSource(row, said, md)) return true;
   // 发生地 (所有平台都记在人话行 src 上); 认不出才回用户自己的单聊 —— 绝不拿 me: 的编码当 chatid。
   const dest = said?.src || dmRoomOfUser(meUserOf(row.room));
