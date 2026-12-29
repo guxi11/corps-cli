@@ -1650,7 +1650,8 @@
   var itemStatus = function (t, un, r) {
     var wait = r && ballOf(r) ? duPill({ st: 'wait', me: true }, { cls: 'ci-st', title: '球在你手里: 有 ' + ballOf(r) + ' 件事等你交代 / 回复' }) : '';
     var ub = un ? '<b class="ub" title="' + esc('未读 ' + un + ' 条') + '">' + (un > 99 ? '99+' : un) + '</b>' : '';
-    var chip = t.st === 'run' ? '<span class="ci-run" title="进行中: 还有事项没交代"><i aria-hidden="true"></i>进行中</span>' : '<span class="ci-ok" title="已交代: 这件事的账都已关"><i aria-hidden="true">✓</i>已交代</span>';
+    // 只留图标, 词在 title / aria-label 里 (图标本身不可读, 所以 role=img)。
+    var chip = t.st === 'run' ? '<span class="ci-run" role="img" title="进行中: 还有事项没交代" aria-label="进行中"><i aria-hidden="true"></i></span>' : '<span class="ci-ok" role="img" title="已交代: 这件事的账都已关" aria-label="已交代"><i aria-hidden="true">✓</i></span>';
     return wait + ub + (wait ? '' : chip);
   };
   var itemHTML = function (t, isTop) {
