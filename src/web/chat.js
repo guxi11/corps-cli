@@ -2402,34 +2402,20 @@
     gbody._k = k; gbody.innerHTML = html;
     return true;
   };
-  // 「事项」段的数据: 本 room 开着的 duty (等查看者的排最前 → 等人 → 逾期 → 等同伴 → 进行中, 同级老的在前) + 已关的 (取已加载消息里的关账标, 新的在前)。
-  S.duFold = S.duFold || {};
-  var roomDuties = function () {
-    var rank = function (o) { var st = duState(o); return st === 'wait' && duIsMe(o.ball) ? -1 : DU_RANK.indexOf(st); };
-    // 自派步骤 (plan 的一步 = 开给自己的 duty) 挂在本 room 还开着的根 duty 下时, 折叠进根的 ↓依赖, 不单列账卡。
-    var facts = D.duties || [], byMsg = {};
-    facts.forEach(function (f) { byMsg[f.msg] = f; });
-    var foldedUnder = function (f) { return f.self && f.for && f['for'] !== f.msg && byMsg[f['for']]; };
-    var steps = {};
-    facts.filter(foldedUnder).forEach(function (f) { (steps[f['for']] = steps[f['for']] || []).push({ msg: f.msg, room: D.roomId, title: f.title || f.summary, who: f.holderName }); });
-    var open = facts.filter(function (f) { return !foldedUnder(f); }).map(function (f) { var o = duOfFact(f); if (steps[f.msg]) o.down = steps[f.msg]; return o; })
-      .sort(function (a, b) { return rank(a) - rank(b) || a.at - b.at; });
-    var closed = [];
-    (D.msgs || []).forEach(function (m) { (m.closed || []).forEach(function (c) { closed.push(duOfClose(c, m.id, D.roomId)); }); });
-    closed.sort(function (a, b) { return b.closedAt - a.closedAt; });
-    return { open: open, closed: closed };
+  // 「事项」段 = 与成员名片同一棵依赖树 (dagHTML): 范围 = 本 room 的 duty, for / after 沿线补室外上下文 (服务端 /api/room 的 graph, 画淡)。
+  // 老 daemon 没有 graph 时, 用本 room 的 duty 事实合成一张无上下文的图 (for 指向本 room 里的 duty 就挂上), 渲染仍是同一份。
+  var factGraph = function (facts) {
+    var keyOf = {};
+    facts.forEach(function (f) { keyOf[f.msg] = f.key || f.msg; });
+    return { after: [], total: facts.length, nodes: facts.map(function (f) {
+      var n = { id: f.key || f.msg, msg: f.msg, room: D.roomId, roomLabel: '', title: f.title || f.summary, kind: f.kind, at: f.at, open: true, ball: f.ball || null, late: !!f.late,
+        holder: f.holderName || '', holderWho: f.holder || null, asker: f.askerName || '', askerWho: f.asker || { kind: 'system', id: '' }, focus: true };
+      if (f['for'] && f['for'] !== f.msg && keyOf[f['for']]) n.parent = keyOf[f['for']];
+      return n;
+    }) };
   };
   var dutySectionHTML = function () {
-    var ds = roomDuties(), folded = !S.duFold[D.roomId];
-    var cnt = function (st) { return ds.closed.filter(function (o) { return duState(o) === st; }).length; };
-    // 折叠行: 已交代 N · 无需答复 N · 已取消 N (为 0 的不写)
-    var foldTxt = ['ok', 'passed', 'off'].map(function (st) { var n = cnt(st); return n ? DU[st].word + ' ' + n : ''; }).filter(Boolean).join(' · ');
-    var fold = ds.closed.length
-      ? '<button type="button" class="du-fold' + (folded ? '' : ' on') + '" data-du-fold="1" aria-expanded="' + (folded ? 'false' : 'true') + '" title="最近关掉的账 (已加载的消息里): 点开看, 点卡定位到派活行, 点「交代」到关账行">' +
-        esc(foldTxt) + '<i class="gs-ch"></i></button>' : '';
-    return '<div class="cx-sec cx-duties" id="cx-duties"><h3 class="cx-sh" title="本 room 里还开着的 duty: chat_ask / 派活 / 人话开出、处理人还没 chat_reply done · passed · canceled">事项 <b>' + ds.open.length + '</b></h3>' +
-      (ds.open.length ? '<div class="du-list">' + dutyCardsHTML(ds.open) + '</div>' : '<p class="cx-empty">没有未决事项</p>') + fold +
-      (ds.closed.length && !folded ? '<div class="du-list closed">' + dutyCardsHTML(ds.closed.slice(0, 12)) + '</div>' : '') + '</div>';
+    return dagHTML(D.roomGraph || factGraph(D.duties || []), { id: 'cx-duties', clean: '没有未决事项' });
   };
   // 点卡 / 「交代」: 消息流滚到那一行并高亮 (jumpRow 同一条路径); 窄屏先收起 sheet。
   // 右栏在 .main 之外: 从这里发起的跳转要显式标成「从 detail 区发起」(S.fromMain), 才会压返回栈、顶栏才有「返回」。
@@ -2525,7 +2511,7 @@
         };
       });
       bindDutyJumps();
-      var fb = gside.querySelector('[data-du-fold]'); if (fb) fb.onclick = function () { S.duFold[D.roomId] = !S.duFold[D.roomId]; renderGraphSide(); };
+      gside.querySelectorAll('[data-dagf]').forEach(function (b) { b.onclick = function () { S.dagF = b.getAttribute('data-dagf'); renderGraphSide(); }; });
       gside.querySelectorAll('[data-src-room]').forEach(function (el) { el.onclick = function () { setGsSheet(false); goRoom(el.getAttribute('data-src-room')); }; });
       var gn = $('#gs-notice'); if (gn) gn.onclick = function () { S.gsNotice[D.roomId] = !S.gsNotice[D.roomId]; renderGraphSide(); };
     }
@@ -2590,10 +2576,11 @@
   };
   var duOfNode = function (n) {
     var nid = n.holderWho ? nodeIdOf(n.holderWho) : '';
-    return { open: n.open, late: !!n.late, blocked: !!n.blocked, status: n.status, at: n.at, closedAt: n.closedAt, ball: n.ball || null, msg: n.msg, room: n.room, roomLabel: n.roomLabel, title: n.title, kind: n.kind,
+    return { open: n.open, late: !!n.late, blocked: !!n.blocked, status: n.status, at: n.at, closedAt: n.closedAt, closeMsg: n.closeMsg, ball: n.ball || null, holder: n.holderWho, msg: n.msg, room: n.room, roomLabel: n.roomLabel, title: n.title, kind: n.kind,
       askerName: n.asker, holderName: n.holder, onlyOther: true, otherName: n.holder, otherNid: nid, down: [], after: [] };
   };
-  var dagHTML = function (g) {
+  var dagHTML = function (g, opt) {
+    opt = opt || {};
     var all = (g.nodes || []).filter(function (n) { return !n.ghost; }), open = all.filter(function (n) { return n.open; });
     var nodes = dagVisible(g, S.dagF), byId = {}, kids = {}, roots = [], pre = {}, seen = {};
     nodes.forEach(function (n) { byId[n.id] = n; kids[n.id] = []; });
@@ -2609,7 +2596,8 @@
       return '<button type="button" class="' + (S.dagF === f[0] ? 'on' : '') + '" data-dagf="' + f[0] + '" aria-pressed="' + (S.dagF === f[0]) + '">' + f[1] + ' <b>' + f[2] + '</b></button>';
     }).join('') + '</span>';
     var hd = '<h3 class="cx-sh" title="依赖图: 一件事依赖的事缩进在它下面, 要等它们做完">依赖' + seg + '</h3>';
-    if (!nodes.length) return '<div class="cx-sec">' + hd + '<div class="cx-clean"><span class="cx-clean-ic" aria-hidden="true">✓</span><span class="cx-clean-tx">' + (S.dagF === 'open' ? '<b>两清</b> · 手上没有未交代的事' : '近 7 天没有账') + '</span></div></div>';
+    var sec = '<div class="cx-sec"' + (opt.id ? ' id="' + opt.id + '"' : '') + '>';
+    if (!nodes.length) return sec + hd + '<div class="cx-clean"><span class="cx-clean-ic" aria-hidden="true">✓</span><span class="cx-clean-tx">' + (S.dagF === 'open' ? opt.clean || '<b>两清</b> · 手上没有未交代的事' : '近 7 天没有账') + '</span></div></div>';
     var item = function (n, top) {
       if (seen[n.id]) return '';
       seen[n.id] = 1;
@@ -2623,7 +2611,7 @@
       return '<div class="dg-i' + (n.focus ? ' focus' : n.ctx ? ' ctx' : '') + '">' + from + duCard(duOfNode(n), {}) + refs + (sub ? '<div class="dg-k">' + sub + '</div>' : '') + '</div>';
     };
     var out = roots.map(function (r) { return item(r, true); }).join('') + nodes.map(function (n) { return item(n, true); }).join('');   // 后一段 = 环 (账本里手写 for 互指) 的残余: 当根补画
-    return '<div class="cx-sec">' + hd + '<div class="dg">' + out + '</div>' +
+    return sec + hd + '<div class="dg">' + out + '</div>' +
       (g.truncated ? '<p class="cx-more">图已截断 (共 ' + g.total + ' 条, 只画最近的一部分)</p>' : '') + '</div>';
   };
   var drawMemberPanel = function () {
@@ -4263,7 +4251,7 @@
       return RETIRED_UID.test(m.name) ? Object.assign({}, m, { name: '已退役 · ' + m.name.slice(-4), gone: true }) : Object.assign({}, m, { name: safeName(m.name) });
     }); };
     if (r.room && r.room.members) r.room = Object.assign({}, r.room, { members: fixM(r.room.members) });
-    D.room = r.room; D.label = r.label || ''; D.members = fixM(r.members); D.duties = r.duties || []; D.createdAt = r.createdAt || 0;
+    D.room = r.room; D.label = r.label || ''; D.members = fixM(r.members); D.duties = r.duties || []; D.roomGraph = r.graph || null; D.createdAt = r.createdAt || 0;
     D.verdicts = {}; (r.verdicts || []).forEach(function (v) { D.verdicts[v.msg] = v; });
     D.msgs = (r.msgs || []).map(function (m) { return m && m.authorName && ID_LIKE.test(m.authorName) ? Object.assign({}, m, { authorName: safeName(m.authorName) }) : m; });
     D.notes = r.notes || [];
@@ -4381,7 +4369,7 @@
     D.wizLoading = false;
     D.stream = tail; D.streamSig = streamSig(tail); D.streamSess = r.session || 'all';
     D.session = r.session || 'all'; applyCard(r);
-    D.members = []; D.duties = []; D.verdicts = {}; D.createdAt = 0;
+    D.members = []; D.duties = []; D.roomGraph = null; D.verdicts = {}; D.createdAt = 0;
     setSwitching(false);
     var st = scrollState();   // 替换 DOM 的那一刻现取, 不是发请求前
     renderWizard(same);
@@ -4425,7 +4413,7 @@
   // 重数据 (时间轴 /api/wizard、名片 card=1、名册 /api/world) 由调用方同时发出, 谁先回谁先画。
   var showSwitching = function () {
     D.mode0 = ''; D.role0 = ''; D.stream = null; D.streamOld = []; D.streamMore = false; D.streamSig = '';
-    D.msgs = []; D.earlier = ''; D.members = []; D.duties = []; D.verdicts = {}; D.doing = null; D.wizLoading = true;
+    D.msgs = []; D.earlier = ''; D.members = []; D.duties = []; D.roomGraph = null; D.verdicts = {}; D.doing = null; D.wizLoading = true;
     setSwitching(false);
     renderWizard();
     thread.scrollTop = 0;

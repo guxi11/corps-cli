@@ -11,7 +11,7 @@ import { titleOfRow } from "./row-derived.js";
 export interface GraphWho { kind: string; id: string }
 export interface GraphNode {
   id: string; msg: string; room: string; roomLabel: string; title: string; kind: string; at: number;
-  open: boolean; status?: ReplyStatus; closedAt?: number; ball?: DutyBall; late?: true;
+  open: boolean; status?: ReplyStatus; closedAt?: number; /** 关账那一行 (交代) 的消息 id: 卡上「交代」钮跳它。 */ closeMsg?: string; ball?: DutyBall; late?: true;
   /** 开着、且 after 里至少一条前置还没交代: 排队中, 还没轮到。 */
   blocked?: true;
   holder: string; holderWho?: GraphWho; asker: string; askerWho: GraphWho;
@@ -37,8 +37,10 @@ export const GHOST_TITLE = "不可见的上层";
 type Entry = { s: RoomState; d: Duty; holder: Who | undefined };
 const GHOST = "ghost:";
 
-export const dutyGraphOf = (states: readonly RoomState[], uid: string, n: RenderNames, now: number, late?: (s: RoomState) => LateOf): DutyGraph => {
+/** scopeRooms 给了 = room 视角 (右栏 room 模式): 种子是这些 room 里的全部 duty (与 uid 无关), 室内 = focus, 沿 for 补进来的室外上下文 = ctx; 不给 = 成员视角 (uid)。 */
+export const dutyGraphOf = (states: readonly RoomState[], uid: string, n: RenderNames, now: number, late?: (s: RoomState) => LateOf, scopeRooms?: readonly string[]): DutyGraph => {
   const me: Who = { kind: "wizard", id: uid };
+  const inScope = new Set(scopeRooms ?? []);
   const all: Entry[] = states.flatMap((s) => [...s.duties.values()].filter((d) => d.kind !== "join-req").map((d) => ({ s, d, holder: holderOf(s, d) })));
   const byKey = new Map(all.map((x) => [x.d.key, x] as const));
   const byMsg = all.reduce((m, x) => m.set(x.d.msg, [...(m.get(x.d.msg) ?? []), x]), new Map<string, Entry[]>());
@@ -53,7 +55,7 @@ export const dutyGraphOf = (states: readonly RoomState[], uid: string, n: Render
   const parents = new Map(all.map((x) => [x.d.key, parentOf(x)] as const));
   const kids = all.reduce((m, x) => { const p = parents.get(x.d.key); return p && p !== "ghost" ? m.set(p.d.key, [...(m.get(p.d.key) ?? []), x]) : m; }, new Map<string, Entry[]>());
   const recent = (x: Entry): boolean => !x.d.closed || x.d.closed.at >= now - CLOSED_WINDOW_MS;
-  const mine = (x: Entry): boolean => (!!x.holder && sameWho(x.holder, me)) || sameWho(x.d.asker, me);
+  const mine = (x: Entry): boolean => scopeRooms ? inScope.has(x.s.id) : (!!x.holder && sameWho(x.holder, me)) || sameWho(x.d.asker, me);
   const swap = (a: Entry, b: Entry): number => (sameWho(a.holder, b.holder) ? 0 : 1);
   const open = all.filter((x) => !x.d.closed && mine(x)).sort((a, b) => a.d.at - b.d.at);
   const shut = all.filter((x) => x.d.closed && recent(x) && mine(x)).sort((a, b) => b.d.closed!.at - a.d.closed!.at || b.d.at - a.d.at).slice(0, CLOSED_MAX);
@@ -93,16 +95,16 @@ export const dutyGraphOf = (states: readonly RoomState[], uid: string, n: Render
     const p = parents.get(x.d.key);
     const parent = p === "ghost" ? GHOST + x.d.for : p && keep.has(p.d.key) ? p.d.key : undefined;
     if (p === "ghost") ghostIds.add(GHOST + x.d.for);
-    const focus = !!x.holder && sameWho(x.holder, me);
+    const focus = scopeRooms ? inScope.has(x.s.id) : !!x.holder && sameWho(x.holder, me);
     return {
       id: x.d.key, msg: x.d.msg, room: x.s.id, roomLabel: n.roomLabel(x.s.id), kind: x.d.kind, at: x.d.at,
       title: (row ? titleOfRow(row) : "") || "(无正文)",
-      open: !x.d.closed, ...(x.d.closed ? { status: x.d.closed.status, closedAt: x.d.closed.at } : {}),
+      open: !x.d.closed, ...(x.d.closed ? { status: x.d.closed.status, closedAt: x.d.closed.at, closeMsg: x.d.closed.by } : {}),
       ...(ball ? { ball } : {}), ...(!x.d.closed && late?.(x.s)(x.d) ? { late: true as const } : {}), ...(!x.d.closed && waitsOnOpen(x) ? { blocked: true as const } : {}),
       holder: x.holder ? n.nameOf(x.holder) : "", ...(x.holder ? { holderWho: whoOf(x.holder) } : {}),
       asker: n.nameOf(x.d.asker), askerWho: whoOf(x.d.asker),
       ...(parent ? { parent } : {}),
-      ...(focus ? { focus: true as const } : !sameWho(x.d.asker, me) ? { ctx: true as const } : {}),
+      ...(focus ? { focus: true as const } : scopeRooms || !sameWho(x.d.asker, me) ? { ctx: true as const } : {}),
     };
   };
   const real = order.filter((k) => keep.has(k)).map((k) => node(byKey.get(k)!)).sort((a, b) => a.at - b.at);

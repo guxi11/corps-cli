@@ -160,6 +160,9 @@ const server = createServer((req, res) => {
     // P4c: __extraMsgs = 追加到群 G 的消息行 (自带 duties / reQuote / status)。
     if (globalThis.__extraMsgs) return send("application/json", JSON.stringify({ ...ROOM, msgs: [...ROOM.msgs, ...globalThis.__extraMsgs] }));
     // P4a: __duties = 追加的开着的 duty (带 title / ball); __closedMarks = 挂在某条消息上的关账标 {msgId: [CloseMark]}。
+    // __roomGraph = 服务端 /api/room 的 graph (room 模式右栏的依赖树数据); 不给 = 老 daemon (前端用 duties 事实合成)。
+    if (globalThis.__roomGraph) return send("application/json", JSON.stringify({ ...ROOM, graph: globalThis.__roomGraph, duties: [...DUTIES, ...(globalThis.__duties || [])],
+      msgs: ROOM.msgs.map((m) => ({ ...m, ...((globalThis.__closedMarks || {})[m.id] ? { closed: globalThis.__closedMarks[m.id] } : {}), ...((globalThis.__dutyMarks || {})[m.id] ? { duties: globalThis.__dutyMarks[m.id] } : {}) })) }));
     if (globalThis.__duties || globalThis.__closedMarks || globalThis.__dutyMarks) return send("application/json", JSON.stringify({ ...ROOM, duties: [...DUTIES, ...(globalThis.__duties || [])],
       msgs: ROOM.msgs.map((m) => ({ ...m, ...((globalThis.__closedMarks || {})[m.id] ? { closed: globalThis.__closedMarks[m.id] } : {}), ...((globalThis.__dutyMarks || {})[m.id] ? { duties: globalThis.__dutyMarks[m.id] } : {}) })) }));
     return send("application/json", JSON.stringify(ROOM));
@@ -369,11 +372,11 @@ try {
   assert.match(by("bob").due, /^进行中\s*1$/, "P4a: 成员行的 pill 读 duty 状态表 (进行中 N), 不再是「待交代」: " + by("bob").due); assert.equal(by("alice").due, "");
   assert.match(gs.head, /房间/, "P4a: 房间模式栏头 = 房间: " + gs.head); assert.match(gs.headTip, /建于/, "建于时间进 tooltip");
   const secs = await page.evaluate(() => [...document.querySelectorAll("#gside .cx-sh")].map((h) => h.textContent.replace(/\s+/g, " ").trim()));
-  assert.deepEqual(secs.slice(0, 2), ["事项 1", "成员 3"], "P4a: 事项段在成员段之上, 各带件数: " + JSON.stringify(secs));
+  assert.deepEqual(secs.slice(0, 2), ["依赖未完成 1全部 1", "成员 3"], "P4a: 依赖树 (同成员名片那一棵) 在成员段之上, 筛选带件数: " + JSON.stringify(secs));
   assert.ok(gs.noMeta, "没有离开成员的 duty 时不另起 meta 行"); assert.ok(gs.noNotice, "没有群公告就不显示");
   assert.equal(gs.openBtn, "none", "宽屏不显示「成员」抽屉入口");
-  const card0 = await page.evaluate(() => { const c = document.querySelector('#gside .du-card[data-du-card="aa000001.3"]'); return c ? { t: c.querySelector(".du-t").textContent, who: c.querySelector(".du-who").textContent.replace(/\s+/g, " "), w: c.querySelector(".du-w").textContent, st: c.querySelector(".du-pill").getAttribute("data-du") } : null; });
-  assert.deepEqual(card0, { t: "查一下配置", who: "alice → bob", w: "进行中", st: "doing" }, "P4a: 事项卡 = 标题 · 谁→谁 · 状态词: " + JSON.stringify(card0));
+  const card0 = await page.evaluate(() => { const c = document.querySelector('#gside .du-card[data-du-card="aa000001.3"]'); return c ? { t: c.querySelector(".du-t").textContent, who: c.querySelector(".du-hd").textContent.replace(/\s+/g, " "), w: c.querySelector(".du-w").textContent, st: c.querySelector(".du-pill").getAttribute("data-du") } : null; });
+  assert.deepEqual(card0, { t: "查一下配置", who: "bob：查一下配置", w: "进行中", st: "doing" }, "P4a: 事项卡 = 处理人：标题 · 状态词 (与成员名片同一种卡): " + JSON.stringify(card0));
   await page.click('#gside .gs-due');
   assert.equal(await page.evaluate(() => document.querySelector('#gside .du-card[data-du-card="aa000001.3"]').classList.contains("flash")), true, "点成员行的 pill = 在事项里找到并高亮它的卡");
 
@@ -1565,32 +1568,44 @@ try {
     globalThis.__closedMarks = { "aa000001.4": [{ ask: "aa000001.3", title: "查一下配置", askerName: "alice", holderName: "bob", at: T0 + 3000, closedAt: T0 + 4000, status: "done", commits: [] }],
       "aa000001.2": [{ ask: "aa000001.1", title: "谁来搭把手", askerName: "张三", holderName: "alice", at: T0 + 1000, closedAt: T0 + 2000, status: "passed", commits: [] }] };
     globalThis.__dutyMarks = { "aa000001.3": [{ holderName: "bob", open: false, status: "done", at: T0 + 3000, closedAt: T0 + 4000, closeMsg: "aa000001.4" }] };
+    // 服务端 graph (room 模式依赖树): 开着 4 条 (.9 是 .8 的子件, .3 的派活人在室外 = 一张 ctx 上下文卡) + 已关 2 条 (done / passed, 带关账行)。
+    const gn = (msg, o) => ({ id: msg + "@x", msg, room: G, roomLabel: "g", title: msg, kind: "task", at: T0, open: true, holder: "bob", holderWho: who("wizard", B), asker: "alice", askerWho: who("wizard", A), focus: true, ...o });
+    globalThis.__roomGraph = { total: 6, after: [], nodes: [
+      gn("aa000001.7", { title: "要不要发版", kind: "ask", at: T0 + 6000, holder: "张三", holderWho: U1, ball: { who: U1, name: "张三" } }),
+      gn("aa000001.8", { title: "整理日志", at: Date.now() - 2 * 3600000, late: true }),
+      gn("aa000001.9", { title: "慢活", at: Date.now() - 3 * 3600000, parent: "aa000001.8@x" }),
+      gn("aa000001.3", { title: "查一下配置", at: T0 + 3000, asker: "carol", askerWho: who("wizard", "w" + "3".padStart(12, "0")), focus: undefined, ctx: true }),
+      gn("k-ok", { msg: "aa000001.3", title: "查一下配置 (旧)", at: T0 + 1000, open: false, status: "done", closedAt: T0 + 4000, closeMsg: "aa000001.4" }),
+      gn("k-pass", { msg: "aa000001.1", title: "谁来搭把手", at: T0, open: false, status: "passed", closedAt: T0 + 2000, closeMsg: "aa000001.2", asker: "张三", askerWho: U1, holder: "alice", holderWho: who("wizard", A) }),
+    ] };
     const pg = await browser.newPage({ viewport: { width: 1300, height: 800 } });
     await pg.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
     await pg.waitForSelector("#gside .du-card", { timeout: 5000 });
     // 夹具外壳不带 chat.css (其余用例按无样式的结构断言); 这一段要量几何, 就把真样式贴上。
     await pg.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
-    // ① 事项段在成员段之上; 等登录人的排最前, 其后 逾期 → 进行中; 词来自状态表。
+    // ① 依赖树 (与成员名片同一个 dagHTML) 在成员段之上; 根按时间、子件缩进在父卡下; 状态词来自状态表。
     const secs = await pg.evaluate(() => [...document.querySelectorAll("#gside .cx-sec")].map((x) => (x.querySelector(".cx-sh") || {}).textContent.replace(/\s+/g, " ").trim()));
-    assert.deepEqual(secs.slice(0, 2), ["事项 4", "成员 3"], "事项段在成员段之上: " + JSON.stringify(secs));
+    assert.deepEqual(secs.slice(0, 2), ["依赖未完成 4全部 6", "成员 3"], "依赖树在成员段之上, 筛选带件数 (未完成 4 / 全部 6): " + JSON.stringify(secs));
     assert.equal(await pg.evaluate(() => document.querySelectorAll("#gside section").length), 0, "右栏不用 <section>: 页面共用样式给 section 白底 + 边框 (detail-render), 会把每段框成一张卡");
-    const order = await pg.evaluate(() => [...document.querySelectorAll("#cx-duties .du-list:not(.closed) .du-card")].map((c) => [c.getAttribute("data-du-card"), c.querySelector(".du-pill").getAttribute("data-du"), c.querySelector(".du-w").textContent]));
-    assert.deepEqual(order, [["aa000001.7", "wait", "等你"], ["aa000001.8", "late", "逾期"], ["aa000001.9", "doing", "进行中"], ["aa000001.3", "doing", "进行中"]], "排序: 等你 → 逾期 (只认服务端 late) → 进行中 (开 3 小时没 late 也是进行中): " + JSON.stringify(order));
-    // ② 点卡 = 消息流滚到那条 ask 并高亮; 已交代折成一行, 展开后卡带「交代」跳到关账行。
+    assert.equal(await pg.evaluate(() => document.querySelectorAll("#gside .du-list").length), 0, "没有第二套平铺卡 (du-list): room 模式与成员模式同一棵树");
+    const order = await pg.evaluate(() => [...document.querySelectorAll("#cx-duties .du-card")].map((c) => [c.getAttribute("data-du-card"), c.querySelector(".du-pill").getAttribute("data-du"), c.querySelector(".du-w").textContent, !!c.closest(".dg-k")]));
+    assert.deepEqual(order, [["aa000001.8", "late", "逾期", false], ["aa000001.9", "doing", "进行中", true], ["aa000001.3", "doing", "进行中", false], ["aa000001.7", "wait", "等你", false]],
+      "未完成: 根按时间 (.8 → .3 → .7), .9 缩进在 .8 下; 逾期只认服务端 late: " + JSON.stringify(order));
+    assert.equal(await pg.evaluate(() => document.querySelectorAll("#cx-duties .dg-i.ctx").length), 1, "室外上下文 (ctx) 画淡: 一张");
+    // ② 点卡 = 消息流滚到那条 ask 并高亮; 切到「全部」后已关的出现, 带「交代」跳到关账行。
     await pg.click('#cx-duties .du-card[data-du-card="aa000001.3"] .du-main');
     await pg.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.3"].hit'), null, { timeout: 5000 });
-    assert.equal(await pg.evaluate(() => document.querySelectorAll("#cx-duties .du-list.closed").length), 0, "已交代默认折着");
-    assert.equal((await pg.evaluate(() => document.querySelector("#cx-duties .du-fold").textContent)).replace(/\s+/g, " ").trim(), "已交代 1 · 无需答复 1", "折叠行: 已交代 N · 无需答复 N (为 0 的不写)");
-    await pg.click("#cx-duties .du-fold");
-    const passedCard = await pg.evaluate(() => { const p = document.querySelector('#cx-duties .du-list.closed .du-pill[data-du="passed"]'); return p ? { w: p.querySelector(".du-w").textContent, col: getComputedStyle(p).color, ok: getComputedStyle(document.querySelector('#cx-duties .du-list.closed .du-pill[data-du="ok"]')).color } : null; });
+    assert.equal(await pg.evaluate(() => document.querySelectorAll('#cx-duties .du-pill[data-du="ok"], #cx-duties .du-pill[data-du="passed"]').length), 0, "已交代默认不画 (筛选 = 未完成)");
+    await pg.click('#cx-duties [data-dagf="all"]');
+    const passedCard = await pg.evaluate(() => { const p = document.querySelector('#cx-duties .du-pill[data-du="passed"]'); return p ? { w: p.querySelector(".du-w").textContent, col: getComputedStyle(p).color, ok: getComputedStyle(document.querySelector('#cx-duties .du-pill[data-du="ok"]')).color } : null; });
     assert.ok(passedCard && passedCard.w === "无需答复" && passedCard.col !== passedCard.ok, "passed 单列: 词「无需答复」, 颜色与已交代不同 (灰): " + JSON.stringify(passedCard));
-    await pg.click('#cx-duties .du-list.closed .du-go');
+    await pg.click('#cx-duties .du-go[data-jump-msg="aa000001.4"]');
     await pg.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.4"].hit'), null, { timeout: 5000 });
     // ③ 状态词单一来源: 同一状态在 事项卡 / 交代卡 / 派活行 chip / 列表行 pill 里的词一字不差。
     const words = await pg.evaluate(() => {
       const w = (sel) => [...document.querySelectorAll(sel)].map((e) => e.textContent.trim());
       return {
-        okCard: w('#cx-duties .du-list.closed .du-pill[data-du="ok"] .du-w'), okBar: w('.rv-msg[data-id="aa000001.4"] .rv-hbar .du-w'), okRow: w('.rv-msg[data-id="aa000001.3"] .du-pill[data-du="ok"] .du-w'),
+        okCard: w('#cx-duties .du-pill[data-du="ok"] .du-w'), okBar: w('.rv-msg[data-id="aa000001.4"] .rv-hbar .du-w'), okRow: w('.rv-msg[data-id="aa000001.3"] .du-pill[data-du="ok"] .du-w'),
       };
     });
     assert.deepEqual([words.okCard[0], words.okBar[0], words.okRow[0]], ["已交代", "已交代", "已交代"], "已交代: 卡 / 交代卡 / 派活行 chip 同一个词: " + JSON.stringify(words));
@@ -1600,8 +1615,8 @@ try {
     await pg.click("#rb-more");
     await pg.evaluate(() => { document.querySelector("#cx-duties").__keep = 1; document.querySelector("#rb-who .rb-one").__keep = 1; document.querySelector("#gside .cx-members").__keep = 1; });
     await pg.waitForTimeout(7000);
-    const kept = await pg.evaluate(() => ({ d: !!document.querySelector("#cx-duties").__keep, c: !!document.querySelector("#rb-who .rb-one").__keep, m: !!document.querySelector("#gside .cx-members").__keep, open: document.querySelector("#rb-more").getAttribute("aria-expanded"), fold: !!document.querySelector("#cx-duties .du-list.closed") }));
-    assert.deepEqual(kept, { d: true, c: true, m: true, open: "true", fold: true }, "轮询后 DOM 节点没被换掉, 名片展开 / 事项折叠态不丢: " + JSON.stringify(kept));
+    const kept = await pg.evaluate(() => ({ d: !!document.querySelector("#cx-duties").__keep, c: !!document.querySelector("#rb-who .rb-one").__keep, m: !!document.querySelector("#gside .cx-members").__keep, open: document.querySelector("#rb-more").getAttribute("aria-expanded"), fold: !!document.querySelector('#cx-duties .du-pill[data-du="passed"]') }));
+    assert.deepEqual(kept, { d: true, c: true, m: true, open: "true", fold: true }, "轮询后 DOM 节点没被换掉, 名片展开 / 依赖树筛选态不丢: " + JSON.stringify(kept));
     // ⑤ 名片一行: 收起态列表首行 top 明显上移; 展开态才有职责 / facts (只此一处)。
     const rows = async () => pg.evaluate(() => ({ top: Math.round(document.querySelector(".rv-list .ci").getBoundingClientRect().top), job: !!document.querySelector("#rb-who .job"), facts: !!document.querySelector("#rb-who .facts"), h: Math.round(document.querySelector("#rolebar").getBoundingClientRect().height) }));
     const open = await rows();
@@ -1611,7 +1626,7 @@ try {
     assert.ok(shut.h <= 64 && shut.top < 220 && open.top > shut.top + 60, "名片收起 = 一行 (高度 ≤ 64, 列表首行 top < 160), 展开后列表下移: " + JSON.stringify({ shut, open }));
     assert.equal(await pg.evaluate(() => document.querySelectorAll("#rb-who .web-talk").length), 0, "名片里不再有「对话」按钮 (入口在房间成员行 / composer)");
     await pg.close();
-    globalThis.__duties = undefined; globalThis.__closedMarks = undefined; globalThis.__dutyMarks = undefined; globalThis.__ball = undefined;
+    globalThis.__duties = undefined; globalThis.__closedMarks = undefined; globalThis.__dutyMarks = undefined; globalThis.__ball = undefined; globalThis.__roomGraph = undefined;
 
     globalThis.__webMe = null;   // 没登录: 查看者 = 当前视角 alice, 被欠那张的球在 张三 手里 → 「等 张三」(登录成 张三 时是「等你」, 见上面)
     // ⑥ 成员模式 (不选 room): 一行身份 + 正在 + 它欠的 / 它派出未收回的 (member 名在事项前, 冒号分隔; 不展示 room / workspace 名), 没有名片内容的重复块; 点卡进那个 room 并定位。

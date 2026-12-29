@@ -553,6 +553,8 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
           return at ? { ...m, lastAt: at } : m;
         }),
         duties: all.flatMap((x) => dutyFacts(x, n, late(x))),
+        // 右栏 room 模式的依赖树: 与成员名片同一个 dutyGraphOf, 只是种子换成本 room (含并进来的 web 1:1) 的全部 duty, for / after 沿线补室外上下文。
+        graph: dutyGraphOf(statesNow(ticket), "", n, now, late, all.map((x) => x.id)),
         // 线程底部「正在」指示 (IM 的「正在输入」): 本 room 里此刻有轮次在跑的 wizard 成员 + 它最近一次调用 + 这一轮开始于何时。
         live: ((rd) => roomMembers(fact, f.wizards, f.classes ?? []).flatMap((m) => {
           // 判据与成员栏的「工作中」同一个: 成员 busy。busy 但没有开着的轮 (轮刚开还没落记录 / 记录已收口) = 只说「正在处理」, 不带工具与时长, 不拿旧账凑数。

@@ -126,4 +126,19 @@ assert.equal((g as unknown as { edges?: unknown }).edges, undefined);
   assert.equal(gm.nodes.length, CLOSED_MAX);
   assert.ok(gm.nodes.some((x) => x.msg === ids[ids.length - 1]) && !gm.nodes.some((x) => x.msg === ids[0]), "留的是最近关的");
 }
+// room 视角 (scopeRooms): 种子 = 该 room 的全部 duty (与成员无关); 室内 = focus, 沿 for 补进来的室外上下文 = ctx; 关账行 id = closeMsg
+{
+  const r1 = room("dm:r1", [A, B]), r2 = room("dm:r2", [A, C]);
+  const top = say(r2, { author: C, kind: "task", to: [A], text: "室外的上层" }, { now: 1 * MIN });
+  const a1 = say(r1, { author: A, kind: "task", to: [B], text: "室内 1", for: top.id }, { now: 2 * MIN });
+  const a2 = say(r1, { author: A, kind: "task", to: [B], text: "室内 2" }, { now: 3 * MIN });
+  const done = say(r1, { author: B, kind: "reply", re: [a2.id], status: "done", statusGiven: true, text: "好" }, { now: 4 * MIN });
+  say(r2, { author: C, kind: "task", to: [A], text: "室外无关" }, { now: 5 * MIN });
+  const gr = dutyGraphOf([r1, r2], "", names, 10 * MIN, undefined, ["dm:r1"]);
+  assert.deepEqual(gr.nodes.map((x) => x.msg).sort(), [top.id, a1.id, a2.id].sort(), "室内全部 + for 上溯的室外祖先; 室外无关的账不进");
+  assert.deepEqual([top, a1, a2].map((r) => [nodeOf(gr, r.id).focus ?? false, nodeOf(gr, r.id).ctx ?? false]), [[false, true], [true, false], [true, false]], "室内 focus / 室外 ctx");
+  assert.equal(nodeOf(gr, a1.id).parent, nodeOf(gr, top.id).id, "室内子件挂在室外父下");
+  assert.equal(nodeOf(gr, a2.id).closeMsg, done.id, "已关的带关账行 id");
+  assert.equal(nodeOf(gr, a1.id).closeMsg, undefined);
+}
 console.log("duty-graph ok");
