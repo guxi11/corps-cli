@@ -12,6 +12,9 @@
 - **member 的 need 点名了成员时不再误在人的名下开反问账 (硬闸)** — `shared/room.ts` `judgeAddressees`: wizard 的 need 回复 `to` 里显式点名了 wizard (在等同伴 / 子件) 时不再自动把 re 里所持 duty 的人提问者补进 `to`, 因而 `dutiesOpenedBy` 不会在人名下开 need 账、也不会把人当提问方叫来回话; 回包 note 提示等同伴 / 子件应走 `progress` (不关账、不叫醒提问方)。未显式点名成员的 need 语义不变 (仍开人名下反问账; 显式点名的人照常开账)。`docs/design/room/contract.md` 同步; `tests/room-human-duty.test.ts`、`tests/room-reply-reasons.test.ts`。
 - **need 只用于反问提问方: 文案与回包提示 (12-29 `cccef152` 补记未发版条目)** — 提醒 / Stop hook 的 `STATUS_GUIDE`、lead 编队规矩、工具描述与宪章不再写「在等人或同伴就 need 点名对方」, 等子件 / 同伴改为 `progress`; `judge` 对 wizard 写的人 need 回包 note 说明已开出的反问账 (及在等的子件处理人) 并给出按回包 id `canceled` 撤回的写法。`tests/room-reply-reasons.test.ts`、`tests/room-stop-hook.test.ts`。
 
+### Removed
+- **chat 页: 删掉「工作台」空态摘要视图与列表 item 再点反选** — 工作台 (`isHome()` / `homeHTML` / `drawHome` / `roomItem` / `roomStatus`, `S.noSel` / `deselectItem`) 只是左栏对话列表的简化副本 (同一批 room 分成「等我 / 进行中 / 最近」+ 两枚件数卡), 入口仅无选中 / human 视角 / 反选, 而左栏 duty tree 列表已有每行「等你」标、未决数、筛选计数与状态点。删后: 再点已选中的 chat item 不再取消选中 (点话题段 = 重开当前 room, 点整行 = 该成员全部记录, 与原点击分区一致), human 视角 / 无 room 时右栏回到原有「X 的全部聊天记录」页; 移除 `S.noSel` / `isHome()` 在滚动、右栏上下文面板、成员发话判定里的分支, CSS 删 `.home` / `.hm-*` 一组。`tests/room-graph.dom.mjs` 同步。
+
 ## [0.3.18] - 2026-12-29
 
 ### Added

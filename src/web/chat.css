@@ -1298,7 +1298,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci-done-ic:hover, .ci-done-ic:focus-visible { color: var(--st-ok) }
 /* 已完成视图里已标记完成的行: hover 勾子变红, 表示点击会取消已完成 (移除)。 */
 .ci:hover .ci-done-ic.on, .ci-done-ic.on:focus-visible { color: var(--st-bad) }
-.rv-list .ci, .home .ci { margin-bottom: 2px }
+.rv-list .ci { margin-bottom: 2px }
 /* 话题 (摘要) 是单独的点击区: 悬停换浅底 + 圆角 + 蓝色虚线下划线, 与整行 hover 区分开; tooltip 里写明这是 room。
    下划线跟着整行的 hover 走 (不只 .nm 自己的 :hover) —— 标题 = 「成员：话题」, 悬停成员名 / 冒号 / 行空白处
    也算悬停在 title 上, 否则只在话题文字正上方那几十像素才出现, 实际很难命中。 */
@@ -1365,27 +1365,9 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .av-x.xs.av-h { border-radius: 50%; font-size: 10px }
 .rv-tp { padding: 0 6px; border-radius: var(--r-chip); background: var(--them); color: var(--mute); font-size: 11px; line-height: 18px }
 
-/* 空态: 工作台摘要 */
-.home { max-width: 640px; margin: 0 auto; padding: 8px 4px 24px }
-.hm-sum { display: flex; gap: 12px; margin-bottom: 18px }
-.hm-card { flex: 1; display: flex; align-items: baseline; gap: 8px; padding: 14px 16px; border-radius: var(--r-card); background: var(--paper); border: 1px solid var(--line); color: var(--mute) }
-.hm-card b { font-size: 28px; line-height: 1; font-weight: 600; color: var(--faint); font-variant-numeric: tabular-nums }
-.hm-card.wait.has { background: var(--st-wait-bg); border-color: color-mix(in srgb, var(--st-wait) 30%, var(--line)); color: var(--st-wait) }
-.hm-card.wait.has b { color: var(--st-wait) }
-.hm-card.go.has { background: var(--st-go-bg); border-color: color-mix(in srgb, var(--st-go) 30%, var(--line)); color: var(--st-go) }
-.hm-card.go.has b { color: var(--st-go) }
-.hm-sec { margin-bottom: 14px }
-.hm-sec h3 { margin: 0 4px 4px; font-size: 12px; font-weight: 600; color: var(--mute) }
-.hm-sec h3 span { font-weight: 400; color: var(--faint) }
-.hm-sec.wait h3 { color: var(--st-wait) }
-.hm-sec.doing h3 { color: var(--st-go) }
-@media (max-width: 760px) { .hm-sum { gap: 8px } .hm-card { padding: 10px 12px } .hm-card b { font-size: 22px } }
 /* 头: 标题在上、副行在下 (原来是并排) */
 .chathead .ch-who { flex-direction: column; gap: 0; align-items: stretch }
 .chathead .ch-who .rv-trow { min-width: 0 }
-.thread-in > .home { width: 100%; box-sizing: border-box; min-width: 0 }
-.home .hm-sec, .home .hm-card, .home .ci { min-width: 0 }
-.home .ci { max-width: 100% }
 
 /* ══ 工作台 P3: 右栏 = 上下文面板的壳 (房间 / 成员 / 过程) ═══════════════════════
    选择器带 .app / .gside 前缀: 特异性高于 chat.js 末尾内嵌的那份 CSS (它在 chat.css 之后注入)。 */

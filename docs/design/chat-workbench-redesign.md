@@ -1,6 +1,8 @@
 # chat web 工作台重设计
 
 > **2026-12-29 更新: 「看板」视图已删除** (人在 `.corps-25` 帖拍板; 评估 `.PaulZane0`)。下文提到「看板」「四个视图」「`对话 | 关系图 | 看板 | 统计`」的段落是当时的设计记录, 现状是三个入口: 分段「对话 | 关系图」+ 右侧「统计」面板钮。看板里值得留的并进了左栏对话列表: 状态点按 blocker (卡在谁) 着色、「卡住」过滤、静默 / 逾期 (在跑的不标红)、在跑行的「正在…」、已交代行的 brief + commit、根行 已交代/下游总数、陈年折叠条、`treeLimit` 截断脚注 (见 CHANGELOG `[Unreleased]`)。数据源 `GET /api/duties?tree=1` 与 `shared/duty-{board,tree,enrich}.ts` 不变 —— 列表是它的唯一前端读者。
+>
+> **2026-12-29 更新: 「工作台」空态摘要视图已删除** (人拍板不必要)。`isHome()` / `homeHTML` / `drawHome` / `roomItem` / `roomStatus` 与列表 item 再点反选 (`S.noSel` / `deselectItem`) 全部移除; 再点已选中的 chat item 不再取消选中 (点话题段重开当前 room, 点整行看该成员全部记录)。本文 §4.1「空态: 右栏未选 room 时显示…摘要卡」与「反选」相关描述为当时设计记录, 不再适用。
 
 状态: 方案已获人确认 (2026-12-28: 分组 / 墨色标题 / 我的话靠右三点同意), P1–P5 按序放行。范围: `web/chat.js` · `web/chat.css` · 服务端渲染 `shared/role-render.ts` / `shared/chat-render.ts`; 不动账本与 turn store 的数据模型。
 
