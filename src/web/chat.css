@@ -1223,7 +1223,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* 列表行: 标题纯黑 (#000), 类型交给头像; 头像 36; 行间 2px; hover 浅底 (选中态见 .ci.on / .ci.on:hover) */
 .ci > .av { width: 36px; height: 36px; border-radius: 10px }
 .ci .t, .ci .t .nm { color: #000; font-weight: 400 }
-.ci .pv { color: var(--faint) }
+.ci .pv { color: #b1b6bc }
 .ci:hover { background: #f2f4f8 }
 .ci.on:hover { background: #e1e9fa }
 /* 已完成勾子: 悬停行时右侧渐显 (由透明渐变到不透明的行底色, 更快到不透明) + 勾子, 点它把这条对话标记为已完成 / 取消已完成。
