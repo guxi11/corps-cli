@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// 本机浏览器闸门: 全机同一时刻只许 1 个起 playwright / chromium 的任务 (shot.mjs、tests/*.dom.mjs …)。
-// 本机 2 核 3.7GB, 并发两个 chromium 就把负载顶到 10、被 earlyoom 点名。
+// 本机重任务闸门: 全机同一时刻只许 1 个重任务 —— playwright / chromium (shot.mjs、tests/*.dom.mjs …)、tsc (npm run build / typecheck)、
+// 成员自己写的大 python 脚本 (走 `run` 包装入口)。共用同一把锁: 本机 2 核 3.7GB, 并发两个 chromium 或 tsc + 截图就把负载顶到 10、被 earlyoom 点名。
+// 锁文件名仍叫 browser.lock (不改名: 升级前还在跑的老 shot.mjs 持有者与新任务照样互斥)。
 //
 //   import { acquireBrowserGate } from "./browser-gate.mjs";
 //   const gate = await acquireBrowserGate({ tag: "my-script" });   // 排队拿锁, 超过等待上限抛 BROWSER_GATE_TIMEOUT
@@ -9,15 +10,19 @@
 //   …
 //   await browser.close(); gate.release();                          // 正常收尾 (可选: 不写也会在进程退出时放)
 //
+//   node scripts/browser-gate.mjs run [--tag 名] -- <cmd…>            # 通用包装: 取锁 → 执行 → 无论怎么退出都放锁 (退出码 = 子命令的; 等锁超时 = 75)
 //   node scripts/browser-gate.mjs reap [--dry-run] [--min-age-min N]   # 回收残留 chromium
 //   node scripts/browser-gate.mjs status                               # 谁持锁
 //
 // 锁文件 <state>/browser.lock = {pid, ts, tag}; 持有者每 HEARTBEAT_MS 刷新 ts。陈旧 = 持有者进程已死, 或 ts 超过 ttl (默认 10 分钟, 持有者卡死)。
+// 重入: `run` 给子进程设 CORPS_HEAVY_GATE_HELD=<持锁 pid>; 子进程里再 acquire (如 `run -- npm run build`, 而 build 脚本自己也过闸门) 看到锁确实是该 pid 持有 → 直接放行, 不自锁。
+// 嵌套规则: 持锁期间不要再去等「另一个」闸门任务 (同一把锁, 同进程树外的嵌套会死等到超时); 先 build 完 (放锁) 再截图。
 // 纯函数 (isStale / parsePs / planReap …) 与薄 IO (acquire / reap) 分开, 断言见 tests/browser-gate.test.ts。
 import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync, existsSync } from "node:fs";
+import * as os from "node:os";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const DEFAULTS = Object.freeze({
@@ -27,6 +32,8 @@ export const DEFAULTS = Object.freeze({
   reapMinAgeMs: 10 * 60_000, // 残留进程至少活过这么久才回收
 });
 export const HEARTBEAT_MS = 30_000;
+export const HELD_ENV = "CORPS_HEAVY_GATE_HELD";
+export const TIMEOUT_EXIT = 75; // EX_TEMPFAIL: 等锁超时, 命令根本没跑
 
 const envMs = (name, fallback) => {
   const n = Number(process.env[name]);
@@ -130,6 +137,18 @@ export const acquireBrowserGate = async ({
 } = {}) => {
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "browser.lock");
+  // 重入: 祖先 `run` 已持锁 (锁文件里确是它, 且它活着) → 本层不再取, 只在退出时清自己登记的浏览器
+  const heldBy = Number(process.env[HELD_ENV]);
+  if (Number.isInteger(heldBy) && heldBy > 0 && alive(heldBy) && readLock(file)?.pid === heldBy) {
+    const cleanups = [];
+    const release = () => { cleanups.splice(0).forEach((fn) => { try { fn(); } catch { /* 已退 */ } }); process.off("exit", release); };
+    process.on("exit", release);
+    return {
+      file, release, reentrant: true,
+      onCleanup: (fn) => { cleanups.push(fn); },
+      guard: (browser) => { cleanups.push(() => browser.process?.()?.kill("SIGKILL")); return browser; },
+    };
+  }
   const mine = () => JSON.stringify({ pid: process.pid, ts: now(), tag });
   const deadline = now() + waitMs;
   let announced = false;
@@ -182,12 +201,42 @@ export const acquireBrowserGate = async ({
   };
 };
 
+/**
+ * 通用包装: 排队取锁 → 在新进程组里跑 cmd → 无论怎么退出都放锁并杀掉整组子进程。返回退出码 (被信号杀 = 128+n; 等锁超时 = TIMEOUT_EXIT)。
+ * 注入口 (spawnFn / acquire) 只为测试。
+ */
+export const runGated = async (argv, { tag = "", acquire = acquireBrowserGate, spawnFn = spawn, log = (m) => console.error(m), ...gateOpts } = {}) => {
+  const [cmd, ...args] = argv;
+  if (!cmd) { log("用法: node scripts/browser-gate.mjs run [--tag 名] -- <cmd…>"); return 2; }
+  let gate;
+  try { gate = await acquire({ tag: tag || cmd.split("/").pop(), log, ...gateOpts }); } catch (e) {
+    if (e?.code === "BROWSER_GATE_TIMEOUT") { log(`browser-gate: ${e.message}; 未执行: ${argv.join(" ")}`); return TIMEOUT_EXIT; }
+    throw e;
+  }
+  try {
+    return await new Promise((done) => {
+      // detached = 自成进程组, 取消时 kill(-pid) 能带走 npm → sh → tsc 整条链; 子进程环境带 HELD_ENV 让其内部再过闸门时重入放行
+      const child = spawnFn(cmd, args, { stdio: "inherit", detached: true, env: { ...process.env, [HELD_ENV]: String(process.pid) } });
+      let exited = false; // 子进程已退就别再 kill(-pid): pid 可能已被复用
+      gate.onCleanup(() => { if (exited) return; try { process.kill(-child.pid, "SIGKILL"); } catch { try { child.kill("SIGKILL"); } catch { /* 已退 */ } } });
+      child.on("error", (e) => { exited = true; log(`browser-gate: 启动失败 ${cmd}: ${e.message}`); done(127); });
+      child.on("exit", (code, sig) => { exited = true; done(code ?? (sig ? 128 + (os.constants.signals[sig] ?? 0) : 1)); });
+    });
+  } finally { gate.release(); }
+};
+
 // ── CLI ─────────────────────────────────────────────────────────────────────────────
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [cmd, ...rest] = process.argv.slice(2);
   const flag = (n) => rest.includes(n);
   const val = (n) => rest[rest.indexOf(n) + 1];
-  if (cmd === "reap") {
+  if (cmd === "run") {
+    const dd = rest.indexOf("--");
+    const head = dd < 0 ? rest : rest.slice(0, dd);
+    const ti = head.indexOf("--tag");
+    const code = await runGated(dd < 0 ? [] : rest.slice(dd + 1), { tag: ti >= 0 ? head[ti + 1] : "" });
+    process.exit(code);
+  } else if (cmd === "reap") {
     const min = Number(val("--min-age-min"));
     const pids = reapOrphans({ dryRun: flag("--dry-run"), ...(Number.isFinite(min) && min >= 0 && flag("--min-age-min") ? { minAgeMs: min * 60_000 } : {}) });
     console.log(`${flag("--dry-run") ? "将回收" : "已回收"} ${pids.length} 个残留 chromium 进程${pids.length ? `: ${pids.join(" ")}` : ""}`);
@@ -196,7 +245,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const stale = isStale(lock, { now: Date.now(), ttlMs: envMs("CORPS_BROWSER_LOCK_TTL_SEC", DEFAULTS.ttlMs), alive: aliveDefault });
     console.log(lock ? `${stale ? "陈旧锁" : "持有中"}: pid ${lock.pid} tag=${lock.tag ?? ""} ${Math.round((Date.now() - lock.ts) / 1000)}s 前心跳` : "空闲");
   } else {
-    console.error(`用法: node ${fileURLToPath(import.meta.url)} reap [--dry-run] [--min-age-min N] | status`);
+    console.error(`用法: node ${fileURLToPath(import.meta.url)} run [--tag 名] -- <cmd…> | reap [--dry-run] [--min-age-min N] | status`);
     process.exit(2);
   }
 }

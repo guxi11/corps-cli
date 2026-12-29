@@ -85,10 +85,10 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && chmod +x dist/cli/init.js dist/cli/audit.js dist/cli/wx.js dist/cli/skills.js dist/daemon/index.js dist/mcp/server.js dist/svr/index.js",
+    "build": "node scripts/browser-gate.mjs run --tag build -- tsc -p tsconfig.json && chmod +x dist/cli/init.js dist/cli/audit.js dist/cli/wx.js dist/cli/skills.js dist/daemon/index.js dist/mcp/server.js dist/svr/index.js",
     "dev:daemon": "tsx src/daemon/index.ts",
     "dev:cli": "tsx src/cli/init.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node scripts/browser-gate.mjs run --tag typecheck -- tsc --noEmit",
     "prepare": "test -f dist/daemon/index.js || npm run build",
     "prepublishOnly": "rm -rf dist && npm run build",
     "prepack": "test -f dist/daemon/index.js || npm run build",

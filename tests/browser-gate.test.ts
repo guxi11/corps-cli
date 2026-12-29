@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, existsSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { EventEmitter } from "node:events";
 // @ts-expect-error 纯 JS 脚本模块, 没有类型声明
 import * as g from "../scripts/browser-gate.mjs";
 
@@ -141,6 +142,86 @@ assert.equal(stale({ pid: "x", ts: 1 }), true);
   assert.deepEqual(killed.sort((a, b) => a - b), [20, 21, 30, 70]);
   const self = [P(process.pid, 1, OLD, shell)];
   assert.deepEqual(g.reapOrphans({ procs: self, dryRun: true }), [], "本进程永远不回收");
+}
+
+// ── 重入: 祖先 run 已持锁 → 子进程里再取不排队、不动锁 ──
+{
+  const d = dir();
+  const a = await g.acquireBrowserGate({ dir: d, tag: "outer", ...quiet });
+  process.env[g.HELD_ENV] = String(process.pid);
+  let t = 0;
+  const inner = await g.acquireBrowserGate({ dir: d, tag: "inner", waitMs: 5_000, now: () => t, sleep: async (ms: number) => { t += ms; }, ...quiet });
+  assert.equal(inner.reentrant, true);
+  assert.equal(t, 0, "重入不排队");
+  assert.equal(lockOf(d).tag, "outer", "重入不改锁");
+  inner.release();
+  assert.equal(lockOf(d).tag, "outer", "重入层 release 不放祖先的锁");
+  // 声称持锁的 pid 并不是锁文件里那位 (伪造 / 过期) → 不放行, 照常排队超时
+  process.env[g.HELD_ENV] = String(process.pid + 1);
+  await assert.rejects(
+    g.acquireBrowserGate({ dir: d, waitMs: 2_000, pollMs: 1_000, now: () => t, sleep: async (ms: number) => { t += ms; }, ...quiet }),
+    (e: { code?: string }) => e.code === "BROWSER_GATE_TIMEOUT",
+  );
+  delete process.env[g.HELD_ENV];
+  a.release();
+  rmSync(d, { recursive: true, force: true });
+}
+
+// ── run 包装: 持锁期间执行、退出码透传、无论怎么退都放锁、等锁超时 = 75 且不执行 ──
+{
+  const d = dir();
+  const node = process.execPath;
+  const opts = { dir: d, ...quiet };
+  // 真起一个极轻的 node 子进程: 跑的时候锁在、HELD_ENV 指向本进程; 退出码透传; 结束后锁已放
+  const seen = join(d, "seen.json");
+  const code = await g.runGated([node, "-e", `require("fs").writeFileSync(${JSON.stringify(seen)}, JSON.stringify({held: process.env.${g.HELD_ENV}, lock: require("fs").readFileSync(${JSON.stringify(join(d, "browser.lock"))}, "utf8")})); process.exit(7)`], { tag: "t", ...opts });
+  assert.equal(code, 7, "退出码透传");
+  const s = JSON.parse(readFileSync(seen, "utf8"));
+  assert.equal(s.held, String(process.pid));
+  assert.equal(JSON.parse(s.lock).tag, "t", "子命令运行期间持锁");
+  assert.equal(existsSync(join(d, "browser.lock")), false, "非 0 退出也放锁");
+
+  // 被信号杀: 128+n, 仍放锁
+  const sigCode = await g.runGated([node, "-e", "process.kill(process.pid, 'SIGTERM')"], opts);
+  assert.equal(sigCode, 128 + 15);
+  assert.equal(existsSync(join(d, "browser.lock")), false);
+
+  // 命令不存在: 127, 放锁
+  const lines: string[] = [];
+  assert.equal(await g.runGated(["/nonexistent/heavy-cmd"], { ...opts, log: (m: string) => lines.push(m) }), 127);
+  assert.equal(existsSync(join(d, "browser.lock")), false);
+
+  // 空命令: 用法错误 2, 不取锁
+  assert.equal(await g.runGated([], { ...opts, log: () => {} }), 2);
+
+  // 等锁超时: 75, 子命令一个字都不跑, 活锁原样不动
+  const holder = await g.acquireBrowserGate({ dir: d, tag: "holder", ...quiet });
+  let t = 0, spawned = 0;
+  const logs: string[] = [];
+  const to = await g.runGated(["tsc", "--noEmit"], { ...opts, log: (m: string) => logs.push(m), waitMs: 3_000, pollMs: 1_000, now: () => t, sleep: async (ms: number) => { t += ms; }, spawnFn: () => { spawned++; throw new Error("不该起进程"); } });
+  assert.equal(to, g.TIMEOUT_EXIT);
+  assert.equal(spawned, 0);
+  assert.ok(logs.some((m) => m.includes("等浏览器锁超时") && m.includes("tsc --noEmit")), "超时给出明确报错");
+  assert.equal(lockOf(d).tag, "holder");
+  holder.release();
+
+  // 同一把锁互斥: 持有者在跑时第二个 run 排到它放锁后才执行
+  const order: string[] = [];
+  const first = g.runGated(["a"], { ...opts, spawnFn: (_c: string, _a: string[], o: { env: Record<string, string> }) => {
+    order.push("a:start");
+    const ee = new EventEmitter(); (ee as { pid?: number }).pid = 999999;
+    setTimeout(() => { order.push("a:end"); ee.emit("exit", 0, null); }, 30);
+    return ee;
+  } });
+  const second = g.runGated(["b"], { ...opts, pollMs: 5, spawnFn: () => {
+    order.push("b:start");
+    const ee = new EventEmitter(); (ee as { pid?: number }).pid = 999998;
+    setImmediate(() => ee.emit("exit", 0, null));
+    return ee;
+  } });
+  assert.deepEqual(await Promise.all([first, second]), [0, 0]);
+  assert.deepEqual(order, ["a:start", "a:end", "b:start"], "第二个等第一个放锁才起");
+  rmSync(d, { recursive: true, force: true });
 }
 
 console.log("browser-gate: ok");
