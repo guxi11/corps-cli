@@ -1,6 +1,6 @@
 // 契约 §2: 发言权 / status 写入权 / duty 派生 / 覆盖检查 / 唤醒 / 去重 / host / 镜像 / uid。
 import assert from "node:assert/strict";
-import { applyOp, coversBubble, dmRoomId, hostOf, isUid, mirrors, openDuties, roomHost, uidOf, wakeTargets, msgIdOf, parseMsgId, roomHash, type MsgRow } from "../src/shared/room.js";
+import { applyOp, coversBubble, dmRoomId, hostOf, isUid, judge, mirrors, openDuties, roomHost, uidOf, wakeTargets, msgIdOf, parseMsgId, roomHash, type MsgRow } from "../src/shared/room.js";
 import { H, rejects, room, say, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), C = W(uid(3)), out = W(uid(7)), human = H("T1");
@@ -231,5 +231,53 @@ const A = W(uid(1)), B = W(uid(2)), C = W(uid(3)), out = W(uid(7)), human = H("T
   const p = say(s, { author: B, kind: "reply", re: [t1.id, t2.id], status: "progress", statusGiven: true, text: "在做" });
   assert.equal(say(s, { author: B, kind: "reply", re: [p.id], text: "嗯" }).status, undefined);
   assert.equal(openDuties(s).length, 2);
+}
+// 父 duty 的子件未关时不能 done (`JudgeCtx.openChildren` 注入, 跨 room 汇总在 room-hub):
+// done 409 并列出子件; canceled / passed 放行且回包 note 提示; 子件已关 / 没有子件照常 done; 人不受此限。
+{
+  const s = room("adhoc:00000030", [A, B, human]);
+  const parent = say(s, { author: A, kind: "task", to: [B], text: "查一下" });
+  const kid = { id: parent.id.replace(/\.\d+$/, ".99"), room: "dm:w000000000002|w000000000003", holder: C };
+  const withKids = { openChildren: () => [kid], nameOf: (w: typeof A) => "." + w.id.slice(-2) };
+  // 同 room / 跨 room 子件都靠注入的 openChildren 拦 (这里同时验证成列表 / 名称进 409 文案)
+  const why = rejects(s, { author: B, kind: "reply", re: [parent.id], status: "done", statusGiven: true, text: "转出去了" }, 409, withKids);
+  assert.ok(why.startsWith("子件未关: "), why);
+  assert.ok(why.includes(kid.id) && why.includes("." + C.id.slice(-2)), "列出子件 id 与处理人: " + why);
+  assert.ok(why.includes("等子件交代 (progress) 或显式 canceled"), why);
+  // 缺省 status (带正文 = done) 同样被拦
+  rejects(s, { author: B, kind: "reply", re: [parent.id], text: "完" }, 409, withKids);
+  // progress 不关账, 不受拦
+  say(s, { author: B, kind: "reply", re: [parent.id], status: "progress", statusGiven: true, text: "等子件" }, withKids);
+  // 子件已关 (空列表) 照常 done
+  const done = say(s, { author: B, kind: "reply", re: [parent.id], status: "done", statusGiven: true, text: "做完了" }, { openChildren: () => [] });
+  assert.equal(done.status, "done");
+  assert.equal(openDuties(s).filter((d) => d.msg === parent.id).length, 0);
+}
+{
+  // canceled / passed 放行, 回包 note 提示子件仍开着
+  for (const st of ["canceled", "passed"] as const) {
+    const s = room("adhoc:00000031" + st, [A, B]);
+    const p = say(s, { author: A, kind: "task", to: [B], text: "做" });
+    const kid = { id: p.id.replace(/\.\d+$/, ".98"), room: "dm:x", holder: C };
+    const v = judge(s, { author: B, kind: "reply", re: [p.id], status: st, statusGiven: true, text: st === "canceled" ? "不做了" : "", origin: "tool" }, {
+      now: 9_000, openChildren: () => [kid], nameOf: (w: typeof A) => "." + w.id.slice(-2),
+    });
+    assert.ok(v.ok, st + " 应放行");
+    assert.equal(v.ok ? v.row.status : "", st);
+    assert.ok(v.ok && v.note && v.note.includes("还有未关子件") && v.note.includes("照常关账"), st + " 回包 note 提示子件仍开着: " + (v.ok ? v.note : ""));
+    assert.equal(v.ok && v.row.closes?.length, 1);
+  }
+  // 没给 openChildren (本 room 老行为): 照常 done
+  const s = room("adhoc:00000033", [A, B]);
+  const p = say(s, { author: A, kind: "task", to: [B], text: "做" });
+  assert.equal(say(s, { author: B, kind: "reply", re: [p.id], status: "done", statusGiven: true, text: "完" }).status, "done");
+}
+{
+  // 人关自己的账不受子件限制 (人话 say 关账 / 人写 status 均不拦)
+  const s = room("adhoc:00000032", [A, human]);
+  const t = say(s, { author: A, kind: "task", to: [human], text: "确认下" });
+  const closed = say(s, { author: human, kind: "say", text: "好了" }, { openChildren: () => [{ id: t.id.replace(/\.\d+$/, ".97"), room: "dm:x", holder: C }] });
+  assert.equal(openDuties(s).filter((d) => d.msg === t.id).length, 0, "人话照常关掉人名下 duty");
+  void closed;
 }
 console.log("room-duty ok");

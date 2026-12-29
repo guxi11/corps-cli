@@ -28,7 +28,7 @@
 // **退避 + 上限**: 同一条 duty 自「最后一次非 progress 的实质行」(anchor) 以来, 每催一次只换来 progress, 下一次提醒的间隔就乘
 // `backoff` (60→120→240); 连续催了 `maxReminds` 次后不再唤醒 holder, 改落**一次** group 行 (hit.exhausted: 「球可能不在 .X 手里」)。
 // 第 1 次 remind 照旧 remindMs。backoff ≤ 1 = 不退避, maxReminds 0 = 不设上限。
-import { DAEMON, HOST_SLOT, afterSatisfied, holderOf, openDuties, sameWho, whoKey, type Duty, type MsgRow, type RoomState, type Who } from "./room.js";
+import { DAEMON, HOST_SLOT, afterSatisfied, holderOf, openDuties, sameWho, whoKey, type Duty, type MsgRow, type OpenChildDuty, type RoomState, type Who } from "./room.js";
 
 export type OverdueLevel = "remind" | "group" | "close";
 export interface OverdueThresholds { remindMs: number; groupMs: number; backoff?: number; maxReminds?: number; humanMaxReminds?: number; humanCloseMs?: number; zombieMs?: number }
@@ -44,7 +44,7 @@ export type QuietWizard = (uid: string, room: string) => boolean;
  *  旧文案「在等人或同伴就 need 点名对方」把「等派出去的执行者 / 等同伴」说成了 need —— 模型照写后
  *  need 在提问人命下开了反问账, 人被叫去问「需要等我做啥」。 */
 export const STATUS_GUIDE =
-  "有新事实 (commit / 产物 / 结论) 或还在等派出去的子件 / 别的成员时用 status:\"progress\" (不关账, 不叫醒提问方); need 只用于向提问方反问 / 要它补信息或做决定 (提问方是人时会在它名下开一条反问账、叫它回话 —— 等别人不是 need); 在等你派出去的子件就检查子件的 `for` 是否挂在这条上; 做完 done; 不做 canceled";
+  "有新事实 (commit / 产物 / 结论) 或还在等派出去的子件 / 别的成员时用 status:\"progress\" (不关账, 不叫醒提问方); need 只用于向提问方反问 / 要它补信息或做决定 (提问方是人时会在它名下开一条反问账、叫它回话 —— 等别人不是 need); 在等你派出去的子件就检查子件的 `for` 是否挂在这条上; 做完 done (子件未关时 done 会被拒, 等子件交代或显式 canceled); 不做 canceled";
 
 export const DEFAULT_BACKOFF = 2;
 export const DEFAULT_MAX_REMINDS = 2;
@@ -99,17 +99,25 @@ export type OpenChildDuties = (msgId: string) => boolean;
  *  查无此人 / 已离开的孤儿 duty 不算数: 催不动它, 再拦住上游就整条链静默了 (它会走 watchdog 的
  *  canceled 路径收尾, 上游照常收提醒)。只看直接子件: 每一层自己都会被 `overdueDue` 逐条判定, 逐层
  *  抑制自然就是递归的, 不必在这里做深度遍历。 */
-export const buildOpenChildDuties = (states: Iterable<RoomState>, known: (uid: string) => boolean = () => true): OpenChildDuties => {
-  const blocking = new Set<string>(); // 可催的未关 duty 的 msg id
+/** 跨 room 建「下游未关的子件」列表索引 (与 `buildOpenChildDuties` 同一口径: 未关的 wizard duty, 处理人仍是那个 room 的成员
+ *  且名册上认得 —— 孤儿 / 已离开的 holder 不拦)。msg id → 挂在它 `for` 血缘下的子件 (开账行 id / room / 处理人)。
+ *  上游要 done 关账时据此拦下并列出子件 (`judge` 的 `openChildren` 注入)。 */
+export const buildOpenChildren = (states: Iterable<RoomState>, known: (uid: string) => boolean = () => true): ((msgId: string) => OpenChildDuty[]) => {
+  const open = new Map<string, OpenChildDuty>(); // 可催的未关子 duty: msg id → 子件
   const parents = new Map<string, string[]>(); // for → 子行 id
   for (const s of states) {
     for (const d of openDuties(s)) {
       const h = holderOf(s, d);
-      if (h?.kind === "wizard" && s.members.has(whoKey(h)) && known(h.id)) blocking.add(d.msg);
+      if (h?.kind === "wizard" && s.members.has(whoKey(h)) && known(h.id)) open.set(d.msg, { id: d.msg, room: s.id, holder: h });
     }
     for (const r of s.msgs) if (r.for) parents.set(r.for, [...(parents.get(r.for) ?? []), r.id]);
   }
-  return (id) => (parents.get(id) ?? []).some((c) => blocking.has(c));
+  return (id) => [...new Set(parents.get(id) ?? [])].flatMap((c) => { const x = open.get(c); return x ? [x] : []; });
+};
+
+export const buildOpenChildDuties = (states: Iterable<RoomState>, known: (uid: string) => boolean = () => true): OpenChildDuties => {
+  const kids = buildOpenChildren(states, known);
+  return (id) => kids(id).length > 0;
 };
 
 const lastActivity = (s: RoomState, d: Duty, holder: Who, descendant: DescendantActivity, sessionActivity?: SessionActivity): number => Math.max(

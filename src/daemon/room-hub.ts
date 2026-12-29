@@ -16,7 +16,7 @@ import { isWebRoom } from "../shared/web-room.js";
 import type { Logger } from "pino";
 import {
   DAEMON, judgeAmend, afterIsFake, afterTriggerText, afterWakeDue, dutyAnswered, hasMonitor, holderOf, isBoundRoom, judge, mirrors, coversBubble, openDuties,
-  renderMsgLine, replyHintDue, sameWho, unreadFor, whoKey, type AmendDraft, type AmendVerdict, type Draft, type Duty, type JudgeCtx, type MsgRow, type RoomOp, type RoomState, type Verdict, type Who,
+  renderMsgLine, replyHintDue, sameWho, unreadFor, whoKey, type AmendDraft, type AmendVerdict, type Draft, type Duty, type JudgeCtx, type MsgRow, type OpenChildDuty, type RoomOp, type RoomState, type Verdict, type Who,
   afterSatisfied, isDirectParent, msgIdOf, roomHash, roomMark,
 } from "../shared/room.js";
 import type { WakeTail } from "./notices.js";
@@ -24,7 +24,7 @@ import type { RoomStore } from "./rooms.js";
 import type { DeliveryBatch, ShortIdLog } from "./short-id-log.js";
 import type { DeliveryEvent } from "./delivery-log.js";
 import { sleep } from "../shared/std.js";
-import { STATUS_GUIDE } from "../shared/room-overdue.js";
+import { buildOpenChildren, STATUS_GUIDE } from "../shared/room-overdue.js";
 import { parseThreadRoomId } from "../shared/topic-room.js";
 
 /** gone = 目标没有任何会话绑定 (stop_wizard end / /kill 丢掉了它): 重试也贴不进去, 要有人重生或改派。
@@ -163,10 +163,20 @@ export const createRoomHub = (p: HubPorts) => {
       && !isWebRoom(room) && d.via !== "web" && d.mention !== "bot" && !(d.to ?? []).some((t) => t.kind === "wizard") && !hasMonitor(s)) {
       try { p.ensurePerceptron(room); } catch (e) { p.log?.warn({ room, err: String(e) }, "room: ensurePerceptron 失败 (本行照旧落 host)"); }
     }
+    // `for` 血缘里还开着的子件 (跨 room): judge 的 done 拦截用 —— 懒建索引, 只在 reply 要关账时才现算一次。
+    let openKids: ReturnType<typeof buildOpenChildren> | undefined;
+    const openChildrenOf = (msg: string): readonly OpenChildDuty[] => {
+      openKids ??= buildOpenChildren(
+        p.store.ids().map(state).filter((x): x is RoomState => !!x),
+        (u) => !!p.wizardOf(u),
+      );
+      return openKids(msg);
+    };
     const v = judge(s, d, {
       now: now(),
       isParent: (parent, child) => isDirectParent((u) => p.wizardOf(u)?.parentUid, parent, child),
       closedDone: (msg) => closedDoneAnywhere(msg),
+      openChildren: openChildrenOf,
       isWizardLive: (u) => !!p.wizardOf(u),
       nameOf: (w) => (w.kind === "wizard" ? "." + p.nameOf(w).replace(/^\./, "") : p.nameOf(w)),
       ...extra,

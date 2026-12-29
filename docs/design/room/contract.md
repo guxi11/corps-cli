@@ -93,7 +93,7 @@ type Who = { kind: "human"; id: string /*userid*/ }
 
 **duty 不落第二份数据**, fold 时派生:
 - 开: ask / task 行对每个 `to` 各开一条; 绑定 room 里**没点名的人话**开一条给 host; 人话 `.name` 点名开给被点名者; join-req 开给 **host (读时求值)**。
-- 关: holder 写 `reply` 且 status ∈ {done, passed, canceled}, 写进该行 `closes`。need / progress / error 不关。
+- 关: holder 写 `reply` 且 status ∈ {done, passed, canceled}, 写进该行 `closes`。need / progress / error 不关。**子件未关时不能 done**: 该 duty 的 `for` 血缘下 (跨 room, 口径同 `buildOpenChildren` / 逾期扫描: 未关的 wizard duty, 处理人仍是成员且名册上认得 —— 孤儿 / 已离开不拦) 还有未关子件时, wizard 写 `done` 回 409「子件未关: <列表> —— 等子件交代 (progress) 或显式 canceled」; `canceled` / `passed` 放行并在回包 `note` 提示子件仍开着; 人 / daemon 不受此限。
 - **status 写入权** (append 时判, 不过即 403, 绝不**静默**降级成不带 status 的行 —— 唯一的显式例外见下「别人回给我的 need」):
   - done / passed / canceled / need / progress: 只有该 duty 的处理人 (holder, 含 move 之后的新 holder) 能写; re 是数组时**逐条**判, 任一条不是自己的整行 403, 并**逐条写明原因** (`explainNotMine`: 还开着 → 处理人是 .X; 已关 → 已由 .X 于 hh:mm done/passed/canceled 关账; 是 chat_say / trigger / reply / 人话行 → 它们不开账、没有处理人), 末尾给改法 (去掉 status 就是普通线程回复)。
   - **别人回给我的 need** (`needAddressedTo`: 别的 wizard 的 `need` reply, `re` 着一条**我**提的账 / 点名了我): need 只在**人**名下开账 (§ need), wizard 提问者名下没有 duty, 所以我用 status 回它没有账可写。这一种不报 403: 该 `re` 按「普通线程回复」处理 (照常唤醒被回的那一位), 回包 `note` 明说「**未关账**」(若整行没有别的我持有的 duty, 我写的 status 也一并忽略; 有则那条账照常按 status 关); 原 duty 仍由对方交代。其余 403 一律不变。

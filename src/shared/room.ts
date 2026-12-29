@@ -716,12 +716,18 @@ export interface Draft {
   unverified?: string[];
 }
 
+/** 未关的下游子件 (按 `for` 血缘跨 room): 子 duty 的开账行 id + 所在 room + 处理人。 */
+export interface OpenChildDuty { id: string; room: string; holder: Who }
+
 export interface JudgeCtx {
   now: number;
   /** 某 wizard 是不是 target 的直属 parent (interrupt 限权)。 */
   isParent?: (parent: Who, child: Who) => boolean;
   /** 跨 room 的 after 前置判定; 缺省只看本 room。 */
   closedDone?: (msg: string) => boolean;
+  /** 这条 duty (按开账 msg id) `for` 血缘下仍开着的子件 (可拦 done 用, 口径见 room-overdue `buildOpenChildren`);
+   *  缺省 = 没有子件 (只看本 room 的老行为)。 */
+  openChildren?: (msg: string) => readonly OpenChildDuty[];
   /** 回合预算 M (10 分钟窗内每 room 唤醒数上限)。 */
   budget?: number;
   /** 这个 wizard uid 的身份是否还在 (缺省 = 在): 身份已收掉的人不能被当收话人 —— 它没有 session,
@@ -958,6 +964,16 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
         // 提问者自己撤回: 没有「提问者的补充」要先读。
         const newer = sameWho(duty.asker, d.author) ? [] : s.msgs.filter((m) => sameWho(m.author, duty.asker) && m.seq > holderSeen && (m.re ?? []).includes(duty.msg));
         if (newer.length && !isHuman && !isDaemon) return fail(409, "先读 seq " + newer[newer.length - 1]!.seq + ": 提问者对 " + duty.msg + " 有你还没读到的补充");
+        // 父 duty 不能拿「已转出」当完成: `for` 血缘里仍开着子件 (跨 room, 孤儿不算) 时拦 done;
+        //   canceled / passed 是显式放弃 / 无需答复, 放行但附 note 提示子件仍开着。人 / daemon 不受此限。
+        const kids = !isHuman && !isDaemon ? (ctx.openChildren?.(duty.msg) ?? []) : [];
+        if (kids.length) {
+          const nameOf = ctx.nameOf ?? ((w: Who) => w.id);
+          const list = kids.map((k) => nameOf(k.holder) + " (" + k.id + ")").join(", ");
+          if (status === "done") return fail(409, "子件未关: " + list + " —— 等子件交代 (progress) 或显式 canceled");
+          const tip = duty.msg + " 还有未关子件: " + list + " (本次 " + status + " 照常关账)";
+          note = note ? note + "; " + tip : tip;
+        }
         closes.push(duty.key);
       }
     }
