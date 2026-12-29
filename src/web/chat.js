@@ -5913,7 +5913,7 @@
     //   #c= = /chat 回执里的码; #l= = bot 发给本人单聊的链接自带的一次性码。
     var m = /(?:^|[#&])([cl])=([^&]+)/.exec(location.hash || ''), code = '', kind = m ? m[1] : '';
     if (m) {
-      try { code = decodeURIComponent(m[1]); } catch (e) { code = m[1]; }
+      try { code = decodeURIComponent(m[2]); } catch (e) { code = m[2]; }
       try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* 忽略 */ }
     }
     var redeem = function () {
