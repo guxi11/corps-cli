@@ -5360,7 +5360,7 @@
     var ds = webDests(), cur = webDest(), many = ds.length > 1;
     // 只有缺省一个落点时它只是一行「你和它的对话」: 没有功能, 不占行; 有多个可换时才作为气泡里左侧的小胶囊露出 (下拉向上展开)。
     if (!many) { el.hidden = true; if (el._html) { el._html = ''; el.innerHTML = ''; } WEB.destOpen = false; webEl.classList.remove('dest-open'); return; }
-    var html = (many ? '<button type="button" class="wc-dsel" data-web="dest" aria-haspopup="listbox" aria-expanded="' + (WEB.destOpen ? 'true' : 'false') + '" title="换一个发话的 room">' + esc(cur.name) + ' <span class="wc-car" aria-hidden="true">▾</span></button>'
+    var html = (many ? '<button type="button" class="wc-dsel" data-web="dest" aria-haspopup="listbox" aria-expanded="' + (WEB.destOpen ? 'true' : 'false') + '" title="换一个发话的 room"><span class="wc-dn">' + esc(cur.name) + '</span><span class="wc-car" aria-hidden="true">▾</span></button>'
         : '<span class="wc-dcur">' + esc(cur.name) + '</span>') +
       (many ? '<div class="wc-dlist" role="listbox">' + ds.map(function (d) {
         return '<button type="button" role="option" class="wc-dopt' + (d.id === cur.id ? ' on' : '') + '" data-web="dest-pick" data-room="' + esc(d.id) + '" aria-selected="' + (d.id === cur.id) + '">' +

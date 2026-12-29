@@ -1002,7 +1002,8 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .wc-dest { position: relative; flex: none; align-self: center; display: flex; align-items: center; max-width: 11em; font-size: 12px; color: var(--mute); min-width: 0 }   /* 气泡里左侧的落点胶囊 (仅有多个可换的落点时才画) */
 .wc-dest b { color: var(--accent); font-weight: 600 }
 .wc-dcur { color: var(--ink) }
-.wc-dsel { border: 1px solid var(--line); border-radius: 999px; padding: 0 9px; background: var(--card); color: var(--ink); font-size: 12px; line-height: 20px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.wc-dsel { display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--line); border-radius: 999px; padding: 0 9px; background: var(--card); color: var(--ink); font-size: 12px; line-height: 20px; cursor: pointer; max-width: 100%; white-space: nowrap }
+.wc-dsel .wc-dn { min-width: 0; overflow: hidden; text-overflow: ellipsis }   /* 名字吃省略号, 下拉箭头 (.wc-car) 永远留得下 */
 .wc-dsel:hover, .web-composer.dest-open .wc-dsel { border-color: var(--accent); color: var(--accent) }
 .wc-car { font-size: 10px }
 /* 有视角主体 (成员视图 / 有 wizard 的 room): 主体的气泡在右, 输入区收窄靠左, 视觉上输入方是客体 */
@@ -1639,4 +1640,55 @@ button.du-pill { cursor: pointer }
   .web-composer { padding: 6px 12px calc(8px + env(safe-area-inset-bottom)) }
   .wc-bub textarea { padding: 6px 0 }
   .wc-dest { max-width: 5.5em }
+}
+
+/* ══ 窄屏触控适配 (≤760px): 热区 ≥40px / 已交代卡不挤 / 落点胶囊不吞箭头 / 触屏上能点到的已完成勾子 ═══════
+   原则: 视觉尺寸不变的小控件用 ::after 把热区向外撑到 ~40px (不动版面); 本来就是独立一行 / 一块的才直接加高。
+   桌面不吃这一段。 */
+@media (max-width: 760px) {
+  /* 小控件的隐形热区 */
+  .rv-rep, .rv-open, .rv-fwdb, .rq-chip .rq-it, .lf-seg button, .nav-tool, .sbox, .sp-btn, .web-avatar, .gs-open, .wc-dsel { position: relative }
+  .rv-rep::after, .rv-open::after, .rv-fwdb::after, .rq-chip .rq-it::after, .lf-seg button::after, .nav-tool::after, .sbox::after, .sp-btn::after, .web-avatar::after, .gs-open::after, .wc-dsel::after {
+    content: ""; position: absolute; inset: -10px -6px; z-index: 1;   /* 压过后面同为 position:relative 的邻居, 否则下半截热区被它们抢走 */
+  }
+  .lf-seg button::after { inset: -10px -8px }
+  .web-avatar::after { inset: -6px }
+  .gs-open::after { inset: -8px -6px }
+  .wc-dsel::after { inset: -8px -4px }
+  /* 直接加大的: 独立一块的按钮 */
+  .chathead .back, #tb-back { width: 40px; height: 40px }
+  .to-bottom { width: 40px; height: 40px }
+  .c-new { min-height: 36px; padding: 6px 14px }
+  .app .nav-seg button { padding: 7px 14px }
+  .nav-tool { height: 32px; padding: 0 10px }
+  .sp-it { min-height: 40px }
+  /* 折叠三角: 在 overflow:hidden 的 .l1 里, 伪元素会被裁掉 —— 用「l1 加上下内边距 + 负外边距」把裁剪盒撑高而版面不动, 三角本体同法加大到 30×40 */
+  .ci .l1 { padding: 9px 0; margin: -9px 0 }
+  .ci .l1 .ci-fold { width: 30px; height: 40px; margin: -9px -4px }
+  .wc-send { height: 36px; min-width: 56px; border-radius: 18px }
+  .wc-img-btn { width: 40px; height: 36px }
+  .wc-to { min-height: 36px; padding: 6px 8px }
+  .wc-topt, .wc-dopt { min-height: 40px; padding: 8px 12px; font-size: 14px }
+  .wc-bar { font-size: 13px }
+  .wc-dest { max-width: 9em }
+  .wc-dsel { min-height: 28px; font-size: 13px }
+
+  /* 已交代 / 已回复 卡头: 状态词 + 用时一行, 「谁：事由」独占下一整行 (之前事由被挤进 rv-hh 的窄栏, 「z：」与标题各占一行) */
+  .rv-hbar .rv-hh { flex: 1 0 100%; order: 3; display: block; min-width: 0 }
+  .rv-hbar .rv-hh > * { display: inline }
+  .rv-hbar .rv-ht { white-space: normal; overflow: visible; overflow-wrap: anywhere }
+
+  /* 输入区上方的「正在: 工具 …」条: flex 里每段文字各算一格, 窄了就拆成「正在:」「Bash」「· 已」各占一行 —— 整条不换行, 目标 code 吃省略号, 条本身是点开步骤的热区 (≥40px) */
+  .thread-box .rv-typing { padding: 4px 12px }
+  .rv-typing .ty-one { white-space: nowrap; min-height: 32px }
+  .rv-typing .ty-one code { flex: 0 1 auto; min-width: 0 }
+  .rv-typing button.ty-one { min-height: 40px; margin-top: -4px; margin-bottom: -4px }
+}
+/* 触屏没有 hover: 已完成勾子 (标记 / 取消已完成) 原本只在悬停行时渐显, 手机上永远点不到 —— 改成常驻在行右侧, 当 flex 的最后一格, 不盖住时间与状态 */
+@media (hover: none), (max-width: 760px) {
+  .ci-done { position: static; flex: none; z-index: auto; width: auto; padding: 0; background: none; opacity: 1; pointer-events: none }
+  .ci.on .ci-done, .ci.on:hover .ci-done { background: none }
+  .ci-done-ic { width: 32px; height: 32px; margin: -8px -4px -8px 0; border: 1px solid var(--line); font-size: 15px; pointer-events: auto; position: relative }
+  .ci-done-ic::after { content: ""; position: absolute; inset: -6px }
+  .ci-done-ic.on { color: var(--st-ok); border-color: var(--st-ok) }
 }
