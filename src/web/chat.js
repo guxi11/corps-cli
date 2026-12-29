@@ -3127,10 +3127,20 @@
     return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * e;
   };
 
+  // 图表可用的内容宽度: 主栏 clientWidth 减掉 .board-in 左右 padding 与 .st-sec 左右 padding + 边框 (chat.css)。
+  // 定成与容器 1:1 的像素宽, 十字线的 clientX → 格号换算才准; SVG 一旦被 max-width 缩放, 坐标就对不上。
+  var ST_SEC_PAD = 30;   // .st-sec padding 14×2 + border 1×2
+  var stChartW = function () {
+    if (!statsEl) return 800;
+    var cs = window.getComputedStyle ? window.getComputedStyle(statsEl) : null;
+    var px = cs ? (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) : 0;
+    return Math.max(300, Math.floor(statsEl.clientWidth - px - ST_SEC_PAD));
+  };
+
   // 一张图: series = [{name, color, vals, dash?}]; kind = 'bars' (堆叠) | 'lines' | 'area' (阶梯面积 + 折线)。
   // 返回 html; 十字线靠 .st-cur 与外层的 data-n / data-id 在 bindStats 里联动。
   var stChart = function (id, d, o) {
-    var W = Math.max(300, (statsEl ? statsEl.clientWidth : 800) - 34), H = o.h || 150;
+    var W = stChartW(), H = o.h || 150;
     var L = 44, R = o.right ? 42 : 8, T = 8, B = 20, pw = W - L - R, ph = H - T - B, n = d.n;
     var stack = o.kind === 'bars';
     // 纵轴上限: 堆叠 = 每格各系列之和的最大值, 其余 = 各系列最大值; 取「好看」的整数刻度。
@@ -3280,7 +3290,7 @@
     var note = L.sampled ? '' : '<div class="st-sub">这段时间没有 60s 状态采样, 只有轮与账本事件, 没有「欠账闲着 / 等人 / 停在审批卡」的底色。</div>';
     var deps = (d.deps || []).filter(function (e) { return L.lanes.some(function (l) { return l.w === e.a; }) && L.lanes.some(function (l) { return l.w === e.b; }); });
     var legend = stLaneLegend(L.sampled, deps.length, !!d.deps);
-    var W = Math.max(300, (statsEl ? statsEl.clientWidth : 800) - 34);
+    var W = stChartW();
     if (W < 520) {   // 窄屏: 列表
       var stalls = [];
       L.lanes.forEach(function (ln) {
