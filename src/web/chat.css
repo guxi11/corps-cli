@@ -1099,10 +1099,15 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-hbar .rv-hd2 { flex: none; margin-left: auto; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums }
 .rv-cb { padding: 11px 14px 13px }
 .rv-arts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line) }
-.rv-art { max-width: 100%; box-sizing: border-box; padding: 0 8px; border-radius: var(--r-chip); background: var(--them); color: var(--ink); font: 11.5px/20px ui-monospace, Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.rv-art::before { color: var(--faint); font-family: -apple-system, BlinkMacSystemFont, sans-serif }
-.rv-art.commit::before { content: 'commit ' }
-.rv-art.file::before { content: '产物 ' }
+.rv-art { display: inline-flex; align-items: baseline; gap: 5px; max-width: 100%; box-sizing: border-box; padding: 0 8px 0 7px; border-radius: var(--r-chip); background: color-mix(in srgb, var(--ink) 4.5%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); font: 11px/19px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+/* 标签 (commit / 产物) 退成无衬线小字淡色, 让 sha 本身是主角 */
+.rv-art::before { color: var(--faint); font: 500 10px/19px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: .02em; opacity: .85 }
+.rv-art.commit::before { content: 'commit' }
+.rv-art.file::before { content: '产物' }
+.rv-art[data-copy] { cursor: copy; transition: background .12s }
+.rv-art[data-copy]:hover { background: color-mix(in srgb, var(--ink) 9%, transparent) }
+.rv-art[data-copy].copied { color: var(--st-ok); cursor: default }
+.rv-art[data-copy].copied::before { content: '已复制' }
 .rv-art.unv { background: transparent; color: var(--warn, #b45309); border: 1px solid currentColor; line-height: 18px }
 
 /* 活动条: 挂在产出它的那条消息里 (头行之下、气泡之上), 一行、无框; 点开才是过程。 */

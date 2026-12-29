@@ -3113,7 +3113,7 @@
   };
   var artifactRow = function (m) {
     var a = artifactsOf(m.text);
-    var chips = a.commits.map(function (c) { return '<span class="rv-art commit" title="commit ' + esc(c) + '">' + esc(c) + '</span>'; }).concat(
+    var chips = a.commits.map(function (c) { return '<span class="rv-art commit" data-copy="' + esc(c) + '" title="点击复制 commit ' + esc(c) + '">' + esc(c) + '</span>'; }).concat(
       a.files.map(function (f) { return '<span class="rv-art file" title="' + esc(f) + '">' + esc(f.split('/').pop() || f) + '</span>'; }));
     // 验收证据核验 (warn): daemon 在这条 done 上记了核不到的 commit / 产物, 照实标出来 (没拒收)。
     if (m.unverified && m.unverified.length) chips.push('<span class="rv-art unv" title="daemon 在处理人 workspace 里没核到这些证据; 不在本机的可在正文写 evidence:skip">⚠ 未核到: ' + esc(m.unverified.join('、')) + '</span>');
@@ -4612,6 +4612,13 @@
     // reminder 标签: 摘要 ⇄ 原文。刚划选了一段原文的那次松手不算点击。
     var r = e.target.closest && e.target.closest('.rem');
     if (r && !String(window.getSelection() || '')) r.classList.toggle('raw');
+    // 交代卡产物药丸 (commit sha): 点一下复制, 标签闪成「已复制」。
+    var cp = e.target.closest && e.target.closest('.rv-art[data-copy]');
+    if (cp && !cp.classList.contains('copied')) {
+      copyText(cp.getAttribute('data-copy'));
+      cp.classList.add('copied');
+      setTimeout(function () { cp.classList.remove('copied'); }, 1200);
+    }
   });
 
   // ── 用量条: 一组轮次的总账 (住在成员右栏底部; 只有成员视角的右栏有它) ──
