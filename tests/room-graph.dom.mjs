@@ -1945,10 +1945,10 @@ try {
   {
     const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
     const enc = encodeURIComponent, HMX = "dm:lord2";
-    globalThis.__extraRooms = [roomFact(HMX, "wecom-dm", [
+    globalThis.__extraRooms = [{ ...roomFact(HMX, "wecom-dm", [
       { who: who("wizard", B), name: "bob", via: "founder", since: 7, ord: 1, host: true },
       { who: who("human", "U1"), name: "张三", via: "inbound", since: 8, ord: 2, host: false },
-    ], who("wizard", B), T0 + 2000)];
+    ], who("wizard", B), T0 + 2000), summary: "排查配置同步" }];
     const card = (key, room, holder, name, title, closed) => ({ key, msg: key, room, holder: who("wizard", holder), holderName: name, title, openedAt: T0, blocker: closed ? "done" : "running", ...(closed ? { closedAt: T0 + 1000, brief: { line: "收到, 已办妥" } } : {}) });
     const node = (c, children = []) => ({ card: c, children, summary: c.blocker, descendants: children.length, closed: 0 });
     const treeOf2 = (closed) => [
@@ -1978,17 +1978,18 @@ try {
         tops: [...document.querySelectorAll(".ci.top")].filter((x) => [g, hmx].includes(x.getAttribute("data-room"))).length, kids: document.querySelectorAll(".ci.kid").length,
         letters: [g0, g1].map((e) => e.querySelector(".av.lord").textContent), hues: [hue(g0), hue(g1)],
         terrEls: document.querySelectorAll(".ci-terr").length,
-        land: [g0, g1].map((e) => { const c = e.querySelector(".l1 > .t.has-land > .ci-land"); return c ? [c.textContent, c.style.getPropertyValue("--lc"), c.nextElementSibling.textContent === "：" && c.nextElementSibling.nextElementSibling.classList.contains("nm"), e.querySelectorAll(".l2 .ci-land").length, getComputedStyle(c).flexShrink] : null; }),
+        land: [g0, g1].map((e) => { const c = e.querySelector(".l1 > .t.has-mem > .ci-mem"); return c ? [c.textContent, c.style.getPropertyValue("--lc"), c.nextElementSibling.textContent === "：" && c.nextElementSibling.nextElementSibling.classList.contains("nm"), e.querySelectorAll(".l2 .ci-mem").length, getComputedStyle(c).flexShrink] : null; }),
         before: [g0, g1, kid].map((e) => getComputedStyle(e, "::before").content),
         titles: [g0, g1].map((e) => e.getAttribute("title")),
         avSize: [g0, g1].map((e) => { const a = e.querySelector(".av.lord"); return [a.offsetWidth, a.offsetHeight]; }),
         rowH: [g0, g1].map((e) => e.offsetHeight),
-        kidAv: kid.querySelector(".av.mem").textContent, kidTitle: kid.querySelector(".nm").textContent, kidWho: kid.querySelector(".ci-who").textContent,
+        kidAv: kid.querySelector(".av.mem").textContent, kidTitle: kid.querySelector(".nm").textContent, kidWho: kid.querySelector(".ci-mem").textContent, kidPv: kid.querySelector(".l2 .pv").textContent,
         sameGroup: kid.parentElement === grp && kid.previousElementSibling === g0, depth: kid.classList.contains("d1"),
         foldBeforeTs: !!fold && fold.nextElementSibling === g0.querySelector(".l1 .ts"), foldOnKid: !!q(".ci.kid .ci-fold"), foldOnPlain: !!g1.querySelector(".ci-fold"),
         st: [g0, g1, kid].map((e) => e.className.match(/st-(run|done)/)[1]), chips: [g0, kid].map((e) => !!e.querySelector(".ci-run")),
         lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.getAttribute("data-lf") + ":" + b.textContent.trim()),
         title0: g0.querySelector(".nm").textContent,
+        summ: [g0, g1].map((e) => [e.querySelector(".nm").textContent, e.querySelector(".nm").getAttribute("data-pick"), e.querySelector(".l2 .pv").textContent]),
         chipText: [g0, g1].map((e) => { const c = e.querySelector(".ci-run, .ci-ok"); return [c.className, c.textContent.trim(), c.getAttribute("aria-label"), c.getAttribute("title") ? 1 : 0]; }),
         divider: [g0, kid].map((e) => getComputedStyle(e, "::after").content),
         indent: kid.getBoundingClientRect().left - g0.getBoundingClientRect().left, kidFits: kid.getBoundingClientRect().right <= g0.getBoundingClientRect().right + 0.5,
@@ -1997,9 +1998,12 @@ try {
     assert.deepEqual([R.tops, R.kids], [2, 1], "两个顶层 (两位领主的对话) + 一个成员行 (基线里不在任何树里的人 room 另算, 是无下游的兜底顶层): " + JSON.stringify(R));
     assert.deepEqual(R.letters, ["wezard", "bob"], "顶层头像文字 = 领地名全名 (alice 的 cwd /w/wezard; bob 没有 cwd → 领主名)");
     assert.equal(R.terrEls, 0, "不再有行尾 .ci-terr 项目名");
-    assert.deepEqual(R.land.map((x) => x && x[0]), ["wezard", "bob"], "title 里写「领地：话题」(领地一级信息, 与头像全名同源): " + JSON.stringify(R.land));
-    assert.deepEqual(R.land.map((x) => x && x[1]), R.hues, "领地名取领地色 (与头像同色): " + JSON.stringify(R.land));
-    assert.ok(R.land.every((x) => x && x[2] && x[3] === 0 && x[4] === "0"), "领地在 title 行首、紧跟「：」和话题 (.nm), l2 不再重复, 且不被压缩 (话题先省略): " + JSON.stringify(R.land));
+    assert.deepEqual(R.land.map((x) => x && x[0]), ["alice", "bob"], "title 里写「成员：话题」(成员 = 领主分身名, 取领地色): " + JSON.stringify(R.land));
+    assert.deepEqual(R.land.map((x) => x && x[1]), R.hues, "成员名取领地色 (与头像同色): " + JSON.stringify(R.land));
+    assert.ok(R.land.every((x) => x && x[2] && x[3] === 0 && x[4] === "0"), "成员在 title 行首、紧跟「：」和话题 (.nm), l2 不再重复, 且不被压缩 (话题先省略): " + JSON.stringify(R.land));
+    assert.equal(R.summ[1][0], "排查配置同步", "标题话题 = room 的 LLM 摘要 (summary): " + JSON.stringify(R.summ));
+    assert.ok(R.summ[0][0] !== "" && R.summ.every((x) => x[1] === "room"), "没有摘要回落 room 标题; 话题段是单独的「开 room」点击区: " + JSON.stringify(R.summ));
+    assert.ok(R.summ.every((x) => !/^(alice|bob|张三)[:：]/.test(x[2])), "第二行不再带说话人 / 当前成员: " + JSON.stringify(R.summ));
     assert.ok(R.before.every((c) => c === "none" || c === "normal"), "列表项没有 ::before 左缘条: " + JSON.stringify(R.before));
     assert.ok(R.titles[0].includes("领地 wezard") && R.titles[1].includes("领地 bob"), "title 里仍写领地全名: " + JSON.stringify(R.titles));
     assert.deepEqual(R.avSize, [[36, 36], [36, 36]], "头像尺寸不变: " + JSON.stringify(R.avSize));
@@ -2007,7 +2011,8 @@ try {
     assert.ok(/^#[0-9a-f]{6}$/.test(R.hues[0]) && /^#[0-9a-f]{6}$/.test(R.hues[1]), "颜色取自固定色表: " + JSON.stringify(R.hues));
     assert.equal(R.kidAv, "bob", "成员行头像 = 那位成员");
     assert.equal(R.kidTitle, "查一下配置", "成员行标题 = 领主首次派给 ta 的那句话");
-    assert.equal(R.kidWho, "bob", "成员名在第二行");
+    assert.equal(R.kidWho, "bob", "成员名在标题行首 (「成员：标题」), 不在第二行");
+    assert.ok(!/bob/.test(R.kidPv), "成员行第二行不再展示成员名: " + JSON.stringify(R.kidPv));
     assert.ok(R.sameGroup && R.depth, "成员行紧跟在顶层之后、缩一层: " + JSON.stringify(R));
     assert.ok(R.foldBeforeTs && !R.foldOnPlain && !R.foldOnKid, "有下游的行把折叠图标放在时间左边, 没有下游的不画: " + JSON.stringify(R));
     assert.deepEqual(R.st, ["run", "run", "run"], "未收口 = 进行中");
@@ -2036,6 +2041,9 @@ try {
     await pg.click('.ci.top[data-room="' + G + '"]');
     await pg.waitForFunction((g) => (document.querySelector("#rb-who .nm") || {}).textContent?.trim() === "alice" && document.querySelector('.ci.top.on[data-room="' + g + '"]') && !document.querySelector(".ci.kid.on"), G, { timeout: 5000 });
     assert.equal(await pg.evaluate(() => new URLSearchParams(location.search).get("room") || ""), "", "顶层 = 领主分身的全部记录, 不选 room");
+    // 点话题 (摘要) 段 = 开这个 room, 不是成员
+    await pg.click('.ci.top[data-room="' + HMX + '"] .nm');
+    await pg.waitForFunction((h) => new URLSearchParams(location.search).get("room") === h, HMX, { timeout: 5000 });
     assert.deepEqual(pg._errs, [], "页面无脚本错误: " + pg._errs.join("; "));
     await pg.close();
     // 已交代的树: 默认收起、淡出, 行尾「✓ 已交代」, 没有进行中标
@@ -2192,7 +2200,7 @@ try {
       await pg.close();
       return rows;
     };
-    const TERR_COLORS = ["#2f5fd0", "#b4530c", "#0e7c6b", "#7b3fc4", "#c2255c", "#5c7c1a", "#0b7285", "#a8361f", "#4c4fcf", "#9c2fa8", "#2b7a3d", "#546477", "#8a6d00"];
+    const TERR_COLORS = ["#2563eb", "#cf3f08", "#0a7f5c", "#8e33e0", "#d81b60", "#4f7a00", "#0a7aa6", "#e11d48", "#4f46e5", "#c026d3", "#b45309", "#0b7a75", "#9a6700"];
     for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
       const rows = await runAt(vp);
       rows.forEach((r, i) => {

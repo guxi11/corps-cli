@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Added
+- **chat 对话列表: 每个 room 一句话摘要 (`.corps-26` → `.QuinnAdams0`)** — daemon 后台对近 7 天有动静的 room 用一次性 `claude -p --model haiku` (不落会话 / 不挂 MCP / 不读用户 hooks, `daemon/room-summary.ts`) 生成 ≤24 字摘要, 缓存在 `<stateDir>/room-summaries.json`, 账本前进且距上次满 `rooms.summary.refreshMin` (10) 分钟才重生成, 失败 5 分钟后重试; 随 `RoomFact.summary` 进 `/api/world`, 生成不挡列表 (没有 / 失败 = 回落现有标题)。新配置 `rooms.summary.{enabled,model,refreshMin}` (仅 claude 系 CLI 生效)。
+
+### Changed
+- **chat 对话列表 item 重做**: 标题改为「成员：话题」(成员 = 该行默认看的那位, 取领地色; 话题 = room 摘要, 成员行是首次派的那句话), 点整行 = 选中成员, 点话题段 = 选中 room (`data-pick="room"`); 第二行不再展示成员 / 说话人; 配色整体调鲜暖 (领地色表 / 头像底 / 选中与悬停底 / 未读角标 / 进行中点)。CSS 类 `ci-land` / `has-land` 更名 `ci-mem` / `has-mem`, `ci-who` 删除。
+
 ## [0.3.14] - 2026-12-29
 
 ### Added

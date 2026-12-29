@@ -72,6 +72,8 @@ export interface RoomFact {
   sources: RoomSourceFact[];
   /** 并进这个两人对话的 web 1:1 room id (同一对 (人, 成员) 一个 item, 见 web-pair.ts); 缺省 = 没有。 */
   merged?: string[];
+  /** LLM 生成的一句话摘要 (daemon 侧缓存, 异步刷新; 没有 = 缺省): chat 对话列表标题的「话题」部分, 缺省时前端回落到 title。 */
+  summary?: string;
   /** 已归档 (契约 §1a): 这条快照来自归档索引, 没有载入账本; 点开 (/api/room) 时 daemon 先恢复。 */
   archived?: true;
 }
