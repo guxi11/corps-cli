@@ -2055,13 +2055,15 @@ const main = async (): Promise<void> => {
       stewards: () => classes.all()
         .filter((c) => c.role === "steward")
         .map((c) => ({ id: c.id, name: c.name, workspace: c.workspace, description: c.description })),
-      // 为选中领主创建新副本 (名字按 <领主名>-<N> 规则; 挂在发起人的单聊 base 下)。会话不预起:
+      // 为选中领主创建新副本 (名字按 <领主名>-<N> 规则; home 落在该领主的领地 base = cls.id, 不是发起人的单聊 ——
+      // 副本属于选中的领主, 宪章的 home 群 / 出生时同群成员 / chat 记忆都应跟领主走)。会话不预起:
       // 首条人话唤醒时由泵的 coldStart 按「记录在、从没起过」冷启动 (与帖子 / 频道分身同一条路)。
       createSteward: (human, ref) => {
         const q = ref.trim().replace(/^\./, "");
         const cls = classes.byName(q) ?? classes.get(q);
         if (!cls || cls.role !== "steward") return { ok: false, status: 404, reason: "名册里没有这个领主" };
-        const target = newInstance(wizards, dmRoomOfUser(human), cls.id, anchorOf(wizards, cls.id)?.kind ?? "steward");
+        const lordBase = baseOfKey(cls.id) || dmRoomOfUser(human);
+        const target = newInstance(wizards, lordBase, cls.id, anchorOf(wizards, cls.id)?.kind ?? "steward");
         const rec = target ? wizards.get(target) : undefined;
         if (!target || !rec?.uid || !rec.name) return { ok: false, status: 500, reason: "副本创建失败" };
         return { ok: true, uid: rec.uid, name: rec.name, target };
