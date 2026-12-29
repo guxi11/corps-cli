@@ -66,6 +66,16 @@
   //     }
   //   }
   //
+  // 按人降权 (chatPolicy.<群>.principals, 热生效; 详见 docs/guides/approval-config.md「按人降权」):
+  // readonly 的人触发的轮, 守护进程拒绝写 / 删 / 执行类工具 (Edit / Write / 子代理 / 非只读 Bash / config_set …), 读与协作工具照常。
+  // principalTier = 本群缺省档 (没单独配档、或这一轮认不出说话人时用; 缺省 full = 不限制)。
+  //   "chatPolicy": {
+  //     "chat:wrXXXX": {
+  //       "principalTier": "full",
+  //       "principals": { "zhangsan": { "tier": "readonly" } }
+  //     }
+  //   }
+  //
   // 带账号前缀的 id 也用在 chatPolicy 的键上, 例如 "feishu@sales:chat:oc_xxx": { "steward": "<领主类名>" }
   // (同一个群在默认账号下是另一个键 "feishu:chat:oc_xxx")。
 

@@ -803,7 +803,7 @@ const main = async (): Promise<void> => {
   http.register(
     "POST /approve",
     makeApproveHandler({ cfg, log: log.child({ mod: "approval" }), cards: cardPort, sourcePath, getMirrorTarget, flushBeforeCard, humanAtTerminal: (sid, withinSec) => bridge.humanAtTerminal(sid, withinSec), nativeModal,
-      externalPrincipals: () => externalPrincipalsNow() }),
+      askerOf: (t) => bridge.currentAsker(t), externalPrincipals: () => externalPrincipalsNow() }),
   );
   http.register("POST /message", makeMessageHandler(ws.client, log.child({ mod: "outbound" }), registry));
   http.register("POST /card", makeCardHandler(ws.client, log.child({ mod: "outbound" })));

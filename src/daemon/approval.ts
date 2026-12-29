@@ -36,11 +36,12 @@ const apprenticeSession = (sessionId: string): boolean =>
   isApprentice(wizardStore(), targetOfSession(sessionId) ?? "");
 import type { Handler } from "./http.js";
 import { json, readBody } from "./http.js";
-import { shownName, tagBadge, withTagHeader } from "../shared/session-label.js";
+import { baseOfKey, shownName, tagBadge, withTagHeader } from "../shared/session-label.js";
 import { chatPolicyOf } from "./chat-name.js";
 import { isStewardTarget } from "./steward.js";
 import { wizardStore } from "./wizard.js";
 import { makeStewardGuard } from "./steward-guard.js";
+import { principalGuard } from "./principal-guard.js";
 import { onTurnClosed } from "../shared/turn-events.js";
 import { faceOf, faceRefusal } from "./tool-face.js";
 import { sessionNameFor } from "./session-name.js";
@@ -1869,6 +1870,9 @@ interface ApprovalDeps {
    *  for the per-attachment FIFO so the card can't overtake the
    *  "thinking" bubble. */
   flushBeforeCard?: (sessionId: string, expect?: { toolName: string; toolInput: unknown }) => Promise<void>;
+  /** 这个会话当前这一轮是谁在问 (mirror 的 `currentAsker`): 按人降权 (principal-guard) 用它认说话人与他说话的群。
+   *  缺省 / 认不出 = 按 owner 所在群的缺省档, 不放宽。 */
+  askerOf?: (target: string) => { who: string; chat: string } | undefined;
   /** 生效的外部调用方名单 (配置 ∪ 首连登记表)。缺省只读配置 —— 接待 wizard 判定必须用合并后的。 */
   externalPrincipals?: () => readonly { name: string; reception: string; enabled: boolean }[];
   /** 卡片频率限制退避重试的等待毫秒表 (缺省 [2000, 5000, 10000]; 测试可注入)。 */
@@ -1961,7 +1965,7 @@ export const forceCardFor = (
   reception: { reception: string; principals: string[] } | undefined, toolName: string, toolInput: unknown,
 ): boolean => !!reception && !corpsOnlyCall(toolName, toolInput);
 
-export const makeApproveHandler = ({ cfg, log, client, cards: port, sourcePath, getMirrorTarget, flushBeforeCard, humanAtTerminal, nativeModal, externalPrincipals, cardRetryDelaysMs = CARD_RETRY_DELAYS_MS, sleep: wait = sleep }: ApprovalDeps): Handler => {
+export const makeApproveHandler = ({ cfg, log, client, cards: port, sourcePath, getMirrorTarget, flushBeforeCard, humanAtTerminal, nativeModal, externalPrincipals, askerOf, cardRetryDelaysMs = CARD_RETRY_DELAYS_MS, sleep: wait = sleep }: ApprovalDeps): Handler => {
   const cards = resolveCardPort({ cards: port, client, cfg, log });
   const stewardGuard = makeStewardGuard();
   // 轮结束按会话清领主手闸的本轮预算 (turn id 缺失时的唯一复位途径, 见 steward-guard.ts)。
@@ -2254,6 +2258,19 @@ export const makeApproveHandler = ({ cfg, log, client, cards: port, sourcePath, 
       });
       if (verdict) {
         log.info({ toolName, sessionId, owner, kind: verdict.kind, command: verdict.command }, "steward guard reject");
+        json(res, 200, { decision: "deny", reason: verdict.reason } satisfies ApproveResp);
+        return;
+      }
+    }
+
+    // 按人降权 (principal-guard.ts): 同在手闸一层, 排在放行窗口 / allowRules / skipAll 之前 ——
+    // readonly 的人说的话不该被别人点过的 ⏱ 窗口顺带放行。说话人取 mirror 的本轮发话人; 认不出就按本群缺省档。
+    if (owner) {
+      const asker = askerOf?.(owner);
+      const chat = asker?.chat || baseOfKey(owner);
+      const verdict = principalGuard({ policy: chatPolicyOf(cfg, chat), speaker: asker?.who, chat, toolName, toolInput });
+      if (verdict) {
+        log.info({ toolName, sessionId, owner, chat, speaker: verdict.speaker, source: verdict.source }, "principal guard reject");
         json(res, 200, { decision: "deny", reason: verdict.reason } satisfies ApproveResp);
         return;
       }

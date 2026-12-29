@@ -584,8 +584,15 @@ const Chats = z.record(z.string(), z.string().describe("base principal (`chat:wr
 // 群聊级策略, 键是 base principal (确定的聊天 id) —— 聊天名会改, 拿它当键一改名策略就悄悄失效;
 // config_set 收名字, 落盘前换成它此刻指向的 principal。会进宪章 (系统提示): 已在跑的 wizard 要 handoff
 // 才换上新规矩 —— config_set 落盘时按宪章前后对比点名受影响的那些。
+export const PrincipalPolicy = z.object({
+  tier: z.enum(["full", "readonly"]).default("full").describe("full = 不限制; readonly = 他触发的轮拒绝写 / 删 / 执行类工具"),
+});
+export type PrincipalPolicy = z.infer<typeof PrincipalPolicy>;
+
 export const ChatPolicy = z.object({
   stewardBudget: z.number().int().min(-1).default(4).describe("群领主的手闸: 每轮自己跑命令 / 外部工具的次数上限 (读文件类命令不计), 用完拒并叫它 delegate; 改文件、开子代理一律拒, 读代码放行。-1 = 不设闸"),
+  principalTier: knob(z.enum(["full", "readonly"]).default("full").describe("按人降权的本群缺省档: 说话人没写进 principals、或这一轮认不出说话人 (定时任务 / 同伴唤醒 / 人在终端前敲的) 时用它。full = 不限制 (缺省, 行为同没配); readonly = 一律按只读 (见 principals)。热生效"), { gate: "card", apply: "hot" }),
+  principals: knob(z.record(z.string(), PrincipalPolicy).default({}).describe("按人降权: 说话人 id → 权限档。键写 allowFrom 里的 id (企微 userid, 带不带 `user:` 前缀都认; 飞书 / Slack 写带命名空间的 `feishu:ou_…`)。tier=readonly 的人触发的轮, 守护进程在审批手闸处拒绝写 / 删 / 执行类工具 (Edit / Write / 子代理 / 非只读 Bash / 不认识的第三方工具 / config_set / set_workspace), 读代码、读类命令、协作工具 (chat_* / delegate …) 照常。缺省 tier = full。热生效"), { gate: "card", apply: "hot" }),
   steward: z.string().optional().describe("这个聊天的领主: 成员身份名 (参数写裸名)。绑定后该群裸消息路由到这个身份在本群的化身 (没有化身就自动开一个, 目录 = 身份的工作区), 领主手闸跟随绑定。缺省 = 该聊天现存的默认会话; 还没有任何会话的新聊天由全局领主接待。换领主 = config_set 这一项, 热生效。群聊/单聊专用 —— 频道 (topic) 的领主写 wrc.channel.steward"),
 }).passthrough(); // room 模型 (契约 §7): 旧出站门键已废 —— 忽略 (boot 时 warn), 不拒启动
 export type ChatPolicy = z.infer<typeof ChatPolicy>;

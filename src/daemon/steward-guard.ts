@@ -69,7 +69,7 @@ const replKind = (code: string): Kind => {
   return kinds.length > 0 && kinds.every((k) => k === "free") ? "free" : "look";
 };
 
-const kindOf = (toolName: string, toolInput: unknown): Kind => {
+export const kindOf = (toolName: string, toolInput: unknown): Kind => {
   if (toolName === "REPL") {
     const code = (toolInput as { code?: unknown } | null)?.code;
     return typeof code === "string" ? replKind(code) : "look";
