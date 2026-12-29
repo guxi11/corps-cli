@@ -17,6 +17,7 @@ import {
   isBoundRoom,
 } from "./room.js";
 import { stripNs } from "./account-ns.js";
+import { classifyRoom } from "./room-class.js";
 import { kindOfId, transportOfRoomId, type RoomKindV2 } from "./room-kind.js";
 import { stripSigil } from "./session-label.js";
 import { channelBaseOf } from "./topic-room.js";
@@ -213,13 +214,24 @@ export interface RoomMsg {
   bubble?: boolean;
   /** 产出这条消息的那一轮 (调用方按 author + 时刻补; 没有 = 点不开过程框)。 */
   turn?: string;
+  /** .me 的人话行 (只给 me-room 里的人话) 说这句话的发生地 room id (账本行 `src`); 读侧据它画「发生地」小标, 名字由前端按自己看得到的 room 取。 */
+  src?: string;
+  /** 发生地的种类 (只有种类, 没有名字: 看不到那个 room 的人也据此画「群 …abc123」式短代号, 不泄露 room 名)。 */
+  srcClass?: { kind: string; kindShort: string };
 }
+
+/** me-room 的人话行才有「发生地」: 账本行本来就带 src, 这里只是把它放进读侧输出, 不动账本格式。 */
+const originOf = (m: MsgRow): Pick<RoomMsg, "src" | "srcClass"> => {
+  if (!m.src || m.author.kind !== "human" || !m.room.startsWith("me:")) return {};
+  const c = classifyRoom(m.src);
+  return { src: m.src, srcClass: { kind: c.kind, kindShort: c.kindShort } };
+};
 
 export const toRoomMsg = (m: MsgRow, n: RenderNames): RoomMsg => ({
   id: m.id, seq: m.seq, at: m.at, room: m.room, author: m.author, authorName: n.nameOf(m.author), ord: m.ord, speak: m.speak,
   kind: m.kind, text: rowText(m), ...(m.to?.length ? { to: m.to } : {}), ...(m.re?.length ? { re: m.re } : {}),
   ...(m.status ? { status: m.status } : {}), ...(m.files?.length ? { files: m.files } : {}), origin: m.origin,
-  ...(m.sys ? { sys: m.sys } : {}), ...(m.bubble ? { bubble: true } : {}),
+  ...(m.sys ? { sys: m.sys } : {}), ...(m.bubble ? { bubble: true } : {}), ...originOf(m),
 });
 
 export interface HistoryQuery {

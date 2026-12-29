@@ -1518,6 +1518,16 @@ button.du-pill { cursor: pointer }
 .rv-typing button.ty-one:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 .rv-typing button.ty-one[aria-expanded="true"] { background: var(--st-go-bg) }
 /* 转发去向: 行下一排小钮, 一个去处一枚; 私聊行在自己 room 之外的 ↗ 直达。 */
+/* .me 的「发生地」: 人话气泡下方一行小号弱化字 (📍 room 名 · 种类); 看得到那个 room 才是可点的按钮, 过长省略, 完整 id 在 tooltip。
+   图钉用 CSS 码点 (前端源码不写 emoji 字面量); 颜色全走主题变量, 深浅色一致。 */
+.rv-from { display: inline-flex; align-items: center; gap: 3px; max-width: min(100%, 26em); min-width: 0; margin: 0; padding: 0 2px; border: 0; background: none; font: inherit; font-size: var(--fs-meta); line-height: 1.5; color: var(--faint); cursor: default }
+.rv-from > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.rv-from .rv-pin { flex: none; font-style: normal; opacity: .75 }
+.rv-from .rv-pin::before { content: '\1F4CD'; font-size: .95em }
+.rv-from.go { cursor: pointer }
+.rv-from.go:hover, .rv-from.go:focus-visible { color: var(--accent) }
+.rv-from.go:hover > span { text-decoration: underline dotted; text-underline-offset: 3px }
+@media (max-width: 760px) { .rv-from { max-width: 100% } }
 .rv-fwd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 0 2px; font-size: var(--fs-meta); color: var(--faint) }
 .rv-fwdb { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--mute); font: inherit; font-size: 11.5px; line-height: 18px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .rv-fwdb i { font-style: normal; color: var(--faint) }

@@ -2547,8 +2547,26 @@
         esc((x.kind === 'task' ? '派活' : '提问') + '给 ' + to + ' · ' + (x.roomLabel || x.room) + ' · 点击跳到被转发后的那一行') + '">' + esc(to) + '<i>' + (x.kind === 'task' ? '派活' : '提问') + '</i></button>';
     }).join('') + (f.length > 4 ? '<span class="rv-fwdk">+' + (f.length - 4) + '</span>' : '') + '</div>';
   };
+  // ── .me 的「发生地」小标 ──
+  // me-room 里用户的话带「他在哪个 room 说的」(服务端 m.src, 账本行本来就有; 只有种类 m.srcClass, 名字不下发)。
+  // 名字按本页看得到的 room 取 (roomById 是按查看范围裁过的世界): 看得到 = 「room 名 · 种类」且可点跳过去; 看不到 = 只给种类短代号, 不可点, 也不泄露 room 名。
+  // 同一发生地连着说好几句只在第一句挂 (调用方传上一句的 src); 小号弱化字, 不进气泡, 不抢正文。
+  var originOf = function (m) { return m && m.src && m.author && m.author.kind === 'human' ? String(m.src) : ''; };
+  var originHTML = function (m, prevSrc) {
+    var src = originOf(m);
+    if (!src || src === prevSrc) return '';
+    var r = roomById(src), cls = m.srcClass || {};
+    var kw = (r && r.kindShort) || cls.kindShort || '';
+    var name = r ? roomNameOf(r, src) : shortRoom(src, { kindShort: kw });
+    // 帖子的名字本身已带「帖 xxxxxx」, 种类词不再重复; 其余「名 · 群 / 单聊」。
+    var label = r && kw && name.indexOf(kw.charAt(0)) !== 0 ? name + ' · ' + kw : name;
+    var tip = '发生地: ' + (r ? roomNameOf(r, src) + ' · ' : '') + (kw || '') + ' · ' + src + (r ? ' (点击跳过去)' : ' (没有查看权限)');
+    return r
+      ? '<button type="button" class="rv-from go" data-jump-room="' + esc(src) + '" title="' + esc(tip) + '"><i class="rv-pin" aria-hidden="true"></i><span>' + esc(label) + '</span></button>'
+      : '<span class="rv-from" title="' + esc(tip) + '"><i class="rv-pin" aria-hidden="true"></i><span>' + esc(label) + '</span></span>';
+  };
   // noDg: 同一轮说了好几句时, 活动条只挂在第一句上 (listHTML / streamHTML 按轮记)。
-  var msgHTML = function (m, ctx, cont, noDg) {
+  var msgHTML = function (m, ctx, cont, noDg, prevSrc) {
     var author = nodeIdOf(m.author);
     // 「我」只有一个: 已登录 = 登录人 (只有 ta 的话靠右, 视角成员回左); 没登录 = 当前视角 (role)。room 选中与否都一样。
     // 有 current member (视角主体) 时视角翻转: 靠右的是它自己的话, user (含已登录的我) 与别的成员都回左; room 视图 / 成员视图同一套。没有 (纯人 room) 才走下面旧的「我」判定。
@@ -2573,7 +2591,7 @@
       '<div class="rv-avc">' + (cont ? '' : avatarHTML(m.author, m.authorName, author)) + '</div>' +
       '<div class="rv-body">' + tools + (cont ? '' : head) +
       // 过程发生在这句话之前: 活动条 / 过程框排在头与气泡之间, 与一轮里「先过程、后回复」的时间顺序一致。
-      (cont && !noDg ? dgLine(m) : '') + bub + verdict + fwdHTML(m) + '</div></article>';
+      (cont && !noDg ? dgLine(m) : '') + bub + originHTML(m, prevSrc) + verdict + fwdHTML(m) + '</div></article>';
   };
   // 成员进出 = 居中的小号灰色系统通知 (服务端已把同类连续变动折成一条, 文案也是它写好的)。
   var noteHTML = function (n) {
@@ -2602,13 +2620,15 @@
   };
   var listHTML = function (msgs, ctx, notes, earlier) {
     if (!msgs.length) return '<div class="rv-none">这里还没有消息。</div>';
-    var prev = null, seenT = {};
+    var prev = null, seenT = {}, lastSrc = '';
     return mergeNotes(msgs, notes, earlier).map(function (x) {
       if (x.note) { prev = null; return noteHTML(x.note); }
       var m = x.msg, dup = !!(m.turn && m.dg && seenT[m.turn]);
       if (m.turn && m.dg) seenT[m.turn] = 1;
       // 带过程入口的这一句要有自己的头行 (入口住在头行里): 不并进上一句。
-      var h = msgHTML(m, ctx, contOf(prev, m) && (dup || !(m.turn && m.dg)), dup);
+      // 发生地只在变化时挂一次: 按「上一句带发生地的人话」比 (中间夹着 .me 的回话不算断开)。
+      var h = msgHTML(m, ctx, contOf(prev, m) && (dup || !(m.turn && m.dg)), dup, lastSrc);
+      if (originOf(m)) lastSrc = originOf(m);
       prev = m;
       return h;
     }).join('');
@@ -2655,10 +2675,10 @@
   };
   var streamHTML = function (rows) {
     if (!rows.length) return '<div class="rv-none">这里还没有消息。</div>';
-    var seenT = {};
+    var seenT = {}, lastSrc = '';
     return rows.map(function (f) {
       if (f.kind === 'mark') return '<div class="rv-mark" data-id="' + esc(f.id) + '">' + f.html + '</div>';
-      if (f.kind === 'ledger') { var lr = f.row, ldup = !!(lr.turn && lr.dg && seenT[lr.turn]); if (lr.turn && lr.dg) seenT[lr.turn] = 1; return msgHTML(lr, true, false, ldup); }
+      if (f.kind === 'ledger') { var lr = f.row, ldup = !!(lr.turn && lr.dg && seenT[lr.turn]); if (lr.turn && lr.dg) seenT[lr.turn] = 1; var lh = msgHTML(lr, true, false, ldup, lastSrc); if (originOf(lr)) lastSrc = originOf(lr); return lh; }
       if (f.kind === 'note') return noteHTML(f);
       var room = f.roomLabel ? roomTagOf(f.room, f.roomLabel, f.inj && f.inj.id) : '';
       if (f.kind === 'in') {
