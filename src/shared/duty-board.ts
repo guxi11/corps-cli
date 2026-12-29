@@ -15,7 +15,7 @@ import {
 import {
   buildClosedDone, buildDescendantActivity, buildOpenChildDuties, overdueStateOf, type OverdueThresholds,
 } from "./room-overdue.js";
-import { closersOf, dutySummary, type ChannelOf } from "./room-view.js";
+import { closersOf, dutySummary, isPostNameMarker, type ChannelOf } from "./room-view.js";
 import type { CloseBrief } from "./duty-title.js";
 import { briefOfRow, titleOfRow } from "./row-derived.js";
 import type { LiveLine } from "./turn-digest.js";
@@ -195,10 +195,19 @@ export const buildDutyBoard = (states: readonly RoomState[], q: BoardQuery, env:
     const inCol = cards.filter((x) => x.column === c).sort((a, b) => order[c](a, b) || tie(a, b));
     return { total: inCol.length, cards: inCol.slice(0, limit) };
   };
+  // 对话列表的排序时刻 = 树里各对话 room 最新一条消息的时刻 (与行上显示的时间同源), 不是 duty 的开/关账时刻 (那多是工具调用时刻)。
+  const roomLastAt = new Map(states.map((s) => {
+    const last = [...s.msgs].reverse().find((m) => !isPostNameMarker(m));
+    return [s.id, last?.at ?? 0] as const;
+  }));
+  const treeTimeOf = (c: BoardCard): number => {
+    const t = Math.max(roomLastAt.get(c.room) ?? 0, c.topRoom ? roomLastAt.get(c.topRoom) ?? 0 : 0);
+    return t || (c.closedAt ?? c.openedAt);
+  };
   return {
     since, until: Number.isFinite(until) ? until : 0,
     columns: { overdue: column("overdue"), open: column("open"), done: column("done"), dropped: column("dropped"), stale: column("stale") },
-    ...(q.tree ? { tree: buildDutyTree(all.map((x) => x.card), (c) => mine.has(c), Math.max(1, Math.min(q.treeLimit ?? 60, 200))) } : {}),
+    ...(q.tree ? { tree: buildDutyTree(all.map((x) => x.card), (c) => mine.has(c), Math.max(1, Math.min(q.treeLimit ?? 60, 200)), treeTimeOf) } : {}),
   };
 };
 

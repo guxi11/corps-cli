@@ -69,14 +69,18 @@ const idle: HolderState = { alive: true, busy: false };
   assert.equal(buildDutyBoard([home], {}, env(10 * MIN)).tree, undefined);
 }
 
-// ── 没有 for / for 指向不存在的 duty = 自成一根 (退化成平的, 不报错); 排序: blocker 优先, 再新的在前 ──
+// ── 没有 for / for 指向不存在的 duty = 自成一根 (退化成平的, 不报错); 排序: 树里最新消息时刻从新到旧 ──
 {
   const s = room("adhoc:flat", [A, B, C]);
   const x = ask(s, A, B, 1 * MIN), y = ask(s, A, C, 2 * MIN, { for: "nope.9" });
   live[B.id] = { alive: true, busy: true }; live[C.id] = { alive: false, busy: false };
   const t = buildDutyBoard([s], { tree: true }, env(10 * MIN)).tree!;
-  assert.deepEqual(t.roots.map((r) => r.card.msg), [y.id, x.id], "cold(2) 排在 running(5) 前");
+  assert.deepEqual(t.roots.map((r) => r.card.msg), [y.id, x.id], "缺省按开/关账时刻: 新的在前");
   assert.ok(t.roots.every((r) => r.children.length === 0 && r.descendants === 0));
+  // timeOf = 对话里最新消息的时刻: 更早开的树只要消息更新就排在前面, 不看 blocker / 开账时刻
+  const latest = new Map([[x.id, 30 * MIN], [y.id, 3 * MIN]]);
+  const t2 = buildDutyTree(t.roots.map((r) => r.card), () => true, 60, (c) => latest.get(c.msg) ?? 0);
+  assert.deepEqual(t2.roots.map((r) => r.card.msg), [x.id, y.id], "按树里最新消息时刻排, 不按 blocker");
 }
 
 // ── 同一条消息派给多人: 子件挂到「持有人就是子件 asker」的那张卡上 ──

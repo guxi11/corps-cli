@@ -1786,7 +1786,9 @@
       var h = r.host && r.host.kind === 'wizard' ? r.host : null;
       return { key: r.id, depth: 0, room: r.id, rooms: [], kids: [], holder: h, node: holderNode(h), st: r.openDuties > 0 || ballOf(r) ? 'run' : 'done', bk: '', idle: 0, late: false, live: null, dg: '' };
     });
-    return out.concat(other);
+    // 列表按树里最新的消息时刻从新到旧 (与行上显示的时间同源), 不按 duty 的开/关账 (工具调用) 时刻。
+    var lastAtOf = function (t) { return allRooms(t).reduce(function (m, id) { var r = roomById(id); return r && r.last ? Math.max(m, r.last.at || 0) : m; }, 0); };
+    return out.concat(other).sort(function (a, b) { return lastAtOf(b) - lastAtOf(a) || (a.room < b.room ? 1 : a.room > b.room ? -1 : 0); });
   };
   // 过滤时只留命中 pred 的成员行 (及通向它们的上游), 其余下游剪掉。
   var pruneKids = function (kids, pred) {
