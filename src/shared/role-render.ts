@@ -15,7 +15,7 @@ import { isTurn, staleAt, turnDone } from "./chat-view.js";
 import type { DetailRecord, TurnDetailRecord } from "./detail-store.js";
 import { blockRoom, expandIds, parseInjection } from "./inject-view.js";
 import { allMessages, inSpan, marksOf, SYSTEM, teammateOf, unwrapMates, type Directory, type Msg, type SessionSpan } from "./role-view.js";
-import type { MemberNote, RoomMsg } from "./room-view.js";
+import { originOf, type MemberNote, type RoomMsg } from "./room-view.js";
 import { whoKey, type MsgRow, type Who } from "./room.js";
 import { tierEmoji } from "./brand-ids.js";
 import { nameHead } from "./session-label.js";
@@ -152,6 +152,9 @@ export interface StreamRow {
   /** 公开频道的 base; "" = 私聊。 */
   room?: string;
   roomLabel?: string;
+  /** .me 的人话行的发生地 (见 RoomMsg.src / srcClass; 只有 me-room 里的人话有)。 */
+  src?: string;
+  srcClass?: { kind: string; kindShort: string };
   /** 入消息的正文 (markdown, 客户端渲染; reminder 已剥, 折叠 HTML 在 rems)。 */
   text?: string;
   rems?: string;
@@ -282,6 +285,7 @@ export const wizardStream = (
         ...where(room, label(room) || b.label),
         text: body.body.trim(), ...(body.html ? { rems: body.html } : {}),
         ...(tags.length ? { tags } : {}),
+        ...(led ? originOf(led) : {}),
         inj: { id: ln.id, ...(re.length ? { re } : {}), ...(status ? { status } : {}),
           ...(ln === b.lines[0] ? { raw: b.raw } : {}), ...(ln === b.lines[0] && b.notes.length ? { note: b.notes.join(" · ") } : {}) },
       };

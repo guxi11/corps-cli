@@ -2143,6 +2143,55 @@ try {
     globalThis.__extraNodes = [];
   }
 
+  // ── .me 的「发生地」小标: me-room 里用户的话下方一行小字 (room 名 · 种类), 看得到才可点, 同发生地连续只标一次
+  {
+    const MR = "chat:wrMeRoom";
+    const row = (n, at, src, extra = {}) => ({ id: "mo000001." + n, seq: n, at: T0 + at, room: MR, roomLabel: "me", author: who("human", "U1"), authorName: "张三", ord: 1, speak: "human", kind: "say", text: "第" + n + "句", origin: "inbound", ...(src ? { src, srcClass: src === G ? { kind: "group", kindShort: "群" } : { kind: "thread", kindShort: "帖子" } } : {}), ...extra });
+    const GHOST = "topic:T9/c56e49";   // 世界里没有 = 看不到的发生地
+    globalThis.__webMe = { id: "U1", name: "张三", transport: "web" }; globalThis.__webRooms = [MR];
+    globalThis.__roomOnly = { members: [{ id: A, kind: "wizard", name: "alice", label: "alice", via: "founder", ord: 1, since: 1, host: false }, { id: "U1", kind: "human", name: "张三", label: "张三", via: "inbound", ord: 2, since: 2, host: false }],
+      msgs: [row(1, 1000, G), row(2, 2000, G),   // 同发生地连续: 第 2 句不再标
+        { ...row(3, 3000, ""), id: "mo000001.3", author: who("wizard", A), authorName: "alice", speak: "member", text: "好的", origin: "tool" },   // .me 的回话没有发生地, 不断开「连续」
+        row(4, 4000, G),                          // 回话夹在中间, 仍是同一发生地: 不标
+        row(5, 5000, GHOST), row(6, 6000, GHOST), // 换到看不到的发生地: 标一次, 不可点
+        row(7, 7000, G),                          // 又换回来: 再标
+        row(8, 8000, "")] };                      // 没有发生地 (老行): 什么也不画
+    const pg = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    await pg.addInitScript(() => { localStorage.setItem("corps.role.side", "graph"); });
+    await pg.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent("human:U1") + "&room=" + encodeURIComponent(MR), { waitUntil: "load" });
+    await pg.waitForFunction(() => document.querySelector('#thread-in .rv-msg[data-id="mo000001.8"]'), null, { timeout: 8000 });
+    const tags = await pg.evaluate(() => [...document.querySelectorAll("#thread-in .rv-msg[data-id]")].map((m) => {
+      const f = m.querySelector(".rv-from");
+      return [m.getAttribute("data-id").slice(-1), f ? { text: f.textContent.trim(), go: f.tagName === "BUTTON" && f.getAttribute("data-jump-room"), title: f.getAttribute("title"), underBub: !!f.previousElementSibling && f.previousElementSibling.classList.contains("rv-bub") } : null];
+    }));
+    const got = Object.fromEntries(tags);
+    assert.deepEqual(Object.keys(got).filter((k) => got[k]), ["1", "5", "7"], "只在发生地变化处标 (1 / 5 / 7): " + JSON.stringify(tags));
+    assert.equal(got["1"].go, G, "看得到的发生地是可点按钮, 指向那个 room: " + JSON.stringify(got["1"]));
+    assert.match(got["1"].text, /群G/, "显示 room 名: " + got["1"].text);
+    assert.ok(got["1"].title.includes(G) && /点击跳过去/.test(got["1"].title), "tooltip 带完整 id: " + got["1"].title);
+    assert.ok(got["1"].underBub, "小标紧跟在气泡下方");
+    assert.ok(!got["5"].go, "看不到的发生地不可点: " + JSON.stringify(got["5"]));
+    assert.ok(/帖子/.test(got["5"].text) && !/T9|群G/.test(got["5"].text.replace(/…c56e49/, "")), "看不到的只给种类 + 短代号 (不泄露 room 名): " + got["5"].text);
+    assert.ok(got["5"].title.includes(GHOST) && /没有查看权限/.test(got["5"].title), "无权限的 tooltip 说明: " + got["5"].title);
+    // 真样式下: 弱化小字 + 过长省略 + 390px 窄屏不溢出
+    await pg.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
+    const st = await pg.evaluate(() => { const f = document.querySelector(".rv-from"), cs = getComputedStyle(f), sp = getComputedStyle(f.querySelector("span")), tx = getComputedStyle(document.querySelector(".rv-tx")); return { fs: parseFloat(cs.fontSize), txfs: parseFloat(tx.fontSize), to: sp.textOverflow, ws: sp.whiteSpace, pin: getComputedStyle(f.querySelector(".rv-pin"), "::before").content }; });
+    assert.ok(st.fs < st.txfs && st.to === "ellipsis" && st.ws === "nowrap", "小号弱化 + 省略号: " + JSON.stringify(st));
+    assert.ok(/1F4CD|📍/i.test(st.pin) || st.pin.length > 2, "图钉由 CSS 给: " + st.pin);
+    // 点可点的 → 跳到那个 room
+    await pg.click('#thread-in .rv-msg[data-id="mo000001.1"] .rv-from.go');
+    await pg.waitForFunction(() => /群G/.test((document.querySelector(".chathead .rv-ttl") || {}).textContent || ""), null, { timeout: 5000 });
+    await pg.close();
+    const mp = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await mp.addInitScript((c) => { const add = () => { const st = document.createElement("style"); st.textContent = c; document.documentElement.appendChild(st); }; if (document.documentElement) add(); else document.addEventListener("DOMContentLoaded", add); }, readFileSync(join(root, "src/web/chat.css"), "utf8"));
+    await mp.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent("human:U1") + "&room=" + encodeURIComponent(MR), { waitUntil: "load" });
+    await mp.waitForFunction(() => document.querySelector(".rv-from"), null, { timeout: 8000 });
+    const nar = await mp.evaluate(() => ({ sx: document.documentElement.scrollWidth, vw: innerWidth, over: [...document.querySelectorAll(".rv-from")].some((f) => f.getBoundingClientRect().right > innerWidth + 1) }));
+    assert.ok(nar.sx <= nar.vw && !nar.over, "窄屏不溢出: " + JSON.stringify(nar));
+    await mp.close();
+    globalThis.__roomOnly = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined;
+  }
+
   await browser.close();
   server.close();
 }

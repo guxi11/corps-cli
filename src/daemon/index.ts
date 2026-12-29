@@ -2372,7 +2372,7 @@ const main = async (): Promise<void> => {
               note: "还没发: 代发要用户授权, 草稿已给用户 (id " + v.row.id + "); 他回「发」之后用同一段文字再 chat_say 一次才会发出; 他要改就按他说的重写。别在他确认前重试。" });
             return;
           }
-          const sent = await sendChatText(rr.room, roomBubble(self, proxyBody(text, registry.of(rr.room)?.caps.markdown)));
+          const sent = await sendChatText(rr.room, proxyBody(text)) /* 不过 roomBubble: 代发没有品牌回复头 */;
           if (!sent) { json(res, 502, { ok: false, reason: "发不出去: " + roomLabel(rr.room) + " 的传输拒了 (见 daemon 日志 chat notify failed)" }); return; }
           hub.append(meRoom, { author: me, kind: "say", text: verdict.draft ? sentText(verdict.draft, roomLabel(rr.room), text) : "→ " + roomLabel(rr.room) + " (免确认): " + text, origin: "tool" }, {}, { noMirror: true });
           json(res, 200, { ok: true, room: rr.room, spoken: true, note: "已作为你用户的分身代发到 " + roomLabel(rr.room) + " (带「.me 代发」头标; 不进那个 room 的账本, me-room 留了记录)" });
