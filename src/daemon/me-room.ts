@@ -18,10 +18,9 @@
 //   ② 说 = 按发生地的传输出站 (行上 src 就是发生地 room id, 所有平台都记), 不再往 me: 的假地址发;
 //   ③ 用户 id 无损进 room / target (meUser 可逆编码, 不再被 normalizeTag 截成 32 字符)。
 import { dirname } from "node:path";
-import { DAEMON, whoKey, type Draft, type FileRef, type MsgRow, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
+import { DAEMON, PROXY_HEAD_LABEL, stripProxyHead, whoKey, type Draft, type FileRef, type MsgRow, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
 import { allNames, keyOf, nameTokenRe, normalizeTag, unlinkTags } from "../shared/session-label.js";
 import { dmRoomOfUser, meUser, unmeUser } from "../shared/user-id.js";
-import type { MarkdownDialect } from "../shared/transport.js";
 import { roomBubble } from "./message-format.js";
 import type { WizardStore } from "./wizard.js";
 
@@ -29,16 +28,16 @@ import type { WizardStore } from "./wizard.js";
 export const ME_TAG = "me";
 /** me 回复的末尾固定标注文字 (括号内): 强调这是 .me 的独立会话、不是本人在说。 */
 export const ME_MARK = "独立会话";
-/** 代发头标文字 (方括号内)。 */
-export const ME_PROXY_LABEL = ".me 代发";
+/** 代发头标文字 (方括号内); 定义在 shared/room.ts (读侧去重也要认它)。 */
+export const ME_PROXY_LABEL = PROXY_HEAD_LABEL;
 
-/** 旁注样式 (标注 / 头标共用, 一处统一): 明显不是正文的一行小字。
- *  方言认斜体 (lark / mrkdwn) → `_（…）_`; 不认 (企微 markdown 没有斜体 / 微信纯文本) → 退成全角括号 `（…）`,
- *  不留裸下划线。 */
-export const meNote = (text: string, dialect: MarkdownDialect = "plain"): string =>
-  dialect === "lark" || dialect === "mrkdwn" ? "_（" + text + "）_" : "（" + text + "）";
+/** 旁注 (标注): 一律全角括号纯文本 `（…）` —— 不再按方言套斜体 (人 z 消息 2d2beac6.169: 不再使用斜体)。 */
+export const meNote = (text: string): string => "（" + text + "）";
 /** 回复末尾标注 (与正文空一行由调用方拼)。 */
-export const meMark = (dialect?: MarkdownDialect): string => meNote(ME_MARK, dialect);
+export const meMark = (): string => meNote(ME_MARK);
+/** 去掉正文末尾已有的标注 (全角括号 / 旧版斜体 `_（…）_`, 可连续多个): 模型会照着旧行把标注抄进自己的正文, 出站再拼一次就成了两遍。 */
+export const stripMeMark = (text: string): string =>
+  text.replace(new RegExp("(?:\\s*_?（" + ME_MARK + "）_?)+\\s*$"), "").trimEnd();
 
 export { dmRoomOfUser, meUser, unmeUser };
 export const meRoomId = (userid: string): string => "me:" + meUser(userid);
@@ -167,7 +166,7 @@ export const meChannelSay = (
 export const proxyHead = (): string => "[" + ME_PROXY_LABEL + "]";
 /** 代发正文开头点的那个 `.name` (没点名 = ""): 与入站 parseTag 同一把尺子 (只认开头一个)。 */
 export const proxyAddressee = (text: string): string => {
-  const m = nameTokenRe().exec(unlinkTags(text).replace(/^[\s\u200b-\u200d\u2060\ufeff]+/u, ""));
+  const m = nameTokenRe().exec(unlinkTags(stripProxyHead(text)).replace(/^[\s\u200b-\u200d\u2060\ufeff]+/u, ""));
   return m && m.index === 0 ? (m[2] ?? "") : "";
 };
 /** 代发要落进目标 room 账本的那一行 (作者记用户, via:"me-proxy" —— judge 据此把人话独有的权限降级; 正文就是发出去的那段 (带头标), `ext` = 发出消息的传输 id)。
@@ -178,7 +177,7 @@ export const proxyRow = (user: string, text: string, sentId: string | undefined,
 });
 /** 代发正文 = 头标 + 原文: **没有品牌 emoji 回复头** (调用方直接交 registry.send, 不过 roomBubble; 无头的正文 withMessageFooter 原样放过, 所以也没有署名尾链接)
  *  也**没有尾注** (人 z 消息 46: 代发就是直接代他说话; `（独立会话）` 尾注只留给 me-room / 单聊里的回复)。 */
-export const proxyBody = (text: string): string => proxyHead() + " " + text.trim();
+export const proxyBody = (text: string): string => proxyHead() + " " + stripProxyHead(text).trim();
 
 const DRAFT_HEAD = "📝 草稿 (待你确认) → ";
 const DRAFT_TAIL = "(回「发」我就按这段发出去; 要改就直接告诉我)";
@@ -234,8 +233,6 @@ export interface MeMirrorDeps {
   /** 覆盖发生地的占位气泡 (用户 .me 行的 frame)。 */
   coverBubble: (msgid: string, md: string) => Promise<boolean>;
   sendMedia: (principal: string, f: { path: string; kind: "image" | "file" | "voice" | "video"; name: string; description?: string }) => Promise<{ ok: boolean; reason?: string }>;
-  /** room 的出站 markdown 方言 (决定旁注用斜体还是全角括号); 缺省 = plain (括号)。 */
-  dialectOf?: (room: string) => MarkdownDialect | undefined;
   /** 发到一个 room / 私聊 (markdown; 发生地或兜底的用户单聊, 由传输自己选路)。 */
   notify: (principal: string, md: string) => void;
   /** me-room 账本里按 id 取行 —— 用来找被答复的那句人话, 看它有没有 src (发生地)。 */
@@ -263,9 +260,8 @@ export const meRowMirror = async (row: MsgRow, cover: MsgRow | undefined, d: MeM
   // 发生地: re 到的人话行 > me-room 最近一句人话行 (定时 / 主动发言没有 re, 人当前在哪就回哪) > 下面回用户单聊。
   const said = (row.re ?? []).map((id) => d.rowById?.(row.room, id)).find((r) => r?.author.kind === "human" && r.src)
     ?? d.latestSaid?.(row.room);
-  // 方言按「发生地」定 (占位卡 / 人话行的 src), 认不出才按用户单聊。
-  const dialect = d.dialectOf?.((cover?.src ?? said?.src) || dmRoomOfUser(meUserOf(row.room)));
-  const md = roomBubble(authorTarget, plain + "\n\n" + meMark(dialect));
+  // 标注只在这里加一次; 正文里模型自己抄进来的先剥掉 (stripMeMark)。
+  const md = roomBubble(authorTarget, (stripMeMark(plain) || plain) + "\n\n" + meMark());
   if (cover?.ext && text && await d.coverBubble(cover.ext, md)) return true;
   // 人话是在频道 / 帖子里点的名 (那行带 src): 答复评论回原帖, 被拒回退新帖 (带引用),
   // 不再发私聊 (人 2026-11-24 拍板「评论回原帖」)。私聊只留给认不出发生地的情形。

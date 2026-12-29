@@ -1798,7 +1798,6 @@ const main = async (): Promise<void> => {
           coverBubble,
           sendMedia: (principal, f) => sendMedia(principal, f),
           notify: (principal, md) => notifyChat(principal, md),
-          dialectOf: (room) => registry.of(baseOfKey(room))?.caps.markdown,
           rowById: (room, id) => roomState(room)?.byId.get(id),
           latestSaid: (room) => latestSaidOf(roomState(room)?.msgs),
           // 人被 .me 点名的位置是频道 / 帖子 (那行带 src): 评论回那条原帖, 被企微拒就回退
