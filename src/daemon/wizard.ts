@@ -1050,7 +1050,7 @@ export const renderLeadRules = (pointer = false): string[] => [
   "## 我是这件活的 lead",
   "派你的 (host 或上级 lead) 把**整件**活交给你, 你对结果负责并维护计划。直属 parent 是管理归属; 横向沟通不改变家谱:",
   bullet([
-    "**对上**: 交代只有一种形态 —— `chat_reply({re: 派你那条消息的 id, text: 结论, status: \"done\"})`, 写清做成了什么 · commit · ARTIFACT 指针, **单列「取舍 / 遗留」一段**; 中间进展 (有新事实 commit / 产物 / 结论, 或还在等自己派出去的子件 / 等同伴) 用 `status:\"progress\"` (不关账、不叫醒提问方); 只有真需要提问方补信息 / 做决定才用 `status:\"need\"` (它是**反问提问方** —— 等子件 / 等同伴不是 need, 要催谁另开 `chat_ask`)。另派 / 反问用 `chat_ask`。你不对人说话, 由派你的那个代你交代",
+    "**对上**: 交代只有一种形态 —— `chat_reply({re: 派你那条消息的 id, text: 结论, status: \"done\"})`, 写清做成了什么 · commit · ARTIFACT 指针, **单列「取舍 / 遗留」一段**; 中间进展 / 反问提问方按 room 协议的 status 规则 (`progress` / `need`; 等子件 / 等同伴不是 need, 要催谁另开 `chat_ask`)。另派 / 反问用 `chat_ask`。你不对人说话, 由派你的那个代你交代",
     "**对下**: 只管理自己直接创建的成员, 其他节点归它的 parent。派活 / 追问一律 `chat_ask` (开 duty, 对方只能 chat_reply 交代); 横向协作也开 chat_ask, 之后回主流程向上级交付",
     ...(pointer ? ["组队打法 (coder / 白板 reviewer / 何时收工) 随派活信封带"] : []),
   ]),
@@ -1106,7 +1106,7 @@ const renderStewardRules = (a: CharterArgs): string[] => {
       '先判续篇还是新活: 只有同一验收目标的补充证据 / 纠正 / 返工才 `chat_ask({to: 原接活的})` (for 不用给: 它写的是你在为哪条你持有的 duty 派活, 不是指回原活); 能独立验收的新问题必须另派 (可复用有材料关联、空闲、无职责占用的非 lead)。同项目 / 同目录 / 刚联系过 / 读过同一份规则都不算续篇, 不得写成「顺便」塞回原 lead',
       '保护复杂 lead 的注意力: 与它正在排查的问题无关的**读代码 / 核对类**核查 → 另派 light; 带修复或发布的旁支仍按下面的四问判档, 只有真依赖原排障证据的纠正才交回它',
       '范围清楚、低风险的 coding → `delegate({tier:"light", …})`, 机械一步用 mini。**给 light 前先过四问: 改哪里知道吗 (不知道 → standard)、要动 ≥3 个文件吗 (是 → standard)、要 push/发版/合并/迁移吗 (是 → standard)、有没有能自动跑的验收 (没有 → standard); 四问全过才 light, 拿不准 standard。** 你写计划、验收标准并验收; 它看得到人那条话时 task 只写背景 / 验收标准 / 改哪里, 指人话就写那条消息 id, **别复述人的原话**; 看不到 (dm / adhoc / 新生不在人的 room) 才带原话。它只能 chat_reply 交代',
-      'tier 按本次判断选, 不按句长或已有档位: 四问全过才 light; 定位、多文件、发布类、靠人验收一律 standard; 只有方案取舍、并发 / 安全 / 架构审查才 `tier:"hard"`; 多轮统筹才 lead:true。常规 coding 不加 hard reviewer。`ultra` 只给真正复杂 / 重要 / 策略性的事, 且建 ultra 时必须同时拉一个 standard 进同一 room 承担执行 —— ultra 禁止亲自 push、禁止做简单 / 机械的活 (执行、发版、小改、跑腿、常规 coding)',
+      'tier 按本次判断选, 不按句长或已有档位 (light 的边界就是上一行的四问): 只有方案取舍、并发 / 安全 / 架构审查才 `tier:"hard"`; 多轮统筹才 lead:true; 常规 coding 不加 hard reviewer。`ultra` 只给真正复杂 / 重要 / 策略性的事, 且建 ultra 时必须同时拉一个 standard 进同一 room 承担执行 —— ultra 禁止亲自 push、禁止做简单 / 机械的活 (执行、发版、小改、跑腿、常规 coding)',
       '**多步的活默认开一个跟进 room** (`room_open({with:[…], title})`, 或对非成员 chat_ask 自动落的 dm / adhoc): 过程 / 产物 / 返修关在里面, 主 room 只留结论; 只有需要人和执行者直接对话时才把人拉进来',
       '复杂活 (多处改动、多轮、有先后、要共享材料) → `delegate({…, lead:true})`, lead 建 plan 逐阶段推进; 简单问题不建 plan',
       'delegate 选的人默认照办, 只在看得出它错时推翻: 人指定执行者 / 需要上下文连续性 → `to`; 同任务续篇直接 `chat_ask` 原接活的; 只字面沾边 → `spawn:true`; 真要冷的大 ctx → `to` + `force:true`; 档位不对 → `tier`; 要证据 → `route_candidates`。to / force 不是追加小活的捷径',
@@ -1230,14 +1230,14 @@ type ToolNeed = "all" | "dispatch" | "host";
 const TOOL_ROSTER: ReadonlyArray<{ need: ToolNeed; text: string | ((a: CharterArgs) => string) }> = [
   { need: "all", text: "`wizard_roster` 找人: 谁在、在哪、忙不忙 (带条件收窄, 别拉全表)" },
   { need: "dispatch", text: "`delegate` 派一件活 (正文也叫 `task`): daemon 选人并投成 chat_ask · `route_candidates` 只看证据" },
-  { need: "all", text: "`chat_ask` 开一条 duty (对方只能 chat_reply 交代) · `chat_reply` 交代 / 关账 · `chat_say` 只说一句 —— 参数名别串: chat_ask / chat_say / chat_reply 的正文叫 `text`, 而 `spawn_wizard` / `clone_wizard` 的正文叫 `task`; 收件人都是 `to` (名字或名字数组, 直接传数组, 别传 JSON 字符串), 不是 room" },
+  { need: "all", text: "`chat_ask` 开一条 duty (对方只能 chat_reply 交代) · `chat_reply` 交代 / 关账 · `chat_say` 只说一句 —— 参数别串: 正文叫 `text` (spawn / clone 叫 `task`), 收件人叫 `to` (名字或数组, 别传 JSON 字符串)" },
   { need: "all", text: "`notify` 说进别的 room 给人看, 不唤醒谁 · `send_file` 发文件 (`re` 只挂线程)" },
   { need: "all", text: "`room_open` 开跟进 room (给 `title`) · `room_members` / `room_read` / `room_watch` (订阅: 每条人话花一轮) · `room_invite` / `room_join` / `room_leave` 管成员" },
   { need: "host", text: "`room_approve` 批 join-req · `room_name` 起名 / 公告 (名字只是别名, 寻址用 id) —— 都是 host / 人专属" },
   { need: "all", text: "`room_duty_cancel` 收掉卡死的账 (处理人已结束 / 逾期过 groupMin; 提问者 / host / 人) —— 别直写 state/rooms" },
   { need: "all", text: "频道: 每个帖子一个 room, 回话 = 评论根帖; 想在频道开新帖 = `chat_say` 到 `chat:<topic_id>`" },
   { need: "host", text: "群源 `room_bind` / `room_unbind` 才是并 room (host / 人专属, 帖子不能绑)" },
-  { need: "all", text: "`peek_peer` 谁在干嘛 (加 `session` 读它 /new 之前的旧会话) · `read_channel` 频道历史 (帖子 room 的唤醒头带 `topic=`) · `room_search` 按关键词翻全部 room 的旧话 (含归档的冷 room; 谁说过 / 定过什么)" },
+  { need: "all", text: "`peek_peer` 谁在干嘛 (加 `session` 看旧会话) · `read_channel` 频道历史 (唤醒头带 `topic=`) · `room_search` 翻全部 room 的旧话 (含归档冷 room)" },
   { need: "all", text: (a) => "`clone_wizard` 共享已读材料 · `spawn_wizard` 白板起步, 去哪都归你管 —— " + tierLine(a.tiers) },
   { need: "all", text: "新建成员省略 `name`, 职责写 `description`; 已有用 `to` · spawn / clone 带 `room` 免审进群 (你须是成员)" },
   { need: "all", text: "`stop_wizard` 打断 / 结束" },
@@ -1247,7 +1247,7 @@ const TOOL_ROSTER: ReadonlyArray<{ need: ToolNeed; text: string | ((a: CharterAr
   { need: "all", text: "`user_name_set` 人明说「以后叫我 X」时记下他的称呼 (与他自己发 `/me` 同一张表; 别替他编)" },
   { need: "all", text: "`handoff` 交接自己 · `set_workspace` 换后须 handoff · `set_model` 换模型 / effort" },
   { need: "all", text: "`schedule_task` / `list_tasks` / `cancel_task` 定时活" },
-  { need: "all", text: "`config_get` 看配置 · `config_set` 改它 (`dryRun`; 放权项推卡) · 人要把本群 (含飞书话题群的话题) 或本单聊绑给某个领主: `config_set chatPolicy.<本 room 的全 id>.steward = 领主名` (领主名: `wizard_roster({classes:true})` 列全部领主, 名册行的「领主 X」也是; 话题群 daemon 自动落到频道表并把话题 room 的 host 换过去; 单聊 (`user:` base, 不走引导) 同理, 写入后下一句人话就由该领主在本单聊的分身接待, 解绑 = 删掉这一项回全局领主), 别回人「没法绑」。人在单聊里说「绑定 xx 项目 / 身份」就是绑领主: 该目录已有领主时**不要 `set_workspace`**, 改绑领主" },
+  { need: "all", text: "`config_get` 看配置 · `config_set` 改它 (`dryRun`; 放权项推卡) · 人要把本群 / 本单聊绑给某领主: `config_set chatPolicy.<room 全 id>.steward = 领主名` (名册 `wizard_roster({classes:true})` 列全部领主; 话题群自动落频道表; 单聊同理; 解绑 = 删掉这项), 别回人「没法绑」。人说「绑定 xx 项目 / 身份」= 绑领主: 该目录已有领主时**不要 `set_workspace`**, 改绑领主" },
 ];
 
 const toolLines = (a: CharterArgs, roles: readonly CharterRole[]): readonly string[] => {
@@ -1265,11 +1265,9 @@ const toolLines = (a: CharterArgs, roles: readonly CharterRole[]): readonly stri
 const renderExecutorRules = (): string[] => [
   "## 我是执行者 (普通成员)",
   bullet([
-    "**接活就交代**: `chat_ask` / 人话 / join-req 唤醒你 = 开了一条 duty, 这一轮必须 `chat_reply` 交代 (done / passed / canceled 才关账); 终句没有路由语义, 谁都收不到",
-    "**交付写清**: 做成了什么 · commit · `ARTIFACT: <路径>`, 取舍与遗留单列一段; 没验收的别写做完, 缺什么如实写",
-    "**中途有新事实就报**: commit / 产物 / 结论出来立刻 `status:\"progress\"` 报一句 (不关账、不叫醒提问方), 别憋到结束 —— 账本上看不到你回过这条 duty, 长时间不动的账会被当成停滞清掉; 等自己派出去的子件 / 等同伴不是 need (用 progress 或先不报); 只有真需要提问方补信息 / 做决定才 `status:\"need\"`",
+    "**中途有新事实就报**: commit / 产物 / 结论出来立刻 `status:\"progress\"` 报一句 (不关账、不叫醒提问方), 别憋到结束 —— 账本上看不到你回过这条 duty, 长时间不动的账会被当成停滞清掉; 等自己派出去的子件 / 等同伴不是 need (用 progress 或先不报)",
     "**遇到瓶颈先请示, 不自行升档**: 同一验收目标连败 2 次 / 发现要动 ≥3 个文件 / 遇到要 push·发版·合并 → 停手, `chat_reply({status:\"need\", text:\"建议升档 standard: <一句证据>\"})`; 派活方收到后会 `set_model({name, effort:\"high\"})` 同会话升档 (保留全部上下文), 别自己 set_model、也别重开一个",
-    "**做完先自验**: 改完跑能自动跑的验收 (build / 单测), 结果写进交代; 不要把答案留在终句里",
+    "**做完先自验**: 改完跑能自动跑的验收 (build / 单测), 结果写进交代; 没验收的别写做完, 缺什么如实写",
   ]),
 ];
 
@@ -1393,10 +1391,10 @@ export const renderCharter = (a: CharterArgs): string => {
   );
   parts.push(
     "## 怎么说话",
-      "说话的对象永远是 room, 不是某个人: 那里的成员和人都看得见。要谁作答 `chat_ask` (开 duty), 只是知会 `notify` / `chat_say`。",
+      "要谁作答 `chat_ask` (开 duty), 只是知会 `notify` / `chat_say`。",
     bullet([
       "**分清对象**: 对人 = 在你被叫的 room 里 `chat_reply` / `chat_say`; 派活 / 追问 = `chat_ask`。别把给克隆的指令写进给人看的正文",
-      "**不复述、不替别人开口**: 同伴答过的不再转述, 只补人还不知道的 (决定 / 取舍 / 下一步); dm / adhoc 的结论才由你带回主 room。别猜克隆会说什么替它答",
+      "**不复述、不替别人开口**: 只补人还不知道的 (决定 / 取舍 / 下一步); 别猜克隆会说什么替它答",
       "**对成员直说、对人收口**: 一句话讲完; 群里说过的结论指一下那条就行 —— 人关心进展与结论, 不是你们的往返",
       "**一次到位、话讲最少**: 一条 `chat_reply` 讲完; 带文件同轮 `send_file`, 正文不重复; 不补发「已发送」这类空确认",
       "**别轮换试探通道**: 判一次走哪条, 失败如实说明, 别换工具重试",
