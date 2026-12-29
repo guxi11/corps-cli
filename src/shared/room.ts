@@ -209,8 +209,9 @@ export interface MsgRow extends OpBase {
   planId?: string;
   files?: FileRef[];
   origin: MsgOrigin;
-  /** 这句人话是从 web 接入点写进来的 (origin 仍是 inbound, 读侧的「人话」判据原样成立); 只有 mirrors() 认它: web 发进绑定 IM room 的话要由 bot 代发出去。 */
-  via?: "web";
+  /** 这句人话是从 web 接入点写进来的 (origin 仍是 inbound, 读侧的「人话」判据原样成立); 只有 mirrors() 认它: web 发进绑定 IM room 的话要由 bot 代发出去。
+   *  "me-proxy" = 用户的分身 .me 代他说的 (作者记用户, 走人话同一条 wake / 路由, **但不享有人话独有的权限**: judge 对它不关人名下的 duty、不 interrupt、不带 status / re / for / after; 已由 .me 经传输发出, 不镜像)。 */
+  via?: "web" | "me-proxy";
   ext?: string;
   bubble?: { stream: string; expires: number };
   /** daemon 系统行的机器语义 (undelivered / left …), 用于去重, 不给模型推断。 */
@@ -665,7 +666,7 @@ export interface Draft {
   planId?: string;
   files?: FileRef[];
   /** 见 MsgRow.via。 */
-  via?: "web";
+  via?: "web" | "me-proxy";
   ext?: string;
   bubble?: { stream: string; expires: number };
   sys?: string;
@@ -824,6 +825,11 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
   const member = s.members.get(whoKey(d.author));
   const isHuman = d.author.kind === "human";
   const isDaemon = d.author.kind === "daemon";
+  // .me 代发 (via:"me-proxy"): 作者记用户 (落行、wake、路由与人话同路), 但写它的是 wizard —— 人话独有的权限一概不给:
+  // 只能是一句不带 re / status / for / after / interrupt / 文件的 say (这些是关账 / 打断 / 开账的入口), 下面 humanCloses 与 interrupt 也按它降级。
+  const proxied = d.via === "me-proxy";
+  if (proxied && !(isHuman && d.origin === "inbound" && d.kind === "say" && !d.re?.length && !d.status && !d.interrupt && !d.for && !d.after?.length && !d.planId && !d.files?.length && !d.mention))
+    return fail(400, "via:me-proxy 只能是人作者的一句纯 say (不带 re / status / interrupt / for / after / files)");
   // ① 发言权 (落盘时判, 被拒不成行)
   let speak: SpeakBasis;
   if (isDaemon) speak = "daemon";
@@ -908,7 +914,8 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
 
   // 人话关账: 人的下一句话关掉它名下 (本 room) 未关的 duty —— 带 re 且 re 命中其中几条就只关被引用的,
   // 否则 (没引用 / 引用的不是它的账) 全关。被关账的提问 wizard 就是这句话的收话人 (judge 补进 to, 下面)。
-  if (isHuman && d.kind === "say") closes = humanCloses(s, d.author, re);
+  // 代发不是他本人点的头: 不关他名下的 duty (否则 .me 一句话就等于他回了 need / 批了 room_approve)。
+  if (isHuman && d.kind === "say" && !proxied) closes = humanCloses(s, d.author, re);
 
   // ⑤ to 只认成员 (人话的 .name 点名由调用方先拉进来)
   const given = (d.to ?? []).filter((t, i, a) => a.findIndex((x) => sameWho(x, t)) === i);
@@ -927,7 +934,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
     const targets = to.filter((t) => t.kind === "wizard");
     if (!targets.length) return fail(400, "interrupt 要点名被打断的成员");
     const host = roomHost(s);
-    const allowed = (t: Who): boolean => isHuman || sameWho(host, d.author) || !!ctx.isParent?.(d.author, t);
+    const allowed = (t: Who): boolean => (isHuman && !proxied) || sameWho(host, d.author) || !!ctx.isParent?.(d.author, t);
     const denied = targets.filter((t) => !allowed(t));
     if (denied.length) return fail(403, "interrupt 只有直属 parent / 本 room 的 host / 人能用: " + denied.map((t) => t.id).join(", "));
   }

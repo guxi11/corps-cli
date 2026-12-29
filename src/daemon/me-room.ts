@@ -19,7 +19,7 @@
 //   ③ 用户 id 无损进 room / target (meUser 可逆编码, 不再被 normalizeTag 截成 32 字符)。
 import { dirname } from "node:path";
 import { DAEMON, whoKey, type Draft, type FileRef, type MsgRow, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
-import { allNames, keyOf, normalizeTag } from "../shared/session-label.js";
+import { allNames, keyOf, nameTokenRe, normalizeTag, unlinkTags } from "../shared/session-label.js";
 import { dmRoomOfUser, meUser, unmeUser } from "../shared/user-id.js";
 import type { MarkdownDialect } from "../shared/transport.js";
 import { roomBubble } from "./message-format.js";
@@ -165,6 +165,17 @@ export const meChannelSay = (
 /** 代发头标: 纯文本 `[.me 代发]` —— 不用旁注样式 (斜体), 各方言一致; 群里的人靠它分得出这句是分身代发。
  *  (人 z 经 .me 单聊消息 48: 品牌 emoji 回复头只属于「回复」, 代发不带。) */
 export const proxyHead = (): string => "[" + ME_PROXY_LABEL + "]";
+/** 代发正文开头点的那个 `.name` (没点名 = ""): 与入站 parseTag 同一把尺子 (只认开头一个)。 */
+export const proxyAddressee = (text: string): string => {
+  const m = nameTokenRe().exec(unlinkTags(text).replace(/^[\s\u200b-\u200d\u2060\ufeff]+/u, ""));
+  return m && m.index === 0 ? (m[2] ?? "") : "";
+};
+/** 代发要落进目标 room 账本的那一行 (作者记用户, via:"me-proxy" —— judge 据此把人话独有的权限降级; 正文就是发出去的那段 (带头标), `ext` = 发出消息的传输 id)。
+ *  `to` 只放**已在座**的被点名成员: .me 不能借点名把别的成员拉进用户所在的 room。 */
+export const proxyRow = (user: string, text: string, sentId: string | undefined, to: Who | undefined): Draft => ({
+  author: { kind: "human", id: user }, kind: "say", text: proxyBody(text), origin: "inbound", via: "me-proxy",
+  ...(sentId ? { ext: sentId } : {}), ...(to ? { to: [to] } : {}),
+});
 /** 代发正文 = 头标 + 原文: **没有品牌 emoji 回复头** (调用方直接交 registry.send, 不过 roomBubble; 无头的正文 withMessageFooter 原样放过, 所以也没有署名尾链接)
  *  也**没有尾注** (人 z 消息 46: 代发就是直接代他说话; `（独立会话）` 尾注只留给 me-room / 单聊里的回复)。 */
 export const proxyBody = (text: string): string => proxyHead() + " " + text.trim();

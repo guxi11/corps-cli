@@ -183,10 +183,10 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
   // ── 准入 ──
   const selfAllowOf = (i: Issuer): string[] => allowFromOf(deps.cfg(), i.transport, i.account);
   const principalAllowed = (i: Issuer): boolean => selfAllowed(i, selfAllowOf(i));
-  // 契约 §4.4(b): 只认「此人在 IM 里亲口说过话」—— 以人作者身份落的 inbound 行, 且不是他自己从 web 发的 (via:"web")。
+  // 契约 §4.4(b): 只认「此人在 IM 里亲口说过话」—— 以人作者身份落的 inbound 行, 且不是他自己从 web 发的 (via:"web") 也不是 .me 代他发的 (via:"me-proxy": 代发不是他亲口, 不能给他在这个 room 的 web 写权)。
   // **不认「是成员」**: host wizard 能 room_invite 任意 human 入座, 成员资格不是他在这个 IM 里出现过的证据。
   const appearedIn = (s: RoomState | undefined, human: string): boolean =>
-    !!s && s.msgs.some((m) => m.author.kind === "human" && m.author.id === human && m.origin === "inbound" && m.via !== "web");
+    !!s && s.msgs.some((m) => m.author.kind === "human" && m.author.id === human && m.origin === "inbound" && m.via !== "web" && m.via !== "me-proxy");
 
   const reqFor = (i: Issuer, room: string, text: string, isContainer: boolean): WriteReq => {
     const web = isWebRoom(room);

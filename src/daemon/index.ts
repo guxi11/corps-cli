@@ -77,7 +77,7 @@ import { createWebTransport } from "./transport/web/index.js";
 import { isWebRoom, webShownTitle } from "../shared/web-room.js";
 import { createWebChat, receiptFor, type WebChat } from "./web-chat.js";
 import { cardPortOfRegistry } from "./card-port.js";
-import { openSilentPlaceholder, type CardAction, type InboundSink, type ReplyHandle } from "../shared/transport.js";
+import { openSilentPlaceholder, type CardAction, type InboundSink, type ReplyHandle, type SendResult } from "../shared/transport.js";
 import { resolveInboundRoom } from "./inbound-room.js";
 import { makeCardHandler, makeAskHandler, makeAskActionHandler } from "./ask.js";
 import { drainForReload, getPending, listPending } from "./pending.js";
@@ -111,7 +111,7 @@ import { selectTidy, tidyLeaveOps } from "./room-tidy.js";
 import { createRoomHub, type RoomHub } from "./room-hub.js";
 import { createExternal, type ExternalGateway } from "./external.js";
 import { extLabel, extNameOf, extReceptionTagOf, extReceptionTargetOf, receptionDenial } from "../shared/external.js";
-import { dmRoomOfUser, draftText, ensureMeRoom, isMeRoom, latestSaidOf, meChannelSay, meRoomId, meRowMirror, meScopeOf, meUserOf, meUserOfTarget, meWorkspaceOf, proxyBody, proxyVerdict, sentText, userInRoom } from "./me-room.js";
+import { dmRoomOfUser, draftText, ensureMeRoom, isMeRoom, latestSaidOf, meChannelSay, meRoomId, meRowMirror, meScopeOf, proxyAddressee, proxyRow, meUserOf, meUserOfTarget, meWorkspaceOf, proxyBody, proxyVerdict, sentText, userInRoom } from "./me-room.js";
 import { autoAdhocTarget } from "./room-auto-adhoc.js";
 import { checkRoomTarget, seatThenAppend, type SeatResult } from "./room-spawn.js";
 import {
@@ -500,14 +500,18 @@ const main = async (): Promise<void> => {
   const chatIdOf = (t: string): string => baseOfKey(t).replace(/^(user|chat|group):/, "");
   /** 一段 markdown 发进 `base` 这个聊天, 返回送出与否。registry 认得出地址的 (企微群 / 单聊 / 帖子) 走 of(room).send ——
    *  footer / 空消息 gate / 记账 / 等连接都在它的 chat-gate 中间件里; 认不出的 (微信 chat:wx_…, 没有适配器) 退回 client (微信分流补丁在它里面)。 */
+  /** 经 registry 发一段正文, 把传输的回包 (含发出消息的原生 id) 带回: 代发要拿 id 挂 ack / 当账本行的 ext。没有 registry 地址 → undefined。 */
+  const sendViaRegistry = async (base: string, markdown: string): Promise<SendResult | undefined> => {
+    const room = baseOfKey(base);
+    if (!registry.of(room)?.addrOf(room)) return undefined;
+    const r = await registry.send(room, { md: linkTags(base, markdown) });
+    if (!r.ok) log.warn({ room, reason: r.reason }, "chat notify failed");
+    return r;
+  };
   const sendChatText = async (base: string, markdown: string): Promise<boolean> => {
     const room = baseOfKey(base);
     const md = linkTags(base, markdown);
-    if (registry.of(room)?.addrOf(room)) {
-      const r = await registry.send(room, { md });
-      if (!r.ok) log.warn({ room, reason: r.reason }, "chat notify failed");
-      return r.ok;
-    }
+    if (registry.of(room)?.addrOf(room)) return (await sendViaRegistry(base, markdown))?.ok ?? false;
     const chatId = chatIdOf(base);
     try { await ws.client.sendMessage(chatId, { msgtype: "markdown", markdown: { content: md } }); return true; }
     catch (e) { log.warn({ chatId, err: errText(e) }, "chat notify failed"); return false; }
@@ -2372,10 +2376,33 @@ const main = async (): Promise<void> => {
               note: "还没发: 代发要用户授权, 草稿已给用户 (id " + v.row.id + "); 他回「发」之后用同一段文字再 chat_say 一次才会发出; 他要改就按他说的重写。别在他确认前重试。" });
             return;
           }
-          const sent = await sendChatText(rr.room, proxyBody(text)) /* 不过 roomBubble: 代发没有品牌回复头 */;
-          if (!sent) { json(res, 502, { ok: false, reason: "发不出去: " + roomLabel(rr.room) + " 的传输拒了 (见 daemon 日志 chat notify failed)" }); return; }
+          // 不过 roomBubble: 代发没有品牌回复头。
+          const sent = await sendViaRegistry(rr.room, proxyBody(text));
+          if (!sent?.ok) { json(res, 502, { ok: false, reason: "发不出去: " + roomLabel(rr.room) + " 的传输拒了 (见 daemon 日志 chat notify failed)" }); return; }
+          // 入账: 发出去之后再落一行 (ext = 传输的消息 id), 与人话同一条 wake / 路由 / ack —— 否则成员听不见、也没有「处理中」记号。
+          // via:"me-proxy" 让 judge 把人话独有的权限降级 (见 judge); 点名只认已在座的成员 (不借点名拉人进群)。
+          const named = proxyAddressee(text) ? wizardStore()?.byName(proxyAddressee(text)) : undefined;
+          const namedWho: Who | undefined = named?.uid ? { kind: "wizard", id: named.uid } : undefined;
+          const to = namedWho && st.members.has(whoKey(namedWho)) ? namedWho : undefined;
+          const landed = hub.append(rr.room, proxyRow(meUser, text, sent.msgId, to));
+          if (!landed.ok) log.warn({ mod: "room", room: rr.room, reason: landed.reason }, "me: 代发已发出但落账被拒 (成员不会被唤醒)");
+          else if (!landed.duplicate) {
+            postNameTrigger?.(rr.room);
+            const tr = registry.of(rr.room);
+            const replier = replierTargetOf({ to: landed.row.to, host: (() => { const s1 = roomState(rr.room); return s1 ? roomHost(s1) : undefined; })(),
+              targetOf: (uid) => wizardStore()?.byUid(uid)?.target, fallback: rr.room });
+            // 「处理中」记号: 飞书 = 给刚发出的这条加 reaction (成员答复时摘); 没有 ack 的传输不挂。
+            if (tr && sent.msgId && heldWindowOf({ transport: tr.id, ...(tr.account ? { account: tr.account } : {}), data: {} }) !== undefined) {
+              const expires = Date.now() + (heldWindowOf({ transport: tr.id, ...(tr.account ? { account: tr.account } : {}), data: {} }) ?? 0);
+              hangBubble?.({ msgid: sent.msgId, room: rr.room, row: landed.row.id, handle: { transport: tr.id, ...(tr.account ? { account: tr.account } : {}), data: { messageId: sent.msgId } }, principal: replier, expires });
+            }
+            if (!bridge.hasMirrorTarget(replier) && wizardStore()) {
+              const store = wizardStore()!;
+              void bridge.newSession(replier, settleName(store, chatNameOf(cfg, replier), replier) || replier, { silent: true }).catch(() => undefined);
+            }
+          }
           hub.append(meRoom, { author: me, kind: "say", text: verdict.draft ? sentText(verdict.draft, roomLabel(rr.room), text) : "→ " + roomLabel(rr.room) + " (免确认): " + text, origin: "tool" }, {}, { noMirror: true });
-          json(res, 200, { ok: true, room: rr.room, spoken: true, note: "已作为你用户的分身代发到 " + roomLabel(rr.room) + " (带「.me 代发」头标; 不进那个 room 的账本, me-room 留了记录)" });
+          json(res, 200, { ok: true, room: rr.room, spoken: true, note: "已作为你用户的分身代发到 " + roomLabel(rr.room) + " (带「[.me 代发]」头标; 与他本人开口同路: 进该 room 账本 (作者记用户, via:me-proxy, 不享人话独有权限), 点名 / host 会被唤醒; me-room 也留了记录)" });
           return;
         }
       }
