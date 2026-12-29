@@ -1551,7 +1551,7 @@ button.du-pill { cursor: pointer }
 .ci .t.has-mem { display: flex; align-items: baseline }
 .ci .t.has-mem > .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .ci .ci-mem { flex: 0 0 auto; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: inherit }
-.ci .ci-sep { flex: none; margin: 0 -.12em 0 -.3em; font-weight: 400; color: var(--mute) }   /* 全角「：」两侧自带约 .3em 空白, 往里收一收才贴得上领地名 */
+.ci .ci-sep { flex: none; margin: 0 -.3em 0 -.3em; font-weight: 400; color: var(--mute) }   /* 全角「：」两侧自带约 .3em 空白, 往里收一收才贴得上领地名 */
 .ci.st-done .ci-mem { opacity: .85 }
 
 /* 系统 / 定时提醒 (corps 写的行, .by-sys): 默认折成一行安静的小字 (尾部 ▾), 点气泡展开; 重复的提醒文案不再和人的汇报同权重。 */
