@@ -2452,15 +2452,19 @@
   };
   var debtGroup = function (title, tip, items, total, mk, empty) {
     return '<div class="cx-sec"><h3 class="cx-sh" title="' + esc(tip) + '">' + title + ' <b>' + total + '</b></h3>' +
-      (items.length ? '<div class="du-list">' + dutyCardsHTML(items.map(mk), { room: true }) + '</div>' : '<p class="cx-empty">' + empty + '</p>') +
+      (items.length ? '<div class="du-list">' + dutyCardsHTML(items.map(mk), { room: true }) + '</div>'
+        : '<p class="cx-empty cx-ok" title="' + esc(tip) + '"><span class="cx-ok-ic" aria-hidden="true">✓</span>' + empty + '</p>') +
       (total > items.length ? '<p class="cx-more">另 ' + (total - items.length) + ' 条未列出</p>' : '') + '</div>';
   };
   var drawMemberPanel = function () {
     var w = D.wizard, me = safeName(w.name || w.id), ds = D.debts || { owes: [], owesTotal: 0, owed: [], owedTotal: 0 };
+    var owesT = ds.owesTotal || 0, owedT = ds.owedTotal || 0;
     // 成员身份只画一次 (右侧名片 rolebar); 这里不再重复头像 / 名字 / 状态卡, 只留正在做什么与账。
-    var html = wzDoing() +
-      debtGroup('欠的', '处理人是该成员、还没交代的账 (跨 room)', ds.owes || [], ds.owesTotal || 0, function (x) { return duOfDebt(x, true, me); }, '手上没有欠着的事') +
-      debtGroup('派出未收回的', '提问人是该成员、对方还没交代的账 (跨 room)', ds.owed || [], ds.owedTotal || 0, function (x) { return duOfDebt(x, false, me); }, '没有派出去还没收回的事');
+    // 两组都为 0: 合成一块正向「两清」状态, 不写两段灰字; 只有一组为 0 时该组仍留一句轻量正向提示。
+    var html = wzDoing() + (owesT === 0 && owedT === 0
+      ? '<div class="cx-sec"><div class="cx-clean" title="欠的 0 · 派出的 0"><span class="cx-clean-ic" aria-hidden="true">✓</span><span class="cx-clean-tx"><b>两清</b> · 手上没有未交代的事</span></div></div>'
+      : debtGroup('欠的', '处理人是该成员、还没交代的账 (跨 room)', ds.owes || [], owesT, function (x) { return duOfDebt(x, true, me); }, '没有欠着的事') +
+        debtGroup('派出的', '提问人是该成员、对方还没交代的账 (跨 room)', ds.owed || [], owedT, function (x) { return duOfDebt(x, false, me); }, '没有派出去的事'));
     if (putBody('member', html)) bindDutyJumps();
     return '';
   };

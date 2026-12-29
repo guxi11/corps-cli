@@ -1629,7 +1629,7 @@ try {
       heads: [...document.querySelectorAll("#gside .du-card .du-hd")].map((e) => e.textContent), rooms: document.querySelectorAll("#gside .du-card .du-rm").length, doing: (document.querySelector("#gside .wz-row.live") || {}).textContent || "",
       dupJob: !!document.querySelector("#gside .job, #gside .cx-job, #gside .facts"), states: [...document.querySelectorAll("#gside .du-card .du-pill")].map((p) => p.getAttribute("data-du") + ":" + p.querySelector(".du-w").textContent),
     }));
-    assert.deepEqual(mem.secs, ["欠的 1", "派出未收回的 1"], "成员模式两组: " + JSON.stringify(mem));
+    assert.deepEqual(mem.secs, ["欠的 1", "派出的 1"], "成员模式两组: " + JSON.stringify(mem));
     assert.equal(await mp.evaluate(() => document.querySelectorAll("#gside section").length), 0, "成员模式同样不用 <section>");
     assert.deepEqual(mem.heads, ["bob：整理文档", "bob：查一下配置"], "member 名在事项前面, 冒号分隔: " + JSON.stringify(mem));
     assert.equal(mem.rooms, 0, "成员卡不展示 room / workspace 名");
@@ -1645,12 +1645,24 @@ try {
     await mp.click("#rb-more");
     await mp.click('#gside .du-card[data-du-card="aa000001.3"] .du-main');
     await mp.waitForFunction((g) => document.querySelector('.rv-msg[data-id="aa000001.3"].hit') && /room=/.test(location.search) && decodeURIComponent(location.search).includes(g), G, { timeout: 5000 });
-    // 空组写一句空态, 不留白。
+    // 两组都为 0: 合成一块「两清」正向状态, 不写两段灰字; 只有一组为 0 时该组写一句淡绿对勾提示。
     globalThis.__debts = { owes: [], owesTotal: 0, owed: [], owedTotal: 0 }; globalThis.__doing = undefined;
     await mp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
-    await mp.waitForSelector("#gside.ctx-member .cx-empty", { timeout: 5000 });
-    const empties = await mp.evaluate(() => [...document.querySelectorAll("#gside .cx-empty")].map((e) => e.textContent));
-    assert.deepEqual(empties, ["现在没在做事", "手上没有欠着的事", "没有派出去还没收回的事"], "空态各写一句: " + JSON.stringify(empties));
+    await mp.waitForSelector("#gside.ctx-member .cx-clean", { timeout: 5000 });
+    const empties = await mp.evaluate(() => ({
+      empties: [...document.querySelectorAll("#gside .cx-empty")].map((e) => e.textContent),
+      clean: [...document.querySelectorAll("#gside .cx-clean")].map((e) => e.textContent),
+      secs: document.querySelectorAll("#gside .cx-sh").length,
+    }));
+    assert.deepEqual(empties, { empties: ["现在没在做事"], clean: ["✓两清 · 手上没有未交代的事"], secs: 0 }, "双空 = 一块两清状态卡, 不再有两组标题: " + JSON.stringify(empties));
+    globalThis.__debts = { owes: [], owesTotal: 0, owed: [{ msg: "ee000001.1", room: G, roomLabel: "群G", title: "查一下配置", other: "bob", kind: "ask", at: T0 }], owedTotal: 1 };
+    await mp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
+    await mp.waitForSelector("#gside.ctx-member .du-card", { timeout: 5000 });
+    const one = await mp.evaluate(() => ({
+      secs: [...document.querySelectorAll("#gside .cx-sh")].map((h) => h.textContent.replace(/\s+/g, " ").trim()),
+      ok: [...document.querySelectorAll("#gside .cx-empty.cx-ok")].map((e) => e.textContent),
+    }));
+    assert.deepEqual(one, { secs: ["欠的 0", "派出的 1"], ok: ["✓没有欠着的事"] }, "只有一组为空: 该组仍是淡绿对勾提示: " + JSON.stringify(one));
     await mp.close();
     globalThis.__debts = undefined; globalThis.__doing = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined;
   }
