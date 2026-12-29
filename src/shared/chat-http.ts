@@ -54,6 +54,7 @@ import { laneDeps, type LaneDep } from "./lane-deps.js";
 import { buildDutyBoard, loadCut, roomWorthLoading, whoOfRef, type BoardCard } from "./duty-board.js";
 import { activeLine, activityLine, currentTurnByTarget, digestTurn, stepsOf } from "./turn-digest.js";
 import { debtsOf, enrichBoard, lateOracle, msgDecorator, type TurnReader } from "./duty-enrich.js";
+import { dutyGraphOf } from "./duty-graph.js";
 import { foldWebPairs, mergedHistory } from "./web-pair.js";
 import { STALE_MS } from "./duty-tree.js";
 import { chatScript, chatStyles, chatVendor, renderChatPage } from "./chat-render.js";
@@ -604,7 +605,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         schedules,
         stats: roleStats(records, role, now, span),
         charter: charterBrief(ticketRecords(store.list(), ticket), role),
-        ...(uid && states.length ? { debts: debtsOf(states, uid, n, late) } : {}),
+        ...(uid && states.length ? { debts: debtsOf(states, uid, n, late), graph: dutyGraphOf(states, uid, n, now, late) } : {}),
         // 此刻在做什么: 只给在跑的 (busy) —— 空闲的 wizard 没有「正在」。
         ...(uid && fact?.busy ? ((): { doing?: unknown } => { const d = turnReader(records, f).liveOf(uid); return d ? { doing: { ...d.line, dg: d.dg, since: d.since, ...(d.turn ? { turn: d.turn } : {}) } } : {}; })() : {}),
         ...(landingRoom ? { landingRoom } : {}),

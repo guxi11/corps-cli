@@ -2153,6 +2153,7 @@
     doing: { word: '进行中', hint: '球在处理人手里, 正在做' },
     wait: { word: '等', hint: '球在人手里: 处理人是人, 或成员反问了人' },
     peer: { word: '等', hint: '球在同伴手里: 处理人反问了提问方, 等对方回话' },
+    queue: { word: '排队中', hint: '前置 (after) 还没交代, 暂未轮到' },
     late: { word: '逾期', hint: '处理人这条账已久无动静 (按催办口径, 由服务端判定)' },
     ok: { word: '已交代', ic: '✓', hint: '处理人已 done 关账' },
     passed: { word: '无需答复', ic: '⊘', hint: '处理人以 passed 关账: 这件事无需答复 (不算交付)' },
@@ -2166,6 +2167,7 @@
     if (!o.open) return o.status === 'canceled' ? 'off' : o.status === 'passed' ? 'passed' : 'ok';
     var b = o.ball;
     if (b && b.who && b.who.kind === 'human') return 'wait';
+    if (o.blocked) return 'queue';
     if (o.late) return 'late';
     return b ? 'peer' : 'doing';
   };
@@ -2277,7 +2279,7 @@
     return out;
   };
   // 多个处理人时挑「最该被看到」的状态: 等人 → 逾期 → 等同伴 → 进行中。
-  var DU_RANK = ['wait', 'late', 'peer', 'doing', 'ok', 'passed', 'off'];
+  var DU_RANK = ['wait', 'late', 'peer', 'doing', 'queue', 'ok', 'passed', 'off'];
   var GEAR_SVG = '<svg class="rv-gear" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v1.8M8 12.6v1.8M1.6 8h1.8M12.6 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3"/></svg>';
   // 过程入口: 头行里的次要元素 (inHead: 与时间同字号同灰度, 无图标, hover 才加深 / 下划线); 没头行的合并句 (cont) 才退回独占一行的老样子。
   var dgLine = function (m, inHead) {
@@ -2569,17 +2571,118 @@
         : '<p class="cx-empty cx-ok" title="' + esc(tip) + '"><span class="cx-ok-ic" aria-hidden="true">✓</span>' + empty + '</p>') +
       (total > items.length ? '<p class="cx-more">另 ' + (total - items.length) + ' 条未列出</p>' : '') + '</div>';
   };
-  // 右栏的 Plans 段: 成员名下还在进行 / 暂停的 plan (只读, 数据 = 名册快照 + 名片, 与日程栏同源); 每个 plan 一张小卡 = 标题 · 进度 · 任务清单 (状态徽标 + 「← 前置」), 点标题进完整 DAG。
+  // ── 右栏的 duty 依赖图 (DAG) ──
+  // 数据 = 名片的 graph (服务端 dutyGraphOf: 节点 = duty, 边 = for 血缘 / after 前置, 方向一律「等的人 → 被等的」; 已按 view-scope 裁过)。
+  // 排版: 节点是一摞卡片 (拓扑序, 等的人在前), 边走卡片左侧的「走线槽」—— 一个源一条竖线 (扇出共用), for 实线 / after 虚线, 箭头落在被等的卡上; 窄栏 / 窄屏同一套, 不另做。
+  // 欠的 / 派出的不分区: 卡右上角一枚小标 (欠 / 派), 别人的上下文账 (ctx) 淡一档、虚线框。筛选「未完成」(默认) / 「全部」(含近 7 天已交代)。
+  S.dagF = S.dagF || 'open';
+  var DAG_LANE = 8, DAG_PAD = 8;
+  // 拓扑序 (Kahn, 子树尽量紧挨着父); 环 (不该有) 的残余按时间补在末尾。edges 已只含可见节点。
+  var dagOrder = function (nodes, edges) {
+    var byId = {}, indeg = {}, out = {};
+    nodes.forEach(function (n) { byId[n.id] = n; indeg[n.id] = 0; out[n.id] = []; });
+    edges.forEach(function (e) { indeg[e.to]++; out[e.from].push(e.to); });
+    var byAt = function (a, b) { return byId[a].at - byId[b].at; };
+    var ready = nodes.filter(function (n) { return !indeg[n.id]; }).map(function (n) { return n.id; }).sort(byAt), seen = {}, order = [];
+    while (ready.length) {
+      var id = ready.shift();
+      if (seen[id]) continue;
+      seen[id] = 1; order.push(id);
+      var next = out[id].slice().sort(byAt).filter(function (c) { return --indeg[c] === 0; });
+      ready = next.concat(ready);
+    }
+    nodes.filter(function (n) { return !seen[n.id]; }).sort(function (a, b) { return a.at - b.at; }).forEach(function (n) { order.push(n.id); });
+    return order;
+  };
+  // 一个 (源, 边型) = 一条竖线, 跨 [源行, 最远的目标行]; 贪心分槽, 区间不相交 (端点也不相碰) 才共用一槽。
+  var dagLanes = function (order, edges) {
+    var row = {}; order.forEach(function (id, i) { row[id] = i; });
+    var groups = {};
+    edges.forEach(function (e) {
+      if (row[e.to] <= row[e.from]) return;
+      var k = e.from + '\0' + e.type, g = groups[k] || (groups[k] = { from: e.from, type: e.type, to: [], a: row[e.from], b: row[e.from] });
+      g.to.push(e.to); g.b = Math.max(g.b, row[e.to]);
+    });
+    var list = Object.keys(groups).map(function (k) { return groups[k]; }).sort(function (x, y) { return x.a - y.a || y.b - x.b; });
+    var ends = [];
+    list.forEach(function (g) {
+      var i = 0; while (i < ends.length && ends[i] >= g.a) i++;
+      ends[i] = g.b; g.lane = i;
+    });
+    return { groups: list, n: ends.length };
+  };
+  var duOfNode = function (n, me) {
+    var nid = n.holderWho ? nodeIdOf(n.holderWho) : '';
+    var o = { open: n.open, late: !!n.late, blocked: !!n.blocked, status: n.status, at: n.at, closedAt: n.closedAt, ball: n.ball || null, msg: n.msg, room: n.room, roomLabel: n.roomLabel, title: n.title, kind: n.kind,
+      askerName: n.asker, holderName: n.holder, holderNid: nid, down: [], after: [] };
+    if (n.role === 'owes') { o.onlyOther = true; o.otherName = n.asker; o.otherNid = ''; }
+    else if (n.role === 'owed') { o.onlyOther = true; o.otherName = n.holder; o.otherNid = nid; }
+    return o;
+  };
+  var DAG_ROLE = { owes: ['欠', '处理人是该成员: 它欠的账'], owed: ['派', '提问人是该成员: 它派出去的账'], ctx: ['', '上下文: 与这些账有血缘 / 前置关系, 但不归该成员'] };
+  var dagHTML = function (g, me) {
+    var all = g.nodes || [], open = all.filter(function (n) { return n.open; });
+    var nodes = S.dagF === 'open' ? open : all;
+    var vis = {}; nodes.forEach(function (n) { vis[n.id] = 1; });
+    var edges = (g.edges || []).filter(function (e) { return vis[e.from] && vis[e.to]; });
+    var seg = '<span class="dag-seg" role="group" aria-label="筛选">' + [['open', '未完成', open.length], ['all', '全部', all.length]].map(function (f) {
+      return '<button type="button" class="' + (S.dagF === f[0] ? 'on' : '') + '" data-dagf="' + f[0] + '" aria-pressed="' + (S.dagF === f[0]) + '">' + f[1] + ' <b>' + f[2] + '</b></button>';
+    }).join('') + '</span>';
+    var hd = '<h3 class="cx-sh" title="duty 依赖图: 卡 = 一条账, 线 = 谁在等谁">依赖图' + seg + '</h3>';
+    if (!nodes.length) return '<div class="cx-sec">' + hd + '<div class="cx-clean"><span class="cx-clean-ic" aria-hidden="true">✓</span><span class="cx-clean-tx">' + (S.dagF === 'open' ? '<b>两清</b> · 手上没有未交代的事' : '近 7 天没有账') + '</span></div></div>';
+    var order = dagOrder(nodes, edges), L = dagLanes(order, edges), byId = {};
+    nodes.forEach(function (n) { byId[n.id] = n; });
+    var cards = order.map(function (id) {
+      var n = byId[id], r = DAG_ROLE[n.role];
+      return '<div class="dag-n r-' + n.role + '" data-dag="' + esc(id) + '">' + (r[0] ? '<i class="dag-r" title="' + esc(r[1]) + '">' + r[0] + '</i>' : '') + duCard(duOfNode(n, me), {}) + '</div>';
+    }).join('');
+    var legend = '<p class="dag-lg" aria-hidden="true"><svg width="22" height="8"><path d="M0 4h22" class="dag-e"/></svg>血缘 (派出的子件) <svg width="22" height="8"><path d="M0 4h22" class="dag-e after"/></svg>前置 · 箭头指向被等的</p>';
+    var step = L.n > 6 ? 5 : DAG_LANE;
+    return '<div class="cx-sec">' + hd + legend + '<div class="dag" style="--dag-gut:' + (DAG_PAD * 2 + Math.max(L.n, 1) * step) + 'px" data-lanes="' + L.n + '">' +
+      '<svg class="dag-svg" aria-hidden="true"></svg>' + cards + '</div>' +
+      (g.truncated ? '<p class="cx-more">图已截断 (共 ' + g.total + ' 条, 只画最近的 ' + all.length + ' 条)</p>' : '') + '</div>';
+  };
+  // 走线: 等卡片排完再量 (卡高不定); 容器尺寸变了 (拖栏宽 / 窄屏 sheet 打开) 由 ResizeObserver 重画。
+  var dagDraw = function (el, L) {
+    var svg = el.querySelector('.dag-svg');
+    if (!svg || !el.offsetHeight) return;
+    var step = L.n > 6 ? 5 : DAG_LANE, gut = DAG_PAD * 2 + Math.max(L.n, 1) * step, top = {}, H = el.offsetHeight;
+    el.querySelectorAll('.dag-n').forEach(function (c) { top[c.getAttribute('data-dag')] = c.offsetTop; });
+    var y = function (id) { return top[id] + 17; };
+    var xOf = function (lane) { return gut - DAG_PAD - lane * step; };
+    var p = '<defs><marker id="dag-ah" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0.5 6 3 0 5.5z" class="dag-ah"/></marker></defs>';
+    L.groups.forEach(function (g) {
+      var x = xOf(g.lane), cls = 'dag-e' + (g.type === 'after' ? ' after' : '');
+      p += '<path class="' + cls + '" d="M' + x + ' ' + y(g.from) + 'V' + Math.max.apply(null, g.to.map(y)) + '"/>' +
+        '<path class="' + cls + '" d="M' + x + ' ' + y(g.from) + 'H' + (gut - 2) + '"/><circle class="dag-dot" cx="' + x + '" cy="' + y(g.from) + '" r="2.2"/>' +
+        g.to.map(function (t) { return '<path class="' + cls + '" d="M' + x + ' ' + y(t) + 'H' + (gut - 1) + '" marker-end="url(#dag-ah)"/>'; }).join('');
+    });
+    svg.setAttribute('width', gut); svg.setAttribute('height', H); svg.innerHTML = p;
+  };
   var drawMemberPanel = function () {
     var w = D.wizard, me = safeName(w.name || w.id), ds = D.debts || { owes: [], owesTotal: 0, owed: [], owedTotal: 0 };
-    var owesT = ds.owesTotal || 0, owedT = ds.owedTotal || 0;
+    var owesT = ds.owesTotal || 0, owedT = ds.owedTotal || 0, g = D.graph;
     // 成员身份只画一次 (右侧名片 rolebar); 这里不再重复头像 / 名字 / 状态卡, 只留正在做什么与账。
-    // 两组都为 0: 合成一块正向「两清」状态, 不写两段灰字; 只有一组为 0 时该组仍留一句轻量正向提示。
-    var html = wzDoing() + (owesT === 0 && owedT === 0
-      ? '<div class="cx-sec"><div class="cx-clean" title="欠的 0 · 派出的 0"><span class="cx-clean-ic" aria-hidden="true">✓</span><span class="cx-clean-tx"><b>两清</b> · 手上没有未交代的事</span></div></div>'
-      : debtGroup('欠的', '处理人是该成员、还没交代的账 (跨 room)', ds.owes || [], owesT, function (x) { return duOfDebt(x, true, me); }, '没有欠着的事') +
-        debtGroup('派出的', '提问人是该成员、对方还没交代的账 (跨 room)', ds.owed || [], owedT, function (x) { return duOfDebt(x, false, me); }, '没有派出去的事'));
-    if (putBody('member', html)) bindDutyJumps();
+    // 新 daemon 给 graph = 依赖图; 老 daemon 没有 graph 时退回「欠的 / 派出的」两组卡。
+    var html = wzDoing() + (g && g.nodes && g.nodes.length ? dagHTML(g, me)
+      : owesT === 0 && owedT === 0
+        ? '<div class="cx-sec"><div class="cx-clean" title="欠的 0 · 派出的 0"><span class="cx-clean-ic" aria-hidden="true">✓</span><span class="cx-clean-tx"><b>两清</b> · 手上没有未交代的事</span></div></div>'
+        : debtGroup('欠的', '处理人是该成员、还没交代的账 (跨 room)', ds.owes || [], owesT, function (x) { return duOfDebt(x, true, me); }, '没有欠着的事') +
+          debtGroup('派出的', '提问人是该成员、对方还没交代的账 (跨 room)', ds.owed || [], owedT, function (x) { return duOfDebt(x, false, me); }, '没有派出去的事'));
+    if (putBody('member', html)) {
+      bindDutyJumps();
+      gbody.querySelectorAll('[data-dagf]').forEach(function (b) { b.onclick = function () { S.dagF = b.getAttribute('data-dagf'); renderGraphSide(); }; });
+      var dag = gbody.querySelector('.dag');
+      if (gbody._ro) { gbody._ro.disconnect(); gbody._ro = null; }
+      if (dag) {
+        var nodes = (S.dagF === 'open' ? g.nodes.filter(function (n) { return n.open; }) : g.nodes), vis = {};
+        nodes.forEach(function (n) { vis[n.id] = 1; });
+        var edges = g.edges.filter(function (e) { return vis[e.from] && vis[e.to]; }), order = dagOrder(nodes, edges), L = dagLanes(order, edges);
+        var draw = function () { dagDraw(dag, L); };
+        draw();
+        if (window.ResizeObserver) { gbody._ro = new ResizeObserver(draw); gbody._ro.observe(dag); }
+      }
+    }
     return '';
   };
   // 壳: 决定画不画、画哪种、收没收起; 内容由各模式的 draw* 写进 #cx-body。
@@ -4276,7 +4379,7 @@
   var applyCard = function (r) {
     D.wizard = r.role; D.uid = r.uid || ''; D.ledger = r.ledger !== false;
     D.schedules = r.schedules || []; D.charterBrief = r.charter || null; D.stats = r.stats || null;
-    D.debts = r.debts || null; D.doing = r.doing || null;
+    D.debts = r.debts || null; D.graph = r.graph || null; D.doing = r.doing || null;
     D.sessions = r.sessions || []; D.at = r.at; D.recvAt = Date.now(); D.cardRole = D.role; S.cardAt = Date.now();
   };
   var loadCard = function () {
