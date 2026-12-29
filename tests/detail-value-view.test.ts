@@ -1,7 +1,7 @@
 // 详情页工具正文: input / output / input raw / output raw 的分区与递归值视图 (raw 落在最后)。
 // 契约是「人读的那份」—— 换行照换、JSON 字符串拆开、原文另留一份 raw。
 import assert from "node:assert/strict";
-import { renderToolBody } from "../src/shared/detail-render.js";
+import { renderToolBody, renderTurnGroup } from "../src/shared/detail-render.js";
 import type { TurnDetailRecord, TurnItem } from "../src/shared/detail-store.js";
 
 const code = [
@@ -42,6 +42,20 @@ assert.match(plain, /<summary>output<\/summary>/);
 assert.ok(!plain.includes("class=\"vt-flag\""), "非 JSON 结果不该有 json 角标");
 assert.ok(!plain.includes("<summary>output raw</summary>"), "非 JSON 结果不该重复一份 raw");
 assert.ok(plain.includes("hello\nworld"), "非 JSON 结果按原文显示");
+
+// REPL 带 description: 摘要行只显示 description; 展开后 description 是主区块, code 收在折叠块里。
+const described: Extract<TurnItem, { t: "tool_use" }> = { ...use, toolInput: { description: "跑一下检查", code } };
+const describedRecord: TurnDetailRecord = {
+  kind: "turn", id: "t3", createdAt: 1, updatedAt: 2, closed: true,
+  target: "user:admin", items: [described, { t: "tool_result", toolUseId: "u1", body: "ok\n", ts: 3 }],
+};
+const describedHtml = renderToolBody(describedRecord, "u1")!;
+assert.match(describedHtml, /<section><h2><span[^>]*>跑一下检查<\/span><\/h2><details><summary>code<\/summary>/,
+  "description 应作为主区块, code 收进折叠块");
+assert.ok(!/<details open><summary>code<\/summary>/.test(describedHtml), "code 默认折叠");
+const describedTurn = renderTurnGroup(describedRecord, 10).html;
+assert.match(describedTurn, /class="tool-arg">\(跑一下检查\)</, "摘要行优先显示 description");
+assert.ok(!describedTurn.includes("mcp_corps.delegate"), "摘要行不铺开 code");
 
 // 没结果: 明说尚未捕获, 不留空区块。
 const none = renderToolBody({ kind: "turn", id: "t2", createdAt: 1, updatedAt: 2, closed: false, target: "user:admin", items: [use] }, "u1")!;

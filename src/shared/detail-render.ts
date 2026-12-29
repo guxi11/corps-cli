@@ -322,6 +322,18 @@ const renderBashCommand = (input: unknown): string => {
   return `<section><h2>command${subtitle}</h2><pre><code>${highlightCode(cmd, "bash")}</code></pre></section>`;
 };
 
+/** REPL / PTC 外壳的入参 (description + code): description 是人写的那句「这次调用在干嘛」, 优先摆出来;
+ *  code 是大段脚本, 收进折叠块, 点开才看。没有 description / code 时返回空, 退回通用 input 视图。 */
+const renderReplInput = (toolName: string, input: unknown): string => {
+  if (!/^(?:functions[._])?(?:exec|REPL)$/.test(toolName)) return "";
+  const i = objOf(input);
+  const code = typeof i.code === "string" ? i.code : "";
+  const desc = typeof i.description === "string" ? i.description.trim() : "";
+  if (!code || !desc) return "";
+  return `<section><h2><span style="color:#1f2328;text-transform:none;letter-spacing:0">${escHtml(desc)}</span></h2>` +
+    `<details><summary>code</summary><pre><code>${highlightCode(code, "javascript")}</code></pre></details></section>`;
+};
+
 const CAT_N_RE = /^\s*(\d+)\t(.*)$/;
 const renderReadContent = (text: string, filePath: string): string => {
   const lang = langFromPath(filePath);
@@ -367,7 +379,8 @@ const renderToolPage = (r: ToolDetailRecord): string => {
   const diffBlocks = extractDiffBlocks(r.toolName, r.toolInput);
   const diffSection = diffBlocks.map(renderDiffBlock).join("");
   const bashCommandHtml = isBash ? renderBashCommand(r.toolInput) : "";
-  const hasPrimary = diffBlocks.length > 0 || bashCommandHtml || readResultHtml;
+  const replInputHtml = renderReplInput(r.toolName, r.toolInput);
+  const hasPrimary = diffBlocks.length > 0 || bashCommandHtml || readResultHtml || replInputHtml;
   const inputSection = hasPrimary
     ? `<section><details><summary>input</summary><pre><code>${inputJson}</code></pre></details></section>`
     : `<section><h2>input</h2><pre><code>${inputJson}</code></pre></section>`;
@@ -383,6 +396,7 @@ const renderToolPage = (r: ToolDetailRecord): string => {
 <header><h1><span class="accent">${escHtml(r.toolName)}</span></h1>${status}</header>
 <div class="meta">${metaParts.map(escHtml).join('<span class="sep">·</span>')}</div>
 ${bashCommandHtml}
+${replInputHtml}
 ${diffSection}
 ${inputSection}
 ${resultBlock}
@@ -668,7 +682,8 @@ const toolBody = (use: ToolUse, result: ToolResult | undefined): string => {
   const rawResult = result?.body ?? "";
   const readResultHtml = isRead && rawResult ? renderReadContent(rawResult, extractFilePath(use.toolInput)) : "";
   const diffResultHtml = rawResult && !isRead ? tryRenderUnifiedDiff(rawResult) : "";
-  const primary = [bashHtml, diffHtml, readResultHtml, diffResultHtml].filter(Boolean).join("");
+  const replHtml = renderReplInput(use.toolName, use.toolInput);
+  const primary = [replHtml, bashHtml, diffHtml, readResultHtml, diffResultHtml].filter(Boolean).join("");
   // input / output 各有两份: 人读的递归视图在前, 原文 (raw) 收在后面 —— 结构化会重排,
   // 键序 / 大整数 / ANSI 只有原文里还准。两块人读区块并排在前, 两份 raw 落在最末 ——
   // 不让 raw 夹在 input 与 output 中间打断阅读顺序。
@@ -1051,11 +1066,11 @@ export const renderToolBody = (r: TurnDetailRecord, toolUseId: string): string |
 const oneLineCompact = (input: unknown, max = 100): string => {
   if (input && typeof input === "object") {
     const o = input as Record<string, unknown>;
-    // REPL 一次调用的入参只有 description / code: 先摆给人读的那句 (这次调用在干嘛),
-    // 再摆代码本身 —— 两段各占一半预算, 谁短余量就落在对方身上, 最后整体再截一次。
+    // REPL 一次调用的入参只有 description / code: 摘要行只摆那句人话 (这次调用在干嘛),
+    // 大段 code 收进展开后的正文 —— 没有 description 才拿 code 顶一行。
     if (typeof o.code === "string" && o.code.trim() !== "") {
-      const desc = typeof o.description === "string" ? clipLine(o.description, Math.round(max / 2)) : "";
-      return clipLine([desc, clipLine(o.code, max)].filter(Boolean).join(" · "), max + Math.round(max / 2));
+      const desc = typeof o.description === "string" ? o.description.trim() : "";
+      return clipLine(desc || o.code, max);
     }
     const pick = o.command ?? o.file_path ?? o.path ?? o.pattern ?? o.url ?? o.query ?? o.prompt;
     if (typeof pick === "string") return clipLine(pick, max);

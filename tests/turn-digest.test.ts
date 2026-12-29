@@ -10,6 +10,13 @@ const use = (toolName: string, toolInput: unknown, ts: number, result?: string):
 };
 const S = 1000;
 
+{
+  // REPL / PTC 外壳: 过程步骤的参数摘要优先人写的 description, 没有才退回 code 首行。
+  const s1 = stepsOf(use("REPL", { description: "跑一下检查", code: "const r = await Bash({ command: 'ls' });" }, 0, "ok"))[0]!;
+  assert.equal(s1.target, "跑一下检查");
+  const s2 = stepsOf(use("REPL", { code: "const r = await Bash({ command: 'ls' });" }, 0, "ok"))[0]!;
+  assert.equal(s2.target, "const r = await Bash({ command: 'ls' });");
+}
 assert.equal(shortPath("/home/u/p/site/index.html"), "site/index.html");
 assert.equal(shortPath("README.md"), "README.md");
 

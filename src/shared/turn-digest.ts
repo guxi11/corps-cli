@@ -139,6 +139,10 @@ const targetOf = (e: ToolEvent): string => {
   if (n === "websearch") return clipLine(strOrEmpty(i.query), 40);
   if (n === "webfetch") return clipLine(strOrEmpty(i.url), 56);
   if (n === "toolsearch") return clipLine(strOrEmpty(i.query), 40);
+  // REPL / PTC 外壳: 优先人写的那句 description, 没有才退回脚本首行 (裁一行, 不铺开)。
+  if (/^(?:functions[._])?(?:exec|repl)$/.test(n)) {
+    return clipLine(strOrEmpty(i.description) || strOrEmpty(i.code), 56);
+  }
   return "";
 };
 
