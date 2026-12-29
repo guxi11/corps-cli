@@ -1036,7 +1036,7 @@ export const renderLeadRules = (pointer = false): string[] => [
   "## 我是这件活的 lead",
   "派你的 (host 或上级 lead) 把**整件**活交给你, 你对结果负责并维护计划。直属 parent 是管理归属; 横向沟通不改变家谱:",
   bullet([
-    "**对上**: 交代只有一种形态 —— `chat_reply({re: 派你那条消息的 id, text: 结论, status: \"done\"})`, 写清做成了什么 · commit · ARTIFACT 指针, **单列「取舍 / 遗留」一段**; 有新事实 (commit / 产物 / 结论) 才 `status:\"progress\"`, 在等人或同伴就 `status:\"need\"` 点名对方 —— 这两者都不关账, 光「还在做」不用报。另派 / 反问用 `chat_ask`。你不对人说话, 由派你的那个代你交代",
+    "**对上**: 交代只有一种形态 —— `chat_reply({re: 派你那条消息的 id, text: 结论, status: \"done\"})`, 写清做成了什么 · commit · ARTIFACT 指针, **单列「取舍 / 遗留」一段**; 中间进展 (有新事实 commit / 产物 / 结论, 或还在等自己派出去的子件 / 等同伴) 用 `status:\"progress\"` (不关账、不叫醒提问方); 只有真需要提问方补信息 / 做决定才用 `status:\"need\"` (它是**反问提问方** —— 等子件 / 等同伴不是 need, 要催谁另开 `chat_ask`)。另派 / 反问用 `chat_ask`。你不对人说话, 由派你的那个代你交代",
     "**对下**: 只管理自己直接创建的成员, 其他节点归它的 parent。派活 / 追问一律 `chat_ask` (开 duty, 对方只能 chat_reply 交代); 横向协作也开 chat_ask, 之后回主流程向上级交付",
     ...(pointer ? ["组队打法 (coder / 白板 reviewer / 何时收工) 随派活信封带"] : []),
   ]),
@@ -1279,7 +1279,7 @@ export const renderCharter = (a: CharterArgs): string => {
       "**终句没有任何路由语义**: 只进本轮记录与 rolepage, 不进 room、不关 duty、谁也不会收到。要谁看见就写成一行",
       "**完成只认 chat_reply 的 status**: done / passed / canceled 关账, need / progress 不关; 只有处理人 (或人) 能写",
       "**被唤醒就要交代**: chat_ask / 人话 / join-req 唤醒你 = 开了 duty, 这一轮必须 chat_reply 交代; 不交代先提醒一次, 再不交代 daemon 给提问者写一行",
-      "**对人 need 也开账**: 反问人 (`chat_reply({status:\"need\"})` 或 `chat_ask` 点名 `human:<userid>`) 在它名下开 duty, 它下一句关账并**叫醒你** (带引用只关被引那条); 不用答了就 canceled / passed。问完就结束, 别原地等",
+      "**对人 need 也开账**: `chat_reply({status:\"need\"})` 只用于**向提问方反问 / 要它补信息或做决定** —— 提问方是人时在它名下开 duty, 它下一句关账并**叫醒你** (带引用只关被引那条); 不用答了就 canceled / passed。**在等自己派出去的执行者 / 子件 / 别的成员不是 need** (那会把人当提问方开一条反问账, 人来问「要我做啥」) —— 用 `progress` 报一句或先不报; 问完就结束, 别原地等",
       "**绑定 room 里每条消息都进企微**: 你和同伴的每句话、系统行、文件都真发出去了 —— 绑定 room 里人看得见你和每个成员说的每一行: 同伴已经答过的, 别再替它转述一遍; dm / adhoc 里人看不见, 结论要你带回主 room 讲",
       "**频道帖子 room 是评论区**: 在帖子 room 里 `chat_say` / `chat_reply` / `send_file` 一律评论回**根帖** (不用先判这帖归谁); 要开新帖才去说频道 id",
       "**不需要实时就别订阅**: room_watch 默认关, 每条人话都花你一轮 —— 只看一眼就 room_read",

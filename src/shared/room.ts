@@ -934,6 +934,22 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
   const addressees = judgeAddressees(s, d, re, status, closes, ctx);
   const to = [...given, ...addressees.filter((a) => !given.some((t) => sameWho(t, a)))];
 
+  // need 的副作用要说清 (2026-12-27 实录): 对人 need 会在提问人名下开一条反问账、叫它回话 —— 模型常把
+  // need 当成「在等别人 / 子件」写, 人收到后反问「需要等我做啥?」。回包把开出的账讲明, 若确实在等自己
+  // 派出去的子件 (有 for 挂在所持 duty 上的未关子件) 点出来那不是 need, 并给出撤回写法。
+  if (!note && d.kind === "reply" && status === "need" && d.author.kind === "wizard") {
+    const humans = to.filter((t) => t.kind === "human");
+    if (humans.length) {
+      const nameOf = ctx.nameOf ?? ((w: Who) => w.id);
+      const held = openDuties(s).filter((x) => re.includes(x.msg) && holderMatches(s, x, d.author));
+      const kids = openDuties(s).filter((x) => x.for && held.some((h) => h.msg === x.for));
+      const kidNames = [...new Set(kids.map((k) => { const h = holderOf(s, k); return h ? nameOf(h) : ""; }).filter(Boolean))];
+      note = "need 已在 " + humans.map(nameOf).join(", ") + " 名下开了一条反问账 (人会收到、要回话) —— 若你只是在等自己派出去的执行者"
+        + (kidNames.length ? " (" + kidNames.join(", ") + ")" : " / 子件 / 别的成员") + ", 那不是 need: 那用 progress 或先不报; "
+        + "发错了可对这条回复的 id (回包 id) 再 chat_reply({status:\"canceled\"}) 撤回这条反问账。";
+    }
+  }
+
   // ⑥ interrupt 限权: 直属 parent / host / 人
   if (d.interrupt) {
     if (d.kind !== "ask" && d.kind !== "task" && d.kind !== "say") return fail(400, "interrupt 只用于 chat_ask / chat_say");

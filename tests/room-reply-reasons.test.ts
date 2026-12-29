@@ -113,4 +113,36 @@ for (const st of ["done", "passed", "canceled", "need", "progress"] as const) {
   const v = judge(s, { kind: "reply", re: [q.id], text: "插一句", origin: "tool", author: C }, { now: 3_000 });
   assert.ok(v.ok && v.row.status === undefined && v.note === undefined, "普通线程回复没有 note");
 }
+// ── 4. 对人 need 的回包 note (2026-12-27 实录: 等子件写成 need, 人收到反问「需要等我做啥?」): 说明开出的
+//    反问账、等子件时点名在等的执行者; 发错了可按回包 id canceled 撤回 ──
+{
+  const s = room("chat:wrX", [A, human]);
+  const h = say(s, { author: human, kind: "say", origin: "inbound", text: "查下 x" });
+  const v = tryJudge(s, { author: A, re: [h.id], status: "need", statusGiven: true, text: "要哪个分支?" });
+  assert.ok(v.ok, v.ok ? "" : v.reason);
+  if (v.ok) {
+    assert.match(v.note ?? "", /human:T1/, "note 点出在谁名下开了反问账: " + v.note);
+    assert.match(v.note ?? "", /反问账/);
+    assert.match(v.note ?? "", /progress/, "note 给出等子件该用的 status");
+    applyOp(s, v.row);
+    assert.equal(openDuties(s).filter((d) => d.kind === "need").length, 1, "确实开了反问账");
+  }
+  // 等子件: 派出去的子件 for 挂着所持 duty → note 点名它在等的执行者
+  const s2 = room("chat:wrY", [A, B, human]);
+  const h2 = say(s2, { author: human, kind: "say", origin: "inbound", text: "查下 y" });
+  say(s2, { author: A, kind: "task", to: [B], text: "去做 y", for: h2.id });
+  const v2 = tryJudge(s2, { author: A, re: [h2.id], status: "need", statusGiven: true, text: "等 .Bob" });
+  assert.ok(v2.ok, v2.ok ? "" : v2.reason);
+  if (v2.ok) {
+    assert.match(v2.note ?? "", /\.Bob/, "等子件时点名子件处理人: " + v2.note);
+    assert.match(v2.note ?? "", /canceled/, "告诉模型怎么撤回");
+    applyOp(s2, v2.row);
+    // 发错了: 按回包 id 回 canceled 撤回反问账 (不留一条开在人名下的账)
+    const undo = tryJudge(s2, { author: A, re: [v2.row.id], status: "canceled", statusGiven: true, text: "撤回" });
+    assert.ok(undo.ok, undo.ok ? "" : undo.reason);
+    if (undo.ok) applyOp(s2, undo.row);
+    assert.equal(openDuties(s2).filter((d) => d.kind === "need").length, 0, "canceled 撤回反问账");
+  }
+}
+
 console.log("room-reply-reasons ok");

@@ -40,9 +40,11 @@ export interface OverdueHit { duty: Duty; holder: Who; level: OverdueLevel; idle
 /** 不该被自动催 / 自动收账的 wizard (引导化身, 或未绑定群 / 误生幽灵房里的成员): 催它只会让它把同一个问题再问一遍。 */
 export type QuietWizard = (uid: string, room: string) => boolean;
 
-/** 提醒 / Stop hook 共用的「该写哪个 status」口径: progress 只给新事实, 等别人就 need 点名, 做完 done —— 不再有「还在做就报一句」。 */
+/** 提醒 / Stop hook 共用的「该写哪个 status」口径: 中途/等子件用 progress, need 只留给反问提问方, 做完 done。
+ *  旧文案「在等人或同伴就 need 点名对方」把「等派出去的执行者 / 等同伴」说成了 need —— 模型照写后
+ *  need 在提问人命下开了反问账, 人被叫去问「需要等我做啥」。 */
 export const STATUS_GUIDE =
-  "有新事实 (commit / 产物 / 结论) 才 status:\"progress\"; 在等人或同伴就 status:\"need\" 点名对方; 在等你派出去的子件就检查子件的 `for` 是否挂在这条上; 做完 done; 不做 canceled";
+  "有新事实 (commit / 产物 / 结论) 或还在等派出去的子件 / 别的成员时用 status:\"progress\" (不关账, 不叫醒提问方); need 只用于向提问方反问 / 要它补信息或做决定 (提问方是人时会在它名下开一条反问账、叫它回话 —— 等别人不是 need); 在等你派出去的子件就检查子件的 `for` 是否挂在这条上; 做完 done; 不做 canceled";
 
 export const DEFAULT_BACKOFF = 2;
 export const DEFAULT_MAX_REMINDS = 2;
