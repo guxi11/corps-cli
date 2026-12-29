@@ -339,6 +339,7 @@ const Approval = z.object({
   hookTimeoutSec: knob(z.number().int().positive().default(43210).describe("hook curl 的超时 (s), 须大于 longPollSec; 由 `corps sync` 写进 hook 环境"), { apply: "reload" }),
   longPollSec: z.number().int().positive().default(43200).describe("审批卡等待点击的上限 (s)"),
   sessionCacheMinutes: z.number().int().nonnegative().default(30).describe("同一会话重复调用沿用上次决定的分钟数"),
+  presenceHoldSec: z.number().int().min(0).max(300).default(15).describe("TTY 在场检测: 审批卡出卡前, 若人正坐在这个会话的 tmux pane 前 (有 client attach、该 pane 是屏幕当前 pane、且 N 秒内有键盘 / 鼠标操作), 先等这么多秒再推手机 —— 期间人走开 / 请求被了结 (Esc 打断、切 skip_all、窗口放行) 就立刻按新情况处理, 了结了的不再推; 等满照常发卡, hook 长轮询全程挂着, 卡不丢。attach 着但人走开 = 不算在场, 不延迟。只管工具审批卡 (含危险卡), 问答 / 计划卡不延迟。0 = 关 (一律立刻推)"),
   windowMinutes: z.number().int().nonnegative().default(600).describe("点「⏱ 窗口」后该会话自动放行的分钟数"),
   // 原生权限框代按成功后要不要逐条贴进聊天。默认 "off": 代按一个本来就判为非危险的确认
   // 是这套设置的默认姿态, 每按一次贴一条只是刷屏 (真危险走 manual 发红卡, 到不了代按)。

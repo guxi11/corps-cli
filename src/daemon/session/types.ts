@@ -281,6 +281,9 @@ export interface MirrorBridge {
    *  `answerNativeModal`. Approval uses it to decide whether the `.claude/**`
    *  guard can promise "card → we press the confirm for you". */
   hasLivePane: (sessionId: string) => boolean;
+  /** 人此刻在这个 session 的 tmux pane 前吗 (有 client attach、pane 是屏幕上的当前 pane、withinSec 秒内有操作)。
+   *  审批卡出卡前据此延迟推送 (approval.presenceHoldSec); 无 pane / headless / 读不出 = false。 */
+  humanAtTerminal: (sessionId: string, withinSec: number) => Promise<boolean>;
   /** Answer the native (non-hookable) permission confirm Claude Code raises
    *  after the hook returned allow — see shared/modal-pane.ts for why this is
    *  scoped to a just-approved call only. Polls up to `waitMs` for the confirm

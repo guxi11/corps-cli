@@ -46,6 +46,7 @@ import { faceOf, faceRefusal } from "./tool-face.js";
 import { sessionNameFor } from "./session-name.js";
 import { errText } from "./last-response.js";
 import { sleep } from "../shared/std.js";
+import { holdWhilePresent } from "../shared/tty-presence.js";
 import { pickedIds, type Card, type CardAction, type CardButton } from "../shared/transport.js";
 import { cardActionOf, type Frame } from "./transport/wecom/index.js";
 import { makeClickGuard, resolveCardPort, type CardPort } from "./card-port.js";
@@ -527,6 +528,8 @@ interface BatchMember {
   originalToolInput: unknown;
   toolInputStr: string;
   cwd: string;
+  /** hook 的连接在回话之前就断了 (人在终端 Esc 了 / 杀了 hook): 出卡延迟期间据此认定「人已经自己处理了」。 */
+  gone?: boolean;
 }
 interface ActiveBatch {
   batchId: string;
@@ -551,6 +554,8 @@ interface ActiveBatch {
   members: BatchMember[];
   flushTimer: NodeJS.Timeout;
   flushed: boolean;
+  /** 出卡前的在场延迟 (presenceHoldSec); 并发的 flush 触发共用同一个, 谁都不抢跑。 */
+  hold?: Promise<unknown>;
 }
 const activeBatches = new Map<string, ActiveBatch>(); // 仅 collecting 期; flush 后摘除
 const batchById = new Map<string, ActiveBatch>();      // 长留, 供 click event 解析
@@ -1835,6 +1840,8 @@ const cardSendFailAutoAllow = (): ApproveResp => ({ decision: "allow", reason: "
 
 interface ApprovalDeps {
   cfg: Config;
+  /** Optional: 人此刻在这个 session 的 tmux pane 前吗 (mirror 的 humanAtTerminal)。给了才有 approval.presenceHoldSec 的出卡延迟; 缺省 = 不延迟。 */
+  humanAtTerminal?: (sessionId: string, withinSec: number) => Promise<boolean>;
   log: Logger;
   /** 卡片出入口 (接线后 = registry 的 CardPort)。 */
   cards?: CardPort;
@@ -1954,7 +1961,7 @@ export const forceCardFor = (
   reception: { reception: string; principals: string[] } | undefined, toolName: string, toolInput: unknown,
 ): boolean => !!reception && !corpsOnlyCall(toolName, toolInput);
 
-export const makeApproveHandler = ({ cfg, log, client, cards: port, sourcePath, getMirrorTarget, flushBeforeCard, nativeModal, externalPrincipals, cardRetryDelaysMs = CARD_RETRY_DELAYS_MS, sleep: wait = sleep }: ApprovalDeps): Handler => {
+export const makeApproveHandler = ({ cfg, log, client, cards: port, sourcePath, getMirrorTarget, flushBeforeCard, humanAtTerminal, nativeModal, externalPrincipals, cardRetryDelaysMs = CARD_RETRY_DELAYS_MS, sleep: wait = sleep }: ApprovalDeps): Handler => {
   const cards = resolveCardPort({ cards: port, client, cfg, log });
   const stewardGuard = makeStewardGuard();
   // 轮结束按会话清领主手闸的本轮预算 (turn id 缺失时的唯一复位途径, 见 steward-guard.ts)。
@@ -2053,15 +2060,35 @@ export const makeApproveHandler = ({ cfg, log, client, cards: port, sourcePath, 
     return next;
   };
 
+  // 出卡前的在场延迟: 人正坐在这个 pane 前就先不推手机 (见 approval.presenceHoldSec)。延迟期间 batch 还没 flushed,
+  // 新到的同类请求照常并进来; 请求全被了结 / 掉线 (人在终端自己处理了) 的下面「没人在等」那一关会把卡省掉。
+  const holdForPresence = (batch: ActiveBatch): Promise<unknown> => {
+    const holdSec = cfg.approval.presenceHoldSec;
+    if (!humanAtTerminal || !batch.sessionId || !(holdSec > 0)) return Promise.resolve();
+    return holdWhilePresent({
+      holdSec,
+      present: () => humanAtTerminal(batch.sessionId, holdSec),
+      settled: () => batch.members.every((m) => m.gone || !getPending(m.reqId)),
+      sleep: wait,
+    }).then((end) => { if (end !== "off") log.info({ batchId: batch.batchId, end, holdSec }, "approval card presence hold"); });
+  };
+
   // Flush 一个 batch: 单成员 → 普通卡 (与未启用聚合一致); 多成员 → 批量卡。
   // 发送失败时调用 failPending 让每位成员的 handler 走 fallbackOnError 路径,
   // 与单卡路径上 sendMessage 抛错时的语义一致。
   const flushBatch = async (batch: ActiveBatch): Promise<void> => {
     if (batch.flushed) return;
+    await (batch.hold ??= holdForPresence(batch));
+    if (batch.flushed) return;
     batch.flushed = true;
     activeBatches.delete(batchKeyOf(batch.sessionId, batch.toolName, batch.chatId));
     // 合流窗口里就被了结的 (切 skip_all 放行 / 超时): 没人在等的卡发出去只是一张死按钮。
-    if (batch.members.every((m) => !getPending(m.reqId))) { batchById.delete(batch.batchId); return; }
+    if (batch.members.every((m) => m.gone || !getPending(m.reqId))) {
+      // 掉线的成员没人再等它的回话, 也别让它的 pending 挂满 longPoll (没发卡 = 没有任何点击能收它)。
+      batch.members.filter((m) => m.gone).forEach((m) => resolvePending(m.reqId, "deny"));
+      batchById.delete(batch.batchId);
+      return;
+    }
     const isMulti = batch.members.length > 1;
     const card: Card = isMulti
       ? buildBatchCard(batch)
@@ -2558,6 +2585,7 @@ export const makeApproveHandler = ({ cfg, log, client, cards: port, sourcePath, 
     // 选择普通 buildCard 或 buildBatchCard。0 = 关闭聚合, 立即 flush。
     // 续接的请求不再进 batch: 卡已经在群里, 重发就是重复轰炸。
     const member: BatchMember = { reqId, toolInput: display, originalToolInput: toolInput, toolInputStr, cwd };
+    res.on("close", () => { if (!res.writableEnded) member.gone = true; });
     const bk = batchKeyOf(sessionId, toolName, chatId);
     // 必发卡请求既不 join 也不被 join — 一次这样的操作 = 一张卡 = 一次点击。
     // 合流会把它塞进带「⏱全过 / ✅总是」的批量卡, 一次点击就连它一起放行了。

@@ -37,6 +37,7 @@ const mkRes = () => ({
   writeHead(status: number) { replies.push({ status, body: undefined }); return this; },
   end(body?: string) { const last = replies[replies.length - 1]; if (last) last.body = body; return this; },
   setHeader: () => undefined,
+  on: () => undefined,   // approval 监听 hook 连接掉线 (res.on("close"))
 }) as unknown as import("node:http").ServerResponse;
 
 // ── 提问卡 (makeAskHandler): 非成员 (chat 里没有成员表记录也照样) 10/10 直进群 ──

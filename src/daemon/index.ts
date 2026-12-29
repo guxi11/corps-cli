@@ -802,7 +802,7 @@ const main = async (): Promise<void> => {
     () => cfg.external?.principals ?? [];
   http.register(
     "POST /approve",
-    makeApproveHandler({ cfg, log: log.child({ mod: "approval" }), cards: cardPort, sourcePath, getMirrorTarget, flushBeforeCard, nativeModal,
+    makeApproveHandler({ cfg, log: log.child({ mod: "approval" }), cards: cardPort, sourcePath, getMirrorTarget, flushBeforeCard, humanAtTerminal: (sid, withinSec) => bridge.humanAtTerminal(sid, withinSec), nativeModal,
       externalPrincipals: () => externalPrincipalsNow() }),
   );
   http.register("POST /message", makeMessageHandler(ws.client, log.child({ mod: "outbound" }), registry));

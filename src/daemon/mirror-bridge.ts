@@ -33,6 +33,7 @@ import { resolveCliBackend, backendForPath, type CliBackendName, projectDirFor, 
 import { parseModalOptions, pickModalAnswer, parseConfirmContext } from "../shared/modal-pane.js";
 import { loadJsonMap } from "../shared/json-map-store.js";
 import { tmuxSessionOf } from "../shared/tmux-session.js";
+import { CLIENT_ACTIVITY_FORMAT, PANE_VIEW_FORMAT, humanPresent, latestClientActivity, parsePaneView } from "../shared/tty-presence.js";
 import { paneIdentityMatches, paneReclaimMatches, type MirrorAttachment } from "./mirror-store.js";
 import { cardPortOfRegistry } from "./card-port.js";
 import { noticeCommitFor, noticeSuffixFor } from "./notices.js";
@@ -1868,6 +1869,16 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       return { ok: true };
     },
     hasLivePane: (sessionId) => Boolean(bySessionId.get(sessionId)?.tmuxPane),
+    // 审批卡出卡前的在场检测: 只读两次 tmux (pane 视图 + client 活动), 任何一步读不出 = 不在场 (不会因此多挡卡)。
+    humanAtTerminal: async (sessionId, withinSec) => {
+      const pane = bySessionId.get(sessionId)?.tmuxPane;
+      if (!pane || pane.startsWith("hl:")) return false;
+      const v = await runTmux(["display-message", "-p", "-t", pane, PANE_VIEW_FORMAT]).catch(() => undefined);
+      const view = v && v.code === 0 ? parsePaneView(v.stdout) : undefined;
+      if (!view || view.attached <= 0 || !view.windowActive || !view.paneActive) return false;
+      const c = await runTmux(["list-clients", "-t", view.session, "-F", CLIENT_ACTIVITY_FORMAT]).catch(() => undefined);
+      return humanPresent(view, c && c.code === 0 ? latestClientActivity(c.stdout) : undefined, Date.now() / 1000, withinSec);
+    },
     answerNativeModal: async (sessionId, opts) => {
       const a = bySessionId.get(sessionId);
       const independent = a ? agentCliNamed(cliOf(a)) : undefined;
