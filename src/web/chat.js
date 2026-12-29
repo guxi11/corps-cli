@@ -5084,6 +5084,7 @@
   var WEB = { state: 'unknown', me: null, drafts: {}, sel: {}, re: null, pending: null, sending: false, opening: false, meAt: 0, outbox: [], burst: null, dest: { role: '', room: '' }, destOpen: false, toOpen: '' };
   var webEl = null;       // 输入区外壳 #web-composer
   var webSlots = [];      // 会话入口 (顶栏一个 + 窄屏会话列表页一个)
+  var webNewBtn = null;   // 「创建 chat」入口 (登录后才显示)
   // 与 daemon/me-room.ts meUser 同一写法 (无损可逆编码): 用来认「本人的 web: room」, web:<enc(human)>|<wizardUid>。
   var webEnc = function (id) {
     if (/^[\p{L}\p{N}_-]{1,32}$/u.test(id)) return id;
@@ -5183,6 +5184,7 @@
       var h = el.classList.contains('in-comp') ? av : el.classList.contains('in-head') && av && compShown() ? '' : html;
       if (el._html !== h) { el._html = h; el.innerHTML = h; el.hidden = !h; }
     });
+    if (webNewBtn) webNewBtn.hidden = WEB.state !== 'authed';
   };
   var compShown = function () { var f = webEl && webEl.querySelector('.wc-form'); return !!(webEl && !webEl.hidden && f && !f.hidden); };
   // profile 浮层开合: 只动 DOM 属性 (开合态不进 html 缓存, 4s 轮询重绘同样的 html 时不会把它关掉); open 时只开点中的那一份入口。
@@ -5578,12 +5580,13 @@
     window.addEventListener('resize', growComposer);
   };
   // 点击分发: 入口 / 输入区 / 对话按钮 / 回复按钮都是 data-web 动作, 一处委托 (顶栏、名片、成员栏、消息行重画后仍有效)。
-  var openChat = function (to, btn) {
+  var openChat = function (to, btn, onOk) {
     if (WEB.opening || !to) return;
     WEB.opening = true; if (btn) btn.disabled = true;
     webCall('POST', 'api/web/open', { to: to }).then(function (r) {
       WEB.opening = false; if (btn) btn.disabled = false;
       if (r.body && r.body.ok && r.body.room) {
+        if (onOk) onOk();
         // 新房在 world 里要等下一拍才出现: 先直接按 id 打开, 再补一次 world。
         goRoom(r.body.room); loadWorld();
         refreshMe();
@@ -5593,11 +5596,68 @@
       }
     });
   };
+  // 「创建 chat」弹框: 列 role=steward 的领主与分身, 点分身走 openChat (建本地 web 1:1 room, 不同步到其他接入点)。
+  var createChatModal = null;
+  var closeCreateChat = function () { if (createChatModal) { createChatModal.remove(); createChatModal = null; } };
+  var openCreateChat = function () {
+    if (createChatModal || WEB.state !== 'authed') return;
+    var m = document.createElement('div');
+    m.className = 'web-modal';
+    m.innerHTML = '<div class="wm-card wm-pick" role="dialog" aria-modal="true" aria-labelledby="wm-tc">' +
+      '<h3 id="wm-tc">创建 chat</h3>' +
+      '<p class="wm-hint">选一位领主的分身作为对话对象 (只在 web 里使用, 不同步到其它接入点)。</p>' +
+      '<div class="wm-stewards" role="list"></div>' +
+      '<div class="wm-btns"><button type="button" class="wm-cancel">取消</button></div></div>';
+    document.body.appendChild(m);
+    createChatModal = m;
+    var body = m.querySelector('.wm-stewards');
+    var close = function () { closeCreateChat(); };
+    m.querySelector('.wm-cancel').onclick = close;
+    m.addEventListener('mousedown', function (e) { if (e.target === m) close(); });
+    m.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); close(); } });
+    var load = function () {
+      body.innerHTML = '<div class="wm-note">加载中…</div>';
+      webCall('GET', 'api/web/stewards').then(function (r) {
+        if (!createChatModal) return;
+        if (!(r.body && r.body.ok && Array.isArray(r.body.stewards))) {
+          body.innerHTML = '<div class="wm-err" role="alert">加载失败: ' + esc(webReason(r)) + '</div>' +
+            '<div class="wm-btns"><button type="button" class="wm-retry">重试</button></div>';
+          var rb = body.querySelector('.wm-retry');
+          if (rb) rb.onclick = load;
+          if (r.status === 401 || r.status === 403) refreshMe();
+          return;
+        }
+        var list = r.body.stewards;
+        if (!list.length) { body.innerHTML = '<div class="wm-note">还没有可选的领主分身。</div>'; return; }
+        body.innerHTML = list.map(function (g) {
+          var insts = g.instances || [];
+          return '<section class="wm-stew" role="listitem">' +
+            '<header class="wm-stew-hd"><b>' + esc(g.name || '') + '</b>' +
+            (g.workspace ? '<span class="wm-ws" title="' + esc(g.workspace) + '">' + esc(g.workspace) + '</span>' : '') + '</header>' +
+            (g.description ? '<div class="wm-stew-desc">' + esc(g.description) + '</div>' : '') +
+            (insts.length
+              ? '<div class="wm-insts">' + insts.map(function (it) {
+                return '<button type="button" class="wm-inst" data-inst="' + esc(it.uid) + '" title="与 ' + esc(it.name || it.uid) + ' 对话">' +
+                  '<span class="wm-inst-nm">' + esc(it.name || it.uid) + '</span>' +
+                  (it.description ? '<span class="wm-inst-desc">' + esc(it.description) + '</span>' : '') + '</button>';
+              }).join('') + '</div>'
+              : '<div class="wm-note">暂无分身</div>') +
+            '</section>';
+        }).join('');
+        body.querySelectorAll('.wm-inst').forEach(function (b) {
+          b.onclick = function () { openChat(b.getAttribute('data-inst'), b, close); };
+        });
+      });
+    };
+    load();
+    setTimeout(function () { var c = m.querySelector('.wm-cancel'); if (c) c.focus(); }, 0);
+  };
   document.addEventListener('click', function (e) {
     var t = e.target && e.target.closest ? e.target.closest('[data-web]') : null;
     if (!t) return;
     var a = t.getAttribute('data-web');
     if (a === 'login') openLoginModal();
+    else if (a === 'new-chat') openCreateChat();
     else if (a === 'profile') toggleProfile(t.closest('.web-sess'));
     else if (a === 'logout') { closeProfile(false); webLogout(); }
     else if (a === 'send') sendWeb();
@@ -5658,6 +5718,10 @@
       var b = mk('in-side'), sh = $('#side-head');
       if (sh) sh.appendChild(b); else side.insertBefore(b, sideBody);
       webSlots.push(b);
+      var nb = document.createElement('button');
+      nb.type = 'button'; nb.className = 'c-new'; nb.setAttribute('data-web', 'new-chat'); nb.textContent = '创建 chat'; nb.hidden = true;
+      side.insertBefore(nb, sideBody);
+      webNewBtn = nb;
     }
     buildComposer();
     // 带码 chatlink: 先抹掉 fragment (成功与否都抹, 不留在地址栏 / 历史里), 再兑换。

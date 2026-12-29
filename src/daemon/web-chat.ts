@@ -34,6 +34,10 @@ const MAX_BODY = 64 * 1024;
 
 export interface WizardRef { uid: string; name: string }
 
+/** 「创建 chat」可选对象: 领主 (role=steward) 及其分身 (ordinal 升序)。 */
+export interface StewardInstance { uid: string; name: string; target: string; description: string }
+export interface StewardGroup { id: string; name: string; workspace: string; description: string; instances: StewardInstance[] }
+
 export interface WebChatDeps {
   /** 活配置 (transports.web 与各实例 allowFrom 每次现读, 热生效)。 */
   cfg: () => Config;
@@ -59,6 +63,8 @@ export interface WebChatDeps {
   linkOf: (issuer: Issuer) => string | undefined;
   /** 落行成功后 (非重复): 冷目标起会话等; 抛错被吞。 */
   afterWrite?: (room: string, row: Extract<Verdict, { ok: true }>["row"]) => void;
+  /** 创建 chat 可选的领主分组 (缺省 = 空数组)。 */
+  stewards?: () => StewardGroup[];
 }
 
 export type IssueResult =
@@ -358,6 +364,14 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     reply(res, 200, { ok: true, id: verdict.row.id, ...(verdict.duplicate ? { duplicate: true } : {}) });
   };
 
+  const stewardsRoute: Handler = async (req, res) => {
+    if (!webCfg().enabled) { reply(res, 403, { ok: false, reason: "web 接入点已关闭 (transports.web.enabled)" }); return; }
+    const s = needSession(req, res);
+    if (!s) return;
+    const list = deps.stewards ? deps.stewards() : [];
+    reply(res, 200, { ok: true, stewards: list });
+  };
+
   const open: Handler = async (req, res) => {
     if (blocked(req, res)) return;
     const s = needSession(req, res);
@@ -408,7 +422,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     reply(res, 200, v ? { ok: true, who: { human: v.human, transport: v.transport, ...(v.account ? { account: v.account } : {}) } } : { ok: false });
   };
 
-  const table: Record<string, Handler> = { "GET /api/web/me": me, "POST /api/web/login": login, "POST /api/web/logout": logout, "POST /api/web/say": say, "POST /api/web/open": open };
+  const table: Record<string, Handler> = { "GET /api/web/me": me, "GET /api/web/stewards": stewardsRoute, "POST /api/web/login": login, "POST /api/web/logout": logout, "POST /api/web/say": say, "POST /api/web/open": open };
   return {
     routes: Object.fromEntries(WEB_WRITE_ROUTES.map((k) => [k, table[k]!])),
     codeRoute, issue, mintLinkCode, revokeAll, viewerOf, whoRoute, sessionCount: () => sessions.size,

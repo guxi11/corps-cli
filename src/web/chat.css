@@ -1030,6 +1030,25 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .wm-btns button { border: 1px solid var(--line); border-radius: 8px; padding: 6px 16px; background: var(--card); color: var(--mute); font-size: 13px; cursor: pointer }
 .wm-btns .wm-ok { border-color: var(--accent); background: var(--accent); color: #fff }
 .wm-btns .wm-ok:disabled { opacity: .5; cursor: default }
+/* 「创建 chat」入口 (Chats 标题行下) 与弹框里的领主 / 分身列表 */
+.c-new { flex: none; align-self: flex-start; margin: 0 12px 8px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--mute); font-size: 12px; cursor: pointer }
+.c-new:hover { border-color: var(--accent); color: var(--accent) }
+.c-new[hidden] { display: none }
+.wm-card.wm-pick { width: min(440px, 100%); max-height: min(70vh, 560px); display: flex; flex-direction: column }
+.wm-stewards { min-height: 48px; overflow-y: auto; margin: 0 -4px; padding: 0 4px }
+.wm-note { padding: 8px 0; font-size: 12.5px; color: var(--mute) }
+.wm-stew { padding: 8px 0; border-bottom: 1px solid var(--line) }
+.wm-stew:last-child { border-bottom: 0 }
+.wm-stew-hd { display: flex; align-items: baseline; gap: 8px; min-width: 0 }
+.wm-stew-hd b { flex: none; font-size: 13.5px; color: var(--ink) }
+.wm-ws { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--faint) }
+.wm-stew-desc { margin-top: 2px; font-size: 12px; line-height: 1.5; color: var(--mute) }
+.wm-insts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px }
+.wm-inst { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 12.5px; text-align: left; cursor: pointer }
+.wm-inst:hover { border-color: var(--accent); color: var(--accent) }
+.wm-inst:disabled { opacity: .5; cursor: default }
+.wm-inst-nm { flex: none; font-weight: 600 }
+.wm-inst-desc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--mute) }
 .web-toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 70; transform: translate(-50%, 12px); max-width: min(90vw, 420px); padding: 8px 14px; border-radius: 10px; background: #1c2430; color: #fff; font-size: 12.5px; line-height: 1.5; opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s; overflow-wrap: anywhere }
 .web-toast.on { opacity: .95; transform: translate(-50%, 0) }
 

@@ -2049,6 +2049,15 @@ const main = async (): Promise<void> => {
       isContainer: async (room) => !!(await registry.of(room)?.isContainer?.(room)),
       notify: (issuer, md) => { void registry.send(dmRoomOfUser(issuer.human), { md }).catch(() => undefined); },
       linkOf: (issuer) => chatUrlFor(cfg.daemon, dmRoomOfUser(issuer.human)),
+      // 「创建 chat」选领主分身: 只列 role=steward 的领主, 实例按 ordinal 升序。
+      stewards: () => classes.all()
+        .filter((c) => c.role === "steward")
+        .map((c) => ({
+          id: c.id, name: c.name, workspace: c.workspace, description: c.description,
+          instances: instancesOf(wizards, c.id).filter((w) => !!w.uid).map((w) => ({
+            uid: w.uid!, name: w.name, target: w.target, description: w.description || c.description,
+          })),
+        })),
     });
     webChatPort = webChat;
     // rolepage 的读路由认的登录人 = web 会话 (同一张表): 没有会话一律 401。svr 那边靠控制面 GET /web/who 问到这里。

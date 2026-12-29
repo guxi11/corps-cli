@@ -20,7 +20,7 @@ import { capsProblems } from "../src/shared/transport.js";
 import { endpointViews } from "../src/shared/transport-view.js";
 import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
-import { createWebChat, webMonitorEvictOps, type WebChat } from "../src/daemon/web-chat.js";
+import { createWebChat, webMonitorEvictOps, type StewardGroup, type WebChat } from "../src/daemon/web-chat.js";
 import { markControlRequest } from "../src/shared/web-forward.js";
 import { VIEW_ROUTES } from "../src/daemon/http.js";
 import { WEB_WRITE_ROUTES } from "../src/shared/web-auth.js";
@@ -122,6 +122,7 @@ store.ensure("user:alice", { at: 1, kind: "wecom-dm", by: DAEMON });
 hub.write("user:alice", [{ op: "join", at: 2, room: "user:alice", who: { kind: "wizard", id: WID }, ord: 1, via: "founder", by: DAEMON }]);
 store.ensure("dm:a|b", { at: 1, kind: "dm", by: DAEMON });
 const notified: string[] = [];
+let stewardGroups: StewardGroup[] | undefined;
 const bytesSeq = (() => { let n = 0; return (len: number): Uint8Array => Uint8Array.from({ length: len }, (_, i) => (++n * 31 + i * 7) & 255); })();
 const mkChat = (): WebChat => createWebChat({
   cfg: () => cfg, log: pino({ level: "silent" }), now: () => nowMs, rand: bytesSeq,
@@ -133,6 +134,7 @@ const mkChat = (): WebChat => createWebChat({
   isContainer: async (r) => r === "chat:wrContainer",
   notify: (i, md) => { notified.push(i.human + ": " + md); },
   linkOf: () => "http://127.0.0.1:7788/role?id=TICKET",
+  ...(stewardGroups ? { stewards: () => stewardGroups! } : {}),
 });
 /** transports.web 是可选节: 测试里整节替换 (webCfgOf 每次现读, 与热配置同路径)。 */
 const setWeb = (patch: Record<string, unknown>): void => { cfg.transports.web = { ...webCfgOf(cfg), ...patch }; };
@@ -265,6 +267,45 @@ const o2 = await call("POST /api/web/open", { headers: { cookie }, body: { to: W
 assert.equal(o2.json.room, wroom, "按 uid 也行, 幂等");
 assert.equal(store.get(wroom)!.seq, 0, "再 open 不多写行");
 assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { to: "ghost" } })).status, 404);
+
+// stewards: 无会话 401 / web 关 403 / 缺省 dep 空数组 / 成功返回领主分组; 按实例 uid open 建本地 web room 且不外发
+{
+  assert.equal((await call("GET /api/web/stewards")).status, 401, "无会话 401");
+  assert.deepEqual((await call("GET /api/web/stewards", { headers: { cookie } })).json, { ok: true, stewards: [] }, "不传 dep → 空数组");
+  setWeb({ enabled: false });
+  assert.equal((await call("GET /api/web/stewards", { headers: { cookie } })).status, 403, "web 关 403");
+  assert.equal((await call("GET /api/web/stewards")).status, 403, "web 关先于会话判定");
+  setWeb({ enabled: true });
+
+  const IID = uid(12), IID2 = uid(13);
+  wiz[IID] = { target: "chat:wrInst#lead-1", name: "lead-1" };
+  wiz[IID2] = { target: "chat:wrInst#lead-2", name: "lead-2" };
+  stewardGroups = [
+    { id: "cls-lead", name: "lead", workspace: "/w/lead", description: "lead desc", instances: [
+      { uid: IID, name: "lead-1", target: "chat:wrInst#lead-1", description: "inst one" },
+      { uid: IID2, name: "lead-2", target: "chat:wrInst#lead-2", description: "lead desc" },
+    ] },
+    { id: "cls-empty", name: "empty", workspace: "/w/empty", description: "", instances: [] },
+  ];
+  chat = mkChat();
+  const sres = await call("GET /api/web/stewards", { headers: { cookie } });
+  assert.equal(sres.status, 200);
+  assert.deepEqual(sres.json, { ok: true, stewards: stewardGroups });
+  // 按分身 uid open: 建 web:<human>|<uid> 1:1 room, 幂等, 不镜像 / 不同步到其他接入点 / 不多写行
+  const idsBefore = new Set(store.ids());
+  const mirroredBefore = mirrored.length;
+  const instRoom = webRoomId("alice", IID);
+  const oi = await call("POST /api/web/open", { headers: { cookie }, body: { to: IID } });
+  assert.equal(oi.status, 200);
+  assert.equal(oi.json.room, instRoom);
+  assert.deepEqual(store.ids().filter((id) => !idsBefore.has(id)), [instRoom], "只新建这一间 web room");
+  assert.deepEqual([...store.get(instRoom)!.members.keys()].sort(), ["human:alice", "wizard:" + IID]);
+  assert.equal(store.get(instRoom)!.seq, 0, "open 不写额外行");
+  assert.equal(mirrored.length, mirroredBefore, "没有镜像到其他传输");
+  assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { to: "lead-2" } })).json.room, webRoomId("alice", IID2), "分身名也认");
+  stewardGroups = undefined;
+  chat = mkChat();
+}
 
 // say → 落行 (via web / origin inbound / ext = nonce), 唤醒 wizard host, web room 不镜像出去 (没有传输要推)
 {

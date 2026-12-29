@@ -44,7 +44,7 @@ assert.equal(CLIENT, "x-corps-web-client");
   assert.deepEqual(responseHeadersOf({ "set-cookie": ["a=1; HttpOnly", "b=2"], "content-type": "application/json", "content-length": "5", connection: "close", "transfer-encoding": "chunked" }),
     { "set-cookie": ["a=1; HttpOnly", "b=2"], "content-type": "application/json" });
   assert.ok(isWebRoute("POST", "/api/web/say") && isWebRoute("GET", "/api/web/me") && !isWebRoute("GET", "/api/world") && !isWebRoute("GET", "/api/web/say"));
-  assert.equal(WEB_WRITE_ROUTES.filter((k) => isWebRoute(k.split(" ")[0], k.split(" ")[1]!)).length, 5);
+  assert.equal(WEB_WRITE_ROUTES.filter((k) => isWebRoute(k.split(" ")[0], k.split(" ")[1]!)).length, 6);
 }
 // 对端地址何时可信
 {

@@ -259,5 +259,5 @@ export const judgeCsrf = (h: { webHeader?: string; origin?: string; host?: strin
 /** 视图端口 (浏览器) 与控制面都挂的 web 路由 (单一来源; 与 shared/chat-http.ts 的 CHAT_ROUTE_KEYS 并列)。svr 不注册它们 (404 = 页面只读)。
  *  POST /web/code 是控制面专属 (guarded), 不在此列。 */
 export const WEB_WRITE_ROUTES = [
-  "GET /api/web/me", "POST /api/web/login", "POST /api/web/logout", "POST /api/web/say", "POST /api/web/open",
+  "GET /api/web/me", "GET /api/web/stewards", "POST /api/web/login", "POST /api/web/logout", "POST /api/web/say", "POST /api/web/open",
 ] as const;
