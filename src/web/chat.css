@@ -488,18 +488,20 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
    会话标题条与页脚总账只属于对话视图。 */
 .pane { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: #fafbfc }
 
-/* ══ 面板主栏 (统计视图用; 原 duty 看板的 .bd-bar / .bd-seg / .bd-none 小件统计面板还在复用) ══════════════════
-.board-in { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px 20px; display: flex; flex-direction: column; gap: 10px }
+/* ══ 面板主栏 (统计视图用; 原 duty 看板的 .bd-bar / .bd-seg / .bd-none 小件统计面板还在复用) ══════════════════ */
+.board-in { flex: 1; min-height: 0; overflow: auto; padding: 14px 20px 24px; display: flex; flex-direction: column; gap: 12px; overscroll-behavior: contain }
 .bd-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; color: var(--mute) }
-.bd-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--card) }
-.bd-seg button { border: 0; background: none; padding: 3px 10px; font: inherit; font-size: 12px; color: var(--mute); cursor: pointer; border-left: 1px solid var(--line); max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.bd-seg { display: inline-flex; align-items: stretch; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; background: var(--card); scrollbar-width: none }
+.bd-seg::-webkit-scrollbar { display: none }
+.bd-seg button { flex: none; border: 0; background: none; padding: 4px 10px; font: inherit; font-size: 12px; line-height: 16px; color: var(--mute); cursor: pointer; border-left: 1px solid var(--line); max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background .12s, color .12s }
 .bd-seg button:first-child { border-left: 0 }
-.bd-seg button:hover { color: var(--accent) }
+.bd-seg button:hover:not(:disabled) { color: var(--accent); background: var(--them) }
 .bd-seg button.on { background: var(--mine); color: var(--accent); font-weight: 600 }
 .bd-bar .sp-list { max-height: 50vh; overflow: auto }
 .bd-none { padding: 14px 4px; text-align: center; color: var(--faint); font-size: 12px }
 @media (max-width: 760px) {
-  .board-in { padding: 10px 10px 16px }
+  .board-in { padding: 12px 10px 20px }
+  .bd-seg button { padding: 4px 8px }
 }
 
 /* 过程框里的工具行是 nowrap 的 —— 不裁一刀会把整列撑出横向滚动。 */
@@ -813,21 +815,22 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 
 
 /* 统计视图 (web/chat.js「统计视图」): 表 + 三张共用时间轴的图 */
-.st-in { gap: 14px }
+.st-in { gap: 12px }
 /* board-in 是纵向 flex 且可滚: 子块默认可收缩, 窗口矮时图被压扁; 固定自身高度, 不够就让主栏滚动。 */
 .st-in > * { flex-shrink: 0 }
 .st-sub { font-size: 11.5px; color: var(--faint) }
-.st-tblw { overflow-x: auto }
+.st-tblw { overflow-x: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--card) }
 .st-tbl { border-collapse: collapse; width: 100%; font-size: 12.5px; font-variant-numeric: tabular-nums }
-.st-tbl th, .st-tbl td { padding: 4px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line) }
-.st-tbl th { font-weight: 600; font-size: 11.5px; color: var(--mute) }
+.st-tbl th, .st-tbl td { padding: 7px 12px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line) }
+.st-tbl th { font-weight: 600; font-size: 11.5px; color: var(--mute); background: var(--paper) }
+.st-tbl tbody tr:last-child td { border-bottom: 0 }
 .st-tbl th:first-child, .st-tbl td:first-child { text-align: left }
 .st-d { margin-left: 4px; font-style: normal; font-size: 10.5px; color: var(--faint) }
 .st-d.bad { color: #b42318 }
 .st-d.ok { color: #1a7f3c }
 .st-sw { display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 2px; vertical-align: -1px }
 .st-sw.dash { height: 0; border-top: 2px dashed; background: none; border-radius: 0; vertical-align: 2px; width: 14px }
-.st-sec { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--card) }
+.st-sec { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card) }
 .st-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px }
 .st-h h3 { margin: 0; font-size: 13px; font-weight: 600 }
 /* 读数框高度恒定 (单行 + 省略): 原先 min-height 只是下限, hover 时文字变长折行 → 标题行变高 → 整列下推 → 十字线跟着位移, 画面抖。 */
@@ -842,7 +845,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .st-h h3 small { margin-left: 4px; font-size: 11px; font-weight: 400; color: var(--faint) }
 .st-stalls { margin: 0; padding-left: 20px; font-size: 12.5px; line-height: 1.9 }
 .st-who { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer }
-.st-lanes-w { overflow-x: auto; line-height: 0 }
+.st-lanes-w { overflow-x: auto; max-width: 100%; line-height: 0 }
 .st-lane-nm { fill: var(--ink); font-size: 11.5px; cursor: pointer }
 .st-lane-nm:hover { fill: var(--accent); text-decoration: underline }
 /* 停滞泳道图例: 三组 (条带 / 标记 / 连线), 每组一个小标题, 组内各项 = 图上画的那个东西 */
@@ -852,13 +855,14 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .st-bgsw { border: 1px solid; width: 14px; height: 9px }
 .st-mk { vertical-align: -2px; margin-right: 3px }
 .st-tg { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; color: var(--ink) }
+.st-tg input { margin: 0; accent-color: var(--accent) }
 .st-dep { cursor: help }
 .st-dep path { fill: none; stroke: #57606a; stroke-opacity: .55; stroke-width: 1.3; pointer-events: stroke }
 .st-dep polygon { fill: #57606a; fill-opacity: .7 }
 .st-dep:hover path { stroke-opacity: 1; stroke-width: 2.2 }
 .st-dep:hover polygon { fill-opacity: 1 }
 .bd-seg button:disabled { opacity: .38; cursor: not-allowed }
-.bd-seg button:disabled:hover { color: var(--mute) }
+.bd-seg button:disabled:hover { color: var(--mute); background: none }
 
 /* ══ 派 → 做 → 交代: 一条账的三段 (名片「正在」行用 .bt-pulse; 列表行的「正在…」是 .ci-live): 做 = 过程摘要 / 「正在: …」, 交代 = 关账行说了什么 + commit / 产物。 */
 .wz-row code { font: 11px/1.4 ui-monospace, monospace; background: #0000000a; border-radius: 4px; padding: 0 4px; color: var(--ink) }
