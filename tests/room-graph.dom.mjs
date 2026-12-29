@@ -1978,7 +1978,7 @@ try {
         tops: [...document.querySelectorAll(".ci.top")].filter((x) => [g, hmx].includes(x.getAttribute("data-room"))).length, kids: document.querySelectorAll(".ci.kid").length,
         letters: [g0, g1].map((e) => e.querySelector(".av.lord").textContent), hues: [hue(g0), hue(g1)],
         terrEls: document.querySelectorAll(".ci-terr").length,
-        land: [g0, g1].map((e) => { const c = e.querySelector(".l1 > .t.has-mem > .ci-mem"); return c ? [c.textContent, c.style.getPropertyValue("--lc"), c.nextElementSibling.textContent === "：" && c.nextElementSibling.nextElementSibling.classList.contains("nm"), e.querySelectorAll(".l2 .ci-mem").length, getComputedStyle(c).flexShrink] : null; }),
+        land: [g0, g1].map((e) => { const c = e.querySelector(".l1 > .t.has-mem > .ci-mem"); return c ? [c.textContent, [getComputedStyle(c).color === getComputedStyle(e.querySelector(".nm")).color, getComputedStyle(c).fontWeight, getComputedStyle(e.querySelector(".nm")).fontWeight, getComputedStyle(e.querySelector(".l2 .pv")).color].join(), c.nextElementSibling.textContent === "：" && c.nextElementSibling.nextElementSibling.classList.contains("nm"), e.querySelectorAll(".l2 .ci-mem").length, getComputedStyle(c).flexShrink] : null; }),
         before: [g0, g1, kid].map((e) => getComputedStyle(e, "::before").content),
         titles: [g0, g1].map((e) => e.getAttribute("title")),
         avSize: [g0, g1].map((e) => { const a = e.querySelector(".av.lord"); return [a.offsetWidth, a.offsetHeight]; }),
@@ -1999,7 +1999,7 @@ try {
     assert.deepEqual(R.letters, ["wezard", "bob"], "顶层头像文字 = 领地名全名 (alice 的 cwd /w/wezard; bob 没有 cwd → 领主名)");
     assert.equal(R.terrEls, 0, "不再有行尾 .ci-terr 项目名");
     assert.deepEqual(R.land.map((x) => x && x[0]), ["alice", "bob"], "title 里写「成员：话题」(成员 = 领主分身名, 取领地色): " + JSON.stringify(R.land));
-    assert.deepEqual(R.land.map((x) => x && x[1]), R.hues, "成员名取领地色 (与头像同色): " + JSON.stringify(R.land));
+    assert.ok(R.land.every((x) => x && x[1] === "true,400,400,rgb(98, 108, 123)"), "成员名与标题同为普通文本色、都不加粗, 第二行是更淡的 --faint: " + JSON.stringify(R.land));
     assert.ok(R.land.every((x) => x && x[2] && x[3] === 0 && x[4] === "0"), "成员在 title 行首、紧跟「：」和话题 (.nm), l2 不再重复, 且不被压缩 (话题先省略): " + JSON.stringify(R.land));
     assert.equal(R.summ[1][0], "排查配置同步", "标题话题 = room 的 LLM 摘要 (summary): " + JSON.stringify(R.summ));
     assert.ok(R.summ[0][0] !== "" && R.summ.every((x) => x[1] === "room"), "没有摘要回落 room 标题; 话题段是单独的「开 room」点击区: " + JSON.stringify(R.summ));
@@ -2200,7 +2200,7 @@ try {
       await pg.close();
       return rows;
     };
-    const TERR_COLORS = ["#2563eb", "#cf3f08", "#0a7f5c", "#8e33e0", "#d81b60", "#4f7a00", "#0a7aa6", "#e11d48", "#4f46e5", "#c026d3", "#b45309", "#0b7a75", "#9a6700"];
+    const TERR_COLORS = ["#cf3f08", "#e11d48", "#b45309", "#d81b60", "#a16207", "#c026d3", "#dc2626", "#9a3412", "#be185d", "#7c3aed", "#a21caf", "#92400e", "#c2410c"];
     for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
       const rows = await runAt(vp);
       rows.forEach((r, i) => {
