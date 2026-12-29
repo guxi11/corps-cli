@@ -3942,7 +3942,7 @@
     }
     var w = D.wizard || { name: D.role, label: WZ.tierEmoji() };
     var plan = S.pane === 'plan';
-    // 顶栏只有标题与视角切换: 模型 / 在线 / 职责都属于这个 role, 在左上名片 (模型在底部用量条上)。
+    // 顶栏只有标题与视角切换: 模型 / 在线 / 职责都属于这个 role, 在左上名片 (模型在成员右栏底部的用量条上)。
     // 日程是同一个窗口的另一面 —— 标题改成「谁的日程」, 右上角回对话。
     // 没选中 room 时标题 =「<role 名> 的全部聊天记录」: 这一页 = 这个 role 在所有 room 里的记录 (不写「视角」)。
     header(plan ? '<span class="rv-lb">📅</span> 日程与计划' : esc(roleNodeName()) + ' 的全部聊天记录',
@@ -4303,7 +4303,7 @@
     if (r && !String(window.getSelection() || '')) r.classList.toggle('raw');
   });
 
-  // ── 用量条: 一组轮次的总账 (wizard 的整页页脚; 选了会话段就只算那一段) ──
+  // ── 用量条: 一组轮次的总账 (住在成员右栏底部; 只有成员视角的右栏有它) ──
   // 按单价从省到贵排: 缓存读 (边线色) → 新输入 → 输出 → 缓存写。
   var SEGS = [
     ['cacheRead', '缓存读', 'var(--line)', 'cr'], ['input', '新输入 (未走缓存)', 'var(--accent)', 'in'],
@@ -4359,47 +4359,22 @@
           return '<span class="lg" title="' + s[1] + ' ' + fmtTok(u[s[0]]) + ' · ' + pct(u[s[0]]) + '"><i style="background:' + s[2] + '"></i>' + s[3] + '<b>' + fmtTok(u[s[0]]) + '</b></span>';
         }).join('') + '</span>'
       : '';
-    // 条在 chat detail 底部, 不写 role 名 (名字已在名片 / 标题上); 条首是模型。
-    return '<span class="u-lb" title="' + esc(t.model || '') + '">' + esc(t.modelLabel || t.model || '用量') + '</span>' +
-      (t.effort ? '<span class="u-ef" title="effort 档位">' + esc(t.effort) + '</span>' : '') +
+    // 条在成员右栏底部, 不写 role 名 (名字已在名片 / 标题上); 条首是模型。
+    return '<span class="u-top"><span class="u-lb" title="' + esc(t.model || '') + '">' + esc(t.modelLabel || t.model || '用量') + '</span>' +
+      (t.effort ? '<span class="u-ef" title="effort 档位">' + esc(t.effort) + '</span>' : '') + '</span>' +
       '<span class="u-kvs">' + costKv(u) + kv('turns', t.turns, t.turns) + kv('tools', u.tools, u.tools) + kv('api', u.calls, u.calls) +
         kv('ctx', u.ctx, fmtTok(u.ctx)) + '</span>' + io;
-  };
-  // 永远单行: 排不下就一级级藏 (计数 → 分布文字), 宽度回来再放出来; 藏起来的进整条的 title。
-  var UFOLD = ['f-cnt', 'f-leg'];
-  var UFOLDED = { 'f-cnt': '.kv-turns, .kv-tools, .kv-api', 'f-leg': '.leg' };
-  var fitUsage = function (el) {
-    if (el.hidden) return;
-    var over = function () { return el.scrollWidth > el.clientWidth; };
-    UFOLD.forEach(function (c) { el.classList.remove(c); });
-    var n = 0;
-    while (n < UFOLD.length && over()) el.classList.add(UFOLD[n++]);
-    el.title = UFOLD.slice(0, n).reduce(function (a, c) {
-      return a.concat([].map.call(el.querySelectorAll(UFOLDED[c]), function (x) { return x.getAttribute('data-tip'); }));
-    }, []).filter(Boolean).join('\n');
-  };
-  var watchUsage = function (el) {
-    if (el._ro || typeof ResizeObserver === 'undefined') return;
-    var w = -1;
-    el._ro = new ResizeObserver(function (es) {
-      var cw = Math.round(es[0].contentRect.width);
-      if (cw !== w) { w = cw; fitUsage(el); }
-    });
-    el._ro.observe(el);
   };
   // 没变就不碰 DOM: 轮询每 4s 来一次, 重建会把悬停中的 tooltip 蹭掉。
   var putUsage = function (el, t) {
     var html = t ? usageHTML(t) : '';
     if (!el || el._html === html) return;
-    var pinned = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 90;
     el._html = html; el.innerHTML = html; el.hidden = !html;
-    watchUsage(el); fitUsage(el);
-    if (pinned) scrollBottom();   // 条的高度挤的是消息区: 原本贴底的继续贴底
   };
-  // 账属于 role: 选中 room 与否都显示它的账。
+  // 账属于 role, 但只画在成员右栏底部 (成员视角的右栏才有它; 房间栏 / 正文 / 其他视图不展示)。
   var renderUsage = function () {
     var w = D.cardRole === D.role ? D.wizard : null;   // 名片还是上一个人的 (刚换视角): 用量区先空着, 不画旧人
-    putUsage($('#pg-usage'), w && w.kind === 'wizard' ? D.stats : null);
+    putUsage($('#cx-usage'), ctxMode() === 'member' && w && w.kind === 'wizard' ? D.stats : null);
   };
   // 进行中那一轮的耗时: 服务端只给开始时刻, 这里每秒按它走表 (与服务端 fmtDuration 同一写法)。
   var fmtDur = function (ms) {
