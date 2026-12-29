@@ -251,7 +251,8 @@ body.sb-dragging { cursor: col-resize; user-select: none }
   padding: 8px 10px; border: 0; border-radius: 9px; background: transparent; cursor: pointer;
 }
 .ci.on { background: #eaf0fc }
-.ci { position: relative }
+.ci { position: relative; --av: 36px; --avh: 18px }
+.ci.kid { --av: 30px; --avh: 15px }
 .ci > .av {
   flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px;
   background: var(--av-bg); box-shadow: inset 0 0 0 .5px var(--av-line); font-size: 20px; line-height: 1;
@@ -273,13 +274,14 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot) }
 .ci .tag.priv { color: var(--priv); background: #9a5b1014 }
 
-/* 未读: 预览行右端的红点计数 —— 页面打开后别人新说完的 final reply。 */
+/* 未读: 头像右上角的红色数字角标 —— 页面打开后别人新说完的 final reply。 */
 .ci .l2 { display: flex; align-items: center; gap: 6px; min-width: 0 }
 .ci .l2 .pv { flex: 1; min-width: 0 }
 .ub {
-  flex: none; margin-left: auto; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 8px;
-  background: #e5484d; color: #fff; font-size: 10.5px; font-weight: 600; line-height: 16px; text-align: center;
-  font-variant-numeric: tabular-nums;
+  position: absolute; z-index: 1; top: calc(50% - var(--avh) + 2px); left: calc(10px + var(--av) - 2px); transform: translate(-50%, -50%);
+  min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px;
+  background: #fff; color: #e5484d; font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center;
+  font-variant-numeric: tabular-nums; white-space: nowrap; box-shadow: 0 0 0 1px #e5484d, 0 1px 3px rgba(0, 0, 0, .18);
 }
 
 /* 他人未读: 贴在名字右侧, 同一种红点、小一号 —— 换到那个 role 的视角会看到、这里没在数的未读。 */
@@ -1265,8 +1267,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci > .av.tile { border-radius: 10px; color: #fff; font-size: 13px; font-weight: 600; letter-spacing: -.02em; box-shadow: none }
 .ci > .av.tile.t0 { background: #cf3f08 } .ci > .av.tile.t1 { background: #d81b60 } .ci > .av.tile.t2 { background: #b45309 } .ci > .av.tile.t3 { background: #a16207 }
 .ci > .av.tile.t4 { background: #c026d3 } .ci > .av.tile.t5 { background: #dc2626 } .ci > .av.tile.t6 { background: #9a3412 } .ci > .av.tile.t7 { background: #be185d }
-/* 状态位 (每行至多一个): 等你 / 进行中 N / 未读数 */
-.ci .ub { background: var(--accent); }   /* 未读数是行里唯一该抢眼的东西: 视角色实底白字, 不再是退到背景里的灰 */
+/* 状态位 (每行至多一个): 等你 / 进行中 N */
 /* 对话列表 = 领主树: 顶层头像 = 领地名全名 (terrLayout 按最长不可断片段缩字 + 只在词边界换行, 不撑大头像) + 领地色 (--lc 取自 chat.js 的固定色表, 与白字对比度够; 同一领地同色); 成员行头像 = 那位成员, 小一号 */
 .ci.top > .av.lord { background: var(--lc, #546477); color: #fff; font-weight: 600; letter-spacing: -.03em; box-shadow: none; box-sizing: border-box; padding: 3px; overflow: hidden; text-align: center; line-height: 1.05 }
 /* 换行由 chat.js terrLayout 算好, 每行一个 .ln 且不再折行: 词不会被拆, 字号随最长不可断片段缩放 */

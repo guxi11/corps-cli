@@ -1513,11 +1513,14 @@
     if (!ms.length) return '<span class="av">' + esc(roomIcon(r)) + '</span>';
     return '<span class="av mosaic n' + ms.length + '" aria-hidden="true">' + ms.map(function (m) { return '<i>' + esc(memberLabel(m)) + '</i>'; }).join('') + '</span>';
   };
-  // 每行状态位三选一 (优先级从高到低): 等你 (琥珀, 球在查看者手里) → 进行中 N (蓝点 + 未决 duty 数) → 未读数 (灰底数字)。都没有 = 留空。
-  var roomStatus = function (r, un) {
+  // 未读数角标: 头像右上角 (样式 .ub, 定位相对 .ci)。
+  var unreadBadge = function (un) {
+    return un ? '<b class="ub" title="' + esc('未读 ' + un + ' 条') + '">' + (un > 99 ? '99+' : un) + '</b>' : '';
+  };
+  // 每行状态位二选一 (优先级从高到低): 等你 (琥珀, 球在查看者手里) → 进行中 N (蓝点 + 未决 duty 数)。都没有 = 留空。
+  var roomStatus = function (r) {
     if (ballOf(r)) return duPill({ st: 'wait', me: true }, { cls: 'ci-st', title: '球在你手里: 有 ' + ballOf(r) + ' 件事等你交代 / 回复' });
     if (r.openDuties > 0) return duPill({ st: 'doing' }, { cls: 'ci-st', n: r.openDuties, title: '本 room 还有 ' + r.openDuties + ' 件未决事项' });
-    if (un) return '<b class="ub" title="' + esc('未读 ' + un + ' 条') + '">' + (un > 99 ? '99+' : un) + '</b>';
     return '';
   };
   // 首页摘要里的 room 行 (等我 / 进行中 / 最近): 平铺, 没有层级; 对话列表的行是下面的 itemHTML。
@@ -1525,10 +1528,10 @@
     var pv = r.last ? (r.last.authorName ? safeName(r.last.authorName) + ': ' : '') + r.last.preview : '';
     var un = unreadOf(r);
     return '<button class="ci" data-room="' + esc(r.id) + '" title="' + esc('room · ' + roomTitle(r) + ' · ' + roomKindWord(r) + ' · ' + (r.members || []).length + ' 人' + (un ? ' · 未读 ' + un + ' 条' : '') + (r.openDuties ? ' · 未决 duty ' + r.openDuties + ' 件' : '')) + '">' +
-      roomAvatar(r) + '<span class="b">' +
+      roomAvatar(r) + (ballOf(r) || r.openDuties > 0 ? '' : unreadBadge(un)) + '<span class="b">' +
       '<span class="l1"><span class="t"><span class="nm" title="' + esc('打开 room：' + roomTitle(r)) + '">' + esc(roomTitle(r)) + '</span>' + (/^web:/.test(r.id) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + '</span>' +
         '<span class="ts">' + esc(r.last ? fmtAgo(r.last.at) : '') + '</span></span>' +
-      '<span class="l2"><span class="pv">' + esc(pv) + '</span>' + roomStatus(r, un) + '</span>' +
+      '<span class="l2"><span class="pv">' + esc(pv) + '</span>' + roomStatus(r) + '</span>' +
       '</span></button>';
   };
   // ── 对话列表 = 领主树 ──
@@ -1762,10 +1765,9 @@
     return '<span class="ci-fold' + (f.open ? ' open' : '') + '" role="button" tabindex="0" data-tfold="' + esc(f.key) + '" data-open="' + (f.open ? 1 : 0) + '" aria-expanded="' + f.open +
       '" title="' + esc((f.open ? '收起' : '展开') + '下游 ' + f.kids + ' 位成员') + '"><i></i></span>';
   };
-  // 状态位: 等你 (琥珀, 球在查看者手里) → 未读数; 之后一定有一枚「进行中 / 已交代」, 两种状态一眼分开 (行底色 / 头像 / 标题浓淡在 CSS 里随 .st-run / .st-done)。
-  var itemStatus = function (t, un, r) {
+  // 状态位: 等你 (琥珀, 球在查看者手里); 之后一定有一枚「进行中 / 已交代」, 两种状态一眼分开 (行底色 / 头像 / 标题浓淡在 CSS 里随 .st-run / .st-done)。
+  var itemStatus = function (t, r) {
     var wait = r && ballOf(r) ? duPill({ st: 'wait', me: true }, { cls: 'ci-st', title: '球在你手里: 有 ' + ballOf(r) + ' 件事等你交代 / 回复' }) : '';
-    var ub = un ? '<b class="ub" title="' + esc('未读 ' + un + ' 条') + '">' + (un > 99 ? '99+' : un) + '</b>' : '';
     // 只留图标, 词在 title / aria-label 里 (图标本身不可读, 所以 role=img)。
     var k = BK[t.bk];
     // 进行中 = 一枚按 blocker 着色的点 (在跑 = 原来的绿色脉动点 .ci-run, 其余静止 .ci-bk; 词在 title 里, 点本身不可读所以 role=img); 陈年 = 灰空心点; 已交代 = ✓。
@@ -1775,7 +1777,7 @@
       : '<span class="ci-run" role="img" title="' + (k ? '进行中 · 在跑: ' + k[2] : '进行中: 还有事项没交代') + '" aria-label="进行中"><i aria-hidden="true"></i></span>';
     // 静默: 没在跑的开着的账最近一次动静距今 (≥ 5 分钟才写); 红 = 已过催办阈值 (late 在 factsOf 里已剔掉在跑的)。
     var idle = t.st === 'run' && t.idle >= 300000 ? '<span class="ci-idle' + (t.late ? ' late' : '') + '" title="' + esc('已 ' + durText(t.idle) + ' 没有动静' + (t.late ? ' · 超过催办阈值' : '')) + '">⏱ ' + esc(durText(t.idle)) + '</span>' : '';
-    return wait + ub + idle + (wait ? '' : chip);
+    return wait + idle + (wait ? '' : chip);
   };
   // 在跑的账的「正在: 工具 对象 · 多久前」(同一份服务端 live 行, 来自持有人最近一次工具调用)。
   var liveHTML = function (l) {
@@ -1824,9 +1826,9 @@
     var doneOn = isTop && chatDone(t.room);
     // 完成勾子只在「已交代」(st === 'done') 的对话行显示, 其余状态不显示。
     var doneBtn = isTop && t.st === 'done' ? '<span class="ci-done' + (doneOn ? ' on' : '') + '" aria-hidden="true"><span class="ci-done-ic' + (doneOn ? ' on' : '') + '" role="button" tabindex="0" data-cdone="1" title="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span></span>' : '';
-    return '<button class="ci ' + (isTop ? 'top' : 'kid') + (t.depth ? ' d' + t.depth : '') + ' st-' + t.st + (f ? ' root' : '') + '" data-k="' + esc(t.key) + '"' + attrs + ' title="' + esc(tip) + '">' + av + '<span class="b">' +
+    return '<button class="ci ' + (isTop ? 'top' : 'kid') + (t.depth ? ' d' + t.depth : '') + ' st-' + t.st + (f ? ' root' : '') + '" data-k="' + esc(t.key) + '"' + attrs + ' title="' + esc(tip) + '">' + av + unreadBadge(un) + '<span class="b">' +
       '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span>' + (isTop && /^web:/.test(t.room) ? '<span class="rv-src" title="网页上的 1:1 对话">网页</span>' : '') + '</span>' + (f && isTop && t.nDown ? '<span class="ci-nm" title="' + esc('下游一共 ' + t.nDown + ' 条账, 已交代 ' + t.nClosed + ' 条') + '">' + t.nClosed + '/' + t.nDown + '</span>' : '') + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
-      '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, un, isTop ? r : null) + '</span></span>' + doneBtn + '</button>';
+      '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, isTop ? r : null) + '</span></span>' + doneBtn + '</button>';
   };
   // 点成员行: 清掉 room 选中, 看这位成员的全部对话记录 (goRole 在 ta 是选中 room 的成员时会留着 room, 这里要的恰恰相反)。
   var openMember = function (target) {
