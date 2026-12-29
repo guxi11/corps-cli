@@ -452,7 +452,7 @@ try {
     // session 下拉在 aa5843a 从 #rv-session 挪进名片的 #rb-sp (旧断言一直红着, 这次一并改过来)。
     sess: !!document.querySelector("#rb-who #rb-sp"),
     charterBtn: !!document.querySelector("#ch-acts #rv-charter"),
-    btns: document.querySelectorAll("#ch-acts button:not(.gs-open):not(.rv-all)").length,
+    btns: document.querySelectorAll("#ch-acts button:not(.gs-open)").length,
     ttl: (document.querySelector(".rv-ttl") || {}).textContent,
   }));
   assert.equal(side.ttl, "bob 的全部聊天记录", "未选中 room: 标题 =「<role 名> 的全部聊天记录」(不写视角)");
@@ -506,7 +506,7 @@ try {
   assert.deepEqual(await ciOn(), [G], "列表高亮选中的 room");
   assert.deepEqual(await meAuthors(), ["aa000001.2", "aa000001.3"], "A 说的两行靠右 (.me)");
   const a1 = await page.evaluate(() => ({ ttl: document.querySelector(".rv-ttl").textContent, sub: !!document.querySelector(".rv-sub"),
-    clr: (() => { const x = document.querySelector("#ch-who #rv-clr"); if (!x) return null; const r = x.getBoundingClientRect(); return { title: x.title, w: r.width, h: r.height }; })(), btns: document.querySelectorAll("#ch-acts button:not(.gs-open):not(.rv-all)").length,
+    clr: (() => { const x = document.querySelector("#ch-who #rv-clr"); if (!x) return null; const r = x.getBoundingClientRect(); return { title: x.title, w: r.width, h: r.height }; })(), btns: document.querySelectorAll("#ch-acts button:not(.gs-open)").length,
     sess: !!document.querySelector("#rb-who #rb-sp .sp"), me: (document.querySelector("#gside .gs-mem.me .nm") || {}).textContent }));
   assert.equal(a1.ttl, "群G", "标题 = room 名");
   // P1: 去向 `→ x` 只在有歧义时画; 人在群里直接说的话 (无 to / re), 唤醒的是 host/默认收件人 —— 不画收件人, 头只有「名字 · 时间」。
@@ -516,8 +516,8 @@ try {
   // P2: 副行 = 成员头像叠 + 人数 · 进行中 · 传输标 · 「以 X 身份」(视角只写这一处); 去掉了 × 与 👁 标签。
   assert.equal(a1.sub, true, "头有副行 (.rv-sub)");
   assert.equal(a1.btns, 0, "#ch-acts 里没有取消选中按钮");
-  // 「‹ 全部记录」= 退出对话回到视角成员的全部聊天记录 (人 2026-12-28): 它不是旧的 × 取消选中 (那个仍然没有), 而是显式的一个出口。
-  assert.equal(await page.evaluate(() => !!document.querySelector("#ch-acts #rv-all")), true, "选中 room 且视角是成员时, 头右侧有「全部记录」出口");
+  // 「‹ 全部记录」按钮已删 (人 2026-12-29): 头右侧不再有它。
+  assert.equal(await page.evaluate(() => !!document.querySelector("#ch-acts #rv-all")), false, "头右侧没有「全部记录」按钮");
   const hd = await page.evaluate(() => ({ as: ((document.querySelector("#ch-who .rv-as") || {}).textContent || "").trim(), mem: ((document.querySelector("#ch-who .rv-mem") || {}).textContent || "").trim(), tp: !!document.querySelector("#ch-who .rv-tp"), ord: [...document.querySelectorAll("#ch-who .rv-trow > *")].map((e) => e.classList.contains("rv-ttl") ? "ttl" : "?"), noOld: !document.querySelector("#rv-clr") && !document.querySelector(".rv-pov-tag") }));
   assert.equal(hd.as, "", "§7: 副行不再写「以 X 身份」(身份只在右上角登录态一处): " + JSON.stringify(hd));
   assert.match(hd.mem, /\d+ 人/, "副行有成员人数: " + JSON.stringify(hd));
@@ -1132,11 +1132,11 @@ try {
     await pg.waitForFunction(() => document.querySelector("#tb-jb") && /bob/.test(document.querySelector(".rv-ttl").textContent), null, { timeout: 5000 });
     await pg.close();
 
-    // 进了 room 后「全部记录」一键退出; 能直接发话的 room 里有多位 wizard → 「对谁说」(host 缺省, 可改选, 点名 to)
+    // 能直接发话的 room 里有多位 wizard → 「对谁说」(host 缺省, 可改选, 点名 to); 头右侧不再有「全部记录」按钮
     const pr = await browser.newPage({ viewport: { width: 1300, height: 800 } });
     await pr.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
-    await pr.waitForSelector("#rv-all", { timeout: 5000 });
     await pr.waitForFunction(() => document.querySelector(".wc-bar") && !document.querySelector(".wc-bar").hidden, null, { timeout: 5000 });
+    assert.equal(await pr.evaluate(() => !!document.querySelector("#rv-all")), false, "头右侧没有「全部记录」按钮");
     const bar = await pr.evaluate(() => ({ lab: document.querySelector(".wc-lab").textContent, opts: [...document.querySelectorAll(".wc-topt")].map((o) => o.getAttribute("data-val") + ":" + o.querySelector(".wc-tott").textContent), note: document.querySelector(".wc-note").textContent }));
     assert.equal(bar.lab, "对谁说");
     assert.ok(bar.opts[0].startsWith(":") && /host/.test(bar.opts[0]) && bar.opts.length >= 2, "缺省 = host, 另有成员可选: " + JSON.stringify(bar));
@@ -1148,8 +1148,6 @@ try {
     await pr.locator("#web-composer textarea").fill("点名说一句"); await pr.locator("#web-composer textarea").press("Enter");
     await pr.waitForFunction(() => document.querySelectorAll(".web-echo").length >= 1, null, { timeout: 3000 });
     assert.deepEqual([globalThis.__says[0].room, globalThis.__says[0].to], [G, picked], "选了成员 → say 带 to: " + JSON.stringify(globalThis.__says[0]));
-    await pr.click("#rv-all");
-    await pr.waitForFunction(() => /全部聊天记录/.test(document.querySelector(".rv-ttl").textContent) && document.querySelector("#tb-jb"), null, { timeout: 5000 });
     await pr.close();
 
     // 不能直接发话的 room (没放行): 不再写「不开放」, 有 wizard 就是「私聊」(host 缺省), 发进 web 1:1

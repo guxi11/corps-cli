@@ -280,9 +280,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .chathead .back:hover { color: var(--accent) }
 .chathead .back svg { display: block }
 /* 跳过来之后的返回 (移交行): 同一副无框箭头, 宽屏也露出。 */
-.chathead .back.jb { display: inline-flex; width: auto; gap: 2px; padding: 0 10px 0 6px; font-size: 13px; line-height: 1 }
-.chathead .back.jb .jb-t { white-space: nowrap }
-.chathead .back.jb:hover { color: var(--accent) }
+.chathead .back.jb { display: inline-flex }
 /* 有跳转返回时窄屏只留它一个箭头: 先回跳转前; 没有它时 #tb-back 才是回会话列表。 */
 .chathead:has(.back.jb) #tb-back { display: none }
 .ch-who { display: flex; gap: 11px; align-items: center; min-width: 0; flex: 1 }
@@ -1300,7 +1298,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* 未决数 = 图标右上角的橙色小角标 (不与箭头并排) */
 .chathead .cx-handle svg { width: 16px; height: 16px }
 .chathead .cx-hn { position: absolute; top: -3px; right: -3px; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box; border-radius: 7px; background: var(--st-wait); color: #fff; font-size: 9.5px; font-weight: 600; line-height: 14px; text-align: center; box-shadow: 0 0 0 2px var(--card) }
-/* 标题栏右侧按钮一套: 同高 28 · 同圆角 8 · 间距 8。次要 (全部记录 / 成员 / 展开把手) = 无边框幽灵; 「输入凭据」= 主按钮 (accent 描边 + 浅底)。 */
+/* 标题栏右侧按钮一套: 同高 28 · 同圆角 8 · 间距 8。次要 (成员 / 展开把手) = 无边框幽灵; 「输入凭据」= 主按钮 (accent 描边 + 浅底)。 */
 .chathead .ch-acts, .chathead .web-sess { gap: 8px }
 .chathead .rv-act:not(.gs-open), .chathead .web-sess button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 10px; border-radius: 8px; font: inherit; font-size: 12px; line-height: 1; white-space: nowrap }
 /* 窄屏标题只占一行: 右侧「成员 N」/ avatar 不让位, 标题自己省略 (不在「记 / 录」之间折行) */
@@ -1313,7 +1311,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .chathead .rv-act:hover, .chathead .rv-act.on { background: var(--them); color: var(--ink) }
 .chathead .web-sess .web-login { border: 1px solid var(--accent); background: var(--mine); color: var(--accent); font-weight: 600 }
 .chathead .web-sess .web-login:hover { background: var(--accent); color: #fff }
-/* 标题栏里的按钮 (全部记录 / 输入凭据 / 展开把手) 相对整栏垂直居中: 标题两行时也不贴顶 */
+/* 标题栏里的按钮 (输入凭据 / 展开把手) 相对整栏垂直居中: 标题两行时也不贴顶 */
 .chathead { align-items: center }
 .chathead .ch-who { align-self: center }
 .chathead .back { margin-top: 0 }
