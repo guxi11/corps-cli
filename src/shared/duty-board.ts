@@ -106,6 +106,9 @@ export interface BoardEnv {
   holderState?: (uid: string) => HolderState | undefined;
   /** 陈年阈值; 缺省 = 不分陈年。 */
   staleMs?: number;
+  /** 无血缘的 unbound room (dm / adhoc) 的 duty 归到哪间 room 当链顶: 全房 wizard 成员都属于同一间对话时由调用方给
+   *  (见 chat-http: 成员 target 的 base 一致且那间 room 可见); 缺省 = 不归 (链顶就是自己所在的 room)。 */
+  dmAnchorOf?: (s: RoomState) => string | undefined;
 }
 
 const closedColumn = (d: Duty): BoardColumn => (d.closed?.status === "done" ? "done" : "dropped");
@@ -153,6 +156,8 @@ export const buildDutyBoard = (states: readonly RoomState[], q: BoardQuery, env:
     const asked = s.byId.get(d.msg);
     const closer = d.closed ? closerOf(s, d) : undefined;
     const top = topRoomOf(s.id, d.msg);
+    // 沿 re / for 走到本 room 为止 (无血缘 / 只在 dm 内部) 的 dm / adhoc 账, 房内成员同属一间对话时也归那间 (只作读侧归并)。
+    const topOf = top === s.id ? (env.dmAnchorOf?.(s) ?? top) : top;
     return {
       key: d.key, msg: d.msg, seq: d.seq, room: s.id, roomLabel: env.names.roomLabel(s.id),
       ...(ch ? { channel: { id: ch.channel, name: env.channelName?.(ch.channel) ?? env.names.roomLabel("chat:" + ch.channel) } } : {}),
@@ -166,7 +171,7 @@ export const buildDutyBoard = (states: readonly RoomState[], q: BoardQuery, env:
       ...(d.after?.length ? { after: d.after.length } : {}),
       ...(closer ? { closeMsg: closer.id, brief: briefOfRow(closer) } : {}),
       ...(d.for ? { for: d.for } : {}),
-      ...(top !== s.id ? { topRoom: top } : {}),
+      ...(topOf !== s.id ? { topRoom: topOf } : {}),
       ...(d.planId ? { planId: d.planId } : {}),
       blocker,
       openedAt: d.at,

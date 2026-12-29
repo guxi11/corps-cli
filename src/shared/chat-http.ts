@@ -911,6 +911,20 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       const memberUids = new Set(states.flatMap((s) => [...s.members.values()].flatMap((m) => (m.who.kind === "wizard" ? [m.who.id] : []))));
       const who = whoOfRef(url.searchParams.get("who") ?? "");
       const live = new Map(f.wizards.flatMap((w) => (w.uid ? [[w.uid, { alive: w.alive, busy: w.busy, parked: w.parked, waiting: w.waiting }] as const] : [])));
+      // 无血缘的 dm / adhoc duty 归到哪间对话: 全房 wizard 成员的 target 同属一间 room (且可见) = 那间对话里派出来的,
+      // 链顶按那间算 —— 投递不确定 / 一轮多条 duty 没挂上 for 时不至于另起一个顶层 item (只影响列表归并, 不改账本语义)。
+      const uidTarget = new Map(f.wizards.flatMap((w) => (w.uid ? [[w.uid, w.target] as const] : [])));
+      const visibleRooms = new Set(states.map((s) => s.id));
+      const dmAnchorOf = (s: RoomState): string | undefined => {
+        if (!s.id.startsWith("dm:") && !s.id.startsWith("adhoc:")) return undefined;
+        const bases = new Set([...s.everMembers.values()].flatMap((m) => {
+          const t = m.kind === "wizard" ? uidTarget.get(m.id) : undefined;
+          return t ? [baseOfKey(t)] : [];
+        }));
+        if (bases.size !== 1) return undefined;
+        const r = [...bases][0]!;
+        return r !== s.id && visibleRooms.has(r) ? r : undefined;
+      };
       const board = buildDutyBoard(states, {
         since, ...(until !== undefined ? { until } : {}), ...(who ? { who } : {}),
         ...(url.searchParams.get("room") ? { room: url.searchParams.get("room")! } : {}),
@@ -918,7 +932,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         ...(num("limit") !== undefined ? { limit: num("limit")! } : {}),
         ...(url.searchParams.get("tree") === "1" ? { tree: true } : {}),
       }, { names: n, now, thresholds, known: (uid) => uids.has(uid) || !!f.names?.[uid] || memberUids.has(uid), channelOf: ch, channelName: (id) => n.roomLabel(channelBaseOf(id)),
-        holderState: (uid) => live.get(uid), staleMs: STALE_MS });
+        holderState: (uid) => live.get(uid), staleMs: STALE_MS, dmAnchorOf });
       // 「做」一段: 已关的账挂关账那一轮的摘要, 在跑的挂「正在: …」。一次请求里整棵树一起补, 前端不逐节点打接口。
       enrichBoard(board, states, n, turnReader(listRecent(ticket), f));
       json(res, 200, { ok: true, at: now, ...board, loaded: states.length, archived: ticket.view!.all ? (ledger.archived?.() ?? []).length : 0 });

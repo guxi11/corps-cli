@@ -38,4 +38,12 @@ const k4 = say(DM1, { author: A, kind: "ask", to: [B], text: "只有 re 的活 (
   assert.equal(by.get(k3.id)!.topRoom, undefined, "链顶就是本 room: 不带");
   assert.equal(by.get(k4.id)!.topRoom, G.id);
 }
+// ── 无血缘 dm 根账的归并 (dmAnchorOf): 全房 wizard 成员同属一间对话 → 链顶按那间算 (只作读侧归并) ──
+{
+  const b = buildDutyBoard([G, DM1, DM2], {}, { ...env, dmAnchorOf: (s) => (s.id.startsWith("dm:") ? G.id : undefined) });
+  const by = new Map([...b.columns.open.cards, ...b.columns.overdue.cards].map((c) => [c.msg, c]));
+  assert.equal(by.get(k3.id)!.topRoom, G.id, "无血缘的 dm 根账也归到那间对话");
+  assert.equal(by.get(k1.id)!.topRoom, G.id, "有血缘的照旧");
+  assert.equal(buildDutyBoard([G, DM1], {}, env).columns.open.cards.find((c) => c.msg === k3.id)!.topRoom, undefined, "没给 dmAnchorOf = 不归");
+}
 console.log("chain-top ok");

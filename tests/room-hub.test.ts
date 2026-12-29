@@ -74,11 +74,13 @@ const settle = () => hub.pump();
   assert.equal(hub.defaultFor(A), undefined, "defaultFor: 唯一那条已交代关账 → 零条 → undefined");
   assert.equal(hub.defaultFor(B), undefined, "defaultFor: 没被唤醒过的人 → undefined");
 }
-// 不确定投递 → 不推游标, 重投标「可能已读过」
+// 不确定投递 → 不推游标, 重投标「可能已读过」; 这一轮仍记下 (血缘 defaultFor 不能丢)
 {
+  await hub.onIdle(B); // 清掉上一轮, 下面由「不确定」那一贴开新轮
   next = "uncertain";
-  hub.append(room, { author: { kind: "wizard", id: A }, kind: "ask", origin: "tool", to: [{ kind: "wizard", id: B }], text: "看下日志" });
+  const ua = hub.append(room, { author: { kind: "wizard", id: A }, kind: "ask", origin: "tool", to: [{ kind: "wizard", id: B }], text: "看下日志" });
   await settle();
+  assert.equal(hub.defaultFor(B), ua.ok ? ua.row.id : "", "uncertain 窗口里本轮唤醒已记下 → defaultFor 认得出");
   const before = pasted.length;
   next = "ok";
   await settle();
@@ -210,6 +212,7 @@ const settle = () => hub.pump();
   assert.ok(ask1.ok && ask2.ok);
   await settle();
   assert.equal(hub.defaultFor(A), undefined, "同一轮两条 duty → 多条有歧义, 不猜");
+  assert.match(hub.resolveForEx(A).note ?? "", /2 条 duty.*没自动挂 for.*显式传 for/, "没自动挂 for 时回包带 note 提示模型显式传");
   hub.append(roomF, { author: { kind: "wizard", id: A }, kind: "reply", origin: "tool", re: [ask2.ok ? ask2.row.id : ""], text: "二好了" });
   assert.equal(hub.defaultFor(A), ask1.ok ? ask1.row.id : "", "关掉一条后剩唯一一条");
   // 轮终清空; 之后 overdue-remind 的 trigger (re 指向 ask1) 再唤醒它 → 仍归到 ask1

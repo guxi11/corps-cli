@@ -462,6 +462,14 @@ export const createRoomHub = (p: HubPorts) => {
         } else res = "failed";
       }
     }
+    // 本轮唤醒事实 (rooms / msgs): ok 与 uncertain 都要记 —— uncertain = 投了没等到回显确认, 文本多半已落进 pane,
+    // 它在这次不确定窗口里派活时 defaultFor / defaultRoom / 省略 re 的交代全靠它; 只记 ok 会把这一段血缘整段丢掉。
+    const recordTurnWake = (): void => {
+      const t: TurnWake = turns.get(uid) ?? { rooms: new Set(), msgs: new Set(), replied: new Set(), at: now() };
+      seen.forEach(({ room }) => t.rooms.add(room));
+      msgs.forEach((m) => t.msgs.add(m));
+      turns.set(uid, t);
+    };
     if (res === "ok") {
       for (const [room, rows] of rooms) for (const t of rows)
         p.log?.info({ room, msgId: t.id, target: w.target, lagMs: now() - t.at }, "room: delivered"); // O3: 账本行 at → 注入成功 (msgId 同上, 避开 pino 的 msg 键)
@@ -475,13 +483,12 @@ export const createRoomHub = (p: HubPorts) => {
       escalated.delete(uid);
       if (hintGiven) replyHintGiven.add(uid);
       for (const { key } of entries) { failState.delete(key); deliveryLogged.delete(key); }
-      const t: TurnWake = turns.get(uid) ?? { rooms: new Set(), msgs: new Set(), replied: new Set(), at: now() };
-      seen.forEach(({ room }) => t.rooms.add(room));
-      msgs.forEach((m) => t.msgs.add(m));
-      turns.set(uid, t);
+      recordTurnWake();
     } else if (res === "uncertain") {
       // 不推游标: 下次重投 (同一批 msg id), 标「可能已读过」。
       uncertain.set(uid, new Set(seen.map((x) => x.room)));
+      p.deliveryLog?.record(uid, { at: now(), rooms: shown });
+      recordTurnWake();
     }
     if (res === "ok") failedAs.delete(uid);
     // 失败记账: failed / gone / modal 按 (uid, room, msg) 退避 + 上限; birthing (冷启动正在起) 是瞬态, 不占退避。
@@ -744,19 +751,19 @@ export const createRoomHub = (p: HubPorts) => {
     return rooms.length === 1 ? msgIdOf(rooms[0]!, Number(id)) : id;
   };
 
-  /** 派活工具缺省的 `for` (血缘): 本轮唤醒它、且仍由它持有未关的那一条 duty 的 msg id。
+  /** 派活工具缺省的 `for` (血缘) 的完整候选集 —— 本轮唤醒它、且仍由它持有未关的 duty 的 msg id。
    *  「唤醒」= 本轮贴进来的行里有这条 duty 的 msg, 或有一条 re 指向它的 trigger (overdue-remind / after 补唤醒);
    *  **传递**: 本轮唤醒它的是它所派子件 C 的 reply (C 的 author 是它、C.for = D), 而 D 仍由它持有且开着 —— D 也算
-   *  (lead 在子件 reply 唤醒的那一轮再派活, 这一轮本身没有它自己的 duty 被点名, 血缘全靠这条传递);
-   *  恰好一条才返回, 零条 / 多条 → undefined —— 多条有歧义, 不猜。 */
-  const defaultFor = (uid: string): string | undefined => {
+   *  (lead 在子件 reply 唤醒的那一轮再派活, 这一轮本身没有它自己的 duty 被点名, 血缘全靠这条传递)。
+   *  多条 = 有歧义, 不猜 (defaultFor 只认恰好一条; resolveForEx 拿多条给回包附 note 提示模型显式传 for)。 */
+  const forCandidates = (uid: string): string[] => {
     const t = turns.get(uid);
     // 内存里没有本轮 (daemon reload 清空了 turns) 时, 与 defaultRoom / turnMsgIds 同一回落口径:
     // 它此刻确实在一轮中就读落盘投递记录还原本轮 room 与被贴进来的消息 id; 闲着 / 不确定 = 没有。
     const shown = t ? [] : persistedTurn(uid);
     const rooms: Iterable<string> = t ? t.rooms : new Set(shown.map((b) => b.room));
     const msgs: ReadonlySet<string> = t ? t.msgs : new Set(shown.flatMap((b) => b.seqs.map((q) => msgIdOf(b.room, q))));
-    if (!msgs.size) return undefined;
+    if (!msgs.size) return [];
     const who: Who = { kind: "wizard", id: uid };
     const ids = new Set<string>();
     const stateOfMsg = (msg: string): RoomState | undefined => {
@@ -785,7 +792,11 @@ export const createRoomHub = (p: HubPorts) => {
         if (ds && openDuties(ds).some((d) => d.msg === child.for && d.kind !== "join-req" && sameWho(holderOf(ds, d), who))) ids.add(child.for);
       }
     }
-    return ids.size === 1 ? [...ids][0] : undefined;
+    return [...ids];
+  };
+  const defaultFor = (uid: string): string | undefined => {
+    const ids = forCandidates(uid);
+    return ids.length === 1 ? ids[0] : undefined;
   };
 
   /** 派活工具的 for 是「你在为哪条**你持有的** duty 派活」: 显式给的那条必须是调用者自己持有、仍开着的 duty 才算血缘。
@@ -794,7 +805,14 @@ export const createRoomHub = (p: HubPorts) => {
    *  这两种都当没给, 回落到 defaultFor, 并带一句 note 让回包告诉模型。 */
   const resolveForEx = (uid: string, explicit?: string): { for?: string; note?: string } => {
     const want = shortToFull(uid, (explicit ?? "").toString().trim());
-    if (!want) return { for: defaultFor(uid) };
+    if (!want) {
+      const ids = forCandidates(uid);
+      if (ids.length === 1) return { for: ids[0] };
+      // 多条有歧义不猜, 但告诉模型为什么没挂上: 不提示它就以为血缘挂上了, 下游归并 / 催办全断。
+      return ids.length > 1
+        ? { note: `本轮被 ${ids.length} 条 duty 唤醒 (${ids.join(", ")}) —— 没自动挂 for; 要挂血缘请显式传 for=<你在为哪条派活>` }
+        : {};
+    }
     const who: Who = { kind: "wizard", id: uid };
     const room = p.store.roomOfMsg(want);
     const s = room ? state(room) : undefined;
