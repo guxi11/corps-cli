@@ -5,7 +5,12 @@
 ## [Unreleased]
 
 ### Changed
+- **宪章按角色装配 + 工具面按角色裁剪 (`charterRolesOf`)** — `renderCharter` (`src/daemon/wizard.ts`) 拆成具名章 + 纯选择器 `charterRolesOf(a)` (host / lead / executor / ultra / me / apprentice; monitor 仍走 `renderMonitorCharter` 整份), 按出生时定的标志装配: host (steward) 只带 steward 检查单 + room 协议 + 说话 + 工具面, 不再重复通用编排 (补入 `JSON.parse`/`said` 与按 `status` 处理两条); lead 带 lead 规矩 + 通用编排 (四问 / plan / worktree / ultra 配对); 普通成员 (executor) 新执行章 (接活 / 交付 / 中途 progress / 瓶颈请示不自行升档 / 自验) 取代通用编排, 不带派活 / lead / plan 宿主 / ultra 配对规矩; ultra 只带硬约束章、不带执行章, ultra+lead 时编排里的配对条不重复; me / apprentice 照旧。工具面按角色裁剪 (`TOOL_ROSTER`): `delegate` / `route_candidates` / `plan_create` / `plan_update` 只给 host / lead / ultra (me / apprentice 照旧全量), `room_approve` / `room_name` / `room_bind` / `room_unbind` 只给 host; 未列工具仍可 ToolSearch 发现。可变角色 (lead 摘/升、set_model、config 改 steward) 仍走派活信封, 宪章保持纯函数 (无时间戳 / 随机数, 同一状态逐字相同) 以稳定首条消息前缀缓存。`tests/charter.test.ts`、`tests/monitor.test.ts`。
 - **频道帖自动起名: 提示改搭领主被人话唤醒的顺风车, 且对人隐藏** — 原先帖子有了文字就落一条 `to:[领主]`、`sys:"post-name"` 的 trigger 行单独唤醒领主 (chat 页显示成作者 corps、标「定时」的一整段指令, 还多占领主一轮)。现 `wake-tail.ts` `postNamePart`: 领主因这个帖子里的人话被唤醒时, 那次注入末尾挂一条一次性 `corps="hint"` (带 room id + `room_name({…auto:true})`), 渲染即算用掉并异步落一条**不唤醒**的去重标记行 (`sys:"post-name"`, 无 `to`) —— 一帖一次, 重启 / reload 读账本不重发; `maybeTriggerPostName` 与四处调用点已删。`isPostNameMarker` (`room-view.ts`) 把标记行 (含旧形态带 `to` 的老行) 从 `roomHistory` / `wizardMessages` / `wokeRows` 与房间预览里滤掉, chat 页不再出现; 账本里照留, `room_read` 仍可见。注意: 不再因 wizard 发帖 / 代发 (无人话) 单独触发, 这类帖要等领主下一次被人话唤醒时才起名 (之前的 `firstAsk` 兜底不变)。`tests/post-name-hint.test.ts`。
+
+### Fixed
+- **member 的 need 点名了成员时不再误在人的名下开反问账 (硬闸)** — `shared/room.ts` `judgeAddressees`: wizard 的 need 回复 `to` 里显式点名了 wizard (在等同伴 / 子件) 时不再自动把 re 里所持 duty 的人提问者补进 `to`, 因而 `dutiesOpenedBy` 不会在人名下开 need 账、也不会把人当提问方叫来回话; 回包 note 提示等同伴 / 子件应走 `progress` (不关账、不叫醒提问方)。未显式点名成员的 need 语义不变 (仍开人名下反问账; 显式点名的人照常开账)。`docs/design/room/contract.md` 同步; `tests/room-human-duty.test.ts`、`tests/room-reply-reasons.test.ts`。
+- **need 只用于反问提问方: 文案与回包提示 (12-29 `cccef152` 补记未发版条目)** — 提醒 / Stop hook 的 `STATUS_GUIDE`、lead 编队规矩、工具描述与宪章不再写「在等人或同伴就 need 点名对方」, 等子件 / 同伴改为 `progress`; `judge` 对 wizard 写的人 need 回包 note 说明已开出的反问账 (及在等的子件处理人) 并给出按回包 id `canceled` 撤回的写法。`tests/room-reply-reasons.test.ts`、`tests/room-stop-hook.test.ts`。
 
 ## [0.3.18] - 2026-12-29
 

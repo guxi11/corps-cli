@@ -515,12 +515,15 @@ export const quotedRowIds = (s: RoomState, quoted: string, author?: Who): string
 };
 
 /** judge 替这一行补的收话人 (进行里的 `to`, 重放不再推断):
- *  wizard 的 need 回复 → re 里它所持 duty 的**人**提问者 (fold 据此在人名下开 need);
+ *  wizard 的 need 回复 → re 里它所持 duty 的**人**提问者 (fold 据此在人名下开 need); 显式点名了 wizard
+ *  (在等同伴 / 子件) 时不补 —— 那会在人名下开反问账、把人当提问方叫来回话 (等同伴应走 progress);
  *  人的话关了谁的账 → 那些账的 wizard 提问者 (仍在 room 里的): 这句就是答给它们的, 与点名同义 —— 唤醒它们、
  *  且不再当「没点名的人话」落给 host。 */
 const judgeAddressees = (s: RoomState, d: Draft, re: readonly string[], status: ReplyStatus | undefined, closes: readonly string[], ctx: JudgeCtx): Who[] => {
-  if (d.kind === "reply" && status === "need" && d.author.kind === "wizard")
+  if (d.kind === "reply" && status === "need" && d.author.kind === "wizard") {
+    if ((d.to ?? []).some((t) => t.kind === "wizard")) return [];
     return uniqWho(openDuties(s).filter((x) => re.includes(x.msg) && holderMatches(s, x, d.author)).map((x) => x.asker).filter((a) => a.kind === "human"));
+  }
   if (d.kind === "say" && d.author.kind === "human")
     return uniqWho([
       ...closes.flatMap((k) => { const a = s.duties.get(k)?.asker; return a?.kind === "wizard" && s.members.has(whoKey(a)) ? [a] : []; }),
@@ -947,6 +950,12 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
       note = "need 已在 " + humans.map(nameOf).join(", ") + " 名下开了一条反问账 (人会收到、要回话) —— 若你只是在等自己派出去的执行者"
         + (kidNames.length ? " (" + kidNames.join(", ") + ")" : " / 子件 / 别的成员") + ", 那不是 need: 那用 progress 或先不报; "
         + "发错了可对这条回复的 id (回包 id) 再 chat_reply({status:\"canceled\"}) 撤回这条反问账。";
+    } else {
+      const named = to.filter((t) => t.kind === "wizard");
+      if (named.length) {
+        const nameOf = ctx.nameOf ?? ((w: Who) => w.id);
+        note = "need 点名了成员 " + named.map(nameOf).join(", ") + " (不是人) —— 没在人名下开反问账; 在等同伴 / 子件那不是 need: 用 progress 或先不报 (不关账、不叫醒提问方)。";
+      }
     }
   }
 

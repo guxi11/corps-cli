@@ -39,6 +39,23 @@ const heldBy = (s: ReturnType<typeof room>, w: Who) => dutiesHeldBy(s, w);
   assert.equal(openDuties(s2).filter((x) => x.kind === "need").length, 0);
 }
 
+// ①b 硬闸: wizard 的 need 回复显式点名了 wizard (在等同伴 / 子件) → 不自动补人提问者, 不在人名下开 need 账
+{
+  const s = room("chat:wrG", [A, B, C, T1]);
+  const q = say(s, { author: T1, kind: "say", origin: "inbound", to: [A], text: "查下 x" });
+  const n = say(s, { author: A, ...need, re: [q.id], to: [B], text: "等 .B 确认" });
+  assert.deepEqual(n.to, [B], "只留显式点名的 wizard, 不补人提问者");
+  assert.equal(openDuties(s).filter((x) => x.kind === "need").length, 0, "不在人名下开反问账");
+  assert.equal(heldBy(s, T1).length, 0);
+  assert.equal(heldBy(s, A).filter((x) => !x.closed).length, 1, "A 原账照旧开着");
+  // 显式点名了 wizard + 人: 人仍按显式 to 开 need 账 (不改已发布语义)
+  const s2 = room("chat:wrH", [A, B, T1]);
+  const q2 = say(s2, { author: T1, kind: "say", origin: "inbound", to: [A], text: "查下 y" });
+  const n2 = say(s2, { author: A, ...need, re: [q2.id], to: [B, T1], text: "问 .B 也问您" });
+  assert.deepEqual(n2.to, [B, T1]);
+  assert.equal(s2.duties.get(n2.id + "@human:T1")?.kind, "need", "显式点名的人照常开 need 账");
+}
+
 // ② 关: 人不带 re 的下一句话 → 关它在本 room 名下全部未关的账 (status done), 唤醒非 host 提问者 B, 不吵 host A
 {
   const s = room("chat:wrG", [A, B, T1]);

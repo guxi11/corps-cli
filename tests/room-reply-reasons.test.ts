@@ -145,4 +145,21 @@ for (const st of ["done", "passed", "canceled", "need", "progress"] as const) {
   }
 }
 
+// ── 4b. need 显式点名成员 (to 里有 wizard): 不自动补人提问者 / 不在人名下开反问账, 回包 note 提示改用 progress ──
+{
+  const s = room("chat:wrZ", [A, B, human]);
+  const h = say(s, { author: human, kind: "say", origin: "inbound", text: "查下 z" });
+  const v = tryJudge(s, { author: A, re: [h.id], to: [B], status: "need", statusGiven: true, text: "等 .Bob 确认" });
+  assert.ok(v.ok, v.ok ? "" : v.reason);
+  if (v.ok) {
+    assert.deepEqual(v.row.to, [B], "只留点名的成员, 不补 human 提问者");
+    assert.match(v.note ?? "", /progress/, "提示等同伴 / 子件用 progress: " + v.note);
+    assert.match(v.note ?? "", /\.Bob/, "点出点名的是谁");
+    applyOp(s, v.row);
+    assert.equal(openDuties(s).filter((d) => d.kind === "need").length, 0, "人名下没有开反问账");
+    assert.equal(s.duties.has(v.row.id + "@human:T1"), false);
+    assert.equal(openDuties(s).filter((d) => d.msg === h.id).length, 1, "A 原账照旧开着");
+  }
+}
+
 console.log("room-reply-reasons ok");

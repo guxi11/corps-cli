@@ -104,7 +104,7 @@ type Who = { kind: "human"; id: string /*userid*/ }
 - after: 前置 duty 全部 done 之前不唤醒 holder。
 
 **人也有 duty** (`Duty.kind` 多一个 `"need"`; 人名下的 duty 槽位是 `human:<userid>`, 读侧 `dutiesHeldBy` / `dutyFacts` 与成员同口径):
-- 开: (a) 成员对 asker 是人的 duty 写 `reply status:"need"` —— judge 把这些人补进该行的 `to`, fold 据此在每个人名下开一条 `need` (asker = 这个成员, msg = 这条 reply 的 id); (b) `chat_ask` 的 `to` 可点名本 room 的人成员 (`human:<userid>`), 人名下开 ask / task (`to` 里至少一个成员或人)。
+- 开: (a) 成员对 asker 是人的 duty 写 `reply status:"need"` —— judge 把这些人补进该行的 `to`, fold 据此在每个人名下开一条 `need` (asker = 这个成员, msg = 这条 reply 的 id); 但 `to` 里**显式点名了 wizard** (在等同伴 / 子件) 时不再自动补人提问者、不在人名下开 need 账, 回包 note 提示等同伴 / 子件走 `progress` (不关账、不叫醒提问方); (b) `chat_ask` 的 `to` 可点名本 room 的人成员 (`human:<userid>`), 人名下开 ask / task (`to` 里至少一个成员或人)。
 - 关: 人在本 room 的**下一句话**关掉它名下未关的 duty, 状态记 done (写进该行 `closes`)。这句带 `re` (企微引用, daemon 把引用正文对回账本里最近一条互相包含的行: `quotedRowIds`) 且命中其中几条 → 只关那几条; 没引用 / 引用没命中它名下的账 → 全关。人写 `chat_reply` 照旧 (超集)。**提问的成员** 对自己开出的人名下 duty 可显式写 `canceled` / `passed` (不再需要了; done 仍只有人), 且不受「提问者补充先读」覆盖检查。
 - 唤醒: 人话关了谁的账, 谁 (提问者, 仍在 room 的成员) 由 judge 补进这行的 `to` —— 与点名同义: 唤醒它、给它开 `human` duty、且这句不再当「没点名的人话」落给 host (所以非 host 的提问者被叫醒, host 不被连带吵醒)。**人话引用 (回复) 了本 room 里某个成员的一行** (帖子 / 交代 / 回话, `quotedRowIds` 对回的那条) 同样把它的作者补进 `to`: 回复谁就投给谁, 不再交给 perceptron / host 猜; 引用的不是成员发言 (monitor 判决、daemon 系统行) 时照旧。
 - 人叫不醒、也不被 pane 投递 (唤醒泵、Stop hook / 欠账提醒、`reportGone` 都只认成员 holder)。人名下的 duty 不受成员表限制: 频道帖子 room 里人话按 author 落行, 人不进成员表, 逾期与 stale GC 照常按人持有算 (holder.kind === "human" 跳过成员检查)。
