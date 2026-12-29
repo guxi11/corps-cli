@@ -2596,10 +2596,6 @@
     var n = (D.members || []).length;
     return n ? '<button type="button" class="rv-act gs-open" id="gs-open" aria-label="成员栏">👥 ' + n + ((D.duties || []).length ? '<i class="gs-pip"></i>' : '') + '</button>' : '';
   };
-  // 选中着 room 时的「退出对话」: 清掉 room 选中, 回到当前视角成员的全部聊天记录 (压一格返回栈, 顶栏「返回」能再回来)。
-  var allRecordsBtn = function () {
-    return D.roomId && D.role && !/^human:/.test(D.role) ? '<button type="button" class="rv-act rv-all" id="rv-all" title="退出这个对话, 回到 ' + esc(roleNodeName()) + ' 的全部聊天记录">‹ 全部记录</button>' : '';
-  };
   // 窄屏看某成员的全部记录时, 欠 / 被欠只在「成员」面板里: 入口放头右侧, 有账时带红点。
   var memberSheetBtn = function () {
     var ds = D.debts, n = ds ? (ds.owesTotal || 0) + (ds.owedTotal || 0) : 0;
@@ -4042,9 +4038,8 @@
     var r = D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 };
     var label = roomTitle(r);
     // 顶栏 = 选中列表条目的标题「成员：summary」(summary 可点进 room; 没有选中条目时回落 room 名) + 副行 (成员头像叠放 · 人数 · 进行中 N · 传输徽标)。
-    header(detailTitle(esc(label)), roomSub(roomById(D.roomId) || r), allRecordsBtn() + membersBtn(), false, '');
+    header(detailTitle(esc(label)), roomSub(roomById(D.roomId) || r), membersBtn(), false, '');
     var gso = $('#gs-open'); if (gso) gso.onclick = function () { setGsSheet(!S.gsSheet); };
-    var gall = $('#rv-all'); if (gall) gall.onclick = function () { S.fromMain = true; toggleRoom(D.roomId); };
     rolebar();
     renderUsage();
     renderGraphSide();
@@ -4312,7 +4307,7 @@
     if (!on) { if (jb) jb.remove(); return; }
     if (!jb) {
       jb = document.createElement('button');
-      jb.className = 'back jb'; jb.id = 'tb-jb'; jb.setAttribute('aria-label', '返回上一个视图'); jb.title = '返回上一个视图 (浏览器后退同效)'; jb.innerHTML = BACK_SVG + '<span class="jb-t">返回</span>';
+      jb.className = 'back jb'; jb.id = 'tb-jb'; jb.setAttribute('aria-label', '返回上一个视图'); jb.title = '返回上一个视图 (浏览器后退同效)'; jb.innerHTML = BACK_SVG;
       jb.onclick = function () { history.back(); };
       chatheadEl.insertBefore(jb, chatheadEl.firstChild);
     }
