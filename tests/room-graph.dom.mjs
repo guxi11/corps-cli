@@ -165,6 +165,7 @@ const server = createServer((req, res) => {
     return send("application/json", JSON.stringify(ROOM));
   }
   if (u.pathname === "/api/wizard" && u.searchParams.get("card") === "1" && globalThis.__cardDelay) { globalThis.__cardReqs = (globalThis.__cardReqs || 0) + 1; return setTimeout(() => send0("application/json", JSON.stringify(wizardOf(u.searchParams.get("role") || "", true))), globalThis.__cardDelay); }
+  if (u.pathname === "/api/wizard" && u.searchParams.get("card") !== "1" && globalThis.__wizDelay) return setTimeout(() => send0("application/json", JSON.stringify(wizardOf(u.searchParams.get("role") || ""))), globalThis.__wizDelay);
   if (u.pathname === "/api/wizard") {
     const w = wizardOf(u.searchParams.get("role") || "", u.searchParams.get("card") === "1");
     // __landRows: 已落账的人话行 (发话后「轮询到真行」)
@@ -526,17 +527,14 @@ try {
   assert.ok(hd.noOld, "没有 × (#rv-clr) 与 👁 视角标");
   assert.equal(a1.me, "alice", "成员列里当前视角那行带 .me");
   assert.equal(q().get("role"), TA); assert.equal(q().get("room"), G);
-  // a'. 已选中的 chat item 再点不会取消选中: 点话题段 = 重开这个 room (保持高亮 / 标题仍是 room 名 / URL room= 不变)。
+  // a'. 已选中的 chat item 再点 = 不响应、不刷新: 点话题段 / 点整行都保持原样 (不重新拉数据, 正文 DOM 节点原样, 不取消选中)。
+  await page.evaluate(() => { window.__keepRv = document.querySelector("#thread-in .rv-msg"); });
   await page.click('.rv-list .ci.on [data-pick="room"]');
-  await ttlIs("群G");
-  assert.deepEqual(await ciOn(), [G], "点选中行的话题段: 仍选中这个 room");
-  assert.equal(q().get("room"), G); assert.equal(q().get("role"), TA);
-  // 点整行 = 看这位成员的全部记录 (点的行亮, 无 room 选中); 工作台已删, 这一页是「alice 的全部聊天记录」。再回到 ?role=A&room=G 接后面的用例。
   await page.click(".rv-list .ci.on");
-  await ttlIs("alice 的全部聊天记录");
-  const a2 = await page.evaluate(() => ({ clr: !!document.querySelector("#rv-clr"), pov: !!document.querySelector(".rv-pov-tag"), on: document.querySelectorAll(".rv-list .ci.on").length, home: !!document.querySelector("#thread-in .home"), card: ((document.querySelector("#rb-who .nm") || {}).textContent || "").trim() }));
-  assert.deepEqual(a2, { clr: false, pov: false, on: 1, home: false, card: "alice" }, "整行 = alice 的全部记录: 无 ×, 名片仍是 alice, 无 room 选中; 被点的那行高亮: " + JSON.stringify(a2));
-  assert.equal(q().get("room"), ""); assert.equal(q().get("role"), TA);
+  await ttlIs("群G");
+  const a2 = await page.evaluate(() => ({ clr: !!document.querySelector("#rv-clr"), pov: !!document.querySelector(".rv-pov-tag"), on: document.querySelectorAll(".rv-list .ci.on").length, same: document.querySelector("#thread-in .rv-msg") === window.__keepRv, loading: !!document.querySelector("#thread-in .rv-loading"), card: ((document.querySelector("#rb-who .nm") || {}).textContent || "").trim() }));
+  assert.deepEqual(a2, { clr: false, pov: false, on: 1, same: true, loading: false, card: "alice" }, "再点选中的 chat item: 不响应不刷新, 仍选中 room G: " + JSON.stringify(a2));
+  assert.equal(q().get("room"), G); assert.equal(q().get("role"), TA);
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
   await page.waitForSelector("#thread-in .rv-msg.me", { timeout: 5000 });
 
@@ -835,12 +833,12 @@ try {
   await page.waitForFunction(() => !document.querySelector("#app").classList.contains("reading"), null, { timeout: 5000 });
   assert.deepEqual(await ciOn(), [G], "返回列表后选中态没变");
   assert.equal(q().get("room"), G, "URL 与选中态一致 (复制 / 刷新不丢选中): " + page.url());
-  // 手机上再点选中的行: 同样不取消选中 (点整行 = 这位成员的全部记录, 进入 detail), 工作台已删。
+  // 手机上再点选中的行: 不响应不刷新 —— 直接回 detail 显示已加载的 room (仍选中, 不取消)。
   await page.click('.rv-list .ci[data-room="' + G + '"]');
-  await ttlIs("alice 的全部聊天记录");
+  await ttlIs("群G");
   assert.equal(await page.evaluate(() => document.querySelector("#app").classList.contains("reading")), true, "点选中项: 进入 detail");
-  assert.equal(q().get("room"), "", "不带 room 选中: URL room= 空");
-  assert.ok((await ciOn()).includes(G) && !(await ciOn()).some((x) => x !== G && x !== HM), "取消 room 选中后: 只剩 alice 为领主的顶层高亮");
+  assert.equal(q().get("room"), G, "仍选中 room: URL room= 不变");
+  assert.deepEqual(await ciOn(), [G], "列表高亮仍是 G");
 
   // 手机: 成员栏默认收着; detail 头右侧「成员 N」入口 (有待交代带红点) 点开 = 同一份成员栏铺成底部抽屉, ✕ 收回, 点待交代条目 = 关抽屉并落到那条消息。
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
@@ -2346,6 +2344,59 @@ try {
     assert.ok(nar.sx <= nar.vw && !nar.over, "窄屏不溢出: " + JSON.stringify(nar));
     await mp.close();
     globalThis.__roomOnly = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined;
+  }
+
+  // ── chat item 点击: 已选中的再点不响应不刷新; 点其他项不白屏 (有缓存即时画, 无缓存压淡旧视图等回包再换) ──
+  {
+    const enc = encodeURIComponent, TA = "chat:wrG#guide", HMX = "dm:lord2";
+    globalThis.__extraRooms = [{ ...roomFact(HMX, "wecom-dm", [
+      { who: who("wizard", A), name: "alice", via: "founder", since: 7, ord: 1, host: true },
+      { who: who("human", "U1"), name: "张三", via: "inbound", since: 8, ord: 2, host: false },
+    ], who("wizard", A), T0 + 2000), summary: "排查配置同步" }];
+    globalThis.__tree = treeOf([G, HMX]);
+    const pg = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    await pg.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
+    await pg.waitForSelector("#thread-in .rv-msg", { timeout: 5000 });
+    await pg.waitForSelector('.ci.top[data-room="' + HMX + '"]', { timeout: 5000 });
+    const ttl = () => pg.evaluate(() => (document.querySelector(".chathead .rv-ttl") || {}).textContent || "");
+    const ttl0 = await ttl();
+    // 1) 点另一个没缓存的 room (慢回包): 旧正文原样留着并压淡 (.switching), 不出现「加载中…」白屏; 回包到了才换。
+    globalThis.__delay = 350;
+    await pg.evaluate(() => { window.__keep = document.querySelector("#thread-in .rv-msg"); });
+    await pg.click('.ci.top[data-room="' + HMX + '"] .nm');
+    const rDuring = await pg.evaluate(() => ({ same: document.querySelector("#thread-in .rv-msg") === window.__keep, loading: !!document.querySelector("#thread-in .rv-loading"), dim: document.querySelector("#thread-in").classList.contains("switching") }));
+    assert.deepEqual(rDuring, { same: true, loading: false, dim: true }, "点未缓存 room: 旧视图留着压淡, 不清空白屏: " + JSON.stringify(rDuring));
+    await pg.waitForFunction(() => !document.querySelector("#thread-in").classList.contains("switching"), null, { timeout: 5000 });
+    await pg.waitForFunction((g) => { const e = document.querySelector(".rv-list .ci.on"); return e && e.getAttribute("data-room") !== g; }, G, { timeout: 5000 });
+    globalThis.__delay = 0;
+    // 2) 回 room G (缓存命中 = 本地数据): 点话题段立即换回, 不等网络也不压淡。
+    await pg.click('.ci.top[data-room="' + G + '"] .nm');
+    const back = await pg.evaluate(() => ({ ttl: (document.querySelector(".chathead .rv-ttl") || {}).textContent || "", loading: !!document.querySelector("#thread-in .rv-loading"), dim: document.querySelector("#thread-in").classList.contains("switching"), on: [...document.querySelectorAll(".rv-list .ci.on")].map((e) => e.getAttribute("data-room")) }));
+    assert.equal(back.ttl, ttl0, "回 room G: 用本地缓存立即画, 不等网络");
+    assert.deepEqual([back.loading, back.dim, back.on], [false, false, [G]], "回 room G: 不白屏 / 不压淡 / 高亮 G: " + JSON.stringify(back));
+    // 3) 点另一位成员 (没缓存, 慢回包): 同样不白屏, 旧正文留着压淡, 回包到了才换。
+    globalThis.__wizDelay = 350;
+    await pg.evaluate(() => { window.__keep2 = document.querySelector("#thread-in .rv-msg"); });
+    await pg.click('.ci.top[data-room="' + HMX + '"] .ci-mem');
+    const wDuring = await pg.evaluate(() => ({ same: document.querySelector("#thread-in .rv-msg") === window.__keep2, loading: !!document.querySelector("#thread-in .rv-loading"), dim: document.querySelector("#thread-in").classList.contains("switching") }));
+    assert.deepEqual(wDuring, { same: true, loading: false, dim: true }, "点未缓存成员: 旧视图留着压淡, 不清空白屏: " + JSON.stringify(wDuring));
+    await pg.waitForFunction(() => !document.querySelector("#thread-in").classList.contains("switching"), null, { timeout: 5000 });
+    await pg.waitForFunction((t0) => ((document.querySelector(".chathead .rv-ttl") || {}).textContent || "") !== t0, ttl0, { timeout: 5000 });
+    const ttl1 = await ttl();
+    // 4) 回 room G 再点回刚才那位成员 (成员页缓存命中): 立即画出来, 不等网络。
+    await pg.click('.ci.top[data-room="' + G + '"] .nm');
+    await pg.waitForFunction((t0) => (document.querySelector(".chathead .rv-ttl") || {}).textContent === t0, ttl0, { timeout: 5000 });
+    await pg.click('.ci.top[data-room="' + HMX + '"] .ci-mem');
+    const cached = await pg.evaluate(() => ({ ttl: (document.querySelector(".chathead .rv-ttl") || {}).textContent || "", loading: !!document.querySelector("#thread-in .rv-loading"), dim: document.querySelector("#thread-in").classList.contains("switching") }));
+    assert.equal(cached.ttl, ttl1, "成员页缓存命中: 立即画出来");
+    assert.deepEqual([cached.loading, cached.dim], [false, false], "成员页缓存命中: 不白屏");
+    // 5) 已选中的行再点: 不响应、不刷新 (正文 DOM 原样, 不压淡)。
+    await pg.evaluate(() => { window.__keep3 = document.querySelector("#thread-in .rv-msg"); });
+    await pg.click(".rv-list .ci.on");
+    const rep = await pg.evaluate(() => ({ same: document.querySelector("#thread-in .rv-msg") === window.__keep3, dim: document.querySelector("#thread-in").classList.contains("switching"), loading: !!document.querySelector("#thread-in .rv-loading") }));
+    assert.deepEqual(rep, { same: true, dim: false, loading: false }, "已选中的行再点: 不响应不刷新: " + JSON.stringify(rep));
+    await pg.close();
+    globalThis.__extraRooms = []; globalThis.__tree = undefined; globalThis.__delay = 0; globalThis.__wizDelay = 0;
   }
 
   await browser.close();

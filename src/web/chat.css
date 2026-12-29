@@ -337,7 +337,9 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overflow-anchor: none;
   padding: 16px 20px 28px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
 }
-.thread-in { display: flex; flex-direction: column; gap: 14px }
+.thread-in { display: flex; flex-direction: column; gap: 14px; transition: opacity .16s ease }
+/* 切视图等回包: 旧正文压淡一点表示加载中 (不白屏), 新数据画好即去掉 class 淡回。 */
+.thread-in.switching { opacity: .45 }
 /* 按钮浮在 .thread 外一层 (thread-box), 不进滚动内容: 不碰 scrollHeight / 分页补历史的滚动保持。切到日程时 .thread[hidden], 整个盒子跟着收。 */
 .thread-box { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column }
 .thread-box:has(> .thread[hidden]) { display: none }

@@ -1881,21 +1881,20 @@
   // 点成员行: 清掉 room 选中, 看这位成员的全部对话记录 (goRole 在 ta 是选中 room 的成员时会留着 room, 这里要的恰恰相反)。
   var openMember = function (target) {
     pushNav(); setReading(true);
-    if (D.roomId) {
-      S.roomGen = (S.roomGen || 0) + 1;
-      if (gside) { gside.hidden = true; ghead.innerHTML = ''; gbody.innerHTML = ''; gbody._mode = ''; }
-    }
+    if (D.roomId) S.roomGen = (S.roomGen || 0) + 1;   // 在路上的 room 刷新作废; 旧视图 / 右栏先留着, 等新回包到了再换
     adoptRole(target);
+    // 不调 showSwitching(): 不清空正文 (先不要白屏)。有本地缓存就由 loadWizard 立刻画出来, 没有就压淡旧视图等回包。
     var q = loadWizard(target);
     loadCard();
-    showSwitching();
     return q;
   };
   var bindRoomItem = function (e) {
     var role = e.getAttribute('data-role');
-    // 点话题 (摘要) = 这个 room; 点行的其余部分 = 这位成员 (没有成员的行本来就开 room)。再点已选中的行不会取消选中。
+    // 点话题 (摘要) = 这个 room; 点行的其余部分 = 这位成员 (没有成员的行本来就开 room)。
     // 选中态挂在「被点的那一行」(data-k → S.selKey): 同一成员可能有多行, 只有点的那行亮 (见 syncListSel)。
     e.onclick = function (ev) {
+      // 已选中的 chat item 再点 = 不响应、不刷新; 窄屏从列表再点它只回 detail (不重新拉数据)。
+      if (e.classList.contains('on')) { if (appEl && !appEl.classList.contains('reading')) setReading(true); return; }
       S.selKey = e.getAttribute('data-k') || '';
       // 点这一行 = 查看者已看: 把该行涉及的 room (含收起时并进来的下游) 都标已读, 并立即重画让角标当场消失。
       var markIds = (e.getAttribute('data-rooms') || e.getAttribute('data-room') || '').split(/\s+/).filter(Boolean);
@@ -4325,19 +4324,25 @@
     // 轮询 (4s 定时 + 发话后的 1s 加密) 不叠发: 同一 room 上一发还在路上就复用它 —— 服务端慢的时候叠发只会把它压得更慢。
     if (poll && S.roomPoll && S.roomPoll.id === id) return S.roomPoll.p;
     var shown = false;
-    if (instant && roomCache[id] && roomCache[id].ok) { applyRoom(roomCache[id]); renderRoom(); scrollBottom(); shown = true; S.roomSig = ''; }
+    var sigOf = function (x) { return id + '|' + JSON.stringify(Object.assign({}, x, { at: 0, live: 0 })); };
+    if (instant && roomCache[id] && roomCache[id].ok) {
+      // 本地有上次的回包: 先画出来 (instant), 不白屏; 新鲜的到了再按签名决定要不要重画。
+      setSwitching(false);
+      applyRoom(roomCache[id]); renderRoom(); scrollBottom(); shown = true; S.roomSig = sigOf(roomCache[id]);
+    } else if (!poll) setSwitching(true);   // 没缓存: 压淡旧视图留着, 等回包到了再换
     var req = api('api/room', { room: id, limit: limit || 60 }).then(function (r) {
       if (gen !== S.roomGen || D.roomId !== id) return false;
-      if (!r.ok) { inner.innerHTML = '<div class="rv-none">' + esc(r.error || '加载失败') + '</div>'; if (gside) gside.hidden = true; return; }
+      if (!r.ok) { setSwitching(false); inner.innerHTML = '<div class="rv-none">' + esc(r.error || '加载失败') + '</div>'; if (gside) gside.hidden = true; return; }
       if (!limit || limit <= 60) cacheRoom(id, r);
       // live (谁正在做什么) 不参与「有没有变」: 它每调一次工具就变, 只刷新底部指示行, 不为它重画整条消息流。
-      var sig = id + '|' + JSON.stringify(Object.assign({}, r, { at: 0, live: 0 }));
-      if (poll && sig === S.roomSig) { D.at = r.at; D.live = r.live || []; drawTyping(); return false; }
+      var sig = sigOf(r);
+      if ((poll || shown) && sig === S.roomSig) { setSwitching(false); D.at = r.at; D.live = r.live || []; drawTyping(); return false; }
       S.roomSig = sig;
       var st = scrollState();
       var prevMsgs = D.msgs, prevEarlier = D.earlier;
       applyRoom(r);
       if (poll) keepPrevHead(prevMsgs, prevEarlier);
+      setSwitching(false);
       renderRoom();
       if (poll || shown) {
         var hr = S.hit && S.hit.until > Date.now() && rowEl(S.hit.id);
@@ -4376,6 +4381,34 @@
       return true;
     }).catch(function () { return false; });
   };
+  // 每个成员页 (role + session) 最近一次的回包: 再点回去先拿它即时画出来 (不白屏), 后台照常取新鲜的; 最多 8 个。
+  var wizCache = {}, wizCacheOrder = [];
+  var wizKey = function (role, sess) { return (role || '') + '|' + (sess || 'all'); };
+  var cacheWizard = function (key, r) {
+    if (!wizCache[key]) { wizCacheOrder.push(key); if (wizCacheOrder.length > 8) delete wizCache[wizCacheOrder.shift()]; }
+    wizCache[key] = r;
+  };
+  // 一份 /api/wizard 回包灌进 D 并画出来; keepOld / same 语义同原轮询: 同一段会话只累加更早页 / 没变只换壳不重画正文。
+  var applyWizardResp = function (r, keepOld, keepScroll, same) {
+    var rid = (r.role && r.role.id) || D.role;
+    D.mode0 = 'wizard'; D.role0 = rid;
+    // 没在 URL 里指定视角的老链接 / 只有 id 的票据 / 用名字点进来的: 认下规范身份并回写 URL。
+    if (rid !== D.role) { D.role = rid; syncUrl(); }
+    D.msgs = r.msgs || []; D.total = r.total || 0; D.earlier = r.earlier || '';
+    var tail = r.stream || null;
+    if (keepOld && D.stream && tail && tail.length) {
+      var cut = tail[0].ts;
+      D.streamOld = D.streamOld.concat(D.stream.filter(function (x) { return x.ts < cut; }));
+    } else if (!keepOld) { D.streamOld = []; D.streamMore = !!r.streamEarlier; }
+    D.wizLoading = false;
+    D.stream = tail; D.streamSig = streamSig(tail); D.streamSess = r.session || 'all';
+    D.session = r.session || 'all'; applyCard(r);
+    D.members = []; D.duties = []; D.verdicts = {}; D.createdAt = 0;
+    setSwitching(false);
+    var st = scrollState();   // 替换 DOM 的那一刻现取, 不是发请求前
+    renderWizard(same);
+    if (!same) { if (keepScroll) restore(st); else scrollBottom(); }
+  };
   var loadWizard = function (role, keepScroll, poll) {
     // 换一个人 = 换一段对话: 日程栏 / 宪章只属于刚才那个人, 收回对话面。
     if (role && role !== D.role) { S.charter = null; resetPane(); }
@@ -4384,35 +4417,29 @@
     if (S.wizAbort) S.wizAbort.abort();
     var ac = window.AbortController ? new AbortController() : null;
     S.wizAbort = ac; S.wizBusy = true;
-    return api('api/wizard', { role: role, session: D.session === 'all' ? '' : D.session, limit: 60, msgs: '0' }, ac && ac.signal).then(function (r) {
-      if (!r.ok) { D.wizLoading = false; inner.innerHTML = '<div class="rv-none">' + esc(r.error || '加载失败') + '</div>'; return false; }
+    var sess = D.session === 'all' ? '' : D.session;
+    var ck = wizKey(role || D.role, sess);
+    // 人点开 (非轮询): 有本地缓存就先画出来 (instant), 不等网络; 没缓存就压淡旧视图 (switching) 留着, 等回包到了再换 —— 不清空正文。
+    var cached = !poll && wizCache[ck] && wizCache[ck].ok ? wizCache[ck] : null;
+    if (cached) applyWizardResp(cached, false, keepScroll, false);
+    else if (!poll) setSwitching(true);
+    return api('api/wizard', { role: role, session: sess, limit: 60, msgs: '0' }, ac && ac.signal).then(function (r) {
+      if (!r.ok) { setSwitching(false); D.wizLoading = false; inner.innerHTML = '<div class="rv-none">' + esc(r.error || '加载失败') + '</div>'; return false; }
       // 回包回来时已经换成选中 room / 换了别人: 这一份作废 (定时刷新的那一发常这样迟到)。
       if (D.mode !== 'wizard' || (role && D.role !== role && !(r.role && D.role === r.role.id))) return false;
       var rid = (r.role && r.role.id) || D.role;
       // 同一个人 / 同一段会话的轮询: 已翻出来的更早页留着。服务端每次只回尾页, 上一份里滑出尾页的行并进 streamOld (不留缺口)。
       var keepOld = D.mode0 === 'wizard' && D.role0 === rid && D.streamSess === (r.session || 'all');
       var same = keepOld && !!D.stream && D.streamSig === streamSig(r.stream);
-      D.mode0 = 'wizard'; D.role0 = rid;
-      // 没在 URL 里指定视角的老链接 / 只有 id 的票据 / 用名字点进来的: 认下规范身份并回写 URL。
-      if (rid !== D.role) { D.role = rid; syncUrl(); }
-      D.msgs = r.msgs || []; D.total = r.total || 0; D.earlier = r.earlier || '';
-      var tail = r.stream || null;
-      if (keepOld && D.stream && tail && tail.length) {
-        var cut = tail[0].ts;
-        D.streamOld = D.streamOld.concat(D.stream.filter(function (x) { return x.ts < cut; }));
-      } else if (!keepOld) { D.streamOld = []; D.streamMore = !!r.streamEarlier; }
-      D.wizLoading = false;
-      D.stream = tail; D.streamSig = streamSig(tail); D.streamSess = r.session || 'all';
-      D.session = r.session || 'all'; applyCard(r);
-      D.members = []; D.duties = []; D.verdicts = {}; D.createdAt = 0;
-      var st = scrollState();   // 替换 DOM 的那一刻现取, 不是发请求前
-      renderWizard(same);
-      if (!same) { if (keepScroll) restore(st); else scrollBottom(); }
+      cacheWizard(wizKey(rid, r.session || 'all'), r);
+      applyWizardResp(r, keepOld, keepScroll, same);
       return true;
     }).catch(function (e) {
       // 被新的一发取消 = 正常; 其余失败: 人点开的那次给个落点, 轮询失败不打扰 (下一拍再来)。
-      if (!ac || ac.signal.aborted || poll || !D.wizLoading) return false;
+      if (!ac || ac.signal.aborted || poll || D.mode !== 'wizard') return false;
+      setSwitching(false);
       D.wizLoading = false; inner.innerHTML = '<div class="rv-none">加载失败, 稍后会自动重试</div>';
+      if (gside) gside.hidden = true;
       return false;
     }).then(function (v) { if (S.wizAbort === ac) S.wizBusy = false; return v; });
   };
@@ -4421,6 +4448,7 @@
   var showSwitching = function () {
     D.mode0 = ''; D.role0 = ''; D.stream = null; D.streamOld = []; D.streamMore = false; D.streamSig = '';
     D.msgs = []; D.earlier = ''; D.members = []; D.duties = []; D.verdicts = {}; D.doing = null; D.wizLoading = true;
+    setSwitching(false);
     renderWizard();
     thread.scrollTop = 0;
   };
@@ -4429,6 +4457,8 @@
   // 人主动点开 (列表 / 图 / 搜索 / 成员 / 深链) 才进 detail; 定时刷新直接调 loadRoom / loadWizard, 不翻页。
   var appEl = $('#app');
   var setReading = function (on) { if (appEl) appEl.classList.toggle('reading', !!on); };
+  // 切视图等回包时把旧正文轻轻压淡 (不白屏); 新内容画出来时去掉, 由 CSS 过渡淡回。
+  var setSwitching = function (on) { if (inner) inner.classList.toggle('switching', !!on); };
   // ── 返回栈: detail 里点进别的 role / room 时压一格 (连同滚动位置), 顶栏出 ← 回去; 同时压一条浏览器历史,
   // 手机的系统返回手势 / 浏览器后退走同一条路 (popstate)。窄屏从列表 / 图点进 detail 也压一格 'list', 返回 = 回列表。
   // 只有「从 detail 区里发起」的跳转才压 view 格 —— 侧栏 / 图里点来点去是平级切换, 不堆栈。
@@ -4465,8 +4495,8 @@
     S.fromMain = false;
     // 视角与选中态一起恢复: role 先落定 (名片按它取), 再按 room 有无选画哪一页。
     var moved = adoptRole(e.role);
-    var back = e.room ? loadRoom(e.room, 60) : loadWizard(e.role, true);
     if (!e.room && (moved || D.mode0 !== 'wizard')) { loadCard(); showSwitching(); }
+    var back = e.room ? loadRoom(e.room, 60) : loadWizard(e.role, true);
     Promise.resolve(back).then(function () { thread.scrollTop = e.top; });
   });
   // 换 role: 宪章 / 日程栏 / 旧名片都属于上一个人, 清掉; 世界视图的未读 / 计划按新 role 重算。
@@ -4487,11 +4517,10 @@
   var clearRoom = function () {
     if (!D.roomId) return Promise.resolve(false);
     S.roomGen = (S.roomGen || 0) + 1;   // 在路上的 room 刷新作废
-    var p = loadWizard(D.role);
     // 只清壳里的内容, 不动壳本身 (gside.innerHTML='' 会把 #cx-head / #cx-body 一并删掉, 之后 ghead / gbody 引用的就是游离节点)。
     if (gside) { gside.hidden = true; ghead.innerHTML = ''; gbody.innerHTML = ''; gbody._mode = ''; }
     showSwitching();   // 里头 renderSide 已把列表 / 图的选中同步掉
-    return p;
+    return loadWizard(D.role);
   };
   // 图里点 room / 边: 没选中 = 选中, 已选中 = 取消 (回到当前 role 的全部记录)。列表里的点击走 goRoom / openMember, 不再切换取消。
   var toggleRoom = function (id) {
@@ -4507,9 +4536,9 @@
     adoptRole(target);
     if (keep) { var p = loadRoom(room, 60, true); if (S.view === 'graph' && S.gdom) renderGraph(); return p; }
     // 重数据同时发 (互不依赖): 时间轴 / 名片 / 名册 (adoptRole 里已发), 然后立刻画骨架。
+    showSwitching();
     var q = loadWizard(target, keepScroll);
     loadCard();
-    showSwitching();
     return q;
   };
   // 图里点 room (节点 / 边): 当前视角 role 在这个 room 里 → 关联, 只加上 room 选中、role 保留; 不在 → 无关联, 清掉旧的 role 选中,
