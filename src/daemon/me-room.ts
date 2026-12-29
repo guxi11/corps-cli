@@ -27,8 +27,8 @@ import type { WizardStore } from "./wizard.js";
 
 /** 保留别名: `.me` / `👮 me` 路由到说话人自己的克隆 (inbound resolve 分流)。 */
 export const ME_TAG = "me";
-/** me 回复的末尾固定标注文字 (括号内): 让人一眼看出这是独立在外的 .me 对话、不是本人原话。 */
-export const ME_MARK = "独立对话 · 非本人原话";
+/** me 回复的末尾固定标注文字 (括号内): 强调这是 .me 的独立会话、不是本人在说。 */
+export const ME_MARK = "独立会话";
 /** 代发气泡的头标文字 (括号内)。 */
 export const ME_PROXY_LABEL = ".me 代发";
 
