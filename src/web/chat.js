@@ -1416,14 +1416,28 @@
   var LFS = [['all', '全部', '所有对话 (不含陈年, 陈年收在列表底部)'], ['run', '进行中', '还有事项没交代的对话'], ['stuck', '卡住', '球卡在人 / 审批卡 / 没人在跑的对话: 等人 · 卡审批 · 休眠 · 闲着'], ['done', '已交代', '事项都已交代的对话'], ['completed', '已完成', '手动标记为已完成的对话 (不再在其它筛选里显示)']];
   S.lf = 'all';
   try { var lfSaved = localStorage.getItem(LF_KEY); if (LFS.some(function (x) { return x[0] === lfSaved; })) S.lf = lfSaved; } catch (e) { /* 隐私模式 */ }
-  // 已完成: 人点勾子把一条对话从列表里收起来, 记 localStorage (room id → 1), 只在「已完成」筛选里能看到。
+  // 已完成: 人点勾子把一条对话从列表里收起来, 记 localStorage (room id → 标记完成时的最后消息基线 {at, seq}), 只在「已完成」筛选里能看到。
+  // 之后该对话又有新消息 (最后消息的 at / seq 晚于 / 多于基线) 就自动移除标记, 回到正常列表。
   var DONE_KEY = 'corps.role.listDone';
   var doneMap = (function () { try { var o = JSON.parse(localStorage.getItem(DONE_KEY) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } })();
+  var saveDone = function () { try { localStorage.setItem(DONE_KEY, JSON.stringify(doneMap)); } catch (e) { /* 隐私模式 */ } };
+  var lastOfRoom = function (id) { var r = roomById(id); return r && r.last ? { at: r.last.at || 0, seq: r.last.seq || 0 } : { at: 0, seq: 0 }; };
   var chatDone = function (id) { return !!doneMap[id]; };
   var toggleChatDone = function (id) {
     if (!id) return;
-    if (doneMap[id]) delete doneMap[id]; else doneMap[id] = 1;
-    try { localStorage.setItem(DONE_KEY, JSON.stringify(doneMap)); } catch (e) { /* 隐私模式 */ }
+    if (doneMap[id]) delete doneMap[id]; else doneMap[id] = lastOfRoom(id);
+    saveDone();
+  };
+  // 渲染前清掉已过期的标记: 旧版只存 1 的先补记当前基线; 有更新的消息 (at 更晚或 seq 更大) 的删标记并落盘。
+  var pruneDone = function () {
+    var changed = false;
+    Object.keys(doneMap).forEach(function (id) {
+      var b = doneMap[id];
+      if (!b || typeof b !== 'object') { doneMap[id] = lastOfRoom(id); changed = true; return; }
+      var l = lastOfRoom(id);
+      if (l.at > (b.at || 0) || l.seq > (b.seq || 0)) { delete doneMap[id]; changed = true; }
+    });
+    if (changed) saveDone();
   };
   // 时间范围下拉: 列表与图共用 (main 的 .sp 小下拉)。
   var winSelect = function () {
@@ -1866,6 +1880,8 @@
     var mark = function (t) { live[t.key] = 1; t.kids.forEach(mark); };
     tops.forEach(mark); S.lordKeys = Object.keys(live);
     // 手工标记已完成的对话单独归一类: 不进其它筛选, 只在「已完成」里显示 (陈年与否不再区分)。
+    // 先按最新消息清掉「标记后又来了新消息」的条目, 让它回到正常列表。
+    pruneDone();
     var doneTops = tops.filter(function (t) { return chatDone(t.room); });
     var rest = tops.filter(function (t) { return !chatDone(t.room); });
     // 陈年的对话不进「全部」「进行中」「卡住」的计数与主列表, 收在列表底的折叠条里; 已交代与陈年互斥。
