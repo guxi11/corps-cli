@@ -1823,12 +1823,14 @@
   var liveHTML = function (l) {
     return '<span class="ci-live"><i class="bt-pulse" aria-hidden="true"></i>正在 <b>' + esc(l.tool) + '</b>' + (l.target ? ' <code>' + esc(clipText(l.target, 40)) + '</code>' : '') + ' · ' + esc(fmtAgo(l.at)) + '</span>';
   };
-  var itemHTML = function (t, isTop, meta, anc) {
+  var itemHTML = function (t, isTop, meta, anc, isSel) {
     var r = roomById(t.room), uid = t.holder && t.holder.kind === 'wizard' ? t.holder.id : '';
     var un = (r ? unreadOf(r, uid) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x, uid) : 0); }, 0);
     var f = t.kids.length ? { key: t.key, open: tgOpen(t), kids: kidCount(t) } : null;
     if (f && !f.open) un += kidUnread(t);   // 收起时下游的未读并到这一行上
     var markRooms = nodeRoomIds(t, !!f && !f.open);   // 点这一行要标已读的 room (含收起时并进来的下游)
+    // 选中的这一行 = 正在看 (开着的 room, 或选中行的成员页): 角标恒为 0 并推进它的游标 —— 新到的消息不再在选中行上冒未读。
+    if (isSel) { markRooms.forEach(function (id) { markSeen(id); }); un = 0; }
     var lordName = t.node ? safeName(t.node.name) : '', title, av, pv, pvHtml, tip, attrs, land = '', roomTip = '', memName = '';
     if (isTop) {
       var roomName = r ? roomTitle(r) : t.room;
@@ -1951,9 +1953,9 @@
     var cnt = { all: fresh.length, run: fresh.filter(function (t) { return t.st === 'run'; }).length, stuck: fresh.filter(stuck).length, done: fresh.filter(function (t) { return t.st === 'done'; }).length, completed: doneTops.length };
     var pred = { run: function (k) { return k.st === 'run'; }, stuck: function (k) { return BK_STUCK.indexOf(k.bk) >= 0 && k.st === 'run'; }, done: function (k) { return k.st === 'done'; } };
     var shown = S.lf === 'completed' ? doneTops : S.lf === 'all' ? fresh : fresh.filter(function (t) { return pred[S.lf](t); }).map(function (t) { return S.lf === 'done' ? t : Object.assign({}, t, { kids: pruneKids(t.kids, pred[S.lf]) }); });
-    var its = {}, keys = [], meta = {};
+    var its = {}, keys = [], meta = {}, collected = [];
     var rows = function (t, isTop, anc) {
-      its[t.key] = itemHTML(t, isTop, meta, anc); keys.push(t.key);
+      collected.push({ t: t, isTop: isTop, anc: anc });
       var kids = t.kids.length && tgOpen(t) ? t.kids : [];
       if (!kids.length) return [t];
       var rm = roomById(t.room);
@@ -1965,6 +1967,19 @@
     // 陈年折叠条 (只在「全部」「进行中」下出): 展开后按同一种行画, 行置灰 (.st-stale)。
     var showStale = (S.lf === 'all' || S.lf === 'run') && stale.length > 0;
     var staleGroups = showStale && S.staleOpen ? stale.map(function (t) { return rows(t, true); }) : [];
+    // 选中行的 key (与 syncListSel 同一口径: 开着的 room → 顶层行; 成员页 → S.selKey 匹配当前 role 的行, 否则第一行匹配的)。
+    var selKey = '';
+    if (!D.roomId) {
+      var matchRole = function (t) { var role = (t.node && t.node.target) || ''; return !!role && !!D.role && isRoleId(role); };
+      var hit = S.selKey ? collected.filter(function (x) { return x.t.key === S.selKey && matchRole(x.t); })[0] : null;
+      var selRow = hit || collected.filter(function (x) { return matchRole(x.t); })[0];
+      selKey = selRow ? selRow.t.key : '';
+    }
+    collected.forEach(function (x) {
+      var isSel = D.roomId ? (x.isTop && x.t.room === D.roomId) : (x.t.key === selKey);
+      its[x.t.key] = itemHTML(x.t, x.isTop, meta, x.anc, isSel);
+      keys.push(x.t.key);
+    });
     var staleBar = showStale ? '<button type="button" class="tg-stale" data-stale="1" aria-expanded="' + !!S.staleOpen + '" title="' + esc(BK.stale[2]) + '">' + (S.staleOpen ? '▾' : '▸') + ' 陈年 <b>' + stale.length + '</b></button>' : '';
     // 进展树只取最靠前的 N 棵 (服务端 treeLimit): 超出的静默不在这里, 说一句免得以为就这些。
     var cut = TG.data && TG.total > TG.data.roots.length ? '<div class="rv-foot tg-cut">进展树只取了最靠前的 ' + TG.data.roots.length + ' 棵 (共 ' + TG.total + ' 棵), 更早的不在这里</div>' : '';
