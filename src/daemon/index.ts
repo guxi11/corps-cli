@@ -62,7 +62,7 @@ import { bindCardChannel, makeApprovalActionHandler, makeApproveHandler, release
 import { tailnetIp } from "./tailscale.js";
 import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, recordCharter, backfillCharter, lastChannelOf, setChannelRef, setViewAuthn, targetOfSession, lastTurnTsOf } from "./detail.js";
 import { findJsonlBySid } from "./session/transcript.js";
-import { EMPTY_FACTS, type WorldFacts, type WorldFactWizard } from "../shared/world.js";
+import { EMPTY_FACTS, snapshotWizardCwd, type WorldFacts, type WorldFactWizard } from "../shared/world.js";
 import { stabilize } from "../shared/facts-stable.js";
 import { clearAutoWindow, initAutoWindowPersistence, setAutoWindow } from "./session-cache.js";
 import { chatOutboundMiddleware, routeRegistryMedia, fileRouteOf, makeMessageHandler, mayCoverPlaceholder, planOutbound, registryRoomOf, topicOutboundSource } from "./outbound.js";
@@ -4600,7 +4600,7 @@ const main = async (): Promise<void> => {
           name: shown(p.target, settleName(wizards, chatNameOf(cfg, p.target), p.target)),
           description: w?.description ?? "",
           chat: chatNameOf(cfg, p.target) || p.chat,
-          cwd: p.cwd,
+          cwd: snapshotWizardCwd(p.cwd, identityWorkspaceOf(wizards, p.target), w?.workspace),
           model: p.model,
           ...((e) => (e ? { effort: e } : {}))(mirrorStore.get(p.target)?.effort),
           cli: p.cli,
@@ -4640,7 +4640,7 @@ const main = async (): Promise<void> => {
           name: shown(w.target, settleName(wizards, chatNameOf(cfg, w.target), w.target)),
           description: w.description,
           chat: chatNameOf(cfg, w.target),
-          cwd: "", model: "", cli: "",
+          cwd: snapshotWizardCwd(identityWorkspaceOf(wizards, w.target), w.workspace), model: "", cli: "",
           busy: false, alive: false,
           ...(startingOf(w.target) ? { starting: true } : {}),
           ...(w.ordinal !== undefined ? { ordinal: w.ordinal } : {}),

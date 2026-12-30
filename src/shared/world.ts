@@ -148,6 +148,13 @@ export const withChatNameFallback = (f: WorldFacts): WorldFacts => {
   return { ...f, chatNames: { ...byCwd, ...byDefault, ...f.chatNames } };
 };
 
+/** 快照里 wizard 的 cwd: live 的 pane 目录优先, 没有就回落身份 / 记录上的 workspace (领地)。
+ *  冷记录没有 live cwd —— 回落 workspace, 前端才能用它取领地名 (rolepage 头像) 而不是退回分身名。 */
+export const snapshotWizardCwd = (...candidates: (string | undefined)[]): string => {
+  for (const s of candidates) if (s && s.trim()) return s;
+  return "";
+};
+
 export const EMPTY_FACTS: WorldFacts = { wizards: [], plans: [], schedules: [], chatNames: {}, absent: true };
 
 // ── 视图模型 ──────────────────────────────────────────────────────────
