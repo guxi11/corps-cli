@@ -23,7 +23,10 @@ if (!chromium) {
 
 const SHELL = readFileSync(join(root, "tests", "fixture-room-graph.html"), "utf8");
 const CSS = readFileSync(join(root, "src", "web", "chat.css"), "utf8");
-const APP = execFileSync(process.execPath, ["--import", "tsx", "-e", 'import { chatScript } from "./src/shared/chat-render.ts"; process.stdout.write(chatScript().body);'], { cwd: root, encoding: "utf8", maxBuffer: 16 << 20 });
+const APP0 = execFileSync(process.execPath, ["--import", "tsx", "-e", 'import { chatScript } from "./src/shared/chat-render.ts"; process.stdout.write(chatScript().body);'], { cwd: root, encoding: "utf8", maxBuffer: 16 << 20 });
+// 白盒口子 (只给 D/E): 把 TG 挂到 window.__TG, 用来模拟「busy 锁被放开」(tgHydrate 切桶时就是这么做的) —— 真实页面里 bucket 在一次页面生命周期内不变, 刷新侧的序号比对只在锁被放开时才可达。
+assert.equal(APP0.split("var TG = {").length, 2, "chat.js 里恰有一处 `var TG = {`");
+const APP = APP0.replace("var TG = {", "var TG = window.__TG = {");
 
 const A = "w" + "1".padStart(12, "0");
 const ROLE = "w-test#guide";
@@ -46,9 +49,9 @@ const wizardOf = () => ({
   ok: true, at: Date.now(), role: { id: ROLE, kind: "wizard", name: "alice", label: "alice", description: "host", cwd: "/w", model: "m", bornAt: 1, chat: "群", clones: [], spawns: [], forkedFrom: "", alive: true, busy: false, runningUntil: 0 },
   uid: A, ledger: true, sessions: [], session: "all", plans: [], schedules: [], charter: null, all: false, msgs: [], total: 0, rooms: rooms.map(roomDef),
 });
-const nodeOf = (i) => {
+const nodeOf = (i, g = gen) => {
   const k = "c" + i, room = rooms[i];
-  const card = { key: k, msg: k, room, holder: { kind: "wizard", id: A }, holderName: "alice", title: "任务 " + i + " g" + gen, openedAt: T0, closedAt: T0 + 1, closedAt2: 0, blocker: "done", closeStatus: "done", column: "done" };
+  const card = { key: k, msg: k, room, holder: { kind: "wizard", id: A }, holderName: "alice", title: "任务 " + i + " g" + g, openedAt: T0, closedAt: T0 + 1, closedAt2: 0, blocker: "done", closeStatus: "done", column: "done" };
   if (i < 30) card.dg = "过程摘要 " + i;
   return { card, children: [], summary: "done", descendants: 0, closed: 0 };
 };
@@ -72,6 +75,7 @@ const server = createServer((req, res) => {
     const rec = { keys, enrich: u.searchParams.get("enrich"), treeLimit: u.searchParams.get("treeLimit"), treeOffset: u.searchParams.get("treeOffset"), q: decodeURIComponent(u.search.slice(1)) };
     reqs.push(rec);
     if (!keys.length && (rec.treeOffset === "0" || rec.treeOffset === null)) gen++;
+    const myGen = gen;   // 内容按「请求发起时」的世代定, 迟到的旧回包才认得出是旧的
     const reply = () => {
       if (keys.length) {
         const details = {};
@@ -80,7 +84,7 @@ const server = createServer((req, res) => {
       }
       const lim = Math.min(200, Math.max(1, Math.floor(Number(u.searchParams.get("treeLimit")) || 60)));   // 模拟服务端封顶 200
       const off = Math.max(0, Math.floor(Number(u.searchParams.get("treeOffset")) || 0));
-      const roots = Array.from({ length: Math.max(0, Math.min(N, off + lim) - off) }, (_, i) => nodeOf(off + i));
+      const roots = Array.from({ length: Math.max(0, Math.min(N, off + lim) - off) }, (_, i) => nodeOf(off + i, myGen));
       return json({ ok: true, at: Date.now(), tree: { roots, total: N, counts: {} }, columns: { overdue: { total: 0, cards: [] }, open: { total: 0, cards: [] }, done: { total: 0, cards: [] }, dropped: { total: 0, cards: [] }, stale: { total: 0, cards: [] } }, enriched: Math.min(30, roots.length), loaded: N, archived: 0 });
     };
     const d = delayFn ? delayFn(rec) : dutiesDelay;
@@ -156,6 +160,49 @@ try {
     assert.equal(await rowsOf(page), 120, "迟到的旧回包被丢弃: 仍是 120 棵");
     assert.equal((await cached(page)).n, 120, "缓存里也是 120 棵");
     assert.deepEqual(errs, [], "C: 页面无 JS 报错");
+    await ctx.close();
+  }
+  // D) 旧刷新晚于新刷新落地: R1 (慢 3s) 在途时 busy 锁被放开 (模拟切桶), R2 (快, 新世代) 先落地, R1 才迟到 —— 树 / 缓存仍是 R2 的, 不被旧 R1 覆盖。
+  //    刷新侧「seq !== TG.seq → return」去掉后本例必红。
+  {
+    const { ctx, page, errs } = await fresh();
+    let nth = 0;
+    delayFn = (r) => (!r.keys.length && r.treeOffset === "0" && ++nth === 1 ? 3000 : 0);
+    const refreshes = () => reqs.filter((r) => !r.keys.length && r.treeOffset === "0").length;
+    const before = refreshes();
+    for (let i = 0; i < 40 && refreshes() < before + 1; i++) { await page.clock.fastForward(20000); await page.waitForTimeout(100); }
+    assert.equal(refreshes(), before + 1, "R1 已发出 (在途, 慢)");
+    await page.evaluate(() => { const t = window.__TG; t.busy = false; t.tryAt = 0; t.at = 0; });   // 放开 busy 锁
+    for (let i = 0; i < 40 && refreshes() < before + 2; i++) { await page.clock.fastForward(20000); await page.waitForTimeout(100); }
+    assert.equal(refreshes(), before + 2, "R2 已发出");
+    const g2 = gen;   // R2 的世代 (R1 = g2-1)
+    await page.waitForFunction((t) => { const c = JSON.parse(localStorage.getItem("corps.role.listTreeCache.v1") || "{}"); const b = Object.values(c.buckets || {})[0]; return !!b && b.tree.roots[0].card.title === t; }, "任务 0 g" + g2, { timeout: 10000 });
+    const r2 = await cached(page);
+    assert.equal(r2.first, "任务 0 g" + g2, "R2 先落地: 缓存是新世代: " + JSON.stringify(r2));
+    await page.waitForTimeout(3500);   // R1 迟到
+    const after = await cached(page);
+    assert.equal(after.first, r2.first, "旧 R1 迟到落地没覆盖缓存: " + JSON.stringify(after) + " vs " + JSON.stringify(r2));
+    assert.equal(after.n, 60, "缓存仍是 60 棵");
+    assert.equal(await rowsOf(page), 60, "仍是 60 棵");
+    assert.deepEqual(errs, [], "D: 页面无 JS 报错");
+    await ctx.close();
+  }
+  // E) 对称: 旧刷新晚于加载更多落地: R1 (慢, 旧长度 60) 在途, busy 锁放开后点「加载更多」(快) 先落地成 120, R1 才迟到 —— 不得缩回 60。
+  {
+    const { ctx, page, errs } = await fresh();
+    let nth = 0;
+    delayFn = (r) => (!r.keys.length && r.treeOffset === "0" && ++nth === 1 ? 3000 : 0);
+    const refreshes = () => reqs.filter((r) => !r.keys.length && r.treeOffset === "0").length;
+    const before = refreshes();
+    for (let i = 0; i < 40 && refreshes() < before + 1; i++) { await page.clock.fastForward(20000); await page.waitForTimeout(100); }
+    assert.equal(refreshes(), before + 1, "R1 已发出 (在途, 慢)");
+    await page.evaluate(() => { const t = window.__TG; t.busy = false; t.tryAt = 0; t.at = 0; });
+    await page.locator(".tg-cut[data-tgmore]").click();
+    await page.waitForFunction(() => document.querySelectorAll(".ci.top").length === 120, null, { timeout: 10000 });
+    await page.waitForTimeout(3500);   // R1 迟到
+    assert.equal(await rowsOf(page), 120, "旧 R1 迟到后仍是 120 棵, 没缩回 60");
+    assert.equal((await cached(page)).n, 120, "缓存里也是 120 棵");
+    assert.deepEqual(errs, [], "E: 页面无 JS 报错");
     await ctx.close();
   }
   console.log("tree-race.dom.mjs ok");
