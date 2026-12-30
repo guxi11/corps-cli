@@ -6,6 +6,7 @@
 //   GET /chat/app.css     → 视图样式 (高亮主题 + detail 共用样式 + web/chat.css)
 //   GET /chat/app.js      → 视图脚本 (web/chat.js)
 //   GET /chat/vendor.js   → markdown-it + highlight.js (随包分发, 不走 CDN)
+//   GET /chat/assets      → 前端资源 ETag 清单 (css/js), 页面轮询它自动热换样式 / 脚本变化时整页重载
 //   GET /api/world        → 二部图: rooms + wizard/人 节点 + 家谱图层 + plans / 日程
 //   GET /api/room         → 一个 room 的快照 + 历史分页 (before / limit)
 //   GET /api/wizard       → 一个 wizard 的名片 + 与它相关的消息 (它说的 + 指向它的)
@@ -107,6 +108,8 @@ export interface ChatRoutes {
   styles: SimpleHandler;
   script: SimpleHandler;
   vendor: SimpleHandler;
+  /** 前端资源版本清单 (`/chat/assets`): 页面轮询它自动热换 CSS / 发现 JS 变化整页重载。 */
+  assets: SimpleHandler;
   world: SimpleHandler;
   room: SimpleHandler;
   wizard: SimpleHandler;
@@ -507,6 +510,12 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     res.setHeader("content-type", "text/html; charset=utf-8");
     res.setHeader("cache-control", "no-store");
     res.end(renderChatPage());
+  };
+
+  // 前端资源版本清单: css/js 的 ETag (跟着文件 mtime / 内容哈希走)。页面每 2s 轮询它,
+  // 变了就热替换 app.css 或整页 reload —— 改样式 / 脚本后开着的老页面不用手动刷新。
+  const assets: SimpleHandler = (_req, res) => {
+    json(res, 200, { ok: true, css: chatStyles().etag, js: chatScript().etag });
   };
 
   const gzCache = new Map<string, Buffer>();
@@ -1191,7 +1200,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     return rec && isTurn(rec) && view.recordOk(rec) ? { ok: true } : { ok: false, status: 403, error: "这条记录不在你的可见范围内" };
   };
 
-  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), world, room, wizard, turn, steps, tool, transcript, charter, search, duties, stats: statsRoute, canView };
+  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), assets, world, room, wizard, turn, steps, tool, transcript, charter, search, duties, stats: statsRoute, canView };
 };
 
 /** Path → handler map; the daemon registers each, svr dispatches through it. */
@@ -1200,6 +1209,7 @@ export const chatRouteTable = (routes: ChatRoutes): Record<string, SimpleHandler
   "GET /chat/app.css": routes.styles,
   "GET /chat/app.js": routes.script,
   "GET /chat/vendor.js": routes.vendor,
+  "GET /chat/assets": routes.assets,
   "GET /api/world": routes.world,
   "GET /api/room": routes.room,
   "GET /api/wizard": routes.wizard,
@@ -1215,6 +1225,6 @@ export const chatRouteTable = (routes: ChatRoutes): Record<string, SimpleHandler
 
 /** Route keys, single-sourced so the daemon's registration can't drift. */
 export const CHAT_ROUTE_KEYS = [
-  "GET /role", "GET /chat/app.css", "GET /chat/app.js", "GET /chat/vendor.js",
+  "GET /role", "GET /chat/app.css", "GET /chat/app.js", "GET /chat/vendor.js", "GET /chat/assets",
   "GET /api/world", "GET /api/room", "GET /api/wizard", "GET /api/turn", "GET /api/steps", "GET /api/tool", "GET /api/transcript", "GET /api/charter", "GET /api/search", "GET /api/duties", "GET /api/stats",
 ] as const;

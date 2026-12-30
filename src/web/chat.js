@@ -7301,7 +7301,43 @@
     s.textContent = CSS;
     document.head.appendChild(s);
   };
+  // ── 前端资源热更新: 改样式 / chat.js 后开着的老页面不用手动刷新 ──────────────
+  // 服务端 /chat/assets 给 app.css / app.js 当前 ETag (文件 mtime / 内容哈希)。每 2s 轮询:
+  //  · css 变 (web/chat.css 或 build 后的 detail-render 样式): 换 <link> 热加载新样式, 不丢页面状态;
+  //  · js 变 (web/chat.js, 含它末尾注入的内联 CSS): 整页 reload 一次拿新脚本。
+  var ASSET = { css: '', js: '', busy: false, link: document.querySelector('link[rel="stylesheet"][href*="chat/app.css"]') };
+  var relinkCSS = function (etag) {
+    var oldLink = ASSET.link;
+    if (!oldLink || !oldLink.parentNode) return;
+    var next = document.createElement('link');
+    next.rel = 'stylesheet';
+    next.href = 'chat/app.css?v=' + encodeURIComponent(etag);
+    next.onload = function () {
+      if (oldLink.parentNode) oldLink.parentNode.removeChild(oldLink);
+      ASSET.link = next;
+    };
+    next.onerror = function () { if (next.parentNode) next.parentNode.removeChild(next); };
+    oldLink.parentNode.insertBefore(next, oldLink.nextSibling);
+  };
+  var checkAssets = function () {
+    if (document.hidden || ASSET.busy) return;
+    ASSET.busy = true;
+    fetch('chat/assets', { cache: 'no-store' }).then(function (r) {
+      return r.ok ? r.json() : null;
+    }).then(function (j) {
+      if (!j || !j.ok) return;
+      if (!ASSET.css || !ASSET.js) { ASSET.css = j.css; ASSET.js = j.js; return; }
+      var cssChanged = j.css !== ASSET.css, jsChanged = j.js !== ASSET.js;
+      ASSET.css = j.css; ASSET.js = j.js;
+      if (jsChanged) { location.reload(); return; }
+      if (cssChanged) relinkCSS(j.css);
+    }).catch(function () { /* 离线 / 老部署没有这个路由: 静静等下一拍 */ })
+      .then(function () { ASSET.busy = false; });
+  };
+  setInterval(checkAssets, 2000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) checkAssets(); });
   injectStyle();
   webInit();
   boot();
+  checkAssets();
 })();
