@@ -25,8 +25,8 @@ export interface MonitorFallbackDeps {
   served: (pane: string) => { face: ReadonlySet<string> | undefined } | undefined;
   isBusy: (target: string) => Promise<boolean>;
   recycle: (target: string) => Promise<{ ok: boolean; reason?: string }>;
-  /** 写一条 trigger 叫 monitor 重判; true = 落账。 */
-  nudge: (room: string, monitor: Who, text: string) => boolean;
+  /** 写一条 trigger 叫 monitor 重判; true = 落账。re = 要重判的人话 id。 */
+  nudge: (room: string, monitor: Who, text: string, re?: string) => boolean;
   /** 代写判决把人话交给本 room 的 host; true = 已写。 */
   handToHost: (room: string, row: MsgRow, why: string) => boolean;
   kick: () => void;
@@ -108,7 +108,7 @@ export const createMonitorFallback = (deps: MonitorFallbackDeps) => {
         renewed.set(key, t);
         if (r === "ok") stats.renewed++;
         // 补投一条 trigger: 新 pane / 忙完的 pane 重判这一句 (只写一次)。
-        if (renewedAt === undefined && deps.nudge(s.id, monitor, recheckText(row.id))) deps.kick();
+        if (renewedAt === undefined && deps.nudge(s.id, monitor, recheckText(row.id), row.id)) deps.kick();
         continue;
       }
       // host

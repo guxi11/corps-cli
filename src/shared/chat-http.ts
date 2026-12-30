@@ -37,7 +37,7 @@ import { memberLabel } from "./room-label.js";
 import { isTurn, turnDone } from "./chat-view.js";
 import { buildWorld, EMPTY_FACTS, withChatNameFallback, withData, type WorldFacts } from "./world.js";
 import { factsDigest } from "./facts-stable.js";
-import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, verdictFacts, type ChannelOf, lastSaidAt, memberNotes, roomCreatedAt, toRoomMsg, whoRef, wizardMessages, wokeRows, type RoomFact, type RoomMsg } from "./room-view.js";
+import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, monitorRounds, verdictFacts, type ChannelOf, lastSaidAt, memberNotes, roomCreatedAt, toRoomMsg, whoRef, wizardMessages, wokeRows, type RoomFact, type RoomMsg } from "./room-view.js";
 import { roomHash, unnamedWizard, unreadCount, whoKey, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
 import { scopeFacts, scopeStates, viewScope, visibleTurnIds, type ViewScope } from "./view-scope.js";
 import { channelOf, makeDirectory, roleInfo, roleStats, sessionsOf, spanKey, type SessionSpan } from "./role-view.js";
@@ -561,8 +561,10 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
           const d = m.kind === "wizard" && m.busy ? (rd.liveOf(m.id) ?? { line: { tool: "", target: "", at: 0 }, since: 0, turn: undefined }) : undefined;
           return d ? [{ who: m.id, name: m.name, tool: d.line.tool, target: d.line.target, at: d.line.at, since: d.since, ...(d.turn ? { turn: d.turn } : {}) }] : [];
         }))(turnReader(listRecent(ticket), f)),
-        // 感知判决 (perceive op): 全量给, 前端按 msg id 挂在人话行上 (成员读侧 room_read 不出)。
+        // 感知判决 (perceive op): 非空判决全量给, 前端按 msg id 挂在人话行上 (成员读侧 room_read 不出)。
         verdicts: all.flatMap((x) => verdictFacts(x, n)),
+        // monitor 判断 detail (只读): 每轮输入 (人话 / 触发) 与判决 (判给谁 / 判不回应 / 未判) —— 全来自账本。
+        monitorRounds: monitorRounds(s, n),
         // 成员进出 (系统通知): 全量给 (一个 room 的进出再多也是几十条), 前端按 at 插进已加载那一段消息里。
         notes: memberNotes(s, n),
         msgs: hist.msgs.map(wireMsg(ledgerIndex(all).lookup, n.nameOf)).map(aliasScrub(f)).map((m) => deco({ ...m, ...(link(m) ? { turn: link(m)! } : {}) })),
