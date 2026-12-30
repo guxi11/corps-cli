@@ -2329,7 +2329,7 @@
       '<span class="rv-ttl-sum" role="button" tabindex="0" data-room-go="' + esc(it.room) + '" title="' + esc(ttl + ' · 点击进入对应的 room') + '">' + esc(it.topic) + '</span>';
   };
   var EDIT_SVG = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.3l2.5 2.5-7.9 7.9-3 .5.5-3z"/><path d="M9.6 3.9l2.5 2.5"/></svg>';
-  var roomEditBtn = '<button type="button" class="rv-ttl-edit" id="rv-ttl-edit" title="怎么给这个 room 改名" aria-label="怎么给这个 room 改名">' + EDIT_SVG + '</button>';
+  var roomEditBtn = '<button type="button" class="rv-ttl-edit" id="rv-ttl-edit" title="改名: 在输入框写新名字发给 host" aria-label="改名">' + EDIT_SVG + '</button>';
   var detailTitle = function (plain, roomOnly) {
     var it = selectedListItem();
     var html = it ? itemTitleHTML(it, roomOnly) : plain;
@@ -2340,13 +2340,26 @@
     var rm = roomById(D.roomId) || D.room || {};
     var h = rm.host && rm.host.kind === 'wizard' ? (nodeByUid(rm.host.id) || {}) : null;
     var hn = h && h.name ? h.name : '';
-    return (hn ? '改名：在群里 @' + hn + '（本 room 的 host）' : '改名：在群里 @本 room 的 host') +
-      ' 说「把本 room 改名为 xxx」，它用 room({room, title}) 改（room 名只是显示别名，寻址仍用 id）。';
+    return (hn ? '改名：在输入框「」里写新名字发给 ' + hn + '（本 room 的 host，只有它能改）' : '改名：在输入框「」里写新名字发给本 room 的 host（只有它能改）') +
+      '。名字写这个 room 在干什么，一句话（如「账单迁移 review」），最多 60 字，多余空白会合并；「」里留空 = 清掉名字。room 名只是显示别名，寻址仍用 id。';
+  };
+  // 点改名: 输入框空着就预填「把本 room 改名为「」」并把光标停在引号里 (发给本 room 的 host, 校验在 daemon: host 专属 / ≤60 字); 已有草稿不覆盖。
+  var RENAME_PRE = '把本 room 改名为「', RENAME_POST = '」';
+  var prefillRename = function () {
+    var ta = webEl && !webEl.hidden && webEl.querySelector('.wc-form') && !webEl.querySelector('.wc-form').hidden && webEl.querySelector('textarea');
+    if (!ta || ta.readOnly) return;
+    if (!ta.value) {
+      ta.value = RENAME_PRE + RENAME_POST;
+      if (webEl._room) draftSet(webEl._room, ta.value);
+      growComposer();
+    }
+    ta.focus();
+    if (ta.value === RENAME_PRE + RENAME_POST) ta.setSelectionRange(RENAME_PRE.length, RENAME_PRE.length);
   };
   var bindRoomEdit = function (root) {
     var eb = root && root.querySelector('#rv-ttl-edit'), hint = $('#rv-ttl-hint');
     if (!eb || !hint) return;
-    eb.onclick = function (ev) { ev.stopPropagation(); hint.hidden = !hint.hidden; eb.classList.toggle('on', !hint.hidden); };
+    eb.onclick = function (ev) { ev.stopPropagation(); hint.hidden = !hint.hidden; eb.classList.toggle('on', !hint.hidden); if (!hint.hidden) prefillRename(); };
   };
   var bindTitleLinks = function (root) {
     root.querySelectorAll('[data-room-go]').forEach(function (s) {
