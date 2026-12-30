@@ -31,7 +31,7 @@ npm run build && ./cli/corps.sh reload    # rebuild, then bounce the resident da
 ./cli/corps.sh status                     # GET /status over the control socket — wsConnected, pending count, sourcePath, socket
 ```
 
-When the user says **"reload"** in this repo, it means exactly: `npm run build && ./cli/corps.sh reload`. The global `corps` binary may not be on `$PATH` in dev shells — always invoke `./cli/corps.sh` from the repo root. After a development unit, build once, reload the daemon, then restart the existing svr service with `launchctl kickstart -k "gui/$(id -u)/com.corps.svr"` on macOS or `systemctl --user restart corps-svr.service` on Linux. Operational-only requests keep their requested scope; daemon reload does not restart svr.
+When the user says **"reload"** in this repo, it means exactly: `npm run build && ./cli/corps.sh reload`. The global `corps` binary may not be on `$PATH` in dev shells — always invoke `./cli/corps.sh` from the repo root. After a development unit, build once, reload the daemon. **svr hot-reloads**: its request handler (`src/svr/app.ts`) and all project modules it imports (`src/shared/*`, `src/web/*`) take effect on the next request once `npm run build` (or the file itself for `src/web/*`) lands — no `kickstart` needed. Only a change to the supervisor itself (`src/svr/index.ts`: args/listen/shutdown/watch) still needs `launchctl kickstart -k "gui/$(id -u)/com.corps.svr"` on macOS or `systemctl --user restart corps-svr.service` on Linux. Operational-only requests keep their requested scope; daemon reload does not restart svr.
 
 ### 前端验证: 怎么截图
 

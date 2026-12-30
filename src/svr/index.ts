@@ -16,52 +16,32 @@
 //
 // 存储直接复用 daemon 的 createDetailStore (append-only JSONL + LRU + 24h TTL)。
 // 信任模型: token 相同 = 可写; 读端不签名 (拿到 id 即可读)。id 是 uuid, 不可枚举。
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer } from "node:http";
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import pino from "pino";
 import { expandHome } from "../shared/paths.js";
 import { loadOrCreateSvrToken } from "../shared/svr-token.js";
-import { createDetailStore, type DetailRecord } from "../shared/detail-store.js";
-import { renderDetailPage, renderNotFound } from "../shared/detail-render.js";
-import { createChatRoutes, chatRouteTable, HORIZON_MS } from "../shared/chat-http.js";
-import { createLedgerReader } from "./room-reader.js";
-import { openSeenLog } from "../shared/seen-log.js";
-import { EMPTY_FACTS, type WorldFacts } from "../shared/world.js";
+import { createDetailStore } from "../shared/detail-store.js";
 import { resolvePublicHost } from "../shared/lan-ip.js";
-import { loadFacts, saveFacts } from "./facts-store.js";
-import { stabilize } from "../shared/facts-stable.js";
+import { loadFacts } from "./facts-store.js";
 import { loadConfig } from "../shared/config.js";
 import { roomsDirOf } from "../shared/room.js";
-import { createStatsReader, statsDirOf } from "../shared/stats-store.js";
-import { canonicalDir } from "../shared/instance-id.js";
+import { statsDirOf } from "../shared/stats-store.js";
 import { DEFAULT_PORT_SPAN, EXIT_CONFIG, listenWithFallback, portsFileOf, writePorts } from "../shared/ports.js";
 import { envOf, homeRef } from "../shared/home.js";
 import { clientSocketPath, socketFromEnv } from "../shared/daemon-addr.js";
-import { forwardWeb, isWebRoute } from "./web-forward.js";
-import { createSvrAuthn } from "./view-auth.js";
+import { FACTS_TTL_MS, type SvrArgs, type SvrState } from "./runtime.js";
+import { openHotModule } from "./hot.js";
+import type { SvrHandler } from "./app.js";
 
-interface Args {
-  host: string;
-  port: number;
-  /** 首选口被占时往上再试几个 (见 shared/ports.ts)。 */
-  portSpan: number;
-  stateDir: string;
-  /** daemon 的 room 账本目录 (只读)。同机部署时 svr 直接读它, 远端浏览器才点得开 room 历史。 */
-  roomsDir: string;
-  /** daemon 的统计目录 (只读); 缺省跟着 daemon.stateDir。 */
-  statsDir: string;
-  /** 同机 daemon 的控制 socket (chat 的 web 写入口原样转给它; 缺省按配置里 daemon 的 stateDir 推, 见 shared/daemon-addr.ts)。 */
-  daemonSock: string;
-  tokenFile: string;
-  token?: string;
-  logLevel: pino.Level;
-}
+export type { SvrArgs as Args } from "./runtime.js";
 
 // Defaults: config.svr.* > 硬编码兜底。CLI 参数在 parseArgs 里再覆盖上去。
 // Config 加载失败 (缺 bot.botId 之类) 不该阻塞 svr 启动 —— svr 与 daemon 解耦。
-const buildDefaults = (): Args => {
-  const fallback: Args = {
+const buildDefaults = (): SvrArgs => {
+  const fallback: SvrArgs = {
     host: "0.0.0.0",
     port: 17891,
     portSpan: DEFAULT_PORT_SPAN,
@@ -86,15 +66,15 @@ const buildDefaults = (): Args => {
       daemonSock: clientSocketPath(config),
       tokenFile: s.tokenFile || fallback.tokenFile,
       token: s.token || undefined,
-      logLevel: (s.logLevel as pino.Level) || fallback.logLevel,
+      logLevel: (s.logLevel as SvrArgs["logLevel"]) || fallback.logLevel,
     };
   } catch {
     return fallback;
   }
 };
 
-const parseArgs = (argv: readonly string[]): Args => {
-  const a: Args = buildDefaults();
+const parseArgs = (argv: readonly string[]): SvrArgs => {
+  const a: SvrArgs = buildDefaults();
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const v = argv[i + 1];
@@ -108,7 +88,7 @@ const parseArgs = (argv: readonly string[]): Args => {
       case "--daemon-sock": a.daemonSock = v!; i++; break;
       case "--token": a.token = v!; i++; break;
       case "--token-file": a.tokenFile = v!; i++; break;
-      case "--log-level": a.logLevel = v! as pino.Level; i++; break;
+      case "--log-level": a.logLevel = v!; i++; break;
       case "--help": case "-h":
         printHelp();
         process.exit(0);
@@ -135,200 +115,51 @@ Defaults come from ~/.corps/config.jsonc (svr.*) when present; CLI overrides.
 `);
 };
 
-const readBody = async (req: IncomingMessage): Promise<Buffer> => {
-  const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(c as Buffer);
-  return Buffer.concat(chunks);
-};
-
-const json = (res: ServerResponse, status: number, body: unknown): void => {
-  res.statusCode = status;
-  res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify(body));
-};
-
-/** 一份快照从推来到失效的窗口。daemon 每 30s 推一次, 给足三次重试的余量 —— 宁可
- *  多显示两分钟略陈的忙闲, 也好过一次网络抖动就把整张名册抹成「缺席」。 */
-const FACTS_TTL_MS = 150_000;
-
-/** roomsDir: 推送方 daemon 的账本目录 (规范路径) —— 与本 svr 读的那份对上, 才把本地账本给它的票据用。 */
-interface FactsPush { source: string; facts: WorldFacts; roomsDir?: string; statsDir?: string }
-
-const isFactsPush = (v: unknown): v is FactsPush => {
-  if (!v || typeof v !== "object") return false;
-  const r = v as Record<string, unknown>;
-  const f = r.facts as Record<string, unknown> | undefined;
-  if (typeof r.source !== "string" || !r.source || !f) return false;
-  return Array.isArray(f.wizards) && Array.isArray(f.plans) && Array.isArray(f.schedules) && !!f.chatNames;
-};
-
-/** 几台 daemon 的快照合成一份世界。同一个 key 只可能由它所属的那台机器推出来,
- *  所以合并就是拼接 + 去重 (后来的覆盖, 顺带把同一台机器的重推收敛掉)。 */
-const mergeFacts = (fresh: readonly FactsPush[]): WorldFacts => {
-  const uniq = <T>(xs: readonly T[], key: (x: T) => string): T[] =>
-    [...xs.reduce((m, x) => m.set(key(x), x), new Map<string, T>()).values()];
-  return {
-    wizards: uniq(fresh.flatMap((p) => [...p.facts.wizards]), (w) => w.target),
-    plans: [],
-    schedules: uniq(fresh.flatMap((p) => [...p.facts.schedules]), (x) => x.id),
-    chatNames: Object.assign({}, ...fresh.map((p) => p.facts.chatNames)) as Record<string, string>,
-    // 人名 / 微信 / room 账本快照 / 名字表 / 类表 —— 合并时被整个丢掉就等于远端没有这些面。
-    ...(fresh.some((p) => p.facts.humanNames) ? { humanNames: Object.assign({}, ...fresh.map((p) => p.facts.humanNames ?? {})) } : {}),
-    ...(fresh.some((p) => p.facts.nameAliases) ? { nameAliases: Object.assign({}, ...fresh.map((p) => p.facts.nameAliases ?? {})) } : {}),
-    ...(fresh.some((p) => p.facts.weixin?.length) ? { weixin: uniq(fresh.flatMap((p) => [...(p.facts.weixin ?? [])]), (x) => x.base) } : {}),
-    // room 快照按 id 去重: 同一个 room 只可能由它所在的那台机器推出来。
-    ...(fresh.some((p) => p.facts.rooms?.length) ? { rooms: uniq(fresh.flatMap((p) => [...(p.facts.rooms ?? [])]), (r) => r.id) } : {}),
-    ...(fresh.some((p) => p.facts.names) ? { names: Object.assign({}, ...fresh.map((p) => p.facts.names ?? {})) } : {}),
-    // 催办阈值: 看板的「已超时」口径; 多台 daemon 合并时取最后一台的 (票据带 src 时本来就只有一份)。
-    ...(fresh.some((p) => p.facts.overdueMin) ? { overdueMin: fresh.flatMap((p) => (p.facts.overdueMin ? [p.facts.overdueMin] : [])).at(-1)! } : {}),
-    ...(fresh.some((p) => p.facts.classes?.length) ? { classes: uniq(fresh.flatMap((p) => [...(p.facts.classes ?? [])]), (c) => c.id) } : {}),
-  };
-};
-
-const isDetailRecord = (v: unknown): v is DetailRecord => {
-  if (!v || typeof v !== "object") return false;
-  const r = v as Record<string, unknown>;
-  if (typeof r.id !== "string" || !r.id) return false;
-  if (r.kind !== "tool" && r.kind !== "approval" && r.kind !== "turn" && r.kind !== "mark" && r.kind !== "post" && r.kind !== "chat" && r.kind !== "charter") return false;
-  if (typeof r.createdAt !== "number") return false;
-  return true;
-};
-
 const main = async (): Promise<void> => {
   const args = parseArgs(process.argv.slice(2));
-  const log = pino({ level: args.logLevel, name: "corps-svr" });
+  const log = pino({ level: args.logLevel as pino.Level, name: "corps-svr" });
   const stateDir = expandHome(args.stateDir);
   mkdirSync(stateDir, { recursive: true });
   const token = loadOrCreateSvrToken(args.tokenFile, args.token);
-  const store = createDetailStore({ stateDir, log });
-  // 注册表快照落盘 (facts.json) 并在启动时按 TTL 读回: 否则每次重启后名册 / 关系图要空
-  // 到 daemon 下一次推送 (≤30s)。只读回 at 仍在 FACTS_TTL_MS 内的条目, 刚重启时快照
-  // 最多旧 30s, 与平时一样新; 停机久了的自然过期, 不会让陈旧名册冒充现状。
+  // 跨热重载存活的状态 (详情 store 含 SSE 订阅, 快照表, 合并缓存)。
   const factsPath = join(stateDir, "facts.json");
-  const factsBySource = loadFacts(factsPath, Date.now(), FACTS_TTL_MS);
-  const mergeMemo = new Map<string, { parts: readonly WorldFacts[]; out: WorldFacts }>();
-  // src = 票据的来源 daemon: 只给它自己那一份 (没推过 / 过期了 = 缺席, 不拿别的 daemon 的名册顶上 ——
-  // 同机多 daemon 的 target / room id / 名字可能相同, 合并会互相覆盖)。没有 src 的票据 (旧 daemon 签的) 看合并视图。
-  const currentFacts = (src?: string): WorldFacts => {
-    const cut = Date.now() - FACTS_TTL_MS;
-    for (const [k] of [...factsBySource].filter(([, v]) => v.at <= cut)) factsBySource.delete(k);
-    const fresh = [...factsBySource].filter(([k]) => !src || k === src);
-    if (!fresh.length) return EMPTY_FACTS;
-    // 合并结果按各来源快照的对象身份缓存 (见下: 推送内容没变就沿用旧对象): 同一份输入不再每个请求拼一遍新对象,
-    // /api/world 的整包缓存才认得出「没变」。
-    const parts = fresh.map(([, v]) => v.facts);
-    const memo = mergeMemo.get(src ?? "");
-    if (memo && memo.parts.length === parts.length && parts.every((p, i) => p === memo.parts[i])) return memo.out;
-    const out = mergeFacts(fresh.map(([source, v]) => ({ source, facts: v.facts })));
-    mergeMemo.set(src ?? "", { parts, out });
-    return out;
+  const state: SvrState = {
+    store: createDetailStore({ stateDir, log }),
+    factsBySource: loadFacts(factsPath, Date.now(), FACTS_TTL_MS),
+    factsPath,
+    mergeMemo: new Map(),
   };
-  // Chat 视图 (SPA + JSON API + SSE) 与 daemon 完全同源 —— svr 侧的记录是 POST /d
-  // 推过来的, store.subscribe 一样会触发, 所以远端浏览也是实时的。
-  // 已读记录与消息同住 stateDir, 留到视界为止 (再早的话页面上已经看不到)。
-  const roomsDir = expandHome(args.roomsDir);
-  // 本地账本归谁: 报来的 roomsDir 与它相同的那个来源。还没有任何来源报过 (旧 daemon / 刚重启) 时谁都给 —— 单 daemon 的老行为。
-  const ledgerHome = canonicalDir(roomsDir);
-  const ledgerServes = (src: string | undefined): boolean => {
-    const owners = [...factsBySource].filter(([, v]) => v.roomsDir).map(([k, v]) => [k, v.roomsDir === ledgerHome] as const);
-    return !src || !owners.length || owners.some(([k, mine]) => k === src && mine);
-  };
-  // 统计目录的归属照账本那一套: 报来的 statsDir 与本地读的相同的来源才能读; 没有来源报过 = 谁都给 (单 daemon 的老行为)。
-  const statsHome = canonicalDir(expandHome(args.statsDir));
-  const statsServes = (src: string | undefined): boolean => {
-    const owners = [...factsBySource].filter(([, v]) => v.statsDir).map(([k, v]) => [k, v.statsDir === statsHome] as const);
-    return !src || !owners.length || owners.some(([k, mine]) => k === src && mine);
-  };
-  const statsReader = createStatsReader(expandHome(args.statsDir), { serves: statsServes });
-  // 读路由的登录人问 daemon (会话表只在它那儿); 问不到 = 401。
-  const chatRoutes = createChatRoutes(store, currentFacts, openSeenLog(join(stateDir, "seen.json"), HORIZON_MS), createLedgerReader(roomsDir, ledgerServes), undefined, statsReader, undefined, { authn: createSvrAuthn(expandHome(args.daemonSock)) });
-  const chat = chatRouteTable(chatRoutes);
+  // 请求处理逻辑在 app.ts: 每次 tsc 写完 dist (或改 src 后由 tsx 跑时) 自动重新载入, 不重启进程。
+  const selfPath = fileURLToPath(import.meta.url);
+  const appDir = dirname(selfPath);
+  const entryPath = join(appDir, "app" + extname(selfPath));
+  const rootDir = resolve(appDir, "..");
+  const hot = await openHotModule<SvrHandler>({
+    entryPath,
+    rootDir,
+    watchDirs: [appDir, join(rootDir, "shared")],
+    log,
+    build: (mod) => {
+      const create = mod.createApp;
+      if (typeof create !== "function") throw new Error("svr app module missing createApp");
+      return (create as (deps: { args: SvrArgs; log: pino.Logger; token: string; state: SvrState }) => SvrHandler)({ args, log, token, state });
+    },
+  });
 
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", `http://${req.headers.host || "localhost"}`);
-    try {
-      if (req.method === "GET" && url.pathname === "/healthz") {
-        json(res, 200, { ok: true });
-        return;
+  const server = createServer((req, res) => {
+    void (async () => {
+      try { await hot.value()(req, res); }
+      catch (e) {
+        log.error({ err: (e as Error).message, method: req.method, path: req.url?.split("?")[0] }, "handler failed");
+        if (!res.headersSent) {
+          try {
+            res.statusCode = 500;
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify({ ok: false, error: (e as Error).message }));
+          } catch { /* ignore */ }
+        } else { try { res.destroy(); } catch { /* ignore */ } }
       }
-      // chat 的 web 写入口: 原样转给同机 daemon (鉴权全在 daemon), svr 不碰。
-      if (isWebRoute(req.method, url.pathname)) { await forwardWeb(req, res, expandHome(args.daemonSock)); return; }
-      const chatHandler = chat[`${req.method ?? "GET"} ${url.pathname}`];
-      if (chatHandler) { chatHandler(req, res, url); return; }
-      if (req.method === "GET" && url.pathname === "/detail") {
-        const id = url.searchParams.get("id") ?? "";
-        if (!id) {
-          res.statusCode = 400;
-          res.setHeader("content-type", "text/plain; charset=utf-8");
-          res.end("missing ?id=");
-          return;
-        }
-        const gate = await chatRoutes.canView(req, url);
-        if (!gate.ok) {
-          res.statusCode = gate.status;
-          res.setHeader("content-type", "text/plain; charset=utf-8");
-          res.end(gate.error);
-          return;
-        }
-        const rec = store.get(id);
-        if (!rec) {
-          res.statusCode = 404;
-          res.setHeader("content-type", "text/html; charset=utf-8");
-          res.end(renderNotFound(id));
-          return;
-        }
-        res.statusCode = 200;
-        res.setHeader("content-type", "text/html; charset=utf-8");
-        res.setHeader("cache-control", "no-store");
-        res.end(renderDetailPage(rec));
-        return;
-      }
-      if (req.method === "POST" && url.pathname === "/w") {
-        const auth = req.headers.authorization ?? "";
-        if (!auth.startsWith("Bearer ") || auth.slice(7) !== token) {
-          json(res, 401, { ok: false, error: "unauthorized" });
-          return;
-        }
-        const body = await readBody(req);
-        let parsed: unknown;
-        try { parsed = JSON.parse(body.toString("utf8")); }
-        catch { json(res, 400, { ok: false, error: "invalid json" }); return; }
-        if (!isFactsPush(parsed)) { json(res, 400, { ok: false, error: "invalid world facts" }); return; }
-        // 内容与上一份相同就沿用旧对象 (只刷新 at): 下游缓存按对象身份认「没变」。
-        factsBySource.set(parsed.source, { at: Date.now(), facts: stabilize(factsBySource.get(parsed.source)?.facts, parsed.facts), ...(typeof parsed.roomsDir === "string" && parsed.roomsDir ? { roomsDir: parsed.roomsDir } : {}), ...(typeof parsed.statsDir === "string" && parsed.statsDir ? { statsDir: parsed.statsDir } : {}) });
-        try { saveFacts(factsPath, factsBySource); }
-        catch (e) { log.warn({ err: (e as Error).message }, "persist world facts failed"); }
-        log.debug({ source: parsed.source, wizards: parsed.facts.wizards.length }, "world facts stored");
-        json(res, 200, { ok: true });
-        return;
-      }
-      if (req.method === "POST" && url.pathname === "/d") {
-        const auth = req.headers.authorization ?? "";
-        if (!auth.startsWith("Bearer ") || auth.slice(7) !== token) {
-          json(res, 401, { ok: false, error: "unauthorized" });
-          return;
-        }
-        const body = await readBody(req);
-        let parsed: unknown;
-        try { parsed = JSON.parse(body.toString("utf8")); }
-        catch { json(res, 400, { ok: false, error: "invalid json" }); return; }
-        if (!isDetailRecord(parsed)) {
-          json(res, 400, { ok: false, error: "invalid detail record" });
-          return;
-        }
-        store.put(parsed);
-        log.debug({ id: parsed.id, kind: parsed.kind }, "record stored");
-        json(res, 200, { ok: true, id: parsed.id });
-        return;
-      }
-      res.statusCode = 404;
-      res.end("not found");
-    } catch (e) {
-      // 客户端读到一半断开 (push 超时 / 浏览器关页) 是常态不是故障: 降成 debug, 免得真错误被一天 8 万行淹掉。
-      const aborted = (e as Error).message === "aborted";
-      (aborted ? log.debug : log.error).call(log, { err: (e as Error).message, method: req.method, path: req.url?.split("?")[0] }, aborted ? "client aborted" : "handler failed");
-      try { json(res, 500, { ok: false, error: (e as Error).message }); } catch { /* ignore */ }
-    }
+    })();
   });
 
   // 首选口被占就 +1 再试; 全被占 = 配置问题, 再重拉也一样: 一行原因 + 退出码 78, systemd 单元
@@ -367,6 +198,7 @@ const main = async (): Promise<void> => {
 
   const shutdown = (sig: string): void => {
     log.info({ sig }, "shutdown");
+    hot.stop();
     // 重启空窗 = 关停 + 启动: 关停要快。close() 立刻停收新连接并断掉空闲 keep-alive; 还在飞的请求 (浏览器轮询 / daemon 推送) 给 500ms 收尾,
     // 再硬断 —— 以前干等到 3s 的兜底定时器, 单这一项就占空窗的大头 (浏览器的重试在断开后立刻接上, 不吃亏)。
     server.close(() => process.exit(0));
