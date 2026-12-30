@@ -12,7 +12,7 @@
 import { sameHuman } from "./display-names.js";
 import {
   dutiesHeldBy, holderOf, openDuties, roomHost, monitorsOf, sameWho, whoKey,
-  renderMsgLine, roomHash, rowText, POST_NAME_SYS, type Duty, type FileRef, type MemberEvent, type JoinVia, type MsgKind, type MsgOrigin, type MsgRow,
+  renderMsgLine, roomHash, rowText, POST_NAME_SYS, ROOM_NAME_SYS, type Duty, type FileRef, type MemberEvent, type JoinVia, type MsgKind, type MsgOrigin, type MsgRow,
   type ReplyStatus, type RenderNames, type RoomKind, type RoomState, type SpeakBasis, type Who,
   isBoundRoom,
 } from "./room.js";
@@ -134,7 +134,7 @@ export const firstAskOf = (s: RoomState): string => {
 };
 /** 单聊 (dm / direct) 的名字回落: 第一条发出的消息 (谁发都行, 跳过 daemon/触发/无正文行) 的缩略。 */
 export const firstSayOf = (s: RoomState): string => {
-  const row = s.msgs.find((m) => m.author.kind !== "daemon" && m.kind !== "trigger" && !isPostNameMarker(m) && headOfRow(m));
+  const row = s.msgs.find((m) => m.author.kind !== "daemon" && m.kind !== "trigger" && !isNamingMarker(m) && headOfRow(m));
   return clipAsk(row ? headOfRow(row) : "");
 };
 
@@ -148,6 +148,10 @@ export const ballHolders = (s: RoomState): Record<string, number> => openDuties(
 
 /** 帖子起短名的去重标记行: 机器记账用, 人在 rolepage / chat 页不该看到它 (账本里照留, 判重靠它)。 */
 export const isPostNameMarker = (m: MsgRow): boolean => m.kind === "trigger" && m.sys === POST_NAME_SYS;
+/** 普通 room 起名提示的去重标记行 (同样只给账本判重用, 对人隐藏)。 */
+export const isRoomNameMarker = (m: MsgRow): boolean => m.kind === "trigger" && m.sys === ROOM_NAME_SYS;
+/** 两类起名提示的标记行都对人隐藏 (isInitializing 是帖子专用, 不在此列)。 */
+const isNamingMarker = (m: MsgRow): boolean => isPostNameMarker(m) || isRoomNameMarker(m);
 
 /** 帖子 room 还在初始化: 起短名的 trigger 已落, 但还没有显式名 / 自动短名, 也还没有 wizard 在账本里开过口。 */
 const isInitializing = (s: RoomState): boolean =>
@@ -163,7 +167,7 @@ export const buildRoomFact = (s: RoomState, n: RenderNames, channelOf?: ChannelO
   const kind: RoomKind = chRef ? (chRef.post ? "topic-post" : "channel") : roomKindOf(s);
   // 单聊默认名 = 第一条发出的消息缩略; 帖子 room 继续用第一条人话缩略。
   const firstAsk = chRef?.post ? firstAskOf(s) : isSingleChatRoom(s.id, kind) ? firstSayOf(s) : "";
-  const lastRow = [...s.msgs].reverse().find((m) => !isPostNameMarker(m));
+  const lastRow = [...s.msgs].reverse().find((m) => !isNamingMarker(m));
   const preview = lastRow && (lastRow.files?.length && !rowText(lastRow).trim()
     ? stripMdMarks("📎 " + lastRow.files.map((f) => f.name).join(", ")).slice(0, 80)
     : headOfRow(lastRow).slice(0, 80));
@@ -297,7 +301,7 @@ const pickBefore = (msgs: readonly MsgRow[], before: string | number | undefined
 export const roomHistory = (s: RoomState, q: HistoryQuery, n: RenderNames): { msgs: RoomMsg[]; total: number; earlier?: string } => {
   const limit = Math.max(0, Math.min(q.limit ?? 60, LIMIT_MAX));
   const pool = pickBefore(s.msgs, q.before)
-    .filter((m) => !isPostNameMarker(m))
+    .filter((m) => !isNamingMarker(m))
     .filter((m) => (!q.from || sameWho(m.author, q.from)) && (q.since === undefined || m.at >= q.since) && (q.until === undefined || m.at < q.until));
   const page = limit === 0 ? pool : pool.slice(-limit);
   return {
@@ -399,7 +403,7 @@ const orderKey = (m: MsgRow): string => m.at + "|" + m.room + "|" + String(m.seq
 /** 唤醒过 uid 的那些行 (账本行上的 wake) —— 它们就是 uid 某一轮读到的输入, 不论是否点名它
  *  (群里人话没有 to / re, W-1 收不进来; rolepage 要把它们画在那一轮的入口上)。 */
 export const wokeRows = (states: readonly RoomState[], uid: string, since: number, n: RenderNames): WizardMsg[] =>
-  states.flatMap((s) => s.msgs.filter((m) => m.at >= since && m.wake.includes(uid) && !isPostNameMarker(m)))
+  states.flatMap((s) => s.msgs.filter((m) => m.at >= since && m.wake.includes(uid) && !isNamingMarker(m)))
     .sort((a, b) => a.at - b.at || (a.room < b.room ? -1 : a.room > b.room ? 1 : 0) || a.seq - b.seq)
     .map((m) => ({ ...toRoomMsg(m, n), roomLabel: n.roomLabel(m.room) }));
 
@@ -407,7 +411,7 @@ export const wokeRows = (states: readonly RoomState[], uid: string, since: numbe
 export const wizardMessages = (states: readonly RoomState[], uid: string, q: WizardQuery, n: RenderNames): { msgs: WizardMsg[]; total: number; earlier?: string } => {
   const limit = Math.max(0, Math.min(q.limit ?? 60, LIMIT_MAX));
   const rows = states
-    .flatMap((s) => s.msgs.filter((m) => addressesWho(s, m, uid) && !isPostNameMarker(m)))
+    .flatMap((s) => s.msgs.filter((m) => addressesWho(s, m, uid) && !isNamingMarker(m)))
     .sort((a, b) => a.at - b.at || (a.room < b.room ? -1 : a.room > b.room ? 1 : 0) || a.seq - b.seq);
   const pool = q.before ? rows.filter((m) => orderKey(m) < q.before!) : rows;
   const page = limit === 0 ? pool : pool.slice(-limit);

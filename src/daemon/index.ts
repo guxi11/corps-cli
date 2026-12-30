@@ -44,6 +44,7 @@ import { createChannelTitles } from "./channel-title.js";
 import { claudeOneShot, createRoomSummaries } from "./room-summary.js";
 import { bindChannelTitles, channelNameOf, channelNameOfBase, channelOf, channelRefOf, knownChannels, learnChannel, markChannelPostGhost, postRefOf, postsOfChannel, threadRefOf, topicRoomOf, topicRoomsOf } from "./channel-posts.js";
 import { POST_NAME_SYS, postNameDue, postNameMarkerText } from "./channel-post-name.js";
+import { ROOM_NAME_SYS, roomNameDue, roomNameMarkerText } from "./room-name-hint.js";
 import { ballInHandUids, owingUids } from "./idle-reap.js";
 import { healGhostRoom } from "./ghost-room.js";
 import { channelBaseOf, foreignThreadRoomId, isForeignId, isTopicRoomId, parseForeignThreadId, parseThreadRoomId, parseTopicRoomId, parseTopicRoomIdWith, topicOfChannelBase, topicRoomLabel } from "../shared/topic-room.js";
@@ -288,6 +289,9 @@ const main = async (): Promise<void> => {
   /** 频道帖子短名: 唤醒尾巴里问「这个 room 该不该请 target 起名」/ 提示渲染后落去重标记 (room 块里回填; 见 channel-post-name.ts)。 */
   let postNameDueFor: ((target: string, room: string) => boolean) | undefined;
   let postNameMark: ((room: string) => void) | undefined;
+  /** 普通 room (单聊 / 群聊等) 起名提示: 同一条唤醒尾巴 / 标记接线的判据与落账 (见 room-name-hint.ts)。 */
+  let roomNameDueFor: ((target: string, room: string) => boolean) | undefined;
+  let roomNameMark: ((room: string) => void) | undefined;
   /** 频道帖子配对落定后的自愈口子 (room 块里回填; 清理配对超时误生的引导幽灵房)。 */
   let channelPairedHook: ((opk: string, topicId: string, postId: string) => void) | undefined;
   /** 自己刚发的新帖 post_id (最近 N 个): channel.ts 的 topic_event 命中就不当人话落行 (!asker 之外的双保险)。 */
@@ -1965,7 +1969,7 @@ const main = async (): Promise<void> => {
       },
       onClosed: () => { settleLeads(); void bubbles.sweep(); },
       replyHintWindow: () => cfg.rooms?.replyHint?.window ?? 10,
-      tailOf: (target, triggers) => humanWakeTail({ ...wakeTailPorts(cfg, m), postNameDue: (t, r) => postNameDueFor?.(t, r) === true, markPostNamed: (r) => postNameMark?.(r) }, target, triggers),
+      tailOf: (target, triggers) => humanWakeTail({ ...wakeTailPorts(cfg, m), postNameDue: (t, r) => postNameDueFor?.(t, r) === true, markPostNamed: (r) => postNameMark?.(r), roomNameDue: (t, r) => roomNameDueFor?.(t, r) === true, markRoomNamed: (r) => roomNameMark?.(r) }, target, triggers),
       // 感知懒建 (2026-11-24): 人话需要感知而本 room 还没有 perceptron 时, append 先建再判 (见 ensurePerceptron)。
       ensurePerceptron: (room: string) => { ensurePerceptron(room); },
       // dm / adhoc 里人看不见的系统行 (undelivered): 没有 home 群时回落默认聊天, 让人也能看见。
@@ -4161,6 +4165,28 @@ const main = async (): Promise<void> => {
         const v = hub.append(room, { author: DAEMON, kind: "trigger", origin: "daemon", sys: POST_NAME_SYS, text: postNameMarkerText });
         if (v.ok) roomLog.info({ room }, "post-name: 已随人话唤醒提示领主起短名");
         else roomLog.warn({ room, reason: v.reason }, "post-name: 去重标记落账被拒 (下次唤醒可能重提示)");
+      });
+    };
+    /** 普通 room 起名提示 (单聊 / 群聊等, 频道帖走上面的 postNameDueFor): 首条人话唤醒的恰是本 room host 时
+     *  那次注入末尾挂一句一次性 hint 请它按消息内容起名 (wake-tail 的 roomNamePart); 不单独唤醒。
+     *  该不该挂 = roomNameDue (无显式 title / 自动短名 / 没提示过 / 已有文字) ∧ 非帖子 / 频道 room ∧ target 是 host。
+     *  存量无名 room 与频道帖同一条惰性路径: 下一次 host 被人话唤醒时提示一次。 */
+    roomNameDueFor = (target, room) => {
+      const s = roomState(room);
+      if (!s || !roomNameDue(s)) return false;
+      const kind = roomKindOf(s);
+      if (kind === "topic-post" || kind === "channel") return false;
+      if (postRefOf(cfg, room)?.post) return false;
+      const host = roomHost(s);
+      if (!host || host.kind !== "wizard") return false;
+      return wizards.byUid(host.id)?.endedAt === undefined && (roomWizardOf(host.id)?.target ?? host.id) === target;
+    };
+    /** 去重标记 (同 postNameMark): 一条不唤醒 (无 to)、不镜像、对人隐藏的 trigger 行, 异步落账。 */
+    roomNameMark = (room) => {
+      queueMicrotask(() => {
+        const v = hub.append(room, { author: DAEMON, kind: "trigger", origin: "daemon", sys: ROOM_NAME_SYS, text: roomNameMarkerText });
+        if (v.ok) roomLog.info({ room }, "room-name: 已随人话唤醒提示 host 给 room 起名");
+        else roomLog.warn({ room, reason: v.reason }, "room-name: 去重标记落账被拒 (下次唤醒可能重提示)");
       });
     };
     /** 引导落定: 领主进 room → 引导名下 duty 全部转给它并唤醒 → 引导离开 → 完成系统行。对引导所在的

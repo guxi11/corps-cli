@@ -250,6 +250,8 @@ export const HOST_SLOT = "host";
 export const dutyKey = (msg: string, slot: Slot): string => msg + "@" + slot;
 /** 频道帖自动短名的 trigger 语义 (落 trigger 行在 daemon/channel-post-name.ts): 帖子 room 还没显式名 / 短名时请领主总结一次。 */
 export const POST_NAME_SYS = "post-name";
+/** 普通 room (单聊 / 群聊等) 起名提示的 trigger 语义 (落 trigger 行在 daemon/room-name-hint.ts): 还没显式名时请 host 起一次名。 */
+export const ROOM_NAME_SYS = "room-name";
 
 export interface Duty {
   key: string;
