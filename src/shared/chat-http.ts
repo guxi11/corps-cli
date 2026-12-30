@@ -1142,7 +1142,8 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
         ...(url.searchParams.get("room") ? { room: url.searchParams.get("room")! } : {}),
         ...(url.searchParams.get("channel") ? { channel: url.searchParams.get("channel")! } : {}),
         ...(num("limit") !== undefined ? { limit: num("limit")! } : {}),
-        ...(treeLimitParam !== undefined ? { treeLimit: treeLimitParam } : keys.length ? { treeLimit: 200 } : {}),
+        // keys= 只回 details 不回树: 在整片森林里找目标卡 (不受 200 一页的上界, 翻过很多页之后点的卡才找得到)。
+        ...(keys.length ? { treeLimit: Number.MAX_SAFE_INTEGER, treeUncapped: true } : treeLimitParam !== undefined ? { treeLimit: treeLimitParam } : {}),
         ...(treeOffsetParam !== undefined ? { treeOffset: treeOffsetParam } : {}),
         ...(treeOn ? { tree: true } : {}),
       }, { names: n, now, thresholds, known: (uid) => uids.has(uid) || !!f.names?.[uid] || memberUids.has(uid), channelOf: ch, channelName: (id) => n.roomLabel(channelBaseOf(id)),

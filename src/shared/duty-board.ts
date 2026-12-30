@@ -84,6 +84,8 @@ export interface BoardQuery {
   tree?: boolean;
   treeLimit?: number;
   treeOffset?: number;
+  /** 内部口 (HTTP 参数设不了): 不套 TREE_LIMIT_MAX。给 `keys=` 按卡取详情用 —— 目标卡可能在第 200 棵之后, 页内找不到就取不到; 那条路径不回树, 不吐大包。 */
+  treeUncapped?: boolean;
 }
 
 export interface BoardColumnView { total: number; cards: BoardCard[] }
@@ -212,7 +214,7 @@ export const buildDutyBoard = (states: readonly RoomState[], q: BoardQuery, env:
   return {
     since, until: Number.isFinite(until) ? until : 0,
     columns: { overdue: column("overdue"), open: column("open"), done: column("done"), dropped: column("dropped"), stale: column("stale") },
-    ...(q.tree ? { tree: buildDutyTree(all.map((x) => x.card), (c) => mine.has(c), Math.max(1, Math.min(Math.floor(q.treeLimit ?? 60) || 60, TREE_LIMIT_MAX)), treeTimeOf, Math.max(0, Math.floor(q.treeOffset ?? 0) || 0)) } : {}),
+    ...(q.tree ? { tree: buildDutyTree(all.map((x) => x.card), (c) => mine.has(c), Math.max(1, q.treeUncapped ? Math.floor(q.treeLimit ?? 60) || 60 : Math.min(Math.floor(q.treeLimit ?? 60) || 60, TREE_LIMIT_MAX)), treeTimeOf, Math.max(0, Math.floor(q.treeOffset ?? 0) || 0)) } : {}),
   };
 };
 

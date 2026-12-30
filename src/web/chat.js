@@ -908,7 +908,7 @@
   var TG_KEY = 'corps.role.listTreeFold', TG_MS = 15000, TG_LIVE_MS = 6000;
   var TG_CACHE_KEY = 'corps.role.listTreeCache.v1', TG_CACHE_MAX = 8;
   var TG_DETAIL_KEY = 'corps.role.listTreeDetail.v1', TG_DETAIL_MAX = 600, TG_LIVE_FRESH_MS = 120000;
-  var TG_ENRICH_N = 30, TG_TREE_STEP = 60;   // 分页拉取, 不再有 200 棵硬上限
+  var TG_ENRICH_N = 30, TG_TREE_STEP = 60, TG_PAGE_MAX = 200;   // 分页拉取: 已加载的根数可远超 200, 但服务端单页封顶 200 (TREE_LIMIT_MAX), 刷新要按页回放 (tgFetchTree)
   var TG = { data: null, total: 0, live: false, at: 0, tryAt: 0, win: null, since: undefined, busy: false, moreBusy: false, fold: {},
     bucket: '', treeLimit: TG_TREE_STEP, lazy: false, detailBusy: {}, rows: {}, cards: {},
     cache: (function () { try { var o = JSON.parse(localStorage.getItem(TG_CACHE_KEY) || '{}'); return o && o.v === 1 && o.buckets && typeof o.buckets === 'object' ? o : { v: 1, buckets: {} }; } catch (e) { return { v: 1, buckets: {} }; } })(),
@@ -977,6 +977,27 @@
       tgApplyDetail(TG.data);
     } else { TG.data = null; TG.total = 0; TG.live = false; TG.treeLimit = TG_TREE_STEP; TG.lazy = false; }
   };
+  // 取前 n 棵根: 每页 ≤ TG_PAGE_MAX (服务端封顶), 逐页按 treeOffset 取、按 card.key 去重拼起来; 首页带 enrich, 后页 enrich=0 (详情点开时再按 keys 补)。
+  // 任何一页失败 = 整次刷新作废 (返回 null, 调用方保留手上的旧数据, 不拿半截树顶掉); 老 daemon 不认 treeOffset 会重复回首页 —— 拼不出新根就收手。
+  var tgFetchTree = function (since, n) {
+    var ask = function (off) {
+      return api('api/duties', { since: since, tree: '1', limit: 1, enrich: off ? 0 : TG_ENRICH_N, treeLimit: Math.min(TG_PAGE_MAX, n - off), treeOffset: off });
+    };
+    var ok = function (r) { return !!(r && r.ok && r.tree); };
+    var more = function (head, off) {
+      if (off >= n || off >= (head.tree.total || 0)) return Promise.resolve(head);
+      return ask(off).then(function (r) {
+        if (!ok(r)) return null;
+        var have = {};
+        head.tree.roots.forEach(function (x) { if (x && x.card) have[x.card.key] = 1; });
+        var page = r.tree.roots || [];
+        var fresh = page.filter(function (x) { return !(x && x.card && have[x.card.key]); });
+        if (!fresh.length) return head;
+        return more(Object.assign({}, head, { tree: Object.assign({}, head.tree, { roots: head.tree.roots.concat(fresh) }) }), off + page.length);
+      });
+    };
+    return ask(0).then(function (r) { return ok(r) ? more(r, (r.tree.roots || []).length) : r; });
+  };
   var loadSideTree = function () {
     var since = tgSince();
     var bucket = tgBucketOf(since);
@@ -985,8 +1006,8 @@
     if (TG.busy || Date.now() - last < (TG.live ? TG_LIVE_MS : TG_MS)) return;
     TG.busy = true; TG.tryAt = Date.now();
     var limit = TG.treeLimit;
-    // 刷新按「已加载的根数」整段重取首页 (treeOffset=0); 更早的根由 loadMoreTree 按 offset 追加。
-    api('api/duties', { since: since, tree: '1', limit: 1, enrich: TG_ENRICH_N, treeLimit: limit, treeOffset: 0 }).then(function (r) {
+    // 刷新按「已加载的根数」逐页回放 (offset 0 / 200 / …) 拼回同样长, 不让已翻开的页在轮询后缩回一页; 更早的根由 loadMoreTree 按 offset 追加。
+    tgFetchTree(since, limit).then(function (r) {
       TG.busy = false;
       if (TG.bucket !== bucket) return;   // 回包时已切范围: 丢弃旧范围结果
       if (!r || !r.ok || !r.tree) return;
@@ -1062,7 +1083,7 @@
     want = want.slice(0, 80);
     want.forEach(function (k) { TG.detailBusy[k] = 1; });
     var bucket = TG.bucket;
-    // treeLimit 用已加载的根数 (含分页追加进来的): 目标卡在已加载页内才找得到。
+    // 新 daemon 按 keys 在整片森林里找 (不看 treeLimit, 目标卡在第 200 棵之后也行); treeLimit 只给老 daemon (它回整棵树, 要够大才含目标)。
     api('api/duties', { since: tgSince(), tree: '1', limit: 1, keys: want.join(','), enrich: TG_ENRICH_N, treeLimit: Math.max(TG_TREE_STEP, TG.treeLimit) }).then(function (r) {
       want.forEach(function (k) { delete TG.detailBusy[k]; });
       if (TG.bucket !== bucket) return;
