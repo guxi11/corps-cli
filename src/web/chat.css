@@ -1261,7 +1261,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
    渐隐底与勾子外框一律不吃事件, 只有勾子本身 (悬停 / 聚焦时) 是热区: 折叠按钮与行点击照常; 折叠按钮抬到渐隐底之上。
    勾子样式: 灰色简单 ✓ (无外圈装饰), hover 勾子本身变绿; 已标记 (on) 也不再常显, 与未标记共用同一枚勾子, 只在悬停行时出现。 */
 .ci-done {
-  position: absolute; top: 0; right: 0; bottom: 0; z-index: 2; width: 96px;
+  position: absolute; top: 0; right: 0; bottom: 0; z-index: 2; width: 128px;
   display: flex; align-items: center; justify-content: flex-end; padding-right: 12px;
   border-radius: 0 9px 9px 0; background: linear-gradient(to right, rgba(244, 244, 244, 0) 0%, rgba(244, 244, 244, .78) 26%, #f4f4f4 50%);
   opacity: 0; pointer-events: none; transition: opacity .12s;
@@ -1282,10 +1282,21 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci-done-ic i { font-style: normal }
 .ci-done-ic:focus-visible { pointer-events: auto; color: var(--st-ok) }
 .ci-done-ic.on:focus-visible { color: var(--st-bad) }
+.ci-acts { display: inline-flex; align-items: center; gap: 2px }
+.ci-pin-ic {
+  display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+  border: 0; background: transparent; color: var(--mute);
+  cursor: pointer; pointer-events: none; transition: background .12s, color .12s;
+}
+.ci-pin-ic i { display: inline-grid; place-items: center; font-style: normal; line-height: 0 }
+.ci-pin-ic.on { color: var(--accent) }
+.ci-pin-ic:focus-visible { pointer-events: auto; color: var(--accent) }
 /* 已完成视图里已标记完成的行: hover 勾子变红, 表示点击会取消已完成 (移除)。只在真有 hover 的设备上 (:hover 在触屏上会黏住, 吞掉第一下点击)。 */
 @media (hover: hover) {
   .ci:hover .ci-done-ic { pointer-events: auto }
+  .ci:hover .ci-pin-ic { pointer-events: auto }
   .ci-done-ic:hover { color: var(--st-ok) }
+  .ci-pin-ic:hover, .ci-pin-ic.on:hover { color: var(--accent) }
   .ci:hover .ci-done-ic.on { color: var(--st-bad) }
 }
 /* 话题 (摘要) 是单独的点击区: 悬停标题本身换浅橘底 + 圆角 + 蓝色虚线下划线; tooltip 里写明这是 room。
@@ -1729,7 +1740,7 @@ button.du-pill { cursor: pointer }
 .ci.swiped { background: #f4f4f4 }
 .ci.on.swiped { background: #d8ecdf }
 .ci.swiped .ci-done { opacity: 1 }
-.ci.swiped .ci-done-ic { pointer-events: auto }
+.ci.swiped .ci-done-ic, .ci.swiped .ci-pin-ic { pointer-events: auto }
 @media (max-width: 760px) {
   .ci.swiped .ci-done-ic::after { content: ""; position: absolute; inset: -8px }
 }

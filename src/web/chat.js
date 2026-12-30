@@ -1486,26 +1486,116 @@
   var LFS = [['all', '全部', '所有对话 (不含陈年, 陈年收在列表底部)'], ['run', '进行中', '还有事项没交代的对话'], ['stuck', '卡住', '球卡在人 / 审批卡 / 没人在跑的对话: 等人 · 卡审批 · 休眠 · 闲着'], ['done', '已交代', '事项都已交代的对话'], ['completed', '已完成', '手动标记为已完成的对话 (不再在其它筛选里显示)']];
   S.lf = 'all';
   try { var lfSaved = localStorage.getItem(LF_KEY); if (LFS.some(function (x) { return x[0] === lfSaved; })) S.lf = lfSaved; } catch (e) { /* 隐私模式 */ }
-  // 已完成: 人点勾子把一条对话从列表里收起来, 记 localStorage (room id → 标记完成时的最后消息基线 {at, seq}), 只在「已完成」筛选里能看到。
-  // 标记一旦打上就一直留着, 之后来了新消息也不自动取消, 直到人手动再点勾子取消。
-  var DONE_KEY = 'corps.role.listDone';
-  var doneMap = (function () { try { var o = JSON.parse(localStorage.getItem(DONE_KEY) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } })();
-  var saveDone = function () { try { localStorage.setItem(DONE_KEY, JSON.stringify(doneMap)); } catch (e) { /* 隐私模式 */ } };
+  // 已完成 / pin 置顶: 按查看者分桶的偏好 (room id → 基线/时刻), 本地 localStorage 缓存 + 服务端 /api/web/list-prefs 持久化。
+  // done 的值是标记完成那一刻的最后消息基线 {at, seq}: 新消息不自动取消已完成, 只由人手动再点取消。
+  // pin 的值是置顶时刻 {at}; 只改同桶内排序, 不改变筛选 / 陈年折叠的归属。
+  var DONE_KEY = 'corps.role.listDone';             // 旧版全局已完成键 (迁移用, 迁完删)
+  var DONE_MIGRATED_KEY = 'corps.role.listDone.v2';
+  var PREFS_KEY = 'corps.role.listPrefs.v1';        // { "<viewerKey>": { done:{}, pin:{} } }
+  var prefsStore = (function () { try { var o = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } })();
+  var legacyDone = (function () { try { if (localStorage.getItem(DONE_MIGRATED_KEY) === '1') return {}; var o = JSON.parse(localStorage.getItem(DONE_KEY) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } })();
+  var savePrefsLocal = function () { try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefsStore)); } catch (e) { /* 隐私模式 */ } };
   var lastOfRoom = function (id) { var r = roomById(id); return r && r.last ? { at: r.last.at || 0, seq: r.last.seq || 0 } : { at: 0, seq: 0 }; };
-  var chatDone = function (id) { return !!doneMap[id]; };
+  var prefsViewerKey = function () { var w = webWho(); return w ? 'human:' + w.id : ('role:' + (D.role || '')); };
+  var curPrefs = function () {
+    var k = prefsViewerKey();
+    if (!k || k === 'role:') return { done: {}, pin: {} };
+    var p = prefsStore[k];
+    if (!p || typeof p !== 'object') p = prefsStore[k] = { done: {}, pin: {} };
+    if (!p.done || typeof p.done !== 'object' || Array.isArray(p.done)) p.done = {};
+    if (!p.pin || typeof p.pin !== 'object' || Array.isArray(p.pin)) p.pin = {};
+    // 迁移旧版全局 doneMap: 归到第一个见到的查看者名下, 只迁一次; 本地已有同 room 标记时保留本地。
+    if (Object.keys(legacyDone).length) {
+      Object.keys(legacyDone).forEach(function (id) {
+        if (p.done[id]) return;
+        var b = legacyDone[id];
+        p.done[id] = b && typeof b === 'object' ? { at: Number(b.at) || 0, seq: Number(b.seq) || 0 } : lastOfRoom(id);
+      });
+      legacyDone = {};
+      try { localStorage.setItem(DONE_MIGRATED_KEY, '1'); localStorage.removeItem(DONE_KEY); } catch (e) { /* 隐私模式 */ }
+      savePrefsLocal();
+    }
+    return p;
+  };
+  // 服务端 prefs 同步: GET 合并 (高水位: done 取 seq 大者, pin 取更早置顶) → 本地即整体推 merge;
+  // POST 失败 (daemon 不可达 / svr 502 / 网络断) 进队列退避重推; 4xx 丢弃 (不让坏请求卡死队列)。
+  var prefsLoadedFor = '', prefPushQ = [], prefPushBusy = false, prefPushTimer = 0, prefPushDelay = 1000;
+  var schedulePrefsPush = function (item) {
+    var k = prefsViewerKey();
+    if (!k || k === 'role:') return;
+    prefPushQ.push({ key: k, body: item });
+    flushPrefsPush();
+  };
+  var flushPrefsPush = function () {
+    if (prefPushBusy || !prefPushQ.length) return;
+    var it = prefPushQ.shift(), w = webWho();
+    if (!w && it.key.indexOf('role:') !== 0) { prefPushQ.unshift(it); return; }
+    prefPushBusy = true;
+    var body = Object.assign({}, it.body);
+    if (!w) body.viewer = it.key;   // 未登录 role 视角: 服务端只允许写这个 role key 自己的 prefs
+    webCall('POST', 'api/web/list-prefs', body).then(function (r) {
+      prefPushBusy = false;
+      var st = r && r.status || 0;
+      if (r && r.body && r.body.ok) { prefPushDelay = 1000; if (prefPushQ.length) flushPrefsPush(); return; }
+      if (st >= 400 && st < 500 && st !== 429) { if (prefPushQ.length) flushPrefsPush(); return; }   // 4xx 丢弃
+      prefPushQ.unshift(it);
+      clearTimeout(prefPushTimer);
+      prefPushTimer = setTimeout(function () { prefPushDelay = Math.min(prefPushDelay * 2, 30000); flushPrefsPush(); }, prefPushDelay);
+    });
+  };
+  var applyServerPrefs = function (remote) {
+    if (!remote || typeof remote !== 'object') return;
+    var p = curPrefs(), changed = false;
+    if (remote.done && typeof remote.done === 'object') Object.keys(remote.done).forEach(function (id) {
+      var d = remote.done[id]; if (!d || typeof d !== 'object') return;
+      var rd = { at: Number(d.at) || 0, seq: Number(d.seq) || 0 }, cur = p.done[id];
+      if (!cur || rd.seq > (Number(cur.seq) || 0) || (rd.seq === (Number(cur.seq) || 0) && rd.at > (Number(cur.at) || 0))) { p.done[id] = rd; changed = true; }
+    });
+    if (remote.pin && typeof remote.pin === 'object') Object.keys(remote.pin).forEach(function (id) {
+      var x = remote.pin[id]; if (!x || typeof x !== 'object') return;
+      var rp = { at: Number(x.at) || 0 }, cur = p.pin[id];
+      if (!cur || rp.at < (Number(cur.at) || 0)) { p.pin[id] = rp; changed = true; }
+    });
+    if (changed) savePrefsLocal();
+    if (Object.keys(p.done).length || Object.keys(p.pin).length) schedulePrefsPush({ op: 'merge', prefs: { done: p.done, pin: p.pin } });
+    if (changed && S.view !== 'graph') renderList();
+  };
+  var loadServerPrefs = function () {
+    var k = prefsViewerKey();
+    if (!k || k === 'role:') return;
+    if (prefsLoadedFor === k) return;
+    prefsLoadedFor = k;
+    var w = webWho();
+    var path = 'api/web/list-prefs' + (w ? '' : '?viewer=' + encodeURIComponent(k));
+    webCall('GET', path).then(function (r) {
+      if (r && r.status === 0) { prefsLoadedFor = ''; return; }   // 网络不通: 下次再试
+      if (r && r.body && r.body.ok && r.body.prefs) applyServerPrefs(r.body.prefs);
+    });
+  };
+  var chatDone = function (id) { return !!curPrefs().done[id]; };
   var toggleChatDone = function (id) {
     if (!id) return;
-    if (doneMap[id]) delete doneMap[id]; else doneMap[id] = lastOfRoom(id);
-    saveDone();
+    var p = curPrefs();
+    if (p.done[id]) { delete p.done[id]; schedulePrefsPush({ op: 'done', room: id, value: null }); }
+    else { p.done[id] = lastOfRoom(id); schedulePrefsPush({ op: 'done', room: id, value: p.done[id] }); }
+    savePrefsLocal();
+  };
+  var chatPinned = function (id) { return !!curPrefs().pin[id]; };
+  var togglePin = function (id) {
+    if (!id) return;
+    var p = curPrefs();
+    if (p.pin[id]) { delete p.pin[id]; schedulePrefsPush({ op: 'pin', room: id, value: null }); }
+    else { p.pin[id] = { at: srvNow() }; schedulePrefsPush({ op: 'pin', room: id, value: p.pin[id] }); }
+    savePrefsLocal();
   };
   // 渲染前补齐旧版只存 1 的标记 (补记当前基线); 已过的标记不再因新消息删除 (见上)。
   var pruneDone = function () {
-    var changed = false;
-    Object.keys(doneMap).forEach(function (id) {
-      var b = doneMap[id];
-      if (!b || typeof b !== 'object') { doneMap[id] = lastOfRoom(id); changed = true; }
+    var p = curPrefs(), changed = false;
+    Object.keys(p.done).forEach(function (id) {
+      var b = p.done[id];
+      if (!b || typeof b !== 'object') { p.done[id] = lastOfRoom(id); changed = true; }
     });
-    if (changed) saveDone();
+    if (changed) savePrefsLocal();
   };
   // 时间范围下拉: 列表与图共用 (main 的 .sp 小下拉)。
   var winSelect = function () {
@@ -1809,8 +1899,15 @@
       return { key: r.id, depth: 0, room: r.id, rooms: [], kids: [], holder: h, node: holderNode(h), st: r.openDuties > 0 || ballOf(r) ? 'run' : 'done', bk: '', idle: 0, late: false, live: null, dg: '' };
     });
     // 列表按树里最新的消息时刻从新到旧 (与行上显示的时间同源), 不按 duty 的开/关账 (工具调用) 时刻。
+    // pin 优先: 置顶行在同桶内靠前; 置顶之间按 pin.at 早的在前, 同刻 / 未置顶照旧按 lastAtOf desc / room id。
     var lastAtOf = function (t) { return allRooms(t).reduce(function (m, id) { var r = roomById(id); return r && r.last ? Math.max(m, r.last.at || 0) : m; }, 0); };
-    return out.concat(other).sort(function (a, b) { return lastAtOf(b) - lastAtOf(a) || (a.room < b.room ? 1 : a.room > b.room ? -1 : 0); });
+    var pins = curPrefs().pin;
+    return out.concat(other).sort(function (a, b) {
+      var pa = pins[a.room], pb = pins[b.room];
+      if (!!pa !== !!pb) return pa ? -1 : 1;
+      if (pa && pb && pa.at !== pb.at) return pa.at - pb.at;
+      return lastAtOf(b) - lastAtOf(a) || (a.room < b.room ? 1 : a.room > b.room ? -1 : 0);
+    });
   };
   // 过滤时只留命中 pred 的成员行 (及通向它们的上游), 其余下游剪掉。
   var pruneKids = function (kids, pred) {
@@ -1936,8 +2033,11 @@
     if (meta) meta[t.key] = { key: t.key, room: t.room, role: (t.node && t.node.target) || '', mem: memName, topic: title, top: !!isTop };
     // 已标记完成 / 未标记都是同一枚勾子, 悬停行才显. 状态随 chatDone 走, 点勾子取消 / 标记后重新渲染即回显。
     var doneOn = isTop && chatDone(t.room);
-    // 完成勾子所有顶层对话行都显示 (任何状态都能标记完成)。
-    var doneBtn = isTop ? '<span class="ci-done' + (doneOn ? ' on' : '') + '" aria-hidden="true"><span class="ci-done-ic' + (doneOn ? ' on' : '') + '" role="button" tabindex="0" data-cdone="1" title="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span></span>' : '';
+    var pinOn = isTop && chatPinned(t.room);
+    // 置顶 + 完成勾子所有顶层对话行都显示 (任何状态都能标记完成 / 置顶)。
+    var pinIc = '<span class="ci-pin-ic' + (pinOn ? ' on' : '') + '" role="button" tabindex="0" data-cpin="1" title="' + esc(pinOn ? '取消置顶' : '置顶') + '" aria-label="' + esc(pinOn ? '取消置顶' : '置顶') + '"><i aria-hidden="true"><svg viewBox="0 0 16 16" width="13" height="13"><path fill="currentColor" d="M9.5 1.5 14.5 6.5 12.8 8.2 11.8 7.8 8.7 10.9 9 13.2 7.9 14.3 4.4 10.8 1.6 13.6 1.4 13.4 4.2 10.6 0.7 7.1 1.8 6 4.1 6.3 7.2 3.2 6.8 2.2z"/></svg></i></span>';
+    var doneIc = '<span class="ci-done-ic' + (doneOn ? ' on' : '') + '" role="button" tabindex="0" data-cdone="1" title="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span>';
+    var doneBtn = isTop ? '<span class="ci-done' + (doneOn ? ' on' : '') + '"><span class="ci-acts">' + pinIc + doneIc + '</span></span>' : '';
     return '<button class="ci ' + (isTop ? 'top' : 'kid') + ' st-' + t.st + (f ? ' root' : '') + '" style="--lv:' + (guides || []).length + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + attrs + ' title="' + esc(tip) + '">' + treeGuides(guides, !!f && f.open) + av + unreadBadge(un) + '<span class="b">' +
       '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + (isTop ? accessHTML(r) : '') + esc(title) + '</span></span>' + (f ? foldIcon(f) : '') + (f && isTop && t.nDown ? '<span class="ci-nm" title="' + esc('下游一共 ' + t.nDown + ' 条账, 已交代 ' + t.nClosed + ' 条') + '">' + t.nClosed + '/' + t.nDown + '</span>' : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
       '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, isTop ? r : null) + '</span></span>' + doneBtn + '</button>';
@@ -2063,6 +2163,17 @@
       dn.onclick = toggleDone;
       dn.onkeydown = function (ev) { if (ev.key === 'Enter' || ev.key === ' ') toggleDone(ev); };
     }
+    var pn = e.querySelector('[data-cpin]');
+    if (pn) {
+      var togglePn = function (ev) {
+        ev.stopPropagation(); ev.preventDefault();
+        togglePin(e.getAttribute('data-room'));
+        convsEl._html = '';
+        renderList();
+      };
+      pn.onclick = togglePn;
+      pn.onkeydown = function (ev) { if (ev.key === 'Enter' || ev.key === ' ') togglePn(ev); };
+    }
     var f = e.querySelector('[data-tfold]');
     if (!f) return;
     var flip = function (ev) {
@@ -2075,8 +2186,9 @@
     f.onclick = flip;
     f.onkeydown = function (ev) { if (ev.key === 'Enter' || ev.key === ' ') flip(ev); };
   };
-  var renderList = function () {
+    var renderList = function () {
     gStop();
+    loadServerPrefs();
     loadSideTree();
     var rooms = scopedRooms();
     var roots = TG.data ? TG.data.roots : [];

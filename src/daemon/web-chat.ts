@@ -26,6 +26,7 @@ import { checkMedia, inboxName, saveToInbox, sniffExt } from "./media.js";
 import type { CardAction } from "../shared/transport.js";
 import type { Handler } from "./http.js";
 import type { RenameRoomResult } from "./room-rename.js";
+import { applyPrefOp, emptyViewerPrefs, humanViewerKey, roleViewerKey, sanitizePrefsFile, type ListPrefsFile, type ViewerPrefs } from "../shared/list-prefs.js";
 
 /** web 1:1 room 里不该有 monitor (人直接对 wizard 说, 无点名人话交 host): 把已入座的请出去。
  *  走 leaveOps —— monitor 名下人提的账转给 host (带一行 trigger 唤醒它), 不直写账本; 没有 monitor / 不是 web room = []。纯函数。 */
@@ -537,6 +538,60 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     reply(res, 200, { ok: true, stewards: list });
   };
 
+  // 对话列表的 per-viewer 偏好 (手工「已完成」/ pin 置顶): 落盘 <stateDir>/web/list-prefs.json (与 seen.json 同目录)。
+  // 登录人写自己的 human:<id>; 未登录 role 视角只允许读写 role:<target> (不能碰 human:* 与别的 role)。
+  const listPrefsRoutes = (() => {
+    const prefsFile = join(dir, "list-prefs.json");
+    let data: ListPrefsFile = (() => {
+      try { return sanitizePrefsFile(JSON.parse(readFileSync(prefsFile, "utf8"))); } catch { return { viewers: {} }; }
+    })();
+    const persistPrefs = (): void => {
+      try {
+        mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
+        const tmp = `${prefsFile}.${process.pid}.tmp`;
+        writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
+        renameSync(tmp, prefsFile);
+      } catch { /* 落盘失败不挡读 */ }
+    };
+    const prefsOf = (key: string): ViewerPrefs => data.viewers[key] ?? emptyViewerPrefs();
+    const keyOfRead = (req: IncomingMessage, url: URL): string | undefined => {
+      const s = sessionOf(req);
+      if (s) return humanViewerKey(s.human);
+      return roleViewerKey(url.searchParams.get("viewer"));
+    };
+    const get: Handler = (req, res) => {
+      if (!webCfg().enabled) { reply(res, 403, { ok: false, reason: "web 接入点已关闭 (transports.web.enabled)" }); return; }
+      const url = new URL(req.url ?? "/", "http://local");
+      const key = keyOfRead(req, url);
+      if (!key) { reply(res, 401, { ok: false, reason: "未登录" }); return; }
+      reply(res, 200, { ok: true, prefs: prefsOf(key) });
+    };
+    const post: Handler = async (req, res) => {
+      if (blocked(req, res)) return;
+      const s = sessionOf(req);
+      const b = await readJson(req);
+      if (!b) { reply(res, 400, { ok: false, reason: "请求体不对" }); return; }
+      let key: string;
+      if (s) {
+        key = humanViewerKey(s.human);
+        // 登录态只能写自己的 human key; 带别的 viewer (尤其 role:*) 一律拒绝。
+        if (b.viewer !== undefined) { reply(res, 400, { ok: false, reason: "登录态只写本人偏好" }); return; }
+      } else {
+        key = roleViewerKey(b.viewer) ?? "";
+        if (!key) { reply(res, 401, { ok: false, reason: "未登录 (role 视角需要 viewer=role:<target>)" }); return; }
+      }
+      const r = applyPrefOp(prefsOf(key), b);
+      if (!r.ok) { reply(res, r.status, { ok: false, reason: r.reason }); return; }
+      if (r.changed) {
+        if (Object.keys(r.prefs.done).length || Object.keys(r.prefs.pin).length) data.viewers[key] = r.prefs;
+        else delete data.viewers[key];
+        persistPrefs();
+      }
+      reply(res, 200, { ok: true, prefs: r.prefs });
+    };
+    return { get, post };
+  })();
+
   // 查看者未读游标: 按登录人 (web viewer) 记每间 room 已看到哪条 seq, 落盘跨浏览器持久。
   // 红点口径统一为「查看者未读」: 不再用 wizard 成员的 member.seen (那只在唤醒投递时推进)。
   const seenRoutes = (() => {
@@ -701,7 +756,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     reply(res, 200, v ? { ok: true, who: { human: v.human, transport: v.transport, ...(v.account ? { account: v.account } : {}) } } : { ok: false });
   };
 
-  const table: Record<string, Handler> = { "GET /api/web/me": me, "GET /api/web/stewards": stewardsRoute, "POST /api/web/login": login, "POST /api/web/logout": logout, "POST /api/web/say": say, "POST /api/web/open": open, "POST /api/web/room/rename": renameRoom, "POST /api/web/upload": upload, "GET /api/web/media": media, "GET /api/web/seen": seenRoutes.get, "POST /api/web/seen": seenRoutes.post, "POST /api/web/card": cardClick };
+  const table: Record<string, Handler> = { "GET /api/web/me": me, "GET /api/web/stewards": stewardsRoute, "POST /api/web/login": login, "POST /api/web/logout": logout, "POST /api/web/say": say, "POST /api/web/open": open, "POST /api/web/room/rename": renameRoom, "POST /api/web/upload": upload, "GET /api/web/media": media, "GET /api/web/seen": seenRoutes.get, "POST /api/web/seen": seenRoutes.post, "GET /api/web/list-prefs": listPrefsRoutes.get, "POST /api/web/list-prefs": listPrefsRoutes.post, "POST /api/web/card": cardClick };
   return {
     routes: Object.fromEntries(WEB_WRITE_ROUTES.map((k) => [k, table[k]!])),
     codeRoute, issue, mintLinkCode, revokeAll, viewerOf, whoRoute, sessionCount: () => sessions.size,

@@ -151,6 +151,7 @@ interface Out { status: number; headers: Record<string, string | string[]>; json
 const call = async (route: string, o: { remote?: string | undefined; unix?: boolean; headers?: Record<string, string>; body?: unknown; csrf?: boolean } = {}): Promise<Out> => {
   const payload = o.body === undefined ? "" : JSON.stringify(o.body);
   const req = Object.assign(Readable.from(payload ? [Buffer.from(payload)] : []), {
+    url: route,
     headers: { host: "127.0.0.1:7788", ...(o.csrf === false ? {} : { [WEB_CSRF_HEADER]: "1" }), ...o.headers },
     socket: { remoteAddress: o.unix ? undefined : (o.remote ?? "127.0.0.1") },
   }) as unknown as IncomingMessage;
@@ -162,7 +163,7 @@ const call = async (route: string, o: { remote?: string | undefined; unix?: bool
     setHeader: (k: string, v: string | string[]) => { headers[k.toLowerCase()] = v; },
     end: (s?: string) => { text = s ?? ""; },
   } as unknown as ServerResponse;
-  await chat.routes[route]!(req, res, new URL("http://x/"), undefined as never);
+  await chat.routes[route.split("?")[0]!]!(req, res, new URL(route, "http://x/"), undefined as never);
   return { status, headers, json: text ? JSON.parse(text) : undefined };
 };
 const alice = { human: "alice", transport: "wecom" };
@@ -401,6 +402,51 @@ assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { to
   chat = mkChat();   // 重建实例 (模拟 daemon 重启): seen.json 落盘仍在
   const g1 = await call("GET /api/web/seen", { headers: { cookie } });
   assert.deepEqual(g1.json, { ok: true, seen: { "chat:wrG": roomSeq } }, "游标落盘跨实例");
+}
+
+// list-prefs (对话列表 per-viewer 偏好: 已完成 / pin): 登录人 human key / 未登录 role 受限 key / 高水位合并 / 落盘跨实例
+{
+  const e0 = await call("GET /api/web/list-prefs", { headers: { cookie } });
+  assert.equal(e0.status, 200);
+  assert.deepEqual(e0.json, { ok: true, prefs: { done: {}, pin: {} } }, "初始没有偏好");
+  assert.equal((await call("GET /api/web/list-prefs")).status, 401, "无会话且无 viewer 401");
+  assert.equal((await call("GET /api/web/list-prefs?viewer=human%3Aalice")).status, 401, "未登录不能读 human key");
+  // 未登录 role 视角: 只允许 role:<target> 自己的 key
+  const rg0 = await call("GET /api/web/list-prefs?viewer=" + encodeURIComponent("role:chat:wrG#guide"));
+  assert.equal(rg0.status, 200);
+  assert.deepEqual(rg0.json.prefs, { done: {}, pin: {} });
+  const rp = await call("POST /api/web/list-prefs", { body: { viewer: "role:chat:wrG#guide", op: "pin", room: "chat:wrG", value: { at: 500 } } });
+  assert.equal(rp.status, 200);
+  assert.deepEqual(rp.json.prefs.pin, { "chat:wrG": { at: 500 } }, "role 视角可写自己的 key");
+  assert.equal((await call("POST /api/web/list-prefs", { body: { viewer: "human:alice", op: "pin", room: "chat:wrG", value: { at: 1 } } })).status, 401, "未登录不能写 human key");
+  assert.equal((await call("POST /api/web/list-prefs", { body: { op: "pin", room: "chat:wrG", value: { at: 1 } } })).status, 401, "未登录缺 viewer 401");
+  assert.equal((await call("POST /api/web/list-prefs", { body: { viewer: "role:chat:wrG#guide", op: "pin", room: "chat:wrG", value: { at: 1 } }, csrf: false })).status, 403, "缺 x-corps-web");
+  // 登录人: 写自己的 done/pin; 带 viewer 一律拒绝
+  const d1 = await call("POST /api/web/list-prefs", { headers: { cookie }, body: { op: "done", room: "chat:wrG", value: { at: 1000, seq: 5 } } });
+  assert.equal(d1.status, 200);
+  assert.deepEqual(d1.json.prefs.done, { "chat:wrG": { at: 1000, seq: 5 } });
+  assert.equal((await call("POST /api/web/list-prefs", { headers: { cookie }, body: { viewer: "role:chat:wrG#guide", op: "pin", room: "chat:wrG", value: { at: 1 } } })).status, 400, "登录态只能写本人");
+  assert.equal((await call("POST /api/web/list-prefs", { headers: { cookie }, body: { op: "pin", room: "chat:wrG", value: { at: -1 } } })).status, 400, "pin value 须合法");
+  const p1 = await call("POST /api/web/list-prefs", { headers: { cookie }, body: { op: "pin", room: "chat:wrG", value: { at: 2000 } } });
+  assert.deepEqual(p1.json.prefs.pin, { "chat:wrG": { at: 2000 } });
+  // merge 高水位: done 取 seq 大者, pin 取更早置顶; 旧值不覆盖新值
+  const m1 = await call("POST /api/web/list-prefs", { headers: { cookie }, body: { op: "merge", prefs: { done: { "chat:wrG": { at: 900, seq: 2 }, "chat:wrOther": { at: 50, seq: 1 } }, pin: { "chat:wrG": { at: 2500 }, "chat:wrOther": { at: 100 } } } } });
+  assert.equal(m1.status, 200);
+  assert.deepEqual(m1.json.prefs.done, { "chat:wrG": { at: 1000, seq: 5 }, "chat:wrOther": { at: 50, seq: 1 } }, "done 取更大 seq, 新 room 补入");
+  assert.deepEqual(m1.json.prefs.pin, { "chat:wrG": { at: 2000 }, "chat:wrOther": { at: 100 } }, "pin 取更早的置顶时刻");
+  // 取消 done / pin
+  const c1 = await call("POST /api/web/list-prefs", { headers: { cookie }, body: { op: "done", room: "chat:wrOther", value: null } });
+  assert.ok(!("chat:wrOther" in c1.json.prefs.done));
+  const c2 = await call("POST /api/web/list-prefs", { headers: { cookie }, body: { op: "pin", room: "chat:wrG", value: null } });
+  assert.ok(!("chat:wrG" in c2.json.prefs.pin));
+  // 重建实例 (模拟 daemon 重启): list-prefs.json 落盘仍在; role 与 human 各存各的
+  chat = mkChat();
+  const g1 = await call("GET /api/web/list-prefs", { headers: { cookie } });
+  assert.deepEqual(g1.json.prefs, { done: { "chat:wrG": { at: 1000, seq: 5 } }, pin: { "chat:wrOther": { at: 100 } } }, "登录人偏好落盘跨实例");
+  const g2 = await call("GET /api/web/list-prefs?viewer=" + encodeURIComponent("role:chat:wrG#guide"));
+  assert.deepEqual(g2.json.prefs.pin, { "chat:wrG": { at: 500 } }, "role 视角偏好落盘且与 human 分开");
+  const raw = JSON.parse(readFileSync(join(dir, "web", "list-prefs.json"), "utf8")) as { viewers: Record<string, unknown> };
+  assert.ok(raw.viewers["human:alice"] && raw.viewers["role:chat:wrG#guide"], "文件形状 {viewers:{human:*, role:*}}");
 }
 
 // say → 落行 (via web / origin inbound / ext = nonce), 唤醒 wizard host, web room 不镜像出去 (没有传输要推)
