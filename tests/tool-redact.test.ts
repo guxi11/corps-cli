@@ -103,6 +103,25 @@ for (const x of [
 // 上下文只管同一条命令: 分号后的 -P / -w 属于别的命令
 same("zip a.zip f; tar -P -xf x", "zip 之后 `;` 另起的命令不受影响");
 
+// ── 返工 10: 续行 (反斜杠 + 换行 = 空白) / 命令名到旗标的距离上限 2000 ──
+eq("redis-cli -h h \\\n  -a SECRET ping", "redis-cli -h h \\\n  -a *** ping", "续行后的 -a 仍遮");
+eq("redis-cli -h h \\\r\n  -a SECRET ping", "redis-cli -h h \\\r\n  -a *** ping", "CRLF 续行");
+eq("redis-cli -h h \\\n-a SECRET", "redis-cli -h h \\\n-a ***", "续行后旗标顶格");
+eq("redis-cli -a \\\n  SECRET ping", "redis-cli -a \\\n  ***\n".replace("***\n", "*** ping"), "旗标与口令之间续行");
+eq("mysql -uroot \\\n -h h \\\n -p S3cret db", "mysql -uroot \\\n -h h \\\n -p *** db", "多处续行");
+same("redis-cli -h h\n-a SECRET", "无反斜杠的真换行结束命令: 后一行的 -a 不遮");
+same("redis-cli -h h \\\n\n-a SECRET", "续行之后再空一行 = 命令已结束, 不遮");
+same("redis-cli -h h; -a SECRET", "分号仍结束命令");
+{
+  const gap = (n: number) => "x".repeat(n);
+  eq(`redis-cli ${gap(500)} -a SECRET`, `redis-cli ${gap(500)} -a ***`, "间隔 500 (> 旧上限 400) 命中");
+  eq(`redis-cli ${gap(1980)} -a SECRET`, `redis-cli ${gap(1980)} -a ***`, "间隔 1980 (旗标 + 口令整体落在 2000 内) 命中");
+  eq(`redis-cli ${gap(1990)} -a SECRETSECRET`, `redis-cli ${gap(1990)} -a ***`, "口令被上限切在中间时补齐整词, 不只遮前半");
+  same(`redis-cli ${gap(2500)} -a SECRET`, "超过 2000 的间隔不遮 (已知上限)");
+  eq(`mysql ${gap(1500)} -pS3`, `mysql ${gap(1500)} -p***`, "紧贴写法同样放宽");
+  eq(`redis-cli ${"a\\\n".repeat(300)} -a SECRET`, `redis-cli ${"a\\\n".repeat(300)} -a ***`, "大量续行也不断");
+}
+
 // ── 大输入耗时 (同步跑会堵 svr 事件循环): 旗标规则不得让大输出慢一个数量级 ──
 {
   const best = (text: string): number => Math.min(...[0, 1, 2].map(() => { const t0 = performance.now(); redactText(text); return performance.now() - t0; }));

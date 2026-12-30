@@ -61,15 +61,20 @@ const PW_FLAGS: readonly PwFlag[] = [
   { cmd: "mosquitto_(?:pub|sub|rr)", flag: "P", spaced: true, attached: true },
   { cmd: "ssh-keygen", flag: "[NP]", spaced: true },                                           // -N 新口令 / -P 旧口令
 ];
-// 实现 = 先整体判一次文本里有没有这些命令名 (没有就整体跳过), 有则按命令名定位一次、只在命令后面 ≤400 字符的片段 (到 ; & | 换行为止) 里处理旗标。
-// 不用后顾: 后顾会在每个 ` -a` 位置都回扫 400 字符, 大输出 (数 MB 的 env / 日志) 里同步跑会堵住 svr 事件循环。一条命令里几个口令旗标各自命中 (ssh-keygen -P old -N new)。
+// 实现 = 先整体判一次文本里有没有这些命令名 (没有就整体跳过), 有则按命令名定位一次、只在命令后面 ≤2000 字符的片段 (到 ; & | 真换行为止, 反斜杠续行算空白) 里处理旗标。
+// 不用后顾: 后顾会在每个 ` -a` 位置都回扫整段上限, 大输出 (数 MB 的 env / 日志) 里同步跑会堵住 svr 事件循环。一条命令里几个口令旗标各自命中 (ssh-keygen -P old -N new)。
+// 命令片段: 命令名之后最多 SEG_MAX 个单位, 到 ; & | 或真换行为止; 「反斜杠 + 换行」(含 \r\n) 是续行 = 空白, 不结束命令 (无反斜杠的换行仍结束)。
+// 上限只是线性扫描的界 (片段首尾相接地切文本, 总成本仍线性): 命令名到旗标隔超长内联参数 (base64 / JSON) 超过它的口令旗标不遮。
+const SEG_MAX = 2000;
+const CONT_SRC = "\\\\\\r?\\n";
+const SEG_SRC = "(?:" + CONT_SRC + "|[^\\n;&|]){0," + SEG_MAX + "}[^\\s;&|]*";   // 末尾补齐被上限切断的那个词, 免得口令只遮前半
 const CMD_PRESENT_RE = new RegExp("(?<![\\w-])(?:" + PW_FLAGS.map((f) => f.cmd).join("|") + ")(?![\\w-])");
 const PW_RULES: ReadonlyArray<(s: string) => string> = PW_FLAGS.map((f) => {
-  const head = new RegExp("(?<![\\w-])(?:" + f.cmd + ")(?![\\w-])[^\\n;&|]{0,400}", "g");
+  const head = new RegExp("(?<![\\w-])(?:" + f.cmd + ")(?![\\w-])" + SEG_SRC, "g");
   const flag = "(\\s-" + f.flag + ")";
   const tails: Array<readonly [RegExp, string]> = [
     ...(f.attached ? [[new RegExp(flag + "(?=[^\\s-])" + (f.skipNumeric ? "(?!\\d+(?:[\\s;&|]|$))" : "") + "\\S+", "g"), "$1***"] as const] : []),
-    ...(f.spaced ? [[new RegExp(flag + "(\\s+)(?!-)" + VAL_SRC, "g"), "$1$2***"] as const] : []),
+    ...(f.spaced ? [[new RegExp(flag + "((?:\\s|" + CONT_SRC + ")+)(?!-)" + VAL_SRC, "g"), "$1$2***"] as const] : []),
   ];
   return (s: string) => s.replace(head, (seg) => tails.reduce((acc, [re, to]) => acc.replace(re, to), seg));
 });
