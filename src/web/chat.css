@@ -1438,7 +1438,9 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-typing code { max-width: 36ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px }
 .thread-box:has(.rv-typing:not([hidden])) .to-bottom { bottom: 52px }
 /* 内联的步骤清单: 比气泡窄一档的浅底, 左侧一道细线与消息正文区分; 「正在」那块在线程底部, 限高自己滚 */
-.rv-inproc { margin: 2px 0 4px; padding: 4px 6px 6px; border-left: 2px solid var(--line); border-radius: 0 8px 8px 0; background: color-mix(in srgb, var(--paper) 70%, transparent); min-width: 0; max-width: min(100%, 720px) }
+.rv-inproc { margin: 2px 0 4px; padding: 4px 6px 6px; border-left: 2px solid var(--line); border-radius: 0 8px 8px 0; background: color-mix(in srgb, var(--paper) 70%, transparent); min-width: 0; max-width: min(100%, 720px); animation: rv-proc-in .18s ease-out }
+@keyframes rv-proc-in { from { opacity: 0; transform: translateY(-4px) } to { opacity: 1; transform: none } }
+@media (prefers-reduced-motion: reduce) { .rv-inproc { animation: none } }
 .rv-inproc .px-sum { padding: 2px 2px 6px }
 .thread-box .rv-live { flex: none; max-height: 40vh; overflow: auto; padding: 4px 16px 0; border-top: 1px solid var(--line); background: var(--card) }
 .thread-box .rv-live[hidden] { display: none }
@@ -1622,6 +1624,9 @@ button.du-pill { cursor: pointer }
 .rv-msg.wb .rv-hd .rv-dg.in-hd:hover .rv-dgt { text-decoration: underline }
 .rv-msg.wb .rv-hd .rv-dg.in-hd:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 .rv-msg.wb .rv-hd .rv-dg.in-hd.on { background: none; color: var(--st-go) }
+.rv-msg.wb .rv-hd .rv-dg.in-hd.live { color: var(--st-go) }
+.rv-msg.wb .rv-hd .rv-dg.in-hd.live::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--st-go); animation: rv-live-pulse 1.2s ease-in-out infinite }
+@keyframes rv-live-pulse { 0%, 100% { opacity: .35 } 50% { opacity: 1 } }
 
 /* 「正在」指示的每一位是 button: hover / focus 有态, 键盘 Enter / Space 原生可达; 点开在它上方摊出这一轮的步骤 */
 .rv-typing button.ty-one { border: 0; border-radius: 10px; padding: 3px 10px; margin: 0; background: var(--them); color: inherit; font: inherit; text-align: left; cursor: pointer }
