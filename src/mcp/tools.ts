@@ -166,7 +166,7 @@ const ROOM_DOC =
   "本轮由多个 room 一起唤醒时必须显式给 (否则 400)。绑定 room 里每条消息都真的进企微, dm / adhoc 只在 rolepage。";
 
 const TO_DOC =
-  "点名的成员 (裸名, 带 `.` 也认); chat_ask 还可点名本 room 的人 (`human:<userid>`, room_members 里能看到)。只认本 room 的成员 —— chat_say 的 `to` 只是指出对谁说, 不唤醒、不开 duty; chat_ask 的每个 `to` 各开一条 duty (人名下的那条由人的下一句话关账, 并唤醒你)。";
+  "点名的成员 (裸名, 带 `.` 也认); chat_ask 还可点名本 room 的人 (`human:<userid>`, room_read 的头部能看到)。只认本 room 的成员 —— chat_say 的 `to` 只是指出对谁说, 不唤醒、不开 duty; chat_ask 的每个 `to` 各开一条 duty (人名下的那条由人的下一句话关账, 并唤醒你)。";
 
 const INTERRUPT_DOC =
   "true = 先 Esc 打断对方当前这一轮再投本条 (不拆 pane)。限权: 只有对方的直属 parent、本 room 的 host、或人能用, 其余 403; 计入本 room 的回合预算 (10 分钟 20 次), 超了 409。被打断那一轮的 duty 不关 —— 它下次被唤醒时按游标重投, 只是那一轮白付。";
@@ -479,7 +479,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
       title: "Open or manage a room",
       description: tool === "room_open" ? "已改名 room (开 / 管理 room)。" :
         "开 / 管理 room。不给 `room` = 开一个 `adhoc:…` 临时 room 并把 `with` 里的人拉进来 (你按 ord=1 入座, 是这个 room 的 host)。多步的活默认开一个跟进 room 把事情关在里面 —— 只有需要人和执行者直接对话时, 才把人拉进主 room。room 没有绑定传输, 消息只在 rolepage 可见。**开 room 请起个名字** (`title`): 写这个 room 在干什么, rolepage 的关系图 / 列表上就显示它; 不给则只显示成员名 (`A·B·C`)。\n" +
-        "给 `room` = 管理一个已有 room (原 room_invite / room_join / room_name 都在这里): **起名 / 发公告 = `room({room, title, notice})`**; `with` 拉人进来 (host / 人 / 拉自己直属的子成员时立即入座; 其余转成一条 join-req 等 host 批); `with` 写**你自己** = 申请加入 (`reason` 给 host 看; 批准前你在那里说的话落不成行); `title` 改显示名 (`\"\"` 清掉; 只是别名, 不参与寻址) · `notice` 设群公告 (一句话, 所有成员一直看得到; `\"\"` 清除) —— 这两项只有 host 能改。",
+        "给 `room` = 管理一个已有 room (拉人 / 申请加入 / 起名 / 发公告都在这里): **起名 / 发公告 = `room({room, title, notice})`**; `with` 拉人进来 (host / 人 / 拉自己直属的子成员时立即入座; 其余转成一条 join-req 等 host 批); `with` 写**你自己** = 申请加入 (`reason` 给 host 看; 批准前你在那里说的话落不成行); `title` 改显示名 (`\"\"` 清掉; 只是别名, 不参与寻址) · `notice` 设群公告 (一句话, 所有成员一直看得到; `\"\"` 清除) —— 这两项只有 host 能改。",
       inputSchema: currentAddressSchema({
         room: z.string().optional().describe("要改的已有 room (" + ROOM_DOC + ")。省略 = 开新的 adhoc room。"),
         with: z.array(z.string()).optional().describe("拉进来的成员名 (裸名)。开新 room 时必填; 改已有 room 时写自己 = 申请加入。"),
