@@ -1409,9 +1409,22 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .thread-box .rv-live { flex: none; max-height: 40vh; overflow: auto; padding: 4px 16px 0; border-top: 1px solid var(--line); background: var(--card) }
 .thread-box .rv-live[hidden] { display: none }
 
-/* 窄屏: 右栏 = 全屏 sheet (房间 / 成员 / 过程共用) */
+/* 窄屏: 右栏 = 右侧抽屉 (房间 / 成员 / 过程共用): 左边留一条遮罩 (点它关), 右上角 44px 的 ✕, 也可右滑 / Esc / 系统返回关 */
+.gs-scrim { display: none }
 @media (max-width: 760px) {
-  .app .gside.sheet:not([hidden]) { display: flex; flex-direction: column; position: fixed; inset: 0; width: auto; max-height: none; z-index: 30; padding: 0; border: 0; border-radius: 0; box-shadow: none }
+  .app .gside.sheet:not([hidden]) { display: flex; flex-direction: column; position: fixed; top: 0; right: 0; bottom: 0; left: auto; width: min(92vw, 440px); max-height: none; z-index: 30; padding: 0; border: 0; border-left: 1px solid var(--line); border-radius: 0; box-shadow: -8px 0 28px rgba(0, 0, 0, .18); animation: gs-in .18s ease-out }
+  .gs-scrim:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 29; background: rgba(15, 17, 20, .38); -webkit-tap-highlight-color: transparent; animation: gs-fade .18s ease-out }
+  @keyframes gs-in { from { transform: translateX(100%) } to { transform: none } }
+  @keyframes gs-fade { from { opacity: 0 } to { opacity: 1 } }
+  @media (prefers-reduced-motion: reduce) { .app .gside.sheet:not([hidden]), .gs-scrim:not([hidden]) { animation: none } }
+  /* ✕: 抽屉右上角, 44×44 触控区 (图形仍是小的); 浮在名片 / 头部之上, 名片与头部右侧让出位置 */
+  .gside.sheet .gs-hbtns { position: static }
+  .gside.sheet .gs-x { position: absolute; top: max(4px, env(safe-area-inset-top)); right: 4px; z-index: 2; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 12px; background: none; color: var(--mute); font-size: 20px; line-height: 1; cursor: pointer; -webkit-tap-highlight-color: transparent }
+  .gside.sheet .gs-x:active { background: var(--them); color: var(--ink) }
+  .gside.sheet .rolebar { padding-right: 52px }
+  .gside.sheet .cx-head { padding-right: 52px }
+  .gside.sheet.ctx-member .cx-head { padding: 0; min-height: 0; height: 0; border: 0; overflow: visible }
+  .gside.sheet.ctx-member .cx-head .gs-head { min-height: 0 }
   .gside.sheet .cx-handle { display: none }
   .gside.sheet .cx-head { padding-top: max(8px, env(safe-area-inset-top)) }
   .gside.sheet .cx-body { padding-bottom: calc(12px + env(safe-area-inset-bottom)) }

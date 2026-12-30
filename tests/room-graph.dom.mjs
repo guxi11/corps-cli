@@ -878,12 +878,36 @@ try {
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("#gs-open")).display !== "none" && !!document.querySelector("#gs-open .gs-pip")), true, "手机: 有「成员」入口, 有待交代带红点");
   await page.click("#gs-open");
   assert.equal(await gsVis(), true, "点入口: 抽屉出来");
-  const sheet = await page.evaluate(() => { const r = document.querySelector("#gside").getBoundingClientRect(); return { bottom: Math.round(r.bottom), vh: innerHeight, w: Math.round(r.width), vw: innerWidth, items: document.querySelectorAll("#gside .gs-item").length }; });
-  assert.ok(sheet.bottom === sheet.vh && sheet.w === sheet.vw && sheet.items === 3, "抽屉贴底铺满宽, 成员都在: " + JSON.stringify(sheet));
+  await page.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });; await page.waitForTimeout(350);   // 夹具外壳不带 chat.css, 几何断言要贴上; 等滑入动画 (.18s) 走完
+  const sheet = await page.evaluate(() => { const r = document.querySelector("#gside").getBoundingClientRect(), x = document.querySelector("#gs-x").getBoundingClientRect(), sc = document.querySelector("#gs-scrim"), sr = sc.getBoundingClientRect(); return { bottom: Math.round(r.bottom), vh: innerHeight, right: Math.round(r.right), left: Math.round(r.left), w: Math.round(r.width), vw: innerWidth, items: document.querySelectorAll("#gside .gs-item").length, xw: Math.round(x.width), xh: Math.round(x.height), xTopRight: x.right > r.right - 12 && x.top < r.top + 12, scrim: !sc.hidden && getComputedStyle(sc).display !== "none" && sr.width === innerWidth }; });
+  assert.ok(sheet.bottom === sheet.vh && sheet.right === sheet.vw && sheet.left > 0 && sheet.w < sheet.vw && sheet.items === 3, "抽屉靠右贴底、左边留一条遮罩, 成员都在: " + JSON.stringify(sheet));
+  assert.ok(sheet.scrim && sheet.xw >= 44 && sheet.xh >= 44 && sheet.xTopRight, "遮罩盖满全屏; ✕ 在抽屉右上角且触控区 ≥ 44px: " + JSON.stringify(sheet));
   await page.click("#gside .du-card .du-main");
   await page.waitForFunction(() => !document.querySelector("#gside").classList.contains("sheet") && document.querySelector('.rv-msg[data-id="aa000001.3"].hit'), null, { timeout: 5000 });
-  await page.click("#gs-open"); await page.click("#gs-x");
-  assert.equal(await gsVis(), false, "✕ 收回抽屉");
+  assert.equal(await page.evaluate(() => document.querySelector("#gs-scrim").hidden), true, "关抽屉: 遮罩一起收");
+  const closed = () => page.waitForFunction(() => !document.querySelector("#gside").classList.contains("sheet") && document.querySelector("#gs-scrim").hidden, null, { timeout: 5000 });
+  const urlBefore = await page.evaluate(() => location.href);
+  // 四种关法 (✕ / 点遮罩 / Esc / 系统返回): 都只关抽屉, 页面不被带出聊天 (URL 不变, 仍在 detail)
+  for (const how of ["x", "scrim", "esc", "back"]) {
+    await page.click("#gs-open");
+    assert.equal(await gsVis(), true, how + ": 抽屉开");
+    if (how === "x") await page.click("#gs-x");
+    else if (how === "scrim") await page.mouse.click(8, 400);
+    else if (how === "esc") await page.keyboard.press("Escape");
+    else await page.goBack();
+    await closed();
+    assert.equal(await gsVis(), false, how + ": 抽屉收回");
+    assert.equal(await page.evaluate(() => location.href), urlBefore, how + ": 页面没被带出聊天 (URL 不变)");
+    assert.equal(await page.evaluate(() => document.querySelector("#app").classList.contains("reading")), true, how + ": 仍在 detail");
+  }
+  // 右滑关闭: 触摸序列 (横向 > 70px 且横分量明显大于竖分量)
+  await page.click("#gs-open");
+  await page.evaluate(() => {
+    const g = document.querySelector("#gside"), mk = (type, x, y) => g.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === "touchend" ? [] : [new Touch({ identifier: 1, target: g, clientX: x, clientY: y })] }));
+    mk("touchstart", 100, 300); mk("touchmove", 130, 304); mk("touchmove", 200, 310); mk("touchend", 200, 310);
+  });
+  await closed();
+  assert.equal(await page.evaluate(() => location.href), urlBefore, "右滑关: 页面没被带出聊天");
 
   // ── 热修 1: 分段导航在 DOM 里恒只有一个节点 (曾经图的「只换标题行」分支把 导航 + 标题行 整块塞回 .convs-h, 每变一次时间窗 / 计数就多长一条) ──
   {

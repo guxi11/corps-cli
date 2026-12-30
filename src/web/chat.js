@@ -2436,11 +2436,11 @@
   // 右栏在 .main 之外: 从这里发起的跳转要显式标成「从 detail 区发起」(S.fromMain), 才会压返回栈、顶栏才有「返回」。
   var bindDutyJumps = function () {
     gside.querySelectorAll('[data-jump-msg]').forEach(function (el) {
-      el.onclick = function () { S.fromMain = true; setGsSheet(false); jumpRow({ id: el.getAttribute('data-jump-msg'), room: el.getAttribute('data-jump-room') || D.roomId }); };
+      el.onclick = function () { S.fromMain = true; setGsSheet(false, 'nav'); jumpRow({ id: el.getAttribute('data-jump-msg'), room: el.getAttribute('data-jump-room') || D.roomId }); };
       if (el.tagName !== 'BUTTON') el.onkeydown = function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); el.click(); } };
     });
     gside.querySelectorAll('button.du-wh[data-node]').forEach(function (el) {
-      el.onclick = function () { S.fromMain = true; setGsSheet(false); goRole(el.getAttribute('data-node')); };
+      el.onclick = function () { S.fromMain = true; setGsSheet(false, 'nav'); goRole(el.getAttribute('data-node')); };
     });
     gside.querySelectorAll('.du-card').forEach(function (c) {
       c.onclick = function (e) { if (e.target.closest && e.target.closest('button, [data-jump-msg]')) return; var m = c.querySelector('.du-main'); if (m) m.click(); };
@@ -2516,7 +2516,7 @@
       (orphan > 0 ? '<div class="gs-meta"><span>另有 ' + orphan + ' 条在已离开的成员名下</span></div>' : '') + '</div>' +
       ((noticeEl || srcEl) ? '<div class="cx-sec cx-foot">' + noticeEl + srcEl + '</div>' : '');
     if (putBody('room', html)) {
-      gside.querySelectorAll('[data-node]').forEach(function (el) { el.onclick = function () { setGsSheet(false); goRole(el.getAttribute('data-node')); }; });
+      gside.querySelectorAll('[data-node]').forEach(function (el) { el.onclick = function () { setGsSheet(false, 'nav'); goRole(el.getAttribute('data-node')); }; });
       gside.querySelectorAll('[data-due]').forEach(function (el) {
         el.onclick = function () {
           var k = el.getAttribute('data-due'), cards = gside.querySelectorAll('.du-card[data-du-holder="' + cssEsc(k) + '"]');
@@ -2527,7 +2527,7 @@
       });
       bindDutyJumps();
       gside.querySelectorAll('[data-dagf]').forEach(function (b) { b.onclick = function () { S.dagF = b.getAttribute('data-dagf'); renderGraphSide(); }; });
-      gside.querySelectorAll('[data-src-room]').forEach(function (el) { el.onclick = function () { setGsSheet(false); goRoom(el.getAttribute('data-src-room')); }; });
+      gside.querySelectorAll('[data-src-room]').forEach(function (el) { el.onclick = function () { setGsSheet(false, 'nav'); goRoom(el.getAttribute('data-src-room')); }; });
       var gn = $('#gs-notice'); if (gn) gn.onclick = function () { S.gsNotice[D.roomId] = !S.gsNotice[D.roomId]; renderGraphSide(); };
     }
     return title;
@@ -2651,13 +2651,13 @@
   var renderGraphSide = function () {
     if (!gside) return;
     var mode = ctxMode();
-    if (!mode) { ghandle.hidden = true; gside.hidden = true; gside.className = 'gside'; gbody.innerHTML = ''; gbody._mode = ''; gbody._k = ''; ghead.innerHTML = ''; if (S.gsSheet) { S.gsSheet = false; } return; }
+    if (!mode) { ghandle.hidden = true; gside.hidden = true; gside.className = 'gside'; gbody.innerHTML = ''; gbody._mode = ''; gbody._k = ''; ghead.innerHTML = ''; if (S.gsSheet) setGsSheet(false, 'nav'); return; }
     gside.hidden = false;
     var collapsed = S.cx.collapsed && !isNarrow();   // 窄屏没有把手, 面板是 sheet
     gside.className = 'gside ctx-' + mode + (collapsed ? ' collapsed' : '') + (S.gsSheet ? ' sheet' : '');
     var n = ctxCount(mode);
-    // 把手住在中间 view 的标题栏右侧 (chat-render), 展开 / 收起都露面: 收起时箭头朝左 (展开), 展开时朝右 (收起)。
-    ghandle.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="' + (collapsed ? 'M10 3 5 8l5 5' : 'M6 3l5 5-5 5') + '"/></svg>' + (n ? '<b class="cx-hn" title="未决事项">' + n + '</b>' : '');
+    // 把手住在中间 view 的标题栏右侧 (chat-render), 展开 / 收起都露面: 图标是右侧栏 (sidebar) 形: 展开时右栏内侧加粗, 收起时只剩线框; 有底色。
+    ghandle.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/>' + (collapsed ? '' : '<path d="M11.4 6.4v3.2" stroke-width="2.2"/>') + '</svg>' + (n ? '<b class="cx-hn" title="未决事项">' + n + '</b>' : '');
     ghandle.hidden = isNarrow();   // 窄屏是 sheet, 没有把手
     ghandle.title = (collapsed ? '展开' : '收起') + CX_TITLE[mode] + (n ? ' · 未决 ' + n : '');
     ghandle.setAttribute('aria-label', (collapsed ? '展开' : '收起') + '上下文面板');
@@ -2702,10 +2702,52 @@
     applyGsw();
   }
   ghandle.addEventListener('click', function () { S.cx.collapsed = !S.cx.collapsed; lsSet(CX_KEY, S.cx.collapsed ? '1' : '0'); renderGraphSide(); });
-  var setGsSheet = function (on) {
-    S.gsSheet = !!on;
-    if (gside) gside.classList.toggle('sheet', S.gsSheet);
+  // 窄屏 sheet = 右侧抽屉: 开着时盖一层遮罩 (点遮罩 / ✕ / Esc / 右滑 / 系统返回都关)。
+  // 抽屉在返回栈里占一格 ({k:'sheet'} + 一条浏览器历史): 系统返回手势只关抽屉, 不把页面带出聊天。
+  // how: 缺省 = 用户关 (走 history.back, 由 popstate 收尾); 'pop' = popstate 里调的收尾; 'nav' = 抽屉里点了跳转 (历史格交给紧接着的 pushNav 复用)。
+  var gscrim = document.createElement('div');
+  gscrim.className = 'gs-scrim'; gscrim.id = 'gs-scrim'; gscrim.hidden = true;
+  document.body.appendChild(gscrim);
+  var setGsSheet = function (on, how) {
+    on = !!on;
+    if (on === !!S.gsSheet && !(S.sheetHist && !on)) return;
+    S.gsSheet = on;
+    if (gside) gside.classList.toggle('sheet', on);
+    gscrim.hidden = !on;
+    if (on) {
+      if (!S.sheetHist && narrow()) { S.sheetHist = true; S.stack.push({ k: 'sheet' }); history.pushState({ nav: S.stack.length, sheet: 1 }, '', location.href); }
+      return;
+    }
+    if (!S.sheetHist) return;
+    if (how === 'pop') { S.sheetHist = false; return; }
+    if (how === 'nav') { releaseSheetEntry(); return; }
+    history.back();   // 弹出这一格, popstate 里再以 'pop' 收尾
   };
+  // 抽屉里点了跳转: 这格历史要么被紧接着的 pushNav 改写成跳转的那一格 (replaceState), 要么没人接 —— 下一拍退掉 (skipPop: 这次 popstate 不弹栈)。
+  var releaseSheetEntry = function () {
+    if (!S.sheetHist) return;
+    S.sheetHist = false; S.stack.pop(); S.reuseHist = true;
+    setTimeout(function () { if (S.reuseHist) { S.reuseHist = false; S.skipPop = (S.skipPop || 0) + 1; history.back(); } }, 0);
+  };
+  gscrim.addEventListener('click', function () { setGsSheet(false); });
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && S.gsSheet) setGsSheet(false); });
+  // 右滑关闭: 方向迟滞 (走够 10px 才判, 横分量要明显大于竖分量才算) —— 竖滑滚内容、起点在可横向滚动的元素里 (代码块 / 宽表) 都不抢; 只读不 preventDefault。
+  if (gside) (function () {
+    var x0 = 0, y0 = 0, axis = '', dxm = 0;
+    var hscroll = function (t) { for (var n = t; n && n !== gside; n = n.parentNode) { if (n.scrollWidth > n.clientWidth + 1 && /(auto|scroll)/.test(getComputedStyle(n).overflowX)) return true; } return false; };
+    gside.addEventListener('touchstart', function (ev) {
+      if (!S.gsSheet || ev.touches.length !== 1) { axis = 'x'; return; }
+      var t = ev.touches[0]; x0 = t.clientX; y0 = t.clientY; dxm = 0; axis = hscroll(ev.target) ? 'x' : '';
+    }, { passive: true });
+    gside.addEventListener('touchmove', function (ev) {
+      if (axis === 'x' || !ev.touches.length) return;
+      var t = ev.touches[0], dx = t.clientX - x0, dy = t.clientY - y0;
+      if (!axis) { if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return; axis = Math.abs(dx) > Math.abs(dy) * 1.5 ? 'h' : 'x'; }
+      dxm = dx;
+    }, { passive: true });
+    gside.addEventListener('touchend', function () { if (axis === 'h' && dxm > 70 && S.gsSheet) setGsSheet(false); axis = ''; }, { passive: true });
+    gside.addEventListener('touchcancel', function () { axis = ''; }, { passive: true });
+  })();
 
   // ── 过程 (工具调用) 内联: 只住在 chat detail 里, 没有另设的面板 ──────────────────────────
   // 消息头上的活动条 (data-turn) 点开, 就在那条消息的头与气泡之间摊出这一轮的全部步骤 (一步不落, 一步一行), 再点收起;
@@ -4482,12 +4524,15 @@
     if (S.fromMain && D.mode) S.stack.push({ k: 'view', role: D.role, room: D.roomId, top: thread.scrollTop });
     else if (narrow() && !(appEl && appEl.classList.contains('reading'))) S.stack.push({ k: 'list' });
     else return;
-    history.pushState({ nav: S.stack.length }, '', location.href);
+    if (S.reuseHist) { S.reuseHist = false; history.replaceState({ nav: S.stack.length }, '', location.href); }   // 抽屉那格历史改写成这一格, 不多压
+    else history.pushState({ nav: S.stack.length }, '', location.href);
     syncJb();
   };
   window.addEventListener('popstate', function () {
+    if (S.skipPop) { S.skipPop--; return; }
     var e = S.stack.pop();
     if (!e) return;
+    if (e.k === 'sheet') { setGsSheet(false, 'pop'); return; }
     syncJb();
     // 返回回列表: 浏览器退到的那一格 URL 是压栈时的旧 URL, 而选中态没变 —— 把 URL 改回与当前 role / room 一致, 复制 / 刷新才不丢选中。
     if (e.k === 'list') { setReading(false); syncUrl(); return; }
