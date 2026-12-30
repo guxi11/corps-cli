@@ -116,7 +116,9 @@ const wizardOf = (role, card) => {
   const id = isSam ? "chat:wrG#sam" : isBob ? "chat:wrG#worker" : "chat:wrG#guide";
   const name = isSam ? "SamDavis0" : isBob ? "bob" : "alice";
   const full = { ok: true, at: Date.now(), role: { id, kind: "wizard", name, label: name, description: name + " 的职责", cwd: "/w/" + name, model: "m", bornAt: 1, chat: "群G", clones: [], spawns: [], forkedFrom: "", alive: true, busy: false, runningUntil: 0 },
-    uid: isSam ? "w" + "7".padStart(12, "0") : isBob ? B : A, ledger: true, sessions: [{ sessionId: "s1", start: T0, end: 0, turns: 2, lastTs: T0 + 4000 }], session: "all", all: false, msgs: msgs.map((m) => ({ ...m, roomLabel: m.room === G ? "群G" : DM })), total: 5, rooms: ROOMS, plans: [], schedules: [], stats: globalThis.__stats,
+    uid: isSam ? "w" + "7".padStart(12, "0") : isBob ? B : A, ledger: true, sessions: [{ sessionId: "s1", start: T0, end: 0, turns: 2, lastTs: T0 + 4000 }], session: "all", all: false,
+    msgs: msgs.concat(globalThis.__wizExtraMsgs || []).map((m) => ({ ...m, roomLabel: m.room === G ? "群G" : DM })), total: msgs.length + (globalThis.__wizExtraMsgs || []).length, rooms: ROOMS, plans: [], schedules: [], stats: globalThis.__stats,
+    ...(globalThis.__wizStream ? { stream: globalThis.__wizStream } : {}),
     charter: { tokens: 1234, at: T0 },
     ...(globalThis.__doing ? { doing: globalThis.__doing } : {}),
     ...(globalThis.__landing ? { landingRoom: globalThis.__landing } : {}),
@@ -124,7 +126,7 @@ const wizardOf = (role, card) => {
     ...(globalThis.__graph ? { graph: globalThis.__graph } : {}) };
   if (!card) return full;
   // card=1: 只回名片 (与 shared/chat-http.ts 一致: 不带 msgs / total / rooms / stream)。
-  const { msgs: _m, total: _t, rooms: _r, all: _a, ...rest } = full;
+  const { msgs: _m, total: _t, rooms: _r, all: _a, stream: _s, ...rest } = full;
   return rest;
 };
 
@@ -2676,6 +2678,91 @@ try {
     assert.deepEqual(rep, { same: true, dim: false, loading: false }, "已选中的行再点: 不响应不刷新: " + JSON.stringify(rep));
     await pg.close();
     globalThis.__extraRooms = []; globalThis.__tree = undefined; globalThis.__delay = 0; globalThis.__wizDelay = 0;
+  }
+
+  // ── 成员 + room 组合 (<member, [room1, room2]>): 成员全量记录为底, 所选 room 高亮 (连续同 room 连成一片); 点高亮背景选中同 room 整组 ──
+  {
+    const enc = encodeURIComponent, TB = "chat:wrG#worker";
+    const pg = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    await pg.goto(base + "/role?id=t-ticket&role=" + enc(TB) + "&room=&mrooms=" + enc(G + "," + DM), { waitUntil: "load" });
+    await pg.waitForFunction(() => document.querySelectorAll("#thread-in .rv-msg.room-hl").length >= 2, null, { timeout: 8000 });
+    await pg.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
+    const combo = await pg.evaluate(() => {
+      const rows = [...document.querySelectorAll("#thread-in .rv-msg.room-hl")];
+      return {
+        ttl: (document.querySelector(".rv-ttl") || {}).textContent || "",
+        sums: document.querySelectorAll(".rv-ttl .rv-ttl-sum").length,
+        q: new URL(location.href).searchParams.get("mrooms"),
+        rows: rows.map((e) => ({ id: e.getAttribute("data-id"), room: e.getAttribute("data-hl-room"), cls: e.className, bg: getComputedStyle(e, "::after").backgroundColor })),
+      };
+    });
+    assert.match(combo.ttl, /bob：.*群G/, "组合标题 = 成员：room(s): " + combo.ttl);
+    assert.equal(combo.sums, 2, "两个 room 都列在标题上: " + JSON.stringify(combo));
+    assert.equal(combo.q, G + "," + DM, "URL 记住组合 mrooms");
+    const gRows = combo.rows.filter((r) => r.room === G), dmRows = combo.rows.filter((r) => r.room === DM);
+    assert.ok(gRows.length >= 2 && dmRows.length >= 1, "两个 room 各自高亮: " + JSON.stringify(combo.rows));
+    assert.ok(gRows.every((r) => /hl-c0/.test(r.cls)) && dmRows.every((r) => /hl-c1/.test(r.cls)), "不同 room 用不同高亮色: " + JSON.stringify(combo.rows));
+    assert.notEqual(gRows[0].bg, dmRows[0].bg, "不同 room 的高亮底色可辨识: " + gRows[0].bg + " vs " + dmRows[0].bg);
+    assert.ok(!/hl-cont-top/.test(gRows[0].cls) && /hl-cont-bot/.test(gRows[0].cls), "连续组首条只衔接下方: " + gRows[0].cls);
+    assert.ok(gRows.slice(1, -1).every((r) => /hl-cont-top/.test(r.cls) && /hl-cont-bot/.test(r.cls)), "连续组中段上下都衔接: " + JSON.stringify(gRows.map((r) => r.cls)));
+    assert.ok(/hl-cont-top/.test(gRows[gRows.length - 1].cls) && !/hl-cont-bot/.test(gRows[gRows.length - 1].cls), "连续组末条只衔接上方: " + gRows[gRows.length - 1].cls);
+    assert.ok(!/hl-cont-top/.test(dmRows[0].cls) && !/hl-cont-bot/.test(dmRows[0].cls), "单独一条的 room 不衔接: " + dmRows[0].cls);
+    const selOf = () => pg.evaluate(([g, dm]) => ({
+      g: [...document.querySelectorAll('#thread-in .rv-msg.room-hl[data-hl-room="' + g + '"]')].map((e) => e.classList.contains("hl-on")),
+      d: [...document.querySelectorAll('#thread-in .rv-msg.room-hl[data-hl-room="' + dm + '"]')].map((e) => e.classList.contains("hl-on")),
+    }), [G, DM]);
+    const sel0 = await selOf();
+    assert.ok(sel0.g.every((x) => !x) && sel0.d.every((x) => !x), "默认没有选中组");
+    await pg.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
+    const selG = await selOf();
+    assert.ok(selG.g.length && selG.g.every(Boolean) && selG.d.every((x) => !x), "点 G 高亮背景: 选中 G 全部消息, 不动 DM: " + JSON.stringify(selG));
+    await pg.click('#thread-in .rv-msg.room-hl[data-id="bb000002.1"] .rv-tx');
+    const selBoth = await selOf();
+    assert.ok(selBoth.g.every(Boolean) && selBoth.d.every(Boolean), "两个高亮组可各自选中: " + JSON.stringify(selBoth));
+    await pg.click('#thread-in .rv-msg.room-hl[data-id="aa000001.2"] .rv-tx');
+    const selGoff = await selOf();
+    assert.ok(selGoff.g.every((x) => !x) && selGoff.d.every(Boolean), "再点 G 取消 G, DM 仍选中: " + JSON.stringify(selGoff));
+    await pg.close();
+
+    // b) 从 chat item 点成员 = <member, [该 item 的 room]>
+    const pg2 = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    globalThis.__tree = treeOf([G, DM]);
+    await pg2.goto(base + "/role?id=t-ticket&role=" + enc("chat:wrG#guide") + "&room=", { waitUntil: "load" });
+    await pg2.waitForSelector('.rv-list .ci.top[data-room="' + G + '"]', { timeout: 5000 });
+    await pg2.click('.rv-list .ci.top[data-room="' + G + '"] .ci-mem');
+    await pg2.waitForFunction(() => /：.*群G/.test((document.querySelector(".rv-ttl") || {}).textContent || ""), null, { timeout: 5000 });
+    await pg2.waitForFunction(() => document.querySelectorAll("#thread-in .rv-msg.room-hl").length > 0, null, { timeout: 5000 });
+    const fromItem = await pg2.evaluate(([g]) => ({
+      q: new URL(location.href).searchParams.get("mrooms"),
+      ttl: (document.querySelector(".rv-ttl") || {}).textContent || "",
+      rooms: [...new Set([...document.querySelectorAll("#thread-in .rv-msg.room-hl")].map((e) => e.getAttribute("data-hl-room")))],
+    }), [G]);
+    assert.equal(fromItem.q, G, "chat item 点成员: 组合 = <member, [item 的 room]>: " + JSON.stringify(fromItem));
+    assert.match(fromItem.ttl, /alice：.*群G/, "标题带来源 room: " + fromItem.ttl);
+    assert.deepEqual(fromItem.rooms, [G], "只高亮来源 room 的消息: " + JSON.stringify(fromItem));
+    await pg2.close();
+    globalThis.__tree = undefined;
+
+    // c) stream 时间轴路径: in / 过程块 / out 气泡都带 data-hl-room, 连续同 room 相连
+    const saidMsg = { ...msgs[4], id: "st-said.1", room: DM, roomLabel: "DM" };
+    const smFor = (m) => ({ ...m, roomLabel: m.room === G ? "群G" : "DM" });
+    globalThis.__wizStream = [
+      { id: "st-in.1", kind: "in", ts: T0 + 1000, from: "chat:wrG#guide", fromName: "alice", fromLabel: "alice", room: G, roomLabel: "群G", text: "群里第一句" },
+      { id: "st-proc.1", kind: "out", ts: T0 + 2000, from: TB, fromName: "bob", fromLabel: "bob", room: G, roomLabel: "群G", html: "<div class=\"px-step\">step</div>", proc: true, turn: "st-t1", dg: "读 1", era: true },
+      { id: "st-said.1", kind: "out", ts: T0 + 3000, from: TB, fromName: "bob", fromLabel: "bob", room: DM, roomLabel: "DM", era: true, said: [smFor(saidMsg)] },
+    ];
+    const pg3 = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    await pg3.goto(base + "/role?id=t-ticket&role=" + enc(TB) + "&room=&mrooms=" + enc(G + "," + DM), { waitUntil: "load" });
+    await pg3.waitForFunction(() => document.querySelectorAll("#thread-in .room-hl").length >= 3, null, { timeout: 8000 });
+    const strm = await pg3.evaluate(() => [...document.querySelectorAll("#thread-in > .room-hl")].map((e) => ({
+      tag: e.tagName, cls: e.className, room: e.getAttribute("data-hl-room"),
+    })));
+    assert.equal(strm.length, 3, "stream 三块都高亮: " + JSON.stringify(strm));
+    assert.ok(/rv-msg/.test(strm[0].cls) && /rv-tproc/.test(strm[1].cls) && /rv-msg/.test(strm[2].cls), "in / 过程块 / 气泡都标上: " + JSON.stringify(strm));
+    assert.ok(/hl-c0/.test(strm[0].cls) && /hl-c0/.test(strm[1].cls) && /hl-c1/.test(strm[2].cls), "按 room 上色: " + JSON.stringify(strm));
+    assert.ok(/hl-cont-bot/.test(strm[0].cls) && /hl-cont-top/.test(strm[1].cls), "连续同 room 的 in 与过程块相连: " + JSON.stringify(strm));
+    await pg3.close();
+    globalThis.__wizStream = undefined;
   }
 
   await browser.close();

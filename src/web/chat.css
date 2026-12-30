@@ -1827,3 +1827,16 @@ button.du-pill { cursor: pointer }
 .mon-extra-t { font-weight: 600; color: var(--corps) }
 .mon-extra > summary code { font-family: ui-monospace, Menlo, monospace; font-size: 10.5px; color: var(--faint); overflow-wrap: anywhere }
 .mon-extra-b { margin: 5px 0 2px; padding: 6px 8px; border-radius: 7px; background: var(--card); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; line-height: 1.5; color: var(--ink); max-height: 260px; overflow: auto }
+
+
+/* ── 成员 + room 组合: 高亮所选 room 的消息块 (连续同 room 连成一片), 点击选中整组 ── */
+.rv-msg.room-hl, .rv-tproc.room-hl { position: relative; isolation: isolate; cursor: pointer; --hl-bg: rgba(255, 196, 0, .16); --hl-on: rgba(255, 196, 0, .34); --hl-line: rgba(190, 135, 0, .55) }
+.rv-msg.room-hl.hl-c1, .rv-tproc.room-hl.hl-c1 { --hl-bg: rgba(64, 158, 255, .14); --hl-on: rgba(64, 158, 255, .32); --hl-line: rgba(30, 120, 210, .55) }
+.rv-msg.room-hl.hl-c2, .rv-tproc.room-hl.hl-c2 { --hl-bg: rgba(52, 199, 89, .14); --hl-on: rgba(52, 199, 89, .32); --hl-line: rgba(30, 150, 70, .55) }
+.rv-msg.room-hl.hl-c3, .rv-tproc.room-hl.hl-c3 { --hl-bg: rgba(175, 82, 222, .13); --hl-on: rgba(175, 82, 222, .30); --hl-line: rgba(125, 55, 170, .5) }
+.rv-msg.room-hl.hl-c4, .rv-tproc.room-hl.hl-c4 { --hl-bg: rgba(255, 120, 0, .14); --hl-on: rgba(255, 120, 0, .32); --hl-line: rgba(200, 90, 0, .55) }
+.rv-msg.room-hl.hl-c5, .rv-tproc.room-hl.hl-c5 { --hl-bg: rgba(255, 80, 140, .12); --hl-on: rgba(255, 80, 140, .28); --hl-line: rgba(200, 50, 105, .5) }
+.rv-msg.room-hl::after, .rv-tproc.room-hl::after { content: ""; position: absolute; left: -8px; right: -8px; top: -7px; bottom: -7px; z-index: -2; border-radius: 9px; background: var(--hl-bg); pointer-events: auto; transition: background .12s ease, box-shadow .12s ease }
+.rv-msg.room-hl.hl-cont-top::after, .rv-tproc.room-hl.hl-cont-top::after { top: -8px; border-top-left-radius: 0; border-top-right-radius: 0 }
+.rv-msg.room-hl.hl-cont-bot::after, .rv-tproc.room-hl.hl-cont-bot::after { bottom: -8px; border-bottom-left-radius: 0; border-bottom-right-radius: 0 }
+.rv-msg.room-hl.hl-on::after, .rv-tproc.room-hl.hl-on::after { background: var(--hl-on); box-shadow: inset 0 0 0 1px var(--hl-line) }
