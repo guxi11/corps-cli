@@ -73,9 +73,9 @@ const FAVICON = encodeURIComponent(
 /** 官网地址的唯一常量: 页内 logo 链接用它 (README / site 里的同一地址是文档, 不走这里)。 */
 export const OFFICIAL_SITE_URL = "https://guxi11.com/corps-cli/";
 
-/** 页签标题: 版本取包内 package.json, 读不到 (packageVersion 退 0.0.0) 就不带版本。 */
+/** 页签标题 = 左栏左上角标题: 版本取包内 package.json, 读不到 (packageVersion 退 0.0.0) 就不带版本。 */
 export const chatPageTitle = (version: string = packageVersion()): string =>
-  version && version !== "0.0.0" ? `Corps Chats v${version}` : "Corps Chats";
+  version && version !== "0.0.0" ? `Corps v${version}` : "Corps";
 
 const escHtml = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] as string);
 
@@ -89,7 +89,7 @@ export const renderChatPage = (): string =>
 <div class="app" id="app">
   <aside class="side">
     <header class="side-head" id="side-head">
-      <h1 class="side-title"><a class="side-logo" href="${OFFICIAL_SITE_URL}" target="_blank" rel="noopener" aria-label="corps 官网" title="corps 官网"></a>Chats</h1>
+      <h1 class="side-title"><a class="side-logo" href="${OFFICIAL_SITE_URL}" target="_blank" rel="noopener" aria-label="corps 官网" title="corps 官网"></a>${escHtml(chatPageTitle())}</h1>
     </header>
     <div class="side-body">
       <nav class="convs" id="convs" aria-label="会话"></nav>
