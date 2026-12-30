@@ -45,7 +45,7 @@ export const SETTLED_REMIND_TEXT = (msg: string): string =>
 // **退避 + 上限**: 同一条 duty 自「最后一次非 progress 的实质行」(anchor) 以来, 每催一次只换来 progress, 下一次提醒的间隔就乘
 // `backoff` (60→120→240); 连续催了 `maxReminds` 次后不再唤醒 holder, 改落**一次** group 行 (hit.exhausted: 「球可能不在 .X 手里」)。
 // 第 1 次 remind 照旧 remindMs。backoff ≤ 1 = 不退避, maxReminds 0 = 不设上限。
-import { DAEMON, HOST_SLOT, afterSatisfied, holderOf, openDuties, sameWho, whoKey, type Duty, type MsgRow, type OpenChildDuty, type RoomState, type Who } from "./room.js";
+import { DAEMON, HOST_SLOT, MAX_LINEAGE_DEPTH, afterSatisfied, holderOf, openDuties, sameWho, whoKey, type Duty, type MsgRow, type OpenChildDuty, type RoomState, type Who } from "./room.js";
 
 export type OverdueLevel = "remind" | "group" | "close";
 export interface OverdueThresholds { remindMs: number; groupMs: number; backoff?: number; maxReminds?: number; humanMaxReminds?: number; humanCloseMs?: number; zombieMs?: number }
@@ -87,8 +87,6 @@ export type DescendantActivity = (msgId: string) => number;
 /** session log 里处理人最后一次活动的时刻 (epoch ms: transcript 最新记录 / 在飞工具调用视为此刻)。
  *  账本上没有新行不代表没在干活 —— 长 turn 里工具调用一直在写 transcript, 计时把它并入「最后活动」。 */
 export type SessionActivity = (uid: string) => number;
-
-const MAX_LINEAGE_DEPTH = 5;
 
 /** 跨 room 建 `for` 血缘索引: 每条带 `for` 的 msg 行挂到 children[for]; 子件活动 = 子行自身 at 与其 room 里
  *  `re` 含子行 id 的非 daemon 行的最大 at, 递归并入孙辈 (visited 防环, 深度 ≤ 5)。

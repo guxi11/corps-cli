@@ -2106,7 +2106,7 @@
       if (toMemberOnly && role) {
         if (ev.stopPropagation) ev.stopPropagation();   // 成员元素只选 member itself, 不触发整行 <member,[room]> 跳转
         var alreadyMember = D.mode === 'wizard' && !D.roomId && D.role === role && !S.memberRoom && !S.hlSel;
-        if (alreadyMember) { if (appEl && !appEl.classList.contains('reading')) setReading(true); return; }
+        if (alreadyMember) { if (appEl && !appEl.classList.contains('reading')) { pushNav(); setReading(true); } return; }
         S.tbBackOff = true; syncTbBack();
         S.selKey = k;
         var moIds = (e.getAttribute('data-rooms') || e.getAttribute('data-room') || '').split(/\s+/).filter(Boolean);
@@ -2120,7 +2120,7 @@
       var alreadyCombo = D.mode === 'wizard' && !D.roomId && D.role === role && !!mr && mr.role === role &&
         (mr.rooms || []).length === 1 && canonRoom(mr.rooms[0]) === rid;
       var alreadyRoom = D.mode === 'room' && canonRoom(D.roomId || '') === rid;
-      if ((toRoom && alreadyRoom) || (!toRoom && alreadyCombo)) { if (appEl && !appEl.classList.contains('reading')) setReading(true); return; }
+      if ((toRoom && alreadyRoom) || (!toRoom && alreadyCombo)) { if (appEl && !appEl.classList.contains('reading')) { pushNav(); setReading(true); } return; }
       S.tbBackOff = true; syncTbBack();
       S.selKey = k;
       // 点这一行 = 查看者已看: 把该行涉及的 room (含收起时并进来的下游) 都标已读, 并立即重画让角标当场消失。
@@ -2937,10 +2937,12 @@
     var match = function (r) { return r && (r.id === rid || r.id === cid); };
     (W.rooms || []).forEach(function (r) { if (match(r)) r.title = title; });
     if (match(D.room)) D.room = Object.assign({}, D.room, { title: title });
-    // 组合视图 (<member,[room]>) 的标题名取自 S.memberRoom.labels (打开时抄的 chat item 展示名): 不改它,
-    // 改名后侧栏 item 已是新名, 但 detail 顶栏仍停在旧名。
+    // 组合视图 <member,[room]> 点击时记下的 chat item 名字快照 (memberRoomState 里优先于实时 room 名): 改名后必须丢掉, 否则顶栏停在旧名。
     if (S.memberRoom && S.memberRoom.labels) {
-      [rid, cid].forEach(function (id) { if (id && Object.prototype.hasOwnProperty.call(S.memberRoom.labels, id)) S.memberRoom.labels[id] = title; });
+      S.memberRoom = Object.assign({}, S.memberRoom, { labels: Object.keys(S.memberRoom.labels).reduce(function (o, k) {
+        if (!match({ id: k }) && canonRoom(k) !== cid) o[k] = S.memberRoom.labels[k];
+        return o;
+      }, {}) });
     }
     Object.keys(roomCache).forEach(function (k) {
       var x = roomCache[k];

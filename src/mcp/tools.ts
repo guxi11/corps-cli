@@ -175,7 +175,7 @@ const FOR_DOC =
   "你在为哪条**你持有的** duty 派这件活: 写那条 duty 的消息 id (不是你自己问出去的件, 不是线程回指)。只作血缘记录, 不参与关账 (完成只认 status); 它让子件的动静算作这条 duty 的活动、并让提醒先落在子件上。缺省 = 本轮唤醒你的那一条 (子件 reply 唤醒你时是它所属的那一条), 通常不用给; 但本轮同时挂着多条未关 duty (多条候选) 时**必须显式传 for**, 否则这次派活会被拒 (spawn / chat_ask 均拒, 回包列出候选 id); 零候选 (自发 / 定时派活) 可省略, 不记血缘。写了不是你持有的开着的 duty 会按本轮唯一候选回落并在回包 forNote 里说明, 落到多候选同样拒派。";
 
 const STATUS_DOC =
-  "done = 做完了 · passed = 无需答复 · canceled = 不做了 (这三者关账) · need = 向**提问方**反问 / 要它补信息或做决定 (提问方是人时, 在它名下开一条反问账、叫它来回答 —— 等派出去的执行者 / 子件 / 别的成员不是 need, 那用 progress) · progress = 中间进展 (不关账、不唤醒提问方; 等待期间也可报)。**子件未关时 done 会被拒 (409)**: 这条 duty 的 `for` 血缘下 (跨 room) 还有未关的、处理人仍在册的子件时, 先等子件交代 (回 progress) 或显式 canceled / passed (放行, 回包 note 提示子件仍开着); 把活转出去不算这条 duty 的完成。";
+  "done = 做完了 · passed = 无需答复 · canceled = 不做了 (这三者关账) · need = 向**提问方**反问 / 要它补信息或做决定 (提问方是人时, 在它名下开一条反问账、叫它来回答 —— 等派出去的执行者 / 子件 / 别的成员不是 need, 那用 progress) · progress = 中间进展 (不关账、不唤醒提问方; 等待期间也可报)。**子件未关时 done 会被拒 (409)**: 这条 duty 的 `for` 血缘下 (跨 room) 还有未关的、处理人仍在册的子件时, 先等子件交代 (回 progress), 或显式 canceled (子件随之级联取消, `keepChildren:true` 保留) / passed (放行, 回包 note 提示子件仍开着); 把活转出去不算这条 duty 的完成。";
 
 const ASK_KIND_DOC =
   "`ask` (默认) 一个问题, `task` 一件活 —— 两者都开 duty, 区别只写在行上给读的人看。";
@@ -252,7 +252,7 @@ const bear = (tool: "spawn" | "spawn_wizard" | "clone_wizard") => async (a: Offs
 
 const OFFSPRING_TAIL =
   "选 `tier:\"ultra\"` 时只给真正复杂 / 重要 / 策略性的事, 并同时拉一个 `tier:\"standard\"` 进同一工作 room (不是人所在的群) 承担执行 (ultra 禁止亲自 push、禁止做简单 / 机械的活)。" +
-  "名字全局唯一: 撞上的成员静默超过一天就直接顶掉它、名字归新的; 撞上一个还在的成员返回 409, 附 `alive` / `busy` / `idleForMs` —— 据此分辨它是真在干活 (换个名字) 还是冷绑定 (先 stop_wizard 再同名重生); 返回里的 `name` 是落定的名字。 它自己也能再生成员, 层级不限; 名下同时活着的有上限。" + " " + DISPATCH_SAID_DOC + RESULT_IS_JSON_TEXT;
+  "名字全局唯一: 撞上的成员静默超过一天就直接顶掉它、名字归新的; 撞上一个还在的成员返回 409, 附 `alive` / `busy` / `idleForMs` —— 据此分辨它是真在干活 (换个名字) 还是冷绑定 (先 stop_wizard 再同名重生); 返回里的 `name` 是落定的名字。 它自己也能再生成员 (派活的 `for` 血缘最深 5 层, 再深的 chat_ask / spawn 被拒; 整机 pane 总数另有上限 `wrc.spawnGuard.hardMaxPanes`)。" + " " + DISPATCH_SAID_DOC + RESULT_IS_JSON_TEXT;
 
 /** spawn 列出来的入参: 去掉已删的 task (text 的旧名) / planId (plan 记录已退役) —— 它们只作隐藏参数收。 */
 const { task: _task, planId: _planId, ...spawnShape } = offspringShape;
@@ -385,13 +385,14 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         text: z.string().optional().describe("(开新 duty 时必填) 这件活 / 这一问的正文。写清目标、交付与验收; 对方看不到你这一轮的上下文 —— 但它和你在同一个 room 时人说过的原话它看得到, 别复述 (要指就写那条消息 id); 只有它看不到那条话 (dm / adhoc / 不在那个 room) 才带原话 (含图片路径, 如 /Users/zyy/.corps/inbox/…; 别为让它看原话 / 图片就把它拉进人所在的群)。"),
         after: z.array(z.string()).describe("前置: 这些消息 id 的 duty 全部 done 之前不唤醒它 (跨 room 也行)。省略 = 无前置。").optional(),
         for: z.string().optional().describe(FOR_DOC),
+        redo: z.string().optional().describe("返工: 这一条是对一条**已关账**的 ask / task (填它的消息 id, 可跨 room) 的返工 —— 只在账本行上记「返工自哪条」(终态不重开, 旧账不动、不改状态), 让返工可数; 正文仍要自己写清哪里不对、要怎么改。旧账还开着就别用 (改它用 `amend`)。"),
         interrupt: z.boolean().optional().describe(INTERRUPT_DOC),
         // 已删: task (text 的旧名) · kind (只是行上的标签) · planId (plan 记录已退役, 早被忽略)。
         ...legacy({ task: z.string().optional(), kind: z.enum(["ask", "task"]).optional(), planId: z.string().optional() }),
       }),
     },
     async (a) => {
-      const { room, to, amend, text, after, for: lineage, interrupt } = a;
+      const { room, to, amend, text, after, for: lineage, redo, interrupt } = a;
       const { task, kind } = a as { task?: string; kind?: "ask" | "task" };
       if (amend) {
         const names = listArg(to);
@@ -413,6 +414,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         ...(kind ? { kind } : {}),
         ...(after?.length ? { after } : {}),
         ...(lineage ? { for: lineage } : {}),
+        ...(redo ? { redo } : {}),
         ...(interrupt ? { interrupt: true } : {}),
       }), [body.note, names.unpacked ? UNPACKED_NOTE("to") : undefined]);
     },
@@ -428,14 +430,16 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         re: z.union([z.string(), z.array(z.string())]).optional().describe("要答的那些消息 id (信封 / 注入的未读行头部的 `[<id>]`)。省略 = 你此刻唯一欠着的那条 duty; 欠着零条或多条会报错并列出候选 (id + 一句话题), 照着再指定。回外人的 need / 线程回复仍要显式写。"),
         text: z.string().optional().describe("答复正文; 不给 (且你是处理人) = passed。"),
         status: z.enum(["done", "need", "progress", "passed", "canceled"]).optional().describe(STATUS_DOC),
+        keepChildren: z.boolean().optional().describe("只对 `status: canceled`: 缺省 canceled 会沿 `for` 血缘 (跨 room) 把这条 duty 名下仍开着的子件一并取消 (daemon 各落一行 canceled, 子件处理人被叫醒知道; 回包 `cascaded` 列出波及谁); 子件还要留着就写 true。"),
       }),
     },
-    async ({ re, text, status }) => {
+    async ({ re, text, status, keepChildren }) => {
       const ids = listArg(re);
       return unwrapNoted("chat_reply", await daemonPost("/room/reply", {
         ...(ids ? { re: ids.list } : {}),
         ...(text !== undefined ? { text } : {}),
         ...(status ? { status } : {}),
+        ...(keepChildren ? { keepChildren: true } : {}),
       }), [ids?.unpacked ? UNPACKED_NOTE("re") : undefined]);
     },
   );

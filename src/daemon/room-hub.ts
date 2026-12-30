@@ -17,8 +17,11 @@ import type { Logger } from "pino";
 import {
   DAEMON, judgeAmend, afterIsFake, afterTriggerText, afterWakeDue, dutyAnswered, hasMonitor, holderOf, isBoundRoom, judge, mirrors, coversBubble, openDuties,
   renderMsgLine, replyHintDue, sameWho, unreadFor, whoKey, type AmendDraft, type AmendVerdict, type Draft, type Duty, type JudgeCtx, type MsgRow, type OpenChildDuty, type RoomOp, type RoomState, type Verdict, type Who,
-  afterSatisfied, isDirectParent, msgIdOf, roomHash, roomMark,
+  afterSatisfied, CHILD_OPEN_REASON, isDirectParent, lineageTooDeep, MAX_LINEAGE_DEPTH, msgIdOf, roomHash, roomMark, SYS_PARENT_CANCELED,
 } from "../shared/room.js";
+import { cascadeTargets } from "../shared/room-cascade.js";
+import { wakeSourceOf, wakeTurnEvent } from "../shared/stats-events.js";
+import type { EventRow } from "../shared/stats.js";
 import type { WakeTail } from "./notices.js";
 import type { RoomStore } from "./rooms.js";
 import type { DeliveryBatch, ShortIdLog } from "./short-id-log.js";
@@ -48,6 +51,8 @@ export interface HubPorts {
   /** 名字渲染: wizard → .名字, 人 → userid (或人名), daemon → corps。 */
   nameOf: (w: Who) => string;
   roomLabel: (room: string) => string;
+  /** 诊断埋点出口 (stats 的 `r` 行, daemon 接 recordStatRows; 不给 = 不记)。任何异常都吞掉, 不影响账本 / 投递。 */
+  stat?: (rows: readonly EventRow[]) => void;
   /** 绑定 room 的镜像出站 (§3a)。cover = 被这一行覆盖占位气泡的那条人话行。
    * 返回 true = 已成功交给传输 (O3 的 room: mirrored 以它为准)。 */
   mirror: (row: MsgRow, cover?: MsgRow) => Promise<boolean>;
@@ -111,7 +116,9 @@ export interface AfterDue { room: string; msg: string; holder: Who; asker: Who; 
 
 /** 一轮里它被什么唤醒、交代了什么 (只在内存: 轮界由 mirror 报, reload 后从账本重算唤醒)。 */
 interface Owed { room: string; key: string; msg: string; asker: Who }
-interface TurnWake { rooms: Set<string>; msgs: Set<string>; replied: Set<string>; at: number }
+interface TurnWake { rooms: Set<string>; msgs: Set<string>; replied: Set<string>; at: number;
+  /** 这一轮里该成员自己往账本写了几行 (任意 room, 任意 kind): 埋点用, 判「被叫醒却没落行」。 */
+  wrote: number }
 
 export const REMIND_TEXT = (ids: readonly string[]): string =>
   "[corps] 你这一轮被唤醒处理的 " + ids.join(", ") + " 还没交代 —— 终句不会送到任何人那里。用 chat_reply({re, text, status}) 交代; 不需要答就 chat_reply({re}) 记 passed。";
@@ -137,6 +144,9 @@ const BUSY_ESCALATE_MAX_MULT = 8;
  *  超过这个时间既没有活跃信号也没有轮终标记的批次不再当本轮 (pane 崩溃遗留的旧批次)。 */
 const UNKNOWN_ROUND_GRACE_MS = 10 * 60_000;
 
+/** 一条被级联取消的子件 (cancelDescendants 的回执)。 */
+export interface CascadedCancel { msg: string; room: string; parent: string; depth: number; holders: string[]; woke: string[] }
+
 export const createRoomHub = (p: HubPorts) => {
   const now = (): number => p.now?.() ?? Date.now();
   const turns = new Map<string, TurnWake>();      // uid → 本轮
@@ -158,7 +168,21 @@ export const createRoomHub = (p: HubPorts) => {
   const backoffMsOf = (attempts: number): number => Math.min(DELIVERY_FAIL_BASE_MS * 2 ** Math.max(0, attempts - 1), DELIVERY_FAIL_MAX_BACKOFF_MS);
 
   const state = (room: string): RoomState | undefined => p.store.get(room);
+  const stat = (row: EventRow): void => { try { p.stat?.([row]); } catch { /* 埋点不拦主流程 */ } };
   const closedHook = (): void => { try { p.onClosed?.(); } catch (e) { p.log?.warn({ err: (e as Error).message }, "room: onClosed 失败 (不影响 append)"); } };
+
+  /** 一条消息 (跨 room) 沿 `for` 往上数离根几层 (根 = 0)。认不出 / 账本读不出 = 止步 (宁放过不误拦); visited 防环; 数到上限 + 1 就够判了。 */
+  const lineageDepthOf = (id: string): number => {
+    const seen = new Set<string>([id]);
+    let cur = id, depth = 0;
+    while (depth <= MAX_LINEAGE_DEPTH) {
+      let up: string | undefined;
+      try { const room = p.store.roomOfMsg(cur); up = room ? state(room)?.byId.get(cur)?.for : undefined; } catch { up = undefined; }
+      if (!up || seen.has(up)) break;
+      seen.add(up); cur = up; depth += 1;
+    }
+    return depth;
+  };
 
   /** 唯一的 append 口子。成功 → 已落盘并已触发扇出。 */
   const append = (room: string, d: Draft, extra: Partial<JudgeCtx> = {}, opts: { noMirror?: boolean } = {}): Verdict => {
@@ -188,12 +212,16 @@ export const createRoomHub = (p: HubPorts) => {
       isParent: (parent, child) => isDirectParent((u) => p.wizardOf(u)?.parentUid, parent, child),
       closedDone: (msg) => closedDoneAnywhere(msg),
       openChildren: openChildrenOf,
+      lineageDepth: lineageDepthOf,
       isWizardLive: (u) => !!p.wizardOf(u),
       nameOf: (w) => (w.kind === "wizard" ? "." + p.nameOf(w).replace(/^\./, "") : p.nameOf(w)),
       ...extra,
     });
+    if (!v.ok && v.status === 409 && v.reason.startsWith(CHILD_OPEN_REASON) && d.author.kind === "wizard")
+      stat({ k: "r", t: now(), e: "child-open", ...(p.wizardOf(d.author.id)?.target ? { w: p.wizardOf(d.author.id)!.target } : {}), room });
     if (!v.ok || v.duplicate) return v;
     p.store.append(room, [v.row]);
+    if (d.author.kind === "wizard") { const tw = turns.get(d.author.id); if (tw) tw.wrote += 1; }
     if (v.degraded.length) p.log?.info({ room, id: v.row.id, degraded: v.degraded }, "room: 回合预算用尽, 这几位只推游标不唤醒");
     if (d.author.kind === "wizard" && v.row.kind === "reply") markReplied(d.author.id, v.row);
     fanout(room, v.row, opts.noMirror);
@@ -519,7 +547,7 @@ export const createRoomHub = (p: HubPorts) => {
     // 本轮唤醒事实 (rooms / msgs): ok 与 uncertain 都要记 —— uncertain = 投了没等到回显确认, 文本多半已落进 pane,
     // 它在这次不确定窗口里派活时 defaultFor / defaultRoom / 省略 re 的交代全靠它; 只记 ok 会把这一段血缘整段丢掉。
     const recordTurnWake = (): void => {
-      const t: TurnWake = turns.get(uid) ?? { rooms: new Set(), msgs: new Set(), replied: new Set(), at: now() };
+      const t: TurnWake = turns.get(uid) ?? { rooms: new Set(), msgs: new Set(), replied: new Set(), at: now(), wrote: 0 };
       seen.forEach(({ room }) => t.rooms.add(room));
       msgs.forEach((m) => t.msgs.add(m));
       turns.set(uid, t);
@@ -778,6 +806,19 @@ export const createRoomHub = (p: HubPorts) => {
     return {};
   };
 
+  /** 一个被唤醒的轮收口: 记它被什么类的行叫醒、这一轮自己落了几行账本 (「无账本行的唤醒轮」靠 n=0 筛, src 看来源)。 */
+  const statWakeTurn = (uid: string, t: TurnWake): void => {
+    if (!p.stat) return;
+    try {
+      const sources = [...t.msgs].flatMap((id) => {
+        const room = p.store.roomOfMsg(id);
+        const row = (room ? state(room) : undefined)?.byId.get(id);
+        return row && room ? [wakeSourceOf(state(room)!, row)] : [];
+      });
+      stat(wakeTurnEvent(now(), p.wizardOf(uid)?.target, [...t.rooms][0], sources, t.wrote));
+    } catch { /* 埋点不拦主流程 */ }
+  };
+
   /** mirror 报「这个 wizard 闲下来了」时调: 当轮提醒一次, 之后仍未交代就给提问者写系统行。
    *  带 Stop hook 的 pane 由 onStop 在轮内判过了 —— 这里先等一个 grace (hook 与 tail 谁先到不定),
    *  这段时间里 hook 来问过就不再插手; hook 没来 (老 pane / 不支持的后端 / hook 连不上) 才走下面的老路兜底。 */
@@ -785,6 +826,7 @@ export const createRoomHub = (p: HubPorts) => {
     const t = turns.get(uid);
     turns.delete(uid);
     p.deliveryLog?.closeTurn(uid);
+    if (t) statWakeTurn(uid, t);
     const idleAt = now();
     const grace = p.stopGraceMs ?? 3000;
     if (stopChecked.has(uid) && grace > 0) await sleep(grace);
@@ -796,6 +838,7 @@ export const createRoomHub = (p: HubPorts) => {
       fresh.forEach((o) => reminded.add(o.key));
       const res = await p.paste(w.target, REMIND_TEXT(fresh.map((o) => o.msg)));
       if (res !== "ok") fresh.forEach((o) => reminded.delete(o.key));
+      else stat({ k: "r", t: now(), e: "idle-remind", w: w.target, room: fresh[0]!.room, n: fresh.length });
       return;
     }
     escalate(uid, owed);
@@ -918,7 +961,7 @@ export const createRoomHub = (p: HubPorts) => {
    *  关掉的 / 写错的 id 挂不上任何下游 (buildOpenChildDuties / buildDescendantActivity 都按 msg id 索引);
    *  指向「自己问出去的件」(线程语义: 模型把 for 当 re 用) 更糟 —— 子件在干活、上游却被反复催。
    *  这两种都当没给, 回落到本轮唯一候选, 并带一句 note 让回包告诉模型; 落到多候选则与不传 for 时一样拒派 (error)。 */
-  const resolveForEx = (uid: string, explicit?: string): { for?: string; note?: string; error?: string } => {
+  const resolveForRaw = (uid: string, explicit?: string): { for?: string; note?: string; error?: string } => {
     const want = shortToFull(uid, (explicit ?? "").toString().trim());
     if (!want) {
       const ids = forCandidates(uid);
@@ -962,9 +1005,42 @@ export const createRoomHub = (p: HubPorts) => {
       note: `for=${want} ${why} —— for 写「你在为哪条你持有的 duty 派活」, 已${fallback ? "改挂 " + fallback : "忽略 (没有唯一的本轮 duty 可挂)"}`,
     };
   };
+  /** resolveForRaw + 写侧深度闸: 派活 / 出生即派活 / 计划步骤都先过这里, 太深在建身份 / 起 pane / 写账本之前就拒 (judge 里还有一道兜底)。 */
+  const resolveForEx = (uid: string, explicit?: string): { for?: string; note?: string; error?: string } => {
+    const r = resolveForRaw(uid, explicit);
+    if (!r.for || r.error) return r;
+    const depth = lineageDepthOf(r.for) + 1;
+    return depth > MAX_LINEAGE_DEPTH ? { error: lineageTooDeep(r.for, depth) } : r;
+  };
   const resolveFor = (uid: string, explicit?: string): string | undefined => resolveForEx(uid, explicit).for;
 
-  return { append, amend, write, systemSay, pump, kick, onIdle, onStop, defaultRoom, turnMsgIds, defaultFor, resolveFor, resolveForEx, pending, isBoundRoom, reconcileAfter, turnRooms, msgRoomsOfSeq };
+  /** 上游 duty `roots` 刚被 `by` canceled: 沿 `for` 血缘 (跨 room) 把仍开着的子件各落一行 daemon 的 canceled
+   *  (`sys:"parent-canceled"`, 不镜像进企微), 处理人 (除 by 自己) 照常被叫醒知道。
+   *  逐条落账, 单条被拒 / 失败只记进 `failed` 与日志, 不回滚上游那行、不拦后面的。 */
+  const cancelDescendants = (roots: readonly string[], by: Who, byName: string, why = ""): { canceled: CascadedCancel[]; failed: Array<{ msg: string; reason: string }> } => {
+    const states = p.store.ids().flatMap((id) => { try { const s = state(id); return s ? [s] : []; } catch { return []; } });
+    const canceled: CascadedCancel[] = [];
+    const failed: Array<{ msg: string; reason: string }> = [];
+    // 多槽位 duty (一条 msg 点名多人, 每人一个槽位): 只关了一个槽位时, 其余槽位的处理人还在干这条 duty,
+    // 它们派出的子件 (`for` 只记 msg id, 分不出是哪个槽位派的) 不能被某一个槽位的撤回连坐 —— 只有这条 msg 再没开着的槽位才往下传。
+    const stillOpen = new Set(states.flatMap((s) => openDuties(s).map((d) => d.msg)));
+    for (const t of cascadeTargets(states, roots.filter((r) => !stillOpen.has(r)))) {
+      const wake = t.holders.filter((h) => h.kind === "wizard" && !sameWho(h, by));
+      const text = "[corps] 上游 duty " + t.parent + " 已被 " + byName + " 取消" + (why.trim() ? " (" + why.trim().slice(0, 120) + ")" : "")
+        + ", 这条 (" + t.msg + ") 沿 for 血缘随之取消: 不用再做了, 手上的进展按需留作记录。";
+      // 人名下的子件 (还在等他回话的 need) 被静默关掉他会白答 / 一直挂着疑惑: 有人持账就让这一行照常镜像出去 (绑定 room 才真发; dm / adhoc 本就只在 rolepage),
+      // 与 stale-gc 对人问的账同一规矩; 纯 wizard 持账仍不镜像。
+      const humanHeld = t.holders.some((h) => h.kind === "human");
+      const v = append(t.room, { author: DAEMON, kind: "reply", origin: "daemon", sys: SYS_PARENT_CANCELED, text,
+        re: [t.msg], status: "canceled", statusGiven: true, ...(wake.length ? { to: wake } : {}) }, {}, { noMirror: !humanHeld });
+      if (v.ok) canceled.push({ msg: t.msg, room: t.room, parent: t.parent, depth: t.depth, holders: t.holders.map((h) => h.id), woke: v.row.wake });
+      else { failed.push({ msg: t.msg, reason: v.reason }); p.log?.warn({ msg: t.msg, room: t.room, reason: v.reason }, "room: 级联取消落账被拒"); }
+    }
+    if (canceled.length) p.log?.info({ roots, by: by.id, n: canceled.length, failed: failed.length }, "room: 上游 duty 取消, 已沿 for 血缘级联取消子件");
+    return { canceled, failed };
+  };
+
+  return { append, amend, write, systemSay, pump, kick, onIdle, onStop, defaultRoom, turnMsgIds, defaultFor, resolveFor, resolveForEx, cancelDescendants, pending, isBoundRoom, reconcileAfter, turnRooms, msgRoomsOfSeq };
 };
 
 export type RoomHub = ReturnType<typeof createRoomHub>;

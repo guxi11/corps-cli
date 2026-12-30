@@ -51,10 +51,15 @@ export interface SampleRow {
   mem?: number; sw?: number;
 }
 
-export type EventName = "overdue-remind" | "overdue-group" | "undelivered" | "pane-revive" | "wake";
-export const EVENT_NAMES: readonly EventName[] = ["overdue-remind", "overdue-group", "undelivered", "pane-revive", "wake"];
+export type EventName = "overdue-remind" | "overdue-group" | "undelivered" | "pane-revive" | "wake" | ProbeEventName;
+/** 诊断埋点 (duty 评审 P0-④, 回答「唤醒轮为什么空转」): 只落盘 / 计数, 不上泳道标记 (前端不认识它们)。
+ *  child-open = 一次 done 被 409「子件未关」拦下; idle-remind = 轮末空闲路径给它贴了「还没交代」提醒;
+ *  wake-turn = 一个被唤醒的轮收口, src = 唤醒它的行的来源类 (shared/stats-events.ts wakeSourceOf, 多个用 + 连), n = 这一轮它写了几行账本。 */
+export const PROBE_EVENT_NAMES = ["child-open", "idle-remind", "wake-turn"] as const;
+export type ProbeEventName = (typeof PROBE_EVENT_NAMES)[number];
+export const EVENT_NAMES: readonly EventName[] = ["overdue-remind", "overdue-group", "undelivered", "pane-revive", "wake", ...PROBE_EVENT_NAMES];
 /** 账本里的停滞事件; wake = 一次叫醒投成功, ms = 从那一行落账到贴进输入框 (确认) 的耗时。 */
-export interface EventRow { k: "r"; t: number; e: EventName; w?: string; room?: string; ms?: number }
+export interface EventRow { k: "r"; t: number; e: EventName; w?: string; room?: string; ms?: number; src?: string; n?: number }
 
 export type StatRow = CallRow | TurnRow | SampleRow | EventRow;
 
@@ -473,7 +478,7 @@ export interface Lane {
   wait: [number, number][];
   park: [number, number][];
   /** [时刻, 事件名, 叫醒延迟 ms?]: 叫醒只带超过阈值的。 */
-  marks: [number, EventName, number?][];
+  marks: [number, Exclude<EventName, ProbeEventName>, number?][];
 }
 export interface LanesView { from: number; to: number; sampled: boolean; lanes: Lane[] }
 
@@ -494,7 +499,7 @@ export const buildLanes = (rows: readonly StatRow[], from: number, to: number, t
   const turns = rows.filter((r): r is TurnRow => r.k === "t" && !!r.w && r.e > from && r.s < to);
   const samples = rows.filter((r): r is SampleRow => r.k === "s" && r.t >= from && r.t < to);
   // 快速叫醒不是停滞: 不打标记, 也不为它单开一行 (账本里几千次叫醒, 绝大多数是秒级)。
-  const events = rows.filter((r): r is EventRow => r.k === "r" && !!r.w && r.t >= from && r.t < to && (r.e !== "wake" || (r.ms ?? 0) >= SLOW_WAKE_MS));
+  const events = rows.filter((r): r is EventRow & { e: Exclude<EventName, ProbeEventName> } => r.k === "r" && !!r.w && r.t >= from && r.t < to && !(PROBE_EVENT_NAMES as readonly string[]).includes(r.e) && (r.e !== "wake" || (r.ms ?? 0) >= SLOW_WAKE_MS));
   const busy = turns.reduce<Map<string, number>>((m, t) => m.set(t.w!, (m.get(t.w!) ?? 0) + Math.min(t.e, to) - Math.max(t.s, from)), new Map());
   // 欠账 / 等人 / 审批的 wizard 即使这段时间没跑过轮也要有一行 —— 那正是「停下来」。
   samples.forEach((x) => [...(x.owT ?? []), ...(x.whT ?? []), ...(x.pkT ?? [])].forEach((w) => { if (!busy.has(w)) busy.set(w, 0); }));
@@ -510,7 +515,7 @@ export const buildLanes = (rows: readonly StatRow[], from: number, to: number, t
       owe: spansOf(samples.filter((x) => x.owT?.includes(w)).map((x) => x.t)),
       wait: spansOf(samples.filter((x) => x.whT?.includes(w)).map((x) => x.t)),
       park: spansOf(samples.filter((x) => x.pkT?.includes(w)).map((x) => x.t)),
-      marks: events.filter((e) => e.w === w).map((e): [number, EventName, number?] => (e.ms !== undefined ? [e.t, e.e, e.ms] : [e.t, e.e])).sort((a, b) => a[0] - b[0]),
+      marks: events.filter((e) => e.w === w).map((e): [number, Exclude<EventName, ProbeEventName>, number?] => (e.ms !== undefined ? [e.t, e.e, e.ms] : [e.t, e.e])).sort((a, b) => a[0] - b[0]),
     })),
   };
 };

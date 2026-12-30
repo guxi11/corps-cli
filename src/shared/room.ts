@@ -210,6 +210,9 @@ export interface MsgRow extends OpBase {
   interrupt?: boolean;
   for?: string;
   after?: string[];
+  /** 返工链: 这条 ask / task 是对那条**已关**的 duty 的返工 (消息 id, 可跨 room)。只记引用, 不重开旧账、不改任何 duty 的状态
+   *  (终态不重开; 对应 A2A 的 referenceTaskIds) —— 有它返工才是账本上数得出的事实。读侧容忍缺省 (老行没有)。 */
+  redo?: string;
   /** 老账本行带的 plan 关联 (plan 记录已退役, 只读侧容忍, 不再写)。 */
   planId?: string;
   /** 自派行: ask / task 的收话人全是作者自己 (plan 的一步 = owner 开给自己的一条 duty), 或 reply / system 的 re 全指向自派行。
@@ -253,6 +256,26 @@ export const HOST_SLOT = "host";
 export const dutyKey = (msg: string, slot: Slot): string => msg + "@" + slot;
 /** 频道帖自动短名的 trigger 语义 (落 trigger 行在 daemon/channel-post-name.ts): 帖子 room 还没显式名 / 短名时请领主总结一次。 */
 export const POST_NAME_SYS = "post-name";
+/** `for` 血缘的深度上限 (直接子件 = 1): 读侧 (逾期活动汇总 / 取消级联) 只下钻这么深, 写侧 (judge) 拒绝派出更深的。 */
+export const MAX_LINEAGE_DEPTH = 5;
+/** done 被「子件未关」拦下的 409 理由前缀 (hub 靠它认出这一类拒绝记埋点, 不靠解析整句)。 */
+export const CHILD_OPEN_REASON = "子件未关";
+/** `redo` 引用的合法性 (chat_ask 在建 room / 落行之前核): 必须是 `rid` 所在 room 里一条 ask / task 开出的 duty, 且已全部关账。纯函数。 */
+export const judgeRedo = (rs: RoomState | undefined, rid: string): { ok: true } | { ok: false; status: 400 | 409; reason: string } => {
+  const kind = rs?.byId.get(rid)?.kind;
+  const ds = rs ? [...rs.duties.values()].filter((x) => x.msg === rid) : [];
+  if (!rs || (kind !== "ask" && kind !== "task") || !ds.length)
+    return { ok: false, status: 400, reason: "redo 要写一条 chat_ask / 派活开出的 duty 的消息 id (认不出或不是 duty): " + rid };
+  if (ds.some((x) => !x.closed))
+    return { ok: false, status: 409, reason: "redo 只用于已关账的 duty, " + rid + " 还开着 —— 还要改它就 chat_ask({amend}) 原位修改, 追加说明就在它的线程里回" };
+  return { ok: true };
+};
+/** 血缘太深时的拒绝说明 (judge 与 hub.resolveForEx 共用: 后者在建成员 / 起 pane 之前就挡, 不留半截产物)。 */
+export const lineageTooDeep = (forId: string, depth: number): string =>
+  "拒绝派活: for=" + forId + " 派下去会是第 " + depth + " 层 (血缘上限 " + MAX_LINEAGE_DEPTH + " 层) —— 别再往下派: 自己做完, 或 chat_reply 回上游 (need / progress) 说明做不下去、让上游改派";
+/** 上游 duty 被 canceled 后 daemon 沿 `for` 血缘补的子件 canceled 行 (daemon/room-hub.ts cancelDescendants): 只唤醒被取消的处理人,
+ *  不唤醒被 re 行的作者 (那是写 canceled 的上游处理人自己 / 它已因上游取消被叫过) —— 见 wakeTargets。 */
+export const SYS_PARENT_CANCELED = "parent-canceled";
 /** 普通 room (单聊 / 群聊等) 起名提示的 trigger 语义 (落 trigger 行在 daemon/room-name-hint.ts): 还没显式名时请 host 起一次名。 */
 export const ROOM_NAME_SYS = "room-name";
 
@@ -268,6 +291,8 @@ export interface Duty {
   after?: string[];
   planId?: string;
   for?: string;
+  /** 见 MsgRow.redo。 */
+  redo?: string;
   /** 老账本里最近一条 move 行的时刻 (room_transfer 已删, 只读侧折叠) —— 逾期计时把它当一次活动。 */
   movedAt?: number;
   /** "assign" = 感知判决直接开的账 (旧 assign op / 新 perceive op 都用它; 没有 trigger 消息行); 泵靠它 + 人话行本身在未读里唤醒。 */
@@ -351,7 +376,7 @@ const slotOfWho = (w: Who): Slot => whoKey(w);
  *  只给 activate 判决行定 asker 用: 那条 duty 的源头是 re 的原话人, 不是发判决的 monitor (查不到回落 row.author)。 */
 export const dutiesOpenedBy = (row: MsgRow, reAuthorOf?: (id: string) => Who | undefined): Array<Omit<Duty, "key">> => {
   const base = { msg: row.id, seq: row.seq, asker: row.author, at: row.at,
-    ...(row.after?.length ? { after: row.after } : {}), ...(row.planId ? { planId: row.planId } : {}), ...(row.for ? { for: row.for } : {}) };
+    ...(row.after?.length ? { after: row.after } : {}), ...(row.planId ? { planId: row.planId } : {}), ...(row.for ? { for: row.for } : {}), ...(row.redo ? { redo: row.redo } : {}) };
   if (row.kind === "ask" || row.kind === "task")
     // 点名的 wizard 与人 (人名下开的 ask / task 靠人的下一句话关账, 见 judge 的 humanCloses)。
     return (row.to ?? []).filter((t) => t.kind === "wizard" || t.kind === "human").map((t) => ({ ...base, slot: slotOfWho(t), kind: row.kind as "ask" | "task" }));
@@ -750,6 +775,8 @@ export interface Draft {
   interrupt?: boolean;
   for?: string;
   after?: string[];
+  /** 见 MsgRow.redo (只对 ask / task; 引用的是否已关由调用方在 judge 之前核, judge 只原样落行)。 */
+  redo?: string;
   files?: FileRef[];
   /** 见 MsgRow.via。 */
   via?: "web" | "me-proxy";
@@ -772,6 +799,8 @@ export interface JudgeCtx {
   /** 这条 duty (按开账 msg id) `for` 血缘下仍开着的子件 (可拦 done 用, 口径见 room-overdue `buildOpenChildren`);
    *  缺省 = 没有子件 (只看本 room 的老行为)。 */
   openChildren?: (msg: string) => readonly OpenChildDuty[];
+  /** 一条消息 (跨 room) 在 `for` 血缘里离根几层 (根 = 0, 认不出 = 0): 写侧深度闸用 (新行 = 它的 for 的深度 + 1 ≤ MAX_LINEAGE_DEPTH); 缺省 = 不设闸。 */
+  lineageDepth?: (msg: string) => number;
   /** 回合预算 M (10 分钟窗内每 room 唤醒数上限)。 */
   budget?: number;
   /** 这个 wizard uid 的身份是否还在 (缺省 = 在): 身份已收掉的人不能被当收话人 —— 它没有 session,
@@ -967,6 +996,12 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
     if ((d.to ?? []).some((t) => t.kind !== "wizard")) return fail(400, "activate 只能激活成员");
   }
 
+  // `for` 血缘写侧深度上限 (读侧 / 取消级联只下钻 MAX_LINEAGE_DEPTH 层, 更深的派出去就没人看得见也撤不回): 超了拒, 说明怎么办。
+  if (d.for && !isDaemon && ctx.lineageDepth) {
+    const depth = ctx.lineageDepth(d.for) + 1;
+    if (depth > MAX_LINEAGE_DEPTH) return fail(409, lineageTooDeep(d.for, depth));
+  }
+
   // ③ status 写入权: 只有 holder (人超集; error 只有 daemon)
   let closes: string[] = [];
   let status: ReplyStatus | undefined;
@@ -1014,7 +1049,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
         if (kids.length) {
           const nameOf = ctx.nameOf ?? ((w: Who) => w.id);
           const list = kids.map((k) => nameOf(k.holder) + " (" + k.id + ")").join(", ");
-          if (status === "done") return fail(409, "子件未关: " + list + " —— 等子件交代 (progress) 或显式 canceled");
+          if (status === "done") return fail(409, CHILD_OPEN_REASON + ": " + list + " —— 等子件交代 (progress) 或显式 canceled");
           const tip = duty.msg + " 还有未关子件: " + list + " (本次 " + status + " 照常关账)";
           note = note ? note + "; " + tip : tip;
         }
@@ -1097,6 +1132,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
     ...(d.mention ? { mention: d.mention } : {}), ...(d.atOthers?.length ? { atOthers: d.atOthers } : {}), ...(d.post ? { post: d.post } : {}), ...(d.src ? { src: d.src } : {}), ...(toMonitor ? { monitor: true as const } : {}),
     ...(closes.length ? { closes } : {}), wake: [], ...(d.interrupt ? { interrupt: true } : {}),
     ...(d.for ? { for: d.for } : {}), ...(d.after?.length ? { after: d.after } : {}),
+    ...(d.redo && (d.kind === "ask" || d.kind === "task") ? { redo: d.redo } : {}),
     ...(self ? { self: true as const } : {}),
     ...(d.files?.length ? { files: d.files } : {}), origin: d.origin, ...(d.via ? { via: d.via } : {}), ...(d.ext ? { ext: d.ext } : {}),
     ...(d.bubble ? { bubble: d.bubble } : {}), ...(d.sys ? { sys: d.sys } : {}),
@@ -1128,7 +1164,7 @@ export const wakeTargets = (s: RoomState, row: MsgRow, ctx: Pick<JudgeCtx, "clos
     case "join-req": add(roomHost(s)); break;
     case "reply": {
       if (row.status === "progress") break;
-      for (const id of row.re ?? []) add(s.byId.get(id)?.author);
+      if (row.sys !== SYS_PARENT_CANCELED) for (const id of row.re ?? []) add(s.byId.get(id)?.author);
       // 提问者撤回 (judge 把被撤的处理人补进 to): 叫醒它, 免得它接着做一件已经不要的活。
       if (row.status === "canceled" || row.status === "passed") named.forEach(add);
       break;
