@@ -1850,7 +1850,7 @@ button.du-pill { cursor: pointer }
 /* 选中某 room: 不是加深底色, 而是只展示该 room 的消息块 (其余直接子块隐藏) */
 .thread-in > .hl-filter-off { display: none }
 /* 组合视图标题里的每个 room: 底色 = 它在消息高亮里的同一个颜色 (同一个 --hl-rgb + --hl-bg); 方角风格与消息块一致 */
-.chathead .rv-ttl-sum.room-ttl-hl { background: var(--hl-bg); border-radius: 0; padding: 0 4px }
+.chathead .rv-ttl-sum.room-ttl-hl { --hl-bg: rgba(var(--hl-rgb, 255, 196, 0), .08); --hl-hover: rgba(var(--hl-rgb, 255, 196, 0), .17); background: var(--hl-bg); border-radius: 0; padding: 0 4px }
 .chathead .rv-ttl-sum.room-ttl-hl.room-ttl-dim { opacity: .5 }
 .chathead .rv-ttl-sum.room-ttl-hl.room-ttl-sel { opacity: 1 }
 .chathead .rv-ttl-sum.room-ttl-hl:hover, .chathead .rv-ttl-sum.room-ttl-hl:focus-visible { background: var(--hl-hover); border-radius: 0; color: var(--ink); text-decoration: underline dashed var(--accent); text-underline-offset: 3px; outline: none }
