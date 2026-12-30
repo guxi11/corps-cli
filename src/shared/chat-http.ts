@@ -588,8 +588,10 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
           const shortTool = (x: unknown): string => String(x || "").replace(/^.*__/, "");
           const readTools = new Set(["room_read", "read_channel", "wizard_roster"]);
           // monitor turn: target 是 #monitor (频道共享 / room perceptron) 的轮次; re 是全机唯一的账本消息 id, 按它精确配对。
+          // 注意不能用 listRecent(ticket): 它对非全权查看者按 view.recordOk 裁掉了没写账本行的 monitor 轮 (它不在 turnTargets 里)。
           {
-            for (const rec of listRecent(ticket)) {
+            for (const rec of recentRecords(store.list(), Date.now() - HORIZON_MS)) {
+              if (!sameSrc(ticket.src)(rec)) continue;
               if (!isTurn(rec) || !rec.target || !/#monitor(?:-\d+)?$/.test(rec.target)) continue;
               const results = new Map<string, string>();
               for (const it of rec.items ?? []) if (it.t === "tool_result") results.set(it.toolUseId, it.body);
