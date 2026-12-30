@@ -5489,9 +5489,10 @@
     if (!t.closest) return;
     // 行尾 chevron 只管展开原文; 提示行 (<summary>) 上的名字 / 整行点了换到那个 wizard, 不顺带展开。
     if (t.closest('.ho-chev')) return;
-    // 成员 + room 组合: 点高亮块背景 = 选中 / 取消同 room 这一组高亮 (点里面的按钮 / 链接 / 划选文字不算)。
+    // 成员 + room 组合: 只有真正点在背景空白处 (target 就是高亮块元素自身) 才进入/取消过滤;
+    // 高亮背景上的所有子元素 (气泡、文字、按钮、过程块内容…) 的点击一律不冒泡触发背景逻辑。
     var hlm = t.closest('.room-hl');
-    if (hlm && !t.closest('a,button,summary,details,input,textarea,select,label,code,[role="button"],[data-node],[data-jump-room],[data-qid],.rv-tools,.rv-quote,.rv-tproc-bar,.rv-rawbtn,.rv-open,.rv-dg,.rv-art,.rem,.steps,.rv-fwd,.rv-files,.rv-turn,.dt-jump') && !String(window.getSelection() || '')) {
+    if (hlm && t === hlm && !String(window.getSelection() || '')) {
       var hrid = hlm.getAttribute('data-hl-merged') || hlm.getAttribute('data-hl-room');
       if (hrid) { toggleMemberHL(hrid, hlm); return; }
     }

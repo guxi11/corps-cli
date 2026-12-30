@@ -1860,3 +1860,8 @@ button.du-pill { cursor: pointer }
 .ci .ci-mem[data-pick="member"]:hover { text-decoration: underline dotted var(--faint); text-underline-offset: 3px }
 .chathead .rv-ttl-mem[data-member-only] { cursor: pointer }
 .chathead .rv-ttl-mem[data-member-only]:hover, .chathead .rv-ttl-mem[data-member-only]:focus-visible { text-decoration: underline dotted var(--faint); text-underline-offset: 3px; outline: none }
+
+/* 高亮块内的普通气泡: 用半透明叠层 (主题 token color-mix, 浅色=半透明白/淡绿, 深色=半透明墨色随 --card/--mine-bub 自动跟随),
+   让高亮底色透上来, 不出现一块不透明灰/绿盖住底色; 状态气泡 / 系统消息保持各自语义样式。 */
+.rv-msg.room-hl:not(.by-sys):not(.st-need):not(.st-err):not(.k-system) .rv-bub { background: color-mix(in srgb, var(--card) 60%, transparent) }
+.rv-msg.room-hl.me:not(.by-sys):not(.st-need):not(.st-err):not(.k-system) .rv-bub { background: color-mix(in srgb, var(--mine-bub) 60%, transparent) }

@@ -2690,6 +2690,7 @@ try {
   // ── 成员 + room 组合 (<member, [room1, room2]>): 成员全量记录为底, 所选 room 高亮 (连续同 room 连成一片); 点高亮背景选中同 room 整组 ──
   {
     const enc = encodeURIComponent, TB = "chat:wrG#worker";
+    const clickBg = async (pgx, sel) => pgx.click(sel, { position: { x: 4, y: 4 } });   // 点在块 padding 空白处 (target=高亮块自身)
     const pg = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     await pg.goto(base + "/role?id=t-ticket&role=" + enc(TB) + "&room=&mrooms=" + enc(G + "," + DM), { waitUntil: "load" });
     await pg.waitForFunction(() => document.querySelectorAll("#thread-in .rv-msg.room-hl").length >= 2, null, { timeout: 8000 });
@@ -2723,6 +2724,13 @@ try {
     assert.equal(badW.length, 0, "高亮块贴满 chat detail (thread) 宽度、左右不留空: " + JSON.stringify([combo.thread, badW.slice(0, 2)]));
     assert.ok(combo.rows.every((r) => r.radius === "0px"), "高亮块方角 (border-radius 0): " + JSON.stringify([...new Set(combo.rows.map((r) => r.radius))]));
     assert.ok(combo.rows.every((r) => /0\.08\)$/.test(r.bg)) && combo.tags.every((t) => /0\.08\)$/.test(t.bg)), "高亮底色 alpha 减半 (.08): " + JSON.stringify([combo.rows[0] && combo.rows[0].bg, combo.tags[0] && combo.tags[0].bg]));
+    const bubBg = await pg.evaluate(() => {
+      const b = document.querySelector('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-bub');
+      const cs = getComputedStyle(b).backgroundColor;
+      const m = cs.match(/rgba?\([^)]*,\s*([\d.]+)\)/) || cs.match(/\/\s*([\d.]+)\)/);
+      return { cs, a: m ? parseFloat(m[1]) : 1 };
+    });
+    assert.ok(bubBg.a > 0.3 && bubBg.a < 1, "高亮块内气泡底为半透明叠层: " + JSON.stringify(bubBg));
     const ordered = combo.rows.slice().sort((a, b) => a.top - b.top);
     const ov = ordered.filter((r, i) => i && r.top < ordered[i - 1].bottom - 0.5);
     assert.equal(ov.length, 0, "相邻高亮块不重叠 (颜色不叠加): " + JSON.stringify(ov.slice(0, 2)));
@@ -2746,12 +2754,24 @@ try {
         tags: tags.map((e) => ({ room: e.getAttribute("data-room-go"), cls: e.className, op: getComputedStyle(e).opacity })),
       };
     }, [G, DM]);
+    // 子元素拦截 click: 点文字/气泡/块内按钮不触发过滤; 只有点背景空白 (target=高亮块自身) 才触发
+    await pg.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
+    assert.equal(await pg.evaluate(() => document.querySelectorAll("#thread-in > .hl-filter-off").length), 0, "点消息文本不触发高亮过滤");
+    await pg.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-bub');
+    assert.equal(await pg.evaluate(() => document.querySelectorAll("#thread-in > .hl-filter-off").length), 0, "点气泡不触发高亮过滤");
+    await pg.evaluate(() => {
+      const b = document.createElement("button"); b.id = "probe-hl-btn"; b.textContent = "btn";
+      b.onclick = function () { b.dataset.clicked = "1"; };
+      document.querySelector('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-bub').appendChild(b);
+    });
+    await pg.click("#probe-hl-btn");
+    assert.ok(await pg.evaluate(() => document.querySelector("#probe-hl-btn").dataset.clicked === "1" && document.querySelectorAll("#thread-in > .hl-filter-off").length === 0), "点块内按钮不触发高亮过滤, 按钮自身点击生效");
     const gBg0 = gRows[0].bg, dmBg0 = dmRows[0].bg;
     const v0 = await viewOf();
     assert.ok(v0.off === 0 && v0.sel === 0 && v0.g.every((x) => x.disp !== "none") && v0.d.every((x) => x.disp !== "none"), "默认全部 room 消息可见, 无过滤: " + JSON.stringify(v0));
     assert.ok(v0.tags.every((t) => t.op === "1" && !/room-ttl-dim/.test(t.cls)), "默认标题全不透明: " + JSON.stringify(v0.tags));
     // 点 G 高亮区域 → 不进加深底色, 进入过滤视图: 只显示 G 的消息, DM 隐藏; 标题 G 不透明, DM opacity 0.5
-    await pg.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
+    await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     const vG = await viewOf();
     assert.ok(vG.g.length && vG.g.every((x) => x.disp !== "none" && /hl-selected/.test(x.cls) && x.bg === gBg0), "选中 G: G 消息可见且底色不变(不加深): " + JSON.stringify(vG.g[0]));
     assert.ok(vG.d.length && vG.d.every((x) => x.disp === "none" && /hl-filter-off/.test(x.cls)), "选中 G: DM 消息被过滤隐藏: " + JSON.stringify(vG.d[0]));
@@ -2759,17 +2779,17 @@ try {
     const tG = Object.fromEntries(vG.tags.map((t) => [t.room, t]));
     assert.ok(tG[G].op === "1" && /room-ttl-sel/.test(tG[G].cls) && tG[DM].op === "0.5" && /room-ttl-dim/.test(tG[DM].cls), "选中 G: 标题 G 不透明, 其他 room opacity 0.5: " + JSON.stringify(vG.tags));
     // 再点 G 一次 → 取消选中, 全部恢复
-    await pg.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
+    await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     const vOff = await viewOf();
     assert.ok(vOff.off === 0 && vOff.sel === 0 && vOff.g.every((x) => x.disp !== "none") && vOff.d.every((x) => x.disp !== "none"), "再点取消选中: 全部消息恢复可见: " + JSON.stringify(vOff));
     assert.ok(vOff.tags.every((t) => t.op === "1" && !/room-ttl-(dim|sel)/.test(t.cls)), "取消选中: 标题全部恢复不透明: " + JSON.stringify(vOff.tags));
     // 多 room 切换: 取消后点 DM → 只显示 DM, 标题 G 变 0.5 / DM 不透明; 再点取消恢复
-    await pg.click('#thread-in .rv-msg.room-hl[data-id="bb000002.1"] .rv-tx');
+    await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="bb000002.1"]');
     const vD = await viewOf();
     assert.ok(vD.d.every((x) => x.disp !== "none" && /hl-selected/.test(x.cls) && x.bg === dmBg0) && vD.g.every((x) => x.disp === "none" && /hl-filter-off/.test(x.cls)), "切换选中 DM: 只显示 DM 消息, 底色不变: " + JSON.stringify(vD));
     const tD = Object.fromEntries(vD.tags.map((t) => [t.room, t]));
     assert.ok(tD[DM].op === "1" && tD[G].op === "0.5", "切换选中 DM: 标题 DM 不透明, G 0.5: " + JSON.stringify(vD.tags));
-    await pg.click('#thread-in .rv-msg.room-hl[data-id="bb000002.1"] .rv-tx');
+    await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="bb000002.1"]');
     const vRestore = await viewOf();
     assert.ok(vRestore.off === 0 && vRestore.tags.every((t) => t.op === "1"), "DM 取消选中后全部恢复: " + JSON.stringify(vRestore));
     await pg.close();
@@ -2805,7 +2825,7 @@ try {
     });
     assert.notEqual(auto.groups[G].bg, auto.groups[DM].bg, "G / DM 消息高亮色不同: " + JSON.stringify(auto.groups));
     // 自动补全多 room 时点击同样进过滤视图
-    await pgA.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
+    await clickBg(pgA, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     const autoPick = await pgA.evaluate(() => {
       const rows = [...document.querySelectorAll("#thread-in .room-hl")];
       const tags = [...document.querySelectorAll(".rv-ttl .rv-ttl-sum.room-ttl-hl")];
@@ -2817,7 +2837,7 @@ try {
     });
     assert.ok(autoPick.vis.length > 0 && autoPick.vis.every((r) => r === G) && autoPick.off > 0, "自动补全多 room 点击 G: 只显示 G 消息: " + JSON.stringify(autoPick));
     assert.ok(autoPick.ops.includes("0.5") && autoPick.ops.includes("1"), "自动补全多 room 点击 G: 其他 room 标题 0.5: " + JSON.stringify(autoPick));
-    await pgA.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
+    await clickBg(pgA, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     assert.equal(await pgA.evaluate(() => document.querySelectorAll("#thread-in > .hl-filter-off").length), 0, "再点取消, 过滤恢复");
     await pgA.close();
 
@@ -2853,7 +2873,7 @@ try {
     assert.ok(oneHlAv.length && onePlainAv.length, "同时取到高亮与未高亮消息的头像: " + JSON.stringify(one.avatars));
     assert.ok(one.avatars.every((a) => Math.abs(a.relX) < 0.6 && Math.abs(a.relTop - 1) < 0.6), "高亮/未高亮头像对齐一致 (同一内容框偏移): " + JSON.stringify(one.avatars));
     // 只高亮单 room 时点击也进入过滤视图: 只展示该 room 消息, 其他内容隐藏; 再点恢复
-    await pgS.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
+    await clickBg(pgS, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     const onePick = await pgS.evaluate(([g, dm]) => {
       const inner = document.querySelector("#thread-in");
       const msgs = [...inner.querySelectorAll(".rv-msg")];
@@ -2870,7 +2890,7 @@ try {
     }, [G, DM]);
     assert.ok(onePick.off > 0 && onePick.sel > 0 && onePick.visRooms.length === 1 && onePick.visRooms[0] === G && onePick.dmVisible === 0 && onePick.visN < onePick.total, "单 room 高亮点击也过滤: 只展示所选 room, 其他隐藏: " + JSON.stringify(onePick));
     assert.ok(/room-ttl-sel/.test(onePick.tagCls) && onePick.tagOp === "1", "单 room 过滤时标题该 room 保持选中态: " + JSON.stringify(onePick));
-    await pgS.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
+    await clickBg(pgS, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     const oneRestore = await pgS.evaluate(() => ({
       off: document.querySelectorAll("#thread-in > .hl-filter-off").length,
       sel: document.querySelectorAll("#thread-in > .hl-selected").length,
@@ -2940,7 +2960,7 @@ try {
     await pg2.goto(base + "/role?id=t-ticket&role=" + enc("chat:wrG#guide") + "&room=&mrooms=" + enc(G), { waitUntil: "load" });
     await pg2.waitForFunction(() => document.querySelectorAll(".rv-ttl .rv-ttl-sum.room-ttl-hl").length === 1 && document.querySelectorAll("#thread-in .rv-msg.room-hl").length >= 2, null, { timeout: 5000 });
     await pg2.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
-    await pg2.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
+    await clickBg(pg2, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     await pg2.waitForFunction(() => document.querySelectorAll("#thread-in > .hl-filter-off").length > 0, null, { timeout: 5000 });
     const beforeTitleClick = await pg2.evaluate(() => ({ m: new URL(location.href).searchParams.get("mrooms"), off: document.querySelectorAll("#thread-in > .hl-filter-off").length, tags: document.querySelectorAll(".rv-ttl .rv-ttl-sum.room-ttl-hl").length }));
     await pg2.click(".rv-ttl .rv-ttl-mem");
@@ -2976,6 +2996,8 @@ try {
     assert.ok(/rv-msg/.test(strm[0].cls) && /rv-tproc/.test(strm[1].cls) && /rv-msg/.test(strm[2].cls), "in / 过程块 / 气泡都标上: " + JSON.stringify(strm));
     assert.ok(/hl-c0/.test(strm[0].cls) && /hl-c0/.test(strm[1].cls) && /hl-c1/.test(strm[2].cls), "按 room 上色: " + JSON.stringify(strm));
     assert.ok(/hl-cont-bot/.test(strm[0].cls) && /hl-cont-top/.test(strm[1].cls), "连续同 room 的 in 与过程块相连: " + JSON.stringify(strm));
+    await pg3.evaluate(() => document.querySelector("#thread-in .rv-tproc-bar").click());
+    assert.equal(await pg3.evaluate(() => document.querySelectorAll("#thread-in > .hl-filter-off").length), 0, "点过程块内容不触发背景过滤");
     await pg3.close();
     globalThis.__wizStream = undefined;
 
@@ -3001,7 +3023,7 @@ try {
       const g1 = inner.querySelector('.rv-msg[data-id="flip000001.1"]');
       a.scrollIntoView({ block: "center" });
       const oldTop = a.getBoundingClientRect().top, oldG1 = g1.getBoundingClientRect().top;
-      (a.querySelector(".rv-tx") || a).click();
+      a.click();
       const newTop = a.getBoundingClientRect().top;
       const anims = document.getAnimations();
       return { oldTop, newTop, oldG1, nAnim: anims.length, g1Anim: anims.some((x) => x.effect && x.effect.target === g1), scrollTop: document.querySelector("#thread").scrollTop };
@@ -3022,7 +3044,7 @@ try {
       const inner = document.querySelector("#thread-in");
       const a = inner.querySelector('.rv-msg[data-id="flip000003.1"]');
       const oldTop = a.getBoundingClientRect().top;
-      (a.querySelector(".rv-tx") || a).click();
+      a.click();
       const newTop = a.getBoundingClientRect().top;
       const anims = document.getAnimations();
       return { oldTop, newTop, nAnim: anims.length, off: inner.querySelectorAll(":scope > .hl-filter-off").length };
@@ -3036,7 +3058,7 @@ try {
       const inner = document.querySelector("#thread-in");
       const a = inner.querySelector('.rv-msg[data-id="flip000003.1"]');
       const oldTop = a.getBoundingClientRect().top;
-      (a.querySelector(".rv-tx") || a).click();
+      a.click();
       const newTop = a.getBoundingClientRect().top;
       return { oldTop, newTop, nAnim: document.getAnimations().length };
     });
@@ -3085,13 +3107,15 @@ try {
     assert.ok(Math.abs(sysInfo.sysG.top - sysInfo.g1.bottom) < 1 && Math.abs(sysInfo.g2.top - sysInfo.sysG.bottom) < 1, "G1 / 系统 / G2 连续成片无间隙: " + JSON.stringify([sysInfo.g1.bottom, sysInfo.sysG.top, sysInfo.g2.top, sysInfo.sysG.bottom]));
     // 点并入的系统消息高亮块: 用 data-hl-merged 过滤到 G; 再点恢复
     await pgS2.click('#thread-in .rv-msg[data-id="sysg2.1"] .rv-tx');
+    assert.equal(await pgS2.evaluate(() => document.querySelectorAll("#thread-in > .hl-filter-off").length), 0, "点系统消息文本不触发背景过滤");
+    await clickBg(pgS2, '#thread-in .rv-msg[data-id="sysg2.1"]');
     const sysPick = await pgS2.evaluate(([dm]) => {
       const inner = document.querySelector("#thread-in");
       const vis = [...inner.querySelectorAll(".rv-msg")].filter((e) => getComputedStyle(e).display !== "none").map((e) => e.getAttribute("data-id"));
       return { vis, dmHid: [...inner.querySelectorAll(".rv-msg")].filter((e) => e.getAttribute("data-hl-room") === dm).every((e) => getComputedStyle(e).display === "none") };
     }, [DM]);
     assert.ok(sysPick.vis.includes("sysg2.1") && !sysPick.vis.includes("sysd4.1") && sysPick.dmHid, "点并入的系统消息高亮: 过滤到 G, DM 隐藏: " + JSON.stringify(sysPick));
-    await pgS2.click('#thread-in .rv-msg[data-id="sysg2.1"] .rv-tx');
+    await clickBg(pgS2, '#thread-in .rv-msg[data-id="sysg2.1"]');
     await pgS2.close();
 
     // e2) 系统消息不引入假 room: 只有 G 正常消息 + DM 的系统消息 → 仍按单 room, 不高亮
