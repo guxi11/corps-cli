@@ -126,7 +126,7 @@ import { dmRoomOfUser, draftText, ensureMeRoom, ensureMeWizard, isMeRoom, latest
 import { autoAdhocTarget } from "./room-auto-adhoc.js";
 import { checkRoomTarget, seatThenAppend, type SeatResult } from "./room-spawn.js";
 import {
-  DAEMON, activateRefOf, adhocRoomId, dutyKey, bubbleSourceOf, canRename, dmPeers, dmRoomId, expandMsgRefs as sharedExpandRefs, findPairAdhoc, hasHumanAudience, hasMonitor, holderOf, idList, isUid, judgeActivate, judgeNotice, leaveOps, dutiesHeldBy, normalizeRoomName, outboundSourceOf, perceptronCandidates, planDm, quotedRowIds, seatSeenOps, openDuties, roomHost, roomsArchiveDirOf, roomsDirOf, sameWho, whoKey,
+  DAEMON, activateRefOf, adhocRoomId, dutyKey, bubbleSourceOf, canRename, dmPeers, dmRoomId, expandMsgRefs as sharedExpandRefs, findPairAdhoc, hasHumanAudience, hasMonitor, holderOf, idList, isUid, judgeActivate, judgeNotice, leaveOps, dutiesHeldBy, judgeRedo, normalizeRoomName, outboundSourceOf, perceptronCandidates, planDm, quotedRowIds, seatSeenOps, openDuties, roomHost, roomsArchiveDirOf, roomsDirOf, sameWho, whoKey,
   type Duty, type MsgRow, type ReplyStatus, type RoomOp, type RoomState, type Verdict, type Who,
 } from "../shared/room.js";
 import { CLASS_NAME_MAX, loadClassMerges, loadClassStore, migrateClasses, parseInstanceName, planClasses, renderClassReport, validClassName, type ClassMigration } from "./classes.js";
@@ -2542,7 +2542,7 @@ const main = async (): Promise<void> => {
       if (READ_ROOM_FAIL(res, self)) return;
       const me = roomSelfOf(self);
       if (!me) { json(res, 400, { ok: false, reason: "caller 不在名册上, 没有 uid" }); return; }
-      const b = body as { room?: string; to?: string[]; text?: string; kind?: string; after?: string[]; for?: string; interrupt?: boolean; amend?: string };
+      const b = body as { room?: string; to?: string[]; text?: string; kind?: string; after?: string[]; for?: string; interrupt?: boolean; amend?: string; redo?: string };
       // amend = 原位改一条仍开着的 duty (text / after / to 都可选, 至少给一样): 不开新账, 判权限 / 无环在 judgeAmend。
       if (b.amend) {
         const ref = expandMsgRefs(self, [String(b.amend)]);
@@ -2571,6 +2571,16 @@ const main = async (): Promise<void> => {
       // 缺省 for 的解析必须在落任何账本行/建目标 room 之前: 多候选歧义直接拒派, 不留半截产物。
       const { for: forOf, note: forNote, error: forError } = hub.resolveForEx(me.id, b.for);
       if (forError) { json(res, 409, { ok: false, reason: forError }); return; }
+      // redo = 返工链: 引用一条**已关**的 ask / task (可跨 room); 同样要在建 room 之前验。
+      let redoOf: string | undefined;
+      if (b.redo !== undefined && String(b.redo).trim()) {
+        const ref = expandMsgRefs(self, [String(b.redo).trim()]);
+        if (ref.error) { json(res, 400, { ok: false, reason: ref.error }); return; }
+        const rid = ref.ids![0]!;
+        const rv = judgeRedo(((r) => (r ? roomState(r) : undefined))(roomStore.roomOfMsg(rid)), rid);
+        if (!rv.ok) { json(res, rv.status, { ok: false, reason: rv.reason }); return; }
+        redoOf = rid;
+      }
       const target = roomTargetOf(me, to.who, b.room, { autoAdhoc: { interrupt: !!b.interrupt } });
       if (target.error || !target.room) { json(res, target.status ?? 400, { ok: false, reason: target.error ?? target.reason }); return; }
       if (refuseReception(res, "POST /room/ask", self, { rooms: [target.room] })) return;
@@ -2580,7 +2590,7 @@ const main = async (): Promise<void> => {
       // for 缺省 = 本轮唤醒它的那一条欠账 (血缘; 逾期计时靠它把子件的活动算进来)。显式给的已关账 → 同样回落;
       // 多候选歧义已在上面 resolveForEx 处拒派。此变量为上方解构结果。
       const v = hub.append(target.room, { author: me, kind: b.kind === "task" ? "task" : "ask", text, origin: "tool", to: to.who,
-        ...(after.length ? { after } : {}), ...(forOf ? { for: forOf } : {}),
+        ...(after.length ? { after } : {}), ...(forOf ? { for: forOf } : {}), ...(redoOf ? { redo: redoOf } : {}),
         ...(b.interrupt ? { interrupt: true } : {}) });
       // 回包里带落定的收件人名: 模型常把回包当对象直接读 `name` 去转述「已经交给 .X」,
       // 缺了它就写成 .undefined (2026-11-24 群里的实录)。

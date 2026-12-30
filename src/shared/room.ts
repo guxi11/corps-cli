@@ -209,6 +209,9 @@ export interface MsgRow extends OpBase {
   interrupt?: boolean;
   for?: string;
   after?: string[];
+  /** 返工链: 这条 ask / task 是对那条**已关**的 duty 的返工 (消息 id, 可跨 room)。只记引用, 不重开旧账、不改任何 duty 的状态
+   *  (终态不重开; 对应 A2A 的 referenceTaskIds) —— 有它返工才是账本上数得出的事实。读侧容忍缺省 (老行没有)。 */
+  redo?: string;
   /** 老账本行带的 plan 关联 (plan 记录已退役, 只读侧容忍, 不再写)。 */
   planId?: string;
   /** 自派行: ask / task 的收话人全是作者自己 (plan 的一步 = owner 开给自己的一条 duty), 或 reply / system 的 re 全指向自派行。
@@ -252,6 +255,16 @@ export const dutyKey = (msg: string, slot: Slot): string => msg + "@" + slot;
 export const POST_NAME_SYS = "post-name";
 /** `for` 血缘的深度上限 (直接子件 = 1): 读侧 (逾期活动汇总 / 取消级联) 只下钻这么深, 写侧 (judge) 拒绝派出更深的。 */
 export const MAX_LINEAGE_DEPTH = 5;
+/** `redo` 引用的合法性 (chat_ask 在建 room / 落行之前核): 必须是 `rid` 所在 room 里一条 ask / task 开出的 duty, 且已全部关账。纯函数。 */
+export const judgeRedo = (rs: RoomState | undefined, rid: string): { ok: true } | { ok: false; status: 400 | 409; reason: string } => {
+  const kind = rs?.byId.get(rid)?.kind;
+  const ds = rs ? [...rs.duties.values()].filter((x) => x.msg === rid) : [];
+  if (!rs || (kind !== "ask" && kind !== "task") || !ds.length)
+    return { ok: false, status: 400, reason: "redo 要写一条 chat_ask / 派活开出的 duty 的消息 id (认不出或不是 duty): " + rid };
+  if (ds.some((x) => !x.closed))
+    return { ok: false, status: 409, reason: "redo 只用于已关账的 duty, " + rid + " 还开着 —— 还要改它就 chat_ask({amend}) 原位修改, 追加说明就在它的线程里回" };
+  return { ok: true };
+};
 /** 血缘太深时的拒绝说明 (judge 与 hub.resolveForEx 共用: 后者在建成员 / 起 pane 之前就挡, 不留半截产物)。 */
 export const lineageTooDeep = (forId: string, depth: number): string =>
   "拒绝派活: for=" + forId + " 派下去会是第 " + depth + " 层 (血缘上限 " + MAX_LINEAGE_DEPTH + " 层) —— 别再往下派: 自己做完, 或 chat_reply 回上游 (need / progress) 说明做不下去、让上游改派";
@@ -273,6 +286,8 @@ export interface Duty {
   after?: string[];
   planId?: string;
   for?: string;
+  /** 见 MsgRow.redo。 */
+  redo?: string;
   /** 老账本里最近一条 move 行的时刻 (room_transfer 已删, 只读侧折叠) —— 逾期计时把它当一次活动。 */
   movedAt?: number;
   /** "assign" = 感知判决直接开的账 (旧 assign op / 新 perceive op 都用它; 没有 trigger 消息行); 泵靠它 + 人话行本身在未读里唤醒。 */
@@ -340,7 +355,7 @@ const slotOfWho = (w: Who): Slot => whoKey(w);
  *  只给 activate 判决行定 asker 用: 那条 duty 的源头是 re 的原话人, 不是发判决的 monitor (查不到回落 row.author)。 */
 export const dutiesOpenedBy = (row: MsgRow, reAuthorOf?: (id: string) => Who | undefined): Array<Omit<Duty, "key">> => {
   const base = { msg: row.id, seq: row.seq, asker: row.author, at: row.at,
-    ...(row.after?.length ? { after: row.after } : {}), ...(row.planId ? { planId: row.planId } : {}), ...(row.for ? { for: row.for } : {}) };
+    ...(row.after?.length ? { after: row.after } : {}), ...(row.planId ? { planId: row.planId } : {}), ...(row.for ? { for: row.for } : {}), ...(row.redo ? { redo: row.redo } : {}) };
   if (row.kind === "ask" || row.kind === "task")
     // 点名的 wizard 与人 (人名下开的 ask / task 靠人的下一句话关账, 见 judge 的 humanCloses)。
     return (row.to ?? []).filter((t) => t.kind === "wizard" || t.kind === "human").map((t) => ({ ...base, slot: slotOfWho(t), kind: row.kind as "ask" | "task" }));
@@ -734,6 +749,8 @@ export interface Draft {
   interrupt?: boolean;
   for?: string;
   after?: string[];
+  /** 见 MsgRow.redo (只对 ask / task; 引用的是否已关由调用方在 judge 之前核, judge 只原样落行)。 */
+  redo?: string;
   files?: FileRef[];
   /** 见 MsgRow.via。 */
   via?: "web" | "me-proxy";
@@ -1089,6 +1106,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
     ...(d.mention ? { mention: d.mention } : {}), ...(d.atOthers?.length ? { atOthers: d.atOthers } : {}), ...(d.post ? { post: d.post } : {}), ...(d.src ? { src: d.src } : {}), ...(toMonitor ? { monitor: true as const } : {}),
     ...(closes.length ? { closes } : {}), wake: [], ...(d.interrupt ? { interrupt: true } : {}),
     ...(d.for ? { for: d.for } : {}), ...(d.after?.length ? { after: d.after } : {}),
+    ...(d.redo && (d.kind === "ask" || d.kind === "task") ? { redo: d.redo } : {}),
     ...(self ? { self: true as const } : {}),
     ...(d.files?.length ? { files: d.files } : {}), origin: d.origin, ...(d.via ? { via: d.via } : {}), ...(d.ext ? { ext: d.ext } : {}),
     ...(d.bubble ? { bubble: d.bubble } : {}), ...(d.sys ? { sys: d.sys } : {}),

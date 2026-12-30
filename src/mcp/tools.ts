@@ -385,13 +385,14 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         text: z.string().optional().describe("(开新 duty 时必填) 这件活 / 这一问的正文。写清目标、交付与验收; 对方看不到你这一轮的上下文 —— 但它和你在同一个 room 时人说过的原话它看得到, 别复述 (要指就写那条消息 id); 只有它看不到那条话 (dm / adhoc / 不在那个 room) 才带原话。"),
         after: z.array(z.string()).describe("前置: 这些消息 id 的 duty 全部 done 之前不唤醒它 (跨 room 也行)。省略 = 无前置。").optional(),
         for: z.string().optional().describe(FOR_DOC),
+        redo: z.string().optional().describe("返工: 这一条是对一条**已关账**的 ask / task (填它的消息 id, 可跨 room) 的返工 —— 只在账本行上记「返工自哪条」(终态不重开, 旧账不动、不改状态), 让返工可数; 正文仍要自己写清哪里不对、要怎么改。旧账还开着就别用 (改它用 `amend`)。"),
         interrupt: z.boolean().optional().describe(INTERRUPT_DOC),
         // 已删: task (text 的旧名) · kind (只是行上的标签) · planId (plan 记录已退役, 早被忽略)。
         ...legacy({ task: z.string().optional(), kind: z.enum(["ask", "task"]).optional(), planId: z.string().optional() }),
       }),
     },
     async (a) => {
-      const { room, to, amend, text, after, for: lineage, interrupt } = a;
+      const { room, to, amend, text, after, for: lineage, redo, interrupt } = a;
       const { task, kind } = a as { task?: string; kind?: "ask" | "task" };
       if (amend) {
         const names = listArg(to);
@@ -413,6 +414,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         ...(kind ? { kind } : {}),
         ...(after?.length ? { after } : {}),
         ...(lineage ? { for: lineage } : {}),
+        ...(redo ? { redo } : {}),
         ...(interrupt ? { interrupt: true } : {}),
       }), [body.note, names.unpacked ? UNPACKED_NOTE("to") : undefined]);
     },
