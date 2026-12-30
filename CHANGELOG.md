@@ -7,8 +7,13 @@
 ### Added
 - **rolepage「我」面板: me 的画像 / 规则 / 影子对账** (设计 `docs/design/me-panel.md`; 人 z 要求在 chat detail 里设计并实现「me」的展示) — 侧栏导航「统计」旁新增面板按钮「我」(`#me`, 与统计同一套 pane 机制), 单列四节: ① 影子对账 (预测 / 已对账 / 等你 / 无人答复计数, 「全部」与「你没说好的」两根一致率条, 「全猜好」基线竖线, 样本 < 30 警示, 按 A0–A3 分类表) ② 已采纳规则 (情境 → 选择 · 范围 · 档位 · 命中 / 推翻 · 证据) ③ 候选 (最新快照, 「已简报 · 等你点头」) ④ 逐条预测 vs 你的真实答复 (判定 chip 带字, 点行跳回原 room 的那条反问)。数据来自新只读路由 `GET /api/me` (`shared/me-view.ts` 纯折叠 + 盘上读口, 数字复用 `me-shadow.ts` `statsOf`, 与 CLI 报告同口径): **只给登录人本人** (画像私有; 无「看别人」参数, `Viewer.all` 也不放开, 非人 403), 独立 svr 没有读口 = `available:false`。不做面板内采纳 / 编辑 (采纳须人在 me-room 的原话)。测试 `tests/me-view.test.ts` (折叠 + 路由隐私闸) / `tests/me-panel.dom.mjs` (面板开关 / 四节 / 跳转 / 空态 / 窄屏)。
 
+### Changed
+- **收尾项 · /api/tool 过渡期 data 与 html 同时下发 (体积翻倍), 待去 html** — `GET /api/tool` 现在同时回 `data` (纯数据, 新前端用) 与 `html` (遗留服务端渲染, 仅给没刷新的旧前端兜底), 同一份工具正文下发两遍。**去 html 的条件**: ① 前端 `toolBodyFromResp` 的 html 分支已无在役页面 (资源版本清单 `/chat/assets` 每 2s 轮询, 开着的页签在 `chat.js` ETag 变化后 ~1s 内整页换新, 8386080b 起的新前端全部走 data; 判据 = 发布后过一个完整的页签缓存窗口 ≥ 1 天, 且 svr / daemon 两侧都已升级); ② `tests/tool-body-render.test.ts` 里「data 渲染与 renderToolBody 逐例一致」的比对改为只测 data 的快照后, 才可删 `renderToolBody` 及路由里的 `html:` 字段。在此之前保持双发。
+
 ### Fixed
 - **rolepage `#stats` 直达链接无效** — 启动途中 URL 同步 (`syncUrl`) 会抹掉 fragment, 带 `#stats` 打开页面落不到统计面板; 现在启动时先记下 `BOOT_HASH` 再恢复面板 (新增的 `#me` 同理)。
+- **`/api/tool` 的 input / result 原文脱敏** (Alice 验收既有缺口) — 之前工具入参 / 结果原文 (env、token、`Authorization` 头、`KEY=value`) 原样下发, 只靠 view-scope 挡人。现在 `shared/detail-render.ts` 取工具调用 / 结果的唯一入口 (`findUse` / `findResult`) 出门前统一脱敏, **`data` 与 `html` 两路同源**, 不会漏一路。做法: 把纯函数 `redact` 从 `daemon/redact.ts` 下沉到 `shared/redact.ts` (`shared/` 不能反向依赖 `daemon/`; `daemon/approval.ts` 改 import 路径, 审批卡行为不变), 新增 `redactText` (自由文本: `KEY=value` / `Authorization: Bearer …` / 夹在文本里的 `eyJ…` `sk-…` `ghp_…`; 文本里的 40 位 hex 不遮, 免得 git sha 全是 `***`) 与 `redactView` (键级 + 每个字符串值再按自由文本过一遍)。只动出门的副本, 不改 detail store 里的原记录。`/api/steps` 的参数摘要、`/api/turn` 遗留 HTML 与 `/api/transcript` 不在本次范围 (前者只是一行摘要, 后者本就不下发给受限 viewer)。测试 `tests/tool-redact.test.ts`。
+- **过期测试对齐当前产品行为** (非产品回归, 不放宽断言) — `tests/wizard-stream-order.test.ts`: 过程行 (`proc`) 自 33ba7946 起不带服务端 HTML, 改断言「`proc:true` / 无 `html` / 行 id 与顺序」体现断块与 final text 并块; `tests/room-graph.dom.mjs`: 筛选行没有「已交代」分组 (b5e3eaba) 且时间筛选已去掉 (128a4cb8: 3 天前的老群也计入「全部」→ 全部 5), room 名 / 名片 / 列表行不再有接入点图标 (b015e94d), 窄屏对话行头像 42px (091fdcd0), 入口胶囊 `.rv-dg.in-hd` 11.5px, 选中过滤的高亮区无左侧色条 (768b811d); 成员视图「轮询不换 DOM」那条断言改为等过首屏一拍再打标 (首屏数据落定后的那一次重绘是内容真变了)。
 
 ## [0.4.2] - 2026-12-31
 

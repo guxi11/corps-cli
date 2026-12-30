@@ -20,7 +20,7 @@ import { BRAND_EMOJI, SYSTEM_AUTHOR } from "../shared/brand-ids.js";
 import { evaluateAllow, isCorpsMcpTool, ruleMatchesAny, alwaysAllowRulesFor, splitSegments, NEVER_RULE_ALLOW, type DenyReason } from "../shared/allow-rules.js";
 import { EXEC_SHELLS, shortToolOf } from "./exec-surface.js";
 import { replToolNames } from "../shared/repl-script.js";
-import { redact } from "./redact.js";
+import { redact } from "../shared/redact.js";
 import { readHookMode } from "../shared/hook-mode.js";
 import { dangerOf, dangerEarlyExit, keepCardOf, selfConfigWriteOf, type DangerHit } from "./danger.js";
 import { appendUnique } from "../shared/config-writer.js";

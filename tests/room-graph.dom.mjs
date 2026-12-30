@@ -56,7 +56,7 @@ const msgs = [
   { id: "bb000002.1", seq: 1, at: T0 + 5000, room: DM, author: who("wizard", B), authorName: "bob", ord: 2, speak: "member", kind: "say", text: "私聊一句", origin: "tool", turn: "t2" },
 ];
 const HM = "user:U1";
-const OLD = "chat:wrOld";   // 3 天前有动静: 默认 2d 不画, 选「全部」才出来
+const OLD = "chat:wrOld";   // 3 天前有动静: 时间筛选已去掉 (128a4cb8), 不再按窗口剔除, 列表里照常画
 const ROOMS = [
   roomFact(G, "wecom-group", [
     { who: who("wizard", A), name: "alice", via: "founder", since: 1, ord: 1, host: true },
@@ -279,7 +279,7 @@ try {
   assert.equal(list.addHiddenAnon, true, "未登录时添加入口隐藏");
   assert.equal(list.navRow, 0, "「对话 | 关系图」整行已去掉");
   assert.equal(list.statsInLf, true, "统计按钮在筛选行右端 (原时间筛选器的位置)");
-  assert.deepEqual(list.tools, ["stats:false:true:"], "统计是简化后的图标面板按钮 (aria-pressed, 有 title 无文字)");
+  assert.deepEqual(list.tools, ["stats:false:true:", "me:false:true:"], "(e6ee06bf 起多一枚「我」面板按钮 me) 统计是简化后的图标面板按钮 (aria-pressed, 有 title 无文字)");
   assert.equal(list.win, 0, "时间筛选器已移除");
   assert.equal(list.mosaic, 0, "顶层头像不再是成员拼块");
   assert.equal(list.chipBound, false, "名片上不再有「已绑定企微」chip");
@@ -479,7 +479,7 @@ try {
     clr: (() => { const x = document.querySelector("#ch-who #rv-clr"); if (!x) return null; const r = x.getBoundingClientRect(); return { title: x.title, w: r.width, h: r.height }; })(), btns: document.querySelectorAll("#ch-acts button:not(.gs-open)").length,
     sess: !!document.querySelector("#rb-who #rb-sp .sp"), me: (document.querySelector("#gside .gs-mem.me .nm") || {}).textContent }));
   assert.equal(a1.ttl, "群G", "标题 = room 名");
-  assert.equal(a1.ttlAcc, 1, "chat detail 的 room 名里内嵌接入点图标: " + JSON.stringify(a1));
+  assert.equal(a1.ttlAcc, 0, "chat detail 的 room 名里不再内嵌接入点图标 (b015e94d): " + JSON.stringify(a1));
   // P1: 去向 `→ x` 只在有歧义时画; 人在群里直接说的话 (无 to / re), 唤醒的是 host/默认收件人 —— 不画收件人, 头只有「名字 · 时间」。
   const hh = await page.evaluate(() => { const m = document.querySelector('#thread-in .rv-msg[data-id="aa000001.1"]'); return { au: m && m.querySelector(".rv-hd .rv-au") ? m.querySelector(".rv-hd .rv-au").textContent : "", to: m ? [...m.querySelectorAll(".rv-hd .rv-to .rv-tag")].map((e) => e.textContent) : ["?"] }; });
   assert.deepEqual(hh.to, [], "默认收件人不画 (wakeTo 单收件人 = 默认): " + JSON.stringify(hh));
@@ -515,7 +515,7 @@ try {
     pov: document.querySelector("#rb-pov") ? 1 : null, cardAcc: document.querySelectorAll("#rb-room .rb-roomid .nm .ci-ap .ci-api").length, me: [...document.querySelectorAll("#gside .gs-mem.me .nm")].map((e) => e.textContent), mode: document.querySelector("#gside").className }));
   assert.ok(/rb-room/.test(rc.cls) && /ctx-room/.test(rc.mode), "选中 room: 右栏壳是房间模式、名片区带 rb-room: " + JSON.stringify(rc));
   assert.equal(rc.nm, "群G", "房间名片写 room 名: " + JSON.stringify(rc));
-  assert.equal(rc.cardAcc, 1, "房间名片的名字里内嵌接入点图标: " + JSON.stringify(rc));
+  assert.equal(rc.cardAcc, 0, "房间名片的名字里不再内嵌接入点图标 (b015e94d): " + JSON.stringify(rc));
   assert.ok(rc.kind && !/\d+ 人/.test(rc.facts), "房间名片有种类词、不再显示人数: " + JSON.stringify(rc));
   assert.equal(rc.pov, null, "房间名片顶部不再渲染视角栏 (#rb-pov)"); assert.deepEqual(rc.me, ["alice"], "视角成员在成员列里被标出 (.me)");
   const cardIc = await page.evaluate(() => ({ hostAv: document.querySelectorAll("#rb-room .facts .av-x.av-w").length, hostCr: document.querySelectorAll("#rb-room .facts .rb-host-cr svg.rv-lord").length, hostAllCr: document.querySelectorAll("#rb-room .facts .rb-host svg.rv-lord").length, hostTxt: ((document.querySelector("#rb-room .facts .rb-host") || {}).textContent || "").replace(/\s+/g, " ").trim(), factsAp: document.querySelectorAll("#rb-room .facts .rb-ap").length, brainAp: [...document.querySelectorAll("#rb-room .rb-brain .rb-ap")].map((e) => ({ text: e.textContent.trim(), tip: e.getAttribute("title") || "", icons: e.querySelectorAll(".ci-api").length, badges: [...e.querySelectorAll(".rb-ap-b")].map((b) => ({ text: b.textContent.trim(), cls: b.className })) })), brain: ((document.querySelector("#rb-room .rb-brain") || {}).textContent || "").replace(/\s+/g, " ").trim(), facts: document.querySelector("#rb-room .facts").textContent }));
@@ -1376,6 +1376,8 @@ try {
     assert.equal(mem.dupJob, false, "右栏不重复名片内容 (职责 / facts)");
     assert.deepEqual(mem.states, ["doing:进行中", "wait:等 张三"], "被欠的那张: 球在 张三 → 等 张三: " + JSON.stringify(mem.states));
     // 成员视图 4s 一拍的轮询: 右栏 / 名片 HTML 没变就不动 DOM, 展开态不丢。
+    // 先等过一拍轮询让首屏数据 (debts / wizard 卡) 落定再打标: 首屏之后的那一次重绘是「内容真变了」, 不是这条断言要抓的「内容没变却重建」。
+    await mp.waitForTimeout(5000);
     await mp.evaluate(() => { document.querySelector("#gside .cx-sec").__keep = 1; document.querySelector("#gside .du-card").__keep = 1; document.querySelector("#rb-who .rb-one").__keep = 1; });
     await mp.waitForTimeout(9000);
     const keptM = await mp.evaluate(() => ({ mem: !!document.querySelector("#gside .cx-sec").__keep, card: !!document.querySelector("#gside .du-card").__keep, one: !!document.querySelector("#rb-who .rb-one").__keep }));
@@ -1527,7 +1529,7 @@ try {
         navRow: document.querySelectorAll(".nav-row, .nav-seg").length, win: document.querySelectorAll(".sp[data-dd=win]").length };
     });
     const n0 = await nav();
-    assert.equal(n0.filters, 4, "状态筛选 4 项"); assert.equal(n0.svg, 1, "统计按钮是内联 svg 图标, 不是 emoji");
+    assert.equal(n0.filters, 4, "状态筛选 4 项"); assert.equal(n0.svg, 2, "统计 / 「我」按钮 (e6ee06bf) 各是一枚内联 svg 图标, 不是 emoji");
     assert.equal(n0.navRow, 0, "「对话 | 关系图」整行已去掉"); assert.equal(n0.win, 0, "时间筛选器已移除");
     assert.ok(n0.tools.l >= n0.seg.r && Math.abs(n0.tools.t - n0.seg.t) < 20 && n0.lf.h <= 48, "统计按钮在筛选 tabs 右侧同一行: " + JSON.stringify(n0));
     assert.deepEqual(n0.labels, ["统计"], "按钮有 title 与 aria-label");
@@ -1680,9 +1682,9 @@ try {
     assert.equal(cs.lfOn.bb, "2px", "筛选选中 = 2px 下划线: " + JSON.stringify(cs.lfOn));
     assert.notEqual(cs.lfOn.color, cs.lfOff.color, "筛选选中 = 强调色文字, 与未选中不同: " + JSON.stringify([cs.lfOn, cs.lfOff]));
     assert.ok(cs.counts.every((t) => !/0$/.test(t) || /[1-9]0$/.test(t)) && cs.counts.some((t) => /\d$/.test(t)), "筛选项后跟计数, 0 不写: " + JSON.stringify(cs.counts));
-    assert.deepEqual(cs.webTag, ["web"], "web 1:1 的列表行带 web 接入点图标: " + JSON.stringify(cs.webTag));
-    assert.deepEqual(cs.grpTag, ["企微"], "企微群的列表行带企微接入点图标: " + JSON.stringify(cs.grpTag));
-    assert.ok(cs.webInNm && cs.grpInNm, "接入点图标内嵌在 room 名 (.nm) 里: " + JSON.stringify(cs));
+    assert.deepEqual(cs.webTag, [], "web 1:1 的列表行不再带接入点图标 (b015e94d): " + JSON.stringify(cs.webTag));
+    assert.deepEqual(cs.grpTag, [], "企微群的列表行不再带接入点图标 (b015e94d): " + JSON.stringify(cs.grpTag));
+    assert.ok(!cs.webInNm && !cs.grpInNm, "room 名 (.nm) 里没有接入点图标: " + JSON.stringify(cs));
     await pg.close();
     globalThis.__extraRooms = [];
     // 窄屏: 没会话时「输入凭据」收进头部空档, 不再独占一行压在列表上
@@ -1747,7 +1749,7 @@ try {
       assert.ok(r.has && !r.standalone, label + ": 入口在头行里、消息体上方没有独占行: " + JSON.stringify(r));
       assert.ok(r.kids.indexOf("time") >= 0 && r.kids.findIndex((k) => k.startsWith("button")) === r.kids.indexOf("time") + 1, label + ": 头行顺序 名字 … 时间 · 入口: " + JSON.stringify(r.kids));
       assert.ok(Math.abs(r.cyAu - r.cyT) <= 2, label + ": 名字与时间同一行: " + JSON.stringify(r));
-      assert.ok(r.h >= 20 && r.fsDg === r.fsT && r.colDg === r.colT, label + ": 点击区 ≥ 头行行高、与时间同字号同灰度: " + JSON.stringify(r));
+      assert.ok(r.h >= 20 && r.fsDg === "11.5px" && parseFloat(r.fsDg) <= parseFloat(r.fsT), label + ": 点击区 ≥ 20px, 入口是 .in-hd 胶囊 (11.5px, 不大于时间字号; 现行样式 chat.css .rv-dg.in-hd, 不再与时间同字号同灰度): " + JSON.stringify(r));
       assert.ok(r.secondCont && !r.secondDg, label + ": 同一轮后续句并进上一句、不重复画入口");
       assert.ok(!r.overflow, label + ": 无横向溢出");
       if (label === "桌面") assert.ok(Math.abs(r.cyDg - r.cyT) <= 2, "桌面: 入口与时间同一行: " + JSON.stringify(r));
@@ -1941,7 +1943,7 @@ try {
     }, G);
     assert.deepEqual([D2.kids, D2.st, D2.ok, D2.run, D2.foldOpen], [1, "done", false, false, true], "已交代: 默认展开、不再画 ✓ 勾子 (c54a6f64 起已完成行无状态标, 靠淡出 + 变细表达)、也没有进行中标: " + JSON.stringify(D2));
     assert.ok(Number(D2.nmWeight) < 600 && Number(D2.avOpacity) < 1, "已交代的标题变细、头像淡出: " + JSON.stringify(D2));
-    assert.ok(/^全部[23]$/.test(D2.lf[0]) && D2.lf[1] === "进行中" && D2.lf[2] === "卡住" && /^已交代[23]$/.test(D2.lf[3]) && D2.lf[0].slice(2) === D2.lf[3].slice(3), "已交代计数: " + JSON.stringify(D2.lf));
+    assert.ok(/^全部\d+$/.test(D2.lf[0]) && D2.lf[1] === "进行中" && D2.lf[2] === "卡住" && D2.lf[3] === "已完成" && D2.lf.length === 4 && !D2.lf.some((t) => /已交代/.test(t)), "筛选行只有 全部 / 进行中 / 卡住 / 已完成 (b5e3eaba 删了「已交代」分组): " + JSON.stringify(D2.lf));
     await pd.close();
     // 头像边线是发丝 (0.5px)
     {
@@ -1977,8 +1979,8 @@ try {
     await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
     await pg.addStyleTag({ content: css });
     await pg.waitForSelector('.rv-list .ci.top[data-room="' + R1 + '"]', { timeout: 8000 });
-    // 左栏的行是随 world / 树的几次回包陆续画齐的: 等「全部」计数到 4 再量, 不然只量到先到的那几行 (时序抖动, 与被测逻辑无关)。
-    await pg.waitForFunction(() => /全部\s*4/.test((document.querySelector('.lf-seg button[data-lf="all"]') || {}).textContent || ""), null, { timeout: 8000 }).catch(() => {});
+    // 左栏的行是随 world / 树的几次回包陆续画齐的: 等「全部」计数到 5 再量, 不然只量到先到的那几行 (时序抖动, 与被测逻辑无关)。
+    await pg.waitForFunction(() => /全部\s*5/.test((document.querySelector('.lf-seg button[data-lf="all"]') || {}).textContent || ""), null, { timeout: 8000 }).catch(() => {});
     const L = await pg.evaluate(([r1, r2, r3, r4]) => {
       const q = (sel) => document.querySelector(sel), top = (r) => q('.ci.top[data-room="' + r + '"]');
       const t1 = top(r1), t2 = top(r2);
@@ -1992,7 +1994,7 @@ try {
         cut: (q(".tg-cut") || {}).textContent,
       };
     }, [R1, R2, R3, R4]);
-    assert.equal(L.lf.join("|").replace(/\s+/g, ""), "all:全部4|run:进行中2|stuck:卡住1|done:已交代2|completed:已完成", "计数 (基线里不在树里的人 room 另算一个已交代): 全部 4 (陈年不计) · 进行中 2 · 卡住 1 · 已交代 2: " + JSON.stringify(L.lf));
+    assert.equal(L.lf.join("|").replace(/\s+/g, ""), "all:全部5|run:进行中2|stuck:卡住1|completed:已完成", "计数 (基线里不在树里的两个人 room 也算, 时间筛选去掉后 3 天前的 wrOld 不再被剔; 陈年不计): 全部 5 · 进行中 2 · 卡住 1, 没有「已交代」分组 (b5e3eaba): " + JSON.stringify(L.lf));
     assert.ok(/ci-bk idle/.test(L.t1bk || "") && /ci-bk idle/.test(L.kid1bk || ""), "根与成员行都带「闲着」点 (根取下游里最该被看到的): " + JSON.stringify(L));
     assert.equal(L.t1nm, "0/1", "根行 已交代/下游总数");
     // 「⏱ 静默钟」(.ci-idle) 已在 f5bd68e9 去掉 (列表只留状态点), 不再断言静默 / 逾期红字。
@@ -2139,7 +2141,8 @@ try {
       rows.forEach((r, i) => {
         const nm = NAMES[i], ctx = " [" + vp.width + "px " + nm + "] " + JSON.stringify(r);
         assert.equal(r.text, nm, "头像展示领地全名 (空格留在行尾, 只是断点)" + ctx);
-        assert.deepEqual(r.size, [36, 36], "头像尺寸不变" + ctx);
+        const avPx = vp.width <= 760 ? 42 : 36;   // 窄屏对话行头像加大到 42 (091fdcd0), 桌面 36
+        assert.deepEqual(r.size, [avPx, avPx], "头像尺寸 (桌面 36 / 窄屏 42)" + ctx);
         assert.ok(r.fs >= 6 && r.fs <= 13, "字号 6~13px (4df1d441 起头像内留 3px 边, terrLayout 的下限是 6)" + ctx);
         assert.equal(r.wrap, "nowrap", "每行自己不再折行" + ctx);
         r.ext.forEach((e) => assert.ok(e.l >= -.6 && e.r >= -.6 && e.t >= -.6 && e.b >= -.6, "每行都落在头像内容框里 (不溢出)" + ctx));
@@ -2430,7 +2433,7 @@ try {
     const tagAlpha = (bg) => parseFloat((bg.match(/([\d.]+)\)$/) || [])[1] || "1");
     const v0Bg = Object.fromEntries(v0.tags.map((t) => [t.room, t.bg]));
     assert.ok(v0.tags.every((t) => t.op === "1" && !/room-ttl-(dim|sel)/.test(t.cls) && Math.abs(tagAlpha(t.bg) - 0.14) < 0.01), "默认标题全不透明且底色 alpha .14: " + JSON.stringify(v0.tags));
-    // 点 G 高亮区域 → 进入过滤视图: 只显示 G 的消息, DM 隐藏; G 高亮底色在动效里渐隐到透明 (色条保留); 只加深 G 标题底色, DM 标题样式不变
+    // 点 G 高亮区域 → 进入过滤视图: 只显示 G 的消息, DM 隐藏; G 高亮底色在动效里渐隐到透明 (选中区无左侧色条, 768b811d); 只加深 G 标题底色, DM 标题样式不变
     await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     const vG0 = await viewOf();
     assert.ok(vG0.d.length && vG0.d.every((x) => x.disp === "none" && /hl-filter-off/.test(x.cls)), "选中 G: DM 消息被过滤隐藏: " + JSON.stringify(vG0.d[0]));
@@ -2854,7 +2857,7 @@ try {
     assert.ok(flipIn.nAnim > 0 && flipIn.g1Anim, "过滤时剩余块做 FLIP 动画: " + JSON.stringify(flipIn));
     assert.ok(flipIn.bgTrans, "选中过滤时高亮底色走 background-color 过渡 (渐隐): " + JSON.stringify(flipIn));
     assert.ok(flipIn.ghosts >= 2 && flipIn.ghostAnim, "被过滤隐藏的块有淡出层动画: " + JSON.stringify(flipIn));
-    assert.ok(/inset/.test(flipIn.bar) && /3px 0px 0px 0px/.test(flipIn.bar), "过滤过程中左侧色条保留: " + flipIn.bar);
+    assert.equal(flipIn.bar, "none", "选中 (过滤) 的高亮区不再画左侧色条, 底色渐隐到透明 (768b811d: 色条改由 detail 列左分界线承担): " + flipIn.bar);
     // 淡出层被裁在 thread 可见区内, 不盖住 chat detail 标题 (被滚动裁到标题栏后面的块不再重画到上方)
     const hitHead = (r) => r.bottom > flipIn.headRect.top + 0.5 && r.top < flipIn.headRect.bottom - 0.5 && r.right > flipIn.headRect.left + 0.5 && r.left < flipIn.headRect.right - 0.5;
     const hitTitle = (r) => r.bottom > flipIn.titleRect.top + 0.5 && r.top < flipIn.titleRect.bottom - 0.5 && r.right > flipIn.titleRect.left + 0.5 && r.left < flipIn.titleRect.right - 0.5;
@@ -2878,7 +2881,7 @@ try {
     });
     assert.ok(Math.abs(flipInAfter.aTop - flipIn.oldTop) < 1.5, "过滤动画结束后锚点仍在原位: " + JSON.stringify([flipIn, flipInAfter]));
     assert.ok(flipInAfter.off >= 2 && Math.abs(flipInAfter.g1Top - flipIn.oldG1) > 1, "DM 隐藏 / G1 位置变化后动画落位: " + JSON.stringify([flipIn, flipInAfter]));
-    assert.ok(flipInAfter.aAlpha === 0 && flipInAfter.g1Alpha === 0 && /3px 0px 0px 0px/.test(flipInAfter.bar), "过滤结束后底色透明且色条仍在: " + JSON.stringify(flipInAfter));
+    assert.ok(flipInAfter.aAlpha === 0 && flipInAfter.g1Alpha === 0 && flipInAfter.bar === "none", "过滤结束后底色透明, 选中区无左侧色条 (768b811d): " + JSON.stringify(flipInAfter));
     assert.equal(flipInAfter.ghosts, 0, "淡出层动画结束后已清理: " + JSON.stringify(flipInAfter));
     // 再点取消过滤: 锚点 top 保持, 恢复动画存在, 全部块恢复
     const flipOut = await pgF.evaluate(() => {
@@ -2957,7 +2960,7 @@ try {
     const flipRedAfter = await pgF.evaluate(() => ({ nAnim: document.getAnimations().length, ghosts: document.querySelectorAll(".hl-ghost").length }));
     assert.ok(Math.abs(flipRed.newTop - flipRed.oldTop) < 1.5, "reduced-motion 下仍保持锚点 top: " + JSON.stringify(flipRed));
     assert.equal(flipRed.nAnim + flipRedAfter.nAnim, 0, "reduced-motion 跳过 FLIP 动画: " + JSON.stringify([flipRed, flipRedAfter]));
-    assert.ok(flipRed.bgAlpha === 0 && /3px 0px 0px 0px/.test(flipRed.bar), "reduced-motion 底色直接到位且色条保留: " + JSON.stringify(flipRed));
+    assert.ok(flipRed.bgAlpha === 0 && flipRed.bar === "none", "reduced-motion 底色直接到位, 选中区无左侧色条 (768b811d): " + JSON.stringify(flipRed));
     assert.ok(flipRed.ghosts === 0 && flipRedAfter.ghosts === 0, "reduced-motion 不建淡出层: " + JSON.stringify([flipRed, flipRedAfter]));
     await pgF.close();
     globalThis.__wizMsgs = undefined;

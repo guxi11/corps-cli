@@ -1,6 +1,7 @@
 // Pure HTML rendering for detail records — no IO, no state. Consumed by daemon's
 // local /detail handler and the standalone svr binary. Any UI change here 自动
 // 让两端保持同款外观。
+import { redactText, redactView } from "./redact.js";
 import { structuredPatch, parsePatch, type StructuredPatchHunk } from "diff";
 import { highlightCode, langFromPath } from "./highlight.js";
 import { ansiToHtml } from "./ansi.js";
@@ -1080,20 +1081,28 @@ const renderToolBubble = (
   </section>`;
 };
 
-const findToolOf = <T extends "tool_use" | "tool_result">(r: TurnDetailRecord, toolUseId: string, t: T) =>
-  r.items.find((it): it is Extract<TurnItem, { t: T }> => it.t === t && it.toolUseId === toolUseId);
+// 取工具调用 / 结果的唯一入口, 出门前统一脱敏: html (renderToolBody) 与纯数据 (toolBodyData) 两路都从这里取,
+// 不会有一路漏过 (/api/tool 的 input / result 原文里常带 env / token)。
+const findUse = (r: TurnDetailRecord, id: string): ToolUse | undefined => {
+  const it = r.items.find((x): x is ToolUse => x.t === "tool_use" && x.toolUseId === id);
+  return it && { ...it, toolInput: redactView(it.toolInput) };
+};
+const findResult = (r: TurnDetailRecord, id: string): ToolResult | undefined => {
+  const it = r.items.find((x): x is ToolResult => x.t === "tool_result" && x.toolUseId === id);
+  return it && { ...it, body: redactText(it.body) };
+};
 
 /** 懒气泡的另一半: 一轮里某次工具调用的展开正文。不认识这次调用 → undefined。 */
 export const renderToolBody = (r: TurnDetailRecord, toolUseId: string): string | undefined => {
-  const use = findToolOf(r, toolUseId, "tool_use");
-  return use && toolBody(use, findToolOf(r, toolUseId, "tool_result"));
+  const use = findUse(r, toolUseId);
+  return use && toolBody(use, findResult(r, toolUseId));
 };
 
 /** 同上, 但给 /api/tool 的纯数据结构 (前端渲染); 不认识这次调用 → undefined。 */
 export const toolBodyData = (r: TurnDetailRecord, toolUseId: string): ToolBodyData | undefined => {
-  const use = findToolOf(r, toolUseId, "tool_use");
+  const use = findUse(r, toolUseId);
   if (!use) return undefined;
-  const result = findToolOf(r, toolUseId, "tool_result");
+  const result = findResult(r, toolUseId);
   const diffs = extractDiffBlocks(use.toolName, use.toolInput).map(diffDataOf);
   const rawResult = result?.body ?? "";
   const isRead = use.toolName === "Read";
