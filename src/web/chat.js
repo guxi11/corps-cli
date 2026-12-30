@@ -2232,13 +2232,6 @@
   };
   // 接入点徽标: 这个 room 由哪些传输承载 (服务端 access: 自身 id / 副源 sources / 并进来的 web 1:1; 老数据没有 access 时按 transport + merged 兜底)。
   var ACCESS_WORD = { wecom: '企微', weixin: '微信', feishu: '飞书', slack: 'Slack', web: 'web' };
-  var ACCESS_SVG = {
-    web: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx="4.5" fill="#3F4D5F"/><rect x="3" y="3.3" width="10" height="9.4" rx="2" fill="#fff"/><path d="M3.5 6.2h9" stroke="#3F4D5F" stroke-width="1.2"/><circle cx="5" cy="4.8" r=".62" fill="#3F4D5F"/><circle cx="6.9" cy="4.8" r=".62" fill="#3F4D5F"/><circle cx="8.8" cy="4.8" r=".62" fill="#3F4D5F"/><rect x="4.6" y="7.7" width="6.8" height="3.3" rx=".9" fill="#3F4D5F" opacity=".22"/></svg>',
-    wecom: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx="4.5" fill="#0B84F3"/><path d="M8 3.2c-2.65 0-4.75 1.72-4.75 3.84 0 1.2.68 2.27 1.74 2.97l-.46 1.79 2.02-.94c.46.12.94.18 1.45.18 2.65 0 4.75-1.72 4.75-3.84S10.65 3.2 8 3.2z" fill="#fff"/><circle cx="6.35" cy="7" r=".78" fill="#0B84F3"/><circle cx="9.65" cy="7" r=".78" fill="#0B84F3"/></svg>',
-    feishu: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx="4.5" fill="#3370FF"/><path d="M3.5 11.7 11.9 3.6c.36-.34.9.02.67.46l-2.9 7.94-2.42-1.8-1.42 1.76z" fill="#fff"/><path d="M9.66 11.94 7.25 10.2l1.25-1.12z" fill="#C9DCFF"/></svg>',
-    weixin: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx="4.5" fill="#07C160"/><path d="M6.55 3.9c-2.13 0-3.85 1.45-3.85 3.23 0 .97.51 1.84 1.33 2.41l-.36 1.45 1.64-.78c.4.1.82.15 1.24.15 2.13 0 3.85-1.44 3.85-3.23S8.68 3.9 6.55 3.9z" fill="#fff"/><path d="M10.7 6.75c-1.78 0-3.2 1.2-3.2 2.68 0 1.48 1.42 2.68 3.2 2.68.36 0 .7-.05 1.03-.14l1.34.64-.29-1.19c.68-.47 1.12-1.19 1.12-1.99 0-1.48-1.42-2.68-3.2-2.68z" fill="#fff" stroke="#07C160" stroke-width=".9"/><circle cx="5.55" cy="6.55" r=".56" fill="#07C160"/><circle cx="7.75" cy="6.55" r=".56" fill="#07C160"/><circle cx="9.75" cy="9.35" r=".46" fill="#07C160"/><circle cx="11.55" cy="9.35" r=".46" fill="#07C160"/></svg>',
-    slack: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx="4.5" fill="#4A154B"/><path d="M6.6 3.8 5.6 12.2M10.4 3.8 9.4 12.2M3.8 6.2h8.4M3.8 9.8h8.4" fill="none" stroke="#fff" stroke-width="1.35" stroke-linecap="round"/></svg>',
-  };
   var accessListOf = function (r) {
     if (!r) return [];
     if (Array.isArray(r.access)) return r.access;
@@ -2249,14 +2242,6 @@
     return out;
   };
   var accessWordOf = function (a) { return (ACCESS_WORD[a.transport] || a.transport) + (a.account ? '·' + a.account : ''); };
-  var accessHTML = function (r) {
-    var list = accessListOf(r);
-    if (!list.length) return '';
-    return '<span class="ci-ap" aria-label="' + esc('接入点: ' + list.map(accessWordOf).join(' / ')) + '">' + list.map(function (a) {
-      var t = accessWordOf(a);
-      return '<span class="ci-api ci-api-' + esc(a.transport) + '" role="img" title="' + esc('接入点: ' + t) + '" aria-label="' + esc(t) + '">' + (ACCESS_SVG[a.transport] || '') + '</span>';
-    }).join('') + '</span>';
-  };
   // 树线 (VSCode 缩进线式): guides[j] = 第 j+1 层的祖先 (含自己) 后面还有没有兄弟。
   // 祖先层: 还有兄弟 → 竖线贯穿本行; 自己这层: 竖线到行中 (最后一个) 或贯穿 (后面还有), 再拐一道横线指向头像。线只画在行的左内边距里, 不占布局。
   // stub = 本行自己带着展开的下游: 在头像下面接一小段竖线 (x = 自己头像中线), 把父行和第一个子行连上。
@@ -2331,7 +2316,7 @@
     var doneIc = '<span class="ci-done-ic' + (doneOn ? ' on' : '') + '" role="button" tabindex="0" data-cdone="1" title="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span>';
     var doneBtn = isTop ? '<span class="ci-done' + (doneOn ? ' on' : '') + '"><span class="ci-acts">' + pinIc + doneIc + '</span></span>' : '';
     return '<button class="ci ' + (isTop ? 'top' : 'kid') + ' st-' + t.st + (f ? ' root' : '') + '" style="--lv:' + (guides || []).length + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + attrs + ' title="' + esc(tip) + '">' + treeGuides(guides, !!f && f.open) + av + unreadBadge(un) + '<span class="b">' +
-      '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + (isTop ? accessHTML(r) : '') + esc(title) + '</span></span>' + (f ? foldIcon(f) : '') + (f && isTop && t.nDown ? '<span class="ci-nm" title="' + esc('下游一共 ' + t.nDown + ' 条账, 已交代 ' + t.nClosed + ' 条') + '">' + t.nClosed + '/' + t.nDown + '</span>' : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
+      '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span></span>' + (f ? foldIcon(f) : '') + (f && isTop && t.nDown ? '<span class="ci-nm" title="' + esc('下游一共 ' + t.nDown + ' 条账, 已交代 ' + t.nClosed + ' 条') + '">' + t.nClosed + '/' + t.nDown + '</span>' : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
       '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, isTop ? r : null) + '</span></span>' + doneBtn + '</button>';
   };
   // 点成员行: 清掉 room 选中, 看这位成员的全部对话记录 (goRole 在 ta 是选中 room 的成员时会留着 room, 这里要的恰恰相反)。
@@ -2826,7 +2811,7 @@
     var mem = roomOnly ? '' : it.mem;
     var ttl = (mem ? mem + '：' : '') + it.topic;
     return (mem ? '<span class="rv-ttl-mem" role="button" tabindex="0" data-member-only="' + esc(it.role || '') + '" title="' + esc('点击只选成员 ' + mem + ' (自动补全全部 rooms)') + '">' + esc(mem) + '</span><span class="rv-ttl-sep">：</span>' : '') +
-      '<span class="rv-ttl-sum" role="button" tabindex="0" data-room-go="' + esc(it.room) + '" title="' + esc(ttl + ' · 点击进入对应的 room') + '">' + accessHTML(roomById(it.room)) + esc(it.topic) + '</span>';
+      '<span class="rv-ttl-sum" role="button" tabindex="0" data-room-go="' + esc(it.room) + '" title="' + esc(ttl + ' · 点击进入对应的 room') + '">' + esc(it.topic) + '</span>';
   };
   var EDIT_SVG = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.3l2.5 2.5-7.9 7.9-3 .5.5-3z"/><path d="M9.6 3.9l2.5 2.5"/></svg>';
   // 改名对象: room 视图 = 当前 room; 组合视图 <member,[room]> = 标题上那个 room (S.memberRoom 的第一个 room);
@@ -2924,7 +2909,7 @@
       mr.rooms.map(function (rm, idx) {
         var cls = 'rv-ttl-sum' + (hlOn ? ' room-ttl-hl hl-c' + (idx % HL_COLORS) + (sel && rm.roomId === sel ? ' room-ttl-sel' : '') : '');
         var style = hlOn ? ' style="--hl-rgb:' + hlRgb(idx) + '"' : '';
-        return '<span class="' + cls + '"' + style + ' role="button" tabindex="0" data-room-go="' + esc(rm.roomId) + '" title="' + esc('点击进入 ' + rm.roomName) + '">' + accessHTML(roomById(rm.roomId)) + esc(rm.roomName) + '</span>';
+        return '<span class="' + cls + '"' + style + ' role="button" tabindex="0" data-room-go="' + esc(rm.roomId) + '" title="' + esc('点击进入 ' + rm.roomName) + '">' + esc(rm.roomName) + '</span>';
       }).join('<span class="rv-ttl-sep">、</span>');
     // 组合视图 <member,[room]>: 标题上的 room name 旁保留改名入口 (改名对象 = 该 room); 成员视图 (无显式 room 组合) 维持原样。
     if (S.memberRoom && S.memberRoom.rooms && S.memberRoom.rooms.length) {
@@ -3354,7 +3339,7 @@
     var el = chWho.querySelector('.rv-ttl');
     if (!el) return;
     var rr = roomById(D.roomId) || D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 };
-    var html = D.roomId ? detailTitle(accessHTML(rr) + esc(roomTitle(rr)), true) + monBtnHTML()
+    var html = D.roomId ? detailTitle(esc(roomTitle(rr)), true) + monBtnHTML()
       : (memberRoomTitleHTML() || detailTitle(esc(roleNodeName()) + ' 的全部聊天记录'));
     if (el._html === html) return;
     el._html = html; el.innerHTML = html;
@@ -5709,7 +5694,7 @@
       ? '<span class="rb-ap" title="' + esc(accTip) + '">' + accBadges + '</span>'
       : (roomKindWord(r).indexOf(tp) >= 0 ? '' : '<span class="rb-ef" title="' + esc(r.transport ? '承载传输: ' + (TRANSPORT_WORD[r.transport] || r.transport) : '不绑定任何 IM, 只在 web / rolepage 里') + '">' + esc(tp) + '</span>');
     var html = '<div class="id rb-one rb-roomid"><span class="av">' + esc(roomIcon(r)) + '</span><span class="l">' +
-      '<span class="nl"><span class="nm" title="' + esc(label + (D.roomId ? ' · ' + D.roomId : '')) + '">' + accessHTML(r) + esc(label) + '</span></span>' +
+      '<span class="nl"><span class="nm" title="' + esc(label + (D.roomId ? ' · ' + D.roomId : '')) + '">' + esc(label) + '</span></span>' +
       '<span class="rb-brain"><span class="rb-model">' + esc(roomKindWord(r)) + '</span>' + brainTail + '</span></span></div>' +
       '<span class="facts env">' + facts + '</span>';
     if (el._html !== html) {
@@ -5832,7 +5817,7 @@
     var r = D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 };
     var label = roomTitle(r);
     // 顶栏 = room 标题 (选中列表条目时用它的 summary, 不带成员前缀; 没有选中条目时回落 room 名) + 副行 (成员头像叠放 · 人数 · 进行中 N · 传输徽标)。
-    header(detailTitle(accessHTML(roomById(D.roomId) || r) + esc(label), true) + monBtnHTML(), roomSub(roomById(D.roomId) || r), membersBtn(), false, '');
+    header(detailTitle(esc(label), true) + monBtnHTML(), roomSub(roomById(D.roomId) || r), membersBtn(), false, '');
     var gso = $('#gs-open'); if (gso) gso.onclick = function () { setGsSheet(!S.gsSheet); };
     rolebar();
     renderUsage();
@@ -6719,7 +6704,7 @@
     return {
       kind: 'conv',
       html: '<span class="av">' + esc(roomIconOf(r.id, r.group, r.kind)) + '</span><span class="b"><span class="l1">' +
-        '<span class="nm chat">' + accessHTML(roomById(r.id)) + hl(r.name, q) + '</span>' + groupTag(r.group) + skTs(r.lastAt) + '</span>' +
+        '<span class="nm chat">' + hl(r.name, q) + '</span>' + groupTag(r.group) + skTs(r.lastAt) + '</span>' +
         (r.preview ? '<span class="pv">' + esc(r.preview) + '</span>' : '') + '</span>',
       go: function () { goRoom(r.id); },
     };

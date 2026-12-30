@@ -1661,12 +1661,6 @@ button.du-pill { cursor: pointer }
 .rv-src { flex: none; padding: 0 5px; border: 1px solid var(--line); border-radius: 999px; font-size: 10px; line-height: 15px; color: var(--faint); background: transparent }
 
 /* 接入点徽标: web / 飞书(lark) / 企微 / 微信 / Slack 小图标, 嵌在 room 名里与名字同行内嵌, 悬停看全称 */
-.ci-ap { display: inline-flex; align-items: center; gap: 2px; margin-right: 3px; vertical-align: -2px; line-height: 0 }
-.ci-api { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; line-height: 0; border-radius: 4px }
-.ci-api svg { display: block; width: 14px; height: 14px }
-.ci-api-web { color: #3f4d5f }
-.chathead .rv-ttl .ci-ap { margin-right: 5px; vertical-align: -2px }
-.rolebar .rb-roomid .nm .ci-ap { margin-right: 5px }
 
 /* 列表行标题后的来源标 (网页 1:1): 标题可被省略号截, 标不被挤掉 */
 .app .ci .l1 .t { display: flex; align-items: center; gap: 6px }
