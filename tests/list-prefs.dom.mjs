@@ -185,6 +185,14 @@ try {
   // 图标两态可区分: 已置顶 = 实心, 未置顶 = 细线描边空心
   assert.equal(await page2.locator('.ci.top[data-room="' + P + '"] [data-cpin].on svg path[fill="currentColor"]').count(), 1, "已置顶图标实心");
   assert.equal(await page2.locator('.ci.top[data-room="' + G + '"] [data-cpin]:not(.on) svg[fill="none"]').count(), 1, "未置顶图标描边空心");
+  // pin 图标尺寸与「已完成」勾子相当, 且不溢出 22x22 热区
+  const iconSizes = await page2.evaluate(() => {
+    const box = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { w: b.width, h: b.height }; };
+    return { pin: box('.ci-pin-ic svg'), pinBtn: box('.ci-pin-ic'), done: box('.ci-done-ic i') };
+  });
+  assert.ok(iconSizes.pin && iconSizes.done, "能量到 pin 与勾子图标尺寸");
+  assert.ok(Math.abs(iconSizes.pin.h - iconSizes.done.h) <= 1 && Math.abs(iconSizes.pin.w - iconSizes.done.h) <= 2, "pin 图标与勾子尺寸相当: " + JSON.stringify(iconSizes));
+  assert.ok(iconSizes.pin.w <= iconSizes.pinBtn.w && iconSizes.pin.h <= iconSizes.pinBtn.h, "pin 图标不溢出热区: " + JSON.stringify(iconSizes));
   // pin 之间按 pin 时间降序: 后 pin 的 G 排到 P 前面
   await page2.waitForTimeout(30);
   await page2.hover('.ci.top[data-room="' + G + '"]');

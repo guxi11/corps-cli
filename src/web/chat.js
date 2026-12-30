@@ -2042,8 +2042,8 @@
     // 置顶 + 完成勾子所有顶层对话行都显示 (任何状态都能标记完成 / 置顶)。
     // 置顶 pin 图标: 经典图钉; 未置顶 = 细线描边空心, 已置顶 = 实心 + 主题色 (两态一眼可分)。
     var pinSvg = pinOn
-      ? '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round" d="M5.7 2.7h4.6l-.45 2.7 1.65 2v1.05H4.5V7.4l1.65-2-.45-2.7Z"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M8 8.45V13.4"/></svg>'
-      : '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.7 2.7h4.6l-.45 2.7 1.65 2v1.05H4.5V7.4l1.65-2-.45-2.7Z"/><path d="M8 8.45V13.4"/></svg>';
+      ? '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round" d="M5.7 2.7h4.6l-.45 2.7 1.65 2v1.05H4.5V7.4l1.65-2-.45-2.7Z"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M8 8.45V13.4"/></svg>'
+      : '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.7 2.7h4.6l-.45 2.7 1.65 2v1.05H4.5V7.4l1.65-2-.45-2.7Z"/><path d="M8 8.45V13.4"/></svg>';
     var pinIc = '<span class="ci-pin-ic' + (pinOn ? ' on' : '') + '" role="button" tabindex="0" data-cpin="1" title="' + esc(pinOn ? '取消置顶' : '置顶') + '" aria-label="' + esc(pinOn ? '取消置顶' : '置顶') + '"><i aria-hidden="true">' + pinSvg + '</i></span>';
     var doneIc = '<span class="ci-done-ic' + (doneOn ? ' on' : '') + '" role="button" tabindex="0" data-cdone="1" title="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span>';
     var doneBtn = isTop ? '<span class="ci-done' + (doneOn ? ' on' : '') + '"><span class="ci-acts">' + pinIc + doneIc + '</span></span>' : '';
