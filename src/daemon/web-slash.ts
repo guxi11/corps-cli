@@ -4,6 +4,7 @@
 import type { Logger } from "pino";
 import type { Config } from "../shared/config.js";
 import { resolveCliBackend } from "../shared/cli-backends.js";
+import { parseWebRoom } from "../shared/web-room.js";
 import { computeAuditReport } from "./audit.js";
 import { isUsageCommand, parseNewCommand, renderHelp, renderModelReply } from "./inbound.js";
 import { captureQuota, renderQuotaReport, type QuotaReport } from "./quota.js";
@@ -35,12 +36,24 @@ export interface WebSlashDeps {
   appendHuman?: (text: string) => void;
   /** CLI 原生斜杠命令透传 (mirror-bridge dispatch 的 web 适配); 省略 = 不可用。 */
   dispatchSlash?: (o: { target: string; text: string; room: string; speaker: string }) => Promise<{ ok: boolean; reason?: string }>;
-  /** `/audit <名字>` 解析目标成员; 省略 = 只认当前 target。 */
+  /** 本人能否对这个 room 的 target 发改动会话的命令 (/new /clear /kill /stop)。缺省 = 不能 (失败即关): 调用方必须显式放行, 见 mayControlPane。 */
+  canControl?: boolean;
+  /** `/audit <名字>` 解析目标成员 (调用方负责只解析查看者 view-scope 内的成员); 省略 = 只认当前 target。 */
   resolveTarget?: (name: string) => { target: string; name?: string } | undefined;
   isApprentice?: (target: string) => boolean;
   /** 测试注入: /usage 的独立会话兜底。 */
   captureQuota?: typeof captureQuota;
 }
+
+/** 会改动 / 终结目标会话的命令: web 的 room 写权 (在群里说过话即可) 不足以放行, 要先过 mayControlPane。 */
+export const CONTROL_SLASHES: ReadonlySet<string> = new Set(["new", "clear", "kill", "stop"]);
+
+/** 本人对这个 room 的成员会话有控制权吗: 自己的 web 1:1 (对方就是这个 wizard), 或自己的 IM 单聊 room。
+ *  别的 room (群 / 话题帖) 里「点名成员或 host」是别人的会话, 一句话的写权不等于管理权 —— 没有「人 host」也没有管理员名单, 一律不放。 */
+export const mayControlPane = (room: string, human: string, ownDm: string): boolean => {
+  const web = parseWebRoom(room);
+  return web ? web.human === human : room === ownDm;
+};
 
 export const isSlashText = (text: string): boolean => text.trimStart().startsWith("/");
 
@@ -101,6 +114,10 @@ export const runWebSlash = async (deps: WebSlashDeps, raw: string): Promise<bool
   }
   if (name === "help" || name === "?" || name === "h") {
     reply(WEB_HELP_TOP + "\n" + renderHelp());
+    return true;
+  }
+  if (CONTROL_SLASHES.has(name) && deps.canControl !== true) {
+    reply(`[corps] /${name} 已拦: 这个 room 里的成员会话不归你管 (只有自己的 web 1:1 / 单聊能用)`);
     return true;
   }
   if (name === "new") {

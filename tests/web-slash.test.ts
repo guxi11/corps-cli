@@ -16,7 +16,7 @@ import { WEB_CSRF_HEADER } from "../src/shared/brand-ids.js";
 import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
 import { createWebChat } from "../src/daemon/web-chat.js";
-import { parseWebSlash, runWebSlash, type WebSlashBridge, type WebSlashDeps } from "../src/daemon/web-slash.js";
+import { mayControlPane, parseWebSlash, runWebSlash, type WebSlashBridge, type WebSlashDeps } from "../src/daemon/web-slash.js";
 import { createWebTransport } from "../src/daemon/transport/web/index.js";
 
 // web 传输 onSend: 系统/镜像文本交给 daemon 落账本; 空文本不触发。
@@ -57,7 +57,7 @@ const mkDeps = (over: Partial<WebSlashDeps> = {}): WebSlashDeps => ({
   cfg, log: pino({ level: "silent" }), room: "web:alice|uid1", target: "chat:t#bot", wizardName: "bot", human: "alice",
   bridge, reply: (md) => replies.push(md), appendHuman: (s) => appends.push(s),
   dispatchSlash: async (o) => { calls.dispatch.push(o); return { ok: true }; },
-  isApprentice: () => false,
+  isApprentice: () => false, canControl: true,
   ...over,
 });
 const run = async (text: string, over: Partial<WebSlashDeps> = {}): Promise<boolean> => { replies = []; appends = []; return runWebSlash(mkDeps(over), text); };
@@ -136,6 +136,34 @@ assert.match(replies.at(-1)!, /web 端已登录/);
 assert.equal(await run("/peers"), true);
 assert.match(replies.at(-1)!, /暂不支持 \/peers/);
 
+// ── 1b. 越权面: 改动会话的命令要先过控制权; /audit 只认可见范围内的成员 ──────────
+{
+  assert.equal(mayControlPane(webRoomId("alice", "uid1"), "alice", "user:alice"), true, "自己的 web 1:1");
+  assert.equal(mayControlPane(webRoomId("bob", "uid1"), "alice", "user:alice"), false, "别人的 web 1:1");
+  assert.equal(mayControlPane("user:alice", "alice", "user:alice"), true, "自己的 IM 单聊");
+  assert.equal(mayControlPane("chat:wrGroup", "alice", "user:alice"), false, "群里的成员会话不归写权人管");
+  assert.equal(mayControlPane("topic:t1/p1", "alice", "user:alice"), false, "话题帖同理");
+  for (const c of ["/new", "/new opus hi", "/clear", "/kill", "/stop"]) {
+    for (const k of Object.keys(calls) as Array<keyof typeof calls>) calls[k].length = 0;
+    assert.equal(await run(c, { canControl: false, room: "chat:wrGroup" }), true, c + " 被拦也算已处理");
+    assert.match(replies.at(-1)!, new RegExp("^\\[corps\\] " + c.split(" ")[0]!.replace("/", "\\/") + " 已拦"), c + " 回拦截回执");
+    assert.deepEqual(Object.values(calls).flat(), [], c + " 没有碰 bridge / dispatch");
+    assert.deepEqual(appends, [], c + " 不落首句");
+  }
+  assert.equal(await run("/kill", { canControl: undefined }), true);
+  assert.match(replies.at(-1)!, /已拦/, "没传 canControl = 不放行 (失败即关)");
+  assert.equal(await run("/pwd", { canControl: false }), true);
+  assert.equal(replies.at(-1), "/repo/current", "只读命令不受控制权闸影响");
+  // /audit: 范围外成员与不存在的成员同一句「未找到」, 不暴露它存在
+  const auditBridge: WebSlashBridge = { ...bridge, status: () => ({ mirrors: [{ target: "chat:other#x", sessionId: "sid-x", jsonlPath: "/tmp/nope.jsonl" }] }) };
+  assert.equal(await run("/audit .secret", { bridge: auditBridge, resolveTarget: () => undefined }), true);
+  assert.equal(replies.at(-1), "[corps] /audit: 未找到 `.secret` 对应的 Agent 会话");
+  assert.equal(await run("/audit .nobody", { bridge: auditBridge, resolveTarget: () => undefined }), true);
+  assert.equal(replies.at(-1), "[corps] /audit: 未找到 `.nobody` 对应的 Agent 会话", "不存在 = 同文案");
+  assert.equal(await run("/audit .mine", { bridge: auditBridge, resolveTarget: () => ({ target: "chat:other#x" }) }), true);
+  assert.doesNotMatch(replies.at(-1)!, /未找到/, "可见成员照常审计");
+}
+
 // ── 2. /api/web/say 路由: 斜杠不进人话行、不唤醒模型 ─────────────────────
 const rdir = mkdtempSync(join(tmpdir(), "web-slash-route-"));
 const rcfg: Config = ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, defaultChat: "user:alice", wrc: { allowFrom: ["user:alice"] }, daemon: { stateDir: rdir } });
@@ -177,7 +205,7 @@ const chat = createWebChat({
     slashCalls.push(req);
     return runWebSlash({
       cfg: rcfg, log: pino({ level: "silent" }), room: req.room, target: wiz[WID]!.target, wizardName: wiz[WID]!.name, human: req.human,
-      bridge: routeBridge, reply: (md) => { hub.systemSay(req.room, { text: md }); },
+      bridge: routeBridge, canControl: mayControlPane(req.room, req.human, "user:alice"), reply: (md) => { hub.systemSay(req.room, { text: md }); },
       dispatchSlash: async () => ({ ok: true }),
     }, req.text);
   },

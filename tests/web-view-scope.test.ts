@@ -8,7 +8,7 @@ import { createChatRoutes, type Authn, type SimpleHandler } from "../src/shared/
 import type { DetailRecord, DetailStore, TurnDetailRecord } from "../src/shared/detail-store.js";
 import type { WorldFacts } from "../src/shared/world.js";
 import { buildRoomFacts } from "../src/shared/room-view.js";
-import { applyOp, DAEMON, type RenderNames } from "../src/shared/room.js";
+import { applyOp, DAEMON, roomHash, type RenderNames } from "../src/shared/room.js";
 import { chainRooms, scopeFacts, scopeStates, viewScope, visibleTurnIds } from "../src/shared/view-scope.js";
 import { H, W, room, say, uid } from "./room-fixture.js";
 
@@ -209,6 +209,41 @@ const run = async (): Promise<void> => {
   // 读不到账本 (svr 没有 room 目录) = 算不出范围, 不给
   const noLedger = createChatRoutes(store, () => facts, undefined, undefined, undefined, undefined, undefined, { authn });
   assert.equal((await call(noLedger.world, "id=tk", "h1")).status, 503);
+
+  // monitor 判断 detail: 共享 monitor 的一轮输入 (唤醒注入 / room_read 回包) 跨 room, 非全权查看者只给自己可见 room 的部分。
+  {
+    const M = W(uid(9));
+    const GMon = room("chat:wrMon", [A, H1, M]);
+    applyOp(GMon, { op: "join", at: 9_000, room: GMon.id, who: M, ord: GMon.nextOrd, via: "invite", by: DAEMON, role: "monitor" });
+    const hm = say(GMon, { author: H1, kind: "say", text: "H1在监控群的话", origin: "inbound", monitor: true, wake: [M] } as never);
+    const mon = [GMon, G2];
+    const monTurn: DetailRecord = {
+      kind: "turn", id: "tMon", createdAt: now - 3000, updatedAt: now, closed: true, target: "chat:wrMon#monitor", sessionId: "s-mon",
+      userQuery: [`【监控群】#${roomHash(GMon.id)} 群`, `[${hm.id.split(".")[1]}] U1: H1在监控群的话`, "", `【机密群】#${roomHash(G2.id)} 群`, "[1] U2: SECRET-唤醒窗口里的别房话"].join("\n"),
+      items: [
+        { t: "tool_use", toolUseId: "ua", toolName: "mcp__corps__room_activate", toolInput: { re: hm.id }, ts: now - 2500 },
+        { t: "tool_use", toolUseId: "ub", toolName: "mcp__corps__room_read", toolInput: { room: G2.id }, ts: now - 2400 },
+        { t: "tool_result", toolUseId: "ub", body: "SECRET-room_read回包", ts: now - 2300 },
+        { t: "tool_use", toolUseId: "uc", toolName: "mcp__corps__room_read", toolInput: { room: GMon.id }, ts: now - 2200 },
+        { t: "tool_result", toolUseId: "uc", body: "OWN-room_read回包", ts: now - 2100 },
+        { t: "tool_use", toolUseId: "ud", toolName: "mcp__corps__wizard_roster", toolInput: {}, ts: now - 2000 },
+        { t: "tool_result", toolUseId: "ud", body: "SECRET-名册回包", ts: now - 1900 },
+        { t: "tool_use", toolUseId: "ue", toolName: "mcp__corps__room_read", toolInput: { query: "SECRET" }, ts: now - 1800 },
+        { t: "tool_result", toolUseId: "ue", body: "SECRET-全局搜索回包", ts: now - 1700 },
+      ],
+    } as TurnDetailRecord;
+    const mrecs: DetailRecord[] = [{ kind: "chat", id: "tkm", createdAt: now - 9000, target: "chat:wrMon#a" } as DetailRecord, monTurn];
+    const mstore = { get: (id: string) => mrecs.find((r) => r.id === id), list: () => mrecs } as unknown as DetailStore;
+    const mrooms = { ids: () => mon.map((r) => r.id), get: (id: string) => mon.find((r) => r.id === id) };
+    const mroutes = createChatRoutes(mstore, () => facts, undefined, mrooms, undefined, undefined, undefined, { authn });
+    const r = await call(mroutes.room, "id=tkm&room=chat:wrMon", "h1");
+    assert.equal(r.status, 200);
+    const round = r.body.monitorRounds.find((x: { id: string }) => x.id === hm.id);
+    assert.ok(round, "monitor 判决轮在");
+    assert.ok(round.wakeInput.includes("H1在监控群的话"), "可见 room 的唤醒原文保留");
+    assert.ok(!JSON.stringify(r.body.monitorRounds).includes("SECRET"), "范围外 room 的唤醒原文 / room_read / 名册 / 全局搜索回包都不出现");
+    assert.deepEqual(round.extraInputs.map((x: { text: string }) => x.text), ["OWN-room_read回包"], "只留读了可见 room 的 room_read 回包");
+  }
   console.log("web-view-scope ok");
 };
 run().catch((e) => { console.error(e); process.exit(1); });

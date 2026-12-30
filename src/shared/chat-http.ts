@@ -37,6 +37,7 @@ import { memberLabel } from "./room-label.js";
 import { isTurn, turnDone } from "./chat-view.js";
 import { buildWorld, EMPTY_FACTS, withChatNameFallback, withData, type WorldFacts } from "./world.js";
 import { factsDigest } from "./facts-stable.js";
+import { scopeExtraInputs, scopeWakeInput } from "./monitor-scope.js";
 import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, monitorRounds, verdictFacts, type ChannelOf, lastSaidAt, memberNotes, roomCreatedAt, toRoomMsg, whoRef, wizardMessages, wokeRows, type MonitorRoundFact, type RoomFact, type RoomMsg } from "./room-view.js";
 import { hasMonitor, roomHash, unnamedWizard, unreadCount, whoKey, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
 import { scopeFacts, scopeStates, viewScope, visibleTurnIds, type ViewScope } from "./view-scope.js";
@@ -617,9 +618,14 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
               for (const re of activates) if (!byRe.has(re)) byRe.set(re, fact);
             }
           }
+          // 非全权查看者: 输入原文是 monitor 一轮的完整输入 (可含别的 room 的行), 只给落在其可见 room 里的部分; 判决本身 (rounds) 已按 view 裁过。
+          const visible = ticket.view && !ticket.view.all ? new Set(ticket.view.states.map((x) => x.id)) : undefined;
           const enriched = rounds.map((rr) => {
             const rec = byRe.get(norm(rr.re || rr.id)) || byRe.get(norm(rr.id));
-            return rec ? { ...rr, wakeInput: rec.wakeInput, ...(rec.extraInputs.length ? { extraInputs: rec.extraInputs } : {}), turnId: rec.turnId } : rr;
+            if (!rec) return rr;
+            const wake = visible ? scopeWakeInput(rec.wakeInput, visible) : rec.wakeInput;
+            const extras = visible ? scopeExtraInputs(rec.extraInputs, visible) : rec.extraInputs;
+            return { ...rr, ...(wake ? { wakeInput: wake } : {}), ...(extras.length ? { extraInputs: extras } : {}), turnId: rec.turnId };
           });
           // 同一 room 里被后续判决轮的唤醒窗口顺带读过、但从没单独判决的早期人话行不是独立「轮」: 它已经如实出现在后续轮的 wakeInput 里, 不单列成永远 pending 的卡。
           const laterJudged = new Set<string>();

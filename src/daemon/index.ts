@@ -78,7 +78,8 @@ import { createSlackTransport } from "./transport/slack/index.js";
 import { createWebTransport } from "./transport/web/index.js";
 import { isWebRoom, parseWebRoom, webShownTitle } from "../shared/web-room.js";
 import { createWebChat, receiptFor, type WebChat } from "./web-chat.js";
-import { runWebSlash } from "./web-slash.js";
+import { mayControlPane, runWebSlash } from "./web-slash.js";
+import { viewScope } from "../shared/view-scope.js";
 import { renameRoomAsSystem } from "./room-rename.js";
 import { cardPortOfRegistry } from "./card-port.js";
 import { openSilentPlaceholder, type CardAction, type InboundSink, type ReplyHandle, type SendResult } from "../shared/transport.js";
@@ -2134,9 +2135,15 @@ const main = async (): Promise<void> => {
             });
             return submitted ?? { ok: true };
           },
+          // 本人对这个 room 的成员会话有没有控制权 (/new /clear /kill /stop): 见 mayControlPane。
+          canControl: mayControlPane(req.room, req.human, dmRoomOfUser(req.human)),
+          // /audit 只认查看者 view-scope 内的成员 (与 rolepage 的 roleOk 同一把尺); 范围外 = 当作没有, 回同一句「未找到」。
           resolveTarget: (name) => {
             const r = wizards.byName(name);
-            return r?.target ? { target: r.target, ...(r.name ? { name: r.name } : {}) } : undefined;
+            if (!r?.target || !r.uid) return undefined;
+            const states = roomStore.ids().flatMap((id) => { const st = roomState(id); return st ? [st] : []; });
+            const seen = viewScope(states, { kind: "human", id: req.human }).who.has(whoKey({ kind: "wizard", id: r.uid }));
+            return seen ? { target: r.target, ...(r.name ? { name: r.name } : {}) } : undefined;
           },
           isApprentice: (t) => isApprentice(wizards, t),
         }, req.text);
