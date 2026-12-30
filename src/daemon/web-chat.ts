@@ -80,6 +80,8 @@ export interface WebChatDeps {
   wakeMe?: (target: string) => void;
   /** 人侧 room 改名 (统一入口): 系统身份写改名消息; 不建 dm / 不要求登录人是成员。缺省 = 路由不可用。 */
   renameRoom?: (room: string, rawName: string, by: Who) => RenameRoomResult;
+  /** web 斜杠命令执行 (web 1:1 / 成员对话 / web 输入框所在 room): 返回 true = 已处理 (回执已落账本), false = 没有可执行目标。 */
+  slash?: (o: { room: string; text: string; human: string; toUid?: string }) => Promise<boolean>;
 }
 
 export type IssueResult =
@@ -440,6 +442,21 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     const st = deps.state(room);
     if (!st) { reply(res, 404, { ok: false, reason: "room 不存在" }); return; }
     if (re && !st.byId.has(re)) { reply(res, 400, { ok: false, reason: "re 指向的消息不在这个 room" }); return; }
+    // 斜杠命令: 不落人话行、不唤醒模型。daemon 自己执行的 / 透传 CLI 的都经 slash 回执落账本。
+    const cmdText = text.trim();
+    if (cmdText.startsWith("/")) {
+      let handled = false;
+      if (deps.slash) {
+        try { handled = await deps.slash({ room, text: cmdText, human: s.human, ...(toW ? { toUid: toW.uid } : {}) }); }
+        catch (e) { deps.log.warn({ err: (e as Error).message, room }, "web: slash 执行失败"); }
+      }
+      if (!handled) {
+        deps.append(room, { author: DAEMON, kind: "system", text: "[corps] 这个房间还没有可执行斜杠命令的成员会话", origin: "daemon", sys: "web-slash" });
+      }
+      stamps.set(s.hash, [...(stamps.get(s.hash) ?? []).filter((x) => now() - x < 60_000), now()]);
+      reply(res, 200, { ok: true, command: true });
+      return;
+    }
     stamps.set(s.hash, [...(stamps.get(s.hash) ?? []).filter((x) => now() - x < 60_000), now()]);
     // 图片附件: 正文里带 @<路径> (与 IM 人话同一通道, agent 能直接 Read), 账本行同时记 files (rolepage 显示缩略图)。
     const ledgerText = text.trim() + (fileRefs.length ? (text.trim() ? "\n" : "") + fileRefs.map((f) => "@" + f.path).join(" ") : "");

@@ -76,8 +76,9 @@ import { SHUTDOWN_INBOUND_DRAIN_MS } from "./inflight.js";
 import { createFeishuTransport } from "./transport/feishu/index.js";
 import { createSlackTransport } from "./transport/slack/index.js";
 import { createWebTransport } from "./transport/web/index.js";
-import { isWebRoom, webShownTitle } from "../shared/web-room.js";
+import { isWebRoom, parseWebRoom, webShownTitle } from "../shared/web-room.js";
 import { createWebChat, receiptFor, type WebChat } from "./web-chat.js";
+import { runWebSlash } from "./web-slash.js";
 import { renameRoomAsSystem } from "./room-rename.js";
 import { cardPortOfRegistry } from "./card-port.js";
 import { openSilentPlaceholder, type CardAction, type InboundSink, type ReplyHandle, type SendResult } from "../shared/transport.js";
@@ -448,7 +449,9 @@ const main = async (): Promise<void> => {
   if (cfg.transports.feishu) registry.register(createFeishuTransport({ cfg: cfg.transports.feishu, log: log.child({ mod: "feishu" }), inboxDir, seenFile: feishuSeenFile() }));
   if (cfg.transports.slack) registry.register(createSlackTransport({ cfg: cfg.transports.slack, log: log.child({ mod: "slack" }), inboxDir }));
   // web: 无条件注册 (总开关关了也在) —— `web:` room 永远不会兜底到默认企微; 它没有入站流, 写入走 daemon/web-chat.ts 的路由。
-  registry.register(createWebTransport());
+  // 系统/镜像文本经 registry 发进 web room 时由 webSendHook 落回账本 (room 块建好后赋值)。
+  let webSendHook: ((room: string, md: string) => void) | undefined;
+  registry.register(createWebTransport({ onSend: (room, md) => webSendHook?.(room, md) }));
   // 命名企微 bot (kind:"wecom"): 各自一条长连接 + 一个适配器实例; 起不来 (认证失败 / botId 重复) 只摘该实例, 不 fatalExit。
   const namedWecomPlan = planNamedWecom(cfg);
   for (const [account, why] of namedWecomPlan.rejected) log.error({ account, reason: why }, "wecom account rejected — 不启动该实例");
@@ -2015,6 +2018,11 @@ const main = async (): Promise<void> => {
       write: (r, ops) => { hub.write(r, ops); },
       systemSay: (r, o) => hub.systemSay(r, o),
     }, room, rawName, by);
+    // 经 web 传输发进 web room 的文本 (mirror slash 产物 / cleared / 系统提示) 落成账本系统行, 网页轮询可见。
+    webSendHook = (room, md) => {
+      if (!isWebRoom(room) || !roomState(room) || !md.trim()) return;
+      hub.systemSay(room, { text: md });
+    };
     // chat (web 接入点) 的写入口 (契约 docs/design/web-transport.md): 五条页面路由控制面与视图口都挂 (视图口的白名单 = WEB_WRITE_ROUTES),
     // 签发 (`corps chat code`) 只在控制面且要 daemon 口令。落行走 hub.append (与 IM 人话同一扇 judge); 冷目标由唤醒泵的 coldStart 接。
     const webChat = createWebChat({
@@ -2079,6 +2087,59 @@ const main = async (): Promise<void> => {
         const cwd = identityWorkspaceOf(store, target) || undefined;
         void m.newSession(target, settleName(store, chatNameOf(cfg, target), target) || target, { silent: true, ...(cwd ? { cwd } : {}) })
           .catch(() => undefined);
+      },
+      // web 斜杠命令: web 1:1 room = 该 wizard; 别的 room = 点名成员或 host; 回执落账本系统行。
+      slash: async (req) => {
+        const recOfUid = (uid: string | undefined) => {
+          if (!uid) return undefined;
+          const r = wizards.byUid(uid);
+          return r?.target ? { uid: r.uid || uid, target: r.target, name: r.name || r.target } : undefined;
+        };
+        const web = parseWebRoom(req.room);
+        let w = web ? recOfUid(web.wizardUid) : undefined;
+        if (!w && req.toUid) w = recOfUid(req.toUid);
+        if (!w) {
+          const st = roomState(req.room);
+          const h = st ? roomHost(st) : undefined;
+          if (h?.kind === "wizard") w = recOfUid(h.id);
+        }
+        if (!w) return false;
+        const wiz = w;
+        return runWebSlash({
+          cfg, log: log.child({ mod: "web-slash" }),
+          room: req.room, target: wiz.target, wizardName: wiz.name, human: req.human,
+          bridge: {
+            newSession: (t, n, o) => m.newSession(t, n, o),
+            getCwd: (t) => m.getCwd(t),
+            sessionInfo: (t) => m.sessionInfo(t),
+            usageOnPane: (t) => m.usageOnPane(t),
+            status: () => m.status(),
+            killPane: (t) => m.killPane(t),
+            interruptPane: (t, o) => m.interruptPane(t, o),
+            submitPane: (t) => m.submitPane(t),
+            revealPane: (t) => m.revealPane(t),
+          },
+          reply: (md) => { hub.systemSay(req.room, { text: md }); },
+          appendHuman: (promptText) => {
+            hub.append(req.room, { author: { kind: "human", id: req.human }, kind: "say", text: promptText, origin: "inbound", via: "web",
+              ext: "web-slash:" + Date.now().toString(36) + ":" + Math.random().toString(36).slice(2, 8), to: [{ kind: "wizard", id: wiz.uid }] });
+          },
+          dispatchSlash: async (o) => {
+            let submitted: { ok: boolean; reason?: string } | undefined;
+            await m.dispatch({
+              principal: o.target, text: o.text, channel: o.room, speaker: "human:" + o.speaker,
+              eventId: "web-slash-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
+              handle: undefined as never,
+              onSubmitted: (r) => { submitted = { ok: r.ok, ...(r.reason ? { reason: r.reason } : {}) }; },
+            });
+            return submitted ?? { ok: true };
+          },
+          resolveTarget: (name) => {
+            const r = wizards.byName(name);
+            return r?.target ? { target: r.target, ...(r.name ? { name: r.name } : {}) } : undefined;
+          },
+          isApprentice: (t) => isApprentice(wizards, t),
+        }, req.text);
       },
     });
     webChatPort = webChat;

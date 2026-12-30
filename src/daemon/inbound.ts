@@ -184,8 +184,8 @@ const NEW_RE = /^\/new(?:\s+([\s\S]+))?$/i;
 // `/new 看看 sonnet 贵不贵` 的第一个词吃成模型, 比多打一个词烦得多。
 const MODEL_TOKEN_RE = /^(?:default|opus|opusplan|sonnet|haiku|(?:claude|gpt|gemini|deepseek)-[\w.-]+)(?:\[1m\])?$/i;
 
-interface NewCommand { model?: string; prompt: string }
-const parseNewCommand = (text: string): NewCommand | undefined => {
+export interface NewCommand { model?: string; prompt: string }
+export const parseNewCommand = (text: string): NewCommand | undefined => {
   const m = NEW_RE.exec(text.trim());
   if (!m) return undefined;
   // 递归吃前缀: 每个槽位只认领一次, 第一个认不出的 token 起整段都是 prompt。
@@ -216,9 +216,9 @@ const isEnterCommand = (text: string): boolean => text.trim() === "/n";
 const isRevealCommand = (text: string): boolean => text.trim() === "/reveal";
 const isModelCommand = (text: string): boolean => /^\/model(?:\s|$)/i.test(text.trim());
 
-type ModelInfo = { cli: string; model: string; effort: string; jsonlPath: string } | undefined;
+export type ModelInfo = { cli: string; model: string; effort: string; jsonlPath: string } | undefined;
 /** `/model` 的回话: 有会话 = 转录里最近一轮真正用的模型 (绑定里的只是启动参数), 无会话 = 明说并给默认后端。 */
-const renderModelReply = (text: string, who: string, info: ModelInfo, defaultCli = ""): string => {
+export const renderModelReply = (text: string, who: string, info: ModelInfo, defaultCli = ""): string => {
   const name = displayName(who) || tagOf(who) || who;
   const hasArg = text.trim().split(/\s+/).length > 1;
   const tip = hasArg ? " · /model 不切换, 换模型请让成员用 set_model 或改 config" : "";
@@ -231,7 +231,7 @@ const isHelpCommand =(text: string): boolean => /^\/(?:help|\?|h)$/i.test(text.t
 // Static command reference. Grouped: session control, usage/info. Anything
 // not matching a command is a
 // prompt forwarded to the bound Claude session.
-const renderHelp = (): string =>
+export const renderHelp = (): string =>
   [
     "*corps 命令*",
     "",
