@@ -94,8 +94,9 @@ const nodes = (n: TreeNode): TreeNode[] => [n, ...n.children.flatMap(nodes)];
 
 /** 把一批卡片按 `for` 串成森林。parent = msg 等于 child.for 的卡; 同一条消息派给多人 (多张卡同 msg) 时取持有人就是 child 的 asker 的那张。
  *  keep: 只留「子树里至少有一张它认的卡」的树 (「仅我相关」过滤: 整棵树都给, 不把我相关的那条从上下文里剪出来)。
- *  timeOf: 一张卡所属对话的「最新消息时刻」; 根按树里这个值的最大值从新到旧排 (不按 duty 开/关账时刻)。缺省退回 duty 自身的开/关账时刻。 */
-export const buildDutyTree = (cards: readonly BoardCard[], keep: (c: BoardCard) => boolean = () => true, limit = 60, timeOf?: (c: BoardCard) => number): DutyTree => {
+ *  timeOf: 一张卡所属对话的「最新消息时刻」; 根按树里这个值的最大值从新到旧排 (不按 duty 开/关账时刻)。缺省退回 duty 自身的开/关账时刻。
+ *  limit / offset: 根按上面的全序取 [offset, offset + limit) 一页 (分页; total 是全部根数, counts 数全部树, 不受分页影响)。 */
+export const buildDutyTree = (cards: readonly BoardCard[], keep: (c: BoardCard) => boolean = () => true, limit = 60, timeOf?: (c: BoardCard) => number, offset = 0): DutyTree => {
   const byMsg = new Map<string, BoardCard[]>();
   cards.forEach((c) => byMsg.set(c.msg, [...(byMsg.get(c.msg) ?? []), c]));
   const parentOf = (c: BoardCard): BoardCard | undefined => {
@@ -116,23 +117,19 @@ export const buildDutyTree = (cards: readonly BoardCard[], keep: (c: BoardCard) 
   const forest = [...tops, ...islands].filter((r) => nodes(r).some((n) => keep(n.card)));
   const stamp = timeOf ?? ((c: BoardCard) => c.closedAt ?? c.openedAt);
   const newest = (n: TreeNode): number => Math.max(...nodes(n).map((x) => stamp(x.card)));
-  // 按树里最新的消息时刻从新到旧; 同一时刻再按 blocker 优先 (人 > 审批 > … > 已交代) 定序。
-  const sorted = [...forest].sort((a, b) => newest(b) - newest(a) || BLOCKER_RANK[a.summary] - BLOCKER_RANK[b.summary]);
-  // limit 先按「对话」(topRoom ?? room) 给名额: 一次对话里没有 for 血缘的根账可能很多, 直接截前 limit 棵会把别的对话全挤掉。
-  const topKey = (n: TreeNode): string => n.card.topRoom ?? n.card.room;
-  const picked = new Set<TreeNode>(), seenTop = new Set<string>();
-  for (const r of sorted) {
-    if (picked.size >= limit) break;
-    const k = topKey(r);
-    if (seenTop.has(k)) continue;
-    seenTop.add(k);
-    picked.add(r);
-  }
-  for (const r of sorted) {
-    if (picked.size >= limit) break;
-    picked.add(r);
-  }
-  const roots = sorted.filter((r) => picked.has(r));
+  // 按树里最新的消息时刻从新到旧; 同一时刻再按 blocker 优先 (人 > 审批 > … > 已交代), 再按开账新的在前、msg 定序 —— 全序稳定, 分页的相邻页不重不漏。
+  const sorted = [...forest].sort((a, b) =>
+    newest(b) - newest(a)
+    || BLOCKER_RANK[a.summary] - BLOCKER_RANK[b.summary]
+    || b.card.openedAt - a.card.openedAt
+    || (a.card.key < b.card.key ? -1 : a.card.key > b.card.key ? 1 : 0));
+  // 配额: 纯按时间优先 —— 直接取全序的 [offset, offset + limit), 不再按对话 (topRoom ?? room) 去重。
+  // 旧版第一轮「一个对话一个根」在有 duty 的对话数 > limit 时会把名额占满, 同对话其余根 (及子树) 全被裁;
+  // 现在最新的根/树优先入选, 同对话多根按各自树的最新时刻一起竞争 (子树随根整棵带出)。
+  // 取舍: 极活跃的单个对话可能连续占多席 —— 它确实是当下最新发生的; 更早的根/对话靠 offset 分页翻到。
+  const from = Math.max(0, Math.floor(offset) || 0);
+  const size = Math.max(0, Math.floor(limit) || 0);
+  const roots = sorted.slice(from, from + size);
   const shown = forest.flatMap(nodes);
   const counts = BLOCKERS.reduce((m, b) => ({ ...m, [b]: shown.filter((x) => x.card.blocker === b).length }), {} as Record<Blocker, number>);
   return { roots, total: sorted.length, counts };

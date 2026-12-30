@@ -1146,13 +1146,14 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       };
       const treeOn = url.searchParams.get("tree") === "1";
       const keys = (url.searchParams.get("keys") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-      const treeLimitParam = num("treeLimit");
+      const treeLimitParam = num("treeLimit"), treeOffsetParam = num("treeOffset");
       const board = buildDutyBoard(states, {
         since, ...(until !== undefined ? { until } : {}), ...(who ? { who } : {}),
         ...(url.searchParams.get("room") ? { room: url.searchParams.get("room")! } : {}),
         ...(url.searchParams.get("channel") ? { channel: url.searchParams.get("channel")! } : {}),
         ...(num("limit") !== undefined ? { limit: num("limit")! } : {}),
         ...(treeLimitParam !== undefined ? { treeLimit: treeLimitParam } : keys.length ? { treeLimit: 200 } : {}),
+        ...(treeOffsetParam !== undefined ? { treeOffset: treeOffsetParam } : {}),
         ...(treeOn ? { tree: true } : {}),
       }, { names: n, now, thresholds, known: (uid) => uids.has(uid) || !!f.names?.[uid] || memberUids.has(uid), channelOf: ch, channelName: (id) => n.roomLabel(channelBaseOf(id)),
         holderState: (uid) => live.get(uid), staleMs: STALE_MS, dmAnchorOf });

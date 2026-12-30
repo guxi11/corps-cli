@@ -77,9 +77,10 @@ export interface BoardQuery {
   channel?: string;
   /** 每列最多多少张 (总数另给)。 */
   limit?: number;
-  /** 要不要同时给进展树 (树不受 limit 约束, 但最多 treeLimit 棵)。 */
+  /** 要不要同时给进展树 (树不受 limit 约束; treeLimit 是每页根数, treeOffset 是起始下标, 按最新优先的全序分页)。 */
   tree?: boolean;
   treeLimit?: number;
+  treeOffset?: number;
 }
 
 export interface BoardColumnView { total: number; cards: BoardCard[] }
@@ -208,7 +209,7 @@ export const buildDutyBoard = (states: readonly RoomState[], q: BoardQuery, env:
   return {
     since, until: Number.isFinite(until) ? until : 0,
     columns: { overdue: column("overdue"), open: column("open"), done: column("done"), dropped: column("dropped"), stale: column("stale") },
-    ...(q.tree ? { tree: buildDutyTree(all.map((x) => x.card), (c) => mine.has(c), Math.max(1, Math.min(q.treeLimit ?? 60, 200)), treeTimeOf) } : {}),
+    ...(q.tree ? { tree: buildDutyTree(all.map((x) => x.card), (c) => mine.has(c), Math.max(1, Math.floor(q.treeLimit ?? 60) || 60), treeTimeOf, Math.max(0, Math.floor(q.treeOffset ?? 0) || 0)) } : {}),
   };
 };
 

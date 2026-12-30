@@ -792,9 +792,7 @@
     convsEl.querySelectorAll('[data-stale]').forEach(function (b) { b.onclick = function () { S.staleOpen = !S.staleOpen; convsEl._html = ''; renderList(); }; });
     convsEl.querySelectorAll('[data-tgmore]').forEach(function (b) { b.onclick = function () {
       if (TG.moreBusy || TG.busy) return;
-      TG.treeLimit = Math.min(TG_TREE_MAX, TG.treeLimit + TG_TREE_STEP);
-      TG.at = 0; TG.tryAt = 0; TG.moreBusy = true;
-      loadSideTree();
+      loadMoreTree();
       convsEl._html = '';
       renderList();   // 立刻显示「加载中」, 不等 1-2s 的回包
     }; });
@@ -843,9 +841,9 @@
   var TG_KEY = 'corps.role.listTreeFold', TG_MS = 15000, TG_LIVE_MS = 6000;
   var TG_CACHE_KEY = 'corps.role.listTreeCache.v1', TG_CACHE_MAX = 8;
   var TG_DETAIL_KEY = 'corps.role.listTreeDetail.v1', TG_DETAIL_MAX = 600, TG_LIVE_FRESH_MS = 120000;
-  var TG_ENRICH_N = 30, TG_TREE_STEP = 60, TG_TREE_MAX = 200;
+  var TG_ENRICH_N = 30, TG_TREE_STEP = 60;   // 分页拉取, 不再有 200 棵硬上限
   var TG = { data: null, total: 0, live: false, at: 0, tryAt: 0, win: null, since: undefined, busy: false, moreBusy: false, fold: {},
-    bucket: '', treeLimit: 60, lazy: false, detailBusy: {}, rows: {}, cards: {},
+    bucket: '', treeLimit: TG_TREE_STEP, lazy: false, detailBusy: {}, rows: {}, cards: {},
     cache: (function () { try { var o = JSON.parse(localStorage.getItem(TG_CACHE_KEY) || '{}'); return o && o.v === 1 && o.buckets && typeof o.buckets === 'object' ? o : { v: 1, buckets: {} }; } catch (e) { return { v: 1, buckets: {} }; } })(),
     detail: (function () { try { var o = JSON.parse(localStorage.getItem(TG_DETAIL_KEY) || '{}'); return o && o.v === 1 && o.map && typeof o.map === 'object' ? o : { v: 1, map: {} }; } catch (e) { return { v: 1, map: {} }; } })() };
   var tgSaveCache = function () {
@@ -906,7 +904,7 @@
     var snap = TG.cache.buckets[bucket];
     if (snap && tgValidTree(snap.tree)) {
       TG.data = snap.tree; TG.total = snap.tree.total || 0; TG.live = tgHasLive(snap.tree.roots);
-      TG.treeLimit = Math.max(TG_TREE_STEP, Math.min(snap.treeLimit || TG_TREE_STEP, TG_TREE_MAX));
+      TG.treeLimit = Math.max(TG_TREE_STEP, snap.treeLimit || TG_TREE_STEP);   // 已加载的根数 (可超过 200)
       TG.lazy = snap.lazy !== false;   // 缓存快照也要记住「服务端支持按需详情」: 否则 reload 后 15s 内点 31+ 行不会补
       TG.at = snap.at || 0;
       tgApplyDetail(TG.data);
@@ -920,7 +918,8 @@
     if (TG.busy || Date.now() - last < (TG.live ? TG_LIVE_MS : TG_MS)) return;
     TG.busy = true; TG.tryAt = Date.now();
     var limit = TG.treeLimit;
-    api('api/duties', { since: since, tree: '1', limit: 1, enrich: TG_ENRICH_N, treeLimit: limit }).then(function (r) {
+    // 刷新按「已加载的根数」整段重取首页 (treeOffset=0); 更早的根由 loadMoreTree 按 offset 追加。
+    api('api/duties', { since: since, tree: '1', limit: 1, enrich: TG_ENRICH_N, treeLimit: limit, treeOffset: 0 }).then(function (r) {
       TG.busy = false;
       if (TG.bucket !== bucket) return;   // 回包时已切范围: 丢弃旧范围结果
       if (!r || !r.ok || !r.tree) return;
@@ -937,6 +936,38 @@
       TG.busy = false;
       if (TG.moreBusy) { TG.moreBusy = false; renderList(); }
     });
+  };
+  // 加载更多: 按 offset 拉下一页 (每次 TG_TREE_STEP 棵), 追加到已加载的 roots 后面; 老 daemon 不认 treeOffset 会回第一页, 检测到重复就整页替换兜底。
+  var loadMoreTree = function () {
+    if (TG.moreBusy || TG.busy || !TG.data || !TG.data.roots) return;
+    if (TG.data.roots.length >= TG.total) return;
+    var bucket = TG.bucket, base = TG.data, off = base.roots.length;
+    TG.moreBusy = true; TG.tryAt = Date.now();
+    api('api/duties', { since: tgSince(), tree: '1', limit: 1, enrich: TG_ENRICH_N, treeLimit: TG_TREE_STEP, treeOffset: off }).then(function (r) {
+      if (TG.bucket !== bucket) return;
+      if (!r || !r.ok || !r.tree) { TG.moreBusy = false; renderList(); return; }
+      var got = r.tree.roots || [];
+      var have = {};
+      base.roots.forEach(function (n) { if (n && n.card) have[n.card.key] = 1; });
+      var fresh = got.filter(function (n) { return !(n && n.card && have[n.card.key]); });
+      if (got.length && !fresh.length) {
+        // 老 daemon 忽略 treeOffset: 回的是第一页 → 当作旧版「整树替换」兜底
+        TG.data = r.tree; TG.total = r.tree.total || 0;
+        TG.treeLimit = Math.max(TG.treeLimit, TG.data.roots.length);
+      } else {
+        TG.data = Object.assign({}, base, { roots: base.roots.concat(fresh), total: r.tree.total || base.total });
+        TG.total = TG.data.total;
+        TG.treeLimit = TG.data.roots.length;
+      }
+      TG.live = TG.live || tgHasLive(fresh);
+      TG.at = Date.now();
+      TG.moreBusy = false;
+      tgRecordTreeDetails(TG.data);
+      tgApplyDetail(TG.data);
+      TG.cache.buckets[bucket] = { at: TG.at, treeLimit: TG.treeLimit, lazy: TG.lazy, tree: TG.data };
+      tgSaveCache();
+      renderList();
+    }).catch(function () { TG.moreBusy = false; renderList(); });
   };
   // 一张卡是否还缺过程摘要 (服务端只补了前 30 张): 已取过且空的卡不再反复要; 开着的卡 60s 后允许重取 (live 会变)。
   var tgMissingDetail = function (c) {
@@ -964,8 +995,8 @@
     want = want.slice(0, 80);
     want.forEach(function (k) { TG.detailBusy[k] = 1; });
     var bucket = TG.bucket;
-    // 必须带同一口径的 since: 服务端按同样的树截断找这张卡, 不带 since 会换成全量树、目标卡落在 200 棵之外 → details 为空。
-    api('api/duties', { since: tgSince(), tree: '1', limit: 1, keys: want.join(','), enrich: TG_ENRICH_N, treeLimit: TG_TREE_MAX }).then(function (r) {
+    // treeLimit 用已加载的根数 (含分页追加进来的): 目标卡在已加载页内才找得到。
+    api('api/duties', { since: tgSince(), tree: '1', limit: 1, keys: want.join(','), enrich: TG_ENRICH_N, treeLimit: Math.max(TG_TREE_STEP, TG.treeLimit) }).then(function (r) {
       want.forEach(function (k) { delete TG.detailBusy[k]; });
       if (TG.bucket !== bucket) return;
       var got = {};
@@ -1536,13 +1567,11 @@
       keys.push(x.t.key);
     });
     var staleBar = showStale ? '<button type="button" class="tg-stale" data-stale="1" aria-expanded="' + !!S.staleOpen + '" title="' + esc(BK.stale[2]) + '">' + (S.staleOpen ? '▾' : '▸') + ' 陈年 <b>' + stale.length + '</b></button>' : '';
-    // 进展树只取最靠前的 N 棵 (服务端 treeLimit): 超出的不在这里, 说一句并给「加载更多」(每次多取 60 棵, 到 200 封顶)。
+    // 进展树按最新优先分页: 首屏取最靠前的 60 棵, 超出的给「加载更多」(每次按 offset 追下一页 60 棵, 不封顶)。
     var cut = TG.data && TG.total > TG.data.roots.length
-      ? (TG.data.roots.length < TG_TREE_MAX
-        ? (TG.moreBusy
-          ? '<div class="rv-foot tg-cut" aria-busy="true">进展树只取了最靠前的 ' + TG.data.roots.length + ' 棵 (共 ' + TG.total + ' 棵), 加载中…</div>'
-          : '<button type="button" class="rv-foot tg-cut" data-tgmore="1">进展树只取了最靠前的 ' + TG.data.roots.length + ' 棵 (共 ' + TG.total + ' 棵), 更早的不在这里 · 加载更多</button>')
-        : '<div class="rv-foot tg-cut">进展树只取了最靠前的 ' + TG.data.roots.length + ' 棵 (共 ' + TG.total + ' 棵), 更早的不在这里</div>')
+      ? (TG.moreBusy
+        ? '<div class="rv-foot tg-cut" aria-busy="true">进展树只取了最靠前的 ' + TG.data.roots.length + ' 棵 (共 ' + TG.total + ' 棵), 加载中…</div>'
+        : '<button type="button" class="rv-foot tg-cut" data-tgmore="1">进展树只取了最靠前的 ' + TG.data.roots.length + ' 棵 (共 ' + TG.total + ' 棵), 更早的不在这里 · 加载更多</button>')
       : '';
     var NONE = '<div class="rv-none">这个范围里没有对话 —— 换个状态筛选看看。</div>';
     var wrap = function (item) {

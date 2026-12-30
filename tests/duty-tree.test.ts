@@ -166,5 +166,38 @@ const idle: HolderState = { alive: true, busy: false };
   assert.equal(b.columns.open.cards.find((x) => x.msg === p.id)!.for, undefined);
 }
 
+// ── 配额按最新优先 (不再按对话去重): 同对话多根不被「一对话一根」挤掉; 分页 offset/limit 稳定、不重不漏 ──
+{
+  const mkCard = (msg: string, roomId: string, openedAt: number, blocker: Blocker = "idle"): BoardCard => ({
+    key: msg, msg, seq: 1, room: roomId, roomLabel: roomId, kind: "ask", column: "open",
+    asker: A, askerName: "a", holder: B, holderName: "b", summary: msg, blocker, openedAt,
+  });
+  // 300 个对话各 1 根 + 最近对话 chat:hot 有 5 条同刻的根: limit=10 时 hot 的 5 条全在 (旧版只留 1 条)
+  const base = Array.from({ length: 300 }, (_, i) => mkCard("c" + i, "chat:r" + i, 1));
+  const hot = [0, 1, 2, 3, 4].map((i) => mkCard("hot" + i, "chat:hot", 2));
+  const timeOf = (c: BoardCard) => (c.room === "chat:hot" ? 1000 : 1000 - Number(c.room.slice(6)) - 1);
+  const p0 = buildDutyTree(base.concat(hot), () => true, 10, timeOf, 0);
+  assert.equal(p0.total, 305, "total 是全部根数, 不受 limit 影响");
+  assert.deepEqual(p0.roots.map((r) => r.card.msg).slice(0, 5), ["hot0", "hot1", "hot2", "hot3", "hot4"], "最新的 5 条同对话根全在, 排最前");
+  assert.deepEqual(p0.roots.map((r) => r.card.msg).slice(5), ["c0", "c1", "c2", "c3", "c4"], "其余名额按时间给最新的其它对话");
+  const p1 = buildDutyTree(base.concat(hot), () => true, 10, timeOf, 10);
+  assert.deepEqual(p1.roots.map((r) => r.card.msg), ["c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12", "c13", "c14"], "翻页取到后续");
+  // 逐页翻完: 总数对上、不重不漏
+  const seen: string[] = [];
+  for (let off = 0; off < p0.total; off += 60) buildDutyTree(base.concat(hot), () => true, 60, timeOf, off).roots.forEach((r) => seen.push(r.card.msg));
+  assert.equal(seen.length, 305); assert.equal(new Set(seen).size, 305, "翻页无重复");
+  // 场景回归: 250 个对话 > limit 200, 最新对话 11 条同根都要看得见
+  const many = Array.from({ length: 250 }, (_, i) => mkCard("m" + i, "chat:m" + i, 1));
+  const manyHot = Array.from({ length: 11 }, (_, i) => mkCard("mh" + i, "chat:hot", 2));
+  const t200 = buildDutyTree(many.concat(manyHot), () => true, 200, (c) => (c.room === "chat:hot" ? 9999 : 100 + Number(c.room.slice(6))), 0);
+  assert.equal(t200.roots.length, 200);
+  assert.equal(t200.roots.filter((r) => r.card.room === "chat:hot").length, 11, "同对话 11 条根全部保留");
+  // 同刻同 blocker 同 openedAt: 按 key 定序稳定, 相邻页不重不漏
+  const tie = ["k1", "k2", "k3", "k4", "k5"].map((k) => mkCard(k, "chat:tie", 1));
+  const q0 = buildDutyTree(tie, () => true, 2, () => 5, 0), q1 = buildDutyTree(tie, () => true, 2, () => 5, 2);
+  assert.deepEqual(q0.roots.map((r) => r.card.msg), ["k1", "k2"]);
+  assert.deepEqual(q1.roots.map((r) => r.card.msg), ["k3", "k4"], "分页稳定不重");
+}
+
 const _typecheck: Blocker = "idle"; void _typecheck;
 console.log("duty-tree.test.ts: ok");

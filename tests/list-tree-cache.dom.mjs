@@ -69,7 +69,7 @@ const server = createServer((req, res) => {
   if (u.pathname === "/api/search") return json({ ok: true, q: "", rooms: [], members: [], msgs: [], msgTotal: 0 });
   if (u.pathname === "/api/duties") {
     const keys = (u.searchParams.get("keys") || "").split(",").filter(Boolean);
-    const rec = { keys, enrich: u.searchParams.get("enrich"), treeLimit: u.searchParams.get("treeLimit"), q: decodeURIComponent(u.search.slice(1)) };
+    const rec = { keys, enrich: u.searchParams.get("enrich"), treeLimit: u.searchParams.get("treeLimit"), treeOffset: u.searchParams.get("treeOffset"), q: decodeURIComponent(u.search.slice(1)) };
     reqs.push(rec);
     const reply = () => {
       if (keys.length) {
@@ -77,8 +77,9 @@ const server = createServer((req, res) => {
         for (const k of keys) details[k] = { dg: "按需详情:" + k };
         return json({ ok: true, at: Date.now(), details });
       }
-      const lim = Math.max(1, Math.min(Number(u.searchParams.get("treeLimit")) || 60, 200));
-      const roots = Array.from({ length: Math.min(N, lim) }, (_, i) => nodeOf(i));
+      const lim = Math.max(1, Math.floor(Number(u.searchParams.get("treeLimit")) || 60));
+      const off = Math.max(0, Math.floor(Number(u.searchParams.get("treeOffset")) || 0));
+      const roots = Array.from({ length: Math.max(0, Math.min(N, off + lim) - off) }, (_, i) => nodeOf(off + i));
       return json({ ok: true, at: Date.now(), tree: { roots, total: N, counts: {} }, columns: { overdue: { total: 0, cards: [] }, open: { total: 0, cards: [] }, done: { total: 0, cards: [] }, dropped: { total: 0, cards: [] }, stale: { total: 0, cards: [] } }, enriched: Math.min(30, roots.length), loaded: N, archived: 0 });
     };
     return dutiesDelay ? setTimeout(reply, dutiesDelay) : reply();
@@ -99,6 +100,7 @@ try {
   assert.ok(first, "发了树请求");
   assert.equal(first.enrich, "30", "初始请求带 enrich=30");
   assert.equal(first.treeLimit, "60", "初始 treeLimit=60");
+  assert.equal(first.treeOffset, "0", "初始 treeOffset=0");
   assert.equal(await page.locator(".tg-cut[data-tgmore]").count(), 1, "有「加载更多」");
   assert.ok(await page.evaluate(() => !!localStorage.getItem("corps.role.listTreeCache.v1")), "树快照落本地缓存");
   // 样式: 不带头浏览器原生按钮边框底色
@@ -108,14 +110,14 @@ try {
   assert.equal(cutCss.bw, 0, "加载更多无默认边框");
   assert.equal(cutCss.cursor, "pointer", "加载更多可点");
 
-  // 加载更多: treeLimit 60 → 120, 65 棵全部出现; 等待回包期间立刻显示「加载中…」
+  // 加载更多: 按 offset 取下一页 (treeOffset=60, treeLimit=60), 追加后 65 棵全部出现; 等待回包期间立刻显示「加载中…」
   dutiesDelay = 400;
   await page.locator(".tg-cut[data-tgmore]").click();
   await page.waitForTimeout(80);
   assert.match(await page.locator(".tg-cut").innerText(), /加载中/, "点加载更多立即有进行中提示");
   await page.waitForFunction(() => document.querySelectorAll(".ci.top").length === 65, null, { timeout: 10000 });
   dutiesDelay = 0;
-  assert.ok(reqs.some((r) => r.treeLimit === "120"), "加载更多带 treeLimit=120");
+  assert.ok(reqs.some((r) => r.treeOffset === "60" && r.treeLimit === "60"), "加载更多按 offset 翻页: " + JSON.stringify(reqs.map((r) => [r.treeOffset, r.treeLimit])));
 
   // 第 65 张卡 (c64) 首屏没带 dg: 点开时按 keys 按需补
   const before = reqs.filter((r) => r.keys.length).length;
