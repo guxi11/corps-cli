@@ -36,7 +36,8 @@
   --st-ok-bg: color-mix(in srgb, var(--st-ok) 10%, #fff);
   --st-bad-bg: color-mix(in srgb, var(--st-bad) 10%, #fff);
   --st-off-bg: color-mix(in srgb, var(--st-off) 10%, #fff);
-  --rail: #c9d1db;    /* 列表树线 */
+  --rail: #c9d1db;    /* 树线 (左栏对话列表 + 右栏依赖树共用) */
+  --tr-w: 1.5px; --tr-step: 24px;   /* 树线宽 / 每层缩进 (同上两处共用) */
   /* 字号 / 圆角 */
   --fs-body: 14px; --fs-sub: 12.5px; --fs-meta: 12px;
   --r-chip: 6px; --r-card: 10px;
@@ -1192,9 +1193,9 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .tg > h2 { margin-top: 6px }
 .rv-list .ci { margin-bottom: 0; padding-top: 9px; padding-bottom: 9px }
 .rv-list .tg:has(.ci.kid) { margin: 4px 0 }
-.rv-list .ci.kid { --pl: calc(38px + (var(--lv, 1) - 1) * 24px); padding-left: var(--pl) }   /* --pl = 行的左内边距: 未读角标 (.ub) 跟着头像走, 别再写死 10px */
+.rv-list .ci.kid { --pl: calc(38px + (var(--lv, 1) - 1) * var(--tr-step)); padding-left: var(--pl) }   /* --pl = 行的左内边距: 未读角标 (.ub) 跟着头像走, 别再写死 10px */
 .ci .tr { position: absolute; inset: 0; pointer-events: none }
-.ci .tr .g { position: absolute; top: 0; bottom: 0; left: calc(28px + var(--j, 0) * 24px - 0.75px); width: 1.5px; background: var(--rail) }
+.ci .tr .g { position: absolute; top: 0; bottom: 0; left: calc(28px + var(--j, 0) * var(--tr-step) - 0.75px); width: var(--tr-w); background: var(--rail) }
 .ci .tr .g.own:not(.f) { bottom: 50%; width: 8px; background: none; border: solid var(--rail); border-width: 0 0 1.5px 1.5px; border-radius: 0 0 0 6px; box-sizing: border-box }
 .ci .tr .g.stub { top: calc(50% + var(--avh) + 1px) }
 .ci .tr .g.own.f::after { content: ''; position: absolute; left: 0; top: 50%; width: 8px; height: 1.5px; background: var(--rail) }
@@ -1494,9 +1495,14 @@ button.du-pill { cursor: pointer }
 .dag-seg button.on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line) }
 .dg { display: flex; flex-direction: column; gap: 10px; min-width: 0 }
 .dg-i { display: flex; flex-direction: column; gap: 4px; min-width: 0 }
-.dg-k { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 2px 0 0 7px; padding-left: 10px; border-left: 1.5px solid var(--line) }
-.dg-k > .dg-i { position: relative }
-.dg-k > .dg-i::before { content: ""; position: absolute; left: -10px; top: 17px; width: 8px; border-top: 1.5px solid var(--line) }
+/* 缩进连线与左栏对话列表 (.ci .tr) 同一套语言: 同色 --rail / 同宽 --tr-w / 同缩进 --tr-step / 同圆角拐角 (┗ 末子, ├ 非末子)。
+   每个子卡自带两段线: ::before = 从父卡底画到本卡标题行的拐角 (末子到此收尾), ::after = 非末子的竖线续到下一兄弟; 兄弟间 6px 缝由 top:-6px / bottom:-6px 补齐, 竖线不断。
+   --ey = 拐角到卡顶的距离 (卡: 标题行中线; 「看不到的上层」占位: 单行文字中线)。 */
+.dg-k { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 2px 0 0 calc(var(--tr-step) / 2); padding-left: calc(var(--tr-step) / 2) }
+.dg-k > .dg-i { position: relative; --ey: 17px }
+.dg-k > .dg-i:has(> .dg-gh) { --ey: 8px }
+.dg-k > .dg-i::before { content: ""; position: absolute; left: calc(var(--tr-step) / -2); top: -6px; width: calc(var(--tr-step) / 2 - 2px); height: calc(var(--ey) + 6px); box-sizing: border-box; border: solid var(--rail); border-width: 0 0 var(--tr-w) var(--tr-w); border-radius: 0 0 0 6px }
+.dg-k > .dg-i:not(:last-child)::after { content: ""; position: absolute; left: calc(var(--tr-step) / -2); top: var(--ey); bottom: -6px; border-left: var(--tr-w) solid var(--rail) }
 .dg-from { margin: 0 2px; font-size: 11px; line-height: 15px; color: var(--faint) }
 .dg-from b { font-weight: 600; color: var(--mute) }
 .dg-gh { margin: 0 2px; font-size: 11.5px; line-height: 16px; color: var(--faint) }
