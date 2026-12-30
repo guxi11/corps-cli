@@ -2494,7 +2494,8 @@
   var factGraph = function (facts) {
     var keyOf = {};
     facts.forEach(function (f) { keyOf[f.msg] = f.key || f.msg; });
-    return { after: [], total: facts.length, nodes: facts.map(function (f) {
+    // 老 daemon 回落: 与服务端 dutyGraphOf 同一规则 (新的在上), dagHTML 按数组顺序画。
+    return { after: [], total: facts.length, nodes: facts.slice().sort(function (a, b) { return (b.at || 0) - (a.at || 0) || (b.seq || 0) - (a.seq || 0); }).map(function (f) {
       var n = { id: f.key || f.msg, msg: f.msg, room: D.roomId, roomLabel: '', title: f.title || f.summary, kind: f.kind, at: f.at, open: true, ball: f.ball || null, late: !!f.late,
         holder: f.holderName || '', holderWho: f.holder || null, asker: f.askerName || '', askerWho: f.asker || { kind: 'system', id: '' }, focus: true };
       if (f['for'] && f['for'] !== f.msg && keyOf[f['for']]) n.parent = keyOf[f['for']];
@@ -2671,9 +2672,8 @@
     var all = (g.nodes || []).filter(function (n) { return !n.ghost; }), open = all.filter(function (n) { return n.open; });
     var nodes = dagVisible(g, S.dagF), byId = {}, kids = {}, roots = [], pre = {}, seen = {};
     nodes.forEach(function (n) { byId[n.id] = n; kids[n.id] = []; });
-    var byAt = function (a, b) { return a.at - b.at; };
+    // 根 / 兄弟的顺序 = g.nodes 的数组顺序 (服务端 dutyGraphOf 已排好: 新的在上), 这里不再排。
     nodes.forEach(function (n) { if (n.parent && byId[n.parent]) kids[n.parent].push(n); else roots.push(n); });
-    roots.sort(byAt); nodes.forEach(function (n) { kids[n.id].sort(byAt); });
     // 前置: 已经是它的子卡的不再重复列
     (g.after || []).forEach(function (e) {
       var a = byId[e.from], b = byId[e.to];

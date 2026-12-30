@@ -1626,12 +1626,13 @@ try {
     // 服务端 graph (room 模式依赖树): 开着 4 条 (.9 是 .8 的子件, .3 的派活人在室外 = 一张 ctx 上下文卡) + 已关 2 条 (done / passed, 带关账行)。
     const gn = (msg, o) => ({ id: msg + "@x", msg, room: G, roomLabel: "g", title: msg, kind: "task", at: T0, open: true, holder: "bob", holderWho: who("wizard", B), asker: "alice", askerWho: who("wizard", A), focus: true, ...o });
     globalThis.__roomGraph = { total: 6, after: [], nodes: [
+      // 数组顺序 = 服务端 dutyGraphOf 的输出顺序: 开账时间降序 (新的在上); 前端按它分根 / 分兄弟, 不再另排 (见 ②c)。
       gn("aa000001.7", { title: "要不要发版", kind: "ask", at: T0 + 6000, holder: "张三", holderWho: U1, ball: { who: U1, name: "张三" } }),
-      gn("aa000001.8", { title: "整理日志", at: Date.now() - 2 * 3600000, late: true }),
-      gn("aa000001.9", { title: "慢活", at: Date.now() - 3 * 3600000, parent: "aa000001.8@x" }),
       gn("aa000001.3", { title: "查一下配置", at: T0 + 3000, asker: "carol", askerWho: who("wizard", "w" + "3".padStart(12, "0")), focus: undefined, ctx: true }),
       gn("k-ok", { msg: "aa000001.3", title: "查一下配置 (旧)", at: T0 + 1000, open: false, status: "done", closedAt: T0 + 4000, closeMsg: "aa000001.4" }),
       gn("k-pass", { msg: "aa000001.1", title: "谁来搭把手", at: T0, open: false, status: "passed", closedAt: T0 + 2000, closeMsg: "aa000001.2", asker: "张三", askerWho: U1, holder: "alice", holderWho: who("wizard", A) }),
+      gn("aa000001.8", { title: "整理日志", at: Date.now() - 2 * 3600000, late: true }),
+      gn("aa000001.9", { title: "慢活", at: Date.now() - 3 * 3600000, parent: "aa000001.8@x" }),
     ] };
     const pg = await browser.newPage({ viewport: { width: 1300, height: 800 } });
     await pg.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
@@ -1644,14 +1645,18 @@ try {
     assert.equal(await pg.evaluate(() => document.querySelectorAll("#gside section").length), 0, "右栏不用 <section>: 页面共用样式给 section 白底 + 边框 (detail-render), 会把每段框成一张卡");
     assert.equal(await pg.evaluate(() => document.querySelectorAll("#gside .du-list").length), 0, "没有第二套平铺卡 (du-list): room 模式与成员模式同一棵树");
     const order = await pg.evaluate(() => [...document.querySelectorAll("#cx-duties .du-card")].map((c) => [c.getAttribute("data-du-card"), c.querySelector(".du-pill").getAttribute("data-du"), c.querySelector(".du-w").textContent, !!c.closest(".dg-k")]));
-    assert.deepEqual(order, [["aa000001.8", "late", "逾期", false], ["aa000001.9", "doing", "进行中", true], ["aa000001.3", "doing", "进行中", false], ["aa000001.7", "wait", "等你", false]],
-      "未完成: 根按时间 (.8 → .3 → .7), .9 缩进在 .8 下; 逾期只认服务端 late: " + JSON.stringify(order));
+    assert.deepEqual(order, [["aa000001.7", "wait", "等你", false], ["aa000001.3", "doing", "进行中", false], ["aa000001.8", "late", "逾期", false], ["aa000001.9", "doing", "进行中", true]],
+      "未完成: 根新的在上 (.7 → .3 → .8), .9 缩进在 .8 下; 逾期只认服务端 late: " + JSON.stringify(order));
     assert.equal(await pg.evaluate(() => document.querySelectorAll("#cx-duties .dg-i.ctx").length), 1, "室外上下文 (ctx) 画淡: 一张");
     // ② 点卡 = 消息流滚到那条 ask 并高亮; 切到「全部」后已关的出现, 带「交代」跳到关账行。
     await pg.click('#cx-duties .du-card[data-du-card="aa000001.3"] .du-main');
     await pg.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.3"].hit'), null, { timeout: 5000 });
     assert.equal(await pg.evaluate(() => document.querySelectorAll('#cx-duties .du-pill[data-du="ok"], #cx-duties .du-pill[data-du="passed"]').length), 0, "已交代默认不画 (筛选 = 未完成)");
     await pg.click('#cx-duties [data-dagf="all"]');
+    // ②c 排序只在服务端 (dutyGraphOf): 「全部」筛选下根仍新的在上 (已关的按它们在数组里的位置插入), 缩进不变 (.9 仍在 .8 下)。
+    const allRoots = await pg.evaluate(() => [...document.querySelectorAll("#cx-duties .dg > .dg-i > .du-card")].map((c) => c.getAttribute("data-du-card")));
+    assert.deepEqual(allRoots, ["aa000001.7", "aa000001.3", "aa000001.3", "aa000001.1", "aa000001.8"], "全部: 根新的在上: " + JSON.stringify(allRoots));
+    assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll("#cx-duties .dg-k > .dg-i > .du-card")].map((c) => c.getAttribute("data-du-card"))), ["aa000001.9"], "缩进不变: .9 仍在 .8 的 dg-k 下");
     const passedCard = await pg.evaluate(() => { const p = document.querySelector('#cx-duties .du-pill[data-du="passed"]'); return p ? { w: p.querySelector(".du-w").textContent, col: getComputedStyle(p).color, ok: getComputedStyle(document.querySelector('#cx-duties .du-pill[data-du="ok"]')).color } : null; });
     assert.ok(passedCard && passedCard.w === "无需答复" && passedCard.col !== passedCard.ok, "passed 单列: 词「无需答复」, 颜色与已交代不同 (灰): " + JSON.stringify(passedCard));
     await pg.click('#cx-duties .du-go[data-jump-msg="aa000001.4"]');

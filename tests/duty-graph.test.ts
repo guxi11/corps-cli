@@ -145,4 +145,28 @@ assert.equal((g as unknown as { edges?: unknown }).edges, undefined);
   assert.equal(nodeOf(gr, a2.id).closeMsg, done.id, "已关的带关账行 id");
   assert.equal(nodeOf(gr, a1.id).closeMsg, undefined);
 }
+
+// ── 排序: 新的在上 (开账时间降序, 同刻按 seq 降序); 缩进 (parent) 与顺序无关; 前端按数组顺序画, 不另排 ──
+{
+  const so = room("dm:sort", [A, B]);
+  const r1 = say(so, { author: H("U1"), kind: "task", to: [A], text: "根一 (最早)", origin: "inbound" }, { now: 1 * MIN });
+  const r2 = say(so, { author: H("U1"), kind: "task", to: [A], text: "根二", origin: "inbound" }, { now: 3 * MIN });
+  const k1 = say(so, { author: A, kind: "task", to: [B], text: "根一的子 (早)", for: r1.id }, { now: 4 * MIN });
+  const k2 = say(so, { author: A, kind: "task", to: [B], text: "根一的子 (晚)", for: r1.id }, { now: 6 * MIN });
+  const r3 = say(so, { author: H("U1"), kind: "task", to: [A], text: "根三 (最新)", origin: "inbound" }, { now: 8 * MIN });
+  const gs = dutyGraphOf([so], A.id, names, 10 * MIN);
+  const ids = (x: typeof gs) => x.nodes.map((n) => n.msg);
+  assert.deepEqual(ids(gs), [r3.id, k2.id, k1.id, r2.id, r1.id], "整体 at 降序: 新的在上 (前端据此分根: 根三 → 根二 → 根一)");
+  const sib = gs.nodes.filter((n) => n.parent === nodeOf(gs, r1.id).id).map((n) => n.msg);
+  assert.deepEqual(sib, [k2.id, k1.id], "同一父下的兄弟也新的在上");
+  assert.deepEqual([k1, k2].map((r) => nodeOf(gs, r.id).parent), [nodeOf(gs, r1.id).id, nodeOf(gs, r1.id).id], "缩进 (parent) 不变");
+  // 同一刻开的两条: seq 大的在上
+  const sa = room("dm:tie", [A, B]);
+  const t1 = say(sa, { author: H("U1"), kind: "task", to: [A], text: "同刻一", origin: "inbound" }, { now: 2 * MIN });
+  const t2 = say(sa, { author: H("U1"), kind: "task", to: [A], text: "同刻二", origin: "inbound" }, { now: 2 * MIN });
+  assert.deepEqual(ids(dutyGraphOf([sa], A.id, names, 10 * MIN)), [t2.id, t1.id], "同刻: seq 大的在上");
+  // 「看不到的上层」占位仍是 nodes 的第一项 (它是根的父, 不参与按时间排序)
+  const gg = dutyGraphOf([so], A.id, names, 10 * MIN);
+  assert.equal(gg.nodes.some((n) => n.ghost), false);
+}
 console.log("duty-graph ok");

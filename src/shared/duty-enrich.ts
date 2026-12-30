@@ -105,7 +105,7 @@ export interface DebtItem { msg: string; room: string; roomLabel: string; title:
 export interface Debts { owes: DebtItem[]; owesTotal: number; owed: DebtItem[]; owedTotal: number }
 export const DEBT_MAX = 6;
 
-/** 这个 wizard 此刻开着的账: 它欠别人的 (它是处理人) 与别人欠它的 (它是提问方); 最老的在前, 各截 DEBT_MAX 条。 */
+/** 这个 wizard 此刻开着的账: 它欠别人的 (它是处理人) 与别人欠它的 (它是提问方); 各截最老的 DEBT_MAX 条, 展示新的在上。 */
 export const debtsOf = (states: readonly RoomState[], uid: string, n: RenderNames, late?: (s: RoomState) => LateOf): Debts => {
   const me = { kind: "wizard" as const, id: uid };
   const all = states.flatMap((s) => [...s.duties.values()]
@@ -130,6 +130,7 @@ export const debtsOf = (states: readonly RoomState[], uid: string, n: RenderName
       ...(other ? { otherWho: { kind: other.kind, id: other.id } } : {}),
     };
   };
+  // 选哪几条 (DEBT_MAX 封顶) 仍按最老优先 (最久没交代的不被挤掉); 展示顺序与依赖树一致, 新的在上。
   const byAge = (a: DebtItem, b: DebtItem): number => a.at - b.at;
   // 自派步骤 (plan 的一步 = 开给自己的 duty) 没有「别人欠我」: 不进 owed; 它挂在我持有的根 duty 下 (for) 时
   // 折叠进那一条的 ↓依赖 里, 不再单列一张账卡 —— 7 步计划不该把名片刷成 7 张。
@@ -140,5 +141,5 @@ export const debtsOf = (states: readonly RoomState[], uid: string, n: RenderName
   };
   const owes = all.filter((x) => x.holder && sameWho(x.holder, me) && !foldedUnderRoot(x)).map((x) => item(x, x.d.asker)).sort(byAge);
   const owed = all.filter((x) => sameWho(x.d.asker, me) && !selfStep(x)).map((x) => item(x, x.holder)).sort(byAge);
-  return { owes: owes.slice(0, DEBT_MAX), owesTotal: owes.length, owed: owed.slice(0, DEBT_MAX), owedTotal: owed.length };
+  return { owes: owes.slice(0, DEBT_MAX).reverse(), owesTotal: owes.length, owed: owed.slice(0, DEBT_MAX).reverse(), owedTotal: owed.length };
 };

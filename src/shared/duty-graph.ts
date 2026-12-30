@@ -109,7 +109,8 @@ export const dutyGraphOf = (states: readonly RoomState[], uid: string, n: Render
       ...(focus ? { focus: true as const } : scopeRooms || !sameWho(x.d.asker, me) ? { ctx: true as const } : {}),
     };
   };
-  const real = order.filter((k) => keep.has(k)).map((k) => node(byKey.get(k)!)).sort((a, b) => a.at - b.at);
+  // 排序只在这一处: 新的在上 (开账时间降序, 同刻按消息 seq 降序)。前端 dagHTML 按数组顺序分根 / 分兄弟, 不再另排, 所以「根」「同一父下的兄弟」「未完成 / 全部」两种筛选下都是这个顺序; 缩进 (parent) 与顺序无关。
+  const real = order.filter((k) => keep.has(k)).map((k) => byKey.get(k)!).sort((a, b) => b.d.at - a.d.at || b.d.seq - a.d.seq).map(node);
   const ghosts: GraphNode[] = [...ghostIds].map((id) => ({
     id, msg: id.slice(GHOST.length), room: "", roomLabel: "", title: GHOST_TITLE, kind: "ask", at: 0, open: false,
     holder: "", asker: "", askerWho: { kind: "system", id: "" }, ghost: true as const, ctx: true as const,
