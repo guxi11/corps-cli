@@ -482,7 +482,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
     {
       title: "Open or manage a room",
       description: tool === "room_open" ? "已改名 room (开 / 管理 room)。" :
-        "开 / 管理 room。不给 `room` = 开一个 `adhoc:…` 临时 room 并把 `with` 里的人拉进来 (你按 ord=1 入座, 是这个 room 的 host)。多步的活默认开一个跟进 room 把事情关在里面 —— 只有需要人和执行者直接对话时, 才把人拉进主 room。room 没有绑定传输, 消息只在 rolepage 可见。**开 room 请起个名字** (`title`): 写这个 room 在干什么, rolepage 的关系图 / 列表上就显示它; 不给则只显示成员名 (`A·B·C`)。\n" +
+        "开 / 管理 room。不给 `room` = 开一个 `adhoc:…` 临时 room 并把 `with` 里的人拉进来 (你按 ord=1 入座, 是这个 room 的 host)。多步的活默认开一个跟进 room 把事情关在里面 —— 只有需要人和执行者直接对话时, 才把人拉进主 room。room 没有绑定传输, 消息只在 rolepage 可见。**开 room 请起个名字** (`title`): 写这个 room 在干什么, rolepage 的列表上就显示它; 不给则只显示成员名 (`A·B·C`)。\n" +
         "给 `room` = 管理一个已有 room (拉人 / 申请加入 / 起名 / 发公告都在这里): **起名 / 发公告 = `room({room, title, notice})`**; `with` 拉人进来 (host / 人 / 拉自己直属的子成员时立即入座; 其余转成一条 join-req 等 host 批); `with` 写**你自己** = 申请加入 (`reason` 给 host 看; 批准前你在那里说的话落不成行); `title` 改显示名 (`\"\"` 清掉; 只是别名, 不参与寻址; 本 room 的成员都能改) · `notice` 设群公告 (一句话, 所有成员一直看得到; `\"\"` 清除; 只有 host 能改)。",
       inputSchema: currentAddressSchema({
         room: z.string().optional().describe("要改的已有 room (" + ROOM_DOC + ")。省略 = 开新的 adhoc room。"),

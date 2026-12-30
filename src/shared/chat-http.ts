@@ -969,7 +969,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     });
   };
 
-  /** 关系图: room 二部图 + 家谱图层。 */
+  /** /api/world: rolepage 的 room / 成员 / 名册快照。 */
   const world: SimpleHandler = withTicket((ticket, url, res) => {
     void rawFacts(ticket).then((raw) => {
       const records = listRecent(ticket);

@@ -407,7 +407,7 @@ spawn/clone 的 parent 始终是调用者；跨 cwd/chat 创建、从其他成�
 - **turn 的 `channel`**：每一轮 turn 记录仍带一个 `channel`——这一轮的输入是在哪个聊天说的（`""` = 成员之间的私聊轮）。它只用来给 rolepage 归档，以及让服务于这一轮的后续注入（审批恢复、交接简报）沿用同一个频道；它不再决定任何回复发到哪儿。
 - **迁移**：`cli/migrate-rooms.ts` 经 `shared/room-migrate.ts` 把旧的路由账 / 聊天记录折成账本行，幂等（消息行带确定键 `mig:<sha8>`，结构行从现有状态判定，第二次跑必定 0 行），源文件只读；旧 `routes.jsonl` 只由 `shared/legacy-routes.ts` 只读折叠，不参与运行时。
 
-**频道（topic）**是企微的另一种传输：`daemon/channel.ts` 在 SDK 丢掉 `topic_event` 之前接住「频道里 @ 了机器人」，翻成普通文本交给 inbound。**每个帖子一个 room**（id = `topic:<topic_id>/<post_id>`，从帖子的第一条事件起就是自己的 room，`shared/topic-room.ts`），频道本身**没有 room**，只绑一个 host 身份：`wrc.channel.steward.<topic_id>` 是领主，每个帖子 room 坐这个领主在本 room 的分身（不预起 pane，首次唤醒冷启动）。入站解析顺序（`topicRoomOf`）：bind > 已存在的 topic room > 旧 `chat:<opk>` 帖子 room > 配对反查 > 新 id；旧帖子 room 照用、旧频道 room 成只读存档，不改写任何账本。出站一律评论回根帖；成员想在频道开新帖，`chat_say` 到 `chat:<topic_id>`（须是频道 host 分身或存档频道 room 成员，拿到 `post_id` 才开新 room）。perceptron 每个频道共享一个（`chat:<topic_id>#monitor`），入座该频道所有帖子 room（见下）。群源的 `room_bind` / `room_unbind`（已摘牌，别名期仍可调）仍可把一个群并进已有 room，帖子不能绑；早先的首触判定、`room_fork` 与 `rooms.binding.decideTimeoutMin` 已删除（旧键忽略，启动时 warn）。关系图把同一个频道的 room 框起来，标题带领主冠 + 领主名。`channel-store.ts` 为每个频道存一份有界的本地缓存（`wrc.channel.history.*`），`room_read` 读频道 id（原 `read_channel`）先读缓存、不够再回填 / 搜索；帖子里的图片与内嵌文件也会随消息收进来。
+**频道（topic）**是企微的另一种传输：`daemon/channel.ts` 在 SDK 丢掉 `topic_event` 之前接住「频道里 @ 了机器人」，翻成普通文本交给 inbound。**每个帖子一个 room**（id = `topic:<topic_id>/<post_id>`，从帖子的第一条事件起就是自己的 room，`shared/topic-room.ts`），频道本身**没有 room**，只绑一个 host 身份：`wrc.channel.steward.<topic_id>` 是领主，每个帖子 room 坐这个领主在本 room 的分身（不预起 pane，首次唤醒冷启动）。入站解析顺序（`topicRoomOf`）：bind > 已存在的 topic room > 旧 `chat:<opk>` 帖子 room > 配对反查 > 新 id；旧帖子 room 照用、旧频道 room 成只读存档，不改写任何账本。出站一律评论回根帖；成员想在频道开新帖，`chat_say` 到 `chat:<topic_id>`（须是频道 host 分身或存档频道 room 成员，拿到 `post_id` 才开新 room）。perceptron 每个频道共享一个（`chat:<topic_id>#monitor`），入座该频道所有帖子 room（见下）。群源的 `room_bind` / `room_unbind`（已摘牌，别名期仍可调）仍可把一个群并进已有 room，帖子不能绑；早先的首触判定、`room_fork` 与 `rooms.binding.decideTimeoutMin` 已删除（旧键忽略，启动时 warn）。`channel-store.ts` 为每个频道存一份有界的本地缓存（`wrc.channel.history.*`），`room_read` 读频道 id（原 `read_channel`）先读缓存、不够再回填 / 搜索；帖子里的图片与内嵌文件也会随消息收进来。
 
 #### perceptron：谁该回应没点名的人话
 
@@ -487,9 +487,9 @@ flowchart LR
 
 - **role**：成员就是它的 target key；人是 `human:<userid>`（不用 `user:<id>`——那正是「与这个人的单聊」里默认成员的 target，字面相同会变成自己对自己说）；定时任务是 `task:<id>`，只发不收，不能切成视角。
 - **发话方**：同伴（`from.kind=peer`）/ 定时任务（`task`）/ 人（`speaker`；老记录没有就记作「人」）。
-- **侧栏**：群聊与单聊；群下展开成对子项（当前 role 与群里另一个 role 在这个群里的往来），「往来 / 全部」开关切到全部时再列出群里与它无往来的 role（淡色，点开是那个 role 在群里的全部记录）。侧栏可切成**关系图**：一棵树把家谱与对话画在一起，卡片就是会话项——排序、时刻、预览、未读、选中、忙闲共用同一份实现（`glanceOfTalk` / `convWindowOf` / `theirsOf`），改一边就是改两边。
-- **两个独立视角**：**页面视角** `role`（名片、侧栏、标题、关系图中心）只由点头像、名字及其装饰切；**详情视角** `viewpoint`（URL 参数）只管详情区里谁靠右，由点卡片 / 会话项的其余地方、移交行、各种提示行以及气泡对面的空白设。详情区里的任何一行都不切页面视角——否则读着读着整页就换了主人。
-- **未读**：会话项右边的红点只数**点开这一项看得到的**——服务端 `pendingOf` 按窗口、看的 role 与开口水位算出带消息 id 的可能未读，客户端减去已上屏的。名字旁的他人未读是**切到那个 role 之后它看得到的全部未读**（服务端 `unreadByRole` 按页面未读基线给每个 role 一份与侧栏同口径的账，随摘要下发 `peerUnread`）。已读全局只一份 `SEEN`（消息 id → 上屏时刻），片段在可见详情区上屏才记，与哪个视角、侧栏还是关系图无关，记下即两边重画。
+- **侧栏**：群聊与单聊；群下展开成对子项（当前 role 与群里另一个 role 在这个群里的往来），「往来 / 全部」开关切到全部时再列出群里与它无往来的 role（淡色，点开是那个 role 在群里的全部记录）。卡片就是会话项——排序、时刻、预览、未读、选中、忙闲共用同一份实现（`glanceOfTalk` / `convWindowOf` / `theirsOf`），改一边就是改两边。
+- **两个独立视角**：**页面视角** `role`（名片、侧栏、标题、当前视角）只由点头像、名字及其装饰切；**详情视角** `viewpoint`（URL 参数）只管详情区里谁靠右，由点卡片 / 会话项的其余地方、移交行、各种提示行以及气泡对面的空白设。详情区里的任何一行都不切页面视角——否则读着读着整页就换了主人。
+- **未读**：会话项右边的红点只数**点开这一项看得到的**——服务端 `pendingOf` 按窗口、看的 role 与开口水位算出带消息 id 的可能未读，客户端减去已上屏的。名字旁的他人未读是**切到那个 role 之后它看得到的全部未读**（服务端 `unreadByRole` 按页面未读基线给每个 role 一份与侧栏同口径的账，随摘要下发 `peerUnread`）。已读全局只一份 `SEEN`（消息 id → 上屏时刻），片段在可见详情区上屏才记，与哪个视角、哪个视图无关，记下即两边重画。
 - **日程视图**：通过「日程」入口只读展示当前 owner 的定时任务（gate 去向、出错理由、执行目标）；plan 记录已退役，`WorldFacts.plans` 恒为 `[]`（旧 svr 校验 `Array.isArray(f.plans)`，字段保留），自派步骤在事项栏折叠进根 duty。
 - **签名与出处**：消息出处、完成状态来自账本行（`author` / `status`），不是从终句推出来的；`parseEnvelope` 读回的信封只负责认「这一行是谁、在哪个群说的」。
 - **忙闲**：空闲 / 执行中 / **等人点**（停在 daemon 发出的审批卡、提问卡上，紫色；取 daemon 的 pending，按审批认卡的同一口径归到成员）/ 已关闭。审批长轮询期间 pane 照样在转圈，不单列这一态就和真在干活分不出来。
@@ -526,7 +526,7 @@ corps ext status · rotate <名字>       # 诊断 / 换口令, 需要 daemon �
 
 - **账本里的身份**：调用方是 daemon 作者 `ext:<名字>`（同定时任务，没有人话那种特权），每个调用方一间 adhoc room，请求 id 就是 ask 行 id；`open` / `need` / `answered` / `failed` / `canceled` 等状态都从账本现算。`wait` 一次最多 60 秒，取走结果后要 `ack`。
 - **首连自动登记**：不用预先写配置，也不用点卡。`corps start` 之后外部 agent 就能连：第一次连接（首次必须带 `--as <名字>`）时 `ask` 发现自己还没有口令，会先打一次 `enroll`（凭本机的 daemon 口令），daemon 当场落登记表 `<stateDir>/external/principals.json`、自建专属接待成员 `ext-<名小写>`、生成口令文件 `<corps home>/external/<名>.token`，并往本机主人私聊写一行留痕；再登记是幂等的。也可在配置 `external.principals[]` 里手写（同名以配置为准，`enabled: false` 即停用它）。`external.enabled` 缺省开。`/external` 下没有无鉴权路由：登记认 daemon 口令，其余认调用方自己的口令。额度缺省每分钟 10 / 每天 50 / 同时未结 5，超限 429 并往归属 room 报一次警。
-- **在 rolepage 上看得到**：每个调用方的请求落进它自己的一间 room，接待成员是这间房唯一的成员——房与接待成员在 rolepage 的关系图和会话列表里都可见，点进去是账本，再点是接待成员的名片和过程框。
+- **在 rolepage 上看得到**：每个调用方的请求落进它自己的一间 room，接待成员是这间房唯一的成员——房与接待成员在 rolepage 的会话列表里都可见，点进去是账本，再点是接待成员的名片和过程框。
 - **接待成员被收紧**：外部请求只在接待成员名下开 duty，它再自己 `delegate`。它的轮次里除 corps 自家工具外，一切调用都单次发审批卡（压过一切放行，见[审批配置](../guides/approval-config.md#特殊调用)）；改配置、换工作区、绑 / 解 / 改 room、排日程、克隆、停别的成员、写群 / 工作区记忆等一律 403；往绑定 room 说话也被拒，dm / adhoc 照常；交还给外部的答案会抹掉各种口令、JWT、`sk-` / `ghp_` 之类的密钥形态（账本里保留原文）。
 - 外部请求逾期时，升级行发到调用方的归属 room（`owner`），不是接待成员的 home。
 

@@ -123,7 +123,7 @@ try {
   await page.waitForTimeout(300);
   const keyReq = reqs.slice().reverse().find((r) => r.keys.length);
   assert.ok(keyReq && keyReq.keys.includes("c64"), "点第 65 行触按需详情请求 keys=c64: " + JSON.stringify(keyReq));
-  assert.ok(reqs.find((r) => r.keys.length) && reqs.find((r) => r.keys.length).q.includes("since="), "按需详情请求带 since (与主请求同口径)");
+  assert.ok(reqs.find((r) => r.keys.length) && !reqs.find((r) => r.keys.length).q.includes("since="), "按需详情请求不再带 since (时间筛选器已移除)");
   // 按需返回后写进详情缓存 (下次点开直接用)
   await page.waitForTimeout(100);
   const det = await page.evaluate(() => JSON.parse(localStorage.getItem("corps.role.listTreeDetail.v1") || "{}").map || {});
@@ -162,7 +162,7 @@ try {
   await page.waitForTimeout(400);
   const keyReq2 = reqs.slice(reqFresh).find((r) => r.keys.length);
   assert.ok(keyReq2 && keyReq2.keys.includes("c40"), "缓存 reload 后点第 41 行仍按需补详情: " + JSON.stringify(keyReq2));
-  assert.ok(keyReq2.q.includes("since="), "按需请求带 since");
+  assert.ok(!keyReq2.q.includes("since="), "按需请求不再带 since");
   assert.deepEqual(errs, [], "页面无 JS 报错");
   await ctx.close();
   console.log("list-tree-cache.dom.mjs ok");

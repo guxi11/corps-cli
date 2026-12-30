@@ -70,7 +70,7 @@ button { font: inherit; color: inherit }
 
 /* ── 侧栏: 我 + 会话 ─────────────────────────────────────────────── */
 .side {
-  /* 宽屏按页宽放大, 窄时不低于 332px; 关系图默认 40%, 列表 25% (chat.js 的拖拽条按视角各记一个宽度, 盖过这里)。 */
+  /* 宽屏按页宽放大, 窄时不低于 332px; 列表默认 25% (chat.js 的拖拽条记一个宽度, 盖过这里)。 */
   position: relative; width: max(332px, 40vw); flex: none; background: var(--card); border-right: 1px solid var(--hl-side, var(--line));
   display: flex; flex-direction: column; min-height: 0;
 }
@@ -82,7 +82,7 @@ button { font: inherit; color: inherit }
 }
 /* 标题左侧的 corps logo: 复用 docs/brand/icon-small.svg (≤48px 的 10 点版, 与页签图标同一枚), 内联 data URI 随 CSS 走 (见 --corps-logo)。 */
 .side-head .side-title {
-  margin: 0; flex: none; display: inline-flex; align-items: center; gap: 7px;
+  margin: 0 auto 0 0; flex: none; display: inline-flex; align-items: center; gap: 7px;
   font-size: 17px; line-height: 22px; font-weight: 700;
   color: var(--ink); letter-spacing: -.01em; white-space: nowrap;
 }
@@ -268,31 +268,13 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 .mosaic.n3, .mosaic.n4 { grid-template: 1fr 1fr / 1fr 1fr }
 .mosaic.n3 i:first-child { grid-row: span 2 }
 
-.convs { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 8px 16px }
+.convs { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 0 }
 .convs h2 {
   margin: 14px 8px 4px; font-size: 12px; font-weight: 600; color: var(--mute);
   display: flex; align-items: baseline; gap: 6px;
 }
 .convs h2:first-child { margin-top: 6px }
 .convs h2 span { font-weight: 400; color: var(--faint); font-variant-numeric: tabular-nums }
-/* 会话列表 ↔ 关系图的小开关: 两个视图的第一行标题右端, 同一个位置。 */
-.convs h2 .vt {
-  margin-left: auto; align-self: center; display: inline-flex; align-items: center; gap: 4px;
-  border: 0; background: none; padding: 2px 6px; border-radius: 5px; cursor: pointer;
-  font-size: 11px; font-weight: 400; color: var(--mute);
-}
-.convs h2 .vt:hover { background: #f1f1f1; color: var(--accent) }
-/* 时间范围下拉 (与名片里的 session 下拉同一个 .sp) 靠右, 视图开关紧跟在它后面。
-   标题行把 span 一律染淡, 下拉里的字照回正常色。 */
-.convs h2 .sp[data-dd="win"] { margin-left: auto; align-self: center; align-items: center }
-.convs h2 .sp[data-dd="win"] + .vt { margin-left: 0 }
-.convs h2 .sp .sp-it { color: var(--ink) }
-.convs h2 .sp .sp-it.on { color: var(--accent) }
-.convs h2 .sp-list span { color: inherit }
-/* 关系图那一行字多 (范围 · 计数 · 名册缺席 · 看全部 · 开关): 一律不折行, 让范围那段先省略。 */
-.convs h2 { white-space: nowrap; min-width: 0 }
-.convs h2 > * { flex: none }
-.convs h2 > span:first-of-type { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis }
 
 /* 会话项 (.ci) 的尺寸。 */
 .ci {
@@ -476,16 +458,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
    一条 !important 把 hidden 的语义钉死, 三块视图容器的显隐都靠它。 */
 [hidden] { display: none !important }
 
-/* ══ 关系图 ═════════════════════════════════════════════════════════ */
-.wtools {
-  flex: none; display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
-  padding: 8px 20px; background: #fff; border-bottom: 1px solid #d7d7d7;
-  font-size: 11.5px; color: #57606a;
-}
-.wtools .warn { color: #9a6700 }
-.wtools .hint { margin-left: auto; color: #b8b8b8 }
-.wscroll { position: relative; flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch }
-.wmap { position: relative; padding: 18px 20px 28px; min-width: min-content }
 
 /* ══ 日程 ═══════════════════════════════════════════════════════════ */
 /* 留白放在容器 padding 里, 宽度仍占满右栏: 限宽会在一侧把 DAG 挤窄、把末列裁进滚动区。 */
@@ -547,7 +519,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 
 @media (max-width: 760px) {
   .chathead .vb { padding: 3px 8px }
-  .wmap { padding: 12px }
   .plan-in { padding: 12px }
   .tcard { flex-direction: column; gap: 8px }
   .tc-time { width: auto; flex-direction: row; align-items: baseline; gap: 8px; border-right: 0; padding: 0 }
@@ -587,30 +558,8 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rem.raw .rem-tag { display: none }
 .rem-m .rem-tag { opacity: .5 }
 
-/* ══ 忙闲: 名字右边唯一的状态位 (名片 · 关系树 · 侧栏共用 stTag) ══
+/* ══ 忙闲: 名字右边唯一的状态位 (名片 · 侧栏共用 stTag) ══
    只有执行中带颜色与呼吸; 空字 (侧栏) 就只剩那盏灯。 */
-/* ══ 关系图 · 关系树 (家谱与派活合成一棵, 以当前 role 为中心) ══════════
-   它替换的是侧栏的会话列表: 标题、图例与会话列表的分组标题同一种读法, 卡片就是会话项 (.ci)。 */
-.tree.all > li + li { margin-top: 10px; padding-top: 10px; border-top: 1px dashed #eeeeee }
-
-/* 树: 每条入边是一道实线, 从父卡片底下一路落到自己卡片的头像旁, 末端一枚箭头, 颜色 = 关系种类。
-   兄弟共用的那段竖干上, 后画的 (更下方的节点) 盖住先画的; 竖线往上伸到 ul 顶为止 (clip-path 只裁上边)。 */
-.tree, .tree ul { list-style: none; margin: 0; padding: 0 }
-.tree ul { padding-left: 20px; clip-path: inset(0 -100vw -100vh -100vw) }
-.tree li { position: relative; padding-top: 14px }
-.tree > li { padding-top: 0 }
-.tree ul > li::before {
-  content: ""; position: absolute; left: -10px; top: -9999px; height: calc(9999px + 39px); width: 10px;
-  border-left: 1.5px solid var(--lc); border-bottom: 1.5px solid var(--lc); border-bottom-left-radius: 7px;
-}
-.tree ul > li::after {
-  content: ""; position: absolute; left: -6px; top: 34px; border: 4.5px solid transparent; border-right: 0;
-  border-left: 7px solid var(--lc);
-}
-.tree li.spawn { --lc: #d4700f }
-.tree li.clone { --lc: #8250df }
-.tree li.fork { --lc: #b39ddb }
-.tree li.peer { --lc: #0969da }
 
 /* 关系 / 日程 / 宪章这类视图名很短, 窄屏上该让位的是副标题, 不是标题。 */
 .psec h3 .cx { white-space: nowrap; margin-left: auto; border: 0; background: none; padding: 0; cursor: pointer; font: 11px/1 inherit; color: var(--mute) }
@@ -685,23 +634,19 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .gt.skip { color: #57606a; background: #eeeeee }
 .gt.err { color: #fff; background: #cf222e }
 
-/* ── 搜索 (⌘K): 标题行右侧的一行提示 (不是独立搜索框 / 输入区) + 居中浮层 ──
-   提示只用一枚小图标 + 浅灰文字 + 快捷键, 无边框无底色; 悬停 / 焦点略加深。 */
+/* ── 搜索 (⌘K): 左栏顶行、添加入口右侧的一个按钮 (图标 + 快捷键同在一个控件里) + 居中浮层 ── */
 .sbox {
-  flex: 0 1 auto; margin-left: auto; min-width: 0; display: inline-flex; align-items: center; gap: 5px;
-  padding: 2px 4px; border: 0; border-radius: 6px; background: none; color: var(--faint);
-  cursor: pointer; text-align: left; transition: color .12s;
+  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: 24px; height: 24px;
+  padding: 0; border: 1px solid transparent; border-radius: var(--r-chip); background: none;
+  color: var(--faint); cursor: pointer; text-align: left; transition: color .12s, border-color .12s;
 }
-.sbox:hover, .sbox:focus-visible { color: var(--mute); outline: none }
+.sbox:hover, .sbox:focus-visible { color: var(--ink); border-color: var(--line); outline: none }
 .sbox .ic, .sk-in .ic { flex: none; display: inline-flex }
-.sbox .ic svg, .sk-in .ic svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round }
-.sbox .lb { flex: 0 1 auto; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.sbox kbd, .sk kbd {
+.sbox .ic svg, .sk-in .ic svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round }
+.sk kbd {
   flex: none; font: 500 10.5px/1 ui-sans-serif, system-ui, -apple-system, sans-serif; color: var(--mute);
   padding: 3px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; background: var(--card);
 }
-.sbox kbd { padding: 2px 4px; font-size: 10px; opacity: .85 }
-@media (max-width: 760px) { .sbox kbd { display: none } }   /* 窄屏不显示快捷键提示, 不挤占标题行 */
 
 .sk {
   position: fixed; inset: 0; z-index: 900; display: flex; justify-content: center; align-items: flex-start;
@@ -993,7 +938,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .wm-btns button { border: 1px solid var(--line); border-radius: 8px; padding: 6px 16px; background: var(--card); color: var(--mute); font-size: 13px; cursor: pointer }
 .wm-btns .wm-ok { border-color: var(--accent); background: var(--accent); color: #fff }
 .wm-btns .wm-ok:disabled { opacity: .5; cursor: default }
-/* 「创建军团」入口 (导航行「对话 | 关系图」右侧的 + 图标钮; 统计仍贴最右) 与弹框里的领主列表 */
+/* 「创建军团」入口 (左栏顶行、搜索左侧的 + 图标钮) 与弹框里的领主列表 */
 .c-new { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 7px; background: var(--card); color: var(--faint); cursor: pointer; transition: border-color .12s, color .12s }
 .c-new:hover, .c-new:focus-visible { border-color: var(--line); color: var(--ink); outline: none }
 .c-new[hidden] { display: none }
@@ -1208,24 +1153,18 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 }
 
 /* ══ 工作台 P2: 导航 / 列表 / detail 头 / 空态 (docs/design/chat-workbench-redesign.md §4.1 · §4.2) ═══════ */
-/* 顶部一行导航: 分段「对话 | 关系图」(换列表视图) + 右侧「统计」图标按钮 (开 / 关面板)。与下面的筛选行同一节奏 (边距 10 · 小圆角 · 12px), 不再是灰底胶囊 */
-.convs .nav-row { display: flex; align-items: center; gap: 8px; margin: 8px 10px 0 }
-.convs .nav-seg { display: inline-flex; gap: 2px; margin: 0; padding: 0; background: none }
-.nav-seg button { border: 0; border-radius: var(--r-chip); padding: 2px 10px; background: none; color: var(--mute); font-size: 13px; line-height: 20px; cursor: pointer; white-space: nowrap }
-.nav-seg button:hover { color: var(--ink) }
-.nav-seg button.on { background: var(--them); color: var(--ink); font-weight: 600 }
-.nav-tools { display: inline-flex; gap: 4px; margin-left: auto }
-.nav-tool { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 7px; border: 1px solid var(--line, #0000001a); border-radius: var(--r-chip); background: none; color: var(--mute); font-size: 12px; line-height: 1; cursor: pointer; white-space: nowrap }
+/* 筛选行右端的「统计」面板钮 (开 / 关面板): 描边按钮, 选中态 = 蓝描边 + 淡蓝底。与筛选行同一节奏 (小圆角 · 12px) */
+.nav-tool { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 20px; padding: 0 5px; border: 1px solid var(--line, #0000001a); border-radius: var(--r-chip); background: none; color: var(--mute); font-size: 12px; line-height: 1; cursor: pointer; white-space: nowrap }
 .nav-tool:hover { color: var(--ink); border-color: #00000033 }
 .nav-tool.on { color: var(--st-go); border-color: var(--st-go); background: var(--st-go-bg); font-weight: 600 }
 .nav-tool svg { flex: none }
-/* 筛选行: 按状态 (全部 / 进行中 / 已交代) + 时间范围 */
-.lf { display: flex; align-items: center; gap: 8px; margin: 8px 10px 0 }
+/* 筛选行: 按状态 (全部 / 进行中 / 卡住 / 已完成), 右侧是「统计」; 整行固定不随列表滚动 */
+.lf { flex: none; display: flex; align-items: center; gap: 8px; margin: 8px 10px 0 }
 .lf-seg { display: inline-flex; gap: 2px }
 .lf-seg button { border: 0; border-radius: var(--r-chip); padding: 1px 8px; background: none; color: var(--mute); font-size: 12px; line-height: 20px; cursor: pointer }
 .lf-seg button:hover { color: var(--ink) }
 .lf-seg button.on { background: var(--them); color: var(--ink); font-weight: 600 }
-.lf .sp[data-dd="win"] { margin-left: auto }
+.lf .nav-tool { margin-left: auto }
 /* 树与树之间不留空, 列表连续排布; 层级靠「树线」(.tr, VSCode 缩进线式) + 子行左缩进 + 子行缩小淡化。
    行与行之间不留 margin 缝: 行距并进上下 padding, hover / 选中底仍是一整块圆角。
    坐标 (行内): 顶层头像 36 居中 x=28; 子行第 n 层头像 28 居中 = 52+(n-1)*24 = 下一层的竖线 x。
@@ -1298,8 +1237,8 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 }
 .ci-pin-ic i { display: inline-grid; place-items: center; font-style: normal; line-height: 0 }
 .ci-pin-ic.on { color: var(--accent) }
-/* 置顶区: 在「全部」视图最上方, 滚动时吸在列表顶部, 与下方普通列表用细分隔线隔开。 */
-.rv-pinned { position: sticky; top: 0; z-index: 5; background: var(--card); padding: 2px 0 2px }
+/* 置顶区: 在「全部」视图最上方, 与列表一起滚动 (不再吸顶), 与下方普通列表用细分隔线隔开。 */
+.rv-pinned { padding: 2px 0 2px }
 .rv-pin-sep { height: 1px; margin: 6px 10px 2px; background: var(--line) }
 .ci-pin-ic:focus-visible { pointer-events: auto; color: var(--accent) }
 /* 已完成视图里已标记完成的行: hover 勾子变红, 表示点击会取消已完成 (移除)。只在真有 hover 的设备上 (:hover 在触屏上会黏住, 吞掉第一下点击)。 */
@@ -1675,11 +1614,8 @@ button.du-pill { cursor: pointer }
    上排 = 视图分段控件: 带底色的轨道 + 白色滑块 (整栏唯一用「填充底」表达选中的控件)
    下排 = 文字筛选: 无底色 / 无胶囊, 选中 = 强调色 + 2px 下划线, 计数灰色等宽数字
    统计 = 描边按钮 (描边 = 开关面板, P4c 不动) */
-.app .convs .nav-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--them) }
-.app .nav-seg button { padding: 3px 12px; border-radius: 7px; color: var(--mute) }
-.app .nav-seg button.on { background: var(--card); color: var(--ink); font-weight: 700; box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, .08) }
 .app .lf { align-items: flex-end; gap: 6px; border-bottom: 1px solid var(--line) }
-.app .lf .sp[data-dd="win"] { margin-bottom: 4px }
+.app .lf .nav-tool { margin-bottom: 4px }
 .app .lf-seg { flex: 1; min-width: 0; gap: 12px; overflow-x: auto; scrollbar-width: none }
 .app .lf-seg::-webkit-scrollbar { display: none }
 .app .lf-seg button { position: relative; flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 0 0 6px; border-radius: 0; border-bottom: 2px solid transparent; background: none; color: var(--mute); font-size: 12.5px; line-height: 18px; white-space: nowrap }
@@ -1778,7 +1714,6 @@ button.du-pill { cursor: pointer }
   .to-bottom { width: 40px; height: 40px }
   .c-new { width: 30px; height: 30px; position: relative }
   .c-new::after { content: ""; position: absolute; inset: -5px }
-  .app .nav-seg button { padding: 7px 14px }
   .nav-tool { height: 32px; padding: 0 10px }
   .sp-it { min-height: 40px }
   /* 折叠三角: 在 overflow:hidden 的 .l1 里, 伪元素会被裁掉 —— 用「l1 加上下内边距 + 负外边距」把裁剪盒撑高而版面不动, 三角本体同法加大到 30×40 */
@@ -2023,14 +1958,8 @@ button.du-pill { cursor: pointer }
 
 /* ── 以下由 chat.js 内联 CSS 迁来 (改这些样式只换 link, 不整页刷新) ── */
 .side-body { flex: 1; min-height: 0; display: flex }
-.convs { flex: 1; min-width: 0; overflow: auto; padding: 0 }
-.rv-list { padding: 2px 8px 16px }
-.convs-h { padding: 2px 8px 0 }
-.convs-h h2 { margin-top: 6px }
-.convs h2 > span:nth-of-type(2) { flex: none }
-.convs h2 .vt + .vt { margin-left: 0 }
-.convs h2 .vt.on { color: var(--accent) }
-.convs h2 .vt svg { flex: none }
+.convs { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; padding: 0 }
+.rv-list { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 8px 16px }
 @media (min-width: 761px) { .app.side-list .side { width: max(332px, 25vw) } }
 /* 滚动条: 支持 ::-webkit-scrollbar 的 (Chrome / Safari) 走伪元素; 其余 (Firefox) 走标准属性。不能两套并设: Chrome 121+ / Safari 18.2+ 见到 scrollbar-width / scrollbar-color 就让 ::-webkit-scrollbar 整个失效。 */
 @supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: var(--line) transparent } }
@@ -2047,32 +1976,13 @@ button.du-pill { cursor: pointer }
 .gs-mem .nm { white-space: normal; overflow-wrap: anywhere }
 .gs-cls { min-width: 0; overflow-wrap: anywhere }
 .rv-list .ci .l2 .rv-chip { flex: none }
-.rv-graph { display: block; font: 11.5px/1 -apple-system, BlinkMacSystemFont, sans-serif; cursor: grab; touch-action: none; user-select: none }
-.rv-edge { stroke: #c9d2df; stroke-width: 1 }
-.rv-edge.unread { stroke: #f2a7ad; stroke-width: 1.6 }
-.rv-edge.on { stroke: var(--accent); stroke-width: 1.6 }
-.rv-hit { stroke: transparent; stroke-width: 12; cursor: pointer }
-.rv-node { cursor: grab }
-.rv-tap { fill: transparent; stroke: none; pointer-events: all }
-.rv-room rect { fill: var(--them); stroke: var(--line) }
-.rv-room text { fill: var(--ink) }
-.rv-room.on > text { fill: var(--accent); font-weight: 700 }
-.rv-person .sh, .smi .sh { fill: var(--card); stroke: var(--mute); stroke-width: 1.6 }
-.rv-person .rv-emo { font-size: 17px; fill: initial }
-.rv-person.human .rv-nm { fill: var(--human); font-weight: 600 }
-.rv-person.wizard.st-working .sh, .smi.st-working .sh { fill: #2da44e; stroke: #1a7f37 }
-.rv-body { transform-box: fill-box; transform-origin: center }
-.rv-person.wizard.st-working .rv-body { animation: rvbreath 1.8s ease-in-out infinite }
-@keyframes rvbreath { 0%, 100% { transform: scale(.88) } 50% { transform: scale(1.14) } }
-.rv-person.wizard.st-blocked .sh, .smi.st-blocked .sh { fill: #e8336d; stroke: #b3124a }
-.rv-person.wizard.st-idle .sh, .smi.st-idle .sh { fill: #e4e7ec; stroke: #7d8795 }
-.rv-person.wizard.st-starting .sh, .smi.st-starting .sh { fill: #e8f1fb; stroke: #4a7fb5; stroke-dasharray: 3 2.5 }
-.rv-person.wizard.fade .sh { animation: rvfade 180s linear var(--fd, 0ms) 1 }
-@keyframes rvfade { from { fill: #ffb020; stroke: #d97706 } to { fill: #e4e7ec; stroke: #7d8795 } }
-.rv-legend .wz.fresh { background: #ffb020; border-color: #d97706 }
-.rv-person.wizard.st-asleep .sh, .smi.st-asleep .sh { fill: #f6f7f9; stroke: #b9c0ca; stroke-dasharray: 3 2.5 }
-.rv-person.wizard.cold .sh, .smi.cold .sh { fill: #fff; stroke: #c9d0da; stroke-width: 1 }
-.rv-person.wizard.st-asleep text { fill: var(--faint) }
+.smi .sh { fill: var(--card); stroke: var(--mute); stroke-width: 1.6 }
+.smi.st-working .sh { fill: #2da44e; stroke: #1a7f37 }
+.smi.st-blocked .sh { fill: #e8336d; stroke: #b3124a }
+.smi.st-idle .sh { fill: #e4e7ec; stroke: #7d8795 }
+.smi.st-starting .sh { fill: #e8f1fb; stroke: #4a7fb5; stroke-dasharray: 3 2.5 }
+.smi.st-asleep .sh { fill: #f6f7f9; stroke: #b9c0ca; stroke-dasharray: 3 2.5 }
+.smi.cold .sh { fill: #fff; stroke: #c9d0da; stroke-width: 1 }
 .rv-lord .lb { fill: #f5b301; stroke: #6b4a00; stroke-width: 2.4; stroke-linejoin: round }
 .rv-lord .lj { fill: #f5b301; stroke: #6b4a00; stroke-width: 2 }
 .rv-lord .lr { fill: #c9372c }
@@ -2082,50 +1992,13 @@ button.du-pill { cursor: pointer }
 .rv-captain .cv { fill: #0a3d26; stroke: #0a3d26; stroke-width: 2; stroke-linejoin: round }
 .rv-captain .cg { fill: #f5b301; stroke: #6b4a00; stroke-width: 1.8 }
 .rv-captain .cx { fill: #fff6d6 }
-g.rv-lord, g.rv-captain { pointer-events: none }
-.rv-legend .lgcap, .rv-legend .lglord, .rv-legend .lgedge { flex: none }
-.rv-edge.host { stroke-width: 3 }
-.rv-edge.host:not(.on):not(.unread) { stroke: #7b8798 }
-.rv-ftcrown { pointer-events: none }
-.rv-room .rv-un circle { fill: #cf222e }
-.rv-room .rv-un text { fill: #fff; font-size: 9px; font-weight: 600 }
-.rv-edge.direct { stroke: #9aa7ba; stroke-width: 1.4 }
-.rv-frame rect { fill: var(--cf, #7c4dcc10); stroke: var(--cs, #b9a6e0); stroke-width: 1.1; stroke-dasharray: 6 4 }
-.rv-ftl { font-size: 12px; font-weight: 600; fill: #5b3f8f; pointer-events: none; paint-order: stroke; stroke: #f7f4fd; stroke-width: 3.5px; stroke-linejoin: round }
-.rv-ftl .fh { font-weight: 400; fill: #7c6aa6 }
-.rv-ftl .fh.none { fill: var(--faint); font-style: italic }
 .monview .rv-rawpre { max-height: none }
-.rv-mon .sh { stroke-width: 1.3 }
-.rv-mon text.rv-nm { font-size: 10.5px; fill: var(--mute) }
-.rv-mon.on text.rv-nm { fill: var(--accent); font-weight: 700 }
-.rv-room.arch { opacity: .6 }
-.rv-room.arch rect { stroke-dasharray: 3 2.5; fill: var(--card) }
-.rv-legend .lg.frm { width: 13px; height: 9px; border: 1.2px dashed #b9a6e0; background: #7c4dcc10; border-radius: 3px }
-.rv-edge.sel { stroke: var(--accent); stroke-width: 3 }
-.rv-person.wizard.on .rv-nm, .rv-person.human.on .rv-nm { fill: var(--accent); font-weight: 700 }
-.rv-legend { display: flex; flex-wrap: wrap; gap: 3px 10px; padding: 4px 10px 8px; font-size: 11px; color: var(--faint) }
-.rv-legend span { display: inline-flex; align-items: center; gap: 4px }
-.rv-legend .lg { display: inline-block; width: 9px; height: 9px; border: 1.6px solid var(--mute); box-sizing: border-box }
-.rv-legend .wz { border-radius: 50% }
-.rv-legend .wz.working { background: #2da44e; border-color: #1a7f37 }
-.rv-legend .wz.idle { background: #e4e7ec; border-color: #7d8795 }
-.rv-legend .wz.blocked { background: #e8336d; border-color: #b3124a }
-.rv-legend .wz.cold { background: #fff; border: 1px solid #c9d0da }
-.rv-legend .wz.asleep { background: #f6f7f9; border-style: dashed; border-color: #b9c0ca }
-.rv-legend .lgemo { font-size: 11px; line-height: 1 }
-.rv-legend .lgpoly { flex: none }
-.rv-legend .lgpoly polygon, .rv-legend .lgpoly circle { fill: #e4e7ec; stroke: #7d8795; stroke-width: 1.4; stroke-linejoin: round }
 .smi { flex: none; vertical-align: -4px }
 .smi:not([class*=st-]) .sh { fill: #e4e7ec; stroke: #8a93a0 }
 .rolebar .facts .fx-smi { display: inline-flex; align-items: center; cursor: help }
 .rolebar .facts .lord { color: #b07d00 }
 .rolebar .facts .lead { color: #1c6b40 }
 .rolebar .facts .fx-gear { vertical-align: -2px }
-.rv-person text { fill: var(--ink); font-size: 12px }
-.rv-person text.rv-nm { font-size: 12px; paint-order: stroke; stroke: var(--card); stroke-width: 3.5px; stroke-linejoin: round }
-.rv-room text { font-size: 13px; line-height: 16px }
-.rv-person.ghost .sh { fill: #f6f7f9; stroke: #c9d0da; stroke-dasharray: 3 2.5 }
-.rv-person.ghost text { fill: var(--faint) }
 .rv-ttl { font-size: 15.5px; line-height: 22px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .rv-sub { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-top: 3px; font-size: 11.5px; color: var(--mute) }
 .rv-lb { font-size: 15px }

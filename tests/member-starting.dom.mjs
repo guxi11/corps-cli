@@ -1,5 +1,5 @@
 // rolepage 成员状态: 刚创建 / 启动中 (服务端 starting) 不能画成「休眠」; 真正的休眠 (pane 不在、有过会话) 保持休眠。
-// 列表行 (BK starting → 启动中) + 关系图节点 (st-starting) + 成员栏 (启动中) 同口径。
+// 列表行 (BK starting → 启动中) + 成员栏 (启动中) 同口径。
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
@@ -117,17 +117,6 @@ try {
   if (md) assert.ok(/启动中/.test(md) && !/休眠/.test(md), "成员栏 dave = 启动中: " + md);
   if (mc) assert.ok(/休眠/.test(mc), "成员栏 carol = 休眠: " + mc);
 
-  await page.click('[data-nav="graph"]');
-  await page.waitForSelector(".rv-person", { timeout: 5000 });
-  await page.waitForTimeout(200);
-  const cls = await page.evaluate(() => {
-    const g = (n) => (document.querySelector('.rv-person[data-node="' + n + '"]') || {}).className || "";
-    const du = (n) => { const e = document.querySelector('.rv-person[data-node="' + n + '"]'); return e ? String(e.getAttribute("class")) : ""; };
-    return { dave: du("chat:wrG4#dave"), carol: du("chat:wrG4#carol") };
-  });
-  assert.match(cls.dave, /st-starting/, "图节点: 启动中 = st-starting: " + cls.dave);
-  assert.ok(!/st-asleep/.test(cls.dave), "图节点: 新会话不是 st-asleep: " + cls.dave);
-  assert.match(cls.carol, /st-asleep/, "图节点: 真休眠仍是 st-asleep: " + cls.carol);
   assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join("; "));
 } finally {
   await browser.close();

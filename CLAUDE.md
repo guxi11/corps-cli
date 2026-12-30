@@ -40,7 +40,6 @@ When the user says **"reload"** in this repo, it means exactly: `npm run build &
 ```bash
 node scripts/shot.mjs --role <名字|chat:wr…>                 # 桌面 1440×900 → ~/.corps/shots/*.png, 末行打印路径
 node scripts/shot.mjs --role <…> --mobile                    # 窄屏 390×844 (窄屏左栏要先 --click 'button.back')
-node scripts/shot.mjs --role <…> --click 'button.vt[data-side="graph"]' --wait 4000   # 关系图
 node scripts/shot.mjs --role <…> --click 'text=A ↔ B'         # 点进某个 room (--selector 只截元素, --full 整页)
 ```
 

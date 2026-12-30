@@ -169,7 +169,7 @@ try {
   assert.equal(await page2.locator('.rv-pin-hd').count(), 0, "置顶区不再显示「置顶」小标题");
   assert.equal((await page2.locator('.rv-pinned').innerText()).trim().startsWith("置顶"), false, "置顶区顶部没有「置顶」二字");
   await page2.addStyleTag({ content: CSS });   // fixture 外壳不带 chat.css, 这里补上量 sticky
-  assert.equal(await page2.locator('.rv-pinned').evaluate((e) => getComputedStyle(e).position), "sticky", "置顶区 position: sticky");
+  assert.equal(await page2.locator('.rv-pinned').evaluate((e) => getComputedStyle(e).position), "static", "置顶区不吸顶, 随列表滚动");   // fixture 外壳不带 chat.css, 这里补上量样式
   // 置顶区下方有清晰 separator 元素, 且在吸顶容器内 (滚动吸顶时仍可见)
   assert.equal(await page2.locator('.rv-pinned > .rv-pin-sep').count(), 1, "置顶区底部有 separator");
   const sepInfo = await page2.locator('.rv-pinned > .rv-pin-sep').evaluate((e) => {
@@ -243,7 +243,7 @@ try {
   assert.deepEqual(errs, [], "页面无 JS 报错");
   await ctx.close(); await ctx2.close(); await ctx3.close();
 
-  // 5) pin 忽略时间范围: 窗外置顶房间仍在置顶区并吸顶; 未置顶的窗外房间被时间窗过滤
+  // 5) 时间筛选器已移除: 旧 room 不再被时间窗过滤, 全部可见; 置顶区随列表一起滚动 (不吸顶)
   const vk = "role:" + ROLE;
   store.viewers[vk] = { ...prefsOf(vk), pin: {} };   // 清掉前面 P 的 pin, 本轮只验证 OLD 置顶
   withOld = true;
@@ -252,23 +252,19 @@ try {
   const errs4 = []; page4.on("pageerror", (e) => errs4.push(String(e)));
   await page4.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent(ROLE), { waitUntil: "domcontentloaded" });
   await page4.waitForSelector(".ci.top", { timeout: 10000 });
-  // 默认 2d 窗口下 P/OLD/OLD2 可见 (G 仍为已完成), 只 pin OLD
-  await page4.waitForFunction((o) => document.querySelectorAll(".ci.top").length >= 3 && !!document.querySelector('.ci.top[data-room="' + o + '"]'), OLD, { timeout: 10000 });
+  await page4.waitForFunction(() => document.querySelectorAll(".ci.top").length === 3, null, { timeout: 10000 });
+  assert.equal(await page4.locator('.sp[data-dd="win"]').count(), 0, "时间筛选器已移除");
+  assert.equal(await page4.locator('.ci.top[data-room="' + OLD + '"]').count(), 1, "旧 room 不再被时间窗过滤");
+  assert.equal(await page4.locator('.ci.top[data-room="' + OLD2 + '"]').count(), 1, "更旧的 room 也不被过滤");
   await page4.hover('.ci.top[data-room="' + OLD + '"]');
   await page4.locator('.ci.top[data-room="' + OLD + '"] [data-cpin]').click();
   await page4.waitForFunction((o) => !!document.querySelector('.rv-pinned .ci.top[data-room="' + o + '"]'), OLD, { timeout: 5000 });
-  // 切到 1h 时间窗: OLD (3h 前) 本应被时间窗过滤, 但被 pin 后仍留在吸顶置顶区; 未置顶的 OLD2 被过滤掉
-  await page4.click('.sp[data-dd="win"] .sp-btn');
-  await page4.click('.sp[data-dd="win"] .sp-it[data-v="60"]');
-  await page4.waitForFunction((x) => !document.querySelector('.ci.top[data-room="' + x + '"]'), OLD2, { timeout: 5000 });
-  assert.equal(await page4.locator('.rv-pinned .ci.top[data-room="' + OLD + '"]').count(), 1, "置顶行忽略时间窗, 仍在置顶区");
-  assert.equal(await page4.locator('.rv-pinned > .rv-pin-sep').count(), 1, "窗外置顶行下方仍有 separator");
-  assert.equal(await page4.locator('.ci.top[data-room="' + OLD2 + '"]').count(), 0, "未置顶的窗外房间被时间窗过滤");
-  assert.equal(await page4.locator('.rv-pinned [data-room="' + OLD2 + '"]').count(), 0, "窗外未置顶房间不进置顶区");
-  assert.equal(await page4.locator('.rv-pinned [data-room="' + P + '"]').count(), 0, "窗内未置顶房间不在置顶区");
+  assert.equal(await page4.locator('.rv-pinned > .rv-pin-sep').count(), 1, "置顶行下方有 separator");
+  assert.equal(await page4.locator('.rv-pinned [data-room="' + P + '"]').count(), 0, "未置顶房间不在置顶区");
   await page4.addStyleTag({ content: CSS });
-  assert.equal(await page4.locator('.rv-pinned').evaluate((e) => getComputedStyle(e).position), "sticky", "窗外置顶行所在置顶区仍吸顶");
-  assert.equal(await page4.locator('.rv-pinned [data-room="' + OLD + '"] [data-cpin].on').count(), 1, "窗外置顶行图标仍为已置顶态");
+  assert.equal(await page4.locator('.rv-pinned').evaluate((e) => getComputedStyle(e).position), "static", "置顶区不吸顶, 随列表滚动");
+  assert.equal(await page4.locator('.rv-list').evaluate((e) => getComputedStyle(e).overflowY), "auto", "列表区 (.rv-list) 才是滚动容器");
+  assert.equal(await page4.locator('.rv-pinned [data-room="' + OLD + '"] [data-cpin].on').count(), 1, "置顶行图标仍为已置顶态");
   assert.deepEqual(errs4, [], "第 5 步页面无 JS 报错");
   await ctx4.close();
   console.log("list-prefs.dom.mjs ok");

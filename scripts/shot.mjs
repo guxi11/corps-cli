@@ -3,7 +3,6 @@
 //
 //   node scripts/shot.mjs --role chat:wr…            # 本机守护进程的 rolepage, 票据自动取
 //   node scripts/shot.mjs --role .Iris --mobile       # 窄屏 (390×844)
-//   node scripts/shot.mjs --role chat:wr… --selector '.rv-graph' --wait-for '.rv-room'
 //   node scripts/shot.mjs --role .Iris --room chat:wr…  # 站在 Iris 的视角、选中那个 room; --room '' = 明确不选 (不带 --room = 走票据落点)
 //   node scripts/shot.mjs --url http://127.0.0.1:8080/x.html --full --out /tmp/x.png
 //
