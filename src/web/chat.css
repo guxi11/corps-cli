@@ -1540,8 +1540,9 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   .gside.sheet .gs-x:active { background: var(--them); color: var(--ink) }
   .gside.sheet .rolebar { padding-right: 52px }
   .gside.sheet .cx-head { padding-right: 52px }
-  .gside.sheet.ctx-member .cx-head { padding: 0; min-height: 0; height: 0; border: 0; overflow: visible }
-  .gside.sheet.ctx-member .cx-head .gs-head { min-height: 0 }
+  /* room 与成员一样: 标题栏里没有标题 (room 的标题在 rolebar 已显示), 不留空条; ✕ 绝对定位在右上, overflow:visible 保住 */
+  .gside.sheet.ctx-member .cx-head, .gside.sheet.ctx-room .cx-head { padding: 0; min-height: 0; height: 0; border: 0; overflow: visible }
+  .gside.sheet.ctx-member .cx-head .gs-head, .gside.sheet.ctx-room .cx-head .gs-head { min-height: 0 }
   .gside.sheet .cx-handle { display: none }
   .gside.sheet .cx-head { padding-top: max(8px, env(safe-area-inset-top)) }
   .gside.sheet .cx-body { padding-bottom: calc(12px + env(safe-area-inset-bottom)) }
