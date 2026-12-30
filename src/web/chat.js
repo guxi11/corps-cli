@@ -2408,7 +2408,7 @@
   // 当前被选中 (点击高亮区域进入过滤视图) 的 room id; '' = 未选中。选中态不是底色加深, 而是只展示该 room 的消息内容。
   var hlSelectedRoom = function (mr) {
     var sel = S.hlSel ? canonRoom(S.hlSel) : '';
-    if (!sel || !mr || mr.rooms.length <= 1) return '';
+    if (!sel || !mr || !mr.rooms.length) return '';
     return mr.rooms.some(function (x) { return x.roomId === sel; }) ? sel : '';
   };
   var memberRoomTitleHTML = function () {
@@ -2459,7 +2459,7 @@
   };
   var toggleMemberHL = function (rid, anchorEl) {
     var rooms = memberHLRooms();
-    if (!rooms || rooms.length <= 1) return;   // 只有单 room 不触发过滤
+    if (!rooms || !rooms.length) return;   // 点击逻辑通用: 只要该块被高亮, 单 room 也进入过滤视图
     rid = canonRoom(rid);
     if (!rooms.some(function (r) { return r.roomId === rid; })) return;
     var anchor = anchorEl || null;

@@ -2852,16 +2852,33 @@ try {
     const oneHlAv = one.avatars.filter((a) => a.hl), onePlainAv = one.avatars.filter((a) => !a.hl);
     assert.ok(oneHlAv.length && onePlainAv.length, "同时取到高亮与未高亮消息的头像: " + JSON.stringify(one.avatars));
     assert.ok(one.avatars.every((a) => Math.abs(a.relX) < 0.6 && Math.abs(a.relTop - 1) < 0.6), "高亮/未高亮头像对齐一致 (同一内容框偏移): " + JSON.stringify(one.avatars));
-    // 只有单 room 高亮时不触发过滤 (点击高亮区域无变化)
+    // 只高亮单 room 时点击也进入过滤视图: 只展示该 room 消息, 其他内容隐藏; 再点恢复
     await pgS.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
-    const onePick = await pgS.evaluate(() => ({
+    const onePick = await pgS.evaluate(([g, dm]) => {
+      const inner = document.querySelector("#thread-in");
+      const msgs = [...inner.querySelectorAll(".rv-msg")];
+      const vis = msgs.filter((e) => getComputedStyle(e).display !== "none");
+      const tag = (document.querySelector(".rv-ttl .rv-ttl-sum.room-ttl-hl") || {});
+      return {
+        off: inner.querySelectorAll(":scope > .hl-filter-off").length,
+        sel: inner.querySelectorAll(":scope > .hl-selected").length,
+        visRooms: [...new Set(vis.map((e) => e.getAttribute("data-hl-room")))],
+        visN: vis.length, total: msgs.length,
+        dmVisible: msgs.filter((e) => e.getAttribute("data-hl-room") === dm && getComputedStyle(e).display !== "none").length,
+        tagCls: tag.className || "", tagOp: tag.nodeType ? getComputedStyle(tag).opacity : "",
+      };
+    }, [G, DM]);
+    assert.ok(onePick.off > 0 && onePick.sel > 0 && onePick.visRooms.length === 1 && onePick.visRooms[0] === G && onePick.dmVisible === 0 && onePick.visN < onePick.total, "单 room 高亮点击也过滤: 只展示所选 room, 其他隐藏: " + JSON.stringify(onePick));
+    assert.ok(/room-ttl-sel/.test(onePick.tagCls) && onePick.tagOp === "1", "单 room 过滤时标题该 room 保持选中态: " + JSON.stringify(onePick));
+    await pgS.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
+    const oneRestore = await pgS.evaluate(() => ({
       off: document.querySelectorAll("#thread-in > .hl-filter-off").length,
       sel: document.querySelectorAll("#thread-in > .hl-selected").length,
       vis: [...document.querySelectorAll("#thread-in .rv-msg")].filter((e) => getComputedStyle(e).display !== "none").length,
       total: document.querySelectorAll("#thread-in .rv-msg").length,
-      dim: document.querySelectorAll(".rv-ttl .room-ttl-dim, .rv-ttl .room-ttl-sel").length,
+      tagSel: document.querySelectorAll(".rv-ttl .room-ttl-sel, .rv-ttl .room-ttl-dim").length,
     }));
-    assert.ok(onePick.off === 0 && onePick.sel === 0 && onePick.vis === onePick.total && onePick.dim === 0, "只有单 room 不触发过滤: " + JSON.stringify(onePick));
+    assert.ok(oneRestore.off === 0 && oneRestore.sel === 0 && oneRestore.vis === oneRestore.total && oneRestore.tagSel === 0, "再点取消单 room 过滤: 全部恢复: " + JSON.stringify(oneRestore));
     await pgS.close();
 
     // a4) 成员记录本身只有单个 room → 不高亮, 标题也不上底色
@@ -2903,15 +2920,35 @@ try {
     assert.deepEqual(fromItem.rooms, [G], "只高亮该 room, 不补全全部 rooms: " + JSON.stringify(fromItem));
     assert.equal(fromItem.dmHl, 0, "其他 room 的消息不高亮: " + JSON.stringify(fromItem));
     assert.equal(fromItem.tags, 1, "标题只列该 room 且带底色: " + JSON.stringify(fromItem));
-    // <member,[room]> 组合只有单 room 高亮 → 点高亮区域不触发过滤, 其他 room 的消息仍在
+    // <member,[room]> 组合只有单 room 高亮, 点击高亮区域同样进入过滤视图: 只展示该 room, 其他 room 消息隐藏; 再点恢复
+    await pg2.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
     await pg2.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
-    const bPick = await pg2.evaluate(([dm]) => ({
-      off: document.querySelectorAll("#thread-in > .hl-filter-off").length,
-      sel: document.querySelectorAll("#thread-in > .hl-selected").length,
-      dmMsg: [...document.querySelectorAll("#thread-in .rv-msg")].filter((e) => e.getAttribute("data-hl-room") === dm).length,
-      dim: document.querySelectorAll(".rv-ttl .room-ttl-dim, .rv-ttl .room-ttl-sel").length,
-    }), [DM]);
-    assert.ok(bPick.off === 0 && bPick.sel === 0 && bPick.dmMsg > 0 && bPick.dim === 0, "chat item <member,[room]> 单 room 不触发过滤: " + JSON.stringify(bPick));
+    const bPick = await pg2.evaluate(([g, dm]) => {
+      const inner = document.querySelector("#thread-in");
+      const msgs = [...inner.querySelectorAll(".rv-msg")];
+      const vis = msgs.filter((e) => getComputedStyle(e).display !== "none");
+      return {
+        off: inner.querySelectorAll(":scope > .hl-filter-off").length,
+        sel: inner.querySelectorAll(":scope > .hl-selected").length,
+        visRooms: [...new Set(vis.map((e) => e.getAttribute("data-hl-room")))],
+        dmVisible: msgs.filter((e) => e.getAttribute("data-hl-room") === dm && getComputedStyle(e).display !== "none").length,
+        tagSel: document.querySelectorAll(".rv-ttl .room-ttl-sel").length,
+        dim: document.querySelectorAll(".rv-ttl .room-ttl-dim").length,
+      };
+    }, [G, DM]);
+    assert.ok(bPick.off > 0 && bPick.sel > 0 && bPick.visRooms.length === 1 && bPick.visRooms[0] === G && bPick.dmVisible === 0, "chat item <member,[room]> 单 room 高亮点击也过滤: " + JSON.stringify(bPick));
+    assert.ok(bPick.tagSel === 1 && bPick.dim === 0, "单 room 标题保持选中, 无其他 room 可淡化: " + JSON.stringify(bPick));
+    await pg2.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
+    const bRestore = await pg2.evaluate(([dm]) => {
+      const inner = document.querySelector("#thread-in");
+      const msgs = [...inner.querySelectorAll(".rv-msg")];
+      return {
+        off: inner.querySelectorAll(":scope > .hl-filter-off").length,
+        dmVisible: msgs.filter((e) => e.getAttribute("data-hl-room") === dm && getComputedStyle(e).display !== "none").length,
+        tagSel: document.querySelectorAll(".rv-ttl .room-ttl-sel, .rv-ttl .room-ttl-dim").length,
+      };
+    }, [DM]);
+    assert.ok(bRestore.off === 0 && bRestore.dmVisible > 0 && bRestore.tagSel === 0, "chat item 单 room 再点取消: 其他 room 恢复显示: " + JSON.stringify(bRestore));
     await pg2.close();
     globalThis.__tree = undefined;
 
