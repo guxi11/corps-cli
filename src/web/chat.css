@@ -146,8 +146,11 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 .rolebar .rb-ctx.hot .rb-ctx-bar b { background: #cf222e }
 .rolebar .rb-ctx-v { flex: none; font-weight: 600; color: var(--ink); white-space: nowrap }
 .rolebar .rb-ctx-v em { font-style: normal; font-weight: 400; color: var(--faint) }
-.rolebar .rb-brain .fx-smi { flex: none }
-.rolebar .rb-brain .smi { width: 19px; height: 19px }
+/* 名字右边的身份 chip: 领主 / 队长 (齿轮冠) + 档位 (聪明度多边形 + 词) */
+.rolebar .rb-rk { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px 0 5px; border-radius: 999px; background: var(--them); color: var(--mute); font-size: 11.5px; line-height: 20px; white-space: nowrap }
+.rolebar .rb-rk b { font-weight: 500 }
+.rolebar .rb-rk.lord { color: var(--ink) }
+.rolebar .rb-rk .smi { width: 15px; height: 15px }
 .rolebar .facts .fx { cursor: pointer }
 .rolebar .facts .fx:hover, .rolebar .facts .fx.on { color: var(--accent) }
 .rolebar .facts .fx.bad { color: #cf222e }
@@ -1516,7 +1519,9 @@ button.du-pill { cursor: pointer }
 .cx-doing-m { padding-left: 13px; font-size: 11.5px; line-height: 1.5; color: var(--faint); font-variant-numeric: tabular-nums }
 .cx-mem .cx-empty { margin: 0 }
 /* 名片: 头像 · 名字 · 状态 · 会话 一行, 其下 facts + 职责常开 */
-.rolebar .rb-one .nl { flex-wrap: nowrap }
+.rolebar .rb-one .nl { flex-wrap: wrap; gap: 3px 8px }
+/* 名字不被 chip 挤成省略号: chip 太多时整枚折到下一行, 名字自己保持完整 (超长名才省略) */
+.rolebar .rb-one .nl .cp { flex: 0 0 auto; max-width: 100% }
 .rolebar .rb-one + .job, .rolebar .rb-one + .facts { margin-top: 4px }
 
 /* 并进同一条线的 web 对话的行: 很小的中性来源标 */

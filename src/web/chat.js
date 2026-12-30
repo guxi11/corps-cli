@@ -4129,8 +4129,6 @@
     // 关系行: 它是谁的什么 (主群 / 创建者 / 领主 / 队长) —— 不省略, 主群名可折两行。环境行: 它在哪、多重 (工作区 / 出生 / 宪章 / ctx / 日程)。
     var rel = [
       w.parent && w.parent.name ? fact('👤', '创建者 ' + w.parent.name, '创建者: ' + w.parent.name + ' (spawn / clone 出它的成员, 管理上的 parent)') : '',
-      nd.steward ? '<span class="lord" title="领主: 它是所在聊天此刻的领主分身 (绑定一块领地的那一位)">' + gearIcon('lord', 'fx-gear') + ' 领主</span>' : '',
-      nd.lead ? '<span class="lead" title="队长 (lead): 被派来领一件复杂活 (daemon 在 lead 派活时记下, 不能自封)">' + gearIcon('captain', 'fx-gear') + ' 队长 · lead</span>' : '',
       homeFact(w),
     ].filter(Boolean).join('');
     var env = [
@@ -4146,10 +4144,14 @@
     var ctxRow = us.ctx ? '<span class="rb-ctx' + (cxPct >= 85 ? ' hot' : cxPct >= 60 ? ' warm' : '') + '" title="' + esc('上下文 ' + fmtTok(us.ctx) + (ms.ctxWindow ? ' / ' + fmtTok(ms.ctxWindow) + ' (' + cxPct + '%)' : '') + ' — 最近一次请求送入的 input + 缓存') + '">' +
       '<span class="rb-ctx-l">上下文</span>' + (ms.ctxWindow ? '<i class="rb-ctx-bar"><b style="width:' + Math.max(cxPct, 2) + '%"></b></i>' : '') +
       '<span class="rb-ctx-v">' + esc(fmtTok(us.ctx)) + (ms.ctxWindow ? '<em> / ' + esc(fmtTok(ms.ctxWindow)) + ' · ' + cxPct + '%</em>' : '') + '</span></span>' : '';
-    var brain = (ms.modelLabel || ms.model || ms.effort || nd.kind !== 'human') ? '<span class="rb-brain">' +
+    var brain = (ms.modelLabel || ms.model || ms.effort) ? '<span class="rb-brain">' +
       (ms.modelLabel || ms.model ? '<span class="rb-model" title="' + esc(ms.model || '') + '">' + esc(ms.modelLabel || ms.model) + '</span>' : '') +
-      (ms.effort ? '<span class="rb-ef" title="effort 档位">' + esc(ms.effort) + '</span>' : '') +
-      (nd.kind !== 'human' ? '<span class="fx-smi" title="' + esc(smartsTip(nd)) + '">' + smartsIcon(nd.smarts) + '</span>' : '') + '</span>' + ctxRow : '';
+      (ms.effort ? '<span class="rb-ef" title="effort 档位">' + esc(ms.effort) + '</span>' : '') + '</span>' + ctxRow : ctxRow;
+    // 身份标记 (名字右边同一行): 领主 / 队长 chip + 档位 chip (聪明度多边形 + 档位词); 原先在关系行 / 模型行里的这几项搬到这里, 只留一处。
+    var tierWord = nd.smarts && nd.smarts.tier ? nd.smarts.tier : '';
+    var ranks = (nd.steward ? '<span class="rb-rk lord" title="领主: 它是所在聊天此刻的领主分身 (绑定一块领地的那一位)">' + gearIcon('lord', 'fx-gear', 12) + '领主</span>' : '') +
+      (nd.lead ? '<span class="rb-rk lead" title="队长 (lead): 被派来领一件复杂活 (daemon 在 lead 派活时记下, 不能自封)">' + gearIcon('captain', 'fx-gear', 12) + '队长</span>' : '') +
+      (nd.kind !== 'human' ? '<span class="rb-rk tier" title="' + esc(smartsTip(nd)) + '">' + smartsIcon(nd.smarts) + (tierWord ? '<b>' + esc(tierWord) + '</b>' : '') + '</span>' : '');
     // 职责与「欠的」标题同文 / 同前缀 (一次性执行者的职责就是派活摘要) 时不画: 同一句话在名片 / 事项卡 / 中栏消息里出现三遍。
     var norm = function (x) { return String(x || '').replace(/\s+/g, ' ').replace(/(…|\.{3})$/, '').trim(); };
     var jobN = norm(w.description);
@@ -4167,7 +4169,7 @@
     // 名片 = 头像 · 名字 · 状态 · 会话 (下一行: 模型 · effort · 聪明度), 其下 职责 (单行) / 关系行 / 环境行, 不折叠。
     // 6s 一次的名片刷新照原样重画 (没变就不动 DOM, 见下 _html 比较), 焦点 / 会话下拉不丢。
     var html = '<div class="id rb-one"><span class="av">' + esc(w.label || WZ.tierEmoji()) + '</span><span class="l">' +
-      '<span class="nl"><span class="cp" title="' + esc('点击复制 ' + (w.name || w.id) + (w.id && w.id !== w.name ? ' · ' + w.id : '')) + '"><span class="nm">' + esc(safeName(w.name || w.id)) + '</span></span>' +
+      '<span class="nl"><span class="cp" title="' + esc('点击复制 ' + (w.name || w.id) + (w.id && w.id !== w.name ? ' · ' + w.id : '')) + '"><span class="nm">' + esc(safeName(w.name || w.id)) + '</span></span>' + ranks +
       '<span id="rb-st">' + st + '</span><span id="rb-sp">' + sess + '</span></span>' + brain +
       '</span></div>' +
       (w.description && !dupJob ? '<p class="job" title="' + esc(w.description) + '">' + esc(w.description) + '</p>' : '') +

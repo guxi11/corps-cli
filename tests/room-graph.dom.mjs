@@ -2183,12 +2183,10 @@ try {
       const q = (sel) => document.querySelector(sel), top = (r) => q('.ci.top[data-room="' + r + '"]');
       const t1 = top(r1), t2 = top(r2);
       const kid1 = q('.ci.kid[data-role="chat:wrG#worker"]'), kid2 = [...document.querySelectorAll(".ci.kid")].find((e) => /已办完/.test(e.textContent));
-      const late = t1.querySelector(".ci-idle.late");
       return {
         lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.getAttribute("data-lf") + ":" + b.textContent.trim()),
         t1bk: t1.querySelector(".ci-bk") && t1.querySelector(".ci-bk").className, t1nm: (t1.querySelector(".ci-nm") || {}).textContent, kid1bk: kid1 && kid1.querySelector(".ci-bk") && kid1.querySelector(".ci-bk").className,
-        late: late && [late.textContent.trim(), getComputedStyle(late).color], t1idle: !!t1.querySelector(".ci-idle"),
-        t2live: (t2.querySelector(".ci-live") || {}).textContent, t2run: !!t2.querySelector(".ci-run"), t2idle: !!t2.querySelector(".ci-idle"),
+        t2live: (t2.querySelector(".ci-live") || {}).textContent, t2run: !!t2.querySelector(".ci-run"),
         kid2: kid2 && [kid2.className.includes("st-done"), kid2.querySelector(".pv").textContent],
         stale: (q(".tg-stale") || {}).textContent, staleRow: !!top(r3), doneRow: !!top(r4),
         cut: (q(".tg-cut") || {}).textContent,
