@@ -123,6 +123,13 @@ const run = async (): Promise<void> => {
   // 前端 wizard 视图只画 stream: msgs=0 不传分页消息; 名册 / room 表只认 /api/world, 不随名片重复; sbefore 只回那一页的时间轴
   const w3 = await get(routes.wizard, "id=t-ticket&role=alice&msgs=0");
   assert.ok(!("msgs" in w3) && !("rooms" in w3) && !("names" in w3) && Array.isArray(w3.stream));
+  // web 接入点的卡片也要进 wizard 时间线 (成员组合视图 / 成员视图靠 stream 渲染)
+  const cardRows = (w3.stream as { kind: string; ts: number; roomLabel?: string; card?: { id: string; room: string; title: string } }[]).filter((r) => r.kind === "card");
+  assert.equal(cardRows.length, 1, "该成员所在 room 的 card op 进 stream");
+  assert.equal(cardRows[0]!.card!.id, "card-1");
+  assert.equal(cardRows[0]!.card!.room, "chat:wrG", "卡片带自己的 room id (点击回写用)");
+  assert.equal(cardRows[0]!.roomLabel, "群G");
+  assert.equal(cardRows[0]!.ts, q2.at);
   const wAll = w1.stream as { ts: number }[];
   const wPage = await get(routes.wizard, "id=t-ticket&role=alice&slimit=1");
   assert.equal(wPage.stream.length, Math.min(1, wAll.length), "slimit 限一页");

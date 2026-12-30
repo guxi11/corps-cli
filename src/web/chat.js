@@ -3981,6 +3981,7 @@
       }
       if (f.kind === 'mark') { out.push('<div class="rv-mark" data-id="' + esc(f.id) + '">' + f.html + '</div>'); if (afterMark && f.sessionId) { var mch = afterMark(f.sessionId, f.cut || ''); if (mch) out.push(mch); } continue; }
       if (f.kind === 'ledger') { var lr = f.row, ldup = !!(lr.turn && lr.dg && seenT[lr.turn]); if (lr.turn && lr.dg) seenT[lr.turn] = 1; var lh = msgHTML(lr, true, false, ldup, lastSrc); if (originOf(lr)) lastSrc = originOf(lr); out.push(lh); continue; }
+      if (f.kind === 'card' && f.card) { out.push(cardHTML(f.card)); continue; }
       if (f.kind === 'note') { out.push(noteHTML(f)); continue; }
       var room = f.roomLabel ? roomTagOf(f.room, f.roomLabel) : '';
       if (f.kind === 'in') {

@@ -48,7 +48,7 @@ import { renderCutMark, renderToolBody } from "./detail-render.js";
 import { streamPage } from "./stream-page.js";
 import { scrubNames } from "./display-names.js";
 import { webShownTitle } from "./web-room.js";
-import { isInjection, noteRow, renderTurnBox, roomDeco, spokenTurn, wireMsg, withNotes, wizardStream } from "./role-render.js";
+import { cardRow, isInjection, noteRow, renderTurnBox, roomDeco, spokenTurn, wireMsg, withNotes, wizardStream } from "./role-render.js";
 import { searchRooms } from "./room-search.js";
 import { accessPointsOf, classifyRoom, kindShortOf, withRoomClass } from "./room-class.js";
 import { laneDeps, type LaneDep } from "./lane-deps.js";
@@ -786,18 +786,27 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         return (h) => byHash.get(h);
       })();
       const sb = url.searchParams.get("sbefore"), sl = url.searchParams.get("slimit");
+      const streamBase = withNotes(wizardStream(records, role, dir, now, {
+        span,
+        msgs: streamMsgs,
+        woke: uid ? wokeRows(states, uid, since, n).map(wire) : [],
+        roomLabel: n.roomLabel,
+        roomByHash,
+        chatLabel: roomShortOf(f),
+        repliesOf: lx.repliesOf,
+        lookup: lx.lookup,
+        roomFrom: lx.roomFrom,
+      }), uid ? states.flatMap((s) => memberNotes(s, n, uid).map((m) => noteRow(m, n.roomLabel(s.id)))) : []);
+      // 该成员所在各 room 的 web 卡片 (card op) 也进时间线: 成员组合视图 / 成员视图靠 stream 渲染, 不再只有 room 视图可见。
+      const cardRows = uid
+        ? states.flatMap((s) =>
+            [...s.members.values()].some((m) => m.who.kind === "wizard" && m.who.id === uid)
+              ? [...s.cards.values()].map((c) => cardRow({ ...c.card, room: s.id, at: c.at, updatedAt: c.updatedAt }, n.roomLabel(s.id)))
+              : [])
+        : [];
+      const streamAll = cardRows.length ? [...streamBase, ...cardRows].sort((a, b) => a.ts - b.ts) : streamBase;
       const page = streamPage(
-        withNotes(wizardStream(records, role, dir, now, {
-          span,
-          msgs: streamMsgs,
-          woke: uid ? wokeRows(states, uid, since, n).map(wire) : [],
-          roomLabel: n.roomLabel,
-          roomByHash,
-          chatLabel: roomShortOf(f),
-          repliesOf: lx.repliesOf,
-          lookup: lx.lookup,
-          roomFrom: lx.roomFrom,
-        }), uid ? states.flatMap((s) => memberNotes(s, n, uid).map((m) => noteRow(m, n.roomLabel(s.id)))) : []),
+        streamAll,
         { ...(sb !== null && Number.isFinite(Number(sb)) ? { before: Number(sb) } : {}), ...(sl !== null && Number.isFinite(Number(sl)) ? { limit: Number(sl) } : {}) },
       );
       if (sb !== null) { json(res, 200, { ok: true, at: now, stream: page.rows, ...(page.earlier !== undefined ? { streamEarlier: page.earlier } : {}) }); return; }

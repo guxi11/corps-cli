@@ -19,6 +19,7 @@ import { originOf, type MemberNote, type RoomMsg } from "./room-view.js";
 import { whoKey, type MsgRow, type Who } from "./room.js";
 import { tierEmoji } from "./brand-ids.js";
 import { nameHead } from "./session-label.js";
+import type { Card } from "./transport.js";
 
 // ── 消息里的特殊内容 ──────────────────────────────────────────────────
 // CLI 把多行粘贴包一层 `<pasted_content id=…>` (见 daemon/peers.unwrapPasted), 只是传输痕迹。
@@ -137,9 +138,14 @@ export const spokenTurn = (r: TurnDetailRecord, said: readonly { text: string }[
 
 export type StreamMsg = WireMsg<RoomMsg & { roomLabel: string }>;
 
+/** web 接入点的卡片行 (与 /api/room 的 cards[] 同形): room = 卡片自己的 room id (点击回写用)。 */
+export type StreamCard = Card & { room: string; at: number; updatedAt: number };
+
 export interface StreamRow {
   id: string;
-  kind: "in" | "out" | "mark" | "ledger" | "note";
+  kind: "in" | "out" | "mark" | "ledger" | "note" | "card";
+  /** kind=card 的卡片 (审批 / ask / 提示卡)。 */
+  card?: StreamCard;
   /** note 行 (成员变动系统通知) 的分类: join / leave / remove; 文案在 text。 */
   note?: "join" | "leave" | "remove";
   /** mark 行 (/clear /new / 会话轮换): 断点之后那一段会话的 sessionId 与成因。 */
@@ -194,7 +200,14 @@ const sigOf = (r: StreamRow): string => hashStr([
   r.row ? r.row.id + (r.row.status ?? "") + (r.row.turn ?? "") + ((r.row as { dg?: string }).dg ?? "") : "",
   r.dg ?? "", r.proc ? "p" : "",
   r.inj ? [r.inj.id, r.inj.status ?? "", (r.inj.re ?? []).join(","), r.inj.raw ?? "", r.inj.note ?? ""].join("\u0001") : "",
+  r.card ? JSON.stringify(r.card) : "",
 ].join("\u0000"));
+
+/** web 接入点的卡片 → 时间轴上的一个行 (room = 卡自己的 room id; 同卡改状态时 sig 变化触发重画)。 */
+export const cardRow = (c: StreamCard, roomLabel: string): StreamRow => {
+  const r: StreamRow = { id: "card:" + c.room + ":" + c.id, kind: "card", ts: c.at, room: c.room, roomLabel, card: c };
+  return { ...r, sig: sigOf(r) };
+};
 
 /** 成员变动通知 → 时间轴上的一行 (居中小灰字; 文案已在 memberNotes 里折好)。 */
 export const noteRow = (m: MemberNote, roomLabel: string): StreamRow => {
