@@ -2786,7 +2786,8 @@ const main = async (): Promise<void> => {
         const ident = key ? stewardIdentityOf(cfg, wizardStore(), key) : undefined;
         return !!ident && !!rec && identityOfRec(rec) === ident;
       })();
-      if (!canRename(s, me) && !autoSteward) { json(res, 403, { ok: false, reason: "只有本 room 的 host 能起名 / 改公告 (现在是 " + (roomHost(s) ? roomNameOf(roomHost(s)!) : "无人") + ")" }); return; }
+      // 起名: 本 room 的任何成员 (非 monitor) 都能做 (agent dm / 新 room 首条消息可能唤醒非 host); 改公告仍只有 host (setRoomNotice 里判)。auto 仍只限频道帖领主。
+      if (!canRename(s, me) && !autoSteward) { json(res, 403, { ok: false, reason: "只有本 room 的成员能起名 (monitor 除外; 改公告只有 host 能改)" }); return; }
       const nm = normalizeRoomName((b.name ?? "").toString());
       const name = nm.ok ? nm.name : (b.name ?? "").toString().trim().replace(/\s+/g, " ");
       // name 给了 (哪怕是空串) 就算「给了」: 空串 = 清掉 title, 回落到频道名 / 首条人话缩略 / 聊天名。
@@ -4167,19 +4168,24 @@ const main = async (): Promise<void> => {
         else roomLog.warn({ room, reason: v.reason }, "post-name: 去重标记落账被拒 (下次唤醒可能重提示)");
       });
     };
-    /** 普通 room 起名提示 (单聊 / 群聊等, 频道帖走上面的 postNameDueFor): 首条人话唤醒的恰是本 room host 时
-     *  那次注入末尾挂一句一次性 hint 请它按消息内容起名 (wake-tail 的 roomNamePart); 不单独唤醒。
-     *  该不该挂 = roomNameDue (无显式 title / 自动短名 / 没提示过 / 已有文字) ∧ 非帖子 / 频道 room ∧ target 是 host。
-     *  存量无名 room 与频道帖同一条惰性路径: 下一次 host 被人话唤醒时提示一次。 */
+    /** 普通 room 起名提示 (单聊 / 群聊 / agent↔agent dm 等非频道帖 room, 频道帖走上面的 postNameDueFor):
+     *  首条消息 (无论作者是人还是 agent) 唤醒本 room 任一成员时, 那次注入末尾挂一句一次性 hint 请它按
+     *  消息内容起名 (wake-tail 的 roomNamePart); 不单独唤醒。
+     *  该不该挂 = roomNameDue (无显式 title / 自动短名 / 没提示过 / 已有文字) ∧ 非帖子 / 频道 room
+     *  ∧ target 是本 room 可改名的 wizard 成员 (monitor / 已结束 / 外部接待除外, 与 /room/name 的拒绝面同口径)。
+     *  存量无名 room 与频道帖同一条惰性路径: 下一次被消息唤醒时提示一次。 */
     roomNameDueFor = (target, room) => {
       const s = roomState(room);
       if (!s || !roomNameDue(s)) return false;
       const kind = roomKindOf(s);
       if (kind === "topic-post" || kind === "channel") return false;
       if (postRefOf(cfg, room)?.post) return false;
-      const host = roomHost(s);
-      if (!host || host.kind !== "wizard") return false;
-      return wizards.byUid(host.id)?.endedAt === undefined && (roomWizardOf(host.id)?.target ?? host.id) === target;
+      const rec = wizards.get(target);
+      if (!rec?.uid || rec.endedAt !== undefined) return false;
+      const member = s.members.get(whoKey({ kind: "wizard", id: rec.uid }));
+      if (!member || member.role === "monitor") return false;
+      if (receptionNameOf(target)) return false;
+      return true;
     };
     /** 去重标记 (同 postNameMark): 一条不唤醒 (无 to)、不镜像、对人隐藏的 trigger 行, 异步落账。 */
     roomNameMark = (room) => {

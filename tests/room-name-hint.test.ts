@@ -16,7 +16,7 @@ import { noticeSuffixFor, type WakeTail } from "../src/daemon/notices.js";
 
 import { roomNameDue, roomNameMarkerText, ROOM_NAME_SYS } from "../src/daemon/room-name-hint.js";
 import { renderTail } from "../src/shared/reminder.js";
-import { DAEMON, type Who } from "../src/shared/room.js";
+import { DAEMON, type MsgRow, type Who } from "../src/shared/room.js";
 import { buildRoomFact, roomHistory, wizardMessages, wokeRows } from "../src/shared/room-view.js";
 import { uid } from "./room-fixture.js";
 
@@ -81,13 +81,20 @@ assert.equal(pasted.length, 2);
 assert.ok(!rendered(pasted[1]!).includes('room({room:"'), "(b) 第二句人话不再提示");
 assert.equal(marks.length, 1, "(b) 只标记过一次");
 
-// (c) 不是 host / 不是人话触发 / 多条人话只提示一次
+// (c) 非 host 成员也能收到 (去掉 host 限制) / 无人话且有 due 的 room 也能触发 / 多条人话只提示一次
 {
+  const freshPorts = { ...ports, roomNameDue: () => true, markRoomNamed: () => {} };
   const rows = store.get(room)!.msgs.filter((m) => m.author.kind === "human");
-  const other = humanWakeTail(ports, "user:tester#b", rows);
-  assert.ok(!other!.lead.map((p) => p(() => false).text).join("").includes("room({room:"), "(c) 非 host 不挂");
-  const nonHuman = humanWakeTail(ports, "user:tester", store.get(room)!.msgs.filter((m) => m.author.kind !== "human"));
-  assert.equal(nonHuman, undefined, "(c) 没有人话触发 = 什么也不挂");
+  const other = humanWakeTail(freshPorts, "user:tester#b", rows);
+  assert.ok(other!.lead.map((p) => p(() => false).text).join("").includes("room({room:"), "(c) 非 host 成员也能收到起名提示");
+}
+{
+  // agent 触发首条消息: 没人话行; 只要触发行落在无名 room 上, 仍挂一次性 hint
+  const sample = store.get(room)!.msgs[0]!;
+  const peerRow = { ...sample, id: "peer.1", author: { kind: "wizard", id: B }, kind: "ask", text: "帮我做件事" } as MsgRow;
+  const fresh = { ...ports, roomNameDue: () => true, markRoomNamed: (r: string) => marks.push("x:" + r) };
+  const t = humanWakeTail(fresh, "user:tester", [peerRow]);
+  assert.ok(t && t.lead.map((p) => p(() => false).text).join("").includes("room({room:"), "(c) agent 触发的首条消息也挂起名提示");
 }
 {
   const fresh = { ...ports, roomNameDue: () => true, markRoomNamed: (r: string) => marks.push("x:" + r) };
@@ -120,6 +127,52 @@ for (const withName of ["title", "alias"] as const) {
   ]);
   assert.ok(hub.append(r2, { author: human, kind: "say", origin: "inbound", text: "hi" }).ok);
   assert.equal(roomNameDue(store.get(r2)!), false, "(e) 已有 " + withName + " 的 room 不提示");
+}
+
+// (f) agent↔agent dm: 首条消息是 agent 的 ask (无 human 行), 被唤醒的非 host 成员收到提示并落标记
+{
+  const dir2 = mkdtempSync(join(tmpdir(), "room-name-hint-dm-"));
+  const store2 = openRoomStore(dir2);
+  const A2 = uid(11), B2 = uid(12);
+  const wiz2: Record<string, { target: string; name: string }> = { [A2]: { target: "chat:a", name: "a" }, [B2]: { target: "chat:b", name: "b" } };
+  const names2 = { nameOf: (w: Who) => (w.kind === "wizard" ? "." + (wiz2[w.id]?.name ?? w.id) : w.id), roomLabel: (r: string) => r };
+  const dmRoom = "dm:pair-a-b";
+  const pasted2: Array<{ target: string; text: string; tail?: WakeTail }> = [];
+  let hub2: ReturnType<typeof createRoomHub>;
+  const ports2 = {
+    isSteward: () => false, mentionsOf: () => [], cwdOf: () => "",
+    roomNameDue: (t: string, r: string) => (t === "chat:a" || t === "chat:b") && !!store2.get(r) && roomNameDue(store2.get(r)!),
+    markRoomNamed: (r: string) => {
+      queueMicrotask(() => { hub2.append(r, { author: DAEMON, kind: "trigger", origin: "daemon", sys: ROOM_NAME_SYS, text: roomNameMarkerText }); });
+    },
+  };
+  hub2 = createRoomHub({
+    store: store2, now: () => 10_000, wizardOf: (u) => wiz2[u], ...names2,
+    mirror: async () => undefined, live: async () => true, idle: async () => true, interrupt: async () => undefined,
+    tailOf: (target, triggers) => humanWakeTail(ports2, target, triggers),
+    paste: async (target, text, tail) => { pasted2.push({ target, text, tail }); return "ok"; },
+  });
+  store2.ensure(dmRoom, { at: 1, kind: "dm", by: DAEMON });
+  hub2.write(dmRoom, [
+    { op: "join", at: 1, room: dmRoom, who: { kind: "wizard", id: A2 }, ord: 1, via: "founder", by: DAEMON },
+    { op: "join", at: 2, room: dmRoom, who: { kind: "wizard", id: B2 }, ord: 2, via: "invite", by: { kind: "wizard", id: A2 } },
+  ]);
+  const asked = hub2.append(dmRoom, { author: { kind: "wizard", id: A2 }, kind: "ask", origin: "tool", to: [{ kind: "wizard", id: B2 }], text: "帮我看下这个任务" });
+  assert.ok(asked.ok, "(f) agent 之间 dm 首条 ask 落账");
+  await hub2.pump();
+  assert.equal(pasted2.length, 1, "(f) ask 唤醒非 host 的 B: 一次注入");
+  assert.equal(pasted2[0]!.target, "chat:b");
+  const full2 = rendered(pasted2[0]!);
+  assert.ok(full2.includes('corps="hint"') && full2.includes('room({room:"' + dmRoom + '"') && full2.includes('title:"<名字>"'), "(f) agent↔agent dm 首条消息注入带起名提示");
+  assert.ok(!full2.includes("auto:true"), "(f) 显式 title, 不用 auto:true");
+  assert.ok(!store2.get(dmRoom)!.msgs[0]!.text.includes("room({room"), "(f) 账本 ask 行本身不含提示");
+  await Promise.resolve();
+  assert.equal(store2.get(dmRoom)!.msgs.filter((m) => m.kind === "trigger" && m.sys === ROOM_NAME_SYS).length, 1, "(f) 落一条去重标记");
+  assert.equal(roomNameDue(store2.get(dmRoom)!), false, "(f) 提示过不再提示");
+  assert.ok(hub2.append(dmRoom, { author: { kind: "wizard", id: A2 }, kind: "ask", origin: "tool", to: [{ kind: "wizard", id: B2 }], text: "再补一句" }).ok);
+  await hub2.pump();
+  assert.equal(pasted2.length, 2);
+  assert.ok(!rendered(pasted2[1]!).includes('room({room:"'), "(f) 第二条消息不再提示");
 }
 
 console.log("room-name-hint ok");

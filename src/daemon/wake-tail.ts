@@ -75,10 +75,14 @@ export const postNamePart = (ports: WakeTailPorts, target: string, human: readon
   return { text: rooms.length ? renderReminder({ corps: "hint" }, rooms.map(postNameHintText)) : "", keys: [] };
 };
 
-/** 普通 room (单聊 / 群聊等) 起名: 被首条人话唤醒的是该 room 的 host → 一次性 hint 请它按消息内容起名
+/** 这次唤醒的触发行落在哪些「还没有名字、还没提示过」的普通 room。 */
+const roomNameRooms = (ports: WakeTailPorts, target: string, rows: readonly MsgRow[]): string[] =>
+  [...new Set(rows.map((r) => r.room))].filter((room) => ports.roomNameDue?.(target, room) === true);
+
+/** 普通 room (单聊 / 群聊 / agent↔agent dm 等) 起名: 被首条消息唤醒的成员 → 一次性 hint 请它按消息内容起名
  *  (同样搭这次唤醒的顺风车, 不另起一轮; 渲染即算用掉, 标记落账本去重)。 */
-export const roomNamePart = (ports: WakeTailPorts, target: string, human: readonly MsgRow[]): Part => () => {
-  const rooms = [...new Set(human.map((r) => r.room))].filter((room) => ports.roomNameDue?.(target, room) === true);
+export const roomNamePart = (ports: WakeTailPorts, target: string, rows: readonly MsgRow[]): Part => () => {
+  const rooms = roomNameRooms(ports, target, rows);
   rooms.forEach((room) => ports.markRoomNamed?.(room));
   return { text: rooms.length ? renderReminder({ corps: "hint" }, rooms.map(roomNameHintText)) : "", keys: [] };
 };
@@ -86,13 +90,18 @@ export const roomNamePart = (ports: WakeTailPorts, target: string, human: readon
 /** 触发这次唤醒的行 → 要挂的尾巴; 没有人话行 = undefined (什么也不挂)。 */
 export const humanWakeTail = (ports: WakeTailPorts, target: string, triggers: readonly MsgRow[]): WakeTail | undefined => {
   const human = triggers.filter((r) => r.author.kind === "human");
-  if (!human.length) return undefined;
+  if (!human.length) {
+    // 新 room 的首条消息可能不是人发的 (agent 派活 / agent↔agent dm): 没人话触发行时, 只要这批触发行
+    // 落在该提示起名的普通 room 上, 仍挂上那次注入末尾的一次性起名提示 (其余尾巴仍只管人话)。
+    if (!roomNameRooms(ports, target, triggers).length) return undefined;
+    return { lead: [roomNamePart(ports, target, triggers)], via: {}, channel: "", speaker: "" };
+  }
   const steward: Part = () => ({ text: renderStewardHint(), keys: [] });
   // rowText: 还没投递的老行 text 末尾可能带着旧尾巴 (名册 / hint 里有 `.name`), 不能当成人在点名。
   const mentions = byTarget(human.flatMap((r) => ports.mentionsOf(target, rowText(r))));
   const last = human.at(-1)!;
   return {
-    lead: [...(ports.isSteward(target) ? [steward] : []), atOthersPart(human), postNamePart(ports, target, human), roomNamePart(ports, target, human), peerMentionPart(mentions, ports.cwdOf(target))],
+    lead: [...(ports.isSteward(target) ? [steward] : []), atOthersPart(human), postNamePart(ports, target, human), roomNamePart(ports, target, triggers), peerMentionPart(mentions, ports.cwdOf(target))],
     // 人在哪个群说的 (账本行所在 room, 绑定 room 的 id 就是群的 base principal)。
     via: { human: { channel: last.room } },
     // 这一轮的出处: 与 turn-opening 读回的同一条「最后一条人话」, dm / adhoc 是私下 ""。live 路径靠它 (reload 才读 transcript)。

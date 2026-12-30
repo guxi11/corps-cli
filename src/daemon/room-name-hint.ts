@@ -16,8 +16,8 @@ export const roomNameDue = (s: RoomState): boolean =>
 /** 随人话唤醒挂给 host 的 hint 正文: 带完整 room id, 明确显式 title (不是 auto:true) 与「只做这一次」。 */
 export const roomNameHintText = (room: string): string =>
   "这个 room 还没有名字。根据消息内容用不超过 16 个字概括这个 room 在干什么 (直接给名字, 不带引号, 不加频道名), "
-  + "调用一次 room({room:\"" + room + "\", title:\"<名字>\"}) 设置显示名 (起名只有本 room 的 host 能做); "
-  + "只做这一次, 本轮仍照常回应人的话。";
+  + "调用一次 room({room:\"" + room + "\", title:\"<名字>\"}) 设置显示名 (本 room 的成员都能设置); "
+  + "只做这一次, 本轮仍照常回应。";
 
 /** 去重标记行的正文 (只给 room_read / 账本读者看, 不唤醒谁, rolepage 不显示)。 */
 export const roomNameMarkerText = "[corps] 已提示 host 给本 room 起名 (一次性)";

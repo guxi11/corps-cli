@@ -495,8 +495,13 @@ export const perceptronCandidates = (s: RoomState): Who[] =>
  *  单聊 / .me / 引导中的 room 由 daemon 侧不建 perceptron (那几类人话有明确去处)。 */
 export const perceptronWanted = (s: RoomState): boolean => perceptronCandidates(s).length >= 1;
 
-/** 起名 / 改名只有当前 host 能做 (人也不行 —— 人的意见走人话; web 人侧改名走 /api/web/room/rename 由系统代写)。 */
-export const canRename = (s: RoomState, who: Who): boolean => sameWho(roomHost(s), who);
+/** 起名 / 改名: 本 room 的 wizard 成员 (非 monitor) 都能做 —— 新 room 首条消息可能唤醒非 host 的 agent
+ *  (如 agent↔agent dm)。人不行 (人的意见走人话; web 人侧改名走 /api/web/room/rename 由系统代写)。 */
+export const canRename = (s: RoomState, who: Who): boolean => {
+  if (who.kind !== "wizard") return false;
+  const m = s.members.get(whoKey(who));
+  return !!m && m.role !== "monitor";
+};
 
 /** room 显示名的归一化与长度上限 (与 /room/name 同一口径): 合并空白; 空串 = 清掉别名。 */
 export const ROOM_NAME_MAX = 60;
@@ -510,8 +515,8 @@ export const normalizeRoomName = (raw: string): { ok: true; name: string } | { o
 export const RENAME_SYS = "rename";
 export const renameNoticeText = (from: string, to: string): string =>
   SYSTEM_HEAD + "✏️ room 改名: " + (from || "(无名)") + " → " + (to || "(清空)");
-/** 改公告的权限同起名: 只有当前 host。人不受此限 (人的授权在 inbound 的 allowFrom 门)。 */
-export const canNotice = (s: RoomState, who: Who): boolean => who.kind === "human" || canRename(s, who);
+/** 改公告仍只有当前 host 能做 (与起名分开: 起名对成员放开, 公告不外放)。人不受此限 (人的授权在 inbound 的 allowFrom 门)。 */
+export const canNotice = (s: RoomState, who: Who): boolean => who.kind === "human" || sameWho(roomHost(s), who);
 
 /** 一次改公告的裁决: 权限 + 归一化 (空白折成单空格) + 长度。空串 = 清除, 与现有相同 = changed:false。 */
 export const judgeNotice = (s: RoomState, who: Who, raw: string):

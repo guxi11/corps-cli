@@ -1,5 +1,5 @@
 // room 起名: name op 只改显示别名 —— fold 可增量覆盖, 寻址 (id / 成员 / seq) 一律不动,
-// 改名的权限只认当前 host (人也不行)。
+// 改名的权限: 本 room 的 wizard 成员 (非 monitor) 都能做; 人 / web 侧走各自路径。
 import assert from "node:assert/strict";
 import { canRename, foldRoom, roomHost, type RoomOp } from "../src/shared/room.js";
 import { buildRoomFact } from "../src/shared/room-view.js";
@@ -32,19 +32,21 @@ const name = (at: number, title: string, by = W(A)): RoomOp => ({ op: "name", at
   assert.equal(s.members.size, 2);
 }
 
-// 权限: 只有当前 host; 换 host (原 host 离开) 后跟着换人
+// 权限: 本 room 的 wizard 成员 (非 monitor) 都能起名; 非成员 / 人 / monitor 不行
 {
   const s = foldRoom(room, base);
   assert.equal(roomHost(s)!.id, A);
   assert.ok(canRename(s, W(A)));
-  assert.ok(!canRename(s, W(B)), "普通成员不能起名");
-  assert.ok(!canRename(s, { kind: "human", id: "T1" }), "人也不能");
-  assert.ok(!canRename(s, W(C)), "非成员更不能");
+  assert.ok(canRename(s, W(B)), "普通成员也能起名 (新 room 首条消息可能唤醒非 host)");
+  assert.ok(!canRename(s, { kind: "human", id: "T1" }), "人不能直接调 /room/name (走人话 / web 路径)");
+  assert.ok(!canRename(s, W(C)), "非成员不能");
+  const mon = foldRoom(room, [...base, { op: "join", at: 3, room, who: W(C), ord: 3, via: "invite", by: W(A), role: "monitor" }]);
+  assert.ok(!canRename(mon, W(C)), "monitor 只读, 不能起名");
 
   const after = foldRoom(room, [...base, { op: "leave", at: 5, room, who: W(A), by: W(A) }]);
   assert.equal(roomHost(after)!.id, B);
   assert.ok(canRename(after, W(B)));
-  assert.ok(!canRename(after, W(A)), "离开的前 host 不再能改");
+  assert.ok(!canRename(after, W(A)), "离开的前 host 已不是成员, 不能再改");
 }
 
 // 没有 wizard 成员 (人兜底) 时没人能起名

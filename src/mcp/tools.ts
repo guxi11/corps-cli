@@ -479,12 +479,12 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
       title: "Open or manage a room",
       description: tool === "room_open" ? "已改名 room (开 / 管理 room)。" :
         "开 / 管理 room。不给 `room` = 开一个 `adhoc:…` 临时 room 并把 `with` 里的人拉进来 (你按 ord=1 入座, 是这个 room 的 host)。多步的活默认开一个跟进 room 把事情关在里面 —— 只有需要人和执行者直接对话时, 才把人拉进主 room。room 没有绑定传输, 消息只在 rolepage 可见。**开 room 请起个名字** (`title`): 写这个 room 在干什么, rolepage 的关系图 / 列表上就显示它; 不给则只显示成员名 (`A·B·C`)。\n" +
-        "给 `room` = 管理一个已有 room (拉人 / 申请加入 / 起名 / 发公告都在这里): **起名 / 发公告 = `room({room, title, notice})`**; `with` 拉人进来 (host / 人 / 拉自己直属的子成员时立即入座; 其余转成一条 join-req 等 host 批); `with` 写**你自己** = 申请加入 (`reason` 给 host 看; 批准前你在那里说的话落不成行); `title` 改显示名 (`\"\"` 清掉; 只是别名, 不参与寻址) · `notice` 设群公告 (一句话, 所有成员一直看得到; `\"\"` 清除) —— 这两项只有 host 能改。",
+        "给 `room` = 管理一个已有 room (拉人 / 申请加入 / 起名 / 发公告都在这里): **起名 / 发公告 = `room({room, title, notice})`**; `with` 拉人进来 (host / 人 / 拉自己直属的子成员时立即入座; 其余转成一条 join-req 等 host 批); `with` 写**你自己** = 申请加入 (`reason` 给 host 看; 批准前你在那里说的话落不成行); `title` 改显示名 (`\"\"` 清掉; 只是别名, 不参与寻址; 本 room 的成员都能改) · `notice` 设群公告 (一句话, 所有成员一直看得到; `\"\"` 清除; 只有 host 能改)。",
       inputSchema: currentAddressSchema({
         room: z.string().optional().describe("要改的已有 room (" + ROOM_DOC + ")。省略 = 开新的 adhoc room。"),
         with: z.array(z.string()).optional().describe("拉进来的成员名 (裸名)。开新 room 时必填; 改已有 room 时写自己 = 申请加入。"),
-        title: z.string().optional().describe("room 的名字: 这个 room 在干什么, 一句话 (如「账单迁移 review」), 最多 60 字。开新 room 时强烈建议给; 给了 `room` = 给那个已有 room 改名 (`\"\"` 清掉, host 专属)。"),
-        notice: z.string().optional().describe("(只对已有 room) 群公告正文, 最多 500 字; 空串 = 清除。"),
+        title: z.string().optional().describe("room 的名字: 这个 room 在干什么, 一句话 (如「账单迁移 review」), 最多 60 字。开新 room 时强烈建议给; 给了 `room` = 给那个已有 room 改名 (`\"\"` 清掉; 本 room 的成员都能改)。"),
+        notice: z.string().optional().describe("(只对已有 room) 群公告正文, 最多 500 字; 空串 = 清除 (只有 host 能改)。"),
         reason: z.string().optional().describe("(申请加入时) 为什么需要进来, 一句话。"),
         history: historyArg(),
         auto: z.boolean().optional().describe("(频道帖领主专用) true = title 只写成自动短名, 不碰显式名字。"),
