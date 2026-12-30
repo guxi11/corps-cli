@@ -3495,12 +3495,31 @@
     return '<div class="px-sum">' + ipSum(d) + '</div>' +
       (steps.length ? '<ol class="px-steps">' + steps.map(stepHTML).join('') + '</ol>' : '<div class="rv-none">' + (d.live ? '这一轮还没有工具调用。' : '这一轮没有工具调用 (只有对话)。') + '</div>');
   };
+  // 服务端的正文对没有 primary 区块的工具会同时默认摊开 input 与 output; 只留关键那块 (output), 其余收回。
+  var normStepBody = function (html) {
+    var tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    var open = [];
+    for (var i = 0; i < tpl.content.children.length; i++) {
+      var ch = tpl.content.children[i];
+      if (ch.tagName === 'DETAILS' && ch.hasAttribute('open')) open.push(ch);
+    }
+    if (open.length > 1) {
+      var keep = null;
+      open.forEach(function (d) {
+        var s = d.querySelector(':scope > summary');
+        if (s && /^output\b/i.test(s.textContent.trim())) keep = d;
+      });
+      open.forEach(function (d) { if (d !== keep) d.removeAttribute('open'); });
+    }
+    return tpl.innerHTML;
+  };
   var loadStepBody = function (li, turnId) {
     if (li.classList.contains('k-final')) return;   // final reply 正文随 /api/steps 下发, 不取 /api/tool
     var id = li.getAttribute('data-use'), turn = li.getAttribute('data-turn') || turnId;
     if (PX.body[id] !== undefined) return;
     api('api/tool', { turn: turn, use: id }).then(function (r) {
-      PX.body[id] = r.ok ? r.html : '<div class="rv-none">' + esc(r.error || '取不到') + '</div>';
+      PX.body[id] = r.ok ? normStepBody(r.html) : '<div class="rv-none">' + esc(r.error || '取不到') + '</div>';
       document.querySelectorAll('.px-step[data-use="' + cssEsc(id) + '"] .px-body').forEach(function (el) { if (PX.open[id]) { el.innerHTML = PX.body[id]; fillMd(el); } });
     }).catch(function () { delete PX.body[id]; });
   };
