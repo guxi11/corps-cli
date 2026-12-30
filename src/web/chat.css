@@ -1353,7 +1353,9 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .tg-stale { display: block; width: 100%; margin: 8px 0 2px; padding: 4px 12px; border: 0; background: none; text-align: left; font: inherit; font-size: 12px; color: var(--faint); cursor: pointer }
 .tg-stale:hover { color: var(--ink) }
 .tg-stale b { font-weight: 600; font-variant-numeric: tabular-nums }
-.tg-cut { margin: 8px 12px; font-size: 11.5px; color: var(--faint) }
+.tg-cut { display: block; width: calc(100% - 24px); margin: 8px 12px; padding: 0; border: 0; background: none; font: inherit; font-size: 11.5px; color: var(--faint); text-align: left; cursor: pointer; border-radius: 4px }
+.tg-cut:hover, .tg-cut:focus-visible { color: var(--ink) }
+.tg-cut[disabled] { cursor: default; opacity: .7 }
 
 /* detail 头: 标题最多两行不截断; 副行 = 头像叠放 · 进行中 · 传输徽标 · 以谁的身份 */
 .chathead { min-height: 0; align-items: flex-start }

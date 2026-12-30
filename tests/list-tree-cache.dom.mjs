@@ -22,6 +22,7 @@ if (!chromium) {
 }
 
 const SHELL = readFileSync(join(root, "tests", "fixture-room-graph.html"), "utf8");
+const CSS = readFileSync(join(root, "src", "web", "chat.css"), "utf8");
 const APP = execFileSync(process.execPath, ["--import", "tsx", "-e", 'import { chatScript } from "./src/shared/chat-render.ts"; process.stdout.write(chatScript().body);'], { cwd: root, encoding: "utf8", maxBuffer: 16 << 20 });
 
 const A = "w" + "1".padStart(12, "0");
@@ -68,7 +69,7 @@ const server = createServer((req, res) => {
   if (u.pathname === "/api/search") return json({ ok: true, q: "", rooms: [], members: [], msgs: [], msgTotal: 0 });
   if (u.pathname === "/api/duties") {
     const keys = (u.searchParams.get("keys") || "").split(",").filter(Boolean);
-    const rec = { keys, enrich: u.searchParams.get("enrich"), treeLimit: u.searchParams.get("treeLimit") };
+    const rec = { keys, enrich: u.searchParams.get("enrich"), treeLimit: u.searchParams.get("treeLimit"), q: decodeURIComponent(u.search.slice(1)) };
     reqs.push(rec);
     const reply = () => {
       if (keys.length) {
@@ -100,10 +101,20 @@ try {
   assert.equal(first.treeLimit, "60", "初始 treeLimit=60");
   assert.equal(await page.locator(".tg-cut[data-tgmore]").count(), 1, "有「加载更多」");
   assert.ok(await page.evaluate(() => !!localStorage.getItem("corps.role.listTreeCache.v1")), "树快照落本地缓存");
+  // 样式: 不带头浏览器原生按钮边框底色
+  await page.addStyleTag({ content: CSS });
+  const cutCss = await page.locator(".tg-cut").evaluate((e) => { const c = getComputedStyle(e); return { bg: c.backgroundColor, bw: parseFloat(c.borderTopWidth), cursor: c.cursor }; });
+  assert.equal(cutCss.bg, "rgba(0, 0, 0, 0)", "加载更多无默认底色: " + JSON.stringify(cutCss));
+  assert.equal(cutCss.bw, 0, "加载更多无默认边框");
+  assert.equal(cutCss.cursor, "pointer", "加载更多可点");
 
-  // 加载更多: treeLimit 60 → 120, 65 棵全部出现
+  // 加载更多: treeLimit 60 → 120, 65 棵全部出现; 等待回包期间立刻显示「加载中…」
+  dutiesDelay = 400;
   await page.locator(".tg-cut[data-tgmore]").click();
+  await page.waitForTimeout(80);
+  assert.match(await page.locator(".tg-cut").innerText(), /加载中/, "点加载更多立即有进行中提示");
   await page.waitForFunction(() => document.querySelectorAll(".ci.top").length === 65, null, { timeout: 10000 });
+  dutiesDelay = 0;
   assert.ok(reqs.some((r) => r.treeLimit === "120"), "加载更多带 treeLimit=120");
 
   // 第 65 张卡 (c64) 首屏没带 dg: 点开时按 keys 按需补
@@ -112,6 +123,7 @@ try {
   await page.waitForTimeout(300);
   const keyReq = reqs.slice().reverse().find((r) => r.keys.length);
   assert.ok(keyReq && keyReq.keys.includes("c64"), "点第 65 行触按需详情请求 keys=c64: " + JSON.stringify(keyReq));
+  assert.ok(reqs.find((r) => r.keys.length) && reqs.find((r) => r.keys.length).q.includes("since="), "按需详情请求带 since (与主请求同口径)");
   // 按需返回后写进详情缓存 (下次点开直接用)
   await page.waitForTimeout(100);
   const det = await page.evaluate(() => JSON.parse(localStorage.getItem("corps.role.listTreeDetail.v1") || "{}").map || {});
@@ -137,6 +149,20 @@ try {
   await page.waitForFunction((n) => document.querySelectorAll(".ci.top").length === 65, null, { timeout: 5000 });
   await page.waitForTimeout(1200);
   assert.ok(reqs.filter((r) => !r.keys.length).length > reqBefore, "后台仍发一次刷新请求");
+  assert.equal(await page.evaluate(() => { const c = JSON.parse(localStorage.getItem("corps.role.listTreeCache.v1") || "{}"); const b = Object.values(c.buckets || {})[0] || {}; return b.lazy; }), true, "缓存快照记住 lazy 能力");
+  // 缓存仍在有效期: 再次 reload 不发主请求, 但点未带详情的行仍要发 keys (lazy 从快照恢复)
+  const reqFresh = reqs.length;
+  dutiesDelay = 0;
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForSelector(".ci.top", { timeout: 1000 });
+  await page.waitForTimeout(400);
+  assert.equal(reqs.length, reqFresh, "快照新鲜时 reload 不重发主请求");
+  const r40 = page.locator('.ci.top[data-room="' + rooms[40] + '"]');
+  await r40.click();
+  await page.waitForTimeout(400);
+  const keyReq2 = reqs.slice(reqFresh).find((r) => r.keys.length);
+  assert.ok(keyReq2 && keyReq2.keys.includes("c40"), "缓存 reload 后点第 41 行仍按需补详情: " + JSON.stringify(keyReq2));
+  assert.ok(keyReq2.q.includes("since="), "按需请求带 since");
   assert.deepEqual(errs, [], "页面无 JS 报错");
   await ctx.close();
   console.log("list-tree-cache.dom.mjs ok");
