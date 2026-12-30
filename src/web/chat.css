@@ -157,6 +157,9 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 /* 领主 / tier (聪明度) 不要底色, 只留图标; 队长 chip 仍带浅底 */
 .rolebar .rb-rk.lord, .rolebar .rb-rk.tier { background: none }
 .rolebar .rb-rk .smi { width: 17px; height: 17px }
+.rolebar .facts .rb-host-ico { vertical-align: -2px; margin-left: 3px }
+.rolebar .facts .rb-ap { display: inline-flex; align-items: center; gap: 4px }
+.rolebar .facts .rb-ap .ci-ap { margin-right: 0 }
 .rolebar .facts .fx { cursor: pointer }
 .rolebar .facts .fx:hover, .rolebar .facts .fx.on { color: var(--accent) }
 .rolebar .facts .fx.bad { color: #cf222e }
@@ -1999,4 +2002,12 @@ button.du-pill { cursor: pointer }
 .wc-code { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--them); color: var(--ink); font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto }
 .wc-tail summary { cursor: pointer; color: var(--accent); font-size: 12.5px }
 .wc-tail .wc-code { margin-top: 6px }
+
+/* ── 图片页内预览 dialog ── */
+.img-dlg { position: fixed; inset: 0; z-index: 90; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; color: var(--ink) }
+.img-dlg::backdrop { background: rgba(12, 16, 22, .72) }
+.img-dlg-wrap { width: 100%; height: 100%; box-sizing: border-box; padding: 24px; display: flex; align-items: center; justify-content: center }
+.img-dlg-img { max-width: 94vw; max-height: 90vh; object-fit: contain; border-radius: 10px; background: var(--card); box-shadow: 0 16px 48px #0006 }
+.img-dlg-x { position: fixed; top: 14px; right: 16px; width: 34px; height: 34px; border: 1px solid #ffffff55; border-radius: 50%; background: #00000066; color: #fff; font-size: 16px; line-height: 1; cursor: pointer }
+.img-dlg-x:hover { background: #000000aa }
 

@@ -1038,10 +1038,14 @@
     var t = HATS[kind], v = t.vb.split(' ').map(Number), hh = h || 11;
     return '<svg class="' + cls + ' ' + t.cls + '" viewBox="' + t.vb + '" width="' + (hh * v[2] / v[3]).toFixed(1) + '" height="' + hh + '" aria-hidden="true">' + t.parts + '</svg>';
   };
-  // 成员栏的身份角标: 与图一致, 一顶帽子 (领主冠 > 队长帽), 全集进 title; host 时带 .gs-host 供样式 / 测试定位。
+  // 成员栏的身份角标: host 一律戴皇冠 (与图一致), 其余领主冠 > 队长帽; title 保留身份全集与 host 语义提示; host 时带 .gs-host 供样式 / 测试定位。
   var gearBadge = function (steward, host, lead) {
-    var g = gearOf(steward, host, lead);
-    return g ? '<span class="gs-gear' + (host ? ' gs-host' : '') + '" title="' + esc(rankTip(steward, host, lead) + (host ? ' — host: 本 room 里加入序最小的成员; 没点名的人话先唤醒它' : '')) + '">' + gearIcon(g, 'gs-ico', 11) + '</span>' : '';
+    var g = host ? 'lord' : gearOf(steward, host, lead);
+    if (!g) return '';
+    var tip = host
+      ? [steward ? '👑 领主' : '', lead ? '队长 (lead)' : '', 'host: 本 room 里加入序最小的成员; 没点名的人话先唤醒它'].filter(Boolean).join(' · ')
+      : rankTip(steward, host, lead);
+    return '<span class="gs-gear' + (host ? ' gs-host' : '') + '" title="' + esc(tip) + '">' + gearIcon(g, 'gs-ico', 11) + '</span>';
   };
   var nodeHtml = function (n) {
     if (n.isRoom) {
@@ -1965,12 +1969,12 @@
     if (web && !out.some(function (a) { return a.transport === 'web'; })) out.push({ transport: 'web' });
     return out;
   };
+  var accessWordOf = function (a) { return (ACCESS_WORD[a.transport] || a.transport) + (a.account ? '·' + a.account : ''); };
   var accessHTML = function (r) {
     var list = accessListOf(r);
     if (!list.length) return '';
-    var word = function (a) { return (ACCESS_WORD[a.transport] || a.transport) + (a.account ? '·' + a.account : ''); };
-    return '<span class="ci-ap" aria-label="' + esc('接入点: ' + list.map(word).join(' / ')) + '">' + list.map(function (a) {
-      var t = word(a);
+    return '<span class="ci-ap" aria-label="' + esc('接入点: ' + list.map(accessWordOf).join(' / ')) + '">' + list.map(function (a) {
+      var t = accessWordOf(a);
       return '<span class="ci-api ci-api-' + esc(a.transport) + '" role="img" title="' + esc('接入点: ' + t) + '" aria-label="' + esc(t) + '">' + (ACCESS_SVG[a.transport] || '') + '</span>';
     }).join('') + '</span>';
   };
@@ -3937,7 +3941,7 @@
   var fileHTML = function (f) {
     if (f.kind === 'image') {
       var u = 'api/web/media?path=' + encodeURIComponent(f.path || '');
-      return '<a class="rv-imgw" href="' + esc(u) + '" target="_blank" rel="noopener"><img class="rv-img" src="' + esc(u) + '" alt="' + esc(f.name || '图片') + '" title="' + esc(f.name || '') + '" loading="lazy"></a>';
+      return '<a class="rv-imgw" href="' + esc(u) + '" rel="noopener"><img class="rv-img" src="' + esc(u) + '" alt="' + esc(f.name || '图片') + '" title="' + esc(f.name || '') + '" loading="lazy"></a>';
     }
     return chip('📎 ' + f.name, 'file');
   };
@@ -5171,9 +5175,12 @@
     var host = rm.host && rm.host.kind === 'wizard' ? nodeByUid(rm.host.id) : null;
     var tp = r.transport ? (r.kindLabel || TRANSPORT_WORD[r.transport] || r.transport) : '仅本地';
     var open = (D.duties || []).length;
+    var accs = accessListOf(r), accText = accs.map(accessWordOf).join(' / ');
+    var accTip = accs.length ? '接入点: ' + accText + ' — 承载这个 room 的传输 (消息从这些接入点进来, 回话按各自接入点发回)' : '接入点: 仅本地 — 不绑定任何 IM, 只在 web / rolepage 里';
     var facts = [
       open ? fact('📌', '未决 ' + open, '本 room 里开着的 duty ' + open + ' 件 (下面的「依赖」)') : '',
-      host ? fact(avatarHTML({ kind: 'wizard' }, host.name, '', 'sm'), 'host ' + host.name, 'host: 本 room 里最早加入的成员, 绑定 / 改名 / 公告归它管') : '',
+      host ? '<span class="rb-host" title="' + esc('host: 本 room 里最早加入的成员, 绑定 / 改名 / 公告归它管') + '">' + avatarHTML({ kind: 'wizard' }, host.name, '', 'sm') + ' host ' + esc(host.name) + '<span class="rb-host-cr" role="img" aria-label="host">' + gearIcon('lord', 'rb-host-ico', 12) + '</span></span>' : '',
+      '<span class="rb-ap" title="' + esc(accTip) + '">' + (accs.length ? accessHTML(r) + esc('接入点 ' + accText) : '接入点 仅本地') + '</span>',
       D.createdAt ? fact('🐣', fmtAgo(D.createdAt), '建于 ' + fmtDay(D.createdAt)) : '',
     ].filter(Boolean).join('');
     var html = '<div class="id rb-one rb-roomid"><span class="av">' + esc(roomIcon(r)) + '</span><span class="l">' +
@@ -6759,7 +6766,7 @@
         '<div class="rv-body"><div class="rv-hd"><span class="rv-au human">' + esc(o.who) + '</span><time>' + (o.id ? '已送达' : '发送中…') + '</time></div>' +
         '<div class="rv-bub">' + (o.text ? '<div class="rv-tx"><p>' + esc(o.text).replace(/\n/g, '<br>') + '</p></div>' : '') +
         ((o.files && o.files.length) ? '<div class="rv-files">' + o.files.map(function (f) {
-          return '<a class="rv-imgw" href="' + esc(f.preview) + '" target="_blank" rel="noopener"><img class="rv-img" src="' + esc(f.preview) + '" alt="' + esc(f.name || '图片') + '"></a>';
+          return '<a class="rv-imgw" href="' + esc(f.preview) + '" rel="noopener"><img class="rv-img" src="' + esc(f.preview) + '" alt="' + esc(f.name || '图片') + '"></a>';
         }).join('') + '</div>' : '') + '</div></div></article>';
     }).join('');
     // 已发给全局 me 的气泡: 不属于本 room 账本, 不会被「落地」撤掉; 头部标明去向。
@@ -7334,6 +7341,46 @@
   };
   setInterval(checkAssets, 2000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) checkAssets(); });
+  // ── 图片页内预览: 点击消息 / 附件图片弹页内 dialog (遮罩 / Esc / 关闭按钮关闭), 不再开新标签页 ──
+  var imgDlg = null;
+  var openImageViewer = function (src, alt) {
+    if (!src) return;
+    if (!imgDlg) {
+      imgDlg = document.createElement('dialog');
+      imgDlg.className = 'img-dlg';
+      imgDlg.setAttribute('aria-label', '图片预览');
+      imgDlg.innerHTML = '<div class="img-dlg-wrap"><button type="button" class="img-dlg-x" aria-label="关闭预览">✕</button>' +
+        '<img class="img-dlg-img" alt=""></div>';
+      document.body.appendChild(imgDlg);
+      var close = function () { if (imgDlg.open) { if (imgDlg.close) imgDlg.close(); else imgDlg.removeAttribute('open'); } };
+      imgDlg.addEventListener('click', function (e) {
+        if (e.target === imgDlg || (e.target.closest && e.target.closest('.img-dlg-x')) || e.target === imgDlg.querySelector('.img-dlg-wrap')) close();
+      });
+      imgDlg.addEventListener('cancel', function () { close(); });
+      imgDlg.addEventListener('close', function () { imgDlg.querySelector('.img-dlg-img').removeAttribute('src'); });
+    }
+    var im = imgDlg.querySelector('.img-dlg-img');
+    im.src = src; im.alt = alt || '图片';
+    if (imgDlg.showModal) imgDlg.showModal(); else imgDlg.setAttribute('open', '');
+  };
+  document.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var a = t.closest('a.rv-imgw');
+    if (a) {
+      e.preventDefault();
+      var aimg = a.querySelector('img.rv-img');
+      openImageViewer(aimg ? aimg.currentSrc || aimg.src || a.getAttribute('href') : a.getAttribute('href'), aimg ? aimg.alt : '');
+      return;
+    }
+    var im = t.closest('.rv-msg img, .rv-bub img, .md-body img');
+    if (im && !im.closest('.rv-quote, .wm-card')) {
+      e.preventDefault();
+      openImageViewer(im.currentSrc || im.src, im.alt);
+    }
+  });
+
   injectStyle();
   webInit();
   boot();
