@@ -2731,21 +2731,43 @@ try {
     assert.ok(gRows.slice(1, -1).every((r) => /hl-cont-top/.test(r.cls) && /hl-cont-bot/.test(r.cls)), "连续组中段上下都衔接: " + JSON.stringify(gRows.map((r) => r.cls)));
     assert.ok(/hl-cont-top/.test(gRows[gRows.length - 1].cls) && !/hl-cont-bot/.test(gRows[gRows.length - 1].cls), "连续组末条只衔接上方: " + gRows[gRows.length - 1].cls);
     assert.ok(!/hl-cont-top/.test(dmRows[0].cls) && !/hl-cont-bot/.test(dmRows[0].cls), "单独一条的 room 不衔接: " + dmRows[0].cls);
-    const selOf = () => pg.evaluate(([g, dm]) => ({
-      g: [...document.querySelectorAll('#thread-in .rv-msg.room-hl[data-hl-room="' + g + '"]')].map((e) => e.classList.contains("hl-on")),
-      d: [...document.querySelectorAll('#thread-in .rv-msg.room-hl[data-hl-room="' + dm + '"]')].map((e) => e.classList.contains("hl-on")),
-    }), [G, DM]);
-    const sel0 = await selOf();
-    assert.ok(sel0.g.every((x) => !x) && sel0.d.every((x) => !x), "默认没有选中组");
+    const viewOf = () => pg.evaluate(([g, dm]) => {
+      const rows = [...document.querySelectorAll("#thread-in [data-hl-room]")];
+      const tags = [...document.querySelectorAll(".rv-ttl .rv-ttl-sum.room-ttl-hl")];
+      const one = (room) => rows.filter((e) => e.getAttribute("data-hl-room") === room).map((e) => ({ cls: e.className, bg: getComputedStyle(e).backgroundColor, disp: getComputedStyle(e).display }));
+      return {
+        g: one(g), d: one(dm),
+        off: document.querySelectorAll("#thread-in > .hl-filter-off").length,
+        sel: document.querySelectorAll("#thread-in > .hl-selected").length,
+        tags: tags.map((e) => ({ room: e.getAttribute("data-room-go"), cls: e.className, op: getComputedStyle(e).opacity })),
+      };
+    }, [G, DM]);
+    const gBg0 = gRows[0].bg, dmBg0 = dmRows[0].bg;
+    const v0 = await viewOf();
+    assert.ok(v0.off === 0 && v0.sel === 0 && v0.g.every((x) => x.disp !== "none") && v0.d.every((x) => x.disp !== "none"), "默认全部 room 消息可见, 无过滤: " + JSON.stringify(v0));
+    assert.ok(v0.tags.every((t) => t.op === "1" && !/room-ttl-dim/.test(t.cls)), "默认标题全不透明: " + JSON.stringify(v0.tags));
+    // 点 G 高亮区域 → 不进加深底色, 进入过滤视图: 只显示 G 的消息, DM 隐藏; 标题 G 不透明, DM opacity 0.5
     await pg.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
-    const selG = await selOf();
-    assert.ok(selG.g.length && selG.g.every(Boolean) && selG.d.every((x) => !x), "点 G 高亮背景: 选中 G 全部消息, 不动 DM: " + JSON.stringify(selG));
+    const vG = await viewOf();
+    assert.ok(vG.g.length && vG.g.every((x) => x.disp !== "none" && /hl-selected/.test(x.cls) && x.bg === gBg0), "选中 G: G 消息可见且底色不变(不加深): " + JSON.stringify(vG.g[0]));
+    assert.ok(vG.d.length && vG.d.every((x) => x.disp === "none" && /hl-filter-off/.test(x.cls)), "选中 G: DM 消息被过滤隐藏: " + JSON.stringify(vG.d[0]));
+    assert.ok(vG.off >= dmRows.length, "过滤隐藏的是其余消息块 (含 DM): " + JSON.stringify(vG));
+    const tG = Object.fromEntries(vG.tags.map((t) => [t.room, t]));
+    assert.ok(tG[G].op === "1" && /room-ttl-sel/.test(tG[G].cls) && tG[DM].op === "0.5" && /room-ttl-dim/.test(tG[DM].cls), "选中 G: 标题 G 不透明, 其他 room opacity 0.5: " + JSON.stringify(vG.tags));
+    // 再点 G 一次 → 取消选中, 全部恢复
+    await pg.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
+    const vOff = await viewOf();
+    assert.ok(vOff.off === 0 && vOff.sel === 0 && vOff.g.every((x) => x.disp !== "none") && vOff.d.every((x) => x.disp !== "none"), "再点取消选中: 全部消息恢复可见: " + JSON.stringify(vOff));
+    assert.ok(vOff.tags.every((t) => t.op === "1" && !/room-ttl-(dim|sel)/.test(t.cls)), "取消选中: 标题全部恢复不透明: " + JSON.stringify(vOff.tags));
+    // 多 room 切换: 取消后点 DM → 只显示 DM, 标题 G 变 0.5 / DM 不透明; 再点取消恢复
     await pg.click('#thread-in .rv-msg.room-hl[data-id="bb000002.1"] .rv-tx');
-    const selBoth = await selOf();
-    assert.ok(selBoth.g.every(Boolean) && selBoth.d.every(Boolean), "两个高亮组可各自选中: " + JSON.stringify(selBoth));
-    await pg.click('#thread-in .rv-msg.room-hl[data-id="aa000001.2"] .rv-tx');
-    const selGoff = await selOf();
-    assert.ok(selGoff.g.every((x) => !x) && selGoff.d.every(Boolean), "再点 G 取消 G, DM 仍选中: " + JSON.stringify(selGoff));
+    const vD = await viewOf();
+    assert.ok(vD.d.every((x) => x.disp !== "none" && /hl-selected/.test(x.cls) && x.bg === dmBg0) && vD.g.every((x) => x.disp === "none" && /hl-filter-off/.test(x.cls)), "切换选中 DM: 只显示 DM 消息, 底色不变: " + JSON.stringify(vD));
+    const tD = Object.fromEntries(vD.tags.map((t) => [t.room, t]));
+    assert.ok(tD[DM].op === "1" && tD[G].op === "0.5", "切换选中 DM: 标题 DM 不透明, G 0.5: " + JSON.stringify(vD.tags));
+    await pg.click('#thread-in .rv-msg.room-hl[data-id="bb000002.1"] .rv-tx');
+    const vRestore = await viewOf();
+    assert.ok(vRestore.off === 0 && vRestore.tags.every((t) => t.op === "1"), "DM 取消选中后全部恢复: " + JSON.stringify(vRestore));
     await pg.close();
 
     // a2) 只有 member (URL 不带 mrooms): 自动补全该成员的全部 rooms; 每个 room 标题底色 = 其消息高亮色
@@ -2778,6 +2800,21 @@ try {
       assert.equal(t.bg, grp.bg, "room 标题底色 = 该 room 消息高亮色: " + JSON.stringify([t, grp]));
     });
     assert.notEqual(auto.groups[G].bg, auto.groups[DM].bg, "G / DM 消息高亮色不同: " + JSON.stringify(auto.groups));
+    // 自动补全多 room 时点击同样进过滤视图
+    await pgA.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
+    const autoPick = await pgA.evaluate(() => {
+      const rows = [...document.querySelectorAll("#thread-in .room-hl")];
+      const tags = [...document.querySelectorAll(".rv-ttl .rv-ttl-sum.room-ttl-hl")];
+      return {
+        vis: rows.filter((e) => getComputedStyle(e).display !== "none").map((e) => e.getAttribute("data-hl-room")),
+        off: document.querySelectorAll("#thread-in > .hl-filter-off").length,
+        ops: tags.map((e) => getComputedStyle(e).opacity),
+      };
+    });
+    assert.ok(autoPick.vis.length > 0 && autoPick.vis.every((r) => r === G) && autoPick.off > 0, "自动补全多 room 点击 G: 只显示 G 消息: " + JSON.stringify(autoPick));
+    assert.ok(autoPick.ops.includes("0.5") && autoPick.ops.includes("1"), "自动补全多 room 点击 G: 其他 room 标题 0.5: " + JSON.stringify(autoPick));
+    await pgA.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
+    assert.equal(await pgA.evaluate(() => document.querySelectorAll("#thread-in > .hl-filter-off").length), 0, "再点取消, 过滤恢复");
     await pgA.close();
 
     // a3) 显式单 room (chat item 入口的形态): 成员记录跨多 room 时只高亮所选 room, 满宽方角
@@ -2803,6 +2840,16 @@ try {
     assert.deepEqual(one.radii, ["0px"], "单 room 高亮方角: " + JSON.stringify(one));
     assert.equal(one.ttlHl, 1, "标题该 room 带底色: " + JSON.stringify(one));
     assert.equal(one.tags, 1, "标题只列所选 room: " + JSON.stringify(one));
+    // 只有单 room 高亮时不触发过滤 (点击高亮区域无变化)
+    await pgS.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
+    const onePick = await pgS.evaluate(() => ({
+      off: document.querySelectorAll("#thread-in > .hl-filter-off").length,
+      sel: document.querySelectorAll("#thread-in > .hl-selected").length,
+      vis: [...document.querySelectorAll("#thread-in .rv-msg")].filter((e) => getComputedStyle(e).display !== "none").length,
+      total: document.querySelectorAll("#thread-in .rv-msg").length,
+      dim: document.querySelectorAll(".rv-ttl .room-ttl-dim, .rv-ttl .room-ttl-sel").length,
+    }));
+    assert.ok(onePick.off === 0 && onePick.sel === 0 && onePick.vis === onePick.total && onePick.dim === 0, "只有单 room 不触发过滤: " + JSON.stringify(onePick));
     await pgS.close();
 
     // a4) 成员记录本身只有单个 room → 不高亮, 标题也不上底色
@@ -2844,6 +2891,15 @@ try {
     assert.deepEqual(fromItem.rooms, [G], "只高亮该 room, 不补全全部 rooms: " + JSON.stringify(fromItem));
     assert.equal(fromItem.dmHl, 0, "其他 room 的消息不高亮: " + JSON.stringify(fromItem));
     assert.equal(fromItem.tags, 1, "标题只列该 room 且带底色: " + JSON.stringify(fromItem));
+    // <member,[room]> 组合只有单 room 高亮 → 点高亮区域不触发过滤, 其他 room 的消息仍在
+    await pg2.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
+    const bPick = await pg2.evaluate(([dm]) => ({
+      off: document.querySelectorAll("#thread-in > .hl-filter-off").length,
+      sel: document.querySelectorAll("#thread-in > .hl-selected").length,
+      dmMsg: [...document.querySelectorAll("#thread-in .rv-msg")].filter((e) => e.getAttribute("data-hl-room") === dm).length,
+      dim: document.querySelectorAll(".rv-ttl .room-ttl-dim, .rv-ttl .room-ttl-sel").length,
+    }), [DM]);
+    assert.ok(bPick.off === 0 && bPick.sel === 0 && bPick.dmMsg > 0 && bPick.dim === 0, "chat item <member,[room]> 单 room 不触发过滤: " + JSON.stringify(bPick));
     await pg2.close();
     globalThis.__tree = undefined;
 
