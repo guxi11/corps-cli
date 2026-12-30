@@ -12,7 +12,7 @@
 // 只管一个会话 —— 头上写这个群聊/私聊是什么, 下面是消息。关系与日程都是当前 role
 // 的, 所以入口挂在名片上, 视图在右栏里换显。
 //
-// 用量卡 (.usage, #cx-usage) 住在成员右栏 (上下文面板的成员模式) 底部, 不写 role 名 (名字已在名片 / 标题上); 页面其他地方不展示。
+// 用量卡 (.usage, #cx-usage) 紧跟成员名片 (上下文面板的成员模式), 不写 role 名 (名字已在名片 / 标题上); 页面其他地方不展示。
 import { createHash } from "node:crypto";
 import { SHARED_CSS, TURN_CSS } from "./detail-render.js";
 import { readAsset, type Asset } from "./web-assets.js";
@@ -121,9 +121,9 @@ export const renderChatPage = (): string =>
       <header class="rolebar" id="rolebar">
         <div class="who" id="rb-who"></div>
       </header>
+      <footer class="usage" id="cx-usage" hidden></footer>
       <header class="cx-head" id="cx-head"></header>
       <div class="cx-body" id="cx-body"></div>
-      <footer class="usage" id="cx-usage" hidden></footer>
     </div>
   </aside>
 </div>

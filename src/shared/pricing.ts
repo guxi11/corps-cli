@@ -54,12 +54,18 @@ const toPrice = (row: readonly (number | null)[]): Price => {
 
 const memo = new Map<string, Price | undefined>();
 
+// 内网网关在模型名后加的部署后缀 (如 deepseek-v4.1-flash-ioa): 去掉再查表, 不改显示名。
+const stripDeploy = (m: string): string => m.replace(/-ioa$/, "");
+// 快照未收录、但上游 LiteLLM 有明确同价的型号 (tencent/deepseek-v4.1-flash = 0.3/1.2/0/0.006, 同 deepseek-v4-flash)。
+const ALIASES: Readonly<Record<string, string>> = { "deepseek-v4.1-flash": "deepseek-v4-flash" };
+
 /** 模型的单价 (USD / 百万 token); 表里认不出 → undefined, 由调用方记成「未计价」, 不瞎猜。 */
 export const priceOf = (model: string | undefined): Price | undefined => {
   if (!model) return undefined;
   if (memo.has(model)) return memo.get(model);
   const names = spellings(unwrap(model));
-  const key = names.find((n) => n in MODEL_PRICES) ?? names.map(byPrefix).find(Boolean);
+  const candidates = [...new Set(names.flatMap((n) => [n, stripDeploy(n)]))].map((n) => ALIASES[n] ?? n);
+  const key = candidates.find((n) => n in MODEL_PRICES) ?? candidates.map(byPrefix).find(Boolean);
   const p = key ? toPrice(MODEL_PRICES[key]!) : undefined;
   memo.set(model, p);
   return p;

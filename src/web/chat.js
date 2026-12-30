@@ -5238,11 +5238,12 @@
       .concat(['  小计 ' + usd4(b.cost)]);
   };
   var costKv = function (u) {
-    if (!u.cost) return '';
-    var txt = (u.unpriced ? '≥' : '') + fmtUsd(u.cost);
+    // 有请求就把费用格画出来: 认不出的模型 cost 为 0, 显示「—」并在 tooltip 里说明未计价 (不整格隐藏)。
+    if (!u.cost && !u.unpriced) return '';
+    var txt = (!u.cost && u.unpriced) ? '—' : (u.unpriced ? '≥' : '') + fmtUsd(u.cost);
     var bill = u.bill || [];
     var priced = bill.filter(function (b) { return b.price; });
-    var tip = ['估算费用 ' + usd4(u.cost) + ' — 按模型单价 (LiteLLM 价格表快照, USD / 百万 token) 逐项累加', '']
+    var tip = [(u.cost || !u.unpriced ? '估算费用 ' + usd4(u.cost) + ' — 按模型单价 (LiteLLM 价格表快照, USD / 百万 token) 逐项累加' : '估算费用未计价 — 模型不在 LiteLLM 价格表快照里'), '']
       .concat(bill.reduce(function (a, b) { return a.concat(billLines(b), ['']); }, []))
       .concat(priced.length > 1 ? ['合计 ' + priced.map(function (b) { return usd4(b.cost); }).join(' + ') + ' = ' + usd4(u.cost)] : [])
       .concat(u.unpriced ? ['另有 ' + u.unpriced + ' 次 API 请求的模型不在价格表里, 未计入'] : [])
@@ -5262,21 +5263,24 @@
       return p < .1 ? '<0.1%' : (p < 1 || p > 99 ? p.toFixed(1) : Math.round(p)) + '%';
     };
     var io = total > 0
-      ? '<div class="u-io"><div class="u-io-top"><span class="u-io-h">Token 分布</span><span class="u-io-t" title="累计 token I/O">共 ' + fmtTok(total) + '</span></div>' +
-        '<span class="bar" title="' + esc(['累计 token I/O · 共 ' + fmtTok(total),
+      ? '<span class="bar" title="' + esc(['累计 token I/O · 共 ' + fmtTok(total),
           '送入合计 (in + cr + cw) ' + fmtTok((u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0))].concat(segs.map(function (s) {
           return s[1] + ' ' + fmtTok(u[s[0]]) + ' · ' + pct(u[s[0]]);
         })).join('\n')) + '">' + segs.map(function (s) {
           return '<span class="seg" style="flex-grow:' + u[s[0]] + ';background:' + s[2] + '" title="' + s[1] + ' ' + fmtTok(u[s[0]]) + ' · ' + pct(u[s[0]]) + '"></span>';
-        }).join('') + '</span>' +
-        '<span class="leg" data-tip="' + esc(segs.map(function (s) { return s[3] + ' ' + fmtTok(u[s[0]]); }).join(' · ')) + '">' +
+        }).join('') + '</span>'
+      : '';
+    // 紧跟成员名片 (不写 role 名, 名字已在名片 / 标题上); token 分布色带占满右栏宽, 代替名片的下分割线;
+    // 下面一行累计指标 (含估算费用) + 图例, 整体更紧凑。
+    return '<div class="u-card">' + io +
+      '<div class="u-head"><div class="u-top"><span class="u-lb">累计用量</span></div>' +
+      (total > 0 ? '<div class="u-io-top"><span class="u-io-h">Token 分布</span><span class="u-io-t" title="累计 token I/O">共 ' + fmtTok(total) + '</span></div>' : '') + '</div>' +
+      '<div class="u-kvs">' + costKv(u) + kv('turns', t.turns, t.turns) + kv('tools', u.tools, u.tools) + kv('api', u.calls, u.calls) + '</div>' +
+      (total > 0 ? '<span class="leg" data-tip="' + esc(segs.map(function (s) { return s[3] + ' ' + fmtTok(u[s[0]]); }).join(' · ')) + '">' +
         segs.map(function (s) {
           return '<span class="lg" title="' + s[1] + ' ' + fmtTok(u[s[0]]) + ' · ' + pct(u[s[0]]) + '"><i style="background:' + s[2] + '"></i><span class="lg-t">' + s[3] + '</span><b>' + fmtTok(u[s[0]]) + '</b></span>';
-        }).join('') + '</span></div>'
-      : '';
-    // 卡在成员右栏底部, 不写 role 名 (名字已在名片 / 标题上); 只留累计消耗 (模型 / effort 在名片头, ctx 在名片环境行)。
-    return '<div class="u-card"><div class="u-top"><span class="u-lb">累计用量</span></div>' +
-      '<div class="u-kvs">' + costKv(u) + kv('turns', t.turns, t.turns) + kv('tools', u.tools, u.tools) + kv('api', u.calls, u.calls) + '</div>' + io + '</div>';
+        }).join('') + '</span>' : '') +
+      '</div>';
   };
   // 没变就不碰 DOM: 轮询每 4s 来一次, 重建会把悬停中的 tooltip 蹭掉。
   var putUsage = function (el, t) {
