@@ -10,7 +10,7 @@
 // room 模型下一句话是不是「说出去了」只看账本: 写进账本的行 (chat_reply / chat_say / notify /
 // send_file) 才是气泡; CLI 终句零语义, 只是过程框里的一段原话 (aside)。
 import { activityLine, digestTurn } from "./turn-digest.js";
-import { escHtml, hashStr, renderCutMark, renderStepRun, renderTurnGroup, splitReminders, turnAtoms, turnUsageChips, type HandoffDeco, type HandoffStatus, type TurnAtom, type TurnFragment } from "./detail-render.js";
+import { escHtml, hashStr, renderCutMark, renderTurnGroup, splitReminders, turnAtoms, turnUsageChips, type HandoffDeco, type HandoffStatus, type TurnAtom, type TurnFragment } from "./detail-render.js";
 import { isTurn, staleAt, turnDone } from "./chat-view.js";
 import type { DetailRecord, TurnDetailRecord } from "./detail-store.js";
 import { blockRoom, expandIds, parseInjection } from "./inject-view.js";
@@ -169,7 +169,7 @@ export interface StreamRow {
   rems?: string;
   /** 入消息的出处标签 (定时 / agent team)。 */
   tags?: string[];
-  /** 出消息 / 断点的服务端 HTML (过程框)。出消息没有过程可看时为 ""。 */
+  /** 出消息 / 断点的服务端 HTML (过程框)。过程行 (proc=true) 不带 HTML —— 步骤走 /api/steps 结构化数据。 */
   html?: string;
   /** 出消息的账 (模型 / ctx / 耗时)。 */
   meta?: string;
@@ -190,7 +190,7 @@ export interface StreamRow {
   /** 出消息: 这一轮的 id + 活动条一行 (按类别计数)。点活动条在右栏「过程」模式里看时间线 (/api/steps), 不再把过程框内联进流里。 */
   turn?: string;
   dg?: string;
-  /** html 是一段工具调用块 (renderStepRun): 前端不再内联它 —— 过程只在右栏。终句 / 子 agent 的 html 不带这个标记, 照旧内联。 */
+  /** 过程 (工具调用) 行: 前端不再内联服务端 HTML (它也不带 html) —— 步骤清单走 /api/steps, 过程只在右栏。终句 / 子 agent 的 html 不带这个标记, 照旧内联。 */
   proc?: boolean;
 }
 
@@ -378,7 +378,11 @@ export const wizardStream = (
       ...said.map((s): Ev => ({ at: s.at, said: s })),
     ].sort((a, b) => a.at - b.at || (a.said ? 1 : 0) - (b.said ? 1 : 0));
     if (!evs.length) {
-      return [{ ...common, id: m.id, ts: m.ts, ...(live ? { proc: true } : {}), html: live ? renderTurnGroup(spoken, now, [], false, deco).html : "", meta }];
+      // 进行中的过程行 (proc) 只给结构化字段 (dg / staleAt / turn): 前端按它画「进程块」,
+      // 步骤清单走 /api/steps (结构化) —— 不再由服务端渲染一份前端不用的 HTML。
+      return live
+        ? [{ ...common, id: m.id, ts: m.ts, proc: true }]
+        : [{ ...common, id: m.id, ts: m.ts, html: "", meta }];
     }
     // 相邻两段工具调用之间插过一条消息 (入消息 / 账本行) 就断开: 连续且中间无消息的才合成一个紧凑块。
     // 例外 = 这一轮末尾的 final text (无工具调用的纯文字片段): 中间只隔着本轮自己写进账本的
@@ -421,9 +425,14 @@ export const wizardStream = (
       const base = { ...common, id: k === 0 ? m.id : `${m.id}:p${k}`, ts: head.at, headless, ...(withMeta ? { meta } : {}) };
       if (head.said) return { ...base, id: `${m.id}:s${k}`, said: [head.said] };
       const atom = head.atom!;
-      return atom.kind === "step"
-        ? { ...base, proc: true, html: renderStepRun(run.map((e) => e.atom as Extract<TurnAtom, { kind: "step" }>), settledAt(run)) }
-        : { ...base, html: atom.html };
+      if (atom.kind === "step") {
+        // 过程 (工具调用) 行不再由服务端拼 HTML: 前端只用 proc/dg/turn 这些结构化字段,
+        // 展开后的步骤由 /api/steps 取、前端自己画 (ipHTML/stepHTML); html/meta 在这里也用不上。
+        const row: StreamRow = { ...base, proc: true };
+        delete row.html; delete row.meta;
+        return row;
+      }
+      return { ...base, html: atom.html };
     });
   };
   const marks: StreamRow[] = marksOf(records, role)

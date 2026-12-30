@@ -76,10 +76,11 @@ const run = async (): Promise<void> => {
   assert.equal(woke.row.text, "跑个测试", "账本行正文剥掉 reminder");
   assert.ok(!woke.row.rems, "老行末尾的信封 / 提醒尾巴读侧剥掉, 人话气泡里不再出现 <envelope> 标签 (新行本就不带)");
   assert.ok(!late.stream.some((r: { id: string }) => r.id === "t1:in"), "注入那一轮的入消息不重复画");
-  assert.match(step.html, /class="steps/, "工具调用是一个紧凑过程块 (不再是整轮的过程框)");
-  assert.match(step.html, /工具调用|Bash/, "工具调用必须在出消息里 (旧版的完整度)");
-  assert.match(step.html, /data-lazy-turn="t1"/, "工具正文懒加载 (展开时取 /api/tool)");
-  assert.ok(!/class="say"/.test(step.html), "与账本行同文的 CLI 终句并掉, 不当气泡");
+  // 过程行 (proc) 是纯数据: 不再由服务端渲染前端不用的 HTML —— 步骤清单走 /api/steps, 前端自己画。
+  assert.equal(step.proc, true, "工具调用是一行过程摘要 (proc)");
+  assert.equal(step.html, undefined, "过程行不带服务端 HTML (步骤走 /api/steps 结构化数据)");
+  assert.ok(step.dg && /步|工具|Bash|ls/.test(step.dg), "过程行带摘要 (dg): " + JSON.stringify(step.dg));
+  assert.ok(!step.said, "与账本行同文的 CLI 终句并掉, 不当气泡");
   assert.equal(step.era, true, "账本时代的一轮");
   assert.equal(step.headless, true, "有气泡时轮次头由气泡自己带, 过程块不再重复画");
   assert.ok(step.ts <= saidRow.ts, "工具块排在前, 气泡按自己的时刻排在后");
@@ -92,8 +93,9 @@ const run = async (): Promise<void> => {
   assert.ok(saidRow.meta && saidRow.meta.length > 0, "本轮的用量落在第一颗气泡上");
   const quietOut = late.stream[5];
   assert.equal(quietOut.id, "t2:out");
-  assert.match(quietOut.html, /note aside/, "没写进账本的 CLI 终句只进过程框");
-  assert.ok(!/class="say"/.test(quietOut.html) && !quietOut.said, "没说出去就没有气泡");
+  assert.equal(quietOut.proc, true, "没写进账本的 CLI 终句只进过程框 (proc 行, 步骤走 /api/steps)");
+  assert.equal(quietOut.html, undefined, "过程行不带服务端 HTML");
+  assert.ok(!quietOut.said, "没说出去就没有气泡");
   assert.equal(late.stream[4].text, "[corps] 你这一轮被唤醒处理的 x 还没交代", "不是 room 注入的入消息照常画");
   assert.equal(late.stream[0].kind, "ledger", "没有对应轮次的行仍独立成行");
   assert.equal(late.stream[0].row.id, far.id);
