@@ -2754,6 +2754,26 @@ try {
         tags: tags.map((e) => ({ room: e.getAttribute("data-room-go"), cls: e.className, op: getComputedStyle(e).opacity })),
       };
     }, [G, DM]);
+    // cursor: 背景空白 (块自身) pointer; 气泡/正文 text; 按钮 pointer
+    const curStatic = await pg.evaluate(() => {
+      const m = document.querySelector('#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
+      return { self: getComputedStyle(m).cursor, body: getComputedStyle(m.querySelector(".rv-body")).cursor, hd: getComputedStyle(m.querySelector(".rv-hd")).cursor, bub: getComputedStyle(m.querySelector(".rv-bub")).cursor, tx: getComputedStyle(m.querySelector(".rv-tx")).cursor };
+    });
+    assert.deepEqual(curStatic, { self: "pointer", body: "text", hd: "text", bub: "text", tx: "text" }, "高亮块背景 pointer, 块内气泡/正文 text: " + JSON.stringify(curStatic));
+    const curPts = await pg.evaluate(() => {
+      const m = document.querySelector('#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
+      const r = m.getBoundingClientRect(), tx = m.querySelector(".rv-tx").getBoundingClientRect();
+      return { bg: { x: r.x + 4, y: r.y + r.height / 2 }, tx: { x: tx.x + tx.width / 2, y: tx.y + tx.height / 2 }, bub: { x: (m.querySelector(".rv-bub").getBoundingClientRect().x + 3), y: (m.querySelector(".rv-bub").getBoundingClientRect().y + 3) } };
+    });
+    await pg.mouse.move(curPts.bg.x, curPts.bg.y);
+    const curBg = await pg.evaluate(([x, y]) => { const el = document.elementFromPoint(x, y); return { cls: el.className, cursor: getComputedStyle(el).cursor }; }, [curPts.bg.x, curPts.bg.y]);
+    assert.ok(/room-hl/.test(curBg.cls) && curBg.cursor === "pointer", "hover 背景空白: element=高亮块自身, cursor=pointer: " + JSON.stringify(curBg));
+    await pg.mouse.move(curPts.tx.x, curPts.tx.y);
+    const curTx = await pg.evaluate(([x, y]) => { const el = document.elementFromPoint(x, y); return { tag: el.tagName, cls: el.className, cursor: getComputedStyle(el).cursor }; }, [curPts.tx.x, curPts.tx.y]);
+    assert.equal(curTx.cursor, "text", "hover 文本: computed cursor=text: " + JSON.stringify(curTx));
+    await pg.mouse.move(curPts.bub.x, curPts.bub.y);
+    const curBub = await pg.evaluate(([x, y]) => { const el = document.elementFromPoint(x, y); return { tag: el.tagName, cls: el.className, cursor: getComputedStyle(el).cursor }; }, [curPts.bub.x, curPts.bub.y]);
+    assert.equal(curBub.cursor, "text", "hover 气泡(bubble 边缘): computed cursor=text: " + JSON.stringify(curBub));
     // 子元素拦截 click: 点文字/气泡/块内按钮不触发过滤; 只有点背景空白 (target=高亮块自身) 才触发
     await pg.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
     assert.equal(await pg.evaluate(() => document.querySelectorAll("#thread-in > .hl-filter-off").length), 0, "点消息文本不触发高亮过滤");
@@ -2764,6 +2784,8 @@ try {
       b.onclick = function () { b.dataset.clicked = "1"; };
       document.querySelector('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-bub').appendChild(b);
     });
+    const probeCur = await pg.evaluate(() => getComputedStyle(document.querySelector("#probe-hl-btn")).cursor);
+    assert.equal(probeCur, "pointer", "块内按钮 cursor 仍为 pointer: " + probeCur);
     await pg.click("#probe-hl-btn");
     assert.ok(await pg.evaluate(() => document.querySelector("#probe-hl-btn").dataset.clicked === "1" && document.querySelectorAll("#thread-in > .hl-filter-off").length === 0), "点块内按钮不触发高亮过滤, 按钮自身点击生效");
     const gBg0 = gRows[0].bg, dmBg0 = dmRows[0].bg;
@@ -3103,6 +3125,13 @@ try {
     assert.ok(!/room-hl/.test(sysInfo.mix.cls) && !sysInfo.mix.merged, "前后高亮不同 (G/DM) 的系统消息保持中性: " + JSON.stringify(sysInfo.mix));
     assert.ok(!/room-hl/.test(sysInfo.end.cls) && !sysInfo.end.merged, "一侧无高亮的系统消息保持中性: " + JSON.stringify(sysInfo.end));
     assert.equal(sysInfo.sysG.bg, sysInfo.g1.bg, "并入的系统消息与 G 同底色: " + sysInfo.sysG.bg + " vs " + sysInfo.g1.bg);
+    const sysCur = await pgS2.evaluate(() => {
+      const s = document.querySelector('#thread-in .rv-sys.room-hl') || document.querySelector('#thread-in .rv-msg.room-hl.by-sys');
+      const inner = s.querySelector(".rv-tx") || s.querySelector("span") || s;
+      return { self: getComputedStyle(s).cursor, inner: getComputedStyle(inner).cursor };
+    });
+    assert.equal(sysCur.self, "pointer", "系统消息高亮块背景 cursor=pointer: " + JSON.stringify(sysCur));
+    assert.equal(sysCur.inner, "text", "系统消息文本 cursor=text: " + JSON.stringify(sysCur));
     assert.ok(Math.abs(sysInfo.sysG.x - sysInfo.threadX) < 0.6 && Math.abs(sysInfo.sysG.w - sysInfo.threadW) < 0.6, "并入的系统消息高亮也满宽贴边: " + JSON.stringify(sysInfo.sysG));
     assert.ok(Math.abs(sysInfo.sysG.top - sysInfo.g1.bottom) < 1 && Math.abs(sysInfo.g2.top - sysInfo.sysG.bottom) < 1, "G1 / 系统 / G2 连续成片无间隙: " + JSON.stringify([sysInfo.g1.bottom, sysInfo.sysG.top, sysInfo.g2.top, sysInfo.sysG.bottom]));
     // 点并入的系统消息高亮块: 用 data-hl-merged 过滤到 G; 再点恢复

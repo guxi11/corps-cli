@@ -1864,3 +1864,11 @@ button.du-pill { cursor: pointer }
    让高亮底色透上来, 不出现一块不透明灰/绿盖住底色; 状态气泡 / 系统消息保持各自语义样式。 */
 .rv-msg.room-hl:not(.by-sys):not(.st-need):not(.st-err):not(.k-system) .rv-bub { background: color-mix(in srgb, var(--card) 60%, transparent) }
 .rv-msg.room-hl.me:not(.by-sys):not(.st-need):not(.st-err):not(.k-system) .rv-bub { background: color-mix(in srgb, var(--mine-bub) 60%, transparent) }
+
+/* 光标: 仅高亮块背景空白处 pointer (点击触发过滤); 块内气泡/文字/过程块内容/系统消息文本用 text,
+   按钮/链接仍保持自己的 pointer (元素自身规则优先, 这里补齐通用兜底)。 */
+.rv-msg.room-hl .rv-body, .rv-msg.room-hl .rv-hd, .rv-msg.room-hl .rv-bub, .rv-msg.room-hl .rv-tx,
+.rv-msg.room-hl.by-sys .rv-bub, .rv-msg.room-hl .rv-turn,
+.rv-tproc.room-hl .rv-inproc, .rv-tproc.room-hl .rv-inproc .px-tx,
+.rv-sys.room-hl > span, .rv-sys.room-hl > time { cursor: text }
+.room-hl a[href], .room-hl button, .room-hl [role="button"] { cursor: pointer }
