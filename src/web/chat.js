@@ -1980,7 +1980,7 @@
       // 点这一行 = 查看者已看: 把该行涉及的 room (含收起时并进来的下游) 都标已读, 并立即重画让角标当场消失。
       var markIds = (e.getAttribute('data-rooms') || e.getAttribute('data-room') || '').split(/\s+/).filter(Boolean);
       markIds.forEach(function (id) { markSeen(id); });
-      if (toRoom) goRoom(e.getAttribute('data-room')); else openMember(role, e.getAttribute('data-room'));
+      if (toRoom) goRoom(e.getAttribute('data-room')); else openMember(role);
       if (markIds.length && e.getAttribute('data-k') && S.view !== 'graph') renderList();
     };
     // 窄屏右滑 item: 露出宽屏同款的完成勾子 (.ci.swiped); 左滑或点别处收起。
@@ -2356,14 +2356,39 @@
     var t = '改名: 点开输入新名字' + (D.mode === 'room' ? '' : ' (room「' + roomNameOf(roomById(rid), rid) + '」)');
     return '<button type="button" class="rv-ttl-edit" id="rv-ttl-edit" title="' + esc(t) + '" aria-label="改名">' + EDIT_SVG + '</button>';
   };
-  // 成员 + room 组合 (<member, [room1, room2]>): 成员的全量记录为底, rooms 只决定高亮哪些 room 的消息。
-  // 旧形态 { role, room } 仍兼容。标题 = 成员名：room1、room2 (每个 room 可点回该 room)。
+  // 成员 + room 组合 (<member, [room1, room2]>): 成员的全量记录为底, rooms 决定高亮哪些 room 的消息。
+  // 只有 member (没有显式 room 组合) 时自动补全该成员的全部 room: 名册里在场的 room + 完整历史里出现过的 room。
+  // 旧形态 { role, room } 仍兼容。标题 = 成员名：room1、room2 (每个 room 带与消息高亮同色的底色, 可点回该 room)。
+  var HL_COLORS = 12;
+  var memberAllRooms = function () {
+    var out = [], seen = {};
+    var add = function (id) {
+      if (!id) return;
+      var r = roomById(id);
+      if (!r || seen[r.id]) return;
+      seen[r.id] = 1; out.push(r.id);
+    };
+    // 相关 room: 名册里该成员在场的 room (顺序稳定, 不随历史分页变)
+    (W.rooms || []).forEach(function (r) { if (roomHasRole(r, isRoleId)) add(r.id); });
+    // 完整历史里出现过的 room (含账本行 / 过程块 / 气泡 / 流里的行)
+    (D.msgs || []).forEach(function (m) { if (m && m.room) add(m.room); });
+    (D.streamOld || []).concat(D.stream || []).forEach(function (f) {
+      if (!f) return;
+      if (f.room) add(f.room);
+      if (f.row && f.row.room) add(f.row.room);
+      if (f.said) f.said.forEach(function (m) { if (m && m.room) add(m.room); });
+    });
+    return out;
+  };
   var memberRoomState = function () {
     var m = S.memberRoom;
-    if (!m || !m.role) return null;
-    var raw = m.rooms && m.rooms.length ? m.rooms : (m.room ? [m.room] : []);
+    if (m && m.role && !isRoleId(m.role) && D.role !== m.role) return null;
+    var raw = m ? (m.rooms && m.rooms.length ? m.rooms : (m.room ? [m.room] : [])) : [];
+    if (!raw.length) {
+      if (D.mode !== 'wizard' || D.roomId) return null;
+      raw = memberAllRooms();
+    }
     if (!raw.length) return null;
-    if (!isRoleId(m.role) && D.role !== m.role) return null;
     var out = [];
     raw.forEach(function (id) {
       var r = roomById(id);
@@ -2372,17 +2397,16 @@
       out.push({ roomId: r.id, roomName: roomNameOf(r, r.id) });
     });
     if (!out.length) return null;
-    return { role: m.role, rooms: out, roomId: out[0].roomId, roomName: out[0].roomName };
+    return { role: m ? m.role : D.role, rooms: out, roomId: out[0].roomId, roomName: out[0].roomName };
   };
   var memberRoomTitleHTML = function () {
     var mr = memberRoomState();
     if (!mr) return '';
     return '<span class="rv-ttl-mem">' + esc(safeName(roleNodeName())) + '</span><span class="rv-ttl-sep">：</span>' +
-      mr.rooms.map(function (rm) {
-        return '<span class="rv-ttl-sum" role="button" tabindex="0" data-room-go="' + esc(rm.roomId) + '" title="' + esc('点击进入 ' + rm.roomName) + '">' + accessHTML(roomById(rm.roomId)) + esc(rm.roomName) + '</span>';
+      mr.rooms.map(function (rm, idx) {
+        return '<span class="rv-ttl-sum room-ttl-hl hl-c' + (idx % HL_COLORS) + '" role="button" tabindex="0" data-room-go="' + esc(rm.roomId) + '" title="' + esc('点击进入 ' + rm.roomName) + '">' + accessHTML(roomById(rm.roomId)) + esc(rm.roomName) + '</span>';
       }).join('<span class="rv-ttl-sep">、</span>');
   };
-  var HL_COLORS = 6;
   var hlSelMap = function () { return S.hlSel || (S.hlSel = {}); };
   var memberHLRooms = function () {
     if (D.mode !== 'wizard' || D.roomId) return null;
@@ -2796,8 +2820,8 @@
         el.onclick = function () {
           setGsSheet(false, 'nav');
           var nid = el.getAttribute('data-node');
-          // room 里点成员: 切到该成员的全部记录视图 (离开 room), 标题 = 成员名：来源 room 名。
-          if (D.roomId && el.closest && el.closest('.gs-mem')) { openMember(nid, D.roomId); return; }
+          // room 里点成员: 按「只有 member」打开该成员的全量记录 (离开 room, 不再带来源 room; 视图自动补全其全部 rooms 高亮)。
+          if (D.roomId && el.closest && el.closest('.gs-mem')) { openMember(nid); return; }
           goRole(nid);
         };
       });
