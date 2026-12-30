@@ -1860,6 +1860,8 @@
     rs.forEach(recount);
     return rs;
   };
+  // 行涉及的 room 里最新的消息时刻 (与行上显示的时间同源)。
+  var lastAtOf = function (t) { return allRooms(t).reduce(function (m, id) { var r = roomById(id); return r && r.last ? Math.max(m, r.last.at || 0) : m; }, 0); };
   var topsOf = function (roots, rooms) {
     var byId = rooms.reduce(function (o, r) { o[r.id] = r; return o; }, {}), claimed = {}, tops = [], at = {};
     // 仍在初始化的会话 (帖子 room 起短名 trigger 已落、领主还没起名也没开口): 不进对话列表。
@@ -1899,13 +1901,8 @@
       return { key: r.id, depth: 0, room: r.id, rooms: [], kids: [], holder: h, node: holderNode(h), st: r.openDuties > 0 || ballOf(r) ? 'run' : 'done', bk: '', idle: 0, late: false, live: null, dg: '' };
     });
     // 列表按树里最新的消息时刻从新到旧 (与行上显示的时间同源), 不按 duty 的开/关账 (工具调用) 时刻。
-    // pin 优先: 置顶行在同桶内靠前; 置顶之间按 pin.at 早的在前, 同刻 / 未置顶照旧按 lastAtOf desc / room id。
-    var lastAtOf = function (t) { return allRooms(t).reduce(function (m, id) { var r = roomById(id); return r && r.last ? Math.max(m, r.last.at || 0) : m; }, 0); };
-    var pins = curPrefs().pin;
+    // 置顶不在这里改序: 只在「全部」视图里由 renderList 抽成独立的置顶区 (pin.at 新的在前)。
     return out.concat(other).sort(function (a, b) {
-      var pa = pins[a.room], pb = pins[b.room];
-      if (!!pa !== !!pb) return pa ? -1 : 1;
-      if (pa && pb && pa.at !== pb.at) return pa.at - pb.at;
       return lastAtOf(b) - lastAtOf(a) || (a.room < b.room ? 1 : a.room > b.room ? -1 : 0);
     });
   };
@@ -2035,7 +2032,11 @@
     var doneOn = isTop && chatDone(t.room);
     var pinOn = isTop && chatPinned(t.room);
     // 置顶 + 完成勾子所有顶层对话行都显示 (任何状态都能标记完成 / 置顶)。
-    var pinIc = '<span class="ci-pin-ic' + (pinOn ? ' on' : '') + '" role="button" tabindex="0" data-cpin="1" title="' + esc(pinOn ? '取消置顶' : '置顶') + '" aria-label="' + esc(pinOn ? '取消置顶' : '置顶') + '"><i aria-hidden="true"><svg viewBox="0 0 16 16" width="13" height="13"><path fill="currentColor" d="M9.5 1.5 14.5 6.5 12.8 8.2 11.8 7.8 8.7 10.9 9 13.2 7.9 14.3 4.4 10.8 1.6 13.6 1.4 13.4 4.2 10.6 0.7 7.1 1.8 6 4.1 6.3 7.2 3.2 6.8 2.2z"/></svg></i></span>';
+    // 置顶 pin 图标: 经典图钉; 未置顶 = 细线描边空心, 已置顶 = 实心 + 主题色 (两态一眼可分)。
+    var pinSvg = pinOn
+      ? '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round" d="M5.7 2.7h4.6l-.45 2.7 1.65 2v1.05H4.5V7.4l1.65-2-.45-2.7Z"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M8 8.45V13.4"/></svg>'
+      : '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.7 2.7h4.6l-.45 2.7 1.65 2v1.05H4.5V7.4l1.65-2-.45-2.7Z"/><path d="M8 8.45V13.4"/></svg>';
+    var pinIc = '<span class="ci-pin-ic' + (pinOn ? ' on' : '') + '" role="button" tabindex="0" data-cpin="1" title="' + esc(pinOn ? '取消置顶' : '置顶') + '" aria-label="' + esc(pinOn ? '取消置顶' : '置顶') + '"><i aria-hidden="true">' + pinSvg + '</i></span>';
     var doneIc = '<span class="ci-done-ic' + (doneOn ? ' on' : '') + '" role="button" tabindex="0" data-cdone="1" title="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span>';
     var doneBtn = isTop ? '<span class="ci-done' + (doneOn ? ' on' : '') + '"><span class="ci-acts">' + pinIc + doneIc + '</span></span>' : '';
     return '<button class="ci ' + (isTop ? 'top' : 'kid') + ' st-' + t.st + (f ? ' root' : '') + '" style="--lv:' + (guides || []).length + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + attrs + ' title="' + esc(tip) + '">' + treeGuides(guides, !!f && f.open) + av + unreadBadge(un) + '<span class="b">' +
@@ -2210,7 +2211,15 @@
     var fresh = rest.filter(function (t) { return t.st !== 'stale'; }), stale = rest.filter(function (t) { return t.st === 'stale'; });
     var cnt = { all: fresh.length, run: fresh.filter(function (t) { return t.st === 'run'; }).length, stuck: fresh.filter(stuck).length, done: fresh.filter(function (t) { return t.st === 'done'; }).length, completed: doneTops.length };
     var pred = { run: function (k) { return k.st === 'run'; }, stuck: function (k) { return BK_STUCK.indexOf(k.bk) >= 0 && k.st === 'run'; }, done: function (k) { return k.st === 'done'; } };
-    var shown = S.lf === 'completed' ? doneTops : S.lf === 'all' ? fresh : fresh.filter(function (t) { return pred[S.lf](t); }).map(function (t) { return S.lf === 'done' ? t : Object.assign({}, t, { kids: pruneKids(t.kids, pred[S.lf]) }); });
+    // 置顶区只在「全部」视图: 从 fresh 里抽出已置顶的顶层行, 按 pin.at 降序 (最近 pin 的在最前);
+    // 未置顶的照旧按 lastAt desc / room id。已完成 / 陈年折叠的分桶不动。
+    var pins = curPrefs().pin;
+    var pinAt = function (t) { var p = pins[t.room]; return p ? Number(p.at) || 0 : 0; };
+    var pinned = S.lf === 'all' ? fresh.filter(function (t) { return !!pins[t.room]; }).sort(function (a, b) {
+      return pinAt(b) - pinAt(a) || lastAtOf(b) - lastAtOf(a) || (a.room < b.room ? 1 : a.room > b.room ? -1 : 0);
+    }) : [];
+    var unpinned = S.lf === 'all' ? fresh.filter(function (t) { return !pins[t.room]; }) : fresh;
+    var shown = S.lf === 'completed' ? doneTops : S.lf === 'all' ? unpinned : fresh.filter(function (t) { return pred[S.lf](t); }).map(function (t) { return S.lf === 'done' ? t : Object.assign({}, t, { kids: pruneKids(t.kids, pred[S.lf]) }); });
     var its = {}, keys = [], meta = {}, collected = [];
     var rows = function (t, isTop, anc, guides) {
       collected.push({ t: t, isTop: isTop, anc: anc, guides: guides });
@@ -2221,6 +2230,7 @@
       var next = { rooms: (anc ? anc.rooms : []).concat([t.room]), pvs: (anc ? anc.pvs : []).concat([rm && rm.last ? rm.last.preview : '']) };
       return [t].concat(kids.reduce(function (a, k, i) { return a.concat(rows(k, false, next, (guides || []).concat([i < kids.length - 1]))); }, []));
     };
+    var pinGroups = pinned.map(function (t) { return rows(t, true, null, []); });
     var groups = shown.map(function (t) { return rows(t, true, null, []); });
     // 陈年折叠条 (只在「全部」「进行中」下出): 展开后按同一种行画, 行置灰 (.st-stale)。
     var showStale = (S.lf === 'all' || S.lf === 'run') && stale.length > 0;
@@ -2244,7 +2254,8 @@
     var NONE = '<div class="rv-none">这个范围里没有对话 —— 换个时间范围或状态看看。</div>';
     var wrap = function (item) {
       var grp = function (g) { return '<div class="tg">' + g.map(function (t) { return item(t.key); }).join('') + '</div>'; };
-      return sideNav() + listFilter(cnt) + '<div class="rv-list">' + (groups.map(grp).join('') || NONE) + staleBar + staleGroups.map(grp).join('') + cut + '</div>';
+      var pinHtml = pinGroups.length ? '<div class="rv-pinned" data-pinned="1"><div class="rv-pin-hd">置顶</div>' + pinGroups.map(grp).join('') + '</div><div class="rv-pin-sep" aria-hidden="true"></div>' : '';
+      return sideNav() + listFilter(cnt) + '<div class="rv-list">' + pinHtml + (groups.map(grp).join('') || (pinGroups.length ? '' : NONE)) + staleBar + staleGroups.map(grp).join('') + cut + '</div>';
     };
     var html = wrap(function (k) { return its[k]; });
     // 骨架 = 标题 / 开关 / 行的顺序, 条目内容留空: 骨架没变时只有个别条目的内容 (未读角标 / 预览 / 时间) 变了。

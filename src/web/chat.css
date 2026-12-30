@@ -1290,6 +1290,10 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 }
 .ci-pin-ic i { display: inline-grid; place-items: center; font-style: normal; line-height: 0 }
 .ci-pin-ic.on { color: var(--accent) }
+/* 置顶区: 在「全部」视图最上方, 滚动时吸在列表顶部, 与下方普通列表用细分隔线隔开。 */
+.rv-pinned { position: sticky; top: 0; z-index: 5; background: var(--card); padding: 2px 0 2px }
+.rv-pin-hd { display: flex; align-items: center; gap: 4px; padding: 4px 12px 2px; font-size: 11.5px; font-weight: 600; letter-spacing: .02em; color: var(--faint) }
+.rv-pin-sep { height: 1px; margin: 4px 10px 4px; background: var(--line) }
 .ci-pin-ic:focus-visible { pointer-events: auto; color: var(--accent) }
 /* 已完成视图里已标记完成的行: hover 勾子变红, 表示点击会取消已完成 (移除)。只在真有 hover 的设备上 (:hover 在触屏上会黏住, 吞掉第一下点击)。 */
 @media (hover: hover) {

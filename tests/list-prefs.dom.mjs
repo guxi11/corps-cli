@@ -22,6 +22,7 @@ if (!chromium) {
 }
 
 const SHELL = readFileSync(join(root, "tests", "fixture-room-graph.html"), "utf8");
+const CSS = readFileSync(join(root, "src", "web", "chat.css"), "utf8");
 const APP = execFileSync(process.execPath, ["--import", "tsx", "-e", 'import { chatScript } from "./src/shared/chat-render.ts"; process.stdout.write(chatScript().body);'], { cwd: root, encoding: "utf8", maxBuffer: 16 << 20 });
 
 const A = "w" + "1".padStart(12, "0");
@@ -149,6 +150,30 @@ try {
   await page2.waitForSelector(".ci.top", { timeout: 10000 });
   await page2.waitForFunction((p) => { const first = document.querySelector(".ci.top"); return first && first.getAttribute("data-room") === p && document.querySelectorAll(".ci.top").length === 2; }, P, { timeout: 10000 });
   assert.equal(await page2.locator('.ci.top[data-room="' + P + '"] [data-cpin].on').count(), 1, "新环境 pin 状态来自服务端");
+  // 置顶区: 位于列表最上方且有独立置顶区包裹; sticky 吸顶样式生效
+  assert.equal(await page2.locator('.rv-pinned [data-room="' + P + '"]').count(), 1, "置顶行在置顶区内");
+  await page2.addStyleTag({ content: CSS });   // fixture 外壳不带 chat.css, 这里补上量 sticky
+  assert.equal(await page2.locator('.rv-pinned').evaluate((e) => getComputedStyle(e).position), "sticky", "置顶区 position: sticky");
+  // 图标两态可区分: 已置顶 = 实心, 未置顶 = 细线描边空心
+  assert.equal(await page2.locator('.ci.top[data-room="' + P + '"] [data-cpin].on svg path[fill="currentColor"]').count(), 1, "已置顶图标实心");
+  assert.equal(await page2.locator('.ci.top[data-room="' + G + '"] [data-cpin]:not(.on) svg[fill="none"]').count(), 1, "未置顶图标描边空心");
+  // pin 之间按 pin 时间降序: 后 pin 的 G 排到 P 前面
+  await page2.waitForTimeout(30);
+  await page2.hover('.ci.top[data-room="' + G + '"]');
+  await page2.locator('.ci.top[data-room="' + G + '"] [data-cpin]').click();
+  await page2.waitForFunction((g) => {
+    const first = document.querySelector('.rv-pinned .ci.top');
+    return first && first.getAttribute("data-room") === g && document.querySelectorAll(".rv-pinned .ci.top").length === 2;
+  }, G, { timeout: 5000 });
+  assert.deepEqual(await topRooms(page2), [G, P], "置顶区按 pin 时间降序: 最近 pin 的在前");
+  assert.equal(await page2.locator('.rv-pinned').count(), 1, "置顶区与普通列表分隔");
+  // 再取消 G 置顶, 恢复只置顶 P, 供后续步骤沿用
+  await page2.hover('.ci.top[data-room="' + G + '"]');
+  await page2.locator('.ci.top[data-room="' + G + '"] [data-cpin]').click();
+  await page2.waitForFunction((p) => {
+    const rows = Array.from(document.querySelectorAll(".rv-pinned .ci.top"));
+    return rows.length === 1 && rows[0].getAttribute("data-room") === p && document.querySelectorAll(".ci.top").length === 2;
+  }, P, { timeout: 5000 });
 
   // 3) 已完成: 在 page2 标 G 已完成 → 从「全部」消失, 「已完成」筛选可见; 新上下文仍保留
   await page2.hover('.ci.top[data-room="' + G + '"]');
