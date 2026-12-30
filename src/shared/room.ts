@@ -9,7 +9,7 @@
 // daemon/rooms.ts, 接线在 daemon/room-hub.ts。
 import { isWebRoom } from "./web-room.js";
 import { createHash } from "node:crypto";
-import { SYSTEM_AUTHOR } from "./brand-ids.js";
+import { SYSTEM_AUTHOR, SYSTEM_HEAD } from "./brand-ids.js";
 import { join } from "node:path";
 import { expandHome } from "./paths.js";
 import { stripLegacyTail } from "./reminder.js";
@@ -493,8 +493,21 @@ export const perceptronCandidates = (s: RoomState): Who[] =>
  *  单聊 / .me / 引导中的 room 由 daemon 侧不建 perceptron (那几类人话有明确去处)。 */
 export const perceptronWanted = (s: RoomState): boolean => perceptronCandidates(s).length >= 1;
 
-/** 起名 / 改名只有当前 host 能做 (人也不行 —— 人的意见走人话)。 */
+/** 起名 / 改名只有当前 host 能做 (人也不行 —— 人的意见走人话; web 人侧改名走 /api/web/room/rename 由系统代写)。 */
 export const canRename = (s: RoomState, who: Who): boolean => sameWho(roomHost(s), who);
+
+/** room 显示名的归一化与长度上限 (与 /room/name 同一口径): 合并空白; 空串 = 清掉别名。 */
+export const ROOM_NAME_MAX = 60;
+export const normalizeRoomName = (raw: string): { ok: true; name: string } | { ok: false; reason: string } => {
+  const name = raw.trim().replace(/\s+/g, " ");
+  return name.length > ROOM_NAME_MAX
+    ? { ok: false, reason: "名字太长 (最多 " + ROOM_NAME_MAX + " 字)" }
+    : { ok: true, name };
+};
+/** 改名系统行 (sys 标记 + 正文): 体现改名前→新名; 空名 = 清除。 */
+export const RENAME_SYS = "rename";
+export const renameNoticeText = (from: string, to: string): string =>
+  SYSTEM_HEAD + "✏️ room 改名: " + (from || "(无名)") + " → " + (to || "(清空)");
 /** 改公告的权限同起名: 只有当前 host。人不受此限 (人的授权在 inbound 的 allowFrom 门)。 */
 export const canNotice = (s: RoomState, who: Who): boolean => who.kind === "human" || canRename(s, who);
 

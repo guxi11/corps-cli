@@ -24,6 +24,7 @@ import { isWebRoom, parseWebRoom, webRoomId } from "../shared/web-room.js";
 import { leadingMe } from "../shared/web-me.js";
 import { checkMedia, inboxName, saveToInbox, sniffExt } from "./media.js";
 import type { Handler } from "./http.js";
+import type { RenameRoomResult } from "./room-rename.js";
 
 /** web 1:1 room 里不该有 monitor (人直接对 wizard 说, 无点名人话交 host): 把已入座的请出去。
  *  走 leaveOps —— monitor 名下人提的账转给 host (带一行 trigger 唤醒它), 不直写账本; 没有 monitor / 不是 web room = []。纯函数。 */
@@ -77,6 +78,8 @@ export interface WebChatDeps {
   ensureMe?: (human: string) => { room: string; target: string; uid: string } | undefined;
   /** me 冷目标起会话 (与频道 meChannelSay 的 ensureSession 同一条路); 抛错被吞。 */
   wakeMe?: (target: string) => void;
+  /** 人侧 room 改名 (统一入口): 系统身份写改名消息; 不建 dm / 不要求登录人是成员。缺省 = 路由不可用。 */
+  renameRoom?: (room: string, rawName: string, by: Who) => RenameRoomResult;
 }
 
 export type IssueResult =
@@ -447,6 +450,31 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     reply(res, 200, { ok: true, id: verdict.row.id, ...(verdict.duplicate ? { duplicate: true } : {}) });
   };
 
+  /** 人侧 room 改名: 权限 = 有效会话 + 该 room 在登录人可见范围 (viewScope; 含 duty 链走过的嵌套子 room),
+   *  不要成员资格 / join; 落 name op + 系统身份的「旧名 → 新名」消息, 不创建任何 dm / web 对话。 */
+  const renameRoom: Handler = async (req, res) => {
+    if (blocked(req, res)) return;
+    const s = needSession(req, res);
+    if (!s) return;
+    if (!selfAllowed(s, selfAllowOf(s))) { revokeAll(s); reply(res, 403, { ok: false, reason: "你已不在放行名单里, 登录已作废" }); return; }
+    if (!deps.renameRoom) { reply(res, 404, { ok: false, reason: "改名不可用" }); return; }
+    const b = await readJson(req);
+    const room = typeof b?.room === "string" ? b.room.trim() : "";
+    const rawName = typeof b?.name === "string" ? b.name : "";
+    if (!room) { reply(res, 400, { ok: false, reason: "需要 room / name" }); return; }
+    const st = deps.state(room);
+    if (!st) { reply(res, 404, { ok: false, reason: "room 不存在" }); return; }
+    const states = deps.roomIds().map((id) => deps.state(id)).filter((x): x is NonNullable<typeof x> => !!x);
+    const scope = viewScope(states, humanWho(s.human));
+    if (!scope.rooms.has(room)) { reply(res, 403, { ok: false, reason: "这个 room 不在你的可见范围里" }); return; }
+    const rate = judgeSessionRate(stamps.get(s.hash) ?? [], now(), webCfg().perMinute);
+    if (!rate.ok) { reply(res, 429, { ok: false, reason: rate.reason }, { "retry-after": String(Math.ceil(rate.retryAfterMs / 1000)) }); return; }
+    const r = deps.renameRoom(room, rawName, humanWho(s.human));
+    if (!r.ok) { reply(res, r.status, { ok: false, reason: r.reason }); return; }
+    stamps.set(s.hash, [...(stamps.get(s.hash) ?? []).filter((x) => now() - x < 60_000), now()]);
+    reply(res, 200, { ok: true, room: r.room, name: r.name, ...(r.name ? {} : { cleared: true }), changed: r.changed, ...(r.messageId ? { messageId: r.messageId } : {}) });
+  };
+
   const stewardsRoute: Handler = async (req, res) => {
     if (!webCfg().enabled) { reply(res, 403, { ok: false, reason: "web 接入点已关闭 (transports.web.enabled)" }); return; }
     const s = needSession(req, res);
@@ -619,7 +647,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     reply(res, 200, v ? { ok: true, who: { human: v.human, transport: v.transport, ...(v.account ? { account: v.account } : {}) } } : { ok: false });
   };
 
-  const table: Record<string, Handler> = { "GET /api/web/me": me, "GET /api/web/stewards": stewardsRoute, "POST /api/web/login": login, "POST /api/web/logout": logout, "POST /api/web/say": say, "POST /api/web/open": open, "POST /api/web/upload": upload, "GET /api/web/media": media, "GET /api/web/seen": seenRoutes.get, "POST /api/web/seen": seenRoutes.post };
+  const table: Record<string, Handler> = { "GET /api/web/me": me, "GET /api/web/stewards": stewardsRoute, "POST /api/web/login": login, "POST /api/web/logout": logout, "POST /api/web/say": say, "POST /api/web/open": open, "POST /api/web/room/rename": renameRoom, "POST /api/web/upload": upload, "GET /api/web/media": media, "GET /api/web/seen": seenRoutes.get, "POST /api/web/seen": seenRoutes.post };
   return {
     routes: Object.fromEntries(WEB_WRITE_ROUTES.map((k) => [k, table[k]!])),
     codeRoute, issue, mintLinkCode, revokeAll, viewerOf, whoRoute, sessionCount: () => sessions.size,

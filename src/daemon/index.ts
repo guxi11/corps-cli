@@ -78,6 +78,7 @@ import { createSlackTransport } from "./transport/slack/index.js";
 import { createWebTransport } from "./transport/web/index.js";
 import { isWebRoom, webShownTitle } from "../shared/web-room.js";
 import { createWebChat, receiptFor, type WebChat } from "./web-chat.js";
+import { renameRoomAsSystem } from "./room-rename.js";
 import { cardPortOfRegistry } from "./card-port.js";
 import { openSilentPlaceholder, type CardAction, type InboundSink, type ReplyHandle, type SendResult } from "../shared/transport.js";
 import { resolveInboundRoom } from "./inbound-room.js";
@@ -122,7 +123,7 @@ import { dmRoomOfUser, draftText, ensureMeRoom, ensureMeWizard, isMeRoom, latest
 import { autoAdhocTarget } from "./room-auto-adhoc.js";
 import { checkRoomTarget, seatThenAppend, type SeatResult } from "./room-spawn.js";
 import {
-  DAEMON, activateRefOf, adhocRoomId, dutyKey, bubbleSourceOf, canRename, dmPeers, dmRoomId, expandMsgRefs as sharedExpandRefs, findPairAdhoc, hasHumanAudience, hasMonitor, holderOf, idList, isUid, judgeActivate, judgeNotice, leaveOps, dutiesHeldBy, outboundSourceOf, perceptronCandidates, planDm, quotedRowIds, seatSeenOps, openDuties, roomHost, roomsArchiveDirOf, roomsDirOf, sameWho, whoKey,
+  DAEMON, activateRefOf, adhocRoomId, dutyKey, bubbleSourceOf, canRename, dmPeers, dmRoomId, expandMsgRefs as sharedExpandRefs, findPairAdhoc, hasHumanAudience, hasMonitor, holderOf, idList, isUid, judgeActivate, judgeNotice, leaveOps, dutiesHeldBy, normalizeRoomName, outboundSourceOf, perceptronCandidates, planDm, quotedRowIds, seatSeenOps, openDuties, roomHost, roomsArchiveDirOf, roomsDirOf, sameWho, whoKey,
   type Duty, type MsgRow, type ReplyStatus, type RoomOp, type RoomState, type Verdict, type Who,
 } from "../shared/room.js";
 import { CLASS_NAME_MAX, loadClassMerges, loadClassStore, migrateClasses, parseInstanceName, planClasses, renderClassReport, validClassName, type ClassMigration } from "./classes.js";
@@ -2007,6 +2008,13 @@ const main = async (): Promise<void> => {
     http.register("POST /external/rotate", guarded(external.rotateRoute()));
     http.register("GET /external/status", guarded(external.statusRoute()));
     external.syncTokens();
+    // 改名统一入口 (人侧 web 改名 / host 的 /room/name 共用): name op + 系统身份的「旧名 → 新名」消息;
+    // 不要求操作者是成员, 系统行只经 hub.systemSay 内部可信路径写 (不开给普通成员 / 外部 HTTP)。
+    const renameRoom = (room: string, rawName: string, by: Who) => renameRoomAsSystem({
+      state: roomState, label: roomLabel, now: () => Date.now(),
+      write: (r, ops) => { hub.write(r, ops); },
+      systemSay: (r, o) => hub.systemSay(r, o),
+    }, room, rawName, by);
     // chat (web 接入点) 的写入口 (契约 docs/design/web-transport.md): 五条页面路由控制面与视图口都挂 (视图口的白名单 = WEB_WRITE_ROUTES),
     // 签发 (`corps chat code`) 只在控制面且要 daemon 口令。落行走 hub.append (与 IM 人话同一扇 judge); 冷目标由唤醒泵的 coldStart 接。
     const webChat = createWebChat({
@@ -2014,6 +2022,7 @@ const main = async (): Promise<void> => {
       state: roomState, roomIds: roomStore.ids,
       write: (room, ops) => { hub.write(room, ops); },
       append: (room, d) => hub.append(room, d),
+      renameRoom,
       wizardByUid: (uid) => { const r = wizards.byUid(uid); return r?.uid && r.name ? { uid: r.uid, name: r.name } : undefined; },
       wizardByNameOrUid: (q) => {
         const k = q.replace(/^\./, "");
@@ -2693,14 +2702,15 @@ const main = async (): Promise<void> => {
         return !!ident && !!rec && identityOfRec(rec) === ident;
       })();
       if (!canRename(s, me) && !autoSteward) { json(res, 403, { ok: false, reason: "只有本 room 的 host 能起名 / 改公告 (现在是 " + (roomHost(s) ? roomNameOf(roomHost(s)!) : "无人") + ")" }); return; }
-      const name = (b.name ?? "").toString().trim().replace(/\s+/g, " ");
+      const nm = normalizeRoomName((b.name ?? "").toString());
+      const name = nm.ok ? nm.name : (b.name ?? "").toString().trim().replace(/\s+/g, " ");
       // name 给了 (哪怕是空串) 就算「给了」: 空串 = 清掉 title, 回落到频道名 / 首条人话缩略 / 聊天名。
       const nameGiven = b.name !== undefined && b.name !== null;
       const noticeGiven = b.notice !== undefined && b.notice !== null;
       if (auto) {
         if (!nameGiven || !name) { json(res, 400, { ok: false, reason: "auto 需要非空的 name (自动短名)" }); return; }
         if (noticeGiven) { json(res, 400, { ok: false, reason: "auto 只设自动短名, 不能同时改 notice" }); return; }
-        if (name.length > 60) { json(res, 400, { ok: false, reason: "名字太长 (最多 60 字)" }); return; }
+        if (!nm.ok) { json(res, 400, { ok: false, reason: nm.reason }); return; }
         if (s.title) { json(res, 200, { ok: true, room: r.room, skipped: true, reason: "已有显式名字, 不覆盖" }); return; }
         if (s.alias) { json(res, 200, { ok: true, room: r.room, alias: s.alias, unchanged: true }); return; }
         hub.write(r.room, [{ op: "alias", at: Date.now(), room: r.room, title: name, by: me }]);
@@ -2708,12 +2718,13 @@ const main = async (): Promise<void> => {
         return;
       }
       if (!nameGiven && !noticeGiven) { json(res, 400, { ok: false, reason: "name 与 notice 至少给一个" }); return; }
-      if (name.length > 60) { json(res, 400, { ok: false, reason: "名字太长 (最多 60 字)" }); return; }
+      if (nameGiven && !nm.ok) { json(res, 400, { ok: false, reason: nm.reason }); return; }
       // 先判公告再写名字: 公告被拒 (太长) 时整个请求不留半截。
       const nt = noticeGiven ? setRoomNotice(r.room, String(b.notice), me) : undefined;
       if (nt && !nt.ok) { json(res, nt.status, { ok: false, reason: nt.reason }); return; }
-      if (nameGiven && (name || s.title)) hub.write(r.room, [{ op: "name", at: Date.now(), room: r.room, title: name, by: me }]);
-      json(res, 200, { ok: true, room: r.room, ...(nameGiven ? { name, ...(name ? {} : { cleared: true }) } : {}), ...(nt?.ok ? { notice: nt.notice, changed: nt.changed } : {}) });
+      const rn = nameGiven ? renameRoom(r.room, name, me) : undefined;
+      if (rn && !rn.ok) { json(res, rn.status, { ok: false, reason: rn.reason }); return; }
+      json(res, 200, { ok: true, room: r.room, ...(nameGiven ? { name, ...(name ? {} : { cleared: true }) } : {}), ...(nt?.ok ? { notice: nt.notice, changed: nt.changed } : {}), ...(rn?.ok && rn.changed ? { changed: true, ...(rn.messageId ? { messageId: rn.messageId } : {}) } : {}) });
     });
     http.register("POST /room/invite", async (req, res) => {
       const { self, body } = await readPeerBody(req);

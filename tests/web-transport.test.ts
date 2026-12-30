@@ -21,6 +21,7 @@ import { endpointViews } from "../src/shared/transport-view.js";
 import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
 import { createWebChat, webMonitorEvictOps, type StewardGroup, type WebChat } from "../src/daemon/web-chat.js";
+import { renameRoomAsSystem } from "../src/daemon/room-rename.js";
 import { markControlRequest } from "../src/shared/web-forward.js";
 import { VIEW_ROUTES } from "../src/daemon/http.js";
 import { WEB_WRITE_ROUTES } from "../src/shared/web-auth.js";
@@ -129,6 +130,10 @@ const mkChat = (): WebChat => createWebChat({
   cfg: () => cfg, log: pino({ level: "silent" }), now: () => nowMs, rand: bytesSeq,
   state: (r): RoomState | undefined => store.get(r), roomIds: store.ids,
   write: (r, ops) => { hub.write(r, ops); }, append: (r, d) => hub.append(r, d),
+  renameRoom: (room, rawName, by) => renameRoomAsSystem({
+    state: (r) => store.get(r), label: (r) => store.get(r)?.title || r, now: () => nowMs,
+    write: (r, ops) => { hub.write(r, ops); }, systemSay: (r, o) => hub.systemSay(r, o),
+  }, room, rawName, by),
   wizardByUid: (u) => (wiz[u] ? { uid: u, name: wiz[u]!.name } : undefined),
   wizardByNameOrUid: (q) => { const k = q.replace(/^\./, ""); const e = Object.entries(wiz).find(([u, w]) => u === k || w.name === k); return e ? { uid: e[0], name: e[1].name } : undefined; },
   nameOf: (h) => (h === "alice" ? "爱丽丝" : h),
@@ -269,6 +274,47 @@ const o2 = await call("POST /api/web/open", { headers: { cookie }, body: { to: W
 assert.equal(o2.json.room, wroom, "按 uid 也行, 幂等");
 assert.equal(store.get(wroom)!.seq, 0, "再 open 不多写行");
 assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { to: "ghost" } })).status, 404);
+
+// room 改名 (人侧): 不要求是成员 / 不建 dm; 以系统身份在目标 room 写「旧名 → 新名」; 不可见 room 403
+{
+  assert.equal((await call("POST /api/web/room/rename", { body: { room: "chat:wrG", name: "x" } })).status, 401, "无会话 401");
+  // 子 room: alice 不是成员, 只在 duty 链里可见 (for 指向她在 chat:wrG 的那句话)
+  const humanRow = store.get("chat:wrG")!.msgs.find((m) => m.author.kind === "human" && m.author.id === "alice")!;
+  store.ensure("adhoc:sub12345", { at: 1, kind: "adhoc", by: DAEMON });
+  hub.write("adhoc:sub12345", [{ op: "join", at: 2, room: "adhoc:sub12345", who: { kind: "wizard", id: WID }, ord: 1, via: "founder", by: DAEMON }]);
+  hub.append("adhoc:sub12345", { author: { kind: "wizard", id: WID }, kind: "say", text: "子对话", origin: "tool", for: humanRow.id });
+  assert.ok(!store.get("adhoc:sub12345")!.members.has("human:alice"), "alice 不是子 room 成员");
+  const beforeIds = store.ids().length;
+  const rn = await call("POST /api/web/room/rename", { headers: { cookie }, body: { room: "adhoc:sub12345", name: "  账单   迁移  " } });
+  assert.equal(rn.status, 200);
+  assert.equal(rn.json.ok, true);
+  assert.equal(rn.json.name, "账单 迁移");
+  assert.equal(store.get("adhoc:sub12345")!.title, "账单 迁移");
+  const sys = store.get("adhoc:sub12345")!.msgs.at(-1)!;
+  assert.equal(sys.kind, "system");
+  assert.equal(sys.author.kind, "daemon");
+  assert.equal(sys.sys, "rename");
+  assert.match(sys.text, /adhoc:sub12345.*→.*账单 迁移/);
+  assert.equal(store.ids().length, beforeIds, "改名不建任何 dm / web 对话");
+  // 清除名字: 空串 → 系统消息「→ (清空)」
+  const cl = await call("POST /api/web/room/rename", { headers: { cookie }, body: { room: "adhoc:sub12345", name: "" } });
+  assert.equal(cl.status, 200);
+  assert.equal(cl.json.cleared, true);
+  assert.equal(store.get("adhoc:sub12345")!.title, undefined);
+  assert.match(store.get("adhoc:sub12345")!.msgs.at(-1)!.text, /账单 迁移.*→.*清空/);
+  // 无变化: 不写行
+  const seq0 = store.get("adhoc:sub12345")!.seq;
+  const same = await call("POST /api/web/room/rename", { headers: { cookie }, body: { room: "adhoc:sub12345", name: "" } });
+  assert.equal(same.json.changed, false);
+  assert.equal(store.get("adhoc:sub12345")!.seq, seq0);
+  // 不可见 room 403
+  const fin = await call("POST /api/web/room/rename", { headers: { cookie }, body: { room: "chat:wrOther", name: "不该改" } });
+  assert.equal(fin.status, 403);
+  assert.equal(store.get("chat:wrOther")!.title, undefined);
+  // 名字太长 400
+  const long = await call("POST /api/web/room/rename", { headers: { cookie }, body: { room: "chat:wrG", name: "x".repeat(61) } });
+  assert.equal(long.status, 400);
+}
 
 // stewards: 无会话 401 / web 关 403 / 缺省 dep 空数组 / 成功返回领主列表; 按 steward 建新副本 open 并建本地 web room 且不外发
 {

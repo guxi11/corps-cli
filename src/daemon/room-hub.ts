@@ -211,6 +211,13 @@ export const createRoomHub = (p: HubPorts) => {
     return s;
   };
 
+  /** 系统身份 (DAEMON) 往任意 room 写一条系统行 —— 只给 daemon 内部可信路径用 (改名等), 不开给普通成员 /
+   *  外部 HTTP / MCP。judge 对 daemon 作者开放发言权, 不需要是成员、也不需要先 join。 */
+  const systemSay = (room: string, o: { text: string; sys?: string; re?: string[]; noMirror?: boolean }): Verdict =>
+    append(room, { author: DAEMON, kind: "system", text: o.text, origin: "daemon",
+      ...(o.sys ? { sys: o.sys } : {}), ...(o.re?.length ? { re: o.re } : {}) },
+    {}, o.noMirror ? { noMirror: true } : {});
+
   const closedDoneAnywhere = (msg: string): boolean => {
     const room = p.store.roomOfMsg(msg);
     const s = room ? state(room) : undefined;
@@ -951,7 +958,7 @@ export const createRoomHub = (p: HubPorts) => {
   };
   const resolveFor = (uid: string, explicit?: string): string | undefined => resolveForEx(uid, explicit).for;
 
-  return { append, amend, write, pump, kick, onIdle, onStop, defaultRoom, turnMsgIds, defaultFor, resolveFor, resolveForEx, pending, isBoundRoom, reconcileAfter, turnRooms, msgRoomsOfSeq };
+  return { append, amend, write, systemSay, pump, kick, onIdle, onStop, defaultRoom, turnMsgIds, defaultFor, resolveFor, resolveForEx, pending, isBoundRoom, reconcileAfter, turnRooms, msgRoomsOfSeq };
 };
 
 export type RoomHub = ReturnType<typeof createRoomHub>;

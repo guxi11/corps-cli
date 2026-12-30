@@ -91,7 +91,7 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 
 ### 4.7 路由面
 
-- 视图端口白名单新增 `WEB_WRITE_ROUTES` (单一来源常量, 与 `CHAT_ROUTE_KEYS` 并列): `GET /api/web/me`, `POST /api/web/login`, `POST /api/web/logout`, `POST /api/web/say`, `POST /api/web/open`。
+- 视图端口白名单新增 `WEB_WRITE_ROUTES` (单一来源常量, 与 `CHAT_ROUTE_KEYS` 并列): `GET /api/web/me`, `POST /api/web/login`, `POST /api/web/logout`, `POST /api/web/say`, `POST /api/web/open`, `POST /api/web/room/rename`。
 - **服务只在 daemon** (控制面 socket 与视图口都注册)。**svr 把 `WEB_WRITE_ROUTES` 原样转发给同机 daemon 的控制 socket, 鉴权全在 daemon** (svr 不做任何校验 / 不存任何状态): 目标 socket 用 `shared/daemon-addr.ts` 按 svr 所读配置里 daemon 的 stateDir (`daemon.socket` / env `CORPS_DAEMON_SOCK` 优先) 推出, 可用 `--daemon-sock` 覆盖; 方法 / 路径 / body (≤64KB, 超了 413) / `Cookie` / `Host` / `Origin` / `x-corps-web` / `x-forwarded-for` / `x-forwarded-proto` / `content-type` 原样带过去, 其余头 (含 svr 的 bearer、浏览器夹带的控制面凭据) 不带; 状态码 / 响应头 (含 `Set-Cookie`) / body 原样带回。真实客户端地址见 §4.5。daemon 不在 / socket 不通: `GET /api/web/me` → **404** (前端据此退回只读, 显示一行「在 svr 上只读」), 写路由 → **502**。
 - 控制面另加 `POST /web/code` (guarded, 给 `corps chat code`)。
 - 只读 `?id=` 票据持有者: 没有 cookie → 写路由 401; 只读路由行为不变。
@@ -142,6 +142,7 @@ bot 发给**某个人本人单聊**的消息, 尾部 `/role` chatlink 自带一�
 | `POST /api/web/logout` | `{}` | `{ok:true}` + 清 cookie | — |
 | `POST /api/web/say` | `{room, text, re?: string, nonce}` | `{ok:true, id:<行 id>, duplicate?:true}` | 401 / 403 (原因) / 429 / 400 |
 | `POST /api/web/open` | `{to: <wizard 名或 uid>}` | `{ok:true, room:<web:… id>}` | 401 / 403 / 404 (名册无此人) |
+| `POST /api/web/room/rename` | `{room, name}` | `{ok:true, room, name, cleared?:true, changed, messageId?}` | 401 / 403 (不在可见范围) / 404 / 400 (名字太长) |
 
 `rooms` 是 4.4 ⚑2 的结果快照 (给前端决定在哪些 room 显示输入框); 服务端写入时仍逐条重校验, 前端快照只是 UX。
 

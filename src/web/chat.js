@@ -2340,7 +2340,7 @@
   // 改名对象: room 视图 = 当前 room; 成员视图 (没选中 room) = 侧栏当前 chat item 携带的 room (selItemRoom, 与输入框的缺省落点同一口径), 没有就不给改名入口。
   var renameRoomId = function () { return D.mode === 'room' ? (D.roomId || '') : (memberView() ? selItemRoom() : ''); };
   var roomEditBtn = function (rid) {
-    var t = '改名: 在输入框写新名字发给 host' + (D.mode === 'room' ? '' : ' (room「' + roomNameOf(roomById(rid), rid) + '」)');
+    var t = '改名: 点开输入新名字' + (D.mode === 'room' ? '' : ' (room「' + roomNameOf(roomById(rid), rid) + '」)');
     return '<button type="button" class="rv-ttl-edit" id="rv-ttl-edit" title="' + esc(t) + '" aria-label="改名">' + EDIT_SVG + '</button>';
   };
   var detailTitle = function (plain, roomOnly) {
@@ -2414,45 +2414,70 @@
     }).join('');
     return '<div class="mon-detail">' + head + '<div class="mon-timeline">' + cards + '</div></div>';
   };
-  // room 改名的提示 (人不能直接改; 点标题旁的 edit 图标显示): 告诉人在群里找本 room 的 host。
+  // room 改名的提示 (点标题旁 ✎ 图标打开弹框直接改): 登录后任何可见 room 都能改, 不是 host 专属。
   var roomRenameHint = function (rid) {
-    var rm = roomById(rid) || (rid === D.roomId ? D.room : null) || {};
-    var h = rm.host && rm.host.kind === 'wizard' ? (nodeByUid(rm.host.id) || {}) : null;
-    var hn = h && h.name ? h.name : '';
     var which = D.mode === 'room' ? '本 room' : 'room「' + roomNameOf(roomById(rid), rid) + '」';
-    return (hn ? '改名：在输入框「」里写新名字发给 ' + hn + '（' + which + ' 的 host，只有它能改）' : '改名：在输入框「」里写新名字发给 ' + which + ' 的 host（只有它能改）') +
-      '。名字写这个 room 在干什么，一句话（如「账单迁移 review」），最多 60 字，多余空白会合并；「」里留空 = 清掉名字。room 名只是显示别名，寻址仍用 id。';
+    return '改名：点标题旁的 ✎ 图标，输入新名字保存即可（改 ' + which + '）。名字写这个 room 在干什么，一句话（如「账单迁移 review」），最多 60 字，多余空白会合并；留空 = 清掉名字。改名会在这个 room 里由系统写一条改名消息。room 名只是显示别名，寻址仍用 id。';
   };
-  // 点改名: 输入框空着就预填「把本 room 改名为「」」并把光标停在引号里 (发给本 room 的 host, 校验在 daemon: host 专属 / ≤60 字); 已有草稿不覆盖。
-  var RENAME_PRE = '把本 room 改名为「', RENAME_POST = '」';
-  // 成员视图 (没选中 room): 输入框落点缺省是「你和它的对话」, 改名要发进目标 room —— 登录人在该 room 有写权且该成员在座 (webDests) 就把落点切过去, 并在预填里写明 room 名 (不用「本 room」)。
-  // 返回输入框此刻是不是对着这个 room (不是 = 只给说明)。
-  var prefillRename = function (rid) {
-    var mv = D.mode !== 'room';
-    if (mv && wcRoom() !== rid && webDests().some(function (d) { return d.id === rid; })) {
-      WEB.dest = { role: D.role, room: rid }; WEB.pending = null; setComposerErr('');
-      syncComposer(); redrawEcho();
+  var renameModal = null;
+  var closeRenameModal = function () { if (renameModal) { renameModal.remove(); renameModal = null; } };
+  // 点改名: 弹框输入新名字, 直接 POST /api/web/room/rename (daemon 以系统身份在目标 room 写 name op + 改名消息)。
+  // 不再预填消息发给 host / 当前成员: 嵌套子对话 / 子 room 里写不进目标 room 也不会建「自己 ↔ 成员」的 dm。
+  var openRenameModal = function (rid) {
+    if (!rid || renameModal) return;
+    if (WEB.state !== 'authed' || !WEB.me) {
+      if (WEB.state === 'anon') openLoginModal('改名需要先登录。在 IM 单聊里发 /chat 获取登录码。');
+      else webToast('当前是只读视图，不能改名');
+      return;
     }
-    var ta = webEl && !webEl.hidden && webEl.querySelector('.wc-form') && !webEl.querySelector('.wc-form').hidden && webEl.querySelector('textarea');
-    if (!ta || ta.readOnly) return false;
-    // 登录人写不进目标 room (子成员 / 子对话常是 wizard 间的 dm / adhoc, 人不在座, webDests 里没有它): 不落空, 预填一句带 room id 的话发给当前对象, 由它转 host。
-    var direct = wcRoom() === rid;
-    if (!direct && !mv) return false;
-    var pre = direct && !mv ? RENAME_PRE : '把 room「' + roomNameOf(roomById(rid), rid) + '」' + (direct ? '' : '(' + rid + ')') + '改名为「', txt = pre + RENAME_POST;
-    if (!ta.value) {
-      ta.value = txt;
-      if (webEl._room) draftSet(webEl._room, ta.value);
-      growComposer();
-    }
-    ta.focus();
-    if (ta.value === txt) ta.setSelectionRange(pre.length, pre.length);
-    return direct ? true : 'relay';
+    var rm = roomById(rid) || (rid === D.roomId ? D.room : null) || {};
+    var shown = roomNameOf(roomById(rid), rid);
+    var m = document.createElement('div');
+    m.className = 'web-modal';
+    m.innerHTML = '<div class="wm-card" role="dialog" aria-modal="true" aria-labelledby="wm-tr">' +
+      '<h3 id="wm-tr">给 room 改名</h3>' +
+      '<p class="wm-hint">' + esc(shown) + ' —— 名字写这个 room 在干什么，一句话（如「账单迁移 review」），最多 60 字，多余空白会合并；留空 = 清掉名字。改名会在这个 room 里由系统写一条改名消息。</p>' +
+      '<input class="wm-in" type="text" maxlength="80" placeholder="新名字（留空 = 清除）" value="' + esc(rm.title || '') + '" aria-label="新名字" autocomplete="off" spellcheck="false">' +
+      '<div class="wm-err" role="alert" hidden></div>' +
+      '<div class="wm-btns"><button type="button" class="wm-cancel">取消</button><button type="button" class="wm-ok">保存</button></div></div>';
+    document.body.appendChild(m);
+    renameModal = m;
+    var inp = m.querySelector('.wm-in'), ok = m.querySelector('.wm-ok'), errEl = m.querySelector('.wm-err'), busy = false, comp = false;
+    var fail = function (t) { errEl.textContent = t || ''; errEl.hidden = !t; };
+    var close = function () { if (renameModal === m) closeRenameModal(); };
+    var submit = function () {
+      if (busy) return;
+      busy = true; ok.disabled = true; inp.readOnly = true; fail('');
+      webCall('POST', 'api/web/room/rename', { room: rid, name: inp.value }).then(function (r) {
+        if (r.body && r.body.ok) {
+          close();
+          webToast(r.body.name ? '已改名为「' + r.body.name + '」' : '已清掉名字');
+          loadWorld();
+          if (D.mode === 'room' && D.roomId === rid) loadRoom(rid, 60, false, true);
+          else if (D.mode === 'wizard' && !S.wizBusy) loadWizard(D.role, true, true);
+          return;
+        }
+        busy = false; ok.disabled = false; inp.readOnly = false;
+        fail(webReason(r)); inp.focus(); inp.select();
+        if (r.status === 401 || r.status === 403) refreshMe();
+      });
+    };
+    ok.onclick = submit;
+    m.querySelector('.wm-cancel').onclick = close;
+    m.addEventListener('mousedown', function (e) { if (e.target === m) close(); });
+    inp.addEventListener('compositionstart', function () { comp = true; });
+    inp.addEventListener('compositionend', function () { comp = false; });
+    inp.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      else if (e.key === 'Enter' && !comp && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); submit(); }
+    });
+    setTimeout(function () { inp.focus(); inp.select(); }, 0);
   };
   var bindRoomEdit = function (root) {
     var eb = root && root.querySelector('#rv-ttl-edit'), hint = $('#rv-ttl-hint');
     if (!eb) return;
-    // 说明框缺了就现补: 成员视图的改名对象 (selItemRoom) 要等列表 tree 回包才有, 首次画头时没有 icon 也就没插说明框, 回包后 refreshDetailTitle 只补 icon ——
-    // 以前这里 `!hint` 直接 return, icon 在却没绑 handler, 点了没反应。
+    // 说明框缺了就现补: 成员视图的改名对象 (selItemRoom) 要等列表 tree 回包才有, 首次画头时没有 icon 也就没插说明框, 回包后 refreshDetailTitle 只补 icon。
+    // 以前这里缺 hint 直接 return, icon 在却没绑 handler, 点了没反应。
     if (!hint) {
       var tr = root.querySelector('.rv-trow');
       if (!tr) return;
@@ -2462,9 +2487,10 @@
     eb.onclick = function (ev) {
       ev.stopPropagation(); hint.hidden = !hint.hidden; eb.classList.toggle('on', !hint.hidden);
       if (hint.hidden) return;
-      // 目标 room 点开时才定 (成员视图里侧栏选中项会变), 说明也现算; 输入区写不进它时补一句退路。
-      var rid = renameRoomId(), ok = rid && prefillRename(rid);
-      hint.textContent = roomRenameHint(rid) + (ok === true ? '' : ok === 'relay' ? ' 你不在这个 room 里写不进去：输入框已预填一句带 room id 的话，发给当前对话对象，请它转给 host 改。' : ' 当前输入区写不进这个 room，请到群里 @host 说。');
+      // 目标 room 点开时才定 (成员视图里侧栏选中项会变), 说明也现算。
+      var rid = renameRoomId();
+      hint.textContent = roomRenameHint(rid);
+      if (rid) openRenameModal(rid);
     };
   };
   var bindTitleLinks = function (root) {
