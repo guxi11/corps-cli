@@ -264,26 +264,52 @@ const renderHunks = (hunks: readonly StructuredPatchHunk[], label: string | unde
   </section>`;
 };
 
-const renderDiffBlock = (b: DiffBlock): string => {
+// 工具正文的纯数据形态 (GET /api/tool 的 data): 前端自己渲染 DOM/HTML, 服务端不再拼 HTML。
+// diff 的 hunks 已在这里算好 (浏览器没有 diff 库); 语法高亮 / ANSI / 值视图由前端 (注入的同一份 shared 函数) 做。
+export interface ToolHunk { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] }
+export interface ToolDiff { label?: string; path: string; lang?: string; hunks: ToolHunk[] }
+export interface ToolBodyData {
+  toolName: string;
+  input: unknown;
+  /** 工具结果原文; 缺省 = 还没结果。 */
+  result?: string;
+  /** Edit / MultiEdit / Write 的入参 diff (已算好 hunks)。 */
+  diffs?: ToolDiff[];
+  /** 结果本身是一段 unified diff 时解析出的补丁。 */
+  resultDiffs?: ToolDiff[];
+}
+
+const hunksOf = (hs: readonly StructuredPatchHunk[]): ToolHunk[] =>
+  hs.map((h) => ({ oldStart: h.oldStart, oldLines: h.oldLines, newStart: h.newStart, newLines: h.newLines, lines: [...h.lines] }));
+
+const diffDataOf = (b: DiffBlock): ToolDiff => {
   const norm = (s: string): string => (s === "" || s.endsWith("\n") ? s : `${s}\n`);
   const patch = structuredPatch("a", "b", norm(b.oldStr), norm(b.newStr), "", "", { context: 3 });
-  return renderHunks(patch.hunks, b.label, b.path, langFromPath(b.path));
+  const lang = langFromPath(b.path);
+  return { ...(b.label ? { label: b.label } : {}), path: b.path, ...(lang ? { lang } : {}), hunks: hunksOf(patch.hunks) };
 };
 
-const tryRenderUnifiedDiff = (text: string): string => {
-  if (!/(^|\n)(diff --git |@@ -\d)/.test(text)) return "";
+const renderDiffBlock = (b: DiffBlock): string => {
+  const d = diffDataOf(b);
+  return renderHunks(d.hunks, d.label, d.path, d.lang);
+};
+
+const unifiedDiffData = (text: string): ToolDiff[] => {
+  if (!/(^|\n)(diff --git |@@ -\d)/.test(text)) return [];
   let patches: ReturnType<typeof parsePatch>;
-  try { patches = parsePatch(text); } catch { return ""; }
-  const sections = patches
+  try { patches = parsePatch(text); } catch { return []; }
+  return patches
     .filter((p) => p.hunks && p.hunks.length > 0)
     .map((p, idx, arr) => {
       const path = p.newFileName || p.oldFileName || "";
       const label = arr.length > 1 ? `file ${idx + 1}/${arr.length}` : undefined;
-      return renderHunks(p.hunks, label, path, langFromPath(path));
-    })
-    .join("");
-  return sections;
+      const lang = langFromPath(path);
+      return { ...(label ? { label } : {}), path, ...(lang ? { lang } : {}), hunks: hunksOf(p.hunks) };
+    });
 };
+
+const tryRenderUnifiedDiff = (text: string): string =>
+  unifiedDiffData(text).map((d) => renderHunks(d.hunks, d.label, d.path, d.lang)).join("");
 
 const extractDiffBlocks = (toolName: string, input: unknown): DiffBlock[] => {
   if (!input || typeof input !== "object") return [];
@@ -1054,12 +1080,31 @@ const renderToolBubble = (
   </section>`;
 };
 
+const findToolOf = <T extends "tool_use" | "tool_result">(r: TurnDetailRecord, toolUseId: string, t: T) =>
+  r.items.find((it): it is Extract<TurnItem, { t: T }> => it.t === t && it.toolUseId === toolUseId);
+
 /** 懒气泡的另一半: 一轮里某次工具调用的展开正文。不认识这次调用 → undefined。 */
 export const renderToolBody = (r: TurnDetailRecord, toolUseId: string): string | undefined => {
-  const of = <T extends "tool_use" | "tool_result">(t: T) =>
-    r.items.find((it): it is Extract<TurnItem, { t: T }> => it.t === t && it.toolUseId === toolUseId);
-  const use = of("tool_use");
-  return use && toolBody(use, of("tool_result"));
+  const use = findToolOf(r, toolUseId, "tool_use");
+  return use && toolBody(use, findToolOf(r, toolUseId, "tool_result"));
+};
+
+/** 同上, 但给 /api/tool 的纯数据结构 (前端渲染); 不认识这次调用 → undefined。 */
+export const toolBodyData = (r: TurnDetailRecord, toolUseId: string): ToolBodyData | undefined => {
+  const use = findToolOf(r, toolUseId, "tool_use");
+  if (!use) return undefined;
+  const result = findToolOf(r, toolUseId, "tool_result");
+  const diffs = extractDiffBlocks(use.toolName, use.toolInput).map(diffDataOf);
+  const rawResult = result?.body ?? "";
+  const isRead = use.toolName === "Read";
+  const resultDiffs = rawResult && !isRead ? unifiedDiffData(rawResult) : [];
+  return {
+    toolName: use.toolName,
+    input: use.toolInput,
+    ...(result ? { result: result.body } : {}),
+    ...(diffs.length ? { diffs } : {}),
+    ...(resultDiffs.length ? { resultDiffs } : {}),
+  };
 };
 
 const oneLineCompact = (input: unknown, max = 100): string => {

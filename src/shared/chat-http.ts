@@ -12,7 +12,7 @@
 //   GET /api/wizard       → 一个 wizard 的名片 + 与它相关的消息 (它说的 + 指向它的)
 //   GET /api/turn         → 遗留: 一条消息对应的那一轮的过程框 HTML (前端已不再调用; rolepage 走 /api/steps + /api/tool, 保留兼容老调用方/测试)
 //   GET /api/steps        → 一轮的步骤时间线 (turn= 按轮 id; uid= 按成员取它此刻开着的那一轮, 取不到带 why) (结构化: 类别 / 工具 / 参数摘要 / 耗时 / 状态; 右栏「过程」模式画它, 正文仍走 /api/tool)
-//   GET /api/tool         → 一次工具调用的展开正文 —— 过程框的第二级, 展开时才取
+//   GET /api/tool         → 一次工具调用的展开正文 —— 过程框的第二级, 展开时才取 (data 纯数据; html 仅过渡期兜底)
 //   GET /api/transcript   → 一个 wizard 的完整上下文历史 (整个会话 transcript 的连续时间线, 可翻页; sid= 选旧会话, at/i= 取一项全文)
 //   GET /api/charter      → 一个 wizard 出生时被压进系统提示的宪章
 //   GET /api/search       → ⌘K: 搜 room 名 / 成员 / 消息正文 (账本全量)
@@ -45,7 +45,7 @@ import { scopeFacts, scopeStates, viewScope, visibleTurnIds, type ViewScope } fr
 import { channelOf, makeDirectory, roleInfo, roleStats, sessionsOf, spanKey, type SessionSpan } from "./role-view.js";
 import { roomMembers } from "./group-members.js";
 import { charterBrief, charterBriefs, charterView, charterViewOf, chartersForSessions } from "./charter-view.js";
-import { renderToolBody } from "./detail-render.js";
+import { renderToolBody, toolBodyData } from "./detail-render.js";
 import { streamPage } from "./stream-page.js";
 import { scrubNames } from "./display-names.js";
 import { webShownTitle } from "./web-room.js";
@@ -991,11 +991,14 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     }).catch((e: unknown) => { if (!res.headersSent) json(res, 500, { ok: false, error: String((e as Error)?.message ?? e) }); });
   });
 
+  // 展开正文: 纯数据 data (前端自己渲染) + 过渡期 html 兜底 (老前端缓存没刷新时仍能用; 新前端优先 data)。
   const tool: SimpleHandler = withTicket((ticket, url, res) => {
     const r = store.get(url.searchParams.get("turn") ?? "");
-    const html = r && isTurn(r) && sees(ticket)(r) ? renderToolBody(r, url.searchParams.get("use") ?? "") : undefined;
-    if (html === undefined) { json(res, 404, { ok: false, error: "未找到该工具调用" }); return; }
-    json(res, 200, { ok: true, html });
+    const use = url.searchParams.get("use") ?? "";
+    if (!r || !isTurn(r) || !sees(ticket)(r)) { json(res, 404, { ok: false, error: "未找到该工具调用" }); return; }
+    const data = toolBodyData(r, use);
+    if (!data) { json(res, 404, { ok: false, error: "未找到该工具调用" }); return; }
+    json(res, 200, { ok: true, data, html: renderToolBody(r, use) });
   });
 
   /** 一条消息对应的那一轮的过程框。 */

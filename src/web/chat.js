@@ -3811,6 +3811,172 @@
     return '<div class="px-sum">' + ipSum(d) + '</div>' +
       (steps.length ? '<ol class="px-steps">' + steps.map(stepHTML).join('') + '</ol>' : '<div class="rv-none">' + (d.live ? '这一轮还没有工具调用。' : '这一轮没有工具调用 (只有对话)。') + '</div>');
   };
+  // ── 工具正文 (GET /api/tool): 纯数据 + 前端渲染 ───────────────────────────────
+  // 服务端只给 ToolBodyData (toolName / input / result / diffs[].hunks / resultDiffs); 这里拼成与旧版
+  // 服务端 toolBody 一字不差的 HTML, 后面的 normStepBody / fillMd / applyRawState 照旧收紧展示。
+  // 高亮 / ANSI / 扩展名印象由 shared 注入的同一份 WZ 函数做 (不另抄一份词表)。
+  // 旧服务端仍只回 {ok, html} 时 (缓存没刷新的前端/过渡) 直接透传 html。
+  var wzHl = function (s, lang) {
+    return (typeof WZ !== 'undefined' && WZ.highlightCode) ? WZ.highlightCode(String(s), lang) : esc(String(s));
+  };
+  var wzAnsi = function (s) {
+    return (typeof WZ !== 'undefined' && WZ.ansiToHtml) ? WZ.ansiToHtml(String(s)) : esc(String(s));
+  };
+  var wzLang = function (p) {
+    return (typeof WZ !== 'undefined' && WZ.langFromPath) ? WZ.langFromPath(String(p || '')) : undefined;
+  };
+  var tbJsonText = function (v) {
+    try { var s = JSON.stringify(v, null, 2); return s == null ? 'null' : s; } catch (e) { return String(v); }
+  };
+  var tbHighlightJson = function (json) {
+    var escaped = esc(json);
+    return escaped.replace(
+      /("(?:\\.|[^"\\])*"\s*:)|("(?:\\.|[^"\\])*")|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
+      function (_m, key, str, kw, num) {
+        if (key) return '<span class="jk">' + key + '</span>';
+        if (str) return '<span class="js">' + str + '</span>';
+        if (kw) return '<span class="jb">' + kw + '</span>';
+        if (num) return '<span class="jn">' + num + '</span>';
+        return _m;
+      });
+  };
+  var VT_MAX_DEPTH = 12, VT_MAX_ROWS = 300, VT_MAX_PARSE = 200000;
+  var tbParseContainer = function (raw) {
+    var t = String(raw == null ? '' : raw).trim();
+    if (t.length > VT_MAX_PARSE || !/^[{[]/.test(t)) return undefined;
+    try {
+      var v = JSON.parse(t);
+      return v !== null && typeof v === 'object' ? v : undefined;
+    } catch (e) { return undefined; }
+  };
+  var VT_KEY = /^[A-Za-z_$][\w$.\-]*$/;
+  var tbVtKey = function (k) { return esc(VT_KEY.test(k) ? k : JSON.stringify(k)); };
+  var tbVtValue = function (v, depth) {
+    if (v !== null && typeof v === 'object') return '<div class="vt vt-nest">' + tbVtContainer(v, depth + 1) + '</div>';
+    if (typeof v === 'string') {
+      var parsed = tbParseContainer(v);
+      return parsed !== undefined
+        ? '<span class="vt-flag">json</span><div class="vt vt-nest">' + tbVtContainer(parsed, depth + 1) + '</div>'
+        : '<span class="vt-str">' + esc(v) + '</span>';
+    }
+    if (v === null || v === undefined) return '<span class="jb">' + (v === null ? 'null' : 'undefined') + '</span>';
+    if (typeof v === 'number') return '<span class="jn">' + esc(String(v)) + '</span>';
+    if (typeof v === 'boolean') return '<span class="jb">' + String(v) + '</span>';
+    return '<span class="jb">' + esc(String(v)) + '</span>';
+  };
+  var tbVtContainer = function (v, depth) {
+    if (depth > VT_MAX_DEPTH) return '<span class="vt-more">… 层级过深, 见 raw</span>';
+    var isArr = Array.isArray(v);
+    var entries = isArr
+      ? v.map(function (x, i) { return [String(i), x]; })
+      : Object.keys(v).map(function (k) { return [k, v[k]]; });
+    if (!entries.length) return '<span class="vt-empty">' + (isArr ? '[]' : '{}') + '</span>';
+    var rows = entries.slice(0, VT_MAX_ROWS).map(function (e) {
+      return '<div class="vt-row"><div class="vt-k">' + tbVtKey(e[0]) + '</div><div class="vt-v">' + tbVtValue(e[1], depth) + '</div></div>';
+    }).join('');
+    var more = entries.length > VT_MAX_ROWS
+      ? '<div class="vt-more">… 共 ' + entries.length + ' 项, 余下 ' + (entries.length - VT_MAX_ROWS) + ' 项见 raw</div>'
+      : '';
+    return rows + more;
+  };
+  var tbValueView = function (v) {
+    var body = v !== null && typeof v === 'object'
+      ? tbVtContainer(v, 0)
+      : '<div class="vt-row"><div class="vt-v">' + tbVtValue(v, 0) + '</div></div>';
+    return '<div class="vt">' + body + '</div>';
+  };
+  var tbRenderText = function (t, lang) { return t === '' ? '&nbsp;' : (lang ? wzHl(t, lang) : esc(t)); };
+  var tbRenderHunks = function (d) {
+    var adds = 0, dels = 0;
+    var rowsHtml = (d.hunks || []).map(function (h) {
+      var header = '<div class="row hunk">@@ -' + h.oldStart + ',' + h.oldLines + ' +' + h.newStart + ',' + h.newLines + ' @@</div>';
+      var oa = h.oldStart, nb = h.newStart;
+      var body = (h.lines || []).filter(function (ln) { return ln.charAt(0) !== '\\'; }).map(function (ln) {
+        var sign = ln.charAt(0) || ' ';
+        var text = ln.slice(1);
+        var tag = sign === '+' ? 'add' : sign === '-' ? 'del' : 'eq';
+        var oldLn = tag === 'add' ? '' : oa++;
+        var newLn = tag === 'del' ? '' : nb++;
+        if (tag === 'add') adds++; else if (tag === 'del') dels++;
+        return '<div class="row ' + tag + '"><div class="ln">' + oldLn + '</div><div class="ln">' + newLn + '</div><div class="sign">' + esc(sign) + '</div><div class="txt">' + tbRenderText(text, d.lang) + '</div></div>';
+      }).join('');
+      return header + body;
+    }).join('');
+    var head = d.label ? esc(d.label) + ' · ' : '';
+    return '<section>\n    <h2>' + head + '<span style="color:#1a7f37">+' + adds + '</span> <span style="color:#cf222e">-' + dels + '</span>' +
+      (d.path ? ' · <span style="color:#1f2328;text-transform:none;letter-spacing:0">' + esc(d.path) + '</span>' : '') +
+      '</h2>\n    <div class="diff">' + rowsHtml + '</div>\n  </section>';
+  };
+  var tbRenderRead = function (text, filePath) {
+    var lang = wzLang(filePath);
+    var lines = String(text).split('\n');
+    if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+    var rows = lines.map(function (line) {
+      var m = /^\s*(\d+)\t(.*)$/.exec(line);
+      var num = m ? m[1] : '';
+      var content = m ? m[2] : line;
+      var txt = content === '' ? '&nbsp;' : wzHl(content, lang);
+      return '<div class="row"><div class="ln">' + num + '</div><div class="txt">' + txt + '</div></div>';
+    }).join('');
+    var langLabel = lang ? ' · <span style="color:#1f2328;text-transform:none;letter-spacing:0;font-weight:400">' + esc(lang) + '</span>' : '';
+    var head = filePath
+      ? '<span style="color:#1f2328;text-transform:none;letter-spacing:0;font-weight:400">' + esc(filePath) + '</span>' + langLabel
+      : 'content' + langLabel;
+    return '<section><h2>' + head + '</h2><div class="codeview">' + rows + '</div></section>';
+  };
+  var tbRenderBash = function (input) {
+    if (!input || typeof input !== 'object') return '';
+    var cmd = typeof input.command === 'string' ? input.command : '';
+    if (!cmd) return '';
+    var desc = typeof input.description === 'string' ? input.description : '';
+    var subtitle = desc ? ' · <span style="color:#1f2328;text-transform:none;letter-spacing:0;font-weight:400">' + esc(desc) + '</span>' : '';
+    return '<section><h2>command' + subtitle + '</h2><pre><code>' + wzHl(cmd, 'bash') + '</code></pre></section>';
+  };
+  var tbRenderRepl = function (toolName, input) {
+    if (!/^(?:functions[._])?(?:exec|REPL)$/.test(toolName || '')) return '';
+    var i = (input && typeof input === 'object' && !Array.isArray(input)) ? input : {};
+    var code = typeof i.code === 'string' ? i.code : '';
+    var desc = typeof i.description === 'string' ? i.description.trim() : '';
+    if (!code || !desc) return '';
+    return '<section><h2><span style="color:#1f2328;text-transform:none;letter-spacing:0">' + esc(desc) + '</span></h2>' +
+      '<details><summary>code</summary><pre><code>' + wzHl(code, 'javascript') + '</code></pre></details></section>';
+  };
+  var tbFilePath = function (input) {
+    if (!input || typeof input !== 'object') return '';
+    return typeof input.file_path === 'string' ? input.file_path : '';
+  };
+  var tbBodyHTML = function (data) {
+    var toolName = data.toolName || '';
+    var input = data.input;
+    var rawResult = data.result == null ? '' : String(data.result);
+    var isRead = toolName === 'Read';
+    var replHtml = tbRenderRepl(toolName, input);
+    var bashHtml = toolName === 'Bash' ? tbRenderBash(input) : '';
+    var diffHtml = (data.diffs || []).map(tbRenderHunks).join('');
+    var readResultHtml = isRead && rawResult ? tbRenderRead(rawResult, tbFilePath(input)) : '';
+    var diffResultHtml = rawResult && !isRead ? (data.resultDiffs || []).map(tbRenderHunks).join('') : '';
+    var primary = [replHtml, bashHtml, diffHtml, readResultHtml, diffResultHtml].filter(Boolean).join('');
+    var inputSection = '<details' + (primary ? '' : ' open') + '><summary>input</summary>' + tbValueView(input) + '</details>';
+    var inputRawSection = '<details><summary>input raw</summary><pre><code>' + tbHighlightJson(tbJsonText(input)) + '</code></pre></details>';
+    var structured = rawResult && !isRead && !diffResultHtml ? tbParseContainer(rawResult) : undefined;
+    var outputSection;
+    if (!rawResult) {
+      outputSection = '<details' + (primary ? '' : ' open') + '><summary>output</summary><pre style="color:#656d76;font-style:italic;margin:0;padding:12px"><code>(尚未捕获)</code></pre></details>';
+    } else if (structured !== undefined) {
+      outputSection = '<details open><summary>output</summary>' + tbValueView(structured) + '</details>';
+    } else {
+      outputSection = '<details' + (primary && (isRead || diffResultHtml) ? '' : ' open') + '><summary>output</summary><pre><code>' + wzAnsi(rawResult) + '</code></pre></details>';
+    }
+    var outputRawSection = structured !== undefined
+      ? '<details><summary>output raw</summary><pre><code>' + wzAnsi(rawResult) + '</code></pre></details>'
+      : '';
+    return primary + inputSection + outputSection + inputRawSection + outputRawSection;
+  };
+  // /api/tool 回包: 优先 data (纯数据 → 前端渲染); 过渡期老回包只有 html 时透传。
+  var toolBodyFromResp = function (r) {
+    if (r && r.data) return tbBodyHTML(r.data);
+    return (r && r.html) || '';
+  };
   // ── 工具正文的后处理 (前端只修展示, 不改服务端 HTML) ──────────────────────────
   // 1) 默认只展开关键块 (output);
   // 2) INPUT / OUTPUT 各自带一个 RAW 开关, 服务端独立的 input raw / output raw 两组收进开关后面;
@@ -3957,7 +4123,7 @@
     var id = li.getAttribute('data-use'), turn = li.getAttribute('data-turn') || turnId;
     if (PX.body[id] !== undefined) return;
     api('api/tool', { turn: turn, use: id }).then(function (r) {
-      PX.body[id] = r.ok ? normStepBody(r.html) : '<div class="rv-none">' + esc(r.error || '取不到') + '</div>';
+      PX.body[id] = r.ok ? normStepBody(toolBodyFromResp(r)) : '<div class="rv-none">' + esc(r.error || '取不到') + '</div>';
       document.querySelectorAll('.px-step[data-use="' + cssEsc(id) + '"] .px-body').forEach(function (el) { if (PX.open[id]) { el.innerHTML = PX.body[id]; fillMd(el); applyRawState(el, id); } });
     }).catch(function () { delete PX.body[id]; });
   };
@@ -6066,7 +6232,7 @@
     if (!body || !body.hasAttribute('data-lazy-turn') || body._busy || body.firstChild) return;
     body._busy = true;
     api('api/tool', { turn: body.getAttribute('data-lazy-turn'), use: body.getAttribute('data-lazy-use') }).then(function (r) {
-      body.innerHTML = r.ok ? r.html : esc(r.error || '取不到');
+      body.innerHTML = r.ok ? toolBodyFromResp(r) : esc(r.error || '取不到');
       fillMd(body);
     }).catch(function () { body.setAttribute('data-err', '1'); }).then(function () { body._busy = false; });
   };

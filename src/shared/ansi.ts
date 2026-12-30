@@ -6,8 +6,9 @@
 // escape codes from `ls --color`, `grep --color`, npm/pnpm output, etc.
 // If input has no ANSI, output equals escHtml(input).
 
-import { escHtml } from "./std.js";
+import { escHtml as stdEscHtml } from "./std.js";
 
+export const makeAnsi = (escHtml: (s: string) => string) => {
 interface Sty {
   fg?: string;
   bg?: string;
@@ -90,7 +91,7 @@ const OSC_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 // eslint-disable-next-line no-control-regex
 const CSI_RE = /\x1b\[([\d;?]*)([A-Za-z])/g;
 
-export const ansiToHtml = (raw: string): string => {
+const ansiToHtml = (raw: string): string => {
   const cleaned = raw.replace(OSC_RE, "").replace(/\r(?!\n)/g, "");
   let out = "";
   let sty: Sty = {};
@@ -112,3 +113,9 @@ export const ansiToHtml = (raw: string): string => {
   if (open) out += "</span>";
   return out;
 };
+
+  return { ansiToHtml };
+};
+
+const defaultA = makeAnsi(stdEscHtml);
+export const ansiToHtml = defaultA.ansiToHtml;

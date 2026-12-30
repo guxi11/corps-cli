@@ -17,6 +17,9 @@ import { createHash } from "node:crypto";
 import { SHARED_CSS, TURN_CSS } from "./detail-render.js";
 import { readAsset, type Asset } from "./web-assets.js";
 import { SPEAKER_KIT } from "./session-label.js";
+import { escHtml as stdEscHtml } from "./std.js";
+import { makeHighlight } from "./highlight.js";
+import { makeAnsi } from "./ansi.js";
 import { DEFAULT_TIER, TIER_EMOJI, tierEmoji } from "./brand-ids.js";
 import { needState } from "./need-view.js";
 import { packageVersion } from "./skill-sync.js";
@@ -54,10 +57,19 @@ export const chatVendor = (): Asset => {
  *  rolepage 与群里、room_read 走同一份实现, 不在 chat.js 里另抄一份 (emoji 表 / 回落档位以 JSON 注入, 函数源码就是数据:
  *  toString 即可送达; 测试把这段脚本跑一遍与 shared 的 tierEmoji 逐档比对)。 */
 const KIT_FNS: Readonly<Record<string, (...a: never[]) => string>> = { ...SPEAKER_KIT, tierEmoji, needState };
+// 工具正文的浏览器渲染要用同一份代码高亮 / ANSI 转换 (src/shared 的工厂函数原样送达, 不抄第二份)。
 const KIT: Asset = ((body) => ({ body, type: "text/javascript", etag: `W/"${createHash("sha1").update(body).digest("hex").slice(0, 12)}"` }))(
   `var TIER_EMOJI = ${JSON.stringify(TIER_EMOJI)}, DEFAULT_TIER = ${JSON.stringify(DEFAULT_TIER)};\n` +
-    `var WZ = (function () {\n${Object.entries(KIT_FNS).map(([k, f]) => `  var ${k} = ${f.toString()};`).join("\n")}\n` +
-    `  return { ${Object.keys(KIT_FNS).map((k) => `${k}: ${k}`).join(", ")} };\n})();\n`,
+    `var WZ = (function () {\n` +
+    `  var escHtml = ${stdEscHtml.toString()};\n` +
+    // tsx/esbuild 的 keepNames 会把源码里的具名箭头包一层 __name(...) —— tsc 产物没有; 给一个恒等占位兼容两路执行。
+    `  var __name = function (f) { return f; };\n` +
+    `  var makeHighlight = ${makeHighlight.toString()};\n` +
+    `  var makeAnsi = ${makeAnsi.toString()};\n` +
+    `  var _hl = makeHighlight(escHtml);\n` +
+    `  var _an = makeAnsi(escHtml);\n` +
+    `${Object.entries(KIT_FNS).map(([k, f]) => `  var ${k} = ${f.toString()};`).join("\n")}\n` +
+    `  return { ${Object.keys(KIT_FNS).map((k) => `${k}: ${k}`).join(", ")}, highlightCode: _hl.highlightCode, langFromPath: _hl.langFromPath, ansiToHtml: _an.ansiToHtml };\n})();\n`,
 );
 
 export const chatScript = (): Asset => {

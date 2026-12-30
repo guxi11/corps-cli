@@ -2,8 +2,9 @@
 // 仅覆盖最常见的语言, 未识别时回退 escHtml。CSS 类与 detail.ts 的 SHARED_CSS 共享:
 //   .hc 注释  .hs 字符串  .hk 关键字  .hl 字面量  .hn 数字  .hv 变量
 
-import { escHtml } from "./std.js";
+import { escHtml as stdEscHtml } from "./std.js";
 
+export const makeHighlight = (escHtml: (s: string) => string) => {
 const KEYWORDS = {
   bash: ["if","then","elif","else","fi","for","in","do","done","while","until","case","esac","function","return","break","continue","exit","local","export","set","trap","source","alias","unset","read","test","let","declare","typeset","select","time"],
   ts: ["abstract","as","async","await","break","case","catch","class","const","continue","debugger","declare","default","delete","do","else","enum","export","extends","finally","for","from","function","get","if","implements","import","in","instanceof","interface","is","keyof","let","module","namespace","new","of","package","private","protected","public","readonly","require","return","satisfies","set","static","super","switch","throw","try","type","typeof","var","void","while","with","yield"],
@@ -42,7 +43,7 @@ const EXT_LANG: Record<string, string> = {
   rs: "rust",
 };
 
-export const langFromPath = (path: string): string | undefined => {
+const langFromPath = (path: string): string | undefined => {
   const m = /\.([a-zA-Z0-9]+)$/.exec(path);
   if (!m) return undefined;
   return EXT_LANG[m[1]!.toLowerCase()];
@@ -56,7 +57,7 @@ const wordBoundary = (c: string | undefined): boolean =>
 
 const NUM_RE = /^0[xX][0-9a-fA-F]+|^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/;
 
-export const highlightCode = (src: string, lang?: string): string => {
+const highlightCode = (src: string, lang?: string): string => {
   const p = lang ? PROFILES[lang] : undefined;
   if (!p) return escHtml(src);
 
@@ -160,3 +161,10 @@ export const highlightCode = (src: string, lang?: string): string => {
   }
   return out;
 };
+
+  return { highlightCode, langFromPath };
+};
+
+const defaultH = makeHighlight(stdEscHtml);
+export const highlightCode = defaultH.highlightCode;
+export const langFromPath = defaultH.langFromPath;
