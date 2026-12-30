@@ -4785,6 +4785,18 @@ const main = async (): Promise<void> => {
           }
         } catch { /* 补不上就等它重生 */ }
       });
+      // 盘上还留着历史会话的宪章 (state/charters/<sid>.md): 按 sid 补回各自会话名下,
+      // 老会话区 / 以前的 /new 分界线下方才看得到属于它自己那份 (只补 store 里还没有的)。
+      try {
+        for (const f of readdirSync(dir)) {
+          if (!f.endsWith(".md")) continue;
+          const csid = f.slice(0, -3);
+          const owner = csid ? targetOfSession(csid) : undefined;
+          if (!owner) continue;
+          const file = join(dir, f);
+          try { backfillCharter(owner, readFileSync(file, "utf8"), statSync(file).mtimeMs, csid); } catch { /* 单份跳过 */ }
+        }
+      } catch { /* 没有宪章目录 */ }
     }), 15_000).unref();
 
     // 家谱只列与观察者同机器人的 (跨机器人的克隆生不出来, 这是给老数据 / 手改注册表兜的底)。
