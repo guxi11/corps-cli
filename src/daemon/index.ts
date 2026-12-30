@@ -2548,14 +2548,17 @@ const main = async (): Promise<void> => {
       const to = whosOf(b.to ?? []);
       if (to.error) { json(res, 400, { ok: false, reason: to.error }); return; }
       if (!to.who?.length) { json(res, 400, { ok: false, reason: "to required: 至少点名一个成员 (或本 room 的人 human:<userid>)" }); return; }
+      // 缺省 for 的解析必须在落任何账本行/建目标 room 之前: 多候选歧义直接拒派, 不留半截产物。
+      const { for: forOf, note: forNote, error: forError } = hub.resolveForEx(me.id, b.for);
+      if (forError) { json(res, 409, { ok: false, reason: forError }); return; }
       const target = roomTargetOf(me, to.who, b.room, { autoAdhoc: { interrupt: !!b.interrupt } });
       if (target.error || !target.room) { json(res, target.status ?? 400, { ok: false, reason: target.error ?? target.reason }); return; }
       if (refuseReception(res, "POST /room/ask", self, { rooms: [target.room] })) return;
       const afterRefs = expandMsgRefs(self, idList(b.after));
       if (afterRefs.error) { json(res, 400, { ok: false, reason: afterRefs.error }); return; }
       const after = afterRefs.ids!;
-      // for 缺省 = 本轮唤醒它的那一条欠账 (血缘; 逾期计时靠它把子件的活动算进来)。显式给的已关账 → 同样回落。
-      const { for: forOf, note: forNote } = hub.resolveForEx(me.id, b.for);
+      // for 缺省 = 本轮唤醒它的那一条欠账 (血缘; 逾期计时靠它把子件的活动算进来)。显式给的已关账 → 同样回落;
+      // 多候选歧义已在上面 resolveForEx 处拒派。此变量为上方解构结果。
       const v = hub.append(target.room, { author: me, kind: b.kind === "task" ? "task" : "ask", text, origin: "tool", to: to.who,
         ...(after.length ? { after } : {}), ...(forOf ? { for: forOf } : {}),
         ...(b.interrupt ? { interrupt: true } : {}) });
@@ -2581,10 +2584,11 @@ const main = async (): Promise<void> => {
       const tos = steps.map((st) => (st.to === undefined || (Array.isArray(st.to) && !st.to.length) ? undefined : whosOf(Array.isArray(st.to) ? st.to : [st.to])));
       const badTo = tos.find((t) => t?.error);
       if (badTo?.error) { json(res, 400, { ok: false, reason: badTo.error }); return; }
+      const { for: forOf, note: forNote, error: forError } = hub.resolveForEx(me.id, b.for);
+      if (forError) { json(res, 409, { ok: false, reason: forError }); return; }
       const target = roomTargetOf(me, [me], b.room);
       if (target.error || !target.room) { json(res, target.status ?? 400, { ok: false, reason: target.error ?? target.reason }); return; }
       if (refuseReception(res, "POST /room/steps", self, { rooms: [target.room] })) return;
-      const { for: forOf, note: forNote } = hub.resolveForEx(me.id, b.for);
       const created: Array<{ key: string; id: string; to: string; after: string[] }> = [];
       const idOfKey = new Map<string, string>();
       for (const [i, st] of plan.steps.entries()) {
@@ -5189,6 +5193,12 @@ const main = async (): Promise<void> => {
         json(res, 200, { ok: true, dryRun: true, diagnostics, signals: signalReasons(task, lead), decision: d.kind, reason: d.why, ...(d.kind === "existing" ? { name: to || (d.kind === "existing" && d.row ? d.row.address || d.row.name : "") } : { tier: taskTier }), ...(shown.length ? { candidates: shown } : {}) });
         return;
       }
+      // 缺省 for 多候选歧义要在选人 / 生人之前拒派, 不留孤儿成员。
+      const mePre = roomSelfOf(self);
+      if (mePre) {
+        const fr = hub.resolveForEx(mePre.id, (b.for ?? "").toString());
+        if (fr.error) { json(res, 409, { ok: false, reason: fr.error }); return; }
+      }
       // room? 给了: 在选人 / 生人之前验 room 目标, 不合法直接 4xx, 不生 wizard。
       const delegateRoom = ((b as { room?: string }).room ?? "").toString().trim();
       if (delegateRoom) {
@@ -5206,7 +5216,8 @@ const main = async (): Promise<void> => {
         if (target.error || !target.room) return { status: target.status ?? 400, body: { ok: false, reason: target.error ?? target.reason ?? "" } };
         // lead 的层级规矩随正文带 (宪章是出生快照, 打法只这一件活用得上)。
         const body2 = lead ? text + "\n\n" + renderReminder({ corps: "lead" }, wizards.byUid(who.id)?.lead ? renderLeadPlaybook() : renderLead()) : text;
-        const { for: forOf, note: forNote } = hub.resolveForEx(me.id, (b.for ?? "").toString());
+        const { for: forOf, note: forNote, error: forError } = hub.resolveForEx(me.id, (b.for ?? "").toString());
+        if (forError) return { status: 409, body: { ok: false, reason: forError } };
         const draft = { author: me, kind: "task" as const, text: body2, to: [who], origin: "tool" as const,
           ...(forOf ? { for: forOf } : {}) };
         // room? 给了: 先入座再 append (judge 要求 to 是成员); 没给: 落点本来就接得住 (dm / 缺省 room)。
@@ -5337,7 +5348,7 @@ const main = async (): Promise<void> => {
       if (addressError) return { status: 400, body: { ok: false, reason: addressError } };
       if (Object.prototype.hasOwnProperty.call(body, "cli"))
         return { status: 400, body: { ok: false, reason: "cli is unsupported; spawn and clone use the configured backend" } };
-      const b = body as { name?: string; description?: string; inherit?: boolean; from?: string; cwd?: string; chat?: string; model?: string; effort?: string; tier?: string; task?: string; lead?: boolean; room?: string };
+      const b = body as { name?: string; description?: string; inherit?: boolean; from?: string; cwd?: string; chat?: string; model?: string; effort?: string; tier?: string; task?: string; lead?: boolean; room?: string; for?: string };
       // room? 给了: 生之前先验 (认得出 + 调用方是成员), 不合法回 4xx, 不留孤儿。
       const roomArg = (b.room ?? "").toString().trim();
       if (roomArg) {
@@ -5346,6 +5357,17 @@ const main = async (): Promise<void> => {
       }
       const askedEffort = parseEffort(b.effort);
       if (b.effort !== undefined && !askedEffort) { return { status: 400, body: { ok: false, reason: `effort 只有这几档: ${EFFORTS.join(" / ")}` } }; }
+      const task = (b.task ?? "").toString().trim();
+      // 出生即派活: 缺省 for 的解析必须在建身份 / 起 pane / 写账本之前完成 —— 多候选歧义直接 409 拒派, 不留半截成员。
+      let preFor: { for?: string; note?: string } = {};
+      if (task) {
+        const me0 = roomSelfOf(self);
+        if (me0) {
+          const fr = hub.resolveForEx(me0.id, (b.for ?? "").toString());
+          if (fr.error) return { status: 409, body: { ok: false, reason: fr.error } };
+          preFor = fr;
+        }
+      }
       // `inherit` 没有默认值 —— 继承与否是两种完全不同的克隆 (一种开局就带着你
       // 读过的一切, 另一种白纸一张), 猜错了要么白烧一份上下文, 要么让它从零重读。
       // 逼调用方每次自己说。
@@ -5427,7 +5449,6 @@ const main = async (): Promise<void> => {
         spawning: BOOT_ID,
       });
       const charter = charterFor(target, { parent: self, forkOf, inherited: inherit, cli: pick.cli });
-      const task = (b.task ?? "").toString().trim();
       // 先盖章再生: 分叉出来的 transcript 里躺着被克隆者的旧回复, 时刻早于这一枚章,
       // room 的交代才不会把它们当成克隆对这件活的答复。
       const birthGuard = (): boolean => ownsSlot(slotR);
@@ -5476,7 +5497,7 @@ const main = async (): Promise<void> => {
           const dest = roomTargetOf(me, [{ kind: "wizard", id: who }], roomArg || undefined);
           if (!dest.room) dispatchError = dest.error ?? dest.reason ?? "没有落点 room";
           else {
-            const { for: forOf, note: forNote } = hub.resolveForEx(me.id, ((b as { for?: unknown }).for ?? "").toString());
+            const { for: forOf, note: forNote } = preFor;
             if (forNote) dispatchForNote = forNote;
             const draft = { author: me, kind: "task" as const,
               text: task + (b.lead === true ? "\n\n" + renderReminder({ corps: "lead" }, renderLeadPlaybook()) : ""),

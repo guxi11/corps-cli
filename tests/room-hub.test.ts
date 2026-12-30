@@ -212,7 +212,10 @@ const settle = () => hub.pump();
   assert.ok(ask1.ok && ask2.ok);
   await settle();
   assert.equal(hub.defaultFor(A), undefined, "同一轮两条 duty → 多条有歧义, 不猜");
-  assert.match(hub.resolveForEx(A).note ?? "", /2 条 duty.*没自动挂 for.*显式传 for/, "没自动挂 for 时回包带 note 提示模型显式传");
+  const amb = hub.resolveForEx(A);
+  assert.equal(amb.for, undefined, "多候选不猜");
+  assert.equal(amb.note, undefined, "多候选不再是只带 note 放行");
+  assert.match(amb.error ?? "", /2 条 duty.*显式传 for/, "多候选歧义 → 返回 error 拒派, 列出候选并要求显式传 for");
   hub.append(roomF, { author: { kind: "wizard", id: A }, kind: "reply", origin: "tool", re: [ask2.ok ? ask2.row.id : ""], text: "二好了" });
   assert.equal(hub.defaultFor(A), ask1.ok ? ask1.row.id : "", "关掉一条后剩唯一一条");
   // 轮终清空; 之后 overdue-remind 的 trigger (re 指向 ask1) 再唤醒它 → 仍归到 ask1

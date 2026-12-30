@@ -857,7 +857,7 @@ export const createRoomHub = (p: HubPorts) => {
    *  「唤醒」= 本轮贴进来的行里有这条 duty 的 msg, 或有一条 re 指向它的 trigger (overdue-remind / after 补唤醒);
    *  **传递**: 本轮唤醒它的是它所派子件 C 的 reply (C 的 author 是它、C.for = D), 而 D 仍由它持有且开着 —— D 也算
    *  (lead 在子件 reply 唤醒的那一轮再派活, 这一轮本身没有它自己的 duty 被点名, 血缘全靠这条传递)。
-   *  多条 = 有歧义, 不猜 (defaultFor 只认恰好一条; resolveForEx 拿多条给回包附 note 提示模型显式传 for)。 */
+   *  多条 = 有歧义, 不猜 (defaultFor 只认恰好一条; resolveForEx 拿多条返回 error 拒派, 要求模型显式传 for)。 */
   const forCandidates = (uid: string): string[] => {
     const t = turns.get(uid);
     // 内存里没有本轮 (daemon reload 清空了 turns) 时, 与 defaultRoom / turnMsgIds 同一回落口径:
@@ -917,15 +917,15 @@ export const createRoomHub = (p: HubPorts) => {
   /** 派活工具的 for 是「你在为哪条**你持有的** duty 派活」: 显式给的那条必须是调用者自己持有、仍开着的 duty 才算血缘。
    *  关掉的 / 写错的 id 挂不上任何下游 (buildOpenChildDuties / buildDescendantActivity 都按 msg id 索引);
    *  指向「自己问出去的件」(线程语义: 模型把 for 当 re 用) 更糟 —— 子件在干活、上游却被反复催。
-   *  这两种都当没给, 回落到 defaultFor, 并带一句 note 让回包告诉模型。 */
-  const resolveForEx = (uid: string, explicit?: string): { for?: string; note?: string } => {
+   *  这两种都当没给, 回落到本轮唯一候选, 并带一句 note 让回包告诉模型; 落到多候选则与不传 for 时一样拒派 (error)。 */
+  const resolveForEx = (uid: string, explicit?: string): { for?: string; note?: string; error?: string } => {
     const want = shortToFull(uid, (explicit ?? "").toString().trim());
     if (!want) {
       const ids = forCandidates(uid);
       if (ids.length === 1) return { for: ids[0] };
       if (ids.length > 1) {
-        // 多条有歧义不猜, 但告诉模型为什么没挂上: 不提示它就以为血缘挂上了, 下游归并 / 催办全断。
-        return { note: `本轮被 ${ids.length} 条 duty 唤醒 (${ids.join(", ")}) —— 没自动挂 for; 要挂血缘请显式传 for=<你在为哪条派活>` };
+        // 多条有歧义: 不猜也不放行 (放行就静默丢血缘, 子会话不挂树) —— 拒派并要求显式传 for。
+        return { error: `拒绝派活: 本轮被 ${ids.length} 条 duty 唤醒 (${ids.join(", ")}) —— 多条候选有歧义, 必须显式传 for=<你在为哪条派活>` };
       }
       // 零候选但本轮确实有投递记录 / 调用者名下还开着 duty: 显式告知未挂血缘并落 warn,
       // 别让调用方静默以为已经挂上 (2026-12-30 corps-171 案例: reload 后 for 静默丢了).
@@ -947,13 +947,19 @@ export const createRoomHub = (p: HubPorts) => {
     const s = room ? state(room) : undefined;
     const open = s ? openDuties(s).filter((d) => d.msg === want && d.kind !== "join-req") : [];
     if (open.some((d) => sameWho(holderOf(s!, d), who))) return { for: want };
-    const fallback = defaultFor(uid);
+    const ids = forCandidates(uid);
+    const fallback = ids.length === 1 ? ids[0] : undefined;
     const thread = open.some((d) => sameWho(d.asker, who));
+    const why = thread ? "是你自己问出去的件" : open.length ? "不在你名下" : "已关账或不存在";
     p.log?.info({ uid, for: want, thread }, "room: 显式 for 不是调用者持有的开着的 duty, 按本轮唤醒重算血缘");
+    if (ids.length > 1) {
+      p.log?.warn({ uid, for: want, thread, candidates: ids }, "room: 显式 for 无效且落到多条本轮 duty 候选 (拒派)");
+      return { error: `拒绝派活: for=${want} ${why} —— 本轮被 ${ids.length} 条 duty 唤醒 (${ids.join(", ")})，多条候选有歧义; 必须显式传 for=<你在为哪条派活>` };
+    }
     if (!fallback) p.log?.warn({ uid, for: want, thread }, "room: 显式 for 无效且没有唯一本轮 duty 可挂 (回包带 forNote)");
     return {
       ...(fallback ? { for: fallback } : {}),
-      note: `for=${want} ${thread ? "是你自己问出去的件" : open.length ? "不在你名下" : "已关账或不存在"} —— for 写「你在为哪条你持有的 duty 派活」, 已${fallback ? "改挂 " + fallback : "忽略 (没有唯一的本轮 duty 可挂)"}`,
+      note: `for=${want} ${why} —— for 写「你在为哪条你持有的 duty 派活」, 已${fallback ? "改挂 " + fallback : "忽略 (没有唯一的本轮 duty 可挂)"}`,
     };
   };
   const resolveFor = (uid: string, explicit?: string): string | undefined => resolveForEx(uid, explicit).for;
