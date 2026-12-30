@@ -2701,8 +2701,9 @@ try {
         ttl: (document.querySelector(".rv-ttl") || {}).textContent || "",
         sums: document.querySelectorAll(".rv-ttl .rv-ttl-sum").length,
         q: new URL(location.href).searchParams.get("mrooms"),
-        tags: [...document.querySelectorAll(".rv-ttl .rv-ttl-sum")].map((e) => ({ cls: e.className, bg: getComputedStyle(e).backgroundColor })),
-        rows: rows.map((e) => ({ id: e.getAttribute("data-id"), room: e.getAttribute("data-hl-room"), cls: e.className, bg: getComputedStyle(e, "::after").backgroundColor })),
+        tags: [...document.querySelectorAll(".rv-ttl .rv-ttl-sum")].map((e) => ({ cls: e.className, bg: getComputedStyle(e).backgroundColor, rgb: getComputedStyle(e).getPropertyValue("--hl-rgb").trim() })),
+        inner: (() => { const el = document.querySelector("#thread-in"), b = el.getBoundingClientRect(); return { x: b.x, w: el.clientWidth }; })(),
+        rows: rows.map((e) => { const b = e.getBoundingClientRect(); const cs = getComputedStyle(e); return { id: e.getAttribute("data-id"), room: e.getAttribute("data-hl-room"), cls: e.className, top: b.top, bottom: b.bottom, x: b.x, w: b.width, bg: cs.backgroundColor, rgb: cs.getPropertyValue("--hl-rgb").trim() }; }),
       };
     });
     assert.match(combo.ttl, /bob：.*群G/, "组合标题 = 成员：room(s): " + combo.ttl);
@@ -2716,6 +2717,13 @@ try {
     assert.equal(combo.tags[0].bg, gRows[0].bg, "标题 room1 底色 = 消息高亮色: " + JSON.stringify([combo.tags[0], gRows[0].bg]));
     assert.equal(combo.tags[1].bg, dmRows[0].bg, "标题 room2 底色 = 消息高亮色: " + JSON.stringify([combo.tags[1], dmRows[0].bg]));
     assert.ok(/room-ttl-hl/.test(combo.tags[0].cls) && /room-ttl-hl/.test(combo.tags[1].cls), "标题 room 带底色 class: " + JSON.stringify(combo.tags));
+    assert.equal(combo.tags[0].rgb, gRows[0].rgb, "标题与消息高亮取同一固定色表 RGB: " + JSON.stringify([combo.tags[0], gRows[0]]));
+    assert.equal(combo.tags[1].rgb, dmRows[0].rgb, "第二个 room 同表取色: " + JSON.stringify([combo.tags[1], dmRows[0]]));
+    const badW = combo.rows.filter((r) => Math.abs(r.x - combo.inner.x) > 0.5 || Math.abs(r.w - combo.inner.w) > 0.5);
+    assert.equal(badW.length, 0, "高亮块占满 chat detail 宽度: " + JSON.stringify(badW.slice(0, 2)));
+    const ordered = combo.rows.slice().sort((a, b) => a.top - b.top);
+    const ov = ordered.filter((r, i) => i && r.top < ordered[i - 1].bottom - 0.5);
+    assert.equal(ov.length, 0, "相邻高亮块不重叠 (颜色不叠加): " + JSON.stringify(ov.slice(0, 2)));
     assert.ok(!/hl-cont-top/.test(gRows[0].cls) && /hl-cont-bot/.test(gRows[0].cls), "连续组首条只衔接下方: " + gRows[0].cls);
     assert.ok(gRows.slice(1, -1).every((r) => /hl-cont-top/.test(r.cls) && /hl-cont-bot/.test(r.cls)), "连续组中段上下都衔接: " + JSON.stringify(gRows.map((r) => r.cls)));
     assert.ok(/hl-cont-top/.test(gRows[gRows.length - 1].cls) && !/hl-cont-bot/.test(gRows[gRows.length - 1].cls), "连续组末条只衔接上方: " + gRows[gRows.length - 1].cls);
@@ -2751,8 +2759,8 @@ try {
       return {
         q: new URL(location.href).searchParams.get("mrooms"),
         ttl: (document.querySelector(".rv-ttl") || {}).textContent || "",
-        tags: tags.map((e) => ({ text: e.textContent.trim(), cls: e.className, bg: getComputedStyle(e).backgroundColor, room: e.getAttribute("data-room-go") })),
-        groups: Object.fromEntries(Object.entries(byRoom).map(([k, els]) => [k, { cls: els[0].className, bg: getComputedStyle(els[0], "::after").backgroundColor, n: els.length }])),
+        tags: tags.map((e) => ({ text: e.textContent.trim(), cls: e.className, bg: getComputedStyle(e).backgroundColor, rgb: getComputedStyle(e).getPropertyValue("--hl-rgb").trim(), room: e.getAttribute("data-room-go") })),
+        groups: Object.fromEntries(Object.entries(byRoom).map(([k, els]) => [k, { cls: els[0].className, bg: getComputedStyle(els[0]).backgroundColor, rgb: getComputedStyle(els[0]).getPropertyValue("--hl-rgb").trim(), n: els.length }])),
       };
     });
     assert.ok(auto.q === null || auto.q === "", "只有 member: URL 不写显式 mrooms: " + JSON.stringify(auto.q));
@@ -2768,6 +2776,22 @@ try {
     });
     assert.notEqual(auto.groups[G].bg, auto.groups[DM].bg, "G / DM 消息高亮色不同: " + JSON.stringify(auto.groups));
     await pgA.close();
+
+    // a3) 只有一个 room (显式组合只给一个) → 不高亮, 标题也不上底色
+    const pgS = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    await pgS.goto(base + "/role?id=t-ticket&role=" + enc(TB) + "&room=&mrooms=" + enc(G), { waitUntil: "load" });
+    await pgS.waitForFunction(() => document.querySelectorAll("#thread-in .rv-msg").length >= 2, null, { timeout: 8000 });
+    await pgS.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
+    const one = await pgS.evaluate(() => ({
+      hl: document.querySelectorAll("#thread-in .room-hl").length,
+      ttlHl: document.querySelectorAll(".rv-ttl .rv-ttl-sum.room-ttl-hl").length,
+      tags: document.querySelectorAll(".rv-ttl .rv-ttl-sum").length,
+      ttl: (document.querySelector(".rv-ttl") || {}).textContent || "",
+    }));
+    assert.equal(one.hl, 0, "单个 room 不高亮消息: " + JSON.stringify(one));
+    assert.equal(one.ttlHl, 0, "单个 room 标题不上高亮底色: " + JSON.stringify(one));
+    assert.ok(one.tags >= 1, "标题仍列出该 room: " + JSON.stringify(one));
+    await pgS.close();
 
     // b) 从 chat item 点成员 = 只有 member: 自动补全全部 rooms 高亮 (不带来源 room)
     const pg2 = await browser.newPage({ viewport: { width: 1200, height: 800 } });

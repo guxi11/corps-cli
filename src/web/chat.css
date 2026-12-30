@@ -1829,24 +1829,19 @@ button.du-pill { cursor: pointer }
 .mon-extra-b { margin: 5px 0 2px; padding: 6px 8px; border-radius: 7px; background: var(--card); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; line-height: 1.5; color: var(--ink); max-height: 260px; overflow: auto }
 
 
-/* ── 成员 + room 组合: 每个 room 一种高亮色 (--hl-bg 消息高亮底色 / --hl-on 选中 / --hl-line 选中边线) ── */
-.hl-c0 { --hl-bg: rgba(255, 196, 0, .16); --hl-on: rgba(255, 196, 0, .34); --hl-line: rgba(190, 135, 0, .55) }
-.hl-c1 { --hl-bg: rgba(64, 158, 255, .14); --hl-on: rgba(64, 158, 255, .32); --hl-line: rgba(30, 120, 210, .55) }
-.hl-c2 { --hl-bg: rgba(52, 199, 89, .14); --hl-on: rgba(52, 199, 89, .32); --hl-line: rgba(30, 150, 70, .55) }
-.hl-c3 { --hl-bg: rgba(175, 82, 222, .13); --hl-on: rgba(175, 82, 222, .30); --hl-line: rgba(125, 55, 170, .5) }
-.hl-c4 { --hl-bg: rgba(255, 120, 0, .14); --hl-on: rgba(255, 120, 0, .32); --hl-line: rgba(200, 90, 0, .55) }
-.hl-c5 { --hl-bg: rgba(255, 80, 140, .12); --hl-on: rgba(255, 80, 140, .28); --hl-line: rgba(200, 50, 105, .5) }
-.hl-c6 { --hl-bg: rgba(0, 188, 212, .14); --hl-on: rgba(0, 188, 212, .32); --hl-line: rgba(0, 125, 145, .55) }
-.hl-c7 { --hl-bg: rgba(244, 67, 54, .12); --hl-on: rgba(244, 67, 54, .28); --hl-line: rgba(190, 40, 30, .5) }
-.hl-c8 { --hl-bg: rgba(139, 195, 74, .14); --hl-on: rgba(139, 195, 74, .32); --hl-line: rgba(100, 150, 45, .55) }
-.hl-c9 { --hl-bg: rgba(121, 85, 255, .13); --hl-on: rgba(121, 85, 255, .30); --hl-line: rgba(80, 50, 190, .5) }
-.hl-c10 { --hl-bg: rgba(0, 150, 136, .14); --hl-on: rgba(0, 150, 136, .32); --hl-line: rgba(0, 105, 95, .55) }
-.hl-c11 { --hl-bg: rgba(161, 136, 127, .15); --hl-on: rgba(161, 136, 127, .32); --hl-line: rgba(110, 88, 80, .55) }
-.rv-msg.room-hl, .rv-tproc.room-hl { position: relative; isolation: isolate; cursor: pointer }
-.rv-msg.room-hl::after, .rv-tproc.room-hl::after { content: ""; position: absolute; left: -8px; right: -8px; top: -7px; bottom: -7px; z-index: -2; border-radius: 9px; background: var(--hl-bg); pointer-events: auto; transition: background .12s ease, box-shadow .12s ease }
-.rv-msg.room-hl.hl-cont-top::after, .rv-tproc.room-hl.hl-cont-top::after { top: -8px; border-top-left-radius: 0; border-top-right-radius: 0 }
-.rv-msg.room-hl.hl-cont-bot::after, .rv-tproc.room-hl.hl-cont-bot::after { bottom: -8px; border-bottom-left-radius: 0; border-bottom-right-radius: 0 }
-.rv-msg.room-hl.hl-on::after, .rv-tproc.room-hl.hl-on::after { background: var(--hl-on); box-shadow: inset 0 0 0 1px var(--hl-line) }
-/* 组合视图标题里的每个 room: 底色 = 它在消息高亮里的同一个颜色 (var(--hl-bg)) */
+/* ── 成员 + room 组合高亮: 固定色表 (--hl-rgb 由 JS HL_PALETTE 赋到元素上), 块占满 chat detail 宽, 相邻块首尾相接不重叠 ── */
+.rv-msg.room-hl, .rv-msg.wb.room-hl, .rv-tproc.room-hl, .chathead .rv-ttl-sum.room-ttl-hl {
+  --hl-bg: rgba(var(--hl-rgb, 255, 196, 0), .16);
+  --hl-on: rgba(var(--hl-rgb, 255, 196, 0), .34);
+  --hl-line: rgba(var(--hl-rgb, 255, 196, 0), .55);
+}
+.rv-msg.room-hl, .rv-msg.wb.room-hl { cursor: pointer; background: var(--hl-bg); border-radius: 8px; padding: 7px 0; margin: -7px 0 }
+.rv-msg.room-hl.hl-cont-top, .rv-tproc.room-hl.hl-cont-top { border-top-left-radius: 0; border-top-right-radius: 0 }
+.rv-msg.room-hl.hl-cont-bot, .rv-tproc.room-hl.hl-cont-bot { border-bottom-left-radius: 0; border-bottom-right-radius: 0 }
+.rv-msg.room-hl.hl-on, .rv-tproc.room-hl.hl-on { background: var(--hl-on) }
+/* 过程块原本靠右且 width:fit-content; 高亮时外层撑满整行 (bar 仍靠右), 底色才占满 chat detail 宽度 */
+.rv-tproc.room-hl { cursor: pointer; background: var(--hl-bg); border-radius: 8px; align-self: stretch; width: 100%; max-width: 100%; margin: -7px 0; padding: 7px 0 }
+.rv-tproc.room-hl > .rv-tproc-bar { align-self: flex-end }
+/* 组合视图标题里的每个 room: 底色 = 它在消息高亮里的同一个颜色 (同一个 --hl-rgb + --hl-bg) */
 .chathead .rv-ttl-sum.room-ttl-hl { background: var(--hl-bg); border-radius: 5px; padding: 0 4px }
 .chathead .rv-ttl-sum.room-ttl-hl:hover, .chathead .rv-ttl-sum.room-ttl-hl:focus-visible { background: var(--hl-on); color: var(--ink); text-decoration: underline dashed var(--accent); text-underline-offset: 3px; outline: none }

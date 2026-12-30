@@ -2359,7 +2359,10 @@
   // 成员 + room 组合 (<member, [room1, room2]>): 成员的全量记录为底, rooms 决定高亮哪些 room 的消息。
   // 只有 member (没有显式 room 组合) 时自动补全该成员的全部 room: 名册里在场的 room + 完整历史里出现过的 room。
   // 旧形态 { role, room } 仍兼容。标题 = 成员名：room1、room2 (每个 room 带与消息高亮同色的底色, 可点回该 room)。
-  var HL_COLORS = 12;
+  // 成员高亮固定色表: 一个 room 固定取一色 (按补全/传入顺序取模), 标题底色与消息高亮共用同一 RGB + 透明度。
+  var HL_PALETTE = ['255, 196, 0', '64, 158, 255', '52, 199, 89', '175, 82, 222', '255, 120, 0', '255, 80, 140', '0, 188, 212', '244, 67, 54', '139, 195, 74', '121, 85, 255', '0, 150, 136', '161, 136, 127'];
+  var HL_COLORS = HL_PALETTE.length;
+  var hlRgb = function (idx) { return HL_PALETTE[((idx % HL_COLORS) + HL_COLORS) % HL_COLORS]; };
   var memberAllRooms = function () {
     var out = [], seen = {};
     var add = function (id) {
@@ -2399,19 +2402,23 @@
     if (!out.length) return null;
     return { role: m ? m.role : D.role, rooms: out, roomId: out[0].roomId, roomName: out[0].roomName };
   };
+  // 只有 member 记录里同时包含多于一个 room 才高亮; 单个 room 不高亮 (标题也不上底色)。
+  var memberHLOff = function (mr) { return !mr || mr.rooms.length <= 1; };
   var memberRoomTitleHTML = function () {
     var mr = memberRoomState();
     if (!mr) return '';
+    var hlOn = !memberHLOff(mr);
     return '<span class="rv-ttl-mem">' + esc(safeName(roleNodeName())) + '</span><span class="rv-ttl-sep">：</span>' +
       mr.rooms.map(function (rm, idx) {
-        return '<span class="rv-ttl-sum room-ttl-hl hl-c' + (idx % HL_COLORS) + '" role="button" tabindex="0" data-room-go="' + esc(rm.roomId) + '" title="' + esc('点击进入 ' + rm.roomName) + '">' + accessHTML(roomById(rm.roomId)) + esc(rm.roomName) + '</span>';
+        var hl = hlOn ? ' room-ttl-hl hl-c' + (idx % HL_COLORS) + '" style="--hl-rgb:' + hlRgb(idx) : '';
+        return '<span class="rv-ttl-sum' + hl + '" role="button" tabindex="0" data-room-go="' + esc(rm.roomId) + '" title="' + esc('点击进入 ' + rm.roomName) + '">' + accessHTML(roomById(rm.roomId)) + esc(rm.roomName) + '</span>';
       }).join('<span class="rv-ttl-sep">、</span>');
   };
   var hlSelMap = function () { return S.hlSel || (S.hlSel = {}); };
   var memberHLRooms = function () {
     if (D.mode !== 'wizard' || D.roomId) return null;
     var mr = memberRoomState();
-    return mr ? mr.rooms : null;
+    return memberHLOff(mr) ? null : mr.rooms;
   };
   var toggleMemberHL = function (rid) {
     rid = canonRoom(rid);
@@ -2433,8 +2440,10 @@
         el.classList.remove('room-hl', 'hl-on', 'hl-cont-top', 'hl-cont-bot');
         for (var c = 0; c < HL_COLORS; c++) el.classList.remove('hl-c' + c);
       }
+      if (el.style) el.style.removeProperty('--hl-rgb');
       if (idx < 0) { prev = ''; prevEl = null; continue; }
       el.classList.add('room-hl', 'hl-c' + (idx % HL_COLORS));
+      if (el.style) el.style.setProperty('--hl-rgb', hlRgb(idx));
       if (prev === rid) { el.classList.add('hl-cont-top'); if (prevEl) prevEl.classList.add('hl-cont-bot'); }
       if (hlSelMap()[rid]) el.classList.add('hl-on');
       prev = rid; prevEl = el;
