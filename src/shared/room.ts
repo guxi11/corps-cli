@@ -8,6 +8,7 @@
 // 覆盖检查 / 去重 / 唤醒 / 预算)、host 求值、镜像规则、uid 与 room id 的派生。落盘在
 // daemon/rooms.ts, 接线在 daemon/room-hub.ts。
 import { isWebRoom } from "./web-room.js";
+import type { Card } from "./transport.js";
 import { createHash } from "node:crypto";
 import { SYSTEM_AUTHOR, SYSTEM_HEAD } from "./brand-ids.js";
 import { join } from "node:path";
@@ -234,7 +235,9 @@ export interface MsgRow extends OpBase {
 export interface BindOp extends OpBase { op: "bind"; source: string; by: Who; why?: string }
 /** 解绑: 该源回落恒等 (自己那条 1:1 room), 不立即补开任何东西 (lazy)。 */
 export interface UnbindOp extends OpBase { op: "unbind"; source: string; by: Who; why?: string }
-export type RoomOp = OpenOp | NameOp | AliasOp | NoticeOp | JoinOp | LeaveOp | SeenOp | MoveOp | AmendOp | WatchOp | AssignOp | PerceiveOp | BindOp | UnbindOp | MsgRow;
+/** web 接入点的卡片消息 (Card 对象; id = Card.id, 同 id 后来的 op 原地覆盖)。不占 seq、不开 duty、不镜像。 */
+export interface CardOp extends OpBase { op: "card"; card: Card }
+export type RoomOp = OpenOp | NameOp | AliasOp | NoticeOp | JoinOp | LeaveOp | SeenOp | MoveOp | AmendOp | WatchOp | AssignOp | PerceiveOp | BindOp | UnbindOp | MsgRow | CardOp;
 
 // ── fold ───────────────────────────────────────────────────────────────
 
@@ -274,6 +277,9 @@ export interface Duty {
   closed?: { by: string; status: ReplyStatus; at: number };
 }
 
+/** room 里的一张卡 (web 接入点): at = 首发时刻, updatedAt = 最近一次改卡。 */
+export interface RoomCard { at: number; updatedAt: number; card: Card }
+
 export interface RoomState {
   id: string;
   kind?: RoomKind;
@@ -303,6 +309,8 @@ export interface RoomState {
   bindings: Map<string, Binding>;
   /** 感知判决 (perceive op fold 出来), key = 被判的人话 msgId; 含空判决 (to:[] = 判不回应)。 */
   verdicts: Map<string, RoomVerdict>;
+  /** web 接入点的卡片 (card op fold 出来), key = Card.id; 同 id 覆盖 = updateCard。 */
+  cards: Map<string, RoomCard>;
 }
 
 /** 一条感知判决: 谁判的 (by)、判了谁 (to)、为什么 (why)。只给 rolepage 读, 不进任何唤醒注入。 */
@@ -323,7 +331,7 @@ export interface MemberEvent {
 }
 
 export const emptyRoom = (id: string): RoomState => ({
-  id, seq: 0, nextOrd: 1, members: new Map(), msgs: [], byId: new Map(), duties: new Map(), everMembers: new Map(), memberLog: [], bindings: new Map(), verdicts: new Map(),
+  id, seq: 0, nextOrd: 1, members: new Map(), msgs: [], byId: new Map(), duties: new Map(), everMembers: new Map(), memberLog: [], bindings: new Map(), verdicts: new Map(), cards: new Map(),
 });
 
 const slotOfWho = (w: Who): Slot => whoKey(w);
@@ -442,6 +450,11 @@ export const applyOp = (s: RoomState, op: RoomOp): RoomState => {
           s.duties.set(key, { key, msg: op.duty, seq: row?.seq ?? 0, slot: slotOfWho(t), asker: op.asker, kind: "human", at: op.at, via: "assign" });
       }
       s.verdicts.set(op.duty, { msg: op.duty, at: op.at, to: op.to, by: op.by, ...(op.why ? { why: op.why } : {}) });
+      break;
+    }
+    case "card": {
+      const prev = s.cards.get(op.card.id);
+      s.cards.set(op.card.id, { at: prev?.at ?? op.at, updatedAt: op.at, card: op.card });
       break;
     }
     case "msg": {

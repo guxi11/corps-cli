@@ -27,11 +27,11 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 - kind: `direct` (KIND_SPECS 现成: bound、无点名人话交 host)。`kindOfId` 认 `web:` → `direct`; **`transportOfRoomId` 认 `web:` → `"web"`** (否则现在会落到 wecom 兜底 —— 这是本次最危险的一处, 测试钉死)。
 - 开房 / 复用: `POST /api/web/open {to}` → daemon 以 DAEMON 身份 open (title `web · <人名> ↔ .<wizard>`) 并让成员、人入座 (幂等; 已有就直接返回 id)。该成员是房里除人以外唯一的成员 = host。
 - 它是账本里的一等 room: duty / 关账 / overdue / stale-gc / rolepage / 搜索照常; 成员用 `chat_reply` / `chat_say` 答, 行 `mirrors()` 为真 → `registry.send` → web 适配器 (no-op ok)。
-- 审批卡仍落该成员的 home IM (本期不在 web 上点卡)。
+- 审批卡 / ask 卡按「本轮频道」落在 web 1:1 room: 本轮发生在 `web:…` 时 `cardChannel` 让 `roomOf(key)` 指向该 web room, web 传输把 Card 写成账本 `card` op (同 Card.id 覆盖 = 改卡); `/api/room` 回包带 `cards[]`; 网页渲染并把点击 POST 到 `/api/web/card` → 合成 `CardAction{transport:"web"}` 进同一审批 / ask 链。非 web 轮次的卡仍落成员 home IM。
 
 ## 3. web transport 适配器 (`daemon/transport/web/`)
 
-- `TransportId` 加 `"web"`; `owns(room) = room.startsWith("web:")`; `send` / `sendCard` 返回 `{ok:true}` 不推任何东西 (账本就是通道); caps: markdown `plain`、无 placeholder / cards:"none" / threads false / media "none" / history false。
+- `TransportId` 加 `"web"`; `owns(room) = room.startsWith("web:")`; `send` 由 daemon 落账本系统行, `sendCard` / `updateCard` 由 daemon 写账本 `card` op, 都不往外部推 (账本就是通道); caps: markdown `plain`、无 placeholder / cards:"native" / cardUpdateWindowMs null / threads false / media "none" / history false。
 - 没有入站事件流 (`start` 立即 resolve): web 的写入是 HTTP 路由直接调 humanLine 同款落行函数, 不经 InboundSink (那条路要造 WeCom 形帧, 不值得)。
 - `registry` 注册它 (总开关关了也注册 —— 保证 `web:` room 永远不会兜底到企微; 关只是拒绝写路由)。
 
@@ -143,6 +143,9 @@ bot 发给**某个人本人单聊**的消息, 尾部 `/role` chatlink 自带一�
 | `POST /api/web/say` | `{room, text, re?: string, nonce}` | `{ok:true, id:<行 id>, duplicate?:true}` | 401 / 403 (原因) / 429 / 400 |
 | `POST /api/web/open` | `{to: <wizard 名或 uid>}` | `{ok:true, room:<web:… id>}` | 401 / 403 / 404 (名册无此人) |
 | `POST /api/web/room/rename` | `{room, name}` | `{ok:true, room, name, cleared?:true, changed, messageId?}` | 401 / 403 (不在可见范围) / 404 / 400 (名字太长) |
+| `POST /api/web/card` | `{room, card, key, selections?: [{question, ids}]}` | `{ok:true}` (交给审批 / ask / mirror 的 CardAction 处理器) | 401 / 403 (不是自己的 web 对话 / 来源) / 404 (room 或卡片不存在) / 400 |
+
+`GET /api/room` 的回包另带 `cards: [Card & {room, at, updatedAt}]` —— 本 room 及并进来的 web room 的账本 card op (同一 Card.id 只留最新一张)。
 
 `rooms` 是 4.4 ⚑2 的结果快照 (给前端决定在哪些 room 显示输入框); 服务端写入时仍逐条重校验, 前端快照只是 UX。
 
@@ -177,6 +180,6 @@ bot 发给**某个人本人单聊**的消息, 尾部 `/role` chatlink 自带一�
 
 ## 8. 不在本期
 
-跨 IM 人话互相镜像 (同 room 绑飞书 + 企微源); web 上点审批卡; SSE 推送; dm / adhoc 插话。
+跨 IM 人话互相镜像 (同 room 绑飞书 + 企微源); SSE 推送; dm / adhoc 插话。
 
 **遗留 (安全审查 2026-12-28, 人拍板不做)**: N1 `trustProxy` —— 明文门槛与限流键看的是「最后一跳」: peer 是 loopback / tailscale 就放行、不看 `x-forwarded-proto`, 同机明文反代 / frp / ssh -R 隧道后面的公网明文写入照样过门槛 (`allowPlainHttp:false` 形同没开), 纯 TCP 隧道不追加 XFF 时每 IP 限流可用换 XFF 绕过 (全局 20 次那层仍兜住)。要收紧需显式配置 `trustProxy` (loopback 带 XFF 时要求 `x-forwarded-proto: https` 才算加密); 现在会开 `allowPlainHttp` 的部署不受影响。

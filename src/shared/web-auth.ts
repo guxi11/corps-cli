@@ -262,5 +262,5 @@ export const judgeCsrf = (h: { webHeader?: string; origin?: string; host?: strin
  *  POST /web/code 是控制面专属 (guarded), 不在此列。 */
 export const WEB_WRITE_ROUTES = [
   "GET /api/web/me", "GET /api/web/stewards", "POST /api/web/login", "POST /api/web/logout", "POST /api/web/say", "POST /api/web/open", "POST /api/web/room/rename",
-  "POST /api/web/upload", "GET /api/web/media", "GET /api/web/seen", "POST /api/web/seen",
+  "POST /api/web/upload", "GET /api/web/media", "GET /api/web/seen", "POST /api/web/seen", "POST /api/web/card",
 ] as const;

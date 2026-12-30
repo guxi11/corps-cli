@@ -1871,3 +1871,38 @@ button.du-pill { cursor: pointer }
 .chathead { line-height: 28px }
 .chathead .rv-ttl { line-height: 28px }
 .chathead .rv-ttl-mem, .chathead .rv-ttl-sep, .chathead .rv-ttl-sum.room-ttl-hl { line-height: 28px }
+
+/* ── web 接入点的卡片消息 (k-card): 审批授权 / ask / 提示卡 ── */
+.rv-msg.k-card { display: flex }
+.rv-msg.k-card .rv-avc { width: 0; margin: 0 }
+.wcard-box { width: min(560px, 100%); box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--r-card); background: var(--card); }
+.wcard-box.alert { border-left-color: var(--st-bad) }
+.wcard-box .wc-t { font-size: 15px; font-weight: 600; line-height: 1.4 }
+.wcard-box .wc-sub { font-size: var(--fs-sub); color: var(--mute); line-height: 1.5; white-space: pre-wrap }
+.wcard-box .wc-q { margin: 0; padding: 6px 10px; border-left: 3px solid var(--line); background: var(--them); border-radius: 6px; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink) }
+.wcard-box .wc-q a { color: var(--accent) }
+.wcard-box .wc-facts { margin: 0; display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-sub) }
+.wcard-box .wc-facts > div { display: flex; gap: 8px }
+.wcard-box .wc-facts dt { flex: none; min-width: 44px; color: var(--faint) }
+.wcard-box .wc-facts dd { margin: 0; color: var(--ink); overflow-wrap: anywhere }
+.wcard-box .wc-b { font-size: var(--fs-sub); line-height: 1.55; color: var(--ink) }
+.wcard-box .wc-links { display: flex; flex-wrap: wrap; gap: 10px; font-size: var(--fs-sub) }
+.wcard-box .wc-links a { color: var(--accent) }
+.wcard-box .wc-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px }
+.wc-btn { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; background: var(--card); color: var(--ink); font-size: 13px; cursor: pointer }
+.wc-btn:hover:not(.inert) { border-color: var(--accent); color: var(--accent) }
+.wc-btn.tone-primary { background: var(--accent); border-color: var(--accent); color: #fff }
+.wc-btn.tone-danger { border-color: var(--st-bad); color: var(--st-bad) }
+.wc-btn.inert { background: var(--paper); color: var(--mute); cursor: default }
+.wcard-box .wc-menu { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; border-top: 1px solid var(--line) }
+.wc-mi { border: 0; background: transparent; padding: 0; color: var(--accent); font-size: var(--fs-sub); cursor: pointer; text-decoration: underline }
+.wc-mi:hover { opacity: .8 }
+.wcard-box .wc-choice { display: flex; flex-direction: column; gap: 6px }
+.wc-opt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; text-align: left; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: var(--card); color: var(--ink); font-size: 13px; cursor: pointer }
+.wc-opt:hover { border-color: var(--accent) }
+.wc-opt.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--card)) }
+.wc-opt b { font-weight: 600 }
+.wc-oh { flex-basis: 100%; color: var(--faint); font-size: 12px }
+.wc-submit { align-self: flex-start; border: 1px solid var(--accent); border-radius: 8px; padding: 6px 14px; background: var(--accent); color: #fff; font-size: 13px; cursor: pointer }
+.wc-submit:disabled { opacity: .5; cursor: default }
+

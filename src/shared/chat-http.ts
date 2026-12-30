@@ -700,6 +700,10 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         // web 1:1) 的 mark, 按时刻就近、一对一配给回执行; 前端在那一行下面画分界线 + 新会话宪章条。
         msgs: hist.msgs.map(wireMsg(ledgerIndex(all).lookup, n.nameOf)).map(aliasScrub(f)).map((m) => deco({ ...m, ...(link(m) ? { turn: link(m)! } : {}) }))
           .map((m) => { const cut = cutOfMsg.get(m.id); return cut ? { ...m, sessionCut: cut } : m; }),
+        // web 接入点的卡片 (账本 card op fold 出来; 同一对并进来的 web room 的卡也带上)。前端把它们按 at 插进消息流;
+        // room = 卡自己的 room id (点击 / 改卡用它, 不是当前选中的主 room)。
+        cards: all.flatMap((x) => [...x.cards.values()].map((c) => ({ ...c.card, room: x.id, at: c.at, updatedAt: c.updatedAt })))
+          .sort((a, b) => a.at - b.at || (a.room < b.room ? -1 : a.room > b.room ? 1 : 0)),
         total: hist.total,
         ...(hist.earlier ? { earlier: hist.earlier } : {}),
       });

@@ -3807,15 +3807,17 @@
       (n.roomLabel ? ' · ' + esc(n.roomLabel) : '') + '</span><time>' + esc(fmtDay(n.at || n.ts)) + '</time></div>';
   };
   // <notes-merge>: 通知按 at 插进已加载的那一段消息里; 还有更早的页 (earlier) 时, 早于最早一条已加载消息的通知先不画 (翻到那一页才出现)。
-  var mergeNotes = function (msgs, notes, earlier) {
+  var mergeNotes = function (msgs, notes, earlier, cards) {
     var from = earlier && msgs.length ? msgs[0].at : 0;
-    var ns = (notes || []).filter(function (n) { return n.at >= from; });
+    var evs = (notes || []).filter(function (n) { return n.at >= from; }).map(function (n) { return { at: n.at, note: n }; })
+      .concat((cards || []).filter(function (c) { return c && c.at >= from; }).map(function (c) { return { at: c.at, card: c }; }))
+      .sort(function (a, b) { return a.at - b.at; });
     var out = [], i = 0;
     msgs.forEach(function (m) {
-      while (i < ns.length && ns[i].at <= m.at) out.push({ note: ns[i++] });
+      while (i < evs.length && evs[i].at <= m.at) out.push(evs[i++]);
       out.push({ msg: m });
     });
-    while (i < ns.length) out.push({ note: ns[i++] });
+    while (i < evs.length) out.push(evs[i++]);
     return out;
   };
   // </notes-merge>
@@ -3826,11 +3828,61 @@
   var contOf = function (prev, m) {
     return !!prev && prev.author.kind === m.author.kind && prev.author.id === m.author.id && prev.room === m.room && m.at - prev.at < CONT_MS && !isHandoff(prev) && !isHandoff(m) && !(m.duties && m.duties.length) && !(m.turn && prev.turn && m.turn !== prev.turn);
   };
-  var listHTML = function (msgs, ctx, notes, earlier) {
-    if (!msgs.length) return '<div class="rv-none">这里还没有消息。</div>';
+  // ── web 接入点的卡片 (账本 card op → /api/room 的 cards): 审批 / ask / 提示卡, 按钮点击走 POST api/web/card ──
+  // 卡片不是消息行 (无 seq); 按 at 插进消息流。inert 按钮是终态 (点了没业务效果); 未登录只读时不可点。
+  var safeHref = function (u) { u = String(u || ''); return /^https?:\/\//i.test(u) ? u : ''; };
+  var cardHTML = function (c) {
+    if (!c || !c.id) return '';
+    var room = c.room || D.roomId || '';
+    var canAct = !!webWho();
+    var parts = [];
+    if (c.title) parts.push('<div class="wc-t">' + esc(c.title) + '</div>');
+    if (c.subtitle) parts.push('<div class="wc-sub">' + esc(c.subtitle) + '</div>');
+    if (c.quote && c.quote.text) parts.push('<blockquote class="wc-q">' + esc(c.quote.text) + ((function () { var qh = safeHref(c.quote.url); return qh ? ' <a href="' + esc(qh) + '" target="_blank" rel="noopener">查看详情</a>' : ''; })()) + '</blockquote>');
+    if (c.facts && c.facts.length) parts.push('<dl class="wc-facts">' + c.facts.map(function (x) { return '<div><dt>' + esc(x.label) + '</dt><dd>' + esc(x.value) + '</dd></div>'; }).join('') + '</dl>');
+    if (c.body) parts.push('<div class="wc-b">' + md(String(c.body)) + '</div>');
+    if (c.links && c.links.length) parts.push('<div class="wc-links">' + c.links.map(function (l) { var h = safeHref(l.url); return h ? '<a href="' + esc(h) + '" target="_blank" rel="noopener">' + esc(l.label) + '</a>' : ''; }).join('') + '</div>');
+    if (c.choice && c.choice.options && c.choice.options.length) {
+      var ch = c.choice;
+      parts.push('<div class="wc-choice" data-q="' + esc(ch.name) + '" data-multi="' + (ch.multi ? '1' : '0') + '">' +
+        ch.options.map(function (o) {
+          return '<button type="button" class="wc-opt" data-web="card-opt" aria-pressed="false" data-opt="' + esc(o.id) + '" data-card="' + esc(c.id) + '" data-room="' + esc(room) + '" data-q="' + esc(ch.name) + '">' +
+            (o.short ? '<b>' + esc(o.short) + '</b> ' : '') + esc(o.label || o.short || o.id) + (o.hint ? '<span class="wc-oh">' + esc(o.hint) + '</span>' : '') + '</button>';
+        }).join('') +
+        '<button type="button" class="wc-submit" data-web="card-submit" data-card="' + esc(c.id) + '" data-room="' + esc(room) + '" data-q="' + esc(ch.name) + '" data-key="' + esc(ch.submit.key) + '"' + (canAct ? '' : ' disabled') + '>' + esc(ch.submit.label || '提交') + '</button></div>');
+    }
+    if (c.buttons && c.buttons.length) {
+      parts.push('<div class="wc-btns">' + c.buttons.map(function (b) {
+        if (b.inert) return '<span class="wc-btn inert">' + esc(b.label) + '</span>';
+        if (!canAct) return '<span class="wc-btn inert" title="登录后可在网页处理">' + esc(b.label) + '</span>';
+        return '<button type="button" class="wc-btn tone-' + esc(b.tone || 'default') + '" data-web="card-act" data-card="' + esc(c.id) + '" data-room="' + esc(room) + '" data-key="' + esc(b.key) + '">' + esc(b.label) + '</button>';
+      }).join('') + '</div>');
+    }
+    if (c.menu && c.menu.items && c.menu.items.length) {
+      parts.push('<div class="wc-menu">' + c.menu.items.map(function (it) {
+        if (!canAct) return '<span class="wc-mi">' + esc(it.label) + '</span>';
+        return '<button type="button" class="wc-mi" data-web="card-act" data-card="' + esc(c.id) + '" data-room="' + esc(room) + '" data-key="' + esc(it.key) + '">' + esc(it.label) + '</button>';
+      }).join('') + '</div>');
+    }
+    return '<article class="rv-msg wb them k-card wcard" data-card-id="' + esc(c.id) + '"' + (room ? ' data-hl-room="' + esc(room) + '"' : '') + '>' +
+      '<div class="rv-avc"></div><div class="rv-body"><div class="rv-hd"><span class="rv-au">' + esc((c.from && c.from.label) || '卡片') + '</span>' +
+      '<time title="' + esc(fmtDay(c.at)) + '">' + esc(fmtDay(c.at)) + '</time></div>' +
+      '<div class="wcard-box' + (c.from && c.from.tone === 'alert' ? ' alert' : '') + '">' + parts.join('') + '</div></div></article>';
+  };
+  var cardPost = function (room, card, key, selections) {
+    if (!room || !card || !key) return;
+    webCall('POST', 'api/web/card', { room: room, card: card, key: key, selections: selections || [] }).then(function (r) {
+      if (!r.body || !r.body.ok) { webToast(webReason(r)); return; }
+      if (D.mode === 'room' && D.roomId) loadRoom(D.roomId, 60, false, true);
+      else if (D.mode === 'wizard') loadWizard(D.role, true, true);
+    });
+  };
+  var listHTML = function (msgs, ctx, notes, earlier, cards) {
+    if (!msgs.length && !(cards && cards.length)) return '<div class="rv-none">这里还没有消息。</div>';
     var prev = null, seenT = {}, lastSrc = '';
-    return mergeNotes(msgs, notes, earlier).map(function (x) {
+    return mergeNotes(msgs, notes, earlier, cards).map(function (x) {
       if (x.note) { prev = null; return noteHTML(x.note); }
+      if (x.card) { prev = null; return cardHTML(x.card); }
       var m = x.msg, dup = !!(m.turn && m.dg && seenT[m.turn]);
       if (m.turn && m.dg) seenT[m.turn] = 1;
       // 带过程入口的这一句要有自己的头行 (入口住在头行里): 不并进上一句。
@@ -4850,7 +4902,7 @@
     inner.classList.remove('mon-detail-open');
     var older = D.earlier ? '<button class="rv-older" id="rv-older">‹ 更早</button>' : '';
     shownCharterSids = {};
-    inner.innerHTML = older + listHTML(D.msgs, false, D.notes, D.earlier) + (echoHTML ? echoHTML(D.roomId) : '') + (S.charter ? '<section class="rv-charter">' + S.charter + '</section>' : '');
+    inner.innerHTML = older + listHTML(D.msgs, false, D.notes, D.earlier, D.cards) + (echoHTML ? echoHTML(D.roomId) : '') + (S.charter ? '<section class="rv-charter">' + S.charter + '</section>' : '');
     if (S.hit && S.hit.until > Date.now()) { var hr = inner.querySelector('.rv-msg[data-id="' + cssEsc(S.hit.id) + '"]'); if (hr) hr.classList.add('hit'); }
     var o = $('#rv-older'); if (o) o.onclick = function () { olderPage(); };
     restoreOpen();
@@ -4925,6 +4977,7 @@
     D.monitorRounds = r.monitorRounds || []; D.monitorShared = !!r.monitorShared;
     D.msgs = (r.msgs || []).map(function (m) { return m && m.authorName && ID_LIKE.test(m.authorName) ? Object.assign({}, m, { authorName: safeName(m.authorName) }) : m; });
     D.notes = r.notes || [];
+    D.cards = r.cards || [];
     D.live = r.live || [];
     D.total = r.total || 0; D.earlier = r.earlier || ''; D.at = r.at;
   };
@@ -6681,6 +6734,33 @@
       WEB.re = { id: t.getAttribute('data-id'), who: t.getAttribute('data-who') || '', snippet: t.getAttribute('data-snip') || '' };
       renderReChip();
       var ta = webEl && webEl.querySelector('textarea'); if (ta) ta.focus();
+    }
+    else if (a === 'card-opt') {
+      e.stopPropagation();
+      var cw = t.closest('.wc-choice');
+      if (cw) {
+        if (cw.getAttribute('data-multi') !== '1') cw.querySelectorAll('.wc-opt.on').forEach(function (o) { if (o !== t) { o.classList.remove('on'); o.setAttribute('aria-pressed', 'false'); } });
+        var won = !t.classList.contains('on');
+        t.classList.toggle('on', won); t.setAttribute('aria-pressed', won ? 'true' : 'false');
+      }
+    }
+    else if (a === 'card-submit') {
+      e.stopPropagation();
+      var cw2 = t.closest('.wc-choice');
+      if (cw2) {
+        var pk = [];
+        cw2.querySelectorAll('.wc-opt.on').forEach(function (o) { pk.push(o.getAttribute('data-opt') || ''); });
+        if (!pk.length) { webToast('先选一个选项'); }
+        else {
+          t.disabled = true;
+          cardPost(t.getAttribute('data-room'), t.getAttribute('data-card'), t.getAttribute('data-key'), [{ question: t.getAttribute('data-q') || cw2.getAttribute('data-q') || '', ids: pk }]);
+        }
+      }
+    }
+    else if (a === 'card-act') {
+      e.stopPropagation();
+      t.disabled = true;
+      cardPost(t.getAttribute('data-room'), t.getAttribute('data-card'), t.getAttribute('data-key'), []);
     }
   }, true);
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && document.querySelector('.web-sess.open')) { e.preventDefault(); closeProfile(true); } });

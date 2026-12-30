@@ -23,6 +23,7 @@ import {
 import { isWebRoom, parseWebRoom, webRoomId } from "../shared/web-room.js";
 import { leadingMe } from "../shared/web-me.js";
 import { checkMedia, inboxName, saveToInbox, sniffExt } from "./media.js";
+import type { CardAction } from "../shared/transport.js";
 import type { Handler } from "./http.js";
 import type { RenameRoomResult } from "./room-rename.js";
 
@@ -82,6 +83,8 @@ export interface WebChatDeps {
   renameRoom?: (room: string, rawName: string, by: Who) => RenameRoomResult;
   /** web 斜杠命令执行 (web 1:1 / 成员对话 / web 输入框所在 room): 返回 true = 已处理 (回执已落账本), false = 没有可执行目标。 */
   slash?: (o: { room: string; text: string; human: string; toUid?: string }) => Promise<boolean>;
+  /** web 卡片点击 (POST /api/web/card): 与 IM 点击同一入口 (审批 / ask / mirror 各自认 key); 缺省 = 点击路由不可用。 */
+  onCardAction?: (a: CardAction) => Promise<void>;
 }
 
 export type IssueResult =
@@ -467,6 +470,40 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     reply(res, 200, { ok: true, id: verdict.row.id, ...(verdict.duplicate ? { duplicate: true } : {}) });
   };
 
+  /** web 卡片点击: 只认自己的 web 1:1 room 里真实存在的 card op; 交给 onCardAction (审批 / ask / mirror 三路)。
+   *  actor = 登录人的账本 human id, addr/handle 都带 room —— 处理器回话 / 改卡 (web 传输 updateCard) 不必再查。 */
+  const cardClick: Handler = async (req, res) => {
+    if (blocked(req, res)) return;
+    const s = needSession(req, res);
+    if (!s) return;
+    const b = await readJson(req);
+    const room = typeof b?.room === "string" ? b.room.trim() : "";
+    const card = typeof b?.card === "string" ? b.card.trim() : "";
+    const key = typeof b?.key === "string" ? b.key : "";
+    if (!room || !card || !key || room.length > 512 || card.length > 512 || key.length > 512) { reply(res, 400, { ok: false, reason: "需要 room / card / key" }); return; }
+    const web = parseWebRoom(room);
+    if (!web || web.human !== s.human) { reply(res, 403, { ok: false, reason: "这不是你的 web 对话" }); return; }
+    if (!selfAllowed(s, selfAllowOf(s))) { revokeAll(s); reply(res, 403, { ok: false, reason: "你已不在放行名单里, 登录已作废" }); return; }
+    const st = deps.state(room);
+    if (!st) { reply(res, 404, { ok: false, reason: "room 不存在" }); return; }
+    if (!st.cards.has(card)) { reply(res, 404, { ok: false, reason: "卡片不存在" }); return; }
+    if (!deps.onCardAction) { reply(res, 503, { ok: false, reason: "卡片点击不可用" }); return; }
+    const selections = (Array.isArray(b?.selections) ? (b.selections as unknown[]).slice(0, 8) : []).flatMap((x) => {
+      if (!x || typeof x !== "object") return [];
+      const o = x as { question?: unknown; ids?: unknown };
+      const question = typeof o.question === "string" ? o.question.slice(0, 64) : "";
+      const ids = Array.isArray(o.ids) ? (o.ids as unknown[]).slice(0, 32).filter((v): v is string => typeof v === "string").map((v) => v.slice(0, 128)) : [];
+      return [{ question, ids }];
+    });
+    const action: CardAction = {
+      transport: "web", card, key, selections, actor: s.human, at: now(),
+      addr: { kind: "direct", chat: room }, handle: { transport: "web", data: { room, card } },
+    };
+    try { await deps.onCardAction(action); }
+    catch (e) { deps.log.warn({ err: (e as Error).message, room, card, key }, "web: 卡片点击处理失败"); reply(res, 500, { ok: false, reason: "卡片点击处理失败" }); return; }
+    reply(res, 200, { ok: true });
+  };
+
   /** 人侧 room 改名: 权限 = 有效会话 + 该 room 在登录人可见范围 (viewScope; 含 duty 链走过的嵌套子 room),
    *  不要成员资格 / join; 落 name op + 系统身份的「旧名 → 新名」消息, 不创建任何 dm / web 对话。 */
   const renameRoom: Handler = async (req, res) => {
@@ -664,7 +701,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     reply(res, 200, v ? { ok: true, who: { human: v.human, transport: v.transport, ...(v.account ? { account: v.account } : {}) } } : { ok: false });
   };
 
-  const table: Record<string, Handler> = { "GET /api/web/me": me, "GET /api/web/stewards": stewardsRoute, "POST /api/web/login": login, "POST /api/web/logout": logout, "POST /api/web/say": say, "POST /api/web/open": open, "POST /api/web/room/rename": renameRoom, "POST /api/web/upload": upload, "GET /api/web/media": media, "GET /api/web/seen": seenRoutes.get, "POST /api/web/seen": seenRoutes.post };
+  const table: Record<string, Handler> = { "GET /api/web/me": me, "GET /api/web/stewards": stewardsRoute, "POST /api/web/login": login, "POST /api/web/logout": logout, "POST /api/web/say": say, "POST /api/web/open": open, "POST /api/web/room/rename": renameRoom, "POST /api/web/upload": upload, "GET /api/web/media": media, "GET /api/web/seen": seenRoutes.get, "POST /api/web/seen": seenRoutes.post, "POST /api/web/card": cardClick };
   return {
     routes: Object.fromEntries(WEB_WRITE_ROUTES.map((k) => [k, table[k]!])),
     codeRoute, issue, mintLinkCode, revokeAll, viewerOf, whoRoute, sessionCount: () => sessions.size,

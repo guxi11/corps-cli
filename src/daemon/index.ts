@@ -58,7 +58,7 @@ import { isCurrentRef, peekSession, sessionPeekDenial } from "./peek-session.js"
 import { parseSessionRef } from "../shared/sid-trail.js";
 import { startMirror, type MirrorDispatchArgs } from "./mirror-bridge.js";
 import { backendFor, prewarmShell, runTmux, setTmuxTimeoutReporter, spawnTmuxClaude } from "./spawn-tmux.js";
-import { makeApprovalActionHandler, makeApproveHandler, releaseForSkipAll, requestConfirm, hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow } from "./approval.js";
+import { bindCardChannel, makeApprovalActionHandler, makeApproveHandler, releaseForSkipAll, requestConfirm, hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow } from "./approval.js";
 import { tailnetIp } from "./tailscale.js";
 import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, recordCharter, backfillCharter, lastChannelOf, setChannelRef, setViewAuthn, targetOfSession, lastTurnTsOf } from "./detail.js";
 import { findJsonlBySid } from "./session/transcript.js";
@@ -83,7 +83,7 @@ import { mayControlPane, runWebSlash } from "./web-slash.js";
 import { viewScope } from "../shared/view-scope.js";
 import { renameRoomAsSystem } from "./room-rename.js";
 import { cardPortOfRegistry } from "./card-port.js";
-import { openSilentPlaceholder, type CardAction, type InboundSink, type ReplyHandle, type SendResult } from "../shared/transport.js";
+import { openSilentPlaceholder, type Card, type CardAction, type InboundSink, type ReplyHandle, type SendResult } from "../shared/transport.js";
 import { resolveInboundRoom } from "./inbound-room.js";
 import { evidenceProbeIn } from "./evidence-probe.js";
 import { evidenceRefusal, verifyEvidence, type EvidenceMode } from "../shared/evidence.js";
@@ -456,7 +456,8 @@ const main = async (): Promise<void> => {
   // web: 无条件注册 (总开关关了也在) —— `web:` room 永远不会兜底到默认企微; 它没有入站流, 写入走 daemon/web-chat.ts 的路由。
   // 系统/镜像文本经 registry 发进 web room 时由 webSendHook 落回账本 (room 块建好后赋值)。
   let webSendHook: ((room: string, md: string) => void) | undefined;
-  registry.register(createWebTransport({ onSend: (room, md) => webSendHook?.(room, md) }));
+  let webCardHook: ((room: string, card: Card) => boolean) | undefined;
+  registry.register(createWebTransport({ onSend: (room, md) => webSendHook?.(room, md), onCard: (room, card) => webCardHook?.(room, card) ?? false }));
   // 命名企微 bot (kind:"wecom"): 各自一条长连接 + 一个适配器实例; 起不来 (认证失败 / botId 重复) 只摘该实例, 不 fatalExit。
   const namedWecomPlan = planNamedWecom(cfg);
   for (const [account, why] of namedWecomPlan.rejected) log.error({ account, reason: why }, "wecom account rejected — 不启动该实例");
@@ -767,6 +768,12 @@ const main = async (): Promise<void> => {
   // — the chat this session's pane is attached to. Falls back to
   // cfg.approval.approvers / cfg.defaultChat when nothing is bound.
   const getMirrorTarget = (sid: string): string | undefined => bridge.targetForSession(sid);
+  // 卡片跟着本轮频道走 (只对 web 接入点生效, 其他传输保持原行为): 本轮发生在 web 1:1 room 时, 审批卡落到那个 web room
+  // 由 web 传输写成账本 card op; 其余情况仍回 mirror target 的聊天 (roomOf 回落 key 原样)。
+  bindCardChannel((key) => {
+    const ch = bridge.currentChannel(key);
+    return ch && isWebRoom(ch) ? ch : key;
+  });
   // Pre-card barrier: drain pending mirror text/tool markdown for this session
   // and await its FIFO so vote/approval cards never overtake the "thinking" bubble.
   const flushBeforeCard = (sid: string, expect?: { toolName: string; toolInput: unknown }): Promise<void> =>
@@ -2037,6 +2044,12 @@ const main = async (): Promise<void> => {
       if (!isWebRoom(room) || !roomState(room) || !md.trim()) return;
       hub.systemSay(room, { text: md });
     };
+    // web room 的卡片 (审批 / ask / 提示): 落账本 card op, 同卡 id 原地覆盖 (改卡), 网页 /api/room 轮询看到并由 /api/web/card 回点击。
+    webCardHook = (room, card) => {
+      if (!isWebRoom(room) || !roomState(room)) return false;
+      try { hub.write(room, [{ op: "card", at: Date.now(), room, card }]); return true; }
+      catch (e) { log.warn({ err: errText(e), room, card: card.id }, "web: 卡片落账本失败"); return false; }
+    };
     // chat (web 接入点) 的写入口 (契约 docs/design/web-transport.md): 五条页面路由控制面与视图口都挂 (视图口的白名单 = WEB_WRITE_ROUTES),
     // 签发 (`corps chat code`) 只在控制面且要 daemon 口令。落行走 hub.append (与 IM 人话同一扇 judge); 冷目标由唤醒泵的 coldStart 接。
     const webChat = createWebChat({
@@ -2086,6 +2099,8 @@ const main = async (): Promise<void> => {
         if (!target || !rec?.uid || !rec.name) return { ok: false, status: 500, reason: "副本创建失败" };
         return { ok: true, uid: rec.uid, name: rec.name, target };
       },
+      // web 卡片点击 (POST /api/web/card): 与 IM 卡片点击同一入口 (审批 / ask / mirror 三路各自认自己的 key)。
+      onCardAction: (a) => onCardAction(a),
       // web 输入框的 `.me` 前缀: 幂等落 me wizard 记录 + 开 me-room (成员 human + me wizard), 与频道 meChannelSay 同一套。
       ensureMe: (human) => {
         const target = ensureMeWizard(wizards, human, meWorkspaceOf(sourcePath));
