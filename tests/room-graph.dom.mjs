@@ -1713,8 +1713,11 @@ try {
     const mk = (id, seq, au, extra) => ({ id, seq, at: now - 600000 + seq * 1000, room: G, author: au, authorName: au.kind === "human" ? "张三" : "alice", ord: 1, speak: au.kind === "human" ? "human" : "member", kind: au.kind === "human" ? "say" : "reply", origin: au.kind === "human" ? "inbound" : "tool", ...extra });
     globalThis.__extraMsgs = [
       // 已回的 need (账已关, 人名下) → 普通成员消息 + 灰「已回复」; 仍在等的 need (账开着) → 琥珀「需要回复」。
-      mk("cc000001.1", 11, who("wizard", A), { text: "我要确认一件事 A", to: [U1], status: "need", duties: [{ holderName: "张三", open: false, status: "done", at: now - 590000, closedAt: now - 580000 }] }),
-      mk("cc000001.2", 12, who("wizard", A), { text: "我要确认一件事 B", to: [U1], status: "need", duties: [{ holderName: "张三", open: true, at: now - 500000, ball: { who: U1, name: "张三" } }] }),
+      mk("cc000001.1", 11, who("wizard", A), { text: "我要确认一件事 A", to: [U1], status: "need", duties: [{ holder: U1, holderName: "张三", open: false, status: "done", at: now - 590000, closedAt: now - 580000 }] }),
+      mk("cc000001.2", 12, who("wizard", A), { text: "我要确认一件事 B", to: [U1], status: "need", duties: [{ holder: U1, holderName: "张三", open: true, at: now - 500000, ball: { who: U1, name: "张三" } }] }),
+      // 不是在等当前查看者 (张三) 的 need: 问的是别的人 (账开着) / 成员→成员的反问 (不开账): 一律普通气泡, 不出 need 样式 / 「需要回复」。
+      mk("cc000001.7", 17, who("wizard", A), { text: "我要确认一件事 C (问李四)", to: [who("human", "U2")], status: "need", duties: [{ holder: who("human", "U2"), holderName: "李四", open: true, at: now - 400000, ball: { who: who("human", "U2"), name: "李四" } }] }),
+      mk("cc000001.8", 18, who("wizard", A), { text: "我要确认一件事 D (问 bob)", to: [who("wizard", B)], status: "need" }),
       // 人自己的话上: 球在人手里 (成员反问了他) 不画「等你 / 逾期」; 成员欠着的逾期写清「谁欠谁」。
       mk("cc000001.3", 13, U1, { text: "人说一句 (成员反问了, 球在人手里)", duties: [{ holderName: "alice", open: true, at: now - 2 * 3600000, ball: { who: U1, name: "张三" } }] }),
       mk("cc000001.4", 14, U1, { text: "人说一句 (成员两小时没交代, 服务端判 late)", duties: [{ holderName: "alice", open: true, at: now - 2 * 3600000, late: true }] }),
@@ -1757,6 +1760,12 @@ try {
     assert.deepEqual([needs[1].amber, needs[1].w, needs[1].st], [true, "需要回复", "need"], "仍在等的 need: 琥珀 + 「需要回复」: " + JSON.stringify(needs[1]));
     assert.notEqual(needs[0].bub, needs[1].bub, "两种 need 的气泡底色不同 (琥珀只给仍在等人的)");
     assert.notEqual(needs[0].bg, needs[1].bg);
+    // ②b need 样式只给「被问的人 = 查看者 (登录人张三)」: 问李四的 need / 成员→成员的 need 都是普通气泡, 且不带「需要回复」pill。
+    const others = await pg.evaluate(() => ["cc000001.7", "cc000001.8"].map((id) => {
+      const a = document.querySelector('.rv-msg[data-id="' + id + '"]');
+      return { amber: a.classList.contains("st-need"), needPill: !!a.querySelector('.rv-hd .du-pill[data-du="need"], .rv-hd .du-pill[data-du="replied"]'), bub: getComputedStyle(a.querySelector(".rv-bub")).backgroundColor };
+    }));
+    others.forEach((o, i) => { assert.equal(o.amber, false, "别人的 / 成员间的 need 不出 need 样式: " + JSON.stringify(o)); assert.equal(o.needPill, false, "不画「需要回复 / 已回复」: " + JSON.stringify(o)); assert.notEqual(o.bub, needs[1].bub, "底色不是琥珀 #" + i); });
     // ③ 逾期标归属: 人的话上球在人手里 → 不画; 成员欠的逾期 → 画在派活行, 写清「谁欠谁」。
     const owe = await pg.evaluate(() => ["cc000001.3", "cc000001.4"].map((id) => { const p = document.querySelector('.rv-msg[data-id="' + id + '"] .rv-hd .du-pill'); return p ? [p.getAttribute("data-du"), p.textContent.replace(/\s+/g, " ").trim()] : null; }));
     assert.equal(owe[0], null, "人自己的话上不挂「等你 / 逾期」(球在人手里, 该看的是成员那条 need): " + JSON.stringify(owe));

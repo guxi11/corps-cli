@@ -500,7 +500,7 @@ export const dutyBall = (d: Duty, holder: Who | undefined, nameOf: (w: Who) => s
 };
 
 /** 派活行上的一枚标: 这条消息开出的一条账 (一条消息可派给几个人 → 几枚)。 */
-export interface DutyMark { holderName: string; open: boolean; status?: ReplyStatus; at: number; closedAt?: number; closeMsg?: string; ball?: DutyBall; late?: true }
+export interface DutyMark { holder?: Who; holderName: string; open: boolean; status?: ReplyStatus; at: number; closedAt?: number; closeMsg?: string; ball?: DutyBall; late?: true }
 /** 回复行上的一枚标: 这一行关掉了哪件事。brief = 它说了什么 (commit / ARTIFACT, 来自回复正文)。 */
 export interface CloseMark { ask: string; title: string; askerName: string; holderName: string; at: number; closedAt: number; status: ReplyStatus; commits: string[] }
 
@@ -524,7 +524,7 @@ export const dutyMarksOf = (s: RoomState, n: RenderNames, late?: LateOf): { asks
     const closer = d.closed ? closers.get(d.key) : undefined;
     const ball = dutyBall(d, holder, (w) => n.nameOf(w));
     push(asks, d.msg, {
-      holderName, open: !d.closed, at: d.at, ...(ball ? { ball } : {}), ...(!d.closed && late?.(d) ? { late: true as const } : {}),
+      ...(holder ? { holder } : {}), holderName, open: !d.closed, at: d.at, ...(ball ? { ball } : {}), ...(!d.closed && late?.(d) ? { late: true as const } : {}),
       ...(d.closed ? { status: d.closed.status, closedAt: d.closed.at } : {}),
       ...(closer ? { closeMsg: closer.id } : {}),
     });

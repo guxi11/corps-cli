@@ -18,6 +18,7 @@ import { SHARED_CSS, TURN_CSS } from "./detail-render.js";
 import { readAsset, type Asset } from "./web-assets.js";
 import { SPEAKER_KIT } from "./session-label.js";
 import { DEFAULT_TIER, TIER_EMOJI, tierEmoji } from "./brand-ids.js";
+import { needState } from "./need-view.js";
 import { packageVersion } from "./skill-sync.js";
 
 /** 拼出来的资源的 ETag = 各片 ETag 之和 —— 任一片变了整体都失效, 缺片记 `-`。 */
@@ -52,7 +53,7 @@ export const chatVendor = (): Asset => {
 /** 发言头的原子 (session-label 的 SPEAKER_KIT) 与档位 emoji (brand-ids 的 tierEmoji) 原样拼成浏览器里的全局 `WZ` ——
  *  rolepage 与群里、room_read 走同一份实现, 不在 chat.js 里另抄一份 (emoji 表 / 回落档位以 JSON 注入, 函数源码就是数据:
  *  toString 即可送达; 测试把这段脚本跑一遍与 shared 的 tierEmoji 逐档比对)。 */
-const KIT_FNS: Readonly<Record<string, (...a: never[]) => string>> = { ...SPEAKER_KIT, tierEmoji };
+const KIT_FNS: Readonly<Record<string, (...a: never[]) => string>> = { ...SPEAKER_KIT, tierEmoji, needState };
 const KIT: Asset = ((body) => ({ body, type: "text/javascript", etag: `W/"${createHash("sha1").update(body).digest("hex").slice(0, 12)}"` }))(
   `var TIER_EMOJI = ${JSON.stringify(TIER_EMOJI)}, DEFAULT_TIER = ${JSON.stringify(DEFAULT_TIER)};\n` +
     `var WZ = (function () {\n${Object.entries(KIT_FNS).map(([k, f]) => `  var ${k} = ${f.toString()};`).join("\n")}\n` +

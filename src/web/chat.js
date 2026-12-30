@@ -3086,12 +3086,8 @@
     var d0 = ds[0], okAll = ds.every(function (d) { return d.status !== 'canceled'; });
     return duPill({ open: false, status: okAll ? 'done' : 'canceled' }, { x: ds.length > 1 ? ds.length + ' 人' : nm(d0) + ' · 用时 ' + durText((d0.closedAt || d0.at) - d0.at) });
   };
-  // 一条 need 行此刻的态: 'need' = 它在人名下开的账还开着 (账本: m.duties 里有开着的); 'replied' = 账都关了 (人已回); 行上没有账信息 (老快照) 退回「仍在等」, 宁可多画也不藏一条真在等的。
-  var needSt = function (m) {
-    if (m.status !== 'need') return '';
-    var ds = m.duties || [];
-    return ds.length && !ds.some(function (d) { return d.open; }) ? 'replied' : 'need';
-  };
+  // 一条 need 行此刻的态: 只有「被问的人 = 查看者」才有 (WZ.needState, shared/need-view.ts): 'need' = 它在查看者名下开的账还开着 (琥珀); 'replied' = 那账关了 (灰); 其余 (成员↔成员的反问 / 问的是别人 / 查看者是成员 / 老快照没带 holder) = '' 普通气泡。
+  var needSt = function (m) { return WZ.needState(m.status, m.duties, viewerKey()); };
   var statusSlot = function (m) {
     var ns = needSt(m);
     if (ns) return duPill({ st: ns });
