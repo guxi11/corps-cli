@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **等待子件时不再误报「还没交代」** — daemon 的轮末 / Stop hook 提醒 (`room-hub.ts` `scanOwed`) 原先只看 holder 自己是否回答过, 不看它已派出去、`for` 挂在账上的未关子件, 导致 host 派活后轮末被催交代、再闲还被记 `undelivered`; 现在命中未关子件时该 duty 不算欠交代 (不提醒、不拦、不写系统行), 子件收齐后照常提醒。`tests/room-hub-owed-with-child.test.ts`。
+
 ## [0.4.2] - 2026-12-31
 
 ### Added
