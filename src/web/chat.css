@@ -1512,8 +1512,8 @@ button.du-pill { cursor: pointer }
 .cx-clean-ic { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: color-mix(in srgb, var(--st-ok) 16%, transparent); color: var(--st-ok); font-size: 12px; font-weight: 700; line-height: 1 }
 .cx-clean-tx b { font-weight: 600; color: var(--st-ok) }
 .cx-more { margin: 4px 2px 0; font-size: 11px; color: var(--faint) }
-/* 依赖区空态: 只留一行灰色文本, 不加框 / 底色 */
-.dg-empty { margin: 0; padding: 2px 2px; font-size: 12px; line-height: 1.5; color: var(--faint) }
+/* 依赖区空态: 一行灰色文本, 居中展示 (加些上下留白) */
+.dg-empty { margin: 0; padding: 14px 12px; font-size: 12px; line-height: 1.5; color: var(--faint); text-align: center }
 /* ── 右栏 duty 依赖图 = 缩进卡片树 (桌面 / 窄屏同一套): 子卡 = 它依赖的 duty, 缩进一级带竖线; 前置写在卡下一行「↳ 等 …」 ── */
 .cx-sh:has(.dag-seg) { display: flex; align-items: center; gap: 6px }
 .dag-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--st-off-bg) }

@@ -6,6 +6,7 @@ export const CONTEXT_WINDOWS: ReadonlyArray<readonly [RegExp, number]> = [
   [/haiku/i, 200_000],
   [/(opus|sonnet|fable)[-\s]?(5|4[-.][6-9])/i, 1_000_000],
   // codebuddy 下的非 Claude 模型
+  [/deepseek.*(v4\.1|flash)/i, 1_000_000],
   [/deepseek|gpt-4o|kimi|glm/i, 128_000],
 ];
 export const contextWindowOf = (model: string): number =>
