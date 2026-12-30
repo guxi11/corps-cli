@@ -1,7 +1,7 @@
 // 账本落行 → 统计事件行 (r) 的纯翻译。daemon 在 hub 的存储口子上挂一个只读旁路, 把每次 append 的 ops 交给它:
 // 停滞类 sys 行 (overdue-remind / overdue-group / undelivered / pane-revive) 记一条, 批量 seen (一次叫醒投成功)
 // 记一条带延迟的 wake。不复制正文; 失败 / 认不得的行都不产出, 绝不影响账本写入。
-import { holderOf, whoKey, type MsgRow, type RoomOp, type RoomState, type Who } from "./room.js";
+import { CLOSING, holderOf, SYS_PARENT_CANCELED, whoKey, type MsgRow, type RoomOp, type RoomState, type Who } from "./room.js";
 import { SYS_OVERDUE_GROUP, SYS_OVERDUE_REMIND, SYS_OVERDUE_ZOMBIE } from "./room-overdue.js";
 import type { EventRow } from "./stats.js";
 
@@ -45,4 +45,32 @@ export const statEventsOfOps = (prev: RoomState | undefined, ops: readonly RoomO
     }
     return [];
   });
+};
+
+// ── 诊断埋点 (duty 评审 P0-④) ─────────────────────────────────────────
+
+/** 一条唤醒了某成员的行属于哪一类 (只看行本身 + 它 re 的那一行, 不看正文): 把「被叫醒却什么也没写」的轮按触发来源分得开。
+ *  trigger:<sys> / system:<sys> = daemon 行 (overdue-remind / after-wake / amended …); child-<status> = 它派出去的子件有了交代 (被答的行带 `for`);
+ *  reply-<status> = 其余回复; ask / task = 派活; self-step = 自派步骤; human = 人话; parent-canceled = 上游取消的级联。 */
+export const wakeSourceOf = (s: RoomState, row: MsgRow): string => {
+  const sys = (row.sys ?? "").split("@")[0]!;
+  switch (row.kind) {
+    case "trigger": return sys ? "trigger:" + sys : "trigger";
+    case "system": return sys ? "system:" + sys : "system";
+    case "reply": {
+      if (row.sys === SYS_PARENT_CANCELED) return "parent-canceled";
+      const st = row.status ?? "reply";
+      const child = !!(row.re ?? []).map((id) => s.byId.get(id)).find((r) => r?.for);
+      return CLOSING.has(st as never) && child ? "child-" + st : st === "reply" ? "reply" : "reply-" + st;
+    }
+    case "ask": case "task": return row.self ? "self-step" : row.kind;
+    default: return row.author.kind === "human" ? "human" : row.kind;
+  }
+};
+
+/** 一个被唤醒的轮收口时的事件行: src = 触发行来源类 (去重排序, 最多 4 类), n = 这一轮它写了几行账本 (0 = 被叫醒却没落任何行)。 */
+export const wakeTurnEvent = (at: number, target: string | undefined, room: string | undefined, sources: readonly string[], wrote: number): EventRow => {
+  const uniq = [...new Set(sources)].sort();
+  return { k: "r", t: at, e: "wake-turn", ...(target ? { w: target } : {}), ...(room ? { room } : {}),
+    src: uniq.length > 4 ? uniq.slice(0, 4).join("+") + "+…" : uniq.join("+") || "unknown", n: wrote };
 };

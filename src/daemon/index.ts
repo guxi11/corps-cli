@@ -1938,7 +1938,7 @@ const main = async (): Promise<void> => {
       },
     };
     const hub = createRoomHub({
-      store: hubStore, log: roomLog,
+      store: hubStore, log: roomLog, stat: recordStatRows,
       // 短 id 补全的依据: 每一批成功投递过哪些行, 落 stateDir (轮终 / reload 后仍能反查)。
       deliveryLog: openShortIdLog(join(expandHome(cfg.daemon.stateDir), "short-id-deliveries.json")),
       // 结构化投递账 (P2-1): 每次投递尝试一行, 7 天后开机清掉; 「为什么没投进去」不再去 50MB 日志里捞。

@@ -17,9 +17,11 @@ import type { Logger } from "pino";
 import {
   DAEMON, judgeAmend, afterIsFake, afterTriggerText, afterWakeDue, dutyAnswered, hasMonitor, holderOf, isBoundRoom, judge, mirrors, coversBubble, openDuties,
   renderMsgLine, replyHintDue, sameWho, unreadFor, whoKey, type AmendDraft, type AmendVerdict, type Draft, type Duty, type JudgeCtx, type MsgRow, type OpenChildDuty, type RoomOp, type RoomState, type Verdict, type Who,
-  afterSatisfied, isDirectParent, lineageTooDeep, MAX_LINEAGE_DEPTH, msgIdOf, roomHash, roomMark, SYS_PARENT_CANCELED,
+  afterSatisfied, CHILD_OPEN_REASON, isDirectParent, lineageTooDeep, MAX_LINEAGE_DEPTH, msgIdOf, roomHash, roomMark, SYS_PARENT_CANCELED,
 } from "../shared/room.js";
 import { cascadeTargets } from "../shared/room-cascade.js";
+import { wakeSourceOf, wakeTurnEvent } from "../shared/stats-events.js";
+import type { EventRow } from "../shared/stats.js";
 import type { WakeTail } from "./notices.js";
 import type { RoomStore } from "./rooms.js";
 import type { DeliveryBatch, ShortIdLog } from "./short-id-log.js";
@@ -49,6 +51,8 @@ export interface HubPorts {
   /** 名字渲染: wizard → .名字, 人 → userid (或人名), daemon → corps。 */
   nameOf: (w: Who) => string;
   roomLabel: (room: string) => string;
+  /** 诊断埋点出口 (stats 的 `r` 行, daemon 接 recordStatRows; 不给 = 不记)。任何异常都吞掉, 不影响账本 / 投递。 */
+  stat?: (rows: readonly EventRow[]) => void;
   /** 绑定 room 的镜像出站 (§3a)。cover = 被这一行覆盖占位气泡的那条人话行。
    * 返回 true = 已成功交给传输 (O3 的 room: mirrored 以它为准)。 */
   mirror: (row: MsgRow, cover?: MsgRow) => Promise<boolean>;
@@ -112,7 +116,9 @@ export interface AfterDue { room: string; msg: string; holder: Who; asker: Who; 
 
 /** 一轮里它被什么唤醒、交代了什么 (只在内存: 轮界由 mirror 报, reload 后从账本重算唤醒)。 */
 interface Owed { room: string; key: string; msg: string; asker: Who }
-interface TurnWake { rooms: Set<string>; msgs: Set<string>; replied: Set<string>; at: number }
+interface TurnWake { rooms: Set<string>; msgs: Set<string>; replied: Set<string>; at: number;
+  /** 这一轮里该成员自己往账本写了几行 (任意 room, 任意 kind): 埋点用, 判「被叫醒却没落行」。 */
+  wrote: number }
 
 export const REMIND_TEXT = (ids: readonly string[]): string =>
   "[corps] 你这一轮被唤醒处理的 " + ids.join(", ") + " 还没交代 —— 终句不会送到任何人那里。用 chat_reply({re, text, status}) 交代; 不需要答就 chat_reply({re}) 记 passed。";
@@ -162,6 +168,7 @@ export const createRoomHub = (p: HubPorts) => {
   const backoffMsOf = (attempts: number): number => Math.min(DELIVERY_FAIL_BASE_MS * 2 ** Math.max(0, attempts - 1), DELIVERY_FAIL_MAX_BACKOFF_MS);
 
   const state = (room: string): RoomState | undefined => p.store.get(room);
+  const stat = (row: EventRow): void => { try { p.stat?.([row]); } catch { /* 埋点不拦主流程 */ } };
   const closedHook = (): void => { try { p.onClosed?.(); } catch (e) { p.log?.warn({ err: (e as Error).message }, "room: onClosed 失败 (不影响 append)"); } };
 
   /** 一条消息 (跨 room) 沿 `for` 往上数离根几层 (根 = 0)。认不出 / 账本读不出 = 止步 (宁放过不误拦); visited 防环; 数到上限 + 1 就够判了。 */
@@ -210,8 +217,11 @@ export const createRoomHub = (p: HubPorts) => {
       nameOf: (w) => (w.kind === "wizard" ? "." + p.nameOf(w).replace(/^\./, "") : p.nameOf(w)),
       ...extra,
     });
+    if (!v.ok && v.status === 409 && v.reason.startsWith(CHILD_OPEN_REASON) && d.author.kind === "wizard")
+      stat({ k: "r", t: now(), e: "child-open", ...(p.wizardOf(d.author.id)?.target ? { w: p.wizardOf(d.author.id)!.target } : {}), room });
     if (!v.ok || v.duplicate) return v;
     p.store.append(room, [v.row]);
+    if (d.author.kind === "wizard") { const tw = turns.get(d.author.id); if (tw) tw.wrote += 1; }
     if (v.degraded.length) p.log?.info({ room, id: v.row.id, degraded: v.degraded }, "room: 回合预算用尽, 这几位只推游标不唤醒");
     if (d.author.kind === "wizard" && v.row.kind === "reply") markReplied(d.author.id, v.row);
     fanout(room, v.row, opts.noMirror);
@@ -537,7 +547,7 @@ export const createRoomHub = (p: HubPorts) => {
     // 本轮唤醒事实 (rooms / msgs): ok 与 uncertain 都要记 —— uncertain = 投了没等到回显确认, 文本多半已落进 pane,
     // 它在这次不确定窗口里派活时 defaultFor / defaultRoom / 省略 re 的交代全靠它; 只记 ok 会把这一段血缘整段丢掉。
     const recordTurnWake = (): void => {
-      const t: TurnWake = turns.get(uid) ?? { rooms: new Set(), msgs: new Set(), replied: new Set(), at: now() };
+      const t: TurnWake = turns.get(uid) ?? { rooms: new Set(), msgs: new Set(), replied: new Set(), at: now(), wrote: 0 };
       seen.forEach(({ room }) => t.rooms.add(room));
       msgs.forEach((m) => t.msgs.add(m));
       turns.set(uid, t);
@@ -796,6 +806,19 @@ export const createRoomHub = (p: HubPorts) => {
     return {};
   };
 
+  /** 一个被唤醒的轮收口: 记它被什么类的行叫醒、这一轮自己落了几行账本 (「无账本行的唤醒轮」靠 n=0 筛, src 看来源)。 */
+  const statWakeTurn = (uid: string, t: TurnWake): void => {
+    if (!p.stat) return;
+    try {
+      const sources = [...t.msgs].flatMap((id) => {
+        const room = p.store.roomOfMsg(id);
+        const row = (room ? state(room) : undefined)?.byId.get(id);
+        return row && room ? [wakeSourceOf(state(room)!, row)] : [];
+      });
+      stat(wakeTurnEvent(now(), p.wizardOf(uid)?.target, [...t.rooms][0], sources, t.wrote));
+    } catch { /* 埋点不拦主流程 */ }
+  };
+
   /** mirror 报「这个 wizard 闲下来了」时调: 当轮提醒一次, 之后仍未交代就给提问者写系统行。
    *  带 Stop hook 的 pane 由 onStop 在轮内判过了 —— 这里先等一个 grace (hook 与 tail 谁先到不定),
    *  这段时间里 hook 来问过就不再插手; hook 没来 (老 pane / 不支持的后端 / hook 连不上) 才走下面的老路兜底。 */
@@ -803,6 +826,7 @@ export const createRoomHub = (p: HubPorts) => {
     const t = turns.get(uid);
     turns.delete(uid);
     p.deliveryLog?.closeTurn(uid);
+    if (t) statWakeTurn(uid, t);
     const idleAt = now();
     const grace = p.stopGraceMs ?? 3000;
     if (stopChecked.has(uid) && grace > 0) await sleep(grace);
@@ -814,6 +838,7 @@ export const createRoomHub = (p: HubPorts) => {
       fresh.forEach((o) => reminded.add(o.key));
       const res = await p.paste(w.target, REMIND_TEXT(fresh.map((o) => o.msg)));
       if (res !== "ok") fresh.forEach((o) => reminded.delete(o.key));
+      else stat({ k: "r", t: now(), e: "idle-remind", w: w.target, room: fresh[0]!.room, n: fresh.length });
       return;
     }
     escalate(uid, owed);

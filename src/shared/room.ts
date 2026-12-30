@@ -255,6 +255,8 @@ export const dutyKey = (msg: string, slot: Slot): string => msg + "@" + slot;
 export const POST_NAME_SYS = "post-name";
 /** `for` 血缘的深度上限 (直接子件 = 1): 读侧 (逾期活动汇总 / 取消级联) 只下钻这么深, 写侧 (judge) 拒绝派出更深的。 */
 export const MAX_LINEAGE_DEPTH = 5;
+/** done 被「子件未关」拦下的 409 理由前缀 (hub 靠它认出这一类拒绝记埋点, 不靠解析整句)。 */
+export const CHILD_OPEN_REASON = "子件未关";
 /** `redo` 引用的合法性 (chat_ask 在建 room / 落行之前核): 必须是 `rid` 所在 room 里一条 ask / task 开出的 duty, 且已全部关账。纯函数。 */
 export const judgeRedo = (rs: RoomState | undefined, rid: string): { ok: true } | { ok: false; status: 400 | 409; reason: string } => {
   const kind = rs?.byId.get(rid)?.kind;
@@ -1023,7 +1025,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
         if (kids.length) {
           const nameOf = ctx.nameOf ?? ((w: Who) => w.id);
           const list = kids.map((k) => nameOf(k.holder) + " (" + k.id + ")").join(", ");
-          if (status === "done") return fail(409, "子件未关: " + list + " —— 等子件交代 (progress) 或显式 canceled");
+          if (status === "done") return fail(409, CHILD_OPEN_REASON + ": " + list + " —— 等子件交代 (progress) 或显式 canceled");
           const tip = duty.msg + " 还有未关子件: " + list + " (本次 " + status + " 照常关账)";
           note = note ? note + "; " + tip : tip;
         }
