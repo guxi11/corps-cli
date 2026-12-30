@@ -46,6 +46,7 @@
   - 读侧 (rolepage 提示行 / 克隆分叉点 / turn digest / 工具延迟趋势) 认新名 `spawn` (带 `from` = clone), 旧名照认。`tests/tool-aliases.test.ts`。
 
 ### Fixed
+- **网页 chat 子成员 / 子对话 (非顶层) 的 member 视图点「改名」icon 输入框没反应** — 这类 room 常是 wizard 间的 dm / adhoc, 登录人不在座, `webDests` 里没有它, `prefillRename` 因落点对不上直接 return, 输入框不动。改为: 写不进目标 room 时, 在当前对话对象的输入框预填一句带 room id 的话 (「把 room「名」(id) 改名为「」」), 说明里写明「发给当前对象, 请它转给 host」; 写得进的 room 流程不变。
 - **网页 chat 成员视图点「改名」icon 没反应 (c8bc2648 引入)** — 改名对象 `selItemRoom` 要等列表 tree 回包才有: 首次画头时没有 icon、也就没插说明框 `#rv-ttl-hint`, 回包后 `refreshDetailTitle` 只补了 icon, 而 `bindRoomEdit` 见 `!hint` 直接 return, icon 在但没绑 handler。改为 `bindRoomEdit` 缺说明框就现补, 不再在 `renderRoom` / `renderWizard` 里各插一份。
 - **perceptron / 引导会话重生后丢了角色工具 (`room_activate` / `onboard_bind`), 人话悬空无人响应** — `tools/list` 的 face 解析 (`mcpFace`) 在 pane 查不到绑定时直接判「无 face」: 新 pane 的 MCP 握手早于 attach 约 0.4s, 受限会话拿到默认面 (自命令面二期起不含 role 工具), 而 CLI 在 pane 生命期里缓存工具表, 之后永远缺它; monitor 缺了 `room_activate` 就判不了决, 飞书人话 (带 `monitor:true`, 只唤醒 monitor) 静默丢失。现在 `faceTargetOf` (`daemon/tool-face.ts`) 先认 pane、pane 未绑再回落 sessionId; 其它调用方「pane 优先」的规则不动。
 - **`config_set` 等人点确认卡时 MCP 60s 就报超时** (34 天 20 次失败里 7 次): daemon 在请求里等卡 4 分钟, 而 MCP 回环的慢路由超时是 60s —— 调用方报错、卡其实还挂着。请求内等卡降到 45s, 过了先回 pending (点了之后自动落盘, 结果捎在下一条消息上), 与工具描述一致。

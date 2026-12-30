@@ -2388,8 +2388,11 @@
       syncComposer(); redrawEcho();
     }
     var ta = webEl && !webEl.hidden && webEl.querySelector('.wc-form') && !webEl.querySelector('.wc-form').hidden && webEl.querySelector('textarea');
-    if (!ta || ta.readOnly || wcRoom() !== rid) return false;
-    var pre = mv ? '把 room「' + roomNameOf(roomById(rid), rid) + '」改名为「' : RENAME_PRE, txt = pre + RENAME_POST;
+    if (!ta || ta.readOnly) return false;
+    // 登录人写不进目标 room (子成员 / 子对话常是 wizard 间的 dm / adhoc, 人不在座, webDests 里没有它): 不落空, 预填一句带 room id 的话发给当前对象, 由它转 host。
+    var direct = wcRoom() === rid;
+    if (!direct && !mv) return false;
+    var pre = direct && !mv ? RENAME_PRE : '把 room「' + roomNameOf(roomById(rid), rid) + '」' + (direct ? '' : '(' + rid + ')') + '改名为「', txt = pre + RENAME_POST;
     if (!ta.value) {
       ta.value = txt;
       if (webEl._room) draftSet(webEl._room, ta.value);
@@ -2397,7 +2400,7 @@
     }
     ta.focus();
     if (ta.value === txt) ta.setSelectionRange(pre.length, pre.length);
-    return true;
+    return direct ? true : 'relay';
   };
   var bindRoomEdit = function (root) {
     var eb = root && root.querySelector('#rv-ttl-edit'), hint = $('#rv-ttl-hint');
@@ -2415,7 +2418,7 @@
       if (hint.hidden) return;
       // 目标 room 点开时才定 (成员视图里侧栏选中项会变), 说明也现算; 输入区写不进它时补一句退路。
       var rid = renameRoomId(), ok = rid && prefillRename(rid);
-      hint.textContent = roomRenameHint(rid) + (ok ? '' : ' 当前输入区写不进这个 room，请到群里 @host 说。');
+      hint.textContent = roomRenameHint(rid) + (ok === true ? '' : ok === 'relay' ? ' 你不在这个 room 里写不进去：输入框已预填一句带 room id 的话，发给当前对话对象，请它转给 host 改。' : ' 当前输入区写不进这个 room，请到群里 @host 说。');
     };
   };
   var bindTitleLinks = function (root) {
