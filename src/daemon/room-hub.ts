@@ -66,10 +66,12 @@ export interface HubPorts {
   inFlight?: (target: string) => boolean;
   inApproval?: (target: string) => boolean;
   interrupt: (target: string) => Promise<void>;
-  /** 此刻这个目标确实在一轮之中 (同步判据; 不确定 = false)。内存里没有本轮 (reload 之后) 时, 缺省 room /
-   *  本轮唤醒的消息只在它为真时才回落读落盘投递记录 —— 闲着的成员读到「上一轮」的 room 会把话发进错群。
-   *  缺省不给 = 永不回落 (老行为)。 */
-  inRound?: (target: string) => boolean;
+  /** 此刻这个目标是否在一轮之中 (同步判据): true = 确定在轮, false = 确定闲着 / 已结束,
+   *  undefined / 缺省 = 判不出 (codebuddy 这类只说 idle / undefined 的后端)。内存里没有本轮 (reload 之后) 时,
+   *  缺省 room / 本轮唤醒的消息 / defaultFor 才回落读落盘投递记录; 判不出时由 room-hub 用落盘批次 +
+   *  会话活跃 (inFlight / activeAt) 再判一次, 不会因为后端只会说 idle/undefined 就把 reload 中的轮丢掉。
+   *  缺省不给 = 老行为 (只认内存里的 turns)。 */
+  inRound?: (target: string) => boolean | undefined;
   /** `tail` = 这次唤醒要挂的提醒尾巴 (见 tailOf); pane 放行之后才由 injectText 渲染。 */
   paste: (target: string, text: string, tail?: WakeTail) => Promise<PasteResult>;
   /** `paste` 拿到 gone 之后的一次冷启动 (帖子 / 频道 room 的分身只落记录、不预起 pane —— 第一次被
@@ -130,6 +132,10 @@ export const SETTLED_STOP_TEXT = (ids: readonly string[]): string =>
 const BUSY_ESCALATE_MS = 5 * 60_000;
 /** 退避上限: 5 × 2^3 = 40 分钟。 */
 const BUSY_ESCALATE_MAX_MULT = 8;
+/** 后端判不出在轮 (inRound === undefined) 时, 落盘投递批次的新鲜度上限:
+ *  批次之后没有轮终标记、且刚投进去还没落转录 (或测试没给 activeAt) 时, 按这一轮还在进行回落;
+ *  超过这个时间既没有活跃信号也没有轮终标记的批次不再当本轮 (pane 崩溃遗留的旧批次)。 */
+const UNKNOWN_ROUND_GRACE_MS = 10 * 60_000;
 
 export const createRoomHub = (p: HubPorts) => {
   const now = (): number => p.now?.() ?? Date.now();
@@ -788,11 +794,28 @@ export const createRoomHub = (p: HubPorts) => {
     escalate(uid, owed);
   };
 
-  /** 内存里没有本轮 (daemon reload 清空了 turns) 时, 从落盘投递记录读「当前这一轮」: 只在该成员此刻确实在一轮中
-   *  (`inRound`) 才读, 否则 = 空 (闲着的成员即使记录里有批次也是上一轮的); 旧版写的批次由日志层不认 (见 DeliveryBatch.v)。 */
+  /** 内存里没有本轮 (daemon reload 清空了 turns) 时, 从落盘投递记录读「当前这一轮」:
+   *  - `inRound === true` / `false`: 以前者为准;
+   *  - `inRound === undefined` (后端判不出在轮, 如 codebuddy 注册表没有 status / `idleVerdict` 只说 idle/undefined):
+   *    不直接当闲着, 用落盘投递批次 (最近轮终标记之后、60 分钟窗口内) + 会话活跃信号补判:
+   *    悬着 tool_use (`inFlight`) 或投递后转录有动静 (`activeAt >= 批次时刻`) → 在轮;
+   *    都没有但批次还在 `UNKNOWN_ROUND_GRACE_MS` 内 → 刚投进去还没落转录, 也按在轮;
+   *    否则 (旧批次 / 中止的 pane) = 空。旧版写的批次由日志层不认 (见 DeliveryBatch.v)。 */
   const persistedTurn = (uid: string): Array<{ room: string; seqs: number[] }> => {
     const w = p.wizardOf(uid);
-    return w && p.inRound?.(w.target) ? (p.deliveryLog?.turnShown(uid) ?? []) : [];
+    if (!w) return [];
+    const shown = p.deliveryLog?.turnShown(uid) ?? [];
+    if (!shown.length) return [];
+    const verdict = p.inRound?.(w.target);
+    if (verdict === true) return shown;
+    if (verdict === false) return [];
+    // 判不出 (undefined / 没给 inRound): 用批次 + 会话活跃补判。
+    const batchAt = p.deliveryLog?.turnAt(uid) ?? 0;
+    if (!batchAt) return [];
+    if (p.inFlight?.(w.target)) return shown;
+    const active = p.activeAt?.(w.target) ?? 0;
+    if (active >= batchAt) return shown;
+    return now() - batchAt <= UNKNOWN_ROUND_GRACE_MS ? shown : [];
   };
 
   /** 工具缺省 room: 本轮唤醒它的 room; 多个 → undefined (调用方 400 要求显式给)。
@@ -866,6 +889,19 @@ export const createRoomHub = (p: HubPorts) => {
     }
     return [...ids];
   };
+  /** 调用者 (wizard) 此刻名下所有开着的 duty 的 msg id (跨 room; join-req 不算) —— 只在
+   *  forCandidates 为空时给回包提示用: 别让调用方静默以为血缘已经挂上了。 */
+  const openHeldDuties = (uid: string): string[] => {
+    const who: Who = { kind: "wizard", id: uid };
+    const out = new Set<string>();
+    for (const room of p.store.ids()) {
+      let s: RoomState | undefined;
+      try { s = state(room); } catch { continue; }
+      if (!s) continue;
+      for (const d of openDuties(s)) if (d.kind !== "join-req" && sameWho(holderOf(s, d), who)) out.add(d.msg);
+    }
+    return [...out];
+  };
   const defaultFor = (uid: string): string | undefined => {
     const ids = forCandidates(uid);
     return ids.length === 1 ? ids[0] : undefined;
@@ -880,10 +916,24 @@ export const createRoomHub = (p: HubPorts) => {
     if (!want) {
       const ids = forCandidates(uid);
       if (ids.length === 1) return { for: ids[0] };
-      // 多条有歧义不猜, 但告诉模型为什么没挂上: 不提示它就以为血缘挂上了, 下游归并 / 催办全断。
-      return ids.length > 1
-        ? { note: `本轮被 ${ids.length} 条 duty 唤醒 (${ids.join(", ")}) —— 没自动挂 for; 要挂血缘请显式传 for=<你在为哪条派活>` }
-        : {};
+      if (ids.length > 1) {
+        // 多条有歧义不猜, 但告诉模型为什么没挂上: 不提示它就以为血缘挂上了, 下游归并 / 催办全断。
+        return { note: `本轮被 ${ids.length} 条 duty 唤醒 (${ids.join(", ")}) —— 没自动挂 for; 要挂血缘请显式传 for=<你在为哪条派活>` };
+      }
+      // 零候选但本轮确实有投递记录 / 调用者名下还开着 duty: 显式告知未挂血缘并落 warn,
+      // 别让调用方静默以为已经挂上 (2026-12-30 corps-171 案例: reload 后 for 静默丢了).
+      const held = openHeldDuties(uid);
+      const delivered = (turns.get(uid)?.msgs.size ?? 0) > 0 || persistedTurn(uid).length > 0;
+      if (delivered || held.length) {
+        p.log?.warn({ uid, openHeld: held, delivered }, "room: 派活没自动挂上 for (本轮唤醒的 duty 认不出)");
+        const clue = held.length === 1
+          ? "本轮唤醒的 duty 认不出; 你名下还开着这条 duty: " + held[0]
+          : held.length > 1
+            ? "本轮唤醒的 duty 认不出; 你名下还开着 " + held.length + " 条 duty: " + held.join(", ")
+            : "本轮有投递记录但认不出它的 duty";
+        return { note: `没自动挂上 for (${clue}) —— 要挂血缘请显式传 for=<你持有的 duty 消息 id>; 不传则子件的动静不算进上游 duty、上游会被照常催` };
+      }
+      return {};
     }
     const who: Who = { kind: "wizard", id: uid };
     const room = p.store.roomOfMsg(want);
@@ -893,6 +943,7 @@ export const createRoomHub = (p: HubPorts) => {
     const fallback = defaultFor(uid);
     const thread = open.some((d) => sameWho(d.asker, who));
     p.log?.info({ uid, for: want, thread }, "room: 显式 for 不是调用者持有的开着的 duty, 按本轮唤醒重算血缘");
+    if (!fallback) p.log?.warn({ uid, for: want, thread }, "room: 显式 for 无效且没有唯一本轮 duty 可挂 (回包带 forNote)");
     return {
       ...(fallback ? { for: fallback } : {}),
       note: `for=${want} ${thread ? "是你自己问出去的件" : open.length ? "不在你名下" : "已关账或不存在"} —— for 写「你在为哪条你持有的 duty 派活」, 已${fallback ? "改挂 " + fallback : "忽略 (没有唯一的本轮 duty 可挂)"}`,

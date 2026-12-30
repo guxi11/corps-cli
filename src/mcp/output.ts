@@ -57,7 +57,7 @@ export const present = (tool: string, raw: unknown, input?: Row): unknown => {
       ...pick(row, ["ok", "dryRun", "decision", "name", "tier"]),
       reason: dryRunReason(row),
     };
-    const result = pick(row, ["ok", "name", "event", "eventId", "queued", "parked", "after", "decision", "tier", "model", "effort", "planId", "public", "transfer", "warnings", "warning", "modelWarning", "urgentDowngraded", "reUnknown", "gated"]);
+    const result = pick(row, ["ok", "name", "event", "eventId", "queued", "parked", "after", "decision", "tier", "model", "effort", "planId", "public", "transfer", "warnings", "warning", "modelWarning", "urgentDowngraded", "reUnknown", "gated", "forNote"]);
     const fallback = row.diagnostics && typeof row.diagnostics === "object"
       ? (row.diagnostics as Row).deliveryFallback
       : undefined;
@@ -68,12 +68,12 @@ export const present = (tool: string, raw: unknown, input?: Row): unknown => {
   // chat_ask 的 `name` / `names` 是 daemon 早已给回来的落定收件人名 (2026-11-25 发现这里一直把它们
   // pick 掉 —— 工具描述说有名字, 回包其实没有, 模型只能自己拼, 于是拼出 .undefined)。
   if (tool === "chat_ask")
-    return withSaid("chat_ask", pick(row, ["ok", "room", "id", "seq", "name", "names", "duplicate", "degraded", "woke", "reason"]), row);
+    return withSaid("chat_ask", pick(row, ["ok", "room", "id", "seq", "name", "names", "duplicate", "degraded", "woke", "reason", "forNote"]), row);
   if (tool === "chat_say" || tool === "chat_reply" || tool === "room_watch")
     return pick(row, ["ok", "room", "rooms", "id", "seq", "status", "re", "duplicate", "degraded", "woke", "reason", "note"]);
   if (tool === "room" || tool === "room_open" || tool === "room_invite" || tool === "room_join" || tool === "room_approve" || tool === "room_leave" || tool === "room_duty_cancel" || tool === "room_activate" || tool === "notify" || tool === "send_file")
     return pick(row, ["ok", "room", "id", "msg", "to", "who", "members", "holder", "canceled", "woken", "sent", "held", "bytes", "visible", "reason"]);
-  if (SPAWN_TOOLS.has(tool)) return withSaid(tool, pick(row, ["ok", "name", "cwd", "inherited", "model", "effort", "tier", "modelWarning", "dispatched", "queued", "event", "eventId", "planId", "warnings", "warning"]), row);
+  if (SPAWN_TOOLS.has(tool)) return withSaid(tool, pick(row, ["ok", "name", "cwd", "inherited", "model", "effort", "tier", "modelWarning", "dispatched", "queued", "event", "eventId", "planId", "warnings", "warning", "forNote"]), row);
   if (tool === "wizard_identity") {
     const result: Row = { ...pick(row, ["ok", "name", "renamed", "class", "note"]) };
     if (input?.description !== undefined && String(input.description).trim()) result.description = row.description;

@@ -1930,8 +1930,13 @@ const main = async (): Promise<void> => {
       mirror: roomMirror,
       live: (target) => m.paneAliveFor(target),
       idle: (target) => m.idleNow(target),
-      // 缺省 room / 本轮唤醒的消息在 reload 后回落读投递记录的前提: 注册表确认它此刻在一轮中 (不认得的后端 = 不确定 = 不回落)。
-      inRound: (target) => m.idleVerdict(target) === false,
+      // 缺省 room / 本轮唤醒的消息 / defaultFor 在 reload 后回落读投递记录的依据。
+      // 只答「确定闲/忙」, 判不出返 undefined —— 交给 room-hub 用落盘批次 + 会话活跃补判;
+      // 不能写死 === false: codebuddy 的 idleVerdict 只能说 idle / undefined, reload 中派活会静默丢 for。
+      inRound: (target) => {
+        const v = m.idleVerdict(target);
+        return v === undefined ? undefined : !v;
+      },
       activeAt: (target) => m.lastRecordAt(target),
       // 判忙升级前的「真在干活」判据 (P0-1): 悬着 tool_use = 长工具调用在执行 (执行期间
       // transcript 不写行), 挂着审批卡 = 在等人点。两者都空才是真卡住, 才 Esc。
@@ -5390,6 +5395,7 @@ const main = async (): Promise<void> => {
       let dispatchedEvent = "";
       let dispatchedRoom = "";
       let dispatchError = "";
+      let dispatchForNote = "";
       if (wantDispatch) {
         const me = roomSelfOf(self);
         const who = wizards.get(target)?.uid;
@@ -5398,7 +5404,8 @@ const main = async (): Promise<void> => {
           const dest = roomTargetOf(me, [{ kind: "wizard", id: who }], roomArg || undefined);
           if (!dest.room) dispatchError = dest.error ?? dest.reason ?? "没有落点 room";
           else {
-            const forOf = hub.resolveFor(me.id, ((b as { for?: unknown }).for ?? "").toString());
+            const { for: forOf, note: forNote } = hub.resolveForEx(me.id, ((b as { for?: unknown }).for ?? "").toString());
+            if (forNote) dispatchForNote = forNote;
             const draft = { author: me, kind: "task" as const,
               text: task + (b.lead === true ? "\n\n" + renderReminder({ corps: "lead" }, renderLeadPlaybook()) : ""),
               to: [{ kind: "wizard" as const, id: who }], origin: "tool" as const,
@@ -5416,7 +5423,7 @@ const main = async (): Promise<void> => {
         }
         if (dispatchError) log.warn({ self, target, room: roomArg, reason: dispatchError }, "spawn/clone: 出生即派活没落进 room");
       }
-      return { status: 200, body: { ok: true, target, name, address: name, inherited: r.inherited, sessionId: r.sessionId, cwd: r.cwd, dispatched, queued: dispatched, ...(dispatchError ? { dispatchError } : {}), ...(dispatched ? { event: dispatchedEvent, ...(dispatchedRoom ? { room: dispatchedRoom } : {}) } : {}), ...(r.model ? { model: r.model } : {}), ...(r.modelWarning ? { modelWarning: r.modelWarning } : {}), ...(r.effort ? { effort: r.effort } : {}), ...(pick.tier ? { tier: pick.tier } : {}), via: pick.via } };
+      return { status: 200, body: { ok: true, target, name, address: name, inherited: r.inherited, sessionId: r.sessionId, cwd: r.cwd, dispatched, queued: dispatched, ...(dispatchError ? { dispatchError } : {}), ...(dispatched ? { event: dispatchedEvent, ...(dispatchedRoom ? { room: dispatchedRoom } : {}) } : {}), ...(dispatched && dispatchForNote ? { forNote: dispatchForNote } : {}), ...(r.model ? { model: r.model } : {}), ...(r.modelWarning ? { modelWarning: r.modelWarning } : {}), ...(r.effort ? { effort: r.effort } : {}), ...(pick.tier ? { tier: pick.tier } : {}), via: pick.via } };
     };
     http.register("POST /wizard/clone", async (req, res) => {
       const { self, body } = await readPeerBody(req);

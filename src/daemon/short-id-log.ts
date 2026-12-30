@@ -30,6 +30,8 @@ export interface ShortIdLog {
   closeTurn: (uid: string) => void;
   /** 当前这一轮投进去的批次里渲染过的 room 与行号: 最近一次轮终标记之后、且是有轮终标记的版本写的批次 (旧版批次不认); 出窗 / 没有 = []。 */
   turnShown: (uid: string) => Array<{ room: string; seqs: number[] }>;
+  /** 当前这一轮最近一批投递的时刻 (同 `turnShown` 的口径: 最近一次轮终标记之后、有轮终标记版本、窗口内); 0 = 没有。 */
+  turnAt: (uid: string) => number;
   /** `turnShown` 涉及的 room (去重, 先到先排)。 */
   turnRooms: (uid: string) => string[];
   /** 诊断 / 测试: 这个 uid 现存的批次 (已出窗的不算, 轮终标记不算)。 */
@@ -71,6 +73,11 @@ export const openShortIdLog = (
       const rows = fresh(store.get(uid) ?? []);
       const lastClose = rows.map((b) => !!b.closed).lastIndexOf(true);
       return rows.slice(lastClose + 1).filter((b) => b.v === 2).flatMap((b) => b.rooms ?? []);
+    },
+    turnAt: (uid) => {
+      const rows = fresh(store.get(uid) ?? []);
+      const lastClose = rows.map((b) => !!b.closed).lastIndexOf(true);
+      return rows.slice(lastClose + 1).filter((b) => b.v === 2).reduce((m, b) => Math.max(m, b.at), 0);
     },
     turnRooms: (uid) => [...new Set(log.turnShown(uid).map((r) => r.room))],
     roomsOfSeq: (uid, seq) => {
