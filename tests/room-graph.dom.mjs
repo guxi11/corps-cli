@@ -1234,12 +1234,11 @@ try {
       return { sameLine: Math.abs(b.top - a.top) <= 4 && b.left >= a.right, mainTag: r.querySelector(".du-main").tagName };
     });
     assert.ok(lay.sameLine && lay.mainTag === "SPAN", "member 名与事项内容 inline 同一行 (不左右分块): " + JSON.stringify(lay));
-    // 点账 → 跳到那一行所在 room; 顶栏出现「返回」; 点它回到成员视图
+    // 点账 → 那一行已在当前 chat detail (成员的全部记录) 里: 不切视角、不压返回栈, 直接定位 + 高亮
     await pg.click(".gside .du-card .du-main");
-    await pg.waitForFunction((g) => document.querySelector("#tb-jb") && /群G/.test(document.querySelector(".rv-ttl").textContent), G, { timeout: 5000 });
-    // (fixture 的外壳自带一份样式、没有 .back.jb 的显隐规则: 这里验「返回」按钮存在 + 它的动作 (= 浏览器后退) 回得去, 可见性由真页面截图验)
-    await pg.evaluate(() => document.querySelector("#tb-jb").click());
-    await pg.waitForFunction(() => /全部聊天记录|^[^：]+：/.test(document.querySelector(".rv-ttl").textContent) && !document.querySelector("#tb-jb"), null, { timeout: 5000 });
+    await pg.waitForFunction(() => { const r = document.querySelector('.rv-msg[data-id="aa000001.1"]'); return r && r.classList.contains("hit"); }, null, { timeout: 5000 });
+    assert.equal(await pg.evaluate(() => !!document.querySelector("#tb-jb")), false, "记录已在当前 chat detail: 点账不切视角, 顶栏不出返回");
+    assert.match(await pg.evaluate(() => document.querySelector(".rv-ttl").textContent), /全部聊天记录/, "仍留在成员的全部记录视图");
     // 点对象名 → 换到 ta 的视角, 也有返回
     await pg.click(".gside .du-card button.du-wh");
     await pg.waitForFunction(() => document.querySelector("#tb-jb") && /bob/.test(document.querySelector(".rv-ttl").textContent), null, { timeout: 5000 });
@@ -1272,6 +1271,22 @@ try {
     assert.equal(await pp.evaluate(() => /不开放/.test(document.querySelector("#web-composer").textContent)), false, "不再出现「不开放 web 发话」");
     await pp.close();
     globalThis.__debts = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined; globalThis.__says = [];
+  }
+
+  // ── 依赖图里的 duty 当前 chat detail 里已有那一行: 点卡直接定位, 不切视角 (顶栏不出返回) ──
+  {
+    const dutyNode = { id: "aa000001.3@x", msg: "aa000001.3", room: G, roomLabel: "群G", title: "查一下配置", kind: "ask", at: T0 + 3000, open: true, holder: "bob", holderWho: who("wizard", B), asker: "alice", askerWho: who("wizard", A), focus: true };
+    globalThis.__graph = { total: 1, after: [], nodes: [dutyNode] };
+    const jp = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    await jp.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=", { waitUntil: "load" });
+    await jp.waitForSelector('.gside .du-card[data-du-card="aa000001.3"]', { timeout: 5000 });
+    await jp.waitForSelector('.rv-msg[data-id="aa000001.3"]', { timeout: 5000 });
+    await jp.click('.gside .du-card[data-du-card="aa000001.3"] .du-main');
+    await jp.waitForFunction(() => { const r = document.querySelector('.rv-msg[data-id="aa000001.3"]'); return r && r.classList.contains("hit"); }, null, { timeout: 5000 });
+    assert.equal(await jp.evaluate(() => !!document.querySelector("#tb-jb")), false, "记录已在当前 chat detail: 点依赖图的 duty 不切视角, 顶栏不出返回");
+    assert.match(await jp.evaluate(() => document.querySelector(".rv-ttl").textContent), /全部聊天记录/, "仍留在成员的全部记录视图");
+    await jp.close();
+    globalThis.__graph = undefined;
   }
 
   // ── 图的单页用例: 全新页面 (没有 localStorage), 加几间 fixture 之外的 room, 直接看图 ─────────────

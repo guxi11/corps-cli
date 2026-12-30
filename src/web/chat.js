@@ -5762,19 +5762,25 @@
   };
   var jumpRow = function (h) {
     var land = function (left) {
-      if (landRow(h.id)) { if (h.openTurn) openRowTurn(h.id); return; }
-      if (left > 0 && D.roomId === h.room && D.earlier) olderPage().then(function () { land(left - 1); });
+      if (landRow(h.id)) { if (h.openTurn) openRowTurn(h.id); return Promise.resolve(true); }
+      if (left > 0 && D.roomId === h.room && D.earlier) return olderPage().then(function () { return land(left - 1); });
+      return Promise.resolve(false);
     };
     h.room = canonRoom(h.room);
-    // 已在这个 room 且那一行就在 DOM 里: 直接定位 + 高亮, 不重开 room (不重置滚动)。
-    if (D.mode === 'room' && D.roomId === h.room && rowEl(h.id)) {
+    // 当前 chat detail 里已经有这一行 (room 视图 / 成员的全部记录视图): 直接定位 + 高亮, 不切换视角, 不压返回栈。
+    if (rowEl(h.id)) {
       landRow(h.id); if (h.openTurn) openRowTurn(h.id);
       return Promise.resolve(true);
+    }
+    // 当前正看着这个 room: 记录就在这个视角里 (只是还没翻到更早那一页), 往前翻着找, 不换视角。
+    if (D.mode === 'room' && D.roomId === h.room) {
+      S.jumpSeated = '';
+      return land(20);
     }
     S.jumpSeated = '';
     return goRoom(h.room, undefined, h.id).then(function () {
       if (S.jumpSeated === h.id) { S.jumpSeated = ''; if (rowEl(h.id) && h.openTurn) openRowTurn(h.id); return; }
-      land(20);
+      return land(20);
     });
   };
 
