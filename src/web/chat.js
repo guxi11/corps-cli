@@ -4577,15 +4577,16 @@
   // ── 返回栈: detail 里点进别的 role / room 时压一格 (连同滚动位置), 顶栏出 ← 回去; 同时压一条浏览器历史,
   // 手机的系统返回手势 / 浏览器后退走同一条路 (popstate)。窄屏从列表 / 图点进 detail 也压一格 'list', 返回 = 回列表。
   // 只有「从 detail 区里发起」的跳转才压 view 格 —— 侧栏 / 图里点来点去是平级切换, 不堆栈。
-  S.stack = []; S.fromMain = false;
-  document.addEventListener('click', function (e) { S.fromMain = !!(e.target && e.target.closest && e.target.closest('.main')); }, true);
+  S.stack = []; S.fromMain = false; S.fromSide = false;
+  // fromSide: 点的是左侧栏 (chat item / 图节点) —— 平级切换, 不属于 detail 内的「跳转」: pushNav 里据此把栈里已有的 view 格标成 flat, 顶栏的 ← 随之收掉。
+  document.addEventListener('click', function (e) { var t = e.target && e.target.closest ? e.target : null; S.fromMain = !!(t && t.closest('.main')); S.fromSide = !!(t && t.closest('.side')); }, true);
   var chatheadEl = $('#chathead');
   var BACK_SVG = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>';
   var tbb = $('#tb-back');
   if (tbb && !tbb.querySelector('svg')) tbb.innerHTML = BACK_SVG;
   var syncJb = function () {
     if (!chatheadEl) return;
-    var top = S.stack[S.stack.length - 1], on = !!top && top.k === 'view', jb = chatheadEl.querySelector('#tb-jb');
+    var top = S.stack[S.stack.length - 1], on = !!top && top.k === 'view' && !top.flat, jb = chatheadEl.querySelector('#tb-jb');
     if (!on) { if (jb) jb.remove(); return; }
     if (!jb) {
       jb = document.createElement('button');
@@ -4594,7 +4595,10 @@
       chatheadEl.insertBefore(jb, chatheadEl.firstChild);
     }
   };
+  // 侧栏点选 = 重新定位: 之前 detail 内跳转压的 view 格不再有「回到刚才」的意义, 只标记不删 —— 栈与浏览器历史格一一对应, 浏览器后退 / 系统返回照旧一格一格退。
+  var flattenViews = function () { S.stack.forEach(function (e) { if (e.k === 'view') e.flat = true; }); syncJb(); };
   var pushNav = function () {
+    if (S.fromSide) flattenViews();
     if (S.fromMain && D.mode) S.stack.push({ k: 'view', role: D.role, room: D.roomId, top: thread.scrollTop });
     else if (narrow() && !(appEl && appEl.classList.contains('reading'))) S.stack.push({ k: 'list' });
     else return;
@@ -4610,7 +4614,7 @@
     syncJb();
     // 返回回列表: 浏览器退到的那一格 URL 是压栈时的旧 URL, 而选中态没变 —— 把 URL 改回与当前 role / room 一致, 复制 / 刷新才不丢选中。
     if (e.k === 'list') { setReading(false); syncUrl(); return; }
-    S.fromMain = false;
+    S.fromMain = false; S.fromSide = false;
     // 视角与选中态一起恢复: role 先落定 (名片按它取), 再按 room 有无选画哪一页。
     var moved = adoptRole(e.role);
     if (!e.room && (moved || D.mode0 !== 'wizard')) { loadCard(); showSwitching(); }
