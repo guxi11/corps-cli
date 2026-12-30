@@ -2686,7 +2686,7 @@
     }).join('') + '</span>';
     var hd = '<h3 class="cx-sh" title="依赖图: 一件事依赖的事缩进在它下面, 要等它们做完">依赖' + seg + '</h3>';
     var sec = '<div class="cx-sec"' + (opt.id ? ' id="' + opt.id + '"' : '') + '>';
-    if (!nodes.length) return sec + hd + '<p class="dg-empty">' + (S.dagF === 'open' ? opt.clean || '两清 · 手上没有未交代的事' : '近 7 天没有账') + '</p></div>';
+    if (!nodes.length) return sec + hd + '<p class="dg-empty">' + (S.dagF === 'open' ? opt.clean || '手上没有未交代的事' : '近 7 天没有账') + '</p></div>';
     var item = function (n, top) {
       if (seen[n.id]) return '';
       seen[n.id] = 1;
