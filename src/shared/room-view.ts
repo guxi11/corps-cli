@@ -18,6 +18,7 @@ import {
 } from "./room.js";
 import { stripNs } from "./account-ns.js";
 import { classifyRoom } from "./room-class.js";
+import { isSingleChatRoom } from "./room-label.js";
 import { kindOfId, transportOfRoomId, type RoomKindV2 } from "./room-kind.js";
 import { stripSigil } from "./session-label.js";
 import { channelBaseOf } from "./topic-room.js";
@@ -67,7 +68,8 @@ export interface RoomFact {
   channel?: { id: string; name: string; host?: ChannelHost };
   /** 帖子 room 的根帖 id (send_reply 用); 存档频道 room 没有。 */
   rootPost?: string;
-  /** 帖子 room 里第一条人话的缩略 (~20 字, 读时算; 没有人话 / 不是帖子 room = 缺省): 帖子没有显式 title / 自动短名时 rolepage 拿它当名字。 */
+  /** 帖子 room 的第一条人话 / 单聊的第一条发出的消息的缩略 (读时算; 没有 = 缺省):
+   *  帖子没有显式 title / 自动短名、单聊没有设置的 room 名时, rolepage 拿它当名字。 */
   firstAsk?: string;
   /** 绑进本 room 的副源 (multi-source-binding; fold 出 bindings, unbind 即消失)。 */
   sources: RoomSourceFact[];
@@ -122,11 +124,18 @@ export const roomKindOf = (s: RoomState): RoomKind => s.kind ?? KIND_BY_PREFIX(s
 /** 第一条人话 (author 是人、有正文) 的缩略: 去 corps 尾巴 / markdown, 折空白, 超长截断加 …。
  *  60 字: 它是帖子 room 的名字, detail 头要完整显示 (最多两行); 列表里一行放不下由 CSS 的 ellipsis 去裁 —— 不在服务端裁短 (原 20 字让头部「…」截在半句)。 */
 export const FIRST_ASK_CHARS = 60;
-export const firstAskOf = (s: RoomState): string => {
-  const row = s.msgs.find((m) => m.author.kind === "human" && headOfRow(m));
-  const t = row ? headOfRow(row) : "";
+const clipAsk = (t: string): string => {
   const cs = Array.from(t);
   return cs.length > FIRST_ASK_CHARS ? cs.slice(0, FIRST_ASK_CHARS).join("") + "…" : t;
+};
+export const firstAskOf = (s: RoomState): string => {
+  const row = s.msgs.find((m) => m.author.kind === "human" && headOfRow(m));
+  return clipAsk(row ? headOfRow(row) : "");
+};
+/** 单聊 (dm / direct) 的名字回落: 第一条发出的消息 (谁发都行, 跳过 daemon/触发/无正文行) 的缩略。 */
+export const firstSayOf = (s: RoomState): string => {
+  const row = s.msgs.find((m) => m.author.kind !== "daemon" && m.kind !== "trigger" && !isPostNameMarker(m) && headOfRow(m));
+  return clipAsk(row ? headOfRow(row) : "");
 };
 
 /** 球在谁手里: whoKey → 他手上未决 duty 的件数。处理人是 wizard 且最近一句写的是 need (在等别人补信息) 的不算它的球。 */
@@ -152,6 +161,8 @@ export const buildRoomFact = (s: RoomState, n: RenderNames, channelOf?: ChannelO
   // 频道 / 帖子的 kind 读时算 (channel-posts 是唯一判据), 不落账本。
   const chRef = channelOf?.(s.id);
   const kind: RoomKind = chRef ? (chRef.post ? "topic-post" : "channel") : roomKindOf(s);
+  // 单聊默认名 = 第一条发出的消息缩略; 帖子 room 继续用第一条人话缩略。
+  const firstAsk = chRef?.post ? firstAskOf(s) : isSingleChatRoom(s.id, kind) ? firstSayOf(s) : "";
   const lastRow = [...s.msgs].reverse().find((m) => !isPostNameMarker(m));
   const preview = lastRow && (lastRow.files?.length && !rowText(lastRow).trim()
     ? stripMdMarks("📎 " + lastRow.files.map((f) => f.name).join(", ")).slice(0, 80)
@@ -161,9 +172,9 @@ export const buildRoomFact = (s: RoomState, n: RenderNames, channelOf?: ChannelO
     kind,
     title: s.title ?? "",
     ...(s.alias ? { alias: s.alias } : {}),
+    ...(firstAsk ? { firstAsk } : {}),
     ...(chRef ? {
       ...(chRef.post ? { rootPost: chRef.post } : {}),
-      ...((first) => (chRef.post && first ? { firstAsk: first } : {}))(chRef.post ? firstAskOf(s) : ""),
       channel: { id: chRef.channel, name: n.roomLabel(channelBaseOf(chRef.channel)), ...(chRef.host ? { host: chRef.host } : {}) },
     } : {}),
     notice: s.notice ?? "",

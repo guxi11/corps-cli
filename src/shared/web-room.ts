@@ -5,8 +5,10 @@ import { meUser, unmeUser } from "./user-id.js";
 export const WEB_PREFIX = "web:";
 export const isWebRoom = (room: string): boolean => room.startsWith(WEB_PREFIX);
 
-/** 显示层标题: web 1:1 room 账本里存的 title 带「web · 」来源前缀 (`web · 张三 ↔ .me-z`), 来源改由列表行的「网页」标表达, 标题只留 `人 ↔ 成员`。账本里的 title 不改写。 */
-export const webShownTitle = (room: string, title: string): string => (isWebRoom(room) ? title.replace(/^web · /, "") : title);
+const WEB_AUTO_TITLE = /^web · .* ↔ \./;
+/** 显示层标题: web 1:1 room 账本里 open 写的自动标题 (`web · 张三 ↔ .me-z`) 只是来源占位, 不是人起的名 ——
+ *  显示层清空 (由首条消息缩略 / 其他回落当名字); 人改过名 (room_name) 的 title 没有该前缀, 原样保留。账本里的 title 不改写。 */
+export const webShownTitle = (room: string, title: string): string => (isWebRoom(room) && WEB_AUTO_TITLE.test(title) ? "" : title);
 
 export const webRoomId = (human: string, wizardUid: string): string => `${WEB_PREFIX}${meUser(human)}|${wizardUid}`;
 

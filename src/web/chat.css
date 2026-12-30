@@ -1844,8 +1844,8 @@ button.du-pill { cursor: pointer }
 }
 /* 组合视图标题里的每个 room: 底色 = 它在消息高亮里的同一个颜色 (同一个 --hl-rgb + --hl-bg); 方角风格与消息块一致 */
 .chathead .rv-ttl-sum.room-ttl-hl { --hl-bg: rgba(var(--hl-rgb, 255, 196, 0), .14); --hl-hover: rgba(var(--hl-rgb, 255, 196, 0), .26); background: var(--hl-bg); border-radius: 0; padding: 0 4px }
-.chathead .rv-ttl-sum.room-ttl-hl.room-ttl-dim { opacity: .5 }
-.chathead .rv-ttl-sum.room-ttl-hl.room-ttl-sel { opacity: 1 }
+/* 选中某 room: 不淡化其他 room, 也不改它们的样式, 只加深被选中 room 的标题底色 */
+.chathead .rv-ttl-sum.room-ttl-hl.room-ttl-sel { --hl-bg: rgba(var(--hl-rgb, 255, 196, 0), .38); --hl-hover: rgba(var(--hl-rgb, 255, 196, 0), .46); background: var(--hl-bg) }
 .chathead .rv-ttl-sum.room-ttl-hl:hover, .chathead .rv-ttl-sum.room-ttl-hl:focus-visible { background: var(--hl-hover); border-radius: 0; color: var(--ink); text-decoration: underline dashed var(--accent); text-underline-offset: 3px; outline: none }
 
 /* chat item 成员名 / chat detail 标题成员: 可点击只选中该成员本身 (其他位置/圆括号仍是原入口) */

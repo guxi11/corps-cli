@@ -72,7 +72,8 @@ const fact = (s: ReturnType<typeof room>, extra: Partial<RoomFact> = {}): RoomFa
   assert.deepEqual(mergedHistory([meRoom], { limit: 60 }, names).msgs.map((m) => m.text), ["me 房里的话"], "只有一个 room 时就是原来的历史");
 }
 // 显示层标题: web 1:1 去掉「web · 」来源前缀 (来源由列表行「网页」标表达); 其它 room 一字不动; 账本里的 title 不改写
-assert.equal(webShownTitle(webRoomId("U1", ME), "web · z ↔ .me-z"), "z ↔ .me-z");
+assert.equal(webShownTitle(webRoomId("U1", ME), "web · z ↔ .me-z"), "", "自动 open 标题不是人起的名, 显示层清空 (留给首条消息)");
+assert.equal(webShownTitle(webRoomId("U1", ME), "room view"), "room view", "人改过的 room 名原样保留");
 assert.equal(webShownTitle("me:feishu-ou_x", "web · 开头的普通标题"), "web · 开头的普通标题", "非 web room 不动");
 assert.equal(webShownTitle(webRoomId("U1", ME), "z ↔ me-z"), "z ↔ me-z", "没有前缀 = 原样");
 console.log("web-pair ok");

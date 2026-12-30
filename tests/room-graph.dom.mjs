@@ -63,10 +63,10 @@ const ROOMS = [
     { who: who("wizard", B), name: "bob", via: "invite", since: 2, ord: 2, host: false },
     { who: who("human", "U1"), name: "张三", via: "inbound", since: 3, ord: 3, host: false },
   ], who("wizard", A)),
-  roomFact(DM, "dm", [
+  { ...roomFact(DM, "dm", [
     { who: who("wizard", A), name: "alice", via: "founder", since: 4, ord: 1, host: true },
     { who: who("wizard", B), name: "bob", via: "invite", since: 5, ord: 2, host: false },
-  ], who("wizard", A)),
+  ], who("wizard", A)), firstAsk: "私聊一句" },
   roomFact(OLD, "wecom-group", [
     { who: who("human", "U2"), name: "李四", via: "inbound", since: 6, ord: 1, host: false },
   ], undefined, T0 - 3 * 86400000),
@@ -2785,7 +2785,7 @@ try {
         g: one(g), d: one(dm),
         off: document.querySelectorAll("#thread-in > .hl-filter-off").length,
         sel: document.querySelectorAll("#thread-in > .hl-selected").length,
-        tags: tags.map((e) => ({ room: e.getAttribute("data-room-go"), cls: e.className, op: getComputedStyle(e).opacity })),
+        tags: tags.map((e) => ({ room: e.getAttribute("data-room-go"), cls: e.className, op: getComputedStyle(e).opacity, bg: getComputedStyle(e).backgroundColor })),
       };
     }, [G, DM]);
     // cursor: 背景空白 (块自身) pointer; 气泡/正文 text; 按钮 pointer
@@ -2826,8 +2826,10 @@ try {
     const alphaOf = (c) => { const m = String(c).match(/rgba?\(([^)]+)\)/); if (!m) return 1; const p = m[1].split(","); return p.length === 4 ? parseFloat(p[3]) : 1; };
     const v0 = await viewOf();
     assert.ok(v0.off === 0 && v0.sel === 0 && v0.g.every((x) => x.disp !== "none") && v0.d.every((x) => x.disp !== "none"), "默认全部 room 消息可见, 无过滤: " + JSON.stringify(v0));
-    assert.ok(v0.tags.every((t) => t.op === "1" && !/room-ttl-dim/.test(t.cls)), "默认标题全不透明: " + JSON.stringify(v0.tags));
-    // 点 G 高亮区域 → 进入过滤视图: 只显示 G 的消息, DM 隐藏; G 高亮底色在动效里渐隐到透明 (色条保留); 标题 G 不透明, DM opacity 0.5
+    const tagAlpha = (bg) => parseFloat((bg.match(/([\d.]+)\)$/) || [])[1] || "1");
+    const v0Bg = Object.fromEntries(v0.tags.map((t) => [t.room, t.bg]));
+    assert.ok(v0.tags.every((t) => t.op === "1" && !/room-ttl-(dim|sel)/.test(t.cls) && Math.abs(tagAlpha(t.bg) - 0.14) < 0.01), "默认标题全不透明且底色 alpha .14: " + JSON.stringify(v0.tags));
+    // 点 G 高亮区域 → 进入过滤视图: 只显示 G 的消息, DM 隐藏; G 高亮底色在动效里渐隐到透明 (色条保留); 只加深 G 标题底色, DM 标题样式不变
     await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     const vG0 = await viewOf();
     assert.ok(vG0.d.length && vG0.d.every((x) => x.disp === "none" && /hl-filter-off/.test(x.cls)), "选中 G: DM 消息被过滤隐藏: " + JSON.stringify(vG0.d[0]));
@@ -2836,25 +2838,26 @@ try {
     assert.ok(vG.g.length && vG.g.every((x) => x.disp !== "none" && /hl-selected/.test(x.cls) && alphaOf(x.bg) === 0), "选中 G: G 消息可见且高亮底色渐隐到透明: " + JSON.stringify(vG.g[0]));
     assert.ok(vG.off >= dmRows.length, "过滤隐藏的是其余消息块 (含 DM): " + JSON.stringify(vG));
     const tG = Object.fromEntries(vG.tags.map((t) => [t.room, t]));
-    assert.ok(tG[G].op === "1" && /room-ttl-sel/.test(tG[G].cls) && tG[DM].op === "0.5" && /room-ttl-dim/.test(tG[DM].cls), "选中 G: 标题 G 不透明, 其他 room opacity 0.5: " + JSON.stringify(vG.tags));
-    // 再点 G 一次 → 取消选中, 全部恢复 (底色渐显回来)
+    assert.ok(tG[G].op === "1" && /room-ttl-sel/.test(tG[G].cls) && tagAlpha(tG[G].bg) > tagAlpha(v0Bg[G]) + 0.1, "选中 G: 标题 G 底色加深 (alpha 更大): " + JSON.stringify(vG.tags));
+    assert.ok(tG[DM].op === "1" && !/room-ttl-(dim|sel)/.test(tG[DM].cls) && tG[DM].bg === v0Bg[DM], "选中 G: 其他 room 标题底色/opacity 不变: " + JSON.stringify(vG.tags));
+    // 再点 G 一次 → 取消选中, 全部恢复 (高亮底色渐显回来)
     await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     const vOff = await viewOf();
     assert.ok(vOff.off === 0 && vOff.sel === 0 && vOff.g.every((x) => x.disp !== "none") && vOff.d.every((x) => x.disp !== "none"), "再点取消选中: 全部消息恢复可见: " + JSON.stringify(vOff));
-    assert.ok(vOff.tags.every((t) => t.op === "1" && !/room-ttl-(dim|sel)/.test(t.cls)), "取消选中: 标题全部恢复不透明: " + JSON.stringify(vOff.tags));
+    assert.ok(vOff.tags.every((t) => t.op === "1" && !/room-ttl-(dim|sel)/.test(t.cls) && t.bg === v0Bg[t.room]), "取消选中: 标题全部恢复默认底色/样式: " + JSON.stringify(vOff.tags));
     await pg.waitForTimeout(320);
     const vOffBg = await viewOf();
     assert.ok(vOffBg.g.every((x) => x.bg === gBg0) && vOffBg.d.every((x) => x.bg === dmBg0), "取消选中: 高亮底色渐显恢复原值: " + JSON.stringify([vOffBg.g[0], vOffBg.d[0]]));
-    // 多 room 切换: 取消后点 DM → 只显示 DM, 标题 G 变 0.5 / DM 不透明; 再点取消恢复
+    // 多 room 切换: 取消后点 DM → 只显示 DM, 标题 DM 底色加深、G 样式不变; 再点取消恢复
     await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="bb000002.1"]');
     await pg.waitForTimeout(320);
     const vD = await viewOf();
     assert.ok(vD.d.every((x) => x.disp !== "none" && /hl-selected/.test(x.cls) && alphaOf(x.bg) === 0) && vD.g.every((x) => x.disp === "none" && /hl-filter-off/.test(x.cls)), "切换选中 DM: 只显示 DM 消息, 底色渐隐到透明: " + JSON.stringify(vD));
     const tD = Object.fromEntries(vD.tags.map((t) => [t.room, t]));
-    assert.ok(tD[DM].op === "1" && tD[G].op === "0.5", "切换选中 DM: 标题 DM 不透明, G 0.5: " + JSON.stringify(vD.tags));
+    assert.ok(tD[DM].op === "1" && /room-ttl-sel/.test(tD[DM].cls) && tagAlpha(tD[DM].bg) > tagAlpha(v0Bg[DM]) + 0.1 && tD[G].op === "1" && !/room-ttl-(dim|sel)/.test(tD[G].cls) && tD[G].bg === v0Bg[G], "切换选中 DM: 标题 DM 底色加深, G 样式不变: " + JSON.stringify(vD.tags));
     await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="bb000002.1"]');
     const vRestore = await viewOf();
-    assert.ok(vRestore.off === 0 && vRestore.tags.every((t) => t.op === "1"), "DM 取消选中后全部恢复: " + JSON.stringify(vRestore));
+    assert.ok(vRestore.off === 0 && vRestore.tags.every((t) => t.op === "1" && !/room-ttl-(dim|sel)/.test(t.cls) && t.bg === v0Bg[t.room]), "DM 取消选中后全部恢复: " + JSON.stringify(vRestore));
     await pg.close();
 
     // a2) 只有 member (URL 不带 mrooms): 自动补全该成员的全部 rooms; 每个 room 标题底色 = 其消息高亮色
@@ -2895,11 +2898,13 @@ try {
       return {
         vis: rows.filter((e) => getComputedStyle(e).display !== "none").map((e) => e.getAttribute("data-hl-room")),
         off: document.querySelectorAll("#thread-in > .hl-filter-off").length,
-        ops: tags.map((e) => getComputedStyle(e).opacity),
+        tags: tags.map((e) => ({ room: e.getAttribute("data-room-go"), cls: e.className, op: getComputedStyle(e).opacity, bg: getComputedStyle(e).backgroundColor })),
       };
     });
     assert.ok(autoPick.vis.length > 0 && autoPick.vis.every((r) => r === G) && autoPick.off > 0, "自动补全多 room 点击 G: 只显示 G 消息: " + JSON.stringify(autoPick));
-    assert.ok(autoPick.ops.includes("0.5") && autoPick.ops.includes("1"), "自动补全多 room 点击 G: 其他 room 标题 0.5: " + JSON.stringify(autoPick));
+    const apTag = Object.fromEntries(autoPick.tags.map((t) => [t.room, t]));
+    assert.ok(autoPick.tags.length === 2 && autoPick.tags.every((t) => t.op === "1" && !/room-ttl-dim/.test(t.cls)), "自动补全多 room 点击 G: 标题全部不透明、无 dim: " + JSON.stringify(autoPick.tags));
+    assert.ok(/room-ttl-sel/.test(apTag[G].cls) && tagAlpha(apTag[G].bg) > 0.14 + 0.1 && !/room-ttl-(dim|sel)/.test(apTag[DM].cls) && Math.abs(tagAlpha(apTag[DM].bg) - 0.14) < 0.01, "自动补全多 room 点击 G: 只加深 G 底色, 其他 room 底色不变: " + JSON.stringify(autoPick.tags));
     await clickBg(pgA, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     assert.equal(await pgA.evaluate(() => document.querySelectorAll("#thread-in > .hl-filter-off").length), 0, "再点取消, 过滤恢复");
     await pgA.close();
@@ -2948,18 +2953,18 @@ try {
         visRooms: [...new Set(vis.map((e) => e.getAttribute("data-hl-room")))],
         visN: vis.length, total: msgs.length,
         dmVisible: msgs.filter((e) => e.getAttribute("data-hl-room") === dm && getComputedStyle(e).display !== "none").length,
-        tagCls: tag.className || "", tagOp: tag.nodeType ? getComputedStyle(tag).opacity : "",
+        tagCls: tag.className || "", tagOp: tag.nodeType ? getComputedStyle(tag).opacity : "", tagBg: tag.nodeType ? getComputedStyle(tag).backgroundColor : "",
       };
     }, [G, DM]);
     assert.ok(onePick.off > 0 && onePick.sel > 0 && onePick.visRooms.length === 1 && onePick.visRooms[0] === G && onePick.dmVisible === 0 && onePick.visN < onePick.total, "单 room 高亮点击也过滤: 只展示所选 room, 其他隐藏: " + JSON.stringify(onePick));
-    assert.ok(/room-ttl-sel/.test(onePick.tagCls) && onePick.tagOp === "1", "单 room 过滤时标题该 room 保持选中态: " + JSON.stringify(onePick));
+    assert.ok(/room-ttl-sel/.test(onePick.tagCls) && onePick.tagOp === "1" && tagAlpha(onePick.tagBg) > 0.14 + 0.1, "单 room 过滤时标题该 room 保持选中态且底色加深: " + JSON.stringify(onePick));
     await clickBg(pgS, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     const oneRestore = await pgS.evaluate(() => ({
       off: document.querySelectorAll("#thread-in > .hl-filter-off").length,
       sel: document.querySelectorAll("#thread-in > .hl-selected").length,
       vis: [...document.querySelectorAll("#thread-in .rv-msg")].filter((e) => getComputedStyle(e).display !== "none").length,
       total: document.querySelectorAll("#thread-in .rv-msg").length,
-      tagSel: document.querySelectorAll(".rv-ttl .room-ttl-sel, .rv-ttl .room-ttl-dim").length,
+      tagSel: document.querySelectorAll(".rv-ttl .room-ttl-sel").length,
     }));
     assert.ok(oneRestore.off === 0 && oneRestore.sel === 0 && oneRestore.vis === oneRestore.total && oneRestore.tagSel === 0, "再点取消单 room 过滤: 全部恢复: " + JSON.stringify(oneRestore));
     await pgS.close();
@@ -3059,6 +3064,117 @@ try {
     assert.ok(titleClick.rooms.includes(G) && titleClick.rooms.includes(DM) && titleClick.tags === 2, "点标题成员: 只选 member 本身, 自动补全全部 rooms: " + JSON.stringify(titleClick));
     await pg2.close();
     globalThis.__tree = undefined;
+
+    // b2) 三项新调整: 整行组合的 room 名 = chat item 展示名; 三种入口各自免重复点击 / 互不干扰; 单聊首条消息名优先于 A↔B
+    {
+      const enc = encodeURIComponent, TA = "chat:wrG#guide", TB = "chat:wrG#worker";
+      // 1) 整行组合打开的 room 名 = chat item 展示的 name (子项标题与 roomNameOf 不同)
+      globalThis.__tree = [{ card: { key: "nt-root", msg: "nt-root", room: G, holder: who("wizard", A), holderName: "alice", title: "根对话", openedAt: T0, blocker: "running" },
+        children: [{ card: { key: "nt-kid", msg: "nt-kid", room: DM, holder: who("wizard", B), holderName: "bob", title: "子件原话开头", openedAt: T0 + 1, blocker: "running" }, children: [], summary: "running", descendants: 0, closed: 0 }],
+        summary: "running", descendants: 1, closed: 0 }];
+      globalThis.__extraRooms = [];
+      const pg1 = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+      await pg1.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
+      await pg1.waitForSelector('.rv-list .ci.kid[data-room="' + DM + '"]', { timeout: 5000 });
+      const kidNm = await pg1.evaluate((dm) => ((document.querySelector('.rv-list .ci.kid[data-room="' + dm + '"] .nm') || {}).textContent || "").trim(), DM);
+      await pg1.click('.rv-list .ci.kid[data-room="' + DM + '"] .av');
+      await pg1.waitForFunction(() => /bob：.*子件原话开头/.test((document.querySelector(".rv-ttl") || {}).textContent || ""), null, { timeout: 5000 });
+      const comboNt = await pg1.evaluate(() => (document.querySelector(".rv-ttl") || {}).textContent || "");
+      assert.equal(kidNm, "子件原话开头", "子件 chat item 展示 duty 标题: " + kidNm);
+      assert.match(comboNt, /bob：子件原话开头/, "整行组合打开的 room name = chat item 展示的 name: " + comboNt);
+      assert.ok(!comboNt.includes("私聊一句") && !comboNt.includes("↔"), "组合标题不用另一个来源的 room 名: " + comboNt);
+      await pg1.close();
+
+      // 2) 三种点击入口各自免重复点击、互不干扰; 3) 单聊默认显示首条消息 (不起名时)
+      globalThis.__tree = treeOf([G, DM]);
+      const pg2b = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+      await pg2b.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=", { waitUntil: "load" });
+      await pg2b.waitForSelector('.rv-list .ci.top[data-room="' + G + '"]', { timeout: 5000 });
+      await pg2b.waitForFunction(() => document.querySelectorAll("#thread-in .rv-msg").length >= 2, null, { timeout: 5000 });
+      const dmTopNm = await pg2b.evaluate((dm) => ((document.querySelector('.rv-list .ci.top[data-room="' + dm + '"] .nm') || {}).textContent || "").trim(), DM);
+      assert.equal(dmTopNm, "私聊一句", "单聊 chat item 默认显示首条发出的消息: " + dmTopNm);
+      const snap = () => pg2b.evaluate(() => ({
+        q: new URL(location.href).searchParams.toString(),
+        hist: history.length,
+        ttl: (document.querySelector(".rv-ttl") || {}).textContent || "",
+        ciKeep: !!window.__ciKeep && window.__ciKeep.isConnected,
+        msgKeep: !window.__msgKeep || window.__msgKeep.isConnected,
+      }));
+      const mark = async () => {
+        await pg2b.waitForTimeout(350);   // 等首屏缓存后的服务端回包稳定, 不把正常回包当成点击重画
+        return pg2b.evaluate(() => {
+          window.__ciKeep = document.querySelector(".rv-list .ci.top") || document.querySelector(".rv-list .ci");
+          window.__msgKeep = document.querySelector("#thread-in .rv-msg");
+        });
+      };
+      // 启动即 member-only (alice): 再点成员元素 = 同一目标 → 不触发 / 不重绘
+      await mark();
+      const m0 = await snap();
+      await pg2b.click('.rv-list .ci.top[data-room="' + G + '"] .ci-mem');
+      await pg2b.waitForTimeout(150);
+      const m1 = await snap();
+      assert.equal(m1.q, m0.q, "重复点成员入口: URL 不变");
+      assert.equal(m1.hist, m0.hist, "重复点成员入口: 不压历史");
+      assert.ok(m1.ciKeep && m1.msgKeep, "重复点成员入口: 不重画列表 / 视图: " + JSON.stringify(m1));
+      // 点 room 入口 → 打开 room; 再点同一 room = 不触发
+      await pg2b.click('.rv-list .ci.top[data-room="' + G + '"] .nm');
+      await pg2b.waitForFunction((g) => new URLSearchParams(location.href).get("room") === g && /群G/.test((document.querySelector(".rv-ttl") || {}).textContent || ""), G, { timeout: 5000 });
+      await pg2b.waitForFunction(() => !!document.querySelector('#thread-in .rv-msg[data-id="aa000001.4"]'), null, { timeout: 5000 });
+      await mark();
+      const r0 = await snap();
+      await pg2b.click('.rv-list .ci.top[data-room="' + G + '"] .nm');
+      await pg2b.waitForTimeout(150);
+      const r1 = await snap();
+      assert.equal(r1.q, r0.q, "重复点 room 入口: URL 不变");
+      assert.equal(r1.hist, r0.hist, "重复点 room 入口: 不压历史");
+      assert.ok(r1.ciKeep && r1.msgKeep, "重复点 room 入口: 不重画: " + JSON.stringify(r1));
+      // room 视图点成员 → member-only; 再点成员 no-op; 再点整行 → 从 member-only 切到组合 (互不干扰)
+      await pg2b.click('.rv-list .ci.top[data-room="' + G + '"] .ci-mem');
+      await pg2b.waitForFunction((g) => !new URLSearchParams(location.href).get("room") && /alice：.*群G.*私聊一句/.test((document.querySelector(".rv-ttl") || {}).textContent || ""), G, { timeout: 5000 });
+      await pg2b.waitForFunction(() => document.querySelectorAll("#thread-in .rv-msg").length >= 2, null, { timeout: 5000 });
+      const memTtl = await pg2b.evaluate(() => (document.querySelector(".rv-ttl") || {}).textContent || "");
+      assert.match(memTtl, /私聊一句/, "成员视图里单聊显示首条消息名, 不是 alice ↔ bob: " + memTtl);
+      await mark();
+      const mm0 = await snap();
+      await pg2b.click('.rv-list .ci.top[data-room="' + G + '"] .ci-mem');
+      await pg2b.waitForTimeout(150);
+      const mm1 = await snap();
+      assert.equal(mm1.hist, mm0.hist, "重复点成员: 不压历史");
+      assert.ok(mm1.ciKeep && mm1.msgKeep, "重复点成员: 不重画: " + JSON.stringify(mm1));
+      await pg2b.click('.rv-list .ci.top[data-room="' + G + '"] .av');
+      await pg2b.waitForFunction((g) => new URLSearchParams(location.href).get("mrooms") === g && /alice：群G/.test((document.querySelector(".rv-ttl") || {}).textContent || ""), G, { timeout: 5000 });
+      await pg2b.waitForFunction(() => document.querySelectorAll("#thread-in .rv-msg.room-hl").length >= 2, null, { timeout: 5000 });
+      const comboFromMember = await snap();
+      assert.ok(comboFromMember.q.includes("mrooms=" + enc(G)), "从 member-only 点整行 → 组合 (不被误判为已选): " + comboFromMember.q);
+      await mark();
+      const c0 = await snap();
+      await pg2b.click('.rv-list .ci.top[data-room="' + G + '"] .av');
+      await pg2b.waitForTimeout(150);
+      const c1 = await snap();
+      assert.equal(c1.hist, c0.hist, "重复点整行组合: 不压历史");
+      assert.ok(c1.ciKeep && c1.msgKeep, "重复点整行组合: 不重画: " + JSON.stringify(c1));
+      // 组合 → 点 room → 点整行 (从 room 切回组合)
+      await pg2b.click('.rv-list .ci.top[data-room="' + G + '"] .nm');
+      await pg2b.waitForFunction((g) => new URLSearchParams(location.href).get("room") === g, G, { timeout: 5000 });
+      await pg2b.click('.rv-list .ci.top[data-room="' + G + '"] .av');
+      await pg2b.waitForFunction((g) => new URLSearchParams(location.href).get("mrooms") === g, G, { timeout: 5000 });
+      await pg2b.close();
+
+      // 3b) 设置过 room name 的单聊优先用设置名, 不用首条消息
+      const DMR = "dm:renamed";
+      globalThis.__extraRooms = [{ ...roomFact(DMR, "dm", [
+        { who: who("wizard", A), name: "alice", via: "founder", since: 7, ord: 1, host: true },
+        { who: who("wizard", B), name: "bob", via: "invite", since: 8, ord: 2, host: false },
+      ], who("wizard", A)), title: "我起的单聊名", firstAsk: "首条消息不该显示" }];
+      globalThis.__tree = treeOf([DMR]);
+      const pg3b = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+      await pg3b.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=", { waitUntil: "load" });
+      await pg3b.waitForSelector('.rv-list .ci.top[data-room="' + DMR + '"]', { timeout: 5000 });
+      const renamedNm = await pg3b.evaluate((dm) => ((document.querySelector('.rv-list .ci.top[data-room="' + dm + '"] .nm') || {}).textContent || "").trim(), DMR);
+      assert.equal(renamedNm, "我起的单聊名", "单聊设置过 room name → 用设置名: " + renamedNm);
+      await pg3b.close();
+      globalThis.__extraRooms = []; globalThis.__tree = undefined;
+    }
 
     // c) stream 时间轴路径: in / 过程块 / out 气泡都带 data-hl-room, 连续同 room 相连
     const saidMsg = { ...msgs[4], id: "st-said.1", room: DM, roomLabel: "DM" };

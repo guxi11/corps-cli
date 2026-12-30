@@ -213,9 +213,9 @@ import { busyOf, createHandoffs, handedOff, handingOff, type Pending as PendingH
 import { coldGateOf, wakeCostOf, decide, occupies, rankCandidates, routeDiagnostics, renderCandidates, signalReasons, tierFor, type RouteRow } from "./route.js";
 import { resolveSpawnCwd } from "./spawn-cwd.js";
 import { planStepsOf } from "../shared/duty-steps.js";
-import { parseWhen, renderRoomRead, roomKindOf, whoRef, type RoomFact } from "../shared/room-view.js";
+import { firstSayOf, parseWhen, renderRoomRead, roomKindOf, whoRef, type RoomFact } from "../shared/room-view.js";
 import { coldNote, matchRowSearch, planColdScan, renderRowMatches, scanColdRooms } from "../shared/room-search.js";
-import { memberLabel } from "../shared/room-label.js";
+import { isSingleChatRoom, memberLabel } from "../shared/room-label.js";
 import { roomFacts, nameTable } from "./room-facts.js";
 import { waitForIdle } from "./wait-idle.js";
 import { loadUserNames } from "./user-names.js";
@@ -1723,12 +1723,20 @@ const main = async (): Promise<void> => {
       // host 起的名字是显式别名, 优先于聊天名与成员拼名 (对 dm 也生效; 只影响显示, 寻址仍只认 id)。
       // 用 roomPeek: 给一个归档 room 起显示名不该把它恢复出来 (room_search 命中冷 room 就是这条路)。
       const s = roomPeek(room);
-      if (s?.title) return s.title;
+      if (s?.title) {
+        const shown = webShownTitle(room, s.title);
+        if (shown) return shown;
+      }
       if (isMeRoom(room)) return (chatNameOf(cfg, dmRoomOfUser(meUserOf(room))) || meUserOf(room)) + " 的 me";
+      // 单聊默认名 = 第一条发出的消息缩略 (谁发都行), 设置过 room 名才用 room 名 (上面 title 已优先)。
+      if (s && isSingleChatRoom(room, s.kind)) {
+        const ask = firstSayOf(s);
+        if (ask) return ask;
+      }
       if (room.startsWith("dm:")) {
         const pair = dmPeers(room);
         if (!pair) return room;
-        // dm 是 room 的特殊形式: 成员恰好是 id 里那两个 → 「A ↔ B」; 拉进第三人之后按当前全员列。
+        // 空 dm (还没有任何消息) 才回落到成员名; 拉进第三人之后按当前全员列。
         const ms = s ? [...s.members.values()].map((m) => m.who) : [];
         const onlyPair = !ms.length || ms.every((w) => w.kind === "wizard" && pair.includes(w.id));
         return onlyPair ? memberLabel(pair.map((u) => roomWizardOf(u)?.name ?? u)) : memberLabel(ms.map(roomNameOf));
