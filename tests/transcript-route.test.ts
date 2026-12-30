@@ -1,4 +1,4 @@
-// GET /api/transcript: 票据鉴权 / 读口缺失降级 / 旧会话选择 / 翻页 / 取全文 / 不放行轨迹外的 sid。
+// GET /api/transcript: 票据只定位 (失效 = 落地到自己的页面) / 读口缺失降级 / 旧会话选择 / 翻页 / 取全文 / 不放行轨迹外的 sid。
 // 运行: npx tsx tests/transcript-route.test.ts
 import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -40,7 +40,9 @@ const run = async (): Promise<void> => {
   assert.deepEqual([d.status, d.available], [200, false], "svr 没有读口 = available:false, 不炸");
 
   const routes = createChatRoutes(store, facts, undefined, undefined, undefined, undefined, reader, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) });
-  assert.equal((await get(routes.transcript, "id=nope&role=x")).status, 404, "票据无效");
+  // 票据只定位不授权: 失效票据 + 不认识的 role 落地到登录人自己的页面 (human:t), 不再 404, 也读不到别人的会话
+  const bad = await get(routes.transcript, "id=nope&role=x");
+  assert.deepEqual([bad.status, bad.role, bad.sessions, bad.items], [200, "human:t", [], []], "失效票据落地到自己的页面, 空内容");
 
   const p1 = await get(routes.transcript, q("&limit=30"));
   assert.equal(p1.ok, true);

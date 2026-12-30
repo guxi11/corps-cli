@@ -203,6 +203,6 @@ for (const [h, t] of [["zs", "wecom"], ["feishu:ou_x", "feishu"]] as const) {
   const i = issuerOfPrincipal(principalOfHuman(h))!;
   assert.equal(i.human, h); assert.equal(i.transport, t);
 }
-assert.equal(new Set(WEB_WRITE_ROUTES).size, 10);
+assert.equal(new Set(WEB_WRITE_ROUTES).size, 11);
 
 console.log("web-auth.test.ts ok");

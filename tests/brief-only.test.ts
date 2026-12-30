@@ -196,7 +196,8 @@ const buffered = (h: { sent: string[] }): boolean => !h.sent.join("\n").includes
     const a = harness({ windowMs: 350_000 });
     a.attach("user:tester");
     await a.dispatch("x");
-    assert.ok(delays.includes(350_000), `窗口 350s 的传输挂 350s 兜底计时器: ${JSON.stringify(delays.filter((d) => d >= 100_000))}`);
+    // 计时器 = 窗口 − 已过毫秒, 慢机器上会差 1ms (349_999), 不能要求恰好等于
+    assert.ok(delays.some((d) => d >= 349_000 && d <= 350_000), `窗口 350s 的传输挂 350s 兜底计时器: ${JSON.stringify(delays.filter((d) => d >= 100_000))}`);
     a.bridge.shutdown();
     delays.length = 0;
     const b = harness({ windowMs: 0 });

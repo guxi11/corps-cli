@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **5 个过期 / 环境相关的测试对齐当前产品行为, 并去掉 `brief-only` 的 1ms 抖动** (只改 `tests/`, 产品代码不动): `web-auth` (`WEB_WRITE_ROUTES` 现为 11 项) · `transcript-route` (票据只定位: 失效票据 + 不认识的 role 落地到登录人自己的页面, 200 且空内容, 不再 404) · `dm-steward` (单聊宪章断言换成现行措辞: 绑领主走 `config({path:"chatPolicy.<room 全 id>.steward", …})`, 不再检查已删的「不走引导」/ `set_workspace`) · `agent-cli` (claude / codebuddy 也有 `idleFromTranscript`, 三家都该是 function) · `principal-guard` (默认把 `CORPS_HOME` 指向临时目录, 本机 `~/.corps/secrets.json` 的 `transports.accounts.*` 不再叠进 `loadConfig`)。另 `brief-only` ⑥ 的兜底计时器断言改成区间 (计时器 = 窗口 − 已过毫秒, 慢机器会得 349_999, 全量里偶发失败)。
+
 ## [0.4.0] - 2026-12-30
 
 ### Removed

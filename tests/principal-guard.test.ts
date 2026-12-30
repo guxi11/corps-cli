@@ -14,6 +14,9 @@ import { makeApproveHandler } from "../src/daemon/approval.js";
 import { principalGuard, tierOf } from "../src/daemon/principal-guard.js";
 import { planSet } from "../src/daemon/config-api.js";
 
+// 隔离状态目录: 否则本机 ~/.corps/secrets.json 的 transports.accounts.* 会叠进 loadConfig, 让 planSet 的校验误报
+process.env.CORPS_HOME ??= mkdtempSync(join(tmpdir(), "pg-home-"));
+
 let failed = 0;
 const t = (name: string, fn: () => void | Promise<void>): Promise<void> =>
   Promise.resolve().then(fn).then(() => console.log(`ok    ${name}`), (e) => { failed++; console.error(`FAIL  ${name}: ${(e as Error).message}`); });

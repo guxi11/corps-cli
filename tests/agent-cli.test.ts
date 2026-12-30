@@ -88,7 +88,8 @@ try {
   for (const cli of everyAgentCli()) {
     const isCodex = cli.name === "codex";
     assert.equal(typeof cli.sessionStartOnPane, isCodex ? "function" : "undefined", `${cli.name} sessionStartOnPane`);
-    assert.equal(typeof cli.idleFromTranscript, isCodex ? "function" : "undefined", `${cli.name} idleFromTranscript`);
+    // idleFromTranscript: codex 读 rollout, claude / codebuddy 读 jsonl (transcript-idle.ts), 三家都有
+    assert.equal(typeof cli.idleFromTranscript, "function", `${cli.name} idleFromTranscript`);
     assert.equal(typeof cli.commandPids, isCodex ? "function" : "undefined", `${cli.name} commandPids`);
     assert.equal(typeof cli.independentConfirm, isCodex ? "object" : "undefined", `${cli.name} independentConfirm`);
     assert.equal(typeof cli.liveSwitchRefusal, isCodex ? "object" : "undefined", `${cli.name} liveSwitchRefusal`);
