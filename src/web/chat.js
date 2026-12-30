@@ -4973,8 +4973,8 @@
   var KBD = MAC ? '⌘K' : 'Ctrl K';
   var SEARCH_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="m10.4 10.4 3.6 3.6"/></svg>';
   var sbox = document.createElement('button');
-  sbox.className = 'sbox'; sbox.type = 'button'; sbox.id = 'sbox';
-  sbox.innerHTML = '<span class="ic">' + SEARCH_SVG + '</span><span class="lb">搜索 room、成员、消息</span><kbd>' + KBD + '</kbd>';
+  sbox.className = 'sbox'; sbox.type = 'button'; sbox.id = 'sbox'; sbox.title = '搜索 room、成员、消息 (' + KBD + ')';
+  sbox.innerHTML = '<span class="lb">搜索</span>';   // 只留「搜索」二字; ⌘K 快捷键照旧可用, 提示在 title
   sbox.onclick = function () { openSearch(); };
   var BASE_TITLE = document.title;   // 服务端注入的 `Corps Chats v<版本>`; 各 role 页签标题挂在它前面, 不在前端写死版本
   var sideHeadEl = $('#side-head');
