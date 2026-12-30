@@ -2267,7 +2267,7 @@
     return '<div class="du-card st-' + st + (o.isMe ? ' is-me' : '') + '" data-du-card="' + esc(o.msg) + '" data-du-holder="' + esc(o.holder ? o.holder.kind + ':' + o.holder.id : '') + '">' +
       '<div class="du-body">' +
         head +
-        '<div class="du-m">' + duPill(o) + who + (o.open ? '<span class="du-age">' + esc(duAge(o)) + '</span>' : '') + '</div>' +
+        '<div class="du-m">' + duPill(o) + who + (opt.born && o.at ? '<span class="du-born" title="创建于 ' + esc(fmtDay(o.at)) + '">建于 ' + esc(fmtDay(o.at)) + '</span>' : '') + (o.open ? '<span class="du-age">' + esc(duAge(o)) + '</span>' : '') + '</div>' +
         (opt.room && o.roomLabel && !o.onlyOther ? '<span class="du-rm">' + esc(o.roomLabel) + '</span>' : '') +
         duDeps(o) +
       '</div>' + '</div>';
@@ -2789,7 +2789,7 @@
         return '<span class="dg-pre" role="button" tabindex="0" data-jump-msg="' + esc(t.msg) + '" data-jump-room="' + esc(t.room || '') + '" title="前置: 它做完这件才轮到 · ' + esc(t.title) + '"><i aria-hidden="true">↳</i>' +
           duPill(duOfNode(t)) + '<span class="dg-pt">' + (t.holder ? esc(safeName(t.holder)) + '：' : '') + esc(t.title) + '</span></span>';
       }).join('');
-      return '<div class="dg-i' + (n.focus ? ' focus' : n.ctx ? ' ctx' : '') + '">' + from + duCard(duOfNode(n, opt.self && n.focus), {}) + refs + (sub ? '<div class="dg-k">' + sub + '</div>' : '') + '</div>';
+      return '<div class="dg-i' + (n.focus ? ' focus' : n.ctx ? ' ctx' : '') + '">' + from + duCard(duOfNode(n, opt.self && n.focus), { born: true }) + refs + (sub ? '<div class="dg-k">' + sub + '</div>' : '') + '</div>';
     };
     var out = roots.map(function (r) { return item(r, true); }).join('') + nodes.map(function (n) { return item(n, true); }).join('');   // 后一段 = 环 (账本里手写 for 互指) 的残余: 当根补画
     return sec + hd + '<div class="dg">' + out + '</div>' +
@@ -5132,9 +5132,10 @@
     if (qi) {
       if (qi.getAttribute('data-qgone')) return;
       var qid = qi.getAttribute('data-qid'), qroom = qi.getAttribute('data-qroom') || D.roomId, qturn = !!qi.getAttribute('data-qturn');
-      // 同 room 且已在页上: 直接定位; 否则走搜索跳转的同一条路 (jumpRow: 先打开那个 room, 必要时往前翻页再落点)。
+      // 被引用的那一行已在当前 chat detail (同 room 视图或 member 视图的已加载行): 直接在当前视图定位 + 高亮;
+      // 不在当前列表里才走跳转 (jumpRow: 先打开那个 room, 必要时往前翻页再落点)。
       // data-qturn (转发去向 / 私聊 ↗): 落点后顺手打开那一行对应的 turn (认得出才开)。
-      if (D.mode === 'room' && D.roomId === qroom && rowEl(qid)) { landRow(qid); if (qturn) openRowTurn(qid); } else jumpRow({ id: qid, room: qroom, openTurn: qturn });
+      if (rowEl(qid)) { landRow(qid); if (qturn) openRowTurn(qid); } else jumpRow({ id: qid, room: qroom, openTurn: qturn });
       return;
     }
     // 系统 / 定时提醒 (corps 写的行) 默认折成两行, 点气泡展开 / 收起: 同一段提醒文案反复出现, 不该和人的汇报抢版面。
