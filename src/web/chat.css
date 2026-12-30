@@ -987,32 +987,39 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .c-new { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 7px; background: var(--card); color: var(--faint); cursor: pointer; transition: border-color .12s, color .12s }
 .c-new:hover, .c-new:focus-visible { border-color: var(--line); color: var(--ink); outline: none }
 .c-new[hidden] { display: none }
-.wm-card.wm-pick { width: min(440px, 100%); max-height: min(70vh, 560px); display: flex; flex-direction: column }
-.wm-filter { width: 100%; box-sizing: border-box; flex: none; margin-bottom: 8px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 9px; font-size: 14px; color: var(--ink); background: var(--card); outline: none; -webkit-appearance: none }
-.wm-filter:focus { border-color: var(--accent) }
+.wm-card.wm-pick { width: min(460px, 100%); max-height: min(70vh, 580px); display: flex; flex-direction: column }
+/* 搜索框: 左侧放大镜 + 圆角输入; type=search 去掉原生清除钮, 外观统一 */
+.wm-search { position: relative; flex: none }
+.wm-search > svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none }
+.wm-filter { width: 100%; box-sizing: border-box; padding: 9px 12px 9px 32px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; color: var(--ink); background: var(--card); outline: none; -webkit-appearance: none; appearance: none; transition: border-color .12s, box-shadow .12s }
+.wm-filter::-webkit-search-cancel-button { -webkit-appearance: none }
+.wm-filter:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent) }
 .wm-filter::placeholder { color: var(--faint) }
-.wm-stewards { min-height: 48px; overflow-y: auto; margin: 0 -4px; padding: 0 4px }
-.wm-note { padding: 8px 0; font-size: 12.5px; color: var(--mute) }
-.wm-stew { display: block; width: 100%; box-sizing: border-box; padding: 8px 6px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer }
-.wm-stew:hover, .wm-stew:focus-visible { background: #f2f4f8; outline: none }
+/* 计数行: 共 N 位 / 命中 K / N (空时收起, 不占位) */
+.wm-meta { flex: none; min-height: 18px; margin: 8px 2px 2px; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums }
+.wm-meta:empty { display: none }
+/* 列表: 可滚动; 行 = 会话列表同款 .ci (.b/.l1/.t) + 领地路径 + 描述 */
+.wm-stewards { flex: 1 1 auto; min-height: 48px; overflow-y: auto; overscroll-behavior: contain; margin: 0 -6px; padding: 2px 6px 4px }
+.wm-note { padding: 8px 2px; font-size: 12.5px; color: var(--mute) }
+.wm-stew.ci { display: flex; gap: 10px; align-items: flex-start; width: 100%; box-sizing: border-box; padding: 9px 8px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer }
+.wm-stew:hover, .wm-stew:focus-visible { background: #f2f4f8 }
+.wm-stew:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
 .wm-stew:disabled { opacity: .5; cursor: default }
-.wm-stew:last-child { border-bottom: 0 }
-.wm-stew-hd { display: flex; align-items: baseline; gap: 8px; min-width: 0 }
-.wm-stew-hd b { flex: none; font-size: 13.5px; color: var(--ink) }
-.wm-ws { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--faint) }
-.wm-stew-desc { display: block; margin-top: 2px; font-size: 12px; line-height: 1.5; color: var(--mute) }
-/* 筛选维度切换 (按领主 / 按领地) + 搜索框同一行; 按领地时按 workspace 分组, 组头显示领地路径与领主数 */
-.wm-frow { flex: none; display: flex; align-items: center; gap: 8px; margin-bottom: 8px }
-.wm-frow .wm-filter { flex: 1 1 auto; width: auto; min-width: 0; margin-bottom: 0 }
-.wm-modes { flex: none; display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--them) }
-.wm-mode { border: 0; border-radius: 7px; padding: 4px 10px; background: none; color: var(--mute); font-size: 12.5px; line-height: 18px; cursor: pointer; white-space: nowrap }
-.wm-mode:hover, .wm-mode:focus-visible { color: var(--ink); outline: none }
-.wm-mode.on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, .08) }
-.wm-wsgrp + .wm-wsgrp { margin-top: 2px }
-.wm-ws-hd { display: flex; align-items: baseline; gap: 6px; padding: 8px 6px 3px; font-size: 11.5px; color: var(--faint) }
-.wm-ws-p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Menlo, monospace }
-.wm-ws-c { flex: none; padding: 0 5px; border-radius: 8px; background: #0000000a; color: var(--mute); font-size: 10.5px; line-height: 16px; font-variant-numeric: tabular-nums }
-.wm-wsgrp .wm-stew { padding-left: 14px }
+.wm-stew > .av { margin-top: 2px }
+.wm-stew .b { min-width: 0; flex: 1; display: block }
+.wm-stew.ci .l1 { display: flex; align-items: baseline; gap: 6px; min-width: 0 }
+.wm-stew.ci .t { min-width: 0; font-size: 14px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.wm-wsline { display: flex; margin-top: 1px; min-width: 0; overflow: hidden; white-space: nowrap; font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; line-height: 1.55; color: var(--faint) }
+.wm-ws-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.wm-ws-base { flex: none; color: var(--mute); font-weight: 600 }
+.wm-ws-none { font-family: inherit; color: var(--faint) }
+.wm-desc { margin-top: 2px; font-size: 12.5px; line-height: 1.5; color: var(--mute); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere }
+/* 空态: 空列表 / 无匹配 (带清除筛选) */
+.wm-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 26px 12px 22px; text-align: center }
+.wm-empty-t { font-size: 13.5px; color: var(--mute); overflow-wrap: anywhere }
+.wm-empty-s { font-size: 12px; line-height: 1.5; color: var(--faint) }
+.wm-clear { margin-top: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 5px 14px; background: var(--card); color: var(--mute); font-size: 12.5px; cursor: pointer; transition: border-color .12s, color .12s }
+.wm-clear:hover { border-color: var(--accent); color: var(--ink) }
 .web-toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 70; transform: translate(-50%, 12px); max-width: min(90vw, 420px); padding: 8px 14px; border-radius: 10px; background: #1c2430; color: #fff; font-size: 12.5px; line-height: 1.5; opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s; overflow-wrap: anywhere }
 .web-toast.on { opacity: .95; transform: translate(-50%, 0) }
 /* 连接中断提示条 (svr 重启 / 网络抖动): 贴顶居中, 不挡点击; 恢复后淡出。 */

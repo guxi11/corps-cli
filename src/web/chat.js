@@ -5939,12 +5939,11 @@
     if (!to) return;
     openChatReq({ to: to }, btn, onOk);
   };
-  // 「创建军团」弹框: 列 role=steward 的领主 (不列已有分身), 可按领主名或按领地 (workspace) 筛选; 选中 = 为它创建新副本并打开对话
-  // (只在 web 里使用, 不同步到其他接入点)。
+  // 「创建军团」弹框: 列 role=steward 的领主 (不列已有分身), 一个输入框同时筛领主名 / 领地 (workspace) / 描述 (任一命中即显示);
+  // 选中 = 为它创建新副本并打开对话 (只在 web 里使用, 不同步到其他接入点)。
   var createChatModal = null;
   var closeCreateChat = function () { if (createChatModal) { createChatModal.remove(); createChatModal = null; } };
-  // 两个筛选维度: 领主 (名字子串) / 领地 (workspace 路径或名称子串, 同一领地可能有多个领主 → 归一组)。
-  var WM_MODES = { steward: { ph: '按领主名字筛选…', none: '没有匹配的领主。' }, workspace: { ph: '按领地路径或名称筛选…', none: '没有匹配的领地。' } };
+  var WM_SEARCH_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.4 10.4 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
   var openCreateChat = function () {
     if (createChatModal || WEB.state !== 'authed') return;
     var m = document.createElement('div');
@@ -5952,78 +5951,69 @@
     m.innerHTML = '<div class="wm-card wm-pick" role="dialog" aria-modal="true" aria-labelledby="wm-tc">' +
       '<h3 id="wm-tc">创建军团</h3>' +
       '<p class="wm-hint">选一位领主, 为它创建军团 (新副本) 作为对话对象 (只在 web 里使用, 不同步到其它接入点)。</p>' +
-      '<div class="wm-frow"><div class="wm-modes" role="tablist" aria-label="筛选维度">' +
-      Object.keys(WM_MODES).map(function (k, i) {
-        var label = k === 'steward' ? '按领主' : '按领地';
-        return '<button type="button" role="tab" class="wm-mode' + (i ? '' : ' on') + '" data-wm-mode="' + k + '" aria-selected="' + (i ? 'false' : 'true') + '">' + label + '</button>';
-      }).join('') + '</div>' +
-      '<input class="wm-filter" type="search" placeholder="' + WM_MODES.steward.ph + '" aria-label="按领主名字筛选" autocomplete="off" spellcheck="false"></div>' +
+      '<div class="wm-search">' + WM_SEARCH_SVG +
+      '<input class="wm-filter" type="search" placeholder="搜索领主名 / 领地 / 描述…" aria-label="搜索领主名、领地或描述" autocomplete="off" spellcheck="false"></div>' +
+      '<div class="wm-meta" aria-live="polite"></div>' +
       '<div class="wm-stewards"></div>' +
       '<div class="wm-btns"><button type="button" class="wm-cancel">取消</button></div></div>';
     document.body.appendChild(m);
     createChatModal = m;
     var body = m.querySelector('.wm-stewards');
     var fin = m.querySelector('.wm-filter');
-    var list = [], mode = 'steward';
+    var meta = m.querySelector('.wm-meta');
+    var list = [], colors = {};
     var close = function () { closeCreateChat(); };
+    // 领地路径拆成 "父目录 + 末段": 父目录淡色可省略, 末段 (领地短名) 永远露全。
+    var wsLine = function (ws) {
+      if (!ws) return '<span class="wm-wsline wm-ws-none">未设置领地</span>';
+      var cut = ws.lastIndexOf('/');
+      return '<span class="wm-wsline" title="' + esc(ws) + '">' +
+        (cut > 0 ? '<span class="wm-ws-dir">' + esc(ws.slice(0, cut + 1)) + '</span>' : '') +
+        '<span class="wm-ws-base">' + esc(ws.slice(cut + 1)) + '</span></span>';
+    };
+    // 行 = 会话列表同款 .ci: 领地头像 (领地末段名 + 领地色) · 领主名 · 领地路径 · 描述 (两行截断)。
+    var stewHTML = function (g) {
+      var ws = String(g.workspace || '');
+      var terr = terrName({ cwd: ws, name: g.name });
+      var col = colors[terr] || TERR_COLORS[strHash(terr) % TERR_COLORS.length];
+      return '<button type="button" class="ci top wm-stew" data-steward="' + esc(g.id || g.name || '') + '" title="为 ' + esc(g.name || '') + ' 创建新副本并对话">' +
+        terrAvatar(terr, col) +
+        '<span class="b"><span class="l1"><span class="t">' + esc(g.name || '') + '</span></span>' +
+        wsLine(ws) +
+        (g.description ? '<span class="wm-desc">' + esc(g.description) + '</span>' : '') +
+        '</span></button>';
+    };
+    var render = function () {
+      if (!list.length) { meta.textContent = ''; body.innerHTML = '<div class="wm-empty"><div class="wm-empty-t">还没有可选的领主</div></div>'; return; }
+      var q = fin.value.trim(), ql = q.toLowerCase();
+      var hit = function (s) { return String(s || '').toLowerCase().indexOf(ql) >= 0; };
+      var shown = ql ? list.filter(function (g) { return hit(g.name) || hit(g.workspace) || hit(g.description); }) : list;
+      meta.textContent = q ? '命中 ' + shown.length + ' / ' + list.length + ' 位领主' : '共 ' + list.length + ' 位领主';
+      if (!shown.length) {
+        body.innerHTML = '<div class="wm-empty"><div class="wm-empty-t">没有匹配「' + esc(q) + '」的领主</div>' +
+          '<div class="wm-empty-s">换个关键词试试: 领主名、领地路径或职责描述都能搜</div>' +
+          '<button type="button" class="wm-clear">清除筛选</button></div>';
+        return;
+      }
+      body.innerHTML = shown.map(stewHTML).join('');
+    };
+    body.addEventListener('click', function (e) {
+      var t = e.target && e.target.closest ? e.target : null;
+      var b = t && t.closest('.wm-stew');
+      if (b) { openChatReq({ steward: b.getAttribute('data-steward') }, b, close); return; }
+      var c = t && t.closest('.wm-clear');
+      if (c) { fin.value = ''; render(); fin.focus(); }
+    });
     m.querySelector('.wm-cancel').onclick = close;
     m.addEventListener('mousedown', function (e) { if (e.target === m) close(); });
     m.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); close(); } });
-    var stewHTML = function (g, showWs) {
-      return '<button type="button" class="wm-stew" data-steward="' + esc(g.id || g.name || '') + '" title="为 ' + esc(g.name || '') + ' 创建新副本并对话">' +
-        '<span class="wm-stew-hd"><b>' + esc(g.name || '') + '</b>' +
-        (showWs && g.workspace ? '<span class="wm-ws" title="' + esc(g.workspace) + '">' + esc(g.workspace) + '</span>' : '') + '</span>' +
-        (g.description ? '<span class="wm-stew-desc">' + esc(g.description) + '</span>' : '') +
-        '</button>';
-    };
-    var render = function () {
-      if (!list.length) { body.innerHTML = '<div class="wm-note">还没有可选的领主。</div>'; return; }
-      var q = fin.value.trim().toLowerCase();
-      var hit = function (s) { return String(s || '').toLowerCase().indexOf(q) >= 0; };
-      if (mode === 'workspace') {
-        var groups = [], byWs = {};
-        list.forEach(function (g) {
-          if (q && !hit(g.workspace)) return;
-          var ws = String(g.workspace || ''), k = ws || '\u0000';
-          if (!byWs[k]) { byWs[k] = { ws: ws, items: [] }; groups.push(byWs[k]); }
-          byWs[k].items.push(g);
-        });
-        if (!groups.length) { body.innerHTML = '<div class="wm-note">' + WM_MODES.workspace.none + '</div>'; return; }
-        groups.sort(function (a, b) { return (a.ws ? 0 : 1) - (b.ws ? 0 : 1) || a.ws.toLowerCase().localeCompare(b.ws.toLowerCase()); });
-        body.innerHTML = groups.map(function (gr) {
-          return '<div class="wm-wsgrp"><div class="wm-ws-hd"><span class="wm-ws-p" title="' + esc(gr.ws) + '">' + esc(gr.ws || '未设置领地') + '</span>' +
-            '<span class="wm-ws-c">' + gr.items.length + '</span></div>' +
-            gr.items.map(function (g) { return stewHTML(g, false); }).join('') + '</div>';
-        }).join('');
-      } else {
-        var shown = q ? list.filter(function (g) { return hit(g.name); }) : list;
-        if (!shown.length) { body.innerHTML = '<div class="wm-note">' + WM_MODES.steward.none + '</div>'; return; }
-        body.innerHTML = shown.map(function (g) { return stewHTML(g, true); }).join('');
-      }
-      body.querySelectorAll('.wm-stew').forEach(function (b) {
-        b.onclick = function () { openChatReq({ steward: b.getAttribute('data-steward') }, b, close); };
-      });
-    };
-    m.querySelectorAll('.wm-mode').forEach(function (b) {
-      b.onclick = function () {
-        var v = b.getAttribute('data-wm-mode');
-        if (v === mode) return;
-        mode = v;
-        m.querySelectorAll('.wm-mode').forEach(function (x) {
-          var on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-selected', on ? 'true' : 'false');
-        });
-        fin.placeholder = WM_MODES[mode].ph;
-        fin.setAttribute('aria-label', WM_MODES[mode].ph.replace(/…$/, ''));
-        render();
-        fin.focus();
-      };
-    });
     fin.addEventListener('input', render);
     var load = function () {
       body.innerHTML = '<div class="wm-note">加载中…</div>';
       webCall('GET', 'api/web/stewards').then(function (r) {
         if (!createChatModal) return;
         if (!(r.body && r.body.ok && Array.isArray(r.body.stewards))) {
+          meta.textContent = '';
           body.innerHTML = '<div class="wm-err" role="alert">加载失败: ' + esc(webReason(r)) + '</div>' +
             '<div class="wm-btns"><button type="button" class="wm-retry">重试</button></div>';
           var rb = body.querySelector('.wm-retry');
@@ -6032,6 +6022,10 @@
           return;
         }
         list = r.body.stewards;
+        // 同一领地 (同名) 只占一个色位 —— terrColors 按名字序分配, 重名会连占两色。
+        var terrOf = function (g) { return terrName({ cwd: String(g.workspace || ''), name: g.name }); };
+        var names = list.map(terrOf).filter(function (n, i, a) { return a.indexOf(n) === i; });
+        colors = terrColors(names);
         render();
       });
     };
