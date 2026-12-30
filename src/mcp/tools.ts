@@ -175,7 +175,7 @@ const FOR_DOC =
   "你在为哪条**你持有的** duty 派这件活: 写那条 duty 的消息 id (不是你自己问出去的件, 不是线程回指)。只作血缘记录, 不参与关账 (完成只认 status); 它让子件的动静算作这条 duty 的活动、并让提醒先落在子件上。缺省 = 本轮唤醒你的那一条 (子件 reply 唤醒你时是它所属的那一条), 通常不用给; 但本轮同时挂着多条未关 duty (多条候选) 时**必须显式传 for**, 否则这次派活会被拒 (spawn / chat_ask 均拒, 回包列出候选 id); 零候选 (自发 / 定时派活) 可省略, 不记血缘。写了不是你持有的开着的 duty 会按本轮唯一候选回落并在回包 forNote 里说明, 落到多候选同样拒派。";
 
 const STATUS_DOC =
-  "done = 做完了 · passed = 无需答复 · canceled = 不做了 (这三者关账) · need = 向**提问方**反问 / 要它补信息或做决定 (提问方是人时, 在它名下开一条反问账、叫它来回答 —— 等派出去的执行者 / 子件 / 别的成员不是 need, 那用 progress) · progress = 中间进展 (不关账、不唤醒提问方; 等待期间也可报)。**子件未关时 done 会被拒 (409)**: 这条 duty 的 `for` 血缘下 (跨 room) 还有未关的、处理人仍在册的子件时, 先等子件交代 (回 progress) 或显式 canceled / passed (放行, 回包 note 提示子件仍开着); 把活转出去不算这条 duty 的完成。";
+  "done = 做完了 · passed = 无需答复 · canceled = 不做了 (这三者关账) · need = 向**提问方**反问 / 要它补信息或做决定 (提问方是人时, 在它名下开一条反问账、叫它来回答 —— 等派出去的执行者 / 子件 / 别的成员不是 need, 那用 progress) · progress = 中间进展 (不关账、不唤醒提问方; 等待期间也可报)。**子件未关时 done 会被拒 (409)**: 这条 duty 的 `for` 血缘下 (跨 room) 还有未关的、处理人仍在册的子件时, 先等子件交代 (回 progress), 或显式 canceled (子件随之级联取消, `keepChildren:true` 保留) / passed (放行, 回包 note 提示子件仍开着); 把活转出去不算这条 duty 的完成。";
 
 const ASK_KIND_DOC =
   "`ask` (默认) 一个问题, `task` 一件活 —— 两者都开 duty, 区别只写在行上给读的人看。";
@@ -428,14 +428,16 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         re: z.union([z.string(), z.array(z.string())]).optional().describe("要答的那些消息 id (信封 / 注入的未读行头部的 `[<id>]`)。省略 = 你此刻唯一欠着的那条 duty; 欠着零条或多条会报错并列出候选 (id + 一句话题), 照着再指定。回外人的 need / 线程回复仍要显式写。"),
         text: z.string().optional().describe("答复正文; 不给 (且你是处理人) = passed。"),
         status: z.enum(["done", "need", "progress", "passed", "canceled"]).optional().describe(STATUS_DOC),
+        keepChildren: z.boolean().optional().describe("只对 `status: canceled`: 缺省 canceled 会沿 `for` 血缘 (跨 room) 把这条 duty 名下仍开着的子件一并取消 (daemon 各落一行 canceled, 子件处理人被叫醒知道; 回包 `cascaded` 列出波及谁); 子件还要留着就写 true。"),
       }),
     },
-    async ({ re, text, status }) => {
+    async ({ re, text, status, keepChildren }) => {
       const ids = listArg(re);
       return unwrapNoted("chat_reply", await daemonPost("/room/reply", {
         ...(ids ? { re: ids.list } : {}),
         ...(text !== undefined ? { text } : {}),
         ...(status ? { status } : {}),
+        ...(keepChildren ? { keepChildren: true } : {}),
       }), [ids?.unpacked ? UNPACKED_NOTE("re") : undefined]);
     },
   );

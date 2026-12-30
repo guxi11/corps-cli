@@ -2627,7 +2627,7 @@ const main = async (): Promise<void> => {
       if (READ_ROOM_FAIL(res, self)) return;
       const me = roomSelfOf(self);
       if (!me) { json(res, 400, { ok: false, reason: "caller 不在名册上, 没有 uid" }); return; }
-      const b = body as { re?: string[] | string; text?: string; status?: string };
+      const b = body as { re?: string[] | string; text?: string; status?: string; keepChildren?: boolean };
       const refs = expandMsgRefs(self, idList(b.re));
       if (refs.error) { json(res, 400, { ok: false, reason: refs.error }); return; }
       // re 省略 = 本轮唯一欠着的 duty (零条 / 多条报错并列候选); 给了这个键 (含空值) 走显式路径, 空值照旧 400。
@@ -2660,10 +2660,17 @@ const main = async (): Promise<void> => {
         ? await verifyEvidence(replyText, evidenceProbeIn(identityWorkspaceOf(wizards, self) || ((c) => c.runningCwd || c.defaultCwd)(m.getCwd(self))))
         : undefined;
       if (ev?.unverified.length && evMode === "block") { json(res, 409, { ok: false, reason: evidenceRefusal(ev.unverified) }); return; }
-      roomReply(res, hub.append(rooms[0]!, { author: me, kind: "reply", text: replyText, re, origin: "tool",
+      const v = hub.append(rooms[0]!, { author: me, kind: "reply", text: replyText, re, origin: "tool",
         ...(status ? { status: status as ReplyStatus, statusGiven: true } : {}),
-        ...(ev?.unverified.length ? { unverified: ev.unverified } : {}) }),
-        { ...rr.extra, ...(ev?.unverified.length ? { evidence: { unverified: ev.unverified, note: "这些证据在本机核不到, 已在行上标 unverified (未拒收); 不在本机的写 evidence:skip" } } : {}) });
+        ...(ev?.unverified.length ? { unverified: ev.unverified } : {}) });
+      // canceled 沿 `for` 血缘级联: 上游不要了, 它名下 (跨 room) 仍开着的子件也不用做了 (keepChildren:true 关掉)。
+      // 落账失败不回滚上游那行; 回包带 cascaded 让调用方看见波及了谁。
+      const closedMsgs = v.ok && !v.duplicate && v.row.status === "canceled" ? [...new Set((v.row.closes ?? []).map((k) => k.slice(0, k.indexOf("@"))))] : [];
+      const casc = closedMsgs.length && b.keepChildren !== true ? hub.cancelDescendants(closedMsgs, me, roomNameOf(me), replyText) : undefined;
+      const cascaded = casc?.canceled.map((c) => ({ id: c.msg, room: c.room, depth: c.depth, holders: c.holders.map((u) => wizards.byUid(u)?.name ?? u) }));
+      roomReply(res, v.ok && !v.duplicate && cascaded?.length ? { ...v, note: "已沿 for 血缘级联取消 " + cascaded.length + " 条未关子件 (处理人会被叫醒知道); 要保留子件下次写 keepChildren:true" } : v,
+        { ...rr.extra, ...(ev?.unverified.length ? { evidence: { unverified: ev.unverified, note: "这些证据在本机核不到, 已在行上标 unverified (未拒收); 不在本机的写 evidence:skip" } } : {}),
+          ...(cascaded?.length ? { cascaded } : {}), ...(casc?.failed.length ? { cascadeFailed: casc.failed } : {}) });
     });
     http.register("POST /room/notify", async (req, res) => {
       const { self, body } = await readPeerBody(req);

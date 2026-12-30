@@ -250,6 +250,11 @@ export const HOST_SLOT = "host";
 export const dutyKey = (msg: string, slot: Slot): string => msg + "@" + slot;
 /** 频道帖自动短名的 trigger 语义 (落 trigger 行在 daemon/channel-post-name.ts): 帖子 room 还没显式名 / 短名时请领主总结一次。 */
 export const POST_NAME_SYS = "post-name";
+/** `for` 血缘的深度上限 (直接子件 = 1): 读侧 (逾期活动汇总 / 取消级联) 只下钻这么深, 写侧 (judge) 拒绝派出更深的。 */
+export const MAX_LINEAGE_DEPTH = 5;
+/** 上游 duty 被 canceled 后 daemon 沿 `for` 血缘补的子件 canceled 行 (daemon/room-hub.ts cancelDescendants): 只唤醒被取消的处理人,
+ *  不唤醒被 re 行的作者 (那是写 canceled 的上游处理人自己 / 它已因上游取消被叫过) —— 见 wakeTargets。 */
+export const SYS_PARENT_CANCELED = "parent-canceled";
 /** 普通 room (单聊 / 群聊等) 起名提示的 trigger 语义 (落 trigger 行在 daemon/room-name-hint.ts): 还没显式名时请 host 起一次名。 */
 export const ROOM_NAME_SYS = "room-name";
 
@@ -1104,7 +1109,7 @@ export const wakeTargets = (s: RoomState, row: MsgRow, ctx: Pick<JudgeCtx, "clos
     case "join-req": add(roomHost(s)); break;
     case "reply": {
       if (row.status === "progress") break;
-      for (const id of row.re ?? []) add(s.byId.get(id)?.author);
+      if (row.sys !== SYS_PARENT_CANCELED) for (const id of row.re ?? []) add(s.byId.get(id)?.author);
       // 提问者撤回 (judge 把被撤的处理人补进 to): 叫醒它, 免得它接着做一件已经不要的活。
       if (row.status === "canceled" || row.status === "passed") named.forEach(add);
       break;

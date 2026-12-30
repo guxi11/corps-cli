@@ -17,8 +17,9 @@ import type { Logger } from "pino";
 import {
   DAEMON, judgeAmend, afterIsFake, afterTriggerText, afterWakeDue, dutyAnswered, hasMonitor, holderOf, isBoundRoom, judge, mirrors, coversBubble, openDuties,
   renderMsgLine, replyHintDue, sameWho, unreadFor, whoKey, type AmendDraft, type AmendVerdict, type Draft, type Duty, type JudgeCtx, type MsgRow, type OpenChildDuty, type RoomOp, type RoomState, type Verdict, type Who,
-  afterSatisfied, isDirectParent, msgIdOf, roomHash, roomMark,
+  afterSatisfied, isDirectParent, msgIdOf, roomHash, roomMark, SYS_PARENT_CANCELED,
 } from "../shared/room.js";
+import { cascadeTargets } from "../shared/room-cascade.js";
 import type { WakeTail } from "./notices.js";
 import type { RoomStore } from "./rooms.js";
 import type { DeliveryBatch, ShortIdLog } from "./short-id-log.js";
@@ -136,6 +137,9 @@ const BUSY_ESCALATE_MAX_MULT = 8;
  *  批次之后没有轮终标记、且刚投进去还没落转录 (或测试没给 activeAt) 时, 按这一轮还在进行回落;
  *  超过这个时间既没有活跃信号也没有轮终标记的批次不再当本轮 (pane 崩溃遗留的旧批次)。 */
 const UNKNOWN_ROUND_GRACE_MS = 10 * 60_000;
+
+/** 一条被级联取消的子件 (cancelDescendants 的回执)。 */
+export interface CascadedCancel { msg: string; room: string; parent: string; depth: number; holders: string[]; woke: string[] }
 
 export const createRoomHub = (p: HubPorts) => {
   const now = (): number => p.now?.() ?? Date.now();
@@ -964,7 +968,27 @@ export const createRoomHub = (p: HubPorts) => {
   };
   const resolveFor = (uid: string, explicit?: string): string | undefined => resolveForEx(uid, explicit).for;
 
-  return { append, amend, write, systemSay, pump, kick, onIdle, onStop, defaultRoom, turnMsgIds, defaultFor, resolveFor, resolveForEx, pending, isBoundRoom, reconcileAfter, turnRooms, msgRoomsOfSeq };
+  /** 上游 duty `roots` 刚被 `by` canceled: 沿 `for` 血缘 (跨 room) 把仍开着的子件各落一行 daemon 的 canceled
+   *  (`sys:"parent-canceled"`, 不镜像进企微), 处理人 (除 by 自己) 照常被叫醒知道。
+   *  逐条落账, 单条被拒 / 失败只记进 `failed` 与日志, 不回滚上游那行、不拦后面的。 */
+  const cancelDescendants = (roots: readonly string[], by: Who, byName: string, why = ""): { canceled: CascadedCancel[]; failed: Array<{ msg: string; reason: string }> } => {
+    const states = p.store.ids().flatMap((id) => { try { const s = state(id); return s ? [s] : []; } catch { return []; } });
+    const canceled: CascadedCancel[] = [];
+    const failed: Array<{ msg: string; reason: string }> = [];
+    for (const t of cascadeTargets(states, roots)) {
+      const wake = t.holders.filter((h) => h.kind === "wizard" && !sameWho(h, by));
+      const text = "[corps] 上游 duty " + t.parent + " 已被 " + byName + " 取消" + (why.trim() ? " (" + why.trim().slice(0, 120) + ")" : "")
+        + ", 这条 (" + t.msg + ") 沿 for 血缘随之取消: 不用再做了, 手上的进展按需留作记录。";
+      const v = append(t.room, { author: DAEMON, kind: "reply", origin: "daemon", sys: SYS_PARENT_CANCELED, text,
+        re: [t.msg], status: "canceled", statusGiven: true, ...(wake.length ? { to: wake } : {}) }, {}, { noMirror: true });
+      if (v.ok) canceled.push({ msg: t.msg, room: t.room, parent: t.parent, depth: t.depth, holders: t.holders.map((h) => h.id), woke: v.row.wake });
+      else { failed.push({ msg: t.msg, reason: v.reason }); p.log?.warn({ msg: t.msg, room: t.room, reason: v.reason }, "room: 级联取消落账被拒"); }
+    }
+    if (canceled.length) p.log?.info({ roots, by: by.id, n: canceled.length, failed: failed.length }, "room: 上游 duty 取消, 已沿 for 血缘级联取消子件");
+    return { canceled, failed };
+  };
+
+  return { append, amend, write, systemSay, pump, kick, onIdle, onStop, defaultRoom, turnMsgIds, defaultFor, resolveFor, resolveForEx, cancelDescendants, pending, isBoundRoom, reconcileAfter, turnRooms, msgRoomsOfSeq };
 };
 
 export type RoomHub = ReturnType<typeof createRoomHub>;
