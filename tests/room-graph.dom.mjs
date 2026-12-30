@@ -3224,17 +3224,33 @@ try {
       a.click();
       const newTop = a.getBoundingClientRect().top;
       const anims = document.getAnimations();
+      const rectOf = (el) => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right }; };
+      const thr = document.querySelector("#thread"), tr = thr.getBoundingClientRect();
+      const ttl = document.querySelector(".chathead .rv-ttl"), tb = ttl.getBoundingClientRect();
+      const hits = [tb.left + 5, tb.left + tb.width / 2, tb.right - 5].map((x) => {
+        const el = document.elementFromPoint(x, tb.top + tb.height / 2);
+        return { insideTitle: !!(el && el.closest && el.closest(".chathead .rv-ttl")), tag: el && el.tagName, cls: el && String(el.className).slice(0, 80) };
+      });
       return { oldTop, newTop, oldG1, nAnim: anims.length, g1Anim: anims.some((x) => x.effect && x.effect.target === g1),
         bgTrans: anims.some((x) => x.effect && x.effect.target === a && /background-color/.test(x.transitionProperty || "")),
         ghosts: document.querySelectorAll(".hl-ghost").length,
         ghostAnim: anims.some((x) => x.effect && x.effect.target && x.effect.target.classList && x.effect.target.classList.contains("hl-ghost")),
-        bar: getComputedStyle(a).boxShadow, scrollTop: document.querySelector("#thread").scrollTop };
+        bar: getComputedStyle(a).boxShadow, scrollTop: document.querySelector("#thread").scrollTop,
+        headRect: rectOf(document.querySelector(".chathead")), titleRect: rectOf(ttl),
+        threadRect: { top: tr.top, left: tr.left, right: tr.left + thr.clientWidth, bottom: tr.top + thr.clientHeight },
+        ghostRects: [...document.querySelectorAll(".hl-ghost")].map(rectOf), hits };
     });
     assert.ok(Math.abs(flipIn.newTop - flipIn.oldTop) < 1.5, "过滤时锚点 top 保持: " + JSON.stringify(flipIn));
     assert.ok(flipIn.nAnim > 0 && flipIn.g1Anim, "过滤时剩余块做 FLIP 动画: " + JSON.stringify(flipIn));
     assert.ok(flipIn.bgTrans, "选中过滤时高亮底色走 background-color 过渡 (渐隐): " + JSON.stringify(flipIn));
     assert.ok(flipIn.ghosts >= 2 && flipIn.ghostAnim, "被过滤隐藏的块有淡出层动画: " + JSON.stringify(flipIn));
     assert.ok(/inset/.test(flipIn.bar) && /3px 0px 0px 0px/.test(flipIn.bar), "过滤过程中左侧色条保留: " + flipIn.bar);
+    // 淡出层被裁在 thread 可见区内, 不盖住 chat detail 标题 (被滚动裁到标题栏后面的块不再重画到上方)
+    const hitHead = (r) => r.bottom > flipIn.headRect.top + 0.5 && r.top < flipIn.headRect.bottom - 0.5 && r.right > flipIn.headRect.left + 0.5 && r.left < flipIn.headRect.right - 0.5;
+    const hitTitle = (r) => r.bottom > flipIn.titleRect.top + 0.5 && r.top < flipIn.titleRect.bottom - 0.5 && r.right > flipIn.titleRect.left + 0.5 && r.left < flipIn.titleRect.right - 0.5;
+    assert.ok(flipIn.ghostRects.length >= 2 && flipIn.ghostRects.every((r) => !hitHead(r) && !hitTitle(r)), "动画中淡出层不盖住标题栏/标题: " + JSON.stringify(flipIn.ghostRects));
+    assert.ok(flipIn.ghostRects.every((r) => r.top >= flipIn.threadRect.top - 0.5 && r.left >= flipIn.threadRect.left - 0.5 && r.bottom <= flipIn.threadRect.bottom + 0.5 && r.right <= flipIn.threadRect.right + 0.5), "淡出层裁在 thread 可见区内: " + JSON.stringify(flipIn.ghostRects));
+    assert.ok(flipIn.hits.every((h) => h.insideTitle), "动画中标题未被覆盖 (elementFromPoint 命中标题): " + JSON.stringify(flipIn.hits));
     await pgF.waitForFunction(() => document.querySelectorAll(".hl-ghost").length === 0, null, { timeout: 2000 });
     await pgF.waitForTimeout(320);
     const flipInAfter = await pgF.evaluate(() => {
