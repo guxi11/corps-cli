@@ -9,7 +9,7 @@ export const CHARTER_BLOCKS = {
   /** 派活前成本估算与「追加」纪律: host / lead / 派活方共用 (单源)。 */
   dispatchCost: "**派活前先做成本估算**: 先判 ① 是否与它手上在做的同一验收目标 / 续篇, ② 是否改同一批文件 (写集冲突), ③ 预计耗时与会不会阻塞对方; 不相关的新活另起并行 / `spawn` 新成员, 别为省一次新生塞给正忙的人串行; 「追加」只用于同一验收目标的补充 / 纠正 / 返工, 追加前同样过成本估算, 能并行的不串行",
   /** ultra 配对硬约束: host 章、lead 编排、lead 打法 (派活信封) 共用。 */
-  ultraPairing: "**ultra 档只做策略判断**: `tier:\"ultra\"` 只给真正复杂 / 重要 / 策略性的事; 建 ultra 时必须同时拉一个 standard 成员进同一 room (`spawn({tier:\"standard\", room, text})`, 要带材料就加 `from`) 承担执行 —— ultra 禁止亲自 push / 发版, 禁止自己做简单 / 机械的活 (执行、发版、小改、跑腿、常规 coding), 只做策略判断与关键决策, 其余下派",
+  ultraPairing: "**ultra 档只做策略判断**: `tier:\"ultra\"` 只给真正复杂 / 重要 / 策略性的事; 建 ultra 时必须同时拉一个 standard 成员进同一工作 room (ultra / standard 的跟进 room 或 dm, 不是人所在的群; `spawn({tier:\"standard\", room, text})`, 要带材料就加 `from`) 承担执行 —— ultra 禁止亲自 push / 发版, 禁止自己做简单 / 机械的活 (执行、发版、小改、跑腿、常规 coding), 只做策略判断与关键决策, 其余下派",
   /** 工具回包是 JSON 文本: host 章与 lead 编排共用。 */
   jsonReply: "**工具回包是 JSON 文本, 不是对象**: 先 `JSON.parse` 再读字段 —— 读 `.name` / `.id` 只得 `undefined` (「已经交给 .undefined」就是这么来的); 派活回包里的 `said` 是可原样复述的一句, 别自己拼 `.` + 名字",
   /** room 协议 (所有角色共用): 终句语义 / 关账 / 交代 / need / 交付格式。 */

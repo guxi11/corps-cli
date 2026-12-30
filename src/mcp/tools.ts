@@ -206,7 +206,7 @@ const runDelegate = async (a: z.infer<z.ZodObject<typeof DELEGATE_SCHEMA>>) => {
 const offspringShape = {
   description: z.string().describe("它负责什么, 一句话。它会写进它的系统提示, 也会出现在名册里让别人看到。"),
   name: z.string().optional().describe("它的名字 (如 'docs'、'fix', 带不带 '.' 都行)。全机唯一。推荐省略，由 daemon 分配中性英文名，职责另存。"),
-  text: z.string().optional().describe("就位后立刻开一条 duty 派下去的正文 (等同一次 chat_ask)。省略则它就位待命。"),
+  text: z.string().optional().describe("就位后立刻开一条 duty 派下去的正文 (等同一次 chat_ask)。省略则它就位待命。要它看人的原话 / 图片就把原话、图片路径 (如 /Users/zyy/.corps/inbox/…) 写在这里, 别为此把它拉进人所在的群。"),
   task: z.string().optional().describe("`text` 的旧名。"),
   chat: z.string().optional().describe("把它生在另一个聊天里 (wizard_roster 里的 home 聊天名)。省略 = 你自己的聊天, 这是绝大多数情况。"),
   tier: z.enum(TIERS).optional().describe("按难度选档, 轻→重 mini / light / standard / hard / ultra, 怎么选见宪章「编排」(四问); 按 wrc.defaultCli 取 `models.backends.<backend>.tiers` 的 model / effort。省略 = CLI 默认 (fork 时继承来源档位); 显式 model / effort 优先, 回包的 via 说明每项来自哪里。"),
@@ -214,7 +214,7 @@ const offspringShape = {
   effort: z.enum(EFFORTS).optional().describe(EFFORT_DOC),
   planId: z.string().optional().describe("若这件活属于现有plan，指定plan id以关联派活event；plan仍由owner显式更新。"),
   for: z.string().optional().describe(FOR_DOC),
-  room: z.string().optional().describe(ROOM_DOC + " 给了就让它在那个 room 里入座 (via spawn, 免审) 并把这件活落在那儿 (你须是该 room 成员; 认不出 / 不是成员在生之前就拒, 派活失败回包 dispatched:false + dispatchError); 省略 = 你的 room。"),
+  room: z.string().optional().describe(ROOM_DOC + " 省略 = 自动落你和它的 dm (不拉进你所在的群)。给了就让它在那个 room 里入座 (via spawn, 免审) 并把这件活落在那儿 (你须是该 room 成员; 认不出 / 不是成员在生之前就拒, 派活失败回包 dispatched:false + dispatchError)。**默认不要给**: 只有确实需要人与执行者直接对话时才传人所在的 room; 要它看人的原话 / 图片就把原话、图片路径 (如 /Users/zyy/.corps/inbox/…) 写进 `text`, 另开跟进 room 则先 `room({with, title})` 再传那个 room。"),
 };
 
 const CWD_DOC = "它的工作区绝对路径 (只对白板; 给了 `from` 就留在来源的工作区, 两者同给报错)。省略 = 跟你同一个目录。创建后仍归你管理。并行改同一仓库的执行者用它指向各自的 git worktree: 你先建 (`git worktree add .claude/worktrees/<slug> -b wt/<slug> <基线>`, 基线写明是 HEAD 还是 main), 再把这个绝对路径传来。约定: 执行者只在该目录与分支里改、提交, 不 push、不碰主工作区; **合并与清理归你** —— 在主工作区按序 `git merge --no-ff wt/<slug>`, 冲突自己解 (看不懂语义就 chat_ask 回原执行者), 跑完测试再 `git worktree remove` + `git branch -d`, 并 stop_wizard 它。注意: ① worktree 是干净检出, 没有 node_modules / dist / .env —— 依赖不变时软链主仓的 node_modules, 改了依赖才在里面装; ② 工作区记忆 (读 / `wizard_remember scope=workspace`) 的 key 会把 worktree 折回主仓 (约定位置 `.claude/worktrees/<x>` 或任意 git linked worktree), 所以它读写的就是主仓那份, 正文里不用复述; ③ 本机仅 3.7GB 内存, 同时活着的 worktree 执行者别超过两个, 交差即收。";
@@ -251,7 +251,7 @@ const bear = (tool: "spawn" | "spawn_wizard" | "clone_wizard") => async (a: Offs
 };
 
 const OFFSPRING_TAIL =
-  "选 `tier:\"ultra\"` 时只给真正复杂 / 重要 / 策略性的事, 并同时拉一个 `tier:\"standard\"` 进同一 room 承担执行 (ultra 禁止亲自 push、禁止做简单 / 机械的活)。" +
+  "选 `tier:\"ultra\"` 时只给真正复杂 / 重要 / 策略性的事, 并同时拉一个 `tier:\"standard\"` 进同一工作 room (不是人所在的群) 承担执行 (ultra 禁止亲自 push、禁止做简单 / 机械的活)。" +
   "名字全局唯一: 撞上的成员静默超过一天就直接顶掉它、名字归新的; 撞上一个还在的成员返回 409, 附 `alive` / `busy` / `idleForMs` —— 据此分辨它是真在干活 (换个名字) 还是冷绑定 (先 stop_wizard 再同名重生); 返回里的 `name` 是落定的名字。 它自己也能再生成员, 层级不限; 名下同时活着的有上限。" + " " + DISPATCH_SAID_DOC + RESULT_IS_JSON_TEXT;
 
 /** spawn 列出来的入参: 去掉已删的 task (text 的旧名) / planId (plan 记录已退役) —— 它们只作隐藏参数收。 */
@@ -379,10 +379,10 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
       description:
         "向 room 里的一个或多个成员开一条 duty —— 派活、提问、催一件没交代的事都走它; 也可点名本 room 的人 (`human:<userid>`) 向人提问 —— 人名下的 duty 不用 chat_reply, 人在本 room 的下一句话就关账 (带企微引用只关被引用的那条) 并唤醒你, 不需要了就对那条 id chat_reply canceled / passed。对方只能用 chat_reply 交代 (done / passed / canceled 才关账)。缺省 room 的落点: `to` 全是本 room 成员 → 本 room; 单个 `to` 不是成员 → 自动落你和它的 dm room; 多个 `to` 里有不在本 room 的 agent → 按成员集合 {你 + 它们} 复用或新开一个 adhoc (你是 host, 不会把它们拉进缺省群; 这条分支里 `interrupt` 只给被点名者的直属 parent); `to` 里含人且不全在缺省 room → 400, 要先在同一个 room。回包的 `id` 就是这一行的消息 id, 之后可以用 room_read 查、用 chat_reply 答; 回包还带落定的收件人名 (`name` / `names`)。**派新活 / 追加前先做成本估算**: 是否与它手上在做的同一验收目标 / 续篇? 是否改同一批文件 (写集冲突)? 预计耗时与会不会阻塞对方? 不相关的新活另起并行或 spawn 新成员, 别塞给正忙的人串行; 只有同一验收目标的补充 / 纠正 / 返工才追加。" + DISPATCH_SAID_DOC + RESULT_IS_JSON_TEXT,
       inputSchema: currentAddressSchema({
-        room: z.string().optional().describe(ROOM_DOC),
+        room: z.string().optional().describe(ROOM_DOC + " 别拿它把执行者拉进人所在的群 —— 需要它看原话 / 图片时把原话和图路径写进 `text`; 默认落点是 dm / adhoc, 见工具描述。"),
         to: z.union([z.string(), z.array(z.string())]).optional().describe(TO_DOC + " 开新 duty 时必填; 带 `amend` 时 = 改派给这一个成员。"),
         amend: z.string().optional().describe("原位修改一条仍开着的 duty (填它的消息 id) —— 不开新账: `text` 换正文、`after` 整份换前置 (无环; 空数组 = 清掉)、`to` 改派给另一个成员, 至少给一样。只有这条 duty 的提问方 / 本 room 的 host / 处理人的直属 parent 能改; 处理人不是你时 daemon 会叫醒它去读新的全文。省去「撤掉重开 + 下游级联重开」。"),
-        text: z.string().optional().describe("(开新 duty 时必填) 这件活 / 这一问的正文。写清目标、交付与验收; 对方看不到你这一轮的上下文 —— 但它和你在同一个 room 时人说过的原话它看得到, 别复述 (要指就写那条消息 id); 只有它看不到那条话 (dm / adhoc / 不在那个 room) 才带原话。"),
+        text: z.string().optional().describe("(开新 duty 时必填) 这件活 / 这一问的正文。写清目标、交付与验收; 对方看不到你这一轮的上下文 —— 但它和你在同一个 room 时人说过的原话它看得到, 别复述 (要指就写那条消息 id); 只有它看不到那条话 (dm / adhoc / 不在那个 room) 才带原话 (含图片路径, 如 /Users/zyy/.corps/inbox/…; 别为让它看原话 / 图片就把它拉进人所在的群)。"),
         after: z.array(z.string()).describe("前置: 这些消息 id 的 duty 全部 done 之前不唤醒它 (跨 room 也行)。省略 = 无前置。").optional(),
         for: z.string().optional().describe(FOR_DOC),
         interrupt: z.boolean().optional().describe(INTERRUPT_DOC),
@@ -911,7 +911,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
       title: "Spawn a child 成员 (blank, or forked from a member's context)",
       description:
         "生一个子成员 —— 新的 tmux pane、自己的全局名字 (裸名)、自己的职责, 归你管 (家谱里挂在你名下)。不给 `from` = **白板**, 不继承任何人的上下文, 只拿到身份 (可以去别的目录 `cwd` / 别的聊天); 给 `from` = **fork** 那个成员此刻的上下文, 开局就带着它读过的材料 (公共材料读一次再分出去)。\n" +
-        "带上 `text` 就是在它就位的同时开一条 duty (等同一次 chat_ask), 省一次往返; 不带它就位待命, 之后用 chat_ask 找它。已有成员接活不用它, 直接 chat_ask。派新活前先做成本估算: 与在做的同一验收目标 / 续篇、同文件写集冲突、耗时与阻塞; 不相关的新活另起并行 / 新成员, 别塞给正忙的人串行。返回 name、cwd、继承状态、实际模型/档位与警告。" +
+        "带上 `text` 就是在它就位的同时开一条 duty (等同一次 chat_ask), 省一次往返; 不带它就位待命, 之后用 chat_ask 找它。已有成员接活不用它, 直接 chat_ask。派新活前先做成本估算: 与在做的同一验收目标 / 续篇、同文件写集冲突、耗时与阻塞; 不相关的新活另起并行 / 新成员, 别塞给正忙的人串行。**默认不带 `room`** (落你和它的 dm / 另开跟进 room); 只有确实需要人与执行者直接对话才传人所在的 room, 需要它看原话 / 图片就把原话和图片路径写进 `text`。返回 name、cwd、继承状态、实际模型/档位与警告。" +
         OFFSPRING_TAIL,
       inputSchema: currentAddressSchema({
         ...spawnShape,
