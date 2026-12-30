@@ -642,7 +642,8 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 }
 .sbox:hover, .sbox:focus-visible { color: var(--ink); border-color: var(--line); outline: none }
 .sbox .ic, .sk-in .ic { flex: none; display: inline-flex }
-.sbox .ic svg, .sk-in .ic svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round }
+.sbox .ic svg, .sk-in .ic svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round }
+.sbox .ic svg { width: 18px; height: 18px }
 .sk kbd {
   flex: none; font: 500 10.5px/1 ui-sans-serif, system-ui, -apple-system, sans-serif; color: var(--mute);
   padding: 3px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; background: var(--card);
@@ -1153,10 +1154,10 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 }
 
 /* ══ 工作台 P2: 导航 / 列表 / detail 头 / 空态 (docs/design/chat-workbench-redesign.md §4.1 · §4.2) ═══════ */
-/* 筛选行右端的「统计」面板钮 (开 / 关面板): 描边按钮, 选中态 = 蓝描边 + 淡蓝底。与筛选行同一节奏 (小圆角 · 12px) */
-.nav-tool { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 20px; padding: 0 5px; border: 1px solid var(--line, #0000001a); border-radius: var(--r-chip); background: none; color: var(--mute); font-size: 12px; line-height: 1; cursor: pointer; white-space: nowrap }
-.nav-tool:hover { color: var(--ink); border-color: #00000033 }
-.nav-tool.on { color: var(--st-go); border-color: var(--st-go); background: var(--st-go-bg); font-weight: 600 }
+/* 筛选行右端的「统计」面板钮 (开 / 关面板): 无描边图标钮, 选中态 = 蓝图标 + 淡蓝底。与筛选行同一节奏 (小圆角 · 12px) */
+.nav-tool { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 18px; padding: 0 2px; border: 0; border-radius: 5px; background: none; color: var(--mute); font-size: 12px; line-height: 1; cursor: pointer; white-space: nowrap }
+.nav-tool:hover { color: var(--ink) }
+.nav-tool.on { color: var(--st-go); background: var(--st-go-bg); font-weight: 600 }
 .nav-tool svg { flex: none }
 /* 筛选行: 按状态 (全部 / 进行中 / 卡住 / 已完成), 右侧是「统计」; 整行固定不随列表滚动 */
 .lf { flex: none; display: flex; align-items: center; gap: 8px; margin: 8px 10px 0 }
@@ -1613,9 +1614,9 @@ button.du-pill { cursor: pointer }
 /* ══ 左栏两排控件分层 (P4e): 三种语汇 ═══════════════════════════════════════════
    上排 = 视图分段控件: 带底色的轨道 + 白色滑块 (整栏唯一用「填充底」表达选中的控件)
    下排 = 文字筛选: 无底色 / 无胶囊, 选中 = 强调色 + 2px 下划线, 计数灰色等宽数字
-   统计 = 描边按钮 (描边 = 开关面板, P4c 不动) */
+   统计 = 无描边图标钮 (底色 = 开关面板) */
 .app .lf { align-items: flex-end; gap: 6px; border-bottom: 1px solid var(--line) }
-.app .lf .nav-tool { margin-bottom: 4px }
+.app .lf .nav-tool { margin-bottom: 8px }
 .app .lf-seg { flex: 1; min-width: 0; gap: 12px; overflow-x: auto; scrollbar-width: none }
 .app .lf-seg::-webkit-scrollbar { display: none }
 .app .lf-seg button { position: relative; flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 0 0 6px; border-radius: 0; border-bottom: 2px solid transparent; background: none; color: var(--mute); font-size: 12.5px; line-height: 18px; white-space: nowrap }
@@ -1714,7 +1715,7 @@ button.du-pill { cursor: pointer }
   .to-bottom { width: 40px; height: 40px }
   .c-new { width: 30px; height: 30px; position: relative }
   .c-new::after { content: ""; position: absolute; inset: -5px }
-  .nav-tool { height: 32px; padding: 0 10px }
+  .nav-tool { height: 32px; padding: 0 4px }
   .sp-it { min-height: 40px }
   /* 折叠三角: 在 overflow:hidden 的 .l1 里, 伪元素会被裁掉 —— 用「l1 加上下内边距 + 负外边距」把裁剪盒撑高而版面不动, 三角本体同法加大到 30×40 */
   .ci .l1 { padding: 9px 0; margin: -9px 0 }

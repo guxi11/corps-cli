@@ -603,7 +603,7 @@
   // 「创建军团」入口 (+ 图标钮): 住在左栏顶行、搜索左侧 (见 sbox); 登录后才显示 (renderWebSess 同步 hidden)。
   var newChatBtn = function () {
     return '<button type="button" class="c-new" data-web="new-chat" aria-label="创建军团" title="创建军团"' + (typeof WEB !== 'undefined' && WEB.state === 'authed' ? '' : ' hidden') + '>' +
-      '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg></button>';
+      '<svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg></button>';
   };
   var goNav = function (v) {
     if (v !== 'stats') return;
