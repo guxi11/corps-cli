@@ -1468,9 +1468,9 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-inproc .px-body details > summary { display: flex; align-items: center; gap: 4px; margin: 0; padding: 5px 10px; font-size: 10.5px; font-weight: 600; line-height: 18px; letter-spacing: .4px; text-transform: uppercase; color: var(--mute); background: transparent; border: 0; cursor: pointer; user-select: none; list-style: none }
 .rv-inproc .px-body details > summary:hover { background: var(--them); color: var(--ink) }
 .rv-inproc .px-body details[open] > summary { color: var(--ink) }
-/* 折叠标题行 chevron: 16px 线描箭头 (对齐 18px 行高); 整行仍是点击区 (summary 高 28px) */
-.rv-inproc .px-body details > summary::before { content: ""; flex: none; display: inline-block; width: 16px; height: 16px; background-color: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5.5 3l5 5-5 5' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 16px 16px no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5.5 3l5 5-5 5' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 16px 16px no-repeat; transition: transform .12s ease }
-.rv-inproc .px-body details[open] > summary::before { content: ""; transform: rotate(90deg) }
+/* 折叠标题行 chevron: 实心 ▸ 字符, 高度 12px (对齐 18px 行高); 整行仍是点击区 (summary 高 28px) */
+.rv-inproc .px-body details > summary::before { content: "▸"; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; font-size: 12px; line-height: 12px; color: var(--faint); transition: transform .12s ease }
+.rv-inproc .px-body details[open] > summary::before { content: "▸"; transform: rotate(90deg) }
 .rv-inproc .px-body details.raw-on > :not(summary):not(.px-raw) { display: none }
 .rv-inproc .px-body details:not(.raw-on) > .px-raw { display: none }
 .rv-inproc .px-body .px-raw > pre { border-top: 1px solid var(--line) }
