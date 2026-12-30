@@ -2686,7 +2686,7 @@
     }).join('') + '</span>';
     var hd = '<h3 class="cx-sh" title="依赖图: 一件事依赖的事缩进在它下面, 要等它们做完">依赖' + seg + '</h3>';
     var sec = '<div class="cx-sec"' + (opt.id ? ' id="' + opt.id + '"' : '') + '>';
-    if (!nodes.length) return sec + hd + '<div class="cx-clean"><span class="cx-clean-ic" aria-hidden="true">✓</span><span class="cx-clean-tx">' + (S.dagF === 'open' ? opt.clean || '<b>两清</b> · 手上没有未交代的事' : '近 7 天没有账') + '</span></div></div>';
+    if (!nodes.length) return sec + hd + '<p class="dg-empty">' + (S.dagF === 'open' ? opt.clean || '两清 · 手上没有未交代的事' : '近 7 天没有账') + '</p></div>';
     var item = function (n, top) {
       if (seen[n.id]) return '';
       seen[n.id] = 1;
@@ -5383,7 +5383,7 @@
     clearTimeout(webToastT); webToastT = setTimeout(function () { webToastEl.classList.remove('on'); }, act ? 9000 : 4500);
   };
 
-  // 会话入口 (顶栏; 窄屏在会话列表页再放一份, 否则没进 room 前看不到入口)。
+  // 会话入口 (登录 / 人头像+profile 浮层): 住左栏顶行右端 (.in-side); 窄屏读 detail 时左栏收起, 同一份由 CSS 退回 detail 顶栏 (.in-head)。
   var renderWebSess = function () {
     var me = WEB.me, html = '';
     if (WEB.state === 'anon') html = '<button type="button" class="web-login" data-web="login">输入凭据</button>';

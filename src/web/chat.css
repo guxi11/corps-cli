@@ -139,7 +139,7 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 /* 名字下一行小字: 模型 · effort · 聪明度 */
 .rolebar .rb-brain { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; line-height: 20px; color: var(--faint) }
 .rolebar .rb-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 500 }
-.rolebar .rb-ef { flex: none; padding: 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, var(--card)); color: var(--accent); font-size: 12px; font-weight: 600; line-height: 19px }
+.rolebar .rb-ef { flex: none; padding: 0 8px; border-radius: 999px; background: var(--them); color: var(--mute); font-size: 12px; font-weight: 600; line-height: 19px }
 /* ctx: 与模型行同级的一条 — 标签 · 占用条 · 数值 / 窗口 · 百分比 */
 .rolebar .rb-ctx { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12px; line-height: 18px; color: var(--mute); font-variant-numeric: tabular-nums }
 .rolebar .rb-ctx-l { flex: none; color: var(--faint) }
@@ -152,6 +152,8 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 /* 名字右边的身份 chip: 领主 / 队长 (齿轮冠) + 档位 (聪明度多边形 + 词) */
 .rolebar .rb-rk { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 22px; min-width: 22px; padding: 0 4px; border-radius: 999px; background: var(--them); color: var(--mute); font-size: 11.5px; line-height: 20px; white-space: nowrap }
 .rolebar .rb-rk.lord { color: var(--ink) }
+/* 领主 / tier (聪明度) 不要底色, 只留图标; 队长 chip 仍带浅底 */
+.rolebar .rb-rk.lord, .rolebar .rb-rk.tier { background: none }
 .rolebar .rb-rk .smi { width: 17px; height: 17px }
 .rolebar .facts .fx { cursor: pointer }
 .rolebar .facts .fx:hover, .rolebar .facts .fx.on { color: var(--accent) }
@@ -213,7 +215,6 @@ body.sb-dragging { cursor: col-resize; user-select: none }
    原来是贴底的一条 bar (等宽字体 + 顶边细色带); 现在是右栏里的一张卡: 模型 / effort 一行,
    指标各自成小格, token 分布 (圆角色带 + 图例) 收在卡内。 */
 .usage {
-  --u-gap: 6px;
   flex: none; margin: 0 10px 10px; padding: 10px;
   border: 1px solid var(--line); border-radius: var(--r-card); background: var(--paper);
   font-family: inherit; font-size: 12px; line-height: 1.5; color: var(--mute);
@@ -225,9 +226,11 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 .usage .u-ef { flex: none; padding: 0 6px; border-radius: 999px; background: var(--them); color: var(--mute); font-size: 11px; line-height: 18px; white-space: nowrap }
 /* 紧凑: 卡片只撑到内容宽 (不再占满右栏), 数值卡一行排开、各自按内容定宽 */
 .usage { align-self: flex-start; max-width: calc(100% - 20px); box-sizing: border-box }
-.usage .u-kvs { display: flex; flex-wrap: wrap; gap: var(--u-gap) }
-.usage .kv { display: inline-flex; flex-direction: row; align-items: baseline; gap: 5px; min-width: 0; padding: 3px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font: inherit }
-.usage .u-kv-l { display: flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; line-height: 14px; color: var(--faint) }
+/* 四个指标合成一张整卡: 每格上下两行 (标签在上, 数字在下), 格与格之间虚线分隔 */
+.usage .u-kvs { display: flex; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px; background: var(--card); overflow: hidden }
+.usage .kv { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 5px 6px; font: inherit }
+.usage .kv + .kv { border-left: 1px dashed var(--line) }
+.usage .u-kv-l { display: flex; align-items: center; justify-content: center; gap: 3px; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; line-height: 14px; color: var(--faint) }
 .usage .u-ic { flex: none; font-style: normal; font-size: 11px; line-height: 1 }
 .usage .kv b { font-size: 13px; line-height: 17px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap }
 .usage .u-io { display: flex; flex-direction: column; gap: 4px; min-width: 0; width: 230px; max-width: 100% }
@@ -1513,9 +1516,11 @@ button.du-pill { cursor: pointer }
 .cx-clean-ic { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: color-mix(in srgb, var(--st-ok) 16%, transparent); color: var(--st-ok); font-size: 12px; font-weight: 700; line-height: 1 }
 .cx-clean-tx b { font-weight: 600; color: var(--st-ok) }
 .cx-more { margin: 4px 2px 0; font-size: 11px; color: var(--faint) }
+/* 依赖区空态: 灰色 placeholder 说明 (不是正向「两清」卡) */
+.dg-empty { margin: 0; padding: 9px 12px; border: 1px dashed var(--line); border-radius: 8px; background: var(--paper); font-size: 12px; line-height: 1.5; color: var(--faint) }
 /* ── 右栏 duty 依赖图 = 缩进卡片树 (桌面 / 窄屏同一套): 子卡 = 它依赖的 duty, 缩进一级带竖线; 前置写在卡下一行「↳ 等 …」 ── */
 .cx-sh:has(.dag-seg) { display: flex; align-items: center; gap: 6px }
-.dag-seg { margin-left: auto; display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--st-off-bg) }
+.dag-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--st-off-bg) }
 .dag-seg button { padding: 0 8px; border: 0; border-radius: 999px; background: none; font: inherit; font-size: 11px; line-height: 18px; color: var(--mute); cursor: pointer }
 .dag-seg button b { margin-left: 1px; font-weight: 600; color: inherit; opacity: .7 }
 .dag-seg button.on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line) }
