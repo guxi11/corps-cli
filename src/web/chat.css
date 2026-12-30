@@ -1836,6 +1836,12 @@ button.du-pill { cursor: pointer }
 .rv-tproc.room-hl > .rv-tproc-bar { align-self: flex-end }
 /* 选中某 room: 不是加深底色, 而是只展示该 room 的消息块 (其余直接子块隐藏) */
 .thread-in > .hl-filter-off { display: none }
+/* 过滤动效: 保留左侧色条, 高亮块底色在选中/取消时渐隐/渐显; reduced-motion 直接到位不做过渡 */
+.rv-msg.room-hl, .rv-msg.wb.room-hl, .rv-tproc.room-hl, .rv-sys.room-hl { transition: background-color .24s cubic-bezier(.2,.7,.2,1), opacity .18s ease }
+.rv-msg.room-hl.hl-selected, .rv-msg.wb.room-hl.hl-selected, .rv-tproc.room-hl.hl-selected, .rv-sys.room-hl.hl-selected { background-color: transparent }
+@media (prefers-reduced-motion: reduce) {
+  .rv-msg.room-hl, .rv-msg.wb.room-hl, .rv-tproc.room-hl, .rv-sys.room-hl { transition: none }
+}
 /* 组合视图标题里的每个 room: 底色 = 它在消息高亮里的同一个颜色 (同一个 --hl-rgb + --hl-bg); 方角风格与消息块一致 */
 .chathead .rv-ttl-sum.room-ttl-hl { --hl-bg: rgba(var(--hl-rgb, 255, 196, 0), .14); --hl-hover: rgba(var(--hl-rgb, 255, 196, 0), .26); background: var(--hl-bg); border-radius: 0; padding: 0 4px }
 /* 选中某 room: 不淡化其他 room, 也不改它们的样式, 只加深被选中 room 的标题底色 */

@@ -2523,11 +2523,38 @@
       if (!el.getAttribute || !el.getAttribute('data-hl-room')) continue;
       before.push({ el: el, vis: hlElVisible(el), rect: el.getBoundingClientRect() });
     }
+    var reduce = hlMotionOff();
     S.hlSel = hlSelectedRoom({ rooms: rooms }) === rid ? '' : rid;
+    // 过滤时被隐藏的其它 room 高亮块: 先克隆一份固定定位的淡出层 (真实块立刻 display:none, 剩余块照常 FLIP)。
+    var leaving = [];
+    if (!reduce && S.hlSel) {
+      before.forEach(function (o) {
+        if (!o.vis || !o.el.getAttribute) return;
+        var raw = o.el.getAttribute('data-hl-room');
+        if (!raw || canonRoom(raw) === S.hlSel) return;
+        leaving.push({ rect: o.rect, clone: o.el.cloneNode(true) });
+      });
+    }
     paintMemberHL();
     if (typeof refreshDetailTitle === 'function') refreshDetailTitle();
     keepHLAnchor(anchor, oldTop);
-    var reduce = hlMotionOff();
+    leaving.forEach(function (g) {
+      var gh = g.clone, r = g.rect;
+      if (gh.querySelectorAll) gh.querySelectorAll('[id]').forEach(function (x) { x.removeAttribute('id'); });
+      gh.removeAttribute('id');
+      gh.removeAttribute('data-id');
+      gh.removeAttribute('data-hl-room');
+      gh.setAttribute('aria-hidden', 'true');
+      gh.classList.add('hl-ghost');
+      gh.style.cssText += ';position:fixed;left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px;margin:0;box-sizing:border-box;pointer-events:none;z-index:40;';
+      document.body.appendChild(gh);
+      var drop = function () { if (gh.parentNode) gh.parentNode.removeChild(gh); };
+      if (gh.animate) {
+        var an = gh.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, easing: 'ease-out', fill: 'forwards' });
+        an.onfinish = drop;
+      }
+      setTimeout(drop, 500);
+    });
     before.forEach(function (o) {
       var visNow = hlElVisible(o.el);
       if (!visNow) return;

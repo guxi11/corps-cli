@@ -2823,29 +2823,36 @@ try {
     await pg.click("#probe-hl-btn");
     assert.ok(await pg.evaluate(() => document.querySelector("#probe-hl-btn").dataset.clicked === "1" && document.querySelectorAll("#thread-in > .hl-filter-off").length === 0), "点块内按钮不触发高亮过滤, 按钮自身点击生效");
     const gBg0 = gRows[0].bg, dmBg0 = dmRows[0].bg;
+    const alphaOf = (c) => { const m = String(c).match(/rgba?\(([^)]+)\)/); if (!m) return 1; const p = m[1].split(","); return p.length === 4 ? parseFloat(p[3]) : 1; };
     const v0 = await viewOf();
     assert.ok(v0.off === 0 && v0.sel === 0 && v0.g.every((x) => x.disp !== "none") && v0.d.every((x) => x.disp !== "none"), "默认全部 room 消息可见, 无过滤: " + JSON.stringify(v0));
     const tagAlpha = (bg) => parseFloat((bg.match(/([\d.]+)\)$/) || [])[1] || "1");
     const v0Bg = Object.fromEntries(v0.tags.map((t) => [t.room, t.bg]));
     assert.ok(v0.tags.every((t) => t.op === "1" && !/room-ttl-(dim|sel)/.test(t.cls) && Math.abs(tagAlpha(t.bg) - 0.14) < 0.01), "默认标题全不透明且底色 alpha .14: " + JSON.stringify(v0.tags));
-    // 点 G 高亮区域 → 进入过滤视图: 只显示 G 的消息, DM 隐藏; 只加深 G 标题底色, DM 标题样式不变
+    // 点 G 高亮区域 → 进入过滤视图: 只显示 G 的消息, DM 隐藏; G 高亮底色在动效里渐隐到透明 (色条保留); 只加深 G 标题底色, DM 标题样式不变
     await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
+    const vG0 = await viewOf();
+    assert.ok(vG0.d.length && vG0.d.every((x) => x.disp === "none" && /hl-filter-off/.test(x.cls)), "选中 G: DM 消息被过滤隐藏: " + JSON.stringify(vG0.d[0]));
+    await pg.waitForTimeout(320);
     const vG = await viewOf();
-    assert.ok(vG.g.length && vG.g.every((x) => x.disp !== "none" && /hl-selected/.test(x.cls) && x.bg === gBg0), "选中 G: G 消息可见且底色不变(不加深): " + JSON.stringify(vG.g[0]));
-    assert.ok(vG.d.length && vG.d.every((x) => x.disp === "none" && /hl-filter-off/.test(x.cls)), "选中 G: DM 消息被过滤隐藏: " + JSON.stringify(vG.d[0]));
+    assert.ok(vG.g.length && vG.g.every((x) => x.disp !== "none" && /hl-selected/.test(x.cls) && alphaOf(x.bg) === 0), "选中 G: G 消息可见且高亮底色渐隐到透明: " + JSON.stringify(vG.g[0]));
     assert.ok(vG.off >= dmRows.length, "过滤隐藏的是其余消息块 (含 DM): " + JSON.stringify(vG));
     const tG = Object.fromEntries(vG.tags.map((t) => [t.room, t]));
     assert.ok(tG[G].op === "1" && /room-ttl-sel/.test(tG[G].cls) && tagAlpha(tG[G].bg) > tagAlpha(v0Bg[G]) + 0.1, "选中 G: 标题 G 底色加深 (alpha 更大): " + JSON.stringify(vG.tags));
     assert.ok(tG[DM].op === "1" && !/room-ttl-(dim|sel)/.test(tG[DM].cls) && tG[DM].bg === v0Bg[DM], "选中 G: 其他 room 标题底色/opacity 不变: " + JSON.stringify(vG.tags));
-    // 再点 G 一次 → 取消选中, 全部恢复
+    // 再点 G 一次 → 取消选中, 全部恢复 (高亮底色渐显回来)
     await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     const vOff = await viewOf();
     assert.ok(vOff.off === 0 && vOff.sel === 0 && vOff.g.every((x) => x.disp !== "none") && vOff.d.every((x) => x.disp !== "none"), "再点取消选中: 全部消息恢复可见: " + JSON.stringify(vOff));
     assert.ok(vOff.tags.every((t) => t.op === "1" && !/room-ttl-(dim|sel)/.test(t.cls) && t.bg === v0Bg[t.room]), "取消选中: 标题全部恢复默认底色/样式: " + JSON.stringify(vOff.tags));
-    // 多 room 切换: 取消后点 DM → 只显示 DM, 标题 G 变 0.5 / DM 不透明; 再点取消恢复
+    await pg.waitForTimeout(320);
+    const vOffBg = await viewOf();
+    assert.ok(vOffBg.g.every((x) => x.bg === gBg0) && vOffBg.d.every((x) => x.bg === dmBg0), "取消选中: 高亮底色渐显恢复原值: " + JSON.stringify([vOffBg.g[0], vOffBg.d[0]]));
+    // 多 room 切换: 取消后点 DM → 只显示 DM, 标题 DM 底色加深、G 样式不变; 再点取消恢复
     await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="bb000002.1"]');
+    await pg.waitForTimeout(320);
     const vD = await viewOf();
-    assert.ok(vD.d.every((x) => x.disp !== "none" && /hl-selected/.test(x.cls) && x.bg === dmBg0) && vD.g.every((x) => x.disp === "none" && /hl-filter-off/.test(x.cls)), "切换选中 DM: 只显示 DM 消息, 底色不变: " + JSON.stringify(vD));
+    assert.ok(vD.d.every((x) => x.disp !== "none" && /hl-selected/.test(x.cls) && alphaOf(x.bg) === 0) && vD.g.every((x) => x.disp === "none" && /hl-filter-off/.test(x.cls)), "切换选中 DM: 只显示 DM 消息, 底色渐隐到透明: " + JSON.stringify(vD));
     const tD = Object.fromEntries(vD.tags.map((t) => [t.room, t]));
     assert.ok(tD[DM].op === "1" && /room-ttl-sel/.test(tD[DM].cls) && tagAlpha(tD[DM].bg) > tagAlpha(v0Bg[DM]) + 0.1 && tD[G].op === "1" && !/room-ttl-(dim|sel)/.test(tD[G].cls) && tD[G].bg === v0Bg[G], "切换选中 DM: 标题 DM 底色加深, G 样式不变: " + JSON.stringify(vD.tags));
     await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="bb000002.1"]');
@@ -3217,19 +3224,32 @@ try {
       a.click();
       const newTop = a.getBoundingClientRect().top;
       const anims = document.getAnimations();
-      return { oldTop, newTop, oldG1, nAnim: anims.length, g1Anim: anims.some((x) => x.effect && x.effect.target === g1), scrollTop: document.querySelector("#thread").scrollTop };
+      return { oldTop, newTop, oldG1, nAnim: anims.length, g1Anim: anims.some((x) => x.effect && x.effect.target === g1),
+        bgTrans: anims.some((x) => x.effect && x.effect.target === a && /background-color/.test(x.transitionProperty || "")),
+        ghosts: document.querySelectorAll(".hl-ghost").length,
+        ghostAnim: anims.some((x) => x.effect && x.effect.target && x.effect.target.classList && x.effect.target.classList.contains("hl-ghost")),
+        bar: getComputedStyle(a).boxShadow, scrollTop: document.querySelector("#thread").scrollTop };
     });
     assert.ok(Math.abs(flipIn.newTop - flipIn.oldTop) < 1.5, "过滤时锚点 top 保持: " + JSON.stringify(flipIn));
     assert.ok(flipIn.nAnim > 0 && flipIn.g1Anim, "过滤时剩余块做 FLIP 动画: " + JSON.stringify(flipIn));
+    assert.ok(flipIn.bgTrans, "选中过滤时高亮底色走 background-color 过渡 (渐隐): " + JSON.stringify(flipIn));
+    assert.ok(flipIn.ghosts >= 2 && flipIn.ghostAnim, "被过滤隐藏的块有淡出层动画: " + JSON.stringify(flipIn));
+    assert.ok(/inset/.test(flipIn.bar) && /3px 0px 0px 0px/.test(flipIn.bar), "过滤过程中左侧色条保留: " + flipIn.bar);
+    await pgF.waitForFunction(() => document.querySelectorAll(".hl-ghost").length === 0, null, { timeout: 2000 });
     await pgF.waitForTimeout(320);
     const flipInAfter = await pgF.evaluate(() => {
       const inner = document.querySelector("#thread-in");
       const a = inner.querySelector('.rv-msg[data-id="flip000003.1"]');
       const g1 = inner.querySelector('.rv-msg[data-id="flip000001.1"]');
-      return { aTop: a.getBoundingClientRect().top, g1Top: g1.getBoundingClientRect().top, off: inner.querySelectorAll(":scope > .hl-filter-off").length };
+      const alpha = (c) => { const m = String(c).match(/rgba?\(([^)]+)\)/); if (!m) return 1; const p = m[1].split(","); return p.length === 4 ? parseFloat(p[3]) : 1; };
+      const cs = getComputedStyle(a);
+      return { aTop: a.getBoundingClientRect().top, g1Top: g1.getBoundingClientRect().top, off: inner.querySelectorAll(":scope > .hl-filter-off").length,
+        aAlpha: alpha(cs.backgroundColor), g1Alpha: alpha(getComputedStyle(g1).backgroundColor), bar: cs.boxShadow, ghosts: document.querySelectorAll(".hl-ghost").length };
     });
     assert.ok(Math.abs(flipInAfter.aTop - flipIn.oldTop) < 1.5, "过滤动画结束后锚点仍在原位: " + JSON.stringify([flipIn, flipInAfter]));
     assert.ok(flipInAfter.off >= 2 && Math.abs(flipInAfter.g1Top - flipIn.oldG1) > 1, "DM 隐藏 / G1 位置变化后动画落位: " + JSON.stringify([flipIn, flipInAfter]));
+    assert.ok(flipInAfter.aAlpha === 0 && flipInAfter.g1Alpha === 0 && /3px 0px 0px 0px/.test(flipInAfter.bar), "过滤结束后底色透明且色条仍在: " + JSON.stringify(flipInAfter));
+    assert.equal(flipInAfter.ghosts, 0, "淡出层动画结束后已清理: " + JSON.stringify(flipInAfter));
     // 再点取消过滤: 锚点 top 保持, 恢复动画存在, 全部块恢复
     const flipOut = await pgF.evaluate(() => {
       const inner = document.querySelector("#thread-in");
@@ -3243,7 +3263,14 @@ try {
     assert.ok(Math.abs(flipOut.newTop - flipOut.oldTop) < 1.5, "取消过滤时锚点 top 保持: " + JSON.stringify(flipOut));
     assert.ok(flipOut.nAnim > 0 && flipOut.off === 0, "取消过滤有恢复动画且全部块恢复: " + JSON.stringify(flipOut));
     await pgF.waitForTimeout(320);
-    // prefers-reduced-motion: 跳过动画, 但仍保持锚点位置
+    const flipOutBg = await pgF.evaluate(() => {
+      const a = document.querySelector('#thread-in .rv-msg[data-id="flip000003.1"]');
+      const g1 = document.querySelector('#thread-in .rv-msg[data-id="flip000001.1"]');
+      const alpha = (c) => { const m = String(c).match(/rgba?\(([^)]+)\)/); if (!m) return 1; const p = m[1].split(","); return p.length === 4 ? parseFloat(p[3]) : 1; };
+      return { a: alpha(getComputedStyle(a).backgroundColor), g1: alpha(getComputedStyle(g1).backgroundColor) };
+    });
+    assert.ok(Math.abs(flipOutBg.a - 0.05) < 0.005 && Math.abs(flipOutBg.g1 - 0.05) < 0.005, "取消过滤后高亮底色渐显回 .05: " + JSON.stringify(flipOutBg));
+    // prefers-reduced-motion: 跳过动画, 但仍保持锚点位置; 底色直接到位, 无淡出层
     await pgF.emulateMedia({ reducedMotion: "reduce" });
     const flipRed = await pgF.evaluate(() => {
       const inner = document.querySelector("#thread-in");
@@ -3251,12 +3278,16 @@ try {
       const oldTop = a.getBoundingClientRect().top;
       a.click();
       const newTop = a.getBoundingClientRect().top;
-      return { oldTop, newTop, nAnim: document.getAnimations().length };
+      const cs = getComputedStyle(a);
+      const alpha = (c) => { const m = String(c).match(/rgba?\(([^)]+)\)/); if (!m) return 1; const p = m[1].split(","); return p.length === 4 ? parseFloat(p[3]) : 1; };
+      return { oldTop, newTop, nAnim: document.getAnimations().length, bgAlpha: alpha(cs.backgroundColor), bar: cs.boxShadow, ghosts: document.querySelectorAll(".hl-ghost").length, off: inner.querySelectorAll(":scope > .hl-filter-off").length };
     });
     await pgF.waitForTimeout(50);
-    const flipRedAfter = await pgF.evaluate(() => document.getAnimations().length);
+    const flipRedAfter = await pgF.evaluate(() => ({ nAnim: document.getAnimations().length, ghosts: document.querySelectorAll(".hl-ghost").length }));
     assert.ok(Math.abs(flipRed.newTop - flipRed.oldTop) < 1.5, "reduced-motion 下仍保持锚点 top: " + JSON.stringify(flipRed));
-    assert.equal(flipRed.nAnim + flipRedAfter, 0, "reduced-motion 跳过 FLIP 动画: " + JSON.stringify([flipRed, flipRedAfter]));
+    assert.equal(flipRed.nAnim + flipRedAfter.nAnim, 0, "reduced-motion 跳过 FLIP 动画: " + JSON.stringify([flipRed, flipRedAfter]));
+    assert.ok(flipRed.bgAlpha === 0 && /3px 0px 0px 0px/.test(flipRed.bar), "reduced-motion 底色直接到位且色条保留: " + JSON.stringify(flipRed));
+    assert.ok(flipRed.ghosts === 0 && flipRedAfter.ghosts === 0, "reduced-motion 不建淡出层: " + JSON.stringify([flipRed, flipRedAfter]));
     await pgF.close();
     globalThis.__wizMsgs = undefined;
 
