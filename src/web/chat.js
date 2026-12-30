@@ -1902,9 +1902,10 @@
       attrs = ' data-room="' + esc(t.room) + '"' + (t.node && t.node.target ? ' data-role="' + esc(t.node.target) + '"' : '');
     } else {
       var node = t.node, nid = node ? node.target : '';
-      title = t.title || '(没有标题)';
-      av = '<span class="av mem" aria-hidden="true">' + esc(t.holder && t.holder.kind === 'human' ? '👤' : (node && node.label) || WZ.tierEmoji()) + '</span>';
       var rm = roomById(t.room), lastp = rm && rm.last ? rm.last.preview : '';
+      // 子会话 chat item 同样: 显式 room 名优先, 没起名才回落到 duty 标题。
+      title = (rm && rm.title) || t.title || '(没有标题)';
+      av = '<span class="av mem" aria-hidden="true">' + esc(t.holder && t.holder.kind === 'human' ? '👤' : (node && node.label) || WZ.tierEmoji()) + '</span>';
       // 成员行同一个读法: 「成员：标题」(标题 = 领主首次派给 ta 的那句话, 本来就是这件事的一句话; 点它开这件事所在的 room), 第二行只剩进展 / 结果, 不再带成员名。
       // 父 / 顶层行已经显示同一句 (同 room, 或产出同一句 room 最近消息预览) 时不重复抄 lastp:
       // 退回这条 duty 自己的摘要 / 状态 (过程摘要 dg → 自己的 blocker 状态词), 都没有就不显示第二行。
@@ -2442,18 +2443,19 @@
   var renameModal = null;
   var closeRenameModal = function () { if (renameModal) { renameModal.remove(); renameModal = null; } };
   // 改名成功后立即回写本地状态并重画 (不等下一次 /api/world: svr 整包构建要耗时, 30s 才推一次时更久):
-  // 否则顶栏 / 侧栏 / 右栏房间名片会停在旧名。S.roomTitles 是短时覆盖表 (20s): 在途的旧 world 回包
-  // 落下来时不让它把新名盖回去; 服务端回包确认同值或超时即清掉。
+  // 否则顶栏 / 侧栏 / 右栏房间名片会停在旧名。S.roomTitles 是短时覆盖表 (20s): 在途的旧 world / room 回包
+  // 落下来时不让它把新名盖回去; 只按 TTL 过期 (不能按「值相同」清: 同一个 W.rooms 对象会被本地改名改过,
+  // 下一拍 same 复用时会被误判成服务端确认而提前清掉覆盖)。
+  // 把一个 room 对象 (W.rooms 条目 / D.room / roomCache 快照) 的 title 对齐改名覆盖表。
+  var applyRoomTitleOverride = function (r) {
+    if (!r || !r.id || !S.roomTitles) return;
+    var x = S.roomTitles[r.id];
+    if (!x) return;
+    if (Date.now() - x.at > 20000) { delete S.roomTitles[r.id]; return; }
+    r.title = x.name;
+  };
   var applyRoomTitleOverrides = function () {
-    var ov = S.roomTitles;
-    if (!ov) return;
-    var now = Date.now();
-    (W.rooms || []).forEach(function (r) {
-      var x = r && ov[r.id];
-      if (!x) return;
-      if (now - x.at > 20000 || (r.title || '') === x.name) { delete ov[r.id]; return; }
-      r.title = x.name;
-    });
+    (W.rooms || []).forEach(applyRoomTitleOverride);
   };
   var setRoomTitleLocal = function (rid, name) {
     var cid = canonRoom(rid), at = Date.now(), title = name || '';
@@ -4577,6 +4579,7 @@
       return RETIRED_UID.test(m.name) ? Object.assign({}, m, { name: '已退役 · ' + m.name.slice(-4), gone: true }) : Object.assign({}, m, { name: safeName(m.name) });
     }); };
     if (r.room && r.room.members) r.room = Object.assign({}, r.room, { members: fixM(r.room.members) });
+    if (r.room) applyRoomTitleOverride(r.room);
     D.room = r.room; D.label = r.label || ''; D.members = fixM(r.members); D.duties = r.duties || []; D.roomGraph = r.graph || null; D.createdAt = r.createdAt || 0;
     D.verdicts = {}; (r.verdicts || []).forEach(function (v) { D.verdicts[v.msg] = v; });
     D.monitorRounds = r.monitorRounds || []; D.monitorShared = !!r.monitorShared;
@@ -4589,6 +4592,7 @@
   var roomCache = {}, roomCacheOrder = [];
   var cacheRoom = function (id, r) {
     if (!roomCache[id]) { roomCacheOrder.push(id); if (roomCacheOrder.length > 12) delete roomCache[roomCacheOrder.shift()]; }
+    if (r && r.room) applyRoomTitleOverride(r.room);
     roomCache[id] = r;
   };
   // 服务端一页只回最近的 limit 条: 新消息进来会把最老的几条挤出窗口。轮询时把上一份里被挤掉的

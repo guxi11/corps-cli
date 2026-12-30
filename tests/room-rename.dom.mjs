@@ -104,7 +104,7 @@ try {
   assert.match(before.ttl, /父房间/, "初始顶栏 = room 名 (不是摘要/子任务标题): " + JSON.stringify(before));
   assert.match(before.rb, /父房间/, "初始右栏房间名片 = room 名: " + JSON.stringify(before));
   assert.equal(before.top, "父房间", "侧栏顶层条目: 显式 room title 优先于 LLM 摘要: " + JSON.stringify(before));
-  assert.equal(before.kid, "子任务标题", "侧栏子条目标题 = duty 标题 (不是 room 名)");
+  assert.equal(before.kid, "旧名", "子会话 chat item: 显式 room 名优先于 duty 标题「子任务标题」: " + JSON.stringify(before));
 
   // 1) 改名父 room: 输入框大小写保留 + 顶栏/侧栏/房间名片立即更新 + 旧回包不覆盖
   await page.click("#rv-ttl-edit");
@@ -145,9 +145,11 @@ try {
   await page.waitForTimeout(150);
   const childAfter = await look();
   assert.match(childAfter.ttl, /alice：SHOW NEW RULES/, "子会话 chat detail 改名后顶栏立即显示新名: " + JSON.stringify(childAfter));
+  assert.equal(childAfter.kid, "SHOW NEW RULES", "子会话 chat item 立即采用新 room 名: " + JSON.stringify(childAfter));
   await page.waitForTimeout(1600);
   const childLater = await look();
   assert.match(childLater.ttl, /alice：SHOW NEW RULES/, "子会话新名不被滞后回包盖回: " + JSON.stringify(childLater));
+  assert.equal(childLater.kid, "SHOW NEW RULES", "子会话 chat item 新名不被滞后回包盖回: " + JSON.stringify(childLater));
 
   // 3) 嵌套子 room 的 room 视图 (点子行话题 .nm): 顶栏仍是 room 名, 不是子任务标题
   await page.click('.ci.kid[data-room="' + G + '"] .nm');
@@ -156,6 +158,20 @@ try {
   const childRoom = await look();
   assert.match(childRoom.ttl, /SHOW NEW RULES/, "子 room 视图顶栏 = room 名 (不被 duty 标题盖掉): " + JSON.stringify(childRoom));
   assert.match(childRoom.rb, /SHOW NEW RULES/, "子 room 视图右栏名片 = 新名: " + JSON.stringify(childRoom));
+
+  // 4) 清掉显式 room 名 (name=""): chat item 回落到原口径 (子会话 = duty 标题)
+  await page.click("#rv-ttl-edit");
+  await page.waitForSelector(".web-modal .wm-in");
+  await page.fill(".web-modal .wm-in", "");
+  await page.click(".web-modal .wm-ok");
+  await page.waitForFunction(() => !document.querySelector(".web-modal"), null, { timeout: 3000 });
+  assert.deepEqual(renames[2], { room: G, name: "" }, "清名提交空串");
+  await page.waitForTimeout(150);
+  const cleared = await look();
+  assert.equal(cleared.kid, "子任务标题", "清掉显式 room 名后子会话 chat item 回退 duty 标题: " + JSON.stringify(cleared));
+  await page.waitForTimeout(1600);
+  const clearedLater = await look();
+  assert.equal(clearedLater.kid, "子任务标题", "清名后滞后旧回包不把 room 名盖回来: " + JSON.stringify(clearedLater));
   assert.deepEqual(errs, [], "页面无脚本错误");
 } finally {
   await browser.close();
