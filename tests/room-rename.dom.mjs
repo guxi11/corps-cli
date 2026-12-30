@@ -1,7 +1,8 @@
-// rolepage 改名弹框 DOM 回归:
-//   - 输入框不是登录码样式 (不能 text-transform:uppercase 把实际 value 变大小写/看着像没生效);
-//   - 保存成功后顶栏与右栏房间名片立即显示新名 (不等 /api/world 回来);
-//   - 在途/滞后的旧 /api/world 与 /api/room 回包 (仍带旧名) 不会把刚改的新名盖回去。
+// rolepage 改名弹框 / 显示 DOM 回归:
+//   - 输入框不是登录码样式 (不能 text-transform:uppercase 把实际 value 变大小写);
+//   - 保存成功后顶栏、侧栏条目与右栏房间名片立即显示新名 (不等 /api/world 回来);
+//   - 在途/滞后的旧 /api/world 与 /api/room 回包 (仍带旧名) 不会把刚改的新名盖回去;
+//   - room 视图顶栏显示 room 名 (不被选中 duty 的标题盖掉); 显式 title 优先于 LLM 摘要。
 // 起本地 http 服务 (最小 fixture + 真实 web/chat.js), 不碰线上 daemon / svr。
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -28,29 +29,35 @@ const SHELL = readFileSync(join(root, "tests", "fixture-room-graph.html"), "utf8
 const APP = execFileSync(process.execPath, ["--import", "tsx", "-e", 'import { chatScript } from "./src/shared/chat-render.ts"; process.stdout.write(chatScript().body);'], { cwd: root, encoding: "utf8", maxBuffer: 16 << 20 });
 
 const A = "w" + "1".padStart(12, "0");
-const G = "chat:wrG";
+const P = "chat:wrP", G = "chat:wrG";
 const T0 = Date.now() - 60_000;
-const roomFact = {
-  id: G, kind: "group", transport: "wecom", kindLabel: "企微群", kindShort: "群", title: "旧名", bound: true,
-  host: { kind: "wizard", id: A }, members: [{ who: { kind: "wizard", id: A }, name: "alice", via: "founder", since: 1, ord: 1, host: true }],
-  openDuties: 0, last: { seq: 1, at: T0 + 1000 },
+const member = { who: { kind: "wizard", id: A }, name: "alice", via: "founder", since: 1, ord: 1, host: true };
+const ROOM_DEFS = {
+  [P]: { id: P, kind: "group", transport: "wecom", kindLabel: "企微群", kindShort: "群", title: "父房间", summary: "旧摘要", bound: true, host: { kind: "wizard", id: A }, members: [member], openDuties: 0, last: { seq: 1, at: T0 + 1000 } },
+  [G]: { id: G, kind: "group", transport: "wecom", kindLabel: "企微群", kindShort: "群", title: "旧名", bound: true, host: { kind: "wizard", id: A }, members: [member], openDuties: 0, last: { seq: 1, at: T0 + 1000 } },
 };
 const world = () => ({
-  ok: true, at: Date.now(), base: G, self: "chat:wrG#guide", rooms: [roomFact], uidTargets: { [A]: "chat:wrG#guide" },
+  ok: true, at: Date.now(), base: G, self: "chat:wrG#guide", rooms: [ROOM_DEFS[P], ROOM_DEFS[G]], uidTargets: { [A]: "chat:wrG#guide" },
   nodes: [{ target: "chat:wrG#guide", kind: "wizard", uid: A, name: "alice", label: "alice", base: G, tag: "guide", chat: "群", cwd: "/w", busy: false, alive: true, lastTs: T0 + 1000, rels: [] }],
   plans: [], schedules: [], chatNames: { [G]: "群" }, names: { [A]: "alice" }, humanNames: {}, degraded: false,
 });
-const roomResp = () => ({
-  ok: true, at: Date.now(), room: roomFact, label: "旧名",
-  members: [{ id: A, kind: "wizard", name: "alice", label: "alice", via: "founder", ord: 1, since: 1, host: true }],
-  duties: [], createdAt: T0, msgs: [], total: 0,
-});
+const roomResp = (id) => {
+  const rf = ROOM_DEFS[id] || ROOM_DEFS[G];
+  return {
+    ok: true, at: Date.now(), room: rf, label: rf.title,
+    members: [{ id: A, kind: "wizard", name: "alice", label: "alice", via: "founder", ord: 1, since: 1, host: true }],
+    duties: [], createdAt: T0, msgs: [], total: 0,
+  };
+};
 const wizardOf = (role, card) => ({
   ok: true, at: Date.now(), role: { id: "chat:wrG#guide", kind: "wizard", name: "alice", label: "alice", description: "host", cwd: "/w", model: "m", bornAt: 1, chat: "群", clones: [], spawns: [], forkedFrom: "", alive: true, busy: false, runningUntil: 0 },
   uid: A, ledger: true, sessions: [], session: "all", plans: [], schedules: [], charter: null,
-  ...(card ? {} : { all: false, msgs: [], total: 0, rooms: [roomFact] }),
+  ...(card ? {} : { all: false, msgs: [], total: 0, rooms: [ROOM_DEFS[P], ROOM_DEFS[G]] }),
 });
-let renameBody = null;
+const node = (card, children = []) => ({ card, children, summary: card.blocker, descendants: children.length, closed: 0 });
+const card = (key, room, title) => ({ key, msg: key, room, holder: { kind: "wizard", id: A }, holderName: "alice", title, openedAt: T0, blocker: "running" });
+const TREE = [node(card("root", P, "父任务"), [node(card("child", G, "子任务标题"))])];
+const renames = [];
 const server = createServer((req, res) => {
   const u = new URL(req.url || "/", "http://x");
   const send = (type, body) => { res.statusCode = 200; res.setHeader("content-type", type); res.end(body); };
@@ -58,14 +65,14 @@ const server = createServer((req, res) => {
   if (u.pathname === "/role") return send("text/html; charset=utf-8", SHELL);
   if (u.pathname === "/chat/app.js") return send("text/javascript", APP);
   if (u.pathname === "/api/world") return json(world());
-  if (u.pathname === "/api/room") return json(roomResp());
+  if (u.pathname === "/api/room") return json(roomResp(u.searchParams.get("room") || ""));
   if (u.pathname === "/api/wizard") return json(wizardOf(u.searchParams.get("role") || "", u.searchParams.get("card") === "1"));
-  if (u.pathname === "/api/duties") return json({ ok: true, tree: { roots: [], total: 0 }, columns: [], loaded: 0, archived: 0 });
-  if (u.pathname === "/api/web/me") return json({ ok: true, who: { id: "U1", name: "张三", transport: "wecom" }, rooms: [G], anyAgent: true, perMinute: 20 });
+  if (u.pathname === "/api/duties") return json({ ok: true, tree: { roots: TREE, total: 1 }, columns: [], loaded: 0, archived: 0 });
+  if (u.pathname === "/api/web/me") return json({ ok: true, who: { id: "U1", name: "张三", transport: "wecom" }, rooms: [P, G], anyAgent: true, perMinute: 20 });
   if (u.pathname === "/api/web/seen") return json({ ok: true, seen: {} });
   if (u.pathname === "/api/web/room/rename" && req.method === "POST") {
     let raw = ""; req.on("data", (c) => { raw += c; });
-    req.on("end", () => { renameBody = JSON.parse(raw || "{}"); json({ ok: true, room: renameBody.room, name: renameBody.name, changed: true, messageId: "z.1" }); });
+    req.on("end", () => { const b = JSON.parse(raw || "{}"); renames.push(b); json({ ok: true, room: b.room, name: b.name, changed: true, messageId: "z." + renames.length }); });
     return;
   }
   if (u.pathname === "/api/steps") return json({ ok: true, turn: "", line: "", live: false, steps: [] });
@@ -84,17 +91,22 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errs = [];
   page.on("pageerror", (e) => errs.push(String(e)));
-  await page.goto(base + "/role?id=t-ticket&role=chat%3AwrG%23guide&room=" + encodeURIComponent(G), { waitUntil: "domcontentloaded" });
+  await page.goto(base + "/role?id=t-ticket&role=chat%3AwrG%23guide&room=" + encodeURIComponent(P), { waitUntil: "domcontentloaded" });
   await page.waitForSelector(".rv-ttl", { timeout: 10000 });
   await page.waitForTimeout(300);
-  const look = () => page.evaluate(() => ({
+  const look = () => page.evaluate(([p, g]) => ({
     ttl: (document.querySelector(".rv-ttl") || {}).innerText || "",
     rb: (document.querySelector(".rb-roomid .nm") || {}).innerText || "",
-  }));
+    top: ((document.querySelector('.ci.top[data-room="' + p + '"] .nm') || {}).innerText || "").trim(),
+    kid: ((document.querySelector('.ci.kid[data-room="' + g + '"] .nm') || {}).innerText || "").trim(),
+  }), [P, G]);
   const before = await look();
-  assert.match(before.ttl, /旧名/, "初始顶栏显示旧名: " + JSON.stringify(before));
-  assert.match(before.rb, /旧名/, "初始右栏房间名片显示旧名: " + JSON.stringify(before));
+  assert.match(before.ttl, /父房间/, "初始顶栏 = room 名 (不是摘要/子任务标题): " + JSON.stringify(before));
+  assert.match(before.rb, /父房间/, "初始右栏房间名片 = room 名: " + JSON.stringify(before));
+  assert.equal(before.top, "父房间", "侧栏顶层条目: 显式 room title 优先于 LLM 摘要: " + JSON.stringify(before));
+  assert.equal(before.kid, "子任务标题", "侧栏子条目标题 = duty 标题 (不是 room 名)");
 
+  // 1) 改名父 room: 输入框大小写保留 + 顶栏/侧栏/房间名片立即更新 + 旧回包不覆盖
   await page.click("#rv-ttl-edit");
   await page.waitForSelector(".web-modal .wm-in");
   const input = await page.evaluate(() => {
@@ -103,22 +115,39 @@ try {
   });
   assert.equal(input.transform, "none", "改名输入框不能 text-transform:uppercase (显示大写、实际值小写)");
   assert.equal(input.ls, "normal", "改名输入框不能带登录码的 letter-spacing");
+  await page.fill(".web-modal .wm-in", "New Parent Name");
+  await page.click(".web-modal .wm-ok");
+  await page.waitForFunction(() => !document.querySelector(".web-modal"), null, { timeout: 3000 });
+  assert.deepEqual(renames[0], { room: P, name: "New Parent Name" }, "提交值大小写保持原样");
+  await page.waitForTimeout(150);
+  const after = await look();
+  assert.match(after.ttl, /New Parent Name/, "保存后顶栏立即显示新名: " + JSON.stringify(after));
+  assert.match(after.rb, /New Parent Name/, "保存后右栏房间名片立即显示新名: " + JSON.stringify(after));
+  assert.equal(after.top, "New Parent Name", "保存后侧栏条目立即显示新名: " + JSON.stringify(after));
+  await page.waitForTimeout(1600);
+  const later = await look();
+  assert.match(later.ttl, /New Parent Name/, "旧 world 回包不覆盖新名 (顶栏): " + JSON.stringify(later));
+  assert.match(later.rb, /New Parent Name/, "旧 world 回包不覆盖新名 (右栏名片): " + JSON.stringify(later));
+  assert.equal(later.top, "New Parent Name", "旧 world 回包不覆盖新名 (侧栏): " + JSON.stringify(later));
+
+  // 2) 嵌套子 room: 从侧栏子行点开 room 视图 (选中项是子 duty) → 顶栏仍是 room 名, 不是子任务标题; 改名同样立刻生效
+  await page.click('.ci.kid[data-room="' + G + '"] .nm');
+  await page.waitForFunction(() => /旧名/.test((document.querySelector(".rv-ttl") || {}).innerText || ""), null, { timeout: 5000 });
+  const childRoom = await look();
+  assert.match(childRoom.ttl, /旧名/, "room 视图顶栏 = room 名 (不被选中 duty 标题「子任务标题」盖掉): " + JSON.stringify(childRoom));
+  await page.click("#rv-ttl-edit");
+  await page.waitForSelector(".web-modal .wm-in");
   await page.fill(".web-modal .wm-in", "SHOW NEW RULES");
   await page.click(".web-modal .wm-ok");
-  await page.waitForFunction(() => !!document.querySelector(".web-modal") === false, null, { timeout: 3000 });
-  assert.deepEqual(renameBody, { room: G, name: "SHOW NEW RULES" }, "提交值大小写保持原样");
-
-  // 不等 /api/world 回来, 本地立即更新顶栏 + 右栏房间名片
-  await page.waitForTimeout(100);
-  const after = await look();
-  assert.match(after.ttl, /SHOW NEW RULES/, "保存后顶栏立即显示新名: " + JSON.stringify(after));
-  assert.match(after.rb, /SHOW NEW RULES/, "保存后右栏房间名片立即显示新名: " + JSON.stringify(after));
-
-  // 在途 / 滞后的旧 world/room 回包 (仍带旧名) 回来之后也不能被盖回去
-  await page.waitForTimeout(1800);
-  const later = await look();
-  assert.match(later.ttl, /SHOW NEW RULES/, "旧 world 回包不覆盖新名 (顶栏): " + JSON.stringify(later));
-  assert.match(later.rb, /SHOW NEW RULES/, "旧 world 回包不覆盖新名 (右栏名片): " + JSON.stringify(later));
+  await page.waitForFunction(() => !document.querySelector(".web-modal"), null, { timeout: 3000 });
+  assert.deepEqual(renames[1], { room: G, name: "SHOW NEW RULES" });
+  await page.waitForTimeout(150);
+  const childAfter = await look();
+  assert.match(childAfter.ttl, /SHOW NEW RULES/, "嵌套子 room 改名后顶栏立即显示新名: " + JSON.stringify(childAfter));
+  assert.match(childAfter.rb, /SHOW NEW RULES/, "嵌套子 room 改名后右栏名片立即显示新名: " + JSON.stringify(childAfter));
+  await page.waitForTimeout(1600);
+  const childLater = await look();
+  assert.match(childLater.ttl, /SHOW NEW RULES/, "嵌套子 room 新名不被滞后回包盖回: " + JSON.stringify(childLater));
   assert.deepEqual(errs, [], "页面无脚本错误");
 } finally {
   await browser.close();

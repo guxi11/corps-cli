@@ -1889,7 +1889,8 @@
       av = terrAvatar(terr, col);
       // title = 「成员：话题」: 成员 = 点这行默认看的那位 (领主的分身, 普通文本色), 话题 = room 的一句话摘要 (daemon 侧 LLM 生成并缓存; 没有 / 失败 = 回落 room 标题)。
       // 点整行 = 看这位成员, 点话题部分 = 开这个 room (bindRoomItem 认 data-pick="room"); 没有成员的 room 只有话题, 点哪都是 room。
-      title = (r && (r.summary || '').trim()) || roomName;
+      // 显式起过名的 room 用名字 (改名后侧栏要立刻看得见新名); 没显式 title 才用 LLM 摘要话题, 再回落 roomName。
+      title = (r && r.title) ? roomName : ((r && (r.summary || '').trim()) || roomName);
       memName = t.node ? lordName : '';
       land = t.node ? '<span class="ci-mem" title="' + esc('成员 ' + lordName + ' · 领地 ' + terr) + '">' + esc(lordName) + '</span><span class="ci-sep">：</span>' : '';
       // 第二行 = 最近一句的正文, 不再带说话人 (说话人是谁看成员名 / 点进去看)。
@@ -2345,7 +2346,9 @@
   };
   var detailTitle = function (plain, roomOnly) {
     var it = selectedListItem();
-    var html = it ? itemTitleHTML(it, roomOnly) : plain;
+    // room 视图: 顶栏就是那个 room 的显示名 (选中条目的「话题」是成员 / duty 的标题, 不能盖掉 room 名,
+    // 否则改了 room 名顶栏看着没变); 成员视图仍用「成员：话题」。
+    var html = it && !(D.mode === 'room' && roomOnly) ? itemTitleHTML(it, roomOnly) : plain;
     var rid = renameRoomId();
     return rid ? html + roomEditBtn(rid) : html;
   };
