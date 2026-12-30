@@ -648,6 +648,12 @@ export interface MonitorRoundFact {
   re?: string;
   /** 缺省 = 还没判。 */
   verdict?: MonitorVerdictFact;
+  /** monitor 这一轮实际收到的唤醒注入原文 (turn.userQuery: 含同批未读窗口里更早的消息 / 触发 / 更早提示)。 */
+  wakeInput?: string;
+  /** monitor 这一轮额外读到的上下文 (room_read / read_channel / wizard_roster 的实际回包)。 */
+  extraInputs?: Array<{ tool: string; args?: string; text: string }>;
+  /** 对应的 monitor turn id (取证用)。 */
+  turnId?: string;
 }
 const MONITOR_RECHECK_MSG_RE = /人话 (\S+) 还没有你的判决/;
 

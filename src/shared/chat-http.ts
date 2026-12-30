@@ -37,7 +37,7 @@ import { memberLabel } from "./room-label.js";
 import { isTurn, turnDone } from "./chat-view.js";
 import { buildWorld, EMPTY_FACTS, withChatNameFallback, withData, type WorldFacts } from "./world.js";
 import { factsDigest } from "./facts-stable.js";
-import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, monitorRounds, verdictFacts, type ChannelOf, lastSaidAt, memberNotes, roomCreatedAt, toRoomMsg, whoRef, wizardMessages, wokeRows, type RoomFact, type RoomMsg } from "./room-view.js";
+import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, monitorRounds, verdictFacts, type ChannelOf, lastSaidAt, memberNotes, roomCreatedAt, toRoomMsg, whoRef, wizardMessages, wokeRows, type MonitorRoundFact, type RoomFact, type RoomMsg } from "./room-view.js";
 import { hasMonitor, roomHash, unnamedWizard, unreadCount, whoKey, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
 import { scopeFacts, scopeStates, viewScope, visibleTurnIds, type ViewScope } from "./view-scope.js";
 import { channelOf, makeDirectory, roleInfo, roleStats, sessionsOf, spanKey, type SessionSpan } from "./role-view.js";
@@ -564,20 +564,75 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         }))(turnReader(listRecent(ticket), f)),
         // 感知判决 (perceive op): 非空判决全量给, 前端按 msg id 挂在人话行上 (成员读侧 room_read 不出)。
         verdicts: all.flatMap((x) => verdictFacts(x, n)),
-        // monitor 判断 detail (只读): 每轮输入 (人话 / 触发) 与判决 (判给谁 / 判不回应 / 未判) —— 全来自账本。
+        // monitor 判断 detail (只读): 每轮输入 (人话 / 触发) 与判决 (判给谁 / 判不回应 / 未判) —— 账本事实 + monitor turn 的实际注入原文/额外读取。
+        // wakeInput = monitor 这一轮 turn 的 userQuery 原文 (唤醒泵的完整未读窗口: 同批更早的消息 / 触发 / 更早提示),
+        // extraInputs = 这一轮通过 room_read / read_channel / wizard_roster 读到的实际回包 (它看到但不在唤醒原文里的上下文)。
         // 本 room 没有自己的 monitor (频道共享 monitor 懒建时个别 topic room 可能未 join) 时, 回该频道共享 monitor 的记录 (带 roomLabel 出处)。
         ...(() => {
-          const rounds0 = monitorRounds(s, n);
-          const chRef = chFrom(f)(s.id);
-          if (rounds0.length || hasMonitor(s) || !chRef) return { monitorRounds: rounds0 };
           const chOf = chFrom(f);
-          const seen = new Set<string>();
-          const agg = [];
-          for (const x of statesNow(ticket)) {
-            if (x.id === s.id || chOf(x.id)?.channel !== chRef.channel) continue;
-            for (const rr of monitorRounds(x, n)) if (!seen.has(rr.id)) { seen.add(rr.id); agg.push(rr); }
+          const chRef = chOf(s.id);
+          let rounds: MonitorRoundFact[] = monitorRounds(s, n);
+          let monitorShared = false;
+          let monStates: RoomState[] = hasMonitor(s) ? [s] : [];
+          if (!rounds.length && !hasMonitor(s) && chRef) {
+            monStates = statesNow(ticket).filter((x) => x.id !== s.id && chOf(x.id)?.channel === chRef.channel && hasMonitor(x));
+            const seen = new Set<string>();
+            const agg: MonitorRoundFact[] = [];
+            for (const x of monStates) for (const rr of monitorRounds(x, n)) if (!seen.has(rr.id)) { seen.add(rr.id); agg.push(rr); }
+            if (agg.length) { rounds = agg.sort((a, b) => a.at - b.at); monitorShared = true; }
           }
-          return agg.length ? { monitorRounds: agg.sort((a, b) => a.at - b.at), monitorShared: true } : { monitorRounds: rounds0 };
+          if (!rounds.length) return { monitorRounds: rounds, ...(monitorShared ? { monitorShared: true } : {}) };
+          const uids = new Set<string>();
+          for (const x of monStates) for (const m of x.members.values()) if (m.role === "monitor" && m.who.kind === "wizard") uids.add(m.who.id);
+          const targets = new Set<string>();
+          for (const wz of f.wizards) if (wz.uid && uids.has(wz.uid)) targets.add(wz.target);
+          type Extra = { tool: string; args?: string; text: string };
+          type Rec = { wakeInput: string; extraInputs: Extra[]; turnId: string };
+          const byRe = new Map<string, Rec>();
+          const norm = (x: string): string => String(x || "").trim().replace(/^#/, "");
+          const shortTool = (x: unknown): string => String(x || "").replace(/^.*__/, "");
+          const readTools = new Set(["room_read", "read_channel", "wizard_roster"]);
+          if (targets.size) {
+            for (const rec of listRecent(ticket)) {
+              if (!isTurn(rec) || !rec.target || !targets.has(rec.target)) continue;
+              const results = new Map<string, string>();
+              for (const it of rec.items ?? []) if (it.t === "tool_result") results.set(it.toolUseId, it.body);
+              const activates: string[] = [];
+              const extraInputs: Extra[] = [];
+              for (const it of rec.items ?? []) {
+                if (it.t !== "tool_use") continue;
+                const tool = shortTool(it.toolName);
+                if (tool === "room_activate") {
+                  const inp = it.toolInput as { re?: unknown } | null;
+                  const re = inp && typeof inp === "object" && typeof inp.re === "string" ? norm(inp.re) : "";
+                  if (re) activates.push(re);
+                } else if (readTools.has(tool)) {
+                  const body = results.get(it.toolUseId);
+                  if (body === undefined) continue;
+                  let args = "";
+                  try { args = it.toolInput === undefined ? "" : JSON.stringify(it.toolInput); } catch { args = String(it.toolInput); }
+                  extraInputs.push({ tool, ...(args ? { args } : {}), text: body });
+                }
+              }
+              if (!activates.length || !rec.userQuery) continue;
+              const fact: Rec = { wakeInput: rec.userQuery, extraInputs, turnId: rec.id };
+              for (const re of activates) if (!byRe.has(re)) byRe.set(re, fact);
+            }
+          }
+          const enriched = rounds.map((rr) => {
+            const rec = byRe.get(norm(rr.re || rr.id)) || byRe.get(norm(rr.id));
+            return rec ? { ...rr, wakeInput: rec.wakeInput, ...(rec.extraInputs.length ? { extraInputs: rec.extraInputs } : {}), turnId: rec.turnId } : rr;
+          });
+          // 同一 room 里被后续判决轮的唤醒窗口顺带读过、但从没单独判决的早期人话行不是独立「轮」: 它已经如实出现在后续轮的 wakeInput 里, 不单列成永远 pending 的卡。
+          const laterJudged = new Set<string>();
+          const keep = new Array<boolean>(enriched.length).fill(true);
+          for (let i = enriched.length - 1; i >= 0; i--) {
+            const rr = enriched[i]!; const key = rr.room || s.id;
+            if (rr.verdict) laterJudged.add(key);
+            else if (laterJudged.has(key)) keep[i] = false;
+          }
+          const finalRounds = enriched.filter((_, i) => keep[i]);
+          return { monitorRounds: finalRounds, ...(monitorShared ? { monitorShared: true } : {}) };
         })(),
         // 成员进出 (系统通知): 全量给 (一个 room 的进出再多也是几十条), 前端按 at 插进已加载那一段消息里。
         notes: memberNotes(s, n),
