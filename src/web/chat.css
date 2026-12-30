@@ -1123,15 +1123,18 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-msg.wb.st-err .rv-bub { background: var(--st-bad-bg); box-shadow: inset 3px 0 0 var(--st-bad) }
 
 /* 交代消息: 用普通 .rv-bub 气泡 (底色 / 圆角 / 内边距 / 左右对齐都随普通消息); 顶部状态词 + 被引用的派活行 (quote chip 样式) + 用时, 无卡片边框与分隔线。 */
-.rv-hbar { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-width: 0; margin: 0 0 6px; padding: 0; border: 0; background: none; color: var(--ink); font-size: var(--fs-sub); line-height: 1.5; text-align: left; cursor: pointer }
-.rv-hbar:hover .rv-ht { color: var(--accent) }
-.rv-hbar:hover .rv-hh { background: #00000012 }
+.rv-hbar { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-width: 0; margin: 0 0 6px; padding: 0; color: var(--ink); font-size: var(--fs-sub); line-height: 1.5; text-align: left }
 .rv-hbar .du-wd { gap: 3px; padding: 1px 8px 1px 6px; border-radius: 999px; background: var(--ink); box-shadow: none; color: #fff; font-size: 11px; line-height: 17px; white-space: nowrap }
+.rv-hbar .du-wd.dt-jump { border: 0; cursor: pointer; font-family: inherit }
+.rv-hbar .du-wd.dt-jump:hover, .rv-hbar .du-wd.dt-jump:focus-visible { filter: brightness(.95); text-decoration: underline }
 .rv-hbar .du-wd.st-ok { background: var(--st-ok); color: #fff }
 .rv-hbar .du-wd.st-off, .rv-hbar .du-wd.st-passed { background: var(--st-off); color: #fff }
 .rv-hbar .du-wd .du-w { font-weight: 600 }
 .rv-hbar b { flex: none; font-weight: 600 }
-.rv-hbar .rv-hh { flex: 0 1 auto; display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 2px 8px; border-radius: 5px; background: #0000000a; border-left: 2px solid var(--line) }
+.rv-hbar .rv-hh { flex: 0 1 auto; display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 2px 8px; border: 0; border-left: 2px solid var(--line); border-radius: 5px; background: #0000000a; font: inherit; text-align: left }
+.rv-hbar .rv-hh.dt-jump { cursor: pointer }
+.rv-hbar .rv-hh.dt-jump:hover, .rv-hbar .rv-hh.dt-jump:focus-visible { background: #00000012 }
+.rv-hbar .rv-hh.dt-jump:hover .rv-ht, .rv-hbar .rv-hh.dt-jump:focus-visible .rv-ht { color: var(--accent); text-decoration: underline; text-underline-offset: 2px }
 .rv-hbar .rv-hh::before { content: '↩'; flex: none; color: var(--faint); font-size: 11px }
 .rv-hbar .rv-ht { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute); font-size: var(--fs-meta); font-weight: 400 }
 .rv-hbar .rv-hw { flex: none; color: var(--mute); white-space: nowrap; font-size: var(--fs-meta) }

@@ -826,7 +826,9 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       const streamBase = withNotes(wizardStream(records, role, dir, now, {
         span,
         msgs: streamMsgs,
-        woke: uid ? wokeRows(states, uid, since, n).map(wire) : [],
+        // 唤醒它的那几行也要过 wire + deco: 否则时间轴里的「领到 duty 的消息」(人的派活/提问行)
+        // 缺 duties/closed 标, 既没有状态徽章也没有跳到交付行的可点入口 (room 视图有, wizard 视图没有)。
+        woke: uid ? wokeRows(states, uid, since, n).map(wire).map(linked) : [],
         roomLabel: n.roomLabel,
         roomByHash,
         chatLabel: roomShortOf(f),

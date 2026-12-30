@@ -1752,6 +1752,18 @@ try {
     assert.ok(hcard.ok.wdBg === "rgb(26, 127, 75)" && hcard.ok.wdFg === "rgb(255, 255, 255)" && /已交代/.test(hcard.ok.wd), "已交代 badge: 深绿底白字: " + JSON.stringify(hcard.ok));
     assert.ok(hcard.ok.ratio >= 4.5, "已交代 badge 文字对比度 >= 4.5: " + hcard.ok.ratio.toFixed(2));
     assert.ok(hcard.passed.wdBg === "rgb(107, 116, 128)" && hcard.passed.wdFg === "rgb(255, 255, 255)" && hcard.passed.ratio >= 4.5, "passed/取消 badge 同规: 深灰底白字, 对比度 >= 4.5: " + JSON.stringify(hcard.passed));
+    // 交代卡头: 状态徽章与引文 chip 各自是可点的反推钮 (chip 跳回被引用的派活行); 旧数据无 ask 时在前端退回静态 span (见 chat.js 分支)。
+    const hbar = await pg.evaluate(() => {
+      const bar = document.querySelector('.rv-msg[data-id="aa000001.4"] .rv-hbar');
+      const wd = bar.querySelector(".du-wd"), hh = bar.querySelector(".rv-hh");
+      return { barTag: bar.tagName, wdTag: wd.tagName, wdQid: wd.getAttribute("data-qid"), hhTag: hh.tagName, hhQid: hh.getAttribute("data-qid"), hhQroom: hh.getAttribute("data-qroom"), hhTitle: hh.title };
+    });
+    assert.ok(hbar.barTag === "DIV" && hbar.wdTag === "BUTTON" && hbar.hhTag === "BUTTON" && hbar.hhQid === "aa000001.3" && hbar.wdQid === "aa000001.3" && /点击跳回被引用的原消息/.test(hbar.hhTitle), "交代卡头: 引文 chip 是独立的可点反推钮 (带 data-qid / hover 提示): " + JSON.stringify(hbar));
+    await pg.click('.rv-msg[data-id="aa000001.4"] .rv-hbar .rv-hh');
+    await pg.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.3"]').classList.contains("hit"), null, { timeout: 3000 });
+    await pg.evaluate(() => document.querySelector('.rv-msg[data-id="aa000001.3"]').classList.remove("hit"));
+    await pg.click('.rv-msg[data-id="aa000001.4"] .rv-hbar .du-wd');
+    await pg.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.3"]').classList.contains("hit"), null, { timeout: 3000 });
     const listWait = await pg.evaluate((g) => { const ci = [...document.querySelectorAll(".rv-list .ci")].find((c) => c.getAttribute("data-room") === g); const p = ci && ci.querySelector('.du-pill[data-du="wait"] .du-w'); return p ? p.textContent : ""; }, G);
     assert.equal(listWait, "等你", "列表行的「等你」与事项卡同一个词: " + listWait);
     // ④ 轮询不动 DOM: 打标 + 展开名片, 过一次 4s / 6s 轮询后标还在、展开还在。
