@@ -62,6 +62,7 @@ import { foldWebPairs, mergedHistory } from "./web-pair.js";
 import { STALE_MS } from "./duty-tree.js";
 import { chatScript, chatStyles, chatVendor, renderChatPage } from "./chat-render.js";
 import type { Asset } from "./web-assets.js";
+import { redactedStore, redactTl } from "./redact.js";
 import type { DetailRecord, DetailStore, MarkDetailRecord, TurnDetailRecord } from "./detail-store.js";
 import type { SeenLog } from "./seen-log.js";
 import { isParBucket, isWin, parBucketOk, type WinName } from "./stats.js";
@@ -368,7 +369,10 @@ const ledgerIndex = (states: readonly RoomState[]): Ledger => {
   };
 };
 
-export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider, _seen?: SeenLog, rooms?: RoomReader, channelResolver?: ChannelOf, stats?: StatsReader, transcripts?: TranscriptReader, access?: ViewAccess, meReader?: MeReader): ChatRoutes => {
+export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvider, _seen?: SeenLog, rooms?: RoomReader, channelResolver?: ChannelOf, stats?: StatsReader, transcripts?: TranscriptReader, access?: ViewAccess, meReader?: MeReader): ChatRoutes => {
+  // 出门唯一入口: 此后 store.get / list 读到的 turn 记录, 工具 input / result 都已脱敏 (副本, 原记录不动) ——
+  // /api/steps · /api/turn · 过程摘要 · 实时「正在」· 客户端渲染都从这里读, 不会有一路漏过。
+  const store = redactedStore(rawStore);
   // room 账本在手边 (daemon / 同机 svr) 就以账本为准重建 rooms —— 推送快照只补认表,
   // 不然 daemon 没重启时这里会一直是旧的一份 (比如人节点缺失)。
   const liveRooms = (t: Ticket): RoomReader | undefined =>
@@ -1067,11 +1071,11 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         if (at !== undefined) {
           const item = itemAt(src, at, num("i") ?? 0);
           if (!item) { json(res, 404, { ok: false, error: "这一项已读不到" }); return; }
-          json(res, 200, { ok: true, item });
+          json(res, 200, { ok: true, item: redactTl(item) });
           return;
         }
         const page = pageBefore(src, num("before"), Math.min(Math.max(num("limit") ?? 60, 1), 200));
-        json(res, 200, { ok: true, available: true, role, sessions: picks, sid: pick.sid, ...page });
+        json(res, 200, { ok: true, available: true, role, sessions: picks, sid: pick.sid, ...page, items: page.items.map(redactTl) });
       } catch (e) { json(res, 500, { ok: false, error: String((e as Error)?.message ?? e) }); }
     }).catch((e: unknown) => { if (!res.headersSent) json(res, 500, { ok: false, error: String((e as Error)?.message ?? e) }); });
   });

@@ -1,7 +1,7 @@
 // Pure HTML rendering for detail records — no IO, no state. Consumed by daemon's
 // local /detail handler and the standalone svr binary. Any UI change here 自动
 // 让两端保持同款外观。
-import { redactText, redactView } from "./redact.js";
+import { redactRecord, redactText, redactView } from "./redact.js";
 import { structuredPatch, parsePatch, type StructuredPatchHunk } from "diff";
 import { highlightCode, langFromPath } from "./highlight.js";
 import { ansiToHtml } from "./ansi.js";
@@ -1493,7 +1493,9 @@ export const renderTurnGroup = (
 
 export { escHtml, fmtTs, fmtDuration, fmtTok, hashStr, tagSig, TURN_CSS };
 
-export const renderDetailPage = (r: DetailRecord): string => {
+export const renderDetailPage = (rec: DetailRecord): string => {
+  // 详情页 (/detail) 是出门口之一: 工具记录的入参 / 结果同样脱敏后才渲染 (审批记录的入参落库时已脱敏)。
+  const r = redactRecord(rec);
   if (r.kind === "tool") return renderToolPage(r);
   // turn / 断点标记 / 聊天票据都没有自己的页面 —— 前两者只是 rolepage 线程里的
   // 一张卡片 / 一行, 票据只出现在 /role 的 `?id=` 上。
