@@ -487,7 +487,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
       inputSchema: currentAddressSchema({
         room: z.string().optional().describe("要改的已有 room (" + ROOM_DOC + ")。省略 = 开新的 adhoc room。"),
         with: z.array(z.string()).optional().describe("拉进来的成员名 (裸名)。开新 room 时必填; 改已有 room 时写自己 = 申请加入。"),
-        title: z.string().optional().describe("room 的名字: 这个 room 在干什么, 一句话 (如「账单迁移 review」), 最多 60 字。开新 room 时强烈建议给; 给了 `room` = 给那个已有 room 改名 (`\"\"` 清掉; 本 room 的成员都能改)。"),
+        title: z.string().optional().describe("room 的名字: 这个 room 在干什么, 一句话 (如「账单迁移 review」), 最多 60 字。开新 room 时强烈建议给; 给了 `room` = 给那个已有 room 改名 (`\"\"` 清掉; 本 room 的成员都能改); 名字只是别名, 寻址仍用 id。"),
         notice: z.string().optional().describe("(只对已有 room) 群公告正文, 最多 500 字; 空串 = 清除 (只有 host 能改)。"),
         reason: z.string().optional().describe("(申请加入时) 为什么需要进来, 一句话。"),
         history: historyArg(),
@@ -796,7 +796,8 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
       title: "Read or change corps config",
       description:
         "读 / 改 corps 守护进程的配置。**读** (不给 value / op): 一层一层展开 —— 不给 path 列各节一行说明; 给 path (点分, 如 'approval.danger' / 'models.backends.claude.tiers.light.model') 列这一层的子项: 类型、当前值、默认值、说明, ✋ (改动要人在卡片上确认) / ↻ (改完要 reload 才生效), * 标出与默认不同的项; `models` 下附各档模型的实际用量。机器人凭据与口令不可见。\n" +
-        "**改** (给 value 或 op): 先过 schema 校验 (整份配置一起验), 再写进 config.jsonc (注释保留); `dryRun:true` 只回改前→改后与 diff。✋ 项 (allowFrom、approval.*、CLI 二进制与启动参数、sync、监听 / 外送地址、defaultChat) 推一张确认卡给人, 点了才落盘 —— 约 45 秒没人点就先回 pending, 点了之后自动写, 结果捎在你下一条消息上, 别重发; 其余直接写, 热生效的写完即用, 其余回包会说要 reload。人让你「改个设置」时先读找到确切路径。Keywords: 设置、配置、cfg、allowFrom、审批、窗口、danger、模型分档、tier。",
+        "**改** (给 value 或 op): 先过 schema 校验 (整份配置一起验), 再写进 config.jsonc (注释保留); `dryRun:true` 只回改前→改后与 diff。✋ 项 (allowFrom、approval.*、CLI 二进制与启动参数、sync、监听 / 外送地址、defaultChat) 推一张确认卡给人, 点了才落盘 —— 约 45 秒没人点就先回 pending, 点了之后自动写, 结果捎在你下一条消息上, 别重发; 其余直接写, 热生效的写完即用, 其余回包会说要 reload。人让你「改个设置」时先读找到确切路径。\n" +
+        "**绑领主**: 人说「绑定 xx 项目 / 身份」= 把本群 / 本单聊绑给某个领主 —— `config({path:\"chatPolicy.<room 全 id>.steward\", value:领主名})` (领主名从 `wizard_roster({classes:true})` 的领主目录里取; 话题群自动落频道表, 单聊同理; 解绑 = `op:\"unset\"`); 该目录已有领主时**不要换工作区**, 改绑领主; 别回人「没法绑」。Keywords: 设置、配置、cfg、allowFrom、审批、窗口、danger、模型分档、tier。",
       inputSchema: {
         path: z.string().optional().describe("点分路径 (数组项用下标, 'sync.targets.0'); 读时省略 = 顶层各节, 改时必填。"),
         value: z.any().optional().describe("新值, 按该项类型给 JSON (true / 5 / \"opus\" / [\"a\"] / {...}); 写成字符串的也会按类型解析。"),

@@ -125,8 +125,14 @@ export const proposeMemory = (path: string, p: MemoryProposal): boolean => appen
 /** 宪章里每份共享记忆的字数上限 (8000: 仓库/群级规则攒多了 4000 会截掉最新几条)。超了只截头并指路 —— 压短是整理者的活, 不是渲染器的。 */
 export const CHARTER_MEMORY_MAX = 8000;
 
+/** 超限判定 (纯函数, 日志与宪章里的指路行共用): 超出上限多少字; 没超 = 0。 */
+export const memoryOverflow = (text: string, max: number = CHARTER_MEMORY_MAX): number => Math.max(0, text.length - max);
+
+/** 超限提示一句话: 截的是尾部, 即文件里最新追加的条目。 */
+export const overflowNotice = (over: number): string => `超限 ${over} 字, 最新条目未进宪章`;
+
 export const clipForCharter = (text: string, path: string, max: number = CHARTER_MEMORY_MAX): string =>
-  text.length <= max ? text : `${text.slice(0, max).replace(/\n[^\n]*$/, "")}\n- …(超长截断, 全文见 \`${path}\`)`;
+  text.length <= max ? text : `${text.slice(0, max).replace(/\n[^\n]*$/, "")}\n- …(${overflowNotice(memoryOverflow(text, max))}; 全文见 \`${path}\`)`;
 
 /** 整份读出 (去掉首尾空白); 不存在 / 读失败 = ""。 */
 export const readMemory = (path: string): string => {

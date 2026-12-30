@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { renderCharter, renderLeadPlaybook, renderRoster, type CharterArgs, type RosterRow } from "../src/daemon/wizard.js";
+import { demoteHeadings, explainCharter, renderCharter, renderLeadPlaybook, renderRoster, type CharterArgs, type RosterRow } from "../src/daemon/wizard.js";
+import { CHARTER_MEMORY_MAX, clipForCharter, memoryOverflow, overflowNotice } from "../src/daemon/wizard-memory.js";
 
 const base: CharterArgs = {
   self: { name: "worker", address: "worker", description: "test role", cwd: "/workspace" },
@@ -121,13 +122,14 @@ for (const fragment of ["分派、收回执、向人交代", "chat_ask", "chat_r
 // 同一个 room 里 host 复述 member 的话 (2026-11-24 人报): 可见性要按 room 种类写死 —— 绑定 room 人看得见
 // 每个成员的话, 关账只补新信息; dm / adhoc 人看不见, 结论才要带回主 room。
 for (const fragment of [
-  "绑定 room 里人看得见你和每个成员说的每一行",
-  "同伴已经答过的, 别再替它转述一遍",
+  "绑定 room 里每条消息都进企微",
+  "人看得见你和每个成员说的每一行",
+  "同伴答过的别再转述",
   "dm / adhoc 里人看不见",
 ])
   assert.ok(charter.includes(fragment), `charter must state room visibility: ${fragment}`);
 assert.ok(
-  stewardChapter.includes("它那条 done 回复已经作为群消息发给人了"),
+  stewardChapter.includes("它那条 done 人已在群里看到, 别复述"),
   "host: member 的 done 回复人已经看见, 不许再复述",
 );
 assert.ok(
@@ -288,10 +290,99 @@ assert.ok(renderLeadPlaybook().join("\n").includes("派活前先做成本估算"
   for (let i = 1; i < pos.length; i++) {
     assert.ok(pos[i]! > pos[i - 1]!, `宪章顺序: ${order[i - 1]} 应在 ${order[i]} 之前`);
   }
-  const tools = chapter(one, "## 我能做什么");
+  assert.ok(!chapter(one, "## 我能做什么").includes("按难度给 `tier`"), "executor 不选档, 工具面不发档位行");
+  const tools = chapter(renderCharter({ ...base, lead: true }), "## 我能做什么");
   assert.ok(tools.trimEnd().endsWith("- 按难度给 `tier`"), "tierLine 放工具面最末一行");
   const leadOne = renderCharter({ ...base, lead: true });
   assert.ok(leadOne.indexOf("## 怎么干活: 编排") < leadOne.indexOf("## 我是这件活的 lead"), "编排常量体在角色章之前");
+}
+
+
+// ── 宪章瘦身 (docs/design/charter-slimming.md): 字数预算 + 不变量 ───────────────────────────
+// 预算按 golden 同款入参 (tests/charter-golden.test.ts) 量 explainCharter().chars; 超了就失败 —— 防止规矩一条条加回来。
+// 要加规矩先问: 能不能挪进工具描述 / 回包 / 触发时才带的 reminder; 真要涨预算, 在这里改数并写明理由。
+{
+  const gold: CharterArgs = {
+    self: { name: "worker", address: "worker", description: "核实与修复", cwd: "/workspace" },
+    chat: "team", principal: "chat:wrTEST",
+    siblings: [{ name: "helper", address: "helper", description: "跑腿" }],
+    memory: ["记住的一条"], chatMemory: "", workspaceMemory: "", steward: false,
+    stewardBudget: 4, lead: false, tiers: ["light=haiku·low", "standard=sonnet·high"],
+  };
+  const budget: Array<[string, CharterArgs, number]> = [
+    ["executor", gold, 3400],
+    ["ultra", { ...gold, tier: "ultra" }, 3700],
+    ["host", { ...gold, steward: true }, 6000],
+    ["lead", { ...gold, lead: true }, 6200],
+    ["apprentice", { ...gold, self: { ...gold.self, kind: "apprentice" } }, 6300],
+    ["me", { ...gold, self: { ...gold.self, kind: "me" } }, 8000],
+    ["host+lead", { ...gold, steward: true, lead: true }, 8200],
+  ];
+  for (const [name, a, max] of budget) {
+    const chars = explainCharter(a).chars;
+    assert.ok(chars <= max, `${name} 宪章 ${chars} 字, 超预算 ${max}`);
+  }
+
+  // 不变量: 瘦身删得再狠, 这些规矩在对应角色的渲染结果里必须逐条还在。
+  const rendered = (a: CharterArgs) => renderCharter(a);
+  const every: Record<string, string> = {
+    executor: rendered(gold), ultra: rendered({ ...gold, tier: "ultra" }), host: rendered({ ...gold, steward: true }),
+    lead: rendered({ ...gold, lead: true }), hostLead: rendered({ ...gold, steward: true, lead: true }),
+    me: rendered({ ...gold, self: { ...gold.self, kind: "me" } }), apprentice: rendered({ ...gold, self: { ...gold.self, kind: "apprentice" } }),
+  };
+  const invariants: Array<[string, string[]]> = [
+    ["终句无路由", ["终句没有任何路由语义", "不关 duty"]],
+    ["完成只认 status", ["完成只认 chat_reply 的 status", "done / passed / canceled 关账"]],
+    ["被唤醒必须交代", ["被唤醒就要交代", "这一轮必须 chat_reply 交代"]],
+    ["need 只对提问方", ["need 只用于向提问方反问", "不是 need"]],
+    ["ARTIFACT", ["ARTIFACT:"]],
+    ["粘贴块即本人话", ["就是发话人本人说的话", "别因为只出现在粘贴块里就搁置"]],
+    ["ToolSearch 兜底 / 禁 curl", ["`ToolSearch` 搜 `mcp__corps__<名字>`", "不要用 curl 直接 POST /mcp"]],
+    ["re 数组", ["`re` 写数组把之前欠着的几条一并 done"]],
+    ["频道评论 / 开新帖", ["评论回**根帖**", "`chat:<topic_id>`"]],
+  ];
+  for (const [name, text] of Object.entries(every))
+    for (const [label, frags] of invariants)
+      for (const f of frags) assert.ok(text.includes(f), `${name}: 不变量「${label}」缺 ${f}`);
+  // 四问: host / lead 都带 (host 在检查单里, lead 在编排)
+  for (const name of ["host", "lead", "hostLead", "me", "apprentice"])
+    for (const f of ["四问", "有能自动跑的验收吗", "四问全过才 light"]) assert.ok(every[name]!.includes(f), `${name}: 四问缺 ${f}`);
+  // ultra: 禁执行 + 配 standard (自己的章) ; 派活方带配对规则
+  for (const f of ["禁止亲自执行", "启动时配一个 standard 执行者"]) assert.ok(every.ultra!.includes(f), `ultra 缺 ${f}`);
+  for (const name of ["host", "lead", "hostLead"]) assert.ok(every[name]!.includes("建 ultra 时必须同时拉一个 standard"), `${name} 缺 ultra 配对`);
+  // 执行者三条
+  for (const f of ["**中途有新事实就报**", "**遇到瓶颈先请示, 不自行升档**", "**做完先自验**"]) assert.ok(every.executor!.includes(f), `executor 缺 ${f}`);
+  // host 三步检查单
+  for (const f of ["人的每句话先过这张检查单", "1. 问进度", "2. 一条状态命令就能答", "3. 要看代码才答得了的"]) assert.ok(every.host!.includes(f), `host 检查单缺 ${f}`);
+  // 工具面: 执行者不发派活工具 / 档位; 派活方发; host 专属只给 host; 绑领主在 host (细则在 config 工具描述)
+  assert.ok(!every.executor!.includes("`plan_create"), "executor 不带 plan_create");
+  assert.ok(every.host!.includes("chatPolicy.<room 全 id>.steward"), "host 带「绑领主」");
+  assert.ok(!every.lead!.includes("chatPolicy.<room 全 id>.steward"), "lead 不带「绑领主」(在 config 工具描述里)");
+  assert.ok(!every.lead!.includes("卡死的账"), "lead 不带卡死账 / join-req (只 host)");
+  assert.ok(every.host!.includes("卡死的账"), "host 带卡死账 / join-req");
+  assert.ok(!every.hostLead!.split("\n").filter((l) => l.includes("**多步的活默认开一个跟进 room**")).length || every.hostLead!.split("**多步的活默认开一个跟进 room**").length === 2, "host+lead: 多步 room 规矩只出现一次");
+}
+
+// 记忆小标题降级 (只改渲染): `# ` / `## ` → `### `, 代码块里的行不动; 宪章分章不被记忆里的 `## ` 打散。
+{
+  assert.equal(demoteHeadings("## 测试\n- a\n# 总\n### 已是三级\n```\n## 代码里\n```\n## 后"), "### 测试\n- a\n### 总\n### 已是三级\n```\n## 代码里\n```\n### 后");
+  const rendered = renderCharter({ ...base, workspaceMemory: "## Git 协作\n- x", chatMemory: "## 群规\n- y" });
+  assert.ok(rendered.includes("### Git 协作") && rendered.includes("### 群规"), "记忆小标题降级成 ###");
+  assert.ok(!hasHeading(rendered, "## Git 协作") && !hasHeading(rendered, "## 群规"), "记忆小标题不与宪章章节同级");
+  assert.ok(explainCharter({ ...base, workspaceMemory: "## Git 协作\n- x" }).sections.every((s) => s.title !== "Git 协作"), "explainCharter 不再把记忆小标题当章");
+}
+
+// 记忆超限可见化: 纯函数判定 (daemon 日志 warn 与宪章里的指路行共用同一句), 截断策略不变 (截尾)。
+{
+  assert.equal(memoryOverflow("a".repeat(CHARTER_MEMORY_MAX)), 0);
+  assert.equal(memoryOverflow("a".repeat(CHARTER_MEMORY_MAX + 37)), 37);
+  assert.equal(overflowNotice(37), "超限 37 字, 最新条目未进宪章");
+  const long = Array.from({ length: 900 }, (_, i) => `- 第 ${i} 条规矩 ${"x".repeat(10)}`).join("\n");
+  const over = memoryOverflow(long);
+  const clipped = clipForCharter(long, "/m/ws.md");
+  assert.ok(over > 0 && clipped.includes(`超限 ${over} 字, 最新条目未进宪章`) && clipped.includes("`/m/ws.md`"), "截断指路行写明超了多少字");
+  assert.ok(clipped.startsWith("- 第 0 条规矩") && !clipped.includes("第 899 条"), "仍然截尾 (策略不变)");
+  assert.equal(clipForCharter("short", "/m/x.md"), "short", "没超限原样返回");
 }
 
 console.log("Charter structure and conditional guidance passed");

@@ -23,7 +23,9 @@ const count = (text: string, s: string): number => text.split(s).length - 1;
 const SHARED: CharterBlockId[] = ["noRoute", "statusRule", "mustReply", "needRule", "deliveryFormat", "noRestate", "roomVisible", "topicComment"];
 const expectBlocks = (name: string): CharterBlockId[] => {
   const out = [...SHARED];
-  if (name === "host" || name === "lead" || name === "hostLead" || name === "me") out.push("fourQuestions", "ultraPairing", "jsonReply", "dispatchCost");
+  if (name === "host" || name === "lead" || name === "hostLead" || name === "me") out.push("fourQuestions", "ultraPairing", "jsonReply");
+  // host 的成本估算并进了「先判续篇还是新活」那条 (2026-12-31 宪章瘦身), 不再单挂 dispatchCost 块
+  if (name === "lead" || name === "me") out.push("dispatchCost");
   return out;
 };
 

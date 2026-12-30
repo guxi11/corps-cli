@@ -150,7 +150,7 @@ import { describeTrigger, nextFire, parseTrigger, WHEN_HELP } from "../shared/tr
 import { slugify, uniqueId } from "../shared/task-file.js";
 import { baseOfKey, bindTagLinker, headed, ownHead, isGroupBase, isInternalKey, keyOf, linkTags, normalizeTag, stripSigil, tagOfKey, uniqueTag, withTagHeader } from "../shared/session-label.js";
 import { createBulletinBoard, type BulletinSeen } from "./class-bulletin.js";
-import { appendEpisode, bulletinPath, clipForCharter, cwdOfMd, episodePath, inboxPath, mdsOf, proposedCwds, memoryPath, memoryRoot, proposeMemory, readMemory, workspaceRootOf, type MemoryScope } from "./wizard-memory.js";
+import { appendEpisode, bulletinPath, clipForCharter, cwdOfMd, memoryOverflow, overflowNotice, episodePath, inboxPath, mdsOf, proposedCwds, memoryPath, memoryRoot, proposeMemory, readMemory, workspaceRootOf, type MemoryScope } from "./wizard-memory.js";
 import { startSteward, stewardEnvelope, STEWARD_ID, STEWARD_RUN_MS, STEWARD_TARGET, type RefsOf } from "./memory-steward.js";
 import { bareDefersToHost, liveHostOf, replierTargetOf } from "./bare-route.js";
 import { chatBaseOf, chatNameOf, chatPolicyOf, listChatNames, peerAddress, type CharterChange, type CharterGuard } from "./chat-name.js";
@@ -4739,9 +4739,17 @@ const main = async (): Promise<void> => {
     /** 自己的地址 = 全局名字, 与住在哪个群无关。 */
     const selfAddress = (target: string): string => settleName(wizards, chatNameOf(cfg, target), target);
 
+    const memoryOverflowWarned = new Map<string, number>();
     const sharedMemory = (scope: MemoryScope, key: string): string => {
       const path = memoryPath(cfg.daemon.stateDir, scope, key);
-      return clipForCharter(readMemory(path), path);
+      const text = readMemory(path);
+      const over = memoryOverflow(text);
+      // 超限只截尾 (最新追加的条目先丢): 按 路径+字数 去重 warn 一次, 让人 / 记忆管家知道该整理了。
+      if (over > 0 && memoryOverflowWarned.get(path) !== text.length) {
+        memoryOverflowWarned.set(path, text.length);
+        log.warn({ path, over, len: text.length }, `共享记忆 ${overflowNotice(over)} (${path}); 请整理 / 归档`);
+      }
+      return clipForCharter(text, path);
     };
     /** 工作区记忆的键: 身份的工作区 (锚点 workspace) 优先, 没写才退回会话所在目录。记忆只与
      *  workspace 绑定 (人 2026-11-17): 同一身份在哪个群、哪个 pane 起, 读写的都是同一份。 */
