@@ -358,7 +358,7 @@ try {
   // 成员栏: 每成员一行 (状态着色的多边形 · 名字 · host / lead / 视角图标 · 待交代 · 最近发言); 人在前, wizard 按 host → 忙 → 最近发言; 头一行 = 成员 N · 待交代 M。
   const gs = await page.evaluate(() => {
     const items = [...document.querySelectorAll("#gside .gs-item")].map((it) => ({
-      nm: it.querySelector(".nm").textContent, hostTip: (it.querySelector(".gs-host") || {}).title || "", hostTxt: (it.querySelector(".gs-host") || {}).textContent || "", hostCap: it.querySelectorAll(".gs-host svg.rv-captain").length,
+      nm: it.querySelector(".nm").textContent, hostTip: (it.querySelector(".gs-host") || {}).title || "", hostTxt: (it.querySelector(".gs-host") || {}).textContent || "", hostCap: it.querySelectorAll(".gs-host svg.rv-captain").length, hostLord: it.querySelectorAll(".gs-host svg.rv-lord").length,
       human: !!it.querySelector(".gs-mem.human"), roleTxt: (it.querySelector(".gs-role") || {}).textContent || "",
       // P1: 成员栏第二行是状态词 (.gs-sw, 带状态色点); 冷是叠在它上面的 class, 全文说明在按钮的 title 里。人只写「人」, 不算状态。
       st: it.querySelector(".gs-sw.human") ? "" : ((it.querySelector(".gs-sw") || {}).textContent || "") + " " + ((it.querySelector(".gs-mem") || {}).title || ""), stCls: ((it.querySelector(".gs-sw") || {}).getAttribute?.("class")) || "", ago: (it.querySelector(".gs-ago") || {}).textContent || "",
@@ -371,7 +371,7 @@ try {
   assert.deepEqual(gs.items.map((x) => x.nm), ["张三", "alice", "bob"], "排序: 人在前, wizard 里 host 在前: " + JSON.stringify(gs.items));
   assert.ok(gs.items.every((x) => x.oneLine), "每成员默认两行 (名字 / 状态词) 以内, 不因按钮折高: " + JSON.stringify(gs.items));
   assert.deepEqual(gs.items.map((x) => x.grp), [false, true, false], "人与 wizard 之间一条分组线");
-  assert.equal(by("alice").hostTxt, "", "host 用队长帽图标, 不写字"); assert.equal(by("alice").hostCap, 1, "host 的角标是队长帽 svg"); assert.match(by("alice").hostTip, /队长 \(host\)/); assert.equal(by("bob").hostCap, 0); assert.equal(by("bob").hostTip, "");
+  assert.equal(by("alice").hostTxt, "", "host 用皇冠图标, 不写字"); assert.equal(by("alice").hostLord, 1, "host 的角标是皇冠 svg"); assert.equal(by("alice").hostCap, 0, "host 不再戴队长帽"); assert.match(by("alice").hostTip, /host:/); assert.equal(by("bob").hostLord, 0); assert.equal(by("bob").hostTip, "");
   assert.ok(by("张三").human && by("张三").st === "", "人没有状态词"); assert.ok(!gs.items.some((x) => x.roleTxt === "成员"), "不再写「成员」这种默认值");
   assert.match(by("alice").st, /空闲/, "alice 活着没在跑 = 空闲"); assert.match(by("bob").st, /空闲.*缓存已冷/, "bob 空闲且缓存冷");
   assert.match(by("alice").stCls, /st-idle/); assert.match(by("bob").stCls, /st-idle cold/, "冷是叠加在 idle 上的 class, 不再是独立的 st-stale");
@@ -594,8 +594,11 @@ try {
   assert.equal(rc.cardAcc, 1, "房间名片的名字里内嵌接入点图标: " + JSON.stringify(rc));
   assert.ok(rc.kind && !/\d+ 人/.test(rc.facts), "房间名片有种类词、不再显示人数: " + JSON.stringify(rc));
   assert.equal(rc.pov, null, "房间名片顶部不再渲染视角栏 (#rb-pov)"); assert.deepEqual(rc.me, ["alice"], "视角成员在成员列里被标出 (.me)");
-  const cardIc = await page.evaluate(() => ({ hostAv: document.querySelectorAll("#rb-room .facts .av-x.av-w").length, facts: document.querySelector("#rb-room .facts").textContent }));
-  assert.equal(cardIc.hostAv, 1, "房间名片 Host 用成员栏头像而不是 👑: " + JSON.stringify(cardIc));
+  const cardIc = await page.evaluate(() => ({ hostAv: document.querySelectorAll("#rb-room .facts .av-x.av-w").length, hostCr: document.querySelectorAll("#rb-room .facts .rb-host-cr svg.rv-lord").length, apFacts: [...document.querySelectorAll("#rb-room .facts .rb-ap")].map((e) => ({ text: e.textContent.trim(), tip: e.getAttribute("title") || "", icons: e.querySelectorAll(".ci-api").length })), facts: document.querySelector("#rb-room .facts").textContent }));
+  assert.equal(cardIc.hostAv, 1, "房间名片 Host 保留成员栏头像: " + JSON.stringify(cardIc));
+  assert.equal(cardIc.hostCr, 1, "房间名片 Host 名旁用皇冠图标: " + JSON.stringify(cardIc));
+  assert.equal(cardIc.apFacts.length, 1, "房间名片有接入点说明项: " + JSON.stringify(cardIc));
+  assert.ok(/^接入点 .*企微/.test(cardIc.apFacts[0].text) && /接入点:/.test(cardIc.apFacts[0].tip) && cardIc.apFacts[0].icons >= 1, "接入点说明项复用徽标带可读文字与 tooltip: " + JSON.stringify(cardIc.apFacts[0]));
   assert.ok(/🐣/.test(cardIc.facts) && !/🕐/.test(cardIc.facts), "时间项前缀换成 🐣: " + JSON.stringify(cardIc));
   assert.equal(await page.evaluate(() => document.querySelectorAll("#gside .gs-mem .gs-card, #gside .gs-item .web-talk").length), 0, "成员条目不再有「名片」「对话」按钮");
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
