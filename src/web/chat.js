@@ -2687,7 +2687,7 @@
       });
       gside.querySelectorAll('[data-povcard]').forEach(function (b) { b.onclick = openPovCard; });
       bindDutyJumps();
-      gside.querySelectorAll('[data-dagf]').forEach(function (b) { b.onclick = function () { S.dagF = b.getAttribute('data-dagf'); renderGraphSide(); }; });
+      gside.querySelectorAll('[data-dagf]').forEach(function (b) { b.onclick = function () { setDagF(b.getAttribute('data-dagf')); }; });
       gside.querySelectorAll('[data-src-room]').forEach(function (el) { el.onclick = function () { setGsSheet(false, 'nav'); goRoom(el.getAttribute('data-src-room')); }; });
       var gn = $('#gs-notice'); if (gn) gn.onclick = function () { S.gsNotice[D.roomId] = !S.gsNotice[D.roomId]; renderGraphSide(); };
     }
@@ -2738,7 +2738,11 @@
   // 根 (最上) 写一行「来自 <提问者>」; 看不到的上层 (view-scope 外) 只写一行灰字「不可见的上层」。当前成员自己持有的 duty 轻微高亮, 别人的账淡一档。
   // 数据 = 名片 graph (服务端 dutyGraphOf, 已按 view-scope 裁过): nodes 每条 duty 带 parent = for 父 (看不见 = ghost), after = 横向前置 (from 要等 to)。
   // 筛选「未完成」(默认) = 开着的 + 通向它们的路径上的已关祖先 (不然断成孤点); 「全部」含近 7 天已交代。
-  S.dagF = S.dagF || 'open';
+  // tab 选择记 localStorage (`corps.role.dagFilter` = open | all)，刷新/重开 rolepage 后保持上次选的 tab。
+  var DAGF_KEY = 'corps.role.dagFilter';
+  var dagFSaved = lsGet(DAGF_KEY);
+  S.dagF = dagFSaved === 'all' || dagFSaved === 'open' ? dagFSaved : 'open';
+  var setDagF = function (f) { S.dagF = f === 'all' ? 'all' : 'open'; lsSet(DAGF_KEY, S.dagF); renderGraphSide(); };
   var dagVisible = function (g, mode) {
     var nodes = g.nodes || [], byId = {};
     nodes.forEach(function (n) { byId[n.id] = n; });
@@ -2805,7 +2809,7 @@
     var html = narrow && hasG ? acct + wzDoing() : wzDoing() + acct;
     if (putBody('member', html)) {
       bindDutyJumps();
-      gbody.querySelectorAll('[data-dagf]').forEach(function (b) { b.onclick = function () { S.dagF = b.getAttribute('data-dagf'); renderGraphSide(); }; });
+      gbody.querySelectorAll('[data-dagf]').forEach(function (b) { b.onclick = function () { setDagF(b.getAttribute('data-dagf')); }; });
     }
     return '';
   };
