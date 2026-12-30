@@ -47,7 +47,7 @@
   // 列表与图「画哪些 room」的唯一口径: 窗口内有动静 / 正在看的那个 (滑出窗口也不能从眼前消失) / 视角有未读 / 留着未决 duty。
   // 成员不单独过窗口: 成员跟着 room 走 (见 participants), 否则 room 的成员边画不出来。未读 = 与列表角标 / 图上红点同一个数, 见 unreadOf。
   var roomInScope = function (r) {
-    return !WIN || inWin(r.last && r.last.at) || (!!D.roomId && D.roomId === r.id) || unreadOf(r) > 0 || r.openDuties > 0;
+    return !WIN || inWin(r.last && r.last.at) || chatPinned(r.id) || (!!D.roomId && D.roomId === r.id) || unreadOf(r) > 0 || r.openDuties > 0;
   };
   var scopedRooms = function () {
     return (W.rooms || []).slice().sort(function (a, b) { return (b.last ? b.last.at : 0) - (a.last ? a.last.at : 0); }).filter(roomInScope);
@@ -1691,10 +1691,18 @@
     if (Object.keys(TG.fold).length > 300) TG.fold = Object.keys(TG.fold).reduce(function (o, k) { if (live[k]) o[k] = TG.fold[k]; return o; }, {});
     try { localStorage.setItem(TG_KEY, JSON.stringify(TG.fold)); } catch (e) { /* 隐私模式 */ }
   };
+  // 置顶行忽略时间窗: 有置顶 room 落在窗外时, 服务端按 since 过滤会漏掉它的已关账, 这次树请求不带 since (全量树);
+  // 窗外未置顶的 room 仍由 scopedRooms 的时间窗过滤, 不会因此漏进列表。
+  var tgSince = function () {
+    var pins = curPrefs().pin;
+    var oldPinned = Object.keys(pins).some(function (id) { var r = roomById(id); return r && r.last && !inWin(r.last.at); });
+    return oldPinned ? '' : (winCut() || '');
+  };
   var loadSideTree = function () {
-    if (TG.busy || (TG.win === WIN && Date.now() - TG.at < (TG.live ? TG_LIVE_MS : TG_MS))) return;
-    TG.busy = true; TG.at = Date.now(); TG.win = WIN;
-    api('api/duties', { since: winCut() || '', tree: '1', limit: 1 }).then(function (r) {
+    var since = tgSince();
+    if (TG.busy || (TG.win === WIN && TG.since === since && Date.now() - TG.at < (TG.live ? TG_LIVE_MS : TG_MS))) return;
+    TG.busy = true; TG.at = Date.now(); TG.win = WIN; TG.since = since;
+    api('api/duties', { since: since, tree: '1', limit: 1 }).then(function (r) {
       TG.busy = false;
       TG.data = r && r.ok && r.tree ? r.tree : null;
       TG.total = TG.data ? TG.data.total || 0 : 0;

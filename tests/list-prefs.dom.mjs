@@ -27,16 +27,26 @@ const APP = execFileSync(process.execPath, ["--import", "tsx", "-e", 'import { c
 
 const A = "w" + "1".padStart(12, "0");
 const P = "chat:wrP", G = "chat:wrG";
+const OLD = "chat:wrO", OLD2 = "chat:wrO2";
 const ROLE = "chat:wrG#guide";
 const T0 = Date.now() - 60_000;
+const OLD_AT = T0 - 3 * 3600_000;
+let withOld = false;
 const member = { who: { kind: "wizard", id: A }, name: "alice", via: "founder", since: 1, ord: 1, host: true };
 let msgAt = T0 + 1000, msgSeq = 1;
-const roomDefs = () => ({
-  [P]: { id: P, kind: "group", transport: "wecom", kindLabel: "企微群", kindShort: "群", title: "便宜房间", bound: true, host: { kind: "wizard", id: A }, members: [member], openDuties: 0, last: { seq: msgSeq, at: msgAt } },
-  [G]: { id: G, kind: "group", transport: "wecom", kindLabel: "企微群", kindShort: "群", title: "新房间", bound: true, host: { kind: "wizard", id: A }, members: [member], openDuties: 0, last: { seq: msgSeq, at: T0 + 5000 } },
-});
+const roomDefs = () => {
+  const m = {
+    [P]: { id: P, kind: "group", transport: "wecom", kindLabel: "企微群", kindShort: "群", title: "便宜房间", bound: true, host: { kind: "wizard", id: A }, members: [member], openDuties: 0, last: { seq: msgSeq, at: msgAt } },
+    [G]: { id: G, kind: "group", transport: "wecom", kindLabel: "企微群", kindShort: "群", title: "新房间", bound: true, host: { kind: "wizard", id: A }, members: [member], openDuties: 0, last: { seq: msgSeq, at: T0 + 5000 } },
+  };
+  if (withOld) {
+    m[OLD] = { id: OLD, kind: "group", transport: "wecom", kindLabel: "企微群", kindShort: "群", title: "旧房间", bound: true, host: { kind: "wizard", id: A }, members: [member], openDuties: 0, last: { seq: 1, at: OLD_AT } };
+    m[OLD2] = { id: OLD2, kind: "group", transport: "wecom", kindLabel: "企微群", kindShort: "群", title: "旧房间2", bound: true, host: { kind: "wizard", id: A }, members: [member], openDuties: 0, last: { seq: 1, at: OLD_AT - 1000 } };
+  }
+  return m;
+};
 const world = () => ({
-  ok: true, at: Date.now(), base: G, self: ROLE, rooms: [roomDefs()[P], roomDefs()[G]], uidTargets: { [A]: ROLE },
+  ok: true, at: Date.now(), base: G, self: ROLE, rooms: Object.values(roomDefs()), uidTargets: { [A]: ROLE },
   nodes: [{ target: ROLE, kind: "wizard", uid: A, name: "alice", label: "alice", base: G, tag: "guide", chat: "群", cwd: "/w", busy: false, alive: true, lastTs: T0 + 1000, rels: [] }],
   plans: [], schedules: [], chatNames: { [G]: "群" }, names: { [A]: "alice" }, humanNames: {}, degraded: false,
 });
@@ -50,10 +60,14 @@ const roomResp = (id) => {
 };
 const wizardOf = () => ({
   ok: true, at: Date.now(), role: { id: ROLE, kind: "wizard", name: "alice", label: "alice", description: "host", cwd: "/w", model: "m", bornAt: 1, chat: "群", clones: [], spawns: [], forkedFrom: "", alive: true, busy: false, runningUntil: 0 },
-  uid: A, ledger: true, sessions: [], session: "all", plans: [], schedules: [], charter: null, all: false, msgs: [], total: 0, rooms: [roomDefs()[P], roomDefs()[G]],
+  uid: A, ledger: true, sessions: [], session: "all", plans: [], schedules: [], charter: null, all: false, msgs: [], total: 0, rooms: Object.values(roomDefs()),
 });
 const node = (key, room, title, at) => ({ card: { key, msg: key, room, holder: { kind: "wizard", id: A }, holderName: "alice", title, openedAt: at, closedAt: at + 1, blocker: "done", closedAt: at + 1, closeStatus: "done" }, children: [], summary: "done", descendants: 0, closed: 0 });
-const tree = () => ({ roots: [node("rootP", P, "便宜任务", T0), node("rootG", G, "新任务", T0 + 5000)], total: 2 });
+const tree = () => {
+  const roots = [node("rootP", P, "便宜任务", T0), node("rootG", G, "新任务", T0 + 5000)];
+  if (withOld) roots.push(node("rootO", OLD, "旧任务", OLD_AT), node("rootO2", OLD2, "旧任务2", OLD_AT - 1000));
+  return { roots, total: roots.length };
+};
 // 服务端 prefs 内存 (模拟 list-prefs.json); key = viewer
 let store = { viewers: {} };
 const prefsOf = (k) => (store.viewers[k] || { done: {}, pin: {} });
@@ -218,6 +232,35 @@ try {
   await page3.waitForFunction((g) => { const rows = Array.from(document.querySelectorAll(".ci.top")); return rows.length === 1 && rows[0].getAttribute("data-room") === g; }, G, { timeout: 5000 });
   assert.deepEqual(errs, [], "页面无 JS 报错");
   await ctx.close(); await ctx2.close(); await ctx3.close();
+
+  // 5) pin 忽略时间范围: 窗外置顶房间仍在置顶区并吸顶; 未置顶的窗外房间被时间窗过滤
+  const vk = "role:" + ROLE;
+  store.viewers[vk] = { ...prefsOf(vk), pin: {} };   // 清掉前面 P 的 pin, 本轮只验证 OLD 置顶
+  withOld = true;
+  const ctx4 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page4 = await ctx4.newPage();
+  const errs4 = []; page4.on("pageerror", (e) => errs4.push(String(e)));
+  await page4.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent(ROLE), { waitUntil: "domcontentloaded" });
+  await page4.waitForSelector(".ci.top", { timeout: 10000 });
+  // 默认 2d 窗口下 P/OLD/OLD2 可见 (G 仍为已完成), 只 pin OLD
+  await page4.waitForFunction((o) => document.querySelectorAll(".ci.top").length >= 3 && !!document.querySelector('.ci.top[data-room="' + o + '"]'), OLD, { timeout: 10000 });
+  await page4.hover('.ci.top[data-room="' + OLD + '"]');
+  await page4.locator('.ci.top[data-room="' + OLD + '"] [data-cpin]').click();
+  await page4.waitForFunction((o) => !!document.querySelector('.rv-pinned .ci.top[data-room="' + o + '"]'), OLD, { timeout: 5000 });
+  // 切到 1h 时间窗: OLD (3h 前) 本应被时间窗过滤, 但被 pin 后仍留在吸顶置顶区; 未置顶的 OLD2 被过滤掉
+  await page4.click('.sp[data-dd="win"] .sp-btn');
+  await page4.click('.sp[data-dd="win"] .sp-it[data-v="60"]');
+  await page4.waitForFunction((x) => !document.querySelector('.ci.top[data-room="' + x + '"]'), OLD2, { timeout: 5000 });
+  assert.equal(await page4.locator('.rv-pinned .ci.top[data-room="' + OLD + '"]').count(), 1, "置顶行忽略时间窗, 仍在置顶区");
+  assert.equal(await page4.locator('.rv-pinned > .rv-pin-sep').count(), 1, "窗外置顶行下方仍有 separator");
+  assert.equal(await page4.locator('.ci.top[data-room="' + OLD2 + '"]').count(), 0, "未置顶的窗外房间被时间窗过滤");
+  assert.equal(await page4.locator('.rv-pinned [data-room="' + OLD2 + '"]').count(), 0, "窗外未置顶房间不进置顶区");
+  assert.equal(await page4.locator('.rv-pinned [data-room="' + P + '"]').count(), 0, "窗内未置顶房间不在置顶区");
+  await page4.addStyleTag({ content: CSS });
+  assert.equal(await page4.locator('.rv-pinned').evaluate((e) => getComputedStyle(e).position), "sticky", "窗外置顶行所在置顶区仍吸顶");
+  assert.equal(await page4.locator('.rv-pinned [data-room="' + OLD + '"] [data-cpin].on').count(), 1, "窗外置顶行图标仍为已置顶态");
+  assert.deepEqual(errs4, [], "第 5 步页面无 JS 报错");
+  await ctx4.close();
   console.log("list-prefs.dom.mjs ok");
 } finally {
   await browser.close();
