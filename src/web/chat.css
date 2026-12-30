@@ -2320,3 +2320,31 @@ button.gs-src { cursor: pointer }
 .kb-up .sk { padding-top: 12px; padding-bottom: 12px; box-sizing: border-box }
 .kb-up .sk-panel { max-height: 100% }
 .kb-up .wm-card { max-height: calc(var(--vvh, 100dvh) - 32px); overflow-y: auto }
+
+/* ══ 移动端 B5: 列表 / 未读 / 长按菜单 / 触屏上没有 hover 的替代 ═══════════════════════
+   M-17 未读角标按触屏密度放大 (16px/10.5px → 18px/12px; 他人未读 9px → 11px); M-16 列表项长按弹底部 action sheet (chat.js openRowSheet);
+   A0 遗留: ⧉ 复制图标与进展条 pin 标签原先只在 :hover 出现, 触屏改为常显 / 点亮。 */
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .ub { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; font-size: 12px; line-height: 18px }
+  .nm .pub { min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; font-size: 11px; line-height: 15px }
+}
+@media (pointer: coarse) {
+  /* 长按不要选字 / 弹系统「拷贝」菜单 (iOS callout), 交给 chat.js 的长按计时器 */
+  .ci { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none }
+}
+@media (hover: none) {
+  .rolebar .nl .cp::after { display: inline }
+}
+.strip .pin.tip span { opacity: 1 }
+.ras { position: fixed; inset: 0; z-index: 950; display: flex; flex-direction: column; justify-content: flex-end }
+.ras-scrim { position: absolute; inset: 0; background: #1c243055; animation: sk-in .12s ease-out }
+.ras-card {
+  position: relative; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+  border-radius: 16px 16px 0 0; background: var(--card); box-shadow: 0 -8px 32px #1c24301f; animation: ras-up .16s ease-out;
+}
+@keyframes ras-up { from { transform: translateY(24px); opacity: 0 } }
+.ras-t { padding: 2px 6px 4px; font-size: 13px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ras-b { min-height: 48px; border: 0; border-radius: 12px; background: var(--paper); color: var(--ink); font-size: 16px; cursor: pointer }
+.ras-b.ras-x { background: none; color: var(--mute) }
+@media (hover: hover) { .ras-b:hover { background: var(--them) } }
+@media (prefers-reduced-motion: reduce) { .ras-scrim, .ras-card { animation: none } }
