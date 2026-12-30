@@ -5919,6 +5919,15 @@
           if (!WEB.atts[key].length) delete WEB.atts[key];
         }
         if (webEl._room === key) { renderAtts(); growComposer(); }
+        if (r.body.command) {
+          // 斜杠命令: 服务端直接执行并落系统回执, 不产生人话行 —— 撤掉本地回显, 拉一次账本看回执。
+          WEB.outbox = WEB.outbox.filter(function (o) { return o !== echo; });
+          if (wcRoom() === room) { renderReChip(); redrawEcho(); }
+          if (D.mode === 'room' && D.roomId === room) loadRoom(room, 60, false, true);
+          else if (D.mode === 'wizard' && wcRoom() === room && !S.wizBusy) loadWizard(D.role, true, true);
+          ta.focus();
+          return;
+        }
         echo.id = r.body.id || '';
         if (r.body.me) {
           // 已发给全局 me: 本 room 账本没有这一行 (回复在 me-room), 原地保留气泡并持久化; 不重拉本 room、不开加密轮询。

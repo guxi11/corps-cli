@@ -20,7 +20,10 @@ export const WEB_CAPS: TransportCaps = {
 
 const OK: SendResult = { ok: true };
 
-export const createWebTransport = (): Transport => ({
+export const createWebTransport = (opts: {
+  /** 经 registry 发进 web room 的系统文本 (mirror slash 产物 / cleared / 提示): 由 daemon 落到账本里, 网页轮询才看得到。 */
+  onSend?: (room: string, md: string) => void;
+} = {}): Transport => ({
   id: "web",
   caps: WEB_CAPS,
   owns: isWebRoom,
@@ -31,7 +34,11 @@ export const createWebTransport = (): Transport => ({
   stop: async () => undefined,
   status: () => ({ up: true }),
   reachable: isWebRoom,
-  send: async () => OK,
+  send: async (addr, m) => {
+    try { const room = addr.kind === "thread" ? addr.container : addr.chat; if (opts.onSend && m.md.trim()) opts.onSend(room, m.md); }
+    catch { /* 落账本失败只影响回执可见性, 不让传输报错 */ }
+    return OK;
+  },
   sendCard: async () => OK,
   updateCard: async () => false,
   download: async (): Promise<DownloadResult> => ({ ok: false, reason: "web transport has no media" }),
