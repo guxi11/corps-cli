@@ -174,7 +174,7 @@ try {
     const cs = getComputedStyle(e);
     return { h: parseFloat(cs.height), display: cs.display, bg: cs.backgroundColor };
   });
-  assert.ok(sepInfo.display !== "none" && sepInfo.h >= 2 && sepInfo.bg !== "rgba(0, 0, 0, 0)", "separator 可见: " + JSON.stringify(sepInfo));
+  assert.ok(sepInfo.display !== "none" && sepInfo.h >= 1 && sepInfo.h <= 1.5 && sepInfo.bg !== "rgba(0, 0, 0, 0)", "separator 可见且为细线 1px: " + JSON.stringify(sepInfo));
   assert.equal(await page2.evaluate(() => {
     const p = document.querySelector('.rv-pinned');
     const sep = p && p.querySelector('.rv-pin-sep');
