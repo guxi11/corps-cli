@@ -2545,15 +2545,23 @@
       }).join('') + '</div>' : '';
     var noticeEl = notice ? '<button type="button" class="gs-notice' + (noticeOpen ? ' on' : '') + '" id="gs-notice" aria-expanded="' + (noticeOpen ? 'true' : 'false') + '" title="群公告 · 点击' + (noticeOpen ? '收起' : '展开全文') + '"><span class="gs-np">📌</span><span class="gs-nt">' + esc(notice) + '</span></button>' : '';
     // 自上而下: 成员 → 事项 (依赖) → 公告 / 绑定 (低频, 在底部)。不再画「房间」标题行。
-    var html = '<div class="cx-sec cx-members"><h3 class="cx-sh">成员 <b>' + D.members.length + '</b></h3><div class="gs-list">' + rows + '</div>' +
+    var html = tabsEl + '<div class="cx-sec cx-members"><h3 class="cx-sh">成员 <b>' + D.members.length + '</b></h3><div class="gs-list">' + rows + '</div>' +
       (orphan > 0 ? '<div class="gs-meta"><span>另有 ' + orphan + ' 条在已离开的成员名下</span></div>' : '') + '</div>' +
       dutySectionHTML() +
+    // 窄屏抽屉: 「成员 / 依赖」两个页签 (顶栏 sticky, CSS 只在窄屏显示它并按 data-gtab 收起另一段) —— 依赖不再被 N 行成员挤到屏幕下半截。
+    // 缺省页签: 有开着的事就落在「依赖」, 否则「成员」; 人点过一次后按人的选择 (S.gsTab)。
+    var gtab = S.gsTab || (duties.length ? 'duties' : 'members');
+    var tabsEl = '<div class="gs-tabs" role="tablist" aria-label="抽屉内容">' + [['members', '成员', D.members.length], ['duties', '依赖', duties.length]].map(function (t) {
+      return '<button type="button" role="tab" class="gs-tab' + (gtab === t[0] ? ' on' : '') + '" data-gstab="' + t[0] + '" aria-selected="' + (gtab === t[0]) + '">' + t[1] + ' <b>' + t[2] + '</b></button>';
+    }).join('') + '</div>';
       ((noticeEl || srcEl) ? '<div class="cx-sec cx-foot">' + noticeEl + srcEl + '</div>' : '');
     if (putBody('room', html)) {
       gside.querySelectorAll('[data-node]').forEach(function (el) {
         el.onclick = function () {
           setGsSheet(false, 'nav');
+    gbody.setAttribute('data-gtab', gtab);
           var nid = el.getAttribute('data-node');
+      gside.querySelectorAll('[data-gstab]').forEach(function (b) { b.onclick = function () { S.gsTab = b.getAttribute('data-gstab'); renderGraphSide(); gbody.scrollTop = 0; }; });
           // room 里点成员: 按「只有 member」打开该成员的全量记录 (离开 room, 不再带来源 room; 视图自动补全其全部 rooms 高亮)。
           if (D.roomId && el.closest && el.closest('.gs-mem')) { openMember(nid); return; }
           goRole(nid);
@@ -2613,7 +2621,8 @@
   // tab 选择记 localStorage (`corps.role.dagFilter` = all | open)，刷新/重开 rolepage 后保持上次选的 tab; 缺省/非法回落 all (老存 open 仍认)。
   var DAGF_KEY = 'corps.role.dagFilter';
   var dagFSaved = lsGet(DAGF_KEY);
-  S.dagF = dagFSaved === 'all' || dagFSaved === 'open' ? dagFSaved : 'all';
+  // 窄屏 (手机) 没人选过时默认「进行中」: 抽屉一屏装不下 60 张, 已交代的占掉大半; 选过一次就按人的选择。
+  S.dagF = dagFSaved === 'all' || dagFSaved === 'open' ? dagFSaved : narrow() ? 'open' : 'all';
   var setDagF = function (f) { S.dagF = f === 'open' ? 'open' : 'all'; lsSet(DAGF_KEY, S.dagF); renderGraphSide(); };
   var dagVisible = function (g, mode) {
     var nodes = g.nodes || [], byId = {};
@@ -2644,6 +2653,12 @@
     (g.after || []).forEach(function (e) {
       var a = byId[e.from], b = byId[e.to];
       if (a && b && b.parent !== a.id) (pre[a.id] = pre[a.id] || []).push(b);
+    // 窄屏一屏只装得下几张卡: 子树里有「我」持有的账的根排前面 (分区, 各自保持服务端顺序); 成员面板 (self) 里全是它自己的账, 不动。
+    var cur = narrow() && !opt.self ? curMember() : null;
+    if (cur) {
+      var hasMine = function (n, depth) { return !!n && depth < 20 && ((!n.ghost && !!n.holderWho && cur(n.holderWho)) || (kids[n.id] || []).some(function (c) { return hasMine(c, depth + 1); })); };
+      roots = roots.filter(function (r) { return hasMine(r, 0); }).concat(roots.filter(function (r) { return !hasMine(r, 0); }));
+    }
     });
     var seg = '<span class="dag-seg" role="group" aria-label="筛选">' + [['all', '全部', all.length], ['open', '进行中', open.length]].map(function (f) {
       return '<button type="button" class="' + (S.dagF === f[0] ? 'on' : '') + '" data-dagf="' + f[0] + '" aria-pressed="' + (S.dagF === f[0]) + '">' + f[1] + ' <b>' + f[2] + '</b></button>';

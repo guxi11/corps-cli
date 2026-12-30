@@ -2359,3 +2359,30 @@ button.gs-src { cursor: pointer }
   .rv-msg.wb.proc-on .rv-body { width: 100%; max-width: 100% }
   .rv-msg.wb.proc-on .rv-inproc { align-self: stretch; max-width: none }
 }
+
+/* ═══ 移动端 B6-1 · M-18 依赖树抽屉: 成员 / 依赖 页签 · 过滤热区 · 卡片紧凑 ═══
+   窄屏判定同上 (NARROW_MQ); 页签条平时不显示, 只在窄屏的 room 抽屉里出现。 */
+.gs-tabs { display: none }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  /* ── M-18 抽屉「成员 / 依赖」页签: 顶栏 sticky, 一次只摊一段 (依赖不再被 N 行成员挤到半屏以下) ── */
+  .gside.ctx-room .gs-tabs { display: flex; gap: 8px; position: sticky; top: -8px;   /* -8px = cx-body 的上内边距 (sticky 相对内容盒), 不然在顶时被顶下 8px 盖住下面的过滤条 */
+     z-index: 2; margin: -8px -10px 8px; padding: 8px 10px; background: var(--card); border-bottom: 1px solid var(--line) }
+  .gs-tab { flex: 1; min-height: 40px; padding: 0 10px; border: 0; border-radius: 10px; background: var(--st-off-bg); font: inherit; font-size: 14px; color: var(--mute); -webkit-tap-highlight-color: transparent }
+  .gs-tab.on { background: var(--paper); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line) }
+  .gs-tab b { margin-left: 3px; font-weight: 600; opacity: .7 }
+  .gside.ctx-room .cx-body[data-gtab="duties"] > .cx-members, .gside.ctx-room .cx-body[data-gtab="duties"] > .cx-foot { display: none }
+  .gside.ctx-room .cx-body[data-gtab="members"] > #cx-duties { display: none }
+  .gside.ctx-room .cx-members > .cx-sh { display: none }   /* 页签上已有「成员 N」 */
+  /* 依赖「全部 / 进行中」: 视觉 28px 的小胶囊, 点击热区上下各外撑 6px = 40px */
+  .cx-sh:has(.dag-seg) { margin: 6px 0 8px }   /* 上 6px = 外撑热区不被 sticky 页签条盖住 */
+  .dag-seg button { position: relative; padding: 0 12px; font-size: 12px; line-height: 28px }
+  .dag-seg button::after { content: ""; position: absolute; inset: -6px 0 }
+  /* 卡片紧凑: 间距收一档; 已交代 / 已取消的卡压成一行 (标题省略 + 右侧状态), 一屏看到更多 */
+  .gside .dg { gap: 6px }
+  .gside .dg-k { gap: 4px }
+  .gside .du-body { gap: 2px; padding: 6px 9px }
+  .gside .du-card.st-ok .du-body, .gside .du-card.st-off .du-body, .gside .du-card.st-passed .du-body { flex-direction: row; align-items: center; gap: 8px; padding: 5px 9px }
+  .gside .du-card.st-ok .du-hd, .gside .du-card.st-off .du-hd, .gside .du-card.st-passed .du-hd { flex: 1; min-width: 0; max-height: none; white-space: nowrap; text-overflow: ellipsis }
+  .gside .du-card.st-ok .du-m, .gside .du-card.st-off .du-m, .gside .du-card.st-passed .du-m { flex: none; flex-wrap: nowrap }
+  .gside .du-card.st-ok .du-born, .gside .du-card.st-off .du-born, .gside .du-card.st-passed .du-born { display: none }
+}
