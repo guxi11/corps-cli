@@ -5939,10 +5939,12 @@
     if (!to) return;
     openChatReq({ to: to }, btn, onOk);
   };
-  // 「创建军团」弹框: 列 role=steward 的领主 (不列已有分身), 可按领主名实时筛选; 选中 = 为它创建新副本并打开对话
+  // 「创建军团」弹框: 列 role=steward 的领主 (不列已有分身), 可按领主名或按领地 (workspace) 筛选; 选中 = 为它创建新副本并打开对话
   // (只在 web 里使用, 不同步到其他接入点)。
   var createChatModal = null;
   var closeCreateChat = function () { if (createChatModal) { createChatModal.remove(); createChatModal = null; } };
+  // 两个筛选维度: 领主 (名字子串) / 领地 (workspace 路径或名称子串, 同一领地可能有多个领主 → 归一组)。
+  var WM_MODES = { steward: { ph: '按领主名字筛选…', none: '没有匹配的领主。' }, workspace: { ph: '按领地路径或名称筛选…', none: '没有匹配的领地。' } };
   var openCreateChat = function () {
     if (createChatModal || WEB.state !== 'authed') return;
     var m = document.createElement('div');
@@ -5950,34 +5952,72 @@
     m.innerHTML = '<div class="wm-card wm-pick" role="dialog" aria-modal="true" aria-labelledby="wm-tc">' +
       '<h3 id="wm-tc">创建军团</h3>' +
       '<p class="wm-hint">选一位领主, 为它创建军团 (新副本) 作为对话对象 (只在 web 里使用, 不同步到其它接入点)。</p>' +
-      '<input class="wm-filter" type="search" placeholder="按领主名字筛选…" aria-label="按领主名字筛选" autocomplete="off" spellcheck="false">' +
+      '<div class="wm-frow"><div class="wm-modes" role="tablist" aria-label="筛选维度">' +
+      Object.keys(WM_MODES).map(function (k, i) {
+        var label = k === 'steward' ? '按领主' : '按领地';
+        return '<button type="button" role="tab" class="wm-mode' + (i ? '' : ' on') + '" data-wm-mode="' + k + '" aria-selected="' + (i ? 'false' : 'true') + '">' + label + '</button>';
+      }).join('') + '</div>' +
+      '<input class="wm-filter" type="search" placeholder="' + WM_MODES.steward.ph + '" aria-label="按领主名字筛选" autocomplete="off" spellcheck="false"></div>' +
       '<div class="wm-stewards"></div>' +
       '<div class="wm-btns"><button type="button" class="wm-cancel">取消</button></div></div>';
     document.body.appendChild(m);
     createChatModal = m;
     var body = m.querySelector('.wm-stewards');
     var fin = m.querySelector('.wm-filter');
-    var list = [];
+    var list = [], mode = 'steward';
     var close = function () { closeCreateChat(); };
     m.querySelector('.wm-cancel').onclick = close;
     m.addEventListener('mousedown', function (e) { if (e.target === m) close(); });
     m.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); close(); } });
+    var stewHTML = function (g, showWs) {
+      return '<button type="button" class="wm-stew" data-steward="' + esc(g.id || g.name || '') + '" title="为 ' + esc(g.name || '') + ' 创建新副本并对话">' +
+        '<span class="wm-stew-hd"><b>' + esc(g.name || '') + '</b>' +
+        (showWs && g.workspace ? '<span class="wm-ws" title="' + esc(g.workspace) + '">' + esc(g.workspace) + '</span>' : '') + '</span>' +
+        (g.description ? '<span class="wm-stew-desc">' + esc(g.description) + '</span>' : '') +
+        '</button>';
+    };
     var render = function () {
       if (!list.length) { body.innerHTML = '<div class="wm-note">还没有可选的领主。</div>'; return; }
       var q = fin.value.trim().toLowerCase();
-      var shown = q ? list.filter(function (g) { return String(g.name || '').toLowerCase().indexOf(q) >= 0; }) : list;
-      if (!shown.length) { body.innerHTML = '<div class="wm-note">没有匹配的领主。</div>'; return; }
-      body.innerHTML = shown.map(function (g) {
-        return '<button type="button" class="wm-stew" data-steward="' + esc(g.id || g.name || '') + '" title="为 ' + esc(g.name || '') + ' 创建新副本并对话">' +
-          '<span class="wm-stew-hd"><b>' + esc(g.name || '') + '</b>' +
-          (g.workspace ? '<span class="wm-ws" title="' + esc(g.workspace) + '">' + esc(g.workspace) + '</span>' : '') + '</span>' +
-          (g.description ? '<span class="wm-stew-desc">' + esc(g.description) + '</span>' : '') +
-          '</button>';
-      }).join('');
+      var hit = function (s) { return String(s || '').toLowerCase().indexOf(q) >= 0; };
+      if (mode === 'workspace') {
+        var groups = [], byWs = {};
+        list.forEach(function (g) {
+          if (q && !hit(g.workspace)) return;
+          var ws = String(g.workspace || ''), k = ws || '\u0000';
+          if (!byWs[k]) { byWs[k] = { ws: ws, items: [] }; groups.push(byWs[k]); }
+          byWs[k].items.push(g);
+        });
+        if (!groups.length) { body.innerHTML = '<div class="wm-note">' + WM_MODES.workspace.none + '</div>'; return; }
+        groups.sort(function (a, b) { return (a.ws ? 0 : 1) - (b.ws ? 0 : 1) || a.ws.toLowerCase().localeCompare(b.ws.toLowerCase()); });
+        body.innerHTML = groups.map(function (gr) {
+          return '<div class="wm-wsgrp"><div class="wm-ws-hd"><span class="wm-ws-p" title="' + esc(gr.ws) + '">' + esc(gr.ws || '未设置领地') + '</span>' +
+            '<span class="wm-ws-c">' + gr.items.length + '</span></div>' +
+            gr.items.map(function (g) { return stewHTML(g, false); }).join('') + '</div>';
+        }).join('');
+      } else {
+        var shown = q ? list.filter(function (g) { return hit(g.name); }) : list;
+        if (!shown.length) { body.innerHTML = '<div class="wm-note">' + WM_MODES.steward.none + '</div>'; return; }
+        body.innerHTML = shown.map(function (g) { return stewHTML(g, true); }).join('');
+      }
       body.querySelectorAll('.wm-stew').forEach(function (b) {
         b.onclick = function () { openChatReq({ steward: b.getAttribute('data-steward') }, b, close); };
       });
     };
+    m.querySelectorAll('.wm-mode').forEach(function (b) {
+      b.onclick = function () {
+        var v = b.getAttribute('data-wm-mode');
+        if (v === mode) return;
+        mode = v;
+        m.querySelectorAll('.wm-mode').forEach(function (x) {
+          var on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        fin.placeholder = WM_MODES[mode].ph;
+        fin.setAttribute('aria-label', WM_MODES[mode].ph.replace(/…$/, ''));
+        render();
+        fin.focus();
+      };
+    });
     fin.addEventListener('input', render);
     var load = function () {
       body.innerHTML = '<div class="wm-note">加载中…</div>';

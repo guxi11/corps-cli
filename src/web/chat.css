@@ -1001,6 +1001,18 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .wm-stew-hd b { flex: none; font-size: 13.5px; color: var(--ink) }
 .wm-ws { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--faint) }
 .wm-stew-desc { display: block; margin-top: 2px; font-size: 12px; line-height: 1.5; color: var(--mute) }
+/* 筛选维度切换 (按领主 / 按领地) + 搜索框同一行; 按领地时按 workspace 分组, 组头显示领地路径与领主数 */
+.wm-frow { flex: none; display: flex; align-items: center; gap: 8px; margin-bottom: 8px }
+.wm-frow .wm-filter { flex: 1 1 auto; width: auto; min-width: 0; margin-bottom: 0 }
+.wm-modes { flex: none; display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--them) }
+.wm-mode { border: 0; border-radius: 7px; padding: 4px 10px; background: none; color: var(--mute); font-size: 12.5px; line-height: 18px; cursor: pointer; white-space: nowrap }
+.wm-mode:hover, .wm-mode:focus-visible { color: var(--ink); outline: none }
+.wm-mode.on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, .08) }
+.wm-wsgrp + .wm-wsgrp { margin-top: 2px }
+.wm-ws-hd { display: flex; align-items: baseline; gap: 6px; padding: 8px 6px 3px; font-size: 11.5px; color: var(--faint) }
+.wm-ws-p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Menlo, monospace }
+.wm-ws-c { flex: none; padding: 0 5px; border-radius: 8px; background: #0000000a; color: var(--mute); font-size: 10.5px; line-height: 16px; font-variant-numeric: tabular-nums }
+.wm-wsgrp .wm-stew { padding-left: 14px }
 .web-toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 70; transform: translate(-50%, 12px); max-width: min(90vw, 420px); padding: 8px 14px; border-radius: 10px; background: #1c2430; color: #fff; font-size: 12.5px; line-height: 1.5; opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s; overflow-wrap: anywhere }
 .web-toast.on { opacity: .95; transform: translate(-50%, 0) }
 /* 连接中断提示条 (svr 重启 / 网络抖动): 贴顶居中, 不挡点击; 恢复后淡出。 */
