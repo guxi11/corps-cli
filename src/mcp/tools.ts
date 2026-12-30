@@ -783,13 +783,17 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
   // 配置面: 整份 ConfigSchema 渐进式披露。说明 / 类型 / 默认 / 谁能改 / 何时生效都由守护
   // 进程从 schema 读出来渲染, 这里不复述任何一项配置。读与改是一个工具: 不给 value / op 就是读。
   const configGet = async (tool: string, path: string | undefined) => unwrapText(tool, await daemonPost("/config/get", { path: path ?? "" }));
-  const configSet = async (tool: string, a: { path: string; value?: unknown; op?: string; dryRun?: boolean }) =>
-    unwrapText(tool, await daemonPost("/config/set", {
+  const configSet = async (tool: string, a: { path: string; value?: unknown; op?: string; dryRun?: boolean }) => {
+    const r = await daemonPost("/config/set", {
       path: a.path,
       ...(a.value !== undefined ? { value: a.value } : {}),
       ...(a.op ? { op: a.op } : {}),
       ...(a.dryRun ? { dryRun: a.dryRun } : {}),
-    }));
+    });
+    // 软提示 (如「该 room 尚不存在」) 不改 ok 语义, 只挂在正文后面带给模型; 老 daemon 没有这个字段 = 无事。
+    const warn = r.j.ok && typeof r.j.text === "string" && typeof r.j.warning === "string" && r.j.warning ? r.j.warning : "";
+    return unwrapText(tool, warn ? { ...r, j: { ...r.j, text: `${r.j.text}\n⚠ ${warn}` } } : r);
+  };
   register(
     "config",
     {
