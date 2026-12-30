@@ -1825,7 +1825,7 @@
     // 只留图标, 词在 title / aria-label 里 (图标本身不可读, 所以 role=img)。
     var k = BK[t.bk];
     // 进行中 = 一枚按 blocker 着色的点 (在跑 = 原来的绿色脉动点 .ci-run, 其余静止 .ci-bk; 词在 title 里, 点本身不可读所以 role=img); 陈年 = 灰空心点; 已交代 = ✓。
-    var chip = t.st === 'done' ? '<span class="ci-ok" role="img" title="已交代: 这件事的账都已关" aria-label="已交代"><i aria-hidden="true">✓</i></span>'
+    var chip = t.st === 'done' ? ''
       : t.st === 'stale' ? '<span class="ci-bk stale" role="img" title="' + esc('陈年: ' + BK.stale[2]) + '" aria-label="陈年"><i aria-hidden="true"></i></span>'
       : k && t.bk !== 'running' ? '<span class="ci-bk ' + t.bk + '" style="--bk:' + k[1] + '" role="img" title="' + esc(k[0] + ': ' + k[2]) + '" aria-label="' + esc(k[0]) + '"><i aria-hidden="true"></i></span>'
       : '<span class="ci-run" role="img" title="' + (k ? '进行中 · 在跑: ' + k[2] : '进行中: 还有事项没交代') + '" aria-label="进行中"><i aria-hidden="true"></i></span>';
