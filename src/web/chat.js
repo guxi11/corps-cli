@@ -2784,6 +2784,11 @@
     var match = function (r) { return r && (r.id === rid || r.id === cid); };
     (W.rooms || []).forEach(function (r) { if (match(r)) r.title = title; });
     if (match(D.room)) D.room = Object.assign({}, D.room, { title: title });
+    // 组合视图 (<member,[room]>) 的标题名取自 S.memberRoom.labels (打开时抄的 chat item 展示名): 不改它,
+    // 改名后侧栏 item 已是新名, 但 detail 顶栏仍停在旧名。
+    if (S.memberRoom && S.memberRoom.labels) {
+      [rid, cid].forEach(function (id) { if (id && Object.prototype.hasOwnProperty.call(S.memberRoom.labels, id)) S.memberRoom.labels[id] = title; });
+    }
     Object.keys(roomCache).forEach(function (k) {
       var x = roomCache[k];
       if (x && x.room && match(x.room)) roomCache[k] = Object.assign({}, x, { room: Object.assign({}, x.room, { title: title }) });
