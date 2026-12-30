@@ -25,7 +25,8 @@ say(DM, { author: B, kind: "say", text: "私聊一句", origin: "tool" });
 const now = Date.now();
 const ticket: DetailRecord = { kind: "turn", id: "t-ticket", createdAt: now - 1000, updatedAt: now, closed: true,
   target: "chat:wrG#guide", sessionId: "s1", userQuery: "hi", items: [{ t: "text", body: "hello", ts: now, final: true }] } as TurnDetailRecord;
-const store = { get: (id: string) => (id === "t-ticket" ? ticket : undefined), list: () => [ticket] } as unknown as DetailStore;
+const approvalRec = { kind: "approval", id: "card-1", createdAt: now - 900, toolName: "Bash", toolInput: { command: "truncate -s 0 /tmp/x", description: "cut file" }, cwd: "/w", sessionId: "s1", transcriptTail: "tail text", decision: "allow", decidedBy: "张三", decidedAt: now - 100 };
+const store = { get: (id: string) => (id === "t-ticket" ? ticket : id === "card-1" ? approvalRec : undefined), list: () => [ticket] } as unknown as DetailStore;
 
 const wizard = (target: string, name: string, u: string) => ({
   target, name, uid: u, description: "描述", chat: "群G", cwd: "/w", model: "deepseek-v4.1-flash", cli: "codebuddy",
@@ -94,6 +95,13 @@ const run = async (): Promise<void> => {
   assert.equal(one.cards[0].title, "待审批");
   assert.equal(one.cards[0].at, q2.at);
   assert.equal(one.cards[0].updatedAt, q2.at);
+  // wire 上附该卡的审批详情 (detail store 的 approval record): 内联展开用, 不进账本
+  assert.equal(one.cards[0].detail.toolName, "Bash");
+  assert.match(one.cards[0].detail.inputText, /truncate -s 0 \/tmp\/x/);
+  assert.match(one.cards[0].detail.inputText, /cut file/);
+  assert.equal(one.cards[0].detail.cwd, "/w");
+  assert.equal(one.cards[0].detail.decision, "allow");
+  assert.equal(one.cards[0].detail.decidedBy, "张三");
   assert.equal(one.earlier, undefined);
   const page = await get(routes.room, "id=t-ticket&room=chat:wrG&limit=2");
   assert.equal(page.msgs.length, 2);
@@ -124,10 +132,12 @@ const run = async (): Promise<void> => {
   const w3 = await get(routes.wizard, "id=t-ticket&role=alice&msgs=0");
   assert.ok(!("msgs" in w3) && !("rooms" in w3) && !("names" in w3) && Array.isArray(w3.stream));
   // web 接入点的卡片也要进 wizard 时间线 (成员组合视图 / 成员视图靠 stream 渲染)
-  const cardRows = (w3.stream as { kind: string; ts: number; roomLabel?: string; card?: { id: string; room: string; title: string } }[]).filter((r) => r.kind === "card");
+  const cardRows = (w3.stream as { kind: string; ts: number; roomLabel?: string; card?: { id: string; room: string; title: string; detail?: { toolName?: string; inputText?: string } } }[]).filter((r) => r.kind === "card");
   assert.equal(cardRows.length, 1, "该成员所在 room 的 card op 进 stream");
   assert.equal(cardRows[0]!.card!.id, "card-1");
   assert.equal(cardRows[0]!.card!.room, "chat:wrG", "卡片带自己的 room id (点击回写用)");
+  assert.equal(cardRows[0]!.card!.detail?.toolName, "Bash", "成员视图的卡片也带内联详情");
+  assert.match(cardRows[0]!.card!.detail?.inputText ?? "", /truncate -s 0 \/tmp\/x/);
   assert.equal(cardRows[0]!.roomLabel, "群G");
   assert.equal(cardRows[0]!.ts, q2.at);
   const wAll = w1.stream as { ts: number }[];

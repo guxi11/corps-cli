@@ -39,7 +39,7 @@ import { buildWorld, EMPTY_FACTS, withChatNameFallback, withData, type WorldFact
 import { factsDigest } from "./facts-stable.js";
 import { scopeExtraInputs, scopeWakeInput } from "./monitor-scope.js";
 import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, monitorRounds, verdictFacts, type ChannelOf, lastSaidAt, memberNotes, roomCreatedAt, toRoomMsg, whoRef, wizardMessages, wokeRows, type MonitorRoundFact, type RoomFact, type RoomMsg } from "./room-view.js";
-import { hasMonitor, roomHash, unnamedWizard, unreadCount, whoKey, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
+import { hasMonitor, roomHash, unnamedWizard, unreadCount, whoKey, type CardDetailWire, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
 import { scopeFacts, scopeStates, viewScope, visibleTurnIds, type ViewScope } from "./view-scope.js";
 import { channelOf, makeDirectory, roleInfo, roleStats, sessionsOf, spanKey, type SessionSpan } from "./role-view.js";
 import { roomMembers } from "./group-members.js";
@@ -537,6 +537,40 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
 
   const roomOf = (url: URL): string => url.searchParams.get("room") ?? url.searchParams.get("id") ?? "";
 
+  /** web 卡片内联展开的详情: 复用该卡在 detail store 里的 approval record (脱敏后的 toolInput), 只挂在 wire 上。
+   *  审批记录本身不能走 /detail (canView 只放行 turn), 所以在卡片自己身上展开。 */
+  const cardDetailClip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n)}\n…（共 ${s.length} 字，已截断）` : s);
+  const cardDetailInput = (toolName: string, toolInput: unknown): string => {
+    try {
+      if (toolInput != null && typeof toolInput === "object" && !Array.isArray(toolInput)) {
+        const o = toolInput as Record<string, unknown>;
+        const rest = Object.fromEntries(Object.entries(o).filter(([k]) => k !== "command" && k !== "code"));
+        const restText = Object.keys(rest).length ? JSON.stringify(rest, null, 2) : "";
+        if (typeof o.command === "string") return restText ? `${o.command}\n\n参数:\n${restText}` : o.command;
+        if (o.code !== undefined || toolName === "REPL") {
+          const code = typeof o.code === "string" ? o.code : JSON.stringify(o.code, null, 2);
+          return restText ? `${code}\n\n参数:\n${restText}` : code;
+        }
+      }
+      return typeof toolInput === "string" ? toolInput : JSON.stringify(toolInput, null, 2);
+    } catch { return String(toolInput); }
+  };
+  const cardDetailOf = (id: string): CardDetailWire | undefined => {
+    let rec: DetailRecord | undefined;
+    try { rec = store.get(id); } catch { rec = undefined; }
+    if (!rec || rec.kind !== "approval") return undefined;
+    const input = cardDetailInput(rec.toolName, rec.toolInput);
+    return {
+      ...(rec.toolName ? { toolName: rec.toolName } : {}),
+      ...(input ? { inputText: cardDetailClip(input, 8000) } : {}),
+      ...(rec.cwd ? { cwd: rec.cwd } : {}),
+      ...(rec.decision ? { decision: rec.decision } : {}),
+      ...(rec.decidedBy ? { decidedBy: rec.decidedBy } : {}),
+      ...(rec.decidedAt ? { decidedAt: rec.decidedAt } : {}),
+      ...(rec.transcriptTail ? { transcriptTail: cardDetailClip(rec.transcriptTail, 4000) } : {}),
+    };
+  };
+
   /** 一个 room 的快照 + 历史分页。没有账本读者 (独立 svr) 时明确说没有, 不装作空。 */
   const room: SimpleHandler = withTicket((ticket, url, res) => {
     const id = roomOf(url);
@@ -701,8 +735,11 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         msgs: hist.msgs.map(wireMsg(ledgerIndex(all).lookup, n.nameOf)).map(aliasScrub(f)).map((m) => deco({ ...m, ...(link(m) ? { turn: link(m)! } : {}) }))
           .map((m) => { const cut = cutOfMsg.get(m.id); return cut ? { ...m, sessionCut: cut } : m; }),
         // web 接入点的卡片 (账本 card op fold 出来; 同一对并进来的 web room 的卡也带上)。前端把它们按 at 插进消息流;
-        // room = 卡自己的 room id (点击 / 改卡用它, 不是当前选中的主 room)。
-        cards: all.flatMap((x) => [...x.cards.values()].map((c) => ({ ...c.card, room: x.id, at: c.at, updatedAt: c.updatedAt })))
+        // room = 卡自己的 room id (点击 / 改卡用它, 不是当前选中的主 room); detail = detail store 里的审批详情 (wire 上现查, 内联展开用)。
+        cards: all.flatMap((x) => [...x.cards.values()].map((c) => {
+          const detail = cardDetailOf(c.card.id);
+          return { ...c.card, room: x.id, at: c.at, updatedAt: c.updatedAt, ...(detail ? { detail } : {}) };
+        }))
           .sort((a, b) => a.at - b.at || (a.room < b.room ? -1 : a.room > b.room ? 1 : 0)),
         total: hist.total,
         ...(hist.earlier ? { earlier: hist.earlier } : {}),
@@ -801,7 +838,10 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       const cardRows = uid
         ? states.flatMap((s) =>
             [...s.members.values()].some((m) => m.who.kind === "wizard" && m.who.id === uid)
-              ? [...s.cards.values()].map((c) => cardRow({ ...c.card, room: s.id, at: c.at, updatedAt: c.updatedAt }, n.roomLabel(s.id)))
+              ? [...s.cards.values()].map((c) => {
+                  const detail = cardDetailOf(c.card.id);
+                  return cardRow({ ...c.card, room: s.id, at: c.at, updatedAt: c.updatedAt, ...(detail ? { detail } : {}) }, n.roomLabel(s.id));
+                })
               : [])
         : [];
       const streamAll = cardRows.length ? [...streamBase, ...cardRows].sort((a, b) => a.ts - b.ts) : streamBase;

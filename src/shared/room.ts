@@ -277,6 +277,17 @@ export interface Duty {
   closed?: { by: string; status: ReplyStatus; at: number };
 }
 
+/** web 端内联展开用的审批详情 (复用该卡在 detail store 里的 approval record; 只在 wire 上按需附上, 不进账本)。 */
+export interface CardDetailWire {
+  toolName?: string;
+  inputText?: string;
+  cwd?: string;
+  decision?: string;
+  decidedBy?: string;
+  decidedAt?: number;
+  transcriptTail?: string;
+}
+
 /** room 里的一张卡 (web 接入点): at = 首发时刻, updatedAt = 最近一次改卡。 */
 export interface RoomCard { at: number; updatedAt: number; card: Card }
 

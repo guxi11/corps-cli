@@ -3843,18 +3843,44 @@
   };
   // ── web 接入点的卡片 (账本 card op → /api/room 的 cards): 审批 / ask / 提示卡, 按钮点击走 POST api/web/card ──
   // 卡片不是消息行 (无 seq); 按 at 插进消息流。inert 按钮是终态 (点了没业务效果); 未登录只读时不可点。
-  var safeHref = function (u) { u = String(u || ''); return /^https?:\/\//i.test(u) ? u : ''; };
+  // 详情在当前卡片内联展开 (不跳外部 /detail: web 里审批记录会被 canView 403; 展开内容 = 卡片自身 quote/facts + wire 附的 detail 记录)。
+  // 展开态按 card id 记在 CARD_OPEN, 轮询重画后保持; 卡状态更新 (待审批 → 已通过/已拒绝) 重画时详情面板随最新卡一起更新。
+  var CARD_OPEN = {};
+  var cardDecisionText = function (d) {
+    return ({ allow: '✅ 已通过', allow_session: '✅ 本会话通过', allow_always: '✅ 已通过·规则已保存', allow_window: '✅ 窗口内全过', deny: '❌ 已拒绝', moot: '已失效' })[d] || d || '';
+  };
+  var cardHasDetail = function (c) {
+    return !!(c && (c.detail || (c.quote && c.quote.text) || (c.quote && c.quote.url) || (c.links && c.links.length)));
+  };
+  var cardDetailBody = function (c) {
+    var d = c.detail || {};
+    var rows = [];
+    if (d.toolName) rows.push(['工具', d.toolName]);
+    if (d.cwd) rows.push(['目录', d.cwd]);
+    if (d.decision) rows.push(['状态', cardDecisionText(d.decision) + (d.decidedBy ? ' · ' + d.decidedBy : '')]);
+    var out = [];
+    if (rows.length) out.push('<dl class="wc-facts">' + rows.map(function (x) { return '<div><dt>' + esc(x[0]) + '</dt><dd>' + esc(x[1]) + '</dd></div>'; }).join('') + '</dl>');
+    if (c.facts && c.facts.length) out.push('<div class="wc-detail-k">风险 / 审核</div><dl class="wc-facts">' + c.facts.map(function (x) { return '<div><dt>' + esc(x.label) + '</dt><dd>' + esc(x.value) + '</dd></div>'; }).join('') + '</dl>');
+    if (d.inputText) out.push('<div class="wc-detail-k">完整命令 / 参数</div><pre class="wc-code">' + esc(d.inputText) + '</pre>');
+    else if (c.quote && c.quote.text) out.push('<div class="wc-detail-k">命令 / 参数</div><pre class="wc-code">' + esc(c.quote.text) + '</pre>');
+    if (!d.inputText && c.subtitle) out.push('<div class="wc-detail-k">说明</div><div class="wc-b">' + esc(c.subtitle) + '</div>');
+    if (!d.inputText && c.body) out.push('<div class="wc-detail-k">正文</div><div class="wc-b">' + md(String(c.body)) + '</div>');
+    if (d.transcriptTail) out.push('<details class="wc-tail"><summary>会话上文</summary><pre class="wc-code">' + esc(d.transcriptTail) + '</pre></details>');
+    if (!out.length) out.push('<div class="wc-b">没有更多详情。</div>');
+    return out.join('');
+  };
   var cardHTML = function (c) {
     if (!c || !c.id) return '';
     var room = c.room || D.roomId || '';
     var canAct = !!webWho();
+    var open = !!CARD_OPEN[c.id];
+    var hasDetail = cardHasDetail(c);
     var parts = [];
     if (c.title) parts.push('<div class="wc-t">' + esc(c.title) + '</div>');
     if (c.subtitle) parts.push('<div class="wc-sub">' + esc(c.subtitle) + '</div>');
-    if (c.quote && c.quote.text) parts.push('<blockquote class="wc-q">' + esc(c.quote.text) + ((function () { var qh = safeHref(c.quote.url); return qh ? ' <a href="' + esc(qh) + '" target="_blank" rel="noopener">查看详情</a>' : ''; })()) + '</blockquote>');
+    if (c.quote && c.quote.text) parts.push('<blockquote class="wc-q">' + esc(c.quote.text) + '</blockquote>');
     if (c.facts && c.facts.length) parts.push('<dl class="wc-facts">' + c.facts.map(function (x) { return '<div><dt>' + esc(x.label) + '</dt><dd>' + esc(x.value) + '</dd></div>'; }).join('') + '</dl>');
     if (c.body) parts.push('<div class="wc-b">' + md(String(c.body)) + '</div>');
-    if (c.links && c.links.length) parts.push('<div class="wc-links">' + c.links.map(function (l) { var h = safeHref(l.url); return h ? '<a href="' + esc(h) + '" target="_blank" rel="noopener">' + esc(l.label) + '</a>' : ''; }).join('') + '</div>');
     if (c.choice && c.choice.options && c.choice.options.length) {
       var ch = c.choice;
       parts.push('<div class="wc-choice" data-q="' + esc(ch.name) + '" data-multi="' + (ch.multi ? '1' : '0') + '">' +
@@ -3871,8 +3897,13 @@
         return '<button type="button" class="wc-btn tone-' + esc(b.tone || 'default') + '" data-web="card-act" data-card="' + esc(c.id) + '" data-room="' + esc(room) + '" data-key="' + esc(b.key) + '">' + esc(b.label) + '</button>';
       }).join('') + '</div>');
     }
+    if (hasDetail) parts.push('<div class="wc-actions"><button type="button" class="wc-detail-btn" data-web="card-detail" data-card="' + esc(c.id) + '" data-room="' + esc(room) + '" aria-expanded="' + (open ? 'true' : 'false') + '">' + (open ? '收起详情' : '查看详情') + '</button></div>');
+    if (hasDetail) parts.push('<div class="wc-detail"' + (open ? '' : ' hidden') + '>' + cardDetailBody(c) + '</div>');
     if (c.menu && c.menu.items && c.menu.items.length) {
       parts.push('<div class="wc-menu">' + c.menu.items.map(function (it) {
+        if (String(it.key || '').indexOf('FULLCMD|') === 0 && hasDetail) {
+          return '<button type="button" class="wc-mi" data-web="card-detail" data-card="' + esc(c.id) + '" data-room="' + esc(room) + '" aria-expanded="' + (open ? 'true' : 'false') + '">' + esc(it.label) + '</button>';
+        }
         if (!canAct) return '<span class="wc-mi">' + esc(it.label) + '</span>';
         return '<button type="button" class="wc-mi" data-web="card-act" data-card="' + esc(c.id) + '" data-room="' + esc(room) + '" data-key="' + esc(it.key) + '">' + esc(it.label) + '</button>';
       }).join('') + '</div>');
@@ -6769,6 +6800,19 @@
           t.disabled = true;
           cardPost(t.getAttribute('data-room'), t.getAttribute('data-card'), t.getAttribute('data-key'), [{ question: t.getAttribute('data-q') || cw2.getAttribute('data-q') || '', ids: pk }]);
         }
+      }
+    }
+    else if (a === 'card-detail') {
+      e.stopPropagation();
+      var cardEl = t.closest('.rv-msg.k-card');
+      var panel = cardEl && cardEl.querySelector('.wc-detail');
+      var cid = cardEl && cardEl.getAttribute('data-card-id');
+      if (panel && cid) {
+        var nowOpen = panel.hasAttribute('hidden');
+        if (nowOpen) panel.removeAttribute('hidden'); else panel.setAttribute('hidden', '');
+        CARD_OPEN[cid] = nowOpen;
+        cardEl.querySelectorAll('[data-web="card-detail"]').forEach(function (b) { b.setAttribute('aria-expanded', nowOpen ? 'true' : 'false'); });
+        var mb = cardEl.querySelector('.wc-detail-btn'); if (mb) mb.textContent = nowOpen ? '收起详情' : '查看详情';
       }
     }
     else if (a === 'card-act') {

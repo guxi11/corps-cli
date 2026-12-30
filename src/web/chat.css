@@ -1906,4 +1906,13 @@ button.du-pill { cursor: pointer }
 .wc-oh { flex-basis: 100%; color: var(--faint); font-size: 12px }
 .wc-submit { align-self: flex-start; border: 1px solid var(--accent); border-radius: 8px; padding: 6px 14px; background: var(--accent); color: #fff; font-size: 13px; cursor: pointer }
 .wc-submit:disabled { opacity: .5; cursor: default }
+.wc-actions { display: flex; flex-wrap: wrap; gap: 8px }
+.wc-detail-btn { border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; background: var(--card); color: var(--accent); font-size: 12.5px; cursor: pointer }
+.wc-detail-btn:hover { border-color: var(--accent) }
+.wc-detail { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper) }
+.wc-detail[hidden] { display: none }
+.wc-detail-k { font-size: 11.5px; font-weight: 600; color: var(--faint); letter-spacing: .02em }
+.wc-code { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--them); color: var(--ink); font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto }
+.wc-tail summary { cursor: pointer; color: var(--accent); font-size: 12.5px }
+.wc-tail .wc-code { margin-top: 6px }
 

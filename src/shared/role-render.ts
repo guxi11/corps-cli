@@ -16,7 +16,7 @@ import type { DetailRecord, TurnDetailRecord } from "./detail-store.js";
 import { blockRoom, expandIds, parseInjection } from "./inject-view.js";
 import { allMessages, inSpan, marksOf, SYSTEM, teammateOf, unwrapMates, type Directory, type Msg, type SessionSpan } from "./role-view.js";
 import { originOf, type MemberNote, type RoomMsg } from "./room-view.js";
-import { whoKey, type MsgRow, type Who } from "./room.js";
+import { whoKey, type CardDetailWire, type MsgRow, type Who } from "./room.js";
 import { tierEmoji } from "./brand-ids.js";
 import { nameHead } from "./session-label.js";
 import type { Card } from "./transport.js";
@@ -139,7 +139,7 @@ export const spokenTurn = (r: TurnDetailRecord, said: readonly { text: string }[
 export type StreamMsg = WireMsg<RoomMsg & { roomLabel: string }>;
 
 /** web 接入点的卡片行 (与 /api/room 的 cards[] 同形): room = 卡片自己的 room id (点击回写用)。 */
-export type StreamCard = Card & { room: string; at: number; updatedAt: number };
+export type StreamCard = Card & { room: string; at: number; updatedAt: number; detail?: CardDetailWire };
 
 export interface StreamRow {
   id: string;
