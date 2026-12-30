@@ -162,17 +162,16 @@ for (const [retryable, expected] of [[undefined, true], [true, true], [false, fa
     assert.ok(c.calls.includes("cli:codex"), "按转录路径认后端");
   } finally { bindCliBackends({}); }
 }
-// ── 旧绑定后端 ≠ 当前默认 CLI (codebuddy 绑定 vs defaultCli=tclaude): 不重生, 不耗熔断, 提示 /new ──
+// ── 旧绑定后端 ≠ 当前默认 CLI (codebuddy 绑定 vs defaultCli=tclaude): 仍按原绑定 CLI 重生, 不报 skipped ──
 {
   bindCliBackends({ defaultCli: "tclaude" });
   try {
     const old = mk({ probe: { state: "gone" }, defaultCli: "tclaude", jsonl: join(homedir(), ".codebuddy/projects/p/s.jsonl") });
-    const r = await old.ensure(old.a, { permitted: yes }) as { kind: string; retryable: boolean; reason: string };
-    assert.equal(r.kind, "skipped");
-    assert.equal(r.retryable, false);
-    assert.match(r.reason, /旧绑定后端 codebuddy ≠ 当前默认 tclaude/);
-    assert.match(r.reason, /\/new/);
-    assert.ok(!old.calls.includes("spawn") && !old.calls.includes("breaker"), "旧后端绑定不重生、不耗熔断");
+    const r = await old.ensure(old.a, { permitted: yes });
+    assert.equal(r.ok, true, "旧绑定后端照常重生, 不因 defaultCli 变了就跳过");
+    assert.ok(old.calls.includes("spawn"), "要起 pane");
+    assert.ok(old.calls.includes("cli:codebuddy"), "用原绑定的 CLI (codebuddy) 重启, 不用当前默认 tclaude");
+    assert.ok(!old.calls.includes("cli:tclaude"));
     const cur = mk({ probe: { state: "gone" }, defaultCli: "tclaude", jsonl: join(homedir(), ".tclaude/projects/p/s.jsonl") });
     assert.equal((await cur.ensure(cur.a, { permitted: yes })).ok, true, "当前默认后端照常重生");
     assert.ok(cur.calls.includes("cli:tclaude"));
