@@ -1047,18 +1047,18 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* 系统作者在时间轴头行里的行内标识 (旧式消息头没有头像栏): 同一枚 logo, 替换原先的 tier emoji 占位。 */
 .au-c { display: inline-block; width: 14px; height: 14px; margin-right: 3px; vertical-align: -2px; border-radius: 4px; background: var(--corps-logo) center / contain no-repeat }
 
-/* 一行 = 头像栏 + 消息体; 我 (当前视角) 的话整行镜像, 靠右。 */
-.rv-msg.wb { flex-direction: row; align-items: flex-start; gap: 10px; margin: 0; padding: 0; position: relative }
-.rv-msg.wb.me { flex-direction: row-reverse }
+/* 头像绝对定位在首行左侧 (我这边在右侧), 不再占下面消息体的列宽; 消息体在头像与头行下方, 另一侧留 38px 空隙。 */
+.rv-msg.wb { display: block; margin: 0; padding: 0; position: relative }
 .rv-msg.wb.cont { margin-top: -10px }
-.rv-avc { flex: none; width: 28px; padding-top: 1px }
-.rv-msg.wb .rv-body { position: relative; flex: 0 1 auto; display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: min(calc(100% - 38px), 760px) }
-.rv-msg.wb.me .rv-body { align-items: flex-end }
-.rv-msg.wb.hand .rv-body { flex: 1 1 auto; max-width: min(calc(100% - 38px), 720px) }
+.rv-avc { position: absolute; top: 1px; left: 0; width: 28px; z-index: 1 }
+.rv-msg.wb.me .rv-avc { left: auto; right: 0 }
+.rv-msg.wb .rv-body { position: relative; width: fit-content; display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: min(calc(100% - 38px), 760px) }
+.rv-msg.wb.me .rv-body { margin-left: auto; align-items: flex-end }
+.rv-msg.wb.hand .rv-body { width: auto; max-width: min(calc(100% - 38px), 720px) }
 
 /* 头行: 名字 · 时间 · 至多 1 个状态。去向只在有歧义时才有 (.rv-to)。 */
-.rv-msg.wb .rv-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; max-width: 100%; font-size: var(--fs-meta); line-height: 20px; color: var(--mute) }
-.rv-msg.wb.me .rv-hd { flex-direction: row-reverse }
+.rv-msg.wb .rv-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; max-width: 100%; min-height: 28px; box-sizing: border-box; padding-left: 38px; font-size: var(--fs-meta); line-height: 20px; color: var(--mute) }
+.rv-msg.wb.me .rv-hd { flex-direction: row-reverse; padding-left: 0; padding-right: 38px }
 .rv-msg.wb .rv-au, .rv-msg.wb .rv-au.human, .rv-msg.wb .rv-au.daemon { font-size: 13px; font-weight: 600; color: var(--ink) }
 .rv-msg.wb .rv-to { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 4px; color: var(--faint); min-width: 0; overflow-wrap: anywhere }
 .rv-msg.wb.me .rv-to { flex-direction: row-reverse }
@@ -1193,9 +1193,10 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 
 /* 窄屏: 头像与间距缩一档, 消息体吃满剩余宽度 */
 @media (max-width: 760px) {
-  .rv-msg.wb { gap: 8px }
   .rv-avc { width: 24px }
   .rv-msg.wb .av-x { width: 24px; height: 24px; font-size: 13px }
+  .rv-msg.wb .rv-hd { min-height: 24px; padding-left: 32px }
+  .rv-msg.wb.me .rv-hd { padding-left: 0; padding-right: 32px }
   .rv-msg.wb .rv-body, .rv-msg.wb.hand .rv-body { max-width: calc(100% - 32px) }
   .rv-hbar { flex-wrap: wrap; row-gap: 2px }
   .rv-hbar .rv-hh { flex-wrap: wrap }
