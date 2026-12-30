@@ -2231,12 +2231,13 @@
   };
   // 谁 → 谁: 跨 room 的卡 (成员模式) 把「对方」做成可点的名字 (换到 ta 的视角)。
   var duWho = function (o) {
-    var nm = function (name, nid) {
+    var nm = function (name, nid, self) {
       var t = esc(safeName(name || '?'));
+      if (self) return '<span class="du-wh self">' + t + '</span>';
       return nid ? '<button type="button" class="du-wh" data-node="' + esc(nid) + '" title="看 ' + t + ' 的全部聊天记录">' + t + '</button>' : t;
     };
     // 成员右栏的账卡 (只有对方是「别人」): 当前成员已在名片上, 这里只写对方是谁, 不再「当前成员 → 对方」重复一遍。
-    if (o.onlyOther) return nm(o.otherName, o.otherNid);
+    if (o.onlyOther) return nm(o.otherName, o.otherNid, o.otherSelf);
     return nm(o.askerName, o.askerNid) + ' <span class="du-arr">→</span> ' + nm(o.holderName, o.holderNid);
   };
   var duAge = function (o) { return o.open ? '已 ' + durText(srvNow() - o.at) : '用时 ' + durText((o.closedAt || o.at) - o.at); };
@@ -2738,10 +2739,10 @@
     });
     return nodes.filter(function (n) { return keep[n.id]; });
   };
-  var duOfNode = function (n) {
-    var nid = n.holderWho ? nodeIdOf(n.holderWho) : '';
+  var duOfNode = function (n, self) {
+    var nid = !self && n.holderWho ? nodeIdOf(n.holderWho) : '';
     return { open: n.open, late: !!n.late, blocked: !!n.blocked, status: n.status, at: n.at, closedAt: n.closedAt, closeMsg: n.closeMsg, ball: n.ball || null, holder: n.holderWho, msg: n.msg, room: n.room, roomLabel: n.roomLabel, title: n.title, kind: n.kind,
-      askerName: n.asker, holderName: n.holder, onlyOther: true, otherName: n.holder, otherNid: nid, down: [], after: [] };
+      askerName: n.asker, holderName: n.holder, onlyOther: true, otherName: n.holder, otherNid: nid, otherSelf: !!self, down: [], after: [] };
   };
   var dagHTML = function (g, opt) {
     opt = opt || {};
@@ -2771,7 +2772,7 @@
         return '<span class="dg-pre" role="button" tabindex="0" data-jump-msg="' + esc(t.msg) + '" data-jump-room="' + esc(t.room || '') + '" title="前置: 它做完这件才轮到 · ' + esc(t.title) + '"><i aria-hidden="true">↳</i>' +
           duPill(duOfNode(t)) + '<span class="dg-pt">' + (t.holder ? esc(safeName(t.holder)) + '：' : '') + esc(t.title) + '</span></span>';
       }).join('');
-      return '<div class="dg-i' + (n.focus ? ' focus' : n.ctx ? ' ctx' : '') + '">' + from + duCard(duOfNode(n), {}) + refs + (sub ? '<div class="dg-k">' + sub + '</div>' : '') + '</div>';
+      return '<div class="dg-i' + (n.focus ? ' focus' : n.ctx ? ' ctx' : '') + '">' + from + duCard(duOfNode(n, opt.self && n.focus), {}) + refs + (sub ? '<div class="dg-k">' + sub + '</div>' : '') + '</div>';
     };
     var out = roots.map(function (r) { return item(r, true); }).join('') + nodes.map(function (n) { return item(n, true); }).join('');   // 后一段 = 环 (账本里手写 for 互指) 的残余: 当根补画
     return sec + hd + '<div class="dg">' + out + '</div>' +
@@ -2783,7 +2784,7 @@
     // 成员身份只画一次 (右侧名片 rolebar); 这里不再重复头像 / 名字 / 状态卡, 只留正在做什么与账。
     // 新 daemon 给 graph = 依赖树; 老 daemon 没有 graph 时退回「欠的 / 派出的」两组卡。窄屏把树放在「正在」之前: sheet 一打开就看见它。
     var hasG = !!(g && g.nodes && g.nodes.length);
-    var acct = hasG ? dagHTML(g)
+    var acct = hasG ? dagHTML(g, { self: true })
       : owesT === 0 && owedT === 0
         ? '<div class="cx-sec"><div class="cx-clean" title="欠的 0 · 派出的 0"><span class="cx-clean-ic" aria-hidden="true">✓</span><span class="cx-clean-tx"><b>两清</b> · 手上没有未交代的事</span></div></div>'
         : debtGroup('欠的', '处理人是该成员、还没交代的账 (跨 room)', ds.owes || [], owesT, function (x) { return duOfDebt(x, true, me); }, '没有欠着的事') +

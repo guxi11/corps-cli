@@ -120,7 +120,8 @@ const wizardOf = (role, card) => {
     charter: { tokens: 1234, at: T0 },
     ...(globalThis.__doing ? { doing: globalThis.__doing } : {}),
     ...(globalThis.__landing ? { landingRoom: globalThis.__landing } : {}),
-    ...(globalThis.__debts ? { debts: globalThis.__debts } : {}) };
+    ...(globalThis.__debts ? { debts: globalThis.__debts } : {}),
+    ...(globalThis.__graph ? { graph: globalThis.__graph } : {}) };
   if (!card) return full;
   // card=1: 只回名片 (与 shared/chat-http.ts 一致: 不带 msgs / total / rooms / stream)。
   const { msgs: _m, total: _t, rooms: _r, all: _a, ...rest } = full;
@@ -1664,6 +1665,15 @@ try {
     assert.deepEqual(order, [["aa000001.7", "wait", "等你", false], ["aa000001.3", "doing", "进行中", false], ["aa000001.8", "late", "逾期", false], ["aa000001.9", "doing", "进行中", true]],
       "未完成: 根新的在上 (.7 → .3 → .8), .9 缩进在 .8 下; 逾期只认服务端 late: " + JSON.stringify(order));
     assert.equal(await pg.evaluate(() => document.querySelectorAll("#cx-duties .dg-i.ctx").length), 1, "室外上下文 (ctx) 画淡: 一张");
+    // 配色: focus (本图当前成员项) 不用绿底 → 白底; room 模式 member 名仍是可点的 button。
+    const rgStyle = await pg.evaluate(() => {
+      const card = (id) => document.querySelector('#cx-duties .du-card[data-du-card="' + id + '"]');
+      const wh = card("aa000001.7").querySelector(".du-wh");
+      return { focusBg: getComputedStyle(card("aa000001.7")).backgroundColor, ctxBg: getComputedStyle(card("aa000001.3")).backgroundColor, whTag: wh && wh.tagName, whNode: !!(wh && wh.getAttribute("data-node")) };
+    });
+    assert.equal(rgStyle.focusBg, "rgb(255, 255, 255)", "focus 项白底 (不要绿底): " + JSON.stringify(rgStyle));
+    assert.equal(rgStyle.ctxBg, "rgb(247, 248, 250)", "ctx 仍浅灰底: " + JSON.stringify(rgStyle));
+    assert.ok(rgStyle.whTag === "BUTTON" && rgStyle.whNode, "room 模式依赖图的 member 名仍可点击: " + JSON.stringify(rgStyle));
     // ② 点卡 = 消息流滚到那条 ask 并高亮; 切到「全部」后已关的出现, 带「交代」跳到关账行。
     await pg.click('#cx-duties .du-card[data-du-card="aa000001.3"] .du-main');
     await pg.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.3"].hit'), null, { timeout: 5000 });
@@ -1673,6 +1683,8 @@ try {
     const allRoots = await pg.evaluate(() => [...document.querySelectorAll("#cx-duties .dg > .dg-i > .du-card")].map((c) => c.getAttribute("data-du-card")));
     assert.deepEqual(allRoots, ["aa000001.7", "aa000001.3", "aa000001.3", "aa000001.1", "aa000001.8"], "全部: 根新的在上: " + JSON.stringify(allRoots));
     assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll("#cx-duties .dg-k > .dg-i > .du-card")].map((c) => c.getAttribute("data-du-card"))), ["aa000001.9"], "缩进不变: .9 仍在 .8 的 dg-k 下");
+    const doneBgs = await pg.evaluate(() => ["k-ok", "k-pass"].map((k) => getComputedStyle(document.querySelector('#cx-duties .du-card[data-du-card="' + k + '"]')).backgroundColor));
+    assert.deepEqual(doneBgs, ["rgb(247, 248, 250)", "rgb(247, 248, 250)"], "已完成的 duty: 浅灰底 (--paper): " + JSON.stringify(doneBgs));
     const passedCard = await pg.evaluate(() => { const p = document.querySelector('#cx-duties .du-pill[data-du="passed"]'); return p ? { w: p.querySelector(".du-w").textContent, col: getComputedStyle(p).color, ok: getComputedStyle(document.querySelector('#cx-duties .du-pill[data-du="ok"]')).color } : null; });
     assert.ok(passedCard && passedCard.w === "无需答复" && passedCard.col !== passedCard.ok, "passed 单列: 词「无需答复」, 颜色与已交代不同 (灰): " + JSON.stringify(passedCard));
     await pg.click('#cx-duties .du-go[data-jump-msg="aa000001.4"]');
@@ -1747,6 +1759,40 @@ try {
     assert.deepEqual(one, { secs: ["欠的 0", "派出的 1"], ok: ["✓没有欠着的事"] }, "只有一组为空: 该组仍是淡绿对勾提示: " + JSON.stringify(one));
     await mp.close();
     globalThis.__debts = undefined; globalThis.__doing = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined;
+  }
+
+  // ── 成员模式依赖图配色: 属于当前成员 (focus) 的项白底、member 名浅灰不可点; 已完成 duty 浅灰底; 别人的子件 (ctx) 名仍可点 ──
+  {
+    const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
+    globalThis.__graph = { total: 3, after: [], nodes: [
+      { id: "mg-1", msg: "mg000001.1", room: DM, roomLabel: "alice 与 bob", title: "我正在做的", kind: "task", at: T0, open: true, holder: "alice", holderWho: who("wizard", A), asker: "bob", askerWho: who("wizard", B), focus: true },
+      { id: "mg-2", msg: "mg000001.2", room: DM, roomLabel: "alice 与 bob", title: "我已完成的", kind: "task", at: T0 - 1000, open: false, status: "done", closedAt: T0 + 1000, closeMsg: "mg000001.3", holder: "alice", holderWho: who("wizard", A), asker: "bob", askerWho: who("wizard", B), focus: true },
+      { id: "mg-3", msg: "mg000001.4", room: DM, roomLabel: "alice 与 bob", title: "bob 的子件", kind: "task", at: T0 - 2000, open: true, holder: "bob", holderWho: who("wizard", B), asker: "alice", askerWho: who("wizard", A), parent: "mg-1", ctx: true },
+    ] };
+    const mg = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    await mg.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
+    await mg.waitForSelector("#gside.ctx-member .du-card", { timeout: 5000 });
+    await mg.addStyleTag({ content: css });
+    const openCard = await mg.evaluate(() => {
+      const c = document.querySelector('#gside .du-card[data-du-card="mg000001.1"]');
+      const wh = c.querySelector(".du-hd .du-wh"), cs = getComputedStyle(wh);
+      return { bg: getComputedStyle(c).backgroundColor, tag: wh.tagName, node: wh.getAttribute("data-node"), text: wh.textContent, color: cs.color, cursor: cs.cursor, color2: getComputedStyle(c.querySelector(".du-hd .du-main")).color };
+    });
+    assert.equal(openCard.bg, "rgb(255, 255, 255)", "当前 member 的项白底 (不要绿底): " + JSON.stringify(openCard));
+    assert.ok(openCard.tag === "SPAN" && openCard.node === null, "当前 member 的 member 名不可点击 (非 button, 无 data-node): " + JSON.stringify(openCard));
+    assert.equal(openCard.color, "rgb(98, 108, 123)", "当前 member 的 member 名浅灰 (--faint): " + JSON.stringify(openCard));
+    assert.equal(openCard.cursor, "default", "当前 member 的 member 名不显手型: " + JSON.stringify(openCard));
+    assert.notEqual(openCard.color, openCard.color2, "名字比事项正文淡: " + JSON.stringify(openCard));
+    const ctxWh = await mg.evaluate(() => { const c = document.querySelector('#gside .du-card[data-du-card="mg000001.4"]'); const wh = c && c.querySelector(".du-hd .du-wh"); return wh ? { tag: wh.tagName, node: wh.getAttribute("data-node") } : null; });
+    assert.ok(ctxWh && ctxWh.tag === "BUTTON" && ctxWh.node, "别人的子件 member 名仍可点: " + JSON.stringify(ctxWh));
+    await mg.click('#gside [data-dagf="all"]');
+    await mg.waitForSelector('#gside .du-card[data-du-card="mg000001.2"]', { timeout: 4000 });
+    const doneCard = await mg.evaluate(() => { const c = document.querySelector('#gside .du-card[data-du-card="mg000001.2"]'); const wh = c.querySelector(".du-hd .du-wh"); return { bg: getComputedStyle(c).backgroundColor, tag: wh.tagName, pill: c.querySelector(".du-pill .du-w").textContent }; });
+    assert.equal(doneCard.bg, "rgb(247, 248, 250)", "已完成的 duty 用浅灰底 (--paper): " + JSON.stringify(doneCard));
+    assert.equal(doneCard.tag, "SPAN", "已完成的当前 member 项名字同样不可点: " + JSON.stringify(doneCard));
+    assert.equal(doneCard.pill, "已交代", "状态徽标不受配色改动影响: " + JSON.stringify(doneCard));
+    await mg.close();
+    globalThis.__graph = undefined;
   }
 
   // ── P4c: 导航收紧 (分段 2 项 + 面板按钮) · need 的琥珀只给仍在等人的 · 逾期标归属 · 引用 chip · 标题成员去重 ──
