@@ -222,7 +222,7 @@ body.sb-dragging { cursor: col-resize; user-select: none }
   font-family: inherit; font-size: 11px; line-height: 1.35; color: var(--mute);
 }
 .usage[hidden] { display: none }
-.usage .u-card { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 4px 10px 0 }
+.usage .u-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 6px 12px 0 }
 .usage .u-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; overflow: hidden }
 .usage .u-top { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; overflow: hidden }
 .usage .u-lb { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px; font-weight: 600; color: var(--ink) }
@@ -231,15 +231,15 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 .usage .u-io-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums }
 /* 四个指标合成一张整卡: 每格上下两行 (标签在上, 数字在下), 格与格之间虚线分隔 */
 .usage .u-kvs { display: flex; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 6px; background: var(--card); overflow: hidden }
-.usage .kv { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; padding: 3px 3px; font: inherit }
+.usage .kv { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 4px 4px; font: inherit }
 .usage .kv + .kv { border-left: 1px dashed var(--line) }
 .usage .u-kv-l { display: flex; align-items: center; justify-content: center; gap: 2px; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9.5px; line-height: 12px; color: var(--faint) }
 .usage .u-ic { flex: none; font-style: normal; font-size: 10px; line-height: 1 }
 .usage .kv b { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; line-height: 14px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap }
 /* 色带当 bottom separator: 占满右栏宽, 贴在用量区底部 */
-.usage .bar { display: flex; flex: none; gap: 0; margin: 0 -10px; height: 5px; overflow: hidden; background: var(--them) }
+.usage .bar { display: flex; flex: none; gap: 0; margin: 0 -12px; height: 5px; overflow: hidden; background: var(--them) }
 .usage .bar .seg { flex: 1 1 0; min-width: 2px; height: 100% }
-.usage .leg { display: flex; flex-wrap: wrap; gap: 2px 8px; min-width: 0; max-width: 100%; overflow: hidden; font-size: 10px; line-height: 13px }
+.usage .leg { display: flex; flex-wrap: wrap; gap: 3px 10px; min-width: 0; max-width: 100%; overflow: hidden; font-size: 10px; line-height: 14px }
 .usage .lg { display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; color: var(--mute) }
 .usage .lg i { width: 6px; height: 6px; border-radius: 50%; flex: none }
 .usage .lg-t { min-width: 0; overflow: hidden; text-overflow: ellipsis }

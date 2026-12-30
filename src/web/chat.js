@@ -5217,11 +5217,23 @@
   });
 
   // ── 用量条: 一组轮次的总账 (紧跟成员名片; 只有成员视角的右栏有它) ──
-  // 按单价从省到贵排: 缓存读 → 新输入 → 输出 → 缓存写; 图例/色带直接用 cr/in/out/cw 缩写, cw 用红色。
+  // 按单价从省到贵排: 缓存读 → 新输入 → 输出 → 缓存写; 图例/色带直接用 cr/in/out/cw 缩写。
+  // 色表: cr 浅灰 / in 绿 / out·cw 里按该成员实际花费 (bill 各模型 token × 单价) 更花钱的那个用红色,
+  // 另一个用蓝色 (红/蓝/绿/灰互相好分辨)。
   var SEGS = [
     ['cacheRead', 'cr', 'var(--line)', 'cr'], ['input', 'in', 'var(--accent)', 'in'],
-    ['output', 'out', 'var(--human)', 'out'], ['cacheWrite', 'cw', '#cf222e', 'cw'],
+    ['output', 'out', '#2f6fed', 'out'], ['cacheWrite', 'cw', '#2f6fed', 'cw'],
   ];
+  var HOT_COLOR = '#cf222e';
+  var segSpend = function (u, kind) {
+    var pk = kind === 'output' ? 'out' : 'cacheWrite';
+    return (u.bill || []).reduce(function (a, b) {
+      return b.price ? a + (b[kind] || 0) * (b.price[pk] || 0) / 1e6 : a;
+    }, 0);
+  };
+  var hotSegOf = function (u) {
+    return segSpend(u, 'cacheWrite') > segSpend(u, 'output') ? 'cacheWrite' : 'output';
+  };
   var TIP = { turns: '对话轮数', tools: '工具调用次数', api: 'API 请求次数' };
   var ICON = { cost: '💰', turns: '💬', tools: '🛠️', api: '⇄' };
   var LABEL = { cost: '费用', turns: '轮次', tools: '工具', api: '请求' };
@@ -5252,7 +5264,10 @@
   };
   var usageHTML = function (t) {
     var u = t.usage || {};
-    var segs = SEGS.filter(function (s) { return u[s[0]] > 0; });
+    var hotSeg = hotSegOf(u);
+    var segs = SEGS.filter(function (s) { return u[s[0]] > 0; }).map(function (s) {
+      return [s[0], s[1], s[0] === hotSeg ? HOT_COLOR : s[2], s[3]];
+    });
     var total = segs.reduce(function (a, s) { return a + u[s[0]]; }, 0);
     var kv = function (k, n, text) {
       return n ? '<span class="kv kv-' + k + '" title="' + esc(TIP[k] || k) + '" data-tip="' + esc(ICON[k] + ' ' + text) +
