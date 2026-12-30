@@ -166,6 +166,21 @@ const idle: HolderState = { alive: true, busy: false };
   assert.equal(b.columns.open.cards.find((x) => x.msg === p.id)!.for, undefined);
 }
 
+// ── treeLimit 上界: 调用方 (/api/duties?treeLimit=) 给再大也封顶 200, 翻页靠 treeOffset ──
+{
+  const s = room("adhoc:cap", [A, B]);
+  for (let i = 0; i < 250; i++) ask(s, A, B, i);
+  const page = (q: { treeLimit?: number; treeOffset?: number }) => buildDutyBoard([s], { tree: true, ...q }, env(10 * HOUR)).tree!;
+  const big = page({ treeLimit: 99999 });
+  assert.equal(big.roots.length, 200, "treeLimit=99999 → 封顶 200 棵");
+  assert.equal(big.total, 250, "total 不受封顶影响");
+  assert.equal(page({ treeLimit: 200 }).roots.length, 200);
+  assert.equal(page({ treeLimit: 7 }).roots.length, 7, "未超上界原样");
+  assert.equal(page({}).roots.length, 60, "缺省 60");
+  assert.equal(page({ treeLimit: 0 }).roots.length, 60, "0 / 非法 → 缺省 60");
+  assert.equal(page({ treeLimit: 99999, treeOffset: 200 }).roots.length, 50, "翻页取余下的 50");
+}
+
 // ── 配额按最新优先 (不再按对话去重): 同对话多根不被「一对话一根」挤掉; 分页 offset/limit 稳定、不重不漏 ──
 {
   const mkCard = (msg: string, roomId: string, openedAt: number, blocker: Blocker = "idle"): BoardCard => ({
