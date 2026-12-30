@@ -155,4 +155,28 @@ assert.equal(kindOfTool("mcp__corps__delegate"), "dispatch"); assert.equal(kindO
   assert.deepEqual(activeLine(use("mcp__corps__chat_reply", { re: "x" }, 9), false), { tool: "", target: "", at: 0 }, "只发过话 = 空 tool (前端写「处理中」)");
   assert.deepEqual(activeLine([], false), { tool: "", target: "", at: 0 }, "刚开轮");
 }
+// ── final reply: stepsOf 末尾附最后一步 (带类型/正文), 软收口回退最后一个动作之后的文字 ──
+{
+  const withFinal: TurnItem[] = [
+    ...use("Read", { file_path: "/a/x.ts" }, 0, "ok"),
+    { t: "text", body: "已把结果交给 z。\n第二行", ts: 1000, final: true },
+  ];
+  const st = stepsOf(withFinal, false, "t1");
+  assert.equal(st.length, 2);
+  const fin = st[1]!;
+  assert.equal(fin.final, true);
+  assert.equal(fin.name, "Final reply");
+  assert.equal(fin.id, "final:t1");
+  assert.equal(fin.text, "已把结果交给 z。\n第二行");
+  assert.equal(fin.target, "已把结果交给 z。 第二行");
+  assert.equal(fin.state, "ok");
+  const soft: TurnItem[] = [
+    ...use("Bash", { command: "ls" }, 0, "ok"),
+    { t: "text", body: "途中一句", ts: 500, final: false },
+    { t: "text", body: "最后一句", ts: 900 },
+  ];
+  assert.equal(stepsOf(soft, false)[1]!.text, "最后一句", "软收口: 已结束的轮取最后一个动作之后的文字");
+  assert.equal(stepsOf(soft, true).some((s) => s.final), false, "进行中且无 final 标记: 途中话不当成 final reply");
+  assert.deepEqual(stepsOf([{ t: "text", body: "hello", ts: 1, final: true }], false).map((s) => [s.final === true, s.name]), [[true, "Final reply"]], "只有对话没有工具: final reply 是唯一一步");
+}
 console.log("turn-digest ok");

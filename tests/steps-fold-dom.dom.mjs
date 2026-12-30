@@ -44,9 +44,9 @@ applyOp(room, sayMsg("e2.1", 2, m2at, "第二轮回复", "say"));
 applyOp(room, sayMsg("e3.1", 3, m3at, "进行中的一句", "say", "progress"));
 turns.push(
   { kind: "turn", id: t1, createdAt: now - 6500, updatedAt: now - 5500, closed: true, target: role, sessionId: "s-1", userQuery: "q1",
-    items: [toolUse("u1", "Bash", { command: "git status" }, now - 6400), toolUse("u1b", "Edit", { file_path: "/w/src/a.ts" }, now - 6300)] },
+    items: [toolUse("u1", "Bash", { command: "git status" }, now - 6400), toolUse("u1b", "Edit", { file_path: "/w/src/a.ts" }, now - 6300), { t: "text", body: "第一轮收尾 final reply 文本", ts: now - 5600, final: true }] },
   { kind: "turn", id: t2, createdAt: now - 3500, updatedAt: now - 2500, closed: true, target: role, sessionId: "s-1", userQuery: "q2",
-    items: [toolUse("u2", "Bash", { command: "ls" }, now - 3400)] },
+    items: [toolUse("u2", "Bash", { command: "ls" }, now - 3400), { t: "text", body: "第二轮回复", ts: now - 2600, final: true }] },
   { kind: "turn", id: t3, createdAt: now - 1000, updatedAt: now - 400, closed: false, target: role, sessionId: "s-1", userQuery: "q3",
     items: [toolUse("u3", "Read", { file_path: "/w/src/b.ts" }, now - 900)] },
 );
@@ -114,8 +114,10 @@ try {
     const body = a.querySelector(".rv-body"), kids = [...body.children];
     const b = a.querySelector(".rv-hd .rv-open.rv-dg"), host = a.querySelector(".rv-inproc");
     const bc = getComputedStyle(b), hc = getComputedStyle(host);
+    const finRow = a.querySelector(".px-step.k-final");
     return { on: b.classList.contains("on"), exp: b.getAttribute("aria-expanded"), edge: a.classList.contains("proc-on"),
       chipBg: bc.backgroundColor, chipColor: bc.color, panelBg: hc.backgroundColor, panelBorder: hc.borderTopWidth + " " + hc.borderTopStyle, panelRadius: hc.borderTopLeftRadius,
+      finName: finRow ? finRow.querySelector(".px-nm").textContent : "", finTg: finRow ? (finRow.querySelector(".px-tg") || {}).textContent || "" : "", finLast: !!(finRow && finRow === a.querySelector(".px-steps .px-step:last-child")),
       hostIdx: kids.indexOf(host), headIdx: kids.findIndex((e) => e.classList.contains("rv-hd")), bubIdx: kids.findIndex((e) => e.classList.contains("rv-bub")),
       steps: [...host.querySelectorAll(".px-step .px-nm")].map((e) => e.textContent) };
   });
@@ -123,9 +125,24 @@ try {
   assert.ok(opened.chipBg !== first.a1Chip.bg && opened.panelBg !== "rgba(0, 0, 0, 0)" && opened.panelRadius === "10px", "展开态 chip 高亮 + 配套面板: " + JSON.stringify(opened));
   assert.ok(opened.headIdx < opened.hostIdx && opened.hostIdx < opened.bubIdx, "步骤展开在发送人行下方、气泡上方: " + JSON.stringify(opened));
   assert.ok(opened.steps.includes("Bash"), "步骤清单有内容: " + JSON.stringify(opened));
+  assert.ok(opened.finLast && opened.finName === "Final reply" && opened.finTg.includes("第一轮收尾 final reply 文本"), "final reply 作为最后一步带标识: " + JSON.stringify(opened));
+  // 点开 final reply 行: 正文随 /api/steps 下发, 直接摊开 (不取 /api/tool)
+  await page.click('.rv-msg[data-id="e1.1"] .px-step.k-final .px-row');
+  await page.waitForSelector('.rv-msg[data-id="e1.1"] .px-step.k-final .px-final', { timeout: 4000 });
+  assert.equal(await page.evaluate(() => document.querySelector('.rv-msg[data-id="e1.1"] .px-step.k-final .px-final').textContent.trim()), "第一轮收尾 final reply 文本", "final reply 全文摊开");
+  await page.click('.rv-msg[data-id="e1.1"] .px-step.k-final .px-row');
   await page.click('.rv-msg[data-id="e1.1"] .rv-hd .rv-open.rv-dg');
   await page.waitForFunction(() => !document.querySelector('.rv-msg[data-id="e1.1"] .rv-inproc'), null, { timeout: 5000 });
   assert.equal(await page.evaluate(() => document.querySelectorAll(".rv-inproc").length), 1, "只剩进行中的一条仍开着");
+
+  // final reply 与消息气泡正文相同 (e2.1): 只留类型标, 不再重复摊文字。
+  await page.click('.rv-msg[data-id="e2.1"] .rv-hd .rv-open.rv-dg');
+  await page.waitForSelector('.rv-msg[data-id="e2.1"] .px-step.k-final', { timeout: 5000 });
+  const dedup = await page.evaluate(() => { const a = document.querySelector('.rv-msg[data-id="e2.1"]'); const r = a.querySelector('.px-step.k-final'); return { tg: (r.querySelector('.px-tg') || {}).textContent || "", nm: r.querySelector('.px-nm').textContent, bubble: (a.querySelector('.rv-bub .rv-tx') || {}).textContent || "" }; });
+  assert.equal(dedup.nm, "Final reply");
+  assert.equal(dedup.tg, "已作为消息气泡正文", "与气泡同文: 不再重复展示正文: " + JSON.stringify(dedup));
+  await page.click('.rv-msg[data-id="e2.1"] .rv-hd .rv-open.rv-dg');
+  await page.waitForFunction(() => !document.querySelector('.rv-msg[data-id="e2.1"] .rv-inproc'), null, { timeout: 5000 });
 
   // 再展开 e1.1; 改一轮的 updatedAt 造 sig 变化 → 等 4s 轮询整段重画, 展开态应回填不丢。
   await page.click('.rv-msg[data-id="e1.1"] .rv-hd .rv-open.rv-dg');

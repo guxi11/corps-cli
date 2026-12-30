@@ -1423,6 +1423,12 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-inproc .px-k { flex: none; width: 8px; height: 8px; margin: 0 4px; border-radius: 50%; background: var(--faint) }
 .rv-inproc .k-read .px-k { background: #64748b } .rv-inproc .k-search .px-k { background: #0e7490 } .rv-inproc .k-edit .px-k { background: #4f46e5 }
 .rv-inproc .k-run .px-k { background: #374151 } .rv-inproc .k-dispatch .px-k { background: #7c3aed } .rv-inproc .k-other .px-k { background: #a4a4a4 }
+.rv-inproc .k-final .px-k { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent) }
+.rv-inproc .k-final .px-nm { color: var(--accent) }
+.rv-inproc .px-final { font-size: 12.5px; line-height: 1.55; color: var(--ink); overflow-wrap: anywhere }
+.rv-inproc .px-final > :first-child { margin-top: 0 }
+.rv-inproc .px-final > :last-child { margin-bottom: 0 }
+.rv-inproc .px-final p { margin: .5em 0 }
 .rv-inproc .px-tx { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap }
 .rv-inproc .px-nm { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; font-weight: 600; color: var(--ink) }
 .rv-inproc .px-tg { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--mute) }

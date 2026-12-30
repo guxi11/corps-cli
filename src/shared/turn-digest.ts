@@ -205,6 +205,10 @@ export interface Step {
   ts: number;
   /** 派活类: 派给谁 / 派到哪个 room 哪一行 (从工具回包里取, 取不到就缺省 —— 不猜)。 */
   to?: string; room?: string; msg?: string;
+  /** 这一轮收尾的 final reply (不是工具调用; 永远排在时间线最后, 正文随 /api/steps 一起下发, 点开不走 /api/tool)。 */
+  final?: true;
+  /** final reply 全文 (markdown)。 */
+  text?: string;
 }
 
 const FAIL_BODY = /^\s*(?:<tool_use_error>|Exit code [1-9]\d*\b|Error:)/;
@@ -220,9 +224,24 @@ const dispatchTarget = (e: Use, body: string | undefined): Pick<Step, "target" |
   return { target: title, ...(to ? { to } : {}), ...(room ? { room } : {}), ...(msg ? { msg } : {}) };
 };
 
+/** 这一轮的 final reply 文字项: 优先 final:true 的 text; 软收口 (已结束但没打 final 标记) 退回最后一个动作之后的那句文字
+ *  —— 与 detail-render.turnParts 的 isSay 同口径。进行中的轮只有 final 标记明确时才给。 */
+const finalReplyOf = (items: readonly TurnItem[], live: boolean): Extract<TurnItem, { t: "text" }> | undefined => {
+  const texts = items.filter((it): it is Extract<TurnItem, { t: "text" }> => it.t === "text" && !it.aside && !!it.body.trim());
+  const flagged = [...texts].reverse().find((it) => it.final === true);
+  if (flagged) return flagged;
+  if (live) return undefined;
+  const sorted = [...items].sort((a, b) => a.ts - b.ts);
+  let lastAct = -1;
+  sorted.forEach((it, i) => { if (it.t !== "text") lastAct = i; });
+  const after = sorted.slice(lastAct + 1).filter((it): it is Extract<TurnItem, { t: "text" }> => it.t === "text" && !it.aside && !!it.body.trim());
+  return after[after.length - 1];
+};
+
 /** 一轮的 items → 时间线: 每个 tool_use 一步, 按发生先后; 等审批的置顶 (人唯一需要立刻动手的过程信息)。
+ *  末尾若有 final reply, 作为最后一步 (final: true) 附上 —— 气泡照旧在账本里, 这里只是把这一轮收尾那句归到同一轮的过程里。
  *  live = 这一轮还没收口: 没回包的调用只有此时才是「还在跑」; 已收口的轮里它没等到回包 (被打断 / 会话重启), 照完成画, 不留一个永远转圈的步骤。 */
-export const stepsOf = (items: readonly TurnItem[], live = true): Step[] => {
+export const stepsOf = (items: readonly TurnItem[], live = true, turnId = ""): Step[] => {
   const uses = items.filter((i): i is Use => i.t === "tool_use");
   const results = new Map(items.filter((i): i is Result => i.t === "tool_result").map((r) => [r.toolUseId, r] as const));
   // 审批项只记工具名: 还没有决定的那条 = 同名、还没回包的最后一次调用在等它。
@@ -241,7 +260,16 @@ export const stepsOf = (items: readonly TurnItem[], live = true): Step[] => {
       state: waiting.has(u.toolUseId) ? "wait" : !r ? (live ? "run" : "ok") : FAIL_BODY.test(r.body) ? "fail" : "ok",
     };
   });
-  return [...steps.filter((s) => s.state === "wait"), ...steps.filter((s) => s.state !== "wait")];
+  const ordered = [...steps.filter((s) => s.state === "wait"), ...steps.filter((s) => s.state !== "wait")];
+  const fin = finalReplyOf(items, live);
+  if (fin) {
+    const line = fin.body.replace(/\s+/g, " ").trim();
+    ordered.push({
+      id: "final:" + (turnId || String(fin.ts)), kind: "other", name: "Final reply", final: true,
+      target: clipLine(line, 56), text: fin.body, state: "ok", ts: fin.ts,
+    });
+  }
+  return ordered;
 };
 
 /** 每个 target 此刻「当前这一轮」: 开着的 (不论 createdAt 先后) 优先于已收口的, 同档取 createdAt 最新; 子 agent 的轮不算。

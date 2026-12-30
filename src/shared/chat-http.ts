@@ -1008,7 +1008,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
 
   /** 一轮的步骤时间线 (右栏「过程」模式): 结构化数据, 不是 HTML —— 每步一行由前端画, 正文点开才去 /api/tool 取。
    *  `live` = 这一轮还没收口 (前端据此继续轮询)。 */
-  const stepsJson = (r: TurnDetailRecord) => ({ ok: true, turn: r.id, steps: stepsOf(r.items, !r.closed), line: activityLine(digestTurn(r.items)), live: !r.closed });
+  const stepsJson = (r: TurnDetailRecord) => ({ ok: true, turn: r.id, steps: stepsOf(r.items, !r.closed, r.id), line: activityLine(digestTurn(r.items)), live: !r.closed });
   /** `uid=` 按成员取它此刻开着的那一轮 (「正在」入口用): turn 标识由服务端现判, 不依赖前端手里 4s 前的 live 快照;
    *  取不到时 `why` 说清原因 (idle = 成员没在跑 / noturn = 在忙但这一轮还没落记录 / unknown = 不认识这个成员)。 */
   const steps: SimpleHandler = withTicket((ticket, url, res) => {

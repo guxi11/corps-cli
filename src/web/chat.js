@@ -3434,7 +3434,10 @@
   // 展开的步骤按 use id 记在 PX 里, 摊开的轮按 key (消息 id / live:uid) 记在 IP 里: 4s 轮询整段重画后按它们回填。
   var PX = { open: {}, body: {} };
   var IP = { open: {}, data: {}, closed: {}, timer: 0, scope: '' };
-  var KIND_WORD = { read: 'Read', edit: 'Edit', run: 'Run', search: 'Search', dispatch: 'Dispatch', other: 'Other' };
+  var KIND_WORD = { read: 'Read', edit: 'Edit', run: 'Run', search: 'Search', dispatch: 'Dispatch', other: 'Other', final: 'Final reply' };
+  var FINAL_TEXT = {};   // final step id → 正文 (点开直接摊开, 不再走 /api/tool)
+  var MSG_TEXT = {}, TURN_TEXTS = {};   // 消息正文: 判 final reply 是否已经是气泡正文, 避免重复展示
+  var sqText = function (s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); };
   // 耗时 / 状态两枚小件: 进行中的一步没有 ms, 写「已用时」走 1s 的 .tg-dur.live 计时器。
   var stepDur = function (s) {
     return s.ms !== undefined ? '<span class="px-ms">' + esc(fmtDur(s.ms)) + '</span>'
@@ -3446,24 +3449,43 @@
   };
   var stepHTML = function (s) {
     var dur = stepDur(s), st = stepSt(s);
+    var isFin = !!s.final, kk = isFin ? 'final' : s.kind;
+    if (isFin) FINAL_TEXT[s.id] = s.text || '';
     var main = s.kind === 'dispatch'
       ? '<span class="px-tx"><span class="px-nm">→ 派给 ' + esc(s.to || '?') + '</span>' + (s.target ? '<span class="px-tg" title="' + esc(s.full || s.target) + '">: ' + esc(s.target) + '</span>' : '') + '</span>'
       : '<span class="px-tx"><span class="px-nm">' + esc(s.name) + '</span>' + (s.target ? '<span class="px-tg" title="' + esc(s.full || s.target) + '">' + esc(s.target) + '</span>' : '') + '</span>';
     var go = s.kind === 'dispatch' && s.room && s.msg ? '<button type="button" class="px-go" data-room="' + esc(s.room) + '" data-msg="' + esc(s.msg) + '" title="打开派活的那个 room">↗</button>' : '';
     var open = !!PX.open[s.id];
-    return '<li class="px-step k-' + esc(s.kind) + ' st-' + esc(s.state) + (open ? ' open' : '') + '" data-use="' + esc(s.id) + '"' + (s.turn ? ' data-turn="' + esc(s.turn) + '"' : '') + '>' +
-      '<div class="px-row" role="button"' + (s.full ? ' title="' + esc(s.full) + '"' : '') + ' tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '"><span class="px-k" role="img" title="' + esc(KIND_WORD[s.kind] || '') + '" aria-label="' + esc(KIND_WORD[s.kind] || '') + '"></span>' + main + dur + st + go + '</div>' +
-      '<div class="px-body"' + (open ? '' : ' hidden') + '>' + (open ? (PX.body[s.id] !== undefined ? PX.body[s.id] : '<div class="rv-none">加载中…</div>') : '') + '</div></li>';
+    var bodyHtml = open
+      ? (isFin ? '<div class="px-final">' + md(s.text || '') + '</div>' : (PX.body[s.id] !== undefined ? PX.body[s.id] : '<div class="rv-none">加载中…</div>'))
+      : '';
+    return '<li class="px-step k-' + esc(kk) + ' st-' + esc(s.state) + (open ? ' open' : '') + '" data-use="' + esc(s.id) + '"' + (s.turn ? ' data-turn="' + esc(s.turn) + '"' : '') + '>' +
+      '<div class="px-row" role="button"' + (s.full ? ' title="' + esc(s.full) + '"' : '') + ' tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '"><span class="px-k" role="img" title="' + esc(KIND_WORD[kk] || '') + '" aria-label="' + esc(KIND_WORD[kk] || '') + '"></span>' + main + dur + st + go + '</div>' +
+      '<div class="px-body"' + (open ? '' : ' hidden') + '>' + bodyHtml + '</div></li>';
   };
-  var ipSum = function (d) { return d.live ? '<span class="px-live">进行中</span> · ' + d.steps.length + ' 步' : (d.line ? esc(d.line) : d.steps.length + ' 步'); };
-  var ipHTML = function (d) {
+  var ipSum = function (d) { var n = (d.steps || []).filter(function (s) { return !s.final; }).length; return d.live ? '<span class="px-live">进行中</span> · ' + n + ' 步' : (d.line ? esc(d.line) : n + ' 步'); };
+  var ipHTML = function (d, key) {
     if (!d || d.state === 'loading') return '<div class="rv-none">加载中…</div>';
     if (d.state === 'err') return '<div class="rv-none">' + esc(d.err) + '</div>';
     if (d.state === 'pending') return '<div class="rv-none">' + esc(d.why || '正在向服务端取这一轮的步骤…') + '</div>';
+    var steps = d.steps || [];
+    // final reply 的正文若已经是这条消息 (或同一轮别的气泡) 的正文: 只留类型标, 不把同样的文字再摊一遍。
+    if (steps.some(function (s) { return s.final; }) && key && !/^(live:|t:)/.test(key)) {
+      var o = IP.open[key] || {}, seen = [];
+      if (MSG_TEXT[key] !== undefined) seen.push(MSG_TEXT[key]);
+      if (o.turn && TURN_TEXTS[o.turn]) seen = seen.concat(TURN_TEXTS[o.turn]);
+      if (seen.length) steps = steps.map(function (s) {
+        if (!s.final || !s.text) return s;
+        var sq = sqText(s.text);
+        for (var i = 0; i < seen.length; i++) if (sq && sqText(seen[i]) === sq) return Object.assign({}, s, { sameBubble: true, target: '已作为消息气泡正文', text: '（正文与消息气泡相同，不重复展示）' });
+        return s;
+      });
+    }
     return '<div class="px-sum">' + ipSum(d) + '</div>' +
-      (d.steps.length ? '<ol class="px-steps">' + d.steps.map(stepHTML).join('') + '</ol>' : '<div class="rv-none">' + (d.live ? '这一轮还没有工具调用。' : '这一轮没有工具调用 (只有对话)。') + '</div>');
+      (steps.length ? '<ol class="px-steps">' + steps.map(stepHTML).join('') + '</ol>' : '<div class="rv-none">' + (d.live ? '这一轮还没有工具调用。' : '这一轮没有工具调用 (只有对话)。') + '</div>');
   };
   var loadStepBody = function (li, turnId) {
+    if (li.classList.contains('k-final')) return;   // final reply 正文随 /api/steps 下发, 不取 /api/tool
     var id = li.getAttribute('data-use'), turn = li.getAttribute('data-turn') || turnId;
     if (PX.body[id] !== undefined) return;
     api('api/tool', { turn: turn, use: id }).then(function (r) {
@@ -3506,7 +3528,7 @@
   var ipRender = function (key) {
     var o = IP.open[key], host = o && ipHost(key);
     if (!host) return;
-    var html = ipHTML(IP.data[key]);
+    var html = ipHTML(IP.data[key], key);
     if (host._h === html) return;   // 没变: 不碰 DOM (展开的正文 / 滚动位置)
     host.innerHTML = html; host._h = html;
     host.querySelectorAll('.px-body').forEach(function (el) { if (!el.hidden) fillMd(el); });
@@ -3605,6 +3627,7 @@
     var body = li.querySelector('.px-body');
     body.hidden = !now;
     if (!now) return;
+    if (li.classList.contains('k-final')) { body.innerHTML = '<div class="px-final">' + md(FINAL_TEXT[id] || '') + '</div>'; return; }
     var host = li.closest('.rv-inproc'), key = host && host.getAttribute('data-ip'), o = key && IP.open[key], d = key && IP.data[key];
     body.innerHTML = PX.body[id] !== undefined ? PX.body[id] : '<div class="rv-none">加载中…</div>';
     if (PX.body[id] !== undefined) fillMd(body); else loadStepBody(li, (o && o.turn) || (d && d.turn) || '');
@@ -3942,6 +3965,8 @@
   };
   // noDg: 同一轮说了好几句时, 活动条只挂在第一句上 (listHTML / streamHTML 按轮记)。
   var msgHTML = function (m, ctx, cont, noDg, prevSrc, opt) {
+    if (m.text !== undefined) MSG_TEXT[m.id] = m.text || '';
+    if (m.turn && m.text) { var tt = TURN_TEXTS[m.turn] || (TURN_TEXTS[m.turn] = []); if (tt.indexOf(m.text) < 0) tt.push(m.text); }
     var author = nodeIdOf(m.author);
     // 「我」只有一个: 已登录 = 登录人 (只有 ta 的话靠右, 视角成员回左); 没登录 = 当前视角 (role)。room 选中与否都一样。
     // 有 current member (视角主体) 时视角翻转: 靠右的是它自己的话, user (含已登录的我) 与别的成员都回左; room 视图 / 成员视图同一套。没有 (纯人 room) 才走下面旧的「我」判定。
