@@ -86,6 +86,7 @@ button { font: inherit; color: inherit }
   font-size: 17px; line-height: 22px; font-weight: 700;
   color: var(--ink); letter-spacing: -.01em; white-space: nowrap;
 }
+.side-head .side-title .side-ver { font-size: 12px; font-weight: 500; color: var(--faint); letter-spacing: 0; margin-left: -2px }
 .side-head .side-title .side-logo {
   flex: none; width: 22px; height: 22px; border-radius: 5px;
   background: var(--corps-logo) center / contain no-repeat;
@@ -691,6 +692,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   padding: 3px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; background: var(--card);
 }
 .sbox kbd { padding: 2px 4px; font-size: 10px; opacity: .85 }
+@media (max-width: 760px) { .sbox kbd { display: none } }   /* 窄屏不显示快捷键提示, 不挤占标题行 */
 
 .sk {
   position: fixed; inset: 0; z-index: 900; display: flex; justify-content: center; align-items: flex-start;

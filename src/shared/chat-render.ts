@@ -77,6 +77,12 @@ export const OFFICIAL_SITE_URL = "https://guxi11.com/corps-cli/";
 export const chatPageTitle = (version: string = packageVersion()): string =>
   version && version !== "0.0.0" ? `Corps v${version}` : "Corps";
 
+/** 左栏标题的 HTML: 「Corps」+ 单独一个 span 装版本号 (样式上比名字小、更淡); 无版本时只有名字。 */
+export const chatTitleHtml = (version: string = packageVersion()): string => {
+  const [name = "Corps", ver] = chatPageTitle(version).split(" ");
+  return ver ? `${escHtml(name)} <span class="side-ver">${escHtml(ver)}</span>` : escHtml(name);
+};
+
 const escHtml = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] as string);
 
 export const renderChatPage = (): string =>
@@ -89,7 +95,7 @@ export const renderChatPage = (): string =>
 <div class="app" id="app">
   <aside class="side">
     <header class="side-head" id="side-head">
-      <h1 class="side-title"><a class="side-logo" href="${OFFICIAL_SITE_URL}" target="_blank" rel="noopener" aria-label="corps 官网" title="corps 官网"></a>${escHtml(chatPageTitle())}</h1>
+      <h1 class="side-title"><a class="side-logo" href="${OFFICIAL_SITE_URL}" target="_blank" rel="noopener" aria-label="corps 官网" title="corps 官网"></a>${chatTitleHtml()}</h1>
     </header>
     <div class="side-body">
       <nav class="convs" id="convs" aria-label="会话"></nav>
