@@ -511,11 +511,9 @@
     var cls = 'smi' + (st ? ' st-' + st : '') + (cold ? ' cold' : '') + (st === 'working' ? ' go' : '');
     return '<svg class="' + cls + '" viewBox="-11.5 -11.5 23 23" width="20" height="20" role="img"' + (t ? ' aria-label="' + esc(t) + '"' : '') + '>' + (t ? '<title>' + esc(t) + '</title>' : '') + polyEl(polySides({ smarts: sm }), NODE_R, 'sh') + '</svg>';
   };
-  // 聪明程度 1~5 用学历梯度表达 (小学生 … 专家教授), 不再露 `3/5`; 档位定义仍在 shared/smarts.ts, 这里只管展示。
-  var EDU = { 1: ['🧒', '小学生'], 2: ['🎒', '初中生'], 3: ['🎓', '大学生'], 4: ['🔬', '研究生'], 5: ['👨‍🏫', '专家教授'] };
-  var eduOf = function (sm) { return sm && EDU[sm.level] ? EDU[sm.level] : null; };
+  // 聪明程度 1~5 = 档位 (tier) 折出的等级; 悬停写中性的「档位 · 聪明程度 n/5」, 不另造比喻。档位定义仍在 shared/smarts.ts, 这里只管展示。
   // 聪明度只认档位 tier; 实际模型 (sm.note, 服务端附上) 只作附注, 不参与定级。
-  var smartsWord = function (sm) { var e = eduOf(sm); return e ? e[0] + ' ' + e[1] + ' · 档位 ' + sm.tier + (sm.note ? ' · 模型 ' + sm.note : '') : ''; };
+  var smartsWord = function (sm) { return sm && sm.tier && sm.level ? '档位 ' + sm.tier + ' · 聪明程度 ' + sm.level + '/5' + (sm.note ? ' · 模型 ' + sm.note : '') : ''; };
   // 没有档位就说「档位未知」并带上实际模型 —— 不猜档位。
   var smartsTip = function (nd) { return smartsWord(nd && nd.smarts) || (nd && nd.model ? '档位未知 · 模型 ' + nd.model : '档位未知'); };
   // 图上 room 胶囊里的字: 帖子 room 在频道框里, 名字本来就不带频道名 (见 topicName); 完整名在 tooltip。
@@ -1375,7 +1373,7 @@
     '<span><span class="lgemo">👤</span>用户</span><span title="room 图标: 多人群聊 (绑定的群 / 多人 room, 有人参与)"><span class="lgemo">👥</span>群聊</span><span title="room 图标: 人与 agent 的单聊 (绑定的单聊)"><span class="lgemo">💬</span>单聊</span><span title="虚线框 = 一个频道: 框住它名下的 room (帖子 room / 存档频道 room); 标题 = 频道名 + 领主冠 + 领主 (频道没有自己的 room, 只绑一个领主身份)"><i class="lg frm"></i>频道</span><span title="room 图标: 帖子 (频道下某个 topic 帖的评论区, 一帖一个 room)"><span class="lgemo">' + POST_ICON + '</span>帖子</span><span title="旧频道 room: 改造前的频道 room, 现为只读存档 (淡色虚线胶囊), 画在频道框里"><span class="lgemo">#️⃣</span>存档</span><span title="room 图标: 只有 agent 的 room (dm / 临时多人)"><span class="lgemo">' + WZ.tierEmoji() + '</span>agent room</span><span title="领主冠: 绑定一块领地 (项目目录) 的那一位 —— 所在聊天此刻的领主分身; 一个节点只戴一顶, 领主优先 (即使它同时是队长)">' + gearIcon('lord', 'lglord') + '领主</span>' +
     '<span title="队长帽: 本 room 的 host (加入序最小的 agent; 没点名的人话先唤醒它) 或被派来领一件复杂活的 lead (daemon 在 lead 派活时记下, 不能自封); 两者兼有也只戴这一顶">' + gearIcon('captain', 'lgcap') + '队长 (room host / lead)</span>' +
     '<span title="host 边: room → 它的 host 那条线画成粗线 (host = 本 room 里加入序最小的 agent); 领主兼 host 时, 节点上只戴领主冠, room 胶囊上不画帽子"><svg class="lgedge" viewBox="0 0 22 8" width="22" height="8" aria-hidden="true"><line class="rv-edge host" x1="1" y1="4" x2="21" y2="4"/></svg>host 边</span>' +
-    '<span title="聪明程度 = 档位 (tier): 三角形 🧒小学生 mini · 四边形 🎒初中生 light · 五边形 🎓大学生 standard · 六边形 🔬研究生 hard · 圆 👨‍🏫专家教授 ultra; 档位记在名册里 (出生时按 spawn 的档位, set_model 换模型后按档位表反查更新), 实际模型只作附注; 没有档位 = 五边形"><svg class="lgpoly" viewBox="-6 -6 12 12" width="12" height="12" aria-hidden="true">'+polyEl(3,5.2)+'</svg><svg class="lgpoly" viewBox="-6 -6 12 12" width="12" height="12" aria-hidden="true">'+polyEl(0,5.2)+'</svg>边数 = 聪明程度</span>' +
+    '<span title="聪明程度 = 档位 (tier): 三角形 mini · 四边形 light · 五边形 standard · 六边形 hard · 圆 ultra; 档位记在名册里 (出生时按 spawn 的档位, set_model 换模型后按档位表反查更新), 实际模型只作附注; 没有档位 = 五边形"><svg class="lgpoly" viewBox="-6 -6 12 12" width="12" height="12" aria-hidden="true">'+polyEl(3,5.2)+'</svg><svg class="lgpoly" viewBox="-6 -6 12 12" width="12" height="12" aria-hidden="true">'+polyEl(0,5.2)+'</svg>边数 = 聪明程度</span>' +
     '</div>';
   // 选中的 role 不在任何可见 room 里 (时间范围把它所有 room 都筛掉了, 或点进了一个只在隐藏 room 里的人 / 只剩一间过期两人 dm 的 wizard) 时,
   // 图里仍要有它 —— 视角总得在图上看得见 (👁 标记照常按 isRoleId 画): 作为没有任何边的孤立节点补进 people。
@@ -2549,7 +2547,7 @@
       var mine = byHolder[memberKey(m)] || [];
       held += mine.length;
       var cls = 'gs-mem ' + m.kind + (m.busy ? ' busy' : m.alive ? ' alive' : '') + (m.host ? ' host' : '') + (me ? ' me' : '') + (m.gone ? ' gone' : '');
-      // 两行: 头像 · 全名 (+ 视角 / host / lead 小标) / 状态词 (带状态色点) · 最近发言。学历 / 后端 / 入群方式进 tooltip; 「对话」「待交代」等按钮在 hover / 选中时才出现。
+      // 两行: 头像 · 全名 (+ 视角 / host / lead 小标) / 状态词 (带状态色点) · 最近发言。档位 / 后端 / 入群方式进 tooltip; 「对话」「待交代」等按钮在 hover / 选中时才出现。
       var badges = (me ? '<span class="gs-pov" title="当前视角">👁</span>' : '') + gearBadge(nd.steward, m.host, nd.lead);
       var stWord = st ? (ST_WORD[st] || '') + (cold ? ' · ' + COLD_WORD : '') : '';
       var tip = [stWord, smartsTip(nd)].filter(Boolean).join(' · ');
@@ -4258,10 +4256,10 @@
       (ms.modelLabel || ms.model ? '<span class="rb-model" title="' + esc(ms.model || '') + '">' + esc(ms.modelLabel || ms.model) + '</span>' : '') +
       (ms.effort ? '<span class="rb-ef" title="effort 档位">' + esc(ms.effort) + '</span>' : '') + '</span>' + ctxRow : ctxRow;
     // 身份标记 (名字右边同一行): 领主 / 队长 chip + 档位 chip (聪明度多边形 + 档位词); 原先在关系行 / 模型行里的这几项搬到这里, 只留一处。
-    var tierWord = nd.smarts && nd.smarts.tier ? nd.smarts.tier : '';
-    var ranks = (nd.steward ? '<span class="rb-rk lord" title="领主: 它是所在聊天此刻的领主分身 (绑定一块领地的那一位)">' + gearIcon('lord', 'fx-gear', 12) + '领主</span>' : '') +
-      (nd.lead ? '<span class="rb-rk lead" title="队长 (lead): 被派来领一件复杂活 (daemon 在 lead 派活时记下, 不能自封)">' + gearIcon('captain', 'fx-gear', 12) + '队长</span>' : '') +
-      (nd.kind !== 'human' ? '<span class="rb-rk tier" title="' + esc(smartsTip(nd)) + '">' + smartsIcon(nd.smarts) + (tierWord ? '<b>' + esc(tierWord) + '</b>' : '') + '</span>' : '');
+    // 只留图标, 词在 title / aria-label 里 (图标本身不可读, 所以 role=img)。
+    var ranks = (nd.steward ? '<span class="rb-rk lord" role="img" aria-label="领主" title="领主: 它是所在聊天此刻的领主分身 (绑定一块领地的那一位)">' + gearIcon('lord', 'fx-gear', 13) + '</span>' : '') +
+      (nd.lead ? '<span class="rb-rk lead" role="img" aria-label="队长" title="队长 (lead): 被派来领一件复杂活 (daemon 在 lead 派活时记下, 不能自封)">' + gearIcon('captain', 'fx-gear', 13) + '</span>' : '') +
+      (nd.kind !== 'human' ? '<span class="rb-rk tier" title="' + esc(smartsTip(nd)) + '">' + smartsIcon(nd.smarts) + '</span>' : '');
     // 职责与「欠的」标题同文 / 同前缀 (一次性执行者的职责就是派活摘要) 时不画: 同一句话在名片 / 事项卡 / 中栏消息里出现三遍。
     var norm = function (x) { return String(x || '').replace(/\s+/g, ' ').replace(/(…|\.{3})$/, '').trim(); };
     var jobN = norm(w.description);
@@ -4776,7 +4774,7 @@
       .concat(priced.length > 1 ? ['合计 ' + priced.map(function (b) { return usd4(b.cost); }).join(' + ') + ' = ' + usd4(u.cost)] : [])
       .concat(u.unpriced ? ['另有 ' + u.unpriced + ' 次 API 请求的模型不在价格表里, 未计入'] : [])
       .join('\n').replace(/\n+$/, '');
-    return '<span class="kv kv-cost" title="' + esc(tip) + '" data-tip="' + esc(ICON.cost + ' ' + txt) + '"><span class="u-kv-l"><i class="u-ic">' + ICON.cost + '</i>' + LABEL.cost + '</span><b>' + esc(txt) + '</b></span>';
+    return '<span class="kv kv-cost" title="' + esc(tip) + '" data-tip="' + esc(ICON.cost + ' ' + txt) + '"><span class="u-kv-l"><i class="u-ic">' + ICON.cost + '</i><span class="u-kv-t">' + LABEL.cost + '</span></span><b>' + esc(txt) + '</b></span>';
   };
   var usageHTML = function (t) {
     var u = t.usage || {};
@@ -4784,7 +4782,7 @@
     var total = segs.reduce(function (a, s) { return a + u[s[0]]; }, 0);
     var kv = function (k, n, text) {
       return n ? '<span class="kv kv-' + k + '" title="' + esc(TIP[k] || k) + '" data-tip="' + esc(ICON[k] + ' ' + text) +
-        '"><span class="u-kv-l"><i class="u-ic">' + ICON[k] + '</i>' + LABEL[k] + '</span><b>' + esc(text) + '</b></span>' : '';
+        '"><span class="u-kv-l"><i class="u-ic">' + ICON[k] + '</i><span class="u-kv-t">' + LABEL[k] + '</span></span><b>' + esc(text) + '</b></span>' : '';
     };
     var pct = function (n) {
       var p = n / total * 100;
@@ -4800,7 +4798,7 @@
         }).join('') + '</span>' +
         '<span class="leg" data-tip="' + esc(segs.map(function (s) { return s[3] + ' ' + fmtTok(u[s[0]]); }).join(' · ')) + '">' +
         segs.map(function (s) {
-          return '<span class="lg" title="' + s[1] + ' ' + fmtTok(u[s[0]]) + ' · ' + pct(u[s[0]]) + '"><i style="background:' + s[2] + '"></i>' + s[3] + '<b>' + fmtTok(u[s[0]]) + '</b></span>';
+          return '<span class="lg" title="' + s[1] + ' ' + fmtTok(u[s[0]]) + ' · ' + pct(u[s[0]]) + '"><i style="background:' + s[2] + '"></i><span class="lg-t">' + s[3] + '</span><b>' + fmtTok(u[s[0]]) + '</b></span>';
         }).join('') + '</span></div>'
       : '';
     // 卡在成员右栏底部, 不写 role 名 (名字已在名片 / 标题上); 只留累计消耗 (模型 / effort 在名片头, ctx 在名片环境行)。
