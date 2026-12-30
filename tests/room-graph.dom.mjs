@@ -853,7 +853,7 @@ try {
   const sw2 = await page.evaluate(() => ({ side: document.querySelector(".side").getBoundingClientRect().width, key: localStorage.getItem("wz.sbw.graph") }));
   assert.ok(Math.abs(sw2.side - sw0.side) < 3 && sw2.key === null, "双击恢复默认并清掉记录: " + JSON.stringify(sw2));
 
-  // 移动端 (≤760px): 列表 / 图与 chat detail 二选一; 点进聊天看得到 detail, ‹ 返回列表。
+  // 移动端 (≤760px): 列表 / 图与 chat detail 二选一; 深链进来有 ‹ 返回列表, 从 chat item 点 member / room 进 detail 则平级切换, 不留返回键。
   await page.setViewportSize({ width: 400, height: 760 });
   await page.goto(base + "/role?id=t-ticket", { waitUntil: "load" });
   // 深链进来直接是 detail (窄屏 .reading); 先点 ‹ 回到列表 / 图那一页。
@@ -863,12 +863,22 @@ try {
   const vis = (sel) => page.evaluate((q) => { const e = document.querySelector(q); return !!e && getComputedStyle(e).display !== "none"; }, sel);
   assert.equal(await vis(".side"), true, "窄屏默认看到列表");
   assert.equal(await vis(".main"), false, "窄屏默认不显示 detail");
-  await page.click(".rv-list .ci");
+  await page.click(".rv-list .ci .av");   // 点行身 (member 入口)
   await page.waitForSelector(".rv-msg", { timeout: 5000 });
+  await ttlRole("alice");
   assert.equal(await vis(".main"), true, "点进聊天后窄屏能看到 chat detail");
   assert.equal(await vis(".side"), false, "进入 detail 后列表收起");
-  await page.click("#tb-back");
-  assert.equal(await vis(".side"), true, "‹ 返回列表");
+  assert.equal(await vis("#tb-back"), false, "点 chat item 的 member 进 detail: 返回键去掉");
+  await page.goBack();
+  await page.waitForFunction(() => !document.querySelector("#app").classList.contains("reading"), null, { timeout: 5000 });
+  await page.waitForSelector(".rv-list .ci .nm", { timeout: 5000 });
+  await page.click(".rv-list .ci .nm");   // 点话题 (room 入口)
+  await page.waitForSelector(".rv-msg", { timeout: 5000 });
+  await ttlIs("群G");
+  assert.equal(await vis("#tb-back"), false, "点 chat item 的 room 进 detail: 返回键去掉");
+  await page.goBack();
+  await page.waitForFunction(() => !document.querySelector("#app").classList.contains("reading"), null, { timeout: 5000 });
+  assert.equal(await vis(".side"), true, "系统返回: 回列表");
   assert.equal(await vis(".main"), false);
 
   // 手机: room detail 点返回 (popstate 的 list 格) 后, URL 要跟着当前选中走, 不是压栈时的旧 URL。

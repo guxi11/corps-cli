@@ -1961,6 +1961,8 @@
       // 行处于右滑态时点行: 收起勾子, 但照常选中 / 进 room (不吞掉这一下点击)
       if (e.classList.contains('swiped')) { e.classList.remove('swiped'); clearSwipe(e); }
       else clearSwipe(e);
+      // chat item 里点 member / room 进详情 = 平级切换: 详情顶栏不留返回键 (#tb-back 两种入口都收掉)。
+      S.tbBackOff = true; syncTbBack();
       // 同一行两种点击: 点话题 ([data-pick="room"]) = 开 room; 点行其余 = 看这位成员 (没有 role 的行只有 room)。
       // 已选中的行再点同一种目标 = 不响应、不刷新; 窄屏只回 detail。换成另一种目标照常切 (room ↔ 成员)。
       var toRoom = !role || !!(ev && ev.target.closest && ev.target.closest('[data-pick="room"]'));
@@ -4768,13 +4770,16 @@
   // ── 返回栈: detail 里点进别的 role / room 时压一格 (连同滚动位置), 顶栏出 ← 回去; 同时压一条浏览器历史,
   // 手机的系统返回手势 / 浏览器后退走同一条路 (popstate)。窄屏从列表 / 图点进 detail 也压一格 'list', 返回 = 回列表。
   // 只有「从 detail 区里发起」的跳转才压 view 格 —— 侧栏 / 图里点来点去是平级切换, 不堆栈。
-  S.stack = []; S.fromMain = false; S.fromSide = false;
+  S.stack = []; S.fromMain = false; S.fromSide = false; S.fromItem = false; S.tbBackOff = false;
   // fromSide: 点的是左侧栏 (chat item / 图节点) —— 平级切换, 不属于 detail 内的「跳转」: pushNav 里据此把栈里已有的 view 格标成 flat, 顶栏的 ← 随之收掉。
-  document.addEventListener('click', function (e) { var t = e.target && e.target.closest ? e.target : null; S.fromMain = !!(t && t.closest('.main')); S.fromSide = !!(t && t.closest('.side')); }, true);
+  // fromItem: 点的是 chat item 本身 (.ci) —— 点 member / room 进 detail 都是平级切换, 详情顶栏的返回键 (#tb-back) 一并去掉。
+  document.addEventListener('click', function (e) { var t = e.target && e.target.closest ? e.target : null; S.fromMain = !!(t && t.closest('.main')); S.fromSide = !!(t && t.closest('.side')); S.fromItem = !!(t && t.closest('.ci')); }, true);
   var chatheadEl = $('#chathead');
   var BACK_SVG = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>';
   var tbb = $('#tb-back');
   if (tbb && !tbb.querySelector('svg')) tbb.innerHTML = BACK_SVG;
+  // #tb-back (窄屏「返回会话列表」): 从 chat item 点进详情后收掉 (平级切换); 深链 / 图节点等其它入口照旧保留。
+  var syncTbBack = function () { if (tbb) tbb.hidden = !!S.tbBackOff; };
   var syncJb = function () {
     if (!chatheadEl) return;
     var top = S.stack[S.stack.length - 1], on = !!top && top.k === 'view' && !top.flat, jb = chatheadEl.querySelector('#tb-jb');
@@ -4789,7 +4794,11 @@
   // 侧栏点选 = 重新定位: 之前 detail 内跳转压的 view 格不再有「回到刚才」的意义, 只标记不删 —— 栈与浏览器历史格一一对应, 浏览器后退 / 系统返回照旧一格一格退。
   var flattenViews = function () { S.stack.forEach(function (e) { if (e.k === 'view') e.flat = true; }); syncJb(); };
   var pushNav = function () {
-    if (S.fromSide) flattenViews();
+    if (S.fromSide) {
+      flattenViews();
+      // 图里点节点等非 chat item 的侧栏入口: 恢复成「窄屏可返回列表」的语义; chat item 点选的隐藏态已在点击处理里设好。
+      if (!S.fromItem) { S.tbBackOff = false; syncTbBack(); }
+    }
     if (S.fromMain && D.mode) S.stack.push({ k: 'view', role: D.role, room: D.roomId, top: thread.scrollTop });
     else if (narrow() && !(appEl && appEl.classList.contains('reading'))) S.stack.push({ k: 'list' });
     else return;
@@ -4804,8 +4813,8 @@
     if (e.k === 'sheet') { setGsSheet(false, 'pop'); return; }
     syncJb();
     // 返回回列表: 浏览器退到的那一格 URL 是压栈时的旧 URL, 而选中态没变 —— 把 URL 改回与当前 role / room 一致, 复制 / 刷新才不丢选中。
-    if (e.k === 'list') { setReading(false); syncUrl(); return; }
-    S.fromMain = false; S.fromSide = false;
+    if (e.k === 'list') { S.tbBackOff = false; syncTbBack(); setReading(false); syncUrl(); return; }
+    S.fromMain = false; S.fromSide = false; S.fromItem = false;
     // 视角与选中态一起恢复: role 先落定 (名片按它取), 再按 room 有无选画哪一页。
     var moved = adoptRole(e.role);
     if (!e.room && (moved || D.mode0 !== 'wizard')) { loadCard(); showSwitching(); }
@@ -4863,7 +4872,7 @@
   var tbBack = $('#tb-back');
   if (tbBack) tbBack.onclick = function () {
     var top = S.stack[S.stack.length - 1];
-    if (top && top.k === 'list') history.back(); else setReading(false);
+    if (top && top.k === 'list') history.back(); else { S.tbBackOff = false; syncTbBack(); setReading(false); }
   };
   // wizard 视图的「更早」: 时间轴服务端只回最近一页 (shared/stream-page.ts), 往前翻按已加载那段最早一行的 ts 取上一页。
   var olderStream = function () {
