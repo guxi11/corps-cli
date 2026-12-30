@@ -143,13 +143,13 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 .rolebar .rb-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 500 }
 .rolebar .rb-ef { flex: none; padding: 0 8px; border-radius: 999px; background: var(--them); color: var(--mute); font-size: 12px; font-weight: 600; line-height: 19px }
 /* ctx: 与模型行同级的一条 — 标签 · 占用条 · 数值 / 窗口 · 百分比 */
-.rolebar .rb-ctx { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12px; line-height: 18px; color: var(--mute); font-variant-numeric: tabular-nums }
+.rolebar .rb-ctx { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; font-size: 12px; line-height: 18px; color: var(--mute); font-variant-numeric: tabular-nums }
 .rolebar .rb-ctx-l { flex: none; color: var(--faint) }
 .rolebar .rb-ctx-bar { flex: 1 1 36px; min-width: 36px; max-width: 90px; height: 6px; border-radius: 999px; background: var(--them); overflow: hidden }
 .rolebar .rb-ctx-bar b { display: block; height: 100%; border-radius: 999px; background: var(--accent) }
 .rolebar .rb-ctx.warm .rb-ctx-bar b { background: #d97706 }
 .rolebar .rb-ctx.hot .rb-ctx-bar b { background: #cf222e }
-.rolebar .rb-ctx-v { flex: none; font-weight: 600; color: var(--ink); white-space: nowrap }
+.rolebar .rb-ctx-v { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--ink); white-space: nowrap }
 .rolebar .rb-ctx-v em { font-style: normal; font-weight: 400; color: var(--faint) }
 /* 名字右边的身份 chip: 领主 / 队长 (齿轮冠) + 档位 (聪明度多边形 + 词) */
 .rolebar .rb-rk { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 22px; min-width: 22px; padding: 0 4px; border-radius: 999px; background: var(--them); color: var(--mute); font-size: 11.5px; line-height: 20px; white-space: nowrap }
@@ -214,35 +214,36 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 
 /* ── 用量卡: 一组轮次的总账 ─────────────────────────────────────────
    紧跟成员名片 (上下文面板的成员模式, 不写 role 名), 页面其他地方不展示。
-   顶部 token 分布色带占满右栏宽, 代替名片的下分割线; 下面一行累计指标 (含估算费用) +
-   图例, 整体比原来的底部卡片更紧凑。 */
+   上面是累计指标 (含估算费用) + 图例 (cr/in/out/cw), 底部 token 分布色带占满右栏宽,
+   作为整块用量区的 bottom separator; 文本/数值溢出统一截断, 整体紧凑。 */
 .usage {
-  flex: none; align-self: stretch; max-width: none; box-sizing: border-box;
-  margin: 0; padding: 0; border: 0; border-radius: 0; background: var(--paper);
+  flex: none; align-self: stretch; max-width: none; min-width: 0; box-sizing: border-box;
+  margin: 0; padding: 0; border: 0; border-radius: 0; overflow: hidden; background: var(--paper);
   font-family: inherit; font-size: 11px; line-height: 1.35; color: var(--mute);
 }
 .usage[hidden] { display: none }
-.usage .u-card { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 0 10px 6px }
-.usage .u-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding-top: 4px }
-.usage .u-top { display: flex; align-items: center; gap: 6px; min-width: 0 }
+.usage .u-card { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 4px 10px 0 }
+.usage .u-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; overflow: hidden }
+.usage .u-top { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; overflow: hidden }
 .usage .u-lb { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px; font-weight: 600; color: var(--ink) }
-.usage .u-io-top { display: flex; align-items: baseline; gap: 5px; margin-left: auto; min-width: 0; font-size: 10px; line-height: 13px; color: var(--faint) }
-.usage .u-io-h { font-weight: 600; color: var(--mute) }
-.usage .u-io-t { font-variant-numeric: tabular-nums; white-space: nowrap }
+.usage .u-io-top { display: flex; align-items: baseline; gap: 5px; margin-left: auto; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 10px; line-height: 13px; color: var(--faint) }
+.usage .u-io-h { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--mute) }
+.usage .u-io-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums }
 /* 四个指标合成一张整卡: 每格上下两行 (标签在上, 数字在下), 格与格之间虚线分隔 */
 .usage .u-kvs { display: flex; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 6px; background: var(--card); overflow: hidden }
 .usage .kv { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; padding: 3px 3px; font: inherit }
 .usage .kv + .kv { border-left: 1px dashed var(--line) }
 .usage .u-kv-l { display: flex; align-items: center; justify-content: center; gap: 2px; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9.5px; line-height: 12px; color: var(--faint) }
 .usage .u-ic { flex: none; font-style: normal; font-size: 10px; line-height: 1 }
-.usage .kv b { font-size: 11.5px; line-height: 14px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap }
-/* 色带当分隔线: 占满右栏宽, 不带圆角; 旧版是卡内圆角条 */
-.usage .bar { display: flex; gap: 0; margin: 0 -10px; height: 5px; overflow: hidden; background: var(--them) }
+.usage .kv b { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; line-height: 14px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap }
+/* 色带当 bottom separator: 占满右栏宽, 贴在用量区底部 */
+.usage .bar { display: flex; flex: none; gap: 0; margin: 0 -10px; height: 5px; overflow: hidden; background: var(--them) }
 .usage .bar .seg { flex: 1 1 0; min-width: 2px; height: 100% }
-.usage .leg { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 10px; line-height: 13px }
-.usage .lg { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; color: var(--mute) }
+.usage .leg { display: flex; flex-wrap: wrap; gap: 2px 8px; min-width: 0; max-width: 100%; overflow: hidden; font-size: 10px; line-height: 13px }
+.usage .lg { display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; color: var(--mute) }
 .usage .lg i { width: 6px; height: 6px; border-radius: 50%; flex: none }
-.usage .lg b { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums }
+.usage .lg-t { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.usage .lg b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums }
 
 /* 窄屏: 只留图标 / 色点 + 数值, 文字说明在悬停 title 里 */
 @media (max-width: 760px) {
@@ -461,7 +462,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   .thread { padding: 12px }
     .thread { padding-bottom: calc(12px + env(safe-area-inset-bottom)) }
   .to-bottom { left: 12px; bottom: calc(12px + env(safe-area-inset-bottom)) }
-  .usage .u-card { padding-bottom: calc(6px + env(safe-area-inset-bottom)) }
 }
 
 /* UA 的 [hidden] 规则和 `.gbar{display:flex}` 这类类选择器同权重, 而作者样式
