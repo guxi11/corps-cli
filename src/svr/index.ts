@@ -245,7 +245,7 @@ const main = async (): Promise<void> => {
   const chat = chatRouteTable(chatRoutes);
 
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+    const url = new URL(req.url ?? "/", `http://${req.headers.host || "localhost"}`);
     try {
       if (req.method === "GET" && url.pathname === "/healthz") {
         json(res, 200, { ok: true });
@@ -367,7 +367,11 @@ const main = async (): Promise<void> => {
 
   const shutdown = (sig: string): void => {
     log.info({ sig }, "shutdown");
+    // 重启空窗 = 关停 + 启动: 关停要快。close() 立刻停收新连接并断掉空闲 keep-alive; 还在飞的请求 (浏览器轮询 / daemon 推送) 给 500ms 收尾,
+    // 再硬断 —— 以前干等到 3s 的兜底定时器, 单这一项就占空窗的大头 (浏览器的重试在断开后立刻接上, 不吃亏)。
     server.close(() => process.exit(0));
+    server.closeIdleConnections();
+    setTimeout(() => server.closeAllConnections(), 500).unref();
     setTimeout(() => process.exit(0), 3000).unref();
   };
   process.on("SIGINT", () => shutdown("SIGINT"));

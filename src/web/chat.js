@@ -63,11 +63,40 @@
     var p = new URLSearchParams();
     if (TOKEN) p.set('id', TOKEN);
     Object.keys(params || {}).forEach(function (k) { if (params[k] !== undefined && params[k] !== null && params[k] !== '') p.set(k, params[k]); });
-    return fetch(path + '?' + p.toString(), { cache: 'no-store', signal: signal }).then(function (r) { return r.json(); }).then(function (j) {
+    return fetch(path + '?' + p.toString(), { cache: 'no-store', signal: signal }).then(function (r) {
+      // 反代 / 网关在 svr 重启空窗里回的 502 / 503 / 504 (多半不是 JSON): 与连不上同一种失败, 不当业务错误画出来。
+      if (r.status === 502 || r.status === 503 || r.status === 504) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (j) {
+      netUp();
       // 数据路由没有登录会话一律 401 {login:true}: 弹「输入凭据」, 登录成功后整页重载 (needLogin 在 web 段里, 见下)。
       if (j && j.login && typeof needLogin === 'function') needLogin();
       return j;
+    }, function (e) {
+      if (!(e && e.name === 'AbortError')) netDown();   // 被新一发取消不算断线
+      throw e;
     });
+  };
+  // 连接中断 (svr 重启 / 网络抖动): 页面不白屏、不清数据 (轮询失败本来就静默), 只挂一条「连接中断, 自动重连…」提示, 并每 1.5s 重取一拍 (世界 + 当前视图),
+  // 第一发成功就收掉提示、立刻补一拍 —— 不用等 4s / 6s 的常规轮询, 也不用人去刷新。重启空窗 ≈1~3s, 人通常只看到提示条一闪。
+  var NET = { down: false, timer: 0, bar: null };
+  var netBar = function (on) {
+    if (on && !NET.bar) { NET.bar = document.createElement('div'); NET.bar.className = 'net-bar'; NET.bar.setAttribute('role', 'status'); NET.bar.textContent = '连接中断, 自动重连…'; document.body.appendChild(NET.bar); }
+    if (NET.bar) NET.bar.classList.toggle('on', on);
+  };
+  var netDown = function () {
+    if (NET.down) return;
+    NET.down = true;
+    netBar(true);
+    NET.timer = setInterval(function () { if (typeof tick === 'function') tick(); if (typeof loadWorld === 'function') loadWorld(); }, 1500);
+  };
+  var netUp = function () {
+    if (!NET.down) return;
+    NET.down = false;
+    clearInterval(NET.timer); NET.timer = 0;
+    netBar(false);
+    // 掉线期间攒下的变化 (新消息 / 世界) 马上补: 不等下一拍常规轮询。
+    setTimeout(function () { if (typeof tick === 'function') tick(); }, 0);
   };
   var syncUrl = function () {
     // role (视角) 只要已知就写; room (选中态) 永远写, 没选中写空串: 缺省 = 用票据落点, 空 = 明确不选 (刷新后不会被落点重新选中)。
@@ -4427,6 +4456,10 @@
         var hr = S.hit && S.hit.until > Date.now() && rowEl(S.hit.id);
         if (hr) hr.scrollIntoView({ block: 'center' }); else restore(st);
       } else scrollBottom();
+    }).catch(function (e) {
+      // 人点开的那次连不上 (svr 重启空窗): 别让视图永远压淡; 提示条在报断线, 恢复后 tick 的轮询会把这个 room 补出来。轮询失败照旧静默。
+      if (!poll && gen === S.roomGen && D.roomId === id) { setSwitching(false); if (!shown) inner.innerHTML = '<div class="rv-none">加载失败, 稍后会自动重试</div>'; }
+      if (poll) throw e;
     });
     if (!poll) return req;
     var slot = S.roomPoll = { id: id, p: req };

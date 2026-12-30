@@ -995,6 +995,9 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .wm-stew-desc { display: block; margin-top: 2px; font-size: 12px; line-height: 1.5; color: var(--mute) }
 .web-toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 70; transform: translate(-50%, 12px); max-width: min(90vw, 420px); padding: 8px 14px; border-radius: 10px; background: #1c2430; color: #fff; font-size: 12.5px; line-height: 1.5; opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s; overflow-wrap: anywhere }
 .web-toast.on { opacity: .95; transform: translate(-50%, 0) }
+/* 连接中断提示条 (svr 重启 / 网络抖动): 贴顶居中, 不挡点击; 恢复后淡出。 */
+.net-bar { position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 50%; z-index: 80; transform: translate(-50%, -12px); padding: 6px 14px; border-radius: 999px; background: #8a5a00; color: #fff; font-size: 12.5px; line-height: 1.4; opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s; white-space: nowrap }
+.net-bar.on { opacity: .95; transform: translate(-50%, 0) }
 
 
 /* ══ 工作台 P1: 消息行 + 成员栏 (docs/design/chat-workbench-redesign.md §3 / §4.2 / §4.4) ═══════════════════

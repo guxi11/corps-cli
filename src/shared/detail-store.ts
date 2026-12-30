@@ -396,7 +396,10 @@ export const createDetailStore = (opts: { stateDir: string; log?: Logger }): Det
       opts.log?.warn({ err: (e as Error).message }, "detail store: replay failed");
     }
     gc();
-    compact();
+    // 启动时不再无条件重写整份快照: 日志本来就是追加的, 重放得到同一个 store, 过期 / 被取代的几行留着无害 (下次重放照样丢, 运行中 maybeCompact 也会按体积收);
+    // 无条件重写 ~45MB 是 svr 重启空窗的第二大头 (≈1s)。只有垃圾行占了四分之一以上才值得现在重写。
+    if (replayed + dropped > store.size * 1.25 + 50) compact();
+    else { try { snapBytes = statSync(logPath).size; } catch { /* ignore */ } }   // 没重写也得记下基线, 否则 maybeCompact 的 2×快照阈值从 0 起算, 大日志每次 put 都重写
     opts.log?.info({ logPath, replayed, dropped, kept: store.size }, "detail store: replay done");
   } else {
     opts.log?.info({ logPath }, "detail store: fresh log");
