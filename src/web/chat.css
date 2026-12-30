@@ -1856,8 +1856,9 @@ button.du-pill { cursor: pointer }
 .chathead .rv-ttl-sum.room-ttl-hl:hover, .chathead .rv-ttl-sum.room-ttl-hl:focus-visible { background: var(--hl-hover); border-radius: 0; color: var(--ink); text-decoration: underline dashed var(--accent); text-underline-offset: 3px; outline: none }
 
 /* chat item 成员名 / chat detail 标题成员: 可点击只选中该成员本身 (其他位置/圆括号仍是原入口) */
-.ci .ci-mem[data-pick="member"] { cursor: pointer }
-.ci .ci-mem[data-pick="member"]:hover { text-decoration: underline dotted var(--faint); text-underline-offset: 3px }
+.ci .ci-mem[data-pick="member"] { cursor: pointer; border-radius: 5px; padding: 1px 4px; margin: -1px 0 -1px -4px; transition: background .1s }
+.ci .ci-mem[data-pick="member"]:hover, .ci .ci-mem[data-pick="member"]:focus-visible { background: var(--hot); text-decoration: underline dashed var(--accent); text-decoration-thickness: 1.5px; text-underline-offset: 3px }
+.ci.on .ci-mem[data-pick="member"]:hover { background: #ffd3a6 }
 .chathead .rv-ttl-mem[data-member-only] { cursor: pointer }
 .chathead .rv-ttl-mem[data-member-only]:hover, .chathead .rv-ttl-mem[data-member-only]:focus-visible { text-decoration: underline dotted var(--faint); text-underline-offset: 3px; outline: none }
 

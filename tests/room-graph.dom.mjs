@@ -2695,7 +2695,7 @@ try {
     await pg.goto(base + "/role?id=t-ticket&role=" + enc(TB) + "&room=&mrooms=" + enc(G + "," + DM), { waitUntil: "load" });
     await pg.waitForFunction(() => document.querySelectorAll("#thread-in .rv-msg.room-hl").length >= 2, null, { timeout: 8000 });
     await pg.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
-    await pg.waitForTimeout(200);   // 标题底色有 .1s transition, 等过渡结束再量颜色
+    await pg.waitForTimeout(350);   // 标题底色有 .1s transition, 等过渡结束再量颜色
     const combo = await pg.evaluate(() => {
       const rows = [...document.querySelectorAll("#thread-in .rv-msg.room-hl")];
       return {
@@ -2831,7 +2831,7 @@ try {
     await pgA.goto(base + "/role?id=t-ticket&role=" + enc(TB) + "&room=", { waitUntil: "load" });
     await pgA.waitForFunction(() => document.querySelectorAll("#thread-in .rv-msg.room-hl").length >= 2, null, { timeout: 8000 });
     await pgA.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
-    await pgA.waitForTimeout(200);
+    await pgA.waitForTimeout(350);
     const auto = await pgA.evaluate(() => {
       const rows = [...document.querySelectorAll("#thread-in .rv-msg.room-hl")];
       const tags = [...document.querySelectorAll(".rv-ttl .rv-ttl-sum.room-ttl-hl")];
@@ -2878,7 +2878,7 @@ try {
     await pgS.goto(base + "/role?id=t-ticket&role=" + enc(TB) + "&room=&mrooms=" + enc(G), { waitUntil: "load" });
     await pgS.waitForFunction(() => document.querySelectorAll("#thread-in .rv-msg.room-hl").length >= 2, null, { timeout: 8000 });
     await pgS.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
-    await pgS.waitForTimeout(200);
+    await pgS.waitForTimeout(350);
     const one = await pgS.evaluate(([g, dm]) => {
       const rows = [...document.querySelectorAll("#thread-in .room-hl")];
       const th = document.querySelector("#thread"), tb = th.getBoundingClientRect();
@@ -2954,10 +2954,29 @@ try {
     // b) chat item 两种入口: 点行其余 = <member,[room]> 组合; 点成员元素 (.ci-mem) = 只选 member 本身 (自动补全全部 rooms)
     const pg2 = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     globalThis.__tree = treeOf([G, DM]);
-    await pg2.goto(base + "/role?id=t-ticket&role=" + enc("chat:wrG#guide") + "&room=", { waitUntil: "load" });
+    await pg2.goto(base + "/role?id=t-ticket&role=" + enc("chat:wrG#guide") + "&room=" + enc(G), { waitUntil: "load" });
     await pg2.waitForSelector('.rv-list .ci.top[data-room="' + G + '"]', { timeout: 5000 });
+    await pg2.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
+    // chat item 成员元素 hover: 背景变色 (与话题段同 token --hot / 选中态 #ffd3a6), 手型, 圆角 5px
+    const hoverChecks = [];
+    for (const mem of (await pg2.$$('.rv-list .ci .ci-mem[data-pick="member"]')).slice(0, 2)) {
+      const on = await mem.evaluate((e) => e.closest(".ci").classList.contains("on"));
+      const before = await mem.evaluate((e) => ({ bg: getComputedStyle(e).backgroundColor, cur: getComputedStyle(e).cursor, radius: getComputedStyle(e).borderRadius }));
+      await mem.hover();
+      await pg2.waitForTimeout(350);
+      const after = await mem.evaluate((e) => getComputedStyle(e).backgroundColor);
+      hoverChecks.push({ on, before, after });
+    }
+    assert.ok(hoverChecks.length >= 2, "取到 chat item 成员元素样本: " + JSON.stringify(hoverChecks));
+    for (const h of hoverChecks) {
+      assert.equal(h.before.cur, "pointer", "成员元素 hover 手型 cursor=pointer: " + JSON.stringify(h));
+      assert.equal(h.before.radius, "5px", "成员元素圆角 5px: " + JSON.stringify(h));
+      assert.notEqual(h.after, h.before.bg, "hover 成员元素背景变化: " + JSON.stringify(h));
+      assert.equal(h.after, h.on ? "rgb(255, 211, 166)" : "rgb(255, 224, 194)", "hover 底色与现有可点控件一致 (--hot/选中 #ffd3a6): " + JSON.stringify(h));
+    }
+    await pg2.mouse.move(1, 1);
     // 整行 (点非成员名/非话题段) → 带该 item 的 room 选项 <member,[room]>
-    await pg2.click('.rv-list .ci.top[data-room="' + G + '"] .ts');
+    await pg2.click('.rv-list .ci.top[data-room="' + G + '"] .av');
     await pg2.waitForFunction(() => /：.*群G/.test((document.querySelector(".rv-ttl") || {}).textContent || ""), null, { timeout: 5000 });
     await pg2.waitForFunction(() => document.querySelectorAll("#thread-in .rv-msg.room-hl").length >= 2, null, { timeout: 5000 });
     const fromItem = await pg2.evaluate(([g, dm]) => ({
@@ -3117,7 +3136,7 @@ try {
     await pgS2.goto(base + "/role?id=t-ticket&role=" + enc("chat:wrG#sam") + "&room=", { waitUntil: "load" });
     await pgS2.waitForFunction(() => document.querySelectorAll("#thread-in .rv-msg").length === 6, null, { timeout: 8000 });
     await pgS2.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
-    await pgS2.waitForTimeout(200);
+    await pgS2.waitForTimeout(350);
     const sysInfo = await pgS2.evaluate(([g, dm]) => {
       const inner = document.querySelector("#thread-in");
       const info = (id) => { const e = inner.querySelector('.rv-msg[data-id="' + id + '"]'); const b = e.getBoundingClientRect(); const cs = getComputedStyle(e); return { cls: e.className, merged: e.getAttribute("data-hl-merged"), x: b.x, w: b.width, top: b.top, bottom: b.bottom, bg: cs.backgroundColor, disp: cs.display }; };
