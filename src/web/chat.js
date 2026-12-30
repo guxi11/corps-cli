@@ -2634,6 +2634,8 @@
     var sel = hlSelectedRoom(rooms ? { rooms: rooms } : null);
     var selIdx = sel && map[sel] !== undefined ? map[sel] : -1;
     syncHLSideBar(selIdx >= 0 ? 'rgb(' + hlRgb(selIdx) + ')' : '');
+    // 聚合过滤视图: 发送行只留发送人 (时间 / 状态等尾巴照旧), room 与收件人/去向整段隐藏 (CSS .hl-filtered .rv-rt-go)。
+    if (inner && inner.classList) inner.classList.toggle('hl-filtered', !!sel);
     if (!sel && inner && inner.style && (inner.style.paddingTop || inner.style.paddingBottom)) { inner.style.paddingTop = ''; inner.style.paddingBottom = ''; }
     var kids = (inner && inner.children) || [], info = [];
     for (var i = 0; i < kids.length; i++) {
@@ -3627,8 +3629,9 @@
   // .me (气泡靠右) 整行 row-reverse + 箭头翻成 ←, 发送人总是贴着气泡的那一侧; 窄屏折行而不是溢出。
   var routeHead = function (o) {
     var arrow = o.room ? '<span class="rv-arr rv-via">' + o.room + '</span>' : '<span class="rv-arr" aria-hidden="true"></span>';
-    var path = [o.au, o.to].filter(Boolean).join(arrow);
-    if (!o.to && o.room) path += arrow;
+    // 去向段 (箭头 / room / 收件人) 单独包一层: 成员+room 聚合过滤视图 (.hl-filtered) 里整段隐藏, 只留发送人与时间/状态等尾巴。
+    var route = o.to ? arrow + o.to : (o.room ? arrow : '');
+    var path = o.au + (route ? '<span class="rv-rt-go">' + route + '</span>' : '');
     return '<div class="rv-mh' + (o.cls ? ' ' + o.cls : '') + '"><span class="rv-path">' + path + '</span>' + (o.tail || '') + '</div>';
   };
   // ── 工作台消息行 (chat-workbench-redesign §4.2) ──
@@ -3824,8 +3827,9 @@
     var tools = '<div class="rv-tools">' + turnBtn + webReplyBtn(m) + '<code class="rv-id" title="消息 id (chat_reply 的 re 写它)">' + esc(m.id) + '</code></div>';
     // 工具条 (过程 / 回复 / 行 id) 挂在头行尾端: 与 sender 行同高同线, hover 才显 (无头行的合并句留在 .rv-body 里绝对定位)。
     var arw = '<span class="rv-arw' + (room ? ' rv-via' : '') + '"' + (room ? '' : ' aria-hidden="true"') + '>' + room + '</span>';
+    var route = to.length ? '<span class="rv-to">' + arw + '<span class="rv-tos">' + whoTags(to) + '</span></span>' : (room ? '<span class="rv-rm">' + room + '</span>' : '');
     var head = '<div class="rv-hd"><span class="rv-au ' + esc(m.author.kind) + '" data-node="' + esc(author) + '">' + esc(m.authorName) + '</span>' +
-      (to.length ? '<span class="rv-to">' + arw + '<span class="rv-tos">' + whoTags(to) + '</span></span>' : (room ? '<span class="rv-rm">' + room + '</span>' : '')) + src +
+      (route ? '<span class="rv-rt-go">' + route + '</span>' : '') + src +
       '<time title="' + esc(fmtDay(m.at)) + '">' + esc(fmtDay(m.at)) + '</time>' + (noDg ? '' : dgLine(m, true)) + statusSlot(m, to) + tools + '</div>';
     var v = D.verdicts && D.verdicts[m.id];
     var verdict = v ? '<div class="rv-verdict">感知 → ' + esc((v.toNames || []).join(', ')) + (v.why ? ' · ' + esc(v.why) : '') + '</div>' : '';
@@ -4968,6 +4972,7 @@
       return;
     }
     inner.classList.remove('mon-detail-open');
+    if (inner.classList) inner.classList.remove('hl-filtered');
     var older = D.earlier ? '<button class="rv-older" id="rv-older">‹ 更早</button>' : '';
     shownCharterSids = {};
     inner.innerHTML = older + listHTML(D.msgs, false, D.notes, D.earlier, D.cards) + (echoHTML ? echoHTML(D.roomId) : '') + (S.charter ? '<section class="rv-charter">' + S.charter + '</section>' : '');
