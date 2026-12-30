@@ -1480,10 +1480,10 @@
     if (m < 1440) return Math.floor(m / 60) + ' 小时';
     return Math.floor(m / 1440) + ' 天' + (Math.floor((m % 1440) / 60) ? ' ' + Math.floor((m % 1440) / 60) + ' 小时' : '');
   };
-  // 列表筛选 = 按状态 (全部 / 进行中 / 已交代) + 时间范围: 同一行, 选择记 localStorage。列表只有一种结构 —— 领主树 (见 renderList)。
+  // 列表筛选 = 按状态 (全部 / 进行中 / 卡住 / 已完成) + 时间范围: 同一行, 选择记 localStorage。列表只有一种结构 —— 领主树 (见 renderList)。
   // 状态是树的状态: 一棵树 (一次对话) 里还有没交代的事项 = 进行中 (其中球卡在人 / 审批 / 没人在跑的另归「卡住」), 都交代了 = 已交代, 开着的全都陈年 (静默超 24 小时 / 持有人已不在名册) = 陈年 (置灰, 收在列表底)。
   var LF_KEY = 'corps.role.listFilter';
-  var LFS = [['all', '全部', '所有对话 (不含陈年, 陈年收在列表底部)'], ['run', '进行中', '还有事项没交代的对话'], ['stuck', '卡住', '球卡在人 / 审批卡 / 没人在跑的对话: 等人 · 卡审批 · 休眠 · 闲着'], ['done', '已交代', '事项都已交代的对话'], ['completed', '已完成', '手动标记为已完成的对话 (不再在其它筛选里显示)']];
+  var LFS = [['all', '全部', '所有对话 (不含陈年, 陈年收在列表底部)'], ['run', '进行中', '还有事项没交代的对话'], ['stuck', '卡住', '球卡在人 / 审批卡 / 没人在跑的对话: 等人 · 卡审批 · 休眠 · 闲着'], ['completed', '已完成', '手动标记为已完成的对话 (不再在其它筛选里显示)']];
   S.lf = 'all';
   try { var lfSaved = localStorage.getItem(LF_KEY); if (LFS.some(function (x) { return x[0] === lfSaved; })) S.lf = lfSaved; } catch (e) { /* 隐私模式 */ }
   // 已完成 / pin 置顶: 按查看者分桶的偏好 (room id → 基线/时刻), 本地 localStorage 缓存 + 服务端 /api/web/list-prefs 持久化。
@@ -2209,8 +2209,8 @@
     // 陈年的对话不进「全部」「进行中」「卡住」的计数与主列表, 收在列表底的折叠条里; 已交代与陈年互斥。
     var stuck = function (t) { return t.st === 'run' && BK_STUCK.indexOf(t.bk) >= 0; };
     var fresh = rest.filter(function (t) { return t.st !== 'stale'; }), stale = rest.filter(function (t) { return t.st === 'stale'; });
-    var cnt = { all: fresh.length, run: fresh.filter(function (t) { return t.st === 'run'; }).length, stuck: fresh.filter(stuck).length, done: fresh.filter(function (t) { return t.st === 'done'; }).length, completed: doneTops.length };
-    var pred = { run: function (k) { return k.st === 'run'; }, stuck: function (k) { return BK_STUCK.indexOf(k.bk) >= 0 && k.st === 'run'; }, done: function (k) { return k.st === 'done'; } };
+    var cnt = { all: fresh.length, run: fresh.filter(function (t) { return t.st === 'run'; }).length, stuck: fresh.filter(stuck).length, completed: doneTops.length };
+    var pred = { run: function (k) { return k.st === 'run'; }, stuck: function (k) { return BK_STUCK.indexOf(k.bk) >= 0 && k.st === 'run'; } };
     // 置顶区只在「全部」视图: 从 fresh 里抽出已置顶的顶层行, 按 pin.at 降序 (最近 pin 的在最前);
     // 未置顶的照旧按 lastAt desc / room id。已完成 / 陈年折叠的分桶不动。
     var pins = curPrefs().pin;
@@ -2219,7 +2219,7 @@
       return pinAt(b) - pinAt(a) || lastAtOf(b) - lastAtOf(a) || (a.room < b.room ? 1 : a.room > b.room ? -1 : 0);
     }) : [];
     var unpinned = S.lf === 'all' ? fresh.filter(function (t) { return !pins[t.room]; }) : fresh;
-    var shown = S.lf === 'completed' ? doneTops : S.lf === 'all' ? unpinned : fresh.filter(function (t) { return pred[S.lf](t); }).map(function (t) { return S.lf === 'done' ? t : Object.assign({}, t, { kids: pruneKids(t.kids, pred[S.lf]) }); });
+    var shown = S.lf === 'completed' ? doneTops : S.lf === 'all' ? unpinned : fresh.filter(function (t) { return pred[S.lf](t); }).map(function (t) { return Object.assign({}, t, { kids: pruneKids(t.kids, pred[S.lf]) }); });
     var its = {}, keys = [], meta = {}, collected = [];
     var rows = function (t, isTop, anc, guides) {
       collected.push({ t: t, isTop: isTop, anc: anc, guides: guides });
