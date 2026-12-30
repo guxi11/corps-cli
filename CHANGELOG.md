@@ -54,6 +54,10 @@
   - 停在 CLI **原生确认框**上的 holder (审批 hook 预算耗尽后降级成的 `Do you want to proceed?`, 会话状态 `waiting`) 不被 `parkedNow` 认作 parked (它只认 `idle` + 悬着的工具调用), 逾期扫描又因它忙而整条跳过 → 提醒贴不进、也没有任何人看得见。新增 `parkedOnPrompt` (waiting + 悬着的工具调用 + 当前屏幕确有确认框, 三者同时成立), `isParked` 返回 `"card" | "prompt" | false`, 逾期扫描对 `"prompt"` 落一行 `overdue-group` (不唤醒), 文案写明去它的终端窗口按, 与「审批卡」文案分开。
   - 宪章派活段补一句: 为手上某条 duty 派活就带 `for` (跨 room 也要), 否则依赖树挂不上 (charter golden 已重生)。
   - `shared/duty-title.ts` `firstSentence`: 行首序号 (`1. ` / `2、` / `③`) 不当句末, 标题保留序号 (原先 `1. 嵌套的…` 被吃成 `1 嵌套的…`); 只取首行的行为不变。
+- **做完了没关账的人话账 (corps-33 名下 7 条里 6 条): 轮末 / 逾期两处补提醒, 宪章补一句** — 起因是回人话时只写 `progress`, 完工那次的 `done` 带的是别的 `re`, 这些账一直开着。不做自动归档 (daemon 不替人声明完成, 一句话带两件事的会被误关)。
+  - `/room/stop-check` (`room-hub` `onStop`): 除了「本轮唤醒它的未交代 duty」, 再把「它仍握着、`progress` 交代过 (`dutyAnswered`)、派出的件 (`for` 血缘, 跨 room) 已全收齐或没有」的 human 账 (`shared/room-overdue.ts` `settledHumanDuty`) 纳入轮末提醒。本轮刚回过的不催, 每条账至多提醒一次 (又有子件开着、再收齐才重新算), 只催不告状; 与原有欠账拦截并存, 两段文字合在一次 block 里。
+  - 逾期 remind 对「human 账、派出过件 (`buildHasChildren`)、到这一步已无子件开着」换措辞: 「派出的件都交代了, 这条还没关: 该 done 就 chat_reply done …, 别再只回 progress」; 没派过件 / 子件还开着维持原措辞与「只催叶子」。
+  - 宪章 `chat_reply` 一行补: 先 progress 回过话的, 做完时 `re` 写数组把之前欠着的几条一并 done (golden 已重生)。
 
 ### Added
 - **perceptron 判决兜底: 人话不再静默悬空 (`rooms.monitorFallback.{reactMin,afterMin,probe}`, 热读, 0 = 关该级)** — perceptron 判不了决 (pane 工具表缺 `room_activate` / pane 死了 / 卡住) 时, 没点名的人话只唤醒它、不开 duty、不给 host, 会一直悬空。现在 daemon 在 room-hub 已有的 30s 踢泵节拍上 (不新开定时器) 发现并处置: ① **自检** (`probe`): `mcp-http` 记下每个 pane 最近收到的 `tools/list` (`servedListOf`), monitor 的 pane 里没有 `room_activate` → 不等超时立刻**换新**, 探测点 = 30s 一拍 / 唤醒投递前 (`paste` 口) / 超时判定; ② **超时** (`reactMin`, 默认 1 分钟): 人话落账后仍无判决 → 换新 (读了却没 pane 的不等); ③ **换新** = `sleepPane` 回收 pane (空闲才动, 近期次数熔断) + 写 `sys:monitor-recheck` trigger, 下次 `--resume` 重拿工具表; ④ **转 host** (`afterMin`, 默认 3 分钟): 换新后仍无判决 → daemon 代写 `perceive` 判决交给本 room 的 host (账本去重, 不重复转)。`room_activate` 的**空判决落账** (`perceive` 带 `to:[]`: 不开 duty / 不唤醒 / rolepage 不展示), 兜底才分得清「判了不回应」与「没判」。纯判定 `shared/monitor-fallback.ts`, 外壳 `daemon/monitor-fallback.ts`, 测试 `tests/monitor-fallback.test.ts`; 设计见 `docs/design/architecture.md`「perceptron」。

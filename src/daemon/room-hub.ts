@@ -24,7 +24,7 @@ import type { RoomStore } from "./rooms.js";
 import type { DeliveryBatch, ShortIdLog } from "./short-id-log.js";
 import type { DeliveryEvent } from "./delivery-log.js";
 import { sleep } from "../shared/std.js";
-import { buildOpenChildren, STATUS_GUIDE } from "../shared/room-overdue.js";
+import { buildOpenChildren, settledHumanDuty, STATUS_GUIDE } from "../shared/room-overdue.js";
 import { parseThreadRoomId } from "../shared/topic-room.js";
 
 /** gone = 目标没有任何会话绑定 (stop_wizard end / /kill 丢掉了它): 重试也贴不进去, 要有人重生或改派。
@@ -118,6 +118,10 @@ export const REMIND_TEXT = (ids: readonly string[]): string =>
 export const STOP_TEXT = (ids: readonly string[]): string =>
   "[corps] 结束这一轮之前: 唤醒你的 " + ids.join(", ") + " 还没交代 —— 终句不会送到任何人那里。现在用 chat_reply({re, text, status}) 交代 (" + STATUS_GUIDE + "; 不需要答就 chat_reply({re}) 记 passed), 然后再结束。";
 
+/** Stop hook 的「收口」提醒 (同一轮里接着做): 它手上 progress 交代过的人话账, 派出的件已全收齐 / 没有在等的件。 */
+export const SETTLED_STOP_TEXT = (ids: readonly string[]): string =>
+  "[corps] 结束这一轮之前: 你回过进展的 " + ids.join(", ") + " 还开着, 而你派出去的件都已交代 (或没有在等的件) —— 做完了就现在 chat_reply({re:[…这几条…], status:\"done\", text}) 一并关掉 (re 可以写数组); 还在等人回话 / 等别人就不用管, 这条只提醒一次。";
+
 /** 判忙多久算「不是这一轮」: 正常一轮的收口在秒级到分钟级, 5 分钟还贴不进去就只可能是
  *  探测误判或会话本身卡住 (2026-11-27 实测: 一次 handoff 卡死连带 5 条唤醒静默 12 分钟,
  *  全程只有一行 info)。到点往 room 写一行告警并强制 Esc 后投递, 之后再试的间隔按
@@ -132,6 +136,7 @@ export const createRoomHub = (p: HubPorts) => {
   const turns = new Map<string, TurnWake>();      // uid → 本轮
   const uncertain = new Map<string, Set<string>>(); // uid → 上次不确定投递过的 room
   const reminded = new Set<string>();              // duty key: 已提醒过 (轮终贴提醒 / Stop hook 拦一次)
+  const settledReminded = new Set<string>();       // duty key: 「派出的件都收齐了还没关」已在轮末提醒过 (每条账至多一次, 又有子件开着再收齐才重新算)
   const stopChecked = new Map<string, number>();   // uid → 它的 Stop hook 最近一次来问的时刻
   const busyNoted = new Set<string>(); // 已打过「目标忙」info 的 uid, 投成功或不忙时清掉
   // uid → 连续判忙的起点 + 上次观测到的 transcript 进度记号 (升级判据)
@@ -701,6 +706,31 @@ export const createRoomHub = (p: HubPorts) => {
     return owed;
   };
 
+  /** 它仍握着、progress 交代过、派出的件已全收齐 (或没有) 的人话账 —— 「该 done 了」。不同于 scanOwed (没交代过的账):
+   *  这类账平时不算欠, 只在轮末提醒一次。子件索引跨 room 全量建, 只在确有候选时才建一次。
+   *  顺手清掉已不满足的记号 (又有子件开着): 之后再收齐会重新提醒一次。 */
+  const scanSettled = (uid: string): Owed[] => {
+    const who: Who = { kind: "wizard", id: uid };
+    const cand: Array<{ room: string; d: Duty }> = [];
+    for (const room of p.store.ids()) {
+      let s: RoomState | undefined;
+      try { s = state(room); } catch { continue; }
+      if (!s?.members.get(whoKey(who))) continue;
+      for (const d of openDuties(s)) {
+        if (d.kind !== "human" || d.last?.status !== "progress" || !sameWho(holderOf(s, d), who) || sameWho(d.asker, who) || !dutyAnswered(s, d, who)) continue;
+        cand.push({ room, d });
+      }
+    }
+    if (!cand.length) return [];
+    const kids = buildOpenChildren(p.store.ids().flatMap((r) => { try { const s = state(r); return s ? [s] : []; } catch { return []; } }), (u) => !!p.wizardOf(u));
+    const open = (id: string): boolean => kids(id).length > 0;
+    return cand.flatMap(({ room, d }) => {
+      if (settledHumanDuty(d, open)) return [{ room, key: d.key, msg: d.msg, asker: d.asker }];
+      settledReminded.delete(d.key);
+      return [];
+    });
+  };
+
   /** 已提醒过仍未交代 → 给提问者写系统行 (账本里有即不重复)。正文自带 [corps], 镜像不再叠 (roomBubble)。 */
   const escalate = (uid: string, owed: readonly Owed[]): void => {
     const who: Who = { kind: "wizard", id: uid };
@@ -721,13 +751,17 @@ export const createRoomHub = (p: HubPorts) => {
    *  全都提醒过仍欠着 → 放行并立刻写系统行。每条 duty 至多拦一次, 所以不会无限 block。 */
   const onStop = (uid: string): { block?: string } => {
     stopChecked.set(uid, now());
-    const owed = scanOwed(uid, turns.get(uid), true);
+    const t = turns.get(uid);
+    const owed = scanOwed(uid, t, true);
     const fresh = owed.filter((o) => !reminded.has(o.key));
-    if (fresh.length) {
+    // 收口提醒: 本轮刚回过的不催 (刚写的 progress 不是「忘了关」), 每条账至多一次, 且不告状 (只是催, 不是欠)。
+    const settled = scanSettled(uid).filter((o) => !settledReminded.has(o.key) && !t?.replied.has(o.msg) && !fresh.some((f) => f.msg === o.msg));
+    if (!fresh.length) escalate(uid, owed);   // 欠账已拦过仍没交代: 先告状, 与收口提醒各走各的
+    if (fresh.length || settled.length) {
       fresh.forEach((o) => reminded.add(o.key));
-      return { block: STOP_TEXT(fresh.map((o) => o.msg)) };
+      settled.forEach((o) => settledReminded.add(o.key));
+      return { block: [fresh.length ? STOP_TEXT(fresh.map((o) => o.msg)) : "", settled.length ? SETTLED_STOP_TEXT(settled.map((o) => o.msg)) : ""].filter(Boolean).join("\n\n") };
     }
-    escalate(uid, owed);
     return {};
   };
 

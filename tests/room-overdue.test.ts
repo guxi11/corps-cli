@@ -769,4 +769,33 @@ for (const [kind, re, not] of [["prompt", /停在一个确认框上 .*终端窗�
   assert.equal(store.get(pr)!.msgs.filter((m) => m.sys?.startsWith("overdue-group")).length, 0);
 }
 
+// 收齐了的人话账: 派出过件、件都交代了、holder 仍没关 → remind 换成「该 done 了」的措辞; 没派过件 / 子件还开着 → 原措辞
+{
+  const bound = "chat:wrSettled";
+  names[uid(6)] = { target: "chat:wrSettled", name: "s" };
+  const E = W(uid(6));
+  store.ensure(bound, { at: 1, kind: "wecom-group", by: DAEMON });
+  hub.write(bound, [
+    { op: "join", at: 1, room: bound, who: E, ord: 1, via: "founder", by: DAEMON },
+    { op: "join", at: 2, room: bound, who: B, ord: 2, via: "spawn", by: E },
+  ]);
+  const h = { kind: "human", id: "user:settled" } as Who;
+  const sent = (text: string): string => { const r = hub.append(bound, { author: h, kind: "say", origin: "inbound", text }); assert.ok(r.ok); return r.ok ? r.row.id : ""; };
+  const withKid = sent("有子件的人话"), noKid = sent("没派过件的人话"), openKid = sent("子件还开着的人话");
+  const dispatch = (parent: string, text: string): string => { const k = hub.append(bound, { author: E, kind: "task", origin: "tool", to: [B], for: parent, text }); assert.ok(k.ok, JSON.stringify(k)); return k.ok ? k.row.id : ""; };
+  const kid1 = dispatch(withKid, "子件 1"), kid2 = dispatch(openKid, "子件 2");
+  clock += 5 * MIN;
+  hub.append(bound, { author: B, kind: "reply", origin: "tool", re: [kid1], status: "done", statusGiven: true, text: "好" });
+  const sc = mkScan();
+  clock += 61 * MIN;
+  await sc.scan();
+  const remindOf = (msg: string): string | undefined => store.get(bound)!.msgs.find((m) => m.sys === "overdue-remind" && (m.re ?? []).includes(msg))?.text;
+  assert.match(remindOf(withKid) ?? "", /派出的件都交代了, 这条还没关: 该 done 就 chat_reply done/, "收齐了 → 专用措辞: " + remindOf(withKid));
+  assert.doesNotMatch(remindOf(withKid) ?? "", /已 \d+ 分钟没有动静/);
+  assert.match(remindOf(noKid) ?? "", /没有动静/, "没派过件 → 原措辞");
+  assert.doesNotMatch(remindOf(noKid) ?? "", /派出的件都交代了/);
+  assert.equal(remindOf(openKid), undefined, "子件还开着 (kid2): 不催上游, 只催叶子");
+  void kid2;
+}
+
 console.log("room-overdue ok");

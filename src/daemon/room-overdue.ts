@@ -13,7 +13,7 @@
 import type { Logger } from "pino";
 import { baseOfKey } from "../shared/session-label.js";
 import { DAEMON, holderOf, isBoundRoom, openDuties, type Draft, type JudgeCtx, type RoomState, type Verdict, type Who } from "../shared/room.js";
-import { buildClosedDone, buildDescendantActivity, buildOpenChildDuties, groupSysOf, overdueDue, parkedOverdue, zombieSysOf, type OverdueHit, type ParkKind, STATUS_GUIDE, SYS_OVERDUE_GROUP, SYS_OVERDUE_REMIND } from "../shared/room-overdue.js";
+import { buildClosedDone, buildDescendantActivity, buildHasChildren, buildOpenChildDuties, groupSysOf, overdueDue, parkedOverdue, zombieSysOf, type OverdueHit, type ParkKind, STATUS_GUIDE, SYS_OVERDUE_GROUP, SETTLED_REMIND_TEXT, SYS_OVERDUE_REMIND } from "../shared/room-overdue.js";
 import { humanRemindText } from "../shared/human-ask.js";
 import { overdueOwnerRoom } from "../shared/external.js";
 
@@ -66,7 +66,7 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
   };
 
   type Out = { remind: number; group: number; mirrored: number; closed?: number };
-  const act = (room: string, s: RoomState, { duty, holder, level, idleMs, exhausted, final, reminds, parked, zombie }: OverdueHit, out: Out): void => {
+  const act = (room: string, s: RoomState, { duty, holder, level, idleMs, exhausted, final, reminds, parked, zombie, settled }: OverdueHit, out: Out): void => {
     const holderName = p.nameOf(holder), askerName = p.nameOf(duty.asker), n = mins(idleMs);
     const humanText = (where?: string): string => humanRemindText({
       holder: holderName, asker: askerName, msg: duty.msg, text: s.byId.get(duty.msg)?.text ?? "", minutes: n, reminds: reminds ?? 1, final, where,
@@ -75,7 +75,7 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
       // 不走唤醒预算 (照 room-hub reconcileAfter): 预算用尽时 trigger 照写但 wake=[], 去重又认它给过 —— 提醒就静默丢了。
       const v = p.append(room, {
         author: DAEMON, kind: "trigger", origin: "daemon", sys: SYS_OVERDUE_REMIND, to: [holder], re: [duty.msg],
-        text: `[corps] ${duty.msg} 已 ${n} 分钟没有动静 —— ${STATUS_GUIDE}`,
+        text: settled ? SETTLED_REMIND_TEXT(duty.msg) : `[corps] ${duty.msg} 已 ${n} 分钟没有动静 —— ${STATUS_GUIDE}`,
       }, { budget: Number.MAX_SAFE_INTEGER });
       if (v.ok) out.remind++; else p.log?.warn({ room, msg: duty.msg, reason: v.reason }, "overdue: remind 写入被拒");
       return;
@@ -161,6 +161,7 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
       const descendant = buildDescendantActivity(all);
       const openChild = buildOpenChildDuties(all, known);
       const closedDone = buildClosedDone(all);
+      const hasChild = buildHasChildren(all);
       // 忙不忙按 uid 缓存一轮 (同一处理者的多条 duty 只探一次 pane)。
       const busyCache = new Map<string, boolean>();
       const busyOf = async (uid: string): Promise<boolean> => {
@@ -201,7 +202,9 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
           // 忙 = 这一轮还在跑 / 停在审批框上: 不落提醒, 等它闲下来下一轮再判 (去重认账本, 不认内存)。
           if (await busyOf(hit.holder.id)) continue;
           // 一条 duty 一个 try: hub.append 遇损坏 room 的 state() 会直接抛, 一条坏的不饿死后面的。
-          try { act(room, s, hit, out); } catch (e) { p.log?.warn({ room, msg: hit.duty.msg, err: (e as Error).message }, "overdue: 单条处理失败, 跳过"); }
+          // 到这里 (remind) 它名下已没有开着的子件: 人话账而且派出过件 = 件都收齐了, 只差它自己 done。
+          const settled = hit.level === "remind" && hit.duty.kind === "human" && hasChild(hit.duty.msg);
+          try { act(room, s, settled ? { ...hit, settled } : hit, out); } catch (e) { p.log?.warn({ room, msg: hit.duty.msg, err: (e as Error).message }, "overdue: 单条处理失败, 跳过"); }
         }
       }
       // 停在审批卡上的 holder 不算「在干活」, 却因为忙被上面整条跳过 —— 一张卡挂一天也没人知道。

@@ -15,6 +15,23 @@
 // 提问的 wizard 已不在 room 里就不催了。反过来, wizard 名下那条若它最后一句是 need、而它那句 need
 // 在人名下开的账还开着 —— 球在人那边, 不对这个 wizard 计逾期。
 // 派出去的子件也算 holder 的活动: duty 的 msg id 被别的 task / ask 行当作 `for` (血缘) 时, 那些子行自身的时刻、
+/** 跨 room 建「这条消息派出过件吗」索引: msg id → 挂在它 `for` 名下的行 (含已关的) 至少一条。 */
+export const buildHasChildren = (states: Iterable<RoomState>): ((msgId: string) => boolean) => {
+  const parents = new Set<string>();
+  for (const s of states) for (const r of s.msgs) if (r.for) parents.add(r.for);
+  return (id) => parents.has(id);
+};
+
+/** 「该 done 了」的人话账: 开着、holder 已回过 progress、派出去的件没有一个还开着 (有过的话都已交代)。
+ *  Stop hook 在轮末据此提醒一次 —— progress 交代过的账平时不算欠账 (dutyAnswered), 但派出的件都收齐了还不关,
+ *  就是 z 在页面上看到的「做完了却一直开着」。 */
+export const settledHumanDuty = (d: Duty, openChild: (msgId: string) => boolean): boolean =>
+  d.kind === "human" && !d.closed && d.last?.status === "progress" && !openChild(d.msg);
+
+/** 逾期提醒的「收齐了」措辞: 人话账、派出过件、而 (到这一步) 没有一个还开着 —— 该收口了, 别再 progress。 */
+export const SETTLED_REMIND_TEXT = (msg: string): string =>
+  `[corps] ${msg} 派出的件都交代了, 这条还没关: 该 done 就 chat_reply done (写清做成了什么), 别再只回 progress; 确实还有没做完的, 正文里写清差什么`;
+
 // 它们 room 里非 daemon 行对它们的回应 (含子件 done 关账那一刻) 以及孙辈的同类活动, 都并入 lastActivity
 // (`descendantActivityOf`, 跨 room 由调用方建一次索引传进来); 子件也静止超时才照常提醒。
 // **递归式催促, 只催叶子**: `for` 名下还挂着一个未关、处理人仍在册的 wizard duty 时, 这条 duty 不催 ——
@@ -38,7 +55,7 @@ export interface OverdueThresholds { remindMs: number; groupMs: number; backoff?
  *  level=close 时 final 恒 true (提醒用尽、宽限也过完, 该收账了)。 */
 /** 停靠的两种来源: card = 等 IM 审批卡; prompt = CLI 自己的确认框 (得去它的终端按)。 */
 export type ParkKind = "card" | "prompt";
-export interface OverdueHit { duty: Duty; holder: Who; level: OverdueLevel; idleMs: number; exhausted?: boolean; final?: boolean; reminds?: number; parked?: ParkKind | boolean; zombie?: boolean }
+export interface OverdueHit { duty: Duty; holder: Who; level: OverdueLevel; idleMs: number; exhausted?: boolean; final?: boolean; reminds?: number; parked?: ParkKind | boolean; zombie?: boolean; settled?: boolean }
 /** 不该被自动催 / 自动收账的 wizard (引导化身, 或未绑定群 / 误生幽灵房里的成员): 催它只会让它把同一个问题再问一遍。 */
 export type QuietWizard = (uid: string, room: string) => boolean;
 

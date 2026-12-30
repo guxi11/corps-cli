@@ -70,4 +70,46 @@ const n1 = pasted.length;
 await hub.onIdle(A);
 assert.equal(pasted.length, n1 + 1, "hook 没来 → onIdle 老路提醒");
 assert.ok(pasted.at(-1)!.includes(q3.row.id));
+// ── 收口提醒: progress 交代过的人话账, 派出的件都收齐 / 没有在等的件 → 轮末提醒一次 ──
+{
+  const W: Who = { kind: "wizard", id: A };
+  const say = async (text: string) => { clock += 60_000; const r = hub.append(room, { author: human, kind: "say", origin: "inbound", text }); assert.ok(r.ok); await hub.pump(); return r.ok ? r.row.id : ""; };
+  const reply = (re: string, status: "progress" | "done", text = "好") => { const v = hub.append(room, { author: W, kind: "reply", origin: "tool", re: [re], text, status, statusGiven: true }); assert.ok(v.ok, JSON.stringify(v)); };
+  const endTurn = async () => { clock += 60_000; await hub.onIdle(A); };
+  await endTurn();   // 上面几轮的残局: q2 (progress 过、没有在等的件) 这一轮之外也算「该 done 了」, 先把它的那一次提醒消耗掉
+  assert.ok(hub.onStop(A).block?.includes(q2.row.id), "残局里的 q2 被提醒一次");
+  // ① 无子件: 上一轮 progress 过 h1; 这一轮在回 h2 (done), h1 没被点到 → 轮末提醒一次, 点名 h1 不点名 h2
+  const h1 = await say("做 X");
+  reply(h1, "progress", "收到");
+  assert.deepEqual(hub.onStop(A), {}, "刚回过 progress 的这一轮不催 (不是忘了关)");
+  await endTurn();
+  const h2 = await say("再做 Y");
+  reply(h2, "done", "Y 做完了");
+  const b1 = hub.onStop(A);
+  assert.ok(b1.block?.includes(h1) && !b1.block.includes(h2) && /done/.test(b1.block) && /re:\[/.test(b1.block), "收口提醒点名 h1: " + b1.block);
+  assert.deepEqual(hub.onStop(A), {}, "每条账至多提醒一次");
+  assert.equal(sys(h1).length, 0, "只是催, 不告状");
+  // ② 有子件开着: 不催; 子件收齐的那一轮才催 (自派步骤也是一个子件)
+  await endTurn();
+  const h3 = await say("做 Z");
+  reply(h3, "progress", "我拆两步");
+  await endTurn();
+  const step = hub.append(room, { author: W, kind: "task", origin: "tool", to: [W], for: h3, text: "步骤 1" });
+  assert.ok(step.ok, JSON.stringify(step));
+  const h4 = await say("顺便 W");
+  reply(h4, "done", "W 好了");
+  assert.deepEqual(hub.onStop(A), {}, "h3 还有子件开着: 不催");
+  await endTurn();
+  const h5 = await say("再顺便 V");
+  reply(h5, "done", "V 好了");
+  hub.append(room, { author: W, kind: "reply", origin: "tool", re: [step.ok ? step.row.id : ""], text: "步骤 1 好了", status: "done", statusGiven: true });
+  const b3 = hub.onStop(A);
+  assert.ok(b3.block?.includes(h3) && !b3.block.includes(h1), "子件收齐 → 催 h3 (h1 已提醒过不重复): " + b3.block);
+  assert.deepEqual(hub.onStop(A), {}, "h3 也只提醒一次");
+  // ③ 没交代过的欠账照旧走原来的拦截, 两段文字并存
+  await endTurn();
+  const h6 = await say("做 U");
+  const b4 = hub.onStop(A);
+  assert.ok(b4.block?.includes(h6) && /还没交代/.test(b4.block), "欠账照旧: " + b4.block);
+}
 console.log("room-stop-hook ok");
