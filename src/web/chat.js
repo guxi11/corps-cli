@@ -4370,8 +4370,8 @@
     var open = (D.duties || []).length;
     var facts = [
       open ? fact('📌', '未决 ' + open, '本 room 里开着的 duty ' + open + ' 件 (下面的「依赖」)') : '',
-      host ? fact('👑', 'host ' + host.name, 'host: 本 room 里最早加入的成员, 绑定 / 改名 / 公告归它管') : '',
-      D.createdAt ? fact('🕐', fmtAgo(D.createdAt), '建于 ' + fmtDay(D.createdAt)) : '',
+      host ? fact(avatarHTML({ kind: 'wizard' }, host.name, '', 'sm'), 'host ' + host.name, 'host: 本 room 里最早加入的成员, 绑定 / 改名 / 公告归它管') : '',
+      D.createdAt ? fact('🐣', fmtAgo(D.createdAt), '建于 ' + fmtDay(D.createdAt)) : '',
     ].filter(Boolean).join('');
     var html = '<div class="id rb-one rb-roomid"><span class="av">' + esc(roomIcon(r)) + '</span><span class="l">' +
       '<span class="nl"><span class="nm" title="' + esc(label + (D.roomId ? ' · ' + D.roomId : '')) + '">' + accessHTML(r) + esc(label) + '</span></span>' +
