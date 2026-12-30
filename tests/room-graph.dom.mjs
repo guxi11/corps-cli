@@ -2257,6 +2257,7 @@ try {
         st: [g0, g1, kid].map((e) => e.className.match(/st-(run|done)/)[1]), chips: [g0, kid].map((e) => !!e.querySelector(".ci-run")),
         lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.getAttribute("data-lf") + ":" + b.textContent.trim()),
         title0: g0.querySelector(".nm").textContent,
+        nmPad: (() => { const e = g0.querySelector(".nm"), b = e.getBoundingClientRect(), tb = e.closest(".t").getBoundingClientRect(); return [getComputedStyle(e).paddingRight, b.right <= tb.right + 0.5]; })(),
         summ: [g0, g1].map((e) => [e.querySelector(".nm").textContent, e.querySelector(".nm").getAttribute("data-pick"), e.querySelector(".l2 .pv").textContent]),
         chipText: [g0, g1].map((e) => { const c = e.querySelector(".ci-run, .ci-ok"); return [c.className, c.textContent.trim(), c.getAttribute("aria-label"), c.getAttribute("title") ? 1 : 0]; }),
         divider: [g0, kid].map((e) => getComputedStyle(e, "::after").content),
@@ -2272,6 +2273,7 @@ try {
     assert.equal(R.summ[1][0], "排查配置同步", "标题话题 = room 的 LLM 摘要 (summary): " + JSON.stringify(R.summ));
     assert.ok(R.summ[0][0] !== "" && R.summ.every((x) => x[1] === "room"), "没有摘要回落 room 标题; 话题段是单独的「开 room」点击区: " + JSON.stringify(R.summ));
     assert.ok(R.summ.every((x) => !/^(alice|bob|张三)[:：]/.test(x[2])), "第二行不再带说话人 / 当前成员: " + JSON.stringify(R.summ));
+    assert.deepEqual(R.nmPad, ["4px", true], "话题段 (.nm) 的背景/内边距不被父级 .t 的 overflow:hidden 裁掉 (右 4px 内边距可见, 文字不贴右边缘): " + JSON.stringify(R.nmPad));
     assert.ok(R.before.every((c) => c === "none" || c === "normal"), "列表项没有 ::before 左缘条: " + JSON.stringify(R.before));
     assert.ok(R.titles[0].includes("领地 wezard") && R.titles[1].includes("领地 bob"), "title 里仍写领地全名: " + JSON.stringify(R.titles));
     assert.deepEqual(R.avSize, [[36, 36], [36, 36]], "头像尺寸不变: " + JSON.stringify(R.avSize));

@@ -1288,7 +1288,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 }
 /* 话题 (摘要) 是单独的点击区: 悬停标题本身换浅橘底 + 圆角 + 蓝色虚线下划线; tooltip 里写明这是 room。
    只认标题元素自己的 :hover (r13 纠正) —— 悬停成员名前缀 / 冒号 / 行空白处不变色。选中行用深一档的橘。 */
-.ci .t .nm[data-pick="room"] { border-radius: 5px; padding: 1px 4px; margin: -1px -4px; transition: background .1s }
+.ci .t .nm[data-pick="room"] { border-radius: 5px; padding: 1px 4px; margin: -1px 0 -1px -4px; transition: background .1s }   /* 右外边距留 0: 负外边距会把右 4px 内边距连同一截裁到 .t (overflow:hidden) 外, 文字贴右边缘 */
 .ci .t .nm[data-pick="room"]:hover { background: var(--hot); text-decoration: underline dashed var(--accent); text-decoration-thickness: 1.5px; text-underline-offset: 3px }
 .ci.on .t .nm[data-pick="room"]:hover { background: #ffd3a6 }
 .ci .l2 { margin-top: 1px }
