@@ -1216,16 +1216,22 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .lf-seg button:hover { color: var(--ink) }
 .lf-seg button.on { background: var(--them); color: var(--ink); font-weight: 600 }
 .lf .sp[data-dd="win"] { margin-left: auto }
-/* 树与树之间不留空, 列表连续排布; 子行只缩小淡化, 不向右缩进。
+/* 树与树之间不留空, 列表连续排布; 层级靠「树线」(.tr, VSCode 缩进线式) + 子行左缩进 + 子行缩小淡化。
    行与行之间不留 margin 缝: 行距并进上下 padding, hover / 选中底仍是一整块圆角。
-   子行与顶层同一左缘/头像列: 子头像 28 居中在顶层 36 的头像列里 (margin 4px), 文字起点与顶层对齐;
-   右缘留 8px —— hover / 选中底不占满整行宽; 树线不再画。 */
+   坐标 (行内): 顶层头像 36 居中 x=28; 子行第 n 层头像 28 居中 = 52+(n-1)*24 = 下一层的竖线 x。
+   子行左边保留缩进 (--kid-ml), 右缘与顶层对齐 (不再留右侧 8px); hover / 选中底从缩进后的内容起点起, 不占满整行宽。 */
 .tg > h2 { margin-top: 6px }
 .rv-list .ci { margin-bottom: 0; padding-top: 9px; padding-bottom: 9px }
 .rv-list .tg:has(.ci.kid) { margin: 4px 0 }
-.rv-list .ci.kid { margin-left: 0; width: calc(100% - 8px); padding-left: 10px; overflow: hidden }
-.rv-list .ci.kid > .av.mem { margin: 0 4px }
-.ci .tr { display: none }
+.rv-list .ci.kid {
+  --kid-ml: calc(30px + (var(--lv, 1) - 1) * var(--tr-step));
+  --pl: 8px;   /* 行的左内边距 (未读角标 .ub 跟着头像走): 头像 left = --kid-ml + --pl = 38+(lv-1)*24 */
+  margin-left: var(--kid-ml); width: calc(100% - var(--kid-ml)); padding-left: var(--pl);
+  overflow: visible;   /* 树线 .tr 往左伸出 margin (补回 -kid-ml) */
+}
+.ci .tr { position: absolute; inset: 0; pointer-events: none }
+.ci.kid .tr { left: calc(-1 * var(--kid-ml)) }
+.ci .tr .g { position: absolute; top: 0; bottom: 0; left: calc(28px + var(--j, 0) * var(--tr-step) - 0.75px); width: var(--tr-w); background: var(--rail) }
 .ci .tr .g.own:not(.f) { bottom: 50%; width: 8px; background: none; border: solid var(--rail); border-width: 0 0 1.5px 1.5px; border-radius: 0 0 0 6px; box-sizing: border-box }
 .ci .tr .g.stub { top: calc(50% + var(--avh) + 1px) }
 .ci .tr .g.own.f::after { content: ''; position: absolute; left: 0; top: 50%; width: 8px; height: 1.5px; background: var(--rail) }
