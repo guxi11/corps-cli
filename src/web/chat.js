@@ -178,6 +178,10 @@
           }
           return '';
         } });
+      // 表格自带横滑容器 (M-08): 只有 .tbl-w 滚, 页面不横向溢出; 样式在 shared/detail-render.ts SHARED_CSS。
+      var rules = mdInst._i.renderer.rules;
+      rules.table_open = function (tk, idx, opts, env, self) { return '<div class="tbl-w">' + self.renderToken(tk, idx, opts); };
+      rules.table_close = function (tk, idx, opts, env, self) { return self.renderToken(tk, idx, opts) + '</div>'; };
     }
     return mdInst._i;
   };
@@ -187,8 +191,13 @@
     if (i) return i.render(String(text || ''));
     return '<p>' + esc(text).replace(/\n/g, '<br>') + '</p>';
   };
-  // 服务端渲染的 turn 片段把正文原文放在 <script class=md-src> 里 (免转义歧义),
-  // 由页面填进 .md-body —— 711353b 换读侧时把这一步丢了, 气泡只剩空壳。
+  // 服务端渲染的 turn 片段把正文原文以 JSON 字符串放在 <script class=md-src> 里 (shared/detail-render.ts mdSrc;
+  // 不做 HTML 实体转义 —— script 内容不会被解码, 转义了就是双重转义), 由页面 JSON.parse 还原后填进 .md-body —— 711353b 换读侧时把这一步丢了, 气泡只剩空壳。
+  var mdSrcText = function (src) {
+    var raw = src.textContent || '';
+    try { var v = JSON.parse(raw); if (typeof v === 'string') return v; } catch (e) { /* 老格式: 原文直放 */ }
+    return raw;
+  };
   var fillMd = function (scope) {
     var i = null;
     try { i = mdInst(); } catch (e) { return; }
@@ -197,7 +206,7 @@
       var src = b.querySelector('script.md-src'), body = b.querySelector('.md-body');
       if (!src || !body || body.dataset.rendered === '1') return;
       var lead = body.querySelector(':scope > .to-in');
-      body.innerHTML = i.render(src.textContent || '');
+      body.innerHTML = i.render(mdSrcText(src));
       if (lead) {
         var p = body.firstElementChild;
         (p && p.tagName === 'P' ? p : body).prepend(lead, ' ');
@@ -3484,9 +3493,12 @@
     var st = m.status && m.status !== 'done' ? chip(m.status, 'st ' + (ST_CLS[m.status] || '')) : '';
     return chip(k, 'kind') + st;
   };
+  // 图片加载失败 (文件被清理 / 无权限 / 格式不支持) 的地址: error 事件登记, 之后重画直接出「无法加载」条, 不再重复请求、也不留 0×0 空框 (M-23)。
+  var BAD_IMG = {};
   var fileHTML = function (f) {
     if (f.kind === 'image') {
       var u = 'api/web/media?path=' + encodeURIComponent(f.path || '');
+      if (BAD_IMG[u]) return '<span class="rv-imgw bad" title="' + esc(f.name || '') + '">🖼 ' + esc(f.name || '图片') + ' · 无法加载</span>';
       return '<a class="rv-imgw" href="' + esc(u) + '" rel="noopener"><img class="rv-img" src="' + esc(u) + '" alt="' + esc(f.name || '图片') + '" title="' + esc(f.name || '') + '" loading="lazy"></a>';
     }
     return chip('📎 ' + f.name, 'file');
@@ -5310,6 +5322,7 @@
     var e = S.stack.pop();
     if (!e) return;
     if (e.k === 'sheet') { setGsSheet(false, 'pop'); return; }
+    if (e.k === 'img') { closeImgViewer(); return; }
     syncJb();
     // 返回回列表: 浏览器退到的那一格 URL 是压栈时的旧 URL, 而选中态没变 —— 把 URL 改回与当前 role / room 一致, 复制 / 刷新才不丢选中。
     if (e.k === 'list') { S.tbBackOff = false; syncTbBack(); setReading(false); syncUrl(); return; }
@@ -7003,28 +7016,118 @@
   };
   setInterval(checkAssets, 2000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) checkAssets(); });
-  // ── 图片页内预览: 点击消息 / 附件图片弹页内 dialog (遮罩 / Esc / 关闭按钮关闭), 不再开新标签页 ──
-  var imgDlg = null;
+  // ── 图片页内预览 (M-23): 点击消息 / 附件图片弹页内 dialog。
+  // 手势: 双指捏合缩放 (锚在两指中点) · 放大后单指平移 · 未放大时竖向拖动 → 下滑 / 上滑够远关闭, 随拖动渐隐遮罩 ·
+  // 轻点: 放大态回到适配、否则关闭 · 桌面滚轮缩放。关闭入口 (轻点 / ✕ / Esc / 系统返回) 窄屏下共用返回栈的一格
+  // ({k:'img'} + 一条浏览器历史, 与 6c1db460 的抽屉同做法): 系统返回只关灯箱, 不把页面带出聊天。
+  // 纯数学 (钳位 / 捏合) 拆在 imgClampG / imgPinchG, 不碰 DOM。
+  var IMG_MAX = 6, IMG_DISMISS = 110;
+  // g = {s, x, y}: 缩放 + 平移 (相对舞台中心); W×H 舞台, w×h 图在 s=1 时的显示尺寸。放大后图比舞台小的那一轴锁在中心。
+  var imgClampG = function (g, W, H, w, h) {
+    var mx = Math.max(0, (w * g.s - W) / 2), my = Math.max(0, (h * g.s - H) / 2);
+    return { s: g.s, x: Math.min(mx, Math.max(-mx, g.x)), y: Math.min(my, Math.max(-my, g.y)) };
+  };
+  // 捏合: 起手时两指中点 m0 下的那个图上点, 在两指距离 / 中点变成 d / m 之后仍在中点下。
+  var imgPinchG = function (base, d0, m0, d, m) {
+    var s = Math.min(IMG_MAX, Math.max(1, base.s * (d / (d0 || 1))));
+    var cx = (m0.x - base.x) / base.s, cy = (m0.y - base.y) / base.s;
+    return { s: s, x: m.x - cx * s, y: m.y - cy * s };
+  };
+  var imgDlg = null, imgHist = false, imgClosing = false;
+  var imgInit = function () {
+    imgDlg = document.createElement('dialog');
+    imgDlg.className = 'img-dlg';
+    imgDlg.setAttribute('aria-label', '图片预览');
+    imgDlg.innerHTML = '<div class="img-dlg-wrap"><button type="button" class="img-dlg-x" aria-label="关闭预览">✕</button>' +
+      '<img class="img-dlg-img" alt="" draggable="false"></div>';
+    document.body.appendChild(imgDlg);
+    var stage = imgDlg.querySelector('.img-dlg-wrap'), im = imgDlg.querySelector('.img-dlg-img');
+    var g = { s: 1, x: 0, y: 0 }, pts = {}, n = 0, gest = null;
+    var paint = function (anim, fade) {
+      im.style.transition = anim ? 'transform .2s ease' : 'none';
+      im.style.transform = 'translate3d(' + g.x + 'px,' + g.y + 'px,0) scale(' + g.s + ')';
+      imgDlg.style.setProperty('--bd', String(.72 * (1 - (fade || 0))));
+    };
+    var box = function () { var r = stage.getBoundingClientRect(); return { W: r.width, H: r.height, w: im.offsetWidth, h: im.offsetHeight, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; };
+    var clampTo = function () { var b = box(); g = g.s > 1 ? imgClampG(g, b.W, b.H, b.w, b.h) : { s: 1, x: 0, y: 0 }; };
+    var rel = function (p, b) { return { x: p.x - b.cx, y: p.y - b.cy }; };
+    var two = function () { var ids = Object.keys(pts), a = pts[ids[0]], c = pts[ids[1]]; return { d: Math.hypot(a.x - c.x, a.y - c.y), m: { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 } }; };
+    // 用户要关: 窄屏有历史格就退一格 (popstate 收尾), 否则直接关。imgClosing 防连点退两格。
+    var requestClose = function () {
+      if (imgHist) { if (!imgClosing) { imgClosing = true; history.back(); } return; }
+      if (imgDlg.open) imgDlg.close ? imgDlg.close() : imgDlg.removeAttribute('open');
+    };
+    imgDlg.requestClose = requestClose;
+    imgDlg.reset = function () { g = { s: 1, x: 0, y: 0 }; pts = {}; n = 0; gest = null; paint(false, 0); };
+    var rebase = function (id) { var b = box(); gest = { mode: 'pan', sx: pts[id].x, sy: pts[id].y, bx: g.x, by: g.y, t: Date.now(), moved: true, b: b }; };
+    stage.addEventListener('pointerdown', function (e) {
+      if (e.target.closest && e.target.closest('.img-dlg-x')) return;
+      pts[e.pointerId] = { x: e.clientX, y: e.clientY }; n++;
+      try { stage.setPointerCapture(e.pointerId); } catch (x) { /* 忽略 */ }
+      var b = box();
+      if (n === 1) gest = { mode: null, sx: e.clientX, sy: e.clientY, bx: g.x, by: g.y, t: Date.now(), moved: false, b: b };
+      else if (n === 2) { var t = two(); gest = { mode: 'pinch', d0: t.d, m0: rel(t.m, b), base: { s: g.s, x: g.x, y: g.y }, moved: true, b: b }; }
+    });
+    stage.addEventListener('pointermove', function (e) {
+      if (!pts[e.pointerId] || !gest) return;
+      pts[e.pointerId] = { x: e.clientX, y: e.clientY };
+      if (gest.mode === 'pinch' && n >= 2) { var t = two(); g = imgPinchG(gest.base, gest.d0, gest.m0, t.d, rel(t.m, gest.b)); var b = gest.b; g = g.s > 1 ? imgClampG(g, b.W, b.H, b.w, b.h) : { s: 1, x: 0, y: 0 }; paint(false, 0); return; }
+      if (n !== 1) return;
+      var dx = e.clientX - gest.sx, dy = e.clientY - gest.sy;
+      if (!gest.mode && Math.hypot(dx, dy) > 10) { gest.moved = true; gest.mode = g.s > 1 ? 'pan' : (Math.abs(dy) > Math.abs(dx) ? 'drag' : 'none'); }
+      if (gest.mode === 'pan') { g = { s: g.s, x: gest.bx + dx, y: gest.by + dy }; clampTo(); paint(false, 0); }
+      else if (gest.mode === 'drag') { g = { s: 1, x: 0, y: dy }; paint(false, Math.min(1, Math.abs(dy) / 320)); }
+    });
+    var up = function (e) {
+      if (!pts[e.pointerId]) return;
+      delete pts[e.pointerId]; n = Object.keys(pts).length;
+      if (!gest) return;
+      if (n === 1 && gest.mode === 'pinch') { rebase(Object.keys(pts)[0]); if (g.s < 1.02) { g = { s: 1, x: 0, y: 0 }; paint(true, 0); } return; }
+      if (n > 0) return;
+      var m = gest.mode, tap = !gest.moved && Date.now() - gest.t < 500; gest = null;
+      if (m === 'drag') { if (Math.abs(g.y) > IMG_DISMISS) requestClose(); else { g = { s: 1, x: 0, y: 0 }; paint(true, 0); } return; }
+      if (m === 'pinch') { if (g.s < 1.02) g = { s: 1, x: 0, y: 0 }; paint(true, 0); return; }
+      if (tap) { if (g.s > 1) { g = { s: 1, x: 0, y: 0 }; paint(true, 0); } else requestClose(); }
+    };
+    stage.addEventListener('pointerup', up);
+    stage.addEventListener('pointercancel', function (e) { up(e); gest = null; g = g.s > 1 ? g : { s: 1, x: 0, y: 0 }; paint(true, 0); });
+    stage.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      var b = box(), m = rel({ x: e.clientX, y: e.clientY }, b);
+      g = imgPinchG({ s: g.s, x: g.x, y: g.y }, 1, m, Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .002)), m);
+      clampTo(); paint(false, 0);
+    }, { passive: false });
+    imgDlg.querySelector('.img-dlg-x').addEventListener('click', requestClose);
+    // 原生 Esc / Android 返回 (close watcher) 先发 cancel: 拦下来走同一条关闭路径, 返回栈才对得上。
+    imgDlg.addEventListener('cancel', function (e) { e.preventDefault(); requestClose(); });
+    // 任何路径关掉后: 清图; 历史格若还在 (原生关闭没走 requestClose) 就退掉 —— popstate 里弹栈收尾、不再重复关。
+    imgDlg.addEventListener('close', function () { im.removeAttribute('src'); imgDlg.reset(); if (imgHist) history.back(); });
+  };
+  // popstate 收尾 (系统返回 / history.back): 历史格已经没了, 只管把灯箱关上。
+  var closeImgViewer = function () {
+    imgHist = false; imgClosing = false;
+    if (imgDlg && imgDlg.open) imgDlg.close ? imgDlg.close() : imgDlg.removeAttribute('open');
+  };
   var openImageViewer = function (src, alt) {
     if (!src) return;
-    if (!imgDlg) {
-      imgDlg = document.createElement('dialog');
-      imgDlg.className = 'img-dlg';
-      imgDlg.setAttribute('aria-label', '图片预览');
-      imgDlg.innerHTML = '<div class="img-dlg-wrap"><button type="button" class="img-dlg-x" aria-label="关闭预览">✕</button>' +
-        '<img class="img-dlg-img" alt=""></div>';
-      document.body.appendChild(imgDlg);
-      var close = function () { if (imgDlg.open) { if (imgDlg.close) imgDlg.close(); else imgDlg.removeAttribute('open'); } };
-      imgDlg.addEventListener('click', function (e) {
-        if (e.target === imgDlg || (e.target.closest && e.target.closest('.img-dlg-x')) || e.target === imgDlg.querySelector('.img-dlg-wrap')) close();
-      });
-      imgDlg.addEventListener('cancel', function () { close(); });
-      imgDlg.addEventListener('close', function () { imgDlg.querySelector('.img-dlg-img').removeAttribute('src'); });
-    }
+    if (!imgDlg) imgInit();
+    imgDlg.reset();
     var im = imgDlg.querySelector('.img-dlg-img');
     im.src = src; im.alt = alt || '图片';
     if (imgDlg.showModal) imgDlg.showModal(); else imgDlg.setAttribute('open', '');
+    if (!imgHist && narrow()) { imgHist = true; S.stack.push({ k: 'img' }); history.pushState({ nav: S.stack.length, img: 1 }, '', location.href); }
   };
+  // error 不冒泡: 捕获阶段接。登记失败地址, 并把眼前这个框换成「无法加载」条。
+  document.addEventListener('error', function (e) {
+    var t = e.target, a = t && t.matches && t.matches('img.rv-img') ? t.closest('a.rv-imgw') : null;
+    if (!a) return;
+    var href = a.getAttribute('href') || '';
+    BAD_IMG[href] = 1;
+    var bad = document.createElement('span');
+    bad.className = 'rv-imgw bad'; bad.title = t.title || '';
+    bad.textContent = '🖼 ' + (t.alt || '图片') + ' · 无法加载';
+    a.replaceWith(bad);
+  }, true);
   document.addEventListener('click', function (e) {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var t = e.target;

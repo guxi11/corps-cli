@@ -512,9 +512,29 @@ const TURN_CSS = `
     margin:.7em 0;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
   .md-body pre code{background:transparent;padding:0;font-size:12.5px;line-height:1.5}
   .md-body pre code.hljs{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+  /* 代码块 (M-10): 窄屏不折行 —— 折行把缩进打散、看不出哪是续行; 改成块自己横滑, 保缩进。
+     长单行 URL / 日志只撑宽 pre 的内容盒, 由 pre 自己滚: max-width:100% + min-width:0 不让它顶宽气泡 / 页面。 */
+  @media (max-width:760px), (max-height:500px) and (pointer:coarse){
+    .md-body pre,.md-body pre code.hljs,.rv-bub .rv-tx pre{white-space:pre;overflow-wrap:normal;word-break:normal;
+      max-width:100%;min-width:0;overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;tab-size:2}
+    .md-body pre code.hljs{overflow-x:visible}
+  }
   .md-body blockquote{margin:.6em 0;padding:.2em 1em;border-left:3px solid #d0d7de;color:#656d76}
   .md-body table{border-collapse:collapse;margin:.7em 0}
   .md-body th,.md-body td{border:1px solid #d0d7de;padding:6px 10px}
+  /* 表格 (M-08): chat.js 的 markdown-it 把每张表包进 .tbl-w, 只有它自己横滑, 页面不横向溢出。
+     气泡带 overflow-wrap:anywhere, min-content 会被压到一个字符宽 → 列逐字拆开; 这里把格内换行改回
+     只在空格 / 标点处断 (整词放不下才撑宽表格、由 .tbl-w 横滑)。两个选择器多叠一层类, 压过 chat.css 里同名 .rv-tx table 规则。
+     右缘 / 左缘的渐隐提示 (local 盖板 + scroll 阴影): 只有真的还能往那边滑时才露出来。 */
+  .md-body .tbl-w,.rv-bub .rv-tx .tbl-w{--tbl-bg:#fff;max-width:100%;margin:.7em 0;overflow-x:auto;overflow-y:hidden;
+    -webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;
+    background:linear-gradient(to right,var(--tbl-bg) 30%,#fff0) left center/28px 100% no-repeat local,
+      linear-gradient(to left,var(--tbl-bg) 30%,#fff0) right center/28px 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%,#0000001a,#0000) left center/10px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%,#0000001a,#0000) right center/10px 100% no-repeat scroll}
+  .rv-bub .rv-tx .tbl-w{--tbl-bg:var(--them,#f4f4f4)}
+  .md-body .tbl-w table,.rv-bub .rv-tx .tbl-w table{display:table;margin:0;max-width:none;overflow:visible;min-width:100%}
+  .md-body .tbl-w :is(th,td),.rv-bub .rv-tx .tbl-w :is(th,td){overflow-wrap:normal;word-break:normal;min-width:3.5em;vertical-align:top}
   .md-body a{color:#0969da;text-decoration:none}
   .md-body a:hover{text-decoration:underline}
   .bubble details{border-top:1px solid #eaeef2}
@@ -1138,10 +1158,15 @@ const extractFilePath = (input: unknown): string => {
   return typeof v === "string" ? v : "";
 };
 
-// 原文用 <script type="text/plain"> 承载 —— 免转义歧义, JS 端 textContent 读回原样。
+// 原文放进 <script type="application/json" class="md-src"> (JSON 字符串), 读侧 JSON.parse 还原。
+// 不能用 escHtml: <script> 内容是原始文本、浏览器不做实体解码, 读回的 textContent 会带着字面
+// `&gt;` `&#39;`, markdown-it 再转义一遍 = 双重转义 (M-09)。JSON 自己处理引号 / 换行 / 反斜杠,
+// 只需把 `<` 写成 \u003c, 正文里的 `</script` / `<!--` 就不会提前收口或进入 script 双转义态。
 // `lead` 预先挂在空 .md-body 里, 客户端填进 markdown 后把它塞进第一段 (「发给谁」.to-in)。
-const mdBody = (body: string, lead = ""): string =>
-  `<div class="md-body">${lead}</div><script type="text/plain" class="md-src">${escHtml(body)}</script>`;
+export const mdSrc = (body: string): string =>
+  `<script type="application/json" class="md-src">${JSON.stringify(body).replace(/</g, "\\u003c")}</script>`;
+
+const mdBody = (body: string, lead = ""): string => `<div class="md-body">${lead}</div>${mdSrc(body)}`;
 
 type TextItem = Extract<TurnItem, { t: "text" }>;
 
