@@ -1,7 +1,8 @@
-// 开发模式免登录 (transports.web.devNoAuth): 本机回环请求视同 defaultChat 的人已登录 (免 cookie / 免登录码),
-// 读路由允许缺 ?id= 票据 (合成空票据, 只定位不授权); 非回环 / 默认关 / 经 svr 转来的 (带客户端地址头) 一律照旧 401。
+// 开发模式免登录 (transports.web.devNoAuth): 打开后任何来源 (含经 svr 转来的非回环地址) 视同 defaultChat 的人已登录 (免 cookie / 免登录码),
+// 读路由允许缺 ?id= 票据 (合成空票据, 只定位不授权); 默认关时行为不变 (401)。
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -20,6 +21,7 @@ import type { DetailStore, DetailRecord, TurnDetailRecord } from "../src/shared/
 import type { WorldFacts } from "../src/shared/world.js";
 import { buildRoomFacts } from "../src/shared/room-view.js";
 import type { RenderNames } from "../src/shared/room.js";
+import { createSvrAuthn } from "../src/svr/view-auth.js";
 import { H, W, room, say, uid } from "./room-fixture.js";
 
 // ── 1. 配置默认 ──
@@ -100,17 +102,26 @@ assert.equal((await call("GET /api/web/me")).json.who?.id, "alice", "me 返回�
   assert.equal(store.get("user:alice")!.msgs.at(-1)!.author.id, "alice", "以 defaultChat 的人身份落账");
 }
 
-// 非回环 / svr 转来的 / 总开关关: 不放行
-assert.deepEqual((await call("GET /api/web/me", { remote: "10.1.2.3" })).json, { ok: false }, "远端 IP 不自动登录");
+// devNoAuth 打开后不限来源: 非回环 IP / 经 svr 转来的请求 (带客户端地址头) 同样自动登录; 写路由在 devNoAuth 下豁免明文门槛 (CSRF 仍要)
+assert.equal((viewerAt({ remote: "10.1.2.3" }) as { human?: string; dev?: boolean })?.human, "alice", "远端 IP 也自动登录");
+assert.equal((viewerAt({ unix: true, headers: { "x-corps-web-client": "10.35.24.80" } }) as { human?: string })?.human, "alice", "svr 转来的同样自动登录");
+assert.equal((await call("GET /api/web/me", { remote: "10.35.24.80" })).json.who?.id, "alice", "svr 路径的 /api/web/me 也返回登录人");
 setWeb({ allowPlainHttp: false });
-assert.equal((await call("POST /api/web/say", { remote: "10.1.2.3", body: { ...sayBody, nonce: "dev-n2" } })).status, 403, "远端明文先被传输门槛挡 (显式关 allowPlainHttp)");
-setWeb({ allowPlainHttp: true });
-assert.equal((await call("POST /api/web/say", { remote: "10.1.2.3", body: { ...sayBody, nonce: "dev-n3" } })).status, 401, "远端明文放行后仍无会话 → 401 (dev 不生效)");
-assert.deepEqual((await call("GET /api/web/me", { remote: "10.1.2.3" })).json, { ok: false });
-setWeb({ allowPlainHttp: false });
+{
+  const r = await call("POST /api/web/say", { remote: "10.35.24.80", body: { ...sayBody, nonce: "dev-n2" } });
+  assert.equal(r.status, 200, "devNoAuth 下开发地址的写也放行 (明文门槛豁免): " + JSON.stringify(r.json));
+  const nocs = await call("POST /api/web/say", { remote: "10.35.24.80", headers: { [WEB_CSRF_HEADER]: "0" }, body: { ...sayBody, nonce: "dev-n3" } });
+  assert.equal(nocs.status, 403, "CSRF 照旧要");
+}
+// 关掉 devNoAuth: 远端 / svr 路径回到原行为
+setWeb({ devNoAuth: false });
 assert.equal(viewerAt({ remote: "10.1.2.3" }), undefined);
-assert.equal(viewerAt({ unix: true, headers: { "x-corps-web-client": "127.0.0.1" } }), undefined, "svr 转来的 (带客户端地址头) 即使是回环地址也不算");
-assert.equal(viewerAt({ unix: true })?.human, "alice", "本机进程直连控制 socket 算本机");
+assert.deepEqual((await call("GET /api/web/me", { remote: "10.35.24.80" })).json, { ok: false });
+assert.equal((await call("POST /api/web/say", { remote: "10.35.24.80", body: { ...sayBody, nonce: "dev-n4" } })).status, 403, "默认关: 局域网明文仍被传输门槛挡");
+setWeb({ allowPlainHttp: true });
+assert.equal((await call("POST /api/web/say", { remote: "10.35.24.80", body: { ...sayBody, nonce: "dev-n5" } })).status, 401, "默认关: 放行明文后仍要登录");
+setWeb({ allowPlainHttp: false });
+setWeb({ devNoAuth: true });
 setWeb({ enabled: false });
 assert.equal(viewerAt(), undefined, "web 接入点关了 = 没有自动登录");
 setWeb({ enabled: true });
@@ -128,6 +139,24 @@ assert.equal(viewerAt(), undefined, "关回 devNoAuth = 恢复原样");
   cfg.defaultChat = "user:alice";
   cfg.wrc.allowFrom = savedAllow;
   delete cfg.transports.feishu;
+  setWeb({ devNoAuth: false });
+}
+
+// ── 2b. svr 路径: daemon 的 /web/who 在 devNoAuth 下对无 cookie 的 svr 转发请求回 dev:true, svr 的 authn 原样透传 ──
+{
+  const sock = join(dir, "who.sock");
+  const srv = createServer((req, res) => {
+    markControlRequest(req); // 模拟 daemon 控制 socket listener 的打标
+    void chat.whoRoute(req, res, new URL("http://x/"), undefined as never);
+  });
+  await new Promise<void>((r) => srv.listen(sock, r));
+  const req = (o: { cookie?: string; peer?: string } = {}) => ({ headers: o.cookie ? { cookie: o.cookie } : {}, socket: { remoteAddress: o.peer ?? "10.35.24.80" } }) as unknown as IncomingMessage;
+  const authn = createSvrAuthn(sock);
+  setWeb({ devNoAuth: false });
+  assert.equal(await authn(req()), undefined, "devNoAuth 关: 无 cookie 经 svr 仍无登录人");
+  setWeb({ devNoAuth: true });
+  assert.deepEqual(await authn(req()), { who: { kind: "human", id: "alice" }, dev: true }, "devNoAuth 开: svr 无 cookie 自动登录 (dev:true 透传)");
+  await new Promise<void>((r) => srv.close(() => r()));
   setWeb({ devNoAuth: false });
 }
 

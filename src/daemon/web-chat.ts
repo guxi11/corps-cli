@@ -268,17 +268,13 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
   const secureReq = (req: IncomingMessage): boolean =>
     !!(req.socket as { encrypted?: boolean } | undefined)?.encrypted || (isLoopback(peerOf(req) ?? "") && req.headers["x-forwarded-proto"] === "https");
 
-  // ── 开发模式 (transports.web.devNoAuth): 本机回环自动登录 ───────────────────────────
-  // 开发期改 web/chat.js / chat.css 刷新浏览器就要看到真页面 —— 不用每次走 /chat 取登录码 / 带 cookie。只对回环生效且默认关:
-  //   视图口 TCP = socket 对端是回环; 控制 socket 只认没有 svr 转发地址头的直连本机进程 (svr 转来的哪怕对端写 127.0.0.1 也不算,
-  //   否则本机反代后面的远端浏览器会被当成回环)。身份取 defaultChat 那个人 (须本人就在 allowFrom, 与正常登录同一张准入表) ——
-  //   写路由照旧过 judgeRoomWrite / CSRF / 传输门槛, 不额外放宽; 会话不落 sessions.json, 也拿不到别人的可见范围。
+  // ── 开发模式 (transports.web.devNoAuth): 自动登录 ───────────────────────────────────
+  // 开发期改 web/chat.js / chat.css 刷新浏览器就要看到真页面 —— 不用每次走 /chat 取登录码 / 带 cookie。
+  // 默认关; 打开后**不限制来源** (人 z: 10.35.24.80:17891 这类经 svr 转来的地址也要自动登录, 不再只看回环):
+  // 身份取 defaultChat 那个人 (须本人就在 allowFrom, 与正常登录同一张准入表); 读路由见 dev 标记免 ?id= 票据;
+  // 写路由照旧过 CSRF / judgeRoomWrite (传输门槛在 devNoAuth 下也放行 —— 本模式本就没有需防嗅探的码 / 会话);
+  // 会话不落 sessions.json, 可见范围仍按登录人的 view-scope 裁。生产必须保持 false。
   const DEV_HASH = "dev"; // sha256 hex 不会撞这个保留值
-  const isLocalRequest = (req: IncomingMessage): boolean => {
-    const control = isControlRequest(req);
-    const peer = trustedPeerOf(control, req.socket?.remoteAddress, (n) => header(req, n));
-    return control ? peer === undefined : isLoopback(peer ?? "unknown");
-  };
   const devIssuer = (): Issuer | undefined => {
     const c = deps.cfg();
     const cands = [c.defaultChat, ...c.wrc.allowFrom, ...(c.transports?.feishu?.allowFrom ?? []), ...(c.transports?.slack?.allowFrom ?? []), ...Object.values(c.transports?.accounts ?? {}).flatMap((a) => a.allowFrom ?? [])];
@@ -288,21 +284,24 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     }
     return undefined;
   };
-  const devSession = (req: IncomingMessage): WebSession | undefined => {
+  const devSession = (): WebSession | undefined => {
     const wc = webCfg();
-    if (!wc.enabled || !wc.devNoAuth || !isLocalRequest(req)) return undefined;
+    if (!wc.enabled || !wc.devNoAuth) return undefined;
     const i = devIssuer();
     if (!i) return undefined;
     return { ...i, hash: DEV_HASH, issuedAt: 0, expires: Number.MAX_SAFE_INTEGER, lastSeen: now() };
   };
-  /** 登录会话: Cookie 优先, 没有 (或失效) 时开发模式的本机回环请求自动当作本人已登录。 */
-  const sessionOrDev = (req: IncomingMessage): WebSession | undefined => sessionOf(req) ?? devSession(req);
+  /** 登录会话: Cookie 优先, 没有 (或失效) 时开发模式 (devNoAuth) 自动当作 defaultChat 的人已登录。 */
+  const sessionOrDev = (req: IncomingMessage): WebSession | undefined => sessionOf(req) ?? devSession();
 
-  /** 写路由 (含 login) 的闸: 总开关 → 传输安全 → CSRF。被拦 = 已回包, 返回 true。 */
+  /** 写路由 (含 login) 的闸: 总开关 → 传输安全 (devNoAuth 开时豁免: 开发模式没有要防嗅探的登录码 / 会话) → CSRF。被拦 = 已回包, 返回 true。 */
   const blocked = (req: IncomingMessage, res: ServerResponse): boolean => {
-    if (!webCfg().enabled) { reply(res, 403, { ok: false, reason: "web 接入点已关闭 (transports.web.enabled)" }); return true; }
-    const tv = judgeTransport(peerOf(req), webCfg().allowPlainHttp);
-    if (!tv.ok) { reply(res, tv.status, { ok: false, reason: tv.reason }); return true; }
+    const wc = webCfg();
+    if (!wc.enabled) { reply(res, 403, { ok: false, reason: "web 接入点已关闭 (transports.web.enabled)" }); return true; }
+    if (!wc.devNoAuth) {
+      const tv = judgeTransport(peerOf(req), wc.allowPlainHttp);
+      if (!tv.ok) { reply(res, tv.status, { ok: false, reason: tv.reason }); return true; }
+    }
     const cv = judgeCsrf({ webHeader: header(req, WEB_CSRF_HEADER), origin: header(req, "origin"), host: header(req, "host") });
     if (!cv.ok) { reply(res, cv.status, { ok: false, reason: cv.reason }); return true; }
     return false;
@@ -628,7 +627,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
   };
   const whoRoute: Handler = (req, res) => {
     const v = viewerOf(req);
-    reply(res, 200, v ? { ok: true, who: { human: v.human, transport: v.transport, ...(v.account ? { account: v.account } : {}) } } : { ok: false });
+    reply(res, 200, v ? { ok: true, who: { human: v.human, transport: v.transport, ...(v.account ? { account: v.account } : {}) }, ...(v.dev ? { dev: true } : {}) } : { ok: false });
   };
 
   const table: Record<string, Handler> = { "GET /api/web/me": me, "GET /api/web/stewards": stewardsRoute, "POST /api/web/login": login, "POST /api/web/logout": logout, "POST /api/web/say": say, "POST /api/web/open": open, "POST /api/web/upload": upload, "GET /api/web/media": media, "GET /api/web/seen": seenRoutes.get, "POST /api/web/seen": seenRoutes.post };

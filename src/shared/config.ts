@@ -474,9 +474,9 @@ const Web = z.object({
   linkCode: hot(z.boolean().default(true).describe("IM 里 /chat 的回执是否附带「带码 chatlink」(点开自动登录); 关了只给短码")),
   autoLoginLink: hot(z.boolean().default(true).describe("发给本人单聊的 chatlink 自动带一次性登录码 (`#l=…`, 10 分钟内点开自动登录, 用后即废); 群里的链接永远不带")),
   perMinute: hot(z.number().int().min(1).max(600).default(20).describe("每个会话每分钟最多发几条")),
-  // 开发期热更新 (人 z, 帖 f8d1bf3e): 回环请求免登录码 / Cookie / ?id= 票据, 以 defaultChat 的人身份直接看/用 chat 页。
-  // 默认关、只认本机回环 (视图口 socket 对端; 控制 socket 只认没有 svr 转发的直连) —— 生产 / 远端一律不受影响。
-  devNoAuth: hot(z.boolean().default(false).describe("开发期免登录: 本机回环请求视同 defaultChat 的人已登录, 无需登录码 / Cookie / ?id= 票据 (改 chat.js / chat.css 刷新即见); 默认关, 非回环请求不受影响")),
+  // 开发期热更新 (人 z, 帖 f8d1bf3e): 免登录码 / Cookie / ?id= 票据, 以 defaultChat 的人身份直接看/用 chat 页。
+  // 默认关; 打开后不限来源 (含经 svr 转来的 10.x:17891 / 局域网 IP) —— dev 机器专用, 生产必须保持 false。
+  devNoAuth: hot(z.boolean().default(false).describe("开发期自动登录: 任何来源 (含经 svr 转来的局域网地址) 视同 defaultChat 的人已登录, 无需登录码 / Cookie / ?id= 票据 (改 chat.js / chat.css 刷新即见); 默认关, 生产别开")),
 });
 export type WebCfg = z.output<typeof Web>;
 /** transports.web 的生效值: 没写这一节 = 全部取默认 (读侧一律走它, 别直接读 cfg.transports.web)。 */

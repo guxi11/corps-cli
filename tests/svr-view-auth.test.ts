@@ -1,4 +1,5 @@
 // svr 的读路由登录人: 把浏览器的 Cookie 经控制 socket 转给 daemon 的 GET /web/who; 问不到 = 没有登录人; 肯定的回答短暂缓存。
+// 没有 Cookie 也要问 (开发模式 devNoAuth 下 daemon 对无会话请求自动给出 defaultChat 的人, 并带 dev:true 透传)。
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
@@ -10,6 +11,7 @@ import { createSvrAuthn, WHO_TTL_MS } from "../src/svr/view-auth.js";
 const dir = mkdtempSync(join(tmpdir(), "svr-auth-"));
 const sock = join(dir, "d.sock");
 let hits = 0, mode: "ok" | "junk" | "500" = "ok";
+let devWho: string | null = null;
 const seen: string[] = [];
 const server = createServer((req, res) => {
   hits++;
@@ -17,6 +19,10 @@ const server = createServer((req, res) => {
   if (mode === "500") { res.statusCode = 500; res.end("boom"); return; }
   if (mode === "junk") { res.end("<html>"); return; }
   res.setHeader("content-type", "application/json");
+  if (devWho && !req.headers.cookie) {
+    res.end(JSON.stringify({ ok: true, who: { human: devWho, transport: "wecom" }, dev: true }));
+    return;
+  }
   res.end(JSON.stringify(/sess=good/.test(String(req.headers.cookie)) ? { ok: true, who: { human: "U1", transport: "wecom" } } : { ok: false }));
 });
 await new Promise<void>((r) => server.listen(sock, r));
@@ -24,8 +30,8 @@ const req = (cookie?: string) => ({ headers: cookie ? { cookie } : {}, socket: {
 let t = 1_000_000;
 const authn = createSvrAuthn(sock, () => t);
 
-assert.equal(await authn(req()), undefined, "没有 Cookie 不用问 daemon");
-assert.equal(hits, 0);
+assert.equal(await authn(req()), undefined, "没有 Cookie 也问 daemon (devNoAuth 要能自动登录); 否认 = 没有登录人");
+assert.equal(hits, 1);
 assert.equal(await authn(req("sess=bad")), undefined, "daemon 否认 = 没有登录人");
 assert.deepEqual(await authn(req("sess=good")), { who: { kind: "human", id: "U1" } });
 assert.match(seen.at(-1)!, /^GET \/web\/who cookie=sess=good$/, "Cookie 原样转给 daemon");
@@ -38,6 +44,16 @@ assert.equal(hits, before + 1, "过期重问 (作废 / 登出几秒内生效)");
 const n = hits;
 await authn(req("sess=bad")); await authn(req("sess=bad"));
 assert.equal(hits, n + 2, "否认不缓存");
+// 开发模式: daemon 对无 Cookie 回答 defaultChat 的人并带 dev:true; svr 原样透传 dev 标记 (读路由据此免票据)
+{
+  t += WHO_TTL_MS + 1;
+  devWho = "U2";
+  assert.deepEqual(await authn(req()), { who: { kind: "human", id: "U2" }, dev: true }, "dev 标记透传");
+  const m = hits;
+  assert.deepEqual(await authn(req()), { who: { kind: "human", id: "U2" }, dev: true }, "TTL 内走缓存");
+  assert.equal(hits, m);
+  devWho = null;
+}
 // 坏回答 / 5xx / daemon 不在 = 一律没有登录人, 不抛
 t += WHO_TTL_MS + 1;
 mode = "junk";
@@ -46,5 +62,6 @@ mode = "500";
 assert.equal(await authn(req("sess=good")), undefined);
 await new Promise<void>((r) => server.close(() => r()));
 assert.equal(await createSvrAuthn(join(dir, "nope.sock"))(req("sess=good")), undefined, "socket 不通 = 没有登录人");
+assert.equal(await createSvrAuthn(join(dir, "nope.sock"))(req()), undefined, "无 Cookie + socket 不通 = 没有登录人");
 rmSync(dir, { recursive: true, force: true });
 console.log("svr-view-auth ok");

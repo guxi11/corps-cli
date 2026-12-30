@@ -106,7 +106,7 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
   "linkCode": true,         // /chat 回执是否附带码 chatlink
   "autoLoginLink": true,    // 发给本人单聊的 chatlink 自带一次性登录码 (§4.9)
   "perMinute": 20,
-  "devNoAuth": false        // 开发期热更新: 本机回环请求视同 defaultChat 的人已登录 (免 cookie / 登录码 / ?id= 票据); 只认回环 (视图口 socket 对端 / 没有 svr 客户端地址头的本机控制 socket), 默认关
+  "devNoAuth": false        // 开发期热更新: 任何来源 (含经 svr 转来的局域网地址) 视同 defaultChat 的人已登录 (免 cookie / 登录码 / ?id= 票据); 默认关, 生产别开
 }
 ```
 `instanceCfgOf(cfg, "web")` 必须返回 undefined (web 没有自己的 allowFrom / approvers —— 权限永远是签发人原 IM 实例的)。
@@ -115,8 +115,8 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 
 开发时改 `src/web/chat.js` / `chat.css` 刷新浏览器就要看见真页面, 不想每次都走 `/chat` 取登录码 / 带 cookie / 等票据过期:
 - **前端资源本来就按 mtime 读盘**: `/chat/app.js` / `app.css` (`shared/web-assets.ts` + `shared/chat-http.ts` 的 `asset` 路由) 每次请求 stat 文件, 变了就重读; ETag 带 mtime, `cache-control: no-cache` —— 改文件刷新即生效, 不必 reload daemon。
-- **`devNoAuth: true` 时本机回环请求免登录**: `daemon/web-chat.ts` `sessionOrDev` 在没有 Cookie 时以 `defaultChat` 的那个人 (须本人就在 allowFrom, 与正常登录同一张准入表) 当登录人; 读路由 (`shared/chat-http.ts` `withTicket`) 见 dev 标记就允许缺 `?id=` / 票据已失效 (合成空票据, 只定位; 可见范围仍按登录人的 view-scope 裁)。写路由照旧过传输门槛 / CSRF / `judgeRoomWrite`。
-- **只认回环**: 视图口 TCP = socket 对端是 loopback; 控制 socket 只认没有 svr 转发的客户端地址头 (`x-corps-web-client`) 的本机进程直连 —— svr 转来的请求哪怕对端写 127.0.0.1 也不会被当成回环。`enabled:false` 时自动登录也一并失效。
+- **`devNoAuth: true` 时自动登录, 不限来源**: `daemon/web-chat.ts` `sessionOrDev` 在没有 Cookie 时以 `defaultChat` 的那个人 (须本人就在 allowFrom, 与正常登录同一张准入表) 当登录人 — 视图口直连、控制 socket 本机进程、**经 svr 转来的请求 (带 `x-corps-web-client` 的 10.x / 局域网地址) 都算** (人 z: 10.35.24.80:17891 也要自动登录)。读路由 (`shared/chat-http.ts` `withTicket`) 见 dev 标记就允许缺 `?id=` / 票据已失效 (合成空票据, 只定位; 可见范围仍按登录人的 view-scope 裁)。写路由照旧过 CSRF / `judgeRoomWrite`, 明文传输门槛在 `devNoAuth` 下豁免 (本模式没有要防嗅探的登录码 / 会话)。
+- **svr 路径复用同一处判断**: svr 的 `src/svr/view-auth.ts` 不再对无 Cookie 的请求短路, 一律把 Cookie (可能为空) 经控制 socket 转给 daemon 的 `GET /web/who`; daemon 的回答在 dev 模式下带 `dev: true`, svr 原样透传给读路由的 Viewer (免票据)。默认 `devNoAuth: false` 时 daemon 仍回 `{ok:false}` → svr 照旧 401; `enabled:false` 时自动登录也一并失效。
 
 ### 4.9 链接直接登录 (人 2d2beac6.156「不是说直接登陆吗？直接登就完了」)
 
