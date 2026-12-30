@@ -74,7 +74,7 @@ type Who = { kind: "human"; id: string /*userid*/ }
   closes?: string[];                    // 本行实际关掉的 duty (msgId@holder), append 时算定 —— 完成的唯一事实
   wake: string[];                       // 本行实际唤醒的 wizard uid (预算降级的不在内)
   interrupt?: boolean;                  // 带 interrupt 投递 (先 Esc 打断再投; 限权见 §3b)
-  for?: string; after?: string[]; planId?: string;
+  for?: string; after?: string[]; self?: boolean; /* 自派步骤 (plan_create steps) */ planId?: string; /* 已不再写入, 旧行只读 */
   files?: { path: string; kind: "image"|"file"|"voice"|"video"; name: string }[];
   origin: "inbound"|"tool"|"daemon"|"migrate";
   ext?: string;                         // 企微 msgid (入站去重 / 占位气泡挂点)
@@ -120,7 +120,7 @@ chat_say ({ room?: string|string[], text?, to?: string[], file?, re? })
             // 发言; to 只唤醒不开 duty; room 给一组 = 发进多个 room、不唤醒任何 wizard (原 notify);
             // file = 文件行 (类型按扩展名定, text 作说明; 原 send_file), re 只配 file、只挂线程, 不关 duty
 chat_ask ({ room?, to: string|string[], text, after?: string[], for?: string, amend?: string })
-            // 每个 to 开一条 duty (kind / planId / task 已删)
+            // 每个 to 开一条 duty (kind / planId / task 已删; 计划 = `plan_create({steps})` 开的一组自派 duty, 见 [plan-as-duty](../plan-as-duty.md))
 chat_reply({ re: string|string[], text?, status?: "done"|"need"|"progress"|"passed"|"canceled" })
             // 唯一完成信号; room 由 re 定; 写入权见 §2: 只有 holder (和人), 别人给 status → 403
 ```

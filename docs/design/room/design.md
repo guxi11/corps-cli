@@ -1,5 +1,7 @@
 # wezard · room 模型重构设计稿 + 分期 (待人拍板)
 
+> **后记 (plan 并入 duty)**: 本稿里的 `planId` / plan 阻止退役 / plans·plan-reminders 保留等描述是当时的设计; plan 记录现已退役, 计划 = 一组自派 duty (`MsgRow.self`), 见 [plan-as-duty](../plan-as-duty.md)。
+
 > 依据: 人的 6 条原话 + 管家钉的 A–G 七个钉子 + 前稿 /tmp/wezard-wizard-comms-analysis.md (阶段 A+B)。
 > 只读分析, 未改代码 / 工作树。实测基于本机 ~/.wezard (2026-11-19), 只读统计脚本 /tmp/wz-stats{,2..6}.mjs。
 > 每个钉子给 2–3 个选项 + **推荐** + 代价。**推荐不是拍板**, 每个钉子末尾的「待人拍」才是要人做的决定。
