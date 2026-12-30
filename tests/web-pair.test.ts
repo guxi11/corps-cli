@@ -76,4 +76,15 @@ assert.equal(webShownTitle(webRoomId("U1", ME), "web · z ↔ .me-z"), "", "自�
 assert.equal(webShownTitle(webRoomId("U1", ME), "room view"), "room view", "人改过的 room 名原样保留");
 assert.equal(webShownTitle("me:feishu-ou_x", "web · 开头的普通标题"), "web · 开头的普通标题", "非 web room 不动");
 assert.equal(webShownTitle(webRoomId("U1", ME), "z ↔ me-z"), "z ↔ me-z", "没有前缀 = 原样");
+// 新 web room 的 open 不再写占位 title: 显示回落走首条消息缩略 / 成员名; 老占位 title 仍兼容 (上面已断言)
+{
+  const freshWeb = room(webRoomId("U2", ME), [W(ME), H("U2")], 100);
+  assert.equal(freshWeb.title, undefined, "新 web 1:1 room 无 title");
+  const f0 = buildRoomFact(freshWeb, names);
+  assert.equal(webShownTitle(freshWeb.id, f0.title), "", "无名 -> 显示层空, 由回落补");
+  assert.equal(f0.firstAsk, undefined, "还没消息: 回落成员名");
+  assert.equal(f0.members.length, 2);
+  say(freshWeb, { author: H("U2"), kind: "say", text: "第一条消息", origin: "inbound" }, { now: 1_000 });
+  assert.equal(buildRoomFact(freshWeb, names).firstAsk, "第一条消息", "有消息后: 单聊显示回落首条消息缩略");
+}
 console.log("web-pair ok");

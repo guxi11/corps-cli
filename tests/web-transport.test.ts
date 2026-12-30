@@ -268,7 +268,7 @@ assert.equal(me.json.perMinute, 20);
 const o1 = await call("POST /api/web/open", { headers: { cookie }, body: { to: ".bot" } });
 assert.equal(o1.status, 200);
 assert.equal(o1.json.room, wroom);
-assert.equal(store.get(wroom)!.title, "web · 爱丽丝 ↔ .bot");
+assert.equal(store.get(wroom)!.title, undefined, "新 web 1:1 room 的 open 不再写占位 title");
 assert.deepEqual([...store.get(wroom)!.members.keys()].sort(), ["human:alice", "wizard:" + WID]);
 const o2 = await call("POST /api/web/open", { headers: { cookie }, body: { to: WID } });
 assert.equal(o2.json.room, wroom, "按 uid 也行, 幂等");
@@ -415,6 +415,7 @@ assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { to
   assert.deepEqual(r.wake, [WID], "未点名的人话交 host (唯一 wizard 成员)");
   await hub.pump();
   assert.ok(pasted.some((t) => t.includes("你好 bot")), "wizard 收到了");
+  assert.equal(store.get(wroom)!.title, undefined, "首条消息不自动写 title (留给起名提示 / 成员设置)");
   // 同 nonce 重投 → duplicate, 同一行
   const dup = await sayAs(cookie, { room: wroom, text: "你好 bot", nonce: "n-1" });
   assert.equal(dup.status, 200);

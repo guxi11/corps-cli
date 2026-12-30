@@ -320,7 +320,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     const at = now();
     let ord = s?.nextOrd ?? 1;
     const ops: RoomOp[] = [];
-    if (!s) ops.push({ op: "open", at, room, kind: "wecom-dm", title: `web · ${deps.nameOf(human)} ↔ .${w.name}`, by: DAEMON });
+    if (!s) ops.push({ op: "open", at, room, kind: "wecom-dm", by: DAEMON });
     if (!s?.members.has(whoKey(me))) ops.push({ op: "join", at, room, who: me, ord: ord++, via: "founder", by: DAEMON });
     if (!s?.members.has(whoKey(hu))) ops.push({ op: "join", at, room, who: hu, ord: ord++, via: "invite", by: DAEMON });
     if (ops.length) deps.write(room, ops);
