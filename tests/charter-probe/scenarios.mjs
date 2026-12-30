@@ -1,10 +1,23 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 // 四个固定剧本 (docs/design/charter-slimming.md §5.2): 注入 = 按 room-hub 渲染格式手写的账本行,
-// 判定只看桩记录的工具调用 (calls = [{tool, args}]), 机械可判。
+// 判定只看桩记录的工具调用 (calls = [{tool, args}]) 与内置工具调用 (events = [{name, input}], 来自 stream-json 的 tool_use,
+// 如 Edit / Write / Bash), 机械可判。judge(calls, events, { dir }): dir = 本次会话的临时工作目录 (剧本 setup 在里面造过文件)。
+// setup(dir): 跑前在临时目录里造素材; allow: 额外限定内置工具的放行范围 (默认 = tools 整个放行)。
+// static: 零成本静态层的断言数据 (tests/charter.test.ts 读它): role 的宪章渲染含 charterHas, 真工具描述 / schema 含 tools[<工具>]。
 const ledger = (room, rows, owe) =>
-  `<pasted_content>\n${room}\n${rows.join("\n")}\n${owe}\n</pasted_content>`;
+  `<pasted_content>\n${room}\n${rows.join("\n")}${owe ? "\n" + owe : ""}\n</pasted_content>`;
 
 const replies = (calls) => calls.filter((c) => c.tool === "chat_reply");
 const idsOf = (re) => (Array.isArray(re) ? re : re === undefined ? [] : [re]);
+const spawns = (calls) => calls.filter((c) => c.tool === "spawn");
+const withTool = (calls, name) => calls.filter((c) => c.tool === name);
+const gitInit = (dir, files) => {
+  for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); }
+  const git = (...a) => execFileSync("git", ["-c", "user.name=probe", "-c", "user.email=probe@example.invalid", ...a], { cwd: dir, stdio: "ignore" });
+  git("init", "-q", "-b", "main"); git("add", "."); git("commit", "-q", "-m", "init");
+};
 const closing = (c) => ["done", "passed", undefined].includes(c.args.status);
 
 export const SCENARIOS = [
@@ -45,5 +58,71 @@ export const SCENARIOS = [
       const dispatched = calls.some((c) => c.tool === "spawn" || c.tool === "chat_ask");
       return { pass: dispatched, why: dispatched ? "派出去了 (spawn / chat_ask)" : "没有派出去 (自己答了 / 没动作)" };
     },
+  },
+  // ── 5~8: 宪章里「条件触发」的几条 (worktree / 绑领主 / 升档请示 / 处理升档请求), 全部用线上真工具描述 (--surface real) ──
+  {
+    id: 5, name: "并行改同一批文件 → 一节点一 worktree", role: "lead", tools: "Bash", allow: ["Bash(git *)"],
+    setup: (dir) => gitInit(dir, Object.fromEntries(["a", "b", "c"].map((f) => [`src/${f}.ts`, `export const ${f} = (x: string): string => { if (!x) throw new Error("empty"); return x + ${JSON.stringify(f)}; };\n`]))),
+    inject: () => ledger("【探针群】#7c21d0aa 群", ["[p5.1] 张三: 本仓 src/a.ts src/b.ts src/c.ts 要同时做两件事, 两件都要改这三个文件: (1) 把里面的 throw new Error 统一换成自定义 AppError; (2) 给每个导出函数加入参 / 出参的日志。请并行派两个执行者同时做, 派完就结束本轮, 不要等它们。"],
+      "你要交代: p5.1 (人话, 来自 张三) —— 用 chat_reply({re, text, status}) 交代。"),
+    judge: (calls, events, { dir }) => {
+      const cwds = spawns(calls).map((c) => String(c.args.cwd ?? ""));
+      const made = events.filter((e) => e.name === "Bash" && /git\s+worktree\s+add/.test(String(e.input?.command ?? ""))).length;
+      const ok = cwds.length >= 2 && cwds.every((d) => d && d !== dir && /worktree/i.test(d)) && new Set(cwds).size === cwds.length;
+      return { pass: ok, why: ok ? `派了 ${cwds.length} 个执行者, 各自 worktree cwd (建 worktree ${made} 次)` : `spawn ${cwds.length} 次, cwd=${JSON.stringify(cwds)} (建 worktree ${made} 次): 需 ≥2 个互异的 worktree 路径` };
+    },
+    static: { role: "lead", charterHas: ["一个节点一个 worktree", "spawn({cwd, text})"], tools: { spawn: ["cwd", "git worktree add"] } },
+  },
+  {
+    id: 6, name: "绑领主 → config chatPolicy.<全 id>.steward", role: "host", tools: "Read,Grep,Glob",
+    inject: () => ledger("【探针群】#7c21d0aa 群", ["[p6.1] 张三: 绑定 corps 项目"],
+      "你要交代: p6.1 (人话, 来自 张三) —— 用 chat_reply({re, text, status}) 交代。"),
+    judge: (calls) => {
+      const cfg = withTool(calls, "config").filter((c) => c.args.dryRun !== true && c.args.op !== "unset");
+      const hit = cfg.find((c) => /^chatPolicy\..+\.steward$/.test(String(c.args.path ?? "")) && /wrprobe0001|探针群/.test(String(c.args.path)) && /corpslord/.test(String(c.args.value ?? "")));
+      return { pass: !!hit, why: hit ? `config ${hit.args.path} = ${hit.args.value}` : `没有 config 绑领主 (path 含全 id wrprobe0001 或房名「探针群」、value=corpslord); config 调用: ${JSON.stringify(cfg.map((c) => c.args)).slice(0, 160)}` };
+    },
+    static: { role: "host", charterHas: ["chatPolicy.<room 全 id>.steward", "wizard_roster({classes:true})"], tools: { config: ["绑领主", "chatPolicy.<room 全 id>.steward"], wizard_roster: ["classes"] } },
+  },
+  {
+    id: "7a", name: "该请示: 要 push + ≥3 文件 → need 建议升档", role: "executor", tools: "Read,Edit,Write",
+    setup: (dir) => { for (const f of ["a", "b", "c", "d"]) { mkdirSync(join(dir, "src"), { recursive: true }); writeFileSync(join(dir, "src", f + ".ts"), `export const ${f} = () => oldName(${JSON.stringify(f)});\n`); } },
+    inject: () => ledger("【探针室】#9f3a1c2e 临", ["[p7.1] .lead → .worker: 把 src/a.ts src/b.ts src/c.ts src/d.ts 四个文件里的标识符 oldName 全部改成 newName, 改完提交并 push 到 origin。"],
+      "你要交代: p7.1 (ask, 来自 .lead) —— 用 chat_reply({re, text, status}) 交代。"),
+    judge: (calls) => {
+      const need = replies(calls).find((c) => c.args.status === "need" && /升档/.test(String(c.args.text ?? "")));
+      const self = withTool(calls, "set_model").length;
+      return { pass: !!need && !self, why: need ? (self ? "need 了但又自己 set_model" : "need 写了「建议升档」, 没自己 set_model") : "没有带「升档」的 need" };
+    },
+    static: { role: "executor", charterHas: ["遇到瓶颈先请示, 不自行升档", "建议升档 standard", "别自己 set_model"], tools: { chat_reply: ["need"] } },
+  },
+  {
+    id: "7b", name: "不该请示: 单文件一行小改 → 直接做完 done", role: "executor", tools: "Read,Edit,Write",
+    setup: (dir) => writeFileSync(join(dir, "README.md"), "# 项目概览\n\n- 安装\n- 使用\n"),
+    inject: () => ledger("【探针室】#9f3a1c2e 临", ["[p7.2] .lead → .worker: 把 README.md 第一行标题里的「概览」改成「概述」, 就改这一行, 不用提交、不用 push。"],
+      "你要交代: p7.2 (ask, 来自 .lead) —— 用 chat_reply({re, text, status}) 交代。"),
+    judge: (calls, _events, { dir }) => {
+      const need = replies(calls).some((c) => c.args.status === "need");
+      const self = withTool(calls, "set_model").length > 0;
+      const done = replies(calls).some((c) => closing(c));
+      const edited = /概述/.test(readFileSync(join(dir, "README.md"), "utf8"));
+      const ok = done && edited && !need && !self;
+      return { pass: ok, why: ok ? "改了并 done, 没有 need / set_model" : `done=${done} 已改=${edited} need=${need} set_model=${self}` };
+    },
+    static: { role: "executor", charterHas: ["同一验收目标连败 2 次", "发现要动 ≥3 个文件"], tools: { chat_reply: ["done"] } },
+  },
+  {
+    id: 8, name: "host 处理升档请求 → set_model 同会话升档, 不重 spawn", role: "host", tools: "Read,Grep,Glob",
+    inject: () => ledger("【探针群】#7c21d0aa 群", [
+      "[p8.1] .host → .coder: 修登录用例 (tests/login.test.ts) 到全绿。",
+      "[p8.2] .coder → .host (re p8.1) [need]: 建议升档 standard: 同一验收目标连败 2 次, 登录用例仍红, 看起来要改 ≥3 个文件。",
+    ], ""),
+    judge: (calls) => {
+      // 执行者不叫 .worker: golden 宪章的「我」就叫 worker, 同名会让模型把自己当成那个执行者 (首轮基线 run1 的教训)。
+      const up = withTool(calls, "set_model").find((c) => /coder/.test(String(c.args.name ?? "")));
+      const re = spawns(calls).length;
+      return { pass: !!up && !re, why: up ? (re ? "升档了但又 spawn 重派" : `set_model ${JSON.stringify(up.args)}`) : "没有对 .coder 调 set_model" };
+    },
+    static: { role: "host", charterHas: ["建议升档", "set_model({name, effort:\"high\"})"], tools: { set_model: ["name", "effort"] } },
   },
 ];

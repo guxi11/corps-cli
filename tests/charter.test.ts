@@ -385,4 +385,33 @@ assert.ok(renderLeadPlaybook().join("\n").includes("派活前先做成本估算"
   assert.equal(clipForCharter("short", "/m/x.md"), "short", "没超限原样返回");
 }
 
+// ── 探针静态层 (零成本, 不调模型): tests/charter-probe/scenarios.mjs 每个带 `static` 的剧本 ──
+// 剧本的真模型行为只在手动跑探针时验; 这里先挡住更便宜的一类回归 —— 宪章渲染里触发句被删 / 改了,
+// 或真工具的描述 / schema 里剧本依赖的参数 (cwd / classes / effort ...) 没了, 探针还没跑就已经测不准。
+{
+  const { SCENARIOS } = await import("./charter-probe/scenarios.mjs");
+  const { createCorpsServer } = await import("../src/mcp/tools.js");
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+  const server = createCorpsServer();
+  const client = new Client({ name: "probe-static", version: "0" }, { capabilities: {} });
+  const [t1, t2] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(t1), client.connect(t2)]);
+  const defs = new Map((await client.listTools()).tools.map((t) => [t.name, JSON.stringify(t)] as const));
+  const byRole: Record<string, string> = { executor: charter, host, lead };
+  const withStatic = (SCENARIOS as Array<{ id: number | string; name: string; static?: { role: string; charterHas: string[]; tools: Record<string, string[]> } }>).filter((x) => x.static);
+  assert.ok(withStatic.length >= 5, "探针: 新剧本 (5 / 6 / 7a / 7b / 8) 都带静态断言");
+  for (const sc of withStatic) {
+    const st = sc.static!;
+    const text = byRole[st.role];
+    assert.ok(text, `探针 #${sc.id}: 未知角色 ${st.role}`);
+    for (const must of st.charterHas) assert.ok(text.includes(must), `探针 #${sc.id} (${sc.name}): ${st.role} 宪章缺触发句「${must}」`);
+    for (const [tool, parts] of Object.entries(st.tools)) {
+      const def = defs.get(tool);
+      assert.ok(def, `探针 #${sc.id}: 真工具 ${tool} 不存在`);
+      for (const part of parts) assert.ok(def.includes(part), `探针 #${sc.id} (${sc.name}): 真工具 ${tool} 的描述 / schema 缺「${part}」`);
+    }
+  }
+}
+
 console.log("Charter structure and conditional guidance passed");
