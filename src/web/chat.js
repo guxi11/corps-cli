@@ -1494,13 +1494,13 @@
   var closeRowSheet = function (how) {
     var x = document.getElementById('row-sheet'); if (x) x.remove();
     document.removeEventListener('keydown', rowSheetKey);
-    if (!rsHist) return;
+    if (!rsHist || how === 'swap') return;   // swap: 马上要换一张新的, 历史格原地留给它 (back 是异步的, 紧跟着 pushState 会把新格当成旧格弹掉)
     rsHist = false;
     if (how !== 'pop') history.back();
   };
   var rowSheetKey = function (ev) { if (ev.key === 'Escape') closeRowSheet(); };
   var openRowSheet = function (row) {
-    if (document.getElementById('row-sheet')) closeRowSheet();   // 遮罩挡着理论上不会再长按第二行; 万一, 先收掉上一张 (连同它占的历史格)
+    if (document.getElementById('row-sheet')) closeRowSheet('swap');   // 遮罩挡着理论上不会再长按第二行; 万一, 同步收掉上一张, 它占的历史格 + 栈项沿用给新的 (不异步 back, 不留僵尸格)
     var pn = row.querySelector('[data-cpin]'), dn = row.querySelector('[data-cdone]'), nmEl = row.querySelector('.t .nm');
     var markIds = (row.getAttribute('data-rooms') || row.getAttribute('data-room') || '').split(/\s+/).filter(Boolean);
     var noEv = { stopPropagation: function () {}, preventDefault: function () {} };
@@ -1518,7 +1518,7 @@
     m.querySelectorAll('.ras-b[data-i]').forEach(function (b) { b.onclick = function () { closeRowSheet(); acts[Number(b.getAttribute('data-i'))][1](); }; });
     document.body.appendChild(m);
     document.addEventListener('keydown', rowSheetKey);
-    if (narrow()) { rsHist = true; S.stack.push({ k: 'rowsheet' }); history.pushState({ nav: S.stack.length, rs: 1 }, '', location.href); }
+    if (narrow() && !rsHist) { rsHist = true; S.stack.push({ k: 'rowsheet' }); history.pushState({ nav: S.stack.length, rs: 1 }, '', location.href); }
     return true;
   };
   var bindRoomItem = function (e) {
@@ -2690,6 +2690,7 @@
     // 窄屏抽屉: 「成员 / 依赖」两个页签 (顶栏 sticky, CSS 只在窄屏显示它并按 data-gtab 收起另一段) —— 依赖不再被 N 行成员挤到屏幕下半截。
     // 缺省页签: 有开着的事就落在「依赖」, 否则「成员」; 人点过一次后按人的选择 (S.gsTab)。
     var gtab = S.gsTab || (duties.length ? 'duties' : 'members');
+    if (gtab === 'duties' && !duties.length) gtab = 'members';   // S.gsTab 跨 room 记忆: 选过「依赖」后进了没有 duty 的 room, 不能落在空白页签上
     var tabsEl = '<div class="gs-tabs" role="tablist" aria-label="抽屉内容">' + [['members', '成员', D.members.length], ['duties', '依赖', duties.length]].map(function (t) {
       return '<button type="button" role="tab" class="gs-tab' + (gtab === t[0] ? ' on' : '') + '" data-gstab="' + t[0] + '" aria-selected="' + (gtab === t[0]) + '">' + t[1] + ' <b>' + t[2] + '</b></button>';
     }).join('') + '</div>';
@@ -4740,7 +4741,10 @@
     return ids && ids.length ? '<span class="me-ev" title="证据 = 账本里他本人说的原话, 消息 id: ' + esc(ids.join(', ')) + '">证据 ' + ids.length + ' 条 <i>' + esc(ids.slice(0, 2).join(' · ')) + (ids.length > 2 ? ' …' : '') + '</i></span>' : '';
   };
   // 一根比例条: fill = a/n; mark = 基线 (全猜「好」会得到的比例), 画成一根竖线。
+  // 「我」面板的数字字段来自 JSON (磁盘文件 / 老版本可能写成字符串、缺省或别的东西), 进 HTML 前统一过 Number(); 不是有限数 = 0, 不会把原串当标记写进页面。
+  var meN = function (v) { var n = Number(v); return isFinite(n) ? n : 0; };
   var meBar = function (label, a, n, mark, hint) {
+    a = meN(a); n = meN(n);
     var pct = n ? Math.round(a / n * 100) : null;
     return '<div class="me-bar" title="' + esc(hint || '') + '"><span class="me-bl">' + esc(label) + '</span>' +
       '<span class="me-trk" role="img" aria-label="' + esc(label + ' ' + (pct === null ? '没有样本' : pct + '%')) + '"><span class="me-fill' + (pct === null ? ' none' : '') + '" style="width:' + (pct || 0) + '%"></span>' +
@@ -4749,26 +4753,26 @@
   };
   var meStatsHTML = function (d) {
     var st = d.stats, sh = d.shadow;
-    var tiles = [['预测', st.predicted, ''], ['已对账', st.judged, ''], ['等你答复', st.waiting, st.waiting ? 'go' : ''], ['无人答复就被关', st.lapsed, ''], ['看不清', st.unclear, '']];
+    var tiles = [['预测', meN(st.predicted), ''], ['已对账', meN(st.judged), ''], ['等你答复', meN(st.waiting), meN(st.waiting) ? 'go' : ''], ['无人答复就被关', meN(st.lapsed), ''], ['看不清', meN(st.unclear), '']];
     var tl = '<div class="me-tiles">' + tiles.map(function (t) { return '<div class="me-tile ' + t[2] + '"><b>' + t[1] + '</b><span>' + t[0] + '</span></div>'; }).join('') + '</div>';
     if (!st.predicted) return meSec('① 影子对账', '', tl + '<div class="bd-none">影子期还没有记下任何预测: 要等有「向你反问」的 duty 过了宽限期 (10 分钟) 仍没人答, me 才会写下它的预测。</div>');
-    var base = st.judged ? st.affirmShare : null;
+    var base = meN(st.judged) ? meN(st.affirmShare) : null;
     var bars = meBar('全部', st.all.agree, st.all.n, base, '严格一致 = 预测与你的答复完全相同; 竖线是「全猜好」的基线') +
       meBar('你没说好的', st.nonAffirm.agree, st.nonAffirm.n, null, '只看你没有回「好」的答复: 永远说好的孪生在「全部」上也很高, 这一行才是真本事');
     var cls = Object.keys(st.byClass).sort();
     var tbl = cls.length ? '<div class="st-tblw"><table class="st-tbl"><thead><tr><th>类别</th><th>n</th><th>一致</th><th>部分</th><th>相反</th><th title="严格一致 = 预测与你的答复完全相同">一致率</th></tr></thead><tbody>' + cls.map(function (c) {
       var v = st.byClass[c];
-      return '<tr><td title="' + esc(ME_CLS[c] || '') + '">' + esc(c) + ' <i class="st-d">' + esc(ME_CLS[c] || '') + '</i></td><td>' + v.n + '</td><td>' + v.agree + '</td><td>' + v.partial + '</td><td>' + v.opposite + '</td><td>' + (v.n ? Math.round(v.agree / v.n * 100) + '%' : '—') + '</td></tr>';
+      return '<tr><td title="' + esc(ME_CLS[c] || '') + '">' + esc(c) + ' <i class="st-d">' + esc(ME_CLS[c] || '') + '</i></td><td>' + meN(v.n) + '</td><td>' + meN(v.agree) + '</td><td>' + meN(v.partial) + '</td><td>' + meN(v.opposite) + '</td><td>' + (meN(v.n) ? Math.round(meN(v.agree) / meN(v.n) * 100) + '%' : '—') + '</td></tr>';
     }).join('') + '</tbody></table></div>' : '';
-    var warn = st.judged < ME_SAMPLE_MIN ? '<div class="me-warn">⚠ 已对账样本 ' + st.judged + ' &lt; ' + ME_SAMPLE_MIN + ': 只够看流程通不通, <b>不足以</b>决定放权。</div>' : '';
-    var cov = '<div class="st-sub">规则覆盖: ' + st.ruleCovered + ' / ' + st.predicted + ' 条预测引用了已采纳规则 (其余凭上下文判断, 不能升自动)' + (st.judged ? ' · 你说好占 ' + Math.round(st.affirmShare * 100) + '%' : '') + '</div>';
-    return meSec('① 影子对账', sh ? esc(fmtDay(sh.start)) + ' 起 ' + sh.hours + ' 小时' : '', tl + bars + warn + tbl + cov);
+    var warn = meN(st.judged) < ME_SAMPLE_MIN ? '<div class="me-warn">⚠ 已对账样本 ' + meN(st.judged) + ' &lt; ' + ME_SAMPLE_MIN + ': 只够看流程通不通, <b>不足以</b>决定放权。</div>' : '';
+    var cov = '<div class="st-sub">规则覆盖: ' + meN(st.ruleCovered) + ' / ' + meN(st.predicted) + ' 条预测引用了已采纳规则 (其余凭上下文判断, 不能升自动)' + (meN(st.judged) ? ' · 你说好占 ' + Math.round(meN(st.affirmShare) * 100) + '%' : '') + '</div>';
+    return meSec('① 影子对账', sh ? esc(fmtDay(sh.start)) + ' 起 ' + meN(sh.hours) + ' 小时' : '', tl + bars + warn + tbl + cov);
   };
   var meRulesHTML = function (d) {
     var body = d.rules.length ? '<ol class="me-list">' + d.rules.map(function (r) {
       var main = r.raw ? '<span class="me-raw">' + esc(r.raw) + '</span>' : '<span class="me-sit">' + esc(r.situation) + '</span><i class="me-arr" aria-hidden="true">→</i><span class="me-cho">' + esc(r.choice) + '</span>';
       var meta = [r.scope ? '<span>范围 ' + esc(r.scope) + '</span>' : '', r.tier ? meChip(r.tier, r.tier === '自动' ? 'wait' : 'ok', r.tier === '自动' ? '自动代答 (可撤)' : '只出建议, 不自动代答') : '',
-        '<span title="命中 / 被你推翻 (state.json ruleStats)">命中 ' + (r.hit === undefined ? '—' : r.hit) + ' · 推翻 ' + (r.overturned === undefined ? '—' : r.overturned) + '</span>', meEvidence(r.evidence)].filter(Boolean).join('');
+        '<span title="命中 / 被你推翻 (state.json ruleStats)">命中 ' + (r.hit == null ? '—' : meN(r.hit)) + ' · 推翻 ' + (r.overturned == null ? '—' : meN(r.overturned)) + '</span>', meEvidence(r.evidence)].filter(Boolean).join('');
       return '<li class="me-item"><b class="me-id">' + esc(r.id) + '</b><div class="me-main">' + main + '</div><div class="me-meta">' + meta + '</div></li>';
     }).join('') + '</ol>' : '<div class="bd-none">还没有采纳的规则。你在 me-room 回「.me 采纳 C1」后候选才会进来; 也可以直接编辑 profile.md。</div>';
     return meSec('② 已采纳的规则', d.rules.length + ' 条', body);
@@ -5505,6 +5509,14 @@
     else history.pushState({ nav: S.stack.length }, '', location.href);
     syncJb();
   };
+  // 回列表 (系统返回 / 顶栏 ‹ 共用): 面板 (统计 / 我) 是 detail 的一面, 离开 detail 就一并收掉 —— 状态跟视图走。
+  // 不收的话列表上的面板钮仍亮着 (S.pane 还是 'stats'), 第一下点它被 goNav 当成「再点一次 = 关面板」, 要点第二下才开。
+  // 只重置不重画 detail (它被 .reading 藏着, 下次进 detail 本来就会重载); URL 的 #stats / #me 由 syncUrl 抹掉。
+  var backToList = function () {
+    S.tbBackOff = false; syncTbBack();
+    if (isPanel(S.pane)) { resetPane(); renderSide(); syncComposer(); }
+    setReading(false); syncUrl();
+  };
   window.addEventListener('popstate', function () {
     if (S.skipPop) { S.skipPop--; return; }
     var e = S.stack.pop();
@@ -5514,7 +5526,7 @@
     if (e.k === 'rowsheet') { closeRowSheet('pop'); return; }
     syncJb();
     // 返回回列表: 浏览器退到的那一格 URL 是压栈时的旧 URL, 而选中态没变 —— 把 URL 改回与当前 role / room 一致, 复制 / 刷新才不丢选中。
-    if (e.k === 'list') { S.tbBackOff = false; syncTbBack(); setReading(false); syncUrl(); return; }
+    if (e.k === 'list') { backToList(); return; }
     S.fromMain = false; S.fromSide = false; S.fromItem = false;
     // 视角与选中态一起恢复: role 先落定 (名片按它取), 再按 room 有无选画哪一页。
     var moved = adoptRole(e.role);
@@ -5569,7 +5581,7 @@
   var tbBack = $('#tb-back');
   if (tbBack) tbBack.onclick = function () {
     var top = S.stack[S.stack.length - 1];
-    if (top && top.k === 'list') history.back(); else { S.tbBackOff = false; syncTbBack(); setReading(false); }
+    if (top && top.k === 'list') history.back(); else backToList();
   };
   // wizard 视图的「更早」: 时间轴服务端只回最近一页 (shared/stream-page.ts), 往前翻按已加载那段最早一行的 ts 取上一页。
   var olderStream = function () {

@@ -3095,6 +3095,19 @@ try {
       assert.ok(!after.sheet && after.list && after.href === h0.href && after.nav === h0.nav && !after.rs, name + ": 关闭后 sheet 没了, 仍在列表页, 历史格回到打开前: " + JSON.stringify([h0, after]));
     }
     assert.ok((await pg.evaluate(() => document.querySelectorAll(".ci-pin-ic.on").length)) >= 1, "选了动作 = 置顶生效");
+    // 已有 sheet 时再开一张 (理论上遮罩挡着, 万一): 同步换掉旧的, 历史格原地沿用 —— 不异步 back 再 push (那会把新 sheet 当旧格弹掉, 留下僵尸历史格)
+    {
+      await openSheet(); const first = await hist();
+      await pg.evaluate(() => { window.__ev.length = 0; });
+      await touch("touchstart", 120, 200); await pg.waitForTimeout(800); await touch("touchend", 120, 200);   // 第二次长按, 第一张还开着
+      await pg.waitForTimeout(400);   // 留足异步 popstate 的时间, 有 bug 的话新 sheet 此刻已被弹掉
+      const two = await hist(), n = await pg.evaluate(() => document.querySelectorAll("#row-sheet").length), ev2 = await evs();
+      assert.ok(n === 1 && two.sheet && two.rs === 1 && two.nav === first.nav, "第二张 sheet 还在 / 只有一张 / 历史格没多没少: " + JSON.stringify([first, two, n]) + " 事件: " + ev2);
+      assert.ok(!/\bback\b/.test(ev2) && !/push/.test(ev2) && !/pop/.test(ev2), "换 sheet 不动历史 (无 back / push / popstate): " + ev2);
+      await pg.click(".ras-x"); await settle();
+      const end = await hist();
+      assert.ok(!end.sheet && end.list && end.nav === h0.nav && !end.rs && end.href === h0.href, "关掉后历史格回到起点, 没有僵尸格: " + JSON.stringify([h0, end]));
+    }
     // 读掉: 点进老群 → 角标没了, 标题前缀没了 (等过长按「吞 click」标记的有效期)
     await pg.waitForTimeout(800);
     await pg.click('.rv-list .ci[data-room="' + OLD + '"] .nm');
