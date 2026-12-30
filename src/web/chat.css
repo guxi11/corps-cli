@@ -1832,8 +1832,8 @@ button.du-pill { cursor: pointer }
 .thread { --thread-px: 20px }
 @media (max-width: 760px) { .thread { --thread-px: 12px } }
 .rv-msg.room-hl, .rv-msg.wb.room-hl, .rv-tproc.room-hl, .rv-sys.room-hl, .chathead .rv-ttl-sum.room-ttl-hl {
-  --hl-bg: rgba(var(--hl-rgb, 255, 196, 0), .08);
-  --hl-hover: rgba(var(--hl-rgb, 255, 196, 0), .17);
+  --hl-bg: rgba(var(--hl-rgb, 255, 196, 0), .05);
+  --hl-hover: rgba(var(--hl-rgb, 255, 196, 0), .085);
   --hl-line: rgba(var(--hl-rgb, 255, 196, 0), .55);
   --hl-bar: rgb(var(--hl-rgb, 255, 196, 0));
 }

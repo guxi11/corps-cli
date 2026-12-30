@@ -2723,7 +2723,16 @@ try {
     const badW = combo.rows.filter((r) => Math.abs(r.x - combo.thread.x) > 0.5 || Math.abs(r.w - combo.thread.w) > 0.5);
     assert.equal(badW.length, 0, "高亮块贴满 chat detail (thread) 宽度、左右不留空: " + JSON.stringify([combo.thread, badW.slice(0, 2)]));
     assert.ok(combo.rows.every((r) => r.radius === "0px"), "高亮块方角 (border-radius 0): " + JSON.stringify([...new Set(combo.rows.map((r) => r.radius))]));
-    assert.ok(combo.rows.every((r) => /0\.08\)$/.test(r.bg)) && combo.tags.every((t) => /0\.08\)$/.test(t.bg)), "高亮底色 alpha 减半 (.08): " + JSON.stringify([combo.rows[0] && combo.rows[0].bg, combo.tags[0] && combo.tags[0].bg]));
+    assert.ok(combo.rows.every((r) => /0\.05\)$/.test(r.bg)) && combo.tags.every((t) => /0\.05\)$/.test(t.bg)), "高亮底色 alpha .05 (标题共用): " + JSON.stringify([combo.rows[0] && combo.rows[0].bg, combo.tags[0] && combo.tags[0].bg]));
+    const titleHover = await (async () => {
+      const tag = await pg.$(".rv-ttl .rv-ttl-sum.room-ttl-hl");
+      await tag.hover();
+      await pg.waitForTimeout(350);
+      return tag.evaluate((e) => getComputedStyle(e).backgroundColor);
+    })();
+    const hoverA = parseFloat((titleHover.match(/([\d.]+)\)$/) || [])[1] || "0");
+    assert.ok(hoverA > 0.075 && hoverA < 0.095, "标题 room hover 底色半减后 ~.085: " + titleHover);
+    await pg.mouse.move(1, 1);
     const bubStyle = await pg.evaluate(() => {
       const parseA = (cs) => { const m = cs.match(/rgba\([^)]*,\s*([\d.]+)\)/) || cs.match(/\/\s*([\d.]+)\)/); return { cs, a: m ? parseFloat(m[1]) : 1 }; };
       const me = document.querySelector('#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
