@@ -103,8 +103,8 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 /* ── 左栏顶: 当前 role 的名片 (身份); 关系/日程入口是名片下、会话列表上的一排 ──── */
 .rolebar {
   /* margin 归零: 通用 header 规则带着 8px 下边距, 会把下面的入口条顶得上宽下窄。 */
-  position: relative; flex: none; margin: 0; padding: 10px 14px; border-bottom: 1px solid var(--line);
-  display: flex; flex-direction: column; gap: 8px; background: var(--card);
+  position: relative; flex: none; margin: 0; padding: 14px 14px 12px; border-bottom: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 10px; background: var(--card);
   /* 通用 header 规则带着 flex-wrap:wrap + align-items:baseline —— 竖轴上那会让名片按内容撑宽 (max-content),
      长名字 / 长路径就冲出侧栏。 */
   flex-wrap: nowrap; align-items: stretch;
@@ -112,17 +112,17 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 /* 用量区紧跟名片时, 顶部 token 分布色带就是分隔线, 不再另画 border-bottom。 */
 #rolebar:has(+ #cx-usage:not([hidden]) .bar) { border-bottom: 0 }
 .rolebar > .who { min-width: 0 }
-.rolebar .id { display: flex; gap: 10px; align-items: center; min-width: 0 }
+.rolebar .id { display: flex; gap: 12px; align-items: center; min-width: 0 }
 /* 与会话项头像同一套不透明底, 放大到名片尺寸。 */
 .rolebar .id .av {
   flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px;
   background: var(--av-bg); box-shadow: inset 0 0 0 .5px var(--av-line); font-size: 26px; line-height: 1;
 }
-.rolebar .id .l { min-width: 0; display: flex; flex-direction: column; gap: 2px }
-.rolebar .id .nm { font-size: 15.5px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.rolebar .id .l { min-width: 0; display: flex; flex-direction: column; gap: 6px }
+.rolebar .id .nm { font-size: 15.5px; line-height: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 /* 职责: 一块浅灰底的文字块, 与上面的名字 / facts 隔开一段; 最多三行, 溢出的点一下展开 / 收起。 */
 .rolebar .job {
-  margin: 6px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--mute); word-break: break-word; position: relative;
+  margin: 8px 0 0; font-size: 12.5px; line-height: 1.7; color: var(--mute); word-break: break-word; position: relative;
   display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
 }
 .rolebar .job.more { cursor: pointer; padding-right: 16px }
@@ -131,19 +131,19 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 .rolebar .job.open { display: block; -webkit-line-clamp: unset; overflow: visible }
 .rolebar .job.open::after { content: "▴" }
 /* 名字下的描述: 📁 cwd · 🏠 home · 🐣 出生, 一段低调的灰字, 排不下就整项落到下一行。 */
-.rolebar .facts { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 11.5px; line-height: 1.75; color: var(--faint); min-width: 0 }
+.rolebar .facts { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; line-height: 1.9; color: var(--faint); min-width: 0 }
 /* 每条自身不折行; 独占一行仍超宽 (长路径 / 长群名) 才省略。 */
 .rolebar .facts span { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis }
 /* 关系行不省略: 主群名可折两行 (其余 span 仍单行); 环境行保持单行省略 */
 .rolebar .facts.rel span { white-space: normal; overflow-wrap: anywhere; overflow: visible }
 .rolebar .facts.rel .fx-home { flex: 1 1 9em; min-width: 9em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
-.rolebar .facts + .facts { margin-top: 0 }
+.rolebar .facts + .facts { margin-top: 4px }
 /* 名字下一行小字: 模型 · effort · 聪明度 */
-.rolebar .rb-brain { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; line-height: 20px; color: var(--faint) }
+.rolebar .rb-brain { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; line-height: 22px; color: var(--faint) }
 .rolebar .rb-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 500 }
 .rolebar .rb-ef { flex: none; padding: 0 8px; border-radius: 999px; background: var(--them); color: var(--mute); font-size: 12px; font-weight: 600; line-height: 19px }
 /* ctx: 与模型行同级的一条 — 标签 · 占用条 · 数值 / 窗口 · 百分比 */
-.rolebar .rb-ctx { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; font-size: 12px; line-height: 18px; color: var(--mute); font-variant-numeric: tabular-nums }
+.rolebar .rb-ctx { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; font-size: 12px; line-height: 20px; color: var(--mute); font-variant-numeric: tabular-nums }
 .rolebar .rb-ctx-l { flex: none; color: var(--faint) }
 .rolebar .rb-ctx-bar { flex: 1 1 36px; min-width: 36px; max-width: 90px; height: 6px; border-radius: 999px; background: var(--them); overflow: hidden }
 .rolebar .rb-ctx-bar b { display: block; height: 100%; border-radius: 999px; background: var(--accent) }
@@ -1378,7 +1378,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   .app .gside.collapsed { width: 0; padding: 0; border-left: 0; overflow: visible }
 }
 .gside .cx-shell { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column }
-.gside .rolebar { padding: 10px 10px 8px }
+.gside .rolebar { padding: 14px 14px 12px }
 .gside .cx-head { flex: none; padding: 8px 10px; border-bottom: 1px solid var(--line); min-height: 20px }
 /* 成员模式: 名片已写名字, 头部那行「成员 xxx」是重复 —— 宽屏不要头 (窄屏 sheet 还留它放关闭钮)。 */
 .gside.ctx-member:not(.sheet) .cx-head, .gside.ctx-room:not(.sheet) .cx-head { display: none }
@@ -1643,7 +1643,9 @@ button.du-pill { cursor: pointer }
 .rolebar .rb-one .nl { flex-wrap: wrap; gap: 3px 8px }
 /* 名字不被 chip 挤成省略号: chip 太多时整枚折到下一行, 名字自己保持完整 (超长名才省略) */
 .rolebar .rb-one .nl .cp { flex: 0 0 auto; max-width: 100% }
-.rolebar .rb-one + .job, .rolebar .rb-one + .facts { margin-top: 4px }
+.rolebar .rb-one + .job { margin-top: 10px }
+.rolebar .rb-one + .facts { margin-top: 8px }
+.rolebar .job + .facts { margin-top: 6px }
 
 /* 并进同一条线的 web 对话的行: 很小的中性来源标 */
 .rv-src { flex: none; padding: 0 5px; border: 1px solid var(--line); border-radius: 999px; font-size: 10px; line-height: 15px; color: var(--faint); background: transparent }
@@ -1663,7 +1665,7 @@ button.du-pill { cursor: pointer }
 
 /* 窄屏列表页的抽屉式右栏名片 (抽屉铺满时让开状态栏) */
 @media (max-width: 760px) {
-  .gside.sheet .rolebar { padding-top: max(10px, env(safe-area-inset-top)) }
+  .gside.sheet .rolebar { padding-top: max(14px, env(safe-area-inset-top)) }
 }
 
 /* ══ 左栏两排控件分层 (P4e): 三种语汇 ═══════════════════════════════════════════
