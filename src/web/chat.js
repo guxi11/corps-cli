@@ -23,7 +23,7 @@
   var gside = $('#gside'), chWho = $('#ch-who'), chActs = $('#ch-acts');
 
   var W = { at: 0, rooms: [], webMerged: {}, nodes: [], channels: [], uidTargets: {}, chatNames: {}, names: {}, degraded: false };
-  var D = { mode: '', roomId: '', role: '', uid: '', at: 0, msgs: [], notes: [], total: 0, earlier: '', room: null, label: '', members: [], duties: [], verdicts: {}, monitorRounds: [], wizard: null, sessions: [], session: 'all', ledger: true, schedules: [], charterBrief: null, stream: null, streamOld: [], streamMore: false, streamSess: '', streamSig: '', stats: null };
+  var D = { mode: '', roomId: '', role: '', uid: '', at: 0, msgs: [], notes: [], total: 0, earlier: '', room: null, label: '', members: [], duties: [], verdicts: {}, monitorRounds: [], monitorShared: false, wizard: null, sessions: [], session: 'all', ledger: true, schedules: [], charterBrief: null, stream: null, streamOld: [], streamMore: false, streamSess: '', streamSig: '', stats: null };
   var S = { charter: null, selKey: '', charterTop: null, sim: null, gsig: '', gmap: null, elById: null, lines: null, view: 'list' };
   var SIDE_KEY = 'corps.role.side';
   try { if (localStorage.getItem(SIDE_KEY) === 'graph') S.view = 'graph'; } catch (e) { /* 隐私模式 */ }
@@ -2355,10 +2355,16 @@
     var r = D.room && D.room.id === D.roomId ? D.room : null;
     if (r && r.monitor) return r.monitor;
     var w = roomById(D.roomId);
-    return (w && w.monitor) || null;
+    if (w && w.monitor) return w.monitor;
+    // 兜底: 频道共享 monitor (服务端已给 channel 兄弟 room 归并; 老快照 / 缓存未含时从前端世界表里找同频道)。
+    var ch = r && r.channel && r.channel.id ? r.channel.id : (w && w.channel && w.channel.id) || '';
+    if (!ch) return null;
+    var sib = (W.rooms || []).find(function (x) { return x.monitor && x.channel && x.channel.id === ch; });
+    return (sib && sib.monitor) || null;
   };
   var monOpenOf = function (rid) { return !!(rid && S.monOpen && S.monOpen[rid]); };
-  var MON_EYE_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4z"/><circle cx="8" cy="8" r="1.7"/></svg>';
+  // 与标题旁改名铅笔同款的小 icon (同 13px 线描 / 同 stroke / 同 hover 底色)。
+  var MON_EYE_SVG = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4z"/><circle cx="8" cy="8" r="1.7"/></svg>';
   var monBtnHTML = function () {
     var mo = curRoomMonitor(); if (!mo) return '';
     var on = monOpenOf(D.roomId);
@@ -2390,7 +2396,7 @@
     var mo = curRoomMonitor() || {};
     var rs = D.monitorRounds || [];
     var head = '<div class="mon-head"><span class="mon-head-ic" aria-hidden="true">👁</span>' +
-      '<div class="mon-head-tx"><b>monitor 判断详情</b><span class="mon-head-sub">' + esc(mo.name || 'monitor') + ' · 只展示每一轮的输入 (消息 / 触发) 与判决, 不展示工具调用</span></div>' +
+      '<div class="mon-head-tx"><b>monitor 判断详情</b><span class="mon-head-sub">' + esc(mo.name || 'monitor') + ' · 只展示每一轮的输入 (消息 / 触发) 与判决, 不展示工具调用' + (D.monitorShared ? ' · 本 room 暂无自身判决, 展示频道共享 monitor 的记录' : '') + '</span></div>' +
       '<span class="mon-head-tag">特殊视角</span></div>';
     if (!rs.length) return '<div class="mon-detail">' + head + '<div class="mon-empty">还没有 monitor 判断记录 —— 本 room 里没点名的人话交给 monitor 判后, 每一轮的输入与判决会出现在这里。</div></div>';
     var cards = rs.map(function (x) {
@@ -2399,6 +2405,7 @@
       return '<article class="mon-round' + (x.verdict ? '' : ' pending') + '" data-round="' + esc(x.id) + '">' +
         '<div class="mon-rhead"><span class="mon-kind k-' + esc(x.kind) + '">' + kindW + (sub ? ' · ' + esc(sub) : '') + '</span>' +
         '<span class="mon-au">' + esc(safeName(x.authorName || '')) + '</span>' +
+        (x.room && x.room !== D.roomId ? '<span class="mon-room" title="' + esc('这条输入来自 room ' + (x.roomLabel || x.room)) + '">' + esc(x.roomLabel || x.room) + '</span>' : '') +
         '<time title="' + esc(fmtDay(x.at)) + '">' + esc(fmtDay(x.at)) + '</time>' +
         (x.re && x.re !== x.id ? '<span class="mon-re" title="' + esc('这一轮重判人话 ' + x.re) + '">↩ 重判</span>' : '') + '</div>' +
         '<div class="mon-in"><span class="mon-lbl">输入</span><div class="mon-tx">' + esc(x.text || '（空）') + '</div></div>' +
@@ -4481,7 +4488,7 @@
     if (r.room && r.room.members) r.room = Object.assign({}, r.room, { members: fixM(r.room.members) });
     D.room = r.room; D.label = r.label || ''; D.members = fixM(r.members); D.duties = r.duties || []; D.roomGraph = r.graph || null; D.createdAt = r.createdAt || 0;
     D.verdicts = {}; (r.verdicts || []).forEach(function (v) { D.verdicts[v.msg] = v; });
-    D.monitorRounds = r.monitorRounds || [];
+    D.monitorRounds = r.monitorRounds || []; D.monitorShared = !!r.monitorShared;
     D.msgs = (r.msgs || []).map(function (m) { return m && m.authorName && ID_LIKE.test(m.authorName) ? Object.assign({}, m, { authorName: safeName(m.authorName) }) : m; });
     D.notes = r.notes || [];
     D.live = r.live || [];
@@ -4602,7 +4609,7 @@
     D.wizLoading = false;
     D.stream = tail; D.streamSig = streamSig(tail); D.streamSess = r.session || 'all';
     D.session = r.session || 'all'; applyCard(r);
-    D.members = []; D.duties = []; D.roomGraph = null; D.verdicts = {}; D.monitorRounds = []; D.createdAt = 0;
+    D.members = []; D.duties = []; D.roomGraph = null; D.verdicts = {}; D.monitorRounds = []; D.monitorShared = false; D.createdAt = 0;
     setSwitching(false);
     var st = scrollState();   // 替换 DOM 的那一刻现取, 不是发请求前
     renderWizard(same);
@@ -4646,7 +4653,7 @@
   // 重数据 (时间轴 /api/wizard、名片 card=1、名册 /api/world) 由调用方同时发出, 谁先回谁先画。
   var showSwitching = function () {
     D.mode0 = ''; D.role0 = ''; D.stream = null; D.streamOld = []; D.streamMore = false; D.streamSig = '';
-    D.msgs = []; D.earlier = ''; D.members = []; D.duties = []; D.roomGraph = null; D.verdicts = {}; D.monitorRounds = []; D.doing = null; D.wizLoading = true;
+    D.msgs = []; D.earlier = ''; D.members = []; D.duties = []; D.roomGraph = null; D.verdicts = {}; D.monitorRounds = []; D.monitorShared = false; D.doing = null; D.wizLoading = true;
     setSwitching(false);
     renderWizard();
     thread.scrollTop = 0;

@@ -204,8 +204,15 @@ export const buildRoomFact = (s: RoomState, n: RenderNames, channelOf?: ChannelO
 
 /** 全部 room 的快照, 最近有动静的在前。 */
 /** archived = 归档索引给的轻状态 (只有成员 + 最后一行): 照常成快照, 只多一个 archived 标记。 */
-export const buildRoomFacts = (states: readonly RoomState[], n: RenderNames, channelOf?: ChannelOf, archived: readonly RoomState[] = []): RoomFact[] =>
-  [...states.map((s) => buildRoomFact(s, n, channelOf)), ...archived.map((s) => ({ ...buildRoomFact(s, n, channelOf), archived: true as const }))].sort((a, b) => (b.last?.at ?? 0) - (a.last?.at ?? 0) || (a.id < b.id ? -1 : 1));
+export const buildRoomFacts = (states: readonly RoomState[], n: RenderNames, channelOf?: ChannelOf, archived: readonly RoomState[] = []): RoomFact[] => {
+  const built = [...states.map((s) => buildRoomFact(s, n, channelOf)), ...archived.map((s) => ({ ...buildRoomFact(s, n, channelOf), archived: true as const }))];
+  // 频道共享 monitor (chat:<topic_id>#monitor, 入座该频道各 topic room): 懒建机制下个别 room 可能还没 join,
+  // 但频道已有 perceptron 时读模型按频道共享口径给每个 topic room 都带上 monitor (rolepage 才能统一显示入口)。
+  const byChannel = new Map<string, { who: Who; name: string }>();
+  for (const f of built) if (f.channel && f.monitor) byChannel.set(f.channel.id, f.monitor);
+  return built.map((f) => (!f.monitor && f.channel && byChannel.has(f.channel.id) ? { ...f, monitor: byChannel.get(f.channel.id)! } : f))
+    .sort((a, b) => (b.last?.at ?? 0) - (a.last?.at ?? 0) || (a.id < b.id ? -1 : 1));
+};
 
 // ── 历史 ───────────────────────────────────────────────────────────────
 
@@ -628,6 +635,9 @@ export interface MonitorVerdictFact {
 export interface MonitorRoundFact {
   id: string;
   at: number;
+  /** 这一轮的输入行属于哪个 room / 显示名 (频道共享 monitor 的判断跨 room 时标明出处)。 */
+  room?: string;
+  roomLabel?: string;
   kind: "say" | "trigger";
   author: Who;
   authorName: string;
@@ -670,7 +680,7 @@ export const monitorRounds = (s: RoomState, n: RenderNames): MonitorRoundFact[] 
     if (seen.has(m.id)) return;
     seen.add(m.id);
     const v = re ? verdictFor(re) : undefined;
-    rounds.push({ id: m.id, at: m.at, kind: m.kind as "say" | "trigger", author: m.author, authorName: n.nameOf(m.author), text: rowText(m), ...(m.sys ? { sys: m.sys } : {}), ...(re ? { re } : {}), ...(v ? { verdict: v } : {}) });
+    rounds.push({ id: m.id, at: m.at, room: s.id, roomLabel: n.roomLabel(s.id), kind: m.kind as "say" | "trigger", author: m.author, authorName: n.nameOf(m.author), text: rowText(m), ...(m.sys ? { sys: m.sys } : {}), ...(re ? { re } : {}), ...(v ? { verdict: v } : {}) });
   };
   for (const m of s.msgs) {
     if (m.kind === "trigger" && m.sys === "activate") continue;
