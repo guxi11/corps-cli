@@ -414,7 +414,9 @@ export const wizardStream = (
     });
   };
   const marks: StreamRow[] = marksOf(records, role)
-    .filter((mk) => inSpanTs(mk.createdAt))
+    // 断点的时刻落在上一段的时间窗里 (/new 先落标记、新会话首轮才开), 所以带 sessionId 的
+    // 按它属于哪段会话筛; 只有老记录没有 sessionId 才退回按时刻。
+    .filter((mk) => (q.span && mk.sessionId ? mk.sessionId === q.span.sessionId : inSpanTs(mk.createdAt)))
     .map((mk) => ({ id: "m:" + mk.id, kind: "mark", ts: mk.createdAt, from: role, fromName: dir.nameOf(role),
       fromLabel: dir.labelOf(role), ...(mk.sessionId ? { sessionId: mk.sessionId } : {}), cut: mk.cut, html: renderCutMark(mk).html }));
   const seen = new Set<string>();

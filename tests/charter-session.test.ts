@@ -43,6 +43,10 @@ const run = async (): Promise<void> => {
   const mark = wiz.stream.find((r: { kind: string }) => r.kind === "mark");
   assert.equal(mark.sessionId, "s2", "/new 断点标记带新会话的 sessionId");
   assert.equal(mark.cut, "new");
+  const wOld = await get(routes.wizard, "id=t1&role=alice&session=s1");
+  assert.ok(!wOld.stream.some((r: { kind: string }) => r.kind === "mark"), "按旧会话过滤时 /new 标记（属于新会话）不串进来");
+  const wNew = await get(routes.wizard, "id=t1&role=alice&session=s2");
+  assert.ok(wNew.stream.some((r: { kind: string; sessionId?: string }) => r.kind === "mark" && r.sessionId === "s2"), "按新会话过滤时保留属于它的 /new 标记");
   const c2 = await get(routes.charter, "id=t1&role=alice&session=s2");
   assert.equal(c2.ok, true);
   assert.equal(c2.sessionId, "s2");
