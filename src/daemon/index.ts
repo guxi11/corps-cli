@@ -192,7 +192,7 @@ import {
   type WizardBrief,
   type WizardRecord,
 } from "./wizard.js";
-import { faceOf, faceRefusal } from "./tool-face.js";
+import { faceOf, faceRefusal, faceTargetOf } from "./tool-face.js";
 import { activeRows, bindNoticeBox, createNoticeBox, createSeenRing, gcSeen, chatAudience, hears, type Notice, type Subject, type Part, type SeenRow, type TimedSnapRow, type Via } from "./notices.js";
 import { cacheTouchMs, cacheTtlSec, contextMaterials, firstStamp, lastContextTokens, lastExchange, lastModel, recentAsks } from "./peers.js";
 import { expandHome } from "../shared/paths.js";
@@ -893,7 +893,10 @@ const main = async (): Promise<void> => {
       return b.sessionId?.trim() ? m.targetForSession(b.sessionId.trim()) ?? "" : "";
     };
     // tools/list 按角色列: 受限会话 (引导 / perceptron) 只看得见自己的白名单 (tool-face.ts)。
-    mcpFace = (ident) => { const t = resolveSelf(ident); return t ? faceOf(wizardStore()?.get(t))?.tools : undefined; };
+    mcpFace = (ident) => {
+      const t = faceTargetOf(ident, { byPane: (p) => m.targetForPane(p), bySession: (s) => m.targetForSession(s) });
+      return t ? faceOf(wizardStore()?.get(t))?.tools : undefined;
+    };
     // ── Session discovery / switching (conversational, via MCP tools) ───────
     // GET /sessions/list — enumerate live claude sessions in tmux + a one-line
     // "what is it doing" summary each, with a stable animal-emoji label. The

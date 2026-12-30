@@ -36,6 +36,7 @@
   - 读侧 (rolepage 提示行 / 克隆分叉点 / turn digest / 工具延迟趋势) 认新名 `spawn` (带 `from` = clone), 旧名照认。`tests/tool-aliases.test.ts`。
 
 ### Fixed
+- **perceptron / 引导会话重生后丢了角色工具 (`room_activate` / `onboard_bind`), 人话悬空无人响应** — `tools/list` 的 face 解析 (`mcpFace`) 在 pane 查不到绑定时直接判「无 face」: 新 pane 的 MCP 握手早于 attach 约 0.4s, 受限会话拿到默认面 (自命令面二期起不含 role 工具), 而 CLI 在 pane 生命期里缓存工具表, 之后永远缺它; monitor 缺了 `room_activate` 就判不了决, 飞书人话 (带 `monitor:true`, 只唤醒 monitor) 静默丢失。现在 `faceTargetOf` (`daemon/tool-face.ts`) 先认 pane、pane 未绑再回落 sessionId; 其它调用方「pane 优先」的规则不动。
 - **`config_set` 等人点确认卡时 MCP 60s 就报超时** (34 天 20 次失败里 7 次): daemon 在请求里等卡 4 分钟, 而 MCP 回环的慢路由超时是 60s —— 调用方报错、卡其实还挂着。请求内等卡降到 45s, 过了先回 pending (点了之后自动落盘, 结果捎在下一条消息上), 与工具描述一致。
 - **rolepage 对话列表: 图先开时, 带 `unreadBy` 的 room 的成员行永远没有未读角标** — 未读是查看者游标 (首次见到某间 room 才用旧口径数反推起点并落盘), 图 / 选中行的 `unreadOf(r)` 不带成员 uid, 看到 `unreadBy` 里有比 `r.unread` 更大的成员未读时也照样把起点定成 `last.seq`, 之后列表里带 uid 的那一行 (领主 / 成员) 就取不到自己的数。现在这种不带 uid 的首次调用只算不落盘, 等带 uid 的调用来定起点。`tests/room-graph.dom.mjs` 6D/6E 同步: 页面落在 `chat:wrG` (成员页第一行被当选中行、角标恒为 0, b6ba7cc0) 并按新语义验 `unreadBy`, 清掉 5 处过期的未读角标断言。
 

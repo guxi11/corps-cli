@@ -43,6 +43,17 @@ export const TOOL_FACES: readonly ToolFace[] = [
 /** 这条记录属于哪个 face (没有 = undefined)。 */
 export const faceOf = (rec: WizardRecord | undefined): ToolFace | undefined => TOOL_FACES.find((f) => f.match(rec));
 
+/** tools/list 认调用方: pane 优先 (原生 /clear 后 sessionId 会陈旧), 但 pane 还没绑 (新 pane 的 MCP 握手早于 attach) 就回落 sessionId ——
+ *  否则受限会话 (perceptron / 引导) 在重生那一刻拿到默认面, 缺 ROLE_TOOLS, 而 CLI 在 pane 生命期里缓存工具表, 再也拿不回来。 */
+export const faceTargetOf = (
+  ident: { sessionId?: string; tmuxPane?: string },
+  lookup: { byPane: (pane: string) => string | undefined; bySession: (sid: string) => string | undefined },
+): string => {
+  const pane = ident.tmuxPane?.trim();
+  const sid = ident.sessionId?.trim();
+  return (pane ? lookup.byPane(pane) : undefined) ?? (sid ? lookup.bySession(sid) : undefined) ?? "";
+};
+
 /** 受限会话调了某个工具 / 路由时的唯一判定 ("" = 放行)。纯函数。
  *  toolInput 只在代码执行外壳 (EXEC_SHELLS) 下用得上 —— 那时放行与否看脚本里实际调了什么。 */
 export const faceRefusal = (rec: WizardRecord | undefined, action: string, toolInput?: unknown): string => {
