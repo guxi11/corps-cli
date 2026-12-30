@@ -843,7 +843,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .wz-row.live { color: var(--ink); overflow-wrap: anywhere }
 
 /* ── web 接入点: 会话入口 / 输入区 / 凭据弹框 (契约 docs/design/web-transport.md §6) ─────────────── */
-/* 会话入口: 顶栏右端一枚; 窄屏另有一份在会话列表页 (.in-side), 宽屏藏起来。 */
+/* 会话入口: 左栏顶行右端一枚 (.in-side); 窄屏读 detail 时左栏收起 (.app.reading), 同一份退回 detail 顶栏 (.in-head)。 */
 .web-sess { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mute); white-space: nowrap; min-width: 0 }
 .web-sess[hidden] { display: none }
 /* 登录态 = 一枚人头像按钮 + 锚在它下方、右对齐的 profile 浮层 (人名 · 退出) */
@@ -851,7 +851,8 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .web-sess .web-avatar, .chathead .web-sess .web-avatar { display: inline-flex; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none }
 .web-sess .web-avatar:hover { border: 0; box-shadow: 0 0 0 3px var(--av-hot) }
 .web-sess .web-avatar[aria-expanded="true"] { box-shadow: 0 0 0 3px var(--av-hot) }
-.web-sess .web-avatar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+/* 键盘焦点与悬停 / 展开同一圈光环, 不留浏览器默认的方形 focus 框 */
+.web-sess .web-avatar:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--av-hot) }
 .web-sess .web-pop { position: absolute; top: calc(100% + 8px); right: 0; z-index: 40; box-sizing: border-box; min-width: 180px; max-width: min(280px, calc(100vw - 24px)); padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: 0 6px 24px rgba(20, 30, 50, .16); white-space: normal; text-align: left }
 .web-sess .web-pop[hidden] { display: none }
 .web-sess .wp-who { display: flex; align-items: center; gap: 10px; padding: 4px 4px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line) }
@@ -860,14 +861,13 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .web-sess .wp-name b { color: var(--ink); font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .web-sess .wp-sub { color: var(--faint); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .web-sess .web-pop .web-logout, .chathead .web-sess .web-pop .web-logout { display: block; width: 100%; height: auto; padding: 7px 8px; border: 0; border-radius: 7px; background: none; color: var(--ink); font-size: 12.5px; text-align: left }
-.web-sess .web-pop .web-logout:hover { background: var(--them); color: var(--ink) }
+.web-sess .web-pop .web-logout:hover, .web-sess .web-pop .web-logout:focus-visible { background: var(--them); color: var(--ink); outline: none }
 .web-sess button { font-size: 12px; border: 1px solid var(--line); border-radius: 7px; padding: 3px 10px; background: var(--card); color: var(--mute); cursor: pointer }
-.web-sess button:hover { border-color: var(--accent); color: var(--accent) }
+.web-sess button:hover, .web-sess button:focus-visible { border-color: var(--accent); color: var(--accent); outline: none }
 .web-sess .web-login { color: var(--accent); border-color: var(--accent) }
-.web-sess.in-side { display: none }
+.web-sess.in-head { display: none }
 @media (max-width: 760px) {
-  .web-sess.in-side { display: flex; justify-content: flex-end; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--card) }
-  .web-sess.in-side[hidden] { display: none }
+  .app.reading .web-sess.in-head { display: inline-flex }
 }
 
 /* 输入区: 常驻在 .thread-box 之下, 不在会被轮询重画的 #thread-in 里。 */
@@ -909,10 +909,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-img { display: block; max-width: min(240px, 100%); max-height: 240px; border-radius: 8px; border: 1px solid var(--line); object-fit: contain; background: var(--them) }
 
 
-/* 输入框左边的登录人头像 (登录后顶栏不再放): 底边与气泡底对齐; profile 浮层向上弹、靠左。 */
-.web-sess.in-comp { flex: none; align-self: flex-end; margin: 0 0 5px }
-.web-sess.in-comp .web-avatar { width: 32px; height: 32px }
-.web-sess.in-comp .web-pop { top: auto; bottom: calc(100% + 8px); left: 0; right: auto }
 .wc-err { margin-top: 5px; padding: 5px 9px; border-radius: 8px; background: #fdecec; color: #b42318; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere }
 .wc-re { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; padding: 4px 8px; border-radius: 8px; background: var(--them); font-size: 12px; color: var(--mute); min-width: 0 }
 .wc-re .wc-ret { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -1574,9 +1570,8 @@ button.du-pill { cursor: pointer }
 .app .ci .l1 .t { display: flex; align-items: center; gap: 6px }
 .app .ci .l1 .t .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis }
 
-/* 窄屏列表页: 「输入凭据 / 头像」收进 Chats 标题行右端 (随标题行排, 不再浮在列表上) */
+/* 窄屏列表页的抽屉式右栏名片 (抽屉铺满时让开状态栏) */
 @media (max-width: 760px) {
-  .app .web-sess.in-side { padding: 0; border: 0; background: none; margin-left: 0 }
   .gside.sheet .rolebar { padding-top: max(10px, env(safe-area-inset-top)) }
 }
 

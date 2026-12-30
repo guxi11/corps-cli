@@ -5300,7 +5300,7 @@
     saveDraftStore();
   };
   var webEl = null;       // 输入区外壳 #web-composer
-  var webSlots = [];      // 会话入口 (顶栏一个 + 窄屏会话列表页一个)
+  var webSlots = [];      // 会话入口 DOM (左栏顶行右端 .in-side + 窄屏 detail 顶栏 .in-head)
   var webNewBtn = null;   // 「创建 chat」入口 (登录后才显示)
   // 与 daemon/me-room.ts meUser 同一写法 (无损可逆编码): 用来认「本人的 web: room」, web:<enc(human)>|<wizardUid>。
   var webEnc = function (id) {
@@ -5395,15 +5395,11 @@
         '<span class="wp-name"><b>' + esc(nm) + '</b><span class="wp-sub">' + esc(sub) + '</span></span></div>' +
         '<button type="button" class="web-logout" data-web="logout">退出</button></div>';
     }
-    // 登录后的人头像住在输入框左边 (in-comp); 顶栏 (in-head) 只在没登录时放「输入凭据」, 输入区不可见 (没有可说话的 room) 时才退回在顶栏放头像, 否则这个入口 (含退出) 就无处可点。
-    var av = me && WEB.state !== 'anon' ? html : '';
     webSlots.forEach(function (el) {
-      var h = el.classList.contains('in-comp') ? av : el.classList.contains('in-head') && av && compShown() ? '' : html;
-      if (el._html !== h) { el._html = h; el.innerHTML = h; el.hidden = !h; }
+      if (el._html !== html) { el._html = html; el.innerHTML = html; el.hidden = !html; }
     });
     if (webNewBtn) webNewBtn.hidden = WEB.state !== 'authed';
   };
-  var compShown = function () { var f = webEl && webEl.querySelector('.wc-form'); return !!(webEl && !webEl.hidden && f && !f.hidden); };
   // profile 浮层开合: 只动 DOM 属性 (开合态不进 html 缓存, 4s 轮询重绘同样的 html 时不会把它关掉); open 时只开点中的那一份入口。
   var closeProfile = function (refocus) {
     webSlots.forEach(function (el) {
@@ -5504,8 +5500,6 @@
     renderAtts();
     drawBar(writable ? rc : null);
     renderDest(writable && mv);
-    var shown = compShown();
-    if (webEl._shown !== shown) { webEl._shown = shown; renderWebSess(); }
   };
   // 落点行: `<room 名> ▾` (不再写「发给 <成员>」: 输入区本身靠左就是在对这位成员说)。只有成员视图画; 候选只有缺省一个时不给下拉。HTML 没变不重写 (展开态 / 焦点不被轮询打断)。
   var renderDest = function (on) {
@@ -5882,12 +5876,11 @@
     webEl.innerHTML = '<div class="wc-note" hidden></div>' +
       '<div class="wc-form" hidden><div class="wc-re" hidden></div>' +
       '<div class="wc-atts" hidden></div>' +
-      '<div class="wc-row"><div class="web-sess in-comp" hidden></div><div class="wc-bar" hidden></div><div class="wc-bub"><div class="wc-dest" hidden></div><button type="button" class="wc-img-btn" data-web="pick-img" aria-label="添加图片" title="添加图片 (也可以直接粘贴截图)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8.5" cy="9.5" r="1.5" fill="currentColor"/><path d="M4 17l5-4 4 3 3-2 4 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><textarea rows="1" placeholder="' + (isNarrow() ? '说点什么…' : '说点什么… (Enter 发送 · Shift+Enter 换行)') + '" aria-label="消息" maxlength="8000"></textarea>' +
+      '<div class="wc-row"><div class="wc-bar" hidden></div><div class="wc-bub"><div class="wc-dest" hidden></div><button type="button" class="wc-img-btn" data-web="pick-img" aria-label="添加图片" title="添加图片 (也可以直接粘贴截图)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8.5" cy="9.5" r="1.5" fill="currentColor"/><path d="M4 17l5-4 4 3 3-2 4 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><textarea rows="1" placeholder="' + (isNarrow() ? '说点什么…' : '说点什么… (Enter 发送 · Shift+Enter 换行)') + '" aria-label="消息" maxlength="8000"></textarea>' +
       '<button type="button" class="wc-send" data-web="send" hidden>发送</button></div></div>' +
       '<input type="file" class="wc-file-in" accept="image/png,image/jpeg,image/gif" multiple hidden>' +
       '<div class="wc-err" role="alert" hidden></div></div>';
     box.parentNode.insertBefore(webEl, box.nextSibling);
-    webSlots.push(webEl.querySelector('.web-sess.in-comp'));
     var ta = webEl.querySelector('textarea'), comp = false;
     ta.addEventListener('input', function () { growComposer(); if (webEl._room) draftSet(webEl._room, ta.value); if (WEB.pending) setComposerErr(''); });
     // 粘贴截图: 剪贴板里的图片直接进附件列表 (与选图同一上路); 纯文本粘贴不拦。

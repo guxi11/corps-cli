@@ -1014,7 +1014,7 @@ try {
     globalThis.__roomOnly = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined;
   }
 
-  // ── profile avatar (登录后住在输入框左边, 顶栏不再放): 登录态 = 一枚人头像按钮, 点开浮层 (人名 · 退出); 无「以 X 身份」/ 裸「退出」文字 ──
+  // ── profile avatar (登录后住在左栏顶行右端; 窄屏读 detail 时左栏收起, 同一份退回 detail 顶栏): 登录态 = 一枚人头像按钮, 点开浮层 (人名 · 退出); 无「以 X 身份」/ 裸「退出」文字 ──
   {
     const enc = encodeURIComponent, TA = "chat:wrG#guide";
     for (const [label, vp] of [["桌面", { width: 1440, height: 900 }], ["窄屏", { width: 390, height: 844 }]]) {
@@ -1022,50 +1022,52 @@ try {
       const pg = await browser.newPage({ viewport: vp });
       await pg.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
       await pg.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
-      await pg.waitForSelector(".web-sess.in-comp .web-avatar", { state: "visible", timeout: 5000 });
-      const st = () => pg.evaluate(() => {
-        const sl = document.querySelector(".web-sess.in-comp"), b = sl.querySelector(".web-avatar"), pop = sl.querySelector(".web-pop");
-        const r = pop.hidden ? null : pop.getBoundingClientRect(), br = b.getBoundingClientRect(), hd = document.querySelector(".web-composer").getBoundingClientRect();
+      await pg.waitForSelector(".web-sess .web-avatar", { state: "visible", timeout: 5000 });
+      const slotSel = vp.width > 760 ? ".web-sess.in-side" : ".web-sess.in-head";
+      const st = () => pg.evaluate((sel) => {
+        const sl = document.querySelector(sel), b = sl.querySelector(".web-avatar"), pop = sl.querySelector(".web-pop");
+        const r = pop.hidden ? null : pop.getBoundingClientRect(), br = b.getBoundingClientRect(), box = sl.parentElement.getBoundingClientRect();
         return { txt: pop.hidden ? sl.innerText.trim() : "", expanded: b.getAttribute("aria-expanded"), haspopup: b.getAttribute("aria-haspopup"), tag: b.tagName,
           av: (b.querySelector(".av-h") || {}).textContent, hue: /\bh\d\b/.test((b.querySelector(".av-h") || {}).className || ""),
           open: !pop.hidden, popTxt: pop.textContent.replace(/\s+/g, " ").trim(), logout: !!pop.querySelector(".web-logout"),
-          leftAligned: r ? Math.abs(r.left - br.left) <= 2 : null, above: r ? r.bottom <= br.top : null, inView: r ? r.left >= 0 && r.right <= innerWidth : null,
-          headOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth, avInHead: br.right <= hd.right + 1 && br.top >= hd.top - 1 && br.bottom <= hd.bottom + 1, headAvatar: !!document.querySelector("#chathead .web-avatar"), focus: document.activeElement === b };
-      });
+          below: r ? r.top >= br.bottom : null, rightAligned: r ? Math.abs(r.right - br.right) <= 2 : null, inView: r ? r.left >= 0 && r.right <= innerWidth : null,
+          headOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+          slot: sl.closest("#side-head") ? "side" : sl.closest("#chathead") ? "head" : "", inBox: br.right <= box.right + 1 && br.top >= box.top - 1 && br.bottom <= box.bottom + 1,
+          inComposer: !!document.querySelector(".web-composer .web-sess"), focus: document.activeElement === b };
+      }, slotSel);
       let r = await st();
       assert.ok(r.tag === "BUTTON" && r.av === "张" && r.hue && r.haspopup === "true" && r.expanded === "false", label + ": avatar 是 button (首字 + hue 底色, aria-haspopup / expanded=false): " + JSON.stringify(r));
       assert.ok(!/以\s*张三|身份|退出/.test(r.txt) && r.txt === "张", label + ": 没有「以 … 身份」/ 裸「退出」文字: " + JSON.stringify(r.txt));
-      assert.ok(!r.open && !r.headOverflow && r.avInHead && !r.headAvatar, label + ": 默认浮层关、avatar 在输入区里、顶栏不再放 avatar: " + JSON.stringify(r));
-      // 输入框: 气泡 (圆角、轮廓在气泡上、输入区上方无分割线); 没输入不显示「发送」, 有输入 (非纯空白) 才出现, 在气泡里 avatar 右侧; 超过 max-height 才滚动。
+      assert.ok(!r.open && !r.headOverflow && r.slot === (vp.width > 760 ? "side" : "head") && r.inBox && !r.inComposer, label + ": 默认浮层关、avatar 在侧栏顶行右端 (窄屏读 detail 时在顶栏)、输入区里没有: " + JSON.stringify(r));
+      // 输入框: 气泡 (圆角、轮廓在气泡上、输入区上方无分割线); 没输入不显示「发送」, 有输入 (非纯空白) 才出现; 超过 max-height 才滚动。
       const cv = await pg.evaluate(() => {
         const ta = document.querySelector(".wc-bub textarea"), sb = document.querySelector(".wc-send"), type = (v) => { ta.value = v; ta.dispatchEvent(new Event("input", { bubbles: true })); return !sb.hidden && sb.offsetWidth > 0; };
         const before = !sb.hidden, mid = type("你好"), blank = type("   "), many = type(Array(30).fill("行").join("\n")), ov = getComputedStyle(ta).overflowY, h = ta.offsetHeight;
         type("一行"); const one = getComputedStyle(ta).overflowY, oneScroll = ta.scrollHeight > ta.clientHeight; type("");
-        const bub = document.querySelector(".wc-bub").getBoundingClientRect(), av = document.querySelector(".web-sess.in-comp").getBoundingClientRect(), s2 = sb.getBoundingClientRect();
-        return { before, mid, blank, many, ov, h, one, oneScroll, avLeft: av.right <= bub.left + 1, sendIn: true, rad: parseFloat(getComputedStyle(document.querySelector(".wc-bub")).borderTopLeftRadius), line: getComputedStyle(document.querySelector(".web-composer")).borderTopWidth, taBorder: getComputedStyle(ta).borderTopWidth, destRow: !!document.querySelector(".wc-form > .wc-dest") };
+        return { before, mid, blank, many, ov, h, one, oneScroll, noSess: !document.querySelector(".web-composer .web-sess"), rad: parseFloat(getComputedStyle(document.querySelector(".wc-bub")).borderTopLeftRadius), line: getComputedStyle(document.querySelector(".web-composer")).borderTopWidth, taBorder: getComputedStyle(ta).borderTopWidth, destRow: !!document.querySelector(".wc-form > .wc-dest") };
       });
       assert.ok(!cv.before && cv.mid && !cv.blank && cv.many, label + ": 没输入 / 纯空白不显示发送, 有输入才出现: " + JSON.stringify(cv));
       assert.ok(cv.ov === "auto" && cv.h <= 150 && cv.one === "hidden" && !cv.oneScroll, label + ": 超过 max-height 才出滚动条, 单行没有滚动条: " + JSON.stringify(cv));
-      assert.ok(cv.avLeft && cv.rad >= 16 && cv.line === "0px" && cv.taBorder === "0px" && !cv.destRow, label + ": avatar 在气泡左边、气泡圆角、上方无分割线、没有独占一行的落点行: " + JSON.stringify(cv));
-      await pg.click(".web-sess.in-comp .web-avatar");
+      assert.ok(cv.noSess && cv.rad >= 16 && cv.line === "0px" && cv.taBorder === "0px" && !cv.destRow, label + ": 输入区没有 avatar、气泡圆角、上方无分割线、没有独占一行的落点行: " + JSON.stringify(cv));
+      await pg.click(slotSel + " .web-avatar");
       r = await st();
       assert.ok(r.open && r.expanded === "true" && r.logout && /张三/.test(r.popTxt) && /退出/.test(r.popTxt), label + ": 点 avatar 出浮层 (人名 + 退出): " + JSON.stringify(r));
-      assert.ok(r.leftAligned && r.above && r.inView && !r.headOverflow, label + ": 浮层锚在 avatar 上方 (向上弹)、左对齐、不出屏: " + JSON.stringify(r));
+      assert.ok(r.rightAligned && r.below && r.inView && !r.headOverflow, label + ": 浮层锚在 avatar 下方、右对齐、不出屏: " + JSON.stringify(r));
       await pg.mouse.click(vp.width / 2, vp.height - 40);   // 点外部 (页面底部)
       r = await st();
       assert.ok(!r.open && r.expanded === "false", label + ": 点浮层外部关闭: " + JSON.stringify(r));
-      await pg.click(".web-sess.in-comp .web-avatar");
+      await pg.click(slotSel + " .web-avatar");
       assert.ok((await st()).open, label + ": 再点开");
-      await pg.click(".web-sess.in-comp .web-avatar");
+      await pg.click(slotSel + " .web-avatar");
       assert.ok(!(await st()).open, label + ": 再点 avatar = 收起");
-      await pg.click(".web-sess.in-comp .web-avatar");
+      await pg.click(slotSel + " .web-avatar");
       await pg.keyboard.press("Escape");
       r = await st();
       assert.ok(!r.open && r.expanded === "false" && r.focus, label + ": Esc 关闭, 焦点回 avatar: " + JSON.stringify(r));
-      await pg.focus(".web-sess.in-comp .web-avatar"); await pg.keyboard.press("Enter");
+      await pg.focus(slotSel + " .web-avatar"); await pg.keyboard.press("Enter");
       assert.ok((await st()).open, label + ": 键盘 Enter 可开");
-      await pg.click(".web-sess.in-comp .web-pop .web-logout");
-      await pg.waitForSelector(".web-sess.in-head .web-login", { state: "visible", timeout: 5000 });
+      await pg.click(slotSel + " .web-pop .web-logout");
+      await pg.waitForSelector(slotSel + " .web-login", { state: "visible", timeout: 5000 });
       assert.equal(await pg.evaluate(() => document.querySelectorAll(".web-sess .web-avatar").length === 0), true, label + ": 退出后 avatar 消失, 回「输入凭据」");
       assert.equal(globalThis.__logouts, 1, label + ": 点退出发了一次 POST /api/web/logout");
       await pg.close();
