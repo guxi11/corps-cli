@@ -512,6 +512,13 @@ const TURN_CSS = `
     margin:.7em 0;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
   .md-body pre code{background:transparent;padding:0;font-size:12.5px;line-height:1.5}
   .md-body pre code.hljs{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+  /* 代码块 (M-10): 窄屏不折行 —— 折行把缩进打散、看不出哪是续行; 改成块自己横滑, 保缩进。
+     长单行 URL / 日志只撑宽 pre 的内容盒, 由 pre 自己滚: max-width:100% + min-width:0 不让它顶宽气泡 / 页面。 */
+  @media (max-width:760px){
+    .md-body pre,.md-body pre code.hljs,.rv-bub .rv-tx pre{white-space:pre;overflow-wrap:normal;word-break:normal;
+      max-width:100%;min-width:0;overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;tab-size:2}
+    .md-body pre code.hljs{overflow-x:visible}
+  }
   .md-body blockquote{margin:.6em 0;padding:.2em 1em;border-left:3px solid #d0d7de;color:#656d76}
   .md-body table{border-collapse:collapse;margin:.7em 0}
   .md-body th,.md-body td{border:1px solid #d0d7de;padding:6px 10px}
