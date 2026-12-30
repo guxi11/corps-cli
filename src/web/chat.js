@@ -187,8 +187,13 @@
     if (i) return i.render(String(text || ''));
     return '<p>' + esc(text).replace(/\n/g, '<br>') + '</p>';
   };
-  // 服务端渲染的 turn 片段把正文原文放在 <script class=md-src> 里 (免转义歧义),
-  // 由页面填进 .md-body —— 711353b 换读侧时把这一步丢了, 气泡只剩空壳。
+  // 服务端渲染的 turn 片段把正文原文以 JSON 字符串放在 <script class=md-src> 里 (shared/detail-render.ts mdSrc;
+  // 不做 HTML 实体转义 —— script 内容不会被解码, 转义了就是双重转义), 由页面 JSON.parse 还原后填进 .md-body —— 711353b 换读侧时把这一步丢了, 气泡只剩空壳。
+  var mdSrcText = function (src) {
+    var raw = src.textContent || '';
+    try { var v = JSON.parse(raw); if (typeof v === 'string') return v; } catch (e) { /* 老格式: 原文直放 */ }
+    return raw;
+  };
   var fillMd = function (scope) {
     var i = null;
     try { i = mdInst(); } catch (e) { return; }
@@ -197,7 +202,7 @@
       var src = b.querySelector('script.md-src'), body = b.querySelector('.md-body');
       if (!src || !body || body.dataset.rendered === '1') return;
       var lead = body.querySelector(':scope > .to-in');
-      body.innerHTML = i.render(src.textContent || '');
+      body.innerHTML = i.render(mdSrcText(src));
       if (lead) {
         var p = body.firstElementChild;
         (p && p.tagName === 'P' ? p : body).prepend(lead, ' ');

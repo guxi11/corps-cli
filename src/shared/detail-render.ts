@@ -1138,10 +1138,15 @@ const extractFilePath = (input: unknown): string => {
   return typeof v === "string" ? v : "";
 };
 
-// 原文用 <script type="text/plain"> 承载 —— 免转义歧义, JS 端 textContent 读回原样。
+// 原文放进 <script type="application/json" class="md-src"> (JSON 字符串), 读侧 JSON.parse 还原。
+// 不能用 escHtml: <script> 内容是原始文本、浏览器不做实体解码, 读回的 textContent 会带着字面
+// `&gt;` `&#39;`, markdown-it 再转义一遍 = 双重转义 (M-09)。JSON 自己处理引号 / 换行 / 反斜杠,
+// 只需把 `<` 写成 \u003c, 正文里的 `</script` / `<!--` 就不会提前收口或进入 script 双转义态。
 // `lead` 预先挂在空 .md-body 里, 客户端填进 markdown 后把它塞进第一段 (「发给谁」.to-in)。
-const mdBody = (body: string, lead = ""): string =>
-  `<div class="md-body">${lead}</div><script type="text/plain" class="md-src">${escHtml(body)}</script>`;
+export const mdSrc = (body: string): string =>
+  `<script type="application/json" class="md-src">${JSON.stringify(body).replace(/</g, "\\u003c")}</script>`;
+
+const mdBody = (body: string, lead = ""): string => `<div class="md-body">${lead}</div>${mdSrc(body)}`;
 
 type TextItem = Extract<TurnItem, { t: "text" }>;
 
