@@ -3022,8 +3022,10 @@ try {
       tagRooms: [...document.querySelectorAll(".rv-ttl .rv-ttl-sum")].map((e) => e.textContent.trim()),
       rooms: [...new Set([...document.querySelectorAll("#thread-in .rv-msg.room-hl")].map((e) => e.getAttribute("data-hl-room")))],
       dmHl: document.querySelectorAll('#thread-in .room-hl[data-hl-room="' + dm + '"]').length,
+      edit: !!document.querySelector("#rv-ttl-edit"),
     }), [G, DM]);
     assert.equal(fromItem.q, G, "点整行: 带该 item 的 room 选项, mrooms=该 room: " + JSON.stringify(fromItem));
+    assert.equal(fromItem.edit, true, "组合视图 <member,[room]> 标题保留改名按钮 #rv-ttl-edit: " + JSON.stringify(fromItem));
     assert.match(fromItem.ttl, /alice：.*群G/, "标题 = 成员：该 room: " + fromItem.ttl);
     assert.deepEqual(fromItem.rooms, [G], "点整行: 只高亮该 room, 不补全全部 rooms: " + JSON.stringify(fromItem));
     assert.equal(fromItem.dmHl, 0, "其他 room 的消息不高亮: " + JSON.stringify(fromItem));
@@ -3038,8 +3040,10 @@ try {
       tags: document.querySelectorAll(".rv-ttl .rv-ttl-sum.room-ttl-hl").length,
       rooms: [...new Set([...document.querySelectorAll("#thread-in .room-hl")].map((e) => e.getAttribute("data-hl-room")))],
       ttl: (document.querySelector(".rv-ttl") || {}).textContent || "",
+      edit: !!document.querySelector("#rv-ttl-edit"),
     }), [G, DM]);
     assert.ok(memOnly.q === null || memOnly.q === "", "点成员元素: 不带 room 子集 (mrooms 清空), 未触发整行跳转: " + JSON.stringify(memOnly));
+    assert.equal(memOnly.edit, false, "成员视图 (自动补全全部 rooms) 维持原样, 不出改名按钮: " + JSON.stringify(memOnly));
     assert.equal(memOnly.room, "", "点成员元素: 仍只选 member, 不选中 room: " + JSON.stringify(memOnly));
     assert.ok(memOnly.rooms.includes(G) && memOnly.rooms.includes(DM), "点成员元素: 自动补全全部 rooms 并各自高亮: " + JSON.stringify(memOnly));
     assert.equal(memOnly.tags, 2, "点成员元素: 标题列出全部 rooms: " + JSON.stringify(memOnly));

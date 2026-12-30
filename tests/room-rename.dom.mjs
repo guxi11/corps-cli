@@ -136,6 +136,7 @@ try {
   await page.waitForFunction(() => /alice：旧名/.test((document.querySelector(".rv-ttl") || {}).innerText || ""), null, { timeout: 5000 });
   const childMember = await look();
   assert.match(childMember.ttl, /alice：旧名/, "子会话 chat detail 顶栏 = 成员：room 名 (不是 duty 标题「子任务标题」): " + JSON.stringify(childMember));
+  assert.equal(await page.locator("#rv-ttl-edit").count(), 1, "组合视图 <member,[room]> 标题保留改名按钮: " + JSON.stringify(childMember));
   await page.click("#rv-ttl-edit");
   await page.waitForSelector(".web-modal .wm-in");
   await page.fill(".web-modal .wm-in", "SHOW NEW RULES");
@@ -150,6 +151,12 @@ try {
   const childLater = await look();
   assert.match(childLater.ttl, /alice：SHOW NEW RULES/, "子会话新名不被滞后回包盖回: " + JSON.stringify(childLater));
   assert.equal(childLater.kid, "SHOW NEW RULES", "子会话 chat item 新名不被滞后回包盖回: " + JSON.stringify(childLater));
+  // 点标题成员 → 只选成员本身 (成员视图, 列出全部 rooms): 维持原样, 不出改名按钮
+  await page.click(".rv-ttl .rv-ttl-mem");
+  await page.waitForFunction(() => /New Parent Name/.test((document.querySelector(".rv-ttl") || {}).innerText || "") && /SHOW NEW RULES/.test((document.querySelector(".rv-ttl") || {}).innerText || ""), null, { timeout: 5000 });
+  const memAll = await look();
+  assert.match(memAll.ttl, /alice：.*New Parent Name.*SHOW NEW RULES/, "成员视图标题列出该成员全部 rooms (room 名用改后的名): " + JSON.stringify(memAll));
+  assert.equal(await page.locator("#rv-ttl-edit").count(), 0, "成员视图 (自动补全全部 rooms) 不出改名按钮: " + JSON.stringify(memAll));
 
   // 3) 嵌套子 room 的 room 视图 (点子行话题 .nm): 顶栏仍是 room 名, 不是子任务标题
   await page.click('.ci.kid[data-room="' + G + '"] .nm');
