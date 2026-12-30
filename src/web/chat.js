@@ -1579,14 +1579,14 @@
   // 顶层 = 一次对话, 属于一位领主: 标题是领主给这次对话起的名字 (room 名), 头像 = 领地 (领主的工作目录) 名前两字, 底色是领主名的稳定哈希 (每位领主一色, 互相拉开);
   // 它之下 = 领主派出去、与其他成员打的交道: 一位成员一行, 头像是那位成员, 标题是领主第一次派给 ta 的那句话 (后续往返留在 ta 的记录里)。
   // 点顶层 = 这次对话的 room; 点成员行 = 这位成员的全部对话记录 (消息之间的工具调用也在里面, 默认折叠、点开看)。
-  // 有下游的行把折叠图标放在时间左边。折叠态记 localStorage (只存人点过的; 没点过: 进行中的默认开, 已交代的默认收)。
+  // 有下游的行把折叠图标放在时间左边。折叠态记 localStorage (只存人点过的; 没点过一律默认开, 不随会话结束自动收起, 由人手动折叠)。
   // 数据 = /api/duties?tree=1 (服务端已按 for 血缘把 duty 串成森林; 看板视图已删, 这是它唯一的前端读者); 老 daemon 没有 tree 时顶层退回「有人参与的 room」平铺。
   // 刷新间隔: 平时 15s; 树里有在跑的账 (行上挂着「正在: …」) 时 6s, 不再快 —— 取的是整棵树 + 每张卡的过程摘要, 服务端每次都要补一遍。
   var TG_KEY = 'corps.role.listTreeFold', TG_MS = 15000, TG_LIVE_MS = 6000;
   var TG = { data: null, total: 0, live: false, at: 0, win: null, busy: false, fold: {} };
   var tgHasLive = function (roots) { var walk = function (n) { return !!n.card.live || n.children.some(walk); }; return (roots || []).some(walk); };
   try { TG.fold = JSON.parse(localStorage.getItem(TG_KEY) || '{}') || {}; } catch (e) { /* 隐私模式 / 坏值 */ }
-  var tgOpen = function (t) { return t.key in TG.fold ? !!TG.fold[t.key] : t.st === 'run'; };
+  var tgOpen = function (t) { return t.key in TG.fold ? !!TG.fold[t.key] : true; };
   var tgSave = function (live) {
     if (Object.keys(TG.fold).length > 300) TG.fold = Object.keys(TG.fold).reduce(function (o, k) { if (live[k]) o[k] = TG.fold[k]; return o; }, {});
     try { localStorage.setItem(TG_KEY, JSON.stringify(TG.fold)); } catch (e) { /* 隐私模式 */ }

@@ -2186,7 +2186,7 @@ try {
     await pg.waitForFunction((h) => new URLSearchParams(location.search).get("room") === h, HMX, { timeout: 5000 });
     assert.deepEqual(pg._errs, [], "页面无脚本错误: " + pg._errs.join("; "));
     await pg.close();
-    // 已交代的树: 默认收起、淡出, 行尾「✓ 已交代」, 没有进行中标
+    // 已交代的树: 默认展开 (不自动折叠, 手动折叠才收起)、淡出, 行尾「✓ 已交代」, 没有进行中标
     const pd = await open(treeOf2(true));
     const D2 = await pd.evaluate((g) => {
       const g0 = document.querySelector('.ci.top[data-room="' + g + '"]');
@@ -2195,7 +2195,7 @@ try {
         nmWeight: cs(g0, ".nm").fontWeight, avOpacity: getComputedStyle(g0.querySelector(".av")).opacity, lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.textContent.trim()) };
     }, G);
     assert.equal(D2.okText, "", "已交代标: 只有 ✓ 图标 (文字在 aria-label)"); assert.equal(D2.okLabel, "已交代");
-    assert.deepEqual([D2.kids, D2.st, D2.ok, D2.run, D2.foldOpen], [0, "done", true, false, false], "已交代: 默认收起、✓ 已交代、没有进行中标: " + JSON.stringify(D2));
+    assert.deepEqual([D2.kids, D2.st, D2.ok, D2.run, D2.foldOpen], [1, "done", true, false, true], "已交代: 默认展开、✓ 已交代、没有进行中标: " + JSON.stringify(D2));
     assert.ok(Number(D2.nmWeight) < 600 && Number(D2.avOpacity) < 1, "已交代的标题变细、头像淡出: " + JSON.stringify(D2));
     assert.ok(/^全部[23]$/.test(D2.lf[0]) && D2.lf[1] === "进行中" && D2.lf[2] === "卡住" && /^已交代[23]$/.test(D2.lf[3]) && D2.lf[0].slice(2) === D2.lf[3].slice(3), "已交代计数: " + JSON.stringify(D2.lf));
     await pd.close();
