@@ -2310,7 +2310,7 @@
     m.innerHTML = '<div class="wm-card" role="dialog" aria-modal="true" aria-labelledby="wm-tr">' +
       '<h3 id="wm-tr">给 room 改名</h3>' +
       '<p class="wm-hint">' + esc(shown) + ' —— 名字写这个 room 在干什么，一句话（如「账单迁移 review」），最多 60 字，多余空白会合并；留空 = 清掉名字。改名会在这个 room 里由系统写一条改名消息。</p>' +
-      '<input class="wm-in" style="text-transform:none;letter-spacing:normal;font-family:inherit;font-size:14px" type="text" maxlength="80" placeholder="新名字（留空 = 清除）" value="' + esc(rm.title || '') + '" aria-label="新名字" autocomplete="off" spellcheck="false">' +
+      '<input class="wm-in wm-plain" style="text-transform:none;letter-spacing:normal;font-family:inherit" type="text" maxlength="80" placeholder="新名字（留空 = 清除）" value="' + esc(rm.title || '') + '" aria-label="新名字" autocomplete="off" spellcheck="false">' +
       '<div class="wm-err" role="alert" hidden></div>' +
       '<div class="wm-btns"><button type="button" class="wm-cancel">取消</button><button type="button" class="wm-ok">保存</button></div></div>';
     document.body.appendChild(m);
