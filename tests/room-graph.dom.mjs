@@ -2703,7 +2703,7 @@ try {
         q: new URL(location.href).searchParams.get("mrooms"),
         tags: [...document.querySelectorAll(".rv-ttl .rv-ttl-sum")].map((e) => ({ cls: e.className, bg: getComputedStyle(e).backgroundColor, rgb: getComputedStyle(e).getPropertyValue("--hl-rgb").trim() })),
         thread: (() => { const el = document.querySelector("#thread"), b = el.getBoundingClientRect(); return { x: b.x, w: el.clientWidth }; })(),
-        rows: rows.map((e) => { const b = e.getBoundingClientRect(); const cs = getComputedStyle(e); return { id: e.getAttribute("data-id"), room: e.getAttribute("data-hl-room"), cls: e.className, top: b.top, bottom: b.bottom, x: b.x, w: b.width, radius: cs.borderRadius, bg: cs.backgroundColor, rgb: cs.getPropertyValue("--hl-rgb").trim() }; }),
+        rows: rows.map((e) => { const b = e.getBoundingClientRect(); const cs = getComputedStyle(e); return { id: e.getAttribute("data-id"), room: e.getAttribute("data-hl-room"), cls: e.className, top: b.top, bottom: b.bottom, x: b.x, w: b.width, radius: cs.borderRadius, bg: cs.backgroundColor, rgb: cs.getPropertyValue("--hl-rgb").trim(), av: (() => { const avc = e.querySelector(".rv-avc"); if (!avc || !avc.querySelector(".av-x")) return null; const vb = avc.getBoundingClientRect(); const me = e.classList.contains("me"); return { me, relX: +(me ? vb.right - (b.right - parseFloat(cs.paddingRight)) : vb.x - (b.x + parseFloat(cs.paddingLeft))).toFixed(2), relTop: +(vb.top - b.top - parseFloat(cs.paddingTop)).toFixed(2) }; })() }; }),
       };
     });
     assert.match(combo.ttl, /bob：.*群G/, "组合标题 = 成员：room(s): " + combo.ttl);
@@ -2727,6 +2727,9 @@ try {
     assert.equal(ov.length, 0, "相邻高亮块不重叠 (颜色不叠加): " + JSON.stringify(ov.slice(0, 2)));
     const gaps = ordered.slice(1).map((r, i) => +(r.top - ordered[i].bottom).toFixed(2)).filter((g) => g > 0.5);
     assert.equal(gaps.length, 0, "相邻连续高亮块之间无缝隙: " + JSON.stringify(gaps.slice(0, 3)));
+    const avRows = combo.rows.filter((r) => r.av);
+    assert.ok(avRows.length >= 2, "高亮块里取到发送者头像样本: " + JSON.stringify(combo.rows.map((r) => [r.id, !!r.av])));
+    assert.ok(avRows.every((r) => Math.abs(r.av.relX) < 0.6 && Math.abs(r.av.relTop - 1) < 0.6), "高亮块内头像对齐内容框 (左右/上下与未高亮同口径): " + JSON.stringify(avRows.map((r) => ({ id: r.id, me: r.av.me, ...r.av }))));
     assert.ok(!/hl-cont-top/.test(gRows[0].cls) && /hl-cont-bot/.test(gRows[0].cls), "连续组首条只衔接下方: " + gRows[0].cls);
     assert.ok(gRows.slice(1, -1).every((r) => /hl-cont-top/.test(r.cls) && /hl-cont-bot/.test(r.cls)), "连续组中段上下都衔接: " + JSON.stringify(gRows.map((r) => r.cls)));
     assert.ok(/hl-cont-top/.test(gRows[gRows.length - 1].cls) && !/hl-cont-bot/.test(gRows[gRows.length - 1].cls), "连续组末条只衔接上方: " + gRows[gRows.length - 1].cls);
@@ -2833,6 +2836,11 @@ try {
         ttlHl: document.querySelectorAll(".rv-ttl .rv-ttl-sum.room-ttl-hl").length,
         tags: document.querySelectorAll(".rv-ttl .rv-ttl-sum").length,
         ttl: (document.querySelector(".rv-ttl") || {}).textContent || "",
+        avatars: [...document.querySelectorAll("#thread-in .rv-msg")].map((e) => {
+          const avc = e.querySelector(".rv-avc"); if (!avc || !avc.querySelector(".av-x")) return null;
+          const b = e.getBoundingClientRect(), vb = avc.getBoundingClientRect(), cs = getComputedStyle(e), me = e.classList.contains("me");
+          return { hl: e.classList.contains("room-hl"), relX: +(me ? vb.right - (b.right - parseFloat(cs.paddingRight)) : vb.x - (b.x + parseFloat(cs.paddingLeft))).toFixed(2), relTop: +(vb.top - b.top - parseFloat(cs.paddingTop)).toFixed(2) };
+        }).filter(Boolean),
       };
     }, [G, DM]);
     assert.deepEqual(one.rooms, [G], "显式单 room 只高亮所选 room: " + JSON.stringify(one));
@@ -2840,6 +2848,9 @@ try {
     assert.deepEqual(one.radii, ["0px"], "单 room 高亮方角: " + JSON.stringify(one));
     assert.equal(one.ttlHl, 1, "标题该 room 带底色: " + JSON.stringify(one));
     assert.equal(one.tags, 1, "标题只列所选 room: " + JSON.stringify(one));
+    const oneHlAv = one.avatars.filter((a) => a.hl), onePlainAv = one.avatars.filter((a) => !a.hl);
+    assert.ok(oneHlAv.length && onePlainAv.length, "同时取到高亮与未高亮消息的头像: " + JSON.stringify(one.avatars));
+    assert.ok(one.avatars.every((a) => Math.abs(a.relX) < 0.6 && Math.abs(a.relTop - 1) < 0.6), "高亮/未高亮头像对齐一致 (同一内容框偏移): " + JSON.stringify(one.avatars));
     // 只有单 room 高亮时不触发过滤 (点击高亮区域无变化)
     await pgS.click('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-tx');
     const onePick = await pgS.evaluate(() => ({
