@@ -1749,7 +1749,7 @@ try {
       assert.ok(r.has && !r.standalone, label + ": 入口在头行里、消息体上方没有独占行: " + JSON.stringify(r));
       assert.ok(r.kids.indexOf("time") >= 0 && r.kids.findIndex((k) => k.startsWith("button")) === r.kids.indexOf("time") + 1, label + ": 头行顺序 名字 … 时间 · 入口: " + JSON.stringify(r.kids));
       assert.ok(Math.abs(r.cyAu - r.cyT) <= 2, label + ": 名字与时间同一行: " + JSON.stringify(r));
-      assert.ok(r.h >= 20 && r.fsDg === "11.5px" && parseFloat(r.fsDg) <= parseFloat(r.fsT), label + ": 点击区 ≥ 20px, 入口是 .in-hd 胶囊 (11.5px, 不大于时间字号; 现行样式 chat.css .rv-dg.in-hd, 不再与时间同字号同灰度): " + JSON.stringify(r));
+      assert.ok(r.h >= 20 && (r.fsDg === "11.5px" || r.fsDg === "12px") && parseFloat(r.fsDg) <= parseFloat(r.fsT), label + ": 点击区 ≥ 20px, 入口是 .in-hd 胶囊 (宽屏 11.5px / 窄屏字号地板 12px, 均不大于时间字号; 现行样式 chat.css .rv-dg.in-hd, 不再与时间同字号同灰度): " + JSON.stringify(r));
       assert.ok(r.secondCont && !r.secondDg, label + ": 同一轮后续句并进上一句、不重复画入口");
       assert.ok(!r.overflow, label + ": 无横向溢出");
       if (label === "桌面") assert.ok(Math.abs(r.cyDg - r.cyT) <= 2, "桌面: 入口与时间同一行: " + JSON.stringify(r));
@@ -2177,7 +2177,7 @@ try {
       const T = await pg.evaluate(() => {
         const t = document.querySelector(".chathead .rv-ttl"), cs = getComputedStyle(t), head = document.querySelector(".chathead"), acts = document.querySelector(".chathead .ch-acts");
         const tr = t.getBoundingClientRect(), ar = acts ? acts.getBoundingClientRect() : null, hr = head.getBoundingClientRect();
-        return { text: t.textContent, h: t.offsetHeight, lh: parseFloat(cs.lineHeight), ws: cs.whiteSpace, to: cs.textOverflow, ov: cs.overflow, fs: cs.fontSize, right: tr.right, actsLeft: ar ? ar.left : null, headRight: hr.right, vw: innerWidth, scrollX: document.documentElement.scrollWidth };
+        return { text: t.textContent, h: t.offsetHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom), lh: parseFloat(cs.lineHeight), ws: cs.whiteSpace, to: cs.textOverflow, ov: cs.overflow, fs: cs.fontSize, right: tr.right, actsLeft: ar ? ar.left : null, headRight: hr.right, vw: innerWidth, scrollX: document.documentElement.scrollWidth };
       });
       assert.ok(T.text.startsWith("SamDavis0：") && /群G/.test(T.text), "标题 = 成员：自动补全的 rooms: " + JSON.stringify(T));
       assert.ok(T.h <= T.lh + 1, "标题只占一行 (高度 ≤ 行高): " + width + JSON.stringify(T));
