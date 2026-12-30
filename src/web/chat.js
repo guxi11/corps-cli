@@ -1896,7 +1896,7 @@
       // 显式起过名的 room 用名字 (改名后侧栏要立刻看得见新名); 没显式 title 才用 LLM 摘要话题, 再回落 roomName。
       title = (r && r.title) ? roomName : ((r && (r.summary || '').trim()) || roomName);
       memName = t.node ? lordName : '';
-      land = t.node ? '<span class="ci-mem" title="' + esc('成员 ' + lordName + ' · 领地 ' + terr) + '">' + esc(lordName) + '</span><span class="ci-sep">：</span>' : '';
+      land = t.node ? '<span class="ci-mem" data-pick="member" title="' + esc('成员 ' + lordName + ' · 领地 ' + terr + ' · 点击只选该成员 (自动补全全部 rooms)') + '">' + esc(lordName) + '</span><span class="ci-sep">：</span>' : '';
       // 第二行 = 最近一句的正文, 不再带说话人 (说话人是谁看成员名 / 点进去看)。
       pv = r && r.last ? r.last.preview : '';
       pvHtml = t.live ? liveHTML(t.live) : esc(pv);
@@ -1917,7 +1917,7 @@
       var ownPv = t.dg || (t.ownBk && BK[t.ownBk] ? BK[t.ownBk][0] : '');
       var kn = safeName(t.name || (node && node.name) || '');
       memName = kn;
-      land = kn ? '<span class="ci-mem">' + esc(kn) + '</span><span class="ci-sep">：</span>' : '';
+      land = kn ? '<span class="ci-mem" data-pick="member" title="' + esc('点击只选该成员 ' + kn + ' (自动补全全部 rooms)') + '">' + esc(kn) + '</span><span class="ci-sep">：</span>' : '';
       roomTip = rm ? roomNameOf(rm, t.room) : t.room;
       pvHtml = t.live ? liveHTML(t.live) : t.brief ? esc(clipText(t.brief, 80))
         : lastp && !dupPv ? esc(clipText(lastp, 80))
@@ -1951,6 +1951,19 @@
     loadCard();
     return q;
   };
+  // 只选成员本身 (不带 room 子集): 已有全量 wizard 数据时原地清掉显式组合/过滤并重画; 否则走 openMember 不带 fromRoom。
+  var openMemberOnly = function (target) {
+    target = target || D.role;
+    if (!target) return;
+    if (D.mode === 'wizard' && !D.roomId && isRoleId(target)) {
+      if (!S.memberRoom && !S.hlSel) { setReading(true); return; }
+      pushNav(); setReading(true);
+      S.memberRoom = null; S.hlSel = '';
+      syncUrl(); paintMemberHL(); refreshDetailTitle();
+      return;
+    }
+    return openMember(target);
+  };
   var bindRoomItem = function (e) {
     // 点 / 触到右滑行以外的地方: 收起已露出的完成勾子 (只挂一次)
     if (!bindRoomItem._swBind) {
@@ -1974,6 +1987,17 @@
       S.tbBackOff = true; syncTbBack();
       // 同一行两种点击: 点话题 ([data-pick="room"]) = 开 room; 点行其余 = 看这位成员 (没有 role 的行只有 room)。
       // 已选中的行再点同一种目标 = 不响应、不刷新; 窄屏只回 detail。换成另一种目标照常切 (room ↔ 成员)。
+      var toMemberOnly = !!(ev && ev.target && ev.target.closest && ev.target.closest('.ci-mem, [data-pick="member"]'));
+      if (toMemberOnly && role) {
+        if (ev.stopPropagation) ev.stopPropagation();   // 成员元素只选 member itself, 不触发整行 <member,[room]> 跳转
+        S.tbBackOff = true; syncTbBack();
+        S.selKey = e.getAttribute('data-k') || '';
+        var moIds = (e.getAttribute('data-rooms') || e.getAttribute('data-room') || '').split(/\s+/).filter(Boolean);
+        moIds.forEach(function (id) { markSeen(id); });
+        openMemberOnly(role);
+        if (moIds.length && e.getAttribute('data-k') && S.view !== 'graph') renderList();
+        return;
+      }
       var toRoom = !role || !!(ev && ev.target.closest && ev.target.closest('[data-pick="room"]'));
       if (e.classList.contains('on') && (toRoom ? !!D.roomId : !D.roomId)) { if (appEl && !appEl.classList.contains('reading')) setReading(true); return; }
       S.selKey = e.getAttribute('data-k') || '';
@@ -2346,7 +2370,7 @@
   var itemTitleHTML = function (it, roomOnly) {
     var mem = roomOnly ? '' : it.mem;
     var ttl = (mem ? mem + '：' : '') + it.topic;
-    return (mem ? '<span class="rv-ttl-mem">' + esc(mem) + '</span><span class="rv-ttl-sep">：</span>' : '') +
+    return (mem ? '<span class="rv-ttl-mem" role="button" tabindex="0" data-member-only="' + esc(it.role || '') + '" title="' + esc('点击只选成员 ' + mem + ' (自动补全全部 rooms)') + '">' + esc(mem) + '</span><span class="rv-ttl-sep">：</span>' : '') +
       '<span class="rv-ttl-sum" role="button" tabindex="0" data-room-go="' + esc(it.room) + '" title="' + esc(ttl + ' · 点击进入对应的 room') + '">' + accessHTML(roomById(it.room)) + esc(it.topic) + '</span>';
   };
   var EDIT_SVG = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.3l2.5 2.5-7.9 7.9-3 .5.5-3z"/><path d="M9.6 3.9l2.5 2.5"/></svg>';
@@ -2428,7 +2452,7 @@
     if (!mr) return '';
     var hlOn = !memberHLOff(mr);
     var sel = hlOn ? hlSelectedRoom(mr) : '';
-    return '<span class="rv-ttl-mem">' + esc(safeName(roleNodeName())) + '</span><span class="rv-ttl-sep">：</span>' +
+    return '<span class="rv-ttl-mem" role="button" tabindex="0" data-member-only="" title="' + esc('点击只选成员 ' + safeName(roleNodeName()) + ' (自动补全全部 rooms)') + '">' + esc(safeName(roleNodeName())) + '</span><span class="rv-ttl-sep">：</span>' +
       mr.rooms.map(function (rm, idx) {
         var cls = 'rv-ttl-sum' + (hlOn ? ' room-ttl-hl hl-c' + (idx % HL_COLORS) + (sel ? (rm.roomId === sel ? ' room-ttl-sel' : ' room-ttl-dim') : '') : '');
         var style = hlOn ? ' style="--hl-rgb:' + hlRgb(idx) + '"' : '';
@@ -2772,6 +2796,15 @@
         var id = s.getAttribute('data-room-go');
         if (!id || D.roomId === id) return;
         goRoom(id);
+      };
+      s.onclick = go;
+      s.onkeydown = go;
+    });
+    root.querySelectorAll('[data-member-only]').forEach(function (s) {
+      var go = function (ev) {
+        if (ev && ev.type === 'keydown') { if (ev.key !== 'Enter' && ev.key !== ' ') return; }
+        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+        openMemberOnly(s.getAttribute('data-member-only') || '');
       };
       s.onclick = go;
       s.onkeydown = go;
