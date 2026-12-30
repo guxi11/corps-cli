@@ -5,7 +5,7 @@
 //   右栏  room 历史 (author / to / re / status 都是账本行上的显式字段, 点一条消息可以展开
 //         产出它的那一轮的过程框), 或一个 wizard 与它相关的消息 (它说的 / 点名它的 / 回它那几条的)。
 //
-// 数据面 (全部 GET, ?id= 是票据): /api/world · /api/room · /api/wizard · /api/turn · /api/tool
+// 数据面 (全部 GET, ?id= 是票据): /api/world · /api/room · /api/wizard · /api/tool
 // 视角状态 (room / role / all) 全在 URL 里。
 //
 // 无构建步骤: 保持 var / function 写法, 直接被浏览器加载。

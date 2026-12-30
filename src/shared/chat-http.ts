@@ -10,7 +10,6 @@
 //   GET /api/world        → 二部图: rooms + wizard/人 节点 + 家谱图层 + plans / 日程
 //   GET /api/room         → 一个 room 的快照 + 历史分页 (before / limit)
 //   GET /api/wizard       → 一个 wizard 的名片 + 与它相关的消息 (它说的 + 指向它的)
-//   GET /api/turn         → 遗留: 一条消息对应的那一轮的过程框 HTML (前端已不再调用; rolepage 走 /api/steps + /api/tool, 保留兼容老调用方/测试)
 //   GET /api/steps        → 一轮的步骤时间线 (turn= 按轮 id; uid= 按成员取它此刻开着的那一轮, 取不到带 why) (结构化: 类别 / 工具 / 参数摘要 / 耗时 / 状态; 右栏「过程」模式画它, 正文仍走 /api/tool)
 //   GET /api/tool         → 一次工具调用的展开正文 —— 过程框的第二级, 展开时才取 (data 纯数据; html 仅过渡期兜底)
 //   GET /api/transcript   → 一个 wizard 的完整上下文历史 (整个会话 transcript 的连续时间线, 可翻页; sid= 选旧会话, at/i= 取一项全文)
@@ -50,7 +49,7 @@ import { renderToolBody, toolBodyData } from "./detail-render.js";
 import { streamPage } from "./stream-page.js";
 import { scrubNames } from "./display-names.js";
 import { webShownTitle } from "./web-room.js";
-import { cardRow, isInjection, noteRow, renderTurnBox, roomDeco, spokenTurn, wireMsg, withNotes, wizardStream } from "./role-render.js";
+import { cardRow, noteRow, wireMsg, withNotes, wizardStream } from "./role-render.js";
 import { searchRooms } from "./room-search.js";
 import { accessPointsOf, classifyRoom, kindShortOf, withRoomClass } from "./room-class.js";
 import { laneDeps, type LaneDep } from "./lane-deps.js";
@@ -115,7 +114,6 @@ export interface ChatRoutes {
   world: SimpleHandler;
   room: SimpleHandler;
   wizard: SimpleHandler;
-  turn: SimpleHandler;
   steps: SimpleHandler;
   tool: SimpleHandler;
   transcript: SimpleHandler;
@@ -371,7 +369,7 @@ const ledgerIndex = (states: readonly RoomState[]): Ledger => {
 
 export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvider, _seen?: SeenLog, rooms?: RoomReader, channelResolver?: ChannelOf, stats?: StatsReader, transcripts?: TranscriptReader, access?: ViewAccess, meReader?: MeReader): ChatRoutes => {
   // 出门唯一入口: 此后 store.get / list 读到的 turn 记录, 工具 input / result 都已脱敏 (副本, 原记录不动) ——
-  // /api/steps · /api/turn · 过程摘要 · 实时「正在」· 客户端渲染都从这里读, 不会有一路漏过。
+  // /api/steps · 过程摘要 · 实时「正在」· 客户端渲染都从这里读, 不会有一路漏过。
   const store = redactedStore(rawStore);
   // room 账本在手边 (daemon / 同机 svr) 就以账本为准重建 rooms —— 推送快照只补认表,
   // 不然 daemon 没重启时这里会一直是旧的一份 (比如人节点缺失)。
@@ -1009,22 +1007,6 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     json(res, 200, { ok: true, data, html: renderToolBody(r, use) });
   });
 
-  /** 一条消息对应的那一轮的过程框。 */
-  const turn: SimpleHandler = withTicket((ticket, url, res) => {
-    const r = store.get(url.searchParams.get("turn") ?? "");
-    if (!r || !isTurn(r) || !sees(ticket)(r)) {
-      json(res, 404, { ok: false, error: "未找到这一轮" });
-      return;
-    }
-    void getFacts(ticket).then((f) => {
-      const lx = ledgerIndex(statesNow(ticket));
-      const deco = roomDeco(makeDirectory(listRecent(ticket), f), { chatLabel: roomShortOf(f), repliesOf: lx.repliesOf, lookup: lx.lookup });
-      // room 视图点开的过程框: 气泡就是那一行账本本身, 框里的 CLI 原话 (账本时代) 一律是过程。
-      const era = r.createdAt >= lx.roomFrom || isInjection(r);
-      json(res, 200, { ok: true, html: renderTurnBox(spokenTurn(r, [], era), ticketRecords(store.list(), ticket), Date.now(), deco) });
-    });
-  });
-
   /** 一轮的步骤时间线 (右栏「过程」模式): 结构化数据, 不是 HTML —— 每步一行由前端画, 正文点开才去 /api/tool 取。
    *  `live` = 这一轮还没收口 (前端据此继续轮询)。 */
   const stepsJson = (r: TurnDetailRecord) => ({ ok: true, turn: r.id, steps: stepsOf(r.items, !r.closed, r.id), line: activityLine(digestTurn(r.items)), live: !r.closed });
@@ -1246,7 +1228,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     return rec && isTurn(rec) && view.recordOk(rec) ? { ok: true } : { ok: false, status: 403, error: "这条记录不在你的可见范围内" };
   };
 
-  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), assets, world, room, wizard, turn, steps, tool, transcript, charter, search, duties, stats: statsRoute, me: meRoute, canView };
+  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), assets, world, room, wizard, steps, tool, transcript, charter, search, duties, stats: statsRoute, me: meRoute, canView };
 };
 
 /** Path → handler map; the daemon registers each, svr dispatches through it. */
@@ -1259,7 +1241,6 @@ export const chatRouteTable = (routes: ChatRoutes): Record<string, SimpleHandler
   "GET /api/world": routes.world,
   "GET /api/room": routes.room,
   "GET /api/wizard": routes.wizard,
-  "GET /api/turn": routes.turn,
   "GET /api/steps": routes.steps,
   "GET /api/tool": routes.tool,
   "GET /api/transcript": routes.transcript,
@@ -1273,5 +1254,5 @@ export const chatRouteTable = (routes: ChatRoutes): Record<string, SimpleHandler
 /** Route keys, single-sourced so the daemon's registration can't drift. */
 export const CHAT_ROUTE_KEYS = [
   "GET /role", "GET /chat/app.css", "GET /chat/app.js", "GET /chat/vendor.js", "GET /chat/assets",
-  "GET /api/world", "GET /api/room", "GET /api/wizard", "GET /api/turn", "GET /api/steps", "GET /api/tool", "GET /api/transcript", "GET /api/charter", "GET /api/search", "GET /api/duties", "GET /api/stats", "GET /api/me",
+  "GET /api/world", "GET /api/room", "GET /api/wizard", "GET /api/steps", "GET /api/tool", "GET /api/transcript", "GET /api/charter", "GET /api/search", "GET /api/duties", "GET /api/stats", "GET /api/me",
 ] as const;

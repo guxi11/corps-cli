@@ -1,9 +1,9 @@
-// 工具原文出门脱敏 (补全): /api/steps · /api/turn (遗留 HTML) · /api/transcript (页 + 取全文) · /detail 的工具页。
+// 工具原文出门脱敏 (补全): /api/steps · monitor extraInputs (/api/turn 遗留路由已下线) · /api/transcript (页 + 取全文) · /detail 的工具页。
 // 只脱敏出门副本, store 里的原记录不动。运行: npx tsx tests/redact-egress.test.ts
 import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { URL } from "node:url";
-import { createChatRoutes, type SimpleHandler, type TranscriptReader } from "../src/shared/chat-http.js";
+import { chatRouteTable, createChatRoutes, type SimpleHandler, type TranscriptReader } from "../src/shared/chat-http.js";
 import type { DetailRecord, DetailStore, ToolDetailRecord, TurnDetailRecord } from "../src/shared/detail-store.js";
 import { renderDetailPage } from "../src/shared/detail-render.js";
 import { redactedStore, redactTl } from "../src/shared/redact.js";
@@ -53,11 +53,22 @@ assert.ok(stTxt.includes("***"), "/api/steps 留下遮罩");
 assert.ok(stTxt.includes(SHA), "/api/steps: git sha 原样保留");
 assert.ok(st.steps[0].full.includes("git show"), "/api/steps: 无关命令内容保留");
 
-// ── /api/turn: 遗留 HTML ──
-const tr = await get(routes.turn, "id=t&turn=t");
-assert.equal(tr.ok, true);
-leaks("/api/turn html", String(tr.html));
-assert.ok(String(tr.html).includes("***"), "/api/turn 留下遮罩");
+// ── /api/turn (遗留 HTML 路由) 已下线: 前端只走 /api/steps + /api/tool ──
+assert.equal((routes as unknown as Record<string, unknown>).turn, undefined, "ChatRoutes 不再有 turn");
+assert.ok(!Object.keys(chatRouteTable(routes)).includes("GET /api/turn"), "路由表不再挂 /api/turn");
+
+// ── monitor 判决: extraInputs 由 store 的 room_read / read_channel / wizard_roster 回包拼成, 读的是 redactedStore 出口 ──
+{
+  const mon = { kind: "turn", id: "m1", createdAt: 1, updatedAt: 2, closed: true, target: "chat:wrR#monitor", items: [
+    { t: "tool_use", toolUseId: "r1", toolName: "mcp__corps__room_read", toolInput: { query: "API_TOKEN=abc123tok", note: "password: hunter2-pass" }, ts: 1 },
+    { t: "tool_result", toolUseId: "r1", body: `DB_PASSWORD=s3cr3t-value\nok ${SHA}`, ts: 2 },
+  ] } as unknown as TurnDetailRecord;
+  const red = redactedStore({ get: () => mon, list: () => [mon] } as unknown as DetailStore).list()[0] as TurnDetailRecord;
+  const it = red.items.filter((x) => x.t === "tool_use")[0] as { toolInput: unknown };
+  leaks("monitor extraInputs.args", JSON.stringify(it.toolInput));
+  leaks("monitor extraInputs.text", JSON.stringify(red.items));
+  assert.ok(JSON.stringify(red.items).includes(SHA), "monitor: git sha 保留");
+}
 
 // ── /api/transcript: 页内的 tool / result 项 + 取全文 ──
 const pg = await get(routes.transcript, `id=t&role=${encodeURIComponent(T)}`);
@@ -90,4 +101,4 @@ assert.equal(view.get("t"), view.get("t"), "未变的轮命中记忆 (同一份�
 assert.equal((rec.items[0] as { toolInput: { password: string } }).toolInput.password, "hunter2-pass", "不改动存储里的原记录");
 assert.ok(JSON.stringify(rec).includes(SK), "原记录仍带原文");
 
-console.log("redact-egress: /api/steps · /api/turn · /api/transcript · /detail 工具页 出门均已脱敏");
+console.log("redact-egress: /api/steps · monitor extraInputs · /api/transcript · /detail 工具页 出门均已脱敏");
