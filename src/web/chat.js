@@ -2566,7 +2566,7 @@
         '<div class="gs-row"><button class="' + cls + '" data-node="' + esc(nid) + '" title="' + esc(tipAll) + '">' + lead +
         '<span class="gs-tx"><span class="gs-l1"><span class="nm">' + esc(m.name) + (m.foreign ? ' ↗' : '') + '</span>' + badges + '</span>' +
         '<span class="gs-l2">' + stLine + ago + '</span></span></button>' +
-        '<span class="gs-acts">' + due + (m.kind === 'wizard' && !m.gone ? webTalkBtn(m.name, 'web-talk sm') : '') + '</span></div></div>';
+        '<span class="gs-acts">' + (me ? '<button type="button" class="gs-card" data-povcard="1" title="当前视角 · 点击看 ta 的成员名片">名片</button>' : '') + due + (m.kind === 'wizard' && !m.gone ? webTalkBtn(m.name, 'web-talk sm') : '') + '</span></div></div>';
     }).join('');
     var orphan = duties.length - held;
     // 群公告 (host / 人 /notice 写的): 默认最多两行, 点开展开全文; 空的不显示。
@@ -2599,6 +2599,7 @@
           cards.forEach(function (c) { c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash'); });
         };
       });
+      gside.querySelectorAll('[data-povcard]').forEach(function (b) { b.onclick = openPovCard; });
       bindDutyJumps();
       gside.querySelectorAll('[data-dagf]').forEach(function (b) { b.onclick = function () { S.dagF = b.getAttribute('data-dagf'); renderGraphSide(); }; });
       gside.querySelectorAll('[data-src-room]').forEach(function (el) { el.onclick = function () { setGsSheet(false, 'nav'); goRoom(el.getAttribute('data-src-room')); }; });
@@ -4217,9 +4218,45 @@
     // fx-home: 关系行里排最后、吃掉本行剩下的宽度 (最多两行), 不把创建者挤到下一行。
     return nm ? '<span class="fx-home" title="' + esc('主群: ' + nm + ' (这个成员常驻的聊天; ' + (w.chatId || '') + ')') + '">🏠 ' + esc('主群 ' + nm) + '</span>' : '';
   };
+  // 选中 room 时右栏顶部画「房间名片」(名称 · 种类 · 传输 · 人数 · host · 建于), 不画成员名片; 视角成员在名片里只占一行, 点「名片」才切到它的成员名片 (清掉 room 选中)。
+  var roomCard = function (el) {
+    var r = roomById(D.roomId) || D.room || { id: D.roomId }, rm = D.room || r;
+    var label = roomTitle(r), ms = D.members || [];
+    var host = rm.host && rm.host.kind === 'wizard' ? nodeByUid(rm.host.id) : null;
+    var tp = r.transport ? (r.kindLabel || TRANSPORT_WORD[r.transport] || r.transport) : '仅本地';
+    var open = (D.duties || []).length;
+    var povNd = D.role ? nodeOf(D.role) : null, pov = povNd && (povNd.name || D.role);
+    var facts = [
+      fact('👥', ms.length + ' 人', '成员 ' + ms.length + ' 位: ' + ms.map(function (m) { return m.name; }).join('、')),
+      open ? fact('📌', '未决 ' + open, '本 room 里开着的 duty ' + open + ' 件 (下面的「依赖」)') : '',
+      host ? fact('👑', 'host ' + host.name, 'host: 本 room 里最早加入的成员, 绑定 / 改名 / 公告归它管') : '',
+      D.createdAt ? fact('🕐', fmtAgo(D.createdAt), '建于 ' + fmtDay(D.createdAt)) : '',
+    ].filter(Boolean).join('');
+    var html = '<div class="id rb-one rb-roomid"><span class="av">' + esc(roomIcon(r)) + '</span><span class="l">' +
+      '<span class="nl"><span class="nm" title="' + esc(label + (D.roomId ? ' · ' + D.roomId : '')) + '">' + esc(label) + '</span></span>' +
+      '<span class="rb-brain"><span class="rb-model">' + esc(roomKindWord(r)) + '</span><span class="rb-ef" title="' + esc(r.transport ? '承载传输: ' + (TRANSPORT_WORD[r.transport] || r.transport) : '不绑定任何 IM, 只在 web / rolepage 里') + '">' + esc(tp) + '</span></span></span></div>' +
+      '<span class="facts env">' + facts + '</span>' +
+      (pov ? '<button type="button" class="rb-pov" id="rb-pov" title="' + esc('当前视角: ' + pov + ' · 点击看 ta 的成员名片') + '"><span aria-hidden="true">👁</span> 视角 <b>' + esc(safeName(pov)) + '</b><i>名片 ›</i></button>' : '');
+    if (el._html !== html) {
+      el._html = html; el.innerHTML = html;
+      var pb = el.querySelector('#rb-pov');
+      if (pb) pb.onclick = openPovCard;
+    }
+  };
+  // 从房间面板跳到视角成员的名片: 清掉 room 选中 (ctxMode 变 member)。右栏发起 → S.fromMain 才压返回栈。
+  var openPovCard = function () { S.fromMain = true; setGsSheet(false, 'nav'); return toggleRoom(D.roomId); };
+  // 房间名片与成员名片各占一个容器: 选中 room 时只露房间名片 (CSS .rb-room 把 #rb-who 藏起来), 成员名片照常在后台重画 (session 下拉 / _html 比较 / 回到名片时不闪)。
+  var roomSlot = function () {
+    var rb = $('#rolebar'), el = $('#rb-room');
+    if (rb && !el) { el = document.createElement('div'); el.className = 'who'; el.id = 'rb-room'; rb.appendChild(el); }
+    if (rb) rb.classList.toggle('rb-room', ctxMode() === 'room');
+    return el;
+  };
   var rolebar = function () {
     var el = $('#rb-who');
     if (!el) return;
+    var slot = roomSlot();
+    if (slot) { if (ctxMode() === 'room') roomCard(slot); else if (slot._html) { slot._html = ''; slot.innerHTML = ''; } }
     var w = D.wizard;
     // 名片还是上一个 role 的 (刚换 role、新名片在路上 / 取失败): 不画旧人, 先用名册里的名字占位 —— 否则顶栏已是「新人的视角」名片却还是旧人。
     if (!w || D.cardRole !== D.role) {

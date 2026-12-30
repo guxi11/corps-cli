@@ -576,6 +576,21 @@ try {
   await page.click('.rv-room[data-room="' + G + '"]');
   await ttlIs("群G");
 
+  // b2. 选中 room 时右栏顶是「房间名片」(room 名 · 种类 · 人数 · 视角入口), 成员名片收在后台; 视角成员在成员列里带 .me; 点「视角 … 名片」清 room 选中、露出成员名片。
+  const rc = await page.evaluate(() => ({ cls: document.querySelector("#rolebar").className, nm: ((document.querySelector("#rb-room .rb-roomid .nm") || {}).textContent || "").trim(),
+    kind: ((document.querySelector("#rb-room .rb-model") || {}).textContent || "").trim(), facts: ((document.querySelector("#rb-room .facts") || {}).textContent || "").replace(/\s+/g, " "),
+    pov: ((document.querySelector("#rb-pov b") || {}).textContent || "").trim(), me: [...document.querySelectorAll("#gside .gs-mem.me .nm")].map((e) => e.textContent), mode: document.querySelector("#gside").className }));
+  assert.ok(/rb-room/.test(rc.cls) && /ctx-room/.test(rc.mode), "选中 room: 右栏壳是房间模式、名片区带 rb-room: " + JSON.stringify(rc));
+  assert.equal(rc.nm, "群G", "房间名片写 room 名: " + JSON.stringify(rc));
+  assert.ok(rc.kind && /\d+ 人/.test(rc.facts), "房间名片有种类词与人数: " + JSON.stringify(rc));
+  assert.equal(rc.pov, "alice", "视角入口写当前成员名"); assert.deepEqual(rc.me, ["alice"], "视角成员在成员列里被标出 (.me)");
+  assert.equal(await page.evaluate(() => document.querySelectorAll("#gside .gs-card").length), 1, "只有视角成员那一行带「名片」按钮 (整行点击仍是换视角, 不跳名片)");
+  await page.click("#gside .gs-card");
+  await page.waitForFunction(() => !document.querySelector("#rolebar").classList.contains("rb-room"), null, { timeout: 5000 });
+  assert.equal(q().get("room"), "", "点视角入口: room 选中清空, 回到成员名片"); assert.equal(await cardName(), "alice");
+  await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
+  await page.waitForSelector("#thread-in .rv-msg.me", { timeout: 5000 });
+
   // c. 选中 G 时点 G 的成员 B → room 保留、名片换 B、「我」换人; 点非成员 → room 清空。
   await goListView();
   await page.click('#gside .gs-mem[data-node="' + TB + '"]');
@@ -2217,6 +2232,8 @@ try {
     await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
     await pg.addStyleTag({ content: css });
     await pg.waitForSelector('.rv-list .ci.top[data-room="' + R1 + '"]', { timeout: 8000 });
+    // 左栏的行是随 world / 树的几次回包陆续画齐的: 等「全部」计数到 4 再量, 不然只量到先到的那几行 (时序抖动, 与被测逻辑无关)。
+    await pg.waitForFunction(() => /全部\s*4/.test((document.querySelector('.lf-seg button[data-lf="all"]') || {}).textContent || ""), null, { timeout: 8000 }).catch(() => {});
     const L = await pg.evaluate(([r1, r2, r3, r4]) => {
       const q = (sel) => document.querySelector(sel), top = (r) => q('.ci.top[data-room="' + r + '"]');
       const t1 = top(r1), t2 = top(r2);
