@@ -14,7 +14,7 @@ import type { DetailStore, TurnDetailRecord } from "../src/shared/detail-store.j
 import type { WorldFacts } from "../src/shared/world.js";
 import { buildRoomFacts } from "../src/shared/room-view.js";
 import { renderMsgLine } from "../src/shared/room.js";
-import { wizardStream } from "../src/shared/role-render.js";
+import { wizardStream, type StreamMsg } from "../src/shared/role-render.js";
 import { makeDirectory } from "../src/shared/role-view.js";
 import { parseInjection } from "../src/shared/inject-view.js";
 import { H, W, dmRoomId, room, say, uid } from "./room-fixture.js";
@@ -118,6 +118,24 @@ const run = async (): Promise<void> => {
     repliesOf: () => [], roomFrom: now - 20_000,
   });
   assert.equal(soloRows.find((r) => r.kind === "out")!.room, DM.id, "单块注入: 出消息的 room 归 dm, 不是 home 群");
+  // ①b 一次输入的转录里同一块被贴了两遍 (CLI 粘贴重放): 同一账本行只画一条气泡。
+  const soloBlock = injection.split("\n\n")[0]!;
+  const dupTurn = { ...turn, id: "tdup", userQuery: soloBlock + "\n\n\n\n" + soloBlock } as TurnDetailRecord;
+  const dupIn = wizardStream([dupTurn], "chat:wrG#guide", dir, now, {
+    msgs: [], woke: [], roomLabel: NAMES.roomLabel, chatLabel: () => "", lookup: ledgerRow,
+    repliesOf: () => [], roomFrom: now - 20_000,
+  }).filter((r) => r.kind === "in");
+  assert.equal(dupIn.length, 1, "重复块去重: 同一个账本行只画一条");
+  assert.equal(dupIn[0]!.inj!.id, reply.id);
+  assert.equal(dupIn[0]!.id, "tdup:in#0", "去重后 id 连续");
+  // ①c 那一行已经在时间轴上按账本行画出来 (q.msgs 里有它): 注入气泡整条吞掉, 不再画一遍。
+  const drawnLedger = { id: reply.id, at: now - 6000, room: DM.id, roomLabel: NAMES.roomLabel(DM.id), author: A, authorName: "alice", kind: "say", text: "x", origin: "tool", wake: [], seq: 1, ord: 1, speak: true, to: [] } as unknown as StreamMsg;
+  const drawnRows = wizardStream([dupTurn], "chat:wrG#guide", dir, now, {
+    msgs: [drawnLedger], woke: [], roomLabel: NAMES.roomLabel, chatLabel: () => "", lookup: ledgerRow,
+    repliesOf: () => [], roomFrom: now - 20_000,
+  });
+  assert.equal(drawnRows.filter((r) => r.kind === "in").length, 0, "账本行已画: 注入不再重复成气泡");
+  assert.equal(drawnRows.filter((r) => r.kind === "ledger").length, 1, "账本行本身照画");
   // ③ 账本全文带 <system-reminder> 信封时: 正文不外露原文, 折叠标签进 rems。
   const REM = '<system-reminder corps="roster">花名册 secret-roster-body</system-reminder>';
   const dirty = (id: string) => { const r = ledgerRow(id); return r && id === reply.id ? { ...r, text: r.text + "\n" + REM } : r; };

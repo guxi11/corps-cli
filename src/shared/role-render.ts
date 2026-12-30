@@ -253,15 +253,19 @@ export const wizardStream = (
   const ownTurns = msgs.filter((m) => m.dir === "in" || m.dir === "out").map((m) => m.turn)
     .filter((t, i, a) => a.findIndex((x) => x.id === t.id) === i).sort((a, b) => a.createdAt - b.createdAt);
   const fed = new Set((q.woke ?? []).flatMap((m) => ownTurns.find((t) => t.createdAt >= m.at)?.id ?? []));
+  // 这一页已经作为账本行画出来的行 id (q.msgs / woke)。注入原文只是账本行的转述:
+  // 行已经画出来时不再重复成一条注入气泡 —— 比 fed 的「按时间找第一轮」稳:
+  // 投递有延迟 / 轮次重挂切段时, 拿不准哪一轮吃到了那行也不会画出重影。
+  const drawn = new Set([...q.msgs, ...(q.woke ?? [])].filter((m) => inSpanTs(m.at)).map((m) => m.id));
   const where = (room: string, lb = label(room)) => ({ room, ...(lb ? { roomLabel: lb } : {}) });
   /** 注入原文 → 逐条账本行 (多条注入合在一次输入里时一条一颗气泡)。账本里认得出那一行时
    *  用它的全文与作者: 注入里那一行是压成一行、截断过的。认不出才按注入文本显示 —— room
    *  与作者都从注入头和行里解析, 不落回「系统 → home 群」。原文块挂在每块第一条上
    *  (点开看注入原文),「你要交代」挂在每块最后一条。 */
-  const injectionRows = (m: Msg): StreamRow[] => {
+  const injectionRows = (m: Msg): StreamRow[] | undefined => {
     // 新格式块的短 id 先补成全形 —— 回账本取全文 / re / owe 比对都靠它 (原文仍用块原文)。
     const blocks = parseInjection(m.turn.userQuery ?? "")?.map(expandIds);
-    if (!blocks) return [];
+    if (!blocks) return undefined;
     const rows = blocks.flatMap((b) => b.lines.map((ln): StreamRow => {
       const led = q.lookup?.(ln.id);
       // 作者以注入里写的名字为准 (名字就是身份): 账本行只补全文 / re / status。
@@ -290,7 +294,17 @@ export const wizardStream = (
           ...(ln === b.lines[0] ? { raw: b.raw } : {}), ...(ln === b.lines[0] && b.notes.length ? { note: b.notes.join(" · ") } : {}) },
       };
     }));
-    return rows.map((r, k) => ({ ...r, id: m.id + "#" + k, ts: m.ts + k / 1000 }));
+    // 一次输入里同一个账本行可能出现不止一遍 (CLI 粘贴重放把同一块贴进转录取到两份):
+    // 一行只画一条气泡; 已经按账本行画在时间轴上的行 (drawn) 也不再重复。
+    const seen = new Set<string>();
+    return rows
+      .filter((r) => {
+        const id = r.inj!.id;
+        if (seen.has(id) || drawn.has(id)) return false;
+        seen.add(id);
+        return true;
+      })
+      .map((r, k) => ({ ...r, id: m.id + "#" + k, ts: m.ts + k / 1000 }));
   };
   // 消息行 (入消息 / 这一 role 的账本行 / 唤醒行) 的时刻 —— 过程块在它们两侧断开:
   // 严格按时间排, 后到的消息不会被一个还在长的工具调用块压在下面。
@@ -308,8 +322,9 @@ export const wizardStream = (
       // 注入原文只是账本行的转述: 唤醒它的那几行已经按账本画在前面, 这里不再画一遍。
       if (isInjection(r) && fed.has(r.id)) return [];
       // 注入原文拆成逐条账本行 (有头有行才拆; 拆不出就按原文画, 不猜)。
-      const parsed = isInjection(r) ? injectionRows(m) : [];
-      if (parsed.length) return parsed;
+      // 拆出了行但全被去重 / 账本行已画而清空 → 整条吞掉, 不回落成原文气泡。
+      const parsed = isInjection(r) ? injectionRows(m) : undefined;
+      if (parsed) return parsed;
       const q2 = splitInline(unwrapMates(r.userQuery?.trim() ? r.userQuery : r.rawQuery ?? ""));
       if (!q2.body && !q2.html) return [];
       const tags = inTags(r);
