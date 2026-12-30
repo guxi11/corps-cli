@@ -2331,14 +2331,22 @@
   // 派活行说「开着 / 已交代」, 回复行说「交代了哪件事」: 数据是服务端从 duty 事实读出来挂在消息上的 (m.duties / m.closed), 不进账本。
   // 过程摘要 (m.dg) 是一行人话: 几次调用 / 改了哪些文件 / commit / 耗时 —— 收起态就看得出做了什么, 点开才是原始日志。
   var duOfMark = function (d) { return { open: d.open, late: !!d.late, status: d.status, at: d.at, closedAt: d.closedAt, ball: d.ball || null }; };
-  var dutyTail = function (m) {
+  var dutyTail = function (m, shown) {
     var out = '', ds = m.duties || [];
     var open = ds.filter(function (d) { return d.open; }), closed = ds.filter(function (d) { return !d.open; });
     var nm = function (d) { return safeName(d.holderName || '?'); };
     var now = srvNow();
     if (ds.length === 1) {
       var d = ds[0], o = duOfMark(d);
-      out += duPill(o, { cls: 'dt', x: nm(d) + ' · ' + duAge({ open: d.open, at: d.at, closedAt: d.closedAt }), title: (d.open ? '这条账还开着: ' : '这条账已关: ') + nm(d) + ' · ' + DU[duState(o)].hint });
+      var hide = !!(d.holder && shown && shown.who && shown.who.some(function (w) { return w && w.kind === d.holder.kind && w.id === d.holder.id; }))
+        || !!(shown && shown.name && !(shown.who && shown.who.length) && nm(d) === shown.name);
+      var ip = { cls: 'dt', x: (hide ? '' : nm(d) + ' · ') + duAge({ open: d.open, at: d.at, closedAt: d.closedAt }), title: (d.open ? '这条账还开着: ' : '这条账已关: ') + nm(d) + ' · ' + DU[duState(o)].hint };
+      if (!d.open && d.closeMsg) {
+        ip.cls = 'dt dt-jump';
+        ip.title += ' · 点击跳到' + nm(d) + '交代的那一行';
+        ip.attrs = ' data-qid="' + esc(d.closeMsg) + '" data-qroom="' + esc(m.room || '') + '"';
+      }
+      out += duPill(o, ip);
     } else if (ds.length > 1) {
       if (closed.length) out += duPill({ open: false, status: 'done' }, { cls: 'dt', x: closed.length + '/' + ds.length, title: closed.map(nm).join(', ') + ' 已交代' });
       if (open.length) {
@@ -3661,7 +3669,7 @@
   };
   // 头行状态位: 至多一个。优先级 需要回复 / 出错 > 取消 / passed > 这条派活的账 > 系统类 kind。
   var stPill = function (cls, text, title) { return '<span class="rv-st ' + cls + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + esc(text) + '</span>'; };
-  var dutyPill = function (m) {
+  var dutyPill = function (m, shown) {
     var ds = m.duties || [];
     if (!ds.length) return '';
     var open = ds.filter(function (d) { return d.open; });
@@ -3678,18 +3686,29 @@
       return duPill(Object.assign({}, worst, { at: oldest }), { x: who + debt + ' · ' + durText(srvNow() - oldest), title: '这条账还开着: ' + owing.map(nm).join(', ') + ' 还没交代' + (debt ? ' (' + who + debt + ')' : '') });
     }
     var d0 = ds[0], okAll = ds.every(function (d) { return d.status !== 'canceled'; });
-    return duPill({ open: false, status: okAll ? 'done' : 'canceled' }, { x: ds.length > 1 ? ds.length + ' 人' : nm(d0) + ' · 用时 ' + durText((d0.closedAt || d0.at) - d0.at) });
+    if (ds.length > 1) return duPill({ open: false, status: okAll ? 'done' : 'canceled' }, { x: ds.length + ' 人' });
+    var o = { open: false, status: okAll ? 'done' : 'canceled' };
+    // 头部已经写了收件人 (→ 处理人) 就不再在徽章里重复一遍名字。
+    var holderShown = !!(d0.holder && (shown || []).some(function (w) { return w && w.kind === d0.holder.kind && w.id === d0.holder.id; }));
+    var opt = { x: (holderShown ? '' : nm(d0) + ' · ') + '用时 ' + durText((d0.closedAt || d0.at) - d0.at) };
+    // 反向定位交付行: 服务端 DutyMark 已给 closeMsg (关掉这条账的那一行); 旧快照没有就仍是一枚静态标。
+    if (d0.closeMsg) {
+      opt.cls = 'dt-jump';
+      opt.title = DU[duState(o)].hint + ' · 点击跳到' + nm(d0) + '交代的那一行';
+      opt.attrs = ' data-qid="' + esc(d0.closeMsg) + '" data-qroom="' + esc(m.room || '') + '"';
+    }
+    return duPill(o, opt);
   };
   // 一条 need 行此刻的态: 只有「被问的人 = 查看者」才有 (WZ.needState, shared/need-view.ts): 'need' = 它在查看者名下开的账还开着 (琥珀); 'replied' = 那账关了 (灰); 其余 (成员↔成员的反问 / 问的是别人 / 查看者是成员 / 老快照没带 holder) = '' 普通气泡。
   var needSt = function (m) { return WZ.needState(m.status, m.duties, viewerKey()); };
-  var statusSlot = function (m) {
+  var statusSlot = function (m, shownTo) {
     var ns = needSt(m);
     if (ns) return duPill({ st: ns });
     if (m.status === 'error') return stPill('bad', '出错');
     if (!(m.closed && m.closed.length)) {
       if (m.status === 'canceled' || m.status === 'passed') return duPill({ open: false, status: m.status });
     }
-    var dp = dutyPill(m);
+    var dp = dutyPill(m, shownTo);
     if (dp) return dp;
     if (m.status === 'progress') return stPill('go', '进行中');
     var k = { system: '系统', trigger: '定时', 'join-req': '申请入群', file: '文件' }[m.kind];
@@ -3804,7 +3823,7 @@
     var arw = '<span class="rv-arw' + (room ? ' rv-via' : '') + '"' + (room ? '' : ' aria-hidden="true"') + '>' + room + '</span>';
     var head = '<div class="rv-hd"><span class="rv-au ' + esc(m.author.kind) + '" data-node="' + esc(author) + '">' + esc(m.authorName) + '</span>' +
       (to.length ? '<span class="rv-to">' + arw + '<span class="rv-tos">' + whoTags(to) + '</span></span>' : (room ? '<span class="rv-rm">' + room + '</span>' : '')) + src +
-      '<time title="' + esc(fmtDay(m.at)) + '">' + esc(fmtDay(m.at)) + '</time>' + (noDg ? '' : dgLine(m, true)) + statusSlot(m) + tools + '</div>';
+      '<time title="' + esc(fmtDay(m.at)) + '">' + esc(fmtDay(m.at)) + '</time>' + (noDg ? '' : dgLine(m, true)) + statusSlot(m, to) + tools + '</div>';
     var v = D.verdicts && D.verdicts[m.id];
     var verdict = v ? '<div class="rv-verdict">感知 → ' + esc((v.toNames || []).join(', ')) + (v.why ? ' · ' + esc(v.why) : '') + '</div>' : '';
     var bub = hand ? handoffHTML(m) : (bubbleHTML(m, { noQuote: prog }) || '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>');
@@ -3955,10 +3974,11 @@
   // 这一轮的耗时 / token 统计 (f.meta) 只挂在第一颗的头上。
   var spokenHTML = function (list, f) {
     return list.map(function (m, i) {
-      var to = whoTags(recipientsOf(m)) || toTagOf(f);
+      var recips = recipientsOf(m);
+      var to = whoTags(recips) || toTagOf(f);
       var head = routeHead({
         cls: 'rv-smh', au: auOf(f), room: roomTagOf(m.room, m.roomLabel || m.room), to: to,
-        tail: kindStatusTail(m) + dutyTail(m) +
+        tail: kindStatusTail(m) + dutyTail(m, recips.length ? { who: recips } : { name: f.toName || f.to || '' }) +
           '<time>' + esc(fmtDay(m.at)) + '</time>' + (i === 0 && f.meta ? '<span class="mstat">' + f.meta + '</span>' : '')
       });
       return '<div class="rv-spk" data-said="' + esc(m.id) + '">' + head + (bubbleHTML(m) || '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>') + fwdHTML(m) + '</div>';
