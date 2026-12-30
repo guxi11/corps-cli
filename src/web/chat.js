@@ -4259,14 +4259,13 @@
     // fx-home: 关系行里排最后、吃掉本行剩下的宽度 (最多两行), 不把创建者挤到下一行。
     return nm ? '<span class="fx-home" title="' + esc('主群: ' + nm + ' (这个成员常驻的聊天; ' + (w.chatId || '') + ')') + '">🏠 ' + esc('主群 ' + nm) + '</span>' : '';
   };
-  // 选中 room 时右栏顶部画「房间名片」(名称 · 种类 · 传输 · 人数 · host · 建于), 不画成员名片; 视角成员在名片里只占一行, 点「名片」才切到它的成员名片 (清掉 room 选中)。
+  // 选中 room 时右栏顶部画「房间名片」(名称 · 种类 · 传输 · 人数 · host · 建于), 不画成员名片; 视角成员在成员区里带「名片」入口 (点它才切到它的成员名片, 清掉 room 选中)。
   var roomCard = function (el) {
     var r = roomById(D.roomId) || D.room || { id: D.roomId }, rm = D.room || r;
     var label = roomTitle(r), ms = D.members || [];
     var host = rm.host && rm.host.kind === 'wizard' ? nodeByUid(rm.host.id) : null;
     var tp = r.transport ? (r.kindLabel || TRANSPORT_WORD[r.transport] || r.transport) : '仅本地';
     var open = (D.duties || []).length;
-    var povNd = D.role ? nodeOf(D.role) : null, pov = povNd && (povNd.name || D.role);
     var facts = [
       fact('👥', ms.length + ' 人', '成员 ' + ms.length + ' 位: ' + ms.map(function (m) { return m.name; }).join('、')),
       open ? fact('📌', '未决 ' + open, '本 room 里开着的 duty ' + open + ' 件 (下面的「依赖」)') : '',
@@ -4276,12 +4275,9 @@
     var html = '<div class="id rb-one rb-roomid"><span class="av">' + esc(roomIcon(r)) + '</span><span class="l">' +
       '<span class="nl"><span class="nm" title="' + esc(label + (D.roomId ? ' · ' + D.roomId : '')) + '">' + esc(label) + '</span></span>' +
       '<span class="rb-brain"><span class="rb-model">' + esc(roomKindWord(r)) + '</span><span class="rb-ef" title="' + esc(r.transport ? '承载传输: ' + (TRANSPORT_WORD[r.transport] || r.transport) : '不绑定任何 IM, 只在 web / rolepage 里') + '">' + esc(tp) + '</span></span></span></div>' +
-      '<span class="facts env">' + facts + '</span>' +
-      (pov ? '<button type="button" class="rb-pov" id="rb-pov" title="' + esc('当前视角: ' + pov + ' · 点击看 ta 的成员名片') + '"><span aria-hidden="true">👁</span> 视角 <b>' + esc(safeName(pov)) + '</b><i>名片 ›</i></button>' : '');
+      '<span class="facts env">' + facts + '</span>';
     if (el._html !== html) {
       el._html = html; el.innerHTML = html;
-      var pb = el.querySelector('#rb-pov');
-      if (pb) pb.onclick = openPovCard;
     }
   };
   // 从房间面板跳到视角成员的名片: 清掉 room 选中 (ctxMode 变 member)。右栏发起 → S.fromMain 才压返回栈。

@@ -576,14 +576,14 @@ try {
   await page.click('.rv-room[data-room="' + G + '"]');
   await ttlIs("群G");
 
-  // b2. 选中 room 时右栏顶是「房间名片」(room 名 · 种类 · 人数 · 视角入口), 成员名片收在后台; 视角成员在成员列里带 .me; 点「视角 … 名片」清 room 选中、露出成员名片。
+  // b2. 选中 room 时右栏顶是「房间名片」(room 名 · 种类 · 人数), 成员名片收在后台; 顶部不再有冗余的「视角 … 名片」条; 视角成员在成员列里带 .me 与「名片」入口; 点成员区的「名片」清 room 选中、露出成员名片。
   const rc = await page.evaluate(() => ({ cls: document.querySelector("#rolebar").className, nm: ((document.querySelector("#rb-room .rb-roomid .nm") || {}).textContent || "").trim(),
     kind: ((document.querySelector("#rb-room .rb-model") || {}).textContent || "").trim(), facts: ((document.querySelector("#rb-room .facts") || {}).textContent || "").replace(/\s+/g, " "),
-    pov: ((document.querySelector("#rb-pov b") || {}).textContent || "").trim(), me: [...document.querySelectorAll("#gside .gs-mem.me .nm")].map((e) => e.textContent), mode: document.querySelector("#gside").className }));
+    pov: document.querySelector("#rb-pov") ? 1 : null, me: [...document.querySelectorAll("#gside .gs-mem.me .nm")].map((e) => e.textContent), mode: document.querySelector("#gside").className }));
   assert.ok(/rb-room/.test(rc.cls) && /ctx-room/.test(rc.mode), "选中 room: 右栏壳是房间模式、名片区带 rb-room: " + JSON.stringify(rc));
   assert.equal(rc.nm, "群G", "房间名片写 room 名: " + JSON.stringify(rc));
   assert.ok(rc.kind && /\d+ 人/.test(rc.facts), "房间名片有种类词与人数: " + JSON.stringify(rc));
-  assert.equal(rc.pov, "alice", "视角入口写当前成员名"); assert.deepEqual(rc.me, ["alice"], "视角成员在成员列里被标出 (.me)");
+  assert.equal(rc.pov, null, "房间名片顶部不再渲染视角栏 (#rb-pov)"); assert.deepEqual(rc.me, ["alice"], "视角成员在成员列里被标出 (.me)");
   assert.equal(await page.evaluate(() => document.querySelectorAll("#gside .gs-card").length), 1, "只有视角成员那一行带「名片」按钮 (整行点击仍是换视角, 不跳名片)");
   await page.click("#gside .gs-card");
   await page.waitForFunction(() => !document.querySelector("#rolebar").classList.contains("rb-room"), null, { timeout: 5000 });
