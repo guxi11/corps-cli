@@ -1471,11 +1471,9 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-inproc .px-body details > summary { display: flex; align-items: center; gap: 4px; margin: 0; padding: 5px 10px; font-size: 10.5px; font-weight: 600; line-height: 18px; letter-spacing: .4px; text-transform: uppercase; color: var(--mute); background: transparent; border: 0; cursor: pointer; user-select: none; list-style: none }
 .rv-inproc .px-body details > summary:hover { background: var(--them); color: var(--ink) }
 .rv-inproc .px-body details[open] > summary { color: var(--ink) }
-/* 折叠标题行 chevron: 实心 ▸ 字符, 盒子 14×14 (font-size/line-height 14px); 整行仍是点击区 (summary 高 28px) */
-.rv-inproc .px-body details > summary::before { content: "▸"; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; font-size: 14px; line-height: 14px; color: var(--faint); transition: transform .12s ease }
-.rv-inproc .px-body details[open] > summary::before { content: "▸"; transform: rotate(90deg) }
-/* 过程/消息头折叠 chip 的实心三角 chevron: 与折叠标题行同口径高度 14px (按 4:7 比例 8×14; 覆盖 chat.js 内嵌的 7×12) */
-.app .rv-och { border-left-width: 8px; border-top-width: 7px; border-bottom-width: 7px }
+/* 步骤内折叠标题行 (CODE/INPUT/OUTPUT) 的实心三角 chevron: 实际视觉高 16px (9×16), 对齐 18px 行高; 整行仍是点击区 (summary 高 28px) */
+.rv-inproc .px-body details > summary::before { content: ""; flex: none; width: 0; height: 0; margin-right: 5px; border-left: 9px solid var(--faint); border-top: 8px solid transparent; border-bottom: 8px solid transparent; transition: transform .12s ease }
+.rv-inproc .px-body details[open] > summary::before { content: ""; transform: rotate(90deg) }
 .rv-inproc .px-body details.raw-on > :not(summary):not(.px-raw) { display: none }
 .rv-inproc .px-body details:not(.raw-on) > .px-raw { display: none }
 .rv-inproc .px-body .px-raw > pre { border-top: 1px solid var(--line) }
