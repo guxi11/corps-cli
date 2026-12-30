@@ -2267,7 +2267,7 @@
     return '<div class="du-card st-' + st + '" data-du-card="' + esc(o.msg) + '" data-du-holder="' + esc(o.holder ? o.holder.kind + ':' + o.holder.id : '') + '">' +
       '<div class="du-body">' +
         head +
-        '<div class="du-m">' + duPill(o) + who + '<span class="du-age">' + esc(duAge(o)) + '</span></div>' +
+        '<div class="du-m">' + duPill(o) + who + (o.open ? '<span class="du-age">' + esc(duAge(o)) + '</span>' : '') + '</div>' +
         (opt.room && o.roomLabel && !o.onlyOther ? '<span class="du-rm">' + esc(o.roomLabel) + '</span>' : '') +
         duDeps(o) +
       '</div>' +
