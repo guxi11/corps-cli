@@ -4,13 +4,16 @@
 // 与频道帖短名 (channel-post-name.ts) 同一模式: 不单独唤醒, 渲染即落一条不唤醒、对人隐藏的
 // trigger 标记行 (ROOM_NAME_SYS) 作去重; 重启 / reload 后读账本仍只提示一次。
 import { ROOM_NAME_SYS, rowText, type RoomState } from "../shared/room.js";
+import { webShownTitle } from "../shared/web-room.js";
 
 export { ROOM_NAME_SYS };
 
-/** 这个 room 该不该请被唤醒的成员起一次名 (纯): 没显式 title、没自动短名、没触发过、且已有可读文字。
+/** 这个 room 该不该请被唤醒的成员起一次名 (纯): 没有显示名、没自动短名、没触发过、且已有可读文字。
+ *  web 1:1 room 的 open 自动标题 (`web · 人 ↔ .wizard`) 只是来源占位, 显示层本来就当空 —— 用共享的
+ *  webShownTitle 口径判「无名」, 不能拿占位 title 挡掉提示。
  *  「是非帖子 room」「被唤醒者是本 room 可改名的成员」由调用方判, 这里只管 room 自己的状态。 */
 export const roomNameDue = (s: RoomState): boolean =>
-  !s.title && !s.alias
+  !webShownTitle(s.id, s.title ?? "") && !s.alias
   && !s.msgs.some((m) => m.kind === "trigger" && m.sys === ROOM_NAME_SYS)
   && s.msgs.some((m) => m.kind !== "trigger" && m.kind !== "system" && rowText(m).trim() !== "");
 

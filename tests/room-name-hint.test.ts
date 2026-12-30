@@ -18,6 +18,7 @@ import { roomNameDue, roomNameMarkerText, ROOM_NAME_SYS } from "../src/daemon/ro
 import { renderTail } from "../src/shared/reminder.js";
 import { DAEMON, type MsgRow, type Who } from "../src/shared/room.js";
 import { buildRoomFact, roomHistory, wizardMessages, wokeRows } from "../src/shared/room-view.js";
+import { webRoomId } from "../src/shared/web-room.js";
 import { uid } from "./room-fixture.js";
 
 const dir = mkdtempSync(join(tmpdir(), "room-name-hint-"));
@@ -173,6 +174,42 @@ for (const withName of ["title", "alias"] as const) {
   await hub2.pump();
   assert.equal(pasted2.length, 2);
   assert.ok(!rendered(pasted2[1]!).includes('room({room:"'), "(f) 第二条消息不再提示");
+}
+
+// (g) web 1:1 room: open 写的占位 title (`web · 人 ↔ .wizard`) 视为无名 → 首条消息带提示; 人起真名不提示
+{
+  const webId = webRoomId("admin", A);
+  store.ensure(webId, { at: 1, kind: "wecom-dm", title: "web · admin ↔ .host", by: DAEMON });
+  hub.write(webId, [
+    { op: "join", at: 1, room: webId, who: { kind: "wizard", id: A }, ord: 1, via: "founder", by: DAEMON },
+    { op: "join", at: 2, room: webId, who: human, ord: 2, via: "invite", by: DAEMON },
+  ]);
+  assert.equal(roomNameDue(store.get(webId)!), false, "(g) web room 还没消息 → 不提示");
+  assert.ok(hub.append(webId, { author: human, kind: "say", origin: "inbound", via: "web", text: "网页里问一句" }).ok);
+  assert.equal(roomNameDue(store.get(webId)!), true, "(g) web 占位 title 不挡起名提示");
+  const webRow = store.get(webId)!.msgs.at(-1)!;
+  const t = humanWakeTail({ ...ports, markRoomNamed: () => {} }, "user:tester", [webRow]);
+  const hint = t!.lead.map((p) => p(() => false).text).join("");
+  assert.ok(hint.includes('room({room:"' + webId + '"') && hint.includes("title:"), "(g) web 1:1 room 首条消息注入带起名提示");
+
+  const webNamed = webRoomId("admin", B);
+  store.ensure(webNamed, { at: 1, kind: "wecom-dm", title: "web · admin ↔ .b", by: DAEMON });
+  hub.write(webNamed, [
+    { op: "join", at: 1, room: webNamed, who: { kind: "wizard", id: A }, ord: 1, via: "founder", by: DAEMON },
+    { op: "join", at: 2, room: webNamed, who: human, ord: 2, via: "invite", by: DAEMON },
+    { op: "name", at: 3, room: webNamed, title: "人起的真名", by: { kind: "wizard", id: A } },
+  ]);
+  assert.ok(hub.append(webNamed, { author: human, kind: "say", origin: "inbound", via: "web", text: "hi" }).ok);
+  assert.equal(roomNameDue(store.get(webNamed)!), false, "(g) web room 有真名 → 不提示");
+
+  const nonWeb = "chat:web-placeholder-lookalike";
+  store.ensure(nonWeb, { at: 1, kind: "wecom-group", title: "web · admin ↔ .host", by: DAEMON });
+  hub.write(nonWeb, [
+    { op: "join", at: 1, room: nonWeb, who: { kind: "wizard", id: A }, ord: 1, via: "founder", by: DAEMON },
+    { op: "join", at: 2, room: nonWeb, who: human, ord: 2, via: "invite", by: DAEMON },
+  ]);
+  assert.ok(hub.append(nonWeb, { author: human, kind: "say", origin: "inbound", text: "hi" }).ok);
+  assert.equal(roomNameDue(store.get(nonWeb)!), false, "(g) 非 web room 的同字面 title 是真名, 不当占位");
 }
 
 console.log("room-name-hint ok");
