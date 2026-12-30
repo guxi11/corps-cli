@@ -1775,10 +1775,10 @@ button.du-pill { cursor: pointer }
 .gs-card:hover { text-decoration: underline }
 
 /* ── monitor 判断入口与特殊 detail (room 标题旁 👁, 只展示每轮输入与判决) ── */
-.chathead .rv-ttl-mon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin: -3px 0 -3px 4px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--corps); vertical-align: middle; cursor: pointer }
-.chathead .rv-ttl-mon:hover, .chathead .rv-ttl-mon:focus-visible { background: color-mix(in srgb, var(--corps) 12%, var(--card)); outline: none }
-.chathead .rv-ttl-mon.on { background: var(--corps); color: #fff }
+.chathead .rv-ttl-mon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin: -3px 0 -3px 4px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--faint); vertical-align: middle; cursor: pointer }
+.chathead .rv-ttl-mon:hover, .chathead .rv-ttl-mon:focus-visible, .chathead .rv-ttl-mon.on { color: var(--accent); background: var(--hot); outline: none }
 .chathead .rv-ttl-mon svg { display: block }
+.mon-room { flex: none; max-width: 12em; padding: 0 7px; border-radius: 999px; background: var(--paper); border: 1px solid var(--line); color: var(--mute); font-size: 11px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .thread-in.mon-detail-open { display: block; padding-bottom: 28px }
 .mon-detail { max-width: 820px; margin: 0 auto; padding: 14px 16px 8px; border-radius: 14px; background: linear-gradient(180deg, color-mix(in srgb, var(--corps) 7%, var(--card)) 0%, color-mix(in srgb, var(--corps) 2%, var(--card)) 120px, var(--card) 240px); border: 1px solid color-mix(in srgb, var(--corps) 22%, var(--line)) }
 .mon-head { display: flex; align-items: center; gap: 10px; padding: 4px 2px 12px; border-bottom: 1px dashed color-mix(in srgb, var(--corps) 30%, var(--line)) }

@@ -1,7 +1,7 @@
 // monitor 判断 detail 的读模型: 成员表不含 monitor / RoomFact 带 monitor / monitorRounds 收每轮输入+判决 (含空判决 why / 旧 activate / trigger)。
 import assert from "node:assert/strict";
 import { applyOp, DAEMON, type Who } from "../src/shared/room.js";
-import { buildRoomFact, monitorRounds } from "../src/shared/room-view.js";
+import { buildRoomFact, buildRoomFacts, monitorRounds } from "../src/shared/room-view.js";
 import { H, room as mkRoom, say, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), M = W(uid(9)), H1 = H("u1");
@@ -34,6 +34,8 @@ const withMonitor = () => {
   const rs = monitorRounds(s, names);
   assert.equal(rs.length, 2, "两轮输入");
   assert.equal(rs[0]!.id, h1.id);
+  assert.equal(rs[0]!.room, "chat:wrG");
+  assert.equal(rs[0]!.roomLabel, "chat:wrG");
   assert.equal(rs[0]!.kind, "say");
   assert.equal(rs[0]!.text, "这句话谁来接");
   assert.deepEqual(rs[0]!.verdict && { to: rs[0]!.verdict.toNames, why: rs[0]!.verdict.why }, { to: ["." + B.id], why: "B 在管这块" });
@@ -68,6 +70,20 @@ const withMonitor = () => {
   assert.deepEqual(rs[0]!.verdict && { to: rs[0]!.verdict.toNames, why: rs[0]!.verdict.why }, { to: ["." + B.id], why: "因为 B 管这块" });
   const plain = mkRoom("chat:wrG2", [A, B]);
   assert.deepEqual(monitorRounds(plain, names), [], "没有 monitor 没有判断记录");
+}
+
+// ⑤ 频道共享 monitor: 同频道有 monitor 的兄弟 room 让未 join 的 topic room 也带 monitor; 无频道隔离
+{
+  const CH = "chat:T1";
+  const topic1 = withMonitor(); topic1.id = "topic:T1/p1";
+  const topic2 = mkRoom("topic:T1/p2", [A, B]);
+  const other = withMonitor(); other.id = "chat:wrOther";
+  const chOf = (id: string) => id.startsWith("chat:T1") || id.startsWith("topic:T1") ? { channel: "T1", post: id.startsWith("topic:") ? "p" : "", host: { identity: "chat:T1", name: "corps" } } : undefined;
+  const facts = buildRoomFacts([topic1, topic2, other], names, chOf);
+  const f2 = facts.find((f) => f.id === "topic:T1/p2");
+  assert.deepEqual(f2?.monitor, { who: M, name: "." + M.id }, "同频道 topic room 继承频道 monitor");
+  assert.equal(facts.find((f) => f.id === "chat:wrOther")?.monitor?.who.id, M.id);
+  assert.equal(buildRoomFacts([topic2], names, chOf)[0]!.monitor, undefined, "频道没有 monitor 时不凭空造");
 }
 
 console.log("monitor-detail ok");
