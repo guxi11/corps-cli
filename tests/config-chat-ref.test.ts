@@ -65,6 +65,14 @@ for (const id of ["dm:u1|u2", "adhoc:ab12"]) {
 // ── 话题 room 经 #hash8 照样改写到频道表 (容器键) ──
 {
   const th = "feishu:thread:oc_topicgrp/om_root1";
+  // 子项名根本不存在 (approvalMode 之类): 说「没有子项」并列有哪些, 不提「房名带点」, 也不装作是话题 room 的限制
+  for (const key of [`#${hashOf(th)}`, th, "话题甲"]) {
+    const r = set(`chatPolicy.${key}.approvalMode`, via, (c) => c === "feishu:chat:oc_topicgrp");
+    assert.equal(r.ok, false, key);
+    assert.match(r.reason ?? "", /没有子项 `approvalMode`/);
+    assert.match(r.reason ?? "", /stewardBudget .*steward/, "列出真有的子项");
+    assert.doesNotMatch(r.reason ?? "", /房名里带|拆开|认不出聊天|只有 `\.steward`/, `${key}: 不得落到别的几句`);
+  }
   assert.equal(set(`chatPolicy.#${hashOf(th)}.steward`, via, (c) => c === "feishu:chat:oc_topicgrp").path, "wrc.channel.steward.feishu:chat:oc_topicgrp");
 }
 
@@ -207,6 +215,16 @@ assert.equal(chatKeyOfRef(cfg, "nobody", via), undefined);
     assert.ok((r.reason ?? "").includes(sub));
   }
   assert.equal(set(`chatPolicy.#${hashOf(th)}.steward`, via, (c) => c === "feishu:chat:oc_topicgrp").path, "wrc.channel.steward.feishu:chat:oc_topicgrp", "steward 仍落频道表");
+  // 三种情形各是各的话: 房名真带点 / 子项不存在 / 子项存在但话题只认 steward
+  const kinds = [
+    set("chatPolicy.v1.2 群.steward", rd).reason,
+    set(`chatPolicy.#${hashOf(th)}.approvalMode`).reason,
+    set(`chatPolicy.#${hashOf(th)}.stewardBudget`, via, (c) => c === "feishu:chat:oc_topicgrp").reason,
+  ];
+  assert.match(kinds[0] ?? "", /房名里带「\.」/);
+  assert.match(kinds[1] ?? "", /没有子项/);
+  assert.match(kinds[2] ?? "", /只有 `\.steward`/);
+  assert.equal(new Set(kinds).size, 3);
 }
 
 console.log("config-chat-ref: ok");

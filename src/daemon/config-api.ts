@@ -406,13 +406,14 @@ export const pinChatKeys = (
   }
   const ref = chatKeyOfRef(cfg, p[1]!, viaRoom);
   if (ref && "error" in ref) return { ok: false, reason: ref.error };
-  // 路径按 `.` 拆, 房名里带 `.` 会被拆成「前半当房名 + 后半当子项」写出垃圾键: 拆出来的第 3 段不是 chatPolicy 子项时,
-  // 先看整段 (含点) 是不是一个看得见的房名 → 报并指给它的 #hash8; 前半真是房名而后半不是子项 → 同样拒写。
-  if (p.length >= 3 && !POLICY_FIELDS.includes(p[2]!) && (!ref || "room" in ref)) {
+  // 第 3 段不是 chatPolicy 子项时三种可能, 文案要分清: ① 房名真带 `.` (路径被拆成「前半当房名 + 后半当子项」, 会写出垃圾键) →
+  // 整段 (含点) 是个看得见的房名, 指给它的 #hash8; ② 子项名压根不存在 (打错 / 想写别的配置) → 列出有哪些; ③ 子项存在但话题 room
+  // 只认 steward → 见下面 thread 那句。全 id 键 (企微 / 飞书群) 不走这里: 它们没有被拆的问题, 旧行为不变。
+  if (p.length >= 3 && !POLICY_FIELDS.includes(p[2]!) && (!ref || "room" in ref || parseForeignThreadId(ref.key))) {
     const dotted = p.slice(2).map((_, i) => p.slice(1, p.length - i).join(".")).filter((s) => s.includes("."))
       .map((s) => viaRoom?.(s)).find((r): r is { room: string } => !!r && "room" in r);
     if (dotted) return { ok: false, reason: `房名里带「.」, 路径会被拆开写出垃圾键: 请改写 \`#${roomHash(dotted.room)}\` (或全 id) 代替房名` };
-    if (ref) return { ok: false, reason: `chatPolicy.<键> 下没有子项 \`${p[2]}\` (有: ${POLICY_FIELDS.join(" / ")}); 房名里带「.」会把路径拆开, 这种房名请改写 #hash8 或全 id` };
+    if (ref) return { ok: false, reason: `chatPolicy.<键> 下没有子项 \`${p[2]}\` (有: ${POLICY_FIELDS.join(" / ")}); 别的配置项不在 chatPolicy 下, 用它自己的路径` };
   }
   // unset 一个盘上原样存在的键不换 (见上): 认不出时仍落到下面的原样判断。
   const key = ref ? ref.key : p[1]!;
