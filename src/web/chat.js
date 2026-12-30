@@ -2390,8 +2390,14 @@
       '<span class="rv-ttl-sum" role="button" tabindex="0" data-room-go="' + esc(it.room) + '" title="' + esc(ttl + ' · 点击进入对应的 room') + '">' + accessHTML(roomById(it.room)) + esc(it.topic) + '</span>';
   };
   var EDIT_SVG = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.3l2.5 2.5-7.9 7.9-3 .5.5-3z"/><path d="M9.6 3.9l2.5 2.5"/></svg>';
-  // 改名对象: room 视图 = 当前 room; 成员视图 (没选中 room) = 侧栏当前 chat item 携带的 room (selItemRoom, 与输入框的缺省落点同一口径), 没有就不给改名入口。
-  var renameRoomId = function () { return D.mode === 'room' ? (D.roomId || '') : (memberView() ? selItemRoom() : ''); };
+  // 改名对象: room 视图 = 当前 room; 组合视图 <member,[room]> = 标题上那个 room (S.memberRoom 的第一个 room);
+  // 成员视图 (没选中 room) = 侧栏当前 chat item 携带的 room (selItemRoom, 与输入框的缺省落点同一口径), 没有就不给改名入口。
+  var renameRoomId = function () {
+    if (D.mode === 'room') return D.roomId || '';
+    var mrm = S.memberRoom;
+    if (mrm && mrm.role && mrm.rooms && mrm.rooms.length && (isRoleId(mrm.role) || D.role === mrm.role)) return canonRoom(mrm.rooms[0]);
+    return memberView() ? selItemRoom() : '';
+  };
   var roomEditBtn = function (rid) {
     var t = '改名: 点开输入新名字' + (D.mode === 'room' ? '' : ' (room「' + roomNameOf(roomById(rid), rid) + '」)');
     return '<button type="button" class="rv-ttl-edit" id="rv-ttl-edit" title="' + esc(t) + '" aria-label="改名">' + EDIT_SVG + '</button>';
@@ -2469,12 +2475,18 @@
     if (!mr) return '';
     var hlOn = !memberHLOff(mr);
     var sel = hlOn ? hlSelectedRoom(mr) : '';
-    return '<span class="rv-ttl-mem" role="button" tabindex="0" data-member-only="" title="' + esc('点击只选成员 ' + safeName(roleNodeName()) + ' (自动补全全部 rooms)') + '">' + esc(safeName(roleNodeName())) + '</span><span class="rv-ttl-sep">：</span>' +
+    var html = '<span class="rv-ttl-mem" role="button" tabindex="0" data-member-only="" title="' + esc('点击只选成员 ' + safeName(roleNodeName()) + ' (自动补全全部 rooms)') + '">' + esc(safeName(roleNodeName())) + '</span><span class="rv-ttl-sep">：</span>' +
       mr.rooms.map(function (rm, idx) {
         var cls = 'rv-ttl-sum' + (hlOn ? ' room-ttl-hl hl-c' + (idx % HL_COLORS) + (sel && rm.roomId === sel ? ' room-ttl-sel' : '') : '');
         var style = hlOn ? ' style="--hl-rgb:' + hlRgb(idx) + '"' : '';
         return '<span class="' + cls + '"' + style + ' role="button" tabindex="0" data-room-go="' + esc(rm.roomId) + '" title="' + esc('点击进入 ' + rm.roomName) + '">' + accessHTML(roomById(rm.roomId)) + esc(rm.roomName) + '</span>';
       }).join('<span class="rv-ttl-sep">、</span>');
+    // 组合视图 <member,[room]>: 标题上的 room name 旁保留改名入口 (改名对象 = 该 room); 成员视图 (无显式 room 组合) 维持原样。
+    if (S.memberRoom && S.memberRoom.rooms && S.memberRoom.rooms.length) {
+      var rid = renameRoomId();
+      if (rid) html += roomEditBtn(rid);
+    }
+    return html;
   };
   var memberHLRooms = function () {
     if (D.mode !== 'wizard' || D.roomId) return null;
@@ -2482,6 +2494,8 @@
     return memberHLOff(mr) ? null : mr.rooms;
   };
   var hlMotionOff = function () { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); };
+  // 记录每个高亮块上次可见时的 rect: 取消过滤恢复显示时, 原被隐藏的块从屏幕上的旧位置做 FLIP 淡入回原位 (与选中时淡出层用同一份旧 rect)。
+  var hlLastRects = typeof WeakMap === 'function' ? new WeakMap() : null;
   var hlElVisible = function (el) {
     if (!el || !el.getBoundingClientRect) return false;
     if (el.classList && el.classList.contains('hl-filter-off')) return false;
@@ -2521,36 +2535,49 @@
     for (var i = 0; i < kids.length; i++) {
       var el = kids[i];
       if (!el.getAttribute || !el.getAttribute('data-hl-room')) continue;
-      before.push({ el: el, vis: hlElVisible(el), rect: el.getBoundingClientRect() });
+      var eb = el.getBoundingClientRect(), ev = hlElVisible(el);
+      before.push({ el: el, vis: ev, rect: eb, old: hlLastRects ? hlLastRects.get(el) : null });
+      if (ev && hlLastRects) hlLastRects.set(el, eb);
     }
     var reduce = hlMotionOff();
     S.hlSel = hlSelectedRoom({ rooms: rooms }) === rid ? '' : rid;
     // 过滤时被隐藏的其它 room 高亮块: 先克隆一份固定定位的淡出层 (真实块立刻 display:none, 剩余块照常 FLIP)。
     var leaving = [];
     if (!reduce && S.hlSel) {
+      var tr0 = thread ? thread.getBoundingClientRect() : null;
       before.forEach(function (o) {
         if (!o.vis || !o.el.getAttribute) return;
         var raw = o.el.getAttribute('data-hl-room');
         if (!raw || canonRoom(raw) === S.hlSel) return;
-        leaving.push({ rect: o.rect, clone: o.el.cloneNode(true) });
+        leaving.push({ rect: o.rect, clone: o.el.cloneNode(true), clip: tr0 });
       });
     }
     paintMemberHL();
     if (typeof refreshDetailTitle === 'function') refreshDetailTitle();
     keepHLAnchor(anchor, oldTop);
     leaving.forEach(function (g) {
-      var gh = g.clone, r = g.rect;
+      var gh = g.clone, r = g.rect, tr = g.clip;
+      // 淡出层只画原块在 thread 可见区内的部分 (原块被滚动裁到标题栏后面的区域不再重画, 否则会盖住 chat detail 标题)。
+      var vl = tr ? Math.max(r.left, tr.left) : r.left;
+      var vt = tr ? Math.max(r.top, tr.top) : r.top;
+      var vr = tr ? Math.min(r.right, tr.left + thread.clientWidth) : r.right;
+      var vb = tr ? Math.min(r.bottom, tr.top + thread.clientHeight) : r.bottom;
+      if (vr - vl <= 0.5 || vb - vt <= 0.5) return;
       if (gh.querySelectorAll) gh.querySelectorAll('[id]').forEach(function (x) { x.removeAttribute('id'); });
       gh.removeAttribute('id');
       gh.removeAttribute('data-id');
       gh.removeAttribute('data-hl-room');
       gh.setAttribute('aria-hidden', 'true');
-      gh.classList.add('hl-ghost');
-      gh.style.cssText += ';position:fixed;left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px;margin:0;box-sizing:border-box;pointer-events:none;z-index:40;';
-      document.body.appendChild(gh);
-      var drop = function () { if (gh.parentNode) gh.parentNode.removeChild(gh); };
-      if (gh.animate) {
-        var an = gh.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, easing: 'ease-out', fill: 'forwards' });
+      gh.style.cssText += ';position:absolute;left:' + (r.left - vl) + 'px;top:' + (r.top - vt) + 'px;width:' + r.width + 'px;height:' + r.height + 'px;margin:0;box-sizing:border-box;pointer-events:none;';
+      var wrap = document.createElement('div');
+      wrap.className = 'hl-ghost';
+      wrap.setAttribute('aria-hidden', 'true');
+      wrap.style.cssText = 'position:fixed;left:' + vl + 'px;top:' + vt + 'px;width:' + (vr - vl) + 'px;height:' + (vb - vt) + 'px;overflow:hidden;pointer-events:none;z-index:40;';
+      wrap.appendChild(gh);
+      document.body.appendChild(wrap);
+      var drop = function () { if (wrap.parentNode) wrap.parentNode.removeChild(wrap); };
+      if (wrap.animate) {
+        var an = wrap.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, easing: 'ease-out', fill: 'forwards' });
         an.onfinish = drop;
       }
       setTimeout(drop, 500);
@@ -2559,7 +2586,18 @@
       var visNow = hlElVisible(o.el);
       if (!visNow) return;
       if (!o.vis) {
-        if (!reduce && o.el.animate) o.el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+        if (reduce || !o.el.animate) return;
+        var nrApp = o.el.getBoundingClientRect(), dxApp = 0, dyApp = 0;
+        if (o.old) {
+          dxApp = o.old.left - nrApp.left;
+          dyApp = o.old.top - nrApp.top;
+        }
+        if (Math.abs(dxApp) > 0.5 || Math.abs(dyApp) > 0.5) {
+          o.el.animate([{ opacity: 0, transform: 'translate(' + dxApp + 'px,' + dyApp + 'px)' }, { opacity: 1, transform: 'translate(0,0)' }],
+            { duration: 240, easing: 'cubic-bezier(.2,.7,.2,1)' });
+        } else {
+          o.el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+        }
         return;
       }
       var nr = o.el.getBoundingClientRect();
