@@ -1634,7 +1634,9 @@
     });
   };
   // ── 侧栏宽度: 拖右缘调 (localStorage wz.sbw.list); 双击恢复默认; 窄屏不启用。
-  var narrow = function () { return !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches); };
+  // 「窄屏」唯一定义: 宽 ≤760, 或横屏手机 (矮 + 粗指针)。chat.css 里每处窄屏 @media (及其补集 min-width:761px) 必须写同一串。
+  var NARROW_MQ = '(max-width: 760px), (max-height: 500px) and (pointer: coarse)';
+  var narrow = function () { return !!(window.matchMedia && window.matchMedia(NARROW_MQ).matches); };
   var SBW_MIN = 220, SBW_MAX = 0.7;
   var sbwKey = function () { return 'wz.sbw.list'; };
   var sbwClamp = function (w) { return Math.round(Math.max(SBW_MIN, Math.min(w, window.innerWidth * SBW_MAX))); };
@@ -2416,7 +2418,7 @@
   // 只有 room 视图有成员表; 看某个 wizard 时整列收起, 把宽度还给 chat detail。
   // 每成员: 名字 · 角色 (领主冠 / 队长帽 / 人 / 成员) · 状态 (忙 / 闲 / 冷 / 等审批) ; 下一行 聪明度 · 最近发言;
   // 名下有「待交代」(= 本 room 账本里 chat_ask / 派活 / 人话开出、他还没 chat_reply done|passed|canceled 的 duty) 的挂一枚可展开的红标。
-  // 窄屏 (≤760px) 没有第三列的位置: detail 头右侧一个「成员 N」入口, 把同一份 HTML 当底部抽屉铺出来。
+  // 窄屏 (见 NARROW_MQ) 没有第三列的位置: detail 头右侧一个「成员 N」入口, 把同一份 HTML 当底部抽屉铺出来。
   var GS_WORD = { working: '工作中', blocked: '等审批', idle: '空闲', starting: '启动中', asleep: '休眠' };
   var DUTY_KIND = { ask: '问', task: '派', human: '人话', need: '反问', 'join-req': '入群申请' };
   S.gsOpen = S.gsOpen || {}; S.gsNotice = S.gsNotice || {}; S.gsSheet = false;
@@ -2570,7 +2572,6 @@
   // 右栏 (成员 / 它欠的) 默认展开; 收起一次后记住人的选择 (`corps.role.ctxCollapsed = 1`)。把手上带未决数。
   S.cx = { collapsed: lsGet(CX_KEY) === '1', scroll: {} };
   var gbody = $('#cx-body'), ghead = $('#cx-head'), ghandle = $('#cx-handle');
-  var isNarrow = function () { return !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches); };
   var ctxMode = function () {
     if (inPane()) return '';
     if (D.roomId && (D.members || []).length) return 'room';
@@ -2679,12 +2680,12 @@
     var mode = ctxMode();
     if (!mode) { ghandle.hidden = true; gside.hidden = true; gside.className = 'gside'; gbody.innerHTML = ''; gbody._mode = ''; gbody._k = ''; ghead.innerHTML = ''; if (S.gsSheet) setGsSheet(false, 'nav'); return; }
     gside.hidden = false;
-    var collapsed = S.cx.collapsed && !isNarrow();   // 窄屏没有把手, 面板是 sheet
+    var collapsed = S.cx.collapsed && !narrow();   // 窄屏没有把手, 面板是 sheet
     gside.className = 'gside ctx-' + mode + (collapsed ? ' collapsed' : '') + (S.gsSheet ? ' sheet' : '');
     var n = ctxCount(mode);
     // 把手住在中间 view 的标题栏右侧 (chat-render), 展开 / 收起都露面: 图标是右侧栏 (sidebar) 形: 展开时右栏内侧加粗, 收起时只剩线框; 有底色。
     ghandle.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/>' + (collapsed ? '' : '<path d="M11.4 6.4v3.2" stroke-width="2.2"/>') + '</svg>' + (n ? '<b class="cx-hn" title="未决事项">' + n + '</b>' : '');
-    ghandle.hidden = isNarrow();   // 窄屏是 sheet, 没有把手
+    ghandle.hidden = narrow();   // 窄屏是 sheet, 没有把手
     ghandle.title = (collapsed ? '展开' : '收起') + CX_TITLE[mode] + (n ? ' · 未决 ' + n : '');
     ghandle.setAttribute('aria-label', (collapsed ? '展开' : '收起') + '上下文面板');
     if (collapsed) return;   // 收起: 只剩把手, 内容不用画 (展开时再画)
@@ -2703,14 +2704,14 @@
   var gswClamp = function (w) { return Math.round(Math.max(GSW_MIN, Math.min(w, window.innerWidth * GSW_MAX))); };
   var applyGsw = function () {
     var w = Number(lsGet('wz.gsw')) || 0;
-    if (w && !isNarrow()) gside.style.setProperty('--gs-w', gswClamp(w) + 'px'); else gside.style.removeProperty('--gs-w');
+    if (w && !narrow()) gside.style.setProperty('--gs-w', gswClamp(w) + 'px'); else gside.style.removeProperty('--gs-w');
   };
   if (gside && !gside.querySelector('.gs-rs')) {
     var grs = document.createElement('div');
     grs.className = 'gs-rs'; grs.title = '拖动调整宽度 · 双击恢复默认'; grs.setAttribute('role', 'separator'); grs.setAttribute('aria-orientation', 'vertical');
     gside.appendChild(grs);
     grs.onpointerdown = function (e) {
-      if (isNarrow()) return;
+      if (narrow()) return;
       e.preventDefault();
       var x0 = e.clientX, w0 = gside.getBoundingClientRect().width;
       grs.setPointerCapture(e.pointerId); grs.classList.add('drag'); document.body.classList.add('sb-dragging');
@@ -5258,7 +5259,7 @@
     renderWizard();
     thread.scrollTop = 0;
   };
-  // 窄屏 (≤760px) 是「列表 / 图」与「chat detail」二选一的两页: CSS 默认只显示 .side, 加了 .app.reading 才换成 .main。
+  // 窄屏 (见 NARROW_MQ) 是「列表 / 图」与「chat detail」二选一的两页: CSS 默认只显示 .side, 加了 .app.reading 才换成 .main。
   // 这个 class 曾经没有任何代码会加 —— 窄屏点进聊天后 detail 一直被 display:none, 只看得到列表 / 图。
   // 人主动点开 (列表 / 图 / 搜索 / 成员 / 深链) 才进 detail; 定时刷新直接调 loadRoom / loadWizard, 不翻页。
   var appEl = $('#app');
@@ -6635,7 +6636,7 @@
     webEl.innerHTML = '<div class="wc-note" hidden></div>' +
       '<div class="wc-form" hidden><div class="wc-re" hidden></div>' +
       '<div class="wc-atts" hidden></div>' +
-      '<div class="wc-row"><div class="wc-bar" hidden></div><div class="wc-bub"><div class="wc-dest" hidden></div><button type="button" class="wc-img-btn" data-web="pick-img" aria-label="添加图片" title="添加图片 (也可以直接粘贴截图)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8.5" cy="9.5" r="1.5" fill="currentColor"/><path d="M4 17l5-4 4 3 3-2 4 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><textarea rows="1" placeholder="' + (isNarrow() ? '说点什么…' : '说点什么… (Enter 发送 · Shift+Enter 换行)') + '" aria-label="消息" maxlength="8000"></textarea>' +
+      '<div class="wc-row"><div class="wc-bar" hidden></div><div class="wc-bub"><div class="wc-dest" hidden></div><button type="button" class="wc-img-btn" data-web="pick-img" aria-label="添加图片" title="添加图片 (也可以直接粘贴截图)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8.5" cy="9.5" r="1.5" fill="currentColor"/><path d="M4 17l5-4 4 3 3-2 4 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><textarea rows="1" placeholder="' + (narrow() ? '说点什么…' : '说点什么… (Enter 发送 · Shift+Enter 换行)') + '" aria-label="消息" maxlength="8000"></textarea>' +
       '<button type="button" class="wc-send" data-web="send" hidden>发送</button></div></div>' +
       '<input type="file" class="wc-file-in" accept="image/png,image/jpeg,image/gif" multiple hidden>' +
       '<div class="wc-err" role="alert" hidden></div></div>';
