@@ -24,7 +24,7 @@
 
   var W = { at: 0, rooms: [], webMerged: {}, nodes: [], channels: [], uidTargets: {}, chatNames: {}, names: {}, degraded: false };
   var D = { mode: '', roomId: '', role: '', uid: '', at: 0, msgs: [], notes: [], total: 0, earlier: '', room: null, label: '', members: [], duties: [], verdicts: {}, monitorRounds: [], monitorShared: false, wizard: null, sessions: [], session: 'all', ledger: true, schedules: [], charterBrief: null, charters: null, stream: null, streamOld: [], streamMore: false, streamSess: '', streamSig: '', stats: null };
-  var S = { charter: null, selKey: '', charterTop: null, charterMap: {}, sim: null, gsig: '', gmap: null, elById: null, lines: null, view: 'list' };
+  var S = { charter: null, selKey: '', charterTop: null, charterMap: {}, sim: null, gsig: '', gmap: null, elById: null, lines: null, view: 'list', selMember: {} };
   var SIDE_KEY = 'corps.role.side';
   try { if (localStorage.getItem(SIDE_KEY) === 'graph') S.view = 'graph'; } catch (e) { /* 隐私模式 */ }
   // 时间范围 (列表与图共用, 见 roomInScope): 只按 room 的最后动静切 —— 有未决 duty / 有未读的 room 与正在看的 room 照旧总在; 成员不单独过窗口, 跟着 room 走。
@@ -2678,18 +2678,18 @@
       if (a.kind === 'human') return (b.lastAt || 0) - (a.lastAt || 0) || (a.name < b.name ? -1 : 1);
       return wzRank(a) - wzRank(b) || (b.lastAt || 0) - (a.lastAt || 0) || (a.name < b.name ? -1 : 1);
     });
-    var firstWz = groupBreak(ordered);
+    var firstWz = groupBreak(ordered), curSel = curMember();
     var rows = ordered.map(function (m, idx) {
-      // 成员视图里的 id 是 uid / userid; 视角与点击用的是节点 id (target / uid:… / human:…)。
-      var nid = nodeIdOf({ kind: m.kind, id: m.id }), me = isRoleId(nid), nd = nodeOf(nid), st = memberState(m, nd), cold = memberCold(m, nd);
+      // 成员视图里的 id 是 uid / userid; 点击 / 选中用的是节点 id (target / uid:… / human:…)。
+      var nid = nodeIdOf({ kind: m.kind, id: m.id }), me = !!curSel && curSel({ kind: m.kind, id: m.id }), nd = nodeOf(nid), st = memberState(m, nd), cold = memberCold(m, nd);
       var mine = byHolder[memberKey(m)] || [];
       held += mine.length;
       var cls = 'gs-mem ' + m.kind + (m.busy ? ' busy' : m.alive ? ' alive' : '') + (m.host ? ' host' : '') + (me ? ' me' : '') + (m.gone ? ' gone' : '');
       // 一行: 头像 · 全名 (+ 视角 / host / lead 小标) · 状态词 (带状态色点) · 最近发言。档位 / 后端 / 入群方式进 tooltip; 只留「待交代」小标, 不再放「名片」「对话」按钮。
-      var badges = (me ? '<span class="gs-pov" title="当前视角">👁</span>' : '') + gearBadge(nd.steward, m.host, nd.lead);
+      var badges = gearBadge(nd.steward, m.host, nd.lead);
       var stWord = st ? (ST_WORD[st] || '') + (cold ? ' · ' + COLD_WORD : '') : '';
       var tip = [stWord, smartsTip(nd)].filter(Boolean).join(' · ');
-      var tipAll = viaText(m) + (tip ? '\n' + tip : '') + (me ? '\n当前视角' : '');
+      var tipAll = viaText(m) + (tip ? '\n' + tip : '') + (me ? '\n本 room 当前成员' : '');
       var lead = avatarHTML({ kind: m.kind }, m.name, nid, 'sm');
       var stLine = m.kind === 'human' ? '<span class="gs-sw human">人</span>' : '<span class="gs-sw st-' + esc(st || 'idle') + (cold ? ' cold' : '') + '"><i></i>' + esc(GS_WORD[st] || '') + '</span>';
       var ago = '<span class="gs-ago' + (m.lastAt ? '' : ' none') + '" data-node="' + esc(nid) + '" title="' + (m.lastAt ? '本 room 最近一条发言: ' + esc(fmtDay(m.lastAt)) : '还没发言') + '">' + (m.lastAt ? esc(fmtAgo(m.lastAt).replace(' ', '')) : '') + '</span>';
@@ -2723,7 +2723,22 @@
       dutySectionHTML() +
       ((noticeEl || srcEl) ? '<div class="cx-sec cx-foot">' + noticeEl + srcEl + '</div>' : '');
     if (putBody('room', html)) {
-      gside.querySelectorAll('[data-node]').forEach(function (el) { el.onclick = function () { setGsSheet(false, 'nav'); goRole(el.getAttribute('data-node')); }; });
+      gside.querySelectorAll('[data-node]').forEach(function (el) {
+        el.onclick = function () {
+          var nid = el.getAttribute('data-node');
+          // 成员条目点击 = 选中本 room 的 current member (主体: 气泡方向 / 输入区), 不再切视角。
+          if (el.closest && el.closest('.gs-mem')) {
+            if (!nid || !D.roomId) return;
+            S.selMember[D.roomId] = nid;
+            setGsSheet(false, 'nav');
+            renderGraphSide();
+            redraw();
+            return;
+          }
+          setGsSheet(false, 'nav');
+          goRole(nid);
+        };
+      });
       gside.querySelectorAll('[data-due]').forEach(function (el) {
         el.onclick = function () {
           var k = el.getAttribute('data-due'), cards = gside.querySelectorAll('.du-card[data-du-holder="' + cssEsc(k) + '"]');
@@ -3408,6 +3423,11 @@
   var curMember = function () {
     var inRoom = D.mode === 'room' && !!D.roomId;
     if (!inRoom && !(D.mode === 'wizard' && !D.roomId && !!D.role && !/^human:/.test(D.role))) return null;
+    if (inRoom && S.selMember && S.selMember[D.roomId]) {
+      var sel = S.selMember[D.roomId];
+      var hit = (D.members || []).filter(function (m) { return nodeIdOf({ kind: m.kind, id: m.id }) === sel; })[0];
+      if (hit) return function (w) { return !!w && w.kind === hit.kind && w.id === hit.id; };
+    }
     var isRole = function (w) { return isRoleId(nodeIdOf({ kind: w.kind, id: w.id })) || (!!D.uid && w.id === D.uid && w.kind === 'wizard'); };
     return viewMember({ inRoom: inRoom, members: D.members, isRole: isRole });
   };

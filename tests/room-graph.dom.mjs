@@ -597,13 +597,14 @@ try {
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
   await page.waitForSelector("#thread-in .rv-msg.me", { timeout: 5000 });
 
-  // c. 选中 G 时点 G 的成员 B → room 保留、名片换 B、「我」换人; 点非成员 → room 清空。
+  // c. 选中 G 时点 G 的成员 B → 不换视角 (role 不变), 选中 B 为 current member: 高亮 B、气泡方向按 B、room 保留; 点非成员 → room 清空。
+  assert.equal(await page.evaluate(() => document.querySelectorAll("#gside .gs-pov").length), 0, "成员行不再有 👁「当前视角」标记");
   await goListView();
   await page.click('#gside .gs-mem[data-node="' + TB + '"]');
-  await page.waitForFunction(() => (document.querySelector("#rb-who .nm") || {}).textContent?.trim() === "bob", null, { timeout: 5000 });
-  assert.equal(q().get("room"), G, "成员间换视角: room 保留"); assert.equal(q().get("role"), TB);
   await page.waitForFunction(() => [...document.querySelectorAll("#thread-in .rv-msg.me")].map((m) => m.getAttribute("data-id")).join() === "aa000001.4", null, { timeout: 5000 });
-  assert.equal(await page.evaluate(() => (document.querySelector("#gside .gs-mem.me .nm") || {}).textContent), "bob", "成员列的视角标记跟着换");
+  assert.equal(q().get("room"), G, "点成员: room 选中保留"); assert.equal(q().get("role"), TA, "点成员不再切视角: role 仍是 alice");
+  assert.equal((await cardName()), "alice", "点成员不再换名片: 仍是 alice");
+  assert.equal(await page.evaluate(() => (document.querySelector("#gside .gs-mem.me .nm") || {}).textContent), "bob", "选中态高亮该成员条目");
   assert.deepEqual(await ciOn(), [G]);
   // 非成员: detail 里点一个不在 G 里的名字 (消息里的 data-node 同一条路径) → 选中清空, 看它的全部记录。
   await page.evaluate(([id, name]) => {
@@ -620,7 +621,7 @@ try {
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
   await page.waitForSelector("#thread-in .rv-msg.me", { timeout: 5000 });
   globalThis.__cardDelay = 2500;
-  await page.click('#gside .gs-mem[data-node="' + TB + '"]');
+  await page.click('#thread-in .rv-au[data-node="' + TB + '"]');   // 消息头作者名: 走 goRole 换视角
   await page.waitForTimeout(600);
   const slow = await page.evaluate(() => ({ name: ((document.querySelector("#rb-who .nm") || {}).textContent || "").trim(), job: !!document.querySelector("#rb-who .job"), sub: (document.querySelector(".rv-sub") || {}).textContent || "" }));
   assert.equal(slow.name, "bob", "新名片在路上时不画旧人 (alice), 先用新 role 的名字占位: " + JSON.stringify(slow));
