@@ -6,7 +6,8 @@
 // + 触发它的人话行」现算, 经 injectText 的 `lead` 挂在这次注入末尾 (与名册增量同一道边界:
 // pane 闸放行之后才渲染并记去重; 放行后贴失败 / uncertain 同名册增量, 这次的提示算用掉)。
 //
-// 只在**触发行里有人话**时才挂: 同伴 / 回执 / 定时那几轮不是新来的活, 也没有 `.x` 可点名。
+// 人话那几段只在**触发行里有人话**时才挂 (同伴 / 回执 / 定时那几轮不是新来的活, 也没有 `.x` 可点名);
+// 普通 room 起名提示例外: 新 room 首条消息可能来自 agent, 没人话行也挂 (roomNamePart)。
 import type { Config } from "../shared/config.js";
 import { renderOthersMentionHint } from "../shared/mention-filter.js";
 import { renderReminder } from "../shared/reminder.js";
@@ -52,7 +53,7 @@ export interface WakeTailPorts {
   postNameDue?: (target: string, room: string) => boolean;
   /** 提示已渲染进这次注入: 落去重标记 (必须异步落账 —— 这时 room-hub 正在投递, 不能在渲染里重入 append)。 */
   markPostNamed?: (room: string) => void;
-  /** 这个非帖子 room 此刻该不该请 target (它的 host) 按消息内容起一次名 (无名 ∧ 没提示过 ∧ target 是 host)。不给 = 不挂。 */
+  /** 这个非帖子 room 此刻该不该请 target (本 room 可改名的成员) 按消息内容起一次名 (无名 ∧ 没提示过 ∧ target 合法成员)。不给 = 不挂。 */
   roomNameDue?: (target: string, room: string) => boolean;
   /** 普通 room 起名提示已渲染进这次注入: 落去重标记 (同上, 异步落账)。 */
   markRoomNamed?: (room: string) => void;
@@ -87,7 +88,7 @@ export const roomNamePart = (ports: WakeTailPorts, target: string, rows: readonl
   return { text: rooms.length ? renderReminder({ corps: "hint" }, rooms.map(roomNameHintText)) : "", keys: [] };
 };
 
-/** 触发这次唤醒的行 → 要挂的尾巴; 没有人话行 = undefined (什么也不挂)。 */
+/** 触发这次唤醒的行 → 要挂的尾巴; 没有人话行且没有该起名的普通 room = undefined (什么也不挂)。 */
 export const humanWakeTail = (ports: WakeTailPorts, target: string, triggers: readonly MsgRow[]): WakeTail | undefined => {
   const human = triggers.filter((r) => r.author.kind === "human");
   if (!human.length) {
@@ -110,8 +111,8 @@ export const humanWakeTail = (ports: WakeTailPorts, target: string, triggers: re
   };
 };
 
-/** room-hub 唤醒贴进 pane 时的 injectText 选项: 一律 requireIdle; 有人话触发行时再带上尾巴与这一轮的出处
- *  (channel / speaker, 与 reload 后 turnOpening 同规则) —— 没有人话触发的唤醒保持缺省 (不传)。 */
+/** room-hub 唤醒贴进 pane 时的 injectText 选项: 一律 requireIdle; 有尾巴时再带上这一轮的出处
+ *  (channel / speaker, 与 reload 后 turnOpening 同规则) —— 没尾巴的唤醒保持缺省 (不传)。 */
 export const wakeInjectOpts = (tail: WakeTail | undefined): { requireIdle: true; tail?: WakeTail; channel?: string; speaker?: string } =>
   ({ requireIdle: true, ...(tail ? { tail, channel: tail.channel, speaker: tail.speaker } : {}) });
 

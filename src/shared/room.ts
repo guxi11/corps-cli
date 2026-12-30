@@ -149,8 +149,8 @@ export interface FileRef { path: string; kind: "image" | "file" | "voice" | "vid
 
 interface OpBase { at: number; room: string }
 export interface OpenOp extends OpBase { op: "open"; kind: RoomKind; title?: string; by: Who }
-/** 给 room 起显示名 (host 专用)。名字只是别名, 不参与寻址: 账本文件、消息 id、room 参数
- *  一律用 id 原样; 同名的两个 room 互不干扰。 */
+/** 给 room 起显示名 (本 room 的 wizard 成员 / 非 monitor 都能写; 人 / web 侧走各自路径)。
+ *  名字只是别名, 不参与寻址: 账本文件、消息 id、room 参数一律用 id 原样; 同名的两个 room 互不干扰。 */
 export interface NameOp extends OpBase { op: "name"; title: string; by: Who }
 /** 自动短名 (频道帖领主总结): 与显式 name/title 分开存 —— 显式 title 永远优先, 自动名不覆盖它。
  *  写入口是 room_name({auto:true}); 空串清掉自动名。 */

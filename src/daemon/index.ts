@@ -4191,7 +4191,7 @@ const main = async (): Promise<void> => {
     roomNameMark = (room) => {
       queueMicrotask(() => {
         const v = hub.append(room, { author: DAEMON, kind: "trigger", origin: "daemon", sys: ROOM_NAME_SYS, text: roomNameMarkerText });
-        if (v.ok) roomLog.info({ room }, "room-name: 已随人话唤醒提示 host 给 room 起名");
+        if (v.ok) roomLog.info({ room }, "room-name: 已随消息唤醒提示成员给 room 起名");
         else roomLog.warn({ room, reason: v.reason }, "room-name: 去重标记落账被拒 (下次唤醒可能重提示)");
       });
     };
