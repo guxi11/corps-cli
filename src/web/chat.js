@@ -2784,6 +2784,13 @@
     var match = function (r) { return r && (r.id === rid || r.id === cid); };
     (W.rooms || []).forEach(function (r) { if (match(r)) r.title = title; });
     if (match(D.room)) D.room = Object.assign({}, D.room, { title: title });
+    // 组合视图 <member,[room]> 点击时记下的 chat item 名字快照 (memberRoomState 里优先于实时 room 名): 改名后必须丢掉, 否则顶栏停在旧名。
+    if (S.memberRoom && S.memberRoom.labels) {
+      S.memberRoom = Object.assign({}, S.memberRoom, { labels: Object.keys(S.memberRoom.labels).reduce(function (o, k) {
+        if (!match({ id: k }) && canonRoom(k) !== cid) o[k] = S.memberRoom.labels[k];
+        return o;
+      }, {}) });
+    }
     Object.keys(roomCache).forEach(function (k) {
       var x = roomCache[k];
       if (x && x.room && match(x.room)) roomCache[k] = Object.assign({}, x, { room: Object.assign({}, x.room, { title: title }) });

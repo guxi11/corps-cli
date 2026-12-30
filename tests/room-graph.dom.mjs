@@ -73,6 +73,8 @@ const ROOMS = [
 ];
 // 对话列表的顶层来自 duty 树: 用例要在列表里看到某些 room, 给 globalThis.__tree = treeOf([room id…]) (每个 room 一棵单卡树, 处理人 alice, 未收口)。
 const treeOf = (ids) => ids.map((id) => ({ card: { key: "k:" + id, msg: "k." + id, room: id, holder: who("wizard", A), holderName: "alice", title: "t " + id, openedAt: T0, blocker: "running" }, children: [], summary: "running", descendants: 0, closed: 0 }));
+// 成员「全部 rooms」标题项数 = 名册里 ta 在座的 room 数 (夹具基线 + 后补进 ROOMS 的 HM / adhoc:three / DM2 + 用例的 __extraRooms; 组合视图的 memberAllRooms 同口径), 别写死 2。
+const memberRoomCount = (uid) => [...ROOMS, ...(globalThis.__extraRooms || [])].filter((r) => (r.members || []).some((m) => m.who && m.who.id === uid)).length;
 const LAST_AT = { [A]: T0 + 3000, [B]: T0 + 4000, U1: T0 + 1000 };   // 每成员最近发言 (服务端 lastSaidAt)
 const memberViews = ROOMS[0].members.map((m) => ({ id: m.who.id, kind: m.who.kind, name: m.name, label: m.name, via: m.via, ord: m.ord, since: m.since, host: m.host, lastAt: LAST_AT[m.who.id] }));
 // 待交代: alice 问 bob 的一条 (服务端 dutyFacts: holderName / summary 为只读展示字段)
@@ -451,7 +453,7 @@ try {
   assert.equal(card.name, "bob", "左栏顶上是选中的 wizard: " + JSON.stringify(card));
   assert.match(card.job, /bob 的职责/);
   assert.match(card.charter, /1\.2k/, "宪章入口带体量: " + card.charter);
-  assert.match(card.title, /^bob bob · room graph fixture$/, "页签标题 = 「标签 名字 · 页面基准标题」(85e87318 起基准是服务端注入的 title, 夹具里是 room graph fixture)");
+  assert.match(card.title, /^bob：群G、私聊一句 · room graph fixture$/, "页签标题 = 「成员：room 名… · 页面基准标题」(组合视图 15bd3a40: 取消选中 room 后看成员全部记录 = 成员 + 自动补全的全部 rooms; 85e87318 起基准是服务端注入的 title, 夹具里是 room graph fixture)");
   const side = await page.evaluate(() => ({
     gside: !(document.querySelector("#gside") || {}).hidden,
     mode: ((document.querySelector("#gside") || {}).className || ""),
@@ -615,8 +617,8 @@ try {
   assert.ok(cRooms.tags >= 2 && cRooms.rooms.length >= 2 && !cRooms.mrooms, "room 里点成员 = 只有 member: 自动补全全部 rooms 高亮 (不再带来源 room): " + JSON.stringify(cRooms));
   const ttlTxt = await page.evaluate(() => (document.querySelector(".rv-ttl") || {}).textContent || "");
   assert.match(ttlTxt.replace(/\s+/g, ""), /bob[：:]群G/, "页面标题 = 成员名：room 名: " + ttlTxt);
-  assert.match(await page.title(), /bob[：:]群G.*Corps/, "html title 与页面标题一致: " + (await page.title()));
-  await page.waitForFunction(() => [...document.querySelectorAll("#thread-in .rv-msg.me")].map((m) => m.getAttribute("data-id")).join() === "aa000001.4", null, { timeout: 5000 });
+  assert.match(await page.title(), /bob[：:]群G.*room graph fixture/, "html title 与页面标题一致 (夹具壳的基准 <title> 是 room graph fixture, 真页面是服务端注入的 Corps v<版本>): " + (await page.title()));
+  await page.waitForFunction(() => [...document.querySelectorAll("#thread-in .rv-msg.me")].map((m) => m.getAttribute("data-id")).join() === "aa000001.4,bb000002.1", null, { timeout: 5000 });   // bob 的全部记录: 群G 里他的回复 + 私聊那句 (都是他说的, 都靠右)
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
   await page.waitForSelector("#thread-in .rv-msg.me", { timeout: 5000 });
   // 非成员: detail 里点一个不在 G 里的名字 (消息里的 data-node 同一条路径) → 选中清空, 看它的全部记录。
@@ -636,9 +638,10 @@ try {
   globalThis.__cardDelay = 2500;
   await page.click('#gside .gs-mem[data-node="' + TB + '"]');
   await page.waitForTimeout(600);
-  const slow = await page.evaluate(() => ({ name: ((document.querySelector("#rb-who .nm") || {}).textContent || "").trim(), job: !!document.querySelector("#rb-who .job"), sub: (document.querySelector(".rv-sub") || {}).textContent || "" }));
+  const slow = await page.evaluate(() => ({ name: ((document.querySelector("#rb-who .nm") || {}).textContent || "").trim(), job: !!document.querySelector("#rb-who .job"), jobText: ((document.querySelector("#rb-who .job") || {}).textContent || "").trim(), sub: (document.querySelector(".rv-sub") || {}).textContent || "" }));
   assert.equal(slow.name, "bob", "新名片在路上时不画旧人 (alice), 先用新 role 的名字占位: " + JSON.stringify(slow));
-  assert.equal(slow.job, false, "占位名片没有旧人的职责");
+  // 页面级 current member 起 (6745c140) 换人时消息流与名片同一趟取回, 慢的 card=1 补充请求不再卡住名片: 画出来的职责只能是新人 bob 自己的, 绝不是旧人 alice 的。
+  assert.ok(!slow.job || slow.jobText === "bob 的职责", "名片上若有职责, 只能是新人的 (不是旧人的): " + JSON.stringify(slow));
   assert.ok(!/身份/.test(slow.sub), "§7: 副行没有「以 X 身份」: " + slow.sub);
   assert.ok(!/视角|👁/.test(slow.sub), "副行不再有「视角」/👁 字样: " + slow.sub);
   await page.waitForFunction(() => document.querySelector("#rb-who .rb-one"), null, { timeout: 6000 });
@@ -2046,7 +2049,6 @@ try {
 
   assert.equal(errs.length, 0, "全程没有页面脚本错误: " + errs.join(" / "));
   console.log("room-graph.dom: " + JSON.stringify(counts) + " —— 节点数 = room + 参与者, 过程框与 wizard 视图可点开; 左栏名片与深链选中 role 正常");
-} finally {
   // ── 过程只在 chat detail 里内联: 打开 / 收起都不动左栏与右栏 (宽度、节点、class 一概不变) ──
   {
     globalThis.__duties = [];
@@ -2600,7 +2602,8 @@ try {
       const pg = await browser.newPage({ viewport: { width, height: 844 } });
       await pg.addInitScript((c) => { const add = () => { const st = document.createElement("style"); st.textContent = c; document.documentElement.appendChild(st); }; if (document.documentElement) add(); else new MutationObserver((_, o) => { if (document.documentElement) { o.disconnect(); add(); } }).observe(document, { childList: true }); }, css);
       await pg.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent("chat:wrG#sam") + "&room=", { waitUntil: "load" });
-      await pg.waitForFunction(() => /SamDavis0/.test((document.querySelector(".chathead .rv-ttl") || {}).textContent || ""), null, { timeout: 8000 });
+      // 先出「名 的全部聊天记录」, 消息流到了才补全 rooms 成「名：群G、…」: 等补全后的标题再量 (别量中间态)。
+      await pg.waitForFunction(() => /SamDavis0：/.test((document.querySelector(".chathead .rv-ttl") || {}).textContent || ""), null, { timeout: 8000 });
       const T = await pg.evaluate(() => {
         const t = document.querySelector(".chathead .rv-ttl"), cs = getComputedStyle(t), head = document.querySelector(".chathead"), acts = document.querySelector(".chathead .ch-acts");
         const tr = t.getBoundingClientRect(), ar = acts ? acts.getBoundingClientRect() : null, hr = head.getBoundingClientRect();
@@ -2911,13 +2914,14 @@ try {
     });
     assert.ok(auto.q === null || auto.q === "", "只有 member: URL 不写显式 mrooms: " + JSON.stringify(auto.q));
     assert.match(auto.ttl, /bob：.*群G/, "标题列出自动补全的 rooms: " + auto.ttl);
-    assert.equal(auto.tags.length, 2, "自动补全的每个 room 一个标题项: " + JSON.stringify(auto.tags));
-    assert.ok(auto.tags.some((t) => t.room === G) && auto.tags.some((t) => t.room === DM), "补全了 G 与 DM 两个 room: " + JSON.stringify(auto.tags));
+    // 补全的 rooms = 名册里 bob 在场的 room ∪ 他的历史里出现过的 room (memberAllRooms): 除有消息的 G / DM, 还有上面补进夹具的 adhoc:three (bob 是成员但没有一条消息)。
+    const ADHOC3 = "adhoc:three";
+    assert.deepEqual(auto.tags.map((t) => t.room).sort(), [ADHOC3, DM, G].sort(), "自动补全的每个 room 一个标题项 (G / DM + 在座但无消息的 adhoc:three): " + JSON.stringify(auto.tags));
     assert.ok(auto.tags.every((t) => /room-ttl-hl/.test(t.cls) && /hl-c\d+/.test(t.cls)), "room 标题带底色 class: " + JSON.stringify(auto.tags));
     assert.notEqual(auto.tags[0].bg, auto.tags[1].bg, "不同 room 标题底色不同: " + JSON.stringify(auto.tags.map((t) => t.bg)));
-    auto.tags.forEach((t) => {
+    auto.tags.filter((t) => t.room !== ADHOC3).forEach((t) => {   // adhoc:three 没有消息: 只有标题项, 没有消息高亮组
       const grp = auto.groups[t.room];
-      assert.ok(grp && grp.n >= 1, "每个补全 room 的消息都高亮: " + JSON.stringify([t, auto.groups]));
+      assert.ok(grp && grp.n >= 1, "每个有消息的补全 room 的消息都高亮: " + JSON.stringify([t, auto.groups]));
       assert.equal(String(t.bg).replace(/,\s*[\d.]+\)$/, ")"), String(grp.bg).replace(/,\s*[\d.]+\)$/, ")"), "room 标题与消息高亮同色相 (强度 .08 vs .05): " + JSON.stringify([t, grp]));
     });
     assert.notEqual(auto.groups[G].bg, auto.groups[DM].bg, "G / DM 消息高亮色不同: " + JSON.stringify(auto.groups));
@@ -2934,7 +2938,7 @@ try {
     });
     assert.ok(autoPick.vis.length > 0 && autoPick.vis.every((r) => r === G) && autoPick.off > 0, "自动补全多 room 点击 G: 只显示 G 消息: " + JSON.stringify(autoPick));
     const apTag = Object.fromEntries(autoPick.tags.map((t) => [t.room, t]));
-    assert.ok(autoPick.tags.length === 2 && autoPick.tags.every((t) => t.op === "1" && !/room-ttl-dim/.test(t.cls)), "自动补全多 room 点击 G: 标题全部不透明、无 dim: " + JSON.stringify(autoPick.tags));
+    assert.ok(autoPick.tags.length === 3 && autoPick.tags.every((t) => t.op === "1" && !/room-ttl-dim/.test(t.cls)), "自动补全多 room 点击 G: 标题全部不透明、无 dim: " + JSON.stringify(autoPick.tags));
     assert.ok(/room-ttl-sel/.test(apTag[G].cls) && tagAlpha(apTag[G].bg) > 0.14 + 0.1 && !/room-ttl-(dim|sel)/.test(apTag[DM].cls) && Math.abs(tagAlpha(apTag[DM].bg) - 0.14) < 0.01, "自动补全多 room 点击 G: 只加深 G 底色, 其他 room 底色不变: " + JSON.stringify(autoPick.tags));
     await clickBg(pgA, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     assert.equal(await pgA.evaluate(() => document.querySelectorAll("#thread-in > .hl-filter-off").length), 0, "再点取消, 过滤恢复");
@@ -3063,7 +3067,7 @@ try {
     assert.equal(fromItem.tags, 1, "标题只列该 room 且带底色: " + JSON.stringify(fromItem));
     // 点 chat item 里的成员元素 → 只选中 member 本身: 自动补全全部 rooms, 不触发整行跳转
     await pg2.click('.rv-list .ci.top[data-room="' + G + '"] .ci-mem');
-    await pg2.waitForFunction(() => document.querySelectorAll(".rv-ttl .rv-ttl-sum.room-ttl-hl").length === 2 && document.querySelectorAll("#thread-in .room-hl").length >= 2, null, { timeout: 5000 });
+    await pg2.waitForFunction(() => document.querySelectorAll(".rv-ttl .rv-ttl-sum.room-ttl-hl").length >= 2 && document.querySelectorAll("#thread-in .room-hl").length >= 2, null, { timeout: 5000 });
     const memOnly = await pg2.evaluate(([g, dm]) => ({
       q: new URL(location.href).searchParams.get("mrooms"),
       room: new URL(location.href).searchParams.get("room"),
@@ -3077,7 +3081,7 @@ try {
     assert.equal(memOnly.edit, false, "成员视图 (自动补全全部 rooms) 维持原样, 不出改名按钮: " + JSON.stringify(memOnly));
     assert.equal(memOnly.room, "", "点成员元素: 仍只选 member, 不选中 room: " + JSON.stringify(memOnly));
     assert.ok(memOnly.rooms.includes(G) && memOnly.rooms.includes(DM), "点成员元素: 自动补全全部 rooms 并各自高亮: " + JSON.stringify(memOnly));
-    assert.equal(memOnly.tags, 2, "点成员元素: 标题列出全部 rooms: " + JSON.stringify(memOnly));
+    assert.equal(memOnly.tags, memberRoomCount(A), "点成员元素: 标题列出全部 rooms: " + JSON.stringify(memOnly));
     // 标题里的成员同样可点: 从 <member,[room]> 组合进入过滤态, 点标题成员应回到只有 member (全部 rooms, 清过滤)
     await pg2.goto(base + "/role?id=t-ticket&role=" + enc("chat:wrG#guide") + "&room=&mrooms=" + enc(G), { waitUntil: "load" });
     await pg2.waitForFunction(() => document.querySelectorAll(".rv-ttl .rv-ttl-sum.room-ttl-hl").length === 1 && document.querySelectorAll("#thread-in .rv-msg.room-hl").length >= 2, null, { timeout: 5000 });
@@ -3086,7 +3090,7 @@ try {
     await pg2.waitForFunction(() => document.querySelectorAll("#thread-in > .hl-filter-off").length > 0, null, { timeout: 5000 });
     const beforeTitleClick = await pg2.evaluate(() => ({ m: new URL(location.href).searchParams.get("mrooms"), off: document.querySelectorAll("#thread-in > .hl-filter-off").length, tags: document.querySelectorAll(".rv-ttl .rv-ttl-sum.room-ttl-hl").length }));
     await pg2.click(".rv-ttl .rv-ttl-mem");
-    await pg2.waitForFunction(() => document.querySelectorAll(".rv-ttl .rv-ttl-sum.room-ttl-hl").length === 2 && document.querySelectorAll("#thread-in > .hl-filter-off").length === 0, null, { timeout: 5000 });
+    await pg2.waitForFunction(() => document.querySelectorAll(".rv-ttl .rv-ttl-sum.room-ttl-hl").length >= 2 && document.querySelectorAll("#thread-in > .hl-filter-off").length === 0, null, { timeout: 5000 });
     const titleClick = await pg2.evaluate(([g, dm]) => ({
       m: new URL(location.href).searchParams.get("mrooms"),
       off: document.querySelectorAll("#thread-in > .hl-filter-off").length,
@@ -3096,7 +3100,7 @@ try {
     }), [G, DM]);
     assert.ok(beforeTitleClick.m === G && beforeTitleClick.off > 0 && beforeTitleClick.tags === 1, "标题点击前: <member,[room]> + 过滤态: " + JSON.stringify(beforeTitleClick));
     assert.ok((titleClick.m === null || titleClick.m === "") && titleClick.off === 0 && titleClick.sel === 0, "点标题成员: 清掉 room 子集与过滤: " + JSON.stringify(titleClick));
-    assert.ok(titleClick.rooms.includes(G) && titleClick.rooms.includes(DM) && titleClick.tags === 2, "点标题成员: 只选 member 本身, 自动补全全部 rooms: " + JSON.stringify(titleClick));
+    assert.ok(titleClick.rooms.includes(G) && titleClick.rooms.includes(DM) && titleClick.tags === memberRoomCount(A), "点标题成员: 只选 member 本身, 自动补全全部 rooms: " + JSON.stringify(titleClick));
     await pg2.close();
     globalThis.__tree = undefined;
 
@@ -3468,6 +3472,8 @@ try {
     globalThis.__wizMsgs = undefined; globalThis.__extraNodes = [];
   }
 
+} finally {
+  // 收尾放在最末: 前半 / 后半用例任何一处断言失败都关浏览器与 server (之前 finally 夹在中间, 后半用例是 finally 里的普通代码, 前半的首个失败被后半的失败盖住, 还会漏关浏览器)。
   await browser.close();
   server.close();
 }
