@@ -1237,8 +1237,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci .tr .g.own.f::after { content: ''; position: absolute; left: 0; top: 50%; width: 8px; height: 1.5px; background: var(--rail) }
 /* 折叠图标住在第一行、时间左边 (有下游的行才有) */
 .ci-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin: -5px 0; align-self: center; border-radius: 7px; color: var(--mute); cursor: pointer }
-.ci .l1 .ci-fold + .ts { margin-left: 0 }
-.ci .l1 .t { flex: 1 }
+.ci .l1 .t { flex: 0 1 auto }
 .ci-fold:hover, .ci-fold:focus-visible { background: var(--paper); color: var(--ink); outline: none }
 .ci-fold i { width: 0; height: 0; border-left: 4.5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .12s }
 .ci-fold.open i { transform: rotate(90deg) }
@@ -1502,6 +1501,7 @@ button.du-pill { cursor: pointer }
 .du-wh { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--mute); cursor: pointer }
 .du-wh:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 2px }
 .du-age { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap }
+.du-born { font-variant-numeric: tabular-nums; white-space: nowrap }
 .du-t { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12.5px; line-height: 1.4; color: var(--ink); overflow-wrap: anywhere }
 .du-m { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; min-width: 0; font-size: 11px; color: var(--faint) }
 .du-who { min-width: 0; overflow-wrap: anywhere }
