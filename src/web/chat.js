@@ -3217,7 +3217,10 @@
     if (at) at.after(host); else body.appendChild(host);
     return host;
   };
-  var ipRender = function (key) {
+  // 流式刷新 (4s ipTick) 会让过程块长高 / 变矮: 不带滚动护栏的话, 贴底的用户看不到新步骤, 上滑看别处的用户被拽走
+  // (消息列 overflow-anchor:none, 浏览器不帮忙)。每次画前取一次滚动态、画完按它还原: 贴底 → 跟到底; 否则按首个可见行对齐。
+  var ipRender = function (key) { var st = scrollState(); ipRenderRaw(key); restore(st); };
+  var ipRenderRaw = function (key) {
     var o = IP.open[key], host = o && ipHost(key);
     if (!host) return;
     var html = ipHTML(IP.data[key], key);
@@ -6184,8 +6187,9 @@
   };
   var composerNote = function (mv) {
     // 当前 room 在页面上时底部那一行: 只读部署 / 没会话。null = 不画提示 (输入框, 或已登录但这里没有可说话的对象 —— 那就什么都不写, 不再写「不开放」)。
-    if (WEB.state === 'readonly') return '这里是只读视图。要在 web 里说话, 请打开本机 daemon 的 chat (在 IM 单聊里发 /chat 取凭据)。';
-    if (WEB.state === 'anon') return '<button type="button" class="web-link" data-web="login">输入凭据</button> 后可以' + (mv ? '对 ' + esc(mv) + ' 说话' : '在这个 room 里说话') + ' (在 IM 单聊里发 /chat 获取)。';
+    // 窄屏只留一行 (.wc-n-s, 常驻吃 ~100px 的是它); 完整说明 (.wc-n-l) 宽屏才画 —— 两份都在 DOM 里, 靠 CSS 的窄屏判据切, 旋转 / 缩放不用重画 (M-07)。
+    if (WEB.state === 'readonly') return '<span class="wc-n-l">这里是只读视图。要在 web 里说话, 请打开本机 daemon 的 chat (在 IM 单聊里发 /chat 取凭据)。</span><span class="wc-n-s">只读视图 · 发言请用本机 daemon 的 chat</span>';
+    if (WEB.state === 'anon') return '<button type="button" class="web-link" data-web="login">输入凭据</button><span class="wc-n-l"> 后可以' + (mv ? '对 ' + esc(mv) + ' 说话' : '在这个 room 里说话') + ' (在 IM 单聊里发 /chat 获取)。</span><span class="wc-n-s"> 后可发言 (IM 发 /chat 取)</span>';
     return null;
   };
   var webPane = function () { return !S.pane || S.pane === 'msgs'; };
