@@ -622,6 +622,7 @@
   var goNav = function (v) {
     if (!isPanel(v)) return;
     if (S.pane === v) { setPane('msgs'); return; }   // 再点一次 = 关面板
+    pushNav();   // 窄屏从列表进面板 = 压一格 'list' (系统返回 / 顶栏 ‹ 回列表, 而不是把人带出页面); 已在 detail 里 (reading) 时 pushNav 自己什么都不做
     setReading(true); setPane(v);
   };
   // 一张卡此刻「卡在谁」(服务端 shared/duty-tree.ts blockerOf 的结果): [词, 色, 说明]。列表行的状态点 / 「卡住」过滤读它。
@@ -2413,6 +2414,9 @@
     bindMonBtn(chWho);
     chActs.innerHTML = acts || '';
     var b = $('#rv-back'); if (b) b.onclick = function () { setPane('msgs'); };
+    // 统计 / 我 面板: 窄屏副标题只占一行 (CSS 省略), 点一下展开全文 / 再点收起; 不绑别的视图的副标题 (里头可能有链接)。
+    var subEl = isPanel(S.pane) ? chWho.querySelector('.rv-sub') : null;
+    if (subEl) { subEl.classList.add('pane-sub'); subEl.onclick = function () { subEl.classList.toggle('open'); }; }
     var x = $('#rv-clr'); if (x) x.onclick = function () { if (D.roomId) toggleRoom(D.roomId); };
     syncComposer();   // web 输入区的显隐跟着「画的是哪个 room」走
   };
@@ -2544,24 +2548,24 @@
           (post ? '📝' : '💬') + ' ' + esc(s.name) + '</' + tag + '>';
       }).join('') + '</div>' : '';
     var noticeEl = notice ? '<button type="button" class="gs-notice' + (noticeOpen ? ' on' : '') + '" id="gs-notice" aria-expanded="' + (noticeOpen ? 'true' : 'false') + '" title="群公告 · 点击' + (noticeOpen ? '收起' : '展开全文') + '"><span class="gs-np">📌</span><span class="gs-nt">' + esc(notice) + '</span></button>' : '';
-    // 自上而下: 成员 → 事项 (依赖) → 公告 / 绑定 (低频, 在底部)。不再画「房间」标题行。
-    var html = tabsEl + '<div class="cx-sec cx-members"><h3 class="cx-sh">成员 <b>' + D.members.length + '</b></h3><div class="gs-list">' + rows + '</div>' +
-      (orphan > 0 ? '<div class="gs-meta"><span>另有 ' + orphan + ' 条在已离开的成员名下</span></div>' : '') + '</div>' +
-      dutySectionHTML() +
     // 窄屏抽屉: 「成员 / 依赖」两个页签 (顶栏 sticky, CSS 只在窄屏显示它并按 data-gtab 收起另一段) —— 依赖不再被 N 行成员挤到屏幕下半截。
     // 缺省页签: 有开着的事就落在「依赖」, 否则「成员」; 人点过一次后按人的选择 (S.gsTab)。
     var gtab = S.gsTab || (duties.length ? 'duties' : 'members');
     var tabsEl = '<div class="gs-tabs" role="tablist" aria-label="抽屉内容">' + [['members', '成员', D.members.length], ['duties', '依赖', duties.length]].map(function (t) {
       return '<button type="button" role="tab" class="gs-tab' + (gtab === t[0] ? ' on' : '') + '" data-gstab="' + t[0] + '" aria-selected="' + (gtab === t[0]) + '">' + t[1] + ' <b>' + t[2] + '</b></button>';
     }).join('') + '</div>';
+    // 自上而下: 成员 → 事项 (依赖) → 公告 / 绑定 (低频, 在底部)。不再画「房间」标题行。
+    var html = tabsEl + '<div class="cx-sec cx-members"><h3 class="cx-sh">成员 <b>' + D.members.length + '</b></h3><div class="gs-list">' + rows + '</div>' +
+      (orphan > 0 ? '<div class="gs-meta"><span>另有 ' + orphan + ' 条在已离开的成员名下</span></div>' : '') + '</div>' +
+      dutySectionHTML() +
       ((noticeEl || srcEl) ? '<div class="cx-sec cx-foot">' + noticeEl + srcEl + '</div>' : '');
+    gbody.setAttribute('data-gtab', gtab);
     if (putBody('room', html)) {
+      gside.querySelectorAll('[data-gstab]').forEach(function (b) { b.onclick = function () { S.gsTab = b.getAttribute('data-gstab'); renderGraphSide(); gbody.scrollTop = 0; }; });
       gside.querySelectorAll('[data-node]').forEach(function (el) {
         el.onclick = function () {
           setGsSheet(false, 'nav');
-    gbody.setAttribute('data-gtab', gtab);
           var nid = el.getAttribute('data-node');
-      gside.querySelectorAll('[data-gstab]').forEach(function (b) { b.onclick = function () { S.gsTab = b.getAttribute('data-gstab'); renderGraphSide(); gbody.scrollTop = 0; }; });
           // room 里点成员: 按「只有 member」打开该成员的全量记录 (离开 room, 不再带来源 room; 视图自动补全其全部 rooms 高亮)。
           if (D.roomId && el.closest && el.closest('.gs-mem')) { openMember(nid); return; }
           goRole(nid);
@@ -2649,16 +2653,16 @@
     nodes.forEach(function (n) { byId[n.id] = n; kids[n.id] = []; });
     // 根 / 兄弟的顺序 = g.nodes 的数组顺序 (服务端 dutyGraphOf 已排好: 新的在上), 这里不再排。
     nodes.forEach(function (n) { if (n.parent && byId[n.parent]) kids[n.parent].push(n); else roots.push(n); });
-    // 前置: 已经是它的子卡的不再重复列
-    (g.after || []).forEach(function (e) {
-      var a = byId[e.from], b = byId[e.to];
-      if (a && b && b.parent !== a.id) (pre[a.id] = pre[a.id] || []).push(b);
     // 窄屏一屏只装得下几张卡: 子树里有「我」持有的账的根排前面 (分区, 各自保持服务端顺序); 成员面板 (self) 里全是它自己的账, 不动。
     var cur = narrow() && !opt.self ? curMember() : null;
     if (cur) {
       var hasMine = function (n, depth) { return !!n && depth < 20 && ((!n.ghost && !!n.holderWho && cur(n.holderWho)) || (kids[n.id] || []).some(function (c) { return hasMine(c, depth + 1); })); };
       roots = roots.filter(function (r) { return hasMine(r, 0); }).concat(roots.filter(function (r) { return !hasMine(r, 0); }));
     }
+    // 前置: 已经是它的子卡的不再重复列
+    (g.after || []).forEach(function (e) {
+      var a = byId[e.from], b = byId[e.to];
+      if (a && b && b.parent !== a.id) (pre[a.id] = pre[a.id] || []).push(b);
     });
     var seg = '<span class="dag-seg" role="group" aria-label="筛选">' + [['all', '全部', all.length], ['open', '进行中', open.length]].map(function (f) {
       return '<button type="button" class="' + (S.dagF === f[0] ? 'on' : '') + '" data-dagf="' + f[0] + '" aria-pressed="' + (S.dagF === f[0]) + '">' + f[1] + ' <b>' + f[2] + '</b></button>';
@@ -4433,7 +4437,7 @@
     if (!d) return LOADING_HTML;
     if (d.available === false) return '<div class="rv-note">这个部署读不到统计 (没有统计目录, 或它不属于这张票据对应的 daemon)。</div>';
     var win = '<div class="bd-bar"><span class="bd-seg">' + ST_WINS.map(function (w) { return '<button data-st-win="' + w[0] + '"' + (ST.win === w[0] ? ' class="on"' : '') + '>' + w[1] + '</button>'; }).join('') + '</span>' +
-      '<span class="st-sub">每格 ' + (d.step >= 3600000 ? d.step / 3600000 + ' 小时' : d.step / 60000 + ' 分钟') + ' · 同一时间轴, 鼠标移上去三张图联动 · 耗时 = 上一条 user 行 → 该次调用最后一行 (含排队 / thinking), tok/s 只算输出 ≥ 300 tok 的调用 (短调用耗时全在排队 / 首字)</span></div>';
+      '<span class="st-sub">每格 ' + (d.step >= 3600000 ? d.step / 3600000 + ' 小时' : d.step / 60000 + ' 分钟') + ' · 同一时间轴, 鼠标移上去 / 手指点按拖动, 三张图联动 · 耗时 = 上一条 user 行 → 该次调用最后一行 (含排队 / thinking), tok/s 只算输出 ≥ 300 tok 的调用 (短调用耗时全在排队 / 首字)</span></div>';
     if (!d.models.length) return win + '<div class="bd-none">这段时间没有调用记录 (统计日志从部署起才有, 更早的要跑 <code>cli/stats-backfill.ts</code> 回填)。</div>';
     var table = '<div class="st-tblw"><table class="st-tbl"><thead><tr><th>模型</th><th>调用</th><th>输出 tok</th><th>总 tok (含缓存)</th><th>缓存命中</th><th>耗时 p50</th><th>p90</th><th>tok/s p50</th><th>p10</th></tr></thead><tbody>' + stRows(d) + '</tbody></table></div>';
     var mins = d.step / 60000, per = function (v) { return v == null ? null : v / mins; };
@@ -4526,12 +4530,24 @@
       });
       statsEl.querySelectorAll('[data-ro]').forEach(function (ro) { var id = ro.getAttribute('data-ro'), f = ST.ro[id], i = idx[id]; ro.textContent = i >= 0 && f ? f(i) : ""; ro.title = ro.textContent; });
     };
+    // pointer 事件 (鼠标 + 触摸 + 笔共用一条路): 鼠标 = 悬停跟随、移开收起; 触摸 = 点按 / 按住横拖读数, 抬手后十字线留着让人读, 点图外或换一张图再收 (CSS touch-action:pan-y 让竖向滑动照常滚页)。
+    var at = function (c, e) {
+      var r = c.getBoundingClientRect(), l = +c.getAttribute('data-l'), pw = +c.getAttribute('data-pw');
+      show((e.clientX - r.left - l) / pw);
+    };
     charts.forEach(function (c) {
-      c.onmousemove = function (e) {
-        var r = c.getBoundingClientRect(), l = +c.getAttribute('data-l'), pw = +c.getAttribute('data-pw');
-        show((e.clientX - r.left - l) / pw);
-      };
-      c.onmouseleave = function () { show(-1); };
+      c.onpointerdown = function (e) { if (e.pointerType !== 'mouse') at(c, e); };
+      c.onpointermove = function (e) { if (e.pointerType === 'mouse' || e.buttons) at(c, e); };
+      c.onpointerleave = function (e) { if (e.pointerType === 'mouse') show(-1); };
+    });
+    statsEl.onpointerdown = function (e) { if (e.pointerType !== 'mouse' && !(e.target.closest && e.target.closest('.st-chart'))) show(-1); };
+    tblFades(statsEl);
+  };
+  // 宽表横向滚动的右缘提示: 右边还有内容 → .more (CSS 渐隐), 滚到底去掉; 统计 / 我 两个面板共用。
+  var tblFades = function (root) {
+    root.querySelectorAll('.st-tblw').forEach(function (w) {
+      var sync = function () { w.classList.toggle('more', w.scrollWidth > w.clientWidth + 1 && w.scrollLeft + w.clientWidth < w.scrollWidth - 1); };
+      w.onscroll = sync; sync();
     });
   };
   var paintStats = function () {
@@ -4558,7 +4574,7 @@
     }).catch(function () { ST.loading = false; ST.at = Date.now(); ST.err = '统计取不到 (网络)'; paintStats(); });
   };
   var renderStatsPane = function () {
-    header('<span class="rv-lb">📈</span> 统计', '模型用量 · 延迟 · 并行 (来自 daemon 的统计事件日志)', '<button class="rv-act" id="rv-back">‹ 对话</button>');
+    header('<span class="rv-lb">📈</span> 统计', '模型用量 · 延迟 · 并行 (来自 daemon 的统计事件日志)', '<button class="rv-act pane-back" id="rv-back">‹ 对话</button>');
     rolebar();
     renderGraphSide();
     renderUsage();
@@ -4663,6 +4679,7 @@
     var top = meEl.scrollTop;
     meEl.innerHTML = html;
     meEl.scrollTop = top;
+    tblFades(meEl);
     var more = meEl.querySelector('[data-me-more]');
     if (more) more.onclick = function () { ME.all = true; meEl._html = ''; paintMe(); };
     meEl.querySelectorAll('.me-row').forEach(function (el) {
@@ -4681,7 +4698,7 @@
     }).catch(function () { ME.loading = false; ME.at = Date.now(); ME.err = '我的画像取不到 (网络)'; paintMe(); });
   };
   var renderMePane = function () {
-    header('<span class="rv-lb">🙋</span> 我', '我的分身学到了什么 · 预测得准不准 (只有你本人看得到)', '<button class="rv-act" id="rv-back">‹ 对话</button>');
+    header('<span class="rv-lb">🙋</span> 我', '我的分身学到了什么 · 预测得准不准 (只有你本人看得到)', '<button class="rv-act pane-back" id="rv-back">‹ 对话</button>');
     rolebar();
     renderGraphSide();
     renderUsage();
