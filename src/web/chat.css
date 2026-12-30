@@ -71,7 +71,7 @@ button { font: inherit; color: inherit }
 /* ── 侧栏: 我 + 会话 ─────────────────────────────────────────────── */
 .side {
   /* 宽屏按页宽放大, 窄时不低于 332px; 关系图默认 40%, 列表 25% (chat.js 的拖拽条按视角各记一个宽度, 盖过这里)。 */
-  position: relative; width: max(332px, 40vw); flex: none; background: var(--card); border-right: 1px solid var(--line);
+  position: relative; width: max(332px, 40vw); flex: none; background: var(--card); border-right: 1px solid var(--hl-side, var(--line));
   display: flex; flex-direction: column; min-height: 0;
 }
 
@@ -1839,7 +1839,8 @@ button.du-pill { cursor: pointer }
 /* 过滤动效: 保留左侧色条, 高亮块底色在选中/取消时渐隐/渐显; reduced-motion 直接到位不做过渡 */
 /* 底色曲线按选/取消区分: 取消选中 (恢复) 用前快后慢 ease-out; 选中 (渐隐到透明) 在 .hl-selected 里改回前慢后快 ease-in */
 .rv-msg.room-hl, .rv-msg.wb.room-hl, .rv-tproc.room-hl, .rv-sys.room-hl { transition: background-color .24s cubic-bezier(.2,.7,.2,1), opacity .18s ease }
-.rv-msg.room-hl.hl-selected, .rv-msg.wb.room-hl.hl-selected, .rv-tproc.room-hl.hl-selected, .rv-sys.room-hl.hl-selected { background-color: transparent; transition-timing-function: cubic-bezier(.6,0,.9,.4), ease }
+.rv-msg.room-hl.hl-selected, .rv-msg.wb.room-hl.hl-selected, .rv-tproc.room-hl.hl-selected, .rv-sys.room-hl.hl-selected { background-color: transparent; box-shadow: none; transition-timing-function: cubic-bezier(.6,0,.9,.4), ease }
+/* 选中某 room: 左侧竖 bar 去掉, 改由 PC 下 detail 列左分界线 (--hl-side, 由 JS 按选中 room 的颜色设到 .side 上) 显示该 room 的 bar 色 */
 @media (prefers-reduced-motion: reduce) {
   .rv-msg.room-hl, .rv-msg.wb.room-hl, .rv-tproc.room-hl, .rv-sys.room-hl { transition: none }
 }

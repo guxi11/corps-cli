@@ -1947,7 +1947,7 @@
     if (D.roomId) S.roomGen = (S.roomGen || 0) + 1;   // 在路上的 room 刷新作废; 旧视图 / 右栏先留着, 等新回包到了再换
     var froms = fromRoom ? (Object.prototype.toString.call(fromRoom) === '[object Array]' ? fromRoom : [fromRoom]) : [];
     S.memberRoom = froms.length ? Object.assign({ role: target, rooms: froms }, roomLabels && Object.keys(roomLabels).length ? { labels: roomLabels } : {}) : null;
-    S.hlSel = '';
+    S.hlSel = ''; syncHLSideBar('');
     adoptRole(target);
     // 不调 showSwitching(): 不清空正文 (先不要白屏)。有本地缓存就由 loadWizard 立刻画出来, 没有就压淡旧视图等回包。
     var q = loadWizard(target);
@@ -1961,7 +1961,7 @@
     if (D.mode === 'wizard' && !D.roomId && isRoleId(target)) {
       if (!S.memberRoom && !S.hlSel) { setReading(true); return; }
       pushNav(); setReading(true);
-      S.memberRoom = null; S.hlSel = '';
+      S.memberRoom = null; S.hlSel = ''; syncHLSideBar('');
       syncUrl(); paintMemberHL(); refreshDetailTitle();
       return;
     }
@@ -2409,6 +2409,12 @@
   var HL_PALETTE = ['255, 196, 0', '64, 158, 255', '52, 199, 89', '175, 82, 222', '255, 120, 0', '255, 80, 140', '0, 188, 212', '244, 67, 54', '139, 195, 74', '121, 85, 255', '0, 150, 136', '161, 136, 127'];
   var HL_COLORS = HL_PALETTE.length;
   var hlRgb = function (idx) { return HL_PALETTE[((idx % HL_COLORS) + HL_COLORS) % HL_COLORS]; };
+  // 选中某 room 时把 detail 列左分界线 (.side 的 border-right) 染成该 room 的 bar 色; 传空串恢复默认 var(--line)
+  var syncHLSideBar = function (rgb) {
+    if (!sideEl) return;
+    if (rgb) sideEl.style.setProperty('--hl-side', rgb);
+    else sideEl.style.removeProperty('--hl-side');
+  };
   // 系统消息 (author.kind=system/daemon, by-sys 那类 / 系统通知行): 算「历史包含几个 room」时不算,
   // 免得多出一条系统提醒就把成员判成跨 room 或引入假 room。
   var hlSysAuthor = function (m) { return !!(m && m.author && (m.author.kind === 'system' || m.author.kind === 'daemon')); };
@@ -2615,6 +2621,8 @@
     var rooms = memberHLRooms(), map = {};
     if (rooms) rooms.forEach(function (r, i) { map[canonRoom(r.roomId)] = i; });
     var sel = hlSelectedRoom(rooms ? { rooms: rooms } : null);
+    var selIdx = sel && map[sel] !== undefined ? map[sel] : -1;
+    syncHLSideBar(selIdx >= 0 ? 'rgb(' + hlRgb(selIdx) + ')' : '');
     if (!sel && inner && inner.style && (inner.style.paddingTop || inner.style.paddingBottom)) { inner.style.paddingTop = ''; inner.style.paddingBottom = ''; }
     var kids = (inner && inner.children) || [], info = [];
     for (var i = 0; i < kids.length; i++) {
@@ -5013,7 +5021,7 @@
   var loadRoom = function (id, limit, instant, poll, jumpId) {
     id = canonRoom(id);
     // room = 选中态, role 不动 (名片 / 宪章属于 role); 名片没跟上这个 role 就补取一次。
-    if (!poll) { D.mode = 'room'; D.roomId = id; D.mode0 = 'room'; S.memberRoom = null; S.hlSel = ''; resetPane(); syncUrl(); if (D.cardRole !== D.role) loadCard(); }
+    if (!poll) { D.mode = 'room'; D.roomId = id; D.mode0 = 'room'; S.memberRoom = null; S.hlSel = ''; syncHLSideBar(''); resetPane(); syncUrl(); if (D.cardRole !== D.role) loadCard(); }
     // 后发先至: 定时刷新的那一发晚于点开 / 搜索跳转回来时, 丢掉它 (不然会把视图拽回旧 room / 拽回底部)。
     var gen = poll ? S.roomGen : (S.roomGen = (S.roomGen || 0) + 1);
     // 轮询 (4s 定时 + 发话后的 1s 加密) 不叠发: 同一 room 上一发还在路上就复用它 —— 服务端慢的时候叠发只会把它压得更慢。
@@ -5233,7 +5241,7 @@
   var goRoom = function (id, limit, jumpId) { id = canonRoom(id); pushNav(); setReading(true); markSeen(id); var p = loadRoom(id, limit, true, false, jumpId); if (S.view === 'graph' && S.gdom) renderGraph(); return p; };
   // 清选中: 看当前 role 在所有 room 的记录。列表高亮 / 图的 on·sel 立即同步, detail 等 wizard 回包再换。
   var clearRoom = function () {
-    S.memberRoom = null; S.hlSel = '';
+    S.memberRoom = null; S.hlSel = ''; syncHLSideBar('');
     if (!D.roomId) return Promise.resolve(false);
     S.roomGen = (S.roomGen || 0) + 1;   // 在路上的 room 刷新作废
     // 只清壳里的内容, 不动壳本身 (gside.innerHTML='' 会把 #cx-head / #cx-body 一并删掉, 之后 ghead / gbody 引用的就是游离节点)。
@@ -5249,8 +5257,8 @@
   };
   // 换视角: 新 role 还是选中 room 的成员 → 选中保留, 用新 role 重画这个 room (「我」换人); 否则清选中, 看它的全部记录。
   var goRole = function (target, keepScroll) {
-    if (!target) { S.memberRoom = null; S.hlSel = ''; return loadWizard('', keepScroll); }
-    if (S.memberRoom && S.memberRoom.role !== target) { S.memberRoom = null; S.hlSel = ''; }
+    if (!target) { S.memberRoom = null; S.hlSel = ''; syncHLSideBar(''); return loadWizard('', keepScroll); }
+    if (S.memberRoom && S.memberRoom.role !== target) { S.memberRoom = null; S.hlSel = ''; syncHLSideBar(''); }
     pushNav(); setReading(true);
     var room = D.roomId, keep = !!room && isMemberOf(room, target);
     adoptRole(target);
@@ -6842,7 +6850,7 @@
       if (/^(dm|adhoc):/.test(role)) { room = role; hasRoom = true; role = ''; }
       if (!TOKEN) {   // 没有票据取不到名片: 照旧按 URL 直开
         if (room) return goRoom(room);
-        if (role) { if (MROOMS.length) { S.memberRoom = { role: role, rooms: MROOMS }; S.hlSel = ''; } return goRole(role); }
+        if (role) { if (MROOMS.length) { S.memberRoom = { role: role, rooms: MROOMS }; S.hlSel = ''; syncHLSideBar(''); } return goRole(role); }
         return showFirstRoom();
       }
       return api('api/wizard', { role: role, card: '1' }).then(function (c) {
@@ -6853,7 +6861,7 @@
         D.role = pick;
         if (pick === c.role.id) applyCard(c);
         if (room) return goRoom(room);
-        if (MROOMS.length) { S.memberRoom = { role: pick, rooms: MROOMS }; S.hlSel = ''; }
+        if (MROOMS.length) { S.memberRoom = { role: pick, rooms: MROOMS }; S.hlSel = ''; syncHLSideBar(''); }
         return goRole(pick);
       }).catch(function () { return showFirstRoom(); });
     });
