@@ -2403,7 +2403,15 @@
   };
   var bindRoomEdit = function (root) {
     var eb = root && root.querySelector('#rv-ttl-edit'), hint = $('#rv-ttl-hint');
-    if (!eb || !hint) return;
+    if (!eb) return;
+    // 说明框缺了就现补: 成员视图的改名对象 (selItemRoom) 要等列表 tree 回包才有, 首次画头时没有 icon 也就没插说明框, 回包后 refreshDetailTitle 只补 icon ——
+    // 以前这里 `!hint` 直接 return, icon 在却没绑 handler, 点了没反应。
+    if (!hint) {
+      var tr = root.querySelector('.rv-trow');
+      if (!tr) return;
+      tr.insertAdjacentHTML('afterend', '<div class="rv-ttl-hint" id="rv-ttl-hint" hidden></div>');
+      hint = $('#rv-ttl-hint');
+    }
     eb.onclick = function (ev) {
       ev.stopPropagation(); hint.hidden = !hint.hidden; eb.classList.toggle('on', !hint.hidden);
       if (hint.hidden) return;
@@ -4315,9 +4323,6 @@
     var label = roomTitle(r);
     // 顶栏 = room 标题 (选中列表条目时用它的 summary, 不带成员前缀; 没有选中条目时回落 room 名) + 副行 (成员头像叠放 · 人数 · 进行中 N · 传输徽标)。
     header(detailTitle(esc(label), true), roomSub(roomById(D.roomId) || r), membersBtn(), false, '');
-    var tr = chWho.querySelector('.rv-trow');
-    if (tr) tr.insertAdjacentHTML('afterend', '<div class="rv-ttl-hint" id="rv-ttl-hint" hidden></div>');
-    bindRoomEdit(chWho);
     var gso = $('#gs-open'); if (gso) gso.onclick = function () { setGsSheet(!S.gsSheet); };
     rolebar();
     renderUsage();
@@ -4404,9 +4409,6 @@
     roomCache[id] = r;
   };
   // 服务端一页只回最近的 limit 条: 新消息进来会把最老的几条挤出窗口。轮询时把上一份里被挤掉的
-    var tr2 = chWho.querySelector('.rv-trow');
-    if (tr2 && !plan && renameRoomId()) tr2.insertAdjacentHTML('afterend', '<div class="rv-ttl-hint" id="rv-ttl-hint" hidden></div>');
-    bindRoomEdit(chWho);
   // 头部接回前面 (像 wizard 时间轴那样只增不减), 否则 scrollTop 写回去了、正在看的内容却整体上移。
   // 新旧窗口没有交集 (一次进来 ≥ limit 条, 如页面隐藏很久后恢复) 就不接: 中间缺一段不如整页换掉。
   var ROOM_KEEP_MAX = 500;
