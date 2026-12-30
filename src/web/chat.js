@@ -1994,7 +1994,7 @@
       if (toMemberOnly && role) {
         if (ev.stopPropagation) ev.stopPropagation();   // 成员元素只选 member itself, 不触发整行 <member,[room]> 跳转
         var alreadyMember = D.mode === 'wizard' && !D.roomId && D.role === role && !S.memberRoom && !S.hlSel;
-        if (alreadyMember) { if (appEl && !appEl.classList.contains('reading')) setReading(true); return; }
+        if (alreadyMember) { if (appEl && !appEl.classList.contains('reading')) { pushNav(); setReading(true); } return; }
         S.tbBackOff = true; syncTbBack();
         S.selKey = k;
         var moIds = (e.getAttribute('data-rooms') || e.getAttribute('data-room') || '').split(/\s+/).filter(Boolean);
@@ -2008,7 +2008,7 @@
       var alreadyCombo = D.mode === 'wizard' && !D.roomId && D.role === role && !!mr && mr.role === role &&
         (mr.rooms || []).length === 1 && canonRoom(mr.rooms[0]) === rid;
       var alreadyRoom = D.mode === 'room' && canonRoom(D.roomId || '') === rid;
-      if ((toRoom && alreadyRoom) || (!toRoom && alreadyCombo)) { if (appEl && !appEl.classList.contains('reading')) setReading(true); return; }
+      if ((toRoom && alreadyRoom) || (!toRoom && alreadyCombo)) { if (appEl && !appEl.classList.contains('reading')) { pushNav(); setReading(true); } return; }
       S.tbBackOff = true; syncTbBack();
       S.selKey = k;
       // 点这一行 = 查看者已看: 把该行涉及的 room (含收起时并进来的下游) 都标已读, 并立即重画让角标当场消失。

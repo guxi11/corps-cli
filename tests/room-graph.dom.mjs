@@ -377,7 +377,7 @@ try {
   assert.match(by("bob").due, /^进行中\s*1$/, "P4a: 成员行的 pill 读 duty 状态表 (进行中 N), 不再是「待交代」: " + by("bob").due); assert.equal(by("alice").due, "");
   assert.ok(!/房间/.test(gs.head), "房间模式不再画「房间」标题行: " + gs.head); assert.equal(gs.headTip, "", "不再有标题行 tooltip");
   const secs = await page.evaluate(() => [...document.querySelectorAll("#gside .cx-sh")].map((h) => h.textContent.replace(/\s+/g, " ").trim()));
-  assert.deepEqual(secs.slice(0, 2), ["依赖未完成 1全部 1", "成员 3"], "P4a: 依赖树 (同成员名片那一棵) 在成员段之上, 筛选带件数: " + JSON.stringify(secs));
+  assert.deepEqual(secs.slice(0, 2), ["成员 3", "依赖全部 1进行中 1"], "成员段在依赖树 (同成员名片那一棵) 之上 (594095cb), 依赖筛选 = 全部 / 进行中 带件数 (6dad1435): " + JSON.stringify(secs));
   assert.ok(gs.noMeta, "没有离开成员的 duty 时不另起 meta 行"); assert.ok(gs.noNotice, "没有群公告就不显示");
   assert.equal(gs.openBtn, "none", "宽屏不显示「成员」抽屉入口");
   const card0 = await page.evaluate(() => { const c = document.querySelector('#gside .du-card[data-du-card="aa000001.3"]'); return c ? { t: c.querySelector(".du-t").textContent, who: c.querySelector(".du-hd").textContent.replace(/\s+/g, " "), w: c.querySelector(".du-w").textContent, st: c.querySelector(".du-pill").getAttribute("data-du") } : null; });
@@ -885,8 +885,8 @@ try {
   assert.equal(await vis("#tb-back"), false, "点 chat item 的 member 进 detail: 返回键去掉");
   await page.goBack();
   await page.waitForFunction(() => !document.querySelector("#app").classList.contains("reading"), null, { timeout: 5000 });
-  await page.waitForSelector(".rv-list .ci .nm", { timeout: 5000 });
-  await page.click(".rv-list .ci .nm");   // 点话题 (room 入口)
+  await page.waitForSelector('.rv-list .ci[data-room="' + G + '"] .nm', { timeout: 5000 });
+  await page.click('.rv-list .ci[data-room="' + G + '"] .nm');   // 点话题 (room 入口); 指名 G: 列表按最近消息排, 第一行是后补进来的 user:U1
   await page.waitForSelector(".rv-msg", { timeout: 5000 });
   await ttlIs("群G");
   assert.equal(await vis("#tb-back"), false, "点 chat item 的 room 进 detail: 返回键去掉");
@@ -1038,9 +1038,14 @@ try {
     globalThis.__roomOnly = { members: [{ id: "U2", kind: "human", name: "李四", label: "李四", via: "inbound", ord: 1, since: 1, host: false }, { id: "U1", kind: "human", name: "张三", label: "张三", via: "inbound", ord: 2, since: 2, host: false }],
       msgs: [{ id: "hh000001.1", seq: 1, at: T0 + 1000, room: HR, roomLabel: "人群", author: who("human", "U2"), authorName: "李四", ord: 1, speak: "human", kind: "say", text: "有人吗", origin: "inbound" },
         { id: "hh000001.2", seq: 2, at: T0 + 2000, room: HR, roomLabel: "人群", author: who("human", "U1"), authorName: "张三", ord: 2, speak: "human", kind: "say", text: "在", origin: "inbound" }] };
-    r = await probe("/role?id=t-ticket&role=" + enc2("human:U2") + "&room=" + enc2(HR));
+    //    D.role 不是本 room 的成员 (人 / 别处的 wizard): 没有 wizard 可退, 才是真的无主体 → 旧布局
+    r = await probe("/role?id=t-ticket&role=" + enc2("human:U9") + "&room=" + enc2(HR));
     assert.deepEqual(r.me, ["hh000001.2"], "纯人 room 无主体: 保持旧布局, 登录人靠右: " + JSON.stringify(r));
     assert.ok(Math.abs(r.right - r.left) <= 2, "纯人 room 输入区不靠左 (整宽): " + JSON.stringify(r));
+    //    D.role 是本 room 的人类成员: 页面级 current member 含人 (6745c140), 靠右的是 ta 自己 (李四); 登录人成了 ta 视角里的来客 → 输入区靠左 (同 wizard 主体)
+    r = await probe("/role?id=t-ticket&role=" + enc2("human:U2") + "&room=" + enc2(HR));
+    assert.deepEqual(r.me, ["hh000001.1"], "D.role=人类成员 U2: 以 ta 为 current member, ta 的话靠右: " + JSON.stringify(r));
+    assert.ok(r.right > r.left + 50, "有 current member (含人): 输入区靠左: " + JSON.stringify(r));
     globalThis.__roomOnly = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined;
   }
 
@@ -1052,8 +1057,9 @@ try {
       const pg = await browser.newPage({ viewport: vp });
       await pg.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
       await pg.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
-      await pg.waitForSelector(".web-sess .web-avatar", { state: "visible", timeout: 5000 });
+      // 账号头像两处都有节点 (侧栏顶行 / detail 顶栏, 随宽度只露一处, 8d8d2d43 起): 等的是当前宽度该露的那处, 不是 DOM 里的第一个。
       const slotSel = vp.width > 760 ? ".web-sess.in-side" : ".web-sess.in-head";
+      await pg.waitForSelector(slotSel + " .web-avatar", { state: "visible", timeout: 5000 });
       const st = () => pg.evaluate((sel) => {
         const sl = document.querySelector(sel), b = sl.querySelector(".web-avatar"), pop = sl.querySelector(".web-pop");
         const r = pop.hidden ? null : pop.getBoundingClientRect(), br = b.getBoundingClientRect(), box = sl.parentElement.getBoundingClientRect();
@@ -1201,6 +1207,7 @@ try {
     globalThis.__webMe = { id: "U1", name: "张三", transport: "web" }; globalThis.__webRooms = [G];
     const pm = await browser.newPage({ viewport: { width: 390, height: 844 } });
     await pm.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=", { waitUntil: "load" });
+    await pm.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });   // 夹具外壳不带 chat.css: 几何 / 遮挡断言要贴真样式才有意义
     await pm.waitForFunction(() => document.querySelector(".wc-form") && !document.querySelector(".wc-form").hidden, null, { timeout: 5000 });
     const vis = await pm.evaluate(() => {
       const r = document.querySelector("#web-composer").getBoundingClientRect(), ta = document.querySelector("#web-composer textarea").getBoundingClientRect();
@@ -1702,10 +1709,15 @@ try {
     await pg.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
     // ① 依赖树 (与成员名片同一个 dagHTML) 在成员段之上; 根按时间、子件缩进在父卡下; 状态词来自状态表。
     const secs = await pg.evaluate(() => [...document.querySelectorAll("#gside .cx-sec")].map((x) => (x.querySelector(".cx-sh") || {}).textContent.replace(/\s+/g, " ").trim()));
-    assert.deepEqual(secs.slice(0, 2), ["依赖未完成 4全部 6", "成员 3"], "依赖树在成员段之上, 筛选带件数 (未完成 4 / 全部 6): " + JSON.stringify(secs));
+    assert.deepEqual(secs.slice(0, 2), ["成员 3", "依赖全部 6进行中 4"], "成员段在依赖树之上 (594095cb), 筛选 = 全部 / 进行中 带件数 (6dad1435; 全部 6 / 进行中 4): " + JSON.stringify(secs));
     assert.equal(await pg.evaluate(() => document.querySelectorAll("#gside section").length), 0, "右栏不用 <section>: 页面共用样式给 section 白底 + 边框 (detail-render), 会把每段框成一张卡");
     assert.equal(await pg.evaluate(() => document.querySelectorAll("#gside .du-list").length), 0, "没有第二套平铺卡 (du-list): room 模式与成员模式同一棵树");
-    const order = await pg.evaluate(() => [...document.querySelectorAll("#cx-duties .du-card")].map((c) => [c.getAttribute("data-du-card"), c.querySelector(".du-pill").getAttribute("data-du"), c.querySelector(".du-w").textContent, !!c.closest(".dg-k")]));
+    const orderOf = () => pg.evaluate(() => [...document.querySelectorAll("#cx-duties .du-card")].map((c) => [c.getAttribute("data-du-card"), c.querySelector(".du-pill").getAttribute("data-du"), c.querySelector(".du-w").textContent, !!c.closest(".dg-k")]));
+    // 6dad1435 起依赖图默认「全部」(已交代 / 无需答复的也在, 按服务端数组位置插入); 切「进行中」才只剩未完成的。
+    assert.deepEqual(await orderOf(), [["aa000001.7", "wait", "等你", false], ["aa000001.3", "doing", "进行中", false], ["aa000001.3", "ok", "已交代", false], ["aa000001.1", "passed", "无需答复", false], ["aa000001.8", "late", "逾期", false], ["aa000001.9", "doing", "进行中", true]],
+      "默认「全部」: 六张卡, 根新的在上, .9 缩进在 .8 下: " + JSON.stringify(await orderOf()));
+    await pg.click('#cx-duties [data-dagf="open"]');
+    const order = await orderOf();
     assert.deepEqual(order, [["aa000001.7", "wait", "等你", false], ["aa000001.3", "doing", "进行中", false], ["aa000001.8", "late", "逾期", false], ["aa000001.9", "doing", "进行中", true]],
       "未完成: 根新的在上 (.7 → .3 → .8), .9 缩进在 .8 下; 逾期只认服务端 late: " + JSON.stringify(order));
     assert.equal(await pg.evaluate(() => document.querySelectorAll("#cx-duties .dg-i.ctx").length), 1, "室外上下文 (ctx) 画淡: 一张");
@@ -1713,26 +1725,30 @@ try {
     const rgStyle = await pg.evaluate(() => {
       const card = (id) => document.querySelector('#cx-duties .du-card[data-du-card="' + id + '"]');
       const wh = card("aa000001.7").querySelector(".du-wh");
-      return { focusBg: getComputedStyle(card("aa000001.7")).backgroundColor, ctxBg: getComputedStyle(card("aa000001.3")).backgroundColor, whTag: wh && wh.tagName, whNode: !!(wh && wh.getAttribute("data-node")) };
+      return { focusBg: getComputedStyle(card("aa000001.7")).backgroundColor, ctxBg: getComputedStyle(card("aa000001.3")).backgroundColor, ctxT: getComputedStyle(card("aa000001.3").querySelector(".du-t")).color, focusT: getComputedStyle(card("aa000001.7").querySelector(".du-t")).color, whTag: wh && wh.tagName, whNode: !!(wh && wh.getAttribute("data-node")) };
     });
     assert.equal(rgStyle.focusBg, "rgb(255, 255, 255)", "focus 项白底 (不要绿底): " + JSON.stringify(rgStyle));
-    assert.equal(rgStyle.ctxBg, "rgb(247, 248, 250)", "ctx 仍浅灰底: " + JSON.stringify(rgStyle));
+    // 3643ec4b: 灰底只给已完成的卡 (下面 doneBgs 断言); 进行中的 ctx 卡不再灰底, 只用淡色标题区分
+    assert.equal(rgStyle.ctxBg, "rgb(255, 255, 255)", "进行中的 ctx 卡白底 (灰底只留给已完成): " + JSON.stringify(rgStyle));
+    assert.notEqual(rgStyle.ctxT, rgStyle.focusT, "ctx 卡靠淡色标题区分于 focus 卡: " + JSON.stringify(rgStyle));
     assert.ok(rgStyle.whTag === "BUTTON" && rgStyle.whNode, "room 模式依赖图的 member 名仍可点击: " + JSON.stringify(rgStyle));
     // ② 点卡 = 消息流滚到那条 ask 并高亮; 切到「全部」后已关的出现, 带「交代」跳到关账行。
     await pg.click('#cx-duties .du-card[data-du-card="aa000001.3"] .du-main');
     await pg.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.3"].hit'), null, { timeout: 5000 });
-    assert.equal(await pg.evaluate(() => document.querySelectorAll('#cx-duties .du-pill[data-du="ok"], #cx-duties .du-pill[data-du="passed"]').length), 0, "已交代默认不画 (筛选 = 未完成)");
+    assert.equal(await pg.evaluate(() => document.querySelectorAll('#cx-duties .du-pill[data-du="ok"], #cx-duties .du-pill[data-du="passed"]').length), 0, "筛选「进行中」时已交代不画");
     await pg.click('#cx-duties [data-dagf="all"]');
     // ②c 排序只在服务端 (dutyGraphOf): 「全部」筛选下根仍新的在上 (已关的按它们在数组里的位置插入), 缩进不变 (.9 仍在 .8 下)。
     const allRoots = await pg.evaluate(() => [...document.querySelectorAll("#cx-duties .dg > .dg-i > .du-card")].map((c) => c.getAttribute("data-du-card")));
     assert.deepEqual(allRoots, ["aa000001.7", "aa000001.3", "aa000001.3", "aa000001.1", "aa000001.8"], "全部: 根新的在上: " + JSON.stringify(allRoots));
     assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll("#cx-duties .dg-k > .dg-i > .du-card")].map((c) => c.getAttribute("data-du-card"))), ["aa000001.9"], "缩进不变: .9 仍在 .8 的 dg-k 下");
-    const doneBgs = await pg.evaluate(() => ["k-ok", "k-pass"].map((k) => getComputedStyle(document.querySelector('#cx-duties .du-card[data-du-card="' + k + '"]')).backgroundColor));
-    assert.deepEqual(doneBgs, ["rgb(247, 248, 250)", "rgb(247, 248, 250)"], "已完成的 duty: 浅灰底 (--paper): " + JSON.stringify(doneBgs));
+    // data-du-card 是消息 id (k-ok 与进行中的那张同挂 aa000001.3, 不能按它选): 按状态类取已交代 / 无需答复两张
+    const doneBgs = await pg.evaluate(() => ["st-ok", "st-passed"].map((k) => getComputedStyle(document.querySelector("#cx-duties .du-card." + k)).backgroundColor));
+    assert.deepEqual(doneBgs, ["rgb(248, 248, 248)", "rgb(248, 248, 248)"], "已完成的 duty: 浅灰底 (--paper, 304dab91 起中性灰 #f8f8f8): " + JSON.stringify(doneBgs));
     const passedCard = await pg.evaluate(() => { const p = document.querySelector('#cx-duties .du-pill[data-du="passed"]'); return p ? { w: p.querySelector(".du-w").textContent, col: getComputedStyle(p).color, ok: getComputedStyle(document.querySelector('#cx-duties .du-pill[data-du="ok"]')).color } : null; });
     assert.ok(passedCard && passedCard.w === "无需答复" && passedCard.col !== passedCard.ok, "passed 单列: 词「无需答复」, 颜色与已交代不同 (灰): " + JSON.stringify(passedCard));
-    await pg.click('#cx-duties .du-go[data-jump-msg="aa000001.4"]');
-    await pg.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.4"].hit'), null, { timeout: 5000 });
+    // 3643ec4b: 依赖图卡片不再带「交代」跳转按钮 (点卡本身跳派活行); 交代行在消息流里, 下面的断言直接读它。
+    assert.equal(await pg.evaluate(() => document.querySelectorAll("#cx-duties .du-go").length), 0, "依赖图卡片没有「交代」按钮");
+    await pg.waitForSelector('.rv-msg[data-id="aa000001.4"]', { timeout: 5000 });
     // ③ 状态词单一来源: 同一状态在 事项卡 / 交代卡 / 派活行 chip / 列表行 pill 里的词一字不差。
     const words = await pg.evaluate(() => {
       const w = (sel) => [...document.querySelectorAll(sel)].map((e) => e.textContent.trim());
@@ -1748,10 +1764,11 @@ try {
       const one = (id) => { const c = document.querySelector('.rv-msg[data-id="' + id + '"] .rv-card'); const bar = c.querySelector(".rv-hbar"), cb = c.querySelector(".rv-cb"), wd = c.querySelector(".du-wd"), ws = getComputedStyle(wd); return { barBg: getComputedStyle(bar).backgroundColor, cbBg: getComputedStyle(cb).backgroundColor, cardBg: getComputedStyle(c).backgroundColor, wd: wd.textContent.replace(/\s+/g, ""), wdBg: ws.backgroundColor, wdFg: ws.color, ratio: ratio(ws.backgroundColor, ws.color) }; };
       return { ok: one("aa000001.4"), passed: one("aa000001.2") };
     });
-    assert.ok(hcard.ok.barBg === hcard.ok.cbBg && hcard.ok.barBg === hcard.ok.cardBg && hcard.ok.barBg === "rgb(255, 255, 255)", "交代卡: 上面 (头部) 与下面 (正文) 背景一致 (白): " + JSON.stringify(hcard));
+    // 卡随所在气泡着色 (他人 = --them 灰 / 视角成员 = --mine 绿), 头部与正文都不再自带底色 = 透出同一块卡底, 上下一致。
+    assert.ok(hcard.ok.barBg === hcard.ok.cbBg && hcard.passed.barBg === hcard.passed.cbBg && hcard.ok.barBg === "rgba(0, 0, 0, 0)" && hcard.passed.barBg === "rgba(0, 0, 0, 0)" && hcard.ok.cardBg !== "rgba(0, 0, 0, 0)", "交代卡: 上面 (头部) 与下面 (正文) 都透明, 透出同一块卡底 (气泡色): " + JSON.stringify(hcard));
     assert.ok(hcard.ok.wdBg === "rgb(26, 127, 75)" && hcard.ok.wdFg === "rgb(255, 255, 255)" && /已交代/.test(hcard.ok.wd), "已交代 badge: 深绿底白字: " + JSON.stringify(hcard.ok));
     assert.ok(hcard.ok.ratio >= 4.5, "已交代 badge 文字对比度 >= 4.5: " + hcard.ok.ratio.toFixed(2));
-    assert.ok(hcard.passed.wdBg === "rgb(107, 116, 128)" && hcard.passed.wdFg === "rgb(255, 255, 255)" && hcard.passed.ratio >= 4.5, "passed/取消 badge 同规: 深灰底白字, 对比度 >= 4.5: " + JSON.stringify(hcard.passed));
+    assert.ok(hcard.passed.wdBg === "rgb(117, 117, 117)" && hcard.passed.wdFg === "rgb(255, 255, 255)" && hcard.passed.ratio >= 4.5, "passed/取消 badge 同规: 深灰底白字, 对比度 >= 4.5: " + JSON.stringify(hcard.passed));
     const listWait = await pg.evaluate((g) => { const ci = [...document.querySelectorAll(".rv-list .ci")].find((c) => c.getAttribute("data-room") === g); const p = ci && ci.querySelector('.du-pill[data-du="wait"] .du-w'); return p ? p.textContent : ""; }, G);
     assert.equal(listWait, "等你", "列表行的「等你」与事项卡同一个词: " + listWait);
     // ④ 轮询不动 DOM: 打标 + 展开名片, 过一次 4s / 6s 轮询后标还在、展开还在。
@@ -1835,7 +1852,7 @@ try {
     });
     assert.equal(openCard.bg, "rgb(255, 255, 255)", "当前 member 的项白底 (不要绿底): " + JSON.stringify(openCard));
     assert.ok(openCard.tag === "SPAN" && openCard.node === null, "当前 member 的 member 名不可点击 (非 button, 无 data-node): " + JSON.stringify(openCard));
-    assert.equal(openCard.color, "rgb(98, 108, 123)", "当前 member 的 member 名浅灰 (--faint): " + JSON.stringify(openCard));
+    assert.equal(openCard.color, "rgb(26, 127, 75)", "当前 member 的 member 名标绿 (--st-ok, 3643ec4b 起 .is-me; 之前是 --faint 浅灰): " + JSON.stringify(openCard));
     assert.equal(openCard.cursor, "default", "当前 member 的 member 名不显手型: " + JSON.stringify(openCard));
     assert.notEqual(openCard.color, openCard.color2, "名字比事项正文淡: " + JSON.stringify(openCard));
     const ctxWh = await mg.evaluate(() => { const c = document.querySelector('#gside .du-card[data-du-card="mg000001.4"]'); const wh = c && c.querySelector(".du-hd .du-wh"); return wh ? { tag: wh.tagName, node: wh.getAttribute("data-node") } : null; });
@@ -1843,7 +1860,7 @@ try {
     await mg.click('#gside [data-dagf="all"]');
     await mg.waitForSelector('#gside .du-card[data-du-card="mg000001.2"]', { timeout: 4000 });
     const doneCard = await mg.evaluate(() => { const c = document.querySelector('#gside .du-card[data-du-card="mg000001.2"]'); const wh = c.querySelector(".du-hd .du-wh"); return { bg: getComputedStyle(c).backgroundColor, tag: wh.tagName, pill: c.querySelector(".du-pill .du-w").textContent }; });
-    assert.equal(doneCard.bg, "rgb(247, 248, 250)", "已完成的 duty 用浅灰底 (--paper): " + JSON.stringify(doneCard));
+    assert.equal(doneCard.bg, "rgb(248, 248, 248)", "已完成的 duty 用浅灰底 (--paper): " + JSON.stringify(doneCard));
     assert.equal(doneCard.tag, "SPAN", "已完成的当前 member 项名字同样不可点: " + JSON.stringify(doneCard));
     assert.equal(doneCard.pill, "已交代", "状态徽标不受配色改动影响: " + JSON.stringify(doneCard));
     await mg.close();
@@ -2337,7 +2354,7 @@ try {
     await pg.waitForFunction(() => (document.querySelector("#rb-who .nm") || {}).textContent?.trim() === "bob" && document.querySelector(".ci.kid.on"), null, { timeout: 5000 });
     assert.equal(await pg.evaluate(() => new URLSearchParams(location.search).get("room") || ""), "", "成员行 = 看 ta 的全部记录, 不选 room");
     // 点顶层 = 领主分身的全部记录 (同成员行, 不选 room)
-    await pg.click('.ci.top[data-room="' + G + '"]');
+    await pg.click('.ci.top[data-room="' + G + '"] .av');   // 行中线会落在折叠图标 (紧跟话题) 或话题段上: 点头像避开
     await pg.waitForFunction((g) => (document.querySelector("#rb-who .nm") || {}).textContent?.trim() === "alice" && document.querySelector('.ci.top.on[data-room="' + g + '"]') && !document.querySelector(".ci.kid.on"), G, { timeout: 5000 });
     assert.equal(await pg.evaluate(() => new URLSearchParams(location.search).get("room") || ""), "", "顶层 = 领主分身的全部记录, 不选 room");
     // 点话题 (摘要) 段 = 开这个 room, 不是成员
@@ -2350,11 +2367,10 @@ try {
     const D2 = await pd.evaluate((g) => {
       const g0 = document.querySelector('.ci.top[data-room="' + g + '"]');
       const cs = (e, sel) => getComputedStyle(e.querySelector(sel));
-      return { kids: document.querySelectorAll(".ci.kid").length, st: g0.className.match(/st-(run|done)/)[1], ok: !!g0.querySelector(".ci-ok"), run: !!g0.querySelector(".ci-run"), okText: g0.querySelector(".ci-ok").textContent.trim().replace("✓", ""), okLabel: g0.querySelector(".ci-ok").getAttribute("aria-label"), foldOpen: g0.querySelector(".ci-fold").classList.contains("open"),
+      return { kids: document.querySelectorAll(".ci.kid").length, st: g0.className.match(/st-(run|done)/)[1], ok: !!g0.querySelector(".ci-ok"), run: !!g0.querySelector(".ci-run"), foldOpen: g0.querySelector(".ci-fold").classList.contains("open"),
         nmWeight: cs(g0, ".nm").fontWeight, avOpacity: getComputedStyle(g0.querySelector(".av")).opacity, lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.textContent.trim()) };
     }, G);
-    assert.equal(D2.okText, "", "已交代标: 只有 ✓ 图标 (文字在 aria-label)"); assert.equal(D2.okLabel, "已交代");
-    assert.deepEqual([D2.kids, D2.st, D2.ok, D2.run, D2.foldOpen], [1, "done", true, false, true], "已交代: 默认展开、✓ 已交代、没有进行中标: " + JSON.stringify(D2));
+    assert.deepEqual([D2.kids, D2.st, D2.ok, D2.run, D2.foldOpen], [1, "done", false, false, true], "已交代: 默认展开、不再画 ✓ 勾子 (c54a6f64 起已完成行无状态标, 靠淡出 + 变细表达)、也没有进行中标: " + JSON.stringify(D2));
     assert.ok(Number(D2.nmWeight) < 600 && Number(D2.avOpacity) < 1, "已交代的标题变细、头像淡出: " + JSON.stringify(D2));
     assert.ok(/^全部[23]$/.test(D2.lf[0]) && D2.lf[1] === "进行中" && D2.lf[2] === "卡住" && /^已交代[23]$/.test(D2.lf[3]) && D2.lf[0].slice(2) === D2.lf[3].slice(3), "已交代计数: " + JSON.stringify(D2.lf));
     await pd.close();
@@ -2510,7 +2526,7 @@ try {
     assert.deepEqual(D.kidLv, ["1"], "成员行缩进一层: " + JSON.stringify(D));
     assert.equal(D.nm, "0/3", "下游账数按整棵算: " + JSON.stringify(D));
     assert.ok(D.indent >= 24 && D.indent <= 32, "子行头像仍缩进 24px (树线坐标不变): " + JSON.stringify(D));
-    assert.ok(D.bgInsetL >= 24 && D.bgInsetR >= 4, "子行底色收窄到内容范围 (左缘避开树线, 右缘留空), 不占满整行宽: " + JSON.stringify(D));
+    assert.ok(D.bgInsetL >= 24 && Math.abs(D.bgInsetR) <= 1, "子行底色从缩进后的内容起点起 (左缘避开树线), 右缘与父行对齐 (3b15722c: 不再留右侧空), 不占满整行宽: " + JSON.stringify(D));
     assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join("; "));
     await pg.close();
     globalThis.__extraRooms = []; globalThis.__tree = undefined;
