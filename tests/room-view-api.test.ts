@@ -9,7 +9,7 @@ import { createChatRoutes, chatRouteTable, type SimpleHandler } from "../src/sha
 import type { DetailStore, DetailRecord, TurnDetailRecord } from "../src/shared/detail-store.js";
 import type { WorldFacts } from "../src/shared/world.js";
 import { buildRoomFacts } from "../src/shared/room-view.js";
-import type { RenderNames } from "../src/shared/room.js";
+import { applyOp, type RenderNames } from "../src/shared/room.js";
 import { H, W, room, say, uid } from "./room-fixture.js";
 
 const A = W(uid(1)), B = W(uid(2)), H1 = H("U1");
@@ -18,6 +18,7 @@ const q1 = say(G, { author: H1, kind: "say", text: "谁来搭把手", origin: "i
 say(G, { author: A, kind: "reply", text: "我来", re: [q1.id], origin: "tool" });
 const q2 = say(G, { author: A, kind: "ask", to: [B], text: "查一下配置", origin: "tool" });
 say(G, { author: B, kind: "reply", text: "查完了", re: [q2.id], origin: "tool" });
+applyOp(G, { op: "card", at: q2.at, room: G.id, card: { id: "card-1", from: { label: "👮 .alice" }, title: "待审批", buttons: [{ key: "card-1|allow", label: "✅ 允许" }] } });
 const DM = room("dm:" + [A.id, B.id].sort().join("|"), [A, B]);
 say(DM, { author: B, kind: "say", text: "私聊一句", origin: "tool" });
 
@@ -86,6 +87,13 @@ const run = async (): Promise<void> => {
   assert.equal(lastOf("bob"), one.msgs[3].at, "bob 最近一条 = 「查完了」");
   assert.ok(one.createdAt > 0 && one.createdAt <= one.msgs[0].at, "createdAt 不晚于首行");
   assert.deepEqual(one.duties, [], "该 room 没有未决 duty");
+  // web 接入点的卡片 (账本 card op) 随 /api/room 下发, 带卡自己的 room / at / updatedAt
+  assert.equal(one.cards.length, 1, "一张卡");
+  assert.equal(one.cards[0].id, "card-1");
+  assert.equal(one.cards[0].room, "chat:wrG");
+  assert.equal(one.cards[0].title, "待审批");
+  assert.equal(one.cards[0].at, q2.at);
+  assert.equal(one.cards[0].updatedAt, q2.at);
   assert.equal(one.earlier, undefined);
   const page = await get(routes.room, "id=t-ticket&room=chat:wrG&limit=2");
   assert.equal(page.msgs.length, 2);
