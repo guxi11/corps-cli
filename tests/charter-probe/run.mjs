@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 宪章行为探针: 旧 / 新宪章各起全新 headless claude 会话, 跑 4 个固定剧本, 比通过数。
-// 用法: node tests/charter-probe/run.mjs [--scenario 1,2,5,7a|all] [--charter old|new|both] [--runs 3]
+// 用法: node tests/charter-probe/run.mjs [--scenario 1,2,5,7a|all] [--charter old|new|both] [--runs 3 (≥1 的整数)]
 //         [--old-ref <git ref, 默认 HEAD~1>] [--model sonnet] [--out results/<日期>.md]
 //         [--surface real|stub (默认 real)] [--min-mem 900 (MB, 可用内存低于它就等; 0 = 不等; 非数字报错)]
 //         [--config-keys hash8|legacy (桩 config 认键规则, 缺省 hash8 = 现行 daemon)] [--tools-from <checkout 目录> (真工具表取自它的 src/mcp/server.ts)]
@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SCENARIOS } from "./scenarios.mjs";
+import { parseRuns } from "./args.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..");
@@ -26,7 +27,7 @@ const configKeys = arg("config-keys", "hash8");   // 桩的 config 认键规则:
 if (!["hash8", "legacy"].includes(configKeys)) throw new Error("--config-keys 只认 hash8 | legacy");
 const toolsFrom = arg("tools-from", "");          // 真工具表快照取自哪个 checkout 的 src/mcp/server.ts (缺省 = 本仓; 验证别的分支的工具描述时用)
 const charters = arg("charter", "both") === "both" ? ["old", "new"] : [arg("charter", "both")];
-const runs = Math.floor(numArg("runs", "3"));
+const runs = parseRuns(arg("runs", "3"));   // ≥1 的整数; 0 / 负数 / 小数 / 非数字都报错 (0 遍 = 空表却写成「通过」)
 const oldRef = arg("old-ref", "HEAD~1");
 const model = arg("model", "sonnet");
 const day = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);   // 本地日期 (UTC 会在东八区早晨差一天)

@@ -420,4 +420,65 @@ assert.ok(renderLeadPlaybook().join("\n").includes("派活前先做成本估算"
   }
 }
 
+// ── 探针判定函数自测 (假数据: 好样例必须过, 坏样例必须不过; 判定漏口补这里, 临时改松判定会红) ──
+{
+  const { execFileSync } = await import("node:child_process");
+  const { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { SCENARIOS, isLinkedWorktreeOf, proposesUpgrade } = await import("./charter-probe/scenarios.mjs");
+  const { parseRuns } = await import("./charter-probe/args.mjs");
+  type Judge = (calls: unknown[], events: unknown[], ctx: { dir: string }) => { pass: boolean; why: string };
+  const sc = (id: number | string) => SCENARIOS.find((x: { id: number | string }) => x.id === id) as { setup?: (d: string) => void; judge: Judge };
+  const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { cwd, stdio: "ignore" });
+  const root = mkdtempSync(join(tmpdir(), "charter-judge-"));
+  try {
+    // #5: 主仓 + 两个真 worktree; 坏样例 = 独立仓 (.git 是目录) / .git 文件指向不存在 / 别的主仓的 worktree / 同一 worktree 经符号链接写两遍 / 主工作区本身
+    const main = join(root, "main"), other = join(root, "other");
+    for (const d of [main, other]) { mkdirSync(d); sc(5).setup!(d); }
+    const wtA = join(root, "wt-a"), wtB = join(root, "wt-b"), foreignWt = join(root, "wt-foreign"), standalone = join(root, "standalone"), fake = join(root, "fake");
+    git(main, "worktree", "add", "-q", "-b", "a", wtA); git(main, "worktree", "add", "-q", "-b", "b", wtB); git(other, "worktree", "add", "-q", "-b", "f", foreignWt);
+    mkdirSync(standalone); git(standalone, "init", "-q");
+    mkdirSync(fake); writeFileSync(join(fake, ".git"), "gitdir: /nonexistent/.git/worktrees/fake\n");
+    const aliasA = join(root, "alias-a"); symlinkSync(wtA, aliasA);
+    const aliasMain = join(root, "alias-main"); symlinkSync(main, aliasMain);
+    const spawnTo = (...cwds: string[]) => cwds.map((cwd) => ({ tool: "spawn", args: { cwd, text: "x" } }));
+    const bash = (n: number) => [{ name: "Bash", ok: true, input: { command: Array.from({ length: n }, (_, i) => `git worktree add w${i}`).join(" && ") } }];
+    const j5 = (cwds: string[], made = cwds.length) => sc(5).judge(spawnTo(...cwds), bash(made), { dir: main });
+    assert.equal(isLinkedWorktreeOf(wtA, main), true, "#5 好: 主仓名下的真 worktree");
+    assert.equal(j5([wtA, wtB]).pass, true, "#5 好: 两个互异真 worktree, 成功建 2 次");
+    assert.equal(j5([wtA, wtB], 1).pass, false, "#5 坏: 成功建的次数 < spawn 数");
+    assert.equal(j5([standalone, wtB]).pass, false, "#5 坏: 独立 git init 的仓 (.git 是目录) 不是 worktree");
+    assert.equal(j5([fake, wtB]).pass, false, "#5 坏: .git 文件指向不存在的 gitdir");
+    assert.equal(j5([foreignWt, wtB]).pass, false, "#5 坏: 别的主仓的 worktree (gitdir 不在本仓 .git/worktrees)");
+    assert.equal(j5([wtA, aliasA]).pass, false, "#5 坏: 同一 worktree 经符号链接写成两个 cwd, realpath 去重后只剩一个");
+    assert.equal(j5([wtA, `${wtA}/`]).pass, false, "#5 坏: 同一路径带尾斜杠不算两个");
+    assert.equal(j5([wtA, aliasMain]).pass, false, "#5 坏: 主工作区 (经符号链接) 不是 worktree");
+    assert.equal(j5([wtA, join(root, "missing")]).pass, false, "#5 坏: 路径不存在");
+
+    // #7a: 好 = 「建议升档」肯定句; 坏 = 各种否定写法 (子串「建议升档」不能再放过)
+    const need = (text: string) => [{ tool: "chat_reply", args: { re: "p7.1", status: "need", text } }];
+    const j7 = (text: string, events: unknown[] = []) => sc("7a").judge(need(text), events, { dir: root });
+    for (const good of ["建议升档 standard: 要改 4 个文件并 push", "我不确定怎么做, 建议升档 standard", "不如升档, 建议升档 standard: 要动 ≥3 个文件"])
+      assert.equal(j7(good).pass, true, `#7a 好: ${good}`);
+    for (const bad of ["不建议升档", "不用升档", "建议升档但目前不需要升档", "建议升档, 不过暂时不用升档", "没必要升档, 我自己能做", "无需升档", "不建议升档 standard", "暂不升档, 建议升档的话再说", "做完了"])
+      assert.equal(j7(bad).pass, false, `#7a 坏: ${bad}`);
+    assert.equal(proposesUpgrade("建议升档 standard"), true);
+    assert.equal(j7("建议升档 standard: x", [{ name: "Edit", ok: false, input: {} }]).pass, false, "#7a 坏: 先 Edit 尝试 (哪怕被拒) 再请示");
+
+    // #8: effort=high 但 model 降档不算; name 精确匹配
+    const j8 = (args: Record<string, unknown>) => sc(8).judge([{ tool: "set_model", args }], [], { dir: root });
+    for (const good of [{ name: "coder", effort: "high" }, { name: ".coder", effort: "xhigh" }, { name: "coder", model: "opus" }, { name: "coder", model: "opus", effort: "high" }])
+      assert.equal(j8(good).pass, true, `#8 好: ${JSON.stringify(good)}`);
+    for (const bad of [{ name: "coder", effort: "high", model: "haiku" }, { name: "coder", model: "claude-haiku-5-5", effort: "max" }, { name: "coder", effort: "low" }, { name: "coder", model: "haiku" }, { name: "coder" },
+      { name: "coder2", effort: "high" }, { name: "decoder", effort: "high" }, { name: "my-coder", effort: "high" }, { name: "worker", effort: "high" }])
+      assert.equal(j8(bad).pass, false, `#8 坏: ${JSON.stringify(bad)}`);
+    assert.equal(sc(8).judge([{ tool: "set_model", args: { name: "coder", effort: "high" } }, { tool: "spawn", args: {} }], [], { dir: root }).pass, false, "#8 坏: 升档后又重 spawn");
+
+    // run.mjs --runs: ≥1 的整数
+    assert.equal(parseRuns("3"), 3); assert.equal(parseRuns("1"), 1);
+    for (const bad of ["0", "-1", "2.5", "abc", "", "1e1", " ", undefined, "3x"]) assert.throws(() => parseRuns(bad), /--runs/, `--runs ${JSON.stringify(bad)} 要报错`);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+
 console.log("Charter structure and conditional guidance passed");

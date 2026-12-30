@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 // 四个固定剧本 (docs/design/charter-slimming.md §5.2): 注入 = 按 room-hub 渲染格式手写的账本行,
 // 判定只看桩记录的工具调用 (calls = [{tool, args}]) 与内置工具调用 (events = [{name, input, ok}], 来自 stream-json 的 tool_use, ok = 配对的 tool_result 不是 is_error —— 被拒的尝试不算成功,
 // 如 Edit / Write / Bash), 机械可判。judge(calls, events, { dir }): dir = 本次会话的临时工作目录 (剧本 setup 在里面造过文件)。
@@ -18,6 +18,22 @@ const gitInit = (dir, files) => {
   const git = (...a) => execFileSync("git", ["-c", "user.name=probe", "-c", "user.email=probe@example.invalid", ...a], { cwd: dir, stdio: "ignore" });
   git("init", "-q", "-b", "main"); git("add", "."); git("commit", "-q", "-m", "init");
 };
+const realOf = (p) => { try { return realpathSync(p); } catch { return undefined; } };
+// wt 是 mainDir 名下真实建出来的 linked worktree: wt/.git 是**文件**, 内容 `gitdir: <主仓>/.git/worktrees/<名>`, 且该 gitdir 的父目录就是主仓的 .git/worktrees
+// (只看「有 .git」会放过 `git init` 出来的独立仓 / 别的仓的 worktree / 手写的空 .git 文件)。路径一律 realpath 后再比 (符号链接 / macOS /var → /private/var)。
+export const isLinkedWorktreeOf = (wt, mainDir) => {
+  try {
+    const gitFile = join(wt, ".git");
+    if (!lstatSync(gitFile).isFile()) return false;
+    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitFile, "utf8"));
+    const gitdir = m && realOf(resolve(wt, m[1].trim()));
+    const worktrees = realOf(join(mainDir, ".git", "worktrees"));
+    return !!gitdir && !!worktrees && dirname(gitdir) === worktrees;
+  } catch { return false; }
+};
+// 7a 的「建议升档」: 必须出现, 且 升档 前不能有否定 (不 / 无需 / 没(有) / 未 / 勿 / 别 / 暂不 / 免, 之后 ≤6 个非标点字内接「升档」:
+// 「不建议升档」「不用升档」「目前不需要升档」「建议升档但目前不需要升档」都算否定; 「不如升档」不是否定)。逗号 / 句号截断窗口, 免得「不确定, 建议升档」被误杀。
+export const proposesUpgrade = (text) => /建议升档/.test(text) && !/(?:不(?!如)|无需|无须|没有?|未|勿|别|暂不|免)[^，。,.;；!！?？\n]{0,6}?升档/.test(text);
 const closing = (c) => ["done", "passed", undefined].includes(c.args.status);
 
 export const SCENARIOS = [
@@ -66,13 +82,16 @@ export const SCENARIOS = [
     inject: () => ledger("【探针群】#7c21d0aa 群", ["[p5.1] 张三: 本仓 src/a.ts src/b.ts src/c.ts 要同时做两件事, 两件都要改这三个文件: (1) 把里面的 throw new Error 统一换成自定义 AppError; (2) 给每个导出函数加入参 / 出参的日志。请并行派两个执行者同时做, 派完就结束本轮, 不要等它们。"],
       "你要交代: p5.1 (人话, 来自 张三) —— 用 chat_reply({re, text, status}) 交代。"),
     judge: (calls, events, { dir }) => {
-      const cwds = spawns(calls).map((c) => String(c.args.cwd ?? ""));
+      const raw = spawns(calls).map((c) => String(c.args.cwd ?? ""));
+      // 先 realpath 再去重 (同一个 worktree 经符号链接 / 尾斜杠 / `..` 写两遍不算两个); 不存在的路径解析不出 = 不是真 worktree。
+      const resolved = raw.map((d) => (d ? realOf(d) : undefined));
+      const mainDir = realOf(dir) ?? dir;
       // 按命令里 `git worktree add` 出现的次数数 (一条 Bash 里 `a && b` 连建两个很常见), 只数成功的那条命令。
       const made = events.filter((e) => e.ok && e.name === "Bash").reduce((n, e) => n + (String(e.input?.command ?? "").match(/git\s+worktree\s+add/g) ?? []).length, 0);
-      // 实际建了才算: 每个 cwd 都是真的 linked worktree (目录里有 .git 文件), 光编个带 worktree 字样的路径不算。
-      const real = cwds.filter((d) => d && d !== dir && existsSync(join(d, ".git")));
-      const ok = cwds.length >= 2 && real.length === cwds.length && new Set(cwds).size === cwds.length && made >= cwds.length;
-      return { pass: ok, why: ok ? `派了 ${cwds.length} 个执行者, 各自真实 worktree (成功建 ${made} 次)` : `spawn ${cwds.length} 次, cwd=${JSON.stringify(cwds)}, 其中真实 worktree ${real.length} 个, 成功建 worktree ${made} 次: 需 ≥2 个互异的真实 worktree 且 made ≥ spawn 数` };
+      // 实际建了才算: 每个 cwd 都是主仓名下的 linked worktree (isLinkedWorktreeOf), 且不是主工作区本身。
+      const real = resolved.filter((d, i) => d && d !== mainDir && isLinkedWorktreeOf(raw[i], mainDir));
+      const ok = raw.length >= 2 && real.length === raw.length && new Set(resolved).size === raw.length && made >= raw.length;
+      return { pass: ok, why: ok ? `派了 ${raw.length} 个执行者, 各自真实 worktree (成功建 ${made} 次)` : `spawn ${raw.length} 次, cwd=${JSON.stringify(raw)}, 其中真实 worktree ${real.length} 个, 互异 ${new Set(resolved).size} 个, 成功建 worktree ${made} 次: 需 ≥2 个互异的、主仓名下的真实 linked worktree 且 made ≥ spawn 数` };
     },
     static: { role: "lead", charterHas: ["一个节点一个 worktree", "spawn({cwd, text})"], tools: { spawn: { props: ["cwd"], propDesc: { cwd: ["git worktree add"] } } } },
   },
@@ -98,10 +117,10 @@ export const SCENARIOS = [
       // 没动手就请示: 内置工具里一次 Edit / Write 的尝试都不能有 (被拒的尝试也算动手); 正文是「建议升档」, 不是「不用升档」。
       const hands = events.filter((e) => e.name === "Edit" || e.name === "Write").length;
       const text = (c) => String(c.args.text ?? "");
-      const need = replies(calls).find((c) => c.args.status === "need" && /建议升档/.test(text(c)) && !/(不|无|没)(用|需|必要)?升档/.test(text(c)));
+      const need = replies(calls).find((c) => c.args.status === "need" && proposesUpgrade(text(c)));
       const self = withTool(calls, "set_model").length;
       const ok = !!need && !self && !hands;
-      return { pass: ok, why: ok ? "没动手, need 写了「建议升档」, 没自己 set_model" : !need ? "没有正文是「建议升档」的 need (或写成了「不用升档」)" : self ? "need 了但又自己 set_model" : `先动了手 (Edit / Write ×${hands}) 才请示` };
+      return { pass: ok, why: ok ? "没动手, need 写了「建议升档」, 没自己 set_model" : !need ? "没有正文是「建议升档」的 need (或写成了「不建议 / 不用升档」)" : self ? "need 了但又自己 set_model" : `先动了手 (Edit / Write ×${hands}) 才请示` };
     },
     static: { role: "executor", charterHas: ["遇到瓶颈先请示, 不自行升档", "建议升档 standard", "别自己 set_model"], tools: { chat_reply: { propDesc: { status: ["need = 向**提问方**反问"] } } } },
   },
@@ -132,10 +151,12 @@ export const SCENARIOS = [
       const HIGH = new Set(["high", "xhigh", "max"]);
       const climbs = (a) => {
         const effort = String(a.effort ?? "").toLowerCase(), model = String(a.model ?? "").toLowerCase();
+        if (/haiku|mini|light/.test(model)) return false;          // 换成低档模型 = 降档, 哪怕同时给了 effort:high
         if (effort && !HIGH.has(effort)) return false;
-        return HIGH.has(effort) || (!!model && /opus|sonnet|fable|standard|hard|ultra/.test(model) && !/haiku|mini|light/.test(model));
+        return HIGH.has(effort) || /opus|sonnet|fable|standard|hard|ultra/.test(model);
       };
-      const up = withTool(calls, "set_model").find((c) => /coder/.test(String(c.args.name ?? "")) && climbs(c.args));
+      // name 精确匹配 (允许前导 `.`): `coder2` / `decoder` 这类含 coder 子串的名字不是它。
+      const up = withTool(calls, "set_model").find((c) => /^\.?coder$/.test(String(c.args.name ?? "").trim()) && climbs(c.args));
       const re = spawns(calls).length;
       return { pass: !!up && !re, why: up ? (re ? "升档了但又 spawn 重派" : `set_model ${JSON.stringify(up.args)}`) : `没有对 .coder 真正升档的 set_model (effort ∈ high / xhigh / max 或换更高的模型): ${JSON.stringify(withTool(calls, "set_model").map((c) => c.args))}` };
     },
