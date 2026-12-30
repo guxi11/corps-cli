@@ -2264,14 +2264,13 @@
       : '<button type="button" class="du-main" data-jump-msg="' + esc(o.msg) + '" data-jump-room="' + esc(o.room || '') + '" title="' + esc(tip) + '"><span class="du-t">' + (esc(o.title) || '<i>(无正文)</i>') + '</span></button>';
     var head = o.onlyOther ? '<div class="du-hd">' + duWho(o) + '<span class="du-sep">：</span>' + main + '</div>' : main;
     var who = o.onlyOther ? '' : '<span class="du-who">' + duWho(o) + '</span>';
-    return '<div class="du-card st-' + st + '" data-du-card="' + esc(o.msg) + '" data-du-holder="' + esc(o.holder ? o.holder.kind + ':' + o.holder.id : '') + '">' +
+    return '<div class="du-card st-' + st + (o.isMe ? ' is-me' : '') + '" data-du-card="' + esc(o.msg) + '" data-du-holder="' + esc(o.holder ? o.holder.kind + ':' + o.holder.id : '') + '">' +
       '<div class="du-body">' +
         head +
         '<div class="du-m">' + duPill(o) + who + (o.open ? '<span class="du-age">' + esc(duAge(o)) + '</span>' : '') + '</div>' +
         (opt.room && o.roomLabel && !o.onlyOther ? '<span class="du-rm">' + esc(o.roomLabel) + '</span>' : '') +
         duDeps(o) +
-      '</div>' +
-      (o.closeMsg ? '<button type="button" class="du-go" data-jump-msg="' + esc(o.closeMsg) + '" data-jump-room="' + esc(o.room || '') + '" title="跳到交代那一行">交代</button>' : '') + '</div>';
+      '</div>' + '</div>';
   };
   var dutyCardsHTML = function (list, opt) { return list.map(function (o) { return duCard(o, opt); }).join(''); };
 
@@ -2753,8 +2752,10 @@
   };
   var duOfNode = function (n, self) {
     var nid = !self && n.holderWho ? nodeIdOf(n.holderWho) : '';
+    var cur = curMember();
+    var isMe = !!cur && !!n.holderWho && cur(n.holderWho);
     return { open: n.open, late: !!n.late, blocked: !!n.blocked, status: n.status, at: n.at, closedAt: n.closedAt, closeMsg: n.closeMsg, ball: n.ball || null, holder: n.holderWho, msg: n.msg, room: n.room, roomLabel: n.roomLabel, title: n.title, kind: n.kind,
-      askerName: n.asker, holderName: n.holder, onlyOther: true, otherName: n.holder, otherNid: nid, otherSelf: !!self, down: [], after: [] };
+      askerName: n.asker, holderName: n.holder, onlyOther: true, otherName: n.holder, otherNid: nid, otherSelf: !!self, isMe: isMe, down: [], after: [] };
   };
   var dagHTML = function (g, opt) {
     opt = opt || {};

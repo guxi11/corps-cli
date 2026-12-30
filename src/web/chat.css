@@ -1507,14 +1507,14 @@ button.du-pill { cursor: pointer }
 .du-who { min-width: 0; overflow-wrap: anywhere }
 .du-arr { opacity: .7 }
 .du-rm { font-size: 10.5px; color: var(--chat); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.du-go { flex: none; align-self: center; margin-right: 7px; padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); font: inherit; font-size: 11px; line-height: 17px; color: var(--st-ok); cursor: pointer }
-.du-go:hover { border-color: var(--st-ok) }
 /* 成员模式的账卡: 「member 名：事项」—— 名字与事项同一行内联流动 (不左右分块), 最多两行 */
 .du-hd { min-width: 0; font-size: 12.5px; line-height: 1.4; max-height: 2.8em; overflow: hidden }
 .du-hd .du-wh, .du-hd .du-main { padding: 0; border: 0; background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; vertical-align: baseline }
 .du-hd .du-wh { font-weight: 400 }
 .du-hd .du-wh.self { color: var(--faint); cursor: default }
 .du-hd .du-wh.self:hover { color: var(--faint); text-decoration: none }
+/* 属于当前视角成员 (curMember) 的依赖图卡片: 人名标绿以示分辨, 其它卡片人名不变 */
+.du-card.is-me .du-hd .du-wh, .du-card.is-me .du-hd .du-wh:hover { color: var(--accent) }
 .du-hd .du-main { display: inline; width: auto }
 .du-hd .du-t { display: inline; font: inherit; color: inherit }
 .du-hd .du-sep { color: var(--mute) }
@@ -1561,7 +1561,7 @@ button.du-pill { cursor: pointer }
 .dg-gh { margin: 0 2px; font-size: 11.5px; line-height: 16px; color: var(--faint) }
 .dg-i.focus > .du-card { border-color: var(--line); background: var(--card) }
 .dg-i.focus > .du-card.st-ok, .dg-i.focus > .du-card.st-off, .dg-i.focus > .du-card.st-passed { background: var(--paper) }
-.dg-i.ctx > .du-card { background: var(--paper) }
+/* 灰底只给已完成的卡片 (st-ok/st-off/st-passed); 进行中/未完成的 ctx 卡不再灰底, 只用淡色标题区分 */
 .dg-i.ctx > .du-card .du-t { color: var(--mute) }
 .dg-pre { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 0 4px; font-size: 11.5px; line-height: 18px; color: var(--mute); cursor: pointer }
 .dg-pre i { flex: none; font-style: normal; color: var(--faint) }
