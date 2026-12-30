@@ -24,7 +24,7 @@
 
   var W = { at: 0, rooms: [], webMerged: {}, nodes: [], channels: [], uidTargets: {}, chatNames: {}, names: {}, degraded: false };
   var D = { mode: '', roomId: '', role: '', uid: '', at: 0, msgs: [], notes: [], total: 0, earlier: '', room: null, label: '', members: [], duties: [], verdicts: {}, monitorRounds: [], monitorShared: false, wizard: null, sessions: [], session: 'all', ledger: true, schedules: [], charterBrief: null, charters: null, stream: null, streamOld: [], streamMore: false, streamSess: '', streamSig: '', stats: null };
-  var S = { charter: null, selKey: '', charterTop: null, charterMap: {}, sim: null, gsig: '', gmap: null, elById: null, lines: null, view: 'list' };
+  var S = { charter: null, selKey: '', charterTop: null, charterMap: {}, sim: null, gsig: '', gmap: null, elById: null, lines: null, view: 'list', memberRoom: null };
   var SIDE_KEY = 'corps.role.side';
   try { if (localStorage.getItem(SIDE_KEY) === 'graph') S.view = 'graph'; } catch (e) { /* 隐私模式 */ }
   // 时间范围 (列表与图共用, 见 roomInScope): 只按 room 的最后动静切 —— 有未决 duty / 有未读的 room 与正在看的 room 照旧总在; 成员不单独过窗口, 跟着 room 走。
@@ -1933,9 +1933,11 @@
       '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, isTop ? r : null) + '</span></span>' + doneBtn + '</button>';
   };
   // 点成员行: 清掉 room 选中, 看这位成员的全部对话记录 (goRole 在 ta 是选中 room 的成员时会留着 room, 这里要的恰恰相反)。
-  var openMember = function (target) {
+  // fromRoom: 从某个 room 视图点成员进来时记下该 room, 标题显示「成员：room 名」(html title 同)。
+  var openMember = function (target, fromRoom) {
     pushNav(); setReading(true);
     if (D.roomId) S.roomGen = (S.roomGen || 0) + 1;   // 在路上的 room 刷新作废; 旧视图 / 右栏先留着, 等新回包到了再换
+    S.memberRoom = fromRoom ? { role: target, room: fromRoom } : null;
     adoptRole(target);
     // 不调 showSwitching(): 不清空正文 (先不要白屏)。有本地缓存就由 loadWizard 立刻画出来, 没有就压淡旧视图等回包。
     var q = loadWizard(target);
@@ -2347,6 +2349,20 @@
     var t = '改名: 点开输入新名字' + (D.mode === 'room' ? '' : ' (room「' + roomNameOf(roomById(rid), rid) + '」)');
     return '<button type="button" class="rv-ttl-edit" id="rv-ttl-edit" title="' + esc(t) + '" aria-label="改名">' + EDIT_SVG + '</button>';
   };
+  // 从 room 里点成员进来的「成员的全部记录」视图: 标题 = 成员名：来源 room 名 (可点回该 room)。
+  var memberRoomState = function () {
+    var m = S.memberRoom;
+    if (!m || !m.room || !m.role) return null;
+    if (!isRoleId(m.role) && D.role !== m.role) return null;
+    var r = roomById(m.room);
+    return r ? { roomId: r.id, roomName: roomNameOf(r, r.id) } : null;
+  };
+  var memberRoomTitleHTML = function () {
+    var mr = memberRoomState();
+    if (!mr) return '';
+    return '<span class="rv-ttl-mem">' + esc(safeName(roleNodeName())) + '</span><span class="rv-ttl-sep">：</span>' +
+      '<span class="rv-ttl-sum" role="button" tabindex="0" data-room-go="' + esc(mr.roomId) + '" title="' + esc('点击进入 ' + mr.roomName) + '">' + accessHTML(roomById(mr.roomId)) + esc(mr.roomName) + '</span>';
+  };
   var detailTitle = function (plain, roomOnly) {
     var it = selectedListItem();
     // room 视图: 顶栏就是那个 room 的显示名 (选中条目的「话题」是成员 / duty 的标题, 不能盖掉 room 名,
@@ -2572,7 +2588,7 @@
     if (!el) return;
     var rr = roomById(D.roomId) || D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 };
     var html = D.roomId ? detailTitle(accessHTML(rr) + esc(roomTitle(rr)), true) + monBtnHTML()
-      : detailTitle(esc(roleNodeName()) + ' 的全部聊天记录');
+      : (memberRoomTitleHTML() || detailTitle(esc(roleNodeName()) + ' 的全部聊天记录'));
     if (el._html === html) return;
     el._html = html; el.innerHTML = html;
     bindTitleLinks(el);
@@ -2726,7 +2742,10 @@
       gside.querySelectorAll('[data-node]').forEach(function (el) {
         el.onclick = function () {
           setGsSheet(false, 'nav');
-          goRole(el.getAttribute('data-node'));   // 成员条目 = 设置页面级 current member (D.role + URL + 标题), room 选中保留
+          var nid = el.getAttribute('data-node');
+          // room 里点成员: 切到该成员的全部记录视图 (离开 room), 标题 = 成员名：来源 room 名。
+          if (D.roomId && el.closest && el.closest('.gs-mem')) { openMember(nid, D.roomId); return; }
+          goRole(nid);
         };
       });
       gside.querySelectorAll('[data-due]').forEach(function (el) {
@@ -4403,6 +4422,7 @@
   var rolebar = function () {
     var el = $('#rb-who');
     if (!el) return;
+    var mr = memberRoomState(), mrName = mr ? safeName((D.wizard && D.cardRole === D.role ? D.wizard.name : (nodeOf(D.role).name || D.role))) + '：' + mr.roomName : '';
     var slot = roomSlot();
     if (slot) { if (ctxMode() === 'room') roomCard(slot); else if (slot._html) { slot._html = ''; slot.innerHTML = ''; } }
     var w = D.wizard;
@@ -4411,7 +4431,7 @@
       if (!D.role) { el.innerHTML = ''; el._html = ''; return; }
       el._html = '';
       var ph = nodeOf(D.role);
-      document.title = (ph.label ? ph.label + ' ' : '') + (ph.name || D.role) + ' · ' + BASE_TITLE;
+      document.title = mrName ? mrName + ' · ' + BASE_TITLE : (ph.label ? ph.label + ' ' : '') + (ph.name || D.role) + ' · ' + BASE_TITLE;
       el.innerHTML = '<div class="id"><span class="av">' + esc(ph.label || WZ.tierEmoji()) + '</span><span class="l"><span class="nl"><span class="nm">' + esc(ph.name || D.role) + '</span></span></span></div>';
       return;
     }
@@ -4487,7 +4507,7 @@
           : function () { setPane(S.pane === 'plan' ? 'msgs' : 'plan'); };
       });
     }
-    document.title = (w.label ? w.label + ' ' : '') + (w.name || w.id) + ' · ' + BASE_TITLE;
+    document.title = mrName ? mrName + ' · ' + BASE_TITLE : (w.label ? w.label + ' ' : '') + (w.name || w.id) + ' · ' + BASE_TITLE;
   };
   var echoHTML = null;   // web 发话的本地回显, 由 web 模块装上 (见 sendWeb)
   // detail 头的副行 (chat-workbench §4.2): 成员头像叠放 + 人数 · 进行中 N · 传输徽标 (身份只在右上角登录态写一处, §7)。
@@ -4537,7 +4557,7 @@
     // 顶栏只有标题与视角切换: 模型 / 在线 / 职责都属于这个 role, 在左上名片 (模型在成员右栏底部的用量条上)。
     // 日程是同一个窗口的另一面 —— 标题改成「谁的日程」, 右上角回对话。
     // 没选中 room 时标题 =「<role 名> 的全部聊天记录」: 这一页 = 这个 role 在所有 room 里的记录 (不写「视角」)。
-    header(plan ? '<span class="rv-lb">📅</span> 日程与计划' : detailTitle(esc(roleNodeName()) + ' 的全部聊天记录'),
+    header(plan ? '<span class="rv-lb">📅</span> 日程与计划' : (memberRoomTitleHTML() || detailTitle(esc(roleNodeName()) + ' 的全部聊天记录')),
       plan ? esc(roleNodeName()) + ' 名下的定时任务与计划' : '',
       plan ? '<button class="rv-act" id="rv-back">‹ 对话</button>' : memberSheetBtn());
     var gso2 = $('#gs-open'); if (gso2) gso2.onclick = function () { setGsSheet(!S.gsSheet); };
@@ -4627,7 +4647,7 @@
   var loadRoom = function (id, limit, instant, poll, jumpId) {
     id = canonRoom(id);
     // room = 选中态, role 不动 (名片 / 宪章属于 role); 名片没跟上这个 role 就补取一次。
-    if (!poll) { D.mode = 'room'; D.roomId = id; D.mode0 = 'room'; resetPane(); syncUrl(); if (D.cardRole !== D.role) loadCard(); }
+    if (!poll) { D.mode = 'room'; D.roomId = id; D.mode0 = 'room'; S.memberRoom = null; resetPane(); syncUrl(); if (D.cardRole !== D.role) loadCard(); }
     // 后发先至: 定时刷新的那一发晚于点开 / 搜索跳转回来时, 丢掉它 (不然会把视图拽回旧 room / 拽回底部)。
     var gen = poll ? S.roomGen : (S.roomGen = (S.roomGen || 0) + 1);
     // 轮询 (4s 定时 + 发话后的 1s 加密) 不叠发: 同一 room 上一发还在路上就复用它 —— 服务端慢的时候叠发只会把它压得更慢。
@@ -4847,6 +4867,7 @@
   var goRoom = function (id, limit, jumpId) { id = canonRoom(id); pushNav(); setReading(true); markSeen(id); var p = loadRoom(id, limit, true, false, jumpId); if (S.view === 'graph' && S.gdom) renderGraph(); return p; };
   // 清选中: 看当前 role 在所有 room 的记录。列表高亮 / 图的 on·sel 立即同步, detail 等 wizard 回包再换。
   var clearRoom = function () {
+    S.memberRoom = null;
     if (!D.roomId) return Promise.resolve(false);
     S.roomGen = (S.roomGen || 0) + 1;   // 在路上的 room 刷新作废
     // 只清壳里的内容, 不动壳本身 (gside.innerHTML='' 会把 #cx-head / #cx-body 一并删掉, 之后 ghead / gbody 引用的就是游离节点)。
@@ -4862,7 +4883,7 @@
   };
   // 换视角: 新 role 还是选中 room 的成员 → 选中保留, 用新 role 重画这个 room (「我」换人); 否则清选中, 看它的全部记录。
   var goRole = function (target, keepScroll) {
-    if (!target) return loadWizard('', keepScroll);
+    if (!target) { S.memberRoom = null; return loadWizard('', keepScroll); }
     pushNav(); setReading(true);
     var room = D.roomId, keep = !!room && isMemberOf(room, target);
     adoptRole(target);

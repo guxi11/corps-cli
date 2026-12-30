@@ -597,19 +597,17 @@ try {
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
   await page.waitForSelector("#thread-in .rv-msg.me", { timeout: 5000 });
 
-  // c. 选中 G 时点 G 的成员 B → 页面级 current member 换成 B: role/URL/标题/名片/气泡方向/输入区跟着走, room 保留; 刷新后仍一致。
+  // c. 在 room G 里点成员 B → 切到 B 的全部记录视图 (离开 room), 标题 = bob：群G (页面标题与 html title 一致)。
   assert.equal(await page.evaluate(() => document.querySelectorAll("#gside .gs-pov").length), 0, "成员行不再有 👁「当前视角」标记");
   await goListView();
   await page.click('#gside .gs-mem[data-node="' + TB + '"]');
+  await page.waitForFunction(() => /bob/.test((document.querySelector(".rv-ttl") || {}).textContent || "") && /群G/.test((document.querySelector(".rv-ttl") || {}).textContent || ""), null, { timeout: 5000 });
+  assert.equal(q().get("room"), "", "点成员: 离开 room 进该成员全部记录");
+  assert.equal(q().get("role"), TB, "点成员: current member 换成 bob (URL role)");
+  const ttlTxt = await page.evaluate(() => (document.querySelector(".rv-ttl") || {}).textContent || "");
+  assert.match(ttlTxt.replace(/\s+/g, ""), /bob[：:]群G/, "页面标题 = 成员名：room 名: " + ttlTxt);
+  assert.match(await page.title(), /bob[：:]群G.*Corps/, "html title 与页面标题一致: " + (await page.title()));
   await page.waitForFunction(() => [...document.querySelectorAll("#thread-in .rv-msg.me")].map((m) => m.getAttribute("data-id")).join() === "aa000001.4", null, { timeout: 5000 });
-  assert.equal(q().get("room"), G, "点成员: room 选中保留"); assert.equal(q().get("role"), TB, "点成员: 页面 current member 换成 bob (URL role)");
-  assert.match(await page.title(), /bob.*Corps/, "页签标题跟着当前成员: " + (await page.title()));
-  await page.waitForFunction(() => (document.querySelector("#rb-who .nm") || {}).textContent?.trim() === "bob", null, { timeout: 5000 });
-  assert.equal(await page.evaluate(() => (document.querySelector("#gside .gs-mem.me .nm") || {}).textContent), "bob", "选中态高亮该成员条目");
-  assert.deepEqual(await ciOn(), [G]);
-  await page.goto(base + "/role?id=t-ticket&role=" + enc(TB) + "&room=" + enc(G), { waitUntil: "load" });
-  await page.waitForFunction(() => [...document.querySelectorAll("#thread-in .rv-msg.me")].map((m) => m.getAttribute("data-id")).join() === "aa000001.4", null, { timeout: 5000 });
-  assert.match(await page.title(), /bob.*Corps/, "刷新后当前成员与标题仍一致: " + (await page.title()));
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
   await page.waitForSelector("#thread-in .rv-msg.me", { timeout: 5000 });
   // 非成员: detail 里点一个不在 G 里的名字 (消息里的 data-node 同一条路径) → 选中清空, 看它的全部记录。
