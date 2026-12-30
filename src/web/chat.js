@@ -1700,6 +1700,24 @@
     else { p.done[id] = lastOfRoom(id); schedulePrefsPush({ op: 'done', room: id, value: p.done[id] }); }
     savePrefsLocal();
   };
+  // profile 浮层里的批量整理: 最后动静在 2 天前的顶层对话全部标记为已完成 (已有标记 / 没有消息的不动)。
+  var markOldChatsDone = function () {
+    var cut = srvNow() - 2 * 86400000;
+    var tops = TG.data ? topsOf(TG.data.roots, scopedRooms()) : [];
+    var p = curPrefs(), n = 0;
+    tops.forEach(function (t) {
+      var id = t.room, at = lastAtOf(t);
+      if (!id || p.done[id] || !at || at >= cut) return;
+      p.done[id] = lastOfRoom(id);
+      n++;
+    });
+    if (!n) { webToast('没有 2 天前的未完成对话'); return; }
+    savePrefsLocal();
+    schedulePrefsPush({ op: 'merge', prefs: { done: p.done, pin: p.pin } });
+    convsEl._html = '';
+    renderList();
+    webToast('已标记 ' + n + ' 个 2 天前的对话为已完成');
+  };
   var chatPinned = function (id) { return !!curPrefs().pin[id]; };
   var togglePin = function (id) {
     if (!id) return;
@@ -4469,7 +4487,7 @@
   // 一行 = 头像栏 + 消息体。消息体自上而下: 头行 (名字 · 时间 · 至多 1 个状态) → 活动条 / 过程框 (产出这句话的那一轮, 挂在消息内部) → 气泡。
   // 三种权重: 人话 / 普通发言 = 标准气泡; progress = 紧凑行 (无引用、细蓝条); 关账回复 (m.closed) = 交代卡。
   // 「回复」「过程」「行 id」收进 hover 才出现的行内工具条 (触屏常显)。去向 `→ x` 只在有歧义时画。
-  // 头像: wizard = 圆角方 + tier emoji (名册节点的 label, 不在前端写 emoji 字面量); 人 = 圆形 + 名字首字 (底色按名字稳定哈希); 系统作者 corps = 圆角方 + corps logo (见 chat.css --corps-logo); 其余 daemon (定时 / 外部) = 灰色齿轮。
+  // 头像: wizard = 圆角方 + tier emoji (名册节点的 label, 不在前端写 emoji 字面量); 人 = 圆形 + 名字首字 (底色统一为 logo 左节点金 #F2B01E); 系统作者 corps = 圆角方 + corps logo (见 chat.css --corps-logo); 其余 daemon (定时 / 外部) = 灰色齿轮。
   var SYSTEM_IDS = { corps: 1, wezard: 1 };
   var isCorpsWho = function (who) {
     var k = who && who.kind;
@@ -6986,6 +7004,7 @@
       html = '<button type="button" class="web-avatar" data-web="profile" aria-haspopup="true" aria-expanded="false" aria-label="账号: ' + esc(nm) + '" title="' + esc(nm + ' · ' + sub) + '">' + avatarHTML({ kind: 'human' }, nm, '', '') + '</button>' +
         '<div class="web-pop" role="dialog" aria-label="账号" hidden><div class="wp-who">' + avatarHTML({ kind: 'human' }, nm, '', 'sm') +
         '<span class="wp-name"><b>' + esc(nm) + '</b><span class="wp-sub">' + esc(sub) + '</span></span></div>' +
+        '<button type="button" class="web-mkdone" data-web="done-old">标记 2 天前的为已完成</button>' +
         '<button type="button" class="web-logout" data-web="logout">退出</button></div>';
     }
     webSlots.forEach(function (el) {
@@ -7636,6 +7655,7 @@
     if (a === 'login') openLoginModal();
     else if (a === 'new-chat') openCreateChat();
     else if (a === 'profile') toggleProfile(t.closest('.web-sess'));
+    else if (a === 'done-old') { closeProfile(false); markOldChatsDone(); }
     else if (a === 'logout') { closeProfile(false); webLogout(); }
     else if (a === 'send') sendWeb();
     else if (a === 'pick-img') { var fip = webEl && webEl.querySelector('.wc-file-in'); if (fip) fip.click(); }

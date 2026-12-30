@@ -868,8 +868,10 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .web-sess .wp-name { display: flex; flex-direction: column; min-width: 0 }
 .web-sess .wp-name b { color: var(--ink); font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .web-sess .wp-sub { color: var(--faint); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.web-sess .web-pop .web-logout, .chathead .web-sess .web-pop .web-logout { display: block; width: 100%; height: auto; padding: 7px 8px; border: 0; border-radius: 7px; background: none; color: var(--ink); font-size: 12.5px; text-align: left }
-.web-sess .web-pop .web-logout:hover, .web-sess .web-pop .web-logout:focus-visible { background: var(--them); color: var(--ink); outline: none }
+.web-sess .web-pop .web-logout, .chathead .web-sess .web-pop .web-logout,
+.web-sess .web-pop .web-mkdone, .chathead .web-sess .web-pop .web-mkdone { display: block; width: 100%; height: auto; padding: 7px 8px; border: 0; border-radius: 7px; background: none; color: var(--ink); font-size: 12.5px; text-align: left }
+.web-sess .web-pop .web-logout:hover, .web-sess .web-pop .web-logout:focus-visible,
+.web-sess .web-pop .web-mkdone:hover, .web-sess .web-pop .web-mkdone:focus-visible { background: var(--them); color: var(--ink); outline: none }
 .web-sess button { font-size: 12px; border: 1px solid var(--line); border-radius: 7px; padding: 3px 10px; background: var(--card); color: var(--mute); cursor: pointer }
 .web-sess button:hover, .web-sess button:focus-visible { border-color: var(--accent); color: var(--accent); outline: none }
 .web-sess .web-login { color: var(--accent); border-color: var(--accent) }
@@ -1043,10 +1045,9 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .av-x { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; font-size: 15px; line-height: 1; user-select: none; cursor: pointer }
 .av-x.sm { width: 24px; height: 24px; font-size: 13px }
 .av-w { border-radius: 8px; background: var(--av-bg); border: .5px solid var(--line); box-sizing: border-box }
-.av-h { border-radius: 50%; color: #fff; font-size: 12.5px; font-weight: 600 }
+/* 人像底色统一取 corps logo 左侧主导节点的金 #F2B01E; 深色字保对比度 */
+.av-h { border-radius: 50%; background: #F2B01E; color: #3a2600; font-size: 12.5px; font-weight: 600 }
 .av-x.sm.av-h { font-size: 11.5px }
-.av-h.h0 { background: #3d6fe0 } .av-h.h1 { background: #0f8a6c } .av-h.h2 { background: #c06a14 } .av-h.h3 { background: #8a49c0 }
-.av-h.h4 { background: #c23f6c } .av-h.h5 { background: #2b8aa3 } .av-h.h6 { background: #66762a } .av-h.h7 { background: #7a5f4e }
 .av-s { border-radius: 50%; background: #e8e8e8; color: var(--mute); cursor: default }
 .av-c { border-radius: 8px; background: var(--corps-logo) center / contain no-repeat; cursor: default }
 .sk-it > .av.av-c { background: var(--corps-logo) center / contain no-repeat }
