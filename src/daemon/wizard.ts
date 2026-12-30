@@ -1220,7 +1220,7 @@ type ToolNeed = "all" | "dispatch" | "host";
 
 const TOOL_ROSTER: ReadonlyArray<{ need: ToolNeed; text: string | ((a: CharterArgs) => string) }> = [
   { need: "all", text: "`wizard_roster` 找人: 谁在、在哪、忙不忙 (带条件收窄, 别拉全表)" },
-  { need: "all", text: "派活两个动词: 已有的人 `chat_ask` 开一条 duty (对方只能 chat_reply 交代) · 新起 `spawn` (可带第一件活) —— 正文都叫 `text`, 收件人叫 `to` (名字或数组); 为你手上某条 duty 派活就带 `for` (那条的消息 id, 跨 room 也要), 依赖树才挂得上" },
+  { need: "all", text: "派活两个动词: 已有的人 `chat_ask` 开一条 duty (对方只能 chat_reply 交代) · 新起 `spawn` (可带第一件活) —— 正文都叫 `text`, 收件人叫 `to` (名字或数组); 为你手上某条 duty 派活就带 `for` (那条的消息 id, 跨 room 也要), 依赖树才挂得上; 给已开工的执行者追加消息: 要它改道 / 停原计划就带 `interrupt: true` 先打断当前轮再投, 别排在后面等它跑完, 只有不影响它手头工作的补充才顺排" },
   { need: "all", text: "`chat_reply` 交代 / 关账 (先 progress 回过话的, 做完时 `re` 写数组把之前欠着的几条一并 done; 卡死的账: 提问方 / host 对它 canceled; join-req: host 回 done 放行 / canceled 拒) · `chat_say` 只说一句, 不唤醒谁 (`room` 给别的 room 或一组 = 发给那里的人看; `file` 发文件)" },
   { need: "all", text: "`room` 开 / 管理 room: 不给 `room` = 开跟进 room (给 `title`); 给 `room` = 管理已有 room: `with` 拉人 / 写自己 = 申请加入 · `room_read` 读 room (头部带成员; `query` 搜全部 room 含冷 room; `room` 给频道 id = 频道历史) · `room_leave` 退出 / 移人" },
   { need: "host", text: "`room({room, title, notice})` 给已有 room 起名 / 发公告 (名字只是别名, 寻址用 id) —— host / 人专属" },
