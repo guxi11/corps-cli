@@ -515,6 +515,19 @@ const TURN_CSS = `
   .md-body blockquote{margin:.6em 0;padding:.2em 1em;border-left:3px solid #d0d7de;color:#656d76}
   .md-body table{border-collapse:collapse;margin:.7em 0}
   .md-body th,.md-body td{border:1px solid #d0d7de;padding:6px 10px}
+  /* 表格 (M-08): chat.js 的 markdown-it 把每张表包进 .tbl-w, 只有它自己横滑, 页面不横向溢出。
+     气泡带 overflow-wrap:anywhere, min-content 会被压到一个字符宽 → 列逐字拆开; 这里把格内换行改回
+     只在空格 / 标点处断 (整词放不下才撑宽表格、由 .tbl-w 横滑)。两个选择器多叠一层类, 压过 chat.css 里同名 .rv-tx table 规则。
+     右缘 / 左缘的渐隐提示 (local 盖板 + scroll 阴影): 只有真的还能往那边滑时才露出来。 */
+  .md-body .tbl-w,.rv-bub .rv-tx .tbl-w{--tbl-bg:#fff;max-width:100%;margin:.7em 0;overflow-x:auto;overflow-y:hidden;
+    -webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;
+    background:linear-gradient(to right,var(--tbl-bg) 30%,#fff0) left center/28px 100% no-repeat local,
+      linear-gradient(to left,var(--tbl-bg) 30%,#fff0) right center/28px 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%,#0000001a,#0000) left center/10px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%,#0000001a,#0000) right center/10px 100% no-repeat scroll}
+  .rv-bub .rv-tx .tbl-w{--tbl-bg:var(--them,#f4f4f4)}
+  .md-body .tbl-w table,.rv-bub .rv-tx .tbl-w table{display:table;margin:0;max-width:none;overflow:visible;min-width:100%}
+  .md-body .tbl-w :is(th,td),.rv-bub .rv-tx .tbl-w :is(th,td){overflow-wrap:normal;word-break:normal;min-width:3.5em;vertical-align:top}
   .md-body a{color:#0969da;text-decoration:none}
   .md-body a:hover{text-decoration:underline}
   .bubble details{border-top:1px solid #eaeef2}

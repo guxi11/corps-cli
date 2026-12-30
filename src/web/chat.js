@@ -178,6 +178,10 @@
           }
           return '';
         } });
+      // 表格自带横滑容器 (M-08): 只有 .tbl-w 滚, 页面不横向溢出; 样式在 shared/detail-render.ts SHARED_CSS。
+      var rules = mdInst._i.renderer.rules;
+      rules.table_open = function (tk, idx, opts, env, self) { return '<div class="tbl-w">' + self.renderToken(tk, idx, opts); };
+      rules.table_close = function (tk, idx, opts, env, self) { return self.renderToken(tk, idx, opts) + '</div>'; };
     }
     return mdInst._i;
   };
