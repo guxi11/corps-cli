@@ -1683,7 +1683,7 @@
   // 数据 = /api/duties?tree=1 (服务端已按 for 血缘把 duty 串成森林; 看板视图已删, 这是它唯一的前端读者); 老 daemon 没有 tree 时顶层退回「有人参与的 room」平铺。
   // 刷新间隔: 平时 15s; 树里有在跑的账 (行上挂着「正在: …」) 时 6s, 不再快 —— 取的是整棵树 + 每张卡的过程摘要, 服务端每次都要补一遍。
   var TG_KEY = 'corps.role.listTreeFold', TG_MS = 15000, TG_LIVE_MS = 6000;
-  var TG = { data: null, total: 0, live: false, at: 0, win: null, busy: false, fold: {} };
+  var TG = { data: null, total: 0, live: false, at: 0, win: null, since: undefined, busy: false, fold: {} };
   var tgHasLive = function (roots) { var walk = function (n) { return !!n.card.live || n.children.some(walk); }; return (roots || []).some(walk); };
   try { TG.fold = JSON.parse(localStorage.getItem(TG_KEY) || '{}') || {}; } catch (e) { /* 隐私模式 / 坏值 */ }
   var tgOpen = function (t) { return t.key in TG.fold ? !!TG.fold[t.key] : true; };
@@ -3451,7 +3451,7 @@
   // 线程底部「正在」指示点开 = 摊出该成员此刻这一轮 (按 uid 让服务端现判)。数据 = /api/steps (结构化: 类别 · 工具名 · 参数摘要 · 耗时 · 状态);
   // 点一步才取正文 (/api/tool 懒加载)。room 工具 (chat_reply / chat_say / notify) 不在步骤里 —— 它们的产物就是消息流里的气泡。
   // 展开的步骤按 use id 记在 PX 里, 摊开的轮按 key (消息 id / live:uid) 记在 IP 里: 4s 轮询整段重画后按它们回填。
-  var PX = { open: {}, body: {} };
+  var PX = { open: {}, body: {}, raw: {} };
   var IP = { open: {}, data: {}, closed: {}, timer: 0, scope: '' };
   var KIND_WORD = { read: 'Read', edit: 'Edit', run: 'Run', search: 'Search', dispatch: 'Dispatch', other: 'Other', final: 'Final reply' };
   var FINAL_TEXT = {};   // final step id → 正文 (点开直接摊开, 不再走 /api/tool)
@@ -3503,32 +3503,170 @@
     return '<div class="px-sum">' + ipSum(d) + '</div>' +
       (steps.length ? '<ol class="px-steps">' + steps.map(stepHTML).join('') + '</ol>' : '<div class="rv-none">' + (d.live ? '这一轮还没有工具调用。' : '这一轮没有工具调用 (只有对话)。') + '</div>');
   };
-  // 服务端的正文对没有 primary 区块的工具会同时默认摊开 input 与 output; 只留关键那块 (output), 其余收回。
+  // ── 工具正文的后处理 (前端只修展示, 不改服务端 HTML) ──────────────────────────
+  // 1) 默认只展开关键块 (output);
+  // 2) INPUT / OUTPUT 各自带一个 RAW 开关, 服务端独立的 input raw / output raw 两组收进开关后面;
+  // 3) beautify (.vt) 增强: JSON 文本着色/排版、数组下标去引号, 内嵌多段 JSON 格式化 (非 JSON 原样回退)。
+  var jsonColorHtml = function (text) {
+    var out = '', i = 0, n = text.length;
+    while (i < n) {
+      var ch = text[i];
+      if (ch === '"') {
+        var j = i + 1;
+        while (j < n) {
+          if (text[j] === '\\') { j += 2; continue; }
+          if (text[j] === '"') { j++; break; }
+          j++;
+        }
+        var raw = text.slice(i, j), k = j;
+        while (k < n && /\s/.test(text[k])) k++;
+        out += '<span class="' + (text[k] === ':' ? 'vt-jk' : 'vt-js') + '">' + esc(raw) + '</span>';
+        i = j; continue;
+      }
+      if (ch === '-' || (ch >= '0' && ch <= '9')) {
+        var m = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text.slice(i));
+        if (m) { out += '<span class="vt-jn">' + esc(m[0]) + '</span>'; i += m[0].length; continue; }
+      }
+      var lit = /^(?:true|false|null)\b/.exec(text.slice(i));
+      if (lit) { out += '<span class="vt-jb">' + lit[0] + '</span>'; i += lit[0].length; continue; }
+      if ('{}[],:'.indexOf(ch) >= 0) { out += '<span class="vt-jp">' + esc(ch) + '</span>'; i++; continue; }
+      out += esc(ch); i++;
+    }
+    return out;
+  };
+  var prettyJson = function (val) {
+    try { return JSON.stringify(val, null, 2); } catch (e) { return ''; }
+  };
+  // 内嵌 JSON 文本 (stdout 里多段 JSON / JSON Lines): 能整体 parse 或逐行 parse 才排版着色, 否则返回空串走原样回退。
+  var fmtEmbeddedJson = function (text) {
+    var t = String(text || '').trim();
+    if (!t || t.length > 200000) return '';
+    if (t[0] === '{' || t[0] === '[') {
+      try {
+        var v = JSON.parse(t);
+        if (v && typeof v === 'object') return jsonColorHtml(prettyJson(v));
+      } catch (e) { /* 试逐行多段 */ }
+    }
+    var lines = text.split(/\r?\n/), out = [], parsedCount = 0;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i], tt = line.trim();
+      if (!tt) { out.push(''); continue; }
+      if (tt[0] === '{' || tt[0] === '[') {
+        try {
+          var lv = JSON.parse(tt);
+          if (lv && typeof lv === 'object') { out.push(jsonColorHtml(prettyJson(lv))); parsedCount++; continue; }
+        } catch (e) { /* 非 JSON 行原样 */ }
+      }
+      out.push('<span class="vt-jraw">' + esc(line) + '</span>');
+    }
+    return parsedCount >= 2 ? out.join('\n') : '';
+  };
+  var decorateVt = function (root) {
+    if (!root || !root.querySelectorAll) return;
+    // 数组下标: 服务端把数组键写成 "0" / "1" (带引号); 去掉引号并淡显, 整块标 .vt-arr 收窄下标列。
+    root.querySelectorAll('.vt-k').forEach(function (k) {
+      var s = k.textContent;
+      if (/^"\d+"$/.test(s)) { k.textContent = s.slice(1, -1); k.classList.add('vt-idx'); }
+    });
+    root.querySelectorAll('.vt').forEach(function (box) {
+      var rows = box.querySelectorAll(':scope > .vt-row');
+      if (!rows.length) return;
+      var allIdx = true;
+      for (var i = 0; i < rows.length; i++) {
+        var kk = rows[i].querySelector(':scope > .vt-k');
+        if (!kk || !kk.classList.contains('vt-idx')) { allIdx = false; break; }
+      }
+      if (allIdx) box.classList.add('vt-arr');
+    });
+    root.querySelectorAll('.vt-str').forEach(function (el) {
+      var txt = el.textContent;
+      if (!txt || txt.length < 3) return;
+      var h = fmtEmbeddedJson(txt);
+      if (!h) return;
+      el.classList.add('vt-json');
+      el.innerHTML = h;
+    });
+  };
   var normStepBody = function (html) {
     var tpl = document.createElement('template');
     tpl.innerHTML = html;
-    var open = [];
+    var top = [], byLabel = {};
     for (var i = 0; i < tpl.content.children.length; i++) {
       var ch = tpl.content.children[i];
-      if (ch.tagName === 'DETAILS' && ch.hasAttribute('open')) open.push(ch);
+      if (ch.tagName === 'DETAILS') top.push(ch);
     }
-    if (open.length > 1) {
-      var keep = null;
-      open.forEach(function (d) {
-        var s = d.querySelector(':scope > summary');
-        if (s && /^output\b/i.test(s.textContent.trim())) keep = d;
-      });
-      open.forEach(function (d) { if (d !== keep) d.removeAttribute('open'); });
+    var labelOf = function (d) {
+      var s = d.querySelector(':scope > summary');
+      return s ? s.textContent.trim().toLowerCase() : '';
+    };
+    top.forEach(function (d) { var lb = labelOf(d); if (lb && !byLabel[lb]) byLabel[lb] = d; });
+    // 只留关键块 (output) 默认展开, 其余顶层 details 收回。
+    var openMain = top.filter(function (d) {
+      var lb = labelOf(d);
+      return d.hasAttribute('open') && lb !== 'input raw' && lb !== 'output raw';
+    });
+    if (openMain.length > 1) {
+      var keep = byLabel['output'] && openMain.indexOf(byLabel['output']) >= 0 ? byLabel['output'] : null;
+      openMain.forEach(function (d) { if (d !== keep) d.removeAttribute('open'); });
     }
+    // RAW 开关: input raw / output raw 不再单列分组, 内容搬到 INPUT / OUTPUT 的 .px-raw 里。
+    ['input', 'output'].forEach(function (kind) {
+      var raw = byLabel[kind + ' raw'], main = byLabel[kind];
+      if (!raw || !main) return;
+      var sum = main.querySelector(':scope > summary');
+      if (!sum) return;
+      var rawWrap = document.createElement('div');
+      rawWrap.className = 'px-raw';
+      var kids = [];
+      for (var j = 0; j < raw.children.length; j++) if (raw.children[j].tagName !== 'SUMMARY') kids.push(raw.children[j]);
+      kids.forEach(function (n) { rawWrap.appendChild(n); });
+      if (!rawWrap.children.length) { raw.remove(); return; }
+      main.appendChild(rawWrap);
+      var sw = document.createElement('button');
+      sw.type = 'button'; sw.className = 'px-rawsw';
+      sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', 'false');
+      sw.setAttribute('data-raw', kind); sw.title = '切换 RAW 原文 / 结构化视图';
+      sw.innerHTML = '<span class="px-rawsw-k">RAW</span><span class="px-rawsw-t" aria-hidden="true"></span>';
+      sum.appendChild(sw);
+      raw.remove();
+    });
+    decorateVt(tpl.content);
     return tpl.innerHTML;
   };
+  var setRawUi = function (det, sw, on) {
+    if (!det || !sw) return;
+    det.classList.toggle('raw-on', !!on);
+    sw.setAttribute('aria-checked', on ? 'true' : 'false');
+  };
+  var applyRawState = function (root, id) {
+    if (!root || !root.querySelectorAll) return;
+    var st = (PX.raw && PX.raw[id]) || {};
+    root.querySelectorAll('.px-rawsw').forEach(function (sw) {
+      setRawUi(sw.closest('details'), sw, !!st[sw.getAttribute('data-raw')]);
+    });
+  };
+  document.addEventListener('click', function (ev) {
+    var t = ev.target;
+    var sw = t && t.closest ? t.closest('.px-rawsw') : null;
+    if (!sw) return;
+    ev.preventDefault(); ev.stopPropagation();
+    var det = sw.closest('details'), step = sw.closest('.px-step');
+    var id = step && step.getAttribute('data-use'), kind = sw.getAttribute('data-raw');
+    if (!det || !id || !kind) return;
+    var on = !det.classList.contains('raw-on');
+    PX.raw = PX.raw || {};
+    PX.raw[id] = PX.raw[id] || {};
+    PX.raw[id][kind] = on;
+    setRawUi(det, sw, on);
+    if (on) det.open = true;
+  });
   var loadStepBody = function (li, turnId) {
     if (li.classList.contains('k-final')) return;   // final reply 正文随 /api/steps 下发, 不取 /api/tool
     var id = li.getAttribute('data-use'), turn = li.getAttribute('data-turn') || turnId;
     if (PX.body[id] !== undefined) return;
     api('api/tool', { turn: turn, use: id }).then(function (r) {
       PX.body[id] = r.ok ? normStepBody(r.html) : '<div class="rv-none">' + esc(r.error || '取不到') + '</div>';
-      document.querySelectorAll('.px-step[data-use="' + cssEsc(id) + '"] .px-body').forEach(function (el) { if (PX.open[id]) { el.innerHTML = PX.body[id]; fillMd(el); } });
+      document.querySelectorAll('.px-step[data-use="' + cssEsc(id) + '"] .px-body').forEach(function (el) { if (PX.open[id]) { el.innerHTML = PX.body[id]; fillMd(el); applyRawState(el, id); } });
     }).catch(function () { delete PX.body[id]; });
   };
   // 「正在」指示的步骤住在线程底部独立的一块 (轮询重画消息流碰不到它): 在 drawTyping 之前定义, 它与消息里的 host 同一套 ipRender。
@@ -3569,7 +3707,11 @@
     var html = ipHTML(IP.data[key], key);
     if (host._h === html) return;   // 没变: 不碰 DOM (展开的正文 / 滚动位置)
     host.innerHTML = html; host._h = html;
-    host.querySelectorAll('.px-body').forEach(function (el) { if (!el.hidden) fillMd(el); });
+    host.querySelectorAll('.px-body').forEach(function (el) {
+      if (!el.hidden) fillMd(el);
+      var st = el.closest('.px-step');
+      if (st) applyRawState(el, st.getAttribute('data-use'));
+    });
     var turn = o.turn || (IP.data[key] && IP.data[key].turn) || '';
     host.querySelectorAll('.px-step.open').forEach(function (li) { loadStepBody(li, turn); });
   };
