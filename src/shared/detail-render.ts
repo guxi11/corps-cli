@@ -514,7 +514,7 @@ const TURN_CSS = `
   .md-body pre code.hljs{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
   /* 代码块 (M-10): 窄屏不折行 —— 折行把缩进打散、看不出哪是续行; 改成块自己横滑, 保缩进。
      长单行 URL / 日志只撑宽 pre 的内容盒, 由 pre 自己滚: max-width:100% + min-width:0 不让它顶宽气泡 / 页面。 */
-  @media (max-width:760px){
+  @media (max-width:760px), (max-height:500px) and (pointer:coarse){
     .md-body pre,.md-body pre code.hljs,.rv-bub .rv-tx pre{white-space:pre;overflow-wrap:normal;word-break:normal;
       max-width:100%;min-width:0;overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;tab-size:2}
     .md-body pre code.hljs{overflow-x:visible}
