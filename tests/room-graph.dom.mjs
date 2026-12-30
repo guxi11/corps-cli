@@ -2785,7 +2785,7 @@ try {
         g: one(g), d: one(dm),
         off: document.querySelectorAll("#thread-in > .hl-filter-off").length,
         sel: document.querySelectorAll("#thread-in > .hl-selected").length,
-        tags: tags.map((e) => ({ room: e.getAttribute("data-room-go"), cls: e.className, op: getComputedStyle(e).opacity })),
+        tags: tags.map((e) => ({ room: e.getAttribute("data-room-go"), cls: e.className, op: getComputedStyle(e).opacity, bg: getComputedStyle(e).backgroundColor })),
       };
     }, [G, DM]);
     // cursor: 背景空白 (块自身) pointer; 气泡/正文 text; 按钮 pointer
@@ -2825,29 +2825,32 @@ try {
     const gBg0 = gRows[0].bg, dmBg0 = dmRows[0].bg;
     const v0 = await viewOf();
     assert.ok(v0.off === 0 && v0.sel === 0 && v0.g.every((x) => x.disp !== "none") && v0.d.every((x) => x.disp !== "none"), "默认全部 room 消息可见, 无过滤: " + JSON.stringify(v0));
-    assert.ok(v0.tags.every((t) => t.op === "1" && !/room-ttl-dim/.test(t.cls)), "默认标题全不透明: " + JSON.stringify(v0.tags));
-    // 点 G 高亮区域 → 不进加深底色, 进入过滤视图: 只显示 G 的消息, DM 隐藏; 标题 G 不透明, DM opacity 0.5
+    const tagAlpha = (bg) => parseFloat((bg.match(/([\d.]+)\)$/) || [])[1] || "1");
+    const v0Bg = Object.fromEntries(v0.tags.map((t) => [t.room, t.bg]));
+    assert.ok(v0.tags.every((t) => t.op === "1" && !/room-ttl-(dim|sel)/.test(t.cls) && Math.abs(tagAlpha(t.bg) - 0.14) < 0.01), "默认标题全不透明且底色 alpha .14: " + JSON.stringify(v0.tags));
+    // 点 G 高亮区域 → 进入过滤视图: 只显示 G 的消息, DM 隐藏; 只加深 G 标题底色, DM 标题样式不变
     await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     const vG = await viewOf();
     assert.ok(vG.g.length && vG.g.every((x) => x.disp !== "none" && /hl-selected/.test(x.cls) && x.bg === gBg0), "选中 G: G 消息可见且底色不变(不加深): " + JSON.stringify(vG.g[0]));
     assert.ok(vG.d.length && vG.d.every((x) => x.disp === "none" && /hl-filter-off/.test(x.cls)), "选中 G: DM 消息被过滤隐藏: " + JSON.stringify(vG.d[0]));
     assert.ok(vG.off >= dmRows.length, "过滤隐藏的是其余消息块 (含 DM): " + JSON.stringify(vG));
     const tG = Object.fromEntries(vG.tags.map((t) => [t.room, t]));
-    assert.ok(tG[G].op === "1" && /room-ttl-sel/.test(tG[G].cls) && tG[DM].op === "0.5" && /room-ttl-dim/.test(tG[DM].cls), "选中 G: 标题 G 不透明, 其他 room opacity 0.5: " + JSON.stringify(vG.tags));
+    assert.ok(tG[G].op === "1" && /room-ttl-sel/.test(tG[G].cls) && tagAlpha(tG[G].bg) > tagAlpha(v0Bg[G]) + 0.1, "选中 G: 标题 G 底色加深 (alpha 更大): " + JSON.stringify(vG.tags));
+    assert.ok(tG[DM].op === "1" && !/room-ttl-(dim|sel)/.test(tG[DM].cls) && tG[DM].bg === v0Bg[DM], "选中 G: 其他 room 标题底色/opacity 不变: " + JSON.stringify(vG.tags));
     // 再点 G 一次 → 取消选中, 全部恢复
     await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     const vOff = await viewOf();
     assert.ok(vOff.off === 0 && vOff.sel === 0 && vOff.g.every((x) => x.disp !== "none") && vOff.d.every((x) => x.disp !== "none"), "再点取消选中: 全部消息恢复可见: " + JSON.stringify(vOff));
-    assert.ok(vOff.tags.every((t) => t.op === "1" && !/room-ttl-(dim|sel)/.test(t.cls)), "取消选中: 标题全部恢复不透明: " + JSON.stringify(vOff.tags));
+    assert.ok(vOff.tags.every((t) => t.op === "1" && !/room-ttl-(dim|sel)/.test(t.cls) && t.bg === v0Bg[t.room]), "取消选中: 标题全部恢复默认底色/样式: " + JSON.stringify(vOff.tags));
     // 多 room 切换: 取消后点 DM → 只显示 DM, 标题 G 变 0.5 / DM 不透明; 再点取消恢复
     await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="bb000002.1"]');
     const vD = await viewOf();
     assert.ok(vD.d.every((x) => x.disp !== "none" && /hl-selected/.test(x.cls) && x.bg === dmBg0) && vD.g.every((x) => x.disp === "none" && /hl-filter-off/.test(x.cls)), "切换选中 DM: 只显示 DM 消息, 底色不变: " + JSON.stringify(vD));
     const tD = Object.fromEntries(vD.tags.map((t) => [t.room, t]));
-    assert.ok(tD[DM].op === "1" && tD[G].op === "0.5", "切换选中 DM: 标题 DM 不透明, G 0.5: " + JSON.stringify(vD.tags));
+    assert.ok(tD[DM].op === "1" && /room-ttl-sel/.test(tD[DM].cls) && tagAlpha(tD[DM].bg) > tagAlpha(v0Bg[DM]) + 0.1 && tD[G].op === "1" && !/room-ttl-(dim|sel)/.test(tD[G].cls) && tD[G].bg === v0Bg[G], "切换选中 DM: 标题 DM 底色加深, G 样式不变: " + JSON.stringify(vD.tags));
     await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="bb000002.1"]');
     const vRestore = await viewOf();
-    assert.ok(vRestore.off === 0 && vRestore.tags.every((t) => t.op === "1"), "DM 取消选中后全部恢复: " + JSON.stringify(vRestore));
+    assert.ok(vRestore.off === 0 && vRestore.tags.every((t) => t.op === "1" && !/room-ttl-(dim|sel)/.test(t.cls) && t.bg === v0Bg[t.room]), "DM 取消选中后全部恢复: " + JSON.stringify(vRestore));
     await pg.close();
 
     // a2) 只有 member (URL 不带 mrooms): 自动补全该成员的全部 rooms; 每个 room 标题底色 = 其消息高亮色
@@ -2888,11 +2891,13 @@ try {
       return {
         vis: rows.filter((e) => getComputedStyle(e).display !== "none").map((e) => e.getAttribute("data-hl-room")),
         off: document.querySelectorAll("#thread-in > .hl-filter-off").length,
-        ops: tags.map((e) => getComputedStyle(e).opacity),
+        tags: tags.map((e) => ({ room: e.getAttribute("data-room-go"), cls: e.className, op: getComputedStyle(e).opacity, bg: getComputedStyle(e).backgroundColor })),
       };
     });
     assert.ok(autoPick.vis.length > 0 && autoPick.vis.every((r) => r === G) && autoPick.off > 0, "自动补全多 room 点击 G: 只显示 G 消息: " + JSON.stringify(autoPick));
-    assert.ok(autoPick.ops.includes("0.5") && autoPick.ops.includes("1"), "自动补全多 room 点击 G: 其他 room 标题 0.5: " + JSON.stringify(autoPick));
+    const apTag = Object.fromEntries(autoPick.tags.map((t) => [t.room, t]));
+    assert.ok(autoPick.tags.length === 2 && autoPick.tags.every((t) => t.op === "1" && !/room-ttl-dim/.test(t.cls)), "自动补全多 room 点击 G: 标题全部不透明、无 dim: " + JSON.stringify(autoPick.tags));
+    assert.ok(/room-ttl-sel/.test(apTag[G].cls) && tagAlpha(apTag[G].bg) > 0.14 + 0.1 && !/room-ttl-(dim|sel)/.test(apTag[DM].cls) && Math.abs(tagAlpha(apTag[DM].bg) - 0.14) < 0.01, "自动补全多 room 点击 G: 只加深 G 底色, 其他 room 底色不变: " + JSON.stringify(autoPick.tags));
     await clickBg(pgA, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     assert.equal(await pgA.evaluate(() => document.querySelectorAll("#thread-in > .hl-filter-off").length), 0, "再点取消, 过滤恢复");
     await pgA.close();
@@ -2941,18 +2946,18 @@ try {
         visRooms: [...new Set(vis.map((e) => e.getAttribute("data-hl-room")))],
         visN: vis.length, total: msgs.length,
         dmVisible: msgs.filter((e) => e.getAttribute("data-hl-room") === dm && getComputedStyle(e).display !== "none").length,
-        tagCls: tag.className || "", tagOp: tag.nodeType ? getComputedStyle(tag).opacity : "",
+        tagCls: tag.className || "", tagOp: tag.nodeType ? getComputedStyle(tag).opacity : "", tagBg: tag.nodeType ? getComputedStyle(tag).backgroundColor : "",
       };
     }, [G, DM]);
     assert.ok(onePick.off > 0 && onePick.sel > 0 && onePick.visRooms.length === 1 && onePick.visRooms[0] === G && onePick.dmVisible === 0 && onePick.visN < onePick.total, "单 room 高亮点击也过滤: 只展示所选 room, 其他隐藏: " + JSON.stringify(onePick));
-    assert.ok(/room-ttl-sel/.test(onePick.tagCls) && onePick.tagOp === "1", "单 room 过滤时标题该 room 保持选中态: " + JSON.stringify(onePick));
+    assert.ok(/room-ttl-sel/.test(onePick.tagCls) && onePick.tagOp === "1" && tagAlpha(onePick.tagBg) > 0.14 + 0.1, "单 room 过滤时标题该 room 保持选中态且底色加深: " + JSON.stringify(onePick));
     await clickBg(pgS, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     const oneRestore = await pgS.evaluate(() => ({
       off: document.querySelectorAll("#thread-in > .hl-filter-off").length,
       sel: document.querySelectorAll("#thread-in > .hl-selected").length,
       vis: [...document.querySelectorAll("#thread-in .rv-msg")].filter((e) => getComputedStyle(e).display !== "none").length,
       total: document.querySelectorAll("#thread-in .rv-msg").length,
-      tagSel: document.querySelectorAll(".rv-ttl .room-ttl-sel, .rv-ttl .room-ttl-dim").length,
+      tagSel: document.querySelectorAll(".rv-ttl .room-ttl-sel").length,
     }));
     assert.ok(oneRestore.off === 0 && oneRestore.sel === 0 && oneRestore.vis === oneRestore.total && oneRestore.tagSel === 0, "再点取消单 room 过滤: 全部恢复: " + JSON.stringify(oneRestore));
     await pgS.close();

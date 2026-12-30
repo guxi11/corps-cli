@@ -2458,7 +2458,7 @@
   // 只有 member 的记录里同时包含多于一个 room 才高亮; 记录只有单个 room 时不高亮 (标题也不上底色)。
   // 注意按成员完整记录的 rooms 判 (memberAllRooms), 不是按本次选中的 rooms 数: <member,[room]> 选中一个 room 也应高亮该 room。
   var memberHLOff = function (mr) { return !mr || memberAllRooms().length <= 1; };
-  // 当前被选中 (点击高亮区域进入过滤视图) 的 room id; '' = 未选中。选中态不是底色加深, 而是只展示该 room 的消息内容。
+  // 当前被选中 (点击高亮区域进入过滤视图) 的 room id; '' = 未选中。选中态 = 只展示该 room 的消息内容 + 加深该 room 标题底色, 不改其他 room 的样式。
   var hlSelectedRoom = function (mr) {
     var sel = S.hlSel ? canonRoom(S.hlSel) : '';
     if (!sel || !mr || !mr.rooms.length) return '';
@@ -2471,7 +2471,7 @@
     var sel = hlOn ? hlSelectedRoom(mr) : '';
     return '<span class="rv-ttl-mem" role="button" tabindex="0" data-member-only="" title="' + esc('点击只选成员 ' + safeName(roleNodeName()) + ' (自动补全全部 rooms)') + '">' + esc(safeName(roleNodeName())) + '</span><span class="rv-ttl-sep">：</span>' +
       mr.rooms.map(function (rm, idx) {
-        var cls = 'rv-ttl-sum' + (hlOn ? ' room-ttl-hl hl-c' + (idx % HL_COLORS) + (sel ? (rm.roomId === sel ? ' room-ttl-sel' : ' room-ttl-dim') : '') : '');
+        var cls = 'rv-ttl-sum' + (hlOn ? ' room-ttl-hl hl-c' + (idx % HL_COLORS) + (sel && rm.roomId === sel ? ' room-ttl-sel' : '') : '');
         var style = hlOn ? ' style="--hl-rgb:' + hlRgb(idx) + '"' : '';
         return '<span class="' + cls + '"' + style + ' role="button" tabindex="0" data-room-go="' + esc(rm.roomId) + '" title="' + esc('点击进入 ' + rm.roomName) + '">' + accessHTML(roomById(rm.roomId)) + esc(rm.roomName) + '</span>';
       }).join('<span class="rv-ttl-sep">、</span>');
