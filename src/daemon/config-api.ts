@@ -14,6 +14,7 @@ import { z } from "zod";
 import { chatBaseOf } from "./chat-name.js";
 import { parseNs } from "../shared/account-ns.js";
 import { parseForeignThreadId } from "../shared/topic-room.js";
+import { isBoundRoom, roomHash } from "../shared/room.js";
 import { truncateTo } from "../shared/std.js";
 
 type Err = { ok: false; reason: string };
@@ -313,21 +314,62 @@ const isForeignContainer = (key: string): boolean => /^chat:[^#/]+$/.test(parseN
 const channelKeyOfChatKey = (key: string, hasThreads: (container: string) => boolean): string =>
   parseForeignThreadId(key)?.channel ?? (isForeignContainer(key) && hasThreads(key) ? key : "");
 
+/** room 参数 (#hash8 / 房名) → 全 id; 不是这个形状 / 认不出 = undefined; 歧义 / 不是群 = error。 */
+export type RoomKeyResolver = (ref: string) => { room: string } | { error: string } | undefined;
+
+/** 注入头给的只有 `#hash8` (全 id 47 字符太贵), 房名也是人 / 模型最顺手的写法: 聊天键认不出时再按 room 解析,
+ *  复用 room 工具那套 (`resolveHashRef` 的 hash 反查) + room 显示名, 落盘的键永远是规范全 id。
+ *  hash 撞车 / 房名撞车 = 报错并列候选, 绝不猜; 单聊 / 临时 room 没有 chatPolicy。 */
+export const makeRoomKeyResolver = (d: {
+  ids: () => readonly string[];
+  roomByHash: (hash: string) => string | undefined;
+  hashAmbiguous: (hash: string) => boolean;
+  labelOf: (room: string) => string;
+}): RoomKeyResolver => (ref) => {
+  const raw = (ref ?? "").trim();
+  const m = /^#?([0-9a-f]{8})$/.exec(raw);
+  const bound = (room: string) => isBoundRoom(room) ? { room } : { error: `${raw} 是私 / 临 room (没绑传输), 没有 chatPolicy; 绑领主要在企微 / 飞书群里做` };
+  if (m) {
+    if (d.hashAmbiguous(m[1]!)) return { error: `hash ${m[1]} 歧义 (两个 room 同 hash), 请用完整 room id` };
+    const room = d.roomByHash(m[1]!);
+    if (room) return bound(room);
+  }
+  const key = raw.replace(/^#/, "").toLowerCase();
+  if (!key) return undefined;
+  const hits = d.ids().filter((id) => isBoundRoom(id) && d.labelOf(id).trim().toLowerCase() === key);
+  if (hits.length === 1) return { room: hits[0]! };
+  if (hits.length > 1) return { error: `房名「${raw}」有 ${hits.length} 个 room, 写其中一个的 #hash8 或全 id: ` + hits.slice(0, 8).map((id) => `#${roomHash(id)} ${id}`).join(" · ") };
+  return undefined;
+};
+
+/** chatPolicy 键的规范化: 聊天名 / 全 id / 话题键原样放行 (旧行为), 认不出的再问 room 解析 (#hash8 / 房名)。
+ *  undefined = 谁也不认; error = 认到了但有歧义 / 不是群。 */
+export const chatKeyOfRef = (cfg: Config, key: string, viaRoom?: RoomKeyResolver): { key: string } | { error: string } | undefined => {
+  if (parseForeignThreadId(key) || isForeignContainer(key) || chatBaseOf(cfg, key)) return { key };
+  const r = viaRoom?.(key);
+  return r ? ("room" in r ? { key: r.room } : r) : undefined;
+};
+
 export const pinChatKeys = (
   cfg: Config,
   req: SetReq,
   hasThreads: (container: string) => boolean = () => false,
+  viaRoom?: RoomKeyResolver,
 ): SetReq | { ok: false; reason: string } => {
   const p = parsePath(req.path);
-  const bad = (k: string) => ({ ok: false as const, reason: `认不出聊天 \`${k}\`: 键写 base principal (\`chat:wr…\` / \`user:…\`) 或聊天名 (/chats)` });
+  const bad = (k: string) => ({ ok: false as const, reason: `认不出聊天 \`${k}\`: 键写 base principal (\`chat:wr…\` / \`user:…\`)、聊天名 (/chats)、房名或注入头里的 #hash8` });
   if (p[0] !== "chatPolicy") return req;
   if (p.length === 1) {
     if (req.value === undefined || typeof req.value !== "object" || Array.isArray(req.value)) return req;
-    const pairs = Object.entries(req.value as Record<string, unknown>).map(([k, v]) => [k, chatBaseOf(cfg, k), v] as const);
-    const miss = pairs.find(([, b]) => !b);
-    return miss ? bad(miss[0]) : { ...req, value: Object.fromEntries(pairs.map(([, b, v]) => [b, v])) };
+    const pairs = Object.entries(req.value as Record<string, unknown>).map(([k, v]) => [k, chatKeyOfRef(cfg, k, viaRoom), v] as const);
+    const miss = pairs.find(([, c]) => !c || "error" in c || !chatBaseOf(cfg, c.key));
+    if (miss) { const c = miss[1]; return c && "error" in c ? { ok: false, reason: c.error } : bad(miss[0]); }
+    return { ...req, value: Object.fromEntries(pairs.map(([, c, v]) => [chatBaseOf(cfg, (c as { key: string }).key), v])) };
   }
-  const key = p[1]!;
+  const ref = chatKeyOfRef(cfg, p[1]!, viaRoom);
+  if (ref && "error" in ref) return { ok: false, reason: ref.error };
+  // unset 一个盘上原样存在的键不换 (见上): 认不出时仍落到下面的原样判断。
+  const key = ref ? ref.key : p[1]!;
   const channel = p.length === 3 && p[2] === "steward" ? channelKeyOfChatKey(key, hasThreads) : "";
   if (channel) return { ...req, path: `wrc.channel.steward.${channel}` };
   if (req.op === "unset" && p.length === 2 && key in cfg.chatPolicy) return req;

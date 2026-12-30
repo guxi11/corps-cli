@@ -33,7 +33,7 @@ import { toolLatency } from "./tool-latency.js";
 import { registerMcpHttp } from "./mcp-http.js";
 import { parsePath } from "../shared/config-meta.js";
 import { pickTier, tierOfModel, type TierProbe } from "../shared/model-tiers.js";
-import { applyHot, patchedTop, pinChatKeys, configGet, planSet, renderPlan, tierEvidence, type Plan, type SetReq, type TierUsage, type UsageTotals } from "./config-api.js";
+import { applyHot, chatKeyOfRef, makeRoomKeyResolver, patchedTop, pinChatKeys, configGet, planSet, renderPlan, tierEvidence, type Plan, type SetReq, type TierUsage, type UsageTotals } from "./config-api.js";
 import { computeUsage, costOf, fmtCost, fmtTokens, sumTotal, type ModelTotals } from "./usage.js";
 import { humanWakeTail, wakeInjectOpts, wakeTailPorts } from "./wake-tail.js";
 import { newStewardSpec } from "./steward-model.js";
@@ -6135,13 +6135,18 @@ const main = async (): Promise<void> => {
       } catch (e) { return { r, note: Promise.resolve(fail(e)) }; }
     };
 
+    // chatPolicy.<键> 的 room 简写 (#hash8 / 房名) → 全 id: 复用 room 工具的 hash 反查与显示名, config 的读写共用。
+    const configRoomKey = makeRoomKeyResolver({ ids: () => roomStore.ids(), roomByHash: (h) => roomStore.roomByHash(h), hashAmbiguous: (h) => roomStore.hashAmbiguous(h), labelOf: roomLabel });
     // POST /config/get —— `path` (可空) 拿渲染好的配置文本。
     http.register("POST /config/get", async (req, res) => {
       const body = (await readBody(req)) as { path?: string; sessionId?: string; tmuxPane?: string };
       if (Object.prototype.hasOwnProperty.call(body, "key")) { json(res, 400, { ok: false, reason: "key is unsupported; use path" }); return; }
       // chatPolicy.<聊天名>… 换成它指向的 principal 再查 (同 config_set 的 pinChatKeys); 认不出的原样查。
       const p = parsePath(body.path);
-      const base = p[0] === "chatPolicy" && p[1] ? chatBaseOf(cfg, p[1]) : "";
+      // 键也认 #hash8 / 房名 (同 config_set); 歧义直接报, 认不出的仍原样查。
+      const keyRef = p[0] === "chatPolicy" && p[1] ? chatKeyOfRef(cfg, p[1], configRoomKey) : undefined;
+      if (keyRef && "error" in keyRef) { json(res, 400, { ok: false, reason: keyRef.error }); return; }
+      const base = keyRef ? chatBaseOf(cfg, keyRef.key) : "";
       const r = configGet(cfg, sourcePath, base ? ["chatPolicy", base, ...p.slice(2)].join(".") : body.path, configEvidence);
       json(res, r.ok ? 200 : 400, r);
     });
@@ -6156,7 +6161,7 @@ const main = async (): Promise<void> => {
       }
       const body = raw as SetReq & { sessionId?: string; tmuxPane?: string; target?: string };
       if (refuseReception(res, "POST /config/set", resolveSelf(body))) return;
-      const ask = pinChatKeys(cfg, body, (container) => roomStore.ids().some((r) => parseForeignThreadId(r)?.channel === container));
+      const ask = pinChatKeys(cfg, body, (container) => roomStore.ids().some((r) => parseForeignThreadId(r)?.channel === container), configRoomKey);
       if ("ok" in ask) { json(res, 400, ask); return; }
       const unknownSteward = stewardBindingError(wizards, parsePath(ask.path), ask.op, ask.value);
       if (unknownSteward) { json(res, 400, { ok: false, reason: unknownSteward }); return; }
