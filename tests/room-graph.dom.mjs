@@ -1697,6 +1697,17 @@ try {
       };
     });
     assert.deepEqual([words.okCard[0], words.okBar[0], words.okRow[0]], ["已交代", "已交代", "已交代"], "已交代: 卡 / 交代卡 / 派活行 chip 同一个词: " + JSON.stringify(words));
+    // 交代卡配色: 上面 (头部) 与下面 (正文) 背景一致 (白); 状态徽标深底白字, 对比度 >= 4.5; passed/取消同规。
+    const hcard = await pg.evaluate(() => {
+      const lum = (c) => { const a = c.match(/[\d.]+/g).slice(0, 3).map(Number).map((x) => x / 255).map((x) => x <= .03928 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4)); return .2126 * a[0] + .7152 * a[1] + .0722 * a[2]; };
+      const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+      const one = (id) => { const c = document.querySelector('.rv-msg[data-id="' + id + '"] .rv-card'); const bar = c.querySelector(".rv-hbar"), cb = c.querySelector(".rv-cb"), wd = c.querySelector(".du-wd"), ws = getComputedStyle(wd); return { barBg: getComputedStyle(bar).backgroundColor, cbBg: getComputedStyle(cb).backgroundColor, cardBg: getComputedStyle(c).backgroundColor, wd: wd.textContent.replace(/\s+/g, ""), wdBg: ws.backgroundColor, wdFg: ws.color, ratio: ratio(ws.backgroundColor, ws.color) }; };
+      return { ok: one("aa000001.4"), passed: one("aa000001.2") };
+    });
+    assert.ok(hcard.ok.barBg === hcard.ok.cbBg && hcard.ok.barBg === hcard.ok.cardBg && hcard.ok.barBg === "rgb(255, 255, 255)", "交代卡: 上面 (头部) 与下面 (正文) 背景一致 (白): " + JSON.stringify(hcard));
+    assert.ok(hcard.ok.wdBg === "rgb(26, 127, 75)" && hcard.ok.wdFg === "rgb(255, 255, 255)" && /已交代/.test(hcard.ok.wd), "已交代 badge: 深绿底白字: " + JSON.stringify(hcard.ok));
+    assert.ok(hcard.ok.ratio >= 4.5, "已交代 badge 文字对比度 >= 4.5: " + hcard.ok.ratio.toFixed(2));
+    assert.ok(hcard.passed.wdBg === "rgb(107, 116, 128)" && hcard.passed.wdFg === "rgb(255, 255, 255)" && hcard.passed.ratio >= 4.5, "passed/取消 badge 同规: 深灰底白字, 对比度 >= 4.5: " + JSON.stringify(hcard.passed));
     const listWait = await pg.evaluate((g) => { const ci = [...document.querySelectorAll(".rv-list .ci")].find((c) => c.getAttribute("data-room") === g); const p = ci && ci.querySelector('.du-pill[data-du="wait"] .du-w'); return p ? p.textContent : ""; }, G);
     assert.equal(listWait, "等你", "列表行的「等你」与事项卡同一个词: " + listWait);
     // ④ 轮询不动 DOM: 打标 + 展开名片, 过一次 4s / 6s 轮询后标还在、展开还在。
