@@ -88,7 +88,8 @@
   //       "allowPlainHttp": false,  // 默认只在本机 / tailscale / https 反代后受理写入; 局域网明文 HTTP 要显式放开 (码与会话可被嗅探)
   //       "linkCode": true,         // /chat 回执是否附带「带码 chatlink」
 //       "autoLoginLink": true,    // 发给本人单聊的 chatlink 自带一次性登录码 (10 分钟, 用后即废; 群里的链接不带)
-  //       "perMinute": 20           // 每个会话每分钟最多发几条
+  //       "perMinute": 20,          // 每个会话每分钟最多发几条
+  //       "devNoAuth": false        // 开发期免登录: 本机回环请求视同 defaultChat 的人已登录 (免登录码/Cookie/?id= 票据; 改 chat.js/chat.css 刷新即见); 生产保持 false
   //     }
   //   },
 

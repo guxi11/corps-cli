@@ -87,7 +87,7 @@ const mkCfg = (dir: string, allow: string[] = ["user:alice"]): Config =>
 {
   const c = mkCfg("/tmp/x");
   assert.equal(c.transports.web, undefined, "没写这一节: 配置形状与老版本一字不变");
-  assert.deepEqual(webCfgOf(c), { enabled: true, sessionDays: 7, allowPlainHttp: false, linkCode: true, autoLoginLink: true, perMinute: 20 });
+  assert.deepEqual(webCfgOf(c), { enabled: true, sessionDays: 7, allowPlainHttp: false, linkCode: true, autoLoginLink: true, perMinute: 20, devNoAuth: false });
   assert.equal(instanceCfgOf(c, "web"), undefined, "web 没有自己的 allowFrom / approvers");
   assert.equal(webCfgOf(ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, transports: { web: { perMinute: 5 } } })).perMinute, 5);
   assert.equal(webCfgOf(ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, transports: { web: { perMinute: 5 } } })).enabled, true, "部分节: 其余取默认");

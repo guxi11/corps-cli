@@ -199,8 +199,9 @@ const resolveTicket = (store: DetailStore, url: URL): Ticket | undefined => {
 const NOT_FOUND = "未找到该会话 (链接可能已过期)";
 const NEED_LOGIN = "需要先登录 (在 IM 单聊里发 /chat 获取登录码)";
 
-/** 登录人: who = 账本里的人类作者 (web 会话的 human); all = 不裁剪 —— 生产路径从不设它 (没有 admin 全可见), 只给测试 / 将来的管理员口。 */
-export interface Viewer { who: Who; all?: true }
+/** 登录人: who = 账本里的人类作者 (web 会话的 human); all = 不裁剪 —— 生产路径从不设它 (没有 admin 全可见), 只给测试 / 将来的管理员口;
+ *  dev = 开发模式回环自动登录 (transports.web.devNoAuth): 允许不带 ?id= / 票据已失效, 合成一张空票据 (只定位, 不授权; 可见范围仍按登录人裁)。 */
+export interface Viewer { who: Who; all?: true; dev?: true }
 /** 从请求认出登录人; 认不出 = undefined = 401。daemon 读自己的会话表, svr 问 daemon (src/svr/view-auth.ts)。 */
 export type Authn = (req: IncomingMessage) => Promise<Viewer | undefined> | Viewer | undefined;
 export interface ViewAccess { authn: Authn }
@@ -506,7 +507,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     void (async () => {
       const viewer = access ? await Promise.resolve(access.authn(req)).catch(() => undefined) : undefined;
       if (!viewer) { json(res, 401, { ok: false, error: NEED_LOGIN, login: true }); return; }
-      const ticket = resolveTicket(store, url);
+      const ticket = resolveTicket(store, url) ?? (viewer.dev ? { selfTarget: "" } : undefined);
       if (!ticket) { json(res, 404, { ok: false, error: NOT_FOUND }); return; }
       const view = await buildView(ticket, viewer);
       if (!view) { json(res, 503, { ok: false, error: "这个部署读不到 room 账本, 算不出你可见的范围 (只在 daemon 同机可读)" }); return; }
