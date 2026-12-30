@@ -2198,7 +2198,7 @@ try {
     globalThis.__live = undefined; globalThis.__stepsFn = undefined; globalThis.__doing = undefined;
   }
 
-  // ── 对话列表 = 领主树: 顶层 = 一次对话 (头像 = 领地名前两字 + 领主色), 下层 = 领主派给成员的活 (头像 = 成员, 标题 = 首次派的话); 折叠图标在时间左边; 按状态筛选; 进行中 / 已交代视觉不同 ──
+  // ── 对话列表 = 领主树: 顶层 = 一次对话 (头像 = 领地名前两字 + 领主色), 下层 = 领主派给成员的活 (头像 = 成员, 标题 = 首次派的话); 折叠图标紧跟 room 名之后; 按状态筛选; 进行中 / 已交代视觉不同 ──
   {
     const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
     const enc = encodeURIComponent, HMX = "dm:lord2";
@@ -2242,7 +2242,7 @@ try {
         rowH: [g0, g1].map((e) => e.offsetHeight),
         kidAv: kid.querySelector(".av.mem").textContent, kidTitle: kid.querySelector(".nm").textContent, kidWho: kid.querySelector(".ci-mem").textContent, kidPv: kid.querySelector(".l2 .pv").textContent,
         sameGroup: kid.parentElement === grp && kid.previousElementSibling === g0, depth: kid.style.getPropertyValue("--lv") === "1" && !!kid.querySelector(".tr .g.own"),
-        foldBeforeTs: !!fold && fold.nextElementSibling === g0.querySelector(".l1 .ts"), foldOnKid: !!q(".ci.kid .ci-fold"), foldOnPlain: !!g1.querySelector(".ci-fold"),
+        foldAfterName: !!fold && fold.previousElementSibling === g0.querySelector(".l1 .t") && fold.getBoundingClientRect().left < g0.querySelector(".l1 .ts").getBoundingClientRect().left, foldOnKid: !!q(".ci.kid .ci-fold"), foldOnPlain: !!g1.querySelector(".ci-fold"),
         st: [g0, g1, kid].map((e) => e.className.match(/st-(run|done)/)[1]), chips: [g0, kid].map((e) => !!e.querySelector(".ci-run")),
         lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.getAttribute("data-lf") + ":" + b.textContent.trim()),
         title0: g0.querySelector(".nm").textContent,
@@ -2271,7 +2271,7 @@ try {
     assert.equal(R.kidWho, "bob", "成员名在标题行首 (「成员：标题」), 不在第二行");
     assert.ok(!/bob/.test(R.kidPv), "成员行第二行不再展示成员名: " + JSON.stringify(R.kidPv));
     assert.ok(R.sameGroup && R.depth, "成员行紧跟在顶层之后、缩一层: " + JSON.stringify(R));
-    assert.ok(R.foldBeforeTs && !R.foldOnPlain && !R.foldOnKid, "有下游的行把折叠图标放在时间左边, 没有下游的不画: " + JSON.stringify(R));
+    assert.ok(R.foldAfterName && !R.foldOnPlain && !R.foldOnKid, "有下游的行把折叠图标紧跟 room 名之后 (时间之前), 没有下游的不画: " + JSON.stringify(R));
     assert.deepEqual(R.st, ["run", "run", "run"], "未收口 = 进行中");
     assert.deepEqual(R.chips, [true, true], "行尾「进行中」标");
     assert.deepEqual(R.chipText.map((c) => c.slice(1)), [["", "进行中", 1], ["", "进行中", 1]], "状态标只剩图标: 无文字, 语义在 aria-label / title: " + JSON.stringify(R.chipText));
