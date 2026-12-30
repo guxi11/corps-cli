@@ -5216,11 +5216,11 @@
     }
   });
 
-  // ── 用量条: 一组轮次的总账 (住在成员右栏底部; 只有成员视角的右栏有它) ──
-  // 按单价从省到贵排: 缓存读 (边线色) → 新输入 → 输出 → 缓存写。
+  // ── 用量条: 一组轮次的总账 (紧跟成员名片; 只有成员视角的右栏有它) ──
+  // 按单价从省到贵排: 缓存读 → 新输入 → 输出 → 缓存写; 图例/色带直接用 cr/in/out/cw 缩写, cw 用红色。
   var SEGS = [
-    ['cacheRead', '缓存读', 'var(--line)', '缓存读'], ['input', '新输入 (未走缓存)', 'var(--accent)', '新输入'],
-    ['output', '输出', 'var(--human)', '输出'], ['cacheWrite', '缓存写', 'var(--priv)', '缓存写'],
+    ['cacheRead', 'cr', 'var(--line)', 'cr'], ['input', 'in', 'var(--accent)', 'in'],
+    ['output', 'out', 'var(--human)', 'out'], ['cacheWrite', 'cw', '#cf222e', 'cw'],
   ];
   var TIP = { turns: '对话轮数', tools: '工具调用次数', api: 'API 请求次数' };
   var ICON = { cost: '💰', turns: '💬', tools: '🛠️', api: '⇄' };
@@ -5270,9 +5270,9 @@
           return '<span class="seg" style="flex-grow:' + u[s[0]] + ';background:' + s[2] + '" title="' + s[1] + ' ' + fmtTok(u[s[0]]) + ' · ' + pct(u[s[0]]) + '"></span>';
         }).join('') + '</span>'
       : '';
-    // 紧跟成员名片 (不写 role 名, 名字已在名片 / 标题上); token 分布色带占满右栏宽, 代替名片的下分割线;
-    // 下面一行累计指标 (含估算费用) + 图例, 整体更紧凑。
-    return '<div class="u-card">' + io +
+    // 紧跟成员名片 (不写 role 名, 名字已在名片 / 标题上): 累计指标 (含估算费用) + 图例 (cr/in/out/cw),
+    // 底部的 token 分布色带占满右栏宽, 作为整块用量区的 bottom separator。整体更紧凑, 溢出走截断。
+    return '<div class="u-card">' +
       '<div class="u-head"><div class="u-top"><span class="u-lb">累计用量</span></div>' +
       (total > 0 ? '<div class="u-io-top"><span class="u-io-h">Token 分布</span><span class="u-io-t" title="累计 token I/O">共 ' + fmtTok(total) + '</span></div>' : '') + '</div>' +
       '<div class="u-kvs">' + costKv(u) + kv('turns', t.turns, t.turns) + kv('tools', u.tools, u.tools) + kv('api', u.calls, u.calls) + '</div>' +
@@ -5280,6 +5280,7 @@
         segs.map(function (s) {
           return '<span class="lg" title="' + s[1] + ' ' + fmtTok(u[s[0]]) + ' · ' + pct(u[s[0]]) + '"><i style="background:' + s[2] + '"></i><span class="lg-t">' + s[3] + '</span><b>' + fmtTok(u[s[0]]) + '</b></span>';
         }).join('') + '</span>' : '') +
+      io +
       '</div>';
   };
   // 没变就不碰 DOM: 轮询每 4s 来一次, 重建会把悬停中的 tooltip 蹭掉。
