@@ -17,6 +17,7 @@
 //   GET /api/charter      → 一个 wizard 出生时被压进系统提示的宪章
 //   GET /api/search       → ⌘K: 搜 room 名 / 成员 / 消息正文 (账本全量)
 //   GET /api/duties       → duty 账 (前端只剩左栏对话列表读它的 tree): duty 分五列 (超时 / 开着 / 完成 / 取消·passed / 陈年), 带时间范围与当事人 / room / 频道过滤; tree=1 另给进展树 (按 for 串成的森林)
+//   GET /api/me           → 「我」面板: 登录人自己的 me 画像 / 规则 / 影子对账 (shared/me-view.ts; 只给本人, 只 daemon 侧有读口)
 //   GET /api/stats        → 统计视图: 按模型的用量 / 延迟 / tok/s / 并行数, win=6h/24h/7d/30d (shared/stats.ts, 读 <stateDir>/stats)
 //
 // 资源路由 (GET /role · /chat/app.*) 不校验任何东西 —— 它们是纯静态前端代码, 不含会话数据 (没登录时前端要靠它画登录框)。
@@ -65,6 +66,7 @@ import type { DetailRecord, DetailStore, MarkDetailRecord, TurnDetailRecord } fr
 import type { SeenLog } from "./seen-log.js";
 import { isParBucket, isWin, parBucketOk, type WinName } from "./stats.js";
 import type { StatsReader } from "./stats-store.js";
+import type { MeReader } from "./me-view.js";
 import { itemAt, pageBefore, resolveSid, type ByteSource, type SessionPick } from "./transcript-view.js";
 
 export type SimpleHandler = (req: IncomingMessage, res: ServerResponse, url: URL) => void;
@@ -120,6 +122,8 @@ export interface ChatRoutes {
   search: SimpleHandler;
   duties: SimpleHandler;
   stats: SimpleHandler;
+  /** 「我」面板: 登录人自己的 me 画像 / 规则 / 影子对账 (shared/me-view.ts)。只给本人, 只在 daemon 侧可读。 */
+  me: SimpleHandler;
   /** `/detail?id=` 这种不走路由表的单条详情页的闸: 登录了、且这条记录在登录人的可见范围内才放行 (非 turn 的记录 = 工具 / 审批原文, 一律不给)。 */
   canView: (req: IncomingMessage, url: URL) => Promise<{ ok: true } | { ok: false; status: 401 | 403 | 404 | 503; error: string }>;
 }
@@ -364,7 +368,7 @@ const ledgerIndex = (states: readonly RoomState[]): Ledger => {
   };
 };
 
-export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider, _seen?: SeenLog, rooms?: RoomReader, channelResolver?: ChannelOf, stats?: StatsReader, transcripts?: TranscriptReader, access?: ViewAccess): ChatRoutes => {
+export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider, _seen?: SeenLog, rooms?: RoomReader, channelResolver?: ChannelOf, stats?: StatsReader, transcripts?: TranscriptReader, access?: ViewAccess, meReader?: MeReader): ChatRoutes => {
   // room 账本在手边 (daemon / 同机 svr) 就以账本为准重建 rooms —— 推送快照只补认表,
   // 不然 daemon 没重启时这里会一直是旧的一份 (比如人节点缺失)。
   const liveRooms = (t: Ticket): RoomReader | undefined =>
@@ -1181,6 +1185,19 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     });
   });
 
+  /** 「我」面板的数据。画像是每用户私有的 (设计 global-me-proposal §3.3: 不进他人宪章、不上 svr), 所以:
+   *  不走 withTicket (票据只负责定位, 与「谁的画像」无关); 取的目录永远是登录人自己的, 没有「看别人」的参数,
+   *  `Viewer.all` (测试口) 也不放开; 登录人必须是人; 没有读口 (独立 svr) = available:false。 */
+  const meRoute: SimpleHandler = (req, res) => {
+    void (async () => {
+      const viewer = access ? await Promise.resolve(access.authn(req)).catch(() => undefined) : undefined;
+      if (!viewer) { json(res, 401, { ok: false, error: NEED_LOGIN, login: true }); return; }
+      if (viewer.who.kind !== "human") { json(res, 403, { ok: false, error: "只有人有自己的 me 画像" }); return; }
+      if (!meReader) { json(res, 200, { ok: true, available: false }); return; }
+      json(res, 200, { ok: true, available: true, at: Date.now(), ...meReader.read(viewer.who.id) });
+    })().catch((e: unknown) => { if (!res.headersSent) json(res, 500, { ok: false, error: String((e as Error)?.message ?? e) }); });
+  };
+
   /** 统计视图。读口缺 / 不归这张票据的来源 (多 daemon 共 svr) = available:false, 前端说一句「读不到」, 不报错。 */
   const statsRoute: SimpleHandler = withTicket((ticket, url, res) => {
     const reader = stats && (!stats.ready || stats.ready()) && (!stats.serves || stats.serves(ticket.src)) ? stats : undefined;
@@ -1225,7 +1242,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     return rec && isTurn(rec) && view.recordOk(rec) ? { ok: true } : { ok: false, status: 403, error: "这条记录不在你的可见范围内" };
   };
 
-  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), assets, world, room, wizard, turn, steps, tool, transcript, charter, search, duties, stats: statsRoute, canView };
+  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), assets, world, room, wizard, turn, steps, tool, transcript, charter, search, duties, stats: statsRoute, me: meRoute, canView };
 };
 
 /** Path → handler map; the daemon registers each, svr dispatches through it. */
@@ -1246,10 +1263,11 @@ export const chatRouteTable = (routes: ChatRoutes): Record<string, SimpleHandler
   "GET /api/search": routes.search,
   "GET /api/duties": routes.duties,
   "GET /api/stats": routes.stats,
+  "GET /api/me": routes.me,
 });
 
 /** Route keys, single-sourced so the daemon's registration can't drift. */
 export const CHAT_ROUTE_KEYS = [
   "GET /role", "GET /chat/app.css", "GET /chat/app.js", "GET /chat/vendor.js", "GET /chat/assets",
-  "GET /api/world", "GET /api/room", "GET /api/wizard", "GET /api/turn", "GET /api/steps", "GET /api/tool", "GET /api/transcript", "GET /api/charter", "GET /api/search", "GET /api/duties", "GET /api/stats",
+  "GET /api/world", "GET /api/room", "GET /api/wizard", "GET /api/turn", "GET /api/steps", "GET /api/tool", "GET /api/transcript", "GET /api/charter", "GET /api/search", "GET /api/duties", "GET /api/stats", "GET /api/me",
 ] as const;

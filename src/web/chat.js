@@ -29,6 +29,8 @@
     return (W.rooms || []).slice().sort(function (a, b) { return (b.last ? b.last.at : 0) - (a.last ? a.last.at : 0); });
   };
 
+  // 打开时的 #锚 (#stats / #me 直达面板): URL 同步 (syncUrl) 会在启动途中把 fragment 抹掉, 所以先记下来。
+  var BOOT_HASH = location.hash;
   var esc = function (s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -599,14 +601,17 @@
     return !!r.bound || !isPrivateRoom(r) ||
       (r.members || []).some(function (m) { return m.who && m.who.kind === 'human'; });
   };
-  // 筛选行右端是「统计」面板钮 (原时间筛选器的位置): goNav 打开 / 关闭统计面板, 面板开着时按钮亮着。
+  // 筛选行右端是面板钮「统计」「我」(原时间筛选器的位置): goNav 打开 / 关闭面板, 面板开着时对应按钮亮着。
+  // 占满正文区的面板 (统计 / 我) 与日程: 开着时消息面板的各种重画 / 取数都要让路。
+  var isPanel = function (v) { return v === 'stats' || v === 'me'; };
+  var inPane = function () { return isPanel(S.pane) || S.pane === 'plan'; };
   // 「创建军团」入口 (+ 图标钮): 住在左栏顶行、搜索左侧 (见 sbox); 登录后才显示 (renderWebSess 同步 hidden)。
   var newChatBtn = function () {
     return '<button type="button" class="c-new" data-web="new-chat" aria-label="创建军团" title="创建军团"' + (typeof WEB !== 'undefined' && WEB.state === 'authed' ? '' : ' hidden') + '>' +
       '<svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg></button>';
   };
   var goNav = function (v) {
-    if (v !== 'stats') return;
+    if (!isPanel(v)) return;
     if (S.pane === v) { setPane('msgs'); return; }   // 再点一次 = 关面板
     setReading(true); setPane(v);
   };
@@ -772,9 +777,14 @@
   // 筛选行 = 轻量文字筛选 (无底色 / 无胶囊): 选中 = 强调色 + 下划线, 每项后跟该状态下的对话数 (灰, 0 不写)。
   // 右侧是「统计」按钮 (原时间筛选器的位置): 图标 + 短标签, aria-pressed, 再点一次关面板回消息区。
   var listFilter = function (cnt) {
-    var open = S.pane === 'stats';
-    var statBtn = '<button type="button" class="nav-tool' + (open ? ' on' : '') + '" aria-pressed="' + open + '" data-nav="stats" title="' + esc('统计: 按模型的用量 (tokens/分钟)、调用耗时与 tok/s、并行数') + '" aria-label="统计">' +
-      '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V4M11.5 11V6.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg></button>';
+    var toolBtn = function (id, title, label, svg) {
+      var open = S.pane === id;
+      return '<button type="button" class="nav-tool' + (open ? ' on' : '') + '" aria-pressed="' + open + '" data-nav="' + id + '" title="' + esc(title) + '" aria-label="' + label + '">' + svg + '</button>';
+    };
+    var statBtn = toolBtn('stats', '统计: 按模型的用量 (tokens/分钟)、调用耗时与 tok/s、并行数', '统计',
+      '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V4M11.5 11V6.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>') +
+      toolBtn('me', '我: 我的分身学到的规则、待我点头的候选、以及它对我答复的预测与对账 (只有本人看得到)', '我',
+      '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="5.5" r="2.6" stroke="currentColor" stroke-width="1.7" fill="none"/><path d="M2.8 13.5c.6-2.6 2.6-4 5.2-4s4.6 1.4 5.2 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>');
     return '<div class="lf"><span class="lf-seg" role="group" aria-label="按状态筛选">' + LFS.map(function (x) {
       return '<button type="button" class="' + (x[0] === S.lf ? 'on' : '') + (cnt[x[0]] ? '' : ' zero') + '" data-lf="' + x[0] + '" aria-pressed="' + (x[0] === S.lf) + '" title="' + esc(x[2]) + '">' + x[1] + (cnt[x[0]] ? '<i class="lf-n">' + cnt[x[0]] + '</i>' : '') + '</button>';
     }).join('') + '</span>' + statBtn + '</div>';
@@ -2368,7 +2378,7 @@
   };
   // 列表条目数据变了 (tree 回包 / 摘要刷新) 只换标题文字, 不重画正文。
   var refreshDetailTitle = function () {
-    if (S.pane === 'stats' || S.pane === 'plan') return;
+    if (inPane()) return;
     var el = chWho.querySelector('.rv-ttl');
     if (!el) return;
     var rr = roomById(D.roomId) || D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 };
@@ -2562,7 +2572,7 @@
   var gbody = $('#cx-body'), ghead = $('#cx-head'), ghandle = $('#cx-handle');
   var isNarrow = function () { return !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches); };
   var ctxMode = function () {
-    if (S.pane === 'plan' || S.pane === 'stats') return '';
+    if (inPane()) return '';
     if (D.roomId && (D.members || []).length) return 'room';
     if (!D.roomId && D.role && D.wizard && D.cardRole === D.role && !/^human:/.test(D.role)) return 'member';
     return '';
@@ -3362,7 +3372,7 @@
   // 「正在」指示的数据源: 房间视图 = 本 room 此刻在跑的成员 (/api/room 的 live[]);
   // 成员「全部聊天记录」视图没有 room, 取名片里的 D.doing (同一判据: 服务端 liveOf 只给在跑的轮) —— 只有本人一位。
   var liveNow = function () {
-    if (S.pane === 'stats' || S.pane === 'plan') return [];
+    if (inPane()) return [];
     if (D.roomId) return D.live || [];
     var d = D.mode === 'wizard' ? D.doing : null;
     return d && D.uid ? [{ who: D.uid, name: (D.wizard && D.wizard.name) || D.role, tool: d.tool, target: d.target, since: d.since, turn: d.turn || '' }] : [];
@@ -4084,16 +4094,19 @@
     thread.hidden = false;
     if (planEl && planEl.parentNode) planEl.parentNode.hidden = true;
     if (statsEl && statsEl.parentNode) statsEl.parentNode.hidden = true;
+    if (meEl && meEl.parentNode) meEl.parentNode.hidden = true;
   };
   var setPane = function (v) {
-    if (v === 'plan' || v === 'stats') {
+    if (v === 'plan' || isPanel(v)) {
       S.pane = v; thread.hidden = true;
       if (planEl && planEl.parentNode) planEl.parentNode.hidden = v !== 'plan';
       if (statsEl && statsEl.parentNode) statsEl.parentNode.hidden = v !== 'stats';
+      if (meEl && meEl.parentNode) meEl.parentNode.hidden = v !== 'me';
     } else resetPane();
     if (S.pane === 'stats') renderStatsPane();
+    else if (S.pane === 'me') renderMePane();
     else if (D.roomId && S.pane !== 'plan') renderRoom(); else renderWizard(true);
-    try { history.replaceState(null, '', location.pathname + location.search + (S.pane === 'stats' ? '#stats' : '')); } catch (e) { /* 忽略 */ }
+    try { history.replaceState(null, '', location.pathname + location.search + (S.pane === 'stats' ? '#stats' : S.pane === 'me' ? '#me' : '')); } catch (e) { /* 忽略 */ }
     renderSide();   // 侧栏标题行的「统计」开关跟着亮灭
     syncComposer();
   };
@@ -4121,6 +4134,8 @@
   try { var stp = localStorage.getItem(ST_PAR_KEY); if (stp && ST_PARS.some(function (x) { return x[0] === stp; })) ST.par = stp; ST.deps = localStorage.getItem(ST_DEPS_KEY) !== '0'; } catch (e) { /* 隐私模式 */ }
   var statsEl = $('#stats-in');
   if (statsEl) statsEl.parentNode.hidden = true;
+  var meEl = $('#me-in');
+  if (meEl) meEl.parentNode.hidden = true;
   var STATS_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13.5h11M3.5 11l3-4 2.5 2.5L13 4"/></svg>';
   var stColor = function (m) {
     if (m === 'other') return '#9aa3b2';
@@ -4511,6 +4526,129 @@
     if (!ST.data && !ST.loading) loadStats();
     else if (Date.now() - ST.at > ST_REFRESH_MS && (ST.win === '6h' || ST.win === '24h')) loadStats();
   };
+  // ══ 「我」面板 ═════════════════════════════════════════════════════
+  // 数据 /api/me (shared/me-view.ts): 登录人自己的 me 画像 —— 影子对账 / 已采纳规则 / 待点头的候选 / 逐条预测。
+  // 数字口径全在服务端 (statsOf, 与 CLI 报告同一份算法), 这里只排版。设计: docs/design/me-panel.md。
+  var ME = { data: null, err: '', loading: false, at: 0, all: false };
+  var ME_REFRESH_MS = 30000, ME_ROWS_SHOWN = 15, ME_SAMPLE_MIN = 30;
+  var ME_VERDICT = { agree: ['一致', 'ok'], partial: ['部分', 'wait'], opposite: ['相反', 'bad'], unclear: ['看不清', 'off'], lapsed: ['无人答复', 'off'], waiting: ['等你', 'go'] };
+  var ME_CAND = { proposed: ['待简报', 'off'], briefed: ['已简报 · 等你点头', 'go'], adopted: ['已采纳', 'ok'], rejected: ['已驳回', 'off'] };
+  var ME_CLS = { A0: '观察', A1: '催办转达', A2: '可逆决定', A3: '不可逆', none: '无类别' };
+  // 颜色之外永远带字 (色盲 / 灰度截图都读得出)。
+  var meChip = function (text, tone, title) {
+    return '<span class="me-chip ' + (tone || 'off') + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + esc(text) + '</span>';
+  };
+  var meSec = function (title, sub, body) {
+    return '<section class="st-sec me-sec"><div class="st-h"><h3>' + title + '</h3>' + (sub ? '<span class="st-sub">' + sub + '</span>' : '') + '</div>' + body + '</section>';
+  };
+  var meEvidence = function (ids) {
+    return ids && ids.length ? '<span class="me-ev" title="证据 = 账本里他本人说的原话, 消息 id: ' + esc(ids.join(', ')) + '">证据 ' + ids.length + ' 条 <i>' + esc(ids.slice(0, 2).join(' · ')) + (ids.length > 2 ? ' …' : '') + '</i></span>' : '';
+  };
+  // 一根比例条: fill = a/n; mark = 基线 (全猜「好」会得到的比例), 画成一根竖线。
+  var meBar = function (label, a, n, mark, hint) {
+    var pct = n ? Math.round(a / n * 100) : null;
+    return '<div class="me-bar" title="' + esc(hint || '') + '"><span class="me-bl">' + esc(label) + '</span>' +
+      '<span class="me-trk" role="img" aria-label="' + esc(label + ' ' + (pct === null ? '没有样本' : pct + '%')) + '"><span class="me-fill' + (pct === null ? ' none' : '') + '" style="width:' + (pct || 0) + '%"></span>' +
+      (mark !== null && mark !== undefined ? '<span class="me-mark" style="left:' + Math.round(mark * 100) + '%" title="基线: 全猜「好」也能得到 ' + Math.round(mark * 100) + '%"></span>' : '') + '</span>' +
+      '<b class="me-bv">' + (pct === null ? '—' : pct + '%') + '</b><span class="me-bn">' + (n ? a + ' / ' + n : '无样本') + '</span></div>';
+  };
+  var meStatsHTML = function (d) {
+    var st = d.stats, sh = d.shadow;
+    var tiles = [['预测', st.predicted, ''], ['已对账', st.judged, ''], ['等你答复', st.waiting, st.waiting ? 'go' : ''], ['无人答复就被关', st.lapsed, ''], ['看不清', st.unclear, '']];
+    var tl = '<div class="me-tiles">' + tiles.map(function (t) { return '<div class="me-tile ' + t[2] + '"><b>' + t[1] + '</b><span>' + t[0] + '</span></div>'; }).join('') + '</div>';
+    if (!st.predicted) return meSec('① 影子对账', '', tl + '<div class="bd-none">影子期还没有记下任何预测: 要等有「向你反问」的 duty 过了宽限期 (10 分钟) 仍没人答, me 才会写下它的预测。</div>');
+    var base = st.judged ? st.affirmShare : null;
+    var bars = meBar('全部', st.all.agree, st.all.n, base, '严格一致 = 预测与你的答复完全相同; 竖线是「全猜好」的基线') +
+      meBar('你没说好的', st.nonAffirm.agree, st.nonAffirm.n, null, '只看你没有回「好」的答复: 永远说好的孪生在「全部」上也很高, 这一行才是真本事');
+    var cls = Object.keys(st.byClass).sort();
+    var tbl = cls.length ? '<div class="st-tblw"><table class="st-tbl"><thead><tr><th>类别</th><th>n</th><th>一致</th><th>部分</th><th>相反</th><th title="严格一致 = 预测与你的答复完全相同">一致率</th></tr></thead><tbody>' + cls.map(function (c) {
+      var v = st.byClass[c];
+      return '<tr><td title="' + esc(ME_CLS[c] || '') + '">' + esc(c) + ' <i class="st-d">' + esc(ME_CLS[c] || '') + '</i></td><td>' + v.n + '</td><td>' + v.agree + '</td><td>' + v.partial + '</td><td>' + v.opposite + '</td><td>' + (v.n ? Math.round(v.agree / v.n * 100) + '%' : '—') + '</td></tr>';
+    }).join('') + '</tbody></table></div>' : '';
+    var warn = st.judged < ME_SAMPLE_MIN ? '<div class="me-warn">⚠ 已对账样本 ' + st.judged + ' &lt; ' + ME_SAMPLE_MIN + ': 只够看流程通不通, <b>不足以</b>决定放权。</div>' : '';
+    var cov = '<div class="st-sub">规则覆盖: ' + st.ruleCovered + ' / ' + st.predicted + ' 条预测引用了已采纳规则 (其余凭上下文判断, 不能升自动)' + (st.judged ? ' · 你说好占 ' + Math.round(st.affirmShare * 100) + '%' : '') + '</div>';
+    return meSec('① 影子对账', sh ? esc(fmtDay(sh.start)) + ' 起 ' + sh.hours + ' 小时' : '', tl + bars + warn + tbl + cov);
+  };
+  var meRulesHTML = function (d) {
+    var body = d.rules.length ? '<ol class="me-list">' + d.rules.map(function (r) {
+      var main = r.raw ? '<span class="me-raw">' + esc(r.raw) + '</span>' : '<span class="me-sit">' + esc(r.situation) + '</span><i class="me-arr" aria-hidden="true">→</i><span class="me-cho">' + esc(r.choice) + '</span>';
+      var meta = [r.scope ? '<span>范围 ' + esc(r.scope) + '</span>' : '', r.tier ? meChip(r.tier, r.tier === '自动' ? 'wait' : 'ok', r.tier === '自动' ? '自动代答 (可撤)' : '只出建议, 不自动代答') : '',
+        '<span title="命中 / 被你推翻 (state.json ruleStats)">命中 ' + (r.hit === undefined ? '—' : r.hit) + ' · 推翻 ' + (r.overturned === undefined ? '—' : r.overturned) + '</span>', meEvidence(r.evidence)].filter(Boolean).join('');
+      return '<li class="me-item"><b class="me-id">' + esc(r.id) + '</b><div class="me-main">' + main + '</div><div class="me-meta">' + meta + '</div></li>';
+    }).join('') + '</ol>' : '<div class="bd-none">还没有采纳的规则。你在 me-room 回「.me 采纳 C1」后候选才会进来; 也可以直接编辑 profile.md。</div>';
+    return meSec('② 已采纳的规则', d.rules.length + ' 条', body);
+  };
+  var meCandsHTML = function (d) {
+    var cs = d.candidates.slice().sort(function (a, b) { return (b.status === 'briefed') - (a.status === 'briefed') || b.at - a.at; });
+    var body = cs.length ? '<ol class="me-list">' + cs.map(function (c) {
+      var st = ME_CAND[c.status] || [c.status, 'off'];
+      return '<li class="me-item"><b class="me-id">' + esc(c.id) + '</b><div class="me-main"><span class="me-sit">' + esc(c.situation) + '</span><i class="me-arr" aria-hidden="true">→</i><span class="me-cho">' + esc(c.choice) + '</span></div>' +
+        '<div class="me-meta">' + meChip(st[0], st[1]) + (c.scope ? '<span>范围 ' + esc(c.scope) + '</span>' : '') + meEvidence(c.evidence) +
+        (c.status === 'briefed' ? '<span class="me-hint">在 me-room 回「.me 采纳 ' + esc(c.id) + '」</span>' : '') + '</div></li>';
+    }).join('') + '</ol>' : '<div class="bd-none">没有待你点头的候选。</div>';
+    return meSec('③ 候选规则', '只是候选: 你点头才写进规则', body);
+  };
+  var meRowsHTML = function (d) {
+    var all = d.rows, shown = ME.all ? all : all.slice(0, ME_ROWS_SHOWN);
+    var body = shown.length ? '<ol class="me-list me-rows">' + shown.map(function (r) {
+      var v = ME_VERDICT[r.verdict] || [r.verdict, 'off'];
+      var rm = roomById(r.room);
+      var rl = rm ? roomLabelOf(rm) : (r.room || '');
+      var neg = r.affirm === false && r.verdict !== 'lapsed' && r.verdict !== 'waiting';
+      return '<li class="me-item me-row" data-me-msg="' + esc(r.msg) + '" data-me-room="' + esc(r.room) + '" role="button" tabindex="0" title="跳到原 room 里这条反问">' +
+        '<div class="me-rh"><span class="me-time">' + esc(fmtDay(r.at)) + '</span><span class="me-rl">' + esc(rl) + '</span>' + meChip(r.cls, 'off', ME_CLS[r.cls] || '') + (r.rule ? '<span class="me-rule">' + esc(r.rule) + '</span>' : '') +
+        (neg ? '<span class="me-neg" title="你这次没有回「好」: 对账时单独统计的那部分样本">你没说好</span>' : '') + '<span class="me-rv">' + meChip(v[0], v[1], r.note || '') + '</span></div>' +
+        '<div class="me-kv"><b>预测</b><span>' + esc(r.prediction) + '</span></div>' +
+        (r.actual !== undefined ? '<div class="me-kv"><b>' + (r.verdict === 'lapsed' ? '系统' : '你') + '</b><span>' + esc(r.actual) + '</span></div>' : '') + '</li>';
+    }).join('') + '</ol>' + (all.length > shown.length ? '<button type="button" class="rv-act me-more" data-me-more="1">显示更多 (' + (all.length - shown.length) + ')</button>' : '') +
+      (d.rowsTotal > all.length ? '<div class="st-sub">只保留最近 ' + all.length + ' 条, 共 ' + d.rowsTotal + ' 条。</div>' : '') : '<div class="bd-none">还没有预测。</div>';
+    return meSec('④ 预测 vs 你的答复', '新 → 旧 · 点一行回到原 room', body);
+  };
+  var meHTML = function () {
+    var d = ME.data;
+    if (ME.err) return '<div class="bd-none">' + esc(ME.err) + '</div>';
+    if (!d) return LOADING_HTML;
+    if (d.available === false) return '<div class="bd-none">画像只在 daemon 侧可读 (这里是独立 svr, 读不到 me 的画像目录)。请打开 daemon 的 chat。</div>';
+    if (!d.has) return '<div class="bd-none">还没有你的 me 画像。在 daemon 那台机器上跑 <code>node dist/cli/me-shadow.js install --user &lt;你的用户 id&gt;</code> 开一个影子期: 零权限, 只预测、不发言, 你点头才写进规则。</div>';
+    var sh = d.shadow;
+    var phase = !sh ? '' : sh.phase === 'running' ? meChip('影子期进行中 · 剩 ' + Math.max(0, Math.ceil((sh.end - srvNow()) / 3600000)) + ' 小时', 'go') : meChip('影子期已结束' + (sh.reportedAt ? ' · 报告已交' : ' · 报告未交'), sh.reportedAt ? 'ok' : 'wait');
+    return '<div class="me-lead">' + phase + '<span class="st-sub">零权限: me 只预测、不发言; 对账只取你在账本里的原话, 不取模型转述。</span></div>' +
+      meStatsHTML(d) + meRulesHTML(d) + meCandsHTML(d) + meRowsHTML(d);
+  };
+  var paintMe = function () {
+    if (!meEl || S.pane !== 'me') return;
+    var html = meHTML();
+    if (meEl._html === html) return;
+    meEl._html = html;
+    var top = meEl.scrollTop;
+    meEl.innerHTML = html;
+    meEl.scrollTop = top;
+    var more = meEl.querySelector('[data-me-more]');
+    if (more) more.onclick = function () { ME.all = true; meEl._html = ''; paintMe(); };
+    meEl.querySelectorAll('.me-row').forEach(function (el) {
+      var go = function () { setPane('msgs'); jumpRow({ id: el.getAttribute('data-me-msg'), room: el.getAttribute('data-me-room') }); };
+      el.onclick = go;
+      el.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
+    });
+  };
+  var loadMe = function () {
+    if (ME.loading) return;
+    ME.loading = true;
+    return api('api/me').then(function (r) {
+      ME.loading = false; ME.at = Date.now();
+      if (!r || r.ok === false) { ME.err = (r && r.error) || '我的画像取不到'; ME.data = null; } else { ME.err = ''; ME.data = r; }
+      paintMe();
+    }).catch(function () { ME.loading = false; ME.at = Date.now(); ME.err = '我的画像取不到 (网络)'; paintMe(); });
+  };
+  var renderMePane = function () {
+    header('<span class="rv-lb">🙋</span> 我', '我的分身学到了什么 · 预测得准不准 (只有你本人看得到)', '<button class="rv-act" id="rv-back">‹ 对话</button>');
+    rolebar();
+    renderGraphSide();
+    renderUsage();
+    paintMe();
+    if (!ME.data && !ME.loading) loadMe();
+    else if (Date.now() - ME.at > ME_REFRESH_MS) loadMe();
+  };
   var stResize = null;
   window.addEventListener('resize', function () {
     if (S.pane !== 'stats') return;
@@ -4844,6 +4982,7 @@
   var TRANSPORT_WORD = { wecom: '企微', weixin: '微信', feishu: '飞书', slack: 'Slack', web: 'web' };
   var renderRoom = function () {
     if (S.pane === 'stats') return renderStatsPane();
+    if (S.pane === 'me') return renderMePane();
     if (S.pane === 'plan') return renderWizard(true);   // 日程是 role 的另一面: 选中着 room 也照样画它
     var r = D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 };
     var label = roomTitle(r);
@@ -4877,6 +5016,7 @@
   var LOADING_HTML = '<div class="rv-none rv-loading">加载中…</div>';
   var renderWizard = function (skipBody) {
     if (S.pane === 'stats') return renderStatsPane();
+    if (S.pane === 'me') return renderMePane();
     var w = D.wizard || { name: D.role, label: WZ.tierEmoji() };
     var plan = S.pane === 'plan';
     // 顶栏只有标题与视角切换: 模型 / 在线 / 职责都属于这个 role, 在左上名片 (模型在成员右栏底部的用量条上)。
@@ -5666,6 +5806,7 @@
   }
   var tick = function () {
     if (document.hidden || Date.now() - scrollAt < 1200) return;
+    if (S.pane === 'me') { if (Date.now() - ME.at > ME_REFRESH_MS) loadMe(); return; }
     if (S.pane === 'stats') { if ((ST.win === '6h' || ST.win === '24h') && Date.now() - ST.at > ST_REFRESH_MS) loadStats(); return; }
     // 轮询只取最新 60 条 (固定大小, 别随已加载条数涨成每拍重传一份长历史): 被挤掉的旧头由 keepPrevHead 接回来。
     if (D.mode === 'room') loadRoom(D.roomId, 60, false, true);
@@ -6155,7 +6296,7 @@
     WEB.dirty = false;
     try {
       rolebar(); renderGraphSide();
-      if (D.mode === 'room' && D.room && S.pane !== 'stats') { var st0 = scrollState(); renderRoom(); restore(st0); }
+      if (D.mode === 'room' && D.room && !isPanel(S.pane)) { var st0 = scrollState(); renderRoom(); restore(st0); }
     } catch (e) { if (window.console) console.error('chat: web redraw', e); }
   };
   var refreshMe = function () {
@@ -6307,7 +6448,7 @@
     return outHtml + meHtml;
   };
   var redrawEcho = function () {
-    if (S.pane === 'stats' || S.pane === 'plan') return;
+    if (inPane()) return;
     if (D.mode !== 'room' && !(D.mode === 'wizard' && memberView())) return;
     var st = scrollState(), atBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight <= 80;
     if (D.mode === 'room') renderRoom(); else renderWizard(false);
@@ -6818,7 +6959,7 @@
     });
   };
   var boot = function () {
-    return bootMain().then(function () { if (location.hash === '#stats') { setReading(true); setPane('stats'); } })
+    return bootMain().then(function () { if (BOOT_HASH === '#stats' || BOOT_HASH === '#me') { setReading(true); setPane(BOOT_HASH.slice(1)); } })
       .then(function () { WEB.booted = true; webRedraw(); }, function (e) { WEB.booted = true; throw e; });
   };
   var showFirstRoom = function () {

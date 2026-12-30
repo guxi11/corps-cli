@@ -752,6 +752,57 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* 读数框高度恒定 (单行 + 省略): 原先 min-height 只是下限, hover 时文字变长折行 → 标题行变高 → 整列下推 → 十字线跟着位移, 画面抖。 */
 .st-ro { flex: 1 1 0; min-width: 8em; text-align: right; height: 1.3em; line-height: 1.3em; max-width: 100%; font-size: 11.5px; color: var(--mute); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .st-lg { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11.5px; color: var(--mute) }
+/* 「我」面板 (docs/design/me-panel.md): 复用统计面板的 .st-sec / .st-tbl, 只补自己的几块。颜色之外永远带字。 */
+.me-in { max-width: 920px; width: 100%; margin: 0 auto; box-sizing: border-box }
+.me-lead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px }
+.me-chip { display: inline-block; padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; font-size: 11px; line-height: 1.6; white-space: nowrap; font-weight: 600 }
+.me-chip.ok { color: var(--st-ok); background: var(--st-ok-bg) }
+.me-chip.go { color: var(--st-go); background: var(--st-go-bg) }
+.me-chip.wait { color: var(--st-wait); background: var(--st-wait-bg) }
+.me-chip.bad { color: var(--st-bad); background: var(--st-bad-bg) }
+.me-chip.off { color: var(--st-off); background: var(--st-off-bg); font-weight: 500 }
+.me-tiles { display: flex; flex-wrap: wrap; gap: 8px }
+.me-tile { flex: 1 1 96px; display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-chip); background: var(--paper) }
+.me-tile b { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2 }
+.me-tile span { font-size: 11.5px; color: var(--mute) }
+.me-tile.go b { color: var(--st-go) }
+.me-bar { display: grid; grid-template-columns: 7em 1fr 3.2em 5em; align-items: center; gap: 8px; font-size: 12.5px }
+.me-bl { color: var(--mute) }
+.me-trk { position: relative; height: 10px; border-radius: 5px; background: var(--them-soft); overflow: visible }
+.me-fill { display: block; height: 100%; border-radius: 5px; background: var(--accent) }
+.me-fill.none { background: none }
+.me-mark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); opacity: .55 }
+.me-bv { text-align: right; font-variant-numeric: tabular-nums }
+.me-bn { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums }
+.me-warn { padding: 6px 10px; border-radius: var(--r-chip); background: var(--st-wait-bg); color: var(--ink); font-size: 12.5px; border: 1px solid color-mix(in srgb, var(--st-wait) 40%, #fff) }
+.me-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column }
+.me-item { display: grid; grid-template-columns: 2.6em 1fr; gap: 2px 8px; padding: 9px 2px; border-top: 1px solid var(--line); font-size: 13px }
+.me-item:first-child { border-top: 0 }
+.me-id { font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; padding-top: 1px }
+.me-main { min-width: 0; overflow-wrap: anywhere }
+.me-sit { color: var(--mute) }
+.me-arr { margin: 0 6px; font-style: normal; color: var(--faint) }
+.me-cho { font-weight: 600 }
+.me-raw { white-space: pre-wrap }
+.me-meta { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 11.5px; color: var(--faint) }
+.me-ev i { font-style: normal; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px }
+.me-hint { color: var(--st-go) }
+.me-rows .me-item { grid-template-columns: 1fr; padding: 9px 8px; border-radius: var(--r-chip); cursor: pointer }
+.me-rows .me-item:hover, .me-rows .me-item:focus-visible { background: var(--paper); outline: none }
+.me-rh { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 11.5px; color: var(--faint) }
+.me-rl { color: var(--mute); max-width: 22em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.me-rule { font-weight: 600; color: var(--mute) }
+.me-neg { color: var(--st-wait); font-weight: 600 }
+.me-rv { margin-left: auto }
+.me-kv { display: grid; grid-template-columns: 3em 1fr; gap: 8px; align-items: baseline }
+.me-kv b { font-size: 11.5px; font-weight: 500; color: var(--faint) }
+.me-kv span { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
+.me-more { align-self: flex-start }
+@media (max-width: 760px) {
+  .me-in { padding: 10px 10px 20px }
+  .me-bar { grid-template-columns: 5.4em 1fr 3em; }
+  .me-bn { display: none }
+}
 .st-chart { position: relative; line-height: 0; cursor: crosshair }
 .st-svg { display: block; max-width: 100% }
 .st-grid { stroke: var(--line); stroke-width: 1 }
@@ -1167,6 +1218,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .lf-seg button:hover { color: var(--ink) }
 .lf-seg button.on { background: var(--them); color: var(--ink); font-weight: 600 }
 .lf .nav-tool { margin-left: auto }
+.lf .nav-tool ~ .nav-tool { margin-left: 0 }
 /* 树与树之间不留空, 列表连续排布; 层级靠「树线」(.tr, VSCode 缩进线式) + 子行左缩进 + 子行缩小淡化。
    行与行之间不留 margin 缝: 行距并进上下 padding, hover / 选中底仍是一整块圆角。
    坐标 (行内): 顶层头像 36 居中 x=28; 子行第 n 层头像 28 居中 = 52+(n-1)*24 = 下一层的竖线 x。

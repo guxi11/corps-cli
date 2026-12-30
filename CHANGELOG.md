@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Added
+- **rolepage「我」面板: me 的画像 / 规则 / 影子对账** (设计 `docs/design/me-panel.md`; 人 z 要求在 chat detail 里设计并实现「me」的展示) — 侧栏导航「统计」旁新增面板按钮「我」(`#me`, 与统计同一套 pane 机制), 单列四节: ① 影子对账 (预测 / 已对账 / 等你 / 无人答复计数, 「全部」与「你没说好的」两根一致率条, 「全猜好」基线竖线, 样本 < 30 警示, 按 A0–A3 分类表) ② 已采纳规则 (情境 → 选择 · 范围 · 档位 · 命中 / 推翻 · 证据) ③ 候选 (最新快照, 「已简报 · 等你点头」) ④ 逐条预测 vs 你的真实答复 (判定 chip 带字, 点行跳回原 room 的那条反问)。数据来自新只读路由 `GET /api/me` (`shared/me-view.ts` 纯折叠 + 盘上读口, 数字复用 `me-shadow.ts` `statsOf`, 与 CLI 报告同口径): **只给登录人本人** (画像私有; 无「看别人」参数, `Viewer.all` 也不放开, 非人 403), 独立 svr 没有读口 = `available:false`。不做面板内采纳 / 编辑 (采纳须人在 me-room 的原话)。测试 `tests/me-view.test.ts` (折叠 + 路由隐私闸) / `tests/me-panel.dom.mjs` (面板开关 / 四节 / 跳转 / 空态 / 窄屏)。
+
+### Fixed
+- **rolepage `#stats` 直达链接无效** — 启动途中 URL 同步 (`syncUrl`) 会抹掉 fragment, 带 `#stats` 打开页面落不到统计面板; 现在启动时先记下 `BOOT_HASH` 再恢复面板 (新增的 `#me` 同理)。
+
 ## [0.4.2] - 2026-12-31
 
 ### Added
@@ -18,6 +24,8 @@
 - **me 影子模式: 采纳证据加固** — `cand adopt|reject --evidence` 现在要求证据行 ① 是本人在**自己的 me-room** 里写的 (别的群里的话不算; 不是 `.me` 代发) ② 晚于账本里能找到的那条**简报行** (简报要原样 `chat_say` 进 me-room) ③ **指向这条候选**: `re` 引用简报行, 或正文点名候选编号 (`.me 采纳 C1`; 泛泛的「好」、`C10` 对 `C1` 都不算); `--text` 改写后的规则文字必须**逐字出现**在证据行里 (忽略空白), 即「改 C2 为 …」是他自己写的, 不是 me 代编的。纯函数 `evidenceError` / `briefRowOf` (`shared/me-shadow.ts`); 简报正文提示人用 `.me` 前缀回话 (不带前缀的话落在发生地 room, 进不了 me-room)。**已知限制**: 影子那一轮的 me 仍拿得到 `chat_reply` / `chat_say` —— 工具面 face (`daemon/tool-face.ts`) 按成员记录静态划定, 分不出「这一轮是定时任务注入」, 禁掉它们 me 平时的 `.me` 代言也废了; 「影子不发言」仍靠宪章 + 工作单, 不是技术闸 (技术上关死的是写画像: 只能经命令、证据全从账本核)。
 - **`chat_reply canceled` 级联: 多槽位 duty 不再连坐、人名下子件不再静默** — ① 一条 msg 点名多人 (多槽位) 时, 只有**最后一个槽位关了**才沿 `for` 往下传 (`cancelDescendants` 跳过仍有开着槽位的根): `for` 只记 msg id、分不出是哪个槽位派的子件, 之前某一人撤回自己那份会把其余处理人派出的子件一起取消; ② 被级联关掉的子件若有**人**持账, 这一行 (`sys:"parent-canceled"`) 照常镜像出去 (绑定 room 才真发), 人才知道那条问话作废了; 纯 wizard 持账的仍不镜像。
 - **`for` 血缘写侧深度上限 5, 删掉从没生效的 `cloneMax`** (duty 协作评审 P0-②) — 派活 (`chat_ask` / `spawn` 出生即派活 / `plan_create steps` / 旧 `delegate`) 的 `for` 若会让新行落在血缘第 6 层, 拒绝并说明 (「别再往下派: 自己做完, 或 chat_reply 回上游让上游改派」): `room-hub` `resolveForEx` 在建成员 / 起 pane / 写账本之前就挡, `judge` (`JudgeCtx.lineageDepth`) 再兜一道 409; daemon 自己的行不受限, 老账本里已有的行照常读。上限与读侧共用 `shared/room.ts` `MAX_LINEAGE_DEPTH`。`wrc` 的 `cloneMax` (「名下同时活着的克隆上限」) 全仓没有任何消费方 (先 grep 过所有读写点), 且接上它要在「完成的成员默认保留身份」下数 pane 存活, 会误伤常驻领主 —— 声明删掉 (旧 config 里写着它不报错, 被当未知键丢掉), `spawn` 工具描述里「名下同时活着的有上限」改成实情 (血缘 5 层 + 整机 `hardMaxPanes`)。`tests/room-lineage-depth.test.ts`。
+
+### Fixed
 
 ## [0.4.1] - 2026-12-30
 

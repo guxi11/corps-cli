@@ -123,6 +123,7 @@ export const renderChatPage = (): string =>
     <div class="thread-box"><div class="thread" id="thread"><div class="thread-in" id="thread-in"></div></div><button type="button" class="to-bottom" id="to-bottom" aria-label="回到底部" title="回到底部" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3v10M3.5 8.5 8 13l4.5-4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
     <div class="pane" id="pane-plan" hidden><div class="plan-in" id="plan-in"></div></div>
     <div class="pane" id="pane-stats" hidden><div class="board-in st-in" id="stats-in"></div></div>
+    <div class="pane" id="pane-me" hidden><div class="board-in st-in me-in" id="me-in"></div></div>
   </main>
   <aside class="gside" id="gside" hidden aria-label="上下文面板">
     <div class="cx-shell">

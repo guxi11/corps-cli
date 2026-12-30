@@ -4,6 +4,7 @@
 //   • buildDetailUrl 用 config.detailPublicBase / detailRemoteBase / LAN IP 兜底
 //   • makeDetailHandler 把 GET /detail?id=xxx 渲染成 HTML
 import { randomBytes } from "node:crypto";
+import { join } from "node:path";
 import type { Logger } from "pino";
 import type { Decision } from "./pending.js";
 import type { Handler } from "./http.js";
@@ -36,6 +37,8 @@ import { isGhostTurn, isTurn } from "../shared/chat-view.js";
 import { canonicalDir, daemonSourceOf } from "../shared/instance-id.js";
 import { roomsDirOf } from "../shared/room.js";
 import { createStatsReader, statsDirOf, type StatsReader } from "../shared/stats-store.js";
+import { createMeReader, type MeReader } from "../shared/me-view.js";
+import { memoryRoot } from "./wizard-memory.js";
 import { feedStatsLine, flushStatsSession, initStatsLog, recordStatsTurn } from "./stats-log.js";
 import { emitTurnClosed } from "../shared/turn-events.js";
 import type { TxLine } from "../shared/stats.js";
@@ -93,6 +96,7 @@ let ledgerDir = "";
 /** 本 daemon 的统计目录 (规范路径), 随快照报给 svr —— 同 ledgerDir 的归属判定。 */
 let statsHome = "";
 let statsReader: StatsReader | undefined;
+let meReader: MeReader | undefined;
 
 /** 过河请求的上限。detailRemoteBase 常是本机自己的公网 IP (回环绕公网 NAT): 一份 ~1MB 的快照在那条路上会卡在发送队列里 —— 没有上限它就永远
  *  挂着 (连接堆积, svr 侧只见 `aborted`, 名册却一直是旧的); 有上限就断掉, 5s 后重推。 */
@@ -162,6 +166,7 @@ export const initDetailPersistence = (stateDir: string, log?: Logger): void => {
   initStatsLog(stateDir, log);
   statsHome = canonicalDir(statsDirOf(stateDir));
   statsReader = createStatsReader(statsDirOf(stateDir));
+  meReader = createMeReader(join(memoryRoot(stateDir), "users"));
   source = daemonSourceOf(stateDir);
   ledgerDir = canonicalDir(roomsDirOf(stateDir));
 };
@@ -514,7 +519,7 @@ export const setChannelRef = (f?: ChannelOf): void => { channelRefOfRoom = f; };
 export const chatHandlers = (): Record<string, Handler> => {
   // provider 以闭包间接引用 —— chatHandlers 在 boot 早期就被调用, 那时 mirror 块
   // 还没装上 provider; 直接把 worldFacts 传进去会把 undefined 钉死。
-  const chat = store ? createChatRoutes(store, () => (worldFacts ? worldFacts() : EMPTY_FACTS), undefined, liveRoomReader, channelRefOfRoom, statsReader, liveTranscriptReader, { authn: (req) => viewAuthn?.(req) }) : undefined;
+  const chat = store ? createChatRoutes(store, () => (worldFacts ? worldFacts() : EMPTY_FACTS), undefined, liveRoomReader, channelRefOfRoom, statsReader, liveTranscriptReader, { authn: (req) => viewAuthn?.(req) }, meReader) : undefined;
   canViewDetail = chat?.canView;
   const routes = chat ? chatRouteTable(chat) : {};
   const unavailable: Handler = (_req, res) => {
