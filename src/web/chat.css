@@ -1829,19 +1829,20 @@ button.du-pill { cursor: pointer }
 .mon-extra-b { margin: 5px 0 2px; padding: 6px 8px; border-radius: 7px; background: var(--card); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; line-height: 1.5; color: var(--ink); max-height: 260px; overflow: auto }
 
 
-/* ── 成员 + room 组合高亮: 固定色表 (--hl-rgb 由 JS HL_PALETTE 赋到元素上), 块占满 chat detail 宽, 相邻块首尾相接不重叠 ── */
+/* ── 成员 + room 组合高亮: 固定色表 (--hl-rgb 由 JS HL_PALETTE 赋到元素上), 块贴满 chat detail 宽, 方角, 相邻块首尾相接不重叠 ── */
+.thread { --thread-px: 20px }
+@media (max-width: 760px) { .thread { --thread-px: 12px } }
 .rv-msg.room-hl, .rv-msg.wb.room-hl, .rv-tproc.room-hl, .chathead .rv-ttl-sum.room-ttl-hl {
   --hl-bg: rgba(var(--hl-rgb, 255, 196, 0), .16);
   --hl-on: rgba(var(--hl-rgb, 255, 196, 0), .34);
   --hl-line: rgba(var(--hl-rgb, 255, 196, 0), .55);
 }
-.rv-msg.room-hl, .rv-msg.wb.room-hl { cursor: pointer; background: var(--hl-bg); border-radius: 8px; padding: 7px 0; margin: -7px 0 }
-.rv-msg.room-hl.hl-cont-top, .rv-tproc.room-hl.hl-cont-top { border-top-left-radius: 0; border-top-right-radius: 0 }
-.rv-msg.room-hl.hl-cont-bot, .rv-tproc.room-hl.hl-cont-bot { border-bottom-left-radius: 0; border-bottom-right-radius: 0 }
+.rv-msg.room-hl, .rv-msg.wb.room-hl { cursor: pointer; background: var(--hl-bg); border-radius: 0; padding: 7px var(--thread-px, 20px); margin: -7px calc(-1 * var(--thread-px, 20px)) }
+.rv-msg.room-hl.hl-cont-top, .rv-msg.room-hl.hl-cont-bot, .rv-tproc.room-hl.hl-cont-top, .rv-tproc.room-hl.hl-cont-bot { border-radius: 0 }
 .rv-msg.room-hl.hl-on, .rv-tproc.room-hl.hl-on { background: var(--hl-on) }
-/* 过程块原本靠右且 width:fit-content; 高亮时外层撑满整行 (bar 仍靠右), 底色才占满 chat detail 宽度 */
-.rv-tproc.room-hl { cursor: pointer; background: var(--hl-bg); border-radius: 8px; align-self: stretch; width: 100%; max-width: 100%; margin: -7px 0; padding: 7px 0 }
+/* 过程块原本靠右且 width:fit-content; 高亮时外层贴满 chat detail 宽 (bar 仍靠右) */
+.rv-tproc.room-hl { cursor: pointer; background: var(--hl-bg); border-radius: 0; align-self: stretch; width: auto; max-width: none; margin: -7px calc(-1 * var(--thread-px, 20px)); padding: 7px var(--thread-px, 20px) }
 .rv-tproc.room-hl > .rv-tproc-bar { align-self: flex-end }
-/* 组合视图标题里的每个 room: 底色 = 它在消息高亮里的同一个颜色 (同一个 --hl-rgb + --hl-bg) */
-.chathead .rv-ttl-sum.room-ttl-hl { background: var(--hl-bg); border-radius: 5px; padding: 0 4px }
-.chathead .rv-ttl-sum.room-ttl-hl:hover, .chathead .rv-ttl-sum.room-ttl-hl:focus-visible { background: var(--hl-on); color: var(--ink); text-decoration: underline dashed var(--accent); text-underline-offset: 3px; outline: none }
+/* 组合视图标题里的每个 room: 底色 = 它在消息高亮里的同一个颜色 (同一个 --hl-rgb + --hl-bg); 方角风格与消息块一致 */
+.chathead .rv-ttl-sum.room-ttl-hl { background: var(--hl-bg); border-radius: 0; padding: 0 4px }
+.chathead .rv-ttl-sum.room-ttl-hl:hover, .chathead .rv-ttl-sum.room-ttl-hl:focus-visible { background: var(--hl-on); border-radius: 0; color: var(--ink); text-decoration: underline dashed var(--accent); text-underline-offset: 3px; outline: none }

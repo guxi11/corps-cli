@@ -1980,7 +1980,7 @@
       // 点这一行 = 查看者已看: 把该行涉及的 room (含收起时并进来的下游) 都标已读, 并立即重画让角标当场消失。
       var markIds = (e.getAttribute('data-rooms') || e.getAttribute('data-room') || '').split(/\s+/).filter(Boolean);
       markIds.forEach(function (id) { markSeen(id); });
-      if (toRoom) goRoom(e.getAttribute('data-room')); else openMember(role);
+      if (toRoom) goRoom(e.getAttribute('data-room')); else openMember(role, e.getAttribute('data-room'));
       if (markIds.length && e.getAttribute('data-k') && S.view !== 'graph') renderList();
     };
     // 窄屏右滑 item: 露出宽屏同款的完成勾子 (.ci.swiped); 左滑或点别处收起。
@@ -2402,8 +2402,9 @@
     if (!out.length) return null;
     return { role: m ? m.role : D.role, rooms: out, roomId: out[0].roomId, roomName: out[0].roomName };
   };
-  // 只有 member 记录里同时包含多于一个 room 才高亮; 单个 room 不高亮 (标题也不上底色)。
-  var memberHLOff = function (mr) { return !mr || mr.rooms.length <= 1; };
+  // 只有 member 的记录里同时包含多于一个 room 才高亮; 记录只有单个 room 时不高亮 (标题也不上底色)。
+  // 注意按成员完整记录的 rooms 判 (memberAllRooms), 不是按本次选中的 rooms 数: <member,[room]> 选中一个 room 也应高亮该 room。
+  var memberHLOff = function (mr) { return !mr || memberAllRooms().length <= 1; };
   var memberRoomTitleHTML = function () {
     var mr = memberRoomState();
     if (!mr) return '';
