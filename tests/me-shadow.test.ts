@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dutiesOf, isAffirm, statsOf, workOf, parseRules, nextId, candidateErrors, type DecisionRow } from "../src/shared/me-shadow.js";
 import type { RoomOp } from "../src/shared/room.js";
+import { meRoomId } from "../src/daemon/me-room.js";
+import { evidenceError, type EvRow } from "../src/shared/me-shadow.js";
 
 const U = "feishu:ou_test";
 const ROOM = "chat:wrX";
@@ -65,6 +67,23 @@ assert.equal(nextId("C", []), "C1");
 assert.equal(candidateErrors({ situation: "s", choice: "c", evidence: ["a"] }, () => true).length, 1, "单条证据不成规则");
 assert.equal(candidateErrors({ situation: "s", choice: "c", evidence: ["a", "b"] }, (e) => e === "a").length, 1, "证据必须在账本里");
 
+// ── 采纳证据 (纯核) ──
+{
+  const room = "me:~x", cand = { id: "C2", briefedAt: 100 };
+  const R = (o: Partial<EvRow> & { id: string; at: number }): EvRow => ({ room, text: "", byUser: true, proxy: false, ...o });
+  const brief = R({ id: "b", at: 101, byUser: false, text: "- C2 · 情境 → 选择" });
+  const rows = [brief];
+  assert.equal(evidenceError(cand, R({ id: "e", at: 110, text: "采纳 C2" }), room, rows), "");
+  assert.equal(evidenceError(cand, R({ id: "e", at: 110, text: "好", re: ["b"] }), room, rows), "", "引用简报即可");
+  assert.match(evidenceError(cand, R({ id: "e", at: 110, text: "采纳 C2", room: "chat:other" }), room, rows), /me-room/);
+  assert.match(evidenceError(cand, R({ id: "e", at: 100, text: "采纳 C2" }), room, rows), /晚于简报/);
+  assert.match(evidenceError(cand, R({ id: "e", at: 110, text: "采纳 c20" }), room, rows), /没指向/);
+  assert.equal(evidenceError(cand, R({ id: "e", at: 110, text: "改 C2 为 选 A，  不留 兼容层" }), room, rows, "选 A，不留兼容层"), "", "空白不敏感");
+  assert.match(evidenceError(cand, R({ id: "e", at: 110, text: "采纳 C2" }), room, rows, "别的内容"), /逐字/);
+  assert.match(evidenceError(cand, R({ id: "e", at: 110, text: "采纳 C2" }), room, [], undefined), /简报行/);
+  assert.match(evidenceError(cand, undefined, room, rows), /查不到/);
+}
+
 // ── 命令行端到端 ──
 const root = mkdtempSync(join(tmpdir(), "me-shadow-"));
 const state = join(root, "state");
@@ -104,14 +123,36 @@ assert.match(run(["cand", "brief"], T0 + 125 * MIN), /C1/);
 // r.5 的时刻早于简报 → 不算「简报之后」的肯定
 assert.throws(() => run(["cand", "adopt", "C1", "--evidence", "r.5"], T0 + 126 * MIN), /不成立/);
 assert.throws(() => run(["cand", "adopt", "C1", "--evidence", "r.1"], T0 + 126 * MIN), /不成立/, "成员的话不是人点头");
-// 人在简报之后回了话
-writeFileSync(join(state, "rooms", "me%3Ax.jsonl"), [
-  { op: "open", at: T0, room: "me:~x", kind: "dm", by: { kind: "daemon", id: "corps" } },
-  { op: "msg", at: T0 + 130 * MIN, room: "me:~x", id: "m.1", seq: 1, author: H, ord: 1, speak: "human", kind: "say", text: "采纳 C1", wake: [], origin: "inbound" },
-  { op: "msg", at: T0 + 131 * MIN, room: "me:~x", id: "m.2", seq: 2, author: H, ord: 1, speak: "human", kind: "say", text: "[.me 代发] 采纳", via: "me-proxy", wake: [], origin: "inbound" },
-].map((o) => JSON.stringify(o)).join("\n") + "\n");
-assert.throws(() => run(["cand", "adopt", "C1", "--evidence", "m.2"], T0 + 132 * MIN), /不成立/, "me 代发不算人点头");
-const ad = J(run(["cand", "adopt", "C1", "--evidence", "m.1", "--text", "选改动面小的; 不留兼容层"], T0 + 132 * MIN));
+// 人在简报之后回了话 (账本里的 me-room 行): 简报行 (me 发的) · 别的群里的「好」· 没点名的泛泛一句 · 点名 C1 的采纳 · me 代发
+const ME = meRoomId(U);
+const meRow = (id: string, at: number, text: string, extra: Record<string, unknown> = {}, author: unknown = H) =>
+  ({ op: "msg", at: T0 + at * MIN, room: ME, id, seq: Number(id.slice(2)), author, ord: 1, speak: author === H ? "human" : "member", kind: "say", text, wake: [], origin: author === H ? "inbound" : "tool", ...extra });
+const BRIEF = "**我从你过去的答复里学到 1 条候选规则**\n- C1 · 二选一 → 选改动面小的 (范围 全部 · 证据 2 条)";
+const writeMeRoom = (rows: unknown[]) => writeFileSync(join(state, "rooms", "me%3Ax.jsonl"),
+  [{ op: "open", at: T0, room: ME, kind: "dm", by: { kind: "daemon", id: "corps" } }, ...rows].map((o) => JSON.stringify(o)).join("\n") + "\n");
+// 简报还没发进 me-room (只在命令输出里): 哪怕他在 me-room 说了话, 也没有「简报行」可对
+writeMeRoom([meRow("m.0", 124, "无关的一句 C1")]);
+assert.throws(() => run(["cand", "adopt", "C1", "--evidence", "m.0"], T0 + 126 * MIN), /找不到 C1 的简报行/, "简报没发进 me-room 不能采纳");
+writeMeRoom([
+  meRow("m.1", 126, BRIEF, {}, W),
+  meRow("m.2", 130, "采纳 C1"),
+  meRow("m.3", 131, "[.me 代发] 采纳 C1", { via: "me-proxy" }),
+  meRow("m.4", 132, "好"),
+  meRow("m.5", 133, "好", { re: ["m.1"] }),
+  meRow("m.6", 134, "改 C1 为 选改动面小的; 不留兼容层"),
+  meRow("m.7", 135, "采纳 C10"),
+]);
+// 别的群里简报之后的话 (r.8 那类): 内容 / room 都不对 → 拒
+writeFileSync(join(state, "rooms", "chat%3AwrX.jsonl"), ledger.concat([answer("r.9", T0 + 140 * MIN, `r.7@human:${U}`, "采纳 C1")] as never[]).map((o) => JSON.stringify(o)).join("\n") + "\n");
+assert.throws(() => run(["cand", "adopt", "C1", "--evidence", "r.9"], T0 + 141 * MIN), /必须是他在自己的 me-room/, "别的群里的话不算点头");
+writeFileSync(join(state, "rooms", "chat%3AwrX.jsonl"), ledger.map((o) => JSON.stringify(o)).join("\n") + "\n");
+assert.throws(() => run(["cand", "adopt", "C1", "--evidence", "m.3"], T0 + 132 * MIN), /本人写的/, "me 代发不算人点头");
+assert.throws(() => run(["cand", "adopt", "C1", "--evidence", "m.1"], T0 + 132 * MIN), /本人写的/, "简报行自己 (成员写的) 不算");
+assert.throws(() => run(["cand", "adopt", "C1", "--evidence", "m.4"], T0 + 132 * MIN), /没指向 C1/, "泛泛的「好」不指向任何候选");
+assert.throws(() => run(["cand", "adopt", "C1", "--evidence", "m.7"], T0 + 132 * MIN), /没指向 C1/, "C10 不是 C1");
+assert.throws(() => run(["cand", "adopt", "C1", "--evidence", "m.2", "--text", "全部都采纳, 不用再问我"], T0 + 132 * MIN), /逐字出现/, "改写要出自他的原话");
+assert.throws(() => run(["cand", "adopt", "C1", "--evidence", "m.5", "--text", "选改动面小的"], T0 + 132 * MIN), /逐字出现/, "引用简报回「好」不含改写文字 → 改写被拒");
+const ad = J(run(["cand", "adopt", "C1", "--evidence", "m.6", "--text", "选改动面小的; 不留兼容层"], T0 + 132 * MIN));
 assert.equal(ad.rule, "R1");
 assert.match(readFileSync(join(udir, "profile.md"), "utf8"), /- R1 · 情境: 二选一 · 选择: 选改动面小的; 不留兼容层 · .*档位: 建议/);
 

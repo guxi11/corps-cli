@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
 import { cascadeTargets } from "../src/shared/room-cascade.js";
-import { openDuties, SYS_PARENT_CANCELED, type RoomOp, type RoomState, type Who } from "../src/shared/room.js";
+import { DAEMON, openDuties, SYS_PARENT_CANCELED, type RoomOp, type RoomState, type Who } from "../src/shared/room.js";
 import { uid } from "./room-fixture.js";
 
 const [A, B, C, D] = [uid(1), uid(2), uid(3), uid(4)];
@@ -16,13 +16,14 @@ const wiz: Record<string, { target: string; name: string }> = {
   [C]: { target: "chat:wrC", name: "c" }, [D]: { target: "chat:wrD", name: "d" },
 };
 let t = 10_000;
+const mirrored: string[] = [];
 const store = openRoomStore(mkdtempSync(join(tmpdir(), "cascade-")));
 const hub = createRoomHub({
   store, now: () => t,
   wizardOf: (u) => wiz[u],
   nameOf: (w: Who) => (w.kind === "wizard" ? "." + (wiz[w.id]?.name ?? w.id) : w.id),
   roomLabel: (r) => r,
-  mirror: async () => true, idle: async () => true, interrupt: async () => {}, paste: async () => "ok",
+  mirror: async (row) => { mirrored.push(row.id); return true; }, idle: async () => true, interrupt: async () => {}, paste: async () => "ok",
 });
 const mk = (room: string, members: Who[]) => hub.write(room, [
   { op: "open", at: t, room, kind: "adhoc", by: members[0]! },
@@ -100,8 +101,53 @@ tick();
   const Y4 = ask(R3, C, D, X4);
   tick(); assert.ok(hub.append(R2, { author: W(C), kind: "reply", origin: "tool", re: [X4], status: "canceled", statusGiven: true, text: "我不做" }).ok);
   assert.deepEqual(openMsgs(R3), [Y4]);
+  tick(); assert.ok(hub.append(R1, { author: W(A), kind: "reply", origin: "tool", re: [P3], status: "canceled", statusGiven: true, text: "撤" }).ok); // 真实路径: 先落上游的关账行, 再级联
   const r = hub.cancelDescendants([P3], W(A), ".a");
   assert.deepEqual(r.canceled.map((c) => c.msg), [Y4], "X4 已关不重复取消, 孙辈 Y4 仍被收");
+}
+
+// 多槽位 duty: 一条 msg 点名 B、C 两人 (两个槽位), B 只撤回自己的槽位 → C 还在干, C 派出去的子件不能被连坐
+{
+  const R4 = "adhoc:0000d004";
+  mk(R4, [W(A), W(B), W(C)]);
+  tick();
+  const vm = hub.append(R4, { author: W(A), kind: "task", origin: "tool", to: [W(B), W(C)], text: "多槽位活" });
+  assert.ok(vm.ok); const M = vm.ok ? vm.row.id : "";
+  const child = ask(R3, C, D, M); // C 为这条 duty 派给 D 的子件
+  tick(); assert.ok(hub.append(R4, { author: W(B), kind: "reply", origin: "tool", re: [M], status: "canceled", statusGiven: true, text: "我这份不做" }).ok);
+  assert.deepEqual(openDuties(stateOf(R4)).map((d) => d.msg), [M], "C 的槽位还开着");
+  const r1 = hub.cancelDescendants([M], W(B), ".b");
+  assert.deepEqual(r1.canceled, [], "还有开着的槽位: 不级联");
+  assert.deepEqual(openMsgs(R3).includes(child), true, "C 派的子件还活着");
+  // C 也撤回 → 最后一个槽位关了, 这时才往下传
+  tick(); assert.ok(hub.append(R4, { author: W(C), kind: "reply", origin: "tool", re: [M], status: "canceled", statusGiven: true, text: "我也不做" }).ok);
+  const r2 = hub.cancelDescendants([M], W(C), ".c");
+  assert.deepEqual(r2.canceled.map((c) => c.msg), [child], "槽位全关后才级联");
+}
+
+// 人名下的子件: 被级联关掉时那一行要镜像出去 (人才知道这条问话作废了); 纯 wizard 持账的不镜像
+{
+  const RH = "chat:wrH";
+  const H: Who = { kind: "human", id: "feishu:ou_h" };
+  hub.write(RH, [
+    { op: "open", at: t, room: RH, kind: "wecom-group", by: DAEMON },
+    { op: "join", at: t, room: RH, who: W(B), ord: 1, via: "founder", by: DAEMON } as RoomOp,
+    { op: "join", at: t, room: RH, who: H, ord: 2, via: "founder", by: DAEMON } as RoomOp,
+  ]);
+  const P5 = ask(R1, A, B);
+  tick();
+  const vh = hub.append(RH, { author: W(B), kind: "task", origin: "tool", to: [H], text: "要你拍板", for: P5 });
+  assert.ok(vh.ok, vh.ok ? "" : vh.reason);
+  const HM = vh.ok ? vh.row.id : "";
+  tick(); assert.ok(hub.append(R1, { author: W(B), kind: "reply", origin: "tool", re: [P5], status: "canceled", statusGiven: true, text: "撤" }).ok);
+  mirrored.length = 0;
+  const r = hub.cancelDescendants([P5], W(B), ".b");
+  assert.deepEqual(r.canceled.map((c) => c.msg), [HM]);
+  assert.deepEqual(r.canceled[0]!.woke, [], "人不被当 wizard 叫醒");
+  await new Promise((ok) => setTimeout(ok, 20));
+  assert.equal(mirrored.length, 1, "人名下的子件被关: 这一行镜像出去");
+  assert.equal(stateOf(RH).msgs.at(-1)!.sys, SYS_PARENT_CANCELED);
+  // 对照: 纯 wizard 持账 (前面 X / Y) 的级联行不镜像 (adhoc 本就不镜像, 这里以 mirrors() 之外的 noMirror 路径另测见上)
 }
 
 // 防环: 手搓一个 for 成环的账 (账本是输入, 不信) 不死循环

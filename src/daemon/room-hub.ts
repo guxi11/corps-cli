@@ -1021,12 +1021,18 @@ export const createRoomHub = (p: HubPorts) => {
     const states = p.store.ids().flatMap((id) => { try { const s = state(id); return s ? [s] : []; } catch { return []; } });
     const canceled: CascadedCancel[] = [];
     const failed: Array<{ msg: string; reason: string }> = [];
-    for (const t of cascadeTargets(states, roots)) {
+    // 多槽位 duty (一条 msg 点名多人, 每人一个槽位): 只关了一个槽位时, 其余槽位的处理人还在干这条 duty,
+    // 它们派出的子件 (`for` 只记 msg id, 分不出是哪个槽位派的) 不能被某一个槽位的撤回连坐 —— 只有这条 msg 再没开着的槽位才往下传。
+    const stillOpen = new Set(states.flatMap((s) => openDuties(s).map((d) => d.msg)));
+    for (const t of cascadeTargets(states, roots.filter((r) => !stillOpen.has(r)))) {
       const wake = t.holders.filter((h) => h.kind === "wizard" && !sameWho(h, by));
       const text = "[corps] 上游 duty " + t.parent + " 已被 " + byName + " 取消" + (why.trim() ? " (" + why.trim().slice(0, 120) + ")" : "")
         + ", 这条 (" + t.msg + ") 沿 for 血缘随之取消: 不用再做了, 手上的进展按需留作记录。";
+      // 人名下的子件 (还在等他回话的 need) 被静默关掉他会白答 / 一直挂着疑惑: 有人持账就让这一行照常镜像出去 (绑定 room 才真发; dm / adhoc 本就只在 rolepage),
+      // 与 stale-gc 对人问的账同一规矩; 纯 wizard 持账仍不镜像。
+      const humanHeld = t.holders.some((h) => h.kind === "human");
       const v = append(t.room, { author: DAEMON, kind: "reply", origin: "daemon", sys: SYS_PARENT_CANCELED, text,
-        re: [t.msg], status: "canceled", statusGiven: true, ...(wake.length ? { to: wake } : {}) }, {}, { noMirror: true });
+        re: [t.msg], status: "canceled", statusGiven: true, ...(wake.length ? { to: wake } : {}) }, {}, { noMirror: !humanHeld });
       if (v.ok) canceled.push({ msg: t.msg, room: t.room, parent: t.parent, depth: t.depth, holders: t.holders.map((h) => h.id), woke: v.row.wake });
       else { failed.push({ msg: t.msg, reason: v.reason }); p.log?.warn({ msg: t.msg, room: t.room, reason: v.reason }, "room: 级联取消落账被拒"); }
     }
