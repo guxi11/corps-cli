@@ -90,7 +90,7 @@ const run = async (): Promise<void> => {
   assert.equal(saidRow.said[0].text, "跑完了", "气泡是账本行全文");
   assert.deepEqual(saidRow.said[0].reTo, [H1], "没写 to 的 reply: 说给它答的那一行的作者");
   assert.ok(saidRow.headless === true, "气泡自己带头, 轮次头不重复画");
-  assert.ok(saidRow.meta && saidRow.meta.length > 0, "本轮的用量落在第一颗气泡上");
+  assert.ok(saidRow.meta && typeof saidRow.meta === "object" && saidRow.meta.done === true && typeof saidRow.meta.since === "number", "本轮的用量 (结构化数据, 非 HTML) 落在第一颗气泡上");
   const quietOut = late.stream[5];
   assert.equal(quietOut.id, "t2:out");
   assert.equal(quietOut.proc, true, "没写进账本的 CLI 终句只进过程框 (proc 行, 步骤走 /api/steps)");

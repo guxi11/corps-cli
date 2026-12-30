@@ -67,7 +67,8 @@ const run = async (): Promise<void> => {
   assert.equal(a.sessionCut.uid, A.id);
   assert.equal(a.sessionCut.sessionId, "sid-new-a");
   assert.equal(a.sessionCut.cut, "new");
-  assert.ok(String(a.sessionCut.html).includes("新会话 · /new"), "分割线 HTML 与 wizard 时间轴同源");
+  assert.equal(a.sessionCut.at, markA.createdAt, "断点时刻 (前端按它自己画分割线)");
+  assert.equal(a.sessionCut.html, undefined, "不再由服务端拼 HTML —— cut 数据给前端画");
   assert.ok(a.sessionCut.charter && a.sessionCut.charter.tokens > 0, "新会话宪章摘要");
 
   assert.ok(b.sessionCut, "B 的 /new 回执行带自己的 sessionCut");

@@ -10,7 +10,7 @@
 // room 模型下一句话是不是「说出去了」只看账本: 写进账本的行 (chat_reply / chat_say / notify /
 // send_file) 才是气泡; CLI 终句零语义, 只是过程框里的一段原话 (aside)。
 import { activityLine, digestTurn } from "./turn-digest.js";
-import { escHtml, hashStr, renderCutMark, renderTurnGroup, splitReminders, turnAtoms, turnUsageChips, type HandoffDeco, type HandoffStatus, type TurnAtom, type TurnFragment } from "./detail-render.js";
+import { escHtml, hashStr, renderTurnGroup, splitReminders, turnAtoms, turnUsage, type HandoffDeco, type HandoffStatus, type ReminderWire, type TurnAtom, type TurnFragment, type TurnUsage } from "./detail-render.js";
 import { isTurn, staleAt, turnDone } from "./chat-view.js";
 import type { DetailRecord, TurnDetailRecord } from "./detail-store.js";
 import { blockRoom, expandIds, parseInjection } from "./inject-view.js";
@@ -25,9 +25,9 @@ import type { Card } from "./transport.js";
 // CLI 把多行粘贴包一层 `<pasted_content id=…>` (见 daemon/peers.unwrapPasted), 只是传输痕迹。
 const PASTED_TAG_RE = /<pasted_content id="[^"]*">\n?|\n?<\/pasted_content(?:\s+id="[^"]*")?>/g;
 
-/** 正文 + 折叠成标签的 reminder 块 (`<envelope · x>` / `<roster>` …, 点开看原文)。
+/** 正文 + 折叠成标签的 reminder 块 (`<envelope · x>` / `<roster>` …, 点开看原文; 结构化列表)。
  *  room 注入把一条消息压成一行, reminder 不一定起头一行: 先把每个块断到行首 —— REMINDER_RE 只认行首。 */
-export const splitInline = (text: string): { body: string; html: string } =>
+export const splitInline = (text: string): { body: string; rems: ReminderWire[] } =>
   splitReminders(text.replace(PASTED_TAG_RE, "")
     .replace(/[ \t]*(<system-reminder\b)/g, "\n$1")
     .replace(/(<\/system-reminder>)[ \t]*/g, "$1\n"));
@@ -37,7 +37,7 @@ export interface ReQuote { id: string; missing?: true; author?: Who; authorName?
 /** 发到 rolepage 的一条账本行: 正文剥掉 reminder (另给折叠 HTML), 没有显式收件人的 reply 补上
  *  它答的那几行的作者 —— 头部的「→ 谁」; 有 re 的再带只读的 `reQuote` (chat detail 的引用块, 不进企微);
  *  人在群里不点名也不 re 的话 (to / reTo 都空) 补 `wakeTo` = 账本行上 `wake` 记的那一行当时唤醒了谁。 */
-export type WireMsg<M extends RoomMsg = RoomMsg> = M & { rems?: string; reTo?: Who[]; reQuote?: ReQuote[]; wakeTo?: Who[] };
+export type WireMsg<M extends RoomMsg = RoomMsg> = M & { rems?: ReminderWire[]; reTo?: Who[]; reQuote?: ReQuote[]; wakeTo?: Who[] };
 
 const SNIPPET_MAX = 80;
 const snippetOf = (text: string): string => {
@@ -61,7 +61,7 @@ export const wireMsg = (lookup: (id: string) => MsgRow | undefined, nameOf?: (w:
       ? { id, author: r.author, ...(nameOf ? { authorName: nameOf(r.author) } : {}), snippet: snippetOf(r.text), at: r.at, room: r.room }
       : { id, missing: true as const };
   });
-  return { ...m, text: q.body, ...(q.html ? { rems: q.html } : {}), ...(reTo.length ? { reTo } : {}), ...(wakeTo.length ? { wakeTo } : {}), ...(reQuote.length ? { reQuote } : {}) };
+  return { ...m, text: q.body, ...(q.rems.length ? { rems: q.rems } : {}), ...(reTo.length ? { reTo } : {}), ...(wakeTo.length ? { wakeTo } : {}), ...(reQuote.length ? { reQuote } : {}) };
 };
 
 // ── 提示行的 rolepage 一半 ─────────────────────────────────────────────
@@ -164,15 +164,15 @@ export interface StreamRow {
   /** .me 的人话行的发生地 (见 RoomMsg.src / srcClass; 只有 me-room 里的人话有)。 */
   src?: string;
   srcClass?: { kind: string; kindShort: string };
-  /** 入消息的正文 (markdown, 客户端渲染; reminder 已剥, 折叠 HTML 在 rems)。 */
+  /** 入消息的正文 (markdown, 客户端渲染; reminder 已剥, 折叠标签在 rems 结构化列表里)。 */
   text?: string;
-  rems?: string;
+  rems?: ReminderWire[];
   /** 入消息的出处标签 (定时 / agent team)。 */
   tags?: string[];
   /** 出消息 / 断点的服务端 HTML (过程框)。过程行 (proc=true) 不带 HTML —— 步骤走 /api/steps 结构化数据。 */
   html?: string;
-  /** 出消息的账 (模型 / ctx / 耗时)。 */
-  meta?: string;
+  /** 出消息的账 (模型 / ctx / 耗时, 结构化; 前端自己拼 chips HTML)。 */
+  meta?: TurnUsage;
   /** 注入行拆出来的账本事实: id / re / status / 所属块的原文 (点开看注入原文) / 头里的提醒。 */
   inj?: { id: string; re?: string[]; status?: string; raw?: string; note?: string };
   /** 账本切换之后的一轮: 终句零语义, 没写进账本就是没说。 */
@@ -195,7 +195,7 @@ export interface StreamRow {
 }
 
 const sigOf = (r: StreamRow): string => hashStr([
-  r.html ?? "", r.meta ?? "", r.text ?? "", r.rems ?? "",
+  r.html ?? "", r.meta ? JSON.stringify(r.meta) : "", r.text ?? "", r.rems ? JSON.stringify(r.rems) : "",
   ...(r.said ?? []).map((m) => m.id + (m.status ?? "") + m.text + ((m as { dg?: string }).dg ?? "")),
   r.row ? r.row.id + (r.row.status ?? "") + (r.row.turn ?? "") + ((r.row as { dg?: string }).dg ?? "") : "",
   r.dg ?? "", r.proc ? "p" : "",
@@ -303,7 +303,7 @@ export const wizardStream = (
         from, fromName, fromLabel,
         to, toName: dir.nameOf(to), toLabel: dir.labelOf(to),
         ...where(room, label(room) || b.label),
-        text: body.body.trim(), ...(body.html ? { rems: body.html } : {}),
+        text: body.body.trim(), ...(body.rems.length ? { rems: body.rems } : {}),
         ...(tags.length ? { tags } : {}),
         ...(led ? originOf(led) : {}),
         inj: { id: ln.id, ...(re.length ? { re } : {}), ...(status ? { status } : {}),
@@ -342,10 +342,10 @@ export const wizardStream = (
       const parsed = isInjection(r) ? injectionRows(m) : undefined;
       if (parsed) return parsed;
       const q2 = splitInline(unwrapMates(r.userQuery?.trim() ? r.userQuery : r.rawQuery ?? ""));
-      if (!q2.body && !q2.html) return [];
+      if (!q2.body && !q2.rems.length) return [];
       const tags = inTags(r);
       return [{ id: m.id, kind: "in", ts: m.ts, ...ends, ...toEnds, ...where(m.channel), text: q2.body,
-        ...(q2.html ? { rems: q2.html } : {}), ...(tags.length ? { tags } : {}) }];
+        ...(q2.rems.length ? { rems: q2.rems } : {}), ...(tags.length ? { tags } : {}) }];
     }
     const said = saidByTurn.get(r.id) ?? [];
     // 一次只带一个 room 块的注入: 这一轮真正发生在那 个 room 里 —— 轮的 channel 是投递时的
@@ -357,7 +357,7 @@ export const wizardStream = (
     const live = !r.closed;
     const first = said[0];
     const spot = first ? where(first.room, first.roomLabel) : where(injRoom ?? m.channel);
-    const meta = turnUsageChips(r, now);
+    const meta = turnUsage(r, now);
     // 出消息的公共半边: 谁 → 哪 → 说给谁 + 本轮的账。真正的碎片 (过程块 / 终句 / 气泡) 按自己的时刻排。
     const dgLine = activityLine(digestTurn(r.items));
     const common = {
@@ -440,7 +440,7 @@ export const wizardStream = (
     // 按它属于哪段会话筛; 只有老记录没有 sessionId 才退回按时刻。
     .filter((mk) => (q.span && mk.sessionId ? mk.sessionId === q.span.sessionId : inSpanTs(mk.createdAt)))
     .map((mk) => ({ id: "m:" + mk.id, kind: "mark", ts: mk.createdAt, from: role, fromName: dir.nameOf(role),
-      fromLabel: dir.labelOf(role), ...(mk.sessionId ? { sessionId: mk.sessionId } : {}), cut: mk.cut, html: renderCutMark(mk).html }));
+      fromLabel: dir.labelOf(role), ...(mk.sessionId ? { sessionId: mk.sessionId } : {}), cut: mk.cut }));
   const seen = new Set<string>();
   const loose: StreamRow[] = [...q.msgs.filter((m) => !m.turn || !outTurns.has(m.turn)), ...(q.woke ?? [])]
     .filter((m) => inSpanTs(m.at) && !seen.has(m.id) && !!seen.add(m.id))

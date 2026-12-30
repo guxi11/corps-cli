@@ -41,10 +41,9 @@ const world = () => ({
   ],
   plans: [], schedules: [], chatNames: { [G]: "新会话群" }, names: { [A]: "alice", [B]: "bob" }, humanNames: { "human:U1": "张三" }, degraded: false,
 });
-const cutA = { id: "mk-a", target: GUIDE, uid: A, sessionId: "sid-new-a", cut: "new", at: T0 + 950,
-  html: '<div class="tg-mark cut-new" data-key="m:mk-a"><span class="l">新会话 · /new</span><span class="s">' + T0 + '</span></div>', charter: { tokens: 1234, at: T0 + 960 } };
-const cutB = { id: "mk-b", target: WORKER, uid: B, sessionId: "sid-new-b", cut: "new", at: T0 + 1950,
-  html: '<div class="tg-mark cut-new" data-key="m:mk-b"><span class="l">新会话 · /new</span><span class="s">' + T0 + '</span></div>', charter: { tokens: 2222, at: T0 + 1960 } };
+// 服务端不再下发 html: 前端按 cut 数据自己画分界线 (DOM 与旧版同结构)。
+const cutA = { id: "mk-a", target: GUIDE, uid: A, sessionId: "sid-new-a", cut: "new", at: T0 + 950, charter: { tokens: 1234, at: T0 + 960 } };
+const cutB = { id: "mk-b", target: WORKER, uid: B, sessionId: "sid-new-b", cut: "new", at: T0 + 1950, charter: { tokens: 2222, at: T0 + 1960 } };
 const msgs = [
   { id: "g.1", seq: 1, room: G, author: { kind: "human", id: "U1" }, authorName: "张三", kind: "say", text: "开始聊", at: T0, origin: "inbound" },
   { id: "g.2", seq: 2, room: G, author: { kind: "daemon", id: "corps" }, authorName: "corps", kind: "system", text: "🌱 新会话已就绪 · 📂 /w · m", at: T0 + 1000, origin: "daemon", sessionCut: cutA },
@@ -102,6 +101,7 @@ try {
   const v0 = await look();
   assert.equal(v0.marks.length, 1, "只画当前视角成员 (guide) 的 cut, 别的成员 (worker) 不挂到本页: " + JSON.stringify(v0));
   assert.match(v0.marks[0].text, /新会话 · \/new/);
+  assert.ok(v0.marks[0].html.includes('class="tg-mark cut-new"'), "前端按结构化 cut 数据画出 .tg-mark");
   assert.ok(v0.after, "分界线在「🌱 新会话已就绪」那一行之后");
   assert.equal(v0.boxes.length, 1, "分界线下方挂新会话宪章条");
   assert.equal(v0.boxes[0].sid, "sid-new-a");

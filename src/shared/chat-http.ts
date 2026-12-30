@@ -10,7 +10,7 @@
 //   GET /api/world        → 二部图: rooms + wizard/人 节点 + 家谱图层 + plans / 日程
 //   GET /api/room         → 一个 room 的快照 + 历史分页 (before / limit)
 //   GET /api/wizard       → 一个 wizard 的名片 + 与它相关的消息 (它说的 + 指向它的)
-//   GET /api/turn         → 一条消息对应的那一轮的过程框 (工具调用只有摘要)
+//   GET /api/turn         → 遗留: 一条消息对应的那一轮的过程框 HTML (前端已不再调用; rolepage 走 /api/steps + /api/tool, 保留兼容老调用方/测试)
 //   GET /api/steps        → 一轮的步骤时间线 (turn= 按轮 id; uid= 按成员取它此刻开着的那一轮, 取不到带 why) (结构化: 类别 / 工具 / 参数摘要 / 耗时 / 状态; 右栏「过程」模式画它, 正文仍走 /api/tool)
 //   GET /api/tool         → 一次工具调用的展开正文 —— 过程框的第二级, 展开时才取
 //   GET /api/transcript   → 一个 wizard 的完整上下文历史 (整个会话 transcript 的连续时间线, 可翻页; sid= 选旧会话, at/i= 取一项全文)
@@ -45,7 +45,7 @@ import { scopeFacts, scopeStates, viewScope, visibleTurnIds, type ViewScope } fr
 import { channelOf, makeDirectory, roleInfo, roleStats, sessionsOf, spanKey, type SessionSpan } from "./role-view.js";
 import { roomMembers } from "./group-members.js";
 import { charterBrief, charterBriefs, charterView, charterViewOf, chartersForSessions } from "./charter-view.js";
-import { renderCutMark, renderToolBody } from "./detail-render.js";
+import { renderToolBody } from "./detail-render.js";
 import { streamPage } from "./stream-page.js";
 import { scrubNames } from "./display-names.js";
 import { webShownTitle } from "./web-room.js";
@@ -77,7 +77,6 @@ export interface SessionCutWire {
   sessionId?: string;
   cut: string;
   at: number;
-  html: string;
   charter?: { tokens: number; at: number };
 }
 
@@ -639,7 +638,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
             cutOfMsg.set(row.id, {
               id: best.id, target, ...(uid ? { uid } : {}),
               ...(best.sessionId ? { sessionId: best.sessionId } : {}), cut: best.cut, at: best.createdAt,
-              html: renderCutMark(best).html, ...(brief ? { charter: brief } : {}),
+              ...(brief ? { charter: brief } : {}),
             });
           }
         }

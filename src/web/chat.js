@@ -144,6 +144,41 @@
     if (n < 1e6) { var v = n / 1000; return (v >= 10 ? v.toFixed(0) : v.toFixed(1).replace(/\.0$/, '')) + 'k'; }
     return (n / 1e6).toFixed(2).replace(/\.?0+$/, '') + 'M';
   };
+  // 完整时刻 YYYY-MM-DD HH:MM:SS (与服务端 fmtTs 同口径; 断点条的 .s 用它)。
+  var fmtTs = function (ms) {
+    var d = new Date(ms || 0);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' +
+      pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  };
+  // ── 结构化数据的渲染: 本轮的账 chips / reminder 折叠块 / 断点条 ──────────
+  // 服务端只下发数据 (meta: {model, modelLabel, modelAlt, tier, ctx, done, since, ms}; rems: [{label, machine, raw}];
+  // 断点: {cut, at, ...}) —— HTML 由这里拼, 与服务端遗留渲染同结构 (类名一字不差)。
+  // 中间过渡: 老服务端仍给 HTML 字符串时原样透传, 新前端不会画花。
+  var metaHTML = function (u) {
+    if (!u) return '';
+    if (typeof u === 'string') return u;
+    var out = '';
+    if (u.model) out += '<span class="chip model" title="' + esc(u.model) + '">' + esc(u.modelLabel || u.model) + (u.modelAlt ? '<span class="alt"> +' + esc(u.modelAlt) + '</span>' : '') + '</span>';
+    if (u.tier) out += '<span class="chip tier">' + esc(u.tier) + '</span>';
+    if (u.ctx) out += '<span class="tg-tok" title="上下文峰值">ctx ' + esc(fmtTok(u.ctx)) + '</span>';
+    if (u.done) out += '<span class="tg-dur">' + esc(fmtDur(u.ms || 0)) + '</span>';
+    else out += '<span class="tg-dur live" data-since="' + esc(u.since) + '"></span>';
+    return out;
+  };
+  var remsHTML = function (list) {
+    if (!list) return '';
+    if (typeof list === 'string') return list;
+    if (!list.length) return '';
+    return '<div class="rems">' + list.map(function (r) {
+      return '<div class="rem' + (r.machine ? ' rem-m' : '') + '" title="点击展开 / 收起"><span class="rem-tag">&lt;' + esc(r.label) + '&gt;</span>' +
+        '<pre class="rem-raw">' + esc(String(r.raw == null ? '' : r.raw).trim()) + '</pre></div>';
+    }).join('') + '</div>';
+  };
+  var CUT_TEXT = { clear: '上下文已清空 · /clear', new: '新会话 · /new', 'switch': '会话已轮换' };
+  var markHTML = function (id, cut, at) {
+    return '<div class="tg-mark cut-' + esc(cut) + '" data-key="' + esc(id) + '"><span class="l">' +
+      esc(CUT_TEXT[cut] || '') + '</span><span class="s">' + esc(fmtTs(at)) + '</span></div>';
+  };
   var shortCwd = function (p) {
     var seg = String(p || '').split('/').filter(Boolean);
     return seg.length <= 2 ? (p || '') : '…/' + seg.slice(-2).join('/');
@@ -4245,9 +4280,10 @@
     var quote = o && o.noQuote ? '' : quoteHTML(m);
     var files = (m.files || []).map(fileHTML).join('');
     var body = m.text && m.text.trim() ? md(m.text) : '';
-    if (!body && !files && !m.rems && !quote) return '';
+    var rems = remsHTML(m.rems);
+    if (!body && !files && !rems && !quote) return '';
     return '<div class="rv-bub">' + quote + (body ? '<div class="rv-tx">' + body + '</div>' : '') +
-      (files ? '<div class="rv-files">' + files + '</div>' : '') + (m.rems || '') + '</div>';
+      (files ? '<div class="rv-files">' + files + '</div>' : '') + rems + '</div>';
   };
   // 消息头 = 一条「去向」, 整条只有一个箭头: 私聊 `发送人 → 收件人`; 群聊 `发送人 —room→ 收件人`, room 名朴素地嵌在箭头线上 (可点跳转)。
   // 缺收件人时群聊只画 `发送人 —room→`。DOM 永远按阅读顺序排, 靠 CSS 镜像:
@@ -4386,7 +4422,7 @@
     var body = m.text && m.text.trim() ? md(m.text) : '';
     var files = (m.files || []).map(fileHTML).join('');
     return '<div class="rv-bub rv-card ' + (c.status === 'done' ? 'ok' : 'off') + '">' + bar + '<div class="rv-cb">' + (body ? '<div class="rv-tx">' + body + '</div>' : '<p class="rv-empty">(无正文)</p>') +
-      (files ? '<div class="rv-files">' + files + '</div>' : '') + (m.rems || '') + artifactRow(m) + '</div></div>';
+      (files ? '<div class="rv-files">' + files + '</div>' : '') + remsHTML(m.rems) + artifactRow(m) + '</div></div>';
   };
   // 被转发 / 派到别的 room 的去向 (服务端 fwd: 子行的 for = 这一行, 住在另一个 room): 一枚钮一个去处, 点了跳到被转发后的那一行。
   // ── current member (视角主体) ──
@@ -4620,7 +4656,7 @@
       var head = routeHead({
         cls: 'rv-smh', au: auOf(f), room: roomTagOf(m.room, m.roomLabel || m.room), to: to,
         tail: kindStatusTail(m) + dutyTail(m, recips.length ? { who: recips } : { name: f.toName || f.to || '' }) +
-          '<time>' + esc(fmtDay(m.at)) + '</time>' + (i === 0 && f.meta ? '<span class="mstat">' + f.meta + '</span>' : '')
+          '<time>' + esc(fmtDay(m.at)) + '</time>' + (i === 0 && f.meta ? '<span class="mstat">' + metaHTML(f.meta) + '</span>' : '')
       });
       return '<div class="rv-spk" data-said="' + esc(m.id) + '">' + head + (bubbleHTML(m) || '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>') + fwdHTML(m) + '</div>';
     }).join('');
@@ -4679,7 +4715,7 @@
         if (grp.length) out.push(turnProcHTML(grp));
         continue;
       }
-      if (f.kind === 'mark') { out.push('<div class="rv-mark" data-id="' + esc(f.id) + '">' + f.html + '</div>'); if (afterMark && f.sessionId) { var mch = afterMark(f.sessionId, f.cut || ''); if (mch) out.push(mch); } continue; }
+      if (f.kind === 'mark') { out.push('<div class="rv-mark" data-id="' + esc(f.id) + '">' + (f.html || markHTML(f.id, f.cut, f.ts)) + '</div>'); if (afterMark && f.sessionId) { var mch = afterMark(f.sessionId, f.cut || ''); if (mch) out.push(mch); } continue; }
       if (f.kind === 'ledger') { var lr = f.row, ldup = !!(lr.turn && lr.dg && seenT[lr.turn]); if (lr.turn && lr.dg) seenT[lr.turn] = 1; var lh = msgHTML(lr, true, false, ldup, lastSrc); if (originOf(lr)) lastSrc = originOf(lr); out.push(lh); continue; }
       if (f.kind === 'card' && f.card) { out.push(cardHTML(f.card)); continue; }
       if (f.kind === 'note') { out.push(noteHTML(f)); continue; }
@@ -4725,7 +4761,7 @@
       var head = f.headless ? '' : routeHead({
         au: auOf(f), room: room, to: toTagOf(f),
         tail: '<time>' + esc(fmtDay(f.ts)) + '</time>' + (f.era && !f.staleAt ? chip('未发言', '') : '') +
-          (f.meta ? '<span class="mstat">' + f.meta + '</span>' : '')
+          (f.meta ? '<span class="mstat">' + metaHTML(f.meta) + '</span>' : '')
       });
       out.push('<article class="rv-msg me" data-id="' + esc(f.id) + '"' + (f.room ? ' data-hl-room="' + esc(f.room) + '"' : '') + (hlSysFrom(f) ? ' data-hl-sys="1"' : '') + '>' + head +
         (f.html ? '<div class="rv-turn">' + f.html + '</div>' : '') + spokenHTML(said, f) + '</article>');
@@ -6253,7 +6289,7 @@
     if (!cut) return '';
     var mine = cut.target === D.role || (!!D.uid && !!cut.uid && cut.uid === D.uid);
     if (!mine) return '';
-    var out = '<div class="rv-mark" data-id="m:' + esc(cut.id || '') + '">' + (cut.html || '') + '</div>';
+    var out = '<div class="rv-mark" data-id="m:' + esc(cut.id || '') + '">' + (cut.html || markHTML('m:' + (cut.id || ''), cut.cut, cut.at)) + '</div>';
     if (cut.cut === 'clear' || !cut.sessionId || shownCharterSids[cut.sessionId]) return out;
     var cb = cut.charter || charterBriefOf(cut.sessionId);
     if (!cb) return out;

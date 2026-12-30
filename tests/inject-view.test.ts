@@ -145,7 +145,7 @@ const run = async (): Promise<void> => {
   }).filter((r) => r.kind === "in");
   assert.ok(!dirtyRows[0]!.text!.includes("<system-reminder"), "text 不含 reminder 原文");
   assert.ok(dirtyRows[0]!.text!.includes(reply.text.split("\n")[0]!), "正文仍在");
-  assert.ok(dirtyRows[0]!.rems && dirtyRows[0]!.rems.includes("roster"), "rems 有折叠标签");
+  assert.ok(dirtyRows[0]!.rems && dirtyRows[0]!.rems.some((r) => r.label === "roster" && r.raw.includes("secret-roster-body")), "rems 有结构化折叠标签 (label / raw)");
   console.log("inject-view: 注入按块拆开 / 作者与 room 归位 / 正文换行 / 原文可逆");
 };
 

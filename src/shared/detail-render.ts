@@ -12,7 +12,6 @@ import type {
   ApprovalDetailRecord,
   CtxCut,
   DetailRecord,
-  MarkDetailRecord,
   ToolDetailRecord,
   TurnDetailRecord,
   TurnItem,
@@ -1108,20 +1107,52 @@ const renderNote = (item: TextItem, key: string): string =>
     ? `<div class="bubble note aside" data-key="${key}" title="CLI 终句 · 未进群">${mdBody(item.body)}</div>`
     : `<div class="bubble note" data-key="${key}">${mdBody(item.body)}</div>`;
 
-// 本轮的账: 模型 / 上下文 / 耗时。
-const usageChips = (r: TurnDetailRecord, done: boolean, ageMs: number): string => {
+// 本轮的账 (结构化): 模型 / 上下文 / 耗时。前端自己拼 chips HTML (rolepage 不再下发服务端 HTML);
+// 服务端渲染 (/api/turn 遗留片段 / 独立 turn 卡) 用同一份数据经 usageChipsHtml 画。
+export interface TurnUsage {
+  /** 原始 model id (title 用)。 */
+  model?: string;
+  /** 展示名 (modelLabel)。 */
+  modelLabel?: string;
+  /** 与 model 不同的后续行数, 渲染 "+N"。 */
+  modelAlt?: number;
+  /** 非 standard 的 serviceTier 才给。 */
+  tier?: string;
+  /** 上下文峰值 (token 数)。 */
+  ctx?: number;
+  done: boolean;
+  /** 开始时刻 (进行中按它走表)。 */
+  since: number;
+  /** 收口后的耗时 ms (done 时给; 进行中不给, 保证 sig 稳定)。 */
+  ms?: number;
+}
+
+export const turnUsage = (r: TurnDetailRecord, now = Date.now()): TurnUsage => {
+  const done = turnDone(r, now);
   const u = r.usage;
   const ctxPeak = u ? (u.ctxPeak ?? u.input + u.cacheRead + u.cacheWrite) : 0;
-  return [
-    r.model ? `<span class="chip model" title="${escHtml(r.model)}">${escHtml(modelLabel(r.model))}${r.modelAlt ? `<span class="alt"> +${r.modelAlt}</span>` : ""}</span>` : "",
-    u?.serviceTier && u.serviceTier !== "standard" ? `<span class="chip tier">${escHtml(u.serviceTier)}</span>` : "",
-    ctxPeak ? `<span class="tg-tok" title="上下文峰值">ctx ${fmtTok(ctxPeak)}</span>` : "",
+  return {
+    ...(r.model ? { model: r.model, modelLabel: modelLabel(r.model), ...(r.modelAlt ? { modelAlt: r.modelAlt } : {}) } : {}),
+    ...(u?.serviceTier && u.serviceTier !== "standard" ? { tier: u.serviceTier } : {}),
+    ...(ctxPeak ? { ctx: ctxPeak } : {}),
+    done,
+    since: r.createdAt,
     // 耗时只在收口后写死 —— 进行中的 turn 每次渲染都会得到不同的 ageMs, 会把 sig 打乱,
     // 让 SSE 的"内容没变就不重发"彻底失效。进行中只给开始时刻 (不变), rolepage 按它走表。
+    ...(done ? { ms: (done ? r.updatedAt : now) - r.createdAt } : {}),
+  };
+};
+
+/** 服务端渲染用的 chips HTML —— 与前端 metaHTML 同一份结构 (类名 / title 一字不差)。 */
+export const usageChipsHtml = (u: TurnUsage): string => {
+  return [
+    u.model ? `<span class="chip model" title="${escHtml(u.model)}">${escHtml(u.modelLabel ?? u.model)}${u.modelAlt ? `<span class="alt"> +${u.modelAlt}</span>` : ""}</span>` : "",
+    u.tier ? `<span class="chip tier">${escHtml(u.tier)}</span>` : "",
+    u.ctx ? `<span class="tg-tok" title="上下文峰值">ctx ${fmtTok(u.ctx)}</span>` : "",
     // 单独一个 .tg-dur: rolepage 两人对话里藏模型 / ctx (.mrow.two), 时刻与耗时都留着。
-    done
-      ? `<span class="tg-dur">${escHtml(fmtDuration(ageMs))}</span>`
-      : `<span class="tg-dur live" data-since="${r.createdAt}"></span>`,
+    u.done
+      ? `<span class="tg-dur">${escHtml(fmtDuration(u.ms ?? 0))}</span>`
+      : `<span class="tg-dur live" data-since="${u.since}"></span>`,
   ].filter(Boolean).join("");
 };
 
@@ -1197,7 +1228,7 @@ const turnParts = (r: TurnDetailRecord, keyPrefix = "", now = Date.now(), lazy =
   // 结束判定统一收在 chat-view.turnDone (closed / final text / 静默超时), 详情页
   // 与聊天视图必须给出同一个答案 —— 否则一个显示「进行中」另一个显示「已完成」。
   const done = turnDone(r, now);
-  const chips = usageChips(r, done, (done ? r.updatedAt : now) - r.createdAt);
+  const chips = usageChipsHtml(turnUsage(r, now));
   // 终句 = 不带工具调用的那次应答 (end_turn → final)。说不清 final 的后端 (软收口)
   // 退一步: 一轮结束后, 最后一个动作之后的话就是终句。
   const lastAct = paired.reduce((n, p, i) => (p.kind === "solo" && p.item.t === "text" ? n : i), -1);
@@ -1259,20 +1290,33 @@ const renderAgent = (r: TurnDetailRecord): string => {
 };
 
 // 一句话尾巴上的 `<system-reminder>`: 默认收成一个按种类命名的标签 (`<envelope · .x>` / `<roster>` …,
-// 见 reminderLabel), 点一下展开原文。两面都在 HTML 里, 切换只是节点上的一个 class —— 同过程框的
-// 收起态, reconcile 留节点就留住它。
-const renderReminder = (r: Reminder): string => {
+// 见 reminderLabel), 点一下展开原文。下发的是结构化列表 (label / machine / raw), 前端自己画;
+// 服务端渲染 (/api/turn 遗留片段等) 用 renderReminders 出同一份 HTML。
+export interface ReminderWire {
+  label: string;
+  machine?: boolean;
+  /** 原文 (已 trim)。 */
+  raw: string;
+}
+
+const reminderWire = (r: Reminder): ReminderWire => {
   const { label, machine } = reminderLabel(r);
-  return `<div class="rem${machine ? " rem-m" : ""}" title="点击展开 / 收起"><span class="rem-tag">&lt;${escHtml(label)}&gt;</span>` +
-    `<pre class="rem-raw">${escHtml(r.raw.trim())}</pre></div>`;
+  return { label, ...(machine ? { machine: true } : {}), raw: r.raw.trim() };
 };
 
-/** 把一句输入拆成正文与它挂着的 reminder 块 (没有就是 "")。 */
-export const splitReminders = (text: string): { body: string; html: string } => {
+export const renderReminder = (r: ReminderWire): string =>
+  `<div class="rem${r.machine ? " rem-m" : ""}" title="点击展开 / 收起"><span class="rem-tag">&lt;${escHtml(r.label)}&gt;</span>` +
+  `<pre class="rem-raw">${escHtml(r.raw)}</pre></div>`;
+
+export const renderReminders = (list: readonly ReminderWire[]): string =>
+  list.length ? `<div class="rems">${list.map(renderReminder).join("")}</div>` : "";
+
+/** 把一句输入拆成正文与它挂着的 reminder 块 (结构化的, 没有就是空数组)。 */
+export const splitReminders = (text: string): { body: string; rems: ReminderWire[] } => {
   const rs = parseReminders(text);
   return rs.length
-    ? { body: stripReminders(text), html: `<div class="rems">${rs.map(renderReminder).join("")}</div>` }
-    : { body: text, html: "" };
+    ? { body: stripReminders(text), rems: rs.map(reminderWire) }
+    : { body: text, rems: [] };
 };
 
 // ── Chat 线程视图用的单 turn 片段 ──────────────────────────────────────
@@ -1375,7 +1419,7 @@ export const renderTurnGroup = (
   const queryBubble = r.userQuery && standalone
     ? `<section class="bubble user" data-key="${r.id}:user">
         <div class="bubble-head">💬 <span class="role">User</span></div>
-        <div class="q-body">${escHtml(q.body)}</div>${q.html}
+        <div class="q-body">${escHtml(q.body)}</div>${renderReminders(q.rems)}
       </section>`
     : "";
   const typing = done ? "" : `<div class="typing" data-key="${r.id}:typing">${escHtml(backendLabel(r.cli))} 正在思考</div>`;
@@ -1391,24 +1435,6 @@ export const renderTurnGroup = (
     createdAt: r.createdAt, updatedAt: r.updatedAt,
     done, staleAt: done ? 0 : staleAt(r),
   };
-};
-
-// 独立断点行 —— 与卡片头上的 tg-cut 同一视觉语法, 只是不依附任何一轮:
-// 清空发生在两轮之间, 它就该画在两张卡片之间。
-export const renderCutMark = (m: MarkDetailRecord): TurnFragment => {
-  const body = `<div class="tg-mark cut-${m.cut}" data-key="m:${escHtml(m.id)}"><span class="l">${
-    escHtml(CUT_TEXT[m.cut])
-  }</span><span class="s">${escHtml(fmtTs(m.createdAt))}</span></div>`;
-  return {
-    id: m.id, html: tagSig(body), meta: "", sig: hashStr(body),
-    createdAt: m.createdAt, updatedAt: m.createdAt, done: true, staleAt: 0,
-  };
-};
-
-/** 一轮的账 (模型 / ctx / 耗时) —— 与这一轮出消息名字行上的同一份。 */
-export const turnUsageChips = (r: TurnDetailRecord, now = Date.now()): string => {
-  const done = turnDone(r, now);
-  return usageChips(r, done, (done ? r.updatedAt : now) - r.createdAt);
 };
 
 export { escHtml, fmtTs, fmtDuration, fmtTok, hashStr, tagSig, TURN_CSS };
