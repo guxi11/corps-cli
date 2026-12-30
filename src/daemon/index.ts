@@ -3002,7 +3002,7 @@ const main = async (): Promise<void> => {
       if (!i?.sessionId || !i.contextTokens) return "";
       const line = handoffLineOf(wizards, target, lastModel(i.jsonlPath) || i.model);
       if (i.contextTokens < line) return "";
-      return "你的上下文已到 " + Math.round(i.contextTokens / 1000) + "k (交接线 " + Math.round(line / 1000) + "k): 这一段做完就判断要不要 handoff (值得跨会话留下的先 wizard_remember)。";
+      return "你的上下文已到 " + Math.round(i.contextTokens / 1000) + "k (交接线 " + Math.round(line / 1000) + "k): 这一段做完就判断要不要 handoff (必须让下一个成员开局就知道的规矩先 wizard_remember, 没有就不记)。";
     };
     http.register("POST /room/stop-check", async (req, res) => {
       const { self } = await readPeerBody(req);
@@ -4408,7 +4408,7 @@ const main = async (): Promise<void> => {
       if (!i?.sessionId || nudged.has(i.sessionId) || i.contextTokens < MEMORY_NUDGE_FLOOR) return [];
       if (i.contextTokens < memoryNudgeAt(lastModel(i.jsonlPath) || i.model)) return [];
       nudged.add(i.sessionId);
-      return [`你的上下文已到 ${Math.round(i.contextTokens / 1000)}k, 快到自动压缩了: 这段里学到的、值得跨会话活下来的东西, 先 \`wizard_remember\` 记下 (自己的选 self, 属于群 / 仓库的选 chat / workspace), 再考虑 \`handoff\``];
+      return [`你的上下文已到 ${Math.round(i.contextTokens / 1000)}k, 快到自动压缩了: 只把「下一个成员开局就必须知道」的规矩先 \`wizard_remember\` 记下 (一句话, 不写经过; 自己的选 self, 属于群 / 仓库的选 chat / workspace), 没有就不记, 再考虑 \`handoff\``];
     };
     // 越过交接判断线 (handoffAt): 每涨 50k 上下文或又过了 40 次注入再提一次 —— 以前每段会话
     // 只提一次 (12-07: 单会话 cacheRead 最高 66M, 提一次等于没提)。轮末的 Stop hook block 文案
@@ -4425,7 +4425,7 @@ const main = async (): Promise<void> => {
         return [];
       }
       handoffSeen.set(i.sessionId, { ctx: i.contextTokens, probes: 0 });
-      return [`你的上下文已到 ${Math.round(i.contextTokens / 1000)}k: 该判断要不要 \`handoff\` 了 —— 手上这摊活告一段落、或往后的活不再依赖前面的大段材料, 就交接 (值得跨会话留下的先 \`wizard_remember\`); 还在一件离不开它们的活中间, 做完这一段再交`];
+      return [`你的上下文已到 ${Math.round(i.contextTokens / 1000)}k: 该判断要不要 \`handoff\` 了 —— 手上这摊活告一段落、或往后的活不再依赖前面的大段材料, 就交接 (必须让下一个成员开局就知道的规矩先 \`wizard_remember\`, 没有就不记); 还在一件离不开它们的活中间, 做完这一段再交`];
     };
     // 挂起事项的提醒 (见 pending-items.digest): 只给领主 —— 各群的默认会话, 同时挂着多件活、
     // 又被人随时打断的就是它。上次全表时的样子纯内存: reload 后头一次见到只立基线。
@@ -4462,7 +4462,8 @@ const main = async (): Promise<void> => {
             const state = ((v) => (v === undefined ? "-" : v ? "idle" : m.parkedNow(x) ? "parked" : "busy"))(m.idleVerdict(x));
             const touch = i?.jsonlPath ? touchOf(i.jsonlPath) : 0;
             // 冷热与 route_candidates / chat_ask 冷门控同一口径 (touchOf / ttlOf)。
-            const warmth = i?.jsonlPath ? { ctx: i.contextTokens, cold: !!coldGateOf(displayName(x), i.contextTokens, touch, now, ttlOf(i.jsonlPath)) } : {};
+            // over: ctx 已过它自己的交接线 (学徒线减半) —— 推送表不逐行列 (§8.2 ①)。
+            const warmth = i?.jsonlPath ? { ctx: i.contextTokens, cold: !!coldGateOf(displayName(x), i.contextTokens, touch, now, ttlOf(i.jsonlPath)), over: i.contextTokens >= handoffLineOf(wizards, x, lastModel(i.jsonlPath) || i.model) } : {};
             return { name: displayName(x), state, ...warmth, job: wizards.get(x)?.description || (tagOfKey(x) ? "" : "steward"), touch };
           }), now);
       }),
