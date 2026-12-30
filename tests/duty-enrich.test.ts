@@ -1,7 +1,7 @@
 // 「做」一段的接缝: 消息装饰 (派活 / 回复 / 摘要) · 看板卡片补摘要与「正在」· wizard 名片的欠 / 被欠。
 import assert from "node:assert/strict";
 import { buildDutyBoard, type BoardEnv } from "../src/shared/duty-board.js";
-import { debtsOf, enrichBoard, fwdIndex, lateOracle, msgDecorator, type TurnReader } from "../src/shared/duty-enrich.js";
+import { boardCardsOf, debtsOf, enrichBoard, fwdIndex, lateOracle, msgDecorator, type TurnReader } from "../src/shared/duty-enrich.js";
 import { dutyFacts, toRoomMsg } from "../src/shared/room-view.js";
 import type { RenderNames } from "../src/shared/room.js";
 import { H, room, say, uid, W } from "./room-fixture.js";
@@ -59,6 +59,34 @@ const rd: TurnReader = {
   enrichBoard(b, [s], names, { turnOf: () => undefined, digestOf: () => "", liveOf: () => undefined });
   const cards = Object.values(b.columns).flatMap((c) => c.cards);
   assert.ok(cards.length >= 2 && cards.every((c) => c.dg === undefined && c.live === undefined));
+}
+
+// ── 按需补: limit 只补前 N 张 (树层序在前, 列在后, 不重复), keys 只补指定卡 ──
+{
+  const live = { alive: true, busy: true };
+  const fresh = () => buildDutyBoard([s], { tree: true }, env(10 * MIN, { holderState: () => live }));
+  const b0 = fresh();
+  const order = boardCardsOf(b0);
+  assert.ok(order.length >= 2, "有卡可测");
+  assert.equal(new Set(order).size, order.length, "卡片去重 (树与列是同一份卡)");
+  assert.equal(order[0], b0.tree!.roots[0]!.card, "树根排在最前");
+  const b0n = fresh();
+  enrichBoard(b0n, [s], names, rd, { limit: 0 });
+  assert.ok(boardCardsOf(b0n).every((c) => c.dg === undefined && c.live === undefined), "limit=0: 一张都不补");
+  const b1 = fresh();
+  enrichBoard(b1, [s], names, rd, { limit: 1 });
+  const first1 = boardCardsOf(b1)[0]!;
+  assert.equal(order[0]!.key, first1.key);
+  assert.ok(first1.dg !== undefined || first1.live !== undefined, "limit=1: 第一张确实补到了");
+  const rest1 = boardCardsOf(b1).slice(1);
+  assert.ok(rest1.every((c) => c.dg === undefined && c.live === undefined), "limit=1: 只补第一张");
+  const last = order[order.length - 1]!;
+  const bk = fresh();
+  enrichBoard(bk, [s], names, rd, { keys: new Set([last.key]) });
+  const hit = boardCardsOf(bk).find((c) => c.key === last.key)!;
+  const others = boardCardsOf(bk).filter((c) => c.key !== last.key);
+  assert.ok(others.every((c) => c.dg === undefined && c.live === undefined), "keys: 其余卡不补");
+  assert.ok(hit.dg !== undefined || hit.live !== undefined, "keys: 指定卡补到了");
 }
 
 // ── 名片: 欠谁 / 谁欠我 ──

@@ -78,10 +78,30 @@ const nodesOf = (t: DutyTree | undefined): BoardCard[] => {
   return (t?.roots ?? []).flatMap(walk);
 };
 
-/** 看板卡片补「做」。卡片对象在列与树里是同一份, 就地补 (调用方是路由边界, 刚建完的回包)。 */
-export const enrichBoard = (board: DutyBoard, states: readonly RoomState[], n: RenderNames, rd: TurnReader): DutyBoard => {
+/** 回包里的全部卡片: 树按层序在前 (先根、再各层子节点), 列在后; 去重。
+ *  层序 = 前端列表从上往下的可见顺序的近似: 只补前 N 张时优先盖住顶层行。 */
+export const boardCardsOf = (board: DutyBoard): BoardCard[] => {
+  const out: BoardCard[] = [], seen = new Set<BoardCard>();
+  const add = (c: BoardCard): void => { if (!seen.has(c)) { seen.add(c); out.push(c); } };
+  const roots = (board.tree?.roots ?? []).map((r) => r.card);
+  roots.forEach(add);
+  let level = (board.tree?.roots ?? []).slice();
+  while (level.length) {
+    const next: TreeNode[] = [];
+    for (const n of level) { for (const k of n.children) { add(k.card); next.push(k); } }
+    level = next;
+  }
+  for (const c of board.columns.overdue.cards) add(c);
+  for (const c of board.columns.open.cards) add(c);
+  for (const c of board.columns.done.cards) add(c);
+  for (const c of board.columns.dropped.cards) add(c);
+  for (const c of board.columns.stale.cards) add(c);
+  return out;
+};
+
+/** 给一组卡补「做」(就地)。 */
+export const enrichCards = (cards: readonly BoardCard[], states: readonly RoomState[], n: RenderNames, rd: TurnReader): void => {
   const byRoom = new Map(states.map((s) => [s.id, s] as const));
-  const cards = new Set<BoardCard>([...Object.values(board.columns).flatMap((c) => c.cards), ...nodesOf(board.tree)]);
   const rowOf = (c: BoardCard): MsgRow | undefined => (c.closeMsg ? byRoom.get(c.room)?.byId.get(c.closeMsg) : undefined);
   for (const c of cards) {
     const row = rowOf(c);
@@ -93,6 +113,22 @@ export const enrichBoard = (board: DutyBoard, states: readonly RoomState[], n: R
       if (live) { c.live = live.line; if (live.dg) c.dg = live.dg; }
     }
   }
+};
+
+export interface EnrichOpt {
+  /** 只补前 N 张卡 (层序, 见 boardCardsOf); 缺省 = 全部。 */
+  limit?: number;
+  /** 只补这些卡 key (按需详情); 给了就忽略 limit。 */
+  keys?: ReadonlySet<string>;
+}
+
+/** 看板卡片补「做」。卡片对象在列与树里是同一份, 就地补 (调用方是路由边界, 刚建完的回包)。
+ *  opt 给了 limit / keys 时只补选中的卡 —— 列表首屏只补前 30 张, 其余点开再按需补。 */
+export const enrichBoard = (board: DutyBoard, states: readonly RoomState[], n: RenderNames, rd: TurnReader, opt: EnrichOpt = {}): DutyBoard => {
+  let cards = boardCardsOf(board);
+  if (opt.keys) cards = cards.filter((c) => opt.keys!.has(c.key));
+  else if (opt.limit !== undefined) cards = cards.slice(0, Math.max(0, opt.limit));
+  enrichCards(cards, states, n, rd);
   return board;
 };
 

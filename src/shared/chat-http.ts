@@ -55,7 +55,7 @@ import { accessPointsOf, classifyRoom, kindShortOf, withRoomClass } from "./room
 import { laneDeps, type LaneDep } from "./lane-deps.js";
 import { buildDutyBoard, loadCut, roomWorthLoading, whoOfRef, type BoardCard } from "./duty-board.js";
 import { activeLine, activityLine, currentTurnByTarget, digestTurn, stepsOf } from "./turn-digest.js";
-import { debtsOf, enrichBoard, lateOracle, msgDecorator, type TurnReader } from "./duty-enrich.js";
+import { boardCardsOf, debtsOf, enrichBoard, enrichCards, lateOracle, msgDecorator, type TurnReader } from "./duty-enrich.js";
 import { dutyGraphOf } from "./duty-graph.js";
 import { foldWebPairs, mergedHistory } from "./web-pair.js";
 import { STALE_MS } from "./duty-tree.js";
@@ -1142,17 +1142,39 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         const r = [...bases][0]!;
         return r !== s.id && visibleRooms.has(r) ? r : undefined;
       };
+      const treeOn = url.searchParams.get("tree") === "1";
+      const keys = (url.searchParams.get("keys") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+      const treeLimitParam = num("treeLimit");
       const board = buildDutyBoard(states, {
         since, ...(until !== undefined ? { until } : {}), ...(who ? { who } : {}),
         ...(url.searchParams.get("room") ? { room: url.searchParams.get("room")! } : {}),
         ...(url.searchParams.get("channel") ? { channel: url.searchParams.get("channel")! } : {}),
         ...(num("limit") !== undefined ? { limit: num("limit")! } : {}),
-        ...(url.searchParams.get("tree") === "1" ? { tree: true } : {}),
+        ...(treeLimitParam !== undefined ? { treeLimit: treeLimitParam } : keys.length ? { treeLimit: 200 } : {}),
+        ...(treeOn ? { tree: true } : {}),
       }, { names: n, now, thresholds, known: (uid) => uids.has(uid) || !!f.names?.[uid] || memberUids.has(uid), channelOf: ch, channelName: (id) => n.roomLabel(channelBaseOf(id)),
         holderState: (uid) => live.get(uid), staleMs: STALE_MS, dmAnchorOf });
-      // 「做」一段: 已关的账挂关账那一轮的摘要, 在跑的挂「正在: …」。一次请求里整棵树一起补, 前端不逐节点打接口。
-      enrichBoard(board, states, n, turnReader(listRecent(ticket), f));
-      json(res, 200, { ok: true, at: now, ...board, loaded: states.length, archived: ticket.view!.all ? (ledger.archived?.() ?? []).length : 0 });
+      // 「做」一段: 已关的账挂关账那一轮的摘要, 在跑的挂「正在: …」。
+      // 默认只补列表最靠前的 30 张 (tree=1; enrich=N 改数量, enrich=all 全补 —— 老前端不带 enrich 也是 30, 行为不坏);
+      // keys=a,b,c 时只补这几张、只回 details 精简地图 (前端点开 / 展开时按需拉, 不再整棵树每次重补)。
+      const rd = turnReader(listRecent(ticket), f);
+      const enrichRaw = url.searchParams.get("enrich");
+      if (keys.length) {
+        const want = new Set(keys);
+        const hit = boardCardsOf(board).filter((c) => want.has(c.key));
+        enrichCards(hit, states, n, rd);
+        const details: Record<string, { dg?: string; live?: unknown }> = {};
+        for (const c of hit) details[c.key] = { ...(c.dg !== undefined ? { dg: c.dg } : {}), ...(c.live !== undefined ? { live: c.live } : {}) };
+        json(res, 200, { ok: true, at: now, details });
+        return;
+      }
+      let enrichLimit: number | undefined = treeOn ? 30 : undefined;
+      if (enrichRaw === "all") enrichLimit = undefined;
+      else if (enrichRaw !== null && enrichRaw !== "") { const v = Number(enrichRaw); if (Number.isFinite(v)) enrichLimit = Math.max(0, Math.floor(v)); }
+      const allCards = boardCardsOf(board);
+      enrichBoard(board, states, n, rd, enrichLimit !== undefined ? { limit: enrichLimit } : {});
+      const enriched = enrichLimit !== undefined ? Math.min(allCards.length, enrichLimit) : allCards.length;
+      json(res, 200, { ok: true, at: now, ...board, enriched, loaded: states.length, archived: ticket.view!.all ? (ledger.archived?.() ?? []).length : 0 });
     });
   });
 

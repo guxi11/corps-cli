@@ -1633,6 +1633,11 @@
       };
     });
     convsEl.querySelectorAll('[data-stale]').forEach(function (b) { b.onclick = function () { S.staleOpen = !S.staleOpen; convsEl._html = ''; renderList(); }; });
+    convsEl.querySelectorAll('[data-tgmore]').forEach(function (b) { b.onclick = function () {
+      TG.treeLimit = Math.min(TG_TREE_MAX, TG.treeLimit + TG_TREE_STEP);
+      TG.at = 0; TG.tryAt = 0;
+      loadSideTree();
+    }; });
     bindDropdown(convsEl, 'win', function (v) {
       WIN = +v;
       try { localStorage.setItem(WIN_KEY, String(WIN)); } catch (e) { /* 隐私模式 */ }
@@ -1685,9 +1690,58 @@
   // 点顶层 = 这次对话的 room; 点成员行 = 这位成员的全部对话记录 (消息之间的工具调用也在里面, 默认折叠、点开看)。
   // 有下游的行把折叠图标放在时间左边。折叠态记 localStorage (只存人点过的; 没点过一律默认开, 不随会话结束自动收起, 由人手动折叠)。
   // 数据 = /api/duties?tree=1 (服务端已按 for 血缘把 duty 串成森林; 看板视图已删, 这是它唯一的前端读者); 老 daemon 没有 tree 时顶层退回「有人参与的 room」平铺。
-  // 刷新间隔: 平时 15s; 树里有在跑的账 (行上挂着「正在: …」) 时 6s, 不再快 —— 取的是整棵树 + 每张卡的过程摘要, 服务端每次都要补一遍。
+  // 刷新间隔: 平时 15s; 树里有在跑的账 (行上挂着「正在: …」) 时 6s。
+  // 成本控制: 服务端只补前 30 张卡的过程摘要 (enrich=30), 其余点开 / 展开时按 keys 小批补; 本地缓存树快照 (按时间范围/票据分桶, stale-while-revalidate)
+  // 与卡片详情缓存 (dg 长期有效, live 只在近 2 分钟内可用), 首屏先生效缓存再后台刷新。
   var TG_KEY = 'corps.role.listTreeFold', TG_MS = 15000, TG_LIVE_MS = 6000;
-  var TG = { data: null, total: 0, live: false, at: 0, win: null, since: undefined, busy: false, fold: {} };
+  var TG_CACHE_KEY = 'corps.role.listTreeCache.v1', TG_CACHE_MAX = 8;
+  var TG_DETAIL_KEY = 'corps.role.listTreeDetail.v1', TG_DETAIL_MAX = 600, TG_LIVE_FRESH_MS = 120000;
+  var TG_ENRICH_N = 30, TG_TREE_STEP = 60, TG_TREE_MAX = 200;
+  var TG = { data: null, total: 0, live: false, at: 0, tryAt: 0, win: null, since: undefined, busy: false, fold: {},
+    bucket: '', treeLimit: 60, lazy: false, detailBusy: {}, rows: {}, cards: {},
+    cache: (function () { try { var o = JSON.parse(localStorage.getItem(TG_CACHE_KEY) || '{}'); return o && o.v === 1 && o.buckets && typeof o.buckets === 'object' ? o : { v: 1, buckets: {} }; } catch (e) { return { v: 1, buckets: {} }; } })(),
+    detail: (function () { try { var o = JSON.parse(localStorage.getItem(TG_DETAIL_KEY) || '{}'); return o && o.v === 1 && o.map && typeof o.map === 'object' ? o : { v: 1, map: {} }; } catch (e) { return { v: 1, map: {} }; } })() };
+  var tgSaveCache = function () {
+    var ks = Object.keys(TG.cache.buckets).sort(function (a, b) { return (TG.cache.buckets[b].at || 0) - (TG.cache.buckets[a].at || 0); });
+    if (ks.length > TG_CACHE_MAX) { var keep = {}; ks.slice(0, TG_CACHE_MAX).forEach(function (k) { keep[k] = TG.cache.buckets[k]; }); TG.cache.buckets = keep; }
+    try { localStorage.setItem(TG_CACHE_KEY, JSON.stringify(TG.cache)); } catch (e) { /* 隐私模式 / 满了 */ }
+  };
+  var tgSaveDetail = function () {
+    var ks = Object.keys(TG.detail.map).sort(function (a, b) { return (TG.detail.map[b].at || 0) - (TG.detail.map[a].at || 0); });
+    if (ks.length > TG_DETAIL_MAX) { var keep = {}; ks.slice(0, TG_DETAIL_MAX).forEach(function (k) { keep[k] = TG.detail.map[k]; }); TG.detail.map = keep; }
+    try { localStorage.setItem(TG_DETAIL_KEY, JSON.stringify(TG.detail)); } catch (e) { /* 隐私模式 / 满了 */ }
+  };
+  var tgValidTree = function (t) { return !!(t && Array.isArray(t.roots) && typeof t.total === 'number'); };
+  var tgWalkCards = function (tree, fn) {
+    var walk = function (n) { if (!n || !n.card) return; fn(n.card); (n.children || []).forEach(walk); };
+    ((tree && tree.roots) || []).forEach(walk);
+  };
+  var tgRecordTreeDetails = function (tree) {
+    var hit = 0, now = Date.now();
+    tgWalkCards(tree, function (c) {
+      if (!c.key || (c.dg === undefined && c.live === undefined)) return;
+      var d = TG.detail.map[c.key] || {};
+      if (c.dg !== undefined) d.dg = c.dg;
+      if (c.live !== undefined) d.live = c.live;
+      d.at = now; d.tried = 1; TG.detail.map[c.key] = d; hit++;
+    });
+    if (hit) tgSaveDetail();
+  };
+  var tgApplyDetail = function (tree) {
+    var now = Date.now();
+    tgWalkCards(tree, function (c) {
+      if (!c.key) return;
+      var d = TG.detail.map[c.key];
+      if (!d) return;
+      if (d.dg && c.dg === undefined) c.dg = d.dg;
+      if (d.live && c.live === undefined && now - (d.at || 0) < TG_LIVE_FRESH_MS) c.live = d.live;
+    });
+  };
+  var tgBucketOf = function (since) {
+    var tag = '0';
+    try { tag = String(strHash(String(TOKEN)) % 100000); } catch (e) { /* 没值就落到 0 */ }
+    return String(WIN || 0) + (since === '' || since === 0 || since === '0' ? '|all' : '|win') + '|' + tag;
+  };
   var tgHasLive = function (roots) { var walk = function (n) { return !!n.card.live || n.children.some(walk); }; return (roots || []).some(walk); };
   try { TG.fold = JSON.parse(localStorage.getItem(TG_KEY) || '{}') || {}; } catch (e) { /* 隐私模式 / 坏值 */ }
   var tgOpen = function (t) { return t.key in TG.fold ? !!TG.fold[t.key] : true; };
@@ -1702,17 +1756,100 @@
     var oldPinned = Object.keys(pins).some(function (id) { var r = roomById(id); return r && r.last && !inWin(r.last.at); });
     return oldPinned ? '' : (winCut() || '');
   };
+  // 切桶 (时间范围 / 票据 / 置顶是否在窗外) 时: 有该桶快照就立刻摆上来 (乐观首屏), 没有就清掉旧桶数据, 不拿别的范围充数。
+  var tgHydrate = function (bucket, since) {
+    if (TG.bucket === bucket) return;
+    TG.bucket = bucket; TG.win = WIN; TG.since = since;
+    TG.lazy = false; TG.detailBusy = {}; TG.busy = false; TG.tryAt = 0; TG.at = 0;
+    var snap = TG.cache.buckets[bucket];
+    if (snap && tgValidTree(snap.tree)) {
+      TG.data = snap.tree; TG.total = snap.tree.total || 0; TG.live = tgHasLive(snap.tree.roots);
+      TG.treeLimit = Math.max(TG_TREE_STEP, Math.min(snap.treeLimit || TG_TREE_STEP, TG_TREE_MAX));
+      TG.at = snap.at || 0;
+      tgApplyDetail(TG.data);
+    } else { TG.data = null; TG.total = 0; TG.live = false; TG.treeLimit = TG_TREE_STEP; TG.lazy = false; }
+  };
   var loadSideTree = function () {
     var since = tgSince();
-    if (TG.busy || (TG.win === WIN && TG.since === since && Date.now() - TG.at < (TG.live ? TG_LIVE_MS : TG_MS))) return;
-    TG.busy = true; TG.at = Date.now(); TG.win = WIN; TG.since = since;
-    api('api/duties', { since: since, tree: '1', limit: 1 }).then(function (r) {
+    var bucket = tgBucketOf(since);
+    tgHydrate(bucket, since);
+    var last = Math.max(TG.at || 0, TG.tryAt || 0);
+    if (TG.busy || Date.now() - last < (TG.live ? TG_LIVE_MS : TG_MS)) return;
+    TG.busy = true; TG.tryAt = Date.now();
+    var limit = TG.treeLimit;
+    api('api/duties', { since: since, tree: '1', limit: 1, enrich: TG_ENRICH_N, treeLimit: limit }).then(function (r) {
       TG.busy = false;
-      TG.data = r && r.ok && r.tree ? r.tree : null;
-      TG.total = TG.data ? TG.data.total || 0 : 0;
-      TG.live = !!TG.data && tgHasLive(TG.data.roots);
+      if (TG.bucket !== bucket) return;   // 回包时已切范围: 丢弃旧范围结果
+      if (!r || !r.ok || !r.tree) return;
+      TG.data = r.tree; TG.total = TG.data.total || 0;
+      TG.lazy = typeof r.enriched === 'number';   // 老 daemon 不认 enrich / keys, 回的是全量补好的树, 不走按需补
+      TG.live = tgHasLive(TG.data.roots);
+      TG.at = Date.now();
+      tgRecordTreeDetails(TG.data);
+      tgApplyDetail(TG.data);
+      TG.cache.buckets[bucket] = { at: TG.at, treeLimit: limit, tree: TG.data };
+      tgSaveCache();
       if (S.view !== 'graph') renderList();
     }).catch(function () { TG.busy = false; });
+  };
+  // 一张卡是否还缺过程摘要 (服务端只补了前 30 张): 已取过且空的卡不再反复要; 开着的卡 60s 后允许重取 (live 会变)。
+  var tgMissingDetail = function (c) {
+    if (!TG.lazy || !c || !c.key) return false;
+    if (c.dg !== undefined || c.live !== undefined) return false;
+    var d = TG.detail.map[c.key];
+    if (d && d.tried) {
+      var closed = c.closedAt !== undefined || c.blocker === 'done' || c.blocker === 'dropped';
+      if (closed || Date.now() - (d.at || 0) < 60000) return false;
+    }
+    return true;
+  };
+  // 点行 / 展开时按需拉这几张卡的详情 (小批一次请求)。新 daemon 回 details 精简地图; 老 daemon 忽略 keys 回整棵树, 从树里取。
+  var tgEnsureDetail = function (keys) {
+    if (!TG.lazy) return;
+    var want = [], seen = {};
+    (keys || []).forEach(function (k) {
+      if (!k || seen[k] || TG.detailBusy[k]) return;
+      var c = TG.cards && TG.cards[k];
+      if (c) { if (!tgMissingDetail(c)) return; }
+      else { var d0 = TG.detail.map[k]; if (d0 && d0.tried) return; }
+      seen[k] = 1; want.push(k);
+    });
+    if (!want.length) return;
+    want = want.slice(0, 80);
+    want.forEach(function (k) { TG.detailBusy[k] = 1; });
+    var bucket = TG.bucket;
+    api('api/duties', { tree: '1', limit: 1, keys: want.join(','), enrich: TG_ENRICH_N, treeLimit: TG_TREE_MAX }).then(function (r) {
+      want.forEach(function (k) { delete TG.detailBusy[k]; });
+      if (TG.bucket !== bucket) return;
+      var got = {};
+      if (r && r.ok && r.details && typeof r.details === 'object') {
+        want.forEach(function (k) { var d = r.details[k]; got[k] = d && (d.dg !== undefined || d.live !== undefined) ? d : { tried: 1 }; });
+      } else if (r && r.ok && r.tree) {
+        tgWalkCards(r.tree, function (c) {
+          if (c.key && seen[c.key]) got[c.key] = { dg: c.dg, live: c.live };
+        });
+        want.forEach(function (k) { if (!got[k]) got[k] = { tried: 1 }; });
+        if (typeof r.enriched !== 'number') TG.lazy = false;
+      } else return;
+      var now = Date.now();
+      want.forEach(function (k) {
+        var d = TG.detail.map[k] || {}, g = got[k] || { tried: 1 };
+        if (g.dg !== undefined) d.dg = g.dg;
+        if (g.live !== undefined) d.live = g.live;
+        d.at = now; d.tried = 1; TG.detail.map[k] = d;
+      });
+      tgSaveDetail();
+      if (TG.data) { tgApplyDetail(TG.data); if (S.view !== 'graph') renderList(); }
+    }).catch(function () { want.forEach(function (k) { delete TG.detailBusy[k]; }); });
+  };
+  var tgRowKeys = function (t, withKids) {
+    var out = (t.ck || []).slice();
+    if (withKids) (t.kids || []).forEach(function (k) { out = out.concat(tgRowKeys(k, true)); });
+    return out;
+  };
+  var tgEnsureRow = function (key, withKids) {
+    var t = TG.rows && TG.rows[key];
+    if (t) tgEnsureDetail(tgRowKeys(t, withKids));
   };
   // 一张 duty 卡收口了没有 (done / canceled 都算交代完): 看 closedAt, 不看逾期 / 冷热等「还开着」的细分。
   var cardDone = function (c) { return !!c.closedAt || c.blocker === 'done' || c.blocker === 'dropped'; };
@@ -1833,7 +1970,7 @@
       var at = grp.reduce(function (m, n) { var rm = roomById(n.card.room); return Math.max(m, n.card.closedAt || n.card.openedAt || 0, rm && rm.last ? rm.last.at : 0); }, 0);
       var ownBk = grp.reduce(function (a, n) { return bkWorst(a, n.card.blocker); }, '');   // 自己卡在哪 (只看本组卡, 不含下游): 没有 dg 时成员行第二行的状态词
       return Object.assign({ key: key, depth: Math.min(depth, 2), holder: c.holder, name: c.holderName || '', node: holderNode(c.holder), room: c.room, title: c.title || c.summary || '',
-        brief: done && last ? briefText(last.card.brief) : '', ownBk: ownBk, rooms: grp.map(function (n) { return n.card.room; }), kids: kids, at: at }, fx);
+        brief: done && last ? briefText(last.card.brief) : '', ownBk: ownBk, rooms: grp.map(function (n) { return n.card.room; }), ck: grp.map(function (n) { return n.card.key; }), kids: kids, at: at }, fx);
     });
   };
   var allRooms = function (t) { return [t.room].concat(t.rooms || [], (t.kids || []).reduce(function (a, k) { return a.concat(allRooms(k)); }, [])); };
@@ -1901,7 +2038,7 @@
       // n / m = 服务端数的下游总账数 / 已交代数 (按账, 不按并过的成员行); 归并来的根自己也是下游的一条账。
       var nm = g.roots.reduce(function (a, r) { return { n: a.n + (r.descendants || 0), m: a.m + (r.closed || 0) }; }, { n: 0, m: 0 });
       nm = g.moved.concat(rest).reduce(function (a, r) { return { n: a.n + 1 + (r.descendants || 0), m: a.m + (cardDone(r.card) ? 1 : 0) + (r.closed || 0) }; }, nm);
-      return Object.assign({ key: g.room, depth: 0, room: g.room, rooms: [], kids: kids, holder: holder, node: holderNode(holder), nDown: nm.n, nClosed: nm.m },
+      return Object.assign({ key: g.room, depth: 0, room: g.room, rooms: [], ck: g.roots.map(function (r) { return r.card.key; }), kids: kids, holder: holder, node: holderNode(holder), nDown: nm.n, nClosed: nm.m },
         factsOf(g.roots.map(function (r) { return r.card; }), kids));
     }).filter(function (t) {
       var seen = allRooms(t).filter(function (id) { return byId[id]; });
@@ -1910,7 +2047,7 @@
     });
     var other = rooms.filter(function (r) { return !claimed[r.id] && isPeopleRoom(r) && !r.initializing; }).map(function (r) {
       var h = r.host && r.host.kind === 'wizard' ? r.host : null;
-      return { key: r.id, depth: 0, room: r.id, rooms: [], kids: [], holder: h, node: holderNode(h), st: r.openDuties > 0 || ballOf(r) ? 'run' : 'done', bk: '', idle: 0, late: false, live: null, dg: '' };
+      return { key: r.id, depth: 0, room: r.id, rooms: [], ck: [], kids: [], holder: h, node: holderNode(h), st: r.openDuties > 0 || ballOf(r) ? 'run' : 'done', bk: '', idle: 0, late: false, live: null, dg: '' };
     });
     // 列表按树里最新的消息时刻从新到旧 (与行上显示的时间同源), 不按 duty 的开/关账 (工具调用) 时刻。
     // 置顶不在这里改序: 只在「全部」视图里由 renderList 抽成独立的置顶区 (pin.at 新的在前)。
@@ -2105,6 +2242,7 @@
       // 三种入口: 整行 = 组合 <member,[room]>; 点话题 ([data-pick="room"]) = 开 room; 点成员 (.ci-mem) = 只选 member 本身。
       // 各自记「这个入口当前选中的是不是同一目标」: 重复点同一目标不触发跳转 / 请求 / 重画; 三种状态互相独立 (组合/成员都无 D.roomId, 必须分开判)。
       var k = e.getAttribute('data-k') || '';
+      tgEnsureRow(k, false);   // 点开这一行: 缺过程摘要 (前 30 条之外) 才按需补
       var rid = canonRoom(e.getAttribute('data-room') || '');
       var toMemberOnly = !!(ev && ev.target && ev.target.closest && ev.target.closest('.ci-mem, [data-pick="member"]'));
       if (toMemberOnly && role) {
@@ -2191,7 +2329,9 @@
     if (!f) return;
     var flip = function (ev) {
       ev.stopPropagation(); ev.preventDefault();
-      TG.fold[f.getAttribute('data-tfold')] = f.getAttribute('data-open') === '1' ? 0 : 1;
+      var tfk = f.getAttribute('data-tfold'), willOpen = f.getAttribute('data-open') !== '1';
+      TG.fold[tfk] = willOpen ? 1 : 0;
+      if (willOpen) tgEnsureRow(tfk, true);   // 展开才把下游行的详情拉下来
       tgSave((S.lordKeys || []).reduce(function (o, k) { o[k] = 1; return o; }, {}));
       convsEl._html = '';
       renderList();
@@ -2205,6 +2345,8 @@
     loadSideTree();
     var rooms = scopedRooms();
     var roots = TG.data ? TG.data.roots : [];
+    TG.cards = {};
+    tgWalkCards(TG.data, function (c) { if (c.key) TG.cards[c.key] = c; });
     var tops = topsOf(roots, rooms);
     // 领地名册 (配色按它): 所有标了领主的节点的领地 + 这一批顶层的领主的领地。
     var names = {};
@@ -2255,14 +2397,20 @@
       var selRow = hit || collected.filter(function (x) { return matchRole(x.t); })[0];
       selKey = selRow ? selRow.t.key : '';
     }
+    TG.rows = {};
     collected.forEach(function (x) {
+      TG.rows[x.t.key] = x.t;
       var isSel = D.roomId ? (x.isTop && x.t.room === D.roomId) : (x.t.key === selKey);
       its[x.t.key] = itemHTML(x.t, x.isTop, meta, x.anc, isSel, x.guides);
       keys.push(x.t.key);
     });
     var staleBar = showStale ? '<button type="button" class="tg-stale" data-stale="1" aria-expanded="' + !!S.staleOpen + '" title="' + esc(BK.stale[2]) + '">' + (S.staleOpen ? '▾' : '▸') + ' 陈年 <b>' + stale.length + '</b></button>' : '';
-    // 进展树只取最靠前的 N 棵 (服务端 treeLimit): 超出的静默不在这里, 说一句免得以为就这些。
-    var cut = TG.data && TG.total > TG.data.roots.length ? '<div class="rv-foot tg-cut">进展树只取了最靠前的 ' + TG.data.roots.length + ' 棵 (共 ' + TG.total + ' 棵), 更早的不在这里</div>' : '';
+    // 进展树只取最靠前的 N 棵 (服务端 treeLimit): 超出的不在这里, 说一句并给「加载更多」(每次多取 60 棵, 到 200 封顶)。
+    var cut = TG.data && TG.total > TG.data.roots.length
+      ? (TG.data.roots.length < TG_TREE_MAX
+        ? '<button type="button" class="rv-foot tg-cut" data-tgmore="1">进展树只取了最靠前的 ' + TG.data.roots.length + ' 棵 (共 ' + TG.total + ' 棵), 更早的不在这里 · 加载更多</button>'
+        : '<div class="rv-foot tg-cut">进展树只取了最靠前的 ' + TG.data.roots.length + ' 棵 (共 ' + TG.total + ' 棵), 更早的不在这里</div>')
+      : '';
     var NONE = '<div class="rv-none">这个范围里没有对话 —— 换个时间范围或状态看看。</div>';
     var wrap = function (item) {
       var grp = function (g) { return '<div class="tg">' + g.map(function (t) { return item(t.key); }).join('') + '</div>'; };

@@ -198,6 +198,17 @@ const run = async (): Promise<void> => {
   assert.equal((await get(routes.duties, "id=t-ticket&who=" + A.id)).columns.done.total, 2, "alice: 人话 duty + 她派出的那条");
   assert.equal((await get(routes.duties, "id=t-ticket&room=dm:none")).columns.done.total, 0, "room 过滤");
   assert.equal((await get(routes.duties, "id=t-ticket&since=" + (Date.now() + 86_400_000))).columns.done.total, 0, "范围在未来 → 已关的都不在");
+  // 按需补详情: enrich=N 只补前 N 张 (enrich=0 不补), keys=... 只回指定卡的详情地图
+  const dt = await get(routes.duties, "id=t-ticket&role=alice&who=" + B.id + "&tree=1&limit=1&enrich=0");
+  assert.equal(dt.ok, true);
+  assert.equal(dt.enriched, 0, "enrich=0: 不补");
+  const tkey = dt.tree.roots[0].card.key;
+  assert.ok(tkey, "树里有卡");
+  const dk = await get(routes.duties, "id=t-ticket&role=alice&who=" + B.id + "&tree=1&limit=1&keys=" + encodeURIComponent(tkey));
+  assert.ok(dk.ok && dk.details && tkey in dk.details, "keys: 只回指定卡的详情");
+  assert.equal(dk.tree, undefined, "keys: 不回整棵树");
+  const dtDefault = await get(routes.duties, "id=t-ticket&role=alice&who=" + B.id + "&tree=1&limit=1");
+  assert.equal(typeof dtDefault.enriched, "number", "默认回包里带 enriched 数 (前端据此判断走后端按需补)");
   const svrDuties = await new Promise<number>((resolve) => {
     const res = { setHeader() {}, statusCode: 0, end() { resolve((res as { statusCode: number }).statusCode); } } as unknown as ServerResponse;
     svr.duties({ headers: {} } as IncomingMessage, res, new URL("http://x/?id=t-ticket"));
