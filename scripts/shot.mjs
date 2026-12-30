@@ -7,6 +7,7 @@
 //   node scripts/shot.mjs --url http://127.0.0.1:8080/x.html --full --out /tmp/x.png
 //
 // 选项: --role <名字|target|chat:…>  --room <roomId|空串> (拼进 URL 的 room=; 缺省不带)  --url <完整 URL> (与 --role 二选一)  --mobile  --full (整页)
+//       --viewport <W>x<H> (自定义视口, 如 360x780 / 横屏 844x390; 宽 ≤900 时自动按移动端 (触屏 + iPhone UA), 不必再带 --mobile; 不给 = --mobile 的 390x844 / 桌面 1440x900)
 //       --drag <css>=<dx>[,<dy>] (可重复; 鼠标拖该元素, 如右栏拖拽条 '.gs-rs=-120')  --eval <js> (页面里求值, 结果打到 stderr)
 //       --scroll <css> (截图前把它滚到视口中间; 如 detail 里某条消息 '.rv-msg[data-id="…"]')  --click <css> (截图前先点它, 可重复; 如切到关系图)  --selector <css> (只截该元素)  --wait-for <css>  --wait <ms, 默认 1500>  --scale <dsf, 默认 1>
 //       --redact <正则> (可重复; 截图前把页面可见文本里匹配的片段包进 blur 遮罩, 如 '/tmp/claude-\S+' '/home/\w+')
@@ -40,11 +41,17 @@ const redact = (s) => s.replace(/([?&]id=)[^&#\s]+/g, "$1<ticket>");
 const { values: o } = parseArgs({
   options: {
     role: { type: "string" }, room: { type: "string" }, url: { type: "string" }, base: { type: "string" },
-    mobile: { type: "boolean", default: false }, full: { type: "boolean", default: false },
+    mobile: { type: "boolean", default: false }, viewport: { type: "string" }, full: { type: "boolean", default: false },
     selector: { type: "string" }, click: { type: "string", multiple: true }, "wait-for": { type: "string" }, wait: { type: "string", default: "1500" },
     as: { type: "string" }, drag: { type: "string", multiple: true }, eval: { type: "string" }, scale: { type: "string", default: "1" }, scroll: { type: "string" }, redact: { type: "string", multiple: true }, mask: { type: "string", multiple: true }, forbid: { type: "string", multiple: true }, out: { type: "string" }, help: { type: "boolean", short: "h", default: false },
   },
 });
+// --viewport WxH → {width,height}; 解析不了直接报错 (别悄悄回落成默认尺寸, 截出来的图会骗人)。
+const vp = o.viewport === undefined ? undefined : (() => {
+  const m = /^(\d{2,5})x(\d{2,5})$/i.exec(o.viewport.trim());
+  return m ? { width: Number(m[1]), height: Number(m[2]) } : die(`--viewport 要 <宽>x<高>, 如 360x780: ${o.viewport}`, 2);
+})();
+const isMobile = o.mobile || (vp !== undefined && vp.width <= 900);
 if (o.help || (!o.role && !o.url)) die("需要 --role <名字|target> 或 --url <URL>; 详见脚本头部注释", o.help ? 0 : 2);
 
 // ── playwright: 仓库 devDependency, 或 WZ_PLAYWRIGHT_DIR 指向的一份 node_modules ───────────
@@ -107,7 +114,7 @@ const outPath = (() => {
   mkdirSync(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const tag = (o.role ?? "page").replace(/[^\w.-]+/g, "_").slice(0, 40);
-  return join(dir, `${stamp}-${tag}-${o.mobile ? "mobile" : "desktop"}.png`);
+  return join(dir, `${stamp}-${tag}-${vp ? `${vp.width}x${vp.height}` : o.mobile ? "mobile" : "desktop"}.png`);
 })();
 mkdirSync(dirname(outPath), { recursive: true });
 
@@ -195,11 +202,11 @@ try {
   });
   cleanup = () => { dropLock(); try { browser.process()?.kill("SIGKILL"); } catch { /* 已退 */ } };
   const ctx = await browser.newContext({
-    viewport: o.mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+    viewport: vp ?? (o.mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }),
     deviceScaleFactor: Number(o.scale) || 1,
-    isMobile: o.mobile,
-    hasTouch: o.mobile,
-    ...(o.mobile ? { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1" } : {}),
+    isMobile,
+    hasTouch: isMobile,
+    ...(isMobile ? { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1" } : {}),
   });
   // 登录: 本机现签一个码 (走 CLI → daemon 控制面), 用浏览器上下文的请求通道兑换 —— cookie 留在这个上下文里, 页面自己的 fetch 带得上。
   if (o.as) {
