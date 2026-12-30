@@ -44,28 +44,39 @@ const BARE_RE = new RegExp("\\b(?:" + TOKEN_SRC + ")\\b", "g");
 // 命令行形态 (无 `=` 的): 都只遮值, 留下旗标 / 用户名让人看得出是哪条命令。宁可多遮 (`--token-file x` 也会遮 x), 不要漏。
 const PEM_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;   // 整块; 被截断没有 END 就遮到结尾
 const URL_CRED_RE = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]*:)[^\s/'"]*@/gi;                                // scheme://user:pw@host · redis://:pw@host (空用户名) (pw 里允许 @, 取到 host 前最后一个)
-const VAL_SRC = "(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|]+)";
+const VAL_SRC = "(?:\"[^\"\\n]+\"|'[^'\\n]+'|[^\\s\"';&|]+)";   // 引号里至少一个字符: 空串 (ssh-keygen -N "") 不遮
 const FLAG_RE = new RegExp("(?<![\\w-])((?:--|-(?=(?:password|passwd|passphrase|pass|pwd|pw|secret|token)\\s))(?:[\\w-]*(?:password|passwd|pwd|passphrase|secret|token|api-?key|access-?key)[\\w-]*|(?:[\\w-]*-)?(?:pass|pw)(?:-[\\w-]*)?)\\s+)(?!-)(" + VAL_SRC + ")", "gi"); // --password x
 const USER_PW_RE = /(?<![\w-])((?:-u|--user|--proxy-user)(?:\s+|=)["']?[^\s:"']+:)[^\s"']+/g;           // curl -u user:pw
-// `-p` 在不同命令里是端口 (ssh / psql / docker run) 或建目录 (mkdir) 或插件 (pytest), 只有在认得的「吃口令」命令之后才当口令: 同一条命令内 (到 ; & | 换行为止)。
-//   A 类: 紧贴 (-pSECRET) 与空格 (-p SECRET) 两种写法都是口令; B 类 (压缩包工具): 只认紧贴。
-const CMD_A = "(?:sshpass|mysql\\w*|mariadb[\\w-]*|mongo\\w*|xtrabackup|mydumper|myloader|(?:docker|podman|nerdctl)\\s+login)";
-const CMD_B = "(?:7z[a-z]?|unrar|rar)";
-const ctx = (cmd: string): string => "((?<![\\w-])(?:" + cmd + ")(?![\\w-])[^\\n;&|]*?\\s-p)";
-const P_ATTACHED_RE = new RegExp(ctx(CMD_A + "|" + CMD_B) + "(?=[^\\s-])\\S+", "g");
-const P_SPACED_RE = new RegExp(ctx(CMD_A) + "(\\s+)(?!-)" + VAL_SRC, "g");
+// 「吃口令的短旗标」按命令名上下文判: 同一个字母在别处是端口 / 建目录 / 插件 (`ssh -p 22` · `docker run -p 80:80` · `mkdir -p` · `pytest -p x` · `redis-cli -p 6379`), 只有在认得的命令之后、同一条命令内 (到 ; & | 换行为止) 才当口令。
+//   spaced = `-X secret`; attached = `-Xsecret`; skipNumeric = 紧贴值是纯数字时当端口放过 (psql -p5432)。旗标区分大小写 (-P ≠ -p)。
+type PwFlag = { cmd: string; flag: string; spaced?: boolean; attached?: boolean; skipNumeric?: boolean };
+const PW_FLAGS: readonly PwFlag[] = [
+  { cmd: "sshpass|mysql\\w*|mariadb[\\w-]*|mongo\\w*|xtrabackup|mydumper|myloader|(?:docker|podman|nerdctl)\\s+login", flag: "p", spaced: true, attached: true },
+  { cmd: "7z[a-z]?|unrar|rar", flag: "p", attached: true },                                   // 压缩包工具: 只认紧贴
+  { cmd: "psql|pg_dump\\w*|pg_restore", flag: "p", attached: true, skipNumeric: true },       // 它们的 -p 是端口: 只遮紧贴且非纯数字的 (psql -p 5432 / -p5432 不动)
+  { cmd: "redis-cli", flag: "a", spaced: true },
+  { cmd: "ldap\\w+", flag: "w", spaced: true, attached: true },                                // ldapsearch / ldapadd / ldapmodify … -w
+  { cmd: "zip|unzip|zipcloak", flag: "P", spaced: true, attached: true },
+  { cmd: "openssl", flag: "k", spaced: true },                                                 // openssl enc -k
+  { cmd: "mosquitto_(?:pub|sub|rr)", flag: "P", spaced: true, attached: true },
+  { cmd: "ssh-keygen", flag: "[NP]", spaced: true },                                           // -N 新口令 / -P 旧口令
+];
+// 上下文写成后顾 (lookbehind), 命令名到旗标最多隔 400 字符 (有界: 单行巨长输出里密集的 -a / -w 不会把回扫拖成平方): 一条命令里有几个口令旗标 (ssh-keygen -P old -N new) 各自独立命中, 不是每条命令只遮第一个。
+const ctx = (f: PwFlag): string => "(?<=(?<![\\w-])(?:" + f.cmd + ")(?![\\w-])[^\\n;&|]{0,400}?\\s-" + f.flag + ")";
+const PW_RULES: ReadonlyArray<readonly [RegExp, string]> = PW_FLAGS.flatMap((f): Array<readonly [RegExp, string]> => [
+  ...(f.attached ? [[new RegExp(ctx(f) + "(?=[^\\s-])" + (f.skipNumeric ? "(?!\\d+(?:[\\s;&|]|$))" : "") + "\\S+", "g"), "***"] as const] : []),
+  ...(f.spaced ? [[new RegExp(ctx(f) + "(\\s+)(?!-)" + VAL_SRC, "g"), "$1***"] as const] : []),
+]);
 // passwd 是命令时才认 (一条命令的开头 / sudo 之后), 不遮「the passwd file」这样的行文。
 const PASSWD_RE = /((?:^|[;&|(\n])\s*(?:sudo\s+(?:-\S+\s+)*)?passwd\s+)(?!-)[^\s;&|]+/g;
 
 /** 自由文本脱敏: PEM 私钥块 · URL 内凭据 · 命令行旗标 · 赋值式 (含 Bearer) · 裸 token; 整串像凭据同样 ***。 */
 export const redactText = (s: string): string =>
-  redactString(s)
+  PW_RULES.reduce((acc, [re, to]) => acc.replace(re, to), redactString(s))
     .replace(PEM_RE, "***")
     .replace(URL_CRED_RE, "$1***@")
     .replace(FLAG_RE, (m, flag: string) => (isCountKey(flag) ? m : flag + "***"))
     .replace(USER_PW_RE, "$1***")
-    .replace(P_ATTACHED_RE, "$1***")
-    .replace(P_SPACED_RE, "$1$2***")
     .replace(PASSWD_RE, "$1***")
     .replace(ASSIGN_RE, maskAssign).replace(BEARER_RE, "$1 ***").replace(BARE_RE, "***");
 

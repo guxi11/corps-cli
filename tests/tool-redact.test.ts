@@ -77,6 +77,32 @@ eq("echo ok; passwd bob", "echo ok; passwd ***", "passwd 作命令 (分号后)")
 eq("sudo passwd bob", "sudo passwd ***", "sudo passwd");
 assert.deepEqual(redactView({ max_tokens: "4096" }), { max_tokens: "4096" }, "结构化: 计数键不遮");
 
+// ── 返工 7-2: 更多「吃口令」命令 (按命令名上下文; 每项正例 + 反例) ──
+const PW = "hunter2";
+for (const [cmd, want, why] of [
+  [`redis-cli -h h -a ${PW} ping`, "redis-cli -h h -a *** ping", "redis-cli -a"],
+  [`ldapsearch -x -D cn=admin -w ${PW} -b dc=x`, "ldapsearch -x -D cn=admin -w *** -b dc=x", "ldapsearch -w 空格"],
+  [`ldapmodify -wS3cret -f x.ldif`, "ldapmodify -w*** -f x.ldif", "ldapmodify -w 紧贴"],
+  [`zip -P ${PW} out.zip f`, "zip -P *** out.zip f", "zip -P"],
+  [`unzip -P${PW} a.zip`, "unzip -P*** a.zip", "unzip -P 紧贴"],
+  [`openssl enc -aes-256-cbc -k ${PW} -in a`, "openssl enc -aes-256-cbc -k *** -in a", "openssl enc -k"],
+  [`mosquitto_pub -h h -P ${PW} -t t -m hi`, "mosquitto_pub -h h -P *** -t t -m hi", "mosquitto_pub -P"],
+  [`ssh-keygen -t rsa -N ${PW} -f k`, "ssh-keygen -t rsa -N *** -f k", "ssh-keygen -N"],
+  [`ssh-keygen -p -P ${PW} -N new2 -f k`, "ssh-keygen -p -P *** -N *** -f k", "ssh-keygen -P / -N"],
+  [`psql -h h -pSECRET db`, "psql -h h -p*** db", "psql 紧贴 -pSECRET"],
+  [`pg_dump -p1abc db`, "pg_dump -p*** db", "pg_dump 紧贴, 数字开头但不是纯数字 = 口令"],
+] as const) eq(cmd, want, why);
+for (const x of [
+  "psql -p 5432 db", "psql -p5432 db", "pg_dump -p 5433 db", "pg_dump -h h -p5433 db", "psql -h h -U me -d db",
+  "redis-cli -h h -p 6379 ping", "redis-cli -a", "ldapsearch -x -b dc=x -W", "ldapsearch -x -w", "zip -r a.zip d", "unzip -o a.zip", "unzip -d out a.zip",
+  "openssl req -new -key k.pem -out c.csr", "openssl x509 -noout -in c.pem", "mosquitto_pub -h h -t t -m hi", "mosquitto_sub -h h -p 1883 -t t",
+  "ssh-keygen -t ed25519 -f k", 'ssh-keygen -t rsa -N "" -f k', "ssh-keygen -l -f k.pub", "tar -P -xf a.tar", "curl -k https://x", "git -P log", "grep -w word f", "pip install -w x",
+  // 旧反例仍不误遮
+  "find . -print0", "gcc -pthread a.c", "ls -ptr", "the passwd file is here", "max_tokens=4096", "ssh -p 22 h", "docker run -p 80:80 x", "mkdir -p a/b",
+]) same(x, "不误遮: " + x);
+// 上下文只管同一条命令: 分号后的 -P / -w 属于别的命令
+same("zip a.zip f; tar -P -xf x", "zip 之后 `;` 另起的命令不受影响");
+
 // ── 路由: data 与 html 两路 ──
 const rec = {
   kind: "turn", id: "t", createdAt: 1, updatedAt: 2, closed: true, target: "u", items: [

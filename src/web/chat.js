@@ -909,7 +909,7 @@
   var TG_CACHE_KEY = 'corps.role.listTreeCache.v1', TG_CACHE_MAX = 8;
   var TG_DETAIL_KEY = 'corps.role.listTreeDetail.v1', TG_DETAIL_MAX = 600, TG_LIVE_FRESH_MS = 120000;
   var TG_ENRICH_N = 30, TG_TREE_STEP = 60, TG_PAGE_MAX = 200;   // 分页拉取: 已加载的根数可远超 200, 但服务端单页封顶 200 (TREE_LIMIT_MAX), 刷新要按页回放 (tgFetchTree)
-  var TG = { data: null, total: 0, live: false, at: 0, tryAt: 0, win: null, since: undefined, busy: false, moreBusy: false, fold: {},
+  var TG = { data: null, total: 0, live: false, at: 0, tryAt: 0, win: null, since: undefined, busy: false, moreBusy: false, moreAt: 0, seq: 0, fold: {},
     bucket: '', treeLimit: TG_TREE_STEP, lazy: false, detailBusy: {}, rows: {}, cards: {},
     cache: (function () { try { var o = JSON.parse(localStorage.getItem(TG_CACHE_KEY) || '{}'); return o && o.v === 1 && o.buckets && typeof o.buckets === 'object' ? o : { v: 1, buckets: {} }; } catch (e) { return { v: 1, buckets: {} }; } })(),
     detail: (function () { try { var o = JSON.parse(localStorage.getItem(TG_DETAIL_KEY) || '{}'); return o && o.v === 1 && o.map && typeof o.map === 'object' ? o : { v: 1, map: {} }; } catch (e) { return { v: 1, map: {} }; } })() };
@@ -1004,35 +1004,38 @@
     tgHydrate(bucket, since);
     var last = Math.max(TG.at || 0, TG.tryAt || 0);
     if (TG.busy || Date.now() - last < (TG.live ? TG_LIVE_MS : TG_MS)) return;
+    // 「加载更多」在途时不发刷新: 它按旧长度重取, 落地会把刚追加的页顶掉 (缩回); 在途超过 30s 视为挂死, 放行 (落地时按序号丢弃)。
+    if (TG.moreBusy && Date.now() - TG.moreAt < 30000) return;
     TG.busy = true; TG.tryAt = Date.now();
     var limit = TG.treeLimit;
+    var seq = ++TG.seq;   // 刷新 / 加载更多共用一把请求序号: 发起时取号, 落地前比对, 过期的丢弃 —— 两个方向的互相覆盖都堵住
     // 刷新按「已加载的根数」逐页回放 (offset 0 / 200 / …) 拼回同样长, 不让已翻开的页在轮询后缩回一页; 更早的根由 loadMoreTree 按 offset 追加。
     tgFetchTree(since, limit).then(function (r) {
       TG.busy = false;
       if (TG.bucket !== bucket) return;   // 回包时已切范围: 丢弃旧范围结果
+      if (seq !== TG.seq) return;   // 期间有更新的请求发起 (加载更多 / 更新一轮刷新): 这份是旧长度的树, 不能覆盖它
       if (!r || !r.ok || !r.tree) return;
       TG.data = r.tree; TG.total = TG.data.total || 0;
       TG.lazy = typeof r.enriched === 'number';   // 老 daemon 不认 enrich / keys, 回的是全量补好的树, 不走按需补
       TG.live = tgHasLive(TG.data.roots);
-      TG.at = Date.now(); TG.moreBusy = false;
+      TG.at = Date.now();
       tgRecordTreeDetails(TG.data);
       tgApplyDetail(TG.data);
       TG.cache.buckets[bucket] = { at: TG.at, treeLimit: limit, lazy: TG.lazy, tree: TG.data };
       tgSaveCache();
       renderList();
-    }).catch(function () {
-      TG.busy = false;
-      if (TG.moreBusy) { TG.moreBusy = false; renderList(); }
-    });
+    }).catch(function () { TG.busy = false; });
   };
   // 加载更多: 按 offset 拉下一页 (每次 TG_TREE_STEP 棵), 追加到已加载的 roots 后面; 老 daemon 不认 treeOffset 会回第一页, 检测到重复就整页替换兜底。
   var loadMoreTree = function () {
     if (TG.moreBusy || TG.busy || !TG.data || !TG.data.roots) return;
     if (TG.data.roots.length >= TG.total) return;
     var bucket = TG.bucket, base = TG.data, off = base.roots.length;
-    TG.moreBusy = true; TG.tryAt = Date.now();
+    TG.moreBusy = true; TG.moreAt = Date.now(); TG.tryAt = Date.now();
+    var seq = ++TG.seq;   // 同 loadSideTree: 落地前比对, 过期 (期间有别的刷新落地过) 就丢弃, 免得用旧 base 把新结果顶掉
     api('api/duties', { since: tgSince(), tree: '1', limit: 1, enrich: TG_ENRICH_N, treeLimit: TG_TREE_STEP, treeOffset: off }).then(function (r) {
       if (TG.bucket !== bucket) return;
+      if (seq !== TG.seq) { TG.moreBusy = false; renderList(); return; }
       if (!r || !r.ok || !r.tree) { TG.moreBusy = false; renderList(); return; }
       var got = r.tree.roots || [];
       var have = {};
