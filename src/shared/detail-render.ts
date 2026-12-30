@@ -227,7 +227,8 @@ export const SHARED_CSS = `
     letter-spacing:.3px;vertical-align:1px}
   /* rolepage: 注入原文的折叠块 —— 默认只露「注入原文」, 点开才是逐字的那段。 */
   .rv-rawbtn{margin-left:auto;border:1px solid var(--line);background:transparent;border-radius:6px;padding:0 5px;font-size:10.5px;line-height:16px;color:var(--faint);cursor:pointer;font-family:ui-monospace,Menlo,monospace}
-  .rv-rawbtn:hover,.rv-rawbtn.on{color:var(--accent);border-color:var(--accent)}
+  .rv-rawbtn.on{color:var(--accent);border-color:var(--accent)}
+  @media (hover:hover){.rv-rawbtn:hover{color:var(--accent);border-color:var(--accent)}}
   .rv-rawpre{display:none;margin:0;padding:6px 8px;max-height:320px;overflow:auto;background:var(--card);border:1px dashed var(--line);border-radius:6px;color:var(--mute);font-size:11.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
   .rv-msg.raw>.rv-bub{display:none}
   .rv-msg.raw>.rv-rawpre{display:block}
@@ -483,12 +484,19 @@ const TURN_CSS = `
   .steps-head{display:flex;align-items:baseline;gap:8px;width:100%;padding:2px 6px;
     border:0;background:none;cursor:pointer;text-align:left;font-size:11.5px;color:#626c7b;
     font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-  .steps-head:hover{color:#57606a}
+  @media (hover:hover){.steps-head:hover{color:#57606a}}
   .steps-head::after{content:"›";margin-left:auto;font-size:14px;color:#b1bac4;
     transform:rotate(90deg);transition:transform .12s}
   .steps.folded{padding-bottom:4px}
   .steps.folded>.bubbles{display:none}
   .steps.folded>.steps-head::after{transform:none}
+  /* 触屏热区 (M-06): 过程框头 / 工具调用行直接加到 40px 高; 小钮 (注入原文 / handoff 三角) 用 ::after 把热区向外撑, 版面不动 */
+  @media (max-width:760px), (max-height:500px) and (pointer:coarse){
+    .steps-head{min-height:40px;align-items:center}
+    .bubble .tool-call>summary{min-height:40px;align-items:center}
+    .rv-rawbtn,.handoff .ho-chev{position:relative}
+    .rv-rawbtn::after,.handoff .ho-chev::after{content:"";position:absolute;inset:-12px -8px}
+  }
   .bubble.approval{background:transparent;border:0;border-radius:0}
   .bubble.approval .bubble-head{padding:3px 6px}
   .bubble-head{display:flex;align-items:center;gap:8px;padding:10px 14px;
@@ -536,7 +544,7 @@ const TURN_CSS = `
   .md-body .tbl-w table,.rv-bub .rv-tx .tbl-w table{display:table;margin:0;max-width:none;overflow:visible;min-width:100%}
   .md-body .tbl-w :is(th,td),.rv-bub .rv-tx .tbl-w :is(th,td){overflow-wrap:normal;word-break:normal;min-width:3.5em;vertical-align:top}
   .md-body a{color:#0969da;text-decoration:none}
-  .md-body a:hover{text-decoration:underline}
+  @media (hover:hover){.md-body a:hover{text-decoration:underline}}
   .bubble details{border-top:1px solid #eaeef2}
   .bubble details summary{background:#f6f8fa;border-bottom:0}
   .typing{color:#626c7b;font-style:italic;font-size:12.5px;padding:0 2px}
@@ -565,7 +573,7 @@ const TURN_CSS = `
     text-transform:none;letter-spacing:0}
   .bubble .tool-call>summary::-webkit-details-marker{display:none}
   .bubble .tool-call>summary::before{content:none}
-  .bubble .tool-call>summary:hover{background:#f0f3f6}
+  @media (hover:hover){.bubble .tool-call>summary:hover{background:#f0f3f6}}
   .tool-dot{color:#1a7f37;font-size:11px;align-self:center;flex:none}
   .tool-call[open]>summary .tool-dot{color:#0969da}
   .tool-name{font-weight:600;flex:none;
@@ -604,7 +612,7 @@ const TURN_CSS = `
   .handoff .ho-first{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:#626c7b}
   .handoff .ho-chev{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;
     border-radius:4px;color:#626c7b;cursor:pointer;transition:transform .12s}
-  .handoff .ho-chev:hover{color:#1f2328;background:#0000000d}
+  @media (hover:hover){.handoff .ho-chev:hover{color:#1f2328;background:#0000000d}}
   .handoff .ho-chev svg{width:10px;height:10px}
   .handoff[open] .ho-chev{transform:rotate(90deg)}
   /* 展开 = 交过去的那段原文 (chat_ask 的 text), 按 markdown 分行。 */
