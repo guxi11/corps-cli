@@ -1054,7 +1054,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-msg.wb.me .rv-avc { left: auto; right: 0 }
 .rv-msg.wb .rv-body { position: relative; width: fit-content; display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: min(calc(100% - 38px), 760px) }
 .rv-msg.wb.me .rv-body { margin-left: auto; align-items: flex-end }
-.rv-msg.wb.hand .rv-body { width: auto; max-width: min(calc(100% - 38px), 720px) }
 
 /* 头行: 名字 · 时间 · 至多 1 个状态。去向只在有歧义时才有 (.rv-to)。 */
 .rv-msg.wb .rv-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; max-width: 100%; min-height: 28px; box-sizing: border-box; padding-left: 38px; font-size: var(--fs-meta); line-height: 20px; color: var(--mute) }
@@ -1124,28 +1123,24 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-msg.wb.st-need .rv-bub { background: var(--st-wait-bg); box-shadow: inset 3px 0 0 var(--st-wait) }
 .rv-msg.wb.st-err .rv-bub { background: var(--st-bad-bg); box-shadow: inset 3px 0 0 var(--st-bad) }
 
-/* 交代卡: 顶部状态栏 (绿; 取消 = 灰) · 正文 · 底部产物 (commit / ARTIFACT) */
-.rv-msg.wb .rv-card { width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: 0 1px 2px rgba(15, 23, 42, .04) }
-.rv-msg.wb .rv-card.ok { border-color: var(--line) }
-/* 交代卡头: 与卡片正文同一底色 (白, 上下一致) + 底部分隔线; 状态词做成深底白字小圆角 chip, 事由墨色, 用时淡灰。 */
-.rv-hbar { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-width: 0; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: var(--fs-sub); line-height: 1.5; text-align: left; cursor: pointer; transition: background .12s }
-.rv-card.off .rv-hbar { background: var(--card); color: var(--ink) }
-.rv-hbar:hover { background: var(--card); filter: none }
-.rv-card.off .rv-hbar:hover { background: var(--card); filter: none }
+/* 交代消息: 用普通 .rv-bub 气泡 (底色 / 圆角 / 内边距 / 左右对齐都随普通消息); 顶部状态词 + 被引用的派活行 (quote chip 样式) + 用时, 无卡片边框与分隔线。 */
+.rv-hbar { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-width: 0; margin: 0 0 6px; padding: 0; border: 0; background: none; color: var(--ink); font-size: var(--fs-sub); line-height: 1.5; text-align: left; cursor: pointer }
 .rv-hbar:hover .rv-ht { color: var(--accent) }
+.rv-hbar:hover .rv-hh { background: #00000012 }
 .rv-hbar .du-wd { gap: 3px; padding: 1px 8px 1px 6px; border-radius: 999px; background: var(--ink); box-shadow: none; color: #fff; font-size: 11px; line-height: 17px; white-space: nowrap }
 .rv-hbar .du-wd.st-ok { background: var(--st-ok); color: #fff }
 .rv-hbar .du-wd.st-off, .rv-hbar .du-wd.st-passed { background: var(--st-off); color: #fff }
 .rv-hbar .du-wd .du-w { font-weight: 600 }
 .rv-hbar b { flex: none; font-weight: 600 }
-.rv-hbar .rv-hh { flex: 1 1 auto; display: flex; align-items: baseline; min-width: 0 }
-.rv-hbar .rv-ht { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 500 }
-.rv-hbar .rv-hw { flex: none; color: var(--mute); white-space: nowrap }
-.rv-hbar .rv-hp { flex: none; color: var(--faint) }
+.rv-hbar .rv-hh { flex: 0 1 auto; display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 2px 8px; border-radius: 5px; background: #0000000a; border-left: 2px solid var(--line) }
+.rv-hbar .rv-hh::before { content: '↩'; flex: none; color: var(--faint); font-size: 11px }
+.rv-hbar .rv-ht { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute); font-size: var(--fs-meta); font-weight: 400 }
+.rv-hbar .rv-hw { flex: none; color: var(--mute); white-space: nowrap; font-size: var(--fs-meta) }
+.rv-hbar .rv-hp { flex: none; color: var(--faint); font-size: var(--fs-meta) }
 .rv-hbar .rv-hm { flex: none; font-size: 11px; color: var(--faint) }
 .rv-hbar .rv-hd2 { flex: none; margin-left: auto; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums }
-.rv-cb { padding: 11px 14px 13px; background: var(--card) }
-.rv-arts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line) }
+.rv-cb { padding: 0; background: none }
+.rv-arts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px }
 .rv-art { display: inline-flex; align-items: baseline; gap: 5px; max-width: 100%; box-sizing: border-box; padding: 0 8px 0 7px; border-radius: var(--r-chip); background: color-mix(in srgb, var(--ink) 4.5%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); font: 11px/19px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 /* 标签 (commit / 产物) 退成无衬线小字淡色, 让 sha 本身是主角 */
 .rv-art::before { color: var(--faint); font: 500 10px/19px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: .02em; opacity: .85 }
@@ -1197,10 +1192,9 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   .rv-msg.wb .av-x { width: 24px; height: 24px; font-size: 13px }
   .rv-msg.wb .rv-hd { min-height: 24px; padding-left: 32px }
   .rv-msg.wb.me .rv-hd { padding-left: 0; padding-right: 32px }
-  .rv-msg.wb .rv-body, .rv-msg.wb.hand .rv-body { max-width: calc(100% - 32px) }
-  .rv-hbar { flex-wrap: wrap; row-gap: 2px }
-  .rv-hbar .rv-hh { flex-wrap: wrap }
-  .rv-hbar .rv-ht { flex-basis: 100%; order: 3; white-space: normal }
+  .rv-msg.wb .rv-body { max-width: calc(100% - 32px) }
+  .rv-hbar { flex-wrap: wrap; row-gap: 4px }
+  .rv-hbar .rv-hh { flex: 1 0 100%; order: 3 }
 }
 
 /* ══ 工作台 P2: 导航 / 列表 / detail 头 / 空态 (docs/design/chat-workbench-redesign.md §4.1 · §4.2) ═══════ */
@@ -1730,9 +1724,7 @@ button.du-pill { cursor: pointer }
   .wc-dest { max-width: 9em }
   .wc-dsel { min-height: 28px; font-size: 13px }
 
-  /* 已交代 / 已回复 卡头: 状态词 + 用时一行, 「谁：事由」独占下一整行 (之前事由被挤进 rv-hh 的窄栏, 「z：」与标题各占一行) */
-  .rv-hbar .rv-hh { flex: 1 0 100%; order: 3; display: block; min-width: 0 }
-  .rv-hbar .rv-hh > * { display: inline }
+  /* 已交代 / 已回复 卡头: 状态词 + 用时一行, 引用 chip 独占下一整行 (标题在 chip 内折行) */
   .rv-hbar .rv-ht { white-space: normal; overflow: visible; overflow-wrap: anywhere }
 
   /* 输入区上方的「正在: 工具 …」条: flex 里每段文字各算一格, 窄了就拆成「正在:」「Bash」「· 已」各占一行 —— 整条不换行, 目标 code 吃省略号, 条本身是点开步骤的热区 (≥40px) */
