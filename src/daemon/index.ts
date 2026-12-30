@@ -112,7 +112,7 @@ import { createOverdueScan } from "./room-overdue.js";
 import { createMonitorFallback } from "./monitor-fallback.js";
 import { createOneShotPerceiver, runOneShot } from "./perceive-oneshot.js";
 import { MONITOR_FALLBACK_DEFAULTS, SYS_MONITOR_RECHECK } from "../shared/monitor-fallback.js";
-import { judgePerceiveMode } from "../shared/perceive-oneshot.js";
+import { isolationActive, judgePerceiveMode, SETTINGS_HINT } from "../shared/perceive-oneshot.js";
 import { servedListOf } from "./mcp-http.js";
 import { createStaleGc, staleGcAutoDue } from "./room-stale-gc.js";
 import { ballElsewhere, buildClosedDone, buildDescendantActivity, overdueStateOf } from "../shared/room-overdue.js";
@@ -3740,6 +3740,7 @@ const main = async (): Promise<void> => {
     monitorPerceive = createOneShotPerceiver({
       log: roomLog,
       slot: perceiveLimiter.run,
+      settingsHint: () => (isolationActive(resolveCliBackend(cfg.wrc).name, cfg.wrc.channel.monitor.isolateSettings) ? SETTINGS_HINT : ""),
       stateOf: roomState,
       factsOf: (s, row) => {
         const mc = cfg.wrc.channel.monitor;
@@ -3766,7 +3767,7 @@ const main = async (): Promise<void> => {
         // claude 家族不挂 MCP (用户自己的 MCP 冷启动拖慢判决; 判决本来就不给工具)。
         // isolateSettings: 只有 claude 实测过 --setting-sources (2.1.347); 其余后端的旗标 / 鉴权落点未验, 不加。
         const args = [...backend.oneShotArgs(prompt, spec), ...(isClaudeFamily(backend.name) ? ["--strict-mcp-config"] : []),
-          ...(backend.name === "claude" && cfg.wrc.channel.monitor.isolateSettings ? ["--setting-sources", "project"] : [])];
+          ...(isolationActive(backend.name, cfg.wrc.channel.monitor.isolateSettings) ? ["--setting-sources", "project"] : [])];
         return runOneShot(backend.bin, args, join(expandHome(cfg.daemon.stateDir), "perceive-cwd"), cfg.wrc.channel.monitor.timeoutSec * 1000);
       },
       activate: (room, re, refs, why) => {
