@@ -74,7 +74,7 @@ type Who = { kind: "human"; id: string /*userid*/ }
   closes?: string[];                    // 本行实际关掉的 duty (msgId@holder), append 时算定 —— 完成的唯一事实
   wake: string[];                       // 本行实际唤醒的 wizard uid (预算降级的不在内)
   interrupt?: boolean;                  // 带 interrupt 投递 (先 Esc 打断再投; 限权见 §3b)
-  for?: string; after?: string[]; planId?: string;
+  for?: string; after?: string[]; self?: boolean; /* 自派步骤 (plan_create steps) */ planId?: string; /* 已不再写入, 旧行只读 */
   files?: { path: string; kind: "image"|"file"|"voice"|"video"; name: string }[];
   origin: "inbound"|"tool"|"daemon"|"migrate";
   ext?: string;                         // 企微 msgid (入站去重 / 占位气泡挂点)
@@ -93,10 +93,10 @@ type Who = { kind: "human"; id: string /*userid*/ }
 
 **duty 不落第二份数据**, fold 时派生:
 - 开: ask / task 行对每个 `to` 各开一条; 绑定 room 里**没点名的人话**开一条给 host; 人话 `.name` 点名开给被点名者; join-req 开给 **host (读时求值)**。
-- 关: holder 写 `reply` 且 status ∈ {done, passed, canceled}, 写进该行 `closes`。need / progress / error 不关。**子件未关时不能 done**: 该 duty 的 `for` 血缘下 (跨 room, 口径同 `buildOpenChildren` / 逾期扫描: 未关的 wizard duty, 处理人仍是成员且名册上认得 —— 孤儿 / 已离开不拦) 还有未关子件时, wizard 写 `done` 回 409「子件未关: <列表> —— 等子件交代 (progress) 或显式 canceled」; `canceled` / `passed` 放行并在回包 `note` 提示子件仍开着; 人 / daemon 不受此限。
+- 关: holder 写 `reply` 且 status ∈ {done, passed, canceled}, 写进该行 `closes`。need / progress / error 不关。**子件未关时不能 done**: 该 duty 的 `for` 血缘下 (跨 room, 口径同 `buildOpenChildren` / 逾期扫描: 未关的成员 duty, 处理人仍是成员且名册上认得 —— 孤儿 / 已离开不拦) 还有未关子件时, 成员写 `done` 回 409「子件未关: <列表> —— 等子件交代 (progress) 或显式 canceled」; `canceled` / `passed` 放行并在回包 `note` 提示子件仍开着; 人 / daemon 不受此限。
 - **status 写入权** (append 时判, 不过即 403, 绝不**静默**降级成不带 status 的行 —— 唯一的显式例外见下「别人回给我的 need」):
   - done / passed / canceled / need / progress: 只有该 duty 的处理人 (holder, 含 move 之后的新 holder) 能写; re 是数组时**逐条**判, 任一条不是自己的整行 403, 并**逐条写明原因** (`explainNotMine`: 还开着 → 处理人是 .X; 已关 → 已由 .X 于 hh:mm done/passed/canceled 关账; 是 chat_say / trigger / reply / 人话行 → 它们不开账、没有处理人), 末尾给改法 (去掉 status 就是普通线程回复)。
-  - **别人回给我的 need** (`needAddressedTo`: 别的 wizard 的 `need` reply, `re` 着一条**我**提的账 / 点名了我): need 只在**人**名下开账 (§ need), wizard 提问者名下没有 duty, 所以我用 status 回它没有账可写。这一种不报 403: 该 `re` 按「普通线程回复」处理 (照常唤醒被回的那一位), 回包 `note` 明说「**未关账**」(若整行没有别的我持有的 duty, 我写的 status 也一并忽略; 有则那条账照常按 status 关); 原 duty 仍由对方交代。其余 403 一律不变。
+  - **别人回给我的 need** (`needAddressedTo`: 别的成员的 `need` reply, `re` 着一条**我**提的账 / 点名了我): need 只在**人**名下开账 (§ need), 成员提问者名下没有 duty, 所以我用 status 回它没有账可写。这一种不报 403: 该 `re` 按「普通线程回复」处理 (照常唤醒被回的那一位), 回包 `note` 明说「**未关账**」(若整行没有别的我持有的 duty, 我写的 status 也一并忽略; 有则那条账照常按 status 关); 原 duty 仍由对方交代。其余 403 一律不变。
   - 人可对任何 duty 写任何非 error 的 status (超集)。host 没有这项特权。
   - error: 只有 daemon 能写 (CLI 报错)。
   - 不带 status 时: 调用方是 holder → 缺省 `text ? "done" : "passed"`; 不是 holder → 普通线程回复 (行里无 status, closes 为空)。这是唯一允许无 status 的 reply, 且由「没给 status」显式触发, 不是降级。
@@ -104,7 +104,7 @@ type Who = { kind: "human"; id: string /*userid*/ }
 - after: 前置 duty 全部 done 之前不唤醒 holder。
 
 **人也有 duty** (`Duty.kind` 多一个 `"need"`; 人名下的 duty 槽位是 `human:<userid>`, 读侧 `dutiesHeldBy` / `dutyFacts` 与成员同口径):
-- 开: (a) 成员对 asker 是人的 duty 写 `reply status:"need"` —— judge 把这些人补进该行的 `to`, fold 据此在每个人名下开一条 `need` (asker = 这个成员, msg = 这条 reply 的 id); 但 `to` 里**显式点名了 wizard** (在等同伴 / 子件) 时不再自动补人提问者、不在人名下开 need 账, 回包 note 提示等同伴 / 子件走 `progress` (不关账、不叫醒提问方); (b) `chat_ask` 的 `to` 可点名本 room 的人成员 (`human:<userid>`), 人名下开 ask / task (`to` 里至少一个成员或人)。
+- 开: (a) 成员对 asker 是人的 duty 写 `reply status:"need"` —— judge 把这些人补进该行的 `to`, fold 据此在每个人名下开一条 `need` (asker = 这个成员, msg = 这条 reply 的 id); 但 `to` 里**显式点名了成员** (在等同伴 / 子件) 时不再自动补人提问者、不在人名下开 need 账, 回包 note 提示等同伴 / 子件走 `progress` (不关账、不叫醒提问方); (b) `chat_ask` 的 `to` 可点名本 room 的人成员 (`human:<userid>`), 人名下开 ask / task (`to` 里至少一个成员或人)。
 - 关: 人在本 room 的**下一句话**关掉它名下未关的 duty, 状态记 done (写进该行 `closes`)。这句带 `re` (企微引用, daemon 把引用正文对回账本里最近一条互相包含的行: `quotedRowIds`) 且命中其中几条 → 只关那几条; 没引用 / 引用没命中它名下的账 → 全关。人写 `chat_reply` 照旧 (超集)。**提问的成员** 对自己开出的人名下 duty 可显式写 `canceled` / `passed` (不再需要了; done 仍只有人), 且不受「提问者补充先读」覆盖检查。
 - 唤醒: 人话关了谁的账, 谁 (提问者, 仍在 room 的成员) 由 judge 补进这行的 `to` —— 与点名同义: 唤醒它、给它开 `human` duty、且这句不再当「没点名的人话」落给 host (所以非 host 的提问者被叫醒, host 不被连带吵醒)。**人话引用 (回复) 了本 room 里某个成员的一行** (帖子 / 交代 / 回话, `quotedRowIds` 对回的那条) 同样把它的作者补进 `to`: 回复谁就投给谁, 不再交给 perceptron / host 猜; 引用的不是成员发言 (monitor 判决、daemon 系统行) 时照旧。
 - 人叫不醒、也不被 pane 投递 (唤醒泵、Stop hook / 欠账提醒、`reportGone` 都只认成员 holder)。人名下的 duty 不受成员表限制: 频道帖子 room 里人话按 author 落行, 人不进成员表, 逾期与 stale GC 照常按人持有算 (holder.kind === "human" 跳过成员检查)。
@@ -120,7 +120,7 @@ chat_say ({ room?: string|string[], text?, to?: string[], file?, re? })
             // 发言; to 只唤醒不开 duty; room 给一组 = 发进多个 room、不唤醒任何 wizard (原 notify);
             // file = 文件行 (类型按扩展名定, text 作说明; 原 send_file), re 只配 file、只挂线程, 不关 duty
 chat_ask ({ room?, to: string|string[], text, after?: string[], for?: string, amend?: string })
-            // 每个 to 开一条 duty (kind / planId / task 已删)
+            // 每个 to 开一条 duty (kind / planId / task 已删; 计划 = `plan_create({steps})` 开的一组自派 duty, 见 [plan-as-duty](../plan-as-duty.md))
 chat_reply({ re: string|string[], text?, status?: "done"|"need"|"progress"|"passed"|"canceled" })
             // 唯一完成信号; room 由 re 定; 写入权见 §2: 只有 holder (和人), 别人给 status → 403
 ```

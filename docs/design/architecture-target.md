@@ -222,7 +222,7 @@ export interface SessionObserver {
 |------|------|
 | 终端复用器接口 (`Multiplexer` / `PaneHost`) | 只有 tmux 一个实现, 屏幕解析 (输入框 / 弹窗 / spinner) 与 TUI 版面强耦合, 抽出来的接口只会是 tmux 命令的同义改名。`pane-io.ts` 是普通模块, 真要换宿主时换这个模块。 |
 | 注入策略接口 (tmux 贴 vs headless `-p`) | 两条路是「有 TTY / 没 TTY」的退化关系而非并列实现, 一个 `if (!pane)` 足够。 |
-| 存储接口 / 仓储层 | `MirrorStore` 已是 json-map; 计划、账本各有自己更严的写法, 不统一。 |
+| 存储接口 / 仓储层 | `MirrorStore` 已是 json-map; 账本有自己更严的写法 (fsync 追加), 不统一; 原先的 plan 日志已并入账本 (计划 = 自派 duty)。 |
 | DI 容器 / 插件动态加载 / 插件清单 | 后端与 observer 都是编译期已知的少数几个, 装配就是门面里的十几行。 |
 | 事件总线 (主题 / 通配 / 异步) | 一个类型化事件 + 一个有序数组。总线会把「顺序是契约」变成隐式。 |
 | 把 `onItem` 重写成形式化状态机 (xstate 之类) | 软收口 / 子 agent / goal 的规则是现场修出来的, 重写等于重踩; 先搬家划清状态归属, 状态机化留到有第二个呈现器时再议。 |

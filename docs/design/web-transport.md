@@ -17,17 +17,17 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 - **web 写入 = 一条人话行**, 走与 IM 入站同一扇门: `hub.append(room, {author:{kind:"human",id}, kind:"say", text, origin:"inbound", via:"web", ext:<客户端 nonce>, re?})`。
   - 新增 MsgRow 可选字段 **`via?: "web"`** (不新增 MsgOrigin): 所有把 `origin === "inbound"` 当「人话」的读侧 (wake / duty / humanWakeTail / openingOf / perceptron / stats …, 共 ~18 处) 原样成立, 无需逐处补。
   - 镜像规则 `mirrors()` 改为: `origin ∉ {inbound, migrate}` **或 `via === "web"`** (其余条件不变)。即 web 发进绑定 IM room 的话由 bot 代发到该 IM; IM 来的人话照旧不回发。
-  - 镜像正文头: `[web] <显示名>：<正文>` (`webSayHead`, `shared/brand-ids.ts`; 显示名 = `/me` 设的用户名表, 没有就用 id)。**记号在前、名字永远不在行首** —— 否则名字 `🫡 corps-4：` 会拼出 session-label 的 `SIGIL name：` 回复头, 被认成 wizard 的气泡 (引用路由 / 署名反解); 同时 `normUserName` 拒掉 SIGIL emoji / 半全角冒号 / 系统作者名 (`corps` 等)。不加 emoji。不开占位气泡。
+  - 镜像正文头: `[web] <显示名>：<正文>` (`webSayHead`, `shared/brand-ids.ts`; 显示名 = `/me` 设的用户名表, 没有就用 id)。**记号在前、名字永远不在行首** —— 否则名字 `🫡 corps-4：` 会拼出 session-label 的 `SIGIL name：` 回复头, 被认成成员的气泡 (引用路由 / 署名反解); 同时 `normUserName` 拒掉 SIGIL emoji / 半全角冒号 / 系统作者名 (`corps` 等)。不加 emoji。不开占位气泡。
   - 去重: 客户端每条带 `nonce` (uuid) 落 `ext`; judge 对 inbound 的 ext 去重已存在 (同 room 内同 ext 返回 duplicate)。
-- **wizard 的回复**不需要任何新逻辑: 绑定 room 照常镜像进 IM, web 靠轮询账本看到 (现有 4s tick; 发话成功后立即刷新一次)。
+- **成员的回复**不需要任何新逻辑: 绑定 room 照常镜像进 IM, web 靠轮询账本看到 (现有 4s tick; 发话成功后立即刷新一次)。
 
-## 2. web 1:1 room (与任一 wizard 对话)
+## 2. web 1:1 room (与任一成员对话)
 
-- id: **`web:<enc(human)>|<wizardUid>`**。`enc` = `me-room.ts` 的 `meUser` (无损可逆; 把它挪进 shared 供两处共用)。用 wizard 的实例 uid, 改名不换房。
+- id: **`web:<enc(human)>|<wizardUid>`**。`enc` = `me-room.ts` 的 `meUser` (无损可逆; 把它挪进 shared 供两处共用)。用成员的实例 uid, 改名不换房。
 - kind: `direct` (KIND_SPECS 现成: bound、无点名人话交 host)。`kindOfId` 认 `web:` → `direct`; **`transportOfRoomId` 认 `web:` → `"web"`** (否则现在会落到 wecom 兜底 —— 这是本次最危险的一处, 测试钉死)。
-- 开房 / 复用: `POST /api/web/open {to}` → daemon 以 DAEMON 身份 open (title `web · <人名> ↔ .<wizard>`) 并让 wizard、人入座 (幂等; 已有就直接返回 id)。wizard 是唯一 wizard 成员 = host。
-- 它是账本里的一等 room: duty / 关账 / overdue / stale-gc / rolepage / 搜索照常; wizard 用 `chat_reply` / `chat_say` 答, 行 `mirrors()` 为真 → `registry.send` → web 适配器 (no-op ok)。
-- 审批卡仍落该 wizard 的 home IM (本期不在 web 上点卡)。
+- 开房 / 复用: `POST /api/web/open {to}` → daemon 以 DAEMON 身份 open (title `web · <人名> ↔ .<wizard>`) 并让成员、人入座 (幂等; 已有就直接返回 id)。该成员是房里除人以外唯一的成员 = host。
+- 它是账本里的一等 room: duty / 关账 / overdue / stale-gc / rolepage / 搜索照常; 成员用 `chat_reply` / `chat_say` 答, 行 `mirrors()` 为真 → `registry.send` → web 适配器 (no-op ok)。
+- 审批卡仍落该成员的 home IM (本期不在 web 上点卡)。
 
 ## 3. web transport 适配器 (`daemon/transport/web/`)
 
@@ -67,7 +67,7 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 2. 签发人本人 principal 仍在其实例 allowFrom (或 `all`) —— 不在了: 403 **并作废他的全部会话**;
 3. 目标 room:
    - **绑定 IM room**: (a) `authPrincipals` 口径任一命中该 room 所属实例的 allowFrom (room principal / 话题容器 / 本人), **且** (b) 此人以人作者身份在该 room 账本里出现过 (**只认他在 IM 里亲口说的 `origin:"inbound"` 且非 `via:"web"` 的行; 「是成员」不算** —— host 能 `room({room, with})` 拉任意 human 入座), 或该 room 就是他自己的单聊 (`user:<id>` / 命名空间等价)。(b) 防止代发进他不在的群; 人在不同传输上 id 不同, (b) 也天然把他限制在自己那个传输。
-   - **web 1:1 room**: room id 里的 `enc(human)` 必须等于本人 (别人的 1:1 不可写); 对方 wizard uid 必须在名册上。
+   - **web 1:1 room**: room id 里的 `enc(human)` 必须等于本人 (别人的 1:1 不可写); 对方成员 uid 必须在名册上。
    - **dm / adhoc / me / container**: 本期一律 403。
 4. 正文 1..8000 字; 每会话每分钟 ≤ `perMinute` (缺省 20) 条。
 
@@ -151,7 +151,7 @@ bot 发给**某个人本人单聊**的消息, 尾部 `/role` chatlink 自带一�
 - 启动时 `GET /api/web/me`。fragment `#c=…` 存在 → 先 `history.replaceState` 抹掉 fragment (无论成功与否), 再 `POST /api/web/login`; **已登录时不自动兑换** (带码链接可能是别人发来的 = 登录 CSRF): 弹框写明会替换当前身份, 点「确认登录」才兑换 (服务端不预览码属于谁, 所以框里只写得出当前身份)。
 - 无会话: 顶栏一个「输入凭据」入口 (弹框: 输入短码, 提示「在 IM 单聊里发 /chat 获取」)。404 (svr 连不上 daemon) → 不显示入口, room 视图底部一行只读说明。
 - 有会话: 顶栏显示「以 <名字> 身份 · 退出」; room 视图 (当前 room ∈ `rooms` 或是本人的 `web:` room) 底部出现输入框 (Enter 发送 / Shift+Enter 换行, 发送中禁用, 失败原样显示 reason, 成功后立即重拉该 room)。
-- 成员 (wizard) 卡片 / 名片上加「对话」按钮 → `POST /api/web/open` → 跳进返回的 room。
+- 成员卡片 / 名片上加「对话」按钮 → `POST /api/web/open` → 跳进返回的 room。
 - 引用回复: 消息行上「回复」把该行 id 填进 `re` (可选, 不阻塞)。
 - 文案改名: 页面标题 / 顶栏 / 说明里的 rolepage / 角色页 → chat; 链接称呼 → chatlink。
 
@@ -161,11 +161,11 @@ bot 发给**某个人本人单聊**的消息, 尾部 `/role` chatlink 自带一�
 
 | 画面 | 对象 | 规则 |
 |---|---|---|
-| room, 我能直接发话 (`webCan`) | room 本身 | 里面有 ≥2 位 wizard → 输入框同行左侧「对谁说」: 缺省 = host (不选交给 host), 可改选成员 → `say.to`; 没有 host 必须选。monitor 不列 |
-| room, 我不能直接写 (dm / adhoc / 没放行 / 容器…) 但里面有 wizard | 「我和 ta 的 web 对话」 | 不再写「这个 room 不开放 web 发话」; 改成「私聊」: 缺省 host, 可选成员 → `POST /api/web/open {to}` 再 `say` 进那个 web 1:1 (写权 = 它本来就是我的 room); 发完 toast「已发给 X」+「打开」 |
+| room, 我能直接发话 (`webCan`) | room 本身 | 里面有 ≥2 位成员 → 输入框同行左侧「对谁说」: 缺省 = host (不选交给 host), 可改选成员 → `say.to`; 没有 host 必须选。monitor 不列 |
+| room, 我不能直接写 (dm / adhoc / 没放行 / 容器…) 但里面有成员 | 「我和 ta 的 web 对话」 | 不再写「这个 room 不开放 web 发话」; 改成「私聊」: 缺省 host, 可选成员 → `POST /api/web/open {to}` 再 `say` 进那个 web 1:1 (写权 = 它本来就是我的 room); 发完 toast「已发给 X」+「打开」 |
 | 成员的「全部聊天记录」 | 落点行 (chat-workbench §7 P3b) | 默认我和 ta 的 web 1:1, 可切到我有写权且 ta 在座的 room (点名 ta) |
 
-没登录 / 只读部署照旧显示提示; 已登录却没有可说话的对象 (room 里没有 wizard) = 不画输入框、也不写「不开放」。
+没登录 / 只读部署照旧显示提示; 已登录却没有可说话的对象 (room 里没有成员) = 不画输入框、也不写「不开放」。
 
 **返回 / 退出**: 欠 / 被欠 (右栏) 里的链接 (跳到账所在那一行 / 换到对象的视角) 都压返回栈, 顶栏出「‹ 返回」(= 浏览器后退); 选中着 room 时头右侧有「‹ 全部记录」, 一键清掉 room 选中回到视角成员的全部聊天记录。
 

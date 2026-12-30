@@ -172,7 +172,7 @@ flowchart TD
 
 ### 按人降权：`chatPolicy.<群>.principals`
 
-`allowFrom` 内所有人对 wizard 权力相同；审批 `approvers` 只管谁能点卡，不管「谁说的话能触发哪些工具」。按人降权补这一面（`daemon/principal-guard.ts`，与领主手闸同层，⏱窗口 / `allowRules` / `skip_all` 都压不过它）：
+`allowFrom` 内所有人对成员权力相同；审批 `approvers` 只管谁能点卡，不管「谁说的话能触发哪些工具」。按人降权补这一面（`daemon/principal-guard.ts`，与领主手闸同层，⏱窗口 / `allowRules` / `skip_all` 都压不过它）：
 
 ```jsonc
 "chatPolicy": {
@@ -185,11 +185,11 @@ flowchart TD
 
 - **readonly 的人触发的轮**：`Edit` / `Write` / `MultiEdit` / `NotebookEdit` / `Agent` / `Task`、非只读的 Bash（含 REPL 里的写 / 执行）、不认识的第三方工具、`config` 的写入（给了 `value` / `op`）/ `handoff({cwd})` 换目录一律 deny，reason 写明是谁、哪一档、哪个配置键。读代码、只读命令、`WebFetch` / `WebSearch`、corps 协作工具（`chat_*` / `spawn` / `room_read` …）照常。
 - **说话人取法**：mirror 当前轮的发话人（`currentAsker`：入站人话行 / room 唤醒尾巴里最后一条人话的 `user:<id>`），群取他说话的那个群；键写 `zhangsan` 或 `user:zhangsan` 都认，飞书 / Slack 写带命名空间的 id。**认不出说话人（定时任务、同伴 `chat_ask` 唤醒、人在终端前直接敲）= 按该群 `principalTier`，不放宽**。
-- **已知缺口**：readonly 的人经领主 `delegate` 出去的活，接活的 wizard 那一轮没有人话行，认不出说话人，吃的是 `principalTier`。要把这条路也堵上，把该群 `principalTier` 设成 `readonly`、再给能放权的人单独写 `"tier":"full"`。
-- **改档位本身要人点卡**：`principals` / `principalTier` 是放权项（`config` 写入走卡片确认），wizard 不能给自己或别人偷偷升档；readonly 说话人的轮里 `config` 写入本身也被拒。
-- **不是沙箱**：它只拦经审批 hook 的工具调用；`Bash` 里的间接写（脚本调用、解释器）靠上面的「非只读 Bash 一律拒」兜住，但拦不住 wizard 自己的常驻进程。
+- **已知缺口**：readonly 的人经领主 `delegate` 出去的活，接活的成员那一轮没有人话行，认不出说话人，吃的是 `principalTier`。要把这条路也堵上，把该群 `principalTier` 设成 `readonly`、再给能放权的人单独写 `"tier":"full"`。
+- **改档位本身要人点卡**：`principals` / `principalTier` 是放权项（`config` 写入走卡片确认），成员不能给自己或别人偷偷升档；readonly 说话人的轮里 `config` 写入本身也被拒。
+- **不是沙箱**：它只拦经审批 hook 的工具调用；`Bash` 里的间接写（脚本调用、解释器）靠上面的「非只读 Bash 一律拒」兜住，但拦不住成员自己的常驻进程。
 
-**OS 层隔离不在 corps 里做。** 所有 wizard 默认以同一个 unix 用户运行，同一台开发机上互不信任的人之间要真隔离，请用部署手段：每个信任域一个 unix 用户、各自一份 `~/.corps` 与 daemon（`CORPS_HOME` 不同、`daemon.socket` 不同、bot 凭据各自一份），仓库 / 密钥目录用文件系统权限隔开；按人降权只是同一个信任域内「谁说的话能让 wizard 动手」的软闸，不替代这层。
+**OS 层隔离不在 corps 里做。** 所有成员默认以同一个 unix 用户运行，同一台开发机上互不信任的人之间要真隔离，请用部署手段：每个信任域一个 unix 用户、各自一份 `~/.corps` 与 daemon（`CORPS_HOME` 不同、`daemon.socket` 不同、bot 凭据各自一份），仓库 / 密钥目录用文件系统权限隔开；按人降权只是同一个信任域内「谁说的话能让成员动手」的软闸，不替代这层。
 
 ### 子代理 (subagent) 的审批归属
 
