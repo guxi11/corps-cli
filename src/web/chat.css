@@ -1811,6 +1811,21 @@ button.du-pill { cursor: pointer }
 @media (max-width: 760px) {
   .ci.swiped .ci-done-ic::after { content: ""; position: absolute; inset: -8px }
 }
+/* 窄屏对话列表: 头像大一档 (顶层 36→42 / 子行 28→32), padding/pl 回调保持头像中线与树线对齐;
+   置顶图钉常显、可直接点 (不再只靠右滑出渐隐底), 右侧留出图钉位; 已完成勾子仍走右滑。 */
+@media (max-width: 760px) {
+  .rv-list .ci.top { --av: 42px; --avh: 21px; --pl: 7px; padding-left: 7px; padding-right: 48px }
+  .rv-list .ci.top > .av { width: 42px; height: 42px }
+  .rv-list .ci.kid { --av: 32px; --avh: 16px; --pl: 6px }
+  .rv-list .ci.kid > .av.mem { width: 32px; height: 32px; border-radius: 9px; font-size: 18px }
+  .ci > .ci-done { opacity: 1; width: auto; padding-right: 8px; background: none; pointer-events: none }
+  .ci .ci-done-ic { display: none }
+  .ci .ci-pin-ic { position: relative; width: 34px; height: 40px; pointer-events: auto }
+  .ci .ci-pin-ic i { pointer-events: none }
+  .ci.swiped > .ci-done { width: 128px; padding-right: 12px; background: linear-gradient(to right, rgba(244, 244, 244, 0) 0%, rgba(244, 244, 244, .78) 26%, #f4f4f4 50%) }
+  .ci.on.swiped > .ci-done { background: linear-gradient(to right, rgba(231, 244, 236, 0) 0%, rgba(231, 244, 236, .78) 26%, #e7f4ec 50%) }
+  .ci.swiped .ci-done-ic { display: inline-grid; pointer-events: auto }
+}
 
 /* 详情头标题旁的改名提示按钮 (room 视角): 点开一行 hint 告诉人怎么让 host 改名 */
 .chathead .rv-ttl-edit { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin: -3px 0 -3px 4px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--faint); vertical-align: middle; cursor: pointer }

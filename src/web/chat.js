@@ -3407,7 +3407,9 @@
     }) };
   };
   var dutySectionHTML = function () {
-    return dagHTML(D.roomGraph || factGraph(D.duties || []), { id: 'cx-duties', clean: '没有未决事项' });
+    var g = D.roomGraph || factGraph(D.duties || []);
+    if (!g || !g.nodes || !g.nodes.length) return '';   // 没有任何账时不画空分区 (成员段结束即止)
+    return dagHTML(g, { id: 'cx-duties', clean: '没有未决事项' });
   };
   // 点卡 / 「交代」: 消息流滚到那一行并高亮 (jumpRow 同一条路径); 窄屏先收起 sheet。
   // 右栏在 .main 之外: 从这里发起的跳转要显式标成「从 detail 区发起」(S.fromMain), 才会压返回栈、顶栏才有「返回」。
