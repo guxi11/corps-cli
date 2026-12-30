@@ -4,7 +4,9 @@ import type { DetailRecord, DetailStore, TurnItem } from "./detail-store.js";
 // 住在 shared/ 因为 rolepage 的 /api/tool (shared/chat-http.ts) 也要用, shared/ 不能反向依赖 daemon/。
 const KEY_SRC = "password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|authorization|cookie";
 const KEY_RE = new RegExp("(" + KEY_SRC + ")", "i");
-const VALUE_RE = /^(eyJ[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9]{16,}|[A-Fa-f0-9]{32,}|ghp_[A-Za-z0-9]{20,})$/;
+// 已知前缀的凭据 (整串或夹在文本里都认): JWT · sk- · GitHub (ghp/gho/ghu/ghs/ghr · github_pat_) · Slack xox* · AWS 访问键 AKIA/ASIA。
+const TOKEN_SRC = "eyJ[A-Za-z0-9_-]{10,}(?:\\.[A-Za-z0-9_-]+){0,2}|sk-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}";
+const VALUE_RE = new RegExp("^(?:" + TOKEN_SRC + "|[A-Fa-f0-9]{32,})$");
 
 const redactString = (s: string): string => (VALUE_RE.test(s) ? "***" : s);
 
@@ -31,11 +33,25 @@ export const redact: (input: unknown) => unknown = redactWith(redactString);
 // 自由文本 (命令行 / env 输出 / 工具结果) 里的凭据: `KEY=value` / `KEY: value` / `Authorization: Bearer x`, 以及夹在文本里的裸 token。
 const ASSIGN_RE = new RegExp("(\\b[\\w.-]*(?:" + KEY_SRC + ")[\\w.-]*[\"']?\\s*[=:]\\s*)(?:(?:Bearer|Basic|Token)\\s+)?(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|]+)", "gi");
 const BEARER_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/g;
-const BARE_RE = /\b(?:eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]+){0,2}|sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,})\b/g;
+const BARE_RE = new RegExp("\\b(?:" + TOKEN_SRC + ")\\b", "g");
+// 命令行形态 (无 `=` 的): 都只遮值, 留下旗标 / 用户名让人看得出是哪条命令。宁可多遮 (`--token-file x` 也会遮 x), 不要漏。
+const PEM_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;   // 整块; 被截断没有 END 就遮到结尾
+const URL_CRED_RE = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]+:)[^\s/'"]*@/gi;                            // scheme://user:pw@host (pw 里允许 @, 取到 host 前最后一个)
+const FLAG_RE = new RegExp("(?<![\\w-])(--?[\\w-]*(?:password|passwd|pwd|passphrase|secret|token|api-?key|access-?key)[\\w-]*\\s+)(?!-)(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|]+)", "gi"); // --password x
+const USER_PW_RE = /(?<![\w-])((?:-u|--user|--proxy-user)(?:\s+|=)["']?[^\s:"']+:)[^\s"']+/g;           // curl -u user:pw
+const SHORT_P_RE = /(?<![\w-])-p(?![\d\s])\S+/g;                                                           // mysql -pSECRET (数字开头留着: ssh -p22 / docker -p80:80)
+const PASSWD_RE = /(?<![\w-])(passwd\s+)(?!-)[^\s;&|]+/g;                                                 // passwd x
 
-/** 自由文本脱敏: 赋值式 (含 Bearer) + 裸 token; 整串像凭据同样 ***。 */
+/** 自由文本脱敏: PEM 私钥块 · URL 内凭据 · 命令行旗标 · 赋值式 (含 Bearer) · 裸 token; 整串像凭据同样 ***。 */
 export const redactText = (s: string): string =>
-  redactString(s).replace(ASSIGN_RE, "$1***").replace(BEARER_RE, "$1 ***").replace(BARE_RE, "***");
+  redactString(s)
+    .replace(PEM_RE, "***")
+    .replace(URL_CRED_RE, "$1***@")
+    .replace(FLAG_RE, "$1***")
+    .replace(USER_PW_RE, "$1***")
+    .replace(SHORT_P_RE, "-p***")
+    .replace(PASSWD_RE, "$1***")
+    .replace(ASSIGN_RE, "$1***").replace(BEARER_RE, "$1 ***").replace(BARE_RE, "***");
 
 /** 给 rolepage 的工具入参: 键级脱敏 + 每个字符串值按自由文本再过一遍 (command / code 里常带 `TOKEN=…`)。 */
 export const redactView: (input: unknown) => unknown = redactWith(redactText);

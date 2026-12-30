@@ -22,6 +22,33 @@ assert.equal(redactText("tokenizer: fast"), "tokenizer: ***", "键名含 token �
 assert.deepEqual(redact({ password: "x", n: 1, cmd: "TOKEN=abc123tok" }), { password: "***", n: 1, cmd: "TOKEN=abc123tok" }, "redact (审批卡) 行为不变: 不动自由文本");
 assert.deepEqual(redactView({ command: "TOKEN=abc123tok ls", env: { SECRET: "s3cr3t-value" }, list: [SK] }), { command: "TOKEN=*** ls", env: { SECRET: "***" }, list: ["***"] }, "redactView: 键级 + 自由文本 + 嵌套数组");
 
+// ── 补样式: 命令行旗标 / URL 内凭据 / 厂商前缀 token / PEM 私钥块; 每类配「无关内容不误遮」 ──
+const SHA = "0123456789abcdef0123456789abcdef01234567";
+const same = (s: string, why: string): void => assert.equal(redactText(s), s, why);
+assert.equal(redactText("tool --password hunter2 run"), "tool --password *** run", "--password x (空格分隔)");
+assert.equal(redactText("tool --password=hunter2"), "tool --password=***", "--password=x");
+assert.equal(redactText("mysql -u root -pS3cret db"), "mysql -u root -p*** db", "-pX 紧贴");
+same("ssh -p22 h", "-p22 是端口");
+same("docker run -p 80:80 -p80:80/tcp x", "docker -p 端口映射");
+same("mkdir -p a/b && git log --pretty=oneline -p", "mkdir -p / --pretty / 单独 -p");
+assert.equal(redactText("curl -u alice:pw1 https://x"), "curl -u alice:*** https://x", "curl -u user:pw 留用户名");
+assert.equal(redactText("curl --user alice:pw1 x"), "curl --user alice:*** x", "--user user:pw");
+same("git push -u origin main && sort -u f", "-u 后不是 user:pw 不动");
+assert.equal(redactText("passwd bob"), "passwd ***", "passwd x");
+same("git show " + SHA, "git sha 不遮");
+assert.equal(redactText("git clone https://u:p@ss@host.com/x.git"), "git clone https://u:***@host.com/x.git", "URL 内凭据 (密码含 @)");
+assert.equal(redactText("postgres://app:pw@db:5432/x"), "postgres://app:***@db:5432/x", "其它 scheme");
+same("curl http://localhost:3000/a@b ssh://git@host/x", "无口令的 URL / 路径里的 @ 不遮");
+for (const t of ["xoxb-1234567890-abcdefghij", "github_pat_11ABCDEFG0123456789_abcdefghijk", "ghs_abcdefghijklmnopqrstuvwxyz0123", "AKIAIOSFODNN7EXAMPLE"]) {
+  assert.equal(redactText("k " + t + " end"), "k *** end", "裸 token: " + t);
+  assert.equal(redactText(t), "***", "整串 token: " + t);
+  assert.deepEqual(redact({ v: t }), { v: "***" }, "redact (审批卡) 整串也遮: " + t);
+}
+const PEM = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\nabcdef\n-----END RSA PRIVATE KEY-----";
+assert.equal(redactText("echo '" + PEM + "' > k; ls"), "echo '***' > k; ls", "PEM 整块 (含 JSON 转义换行)");
+assert.equal(redactText("-----BEGIN PRIVATE KEY-----\nMII trunc"), "***", "被截断没有 END 的 PEM 遮到结尾");
+same("-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----", "证书不是私钥, 不遮");
+
 // ── 路由: data 与 html 两路 ──
 const rec = {
   kind: "turn", id: "t", createdAt: 1, updatedAt: 2, closed: true, target: "u", items: [
