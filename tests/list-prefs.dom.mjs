@@ -154,6 +154,20 @@ try {
   assert.equal(await page2.locator('.rv-pinned [data-room="' + P + '"]').count(), 1, "置顶行在置顶区内");
   await page2.addStyleTag({ content: CSS });   // fixture 外壳不带 chat.css, 这里补上量 sticky
   assert.equal(await page2.locator('.rv-pinned').evaluate((e) => getComputedStyle(e).position), "sticky", "置顶区 position: sticky");
+  // 置顶区下方有清晰 separator 元素, 且在吸顶容器内 (滚动吸顶时仍可见)
+  assert.equal(await page2.locator('.rv-pinned > .rv-pin-sep').count(), 1, "置顶区底部有 separator");
+  const sepInfo = await page2.locator('.rv-pinned > .rv-pin-sep').evaluate((e) => {
+    const cs = getComputedStyle(e);
+    return { h: parseFloat(cs.height), display: cs.display, bg: cs.backgroundColor };
+  });
+  assert.ok(sepInfo.display !== "none" && sepInfo.h >= 2 && sepInfo.bg !== "rgba(0, 0, 0, 0)", "separator 可见: " + JSON.stringify(sepInfo));
+  assert.equal(await page2.evaluate(() => {
+    const p = document.querySelector('.rv-pinned');
+    const sep = p && p.querySelector('.rv-pin-sep');
+    const list = document.querySelector('.rv-list');
+    const firstNormal = list && list.querySelector(':scope > .tg');
+    return !!(p && sep && p.parentNode === list && firstNormal && (p.compareDocumentPosition(firstNormal) & Node.DOCUMENT_POSITION_FOLLOWING));
+  }), true, "separator 位于置顶区与下方列表之间");
   // 图标两态可区分: 已置顶 = 实心, 未置顶 = 细线描边空心
   assert.equal(await page2.locator('.ci.top[data-room="' + P + '"] [data-cpin].on svg path[fill="currentColor"]').count(), 1, "已置顶图标实心");
   assert.equal(await page2.locator('.ci.top[data-room="' + G + '"] [data-cpin]:not(.on) svg[fill="none"]').count(), 1, "未置顶图标描边空心");

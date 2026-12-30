@@ -2254,7 +2254,7 @@
     var NONE = '<div class="rv-none">这个范围里没有对话 —— 换个时间范围或状态看看。</div>';
     var wrap = function (item) {
       var grp = function (g) { return '<div class="tg">' + g.map(function (t) { return item(t.key); }).join('') + '</div>'; };
-      var pinHtml = pinGroups.length ? '<div class="rv-pinned" data-pinned="1"><div class="rv-pin-hd">置顶</div>' + pinGroups.map(grp).join('') + '</div><div class="rv-pin-sep" aria-hidden="true"></div>' : '';
+      var pinHtml = pinGroups.length ? '<div class="rv-pinned" data-pinned="1"><div class="rv-pin-hd">置顶</div>' + pinGroups.map(grp).join('') + '<div class="rv-pin-sep" aria-hidden="true"></div></div>' : '';
       return sideNav() + listFilter(cnt) + '<div class="rv-list">' + pinHtml + (groups.map(grp).join('') || (pinGroups.length ? '' : NONE)) + staleBar + staleGroups.map(grp).join('') + cut + '</div>';
     };
     var html = wrap(function (k) { return its[k]; });
