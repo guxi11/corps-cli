@@ -14,6 +14,7 @@
   --them-soft: #e8eaee;
   --them-line: #d9dce2;
   --mine: #e7f4ec;       /* 当前视角说的话: 淡绿底 */
+  --mine-bub: #eef7f2;   /* 当前视角成员的消息气泡底: 比 --mine 再淡一点点 (--mine 仍给选中态 / 高亮按钮用, 不跟着淡) */
   --mine-soft: #d8ecdf;  /* 它内部还要再沉一档的块 (代码/结果/折叠头) */
   --mine-line: #bddcc8;
   --accent: #1a7f4b;  /* 主题色 (绿系): 名字的点、选中态、发送钮、自己的气泡描边 */
@@ -1073,7 +1074,8 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 
 /* 气泡 */
 .rv-msg.wb .rv-bub { align-self: flex-start; max-width: 100%; box-sizing: border-box; padding: 9px 14px; border: 0; border-radius: var(--r-card); background: var(--them) }
-.rv-msg.wb.me .rv-bub { align-self: flex-end; background: var(--mine) }
+.rv-msg.wb.me .rv-bub { align-self: flex-end; background: var(--mine-bub) }
+.app .rv-msg.me .rv-bub { background: var(--mine-bub) }
 .rv-msg.wb.k-system .rv-bub { background: var(--paper) }
 .rv-msg.wb .rv-tx { font-size: var(--fs-body); line-height: 1.6 }
 .rv-msg.wb .rv-verdict { padding: 0 2px; font-size: var(--fs-meta); color: var(--faint) }
