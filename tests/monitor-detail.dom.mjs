@@ -36,7 +36,7 @@ const ROOM_G2 = { ...ROOM_G, id: G2, title: "无 monitor 的群", monitor: undef
 const MSG_G = { id: "aa000001.1", seq: 1, at: T0 + 1000, room: G, author: who("human", "U1"), authorName: "张三", ord: 3, speak: "human", kind: "say", text: "这句话谁来接", origin: "inbound", wakeTo: [who("wizard", A)] };
 const MEMBERS_G = [mem("wizard", A, "alice", 1, true), mem("wizard", B, "bob", 2), mem("human", "U1", "张三", 3)];
 const ROUNDS = [
-  { id: "h1", at: T0 + 1000, kind: "say", author: who("human", "U1"), authorName: "张三", text: "这句话谁来接", re: "h1", verdict: { at: T0 + 1500, to: [who("wizard", B)], toNames: ["bob"], byName: "mon", why: "bob 在管这块" } },
+  { id: "h1", at: T0 + 1000, kind: "say", author: who("human", "U1"), authorName: "张三", text: "这句话谁来接", re: "h1", wakeInput: "【有 monitor 的群】#aa000001 群\n[0] z: 之前一句上下文\n[1] z: 这句话谁来接", extraInputs: [{ tool: "room_read", args: "{\"limit\":2}", text: "[0] z: 更早的 room 历史回包" }], verdict: { at: T0 + 1500, to: [who("wizard", B)], toNames: ["bob"], byName: "mon", why: "bob 在管这块" } },
   { id: "h2", at: T0 + 2000, kind: "say", author: who("human", "U1"), authorName: "张三", text: "随口一句", re: "h2", verdict: { at: T0 + 2500, to: [], toNames: [], byName: "mon", why: "不需要任何人回应" } },
   { id: "h3", at: T0 + 3000, kind: "say", author: who("human", "U1"), authorName: "张三", text: "还没判的一句", re: "h3" },
   { id: "t4", at: T0 + 3500, kind: "trigger", author: who("daemon", "corps"), authorName: "corps", text: "重判 h3", sys: "monitor-recheck", re: "h3" },
@@ -111,6 +111,8 @@ try {
   assert.equal(det.special, true, "有特殊视角标记");
   assert.equal(det.pressed, "true");
   assert.ok(det.txt.includes("这句话谁来接") && det.txt.includes("bob") && det.txt.includes("bob 在管这块"), "输入与判给谁 + 理由");
+  assert.ok(det.txt.includes("之前一句上下文") && det.txt.includes("实际注入原文"), "完整唤醒注入原文 (含窗口里更早的消息)");
+  assert.ok(det.txt.includes("补充读取 · room_read") && det.txt.includes("更早的 room 历史回包"), "额外读取的 room_read 回包");
   assert.ok(det.txt.includes("判不回应") && det.txt.includes("不需要任何人回应"), "空判决 + 为什么不判");
   assert.ok(det.txt.includes("还没判的一句") && det.txt.includes("未判"), "未判轮次");
   assert.ok(det.txt.includes("触发 · monitor-recheck"), "触发轮次");
