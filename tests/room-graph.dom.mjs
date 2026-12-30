@@ -2174,8 +2174,8 @@ try {
     assert.equal(await pg.evaluate(() => new URLSearchParams(location.search).get("room") || ""), "", "点折叠图标不选中 room");
     await pg.click('.ci.top[data-room="' + G + '"] .ci-fold');
     await pg.waitForSelector(".ci.kid", { timeout: 4000 });
-    // 点成员行 = 这位成员的全部记录 (没有选中 room)
-    await pg.click(".ci.kid");
+    // 点成员行 = 这位成员的全部记录 (没有选中 room); 子行收窄后行中线落在话题段 (.nm, data-pick=room) 上, 点头像避开它
+    await pg.click(".ci.kid .av");
     await pg.waitForFunction(() => (document.querySelector("#rb-who .nm") || {}).textContent?.trim() === "bob" && document.querySelector(".ci.kid.on"), null, { timeout: 5000 });
     assert.equal(await pg.evaluate(() => new URLSearchParams(location.search).get("room") || ""), "", "成员行 = 看 ta 的全部记录, 不选 room");
     // 点顶层 = 领主分身的全部记录 (同成员行, 不选 room)
@@ -2304,6 +2304,55 @@ try {
     assert.equal(D.kids.filter((k) => k[0] === "chat:wrG#guide").length, 1, "根自己的下游 (bob 再派给 alice 的活) 跟着并进来, 挂在 bob 行下: " + JSON.stringify(D.kids));
     assert.equal(D.nm, "0/3", "n/m 数的是嫁接后的整棵: " + D.nm);
     if (process.env.CORPS_TEST_SHOT) await pg.screenshot({ path: process.env.CORPS_TEST_SHOT + "/dedup.png", clip: { x: 0, y: 0, width: 460, height: 360 } });
+    assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join("; "));
+    await pg.close();
+    globalThis.__extraRooms = []; globalThis.__tree = undefined;
+  }
+
+  // ── 同一间 room 里人话多轮各开一条根账 (held by host) + 领主派出去的子账: 同一个 top 的根不再互相嫁接成链 (否则同一 member 重复出现),
+  //    按处理人并成一行; 子行整行按内容收窄 (hover / 选中底不占满整行宽, 树线留在底色外)。
+  {
+    const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
+    const RT = "chat:wrRT";
+    globalThis.__extraRooms = [roomFact(RT, "wecom-group", [
+      { who: who("wizard", A), name: "alice", via: "founder", since: 7, ord: 1, host: true },
+      { who: who("wizard", B), name: "bob", via: "invite", since: 8, ord: 2, host: false },
+      { who: who("human", "U1"), name: "张三", via: "inbound", since: 9, ord: 3, host: false },
+    ], who("wizard", A))];
+    const c = (key, room, holder, name, title, extra) => ({ key, msg: key, room, holder: who("wizard", holder), holderName: name, title, openedAt: T0, blocker: "running", ...extra });
+    const nd = (card, children = []) => ({ card, children, summary: card.blocker, descendants: children.length, closed: 0 });
+    const rtRoot = (i) => nd(c("rt" + i, RT, A, "alice", "第" + i + "句人话", { kind: "human", openedAt: T0 + i * 2 }),
+      [nd(c("rt" + i + "k", RT, B, "bob", "第" + i + "件活", { kind: "task", openedAt: T0 + i * 2 + 1 }))]);
+    globalThis.__tree = [rtRoot(1), rtRoot(2), rtRoot(3)];
+    const pg = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errs = [];
+    pg.on("pageerror", (e) => errs.push(String(e)));
+    await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
+    await pg.addStyleTag({ content: css });
+    await pg.waitForSelector('.rv-list .ci.top[data-room="' + RT + '"]', { timeout: 8000 });
+    const D = await pg.evaluate((rt) => {
+      const top = document.querySelector('.ci.top[data-room="' + rt + '"]');
+      const kids = [...document.querySelectorAll(".ci.kid")];
+      const tb = top.getBoundingClientRect();
+      const kid = kids[0];
+      const kb = kid ? kid.getBoundingClientRect() : null;
+      const av = kid && kid.querySelector(".av"), tav = top.querySelector(".av");
+      return {
+        tops: [...document.querySelectorAll(".ci.top")].filter((e) => e.getAttribute("data-room") === rt).length,
+        kids: kids.length, kidMem: kids.map((e) => e.querySelector(".ci-mem").textContent), kidLv: kids.map((e) => e.style.getPropertyValue("--lv")),
+        nestedKid: kids.filter((e) => e.querySelector(".ci.kid")).length, nm: (top.querySelector(".ci-nm") || {}).textContent || "",
+        indent: kid && av ? Math.round(av.getBoundingClientRect().left - tav.getBoundingClientRect().left) : -1,
+        bgInsetL: kid ? Math.round(kb.left - tb.left) : -1, bgInsetR: kid ? Math.round(tb.right - kb.right) : -1,
+      };
+    }, RT);
+    assert.equal(D.tops, 1, "同一 room 的多条根账合成一条顶层: " + JSON.stringify(D));
+    assert.equal(D.kids, 1, "三条同一处理人的子账并成一行, 同一 member 不重复出现: " + JSON.stringify(D));
+    assert.equal(D.nestedKid, 0, "不再串成嵌套链: " + JSON.stringify(D));
+    assert.deepEqual(D.kidMem, ["bob"], "成员行是派活的那位 (不是 host 自己): " + JSON.stringify(D));
+    assert.deepEqual(D.kidLv, ["1"], "成员行缩进一层: " + JSON.stringify(D));
+    assert.equal(D.nm, "0/3", "下游账数按整棵算: " + JSON.stringify(D));
+    assert.ok(D.indent >= 24 && D.indent <= 32, "子行头像仍缩进 24px (树线坐标不变): " + JSON.stringify(D));
+    assert.ok(D.bgInsetL >= 24 && D.bgInsetR >= 4, "子行底色收窄到内容范围 (左缘避开树线, 右缘留空), 不占满整行宽: " + JSON.stringify(D));
     assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join("; "));
     await pg.close();
     globalThis.__extraRooms = []; globalThis.__tree = undefined;
