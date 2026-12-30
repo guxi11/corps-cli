@@ -2347,8 +2347,14 @@
   var detailTitle = function (plain, roomOnly) {
     var it = selectedListItem();
     // room 视图: 顶栏就是那个 room 的显示名 (选中条目的「话题」是成员 / duty 的标题, 不能盖掉 room 名,
-    // 否则改了 room 名顶栏看着没变); 成员视图仍用「成员：话题」。
-    var html = it && !(D.mode === 'room' && roomOnly) ? itemTitleHTML(it, roomOnly) : plain;
+    // 否则改了 room 名顶栏看着没变); 成员视图的子会话顶栏: 该 room 起过显式名 (title) 时话题也用它,
+    // 否则子会话 chat detail 里改名只看得到 duty 标题、看着没生效。
+    var html;
+    if (it && !(D.mode === 'room' && roomOnly)) {
+      var rm = D.mode !== 'room' && it.room ? roomById(it.room) : null;
+      var shown = rm && rm.title ? Object.assign({}, it, { topic: roomNameOf(rm, it.topic) }) : it;
+      html = itemTitleHTML(shown, roomOnly);
+    } else html = plain;
     var rid = renameRoomId();
     return rid ? html + roomEditBtn(rid) : html;
   };

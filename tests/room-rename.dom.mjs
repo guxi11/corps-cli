@@ -130,11 +130,12 @@ try {
   assert.match(later.rb, /New Parent Name/, "旧 world 回包不覆盖新名 (右栏名片): " + JSON.stringify(later));
   assert.equal(later.top, "New Parent Name", "旧 world 回包不覆盖新名 (侧栏): " + JSON.stringify(later));
 
-  // 2) 嵌套子 room: 从侧栏子行点开 room 视图 (选中项是子 duty) → 顶栏仍是 room 名, 不是子任务标题; 改名同样立刻生效
-  await page.click('.ci.kid[data-room="' + G + '"] .nm');
-  await page.waitForFunction(() => /旧名/.test((document.querySelector(".rv-ttl") || {}).innerText || ""), null, { timeout: 5000 });
-  const childRoom = await look();
-  assert.match(childRoom.ttl, /旧名/, "room 视图顶栏 = room 名 (不被选中 duty 标题「子任务标题」盖掉): " + JSON.stringify(childRoom));
+  // 2) 子会话 chat detail (成员视图): 侧栏子行点行身 (不是话题) → 成员视图; room 起过显式名时顶栏话题用 room 名,
+  //    改名后子会话顶栏立即变新名 (不看会话列表)
+  await page.click('.ci.kid[data-room="' + G + '"] .l2');
+  await page.waitForFunction(() => /alice：旧名/.test((document.querySelector(".rv-ttl") || {}).innerText || ""), null, { timeout: 5000 });
+  const childMember = await look();
+  assert.match(childMember.ttl, /alice：旧名/, "子会话 chat detail 顶栏 = 成员：room 名 (不是 duty 标题「子任务标题」): " + JSON.stringify(childMember));
   await page.click("#rv-ttl-edit");
   await page.waitForSelector(".web-modal .wm-in");
   await page.fill(".web-modal .wm-in", "SHOW NEW RULES");
@@ -143,11 +144,18 @@ try {
   assert.deepEqual(renames[1], { room: G, name: "SHOW NEW RULES" });
   await page.waitForTimeout(150);
   const childAfter = await look();
-  assert.match(childAfter.ttl, /SHOW NEW RULES/, "嵌套子 room 改名后顶栏立即显示新名: " + JSON.stringify(childAfter));
-  assert.match(childAfter.rb, /SHOW NEW RULES/, "嵌套子 room 改名后右栏名片立即显示新名: " + JSON.stringify(childAfter));
+  assert.match(childAfter.ttl, /alice：SHOW NEW RULES/, "子会话 chat detail 改名后顶栏立即显示新名: " + JSON.stringify(childAfter));
   await page.waitForTimeout(1600);
   const childLater = await look();
-  assert.match(childLater.ttl, /SHOW NEW RULES/, "嵌套子 room 新名不被滞后回包盖回: " + JSON.stringify(childLater));
+  assert.match(childLater.ttl, /alice：SHOW NEW RULES/, "子会话新名不被滞后回包盖回: " + JSON.stringify(childLater));
+
+  // 3) 嵌套子 room 的 room 视图 (点子行话题 .nm): 顶栏仍是 room 名, 不是子任务标题
+  await page.click('.ci.kid[data-room="' + G + '"] .nm');
+  await page.waitForFunction(() => ((document.querySelector(".rb-roomid .nm") || {}).innerText || "").includes("SHOW NEW RULES"), null, { timeout: 5000 });
+  assert.equal(((await look()).ttl || "").trim(), "SHOW NEW RULES", "子 room 视图顶栏 = room 名 (不是 成员：话题): " + JSON.stringify(await look()));
+  const childRoom = await look();
+  assert.match(childRoom.ttl, /SHOW NEW RULES/, "子 room 视图顶栏 = room 名 (不被 duty 标题盖掉): " + JSON.stringify(childRoom));
+  assert.match(childRoom.rb, /SHOW NEW RULES/, "子 room 视图右栏名片 = 新名: " + JSON.stringify(childRoom));
   assert.deepEqual(errs, [], "页面无脚本错误");
 } finally {
   await browser.close();
