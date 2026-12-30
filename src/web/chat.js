@@ -2482,6 +2482,8 @@
     return memberHLOff(mr) ? null : mr.rooms;
   };
   var hlMotionOff = function () { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); };
+  // 记录每个高亮块上次可见时的 rect: 取消过滤恢复显示时, 原被隐藏的块从屏幕上的旧位置做 FLIP 淡入回原位 (与选中时淡出层用同一份旧 rect)。
+  var hlLastRects = typeof WeakMap === 'function' ? new WeakMap() : null;
   var hlElVisible = function (el) {
     if (!el || !el.getBoundingClientRect) return false;
     if (el.classList && el.classList.contains('hl-filter-off')) return false;
@@ -2521,7 +2523,9 @@
     for (var i = 0; i < kids.length; i++) {
       var el = kids[i];
       if (!el.getAttribute || !el.getAttribute('data-hl-room')) continue;
-      before.push({ el: el, vis: hlElVisible(el), rect: el.getBoundingClientRect() });
+      var eb = el.getBoundingClientRect(), ev = hlElVisible(el);
+      before.push({ el: el, vis: ev, rect: eb, old: hlLastRects ? hlLastRects.get(el) : null });
+      if (ev && hlLastRects) hlLastRects.set(el, eb);
     }
     var reduce = hlMotionOff();
     S.hlSel = hlSelectedRoom({ rooms: rooms }) === rid ? '' : rid;
@@ -2570,7 +2574,18 @@
       var visNow = hlElVisible(o.el);
       if (!visNow) return;
       if (!o.vis) {
-        if (!reduce && o.el.animate) o.el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+        if (reduce || !o.el.animate) return;
+        var nrApp = o.el.getBoundingClientRect(), dxApp = 0, dyApp = 0;
+        if (o.old) {
+          dxApp = o.old.left - nrApp.left;
+          dyApp = o.old.top - nrApp.top;
+        }
+        if (Math.abs(dxApp) > 0.5 || Math.abs(dyApp) > 0.5) {
+          o.el.animate([{ opacity: 0, transform: 'translate(' + dxApp + 'px,' + dyApp + 'px)' }, { opacity: 1, transform: 'translate(0,0)' }],
+            { duration: 240, easing: 'cubic-bezier(.2,.7,.2,1)' });
+        } else {
+          o.el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+        }
         return;
       }
       var nr = o.el.getBoundingClientRect();

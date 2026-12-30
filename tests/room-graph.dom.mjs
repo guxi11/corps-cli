@@ -3220,10 +3220,14 @@ try {
       const a = inner.querySelector('.rv-msg[data-id="flip000003.1"]');
       const g1 = inner.querySelector('.rv-msg[data-id="flip000001.1"]');
       a.scrollIntoView({ block: "center" });
+      const tf = (el) => getComputedStyle(el).transitionTimingFunction;
       const oldTop = a.getBoundingClientRect().top, oldG1 = g1.getBoundingClientRect().top;
+      const easeBefore = tf(a);
       a.click();
       const newTop = a.getBoundingClientRect().top;
+      const easeSel = tf(a);
       const anims = document.getAnimations();
+      const colorEaseSel = anims.filter((x) => x.effect && x.effect.target === a && /background-color/.test(x.transitionProperty || "")).map((x) => x.effect.getTiming().easing)[0];
       const rectOf = (el) => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right }; };
       const thr = document.querySelector("#thread"), tr = thr.getBoundingClientRect();
       const ttl = document.querySelector(".chathead .rv-ttl"), tb = ttl.getBoundingClientRect();
@@ -3238,7 +3242,7 @@ try {
         bar: getComputedStyle(a).boxShadow, scrollTop: document.querySelector("#thread").scrollTop,
         headRect: rectOf(document.querySelector(".chathead")), titleRect: rectOf(ttl),
         threadRect: { top: tr.top, left: tr.left, right: tr.left + thr.clientWidth, bottom: tr.top + thr.clientHeight },
-        ghostRects: [...document.querySelectorAll(".hl-ghost")].map(rectOf), hits };
+        ghostRects: [...document.querySelectorAll(".hl-ghost")].map(rectOf), hits, easeBefore, easeSel, colorEaseSel };
     });
     assert.ok(Math.abs(flipIn.newTop - flipIn.oldTop) < 1.5, "过滤时锚点 top 保持: " + JSON.stringify(flipIn));
     assert.ok(flipIn.nAnim > 0 && flipIn.g1Anim, "过滤时剩余块做 FLIP 动画: " + JSON.stringify(flipIn));
@@ -3251,6 +3255,10 @@ try {
     assert.ok(flipIn.ghostRects.length >= 2 && flipIn.ghostRects.every((r) => !hitHead(r) && !hitTitle(r)), "动画中淡出层不盖住标题栏/标题: " + JSON.stringify(flipIn.ghostRects));
     assert.ok(flipIn.ghostRects.every((r) => r.top >= flipIn.threadRect.top - 0.5 && r.left >= flipIn.threadRect.left - 0.5 && r.bottom <= flipIn.threadRect.bottom + 0.5 && r.right <= flipIn.threadRect.right + 0.5), "淡出层裁在 thread 可见区内: " + JSON.stringify(flipIn.ghostRects));
     assert.ok(flipIn.hits.every((h) => h.insideTitle), "动画中标题未被覆盖 (elementFromPoint 命中标题): " + JSON.stringify(flipIn.hits));
+    // 底色曲线: 选中渐隐前慢后快 (ease-in); 取消渐显前快后慢 (ease-out)
+    assert.ok(/^cubic-bezier\(0\.2, 0\.7, 0\.2, 1\)/.test(flipIn.easeBefore), "取消/默认态底色曲线为前快后慢 ease-out: " + flipIn.easeBefore);
+    assert.ok(/^cubic-bezier\(0\.6, 0, 0\.9, 0\.4\)/.test(flipIn.easeSel), "选中态底色曲线为前慢后快 ease-in: " + flipIn.easeSel);
+    assert.ok(/^cubic-bezier\(0\.6, 0, 0\.9, 0\.4\)$/.test(flipIn.colorEaseSel), "选中底色过渡实际使用 ease-in 曲线: " + flipIn.colorEaseSel);
     await pgF.waitForFunction(() => document.querySelectorAll(".hl-ghost").length === 0, null, { timeout: 2000 });
     await pgF.waitForTimeout(320);
     const flipInAfter = await pgF.evaluate(() => {
@@ -3270,14 +3278,20 @@ try {
     const flipOut = await pgF.evaluate(() => {
       const inner = document.querySelector("#thread-in");
       const a = inner.querySelector('.rv-msg[data-id="flip000003.1"]');
+      const tf = (el) => getComputedStyle(el).transitionTimingFunction;
       const oldTop = a.getBoundingClientRect().top;
+      const easeSelBefore = tf(a);
       a.click();
+      const easeAfter = tf(a);
       const newTop = a.getBoundingClientRect().top;
       const anims = document.getAnimations();
-      return { oldTop, newTop, nAnim: anims.length, off: inner.querySelectorAll(":scope > .hl-filter-off").length };
+      const colorEaseOut = anims.filter((x) => x.effect && x.effect.target === a && /background-color/.test(x.transitionProperty || "")).map((x) => x.effect.getTiming().easing)[0];
+      return { oldTop, newTop, nAnim: anims.length, off: inner.querySelectorAll(":scope > .hl-filter-off").length, easeSelBefore, easeAfter, colorEaseOut };
     });
     assert.ok(Math.abs(flipOut.newTop - flipOut.oldTop) < 1.5, "取消过滤时锚点 top 保持: " + JSON.stringify(flipOut));
     assert.ok(flipOut.nAnim > 0 && flipOut.off === 0, "取消过滤有恢复动画且全部块恢复: " + JSON.stringify(flipOut));
+    assert.ok(/^cubic-bezier\(0\.6, 0, 0\.9, 0\.4\)/.test(flipOut.easeSelBefore) && /^cubic-bezier\(0\.2, 0\.7, 0\.2, 1\)/.test(flipOut.easeAfter), "取消后底色曲线切回前快后慢 ease-out: " + JSON.stringify([flipOut.easeSelBefore, flipOut.easeAfter]));
+    assert.ok(/^cubic-bezier\(0\.2, 0\.7, 0\.2, 1\)$/.test(flipOut.colorEaseOut), "取消选中底色过渡实际使用 ease-out 曲线: " + flipOut.colorEaseOut);
     await pgF.waitForTimeout(320);
     const flipOutBg = await pgF.evaluate(() => {
       const a = document.querySelector('#thread-in .rv-msg[data-id="flip000003.1"]');
@@ -3286,6 +3300,41 @@ try {
       return { a: alpha(getComputedStyle(a).backgroundColor), g1: alpha(getComputedStyle(g1).backgroundColor) };
     });
     assert.ok(Math.abs(flipOutBg.a - 0.05) < 0.005 && Math.abs(flipOutBg.g1 - 0.05) < 0.005, "取消过滤后高亮底色渐显回 .05: " + JSON.stringify(flipOutBg));
+    // 恢复显示也做 FLIP: 过滤视图里滚动后取消, 原被隐藏的块从旧屏幕位置 + 淡入过渡回原位 (与选中对称)
+    await pgF.evaluate(() => {
+      const inner = document.querySelector("#thread-in");
+      const a = inner.querySelector('.rv-msg[data-id="flip000003.1"]');
+      a.scrollIntoView({ block: "center" });
+      a.click();
+    });
+    await pgF.waitForTimeout(320);
+    const restoreFlip = await pgF.evaluate(() => {
+      const inner = document.querySelector("#thread-in");
+      const a = inner.querySelector('.rv-msg[data-id="flip000003.1"]');
+      const dm1 = inner.querySelector('.rv-msg[data-id="flip000002.1"]');
+      const dm4 = inner.querySelector('.rv-msg[data-id="flip000004.1"]');
+      const g1 = inner.querySelector('.rv-msg[data-id="flip000001.1"]');
+      const th = document.querySelector("#thread");
+      th.scrollTop = 24;
+      const oldTop = a.getBoundingClientRect().top;
+      a.click();
+      const newTop = a.getBoundingClientRect().top;
+      const anims = document.getAnimations();
+      const animOf = (el) => {
+        const list = anims.filter((x) => x.effect && x.effect.target === el);
+        return { n: list.length,
+          op: list.flatMap((x) => x.effect.getKeyframes().map((k) => k.opacity)).filter((v) => v !== undefined),
+          tr: list.flatMap((x) => x.effect.getKeyframes().map((k) => k.transform)).filter((v) => v !== undefined),
+          dur: list.map((x) => x.effect.getTiming().duration), easing: list.map((x) => x.effect.getTiming().easing) };
+      };
+      return { oldTop, newTop, off: inner.querySelectorAll(":scope > .hl-filter-off").length, dm1: animOf(dm1), dm4: animOf(dm4), g1: animOf(g1) };
+    });
+    assert.ok(Math.abs(restoreFlip.newTop - restoreFlip.oldTop) < 1.5 && restoreFlip.off === 0, "恢复时锚点 top 保持且全部块恢复: " + JSON.stringify(restoreFlip));
+    assert.ok(restoreFlip.dm1.n >= 1 && restoreFlip.dm4.n >= 1, "恢复时原被隐藏的块也有动画 (不只选中时): " + JSON.stringify([restoreFlip.dm1, restoreFlip.dm4]));
+    assert.ok(restoreFlip.dm1.tr.some((t) => t && t !== "translate(0px, 0px)") && restoreFlip.dm1.tr.includes("translate(0px, 0px)"), "恢复时新出现的块做 FLIP 位移回原位: " + JSON.stringify(restoreFlip.dm1));
+    assert.ok(restoreFlip.dm1.op.includes("0") && restoreFlip.dm1.op.includes("1"), "恢复时新出现的块同时淡入: " + JSON.stringify(restoreFlip.dm1));
+    assert.ok(restoreFlip.g1.tr.some((t) => t && t !== "translate(0px, 0px)") && restoreFlip.g1.tr.includes("translate(0px, 0px)"), "恢复时保留可见块同样 FLIP 回位: " + JSON.stringify(restoreFlip.g1));
+    await pgF.waitForTimeout(320);
     // prefers-reduced-motion: 跳过动画, 但仍保持锚点位置; 底色直接到位, 无淡出层
     await pgF.emulateMedia({ reducedMotion: "reduce" });
     const flipRed = await pgF.evaluate(() => {
