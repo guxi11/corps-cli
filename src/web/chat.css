@@ -50,9 +50,12 @@ html { height: 100%; touch-action: manipulation }
    .thread 抢滚动手势, 表现为"滚一下卡住/整页在弹"。 */
 /* body 是一根竖轴: 上面 .app (三栏: 左栏会话 / 中间 detail / 右栏上下文面板)。 */
 body {
-  height: 100vh; height: 100dvh; display: flex; flex-direction: column;
+  height: 100vh; height: 100dvh; height: var(--vvh, 100dvh); display: flex; flex-direction: column;
   overflow: hidden; overscroll-behavior: none; color: var(--ink); background: var(--paper);
 }
+/* 软键盘弹起 (chat.js kbSync 写 --vvh / --vvt): dvh 不随键盘收缩 (iOS 完全不动, Android 只在 interactive-widget=resizes-content 下才缩), 所以整页高度跟 visualViewport 走;
+   iOS 键盘出来时是把布局视口往上推 (vv.offsetTop 变, 高度不变), 用 --vvt 把 body 压回可视区顶端。--vvh / --vvt 只在 .kb-up 时才有值, 平时本段不生效。 */
+.kb-up body { position: relative; top: var(--vvt, 0px) }
 button { font: inherit; color: inherit }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 
@@ -975,7 +978,10 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .wc-dk { flex: none; font-size: 11px; font-weight: 400; color: var(--faint) }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .web-composer { padding: 8px 12px calc(8px + env(safe-area-inset-bottom)) }
-  .wc-bub textarea { font-size: 16px }
+  /* 刘海 / 圆角屏横屏时左右 inset 非 0: 整个 app 一起让出来 (竖屏恒 0, 不变) */
+  body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); box-sizing: border-box }
+  /* 输入框长高上限随可视高度走: 矮屏 / 键盘弹起后 (--vvh 已是键盘上方的高度) 不让它吃掉消息区; 高屏仍是 150px */
+  .wc-bub textarea { font-size: 16px; max-height: min(150px, calc(var(--vvh, 100dvh) * .28)) }
   /* 窄屏不再和输入框挤一行: 允许换行, 「对谁说」独占上一行 (可伸缩), 输入框保住整行宽度 */
   .wc-row { flex-wrap: wrap }
   .wc-row .wc-bar { order: -1; flex: 1 1 100%; max-width: 100%; margin: 0 0 4px }
@@ -1774,8 +1780,14 @@ button.du-pill { cursor: pointer }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   /* 输入区压成一行: 去掉上下多余留白, 把「你和它的对话」选择条并入同一行的节奏里 */
   .web-composer { padding: 6px 12px calc(8px + env(safe-area-inset-bottom)) }
-  /* 键盘弹起 (chat.js visualViewport 判定): 键盘已盖住 home indicator, 不再垫 safe-area */
-  .web-composer.kb-up { padding-bottom: 8px }
+  /* 键盘弹起 (chat.js visualViewport 判定, 类在 <html> 上): 键盘已盖住 home indicator, 不再垫 safe-area */
+  .kb-up .web-composer { padding-bottom: 8px }
+  /* 键盘弹起时压缩非必要行 (M-04): 顶栏副行收起; 「对谁说」从独占一行并回气泡左侧的小 chip (去掉「对谁说」标签字) */
+  .kb-up .chathead .rv-sub { display: none }
+  .kb-up .chathead { min-height: 0; padding-top: 6px; padding-bottom: 6px }
+  .kb-up .wc-row { flex-wrap: nowrap }
+  .kb-up .wc-row .wc-bar { order: 0; flex: 0 1 auto; max-width: 6.5em; margin: 0 0 3px }
+  .kb-up .wc-bar .wc-lab { display: none }
   .wc-bub textarea { padding: 6px 0 }
   .wc-dest { max-width: 5.5em }
 }
@@ -1806,6 +1818,11 @@ button.du-pill { cursor: pointer }
   .wc-send { height: 36px; min-width: 56px; border-radius: 18px }
   .wc-img-btn { width: 40px; height: 36px }
   .wc-to { min-height: 36px; padding: 6px 8px }
+  /* 输入区按钮热区 ≥40px (M-05): 视觉尺寸不变, 隐形伪元素向外撑; 发送 / 图片在气泡里, 向外撑不会压到 textarea 的有效区 */
+  .wc-send, .wc-img-btn, .wc-to, .wc-rex { position: relative }
+  .wc-send::after, .wc-img-btn::after { content: ""; position: absolute; inset: -3px -4px }
+  .wc-to::after { content: ""; position: absolute; inset: -2px -4px }
+  .wc-rex::after, .wc-att-x::after { content: ""; position: absolute; inset: -12px }
   .wc-topt, .wc-dopt { min-height: 40px; padding: 8px 12px; font-size: 14px }
   .wc-bar { font-size: 13px }
   .wc-dest { max-width: 9em }

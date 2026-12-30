@@ -1637,6 +1637,8 @@
   // 「窄屏」唯一定义: 宽 ≤760, 或横屏手机 (矮 + 粗指针)。chat.css 里每处窄屏 @media (及其补集 min-width:761px) 必须写同一串。
   var NARROW_MQ = '(max-width: 760px), (max-height: 500px) and (pointer: coarse)';
   var narrow = function () { return !!(window.matchMedia && window.matchMedia(NARROW_MQ).matches); };
+  // 主指针是粗指针 (手指): 软键盘的回车 = 换行, 发送只走「发送」钮 (桌面保持 Enter 发 / Shift+Enter 换行)。每次按键现判, 外接键盘 / 平板切换后不用重载。
+  var coarse = function () { return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); };
   var SBW_MIN = 220, SBW_MAX = 0.7;
   var sbwKey = function () { return 'wz.sbw.list'; };
   var sbwClamp = function (w) { return Math.round(Math.max(SBW_MIN, Math.min(w, window.innerWidth * SBW_MAX))); };
@@ -6284,9 +6286,10 @@
     var ta = webEl && webEl.querySelector('textarea');
     if (!ta) return;
     var pinned = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 90;
+    var mh = parseFloat(getComputedStyle(ta).maxHeight); if (!(mh > 0)) mh = 150;   // 上限在 CSS 里 (窄屏随可视高度缩), 这里只读它
     ta.style.height = 'auto';
-    ta.style.height = Math.min(ta.scrollHeight, 150) + 'px';
-    ta.style.overflowY = ta.scrollHeight > 150 ? 'auto' : 'hidden';   // 超过 max-height 才出滚动条 (且样式在 CSS 里收得很细)
+    ta.style.height = Math.min(ta.scrollHeight, mh) + 'px';
+    ta.style.overflowY = ta.scrollHeight > mh ? 'auto' : 'hidden';   // 超过 max-height 才出滚动条 (且样式在 CSS 里收得很细)
     var sb = webEl.querySelector('.wc-send'); if (sb) sb.hidden = !ta.value.trim() && !hasAtts(webEl._room);   // 没有输入也没有图片不显示「发送」
     if (pinned) scrollBottom();   // 输入区长高挤的是消息区: 原本贴底的继续贴底
   };
@@ -6658,15 +6661,47 @@
     ta.addEventListener('compositionstart', function () { comp = true; });
     ta.addEventListener('compositionend', function () { comp = false; });
     ta.addEventListener('keydown', function (e) {
-      // IME 组字中 Enter 是选词 (Safari 的 compositionend 之后那一下 keyCode 仍是 229), 不发。
-      if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !comp && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendWeb(); }
+      // IME 组字中 Enter 是选词 (Safari 的 compositionend 之后那一下 keyCode 仍是 229), 永远不发; 触屏上 Enter 不拦 = 换行。
+      if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !comp && !e.isComposing && e.keyCode !== 229 && !coarse()) { e.preventDefault(); sendWeb(); }
     });
+    // 软键盘上回车键的字样跟着判定走 (触屏「换行」, 桌面「发送」); 聚焦时再判一次
+    var hintKey = function () { ta.setAttribute('enterkeyhint', coarse() ? 'enter' : 'send'); };
+    hintKey(); ta.addEventListener('focus', hintKey);
     window.addEventListener('resize', growComposer);
-    // 键盘弹起: visualViewport 比布局视口矮出一截 (>120px) 即视为弹起, 此时去掉 safe-area 垫高 (.kb-up)
+    // 软键盘 (M-01): 键盘弹起 = 正在输入 + 可视视口比「没键盘时的高度」矮出一截 (>120px)。不能只比 innerHeight: iOS 键盘不改 innerHeight, 而 Android
+    // (interactive-widget=resizes-content) 连 innerHeight 一起缩 —— 所以记下没在输入时看到的高度 fullH 当基准。弹起时 <html> 加 .kb-up, 并把
+    // --vvh (可视高度) / --vvt (iOS 把布局视口往上推的位移) 交给 CSS 让整页跟可视区走; 捏合放大 (scale>1) 时不算。静态推断, 需真机复核。
     var vv = window.visualViewport;
     if (vv) {
-      var kbSync = function () { webEl.classList.toggle('kb-up', window.innerHeight - vv.height > 120); };
-      vv.addEventListener('resize', kbSync); kbSync();
+      var root = document.documentElement, fullH = 0, fw = 0, last = '', stick = false, stickT = 0;
+      var typing = function () {
+        var a = document.activeElement;
+        return !!a && (a.tagName === 'TEXTAREA' || a.isContentEditable || (a.tagName === 'INPUT' && !/^(button|checkbox|radio|file|submit|reset|range|color|image)$/i.test(a.type)));
+      };
+      var kbSync = function () {
+        var h = vv.height, ty = typing();
+        if (window.innerWidth !== fw) { fw = window.innerWidth; fullH = 0; }   // 转屏: 基准作废重取 (只取大不取小, 否则键盘还没收时的 blur 会把基准压成键盘上方的高度)
+        if (!ty || !fullH) fullH = Math.max(fullH, window.innerHeight, h);
+        var up = ty && vv.scale < 1.01 && fullH - h > 120;
+        root.classList.toggle('kb-up', up);
+        if (up) { root.style.setProperty('--vvh', h + 'px'); root.style.setProperty('--vvt', vv.offsetTop + 'px'); }
+        else { root.style.removeProperty('--vvh'); root.style.removeProperty('--vvt'); }
+        var key = up + '|' + Math.round(h);
+        if (key === last) return;   // iOS 滚动可视视口时 scroll 事件很密: 只有 offsetTop 变就到此为止
+        last = key;
+        growComposer();   // 长高上限 (CSS max-height) 跟着可视高度变了
+        if (stick) scrollBottom();   // 键盘 / 输入区挤掉的是消息区: 聚焦前贴底的继续贴底 (growComposer 里的贴底判断此时已被新布局误导)
+      };
+      vv.addEventListener('resize', kbSync); vv.addEventListener('scroll', kbSync);
+      ta.addEventListener('focus', function () {
+        clearTimeout(stickT);
+        stick = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 90;   // 键盘动画开始之前判: 此刻布局还没被挤
+        kbSync();
+      });
+      ta.addEventListener('blur', function () {
+        clearTimeout(stickT); stickT = setTimeout(function () { stick = false; kbSync(); }, 500);   // 键盘收起的 resize 在 blur 之后才到, 留够时间还原一次贴底
+      });
+      kbSync();
     }
   };
   // 点击分发: 入口 / 输入区 / 对话按钮 / 回复按钮都是 data-web 动作, 一处委托 (顶栏、名片、成员栏、消息行重画后仍有效)。
