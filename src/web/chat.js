@@ -24,7 +24,7 @@
 
   var W = { at: 0, rooms: [], webMerged: {}, nodes: [], channels: [], uidTargets: {}, chatNames: {}, names: {}, degraded: false };
   var D = { mode: '', roomId: '', role: '', uid: '', at: 0, msgs: [], notes: [], total: 0, earlier: '', room: null, label: '', members: [], duties: [], verdicts: {}, monitorRounds: [], monitorShared: false, wizard: null, sessions: [], session: 'all', ledger: true, schedules: [], charterBrief: null, charters: null, stream: null, streamOld: [], streamMore: false, streamSess: '', streamSig: '', stats: null };
-  var S = { charter: null, selKey: '', charterTop: null, charterMap: {}, sim: null, gsig: '', gmap: null, elById: null, lines: null, view: 'list', selMember: {} };
+  var S = { charter: null, selKey: '', charterTop: null, charterMap: {}, sim: null, gsig: '', gmap: null, elById: null, lines: null, view: 'list' };
   var SIDE_KEY = 'corps.role.side';
   try { if (localStorage.getItem(SIDE_KEY) === 'graph') S.view = 'graph'; } catch (e) { /* 隐私模式 */ }
   // 时间范围 (列表与图共用, 见 roomInScope): 只按 room 的最后动静切 —— 有未决 duty / 有未读的 room 与正在看的 room 照旧总在; 成员不单独过窗口, 跟着 room 走。
@@ -2725,18 +2725,8 @@
     if (putBody('room', html)) {
       gside.querySelectorAll('[data-node]').forEach(function (el) {
         el.onclick = function () {
-          var nid = el.getAttribute('data-node');
-          // 成员条目点击 = 选中本 room 的 current member (主体: 气泡方向 / 输入区), 不再切视角。
-          if (el.closest && el.closest('.gs-mem')) {
-            if (!nid || !D.roomId) return;
-            S.selMember[D.roomId] = nid;
-            setGsSheet(false, 'nav');
-            renderGraphSide();
-            redraw();
-            return;
-          }
           setGsSheet(false, 'nav');
-          goRole(nid);
+          goRole(el.getAttribute('data-node'));   // 成员条目 = 设置页面级 current member (D.role + URL + 标题), room 选中保留
         };
       });
       gside.querySelectorAll('[data-due]').forEach(function (el) {
@@ -3423,12 +3413,12 @@
   var curMember = function () {
     var inRoom = D.mode === 'room' && !!D.roomId;
     if (!inRoom && !(D.mode === 'wizard' && !D.roomId && !!D.role && !/^human:/.test(D.role))) return null;
-    if (inRoom && S.selMember && S.selMember[D.roomId]) {
-      var sel = S.selMember[D.roomId];
-      var hit = (D.members || []).filter(function (m) { return nodeIdOf({ kind: m.kind, id: m.id }) === sel; })[0];
-      if (hit) return function (w) { return !!w && w.kind === hit.kind && w.id === hit.id; };
-    }
     var isRole = function (w) { return isRoleId(nodeIdOf({ kind: w.kind, id: w.id })) || (!!D.uid && w.id === D.uid && w.kind === 'wizard'); };
+    if (inRoom) {
+      // 页面级 current member (= D.role, 与 URL role 一致) 是本 room 成员就取它 (含人), 否则回落 host / 第一个 wizard。
+      var pick = (D.members || []).filter(isRole)[0];
+      if (pick) return function (w) { return !!w && w.kind === pick.kind && w.id === pick.id; };
+    }
     return viewMember({ inRoom: inRoom, members: D.members, isRole: isRole });
   };
   var fwdHTML = function (m) {
