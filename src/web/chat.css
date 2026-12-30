@@ -748,6 +748,8 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .st-in > * { flex-shrink: 0 }
 .st-sub { font-size: 11.5px; color: var(--faint) }
 .st-tblw { overflow-x: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--card) }
+/* 宽表右边还有内容 (chat.js tblFades 打 .more): 右缘渐隐, 提示可以横滑 */
+.st-tblw.more { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent) }
 .st-tbl { border-collapse: collapse; width: 100%; font-size: 12.5px; font-variant-numeric: tabular-nums }
 .st-tbl th, .st-tbl td { padding: 7px 12px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line) }
 .st-tbl th { font-weight: 600; font-size: 11.5px; color: var(--mute); background: var(--paper) }
@@ -816,7 +818,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
   .me-bar { grid-template-columns: 5.4em 1fr 3em; }
   .me-bn { display: none }
 }
-.st-chart { position: relative; line-height: 0; cursor: crosshair }
+.st-chart { position: relative; line-height: 0; cursor: crosshair; touch-action: pan-y }   /* pan-y: 竖向滑动照常滚页, 横向按住拖 = 读数 (pointer 事件) */
 .st-svg { display: block; max-width: 100% }
 .st-grid { stroke: var(--line); stroke-width: 1 }
 .st-ax { fill: var(--faint); font-size: 10.5px }
@@ -2172,7 +2174,7 @@ button.gs-src { cursor: pointer }
 .gs-item.out .gs-ago, .gs-item.out .gs-role, .gs-item.out .gs-gear, .gs-item.out .smi { opacity: .6 }
 .gs-pov { flex: none; font-size: 11px; line-height: 1 }
 .gs-due { flex: none; cursor: pointer }
-@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) { .gside { display: none } .gs-open { display: inline-flex; align-items: center } .gside.sheet:not([hidden]) { display: block; position: fixed; left: 0; right: 0; bottom: 0; width: auto; max-height: 72vh; z-index: 30; border-left: 0; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; box-shadow: 0 -10px 32px #0003; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)) } .gside.sheet .gs-x { display: inline-block } .gside.sheet .gs-mem { padding: 10px 6px } .gside.sheet .gs-due { padding: 3px 10px } .gside.sheet .gs-ago { font-size: 11.5px } .gside.sheet .gs-row { gap: 8px } }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) { .gside { display: none } .gs-open { display: inline-flex; align-items: center } .gside.sheet .gs-x { display: inline-block } .gside.sheet .gs-mem { padding: 10px 6px } .gside.sheet .gs-due { padding: 3px 10px } .gside.sheet .gs-ago { font-size: 12px } .gside.sheet .gs-row { gap: 8px } }
 .rv-older { display: block; margin: 8px auto; border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 2px 12px; font-size: 12px; color: var(--mute); cursor: pointer }
 /* 一条消息: 头在气泡外 (谁 → 谁 · room · 时刻), 气泡只装正文。 */
 .rv-msg { display: flex; flex-direction: column; gap: 3px; margin: 10px 0; min-width: 0 }
@@ -2399,3 +2401,57 @@ button.gs-src { cursor: pointer }
 .ras-b.ras-x { background: none; color: var(--mute) }
 @media (hover: hover) { .ras-b:hover { background: var(--them) } }
 @media (prefers-reduced-motion: reduce) { .ras-scrim, .ras-card { animation: none } }
+
+/* ═══ 移动端 B6-1 · M-18 依赖树抽屉: 成员 / 依赖 页签 · 过滤热区 · 卡片紧凑 ═══
+   窄屏判定同上 (NARROW_MQ); 页签条平时不显示, 只在窄屏的 room 抽屉里出现。 */
+.gs-tabs { display: none }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  /* ── M-18 抽屉「成员 / 依赖」页签: 顶栏 sticky, 一次只摊一段 (依赖不再被 N 行成员挤到半屏以下) ── */
+  .gside.ctx-room .gs-tabs { display: flex; gap: 8px; position: sticky; top: -8px;   /* -8px = cx-body 的上内边距 (sticky 相对内容盒), 不然在顶时被顶下 8px 盖住下面的过滤条 */
+     z-index: 2; margin: -8px -10px 8px; padding: 8px 10px; background: var(--card); border-bottom: 1px solid var(--line) }
+  .gs-tab { flex: 1; min-height: 40px; padding: 0 10px; border: 0; border-radius: 10px; background: var(--st-off-bg); font: inherit; font-size: 14px; color: var(--mute); -webkit-tap-highlight-color: transparent }
+  .gs-tab.on { background: var(--paper); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line) }
+  .gs-tab b { margin-left: 3px; font-weight: 600; opacity: .7 }
+  .gside.ctx-room .cx-body[data-gtab="duties"] > .cx-members, .gside.ctx-room .cx-body[data-gtab="duties"] > .cx-foot { display: none }
+  .gside.ctx-room .cx-body[data-gtab="members"] > #cx-duties { display: none }
+  .gside.ctx-room .cx-members > .cx-sh { display: none }   /* 页签上已有「成员 N」 */
+  /* 依赖「全部 / 进行中」: 视觉 28px 的小胶囊, 点击热区上下各外撑 6px = 40px */
+  .cx-sh:has(.dag-seg) { margin: 6px 0 8px }   /* 上 6px = 外撑热区不被 sticky 页签条盖住 */
+  .dag-seg button { position: relative; padding: 0 12px; font-size: 12px; line-height: 28px }
+  .dag-seg button::after { content: ""; position: absolute; inset: -6px 0 }
+  /* 卡片紧凑: 间距收一档; 已交代 / 已取消的卡压成一行 (标题省略 + 右侧状态), 一屏看到更多 */
+  .gside .dg { gap: 6px }
+  .gside .dg-k { gap: 4px }
+  .gside .du-body { gap: 2px; padding: 6px 9px }
+  .gside .du-card.st-ok .du-body, .gside .du-card.st-off .du-body, .gside .du-card.st-passed .du-body { flex-direction: row; align-items: center; gap: 8px; padding: 5px 9px }
+  .gside .du-card.st-ok .du-hd, .gside .du-card.st-off .du-hd, .gside .du-card.st-passed .du-hd { flex: 1; min-width: 0; max-height: none; white-space: nowrap; text-overflow: ellipsis }
+  .gside .du-card.st-ok .du-m, .gside .du-card.st-off .du-m, .gside .du-card.st-passed .du-m { flex: none; flex-wrap: nowrap }
+  .gside .du-card.st-ok .du-born, .gside .du-card.st-off .du-born, .gside .du-card.st-passed .du-born { display: none }
+}
+
+/* ═══ 移动端 B6-2 · M-19 统计 / 我 面板: 只留顶栏左上一个返回, 副标题单行省略 (点开全文) ═══ */
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  /* ── M-19 统计 / 我 面板: 只留顶栏左上一个返回 (‹ 回列表), 副标题单行省略 (点开全文) ── */
+  .chathead .rv-act.pane-back { display: none }
+  .chathead .rv-sub.pane-sub { display: block; margin-top: 2px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer }
+  .chathead .rv-sub.pane-sub.open { white-space: normal }
+}
+
+/* ═══ 移动端 B6-3 · M-21 字号地板: 抽屉 / 统计 / 我 / 监工详情的元信息 12px (徽标 / 头像字 / 轴 11px 例外) ═══ */
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .gside .du-m, .gside .dg-from, .gside .dg-gh, .gside .dg-pre, .gside .cx-more, .gside .du-fold, .gside .du-rm, .gside .gs-meta, .gside .gs-sbt, .gside .gs-cls, .gside .gs-notice, .gside .gs-src,
+  .gside .rolebar .facts, .gside .rb-host, .gside .rb-ap-b, .gside .gs-ago, .gside .dg-pre .dg-pt, .gside .cx-empty, .gside .dg-empty { font-size: 12px }
+  .gside .dg-from, .gside .dg-gh { line-height: 16px }
+  .st-sub, .st-lg, .st-lgg, .st-lgg > b, .st-tbl th, .st-lane-nm, .st-h h3 small, .st-ro, .me-tile span, .me-bn, .me-meta, .me-rh, .me-kv b, .me-ev, .me-ev i, .me-hint, .me-time, .me-rl, .me-rule, .me-neg { font-size: 12px }
+  .st-ax, .st-d, .me-chip { font-size: 11px }
+  /* 监工详情 (mon-*): 正文元信息 12px, 小徽标 11px */
+  .mon-head-sub, .mon-rhead, .mon-note, .mon-extra > summary, .mon-extra-b, .mon-inh, .mon-noraw, .mon-re, .mon-vline time, .mon-extra > summary code { font-size: 12px }
+  .mon-room, .mon-head-tag, .mon-kind, .mon-lbl, .mon-vby, .mon-why-k, .gs-card { font-size: 11px }
+}
+
+/* ═══ 移动端 B6-4 · M-24 抽屉安全区: 抽屉贴右缘, 横屏时刘海 / 圆角在右 —— 正文、✕、头部右侧让出 (底部见 .gside.sheet .cx-body) ═══ */
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .gside.sheet .cx-body { padding-right: max(10px, env(safe-area-inset-right)); padding-bottom: calc(12px + env(safe-area-inset-bottom)) }
+  .gside.sheet .gs-x { right: max(4px, env(safe-area-inset-right)) }
+  .gside.sheet .rolebar, .gside.sheet .cx-head { padding-right: calc(52px + env(safe-area-inset-right)) }
+}
