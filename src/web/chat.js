@@ -3782,15 +3782,15 @@
       ? '<span class="px-tx"><span class="px-nm">→ 派给 ' + esc(s.to || '?') + '</span>' + (s.target ? '<span class="px-tg" title="' + esc(s.full || s.target) + '">: ' + esc(s.target) + '</span>' : '') + '</span>'
       : '<span class="px-tx"><span class="px-nm">' + esc(s.name) + '</span>' + (s.target ? '<span class="px-tg" title="' + esc(s.full || s.target) + '">' + esc(s.target) + '</span>' : '') + '</span>';
     var go = s.kind === 'dispatch' && s.room && s.msg ? '<button type="button" class="px-go" data-room="' + esc(s.room) + '" data-msg="' + esc(s.msg) + '" title="打开派活的那个 room">↗</button>' : '';
+    var open = !!PX.open[s.id];
     var rawOn = !!PX.raw[s.id];
     var rawBtn = isFin ? '' : '<button type="button" class="px-rawbtn' + (rawOn ? ' on' : '') + '" aria-pressed="' + (rawOn ? 'true' : 'false') + '" title="切换 RAW 原文 / 结构化视图">RAW</button>';
-    var open = !!PX.open[s.id];
     var bodyHtml = open
       ? (isFin ? '<div class="px-final">' + md(s.text || '') + '</div>' : (PX.body[s.id] !== undefined ? PX.body[s.id] : '<div class="rv-none">加载中…</div>'))
       : '';
     return '<li class="px-step k-' + esc(kk) + ' st-' + esc(s.state) + (open ? ' open' : '') + '" data-use="' + esc(s.id) + '"' + (s.turn ? ' data-turn="' + esc(s.turn) + '"' : '') + '>' +
-      '<div class="px-row" role="button"' + (s.full ? ' title="' + esc(s.full) + '"' : '') + ' tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '"><span class="px-k" role="img" title="' + esc(KIND_WORD[kk] || '') + '" aria-label="' + esc(KIND_WORD[kk] || '') + '"></span>' + main + dur + st + go + rawBtn + '</div>' +
-      '<div class="px-body"' + (open ? '' : ' hidden') + '>' + bodyHtml + '</div></li>';
+      '<div class="px-row" role="button"' + (s.full ? ' title="' + esc(s.full) + '"' : '') + ' tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '"><span class="px-k" role="img" title="' + esc(KIND_WORD[kk] || '') + '" aria-label="' + esc(KIND_WORD[kk] || '') + '"></span>' + main + dur + st + go + '</div>' +
+      '<div class="px-bodywrap"' + (open ? '' : ' hidden') + '>' + rawBtn + '<div class="px-body">' + bodyHtml + '</div></div></li>';
   };
   var ipSum = function (d) { var n = (d.steps || []).filter(function (s) { return !s.final; }).length; return d.live ? '<span class="px-live">进行中</span> · ' + n + ' 步' : (d.line ? esc(d.line) : n + ' 步'); };
   var ipHTML = function (d, key) {
@@ -4198,7 +4198,8 @@
     });
     applyStepDetails(host);
     host.querySelectorAll('.px-body').forEach(function (el) {
-      if (!el.hidden) fillMd(el);
+      var wrap = el.parentNode && el.parentNode.classList.contains('px-bodywrap') ? el.parentNode : el;
+      if (!el.hidden && !wrap.hidden) fillMd(el);
       var st = el.closest('.px-step');
       if (st) applyRawState(el, st.getAttribute('data-use'));
     });
@@ -4306,7 +4307,8 @@
     li.classList.toggle('open', now);
     row.setAttribute('aria-expanded', now ? 'true' : 'false');
     var body = li.querySelector('.px-body');
-    body.hidden = !now;
+    var wrap = body && body.parentNode && body.parentNode.classList.contains('px-bodywrap') ? body.parentNode : body;
+    wrap.hidden = !now;
     if (!now) return;
     if (li.classList.contains('k-final')) { body.innerHTML = '<div class="px-final">' + md(FINAL_TEXT[id] || '') + '</div>'; return; }
     var host = li.closest('.rv-inproc'), key = host && host.getAttribute('data-ip'), o = key && IP.open[key], d = key && IP.data[key];
