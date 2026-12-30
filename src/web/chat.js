@@ -756,23 +756,63 @@
     else { p.done[id] = lastOfRoom(id); schedulePrefsPush({ op: 'done', room: id, value: p.done[id] }); }
     savePrefsLocal();
   };
-  // profile 浮层里的批量整理: 最后动静在 2 天前的顶层对话全部标记为已完成 (已有标记 / 没有消息的不动)。
-  var markOldChatsDone = function () {
-    var cut = srvNow() - 2 * 86400000;
-    var tops = TG.data ? topsOf(TG.data.roots, scopedRooms()) : [];
-    var p = curPrefs(), n = 0;
-    tops.forEach(function (t) {
-      var id = t.room, at = lastAtOf(t);
-      if (!id || p.done[id] || !at || at >= cut) return;
-      p.done[id] = lastOfRoom(id);
-      n++;
+  // profile 浮层里的批量整理: 最后动静在 2 天前的顶层对话标记为已完成 —— 先确认 (带数量), 做完给「撤销」。
+  // 候选规则 (纯函数, tests/bulk-done.test.ts 按这两行标记把它抠出来直接跑): 只要「没有任何未结 duty (st=done)」「没有已完成标记」「没置顶」「有消息且最后动静早于 cut」的顶层行;
+  // st=run / stale 都还有账开着, 置顶是人明说要留在眼前的, 都不动。
+  // <bulk-done-pure>
+  var bulkDoneCandidates = function (tops, cut, prefs, atOf) {
+    return tops.filter(function (t) {
+      var at = atOf(t);
+      return !!t.room && t.st === 'done' && !!at && at < cut && !prefs.done[t.room] && !prefs.pin[t.room];
     });
-    if (!n) { webToast('没有 2 天前的未完成对话'); return; }
-    savePrefsLocal();
-    schedulePrefsPush({ op: 'merge', prefs: { done: p.done, pin: p.pin } });
-    convsEl._html = '';
-    renderList();
-    webToast('已标记 ' + n + ' 个 2 天前的对话为已完成');
+  };
+  // </bulk-done-pure>
+  var BULK_DONE_MS = 2 * 86400000;
+  var bulkDoneModal = null;
+  var closeBulkDoneModal = function () { if (bulkDoneModal) { bulkDoneModal.remove(); bulkDoneModal = null; } };
+  var openBulkDoneConfirm = function (n, go) {
+    closeBulkDoneModal();
+    var m = document.createElement('div');
+    m.className = 'web-modal';
+    m.innerHTML = '<div class="wm-card" role="alertdialog" aria-modal="true" aria-labelledby="wm-bd">' +
+      '<h3 id="wm-bd">标记 ' + n + ' 个对话为已完成？</h3>' +
+      '<p class="wm-hint">这 ' + n + ' 个对话最后一条消息都在 2 天前、名下没有未结的 duty。已置顶的、仍有 duty 开着的对话不会动。标完可以在提示条上撤销。</p>' +
+      '<div class="wm-btns"><button type="button" class="wm-cancel">取消</button><button type="button" class="wm-ok">标记 ' + n + ' 个</button></div></div>';
+    document.body.appendChild(m);
+    bulkDoneModal = m;
+    m.querySelector('.wm-cancel').onclick = closeBulkDoneModal;
+    m.querySelector('.wm-ok').onclick = function () { closeBulkDoneModal(); go(); };
+    m.addEventListener('mousedown', function (e) { if (e.target === m) closeBulkDoneModal(); });
+    m.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); closeBulkDoneModal(); } });
+    m.querySelector('.wm-cancel').focus();   // 默认焦点落在「取消」: 误按 Enter 不会批量改
+  };
+  var markOldChatsDone = function () {
+    var cut = srvNow() - BULK_DONE_MS;
+    var tops = TG.data ? topsOf(TG.data.roots, scopedRooms()) : [];
+    var cands = bulkDoneCandidates(tops, cut, curPrefs(), lastAtOf);
+    if (!cands.length) { webToast('没有可标记的对话 (2 天前、没有未结 duty、未置顶)'); return; }
+    openBulkDoneConfirm(cands.length, function () {
+      var p = curPrefs(), marks = {};
+      cands.forEach(function (t) { if (!p.done[t.room]) { marks[t.room] = p.done[t.room] = lastOfRoom(t.room); } });
+      var ids = Object.keys(marks);
+      savePrefsLocal();
+      schedulePrefsPush({ op: 'merge', prefs: { done: p.done, pin: p.pin } });
+      convsEl._html = '';
+      renderList();
+      webToast('已标记 ' + ids.length + ' 个 2 天前的对话为已完成', { label: '撤销', go: function () {
+        var q = curPrefs();
+        ids.forEach(function (id) {
+          var cur = q.done[id];
+          if (!cur || cur.at !== marks[id].at || cur.seq !== marks[id].seq) return;   // 期间被人重新标过 / 取消过的不碰 (按值比: 服务端回灌会换对象)
+          delete q.done[id];
+          schedulePrefsPush({ op: 'done', room: id, value: null });
+        });
+        savePrefsLocal();
+        convsEl._html = '';
+        renderList();
+        webToast('已撤销, ' + ids.length + ' 个对话恢复');
+      } });
+    });
   };
   var chatPinned = function (id) { return !!curPrefs().pin[id]; };
   var togglePin = function (id) {
