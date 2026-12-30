@@ -3015,17 +3015,9 @@
     return mode === 'member' && ds ? (ds.owesTotal || 0) + (ds.owedTotal || 0) : 0;
   };
   var CX_TITLE = { room: '房间', member: '成员' };
-  // 「成员」模式 (chat-workbench §4.4): 不重复左上名片 (名片只留一行, 详情在名片的展开态) —— 这里只写一行身份 · 正在做什么 · 它欠的 · 它派出未收回的。
+  // 「成员」模式 (chat-workbench §4.4): 不重复左上名片 (名片只留一行, 详情在名片的展开态) —— 这里只留它欠的 · 它派出未收回的账。
   // 欠 / 被欠来自名片的 debts (跨 room, 每张卡带所在 room 名, 点卡进那个 room 并定位到派活行); 空组写一句空态, 不留白。
-  // 「正在」与线程底部同一个判据 (D.doing = 此刻最近一轮的最近一次工具调用)。
-  var wzDoing = function () {
-    var d = D.doing;
-    if (!d) return '<div class="cx-mem"><p class="cx-empty cx-idle"><span class="cx-idle-ic" aria-hidden="true"></span>此刻空闲 · 没有正在做的事</p></div>';
-    var meta = [(d.since ? '已 ' + durText(srvNow() - d.since) : ''), d.dg || ''].filter(Boolean).join(' · ');
-    return '<div class="cx-mem"><div class="wz-row live cx-doing">' +
-      '<div class="cx-doing-hd"><i class="bt-pulse" aria-hidden="true"></i><span class="cx-doing-k">正在' + (d.tool ? ': <b>' + esc(d.tool) + '</b>' : '处理') + (d.target ? ' <code>' + esc(d.target) + '</code>' : '') + '</span></div>' +
-      (meta ? '<div class="cx-doing-m">' + esc(meta) + '</div>' : '') + '</div></div>';
-  };
+  // 不再渲染「正在做什么 / 此刻空闲」那张状态卡 (线程底部与过程气泡里的「正在」仍保留)。
   var debtGroup = function (title, tip, items, total, mk, empty) {
     return '<div class="cx-sec"><h3 class="cx-sh" title="' + esc(tip) + '">' + title + ' <b>' + total + '</b></h3>' +
       (items.length ? '<div class="du-list">' + dutyCardsHTML(items.map(mk), { room: true }) + '</div>'
@@ -3096,16 +3088,16 @@
   };
   var drawMemberPanel = function () {
     var w = D.wizard, me = safeName(w.name || w.id), ds = D.debts || { owes: [], owesTotal: 0, owed: [], owedTotal: 0 };
-    var owesT = ds.owesTotal || 0, owedT = ds.owedTotal || 0, g = D.graph, narrow = isNarrow();
-    // 成员身份只画一次 (右侧名片 rolebar); 这里不再重复头像 / 名字 / 状态卡, 只留正在做什么与账。
-    // 新 daemon 给 graph = 依赖树; 老 daemon 没有 graph 时退回「欠的 / 派出的」两组卡。窄屏把树放在「正在」之前: sheet 一打开就看见它。
+    var owesT = ds.owesTotal || 0, owedT = ds.owedTotal || 0, g = D.graph;
+    // 成员身份只画一次 (右侧名片 rolebar); 这里不再重复头像 / 名字 / 状态卡, 只留账 (「正在做什么」卡已去掉)。
+    // 新 daemon 给 graph = 依赖树; 老 daemon 没有 graph 时退回「欠的 / 派出的」两组卡。
     var hasG = !!(g && g.nodes && g.nodes.length);
     var acct = hasG ? dagHTML(g, { self: true })
       : owesT === 0 && owedT === 0
         ? '<div class="cx-sec"><div class="cx-clean" title="欠的 0 · 派出的 0"><span class="cx-clean-ic" aria-hidden="true">✓</span><span class="cx-clean-tx"><b>两清</b> · 手上没有未交代的事</span></div></div>'
         : debtGroup('欠的', '处理人是该成员、还没交代的账 (跨 room)', ds.owes || [], owesT, function (x) { return duOfDebt(x, true, me); }, '没有欠着的事') +
           debtGroup('派出的', '提问人是该成员、对方还没交代的账 (跨 room)', ds.owed || [], owedT, function (x) { return duOfDebt(x, false, me); }, '没有派出去的事');
-    var html = narrow && hasG ? acct + wzDoing() : wzDoing() + acct;
+    var html = acct;
     if (putBody('member', html)) {
       bindDutyJumps();
       gbody.querySelectorAll('[data-dagf]').forEach(function (b) { b.onclick = function () { setDagF(b.getAttribute('data-dagf')); }; });

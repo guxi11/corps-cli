@@ -455,7 +455,7 @@ try {
   const side = await page.evaluate(() => ({
     gside: !(document.querySelector("#gside") || {}).hidden,
     mode: ((document.querySelector("#gside") || {}).className || ""),
-    memPanel: !!document.querySelector("#cx-body .cx-mem"),
+    memPanel: !!document.querySelector("#cx-body .cx-sec"),
     // session 下拉在 aa5843a 从 #rv-session 挪进名片的 #rb-sp (旧断言一直红着, 这次一并改过来)。
     sess: !!document.querySelector("#rb-who #rb-sp"),
     charterBtn: !!document.querySelector("#ch-acts #rv-charter"),
@@ -1769,13 +1769,13 @@ try {
     assert.equal(await mp.evaluate(() => document.querySelectorAll("#gside section").length), 0, "成员模式同样不用 <section>");
     assert.deepEqual(mem.heads, ["bob：整理文档", "bob：查一下配置"], "member 名在事项前面, 冒号分隔: " + JSON.stringify(mem));
     assert.equal(mem.rooms, 0, "成员卡不展示 room / workspace 名");
-    assert.match(mem.doing, /正在.*Bash.*npm test/, "「正在」与线程底部同一判据 (D.doing): " + mem.doing);
+    assert.equal(mem.doing, "", "成员面板不再渲染「正在做什么」状态卡: " + mem.doing);
     assert.equal(mem.dupJob, false, "右栏不重复名片内容 (职责 / facts)");
     assert.deepEqual(mem.states, ["doing:进行中", "wait:等 张三"], "被欠的那张: 球在 张三 → 等 张三: " + JSON.stringify(mem.states));
     // 成员视图 4s 一拍的轮询: 右栏 / 名片 HTML 没变就不动 DOM, 展开态不丢。
-    await mp.evaluate(() => { document.querySelector("#gside .cx-mem").__keep = 1; document.querySelector("#gside .du-card").__keep = 1; document.querySelector("#rb-who .rb-one").__keep = 1; });
+    await mp.evaluate(() => { document.querySelector("#gside .cx-sec").__keep = 1; document.querySelector("#gside .du-card").__keep = 1; document.querySelector("#rb-who .rb-one").__keep = 1; });
     await mp.waitForTimeout(9000);
-    const keptM = await mp.evaluate(() => ({ mem: !!document.querySelector("#gside .cx-mem").__keep, card: !!document.querySelector("#gside .du-card").__keep, one: !!document.querySelector("#rb-who .rb-one").__keep }));
+    const keptM = await mp.evaluate(() => ({ mem: !!document.querySelector("#gside .cx-sec").__keep, card: !!document.querySelector("#gside .du-card").__keep, one: !!document.querySelector("#rb-who .rb-one").__keep }));
     assert.deepEqual(keptM, { mem: true, card: true, one: true }, "成员视图轮询后右栏 / 名片 DOM 节点没被换: " + JSON.stringify(keptM));
     await mp.click('#gside .du-card[data-du-card="aa000001.3"] .du-main');
     await mp.waitForFunction((g) => document.querySelector('.rv-msg[data-id="aa000001.3"].hit') && /room=/.test(location.search) && decodeURIComponent(location.search).includes(g), G, { timeout: 5000 });
@@ -1788,7 +1788,7 @@ try {
       clean: [...document.querySelectorAll("#gside .cx-clean")].map((e) => e.textContent),
       secs: document.querySelectorAll("#gside .cx-sh").length,
     }));
-    assert.deepEqual(empties, { empties: ["此刻空闲 · 没有正在做的事"], clean: ["✓两清 · 手上没有未交代的事"], secs: 0 }, "双空 = 一块两清状态卡, 不再有两组标题: " + JSON.stringify(empties));
+    assert.deepEqual(empties, { empties: [], clean: ["✓两清 · 手上没有未交代的事"], secs: 0 }, "双空 = 一块两清状态卡, 不再有两组标题: " + JSON.stringify(empties));
     globalThis.__debts = { owes: [], owesTotal: 0, owed: [{ msg: "ee000001.1", room: G, roomLabel: "群G", title: "查一下配置", other: "bob", kind: "ask", at: T0 }], owedTotal: 1 };
     await mp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
     await mp.waitForSelector("#gside.ctx-member .du-card", { timeout: 5000 });
@@ -2210,14 +2210,15 @@ try {
     globalThis.__live = liveOf("tl2"); globalThis.__stepsFn = () => mk(3);
     await pf.waitForSelector(".rv-live .px-step", { timeout: 10000 });
     await pf.close();
-    // 成员面板里的「正在」行只是状态行 (不再是按钮: 过程不在右栏)
+    // 成员面板不再渲染「正在做什么 / 此刻空闲」状态卡 (过程仍在 chat detail 内联)
     globalThis.__live = undefined; globalThis.__stepsFn = () => mk(3);
     globalThis.__doing = { tool: "Bash", target: "npm test", since: Date.now() - 42000, dg: "", turn: "tl3" };
     const pmv = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await pmv.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent("chat:wrG#guide") + "&room=", { waitUntil: "load" });
     await pmv.addStyleTag({ content: css });
-    await pmv.waitForSelector(".cx-mem .wz-row.live", { timeout: 8000 });
-    assert.ok(await pmv.evaluate(() => document.querySelector(".cx-mem .wz-row.live").tagName !== "BUTTON" && !document.querySelector("button.wz-open")), "成员面板的「正在」是状态行, 不是入口");
+    await pmv.waitForSelector("#gside.ctx-member", { timeout: 8000 });
+    const gone = await pmv.evaluate(() => ({ mem: !!document.querySelector(".cx-mem"), live: !!document.querySelector(".wz-row.live"), idle: !!document.querySelector(".cx-idle") }));
+    assert.deepEqual(gone, { mem: false, live: false, idle: false }, "成员面板不再渲染「正在做什么/此刻空闲」状态卡: " + JSON.stringify(gone));
     await pmv.close();
     globalThis.__live = undefined; globalThis.__stepsFn = undefined; globalThis.__doing = undefined;
   }
