@@ -255,6 +255,9 @@ export interface CharterRecord {
   createdAt: number;
   target: string;
   text: string;
+  /** 这份宪章压进的是哪一段会话 (spawn / /new 时那次会话的 sessionId)。缺省 = 加字段之前的
+   *  老记录 (只留最新一份, 归属算最后一段会话)。 */
+  sessionId?: string;
   /** 出身: 谁生的、带没带上下文 (clone / spawn)、上下文 fork 自谁 (克隆的是别人时)。缺省 = 没有
    *  归谁管 (聊天的默认会话 / detached) 或是加字段之前的老记录 (出身只在 text 里)。
    *  宪章不进 TTL, 注册表里的记录被 forget 删掉之后, 家谱靠它还在。 */
@@ -323,10 +326,14 @@ export const createDetailStore = (opts: { stateDir: string; log?: Logger }): Det
   // 它不占预算: 一个聊天一条, 上限就是聊天数。
   const evictable = (r: DetailRecord): boolean => r.kind !== "chat" && r.kind !== "charter";
 
-  /** 同一个 wizard 的旧宪章让位 —— 写入与回放走同一条, 回放按落盘顺序, 后写的赢。 */
+  /** 同一个 wizard 同一段会话的旧宪章让位 —— 写入与回放走同一条, 回放按落盘顺序, 后写的赢。
+   *  不同会话各留一份 (/new 之后旧会话区还要看属于它自己的那份)。 */
   const supersede = (rec: DetailRecord): void => {
     if (rec.kind !== "charter") return;
-    for (const [k, v] of store) if (v.kind === "charter" && v.target === rec.target && k !== rec.id) store.delete(k);
+    const sid = rec.sessionId ?? "";
+    for (const [k, v] of store) {
+      if (v.kind === "charter" && v.target === rec.target && (v.sessionId ?? "") === sid && k !== rec.id) store.delete(k);
+    }
   };
 
   const gc = (): void => {

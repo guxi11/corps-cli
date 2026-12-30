@@ -316,7 +316,7 @@ export interface MirrorBridge {
    *  respawn, a clone) asks it for the target's charter and presses the result
    *  into the new process's system prompt, so identity is a property of the
    *  session rather than of the one code path that happened to create it. */
-  setCharterProvider: (fn: (target: string, ctx?: { cwd?: string; cli?: CliBackendName }) => string) => void;
+  setCharterProvider: (fn: (target: string, ctx?: { cwd?: string; cli?: CliBackendName; sessionId?: string }) => string) => void;
   /** 把宪章挂到 target 的首条注入上 (见 AttachState.charterPending): index.ts 的
    *  init 自动建会话在 attach 之后调它; /clear 与压缩后的记忆重挂也走它
    *  (现渲染, 带上此后的 roster / 记忆增量)。false = 这个 target 还没有附着。 */

@@ -223,17 +223,19 @@ export const recordMark = (rec: Omit<MarkDetailRecord, "kind" | "createdAt"> & {
 // 两次落账时 upsert 成一条 (detail 只画最终交付的那句)。
 
 // 宪章: 每次渲染都是一次 spawn 要压进系统提示的那份 —— 记下来, rolepage 才看得见它在吃多少上下文。
-export const recordCharter = (target: string, text: string, lineage?: CharterLineage): void => {
+export const recordCharter = (target: string, text: string, lineage?: CharterLineage, sessionId?: string): void => {
   if (!store || !target || !text.trim()) return;
-  const full: CharterRecord = { kind: "charter", id: `k${randomBytes(12).toString("base64url")}`, createdAt: Date.now(), target, text, ...(lineage ? { lineage } : {}) };
+  const full: CharterRecord = { kind: "charter", id: `k${randomBytes(12).toString("base64url")}`, createdAt: Date.now(), target, text, ...(sessionId ? { sessionId } : {}), ...(lineage ? { lineage } : {}) };
   store.put(full);
   forwardToRemote(full);
 };
 
-/** 这条记录出现之前就已经活着的 wizard: 从 spawn 落在盘上的那份补一条, 已经有了就不动。 */
-export const backfillCharter = (target: string, text: string, at: number): void => {
-  if (!store || store.list().some((r) => r.kind === "charter" && r.target === target)) return;
-  const full: CharterRecord = { kind: "charter", id: `k${randomBytes(12).toString("base64url")}`, createdAt: at, target, text };
+/** 这条记录出现之前就已经活着的 wizard: 从 spawn 落在盘上的那份补一条, 已经有了就不动 (按会话算)。 */
+export const backfillCharter = (target: string, text: string, at: number, sessionId?: string): void => {
+  if (!store || !target || !text.trim()) return;
+  const sid = sessionId ?? "";
+  if (store.list().some((r) => r.kind === "charter" && r.target === target && (r.sessionId ?? "") === sid)) return;
+  const full: CharterRecord = { kind: "charter", id: `k${randomBytes(12).toString("base64url")}`, createdAt: at, target, text, ...(sessionId ? { sessionId } : {}) };
   store.put(full);
   forwardToRemote(full);
 };

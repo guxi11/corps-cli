@@ -43,7 +43,7 @@ import { createSpawnBreaker } from "./spawn-breaker.js";
 import { selectEffort, selectModel } from "./model-select.js";
 import { parseEffort, type Effort } from "../shared/effort.js";
 import { hasRegistry, liveSessionPids, pidAlive, sessionBySid, sessionOnPane } from "./corps-session.js";
-import { recordStatsLine, buildDetailUrl, buildChatUrl, publicBaseOf, roleUniq } from "./detail.js";
+import { recordStatsLine, recordCharter, buildDetailUrl, buildChatUrl, publicBaseOf, roleUniq } from "./detail.js";
 import type { TurnFrom } from "./detail.js";
 import { errText } from "./last-response.js";
 import { baseOfKey, displayName, createdAck, windowLabel, withTagHeader, withLinkedTagHeader, parseTagHeader } from "../shared/session-label.js";
@@ -505,12 +505,12 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   // 由 index.ts 在启动时装上 (注册表活在那边); 没装 = 退回无身份行为, 全链路无回归。
   // 声明在 attach 之前: 重启后按 pinned sessionId 直接 attach 的路径在 startMirror 的
   // 同步段里就会走到它 (const 有 TDZ, 放到后面整段初始化会直接抛)。
-  let charterOf: ((target: string, ctx?: { cwd?: string; cli?: CliBackendName }) => string) | undefined;
-  const setCharterProvider = (fn: (target: string, ctx?: { cwd?: string; cli?: CliBackendName }) => string): void => { charterOf = fn; };
+  let charterOf: ((target: string, ctx?: { cwd?: string; cli?: CliBackendName; sessionId?: string }) => string) | undefined;
+  const setCharterProvider = (fn: (target: string, ctx?: { cwd?: string; cli?: CliBackendName; sessionId?: string }) => string): void => { charterOf = fn; };
   // `cwd` = 这个 pane 正要启动的目录。attach 在 spawn 之后才发生, 所以此刻 getCwd
   // 给的还是上一个 pane 的目录 —— 换目录重开时照它渲染, 新 wizard 会以为自己还在
   // 旧工作区里。
-  const charterFor = (target: string, ctx?: { cwd?: string; cli?: CliBackendName }): string | undefined => {
+  const charterFor = (target: string, ctx?: { cwd?: string; cli?: CliBackendName; sessionId?: string }): string | undefined => {
     try { return charterOf?.(target, ctx); } catch { return undefined; }
   };
 
@@ -654,7 +654,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       cli: cliName,
       owed: owedCharter,
       jsonlPath,
-      render: () => charterFor(target, { cwd: a.runningCwd, cli: cliName }),
+      render: () => charterFor(target, { cwd: a.runningCwd, cli: cliName, sessionId }),
     });
     // 同一块 pane 上重绑 (re-attach / 换 sid) 沿用已存的身份; 新 pane 为空 (死 pane 保留
     // 绑定 / spawn-mode) 也沿用 —— 那是认回原 pane 的凭据, 别在重挂时丢掉; 真换了 pane
@@ -1118,7 +1118,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     const a = byTarget.get(target);
     if (!a) return false;
     const cli = backendForPath(a.jsonlPath).name;
-    const text = (charter ?? charterFor(target, { cwd: a.runningCwd, cli }) ?? "").trim();
+    const text = (charter ?? charterFor(target, { cwd: a.runningCwd, cli, sessionId: a.sessionId }) ?? "").trim();
     setCharterPending(a, charterRidesLaunch(cli) ? undefined : text);
     return true;
   };
@@ -1197,7 +1197,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     inFlightSids.add(freshSid);
     // 宪章只用来落盘 (spawn 侧 charters/<sid>.md) 与 codex 的 developer_instructions;
     // claude/codebuddy 的身份改由首条注入带 (下面挂到新附着上)。
-    const charter = opts?.systemPrompt ?? charterFor(target, { cwd: eff, cli: effCli });
+    const charter = opts?.systemPrompt ?? charterFor(target, { cwd: eff, cli: effCli, sessionId: freshSid });
     const r = await spawnTmuxClaude({
       cfg,
       log: log.child({ sub: "new-session", target }),
@@ -1217,6 +1217,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       if (r.tmuxPane) await runTmux(["kill-pane", "-t", r.tmuxPane]);
       return { ok: false, reason: "spawn completed after permission withdrawal; binding withheld" };
     }
+    // 领用备用池会换 sid: 宪章记在真正接手的那段会话名下 (charterFor 先按预定的 freshSid 记了一份)。
+    if (r.sessionId && charter?.trim()) recordCharter(target, charter, undefined, r.sessionId);
     const att = attach({
       sessionId: r.sessionId!,
       jsonlPath: r.jsonlPath!,

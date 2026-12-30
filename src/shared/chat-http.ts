@@ -43,7 +43,7 @@ import { hasMonitor, roomHash, unnamedWizard, unreadCount, whoKey, type MsgRow, 
 import { scopeFacts, scopeStates, viewScope, visibleTurnIds, type ViewScope } from "./view-scope.js";
 import { channelOf, makeDirectory, roleInfo, roleStats, sessionsOf, spanKey, type SessionSpan } from "./role-view.js";
 import { roomMembers } from "./group-members.js";
-import { charterBrief, charterView } from "./charter-view.js";
+import { charterBrief, charterBriefs, charterView, charterViewOf, chartersForSessions } from "./charter-view.js";
 import { renderToolBody } from "./detail-render.js";
 import { streamPage } from "./stream-page.js";
 import { scrubNames } from "./display-names.js";
@@ -682,6 +682,12 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         schedules,
         stats: roleStats(records, role, now, span),
         charter: charterBrief(ticketRecords(store.list(), ticket), role),
+        // 按会话归档的宪章摘要 (sessionId → 大小/时刻): 时间轴上每个 /new 分界线下的宪章栏按它出。
+        charters: (() => {
+          const all = ticketRecords(store.list(), ticket);
+          const latestSid = spans.length ? spans[spans.length - 1]!.sessionId : "";
+          return charterBriefs(all, role, latestSid);
+        })(),
         ...(uid && states.length ? { debts: debtsOf(states, uid, n, late), graph: dutyGraphOf(states, uid, n, now, late) } : {}),
         // 此刻在做什么: 只给在跑的 (busy) —— 空闲的 wizard 没有「正在」。
         ...(uid && fact?.busy ? ((): { doing?: unknown } => { const d = turnReader(records, f).liveOf(uid); return d ? { doing: { ...d.line, dg: d.dg, since: d.since, ...(d.turn ? { turn: d.turn } : {}) } } : {}; })() : {}),
@@ -945,7 +951,18 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     void getFacts(ticket).then((f) => {
       const records = ticketRecords(store.list(), ticket);
       const r = pickRole(makeDirectory(listRecent(ticket), f), ticket, url);
-      const v = r ? charterView(records, r) : undefined;
+      const sess = (url.searchParams.get("session") ?? "").trim();
+      let v;
+      if (sess) {
+        // 按 session 取这一段的宪章 (session 可以是 spanKey 也可以是 sessionId 本身)。
+        const spans = sessionsOf(records, r ?? "", Date.now());
+        const latestSid = spans.length ? spans[spans.length - 1]!.sessionId : "";
+        const span = spans.find((s) => spanKey(s) === sess);
+        const sid = span ? span.sessionId : sess;
+        v = r ? charterViewOf(records, sid ? chartersForSessions(records, r, latestSid).get(sid) : undefined) : undefined;
+      } else {
+        v = r ? charterView(records, r) : undefined;
+      }
       json(res, 200, v ? { ok: true, role: r, ...v } : { ok: true, role: r, none: true });
     });
   });

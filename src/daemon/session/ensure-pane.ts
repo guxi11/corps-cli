@@ -22,7 +22,7 @@ export interface EnsurePaneDeps extends Pick<MirrorDeps, "cfg" | "log" | "store"
   resumeTranscriptMissing: typeof resumeTranscriptMissing;
   listJsonls: (dir: string) => Set<string>;
   respawnRefusal: (a: AttachState) => string | undefined;
-  charterFor: (target: string, ctx?: { cwd?: string; cli?: ReturnType<typeof backendForPath>["name"] }) => string | undefined;
+  charterFor: (target: string, ctx?: { cwd?: string; cli?: ReturnType<typeof backendForPath>["name"]; sessionId?: string }) => string | undefined;
   respawnSpec: (a: AttachState) => { model?: string; effort?: Effort };
   noticeExternalImports: (a: AttachState | undefined, target: string, blocked: "external-imports" | undefined) => void;
   refreshPaneIdentity: (target: string, pane: string, jsonlPath: string) => void;
@@ -98,7 +98,7 @@ export const createEnsurePane = (deps: EnsurePaneDeps) => {
     const resumeBaseline = listJsonls(dirname(a.jsonlPath));
     // Respawn in the binding's runningCwd (pendingCwd doesn't apply to a mid-turn reincarnation —
     // only /new and /clear-with-pending swap cwd).
-    const charter = charterFor(target, { cwd: a.runningCwd, cli: respawnCli });
+    const charter = charterFor(target, { cwd: a.runningCwd, cli: respawnCli, sessionId: sid });
     const r = await spawnTmuxClaude({ cfg, log: log.child({ sub: "respawn", sessionId: sid }), resumeSessionId: sid, target, windowName: displayName(target) || target, cwdOverride: a.runningCwd, cli: respawnCli, ...respawnSpec(a), systemPrompt: charter });
     // 起 pane 期间会话换了身 (sid 变) 也算撤权: 重绑会把旧 sid 写回绑定。
     if (!o.permitted() || a.tmuxPane !== probedPane || a.sessionId !== sid) {

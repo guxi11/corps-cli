@@ -21,8 +21,33 @@ export const sectionsOf = (text: string): CharterSection[] =>
 const isCharter = (r: DetailRecord): r is CharterRecord => r.kind === "charter";
 const isTurnRec = (r: DetailRecord): r is TurnDetailRecord => r.kind === "turn";
 
-export const charterOf = (records: readonly DetailRecord[], role: string): CharterRecord | undefined =>
-  records.filter(isCharter).find((r) => r.target === role);
+export const charterOf = (records: readonly DetailRecord[], role: string, sessionId?: string): CharterRecord | undefined => {
+  const all = records.filter(isCharter).filter((r) => r.target === role);
+  if (!all.length) return undefined;
+  if (sessionId !== undefined) {
+    const exact = all.filter((r) => r.sessionId === sessionId).sort((a, b) => b.createdAt - a.createdAt)[0];
+    if (exact) return exact;
+    const legacy = all.filter((r) => !r.sessionId);
+    return legacy.length === 1 ? legacy[0] : undefined;
+  }
+  return all.slice().sort((a, b) => b.createdAt - a.createdAt)[0];
+};
+
+/** 按会话归档的宪章: sessionId → 最新一份。没有 sessionId 的老记录归到最后一段会话
+ *  (旧口径每个 wizard 只留最新一份, 那份就是最后一段会话的)。 */
+export const chartersForSessions = (
+  records: readonly DetailRecord[],
+  role: string,
+  latestSid = "",
+): Map<string, CharterRecord> => {
+  const out = new Map<string, CharterRecord>();
+  const cs = records.filter(isCharter).filter((r) => r.target === role).slice().sort((a, b) => a.createdAt - b.createdAt);
+  for (const c of cs) {
+    const sid = c.sessionId || latestSid;
+    if (sid) out.set(sid, c);
+  }
+  return out;
+};
 
 /** 实测底座: 宪章落下之后这个 wizard 的第一轮 (主会话, 不算子 agent) 第一次调用送入的上下文。
  *  `resumed` = 那一段是 --resume 续上的老会话, 底座里还含着它之前的对话, 不是纯开局。 */
@@ -35,13 +60,26 @@ export const baselineOf = (records: readonly DetailRecord[], c: CharterRecord): 
 };
 
 /** 侧栏入口要的那一点: 有没有、多大、何时。 */
-export const charterBrief = (records: readonly DetailRecord[], role: string): { tokens: number; at: number } | undefined => {
-  const c = charterOf(records, role);
+export const charterBrief = (records: readonly DetailRecord[], role: string, sessionId?: string): { tokens: number; at: number } | undefined => {
+  const c = charterOf(records, role, sessionId);
   return c && { tokens: estTokens(c.text), at: c.createdAt };
 };
 
-export const charterView = (records: readonly DetailRecord[], role: string) => {
-  const c = charterOf(records, role);
-  if (!c) return undefined;
-  return { at: c.createdAt, tokens: estTokens(c.text), sections: sectionsOf(c.text), baseline: baselineOf(records, c) };
+/** 每个会话的宪章摘要: sessionId → { tokens, at } (给时间轴上每个 /new 分界线下的宪章栏用)。 */
+export const charterBriefs = (
+  records: readonly DetailRecord[],
+  role: string,
+  latestSid = "",
+): Record<string, { tokens: number; at: number }> => {
+  const out: Record<string, { tokens: number; at: number }> = {};
+  for (const [sid, c] of chartersForSessions(records, role, latestSid)) out[sid] = { tokens: estTokens(c.text), at: c.createdAt };
+  return out;
 };
+
+export const charterViewOf = (records: readonly DetailRecord[], c: CharterRecord | undefined) => {
+  if (!c) return undefined;
+  return { at: c.createdAt, tokens: estTokens(c.text), sections: sectionsOf(c.text), baseline: baselineOf(records, c), ...(c.sessionId ? { sessionId: c.sessionId } : {}) };
+};
+
+export const charterView = (records: readonly DetailRecord[], role: string, sessionId?: string) =>
+  charterViewOf(records, charterOf(records, role, sessionId));

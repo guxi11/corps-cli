@@ -886,6 +886,7 @@ const main = async (): Promise<void> => {
       const spec = newStewardSpec(cfg, target, backendName);
       const r = await spawnTmuxClaude({ cfg, log: spawnLog, target, windowName: target, systemPrompt: charter, ...spec });
       if (!r.ok) { json(res, 500, { ok: false, reason: r.reason }); return; }
+      if (r.sessionId && charter?.trim()) recordCharter(target, charter, undefined, r.sessionId);
       const att = m.attach({ sessionId: r.sessionId!, jsonlPath: r.jsonlPath!, target, tmuxPane: r.tmuxPane, tmuxSession: r.tmuxSession });
       // spawn 不再带宪章 (省冷启动), 身份改挂到这个 pane 的首条注入上。
       if (att.ok) m.armCharter(target, charter);
@@ -4674,7 +4675,7 @@ const main = async (): Promise<void> => {
     // 之后没有快照, 只指路不补发。
     const chartered = new Map<string, readonly string[]>();
 
-    type CharterOpts = { parent?: string; forkOf?: string; inherited?: boolean; cwd?: string; cli?: CliBackendName };
+    type CharterOpts = { parent?: string; forkOf?: string; inherited?: boolean; cwd?: string; cli?: CliBackendName; sessionId?: string };
     const charterOptsOf = (target: string, cwd?: string): CharterOpts => {
       const rec = wizards.get(target);
       return { parent: rec?.parent, forkOf: rec?.forkOf, inherited: !!rec?.clonedFrom, cwd };
@@ -4723,7 +4724,7 @@ const main = async (): Promise<void> => {
     const charterFor = (target: string, o: CharterOpts): string => {
       chartered.set(target, wizards.get(target)?.memory ?? []);
       const text = charterText(target, o);
-      recordCharter(target, text, o.parent ? { parent: o.parent, kind: o.inherited ? "clone" : "spawn", ...(o.forkOf ? { forkOf: o.forkOf } : {}) } : undefined);
+      recordCharter(target, text, o.parent ? { parent: o.parent, kind: o.inherited ? "clone" : "spawn", ...(o.forkOf ? { forkOf: o.forkOf } : {}) } : undefined, o.sessionId);
       return text;
     };
 
@@ -4759,7 +4760,7 @@ const main = async (): Promise<void> => {
       // 就被读成自己的 set_workspace + handoff (2026-11-17 teststrict)。它的「宪章」就是引导
       // 话术 (三件工具 + 绑定之外的不要自己做), 由 inbound 每轮 armCharter 覆盖具体那一条。
       if (isGuideManifestation(wizardStore()?.get(target))) return renderGuideOpening(guideCandidatesOf(wizardStore()?.classes?.all() ?? []));
-      return charterFor(target, { ...charterOptsOf(target, ctx?.cwd), cli: ctx?.cli });
+      return charterFor(target, { ...charterOptsOf(target, ctx?.cwd), cli: ctx?.cli, sessionId: ctx?.sessionId });
     });
 
     // 宪章记录是后来才有的: 已经在跑的 wizard 拿 spawn 落盘的那份 (state/charters/<sid>.md) 补上,
@@ -4772,7 +4773,7 @@ const main = async (): Promise<void> => {
         try {
           if (!file || !existsSync(file)) return;
           const text = readFileSync(file, "utf8");
-          backfillCharter(w.target, text, statSync(file).mtimeMs);
+          backfillCharter(w.target, text, statSync(file).mtimeMs, sid);
           // 宪章是出生快照: 出生时聊天还没名字的会话, 一辈子自报「(未命名)」。
           // 补过名 / 改过名的, 这里把新宪章挂到它下一次注入上。
           const want = w.name || "(未命名)";
@@ -5479,6 +5480,7 @@ const main = async (): Promise<void> => {
         return { status: 500, body: { ok: false, reason: r.reason } };
       }
       if (!ownsSlot(slotR)) return { status: 409, body: { ok: false, reason: "birth identity replaced during spawn" } };
+      if (r.sessionId && charter?.trim()) recordCharter(target, charter, { parent: self, kind: inherit ? "clone" : "spawn", ...(forkOf ? { forkOf } : {}) }, r.sessionId);
       finishSlot(slotR);
       wizards.upsert(target, { clonedFrom: r.inherited ? sourceInfo?.sessionId ?? "" : "", ...(r.inherited ? {} : { forkOf: undefined }) });
       const kid = briefOf(self, target);

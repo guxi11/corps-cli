@@ -142,6 +142,9 @@ export interface StreamRow {
   kind: "in" | "out" | "mark" | "ledger" | "note";
   /** note 行 (成员变动系统通知) 的分类: join / leave / remove; 文案在 text。 */
   note?: "join" | "leave" | "remove";
+  /** mark 行 (/clear /new / 会话轮换): 断点之后那一段会话的 sessionId 与成因。 */
+  sessionId?: string;
+  cut?: string;
   ts: number;
   from?: string;
   fromName?: string;
@@ -413,7 +416,7 @@ export const wizardStream = (
   const marks: StreamRow[] = marksOf(records, role)
     .filter((mk) => inSpanTs(mk.createdAt))
     .map((mk) => ({ id: "m:" + mk.id, kind: "mark", ts: mk.createdAt, from: role, fromName: dir.nameOf(role),
-      fromLabel: dir.labelOf(role), html: renderCutMark(mk).html }));
+      fromLabel: dir.labelOf(role), ...(mk.sessionId ? { sessionId: mk.sessionId } : {}), cut: mk.cut, html: renderCutMark(mk).html }));
   const seen = new Set<string>();
   const loose: StreamRow[] = [...q.msgs.filter((m) => !m.turn || !outTurns.has(m.turn)), ...(q.woke ?? [])]
     .filter((m) => inSpanTs(m.at) && !seen.has(m.id) && !!seen.add(m.id))
