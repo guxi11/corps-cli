@@ -61,18 +61,26 @@ const PW_FLAGS: readonly PwFlag[] = [
   { cmd: "mosquitto_(?:pub|sub|rr)", flag: "P", spaced: true, attached: true },
   { cmd: "ssh-keygen", flag: "[NP]", spaced: true },                                           // -N 新口令 / -P 旧口令
 ];
-// 上下文写成后顾 (lookbehind), 命令名到旗标最多隔 400 字符 (有界: 单行巨长输出里密集的 -a / -w 不会把回扫拖成平方): 一条命令里有几个口令旗标 (ssh-keygen -P old -N new) 各自独立命中, 不是每条命令只遮第一个。
-const ctx = (f: PwFlag): string => "(?<=(?<![\\w-])(?:" + f.cmd + ")(?![\\w-])[^\\n;&|]{0,400}?\\s-" + f.flag + ")";
-const PW_RULES: ReadonlyArray<readonly [RegExp, string]> = PW_FLAGS.flatMap((f): Array<readonly [RegExp, string]> => [
-  ...(f.attached ? [[new RegExp(ctx(f) + "(?=[^\\s-])" + (f.skipNumeric ? "(?!\\d+(?:[\\s;&|]|$))" : "") + "\\S+", "g"), "***"] as const] : []),
-  ...(f.spaced ? [[new RegExp(ctx(f) + "(\\s+)(?!-)" + VAL_SRC, "g"), "$1***"] as const] : []),
-]);
+// 实现 = 先整体判一次文本里有没有这些命令名 (没有就整体跳过), 有则按命令名定位一次、只在命令后面 ≤400 字符的片段 (到 ; & | 换行为止) 里处理旗标。
+// 不用后顾: 后顾会在每个 ` -a` 位置都回扫 400 字符, 大输出 (数 MB 的 env / 日志) 里同步跑会堵住 svr 事件循环。一条命令里几个口令旗标各自命中 (ssh-keygen -P old -N new)。
+const CMD_PRESENT_RE = new RegExp("(?<![\\w-])(?:" + PW_FLAGS.map((f) => f.cmd).join("|") + ")(?![\\w-])");
+const PW_RULES: ReadonlyArray<(s: string) => string> = PW_FLAGS.map((f) => {
+  const head = new RegExp("(?<![\\w-])(?:" + f.cmd + ")(?![\\w-])[^\\n;&|]{0,400}", "g");
+  const flag = "(\\s-" + f.flag + ")";
+  const tails: Array<readonly [RegExp, string]> = [
+    ...(f.attached ? [[new RegExp(flag + "(?=[^\\s-])" + (f.skipNumeric ? "(?!\\d+(?:[\\s;&|]|$))" : "") + "\\S+", "g"), "$1***"] as const] : []),
+    ...(f.spaced ? [[new RegExp(flag + "(\\s+)(?!-)" + VAL_SRC, "g"), "$1$2***"] as const] : []),
+  ];
+  return (s: string) => s.replace(head, (seg) => tails.reduce((acc, [re, to]) => acc.replace(re, to), seg));
+});
+const redactPwFlags = (s: string): string => (CMD_PRESENT_RE.test(s) ? PW_RULES.reduce((acc, rule) => rule(acc), s) : s);
+
 // passwd 是命令时才认 (一条命令的开头 / sudo 之后), 不遮「the passwd file」这样的行文。
 const PASSWD_RE = /((?:^|[;&|(\n])\s*(?:sudo\s+(?:-\S+\s+)*)?passwd\s+)(?!-)[^\s;&|]+/g;
 
 /** 自由文本脱敏: PEM 私钥块 · URL 内凭据 · 命令行旗标 · 赋值式 (含 Bearer) · 裸 token; 整串像凭据同样 ***。 */
 export const redactText = (s: string): string =>
-  PW_RULES.reduce((acc, [re, to]) => acc.replace(re, to), redactString(s))
+  redactPwFlags(redactString(s))
     .replace(PEM_RE, "***")
     .replace(URL_CRED_RE, "$1***@")
     .replace(FLAG_RE, (m, flag: string) => (isCountKey(flag) ? m : flag + "***"))

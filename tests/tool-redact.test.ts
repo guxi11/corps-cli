@@ -103,6 +103,24 @@ for (const x of [
 // 上下文只管同一条命令: 分号后的 -P / -w 属于别的命令
 same("zip a.zip f; tar -P -xf x", "zip 之后 `;` 另起的命令不受影响");
 
+// ── 大输入耗时 (同步跑会堵 svr 事件循环): 旗标规则不得让大输出慢一个数量级 ──
+{
+  const best = (text: string): number => Math.min(...[0, 1, 2].map(() => { const t0 = performance.now(); redactText(text); return performance.now() - t0; }));
+  const base = best("lorem ipsum dolor sit amet consectetur\n".repeat(42000));   // ≈1.6MB 无旗标基线
+  const limit = base * 10 + 300;   // 宽松: 一个数量级 + 300ms 余量, 防机器抖动
+  for (const [label, text] of [
+    ["1.6MB 密集 -a -w -P -N (无命令名)", "foo -a x -w y -P z -N q bar\n".repeat(60000)],
+    ["30 万个 ` -a` 单行", " -a".repeat(300000)],
+    ["1.6MB 带命令名的密集旗标行", "mysql -a x -w y -P z -N q bar\n".repeat(55000)],
+    ["命令名后 1.5MB 单行密集旗标", "mysql" + " -a x -w y -P z".repeat(100000)],
+  ] as const) {
+    const t = best(text);
+    assert.ok(t < limit, `${label}: ${t.toFixed(0)}ms (基线 ${base.toFixed(0)}ms, 上限 ${limit.toFixed(0)}ms)`);
+  }
+  // 慢路径不影响结果: 大输出里夹一条真命令仍被遮
+  assert.ok(redactText("x\n".repeat(100000) + "sshpass -p hunter2 ssh h").endsWith("sshpass -p *** ssh h"), "大输出末尾的口令旗标仍遮");
+}
+
 // ── 路由: data 与 html 两路 ──
 const rec = {
   kind: "turn", id: "t", createdAt: 1, updatedAt: 2, closed: true, target: "u", items: [

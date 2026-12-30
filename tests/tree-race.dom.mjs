@@ -138,6 +138,26 @@ try {
     assert.deepEqual(errs, [], "B: 页面无 JS 报错");
     await ctx.close();
   }
+  // C) 加载更多的 fetch 挂死: 按钮一直「加载中」会卡死 → 30s 超时后按钮恢复可点; 之后点出的新一次加载更多正常追加, 那次挂死请求迟到 (6s 后才回) 的旧结果按序号丢弃, 不得把树整页替换成一页。
+  {
+    const { ctx, page, errs } = await fresh();
+    delayFn = (r) => (r.treeOffset === "60" ? 6000 : 0);
+    await page.locator(".tg-cut[data-tgmore]").click();
+    await page.waitForTimeout(200);
+    assert.match(await page.locator(".tg-cut").innerText(), /加载中/, "点后显示加载中");
+    await page.clock.fastForward(20000);
+    assert.match(await page.locator(".tg-cut").innerText(), /加载中/, "20s 时仍在等 (没到 30s 超时)");
+    await page.clock.fastForward(12000);   // 超过 30s: 视为挂死
+    assert.equal(await page.locator(".tg-cut[data-tgmore]").count(), 1, "30s 后按钮恢复可点 (不再是「加载中」)");
+    delayFn = null;
+    await page.locator(".tg-cut[data-tgmore]").click();
+    await page.waitForFunction(() => document.querySelectorAll(".ci.top").length === 120, null, { timeout: 10000 });
+    await page.waitForTimeout(6500);   // 挂死的那次现在才回
+    assert.equal(await rowsOf(page), 120, "迟到的旧回包被丢弃: 仍是 120 棵");
+    assert.equal((await cached(page)).n, 120, "缓存里也是 120 棵");
+    assert.deepEqual(errs, [], "C: 页面无 JS 报错");
+    await ctx.close();
+  }
   console.log("tree-race.dom.mjs ok");
 } finally {
   await browser.close();
