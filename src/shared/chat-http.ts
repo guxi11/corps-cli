@@ -582,19 +582,16 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
             if (agg.length) { rounds = agg.sort((a, b) => a.at - b.at); monitorShared = true; }
           }
           if (!rounds.length) return { monitorRounds: rounds, ...(monitorShared ? { monitorShared: true } : {}) };
-          const uids = new Set<string>();
-          for (const x of monStates) for (const m of x.members.values()) if (m.role === "monitor" && m.who.kind === "wizard") uids.add(m.who.id);
-          const targets = new Set<string>();
-          for (const wz of f.wizards) if (wz.uid && uids.has(wz.uid)) targets.add(wz.target);
           type Extra = { tool: string; args?: string; text: string };
           type Rec = { wakeInput: string; extraInputs: Extra[]; turnId: string };
           const byRe = new Map<string, Rec>();
           const norm = (x: string): string => String(x || "").trim().replace(/^#/, "");
           const shortTool = (x: unknown): string => String(x || "").replace(/^.*__/, "");
           const readTools = new Set(["room_read", "read_channel", "wizard_roster"]);
-          if (targets.size) {
+          // monitor turn: target 是 #monitor (频道共享 / room perceptron) 的轮次; re 是全机唯一的账本消息 id, 按它精确配对。
+          {
             for (const rec of listRecent(ticket)) {
-              if (!isTurn(rec) || !rec.target || !targets.has(rec.target)) continue;
+              if (!isTurn(rec) || !rec.target || !/#monitor(?:-\d+)?$/.test(rec.target)) continue;
               const results = new Map<string, string>();
               for (const it of rec.items ?? []) if (it.t === "tool_result") results.set(it.toolUseId, it.body);
               const activates: string[] = [];
