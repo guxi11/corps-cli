@@ -1402,7 +1402,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-msg.wb.proc-on .rv-dg { background: var(--st-go-bg); color: var(--st-go) }
 
 /* 线程底部「正在」指示 */
-.thread-box .rv-typing { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 6px 16px; background: var(--them); font-size: var(--fs-sub); color: var(--mute) }
+.thread-box .rv-typing { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 16px; font-size: var(--fs-sub); color: var(--mute) }   /* 整行无底色; 底色只给每位的胶囊 (.ty-one) */
 .thread-box .rv-typing[hidden] { display: none }
 .rv-typing .ty-one { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100% }
 .rv-typing .ty-one b { color: var(--ink) }
@@ -1600,7 +1600,7 @@ button.du-pill { cursor: pointer }
 .rv-msg.wb .rv-hd .rv-dg.in-hd.on { background: none; color: var(--st-go) }
 
 /* 「正在」指示的每一位是 button: hover / focus 有态, 键盘 Enter / Space 原生可达; 点开在它上方摊出这一轮的步骤 */
-.rv-typing button.ty-one { border: 0; border-radius: 8px; padding: 2px 6px; margin: -2px -6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer }
+.rv-typing button.ty-one { border: 0; border-radius: 10px; padding: 3px 10px; margin: 0; background: var(--them); color: inherit; font: inherit; text-align: left; cursor: pointer }
 .rv-typing button.ty-one:hover { background: var(--them-soft) }
 
 .rv-typing button.ty-one:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
@@ -1695,7 +1695,7 @@ button.du-pill { cursor: pointer }
   .thread-box .rv-typing { padding: 4px 12px }
   .rv-typing .ty-one { white-space: nowrap; min-height: 32px }
   .rv-typing .ty-one code { flex: 0 1 auto; min-width: 0 }
-  .rv-typing button.ty-one { min-height: 40px; margin-top: -4px; margin-bottom: -4px }
+  .rv-typing button.ty-one { min-height: 40px }
 }
 /* 触屏没有 hover: 已完成勾子仍用宽屏同款 (右缘渐隐底 + ✓), 平时不显示; 右滑该行 (chat.js 加 .swiped) 才露出来, 再点 ✓ 标记 / 取消已完成 */
 .ci.swiped { background: #f2f4f8 }
