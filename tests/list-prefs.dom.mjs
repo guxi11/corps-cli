@@ -166,6 +166,8 @@ try {
   assert.equal(await page2.locator('.ci.top[data-room="' + P + '"] [data-cpin].on').count(), 1, "新环境 pin 状态来自服务端");
   // 置顶区: 位于列表最上方且有独立置顶区包裹; sticky 吸顶样式生效
   assert.equal(await page2.locator('.rv-pinned [data-room="' + P + '"]').count(), 1, "置顶行在置顶区内");
+  assert.equal(await page2.locator('.rv-pin-hd').count(), 0, "置顶区不再显示「置顶」小标题");
+  assert.equal((await page2.locator('.rv-pinned').innerText()).trim().startsWith("置顶"), false, "置顶区顶部没有「置顶」二字");
   await page2.addStyleTag({ content: CSS });   // fixture 外壳不带 chat.css, 这里补上量 sticky
   assert.equal(await page2.locator('.rv-pinned').evaluate((e) => getComputedStyle(e).position), "sticky", "置顶区 position: sticky");
   // 置顶区下方有清晰 separator 元素, 且在吸顶容器内 (滚动吸顶时仍可见)
