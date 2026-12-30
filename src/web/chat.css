@@ -769,8 +769,10 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   .sk-foot { display: none }
 }
 
-/* 搜索跳到的那一句: 气泡闪一圈视角色。 */
-@keyframes hit { 0%, 30% { box-shadow: 0 0 0 3px #1a7f4b55 } 100% { box-shadow: 0 0 0 3px #1a7f4b00 } }
+/* 跳到 / 选中的那一句: 黄色 highlight 区域 (伪元素铺底不用改布局), 停留片刻后淡出。 */
+@keyframes hit { 0%, 45% { background-color: #fff1a8 } 100% { background-color: rgba(255, 241, 168, 0) } }
+.rv-msg.hit { position: relative; isolation: isolate; border-radius: 10px }
+.rv-msg.hit::before { content: ""; position: absolute; inset: -5px -8px; z-index: -1; border-radius: 10px; background: #fff1a8; animation: hit 2.2s ease-out forwards; pointer-events: none }
 
 /* ── P7-S3 严格群治理面板 (govbar): 成员 / 游标 / 欠账, 钉在聊天头下面 ── */
 

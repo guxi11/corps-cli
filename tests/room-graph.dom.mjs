@@ -161,6 +161,8 @@ const server = createServer((req, res) => {
     // P4c: __extraMsgs = 追加到群 G 的消息行 (自带 duties / reQuote / status)。
     if (globalThis.__extraMsgs) return send("application/json", JSON.stringify({ ...ROOM, msgs: [...ROOM.msgs, ...globalThis.__extraMsgs] }));
     // P4a: __duties = 追加的开着的 duty (带 title / ball); __closedMarks = 挂在某条消息上的关账标 {msgId: [CloseMark]}。
+    // 跳转滚动用例: __scrollMsgs = 长消息流 (room G); __scrollGraph = 给这间 room 的依赖树 (点卡跳回本 room)。
+    if (globalThis.__scrollMsgs) return send("application/json", JSON.stringify({ ...ROOM, at: Date.now(), msgs: globalThis.__scrollMsgs, total: globalThis.__scrollMsgs.length, ...(globalThis.__scrollGraph ? { graph: globalThis.__scrollGraph, duties: DUTIES } : {}) }));
     // __roomGraph = 服务端 /api/room 的 graph (room 模式右栏的依赖树数据); 不给 = 老 daemon (前端用 duties 事实合成)。
     if (globalThis.__roomGraph) return send("application/json", JSON.stringify({ ...ROOM, graph: globalThis.__roomGraph, duties: [...DUTIES, ...(globalThis.__duties || [])],
       msgs: ROOM.msgs.map((m) => ({ ...m, ...((globalThis.__closedMarks || {})[m.id] ? { closed: globalThis.__closedMarks[m.id] } : {}), ...((globalThis.__dutyMarks || {})[m.id] ? { duties: globalThis.__dutyMarks[m.id] } : {}) })) }));
@@ -1804,6 +1806,60 @@ try {
     assert.equal(doneCard.pill, "已交代", "状态徽标不受配色改动影响: " + JSON.stringify(doneCard));
     await mg.close();
     globalThis.__graph = undefined;
+  }
+
+  // ── 选中 duty 跳转: 先定位目标再直接滚到位 (不先 scrollBottom / 回顶), 目标行带黄色 highlight 区域; 同 room 点击不重开 room ──
+  {
+    const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
+    const baseMsg = msgs.find((m) => m.room === G);
+    const targetId = "js000040.1";
+    const many = Array.from({ length: 80 }, (_, i) => Object.assign({}, baseMsg, { id: "js" + String(i).padStart(6, "0") + ".1", seq: i + 1, at: T0 + 1000 + i * 1000, text: "长消息 " + i + " " + "内容填充 ".repeat(30), reQuote: undefined, duties: undefined, closed: undefined }));
+    const jumpNode = { id: "js-target", msg: targetId, room: G, roomLabel: "群G", title: "跳转目标 duty", kind: "task", at: T0 + 40000, open: true, holder: "alice", holderWho: who("wizard", A), asker: "bob", askerWho: who("wizard", B), focus: true };
+    globalThis.__scrollMsgs = many;
+    globalThis.__scrollGraph = { total: 1, after: [], nodes: [jumpNode] };
+    globalThis.__graph = { total: 1, after: [], nodes: [jumpNode] };
+    const jp = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    await jp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
+    await jp.addStyleTag({ content: css });
+    await jp.waitForSelector('#gside .du-card[data-du-card="' + targetId + '"]', { timeout: 5000 });
+    // 记录 #thread.scrollTop 的每次写入: 跳转应只写目标位置, 不先贴底再跳。
+    await jp.evaluate(() => {
+      const t = document.querySelector("#thread"), d = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+      window.__scrollLog = [];
+      Object.defineProperty(t, "scrollTop", { configurable: true, get() { return d.get.call(this); }, set(v) { window.__scrollLog.push(v); d.set.call(this, v); } });
+    });
+    await jp.click('#gside .du-card[data-du-card="' + targetId + '"] .du-main');
+    await jp.waitForSelector('.rv-msg[data-id="' + targetId + '"].hit', { timeout: 5000 });
+    const jr = await jp.evaluate((id) => {
+      const t = document.querySelector("#thread"), r = document.querySelector('.rv-msg[data-id="' + id + '"]');
+      const tr = t.getBoundingClientRect(), rr = r.getBoundingClientRect(), ps = getComputedStyle(r, "::before");
+      return { log: window.__scrollLog.slice(), scrollTop: t.scrollTop, max: t.scrollHeight - t.clientHeight, visible: rr.top >= tr.top - 1 && rr.bottom <= tr.bottom + 1, centered: Math.abs((rr.top + rr.height / 2) - (tr.top + tr.height / 2)), hit: r.classList.contains("hit"), anim: ps.animationName, bg: ps.backgroundColor };
+    }, targetId);
+    assert.ok(jr.scrollTop > 0 && jr.scrollTop < jr.max - 20, "跨 room 跳转落到目标位置 (不是顶/底): " + JSON.stringify(jr));
+    assert.ok(jr.visible && jr.centered <= 30, "目标行滚进视口并居中: " + JSON.stringify(jr));
+    assert.ok(jr.log.length >= 1 && jr.log.every((v) => Math.abs(v - jr.scrollTop) <= 2), "滚动只写目标位置一次到位 (不先滚底再跳): " + JSON.stringify(jr.log));
+    assert.ok(jr.hit && jr.anim === "hit", "目标行挂 hit 黄色 highlight: " + JSON.stringify(jr));
+    const jbg = jr.bg.match(/[\d.]+/g).map(Number);
+    assert.ok(jbg.length >= 3 && jbg[0] > 220 && jbg[1] > 200 && jbg[2] < 210 && (jbg[3] === undefined || jbg[3] > .2), "highlight 区域是黄色: " + jr.bg);
+    // 同 room 的依赖图里点同一条 duty: 不重开 room / 不重置滚动, 直接从那 (滚到底的) 位置跳回目标。
+    await jp.evaluate(() => { const t = document.querySelector("#thread"); t.scrollTop = t.scrollHeight; window.__scrollLog = []; });
+    const beforeTop = await jp.evaluate(() => document.querySelector("#thread").scrollTop);
+    await jp.click('#cx-duties .du-card[data-du-card="' + targetId + '"] .du-main');
+    await jp.waitForFunction((id) => {
+      const t = document.querySelector("#thread"), r = document.querySelector('.rv-msg[data-id="' + id + '"]');
+      if (!r || !r.classList.contains("hit")) return false;
+      const tr = t.getBoundingClientRect(), rr = r.getBoundingClientRect();
+      return rr.top >= tr.top - 1 && rr.bottom <= tr.bottom + 1;
+    }, targetId, { timeout: 5000 });
+    const jr2 = await jp.evaluate((id) => {
+      const t = document.querySelector("#thread"), r = document.querySelector('.rv-msg[data-id="' + id + '"]');
+      return { log: window.__scrollLog.slice(), scrollTop: t.scrollTop, hit: r.classList.contains("hit") };
+    }, targetId);
+    assert.ok(beforeTop > jr2.scrollTop + 20, "同 room 跳转前确实在底部: " + JSON.stringify([beforeTop, jr2.scrollTop]));
+    assert.ok(jr2.log.length >= 1 && jr2.log.every((v) => Math.abs(v - jr2.scrollTop) <= 2), "同 room 跳转只写目标位置 (不清空重画 / 不滚底): " + JSON.stringify(jr2.log));
+    assert.ok(jr2.hit, "同 room 跳转后目标仍带 hit highlight");
+    await jp.close();
+    globalThis.__scrollMsgs = undefined; globalThis.__scrollGraph = undefined; globalThis.__graph = undefined;
   }
 
   // ── P4c: 导航收紧 (分段 2 项 + 面板按钮) · need 的琥珀只给仍在等人的 · 逾期标归属 · 引用 chip · 标题成员去重 ──
