@@ -244,6 +244,8 @@
   var isThread = function (r) { return !!r && r.kind === 'thread'; };
   var isContainer = function (r) { return !!r && r.kind === 'container'; };
   var isPrivateRoom = function (r) { return !!r && (r.kind === 'dm' || r.kind === 'adhoc'); };
+  // 单聊 (语义 kind dm / direct): 默认名 = 设置的 room 名 > 首条消息缩略 > 聊天名 > 成员名; 与后端 isSingleChatRoom 同口径。
+  var isSingleChat = function (r) { return !!r && (r.kind === 'dm' || r.kind === 'direct'); };
   // 帖子 room 的帖号尾 6 位: 服务端给 rootPost (新 / 旧帖子 room 都带); 没有就取 id 末 6 位 (新 id `topic:<T>/<P>` 末段正是帖号)。
   var postTail = function (r) { return String(r.rootPost || r.id).slice(-6); };
   // 帖子 room 的可读名: 频道名已在频道框标题 / 侧栏分组上, 这里不再重复「频道名 · 帖 xxxxxx」。
@@ -283,6 +285,7 @@
     if (!r) return fallback || shortRoom(fallback);
     if (isThread(r) && r.channel) return topicName(r);
     if (r.title) return r.title;
+    if (isSingleChat(r) && r.firstAsk) return r.firstAsk;
     if (W.chatNames[r.id]) return W.chatNames[r.id];
     return (isPrivateRoom(r) && memberNames(r)) || shortRoom(r.id, r);
   };
@@ -1939,11 +1942,11 @@
   // 点成员行: 清掉 room 选中, 看这位成员的全部对话记录 (goRole 在 ta 是选中 room 的成员时会留着 room, 这里要的恰恰相反)。
   // fromRoom (单个 room id 或数组): 从 room / chat item 点成员进来时记下来源 room(s): 正文仍是成员全部记录,
   // 这些 room 的消息块高亮 (组合 <member, [room1, room2]>, 标题「成员：room1、room2」, html title 同)。
-  var openMember = function (target, fromRoom) {
+  var openMember = function (target, fromRoom, roomLabels) {
     pushNav(); setReading(true);
     if (D.roomId) S.roomGen = (S.roomGen || 0) + 1;   // 在路上的 room 刷新作废; 旧视图 / 右栏先留着, 等新回包到了再换
     var froms = fromRoom ? (Object.prototype.toString.call(fromRoom) === '[object Array]' ? fromRoom : [fromRoom]) : [];
-    S.memberRoom = froms.length ? { role: target, rooms: froms } : null;
+    S.memberRoom = froms.length ? Object.assign({ role: target, rooms: froms }, roomLabels && Object.keys(roomLabels).length ? { labels: roomLabels } : {}) : null;
     S.hlSel = '';
     adoptRole(target);
     // 不调 showSwitching(): 不清空正文 (先不要白屏)。有本地缓存就由 loadWizard 立刻画出来, 没有就压淡旧视图等回包。
@@ -1983,29 +1986,42 @@
       // 行处于右滑态时点行: 收起勾子, 但照常选中 / 进 room (不吞掉这一下点击)
       if (e.classList.contains('swiped')) { e.classList.remove('swiped'); clearSwipe(e); }
       else clearSwipe(e);
-      // chat item 里点 member / room 进详情 = 平级切换: 详情顶栏不留返回键 (#tb-back 两种入口都收掉)。
-      S.tbBackOff = true; syncTbBack();
-      // 同一行两种点击: 点话题 ([data-pick="room"]) = 开 room; 点行其余 = 看这位成员 (没有 role 的行只有 room)。
-      // 已选中的行再点同一种目标 = 不响应、不刷新; 窄屏只回 detail。换成另一种目标照常切 (room ↔ 成员)。
+      // 三种入口: 整行 = 组合 <member,[room]>; 点话题 ([data-pick="room"]) = 开 room; 点成员 (.ci-mem) = 只选 member 本身。
+      // 各自记「这个入口当前选中的是不是同一目标」: 重复点同一目标不触发跳转 / 请求 / 重画; 三种状态互相独立 (组合/成员都无 D.roomId, 必须分开判)。
+      var k = e.getAttribute('data-k') || '';
+      var rid = canonRoom(e.getAttribute('data-room') || '');
       var toMemberOnly = !!(ev && ev.target && ev.target.closest && ev.target.closest('.ci-mem, [data-pick="member"]'));
       if (toMemberOnly && role) {
         if (ev.stopPropagation) ev.stopPropagation();   // 成员元素只选 member itself, 不触发整行 <member,[room]> 跳转
+        var alreadyMember = D.mode === 'wizard' && !D.roomId && D.role === role && !S.memberRoom && !S.hlSel;
+        if (alreadyMember) { if (appEl && !appEl.classList.contains('reading')) setReading(true); return; }
         S.tbBackOff = true; syncTbBack();
-        S.selKey = e.getAttribute('data-k') || '';
+        S.selKey = k;
         var moIds = (e.getAttribute('data-rooms') || e.getAttribute('data-room') || '').split(/\s+/).filter(Boolean);
         moIds.forEach(function (id) { markSeen(id); });
         openMemberOnly(role);
-        if (moIds.length && e.getAttribute('data-k') && S.view !== 'graph') renderList();
+        if (moIds.length && k && S.view !== 'graph') renderList();
         return;
       }
       var toRoom = !role || !!(ev && ev.target.closest && ev.target.closest('[data-pick="room"]'));
-      if (e.classList.contains('on') && (toRoom ? !!D.roomId : !D.roomId)) { if (appEl && !appEl.classList.contains('reading')) setReading(true); return; }
-      S.selKey = e.getAttribute('data-k') || '';
+      var mr = S.memberRoom;
+      var alreadyCombo = D.mode === 'wizard' && !D.roomId && D.role === role && !!mr && mr.role === role &&
+        (mr.rooms || []).length === 1 && canonRoom(mr.rooms[0]) === rid;
+      var alreadyRoom = D.mode === 'room' && canonRoom(D.roomId || '') === rid;
+      if ((toRoom && alreadyRoom) || (!toRoom && alreadyCombo)) { if (appEl && !appEl.classList.contains('reading')) setReading(true); return; }
+      S.tbBackOff = true; syncTbBack();
+      S.selKey = k;
       // 点这一行 = 查看者已看: 把该行涉及的 room (含收起时并进来的下游) 都标已读, 并立即重画让角标当场消失。
       var markIds = (e.getAttribute('data-rooms') || e.getAttribute('data-room') || '').split(/\s+/).filter(Boolean);
       markIds.forEach(function (id) { markSeen(id); });
-      if (toRoom) goRoom(e.getAttribute('data-room')); else openMember(role, e.getAttribute('data-room'));
-      if (markIds.length && e.getAttribute('data-k') && S.view !== 'graph') renderList();
+      if (toRoom) goRoom(e.getAttribute('data-room'));
+      else {
+        // 整行组合: 打开的 room 名 = chat item 上展示的名字 (meta.topic); 不另取 roomNameOf 的名字。
+        var it = S.selItems && S.selItems[k], labels = {};
+        if (rid && it && it.topic) labels[rid] = it.topic;
+        openMember(role, e.getAttribute('data-room'), labels);
+      }
+      if (markIds.length && k && S.view !== 'graph') renderList();
     };
     // 窄屏右滑 item: 露出宽屏同款的完成勾子 (.ci.swiped); 左滑或点别处收起。
     // 真机要点: 手指一开始常带竖分量 (抖动), 方向要等走够 8px 再判, 别一上来就按竖滑放弃;
@@ -2428,12 +2444,13 @@
       raw = memberAllRooms();
     }
     if (!raw.length) return null;
-    var out = [];
+    var out = [], labels = (m && m.labels) || {};
     raw.forEach(function (id) {
       var r = roomById(id);
       if (!r) return;
       if (out.some(function (x) { return x.roomId === r.id; })) return;
-      out.push({ roomId: r.id, roomName: roomNameOf(r, r.id) });
+      // 从 chat item 点整行进组合时, 打开的这一项用 chat item 上展示的名字 (labels), 不用另一个来源的名字。
+      out.push({ roomId: r.id, roomName: labels[r.id] || roomNameOf(r, r.id) });
     });
     if (!out.length) return null;
     return { role: m ? m.role : D.role, rooms: out, roomId: out[0].roomId, roomName: out[0].roomName };

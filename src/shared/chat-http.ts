@@ -33,7 +33,7 @@ import { gzip, gzipSync } from "node:zlib";
 import type { URL } from "node:url";
 import { baseOfKey } from "./session-label.js";
 import { channelBaseOf } from "./topic-room.js";
-import { memberLabel } from "./room-label.js";
+import { isSingleChatRoom, memberLabel } from "./room-label.js";
 import { isMark, isTurn, turnDone } from "./chat-view.js";
 import { buildWorld, EMPTY_FACTS, withChatNameFallback, withData, type WorldFacts } from "./world.js";
 import { factsDigest } from "./facts-stable.js";
@@ -249,14 +249,18 @@ const wireSpan = (s: SessionSpan) => { const { runs: _runs, ...rest } = s; retur
 // ── room 的名字 / 消息补轮次 ──────────────────────────────────────────
 const namesOf = (f: WorldFacts): RenderNames => {
   const byUid = new Map(f.wizards.filter((w) => w.uid).map((w) => [w.uid!, w.name] as const));
-  const titleOf = new Map((f.rooms ?? []).map((r) => [r.id, r.title] as const));
+  const roomOf = new Map((f.rooms ?? []).map((r) => [r.id, r] as const));
+  const titleOf = new Map((f.rooms ?? []).map((r) => [r.id, webShownTitle(r.id, r.title)] as const));
   const labelOf = new Map((f.rooms ?? []).map((r) => [r.id, memberLabel(r.members.map((m) => m.name))] as const));
   return {
     nameOf: (w) => w.kind === "wizard" ? byUid.get(w.id) ?? f.names?.[w.id] ?? unnamedWizard(w.id)
       : w.kind === "human" ? f.humanNames?.["human:" + w.id] ?? f.names?.[w.id] ?? w.id
       : SYSTEM_AUTHOR,
-    // host 起的名字 (title) 是显式别名, 优先于聊天名 —— 只影响显示, 寻址仍只认 id。
-    roomLabel: (room) => titleOf.get(room) || f.chatNames[room] || labelOf.get(room) || room,
+    // host 起的名字 (title) 是显式别名; 单聊没起名用首条消息缩略 (firstAsk); 再回落聊天名 / 成员名 —— 只影响显示, 寻址仍只认 id。
+    roomLabel: (room) => titleOf.get(room) || (() => {
+      const r = roomOf.get(room);
+      return r && isSingleChatRoom(r.id, r.kind) && r.firstAsk ? r.firstAsk : "";
+    })() || f.chatNames[room] || labelOf.get(room) || room,
   };
 };
 
@@ -266,14 +270,18 @@ export const aliasScrub = (f: WorldFacts) => {
   return <M extends { text: string }>(m: M): M => (m.text ? { ...m, text: scrub(m.text) } : m);
 };
 
-/** 提示行里的去处: 起过名 / 有聊天名就用名字; 没名字的 dm / adhoc 用成员名 (与前端 roomTitle 同口径), 其余一个短代号。 */
+/** 提示行里的去处: 起过名 / 单聊首条消息 / 有聊天名就用名字; 没名字的 adhoc 用成员名 (与前端 roomTitle 同口径), 其余一个短代号。 */
 const roomShortOf = (f: WorldFacts) => {
-  const titleOf = new Map((f.rooms ?? []).map((r) => [r.id, r.title] as const));
+  const roomOf = new Map((f.rooms ?? []).map((r) => [r.id, r] as const));
+  const titleOf = new Map((f.rooms ?? []).map((r) => [r.id, webShownTitle(r.id, r.title)] as const));
   return (room: string): string => {
-    const named = titleOf.get(room) || f.chatNames[room];
-    if (named) return named;
-    if (room.startsWith("dm:") || room.startsWith("adhoc:")) {
-      const label = memberLabel(((f.rooms ?? []).find((r) => r.id === room)?.members ?? []).map((m) => m.name));
+    const fct = roomOf.get(room);
+    const title = titleOf.get(room);
+    if (title) return title;
+    if (fct && isSingleChatRoom(fct.id, fct.kind) && fct.firstAsk) return fct.firstAsk;
+    if (f.chatNames[room]) return f.chatNames[room];
+    if (room.startsWith("adhoc:")) {
+      const label = memberLabel((fct?.members ?? []).map((m) => m.name));
       if (label) return label;
     }
     const tail = room.replace(/^[a-z-]+:/, "").slice(-6);

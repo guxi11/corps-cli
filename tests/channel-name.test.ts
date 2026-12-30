@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigSchema } from "../src/shared/config.js";
 import { applyOp, DAEMON } from "../src/shared/room.js";
-import { buildRoomFact, FIRST_ASK_CHARS, firstAskOf } from "../src/shared/room-view.js";
+import { buildRoomFact, FIRST_ASK_CHARS, firstAskOf, firstSayOf } from "../src/shared/room-view.js";
 import { channelNameOf, channelNameOfBase } from "../src/daemon/channel-posts.js";
 import { setChannelName } from "../src/daemon/onboarding.js";
 import { H, room as mkRoom, say, uid, W } from "./room-fixture.js";
@@ -76,6 +76,15 @@ say(short, { author: H("alice"), text: "短问题" });
 assert.equal(buildRoomFact(short, N, chOf).firstAsk, "短问题", "不超长不加省略号");
 const grp = mkRoom("chat:wrG", [W(uid(1))]);
 say(grp, { author: H("alice"), text: "群里的话" });
-assert.equal(buildRoomFact(grp, N, chOf).firstAsk, undefined, "只有帖子 room 带");
+assert.equal(buildRoomFact(grp, N, chOf).firstAsk, undefined, "群不带 firstAsk");
+// 单聊: 第一条发出的消息 (谁发都行, 跳过 daemon/触发行) → firstAsk / firstSayOf
+const dmOne = mkRoom("dm:" + [uid(1), uid(2)].sort().join("|"), [W(uid(1)), W(uid(2))]);
+assert.equal(firstSayOf(dmOne), "");
+say(dmOne, { author: W(uid(1)), text: "  **第一条**\n  消息 " });
+say(dmOne, { author: W(uid(2)), text: "第二条" });
+assert.equal(firstSayOf(dmOne), "第一条 消息", "单聊第一条消息去 markdown / 折空白");
+assert.equal(buildRoomFact(dmOne, N).firstAsk, "第一条 消息", "单聊 room 快照带 firstAsk");
+const dmEmpty = mkRoom("dm:" + [uid(1), uid(2)].sort().join("|"), [W(uid(1)), W(uid(2))]);
+assert.equal(buildRoomFact(dmEmpty, N).firstAsk, undefined, "没消息的单聊不带 firstAsk");
 
 console.log("channel-name ok");
