@@ -2428,14 +2428,67 @@
     var mr = memberRoomState();
     return memberHLOff(mr) ? null : mr.rooms;
   };
-  var toggleMemberHL = function (rid) {
+  var hlMotionOff = function () { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); };
+  var hlElVisible = function (el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    if (el.classList && el.classList.contains('hl-filter-off')) return false;
+    var cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    var b = el.getBoundingClientRect();
+    return b.width > 0 && b.height > 0;
+  };
+  // 过滤/恢复前后让锚点 (点击的那条消息) 在视口里的 top 保持不变: 先清掉旧补偿, 再按差值调 scrollTop / 补 top/bottom spacer。
+  var keepHLAnchor = function (anchor, oldTop) {
+    if (!anchor || !thread || !inner) return;
+    inner.style.paddingTop = '';
+    inner.style.paddingBottom = '';
+    var cur = anchor.getBoundingClientRect().top;
+    var diff = oldTop - cur;
+    if (diff > 0.5) {
+      var up = Math.min(diff, thread.scrollTop);
+      if (up > 0) thread.scrollTop -= up;
+      diff -= up;
+      if (diff > 0.5) inner.style.paddingTop = Math.ceil(diff) + 'px';
+    } else if (diff < -0.5) {
+      var need = -diff;
+      var maxScroll = Math.max(0, thread.scrollHeight - thread.clientHeight);
+      var missing = Math.max(0, thread.scrollTop + need - maxScroll);
+      if (missing > 0.5) inner.style.paddingBottom = Math.ceil(missing) + 'px';
+      thread.scrollTop += need;
+    }
+  };
+  var toggleMemberHL = function (rid, anchorEl) {
     var rooms = memberHLRooms();
     if (!rooms || rooms.length <= 1) return;   // 只有单 room 不触发过滤
     rid = canonRoom(rid);
     if (!rooms.some(function (r) { return r.roomId === rid; })) return;
+    var anchor = anchorEl || null;
+    var oldTop = anchor ? anchor.getBoundingClientRect().top : 0;
+    var kids = (inner && inner.children) || [], before = [];
+    for (var i = 0; i < kids.length; i++) {
+      var el = kids[i];
+      if (!el.getAttribute || !el.getAttribute('data-hl-room')) continue;
+      before.push({ el: el, vis: hlElVisible(el), rect: el.getBoundingClientRect() });
+    }
     S.hlSel = hlSelectedRoom({ rooms: rooms }) === rid ? '' : rid;
     paintMemberHL();
     if (typeof refreshDetailTitle === 'function') refreshDetailTitle();
+    keepHLAnchor(anchor, oldTop);
+    var reduce = hlMotionOff();
+    before.forEach(function (o) {
+      var visNow = hlElVisible(o.el);
+      if (!visNow) return;
+      if (!o.vis) {
+        if (!reduce && o.el.animate) o.el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+        return;
+      }
+      var nr = o.el.getBoundingClientRect();
+      var dx = o.rect.left - nr.left, dy = o.rect.top - nr.top;
+      if (!reduce && (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) && o.el.animate) {
+        o.el.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'translate(0,0)' }],
+          { duration: 240, easing: 'cubic-bezier(.2,.7,.2,1)' });
+      }
+    });
   };
   // 给当前时间轴里属于组合 rooms 的消息块挂高亮 class; 相邻同 room 的连成一片 (hl-cont-top / hl-cont-bot)。
   // 选中某 room 时: 只展示该 room 的消息块 (其余直接子块挂 hl-filter-off 隐藏), 不使用加深底色的选中态。
@@ -2443,6 +2496,7 @@
     var rooms = memberHLRooms(), map = {};
     if (rooms) rooms.forEach(function (r, i) { map[canonRoom(r.roomId)] = i; });
     var sel = hlSelectedRoom(rooms ? { rooms: rooms } : null);
+    if (!sel && inner && inner.style && (inner.style.paddingTop || inner.style.paddingBottom)) { inner.style.paddingTop = ''; inner.style.paddingBottom = ''; }
     var kids = (inner && inner.children) || [], prev = '', prevEl = null;
     for (var i = 0; i < kids.length; i++) {
       var el = kids[i];
@@ -5368,7 +5422,7 @@
     var hlm = t.closest('.room-hl');
     if (hlm && !t.closest('a,button,summary,details,input,textarea,select,label,code,[role="button"],[data-node],[data-jump-room],[data-qid],.rv-tools,.rv-quote,.rv-tproc-bar,.rv-rawbtn,.rv-open,.rv-dg,.rv-art,.rem,.steps,.rv-fwd,.rv-files,.rv-turn,.dt-jump') && !String(window.getSelection() || '')) {
       var hrid = hlm.getAttribute('data-hl-room');
-      if (hrid) { toggleMemberHL(hrid); return; }
+      if (hrid) { toggleMemberHL(hrid, hlm); return; }
     }
     var ct = t.closest('[data-charter-toggle]');
     if (ct) { var csid = ct.getAttribute('data-charter-sid'); toggleCharterTop(csid === null ? undefined : csid); return; }

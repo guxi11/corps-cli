@@ -2722,6 +2722,7 @@ try {
     const badW = combo.rows.filter((r) => Math.abs(r.x - combo.thread.x) > 0.5 || Math.abs(r.w - combo.thread.w) > 0.5);
     assert.equal(badW.length, 0, "高亮块贴满 chat detail (thread) 宽度、左右不留空: " + JSON.stringify([combo.thread, badW.slice(0, 2)]));
     assert.ok(combo.rows.every((r) => r.radius === "0px"), "高亮块方角 (border-radius 0): " + JSON.stringify([...new Set(combo.rows.map((r) => r.radius))]));
+    assert.ok(combo.rows.every((r) => /0\.08\)$/.test(r.bg)) && combo.tags.every((t) => /0\.08\)$/.test(t.bg)), "高亮底色 alpha 减半 (.08): " + JSON.stringify([combo.rows[0] && combo.rows[0].bg, combo.tags[0] && combo.tags[0].bg]));
     const ordered = combo.rows.slice().sort((a, b) => a.top - b.top);
     const ov = ordered.filter((r, i) => i && r.top < ordered[i - 1].bottom - 0.5);
     assert.equal(ov.length, 0, "相邻高亮块不重叠 (颜色不叠加): " + JSON.stringify(ov.slice(0, 2)));
@@ -2934,6 +2935,74 @@ try {
     assert.ok(/hl-cont-bot/.test(strm[0].cls) && /hl-cont-top/.test(strm[1].cls), "连续同 room 的 in 与过程块相连: " + JSON.stringify(strm));
     await pg3.close();
     globalThis.__wizStream = undefined;
+
+    // d) 过滤/恢复锚点 top 保持 + FLIP 动画 + prefers-reduced-motion 降级
+    const fkg = (id, room, i, base) => ({ ...base, id, seq: 10 + i, at: T0 + 10000 + i * 1000, room, turn: "ft" + i, text: "flip " + i });
+    globalThis.__wizMsgs = [
+      fkg("flip000001.1", G, 0, msgs[0]),
+      fkg("flip000002.1", DM, 1, msgs[3]),
+      fkg("flip000003.1", G, 2, msgs[2]),
+      fkg("flip000004.1", DM, 3, msgs[4]),
+    ];
+    const pgF = await browser.newPage({ viewport: { width: 1200, height: 300 } });
+    await pgF.goto(base + "/role?id=t-ticket&role=" + enc(TB) + "&room=&mrooms=" + enc(G + "," + DM), { waitUntil: "load" });
+    await pgF.waitForFunction(() => document.querySelectorAll("#thread-in .rv-msg.room-hl").length === 4, null, { timeout: 8000 });
+    await pgF.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
+    await pgF.waitForTimeout(200);
+    const geomF = await pgF.evaluate(() => ({ scrollH: document.querySelector("#thread").scrollHeight, clientH: document.querySelector("#thread").clientHeight }));
+    assert.ok(geomF.scrollH > geomF.clientH, "锚点测试页可滚动: " + JSON.stringify(geomF));
+    // 点 G2 (中间夹着 DM1) 过滤: 上面的 DM1 被隐藏, 锚点 G2 top 要保持; 剩余块 G1 做 FLIP 动画
+    const flipIn = await pgF.evaluate(() => {
+      const inner = document.querySelector("#thread-in");
+      const a = inner.querySelector('.rv-msg[data-id="flip000003.1"]');
+      const g1 = inner.querySelector('.rv-msg[data-id="flip000001.1"]');
+      a.scrollIntoView({ block: "center" });
+      const oldTop = a.getBoundingClientRect().top, oldG1 = g1.getBoundingClientRect().top;
+      (a.querySelector(".rv-tx") || a).click();
+      const newTop = a.getBoundingClientRect().top;
+      const anims = document.getAnimations();
+      return { oldTop, newTop, oldG1, nAnim: anims.length, g1Anim: anims.some((x) => x.effect && x.effect.target === g1), scrollTop: document.querySelector("#thread").scrollTop };
+    });
+    assert.ok(Math.abs(flipIn.newTop - flipIn.oldTop) < 1.5, "过滤时锚点 top 保持: " + JSON.stringify(flipIn));
+    assert.ok(flipIn.nAnim > 0 && flipIn.g1Anim, "过滤时剩余块做 FLIP 动画: " + JSON.stringify(flipIn));
+    await pgF.waitForTimeout(320);
+    const flipInAfter = await pgF.evaluate(() => {
+      const inner = document.querySelector("#thread-in");
+      const a = inner.querySelector('.rv-msg[data-id="flip000003.1"]');
+      const g1 = inner.querySelector('.rv-msg[data-id="flip000001.1"]');
+      return { aTop: a.getBoundingClientRect().top, g1Top: g1.getBoundingClientRect().top, off: inner.querySelectorAll(":scope > .hl-filter-off").length };
+    });
+    assert.ok(Math.abs(flipInAfter.aTop - flipIn.oldTop) < 1.5, "过滤动画结束后锚点仍在原位: " + JSON.stringify([flipIn, flipInAfter]));
+    assert.ok(flipInAfter.off >= 2 && Math.abs(flipInAfter.g1Top - flipIn.oldG1) > 1, "DM 隐藏 / G1 位置变化后动画落位: " + JSON.stringify([flipIn, flipInAfter]));
+    // 再点取消过滤: 锚点 top 保持, 恢复动画存在, 全部块恢复
+    const flipOut = await pgF.evaluate(() => {
+      const inner = document.querySelector("#thread-in");
+      const a = inner.querySelector('.rv-msg[data-id="flip000003.1"]');
+      const oldTop = a.getBoundingClientRect().top;
+      (a.querySelector(".rv-tx") || a).click();
+      const newTop = a.getBoundingClientRect().top;
+      const anims = document.getAnimations();
+      return { oldTop, newTop, nAnim: anims.length, off: inner.querySelectorAll(":scope > .hl-filter-off").length };
+    });
+    assert.ok(Math.abs(flipOut.newTop - flipOut.oldTop) < 1.5, "取消过滤时锚点 top 保持: " + JSON.stringify(flipOut));
+    assert.ok(flipOut.nAnim > 0 && flipOut.off === 0, "取消过滤有恢复动画且全部块恢复: " + JSON.stringify(flipOut));
+    await pgF.waitForTimeout(320);
+    // prefers-reduced-motion: 跳过动画, 但仍保持锚点位置
+    await pgF.emulateMedia({ reducedMotion: "reduce" });
+    const flipRed = await pgF.evaluate(() => {
+      const inner = document.querySelector("#thread-in");
+      const a = inner.querySelector('.rv-msg[data-id="flip000003.1"]');
+      const oldTop = a.getBoundingClientRect().top;
+      (a.querySelector(".rv-tx") || a).click();
+      const newTop = a.getBoundingClientRect().top;
+      return { oldTop, newTop, nAnim: document.getAnimations().length };
+    });
+    await pgF.waitForTimeout(50);
+    const flipRedAfter = await pgF.evaluate(() => document.getAnimations().length);
+    assert.ok(Math.abs(flipRed.newTop - flipRed.oldTop) < 1.5, "reduced-motion 下仍保持锚点 top: " + JSON.stringify(flipRed));
+    assert.equal(flipRed.nAnim + flipRedAfter, 0, "reduced-motion 跳过 FLIP 动画: " + JSON.stringify([flipRed, flipRedAfter]));
+    await pgF.close();
+    globalThis.__wizMsgs = undefined;
   }
 
   await browser.close();

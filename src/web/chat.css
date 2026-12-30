@@ -1833,8 +1833,8 @@ button.du-pill { cursor: pointer }
 .thread { --thread-px: 20px }
 @media (max-width: 760px) { .thread { --thread-px: 12px } }
 .rv-msg.room-hl, .rv-msg.wb.room-hl, .rv-tproc.room-hl, .chathead .rv-ttl-sum.room-ttl-hl {
-  --hl-bg: rgba(var(--hl-rgb, 255, 196, 0), .16);
-  --hl-hover: rgba(var(--hl-rgb, 255, 196, 0), .34);
+  --hl-bg: rgba(var(--hl-rgb, 255, 196, 0), .08);
+  --hl-hover: rgba(var(--hl-rgb, 255, 196, 0), .17);
   --hl-line: rgba(var(--hl-rgb, 255, 196, 0), .55);
 }
 .rv-msg.room-hl, .rv-msg.wb.room-hl { --hl-py: 7px; cursor: pointer; background: var(--hl-bg); border-radius: 0; padding: var(--hl-py) var(--thread-px, 20px); margin: calc(-1 * var(--hl-py)) calc(-1 * var(--thread-px, 20px)) }
