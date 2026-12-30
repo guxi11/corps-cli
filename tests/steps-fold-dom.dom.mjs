@@ -87,6 +87,7 @@ try {
       tproc: document.querySelectorAll(".rv-tproc").length,
       a1Dg: dg1 ? dg1.textContent.trim() : "",
       a1DgCls: dg1 ? dg1.className : "",
+      a1Chip: dg1 ? (() => { const c = getComputedStyle(dg1); return { bg: c.backgroundColor, border: c.borderTopWidth + " " + c.borderTopStyle, radius: c.borderTopLeftRadius, h: Math.round(dg1.getBoundingClientRect().height), padL: c.paddingLeft, gap: c.columnGap }; })() : null,
       a1Inproc: !!a1.querySelector(".rv-inproc"),
       a3Dg: ((a3 && a3.querySelector(".rv-hd .rv-open.rv-dg")) || {}).textContent || "",
       a3LiveCls: !!((a3 && a3.querySelector(".rv-hd .rv-open.rv-dg.live"))),
@@ -99,6 +100,7 @@ try {
   assert.ok(first.msgs >= 3 && first.hasE1 && first.hasE2 && first.hasE3, "三条账本消息都画出来: " + JSON.stringify(first));
   assert.equal(first.tproc, 0, "有消息的轮不再单独画过程块: " + JSON.stringify(first));
   assert.match(first.a1Dg, /步/, "发送人行里有可点的过程摘要: " + first.a1Dg);
+  assert.ok(first.a1Chip && first.a1Chip.bg !== "rgba(0, 0, 0, 0)" && /^\d+px solid/.test(first.a1Chip.border) && first.a1Chip.radius === "999px" && first.a1Chip.h >= 20 && first.a1Chip.padL === "8px", "摘要是一个有底/边框/圆角的整体 chip: " + JSON.stringify(first.a1Chip));
   assert.ok(!first.a1Inproc, "默认收起");
   assert.ok(first.a3Live && first.a3LiveCls, "进行中的轮摘要带进行中态: " + JSON.stringify(first));
   assert.ok(first.a3InprocSteps >= 1, "进行中的轮默认摊开步骤: " + JSON.stringify(first));
@@ -111,11 +113,14 @@ try {
     const a = document.querySelector('.rv-msg[data-id="e1.1"]');
     const body = a.querySelector(".rv-body"), kids = [...body.children];
     const b = a.querySelector(".rv-hd .rv-open.rv-dg"), host = a.querySelector(".rv-inproc");
+    const bc = getComputedStyle(b), hc = getComputedStyle(host);
     return { on: b.classList.contains("on"), exp: b.getAttribute("aria-expanded"), edge: a.classList.contains("proc-on"),
+      chipBg: bc.backgroundColor, chipColor: bc.color, panelBg: hc.backgroundColor, panelBorder: hc.borderTopWidth + " " + hc.borderTopStyle, panelRadius: hc.borderTopLeftRadius,
       hostIdx: kids.indexOf(host), headIdx: kids.findIndex((e) => e.classList.contains("rv-hd")), bubIdx: kids.findIndex((e) => e.classList.contains("rv-bub")),
       steps: [...host.querySelectorAll(".px-step .px-nm")].map((e) => e.textContent) };
   });
   assert.ok(opened.on && opened.exp === "true" && opened.edge, "展开态标记: " + JSON.stringify(opened));
+  assert.ok(opened.chipBg !== first.a1Chip.bg && opened.panelBg !== "rgba(0, 0, 0, 0)" && opened.panelRadius === "10px", "展开态 chip 高亮 + 配套面板: " + JSON.stringify(opened));
   assert.ok(opened.headIdx < opened.hostIdx && opened.hostIdx < opened.bubIdx, "步骤展开在发送人行下方、气泡上方: " + JSON.stringify(opened));
   assert.ok(opened.steps.includes("Bash"), "步骤清单有内容: " + JSON.stringify(opened));
   await page.click('.rv-msg[data-id="e1.1"] .rv-hd .rv-open.rv-dg');

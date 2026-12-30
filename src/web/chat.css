@@ -1440,7 +1440,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-typing code { max-width: 36ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px }
 .thread-box:has(.rv-typing:not([hidden])) .to-bottom { bottom: 52px }
 /* 内联的步骤清单: 比气泡窄一档的浅底, 左侧一道细线与消息正文区分; 「正在」那块在线程底部, 限高自己滚 */
-.rv-inproc { margin: 2px 0 4px; padding: 4px 8px 6px; border-radius: 8px; background: color-mix(in srgb, var(--paper) 70%, transparent); min-width: 0; max-width: min(100%, 720px); animation: rv-proc-in .18s ease-out }
+.rv-inproc { margin: 3px 0 4px; padding: 5px 8px 7px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); min-width: 0; max-width: min(100%, 720px); animation: rv-proc-in .18s ease-out }
 @keyframes rv-proc-in { from { opacity: 0; transform: translateY(-4px) } to { opacity: 1; transform: none } }
 @media (prefers-reduced-motion: reduce) { .rv-inproc { animation: none } }
 .rv-inproc .px-sum { padding: 2px 2px 6px }
@@ -1621,12 +1621,11 @@ button.du-pill { cursor: pointer }
 /* ══ 头行里的过程入口 (P4e): 名字 · 来源 · 时间 · 过程入口 · 状态位 ═══════════════════════════
    次要元素: 与时间同字号同灰度, hover 才加深 + 下划线; 点击区高 ≥ 头行行高 (20px); 窄屏放不下整枚折到第二行 (头行本就 flex-wrap), 间距用 gap / margin。 */
 .rv-msg.wb .rv-hd .rv-au, .rv-msg.wb .rv-hd time { white-space: nowrap }
-.rv-msg.wb .rv-hd .rv-dg.in-hd { align-self: center; display: inline-flex; align-items: center; gap: 3px; width: auto; max-width: 100%; min-height: 20px; margin: 0; padding: 0 3px; border-radius: 4px; background: none; color: var(--faint); font-size: var(--fs-meta); line-height: 20px; font-variant-numeric: tabular-nums }
-.rv-msg.wb .rv-hd .rv-dg.in-hd:hover { background: none; color: var(--ink) }
-.rv-msg.wb .rv-hd .rv-dg.in-hd:hover .rv-dgt { text-decoration: underline }
+.rv-msg.wb .rv-hd .rv-dg.in-hd { align-self: center; display: inline-flex; align-items: center; gap: 4px; width: auto; max-width: 100%; box-sizing: border-box; min-height: 20px; margin: 0; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--them); color: var(--mute); font-size: 11.5px; line-height: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; transition: background-color .12s ease, border-color .12s ease, color .12s ease }
+.rv-msg.wb .rv-hd .rv-dg.in-hd:hover { background: var(--them-soft); color: var(--ink); border-color: var(--faint) }
 .rv-msg.wb .rv-hd .rv-dg.in-hd:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
-.rv-msg.wb .rv-hd .rv-dg.in-hd.on { background: none; color: var(--st-go) }
-.rv-msg.wb .rv-hd .rv-dg.in-hd.live { color: var(--st-go) }
+.rv-msg.wb .rv-hd .rv-dg.in-hd.on { background: var(--st-go-bg); color: var(--st-go); border-color: color-mix(in srgb, var(--st-go) 32%, var(--line)) }
+.rv-msg.wb .rv-hd .rv-dg.in-hd.live { border-color: color-mix(in srgb, var(--st-go) 38%, var(--line)) }
 .rv-msg.wb .rv-hd .rv-dg.in-hd.live::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--st-go); animation: rv-live-pulse 1.2s ease-in-out infinite }
 @keyframes rv-live-pulse { 0%, 100% { opacity: .35 } 50% { opacity: 1 } }
 
