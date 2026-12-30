@@ -3535,6 +3535,7 @@
       var h = msgHTML(m, ctx, contOf(prev, m) && (dup || !(m.turn && m.dg)), dup, lastSrc);
       if (originOf(m)) lastSrc = originOf(m);
       prev = m;
+      if (!ctx && m.sessionCut) h += sessionCutHTML(m.sessionCut);
       return h;
     }).join('');
   };
@@ -4543,6 +4544,7 @@
     }
     inner.classList.remove('mon-detail-open');
     var older = D.earlier ? '<button class="rv-older" id="rv-older">‹ 更早</button>' : '';
+    shownCharterSids = {};
     inner.innerHTML = older + listHTML(D.msgs, false, D.notes, D.earlier) + (echoHTML ? echoHTML(D.roomId) : '') + (S.charter ? '<section class="rv-charter">' + S.charter + '</section>' : '');
     if (S.hit && S.hit.until > Date.now()) { var hr = inner.querySelector('.rv-msg[data-id="' + cssEsc(S.hit.id) + '"]'); if (hr) hr.classList.add('hit'); }
     var o = $('#rv-older'); if (o) o.onclick = function () { olderPage(); };
@@ -5110,8 +5112,8 @@
       : r.none ? '<div class="rv-none">这个成员没有留下宪章记录。</div>'
       : (r.sections || []).map(function (s) { return '<h5>' + esc(s.title || '') + ' · ' + esc(s.tokens) + ' tokens</h5><pre>' + esc(s.body || '') + '</pre>'; }).join('');
   };
-  var charterBoxHTML = function (sid, extraCls) {
-    var cb = charterBriefOf(sid);
+  var charterBoxHTML = function (sid, extraCls, briefOverride) {
+    var cb = briefOverride || charterBriefOf(sid);
     if (!cb) return '';
     var st = charterStateOf(sid), open = !!st.open;
     return '<section class="rv-charter-box' + (extraCls ? ' ' + extraCls : '') + (open ? ' open' : '') + '" data-charter-box="1" data-charter-sid="' + esc(sid) + '">' +
@@ -5136,10 +5138,23 @@
     shownCharterSids[sid] = 1;
     return charterBoxHTML(sid, 'in-stream');
   };
+  // room 视图里账本那条「🌱 新会话已就绪」下方的 /new 分界线 + 新会话宪章条 (服务端已把 cut mark 配给该行)。
+  // 只画当前视角成员自己的那一条 (target 不相干的不挂到本页, 免得串到别的成员/别的会话)。
+  var sessionCutHTML = function (cut) {
+    if (!cut) return '';
+    var mine = cut.target === D.role || (!!D.uid && !!cut.uid && cut.uid === D.uid);
+    if (!mine) return '';
+    var out = '<div class="rv-mark" data-id="m:' + esc(cut.id || '') + '">' + (cut.html || '') + '</div>';
+    if (cut.cut === 'clear' || !cut.sessionId || shownCharterSids[cut.sessionId]) return out;
+    var cb = cut.charter || charterBriefOf(cut.sessionId);
+    if (!cb) return out;
+    shownCharterSids[cut.sessionId] = 1;
+    return out + charterBoxHTML(cut.sessionId, 'in-stream', cb);
+  };
   var fillCharterTop = function (st) {
     var bd = inner.querySelector('.rv-charter-box[data-charter-sid="' + cssEsc(st.sid || '') + '"] .rv-charter-bd');
     if (bd) bd.innerHTML = st.html;
-    else if (st.open && D.mode === 'wizard' && !D.roomId) renderWizard();
+    else if (st.open) redraw();
   };
   var loadCharterTop = function (role, sid) {
     var st = charterStateOf(sid);
@@ -5160,7 +5175,6 @@
     });
   };
   var toggleCharterTop = function (sid, forceOpen) {
-    if (D.roomId) return;
     if (sid === undefined) sid = topCharterSid();
     var st = charterStateOf(sid);
     st.open = forceOpen === true ? true : !st.open;

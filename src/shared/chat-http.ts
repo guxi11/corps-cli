@@ -34,7 +34,7 @@ import type { URL } from "node:url";
 import { baseOfKey } from "./session-label.js";
 import { channelBaseOf } from "./topic-room.js";
 import { memberLabel } from "./room-label.js";
-import { isTurn, turnDone } from "./chat-view.js";
+import { isMark, isTurn, turnDone } from "./chat-view.js";
 import { buildWorld, EMPTY_FACTS, withChatNameFallback, withData, type WorldFacts } from "./world.js";
 import { factsDigest } from "./facts-stable.js";
 import { scopeExtraInputs, scopeWakeInput } from "./monitor-scope.js";
@@ -44,7 +44,7 @@ import { scopeFacts, scopeStates, viewScope, visibleTurnIds, type ViewScope } fr
 import { channelOf, makeDirectory, roleInfo, roleStats, sessionsOf, spanKey, type SessionSpan } from "./role-view.js";
 import { roomMembers } from "./group-members.js";
 import { charterBrief, charterBriefs, charterView, charterViewOf, chartersForSessions } from "./charter-view.js";
-import { renderToolBody } from "./detail-render.js";
+import { renderCutMark, renderToolBody } from "./detail-render.js";
 import { streamPage } from "./stream-page.js";
 import { scrubNames } from "./display-names.js";
 import { webShownTitle } from "./web-room.js";
@@ -60,13 +60,25 @@ import { foldWebPairs, mergedHistory } from "./web-pair.js";
 import { STALE_MS } from "./duty-tree.js";
 import { chatScript, chatStyles, chatVendor, renderChatPage } from "./chat-render.js";
 import type { Asset } from "./web-assets.js";
-import type { DetailRecord, DetailStore, TurnDetailRecord } from "./detail-store.js";
+import type { DetailRecord, DetailStore, MarkDetailRecord, TurnDetailRecord } from "./detail-store.js";
 import type { SeenLog } from "./seen-log.js";
 import { isParBucket, isWin, parBucketOk, type WinName } from "./stats.js";
 import type { StatsReader } from "./stats-store.js";
 import { itemAt, pageBefore, resolveSid, type ByteSource, type SessionPick } from "./transcript-view.js";
 
 export type SimpleHandler = (req: IncomingMessage, res: ServerResponse, url: URL) => void;
+
+/** room 视图账本行上的 /new 断点 (服务端把 cut mark 配给「🌱 新会话已就绪」回执行): 前端在那一行下方画分界线 + 新会话宪章条。 */
+export interface SessionCutWire {
+  id: string;
+  target: string;
+  uid?: string;
+  sessionId?: string;
+  cut: string;
+  at: number;
+  html: string;
+  charter?: { tokens: number; at: number };
+}
 
 /** room 账本的读口 (daemon/rooms.ts 的 RoomStore 满足它)。svr 没有: room 视图只剩快照。 */
 export interface RoomReader {
@@ -538,12 +550,49 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       const webs = webIds.flatMap((w) => { try { const x = ticket.view!.stateOf(w); return x ? [x] : []; } catch { return []; } });
       const all = [s, ...webs];
       const hist = mergedHistory(all, { ...(url.searchParams.get("before") ? { before: url.searchParams.get("before")! } : {}), limit, ...(from ? { from } : {}) }, n);
-      const link = turnLinker(listRecent(ticket), f);
+      const records = listRecent(ticket);
+      const link = turnLinker(records, f);
       const late = lateFor(f, now, statesNow(ticket));
       const deco = msgDecorator(all, n, late, statesNow(ticket))(digestOf);
       const fact0 = buildRoomFact(s, n, chFrom(f)), nameScrub = scrubNames(f.nameAliases);
       const fact = { ...fact0, title: webShownTitle(fact0.id, nameScrub(fact0.title)), ...(webs.length ? { merged: webs.map((x) => x.id) } : {}) };
       const said = lastSaidAt(s);
+      const cutOfMsg = new Map<string, SessionCutWire>();
+      {
+        const uidOfTarget = new Map(f.wizards.filter((w) => w.uid).map((w) => [w.target, w.uid!] as const));
+        const targetOfUid = new Map(f.wizards.filter((w) => w.uid).map((w) => [w.uid!, w.target] as const));
+        const memberTargets = new Set<string>();
+        for (const x of all) for (const m of x.members.values()) if (m.who.kind === "wizard") {
+          const t = targetOfUid.get(m.who.id);
+          if (t) memberTargets.add(t);
+        }
+        const marks = records.filter(isMark).filter((mk): mk is MarkDetailRecord => !!mk.target && memberTargets.has(mk.target)).slice().sort((a, b) => a.createdAt - b.createdAt);
+        if (marks.length) {
+          const rows = hist.msgs.filter((m) => m.kind === "system" && m.author.kind === "daemon" && m.text.startsWith("🌱 新会话已就绪")).slice().sort((a, b) => a.at - b.at);
+          const used = new Set<string>();
+          for (const row of rows) {
+            let best: MarkDetailRecord | undefined, bestGap = Infinity;
+            for (const mk of marks) {
+              if (used.has(mk.id)) continue;
+              const gap = row.at - mk.createdAt;
+              // /new 先 markCut 再落回执: 允许极小的时钟/顺序偏差, 窗口内取最近的一条。
+              if (gap < -2_000 || gap > 60_000) continue;
+              const abs = Math.abs(gap);
+              if (abs < bestGap) { bestGap = abs; best = mk; }
+            }
+            if (!best) continue;
+            used.add(best.id);
+            const target = best.target!;
+            const brief = best.sessionId ? charterBrief(records, target, best.sessionId) : undefined;
+            const uid = uidOfTarget.get(target);
+            cutOfMsg.set(row.id, {
+              id: best.id, target, ...(uid ? { uid } : {}),
+              ...(best.sessionId ? { sessionId: best.sessionId } : {}), cut: best.cut, at: best.createdAt,
+              html: renderCutMark(best).html, ...(brief ? { charter: brief } : {}),
+            });
+          }
+        }
+      }
       json(res, 200, {
         ok: true, at: now,
         room: withRoomClass(fact),
@@ -638,9 +687,11 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
           const finalRounds = enriched.filter((_, i) => keep[i]);
           return { monitorRounds: finalRounds, ...(monitorShared ? { monitorShared: true } : {}) };
         })(),
-        // 成员进出 (系统通知): 全量给 (一个 room 的进出再多也是几十条), 前端按 at 插进已加载那一段消息里。
-        notes: memberNotes(s, n),
-        msgs: hist.msgs.map(wireMsg(ledgerIndex(all).lookup, n.nameOf)).map(aliasScrub(f)).map((m) => deco({ ...m, ...(link(m) ? { turn: link(m)! } : {}) })),
+        // /new 的账本回执行 (「🌱 新会话已就绪 · …」) 与 wizard 的 cut mark 对齐: mark 在 newSession 里写
+        // (createdAt 略早于回执), 回执行本身不带 target/sessionId; 只取本 room wizard 成员 (含并进来的
+        // web 1:1) 的 mark, 按时刻就近、一对一配给回执行; 前端在那一行下面画分界线 + 新会话宪章条。
+        msgs: hist.msgs.map(wireMsg(ledgerIndex(all).lookup, n.nameOf)).map(aliasScrub(f)).map((m) => deco({ ...m, ...(link(m) ? { turn: link(m)! } : {}) }))
+          .map((m) => { const cut = cutOfMsg.get(m.id); return cut ? { ...m, sessionCut: cut } : m; }),
         total: hist.total,
         ...(hist.earlier ? { earlier: hist.earlier } : {}),
       });
