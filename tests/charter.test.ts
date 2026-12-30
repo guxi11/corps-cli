@@ -29,7 +29,7 @@ for (const retired of ["tell_peer", "read_chat", "chat_members", "顶层模式",
   assert.ok(!charter.includes(retired), `charter must not mention retired routing: ${retired}`);
 }
 assert.match(host, /room\(\{with:\[…\], title\}\)/, "charter: 开 room 要给 title (写它在干什么)");
-for (const tool of ["wizard_roster", "chat_ask", "chat_reply", "chat_say", "`room`", "room_read", "room_watch", "handoff"]) {
+for (const tool of ["wizard_roster", "chat_ask", "chat_reply", "chat_say", "`room`", "room_read", "handoff"]) {
   assert.ok(charter.includes(tool), `charter must advertise ${tool}`);
 }
 // 角色切片: 普通成员 (executor) 只拿执行章 + room 协议, 派活方规矩与派活工具不进它的宪章;
@@ -47,13 +47,15 @@ for (const text of [charter, lead, host, ultra])
   for (const retired of ["delegate", "route_candidates", "spawn_wizard", "clone_wizard", "`notify`",
     // 命令面二期 (2026-12-30): 并进别的工具的旧名同样不进宪章。
     "room_approve", "room_name", "room_invite", "room_join", "room_members", "room_search", "read_channel", "room_duty_cancel",
-    "send_file", "room_open", "set_workspace", "wizard_identity", "cancel_task", "config_get", "config_set"])
+    "send_file", "room_open", "set_workspace", "wizard_identity", "cancel_task", "config_get", "config_set",
+    // 摘牌 (人 2026-12-30)。
+    "room_watch", "room_bind", "room_unbind", "user_name_set"])
     assert.ok(!text.includes(retired), `charter must not advertise retired tool: ${retired}`);
 for (const tool of ["spawn", "chat_ask", "plan_create"]) {
   assert.ok(lead.includes(tool), `lead charter must advertise dispatch tool: ${tool}`);
   assert.ok(host.includes(tool), `host charter must advertise dispatch tool: ${tool}`);
 }
-for (const tool of ["room({room, title, notice})", "room_bind", "room_unbind"]) {
+for (const tool of ["room({room, title, notice})"]) {
   assert.ok(host.includes(tool), `host charter must advertise host tool: ${tool}`);
   assert.ok(!lead.includes(tool), `lead charter must not advertise host tool: ${tool}`);
 }
@@ -103,8 +105,9 @@ for (const fragment of ["禁止亲自执行", "不亲自 push", "不做简单 / 
 assert.ok(renderLeadPlaybook().join("\n").includes("建 ultra 时必须同时拉一个 standard"), "lead 打法带 ultra 配对规则");
 
 const roomChapter = chapter(charter, "## room 是唯一的沟通对象");
-for (const fragment of ["终句没有任何路由语义", "完成只认 chat_reply 的 status", "被唤醒就要交代", "绑定 room 里每条消息都进企微", "不需要实时就别订阅"])
+for (const fragment of ["终句没有任何路由语义", "完成只认 chat_reply 的 status", "被唤醒就要交代", "绑定 room 里每条消息都进企微"])
   assert.ok(roomChapter.includes(fragment), `room contract must include ${fragment}`);
+assert.ok(!roomChapter.includes("room_watch"), "room_watch 已摘牌, 宪章不再教订阅");
 
 for (const steward of [false, true]) {
   const rendered = renderCharter({ ...base, steward });

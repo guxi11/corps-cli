@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Removed
+- **BREAKING (MCP 工具面) · `room_watch` / `room_bind` / `room_unbind` / `user_name_set` 摘牌** (人定, 帖 a33fea 1f50ff13.72): 默认 tools/list 23 → 19, 宪章名册删掉这几行 (含「群源 room_bind / room_unbind」与「不需要实时就别订阅」), 文档同步。旧名只挂 tools/call, 走原路由照旧生效 (绑定仍只 host / 人), 下个 minor 与其它别名一起删; 人设称呼仍用 `/me`。
 - **BREAKING · plan 模块整体退役 (S3): 计划就是账本上的 duty** — 删 `shared/plan.ts` · `daemon/plans.ts` · `plan-http.ts` · `plan-reminders.ts` · `shared/plan-shape.ts` 及三份测试; 同时删: plan store 装配与「未结束 plan 阻止退役」(`planRetirementBlock`, 约 12 处调用点, 现在退役 = 名下 duty 按 `leaveOps` 撤账)、plan 闲时提醒与 `planDigest` 注入尾巴、`planHasOpenDuty`、`hub.planIdVia`、`leadSettled.unfinishedPlan`、stale GC / `staleDutyDue` 的 `planActive`、`view-scope` 的 `plans` 可见集、`world` / `/api/world` / `/api/wizard` 的 plan 数据 (`plans` 字段恒为 `[]`, 旧 svr 的 facts 校验要 `Array.isArray(f.plans)`)。`chat_ask` / `delegate` / `spawn_wizard` / `clone_wizard` 的 `planId` 参数仍接受但忽略, 也不再写进 duty 行 (老账本行里的 `planId` 照读); 配置 `wrc.mirror.plansFile` 仍被接受但忽略。`plan_get` / `plan_list` / `plan_update` 与 `plan_create` 的旧写法 (`title` / `tasks`) 留桩 (HTTP 410「已退役」, 回包指向 `plan_create steps` / `chat_ask amend` / `pending_items`) —— 在跑 pane 的 MCP schema 出生时缓存, 不能直接删。前端: 右栏 Plans 段、日程栏里的 plan DAG 卡与任务详情浮层删除 (日程栏只剩定时任务), 自派步骤继续折叠在事项栏根 duty 的「↓依赖」下。
 - **BREAKING · 旧 plan 账本一次性迁移 (S4)** — 启动时 (`daemon/plan-retire.ts` `retirePlanJournal`) 读旧 `plans.jsonl`: 未结束 (active / paused) 的 plan 各给 owner 一条 trigger, 列出未完成步骤 (含前置 / 执行者), 让它用 `plan_create({steps})` 重开或放弃; 已结束的不迁; 然后账本改名 `plans.jsonl.retired` (不删; 改名即「做过了」, 幂等; 失败只告警, 下次启动再试)。
 

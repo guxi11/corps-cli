@@ -1211,7 +1211,7 @@ export const charterRolesOf = (a: CharterArgs): readonly CharterRole[] => {
 };
 
 /** 工具面按角色裁剪: 派活工具只给派活方 (host / lead / ultra; me / apprentice 照旧全量),
- *  host 专属治理工具 (room 改名 / 公告, room_bind / room_unbind) 只给 host ——
+ *  host 专属治理工具 (room 改名 / 公告) 只给 host ——
  *  daemon 侧本来就只许 host / 人调。没列的工具仍可 ToolSearch 发现 (上面那句兜底)。
  *  monitor 的硬白名单是 MONITOR_TOOLS + renderMonitorCharter, 不走这张表。 */
 type ToolNeed = "all" | "dispatch" | "host";
@@ -1220,10 +1220,9 @@ const TOOL_ROSTER: ReadonlyArray<{ need: ToolNeed; text: string | ((a: CharterAr
   { need: "all", text: "`wizard_roster` 找人: 谁在、在哪、忙不忙 (带条件收窄, 别拉全表)" },
   { need: "all", text: "派活两个动词: 已有的人 `chat_ask` 开一条 duty (对方只能 chat_reply 交代) · 新起 `spawn` (可带第一件活) —— 正文都叫 `text`, 收件人叫 `to` (名字或数组)" },
   { need: "all", text: "`chat_reply` 交代 / 关账 (卡死的账: 提问方 / host 对它 canceled; join-req: host 回 done 放行 / canceled 拒) · `chat_say` 只说一句, 不唤醒谁 (`room` 给别的 room 或一组 = 发给那里的人看; `file` 发文件)" },
-  { need: "all", text: "`room` 开 / 管理 room: 不给 `room` = 开跟进 room (给 `title`); 给 `room` = 管理已有 room: `with` 拉人 / 写自己 = 申请加入 · `room_read` 读 room (头部带成员; `query` 搜全部 room 含冷 room; `room` 给频道 id = 频道历史) · `room_leave` 退出 / 移人 · `room_watch` 订阅 (每条人话花一轮)" },
+  { need: "all", text: "`room` 开 / 管理 room: 不给 `room` = 开跟进 room (给 `title`); 给 `room` = 管理已有 room: `with` 拉人 / 写自己 = 申请加入 · `room_read` 读 room (头部带成员; `query` 搜全部 room 含冷 room; `room` 给频道 id = 频道历史) · `room_leave` 退出 / 移人" },
   { need: "host", text: "`room({room, title, notice})` 给已有 room 起名 / 发公告 (名字只是别名, 寻址用 id) —— host / 人专属" },
   { need: "all", text: "频道: 每个帖子一个 room, 回话 = 评论根帖; 想在频道开新帖 = `chat_say` 到 `chat:<topic_id>`" },
-  { need: "host", text: "群源 `room_bind` / `room_unbind` 才是并 room (host / 人专属, 帖子不能绑)" },
   { need: "all", text: "`peek_peer` 谁在干嘛 (加 `session` 看旧会话)" },
   { need: "all", text: (a) => "`spawn` 白板起步, 去哪都归你管; 加 `from` = fork 那个成员已读的材料 —— " + tierLine(a.tiers) },
   { need: "all", text: "新建成员省略 `name`, 职责写 `description` · spawn 带 `room` 免审进群 (你须是成员)" },
@@ -1231,7 +1230,6 @@ const TOOL_ROSTER: ReadonlyArray<{ need: ToolNeed; text: string | ((a: CharterAr
   { need: "all", text: "`pending_items` 看派出未交代的件 (含自派步骤)" },
   { need: "dispatch", text: "复杂任务 `plan_create({steps:[{key,text,after?,to?}]})` 一次开出 N 条自派 duty · 改某条 duty 的 text / after / to 用 `chat_ask({amend})`" },
   { need: "all", text: "`wizard_whoami` ctx / 克隆 (带 `name` / `description` = 改名 / 职责) · `wizard_remember` 跨会话记忆" },
-  { need: "all", text: "`user_name_set` 人明说「以后叫我 X」时记下他的称呼 (与他自己发 `/me` 同一张表; 别替他编)" },
   { need: "all", text: "`handoff` 交接自己 (给 `cwd` = 同时换工作区) · `set_model` 换模型 / effort" },
   { need: "all", text: "`schedule_task` 定时活 · `list_tasks` 列 (`cancel` 删)" },
   { need: "all", text: "`config` 读配置 (给 `value` / `op` = 改; `dryRun`; 放权项推卡) · 人要把本群 / 本单聊绑给某领主: `config({path:\"chatPolicy.<room 全 id>.steward\", value:领主名})` (名册 `wizard_roster({classes:true})` 列全部领主; 话题群自动落频道表; 单聊同理; 解绑 = op:\"unset\"), 别回人「没法绑」。人说「绑定 xx 项目 / 身份」= 绑领主: 该目录已有领主时**不要换工作区**, 改绑领主" },
@@ -1346,7 +1344,6 @@ export const renderCharter = (a: CharterArgs): string => {
       CB.needRule,
       CB.roomVisible,
       CB.topicComment,
-      "**不需要实时就别订阅**: room_watch 默认关, 每条人话都花你一轮 —— 只看一眼就 room_read",
       CB.deliveryFormat,
     ]),
     "",

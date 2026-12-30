@@ -2,6 +2,8 @@
 
 状态: **已拍板** (2026-11-24 人定五点, 见 §11; 未写实现)。分支 v3; 改动面见 §10。
 
+> **摘牌 (2026-12-30)**: `room_bind` / `room_unbind` 已从默认工具表摘牌 (人定), 只挂 tools/call 别名给在跑 pane, 下个 minor 删; 本文的机制与路由不变。
+
 > **修订 (2026-11-27, 频道改造; 设计 [docs/design/channel-topic-rooms.md](../channel-topic-rooms.md))**: 本文**「频道首触接待」那一半已取代** —— §0 现状追踪、§4.1 的「频道 @ 首触改走接待」、§5.1 的三出口与兜底、§7 的频道成员补拉自愈、§8 的 P3、§9 的首触延迟、§11-2 (首触超时) 作废。现行口径:
 > - 频道每个帖子一个 room (`topic:<topic_id>/<post_id>`), 没有「先落频道 room 再由 host 判」, 因此**没有首触判定**; `rooms.binding.decideTimeoutMin` 已删 (旧键忽略, boot 时 warn); 帖子 host 也不再补拉进频道 room (频道没有 room);
 > - **帖子源不能再 `room_bind` (400)**; **群源** `room_bind` / `room_unbind` 保留 (P4, 证据 / 阈值 `simMin` / `busyWindowMin` 照旧); 存量的帖子源 bind op 照读 (`topicRoomOf` 首位尊重它), 仍可 `room_unbind`;

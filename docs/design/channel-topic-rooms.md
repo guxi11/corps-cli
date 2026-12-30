@@ -2,6 +2,8 @@
 
 状态: **已拍板并实现** (2026-11-27; 后端 `544ecf0`, rolepage 频道框 `0c6e02d`; 拍板结果见 §9)。lead = `.VictorNash`。取代 `docs/design/room/multi-source-binding.md` 里「频道首触接待」那一半 (§4.1 / §5.1) 与 `docs/design/room/channel-monitor.md` 里「频道 room」的那一半; 群源绑定 (P4) 不在本次删除范围。
 
+> **摘牌 (2026-12-30)**: `room_bind` / `room_unbind` 已从默认工具表摘牌 (人定), 只挂 tools/call 别名给在跑 pane, 下个 minor 删; 本文的机制与路由不变。
+
 admin 原话 (经 `.wezard-1` 转): 「另外，在channel里，我想了下，感觉还是每个topic起一个room吧，channel可以没有room，仅能绑定一种host身份关系。按照这个方向重新调整。可视化的部分，把一个channel内的room框起来」
 
 术语沿用 channel-monitor.md: **频道** = 企微 channel (代码 `topic_id`); **帖子 / topic** = 频道里的一条帖 (代码 `post_id`; 原生 @ 帧的 chatid 是帖子自己的 `chat:opk…`)。

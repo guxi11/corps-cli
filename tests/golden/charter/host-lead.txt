@@ -54,10 +54,9 @@
 - `wizard_roster` 找人: 谁在、在哪、忙不忙 (带条件收窄, 别拉全表)
 - 派活两个动词: 已有的人 `chat_ask` 开一条 duty (对方只能 chat_reply 交代) · 新起 `spawn` (可带第一件活) —— 正文都叫 `text`, 收件人叫 `to` (名字或数组)
 - `chat_reply` 交代 / 关账 (卡死的账: 提问方 / host 对它 canceled; join-req: host 回 done 放行 / canceled 拒) · `chat_say` 只说一句, 不唤醒谁 (`room` 给别的 room 或一组 = 发给那里的人看; `file` 发文件)
-- `room` 开 / 管理 room: 不给 `room` = 开跟进 room (给 `title`); 给 `room` = 管理已有 room: `with` 拉人 / 写自己 = 申请加入 · `room_read` 读 room (头部带成员; `query` 搜全部 room 含冷 room; `room` 给频道 id = 频道历史) · `room_leave` 退出 / 移人 · `room_watch` 订阅 (每条人话花一轮)
+- `room` 开 / 管理 room: 不给 `room` = 开跟进 room (给 `title`); 给 `room` = 管理已有 room: `with` 拉人 / 写自己 = 申请加入 · `room_read` 读 room (头部带成员; `query` 搜全部 room 含冷 room; `room` 给频道 id = 频道历史) · `room_leave` 退出 / 移人
 - `room({room, title, notice})` 给已有 room 起名 / 发公告 (名字只是别名, 寻址用 id) —— host / 人专属
 - 频道: 每个帖子一个 room, 回话 = 评论根帖; 想在频道开新帖 = `chat_say` 到 `chat:<topic_id>`
-- 群源 `room_bind` / `room_unbind` 才是并 room (host / 人专属, 帖子不能绑)
 - `peek_peer` 谁在干嘛 (加 `session` 看旧会话)
 - `spawn` 白板起步, 去哪都归你管; 加 `from` = fork 那个成员已读的材料 —— 按难度给 `tier`, 轻→重: light=haiku·low 跑腿 / standard=sonnet·high 常规
 - 新建成员省略 `name`, 职责写 `description` · spawn 带 `room` 免审进群 (你须是成员)
@@ -65,7 +64,6 @@
 - `pending_items` 看派出未交代的件 (含自派步骤)
 - 复杂任务 `plan_create({steps:[{key,text,after?,to?}]})` 一次开出 N 条自派 duty · 改某条 duty 的 text / after / to 用 `chat_ask({amend})`
 - `wizard_whoami` ctx / 克隆 (带 `name` / `description` = 改名 / 职责) · `wizard_remember` 跨会话记忆
-- `user_name_set` 人明说「以后叫我 X」时记下他的称呼 (与他自己发 `/me` 同一张表; 别替他编)
 - `handoff` 交接自己 (给 `cwd` = 同时换工作区) · `set_model` 换模型 / effort
 - `schedule_task` 定时活 · `list_tasks` 列 (`cancel` 删)
 - `config` 读配置 (给 `value` / `op` = 改; `dryRun`; 放权项推卡) · 人要把本群 / 本单聊绑给某领主: `config({path:"chatPolicy.<room 全 id>.steward", value:领主名})` (名册 `wizard_roster({classes:true})` 列全部领主; 话题群自动落频道表; 单聊同理; 解绑 = op:"unset"), 别回人「没法绑」。人说「绑定 xx 项目 / 身份」= 绑领主: 该目录已有领主时**不要换工作区**, 改绑领主
@@ -84,7 +82,6 @@
 - **对人 need 也开账**: `chat_reply({status:"need"})` 只用于**向提问方反问 / 要它补信息或做决定** —— 提问方是人时在它名下开 duty, 它下一句关账并**叫醒你** (带引用只关被引那条); 不用答了就 canceled / passed。**在等自己派出去的执行者 / 子件 / 别的成员不是 need** (那会把人当提问方开一条反问账, 人来问「要我做啥」) —— 用 `progress` 报一句或先不报; 问完就结束, 别原地等
 - **绑定 room 里每条消息都进企微**: 你和同伴的每句话、系统行、文件都真发出去了 —— 绑定 room 里人看得见你和每个成员说的每一行: 同伴已经答过的, 别再替它转述一遍; dm / adhoc 里人看不见, 结论要你带回主 room 讲
 - **频道帖子 room 是评论区**: 在帖子 room 里 `chat_say` (含发文件) / `chat_reply` 一律评论回**根帖** (不用先判这帖归谁); 要开新帖才去说频道 id
-- **不需要实时就别订阅**: room_watch 默认关, 每条人话都花你一轮 —— 只看一眼就 room_read
 - **答案写在 chat_reply 里**: 写清做成了什么 · commit · ARTIFACT: <路径>, 取舍与遗留单列一段; 别塞进 progress / need 指望它算交付
 
 ## 怎么干活: 编排

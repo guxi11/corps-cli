@@ -618,12 +618,12 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         topic, ...(query ? { query } : {}), ...(limit ? { limit } : {}), ...(since ? { since } : {}), ...(until ? { until } : {}),
       })),
   );
-  register(
+  // 摘牌 (人 z 2026-12-30, 帖 a33fea 1f50ff13.72): 只挂 tools/call, 路由留到下个 minor (T4)。
+  registerAlias(
     "room_watch",
     {
-      title: "Subscribe to a room",
-      description:
-        "订阅一个 room: 之后人新说一句、或有 duty 被关账时也唤醒你 (默认关)。每次唤醒都真的花你一轮, 所以不需要实时跟就看一眼 room_read —— 别顺手订阅。",
+      title: "room_watch (delisted)",
+      description: "已摘牌 (人 2026-12-30 定): 不在工具表里, 在跑 pane 调用照旧生效; 下个 minor 删。只看一眼用 room_read。",
       inputSchema: currentAddressSchema({
         room: z.string().describe(ROOM_DOC),
         on: z.boolean().describe("true = 订阅, false = 退订。"),
@@ -631,11 +631,12 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
     },
     async ({ room, on }) => unwrap("room_watch", await daemonPost("/room/watch", { room, on })),
   );
-  register(
+  // 摘牌 (人 z 2026-12-30, 帖 a33fea 1f50ff13.72): 只挂 tools/call, 路由留到下个 minor (T4)。
+  registerAlias(
     "room_bind",
     {
-      title: "Bind an info source into this room (host / human only)",
-      description: "把一个**群聊**信息源绑进本 room (多对一): 之后那个群的消息落这本账, 这里的回复按源回群。源 = base principal: 群 chat:<群id>。**频道帖子不能绑** (400): 频道里每个帖子天然是自己的 room (topic:<频道>/<帖子>), 回话 = 评论根帖; 想让别人参与就 room({room, with}) / chat_ask。**谁可以绑**: 目标 room 的 host 或人; 判定者不是目标 host 时先 chat_ask 那个 host, 让它自己调本工具。硬门: 同机器人 / 一源只能绑一个 room (想换先 room_unbind) / 目标 room 必须有 host / 源必须是群 / 源不能就是目标 room 的主源。source 省略 = 本 room 最近一条带源的人话的源。why 写一句判定理由 (审计落在 bind 行上)。",
+      title: "room_bind (delisted)",
+      description: "已摘牌 (人 2026-12-30 定): 不在工具表里, 在跑 pane 调用照旧生效 (仍只 host / 人能绑); 下个 minor 删。",
       inputSchema: currentAddressSchema({
         source: z.string().optional().describe("要绑的源 base principal: chat:<群id> (群; 频道帖子不能绑)。省略 = 本 room 最近一条带 src 的人话的源。"),
         room: z.string().optional().describe("绑进哪个 room: 缺省 = 唤醒你这一轮的 room; 显式给别的 room 时只有它的 host / 人能成功。"),
@@ -646,11 +647,12 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
     async ({ source, room, why, dryRun }) =>
       unwrap("room_bind", await daemonPost("/room/bind", { ...(source ? { source } : {}), ...(room ? { room } : {}), ...(why ? { why } : {}), ...(dryRun ? { dryRun: true } : {}) })),
   );
-  register(
+  // 摘牌 (人 z 2026-12-30, 帖 a33fea 1f50ff13.72): 只挂 tools/call, 路由留到下个 minor (T4)。
+  registerAlias(
     "room_unbind",
     {
-      title: "Unbind an info source from this room (host / human only)",
-      description: "解除本 room 对一个信息源的绑定 (只有目标 room 的 host 或人能解)。解绑后源**回落恒等**: 群源回到自己的 1:1 room (原 room 与领主分身原样保留); 存量的帖子源 (早先 room_bind 过的) 回落成帖子自己的 room (下一条消息时才按需诞生, lazy)。之后再想合并对话就重新 room_bind。",
+      title: "room_unbind (delisted)",
+      description: "已摘牌 (人 2026-12-30 定): 不在工具表里, 在跑 pane 调用照旧生效 (仍只 host / 人能解); 下个 minor 删。",
       inputSchema: currentAddressSchema({
         source: z.string().describe("要解绑的源 base principal (与 room_bind 时给的一样)。"),
         room: z.string().optional().describe("从哪个 room 解: 缺省 = 唤醒你这一轮的 room。"),
@@ -991,12 +993,12 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
     },
   );
 
-  register(
+  // 摘牌 (人 z 2026-12-30, 帖 a33fea 1f50ff13.72): 只挂 tools/call, 路由留到下个 minor (T4)。
+  registerAlias(
     "user_name_set",
     {
-      title: "Remember what a human wants to be called",
-      description:
-        "记下一个人的称呼 (他在 corps 里的名字): 之后 room 账本里他的话、rolepage、催办 @ 都显示它, 而不是一长串账号 id。与人自己发的 `/me <名字>` 写同一张表。只在人**明说**了 (「以后叫我 X」「我叫 X」) 时用, 别替他编; 1-24 个字。`who` 写他在账本行里的 id (或他现在的昵称); 你所在的 room 里不止一个人说过话时务必带 who, 省略 = 取你所在 room 里最近说话的那个人。只能给你所在 room 里说过话的人起名。人想清掉就让他发 `/me clear`。",
+      title: "user_name_set (delisted)",
+      description: "已摘牌 (人 2026-12-30 定): 不在工具表里, 在跑 pane 调用照旧生效; 人自己发 /me 设称呼。下个 minor 删。",
       inputSchema: {
         name: z.string().describe("他想被怎么称呼 (1-24 字, 不含换行)。"),
         who: z.string().optional().describe("要改的是谁: 账本行 `[id] 作者: …` 里的作者 id, 或他现在的昵称; 省略 = 你所在 room 里最近说话的人。"),

@@ -16,13 +16,15 @@ import { room, say, uid, W } from "./room-fixture.js";
 
 const DEFAULT = [
   "chat_ask", "chat_reply", "chat_say", "config", "handoff", "list_tasks", "peek_peer", "pending_items", "plan_create",
-  "room", "room_bind", "room_leave", "room_read", "room_unbind", "room_watch", "schedule_task", "set_model",
-  "spawn", "stop_wizard", "user_name_set", "wizard_remember", "wizard_roster", "wizard_whoami",
+  "room", "room_leave", "room_read", "schedule_task", "set_model",
+  "spawn", "stop_wizard", "wizard_remember", "wizard_roster", "wizard_whoami",
 ];
 const ALIASES = [
   "delegate", "spawn_wizard", "clone_wizard", "notify", "route_candidates", "plan_get", "plan_list", "plan_update",
   "send_file", "room_open", "room_name", "room_invite", "room_join", "room_approve", "room_duty_cancel", "room_members", "room_search",
   "read_channel", "set_workspace", "cancel_task", "config_get", "config_set", "wizard_identity",
+  // 摘牌 (人 2026-12-30): 无后继, 同一路由只挂 tools/call。
+  "room_watch", "room_bind", "room_unbind", "user_name_set",
 ];
 /** 删掉的参数: 不进 tools/list 的 schema。 */
 const HIDDEN: Record<string, string[]> = {

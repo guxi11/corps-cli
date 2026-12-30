@@ -141,7 +141,7 @@ chat_reply({ re: string|string[], text?, status?: "done"|"need"|"progress"|"pass
 - `room_leave({ room, who? })`: 缺省自己; host / 人可移出别人。交接 = 先把接手方拉进来 (`room({room, with})`), 再自己 `room_leave` (`room_transfer` 已删; 老账本里的 move 行仍由 fold 折叠)。
 - 收卡死的账 (原 room_duty_cancel): `chat_reply({ re, status: "canceled", text: 理由 })` —— 提问者随时可撤; 处理人已被显式结束 (`endedAt`) 或 duty 逾期超过 `rooms.overdue.groupMin` 时, 本 room 的 host / 人也可收; daemon 写一条 `sys:"duty-cancel"` 的 canceled reply (唤醒提问者)。**不要直写 `state/rooms/*.jsonl`** (被 CLI 对工作区外写入的分类器拦, 且本就不属于模型)。**`stop_wizard` 的 end 已自动收账**: 成员退出各 room, 名下 duty 由 daemon 落 canceled (人问的转下一位 host)。
 - `room_read({ room?, query?, from?, since?, until?, limit?, all?, per? })` (取代 read_chat; 默认 W-1): 头部列成员 / host / 未决 duty 数 (原 room_members); `query` = 关键词搜 (原 room_search); `room` 给频道 id (`chat:<topic_id>` / `feishu:chat:<id>`) = 翻 / 搜频道历史 (原 read_channel)。
-- `room_watch({ room, on })`: B-3 订阅, 默认关。
+- `room_watch({ room, on })`: B-3 订阅, 默认关。已摘牌 (2026-12-30): 不在默认工具表, 只挂 tools/call 别名, 下个 minor 删。
 
 spawn / clone / delegate 增 `room?` (子成员以 via:"spawn" 免审入群); delegate 的产出改为 chat_ask。
 
