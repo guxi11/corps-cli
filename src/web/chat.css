@@ -157,9 +157,9 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 /* 领主 / tier (聪明度) 不要底色, 只留图标; 队长 chip 仍带浅底 */
 .rolebar .rb-rk.lord, .rolebar .rb-rk.tier { background: none }
 .rolebar .rb-rk .smi { width: 17px; height: 17px }
-.rolebar .facts .rb-host-ico { vertical-align: -2px; margin-left: 3px }
-.rolebar .facts .rb-ap { display: inline-flex; align-items: center; gap: 4px }
-.rolebar .facts .rb-ap .ci-ap { margin-right: 0 }
+.rolebar .facts .rb-host-ico { vertical-align: -3px; margin-right: 2px }
+.rolebar .facts .rb-ap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px }
+.rolebar .facts .rb-ap-b { display: inline-flex; align-items: center; padding: 0 7px; border-radius: 999px; background: var(--them, #f4f4f4); color: var(--mute, #4f5a69); font-size: 11.5px; font-weight: 600; line-height: 19px; white-space: nowrap }
 .rolebar .facts .fx { cursor: pointer }
 .rolebar .facts .fx:hover, .rolebar .facts .fx.on { color: var(--accent) }
 .rolebar .facts .fx.bad { color: #cf222e }
