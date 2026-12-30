@@ -179,7 +179,7 @@ reminder = 挂在一句话尾巴上的 `<system-reminder corps="<kind>" …>…<
 
 ## 通用规矩
 
-- **改 daemon 后**: `npm run build && ./cli/corps.sh reload && systemctl --user restart corps-svr.service` (macOS 用 `launchctl kickstart -k "gui/$(id -u)/com.corps.svr"`)。`reload` 只重启 daemon, 不动 svr; 只改了 rolepage / svr 数据面时 svr 也要重启才生效。先 `npm run typecheck`, 它不含 tests。
+- **改 daemon 后**: `npm run build && ./cli/corps.sh reload`。`reload` 只重启 daemon, 不动 svr; svr 的请求处理 (`src/svr/app.ts`) 与它 import 的所有项目模块 (`src/shared/*`, `src/web/*`) 会自动热更新 — build 后下一请求即生效, `src/web/*` 甚至不用 build, **不要**再 `launchctl kickstart` / `systemctl --user restart corps-svr.service`。只有 supervisor 自身 `src/svr/index.ts` (args/listen/shutdown/watch) 改了、或人明确要求重启 svr 进程时才重启它。先 `npm run typecheck`, 它不含 tests。
 - **测试**是单个脚本, 没有 `npm test`: `npx tsx tests/<f>.test.ts` (`.mjs` 用 `node`)。改哪块跑哪块, 并看 [docs/archive/room/test-baseline.md](../archive/room/test-baseline.md) 里的基线。
 - **改 charter**: 改 `renderCharter` 的代码本身**不会**通知在跑的成员 — 它们只在 `/new`、`/clear`、压缩、死 pane 重生、spare 池认领时重新读到。但经 `config` 工具改配置、而 charter 里读了该配置时, daemon 会渲染前后两份 charter 并让受影响的成员 (和调用者) `handoff`。因此动 charter 相关配置要**攒成一批**再改, 别逐项 `config` 写入把全员折腾几遍; 档位行被当作出生快照, 改档位不触发。
 - **前端改动** (`web/chat.js` / `web/chat.css` / rolepage 渲染): 改完 build + reload (它截的是正在跑的 daemon) 后 `node scripts/shot.mjs --role <名字>` 截图, 用 `Read` 亲眼看; 窄屏加 `--mobile`; 首次先 `sh scripts/shot-setup.sh`。本机内存小, 截图脚本有单实例锁, 别多个克隆同时截。
