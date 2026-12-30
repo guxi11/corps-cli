@@ -3215,7 +3215,10 @@
     if (at) at.after(host); else body.appendChild(host);
     return host;
   };
-  var ipRender = function (key) {
+  // 流式刷新 (4s ipTick) 会让过程块长高 / 变矮: 不带滚动护栏的话, 贴底的用户看不到新步骤, 上滑看别处的用户被拽走
+  // (消息列 overflow-anchor:none, 浏览器不帮忙)。每次画前取一次滚动态、画完按它还原: 贴底 → 跟到底; 否则按首个可见行对齐。
+  var ipRender = function (key) { var st = scrollState(); ipRenderRaw(key); restore(st); };
+  var ipRenderRaw = function (key) {
     var o = IP.open[key], host = o && ipHost(key);
     if (!host) return;
     var html = ipHTML(IP.data[key], key);
