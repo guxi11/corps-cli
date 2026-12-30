@@ -2708,11 +2708,10 @@
           (post ? '📝' : '💬') + ' ' + esc(s.name) + '</' + tag + '>';
       }).join('') + '</div>' : '';
     var noticeEl = notice ? '<button type="button" class="gs-notice' + (noticeOpen ? ' on' : '') + '" id="gs-notice" aria-expanded="' + (noticeOpen ? 'true' : 'false') + '" title="群公告 · 点击' + (noticeOpen ? '收起' : '展开全文') + '"><span class="gs-np">📌</span><span class="gs-nt">' + esc(notice) + '</span></button>' : '';
-    var title = '<span class="gs-hl"' + (D.createdAt ? ' title="' + esc('建于 ' + fmtDay(D.createdAt)) + '"' : '') + '>房间</span>';
-    // 自上而下: 事项 (要人动手的在最前) → 成员 → 公告 / 绑定 (低频, 在底部)。
-    var html = dutySectionHTML() +
-      '<div class="cx-sec cx-members"><h3 class="cx-sh">成员 <b>' + D.members.length + '</b></h3><div class="gs-list">' + rows + '</div>' +
+    // 自上而下: 成员 → 事项 (依赖) → 公告 / 绑定 (低频, 在底部)。不再画「房间」标题行。
+    var html = '<div class="cx-sec cx-members"><h3 class="cx-sh">成员 <b>' + D.members.length + '</b></h3><div class="gs-list">' + rows + '</div>' +
       (orphan > 0 ? '<div class="gs-meta"><span>另有 ' + orphan + ' 条在已离开的成员名下</span></div>' : '') + '</div>' +
+      dutySectionHTML() +
       ((noticeEl || srcEl) ? '<div class="cx-sec cx-foot">' + noticeEl + srcEl + '</div>' : '');
     if (putBody('room', html)) {
       gside.querySelectorAll('[data-node]').forEach(function (el) { el.onclick = function () { setGsSheet(false, 'nav'); goRole(el.getAttribute('data-node')); }; });
@@ -2730,7 +2729,7 @@
       gside.querySelectorAll('[data-src-room]').forEach(function (el) { el.onclick = function () { setGsSheet(false, 'nav'); goRoom(el.getAttribute('data-src-room')); }; });
       var gn = $('#gs-notice'); if (gn) gn.onclick = function () { S.gsNotice[D.roomId] = !S.gsNotice[D.roomId]; renderGraphSide(); };
     }
-    return title;
+    return '';
   };
   // ═══ 右栏 = 上下文面板的壳 (chat-workbench §4.4) ═══════════════════════════
   // 两种模式共用一个壳: 房间 (选中了 room) · 成员 (没选 room、聚焦一位 wizard)。工具调用 (过程) 不在这里: 只在 chat detail 的消息流里内联展开 (见下方 IP)。
@@ -4364,14 +4363,13 @@
     var tp = r.transport ? (r.kindLabel || TRANSPORT_WORD[r.transport] || r.transport) : '仅本地';
     var open = (D.duties || []).length;
     var facts = [
-      fact('👥', ms.length + ' 人', '成员 ' + ms.length + ' 位: ' + ms.map(function (m) { return m.name; }).join('、')),
       open ? fact('📌', '未决 ' + open, '本 room 里开着的 duty ' + open + ' 件 (下面的「依赖」)') : '',
       host ? fact('👑', 'host ' + host.name, 'host: 本 room 里最早加入的成员, 绑定 / 改名 / 公告归它管') : '',
       D.createdAt ? fact('🕐', fmtAgo(D.createdAt), '建于 ' + fmtDay(D.createdAt)) : '',
     ].filter(Boolean).join('');
     var html = '<div class="id rb-one rb-roomid"><span class="av">' + esc(roomIcon(r)) + '</span><span class="l">' +
       '<span class="nl"><span class="nm" title="' + esc(label + (D.roomId ? ' · ' + D.roomId : '')) + '">' + accessHTML(r) + esc(label) + '</span></span>' +
-      '<span class="rb-brain"><span class="rb-model">' + esc(roomKindWord(r)) + '</span><span class="rb-ef" title="' + esc(r.transport ? '承载传输: ' + (TRANSPORT_WORD[r.transport] || r.transport) : '不绑定任何 IM, 只在 web / rolepage 里') + '">' + esc(tp) + '</span></span></span></div>' +
+      '<span class="rb-brain"><span class="rb-model">' + esc(roomKindWord(r)) + '</span>' + (roomKindWord(r).indexOf(tp) >= 0 ? '' : '<span class="rb-ef" title="' + esc(r.transport ? '承载传输: ' + (TRANSPORT_WORD[r.transport] || r.transport) : '不绑定任何 IM, 只在 web / rolepage 里') + '">' + esc(tp) + '</span>') + '</span></span></div>' +
       '<span class="facts env">' + facts + '</span>';
     if (el._html !== html) {
       el._html = html; el.innerHTML = html;

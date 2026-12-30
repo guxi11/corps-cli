@@ -360,7 +360,7 @@ try {
       st: it.querySelector(".gs-sw.human") ? "" : ((it.querySelector(".gs-sw") || {}).textContent || "") + " " + ((it.querySelector(".gs-mem") || {}).title || ""), stCls: ((it.querySelector(".gs-sw") || {}).getAttribute?.("class")) || "", ago: (it.querySelector(".gs-ago") || {}).textContent || "",
       due: (it.querySelector(".gs-due") || {}).textContent || "", oneLine: it.querySelector(".gs-row").getBoundingClientRect().height < 60, grp: it.classList.contains("grp"),
     }));
-    return { items, head: document.querySelector("#gside .gs-head").textContent, headTip: document.querySelector("#gside .gs-hl").title,
+    return { items, head: (document.querySelector("#gside .gs-head") || {}).textContent || "", headTip: ((document.querySelector("#gside .gs-hl") || {}).title) || "",
       noMeta: !document.querySelector("#gside .gs-meta"), openBtn: getComputedStyle(document.querySelector("#gs-open")).display, noNotice: !document.querySelector("#gs-notice") };
   });
   const by = (n) => gs.items.find((x) => x.nm === n);
@@ -373,7 +373,7 @@ try {
   assert.match(by("alice").stCls, /st-idle/); assert.match(by("bob").stCls, /st-idle cold/, "冷是叠加在 idle 上的 class, 不再是独立的 st-stale");
   assert.match(by("bob").ago, /分钟前|刚刚/, "最近发言在行尾: " + by("bob").ago);
   assert.match(by("bob").due, /^进行中\s*1$/, "P4a: 成员行的 pill 读 duty 状态表 (进行中 N), 不再是「待交代」: " + by("bob").due); assert.equal(by("alice").due, "");
-  assert.match(gs.head, /房间/, "P4a: 房间模式栏头 = 房间: " + gs.head); assert.match(gs.headTip, /建于/, "建于时间进 tooltip");
+  assert.ok(!/房间/.test(gs.head), "房间模式不再画「房间」标题行: " + gs.head); assert.equal(gs.headTip, "", "不再有标题行 tooltip");
   const secs = await page.evaluate(() => [...document.querySelectorAll("#gside .cx-sh")].map((h) => h.textContent.replace(/\s+/g, " ").trim()));
   assert.deepEqual(secs.slice(0, 2), ["依赖未完成 1全部 1", "成员 3"], "P4a: 依赖树 (同成员名片那一棵) 在成员段之上, 筛选带件数: " + JSON.stringify(secs));
   assert.ok(gs.noMeta, "没有离开成员的 duty 时不另起 meta 行"); assert.ok(gs.noNotice, "没有群公告就不显示");
@@ -588,7 +588,7 @@ try {
   assert.ok(/rb-room/.test(rc.cls) && /ctx-room/.test(rc.mode), "选中 room: 右栏壳是房间模式、名片区带 rb-room: " + JSON.stringify(rc));
   assert.equal(rc.nm, "群G", "房间名片写 room 名: " + JSON.stringify(rc));
   assert.equal(rc.cardAcc, 1, "房间名片的名字里内嵌接入点图标: " + JSON.stringify(rc));
-  assert.ok(rc.kind && /\d+ 人/.test(rc.facts), "房间名片有种类词与人数: " + JSON.stringify(rc));
+  assert.ok(rc.kind && !/\d+ 人/.test(rc.facts), "房间名片有种类词、不再显示人数: " + JSON.stringify(rc));
   assert.equal(rc.pov, null, "房间名片顶部不再渲染视角栏 (#rb-pov)"); assert.deepEqual(rc.me, ["alice"], "视角成员在成员列里被标出 (.me)");
   assert.equal(await page.evaluate(() => document.querySelectorAll("#gside .gs-card").length), 1, "只有视角成员那一行带「名片」按钮 (整行点击仍是换视角, 不跳名片)");
   await page.click("#gside .gs-card");

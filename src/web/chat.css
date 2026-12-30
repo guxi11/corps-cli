@@ -1365,7 +1365,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .gside .rolebar { padding: 10px 10px 8px }
 .gside .cx-head { flex: none; padding: 8px 10px; border-bottom: 1px solid var(--line); min-height: 20px }
 /* 成员模式: 名片已写名字, 头部那行「成员 xxx」是重复 —— 宽屏不要头 (窄屏 sheet 还留它放关闭钮)。 */
-.gside.ctx-member:not(.sheet) .cx-head { display: none }
+.gside.ctx-member:not(.sheet) .cx-head, .gside.ctx-room:not(.sheet) .cx-head { display: none }
 .gside .cx-head .gs-head { padding: 0; gap: 6px; min-height: 28px }
 .gside .cx-head .gs-hl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute) }
 .gside .cx-head .gs-hl b { color: var(--ink) }
