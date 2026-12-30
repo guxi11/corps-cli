@@ -87,7 +87,7 @@ const mkCfg = (dir: string, allow: string[] = ["user:alice"]): Config =>
 {
   const c = mkCfg("/tmp/x");
   assert.equal(c.transports.web, undefined, "没写这一节: 配置形状与老版本一字不变");
-  assert.deepEqual(webCfgOf(c), { enabled: true, sessionDays: 7, allowPlainHttp: false, linkCode: true, autoLoginLink: true, perMinute: 20, devNoAuth: false });
+  assert.deepEqual(webCfgOf(c), { enabled: true, sessionDays: 7, allowPlainHttp: true, linkCode: true, autoLoginLink: true, perMinute: 20, devNoAuth: false });
   assert.equal(instanceCfgOf(c, "web"), undefined, "web 没有自己的 allowFrom / approvers");
   assert.equal(webCfgOf(ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, transports: { web: { perMinute: 5 } } })).perMinute, 5);
   assert.equal(webCfgOf(ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, transports: { web: { perMinute: 5 } } })).enabled, true, "部分节: 其余取默认");
@@ -431,8 +431,12 @@ assert.equal(store.get("chat:wrOther")!.msgs.length, 0, "被拒的话没有落�
   nowMs += 61_000;
 }
 
-// 传输安全门槛: LAN 明文 403, allowPlainHttp 放开, tailscale / unix socket 放行
+// 传输安全门槛: 默认允许明文 HTTP 写入; 显式 allowPlainHttp:false 时 LAN 明文 403, tailscale / unix socket 放行
 {
+  const i0 = chat.issue(alice);
+  if (!i0.ok) throw new Error("issue");
+  assert.equal((await login(i0.short, { remote: "192.168.1.20" })).status, 200, "默认 (未配 allowPlainHttp) 放行 LAN 明文写入");
+  setWeb({ allowPlainHttp: false });
   const i3 = chat.issue(alice);
   if (!i3.ok) throw new Error("issue");
   const lan = await login(i3.short, { remote: "192.168.1.20" });

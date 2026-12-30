@@ -85,7 +85,7 @@
   //     "web": {
   //       "enabled": true,          // false = 登录 / 发话 / 开对话一律拒绝 (只读照旧)
   //       "sessionDays": 7,         // 登录会话有效天数
-  //       "allowPlainHttp": false,  // 默认只在本机 / tailscale / https 反代后受理写入; 局域网明文 HTTP 要显式放开 (码与会话可被嗅探)
+  //       "allowPlainHttp": true,   // 允许局域网 / 公网明文 HTTP 受理写入 (默认 true; 明文可被嗅探登录码与会话, 需要收紧时显式设 false 只受理本机 / tailscale / https 反代)
   //       "linkCode": true,         // /chat 回执是否附带「带码 chatlink」
 //       "autoLoginLink": true,    // 发给本人单聊的 chatlink 自带一次性登录码 (10 分钟, 用后即废; 群里的链接不带)
   //       "perMinute": 20,          // 每个会话每分钟最多发几条

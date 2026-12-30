@@ -44,7 +44,7 @@ chatlink 里的 `?id=` 是一条不可猜的记录 id，它就是**只读**凭�
 
 **权限 = 你在 IM 上的 `allowFrom`**：只有你本人在该 IM 实例的 `allowFrom`（或配了 `all`）里才拿得到凭据；每次发话都会重新校验，被移出后立刻 403 并作废你的会话。你只能在自己出现过的群 / 自己的单聊里说话，别人的 1:1、成员之间的 dm / 临时 room 不开放。
 
-**明文 HTTP 的门槛**：登录和发话只在本机回环（含同机 https 反代）、tailscale 地址，或显式配了 `transports.web.allowPlainHttp: true` 时受理；局域网里直接 `http://` 打开会被 403 拒绝——不然凭据与会话 cookie 会在局域网里明文裸奔。
+**明文 HTTP 的门槛**：登录和发话默认在本机回环（含同机 https 反代）、tailscale 地址以及局域网 / 公网明文 `http://` 都受理（`transports.web.allowPlainHttp` 默认 `true`）；明文里的凭据与会话 cookie 可被嗅探，需要收紧时显式配 `transports.web.allowPlainHttp: false`，此时只有本机回环（含同机 https 反代）和 tailscale 地址受理，其余明文请求 403。
 
 **svr 只读**：独立 svr 上看不到「输入凭据」，room 底部只有一行只读说明；要说话请打开本机 daemon 的 chat。
 

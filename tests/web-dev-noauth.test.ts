@@ -102,7 +102,8 @@ assert.equal((await call("GET /api/web/me")).json.who?.id, "alice", "me 返回�
 
 // 非回环 / svr 转来的 / 总开关关: 不放行
 assert.deepEqual((await call("GET /api/web/me", { remote: "10.1.2.3" })).json, { ok: false }, "远端 IP 不自动登录");
-assert.equal((await call("POST /api/web/say", { remote: "10.1.2.3", body: { ...sayBody, nonce: "dev-n2" } })).status, 403, "远端明文先被传输门槛挡");
+setWeb({ allowPlainHttp: false });
+assert.equal((await call("POST /api/web/say", { remote: "10.1.2.3", body: { ...sayBody, nonce: "dev-n2" } })).status, 403, "远端明文先被传输门槛挡 (显式关 allowPlainHttp)");
 setWeb({ allowPlainHttp: true });
 assert.equal((await call("POST /api/web/say", { remote: "10.1.2.3", body: { ...sayBody, nonce: "dev-n3" } })).status, 401, "远端明文放行后仍无会话 → 401 (dev 不生效)");
 assert.deepEqual((await call("GET /api/web/me", { remote: "10.1.2.3" })).json, { ok: false });

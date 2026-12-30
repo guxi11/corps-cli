@@ -118,6 +118,7 @@ const loginRaw = (where: "unix" | "tcp", headers: Record<string, string> = {}): 
 
 // 控制 socket: 转发头里的公网地址被信 → allowPlainHttp 关 403, 开则通过; tailscale / loopback / 没带头都通过
 {
+  setWeb({ allowPlainHttp: false }); // 新默认是 true, 测 403 门槛要显式收紧
   const pub = await loginRaw("unix", { [CLIENT]: "8.8.8.8" });
   assert.equal(pub.status, 403);
   assert.match(pub.json.reason, /allowPlainHttp/);
@@ -160,6 +161,7 @@ const fakeBrowser = async (route: string, o: { peer?: string | undefined; header
 };
 {
   // 公网浏览器 + allowPlainHttp 关: 登录 403 (真实地址是转发头带过去的, 不是 svr 的 socket)
+  setWeb({ allowPlainHttp: false });
   const code = issueCode();
   const denied = await fakeBrowser("POST /api/web/login", { body: { code } });
   assert.equal(denied.status, 403);

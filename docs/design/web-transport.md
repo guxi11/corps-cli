@@ -76,13 +76,13 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 写路由 (含 login) 只在以下之一成立时受理, 否则 403 「明文 HTTP 不受理写入 (见 transports.web.allowPlainHttp)」:
 - 请求来自 loopback (含同机 https 反代);
 - 请求来自 tailscale 地址 (100.64.0.0/10 / fd7a:115c:a1e0::/48 —— wireguard 已加密);
-- `transports.web.allowPlainHttp: true` (人显式承担局域网嗅探风险)。
+- `transports.web.allowPlainHttp: true` (**默认 true**: 大多数用户在本地回环或自己的服务器上用, 默认放行局域网 / 公网明文写入; 明文可被嗅探登录码与会话, 需要收紧时显式设 `false`, 只受理前两条)。
 
 **「请求来自」的地址从哪来** (门槛、`clientIpOf` 限流键、`Secure` 判断都按同一个地址):
 - 请求直接打到 daemon 的**视图口 TCP**: 就是 TCP 对端地址 (`req.socket.remoteAddress`)。
 - 请求来自**控制 socket** (daemon/http.ts 按 listener 给请求打标 `markControlRequest`, 不看 `remoteAddress`; 视图口 TCP 的请求永远不读下面的头, 对端地址取不到 = `unknown` 当公网): 本机进程 (`corps` CLI / 测试) 视同 loopback; **svr 转发来的**请求带 `x-corps-web-client: <浏览器到 svr 的 TCP 对端地址>` (头名走 `shared/brand-ids.ts` 的 `WEB_CLIENT_SUFFIX`, 写 `x-corps-web-client`, 读侧 `headerFrom` 认旧代), daemon 取它当对端地址。**daemon 只在请求来自控制 socket 时才读这个头; 来自视图口 TCP 的一律忽略** (浏览器能随便发头, 控制 socket 才是 0600 的信任边界)。svr 转发时先丢掉浏览器自带的同名头再写真实对端地址; svr 取不到对端地址 = `unknown`, daemon 当公网处理 (不是 loopback / tailscale)。
 - 同机反代: 对端地址是 loopback 时 `x-forwarded-for` 取最后一项当限流用的来源 IP、`x-forwarded-proto: https` 决定 `Secure` (规则仍是 `clientIpOf` 那一套; svr 把这两个头原样转给 daemon, svr 自己前面有同机反代时对端 = 反代 = loopback, 与直连 daemon 同口径)。
-- 因此 svr 转来的公网明文请求, `allowPlainHttp: false` 时仍是 403; 人要让公网明文 chatlink 登录后能发话, 要显式开 `allowPlainHttp` (默认仍 false)。
+- 因此 svr 转来的公网明文请求, `allowPlainHttp: false` 时仍是 403; 默认 `true` 时直接受理 (要禁止公网明文 chatlink 登录后发话, 显式设 `allowPlainHttp: false`)。
 
 ### 4.6 CSRF / 来源
 
@@ -102,7 +102,7 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 "web": {
   "enabled": true,          // false = 写路由一律 403 (适配器仍注册, 见 §3)
   "sessionDays": 7,
-  "allowPlainHttp": false,
+  "allowPlainHttp": true,
   "linkCode": true,         // /chat 回执是否附带码 chatlink
   "autoLoginLink": true,    // 发给本人单聊的 chatlink 自带一次性登录码 (§4.9)
   "perMinute": 20,
@@ -168,7 +168,7 @@ bot 发给**某个人本人单聊**的消息, 尾部 `/role` chatlink 自带一�
 
 ## 7. 测试 (tests/, `npx tsx`)
 
-- `tests/web-auth.test.ts` (纯): 短码生成 / 规范化 / 字母表; 一次性 + 过期 + 批作废; 三层限流边界; 4.4 判定 (allowFrom 本人 / 群放行 / `all` / 未出现过的群 / 别人的 web room / dm·adhoc 403); 传输安全门槛 (loopback / tailscale / LAN / allowPlainHttp)。
+- `tests/web-auth.test.ts` (纯): 短码生成 / 规范化 / 字母表; 一次性 + 过期 + 批作废; 三层限流边界; 4.4 判定 (allowFrom 本人 / 群放行 / `all` / 未出现过的群 / 别人的 web room / dm·adhoc 403); 传输安全门槛 (loopback / tailscale / LAN / allowPlainHttp, 默认 true)。
 - `tests/web-transport.test.ts`: `transportOfRoomId("web:…") === "web"`、`kindOfId === "direct"`、`registry.of("web:…")` 是 web 适配器而**不是**企微; `mirrors()` 对 `via:"web"` 为真、对普通 inbound 为假; web 1:1 id 编解码可逆。
 - 路由级 (起 http handler, 不起真 daemon 亦可): 只读票据无 cookie 打写路由 401; 缺 `x-corps-web` 403; 错 Origin 403; 登录成功后 say 落行带 via:"web"; 移出 allowFrom 后 say 403 且会话作废。
 
