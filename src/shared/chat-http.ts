@@ -1116,7 +1116,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       // 但人已在 room 里当 host / 成员 —— 不能因快照滞后判成「名册上查无此人」而把新会话归陈年。
       const memberUids = new Set(states.flatMap((s) => [...s.members.values()].flatMap((m) => (m.who.kind === "wizard" ? [m.who.id] : []))));
       const who = whoOfRef(url.searchParams.get("who") ?? "");
-      const live = new Map(f.wizards.flatMap((w) => (w.uid ? [[w.uid, { alive: w.alive, busy: w.busy, parked: w.parked, waiting: w.waiting }] as const] : [])));
+      const live = new Map(f.wizards.flatMap((w) => (w.uid ? [[w.uid, { alive: w.alive, busy: w.busy, parked: w.parked, waiting: w.waiting, ...(w.starting ? { starting: true } : {}) }] as const] : [])));
       // 无血缘的 dm / adhoc duty 归到哪间对话: 全房 wizard 成员的 target 同属一间 room (且可见) = 那间对话里派出来的,
       // 链顶按那间算 —— 投递不确定 / 一轮多条 duty 没挂上 for 时不至于另起一个顶层 item (只影响列表归并, 不改账本语义)。
       const uidTarget = new Map(f.wizards.flatMap((w) => (w.uid ? [[w.uid, w.target] as const] : [])));

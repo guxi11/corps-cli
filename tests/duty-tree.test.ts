@@ -36,8 +36,9 @@ const idle: HolderState = { alive: true, busy: false };
   assert.equal(blockerOf({ asker: U, holder: B, idleMs: 1, lastStatus: "need" }, idle), "human", "反问了人: 等人");
   assert.equal(blockerOf({ ...base, idleMs: 1, lastStatus: "need" }, { alive: true, busy: true }), "running", "need 之后被叫醒在跑 = 在跑");
   assert.equal(blockerOf({ ...base, idleMs: 1 }, idle, { openChild: true }), "peer", "在等下游");
-  assert.equal(blockerOf({ ...base, idleMs: 1 }, { alive: false, busy: false }), "cold");
-  assert.equal(blockerOf({ ...base, idleMs: 1 }, undefined), "cold", "名册没事实 = 当冷的");
+  assert.equal(blockerOf({ ...base, idleMs: 1 }, { alive: false, busy: false }), "cold", "pane 不在且有过会话 = 休眠");
+  assert.equal(blockerOf({ ...base, idleMs: 1 }, { alive: false, busy: false, starting: true }), "starting", "刚创建 / 启动中 ≠ 休眠");
+  assert.equal(blockerOf({ ...base, idleMs: 1 }, undefined), "starting", "名册快照还没到 (刚 spawn) = 启动中, 不当休眠");
   assert.equal(blockerOf({ ...base, idleMs: 1 }, idle), "idle");
   assert.ok(isStale({ idleMs: STALE_MS }, false) && !isStale({ idleMs: STALE_MS - 1 }, false) && !isStale({ idleMs: 0, closedAt: 5 }, true));
 }

@@ -26,6 +26,8 @@ export interface RoomMemberView {
   ordinal?: number;
   alive?: boolean;
   busy?: boolean;
+  /** 刚创建 / 启动中 (还没有过会话) —— 不是休眠。 */
+  starting?: boolean;
   /** 从别的群加入 (成员的 home base ≠ 本 room)。 */
   foreign?: boolean;
 }
@@ -59,7 +61,7 @@ export const roomMembers = (
         host: m.host,
         ...(cls ? { className: cls.name } : {}),
         ...(w?.ordinal !== undefined ? { ordinal: w.ordinal } : {}),
-        ...(w ? { alive: w.alive, busy: w.busy } : {}),
+        ...(w ? { alive: w.alive, busy: w.busy, ...(w.starting ? { starting: true } : {}) } : {}),
         ...(w && isGroupChat(room.id) && baseOfKey(w.target) !== room.id ? { foreign: true } : {}),
       };
     })

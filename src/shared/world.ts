@@ -40,6 +40,10 @@ export interface WorldFactWizard {
   busy: boolean;
   /** tmux pane 还在 —— false = 冷的, 要说话得先把它拉起来。 */
   alive: boolean;
+  /** 刚创建 / 启动中: pane 还没拉起来, 而且还没有过会话 (没有 transcript / 没跑过第一轮)。
+   *  与 alive:false 的「休眠」区分开 —— 休眠是「有过会话、pane 不在, 下一句重新拉起」, 新会话还不是休眠。
+   *  老 daemon 快照没有这个字段 → 按非启动中处理。 */
+  starting?: boolean;
   /** 提示缓存已冷 (transcript 超过缓存 TTL 没动) —— 与 wizard_roster / chat_ask 冷门控同一口径
    *  (daemon/route.ts wakeCostOf)。只对 pane 还在的有意义; 老 daemon 快照没有。 */
   cacheCold?: boolean;
@@ -176,6 +180,8 @@ export interface WorldNode {
   cli: string;
   busy: boolean;
   alive: boolean;
+  /** 同 WorldFactWizard.starting: 刚创建 / 启动中 (pane 还没拉起, 还没有过会话) —— 不是休眠。 */
+  starting?: boolean;
   /** 同 WorldFactWizard.cacheCold。节点状态: busy → working; 无 pane → cold; pane 在而缓存冷 → warm; 其余 idle。 */
   cacheCold?: boolean;
   /** 同 WorldFactWizard.parked。 */
@@ -280,7 +286,7 @@ export const withData = (facts: WorldFacts, records: readonly DetailRecord[], _n
     return t ? [t] : [];
   })));
   const spoke = new Set(records.filter(isTurn).map((r) => (r as { target?: string }).target).filter((t): t is string => !!t));
-  const keep = (w: WorldFactWizard): boolean => w.alive || w.busy || w.lastActivity > 0 || spoke.has(w.target) || inRoom.has(w.target);
+  const keep = (w: WorldFactWizard): boolean => w.alive || w.busy || w.starting || w.lastActivity > 0 || spoke.has(w.target) || inRoom.has(w.target);
   const byTarget = new Map(facts.wizards.map((w) => [w.target, w] as const));
   // 被裁者若还有留下的后代, 不把后代改挂祖父, 而是留一个占位 (ghost) 代表它。
   const needed = (t: string | undefined, seen: ReadonlySet<string> = new Set()): string[] => {
@@ -389,6 +395,7 @@ export const buildWorld = (
       cli: f?.cli || last?.cli || "",
       busy: f?.busy ?? false,
       alive: f?.alive ?? false,
+      ...(f?.starting ? { starting: true } : {}),
       ...(f?.cacheCold !== undefined ? { cacheCold: f.cacheCold } : {}),
       ...(f?.parked ? { parked: true } : {}),
       ...(f?.waiting?.length ? { waiting: f.waiting } : {}),

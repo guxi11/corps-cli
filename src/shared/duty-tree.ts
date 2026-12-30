@@ -16,16 +16,18 @@ export interface HolderState {
   busy: boolean;
   parked?: boolean;
   waiting?: readonly string[];
+  /** 刚创建 / 启动中 (pane 还没拉起, 还没有过会话) —— 不是休眠。 */
+  starting?: boolean;
 }
 
-/** 一张卡此刻卡在谁身上 (或已不卡): 人 / 审批卡 / 没人在跑 (休眠 · 闲着) / 同伴 / 在跑 / 陈年 / 已交代 / 已放弃。 */
-export type Blocker = "human" | "approval" | "cold" | "idle" | "peer" | "running" | "stale" | "done" | "dropped";
+/** 一张卡此刻卡在谁身上 (或已不卡): 人 / 审批卡 / 没人在跑 (休眠 · 闲着) / 同伴 / 在跑 / 启动中 / 陈年 / 已交代 / 已放弃。 */
+export type Blocker = "human" | "approval" | "cold" | "idle" | "peer" | "running" | "starting" | "stale" | "done" | "dropped";
 
 /** 汇总时取「最该被看到」的: 数字越小越靠前; 陈年只在没有别的开着的账时才显。 */
 export const BLOCKER_RANK: Readonly<Record<Blocker, number>> = {
-  human: 0, approval: 1, cold: 2, idle: 3, peer: 4, running: 5, stale: 6, done: 7, dropped: 8,
+  human: 0, approval: 1, cold: 2, idle: 3, peer: 4, running: 5, starting: 6, stale: 7, done: 8, dropped: 9,
 };
-export const BLOCKERS: readonly Blocker[] = ["human", "approval", "cold", "idle", "peer", "running", "stale", "done", "dropped"];
+export const BLOCKERS: readonly Blocker[] = ["human", "approval", "cold", "idle", "peer", "running", "starting", "stale", "done", "dropped"];
 
 type StaleFacts = Pick<BoardCard, "closedAt" | "idleMs">;
 
@@ -52,7 +54,9 @@ export const blockerOf = (
   if (h?.busy) return "running";
   if (c.lastStatus === "need") return c.asker.kind === "human" ? "human" : "peer";   // 它反问了, 球在提问者手里
   if (o.openChild) return "peer";
-  return h?.alive ? "idle" : "cold";
+  // 启动中 / 此刻没有它的活体事实 (刚 spawn, 快照还没跟上): 不能当「休眠」—— 休眠是 pane 不在且有会话可续。
+  if (!h || h.starting) return "starting";
+  return h.alive ? "idle" : "cold";
 };
 
 export interface TreeNode {

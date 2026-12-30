@@ -218,7 +218,7 @@ const run = async (): Promise<void> => {
     const card = res.tree.roots.flatMap(walk).map((n: any) => n.card).find((c: any) => c.msg === freshAsk.id);
     assert.ok(card, "新会话的根 duty 在树里");
     assert.notEqual(card.blocker, "stale", "已在 room 成员里的新铸 uid 不判陈年");
-    assert.equal(card.blocker, "cold", "只是快照缺它的活体状态 (当冷处理)");
+    assert.equal(card.blocker, "starting", "只是快照缺它的活体状态 = 启动中, 不当休眠");
     assert.equal(res.tree.counts.stale, 0);
   }
 

@@ -4557,6 +4557,17 @@ const main = async (): Promise<void> => {
         const tool = meta.toolName || meta.kind;
         return t ? m.set(t, [...new Set([...(m.get(t) ?? []), tool])]) : m;
       }, new Map<string, string[]>());
+      // 刚创建 / 启动中的会话: 正在 spawn (注册表 spawning 标记 / 在途集合), 或者名下还从来没有过会话
+      // (没有绑定的 sessionId / transcript)。它们不是「休眠」(休眠 = 有过会话, pane 不在, 下一句重新拉起) ——
+      // 给 world facts 一个显式的 starting 事实, 前端不把 alive:false 一律画成休眠。
+      // 被 stop_wizard 显式结束 (endedAt) 或认不出的不算启动中。
+      const startingOf = (target: string): boolean => {
+        const w = byTarget.get(target);
+        if (!w || w.endedAt !== undefined) return false;
+        if (w.spawning || stewardSpawning.has(target) || channelGuideSpawning.has(target)) return true;
+        const i = m.sessionInfo(target);
+        return !i?.sessionId || !i?.jsonlPath;
+      };
       const live: WorldFactWizard[] = peers.map((p) => {
         const w = byTarget.get(p.target);
         const waiting = waitingOf.get(p.target);
@@ -4575,6 +4586,7 @@ const main = async (): Promise<void> => {
           cli: p.cli,
           busy: p.busy,
           alive: p.paneAlive,
+          ...(!p.paneAlive && startingOf(p.target) ? { starting: true } : {}),
           // 冷热 = 与 roster 的冷门控同一口径: transcript 最近一次动静超过缓存 TTL。
           ...((jp) => (p.paneAlive && jp ? { cacheCold: wakeCostOf(0, touchOf(jp), Date.now(), ttlOf(jp)).cold } : {}))(m.sessionInfo(p.target)?.jsonlPath),
           // 悬在本地审批框上: isBusy 把它算忙, 但它在等人, 不在干活 (图上单独画, 不亮「工作中」)。
@@ -4610,6 +4622,7 @@ const main = async (): Promise<void> => {
           chat: chatNameOf(cfg, w.target),
           cwd: "", model: "", cli: "",
           busy: false, alive: false,
+          ...(startingOf(w.target) ? { starting: true } : {}),
           ...(w.ordinal !== undefined ? { ordinal: w.ordinal } : {}),
           steward: isStewardTarget(cfg, wizards, w.target),
           ...(w.tier ? { tier: w.tier } : {}),
