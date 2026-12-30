@@ -4561,12 +4561,15 @@ const main = async (): Promise<void> => {
       // (没有绑定的 sessionId / transcript)。它们不是「休眠」(休眠 = 有过会话, pane 不在, 下一句重新拉起) ——
       // 给 world facts 一个显式的 starting 事实, 前端不把 alive:false 一律画成休眠。
       // 被 stop_wizard 显式结束 (endedAt) 或认不出的不算启动中。
+      const STARTING_FRESH_MS = 2 * 60_000;
       const startingOf = (target: string): boolean => {
         const w = byTarget.get(target);
         if (!w || w.endedAt !== undefined) return false;
         if (w.spawning || stewardSpawning.has(target) || channelGuideSpawning.has(target)) return true;
         const i = m.sessionInfo(target);
-        return !i?.sessionId || !i?.jsonlPath;
+        if (i?.sessionId && i?.jsonlPath) return false;
+        // 还没有过会话的旧记录 (残留的身份, 不是刚建的) 不算启动中 —— 只认刚出生的窗口。
+        return !!w.bornAt && Date.now() - w.bornAt < STARTING_FRESH_MS;
       };
       const live: WorldFactWizard[] = peers.map((p) => {
         const w = byTarget.get(p.target);
