@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-30
+
+### Added
+- **新建房间一次性起名提示** — 新建单聊 / 群聊等还没有显示名的 room 有了首条可读消息后, 被唤醒的成员 (host 或任一可改名的成员) 当次注入末尾挂一条一次性起名提示; 提示渲染即算用掉, 并落一条不唤醒、对人隐藏的 `sys:"room-name"` 标记行作去重 (重启 / reload 读账本仍只提示一次)。覆盖非 host / agent 消息, 成员均可起名。
+- **web 1:1 room 不再写占位标题 / 占位标题不再挡起名提示** — web 1:1 room 的 open 不再写 `web · 人 ↔ .wizard` 占位 title; 存量账本里的占位标题仍按 `webShownTitle` 在显示层清空, 起名判据同样当它无名, 首条消息后照常收到起名提示。
+- **rolepage monitor 判断记录** — 成员表 / 关系图去掉 monitor, 标题旁加 👁 入口看每轮实际输入与判决 (唤醒注入原文窗口多条 + room_read / wizard_roster 额外上下文); turn 读取绕过 view.recordOk 裁剪 (按 #monitor target + room_activate re 配对), 按可见 room 裁剪不收宽, 频道共享 monitor 未 join 的 topic room 也能看。
+- **rolepage /new 分界线下展示新会话宪章** — 回执行下画 /new 分界线与新会话宪章条; boot 回填历史会话宪章, /new 断点标记按会话过滤 (避免切 session 串宪章)。
+- **rolepage 成员 + room 组合视图与高亮过滤** — 成员全量记录 + 所选 room 消息高亮整组选中; 点击高亮 room 进入过滤视图 (标题其他 room 半透明), 过滤 / 恢复锚点 top 保持并做 FLIP 动画 (取消选中也做恢复); 高亮块贴满 chat detail 宽无缝方角, 气泡恢复不透明并改用左侧 room 色条表达高亮, 系统消息不计入统计; 单 room 不高亮, 只有 member 时自动补全全部 rooms; 字体 / 背景统一中性灰。
+- **rolepage 用量区与成员右栏整理** — 去掉成员右栏「正在做什么 / 此刻空闲」状态卡; 用量区紧跟成员名片、token 分布色带改作底部分隔 (图例 cr/in/out/cw, cw 红色, 溢出截断), 按实际花费动态标红更贵的 out/cw; 房间视图卡片精简 (去房间标题行 / 人数, 成员挪到依赖上, 去重复种类徽标; 成员条目改单行 / 点击改为选中当前成员, 房间名片 Host 换成员头像、时间前缀换 🐣)。
+- **角色页依赖图点 duty 原地定位** — 记录已在当前 chat detail (room 视图或成员的全部记录) 里时, 点依赖图 duty 直接原地定位 + 高亮, 不切视角、不压返回栈; 当前正看着该 room 但记录还在更早分页时向前翻着找, 同样不换视角。
+- **overdue 催办先沿依赖链追到叶子** — 有子件未交代时先催叶子再提醒。
+- **宪章按稳定度重排** — 常量协议章 → 角色章 → 工具面 → 身份 → 共享记忆 → 快照, 档位行挪到工具面末行。
+
 ### Changed
 - **rolepage chat item 里 room 名右缘贴得过紧** (人 z) — `.ci .t .nm[data-pick="room"]` 用负右外边距 `-4px` 抵掉内边距, 4px 右内边距被父级 `.t` 的 `overflow:hidden` 裁掉, 悬停底色下文字直接贴到右边。改 `margin: -1px 0 -1px -4px`, 右 4px 内边距可见 (与左对称), 截断省略 / 折叠箭头 / 计数仍按原 flex 行排布; `tests/room-graph.dom.mjs` 补几何断言 (nm 右缘不被裁)。仅 `chat.css`。
 - **rolepage 改名保存后 room 名看起来没变 (改名弹框 + 前端更新)** — 根因三处: ① 改名弹框复用了登录码输入框 `.wm-in` 的 `text-transform: uppercase` / 等宽字距 (输入小写显示成大写, 实际提交小写); ② 保存成功后只等异步 `/api/world` / `/api/room` 回包重画, 顶栏要等整包 world 回来才有新名, 右栏「房间名片」不在轮询重画路径里, 一直停在旧名; ③ 在途 / 滞后的旧 world 回包回来时会把本地刚改的新名盖回去。修法: 弹框输入框去掉 uppercase / 异常字距 (保原样大小写); 成功后本地立即更新 `W.rooms` / `D.room` / `roomCache` 并重画侧栏、顶栏与右栏房间名片 (用 20s 短的标题覆盖表顶住滞后回包, 服务端确认同值或超时即清), 同时强制下一次 world 拉取全量。回归测试新增 `tests/room-rename.dom.mjs` (真实 `chat.js` + 最小 fixture, 验大小写原样提交 / 立即更新顶栏与房间名片 / 旧 world 回包不覆盖)。同日二修 (嵌套子 room / 有摘要的顶层 / 子会话 chat detail): room 视图顶栏改回显示 room 名 (不再被选中 duty 的标题盖掉, 否则改了名顶栏看着不变), 侧栏顶层条目显式 `title` 优先于 LLM 摘要, 成员视图 (子会话 chat detail) 选中条目的 room 有显式 title 时顶栏话题也用 room 名 (改名后 `成员：新名` 立即可见); DOM 测试扩到父 room + 子 room 成员视图 + 子 room 视图三段。三修 (chat item 口径): 会话列表顶层与子会话 chat item 都按「显式 room 名优先, 未指定才回退 duty 标题 / 原摘要回落」渲染; 改名后立即刷新列表条目, 覆盖表只按 20s TTL 过期 (不再因已本地改过的对象被误判为服务端确认而提前清掉), 旧 world/room 回包不覆盖; 清名 (`name:""`) 后回退 duty 标题。
@@ -547,7 +560,8 @@
 - **`wezard update` / `uninstall` 跟上 npm 包名 `corps-cli`, 并迁走旧全局包** — `cli/wezard.sh update` 的 `npm view` / `npm root -g` 下的目录 / `npm i -g` / 各条提示全部改为 `corps-cli` (命令名 `wezard*`、状态目录、插件与 marketplace 名 `wezard@wezard-local` 不变); `uninstall` 末尾提示、重装提示、帮助行同步。机器上全局装的还是旧包 `wezard` 时, 它们与 corps-cli 提供同名 bin, 直接 `npm i -g corps-cli` 会 `EEXIST`: 现在「已是最新」只按 corps-cli 的全局目录判, 有旧包 (哪怕 corps-cli 已最新) 一律算需要更新, 并**先 `npm uninstall -g` 旧包 (有 corps-cli 则一并卸, 让重装重建 bin 链), 再 `npm i -g corps-cli@<ver>`**, 不用 `--force` —— 实测先 `--force` 装新包、再卸旧包会把新包的 `wezard` bin 链一并删掉。update 本身可能就跑在旧包目录里的脚本上: bash 已把整段 `case` 解析进内存、被 unlink 的文件靠已打开的 fd 照读, 之后只 `exec` 新副本的 `__update-finish`; 装新包失败则尽力把原先那个包装回去并退出非 0。`__update-finish` 认得 daemon 的 unit / plist 仍指向 `…/node_modules/wezard`, 打印专门提示并 repoint 到新目录 (这类路径不再可能被误判成 dev 检出); 若 Claude 的 `wezard-local` marketplace (目录源, 绝对路径) 仍指向旧包目录, 打印重新注册的命令 (只提示不自动改)。`scripts/postinstall.sh` / `install.sh` / `uninstall.sh` 不含包名或全局目录名依赖, 未改。
   - 测试: `tests/update-pkg-migrate.test.ts` (新: 假 `npm` 放进 PATH 驱动真的 `wezard.sh update`, 断言 npm 调用及顺序 —— 只装旧 `wezard` / 已是最新 corps-cli / 旧版 corps-cli, 另含脚本跑在被卸的旧包目录里、装新包失败回装、corps-cli 旁残留旧包、`__update-finish` 认旧目录)。
 
-[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.4.0...HEAD
+[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.4.1...HEAD
+[0.4.1]: https://github.com/guxi11/corps-cli/compare/corps-v0.4.0...corps-v0.4.1
 [0.4.0]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.20...corps-v0.4.0
 [0.3.20]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.19...corps-v0.3.20
 [0.3.19]: https://github.com/guxi11/corps-cli/compare/corps-v0.3.18...corps-v0.3.19
