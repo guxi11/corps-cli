@@ -59,7 +59,7 @@ import { startMirror, type MirrorDispatchArgs } from "./mirror-bridge.js";
 import { backendFor, prewarmShell, runTmux, setTmuxTimeoutReporter, spawnTmuxClaude } from "./spawn-tmux.js";
 import { makeApprovalActionHandler, makeApproveHandler, releaseForSkipAll, requestConfirm, hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow } from "./approval.js";
 import { tailnetIp } from "./tailscale.js";
-import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, recordCharter, backfillCharter, lastChannelOf, setChannelRef, setViewAuthn, targetOfSession } from "./detail.js";
+import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, recordCharter, backfillCharter, lastChannelOf, setChannelRef, setViewAuthn, targetOfSession, lastTurnTsOf } from "./detail.js";
 import { findJsonlBySid } from "./session/transcript.js";
 import { EMPTY_FACTS, type WorldFacts, type WorldFactWizard } from "../shared/world.js";
 import { stabilize } from "../shared/facts-stable.js";
@@ -2022,10 +2022,21 @@ const main = async (): Promise<void> => {
       isContainer: async (room) => !!(await registry.of(room)?.isContainer?.(room)),
       notify: (issuer, md) => { void registry.send(dmRoomOfUser(issuer.human), { md }).catch(() => undefined); },
       linkOf: (issuer) => chatUrlFor(cfg.daemon, dmRoomOfUser(issuer.human)),
-      // 「创建 chat」选领主: 只列 role=steward 的领主 (不列已有分身)。
-      stewards: () => classes.all()
-        .filter((c) => c.role === "steward")
-        .map((c) => ({ id: c.id, name: c.name, workspace: c.workspace, description: c.description })),
+      // 「创建 chat」选领主: 只列 role=steward 的领主 (不列已有分身)。lastActiveAt = 最后副本活跃时间
+      // (该领主全部副本的 max(transcript lastActivity, 最近一轮 live turn updatedAt)),
+      // 与 rolepage 关系图节点 lastTs 同一口径 (shared/world.ts); 没跑过 = 0, 前端排最后。
+      stewards: () => {
+        const lords = classes.all().filter((c) => c.role === "steward");
+        const inst = lords.map((c) => {
+          const ts = instancesOf(wizards, c.id).map((w) => w.target);
+          return ts.length ? ts : wizards.get(c.id) ? [c.id] : [];
+        });
+        const turns = lastTurnTsOf(inst.flat());
+        return lords.map((c, i) => ({
+          id: c.id, name: c.name, workspace: c.workspace, description: c.description,
+          lastActiveAt: inst[i]!.reduce((mx, t) => Math.max(mx, m.lastActivity(t), turns.get(t) ?? 0), 0),
+        }));
+      },
       // 为选中领主创建新副本 (名字按 <领主名>-<N> 规则; home 落在该领主的领地 base = cls.id, 不是发起人的单聊 ——
       // 副本属于选中的领主, 宪章的 home 群 / 出生时同群成员 / chat 记忆都应跟领主走)。会话不预起:
       // 首条人话唤醒时由泵的 coldStart 按「记录在、从没起过」冷启动 (与帖子 / 频道分身同一条路)。

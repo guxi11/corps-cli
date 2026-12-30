@@ -6021,7 +6021,10 @@
           if (r.status === 401 || r.status === 403) refreshMe();
           return;
         }
-        list = r.body.stewards;
+        // 按领主最后副本活跃时间倒序 (最近活跃在前); 没有活跃时间的排最后, 同档保持服务端序。
+        list = r.body.stewards.slice().sort(function (a, b) {
+          return (Number(b.lastActiveAt) || 0) - (Number(a.lastActiveAt) || 0);
+        });
         // 同一领地 (同名) 只占一个色位 —— terrColors 按名字序分配, 重名会连占两色。
         var terrOf = function (g) { return terrName({ cwd: String(g.workspace || ''), name: g.name }); };
         var names = list.map(terrOf).filter(function (n, i, a) { return a.indexOf(n) === i; });

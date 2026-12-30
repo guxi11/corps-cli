@@ -32,6 +32,7 @@ import { renderDetailPage, renderNotFound } from "../shared/detail-render.js";
 import { createChatRoutes, chatRouteTable, CHAT_ROUTE_KEYS, type Authn, type ChatRoutes, type RoomReader, type TranscriptReader, type WorldFactsProvider } from "../shared/chat-http.js";
 import type { ChannelOf } from "../shared/room-view.js";
 import { EMPTY_FACTS } from "../shared/world.js";
+import { isGhostTurn, isTurn } from "../shared/chat-view.js";
 import { canonicalDir, daemonSourceOf } from "../shared/instance-id.js";
 import { roomsDirOf } from "../shared/room.js";
 import { createStatsReader, statsDirOf, type StatsReader } from "../shared/stats-store.js";
@@ -334,6 +335,19 @@ export const recordCloseOpenTurns = (scope: { target?: string; sessionId?: strin
 };
 
 export const getDetail = (id: string): DetailRecord | undefined => store?.get(id);
+
+/** target → 最近一轮 live turn 的 updatedAt (= rolepage 世界节点 lastTs 的 turns 那一半, 取法同 shared/world.ts:
+ *  非 ghost / 非 agent 的 turn); 没有 = 不在表里。「创建军团」弹框按领主最后副本活跃时间排序用 ——
+ *  另一半是该 session 的 transcript lastActivity (MirrorBridge.lastActivity)。 */
+export const lastTurnTsOf = (targets: readonly string[]): Map<string, number> => {
+  const want = new Set(targets), now = Date.now(), out = new Map<string, number>();
+  for (const r of store?.list() ?? []) {
+    if (!isTurn(r) || !r.target || !want.has(r.target) || r.agent || isGhostTurn(r, now)) continue;
+    const prev = out.get(r.target) ?? 0;
+    if (r.updatedAt > prev) out.set(r.target, r.updatedAt);
+  }
+  return out;
+};
 
 /** 这次 tool_use 是否已经落过库。单卡记录会被容量回收挤掉 (一个挂了几小时的审批),
  *  所以再问一遍有没有哪一轮还握着它 —— 两处都没有, 才算真丢了。 */
