@@ -2329,37 +2329,59 @@
       '<span class="rv-ttl-sum" role="button" tabindex="0" data-room-go="' + esc(it.room) + '" title="' + esc(ttl + ' · 点击进入对应的 room') + '">' + esc(it.topic) + '</span>';
   };
   var EDIT_SVG = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.3l2.5 2.5-7.9 7.9-3 .5.5-3z"/><path d="M9.6 3.9l2.5 2.5"/></svg>';
-  var roomEditBtn = '<button type="button" class="rv-ttl-edit" id="rv-ttl-edit" title="改名: 在输入框写新名字发给 host" aria-label="改名">' + EDIT_SVG + '</button>';
+  // 改名对象: room 视图 = 当前 room; 成员视图 (没选中 room) = 侧栏当前 chat item 携带的 room (selItemRoom, 与输入框的缺省落点同一口径), 没有就不给改名入口。
+  var renameRoomId = function () { return D.mode === 'room' ? (D.roomId || '') : (memberView() ? selItemRoom() : ''); };
+  var roomEditBtn = function (rid) {
+    var t = '改名: 在输入框写新名字发给 host' + (D.mode === 'room' ? '' : ' (room「' + roomNameOf(roomById(rid), rid) + '」)');
+    return '<button type="button" class="rv-ttl-edit" id="rv-ttl-edit" title="' + esc(t) + '" aria-label="改名">' + EDIT_SVG + '</button>';
+  };
   var detailTitle = function (plain, roomOnly) {
     var it = selectedListItem();
     var html = it ? itemTitleHTML(it, roomOnly) : plain;
-    return roomOnly ? html + roomEditBtn : html;
+    var rid = renameRoomId();
+    return rid ? html + roomEditBtn(rid) : html;
   };
   // room 改名的提示 (人不能直接改; 点标题旁的 edit 图标显示): 告诉人在群里找本 room 的 host。
-  var roomRenameHint = function () {
-    var rm = roomById(D.roomId) || D.room || {};
+  var roomRenameHint = function (rid) {
+    var rm = roomById(rid) || (rid === D.roomId ? D.room : null) || {};
     var h = rm.host && rm.host.kind === 'wizard' ? (nodeByUid(rm.host.id) || {}) : null;
     var hn = h && h.name ? h.name : '';
-    return (hn ? '改名：在输入框「」里写新名字发给 ' + hn + '（本 room 的 host，只有它能改）' : '改名：在输入框「」里写新名字发给本 room 的 host（只有它能改）') +
+    var which = D.mode === 'room' ? '本 room' : 'room「' + roomNameOf(roomById(rid), rid) + '」';
+    return (hn ? '改名：在输入框「」里写新名字发给 ' + hn + '（' + which + ' 的 host，只有它能改）' : '改名：在输入框「」里写新名字发给 ' + which + ' 的 host（只有它能改）') +
       '。名字写这个 room 在干什么，一句话（如「账单迁移 review」），最多 60 字，多余空白会合并；「」里留空 = 清掉名字。room 名只是显示别名，寻址仍用 id。';
   };
   // 点改名: 输入框空着就预填「把本 room 改名为「」」并把光标停在引号里 (发给本 room 的 host, 校验在 daemon: host 专属 / ≤60 字); 已有草稿不覆盖。
   var RENAME_PRE = '把本 room 改名为「', RENAME_POST = '」';
-  var prefillRename = function () {
+  // 成员视图 (没选中 room): 输入框落点缺省是「你和它的对话」, 改名要发进目标 room —— 登录人在该 room 有写权且该成员在座 (webDests) 就把落点切过去, 并在预填里写明 room 名 (不用「本 room」)。
+  // 返回输入框此刻是不是对着这个 room (不是 = 只给说明)。
+  var prefillRename = function (rid) {
+    var mv = D.mode !== 'room';
+    if (mv && wcRoom() !== rid && webDests().some(function (d) { return d.id === rid; })) {
+      WEB.dest = { role: D.role, room: rid }; WEB.pending = null; setComposerErr('');
+      syncComposer(); redrawEcho();
+    }
     var ta = webEl && !webEl.hidden && webEl.querySelector('.wc-form') && !webEl.querySelector('.wc-form').hidden && webEl.querySelector('textarea');
-    if (!ta || ta.readOnly) return;
+    if (!ta || ta.readOnly || wcRoom() !== rid) return false;
+    var pre = mv ? '把 room「' + roomNameOf(roomById(rid), rid) + '」改名为「' : RENAME_PRE, txt = pre + RENAME_POST;
     if (!ta.value) {
-      ta.value = RENAME_PRE + RENAME_POST;
+      ta.value = txt;
       if (webEl._room) draftSet(webEl._room, ta.value);
       growComposer();
     }
     ta.focus();
-    if (ta.value === RENAME_PRE + RENAME_POST) ta.setSelectionRange(RENAME_PRE.length, RENAME_PRE.length);
+    if (ta.value === txt) ta.setSelectionRange(pre.length, pre.length);
+    return true;
   };
   var bindRoomEdit = function (root) {
     var eb = root && root.querySelector('#rv-ttl-edit'), hint = $('#rv-ttl-hint');
     if (!eb || !hint) return;
-    eb.onclick = function (ev) { ev.stopPropagation(); hint.hidden = !hint.hidden; eb.classList.toggle('on', !hint.hidden); if (!hint.hidden) prefillRename(); };
+    eb.onclick = function (ev) {
+      ev.stopPropagation(); hint.hidden = !hint.hidden; eb.classList.toggle('on', !hint.hidden);
+      if (hint.hidden) return;
+      // 目标 room 点开时才定 (成员视图里侧栏选中项会变), 说明也现算; 输入区写不进它时补一句退路。
+      var rid = renameRoomId(), ok = rid && prefillRename(rid);
+      hint.textContent = roomRenameHint(rid) + (ok ? '' : ' 当前输入区写不进这个 room，请到群里 @host 说。');
+    };
   };
   var bindTitleLinks = function (root) {
     root.querySelectorAll('[data-room-go]').forEach(function (s) {
@@ -4265,7 +4287,7 @@
     // 顶栏 = room 标题 (选中列表条目时用它的 summary, 不带成员前缀; 没有选中条目时回落 room 名) + 副行 (成员头像叠放 · 人数 · 进行中 N · 传输徽标)。
     header(detailTitle(esc(label), true), roomSub(roomById(D.roomId) || r), membersBtn(), false, '');
     var tr = chWho.querySelector('.rv-trow');
-    if (tr) tr.insertAdjacentHTML('afterend', '<div class="rv-ttl-hint" id="rv-ttl-hint" hidden>' + esc(roomRenameHint()) + '</div>');
+    if (tr) tr.insertAdjacentHTML('afterend', '<div class="rv-ttl-hint" id="rv-ttl-hint" hidden></div>');
     bindRoomEdit(chWho);
     var gso = $('#gs-open'); if (gso) gso.onclick = function () { setGsSheet(!S.gsSheet); };
     rolebar();
@@ -4353,6 +4375,9 @@
     roomCache[id] = r;
   };
   // 服务端一页只回最近的 limit 条: 新消息进来会把最老的几条挤出窗口。轮询时把上一份里被挤掉的
+    var tr2 = chWho.querySelector('.rv-trow');
+    if (tr2 && !plan && renameRoomId()) tr2.insertAdjacentHTML('afterend', '<div class="rv-ttl-hint" id="rv-ttl-hint" hidden></div>');
+    bindRoomEdit(chWho);
   // 头部接回前面 (像 wizard 时间轴那样只增不减), 否则 scrollTop 写回去了、正在看的内容却整体上移。
   // 新旧窗口没有交集 (一次进来 ≥ limit 条, 如页面隐藏很久后恢复) 就不接: 中间缺一段不如整页换掉。
   var ROOM_KEEP_MAX = 500;
