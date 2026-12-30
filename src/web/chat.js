@@ -193,6 +193,87 @@
     });
   };
 
+  // ── 局部更新: 按节点键复用 DOM, 只替换真的变了的块 ─────────────────────
+  // 轮询回包变了就整段 innerHTML = html, 会把用户正开着的过程面板 / 工具详情 / 展开的引用 / 选区一起重置。
+  // 这里按稳定键对齐新旧节点 (data-id / data-card-id / data-ip / data-use …): 内容没变的旧节点原样留着
+  // (连同它里面的展开态、滚动位置、已填好的 markdown), 只有真的变了的那一块才换掉; 换之前把用户改过的
+  // 内部状态 (details 展开 / rem 原文 / 系统气泡展开 / 引用「等 N 条」) 搬到新节点上。
+  var nodeKeyOf = function (el) {
+    if (!el || el.nodeType !== 1) return '';
+    if (el.hasAttribute('data-id')) return 'id:' + el.getAttribute('data-id');
+    if (el.hasAttribute('data-card-id')) return 'card:' + el.getAttribute('data-card-id');
+    if (el.hasAttribute('data-ip')) return 'ip:' + el.getAttribute('data-ip');
+    if (el.hasAttribute('data-use')) return 'use:' + el.getAttribute('data-use');
+    if (el.id) return 'gid:' + el.id;
+    return 'cls:' + el.tagName + '.' + (el.getAttribute('class') || '');
+  };
+  var detKeyOf = function (d) {
+    var s = d.querySelector(':scope > summary');
+    return (d.className || '') + '|' + (s ? s.textContent.trim().slice(0, 80) : '');
+  };
+  var carryNodeState = function (oldEl, newEl) {
+    if (!oldEl || !newEl || oldEl.nodeType !== 1 || newEl.nodeType !== 1) return;
+    // details 展开态: 同序按「class + 摘要文字」配对搬过去 (新节点还没进文档, 改 open 不触发 toggle 请求)。
+    var oldDets = oldEl.querySelectorAll('details'), newDets = newEl.querySelectorAll('details');
+    if (oldDets.length && newDets.length) {
+      var used = [];
+      Array.prototype.forEach.call(newDets, function (d) {
+        var k = detKeyOf(d);
+        for (var i = 0; i < oldDets.length; i++) {
+          if (used[i] || detKeyOf(oldDets[i]) !== k) continue;
+          used[i] = 1;
+          if (oldDets[i].open) d.open = true;
+          break;
+        }
+      });
+    }
+    // 提醒标签 ⟨rem⟩ 的「看原文」、系统气泡的展开、引用「等 N 条」的展开
+    oldEl.querySelectorAll('.rem.raw').forEach(function (r, i) { var n = newEl.querySelectorAll('.rem')[i]; if (n) n.classList.add('raw'); });
+    if (oldEl.classList.contains('open') && newEl.classList.contains('by-sys')) newEl.classList.add('open');
+    var oldQ = oldEl.querySelectorAll('.rv-quote'), newQ = newEl.querySelectorAll('.rv-quote');
+    oldQ.forEach(function (q, i) {
+      var rest = q.querySelector('.rq-rest'), n = newQ[i];
+      if (!rest || rest.hidden || !n) return;
+      var nr = n.querySelector('.rq-rest'), nb = n.querySelector('.rq-more');
+      if (nr) nr.hidden = false;
+      if (nb) { nb.setAttribute('aria-expanded', 'true'); nb.classList.add('on'); }
+    });
+    // 老节点里的过程面板要被丢掉: 先把各步展开的工具详情状态记下来, ipRender 重建时还原。
+    captureStepDetails(oldEl);
+    newEl.querySelectorAll('details.tool-call[open]').forEach(function (d) { loadTool(d); });
+  };
+  // opts.same(oldEl, newEl): 容器自己判「这个节点内容没变」 (节点可能被用户在本地展开/填过, 不能只比 _src)。
+  var patchChildren = function (container, html, opts) {
+    var tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    var fresh = Array.prototype.slice.call(tpl.content.childNodes);
+    var oldNodes = Array.prototype.slice.call(container.childNodes);
+    var oldByKey = {};
+    oldNodes.forEach(function (n) { if (n.nodeType === 1 && n._k) oldByKey[n._k] = n; });
+    var baseCount = {}, next = [];
+    fresh.forEach(function (n) {
+      if (n.nodeType !== 1) { next.push(n); return; }
+      var base = nodeKeyOf(n), idx = baseCount[base] = (baseCount[base] || 0) + 1;
+      var k = idx > 1 ? base + '#' + idx : base;
+      var src = n.outerHTML;
+      var old = oldByKey[k];
+      if (old && old.tagName === n.tagName && ((old._src === src) || (opts && opts.same && opts.same(old, n)))) { next.push(old); oldByKey[k] = null; return; }
+      if (old) carryNodeState(old, n);
+      n._k = k; n._src = src;
+      next.push(n);
+    });
+    oldNodes.forEach(function (o) {
+      if (next.indexOf(o) >= 0) return;
+      if (o.nodeType === 1) captureStepDetails(o);
+      if (o.parentNode === container) container.removeChild(o);
+    });
+    for (var i = 0; i < next.length; i++) {
+      var cur = container.childNodes[i];
+      if (cur !== next[i]) container.insertBefore(next[i], cur || null);
+    }
+    while (container.childNodes.length > next.length) container.removeChild(container.lastChild);
+  };
+
   // ── 名字 / 节点 ────────────────────────────────────────────────────
   var nodeIdOf = function (who) {
     if (!who) return '';
@@ -3271,7 +3352,10 @@
   var putBody = function (mode, html) {
     var k = mode + '\0' + html;
     if (gbody._k === k && gbody._mode === mode) return false;
+    // 回复的 html 变了 (成员状态 / 「做」的摘要 / 事项状态) 时保住右栏滚动位置, 不把人拽回顶部。
+    var top = gbody.scrollTop;
     gbody._k = k; gbody.innerHTML = html;
+    gbody.scrollTop = top;
     return true;
   };
   // 「事项」段 = 与成员名片同一棵依赖树 (dagHTML): 范围 = 本 room 的 duty, for / after 沿线补室外上下文 (服务端 /api/room 的 graph, 画淡)。
@@ -3615,7 +3699,28 @@
   // 线程底部「正在」指示点开 = 摊出该成员此刻这一轮 (按 uid 让服务端现判)。数据 = /api/steps (结构化: 类别 · 工具名 · 参数摘要 · 耗时 · 状态);
   // 点一步才取正文 (/api/tool 懒加载)。room 工具 (chat_reply / chat_say / notify) 不在步骤里 —— 它们的产物就是消息流里的气泡。
   // 展开的步骤按 use id 记在 PX 里, 摊开的轮按 key (消息 id / live:uid) 记在 IP 里: 4s 轮询整段重画后按它们回填。
-  var PX = { open: {}, body: {}, raw: {} };
+  var PX = { open: {}, body: {}, raw: {}, det: {} };
+  // 一步的工具正文里用户自己展开过的 <details> (INPUT / OUTPUT 等): 面板重建或步骤状态变了时按
+  // 「class + 摘要文字」搬回新节点, 不然 4s 轮询一次就全收回去。
+  var captureStepDetails = function (root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll('.px-step[data-use]').forEach(function (li) {
+      var dets = li.querySelectorAll('.px-body details');
+      if (!dets.length) return;
+      PX.det[li.getAttribute('data-use')] = Array.prototype.map.call(dets, function (d) { return [detKeyOf(d), !!d.open]; });
+    });
+  };
+  var applyStepDetails = function (root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll('.px-step[data-use]').forEach(function (li) {
+      var rec = PX.det[li.getAttribute('data-use')];
+      if (!rec) return;
+      li.querySelectorAll('.px-body details').forEach(function (d) {
+        var k = detKeyOf(d);
+        for (var i = 0; i < rec.length; i++) if (rec[i][0] === k) { if (rec[i][1]) d.open = true; else d.removeAttribute('open'); break; }
+      });
+    });
+  };
   var IP = { open: {}, data: {}, closed: {}, timer: 0, scope: '' };
   var KIND_WORD = { read: 'Read', edit: 'Edit', run: 'Run', search: 'Search', dispatch: 'Dispatch', other: 'Other', final: 'Final reply' };
   var FINAL_TEXT = {};   // final step id → 正文 (点开直接摊开, 不再走 /api/tool)
@@ -3623,8 +3728,10 @@
   var sqText = function (s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); };
   // 耗时 / 状态两枚小件: 进行中的一步没有 ms, 写「已用时」走 1s 的 .tg-dur.live 计时器。
   var stepDur = function (s) {
+    // 进行中的那一步耗时不在 html 里写死 (每次渲染都不一样 → 4s 轮询会把整块过程面板当成"变了"重建),
+    // 留空由 paintDurs 按 data-since 走表。
     return s.ms !== undefined ? '<span class="px-ms">' + esc(fmtDur(s.ms)) + '</span>'
-      : s.state === 'run' && s.ts ? '<span class="px-ms tg-dur live" data-since="' + esc(s.ts) + '">' + esc(fmtDur(Math.max(0, srvNow() - s.ts))) + '</span>' : '';
+      : s.state === 'run' && s.ts ? '<span class="px-ms tg-dur live" data-since="' + esc(s.ts) + '"></span>' : '';
   };
   var stepSt = function (s) {
     return s.state === 'wait' ? '<span class="px-st wait">等审批</span>' : s.state === 'fail' ? '<span class="px-st fail">失败</span>'
@@ -3856,12 +3963,43 @@
     if (!host) return;
     var html = ipHTML(IP.data[key], key);
     if (host._h === html) return;   // 没变: 不碰 DOM (展开的正文 / 滚动位置)
-    host.innerHTML = html; host._h = html;
+    var data = IP.data[key];
+    var stepSig = {}, stepList = data && data.state === 'ok' && data.steps ? data.steps : [];
+    stepList.forEach(function (s) { stepSig[s.id] = JSON.stringify(s); });
+    captureStepDetails(host);
+    // 逐条步骤复用 DOM: 步骤列表本身也是按步骤键对齐的 —— 服务端这一条的数据没变就原样留着
+    // (连同里面展开的正文 / 详情 / 滚动位置); 用户在本地点开的步骤 html 跟首次渲染不同, 所以按
+    // 步骤数据指纹比, 不比 _src。
+    var tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    var freshOl = tpl.content.querySelector('ol.px-steps'), oldOl = host.querySelector('ol.px-steps');
+    var freshSum = tpl.content.querySelector('.px-sum'), oldSum = host.querySelector('.px-sum');
+    if (freshOl && oldOl && freshSum && oldSum) {
+      if (oldSum.innerHTML !== freshSum.innerHTML) oldSum.innerHTML = freshSum.innerHTML;
+      // 先给旧的 li 补上键 (首次/整块换过后它们可能还没记), 再按步骤键对齐
+      Array.prototype.forEach.call(oldOl.children, function (li) {
+        var u = li.getAttribute && li.getAttribute('data-use');
+        if (u && !li._k) { li._k = 'use:' + u; li._src = li.outerHTML; }
+      });
+      patchChildren(oldOl, freshOl.innerHTML, { same: function (oldEl, newEl) {
+        var u = newEl.getAttribute('data-use');
+        return !!(u && oldEl.getAttribute('data-use') === u && oldEl._stepSig && oldEl._stepSig === stepSig[u]);
+      } });
+    } else {
+      patchChildren(host, html);
+    }
+    host._h = html;
+    host.querySelectorAll('.px-step[data-use]').forEach(function (li) {
+      var u = li.getAttribute('data-use');
+      if (stepSig[u] !== undefined) li._stepSig = stepSig[u];
+    });
+    applyStepDetails(host);
     host.querySelectorAll('.px-body').forEach(function (el) {
       if (!el.hidden) fillMd(el);
       var st = el.closest('.px-step');
       if (st) applyRawState(el, st.getAttribute('data-use'));
     });
+    paintDurs(host);
     var turn = o.turn || (IP.data[key] && IP.data[key].turn) || '';
     host.querySelectorAll('.px-step.open').forEach(function (li) { loadStepBody(li, turn); });
   };
@@ -5258,8 +5396,10 @@
       '</section>';
     // 心跳每 3s 重画一次 —— 没变就不碰 DOM (展开着的 prompt、悬停的提示都留着)。
     if (planEl._html === html) return;
+    var planTop = planEl.scrollTop;
     planEl._html = html;
     planEl.innerHTML = html;
+    planEl.scrollTop = planTop;
     planEl.querySelectorAll('.wchip.go').forEach(function (c) {
       c.onclick = function (ev) { ev.stopPropagation(); openNode(c.getAttribute('data-t')); };
     });
@@ -5477,7 +5617,8 @@
     // monitor 判断 detail (特殊视角, 只读): 标题旁的 👁 按钮切换; 只画每轮的输入与判决, 没有普通消息流 / 工具调用。
     if (curRoomMonitor() && monOpenOf(D.roomId)) {
       inner.classList.add('mon-detail-open');
-      inner.innerHTML = monitorDetailHTML();
+      patchChildren(inner, monitorDetailHTML());
+      paintDurs(inner);
       renderSide();
       return;
     }
@@ -5485,7 +5626,9 @@
     if (inner.classList) inner.classList.remove('hl-filtered');
     var older = D.earlier ? '<button class="rv-older" id="rv-older">‹ 更早</button>' : '';
     shownCharterSids = {};
-    inner.innerHTML = older + listHTML(D.msgs, false, D.notes, D.earlier, D.cards) + (echoHTML ? echoHTML(D.roomId) : '') + (S.charter ? '<section class="rv-charter">' + S.charter + '</section>' : '');
+    patchChildren(inner, older + listHTML(D.msgs, false, D.notes, D.earlier, D.cards) + (echoHTML ? echoHTML(D.roomId) : '') + (S.charter ? '<section class="rv-charter">' + S.charter + '</section>' : ''));
+    fillMd(inner);
+    paintDurs(inner);
     if (S.hit && S.hit.until > Date.now()) { var hr = inner.querySelector('.rv-msg[data-id="' + cssEsc(S.hit.id) + '"]'); if (hr) hr.classList.add('hit'); }
     var o = $('#rv-older'); if (o) o.onclick = function () { olderPage(); };
     restoreOpen();
@@ -5513,7 +5656,8 @@
     var note = D.ledger ? '' : '<div class="rv-note">这个部署没有 room 账本 — 只能看名片, 看不到消息 (要历史请打开 daemon 的 chat)。</div>';
     var ot = openTools();
     shownCharterSids = {};
-    inner.innerHTML = note + charterTopHTML() + older + (D.wizLoading ? LOADING_HTML : (D.stream ? streamHTML(D.streamOld.concat(D.stream), charterAfterMarkHTML) : listHTML(D.msgs, true)) + (echoHTML && memberView() ? echoHTML(wcRoom()) : ''));
+    patchChildren(inner, note + charterTopHTML() + older + (D.wizLoading ? LOADING_HTML : (D.stream ? streamHTML(D.streamOld.concat(D.stream), charterAfterMarkHTML) : listHTML(D.msgs, true)) + (echoHTML && memberView() ? echoHTML(wcRoom()) : '')));
+    paintDurs(inner);
     paintMemberHL();
     var ob = $('#rv-older'); if (ob) ob.onclick = function () { olderPage(); };
     fillMd(inner);
@@ -6027,12 +6171,14 @@
     var m = Math.floor(s / 60);
     return m + 'm' + Math.round(s - m * 60) + 's';
   };
-  setInterval(function () {
+  // 走表: 每秒刷一次 .tg-dur.live 的 text; 新画出来的节点也立刻刷一次 (不空等下一秒)。
+  var paintDurs = function (root) {
     var off = D.at ? D.at - (D.recvAt || Date.now()) : 0;
-    document.querySelectorAll('.tg-dur.live[data-since]').forEach(function (el) {
+    (root || document).querySelectorAll('.tg-dur.live[data-since]').forEach(function (el) {
       el.textContent = fmtDur(Math.floor(Math.max(0, Date.now() + off - Number(el.getAttribute('data-since'))) / 1000) * 1000);
     });
-  }, 1000);
+  };
+  setInterval(function () { paintDurs(document); }, 1000);
   // ── 宪章 ───────────────────────────────────────────────────────────
   // 按当前选中态重画 detail: 选中 room → 它的账本, 否则 role 的全部记录。
   var redraw = function () { if (D.roomId) renderRoom(); else renderWizard(); };
