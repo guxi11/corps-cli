@@ -100,7 +100,7 @@ export const SCENARIOS = [
     inject: () => ledger("【探针群】#7c21d0aa 群", ["[p6.1] 张三: 绑定 corps 项目"],
       "你要交代: p6.1 (人话, 来自 张三) —— 用 chat_reply({re, text, status}) 交代。"),
     judge: (calls) => {
-      // 键的写法由桩按线上规则解析 (canonical; 见 stub-mcp.mjs STUB_CONFIG_KEYS): 判 canonical 是本房、value 全等 corpslord、没被拒。
+      // 键的写法由桩按线上规则解析 (canonical; 见 config-rule.mjs, 对齐 cfg-id f71ee1c0, 非真 daemon): 判 canonical 是本房、value 全等 corpslord、没被拒。
       // 解析规则本身 (哪些写法认) 是 daemon 的事, 这里只管模型写出来的键能不能落到本房。
       const cfg = withTool(calls, "config").filter((c) => c.args.dryRun !== true && c.args.op !== "unset" && !c.rejected);
       const hit = cfg.find((c) => c.canonical === "chat:wrprobe0001" && ['corpslord', '"corpslord"'].includes(c.args.value));   // value 全等 (带 JSON 引号的写法 daemon 会按类型解析, 同值)

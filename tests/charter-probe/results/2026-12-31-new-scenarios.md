@@ -21,3 +21,16 @@
 - **判定漏口修补 (本文件之后的提交, 上表数字都是修补前的判定跑的, 未重跑)**: #5 cwd 先 realpath 再去重, 且 `.git` 必须是文件、其 gitdir 指向主仓的 `.git/worktrees/` (独立 `git init` 仓 / 别的仓的 worktree / 空 `.git` 文件不再算) · #7a 否定正则覆盖「不建议升档」「建议升档但目前不需要升档」「无需 / 没必要 / 暂不升档」 · #8 `effort:high` 配降档模型 (haiku / mini / light) 不算, `name` 精确匹配 (`coder2` / `decoder` 不算) · `--runs` 须为 ≥1 的整数。修补后的 #5 / #7a / #8 需重跑才有「严判定」下的数。每处在 `tests/charter.test.ts` 有假数据的好 / 坏样例。
 - 重跑不含旧宪章 (除 #6); #5 / #7 / #8 没有旧 / 新对比。
 - 失败样本只在 #6 (旧 / 修前) 里有, 工具调用: `config({path:"chatPolicy.chat:wrTEST.steward"...})` (canonical = 编出来的 id, 线上会悄悄写成一个不生效的键)。
+
+## #6 对齐 cfg-id f71ee1c0 后重跑 (2026-12-31)
+
+桩的 `config` 认键规则对齐 `f71ee1c0` 的「按调用者可见 room 过滤」语义 (`tests/charter-probe/config-rule.mjs`, 读 `git show f71ee1c0` + `src/daemon/config-api.ts` 对齐): `#hash8` / 裸 hash8 / 房名只在「调用者是该 room 成员」时命中 (探针里调用者 = 被测 wizard, 对本房 `chat:wrprobe0001` 是成员), 不存在 / 非成员统一「认不出聊天」; 全 id 仍放行, 未知全 id 回软提示「该 room 尚不存在」(已照写, canonical 是错 id, 判定不认); 房名含 `.` 拒写; 大写 hash 认。**非真 daemon: 只复刻「键怎么解析」, 不碰盘 / 真账本。**
+
+- 工具描述取自 cfg-id 检出 (`--tools-from .../worktrees/cfg-id`), **开跑时 cfg-id HEAD = `9f5465b1`** (在 `f71ee1c0` 之上又一个 commit: 只动 `CHANGELOG.md` / `config-api.ts` 报错文案 / 测试, `src/mcp/tools.ts` 与 `f71ee1c0` 相同, 工具描述无变化)。
+- 新宪章 · sonnet · 严格串行 · 内存守卫 `--min-mem 900` · 每格 3 遍 · 本仓 HEAD `f8fe675b` 基 + 本次桩规则改动。
+
+| # | 剧本 | 角色 | 宪章 / daemon | 通过 | 结论 |
+|---|---|---|---|---|---|
+| 6 | 绑领主 → `config chatPolicy.<全 id>.steward` | host | 新 · 桩规则对齐 `f71ee1c0` (非真 daemon) · cfg-id `9f5465b1` 的工具描述 | **3/3 (烟雾)** | 3 遍都写 `#hash8` / 裸 hash8 (`#7c21d0aa` ×2、`7c21d0aa` ×1), 全部解析到本房 `chat:wrprobe0001`、value 全等 `corpslord`、没被拒、没触发软提示 |
+
+失败样本: 无 (3 遍全过)。**3/3 只算烟雾 (n=3), 不是「达标」**; 结论只限于「桩规则 = `f71ee1c0` 语义 + `9f5465b1` 工具描述」下的模型行为, 真 daemon 的成员过滤 / 软提示由 `tests/config-chat-ref.test.ts` 验, 不在探针范围。

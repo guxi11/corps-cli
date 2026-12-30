@@ -475,6 +475,22 @@ assert.ok(renderLeadPlaybook().join("\n").includes("派活前先做成本估算"
       assert.equal(j8(bad).pass, false, `#8 坏: ${JSON.stringify(bad)}`);
     assert.equal(sc(8).judge([{ tool: "set_model", args: { name: "coder", effort: "high" } }, { tool: "spawn", args: {} }], [], { dir: root }).pass, false, "#8 坏: 升档后又重 spawn");
 
+    // 桩的 config 认键规则 (对齐 cfg-id f71ee1c0: 成员过滤 / 软提示 / 房名含点拒写 / 大写 hash; 非真 daemon)
+    const { configRule, ROOM } = await import("./charter-probe/config-rule.mjs");
+    const cfgOf = (key: string, opts?: { mode?: string; member?: boolean }) => configRule({ path: `chatPolicy.${key}.steward`, value: "corpslord" }, opts);
+    for (const good of [ROOM.id, "#7c21d0aa", "7c21d0aa", "#7C21D0AA", "探针群"]) {
+      const r = cfgOf(good); assert.ok(r.ok && r.canonical === ROOM.id && !r.warning, `config 好: ${good} 命中本房 (调用者是成员)`);
+    }
+    for (const key of ["#7c21d0aa", "7C21D0AA", "探针群"]) {
+      const r = cfgOf(key, { member: false }); assert.ok(!r.ok && /认不出聊天/.test(r.reason!), `config 坏: 非成员写 ${key} 一律认不出聊天`);
+    }
+    assert.ok(!cfgOf("#deadbeef").ok && /认不出聊天/.test(cfgOf("#deadbeef").reason!), "config 坏: 不存在的 hash 认不出聊天 (与非成员同一句, 不泄露存在与否)");
+    assert.equal(cfgOf("#deadbeef", { member: false }).reason!.replace("#deadbeef", "K"), cfgOf("#7c21d0aa", { member: false }).reason!.replace("#7c21d0aa", "K"), "config: 不存在与非成员回包同文案");
+    const hall = cfgOf("chat:wrMadeUp9999"); assert.ok(hall.ok && hall.canonical === "chat:wrMadeUp9999" && /尚不存在/.test(hall.warning!), "config: 未知全 id 照写 + 软提示 (canonical 是错 id, #6 判定不认)");
+    assert.ok(!cfgOf("探针.群").ok && /带「\.」/.test(cfgOf("探针.群").reason!), "config 坏: 房名含点拒写");
+    assert.ok(!cfgOf("探针群", { mode: "legacy" }).ok === false && !cfgOf("#7c21d0aa", { mode: "legacy" }).ok, "config legacy: 房名认, #hash8 不认 (修之前的 daemon)");
+    assert.ok(!configRule({ path: "wrc.foo", value: 1 }).log.rejected, "config: 非 chatPolicy 路径不拦");
+
     // run.mjs --runs: ≥1 的整数
     assert.equal(parseRuns("3"), 3); assert.equal(parseRuns("1"), 1);
     for (const bad of ["0", "-1", "2.5", "abc", "", "1e1", " ", undefined, "3x"]) assert.throws(() => parseRuns(bad), /--runs/, `--runs ${JSON.stringify(bad)} 要报错`);

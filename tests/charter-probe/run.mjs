@@ -3,7 +3,7 @@
 // 用法: node tests/charter-probe/run.mjs [--scenario 1,2,5,7a|all] [--charter old|new|both] [--runs 3 (≥1 的整数)]
 //         [--old-ref <git ref, 默认 HEAD~1>] [--model sonnet] [--out results/<日期>.md]
 //         [--surface real|stub (默认 real)] [--min-mem 900 (MB, 可用内存低于它就等; 0 = 不等; 非数字报错)]
-//         [--config-keys hash8|legacy (桩 config 认键规则, 缺省 hash8 = 现行 daemon)] [--tools-from <checkout 目录> (真工具表取自它的 src/mcp/server.ts)]
+//         [--config-keys hash8|legacy (桩 config 认键规则, 缺省 hash8 = 对齐 cfg-id f71ee1c0 的现行规则: 成员过滤 / 房名含点拒写 / 未知全 id 软提示; 非真 daemon)] [--tools-from <checkout 目录> (真工具表取自它的 src/mcp/server.ts)]
 // surface=real: 桩的工具表 = 线上真 tools/list 快照 (起一次 src/mcp/server.ts / dist/mcp/server.js, 不需要 daemon; 去掉只给角色会话的 room_activate / onboard_bind),
 //   描述与 schema 与线上一致 (约 12k token/次); stub = 桩里的缩写版 (约 1k token)。
 // 严格串行, 每次 claude 跑完进程即退; 不经 daemon、不写真账本 (桩 MCP 只记 $STUB_LOG)。花真实模型额度。
@@ -23,7 +23,7 @@ const which = arg("scenario", "all");
 const surface = arg("surface", "real");
 const numArg = (k, d) => { const v = Number(arg(k, d)); if (!Number.isFinite(v) || v < 0) throw new Error(`--${k} 要给非负数字, 收到 ${JSON.stringify(arg(k, d))} (内存守卫不能静默跳过)`); return v; };
 const minMem = numArg("min-mem", "900");
-const configKeys = arg("config-keys", "hash8");   // 桩的 config 认键规则: hash8 (现行 daemon) | legacy (修之前: 不认 #hash8)
+const configKeys = arg("config-keys", "hash8");   // 桩的 config 认键规则: hash8 (对齐 f71ee1c0) | legacy (修之前: 不认 #hash8)
 if (!["hash8", "legacy"].includes(configKeys)) throw new Error("--config-keys 只认 hash8 | legacy");
 const toolsFrom = arg("tools-from", "");          // 真工具表快照取自哪个 checkout 的 src/mcp/server.ts (缺省 = 本仓; 验证别的分支的工具描述时用)
 const charters = arg("charter", "both") === "both" ? ["old", "new"] : [arg("charter", "both")];

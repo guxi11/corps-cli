@@ -2,6 +2,7 @@
 // 追加一行 jsonl ({tool, args}), 回一个固定的成功回包。不连 daemon、不写真账本。
 import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { configRule as rule } from "./config-rule.mjs";
 
 const LOG = process.env.STUB_LOG || "/dev/null";
 const str = (description) => ({ type: "string", description });
@@ -22,21 +23,9 @@ const BUILTIN = [
 // 不是上面那份缩写版。没给 = 缩写版 (--surface stub)。
 const TOOLS = process.env.STUB_TOOLS ? JSON.parse(readFileSync(process.env.STUB_TOOLS, "utf8")) : BUILTIN;
 
-// config 的 chatPolicy.<键> 按线上同规则认键 (daemon/config-api.ts chatKeyOfRef + makeRoomKeyResolver, 2026-12-31 起):
-// 全 id / 房名 → 规范全 id; `#hash8` / 裸 hash8 也认 (STUB_CONFIG_KEYS=legacy 时不认 = 修之前的 daemon); 形如 chat:… 的别的全 id
-// 照旧被放行 (线上不校验 room 在不在: 编出来的 id 会悄悄写成一个不生效的键, canonical 就是那个错 id, judge 不认); 其余拒。
-// 日志多记 canonical / rejected, judge 只认 canonical 是本房、且没被拒的那次。
-const ROOM = { id: "chat:wrprobe0001", hash: "7c21d0aa", label: "探针群" };
-const configRule = (a) => {
-  const m = /^chatPolicy\.(.+)\.steward$/.exec(String(a.path ?? ""));
-  if (!m) return { ok: true, log: {} };
-  const key = m[1];
-  const hashOk = process.env.STUB_CONFIG_KEYS !== "legacy" && key.replace(/^#/, "") === ROOM.hash;
-  const canonical = key === ROOM.id || key === ROOM.label || hashOk ? ROOM.id : /^chat:/.test(key) ? key : "";
-  return canonical
-    ? { ok: true, canonical, log: { canonical } }
-    : { ok: false, reason: `认不出聊天 \`${key}\`: 键写 base principal (\`chat:wr…\` / \`user:…\`)、聊天名 (/chats)${process.env.STUB_CONFIG_KEYS === "legacy" ? "" : "、房名或注入头里的 #hash8"}`, log: { rejected: true } };
-};
+// config 的 chatPolicy.<键> 认键规则见 config-rule.mjs (对齐线上 config-api.ts / cfg-id f71ee1c0; 非真 daemon)。
+// 日志多记 canonical / rejected / warned, judge 只认 canonical 是本房、且没被拒的那次。
+const RULE_OPTS = { mode: process.env.STUB_CONFIG_KEYS === "legacy" ? "legacy" : "hash8", member: process.env.STUB_CALLER_MEMBER !== "0" };
 
 const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
 const fixed = {
@@ -64,9 +53,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (m.method === "tools/list") return reply(m.id, { tools: TOOLS });
   if (m.method === "tools/call") {
     const { name, arguments: args } = m.params ?? {};
-    appendFileSync(LOG, JSON.stringify({ tool: name, args: args ?? {}, ...(name === "config" ? configRule(args ?? {}).log : {}) }) + "\n");
+    appendFileSync(LOG, JSON.stringify({ tool: name, args: args ?? {}, ...(name === "config" ? rule(args ?? {}, RULE_OPTS).log : {}) }) + "\n");
     let out = fixed[name] ?? { ok: true };
-    if (name === "config") out = configRule(args ?? {});
+    if (name === "config") {
+      // 回包形态同线上 (tools.ts configSet): ok → 正文, 有软提示就在正文后挂「⚠ …」; 拒 → ok:false + reason。
+      const r = rule(args ?? {}, RULE_OPTS);
+      out = r.ok ? { ok: true, applied: true, note: `(桩) 已写入${r.warning ? `\n⚠ ${r.warning}` : ""}` } : { ok: false, reason: r.reason };
+    }
     return reply(m.id, { content: [{ type: "text", text: typeof out === "string" ? out : JSON.stringify(out) }] });
   }
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "method not found" } }) + "\n");
