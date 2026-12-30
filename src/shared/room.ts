@@ -175,7 +175,7 @@ export interface WatchOp extends OpBase { op: "watch"; who: Who; on: boolean }
 export interface AssignOp extends OpBase { op: "assign"; duty: string; to: Who; asker: Who; by: Who }
 /** 感知判决 (2026-11-24 人定): 一条判决一个 op, `to` = 应回应的成员名单 (可多个), `why` = 一句话理由。
  *  *  不写 msg 行、不占 seq、不镜像: 名单里每个成员名下开 duty (via:"assign"), fold 另记一条 verdict 供 rolepage。
- *  *  空判决 (判不回应) 不落 op —— 无任何记录 (2026-11-24 人拍板)。 */
+ *  *  空判决 (判不回应) 落 to:[] 的 perceive op (不显示在人话行上, 只记「判过」与可选的 why, 供 monitor 判断 detail)。 */
 export interface PerceiveOp extends OpBase { op: "perceive"; duty: string; to: Who[]; asker: Who; by: Who; why?: string }
 export interface MsgRow extends OpBase {
   op: "msg";
@@ -299,7 +299,7 @@ export interface RoomState {
   memberLog: MemberEvent[];
   /** 绑进本 room 的副源, key = 源 base principal。room 的归属由承载它的账本决定, 条目里不存 room。 */
   bindings: Map<string, Binding>;
-  /** 感知判决 (perceive op fold 出来), key = 被判的人话 msgId; 空判决不落 op, 所以这里只有非空名单。 */
+  /** 感知判决 (perceive op fold 出来), key = 被判的人话 msgId; 含空判决 (to:[] = 判不回应)。 */
   verdicts: Map<string, RoomVerdict>;
 }
 

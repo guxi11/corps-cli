@@ -11,7 +11,7 @@
 // 一样 —— 名字只是把 uid 换成给人看的写法。
 import { sameHuman } from "./display-names.js";
 import {
-  dutiesHeldBy, holderOf, openDuties, roomHost, sameWho, whoKey,
+  dutiesHeldBy, holderOf, openDuties, roomHost, monitorsOf, sameWho, whoKey,
   renderMsgLine, roomHash, rowText, POST_NAME_SYS, type Duty, type FileRef, type MemberEvent, type JoinVia, type MsgKind, type MsgOrigin, type MsgRow,
   type ReplyStatus, type RenderNames, type RoomKind, type RoomState, type SpeakBasis, type Who,
   isBoundRoom,
@@ -34,8 +34,6 @@ export interface RoomMemberFact {
   ord: number;
   /** 此刻是 host (wizard 成员里加入序最小的那位); 人永不 true。 */
   host: boolean;
-  /** perceptron 成员 (role 值沿用 "monitor"; 不发言 / 不当 host / 不持有 duty; 图上画成单独样式)。 */
-  role?: "monitor";
 }
 
 export interface RoomLastFact { seq: number; at: number; author: Who; authorName: string; preview: string }
@@ -54,7 +52,10 @@ export interface RoomFact {
   bound: boolean;
   /** undefined = 没有 wizard 成员 (人兜底 / 待人话触发 onboarding)。 */
   host?: Who;
+  /** 成员 = 参与对话的人与 wizard (不含 perceptron)。 */
   members: RoomMemberFact[];
+  /** 本 room 的感知器 (perceptron): 不发言、不当 host、不持有 duty, 只写感知判决 —— 不列进 members。 */
+  monitor?: { who: Who; name: string };
   last?: RoomLastFact;
   /** 未决 duty 数 (读时 fold, 不落盘)。 */
   openDuties: number;
@@ -147,6 +148,7 @@ const isInitializing = (s: RoomState): boolean =>
 
 export const buildRoomFact = (s: RoomState, n: RenderNames, channelOf?: ChannelOf): RoomFact => {
   const host = roomHost(s);
+  const monitor = monitorsOf(s)[0];
   // 频道 / 帖子的 kind 读时算 (channel-posts 是唯一判据), 不落账本。
   const chRef = channelOf?.(s.id);
   const kind: RoomKind = chRef ? (chRef.post ? "topic-post" : "channel") : roomKindOf(s);
@@ -167,9 +169,10 @@ export const buildRoomFact = (s: RoomState, n: RenderNames, channelOf?: ChannelO
     notice: s.notice ?? "",
     bound: isBoundRoom(s.id),
     ...(host ? { host } : {}),
+    ...(monitor ? { monitor: { who: monitor, name: n.nameOf(monitor) } } : {}),
     members: (() => {
-      const list = [...s.members.values()].sort((a, b) => a.ord - b.ord)
-        .map((m) => ({ who: m.who, name: n.nameOf(m.who), via: m.via, since: m.since, ord: m.ord, host: !!host && sameWho(host, m.who), ...(m.role === "monitor" ? { role: "monitor" as const } : {}) }));
+      const list = [...s.members.values()].filter((m) => m.role !== "monitor").sort((a, b) => a.ord - b.ord)
+        .map((m) => ({ who: m.who, name: n.nameOf(m.who), via: m.via, since: m.since, ord: m.ord, host: !!host && sameWho(host, m.who) }));
       // 人从来不走 join (没有 join 行): 只在消息里出现。补成参与者, 否则图上没有 user 节点。
       const seen = new Set(list.map((m) => m.who.kind + ":" + m.who.id));
       let ord = list.reduce((mx, m) => Math.max(mx, m.ord), 0);
@@ -611,6 +614,83 @@ export const dutyFacts = (s: RoomState, n: RenderNames, late?: LateOf) => openDu
 export interface VerdictFact { msg: string; at: number; to: Who[]; toNames: string[]; why?: string }
 export const verdictFacts = (s: RoomState, n: RenderNames): VerdictFact[] =>
   [...s.verdicts.values()].filter((v) => v.to.length > 0).map((v) => ({ msg: v.msg, at: v.at, to: v.to, toNames: v.to.map((t) => n.nameOf(t)), ...(v.why ? { why: v.why } : {}) }));
+
+/** monitor 判断日志的一轮: 交给 monitor 判的输入 (人话 / 触发) + 它的判决 (判给谁 / 判不回应 / 还没判)。 */
+export interface MonitorVerdictFact {
+  at: number;
+  to: Who[];
+  toNames: string[];
+  byName: string;
+  /** daemon 代判 (判决兜底转 host) —— 不是 monitor 自己判的。 */
+  byDaemon?: true;
+  why?: string;
+}
+export interface MonitorRoundFact {
+  id: string;
+  at: number;
+  kind: "say" | "trigger";
+  author: Who;
+  authorName: string;
+  text: string;
+  /** trigger 行的机器语义 (如 monitor-recheck)。 */
+  sys?: string;
+  /** 这一轮判的是哪条人话 (人话自己 = id; 触发 = 它要重判的人话 id)。 */
+  re?: string;
+  /** 缺省 = 还没判。 */
+  verdict?: MonitorVerdictFact;
+}
+const MONITOR_RECHECK_MSG_RE = /人话 (\S+) 还没有你的判决/;
+
+/** 本 room 的 monitor 每轮判决的完整记录 (只读, 供 rolepage 的 monitor 判断 detail 用): 不编造, 全部来自账本。 */
+export const monitorRounds = (s: RoomState, n: RenderNames): MonitorRoundFact[] => {
+  const mon = monitorsOf(s)[0];
+  if (!mon) return [];
+  const cache = new Map<string, MonitorVerdictFact | undefined>();
+  const verdictFor = (msgId: string): MonitorVerdictFact | undefined => {
+    if (cache.has(msgId)) return cache.get(msgId);
+    let out: MonitorVerdictFact | undefined;
+    const v = s.verdicts.get(msgId);
+    if (v) {
+      out = { at: v.at, to: v.to, toNames: v.to.map((t) => n.nameOf(t)), byName: n.nameOf(v.by), ...(v.by.kind === "daemon" ? { byDaemon: true as const } : {}), ...(v.why ? { why: v.why } : {}) };
+    } else {
+      // 旧账本: 判决是 monitor 写的一条 trigger (sys:"activate") 行, re = 被判的人话。
+      const a = [...s.msgs].reverse().find((m) => m.kind === "trigger" && m.sys === "activate" && (m.re ?? []).includes(msgId));
+      if (a) {
+        const to = (a.to ?? []).filter((t) => t.kind === "wizard");
+        const why = a.text.trim();
+        out = { at: a.at, to, toNames: to.map((t) => n.nameOf(t)), byName: n.nameOf(a.author), ...(a.author.kind === "daemon" ? { byDaemon: true as const } : {}), ...(why ? { why } : {}) };
+      }
+    }
+    cache.set(msgId, out);
+    return out;
+  };
+  const rounds: MonitorRoundFact[] = [];
+  const seen = new Set<string>();
+  const push = (m: MsgRow, re: string | undefined): void => {
+    if (seen.has(m.id)) return;
+    seen.add(m.id);
+    const v = re ? verdictFor(re) : undefined;
+    rounds.push({ id: m.id, at: m.at, kind: m.kind as "say" | "trigger", author: m.author, authorName: n.nameOf(m.author), text: rowText(m), ...(m.sys ? { sys: m.sys } : {}), ...(re ? { re } : {}), ...(v ? { verdict: v } : {}) });
+  };
+  for (const m of s.msgs) {
+    if (m.kind === "trigger" && m.sys === "activate") continue;
+    if (m.kind !== "say" && m.kind !== "trigger") continue;
+    if (m.kind === "say" && m.author.kind !== "human") continue;
+    const woke = (m.wake ?? []).includes(mon.id) || m.monitor === true;
+    if (!woke) continue;
+    const re = m.kind === "trigger" ? ((m.re ?? [])[0] ?? m.text.match(MONITOR_RECHECK_MSG_RE)?.[1]) : m.id;
+    push(m, re);
+  }
+  // 兜底: 账本里有判决 / 旧 activate 行但那条人话行的 monitor 标记缺失 (旧账本 / 迁移): 补一轮, 不丢判决。
+  const legacyIds = s.msgs.filter((m) => m.kind === "trigger" && m.sys === "activate").flatMap((m) => m.re ?? []);
+  for (const id of [...s.verdicts.keys(), ...legacyIds]) {
+    if (seen.has(id)) continue;
+    const m = s.byId.get(id);
+    if (!m || m.kind !== "say" || m.author.kind !== "human") continue;
+    push(m, id);
+  }
+  return rounds.sort((a, b) => a.at - b.at);
+};
 
 /** 每个人 / wizard 在这个 room 里最近一条 msg 的时刻 (key = whoKey); daemon 系统行 (author=system) 也算它自己的。 */
 export const lastSaidAt = (s: RoomState): Map<string, number> =>

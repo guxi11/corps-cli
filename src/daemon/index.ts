@@ -2952,16 +2952,16 @@ const main = async (): Promise<void> => {
       if (!v.ok) { json(res, v.status, { ok: false, reason: v.reason }); return; }
       // 感知判决 (2026-11-24 人定): 一条 perceive op 带全名单 + 理由 —— 不写消息行、不占 seq、不镜像,
       // 名单里每个成员名下开 duty 并唤醒; fold 出的 verdict 供 rolepage。空名单什么都不落。
+      const why = typeof b.reason === "string" ? b.reason.trim() : "";
       if (tos.length) {
-        const why = typeof b.reason === "string" ? b.reason.trim() : "";
         hub.write(roomId, [{ op: "perceive", at: Date.now(), room: roomId, duty: re[0]!, to: tos,
           asker: s.byId.get(re[0]!)!.author, by: me, ...(why ? { why } : {}) }]);
         hub.kick();
         roomLog.info({ room: roomId, re: re[0], to: tos.map((t) => roomNameOf(t)), why }, "perceptron: perceive");
       } else {
-        // 空判决 = 「判过了, 不回应」: 落一条 to:[] 的 perceive (不开 duty、不唤醒、rolepage 不显示), 让 monitor 判决兜底
-        // 分得清「判了不回应」与「没判」(后者才换新 / 转 host)。
-        hub.write(roomId, [{ op: "perceive", at: Date.now(), room: roomId, duty: re[0]!, to: [], asker: s.byId.get(re[0]!)!.author, by: me }]);
+        // 空判决 = 「判过了, 不回应」: 落一条 to:[] 的 perceive (不开 duty、不唤醒、人话行上不显示), 让 monitor 判决兜底
+        // 分得清「判了不回应」与「没判」(后者才换新 / 转 host)。带 reason 的话一并记下, 供 monitor 判断 detail 展示「为什么不判」。
+        hub.write(roomId, [{ op: "perceive", at: Date.now(), room: roomId, duty: re[0]!, to: [], asker: s.byId.get(re[0]!)!.author, by: me, ...(why ? { why } : {}) }]);
         roomLog.info({ room: roomId, re: re[0] }, "perceptron: perceive (空判决, 落 to:[] 记「判过」)");
       }
       json(res, 200, { ok: true, room: roomId, msg: re[0], to: tos.map((t) => whoKey(t)) });
@@ -3556,8 +3556,8 @@ const main = async (): Promise<void> => {
       served: (pane) => servedListOf(pane),
       isBusy: (target) => m.isBusy(target),
       recycle: (target) => m.sleepPane(target),
-      nudge: (room, monitor, text) => hub.append(room, {
-        author: DAEMON, kind: "trigger", origin: "daemon", sys: SYS_MONITOR_RECHECK, to: [monitor], text,
+      nudge: (room, monitor, text, re) => hub.append(room, {
+        author: DAEMON, kind: "trigger", origin: "daemon", sys: SYS_MONITOR_RECHECK, to: [monitor], text, ...(re ? { re: [re] } : {}),
       }, { budget: Number.MAX_SAFE_INTEGER }).ok,
       handToHost: (room, row, why) => {
         const host = hostOfRoom(room);

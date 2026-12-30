@@ -23,7 +23,7 @@
   var gside = $('#gside'), chWho = $('#ch-who'), chActs = $('#ch-acts');
 
   var W = { at: 0, rooms: [], webMerged: {}, nodes: [], channels: [], uidTargets: {}, chatNames: {}, names: {}, degraded: false };
-  var D = { mode: '', roomId: '', role: '', uid: '', at: 0, msgs: [], notes: [], total: 0, earlier: '', room: null, label: '', members: [], duties: [], verdicts: {}, wizard: null, sessions: [], session: 'all', ledger: true, schedules: [], charterBrief: null, stream: null, streamOld: [], streamMore: false, streamSess: '', streamSig: '', stats: null };
+  var D = { mode: '', roomId: '', role: '', uid: '', at: 0, msgs: [], notes: [], total: 0, earlier: '', room: null, label: '', members: [], duties: [], verdicts: {}, monitorRounds: [], wizard: null, sessions: [], session: 'all', ledger: true, schedules: [], charterBrief: null, stream: null, streamOld: [], streamMore: false, streamSess: '', streamSig: '', stats: null };
   var S = { charter: null, selKey: '', charterTop: null, sim: null, gsig: '', gmap: null, elById: null, lines: null, view: 'list' };
   var SIDE_KEY = 'corps.role.side';
   try { if (localStorage.getItem(SIDE_KEY) === 'graph') S.view = 'graph'; } catch (e) { /* 隐私模式 */ }
@@ -317,7 +317,7 @@
     var seen = {};
     (rooms || []).forEach(function (r) {
       (r.members || []).forEach(function (m) {
-        if (m.role === 'monitor') return;   // monitor 不进 people (不是共享节点): 它在图上是各 room 旁的卫星节点 (见 graphModel), 侧栏成员列表照旧列出
+        if (m.role === 'monitor') return;   // 兜底: monitor 不当成员画进图 (新数据已在服务端从 members 里排除)
         var id = nodeIdOf(m.who);
         if (id) seen[id] = true;
       });
@@ -339,7 +339,7 @@
     if (r.channel) return null;   // 频道名下的 room (帖子 / 存档) 必须留成 room 节点: 它要被画进频道框, 收成直连线就出框了
     var ids = {}, human = false;
     (r.members || []).forEach(function (m) {
-      if (m.role === 'monitor') return;   // monitor 不是图上节点, 也就不参与「两人 wizard 收成直连线」的判断
+      if (m.role === 'monitor') return;   // monitor 不是成员, 不参与「两人 wizard 收成直连线」的判断
       var id = nodeIdOf(m.who);
       if (!id) return;
       ids[id] = true;
@@ -481,7 +481,6 @@
   // 节点统一大小 (外接圆半径 NODE_R), 聪明程度不再靠大小, 改用多边形边数 (见 polySides / polyPts): 半径进力模拟 (rOf) 与帽子的落点。
   var NODE_R = 10;
   var nodeR = function (p) { return NODE_R; };
-  var MON_R = 6;   // monitor 卫星节点的半径
 
   // 聪明程度 (服务端 shared/smarts.ts 按档位 tier 折好的 1~5 级) → 边数: 1 级三角形 · 2 级四边形 · 3 级五边形 · 4 级六边形 · 5 级 (ultra) 圆 = 边数的极限 (0 = 画圆)。
   // 没有档位 (老快照 / 模型不在档位表里) = 五边形 (中号, 与以前「都没有 = 中号」同口径); 聪明度不看模型家族。
@@ -620,34 +619,16 @@
       nodes.push({ id: 'p:' + p.target, ref: p, isRoom: false, w: 0, r: nodeR(p) });
     });
     var add = function (l) { if (!seen[l.key]) { seen[l.key] = true; links.push(l); } };
-    // monitor = room 的感知器: 每个 (room, monitor) 一个小卫星节点贴在 room 胶囊旁, 不论 room 是群 / 单聊 / 帖子 (不再只挂在频道框标题上)。
-    // 同一个 monitor 身份在同一频道框里只有一颗 (框内各 topic room 共用它, 各连一条边); 不在频道里的 room 仍各挂一颗, 点哪颗都打开同一个 monitor 页。
-    var monIn = {};   // 频道 id → 该频道共用的 monitor 节点 id 列表 (给框用)
-    rooms.forEach(function (r) {
-      (r.members || []).forEach(function (m) {
-        var t = m.role === 'monitor' && m.who ? nodeIdOf(m.who) : '';
-        if (!t) return;
-        var cid = r.channel && r.channel.id, id = 'm:' + (cid ? 'c:' + cid : r.id) + '|' + t;
-        if (!have[id]) {
-          have[id] = true;
-          nodes.push({ id: id, ref: nodeOf(t), name: m.name || nodeOf(t).name, mon: true, isRoom: false, w: 0, r: MON_R });
-          if (cid) (monIn[cid] = monIn[cid] || []).push(id);
-        }
-        add({ key: 'mon|' + r.id + '|' + t, a: 'r:' + r.id, b: id, room: r.id, mon: true });
-      });
-    });
     rooms.forEach(function (r) {
       (r.members || []).forEach(function (m) {
         var pid = 'p:' + nodeIdOf(m.who);
         // host 边方向 = room → host (线从 room 出发, 箭头落在 host 的圆点边上); 普通成员边无向、同样粗细。
-        // monitor 的边在上面 (卫星节点); 它不在 people 里, 这里 have[pid] 为假。
         if (have[pid]) add({ key: 'm|' + r.id + '|' + pid, a: 'r:' + r.id, b: pid, room: r.id, host: !!m.host });
       });
     });
     // 频道框: 每个频道一个 hub + 连向框内各 room 的虚拟边 (不画)。归属由框表达, 不再有「帖子 → 频道 room」的弱连线。
     var frames = channelFrames(rooms);
     frames.forEach(function (f) {
-      f.monIds = monIn[f.cid] || [];
       nodes.push({ id: f.id, hub: true, ref: f, isRoom: false, w: 0, r: 0 });
       f.rooms.forEach(function (rid) { add({ key: 'f|' + f.id + '|' + rid, a: f.id, b: 'r:' + rid, room: rid, virt: true }); });
     });
@@ -708,9 +689,8 @@
     var frames = (model.frames || []).map(function (f) {
       f.hub = next[f.id];
       f.nodes = f.rooms.map(function (rid) { return next['r:' + rid]; }).filter(Boolean);
-      f.mons = (f.monIds || []).map(function (id) { return next[id]; }).filter(Boolean);
       f.set = {};
-      f.nodes.concat(f.mons).forEach(function (n) { f.set[n.id] = true; });
+      f.nodes.forEach(function (n) { f.set[n.id] = true; });
       return f;
     });
     return { g: { nodes: model.nodes.map(function (n) { return next[n.id]; }), links: links, frames: frames, hw: hw, hh: hh }, changed: changed };
@@ -732,8 +712,6 @@
   var gLen = function (g, l) {
     // 框内 room 到 hub 的虚拟边: 短, 让一个频道的 room 聚成一团 (不随间距倍数放大, 框才紧凑)。
     if (l.virt) return l.s.isRoom || l.t.isRoom ? (l.s.isRoom ? l.s : l.t).w * 0.3 + 28 : 120;
-    // monitor 卫星贴着自己的 room: 固定短边 (胶囊半宽 + 一个名字的高度), 不随枢纽度数 / 间距倍数撑长。
-    if (l.mon) return (l.s.isRoom ? l.s.w / 2 : 0) + 30;
     var dg = gDeg(g), m = Math.max(dg[l.s.id] || 1, dg[l.t.id] || 1);
     var ex = (l.s.isRoom ? l.s.w / 2 - 10 : 0) + (l.t.isRoom ? l.t.w / 2 - 10 : 0);
     return (Math.max(GK, m * 44 / (2 * Math.PI)) * (l.host ? 0.85 : 1) + ex) * (S.gs || 1);
@@ -1011,7 +989,6 @@
   var nodeCls = function (n) {
     if (n.isRoom) return 'rv-node rv-room' + (isContainer(n.ref) ? ' arch' : '') + (nodeOn(n) ? ' on' : '');
     var human = n.ref.kind === 'human';
-    if (n.mon) return 'rv-node rv-person rv-mon wizard st-' + stateOfNode(n.ref) + (coldOfNode(n.ref) ? ' cold' : '') + (nodeOn(n) ? ' on' : '');
     return 'rv-node rv-person ' + (human ? 'human' : 'wizard st-' + stateOfNode(n.ref) + (coldOfNode(n.ref) ? ' cold' : '') + (fadeAtOf(n.ref) ? ' fade' : '')) + (nodeOn(n) ? ' on' : '') + (n.ref.ghost ? ' ghost' : '');
   };
   // 名字过长用省略号收尾 (全名在节点 <title> 悬停里), 不再硬截成 `DavidDavi` 这种半截词。
@@ -1077,10 +1054,6 @@
         '<text x="' + left.toFixed(1) + '" y="' + (two ? -3.5 : 4.7) + '">' + spans + '</text>' + dot;
     }
     var p = n.ref, human = p.kind === 'human', st = stateOfNode(p), rr = n.r;
-    // monitor 卫星: 紧挨它所在 room 的小圆点 (状态着色同 wizard) + 👁 名字; 不戴帽、不按聪明度画多边形。
-    if (n.mon) return '<title>' + esc(n.name + ' · monitor (本 room 的感知器: 没点名的人话先给它判给谁) · ' + ST_WORD[st] + (coldOfNode(p) ? ' · ' + COLD_WORD : '')) + '</title>' +
-      '<circle class="rv-tap" r="' + (rr + 8) + '"/><g class="rv-body"><circle class="sh" r="' + rr + '"/></g>' +
-      '<text class="rv-nm" y="' + (rr + 12) + '" text-anchor="middle">' + esc('👁 ' + clipName(n.name, gNameMax())) + '</text>';
     var sides = human ? 0 : polySides(p);
     // 本体 (sh) 按聪明程度画 n 边形 (n=0 → 圆), 填色 / 虚线 / 白底都走同一个 .sh 样式, 与形状无关; 选中不再有圆环也不改描边, 只靠名字蓝色加粗 (.on)。
     var shape = function (cls, grow) {
@@ -1182,7 +1155,7 @@
       if (!e) {
         e = document.createElementNS(SVGNS, 'g');
         if (n.isRoom) { e.setAttribute('data-room', n.ref.id); e.onclick = function () { if (S.gmoved) return; graphToggleRoom(n.ref.id); }; }
-        else { e.setAttribute('data-node', n.ref.target); if (n.mon) e.setAttribute('data-nid', n.id); e.onclick = function () { if (S.gmoved) return; goRole(n.ref.target); }; }
+        else { e.setAttribute('data-node', n.ref.target); e.onclick = function () { if (S.gmoved) return; goRole(n.ref.target); }; }
         layer('rv-gnodes').appendChild(e);
         dom.nodes[n.id] = e;
       }
@@ -1369,7 +1342,6 @@
     '<span><i class="lg wz working"></i>工作中</span><span title="停在审批框 / 弹窗上等人点"><i class="lg wz blocked"></i>等审批</span>' +
     '<span><i class="lg wz idle"></i>空闲</span><span title="工作刚结束 (busy→idle): 3 分钟内从橙色渐变回空闲色"><i class="lg wz fresh"></i>刚结束</span><span title="pane 不在, 下一句话会重新拉起"><i class="lg wz asleep"></i>休眠</span>' +
     '<span title="叠加属性: 提示缓存已超 TTL, 下一句要重写缓存。空闲 / 休眠的节点都会变白 (休眠的服务端不报缓存, 按最近动静超过 5 分钟估); 工作中 / 等审批不受影响"><i class="lg wz cold"></i>缓存冷</span>' +
-    '<span title="monitor = room 的感知器: 贴在 room 旁的小点, 没点名的人话先给它判给谁; 点它看每次的完整输入与判决"><span class="lgemo">👁</span>monitor</span>' +
     '<span><span class="lgemo">👤</span>用户</span><span title="room 图标: 多人群聊 (绑定的群 / 多人 room, 有人参与)"><span class="lgemo">👥</span>群聊</span><span title="room 图标: 人与 agent 的单聊 (绑定的单聊)"><span class="lgemo">💬</span>单聊</span><span title="虚线框 = 一个频道: 框住它名下的 room (帖子 room / 存档频道 room); 标题 = 频道名 + 领主冠 + 领主 (频道没有自己的 room, 只绑一个领主身份)"><i class="lg frm"></i>频道</span><span title="room 图标: 帖子 (频道下某个 topic 帖的评论区, 一帖一个 room)"><span class="lgemo">' + POST_ICON + '</span>帖子</span><span title="旧频道 room: 改造前的频道 room, 现为只读存档 (淡色虚线胶囊), 画在频道框里"><span class="lgemo">#️⃣</span>存档</span><span title="room 图标: 只有 agent 的 room (dm / 临时多人)"><span class="lgemo">' + WZ.tierEmoji() + '</span>agent room</span><span title="领主冠: 绑定一块领地 (项目目录) 的那一位 —— 所在聊天此刻的领主分身; 一个节点只戴一顶, 领主优先 (即使它同时是队长)">' + gearIcon('lord', 'lglord') + '领主</span>' +
     '<span title="队长帽: 本 room 的 host (加入序最小的 agent; 没点名的人话先唤醒它) 或被派来领一件复杂活的 lead (daemon 在 lead 派活时记下, 不能自封); 两者兼有也只戴这一顶">' + gearIcon('captain', 'lgcap') + '队长 (room host / lead)</span>' +
     '<span title="host 边: room → 它的 host 那条线画成粗线 (host = 本 room 里加入序最小的 agent); 领主兼 host 时, 节点上只戴领主冠, room 胶囊上不画帽子"><svg class="lgedge" viewBox="0 0 22 8" width="22" height="8" aria-hidden="true"><line class="rv-edge host" x1="1" y1="4" x2="21" y2="4"/></svg>host 边</span>' +
@@ -2377,6 +2349,64 @@
     var rid = renameRoomId();
     return rid ? html + roomEditBtn(rid) : html;
   };
+  // monitor (感知器) 判断入口: 只有本 room 有 monitor 时, 在标题旁显示一个 👁 按钮; 点开切到 monitor 判断 detail。
+  var curRoomMonitor = function () {
+    if (!D.roomId) return null;
+    var r = D.room && D.room.id === D.roomId ? D.room : null;
+    if (r && r.monitor) return r.monitor;
+    var w = roomById(D.roomId);
+    return (w && w.monitor) || null;
+  };
+  var monOpenOf = function (rid) { return !!(rid && S.monOpen && S.monOpen[rid]); };
+  var MON_EYE_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4z"/><circle cx="8" cy="8" r="1.7"/></svg>';
+  var monBtnHTML = function () {
+    var mo = curRoomMonitor(); if (!mo) return '';
+    var on = monOpenOf(D.roomId);
+    return '<button type="button" class="rv-ttl-mon' + (on ? ' on' : '') + '" id="rv-mon" aria-pressed="' + (on ? 'true' : 'false') + '" title="' + esc('monitor 判断 (' + (mo.name || 'monitor') + '): 只展示每一轮的输入与判决' + (on ? ' · 点击回到对话' : '')) + '" aria-label="monitor 判断">' + MON_EYE_SVG + '</button>';
+  };
+  var bindMonBtn = function (root) {
+    var b = root && root.querySelector('#rv-mon'); if (!b) return;
+    b.onclick = function (ev) {
+      ev.stopPropagation(); if (!D.roomId) return;
+      S.monOpen = S.monOpen || {};
+      S.monOpen[D.roomId] = !S.monOpen[D.roomId];
+      if (D.mode === 'room' && D.roomId) renderRoom();
+    };
+  };
+  var monVerdictHTML = function (v) {
+    if (!v) return '<div class="mon-out st-pending"><span class="mon-lbl">判决</span><div class="mon-vbox"><div class="mon-vline"><span class="mon-vmain st-none">未判 / 等待 monitor 判决</span></div></div></div>';
+    var hasTo = !!(v.toNames && v.toNames.length);
+    var main = hasTo
+      ? '<span class="mon-vmain st-to">判给 <b>' + v.toNames.map(function (s) { return esc(s); }).join('、') + '</b></span>'
+      : '<span class="mon-vmain st-none">判不回应</span>';
+    var by = v.byDaemon ? '<span class="mon-vby st-daemon" title="不是 monitor 自己判的: 判决兜底由 daemon 代为落判决">daemon 兜底</span>' : '';
+    return '<div class="mon-out ' + (hasTo ? 'st-to' : 'st-none') + '">' +
+      '<span class="mon-lbl">判决</span>' +
+      '<div class="mon-vbox"><div class="mon-vline">' + main + by + '<time title="' + esc(fmtDay(v.at)) + '">' + esc(fmtClock(v.at)) + '</time></div>' +
+      (v.why ? '<div class="mon-why"><span class="mon-why-k">理由</span>' + esc(v.why) + '</div>' : '') +
+      '</div></div>';
+  };
+  var monitorDetailHTML = function () {
+    var mo = curRoomMonitor() || {};
+    var rs = D.monitorRounds || [];
+    var head = '<div class="mon-head"><span class="mon-head-ic" aria-hidden="true">👁</span>' +
+      '<div class="mon-head-tx"><b>monitor 判断详情</b><span class="mon-head-sub">' + esc(mo.name || 'monitor') + ' · 只展示每一轮的输入 (消息 / 触发) 与判决, 不展示工具调用</span></div>' +
+      '<span class="mon-head-tag">特殊视角</span></div>';
+    if (!rs.length) return '<div class="mon-detail">' + head + '<div class="mon-empty">还没有 monitor 判断记录 —— 本 room 里没点名的人话交给 monitor 判后, 每一轮的输入与判决会出现在这里。</div></div>';
+    var cards = rs.map(function (x) {
+      var kindW = x.kind === 'trigger' ? '触发' : '人话';
+      var sub = x.kind === 'trigger' && x.sys ? x.sys : '';
+      return '<article class="mon-round' + (x.verdict ? '' : ' pending') + '" data-round="' + esc(x.id) + '">' +
+        '<div class="mon-rhead"><span class="mon-kind k-' + esc(x.kind) + '">' + kindW + (sub ? ' · ' + esc(sub) : '') + '</span>' +
+        '<span class="mon-au">' + esc(safeName(x.authorName || '')) + '</span>' +
+        '<time title="' + esc(fmtDay(x.at)) + '">' + esc(fmtDay(x.at)) + '</time>' +
+        (x.re && x.re !== x.id ? '<span class="mon-re" title="' + esc('这一轮重判人话 ' + x.re) + '">↩ 重判</span>' : '') + '</div>' +
+        '<div class="mon-in"><span class="mon-lbl">输入</span><div class="mon-tx">' + esc(x.text || '（空）') + '</div></div>' +
+        '<div class="mon-arrow" aria-hidden="true">↓</div>' +
+        monVerdictHTML(x.verdict) + '</article>';
+    }).join('');
+    return '<div class="mon-detail">' + head + '<div class="mon-timeline">' + cards + '</div></div>';
+  };
   // room 改名的提示 (人不能直接改; 点标题旁的 edit 图标显示): 告诉人在群里找本 room 的 host。
   var roomRenameHint = function (rid) {
     var rm = roomById(rid) || (rid === D.roomId ? D.room : null) || {};
@@ -2447,12 +2477,13 @@
     if (S.pane === 'stats' || S.pane === 'plan') return;
     var el = chWho.querySelector('.rv-ttl');
     if (!el) return;
-    var html = D.roomId ? detailTitle(esc(roomTitle(D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 })), true)
+    var html = D.roomId ? detailTitle(esc(roomTitle(D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 })), true) + monBtnHTML()
       : detailTitle(esc(roleNodeName()) + ' 的全部聊天记录');
     if (el._html === html) return;
     el._html = html; el.innerHTML = html;
     bindTitleLinks(el);
     bindRoomEdit(chWho);
+    bindMonBtn(chWho);
   };
   var header = function (title, sub, acts, clearRoomBtn, pov) {
     chWho.innerHTML = '<div class="rv-trow"><div class="rv-ttl">' + title + '</div>' +
@@ -2461,6 +2492,7 @@
     var ttlEl = chWho.querySelector('.rv-ttl');
     if (ttlEl) { ttlEl._html = title; bindTitleLinks(ttlEl); }
     bindRoomEdit(chWho);
+    bindMonBtn(chWho);
     chActs.innerHTML = acts || '';
     var b = $('#rv-back'); if (b) b.onclick = function () { setPane('msgs'); };
     var x = $('#rv-clr'); if (x) x.onclick = function () { if (D.roomId) toggleRoom(D.roomId); };
@@ -4369,12 +4401,20 @@
     var r = D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 };
     var label = roomTitle(r);
     // 顶栏 = room 标题 (选中列表条目时用它的 summary, 不带成员前缀; 没有选中条目时回落 room 名) + 副行 (成员头像叠放 · 人数 · 进行中 N · 传输徽标)。
-    header(detailTitle(esc(label), true), roomSub(roomById(D.roomId) || r), membersBtn(), false, '');
+    header(detailTitle(esc(label), true) + monBtnHTML(), roomSub(roomById(D.roomId) || r), membersBtn(), false, '');
     var gso = $('#gs-open'); if (gso) gso.onclick = function () { setGsSheet(!S.gsSheet); };
     rolebar();
     renderUsage();
     renderGraphSide();
     drawTyping();
+    // monitor 判断 detail (特殊视角, 只读): 标题旁的 👁 按钮切换; 只画每轮的输入与判决, 没有普通消息流 / 工具调用。
+    if (curRoomMonitor() && monOpenOf(D.roomId)) {
+      inner.classList.add('mon-detail-open');
+      inner.innerHTML = monitorDetailHTML();
+      renderSide();
+      return;
+    }
+    inner.classList.remove('mon-detail-open');
     var older = D.earlier ? '<button class="rv-older" id="rv-older">‹ 更早</button>' : '';
     inner.innerHTML = older + listHTML(D.msgs, false, D.notes, D.earlier) + (echoHTML ? echoHTML(D.roomId) : '') + (S.charter ? '<section class="rv-charter">' + S.charter + '</section>' : '');
     if (S.hit && S.hit.until > Date.now()) { var hr = inner.querySelector('.rv-msg[data-id="' + cssEsc(S.hit.id) + '"]'); if (hr) hr.classList.add('hit'); }
@@ -4418,7 +4458,8 @@
     var nd = D.wizard && D.cardRole === D.role ? D.wizard : null;
     if (nd && nd.tag === 'monitor') return true;
     return (W.rooms || []).some(function (r) {
-      return (r.members || []).some(function (m) { return m.role === 'monitor' && m.who && isRoleId(nodeIdOf(m.who)); });
+      var mo = r.monitor;
+      return !!(mo && mo.who && (isRoleId(nodeIdOf(mo.who)) || (!!D.uid && mo.who.kind === 'wizard' && mo.who.id === D.uid)));
     });
   };
   // monitor 的页面只做一件事: 每次判决的完整输入 (注入原文) 与结果 (room_activate 的入参 / 回包)。
@@ -4444,6 +4485,7 @@
     if (r.room && r.room.members) r.room = Object.assign({}, r.room, { members: fixM(r.room.members) });
     D.room = r.room; D.label = r.label || ''; D.members = fixM(r.members); D.duties = r.duties || []; D.roomGraph = r.graph || null; D.createdAt = r.createdAt || 0;
     D.verdicts = {}; (r.verdicts || []).forEach(function (v) { D.verdicts[v.msg] = v; });
+    D.monitorRounds = r.monitorRounds || [];
     D.msgs = (r.msgs || []).map(function (m) { return m && m.authorName && ID_LIKE.test(m.authorName) ? Object.assign({}, m, { authorName: safeName(m.authorName) }) : m; });
     D.notes = r.notes || [];
     D.live = r.live || [];
@@ -4564,7 +4606,7 @@
     D.wizLoading = false;
     D.stream = tail; D.streamSig = streamSig(tail); D.streamSess = r.session || 'all';
     D.session = r.session || 'all'; applyCard(r);
-    D.members = []; D.duties = []; D.roomGraph = null; D.verdicts = {}; D.createdAt = 0;
+    D.members = []; D.duties = []; D.roomGraph = null; D.verdicts = {}; D.monitorRounds = []; D.createdAt = 0;
     setSwitching(false);
     var st = scrollState();   // 替换 DOM 的那一刻现取, 不是发请求前
     renderWizard(same);
@@ -4608,7 +4650,7 @@
   // 重数据 (时间轴 /api/wizard、名片 card=1、名册 /api/world) 由调用方同时发出, 谁先回谁先画。
   var showSwitching = function () {
     D.mode0 = ''; D.role0 = ''; D.stream = null; D.streamOld = []; D.streamMore = false; D.streamSig = '';
-    D.msgs = []; D.earlier = ''; D.members = []; D.duties = []; D.roomGraph = null; D.verdicts = {}; D.doing = null; D.wizLoading = true;
+    D.msgs = []; D.earlier = ''; D.members = []; D.duties = []; D.roomGraph = null; D.verdicts = {}; D.monitorRounds = []; D.doing = null; D.wizLoading = true;
     setSwitching(false);
     renderWizard();
     thread.scrollTop = 0;
@@ -5436,11 +5478,11 @@
   var syncComposer = function () {
     try { syncComposerNow(); } catch (e) { if (window.console) console.error('chat: composer', e); }   // 输入区出错不能让 room 渲染 (header 里调它) 跟着倒
   };
-  // room 里能「对谁说」的 wizard 成员: 去掉已离开的和 monitor (perceptron 只旁听判决, 点名它没有意义)。
+  // room 里能「对谁说」的 wizard 成员: 去掉已离开的和 monitor (perceptron 只旁听判决, 点名它没有意义; 它已不在 members 里, 这里再按 monitor 身份兜一道)。
   var roomWizards = function () {
-    var mons = {};
-    ((roomById(D.roomId) || {}).members || []).forEach(function (m) { if (m.role === 'monitor' && m.who) mons[m.who.id] = true; });
-    return (D.members || []).filter(function (m) { return m.kind === 'wizard' && !m.gone && !mons[m.id]; });
+    var mo = (roomById(D.roomId) || {}).monitor;
+    var mid = mo && mo.who ? mo.who.id : '';
+    return (D.members || []).filter(function (m) { return m.kind === 'wizard' && !m.gone && !(mid && m.id === mid); });
   };
   // room 视图的输入对象 (契约 docs/design/web-transport.md §6.1):
   //   room = 我能直接发话的 room (绑定群 / 单聊 / 我的 web 对话): 发进 room 本身; 里面有多位 wizard 时多一行「对谁说」(不选 = host, 没有 host 必须选);

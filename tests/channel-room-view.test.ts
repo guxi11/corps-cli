@@ -1,4 +1,4 @@
-// §2.5 读模型: 频道 / 帖子的 kind 与归属由 channel-posts 映射在读时算 (不落账本), monitor 成员带 role。
+// §2.5 读模型: 频道 / 帖子的 kind 与归属由 channel-posts 映射在读时算 (不落账本); monitor 不列进 members, 单独放 RoomFact.monitor。
 // 2026-11-27 (docs/design/channel-topic-rooms.md §8): topic room (topic:<T>/<P>) / 旧帖子 room / 存档频道 room
 // 都带 channel = {id, name, host?}; /api/world 的 channels 把它们按频道归并 (buildChannelFacts), 给图上画框。
 // 删除说明: 旧断言「频道 room 自己没有 channel 指针」随新口径改成「存档频道 room 也属于该频道」。
@@ -24,8 +24,8 @@ assert.equal(chF.kind, "channel");
 assert.deepEqual(chF.channel, { id: "T1", name: "研发频道", host: HOST }, "存档频道 room 也属于该频道, 带 host");
 assert.equal(chF.rootPost, undefined);
 assert.equal(chF.host, undefined, "只有 monitor 成员时没有 host");
-assert.equal(chF.members.find((m) => m.who.id === M.id)?.role, "monitor", "成员态带 role");
-assert.equal(chF.members.find((m) => m.who.id === M.id)?.host, false);
+assert.equal(chF.members.some((m) => m.who.id === M.id), false, "monitor 不列进成员表");
+assert.deepEqual(chF.monitor, { who: M, name: M.id }, "monitor 单独放 RoomFact.monitor (带 who / 名字)");
 
 // ② 帖子 room → kind "topic-post", 带 channel 指针与 rootPost (名字取频道 room 的显示名)。
 const post = mkRoom("chat:opkP", [W(uid(1))]);
