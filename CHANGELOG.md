@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Added
+- **全局 me · 影子模式 (零权限, 方案 `docs/design/global-me-proposal.md` §6 P0)** — 新命令 `node dist/cli/me-shadow.js` (`install` / `gate` / `record` / `pairs` / `cand` / `report` / `status`; 纯核 `shared/me-shadow.ts`): 带 gate 的定时任务 (白天每 10 分钟, 没活不醒) 对人名下过了 10 分钟宽限还开着的 need **只预测、不发言**, 人真实答复后对账 (`actual` / `affirm` 取自账本关账行, 不由 me 填), 并单独统计「人没说好」的那部分样本; 每用户私有画像目录 `<memoryRoot>/users/<uid>/` (0700: `profile.md` 人可编辑、命令只追加 · `candidates.jsonl` · `decisions.jsonl` · `state.json`); 蒸馏出的候选规则 (≥2 条账本证据) 先出简报, **人在简报之后回话才能 `cand adopt|reject`** (按账本校验: 本人人话、晚于简报、非 me 代发), 可带 `--text` 改写; 影子期 24h, 到期出对账简报。me 宪章加「影子模式」一章。不动 daemon 路由 / judge。
+
 ## [0.4.1] - 2026-12-30
 
 ### Added

@@ -1,0 +1,198 @@
+// 全局 me · 第一步「零权限影子模式」的纯核 (设计: docs/design/global-me-proposal.md §6 P0)。
+// 影子 = 只预测、不发言: 对人名下过了宽限期还开着的 duty 写下「他会怎么答」, 等人真实答复后对账。
+// 本文件无 IO —— 账本读写、画像目录、命令行在 cli/me-shadow.ts。
+//
+// 三条纪律 (各对应提案里的失败模式):
+//   · 对账的「人的真实答复」只取账本里关账那一行, 绝不取模型转述 (actual / affirm 由代码算, 不由 me 填);
+//   · 单独统计「人没说好」的那部分样本 —— 人八成回「好」, 永远说好的孪生也有八成命中 (失败模式 ②);
+//   · 候选规则要有 ≥2 条证据, 人在简报之后点头才进 profile.md (adopt 校验在 CLI 里按账本做)。
+import { rowText, whoKey, type MsgRow, type RoomOp } from "./room.js";
+
+export const GRACE_MIN = 10;
+export const LOOKBACK_H = 48;
+export const BATCH_MAX = 8;
+export const SHADOW_HOURS = 24;
+export const MIN_EVIDENCE = 2;
+const MIN = 60_000;
+const HOUR = 3_600_000;
+
+// ── 账本 → 人名下的 duty ───────────────────────────────────────────
+
+export interface Closure { id: string; at: number; text: string; byHuman: boolean }
+export interface DutyView { key: string; id: string; room: string; at: number; asker: string; text: string; closed?: Closure }
+
+/** 一个 room 的账本里「向 uid 反问 (need)」开的 duty 及其关账行。me-room 不算 (me 向它自己的人提问不是预测对象)。 */
+export const dutiesOf = (room: string, ops: readonly RoomOp[], uid: string): DutyView[] => {
+  if (room.startsWith("me:")) return [];
+  const human = whoKey({ kind: "human", id: uid });
+  const msgs = ops.filter((o): o is MsgRow => o.op === "msg");
+  const closer = new Map<string, MsgRow>();
+  msgs.forEach((m) => (m.closes ?? []).forEach((k) => { if (!closer.has(k)) closer.set(k, m); }));
+  return msgs
+    .filter((m) => m.status === "need" && (m.to ?? []).some((t) => whoKey(t) === human))
+    .map((m): DutyView => {
+      const key = `${m.id}@${human}`;
+      const c = closer.get(key);
+      return {
+        key, id: m.id, room, at: m.at, asker: whoKey(m.author), text: rowText(m),
+        ...(c ? { closed: { id: c.id, at: c.at, text: rowText(c), byHuman: whoKey(c.author) === human } } : {}),
+      };
+    });
+};
+
+/** 人答复里「说好」的词法判定 —— 只用来切样本 (单看「人没说好」那一半), 不参与预测。短句 + 肯定开头 + 无否定 / 改动词。 */
+export const isAffirm = (text: string): boolean => {
+  const t = text.trim();
+  return t.length <= 24
+    && /^(好|行|可以|可|ok|okay|yes|y|是|对|同意|没问题|继续|发|推|批准|通过|嗯|go|lgtm)/i.test(t)
+    && !/(不|别|没有|否|no\b|改|但|先不)/i.test(t.replace(/^没问题/, ""));
+};
+
+// ── 画像目录里的数据 ───────────────────────────────────────────────
+
+export type Cls = "A0" | "A1" | "A2" | "A3" | "none";
+export type VerdictKind = "agree" | "partial" | "opposite" | "unclear";
+export const CLASSES: readonly Cls[] = ["A0", "A1", "A2", "A3", "none"];
+export const VERDICTS: readonly VerdictKind[] = ["agree", "partial", "opposite", "unclear"];
+
+export interface Prediction { t: "predict"; at: number; key: string; room: string; cls: Cls; rule?: string; prediction: string; basis?: string }
+export interface Outcome { t: "outcome"; at: number; key: string; verdict: VerdictKind | "lapsed"; actual: string; affirm: boolean; note?: string }
+export type DecisionRow = Prediction | Outcome;
+
+export interface ShadowState {
+  /** 影子期起点 (首次 init); 终点 = + hours。 */
+  start: number;
+  hours: number;
+  distilledAt?: number;
+  reportedAt?: number;
+  /** 每条规则的命中 / 推翻计数: 只进 state.json, 不回写人能编辑的 profile.md。 */
+  ruleStats: Record<string, { hit: number; overturned: number }>;
+}
+export const newState = (now: number, hours = SHADOW_HOURS): ShadowState => ({ start: now, hours, ruleStats: {} });
+export const shadowEnd = (s: ShadowState): number => s.start + s.hours * HOUR;
+
+const keysOf = <T extends { key: string }>(rows: readonly T[]): Set<string> => new Set(rows.map((r) => r.key));
+export const predictionsOf = (rows: readonly DecisionRow[]): Prediction[] => rows.filter((r): r is Prediction => r.t === "predict");
+export const outcomesOf = (rows: readonly DecisionRow[]): Outcome[] => rows.filter((r): r is Outcome => r.t === "outcome");
+
+// ── 一轮要做什么 (全从账本 + decisions 重算, 不留队列) ───────────────
+
+export interface ToJudge { prediction: Prediction; actual: Closure }
+export interface Work {
+  toPredict: DutyView[];
+  toJudge: ToJudge[];
+  /** 没人答复就被系统关掉 / 取消的预测: CLI 自己记 lapsed, 不劳 me。 */
+  lapsed: Prediction[];
+}
+
+/** 要预测的 = 仍开着、过了宽限期、没超回看窗、还没预测过的 duty (先给人自己答的机会; 人先答了的不补预测 —— 事后写的预测不算数)。 */
+export const toPredictOf = (duties: readonly DutyView[], rows: readonly DecisionRow[], now: number): DutyView[] => {
+  const done = keysOf(predictionsOf(rows));
+  return duties
+    .filter((d) => !d.closed && !done.has(d.key) && now - d.at >= GRACE_MIN * MIN && now - d.at <= LOOKBACK_H * HOUR)
+    .sort((a, b) => a.at - b.at)
+    .slice(0, BATCH_MAX);
+};
+
+export const workOf = (duties: readonly DutyView[], rows: readonly DecisionRow[], now: number): Work => {
+  const judged = keysOf(outcomesOf(rows));
+  const byKey = new Map(duties.map((d) => [d.key, d] as const));
+  const open = predictionsOf(rows).flatMap((p) => {
+    const d = byKey.get(p.key);
+    return judged.has(p.key) || !d?.closed ? [] : [{ p, c: d.closed }];
+  });
+  return {
+    toPredict: toPredictOf(duties, rows, now),
+    toJudge: open.filter((x) => x.c.byHuman).map((x) => ({ prediction: x.p, actual: x.c })),
+    lapsed: open.filter((x) => !x.c.byHuman).map((x) => x.p),
+  };
+};
+
+// ── 统计 ───────────────────────────────────────────────────────────
+
+export interface Slice { n: number; agree: number; partial: number; opposite: number }
+export interface Stats {
+  predicted: number; judged: number; lapsed: number; waiting: number; unclear: number;
+  all: Slice; byClass: Record<string, Slice>;
+  /** 只看人**没**说好的答复 (失败模式 ②): 全说好的孪生在 all 上也很高, 这一行才是真本事。 */
+  nonAffirm: Slice;
+  affirmShare: number;
+  ruleCovered: number;
+}
+const slice = (): Slice => ({ n: 0, agree: 0, partial: 0, opposite: 0 });
+const add = (s: Slice, v: VerdictKind): Slice => ({ ...s, n: s.n + 1, ...(v === "agree" || v === "partial" || v === "opposite" ? { [v]: s[v] + 1 } : {}) });
+
+export const statsOf = (rows: readonly DecisionRow[]): Stats => {
+  const preds = predictionsOf(rows);
+  const outs = new Map(outcomesOf(rows).map((o) => [o.key, o] as const));
+  const judged = preds.flatMap((p) => { const o = outs.get(p.key); return o && o.verdict !== "lapsed" && o.verdict !== "unclear" ? [{ p, o, v: o.verdict }] : []; });
+  const byClass = judged.reduce<Record<string, Slice>>((m, { p, v }) => ({ ...m, [p.cls]: add(m[p.cls] ?? slice(), v) }), {});
+  return {
+    predicted: preds.length,
+    judged: judged.length,
+    lapsed: preds.filter((p) => outs.get(p.key)?.verdict === "lapsed").length,
+    unclear: preds.filter((p) => outs.get(p.key)?.verdict === "unclear").length,
+    waiting: preds.filter((p) => !outs.has(p.key)).length,
+    all: judged.reduce((s, x) => add(s, x.v), slice()),
+    byClass,
+    nonAffirm: judged.filter((x) => !x.o.affirm).reduce((s, x) => add(s, x.v), slice()),
+    affirmShare: judged.length ? judged.filter((x) => x.o.affirm).length / judged.length : 0,
+    ruleCovered: preds.filter((p) => !!p.rule).length,
+  };
+};
+
+const pct = (a: number, b: number): string => (b ? `${Math.round((a / b) * 100)}%` : "—");
+const sliceLine = (s: Slice): string => `n=${s.n} · 一致 ${s.agree} · 部分 ${s.partial} · 相反 ${s.opposite} · 严格一致率 ${pct(s.agree, s.n)}`;
+
+/** 到期对账简报 (给人看的 markdown)。样本不够就明说, 不拿小样本下结论。 */
+export const reportText = (st: Stats, s: ShadowState): string => [
+  `**影子期对账** (${new Date(s.start).toISOString().slice(0, 16)}Z 起 ${s.hours}h)`,
+  `- 预测 ${st.predicted} 件 · 已对账 ${st.judged} · 看不清 ${st.unclear} · 无人答复就被系统关 ${st.lapsed} · 还在等人 ${st.waiting}`,
+  `- 全部: ${sliceLine(st.all)}`,
+  `- **人没说好的那部分**: ${sliceLine(st.nonAffirm)} (人这批里说好占 ${pct(Math.round(st.affirmShare * st.judged), st.judged)}; 全猜「好」的基线就是这个数)`,
+  ...Object.entries(st.byClass).map(([c, v]) => `- ${c} 类: ${sliceLine(v)}`),
+  `- 规则覆盖: ${st.ruleCovered}/${st.predicted} 条预测引用了已采纳规则 (其余是凭上下文判断, 不能升自动)`,
+  st.judged < 30 ? `- ⚠ 已对账样本 ${st.judged} < 30: 一天的影子期只够看流程通不通, **不足以**决定放权; 进 P2 的门槛 (A2 类 n≥30 且一致率≥90%) 仍需继续累积` : "",
+].filter(Boolean).join("\n");
+
+// ── 画像 profile.md (人可直接编辑; CLI 只追加) ───────────────────────
+
+export interface Rule { id: string; line: string }
+const RULE_RE = /^\s*[-*]\s*(R\d+)\b/;
+export const parseRules = (md: string): Rule[] =>
+  md.split("\n").flatMap((l) => { const m = RULE_RE.exec(l); return m ? [{ id: m[1]!, line: l.trim() }] : []; });
+export const nextId = (prefix: "R" | "C", ids: readonly string[]): string =>
+  prefix + (ids.reduce((n, id) => Math.max(n, Number(id.slice(1)) || 0), 0) + 1);
+
+export type CandStatus = "proposed" | "briefed" | "adopted" | "rejected";
+export interface Candidate {
+  id: string; at: number; situation: string; choice: string; scope: string;
+  evidence: string[]; status: CandStatus; briefedAt?: number; by?: string;
+}
+
+/** 候选的结构校验: 情境 / 选择非空, 证据 ≥ MIN_EVIDENCE 条 (单条不成规则)、都得是账本里真有的行。返回错误列表。 */
+export const candidateErrors = (c: Pick<Candidate, "situation" | "choice" | "evidence">, known: (id: string) => boolean): string[] => [
+  ...(c.situation.trim() ? [] : ["situation 为空"]),
+  ...(c.choice.trim() ? [] : ["choice 为空"]),
+  ...(c.evidence.length >= MIN_EVIDENCE ? [] : [`evidence 少于 ${MIN_EVIDENCE} 条 (单条不成规则)`]),
+  ...c.evidence.filter((e) => !known(e)).map((e) => `evidence ${e} 在账本里查不到`),
+];
+
+export const ruleLine = (id: string, c: Candidate, choice = c.choice): string =>
+  `- ${id} · 情境: ${c.situation} · 选择: ${choice} · 范围: ${c.scope || "全部"} · 档位: 建议 · 证据: ${c.evidence.join(",")}`;
+
+/** 简报正文: 编号 + 情境 → 选择 + 证据数。人回「采纳 C1 C3 / 改 C2 为 … / 驳回 C4」。 */
+export const briefText = (cs: readonly Candidate[]): string => [
+  `**我从你过去的答复里学到 ${cs.length} 条候选规则** (只是候选, 你点头才写进 profile.md; 采纳后档位是「建议」, 不会自动代答)`,
+  ...cs.map((c) => `- ${c.id} · ${c.situation} → ${c.choice} (范围 ${c.scope || "全部"} · 证据 ${c.evidence.length} 条)`),
+  "回「采纳 C1 C3」/「改 C2 为 …」/「驳回 C4」即可; 也可以直接编辑 profile.md。",
+].join("\n");
+
+// ── 历史对子: need → 人的答复 (蒸馏原料) ─────────────────────────────
+
+export interface Pair { key: string; room: string; at: number; need: string; reply: string; replyId: string; affirm: boolean }
+export const pairsOf = (duties: readonly DutyView[]): Pair[] =>
+  duties
+    .filter((d): d is DutyView & { closed: Closure } => !!d.closed?.byHuman)
+    .map((d) => ({ key: d.key, room: d.room, at: d.at, need: d.text, reply: d.closed.text, replyId: d.closed.id, affirm: isAffirm(d.closed.text) }))
+    .sort((a, b) => b.at - a.at);
