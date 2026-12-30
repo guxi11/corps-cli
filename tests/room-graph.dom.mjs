@@ -2719,12 +2719,25 @@ try {
     assert.equal(baseBg(combo.tags[0].bg), baseBg(gRows[0].bg), "标题 room1 与消息高亮同色相 (强度 .08 vs .05): " + JSON.stringify([combo.tags[0].bg, gRows[0].bg]));
     assert.equal(baseBg(combo.tags[1].bg), baseBg(dmRows[0].bg), "标题 room2 与消息高亮同色相 (强度 .08 vs .05): " + JSON.stringify([combo.tags[1].bg, dmRows[0].bg]));
     assert.ok(/room-ttl-hl/.test(combo.tags[0].cls) && /room-ttl-hl/.test(combo.tags[1].cls), "标题 room 带底色 class: " + JSON.stringify(combo.tags));
+    const titleLh = await pg.evaluate(() => {
+      const q = (sel) => document.querySelector(sel);
+      const cs = (sel) => getComputedStyle(q(sel));
+      const ttl = q(".chathead .rv-ttl");
+      return {
+        head: cs(".chathead").lineHeight, ttl: cs(".chathead .rv-ttl").lineHeight,
+        mem: cs(".chathead .rv-ttl-mem").lineHeight, sep: cs(".chathead .rv-ttl-sep").lineHeight,
+        sum: cs(".chathead .rv-ttl-sum.room-ttl-hl").lineHeight,
+        ttlH: ttl.getBoundingClientRect().height, ttlClient: ttl.clientHeight, ttlScroll: ttl.scrollHeight,
+      };
+    });
+    assert.deepEqual([titleLh.head, titleLh.ttl, titleLh.mem, titleLh.sep, titleLh.sum], ["28px", "28px", "28px", "28px", "28px"], "标题行/成员/room span 行高 = 28px: " + JSON.stringify(titleLh));
+    assert.ok(titleLh.ttlScroll <= titleLh.ttlClient + 1 && titleLh.ttlH <= 57, "标题增大行高后不被裁切: " + JSON.stringify(titleLh));
     assert.equal(combo.tags[0].rgb, gRows[0].rgb, "标题与消息高亮取同一固定色表 RGB: " + JSON.stringify([combo.tags[0], gRows[0]]));
     assert.equal(combo.tags[1].rgb, dmRows[0].rgb, "第二个 room 同表取色: " + JSON.stringify([combo.tags[1], dmRows[0]]));
     const badW = combo.rows.filter((r) => Math.abs(r.x - combo.thread.x) > 0.5 || Math.abs(r.w - combo.thread.w) > 0.5);
     assert.equal(badW.length, 0, "高亮块贴满 chat detail (thread) 宽度、左右不留空: " + JSON.stringify([combo.thread, badW.slice(0, 2)]));
     assert.ok(combo.rows.every((r) => r.radius === "0px"), "高亮块方角 (border-radius 0): " + JSON.stringify([...new Set(combo.rows.map((r) => r.radius))]));
-    assert.ok(combo.rows.every((r) => /0\.05\)$/.test(r.bg)) && combo.tags.every((t) => /0\.08\)$/.test(t.bg)), "消息高亮 alpha .05 / 标题 room 底色保持 .08: " + JSON.stringify([combo.rows[0] && combo.rows[0].bg, combo.tags[0] && combo.tags[0].bg]));
+    assert.ok(combo.rows.every((r) => /0\.05\)$/.test(r.bg)) && combo.tags.every((t) => /0\.14\)$/.test(t.bg)), "消息高亮 alpha .05 / 标题 room 底色 .14: " + JSON.stringify([combo.rows[0] && combo.rows[0].bg, combo.tags[0] && combo.tags[0].bg]));
     const titleHover = await (async () => {
       const tag = await pg.$(".rv-ttl .rv-ttl-sum.room-ttl-hl");
       await tag.hover();
@@ -2732,7 +2745,7 @@ try {
       return tag.evaluate((e) => getComputedStyle(e).backgroundColor);
     })();
     const hoverA = parseFloat((titleHover.match(/([\d.]+)\)$/) || [])[1] || "0");
-    assert.ok(hoverA > 0.16 && hoverA < 0.18, "标题 room hover 底色保持 ~.17: " + titleHover);
+    assert.ok(hoverA > 0.24 && hoverA < 0.28, "标题 room hover 底色加深 ~.26: " + titleHover);
     await pg.mouse.move(1, 1);
     const bubStyle = await pg.evaluate(() => {
       const parseA = (cs) => { const m = cs.match(/rgba\([^)]*,\s*([\d.]+)\)/) || cs.match(/\/\s*([\d.]+)\)/); return { cs, a: m ? parseFloat(m[1]) : 1 }; };

@@ -1850,7 +1850,7 @@ button.du-pill { cursor: pointer }
 /* 选中某 room: 不是加深底色, 而是只展示该 room 的消息块 (其余直接子块隐藏) */
 .thread-in > .hl-filter-off { display: none }
 /* 组合视图标题里的每个 room: 底色 = 它在消息高亮里的同一个颜色 (同一个 --hl-rgb + --hl-bg); 方角风格与消息块一致 */
-.chathead .rv-ttl-sum.room-ttl-hl { --hl-bg: rgba(var(--hl-rgb, 255, 196, 0), .08); --hl-hover: rgba(var(--hl-rgb, 255, 196, 0), .17); background: var(--hl-bg); border-radius: 0; padding: 0 4px }
+.chathead .rv-ttl-sum.room-ttl-hl { --hl-bg: rgba(var(--hl-rgb, 255, 196, 0), .14); --hl-hover: rgba(var(--hl-rgb, 255, 196, 0), .26); background: var(--hl-bg); border-radius: 0; padding: 0 4px }
 .chathead .rv-ttl-sum.room-ttl-hl.room-ttl-dim { opacity: .5 }
 .chathead .rv-ttl-sum.room-ttl-hl.room-ttl-sel { opacity: 1 }
 .chathead .rv-ttl-sum.room-ttl-hl:hover, .chathead .rv-ttl-sum.room-ttl-hl:focus-visible { background: var(--hl-hover); border-radius: 0; color: var(--ink); text-decoration: underline dashed var(--accent); text-underline-offset: 3px; outline: none }
@@ -1872,3 +1872,8 @@ button.du-pill { cursor: pointer }
 .rv-tproc.room-hl .rv-inproc, .rv-tproc.room-hl .rv-inproc .px-tx,
 .rv-sys.room-hl > span, .rv-sys.room-hl > time { cursor: text }
 .room-hl a[href], .room-hl button, .room-hl [role="button"] { cursor: pointer }
+
+/* 标题行呼吸空间: chathead / rv-ttl 及标题里的成员与 room span 行高 22→28 (不裁切, 仍受 2 行 clamp) */
+.chathead { line-height: 28px }
+.chathead .rv-ttl { line-height: 28px }
+.chathead .rv-ttl-mem, .chathead .rv-ttl-sep, .chathead .rv-ttl-sum.room-ttl-hl { line-height: 28px }
