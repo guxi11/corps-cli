@@ -722,6 +722,15 @@ export const createRoomHub = (p: HubPorts) => {
   const scanOwed = (uid: string, t: TurnWake | undefined, delivered = false): Owed[] => {
     const who: Who = { kind: "wizard", id: uid };
     const owed: Owed[] = [];
+    // 跨 room 的未关子件索引: 只在确有候选时才建一次。
+    let kids: ReturnType<typeof buildOpenChildren> | undefined;
+    const hasOpenChild = (msg: string): boolean => {
+      kids ??= buildOpenChildren(
+        p.store.ids().flatMap((r) => { try { const s = state(r); return s ? [s] : []; } catch { return []; } }),
+        (u) => !!p.wizardOf(u),
+      );
+      return kids(msg).length > 0;
+    };
     for (const room of p.store.ids()) {
       let s: RoomState | undefined;
       try { s = state(room); } catch { continue; }
@@ -741,6 +750,8 @@ export const createRoomHub = (p: HubPorts) => {
         if (delivered && (!waker || waker.seq > me.seen)) continue;
         // progress / need 交代过: duty 照常开着等 done, 但这一轮的账算清了 —— 不提醒、不告状。
         if (dutyAnswered(s, d, who)) { reminded.delete(d.key); continue; }
+        // 它派出去的活还挂着 (for 挂在这条账上的子件未关): 球在子件 / 执行者那边, 这一轮不算欠交代 —— 不提醒、不告状。
+        if (hasOpenChild(d.msg)) { reminded.delete(d.key); continue; }
         owed.push({ room, key: d.key, msg: d.msg, asker: d.asker });
       }
     }
