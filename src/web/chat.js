@@ -3537,13 +3537,20 @@
     var k = who && who.kind;
     return k === 'system' || (k === 'daemon' && (!who.id || !!SYSTEM_IDS[who.id]));
   };
+  // 头像里只放一个字形 (emoji / 首字): label 万一是个名字 (「alice」) 就会在 24px 的方块里折成两行。用 Intl.Segmenter 取第一个 grapheme (ZWJ emoji 不被劈开), 没有就退到 Array.from。
+  var glyphOf = function (label) {
+    var t = String(label || '').trim();
+    if (!t) return '';
+    try { if (window.Intl && Intl.Segmenter) { var it = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(t)[Symbol.iterator]().next(); if (it && it.value) return it.value.segment; } } catch (e) { /* 退回 */ }
+    return Array.from(t)[0] || '';
+  };
   var avatarHTML = function (who, name, nid, cls) {
     var k = who && who.kind, node = nid ? ' data-node="' + esc(nid) + '"' : '';
     if (k === 'human') {
       var ch = Array.from(String(name || '?').replace(/^[.@]/, ''))[0] || '?';
       return '<span class="av-x av-h h' + hueOf(name) + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true">' + esc(ch.toUpperCase()) + '</span>';
     }
-    if (k === 'wizard') return '<span class="av-x av-w' + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true">' + esc(nodeOf(nid).label || WZ.tierEmoji()) + '</span>';
+    if (k === 'wizard') return '<span class="av-x av-w' + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true">' + esc(glyphOf(nodeOf(nid).label) || WZ.tierEmoji()) + '</span>';
     if (isCorpsWho(who)) return '<span class="av-x av-c' + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true"></span>';
     return '<span class="av-x av-s' + (cls ? ' ' + cls : '') + '" aria-hidden="true">' + GEAR_SVG + '</span>';
   };
@@ -3740,7 +3747,7 @@
       '<div class="rv-avc">' + (cont ? '' : avatarHTML(m.author, m.authorName, author)) + '</div>' +
       '<div class="rv-body">' + (cont ? tools : head) +
       // 过程发生在这句话之前: 活动条 / 过程框排在头与气泡之间, 与一轮里「先过程、后回复」的时间顺序一致。
-      (cont && !noDg ? dgLine(m) : '') + bub + originHTML(m, prevSrc) + verdict + fwdHTML(m) + '</div></article>';
+      (cont && !noDg ? dgLine(m) : '') + bub + needActHTML(m) + originHTML(m, prevSrc) + verdict + fwdHTML(m) + '</div></article>';
   };
   // 成员进出 = 居中的小号灰色系统通知 (服务端已把同类连续变动折成一条, 文案也是它写好的)。
   var noteHTML = function (n) {
@@ -6935,10 +6942,18 @@
   var webTalkBtn = function (name, cls) {
     return WEB.state === 'authed' && name ? '<button type="button" class="' + cls + '" data-web="open" data-to="' + esc(name) + '" title="与 ' + esc(name) + ' 对话 (在 web 里开一个 1:1 room)">对话</button>' : '';
   };
-  var webReplyBtn = function (m) {
+  // cls / label 缺省 = 头行工具条里那枚小「↩ 回复」; need 行底部的整宽主按钮 (needActHTML) 传自己的。
+  var webReplyBtn = function (m, cls, label) {
     if (WEB.state !== 'authed' || !webCan(m.room || D.roomId) || D.mode !== 'room') return '';
     var snip = clipText(String(m.text || '').replace(/\s+/g, ' ').trim(), QUOTE_MAX);   // 与消息顶部引用 chip 同一个上限
-    return '<button type="button" class="rv-rep" data-web="reply" data-id="' + esc(m.id) + '" data-who="' + esc(m.authorName || '') + '" data-snip="' + esc(snip) + '" title="回复这一条">↩ 回复</button>';
+    return '<button type="button" class="' + (cls || 'rv-rep') + '" data-web="reply" data-id="' + esc(m.id) + '" data-who="' + esc(m.authorName || '') + '" data-snip="' + esc(snip) + '" title="回复这一条">' + (label || '↩ 回复') + '</button>';
+  };
+  // 成员向我 need 的那一条 (琥珀、账还开着): 气泡正下方一枚整宽「回复」主按钮, 点了 = 同一条 reply 路径 (带引用进输入框并聚焦)。
+  // 只在窄屏 / 触屏显示 (CSS), 宽屏仍是头行 hover 工具条里的小「↩ 回复」。选项 (是 / 否) 不另造快捷发送: 前端只有「回复一条 + 打字」这一种写入能力。
+  var needActHTML = function (m) {
+    if (needSt(m) !== 'need') return '';
+    var b = webReplyBtn(m, 'rv-rep rv-rep-go', '↩ 回复 ' + esc(m.authorName || ''));
+    return b ? '<div class="rv-need-act">' + b + '</div>' : '';
   };
   var webInit = function () {
     try { webInitNow(); } catch (e) { if (window.console) console.error('chat: web init', e); }   // web 模块起不来也不能挡住启动
