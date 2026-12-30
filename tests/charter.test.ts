@@ -261,4 +261,37 @@ assert.ok(renderLeadPlaybook().join("\n").includes("派活前先做成本估算"
   assert.ok(all.roster!.includes("领主 corps"), "名册行写「领主 X」");
 }
 
+// 稳定度排序: 纯常量协议章在前 → 角色章 → 工具面 (档位行最末) → 我是谁 → 共享慢变记忆 → 专属快照
+// (为跨成员 / 跨会话命中同一段前缀缓存; 每轮变的 roster / pending 在消息尾巴, 不进宪章)。
+{
+  const one = renderCharter({
+    ...base, workspaceMemory: "ws", chatMemory: "chat", notice: "公告", memory: ["m"], bulletins: ["- 公告"],
+    siblings: [{ name: "peer", address: "peer", description: "p" }],
+  });
+  const order = [
+    "## 话是怎么到你这儿的",
+    "## room 是唯一的沟通对象",
+    "## 怎么说话",
+    "## 自我管理",
+    "## 我是执行者 (普通成员)",
+    "## 我能做什么",
+    "## 我是谁",
+    "## 本工作区记忆",
+    "## 本群记忆",
+    "## 本领主公告",
+    "## 本群公告",
+    "## 我的记忆",
+    "## 出生时同群的成员",
+  ];
+  const pos = order.map((h) => one.indexOf(h));
+  pos.forEach((p, i) => assert.notEqual(p, -1, `missing chapter ${order[i]}`));
+  for (let i = 1; i < pos.length; i++) {
+    assert.ok(pos[i]! > pos[i - 1]!, `宪章顺序: ${order[i - 1]} 应在 ${order[i]} 之前`);
+  }
+  const tools = chapter(one, "## 我能做什么");
+  assert.ok(tools.trimEnd().endsWith("- 按难度给 `tier`"), "tierLine 放工具面最末一行");
+  const leadOne = renderCharter({ ...base, lead: true });
+  assert.ok(leadOne.indexOf("## 怎么干活: 编排") < leadOne.indexOf("## 我是这件活的 lead"), "编排常量体在角色章之前");
+}
+
 console.log("Charter structure and conditional guidance passed");

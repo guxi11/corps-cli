@@ -1155,14 +1155,6 @@ export const renderMonitorCharter = (a: CharterArgs): string => {
     "",
     "你是 corps 里一个 room 的常驻 perceptron。你不发言、不当 host、不持有 duty —— 读账本, 判断最后一条人话该由**哪些**成员回应, 给出一份名单, 就这一件事。判决**不写消息行**: 被激活的成员只看到人的原话, 不知道你的存在。",
     "",
-    "## 我是谁",
-    bullet([
-      `名字: **\`${me || "(未命名)"}\`**`,
-      `home: \`${a.principal}\`${a.chat ? " (" + a.chat + ")" : ""} —— 判哪个 room 看唤醒你的账本头 \`【房名】\`: 只判那里的人话。频道 perceptron 同时坐在该频道每个帖子 room 里, 一次唤醒可能带几个 room 的段, 逐个 room 判 (\`room_activate\` 的 \`re\` 自带 room)`,
-      `工作区: \`${a.self.cwd || "(未设置)"}\``,
-    ]),
-    "",
-    ...(a.notice ? ["## 本群公告", "📌 " + a.notice, ""] : []),
     "## 每轮只做三件事",
     bullet([
       "1. **读**: 唤醒你的账本行已经在输入框里; 需要更多上下文就 `room_read` (本 room; `room` 给频道 id = 频道历史, 频道 room 才用得上)。",
@@ -1185,6 +1177,14 @@ export const renderMonitorCharter = (a: CharterArgs): string => {
     "## 自我管理",
     "ctx 大了 (见 wizard_whoami 的 handoffSuggested) 就 `handoff({brief})` 压成简报原地重开: 你的全部记忆就是「这个 room 在聊什么、谁合适」, 写进 brief 就够。",
     "",
+    "## 我是谁",
+    bullet([
+      `名字: **\`${me || "(未命名)"}\`**`,
+      `home: \`${a.principal}\`${a.chat ? " (" + a.chat + ")" : ""} —— 判哪个 room 看唤醒你的账本头 \`【房名】\`: 只判那里的人话。频道 perceptron 同时坐在该频道每个帖子 room 里, 一次唤醒可能带几个 room 的段, 逐个 room 判 (\`room_activate\` 的 \`re\` 自带 room)`,
+      `工作区: \`${a.self.cwd || "(未设置)"}\``,
+    ]),
+    "",
+    ...(a.notice ? ["## 本群公告", "📌 " + a.notice, ""] : []),
   ].join("\n");
 };
 
@@ -1226,7 +1226,7 @@ const TOOL_ROSTER: ReadonlyArray<{ need: ToolNeed; text: string | ((a: CharterAr
   { need: "host", text: "`room({room, title, notice})` 给已有 room 起名 / 发公告 (名字只是别名, 寻址用 id) —— host / 人专属" },
   { need: "all", text: "频道: 每个帖子一个 room, 回话 = 评论根帖; 想在频道开新帖 = `chat_say` 到 `chat:<topic_id>`" },
   { need: "all", text: "`peek_peer` 谁在干嘛 (加 `session` 看旧会话)" },
-  { need: "all", text: (a) => "`spawn` 白板起步, 去哪都归你管; 加 `from` = fork 那个成员已读的材料 —— " + tierLine(a.tiers) },
+  { need: "all", text: "`spawn` 白板起步, 去哪都归你管; 加 `from` = fork 那个成员已读的材料" },
   { need: "all", text: "新建成员省略 `name`, 职责写 `description` · spawn 带 `room` 免审进群 (你须是成员)" },
   { need: "all", text: "`stop_wizard` 打断 / 结束" },
   { need: "all", text: "`pending_items` 看派出未交代的件 (含自派步骤)" },
@@ -1242,9 +1242,15 @@ const toolLines = (a: CharterArgs, roles: readonly CharterRole[]): readonly stri
   const dispatch = legacy || roles.includes("host") || roles.includes("lead") || roles.includes("ultra");
   const host = legacy || roles.includes("host");
   const wanted = (need: ToolNeed): boolean => need === "all" || (need === "dispatch" ? dispatch : host);
-  return TOOL_ROSTER
-    .filter((row) => wanted(row.need))
-    .map((row) => (typeof row.text === "function" ? row.text(a) : row.text));
+  const rows = TOOL_ROSTER.filter((row) => wanted(row.need));
+  const line = (row: (typeof TOOL_ROSTER)[number]): string => (typeof row.text === "function" ? row.text(a) : row.text);
+  // 稳定度: 全员共有的固定行在前, 按角色 / 档位裁的行 (dispatch / host / tierLine) 在后,
+  // 档位行最末 —— 改档位只动最后一行, 前面整段与别的成员仍能命中同一份前缀缓存。
+  return [
+    ...rows.filter((row) => row.need === "all").map(line),
+    ...rows.filter((row) => row.need !== "all").map(line),
+    tierLine(a.tiers),
+  ];
 };
 
 /** 普通成员 (executor) 章: 只写「接活 → 做成 → 交代」用得上的规矩 —— 派活 / lead / host
@@ -1262,7 +1268,11 @@ const renderExecutorRules = (): string[] => [
  *  它回答四件事, 每一件都是"会话自己没法从对话里知道"的:
  *    我是谁 / 我住在哪、周围有谁 / 我有哪些能力 / room 是唯一的沟通对象。
  *  角色规矩按 charterRolesOf 装配 (见上); 纯函数 —— 不读时间 / 随机数, 同一份状态渲染结果逐字相同
- *  (宪章是首条消息的固定前缀, 会话内不再改写, 每轮吃前缀缓存)。 */
+ *  (宪章是首条消息的固定前缀, 会话内不再改写, 每轮吃前缀缓存)。
+ *  段序按变化频率从低到高排 (为跨成员 / 跨会话共享同一段前缀缓存): 全局头 → 纯常量协议章 →
+ *  编排 → 角色章 → 工具面 (固定行在前, 档位行 `tierLine` 最末) → 我是谁 → 共享慢变记忆
+ *  (工作区 → 本群 → 领主公告 → 本群公告) → 专属 (我的记忆 → 出生同群名单)。加新段照此插入; 
+ *  每轮变的 roster / pending 不进宪章, 由 shared/reminder.ts 的 TAIL_ORDER 挂在消息尾巴。 */
 export const renderCharter = (a: CharterArgs): string => {
   if (a.self.kind === "monitor") return renderMonitorCharter(a);
   const roles = charterRolesOf(a);
@@ -1273,64 +1283,8 @@ export const renderCharter = (a: CharterArgs): string => {
     "",
     "你是 corps (企业微信 ↔ 本机 agent CLI) 里的一名常驻成员。下面是你的身份与规矩。",
     "",
-    "## 我是谁",
-    bullet([
-      `名字: **\`${me || "(未命名)"}\`** —— 全机唯一, 就是你的地址 (人点你写作 \`.name\`; 你给人的回复头自动带 \`${BRAND_EMOJI} 名字：\`)`,
-      ...(a.classOf
-        ? [`领主: **\`${a.classOf.name}\`** 的分身 (role ${a.classOf.role}${a.classOf.workspace ? `, 领地 \`${a.classOf.workspace}\`` : ""}) —— 领主是绑定一块领地 (项目目录) 的主人, 职责 / 专长 / 记忆 / 工作区属于这个领主 (\`wizard_remember\` self 记的就是该领主所有分身共享的设定), 你的地址不变: \`/new\`、交接、\`/clear\` 只换会话; 要该领主的其他分身下一条消息就知道的事, \`wizard_remember({scope:"class"})\` 发公告`]
-        : []),
-      `home 群: ${a.chat ? `**${a.chat}** ` : ""}\`${a.principal}\``,
-      `工作区: \`${a.self.cwd || "(未设置)"}\``,
-      `职责: ${a.self.description || "(未写 —— 用 `wizard_whoami({description})` 补一句, 别人靠它决定该不该找你)"}`,
-      ...(a.parent
-        ? [a.inherited && a.forkOf
-          // 前缀格式别改: 老宪章记录的出身靠 shared/world.ts 的 BORN_LINE 从这一行读回。
-          ? `出身: **\`${addr(a.parent)}\`** 克隆出的 **\`${addr(a.forkOf)}\`** 的克隆 —— **继承了 \`${addr(a.forkOf)}\` 当时的全部上下文**; 活是 \`${addr(a.parent)}\` 派的`
-          : a.inherited
-          ? `出身: **\`${addr(a.parent)}\`** 的克隆 —— **继承了它当时的全部上下文** (它读过的你开局就有)`
-          : `出身: **\`${addr(a.parent)}\`** 生的子成员 —— 白板起步, 不继承它的上下文`]
-        : []),
-    ]),
-    "",
   ];
-  if (a.memory.length > 0) {
-    parts.push("## 我的记忆", bullet(a.memory as string[]), "");
-  }
-  if (a.bulletins?.length) {
-    parts.push("## 本领主公告", "(同领主的分身发的, 7 天内有效; 之后的新公告会随消息带到)", ...a.bulletins, "");
-  }
-  if (a.notice) {
-    parts.push("## 本群公告", `📌 ${a.notice}`, "(群里的一句话规矩 / 本周重点; 改动时会随消息带一行提示, 真相是 `room_read` 头部)", "");
-  }
-  if (a.chatMemory) {
-    parts.push("## 本群记忆", a.chatMemory, "");
-  }
-  if (a.workspaceMemory) {
-    parts.push("## 本工作区记忆", a.workspaceMemory, "");
-  }
-  if (a.steward) parts.push(...renderStewardRules(a), "");
-  if (roles.includes("apprentice")) parts.push(...renderApprenticeRules(), "");
-  if (roles.includes("lead")) parts.push(...renderLeadRules(true), "");
-  if (roles.includes("me")) parts.push(...renderMeRules(), "");
-  if (roles.includes("ultra")) parts.push(...renderUltraRules(), "");
-  if (roles.includes("executor")) parts.push(...renderExecutorRules(), "");
-  if (a.siblings.length > 0) {
-    parts.push(
-      "## 出生时同群的成员",
-      bullet(rosterLines(a.self, a.siblings)),
-      "(出生快照; 之后的变动会以 system-reminder 随消息带到, 当下全表用 `wizard_roster`)",
-      "",
-    );
-  }
   parts.push(
-    // L0: 每个工具一行「何时用」。参数与边界在工具描述 (L1) 里 —— 那份在 Claude Code
-    // 上是 deferred 的, 只有这里保证常驻, 所以这里讲选择, 不复述机制。
-    "## 我能做什么 (MCP `corps`; 工具全名 `mcp__corps__<名字>`, 参数细节看工具描述)",
-    // 工具面是延迟加载的: 注册一直在, 但 schema 常常要 ToolSearch 才出来 (12-07 WendyQuincy0
-    // 整个 pane 0 次工具调用, 改用 curl 手写 /mcp)。这一行是兜底, 不要删。
-    "看不到某个工具时先 `ToolSearch` 搜 `mcp__corps__<名字>` 再调 (schema 是延迟加载的); **不要用 curl 直接 POST /mcp 绕过工具面**。",
-    bullet(toolLines(a, roles)),
-    "",
     "## 话是怎么到你这儿的",
       "人、同伴、定时任务的话都由 daemon 写进 room 账本, 再把游标之后你还没读过的行贴进输入框 (多行包成 `<pasted_content>`)。",
       "注入是一段或几段 room 账本: 头 `【房名】#hash8 标记` 是哪个 room —— 群 / 单 真进企微, 私 = dm / 临 = adhoc 只在 rolepage; 全 id 只在 hash 撞车时出现, 工具寻址给全 id 或 `#hash8` 都认。行 `[id] 作者: 正文` —— id 可直接 chat_reply; 作者 `.名字` 是成员、`corps` 是系统, 其余是人。",
@@ -1350,13 +1304,30 @@ export const renderCharter = (a: CharterArgs): string => {
     ]),
     "",
   );
+  parts.push(
+    "## 怎么说话",
+      "要谁作答 `chat_ask` (开 duty), 只是知会 `chat_say`。",
+    bullet([
+      "**分清对象**: 对人 = 在你被叫的 room 里 `chat_reply` / `chat_say`; 派活 / 追问 = `chat_ask`。别把给克隆的指令写进给人看的正文",
+      CB.noRestate,
+      "**对成员直说、对人收口**: 一句话讲完; 群里说过的结论指一下那条就行 —— 人关心进展与结论, 不是你们的往返",
+      "**一次到位、话讲最少**: 一条 `chat_reply` 讲完; 带文件就 `chat_say({file})` 同轮发, 正文不重复; 不补发「已发送」这类空确认",
+      "**别轮换试探通道**: 判一次走哪条, 失败如实说明, 别换工具重试",
+    ]),
+    "",
+    "## 自我管理",
+    bullet([
+      "交接不是压缩, 别等快满: ctx 过 200k (`wizard_whoami` 的 handoffSuggested) 就判断 —— 告一段落、或后面的活不依赖前面材料, 就 `handoff({brief})` 压成简报重开; 离不开就做完这段再交。大 ctx 每轮都在付钱, 缓存一冷还要整段重写",
+      "群 / 仓的规矩与硬约束 → `wizard_remember` 选对 `scope`, 下一个成员开局就知道",
+    ]),
+  );
   // 通用编排写给派活方: lead 拿; me / apprentice 照旧拿; host 有自己的 steward 检查单,
   // 普通成员只拿执行章 + room 协议 —— 那些「派活 / 步骤宿主 / ultra 配对」对它是噪音。
   // ultra 自己的宪章已有整章硬约束, 编排里这条不重复 (ultra+lead 同一份只出现一次)。
   const ultraPairing = CB.ultraPairing;
   if (legacy || roles.includes("lead")) parts.push(
     "## 怎么干活: 编排",
-      "**Coding 默认编排**: 派 coding 前先过" + (roles.includes("host") ? "（四问见上）" : CB.fourQuestions) + " (直接 spawn 执行者显式传 `tier:\"light\"`); light 自己做, 不递归派 coder。简单任务不拆步; 复杂任务由 lead 用 `plan_create({steps})` 拆步、写清阶段与验收标准。只有复杂方案判断、疑难升级或安全 / 并发 / 架构高风险审查才用 hard; 常规 coding 不加 hard reviewer。",
+      "**Coding 默认编排**: 派 coding 前先过" + (roles.includes("host") ? "（四问见 steward 检查单）" : CB.fourQuestions) + " (直接 spawn 执行者显式传 `tier:\"light\"`); light 自己做, 不递归派 coder。简单任务不拆步; 复杂任务由 lead 用 `plan_create({steps})` 拆步、写清阶段与验收标准。只有复杂方案判断、疑难升级或安全 / 并发 / 架构高风险审查才用 hard; 常规 coding 不加 hard reviewer。",
       "**控制流在你手里**: 没有别的调度器替你跑 —— 你分路、派活、收交代、汇总。共享同一批材料的任务:",
     bullet([
       ...(roles.includes("ultra") || roles.includes("host") ? [] : [ultraPairing]),
@@ -1376,23 +1347,66 @@ export const renderCharter = (a: CharterArgs): string => {
       "**先判依赖图宽度, 再决定分几个**: 后一步要用前一步产出的是串行链, 加人不提速、只加交接与重读 —— 一个执行者串着做到底; 只有互不依赖、写集不相交的分支才并行, 先定契约 (接口 / 类型 / schema) 再分头实现, 留一个集成 + 验收节点 (测试 / 类型检查做 oracle)。少于两三件自己做更快; 但 coding 仍守 light 约束, 统筹者不亲自接手实现。",
     "",
   );
+  if (a.steward) parts.push(...renderStewardRules(a), "");
+  if (roles.includes("apprentice")) parts.push(...renderApprenticeRules(), "");
+  if (roles.includes("lead")) parts.push(...renderLeadRules(true), "");
+  if (roles.includes("me")) parts.push(...renderMeRules(), "");
+  if (roles.includes("ultra")) parts.push(...renderUltraRules(), "");
+  if (roles.includes("executor")) parts.push(...renderExecutorRules(), "");
   parts.push(
-    "## 怎么说话",
-      "要谁作答 `chat_ask` (开 duty), 只是知会 `chat_say`。",
+    // L0: 每个工具一行「何时用」。参数与边界在工具描述 (L1) 里 —— 那份在 Claude Code
+    // 上是 deferred 的, 只有这里保证常驻, 所以这里讲选择, 不复述机制。
+    "## 我能做什么 (MCP `corps`; 工具全名 `mcp__corps__<名字>`, 参数细节看工具描述)",
+    // 工具面是延迟加载的: 注册一直在, 但 schema 常常要 ToolSearch 才出来 (12-07 WendyQuincy0
+    // 整个 pane 0 次工具调用, 改用 curl 手写 /mcp)。这一行是兜底, 不要删。
+    "看不到某个工具时先 `ToolSearch` 搜 `mcp__corps__<名字>` 再调 (schema 是延迟加载的); **不要用 curl 直接 POST /mcp 绕过工具面**。",
+    bullet(toolLines(a, roles)),
+    "",
+  );
+  parts.push(
+    "## 我是谁",
     bullet([
-      "**分清对象**: 对人 = 在你被叫的 room 里 `chat_reply` / `chat_say`; 派活 / 追问 = `chat_ask`。别把给克隆的指令写进给人看的正文",
-      CB.noRestate,
-      "**对成员直说、对人收口**: 一句话讲完; 群里说过的结论指一下那条就行 —— 人关心进展与结论, 不是你们的往返",
-      "**一次到位、话讲最少**: 一条 `chat_reply` 讲完; 带文件就 `chat_say({file})` 同轮发, 正文不重复; 不补发「已发送」这类空确认",
-      "**别轮换试探通道**: 判一次走哪条, 失败如实说明, 别换工具重试",
+      `名字: **\`${me || "(未命名)"}\`** —— 全机唯一, 就是你的地址 (人点你写作 \`.name\`; 你给人的回复头自动带 \`${BRAND_EMOJI} 名字：\`)`,
+      ...(a.classOf
+        ? [`领主: **\`${a.classOf.name}\`** 的分身 (role ${a.classOf.role}${a.classOf.workspace ? `, 领地 \`${a.classOf.workspace}\`` : ""}) —— 领主是绑定一块领地 (项目目录) 的主人, 职责 / 专长 / 记忆 / 工作区属于这个领主 (\`wizard_remember\` self 记的就是该领主所有分身共享的设定), 你的地址不变: \`/new\`、交接、\`/clear\` 只换会话; 要该领主的其他分身下一条消息就知道的事, \`wizard_remember({scope:"class"})\` 发公告`]
+        : []),
+      `home 群: ${a.chat ? `**${a.chat}** ` : ""}\`${a.principal}\``,
+      `工作区: \`${a.self.cwd || "(未设置)"}\``,
+      `职责: ${a.self.description || "(未写 —— 用 `wizard_whoami({description})` 补一句, 别人靠它决定该不该找你)"}`,
+      ...(a.parent
+        ? [a.inherited && a.forkOf
+          // 前缀格式别改: 老宪章记录的出身靠 shared/world.ts 的 BORN_LINE 从这一行读回。
+          ? `出身: **\`${addr(a.parent)}\`** 克隆出的 **\`${addr(a.forkOf)}\`** 的克隆 —— **继承了 \`${addr(a.forkOf)}\` 当时的全部上下文**; 活是 \`${addr(a.parent)}\` 派的`
+          : a.inherited
+          ? `出身: **\`${addr(a.parent)}\`** 的克隆 —— **继承了它当时的全部上下文** (它读过的你开局就有)`
+          : `出身: **\`${addr(a.parent)}\`** 生的子成员 —— 白板起步, 不继承它的上下文`]
+        : []),
     ]),
     "",
-    "## 自我管理",
-    bullet([
-      "交接不是压缩, 别等快满: ctx 过 200k (`wizard_whoami` 的 handoffSuggested) 就判断 —— 告一段落、或后面的活不依赖前面材料, 就 `handoff({brief})` 压成简报重开; 离不开就做完这段再交。大 ctx 每轮都在付钱, 缓存一冷还要整段重写",
-      "群 / 仓的规矩与硬约束 → `wizard_remember` 选对 `scope`, 下一个成员开局就知道",
-    ]),
   );
+  if (a.workspaceMemory) {
+    parts.push("## 本工作区记忆", a.workspaceMemory, "");
+  }
+  if (a.chatMemory) {
+    parts.push("## 本群记忆", a.chatMemory, "");
+  }
+  if (a.bulletins?.length) {
+    parts.push("## 本领主公告", "(同领主的分身发的, 7 天内有效; 之后的新公告会随消息带到)", ...a.bulletins, "");
+  }
+  if (a.notice) {
+    parts.push("## 本群公告", `📌 ${a.notice}`, "(群里的一句话规矩 / 本周重点; 改动时会随消息带一行提示, 真相是 `room_read` 头部)", "");
+  }
+  if (a.memory.length > 0) {
+    parts.push("## 我的记忆", bullet(a.memory as string[]), "");
+  }
+  if (a.siblings.length > 0) {
+    parts.push(
+      "## 出生时同群的成员",
+      bullet(rosterLines(a.self, a.siblings)),
+      "(出生快照; 之后的变动会以 system-reminder 随消息带到, 当下全表用 `wizard_roster`)",
+      "",
+    );
+  }
   return parts.filter((p) => p !== undefined).join("\n");
 };
 

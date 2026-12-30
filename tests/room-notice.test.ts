@@ -134,7 +134,7 @@ const names = { nameOf: (w: Who) => w.id, roomLabel: (r: string) => r };
   assert.ok(!renderCharter({ ...args, notice: "" }).includes("本群公告"));
   const c = renderCharter({ ...args, notice: "本周只修 bug" });
   assert.ok(c.includes("## 本群公告") && c.includes("📌 本周只修 bug"));
-  assert.ok(c.indexOf("## 本群公告") < c.indexOf("## 我能做什么"), "公告在能力清单之前");
+  assert.ok(c.indexOf("## 本群公告") > c.indexOf("## 我是谁"), "公告在身份段之后 (慢变记忆区, 见 charter 稳定度排序)");
 }
 
 // /notice 解析
