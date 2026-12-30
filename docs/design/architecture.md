@@ -414,6 +414,14 @@ spawn/clone 的 parent 始终是调用者；跨 cwd/chat 创建、从其他成�
 绑定 room 里没点名、也没 @ 机器人的人话，缺省落给 host。只要这个 room 里已有成员入座，daemon 会为它懒建一个 **perceptron**（频道里每个频道共享一个、入座该频道所有帖子 room；`wrc.channel.monitor`，缺省开，档位 `light`）：它是 room 成员、有连续会话，但**一行消息都不能写**——只读账本、看名册，再用 `room_activate` 给出一份「应回应的成员名单」（落一条 `perceive` op，名单里每个人名下开一条 duty；判空就什么都不落）。被点中的成员看到的只是人的原话加「你要交代」，不知道 perceptron 存在。@ 了机器人的话不经过它，直接给 host；perceptron 挂了就等重试，不回落给 host、也不丢。群聊与频道一致，单聊和 `.me` 不建。早先的「一次性判官」（每条新帖现起一个只回 JSON 的轻量成员）已经退役。
 
 
+**判决兜底（`rooms.monitorFallback.*`，热读，设 0 即关该级）**：perceptron 是单点——它的 pane 工具表里缺 `room_activate`（pane 重生时 MCP 握手早于 daemon 绑定，face 没解析到；CLI 在 pane 生命期里缓存工具表，之后拿不回来）、pane 死了或卡住，人话都只唤醒它、不开 duty、不给 host，于是静默悬空（2026-12-30 飞书两条人话丢了一上午）。daemon 在 room-hub 已有的 30s 踢泵节拍上（不另开定时器）分两路发现、两级处置：
+- **自检（`probe`，不等人话）**：`mcp-http` 记下每个 pane 最近一次收到的 `tools/list` 是哪张面（内存，`servedListOf`）——CLI 手里有什么就是 daemon 当时发了什么。monitor 的 pane 记录里没有 `room_activate` → 立刻**换新**。探测点三处：每 30s 一拍（覆盖 pane 重生后）、每次**唤醒投递前**（`paste` 口 `monitorPreflight`，投递落在新 pane 上）、判决超时判定里。没有记录（daemon 重启过 / 还没 list）= 不知道，不当缺。
+- **超时（`reactMin`，默认 1 分钟）**：账本里最后一条带 `monitor` 标记的人话落账后这么久仍无判决 → 换新；读了却没 pane（死在半路）不等超时直接换新。
+- **换新** = `sleepPane` 回收它的 pane（空闲才动、近期次数有熔断；绑定与会话身份保留）+ 写一条 `sys:monitor-recheck` trigger 叫它重判；泵贴 trigger 时 `--resume` 起新 CLI，重新 `tools/list`。正忙的不打断（记作换过、补投排队）；缺工具又正忙则等闲下来，到 `reactMin + afterMin` 仍忙就不再等。
+- **转 host（`afterMin`，默认 3 分钟）**：换新后仍无判决（或换过新仍缺工具）→ daemon 代写一条 `perceive` 判决（by daemon，`why` 写原因）把这句人话交给本 room 的 host，走 `room-hub.write`；「判过」以账本为准（判决 / assign 账都算），所以不会重复转，monitor 事后再判得 409。「换过新」只记内存：daemon 重启后同一句最多多换一次新。
+- **空判决落账**：`room_activate` 的 `to` 为空（判不回应）现在落一条 `to:[]` 的 `perceive`——不开 duty、不唤醒、rolepage 不展示，只让兜底分得清「判了不回应」和「没判」。
+
+
 #### overdue：久无动静的 duty
 
 「被唤醒就要交代」只管一轮之内；一件活做了几个小时没人吭声，靠 overdue 兜（`rooms.overdue.*`，每次看门狗节拍现读，设 0 即关该级）。账本里一条未关的 ask / task / 人话 duty，处理人是成员，距**最后一次非 daemon 活动**（原行、`re` 它的行都算，daemon 自己的提醒不算）超过 `remindMin`（60 分钟）：daemon 写一行 `trigger` 唤醒处理人，要它交代；到 `groupMin`（120 分钟）再往 room 里记一行不唤醒的系统行，duty 所在 room 没绑定企微时同时报到处理人（找不到就是提问者）的 home 群，让人看得见。空闲满 `zombieMin`（1440）再落一行「疑似僵尸账」（`overdue-zombie@<uid>`，按同间隔重复，不唤醒），不再永久静默。它从不自动 `canceled`；陈旧账（缺省空闲满 24 小时）由 `rooms.staleGc.autoRunMin` 定时兜底收（缺省每 60 分钟，0 = 关），也可手动 `corps rooms gc`。

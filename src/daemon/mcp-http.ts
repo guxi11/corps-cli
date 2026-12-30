@@ -83,6 +83,20 @@ const armDiscovery = (ident: Ident, log: Logger, onMissing?: (ident: Ident) => v
   timer.unref?.();
 };
 
+/** 最近一次发给某个 pane 的 tools/list 是哪张面 (key = pane id): 供 daemon 自检「这个 perceptron 的 CLI 手里有没有 room_activate」。
+ *  CLI 在 pane 生命期里缓存工具表, 所以「daemon 当时发了什么」就是「CLI 手里有什么」。内存态: daemon 重启后空, 查不到 = 不知道 (不是缺)。
+ *  face = 受限会话的白名单; undefined = 发的是默认面 (不含 ROLE_TOOLS)。 */
+export interface ServedList { at: number; face: ReadonlySet<string> | undefined }
+const served = new Map<string, ServedList>();
+const SERVED_CAP = 2000;
+export const recordServedList = (pane: string | undefined, face: ReadonlySet<string> | undefined, at = Date.now()): void => {
+  if (!pane) return;
+  if (served.size >= SERVED_CAP) served.delete(served.keys().next().value as string); // 最老的先出 (Map 保插入序)
+  served.delete(pane);
+  served.set(pane, { at, face });
+};
+export const servedListOf = (pane: string | undefined): ServedList | undefined => (pane ? served.get(pane) : undefined);
+
 /** 调用方的受限工具面 (daemon/tool-face.ts 的白名单); undefined = 普通成员, 列默认面。 */
 type FaceOf = (ident: Ident) => ReadonlySet<string> | undefined;
 
@@ -102,7 +116,9 @@ const handlePost = (log: Logger, tokenOk: (req: IncomingMessage) => boolean, onT
   // tools/call: 旧工具名 (别名) 与旧参数一律收 —— 在跑的 pane 缓存了旧表; tools/list: 按调用方的角色列 (受限会话
   // 只列它的白名单, 其余列默认面), 别名与隐藏参数都不列 (见 createCorpsServer)。
   const listing = rpcs.some((r) => r.method === "tools/list");
-  const server = createCorpsServer(listing ? { face: safeFace(faceOf, ident, log) } : { aliases: true });
+  const face = listing ? safeFace(faceOf, ident, log) : undefined;
+  if (listing) recordServedList(ident.tmuxPane, face);
+  const server = createCorpsServer(listing ? { face } : { aliases: true });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   // 请求结束就收掉这一对: 不关的话每个请求都留一个 transport + 一份注册表。
   res.on("close", () => {

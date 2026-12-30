@@ -105,6 +105,9 @@ import { owesSplitOf, readMem, sampledCandidatesOf, sampleOf } from "./stats-sam
 import { statEventsOfOps } from "../shared/stats-events.js";
 import { pruneLeaveOps, selectRoomPrune } from "./room-prune.js";
 import { createOverdueScan } from "./room-overdue.js";
+import { createMonitorFallback } from "./monitor-fallback.js";
+import { MONITOR_FALLBACK_DEFAULTS, SYS_MONITOR_RECHECK } from "../shared/monitor-fallback.js";
+import { servedListOf } from "./mcp-http.js";
 import { createStaleGc, staleGcAutoDue } from "./room-stale-gc.js";
 import { ballElsewhere, buildClosedDone, buildDescendantActivity, overdueStateOf } from "../shared/room-overdue.js";
 import { judgeDutyCancel, replyDetour } from "./room-duty-cancel.js";
@@ -1892,6 +1895,19 @@ const main = async (): Promise<void> => {
       return sendChatText(out, authorTarget ? headed(ownHead(authorTarget), body, "\n\n") : md);
     };
     const roomLog = log.child({ mod: "room" });
+    let monitorPreflight: ((target: string) => Promise<void>) | undefined;
+    let monitorFallbackScan: (() => Promise<unknown>) | undefined;
+    // 本 room 的 host 槽位 (读时求值): 频道帖子 room 还没有 host 时就地领号新开**本 room** 的分身 (绝不借用别的 room 的 host)。
+    // room_activate 的 `to:host` 与 perceptron 判决兜底共用。
+    const hostOfRoom = (roomId: string): Who | undefined => {
+      const s0 = roomState(roomId);
+      if (s0 && !roomHost(s0)) {
+        const key = channelKeyOf(cfg, roomId);
+        if (key) seatChannelRoom(roomId, key);
+      }
+      const s1 = roomState(roomId);
+      return s1 ? roomHost(s1) : undefined;
+    };
     // 统计事件的只读旁路: hub 的每次落账先交给 statEventsOfOps (停滞类 sys 行 / 叫醒延迟), 落账成功后才记; 任何一步出错都不影响账本写入。
     const hubStore: RoomStore = {
       ...roomStore,
@@ -1936,6 +1952,8 @@ const main = async (): Promise<void> => {
       // dm / adhoc 里人看不见的系统行 (undelivered): 没有 home 群时回落默认聊天, 让人也能看见。
       defaultChat: () => cfg.defaultChat,
       paste: async (target, text, tail) => {
+        // perceptron 的 pane 手里没有 room_activate 就先回收, 这次投递落到 --resume 起的新 pane 上 (monitor-fallback 的唤醒前自检)。
+        if (wizards.get(target)?.kind === "monitor") await monitorPreflight?.(target);
         const r = await m.injectText(target, text, wakeInjectOpts(tail));
         if (r.ok) roomActivityTouch(target); // 注入成功 = 该 wizard 有新事件, 看门狗的 stale 窗口重置
         else roomLog.warn({ target, reason: r.reason, retryable: r.retryable, ...(r.uncertain ? { uncertain: true } : {}) }, "room: 唤醒注入未成功 (injectText 原因)");
@@ -2068,7 +2086,11 @@ const main = async (): Promise<void> => {
       });
     }));
     // 投递失败 / 目标正忙的行没有推游标: 泵自身无定时器, 定期重踢直到贴进去。
-    const roomKickTimer = setInterval(() => void bg.track("room-kick", () => hub.kick()), 30_000);
+    // 同一拍顺带跑 perceptron 判决兜底 (不新开定时器, 超时检测 ≤ 30s 粒度; 实现在下面 monitorFallback)。
+    const roomKickTimer = setInterval(() => {
+      void bg.track("room-kick", () => hub.kick());
+      void bg.track("monitor-fallback", async () => { await monitorFallbackScan?.(); }).catch((e) => roomLog.warn({ err: errText(e) }, "monitor-fallback: 扫描失败"));
+    }, 30_000);
     roomKickTimer.unref?.();
     // 契约 §7 切换约束: 宪章与 MCP schema 都变了, 活会话必须 /new —— 一次性标记文件,
     // boot 存在即把每个绑定标为待 /new。m.chatRoster("") 的 targets 就是全部绑定 (live +
@@ -2919,13 +2941,7 @@ const main = async (): Promise<void> => {
       // 诞生、从未发言, 账本 / 降级的名册里都看不到它的名字 —— perceptron 只能猜别的帖的分身名 (全被拒)
       // 或空判决。频道帖子 room 还没有 host 时就地领号新开**本 room** 的分身 (绝不借用别的 room 的
       // host, 与 room 诞生 / boot 自愈同一条路)。
-      const hostNow = (): Who | undefined => {
-        if (!roomHost(s)) {
-          const key = channelKeyOf(cfg, roomId);
-          if (key) seatChannelRoom(roomId, key);
-        }
-        return roomHost(roomState(roomId) ?? s);
-      };
+      const hostNow = (): Who | undefined => hostOfRoom(roomId);
       const tos: Who[] = [];
       for (const ref of idList(Array.isArray(b.to) ? b.to : b.to ?? [])) {
         const r = activateRefOf(ref, hostNow, (x) => whoRefOf(x) ?? memberRefOf(s, x));
@@ -2943,7 +2959,10 @@ const main = async (): Promise<void> => {
         hub.kick();
         roomLog.info({ room: roomId, re: re[0], to: tos.map((t) => roomNameOf(t)), why }, "perceptron: perceive");
       } else {
-        roomLog.info({ room: roomId, re: re[0] }, "perceptron: perceive (空判决, 不落记录)");
+        // 空判决 = 「判过了, 不回应」: 落一条 to:[] 的 perceive (不开 duty、不唤醒、rolepage 不显示), 让 monitor 判决兜底
+        // 分得清「判了不回应」与「没判」(后者才换新 / 转 host)。
+        hub.write(roomId, [{ op: "perceive", at: Date.now(), room: roomId, duty: re[0]!, to: [], asker: s.byId.get(re[0]!)!.author, by: me }]);
+        roomLog.info({ room: roomId, re: re[0] }, "perceptron: perceive (空判决, 落 to:[] 记「判过」)");
       }
       json(res, 200, { ok: true, room: roomId, msg: re[0], to: tos.map((t) => whoKey(t)) });
     });
@@ -3527,6 +3546,29 @@ const main = async (): Promise<void> => {
     };
     // plan → duty 统一: 旧 plans.jsonl 里没结束的 plan 通知 owner 后改名 .retired (一次性, 幂等)。
     void m.restored.then(() => retirePlanJournal(cfg.wrc.mirror.plansFile, fireTaskTrigger, roomLog));
+    // perceptron 判决兜底 (shared/monitor-fallback.ts 判定, daemon/monitor-fallback.ts 接线): 工具面缺 room_activate / 超时 → 换新, 再无判决 → 转 host。
+    const monitorFallback = createMonitorFallback({
+      log: roomLog,
+      cfg: () => ({ ...MONITOR_FALLBACK_DEFAULTS, ...(cfg.rooms?.monitorFallback ?? {}) }),
+      rooms: () => roomStore.ids().map(roomState).filter((x): x is RoomState => !!x),
+      targetOf: (uid) => roomWizardOf(uid)?.target,
+      paneOf: (target) => watchedPaneOf(m.hasAttach(target), m.sessionInfo(target)?.tmuxPane),
+      served: (pane) => servedListOf(pane),
+      isBusy: (target) => m.isBusy(target),
+      recycle: (target) => m.sleepPane(target),
+      nudge: (room, monitor, text) => hub.append(room, {
+        author: DAEMON, kind: "trigger", origin: "daemon", sys: SYS_MONITOR_RECHECK, to: [monitor], text,
+      }, { budget: Number.MAX_SAFE_INTEGER }).ok,
+      handToHost: (room, row, why) => {
+        const host = hostOfRoom(room);
+        if (!host) { roomLog.warn({ room, msg: row.id }, "monitor-fallback: 本 room 没有 host, 这拍转不了"); return false; }
+        hub.write(room, [{ op: "perceive", at: Date.now(), room, duty: row.id, to: [host], asker: row.author, by: DAEMON, why }]);
+        return true;
+      },
+      kick: () => void hub.kick(),
+    });
+    monitorPreflight = monitorFallback.preflight;
+    monitorFallbackScan = monitorFallback.scan;
     // mirror 轮终 (事件驱动主路): 更新看门狗的活动时钟 + hub.onIdle (F-1 提醒/升级)。
     const roomWatchdog = createRoomWatchdog({
       log: roomLog, now: () => Date.now(),

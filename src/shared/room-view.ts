@@ -607,10 +607,10 @@ export const dutyFacts = (s: RoomState, n: RenderNames, late?: LateOf) => openDu
   };
 });
 
-/** 感知判决 (perceive op fold 出来): 只给 rolepage —— 前端挂在被判人话行上, 成员读侧 (room_read) 不出。 */
+/** 感知判决 (perceive op fold 出来; 空判决 `to:[]` 只记「判过」不展示): 只给 rolepage —— 前端挂在被判人话行上, 成员读侧 (room_read) 不出。 */
 export interface VerdictFact { msg: string; at: number; to: Who[]; toNames: string[]; why?: string }
 export const verdictFacts = (s: RoomState, n: RenderNames): VerdictFact[] =>
-  [...s.verdicts.values()].map((v) => ({ msg: v.msg, at: v.at, to: v.to, toNames: v.to.map((t) => n.nameOf(t)), ...(v.why ? { why: v.why } : {}) }));
+  [...s.verdicts.values()].filter((v) => v.to.length > 0).map((v) => ({ msg: v.msg, at: v.at, to: v.to, toNames: v.to.map((t) => n.nameOf(t)), ...(v.why ? { why: v.why } : {}) }));
 
 /** 每个人 / wizard 在这个 room 里最近一条 msg 的时刻 (key = whoKey); daemon 系统行 (author=system) 也算它自己的。 */
 export const lastSaidAt = (s: RoomState): Map<string, number> =>

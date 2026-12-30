@@ -11,7 +11,7 @@ import { URL } from "node:url";
 process.env.CORPS_MCP_DISCOVERY_MS = "60";
 process.env.CORPS_DAEMON_SOCK = join(mkdtempSync(join(tmpdir(), "wz-nosock-")), "absent.sock");
 
-const { registerMcpHttp } = await import("../src/daemon/mcp-http.js");
+const { registerMcpHttp, servedListOf } = await import("../src/daemon/mcp-http.js");
 const { DAEMON_TOKEN_HEADER } = await import("../src/shared/daemon-token.js");
 
 const TOKEN = "tkn";
@@ -26,7 +26,7 @@ const gaps: Array<{ sessionId?: string; tmuxPane?: string }> = [];
 const routes = new Map<string, (req: any, res: any, url: URL) => unknown>();
 const fakeHttp = { register: (k: string, h: any) => routes.set(k, h) } as any;
 const { json } = await import("../src/daemon/http.js");
-registerMcpHttp(fakeHttp, { tokenOk: (req) => req.headers[DAEMON_TOKEN_HEADER] === TOKEN, log, onToolsListMissing: (ident) => gaps.push(ident) });
+registerMcpHttp(fakeHttp, { tokenOk: (req) => req.headers[DAEMON_TOKEN_HEADER] === TOKEN, log, onToolsListMissing: (ident) => gaps.push(ident), faceOf: (ident) => (ident.tmuxPane === "%907" ? new Set(["room_activate", "room_read"]) : undefined) });
 
 const server: Server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://corps");
@@ -102,6 +102,18 @@ const discoveryWarns = (): number => warns.filter((w) => w.msg.includes("tools/l
   assert.equal(bypass(), before + 1, "无 relay 头的 tools/call 记 warn");
   await rpc(call, { "x-corps-pane": "%905", "x-corps-relay": "1" });
   assert.equal(bypass(), before + 1, "relay 的正常调用不记");
+}
+
+// ⑥ tools/list 记下「发给这个 pane 的是哪张面」(perceptron 自检用): 受限面带白名单, 默认面 = face undefined, 没 list 过 = 没记录
+{
+  assert.equal(servedListOf("%906"), undefined, "没 list 过 = 没记录");
+  await rpc(list, { "x-corps-pane": "%906" });
+  assert.ok(servedListOf("%906") && servedListOf("%906")!.face === undefined, "默认面");
+  await rpc(list, { "x-corps-pane": "%907" });
+  assert.equal(servedListOf("%907")?.face?.has("room_activate"), true, "受限面带它的白名单");
+  await rpc(call, { "x-corps-pane": "%908", "x-corps-relay": "1" });
+  assert.equal(servedListOf("%908"), undefined, "tools/call 不记");
+  assert.equal(servedListOf(undefined), undefined);
 }
 
 server.close();

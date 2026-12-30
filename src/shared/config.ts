@@ -626,6 +626,11 @@ export const ConfigSchema = z.object({
       humanCloseMin: z.number().int().min(0).default(1440).describe("人名下的 duty 到 humanMaxReminds 之后, 再过这么多分钟仍无任何新活动就自动收账 (daemon 写 canceled, 唤醒提问的成员让它改派 / 重问 / 自己做完), 并在原 room 记一行; 这是「问了一个不理的人」那条永远开着的账的出口; 0 = 不自动收"),
       zombieMin: z.number().int().min(0).default(1440).describe("成员名下 duty 空闲超过这么多分钟仍没有任何活动: 除普通 group 外再落一行「疑似僵尸账」(sys overdue-zombie@<uid>, 不唤醒, 按同间隔重复, 不再永久静默), 提示用 room_duty_cancel / corps rooms gc 收掉; 0 = 关"),
     }).default({}).describe("duty 逾期两级提醒 + 僵尸账升级 + 人名下到顶自动收账 (每次看门狗间隔现读)"),
+    monitorFallback: z.object({
+      reactMin: z.number().min(0).default(1).describe("人话交给 perceptron 后多少分钟还没判决: 换新它的 pane (下一次唤醒 --resume 重拿工具表) 并补投一条 trigger 叫它重判; 0 = 关这一级"),
+      afterMin: z.number().min(0).default(3).describe("换新之后再多少分钟仍没判决: daemon 代写一条判决把这句人话交给本 room 的 host; 0 = 关这一级"),
+      probe: z.boolean().default(true).describe("自检: daemon 记着发给 perceptron pane 的 tools/list, 里面没有 room_activate 就立刻换新 (不等 reactMin)"),
+    }).default({}).describe("perceptron 判决兜底 (room-hub 30s 节拍每拍现读): 它判不了决 / 死了 / 卡住时人话不再静默悬空"),
     staleGc: z.object({
       minIdleMin: z.number().int().min(0).default(1440).describe("陈旧 duty 批量清理 (corps rooms gc / POST /rooms/stale-gc) 的空闲阈值: 距最后一次活动超过这么多分钟的账才算候选; 0 = 关整条通路"),
       humanWaitMin: z.number().int().min(0).default(1440).describe("陈旧清理对「人问的账」的下限: 提问者是人时至少要空闲这么多分钟 (与 minIdleMin 取大)"),
