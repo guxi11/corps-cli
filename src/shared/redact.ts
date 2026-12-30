@@ -3,7 +3,11 @@
 import type { DetailRecord, DetailStore, TurnItem } from "./detail-store.js";
 // 住在 shared/ 因为 rolepage 的 /api/tool (shared/chat-http.ts) 也要用, shared/ 不能反向依赖 daemon/。
 const KEY_SRC = "password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|authorization|cookie";
-const KEY_RE = new RegExp("(" + KEY_SRC + ")", "i");
+// 短缩写 pass / pw 只在「独立成段」时算 (DB_PASS · db-pass · pw · MYSQL_PW), 免得 bypass / compass / passthrough / passenger 被误遮。
+const KEY_RE = new RegExp("(" + KEY_SRC + ")|(?:^|[_.-])(?:pass|pw)(?:$|[_.-])", "i");
+// 计数类键 (max_tokens · input_tokens · token_count · token_limit …): 值是用量不是凭据, 不遮。
+const COUNT_KEY_RE = /(?:^|[_.-])(?:max|min|num|n|total|input|output|prompt|completion|cached?|reasoning|context|remaining|used)[_.-]?tokens?$|^tokens?[_.-](?:count|limit|usage|budget|len|length|size|num|total|used|remaining)$/i;
+const isCountKey = (k: string): boolean => COUNT_KEY_RE.test(k.replace(/^-+/, "").replace(/["'\s=:]+$/, ""));
 // 已知前缀的凭据 (整串或夹在文本里都认): JWT · sk- · GitHub (ghp/gho/ghu/ghs/ghr · github_pat_) · Slack xox* · AWS 访问键 AKIA/ASIA。
 const TOKEN_SRC = "eyJ[A-Za-z0-9_-]{10,}(?:\\.[A-Za-z0-9_-]+){0,2}|sk-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}";
 const VALUE_RE = new RegExp("^(?:" + TOKEN_SRC + "|[A-Fa-f0-9]{32,})$");
@@ -18,7 +22,7 @@ const redactWith = (str: (s: string) => string) => {
     if (typeof input === "object") {
       const out: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
-        out[k] = KEY_RE.test(k) && typeof v === "string" ? "***" : go(v);
+        out[k] = KEY_RE.test(k) && !isCountKey(k) && typeof v === "string" ? "***" : go(v);
       }
       return out;
     }
@@ -31,33 +35,45 @@ const redactWith = (str: (s: string) => string) => {
 export const redact: (input: unknown) => unknown = redactWith(redactString);
 
 // 自由文本 (命令行 / env 输出 / 工具结果) 里的凭据: `KEY=value` / `KEY: value` / `Authorization: Bearer x`, 以及夹在文本里的裸 token。
-const ASSIGN_RE = new RegExp("(\\b[\\w.-]*(?:" + KEY_SRC + ")[\\w.-]*[\"']?\\s*[=:]\\s*)(?:(?:Bearer|Basic|Token)\\s+)?(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|]+)", "gi");
+const ASSIGN_RE = new RegExp("(\\b(?:[\\w.-]*(?:" + KEY_SRC + ")[\\w.-]*|(?:[\\w.-]*[_.-])?(?:pass|pw)(?:[_.-][\\w.-]*)?)[\"']?\\s*[=:]\\s*)((?:(?:Bearer|Basic|Token)\\s+)?(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|]+))", "gi");
+// 只有 `tokens: 1200` 这种「复数 + 纯数字」是用量; `access_tokens=abc` 仍遮。
+const maskAssign = (m: string, pre: string, val: string): string =>
+  isCountKey(pre) || (/(?:^|[^\w])tokens["']?\s*[=:]\s*$/i.test(pre) && /^["']?\d+["']?$/.test(val)) ? m : pre + "***";
 const BEARER_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/g;
 const BARE_RE = new RegExp("\\b(?:" + TOKEN_SRC + ")\\b", "g");
 // 命令行形态 (无 `=` 的): 都只遮值, 留下旗标 / 用户名让人看得出是哪条命令。宁可多遮 (`--token-file x` 也会遮 x), 不要漏。
 const PEM_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;   // 整块; 被截断没有 END 就遮到结尾
-const URL_CRED_RE = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]+:)[^\s/'"]*@/gi;                            // scheme://user:pw@host (pw 里允许 @, 取到 host 前最后一个)
-const FLAG_RE = new RegExp("(?<![\\w-])(--?[\\w-]*(?:password|passwd|pwd|passphrase|secret|token|api-?key|access-?key)[\\w-]*\\s+)(?!-)(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|]+)", "gi"); // --password x
+const URL_CRED_RE = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]*:)[^\s/'"]*@/gi;                                // scheme://user:pw@host · redis://:pw@host (空用户名) (pw 里允许 @, 取到 host 前最后一个)
+const VAL_SRC = "(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|]+)";
+const FLAG_RE = new RegExp("(?<![\\w-])((?:--|-(?=(?:password|passwd|passphrase|pass|pwd|pw|secret|token)\\s))(?:[\\w-]*(?:password|passwd|pwd|passphrase|secret|token|api-?key|access-?key)[\\w-]*|(?:[\\w-]*-)?(?:pass|pw)(?:-[\\w-]*)?)\\s+)(?!-)(" + VAL_SRC + ")", "gi"); // --password x
 const USER_PW_RE = /(?<![\w-])((?:-u|--user|--proxy-user)(?:\s+|=)["']?[^\s:"']+:)[^\s"']+/g;           // curl -u user:pw
-const SHORT_P_RE = /(?<![\w-])-p(?![\d\s])\S+/g;                                                           // mysql -pSECRET (数字开头留着: ssh -p22 / docker -p80:80)
-const PASSWD_RE = /(?<![\w-])(passwd\s+)(?!-)[^\s;&|]+/g;                                                 // passwd x
+// `-p` 在不同命令里是端口 (ssh / psql / docker run) 或建目录 (mkdir) 或插件 (pytest), 只有在认得的「吃口令」命令之后才当口令: 同一条命令内 (到 ; & | 换行为止)。
+//   A 类: 紧贴 (-pSECRET) 与空格 (-p SECRET) 两种写法都是口令; B 类 (压缩包工具): 只认紧贴。
+const CMD_A = "(?:sshpass|mysql\\w*|mariadb[\\w-]*|mongo\\w*|xtrabackup|mydumper|myloader|(?:docker|podman|nerdctl)\\s+login)";
+const CMD_B = "(?:7z[a-z]?|unrar|rar)";
+const ctx = (cmd: string): string => "((?<![\\w-])(?:" + cmd + ")(?![\\w-])[^\\n;&|]*?\\s-p)";
+const P_ATTACHED_RE = new RegExp(ctx(CMD_A + "|" + CMD_B) + "(?=[^\\s-])\\S+", "g");
+const P_SPACED_RE = new RegExp(ctx(CMD_A) + "(\\s+)(?!-)" + VAL_SRC, "g");
+// passwd 是命令时才认 (一条命令的开头 / sudo 之后), 不遮「the passwd file」这样的行文。
+const PASSWD_RE = /((?:^|[;&|(\n])\s*(?:sudo\s+(?:-\S+\s+)*)?passwd\s+)(?!-)[^\s;&|]+/g;
 
 /** 自由文本脱敏: PEM 私钥块 · URL 内凭据 · 命令行旗标 · 赋值式 (含 Bearer) · 裸 token; 整串像凭据同样 ***。 */
 export const redactText = (s: string): string =>
   redactString(s)
     .replace(PEM_RE, "***")
     .replace(URL_CRED_RE, "$1***@")
-    .replace(FLAG_RE, "$1***")
+    .replace(FLAG_RE, (m, flag: string) => (isCountKey(flag) ? m : flag + "***"))
     .replace(USER_PW_RE, "$1***")
-    .replace(SHORT_P_RE, "-p***")
+    .replace(P_ATTACHED_RE, "$1***")
+    .replace(P_SPACED_RE, "$1$2***")
     .replace(PASSWD_RE, "$1***")
-    .replace(ASSIGN_RE, "$1***").replace(BEARER_RE, "$1 ***").replace(BARE_RE, "***");
+    .replace(ASSIGN_RE, maskAssign).replace(BEARER_RE, "$1 ***").replace(BARE_RE, "***");
 
 /** 给 rolepage 的工具入参: 键级脱敏 + 每个字符串值按自由文本再过一遍 (command / code 里常带 `TOKEN=…`)。 */
 export const redactView: (input: unknown) => unknown = redactWith(redactText);
 
 // ── 出门副本: 一轮记录 (turn store) / transcript 项 ──
-// 只脱敏副本, store 里的原记录不动 (审计 / 回放要原文)。chat-http 在入口把 store 包一层, 之后 /api/steps · /api/turn ·
+// 只脱敏副本, store 里的原记录不动 (审计 / 回放要原文)。chat-http 在入口把 store 包一层, 之后 /api/steps ·
 // 过程摘要 · 实时「正在」· /detail 都从包过的口子读, 不必在每个调用点各加一遍。
 
 const redactItem = (it: TurnItem): TurnItem =>

@@ -49,6 +49,34 @@ assert.equal(redactText("echo '" + PEM + "' > k; ls"), "echo '***' > k; ls", "PE
 assert.equal(redactText("-----BEGIN PRIVATE KEY-----\nMII trunc"), "***", "被截断没有 END 的 PEM 遮到结尾");
 same("-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----", "证书不是私钥, 不遮");
 
+// ── 返工 2: 空格式 -p (按命令名上下文) / 空用户名 URL / pass · pw 键名 ──
+const eq = (s: string, want: string, why: string): void => assert.equal(redactText(s), want, why);
+eq("sshpass -p hunter2 ssh me@h", "sshpass -p *** ssh me@h", "sshpass -p x");
+eq("docker login -p hunter2 -u me reg.io", "docker login -p *** -u me reg.io", "docker login -p x -u me");
+eq("mysql -uroot -p hunter2 db", "mysql -uroot -p *** db", "mysql -uroot -p x db");
+eq("mysqldump -pS3 db > a.sql", "mysqldump -p*** db > a.sql", "mysqldump 紧贴");
+eq("sshpass -pS3cret ssh h", "sshpass -p*** ssh h", "sshpass 紧贴");
+eq("mysql -p1234 db", "mysql -p*** db", "mysql 里 -p 后数字也是口令 (有命令上下文, 不再按「数字 = 端口」放过)");
+eq("7z a -pHUNTER x.7z f", "7z a -p*** x.7z f", "压缩包工具紧贴口令");
+eq("redis://:pw@h:6379/0", "redis://:***@h:6379/0", "redis:// 空用户名");
+eq("DB_PASS=abc ls", "DB_PASS=*** ls", "DB_PASS=");
+eq("pw=abc", "pw=***", "pw=");
+eq("MYSQL_PW: abc", "MYSQL_PW: ***", "MYSQL_PW:");
+eq("tool --pass x run", "tool --pass *** run", "--pass x");
+assert.deepEqual(redact({ db_pass: "x", pw: "y", bypass: "z" }), { db_pass: "***", pw: "***", bypass: "z" }, "结构化键: pass / pw 独立成段才算");
+// 反例 (返工 3): 这些以前被误遮或会被误遮
+for (const x of [
+  "ssh -p 22 h", "ssh -p22 h", "docker run -p 80:80 x", "docker run -p80:80/tcp x", "mkdir -p a/b", "pytest -p no:cacheprovider",
+  "find . -print0", "gcc -pthread a.c", "ls -ptr", "git log -p", "psql -p 5432 db", "docker login -u me", "mysql -p", "tar -xzf a -p",
+  "find / -perm -u+s -path x", "the passwd file is here", "cat /etc/passwd", "bypass=1 compass: north passenger=3 passthrough: x",
+]) same(x, "不误遮: " + x);
+for (const x of ["tokens: 1200", "max_tokens=4096", '{"max_tokens": 4096}', "input_tokens: 12", "token_count=7", "--max-tokens 4096", "completion_tokens=88"]) same(x, "用量类 token 键不遮: " + x);
+eq("access_tokens=abc", "access_tokens=***", "复数但不是用量的 token 键仍遮");
+eq("tokens: abc123", "tokens: ***", "tokens 后不是纯数字仍遮");
+eq("echo ok; passwd bob", "echo ok; passwd ***", "passwd 作命令 (分号后)");
+eq("sudo passwd bob", "sudo passwd ***", "sudo passwd");
+assert.deepEqual(redactView({ max_tokens: "4096" }), { max_tokens: "4096" }, "结构化: 计数键不遮");
+
 // ── 路由: data 与 html 两路 ──
 const rec = {
   kind: "turn", id: "t", createdAt: 1, updatedAt: 2, closed: true, target: "u", items: [
