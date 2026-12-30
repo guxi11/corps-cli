@@ -3044,6 +3044,70 @@ try {
     globalThis.__wizMsgs = undefined; globalThis.__extraNodes = [];
   }
 
+  // ── 移动端 B5fix: 列表项长按 sheet 接返回栈 (关闭的每条路径之后历史格回到打开前) + 未读角标实际渲染 / 页签标题 (N) 前缀随未读变化 ──
+  {
+    globalThis.__webMe = { id: "U1", name: "张三", transport: "web" }; globalThis.__webRooms = [G];
+    const cssAll = readFileSync(join(root, "src/web/chat.css"), "utf8");
+    let seqNow = 5;   // 老群 (OLD) 的 last.seq; 查看者游标首次落在 seq-3 → 未读 3, 之后 seq 涨 = 未读涨
+    const pg = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    const errs2 = []; pg.on("pageerror", (e) => errs2.push(String(e)));
+    await pg.route("**/api/world*", async (route) => {
+      const resp = await route.fetch(), j = await resp.json();
+      j.rooms.forEach((r) => { if (r.id === OLD) { r.members = [...r.members, { who: who("wizard", A), name: "alice", via: "invite", since: 9, ord: 9, host: false }]; r.unread = 3; r.unreadBy = { [A]: 3 }; r.last = { ...(r.last || {}), seq: seqNow }; } });
+      await route.fulfill({ response: resp, json: j });
+    });
+    const land = async () => {
+      await pg.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent("chat:wrG#guide"), { waitUntil: "load" });
+      await pg.addStyleTag({ content: cssAll });
+      await pg.waitForSelector("#tb-back", { state: "visible", timeout: 5000 });
+      await pg.click("#tb-back");
+      await pg.waitForSelector('.rv-list .ci[data-room="' + OLD + '"]', { timeout: 5000 });
+    };
+    await land();
+    // 未读: .ub 实际渲染 ≥11px, 标题带 (N) 前缀
+    await pg.waitForFunction((n) => /^\(\d+\) /.test(document.title), null, { timeout: 5000 });
+    const ub1 = await pg.evaluate((o) => { const b = document.querySelector('.rv-list .ci[data-room="' + o + '"] .ub'); const q = b && b.getBoundingClientRect(); return { n: b && b.textContent, fs: b && parseFloat(getComputedStyle(b).fontSize), h: q && Math.round(q.height), title: document.title }; }, OLD);
+    assert.ok(ub1.n === "3" && ub1.fs >= 11 && ub1.h >= 18 && /^\(3\) /.test(ub1.title), "窄屏未读角标 ≥11px / 18 高, 标题 (3) 前缀: " + JSON.stringify(ub1));
+    // 他人未读 .pub 当前没有生产者 (chat.js 不再画), 只验样式: 放进 .nm 里量字号 ≥11
+    const pubFs = await pg.evaluate(() => { const n = document.querySelector(".rv-list .ci .nm"); n.insertAdjacentHTML("beforeend", '<b class="pub">2</b>'); const f = parseFloat(getComputedStyle(n.querySelector(".pub")).fontSize); n.querySelector(".pub").remove(); return f; });
+    assert.ok(pubFs >= 11, ".nm .pub 触屏 ≥11px: " + pubFs);
+    await pg.screenshot({ path: join(process.env.HOME ?? "", ".corps", "shots", "mob-b5fix-390x844-unread.png") }).catch(() => {});
+    // 未读涨: 刷新后 seq 涨 2 → (5)
+    seqNow = 7; await pg.reload({ waitUntil: "load" }); await pg.addStyleTag({ content: cssAll });
+    await pg.waitForFunction(() => /^\(5\) /.test(document.title), null, { timeout: 5000 }).catch(async () => { await pg.click("#tb-back"); await pg.waitForFunction(() => /^\(5\) /.test(document.title), null, { timeout: 5000 }); });
+    // ── 长按 sheet 的返回栈 ──
+    if (await pg.evaluate(() => document.querySelector("#app").classList.contains("reading"))) await pg.click("#tb-back");
+    await pg.waitForSelector(".rv-list .ci.top", { timeout: 5000 });
+    const touch = (type, x, y) => pg.evaluate(([type, x, y]) => { const el = document.querySelector(".rv-list .ci.top"); const t = new Touch({ identifier: 1, target: el, clientX: x, clientY: y }); el.dispatchEvent(new TouchEvent(type, { touches: type === "touchend" ? [] : [t], changedTouches: [t], bubbles: true, cancelable: true })); }, [type, x, y]);
+    const hist = () => pg.evaluate(() => ({ nav: history.state && history.state.nav, rs: history.state && history.state.rs, href: location.href, list: !document.querySelector("#app").classList.contains("reading"), sheet: !!document.getElementById("row-sheet") }));
+    const openSheet = async () => { await touch("touchstart", 120, 200); await pg.waitForSelector("#row-sheet", { timeout: 3000 }); await touch("touchend", 120, 200); };
+    // 历史回退是异步的 (history.back → popstate): 等到 sheet 没了且历史格回到起点, 再留一拍确认不再变
+    const settle = async () => { await pg.waitForFunction((n) => !document.getElementById("row-sheet") && ((history.state && history.state.nav) || null) === n && !(history.state && history.state.rs), h0.nav || null, { timeout: 5000 }).catch(() => {}); await pg.waitForTimeout(150); };
+    await pg.evaluate(() => { window.__ev = []; const ps = history.pushState.bind(history), bk = history.back.bind(history); history.pushState = (...a) => { window.__ev.push("push " + JSON.stringify(a[0])); return ps(...a); }; history.back = () => { window.__ev.push("back"); return bk(); }; addEventListener("popstate", () => window.__ev.push("pop " + JSON.stringify(history.state))); });
+    const evs = () => pg.evaluate(() => window.__ev.join(" ; "));
+    const h0 = await hist();
+    assert.ok(h0.list && !h0.sheet, "长按 sheet 测试起点: 在列表页: " + JSON.stringify(h0));
+    for (const [name, close] of [["遮罩", () => pg.evaluate(() => document.querySelector(".ras-scrim").click())], ["取消", () => pg.click(".ras-x")], ["Esc", () => pg.keyboard.press("Escape")], ["系统返回", () => pg.goBack()], ["选了动作", () => pg.click('.ras-b[data-i="0"]')]]) {
+      await openSheet();
+      const open = await hist();
+      assert.ok(open.sheet && open.rs === 1 && open.nav === (h0.nav || 0) + 1, name + ": 打开后压了一格 (rs 标记, nav+1): " + JSON.stringify([h0, open]) + " 事件: " + await evs());
+      await close(); await settle();
+      const after = await hist();
+      assert.ok(!after.sheet && after.list && after.href === h0.href && after.nav === h0.nav && !after.rs, name + ": 关闭后 sheet 没了, 仍在列表页, 历史格回到打开前: " + JSON.stringify([h0, after]));
+    }
+    assert.ok((await pg.evaluate(() => document.querySelectorAll(".ci-pin-ic.on").length)) >= 1, "选了动作 = 置顶生效");
+    // 读掉: 点进老群 → 角标没了, 标题前缀没了 (等过长按「吞 click」标记的有效期)
+    await pg.waitForTimeout(800);
+    await pg.click('.rv-list .ci[data-room="' + OLD + '"] .nm');
+    await pg.waitForFunction(() => !/^\(\d+\) /.test(document.title), null, { timeout: 5000 }).catch(async (e) => { throw new Error("读掉后标题仍带前缀: " + JSON.stringify(await pg.evaluate(() => ({ title: document.title, reading: document.querySelector("#app").className, ub: [...document.querySelectorAll(".ub")].map((b) => b.textContent), seen: localStorage.getItem("corps.role.seenSeq.v2") })))); });
+    await pg.click("#tb-back"); await pg.waitForSelector(".rv-list .ci.top", { timeout: 5000 });
+    const gone = await pg.evaluate((o) => ({ ub: !!document.querySelector('.rv-list .ci[data-room="' + o + '"] .ub'), title: document.title }), OLD);
+    assert.ok(!gone.ub && !/^\(\d+\) /.test(gone.title), "读掉后角标消失、标题无前缀: " + JSON.stringify(gone));
+    assert.deepEqual(errs2, [], "页面无报错: " + errs2.join("|"));
+    await pg.close();
+    globalThis.__webMe = undefined; globalThis.__webRooms = undefined;
+  }
+
 } finally {
   // 收尾放在最末: 前半 / 后半用例任何一处断言失败都关浏览器与 server (之前 finally 夹在中间, 后半用例是 finally 里的普通代码, 前半的首个失败被后半的失败盖住, 还会漏关浏览器)。
   await browser.close();
