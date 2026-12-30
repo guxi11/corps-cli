@@ -2681,7 +2681,7 @@
       var mine = byHolder[memberKey(m)] || [];
       held += mine.length;
       var cls = 'gs-mem ' + m.kind + (m.busy ? ' busy' : m.alive ? ' alive' : '') + (m.host ? ' host' : '') + (me ? ' me' : '') + (m.gone ? ' gone' : '');
-      // 两行: 头像 · 全名 (+ 视角 / host / lead 小标) / 状态词 (带状态色点) · 最近发言。档位 / 后端 / 入群方式进 tooltip; 「对话」「待交代」等按钮在 hover / 选中时才出现。
+      // 一行: 头像 · 全名 (+ 视角 / host / lead 小标) · 状态词 (带状态色点) · 最近发言。档位 / 后端 / 入群方式进 tooltip; 只留「待交代」小标, 不再放「名片」「对话」按钮。
       var badges = (me ? '<span class="gs-pov" title="当前视角">👁</span>' : '') + gearBadge(nd.steward, m.host, nd.lead);
       var stWord = st ? (ST_WORD[st] || '') + (cold ? ' · ' + COLD_WORD : '') : '';
       var tip = [stWord, smartsTip(nd)].filter(Boolean).join(' · ');
@@ -2695,9 +2695,8 @@
       var quiet = !!WIN && !inWin(m.lastAt);
       return '<div class="gs-item' + (quiet ? ' out' : '') + (idx === firstWz ? ' grp' : '') + '"' + (quiet ? ' title="' + esc('窗口 (' + winLabel() + ') 内没有发言') + '"' : '') + '>' +
         '<div class="gs-row"><button class="' + cls + '" data-node="' + esc(nid) + '" title="' + esc(tipAll) + '">' + lead +
-        '<span class="gs-tx"><span class="gs-l1"><span class="nm">' + esc(m.name) + (m.foreign ? ' ↗' : '') + '</span>' + badges + '</span>' +
-        '<span class="gs-l2">' + stLine + ago + '</span></span></button>' +
-        '<span class="gs-acts">' + (me ? '<button type="button" class="gs-card" data-povcard="1" title="当前视角 · 点击看 ta 的成员名片">名片</button>' : '') + due + (m.kind === 'wizard' && !m.gone ? webTalkBtn(m.name, 'web-talk sm') : '') + '</span></div></div>';
+        '<span class="gs-tx"><span class="gs-l1"><span class="nm">' + esc(m.name) + (m.foreign ? ' ↗' : '') + '</span>' + badges + stLine + ago + '</span></span></button>' +
+        (due ? '<span class="gs-acts">' + due + '</span>' : '') + '</div></div>';
     }).join('');
     var orphan = duties.length - held;
     // 群公告 (host / 人 /notice 写的): 默认最多两行, 点开展开全文; 空的不显示。
@@ -2729,7 +2728,6 @@
           cards.forEach(function (c) { c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash'); });
         };
       });
-      gside.querySelectorAll('[data-povcard]').forEach(function (b) { b.onclick = openPovCard; });
       bindDutyJumps();
       gside.querySelectorAll('[data-dagf]').forEach(function (b) { b.onclick = function () { setDagF(b.getAttribute('data-dagf')); }; });
       gside.querySelectorAll('[data-src-room]').forEach(function (el) { el.onclick = function () { setGsSheet(false, 'nav'); goRoom(el.getAttribute('data-src-room')); }; });
@@ -4381,8 +4379,6 @@
       el._html = html; el.innerHTML = html;
     }
   };
-  // 从房间面板跳到视角成员的名片: 清掉 room 选中 (ctxMode 变 member)。右栏发起 → S.fromMain 才压返回栈。
-  var openPovCard = function () { S.fromMain = true; setGsSheet(false, 'nav'); return toggleRoom(D.roomId); };
   // 房间名片与成员名片各占一个容器: 选中 room 时只露房间名片 (CSS .rb-room 把 #rb-who 藏起来), 成员名片照常在后台重画 (session 下拉 / _html 比较 / 回到名片时不闪)。
   var roomSlot = function () {
     var rb = $('#rolebar'), el = $('#rb-room');

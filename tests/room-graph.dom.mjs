@@ -590,10 +590,7 @@ try {
   assert.equal(rc.cardAcc, 1, "房间名片的名字里内嵌接入点图标: " + JSON.stringify(rc));
   assert.ok(rc.kind && !/\d+ 人/.test(rc.facts), "房间名片有种类词、不再显示人数: " + JSON.stringify(rc));
   assert.equal(rc.pov, null, "房间名片顶部不再渲染视角栏 (#rb-pov)"); assert.deepEqual(rc.me, ["alice"], "视角成员在成员列里被标出 (.me)");
-  assert.equal(await page.evaluate(() => document.querySelectorAll("#gside .gs-card").length), 1, "只有视角成员那一行带「名片」按钮 (整行点击仍是换视角, 不跳名片)");
-  await page.click("#gside .gs-card");
-  await page.waitForFunction(() => !document.querySelector("#rolebar").classList.contains("rb-room"), null, { timeout: 5000 });
-  assert.equal(q().get("room"), "", "点视角入口: room 选中清空, 回到成员名片"); assert.equal(await cardName(), "alice");
+  assert.equal(await page.evaluate(() => document.querySelectorAll("#gside .gs-mem .gs-card, #gside .gs-item .web-talk").length), 0, "成员条目不再有「名片」「对话」按钮");
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=" + enc(G), { waitUntil: "load" });
   await page.waitForSelector("#thread-in .rv-msg.me", { timeout: 5000 });
 

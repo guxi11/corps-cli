@@ -1167,12 +1167,12 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .gside .gs-row { gap: 4px; padding-right: 2px; border-radius: 8px }
 .gside .gs-mem { align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px }
 .gside .gs-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px }
-.gside .gs-l1 { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; min-width: 0 }
-.gside .gs-mem .nm { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; font-size: 13px; font-weight: 600; color: var(--ink) }
+.gside .gs-l1 { display: flex; flex-wrap: nowrap; align-items: center; gap: 0 5px; min-width: 0 }
+.gside .gs-mem .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--ink) }
 .gside .gs-mem.human .nm, .gside .gs-mem.busy .nm { color: var(--ink) }
 .gside .gs-mem.gone .nm { color: var(--faint); font-weight: 400 }
 .gside .gs-l2 { display: flex; align-items: center; gap: 8px; font-size: var(--fs-meta); line-height: 1.5; color: var(--mute) }
-.gs-sw { display: inline-flex; align-items: center; gap: 5px }
+.gs-sw { display: inline-flex; align-items: center; gap: 5px; flex: none; white-space: nowrap }
 .gs-sw i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--st-off); box-sizing: border-box }
 .gs-sw.st-working { color: var(--st-go) } .gs-sw.st-working i { background: var(--st-go) }
 .gs-sw.st-blocked { color: var(--st-wait); font-weight: 600 } .gs-sw.st-blocked i { background: var(--st-wait) }
