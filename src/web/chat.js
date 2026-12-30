@@ -2432,6 +2432,40 @@
   };
   var renameModal = null;
   var closeRenameModal = function () { if (renameModal) { renameModal.remove(); renameModal = null; } };
+  // 改名成功后立即回写本地状态并重画 (不等下一次 /api/world: svr 整包构建要耗时, 30s 才推一次时更久):
+  // 否则顶栏 / 侧栏 / 右栏房间名片会停在旧名。S.roomTitles 是短时覆盖表 (20s): 在途的旧 world 回包
+  // 落下来时不让它把新名盖回去; 服务端回包确认同值或超时即清掉。
+  var applyRoomTitleOverrides = function () {
+    var ov = S.roomTitles;
+    if (!ov) return;
+    var now = Date.now();
+    (W.rooms || []).forEach(function (r) {
+      var x = r && ov[r.id];
+      if (!x) return;
+      if (now - x.at > 20000 || (r.title || '') === x.name) { delete ov[r.id]; return; }
+      r.title = x.name;
+    });
+  };
+  var setRoomTitleLocal = function (rid, name) {
+    var cid = canonRoom(rid), at = Date.now(), title = name || '';
+    S.roomTitles = S.roomTitles || {};
+    [rid, cid].forEach(function (id) { if (id) S.roomTitles[id] = { name: title, at: at }; });
+    var match = function (r) { return r && (r.id === rid || r.id === cid); };
+    (W.rooms || []).forEach(function (r) { if (match(r)) r.title = title; });
+    if (match(D.room)) D.room = Object.assign({}, D.room, { title: title });
+    Object.keys(roomCache).forEach(function (k) {
+      var x = roomCache[k];
+      if (x && x.room && match(x.room)) roomCache[k] = Object.assign({}, x, { room: Object.assign({}, x.room, { title: title }) });
+    });
+    renderSide();
+    if (D.mode === 'room' && D.roomId && (D.roomId === rid || D.roomId === cid)) {
+      var st = scrollState(); renderRoom(); restore(st);
+    } else if (D.mode === 'wizard') {
+      renderWizard(true); rolebar(); refreshDetailTitle();
+    } else {
+      rolebar(); refreshDetailTitle();
+    }
+  };
   // 点改名: 弹框输入新名字, 直接 POST /api/web/room/rename (daemon 以系统身份在目标 room 写 name op + 改名消息)。
   // 不再预填消息发给 host / 当前成员: 嵌套子对话 / 子 room 里写不进目标 room 也不会建「自己 ↔ 成员」的 dm。
   var openRenameModal = function (rid) {
@@ -2448,7 +2482,7 @@
     m.innerHTML = '<div class="wm-card" role="dialog" aria-modal="true" aria-labelledby="wm-tr">' +
       '<h3 id="wm-tr">给 room 改名</h3>' +
       '<p class="wm-hint">' + esc(shown) + ' —— 名字写这个 room 在干什么，一句话（如「账单迁移 review」），最多 60 字，多余空白会合并；留空 = 清掉名字。改名会在这个 room 里由系统写一条改名消息。</p>' +
-      '<input class="wm-in" type="text" maxlength="80" placeholder="新名字（留空 = 清除）" value="' + esc(rm.title || '') + '" aria-label="新名字" autocomplete="off" spellcheck="false">' +
+      '<input class="wm-in" style="text-transform:none;letter-spacing:normal;font-family:inherit;font-size:14px" type="text" maxlength="80" placeholder="新名字（留空 = 清除）" value="' + esc(rm.title || '') + '" aria-label="新名字" autocomplete="off" spellcheck="false">' +
       '<div class="wm-err" role="alert" hidden></div>' +
       '<div class="wm-btns"><button type="button" class="wm-cancel">取消</button><button type="button" class="wm-ok">保存</button></div></div>';
     document.body.appendChild(m);
@@ -2463,6 +2497,8 @@
         if (r.body && r.body.ok) {
           close();
           webToast(r.body.name ? '已改名为「' + r.body.name + '」' : '已清掉名字');
+          setRoomTitleLocal(rid, r.body.name || '');
+          S.worldTag = null; S.worldSec = null;
           loadWorld();
           if (D.mode === 'room' && D.roomId === rid) loadRoom(rid, 60, false, true);
           else if (D.mode === 'wizard' && !S.wizBusy) loadWizard(D.role, true, true);
@@ -5136,7 +5172,7 @@
       // 名册缺席 (svr 刚重启, 还没收到 daemon 推来的快照): 这份回包里的名字全是 id。已有一份好的就原样留着, 不拿 id 覆盖;
       // 没有好的 (首屏) 就用占位名先画, 2s 后重取, 名册一到立刻补上 —— 不让 id 当名字露出来。
       if (r.degraded && W.good) { W.degraded = true; scheduleWorldRetry(); return r; }
-      W.at = r.at; W.rooms = r.rooms || []; W.webMerged = r.webMerged || {}; W.nodes = (r.nodes || []).map(function (n) { return n.name && ID_LIKE.test(n.name) ? Object.assign({}, n, { name: safeName(n.name) }) : n; });
+      W.at = r.at; W.rooms = r.rooms || []; applyRoomTitleOverrides(); W.webMerged = r.webMerged || {}; W.nodes = (r.nodes || []).map(function (n) { return n.name && ID_LIKE.test(n.name) ? Object.assign({}, n, { name: safeName(n.name) }) : n; });
       W.channels = r.channels || []; W.uidTargets = r.uidTargets || {}; W.chatNames = r.chatNames || {}; W.names = r.names || {}; W.degraded = !!r.degraded;
       if (!r.degraded) W.good = true; else scheduleWorldRetry();
       S.worldTag = !r.degraded && r.etag ? { role: wrole, etag: r.etag } : null;
