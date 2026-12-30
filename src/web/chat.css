@@ -1045,8 +1045,8 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .av-x { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; font-size: 15px; line-height: 1; user-select: none; cursor: pointer }
 .av-x.sm { width: 24px; height: 24px; font-size: 13px }
 .av-w { border-radius: 8px; background: var(--av-bg); border: .5px solid var(--line); box-sizing: border-box }
-/* 人像底色统一取 corps logo 左侧主导节点的金 #F2B01E; 深色字保对比度 */
-.av-h { border-radius: 50%; background: #F2B01E; color: #3a2600; font-size: 12.5px; font-weight: 600 }
+/* 人像底色统一取 corps logo 左侧主导节点的金 #F2B01E; 文字白色 (按人指定) */
+.av-h { border-radius: 50%; background: #F2B01E; color: #fff; font-size: 12.5px; font-weight: 600 }
 .av-x.sm.av-h { font-size: 11.5px }
 .av-s { border-radius: 50%; background: #e8e8e8; color: var(--mute); cursor: default }
 .av-c { border-radius: 8px; background: var(--corps-logo) center / contain no-repeat; cursor: default }
