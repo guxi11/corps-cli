@@ -1427,7 +1427,6 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .rv-inproc .px-body pre { white-space: pre-wrap; overflow-wrap: anywhere }
 
 /* 正在看过程的那条消息: 视角色描边 */
-.rv-msg.wb.proc-on > .rv-body { box-shadow: -3px 0 0 var(--accent); border-radius: 4px }
 .rv-msg.wb.proc-on .rv-dg { background: var(--st-go-bg); color: var(--st-go) }
 
 /* 线程底部「正在」指示 */
