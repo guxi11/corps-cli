@@ -4,15 +4,15 @@
    那片空白是一道门 —— 点下去就换成对方的视角。其余一律安静。 */
 
 :root {
-  --paper: #f7f8fa;   /* 页面底 —— 近白; 对话区是白底 (--card), 别人的气泡 (--them) 与视角色气泡 (--mine) 各沉一档 */
+  --paper: #f8f8f8;   /* 页面底 —— 近白; 对话区是白底 (--card), 别人的气泡 (--them) 与视角色气泡 (--mine) 各沉一档 */
   --card: #fff;
   --ink: #1c2430;
   --mute: #4f5a69;    /* 次级文字: 白底 ≈7:1, 灰底 (--them / --mine) ≥ 5.5:1 */
   --faint: #626c7b;   /* 元信息 (时间 / 计数 / 脚注): 白底 ≈5.3:1, --them ≈4.8:1, --mine ≈4.6:1 —— 过 WCAG AA 4.5:1; 层级靠字号与字重, 不再靠把对比度压到 3:1 以下 */
-  --line: #d9dee6;
-  --them: #f2f4f7;    /* 别人说的话 —— 浅灰 */
-  --them-soft: #e8eaee;
-  --them-line: #d9dce2;
+  --line: #dedede;
+  --them: #f4f4f4;    /* 别人说的话 —— 浅灰 */
+  --them-soft: #ebebeb;
+  --them-line: #dcdcdc;
   --mine: #e7f4ec;       /* 当前视角说的话: 淡绿底 */
   --mine-bub: #eef7f2;   /* 当前视角成员的消息气泡底: 比 --mine 再淡一点点 (--mine 仍给选中态 / 高亮按钮用, 不跟着淡) */
   --mine-soft: #d8ecdf;  /* 它内部还要再沉一档的块 (代码/结果/折叠头) */
@@ -26,18 +26,18 @@
   /* corps logo 的唯一内联副本: 复用 docs/brand/icon-small.svg (≤48px 的 10 点版, 与页签图标同一枚; 该文件不在 src/web 下发路径, 按现有惯用做法内联 data URI 随 CSS 走)。 */
   --corps-logo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect x='4' y='4' width='504' height='504' rx='72' fill='%23F4F6F0' stroke='%23C5CFBC' stroke-width='8'/%3E%3Ccircle cx='121.7' cy='256.0' r='55.5' fill='%23F2B01E' stroke='%23B9800A' stroke-width='7'/%3E%3Ccircle cx='215.2' cy='202.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='215.2' cy='310.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='308.8' cy='148.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='308.8' cy='256.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='308.8' cy='364.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='402.3' cy='94.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='402.3' cy='202.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='402.3' cy='310.0' r='43.0' fill='%230A8A47'/%3E%3Ccircle cx='402.3' cy='418.0' r='43.0' fill='%230A8A47'/%3E%3C/svg%3E");
   /* 头像底: 不透明, 且由 card/accent 推出 —— 叠在选中/高亮/关系图任何底色上都不变色, 换主题时随 token 走。 */
-  --av-bg: #eceff3;   /* 头像底统一浅灰 (不用白底) */
+  --av-bg: #efefef;   /* 头像底统一浅灰 (不用白底) */
   --av-line: var(--line);
   --av-hot: color-mix(in srgb, var(--accent) 14%, var(--card));
   --hot: #ffe0c2;     /* 悬停 chat item 标题 (话题段) 的浅橘底 —— 标出「点这段 = 开 room」; 比细虚线醒目 */
   /* 状态色只有这五个, 且只用于状态 (docs/design/chat-workbench-redesign.md §3): 进行 · 等人 · 完成 · 异常 / 逾期 · 取消 (中性灰); 各带一档 10% 淡底。 */
-  --st-go: #2f6fed; --st-wait: #b7791f; --st-ok: #1a7f4b; --st-bad: #c0392b; --st-off: #6b7480;
+  --st-go: #2f6fed; --st-wait: #b7791f; --st-ok: #1a7f4b; --st-bad: #c0392b; --st-off: #757575;
   --st-go-bg: color-mix(in srgb, var(--st-go) 10%, #fff);
   --st-wait-bg: color-mix(in srgb, var(--st-wait) 12%, #fff);
   --st-ok-bg: color-mix(in srgb, var(--st-ok) 10%, #fff);
   --st-bad-bg: color-mix(in srgb, var(--st-bad) 10%, #fff);
   --st-off-bg: color-mix(in srgb, var(--st-off) 10%, #fff);
-  --rail: #c9d1db;    /* 树线 (左栏对话列表 + 右栏依赖树共用) */
+  --rail: #d0d0d0;    /* 树线 (左栏对话列表 + 右栏依赖树共用) */
   --tr-w: 1.5px; --tr-step: 24px;   /* 树线宽 / 每层缩进 (同上两处共用) */
   /* 字号 / 圆角 */
   --fs-body: 14px; --fs-sub: 12.5px; --fs-meta: 12px;
@@ -50,7 +50,7 @@ html { height: 100% }
 /* body 是一根竖轴: 上面 .app (三栏: 左栏会话 / 中间 detail / 右栏上下文面板)。 */
 body {
   height: 100vh; height: 100dvh; display: flex; flex-direction: column;
-  overflow: hidden; overscroll-behavior: none; color: var(--ink);
+  overflow: hidden; overscroll-behavior: none; color: var(--ink); background: var(--paper);
 }
 button { font: inherit; color: inherit }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
@@ -252,7 +252,7 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 /* 群聊头像 = 参与者头像拼图: 1 格居中, 2 格左右, 3/4 格田字。 */
 .mosaic {
   display: grid !important; width: 34px; height: 34px; border-radius: 10px; overflow: hidden; flex: none;
-  background: #eef1f6; border: .5px solid var(--line); gap: .5px; padding: .5px;
+  background: #f2f2f2; border: .5px solid var(--line); gap: .5px; padding: .5px;
   font-size: 13px !important; line-height: 1 !important;
 }
 .mosaic i { font-style: normal; display: grid; place-items: center; background: var(--av-bg); min-width: 0; min-height: 0 }
@@ -274,7 +274,7 @@ body.sb-dragging { cursor: col-resize; user-select: none }
   border: 0; background: none; padding: 2px 6px; border-radius: 5px; cursor: pointer;
   font-size: 11px; font-weight: 400; color: var(--mute);
 }
-.convs h2 .vt:hover { background: #eef1f4; color: var(--accent) }
+.convs h2 .vt:hover { background: #f1f1f1; color: var(--accent) }
 /* 时间范围下拉 (与名片里的 session 下拉同一个 .sp) 靠右, 视图开关紧跟在它后面。
    标题行把 span 一律染淡, 下拉里的字照回正常色。 */
 .convs h2 .sp[data-dd="win"] { margin-left: auto; align-self: center; align-items: center }
@@ -473,11 +473,11 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* ══ 关系图 ═════════════════════════════════════════════════════════ */
 .wtools {
   flex: none; display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
-  padding: 8px 20px; background: #fff; border-bottom: 1px solid #d0d7de;
+  padding: 8px 20px; background: #fff; border-bottom: 1px solid #d7d7d7;
   font-size: 11.5px; color: #57606a;
 }
 .wtools .warn { color: #9a6700 }
-.wtools .hint { margin-left: auto; color: #b1bac4 }
+.wtools .hint { margin-left: auto; color: #b8b8b8 }
 .wscroll { position: relative; flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch }
 .wmap { position: relative; padding: 18px 20px 28px; min-width: min-content }
 
@@ -492,7 +492,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 }
 .psec h3 {
   display: flex; align-items: baseline; gap: 8px; font-size: 13px; margin: 0 0 14px;
-  padding-bottom: 8px; border-bottom: 1px solid #d0d7de;
+  padding-bottom: 8px; border-bottom: 1px solid #d7d7d7;
 }
 .psec h3 span {
   font-size: 11px; color: var(--faint); font-weight: 400;
@@ -502,7 +502,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 
 /* 未来 12 小时的刻度条 —— 「今晚还有几枪要响」比一张日期列表更该先看见。 */
 .strip {
-  background: #fff; border: 1px solid #d0d7de; border-radius: 10px;
+  background: #fff; border: 1px solid #d7d7d7; border-radius: 10px;
   padding: 12px 16px 11px; margin-bottom: 16px;
 }
 .strip .axis {
@@ -512,7 +512,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .strip .tk { position: absolute; transform: translateX(-50%); white-space: nowrap }
 .strip .tk:first-child { transform: none }
 .strip .rail {
-  position: relative; height: 8px; border-radius: 4px; background: #eaeef2; margin: 3px 0 7px;
+  position: relative; height: 8px; border-radius: 4px; background: #eeeeee; margin: 3px 0 7px;
 }
 .strip .pin {
   position: absolute; top: -4px; width: 10px; height: 16px; margin-left: -5px; padding: 0; cursor: pointer;
@@ -533,7 +533,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* wizard 徽标 —— 日程里提到 wizard 时用它, 同聊天的可点进线程。 */
 .wchip {
   display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px;
-  background: #f1f3f6; border: 1px solid #eaeef2; border-radius: 12px; padding: 1px 8px;
+  background: #f3f3f3; border: 1px solid #eeeeee; border-radius: 12px; padding: 1px 8px;
   max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .wchip.go { cursor: pointer; border-color: #0969da33; color: #0550ae }
@@ -550,7 +550,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* ══ 关系 / 日程 ═══════════════════════════════════════════════════ */
 /* 都是当前 role 的另一面, 侧栏 (它的会话) 留着 —— 点一个会话就回到对话。
    会话标题条与页脚总账只属于对话视图。 */
-.pane { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: #fafbfc }
+.pane { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: #fbfbfb }
 
 /* ══ 面板主栏 (统计视图用; 原 duty 看板的 .bd-bar / .bd-seg / .bd-none 小件统计面板还在复用) ══════════════════ */
 .board-in { flex: 1; min-height: 0; overflow: auto; padding: 14px 20px 24px; display: flex; flex-direction: column; gap: 12px; overscroll-behavior: contain }
@@ -585,7 +585,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
    只有执行中带颜色与呼吸; 空字 (侧栏) 就只剩那盏灯。 */
 /* ══ 关系图 · 关系树 (家谱与派活合成一棵, 以当前 role 为中心) ══════════
    它替换的是侧栏的会话列表: 标题、图例与会话列表的分组标题同一种读法, 卡片就是会话项 (.ci)。 */
-.tree.all > li + li { margin-top: 10px; padding-top: 10px; border-top: 1px dashed #eaeef2 }
+.tree.all > li + li { margin-top: 10px; padding-top: 10px; border-top: 1px dashed #eeeeee }
 
 /* 树: 每条入边是一道实线, 从父卡片底下一路落到自己卡片的头像旁, 末端一枚箭头, 颜色 = 关系种类。
    兄弟共用的那段竖干上, 后画的 (更下方的节点) 盖住先画的; 竖线往上伸到 ul 顶为止 (clip-path 只裁上边)。 */
@@ -629,13 +629,13 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
   display: flex; gap: 16px; background: #fff; border: 1px solid var(--line); border-radius: 12px;
   padding: 12px 16px; margin-bottom: 10px; transition: box-shadow .2s, border-color .2s;
 }
-.tcard:hover { border-color: #b9c3d3 }
+.tcard:hover { border-color: #c2c2c2 }
 .tcard.bad { border-color: #cf222e55; border-left: 3px solid #cf222e }
 .tcard.flash { animation: flash 1.2s ease-out }
 @keyframes flash { 0% { box-shadow: 0 0 0 4px #9a670055 } 100% { box-shadow: 0 0 0 4px #9a670000 } }
 .tc-time {
   flex: none; width: 92px; display: flex; flex-direction: column; gap: 1px;
-  border-right: 1px dashed #eaeef2; padding-right: 14px;
+  border-right: 1px dashed #eeeeee; padding-right: 14px;
 }
 .tc-time b { font: 700 22px/28px ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; color: var(--ink) }
 .tc-time span { font-size: 11px; color: var(--mute) }
@@ -653,13 +653,13 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .prule { display: flex; gap: 5px; flex-wrap: wrap }
 .rl { font-size: 11px; line-height: 18px; padding: 0 7px; border-radius: 9px; white-space: nowrap }
 .rl.clock { color: #7d4e00; background: #fff8c5; border: 1px solid #d4a72c66; font-weight: 600 }
-.rl.guard { color: var(--mute); background: #f1f3f6; border: 1px solid #e4e8ee }
+.rl.guard { color: var(--mute); background: #f3f3f3; border: 1px solid #e9e9e9 }
 .ptitle { font-size: 13px; font-weight: 600; line-height: 1.45; word-break: break-word }
 .pflow { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 11.5px }
 .pflow .fl { color: var(--faint) }
 .pflow .ar { color: var(--faint) }
 .pflow .fresh { color: #6639ba; background: #8250df12; border-radius: 10px; padding: 0 7px; line-height: 18px }
-.pprompt { font-size: 11.5px; border-radius: 8px; background: #f6f8fa; border: 1px solid #eaeef2 }
+.pprompt { font-size: 11.5px; border-radius: 8px; background: #f8f8f8; border: 1px solid #eeeeee }
 .pprompt summary {
   text-transform: none; letter-spacing: 0; font-weight: 400; cursor: pointer; padding: 5px 10px; color: var(--mute); display: flex; gap: 8px; min-width: 0; list-style: none;
 }
@@ -668,15 +668,15 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .pprompt[open] summary::before { transform: rotate(90deg) }
 .pprompt summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); opacity: .75 }
 .pprompt pre {
-  margin: 0; padding: 8px 12px 10px; border-top: 1px solid #eaeef2; max-height: 280px; overflow: auto;
+  margin: 0; padding: 8px 12px 10px; border-top: 1px solid #eeeeee; max-height: 280px; overflow: auto;
   font: 11.5px/1.55 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word;
 }
 .pfoot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 10.5px; color: var(--faint) }
-.pfoot .pid { margin-left: auto; font-family: ui-monospace, Menlo, monospace; color: #b1bac4 }
+.pfoot .pid { margin-left: auto; font-family: ui-monospace, Menlo, monospace; color: #b8b8b8 }
 .gt { border-radius: 4px; padding: 0 6px; line-height: 16px; font-weight: 600 }
-.gt.none { color: var(--faint); background: #f1f3f6; font-weight: 400 }
+.gt.none { color: var(--faint); background: #f3f3f3; font-weight: 400 }
 .gt.go { color: #1a7f37; background: #dafbe1 }
-.gt.skip { color: #57606a; background: #eaeef2 }
+.gt.skip { color: #57606a; background: #eeeeee }
 .gt.err { color: #fff; background: #cf222e }
 
 /* ── 搜索 (⌘K): 标题行右侧的一行提示 (不是独立搜索框 / 输入区) + 居中浮层 ──
@@ -729,7 +729,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .sk-it.msg > .av { margin-top: 1px }
 .sk-it > .av {
   flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px;
-  background: #f1f3f6; font-size: 17px; line-height: 1;
+  background: #f3f3f3; font-size: 17px; line-height: 1;
 }
 .sk-it .b { min-width: 0; flex: 1; overflow: hidden }
 .sk-it .l1 { display: flex; align-items: baseline; gap: 8px; overflow: hidden; white-space: nowrap }
@@ -759,7 +759,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .sk-empty { padding: 18px 10px; text-align: center; font-size: 12.5px; color: var(--faint) }
 .sk-foot {
   flex: none; display: flex; gap: 16px; padding: 8px 16px; border-top: 1px solid var(--line);
-  font-size: 11px; color: var(--faint); background: #fafbfc;
+  font-size: 11px; color: var(--faint); background: #fbfbfb;
 }
 .sk-foot span { display: inline-flex; align-items: center; gap: 4px }
 .sk-foot kbd { padding: 2px 4px }
@@ -1004,7 +1004,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .wm-stewards { flex: 1 1 auto; min-height: 48px; overflow-y: auto; overscroll-behavior: contain; margin: 0 -6px; padding: 2px 6px 4px }
 .wm-note { padding: 8px 2px; font-size: 12.5px; color: var(--mute) }
 .wm-stew.ci { display: flex; gap: 10px; align-items: flex-start; width: 100%; box-sizing: border-box; padding: 9px 8px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer }
-.wm-stew:hover, .wm-stew:focus-visible { background: #f2f4f8 }
+.wm-stew:hover, .wm-stew:focus-visible { background: #f4f4f4 }
 .wm-stew:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
 .wm-stew:disabled { opacity: .5; cursor: default }
 .wm-stew > .av { margin-top: 2px }
@@ -1041,7 +1041,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .av-x.sm.av-h { font-size: 11.5px }
 .av-h.h0 { background: #3d6fe0 } .av-h.h1 { background: #0f8a6c } .av-h.h2 { background: #c06a14 } .av-h.h3 { background: #8a49c0 }
 .av-h.h4 { background: #c23f6c } .av-h.h5 { background: #2b8aa3 } .av-h.h6 { background: #66762a } .av-h.h7 { background: #7a5f4e }
-.av-s { border-radius: 50%; background: #e4e7ec; color: var(--mute); cursor: default }
+.av-s { border-radius: 50%; background: #e8e8e8; color: var(--mute); cursor: default }
 .av-c { border-radius: 8px; background: var(--corps-logo) center / contain no-repeat; cursor: default }
 .sk-it > .av.av-c { background: var(--corps-logo) center / contain no-repeat }
 /* 系统作者在时间轴头行里的行内标识 (旧式消息头没有头像栏): 同一枚 logo, 替换原先的 tier emoji 占位。 */
@@ -1176,8 +1176,8 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .gs-sw i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--st-off); box-sizing: border-box }
 .gs-sw.st-working { color: var(--st-go) } .gs-sw.st-working i { background: var(--st-go) }
 .gs-sw.st-blocked { color: var(--st-wait); font-weight: 600 } .gs-sw.st-blocked i { background: var(--st-wait) }
-.gs-sw.st-idle i { background: #b3bbc6 }
-.gs-sw.st-asleep { color: var(--faint) } .gs-sw.st-asleep i { background: none; border: 1.5px solid #b3bbc6 }
+.gs-sw.st-idle i { background: #bbbbbb }
+.gs-sw.st-asleep { color: var(--faint) } .gs-sw.st-asleep i { background: none; border: 1.5px solid #bbbbbb }
 .gs-sw.human { color: var(--faint) }
 .gside .gs-ago { min-width: 0; margin: 0; text-align: left; color: var(--faint); font-size: var(--fs-meta) }
 .gside .gs-ago.none { display: none }
@@ -1247,7 +1247,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci .t, .ci .t .nm { color: #000; font-weight: 400 }
 .ci .pv { color: #898b8e }
 @media (hover: hover) {
-  .ci:hover { background: #f2f4f8 }
+  .ci:hover { background: #f4f4f4 }
   .ci.on:hover { background: #d8ecdf }
 }
 /* 已完成勾子: 悬停行时右侧渐显 (由透明渐变到不透明的行底色, 更快到不透明) + 勾子, 点它把这条对话标记为已完成 / 取消已完成。
@@ -1256,7 +1256,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .ci-done {
   position: absolute; top: 0; right: 0; bottom: 0; z-index: 2; width: 96px;
   display: flex; align-items: center; justify-content: flex-end; padding-right: 12px;
-  border-radius: 0 9px 9px 0; background: linear-gradient(to right, rgba(242, 244, 248, 0) 0%, rgba(242, 244, 248, .78) 26%, #f2f4f8 50%);
+  border-radius: 0 9px 9px 0; background: linear-gradient(to right, rgba(244, 244, 244, 0) 0%, rgba(244, 244, 244, .78) 26%, #f4f4f4 50%);
   opacity: 0; pointer-events: none; transition: opacity .12s;
 }
 .ci-done:focus-within { opacity: 1 }
@@ -1404,7 +1404,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 /* 类别 = 一枚按类着色的小圆点 (不占字宽, 宽度让给参数); 类别名在 title / aria-label */
 .rv-inproc .px-k { flex: none; width: 8px; height: 8px; margin: 0 4px; border-radius: 50%; background: var(--faint) }
 .rv-inproc .k-read .px-k { background: #64748b } .rv-inproc .k-search .px-k { background: #0e7490 } .rv-inproc .k-edit .px-k { background: #4f46e5 }
-.rv-inproc .k-run .px-k { background: #374151 } .rv-inproc .k-dispatch .px-k { background: #7c3aed } .rv-inproc .k-other .px-k { background: #9aa3af }
+.rv-inproc .k-run .px-k { background: #374151 } .rv-inproc .k-dispatch .px-k { background: #7c3aed } .rv-inproc .k-other .px-k { background: #a4a4a4 }
 .rv-inproc .px-tx { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap }
 .rv-inproc .px-nm { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; font-weight: 600; color: var(--ink) }
 .rv-inproc .px-tg { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--mute) }
@@ -1728,7 +1728,7 @@ button.du-pill { cursor: pointer }
   .rv-typing button.ty-one { min-height: 40px }
 }
 /* 触屏没有 hover: 已完成勾子仍用宽屏同款 (右缘渐隐底 + ✓), 平时不显示; 右滑该行 (chat.js 加 .swiped) 才露出来, 再点 ✓ 标记 / 取消已完成 */
-.ci.swiped { background: #f2f4f8 }
+.ci.swiped { background: #f4f4f4 }
 .ci.on.swiped { background: #d8ecdf }
 .ci.swiped .ci-done { opacity: 1 }
 .ci.swiped .ci-done-ic { pointer-events: auto }
