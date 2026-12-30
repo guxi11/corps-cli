@@ -2009,3 +2009,303 @@ button.du-pill { cursor: pointer }
 .img-dlg-x { position: fixed; top: 14px; right: 16px; width: 34px; height: 34px; border: 1px solid #ffffff55; border-radius: 50%; background: #00000066; color: #fff; font-size: 16px; line-height: 1; cursor: pointer }
 .img-dlg-x:hover { background: #000000aa }
 
+
+/* ── 以下由 chat.js 内联 CSS 迁来 (改这些样式只换 link, 不整页刷新) ── */
+.side-body { flex: 1; min-height: 0; display: flex }
+.convs { flex: 1; min-width: 0; overflow: auto; padding: 0 }
+.rv-list { padding: 2px 8px 16px }
+.convs-h { padding: 2px 8px 0 }
+.convs-h h2 { margin-top: 6px }
+.convs h2 > span:nth-of-type(2) { flex: none }
+.convs h2 .vt + .vt { margin-left: 0 }
+.convs h2 .vt.on { color: var(--accent) }
+.convs h2 .vt svg { flex: none }
+@media (min-width: 761px) { .app.side-list .side { width: max(332px, 25vw) } }
+/* 滚动条: 支持 ::-webkit-scrollbar 的 (Chrome / Safari) 走伪元素; 其余 (Firefox) 走标准属性。不能两套并设: Chrome 121+ / Safari 18.2+ 见到 scrollbar-width / scrollbar-color 就让 ::-webkit-scrollbar 整个失效。 */
+@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: var(--line) transparent } }
+::-webkit-scrollbar { width: 8px; height: 8px }
+::-webkit-scrollbar-track { background: transparent }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box }
+::-webkit-scrollbar-thumb:hover { background-color: var(--faint) }
+::-webkit-scrollbar-corner { background: transparent }
+.thread-in, .gside, .rolebar, .rv-mh { overflow-wrap: anywhere }
+.rv-bub { min-width: 0; overflow-wrap: anywhere }
+.rv-files { min-width: 0 }
+.rv-files .rv-chip { white-space: normal; overflow-wrap: anywhere; max-width: 100%; line-height: 1.45; padding: 1px 7px }
+.rv-mh > * { min-width: 0 }
+.gs-mem .nm { white-space: normal; overflow-wrap: anywhere }
+.gs-cls { min-width: 0; overflow-wrap: anywhere }
+.rv-list .ci .l2 .rv-chip { flex: none }
+.rv-graph { display: block; font: 11.5px/1 -apple-system, BlinkMacSystemFont, sans-serif; cursor: grab; touch-action: none; user-select: none }
+.rv-edge { stroke: #c9d2df; stroke-width: 1 }
+.rv-edge.unread { stroke: #f2a7ad; stroke-width: 1.6 }
+.rv-edge.on { stroke: var(--accent); stroke-width: 1.6 }
+.rv-hit { stroke: transparent; stroke-width: 12; cursor: pointer }
+.rv-node { cursor: grab }
+.rv-tap { fill: transparent; stroke: none; pointer-events: all }
+.rv-room rect { fill: var(--them); stroke: var(--line) }
+.rv-room text { fill: var(--ink) }
+.rv-room.on > text { fill: var(--accent); font-weight: 700 }
+.rv-person .sh, .smi .sh { fill: var(--card); stroke: var(--mute); stroke-width: 1.6 }
+.rv-person .rv-emo { font-size: 17px; fill: initial }
+.rv-person.human .rv-nm { fill: var(--human); font-weight: 600 }
+.rv-person.wizard.st-working .sh, .smi.st-working .sh { fill: #2da44e; stroke: #1a7f37 }
+.rv-body { transform-box: fill-box; transform-origin: center }
+.rv-person.wizard.st-working .rv-body { animation: rvbreath 1.8s ease-in-out infinite }
+@keyframes rvbreath { 0%, 100% { transform: scale(.88) } 50% { transform: scale(1.14) } }
+.rv-person.wizard.st-blocked .sh, .smi.st-blocked .sh { fill: #e8336d; stroke: #b3124a }
+.rv-person.wizard.st-idle .sh, .smi.st-idle .sh { fill: #e4e7ec; stroke: #7d8795 }
+.rv-person.wizard.st-starting .sh, .smi.st-starting .sh { fill: #e8f1fb; stroke: #4a7fb5; stroke-dasharray: 3 2.5 }
+.rv-person.wizard.fade .sh { animation: rvfade 180s linear var(--fd, 0ms) 1 }
+@keyframes rvfade { from { fill: #ffb020; stroke: #d97706 } to { fill: #e4e7ec; stroke: #7d8795 } }
+.rv-legend .wz.fresh { background: #ffb020; border-color: #d97706 }
+.rv-person.wizard.st-asleep .sh, .smi.st-asleep .sh { fill: #f6f7f9; stroke: #b9c0ca; stroke-dasharray: 3 2.5 }
+.rv-person.wizard.cold .sh, .smi.cold .sh { fill: #fff; stroke: #c9d0da; stroke-width: 1 }
+.rv-person.wizard.st-asleep text { fill: var(--faint) }
+.rv-lord .lb { fill: #f5b301; stroke: #6b4a00; stroke-width: 2.4; stroke-linejoin: round }
+.rv-lord .lj { fill: #f5b301; stroke: #6b4a00; stroke-width: 2 }
+.rv-lord .lr { fill: #c9372c }
+.rv-captain .cd { fill: #1f8f4f; stroke: #0a3d26; stroke-width: 2.4; stroke-linejoin: round }
+.rv-captain .cs { fill: none; stroke: #fff; stroke-opacity: .3; stroke-width: 2.4; stroke-linecap: round }
+.rv-captain .cb { fill: #0f5a38; stroke: #0a3d26; stroke-width: 2.4; stroke-linejoin: round }
+.rv-captain .cv { fill: #0a3d26; stroke: #0a3d26; stroke-width: 2; stroke-linejoin: round }
+.rv-captain .cg { fill: #f5b301; stroke: #6b4a00; stroke-width: 1.8 }
+.rv-captain .cx { fill: #fff6d6 }
+g.rv-lord, g.rv-captain { pointer-events: none }
+.rv-legend .lgcap, .rv-legend .lglord, .rv-legend .lgedge { flex: none }
+.rv-edge.host { stroke-width: 3 }
+.rv-edge.host:not(.on):not(.unread) { stroke: #7b8798 }
+.rv-ftcrown { pointer-events: none }
+.rv-room .rv-un circle { fill: #cf222e }
+.rv-room .rv-un text { fill: #fff; font-size: 9px; font-weight: 600 }
+.rv-edge.direct { stroke: #9aa7ba; stroke-width: 1.4 }
+.rv-frame rect { fill: var(--cf, #7c4dcc10); stroke: var(--cs, #b9a6e0); stroke-width: 1.1; stroke-dasharray: 6 4 }
+.rv-ftl { font-size: 12px; font-weight: 600; fill: #5b3f8f; pointer-events: none; paint-order: stroke; stroke: #f7f4fd; stroke-width: 3.5px; stroke-linejoin: round }
+.rv-ftl .fh { font-weight: 400; fill: #7c6aa6 }
+.rv-ftl .fh.none { fill: var(--faint); font-style: italic }
+.monview .rv-rawpre { max-height: none }
+.rv-mon .sh { stroke-width: 1.3 }
+.rv-mon text.rv-nm { font-size: 10.5px; fill: var(--mute) }
+.rv-mon.on text.rv-nm { fill: var(--accent); font-weight: 700 }
+.rv-room.arch { opacity: .6 }
+.rv-room.arch rect { stroke-dasharray: 3 2.5; fill: var(--card) }
+.rv-legend .lg.frm { width: 13px; height: 9px; border: 1.2px dashed #b9a6e0; background: #7c4dcc10; border-radius: 3px }
+.rv-edge.sel { stroke: var(--accent); stroke-width: 3 }
+.rv-person.wizard.on .rv-nm, .rv-person.human.on .rv-nm { fill: var(--accent); font-weight: 700 }
+.rv-legend { display: flex; flex-wrap: wrap; gap: 3px 10px; padding: 4px 10px 8px; font-size: 11px; color: var(--faint) }
+.rv-legend span { display: inline-flex; align-items: center; gap: 4px }
+.rv-legend .lg { display: inline-block; width: 9px; height: 9px; border: 1.6px solid var(--mute); box-sizing: border-box }
+.rv-legend .wz { border-radius: 50% }
+.rv-legend .wz.working { background: #2da44e; border-color: #1a7f37 }
+.rv-legend .wz.idle { background: #e4e7ec; border-color: #7d8795 }
+.rv-legend .wz.blocked { background: #e8336d; border-color: #b3124a }
+.rv-legend .wz.cold { background: #fff; border: 1px solid #c9d0da }
+.rv-legend .wz.asleep { background: #f6f7f9; border-style: dashed; border-color: #b9c0ca }
+.rv-legend .lgemo { font-size: 11px; line-height: 1 }
+.rv-legend .lgpoly { flex: none }
+.rv-legend .lgpoly polygon, .rv-legend .lgpoly circle { fill: #e4e7ec; stroke: #7d8795; stroke-width: 1.4; stroke-linejoin: round }
+.smi { flex: none; vertical-align: -4px }
+.smi:not([class*=st-]) .sh { fill: #e4e7ec; stroke: #8a93a0 }
+.rolebar .facts .fx-smi { display: inline-flex; align-items: center; cursor: help }
+.rolebar .facts .lord { color: #b07d00 }
+.rolebar .facts .lead { color: #1c6b40 }
+.rolebar .facts .fx-gear { vertical-align: -2px }
+.rv-person text { fill: var(--ink); font-size: 12px }
+.rv-person text.rv-nm { font-size: 12px; paint-order: stroke; stroke: var(--card); stroke-width: 3.5px; stroke-linejoin: round }
+.rv-room text { font-size: 13px; line-height: 16px }
+.rv-person.ghost .sh { fill: #f6f7f9; stroke: #c9d0da; stroke-dasharray: 3 2.5 }
+.rv-person.ghost text { fill: var(--faint) }
+.rv-ttl { font-size: 15.5px; line-height: 22px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.rv-sub { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-top: 3px; font-size: 11.5px; color: var(--mute) }
+.rv-lb { font-size: 15px }
+.rv-chip { display: inline-flex; align-items: center; padding: 0 6px; border-radius: 999px; background: var(--them); color: var(--mute); font-size: 11px; line-height: 17px; white-space: nowrap }
+.rv-chip.ok { background: #e8f5ee; color: #1a7f3c }
+.rv-chip.warn { background: #fdf1e3; color: #9a5b10 }
+.rv-chip.ask, .rv-chip.bad { background: #fdecec; color: #b42318 }
+.rv-chip.go { background: var(--mine); color: var(--accent) }
+.rv-chip.file { background: var(--them-soft) }
+.rv-chip.re { background: transparent; color: var(--faint); border: 1px solid var(--line) }
+.rv-act { border: 1px solid var(--line); background: var(--card); border-radius: 7px; padding: 2px 9px; font-size: 12px; cursor: pointer; color: var(--mute) }
+.rv-act:hover, .rv-act.on { color: var(--accent); border-color: var(--accent) }
+/* 图右侧的成员列: 点开一个 room 才有, 看 wizard 时收起。 */
+.gside { flex: none; width: 252px; min-height: 0; overflow: auto; border-left: 1px solid var(--line); background: var(--card); padding: 8px }
+.gs-gear { flex: none; display: inline-flex; align-items: center; line-height: 1 }
+.gside[hidden] { display: none }
+.gs-head { display: flex; align-items: center; gap: 8px; padding: 0 2px 4px; color: var(--faint); font-size: 12px; line-height: 20px }
+.gs-hl { min-width: 0 }
+.gs-hn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: auto }
+.gs-x { display: none; flex: none; margin-left: auto; width: 32px; height: 32px; border: 0; background: none; color: var(--mute); font-size: 15px; cursor: pointer }
+.gs-hn + .gs-x { margin-left: 0 }
+.gs-meta { display: flex; flex-wrap: wrap; gap: 0 8px; padding: 0 2px 4px; color: var(--faint); font-size: 11px; line-height: 1.6 }
+.gs-notice { display: flex; align-items: flex-start; gap: 5px; width: 100%; margin: 0 0 6px; padding: 5px 8px; border: 0; border-radius: 8px; background: #fff8e1; color: #6b4a00; font: inherit; font-size: 11.5px; line-height: 1.5; text-align: left; cursor: pointer }
+.gs-notice:hover { background: #fff3cd }
+.gs-np { flex: none; font-size: 11px }
+.gs-nt { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical }
+.gs-notice.on .gs-nt { display: block; -webkit-line-clamp: unset; overflow: visible }
+.gs-srcs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 6px; padding: 4px 6px; border-radius: 8px; background: var(--paper); font-size: 11.5px; line-height: 1.5 }
+.gs-sbt { flex: none; color: var(--faint); font-size: 10.5px }
+.gs-src { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; background: var(--card); color: var(--mute); font: inherit; font-size: 11px; line-height: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.gs-src.post { border-color: #cbb7ea; color: #5b3f8f; background: #f6f1fd }
+button.gs-src { cursor: pointer }
+button.gs-src:hover { color: var(--accent); border-color: var(--accent) }
+.gs-head b { color: var(--mute); font-weight: 600 }
+.gs-list { padding-top: 2px }
+.gs-item { border-radius: 6px }
+.gs-item.grp { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--paper) }
+.gs-row { display: flex; align-items: center; gap: 4px; min-width: 0; border-radius: 6px; padding-right: 6px }
+.gs-row:hover { background: var(--paper) }
+.gs-ago { flex: none; min-width: 2.6em; text-align: right; color: var(--faint); font-size: 10.5px; white-space: nowrap; cursor: pointer }
+.gs-ago.none { opacity: .6 }
+.gs-role { flex: none; font-size: 11px; line-height: 1; width: 10px; text-align: center; opacity: .8 }
+.gs-blk { margin-left: -2px; font-weight: 600; font-size: 10.5px; color: #b3124a }
+.gs-ch { width: 0; height: 0; border-left: 3.5px solid currentColor; border-top: 3px solid transparent; border-bottom: 3px solid transparent; transition: transform .12s }
+.gs-open { display: none }
+.gs-pip { display: inline-block; width: 6px; height: 6px; margin-left: 4px; border-radius: 50%; background: #cf222e; vertical-align: 2px }
+.gs-list { display: flex; flex-direction: column; gap: 2px }
+.gs-mem { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; padding: 5px 6px; border: 0; border-radius: 6px; background: none; color: var(--ink); text-align: left; cursor: pointer }
+.gs-mem .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px }
+.gs-mem.human .nm { color: var(--human) }
+.gs-mem.busy .nm { color: var(--accent) }
+.gs-mem.gone .nm { color: var(--faint); font-style: italic }
+.gs-item:has(.gs-mem.gone) .gs-ago { opacity: .6 }
+.gs-cls { flex: none; color: var(--faint); font-size: 10.5px }
+.gs-row:has(.gs-mem.me), .gs-row:has(.gs-mem.me):hover { background: var(--mine) }
+.gs-item.out .gs-mem .nm, .gs-item.out .gs-mem.human .nm, .gs-item.out .gs-mem.busy .nm { color: var(--faint) }
+.gs-item.out .gs-ago, .gs-item.out .gs-role, .gs-item.out .gs-gear, .gs-item.out .smi { opacity: .6 }
+.gs-pov { flex: none; font-size: 11px; line-height: 1 }
+.gs-due { flex: none; cursor: pointer }
+@media (max-width: 760px) { .gside { display: none } .gs-open { display: inline-flex; align-items: center } .gside.sheet:not([hidden]) { display: block; position: fixed; left: 0; right: 0; bottom: 0; width: auto; max-height: 72vh; z-index: 30; border-left: 0; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; box-shadow: 0 -10px 32px #0003; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)) } .gside.sheet .gs-x { display: inline-block } .gside.sheet .gs-mem { padding: 10px 6px } .gside.sheet .gs-due { padding: 3px 10px } .gside.sheet .gs-ago { font-size: 11.5px } .gside.sheet .gs-row { gap: 8px } }
+.rv-older { display: block; margin: 8px auto; border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 2px 12px; font-size: 12px; color: var(--mute); cursor: pointer }
+/* 一条消息: 头在气泡外 (谁 → 谁 · room · 时刻), 气泡只装正文。 */
+.rv-msg { display: flex; flex-direction: column; gap: 3px; margin: 10px 0; min-width: 0 }
+.rv-msg > .rv-mh { padding: 0 2px }
+.rv-bub { align-self: flex-start; max-width: min(88%, 720px); padding: 8px 13px; background: var(--them); border: 0; border-radius: 14px }
+.rv-msg.me .rv-bub { align-self: flex-end; background: var(--mine) }
+.rv-msg.k-system .rv-bub { background: var(--them-soft, var(--them)) }
+.rv-msg.me .rv-turn .bubbles > .say { align-self: flex-end }
+.rv-mh { display: flex; flex-wrap: wrap; gap: 3px 8px; align-items: center; font-size: 11.5px; color: var(--mute) }
+.rv-path { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; min-width: 0 }
+.rv-arr { color: var(--faint); white-space: nowrap }
+.rv-arr::before { content: '→' }
+.rv-via::before { content: '—' }
+.rv-via::after { content: '→' }
+.rv-msg.me > .rv-mh, .rv-msg.me .rv-spk > .rv-mh { flex-direction: row-reverse }
+.rv-msg.me .rv-path { flex-direction: row-reverse }
+.rv-msg.me .rv-arr::before { content: '←' }
+.rv-msg.me .rv-via::before { content: '←' }
+.rv-msg.me .rv-via::after { content: '—' }
+.rv-msg.me .rv-rawbtn { margin-left: 0 }
+.rv-au { font-weight: 600; color: var(--ink); cursor: pointer }
+.rv-au:hover { text-decoration: underline dotted var(--faint); text-underline-offset: 3px }
+.rv-au.human { color: var(--human) }
+.rv-au.daemon { color: var(--corps) }
+.rv-tag { color: var(--accent); cursor: pointer }
+.rv-roomtag { color: var(--chat); cursor: pointer; font-size: 11px; margin: 0 1px }
+.rv-roomtag:hover { text-decoration: underline dotted; text-underline-offset: 3px }
+.rv-mh time { color: var(--faint) }
+.rv-open { border: 1px solid var(--line); background: transparent; border-radius: 6px; padding: 0 6px; font-size: 11px; color: var(--faint); cursor: pointer }
+.rv-open:hover { color: var(--accent); border-color: var(--accent) }
+.rv-quote { margin: 0 0 6px; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; min-width: 0 }
+.rv-quote .rq-it { flex: 1; min-width: 0; max-width: 100%; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; gap: 1px; text-align: left; border: 0; border-radius: 8px; padding: 4px 8px; background: #0000000a; font: inherit; cursor: pointer; color: inherit }
+.rv-quote .rq-it:hover { background: #00000012 }
+.rv-quote .rq-it.rq-static, .rv-quote .rq-it.rq-static:hover { background: #0000000a; cursor: default }
+.rv-quote .rq-who { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 600; color: var(--accent) }
+.rv-quote .rq-who.human { color: var(--human) }
+.rv-quote .rq-tx { display: block; min-width: 0; max-width: 100%; font-size: 12px; line-height: 1.45; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.rv-quote .rq-gone { font-style: italic; color: var(--faint); cursor: default }
+.rv-quote .rq-more { flex: none; align-self: center; border: 0; border-radius: 999px; padding: 0 7px; font-size: 11px; line-height: 18px; background: #0000000a; color: var(--mute); cursor: pointer }
+.rv-quote .rq-more.on { color: var(--accent); background: var(--mine) }
+.rv-quote .rq-rest { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px }
+.rv-quote .rq-rest[hidden] { display: none }
+.rv-open { display: inline-flex; align-items: center; gap: 4px }
+.rv-och { width: 0; height: 0; border-left: 5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .12s }
+.rv-open.on { background: var(--mine); color: var(--accent); border-color: var(--accent); font-weight: 600 }
+.rv-open.on .rv-och { transform: rotate(90deg) }
+.rv-tx { font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; color: #1f2328 }
+.rv-tx > :first-child { margin-top: 0 }
+.rv-tx > :last-child { margin-bottom: 0 }
+.rv-tx p { margin: .6em 0 }
+.rv-tx h1, .rv-tx h2, .rv-tx h3, .rv-tx h4 { margin: 1em 0 .4em; font-weight: 600; line-height: 1.35 }
+.rv-tx h1 { font-size: 1.4em }
+.rv-tx h2 { font-size: 1.2em }
+.rv-tx h3 { font-size: 1.05em }
+.rv-tx h4 { font-size: 1em }
+.rv-tx ul, .rv-tx ol { margin: .6em 0; padding-left: 1.6em }
+.rv-tx li { margin: .2em 0 }
+.rv-tx li > p { margin: .2em 0 }
+.rv-tx code { background: #0000000d; border-radius: 4px; padding: 1px 5px; font-size: .9em; font-family: ui-monospace, Menlo, monospace }
+.rv-tx pre { background: #ffffffb3; border-radius: 8px; padding: 8px 10px; margin: .6em 0; overflow: auto; font-size: 12.5px; line-height: 1.5 }
+.rv-tx pre code { background: transparent; padding: 0; font-size: inherit }
+.rv-tx blockquote { margin: .6em 0; padding: .1em 1em; border-left: 3px solid #0000001f; color: #656d76 }
+.rv-tx table { border-collapse: collapse; margin: .7em 0; display: block; overflow: auto; max-width: 100% }
+.rv-tx th, .rv-tx td { border: 1px solid #0000001a; padding: 5px 10px }
+.rv-tx th { background: #0000000a; font-weight: 600 }
+.rv-tx hr { border: 0; border-top: 1px solid #0000001a; margin: .9em 0 }
+.rv-tx a { color: #0969da; text-decoration: none }
+.rv-tx a:hover { text-decoration: underline }
+.rv-empty { color: var(--faint); font-size: 12px; margin: 0 }
+.rv-turn { margin: 0; padding: 0; border: 0; background: none }
+.rv-turn .turn-group { margin: 0 }
+.rv-mark { margin: 10px 12px; display: flex; justify-content: center }
+.rv-none { padding: 14px; color: var(--faint); font-size: 12.5px }
+.rv-note { margin: 8px 12px; padding: 7px 10px; border-radius: 8px; background: #fdf1e3; color: #9a5b10; font-size: 12px }
+.rv-charter { margin: 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 12px }
+.rv-charter h4 { margin: 6px 0 2px; font-size: 11.5px; color: var(--faint); font-weight: 600 }
+.rv-charter h5 { margin: 8px 0 2px; font-size: 11.5px; color: var(--faint) }
+.rv-charter pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; color: var(--mute) }
+/* 一轮写进账本的气泡: 过程框下面, 靠自己那一侧; 多颗时各带一行小头 (去处 / 定论)。 */
+.rv-spk { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; min-width: 0 }
+.rv-msg.me .rv-spk { align-items: flex-end }
+.rv-smh { font-size: 11px }
+.rv-smh time { margin-left: 6px }
+.rv-files { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px }
+/* reminder 标签收在气泡底: 默认只露种类, 点开看原文。 */
+.rv-bub .rems { padding: 4px 0 0 }
+.rv-bub .rem-raw { max-height: 360px; overflow: auto }
+.rv-mh .mstat { display: inline-flex; gap: 6px; align-items: center; color: var(--faint) }
+.ho-who[data-node], .ho-line[data-node] { cursor: pointer }
+/* 标题行: room 名 × 👁 role 名 —— ×「取消选择 room」夹在两者之间, 消除的是前者。× 触控区 32px (窄屏不挤标题: 标题先让位 min-width:0), 字形 14px, 与返回键 chevron 同一套线描。 */
+.rv-trow { display: flex; align-items: center; gap: 2px; min-width: 0 }
+.rv-trow .rv-ttl { min-width: 0; flex: 0 1 auto }
+.rv-pov-tag { flex: 0 1 auto; min-width: 4.2em; max-width: 45%; margin-left: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 400; color: var(--faint) }
+.rv-clr { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin: -5px 0; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--mute); cursor: pointer }
+.rv-clr:hover, .rv-clr:focus-visible { color: var(--ink); background: var(--paper) }
+.rv-clr svg { display: block }
+.rv-sys { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 0 8px; margin: 8px 12px; padding: 0 4px; min-width: 0; color: var(--faint); font-size: 11.5px; line-height: 1.6; text-align: center; overflow-wrap: anywhere }
+.rv-sys time { flex: none; font-size: 10.5px; opacity: .8 }
+.rv-sys.remove > span { color: var(--mute) }
+/* wizard 全部聊天记录: 宪章块放在时间轴最顶, 默认收起成安静的一条 bar */
+.rv-charter-box { margin: 0 0 2px; border: 0; border-radius: 0; background: none; overflow: visible }
+.rv-charter-box.in-stream { margin: 6px 12px 8px }
+.rv-charter-bar { display: flex; align-items: center; gap: 6px; width: 100%; box-sizing: border-box; padding: 5px 10px; border: 1px dashed var(--line); border-radius: 9px; background: transparent; color: var(--faint); font: inherit; font-size: 11.5px; line-height: 18px; text-align: left; cursor: pointer }
+.rv-charter-bar:hover { color: var(--mute); border-color: var(--faint); background: var(--paper) }
+.rv-charter-box.open .rv-charter-bar { color: var(--mute); border-style: solid; border-color: var(--line); border-radius: 9px 9px 0 0; background: var(--paper) }
+.rv-ch-ic { flex: none }
+.rv-ch-t { flex: none; font-weight: 600; color: var(--mute) }
+.rv-ch-m { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums }
+.rv-charter-bar .rv-och { flex: none; transition: transform .12s }
+.rv-charter-box.open .rv-och { transform: rotate(90deg) }
+.rv-charter-bd { padding: 8px 12px 10px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 9px 9px; background: var(--card) }
+.rv-charter-bd h5 { margin: 10px 0 3px; font-size: 11.5px; color: var(--faint); font-weight: 600 }
+.rv-charter-bd h5:first-child { margin-top: 0 }
+.rv-charter-bd pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; line-height: 1.55; color: var(--mute) }
+/* wizard 全部聊天记录: 工具调用独立成块 — 默认折叠成很淡的一条, 展开靠右 (左留 >=16%, 窄屏不溢出) */
+.rv-tproc { align-self: flex-end; margin-left: auto; width: fit-content; min-width: 0; max-width: min(84%, 720px); box-sizing: border-box; display: flex; flex-direction: column; align-items: stretch }
+.rv-tproc-bar { display: inline-flex; align-items: center; gap: 4px; width: fit-content; max-width: 100%; box-sizing: border-box; min-height: 20px; padding: 0 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--them); color: var(--mute); font: inherit; font-size: 11.5px; line-height: 18px; text-align: left; cursor: pointer; white-space: nowrap; transition: background-color .12s ease, border-color .12s ease, color .12s ease }
+.rv-tproc-bar:hover { color: var(--ink); border-color: var(--faint); background: var(--them-soft) }
+.rv-tproc-bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.rv-tproc-bar .rv-tpb-dg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.rv-tproc-bar .rv-och { flex: none; transition: transform .12s }
+.rv-tproc.open .rv-tproc-bar { color: var(--st-go); border-color: color-mix(in srgb, var(--st-go) 32%, var(--line)); background: var(--st-go-bg) }
+.rv-tproc.open .rv-tproc-bar .rv-och { transform: rotate(90deg) }
+.rv-tproc.live:not(.open) .rv-tproc-bar { border-color: color-mix(in srgb, var(--st-go) 38%, var(--line)) }
+.rv-tproc .rv-tpb-live { flex: none; padding: 0 6px; border-radius: var(--r-chip); background: var(--st-go-bg); color: var(--st-go); font-size: 10.5px; line-height: 16px }
+.rv-tproc .rv-inproc { margin: 3px 0 0; max-width: 100%; padding: 5px 8px 7px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper) }
+/* 步骤行一律单行: 参数过长行内省略 (规则在 chat.css 的 .rv-inproc .px-tx / .px-tg), 全部记录视图不再另开折行 */
+/* wizard 视图的旧式 .rv-turn .steps 路径: 同一套 — 折叠态很淡, 展开后靠右、左留 >=16% */
+.thread-in .rv-turn .steps { width: fit-content; max-width: min(84%, 720px); margin-left: auto; box-sizing: border-box }
+.thread-in .rv-turn .steps.folded { padding: 2px 10px; border: 1px dashed var(--line); border-radius: 999px; background: transparent; color: var(--faint); font-size: 11.5px; line-height: 18px; opacity: .78 }
+.thread-in .rv-turn .steps.folded > .steps-head { width: auto; padding: 0; color: inherit; font: inherit }
+.thread-in .rv-turn .steps.folded > .steps-head:hover { color: var(--mute) }
+.thread-in .rv-turn .steps:not(.folded) { border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--paper) 70%, transparent) }
+@media (max-width: 760px) { .rv-tproc, .thread-in .rv-turn .steps { max-width: calc(100% - 28px) } }
