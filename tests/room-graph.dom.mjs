@@ -1248,7 +1248,7 @@ try {
     await pg.click(".gside .du-card .du-main");
     await pg.waitForFunction(() => { const r = document.querySelector('.rv-msg[data-id="aa000001.1"]'); return r && r.classList.contains("hit"); }, null, { timeout: 5000 });
     assert.equal(await pg.evaluate(() => !!document.querySelector("#tb-jb")), false, "记录已在当前 chat detail: 点账不切视角, 顶栏不出返回");
-    assert.match(await pg.evaluate(() => document.querySelector(".rv-ttl").textContent), /全部聊天记录/, "仍留在成员的全部记录视图");
+    assert.match(await pg.evaluate(() => document.querySelector(".rv-ttl").textContent), /^alice：/, "仍留在成员的全部记录视图 (组合视图起标题 = 成员：自动补全的 rooms, 不再写「的全部聊天记录」)");
     // 点对象名 → 换到 ta 的视角, 也有返回
     await pg.click(".gside .du-card button.du-wh");
     await pg.waitForFunction(() => document.querySelector("#tb-jb") && /bob/.test(document.querySelector(".rv-ttl").textContent), null, { timeout: 5000 });
@@ -1294,7 +1294,7 @@ try {
     await jp.click('.gside .du-card[data-du-card="aa000001.3"] .du-main');
     await jp.waitForFunction(() => { const r = document.querySelector('.rv-msg[data-id="aa000001.3"]'); return r && r.classList.contains("hit"); }, null, { timeout: 5000 });
     assert.equal(await jp.evaluate(() => !!document.querySelector("#tb-jb")), false, "记录已在当前 chat detail: 点依赖图的 duty 不切视角, 顶栏不出返回");
-    assert.match(await jp.evaluate(() => document.querySelector(".rv-ttl").textContent), /全部聊天记录/, "仍留在成员的全部记录视图");
+    assert.match(await jp.evaluate(() => document.querySelector(".rv-ttl").textContent), /^alice：/, "仍留在成员的全部记录视图 (组合视图起标题 = 成员：自动补全的 rooms, 不再写「的全部聊天记录」)");
     await jp.close();
     globalThis.__graph = undefined;
   }
