@@ -2724,13 +2724,23 @@ try {
     assert.equal(badW.length, 0, "高亮块贴满 chat detail (thread) 宽度、左右不留空: " + JSON.stringify([combo.thread, badW.slice(0, 2)]));
     assert.ok(combo.rows.every((r) => r.radius === "0px"), "高亮块方角 (border-radius 0): " + JSON.stringify([...new Set(combo.rows.map((r) => r.radius))]));
     assert.ok(combo.rows.every((r) => /0\.08\)$/.test(r.bg)) && combo.tags.every((t) => /0\.08\)$/.test(t.bg)), "高亮底色 alpha 减半 (.08): " + JSON.stringify([combo.rows[0] && combo.rows[0].bg, combo.tags[0] && combo.tags[0].bg]));
-    const bubBg = await pg.evaluate(() => {
-      const b = document.querySelector('#thread-in .rv-msg.room-hl[data-id="aa000001.4"] .rv-bub');
-      const cs = getComputedStyle(b).backgroundColor;
-      const m = cs.match(/rgba?\([^)]*,\s*([\d.]+)\)/) || cs.match(/\/\s*([\d.]+)\)/);
-      return { cs, a: m ? parseFloat(m[1]) : 1 };
+    const bubStyle = await pg.evaluate(() => {
+      const parseA = (cs) => { const m = cs.match(/rgba\([^)]*,\s*([\d.]+)\)/) || cs.match(/\/\s*([\d.]+)\)/); return { cs, a: m ? parseFloat(m[1]) : 1 }; };
+      const me = document.querySelector('#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
+      const them = document.querySelector('#thread-in .rv-msg.room-hl[data-id="aa000001.1"]');
+      const dm = document.querySelector('#thread-in .rv-msg.room-hl[data-id="bb000002.1"]');
+      return {
+        me: parseA(getComputedStyle(me.querySelector(".rv-bub")).backgroundColor),
+        them: parseA(getComputedStyle(them.querySelector(".rv-bub")).backgroundColor),
+        meBar: getComputedStyle(me).boxShadow,
+        dmBar: getComputedStyle(dm).boxShadow,
+      };
     });
-    assert.ok(bubBg.a > 0.3 && bubBg.a < 1, "高亮块内气泡底为半透明叠层: " + JSON.stringify(bubBg));
+    assert.ok(bubStyle.me.a === 1 && bubStyle.them.a === 1, "高亮块内气泡保持不透明原配色: " + JSON.stringify([bubStyle.me, bubStyle.them]));
+    assert.equal(bubStyle.me.cs, "rgb(238, 247, 242)", "me 气泡仍是原 --mine-bub: " + bubStyle.me.cs);
+    assert.equal(bubStyle.them.cs, "rgb(244, 244, 244)", "them 气泡仍是原 --them: " + bubStyle.them.cs);
+    assert.ok(/inset/.test(bubStyle.meBar) && /3px 0px 0px 0px/.test(bubStyle.meBar) && /rgb\(255, 196, 0\)/.test(bubStyle.meBar), "高亮块左侧带 room 色条 (G=#ffc400): " + bubStyle.meBar);
+    assert.ok(/rgb\(64, 158, 255\)/.test(bubStyle.dmBar), "不同 room 色条取对应 room 色: " + bubStyle.dmBar);
     const ordered = combo.rows.slice().sort((a, b) => a.top - b.top);
     const ov = ordered.filter((r, i) => i && r.top < ordered[i - 1].bottom - 0.5);
     assert.equal(ov.length, 0, "相邻高亮块不重叠 (颜色不叠加): " + JSON.stringify(ov.slice(0, 2)));

@@ -1835,16 +1835,17 @@ button.du-pill { cursor: pointer }
   --hl-bg: rgba(var(--hl-rgb, 255, 196, 0), .08);
   --hl-hover: rgba(var(--hl-rgb, 255, 196, 0), .17);
   --hl-line: rgba(var(--hl-rgb, 255, 196, 0), .55);
+  --hl-bar: rgb(var(--hl-rgb, 255, 196, 0));
 }
-.rv-msg.room-hl, .rv-msg.wb.room-hl { --hl-py: 7px; cursor: pointer; background: var(--hl-bg); border-radius: 0; padding: var(--hl-py) var(--thread-px, 20px); margin: calc(-1 * var(--hl-py)) calc(-1 * var(--thread-px, 20px)) }
+.rv-msg.room-hl, .rv-msg.wb.room-hl { --hl-py: 7px; cursor: pointer; background: var(--hl-bg); border-radius: 0; padding: var(--hl-py) var(--thread-px, 20px); margin: calc(-1 * var(--hl-py)) calc(-1 * var(--thread-px, 20px)); box-shadow: inset 3px 0 0 var(--hl-bar) }
 /* 系统消息并入相邻同 room 高亮块时: 同样满宽方角、首尾相接 */
-.rv-sys.room-hl { --hl-py: 7px; cursor: pointer; background: var(--hl-bg); border-radius: 0; padding: var(--hl-py) var(--thread-px, 20px); margin: calc(-1 * var(--hl-py)) calc(-1 * var(--thread-px, 20px)) }
+.rv-sys.room-hl { --hl-py: 7px; cursor: pointer; background: var(--hl-bg); border-radius: 0; padding: var(--hl-py) var(--thread-px, 20px); margin: calc(-1 * var(--hl-py)) calc(-1 * var(--thread-px, 20px)); box-shadow: inset 3px 0 0 var(--hl-bar) }
 /* 高亮块加了左右/上下 padding, 绝对定位的发送者头像要跟着回到内容框 (与未高亮消息同一对齐) */
 .rv-msg.room-hl .rv-avc { left: var(--thread-px, 20px); top: calc(1px + var(--hl-py, 7px)) }
 .rv-msg.wb.me.room-hl .rv-avc { left: auto; right: var(--thread-px, 20px) }
 .rv-msg.room-hl.hl-cont-top, .rv-msg.room-hl.hl-cont-bot, .rv-tproc.room-hl.hl-cont-top, .rv-tproc.room-hl.hl-cont-bot, .rv-sys.room-hl.hl-cont-top, .rv-sys.room-hl.hl-cont-bot { border-radius: 0 }
 /* 过程块原本靠右且 width:fit-content; 高亮时外层贴满 chat detail 宽 (bar 仍靠右) */
-.rv-tproc.room-hl { --hl-py: 7px; cursor: pointer; background: var(--hl-bg); border-radius: 0; align-self: stretch; width: auto; max-width: none; margin: calc(-1 * var(--hl-py)) calc(-1 * var(--thread-px, 20px)); padding: var(--hl-py) var(--thread-px, 20px) }
+.rv-tproc.room-hl { --hl-py: 7px; cursor: pointer; background: var(--hl-bg); border-radius: 0; align-self: stretch; width: auto; max-width: none; margin: calc(-1 * var(--hl-py)) calc(-1 * var(--thread-px, 20px)); padding: var(--hl-py) var(--thread-px, 20px); box-shadow: inset 3px 0 0 var(--hl-bar) }
 .rv-tproc.room-hl > .rv-tproc-bar { align-self: flex-end }
 /* 选中某 room: 不是加深底色, 而是只展示该 room 的消息块 (其余直接子块隐藏) */
 .thread-in > .hl-filter-off { display: none }
@@ -1860,10 +1861,8 @@ button.du-pill { cursor: pointer }
 .chathead .rv-ttl-mem[data-member-only] { cursor: pointer }
 .chathead .rv-ttl-mem[data-member-only]:hover, .chathead .rv-ttl-mem[data-member-only]:focus-visible { text-decoration: underline dotted var(--faint); text-underline-offset: 3px; outline: none }
 
-/* 高亮块内的普通气泡: 用半透明叠层 (主题 token color-mix, 浅色=半透明白/淡绿, 深色=半透明墨色随 --card/--mine-bub 自动跟随),
-   让高亮底色透上来, 不出现一块不透明灰/绿盖住底色; 状态气泡 / 系统消息保持各自语义样式。 */
-.rv-msg.room-hl:not(.by-sys):not(.st-need):not(.st-err):not(.k-system) .rv-bub { background: color-mix(in srgb, var(--card) 60%, transparent) }
-.rv-msg.room-hl.me:not(.by-sys):not(.st-need):not(.st-err):not(.k-system) .rv-bub { background: color-mix(in srgb, var(--mine-bub) 60%, transparent) }
+/* 高亮块内气泡保持各自原不透明配色 (浅色 #f4f4f4 / #eef7f2, 对比度 ≥14:1); 高亮由满宽块底色 + 左侧 room 色条表达,
+   避免半透明叠层把气泡染色发脏、也保留 me/them 气泡的语义区分与文字清晰度。 */
 
 /* 光标: 仅高亮块背景空白处 pointer (点击触发过滤); 块内气泡/文字/过程块内容/系统消息文本用 text,
    按钮/链接仍保持自己的 pointer (元素自身规则优先, 这里补齐通用兜底)。 */
