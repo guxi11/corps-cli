@@ -2363,6 +2363,18 @@
   var HL_PALETTE = ['255, 196, 0', '64, 158, 255', '52, 199, 89', '175, 82, 222', '255, 120, 0', '255, 80, 140', '0, 188, 212', '244, 67, 54', '139, 195, 74', '121, 85, 255', '0, 150, 136', '161, 136, 127'];
   var HL_COLORS = HL_PALETTE.length;
   var hlRgb = function (idx) { return HL_PALETTE[((idx % HL_COLORS) + HL_COLORS) % HL_COLORS]; };
+  // 系统消息 (author.kind=system/daemon, by-sys 那类 / 系统通知行): 算「历史包含几个 room」时不算,
+  // 免得多出一条系统提醒就把成员判成跨 room 或引入假 room。
+  var hlSysAuthor = function (m) { return !!(m && m.author && (m.author.kind === 'system' || m.author.kind === 'daemon')); };
+  var hlSysMsg = function (m) { return !!m && (hlSysAuthor(m) || m.kind === 'system'); };
+  var hlSysFrom = function (f) { return !!f && typeof f.from === 'string' && /^system:/.test(f.from); };
+  var hlSysRow = function (f) {
+    if (!f) return false;
+    if (f.kind === 'note' || f.kind === 'mark') return true;
+    if (hlSysFrom(f)) return true;
+    if (f.row && hlSysMsg(f.row)) return true;
+    return false;
+  };
   var memberAllRooms = function () {
     var out = [], seen = {};
     var add = function (id) {
@@ -2373,13 +2385,13 @@
     };
     // 相关 room: 名册里该成员在场的 room (顺序稳定, 不随历史分页变)
     (W.rooms || []).forEach(function (r) { if (roomHasRole(r, isRoleId)) add(r.id); });
-    // 完整历史里出现过的 room (含账本行 / 过程块 / 气泡 / 流里的行)
-    (D.msgs || []).forEach(function (m) { if (m && m.room) add(m.room); });
+    // 完整历史里出现过的 room (含账本行 / 过程块 / 气泡 / 流里的行); 系统消息不算
+    (D.msgs || []).forEach(function (m) { if (m && m.room && !hlSysMsg(m)) add(m.room); });
     (D.streamOld || []).concat(D.stream || []).forEach(function (f) {
-      if (!f) return;
+      if (!f || hlSysRow(f)) return;
       if (f.room) add(f.room);
-      if (f.row && f.row.room) add(f.row.room);
-      if (f.said) f.said.forEach(function (m) { if (m && m.room) add(m.room); });
+      if (f.row && f.row.room && !hlSysMsg(f.row)) add(f.row.room);
+      if (f.said) f.said.forEach(function (m) { if (m && m.room && !hlSysMsg(m)) add(m.room); });
     });
     return out;
   };
@@ -2492,33 +2504,59 @@
   };
   // 给当前时间轴里属于组合 rooms 的消息块挂高亮 class; 相邻同 room 的连成一片 (hl-cont-top / hl-cont-bot)。
   // 选中某 room 时: 只展示该 room 的消息块 (其余直接子块挂 hl-filter-off 隐藏), 不使用加深底色的选中态。
+  // 系统消息 (data-hl-sys): 本身不计入 room / 不高亮; 若前后最近的非系统消息都是有高亮且同 room, 并入该 room 连续块 (data-hl-merged)。
   var paintMemberHL = function () {
     var rooms = memberHLRooms(), map = {};
     if (rooms) rooms.forEach(function (r, i) { map[canonRoom(r.roomId)] = i; });
     var sel = hlSelectedRoom(rooms ? { rooms: rooms } : null);
     if (!sel && inner && inner.style && (inner.style.paddingTop || inner.style.paddingBottom)) { inner.style.paddingTop = ''; inner.style.paddingBottom = ''; }
-    var kids = (inner && inner.children) || [], prev = '', prevEl = null;
+    var kids = (inner && inner.children) || [], info = [];
     for (var i = 0; i < kids.length; i++) {
       var el = kids[i];
       var raw = el.getAttribute ? el.getAttribute('data-hl-room') : '';
       var rid = raw ? canonRoom(raw) : '';
-      var idx = rid && map[rid] !== undefined ? map[rid] : -1;
+      var sys = !!(el.getAttribute && el.getAttribute('data-hl-sys'));
+      var idx = (!sys && rid && map[rid] !== undefined) ? map[rid] : -1;
+      info.push({ el: el, sys: sys, rid: sys ? '' : rid, idx: idx, merged: false });
+    }
+    for (var i = 0; i < info.length; i++) {
+      if (!info[i].sys) continue;
+      var pr = '';
+      for (var p = i - 1; p >= 0; p--) {
+        if (info[p].sys) continue;
+        if (info[p].idx >= 0) pr = info[p].rid;
+        break;   // 只认同侧最近的非系统消息; 它没高亮就没有同色邻居
+      }
+      if (!pr) continue;
+      var nr = '';
+      for (var n = i + 1; n < info.length; n++) {
+        if (info[n].sys) continue;
+        if (info[n].idx >= 0) nr = info[n].rid;
+        break;
+      }
+      if (nr && nr === pr) { info[i].rid = pr; info[i].idx = map[pr]; info[i].merged = true; }
+    }
+    var prev = '', prevEl = null;
+    for (var i = 0; i < info.length; i++) {
+      var o = info[i], el = o.el;
       if (el.classList) {
         el.classList.remove('room-hl', 'hl-cont-top', 'hl-cont-bot', 'hl-filter-off', 'hl-selected');
         for (var c = 0; c < HL_COLORS; c++) el.classList.remove('hl-c' + c);
       }
       if (el.style) el.style.removeProperty('--hl-rgb');
-      if (sel && rid !== sel) {
+      if (el.removeAttribute) el.removeAttribute('data-hl-merged');
+      if (sel && o.rid !== sel) {
         el.classList.add('hl-filter-off');
         prev = ''; prevEl = null;
         continue;
       }
-      if (idx < 0) { prev = ''; prevEl = null; continue; }
-      el.classList.add('room-hl', 'hl-c' + (idx % HL_COLORS));
+      if (o.idx < 0) { prev = ''; prevEl = null; continue; }
+      el.classList.add('room-hl', 'hl-c' + (o.idx % HL_COLORS));
       if (sel) el.classList.add('hl-selected');
-      if (el.style) el.style.setProperty('--hl-rgb', hlRgb(idx));
-      if (prev === rid) { el.classList.add('hl-cont-top'); if (prevEl) prevEl.classList.add('hl-cont-bot'); }
-      prev = rid; prevEl = el;
+      if (el.style) el.style.setProperty('--hl-rgb', hlRgb(o.idx));
+      if (o.sys && o.merged) el.setAttribute('data-hl-merged', o.rid);
+      if (prev === o.rid) { el.classList.add('hl-cont-top'); if (prevEl) prevEl.classList.add('hl-cont-bot'); }
+      prev = o.rid; prevEl = el;
     }
   };
   var detailTitle = function (plain, roomOnly) {
@@ -3650,7 +3688,7 @@
     var v = D.verdicts && D.verdicts[m.id];
     var verdict = v ? '<div class="rv-verdict">感知 → ' + esc((v.toNames || []).join(', ')) + (v.why ? ' · ' + esc(v.why) : '') + '</div>' : '';
     var bub = hand ? handoffHTML(m) : (bubbleHTML(m, { noQuote: prog }) || '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>');
-    return '<article class="rv-msg wb ' + (me ? 'me' : 'them') + ' k-' + esc(m.kind) + (prog ? ' st-prog' : '') + (needSt(m) === 'need' ? ' st-need' : '') + (m.status === 'error' ? ' st-err' : '') + (hand ? ' hand' : '') + (cont ? ' cont' : '') + (m.author && (m.author.kind === 'system' || m.author.kind === 'daemon') ? ' by-sys' : '') + '" data-id="' + esc(m.id) + '"' + (m.room ? ' data-hl-room="' + esc(m.room) + '"' : '') + '>' +
+    return '<article class="rv-msg wb ' + (me ? 'me' : 'them') + ' k-' + esc(m.kind) + (prog ? ' st-prog' : '') + (needSt(m) === 'need' ? ' st-need' : '') + (m.status === 'error' ? ' st-err' : '') + (hand ? ' hand' : '') + (cont ? ' cont' : '') + (m.author && (m.author.kind === 'system' || m.author.kind === 'daemon') ? ' by-sys' : '') + '" data-id="' + esc(m.id) + '"' + (m.room ? ' data-hl-room="' + esc(m.room) + '"' : '') + (hlSysMsg(m) ? ' data-hl-sys="1"' : '') + '>' +
       '<div class="rv-avc">' + (cont ? '' : avatarHTML(m.author, m.authorName, author)) + '</div>' +
       '<div class="rv-body">' + (cont ? tools : head) +
       // 过程发生在这句话之前: 活动条 / 过程框排在头与气泡之间, 与一轮里「先过程、后回复」的时间顺序一致。
@@ -3658,7 +3696,7 @@
   };
   // 成员进出 = 居中的小号灰色系统通知 (服务端已把同类连续变动折成一条, 文案也是它写好的)。
   var noteHTML = function (n) {
-    return '<div class="rv-sys ' + esc(n.note || n.kind || '') + '" data-id="' + esc(n.id) + '"><span>' + esc(n.text) +
+    return '<div class="rv-sys ' + esc(n.note || n.kind || '') + '" data-id="' + esc(n.id) + '" data-hl-sys="1"' + (n.room ? ' data-hl-room="' + esc(n.room) + '"' : '') + '><span>' + esc(n.text) +
       (n.roomLabel ? ' · ' + esc(n.roomLabel) : '') + '</span><time>' + esc(fmtDay(n.at || n.ts)) + '</time></div>';
   };
   // <notes-merge>: 通知按 at 插进已加载的那一段消息里; 还有更早的页 (earlier) 时, 早于最早一条已加载消息的通知先不画 (翻到那一页才出现)。
@@ -3789,7 +3827,7 @@
           : '';
         var rawBody = inj && inj.raw ? '<pre class="rv-rawpre">' + esc(inj.raw) + '</pre>' : '';
         var sysAu = f.from === 'system:';
-        out.push('<article class="rv-msg them" data-id="' + esc(f.id) + '"' + (f.room ? ' data-hl-room="' + esc(f.room) + '"' : '') + '>' +
+        out.push('<article class="rv-msg them" data-id="' + esc(f.id) + '"' + (f.room ? ' data-hl-room="' + esc(f.room) + '"' : '') + (hlSysRow(f) ? ' data-hl-sys="1"' : '') + '>' +
           routeHead({
             au: '<span class="rv-au' + (sysAu ? ' daemon' : /^human:/.test(f.from || '') ? ' human' : '') + '" data-node="' + esc(sysAu ? '' : f.from) + '">' +
               (sysAu ? '<i class="au-c" aria-hidden="true"></i>' : esc(f.fromLabel || '👤') + ' ') + esc(f.fromName || f.from) + '</span>',
@@ -3816,7 +3854,7 @@
         tail: '<time>' + esc(fmtDay(f.ts)) + '</time>' + (f.era && !f.staleAt ? chip('未发言', '') : '') +
           (f.meta ? '<span class="mstat">' + f.meta + '</span>' : '')
       });
-      out.push('<article class="rv-msg me" data-id="' + esc(f.id) + '"' + (f.room ? ' data-hl-room="' + esc(f.room) + '"' : '') + '>' + head +
+      out.push('<article class="rv-msg me" data-id="' + esc(f.id) + '"' + (f.room ? ' data-hl-room="' + esc(f.room) + '"' : '') + (hlSysFrom(f) ? ' data-hl-sys="1"' : '') + '>' + head +
         (f.html ? '<div class="rv-turn">' + f.html + '</div>' : '') + spokenHTML(said, f) + '</article>');
     }
     return out.join('');
@@ -5421,7 +5459,7 @@
     // 成员 + room 组合: 点高亮块背景 = 选中 / 取消同 room 这一组高亮 (点里面的按钮 / 链接 / 划选文字不算)。
     var hlm = t.closest('.room-hl');
     if (hlm && !t.closest('a,button,summary,details,input,textarea,select,label,code,[role="button"],[data-node],[data-jump-room],[data-qid],.rv-tools,.rv-quote,.rv-tproc-bar,.rv-rawbtn,.rv-open,.rv-dg,.rv-art,.rem,.steps,.rv-fwd,.rv-files,.rv-turn,.dt-jump') && !String(window.getSelection() || '')) {
-      var hrid = hlm.getAttribute('data-hl-room');
+      var hrid = hlm.getAttribute('data-hl-merged') || hlm.getAttribute('data-hl-room');
       if (hrid) { toggleMemberHL(hrid, hlm); return; }
     }
     var ct = t.closest('[data-charter-toggle]');

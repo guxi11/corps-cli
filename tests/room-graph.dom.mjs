@@ -3040,6 +3040,73 @@ try {
     assert.equal(flipRed.nAnim + flipRedAfter, 0, "reduced-motion 跳过 FLIP 动画: " + JSON.stringify([flipRed, flipRedAfter]));
     await pgF.close();
     globalThis.__wizMsgs = undefined;
+
+    // e) 系统消息: 不算入历史 room 计数 / 不引入假 room; 前后同 room 高亮则并入连续块, 不同则中性
+    globalThis.__extraNodes = [{ target: "chat:wrG#sam", kind: "wizard", uid: "w" + "7".padStart(12, "0"), name: "SamDavis0", label: "SamDavis0", base: G, tag: "sam", chat: "群G", cwd: "/w/sam", busy: false, alive: true, lastTs: T0 + 200, rels: [] }];
+    const nm = (id, room, base, i, text) => ({ ...base, id, seq: 30 + i, at: T0 + 30000 + i * 1000, room, text, turn: undefined, duties: undefined });
+    const sysm = (id, room, i, text) => ({ ...msgs[0], id, seq: 30 + i, at: T0 + 30000 + i * 1000, room, author: { kind: "daemon", id: "daemon" }, authorName: "daemon", kind: "system", text, turn: undefined, duties: undefined });
+    globalThis.__wizMsgs = [
+      nm("sysg1.1", G, msgs[0], 0, "G 1"),
+      sysm("sysg2.1", G, 1, "G 系统"),
+      nm("sysg3.1", G, msgs[2], 2, "G 2"),
+      sysm("sysmix.1", G, 3, "G/DM 之间系统"),
+      nm("sysd4.1", DM, msgs[4], 4, "DM 1"),
+      sysm("sysend.1", DM, 5, "末尾系统"),
+    ];
+    const pgS2 = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    await pgS2.goto(base + "/role?id=t-ticket&role=" + enc("chat:wrG#sam") + "&room=", { waitUntil: "load" });
+    await pgS2.waitForFunction(() => document.querySelectorAll("#thread-in .rv-msg").length === 6, null, { timeout: 8000 });
+    await pgS2.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
+    await pgS2.waitForTimeout(200);
+    const sysInfo = await pgS2.evaluate(([g, dm]) => {
+      const inner = document.querySelector("#thread-in");
+      const info = (id) => { const e = inner.querySelector('.rv-msg[data-id="' + id + '"]'); const b = e.getBoundingClientRect(); const cs = getComputedStyle(e); return { cls: e.className, merged: e.getAttribute("data-hl-merged"), x: b.x, w: b.width, top: b.top, bottom: b.bottom, bg: cs.backgroundColor, disp: cs.display }; };
+      const th = document.querySelector("#thread"), tb = th.getBoundingClientRect();
+      const tags = [...document.querySelectorAll(".rv-ttl .rv-ttl-sum")].map((e) => ({ room: e.getAttribute("data-room-go"), cls: e.className }));
+      return {
+        g1: info("sysg1.1"), sysG: info("sysg2.1"), g2: info("sysg3.1"),
+        mix: info("sysmix.1"), d1: info("sysd4.1"), end: info("sysend.1"),
+        threadW: th.clientWidth, threadX: tb.x, tags,
+      };
+    }, [G, DM]);
+    assert.deepEqual(sysInfo.tags.map((t) => t.room), [G, DM], "历史 room 从非系统消息收集 (G / DM): " + JSON.stringify(sysInfo.tags));
+    assert.ok(/room-hl/.test(sysInfo.sysG.cls) && /hl-c0/.test(sysInfo.sysG.cls) && sysInfo.sysG.merged === G, "前后同为 G 的系统消息并入 G 高亮: " + JSON.stringify(sysInfo.sysG));
+    assert.ok(/room-hl/.test(sysInfo.g1.cls) && /room-hl/.test(sysInfo.g2.cls) && /hl-c0/.test(sysInfo.g2.cls), "普通 G 消息高亮 c0: " + JSON.stringify([sysInfo.g1.cls, sysInfo.g2.cls]));
+    assert.ok(!/room-hl/.test(sysInfo.mix.cls) && !sysInfo.mix.merged, "前后高亮不同 (G/DM) 的系统消息保持中性: " + JSON.stringify(sysInfo.mix));
+    assert.ok(!/room-hl/.test(sysInfo.end.cls) && !sysInfo.end.merged, "一侧无高亮的系统消息保持中性: " + JSON.stringify(sysInfo.end));
+    assert.equal(sysInfo.sysG.bg, sysInfo.g1.bg, "并入的系统消息与 G 同底色: " + sysInfo.sysG.bg + " vs " + sysInfo.g1.bg);
+    assert.ok(Math.abs(sysInfo.sysG.x - sysInfo.threadX) < 0.6 && Math.abs(sysInfo.sysG.w - sysInfo.threadW) < 0.6, "并入的系统消息高亮也满宽贴边: " + JSON.stringify(sysInfo.sysG));
+    assert.ok(Math.abs(sysInfo.sysG.top - sysInfo.g1.bottom) < 1 && Math.abs(sysInfo.g2.top - sysInfo.sysG.bottom) < 1, "G1 / 系统 / G2 连续成片无间隙: " + JSON.stringify([sysInfo.g1.bottom, sysInfo.sysG.top, sysInfo.g2.top, sysInfo.sysG.bottom]));
+    // 点并入的系统消息高亮块: 用 data-hl-merged 过滤到 G; 再点恢复
+    await pgS2.click('#thread-in .rv-msg[data-id="sysg2.1"] .rv-tx');
+    const sysPick = await pgS2.evaluate(([dm]) => {
+      const inner = document.querySelector("#thread-in");
+      const vis = [...inner.querySelectorAll(".rv-msg")].filter((e) => getComputedStyle(e).display !== "none").map((e) => e.getAttribute("data-id"));
+      return { vis, dmHid: [...inner.querySelectorAll(".rv-msg")].filter((e) => e.getAttribute("data-hl-room") === dm).every((e) => getComputedStyle(e).display === "none") };
+    }, [DM]);
+    assert.ok(sysPick.vis.includes("sysg2.1") && !sysPick.vis.includes("sysd4.1") && sysPick.dmHid, "点并入的系统消息高亮: 过滤到 G, DM 隐藏: " + JSON.stringify(sysPick));
+    await pgS2.click('#thread-in .rv-msg[data-id="sysg2.1"] .rv-tx');
+    await pgS2.close();
+
+    // e2) 系统消息不引入假 room: 只有 G 正常消息 + DM 的系统消息 → 仍按单 room, 不高亮
+    globalThis.__wizMsgs = [
+      nm("onlyg1.1", G, msgs[0], 6, "G only 1"),
+      nm("onlyg2.1", G, msgs[2], 7, "G only 2"),
+      sysm("fakedm.1", DM, 8, "来自 DM 的系统消息"),
+    ];
+    const pgS3 = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    await pgS3.goto(base + "/role?id=t-ticket&role=" + enc("chat:wrG#sam") + "&room=", { waitUntil: "load" });
+    await pgS3.waitForFunction(() => document.querySelectorAll("#thread-in .rv-msg").length === 3, null, { timeout: 8000 });
+    const fake = await pgS3.evaluate(() => ({
+      hl: document.querySelectorAll("#thread-in .room-hl").length,
+      ttlHl: document.querySelectorAll(".rv-ttl .rv-ttl-sum.room-ttl-hl").length,
+      tags: [...document.querySelectorAll(".rv-ttl .rv-ttl-sum")].map((e) => e.getAttribute("data-room-go")),
+    }));
+    assert.equal(fake.hl, 0, "系统消息不引入假 room: 仍按单 room 不高亮: " + JSON.stringify(fake));
+    assert.equal(fake.ttlHl, 0, "单 room 标题不上底色: " + JSON.stringify(fake));
+    assert.deepEqual(fake.tags, [G], "room 列表只剩真实消息所在的 G: " + JSON.stringify(fake));
+    await pgS3.close();
+    globalThis.__wizMsgs = undefined; globalThis.__extraNodes = [];
   }
 
   await browser.close();

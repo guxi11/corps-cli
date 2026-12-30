@@ -1832,16 +1832,18 @@ button.du-pill { cursor: pointer }
 /* ── 成员 + room 组合高亮: 固定色表 (--hl-rgb 由 JS HL_PALETTE 赋到元素上), 块贴满 chat detail 宽, 方角, 相邻块首尾相接不重叠 ── */
 .thread { --thread-px: 20px }
 @media (max-width: 760px) { .thread { --thread-px: 12px } }
-.rv-msg.room-hl, .rv-msg.wb.room-hl, .rv-tproc.room-hl, .chathead .rv-ttl-sum.room-ttl-hl {
+.rv-msg.room-hl, .rv-msg.wb.room-hl, .rv-tproc.room-hl, .rv-sys.room-hl, .chathead .rv-ttl-sum.room-ttl-hl {
   --hl-bg: rgba(var(--hl-rgb, 255, 196, 0), .08);
   --hl-hover: rgba(var(--hl-rgb, 255, 196, 0), .17);
   --hl-line: rgba(var(--hl-rgb, 255, 196, 0), .55);
 }
 .rv-msg.room-hl, .rv-msg.wb.room-hl { --hl-py: 7px; cursor: pointer; background: var(--hl-bg); border-radius: 0; padding: var(--hl-py) var(--thread-px, 20px); margin: calc(-1 * var(--hl-py)) calc(-1 * var(--thread-px, 20px)) }
+/* 系统消息并入相邻同 room 高亮块时: 同样满宽方角、首尾相接 */
+.rv-sys.room-hl { --hl-py: 7px; cursor: pointer; background: var(--hl-bg); border-radius: 0; padding: var(--hl-py) var(--thread-px, 20px); margin: calc(-1 * var(--hl-py)) calc(-1 * var(--thread-px, 20px)) }
 /* 高亮块加了左右/上下 padding, 绝对定位的发送者头像要跟着回到内容框 (与未高亮消息同一对齐) */
 .rv-msg.room-hl .rv-avc { left: var(--thread-px, 20px); top: calc(1px + var(--hl-py, 7px)) }
 .rv-msg.wb.me.room-hl .rv-avc { left: auto; right: var(--thread-px, 20px) }
-.rv-msg.room-hl.hl-cont-top, .rv-msg.room-hl.hl-cont-bot, .rv-tproc.room-hl.hl-cont-top, .rv-tproc.room-hl.hl-cont-bot { border-radius: 0 }
+.rv-msg.room-hl.hl-cont-top, .rv-msg.room-hl.hl-cont-bot, .rv-tproc.room-hl.hl-cont-top, .rv-tproc.room-hl.hl-cont-bot, .rv-sys.room-hl.hl-cont-top, .rv-sys.room-hl.hl-cont-bot { border-radius: 0 }
 /* 过程块原本靠右且 width:fit-content; 高亮时外层贴满 chat detail 宽 (bar 仍靠右) */
 .rv-tproc.room-hl { --hl-py: 7px; cursor: pointer; background: var(--hl-bg); border-radius: 0; align-self: stretch; width: auto; max-width: none; margin: calc(-1 * var(--hl-py)) calc(-1 * var(--thread-px, 20px)); padding: var(--hl-py) var(--thread-px, 20px) }
 .rv-tproc.room-hl > .rv-tproc-bar { align-self: flex-end }
