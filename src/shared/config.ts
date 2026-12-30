@@ -149,6 +149,9 @@ const Channel = z.object({
   monitor: z.object({
     enabled: z.boolean().default(true).describe("为需要感知的 room 自动建一个 perceptron (没点名的人话由它判该谁回应)"),
     tier: z.string().default("light").describe("perceptron 使用的模型档位 (读账本 + 一次判断, 轻档够)"),
+    mode: z.enum(["oneshot", "pane"]).default("oneshot").describe("perceptron 怎么判: oneshot (缺省) = 每句待判人话一次无工具 `-p` 调用, 输入 = monitor 笔记 / 群记忆 + 候选成员职责 + 最近 recent 条消息, 失败 / 超时直接交 host, 不占 pane; pane = 旧的常驻会话 (room_activate)。每次唤醒现读"),
+    recent: z.number().int().min(1).max(50).default(5).describe("oneshot 判决带最近多少条对话"),
+    timeoutSec: z.number().int().min(5).max(600).default(60).describe("oneshot 判决单次调用超时 (秒), 超时交 host"),
   }).default({}),
   // 频道历史的本地缓存 (daemon/channel-store.ts) 与「给 wizard 看多少」的口径
   // (daemon/channel-context.ts)。官方接口仍是事实来源: 本地只做最近上下文与回填,

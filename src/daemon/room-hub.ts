@@ -86,6 +86,9 @@ export interface HubPorts {
    *   "declined" = 不该替它重生 (有过会话 / 被显式结束), 照旧按 gone 处理。
    *  不给 = 老行为 (gone 就是 gone)。 */
   coldStart?: (uid: string, target: string) => Promise<"started" | "birthing" | "declined">;
+  /** 不贴 pane、由 daemon 直接处理这一批唤醒 (perceptron 一次性判决, daemon/perceive-oneshot.ts)。
+   *  返回结果 = 代替 paste 的投递结果 (ok 推游标); undefined = 不接管, 照常 paste。 */
+  perceive?: (uid: string, target: string, rooms: ReadonlyMap<string, readonly MsgRow[]>) => Promise<PasteResult> | undefined;
   /** 唤醒时才挂的提醒尾巴 (领主自查 / 点名提示): 按「被唤醒的 target + 触发它的行」现算, 不写进账本行。
    *  只对人话触发行挂 (见 wake-tail.ts); 没有就不挂。 */
   tailOf?: (target: string, triggers: readonly MsgRow[]) => WakeTail | undefined;
@@ -528,7 +531,9 @@ export const createRoomHub = (p: HubPorts) => {
     if (!escalatedHere) { busySince.delete(uid); escalated.delete(uid); }
     const { text, seen, msgs, hintGiven, shown } = render(uid, rooms);
     const tail = p.tailOf?.(w.target, [...rooms.values()].flat());
-    let res = await p.paste(w.target, text, tail);
+    // 不接管时不多 await 一拍 (投递时序与旧实现一致)。
+    const judged = p.perceive?.(uid, w.target, rooms);
+    let res = judged ? await judged : await p.paste(w.target, text, tail);
     // 帖子 / 频道 room 的分身不预起 pane: 第一次唤醒由这里冷启动, 起好再投一次。
     // revived = 这次 gone 不是「没有会话」的终态 (起上了 / 正在起) —— 不写 undelivered 系统行。
     let revived = false;

@@ -10,7 +10,7 @@ import { TIERS, tiersForBackend, loadConfig, webCfgOf, type TierName } from "../
 import { migrateHome } from "../shared/home.js";
 import { makeLogger } from "../shared/log.js";
 import { memAvailableMb, memShortfall } from "../shared/mem-guard.js";
-import { clipLine, createSerial, sleep } from "../shared/std.js";
+import { clipLine, createSerial, sleep, truncate } from "../shared/std.js";
 import { patchJsonc } from "../shared/config-writer.js";
 import { EFFORTS, parseEffort } from "../shared/effort.js";
 import { bindCliBackends, isClaudeFamily, projectDirsFor, resolveCliBackend, type CliBackendName } from "../shared/cli-backends.js";
@@ -110,6 +110,7 @@ import { statEventsOfOps } from "../shared/stats-events.js";
 import { pruneLeaveOps, selectRoomPrune } from "./room-prune.js";
 import { createOverdueScan } from "./room-overdue.js";
 import { createMonitorFallback } from "./monitor-fallback.js";
+import { createOneShotPerceiver, runOneShot } from "./perceive-oneshot.js";
 import { MONITOR_FALLBACK_DEFAULTS, SYS_MONITOR_RECHECK } from "../shared/monitor-fallback.js";
 import { servedListOf } from "./mcp-http.js";
 import { createStaleGc, staleGcAutoDue } from "./room-stale-gc.js";
@@ -126,7 +127,7 @@ import { dmRoomOfUser, draftText, ensureMeRoom, ensureMeWizard, isMeRoom, latest
 import { autoAdhocTarget } from "./room-auto-adhoc.js";
 import { checkRoomTarget, seatThenAppend, type SeatResult } from "./room-spawn.js";
 import {
-  DAEMON, activateRefOf, adhocRoomId, dutyKey, bubbleSourceOf, canRename, dmPeers, dmRoomId, expandMsgRefs as sharedExpandRefs, findPairAdhoc, hasHumanAudience, hasMonitor, holderOf, idList, isUid, judgeActivate, judgeNotice, leaveOps, dutiesHeldBy, judgeRedo, normalizeRoomName, outboundSourceOf, perceptronCandidates, planDm, quotedRowIds, seatSeenOps, openDuties, roomHost, roomsArchiveDirOf, roomsDirOf, sameWho, whoKey,
+  DAEMON, activateRefOf, monitorsOf, rowText, adhocRoomId, dutyKey, bubbleSourceOf, canRename, dmPeers, dmRoomId, expandMsgRefs as sharedExpandRefs, findPairAdhoc, hasHumanAudience, hasMonitor, holderOf, idList, isUid, judgeActivate, judgeNotice, leaveOps, dutiesHeldBy, judgeRedo, normalizeRoomName, outboundSourceOf, perceptronCandidates, planDm, quotedRowIds, seatSeenOps, openDuties, roomHost, roomsArchiveDirOf, roomsDirOf, sameWho, whoKey,
   type Duty, type MsgRow, type ReplyStatus, type RoomOp, type RoomState, type Verdict, type Who,
 } from "../shared/room.js";
 import { CLASS_NAME_MAX, loadClassMerges, loadClassStore, migrateClasses, parseInstanceName, planClasses, renderClassReport, validClassName, type ClassMigration } from "./classes.js";
@@ -150,7 +151,7 @@ import { describeTrigger, nextFire, parseTrigger, WHEN_HELP } from "../shared/tr
 import { slugify, uniqueId } from "../shared/task-file.js";
 import { baseOfKey, bindTagLinker, headed, ownHead, isGroupBase, isInternalKey, keyOf, linkTags, normalizeTag, stripSigil, tagOfKey, uniqueTag, withTagHeader } from "../shared/session-label.js";
 import { createBulletinBoard, type BulletinSeen } from "./class-bulletin.js";
-import { appendEpisode, bulletinPath, clipForCharter, cwdOfMd, memoryOverflow, overflowNotice, episodePath, inboxPath, mdsOf, proposedCwds, memoryPath, memoryRoot, proposeMemory, readMemory, workspaceRootOf, type MemoryScope } from "./wizard-memory.js";
+import { appendEpisode, bulletinPath, clipForCharter, cwdOfMd, memoryOverflow, overflowNotice, episodePath, inboxPath, mdsOf, proposedCwds, memoryPath, memoryRoot, monitorNotePath, proposeMemory, readMemory, workspaceRootOf, type MemoryScope } from "./wizard-memory.js";
 import { startSteward, stewardEnvelope, STEWARD_ID, STEWARD_RUN_MS, STEWARD_TARGET, type RefsOf } from "./memory-steward.js";
 import { bareDefersToHost, liveHostOf, replierTargetOf } from "./bare-route.js";
 import { chatBaseOf, chatNameOf, chatPolicyOf, listChatNames, peerAddress, type CharterChange, type CharterGuard } from "./chat-name.js";
@@ -1922,6 +1923,10 @@ const main = async (): Promise<void> => {
     const roomLog = log.child({ mod: "room" });
     let monitorPreflight: ((target: string) => Promise<void>) | undefined;
     let monitorFallbackScan: (() => Promise<unknown>) | undefined;
+    let monitorPerceive: ((rooms: ReadonlyMap<string, readonly MsgRow[]>) => Promise<"ok">) | undefined;
+    /** perceptron 走一次性判决 (wrc.channel.monitor.mode, 每次现读): 唤醒不贴 pane, 由 monitorPerceive 直接判。 */
+    const oneShotMonitor = (target: string): boolean =>
+      cfg.wrc.channel.monitor.mode === "oneshot" && wizards.get(target)?.kind === "monitor";
     // 本 room 的 host 槽位 (读时求值): 频道帖子 room 还没有 host 时就地领号新开**本 room** 的分身 (绝不借用别的 room 的 host)。
     // room_activate 的 `to:host` 与 perceptron 判决兜底共用。
     const hostOfRoom = (roomId: string): Who | undefined => {
@@ -1953,8 +1958,10 @@ const main = async (): Promise<void> => {
       endedOf: (target) => !!wizards.get(target)?.endedAt,
       wizardOf: roomWizardOf, nameOf: roomNameOf, roomLabel,
       mirror: roomMirror,
-      live: (target) => m.paneAliveFor(target),
+      // 一次性判决的 perceptron 没有 pane 要等 (旧 pane 若还在, 它忙不忙都与判决无关)。
+      live: (target) => (oneShotMonitor(target) ? Promise.resolve(false) : m.paneAliveFor(target)),
       idle: (target) => m.idleNow(target),
+      perceive: (_uid, target, rooms) => (oneShotMonitor(target) && monitorPerceive ? monitorPerceive(rooms) : undefined),
       // 缺省 room / 本轮唤醒的消息 / defaultFor 在 reload 后回落读投递记录的依据。
       // 只答「确定闲/忙」, 判不出返 undefined —— 交给 room-hub 用落盘批次 + 会话活跃补判;
       // 不能写死 === false: codebuddy 的 idleVerdict 只能说 idle / undefined, reload 中派活会静默丢 for。
@@ -3062,6 +3069,36 @@ const main = async (): Promise<void> => {
       });
       json(res, 200, { ok: true, applied: b.apply === true, keepRecentHours: keepRecentMs / 3600_000, rooms });
     }));
+    /** 感知判决落账 (room_activate 与一次性判决共用): refs 解析成成员 → judgeActivate 校验 → 落 perceive op。 */
+    const applyVerdict = (roomId: string, s: RoomState, me: Who, re: string[], refs: readonly string[], reason: string):
+      { ok: true; to: Who[] } | { ok: false; status: number; reason: string } => {
+      // to = 应回应名单 (可多个, 2026-11-24 人定); 空 / 缺省 = 判不回应。
+      // `host` 是保留字 = 本 room 的 host 槽位 (读时求值, 2026-12-04 人报): 新帖 room 的 host 刚领号
+      // 诞生、从未发言, 账本 / 降级的名册里都看不到它的名字 —— perceptron 只能猜别的帖的分身名 (全被拒)
+      // 或空判决。频道帖子 room 还没有 host 时就地领号新开**本 room** 的分身 (绝不借用别的 room 的
+      // host, 与 room 诞生 / boot 自愈同一条路)。
+      const hostNow = (): Who | undefined => hostOfRoom(roomId);
+      const tos: Who[] = [];
+      for (const ref of refs) {
+        const r = activateRefOf(ref, hostNow, (x) => whoRefOf(x) ?? memberRefOf(s, x));
+        if ("error" in r) return { ok: false, status: 400, reason: r.error };
+        if (!tos.some((x) => sameWho(x, r.who))) tos.push(r.who);
+      }
+      const v = judgeActivate(s, me, re, tos);
+      if (!v.ok) return { ok: false, status: v.status, reason: v.reason };
+      // 感知判决 (2026-11-24 人定): 一条 perceive op 带全名单 + 理由 —— 不写消息行、不占 seq、不镜像,
+      // 名单里每个成员名下开 duty 并唤醒; fold 出的 verdict 供 rolepage。
+      const why = reason.trim();
+      // 空判决 = 「判过了, 不回应」: 落一条 to:[] 的 perceive (不开 duty、不唤醒、人话行上不显示), 让 monitor 判决兜底
+      // 分得清「判了不回应」与「没判」(后者才换新 / 转 host)。带 reason 的话一并记下, 供 monitor 判断 detail 展示「为什么不判」。
+      hub.write(roomId, [{ op: "perceive", at: Date.now(), room: roomId, duty: re[0]!, to: tos,
+        asker: s.byId.get(re[0]!)!.author, by: me, ...(why ? { why } : {}) }]);
+      if (tos.length) {
+        hub.kick();
+        roomLog.info({ room: roomId, re: re[0], to: tos.map((t) => roomNameOf(t)), why }, "perceptron: perceive");
+      } else roomLog.info({ room: roomId, re: re[0] }, "perceptron: perceive (空判决, 落 to:[] 记「判过」)");
+      return { ok: true, to: tos };
+    };
     /** monitor 的判决: 为 re 那条人话在 to 名下开 duty (to 为空 = 判不回应)。
      *  只有本 room 的 monitor 成员能写; 校验 (最后一条人话 / 重复激活 / to 是成员) 在 shared/room.ts 的 judge。 */
     http.register("POST /room/activate", async (req, res) => {
@@ -3081,35 +3118,9 @@ const main = async (): Promise<void> => {
         json(res, 403, { ok: false, reason: "只有本 room 的 perceptron 能写感知判决" });
         return;
       }
-      // to = 应回应名单 (可多个, 2026-11-24 人定); 空 / 缺省 = 判不回应, 不落任何记录。
-      // `host` 是保留字 = 本 room 的 host 槽位 (读时求值, 2026-12-04 人报): 新帖 room 的 host 刚领号
-      // 诞生、从未发言, 账本 / 降级的名册里都看不到它的名字 —— perceptron 只能猜别的帖的分身名 (全被拒)
-      // 或空判决。频道帖子 room 还没有 host 时就地领号新开**本 room** 的分身 (绝不借用别的 room 的
-      // host, 与 room 诞生 / boot 自愈同一条路)。
-      const hostNow = (): Who | undefined => hostOfRoom(roomId);
-      const tos: Who[] = [];
-      for (const ref of idList(Array.isArray(b.to) ? b.to : b.to ?? [])) {
-        const r = activateRefOf(ref, hostNow, (x) => whoRefOf(x) ?? memberRefOf(s, x));
-        if ("error" in r) { json(res, 400, { ok: false, reason: r.error }); return; }
-        if (!tos.some((x) => sameWho(x, r.who))) tos.push(r.who);
-      }
-      const v = judgeActivate(s, me, re, tos);
+      const v = applyVerdict(roomId, s, me, re, idList(Array.isArray(b.to) ? b.to : b.to ?? []), typeof b.reason === "string" ? b.reason : "");
       if (!v.ok) { json(res, v.status, { ok: false, reason: v.reason }); return; }
-      // 感知判决 (2026-11-24 人定): 一条 perceive op 带全名单 + 理由 —— 不写消息行、不占 seq、不镜像,
-      // 名单里每个成员名下开 duty 并唤醒; fold 出的 verdict 供 rolepage。空名单什么都不落。
-      const why = typeof b.reason === "string" ? b.reason.trim() : "";
-      if (tos.length) {
-        hub.write(roomId, [{ op: "perceive", at: Date.now(), room: roomId, duty: re[0]!, to: tos,
-          asker: s.byId.get(re[0]!)!.author, by: me, ...(why ? { why } : {}) }]);
-        hub.kick();
-        roomLog.info({ room: roomId, re: re[0], to: tos.map((t) => roomNameOf(t)), why }, "perceptron: perceive");
-      } else {
-        // 空判决 = 「判过了, 不回应」: 落一条 to:[] 的 perceive (不开 duty、不唤醒、人话行上不显示), 让 monitor 判决兜底
-        // 分得清「判了不回应」与「没判」(后者才换新 / 转 host)。带 reason 的话一并记下, 供 monitor 判断 detail 展示「为什么不判」。
-        hub.write(roomId, [{ op: "perceive", at: Date.now(), room: roomId, duty: re[0]!, to: [], asker: s.byId.get(re[0]!)!.author, by: me, ...(why ? { why } : {}) }]);
-        roomLog.info({ room: roomId, re: re[0] }, "perceptron: perceive (空判决, 落 to:[] 记「判过」)");
-      }
-      json(res, 200, { ok: true, room: roomId, msg: re[0], to: tos.map((t) => whoKey(t)) });
+      json(res, 200, { ok: true, room: roomId, msg: re[0], to: v.to.map((t) => whoKey(t)) });
     });
     http.register("POST /room/read", async (req, res) => {
       const { self, body } = await readPeerBody(req);
@@ -3713,6 +3724,51 @@ const main = async (): Promise<void> => {
       kick: () => void hub.kick(),
     });
     monitorPreflight = monitorFallback.preflight;
+    // perceptron 一次性判决 (monitor 无头化): 输入 = monitor 笔记 / 群记忆 + 候选职责 + 最近 N 条 + 待判人话。
+    monitorPerceive = createOneShotPerceiver({
+      log: roomLog,
+      stateOf: roomState,
+      factsOf: (s, row) => {
+        const mc = cfg.wrc.channel.monitor;
+        const stateDir = expandHome(cfg.daemon.stateDir);
+        const key = channelKeyOf(cfg, s.id) || baseOfKey(s.id);
+        const note = [readMemory(monitorNotePath(stateDir, key)), readMemory(memoryPath(stateDir, "chat", key))]
+          .filter(Boolean).map((t) => truncate(t, 3000)).join("\n\n");
+        const host = roomHost(s);
+        const line = (r: MsgRow) => ({ id: r.id, author: roomNameOf(r.author), text: rowText(r) });
+        return {
+          room: s.id, label: roomLabel(s.id), notice: s.notice ?? "", note,
+          candidates: perceptronCandidates(s).map((w) => ({
+            name: roomNameOf(w), description: wizards.byUid(w.id)?.description ?? "", host: !!host && sameWho(host, w),
+          })),
+          recent: s.msgs.filter((r) => r.id !== row.id && r.author.kind !== "daemon" && r.kind !== "system" && r.kind !== "trigger").slice(-mc.recent).map(line),
+          target: line(row),
+        };
+      },
+      generate: async (prompt) => {
+        const backend = resolveCliBackend(cfg.wrc);
+        if (!backend.oneShotArgs) throw new Error("后端 " + backend.name + " 没有一次性 (-p) 模式");
+        const pick = pickTier(cfg, cfg.wrc.channel.monitor.tier, {}, backend.name);
+        const spec = pick.ok ? { ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) } : {};
+        // claude 家族不挂 MCP (用户自己的 MCP 冷启动拖慢判决; 判决本来就不给工具)。
+        const args = [...backend.oneShotArgs(prompt, spec), ...(isClaudeFamily(backend.name) ? ["--strict-mcp-config"] : [])];
+        return runOneShot(backend.bin, args, join(expandHome(cfg.daemon.stateDir), "perceive-cwd"), cfg.wrc.channel.monitor.timeoutSec * 1000);
+      },
+      activate: (room, re, refs, why) => {
+        const s = roomState(room);
+        const me = s ? monitorsOf(s)[0] : undefined;
+        if (!s || !me) return { ok: false, reason: "本 room 没有 perceptron" };
+        const v = applyVerdict(room, s, me, [re], refs, why);
+        return v.ok ? { ok: true } : { ok: false, reason: v.reason };
+      },
+      handToHost: (room, row, why) => {
+        const host = hostOfRoom(room);
+        if (!host) return false;
+        hub.write(room, [{ op: "perceive", at: Date.now(), room, duty: row.id, to: [host], asker: row.author, by: DAEMON, why }]);
+        hub.kick();
+        return true;
+      },
+    });
     monitorFallbackScan = monitorFallback.scan;
     // mirror 轮终 (事件驱动主路): 更新看门狗的活动时钟 + hub.onIdle (F-1 提醒/升级)。
     const roomWatchdog = createRoomWatchdog({

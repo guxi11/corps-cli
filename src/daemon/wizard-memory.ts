@@ -93,6 +93,10 @@ const scopeDir = (scope: MemoryScope): string => (scope === "chat" ? "chats" : "
 export const memoryPath = (stateDir: string, scope: MemoryScope, key: string): string =>
   join(memoryRoot(stateDir), scopeDir(scope), `${fileKey(key)}.md`);
 
+/** room 管家给 perceptron 的 monitor 笔记 (人 / 管家直接编辑的 md; 一次性判决每次现读): `memory/monitor/<key>.md`。 */
+export const monitorNotePath = (stateDir: string, key: string): string =>
+  join(memoryRoot(stateDir), "monitor", `${fileKey(key)}.md`);
+
 /** 提议收件箱: 与 md 同名、同子目录, 整理者据此把一份收件箱对回它的 md。 */
 export const inboxPath = (stateDir: string, scope: MemoryScope, key: string): string =>
   join(memoryRoot(stateDir), "inbox", scopeDir(scope), `${fileKey(key)}.jsonl`);
