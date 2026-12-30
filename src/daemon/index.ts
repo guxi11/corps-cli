@@ -10,7 +10,7 @@ import { TIERS, tiersForBackend, loadConfig, webCfgOf, type TierName } from "../
 import { migrateHome } from "../shared/home.js";
 import { makeLogger } from "../shared/log.js";
 import { memAvailableMb, memShortfall } from "../shared/mem-guard.js";
-import { clipLine, createSerial, sleep, truncate } from "../shared/std.js";
+import { clipLine, createLimiter, createSerial, sleep, truncate } from "../shared/std.js";
 import { patchJsonc } from "../shared/config-writer.js";
 import { EFFORTS, parseEffort } from "../shared/effort.js";
 import { bindCliBackends, isClaudeFamily, projectDirsFor, resolveCliBackend, type CliBackendName } from "../shared/cli-backends.js";
@@ -112,6 +112,7 @@ import { createOverdueScan } from "./room-overdue.js";
 import { createMonitorFallback } from "./monitor-fallback.js";
 import { createOneShotPerceiver, runOneShot } from "./perceive-oneshot.js";
 import { MONITOR_FALLBACK_DEFAULTS, SYS_MONITOR_RECHECK } from "../shared/monitor-fallback.js";
+import { judgePerceiveMode } from "../shared/perceive-oneshot.js";
 import { servedListOf } from "./mcp-http.js";
 import { createStaleGc, staleGcAutoDue } from "./room-stale-gc.js";
 import { ballElsewhere, buildClosedDone, buildDescendantActivity, overdueStateOf } from "../shared/room-overdue.js";
@@ -1925,8 +1926,17 @@ const main = async (): Promise<void> => {
     let monitorFallbackScan: (() => Promise<unknown>) | undefined;
     let monitorPerceive: ((rooms: ReadonlyMap<string, readonly MsgRow[]>) => Promise<"ok">) | undefined;
     /** perceptron 走一次性判决 (wrc.channel.monitor.mode, 每次现读): 唤醒不贴 pane, 由 monitorPerceive 直接判。 */
+    // 判一次 (auto: 后端有 -p 就 oneshot, 没有回 pane); 显式 oneshot 而后端不支持 = 告警一次 (同一条文案只记一回)。
+    const warnedMode = new Set<string>();
+    const perceiveMode = (): "oneshot" | "pane" => {
+      const b = resolveCliBackend(cfg.wrc);
+      const v = judgePerceiveMode(cfg.wrc.channel.monitor.mode, { name: b.name, hasOneShot: !!b.oneShotArgs });
+      if (v.warn && !warnedMode.has(v.warn)) { warnedMode.add(v.warn); log.warn(v.warn); }
+      return v.mode;
+    };
+    perceiveMode();   // 启动即判一次: 配置错位在启动日志里就能看到, 不等第一条人话
     const oneShotMonitor = (target: string): boolean =>
-      cfg.wrc.channel.monitor.mode === "oneshot" && wizards.get(target)?.kind === "monitor";
+      wizards.get(target)?.kind === "monitor" && perceiveMode() === "oneshot";
     // 本 room 的 host 槽位 (读时求值): 频道帖子 room 还没有 host 时就地领号新开**本 room** 的分身 (绝不借用别的 room 的 host)。
     // room_activate 的 `to:host` 与 perceptron 判决兜底共用。
     const hostOfRoom = (roomId: string): Who | undefined => {
@@ -3725,8 +3735,11 @@ const main = async (): Promise<void> => {
     });
     monitorPreflight = monitorFallback.preflight;
     // perceptron 一次性判决 (monitor 无头化): 输入 = monitor 笔记 / 群记忆 + 候选职责 + 最近 N 条 + 待判人话。
+    // 全局并发闸: 本机内存小, 多 room 同时有人话不能同时起一堆 claude -p (maxConcurrent 现读, 热生效)。
+    const perceiveLimiter = createLimiter(() => cfg.wrc.channel.monitor.maxConcurrent);
     monitorPerceive = createOneShotPerceiver({
       log: roomLog,
+      slot: perceiveLimiter.run,
       stateOf: roomState,
       factsOf: (s, row) => {
         const mc = cfg.wrc.channel.monitor;
@@ -3751,7 +3764,9 @@ const main = async (): Promise<void> => {
         const pick = pickTier(cfg, cfg.wrc.channel.monitor.tier, {}, backend.name);
         const spec = pick.ok ? { ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) } : {};
         // claude 家族不挂 MCP (用户自己的 MCP 冷启动拖慢判决; 判决本来就不给工具)。
-        const args = [...backend.oneShotArgs(prompt, spec), ...(isClaudeFamily(backend.name) ? ["--strict-mcp-config"] : [])];
+        // isolateSettings: 只有 claude 实测过 --setting-sources (2.1.347); 其余后端的旗标 / 鉴权落点未验, 不加。
+        const args = [...backend.oneShotArgs(prompt, spec), ...(isClaudeFamily(backend.name) ? ["--strict-mcp-config"] : []),
+          ...(backend.name === "claude" && cfg.wrc.channel.monitor.isolateSettings ? ["--setting-sources", "project"] : [])];
         return runOneShot(backend.bin, args, join(expandHome(cfg.daemon.stateDir), "perceive-cwd"), cfg.wrc.channel.monitor.timeoutSec * 1000);
       },
       activate: (room, re, refs, why) => {

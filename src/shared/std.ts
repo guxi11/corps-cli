@@ -68,6 +68,21 @@ export const mapLimit = async <T, R>(
   return out;
 };
 
+/** 全局并发闸: 同时在跑的 `run` 不超过 `maxOf()` (每次现读, 热配置; ≤0 = 不限); 超限的按到达顺序排队 (FIFO, 不丢不饿死)。
+ *  名额在 `f` 结束 (含抛错) 时一定归还 —— 子进程异常退出不会占住名额。 */
+export const createLimiter = (maxOf: () => number) => {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  const pump = (): void => {
+    while (waiting.length && (maxOf() <= 0 || active < maxOf())) { active++; waiting.shift()!(); }
+  };
+  const run = async <T>(f: () => Promise<T>): Promise<T> => {
+    await new Promise<void>((go) => { waiting.push(go); pump(); });
+    try { return await f(); } finally { active--; pump(); }
+  };
+  return { run, stats: () => ({ active, queued: waiting.length }) };
+};
+
 /** Substitute `{{…}}` refs from a context map. Unknown keys are left verbatim —
  *  a prompt legitimately containing `{{foo}}` shouldn't be silently emptied. */
 export const interpolate = (

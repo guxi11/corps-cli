@@ -64,3 +64,14 @@ export const parseVerdict = (raw: string): PerceiveVerdict | undefined => {
   }
   return undefined;
 };
+
+export type PerceiveModeCfg = "auto" | "oneshot" | "pane";
+
+/** 这次唤醒 perceptron 用哪种判法 (与 judgeDriver 同型: 一次纯判定, 不满足就回 pane)。
+ *  auto = 后端有一次性 (-p) 模式就 oneshot, 否则 pane; 显式 oneshot 而后端没有 = 回 pane 并带一句告警
+ *  (不然每条人话都「失败 → 转 host」, 实际全转 host)。warn 只在这种配置错位时有。 */
+export const judgePerceiveMode = (cfg: PerceiveModeCfg, backend: { name: string; hasOneShot: boolean }): { mode: "oneshot" | "pane"; warn?: string } =>
+  cfg === "pane" ? { mode: "pane" }
+  : backend.hasOneShot ? { mode: "oneshot" }
+  : cfg === "oneshot" ? { mode: "pane", warn: `wrc.channel.monitor.mode=oneshot 但后端 ${backend.name} 没有一次性 (-p) 模式, perceptron 回常驻 pane 模式` }
+  : { mode: "pane" };

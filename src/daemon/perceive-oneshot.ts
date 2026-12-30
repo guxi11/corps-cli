@@ -26,6 +26,8 @@ export interface OneShotPerceiveDeps {
   /** 照 room_activate 落判决 (refs = 名字 / `host`; 空 = 判不回应)。 */
   activate: (room: string, re: string, refs: readonly string[], why: string) => { ok: true } | { ok: false; reason: string };
   handToHost: (room: string, row: MsgRow, why: string) => boolean;
+  /** 全局并发闸 (createLimiter().run): 只包「拼 prompt + 调模型」, 排队时间不计超时。不给 = 不限。 */
+  slot?: <T>(f: () => Promise<T>) => Promise<T>;
 }
 
 export const createOneShotPerceiver = (d: OneShotPerceiveDeps) => {
@@ -38,7 +40,14 @@ export const createOneShotPerceiver = (d: OneShotPerceiveDeps) => {
     const t0 = now();
     let why: string;
     try {
-      const v = parseVerdict(await d.generate(perceivePrompt(d.factsOf(s, row))));
+      // 排队等到名额再拼事实: 等的这段里那句可能已被判过 / 被取代, 那就不白起一个子进程; 事实也取最新的。
+      const raw = await (d.slot ?? ((f) => f()))(async () => {
+        const cur = d.stateOf(room);
+        if (!cur || awaitingVerdict(cur, now())?.id !== row.id) return undefined;
+        return d.generate(perceivePrompt(d.factsOf(cur, row)));
+      });
+      if (raw === undefined) return;
+      const v = parseVerdict(raw);
       if (v) {
         const r = d.activate(room, row.id, v.to, v.reason);
         if (r.ok) { d.log?.info({ room, re: row.id, to: v.to, why: v.reason, ms: now() - t0 }, "perceptron: 一次性判决"); return; }
