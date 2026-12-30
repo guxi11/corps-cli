@@ -983,9 +983,9 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .wm-btns button { border: 1px solid var(--line); border-radius: 8px; padding: 6px 16px; background: var(--card); color: var(--mute); font-size: 13px; cursor: pointer }
 .wm-btns .wm-ok { border-color: var(--accent); background: var(--accent); color: #fff }
 .wm-btns .wm-ok:disabled { opacity: .5; cursor: default }
-/* 「创建 chat」入口 (Chats 标题旁的 + 图标钮) 与弹框里的领主列表 */
-.c-new { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 7px; background: var(--card); color: var(--faint); cursor: pointer; transition: border-color .12s, color .12s }
-.c-new:hover, .c-new:focus-visible { border-color: var(--line); color: var(--ink) }
+/* 「创建军团」入口 (导航行「对话 | 关系图」右侧的 + 图标钮; 统计仍贴最右) 与弹框里的领主列表 */
+.c-new { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 7px; background: var(--card); color: var(--faint); cursor: pointer; transition: border-color .12s, color .12s }
+.c-new:hover, .c-new:focus-visible { border-color: var(--line); color: var(--ink); outline: none }
 .c-new[hidden] { display: none }
 .wm-card.wm-pick { width: min(440px, 100%); max-height: min(70vh, 560px); display: flex; flex-direction: column }
 .wm-filter { width: 100%; box-sizing: border-box; flex: none; margin-bottom: 8px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 9px; font-size: 14px; color: var(--ink); background: var(--card); outline: none; -webkit-appearance: none }
@@ -1201,12 +1201,19 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .lf .sp[data-dd="win"] { margin-left: auto }
 /* 树与树之间不留空, 列表连续排布; 层级靠「树线」(.tr, VSCode 缩进线式) + 子行缩进 + 子行缩小淡化。
    行与行之间不再留 margin 缝 (缝会把竖线截成虚线): 行距并进上下 padding, hover / 选中底仍是一整块圆角。
-   坐标 (行内): 顶层头像 36 居中 x=28; 子行第 n 层左内边距 38+(n-1)*24, 头像 28 居中 = 52+(n-1)*24 = 下一层的竖线 x。 */
+   坐标 (行内): 顶层头像 36 居中 x=28; 子行第 n 层头像 28 居中 = 52+(n-1)*24 = 下一层的竖线 x。
+   子行整行按内容收窄: 左缘落在缩进后的内容起点 (--kid-ml, 树线留在底色外), 右缘再留 8px —— hover / 选中底不再占满整行宽。 */
 .tg > h2 { margin-top: 6px }
 .rv-list .ci { margin-bottom: 0; padding-top: 9px; padding-bottom: 9px }
 .rv-list .tg:has(.ci.kid) { margin: 4px 0 }
-.rv-list .ci.kid { --pl: calc(38px + (var(--lv, 1) - 1) * var(--tr-step)); padding-left: var(--pl) }   /* --pl = 行的左内边距: 未读角标 (.ub) 跟着头像走, 别再写死 10px */
+.rv-list .ci.kid {
+  --kid-ml: calc(30px + (var(--lv, 1) - 1) * var(--tr-step));
+  --pl: 8px;   /* 行的左内边距 (未读角标 .ub 跟着头像走): 头像 left = --kid-ml + --pl = 38+(lv-1)*24 */
+  margin-left: var(--kid-ml); width: calc(100% - var(--kid-ml) - 8px); padding-left: var(--pl);
+  overflow: visible;   /* 树线 .tr 往左伸出 margin (补回 -kid-ml) */
+}
 .ci .tr { position: absolute; inset: 0; pointer-events: none }
+.ci.kid .tr { left: calc(-1 * var(--kid-ml)) }
 .ci .tr .g { position: absolute; top: 0; bottom: 0; left: calc(28px + var(--j, 0) * var(--tr-step) - 0.75px); width: var(--tr-w); background: var(--rail) }
 .ci .tr .g.own:not(.f) { bottom: 50%; width: 8px; background: none; border: solid var(--rail); border-width: 0 0 1.5px 1.5px; border-radius: 0 0 0 6px; box-sizing: border-box }
 .ci .tr .g.stub { top: calc(50% + var(--avh) + 1px) }

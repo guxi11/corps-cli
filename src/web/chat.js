@@ -1452,11 +1452,16 @@
   ];
   var navCur = function () { return S.view === 'graph' ? 'graph' : 'chat'; };
   var panelCur = function () { return S.pane === 'stats' ? 'stats' : ''; };
+  // 「创建军团」入口 (+ 图标钮): 导航行里「对话 | 关系图」右侧、统计左侧; 登录后才显示 (renderWebSess 同步 hidden)。
+  var newChatBtn = function () {
+    return '<button type="button" class="c-new" data-web="new-chat" aria-label="创建军团" title="创建军团"' + (WEB.state === 'authed' ? '' : ' hidden') + '>' +
+      '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg></button>';
+  };
   var sideNav = function () {
     var cur = navCur(), open = panelCur();
     return '<div class="nav-row"><nav class="nav-seg" role="tablist" aria-label="视图">' + NAV.map(function (n) {
       return '<button type="button" role="tab" class="' + (n[0] === cur ? 'on' : '') + '" aria-selected="' + (n[0] === cur) + '" data-nav="' + n[0] + '" title="' + esc(n[2]) + '">' + n[1] + '</button>';
-    }).join('') + '</nav><div class="nav-tools" role="group" aria-label="面板">' + PANELS.map(function (n) {
+    }).join('') + '</nav>' + newChatBtn() + '<div class="nav-tools" role="group" aria-label="面板">' + PANELS.map(function (n) {
       return '<button type="button" class="nav-tool' + (n[0] === open ? ' on' : '') + '" aria-pressed="' + (n[0] === open) + '" data-nav="' + n[0] + '" title="' + esc(n[2]) + '" aria-label="' + esc(n[1]) + '">' + n[3] + '<span>' + n[1] + '</span></button>';
     }).join('') + '</div></div>';
   };
@@ -1765,12 +1770,15 @@
     n.closed = n.children.reduce(function (a, k) { return a + (cardDone(k.card) ? 1 : 0) + k.closed; }, 0);
   };
   // 嫁接成「那条子账的兄弟」(挂在它的父账下): 同一处理人的两条账是同一层的兄弟, kidsOf 按处理人并成一行, r2 自己的下游随之并进这一行。
-  var graftDup = function (roots) {
+  // 只嫁接自成另一条顶层的根 (topOf 不同): 同一间 bound room 里人话各开一条自己的根账, 它们的 top 是同一个 room, 本来就并进同一条顶层 ——
+  // 再按 room 相等互相挂只会把它们串成一条链, 同一个 member 在同一棵树上重复出现。
+  var graftDup = function (roots, topOf) {
     var rs = roots.map(copyNode);
     rs.slice().forEach(function (r2) {
       var idx = rs.indexOf(r2), mine = subtreeOf(r2), host = null;   // host = { parent, node }
+      var top2 = topOf(r2.card);
       rs.forEach(function (r) {
-        if (host || r === r2) return;
+        if (host || r === r2 || topOf(r.card) === top2) return;
         subtreeOf(r).forEach(function (p) {
           p.children.forEach(function (n) { if (!host && n.card.room === r2.card.room && mine.indexOf(n) < 0) host = p; });
         });
@@ -1782,13 +1790,14 @@
   };
   var topsOf = function (roots, rooms) {
     var byId = rooms.reduce(function (o, r) { o[r.id] = r; return o; }, {}), claimed = {}, tops = [], at = {};
-    // 还在初始化的会话 (帖子 room 起短名 trigger 已落、领主还没起名也没开口): 不进对话列表。
+    // 仍在初始化的会话 (帖子 room 起短名 trigger 已落、领主还没起名也没开口): 不进对话列表。
     var initing = function (id) { return !!(byId[id] && byId[id].initializing); };
     // 归并到链顶: 服务端给的 topRoom = 这条账沿 re / for 往上 (跨 room) 到链顶那行所在的 room (dm 里的活 → 最初说起它的那间群 / 单聊)。
     // 链顶 room 不在这批可见 room 里 (出了时间窗 / 没权限) 就退回自己所在的 room, 不凭空丢账。归过去的根不再是顶层本身, 而是它名下的一位成员行。
-    graftDup(roots || []).forEach(function (root) {
+    var topOf = function (c) { return c.topRoom && byId[c.topRoom] ? c.topRoom : c.room; };
+    graftDup(roots || [], topOf).forEach(function (root) {
       if (initing(root.card.room)) return;
-      var top = root.card.topRoom && byId[root.card.topRoom] ? root.card.topRoom : root.card.room, i = at[top];
+      var top = topOf(root.card), i = at[top];
       if (initing(top)) return;
       if (i === undefined) { at[top] = tops.length; tops.push({ room: top, roots: [], moved: [] }); }
       tops[at[top]][top === root.card.room ? 'roots' : 'moved'].push(root);
@@ -5301,7 +5310,6 @@
   };
   var webEl = null;       // 输入区外壳 #web-composer
   var webSlots = [];      // 会话入口 DOM (左栏顶行右端 .in-side + 窄屏 detail 顶栏 .in-head)
-  var webNewBtn = null;   // 「创建 chat」入口 (登录后才显示)
   // 与 daemon/me-room.ts meUser 同一写法 (无损可逆编码): 用来认「本人的 web: room」, web:<enc(human)>|<wizardUid>。
   var webEnc = function (id) {
     if (/^[\p{L}\p{N}_-]{1,32}$/u.test(id)) return id;
@@ -5398,7 +5406,8 @@
     webSlots.forEach(function (el) {
       if (el._html !== html) { el._html = html; el.innerHTML = html; el.hidden = !html; }
     });
-    if (webNewBtn) webNewBtn.hidden = WEB.state !== 'authed';
+    var authed = WEB.state === 'authed';
+    convsEl.querySelectorAll('.c-new').forEach(function (b) { b.hidden = !authed; });
   };
   // profile 浮层开合: 只动 DOM 属性 (开合态不进 html 缓存, 4s 轮询重绘同样的 html 时不会把它关掉); open 时只开点中的那一份入口。
   var closeProfile = function (refocus) {
@@ -5930,7 +5939,7 @@
     if (!to) return;
     openChatReq({ to: to }, btn, onOk);
   };
-  // 「创建 chat」弹框: 列 role=steward 的领主 (不列已有分身), 可按领主名实时筛选; 选中 = 为它创建新副本并打开对话
+  // 「创建军团」弹框: 列 role=steward 的领主 (不列已有分身), 可按领主名实时筛选; 选中 = 为它创建新副本并打开对话
   // (只在 web 里使用, 不同步到其他接入点)。
   var createChatModal = null;
   var closeCreateChat = function () { if (createChatModal) { createChatModal.remove(); createChatModal = null; } };
@@ -5939,8 +5948,8 @@
     var m = document.createElement('div');
     m.className = 'web-modal';
     m.innerHTML = '<div class="wm-card wm-pick" role="dialog" aria-modal="true" aria-labelledby="wm-tc">' +
-      '<h3 id="wm-tc">创建 chat</h3>' +
-      '<p class="wm-hint">选一位领主, 为它创建新副本作为对话对象 (只在 web 里使用, 不同步到其它接入点)。</p>' +
+      '<h3 id="wm-tc">创建军团</h3>' +
+      '<p class="wm-hint">选一位领主, 为它创建军团 (新副本) 作为对话对象 (只在 web 里使用, 不同步到其它接入点)。</p>' +
       '<input class="wm-filter" type="search" placeholder="按领主名字筛选…" aria-label="按领主名字筛选" autocomplete="off" spellcheck="false">' +
       '<div class="wm-stewards"></div>' +
       '<div class="wm-btns"><button type="button" class="wm-cancel">取消</button></div></div>';
@@ -6062,17 +6071,7 @@
       if (sh) sh.appendChild(b); else side.insertBefore(b, sideBody);
       webSlots.push(b);
     }
-    // 「创建 chat」入口: Chats 标题旁的 + icon button (登录后才显示)。
-    var stTitle = $('#side-head .side-title') || $('#side-head');
-    if (stTitle) {
-      var nb = document.createElement('button');
-      nb.type = 'button'; nb.className = 'c-new'; nb.setAttribute('data-web', 'new-chat');
-      nb.setAttribute('aria-label', '创建 chat'); nb.title = '创建 chat';
-      nb.innerHTML = '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>';
-      nb.hidden = true;
-      stTitle.appendChild(nb);
-      webNewBtn = nb;
-    }
+    // 「创建军团」入口: 住在导航行里 (sideNav 的 newChatBtn), 这里不再单独建节点。
     buildComposer();
     // 带码 chatlink: 先抹掉 fragment (成功与否都抹, 不留在地址栏 / 历史里), 再兑换。
     //   #c= = /chat 回执里的码; #l= = bot 发给本人单聊的链接自带的一次性码。
