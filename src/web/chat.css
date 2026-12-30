@@ -1732,7 +1732,7 @@ button.du-pill { cursor: pointer }
 .ci .t.has-mem { display: flex; align-items: baseline }
 .ci .t.has-mem > .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .ci .ci-mem { flex: 0 0 auto; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: inherit }
-.ci .ci-sep { flex: none; margin: 0 -0.69em 0 -4px; font-weight: 400; color: var(--mute) }   /* 全角「：」字形偏左, 冒号前不留空但不压到名字: 左外边距只抵掉 .t flex gap (6px) 的大半, 剩 2px + 字形自带空白, 宁松勿叠 (PingFang 冒号偏左) */
+.ci .ci-sep { flex: none; margin: 0 -0.69em 0 -6px; font-weight: 400; color: var(--mute) }   /* 全角「：」字形偏左, 左外边距 -6px 正好抵掉 .t flex gap (6px), 冒号贴紧名字但不压字 (靠全角字形自带左空白, PingFang 冒号偏左) */
 .ci.st-done .ci-mem { opacity: .85 }
 
 /* 系统 / 定时提醒 (corps 写的行, .by-sys): 默认折成一行安静的小字 (尾部 ▾), 点气泡展开; 重复的提醒文案不再和人的汇报同权重。 */
