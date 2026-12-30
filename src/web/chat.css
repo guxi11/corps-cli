@@ -1621,7 +1621,7 @@ button.du-pill { cursor: pointer }
 /* ══ 头行里的过程入口 (P4e): 名字 · 来源 · 时间 · 过程入口 · 状态位 ═══════════════════════════
    次要元素: 与时间同字号同灰度, hover 才加深 + 下划线; 点击区高 ≥ 头行行高 (20px); 窄屏放不下整枚折到第二行 (头行本就 flex-wrap), 间距用 gap / margin。 */
 .rv-msg.wb .rv-hd .rv-au, .rv-msg.wb .rv-hd time { white-space: nowrap }
-.rv-msg.wb .rv-hd .rv-dg.in-hd { align-self: center; display: inline-flex; align-items: center; gap: 4px; width: auto; max-width: 100%; box-sizing: border-box; min-height: 20px; margin: 0; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--them); color: var(--mute); font-size: 11.5px; line-height: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; transition: background-color .12s ease, border-color .12s ease, color .12s ease }
+.rv-msg.wb .rv-hd .rv-dg.in-hd { align-self: center; display: inline-flex; align-items: center; gap: 4px; width: auto; max-width: 100%; box-sizing: border-box; min-height: 20px; margin: 0; padding: 0 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--them); color: var(--mute); font-size: 11.5px; line-height: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; transition: background-color .12s ease, border-color .12s ease, color .12s ease }
 .rv-msg.wb .rv-hd .rv-dg.in-hd:hover { background: var(--them-soft); color: var(--ink); border-color: var(--faint) }
 .rv-msg.wb .rv-hd .rv-dg.in-hd:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 .rv-msg.wb .rv-hd .rv-dg.in-hd.on { background: var(--st-go-bg); color: var(--st-go); border-color: color-mix(in srgb, var(--st-go) 32%, var(--line)) }

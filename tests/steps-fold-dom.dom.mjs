@@ -100,7 +100,7 @@ try {
   assert.ok(first.msgs >= 3 && first.hasE1 && first.hasE2 && first.hasE3, "三条账本消息都画出来: " + JSON.stringify(first));
   assert.equal(first.tproc, 0, "有消息的轮不再单独画过程块: " + JSON.stringify(first));
   assert.match(first.a1Dg, /步/, "发送人行里有可点的过程摘要: " + first.a1Dg);
-  assert.ok(first.a1Chip && first.a1Chip.bg !== "rgba(0, 0, 0, 0)" && /^\d+px solid/.test(first.a1Chip.border) && first.a1Chip.radius === "999px" && first.a1Chip.h >= 20 && first.a1Chip.padL === "8px", "摘要是一个有底/边框/圆角的整体 chip: " + JSON.stringify(first.a1Chip));
+  assert.ok(first.a1Chip && first.a1Chip.bg !== "rgba(0, 0, 0, 0)" && /^\d+px solid/.test(first.a1Chip.border) && first.a1Chip.radius === "999px" && first.a1Chip.h >= 20 && first.a1Chip.padL === "9px", "摘要是一个有底/边框/圆角的整体 chip: " + JSON.stringify(first.a1Chip));
   assert.ok(!first.a1Inproc, "默认收起");
   assert.ok(first.a3Live && first.a3LiveCls, "进行中的轮摘要带进行中态: " + JSON.stringify(first));
   assert.ok(first.a3InprocSteps >= 1, "进行中的轮默认摊开步骤: " + JSON.stringify(first));
