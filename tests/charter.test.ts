@@ -397,19 +397,25 @@ assert.ok(renderLeadPlaybook().join("\n").includes("派活前先做成本估算"
   const client = new Client({ name: "probe-static", version: "0" }, { capabilities: {} });
   const [t1, t2] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(t1), client.connect(t2)]);
-  const defs = new Map((await client.listTools()).tools.map((t) => [t.name, JSON.stringify(t)] as const));
+  const defs = new Map((await client.listTools()).tools.map((t) => [t.name, t] as const));
   const byRole: Record<string, string> = { executor: charter, host, lead };
-  const withStatic = (SCENARIOS as Array<{ id: number | string; name: string; static?: { role: string; charterHas: string[]; tools: Record<string, string[]> } }>).filter((x) => x.static);
+  type ToolStatic = { props?: string[]; desc?: string[]; propDesc?: Record<string, string[]> };
+  const withStatic = (SCENARIOS as Array<{ id: number | string; name: string; static?: { role: string; charterHas: string[]; tools: Record<string, ToolStatic> } }>).filter((x) => x.static);
   assert.ok(withStatic.length >= 5, "探针: 新剧本 (5 / 6 / 7a / 7b / 8) 都带静态断言");
   for (const sc of withStatic) {
     const st = sc.static!;
     const text = byRole[st.role];
     assert.ok(text, `探针 #${sc.id}: 未知角色 ${st.role}`);
     for (const must of st.charterHas) assert.ok(text.includes(must), `探针 #${sc.id} (${sc.name}): ${st.role} 宪章缺触发句「${must}」`);
-    for (const [tool, parts] of Object.entries(st.tools)) {
+    for (const [tool, want] of Object.entries(st.tools)) {
       const def = defs.get(tool);
       assert.ok(def, `探针 #${sc.id}: 真工具 ${tool} 不存在`);
-      for (const part of parts) assert.ok(def.includes(part), `探针 #${sc.id} (${sc.name}): 真工具 ${tool} 的描述 / schema 缺「${part}」`);
+      // 按结构查: 参数名看 inputSchema.properties 的键 (不是整段 JSON 子串, 免得描述里随口提到就算过), 描述看该参数 / 工具自己的 description。
+      const props = (def.inputSchema as { properties?: Record<string, { description?: string }> }).properties ?? {};
+      for (const prop of want.props ?? []) assert.ok(prop in props, `探针 #${sc.id} (${sc.name}): 真工具 ${tool} 的 schema 没有参数 ${prop}`);
+      for (const part of want.desc ?? []) assert.ok((def.description ?? "").includes(part), `探针 #${sc.id} (${sc.name}): 真工具 ${tool} 的描述缺「${part}」`);
+      for (const [prop, parts] of Object.entries(want.propDesc ?? {})) for (const part of parts)
+        assert.ok((props[prop]?.description ?? "").includes(part), `探针 #${sc.id} (${sc.name}): 真工具 ${tool} 的参数 ${prop} 描述缺「${part}」`);
     }
   }
 }

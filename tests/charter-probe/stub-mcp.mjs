@@ -22,6 +22,22 @@ const BUILTIN = [
 // 不是上面那份缩写版。没给 = 缩写版 (--surface stub)。
 const TOOLS = process.env.STUB_TOOLS ? JSON.parse(readFileSync(process.env.STUB_TOOLS, "utf8")) : BUILTIN;
 
+// config 的 chatPolicy.<键> 按线上同规则认键 (daemon/config-api.ts chatKeyOfRef + makeRoomKeyResolver, 2026-12-31 起):
+// 全 id / 房名 → 规范全 id; `#hash8` / 裸 hash8 也认 (STUB_CONFIG_KEYS=legacy 时不认 = 修之前的 daemon); 形如 chat:… 的别的全 id
+// 照旧被放行 (线上不校验 room 在不在: 编出来的 id 会悄悄写成一个不生效的键, canonical 就是那个错 id, judge 不认); 其余拒。
+// 日志多记 canonical / rejected, judge 只认 canonical 是本房、且没被拒的那次。
+const ROOM = { id: "chat:wrprobe0001", hash: "7c21d0aa", label: "探针群" };
+const configRule = (a) => {
+  const m = /^chatPolicy\.(.+)\.steward$/.exec(String(a.path ?? ""));
+  if (!m) return { ok: true, log: {} };
+  const key = m[1];
+  const hashOk = process.env.STUB_CONFIG_KEYS !== "legacy" && key.replace(/^#/, "") === ROOM.hash;
+  const canonical = key === ROOM.id || key === ROOM.label || hashOk ? ROOM.id : /^chat:/.test(key) ? key : "";
+  return canonical
+    ? { ok: true, canonical, log: { canonical } }
+    : { ok: false, reason: `认不出聊天 \`${key}\`: 键写 base principal (\`chat:wr…\` / \`user:…\`)、聊天名 (/chats)${process.env.STUB_CONFIG_KEYS === "legacy" ? "" : "、房名或注入头里的 #hash8"}`, log: { rejected: true } };
+};
+
 const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
 const fixed = {
   chat_reply: { ok: true, id: "stub.r1", closed: true },
@@ -48,8 +64,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (m.method === "tools/list") return reply(m.id, { tools: TOOLS });
   if (m.method === "tools/call") {
     const { name, arguments: args } = m.params ?? {};
-    appendFileSync(LOG, JSON.stringify({ tool: name, args: args ?? {} }) + "\n");
-    const out = fixed[name] ?? { ok: true };
+    appendFileSync(LOG, JSON.stringify({ tool: name, args: args ?? {}, ...(name === "config" ? configRule(args ?? {}).log : {}) }) + "\n");
+    let out = fixed[name] ?? { ok: true };
+    if (name === "config") out = configRule(args ?? {});
     return reply(m.id, { content: [{ type: "text", text: typeof out === "string" ? out : JSON.stringify(out) }] });
   }
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "method not found" } }) + "\n");

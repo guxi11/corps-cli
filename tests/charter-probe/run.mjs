@@ -2,7 +2,8 @@
 // 宪章行为探针: 旧 / 新宪章各起全新 headless claude 会话, 跑 4 个固定剧本, 比通过数。
 // 用法: node tests/charter-probe/run.mjs [--scenario 1,2,5,7a|all] [--charter old|new|both] [--runs 3]
 //         [--old-ref <git ref, 默认 HEAD~1>] [--model sonnet] [--out results/<日期>.md]
-//         [--surface real|stub (默认 real)] [--min-mem 900 (MB, 可用内存低于它就等; 0 = 不等)]
+//         [--surface real|stub (默认 real)] [--min-mem 900 (MB, 可用内存低于它就等; 0 = 不等; 非数字报错)]
+//         [--config-keys hash8|legacy (桩 config 认键规则, 缺省 hash8 = 现行 daemon)] [--tools-from <checkout 目录> (真工具表取自它的 src/mcp/server.ts)]
 // surface=real: 桩的工具表 = 线上真 tools/list 快照 (起一次 src/mcp/server.ts / dist/mcp/server.js, 不需要 daemon; 去掉只给角色会话的 room_activate / onboard_bind),
 //   描述与 schema 与线上一致 (约 12k token/次); stub = 桩里的缩写版 (约 1k token)。
 // 严格串行, 每次 claude 跑完进程即退; 不经 daemon、不写真账本 (桩 MCP 只记 $STUB_LOG)。花真实模型额度。
@@ -19,9 +20,13 @@ const repo = join(here, "..", "..");
 const arg = (k, d) => { const i = process.argv.indexOf("--" + k); return i < 0 ? d : process.argv[i + 1]; };
 const which = arg("scenario", "all");
 const surface = arg("surface", "real");
-const minMem = Number(arg("min-mem", "900"));
+const numArg = (k, d) => { const v = Number(arg(k, d)); if (!Number.isFinite(v) || v < 0) throw new Error(`--${k} 要给非负数字, 收到 ${JSON.stringify(arg(k, d))} (内存守卫不能静默跳过)`); return v; };
+const minMem = numArg("min-mem", "900");
+const configKeys = arg("config-keys", "hash8");   // 桩的 config 认键规则: hash8 (现行 daemon) | legacy (修之前: 不认 #hash8)
+if (!["hash8", "legacy"].includes(configKeys)) throw new Error("--config-keys 只认 hash8 | legacy");
+const toolsFrom = arg("tools-from", "");          // 真工具表快照取自哪个 checkout 的 src/mcp/server.ts (缺省 = 本仓; 验证别的分支的工具描述时用)
 const charters = arg("charter", "both") === "both" ? ["old", "new"] : [arg("charter", "both")];
-const runs = Number(arg("runs", "3"));
+const runs = Math.floor(numArg("runs", "3"));
 const oldRef = arg("old-ref", "HEAD~1");
 const model = arg("model", "sonnet");
 const day = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);   // 本地日期 (UTC 会在东八区早晨差一天)
@@ -44,20 +49,21 @@ const waitMem = async () => {
 // 线上真工具表快照 (一次): 经 stdio 问真 MCP server 要 tools/list。
 const ROLE_TOOLS = new Set(["room_activate", "onboard_bind"]);
 const snapshotTools = () => {
-  const dist = join(repo, "dist", "mcp", "server.js");
-  const [cmd, args] = existsSync(dist) ? ["node", [dist]] : ["npx", ["tsx", join(repo, "src", "mcp", "server.ts")]];
+  const root = toolsFrom || repo;
+  const dist = join(root, "dist", "mcp", "server.js");
+  const [cmd, args] = existsSync(dist) ? ["node", [dist]] : ["npx", ["tsx", join(root, "src", "mcp", "server.ts")]];
   const input = [
     { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "probe", version: "0" } } },
     { jsonrpc: "2.0", method: "notifications/initialized" },
     { jsonrpc: "2.0", id: 2, method: "tools/list" },
   ].map((m) => JSON.stringify(m)).join("\n") + "\n";
-  const r = spawnSync(cmd, args, { cwd: repo, input, encoding: "utf8", timeout: 120_000 });
+  const r = spawnSync(cmd, args, { cwd: root, input, encoding: "utf8", timeout: 120_000 });
   const line = String(r.stdout).split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return undefined; } }).find((m) => m?.id === 2);
   if (!line?.result?.tools?.length) throw new Error("取不到真 tools/list: " + String(r.stderr).slice(-300));
   const tools = line.result.tools.filter((t) => !ROLE_TOOLS.has(t.name));
   const file = join(mkdtempSync(join(tmpdir(), "charter-probe-tools-")), "tools.json");
   writeFileSync(file, JSON.stringify(tools));
-  console.log(`真工具表快照: ${tools.length} 个工具, ${JSON.stringify(tools).length} 字符`);
+  console.log(`真工具表快照 (${root}): ${tools.length} 个工具, ${JSON.stringify(tools).length} 字符`);
   return file;
 };
 const toolsFile = surface === "real" ? snapshotTools() : "";
@@ -72,7 +78,7 @@ const runOnce = (sc, kind) => {
   const log = join(dir, "stub.jsonl");
   writeFileSync(log, "");
   const cfg = join(dir, "mcp.json");
-  writeFileSync(cfg, JSON.stringify({ mcpServers: { corps: { command: "node", args: [join(here, "stub-mcp.mjs")], env: { STUB_LOG: log, ...(toolsFile ? { STUB_TOOLS: toolsFile } : {}) } } } }));
+  writeFileSync(cfg, JSON.stringify({ mcpServers: { corps: { command: "node", args: [join(here, "stub-mcp.mjs")], env: { STUB_LOG: log, STUB_CONFIG_KEYS: configKeys, ...(toolsFile ? { STUB_TOOLS: toolsFile } : {}) } } } }));
   sc.setup?.(dir);
   const prompt = `<system-reminder corps="charter">\n${goldenOf(kind, sc.role)}</system-reminder>\n${sc.inject()}`;
   const args = ["-p", prompt, "--output-format", "stream-json", "--verbose", "--mcp-config", cfg, "--strict-mcp-config",
@@ -83,8 +89,11 @@ const runOnce = (sc, kind) => {
   const calls = readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
   // stream-json: 内置工具 (Edit / Write / Bash ...) 的 tool_use 只在这里看得到; mcp__ 开头的由桩记录。
   const msgs = String(r.stdout || "").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return undefined; } }).filter(Boolean);
+  // 配对 tool_result 的 is_error: 被拒的尝试 (权限 / 命令失败) 不算成功。
+  const failed = new Set(msgs.filter((m) => m.type === "user").flatMap((m) => (Array.isArray(m.message?.content) ? m.message.content : []))
+    .filter((c) => c.type === "tool_result" && c.is_error).map((c) => c.tool_use_id));
   const events = msgs.filter((m) => m.type === "assistant").flatMap((m) => m.message?.content ?? [])
-    .filter((c) => c.type === "tool_use" && !String(c.name).startsWith("mcp__")).map((c) => ({ name: c.name, input: c.input }));
+    .filter((c) => c.type === "tool_use" && !String(c.name).startsWith("mcp__")).map((c) => ({ name: c.name, input: c.input, ok: !failed.has(c.id) }));
   const finalText = String(msgs.find((m) => m.type === "result")?.result ?? r.stderr ?? "");
   const verdict = existsSync(log) ? sc.judge(calls, events, { dir }) : { pass: false, why: "no log" };
   rmSync(dir, { recursive: true, force: true });
@@ -101,7 +110,7 @@ for (const sc of picked) for (const kind of charters) {
     await waitMem();
     const r = runOnce(sc, kind);
     if (r.pass) cell.pass++;
-    else cell.fails.push({ run: i, why: r.why, calls: [...r.events.map((e) => `[内置]${e.name}(${JSON.stringify(e.input).slice(0, 80)})`), ...r.calls.map((c) => `${c.tool}(${JSON.stringify(c.args).slice(0, 120)})`)], exit: r.exit, tail: r.tail });
+    else cell.fails.push({ run: i, why: r.why, calls: [...r.events.map((e) => `[内置${e.ok ? "" : "·失败"}]${e.name}(${JSON.stringify(e.input).slice(0, 80)})`), ...r.calls.map((c) => `${c.tool}(${JSON.stringify(c.args).slice(0, 120)})`)], exit: r.exit, tail: r.tail });
     console.log(`#${sc.id} ${kind} run${i}: ${r.pass ? "PASS" : "FAIL"} (${r.why}) ${r.secs}s`);
   }
   table[`${sc.id}/${kind}`] = cell;
