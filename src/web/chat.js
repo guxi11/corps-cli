@@ -2737,12 +2737,12 @@
   // 只有一个概念: 「A 依赖 B = A 要等 B 做完」。子卡 = 它依赖的 duty (for 派出去的子件, 缩进一级带竖线); after 前置列在卡下面一行「↳ 等 …」(点一行跳过去)。
   // 根 (最上) 写一行「来自 <提问者>」; 看不到的上层 (view-scope 外) 只写一行灰字「不可见的上层」。当前成员自己持有的 duty 轻微高亮, 别人的账淡一档。
   // 数据 = 名片 graph (服务端 dutyGraphOf, 已按 view-scope 裁过): nodes 每条 duty 带 parent = for 父 (看不见 = ghost), after = 横向前置 (from 要等 to)。
-  // 筛选「未完成」(默认) = 开着的 + 通向它们的路径上的已关祖先 (不然断成孤点); 「全部」含近 7 天已交代。
-  // tab 选择记 localStorage (`corps.role.dagFilter` = open | all)，刷新/重开 rolepage 后保持上次选的 tab。
+  // 两个 tab: 「全部」(默认) 含近 7 天已交代; 「进行中」= 开着的 + 通向它们的路径上的已关祖先 (不然断成孤点)。
+  // tab 选择记 localStorage (`corps.role.dagFilter` = all | open)，刷新/重开 rolepage 后保持上次选的 tab; 缺省/非法回落 all (老存 open 仍认)。
   var DAGF_KEY = 'corps.role.dagFilter';
   var dagFSaved = lsGet(DAGF_KEY);
-  S.dagF = dagFSaved === 'all' || dagFSaved === 'open' ? dagFSaved : 'open';
-  var setDagF = function (f) { S.dagF = f === 'all' ? 'all' : 'open'; lsSet(DAGF_KEY, S.dagF); renderGraphSide(); };
+  S.dagF = dagFSaved === 'all' || dagFSaved === 'open' ? dagFSaved : 'all';
+  var setDagF = function (f) { S.dagF = f === 'open' ? 'open' : 'all'; lsSet(DAGF_KEY, S.dagF); renderGraphSide(); };
   var dagVisible = function (g, mode) {
     var nodes = g.nodes || [], byId = {};
     nodes.forEach(function (n) { byId[n.id] = n; });
@@ -2773,7 +2773,7 @@
       var a = byId[e.from], b = byId[e.to];
       if (a && b && b.parent !== a.id) (pre[a.id] = pre[a.id] || []).push(b);
     });
-    var seg = '<span class="dag-seg" role="group" aria-label="筛选">' + [['open', '未完成', open.length], ['all', '全部', all.length]].map(function (f) {
+    var seg = '<span class="dag-seg" role="group" aria-label="筛选">' + [['all', '全部', all.length], ['open', '进行中', open.length]].map(function (f) {
       return '<button type="button" class="' + (S.dagF === f[0] ? 'on' : '') + '" data-dagf="' + f[0] + '" aria-pressed="' + (S.dagF === f[0]) + '">' + f[1] + ' <b>' + f[2] + '</b></button>';
     }).join('') + '</span>';
     var hd = '<h3 class="cx-sh" title="依赖图: 一件事依赖的事缩进在它下面, 要等它们做完">依赖' + seg + '</h3>';
