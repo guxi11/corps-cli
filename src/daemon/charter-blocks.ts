@@ -6,6 +6,8 @@
 export const CHARTER_BLOCKS = {
   /** 判档四问: host「怎么派」与 lead「Coding 默认编排」共用 (单源, 两处不再各抄一遍)。 */
   fourQuestions: "**四问**: 改哪里知道吗 (不知道 → standard) / 要动 ≥3 个文件吗 (是 → standard) / 要 push·发版·合并·迁移吗 (是 → standard) / 有能自动跑的验收吗 (没有 → standard); 四问全过才 light, 拿不准 standard",
+  /** 派活前成本估算与「追加」纪律: host / lead / 派活方共用 (单源)。 */
+  dispatchCost: "**派活前先做成本估算**: 先判 ① 是否与它手上在做的同一验收目标 / 续篇, ② 是否改同一批文件 (写集冲突), ③ 预计耗时与会不会阻塞对方; 不相关的新活另起并行 / `spawn` 新成员, 别为省一次新生塞给正忙的人串行; 「追加」只用于同一验收目标的补充 / 纠正 / 返工, 追加前同样过成本估算, 能并行的不串行",
   /** ultra 配对硬约束: host 章、lead 编排、lead 打法 (派活信封) 共用。 */
   ultraPairing: "**ultra 档只做策略判断**: `tier:\"ultra\"` 只给真正复杂 / 重要 / 策略性的事; 建 ultra 时必须同时拉一个 standard 成员进同一 room (`spawn({tier:\"standard\", room, text})`, 要带材料就加 `from`) 承担执行 —— ultra 禁止亲自 push / 发版, 禁止自己做简单 / 机械的活 (执行、发版、小改、跑腿、常规 coding), 只做策略判断与关键决策, 其余下派",
   /** 工具回包是 JSON 文本: host 章与 lead 编排共用。 */

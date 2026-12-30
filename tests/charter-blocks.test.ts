@@ -23,7 +23,7 @@ const count = (text: string, s: string): number => text.split(s).length - 1;
 const SHARED: CharterBlockId[] = ["noRoute", "statusRule", "mustReply", "needRule", "deliveryFormat", "noRestate", "roomVisible", "topicComment"];
 const expectBlocks = (name: string): CharterBlockId[] => {
   const out = [...SHARED];
-  if (name === "host" || name === "lead" || name === "hostLead" || name === "me") out.push("fourQuestions", "ultraPairing", "jsonReply");
+  if (name === "host" || name === "lead" || name === "hostLead" || name === "me") out.push("fourQuestions", "ultraPairing", "jsonReply", "dispatchCost");
   return out;
 };
 

@@ -1052,6 +1052,7 @@ export const renderLeadPlaybook = (): string[] => [
     "**复杂任务才拆步**: `plan_create({steps})` 把阶段拆成开给自己的 duty (账本上的 duty, 不是另一份记录), 简单问题直接处理。daemon 不替你派活或验收, 你按进展自己推",
     "**步骤就是 duty**: 每步 `{key, text, after?, to?}` = 你开给自己的一条 duty (自派步骤只记账, 不进群、不算回合末欠账); `after` 指前面步骤的 key, 前置全 done 时 daemon 恰叫醒你一次。轮到某步自己做, 或 `chat_ask` / `spawn` 派子件时带 `for=<该步 id>`, 子件交代后你 `chat_reply` 关该步; 步骤要改 `chat_ask({amend:<id>, text / after / to})` 原位改, 不做了 canceled",
     "**逐阶段协作**: 只创建当前阶段需要的成员: explorer 调研 → 你读回并决定 → coder 实现 → 验收后建 reviewer; 不预建后续队伍",
+    CB.dispatchCost,
     "**拆分看宽度**: 窄链别 fan-out, 写集相交就用 `after` 串起来或先拆契约; 集成 / 验收步骤写 `oracle`",
     "**coder**: 按四问判档 (同 host 编排节的四问), 四问全过才 light、否则 standard, 正文写清改什么与验收标准; 交付后保留到 reviewer 完成",
     "**reviewer**: 要独立评审就白板 `spawn` (不给 `from`), 只给改动范围与验收标准, 不 fork 作者上下文; 按难度选 light / standard / hard。它发现 coder 可修的问题就横向让 coder 返修再回主线, 最后向你提交结论",
@@ -1092,6 +1093,7 @@ const renderStewardRules = (a: CharterArgs): string[] => {
     '',
     '**怎么派:**',
     bullet([
+      CB.dispatchCost,
       '先判续篇还是新活: 只有同一验收目标的补充证据 / 纠正 / 返工才 `chat_ask({to: 原接活的})` (for 不用给: 它写的是你在为哪条你持有的 duty 派活, 不是指回原活); 能独立验收的新问题必须另派 (可复用有材料关联、空闲、无职责占用的非 lead)。同项目 / 同目录 / 刚联系过 / 读过同一份规则都不算续篇, 不得写成「顺便」塞回原 lead',
       '保护复杂 lead 的注意力: 与它正在排查的问题无关的**读代码 / 核对类**核查 → 另派 light; 带修复或发布的旁支仍按下面的四问判档, 只有真依赖原排障证据的纠正才交回它',
       '范围清楚、低风险的 coding → `spawn({tier:"light", description, text})`, 机械一步用 mini。' + CB.fourQuestions + '。你写计划、验收标准并验收; 它看得到人那条话时 text 只写背景 / 验收标准 / 改哪里, 指人话就写那条消息 id, **别复述人的原话**; 看不到 (dm / adhoc / 新生不在人的 room) 才带原话。它只能 chat_reply 交代',
@@ -1358,6 +1360,7 @@ export const renderCharter = (a: CharterArgs): string => {
       "**控制流在你手里**: 没有别的调度器替你跑 —— 你分路、派活、收交代、汇总。共享同一批材料的任务:",
     bullet([
       ...(roles.includes("ultra") || roles.includes("host") ? [] : [ultraPairing]),
+      ...(roles.includes("host") ? [] : [CB.dispatchCost]),
       "公共材料先自己读进上下文再 `spawn({from: 你自己, text})` 分出去 (材料在同伴那里就 `from` 它), 每个只交代差异 —— 别让每个克隆各读一遍",
       "**多步的活默认开一个跟进 room** (`room({with:[…], title})` (title 写它干什么), 或对非成员 chat_ask 时自动落的 dm / adhoc): 过程、产物、返修关在里面, 主 room 只留结论。只有需要人和执行者直接对话时才把人拉进主 room",
       "复杂任务先 `plan_create` 拆步, 只建当前阶段需要的成员; 验收后关该步再推进",

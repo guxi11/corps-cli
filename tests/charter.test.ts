@@ -184,6 +184,12 @@ const charterExempt: Record<string, string> = {};
 
 assert.ok(lead.includes("先判依赖图宽度"), "lead 宪章按依赖图宽度判拆分");
 assert.ok(renderLeadPlaybook().join("\n").includes("拆分看宽度"), "lead 打法含拆分看宽度");
+// 派活前成本估算 / 「追加」纪律: host 与 lead (宪章与打法) 都要有; 不相关新活并行 / 新成员, 不塞给正忙的人串行。
+for (const fragment of ["派活前先做成本估算", "同一验收目标", "写集冲突", "预计耗时", "另起并行", "追加", "能并行的不串行"]) {
+  assert.ok(stewardChapter.includes(fragment), `host contract must include dispatch cost rule: ${fragment}`);
+  assert.ok(codingChapter.includes(fragment), `lead orchestration must include dispatch cost rule: ${fragment}`);
+}
+assert.ok(renderLeadPlaybook().join("\n").includes("派活前先做成本估算"), "lead 打法含派活前成本估算");
 
 // 面向模型的宪章文案用 corps 概念「成员」, 不再出现旧词 wizard / wezard —— 只有标识符引用
 // (`spawn_wizard` / `wizard_roster` 这类工具名) 可以带 wizard。

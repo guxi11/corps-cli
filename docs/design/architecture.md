@@ -280,7 +280,7 @@ flowchart LR
 
 聊天的默认会话（`WizardBrief.steward`）是这个群的**领主**：人没点名说的话都落到它这儿，点了 `.name` 的直达那个成员，不经过它。`renderCharter` 只给它多压一段「我是这个群的领主」，所以领主不是另一种进程，只是多了一段职责。
 
-它的活是**分派**，不是亲手干——上下文留给名册和来龙去脉，别被大段代码和文件塞满。一两句能答完的（问进度、问谁在干什么、闲聊）自己答；要读很多代码、改文件、跑很久的活，哪怕它自己做得了也转出去：它一忙，这个群里没点名的话就都排在它后面。
+它的活是**分派**，不是亲手干——上下文留给名册和来龙去脉，别被大段代码和文件塞满。一两句能答完的（问进度、问谁在干什么、闲聊）自己答；要读很多代码、改文件、跑很久的活，哪怕它自己做得了也转出去：它一忙，这个群里没点名的话就都排在它后面。**派活前先做成本估算**：是否与对方在做的同一验收目标 / 续篇、是否改同一批文件（写集冲突）、预计耗时与会不会阻塞对方；不相关的新活另起并行或 `spawn` 新成员，别为省一次新生塞给正忙的人串行；「追加」只用于同一验收目标的补充 / 纠正 / 返工，能并行的不串行。
 
 主路径是一步 `delegate({task, name, description})`：查候选 → 给默认决定 → 以领主的名义投成一条 `chat_ask`（对方只能用 `chat_reply` 交代），回包写明决定、理由、件号与落到的模型。领主照办，或显式推翻——`to` 点名、`spawn:true` 硬要新的、`force` 越过冷门控、`tier` 换档。只想看证据自己判断时调 `route_candidates({task})`，拿到的是同一张表。
 
@@ -338,7 +338,7 @@ flowchart LR
 
 `spawn_wizard` / `clone_wizard` / `delegate` 都收 `tier`，显式 model / effort 压过档位，返回里每项写明来源（`explicit` / `tier` / `inherit`）；CLI 统一取 `wrc.defaultCli`。建 `ultra` 时必须同时拉一个 `standard` 进同一 room 承担执行（ultra 的宪章另有硬约束章；`tierFor` 不会自动选 ultra）。模型名能确切对上本机 transcript 里真答过的 id 时直接 `--model <id> --effort <档>` 启动，省掉 `/model` 选择器那一来回。Codex 使用独立档位，缺省模型留空交给 CLI，effort 依次是 low / medium / medium / high / xhigh。领主唯一档位来源是 `models.router`（缺省 `standard`），首建、`/new`、交接与冷恢复均按实际后端的档位表解析；已在跑的会话不自动换模型。旧顶层 `models.tiers`、steward 覆盖和档位内 `cli` 不再参与解析。
 
-**复杂的活交给 lead**。领主用 `delegate({lead:true, task})` 将整件任务交给 lead；lead 维护自己的 plan，逐阶段安排 explorer、coder 与独立 reviewer，读回结果并验收后再推进 DAG。范围清楚、低风险 coding 默认 `light`；reviewer 从白板起步，按风险选 `light` / `standard` / `hard`。`renderLeadPlaybook` 随派活信封说明这些职责，不再开工单或预建后续执行队伍。
+**复杂的活交给 lead**。领主用 `delegate({lead:true, task})` 将整件任务交给 lead；lead 维护自己的 plan，逐阶段安排 explorer、coder 与独立 reviewer，读回结果并验收后再推进 DAG。范围清楚、低风险 coding 默认 `light`；reviewer 从白板起步，按风险选 `light` / `standard` / `hard`。`renderLeadPlaybook` 随派活信封说明这些职责（同样含派活前成本估算 / 追加纪律：不相关新活并行或另起成员，只有同一验收目标的补充 / 纠正 / 返工才追加），不再开工单或预建后续执行队伍。
 
 **手闸**（`steward-guard.ts`）：宪章说分派，领主实际上常常自己埋头干——一忙，群里没点名的话就全排在它后面。守护进程在 PreToolUse 判定链的最前面拦它（排在 matcher、allowRules、⏱ 窗口、`skip_all` 之前，拦的不是危险而是越位）：`Edit` / `Write` / `MultiEdit` / `NotebookEdit` / `Agent` / `Task` 一律拒（Bash 写文件同拦）；读代码（Read / Grep / Glob 与 cat / grep / git show 等只读命令）放行、不计数；其余跑命令每轮最多 `chatPolicy.<群>.stewardBudget` 次（缺省 4，`-1` = 关），超了拒；corps MCP 与 ToolSearch 这类元工具不计。deny 的 reason 直接写改道说明：去 `delegate`。
 

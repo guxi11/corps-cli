@@ -377,7 +377,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
     {
       title: "Ask a member in a room (opens a duty)",
       description:
-        "向 room 里的一个或多个成员开一条 duty —— 派活、提问、催一件没交代的事都走它; 也可点名本 room 的人 (`human:<userid>`) 向人提问 —— 人名下的 duty 不用 chat_reply, 人在本 room 的下一句话就关账 (带企微引用只关被引用的那条) 并唤醒你, 不需要了就对那条 id chat_reply canceled / passed。对方只能用 chat_reply 交代 (done / passed / canceled 才关账)。缺省 room 的落点: `to` 全是本 room 成员 → 本 room; 单个 `to` 不是成员 → 自动落你和它的 dm room; 多个 `to` 里有不在本 room 的 agent → 按成员集合 {你 + 它们} 复用或新开一个 adhoc (你是 host, 不会把它们拉进缺省群; 这条分支里 `interrupt` 只给被点名者的直属 parent); `to` 里含人且不全在缺省 room → 400, 要先在同一个 room。回包的 `id` 就是这一行的消息 id, 之后可以用 room_read 查、用 chat_reply 答; 回包还带落定的收件人名 (`name` / `names`)。" + DISPATCH_SAID_DOC + RESULT_IS_JSON_TEXT,
+        "向 room 里的一个或多个成员开一条 duty —— 派活、提问、催一件没交代的事都走它; 也可点名本 room 的人 (`human:<userid>`) 向人提问 —— 人名下的 duty 不用 chat_reply, 人在本 room 的下一句话就关账 (带企微引用只关被引用的那条) 并唤醒你, 不需要了就对那条 id chat_reply canceled / passed。对方只能用 chat_reply 交代 (done / passed / canceled 才关账)。缺省 room 的落点: `to` 全是本 room 成员 → 本 room; 单个 `to` 不是成员 → 自动落你和它的 dm room; 多个 `to` 里有不在本 room 的 agent → 按成员集合 {你 + 它们} 复用或新开一个 adhoc (你是 host, 不会把它们拉进缺省群; 这条分支里 `interrupt` 只给被点名者的直属 parent); `to` 里含人且不全在缺省 room → 400, 要先在同一个 room。回包的 `id` 就是这一行的消息 id, 之后可以用 room_read 查、用 chat_reply 答; 回包还带落定的收件人名 (`name` / `names`)。**派新活 / 追加前先做成本估算**: 是否与它手上在做的同一验收目标 / 续篇? 是否改同一批文件 (写集冲突)? 预计耗时与会不会阻塞对方? 不相关的新活另起并行或 spawn 新成员, 别塞给正忙的人串行; 只有同一验收目标的补充 / 纠正 / 返工才追加。" + DISPATCH_SAID_DOC + RESULT_IS_JSON_TEXT,
       inputSchema: currentAddressSchema({
         room: z.string().optional().describe(ROOM_DOC),
         to: z.union([z.string(), z.array(z.string())]).optional().describe(TO_DOC + " 开新 duty 时必填; 带 `amend` 时 = 改派给这一个成员。"),
@@ -911,7 +911,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
       title: "Spawn a child 成员 (blank, or forked from a member's context)",
       description:
         "生一个子成员 —— 新的 tmux pane、自己的全局名字 (裸名)、自己的职责, 归你管 (家谱里挂在你名下)。不给 `from` = **白板**, 不继承任何人的上下文, 只拿到身份 (可以去别的目录 `cwd` / 别的聊天); 给 `from` = **fork** 那个成员此刻的上下文, 开局就带着它读过的材料 (公共材料读一次再分出去)。\n" +
-        "带上 `text` 就是在它就位的同时开一条 duty (等同一次 chat_ask), 省一次往返; 不带它就位待命, 之后用 chat_ask 找它。已有成员接活不用它, 直接 chat_ask。返回 name、cwd、继承状态、实际模型/档位与警告。" +
+        "带上 `text` 就是在它就位的同时开一条 duty (等同一次 chat_ask), 省一次往返; 不带它就位待命, 之后用 chat_ask 找它。已有成员接活不用它, 直接 chat_ask。派新活前先做成本估算: 与在做的同一验收目标 / 续篇、同文件写集冲突、耗时与阻塞; 不相关的新活另起并行 / 新成员, 别塞给正忙的人串行。返回 name、cwd、继承状态、实际模型/档位与警告。" +
         OFFSPRING_TAIL,
       inputSchema: currentAddressSchema({
         ...spawnShape,
