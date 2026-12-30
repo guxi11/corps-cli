@@ -17,7 +17,7 @@ import type { Logger } from "pino";
 import {
   DAEMON, judgeAmend, afterIsFake, afterTriggerText, afterWakeDue, dutyAnswered, hasMonitor, holderOf, isBoundRoom, judge, mirrors, coversBubble, openDuties,
   renderMsgLine, replyHintDue, sameWho, unreadFor, whoKey, type AmendDraft, type AmendVerdict, type Draft, type Duty, type JudgeCtx, type MsgRow, type OpenChildDuty, type RoomOp, type RoomState, type Verdict, type Who,
-  afterSatisfied, isDirectParent, msgIdOf, roomHash, roomMark, SYS_PARENT_CANCELED,
+  afterSatisfied, isDirectParent, lineageTooDeep, MAX_LINEAGE_DEPTH, msgIdOf, roomHash, roomMark, SYS_PARENT_CANCELED,
 } from "../shared/room.js";
 import { cascadeTargets } from "../shared/room-cascade.js";
 import type { WakeTail } from "./notices.js";
@@ -164,6 +164,19 @@ export const createRoomHub = (p: HubPorts) => {
   const state = (room: string): RoomState | undefined => p.store.get(room);
   const closedHook = (): void => { try { p.onClosed?.(); } catch (e) { p.log?.warn({ err: (e as Error).message }, "room: onClosed 失败 (不影响 append)"); } };
 
+  /** 一条消息 (跨 room) 沿 `for` 往上数离根几层 (根 = 0)。认不出 / 账本读不出 = 止步 (宁放过不误拦); visited 防环; 数到上限 + 1 就够判了。 */
+  const lineageDepthOf = (id: string): number => {
+    const seen = new Set<string>([id]);
+    let cur = id, depth = 0;
+    while (depth <= MAX_LINEAGE_DEPTH) {
+      let up: string | undefined;
+      try { const room = p.store.roomOfMsg(cur); up = room ? state(room)?.byId.get(cur)?.for : undefined; } catch { up = undefined; }
+      if (!up || seen.has(up)) break;
+      seen.add(up); cur = up; depth += 1;
+    }
+    return depth;
+  };
+
   /** 唯一的 append 口子。成功 → 已落盘并已触发扇出。 */
   const append = (room: string, d: Draft, extra: Partial<JudgeCtx> = {}, opts: { noMirror?: boolean } = {}): Verdict => {
     const s = state(room);
@@ -192,6 +205,7 @@ export const createRoomHub = (p: HubPorts) => {
       isParent: (parent, child) => isDirectParent((u) => p.wizardOf(u)?.parentUid, parent, child),
       closedDone: (msg) => closedDoneAnywhere(msg),
       openChildren: openChildrenOf,
+      lineageDepth: lineageDepthOf,
       isWizardLive: (u) => !!p.wizardOf(u),
       nameOf: (w) => (w.kind === "wizard" ? "." + p.nameOf(w).replace(/^\./, "") : p.nameOf(w)),
       ...extra,
@@ -922,7 +936,7 @@ export const createRoomHub = (p: HubPorts) => {
    *  关掉的 / 写错的 id 挂不上任何下游 (buildOpenChildDuties / buildDescendantActivity 都按 msg id 索引);
    *  指向「自己问出去的件」(线程语义: 模型把 for 当 re 用) 更糟 —— 子件在干活、上游却被反复催。
    *  这两种都当没给, 回落到本轮唯一候选, 并带一句 note 让回包告诉模型; 落到多候选则与不传 for 时一样拒派 (error)。 */
-  const resolveForEx = (uid: string, explicit?: string): { for?: string; note?: string; error?: string } => {
+  const resolveForRaw = (uid: string, explicit?: string): { for?: string; note?: string; error?: string } => {
     const want = shortToFull(uid, (explicit ?? "").toString().trim());
     if (!want) {
       const ids = forCandidates(uid);
@@ -965,6 +979,13 @@ export const createRoomHub = (p: HubPorts) => {
       ...(fallback ? { for: fallback } : {}),
       note: `for=${want} ${why} —— for 写「你在为哪条你持有的 duty 派活」, 已${fallback ? "改挂 " + fallback : "忽略 (没有唯一的本轮 duty 可挂)"}`,
     };
+  };
+  /** resolveForRaw + 写侧深度闸: 派活 / 出生即派活 / 计划步骤都先过这里, 太深在建身份 / 起 pane / 写账本之前就拒 (judge 里还有一道兜底)。 */
+  const resolveForEx = (uid: string, explicit?: string): { for?: string; note?: string; error?: string } => {
+    const r = resolveForRaw(uid, explicit);
+    if (!r.for || r.error) return r;
+    const depth = lineageDepthOf(r.for) + 1;
+    return depth > MAX_LINEAGE_DEPTH ? { error: lineageTooDeep(r.for, depth) } : r;
   };
   const resolveFor = (uid: string, explicit?: string): string | undefined => resolveForEx(uid, explicit).for;
 

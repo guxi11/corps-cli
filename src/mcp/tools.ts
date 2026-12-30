@@ -252,7 +252,7 @@ const bear = (tool: "spawn" | "spawn_wizard" | "clone_wizard") => async (a: Offs
 
 const OFFSPRING_TAIL =
   "选 `tier:\"ultra\"` 时只给真正复杂 / 重要 / 策略性的事, 并同时拉一个 `tier:\"standard\"` 进同一 room 承担执行 (ultra 禁止亲自 push、禁止做简单 / 机械的活)。" +
-  "名字全局唯一: 撞上的成员静默超过一天就直接顶掉它、名字归新的; 撞上一个还在的成员返回 409, 附 `alive` / `busy` / `idleForMs` —— 据此分辨它是真在干活 (换个名字) 还是冷绑定 (先 stop_wizard 再同名重生); 返回里的 `name` 是落定的名字。 它自己也能再生成员, 层级不限; 名下同时活着的有上限。" + " " + DISPATCH_SAID_DOC + RESULT_IS_JSON_TEXT;
+  "名字全局唯一: 撞上的成员静默超过一天就直接顶掉它、名字归新的; 撞上一个还在的成员返回 409, 附 `alive` / `busy` / `idleForMs` —— 据此分辨它是真在干活 (换个名字) 还是冷绑定 (先 stop_wizard 再同名重生); 返回里的 `name` 是落定的名字。 它自己也能再生成员 (派活的 `for` 血缘最深 5 层, 再深的 chat_ask / spawn 被拒; 整机 pane 总数另有上限 `wrc.spawnGuard.hardMaxPanes`)。" + " " + DISPATCH_SAID_DOC + RESULT_IS_JSON_TEXT;
 
 /** spawn 列出来的入参: 去掉已删的 task (text 的旧名) / planId (plan 记录已退役) —— 它们只作隐藏参数收。 */
 const { task: _task, planId: _planId, ...spawnShape } = offspringShape;

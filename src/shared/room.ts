@@ -252,6 +252,9 @@ export const dutyKey = (msg: string, slot: Slot): string => msg + "@" + slot;
 export const POST_NAME_SYS = "post-name";
 /** `for` 血缘的深度上限 (直接子件 = 1): 读侧 (逾期活动汇总 / 取消级联) 只下钻这么深, 写侧 (judge) 拒绝派出更深的。 */
 export const MAX_LINEAGE_DEPTH = 5;
+/** 血缘太深时的拒绝说明 (judge 与 hub.resolveForEx 共用: 后者在建成员 / 起 pane 之前就挡, 不留半截产物)。 */
+export const lineageTooDeep = (forId: string, depth: number): string =>
+  "拒绝派活: for=" + forId + " 派下去会是第 " + depth + " 层 (血缘上限 " + MAX_LINEAGE_DEPTH + " 层) —— 别再往下派: 自己做完, 或 chat_reply 回上游 (need / progress) 说明做不下去、让上游改派";
 /** 上游 duty 被 canceled 后 daemon 沿 `for` 血缘补的子件 canceled 行 (daemon/room-hub.ts cancelDescendants): 只唤醒被取消的处理人,
  *  不唤醒被 re 行的作者 (那是写 canceled 的上游处理人自己 / 它已因上游取消被叫过) —— 见 wakeTargets。 */
 export const SYS_PARENT_CANCELED = "parent-canceled";
@@ -753,6 +756,8 @@ export interface JudgeCtx {
   /** 这条 duty (按开账 msg id) `for` 血缘下仍开着的子件 (可拦 done 用, 口径见 room-overdue `buildOpenChildren`);
    *  缺省 = 没有子件 (只看本 room 的老行为)。 */
   openChildren?: (msg: string) => readonly OpenChildDuty[];
+  /** 一条消息 (跨 room) 在 `for` 血缘里离根几层 (根 = 0, 认不出 = 0): 写侧深度闸用 (新行 = 它的 for 的深度 + 1 ≤ MAX_LINEAGE_DEPTH); 缺省 = 不设闸。 */
+  lineageDepth?: (msg: string) => number;
   /** 回合预算 M (10 分钟窗内每 room 唤醒数上限)。 */
   budget?: number;
   /** 这个 wizard uid 的身份是否还在 (缺省 = 在): 身份已收掉的人不能被当收话人 —— 它没有 session,
@@ -946,6 +951,12 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
     if (wasActivated(s, target.id)) return fail(409, "这条人话已经被激活过: " + target.id);
     if ((d.to ?? []).length > 1) return fail(400, "activate 至多激活一个成员");
     if ((d.to ?? []).some((t) => t.kind !== "wizard")) return fail(400, "activate 只能激活成员");
+  }
+
+  // `for` 血缘写侧深度上限 (读侧 / 取消级联只下钻 MAX_LINEAGE_DEPTH 层, 更深的派出去就没人看得见也撤不回): 超了拒, 说明怎么办。
+  if (d.for && !isDaemon && ctx.lineageDepth) {
+    const depth = ctx.lineageDepth(d.for) + 1;
+    if (depth > MAX_LINEAGE_DEPTH) return fail(409, lineageTooDeep(d.for, depth));
   }
 
   // ③ status 写入权: 只有 holder (人超集; error 只有 daemon)

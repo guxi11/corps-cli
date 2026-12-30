@@ -98,9 +98,9 @@ const Mirror = z.object({
   handoffsFile: z.string().default(() => homeRef("handoffs.json")).describe("在飞交接 (handoff) 的登记文件"),
   // 同理扛 reload: 纯内存的话 reload 之后每个 pane 头一条注入又把整段说明挂一遍。
   noticeSeenFile: z.string().default(() => homeRef("notice-seen.json")).describe("每个成员近几次注入尾巴上挂过哪些提示 (去重用)"),
-  // 不是能力上限, 是"忘了收"的刹车: 克隆能递归生克隆, 而每个都是一个 tmux pane +
-  // 一份上下文, 一次跑飞的编排足以把 fd 吃光 (见 launchd plist 的 NumberOfFiles)。
-  cloneMax: hot(z.number().int().positive().default(8).describe("一个成员名下同时活着的克隆上限")),
+  // (2026-12-30 删: `cloneMax` 声明了「一个成员名下同时活着的克隆上限」, 但全仓没有任何消费方 —— 它从没生效。
+  //  "忘了收"的刹车现在是 spawnGuard (respawn 熔断 + hardMaxPanes 整机 pane 总数) 与 `for` 血缘深度上限 (room.ts MAX_LINEAGE_DEPTH);
+  //  旧 config 里写着 cloneMax 的会被 zod 当未知键丢掉, 不报错。)
   standaloneDebounceMs: hot(z.number().int().nonnegative().default(30000).describe("非流式推送的防抖聚合窗口 (ms), 窗口内多条合并; 0 = 关闭")),
   // 已退役 (迁移第 6 步): 它只服务非 brief 的打字机流 (派发后延迟开流), 那套流已删。键仍被接受 (旧 config 不报错),
   // 值被忽略; 显式设过 (无默认值, 所以分得出) 时 startMirror 启动 warn 一次。
