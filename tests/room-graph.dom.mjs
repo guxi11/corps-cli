@@ -729,7 +729,7 @@ try {
   await page.dblclick(".sb-rs");
   const sw2 = await page.evaluate(() => ({ side: document.querySelector(".side").getBoundingClientRect().width, key: localStorage.getItem("wz.sbw.list") }));
   assert.ok(Math.abs(sw2.side - sw0.side) < 3 && sw2.key === null, "双击恢复默认并清掉记录: " + JSON.stringify(sw2));
-  // 移动端 (≤760px): 列表 / 图与 chat detail 二选一; 深链进来有 ‹ 返回列表, 从 chat item 点 member / room 进 detail 则平级切换, 不留返回键。
+  // 移动端 (≤760px): 列表 / 图与 chat detail 二选一; 深链进来有 ‹ 返回列表, 从 chat item 点 member / room 进 detail 也有 (单栏下 ‹ 是回列表的唯一显式入口; tbBackOff 只对宽屏三栏生效)。
   await page.setViewportSize({ width: 400, height: 760 });
   await page.goto(base + "/role?id=t-ticket", { waitUntil: "load" });
   // 深链进来直接是 detail (窄屏 .reading); 先点 ‹ 回到列表 / 图那一页。
@@ -744,14 +744,14 @@ try {
   await ttlRole("alice");
   assert.equal(await vis(".main"), true, "点进聊天后窄屏能看到 chat detail");
   assert.equal(await vis(".side"), false, "进入 detail 后列表收起");
-  assert.equal(await vis("#tb-back"), false, "点 chat item 的 member 进 detail: 返回键去掉");
+  assert.equal(await vis("#tb-back"), true, "点 chat item 的 member 进 detail: 窄屏单栏, 返回键常显 (M-13)");
   await page.goBack();
   await page.waitForFunction(() => !document.querySelector("#app").classList.contains("reading"), null, { timeout: 5000 });
   await page.waitForSelector('.rv-list .ci[data-room="' + G + '"] .nm', { timeout: 5000 });
   await page.click('.rv-list .ci[data-room="' + G + '"] .nm');   // 点话题 (room 入口); 指名 G: 列表按最近消息排, 第一行是后补进来的 user:U1
   await page.waitForSelector(".rv-msg", { timeout: 5000 });
   await ttlIs("群G");
-  assert.equal(await vis("#tb-back"), false, "点 chat item 的 room 进 detail: 返回键去掉");
+  assert.equal(await vis("#tb-back"), true, "点 chat item 的 room 进 detail: 窄屏单栏, 返回键常显 (M-13)");
   await page.goBack();
   await page.waitForFunction(() => !document.querySelector("#app").classList.contains("reading"), null, { timeout: 5000 });
   assert.equal(await vis(".side"), true, "系统返回: 回列表");
@@ -2140,10 +2140,12 @@ try {
       const rows = await runAt(vp);
       rows.forEach((r, i) => {
         const nm = NAMES[i], ctx = " [" + vp.width + "px " + nm + "] " + JSON.stringify(r);
-        assert.equal(r.text, nm, "头像展示领地全名 (空格留在行尾, 只是断点)" + ctx);
+        // 窄屏 (M-22): 字号地板 8px, 超长名放不下就截成前几字 + …, 全名仍在行内文字 / title 里 (头像 aria-hidden, 装饰性)
+        const cut = vp.width <= 760 && r.text.endsWith("…") && nm.startsWith(r.text.slice(0, -1));
+        assert.ok(r.text === nm || cut, "头像展示领地全名 (窄屏超长名允许截断加 …; 空格留在行尾, 只是断点)" + ctx);
         const avPx = vp.width <= 760 ? 42 : 36;   // 窄屏对话行头像加大到 42 (091fdcd0), 桌面 36
         assert.deepEqual(r.size, [avPx, avPx], "头像尺寸 (桌面 36 / 窄屏 42)" + ctx);
-        assert.ok(r.fs >= 6 && r.fs <= 13, "字号 6~13px (4df1d441 起头像内留 3px 边, terrLayout 的下限是 6)" + ctx);
+        assert.ok(r.fs >= (vp.width <= 760 ? 8 : 6) && r.fs <= 13, "字号 6~13px (宽屏下限 6, 窄屏 42px 头像下限 8)" + ctx);
         assert.equal(r.wrap, "nowrap", "每行自己不再折行" + ctx);
         r.ext.forEach((e) => assert.ok(e.l >= -.6 && e.r >= -.6 && e.t >= -.6 && e.b >= -.6, "每行都落在头像内容框里 (不溢出)" + ctx));
         assert.ok(TERR_COLORS.includes(r.lc) && /^rgb/.test(r.bg), "底色取自固定色表" + ctx);

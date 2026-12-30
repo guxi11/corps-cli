@@ -24,6 +24,13 @@
   var W = { at: 0, rooms: [], webMerged: {}, nodes: [], channels: [], uidTargets: {}, chatNames: {}, names: {}, degraded: false };
   var D = { mode: '', roomId: '', role: '', uid: '', at: 0, msgs: [], notes: [], total: 0, earlier: '', room: null, label: '', members: [], duties: [], verdicts: {}, monitorRounds: [], monitorShared: false, wizard: null, sessions: [], session: 'all', ledger: true, schedules: [], charterBrief: null, charters: null, stream: null, streamOld: [], streamMore: false, streamSess: '', streamSig: '', stats: null };
   var S = { charter: null, selKey: '', charterTop: null, charterMap: {}, memberRoom: null, hlSel: '' };
+  var BASE_TITLE = document.title;   // 服务端注入的「Corps v<版本>」; 各 role 页签标题挂在它前面, 不在前端写死版本
+  // 页签标题 = (未读总数) + 正文; 正文记在 S.titleBase, 未读数 (S.unTotal, renderList 累计) 变了只重拼前缀
+  var setTitle = function (base) {
+    if (base !== undefined) S.titleBase = base;
+    var n = S.unTotal || 0;
+    document.title = (n > 0 ? '(' + (n > 99 ? '99+' : n) + ') ' : '') + (S.titleBase || BASE_TITLE);
+  };
   // 侧栏列表 = 全部 room, 按最近动静降序 (不再有时间窗筛选)。
   var scopedRooms = function () {
     return (W.rooms || []).slice().sort(function (a, b) { return (b.last ? b.last.at : 0) - (a.last ? a.last.at : 0); });
@@ -1069,7 +1076,7 @@
     if (emCtx) emCtx.font = '600 100px ' + getComputedStyle(document.body).fontFamily;
     return emCtx ? emCtx.measureText(txt).width / 100 - .03 * Array.from(txt).length : null;
   };
-  var TERR_W = 29, TERR_H = 29, TERR_LH = 1.05;   // 36px 头像 − 2×3px 内边距 − 1px 余量: 文字离圆角方块的边留 ≥ 3px
+  var TERR_W = 29, TERR_H = 29, TERR_LH = 1.05;   // (窄屏头像 42px: terrLayout 开头按 narrow() 改成 35 / 35, 字号地板 8px —— 6~7px 在手机上读不出)   // 36px 头像 − 2×3px 内边距 − 1px 余量: 文字离圆角方块的边留 ≥ 3px
   var termEm = function (t) { var x = t.trim(), m = measureEm(x); return m === null ? Array.from(x).reduce(function (n, c) { return n + glyphEm(c); }, 0) : m; };
   // 可断片段: 汉字各自一片; 英文 / 数字一段, 连字符归前一片 (「lisct-」「remote」), 空白只做分隔。
   var terrTokens = function (name) {
@@ -1102,14 +1109,19 @@
     return { ok: ok, fs: fs, lines: lines.map(function (l) { return l.join(''); }) };
   };
   var terrLayout = function (name) {
+    // 窄屏头像是 42px (宽屏 36px): 排版框随之放大, 字号地板抬到 8px (9px 会把 8 个字母的英文词 delegate 这类挤到拆行); 放不下的超长名截断 (装饰性, aria-hidden, 全名在 title / 行内文字里)
+    var phone = narrow(), minFs = phone ? 8 : 6;
+    TERR_W = TERR_H = phone ? 35 : 29;
     var tokens = terrTokens(String(name || '?').trim()), res = null;
-    for (var fs = 13; fs >= 6 && !(res && res.ok); fs -= .5) res = terrFit(tokens, fs);
+    for (var fs = 13; fs >= minFs && !(res && res.ok); fs -= .5) res = terrFit(tokens, fs);
     if (res.ok) return res;
-    // 6px 仍放不下 (超长单词): 最后手段才在词内硬切, 按每行放得下的字数切开。
+    // 地板字号仍放不下 (超长单词): 最后手段才在词内硬切, 按每行放得下的字数切开; 窄屏再按框高截行数, 末行以 … 收尾。
     var chars = Array.from(tokens.join('')), out = [], cur = '', w = 0;
-    chars.forEach(function (c) { var cw = c === ' ' ? 0 : glyphEm(c) * 6; if (cur && w + cw > TERR_W) { out.push(cur); cur = ''; w = 0; } cur += c; w += cw; });
+    chars.forEach(function (c) { var cw = c === ' ' ? 0 : glyphEm(c) * minFs; if (cur && w + cw > TERR_W) { out.push(cur); cur = ''; w = 0; } cur += c; w += cw; });
     if (cur) out.push(cur);
-    return { fs: 6, lines: out };
+    var maxLines = Math.max(1, Math.floor(TERR_H / (minFs * TERR_LH)));
+    if (phone && out.length > maxLines) { out = out.slice(0, maxLines); out[maxLines - 1] = Array.from(out[maxLines - 1]).slice(0, -1).join('') + '…'; }
+    return { fs: minFs, lines: out };
   };
   var terrAvatar = function (name, col) {
     var L = terrLayout(name);
@@ -1313,6 +1325,7 @@
     var un = (r ? unreadOf(r, uid) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x, uid) : 0); }, 0);
     var f = t.kids.length ? { key: t.key, open: tgOpen(t), kids: kidCount(t) } : null;
     if (f && !f.open) un += kidUnread(t);   // 收起时下游的未读并到这一行上
+    if (isTop) S.unAcc = (S.unAcc || 0) + un;
     var markRooms = nodeRoomIds(t, !!f && !f.open);   // 点这一行要标已读的 room (含收起时并进来的下游)
     // 选中的这一行 = 正在看 (开着的 room, 或选中行的成员页): 角标恒为 0 并推进它的游标 —— 新到的消息不再在选中行上冒未读。
     if (isSel) { markRooms.forEach(function (id) { markSeen(id); }); un = 0; }
@@ -1402,6 +1415,31 @@
     }
     return openMember(target);
   };
+  // 列表项长按菜单 (底部 action sheet): 置顶 / 标记完成 / 标已读。动作直接复用行上的勾子 / 图钉处理器, 与右滑露出的按钮同一条路。
+  var EDGE_BACK_PX = 24, LONGPRESS_MS = 500, lpDone = false;
+  var closeRowSheet = function () { var x = document.getElementById('row-sheet'); if (x) x.remove(); document.removeEventListener('keydown', rowSheetKey); };
+  var rowSheetKey = function (ev) { if (ev.key === 'Escape') closeRowSheet(); };
+  var openRowSheet = function (row) {
+    closeRowSheet();
+    var pn = row.querySelector('[data-cpin]'), dn = row.querySelector('[data-cdone]'), nmEl = row.querySelector('.t .nm');
+    var markIds = (row.getAttribute('data-rooms') || row.getAttribute('data-room') || '').split(/\s+/).filter(Boolean);
+    var noEv = { stopPropagation: function () {}, preventDefault: function () {} };
+    var acts = [];
+    if (pn && pn.onclick) acts.push([pn.classList.contains('on') ? '取消置顶' : '置顶', function () { pn.onclick(noEv); }]);
+    if (dn && dn.onclick) acts.push([dn.classList.contains('on') ? '取消已完成' : '标记为已完成', function () { dn.onclick(noEv); }]);
+    if (row.querySelector('.ub') && markIds.length) acts.push(['标为已读', function () { markIds.forEach(function (id) { markSeen(id); }); renderList(); }]);
+    if (!acts.length) return false;
+    var m = document.createElement('div');
+    m.id = 'row-sheet'; m.className = 'ras';
+    m.innerHTML = '<div class="ras-scrim"></div><div class="ras-card" role="dialog" aria-modal="true" aria-label="列表项操作"><div class="ras-t">' + esc(nmEl ? nmEl.textContent : '') + '</div>' +
+      acts.map(function (a, i) { return '<button type="button" class="ras-b" data-i="' + i + '">' + esc(a[0]) + '</button>'; }).join('') + '<button type="button" class="ras-b ras-x">取消</button></div>';
+    m.querySelector('.ras-scrim').onclick = closeRowSheet;
+    m.querySelector('.ras-x').onclick = closeRowSheet;
+    m.querySelectorAll('.ras-b[data-i]').forEach(function (b) { b.onclick = function () { closeRowSheet(); acts[Number(b.getAttribute('data-i'))][1](); }; });
+    document.body.appendChild(m);
+    document.addEventListener('keydown', rowSheetKey);
+    return true;
+  };
   var bindRoomItem = function (e) {
     // 点 / 触到右滑行以外的地方: 收起已露出的完成勾子 (只挂一次)
     if (!bindRoomItem._swBind) {
@@ -1418,6 +1456,7 @@
     e.onclick = function (ev) {
       // 刚滑完手指抬起, 浏览器补发的 click: 吞掉 (否则会把刚露出的 ✓ 又收回去)
       if (swFired && Date.now() - swFired < 500) { swFired = 0; return; }
+      if (lpDone) { lpDone = false; return; }   // 长按弹出了操作菜单: 手指抬起补发的 click 不再进 room
       // 行处于右滑态时点行: 收起勾子, 但照常选中 / 进 room (不吞掉这一下点击)
       if (e.classList.contains('swiped')) { e.classList.remove('swiped'); clearSwipe(e); }
       else clearSwipe(e);
@@ -1464,16 +1503,29 @@
     // 判定横滑后 touchmove 用 passive:false 并 preventDefault, 别让浏览器把手势抢去 (iOS 回退/横滚);
     // CSS .ci 上有 touch-action: pan-y, 竖向滚动仍归浏览器。
     var clearSwipe = function (keep) { convsEl.querySelectorAll('.ci.swiped').forEach(function (x) { if (x !== keep) x.classList.remove('swiped'); }); };
-    var swx = 0, swy = 0, swAxis = '', swFired = 0;
+    var swx = 0, swy = 0, swAxis = '', swFired = 0, lpT = 0;
+    var lpCancel = function () { clearTimeout(lpT); lpT = 0; };
     e.addEventListener('touchstart', function (ev) {
-      clearSwipe(e);
+      clearSwipe(e); lpCancel(); lpDone = false;
       if (ev.touches.length !== 1) { swAxis = 'v'; return; }   // 多指 (捏合等) 不接
       var t = ev.touches[0]; swx = t.clientX; swy = t.clientY; swAxis = '';
+      // 从屏幕左缘起手 (iOS 边缘返回区 ≈20px) 是系统返回手势: 右滑 / 长按都不接管, 否则一次手势同时触发两件事
+      if (swx < EDGE_BACK_PX) { swAxis = 'v'; return; }
+      // 长按 = 操作菜单 (置顶 / 标记完成 / 标已读): 右滑露出按钮不可发现, 长按是移动端列表的通行入口; 没走动才算
+      lpT = setTimeout(function () {
+        lpT = 0;
+        if (!openRowSheet(e)) return;
+        lpDone = true; swFired = Date.now(); swAxis = 'v';
+        try { if (navigator.vibrate) navigator.vibrate(10); } catch (x) { /* 无震动 */ }
+      }, LONGPRESS_MS);
     }, { passive: true });
+    // Android 长按会补发 contextmenu (原生菜单): 触屏上拦掉, 走上面的计时器; 桌面右键不动
+    e.addEventListener('contextmenu', function (ev) { if (coarse()) ev.preventDefault(); });
     e.addEventListener('touchmove', function (ev) {
       if (swAxis === 'v') return;
       if (!ev.touches.length) return;
       var t = ev.touches[0], dx = t.clientX - swx, dy = t.clientY - swy;
+      if (lpT && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) lpCancel();   // 手指走动 = 滑动 / 滚动, 不是长按
       if (!swAxis) {
         if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;       // 还没定方向, 等指头走一点
         swAxis = Math.abs(dx) >= Math.abs(dy) ? 'h' : 'v';
@@ -1483,8 +1535,8 @@
       if (dx > 36) { clearSwipe(e); e.classList.add('swiped'); swFired = Date.now(); swAxis = 'v'; }
       else if (dx < -36) { e.classList.remove('swiped'); swFired = Date.now(); swAxis = 'v'; }
     }, { passive: false });
-    e.addEventListener('touchend', function () { swAxis = ''; }, { passive: true });
-    e.addEventListener('touchcancel', function () { swAxis = ''; }, { passive: true });
+    e.addEventListener('touchend', function () { swAxis = ''; lpCancel(); }, { passive: true });
+    e.addEventListener('touchcancel', function () { swAxis = ''; lpCancel(); }, { passive: true });
     var dn = e.querySelector('[data-cdone]');
     if (dn) {
       var toggleDone = function (ev) {
@@ -1497,6 +1549,12 @@
       dn.onkeydown = function (ev) { if (ev.key === 'Enter' || ev.key === ' ') toggleDone(ev); };
     }
     var pn = e.querySelector('[data-cpin]');
+    if (pn && narrow() && coarse() && !lsGet('corps.hint.rowact')) {   // 只提示一次: 置顶 / 完成平时看不见, 靠长按 (或右滑) 进
+      setTimeout(function () {   // 列表正在眼前才提示 (深链直接落在 room 里时不弹, 留到下次看到列表)
+        if (typeof webToast !== 'function' || !appEl || appEl.classList.contains('reading') || lsGet('corps.hint.rowact')) return;
+        lsSet('corps.hint.rowact', '1'); webToast('小提示: 长按列表项可置顶 / 标记完成');
+      }, 800);
+    }
     if (pn) {
       var togglePn = function (ev) {
         ev.stopPropagation(); ev.preventDefault();
@@ -1578,13 +1636,14 @@
       var selRow = hit || collected.filter(function (x) { return matchRole(x.t); })[0];
       selKey = selRow ? selRow.t.key : '';
     }
-    TG.rows = {};
+    TG.rows = {}; S.unAcc = 0;
     collected.forEach(function (x) {
       TG.rows[x.t.key] = x.t;
       var isSel = D.roomId ? (x.isTop && x.t.room === D.roomId) : (x.t.key === selKey);
       its[x.t.key] = itemHTML(x.t, x.isTop, meta, x.anc, isSel, x.guides);
       keys.push(x.t.key);
     });
+    S.unTotal = S.unAcc; setTitle();   // 页签标题带未读总数 (后台标签 / 桌面图标上也看得到)
     var staleBar = showStale ? '<button type="button" class="tg-stale" data-stale="1" aria-expanded="' + !!S.staleOpen + '" title="' + esc(BK.stale[2]) + '">' + (S.staleOpen ? '▾' : '▸') + ' 陈年 <b>' + stale.length + '</b></button>' : '';
     // 进展树按最新优先分页: 首屏取最靠前的 60 棵, 超出的给「加载更多」(每次按 offset 追下一页 60 棵, 不封顶)。
     var cut = TG.data && TG.total > TG.data.roots.length
@@ -2310,7 +2369,7 @@
     m.innerHTML = '<div class="wm-card" role="dialog" aria-modal="true" aria-labelledby="wm-tr">' +
       '<h3 id="wm-tr">给 room 改名</h3>' +
       '<p class="wm-hint">' + esc(shown) + ' —— 名字写这个 room 在干什么，一句话（如「账单迁移 review」），最多 60 字，多余空白会合并；留空 = 清掉名字。改名会在这个 room 里由系统写一条改名消息。</p>' +
-      '<input class="wm-in" style="text-transform:none;letter-spacing:normal;font-family:inherit;font-size:14px" type="text" maxlength="80" placeholder="新名字（留空 = 清除）" value="' + esc(rm.title || '') + '" aria-label="新名字" autocomplete="off" spellcheck="false">' +
+      '<input class="wm-in wm-plain" style="text-transform:none;letter-spacing:normal;font-family:inherit" type="text" maxlength="80" placeholder="新名字（留空 = 清除）" value="' + esc(rm.title || '') + '" aria-label="新名字" autocomplete="off" spellcheck="false">' +
       '<div class="wm-err" role="alert" hidden></div>' +
       '<div class="wm-btns"><button type="button" class="wm-cancel">取消</button><button type="button" class="wm-ok">保存</button></div></div>';
     document.body.appendChild(m);
@@ -4811,6 +4870,8 @@
     });
     planEl.querySelectorAll('.strip .pin').forEach(function (p) {
       p.onclick = function () {
+        planEl.querySelectorAll('.strip .pin.tip').forEach(function (x) { if (x !== p) x.classList.remove('tip'); });
+        p.classList.toggle('tip');   // 触屏没有 hover: 点一下亮出这枚的标签 (CSS .pin.tip span), 再点收起
         var card = planEl.querySelector('.tcard[data-id="' + cssEsc(p.getAttribute('data-id')) + '"]');
         if (!card) return;
         card.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -4914,7 +4975,7 @@
       if (!D.role) { el.innerHTML = ''; el._html = ''; return; }
       el._html = '';
       var ph = nodeOf(D.role);
-      document.title = mrName ? mrName + ' · ' + BASE_TITLE : (ph.label ? ph.label + ' ' : '') + (ph.name || D.role) + ' · ' + BASE_TITLE;
+      setTitle(mrName ? mrName + ' · ' + BASE_TITLE : (ph.label ? ph.label + ' ' : '') + (ph.name || D.role) + ' · ' + BASE_TITLE);
       el.innerHTML = '<div class="id"><span class="av">' + esc(ph.label || WZ.tierEmoji()) + '</span><span class="l"><span class="nl"><span class="nm">' + esc(ph.name || D.role) + '</span></span></span></div>';
       return;
     }
@@ -4990,7 +5051,7 @@
           : function () { setPane(S.pane === 'plan' ? 'msgs' : 'plan'); };
       });
     }
-    document.title = mrName ? mrName + ' · ' + BASE_TITLE : (w.label ? w.label + ' ' : '') + (w.name || w.id) + ' · ' + BASE_TITLE;
+    setTitle(mrName ? mrName + ' · ' + BASE_TITLE : (w.label ? w.label + ' ' : '') + (w.name || w.id) + ' · ' + BASE_TITLE);
   };
   var echoHTML = null;   // web 发话的本地回显, 由 web 模块装上 (见 sendWeb)
   // detail 头的副行 (chat-workbench §4.2): 成员头像叠放 + 人数 · 进行中 N · 传输徽标 (身份只在右上角登录态写一处, §7)。
@@ -5302,7 +5363,10 @@
   var tbb = $('#tb-back');
   if (tbb && !tbb.querySelector('svg')) tbb.innerHTML = BACK_SVG;
   // #tb-back (窄屏「返回会话列表」): 从 chat item 点进详情后收掉 (平级切换); 深链 / 图节点等其它入口照旧保留。
-  var syncTbBack = function () { if (tbb) tbb.hidden = !!S.tbBackOff; };
+  // 窄屏是「列表 / detail」二选一的单栏, 进了 detail 列表就被藏起来, 顶栏的 ← 是回列表的唯一显式入口 (企微 / 飞书 WebView 的返回在外壳上, 主屏独立窗口根本没有返回):
+  // tbBackOff (侧栏点选 = 平级切换不显示 ←) 只对宽屏三栏成立, 窄屏恒显示。
+  var syncTbBack = function () { if (tbb) tbb.hidden = !!S.tbBackOff && !narrow(); };
+  if (window.matchMedia) { var narrowMq = window.matchMedia(NARROW_MQ); if (narrowMq.addEventListener) narrowMq.addEventListener('change', function () { syncTbBack(); }); }
   var syncJb = function () {
     if (!chatheadEl) return;
     var top = S.stack[S.stack.length - 1], on = !!top && top.k === 'view' && !top.flat, jb = chatheadEl.querySelector('#tb-jb');
@@ -5851,7 +5915,6 @@
   sbox.className = 'sbox'; sbox.type = 'button'; sbox.id = 'sbox'; sbox.title = '搜索 room、成员、消息 (' + KBD + ')';
   sbox.innerHTML = '<span class="ic">' + SEARCH_SVG + '</span>';   // 按钮只露图标; 快捷键在点开后的输入框里展示
   sbox.onclick = function () { openSearch(); };
-  var BASE_TITLE = document.title;   // 服务端注入的「Corps v<版本>」; 各 role 页签标题挂在它前面, 不在前端写死版本
   var sideHeadEl = $('#side-head');
   if (sideHeadEl) { sideHeadEl.insertAdjacentHTML('beforeend', newChatBtn()); sideHeadEl.appendChild(sbox); }
 
