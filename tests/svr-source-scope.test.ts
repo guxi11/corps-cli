@@ -79,7 +79,9 @@ const run = async (): Promise<void> => {
     assert.equal(na.totals.opus.out, 300, "数字就是 A 目录里的那条");
     assert.equal((await get(stats.stats, "id=tB&win=24h")).available, false, "B 的票据读不到 A 的统计");
     assert.equal((await get(stats.stats, "id=tL&win=24h")).available, true, "没署名的旧票据照旧 (兼容)");
-    assert.equal((await get(stats.stats, "id=nope&win=24h")).status, 404, "无效票据 404");
+    const land = await get(stats.stats, "id=nope&win=24h");
+    assert.equal(land.status, 200, "无效/缺票据 = 落地票据 (无来源)");
+    assert.equal(land.available, true, "落地票据没有来源, 同没署名的旧票据看合并视角");
     assert.equal((await get(createChatRoutes(store, facts, undefined, undefined, undefined, undefined, undefined, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) }).stats, "id=tA&win=24h")).available, false, "没有读口 (daemon 没配 / 远端 svr 没目录) = 明说读不到, 不报错");
     assert.equal((await get(stats.stats, "id=tA&win=bogus")).win, "24h", "窗口名不认 → 缺省 24h");
   } finally { rmSync(dir, { recursive: true, force: true }); }

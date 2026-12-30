@@ -106,7 +106,7 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
   "linkCode": true,         // /chat 回执是否附带码 chatlink
   "autoLoginLink": true,    // 发给本人单聊的 chatlink 自带一次性登录码 (§4.9)
   "perMinute": 20,
-  "devNoAuth": false        // 开发期热更新: 任何来源 (含经 svr 转来的局域网地址) 视同 defaultChat 的人已登录 (免 cookie / 登录码 / ?id= 票据); 默认关, 生产别开
+  "devNoAuth": false        // 开发期自动登录: 认证层把缺省签发人 (defaultChat 的人) 当作已登录会话, 任何来源都免登录码 / Cookie / ?id= 票据; 默认关, 生产别开
 }
 ```
 `instanceCfgOf(cfg, "web")` 必须返回 undefined (web 没有自己的 allowFrom / approvers —— 权限永远是签发人原 IM 实例的)。
@@ -115,8 +115,10 @@ IM 消息尾巴里那条链接叫 **chatlink** (就是现在的 `/role?id=…` �
 
 开发时改 `src/web/chat.js` / `chat.css` 刷新浏览器就要看见真页面, 不想每次都走 `/chat` 取登录码 / 带 cookie / 等票据过期:
 - **前端资源本来就按 mtime 读盘**: `/chat/app.js` / `app.css` (`shared/web-assets.ts` + `shared/chat-http.ts` 的 `asset` 路由) 每次请求 stat 文件, 变了就重读; ETag 带 mtime, `cache-control: no-cache` —— 改文件刷新即生效, 不必 reload daemon。
-- **`devNoAuth: true` 时自动登录, 不限来源**: `daemon/web-chat.ts` `sessionOrDev` 在没有 Cookie 时以 `defaultChat` 的那个人 (须本人就在 allowFrom, 与正常登录同一张准入表) 当登录人 — 视图口直连、控制 socket 本机进程、**经 svr 转来的请求 (带 `x-corps-web-client` 的 10.x / 局域网地址) 都算** (人 z: 10.35.24.80:17891 也要自动登录)。读路由 (`shared/chat-http.ts` `withTicket`) 见 dev 标记就允许缺 `?id=` / 票据已失效 (合成空票据, 只定位; 可见范围仍按登录人的 view-scope 裁)。写路由照旧过 CSRF / `judgeRoomWrite`, 明文传输门槛在 `devNoAuth` 下豁免 (本模式没有要防嗅探的登录码 / 会话)。
-- **svr 路径复用同一处判断**: svr 的 `src/svr/view-auth.ts` 不再对无 Cookie 的请求短路, 一律把 Cookie (可能为空) 经控制 socket 转给 daemon 的 `GET /web/who`; daemon 的回答在 dev 模式下带 `dev: true`, svr 原样透传给读路由的 Viewer (免票据)。默认 `devNoAuth: false` 时 daemon 仍回 `{ok:false}` → svr 照旧 401; `enabled:false` 时自动登录也一并失效。
+- **自动登录是认证层的一条规则, 下游不认 dev 标记**: 登录人只有一处判定 (`daemon/web-chat.ts` `sessionOf` = 有效 Cookie 会话 ?? 自动登录会话)。`devNoAuth: true` 时没有有效 Cookie 的请求以**缺省签发人**的普通会话对待 —— 缺省签发人 = 全局 `defaultChat` 解析出的那个人 (与 `corps chat code` 缺省 `--as` 共用 `defaultIssuer()`; 不是人的 principal / 不在本人实例 allowFrom = 不启用, 与正常登录同一张准入表)。不限来源 (视图口直连 / 控制 socket / 经 svr 转来的 10.x 地址都算, 人 z: 10.35.24.80:17891 也要自动登录); 合成会话与 Cookie 会话同形 (同一 `WebSession` / 限流键), 不落 `sessions.json`; `viewerOf` / `GET /web/who` / `setViewAuthn` 不带任何额外标记, 可见范围仍按登录人的 view-scope 裁。
+- **缺 / 失效 `?id=` 的落地是通用规则**: 票据只定位不授权, 任何登录人 (不只 dev 模式) 缺 `?id=` 或 id 失效时都落空票据 (落到登录人自己的页面); `/detail` 闸 `canView` 仍要求有效票据 (无票 404)。未登录一律 401。
+- **传输门槛**: 明文门槛防的是明文里的凭证 (登录码 / Cookie); 自动登录模式没有任何可被嗅探的凭证, 写路由的 `judgeTransport` 等价 `allowPlainHttp: true` (`allowPlainHttp || devNoAuth`); CSRF / `judgeRoomWrite` 照旧。`enabled:false` 时自动登录一并失效。
+- **svr 路径不再有特判**: `src/svr/view-auth.ts` 只是把 Cookie 转给认证的唯一权威 daemon `GET /web/who` —— 不解释 Cookie、也不假设无 Cookie 即未登录 (无 Cookie 也照问); 默认关时 daemon 回 `{ok:false}` → svr 照旧 401。
 
 ### 4.9 链接直接登录 (人 2d2beac6.156「不是说直接登陆吗？直接登就完了」)
 

@@ -89,7 +89,7 @@
   //       "linkCode": true,         // /chat 回执是否附带「带码 chatlink」
 //       "autoLoginLink": true,    // 发给本人单聊的 chatlink 自带一次性登录码 (10 分钟, 用后即废; 群里的链接不带)
   //       "perMinute": 20,          // 每个会话每分钟最多发几条
-  //       "devNoAuth": false        // 开发期自动登录: 任何来源 (含经 svr 转来的局域网地址) 视同 defaultChat 的人已登录 (免登录码/Cookie/?id= 票据; 改 chat.js/chat.css 刷新即见); 生产保持 false
+  //       "devNoAuth": false        // 开发期自动登录: 认证层把缺省签发人 (defaultChat 的人) 当作已登录会话, 任何来源都免登录码/Cookie/?id= 票据 (改 chat.js/chat.css 刷新即见); 生产保持 false
   //     }
   //   },
 

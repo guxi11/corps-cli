@@ -40,9 +40,7 @@ const MAX_UPLOAD_BODY = 14 * 1024 * 1024;
 export interface WizardRef { uid: string; name: string }
 
 /** 「创建 chat」可选对象: 领主 (role=steward; 只列领主, 不列已有分身)。 */
-export interface StewardGroup { id: string; name: string; workspace: string; description: string }
-/** viewerOf 的结果: 签发人 + dev (本次是开发模式回环自动登录, 没走 Cookie —— 读路由据此允许缺 ?id= 票据)。 */
-export type ViewerIssuer = Issuer & { dev?: true };
+export interface StewardGroup { id: string; name: string; workspace: string; description: string; /** 最后副本活跃时间 (ms; 0 = 没跑过)。 */ lastActiveAt?: number }
 /** 为选中领主创建一份新副本的结果: 名字按 `<领主名>-<N>` 规则落定。 */
 export type StewardCopy = { ok: true; uid: string; name: string; target: string } | { ok: false; status: number; reason: string };
 
@@ -99,8 +97,8 @@ export interface WebChat {
   /** 给「发给该人本人单聊」的链接签一张一次性登录码 (长码, 调用方挂 `#l=`); 总开关 / autoLoginLink 关了、该人不在 allowFrom = undefined。不占 `/chat` 的签发限额, 也不顶掉他手里的 `/chat` 码。 */
   mintLinkCode: (issuer: Issuer) => string | undefined;
   /** 这条请求的登录人 (rolepage 读路由用): 会话有效、总开关开着、本人还在 allowFrom 里才算; 否则 undefined。
-   *  开发模式 (transports.web.devNoAuth) 的本机请求没有会话也返回 (带 dev:true, 读路由据此免 ?id= 票据)。 */
-  viewerOf: (req: IncomingMessage) => ViewerIssuer | undefined;
+   *  开发模式 (transports.web.devNoAuth) 的自动登录会话与 Cookie 会话同形, 下游不区分来源。 */
+  viewerOf: (req: IncomingMessage) => Issuer | undefined;
   /** 控制面 `GET /web/who`: svr 把浏览器的 Cookie 转来问「这是谁」(svr 自己没有会话表)。 */
   whoRoute: Handler;
   /** 只给测试 / 诊断。 */
@@ -214,7 +212,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
   };
   const revokeAll = (i: Issuer): number => dropWhere((s) => issuerKey(s) === issuerKey(i));
 
-  const sessionOf = (req: IncomingMessage): WebSession | undefined => {
+  const cookieSessionOf = (req: IncomingMessage): WebSession | undefined => {
     const c = cookieOf(req);
     const s = c ? sessions.get(sha(c)) : undefined;
     if (s && !sessionLive(s, now())) { dropWhere((x) => x.hash === s.hash); return undefined; }
@@ -268,47 +266,39 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
   const secureReq = (req: IncomingMessage): boolean =>
     !!(req.socket as { encrypted?: boolean } | undefined)?.encrypted || (isLoopback(peerOf(req) ?? "") && req.headers["x-forwarded-proto"] === "https");
 
-  // ── 开发模式 (transports.web.devNoAuth): 自动登录 ───────────────────────────────────
-  // 开发期改 web/chat.js / chat.css 刷新浏览器就要看到真页面 —— 不用每次走 /chat 取登录码 / 带 cookie。
-  // 默认关; 打开后**不限制来源** (人 z: 10.35.24.80:17891 这类经 svr 转来的地址也要自动登录, 不再只看回环):
-  // 身份取 defaultChat 那个人 (须本人就在 allowFrom, 与正常登录同一张准入表); 读路由见 dev 标记免 ?id= 票据;
-  // 写路由照旧过 CSRF / judgeRoomWrite (传输门槛在 devNoAuth 下也放行 —— 本模式本就没有需防嗅探的码 / 会话);
-  // 会话不落 sessions.json, 可见范围仍按登录人的 view-scope 裁。生产必须保持 false。
-  const DEV_HASH = "dev"; // sha256 hex 不会撞这个保留值
-  const devIssuer = (): Issuer | undefined => {
-    const c = deps.cfg();
-    const cands = [c.defaultChat, ...c.wrc.allowFrom, ...(c.transports?.feishu?.allowFrom ?? []), ...(c.transports?.slack?.allowFrom ?? []), ...Object.values(c.transports?.accounts ?? {}).flatMap((a) => a.allowFrom ?? [])];
-    for (const p of cands) {
-      const i = p ? issuerOfPrincipal(p) : undefined;
-      if (i && principalAllowed(i)) return i;
-    }
-    return undefined;
+  // ── 自动登录 (transports.web.devNoAuth): 认证层的一条规则 ─────────────────────────────
+  // 开发期改 web/chat.js / chat.css 刷新浏览器就要看到真页面 —— 不用每次走 /chat 取登录码 / 带 Cookie / 带 ?id= 票据。
+  // 规则只有一条: 没有有效 Cookie 会话的请求, 打开 devNoAuth 时以「缺省签发人」(全局 defaultChat 的人 —— 与 `corps chat code`
+  // 缺省 --as 是同一个人; 须在本人实例 allowFrom 内, 与正常登录同一张准入表) 的普通会话对待, 不限来源 (含经 svr 转来的 10.x 地址)。
+  // 合成会话与 Cookie 会话同形 (同一 WebSession / 限流键), 下游不区分来源; 不落 sessions.json, 可见范围仍按登录人的 view-scope 裁。
+  // 免登录模式没有任何可被嗅探的凭证 —— 写路由的明文传输门槛因此等价 allowPlainHttp (见 blocked), CSRF / judgeRoomWrite 照旧。
+  const defaultIssuer = (): Issuer | undefined => {
+    const as = deps.cfg().defaultChat.trim();
+    return as ? issuerOfPrincipal(as) : undefined;
   };
-  const devSession = (): WebSession | undefined => {
+  const autoSession = (): WebSession | undefined => {
     const wc = webCfg();
     if (!wc.enabled || !wc.devNoAuth) return undefined;
-    const i = devIssuer();
-    if (!i) return undefined;
-    return { ...i, hash: DEV_HASH, issuedAt: 0, expires: Number.MAX_SAFE_INTEGER, lastSeen: now() };
+    const i = defaultIssuer();
+    if (!i || !principalAllowed(i)) return undefined;
+    return { ...i, hash: sha("auto:" + issuerKey(i)), issuedAt: 0, expires: Number.MAX_SAFE_INTEGER, lastSeen: now() };
   };
-  /** 登录会话: Cookie 优先, 没有 (或失效) 时开发模式 (devNoAuth) 自动当作 defaultChat 的人已登录。 */
-  const sessionOrDev = (req: IncomingMessage): WebSession | undefined => sessionOf(req) ?? devSession();
+  /** 登录会话: 有效 Cookie 会话优先, 没有 (或失效) 时按自动登录规则 (devNoAuth) 给出缺省签发人的会话。 */
+  const sessionOf = (req: IncomingMessage): WebSession | undefined => cookieSessionOf(req) ?? autoSession();
 
-  /** 写路由 (含 login) 的闸: 总开关 → 传输安全 (devNoAuth 开时豁免: 开发模式没有要防嗅探的登录码 / 会话) → CSRF。被拦 = 已回包, 返回 true。 */
+  /** 写路由 (含 login) 的闸: 总开关 → 传输安全 (凭证只在明文里才怕嗅探: 自动登录模式没有凭证, 等价 allowPlainHttp) → CSRF。被拦 = 已回包, 返回 true。 */
   const blocked = (req: IncomingMessage, res: ServerResponse): boolean => {
     const wc = webCfg();
     if (!wc.enabled) { reply(res, 403, { ok: false, reason: "web 接入点已关闭 (transports.web.enabled)" }); return true; }
-    if (!wc.devNoAuth) {
-      const tv = judgeTransport(peerOf(req), wc.allowPlainHttp);
-      if (!tv.ok) { reply(res, tv.status, { ok: false, reason: tv.reason }); return true; }
-    }
+    const tv = judgeTransport(peerOf(req), wc.allowPlainHttp || wc.devNoAuth);
+    if (!tv.ok) { reply(res, tv.status, { ok: false, reason: tv.reason }); return true; }
     const cv = judgeCsrf({ webHeader: header(req, WEB_CSRF_HEADER), origin: header(req, "origin"), host: header(req, "host") });
     if (!cv.ok) { reply(res, cv.status, { ok: false, reason: cv.reason }); return true; }
     return false;
   };
   const whoView = (s: Issuer) => ({ id: s.human, name: deps.nameOf(s.human), transport: s.transport, ...(s.account ? { account: s.account } : {}) });
   const needSession = (req: IncomingMessage, res: ServerResponse): WebSession | undefined => {
-    const s = sessionOrDev(req);
+    const s = sessionOf(req);
     if (!s) reply(res, 401, { ok: false, reason: "未登录" });
     return s;
   };
@@ -334,7 +324,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
 
   // ── 路由 ──
   const me: Handler = async (req, res) => {
-    const s = sessionOrDev(req);
+    const s = sessionOf(req);
     if (!s) { reply(res, 200, { ok: false }); return; }
     const own = dmRoomOfUser(s.human);
     // 可写的绑定 room 快照 (只是 UX; 服务端写入时逐条重校验): 本人的单聊 + 他出现过的绑定 room, 过一遍 §4.4 的口径
@@ -543,7 +533,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
    *  只认「账本行 files.path 或其 realpath 与该文件 realpath 精确相等」, 目录 / 符号链接外逃 / 未引用的路径一律 404。 */
   const media: Handler = (req, res) => {
     if (!webCfg().enabled) { reply(res, 403, { ok: false, reason: "web 接入点已关闭 (transports.web.enabled)" }); return; }
-    const s = sessionOrDev(req);
+    const s = sessionOf(req);
     if (!s) { reply(res, 401, { ok: false, reason: "未登录" }); return; }
     const u = new URL(req.url ?? "/", "http://local");
     const asked = u.searchParams.get("path") ?? "";
@@ -601,13 +591,12 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
   // ── 控制面: 签发 (guarded 由调用方包) ──
   const codeRoute: Handler = async (req, res) => {
     const b = await readJson(req);
-    const cfg = deps.cfg();
-    const as = typeof b?.as === "string" && b.as.trim() ? b.as.trim() : cfg.defaultChat;
-    const issuer = as ? issuerOfPrincipal(as) : undefined;
+    const as = typeof b?.as === "string" && b.as.trim() ? b.as.trim() : "";
+    const issuer = as ? issuerOfPrincipal(as) : defaultIssuer();
     if (!issuer) {
-      reply(res, 400, { ok: false, reason: typeof b?.as === "string" && b.as.trim()
+      reply(res, 400, { ok: false, reason: as
         ? `--as 要人的 principal (user:<id> / feishu:ou_… / slack:U… / wecom@<名>:<id>), 收到 ${as}`
-        : "没有缺省签发人 (全局 defaultChat 不是 user: principal): 请用 --as <principal>" });
+        : "没有缺省签发人 (全局 defaultChat 不是人的 principal): 请用 --as <principal>" });
       return;
     }
     const r = issue(issuer);
@@ -618,16 +607,16 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
       text: renderReceipt({ short: r.short, long: r.long, ...(r.link ? { link: r.link } : {}), ...(r.host ? { host: r.host } : {}), ttlMs: CODE_TTL_MS, withLink }) });
   };
 
-  const viewerOf = (req: IncomingMessage): ViewerIssuer | undefined => {
+  const viewerOf = (req: IncomingMessage): Issuer | undefined => {
     if (!webCfg().enabled) return undefined;
-    const s = sessionOrDev(req);
+    const s = sessionOf(req);
     if (!s) return undefined;
     if (!principalAllowed(s)) { revokeAll(s); return undefined; }
-    return { human: s.human, transport: s.transport, ...(s.account ? { account: s.account } : {}), ...(s.hash === DEV_HASH ? { dev: true as const } : {}) };
+    return { human: s.human, transport: s.transport, ...(s.account ? { account: s.account } : {}) };
   };
   const whoRoute: Handler = (req, res) => {
     const v = viewerOf(req);
-    reply(res, 200, v ? { ok: true, who: { human: v.human, transport: v.transport, ...(v.account ? { account: v.account } : {}) }, ...(v.dev ? { dev: true } : {}) } : { ok: false });
+    reply(res, 200, v ? { ok: true, who: { human: v.human, transport: v.transport, ...(v.account ? { account: v.account } : {}) } } : { ok: false });
   };
 
   const table: Record<string, Handler> = { "GET /api/web/me": me, "GET /api/web/stewards": stewardsRoute, "POST /api/web/login": login, "POST /api/web/logout": logout, "POST /api/web/say": say, "POST /api/web/open": open, "POST /api/web/upload": upload, "GET /api/web/media": media, "GET /api/web/seen": seenRoutes.get, "POST /api/web/seen": seenRoutes.post };

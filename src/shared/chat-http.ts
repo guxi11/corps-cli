@@ -23,7 +23,7 @@
 // 数据路由 (其余全部 + /detail) 两道门, 缺一不可:
 //   1. 登录: 请求必须带有效的 web 会话 (cookie, 登录码经 IM `/chat` / `corps chat code` 签发, daemon/web-chat.ts); 没有 = 401 {login:true}。
 //      daemon 读自己的会话表, svr 经控制 socket 问 daemon (svr/view-auth.ts); 没配 access 的部署同样一律 401 —— 缺省是拒绝, 不是放行。
-//   2. 票据: ?id= 仍是一条不可猜的记录 id, 但现在只负责「定位」(落点 role / room 与来源 daemon), 不再是看全部的凭据。
+//   2. 票据: ?id= 只负责「定位」(落点 role / room 与来源 daemon), 不再是看全部的凭据; 缺或失效时落地到登录人自己的页面。
 // 通过之后, 账本状态 / 过程记录 / 名册快照三份输入按登录人的可见 room 裁一次 (shared/view-scope.ts: 他所在的 room ∪ 他的 duty 链走过的 room, 整间可见;
 // 范围外的 room、成员、轮次、工具详情、搜索命中都不存在), 下游路由只见得到裁过的。算不出范围 (没有账本读口) = 503, 不给。
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -199,9 +199,8 @@ const resolveTicket = (store: DetailStore, url: URL): Ticket | undefined => {
 const NOT_FOUND = "未找到该会话 (链接可能已过期)";
 const NEED_LOGIN = "需要先登录 (在 IM 单聊里发 /chat 获取登录码)";
 
-/** 登录人: who = 账本里的人类作者 (web 会话的 human); all = 不裁剪 —— 生产路径从不设它 (没有 admin 全可见), 只给测试 / 将来的管理员口;
- *  dev = 开发模式回环自动登录 (transports.web.devNoAuth): 允许不带 ?id= / 票据已失效, 合成一张空票据 (只定位, 不授权; 可见范围仍按登录人裁)。 */
-export interface Viewer { who: Who; all?: true; dev?: true }
+/** 登录人: who = 账本里的人类作者 (web 会话的 human); all = 不裁剪 —— 生产路径从不设它 (没有 admin 全可见), 只给测试 / 将来的管理员口。 */
+export interface Viewer { who: Who; all?: true }
 /** 从请求认出登录人; 认不出 = undefined = 401。daemon 读自己的会话表, svr 问 daemon (src/svr/view-auth.ts)。 */
 export type Authn = (req: IncomingMessage) => Promise<Viewer | undefined> | Viewer | undefined;
 export interface ViewAccess { authn: Authn }
@@ -502,13 +501,13 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     sendText(res, a.body, () => { const k = a.etag; let z = gzCache.get(k); if (!z) { z = gzipSync(typeof a.body === "string" ? Buffer.from(a.body) : a.body); if (gzCache.size > 16) gzCache.clear(); gzCache.set(k, z); } return z; });
   };
 
-  /** 数据路由的闸: 先验登录 (没有 = 401, 一律拒绝; 没配 access 的部署同样拒绝), 再验票据 (定位用), 再建这位登录人的可见范围, 最后才把票据交给路由。 */
+  /** 数据路由的闸: 先验登录 (没有 = 401, 一律拒绝; 没配 access 的部署同样拒绝), 再验票据 (定位用 — 缺或失效时落地到登录人自己的页面:
+   *  票据只定位不授权, 可见范围由登录人的 view-scope 裁), 再建这位登录人的可见范围, 最后才把票据交给路由。 */
   const withTicket = (handler: (t: Ticket, url: URL, res: ServerResponse) => void): SimpleHandler => (req, res, url) => {
     void (async () => {
       const viewer = access ? await Promise.resolve(access.authn(req)).catch(() => undefined) : undefined;
       if (!viewer) { json(res, 401, { ok: false, error: NEED_LOGIN, login: true }); return; }
-      const ticket = resolveTicket(store, url) ?? (viewer.dev ? { selfTarget: "" } : undefined);
-      if (!ticket) { json(res, 404, { ok: false, error: NOT_FOUND }); return; }
+      const ticket = resolveTicket(store, url) ?? { selfTarget: "" };
       const view = await buildView(ticket, viewer);
       if (!view) { json(res, 503, { ok: false, error: "这个部署读不到 room 账本, 算不出你可见的范围 (只在 daemon 同机可读)" }); return; }
       handler({ ...ticket, view }, url, res);

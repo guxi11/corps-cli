@@ -133,7 +133,11 @@ const run = async (): Promise<void> => {
     const bad = await call(h, "id=tk" + q, "nope");
     assert.equal(bad.status, 401, name + " 会话无效 → 401");
   }
-  assert.equal((await call(routes.world, "id=nope", "h1")).status, 404, "已登录但票据无效 = 404 (票据仍是定位的前提)");
+  {
+    const land = await call(routes.world, "id=nope", "h1");
+    assert.equal(land.status, 200, "已登录但票据无效 = 落地到登录人自己的页面 (票据只定位不授权)");
+    assert.ok(land.body.ok, "落地照给世界 (按 h1 的可见范围裁)");
+  }
   assert.deepEqual((await routes.canView({ headers: {} } as IncomingMessage, new URL("http://x/?id=tA-h1"))), { ok: false, status: 401, error: "需要先登录 (在 IM 单聊里发 /chat 获取登录码)" });
 
   // H1: 所在的群整间可见 (含 H2 的行); 链走过的 dm 整间可见; 范围外的 room 不存在

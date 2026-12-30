@@ -1,5 +1,5 @@
 // svr 的读路由登录人: 把浏览器的 Cookie 经控制 socket 转给 daemon 的 GET /web/who; 问不到 = 没有登录人; 肯定的回答短暂缓存。
-// 没有 Cookie 也要问 (开发模式 devNoAuth 下 daemon 对无会话请求自动给出 defaultChat 的人, 并带 dev:true 透传)。
+// svr 不解释 Cookie (无 Cookie 也照问 daemon) —— 认证的唯一权威在 daemon (含 devNoAuth 自动登录规则); 回答就是普通 Viewer。
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
@@ -20,7 +20,7 @@ const server = createServer((req, res) => {
   if (mode === "junk") { res.end("<html>"); return; }
   res.setHeader("content-type", "application/json");
   if (devWho && !req.headers.cookie) {
-    res.end(JSON.stringify({ ok: true, who: { human: devWho, transport: "wecom" }, dev: true }));
+    res.end(JSON.stringify({ ok: true, who: { human: devWho, transport: "wecom" } }));
     return;
   }
   res.end(JSON.stringify(/sess=good/.test(String(req.headers.cookie)) ? { ok: true, who: { human: "U1", transport: "wecom" } } : { ok: false }));
@@ -30,7 +30,7 @@ const req = (cookie?: string) => ({ headers: cookie ? { cookie } : {}, socket: {
 let t = 1_000_000;
 const authn = createSvrAuthn(sock, () => t);
 
-assert.equal(await authn(req()), undefined, "没有 Cookie 也问 daemon (devNoAuth 要能自动登录); 否认 = 没有登录人");
+assert.equal(await authn(req()), undefined, "没有 Cookie 也问 daemon (认证规则在 daemon 一处, 如 devNoAuth 自动登录); 否认 = 没有登录人");
 assert.equal(hits, 1);
 assert.equal(await authn(req("sess=bad")), undefined, "daemon 否认 = 没有登录人");
 assert.deepEqual(await authn(req("sess=good")), { who: { kind: "human", id: "U1" } });
@@ -44,13 +44,13 @@ assert.equal(hits, before + 1, "过期重问 (作废 / 登出几秒内生效)");
 const n = hits;
 await authn(req("sess=bad")); await authn(req("sess=bad"));
 assert.equal(hits, n + 2, "否认不缓存");
-// 开发模式: daemon 对无 Cookie 回答 defaultChat 的人并带 dev:true; svr 原样透传 dev 标记 (读路由据此免票据)
+// 自动登录 (devNoAuth) 在 daemon 侧生效: 无 Cookie 的回答就是一个普通 Viewer (没有额外标记), svr 照搬并缓存
 {
   t += WHO_TTL_MS + 1;
   devWho = "U2";
-  assert.deepEqual(await authn(req()), { who: { kind: "human", id: "U2" }, dev: true }, "dev 标记透传");
+  assert.deepEqual(await authn(req()), { who: { kind: "human", id: "U2" } }, "无 Cookie 的肯定回答 = 普通 Viewer");
   const m = hits;
-  assert.deepEqual(await authn(req()), { who: { kind: "human", id: "U2" }, dev: true }, "TTL 内走缓存");
+  assert.deepEqual(await authn(req()), { who: { kind: "human", id: "U2" } }, "TTL 内走缓存");
   assert.equal(hits, m);
   devWho = null;
 }
