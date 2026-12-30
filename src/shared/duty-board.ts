@@ -13,7 +13,7 @@ import {
   holderOf, sameWho, type Duty, type MsgRow, type RenderNames, type RoomState, type Who,
 } from "./room.js";
 import {
-  buildClosedDone, buildDescendantActivity, buildOpenChildDuties, overdueStateOf, type OverdueThresholds,
+  buildClosedDone, buildDependencyLeaf, buildDescendantActivity, buildOpenChildDuties, overdueStateOf, type OverdueThresholds,
 } from "./room-overdue.js";
 import { closersOf, dutySummary, isPostNameMarker, type ChannelOf } from "./room-view.js";
 import type { CloseBrief } from "./duty-title.js";
@@ -134,6 +134,7 @@ export const buildDutyBoard = (states: readonly RoomState[], q: BoardQuery, env:
   const descendant = buildDescendantActivity(states);
   const openChild = buildOpenChildDuties(states, env.known);
   const closedDone = buildClosedDone(states);
+  const depLeaf = buildDependencyLeaf(states, env.known, closedDone);
   const topRoomOf = chainTopRoomOf(states);
   const closers = new Map<RoomState, Map<string, MsgRow>>();
   const closerOf = (s: RoomState, d: Duty): MsgRow | undefined => {
@@ -145,7 +146,7 @@ export const buildDutyBoard = (states: readonly RoomState[], q: BoardQuery, env:
     const holder = holderOf(s, d);
     const ch = env.channelOf?.(s.id);
     const open = !d.closed;
-    const st = open ? overdueStateOf(s, d, env.now, env.thresholds, env.known, descendant, openChild, closedDone) : undefined;
+    const st = open ? overdueStateOf(s, d, env.now, env.thresholds, env.known, descendant, openChild, closedDone, undefined, depLeaf) : undefined;
     // 持有人是 wizard 却不在名册 (known 说不认得) = 没人能接这条账, 与催办「查无此人不催」同源, 在这里归陈年。
     const gone = open && holder?.kind === "wizard" && !!env.known && !env.known(holder.id);
     const facts = {

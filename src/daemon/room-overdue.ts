@@ -13,7 +13,7 @@
 import type { Logger } from "pino";
 import { baseOfKey } from "../shared/session-label.js";
 import { DAEMON, holderOf, isBoundRoom, openDuties, type Draft, type JudgeCtx, type RoomState, type Verdict, type Who } from "../shared/room.js";
-import { buildClosedDone, buildDescendantActivity, buildHasChildren, buildOpenChildDuties, groupSysOf, overdueDue, parkedOverdue, zombieSysOf, type OverdueHit, type ParkKind, STATUS_GUIDE, SYS_OVERDUE_GROUP, SETTLED_REMIND_TEXT, SYS_OVERDUE_REMIND } from "../shared/room-overdue.js";
+import { buildClosedDone, buildDependencyLeaf, buildDescendantActivity, buildHasChildren, buildOpenChildDuties, groupSysOf, overdueDue, parkedOverdue, zombieSysOf, type OverdueHit, type ParkKind, STATUS_GUIDE, SYS_OVERDUE_GROUP, SETTLED_REMIND_TEXT, SYS_OVERDUE_REMIND } from "../shared/room-overdue.js";
 import { humanRemindText } from "../shared/human-ask.js";
 import { overdueOwnerRoom } from "../shared/external.js";
 
@@ -161,6 +161,7 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
       const descendant = buildDescendantActivity(all);
       const openChild = buildOpenChildDuties(all, known);
       const closedDone = buildClosedDone(all);
+      const depLeaf = buildDependencyLeaf(all, known, closedDone);
       const hasChild = buildHasChildren(all);
       // 忙不忙按 uid 缓存一轮 (同一处理者的多条 duty 只探一次 pane)。
       const busyCache = new Map<string, boolean>();
@@ -198,7 +199,7 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
       }
       const sessionActivity = (uid: string): number => activityCache.get(uid) ?? 0;
       for (const [room, s] of states) {
-        for (const hit of overdueDue(s, now, o, known, descendant, openChild, closedDone, p.quietWizard, sessionActivity)) {
+        for (const hit of overdueDue(s, now, o, known, descendant, openChild, closedDone, p.quietWizard, sessionActivity, depLeaf)) {
           // 忙 = 这一轮还在跑 / 停在审批框上: 不落提醒, 等它闲下来下一轮再判 (去重认账本, 不认内存)。
           if (await busyOf(hit.holder.id)) continue;
           // 一条 duty 一个 try: hub.append 遇损坏 room 的 state() 会直接抛, 一条坏的不饿死后面的。
@@ -211,7 +212,7 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
       // 这里补一次 group 行 (不唤醒; 去重与普通 group 行共用)。放在上面之后: 这一轮已经落过 group 的不重复。
       // 没有 isParked (单测 / 只读部署) 就整段跳过: 不为一段永远不触发的判定多付一轮 await。
       if (p.isParked) for (const [room, s] of states) {
-        for (const hit of parkedOverdue(s, now, o, known, descendant, openChild, closedDone)) {
+        for (const hit of parkedOverdue(s, now, o, known, descendant, openChild, closedDone, depLeaf)) {
           const kind = await parkedOf(hit.holder.id);
           if (!kind) continue;
           try { act(room, s, { ...hit, parked: kind }, out); } catch (e) { p.log?.warn({ room, msg: hit.duty.msg, err: (e as Error).message }, "overdue: 停卡升级失败, 跳过"); }

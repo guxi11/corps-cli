@@ -139,6 +139,58 @@ export const buildOpenChildDuties = (states: Iterable<RoomState>, known: (uid: s
   return (id) => kids(id).length > 0;
 };
 
+/** 依赖链叶子判定: 一条 duty 还挂着未结依赖 (for 子件仍开着 / after 前置未 done) 时, 沿依赖链向下找
+ *  有没有一个「可催的叶子」duty (自己没有未结依赖, 处理人是可催的人 / 在册成员)。
+ *  有 → 该催叶子, 这条上游两级都不催 (不是没人动, 是还没轮到它); 无 (孤儿 / 无主 / 环 / 悬空的 after) →
+ *  返回 false, 上游走原有回退 (至少还能落 group 让人看见, 不会整条链静默)。
+ *  环用递归栈标记切断: 环上的节点不算叶子, 不会死循环。 */
+export type DependencyLeaf = (msgId: string) => boolean;
+
+export const buildDependencyLeaf = (states: Iterable<RoomState>, known: (uid: string) => boolean = () => true, closedDoneIn?: (msg: string) => boolean): DependencyLeaf => {
+  const all = [...states];
+  const closedDone = closedDoneIn ?? buildClosedDone(all);
+  const openByMsg = new Map<string, number>(); // msg → 未关 duty 数 (含催不动的)
+  const promptable = new Set<string>(); // 至少一条未关 duty 的处理人可催 (人 / 在册且在座的 wizard)
+  const children = new Map<string, string[]>();
+  const afterOf = new Map<string, string[]>();
+  for (const s of all) {
+    for (const d of openDuties(s)) {
+      if (d.kind === "join-req") continue;
+      openByMsg.set(d.msg, (openByMsg.get(d.msg) ?? 0) + 1);
+      const h = holderOf(s, d);
+      if (!h) continue;
+      if (h.kind === "human" || (h.kind === "wizard" && s.members.has(whoKey(h)) && known(h.id))) promptable.add(d.msg);
+    }
+    for (const r of s.msgs) if (r.for) children.set(r.for, [...(children.get(r.for) ?? []), r.id]);
+    for (const d of s.duties.values()) if (d.after?.length) afterOf.set(d.msg, d.after);
+  }
+  // 未结依赖: 仍开着的子件 (for 血缘), 以及没以 done 关账的 after 前置。
+  const depsOf = (msg: string): string[] => {
+    const out: string[] = [];
+    for (const c of children.get(msg) ?? []) if (openByMsg.has(c)) out.push(c);
+    for (const a of afterOf.get(msg) ?? []) if (a !== "undefined" && !closedDone(a)) out.push(a);
+    return out;
+  };
+  const memo = new Map<string, boolean>();
+  const stack = new Set<string>();
+  const leafReachable = (msg: string): boolean => {
+    const hit = memo.get(msg);
+    if (hit !== undefined) return hit;
+    if (stack.has(msg)) return false; // 环: 这条分支没有叶子
+    if (!promptable.has(msg)) return false;
+    stack.add(msg);
+    const deps = depsOf(msg);
+    const ok = deps.length === 0 || deps.some((d) => leafReachable(d));
+    stack.delete(msg);
+    memo.set(msg, ok);
+    return ok;
+  };
+  return (msg) => {
+    const deps = depsOf(msg);
+    return deps.length > 0 && deps.some((d) => leafReachable(d));
+  };
+};
+
 const lastActivity = (s: RoomState, d: Duty, holder: Who, descendant: DescendantActivity, sessionActivity?: SessionActivity): number => Math.max(
     d.at,
     descendant(d.msg),
@@ -212,7 +264,7 @@ export const overdueDue = (
   s: RoomState, now: number, o: OverdueThresholds, known: (uid: string) => boolean = () => true,
   descendantActivity: DescendantActivity = () => 0, openChild: OpenChildDuties = () => false,
   closedDone: (msg: string) => boolean = () => true, quietWizard: QuietWizard = () => false,
-  sessionActivity?: SessionActivity,
+  sessionActivity?: SessionActivity, dependencyLeaf?: DependencyLeaf,
 ): OverdueHit[] =>
   openDuties(s).flatMap((duty): OverdueHit[] => {
     const holder = holderOf(s, duty);
@@ -249,8 +301,9 @@ export const overdueDue = (
     if (holder.kind !== "wizard" || !known(holder.id)) return [];
     // 引导化身 / 未绑定幽灵房: 不催 (催它只会把同一个问题再问一遍)。
     if (quietWizard(holder.id, s.id) || (duty.asker.kind === "wizard" && quietWizard(duty.asker.id, s.id))) return [];
-    // 下游还开着: 先催下游 (它自己也在这一轮被逐条判定), 上游两级都不催。
-    if (openChild(duty.msg) || queuedSelf(duty, holder, closedDone)) return [];
+    // 下游还开着 / 还有未满足的前置且链上能走到可催的叶子: 先催叶子 (它自己也在这一轮被逐条判定), 上游两级都不催。
+    // 环 / 找不到叶子 (dependencyLeaf 判 false) 时退回原有 openChild 口径: 至少不静默, 也不死循环。
+    if (queuedSelf(duty, holder, closedDone) || (dependencyLeaf ? dependencyLeaf(duty.msg) : openChild(duty.msg))) return [];
     const last = lastActivity(s, duty, holder, descendantActivity, sessionActivity);
     const idleMs = now - last;
     const ball = ballElsewhere(s, duty, holder, closedDone);
@@ -287,6 +340,7 @@ export const overdueStateOf = (
   s: RoomState, duty: Duty, now: number, o: OverdueThresholds, known: (uid: string) => boolean = () => true,
   descendantActivity: DescendantActivity = () => 0, openChild: OpenChildDuties = () => false,
   closedDone: (msg: string) => boolean = () => true, sessionActivity?: SessionActivity,
+  dependencyLeaf?: DependencyLeaf,
 ): { overdue: boolean; idleMs: number } => {
   const holder = holderOf(s, duty);
   if (duty.kind === "join-req" || !holder || (holder.kind !== "human" && !s.members.has(whoKey(holder)))) return { overdue: false, idleMs: now - duty.at };
@@ -295,7 +349,8 @@ export const overdueStateOf = (
   if (holder.kind === "human") {
     return { overdue: !(duty.asker.kind === "wizard" && !s.members.has(whoKey(duty.asker))) && past(o.groupMs), idleMs };
   }
-  if (holder.kind !== "wizard" || !known(holder.id) || openChild(duty.msg) || queuedSelf(duty, holder, closedDone)) return { overdue: false, idleMs };
+  if (holder.kind !== "wizard" || !known(holder.id) || queuedSelf(duty, holder, closedDone)) return { overdue: false, idleMs };
+  if (dependencyLeaf ? dependencyLeaf(duty.msg) : openChild(duty.msg)) return { overdue: false, idleMs };
   const ball = ballElsewhere(s, duty, holder, closedDone);
   if (ball === "human") return { overdue: false, idleMs };
   return { overdue: past(o.groupMs) || (ball === false && past(o.remindMs)), idleMs };
@@ -309,12 +364,12 @@ export const overdueStateOf = (
 export const parkedOverdue = (
   s: RoomState, now: number, o: OverdueThresholds, known: (uid: string) => boolean = () => true,
   descendantActivity: DescendantActivity = () => 0, openChild: OpenChildDuties = () => false,
-  closedDone: (msg: string) => boolean = () => true,
+  closedDone: (msg: string) => boolean = () => true, dependencyLeaf?: DependencyLeaf,
 ): OverdueHit[] =>
   o.groupMs <= 0 ? [] : openDuties(s).flatMap((duty): OverdueHit[] => {
     const holder = holderOf(s, duty);
     if (duty.kind === "join-req" || !holder || holder.kind !== "wizard" || !s.members.has(whoKey(holder)) || !known(holder.id)) return [];
-    if (openChild(duty.msg) || queuedSelf(duty, holder, closedDone)) return [];
+    if (queuedSelf(duty, holder, closedDone) || (dependencyLeaf ? dependencyLeaf(duty.msg) : openChild(duty.msg))) return [];
     if (ballElsewhere(s, duty, holder, closedDone) === "human") return [];
     const last = lastActivity(s, duty, holder, descendantActivity);
     const idleMs = now - last;

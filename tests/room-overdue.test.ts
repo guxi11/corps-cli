@@ -8,7 +8,7 @@ import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
 import { createOverdueScan } from "../src/daemon/room-overdue.js";
 import { applyOp, DAEMON, type MsgRow, type Who } from "../src/shared/room.js";
-import { buildClosedDone, buildDescendantActivity, buildOpenChildDuties, groupSysOf, overdueDue, overdueStateOf, zombieSysOf } from "../src/shared/room-overdue.js";
+import { buildClosedDone, buildDependencyLeaf, buildDescendantActivity, buildOpenChildDuties, groupSysOf, overdueDue, overdueStateOf, zombieSysOf } from "../src/shared/room-overdue.js";
 import { H, room as mkRoom, say, uid, W } from "./room-fixture.js";
 
 const MIN = 60_000;
@@ -454,6 +454,72 @@ assert.deepEqual(await mkScan().scan(), Z, "新实例不重复");
   assert.equal(buildOpenChildDuties([s2, orphan])(ask2.id), true);
   assert.equal(buildOpenChildDuties([s2, orphan], (u) => u !== C.id)(ask2.id), false, "处理人不在册 → 不算拦住");
 }
+// ⑧ 依赖链叶子 (after / for): 多级链只催最底层叶子; 上游等待中两级都不催 (含 group);
+//    链上环节关账后上游逐级解封; 环 / 找不到叶子时终止在 group 可见行, 不死循环也不静默。
+{
+  const D = W(uid(4));
+  const s = mkRoom("adhoc:chain", [A, B, C, D]);
+  const askD = say(s, { author: A, kind: "ask", to: [D], text: "叶子" }, { now: 0 });
+  const askC = say(s, { author: A, kind: "ask", to: [C], after: [askD.id], text: "等 D" }, { now: 0 });
+  const askB = say(s, { author: A, kind: "ask", to: [B], after: [askC.id], text: "等 C" }, { now: 0 });
+  const lv = (a: S, now: number, leaf = buildDependencyLeaf([a]), closed = buildClosedDone([a])) =>
+    overdueDue(a, now, O, undefined, undefined, undefined, closed, undefined, undefined, leaf)
+      .map((h) => h.holder.id.slice(-1) + ":" + h.level);
+  const leaf0 = buildDependencyLeaf([s]);
+  assert.equal(leaf0(askB.id), true, "B 等 C 等 D (叶子)");
+  assert.equal(leaf0(askC.id), true, "C 等 D (叶子)");
+  assert.equal(leaf0(askD.id), false, "叶子自己没有未结依赖");
+  assert.deepEqual(lv(s, 61 * MIN, leaf0), ["4:remind"], "只催叶子 D; B/C 都不催");
+  assert.deepEqual(lv(s, 125 * MIN, leaf0), ["4:remind"], "B/C 等待中连 group 也不落 (D 仍未回)");
+  // 叶子关账 → 上一级变成叶子, 再上一级继续压住
+  say(s, { author: D, kind: "reply", re: [askD.id], status: "done", statusGiven: true, text: "好" }, { now: 5 * MIN });
+  const leaf1 = buildDependencyLeaf([s]);
+  assert.equal(leaf1(askC.id), false, "D 关了 → C 自己是叶子 (不再等别人)");
+  assert.equal(leaf1(askB.id), true, "B 仍等 C 这个叶子");
+  assert.deepEqual(lv(s, 66 * MIN, leaf1), ["3:remind"], "只催 C, B 仍等 C");
+  say(s, { author: C, kind: "reply", re: [askC.id], status: "done", statusGiven: true, text: "好" }, { now: 70 * MIN });
+  const leaf2 = buildDependencyLeaf([s]);
+  assert.equal(leaf2(askB.id), false, "C 关了 → B 自己是叶子");
+  assert.deepEqual(lv(s, 131 * MIN, leaf2), ["2:remind"], "C 关了 → B 解封被催");
+}
+{
+  // for 血缘: 中间子件关账 (链断) → 上游重新被催; 孤儿子件 (催不动) → 找不到叶子, 上游照常催
+  const s = mkRoom("adhoc:forchain", [A, B, C]);
+  const p = say(s, { author: A, kind: "ask", to: [B], text: "父" }, { now: 0 });
+  const c1 = say(s, { author: B, kind: "task", to: [C], for: p.id, text: "子" }, { now: 1 * MIN });
+  assert.equal(buildDependencyLeaf([s])(p.id), true, "子件 C 还开着");
+  const hits = (now: number, a = s, known?: (u: string) => boolean) =>
+    overdueDue(a, now, O, known, undefined, undefined, buildClosedDone([a]), undefined, undefined, buildDependencyLeaf([a], known))
+      .map((h) => h.holder.id.slice(-1) + ":" + h.level);
+  assert.deepEqual(hits(70 * MIN), ["3:remind"], "只催子件 C, 父 B 压住");
+  say(s, { author: B, kind: "reply", re: [c1.id], status: "canceled", statusGiven: true, text: "取消子件" }, { now: 5 * MIN });
+  assert.equal(buildDependencyLeaf([s])(p.id), false, "中间子件已关 → 链断, 不再是等待");
+  assert.deepEqual(hits(70 * MIN), ["2:remind"], "父解封被催 (子已关)");
+  // 孤儿子件 (处理人不在册, 催不动): 找不到叶子 → 上游照常催 (不会整条链静默)
+  const s2 = mkRoom("adhoc:orphanchain", [A, B, C]);
+  const p2 = say(s2, { author: A, kind: "ask", to: [B], text: "父2" }, { now: 0 });
+  say(s2, { author: B, kind: "task", to: [C], for: p2.id, text: "孤儿" }, { now: 1 * MIN });
+  assert.equal(buildDependencyLeaf([s2], (u) => u !== C.id)(p2.id), false, "孤儿叶子不可催");
+  assert.deepEqual(hits(70 * MIN, s2, (u) => u !== C.id), ["2:remind"], "找不到叶子: 上游照常催");
+}
+{
+  // 环: after 互指; 无叶子 → remind 仍被压住 (不催等别人的人), group 照落一行可见, 且不会死循环
+  const s = mkRoom("adhoc:cycle", [A, B, C]);
+  const cyc = (id: string, to: Who, after: string[]) => applyOp(s, {
+    op: "msg", at: 1 * MIN, room: s.id, id, seq: s.seq + 1, author: A, ord: 1, speak: "say",
+    kind: "ask", text: "t", to: [to], after, wake: [], origin: "tool",
+  } as MsgRow);
+  cyc("cyc1", B, ["cyc2"]);
+  cyc("cyc2", C, ["cyc1"]);
+  const leaf = buildDependencyLeaf([s]);
+  assert.equal(leaf("cyc1"), false, "环上没有叶子 (终止, 不死循环)");
+  assert.equal(leaf("cyc2"), false);
+  const closed = buildClosedDone([s]);
+  const lv = (now: number) => overdueDue(s, now, O, undefined, undefined, undefined, closed, undefined, undefined, leaf)
+    .map((h) => h.holder.id.slice(-1) + ":" + h.level).sort();
+  assert.deepEqual(lv(62 * MIN), [], "环: 不到 group 阈值不落 (remind 被压住)");
+  assert.deepEqual(lv(122 * MIN), ["2:group", "3:group"], "环找不到叶子: 终止为 group 可见行, 不静默");
+}
 // ── P2 球在别处 (ballElsewhere) / P3 退避 + 上限 ─────────────────────────────
 const need = { kind: "reply" as const, status: "need" as const, statusGiven: true, origin: "tool" as const };
 const prog = (s: S, ask: MsgRow, at: number): void => { say(s, { author: B, kind: "reply", re: [ask.id], status: "progress", statusGiven: true, text: "在做" }, { now: at * MIN }); };
@@ -796,6 +862,34 @@ for (const [kind, re, not] of [["prompt", /停在一个确认框上 .*终端窗�
   assert.doesNotMatch(remindOf(noKid) ?? "", /派出的件都交代了/);
   assert.equal(remindOf(openKid), undefined, "子件还开着 (kid2): 不催上游, 只催叶子");
   void kid2;
+}
+
+// 依赖链叶子 (daemon 扫描路径): after 链上只催叶子, 等待中的上游既不 remind 也不落 group
+{
+  names[uid(5)] = { target: "chat:wrG#e", name: "e" };
+  const E = W(uid(5));
+  const r = "adhoc:leafscan";
+  store.ensure(r, { at: 1, kind: "adhoc", by: DAEMON });
+  hub.write(r, [
+    { op: "join", at: 1, room: r, who: A, ord: 1, via: "founder", by: DAEMON },
+    { op: "join", at: 2, room: r, who: B, ord: 2, via: "spawn", by: A },
+    { op: "join", at: 3, room: r, who: E, ord: 3, via: "spawn", by: A },
+  ]);
+  const k1 = hub.append(r, { author: A, kind: "ask", origin: "tool", to: [E], text: "叶子活" });
+  assert.ok(k1.ok);
+  const leafId = k1.ok ? k1.row.id : "";
+  const k2 = hub.append(r, { author: A, kind: "ask", origin: "tool", to: [B], after: [leafId], text: "等叶子" });
+  assert.ok(k2.ok);
+  const waiterId = k2.ok ? k2.row.id : "";
+  const sc = mkScan();
+  clock += 61 * MIN;
+  await sc.scan();
+  const remindRe = store.get(r)!.msgs.filter((m) => m.sys === "overdue-remind").map((m) => (m.re ?? [])[0]);
+  assert.deepEqual(remindRe, [leafId], "只催叶子 E, 等待中的 B 不催");
+  clock += 60 * MIN;
+  await sc.scan();
+  const groupRe = store.get(r)!.msgs.filter((m) => m.sys?.startsWith("overdue-group")).map((m) => (m.re ?? [])[0]);
+  assert.ok(!groupRe.includes(waiterId), "等待中的 B 连 group 也不落");
 }
 
 console.log("room-overdue ok");
