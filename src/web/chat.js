@@ -1417,10 +1417,19 @@
   };
   // 列表项长按菜单 (底部 action sheet): 置顶 / 标记完成 / 标已读。动作直接复用行上的勾子 / 图钉处理器, 与右滑露出的按钮同一条路。
   var EDGE_BACK_PX = 24, LONGPRESS_MS = 500, lpDone = false;
-  var closeRowSheet = function () { var x = document.getElementById('row-sheet'); if (x) x.remove(); document.removeEventListener('keydown', rowSheetKey); };
+  // 返回栈: 窄屏下 sheet 占一格历史 ({k:'rowsheet'}, 同抽屉 / 灯箱的做法), 系统返回 / 边缘返回只关 sheet 不退页面。
+  // 关闭的每条路径 (遮罩 / 取消 / Esc / 选了动作) 都走 closeRowSheet → history.back(), popstate 里以 'pop' 收尾; 返回手势本身直接以 'pop' 进来 (格已经退了, 不再 back)。
+  var rsHist = false;
+  var closeRowSheet = function (how) {
+    var x = document.getElementById('row-sheet'); if (x) x.remove();
+    document.removeEventListener('keydown', rowSheetKey);
+    if (!rsHist) return;
+    rsHist = false;
+    if (how !== 'pop') history.back();
+  };
   var rowSheetKey = function (ev) { if (ev.key === 'Escape') closeRowSheet(); };
   var openRowSheet = function (row) {
-    closeRowSheet();
+    if (document.getElementById('row-sheet')) closeRowSheet();   // 遮罩挡着理论上不会再长按第二行; 万一, 先收掉上一张 (连同它占的历史格)
     var pn = row.querySelector('[data-cpin]'), dn = row.querySelector('[data-cdone]'), nmEl = row.querySelector('.t .nm');
     var markIds = (row.getAttribute('data-rooms') || row.getAttribute('data-room') || '').split(/\s+/).filter(Boolean);
     var noEv = { stopPropagation: function () {}, preventDefault: function () {} };
@@ -1433,11 +1442,12 @@
     m.id = 'row-sheet'; m.className = 'ras';
     m.innerHTML = '<div class="ras-scrim"></div><div class="ras-card" role="dialog" aria-modal="true" aria-label="列表项操作"><div class="ras-t">' + esc(nmEl ? nmEl.textContent : '') + '</div>' +
       acts.map(function (a, i) { return '<button type="button" class="ras-b" data-i="' + i + '">' + esc(a[0]) + '</button>'; }).join('') + '<button type="button" class="ras-b ras-x">取消</button></div>';
-    m.querySelector('.ras-scrim').onclick = closeRowSheet;
-    m.querySelector('.ras-x').onclick = closeRowSheet;
+    m.querySelector('.ras-scrim').onclick = function () { closeRowSheet(); };
+    m.querySelector('.ras-x').onclick = function () { closeRowSheet(); };
     m.querySelectorAll('.ras-b[data-i]').forEach(function (b) { b.onclick = function () { closeRowSheet(); acts[Number(b.getAttribute('data-i'))][1](); }; });
     document.body.appendChild(m);
     document.addEventListener('keydown', rowSheetKey);
+    if (narrow()) { rsHist = true; S.stack.push({ k: 'rowsheet' }); history.pushState({ nav: S.stack.length, rs: 1 }, '', location.href); }
     return true;
   };
   var bindRoomItem = function (e) {
@@ -1535,7 +1545,7 @@
       if (dx > 36) { clearSwipe(e); e.classList.add('swiped'); swFired = Date.now(); swAxis = 'v'; }
       else if (dx < -36) { e.classList.remove('swiped'); swFired = Date.now(); swAxis = 'v'; }
     }, { passive: false });
-    e.addEventListener('touchend', function () { swAxis = ''; lpCancel(); }, { passive: true });
+    e.addEventListener('touchend', function () { swAxis = ''; lpCancel(); if (lpDone) setTimeout(function () { lpDone = false; }, 700); }, { passive: true });   // 长按后浏览器可能不补 click (iOS): 吞 click 的标记只留一小会儿, 不留到下一次点击
     e.addEventListener('touchcancel', function () { swAxis = ''; lpCancel(); }, { passive: true });
     var dn = e.querySelector('[data-cdone]');
     if (dn) {
@@ -5399,6 +5409,7 @@
     if (!e) return;
     if (e.k === 'sheet') { setGsSheet(false, 'pop'); return; }
     if (e.k === 'img') { closeImgViewer(); return; }
+    if (e.k === 'rowsheet') { closeRowSheet('pop'); return; }
     syncJb();
     // 返回回列表: 浏览器退到的那一格 URL 是压栈时的旧 URL, 而选中态没变 —— 把 URL 改回与当前 role / room 一致, 复制 / 刷新才不丢选中。
     if (e.k === 'list') { S.tbBackOff = false; syncTbBack(); setReading(false); syncUrl(); return; }
