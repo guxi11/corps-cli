@@ -36,7 +36,9 @@ export interface OverdueThresholds { remindMs: number; groupMs: number; backoff?
  *  final = 人名下这次是 `humanMaxReminds` 允许的最后一行 (之后 daemon 不再提醒, 如实写在正文里);
  *  zombie = 空闲超过 zombieMs 的 wizard duty 的僵尸升级行 (level=group, 独立 sys, 按 zombieMs 重复);
  *  level=close 时 final 恒 true (提醒用尽、宽限也过完, 该收账了)。 */
-export interface OverdueHit { duty: Duty; holder: Who; level: OverdueLevel; idleMs: number; exhausted?: boolean; final?: boolean; reminds?: number; parked?: boolean; zombie?: boolean }
+/** 停靠的两种来源: card = 等 IM 审批卡; prompt = CLI 自己的确认框 (得去它的终端按)。 */
+export type ParkKind = "card" | "prompt";
+export interface OverdueHit { duty: Duty; holder: Who; level: OverdueLevel; idleMs: number; exhausted?: boolean; final?: boolean; reminds?: number; parked?: ParkKind | boolean; zombie?: boolean }
 /** 不该被自动催 / 自动收账的 wizard (引导化身, 或未绑定群 / 误生幽灵房里的成员): 催它只会让它把同一个问题再问一遍。 */
 export type QuietWizard = (uid: string, room: string) => boolean;
 

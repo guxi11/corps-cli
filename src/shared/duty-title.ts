@@ -8,6 +8,8 @@ const stripMd = (t: string): string => t.replace(/[`*_~|#>]/g, "");
 // 句末: 中英文句号 / 叹问号 / 分号; 英文句点必须后跟空白或结尾 (v1.2.3 / a.b 不切)。
 const SENTENCE_END = /[。！？!?；;]|\.(?=\s|$)/;
 const MIN_TITLE = 10;
+/** 行首序号: 「1. 」(点后要有空白, 「1.5 倍」不算) / 「2、」「3)」 / 「③」。 */
+const ORDINAL = /^(?:\d{1,3}\.\s+|\d{1,3}[、)）]\s*|[①-⑳]\s*)/;
 const TITLE_MAX = 56;
 
 /** 转述头: 「人在 a519e283.308 说 (你在 dm 里看不到, 原话): 」 / 「人 (a519e283.310) 问: 」 —— 整段剥掉, 留下人真正说的话。 */
@@ -19,7 +21,10 @@ const jsonKeys = (s: string): string[] => [...s.matchAll(/"([^"\n]{1,24})"\s*:/g
 
 /** 题: 从第一句起累加, 直到够长 (MIN_TITLE) —— 「看着挺不错。现在再…」 这种寒暄开头, 不能只留寒暄。 */
 export const firstSentence = (text: string, max = TITLE_MAX): string => {
-  const line = stripMd(text).split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+  const line0 = stripMd(text).split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+  // 行首序号 (「1. 」「2、」「③」) 不是句末: 摘出来, 只对正文切句, 最后原样接回 (否则标题成了「1 嵌套的…」, 序号点被吃掉)。
+  const ord = ORDINAL.exec(line0)?.[0] ?? "";
+  const line = line0.slice(ord.length);
   const take = (rest: string, acc: string): string => {
     const m = SENTENCE_END.exec(rest);
     const head = (m ? rest.slice(0, m.index) : rest).trim();
@@ -27,7 +32,7 @@ export const firstSentence = (text: string, max = TITLE_MAX): string => {
     const joined = acc ? `${acc} ${head}` : head;
     return joined.length >= MIN_TITLE || !next ? joined : take(next, joined);
   };
-  return clipLine(take(line, ""), max);
+  return clipLine(ord + take(line, ""), max);
 };
 
 export const dutyTitle = (text: string): string => {

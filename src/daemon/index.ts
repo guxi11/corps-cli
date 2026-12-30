@@ -3858,7 +3858,7 @@ const main = async (): Promise<void> => {
       isParked: async (uid) => {
         const rec = roomWizardOf(uid);
         if (!rec) return false;
-        try { return m.parkedNow(rec.target); } catch { return false; }
+        try { return m.parkedNow(rec.target) ? "card" : (await m.parkedOnPrompt(rec.target)) ? "prompt" : false; } catch { return false; }
       },
       // session log 优先: transcript 最新记录 / 在飞工具调用 = 还在干活 (账本没有新行也照算)。
       // 在飞调用要确认会话真活着 (m.isBusy) —— 死进程留在 transcript 里的悬空调用不算。

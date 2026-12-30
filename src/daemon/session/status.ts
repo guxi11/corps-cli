@@ -353,6 +353,16 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
     const live = pane ? activeBackends().map((b) => sessionOnPane(b.homeDir, pane)).find(Boolean) : undefined;
     return live?.status === "idle" && hanging(target, live.sessionId, live.startedAt);
   };
+  /** 停在 CLI 自己的确认框上等人按键 (如审批 hook 预算耗尽后降级成原生确认): 会话状态是 waiting (不是 idle),
+   *  工具调用悬着, 且当前屏幕上确有一个确认框 —— 三者同时成立才算。与 parkedNow (等审批卡) 是两种停靠:
+   *  卡在 IM 里点, 这个要去它的终端点, 逾期升级的文案因此不同。只读一次当前屏幕, 无头 / 认不得的后端 = false。 */
+  const parkedOnPrompt = async (target: string): Promise<boolean> => {
+    const pane = paneOf(target);
+    if (!pane || isHeadlessPane(pane)) return false;
+    const live = activeBackends().map((b) => sessionOnPane(b.homeDir, pane)).find(Boolean);
+    if (live?.status !== "waiting" || !hanging(target, live.sessionId, live.startedAt)) return false;
+    return isModalPane(await capturePaneScreen(pane)).modal;
+  };
   /** 这一轮此刻有在飞的工具调用 (tool_use 后还没有 tool_result) —— 与 parkedNow 不同, 不看
    *  会话状态: 工具执行期间 transcript 不写行, room-hub 的判忙只看 lastRecordAt 会把长工具
    *  调用误判成卡死 (12-06 事故: 6m48s 的 run_channel_round 被 Esc)。resume 重生读到上一个
@@ -621,5 +631,5 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
     const waiting = busy ? [] : openToolUses(jsonl);
     return dialog ? { ok: true, dialog, busy, waiting } : { ok: false, reason: "transcript 里还没有对话", busy, waiting };
   };
-  return { sessionInfo, getCwd, knownCwd, setPendingCwd, downPane, allTargets, chatTargets, resolvePeerTag, chatRoster, paneOf, jsonlOf, paneSnapshot, putDownPane, inputSessionInfo, isBusy, idleVerdict, hanging, parkedNow, inFlightNow, idleNow, paneAliveFor, untilIdle, lastText, replySince, replyToPeerSince, paneLiveOf, paneState, isOpenBubbleQuote, peers, foreignPeers, worldPeers, peekTurns };
+  return { sessionInfo, getCwd, knownCwd, setPendingCwd, downPane, allTargets, chatTargets, resolvePeerTag, chatRoster, paneOf, jsonlOf, paneSnapshot, putDownPane, inputSessionInfo, isBusy, idleVerdict, hanging, parkedNow, parkedOnPrompt, inFlightNow, idleNow, paneAliveFor, untilIdle, lastText, replySince, replyToPeerSince, paneLiveOf, paneState, isOpenBubbleQuote, peers, foreignPeers, worldPeers, peekTurns };
 };

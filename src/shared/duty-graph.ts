@@ -45,8 +45,10 @@ export const dutyGraphOf = (states: readonly RoomState[], uid: string, n: Render
   const byKey = new Map(all.map((x) => [x.d.key, x] as const));
   const byMsg = all.reduce((m, x) => m.set(x.d.msg, [...(m.get(x.d.msg) ?? []), x]), new Map<string, Entry[]>());
   // for 父: 优先「派它的人持有的那条」(多收件人时精确到人); 目标是一条普通消息 (不是 duty) = 树根; 哪儿都找不到 = 看不见的上层。
+  // need (成员向人反问开的账) 不带 for: 它是对哪条 duty 的进度 / 反问, 就挂在那条 (reply 行的 re[0]) 下 —— 只改画图, 不改 done 的子件语义。
+  const forOf = (x: Entry): string | undefined => x.d.for ?? (x.d.kind === "need" ? x.s.byId.get(x.d.msg)?.re?.[0] : undefined);
   const parentOf = (x: Entry): Entry | "ghost" | undefined => {
-    const f = x.d.for;
+    const f = forOf(x);
     if (!f) return undefined;
     const c = byMsg.get(f) ?? [];
     if (c.length) return c.find((p) => p.holder && sameWho(p.holder, x.d.asker)) ?? c[0];
@@ -93,8 +95,8 @@ export const dutyGraphOf = (states: readonly RoomState[], uid: string, n: Render
     const row = x.s.byId.get(x.d.msg);
     const ball = dutyBall(x.d, x.holder, (w) => n.nameOf(w));
     const p = parents.get(x.d.key);
-    const parent = p === "ghost" ? GHOST + x.d.for : p && keep.has(p.d.key) ? p.d.key : undefined;
-    if (p === "ghost") ghostIds.add(GHOST + x.d.for);
+    const parent = p === "ghost" ? GHOST + forOf(x) : p && keep.has(p.d.key) ? p.d.key : undefined;
+    if (p === "ghost") ghostIds.add(GHOST + forOf(x));
     const focus = scopeRooms ? inScope.has(x.s.id) : !!x.holder && sameWho(x.holder, me);
     return {
       id: x.d.key, msg: x.d.msg, room: x.s.id, roomLabel: n.roomLabel(x.s.id), kind: x.d.kind, at: x.d.at,

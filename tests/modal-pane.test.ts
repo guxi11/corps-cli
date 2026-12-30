@@ -178,5 +178,28 @@ t("pickModalAnswer: 标题缺失 → 放弃", () => {
   assert.equal(pickModalAnswer([{ index: 1, label: "Yes", selected: true }], undefined), undefined);
 });
 
+// ── 真实样本: 审批 hook 预算耗尽后降级的原生确认框 (parkedOnPrompt 靠 isModalPane 认它) ──
+const HOOK_BUDGET_CONFIRM = `
+ │ node probe.mjs 'git push -f origin main' 'git push origin main'  2>&1; node -e
+ │  'console.log(process.version)'
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ Hook PreToolUse:Bash requires confirmation for this command:
+ │ corps: hook budget exhausted [settings]
+ settings.json to update hooks
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+`;
+t("hook 预算耗尽的原生确认框 = modal (逾期升级的 parkedOnPrompt 判据)", () => {
+  const v = isModalPane(HOOK_BUDGET_CONFIRM);
+  assert.equal(v.modal, true);
+  assert.equal(v.title, "Do you want to proceed?");
+});
+t("普通输入框 / 只有一句 Do you want to proceed 的正文不算", () => {
+  assert.equal(isModalPane("> 帮我看看\n ? for shortcuts").modal, false);
+  assert.equal(isModalPane("他问 Do you want to proceed? 我说 1. 好").modal, false);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

@@ -1472,7 +1472,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     try { return await cloneSessionOnce(args); } finally { endBirth(args.target); }
   };
 
-  const { sessionInfo, getCwd, knownCwd, setPendingCwd, downPane, allTargets, chatTargets, resolvePeerTag, chatRoster, paneOf, jsonlOf, paneSnapshot, putDownPane, inputSessionInfo, isBusy, idleVerdict, hanging, parkedNow, inFlightNow, idleNow, paneAliveFor, untilIdle, lastText, replySince, replyToPeerSince, paneLiveOf, paneState, isOpenBubbleQuote, peers, foreignPeers, worldPeers, peekTurns } = createStatus(table, { ...deps, detach, tmuxPaneAlive, paneUsable, expandedDefaultCwd, chatCwdFallback, openBubbleProgress: presenter.openBubbleProgress });
+  const { sessionInfo, getCwd, knownCwd, setPendingCwd, downPane, allTargets, chatTargets, resolvePeerTag, chatRoster, paneOf, jsonlOf, paneSnapshot, putDownPane, inputSessionInfo, isBusy, idleVerdict, hanging, parkedNow, parkedOnPrompt, inFlightNow, idleNow, paneAliveFor, untilIdle, lastText, replySince, replyToPeerSince, paneLiveOf, paneState, isOpenBubbleQuote, peers, foreignPeers, worldPeers, peekTurns } = createStatus(table, { ...deps, detach, tmuxPaneAlive, paneUsable, expandedDefaultCwd, chatCwdFallback, openBubbleProgress: presenter.openBubbleProgress });
 
   const { onHookReviewAction, shutdown: shutdownNativePrompts } = createNativePrompts(table, {
     ...deps,
@@ -1505,6 +1505,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     idleNow,
     paneAliveFor,
     parkedNow,
+    parkedOnPrompt,
     inFlight: inFlightNow,
     idleVerdict,
     untilIdle,

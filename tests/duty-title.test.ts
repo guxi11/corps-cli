@@ -11,6 +11,12 @@ assert.equal(firstSentence("修好导出按钮, 并补一个回归测试。再�
 assert.equal(firstSentence("\n\n第一行\n第二行"), "第一行", "跳过空行, 只取首行");
 assert.match(firstSentence("a".repeat(100)), /^a{56}…$/, "超长截断");
 assert.equal(firstSentence(""), "");
+// 行首序号不是句末: 保留序号, 只取首条 (多条清单只取第一条)
+assert.equal(firstSentence("1. 嵌套的不用迁移, 不用管可以吧\n2. 审,然后推"), "1. 嵌套的不用迁移, 不用管可以吧", "「1.」不当句末, 序号保留, 只取首行");
+assert.equal(firstSentence("2、先跑一遍全量测试再看失败的用例。然后汇报"), "2、先跑一遍全量测试再看失败的用例", "「2、」同理");
+assert.equal(firstSentence("③ 内核遗留你说不修, diff-gen 留分支"), "③ 内核遗留你说不修, diff-gen 留分支");
+assert.equal(firstSentence("1.5 倍速播放并检查音画同步。然后停"), "1.5 倍速播放并检查音画同步", "「1.5」是数字不是序号");
+assert.equal(dutyTitle("1. 嵌套的不用迁移, 不用管可以吧\n2. 审,然后推"), "1. 嵌套的不用迁移, 不用管可以吧");
 
 // ── dutyTitle: 转述头 / JSON / 引号 ──
 assert.equal(

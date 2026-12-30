@@ -13,7 +13,7 @@
 import type { Logger } from "pino";
 import { baseOfKey } from "../shared/session-label.js";
 import { DAEMON, holderOf, isBoundRoom, openDuties, type Draft, type JudgeCtx, type RoomState, type Verdict, type Who } from "../shared/room.js";
-import { buildClosedDone, buildDescendantActivity, buildOpenChildDuties, groupSysOf, overdueDue, parkedOverdue, zombieSysOf, type OverdueHit, STATUS_GUIDE, SYS_OVERDUE_GROUP, SYS_OVERDUE_REMIND } from "../shared/room-overdue.js";
+import { buildClosedDone, buildDescendantActivity, buildOpenChildDuties, groupSysOf, overdueDue, parkedOverdue, zombieSysOf, type OverdueHit, type ParkKind, STATUS_GUIDE, SYS_OVERDUE_GROUP, SYS_OVERDUE_REMIND } from "../shared/room-overdue.js";
 import { humanRemindText } from "../shared/human-ask.js";
 import { overdueOwnerRoom } from "../shared/external.js";
 
@@ -38,9 +38,9 @@ export interface OverdueDeps {
    *  账本上没新行不代表没在干活 —— 长 turn 里工具调用一直在写 transcript, 催办计时先看它。
    *  缺省 = 不看 session log, 退回账本口径。 */
   sessionActiveAt?: (uid: string) => Promise<number> | number;
-  /** 处理人停在审批卡上 (等人点卡): 它不是「在干活」, 却因为算忙而被逾期扫描整条跳过 ——
+  /** 处理人停在审批卡上 (等人点卡; true / "card") 或 CLI 自己的确认框上 ("prompt", 要去它的终端按): 它不是「在干活」, 却因为算忙而被逾期扫描整条跳过 ——
    *  一张卡挂一天也永远不会有任何提醒。这类 holder 由 parkedOverdue 补一次 group 行 (不唤醒)。 */
-  isParked?: (uid: string) => Promise<boolean> | boolean;
+  isParked?: (uid: string) => Promise<ParkKind | boolean> | ParkKind | boolean;
   /** 处理人与提问者都没有 home 群时的回落 (= cfg.defaultChat): 非绑定 room 的升级行发这里,
    *  否则人永远看不见。缺省 = 只记账本。 */
   defaultChat?: () => string;
@@ -98,6 +98,7 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
       author: DAEMON, kind: "system", origin: "daemon", sys: zombie ? zombieSysOf(holder.id) : groupSysOf(holder.id), re: [duty.msg],
       text: human ? humanText()
         : zombie ? zombieText("")
+        : parked === "prompt" ? `[corps] ⏰ ${holderName} 停在一个确认框上 (${duty.msg}, 来自 ${askerName}) 已 ${n} 分钟没有进展 —— 它的终端窗口 (窗口名 ${holderName}) 在等人选「是 / 否」, 没人选它就永远不动`
         : parked ? `[corps] ⏰ ${holderName} 停在审批卡上 (${duty.msg}, 来自 ${askerName}) 已 ${n} 分钟没有进展 —— 卡在等人点同意/拒绝, 没人点它就永远不动`
         : exhausted ? `[corps] ⏰ 球可能不在 ${holderName} 手里: ${duty.msg} (来自 ${askerName}) 已提醒 ${reminds ?? 0} 次, 每次只回了 progress, ${n} 分钟没有实质进展`
         : `[corps] ⏰ ${holderName} 名下 ${duty.msg} (来自 ${askerName}) 已 ${n} 分钟没有动静`,
@@ -131,6 +132,7 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
         author: DAEMON, kind: "system", origin: "daemon", sys: SYS_OVERDUE_GROUP,
         text: human ? humanText(p.roomLabel(room))
           : zombie ? zombieText(", 在 " + p.roomLabel(room))
+          : parked === "prompt" ? `[corps] ⏰ ${holderName} 停在一个确认框上 (${duty.msg}, 来自 ${askerName}, 在 ${p.roomLabel(room)}) 已 ${n} 分钟没有进展 —— 它的终端窗口 (窗口名 ${holderName}) 在等人选「是 / 否」`
           : parked ? `[corps] ⏰ ${holderName} 停在审批卡上 (${duty.msg}, 来自 ${askerName}, 在 ${p.roomLabel(room)}) 已 ${n} 分钟没有进展 —— 卡在等人点卡`
           : exhausted ? `[corps] ⏰ 球可能不在 ${holderName} 手里: ${duty.msg} (来自 ${askerName}, 在 ${p.roomLabel(room)}) 已提醒 ${reminds ?? 0} 次, 每次只回了 progress, ${n} 分钟没有实质进展`
           : `[corps] ⏰ ${holderName} 名下 ${duty.msg} (来自 ${askerName}, 在 ${p.roomLabel(room)}) 已 ${n} 分钟没有动静`,
@@ -170,13 +172,13 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
         busyCache.set(uid, busy);
         return busy;
       };
-      const parkedCache = new Map<string, boolean>();
-      const parkedOf = async (uid: string): Promise<boolean> => {
+      const parkedCache = new Map<string, ParkKind | false>();
+      const parkedOf = async (uid: string): Promise<ParkKind | false> => {
         if (!p.isParked) return false;
         const hit = parkedCache.get(uid);
         if (hit !== undefined) return hit;
-        let parked = false;
-        try { parked = await p.isParked(uid); } catch { parked = false; }
+        let parked: ParkKind | false = false;
+        try { const v = await p.isParked(uid); parked = v === true ? "card" : v; } catch { parked = false; }
         parkedCache.set(uid, parked);
         return parked;
       };
@@ -207,8 +209,9 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
       // 没有 isParked (单测 / 只读部署) 就整段跳过: 不为一段永远不触发的判定多付一轮 await。
       if (p.isParked) for (const [room, s] of states) {
         for (const hit of parkedOverdue(s, now, o, known, descendant, openChild, closedDone)) {
-          if (!(await parkedOf(hit.holder.id))) continue;
-          try { act(room, s, { ...hit, parked: true }, out); } catch (e) { p.log?.warn({ room, msg: hit.duty.msg, err: (e as Error).message }, "overdue: 停卡升级失败, 跳过"); }
+          const kind = await parkedOf(hit.holder.id);
+          if (!kind) continue;
+          try { act(room, s, { ...hit, parked: kind }, out); } catch (e) { p.log?.warn({ room, msg: hit.duty.msg, err: (e as Error).message }, "overdue: 停卡升级失败, 跳过"); }
         }
       }
       if (out.remind || out.group || out.closed) p.log?.info(out, "overdue: 本轮逾期动作");

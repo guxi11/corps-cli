@@ -201,7 +201,7 @@ assert.ok(wiring.length > 0 && idx.slice(idx.indexOf("const reapVeto"), idx.inde
 }
 const hangingSrc = statusSrc.slice(statusSrc.indexOf("const hanging = ("), statusSrc.indexOf("const parkedNow"));
 assert.ok(hangingSrc.includes("openToolUses(jsonl, startedAt)"), "hanging 只数本 CLI 进程启动之后发出的调用");
-assert.ok(statusSrc.includes("live.startedAt)") && (statusSrc.match(/hanging\(target, live\.sessionId, live\.startedAt\)/g) ?? []).length === 4, "idleVerdict / parkedNow / inFlightNow / transcriptBusy 都带上进程启动时刻 (667a50d 加了 inFlightNow, 旧钉还是 2 处; transcriptBusy 是 session log 判忙的新调用点)");
+assert.ok(statusSrc.includes("live.startedAt)") && (statusSrc.match(/hanging\(target, live\.sessionId, live\.startedAt\)/g) ?? []).length === 5, "idleVerdict / parkedNow / parkedOnPrompt / inFlightNow / transcriptBusy 都带上进程启动时刻 (667a50d 加了 inFlightNow, 旧钉还是 2 处; transcriptBusy 是 session log 判忙的新调用点)");
 
 // ── ⑨ createReaper 真函数 (步 2: reap* 从闭包里拆出来后, 不再靠源码切片): 假绑定表 + 假 pane 快照直接驱动 ──
 {

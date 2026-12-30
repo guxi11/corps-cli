@@ -376,6 +376,8 @@ export interface MirrorBridge {
   paneAliveFor: (target: string) => Promise<boolean>;
   /** 此刻停在审批卡 / 本地弹窗上 (注册表说闲、transcript 悬着工具调用)。认不得的后端 = false。 */
   parkedNow: (target: string) => boolean;
+  /** 停在 CLI 原生确认框上 (waiting + 悬着的工具调用 + 屏上确有确认框): 要去它的终端按, 不是 IM 里的卡。 */
+  parkedOnPrompt: (target: string) => Promise<boolean>;
   /** 此刻有在飞的工具调用 (tool_use 无 tool_result) —— 不关心会话状态: 工具执行期间
    *  transcript 不写行, room-hub 的判忙升级靠它区分「长工具调用」与「真卡住」。 */
   inFlight: (target: string) => boolean;

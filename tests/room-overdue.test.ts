@@ -204,12 +204,13 @@ assert.ok(ask.ok);
 const id = ask.ok ? ask.row.id : "";
 const askAt = ask.ok ? ask.row.at : 0;
 const failRooms = new Set<string>();
-const mkScan = (over: { remindMin?: number; isBusy?: (u: string) => Promise<boolean> | boolean } = {}) => createOverdueScan({
+const mkScan = (over: { remindMin?: number; isBusy?: (u: string) => Promise<boolean> | boolean; isParked?: (u: string) => Promise<boolean | "card" | "prompt"> | boolean | "card" | "prompt" } = {}) => createOverdueScan({
   log, now: () => clock, thresholds: () => ({ remindMin: over.remindMin ?? 60, groupMin: 120 }), rooms: store.ids,
   stateOf: (r) => store.get(r),
   append: (r, d, extra) => { if (failRooms.has(r)) throw new Error("corrupt"); return hub.append(r, d, extra); },
   wizardOf: (u) => names[u], nameOf, roomLabel: (r) => r,
   ...(over.isBusy ? { isBusy: over.isBusy } : {}),
+  ...(over.isParked ? { isParked: over.isParked } : {}),
 });
 const scan = mkScan();
 const Z = { remind: 0, group: 0, mirrored: 0 };
@@ -725,6 +726,47 @@ const prog = (s: S, ask: MsgRow, at: number): void => { say(s, { author: B, kind
   activeAt = clock - 31 * MIN;
   await sc.scan();
   assert.equal(remindsIn(r), 1, "session log 也安静满阈值 → 催");
+}
+
+// 停靠两种来源: 审批卡 (true / "card") 与 CLI 原生确认框 ("prompt"); busy 的 holder 也各落一次 group 行 (不唤醒), 文案分开, 原生确认框要写清去哪按
+for (const [kind, re, not] of [["prompt", /停在一个确认框上 .*终端窗口 \(窗口名 \.b\) 在等人选「是 \/ 否」/, /审批卡/], [true, /停在审批卡上 .*等人点同意\/拒绝/, /确认框/], ["card", /停在审批卡上/, /确认框/]] as const) {
+  const pr = `adhoc:park-${String(kind)}`;
+  store.ensure(pr, { at: 1, kind: "adhoc", by: DAEMON });
+  hub.write(pr, [
+    { op: "join", at: 1, room: pr, who: A, ord: 1, via: "founder", by: DAEMON },
+    { op: "join", at: 2, room: pr, who: B, ord: 2, via: "spawn", by: A },
+  ]);
+  const pk = hub.append(pr, { author: A, kind: "ask", origin: "tool", to: [B], text: "停车 " + String(kind) });
+  assert.ok(pk.ok);
+  clock = (pk.ok ? pk.row.at : clock) + 121 * MIN;
+  const only = (r: string): number => store.get(r)!.msgs.filter((m) => m.sys?.startsWith("overdue-group")).length;
+  await mkScan({ isBusy: () => true }).scan();
+  assert.equal(only(pr), 0, "对照: 没有 isParked 时, busy 的 holder 整条跳过, 一行都不落");
+  const ps = mkScan({ isBusy: () => true, isParked: () => kind });
+  await ps.scan();
+  const row = store.get(pr)!.msgs.find((m) => m.sys?.startsWith("overdue-group"))!;
+  assert.ok(row, `${String(kind)}: 停靠的 busy holder 落一行 group`);
+  assert.match(row.text, re);
+  assert.doesNotMatch(row.text, not);
+  assert.deepEqual(row.wake, [], "group 行不唤醒");
+  const n = only(pr);
+  await mkScan({ isBusy: () => true, isParked: () => kind }).scan();
+  assert.equal(only(pr), n, "去重: 同一停靠不重复落行");
+}
+{
+  // 判不出 (false / 抛错) = 不落
+  const pr = "adhoc:park-none";
+  store.ensure(pr, { at: 1, kind: "adhoc", by: DAEMON });
+  hub.write(pr, [
+    { op: "join", at: 1, room: pr, who: A, ord: 1, via: "founder", by: DAEMON },
+    { op: "join", at: 2, room: pr, who: B, ord: 2, via: "spawn", by: A },
+  ]);
+  const pk = hub.append(pr, { author: A, kind: "ask", origin: "tool", to: [B], text: "没停" });
+  assert.ok(pk.ok);
+  clock = (pk.ok ? pk.row.at : clock) + 121 * MIN;
+  await mkScan({ isBusy: () => true, isParked: () => false }).scan();
+  await mkScan({ isBusy: () => true, isParked: () => { throw new Error("x"); } }).scan();
+  assert.equal(store.get(pr)!.msgs.filter((m) => m.sys?.startsWith("overdue-group")).length, 0);
 }
 
 console.log("room-overdue ok");

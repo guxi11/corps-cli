@@ -111,10 +111,14 @@ assert.equal((g as unknown as { edges?: unknown }).edges, undefined);
   const q = say(t, { author: A, kind: "reply", re: [r.id], status: "need", statusGiven: true, text: "用哪个方案?" }, { now: 2 * MIN });
   const gn = dutyGraphOf([t], A.id, names, 10 * MIN);
   const nd = gn.nodes.find((x) => x.msg === q.id);
-  if (nd) {
-    assert.deepEqual([nd.holderWho, nd.askerWho.id], [{ kind: "human", id: "U1" }, A.id]);
-    assert.equal(nodeOf(gn, r.id).askerWho.kind, "human");
-  }
+  assert.ok(nd, "need 的账在图里");
+  assert.deepEqual([nd.holderWho, nd.askerWho.id], [{ kind: "human", id: "U1" }, A.id]);
+  assert.equal(nodeOf(gn, r.id).askerWho.kind, "human");
+  assert.equal(nd.parent, nodeOf(gn, r.id).id, "need 没有 for: 挂在它回的那条 duty (re[0]) 下, 不再自成一根");
+  // need 被人回掉 (关账) 后仍挂在原父下 (全部视图保连通)
+  say(t, { author: H("U1"), kind: "say", text: "方案 B", re: [q.id], origin: "inbound" }, { now: 3 * MIN });
+  const g3 = dutyGraphOf([t], A.id, names, 10 * MIN);
+  assert.equal(g3.nodes.find((x) => x.msg === q.id)?.parent, nodeOf(g3, r.id).id);
 }
 
 // 已关种子只留最近 CLOSED_MAX 条
