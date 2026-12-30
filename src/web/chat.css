@@ -895,6 +895,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .web-composer { flex: none; background: var(--card); padding: 6px 20px 12px }   /* 输入框上方不画分割线: 气泡自己的轮廓就是边界 */
 .web-composer[hidden], .web-composer [hidden] { display: none }
 .wc-note { font-size: 12px; line-height: 1.6; color: var(--faint); text-align: center; padding: 2px 0 }
+.wc-note .wc-n-s { display: none }
 .wc-note .web-link, .web-link { border: 0; background: none; padding: 0; font-size: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px }
 .wc-row { display: flex; gap: 10px; align-items: flex-end }
 /* 输入气泡: 圆角胶囊, 轮廓在气泡上 (textarea 自己无边框 —— 以前边框算进 border-box 高度, 单行就差 2px 出滚动条); 发送钮在气泡里右侧, 有输入才出现。 */
@@ -2304,4 +2305,11 @@ button.gs-src { cursor: pointer }
   .rv-inproc .px-rawbtn::after { inset: -12px -6px }
   .rv-inproc .px-body details > summary { min-height: 40px; box-sizing: border-box }
   .rv-msg .rv-inproc .px-sum, .rv-tproc .rv-inproc .px-sum { display: none }
+  /* 只读 / 未登录说明: 窄屏一行小字 (宽屏完整两行说明常驻吃 ~44px); 「正在」条里的目标命令不再被 36ch 截成 git push origin wt/… , 整条仍单行 + 省略号 (M-07) */
+  .wc-note .wc-n-l { display: none }
+  .wc-note .wc-n-s { display: inline }
+  .wc-note { padding: 0 12px; font-size: 11.5px; line-height: 20px }
+  .wc-note .web-link { display: inline-block; padding: 7px 4px; margin: -7px 0 }   /* 「输入凭据」是登录入口: 热区 ≥34px, 版面不动 */
+  .rv-typing code { max-width: none }
+  .thread-box .rv-typing { padding: 2px 12px }
 }
