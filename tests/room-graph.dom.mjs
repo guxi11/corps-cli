@@ -513,9 +513,11 @@ try {
   assert.deepEqual(await ciOn(), [G], "列表高亮选中的 room");
   assert.deepEqual(await meAuthors(), ["aa000001.2", "aa000001.3"], "A 说的两行靠右 (.me)");
   const a1 = await page.evaluate(() => ({ ttl: document.querySelector(".rv-ttl").textContent, sub: !!document.querySelector(".rv-sub"),
+    ttlAcc: document.querySelectorAll("#ch-who .rv-ttl .ci-ap .ci-api").length,
     clr: (() => { const x = document.querySelector("#ch-who #rv-clr"); if (!x) return null; const r = x.getBoundingClientRect(); return { title: x.title, w: r.width, h: r.height }; })(), btns: document.querySelectorAll("#ch-acts button:not(.gs-open)").length,
     sess: !!document.querySelector("#rb-who #rb-sp .sp"), me: (document.querySelector("#gside .gs-mem.me .nm") || {}).textContent }));
   assert.equal(a1.ttl, "群G", "标题 = room 名");
+  assert.equal(a1.ttlAcc, 1, "chat detail 的 room 名里内嵌接入点图标: " + JSON.stringify(a1));
   // P1: 去向 `→ x` 只在有歧义时画; 人在群里直接说的话 (无 to / re), 唤醒的是 host/默认收件人 —— 不画收件人, 头只有「名字 · 时间」。
   const hh = await page.evaluate(() => { const m = document.querySelector('#thread-in .rv-msg[data-id="aa000001.1"]'); return { au: m && m.querySelector(".rv-hd .rv-au") ? m.querySelector(".rv-hd .rv-au").textContent : "", to: m ? [...m.querySelectorAll(".rv-hd .rv-to .rv-tag")].map((e) => e.textContent) : ["?"] }; });
   assert.deepEqual(hh.to, [], "默认收件人不画 (wakeTo 单收件人 = 默认): " + JSON.stringify(hh));
@@ -582,9 +584,10 @@ try {
   // b2. 选中 room 时右栏顶是「房间名片」(room 名 · 种类 · 人数), 成员名片收在后台; 顶部不再有冗余的「视角 … 名片」条; 视角成员在成员列里带 .me 与「名片」入口; 点成员区的「名片」清 room 选中、露出成员名片。
   const rc = await page.evaluate(() => ({ cls: document.querySelector("#rolebar").className, nm: ((document.querySelector("#rb-room .rb-roomid .nm") || {}).textContent || "").trim(),
     kind: ((document.querySelector("#rb-room .rb-model") || {}).textContent || "").trim(), facts: ((document.querySelector("#rb-room .facts") || {}).textContent || "").replace(/\s+/g, " "),
-    pov: document.querySelector("#rb-pov") ? 1 : null, me: [...document.querySelectorAll("#gside .gs-mem.me .nm")].map((e) => e.textContent), mode: document.querySelector("#gside").className }));
+    pov: document.querySelector("#rb-pov") ? 1 : null, cardAcc: document.querySelectorAll("#rb-room .rb-roomid .nm .ci-ap .ci-api").length, me: [...document.querySelectorAll("#gside .gs-mem.me .nm")].map((e) => e.textContent), mode: document.querySelector("#gside").className }));
   assert.ok(/rb-room/.test(rc.cls) && /ctx-room/.test(rc.mode), "选中 room: 右栏壳是房间模式、名片区带 rb-room: " + JSON.stringify(rc));
   assert.equal(rc.nm, "群G", "房间名片写 room 名: " + JSON.stringify(rc));
+  assert.equal(rc.cardAcc, 1, "房间名片的名字里内嵌接入点图标: " + JSON.stringify(rc));
   assert.ok(rc.kind && /\d+ 人/.test(rc.facts), "房间名片有种类词与人数: " + JSON.stringify(rc));
   assert.equal(rc.pov, null, "房间名片顶部不再渲染视角栏 (#rb-pov)"); assert.deepEqual(rc.me, ["alice"], "视角成员在成员列里被标出 (.me)");
   assert.equal(await page.evaluate(() => document.querySelectorAll("#gside .gs-card").length), 1, "只有视角成员那一行带「名片」按钮 (整行点击仍是换视角, 不跳名片)");
@@ -2042,7 +2045,7 @@ try {
       const st = (sel) => { const e = document.querySelector(sel); const c = getComputedStyle(e); return { bg: c.backgroundColor, color: c.color, bb: c.borderBottomWidth, fw: c.fontWeight, fs: c.fontSize }; };
       const tr = getComputedStyle(document.querySelector(".nav-seg"));
       return { navOn: st(".nav-seg button.on"), lfOn: st(".lf-seg button.on"), lfOff: st(".lf-seg button:not(.on)"), track: tr.backgroundColor, counts: [...document.querySelectorAll(".lf-seg button")].map((b) => b.textContent.trim()),
-        webTag: [...document.querySelectorAll('.ci[data-room^="web:"] .ci-ap .ci-api')].map((e) => e.getAttribute('aria-label')), webTitle: (document.querySelector('.ci[data-room^="web:"] .nm') || {}).textContent, grpTag: [...document.querySelectorAll('.ci[data-room="chat:wrG"] .ci-ap .ci-api')].map((e) => e.getAttribute('aria-label')) };
+        webTag: [...document.querySelectorAll('.ci[data-room^="web:"] .ci-ap .ci-api')].map((e) => e.getAttribute('aria-label')), webTitle: (document.querySelector('.ci[data-room^="web:"] .nm') || {}).textContent, webInNm: !!document.querySelector('.ci[data-room^="web:"] .nm .ci-ap .ci-api'), grpTag: [...document.querySelectorAll('.ci[data-room="chat:wrG"] .ci-ap .ci-api')].map((e) => e.getAttribute('aria-label')), grpInNm: !!document.querySelector('.ci[data-room="chat:wrG"] .nm .ci-ap .ci-api') };
     });
     assert.notEqual(cs.navOn.bg, "rgba(0, 0, 0, 0)", "上排选中项有填充底 (白滑块): " + JSON.stringify(cs.navOn));
     assert.notEqual(cs.track, "rgba(0, 0, 0, 0)", "上排有一条带底色的轨道: " + cs.track);
@@ -2054,6 +2057,7 @@ try {
     assert.ok(cs.counts.every((t) => !/0$/.test(t) || /[1-9]0$/.test(t)) && cs.counts.some((t) => /\d$/.test(t)), "筛选项后跟计数, 0 不写: " + JSON.stringify(cs.counts));
     assert.deepEqual(cs.webTag, ["web"], "web 1:1 的列表行带 web 接入点图标: " + JSON.stringify(cs.webTag));
     assert.deepEqual(cs.grpTag, ["企微"], "企微群的列表行带企微接入点图标: " + JSON.stringify(cs.grpTag));
+    assert.ok(cs.webInNm && cs.grpInNm, "接入点图标内嵌在 room 名 (.nm) 里: " + JSON.stringify(cs));
     await pg.close();
     globalThis.__extraRooms = [];
     // 窄屏: 没会话时「输入凭据」收进头部空档, 不再独占一行压在列表上
@@ -2231,7 +2235,7 @@ try {
         tops: [...document.querySelectorAll(".ci.top")].filter((x) => [g, hmx].includes(x.getAttribute("data-room"))).length, kids: document.querySelectorAll(".ci.kid").length,
         letters: [g0, g1].map((e) => e.querySelector(".av.lord").textContent), hues: [hue(g0), hue(g1)],
         terrEls: document.querySelectorAll(".ci-terr").length,
-        land: [g0, g1].map((e) => { const c = e.querySelector(".l1 > .t.has-mem > .ci-mem"); return c ? [c.textContent, [getComputedStyle(c).color === getComputedStyle(e.querySelector(".nm")).color, getComputedStyle(c).fontWeight, getComputedStyle(e.querySelector(".nm")).fontWeight, getComputedStyle(e.querySelector(".l2 .pv")).color].join(), c.nextElementSibling.textContent === "：" && [...c.parentElement.children].indexOf(c.parentElement.querySelector(".nm")) > 1 /* 「：」之后 (顶层行在两者间多一枚接入点图标 accessHTML) */, e.querySelectorAll(".l2 .ci-mem").length, getComputedStyle(c).flexShrink] : null; }),
+        land: [g0, g1].map((e) => { const c = e.querySelector(".l1 > .t.has-mem > .ci-mem"); return c ? [c.textContent, [getComputedStyle(c).color === getComputedStyle(e.querySelector(".nm")).color, getComputedStyle(c).fontWeight, getComputedStyle(e.querySelector(".nm")).fontWeight, getComputedStyle(e.querySelector(".l2 .pv")).color].join(), c.nextElementSibling.textContent === "：" && [...c.parentElement.children].indexOf(c.parentElement.querySelector(".nm")) > 1 /* 「：」之后是 .nm (接入点图标已内嵌在 .nm 里) */, e.querySelectorAll(".l2 .ci-mem").length, getComputedStyle(c).flexShrink] : null; }),
         before: [g0, g1, kid].map((e) => getComputedStyle(e, "::before").content),
         titles: [g0, g1].map((e) => e.getAttribute("title")),
         avSize: [g0, g1].map((e) => { const a = e.querySelector(".av.lord"); return [a.offsetWidth, a.offsetHeight]; }),

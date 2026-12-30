@@ -1592,11 +1592,14 @@ button.du-pill { cursor: pointer }
 /* 并进同一条线的 web 对话的行: 很小的中性来源标 */
 .rv-src { flex: none; padding: 0 5px; border: 1px solid var(--line); border-radius: 999px; font-size: 10px; line-height: 15px; color: var(--faint); background: transparent }
 
-/* 列表行的接入点徽标: web / 飞书(lark) / 企微 / 微信 / Slack 小图标, 悬停看全称 */
-.ci-ap { flex: none; display: inline-flex; align-items: center; gap: 3px }
-.ci-api { flex: none; display: inline-flex; align-items: center; line-height: 0; opacity: .85 }
-.ci-api svg { display: block }
-.ci-api-web { color: var(--faint) }
+/* 接入点徽标: web / 飞书(lark) / 企微 / 微信 / Slack 小图标, 嵌在 room 名里与名字同行内嵌, 悬停看全称 */
+.ci-ap { display: inline-flex; align-items: center; gap: 2px; margin-right: 3px; vertical-align: -2px; line-height: 0 }
+.ci-api { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; line-height: 0; border-radius: 4px; opacity: .92; transition: opacity .12s }
+.ci-api:hover { opacity: 1 }
+.ci-api svg { display: block; width: 14px; height: 14px }
+.ci-api-web { color: #5f6b7a }
+.chathead .rv-ttl .ci-ap { margin-right: 5px; vertical-align: -2px }
+.rolebar .rb-roomid .nm .ci-ap { margin-right: 5px }
 
 /* 列表行标题后的来源标 (网页 1:1): 标题可被省略号截, 标不被挤掉 */
 .app .ci .l1 .t { display: flex; align-items: center; gap: 6px }
