@@ -6,7 +6,7 @@
 import type { BoardCard, DutyBoard } from "./duty-board.js";
 import type { DutyTree, TreeNode } from "./duty-tree.js";
 import { dutyBall, dutyMarksOf, toRoomMsg, type CloseMark, type DutyBall, type DutyMark, type LateOf, type RoomMsg } from "./room-view.js";
-import { buildClosedDone, buildDescendantActivity, buildOpenChildDuties, overdueStateOf, type OverdueThresholds } from "./room-overdue.js";
+import { buildClosedDone, buildDependencyLeaf, buildDescendantActivity, buildOpenChildDuties, overdueStateOf, type OverdueThresholds } from "./room-overdue.js";
 import { holderOf, sameWho, type Duty, type MsgKind, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
 import { titleOfRow } from "./row-derived.js";
 import type { LiveLine } from "./turn-digest.js";
@@ -28,11 +28,12 @@ export const lateOracle = (states: readonly RoomState[], env: LateEnv): ((s: Roo
   const descendant = buildDescendantActivity(states);
   const openChild = buildOpenChildDuties(states, env.known);
   const closedDone = buildClosedDone(states);
+  const depLeaf = buildDependencyLeaf(states, env.known, closedDone);
   return (s) => (d: Duty) => {
     if (d.closed || d.kind === "join-req") return false;
     const h = holderOf(s, d);
     if (h?.kind === "wizard" && env.working?.(h.id)) return false;
-    return overdueStateOf(s, d, env.now, env.thresholds, env.known, descendant, openChild, closedDone, env.sessionActivity).overdue;
+    return overdueStateOf(s, d, env.now, env.thresholds, env.known, descendant, openChild, closedDone, env.sessionActivity, depLeaf).overdue;
   };
 };
 
