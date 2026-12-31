@@ -1291,7 +1291,6 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .ci-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin: -5px 0; align-self: center; border-radius: 7px; color: var(--mute); cursor: pointer }
 .ci .l1 .t { flex: 0 1 auto }
 /* 收起时的小提示: 下游被折叠不是丢了 */
-.ci-hid { flex: none; font-size: 11px; line-height: 1; padding: 2px 6px; border-radius: 8px; color: var(--mute); background: var(--paper) }
 .ci-fold:focus-visible { background: var(--paper); color: var(--ink); outline: none }
 @media (hover: hover) { .ci-fold:hover { background: var(--paper); color: var(--ink); outline: none } }
 .ci-fold i { width: 0; height: 0; border-left: 4.5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .12s }

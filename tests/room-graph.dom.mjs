@@ -2142,7 +2142,7 @@ try {
 
   // ── 列表筛选 / 折叠不再悄悄吞掉子项 (z 反馈「顶层的 children 全不显示」):
   //    1) 「进行中」「卡住」只决定哪些顶层进列表, 命中顶层的子项整棵保留 (已交代的置灰); 2) 筛选档不跨加载持久化, 冷启动恒为「全部」;
-  //    3) 折叠表跨窗口同步 (storage 事件), 写前先重读再只改被点的键 (不整表覆盖别的窗口的折叠); 4) 收起的行写「已隐藏 N 个」。
+  //    3) 折叠表跨窗口同步 (storage 事件), 写前先重读再只改被点的键 (不整表覆盖别的窗口的折叠); 4) 收起的行只剩三角 (不写「已隐藏 N 个」)。
   {
     const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
     const C3 = "w" + "3".padStart(12, "0"), KF2 = "dm:kf2", KF3 = "dm:kf3", KF4 = "dm:kf4", FOLD = "corps.role.listTreeFold";
@@ -2166,7 +2166,8 @@ try {
     };
     const kids = (pg) => pg.evaluate(() => [...document.querySelectorAll(".rv-list .ci.kid")].map((e) => e.getAttribute("data-room") + ":" + (e.className.match(/st-(run|done|stale)/) || [])[1]));
     const fold = (pg, room) => pg.click('.ci.top[data-room="' + room + '"] .ci-fold');
-    const hint = (pg, room) => pg.evaluate((r) => { const h = document.querySelector('.ci.top[data-room="' + r + '"] .ci-hid'); return h ? h.textContent.trim() : null; }, room);
+    const shut = (r) => '.ci.top[data-room="' + r + '"] .ci-fold[data-open="0"]';
+    const hint = (pg, room) => pg.evaluate((r) => { const t = document.querySelector('.ci.top[data-room="' + r + '"]'); return t ? t.textContent.includes("已隐藏") : null; }, room);
     const p1 = await openIn();
     // 1) 「进行中」「卡住」: 命中顶层的子项整棵留着, 已交代的子项 (c1) 还在、置灰
     await p1.click('[data-lf="run"]');
@@ -2181,22 +2182,23 @@ try {
     await p1.addStyleTag({ content: css });   // reload 丢掉贴进去的样式
     await p1.waitForFunction(() => document.querySelectorAll(".rv-list .ci.kid").length === 3, null, { timeout: 8000 });
     assert.equal(await p1.evaluate(() => [document.querySelector(".lf-seg button.on").getAttribute("data-lf"), localStorage.getItem("corps.role.listFilter")].join("|")), "all|", "冷启动恒为「全部」, 老值被抹掉");
-    // 4) 收起: 子项不渲染, 行上写「已隐藏 N 个」; 展开后提示消失
-    assert.equal(await hint(p1, G), null, "展开时没有提示");
+    // 4) 收起: 子项不渲染, 三角翻到收起态, 行上不写「已隐藏 N 个」
+    assert.equal(await p1.$(shut(G)), null, "展开时三角是展开态");
     await fold(p1, G);
     await p1.waitForFunction(() => document.querySelectorAll(".rv-list .ci.kid").length === 1, null, { timeout: 4000 });
-    assert.equal(await hint(p1, G), "已隐藏 2 个", "收起写明被藏的个数");
+    assert.ok(await p1.$(shut(G)), "收起后三角是收起态");
+    assert.equal(await hint(p1, G), false, "收起的行不写「已隐藏 N 个」");
     // 3) 第二个窗口: 同源共享折叠表, 另一窗口的折叠经 storage 事件进来; 写前重读合并, 不整表覆盖
     const p2 = await ctx.newPage();
     p2._errs = []; p2.on("pageerror", (e) => p2._errs.push(String(e)));
     await p2.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
     await p2.addStyleTag({ content: css });
     await p2.waitForSelector(".rv-list .ci.top", { timeout: 8000 });
-    await p2.waitForFunction((r) => !!document.querySelector('.ci.top[data-room="' + r + '"] .ci-hid'), G, { timeout: 8000 });   // 冷启动读到别的窗口的折叠
+    await p2.waitForFunction((sel) => !!document.querySelector(sel), shut(G), { timeout: 8000 });   // 冷启动读到别的窗口的折叠
     await fold(p1, G);   // p1 展开 G
-    await p2.waitForFunction((r) => !document.querySelector('.ci.top[data-room="' + r + '"] .ci-hid'), G, { timeout: 4000 });   // storage 事件: p2 同步展开
+    await p2.waitForFunction((sel) => !document.querySelector(sel), shut(G), { timeout: 4000 });   // storage 事件: p2 同步展开
     await fold(p1, G);   // p1 再折叠
-    await p2.waitForFunction((r) => !!document.querySelector('.ci.top[data-room="' + r + '"] .ci-hid'), G, { timeout: 4000 });
+    await p2.waitForFunction((sel) => !!document.querySelector(sel), shut(G), { timeout: 4000 });
     await p1.evaluate((k) => localStorage.setItem(k, JSON.stringify(Object.assign(JSON.parse(localStorage.getItem(k) || "{}"), { "zzz-other-window": 0 }))), FOLD);   // 别的窗口写了一个键 (本窗口内存里没有)
     await fold(p2, KF3);   // p2 折叠第二棵: 只改自己点的键
     const stored = await p2.evaluate((k) => JSON.parse(localStorage.getItem(k) || "{}"), FOLD);

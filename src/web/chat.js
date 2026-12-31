@@ -2501,7 +2501,7 @@
     // 置顶只给顶层; 完成勾子顶层 / 嵌套项都有 (嵌套项键 = <成员, room>, 找不到成员就不给勾子)。
     var doneBtn = dkey ? '<span class="ci-done' + (doneOn ? ' on' : '') + '"><span class="ci-acts">' + (isTop ? pinIc : '') + doneIc + '</span></span>' : '';
     return '<button class="ci ' + (isTop ? 'top' : 'kid') + ' st-' + t.st + (f ? ' root' : '') + '" style="--lv:' + (guides || []).length + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + (dkey ? ' data-dkey="' + esc(dkey) + '"' : '') + attrs + ' title="' + esc(tip) + '">' + treeGuides(guides, !!f && f.open) + av + unreadBadge(un) + '<span class="b">' +
-      '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span></span>' + (f ? foldIcon(f) : '') + (f && !f.open ? '<span class="ci-hid" title="' + esc('已收起 ' + f.kids + ' 个下游 · 点三角展开') + '">已隐藏 ' + f.kids + ' 个</span>' : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
+      '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span></span>' + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
       '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, isTop ? r : null) + '</span></span>' + doneBtn + '</button>';
   };
   // 点成员行: 清掉 room 选中, 看这位成员的全部对话记录 (goRole 在 ta 是选中 room 的成员时会留着 room, 这里要的恰恰相反)。
