@@ -7515,14 +7515,15 @@
     if (el._html !== html) { el._html = html; el.innerHTML = html; }
     webEl.classList.toggle('dest-open', WEB.destOpen && many);
   };
-  // 分组视图: 输入区与它上方的间隔 (消息区底部留白 + 「正在输入」行) 预先就染成落点 room 的高亮色; hl 缺省 = 去掉染色。
+  // 分组视图: 落点 chip 带落点 room 的高亮色; 输入区 (不含顶部留白 —— 那段归 detail) 预先染成同色, 但只在没选中 (过滤到) 某个 room 时:
+  // 选中后 detail 的消息块去掉了底色, 输入区跟着不染, 和 detail 一样。hl 缺省 = 全部去掉。
   var tintComposer = function (hl) {
-    var box = webEl.previousElementSibling, on = hl !== undefined, rgb = on ? hlRgb(hl) : '';
-    [webEl, box && box.classList.contains('thread-box') ? box : null].forEach(function (el) {
-      if (!el) return;
-      el.classList.toggle('wc-tint', on);
-      if (on) el.style.setProperty('--wc-rgb', rgb); else el.style.removeProperty('--wc-rgb');
-    });
+    var on = hl !== undefined, rooms = on ? memberHLRooms() : null;
+    var bg = on && !(rooms && hlSelectedRoom({ rooms: rooms }));
+    var dest = webEl.querySelector('.wc-dest');
+    webEl.classList.toggle('wc-tint', bg);
+    dest.classList.toggle('wc-dtint', on);
+    [webEl, dest].forEach(function (el) { if (on) el.style.setProperty('--wc-rgb', hlRgb(hl)); else el.style.removeProperty('--wc-rgb'); });
   };
   var setComposerErr = function (t) {
     var el = webEl && webEl.querySelector('.wc-err');

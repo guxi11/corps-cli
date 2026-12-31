@@ -993,18 +993,17 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 @media (hover: hover) { .wc-dopt:hover { background: var(--them) } }
 .wc-dopt.on { color: var(--accent); font-weight: 600 }
 .wc-dk { flex: none; font-size: 11px; font-weight: 400; color: var(--faint) }
-/* 分组视图 (<member, room1, room2>): 落点选项用各自 room 的高亮色 (同标题 chip 的 .14 / 选中 .38); 选中的 room 预先把输入区
-   和它上方的间隔 (消息区底部留白 + 正在输入行) 染成该 room 的消息块底色 (.05 + 左侧 3px 色条), 视觉上它们就属于那个 room。--wc-rgb 由 JS (tintComposer) 赋。 */
+/* 分组视图 (<member, room1, room2>): 落点选项用各自 room 的高亮色 (同标题 chip 的 .14 / 选中 .38), 落点 chip 带当前落点的色。
+   没选中 (过滤到) 某个 room 时, 输入区预先染成落点 room 的消息块底色 (.05 + 左侧 3px 色条); 顶部留白 (--wc-pt, 与 padding-top 同值) 归 detail, 不染。
+   --wc-rgb 由 JS (tintComposer) 赋。 */
 .wc-dopt.room-opt-hl { background: rgba(var(--hl-rgb), .14); box-shadow: inset 3px 0 0 rgb(var(--hl-rgb)); margin-bottom: 2px }
 .wc-dopt.room-opt-hl.on { background: rgba(var(--hl-rgb), .38); color: var(--ink) }
 @media (hover: hover) { .wc-dopt.room-opt-hl:hover { background: rgba(var(--hl-rgb), .26) } }
-.web-composer.wc-tint { background-image: linear-gradient(rgba(var(--wc-rgb), .05), rgba(var(--wc-rgb), .05)); box-shadow: inset 3px 0 0 rgb(var(--wc-rgb)) }
-.web-composer.wc-tint .wc-dest { background: rgba(var(--wc-rgb), .14); border-color: rgba(var(--wc-rgb), .55) }
-.thread-box.wc-tint > .thread { --wc-pb: 28px; background-image: linear-gradient(to right, rgb(var(--wc-rgb)) 3px, rgba(var(--wc-rgb), .05) 3px); background-size: 100% var(--wc-pb); background-position: left bottom; background-repeat: no-repeat }
-.thread-box.wc-tint > .rv-typing { background-image: linear-gradient(to right, rgb(var(--wc-rgb)) 3px, rgba(var(--wc-rgb), .05) 3px) }
-@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) { .thread-box.wc-tint > .thread { --wc-pb: calc(12px + env(safe-area-inset-bottom)) } }
+.wc-dest.wc-dtint { background: rgba(var(--wc-rgb), .14); border-color: rgba(var(--wc-rgb), .55) }
+.web-composer { --wc-pt: 6px }
+.web-composer.wc-tint { background-image: linear-gradient(to right, rgb(var(--wc-rgb)) 3px, rgba(var(--wc-rgb), .05) 3px); background-size: 100% calc(100% - var(--wc-pt)); background-position: left bottom; background-repeat: no-repeat }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
-  .web-composer { padding: 8px 12px calc(8px + env(safe-area-inset-bottom)) }
+  .web-composer { padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); --wc-pt: 8px }
   /* 刘海 / 圆角屏横屏时左右 inset 非 0: 整个 app 一起让出来 (竖屏恒 0, 不变) */
   body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); box-sizing: border-box }
   /* 输入框长高上限随可视高度走: 矮屏 / 键盘弹起后 (--vvh 已是键盘上方的高度) 不让它吃掉消息区; 高屏仍是 150px */
@@ -1831,7 +1830,7 @@ button.du-pill { cursor: pointer }
 .gs-open .gs-n { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--st-wait-bg); color: var(--st-wait-ink); font-size: 11.5px; font-weight: 600; line-height: 18px }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   /* 输入区压成一行: 去掉上下多余留白, 把「你和它的对话」选择条并入同一行的节奏里 */
-  .web-composer { padding: 6px 12px calc(8px + env(safe-area-inset-bottom)) }
+  .web-composer { padding: 6px 12px calc(8px + env(safe-area-inset-bottom)); --wc-pt: 6px }
   /* 键盘弹起 (chat.js visualViewport 判定, 类在 <html> 上): 键盘已盖住 home indicator, 不再垫 safe-area */
   .kb-up .web-composer { padding-bottom: 8px }
   /* 键盘弹起时压缩非必要行 (M-04): 顶栏副行收起; 输入框上方 chip 行去掉「对谁说」标签字 */
