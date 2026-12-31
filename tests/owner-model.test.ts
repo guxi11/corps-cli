@@ -1,6 +1,6 @@
 // 阶段 1 主人模型 (docs/design/multi-deploy-cochannel.md §7.10): 纯核判定 + 审批链路集成 (假 CardPort, 真 makeApproveHandler / makeApprovalActionHandler)。
 //   1. ownerOf 推导: 显式 / 单聊推导 (含 .me / 飞书 / 命名账号 / 微信) / parent 链 / 环 / 深度上限 / 无主; 出生盖章
-//   2. 运营者 / owners.enforce: auto (1 人不生效 · 2 人生效 · 群 id 不算人 · 跨实例的人合并计) / on / off
+//   2. 运营者 / owners.enforce: auto (1 人不生效 · 同命名空间 2 人生效 · 群 id 不算人 · 跨传输命名空间不合并计) / on / off
 //   3. 点击闸 (纯): 有主 → 主人或运营者; 无主 → 运营者, 没有运营者 = 现状; 未生效 = 现状
 //   4. 窗口键 / sweep / 「总是」: 按人分桶, A 的窗口扫不到 B 的卡
 //   5. 驱动他人成员 (打断 / fork / set_model / handoff / room host): 自己 / parent 上游 / 同主人 / 无主目标放行, A 的成员对 B 的成员拒
@@ -17,7 +17,7 @@ import { ConfigSchema, type Config } from "../src/shared/config.js";
 import type { Card, CardAction, OutMsg, SendResult } from "../src/shared/transport.js";
 import {
   allowedPeople, bindingAdmits, cardDestOf, clickAllowed, dmOfPrincipal, dmOwnerOf, driveRefusal, imTouchRefusal, isOperator, isUpstreamOf, mayWriteAlways,
-  meNameRefusal, operatorOnlyRefusal, operatorsOf, ownerOf, ownerOfWindowKey, ownersEnforced, stampOwner, windowKeyOf, type OwnerRec,
+  meNameRefusal, operatorOnlyRefusal, operatorsOf, ownerOf, ownerOfWindowKey, ownersEnforced, peopleByNamespace, stampOwner, windowKeyOf, type OwnerRec,
 } from "../src/shared/owner-model.js";
 import { claimedTargetRefusal, relayIdentOf, scrubIdentity } from "../src/shared/self-identity.js";
 import { daemonRequest } from "../src/shared/daemon-client.js";
@@ -103,8 +103,12 @@ const cfgOf = (o: { allowFrom?: string[]; approvers?: string[]; defaultChat?: st
   assert.equal(ownersEnforced(cfgOf({ allowFrom: ["chat:wrG1", "chat:wrG2"] })), false, "只有群 id: 不生效 (靠群放人的部署要显式 on)");
   assert.equal(ownersEnforced(cfgOf({ allowFrom: ["chat:wrG1"], enforce: "on" })), true, "显式 on");
   assert.equal(ownersEnforced(cfgOf({ allowFrom: ["user:alice", "user:bob"], enforce: "off" })), false, "显式 off");
-  assert.equal(ownersEnforced(cfgOf({ allowFrom: ["user:alice"], feishu: ["feishu:ou_1"] })), true, "跨实例的人合并计: 企微 1 + 飞书 1");
-  assert.equal(ownersEnforced(cfgOf({ allowFrom: ["user:alice"], account: ["wecom@sales:zed"] })), true, "命名账号的人也计");
+  assert.equal(ownersEnforced(cfgOf({ allowFrom: ["user:alice"], feishu: ["feishu:ou_1"] })), false, "跨传输不合并计: 企微 1 + 飞书 1 (可能是同一个人)");
+  assert.equal(ownersEnforced(cfgOf({ allowFrom: ["user:alice"], account: ["wecom@sales:alice"] })), false, "企微 alice + 命名账号 alice: 不同命名空间, 不生效");
+  assert.equal(ownersEnforced(cfgOf({ allowFrom: ["user:alice"], account: ["wecom@sales:zed", "wecom@sales:amy"] })), true, "命名账号里 2 人: 生效");
+  assert.equal(ownersEnforced(cfgOf({ feishu: ["feishu:ou_1", "feishu:user:ou_2"] })), true, "飞书两人: 生效");
+  assert.equal(ownersEnforced(cfgOf({ allowFrom: ["user:alice", "feishu:ou_1"] })), false, "全局 allowFrom 里企微 1 + 飞书 1: 不生效");
+  assert.deepEqual([...peopleByNamespace(["wecom:a", "wecom:b", "feishu:ou_1", "wecom@b2:a", "wecom:a"])], [["wecom", 2], ["feishu", 1], ["wecom@b2", 1]]);
   assert.deepEqual(allowedPeople(cfgOf({ allowFrom: ["user:alice", "chat:wrG", "feishu:ou_1"] })).sort(), ["feishu:ou_1", "wecom:alice"]);
   // 热: 同一个 cfg 对象改了 allowFrom / enforce, 下一次判定就变
   const hot = cfgOf({ allowFrom: ["user:alice"] });

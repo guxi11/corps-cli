@@ -342,7 +342,7 @@ MVP = 阶段 1 + 阶段 2。阶段 1 不依赖任何跨机工作, 且修的是�
 - **推导** `ownerOf(t)`: `rec.owner` → target 的 base 是某人单聊 (`user:<id>` 及命名账号 / 飞书同形, 含 `.me`) 则是那个人 → `ownerOf(parent)` (深度上限, 容忍手改的环) → 无主。旧记录不用迁移。
 - **盖章**: 人在群里 `/new` slot、`.name` 新起成员 → 发话人; spawn / clone / 定时任务执行体在唯一出生口 (`claimSlot.reserve`) 取 `ownerOf(parent)`; parent 无主 (如群管家) 且它这一轮的提问者是人 (`currentAsker`) → 那个人 —— 「谁要的它」, 否则两个人都找群管家时所有执行者都归运营者。群默认会话、领主化身、daemon 自建的 (perceptron / 记忆整理 / 学徒 / 引导) 无主。
 - **运营者** = `approval.approvers` (归一; 实例级 `approversOf`), 为空时只取 `defaultChat` 指向的那个人; 都没有 = 没有运营者。不取 allowFrom (那是准入, 不是权力)。
-- **开关** `owners.enforce: "auto" | "on" | "off"`, 缺省 `auto` = allowFrom (全局 ∪ 各实例) 里不同的**人** ≥ 2 才生效; 群 id 不算人, 靠「群进 allowFrom」放人的部署要显式 `on`。不生效时下面带 ⚙ 的全部是现状。单人部署永远不生效 → 零行为变化。
+- **开关** `owners.enforce: "auto" | "on" | "off"`, 缺省 `auto` = allowFrom (全局 ∪ 各实例) 里**某一个传输命名空间** (principal 第一个 `:` 前: `wecom` / `feishu` / `wecom@<名>` / `slack` / `weixin`) 的不同**人** ≥ 2 才生效 (两个人要同群必然在同一传输实例上, 跨传输的 id 不可能同群, 不合并计); 群 id 不算人, 靠「群进 allowFrom」放人的部署要显式 `on`。不生效时下面带 ⚙ 的全部是现状。单人部署永远不生效 → 零行为变化。
 
 | 面 | 生效后 |
 |---|---|
@@ -362,6 +362,6 @@ MVP = 阶段 1 + 阶段 2。阶段 1 不依赖任何跨机工作, 且修的是�
 
 - `room_read` 按成员 / `query` 全库搜索的读范围: 改动面最大, 与三条验收无关; 阶段 2 的「远端成员只读入座的 room」一并做。
 - `chat_say({file})` 路径白名单、`daemon-token` / `daemon.sock` 进 danger 规则、rolepage 同群互看工具入参 (`chat-http.ts:475-491`): 属 OS / 读面隔离。
-- `/ask` 按钮提问卡与 hook 授信卡 (codex hook-review) 没有成员身份, 生效后只认运营者; 同一个人跨两个传输 (企微 + 飞书) 各有一个 id, 按两个人算, `auto` 会因此开启 (要关显式 `owners.enforce: off`)。
+- `/ask` 按钮提问卡与 hook 授信卡 (codex hook-review) 没有成员身份, 生效后只认运营者; 同一个人跨两个传输 (企微 + 飞书) 各有一个 id, 分属不同命名空间, 不会让 `auto` 开启。
 - 名册 / rolepage 显示主人标记: 阶段 2 (§6.5 第 6 条) 一起做。
 - 跨主人派活的同意 `need`: 阶段 3。

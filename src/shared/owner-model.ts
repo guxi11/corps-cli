@@ -2,7 +2,7 @@
 // 以及每一处「谁能碰谁的东西」的判定。无 IO —— 配置、成员表、点击人都由调用方传进来, 所以每次都现读 (热)。
 //
 // 边界: 挡的是走 IM 与 MCP 工具面的越权 (同群别的人、模型误操作), 挡不住同 uid 下有 shell 的成员 (那要 OS 隔离)。
-// 单人部署永远不生效 (owners.enforce=auto 要 allowFrom 里 ≥2 个不同的人), 带 ⚙ 的规则就都是现状。
+// 单人部署永远不生效 (owners.enforce=auto 要同一个传输命名空间里 ≥2 个不同的人), 带 ⚙ 的规则就都是现状。
 import { instanceCfgOf, approversOf } from "./instance-policy.js";
 import type { Config } from "./config.js";
 import { approverAllowed, principalOf } from "./principal.js";
@@ -82,10 +82,19 @@ export const allowedPeople = (cfg: Pick<OwnerCfg, "wrc" | "transports">): string
   return uniq(lists.flatMap((l) => l ?? []).flatMap((x) => principalOf(x) ?? []));
 };
 
-/** owners.enforce: on / off 照字面; auto (缺省) = 不同的人 ≥ 2 才生效。靠「群进 allowFrom」放人的部署要显式 on。 */
+/** 每个传输命名空间 (principal 第一个 `:` 前: `wecom` / `feishu` / `wecom@b2` / `slack` / `weixin`) 里不同的人数。 */
+export const peopleByNamespace = (people: readonly string[]): Map<string, number> =>
+  uniq(people).reduce((m, p) => {
+    const ns = p.slice(0, Math.max(0, p.indexOf(":")));
+    return m.set(ns, (m.get(ns) ?? 0) + 1);
+  }, new Map<string, number>());
+
+/** owners.enforce: on / off 照字面; auto (缺省) = **某一个**传输命名空间里不同的人 ≥ 2 才生效。
+ *  按命名空间分开计, 不跨传输合并: 两个人要同在一个群, 必然在同一个传输实例上; 同一个人在企微 / 飞书 / 命名账号上
+ *  各有一个 id, 这些 id 不可能同群, 不构成隔离需求 (单人多传输部署因此不会被误判成多人)。靠「群进 allowFrom」放人的部署要显式 on。 */
 export const ownersEnforced = (cfg: OwnerCfg): boolean => {
   const mode = cfg.owners?.enforce ?? "auto";
-  return mode === "on" ? true : mode === "off" ? false : allowedPeople(cfg).length >= 2;
+  return mode === "on" ? true : mode === "off" ? false : [...peopleByNamespace(allowedPeople(cfg)).values()].some((n) => n >= 2);
 };
 
 /** 运行期的只读视图: approval / ask / IM / 路由都拿它问, 不各自读配置与成员表。 */
