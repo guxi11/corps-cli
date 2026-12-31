@@ -8,7 +8,7 @@ import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
 import { createOverdueScan } from "../src/daemon/room-overdue.js";
 import { applyOp, DAEMON, type MsgRow, type Who } from "../src/shared/room.js";
-import { blockedSysOf, buildClosedDone, buildDependencyLeaf, buildDescendantActivity, buildOpenChildDuties, groupSysOf, hungOverdue, hungSysOf, overdueDue, overdueStateOf, zombieSysOf } from "../src/shared/room-overdue.js";
+import { blockedSysOf, buildClosedDone, buildDependencyLeaf, buildDescendantActivity, buildOpenChildDuties, groupSysOf, holderDrivenOf, hungOverdue, hungSysOf, overdueDue, overdueStateOf, scheduledTargetsOf, taskStillFires, zombieSysOf } from "../src/shared/room-overdue.js";
 import type { SessionStall, StallKind } from "../src/shared/cli-stall.js";
 import { H, room as mkRoom, say, uid, W } from "./room-fixture.js";
 
@@ -1041,6 +1041,125 @@ for (const [kind, re, not] of [["prompt", /停在一个确认框上 .*终端窗�
   clock += 120 * MIN;
   await sc.scan();
   assert.equal(hungRows().length, 1, "探测抛错 = 不报");
+}
+
+// ⑨ 死叶子: 叶子 duty 的处理人没在跑 (无待投递唤醒、无日程) → 不等 remindMs, 空闲满 deadLeafMs 即催; 在跑的 / 关了的不提前
+{
+  const DL = { ...O, deadLeafMs: 5 * MIN };
+  const none = () => false; // 谁都没人驱动
+  const only = (...u: string[]) => (x: string) => u.includes(x);
+  const lv = (s: S, now: number, driven?: (u: string) => boolean, o = DL) => overdueDue(s, now, o, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, driven).map((h) => h.holder.id.slice(-1) + ":" + h.level + (h.dead ? "!" : ""));
+  const { s } = mk();
+  assert.deepEqual(lv(s, 4 * MIN, none), [], "宽限内不催");
+  assert.deepEqual(lv(s, 5 * MIN, none), ["2:remind!"], "死叶子: 5 分钟即催, 带 dead 标记");
+  assert.deepEqual(lv(s, 5 * MIN, only(B.id)), [], "有待唤醒 / 日程 (被驱动) → 不算死, 照常等 remindMs");
+  assert.deepEqual(lv(s, 5 * MIN), [], "没接 driven (只读部署) → 不判死叶子");
+  assert.deepEqual(lv(s, 5 * MIN, none, O), [], "deadLeafMs 缺省 / 0 = 关");
+  assert.deepEqual(lv(s, 5 * MIN, none, { ...DL, deadLeafMs: 0 }), [], "0 = 关");
+  assert.deepEqual(lv(s, 60 * MIN, only(B.id)), ["2:remind"], "被驱动的到 remindMs 照催 (不带 dead 标记)");
+  assert.deepEqual(lv(s, 60 * MIN, none), ["2:remind"], "死叶子过了 remindMs: 常规措辞, 不带 dead");
+  assert.deepEqual(lv(s, 5 * MIN, none, { remindMs: 0, groupMs: 120 * MIN, deadLeafMs: 5 * MIN }), ["2:remind!"], "remind 级关了, deadLeaf 独立生效");
+
+  // 去重: 催过一次之后, 同一叶子同一状态不再催; 常规退避接手 (n=1 → remindMs × backoff)
+  {
+    const { s: s2, ask } = mk();
+    daemonRow(s2, "overdue-remind", 6 * MIN, ask.id, [B]);
+    seen(s2, B, s2.seq);
+    assert.deepEqual(lv(s2, 30 * MIN, none), [], "已催过: 不再 5 分钟一催");
+    assert.deepEqual(lv(s2, 125 * MIN, none), ["2:group"], "之后照 group 路径走");
+  }
+  // 处理人回过话 (活动前移) → 重新计时; 状态再变死又可再催
+  {
+    const { s: s3, ask } = mk();
+    say(s3, { author: B, kind: "reply", re: [ask.id], status: "progress", statusGiven: true, text: "在做" }, { now: 50 * MIN });
+    assert.deepEqual(lv(s3, 54 * MIN, none), [], "progress 重置计时, 宽限重新数");
+    assert.deepEqual(lv(s3, 55 * MIN, none), ["2:remind!"], "progress 之后又死了 → 再催");
+  }
+  // 链: 上游压住, 只催死叶子; 叶子有人驱动 → 谁都不提前催
+  {
+    const s4 = mkRoom("adhoc:y", [A, B, C]);
+    const up = say(s4, { author: A, kind: "ask", to: [B], text: "上游" }, { now: 0 });
+    const leaf = say(s4, { author: B, kind: "ask", to: [C], for: up.id, text: "叶子" }, { now: 0 });
+    const dep = buildDependencyLeaf([s4], () => true);
+    const run = (driven: (u: string) => boolean) => overdueDue(s4, 5 * MIN, DL, undefined, undefined, undefined, undefined, undefined, undefined, dep, undefined, driven).map((h) => h.holder.id.slice(-1) + ":" + h.level + ":" + h.duty.msg.slice(0, 0) + (h.duty.msg === leaf.id ? "leaf" : "up"));
+    assert.deepEqual(run(none), ["3:remind:leaf"], "只催叶子 C, 上游 B 压住");
+    assert.deepEqual(run(only(C.id)), [], "叶子被驱动 → 不提前催; 上游仍压住 (即便 B 自己没人驱动)");
+  }
+  // 球在别处 / 人名下 / 前置未满足: 不适用
+  {
+    const s5 = mkRoom("adhoc:z", [A, B, C]);
+    const ask5 = say(s5, { author: A, kind: "ask", to: [B], text: "x" }, { now: 0 });
+    say(s5, { author: B, kind: "reply", re: [ask5.id], status: "need", statusGiven: true, text: "要补充" }, { now: 1 * MIN });
+    assert.deepEqual(lv(s5, 20 * MIN, none), [], "need 等提问者: 球在别处, 不催");
+    const Hu = H("user:u1");
+    const s6 = mkRoom("adhoc:h", [A, Hu]);
+    say(s6, { author: A, kind: "ask", to: [Hu], text: "问人" }, { now: 0 });
+    assert.deepEqual(lv(s6, 6 * MIN, none), [], "人名下按现有人规则, 不套死叶子");
+  }
+  // overdueStateOf (看板): 死叶子 5 分钟即「超时」
+  {
+    const { s: s7 } = mk();
+    const d = [...s7.duties.values()][0]!;
+    assert.equal(overdueStateOf(s7, d, 6 * MIN, DL, undefined, undefined, undefined, undefined, undefined, undefined, none).overdue, true);
+    assert.equal(overdueStateOf(s7, d, 6 * MIN, DL, undefined, undefined, undefined, undefined, undefined, undefined, only(B.id)).overdue, false);
+    assert.equal(overdueStateOf(s7, d, 6 * MIN, DL).overdue, false, "不接 driven 口径不变");
+  }
+}
+
+// ⑨b 驱动判据 (纯): 待唤醒投递 ∪ 仍会放枪的定时任务 (target / owner), 已放过的一次性与暂停的不算
+{
+  const tk = (id: string, target: string, owner: string, o: Record<string, unknown> = {}) => ({ id, target, owner, enabled: true, trigger: { clock: { kind: "every", minutes: 60 }, guards: [] }, ...o }) as never;
+  const st: Record<string, { lastFired?: number }> = { once1: { lastFired: 2000 }, once2: {} };
+  const tasks = [
+    tk("daily", "chat:wrA#s1", "chat:wrA#boss"),
+    tk("once1", "chat:wrB", "chat:wrB", { trigger: { clock: { kind: "once", at: 1000 }, guards: [] } }),
+    tk("once2", "chat:wrC", "", { trigger: { clock: { kind: "once", at: 1000 }, guards: [] } }),
+    tk("off", "chat:wrD", "chat:wrD", { enabled: false }),
+  ];
+  const sched = scheduledTargetsOf(tasks, (id) => st[id] ?? {});
+  assert.deepEqual([...sched].sort(), ["chat:wrA#boss", "chat:wrA#s1", "chat:wrC"], "target 与 owner 都算; 放过的一次性 / 暂停的不算");
+  assert.equal(taskStillFires(tasks[1] as never, { lastFired: 2000 }), false);
+  const targets: Record<string, string> = { ua: "chat:wrA#s1", ub: "chat:wrB", uc: "chat:wrC", ud: "chat:wrD" };
+  const driven = holderDrivenOf(new Set(["ud"]), sched, (u) => targets[u]);
+  assert.deepEqual(["ua", "ub", "uc", "ud", "ux"].map(driven), [true, false, true, true, false], "日程 ∪ 待唤醒; 查无此人 = 只看待唤醒");
+}
+
+// ⑨c 扫描: 死叶子 5 分钟即落 remind (trigger 唤醒处理人, 文案点明没人在跑); 被驱动 / 忙的不催; 关 (0) 不催
+{
+  const r = "adhoc:dl";
+  store.ensure(r, { at: 1, kind: "adhoc", by: DAEMON });
+  hub.write(r, [
+    { op: "join", at: 1, room: r, who: A, ord: 1, via: "founder", by: DAEMON },
+    { op: "join", at: 2, room: r, who: B, ord: 2, via: "spawn", by: A },
+  ]);
+  const k = hub.append(r, { author: A, kind: "ask", origin: "tool", to: [B], text: "死叶子" });
+  assert.ok(k.ok);
+  const kid = k.ok ? k.row.id : "";
+  const base = k.ok ? k.row.at : clock;
+  let driven = false, busy = false, deadMin = 5;
+  const local = createOverdueScan({
+    log, now: () => clock, thresholds: () => ({ remindMin: 60, groupMin: 120, deadLeafMin: deadMin }), rooms: () => [r],
+    stateOf: (x) => store.get(x), append: (x, d, extra) => hub.append(x, d, extra), wizardOf: (u) => names[u], nameOf, roomLabel: (x) => x,
+    driven: () => () => driven, isBusy: () => busy,
+  });
+  const remindsOf = (): number => store.get(r)!.msgs.filter((m) => m.sys === "overdue-remind" && (m.re ?? []).includes(kid)).length;
+  clock = base + 4 * MIN;
+  assert.equal((await local.scan()).remind, 0, "宽限内");
+  clock = base + 6 * MIN;
+  driven = true;
+  assert.equal((await local.scan()).remind, 0, "被驱动 (有待唤醒 / 日程): 不提前催");
+  driven = false; busy = true;
+  assert.equal((await local.scan()).remind, 0, "忙: 这一轮不催");
+  busy = false; deadMin = 0;
+  assert.equal((await local.scan()).remind, 0, "deadLeafMin=0 关");
+  deadMin = 5;
+  assert.equal((await local.scan()).remind, 1, "死叶子: 6 分钟就催");
+  const t = store.get(r)!.msgs.find((m) => m.sys === "overdue-remind" && (m.re ?? []).includes(kid))!;
+  assert.equal(t.kind, "trigger");
+  assert.ok(t.wake.includes(B.id), "唤醒处理人");
+  assert.match(t.text, /没在跑/, "文案点明没人在跑这笔账");
+  assert.equal((await local.scan()).remind, 0, "同一叶子同一状态只催一次");
+  assert.equal(remindsOf(), 1);
 }
 
 console.log("room-overdue ok");

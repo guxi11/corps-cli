@@ -8,6 +8,8 @@
 //   处理人正忙 (跑着这一轮 / 停在审批框上) 就这一轮不催: 提醒要贴进它的会话, 忙时的提醒只会排队变味。
 //   球在别处 (holder 最后一句是 need 且对方还没回 / 前置 after 未满足) 不发 remind, group 照旧;
 //   催了 maxReminds 次只换来 progress → 不再唤醒, 落一次 group「球可能不在 .X 手里」, 间隔按 backoff 翻倍。
+//   死叶子 (走到这里的叶子 duty, 处理人没在跑、没有待投递的唤醒、没有指向它的定时任务 —— 这笔账不会自己动):
+//   不等 remindMin, 空闲满 deadLeafMin 就催它的处理人一次 (冷 pane 的 trigger 行粘贴即复活); 催后回常规退避。
 //   下游还挂着未关的 duty 时先催下游 (递归式, 只催叶子), 下游都关了才催上游。
 //   会话停在 CLI 报错上 (stallOf, shared/cli-stall.ts): 可重试的 → resumeMin 后一条 stall-resume trigger 叫它接着干 (有界: resumeMax);
 //   额度 / 登录 / 认不出的 → 不催, 落一行「停住了」(这一段停顿一行)。报错行不计会话活动。
@@ -16,7 +18,7 @@
 import type { Logger } from "pino";
 import { baseOfKey } from "../shared/session-label.js";
 import { DAEMON, holderOf, isBoundRoom, openDuties, type Draft, type JudgeCtx, type RoomState, type Verdict, type Who } from "../shared/room.js";
-import { blockedSysOf, buildClosedDone, buildDependencyLeaf, buildDescendantActivity, buildHasChildren, buildOpenChildDuties, groupSysOf, hungOverdue, hungSysOf, overdueDue, parkedOverdue, zombieSysOf, type OverdueHit, type ParkKind, STATUS_GUIDE, SYS_OVERDUE_GROUP, SETTLED_REMIND_TEXT, SYS_OVERDUE_REMIND, SYS_STALL_RESUME } from "../shared/room-overdue.js";
+import { blockedSysOf, buildClosedDone, buildDependencyLeaf, buildDescendantActivity, buildHasChildren, buildOpenChildDuties, groupSysOf, hungOverdue, hungSysOf, overdueDue, parkedOverdue, zombieSysOf, type HolderDriven, type OverdueHit, type ParkKind, STATUS_GUIDE, SYS_OVERDUE_GROUP, SETTLED_REMIND_TEXT, DEAD_LEAF_REMIND_TEXT, SYS_OVERDUE_REMIND, SYS_STALL_RESUME } from "../shared/room-overdue.js";
 import { stallHint, type SessionStall } from "../shared/cli-stall.js";
 import { humanRemindText } from "../shared/human-ask.js";
 import { overdueOwnerRoom } from "../shared/external.js";
@@ -26,7 +28,7 @@ export interface OverdueDeps {
   log?: Logger;
   now: () => number;
   /** 分钟; 0 = 关该级。每次扫描现读 (hot)。 */
-  thresholds: () => { remindMin: number; groupMin: number; backoff?: number; maxReminds?: number; humanMaxReminds?: number; humanCloseMin?: number; zombieMin?: number; resumeMin?: number; resumeMax?: number; hungToolMin?: number };
+  thresholds: () => { remindMin: number; groupMin: number; backoff?: number; maxReminds?: number; humanMaxReminds?: number; humanCloseMin?: number; zombieMin?: number; resumeMin?: number; resumeMax?: number; hungToolMin?: number; deadLeafMin?: number };
   rooms: () => readonly string[];
   stateOf: (room: string) => RoomState | undefined;
   append: (room: string, d: Draft, extra?: Partial<JudgeCtx>) => Verdict;
@@ -36,6 +38,9 @@ export interface OverdueDeps {
   /** 提问者是外部调用方 (ext:<名>) → 它的名字与 owner (归属 room id): 升级行改发 owner room,
    *  不发接待 wizard 的 home。缺省 = 没有外部调用方。 */
   externalOf?: (w: Who) => { name: string; owner: string } | undefined;
+  /** 每轮扫描开头调一次, 返回「处理人有没有东西会让它动」的快照判定 (待投递的唤醒 / 指向它的定时任务; 忙不在此列, 由 isBusy 另判)。
+   *  false 的叶子 duty 按 `deadLeafMin` 的短宽限即催, 不等 remindMin。缺省 = 不判死叶子 (单测 / 只读部署)。 */
+  driven?: () => HolderDriven;
   /** 处理人这一轮还在跑 / 停在审批框上 (isBusy 把 parked 也算忙): 忙就不催, 等它闲下来。
    *  缺省 = 都不忙 (单测 / 只读部署)。 */
   isBusy?: (uid: string) => Promise<boolean> | boolean;
@@ -77,7 +82,7 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
   };
 
   type Out = { remind: number; group: number; mirrored: number; closed?: number };
-  const act = (room: string, s: RoomState, { duty, holder, level, idleMs, exhausted, final, reminds, parked, zombie, settled, stall, blocked, hung }: OverdueHit, out: Out): void => {
+  const act = (room: string, s: RoomState, { duty, holder, level, idleMs, exhausted, final, reminds, parked, zombie, settled, stall, blocked, hung, dead }: OverdueHit, out: Out): void => {
     const holderName = p.nameOf(holder), askerName = p.nameOf(duty.asker), n = mins(idleMs);
     const humanText = (where?: string): string => humanRemindText({
       holder: holderName, asker: askerName, msg: duty.msg, text: s.byId.get(duty.msg)?.text ?? "", minutes: n, reminds: reminds ?? 1, final, where,
@@ -86,7 +91,7 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
       // 不走唤醒预算 (照 room-hub reconcileAfter): 预算用尽时 trigger 照写但 wake=[], 去重又认它给过 —— 提醒就静默丢了。
       const v = p.append(room, {
         author: DAEMON, kind: "trigger", origin: "daemon", sys: SYS_OVERDUE_REMIND, to: [holder], re: [duty.msg],
-        text: settled ? SETTLED_REMIND_TEXT(duty.msg) : `${SYSTEM_HEAD}${duty.msg} 已 ${n} 分钟没有动静 (你的会话与账本都静默) —— ${STATUS_GUIDE}`,
+        text: settled ? SETTLED_REMIND_TEXT(duty.msg) : dead ? DEAD_LEAF_REMIND_TEXT(duty.msg, n) : `${SYSTEM_HEAD}${duty.msg} 已 ${n} 分钟没有动静 (你的会话与账本都静默) —— ${STATUS_GUIDE}`,
       }, { budget: Number.MAX_SAFE_INTEGER });
       if (v.ok) out.remind++; else p.log?.warn({ room, msg: duty.msg, reason: v.reason }, "overdue: remind 写入被拒");
       return;
@@ -179,9 +184,9 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
   const scan = async (): Promise<Out> => {
     const c = p.thresholds();
     const msOf = (m: number | undefined): number | undefined => (m !== undefined ? m * 60_000 : undefined);
-    const o = { remindMs: c.remindMin * 60_000, groupMs: c.groupMin * 60_000, backoff: c.backoff, maxReminds: c.maxReminds, humanMaxReminds: c.humanMaxReminds, humanCloseMs: msOf(c.humanCloseMin), zombieMs: msOf(c.zombieMin), resumeMs: msOf(c.resumeMin), resumeMax: c.resumeMax, hungMs: msOf(c.hungToolMin) };
+    const o = { remindMs: c.remindMin * 60_000, groupMs: c.groupMin * 60_000, backoff: c.backoff, maxReminds: c.maxReminds, humanMaxReminds: c.humanMaxReminds, humanCloseMs: msOf(c.humanCloseMin), zombieMs: msOf(c.zombieMin), resumeMs: msOf(c.resumeMin), resumeMax: c.resumeMax, hungMs: msOf(c.hungToolMin), deadLeafMs: msOf(c.deadLeafMin) };
     const out: Out = { remind: 0, group: 0, mirrored: 0 };
-    if (o.remindMs <= 0 && o.groupMs <= 0) return out;
+    if (o.remindMs <= 0 && o.groupMs <= 0 && !((o.deadLeafMs ?? 0) > 0)) return out;
     // 探忙要 await 探 pane, 一轮可能越过下个节拍: 串行化, 不并发写提醒。
     if (running) return out;
     running = true;
@@ -198,6 +203,7 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
       const closedDone = buildClosedDone(all);
       const depLeaf = buildDependencyLeaf(all, known, closedDone);
       const hasChild = buildHasChildren(all);
+      const driven = (o.deadLeafMs ?? 0) > 0 ? p.driven?.() : undefined; // 关了 / 没接线就不判死叶子
       // 忙不忙按 uid 缓存一轮 (同一处理者的多条 duty 只探一次 pane)。
       const busyCache = new Map<string, boolean>();
       const busyOf = async (uid: string): Promise<boolean> => {
@@ -240,7 +246,7 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
       const sessionActivity = (uid: string): number => activityCache.get(uid) ?? 0;
       const stallOf = (uid: string): SessionStall | undefined => stallCache.get(uid);
       for (const [room, s] of states) {
-        for (const hit of overdueDue(s, now, o, known, descendant, openChild, closedDone, p.quietWizard, sessionActivity, depLeaf, stallOf)) {
+        for (const hit of overdueDue(s, now, o, known, descendant, openChild, closedDone, p.quietWizard, sessionActivity, depLeaf, stallOf, driven)) {
           // 忙 = 这一轮还在跑 / 停在审批框上: 不落提醒, 等它闲下来下一轮再判 (去重认账本, 不认内存)。
           if (await busyOf(hit.holder.id)) continue;
           // 一条 duty 一个 try: hub.append 遇损坏 room 的 state() 会直接抛, 一条坏的不饿死后面的。

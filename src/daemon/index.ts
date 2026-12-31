@@ -142,7 +142,7 @@ import { createStaleGc, staleGcAutoDue } from "./room-stale-gc.js";
 import { busyProbe, parkedProbe, type ReportOf } from "./remote-probe.js";
 import { createBusyReporter } from "./node-busy.js";
 import { busyEntryOf, freshReport, type BusyEntry } from "../shared/node-busy.js";
-import { ballElsewhere, buildClosedDone, buildDescendantActivity, overdueStateOf } from "../shared/room-overdue.js";
+import { ballElsewhere, buildClosedDone, buildDescendantActivity, holderDrivenOf, overdueStateOf, scheduledTargetsOf } from "../shared/room-overdue.js";
 import { judgeDutyCancel, replyDetour } from "./room-duty-cancel.js";
 import { openDeliveryLog } from "./delivery-log.js";
 import { makeNewSessionNoteHook, resolveReplyRe } from "./room-glue.js";
@@ -4402,7 +4402,7 @@ const main = async (): Promise<void> => {
     // 就这一轮不催; 下游还有未关 duty 时只催下游 (递归式, 见 shared/room-overdue)。
     const overdue = createOverdueScan({
       log: roomLog, now: () => Date.now(),
-      thresholds: () => ({ remindMin: cfg.rooms?.overdue?.remindMin ?? 30, groupMin: cfg.rooms?.overdue?.groupMin ?? 120, backoff: cfg.rooms?.overdue?.backoff, maxReminds: cfg.rooms?.overdue?.maxReminds, humanMaxReminds: cfg.rooms?.overdue?.humanMaxReminds, humanCloseMin: cfg.rooms?.overdue?.humanCloseMin ?? 0, zombieMin: cfg.rooms?.overdue?.zombieMin ?? 1440, resumeMin: cfg.rooms?.overdue?.resumeMin ?? 2, resumeMax: cfg.rooms?.overdue?.resumeMax ?? 2, hungToolMin: cfg.rooms?.overdue?.hungToolMin ?? 60 }),
+      thresholds: () => ({ remindMin: cfg.rooms?.overdue?.remindMin ?? 30, groupMin: cfg.rooms?.overdue?.groupMin ?? 120, backoff: cfg.rooms?.overdue?.backoff, maxReminds: cfg.rooms?.overdue?.maxReminds, humanMaxReminds: cfg.rooms?.overdue?.humanMaxReminds, humanCloseMin: cfg.rooms?.overdue?.humanCloseMin ?? 0, zombieMin: cfg.rooms?.overdue?.zombieMin ?? 1440, resumeMin: cfg.rooms?.overdue?.resumeMin ?? 2, resumeMax: cfg.rooms?.overdue?.resumeMax ?? 2, hungToolMin: cfg.rooms?.overdue?.hungToolMin ?? 60, deadLeafMin: cfg.rooms?.overdue?.deadLeafMin ?? 5 }),
       rooms: localRoomIds, stateOf: roomState, append: (room, d, extra) => hub.append(room, d, extra),
       wizardOf: roomWizardOf, nameOf: roomNameOf, roomLabel,
       externalOf: (w) => {
@@ -4413,6 +4413,8 @@ const main = async (): Promise<void> => {
       // 远端成员 (remote-probe): 忙闲 / 停卡取节点 busy 帧的上报; 断链 / 没报 / 过期 = 当忙、不报停卡。
       isBusy: busyProbe(roomWizardOf, (t) => m.isBusy(t), reportOf),
       isParked: parkedProbe(roomWizardOf, localParked, reportOf),
+      // 死叶子判据 (每轮一份快照): 有待投递的唤醒 (hub.pending: 冷 pane 粘贴即复活) 或有仍会放枪的定时任务指向它 = 有东西会让它动。
+      driven: () => holderDrivenOf(new Set(hub.pending().keys()), scheduledTargetsOf(tasks.list(), tasks.stateOf), (uid) => roomWizardOf(uid)?.target),
       // session log 优先: transcript 最新记录 / 在飞工具调用 = 还在干活 (账本没有新行也照算)。
       // 在飞调用要确认会话真活着 (m.isBusy) —— 死进程留在 transcript 里的悬空调用不算。
       sessionActiveAt: async (uid) => {
