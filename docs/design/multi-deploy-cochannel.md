@@ -362,5 +362,6 @@ MVP = 阶段 1 + 阶段 2。阶段 1 不依赖任何跨机工作, 且修的是�
 
 - `room_read` 按成员 / `query` 全库搜索的读范围: 改动面最大, 与三条验收无关; 阶段 2 的「远端成员只读入座的 room」一并做。
 - `chat_say({file})` 路径白名单、`daemon-token` / `daemon.sock` 进 danger 规则、rolepage 同群互看工具入参 (`chat-http.ts:475-491`): 属 OS / 读面隔离。
+- `/ask` 按钮提问卡与 hook 授信卡 (codex hook-review) 没有成员身份, 生效后只认运营者; 同一个人跨两个传输 (企微 + 飞书) 各有一个 id, 按两个人算, `auto` 会因此开启 (要关显式 `owners.enforce: off`)。
 - 名册 / rolepage 显示主人标记: 阶段 2 (§6.5 第 6 条) 一起做。
 - 跨主人派活的同意 `need`: 阶段 3。

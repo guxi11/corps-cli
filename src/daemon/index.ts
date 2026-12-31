@@ -26,6 +26,10 @@ import { kindOf, type SendMedia } from "./media.js";
 import { aibotSendMedia, uploadMediaId } from "./aibot-media.js";
 import { startNetWatch } from "./net-watch.js";
 import { startHttp, json, readBody, inflightRoutes, type Handler } from "./http.js";
+import { bindOwnerView, makeOwnerView } from "./owners.js";
+import { driveRefusal, stampOwner } from "../shared/owner-model.js";
+import { principalOf } from "../shared/principal.js";
+import { claimedTargetRefusal } from "../shared/self-identity.js";
 import { startLoopLagMonitor } from "./loop-lag.js";
 import { bg } from "./bg-tasks.js";
 import { createPaneCensus, fdCount, memo, rssMb, startMetricsSampler, storeSizes } from "./store-metrics.js";
@@ -908,6 +912,13 @@ const main = async (): Promise<void> => {
       if (att.ok) m.armCharter(target, charter);
       json(res, att.ok ? 200 : 500, att.ok ? { ok: true, sessionId: r.sessionId, tmuxSession: r.tmuxSession, tmuxPane: r.tmuxPane, target } : { ok: false, reason: att.reason });
     });
+    // 主人模型 (阶段 1): 视图每次现读配置与名册; 未生效 (单人部署 / enforce=off) 时下面所有判定都是 no-op。
+    const owners = bindOwnerView(makeOwnerView(cfg, wizardStore));
+    /** self 能不能驱动 target 这个别人的成员 (打断 / fork / set_model / handoff): "" = 放行, 否则是 403 的原话。 */
+    const driveRefusalOf = (self: string, target: string): string => driveRefusal({
+      enforced: owners.enforced(), self, target, selfOwner: owners.ownerOf(self), targetOwner: owners.ownerOf(target),
+      upstream: owners.isUpstreamOf(self, target), targetName: owners.nameOf(target),
+    });
     // A missing agent identity is an error, never an invitation to impersonate defaultChat.
     // Pane wins across native session switches; the MCP session id is a spawn-time snapshot.
     const resolveSelf = (b: Partial<{ target: string; sessionId: string; tmuxPane: string }>): string => {
@@ -985,10 +996,13 @@ const main = async (): Promise<void> => {
     });
     // 工作目录属于 CLI 进程; 活会话先记录 pending, 由调用方收尾后 self-handoff 应用。
     http.register("POST /mirror/workspace", async (req, res) => {
-      const body = (await readBody(req)) as Partial<{ target: string; sessionId: string; tmuxPane: string; cwd: string }>;
+      const body = (await readBody(req)) as Partial<{ target: string; claimedTarget: string; sessionId: string; tmuxPane: string; cwd: string }>;
       const cwd = (body.cwd ?? "").toString();
       const target = resolveSelf(body);
       if (!target) { json(res, 400, { ok: false, reason: "target required (or pass sessionId of an attached chat)" }); return; }
+      // set_workspace 别名带的 target 在有 relay 身份头时已被抹掉 (身份只来自头); 它点名的不是调用者自己 → 403 写明原因, 不悄悄改成改自己的工作区。
+      const claimedRefusal = claimedTargetRefusal(body.claimedTarget, target, wizardStore()?.get(target)?.name, "set_workspace");
+      if (claimedRefusal) { json(res, 403, { ok: false, target, reason: claimedRefusal }); return; }
       if (refuseReception(res, "POST /mirror/workspace", target)) return;
       const caller = resolveSelf({ sessionId: body.sessionId, tmuxPane: body.tmuxPane });
       if (refuseGuide(res, caller, "set_workspace") || refuseGuide(res, target, "set_workspace", false)) return;
@@ -1241,6 +1255,8 @@ const main = async (): Promise<void> => {
       want: string,
       allowed: (target?: string, _name?: string) => boolean = () => true,
       internalName?: string,
+      /** 出生口盖章的主人 (规范 principal); 无主 = 清掉复用的冷记录上可能留着的旧主人。 */
+      owner?: string,
     ): Promise<({ ok: true } & BirthSlot) | { ok: false; status: number; body: Record<string, unknown> }> => {
       const asked = normalizeTag(want);
       const claimKey = asked.toLowerCase();
@@ -1256,7 +1272,7 @@ const main = async (): Promise<void> => {
           // 新生的记录一律是**自由 wizard** (临时 worker / 克隆): 明确清掉从复用的冷记录上
           // 可能带过来的领主归属 —— 克隆一个领主出来是独立的人, 不是那个领主的分身。
           // endedAt 清掉: 复用的冷记录可能被人结束过 —— 这一条重生是新的开始。
-          wizards.upsert(target, { name: candidate, spawning: BOOT_ID, birthToken: token, identity: target, ordinal: undefined, endedAt: undefined });
+          wizards.upsert(target, { name: candidate, spawning: BOOT_ID, birthToken: token, identity: target, ordinal: undefined, endedAt: undefined, owner });
           return { ok: true, target, name: candidate, token };
         };
         const clash = asked ? wizards.byName(asked) : undefined;
@@ -1553,6 +1569,8 @@ const main = async (): Promise<void> => {
       if (!resolved.ok) { json(res, resolved.status, { ok: false, reason: resolved.reason, candidates: resolved.candidates }); return; }
       const target = resolved.target;
       if (refuseGuide(res, self, "handoff") || refuseGuide(res, target, "handoff", false)) return;
+      const handoffRefusal = driveRefusalOf(self, target);
+      if (handoffRefusal) { json(res, 403, { ok: false, target, reason: handoffRefusal }); return; }
       // 点名点到自己: 不能走「让它写简报」那条 (往正在生成的输入框里打字, 等自己等成
       // 死锁), 改走交接自己 —— 简报得由调用方自己给。
       if (target === self) {
@@ -5589,6 +5607,9 @@ const main = async (): Promise<void> => {
       const fromR = fromAddr ? resolvePeer(self, fromAddr) : { ok: true as const, target: self };
       if (!fromR.ok) { return { status: fromR.status, body: { ok: false, reason: fromR.reason, ...(fromR.candidates ? { candidates: fromR.candidates } : {}) } }; }
       const source = fromR.target;
+      // fork 别人的上下文 (连带它的记忆) = 读走它读过的一切: 与打断同一道主人闸。
+      const forkRefusal = source !== self ? driveRefusalOf(self, source) : "";
+      if (forkRefusal) return { status: 403, body: { ok: false, reason: forkRefusal } };
       const sourceInfo = m.sessionInfo(source);
       // 显式 cwd 优先; 省略时 clone 跟来源同 cwd (fork 必须同目录), 白板 spawn 跟随调用方工作区。
       const spawnCwd = resolveSpawnCwd({
@@ -5625,10 +5646,13 @@ const main = async (): Promise<void> => {
         return { status: 503, body: { ok: false, reason: `主机可用内存只剩 ${short.availMb} MB (< ${short.floorMb} MB, wrc.memoryGuard.spawnMinMb), 再起一个 CLI 会把机器推进抖动 —— 先 stop_wizard 收掉用不着的克隆, 或把活派给已有的成员` } };
       }
       const askedName = String(b.name ?? "");
+      // 主人盖章: parent 有主 → 继承; parent 无主 (如群管家) → 它这一轮的人类提问者 (谁要的它), 否则两个人都找群管家时所有执行者都归运营者。
+      const askerWho = m.currentAsker(self)?.who;
+      const birthOwner = stampOwner(owners.ownerOf(self), askerWho ? principalOf(askerWho) : undefined);
       const slotR = await claimSlot(base, askedName, (target) => {
         const record = target ? wizards.get(target) : undefined;
         return !record || record.parent === self;
-      });
+      }, undefined, birthOwner);
       if (!slotR.ok) { return { status: slotR.status, body: slotR.body }; }
       const { target, name } = slotR;
       const releaseBirth = (): void => releaseSlot(slotR);
@@ -5830,6 +5854,9 @@ const main = async (): Promise<void> => {
         });
         return;
       }
+      // 打断别人的成员 (end 上面已限自己 / 直接 parent; 带件号的撤回只认自己派的那件): 主人闸。
+      const interruptRefusal = !end ? driveRefusalOf(self, target) : "";
+      if (interruptRefusal) { json(res, 403, { ok: false, target, reason: interruptRefusal }); return; }
       // 不带件号的打断只按 Esc (I-1 语义): 它手上未结的 duty 不关, 下次唤醒按游标重投。
       const canceled = 0;
       const done = end ? await m.killPane(target) : await m.interruptPane(target, { teardown: true });
@@ -5882,6 +5909,8 @@ const main = async (): Promise<void> => {
       const addr = addrOf(body).trim();
       const r = addr ? resolvePeer(self, addr) : { ok: true as const, target: self };
       if (!r.ok) { json(res, r.status, { ok: false, reason: r.reason, candidates: r.candidates }); return; }
+      const modelRefusal = driveRefusalOf(self, r.target);
+      if (modelRefusal) { json(res, 403, { ok: false, target: r.target, reason: modelRefusal }); return; }
       const done = model ? await m.setModel(r.target, model, scope) : undefined;
       const eff = effort && (done?.ok ?? true) ? await m.setEffort(r.target, effort) : undefined;
       const ok = (done?.ok ?? true) && (eff?.ok ?? true);
@@ -6332,7 +6361,8 @@ const main = async (): Promise<void> => {
       const rec = tasks.get(taskId);
       const owner = rec ? ownerOf(rec) : target;
       const ownerName = settleName(wizards, chatNameOf(cfg, owner), owner) || "task";
-      const slotR = await claimSlot(base, "", undefined, `${ownerName}-task-${taskId.slice(0, 4)}`);
+      // 执行体归日程排班成员的主人 (无主 = 无主; 没有「提问者」可取 —— 到点没有人在说话)。
+      const slotR = await claimSlot(base, "", undefined, `${ownerName}-task-${taskId.slice(0, 4)}`, owners.ownerOf(owner));
       if (!guard()) {
         if (slotR.ok) releaseSlot(slotR);
         return { ok: false, reason: "scheduled runner withdrawn during slot selection" };

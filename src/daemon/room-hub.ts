@@ -12,6 +12,8 @@
 // → 当轮提醒一次; 再闲下来仍没交代 → 给提问者写一条系统行。
 // 带 Stop hook 的后端 (onStop) 把「提醒一次」提前到轮内: CLI 要结束时 hook 来问, 有欠账就
 // block 让它同一轮接着交代; 轮终这条路只在 hook 没来问时兜底。
+import { driveRefusal } from "../shared/owner-model.js";
+import { ownerView } from "./owners.js";
 import { isWebRoom } from "../shared/web-room.js";
 import type { Logger } from "pino";
 import {
@@ -219,6 +221,14 @@ export const createRoomHub = (p: HubPorts) => {
     const v = judge(s, d, {
       now: now(),
       isParent: (parent, child) => isDirectParent((u) => p.wizardOf(u)?.parentUid, parent, child),
+      // 主人模型: host 只能打断同主人或无主的成员 (未生效 / 认不出 target = 放行)。
+      hostMayInterrupt: (host, target) => {
+        const ov = ownerView();
+        const ht = p.wizardOf(host.id)?.target;
+        const tt = p.wizardOf(target.id)?.target;
+        if (!ov?.enforced() || !ht || !tt) return true;
+        return !driveRefusal({ enforced: true, self: ht, target: tt, selfOwner: ov.ownerOf(ht), targetOwner: ov.ownerOf(tt), upstream: false, targetName: ov.nameOf(tt) });
+      },
       closedDone: (msg) => closedDoneAnywhere(msg),
       openChildren: openChildrenOf,
       lineageDepth: lineageDepthOf,

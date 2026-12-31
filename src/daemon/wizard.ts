@@ -111,6 +111,9 @@ export interface WizardRecord {
   expertise?: string;
   /** 生它的 wizard 的 target。有值 = 它是个 clone。 */
   parent?: string;
+  /** 主人 (人的规范 principal, `principalOf` 形: 默认企微 `wecom:<id>`, 命名账号 / 飞书原样); 缺省 = 无主 (推导见 shared/owner-model.ts `ownerOf`:
+   *  显式 → 单聊推导 → parent 链)。刻意不进 IdentityField: 否则 upsertIdentity 会把它同步给同身份在别的群的化身, 跨群串主人。 */
+  owner?: string;
   /** 它在群里替谁说话 —— 定时任务执行体写日程主人: 署名与归属按主人算, 不按执行体的临时身份。 */
   voiceOf?: string;
   /** fork 自哪个 sessionId ("" / 缺省 = 开局是空白会话, 没继承上下文)。 */

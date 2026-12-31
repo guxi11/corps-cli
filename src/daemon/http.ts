@@ -26,6 +26,7 @@ import { bindControlSocket, unlinkIfOwned, stillOwns, type BoundSocket } from ".
 import { drainForReload, listPending } from "./pending.js";
 import { profileFor } from "./cpu-profile.js";
 import { markControlRequest } from "../shared/web-forward.js";
+import { relayIdentOf, scrubIdentity } from "../shared/self-identity.js";
 import { listenWithFallback, portsFileOf, writePorts, type PortEntry } from "../shared/ports.js";
 
 interface Ctx {
@@ -68,12 +69,14 @@ const json = (res: ServerResponse, status: number, body: unknown): void => {
   res.end(JSON.stringify(body));
 };
 
+/** 请求体解析。带 relay pane 头的请求 (MCP 工具面来的) 体里自报的 target / sessionId / tmuxPane 一律以头为准 (shared/self-identity.ts)。 */
 const readBody = async (req: IncomingMessage): Promise<unknown> => {
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(c as Buffer);
   if (chunks.length === 0) return {};
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const raw = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    return scrubIdentity(raw, relayIdentOf((n) => { const v = req.headers?.[n]; return Array.isArray(v) ? v[0] : v; }));
   } catch {
     return {};
   }

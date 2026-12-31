@@ -814,6 +814,8 @@ export interface JudgeCtx {
   now: number;
   /** 某 wizard 是不是 target 的直属 parent (interrupt 限权)。 */
   isParent?: (parent: Who, child: Who) => boolean;
+  /** 主人模型: host 这一档的 interrupt 还要过「同主人或对方无主」(parent / 人不变); 缺省 = 不限 (未生效 / 没接线)。 */
+  hostMayInterrupt?: (host: Who, target: Who) => boolean;
   /** 跨 room 的 after 前置判定; 缺省只看本 room。 */
   closedDone?: (msg: string) => boolean;
   /** 这条 duty (按开账 msg id) `for` 血缘下仍开着的子件 (可拦 done 用, 口径见 room-overdue `buildOpenChildren`);
@@ -1124,7 +1126,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
     const targets = to.filter((t) => t.kind === "wizard");
     if (!targets.length) return fail(400, "interrupt 要点名被打断的成员");
     const host = roomHost(s);
-    const allowed = (t: Who): boolean => (isHuman && !proxied) || sameWho(host, d.author) || !!ctx.isParent?.(d.author, t);
+    const allowed = (t: Who): boolean => (isHuman && !proxied) || (sameWho(host, d.author) && (ctx.hostMayInterrupt?.(d.author, t) ?? true)) || !!ctx.isParent?.(d.author, t);
     const denied = targets.filter((t) => !allowed(t));
     if (denied.length) return fail(403, "interrupt 只有直属 parent / 本 room 的 host / 人能用: " + denied.map((t) => t.id).join(", "));
   }

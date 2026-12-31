@@ -17,6 +17,12 @@ export interface PendingMeta {
    *  Used by resolvePendingsByChat sweep so allow_window opens across all
    *  sessions bound to the same chat, not just the clicked one. */
   chatKey?: string;
+  /** 这张卡所属成员的主人 (规范 principal, `shared/owner-model.ts`); 无主 / 不知 = 缺省。点击闸按它判「谁能点」(开关生效与否点击时现读, 所以不管生效与否都记)。 */
+  owner?: string;
+  /** allow_window 的窗口键 (`owner:<principal>` = 按人跨群); 缺省 = 按 chatKey 的 base (按群, 现状)。sweep 按它归桶, 所以 A 开的窗口扫不到 B 的卡。 */
+  windowKey?: string;
+  /** 最后一次点它的人 (点击处理在 resolve 之前写): 「总是」写全局规则前认点击人是不是运营者。 */
+  clickedBy?: string;
   transcriptTail?: string;
   /** 命中危险名单的规则名 (daemon/danger.ts)。仅用于卡片渲染 (⚠️ 标题 + 去掉
    *  「全过」按钮); 「必须单独点」这一属性由 forceSingle 表达。 */
@@ -185,6 +191,8 @@ export const resolvePendingsByChat = (
   // 按 base principal 比对: chatKey 是带 `#tag` 的 session key, 但窗口是 chat 级
   // 授权 — 同 chat 下其它 tag 会话的待批卡也在这一次点击的覆盖范围内。
   const base = baseOfKey(chatKey);
+  /** 这张卡归哪个窗口桶: 有 windowKey 用它 (按人), 否则按卡片去处的 base (按群)。 */
+  const bucketOf = (m: PendingMeta): string | undefined => m.windowKey ?? (m.chatKey ? baseOfKey(m.chatKey) : undefined);
   const hits: Array<{ reqId: string; meta: PendingMeta }> = [];
   for (const [reqId, p] of store.entries()) {
     if (reqId === excludeReqId) continue;
@@ -193,7 +201,7 @@ export const resolvePendingsByChat = (
     // 授权, 不能顺手把一条强推 一条 askRules 命中 / 一次 `.claude/**` 写
     // 也放行了 —— 那三类的全部意义就是"每次都要单独看一眼"。
     if (p.meta.forceSingle) continue;
-    if (!p.meta.chatKey || baseOfKey(p.meta.chatKey) !== base) continue;
+    if (bucketOf(p.meta) !== base) continue;
     hits.push({ reqId, meta: p.meta });
   }
   // stash 由 resolvePending 统一负责 (同 decision, 同 meta)。

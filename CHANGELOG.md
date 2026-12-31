@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### Added
+- **成员主人模型 (多人共用一个 bot 的隔离, 阶段 1; 设计 `docs/design/multi-deploy-cochannel.md` §7.10)** — `WizardRecord.owner` (人的规范 principal, 不进 `IdentityField`, 不跨群同步) + 纯函数 `ownerOf` (`shared/owner-model.ts`; 显式 → 单聊推导 (含 `.me` / 飞书 / 命名账号 / 微信) → parent 链 (有深度上限, 容忍手改的环) → 无主; 旧记录不用迁移)。出生口 `claimSlot` 盖章: spawn / clone / 定时任务执行体沿 parent 继承, parent 无主 (如群管家) 取它这一轮的人类提问者 (`currentAsker`); IM 里 `/new` slot / `.name` 新起的成员按发话人盖章 (只给这一次才出生的记录盖, 不顺手认领别人的老成员)。**运营者** = `approval.approvers` (实例级), 为空时取 `defaultChat` 指向的那个人, 不取 allowFrom。
+- **`owners.enforce` (`auto` 缺省 / `on` / `off`, 热, `config` 写入走 card)** — `auto` = `wrc.allowFrom` (全局 ∪ 各实例) 里不同的**人** ≥ 2 才生效, 群 id 不算人 (靠「群进 allowFrom」放人的多人部署要显式 `on`)。**缺省 `auto` 下单人部署永远不生效 = 零行为变化; 多人部署要配 `approval.approvers` 指定运营者** (否则「无主卡只认运营者」那一档没有运营者, 退回 approvers 空 = 谁都能点的现状)。
+- **`principalOf` 对飞书 / Slack 收紧 (评审返修, 影响 `approval.approvers` / allowFrom 的「人」判定)**: `chat:` / `thread:` / `topic:` 开头的一律不是人 (原先 `feishu:chat:oc_1`、`slack:chat:C1` 被当成人); `<ns>:user:x` 对所有传输折成 `<ns>:x` (与点击人同形); `user:<带命名空间的 id>` 递归归一 (房间唤醒的 speaker `user:feishu:ou_x` 不再拼成 `wecom:feishu:ou_x`)。**行为变化**: 飞书 / Slack 的 approvers 名单里若只有群去处, 现在算「名单里没人 = 不限」, 与企微一致。picker (原生权限确认框) 的放行窗口键与审批卡共用 `windowKeyForTarget`, 生效后按人。
+- `tests/owner-model.test.ts`: ownerOf 推导 / enforce 判定 / 点击闸 / allow_window 与 sweep / 驱动他人成员 / IM 命令 / `.me-<id>` / 身份自报 + 真 `makeApproveHandler` 的集成 (卡去向、投不进回落、A 点 B 的卡被拒、A 的窗口不放行 B、未生效与现状一致)。
+
+### Security
+- **生效后 (见上)**: ① 审批 / AskUserQuestion / 计划 / 原生权限 (picker) 卡只发成员主人的单聊 (投不进回落原去处, 点击闸不因此放宽), 点击闸只认主人或运营者, 无主成员的卡只认运营者; ② `allow_window` 按人 (窗口键 `owner:<principal>`, 跨群), A 开的窗口不放行 B 成员的卡, sweep 只放行同主人且非必发卡的待批卡; ③ `allow_always` 写全局规则只有运营者点才落, 别人点降为一次 `allow`; ④ `stop_wizard` 打断 / `spawn from` (fork 他人上下文并带走其记忆) / `set_model` / `handoff` 他人、room 里 host 一档的 `interrupt`: 自己 / 对方 parent 链上游 / 同主人 / 对方无主放行, 其余 403 并写明「这是 .x 的成员 (主人 …)」, 无主调用者不继承运营者特权; ⑤ IM `/use cli|wecom` (全机审批模式) 与 `/sessions <名>` (把本机会话绑进本群) 只运营者, `/kill` `/new .x` `/stop .x` 目标有主且发话人既非主人也非运营者则拒; ⑥ 准入闸: 群目标不再靠「群里已有绑定会话」放不在 allowFrom 的人。
+- **始终生效 (单人部署也适用, 无副作用)**: ① `.me-<id>` 点名别人的 me 分身 → 拒 (原先会把 A 的 me 拉进 B 的 me-room, 读范围是 A 的全部 room); ② 请求带 relay / 进程内 MCP 的 pane 头 (`x-corps-pane` / `x-corps-session`) 时, 请求体里自报的 `target` / `sessionId` / `tmuxPane` 一律忽略 (`shared/self-identity.ts`, 在 `daemon/http.ts` `readBody`; MCP 的 `daemonPost` 现在发这两个头并让 selfRef 压过体内同名字段) —— 原先 body 里写别人的 `target` 就能以它的身份调 `/wizard/*`。没带头的本机 CLI 调用方 (`corps.sh` / `init` / hook) 照旧用 body.target。
+- **边界**: 挡的是走 IM 与 MCP 工具面的越权 (同群别的人、模型误操作); 同 uid 下有 shell 的成员 (能读 `daemon-token`、直接 curl 控制 socket 改头) 挡不住, 那要 OS 隔离。不在本期: `room_read` 读范围、`chat_say({file})` 路径白名单、`daemon-token` 进 danger 规则、rolepage 同群互看工具入参、名册 / rolepage 的主人标记。
+
 ### Changed
 - **侧栏圆点: 闲着改「三点 await」, 休眠月牙重画** (人 z) — 闲着 (pane 在线、等下一条指令) 由暂停条改三点省略号 (静态, 灰 `--st-off`, 不与「在跑」的脉动混); 休眠月牙改成与人形 / 沙漏同一套 mask 图标 (`--ico-moon`), 线条与视觉重量一致; 启动中仍是虚线圈。
 - **「等人」「等同伴」不再蓝, 改人的黄 + 图标区分** (人 z) — 等人 = 人形 icon, 等同伴 = 沙漏 icon (侧栏圆点与 duty 胶囊同一套 mask 图标, 色取 `--st-wait`); 「等 <同伴>」胶囊 (`.du-pill.st-peer`) 由蓝描边改黄描边; room 对账里的「等你」「已简报 · 等你点头」「等你答复」也由蓝改黄。「进行中」(在干活) 仍是蓝, 不属于等待。
