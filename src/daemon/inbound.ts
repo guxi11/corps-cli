@@ -2,6 +2,7 @@
 import { DEFAULT_ACCOUNT, isNamedWecom, isNamespaced, parseNs } from "../shared/account-ns.js";
 import { principalOfHuman } from "../shared/user-id.js";
 import { bindingAdmits, dmOwnerOf, imTouchRefusal, meNameRefusal, operatorOnlyRefusal } from "../shared/owner-model.js";
+import { isNodeTarget, REMOTE_OP_REFUSAL } from "../shared/node-seat.js";
 import { principalOf } from "../shared/principal.js";
 import { ownerView } from "./owners.js";
 import { parseMeCommand, USER_NAME_MAX } from "../shared/user-names.js";
@@ -31,6 +32,7 @@ import { syncProjectConfig, renderSyncReport } from "./cfg-sync.js";
 import { captureQuota, renderQuotaReport } from "./quota.js";
 import { tagOfKey, baseOfKey, keyOf, withTagHeader, parseTagHeader, nameTokenRe, unlinkTags, uniqueTag, displayName, tagLink, stripSigil } from "../shared/session-label.js";
 import { chatNameOf, type CharterGuard } from "./chat-name.js";
+import { attachIssueRefusal, parseAttachCommand } from "../shared/node-attach.js";
 import { anchorOf, identityFieldsOf, identityOf, identityWorkspaceOf, manifestationOf, openInstance, settleName, wizardStore } from "./wizard.js";
 import { stewardIdentityOf, stewardRoute as resolveSteward, type StewardRoute } from "./steward.js";
 import { parseInstanceName } from "./classes.js";
@@ -295,6 +297,7 @@ export const renderHelp = (): string =>
     "`/use cli` 审批交给你本地 CLI 的权限框 (企微卡停用) · `/use wecom` 交回企微 · `/use` 看当前",
     "",
     "▎称呼",
+    "`/attach` 在**单聊**里取节点入网码 (5 分钟、一次性), 在另一台机器上 `corps attach` 接入成为你名下的节点",
     "`/chat` 在**单聊**里取 web 登录码 (5 分钟内有效、一次性), 到 chat 页面输入后以你自己的身份在 room 里说话 · `/chat logout` 作废你所有网页登录",
     "`/me <名字>` 设你自己的名字 (房账本 / rolepage 里显示它, 而不是一长串 id) · `/me` 看 · `/me clear` 清",
     "",
@@ -683,6 +686,11 @@ export interface InboundOpts {
     code: (issuer: { human: string; transport: string; account?: string }) => { ok: true; text: string } | { ok: false; reason: string };
     logout: (issuer: { human: string; transport: string; account?: string }) => number;
   };
+  /** 节点入网码 (`/attach`, daemon/node-attach.ts): 发码人是否在 allowFrom / 签发并给出单聊回执。缺省 = 没有这个功能。 */
+  nodeAttach?: {
+    allowed: (issuer: { human: string; transport: string; account?: string }) => boolean;
+    code: (issuer: { human: string; transport: string; account?: string }) => { ok: true; text: string } | { ok: false; reason: string };
+  };
   /** 授权通过的一句人话来了: 他还没昵称又没被问过就往他的**私聊**发一句一次性提示 (daemon/user-name-ask.ts; 异步、不等、不唤醒成员)。缺省 = 不问。 */
   askUserName?: (a: { id: string; transport?: string }) => void;
   /** `/new` 换会话成功之后 (学徒的 /new 被拦、spawn 失败都不触发): 给新会话挂一次性的「你换过会话」提示
@@ -1006,7 +1014,9 @@ export const installInboundRouter = (
       return { stop: true };
     }
     /** 目标成员有主且发话人既非主人也非运营者 → 拒 (/new .x /stop .x /kill); 未生效 = 放行。 */
-    const touchRefusal = (): string => imTouchRefusal({ enforced, owner: ov?.ownerOf(who), speaker, operators, targetName: ov?.nameOf(who) ?? displayName(who) });
+    // 远端成员 (`node:…`) 住在别的节点: 中枢没有它的 pane, /new /stop /kill 一律说清楚, 不落到「没有绑定 / 起不来」的含糊报错。
+    const touchRefusal = (): string => isNodeTarget(who) ? REMOTE_OP_REFUSAL(wizardStore()?.get(who)?.name ?? displayName(who))
+      : imTouchRefusal({ enforced, owner: ov?.ownerOf(who), speaker, operators, targetName: ov?.nameOf(who) ?? displayName(who) });
     // Authorized `/notice [clear|<文字>]` — 本群 room 的公告; 人在绑定 room 里改的就是这个 room 的。
     const notice = parseNoticeCommand(text);
     if (notice) {
@@ -1052,6 +1062,19 @@ export const installInboundRouter = (
         : chat === "logout" ? `已作废你的 ${wc.logout(issuer)} 个网页登录`
         : (() => { const r = wc.code(issuer); return r.ok ? r.text : `[corps] 没能签发登录码: ${r.reason}`; })();
       log.info({ who, op: chat, dm: isDm }, "/chat");
+      await replyText(frame, msg, who, body);
+      return { stop: true };
+    }
+    // `/attach` — 节点入网码 (阶段 2 远端入座): 只在单聊; 发码人须在 allowFrom, 他就是节点的主人。判定在 shared/node-attach.ts。
+    const attach = parseAttachCommand(text);
+    if (attach) {
+      const na = opts.nodeAttach;
+      const issuer = { human: String(msg.from.userid), transport: line?.transport ?? "wecom", ...(line?.account ? { account: line.account } : {}) };
+      const refusal = !na ? "[corps] /attach 暂不可用"
+        : attach === "invalid" ? "用法: 在单聊里发 `/attach` 取入网码 (不带参数)"
+        : attachIssueRefusal({ dm: isDm, allowed: na.allowed(issuer) });
+      const body = refusal ?? (() => { const r = na!.code(issuer); return r.ok ? r.text : `[corps] 没能签发入网码: ${r.reason}`; })();
+      log.info({ who, op: attach, dm: isDm, issued: !refusal }, "/attach");
       await replyText(frame, msg, who, body);
       return { stop: true };
     }

@@ -74,10 +74,10 @@ const OLD = ["wezard"] as const;
   // 新 pane 的 --mcp-config 注册的是现行名
   const dir = mkdtempSync(join(tmpdir(), "brand-ids-"));
   try {
-    const { file } = prepareSessionMcp(dir, { socketPath: join(dir, "d.sock"), transport: "relay" });
+    const { file } = prepareSessionMcp(dir, { socketPath: join(dir, "d.sock"), transport: "relay", home: dir });
     const cfg = JSON.parse(readFileSync(file, "utf8")).mcpServers;
     assert.deepEqual(Object.keys(cfg), ["corps"]);
-    assert.deepEqual(Object.keys(cfg.corps.env), ["CORPS_DAEMON_SOCK"], "env 只写现行前缀");
+    assert.deepEqual(Object.keys(cfg.corps.env), ["CORPS_DAEMON_SOCK", "CORPS_HOME"], "env 只写现行前缀");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 

@@ -3,6 +3,7 @@
 // 这里只做「给定状态 → 判定 / 新状态」。
 import { createHash } from "node:crypto";
 import { DEFAULT_ACCOUNT, parseNs } from "./account-ns.js";
+import { secureEqual } from "./secure-equal.js";
 import { WEB_CSRF_HEADER } from "./brand-ids.js";
 import { parseThreadRoomId, channelBaseOf } from "./topic-room.js";
 import { dmRoomOfUser, principalOfHuman } from "./user-id.js";
@@ -59,15 +60,22 @@ export const issuerKey = (i: Issuer): string => `${i.transport}|${i.account ?? "
 
 export const CODE_TTL_MS = 5 * 60_000;
 
-export interface CodeBatch { issuer: Issuer; short: string; long: string; issuedAt: number; expiresAt: number }
+/** 码的用途: `web` = 网页登录 (缺省, 老批不带这个字段), `attach` = 节点入网 (`/attach`, docs/design/multi-deploy-cochannel.md §8.4)。
+ *  两种码住在 daemon 的两张表里; 这里再按 purpose 过滤一次 —— 即使哪天两张表被误并, 网页码也兑不成入网, 入网码也登不了网页。 */
+export type CodePurpose = "web" | "attach";
+export interface CodeBatch { issuer: Issuer; short: string; long: string; issuedAt: number; expiresAt: number; purpose?: CodePurpose }
 export type CodeTable = readonly CodeBatch[];
 
 const live = (t: CodeTable, now: number): CodeTable => t.filter((b) => b.expiresAt > now);
 
-/** 签一批 (短码 + 长码互为一批): 该签发人的旧批作废, 过期的顺手清掉。 */
-export const issueBatch = (t: CodeTable, issuer: Issuer, codes: { short: string; long: string }, now: number, ttlMs = CODE_TTL_MS): CodeTable => [
-  ...live(t, now).filter((b) => issuerKey(b.issuer) !== issuerKey(issuer)),
-  { issuer, short: hashCode(codes.short), long: hashCode(codes.long), issuedAt: now, expiresAt: now + ttlMs },
+const purposeOf = (b: CodeBatch): CodePurpose => b.purpose ?? "web";
+/** 码 → 存表的 hash; 空串 = 这一批没有这种码 (存 "", 永远对不上: 任何能通过 normalizeCode 的输入 hash 都是 64 位 hex)。 */
+const hashOrNone = (code: string): string => (code ? hashCode(code) : "");
+
+/** 签一批 (短码 + 长码互为一批): 该签发人同用途的旧批作废, 过期的顺手清掉。入网码只发短码 (long 给 "")。 */
+export const issueBatch = (t: CodeTable, issuer: Issuer, codes: { short: string; long: string }, now: number, ttlMs = CODE_TTL_MS, purpose: CodePurpose = "web"): CodeTable => [
+  ...live(t, now).filter((b) => issuerKey(b.issuer) !== issuerKey(issuer) || purposeOf(b) !== purpose),
+  { issuer, short: hashOrNone(codes.short), long: hashOrNone(codes.long), issuedAt: now, expiresAt: now + ttlMs, ...(purpose !== "web" ? { purpose } : {}) },
 ];
 
 /** 链接登录码 (挂在发给本人单聊的 chatlink 上, `#l=<长码>`): 与 `/chat` 的批同表同兑换口 (redeemCode 认长码), 区别只有三点 ——
@@ -84,12 +92,17 @@ export const addLinkBatch = (t: CodeTable, issuer: Issuer, long: string, now: nu
 
 export type Redeem = { ok: true; issuer: Issuer; table: CodeTable } | { ok: false; table: CodeTable };
 
-/** 兑换: 命中任一张 → 整批作废 (一次性); 错码 / 过期 / 已用一律 ok:false (调用方不区分原因)。 */
-export const redeemCode = (t: CodeTable, raw: unknown, now: number): Redeem => {
+/** 兑换: 命中任一张 → 整批作废 (一次性); 错码 / 过期 / 已用 / 用途不对一律 ok:false (调用方不区分原因)。
+ *  hash 比较走常数时间 (secureEqual), 且逐张比完不提前返回 —— 不靠时间差泄露「前几位对了」或「命中的是第几张」。 */
+export const redeemCode = (t: CodeTable, raw: unknown, now: number, purpose: CodePurpose = "web"): Redeem => {
   const table = live(t, now);
   const n = normalizeCode(raw);
-  const h = n ? hashCode(n.code) : undefined;
-  const hit = h ? table.find((b) => (n!.kind === "short" ? b.short : b.long) === h) : undefined;
+  if (!n) return { ok: false, table };
+  const h = hashCode(n.code);
+  const hit = table.reduce<CodeBatch | undefined>((found, b) => {
+    const eq = secureEqual(n.kind === "short" ? b.short : b.long, h);
+    return !found && eq && purposeOf(b) === purpose ? b : found;
+  }, undefined);
   return hit ? { ok: true, issuer: hit.issuer, table: table.filter((b) => b !== hit) } : { ok: false, table };
 };
 

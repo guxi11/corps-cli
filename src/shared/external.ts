@@ -5,7 +5,7 @@
 // 模型尽量复用 room 语义: 调用方身份就是一个 daemon 作者 + "ext:" + 名字 (与定时任务的
 // "task:<id>" 同构), 不新增作者类型与 room 种类; 请求 = 一间 adhoc room 里的一条 ask 行,
 // 请求 id = 那条行的消息 id; 状态从房间账本 fold 现算, 索引只记「谁发的 / 哪间房 / 撤过 / 送达过」。
-import { timingSafeEqual } from "node:crypto";
+import { secureEqual } from "./secure-equal.js";
 import { dirname, join } from "node:path";
 import { expandHome } from "./paths.js";
 import { dutyKey, whoKey, type RoomState, type Who } from "./room.js";
@@ -328,13 +328,7 @@ export const checkQuota = (
 
 // ── 鉴权 ────────────────────────────────────────────────────────────────
 
-/** 常数时间比较 (长度不同也走一次 timingSafeEqual, 不靠提前返回泄露长度)。 */
-export const secureEqual = (a: string, b: string): boolean => {
-  const ba = Buffer.from(a, "utf8");
-  const bb = Buffer.from(b, "utf8");
-  if (ba.length !== bb.length) { timingSafeEqual(ba, ba); return false; }
-  return timingSafeEqual(ba, bb);
-};
+export { secureEqual };
 
 export type ExtAuthVerdict = { ok: true; principal: ExtPrincipal } | { ok: false; reason: string };
 

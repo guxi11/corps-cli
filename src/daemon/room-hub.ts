@@ -49,7 +49,8 @@ export interface HubPorts {
   log?: Logger;
   now?: () => number;
   /** uid → 现在的 target 与名字 (投递 / 渲染那一刻现查)。 */
-  wizardOf: (uid: string) => { target: string; name: string; parentUid?: string } | undefined;
+  /** remote = 远端成员 (住在别的节点, 中枢没有它的 pane): 泵不贴、不写 seen、不冷启动 (经链路转发是步骤 4)。 */
+  wizardOf: (uid: string) => { target: string; name: string; parentUid?: string; remote?: { node: string; linkUp: boolean } } | undefined;
   /** 名字渲染: wizard → .名字, 人 → userid (或人名), daemon → corps。 */
   nameOf: (w: Who) => string;
   roomLabel: (room: string) => string;
@@ -483,6 +484,8 @@ export const createRoomHub = (p: HubPorts) => {
   const deliver = async (uid: string, rooms: Map<string, MsgRow[]>): Promise<void> => {
     const w = p.wizardOf(uid);
     if (!w) return;
+    // 远端成员: 中枢没有它的 pane —— 不探 pane、不贴、不推 seen 游标 (行留着等步骤 4 经链路转给节点), 也不进失败退避 / undelivered。
+    if (w.remote) return;
     // 失败退避 / 上限: 这一批里没有任何一行可再试 (全在退避窗口内 / 都已到上限) 就直接返回,
     // 不探 pane、不重复投递、不刷 warn / delivery.jsonl。新行到来是新的 key (attempts=0) → 立刻可试。
     const entries = [...rooms].flatMap(([room, rows]) => rows.map((row) => ({ room, row, key: failKey(uid, room, row.id) })));

@@ -1,6 +1,6 @@
 // 注入: tmux 贴入 / spawn --resume / 分发 + 每会话串行队列。mirror-bridge.ts 迁出的模块级代码, 逐字搬家 (docs/design/architecture-target.md §4 步 1)。
 import { agentCli } from "./cli/index.js";
-import { envFor, envOf } from "../../shared/home.js";
+import { envFor, envOf, homeDir } from "../../shared/home.js";
 import { spawn } from "node:child_process";
 import { pasteTmuxBuffer } from "../tmux-buffer.js";
 import { basename, join, dirname } from "node:path";
@@ -558,6 +558,7 @@ const injectViaSpawn = async (args: InjectArgs): Promise<InjectResult> => {
         ...envFor("CORPS_MANAGED", "1"),
         ...envFor("CORPS_DAEMON_SOCK", daemonSocketPath(cfg)),
         ...envFor("CORPS_STATE_DIR", expandHome(cfg.daemon.stateDir)),
+        ...envFor("CORPS_HOME", homeDir()),
         ...envFor("CORPS_HOOK_TIMEOUT", String(cfg.approval.hookTimeoutSec)),
         ...plan.env,
       },

@@ -1,0 +1,135 @@
+// 远端入座 (阶段 2 步骤 3, docs/design/multi-deploy-cochannel.md 附录 A.2 `seat.req` / `seat.res`) 的纯规则:
+// 远端成员的合成 target、seat.req 的形状校验、中枢的准入与判定、节点本地「已入座」表。IO 在 daemon/node-attach.ts (中枢) 与
+// daemon/node-seat.ts (节点) 两边。
+//
+// 远端成员在中枢只是一条名册记录 (target = `node:<nodeId>/<uid>`, 带 node / owner), **中枢没有它的 pane、绑定、transcript**:
+// 凡是会拿 target 去碰 tmux / 绑定的入口都必须先问 isNodeTarget 并拒 (REMOTE_OP_REFUSAL)。
+import { isUid } from "./room.js";
+import { isBoundId, kindOfId } from "./room-kind.js";
+import { principalOf } from "./principal.js";
+import { normalizeTag } from "./session-label.js";
+
+export const NODE_TARGET_PREFIX = "node:";
+export const nodeTargetOf = (nodeId: string, uid: string): string => `${NODE_TARGET_PREFIX}${nodeId}/${uid}`;
+export const isNodeTarget = (t: string | undefined): boolean => !!t && t.startsWith(NODE_TARGET_PREFIX);
+export const parseNodeTarget = (t: string): { nodeId: string; uid: string } | undefined => {
+  const m = /^node:([^/]+)\/(.+)$/.exec(t);
+  return m ? { nodeId: m[1]!, uid: m[2]! } : undefined;
+};
+
+/** 中枢对远端成员做本机操作 (起 pane / 贴字 / 打断 / 换模型 / 交接 / 看 pane / fork) 时的统一拒绝原话。 */
+export const REMOTE_OP_REFUSAL = (name: string): string =>
+  `.${name || "?"} 是远端成员 (住在别的节点上), 链路上没有此操作 —— 只能在 room 里跟它说话`;
+
+/** 人在群里点名远端成员时落的系统行: 这次点名不算数 (MVP 不从群里拉远端成员, 入座只走节点侧 corps seat)。 */
+export const REMOTE_MENTION_NOTE = (name: string): string =>
+  `.${name || "?"} 是远端成员 (住在别的节点上), 还不能在群里点名叫它 —— 这句已按没点名交给本群; 要请它进本群, 由它的节点主人在节点上 corps seat`;
+
+/** 想把远端成员拉进 room (room({with}) / 邀请 / chat_ask 自动落 dm·adhoc) 时的拒绝原话: 入座只走节点侧 corps seat (过准入)。 */
+export const REMOTE_INVITE_REFUSAL = (name: string): string =>
+  `.${name || "?"} 是远端成员 (住在别的节点上): 只能由它的节点主人在节点上 corps seat 请进 room (要过入座准入), 不能被拉进来 —— 在它已入座的 room 里找它`;
+
+/** 人话点名的落点 (中枢 inbound humanLine 用): 点到远端成员 = 点名不算数, 落点退回这个聊天 (base) 自己 ——
+ *  不拉它进 room、不给它开账、不让它当新 room 的 founder / 卡头 / 冷启动对象。remote = 被点到的远端成员 (要落一行提示)。 */
+export const mentionRoute = <R extends { node?: string }>(named: R | undefined, principal: string, base: string): { principal: string; routed: R | undefined; remote: R | undefined } =>
+  named?.node ? { principal: base, routed: undefined, remote: named } : { principal, routed: named, remote: undefined };
+
+/** 落盘前的兜底闸: 远端成员的 join 只认入座写的那种 (role remote); 别的入口漏网拉它进来的行丢掉。 */
+export const dropUnseatedRemoteJoins = <O extends { op: string; who?: { kind: string; id: string }; role?: string }>(ops: readonly O[], isRemote: (uid: string) => boolean): O[] =>
+  ops.filter((o) => !(o.op === "join" && o.who?.kind === "wizard" && o.role !== "remote" && isRemote(o.who.id)));
+
+export const SEAT_DESC_MAX = 300;
+export const SEAT_AVOID_MAX = 2000;
+
+export type SeatFailCode = "uid-taken" | "room-unknown" | "room-refused" | "name-invalid" | "not-seatable" | "bad-request";
+export interface SeatReq { idem?: string; uid: string; name: string; room: string; description: string; tier?: string; avoid: string[] }
+export type SeatFail = { ok: false; code: SeatFailCode; reason: string };
+
+/** seat.req 帧 → 规整后的请求; 形状不对 = bad-request / name-invalid。 */
+export const parseSeatReq = (f: Record<string, unknown>): { ok: true; req: SeatReq } | SeatFail => {
+  const str = (k: string): string => (typeof f[k] === "string" ? (f[k] as string).trim() : "");
+  const uid = str("uid"), room = str("room"), name = str("name");
+  if (!isUid(uid)) return { ok: false, code: "bad-request", reason: `uid 要 w + 12 位 hex, 收到 ${uid || "(空)"}` };
+  if (!room) return { ok: false, code: "bad-request", reason: "room 必填 (中枢 room id)" };
+  if (!normalizeTag(name)) return { ok: false, code: "name-invalid", reason: `名字规整后为空: ${name || "(空)"}` };
+  const avoid = Array.isArray(f.avoid) ? (f.avoid as unknown[]).filter((x): x is string => typeof x === "string" && !!x).slice(0, SEAT_AVOID_MAX) : [];
+  const idem = str("idem");
+  const tier = str("tier");
+  return { ok: true, req: { ...(idem ? { idem } : {}), uid, name, room, description: str("description").slice(0, SEAT_DESC_MAX), ...(tier ? { tier } : {}), avoid } };
+};
+
+/** 这个 room 的人类成员 (人类成员表 ∪ 账本里人写的行的作者, 与 rolepage 参与者同口径): 人的 id 原样 (企微裸 userid / `feishu:ou_…`)。 */
+export const humansOfRoom = (s: { members: ReadonlyMap<string, { who: { kind: string; id: string } }>; msgs: readonly { author: { kind: string; id: string } }[] }): string[] =>
+  [...new Set([...[...s.members.values()].map((m) => m.who), ...s.msgs.map((r) => r.author)].filter((w) => w.kind === "human").map((w) => w.id))];
+
+/** 节点主人能不能把成员请进这个 room (MVP): 只认绑定 room —— dm / adhoc / `.me` 拒。
+ *  单聊 room 只能是主人自己的单聊; 群 / 话题 = 主人是该 room 的人类成员 (在里面说过话 / 在人类成员表里), 或主人是中枢运营者。
+ *  刻意**不**认「主人 / 群在 allowFrom」: 兑换入网码时主人本来就在 allowFrom, 那条兜底等于放行任何群 —— 多人部署里 A 的节点
+ *  能把成员塞进 A 从没进过的 B 群 (步骤 4 之后 B 群账本就流到 A 的节点上)。单主人部署不受影响 (主人本来就在自己的群里说过话)。 */
+export const seatAdmission = (a: { room: string; owner: string; humans: readonly string[]; operators: readonly string[] }): { ok: true } | SeatFail => {
+  const refused = (reason: string): SeatFail => ({ ok: false, code: "room-refused", reason });
+  if (!isBoundId(a.room)) return refused("MVP 只能入座绑定了传输的 room (群 / 单聊 / 话题), dm / adhoc 不行");
+  const kind = kindOfId(a.room);
+  const owner = principalOf(a.owner);
+  if (!owner) return refused(`节点主人认不出是谁: ${a.owner || "(空)"}`);
+  if (kind === "me") return refused("`.me` 的 room 不收远端成员");
+  if (kind === "direct") return principalOf(a.room) === owner ? { ok: true } : refused("单聊 room 只能是节点主人自己的单聊");
+  if (a.operators.some((o) => principalOf(o) === owner)) return { ok: true };
+  if (a.humans.some((h) => principalOf(h) === owner)) return { ok: true };
+  return refused(`节点主人 ${owner} 不在该 room (没在里面说过话, 也不是中枢运营者) —— 主人先在这个群里说一句, 再 corps seat`);
+};
+
+/** 中枢名册里这个 uid 现有的记录 (只看判定要的几个字段)。 */
+export interface SeatExisting { node?: string; name: string }
+export type SeatVerdict =
+  | { ok: true; fresh: boolean; name: string; renamed: boolean; join: boolean }
+  | SeatFail;
+
+/** 中枢判一次入座: uid 归属 → room 存在 → 准入 → 名字。
+ *  - uid 已在中枢且属于别的节点 / 是本地成员 = uid-taken;
+ *  - 已属本节点 = 幂等: 名字沿用中枢已定的那个, 已是该 room 成员就不再写 join;
+ *  - 新的: `pick(want, taken)` (中枢的 pickName, 注入) 在「中枢现有名 ∪ 节点本地已有名 (avoid)」之外取名, 撞了退 -N。 */
+export const judgeSeat = (a: {
+  req: SeatReq; nodeId: string; existing: SeatExisting | undefined; roomExists: boolean; isMember: boolean;
+  admission: { ok: true } | SeatFail; hubNames: readonly string[]; pick: (want: string, taken: readonly string[]) => string;
+}): SeatVerdict => {
+  if (a.existing && a.existing.node !== a.nodeId) {
+    return { ok: false, code: "uid-taken", reason: a.existing.node ? "这个 uid 在中枢已属另一个节点" : "这个 uid 在中枢是本地成员" };
+  }
+  if (!a.roomExists) return { ok: false, code: "room-unknown", reason: `中枢没有 room ${a.req.room}` };
+  if (!a.admission.ok) return a.admission;
+  if (a.existing) return { ok: true, fresh: false, name: a.existing.name, renamed: a.existing.name !== a.req.name, join: !a.isMember };
+  const name = a.pick(a.req.name, [...a.hubNames, ...a.req.avoid]);
+  return { ok: true, fresh: true, name, renamed: name !== a.req.name, join: true };
+};
+
+/** 节点侧: 这个本地成员能不能入座。分身 (有 ordinal) 改名会改到领主名上, `.me` / perceptron 不是能被请进别处的成员。 */
+export const localSeatRefusal = (rec: { ordinal?: number; kind?: string; uid?: string; name: string } | undefined, ask: string): string | undefined =>
+  !rec ? `本机没有叫 .${ask} 的成员`
+  : rec.ordinal !== undefined ? `.${rec.name} 是分身 (有序号), 不能入座 —— 只有自由成员可以 (分身改名会改到领主名上)`
+  : rec.kind === "me" || rec.kind === "monitor" ? `.${rec.name} 是 ${rec.kind === "me" ? "用户分身 (.me)" : "perceptron"}, 不能入座`
+  : !isUid(rec.uid) ? `.${rec.name} 没有 uid (记录还没落盘?)`
+  : undefined;
+
+// ── 节点本地「已入座」表 (`<stateDir>/node-seats.json`, 给步骤 4 用) ───────────
+
+export interface NodeSeat { hubId: string; name: string; rooms: string[]; at: number }
+export type NodeSeats = Readonly<Record<string, NodeSeat>>;
+
+export const parseNodeSeats = (v: unknown): NodeSeats => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const seats = (v as { seats?: unknown }).seats;
+  if (!seats || typeof seats !== "object") return {};
+  return Object.fromEntries(Object.entries(seats as Record<string, unknown>).flatMap(([uid, s]) => {
+    const r = s as Record<string, unknown> | null;
+    if (!isUid(uid) || !r || typeof r.hubId !== "string") return [];
+    const rooms = Array.isArray(r.rooms) ? r.rooms.filter((x): x is string => typeof x === "string") : [];
+    return [[uid, { hubId: r.hubId, name: typeof r.name === "string" ? r.name : "", rooms, at: Number(r.at) || 0 }]];
+  }));
+};
+
+/** 记一次成功入座: 同一中枢下 room 并集; 换了中枢 = 旧中枢的座位作废, 只留这一个。 */
+export const recordSeat = (t: NodeSeats, s: { uid: string; hubId: string; name: string; room: string; at: number }): NodeSeats => {
+  const prev = t[s.uid]?.hubId === s.hubId ? t[s.uid]!.rooms : [];
+  return { ...t, [s.uid]: { hubId: s.hubId, name: s.name, rooms: [...new Set([...prev, s.room])], at: s.at } };
+};

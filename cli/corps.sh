@@ -95,6 +95,11 @@ corps <subcommand>
                        stale-duty 批量收账: 缺省 dry-run 只列候选; --run 才经 daemon 的写入口落 canceled
                        (silent, 不唤醒处理人)。判据见 shared/room-stale.ts: 空闲 ≥ 阈值、血缘无未关子件、
                        不属于活跃 plan、球不在人手里; 默认跳过正忙 (含停审批卡) 的 holder
+  node ls              (中枢) 已登记的节点: nodeId / label / 主人 / 接入时间 / 是否撤销 (<stateDir>/nodes.json)
+  node revoke <nodeId|label>   (中枢) 撤销一个节点: 之后它的握手一律被拒 (同一把钥匙不能再接入)
+  attach <中枢 URL> <码> [--label x]   (节点) 用中枢 /attach 给的码接入: 钥匙 <stateDir>/node-key, 链接 node-link.json
+  detach               (节点) 撤本地链接与钥匙, 链路通着时先通知中枢撤销本节点 (明文 v1, 跨机前要 TLS)
+  seat <成员> <room>    (节点) 把本机自由成员请进中枢的 room (中枢撞名退 -N, 本地照改; 远端成员暂不能收发消息)
   svr [args...]        run standalone detail relay (deploy on a host chat + cli both reach)
   logs [-f]            tail daemon log
   config-path            show resolved config path
@@ -395,6 +400,33 @@ case "$cmd" in
         rooms_req -X POST -d "$body" "http://corps/rooms/stale-gc" | (jq . 2>/dev/null || cat) ;;
       *) echo "usage: corps rooms list | archive [--run] [--limit N] [--idle-days D] [id…] | restore <id…> | gc [--run] [--min-idle-min N] [--human-wait-min N] [--max N] [--include-busy] [--room id…]"; exit 1 ;;
     esac
+    ;;
+  node)
+    # 中枢侧节点登记 (阶段 2 远端入座): 控制 socket 的口令路由 /node/*, 口令现读 <home>/daemon-token。
+    tok="$(cat "$CORPS_DIR/daemon-token" 2>/dev/null || true)"
+    node_req() { curl -sS --noproxy '*' --unix-socket "$SOCK" --max-time 10 -H "x-corps-token: $tok" -H 'content-type: application/json' "$@"; }
+    sub="${1:-ls}"; shift || true
+    case "$sub" in
+      ls|list)
+        out="$(node_req "http://corps/node/list")" || { echo "daemon: down (socket $SOCK)" >&2; exit 1; }
+        if [[ "${1:-}" == "--json" ]] || ! jq -e '.ok' >/dev/null 2>&1 <<<"$out"; then echo "$out" | (jq . 2>/dev/null || cat); exit 0; fi
+        jq -r '"hub \(.hubId)  (\(.nodes | length) 个节点, \(.file))",
+          (.nodes[] | [.nodeId, .label, .owner, (.attachedAt / 1000 | strflocaltime("%Y-%m-%d %H:%M")), (if .revokedAt then "已撤销 " + (.revokedAt / 1000 | strflocaltime("%Y-%m-%d %H:%M")) else "有效" end)] | @tsv)' <<<"$out" ;;
+      revoke)
+        [[ $# -eq 1 ]] || { echo "usage: corps node revoke <nodeId|label>"; exit 1; }
+        body=$(jq -nc --arg n "$1" '{node: $n}')
+        out="$(node_req -X POST -d "$body" "http://corps/node/revoke")" || { echo "daemon: down (socket $SOCK)" >&2; exit 1; }
+        echo "$out" | (jq . 2>/dev/null || cat)
+        jq -e '.ok' >/dev/null 2>&1 <<<"$out" || exit 1 ;;
+      *) echo "usage: corps node ls [--json] | revoke <nodeId|label>"; exit 1 ;;
+    esac
+    ;;
+  attach|detach|seat)
+    # 节点侧接入 (阶段 2): attach = 钥匙 + 中枢 redeem + node-link.json; detach = 经本机 daemon 通知中枢后删本地。明文 v1, 跨机前要 TLS。
+    NODE_BIN="$(command -v node)"
+    SCRIPT="$REPO_ROOT/dist/cli/node-link.js"
+    [[ -f "$SCRIPT" ]] || { echo "build first: npm run build"; exit 1; }
+    exec "$NODE_BIN" "$SCRIPT" "$cmd" "$@"
     ;;
   svr)
     NODE_BIN="$(command -v node)"

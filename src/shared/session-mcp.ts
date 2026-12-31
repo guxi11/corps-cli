@@ -42,18 +42,20 @@ const mcpScript = (name: string): string => {
 /** 按传输选入口: relay.js (默认) 或全量 server.js —— 两个 dist 路径都是 load-bearing。 */
 export const mcpEntry = (transport: McpTransport): string => mcpScript(transport === "stdio" ? "server.js" : "relay.js");
 
-const configOf = (transport: McpTransport, socketPath: string): string => `${JSON.stringify({
-  mcpServers: { [MCP_SERVER]: { command: "node", args: [mcpEntry(transport)], env: envFor("CORPS_DAEMON_SOCK", socketPath) } },
+// `CORPS_HOME` 与 socket 一起带上: relay 的口令文件按 home 解析 (`<home>/daemon-token`), 而 MCP 子进程未必继承
+// pane 的 env —— daemon 跑在非缺省 home (同机第二个部署) 时, 缺了它 relay 会读缺省 home 里别的 daemon 的口令, 拿 403。
+const configOf = (transport: McpTransport, socketPath: string, home: string): string => `${JSON.stringify({
+  mcpServers: { [MCP_SERVER]: { command: "node", args: [mcpEntry(transport)], env: { ...envFor("CORPS_DAEMON_SOCK", socketPath), ...envFor("CORPS_HOME", home) } } },
 }, null, 2)}\n`;
 
 /** 写产物并返回路径。写不出来直接抛: 没有 MCP 的 pane 会静默少掉整套协作工具,
  *  比 spawn 失败更难查。里面没有口令 (relay 每次现读口令文件), 不必收紧权限。 */
 export const prepareSessionMcp = (
   stateDir: string,
-  opts: { socketPath: string; transport: McpTransport },
+  opts: { socketPath: string; transport: McpTransport; home: string },
 ): SessionMcpSpec => {
   const file = join(stateDir, SESSION_MCP_FILE);
-  writeIfChanged(file, configOf(opts.transport, opts.socketPath));
+  writeIfChanged(file, configOf(opts.transport, opts.socketPath, opts.home));
   return { file };
 };
 

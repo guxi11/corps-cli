@@ -70,6 +70,8 @@ export interface WorldFactWizard {
   lastActivity: number;
   /** 最近在聊什么的一行。 */
   summary: string;
+  /** 远端成员 (住在别的节点; 中枢没有它的 pane / turn 记录, 过程盒为空是预期): 节点 label · 主人 · 链路通不通。老 daemon 快照没有。 */
+  remote?: { node: string; label: string; owner: string; linkUp: boolean };
 }
 
 /** 领主表 (daemon/classes.ts) 的一行: <role, workspace> 唯一的人物设定。

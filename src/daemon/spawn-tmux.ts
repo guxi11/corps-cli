@@ -1,6 +1,6 @@
 import { recordCodexPaneSession } from "../shared/codex.js";
 import { codexHookLaunchArgs, codexHookCommand, prepareCodexSession, codexSandboxLaunchArgs, codexSandboxMode, codexSandboxArgConflict } from "../shared/codex-hooks.js";
-import { envFor, envOf, envPair, newEnvName } from "../shared/home.js";
+import { envFor, envOf, envPair, homeDir, newEnvName } from "../shared/home.js";
 // Auto-spawn helper for mirror mode.
 //
 // Goal: from a WeCom inbound, materialize a fresh `claude` process inside a
@@ -51,6 +51,7 @@ import { prepareSessionHooks, sessionHookArgs, type SessionHookSpec } from "../s
 import { daemonSocketPath } from "../shared/daemon-addr.js";
 import { MCP_SERVER, PANE_MARK } from "../shared/brand-ids.js";
 import { isHeadlessPane } from "../shared/headless.js";
+import { isNodeTarget } from "../shared/node-seat.js";
 import { mcpEntry, prepareSessionMcp, sessionMcpArgs, type SessionMcpSpec } from "../shared/session-mcp.js";
 import { prepareSessionSkills, readSkillManifest, sessionSkillArgs, skillScopeKey, skillTransportOf, type SessionSkillSpec } from "../shared/session-skills.js";
 
@@ -241,6 +242,9 @@ const launchEnv = (cfg: Config, backendName?: string): string[] => {
     // CORPS_DAEMON_BASE / CORPS_DAEMON_URL (TCP 地址)。
     envPair("CORPS_DAEMON_SOCK", shQuote(daemonSocketPath(cfg))),
     envPair("CORPS_STATE_DIR", shQuote(stateDir)),
+    // 子进程 (relay / hook / codex-hook / 模型跑的 corps 命令) 按 home 找口令与配置: 跟 daemon 自己用同一个,
+    // 否则非缺省 home 的 daemon (同机第二个部署) 起的 pane 会落回 ~/.corps, 读到别的 daemon 的东西。
+    envPair("CORPS_HOME", shQuote(homeDir())),
     envPair("CORPS_HOOK_TIMEOUT", String(cfg.approval.hookTimeoutSec)),
   ];
   // tclaude 启动时会拉更新清单, 发现新版本就在 TTY 上问 "Update tclaude to x? [Y/n]",
@@ -278,7 +282,7 @@ const sessionHooksFor = (cfg: Config, log: Logger): SessionHookSpec | undefined 
 const sessionMcpFor = (cfg: Config, log: Logger): SessionMcpSpec | undefined => {
   try {
     return prepareSessionMcp(expandHome(cfg.daemon.stateDir), {
-      socketPath: daemonSocketPath(cfg), transport: cfg.daemon.mcpTransport,
+      socketPath: daemonSocketPath(cfg), transport: cfg.daemon.mcpTransport, home: homeDir(),
     });
   } catch (e) {
     log.warn({ err: (e as Error).message }, "spawn-tmux: session MCP injection failed — pane starts without corps tools");
@@ -1362,6 +1366,7 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
         "-c", `mcp_servers.${MCP_SERVER}.command=${JSON.stringify(process.execPath)}`,
         "-c", `mcp_servers.${MCP_SERVER}.args=${JSON.stringify([mcpEntry(cfg.daemon.mcpTransport)])}`,
         "-c", `mcp_servers.${MCP_SERVER}.env.${newEnvName("CORPS_DAEMON_SOCK")}=${JSON.stringify(daemonSocketPath(cfg))}`,
+        "-c", `mcp_servers.${MCP_SERVER}.env.${newEnvName("CORPS_HOME")}=${JSON.stringify(homeDir())}`,
         "-c", `mcp_servers.${MCP_SERVER}.env.TMUX_PANE=${JSON.stringify(pane)}`,
         "-c", `mcp_servers.${MCP_SERVER}.env.CODEX_THREAD_ID=${JSON.stringify(sessionId)}`,
       ] : []),
@@ -1530,6 +1535,8 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
  *  —— 里面十几处提前 return, 挂进任何一处都得漏; 而无论成败, 该 cwd 的暖 pane 都已经被
  *  领走或根本没建, 补一条下次才省得下来。补位是 fire-and-forget, 绝不影响这次的结果。 */
 export const spawnTmuxClaude = async (args: SpawnArgs): Promise<SpawnResult> => {
+  // 远端成员 (`node:<nodeId>/<uid>`) 的会话在别的节点上: 任何路径都不许在中枢替它起 pane (最后一道闸)。
+  if (isNodeTarget(args.target)) return { ok: false, retryable: false, reason: "远端成员的会话在它的节点上, 中枢不替它起 pane" };
   const result = await spawnTmuxInner(args);
   const cwd = expandHome((args.cwdOverride ?? "").trim() || args.cfg.wrc.cwd);
   // 失败不补暖 shell: 起不来的循环里每轮补一条, 等于每轮多占一个 pty。
@@ -1569,6 +1576,7 @@ export interface HeadlessLaunch {
  *  claude 2.1.347 支持) —— 不必像 tmux 那样先说一句话再去目录里等分叉文件。 */
 export const headlessLaunchPlan = (args: SpawnArgs): { ok: true; plan: HeadlessLaunch } | { ok: false; reason: string } => {
   const { cfg, log, resumeSessionId, sessionId: freshSessionId, cwdOverride, cli, model, effort, systemPrompt, forkSession, target } = args;
+  if (isNodeTarget(target)) return { ok: false, reason: "远端成员的会话在它的节点上, 中枢不替它起无头进程" };
   const backend = cli ? resolveCliBackend({ ...cfg.wrc, defaultCli: cli }) : backendFor(cfg);
   if (!isClaudeFamily(backend.name)) return { ok: false, reason: `无头驱动不支持后端 ${backend.name}` };
   activateBackend(backend);
@@ -1610,6 +1618,7 @@ export const headlessLaunchPlan = (args: SpawnArgs): { ok: true; plan: HeadlessL
     ENABLE_CLAUDEAI_MCP_SERVERS: "false",
     ...envFor("CORPS_DAEMON_SOCK", daemonSocketPath(cfg)),
     ...envFor("CORPS_STATE_DIR", stateDir),
+    ...envFor("CORPS_HOME", homeDir()),
     ...envFor("CORPS_HOOK_TIMEOUT", String(cfg.approval.hookTimeoutSec)),
     DISABLE_AUTOUPDATER: "1",
     ...(backend.name === "tclaude" ? { TCLAUDE_SKIP_UPDATE: "1" } : {}),
