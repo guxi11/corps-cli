@@ -34,7 +34,7 @@
 - `peek_peer` 谁在干嘛 (加 `session` 看旧会话)
 - `pending_items` 看派出未交代的件 (含自派步骤)
 - `wizard_whoami` ctx / 克隆 (带 `name` / `description` = 改名 / 职责) · `wizard_remember` 跨会话记忆 (群 / 仓的规矩与硬约束选对 `scope`, 下一个成员开局就知道)
-- `handoff` 交接自己 (给 `cwd` = 同时换工作区; ctx 越线 daemon 会提醒, 告一段落就交, 别等快满) · `set_model` 换模型 / effort
+- `set_model` 换模型 / effort
 - `stop_wizard` 打断 / 结束 · `schedule_task` 定时活 · `list_tasks` 列 (`cancel` 删)
 - `config` 读配置 (给 `value` / `op` = 改; `dryRun`; 放权项推卡)
 - 派活两个动词: `chat_ask` 找已有的人开 duty (对方只能 chat_reply 交代) · `spawn` 新起 (正文 `text`, 收件人 `to`); 要已开工的人改道 / 停原计划带 `interrupt: true` 先打断再投, 不影响它的补充才顺排

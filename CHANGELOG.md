@@ -20,6 +20,7 @@
 - **边界**: 挡的是走 IM 与 MCP 工具面的越权 (同群别的人、模型误操作); 同 uid 下有 shell 的成员 (能读 `daemon-token`、直接 curl 控制 socket 改头) 挡不住, 那要 OS 隔离。不在本期: `room_read` 读范围、`chat_say({file})` 路径白名单、`daemon-token` 进 danger 规则、rolepage 同群互看工具入参、名册 / rolepage 的主人标记。
 
 ### Changed
+- **「何时交接」从宪章移到 daemon reminder** (人 z 2b656679.22): 宪章删工具清单里的 `handoff` 行 (工具描述不变; 「自我管理」节已由 11ad8404 删除); 越过交接线 (`handoffAt`) 的**第一次**注入由 `daemon/handoff-nudge.ts` 带完整指引 (交接不是压缩 · 告一段落或后续不依赖前文就 `handoff({brief})` · 离不开就做完这段再交 · 缓存冷了整段重写), 之后沿用原节流 (每涨 50k 或 40 次注入) 只带短句。各角色宪章 −69 字符。
 - **停滞催办缺省 `rooms.overdue.remindMin` 60 → 30 分钟** — 判活口径早已是事件式 (处理人会话的 transcript 最新记录 / 在飞工具调用与账本行取最新, 忙着跑一轮的不催), 所以缩短只影响会话与账本都真静默的持有人, 在干活 / 在输出的不会被多催; `groupMin` / `zombieMin` / 人名下各项不变。`remindMin` 的配置说明与催办行文案 (「会话与账本都静默」) 写明这一口径; svr 对不带 `overdueMin` 的老快照仍按 60 兜底 (那只会来自缺省仍是 60 的老 daemon)。
 - **文档: 清掉把已删工具 `delegate` 当现行说法的描述** — `docs/guides/members.md` / `approval-config.md` / `usage.md` / `docs/design/architecture.md` 改为现行两个派活动词 (`chat_ask` 交给已有成员、`spawn` 新起, `from` = fork); 领主手闸 deny 原因照 `steward-guard.ts` 实际文案写 `spawn` / `chat_ask`; 自动选人 (候选表 / `decide`) 标注为不再从工具面可达的内部机制。历史设计稿 (`docs/design/room/*`、`external-gateway.md` 等) 与兼容别名的说明保留。
 - **宪章: 交代带证据, 验收核对证据** — 交付格式「答案写在 chat_reply 里」由「做成了什么 · commit · ARTIFACT」改为带 commit hash + 自验输出 (命令与结果关键行; 无可跑验收写「未自验」及原因), lead 的「对上」不再另抄一遍格式而指向它; 新增共享块 `verifyEvidence` (host 「交代回来」/ lead 编排): 验收核对 commit 是否存在、diff 是否对得上、自验输出是否覆盖验收标准, 必要时自己重跑 oracle, 不转述执行者叙述当结论; executor 章「做完先自验」的后半句同步改为「没有可跑的验收就写明未自验及原因」。

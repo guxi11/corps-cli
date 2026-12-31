@@ -30,8 +30,12 @@ for (const retired of ["tell_peer", "read_chat", "chat_members", "顶层模式",
   assert.ok(!charter.includes(retired), `charter must not mention retired routing: ${retired}`);
 }
 assert.match(host, /room\(\{with:\[…\], title\}\)/, "charter: 开 room 要给 title (写它在干什么)");
-for (const tool of ["wizard_roster", "chat_ask", "chat_reply", "chat_say", "`room`", "room_read", "handoff"]) {
+for (const tool of ["wizard_roster", "chat_ask", "chat_reply", "chat_say", "`room`", "room_read"]) {
   assert.ok(charter.includes(tool), `charter must advertise ${tool}`);
+}
+// 何时交接由 daemon 越线时随注入带 reminder (见 handoff-nudge.test.ts), 宪章不再讲
+for (const stale of ["handoffSuggested", "交接不是压缩", "200k"]) {
+  assert.ok(!charter.includes(stale), `charter must not carry handoff timing guidance: ${stale}`);
 }
 // 角色切片: 普通成员 (executor) 只拿执行章 + room 协议, 派活方规矩与派活工具不进它的宪章;
 // host / lead 各自带自己的章与工具面。
