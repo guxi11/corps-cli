@@ -223,6 +223,7 @@ const offspringShape = {
   room: z.string().optional().describe(ROOM_DOC + " 省略 = 自动落你和它的 dm (不拉进你所在的群)。给了就让它在那个 room 里入座 (via spawn, 免审) 并把这件活落在那儿 (你须是该 room 成员; 认不出 / 不是成员在生之前就拒, 派活失败回包 dispatched:false + dispatchError)。**默认不要给**: 只有确实需要人与执行者直接对话时才传人所在的 room; 要它看人的原话 / 图片就把原话、图片路径 (如 /Users/zyy/.corps/inbox/…) 写进 `text`, 另开跟进 room 则先 `room({with, title})` 再传那个 room。"),
 };
 
+const FORWARD_DOC = "引用转发: 子件 / 执行者回给你派的活的那条消息 id (可跨 room, 可多条)。账本只存引用; 进聊天时守护进程先把那条原样截取发出 (标明由你转发, 太长截断并指向全文; 已在同一个群里出过的改成引用块), 再发你的 `text` —— 所以 `text` 只写增量 (人还不知道的决定 / 取舍 / 下一步), 没有增量就不写。只能转成员对你派出去的活的回话, 不跨群 / 跨传输; 别把原文再抄一遍。";
 const CWD_DOC = "它的工作区绝对路径 (只对白板; 给了 `from` 就留在来源的工作区, 两者同给报错)。省略 = 跟你同一个目录。创建后仍归你管理。并行改同一仓库的执行者用它指向各自的 git worktree: 你先建 (`git worktree add .claude/worktrees/<slug> -b wt/<slug> <基线>`, 基线写明是 HEAD 还是 main), 再把这个绝对路径传来。约定: 执行者只在该目录与分支里改、提交, 不 push、不碰主工作区; **合并与清理归你** —— `node scripts/integrate.mjs wt/<a> wt/<b>…` 在临时 worktree 按序 `merge --no-ff` 并自动跑 typecheck + 受影响测试 (冲突即停、留现场; 看不懂语义就 chat_ask 回原执行者), 报告全绿再加 `--land` 落 main; 之后 `git worktree remove` + `git branch -d`, 并 stop_wizard 它。注意: ① worktree 是干净检出, 没有 node_modules / dist / .env —— 依赖不变时软链主仓的 node_modules, 改了依赖才在里面装; ② 工作区记忆 (读 / `wizard_remember scope=workspace`) 的 key 会把 worktree 折回主仓 (约定位置 `.claude/worktrees/<x>` 或任意 git linked worktree), 所以它读写的就是主仓那份, 正文里不用复述; ③ 本机仅 3.7GB 内存, 同时活着的 worktree 执行者别超过两个, 交差即收。";
 const LEAD_DOC = "true = 它负责统筹复杂任务；只创建当前阶段需要的成员，用 plan_create({steps}) 拆步。配 `tier:\"hard\"`。";
 const FROM_DOC = "fork 谁此刻的上下文 —— 成员的名字 ('fix' / '.fix'; 写你自己的名字 = fork 你自己)。它开局就拥有来源读过的一切, 来源毫发无损; 仍归你管 (占你的名额), 留在来源的工作区。来源必须已经有会话 (说过话), 否则 409; 来源正在干活时拿到的是它此刻为止的上下文。省略 = 白板, 不带任何人的上下文。";
@@ -346,9 +347,12 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         interrupt: z.boolean().optional().describe(INTERRUPT_DOC),
         file: z.string().optional().describe("要发的本机文件绝对路径 (`~` 可用)。"),
         re: z.string().optional().describe("仅配 `file`: 挂到哪条消息的线程上 (消息 id)。"),
+        forward: z.union([z.string(), z.array(z.string())]).optional().describe(FORWARD_DOC),
       }),
     },
-    async ({ room, text, to, interrupt, file, re }) => {
+    async ({ room, text, to, interrupt, file, re, forward }) => {
+      const fwd = listArg(forward);
+      if (fwd?.list.length && (file !== undefined || Array.isArray(room))) return fail("chat_say failed: `forward` 只对单个 room 的一句话, 不能配 `file` / 一组 room");
       if (file !== undefined) {
         if (Array.isArray(room) || to !== undefined || interrupt) return fail("chat_say failed: 发文件 (`file`) 只对单个 room, 不能带 `to` / `interrupt`");
         return unwrapVia("chat_say", "send_file", await daemonPost("/room/file", {
@@ -356,7 +360,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         }));
       }
       if (re !== undefined) return fail("chat_say failed: `re` 只配 `file` (把文件挂到线程上); 要回一条消息用 chat_reply");
-      if (!text?.trim()) return fail("chat_say failed: text required");
+      if (!text?.trim() && !fwd?.list.length) return fail("chat_say failed: text required");
       // 多个 room = 原 notify 的落点与权限 (/room/notify: 逐个 room 认、整条要么全落要么全拒)。
       if (Array.isArray(room)) {
         if (to !== undefined || interrupt) return fail("chat_say failed: room 给了一组时只是发给人看, 不能带 `to` / `interrupt` —— 要点名就对单个 room 说");
@@ -365,10 +369,11 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
       const names = listArg(to);
       return unwrapNoted("chat_say", await daemonPost("/room/say", {
         ...(room ? { room } : {}),
-        text,
+        text: text ?? "",
         ...(names?.list.length ? { to: names.list } : {}),
         ...(interrupt ? { interrupt: true } : {}),
-      }), [names?.unpacked ? UNPACKED_NOTE("to") : undefined]);
+        ...(fwd?.list.length ? { forward: fwd.list } : {}),
+      }), [names?.unpacked ? UNPACKED_NOTE("to") : undefined, fwd?.unpacked ? UNPACKED_NOTE("forward") : undefined]);
     },
   );
   registerAlias("send_file", { title: "send_file (merged into chat_say({file}))", description: "已并入 chat_say({file})。",
@@ -437,17 +442,20 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         re: z.union([z.string(), z.array(z.string())]).optional().describe("要答的那些消息 id (信封 / 注入的未读行头部的 `[<id>]`)。省略 = 你此刻唯一欠着的那条 duty; 欠着零条或多条会报错并列出候选 (id + 一句话题), 照着再指定。回外人的 need / 线程回复仍要显式写。"),
         text: z.string().optional().describe("答复正文; 不给 (且你是处理人) = passed。"),
         status: z.enum(["done", "need", "progress", "passed", "canceled"]).optional().describe(STATUS_DOC),
+        forward: z.union([z.string(), z.array(z.string())]).optional().describe(FORWARD_DOC),
         keepChildren: z.boolean().optional().describe("只对 `status: canceled`: 缺省 canceled 会沿 `for` 血缘 (跨 room) 把这条 duty 名下仍开着的子件一并取消 (daemon 各落一行 canceled, 子件处理人被叫醒知道; 回包 `cascaded` 列出波及谁); 子件还要留着就写 true。"),
       }),
     },
-    async ({ re, text, status, keepChildren }) => {
+    async ({ re, text, status, keepChildren, forward }) => {
       const ids = listArg(re);
+      const fwd = listArg(forward);
       return unwrapNoted("chat_reply", await daemonPost("/room/reply", {
         ...(ids ? { re: ids.list } : {}),
         ...(text !== undefined ? { text } : {}),
         ...(status ? { status } : {}),
         ...(keepChildren ? { keepChildren: true } : {}),
-      }), [ids?.unpacked ? UNPACKED_NOTE("re") : undefined]);
+        ...(fwd?.list.length ? { forward: fwd.list } : {}),
+      }), [ids?.unpacked ? UNPACKED_NOTE("re") : undefined, fwd?.unpacked ? UNPACKED_NOTE("forward") : undefined]);
     },
   );
 

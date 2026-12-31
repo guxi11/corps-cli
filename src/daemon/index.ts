@@ -159,6 +159,7 @@ import { openTaskRegistry } from "./task-registry.js";
 import { type ScheduledDispatchOptions, type ScheduledResult } from "./scheduled-delivery.js";
 import { describeTrigger, nextFire, parseTrigger, WHEN_HELP } from "../shared/trigger.js";
 import { slugify, uniqueId } from "../shared/task-file.js";
+import { forwardPlan, judgeForward, type Located } from "../shared/forward.js";
 import { baseOfKey, bindTagLinker, headed, ownHead, isGroupBase, isInternalKey, keyOf, linkTags, normalizeTag, stripSigil, tagOfKey, uniqueTag, withTagHeader } from "../shared/session-label.js";
 import { createBulletinBoard, type BulletinSeen } from "./class-bulletin.js";
 import { appendEpisode, bulletinPath, clipForCharter, cwdOfMd, memoryOverflow, overflowNotice, episodePath, inboxPath, mdsOf, proposedCwds, memoryPath, memoryRoot, monitorNotePath, proposeMemory, readMemory, workspaceRootOf, type MemoryScope } from "./wizard-memory.js";
@@ -1801,6 +1802,13 @@ const main = async (): Promise<void> => {
     });
     /** 绑定 room 的镜像出站 (§3a): 覆盖占位 > 媒体 > topic 评论 > wx > 群消息。
      * 返回 true = 已成功交给传输 (hub 拿它打 O3 的 room: mirrored; 内部失败各路径自己 warn)。 */
+    /** 一条消息 id (全机唯一) 所在的 room + 那一行 (跨 room 的转发 / 引用用)。 */
+    const locateMsg = (id: string): Located | undefined => {
+      const room = roomStore.roomOfMsg(id);
+      const state = room ? roomState(room) : undefined;
+      const row = state?.byId.get(id);
+      return room && state && row ? { room, state, row } : undefined;
+    };
     const roomMirror = async (row: MsgRow, cover?: MsgRow): Promise<boolean> => {
       // me-room 出站: 占位气泡覆盖 (回发生地) > 文件/正文兜底发用户私聊; 带 .me 独立对话标注。
       if (isMeRoom(row.room)) {
@@ -1849,6 +1857,15 @@ const main = async (): Promise<void> => {
       }
       // web 1:1 room: 账本本身就是通道 (网页靠轮询账本看到答复), 没有任何东西要推 (web 适配器的 send 也是 no-op ok)。
       if (isWebRoom(row.room)) return true;
+      // 引用转发: 先发被转那几条 (原作者头, daemon 截取, 不经模型), 再发本行的增量 (同群已看过的改成引用块) —— 先转发, 再总结。
+      // forwardPlan 去掉了 forward, 递归只走一层; 认不出的引用 (账本被清) 只丢引用, 增量照发。
+      if (row.forward?.length) {
+        const srcs = row.forward.flatMap((id) => { const l = locateMsg(id); return l ? [l] : []; });
+        const plan = forwardPlan(row, srcs, { nameOf: roomNameOf, askOf: (l) => (l.row.re ?? []).map((id) => l.state.byId.get(id)).find((r) => r?.kind === "ask" || r?.kind === "task") });
+        let ok = true, c = cover;
+        for (const pre of plan.pre) { ok = (await roomMirror(pre, c)) && ok; c = undefined; }
+        return plan.row.text.trim() || plan.row.files?.length ? (await roomMirror(plan.row, c)) && ok : ok;
+      }
       const chat = row.room;
       // 出站目标源 (设计稿 §4.2): reply 跟所 re 那行的 src (缺省 = 主源), say / file / notify 回主源。
       // src 缺省路径 = out === chat = 现行为, 存量账本一比特不变。
@@ -2430,6 +2447,16 @@ const main = async (): Promise<void> => {
         ? "本轮被多个 room 一起唤醒 (" + d.many.map(roomLabel).join(", ") + ") — 显式给 room"
         : "没有缺省 room (本轮没有被唤醒) — 显式给 room" };
     };
+    /** 请求体里的 forward (短 id 先展开) 过 judgeForward: 缺省 = 不转发; 被拒 = 已写好 4xx, 调用方直接 return。 */
+    const forwardRefs = (res: import("node:http").ServerResponse, self: string, me: Who, target: string, raw: unknown): { ids: string[] } | undefined => {
+      const given = idList(raw);
+      if (!given.length) return { ids: [] };
+      const refs = expandMsgRefs(self, given);
+      if (refs.error) { json(res, 400, { ok: false, reason: refs.error }); return undefined; }
+      const v = judgeForward({ by: me, target, ids: refs.ids!, locate: locateMsg });
+      if (!v.ok) { json(res, v.status, { ok: false, reason: v.reason }); return undefined; }
+      return { ids: v.rows.map((l) => l.row.id) };
+    };
     const roomReply = (res: import("node:http").ServerResponse, v: Verdict, extra: Record<string, unknown> = {}): void => {
       if (v.ok) json(res, 200, { ok: true, room: v.row.room, id: v.row.id, seq: v.row.seq, woke: v.row.wake,
         ...extra,
@@ -2517,9 +2544,9 @@ const main = async (): Promise<void> => {
       if (READ_ROOM_FAIL(res, self)) return;
       const me = roomSelfOf(self);
       if (!me) { json(res, 400, { ok: false, reason: "caller 不在名册上, 没有 uid" }); return; }
-      const b = body as { room?: string; text?: string; to?: string[]; interrupt?: boolean };
+      const b = body as { room?: string; text?: string; to?: string[]; interrupt?: boolean; forward?: string[] | string };
       const text = (b.text ?? "").toString();
-      if (!text.trim()) { json(res, 400, { ok: false, reason: "text required" }); return; }
+      if (!text.trim() && !idList(b.forward).length) { json(res, 400, { ok: false, reason: "text required" }); return; }
       const to = b.to ? whosOf(b.to) : undefined;
       if (to?.error) { json(res, 400, { ok: false, reason: to.error }); return; }
       // 频道 id 是「开新帖」的虚地址 (频道自己没有 room; 旧频道 room 只读存档): 先发帖, 再开 topic room 记这句。
@@ -2623,8 +2650,10 @@ const main = async (): Promise<void> => {
       if (target.error || !target.room) { json(res, target.status ?? 400, { ok: false, reason: target.error ?? target.reason }); return; }
       if (guideOutsideRoom(res, self, target.room)) return;
       if (refuseReception(res, "POST /room/say", self, { rooms: [target.room] })) return;
+      const fwd = forwardRefs(res, self, me, target.room, b.forward);
+      if (!fwd) return;
       roomReply(res, hub.append(target.room, { author: me, kind: "say", text, origin: "tool",
-        ...(to?.who?.length ? { to: to.who } : {}), ...(b.interrupt ? { interrupt: true } : {}) }));
+        ...(to?.who?.length ? { to: to.who } : {}), ...(b.interrupt ? { interrupt: true } : {}), ...(fwd.ids.length ? { forward: fwd.ids } : {}) }));
     });
     http.register("POST /room/ask", async (req, res) => {
       const { self, body } = await readPeerBody(req);
@@ -2721,7 +2750,7 @@ const main = async (): Promise<void> => {
       if (READ_ROOM_FAIL(res, self)) return;
       const me = roomSelfOf(self);
       if (!me) { json(res, 400, { ok: false, reason: "caller 不在名册上, 没有 uid" }); return; }
-      const b = body as { re?: string[] | string; text?: string; status?: string; keepChildren?: boolean };
+      const b = body as { re?: string[] | string; text?: string; status?: string; keepChildren?: boolean; forward?: string[] | string };
       const refs = expandMsgRefs(self, idList(b.re));
       if (refs.error) { json(res, 400, { ok: false, reason: refs.error }); return; }
       // re 省略 = 本轮唯一欠着的 duty (零条 / 多条报错并列候选); 给了这个键 (含空值) 走显式路径, 空值照旧 400。
@@ -2754,8 +2783,10 @@ const main = async (): Promise<void> => {
         ? await verifyEvidence(replyText, evidenceProbeIn(identityWorkspaceOf(wizards, self) || ((c) => c.runningCwd || c.defaultCwd)(m.getCwd(self))))
         : undefined;
       if (ev?.unverified.length && evMode === "block") { json(res, 409, { ok: false, reason: evidenceRefusal(ev.unverified) }); return; }
+      const fwd = forwardRefs(res, self, me, rooms[0]!, b.forward);
+      if (!fwd) return;
       const v = hub.append(rooms[0]!, { author: me, kind: "reply", text: replyText, re, origin: "tool",
-        ...(status ? { status: status as ReplyStatus, statusGiven: true } : {}),
+        ...(status ? { status: status as ReplyStatus, statusGiven: true } : {}), ...(fwd.ids.length ? { forward: fwd.ids } : {}),
         ...(ev?.unverified.length ? { unverified: ev.unverified } : {}) });
       // canceled 沿 `for` 血缘级联: 上游不要了, 它名下 (跨 room) 仍开着的子件也不用做了 (keepChildren:true 关掉)。
       // 落账失败不回滚上游那行; 回包带 cascaded 让调用方看见波及了谁。

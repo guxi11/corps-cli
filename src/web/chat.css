@@ -1790,6 +1790,9 @@ button.du-pill { cursor: pointer }
 @media (hover: hover) { .rv-from.go:hover { color: var(--accent) } }
 @media (hover: hover) { .rv-from.go:hover > span { text-decoration: underline dotted; text-underline-offset: 3px } }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) { .rv-from { max-width: 100% } }
+.rv-quo { margin: 2px 0 4px; padding: 4px 10px; border-left: 3px solid var(--faint); color: var(--faint); font-size: var(--fs-meta) }
+.rv-quoh { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; font-weight: 600 }
+.rv-quot { max-height: 12em; overflow: auto }
 .rv-fwd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 0 2px; font-size: var(--fs-meta); color: var(--faint) }
 .rv-fwdb { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--mute); font: inherit; font-size: 11.5px; line-height: 18px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .rv-fwdb i { font-style: normal; color: var(--faint) }
