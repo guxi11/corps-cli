@@ -904,7 +904,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .wc-note .web-link, .web-link { border: 0; background: none; padding: 0; font-size: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px }
 .wc-row { display: flex; gap: 10px; align-items: flex-end }
 /* 输入气泡: 圆角胶囊, 轮廓在气泡上 (textarea 自己无边框 —— 以前边框算进 border-box 高度, 单行就差 2px 出滚动条); 发送钮在气泡里右侧, 有输入才出现。 */
-.wc-bub { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 6px; box-sizing: border-box; position: relative; min-height: 42px; padding: 4px 42px 4px 16px; border: 1px solid var(--line); border-radius: 21px; background: var(--card); transition: border-color .12s, box-shadow .12s }
+.wc-bub { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 6px; box-sizing: border-box; min-height: 42px; padding: 4px 5px 4px 16px; border: 1px solid var(--line); border-radius: 21px; background: var(--card); transition: border-color .12s, box-shadow .12s }
 .wc-bub:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent) }
 .wc-bub textarea {
   flex: 1; min-width: 0; resize: none; box-sizing: border-box; max-height: 150px; padding: 7px 0; margin: 0;
@@ -917,7 +917,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .wc-bub textarea::-webkit-scrollbar-track { background: transparent }
 .web-composer.sending .wc-bub { background: var(--them) }
 .web-composer.sending textarea { color: var(--mute) }
-.wc-send { flex: none; align-self: flex-end; height: 32px; padding: 0 16px; border: 0; border-radius: 16px; background: var(--accent); color: #fff; font-size: 13px; cursor: pointer }
+.wc-send { flex: none; height: 32px; padding: 0 16px; border: 0; border-radius: 16px; background: var(--accent); color: #fff; font-size: 13px; cursor: pointer }
 .wc-send[hidden] { display: none }
 @media (hover: hover) { .wc-send:hover { filter: brightness(1.08) } }
 .web-composer.sending .wc-send { opacity: .5; pointer-events: none }
@@ -929,7 +929,8 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .wc-att-st { position: absolute; left: 0; right: 0; bottom: 0; padding: 1px 0; background: rgba(0, 0, 0, .55); color: #fff; font-size: 10px; text-align: center }
 .wc-att-x { position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; border: 0; border-radius: 8px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 10px; line-height: 16px; padding: 0; cursor: pointer }
 @media (hover: hover) { .wc-att-x:hover { background: rgba(0, 0, 0, .78) } }
-.wc-img-btn { position: absolute; right: 5px; bottom: 4px; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 16px; background: none; color: var(--faint); cursor: pointer }
+.wc-tools { flex: none; align-self: flex-end; display: flex; align-items: center; gap: 4px }   /* 发送钮在最右, 图片钮紧挨它左侧; 整组钉气泡底部 (多行增高仍在右下角), 文字在 textarea 里不会被盖 */
+.wc-img-btn { flex: none; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 16px; background: none; color: var(--faint); cursor: pointer }
 @media (hover: hover) { .wc-img-btn:hover { background: var(--them); color: var(--accent) } }
 /* 气泡里的图片消息 (账本行 files kind=image, 经 api/web/media 读) */
 .rv-files .rv-imgw { display: inline-block; margin: 2px 6px 2px 0; vertical-align: top }
@@ -1826,12 +1827,11 @@ button.du-pill { cursor: pointer }
   .ci .l1 { padding: 9px 0; margin: -9px 0 }
   .ci .l1 .ci-fold { width: 30px; height: 40px; margin: -9px -4px }
   .wc-send { height: 36px; min-width: 56px; border-radius: 18px }
-  .wc-bub { padding-right: 46px }
-  .wc-img-btn { width: 40px; height: 36px; right: 3px; bottom: 5px }
+  .wc-img-btn { width: 40px; height: 36px }
   .wc-bar, .wc-dest, .wc-re { height: 28px }
   .wc-to { min-height: 0; padding: 0 2px }
   /* 输入区按钮热区 ≥40px (M-05): 视觉尺寸不变, 隐形伪元素向外撑; 发送 / 图片在气泡里, 向外撑不会压到 textarea 的有效区 */
-  .wc-send, .wc-to, .wc-rex { position: relative }   /* .wc-img-btn 本身 absolute (钉在气泡右下角), 已是 ::after 的定位参照 */
+  .wc-send, .wc-img-btn, .wc-to, .wc-rex { position: relative }
   .wc-send::after, .wc-img-btn::after { content: ""; position: absolute; inset: -3px -4px }
   .wc-to::after { content: ""; position: absolute; inset: -8px -8px }
   .wc-rex::after, .wc-att-x::after { content: ""; position: absolute; inset: -12px }
