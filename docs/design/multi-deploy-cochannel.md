@@ -487,7 +487,7 @@ GET /node/link
 | `bad-sig` | 401 | 否 | 签名不对 (钥匙不对 / hubId 不对) |
 | `clock-skew` | 401 | 是 (退避) | 时差超 60s; body 带 `hubTime` 便于诊断 |
 | `replay` | 401 | 是 | nonce 重复 (几乎只出现在重放攻击或 bug) |
-| `rate-limited` | 429 | 是 | 同一 nodeId 握手过频 (每分钟 > 10 次) |
+| `rate-limited` | 429 | 是 | 同一 (来源地址, nodeId) 握手过频 (每分钟 > 10 次); 按来源分开计, 别处刷某个 nodeId 的握手挡不住真节点 |
 | `hub-down` | 503 | 是 | svr 连不上中枢 daemon 的 socket (reload 空窗) |
 | `remote-refused` | 403 | 否 | 来源不是本机而 `svr.nodeLink.allowRemote` 关着 (明文链路缺省只收 loopback); 配好之前重连无用 |
 

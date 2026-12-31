@@ -301,7 +301,16 @@ const until = async (what: string, pred: () => boolean, ms = 8_000): Promise<voi
       codes.push((await rawReject(handshakeHeaders(node.privatePem, { nodeId, hubId: HUB, ts: Date.now(), nonce: nonce() }))).code);
     assert.deepEqual(codes.slice(0, 10), Array(10).fill("revoked"));
     assert.equal(codes[10], "rate-limited");
-    ok("同一节点一分钟 > 10 次握手: 429 rate-limited");
+    // 按 (来源, nodeId) 计: 别的来源 (这里伪造 remoteAddress) 照样能握手, 不受上面刷的影响
+    const fake = new PassThrough();
+    let wrote = "";
+    fake.on("data", (c: Buffer) => { wrote += c.toString(); });
+    allowRemote = true;
+    gen.upgrade({ url: "/node/link", headers: handshakeHeaders(node.privatePem, { nodeId, hubId: HUB, ts: Date.now(), nonce: nonce() }), socket: { remoteAddress: "192.0.2.7" } } as unknown as IncomingMessage, fake, Buffer.alloc(0));
+    await until("另一来源的回包", () => wrote.includes("\r\n\r\n"));
+    allowRemote = false;
+    assert.match(wrote, /^HTTP\/1\.1 403 revoked/, "另一来源不被限频 (走到了撤销判定)");
+    ok("同一 (来源, nodeId) 一分钟 > 10 次握手: 429 rate-limited; 别的来源不受影响");
   }
 
   gen.shutdown();

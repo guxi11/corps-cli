@@ -15,7 +15,7 @@ export const TS_WINDOW_MS = 60_000;
 export const NONCE_TTL_MS = 120_000;
 export const MAX_FRAME = 1024 * 1024;
 export const PING_SEC = 25;
-/** 同一 nodeId 每分钟最多握手几次 (超了 rate-limited)。 */
+/** 同一 (来源地址, nodeId) 每分钟最多握手几次 (超了 rate-limited)。 */
 export const HANDSHAKES_PER_MIN = 10;
 
 /** 握手头的后缀 (写侧 `x-corps-<后缀>`, 读侧两代都认)。 */

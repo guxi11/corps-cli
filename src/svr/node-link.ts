@@ -99,11 +99,14 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
   };
 
   const sweepNonces = (t: number): void => { for (const [n, exp] of nonces) if (exp <= t) nonces.delete(n); };
-  /** 同一 nodeId 一分钟内的握手次数 (含失败的); 超了 rate-limited。 */
-  const tooMany = (nodeId: string, t: number): boolean => {
-    const recent = (attempts.get(nodeId) ?? []).filter((x) => t - x < 60_000);
+  /** 同一 (来源地址, nodeId) 一分钟内的握手次数 (含失败的); 超了 rate-limited。按来源分开计: 知道某个 nodeId 的人
+   *  从别处刷握手只会把自己限住, 挡不住真节点 (跨机后这点才要紧, 现在缺省只收本机)。顺手清掉一分钟内没动静的键。 */
+  const tooMany = (remote: string, nodeId: string, t: number): boolean => {
+    const key = `${remote}|${nodeId}`;
+    const recent = (attempts.get(key) ?? []).filter((x) => t - x < 60_000);
     recent.push(t);
-    attempts.set(nodeId, recent);
+    attempts.set(key, recent);
+    for (const [k, xs] of attempts) if (!xs.some((x) => t - x < 60_000)) attempts.delete(k);
     return recent.length > HANDSHAKES_PER_MIN;
   };
 
@@ -199,7 +202,7 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
       if (!h.ok) { reject(socket, h.code, h.reason, ctx); return; }
       ctx.nodeId = h.value.nodeId;
       const t = now();
-      if (tooMany(h.value.nodeId, t)) { reject(socket, "rate-limited", `握手过频 (每分钟 > ${HANDSHAKES_PER_MIN} 次)`, ctx); return; }
+      if (tooMany(remote ?? "", h.value.nodeId, t)) { reject(socket, "rate-limited", `握手过频 (每分钟 > ${HANDSHAKES_PER_MIN} 次)`, ctx); return; }
       const key = await keyOf(h.value.nodeId);
       sweepNonces(t);
       const v = judgeHandshake(h.value, key, t, (n) => nonces.has(n));
