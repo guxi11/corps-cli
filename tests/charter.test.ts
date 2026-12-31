@@ -106,7 +106,7 @@ for (const fragment of ["禁止亲自执行", "不亲自 push", "不做简单 / 
 assert.ok(renderLeadPlaybook().join("\n").includes("建 ultra 时必须同时拉一个 standard"), "lead 打法带 ultra 配对规则");
 
 const roomChapter = chapter(charter, "## room 是唯一的沟通对象");
-for (const fragment of ["终句没有任何路由语义", "完成只认 chat_reply 的 status", "被唤醒就要交代", "绑定 room 里每条消息都进企微"])
+for (const fragment of ["终句没有任何路由语义", "完成只认 chat_reply 的 status", "被唤醒就要交代", "绑定 room 里每条消息都进聊天"])
   assert.ok(roomChapter.includes(fragment), `room contract must include ${fragment}`);
 assert.ok(!roomChapter.includes("room_watch"), "room_watch 已摘牌, 宪章不再教订阅");
 
@@ -122,7 +122,7 @@ for (const fragment of ["分派、收回执、向人交代", "chat_ask", "chat_r
 // 同一个 room 里 host 复述 member 的话 (2026-11-24 人报): 可见性要按 room 种类写死 —— 绑定 room 人看得见
 // 每个成员的话, 关账只补新信息; dm / adhoc 人看不见, 结论才要带回主 room。
 for (const fragment of [
-  "绑定 room 里每条消息都进企微",
+  "绑定 room 里每条消息都进聊天",
   "人看得见你和每个成员说的每一行",
   "同伴答过的别再转述",
   "dm / adhoc 里人看不见",

@@ -137,7 +137,7 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
       log.info({ target, runningCwd: callerRec.cwd, pendingCwd: expanded }, "setPendingCwd (fallback: no base, wrote to caller persist)");
       return { ok: true, runningCwd: callerRec.cwd?.trim() || expandedDefaultCwd, pendingCwd: expanded };
     }
-    return { ok: false, reason: "no mirror binding for target — send a message in the WeCom chat first", runningCwd: "", pendingCwd: "" };
+    return { ok: false, reason: "no mirror binding for target — send a message in the chat first", runningCwd: "", pendingCwd: "" };
   };
 
   // ── Peer graph (sibling sessions of one chat) ────────────────────────

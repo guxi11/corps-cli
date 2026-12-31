@@ -2758,7 +2758,7 @@ const main = async (): Promise<void> => {
       if (target.error || !target.room) { json(res, target.status ?? 400, { ok: false, reason: target.error ?? target.reason }); return; }
       // 文件只能发往有人看得见的 room: dm / adhoc 只在 rolepage 存在, 文件到不了人那边, 发了等于石沉大海。
       if (!hasHumanAudience(roomState(target.room), target.room)) {
-        json(res, 403, { ok: false, reason: "这个 room 没有人类可见 (" + roomLabel(target.room) + " 是 dm / adhoc, 只在 rolepage 里存在): 文件到不了人那边 — 改发到绑定企微的群 / 单聊, 或有人成员的 room" });
+        json(res, 403, { ok: false, reason: "这个 room 没有人类可见 (" + roomLabel(target.room) + " 是 dm / adhoc, 只在 rolepage 里存在): 文件到不了人那边 — 改发到绑定了传输的群 / 单聊, 或有人成员的 room" });
         return;
       }
       if (refuseReception(res, "POST /room/file", self, { rooms: [target.room] })) return;

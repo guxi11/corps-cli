@@ -20,7 +20,7 @@ export const CHARTER_BLOCKS = {
   deliveryFormat: "**答案写在 chat_reply 里**: 写清做成了什么 · commit · ARTIFACT: <路径>, 取舍与遗留单列一段; 别塞进 progress / need 指望它算交付",
   noRestate: "**不复述、不替别人开口**: 同伴答过的别再转述, 只补人还不知道的 (决定 / 取舍 / 下一步); 别猜克隆会说什么替它答",
   /** 共享的「说话/交流」规矩 (各角色通用)。 */
-  roomVisible: "**绑定 room 里每条消息都进企微**: 人看得见你和每个成员说的每一行; dm / adhoc 里人看不见, 结论要你带回主 room 讲",
+  roomVisible: "**绑定 room 里每条消息都进聊天**: 人看得见你和每个成员说的每一行; dm / adhoc 里人看不见, 结论要你带回主 room 讲",
   topicComment: "**频道每个帖子一个 room (评论区)**: 在帖子 room 里 `chat_say` (含发文件) / `chat_reply` 一律评论回**根帖**; 开新帖 = `chat_say` 到 `chat:<topic_id>`",
 } as const;
 
