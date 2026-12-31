@@ -47,7 +47,7 @@ flowchart LR
 
 每个聊天的默认成员是这个群的**领主**（领主 = 绑定一块**领地**——项目目录——的主人），档位由 `models.router` 指定（缺省 `standard`）。没点名的话落到它这儿：一两句能答完的（问进度、谁在干什么、闲聊）自己答；要读很多代码、改文件、跑很久的活，哪怕它做得了也**派出去**——它一忙，这个群里没点名的话就都排在它后面。
 
-派活是一步 `delegate`（产出是一条 `chat_ask`）：守护进程先列候选——谁的职责、最近的话、读过的文件和这件活有交集，在不在同一个工作区，忙不忙，上下文多重、缓存冷没冷——再给一个默认决定：证据够强、不忙、接着用那段上下文划算的头一个候选就交给它，否则从白板新起一个，档位按活定。领主照办，或显式推翻（点名、硬要新的、换档）。
+派活只有两个动词，选哪个由领主自己判断：交给已有成员用 `chat_ask`（先用 `wizard_roster` / `peek_peer` 看谁对口、忙不忙、上下文多重、缓存冷没冷，接着用那段上下文划算才交给它）；没有合适的就 `spawn` 从白板新起一个（`from` = 复制某个成员的上下文再起），档位按活定。守护进程不再替领主自动选人或给默认决定。
 
 ```mermaid
 flowchart LR
@@ -55,12 +55,12 @@ flowchart LR
     msg -- "没点名" --> butler(["领主"])
     butler -- "一两句的事" --> self["自己答"]
     butler -- "要组队的复杂活" --> lead["hard 档 lead"]
-    butler -- "其余 · delegate" --> pick{"有对口、不忙、<br/>划算的 ?"}
-    pick -- "有" --> exist["交给它"]
-    pick -- "没有" --> fresh["白板新起一个"]
+    butler -- "其余 · 领主自己判断" --> pick{"有对口、不忙、<br/>划算的 ?"}
+    pick -- "有" --> exist["chat_ask 交给它"]
+    pick -- "没有" --> fresh["spawn 白板新起一个"]
 ```
 
-**手闸**：领主常常说着分派、实际埋头自己干。守护进程在审批链最前面拦它——改文件、开子代理一律拒；读、搜、跑命令每轮最多 4 次（`chatPolicy.<群>.stewardBudget`），超了就拒并叫它 `delegate`。放行窗口、`✅总是`、`skip_all` 都压不过这道闸。
+**手闸**：领主常常说着分派、实际埋头自己干。守护进程在审批链最前面拦它——改文件、开子代理一律拒；读、搜、跑命令每轮最多 4 次（`chatPolicy.<群>.stewardBudget`），超了就拒，deny 原因叫它 `spawn` 新起一个、或 `chat_ask` 交给已有的人。放行窗口、`✅总是`、`skip_all` 都压不过这道闸。
 
 **档位**：由轻到重 `mini` / `light` / `standard` / `hard` / `ultra`，在 `models.backends.<backend>.tiers` 配置（Claude 缺省 haiku·low / sonnet·medium / sonnet·medium / opus·high / opus·max）。范围清楚的编码默认 `light`；要判断的设计、排障、审查用 `hard`。`ultra` 只给真正复杂、重要、策略性的事：ultra 成员不亲自 push、不做简单 / 机械的活（执行、发版、小改、跑腿、常规 coding），只做策略判断与关键决策，其余下派；建 ultra 时同时拉一个 `standard` 进同一个 room 承担执行。也可以直接点模型与 effort。rolepage 里成员节点的多边形边数就是它的档位。
 

@@ -16,6 +16,7 @@
 - **边界**: 挡的是走 IM 与 MCP 工具面的越权 (同群别的人、模型误操作); 同 uid 下有 shell 的成员 (能读 `daemon-token`、直接 curl 控制 socket 改头) 挡不住, 那要 OS 隔离。不在本期: `room_read` 读范围、`chat_say({file})` 路径白名单、`daemon-token` 进 danger 规则、rolepage 同群互看工具入参、名册 / rolepage 的主人标记。
 
 ### Changed
+- **文档: 清掉把已删工具 `delegate` 当现行说法的描述** — `docs/guides/members.md` / `approval-config.md` / `usage.md` / `docs/design/architecture.md` 改为现行两个派活动词 (`chat_ask` 交给已有成员、`spawn` 新起, `from` = fork); 领主手闸 deny 原因照 `steward-guard.ts` 实际文案写 `spawn` / `chat_ask`; 自动选人 (候选表 / `decide`) 标注为不再从工具面可达的内部机制。历史设计稿 (`docs/design/room/*`、`external-gateway.md` 等) 与兼容别名的说明保留。
 - **侧栏圆点: 闲着改「三点 await」, 休眠月牙重画** (人 z) — 闲着 (pane 在线、等下一条指令) 由暂停条改三点省略号 (静态, 灰 `--st-off`, 不与「在跑」的脉动混); 休眠月牙改成与人形 / 沙漏同一套 mask 图标 (`--ico-moon`), 线条与视觉重量一致; 启动中仍是虚线圈。
 - **「等人」「等同伴」不再蓝, 改人的黄 + 图标区分** (人 z) — 等人 = 人形 icon, 等同伴 = 沙漏 icon (侧栏圆点与 duty 胶囊同一套 mask 图标, 色取 `--st-wait`); 「等 <同伴>」胶囊 (`.du-pill.st-peer`) 由蓝描边改黄描边; room 对账里的「等你」「已简报 · 等你点头」「等你答复」也由蓝改黄。「进行中」(在干活) 仍是蓝, 不属于等待。
 - **侧栏圆点: 没在等也没在跑的 (闲着 / 休眠 / 启动中) 不再用蓝** (人 z) — 统一中性灰 `--st-off`, 靠形状分: 闲着 = 暂停条, 休眠 = 月牙, 启动中 = 虚线圈 (陈年仍是更淡的空心圈); 等待黄 / 在跑绿 / 审批橙不变。

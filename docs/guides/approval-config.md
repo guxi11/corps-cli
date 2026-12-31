@@ -122,7 +122,7 @@ flowchart TD
     usecli -- 否 --> face{"受限会话 (引导 / perceptron)<br/>调了工具面之外的东西?"}
     face -- 是 --> fdeny(["deny"])
     face -- 否 --> steward{"群领主且越位?<br/>改文件 / 子代理, 或本轮查超 stewardBudget"}
-    steward -- 是 --> sdeny(["deny · 改道 delegate"])
+    steward -- 是 --> sdeny(["deny · 改道 spawn / chat_ask"])
     steward -- 否 --> princ{"说话人是 readonly?<br/>(chatPolicy.&lt;群&gt;.principals / principalTier)<br/>且这是写 / 删 / 执行类调用"}
     princ -- 是 --> pdeny(["deny · 说明是谁的权限"])
     princ -- 否 --> matcher{"命中 matcher?<br/>(Codex 沙箱权限不看 matcher)"}
@@ -168,7 +168,7 @@ flowchart TD
 
 **Codex 的沙箱 / 网络权限请求**（`PermissionRequest`）：每次都单独发一张确认卡，不看 `matcher`，不吃 ⏱窗口、会话缓存、`skip_all`、bypass（`denyRules` 仍生效）；允许 / 拒绝会回传给 Codex。Codex 的 `PreToolUse` 不支持 `ask`，所以 daemon 断线、机器人断线或审批桥不可用时，普通工具请求被拒绝，沙箱权限请求则回到 Codex 自己的本地确认界面。
 
-**领主手闸**（`daemon/steward-guard.ts`）排在 matcher 之前，只对群的领主会话生效：`Edit` / `Write` / `MultiEdit` / `NotebookEdit` / `Agent` / `Task` 一律拒（Bash 写文件同拦：sed -i / 重定向 / tee），读代码（Read / Grep / Glob 及 cat / grep / git show 等只读命令）放行且不计数，其余跑命令每轮最多 `chatPolicy.<群>.stewardBudget` 次（缺省 4，`-1` = 关），corps MCP 与 ToolSearch 等元工具不计。它拦的不是危险而是越位，所以 ⏱窗口、`allowRules`、`skip_all` 都压不过它；deny reason 直接告诉领主去 `delegate`。新群的引导会话与 perceptron 等**受限会话**更严：只放行各自声明的几个 corps 工具，其余一律拒。
+**领主手闸**（`daemon/steward-guard.ts`）排在 matcher 之前，只对群的领主会话生效：`Edit` / `Write` / `MultiEdit` / `NotebookEdit` / `Agent` / `Task` 一律拒（Bash 写文件同拦：sed -i / 重定向 / tee），读代码（Read / Grep / Glob 及 cat / grep / git show 等只读命令）放行且不计数，其余跑命令每轮最多 `chatPolicy.<群>.stewardBudget` 次（缺省 4，`-1` = 关），corps MCP 与 ToolSearch 等元工具不计。它拦的不是危险而是越位，所以 ⏱窗口、`allowRules`、`skip_all` 都压不过它；deny reason 直接告诉领主去 `spawn`（新起）或 `chat_ask`（交给已有成员）。新群的引导会话与 perceptron 等**受限会话**更严：只放行各自声明的几个 corps 工具，其余一律拒。
 
 ### 按人降权：`chatPolicy.<群>.principals`
 
@@ -185,7 +185,7 @@ flowchart TD
 
 - **readonly 的人触发的轮**：`Edit` / `Write` / `MultiEdit` / `NotebookEdit` / `Agent` / `Task`、非只读的 Bash（含 REPL 里的写 / 执行）、不认识的第三方工具、`config` 的写入（给了 `value` / `op`）/ `handoff({cwd})` 换目录一律 deny，reason 写明是谁、哪一档、哪个配置键。读代码、只读命令、`WebFetch` / `WebSearch`、corps 协作工具（`chat_*` / `spawn` / `room_read` …）照常。
 - **说话人取法**：mirror 当前轮的发话人（`currentAsker`：入站人话行 / room 唤醒尾巴里最后一条人话的 `user:<id>`），群取他说话的那个群；键写 `zhangsan` 或 `user:zhangsan` 都认，飞书 / Slack 写带命名空间的 id。**认不出说话人（定时任务、同伴 `chat_ask` 唤醒、人在终端前直接敲）= 按该群 `principalTier`，不放宽**。
-- **已知缺口**：readonly 的人经领主 `delegate` 出去的活，接活的成员那一轮没有人话行，认不出说话人，吃的是 `principalTier`。要把这条路也堵上，把该群 `principalTier` 设成 `readonly`、再给能放权的人单独写 `"tier":"full"`。
+- **已知缺口**：readonly 的人经领主 `chat_ask` / `spawn` 出去的活，接活的成员那一轮没有人话行，认不出说话人，吃的是 `principalTier`。要把这条路也堵上，把该群 `principalTier` 设成 `readonly`、再给能放权的人单独写 `"tier":"full"`。
 - **改档位本身要人点卡**：`principals` / `principalTier` 是放权项（`config` 写入走卡片确认），成员不能给自己或别人偷偷升档；readonly 说话人的轮里 `config` 写入本身也被拒。
 - **不是沙箱**：它只拦经审批 hook 的工具调用；`Bash` 里的间接写（脚本调用、解释器）靠上面的「非只读 Bash 一律拒」兜住，但拦不住成员自己的常驻进程。
 

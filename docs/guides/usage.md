@@ -80,7 +80,7 @@ corps ext wait <req> · inbox · ack <req…> · cancel <req>
 corps ext status · rotate <名字>              # 诊断 / 换口令 (需要 daemon 口令)
 ```
 
-`corps start` 之后外部 agent 就能连：首次连接（带 `--as <名字>`）CLI 自动登记——凭本机的 daemon 口令，不推卡、不需要人点。登记时 daemon 自建一个专属的**接待成员**（`ext-<名>`），外部请求只在它名下开 duty，再由它自己 `delegate`；每个调用方的请求落进它自己的一间 room，接待成员和这间 room 在 chat 上可见。接待成员被收紧：除 corps 自家工具外的每个调用都单次发审批卡；改配置、绑 room、排日程、停别的成员等一律拒绝；交还给外部的答案会抹掉口令、密钥形态的字符串；每个调用方有每分钟 / 每天 / 同时未结的额度（缺省 10 / 50 / 5）。配置在 `external.*`（缺省开；在 `principals` 里手写某个调用方 `enabled: false` 即停用它）。设计与安全模型见[技术说明](../design/architecture.md#外部-agent-接入corps-ext)。
+`corps start` 之后外部 agent 就能连：首次连接（带 `--as <名字>`）CLI 自动登记——凭本机的 daemon 口令，不推卡、不需要人点。登记时 daemon 自建一个专属的**接待成员**（`ext-<名>`），外部请求只在它名下开 duty，再由它自己 `chat_ask` / `spawn` 派出去；每个调用方的请求落进它自己的一间 room，接待成员和这间 room 在 chat 上可见。接待成员被收紧：除 corps 自家工具外的每个调用都单次发审批卡；改配置、绑 room、排日程、停别的成员等一律拒绝；交还给外部的答案会抹掉口令、密钥形态的字符串；每个调用方有每分钟 / 每天 / 同时未结的额度（缺省 10 / 50 / 5）。配置在 `external.*`（缺省开；在 `principals` 里手写某个调用方 `enabled: false` 即停用它）。设计与安全模型见[技术说明](../design/architecture.md#外部-agent-接入corps-ext)。
 
 ---
 
@@ -88,7 +88,7 @@ corps ext status · rotate <名字>              # 诊断 / 换口令 (需要 da
 
 支持 `claude` / `claude-internal` / `tclaude` / `codebuddy` / `codex`。daemon 可同时读取不同后端的现有会话；新 pane 的 CLI 统一由 `wrc.defaultCli` 决定（缺省 `claude`），`/new [model] [第一句]` 可选择模型并开始新会话。各后端读自己的 `models.backends.<backend>.tiers`；原生 clone 按父会话实际后端处理 fork。
 
-**按档位换后端（可选，缺省不启用）**：档位可带 `route: {cli, model, effort?}`，让这一档的**白板成员**（`spawn_wizard` / `delegate` / 空白 `clone_wizard`）改用另一个 CLI 后端起，`wrc.defaultCli` 不变；不写 = 行为不变。本档自己的 `model` / `effort` 仍是默认后端的原生值，领主 / monitor（`models.router` 的档位）、带上下文的 clone（fork 必须同后端）、已在跑的 pane 和其余档位都不受影响。例如让 light 档的白板成员走 tclaude 接 DeepSeek（`scripts/tclaude-deepseek.sh` 装成 `~/.local/bin/tclaude`，密钥只读 `DEEPSEEK_API_KEY` 或 `secrets.json` 的 `deepseek.apiKey`，不进仓库）：
+**按档位换后端（可选，缺省不启用）**：档位可带 `route: {cli, model, effort?}`，让这一档的**白板成员**（不带 `from` 的 `spawn`）改用另一个 CLI 后端起，`wrc.defaultCli` 不变；不写 = 行为不变。本档自己的 `model` / `effort` 仍是默认后端的原生值，领主 / monitor（`models.router` 的档位）、带上下文的 clone（fork 必须同后端）、已在跑的 pane 和其余档位都不受影响。例如让 light 档的白板成员走 tclaude 接 DeepSeek（`scripts/tclaude-deepseek.sh` 装成 `~/.local/bin/tclaude`，密钥只读 `DEEPSEEK_API_KEY` 或 `secrets.json` 的 `deepseek.apiKey`，不进仓库）：
 
 ```jsonc
 "models": { "backends": { "claude": { "tiers": {

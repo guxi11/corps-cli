@@ -282,7 +282,7 @@ flowchart LR
 
 它的活是**分派**，不是亲手干——上下文留给名册和来龙去脉，别被大段代码和文件塞满。一两句能答完的（问进度、问谁在干什么、闲聊）自己答；要读很多代码、改文件、跑很久的活，哪怕它自己做得了也转出去：它一忙，这个群里没点名的话就都排在它后面。**派活前先做成本估算**：是否与对方在做的同一验收目标 / 续篇、是否改同一批文件（写集冲突）、预计耗时与会不会阻塞对方；不相关的新活另起并行或 `spawn` 新成员，别为省一次新生塞给正忙的人串行；「追加」只用于同一验收目标的补充 / 纠正 / 返工，能并行的不串行。
 
-主路径是一步 `delegate({task, name, description})`：查候选 → 给默认决定 → 以领主的名义投成一条 `chat_ask`（对方只能用 `chat_reply` 交代），回包写明决定、理由、件号与落到的模型。领主照办，或显式推翻——`to` 点名、`spawn:true` 硬要新的、`force` 越过冷门控、`tier` 换档。只想看证据自己判断时调 `route_candidates({task})`，拿到的是同一张表。
+派活只有两个动词：交给已有成员 `chat_ask`（对方只能用 `chat_reply` 交代），或新起 `spawn`（`from` = fork 某个成员的上下文，`tier` 换档）。选哪个由领主自己判断——用 `wizard_roster` / `peek_peer` 看对口、忙闲与缓存冷热。`delegate` / `route_candidates` 已从工具面移除（`delegate` 只剩 call-only 别名，落到 `chat_ask` / 空白 `spawn`），守护进程的自动选人不再从工具面可达；下面的候选表与 `decide` 是 `route.ts` 仍保留的内部机制（`/dispatch` / `/wizard/route` 路由，随别名一并退役），其中的事实与权衡仍是领主手判时该看的东西。
 
 **`route.ts` 把这件事拆成能算的事实与必须判断的权衡。** 候选表只摆事实；`decide` 再把同一套事实收成一个默认决定——领主判断失准也不至于派错的那一半。
 
@@ -336,11 +336,11 @@ flowchart LR
 | `hard` | opus · high | 要判断：设计、排障、审查 |
 | `ultra` | opus · max | 只给真正复杂 / 重要 / 策略性的架构取舍、疑难排障与关键决策；不亲自 push、不做简单 / 机械活，另配 standard 执行 |
 
-`spawn_wizard` / `clone_wizard` / `delegate` 都收 `tier`，显式 model / effort 压过档位，返回里每项写明来源（`explicit` / `tier` / `inherit`）；CLI 统一取 `wrc.defaultCli`。建 `ultra` 时必须同时拉一个 `standard` 进同一 room 承担执行（ultra 的宪章另有硬约束章；`tierFor` 不会自动选 ultra）。模型名能确切对上本机 transcript 里真答过的 id 时直接 `--model <id> --effort <档>` 启动，省掉 `/model` 选择器那一来回。Codex 使用独立档位，缺省模型留空交给 CLI，effort 依次是 low / medium / medium / high / xhigh。领主唯一档位来源是 `models.router`（缺省 `standard`），首建、`/new`、交接与冷恢复均按实际后端的档位表解析；已在跑的会话不自动换模型。旧顶层 `models.tiers`、steward 覆盖和档位内 `cli` 不再参与解析。
+`spawn` 收 `tier`（旧 `spawn_wizard` / `clone_wizard` / `delegate` 别名同），显式 model / effort 压过档位，返回里每项写明来源（`explicit` / `tier` / `inherit`）；CLI 统一取 `wrc.defaultCli`。建 `ultra` 时必须同时拉一个 `standard` 进同一 room 承担执行（ultra 的宪章另有硬约束章；`tierFor` 不会自动选 ultra）。模型名能确切对上本机 transcript 里真答过的 id 时直接 `--model <id> --effort <档>` 启动，省掉 `/model` 选择器那一来回。Codex 使用独立档位，缺省模型留空交给 CLI，effort 依次是 low / medium / medium / high / xhigh。领主唯一档位来源是 `models.router`（缺省 `standard`），首建、`/new`、交接与冷恢复均按实际后端的档位表解析；已在跑的会话不自动换模型。旧顶层 `models.tiers`、steward 覆盖和档位内 `cli` 不再参与解析。
 
-**复杂的活交给 lead**。领主用 `chat_ask` / `spawn` 将整件任务交给 lead（旧 `delegate({lead:true, task})` 是别名）；lead 用 `plan_create({steps})` 把阶段开成自己的一组自派 duty，逐阶段安排 explorer、coder 与独立 reviewer，读回结果并验收后再关该步、推进下一步（`after`）。范围清楚、低风险 coding 默认 `light`；reviewer 从白板起步，按风险选 `light` / `standard` / `hard`。`renderLeadPlaybook` 随派活信封说明这些职责（同样含派活前成本估算 / 追加纪律：不相关新活并行或另起成员，只有同一验收目标的补充 / 纠正 / 返工才追加），不再开工单或预建后续执行队伍。
+**复杂的活交给 lead**。领主用 `chat_ask` / `spawn` 将整件任务交给 lead（旧 `delegate({lead:true, task})` 只是 call-only 别名）；lead 用 `plan_create({steps})` 把阶段开成自己的一组自派 duty，逐阶段安排 explorer、coder 与独立 reviewer，读回结果并验收后再关该步、推进下一步（`after`）。范围清楚、低风险 coding 默认 `light`；reviewer 从白板起步，按风险选 `light` / `standard` / `hard`。`renderLeadPlaybook` 随派活信封说明这些职责（同样含派活前成本估算 / 追加纪律：不相关新活并行或另起成员，只有同一验收目标的补充 / 纠正 / 返工才追加），不再开工单或预建后续执行队伍。
 
-**手闸**（`steward-guard.ts`）：宪章说分派，领主实际上常常自己埋头干——一忙，群里没点名的话就全排在它后面。守护进程在 PreToolUse 判定链的最前面拦它（排在 matcher、allowRules、⏱ 窗口、`skip_all` 之前，拦的不是危险而是越位）：`Edit` / `Write` / `MultiEdit` / `NotebookEdit` / `Agent` / `Task` 一律拒（Bash 写文件同拦）；读代码（Read / Grep / Glob 与 cat / grep / git show 等只读命令）放行、不计数；其余跑命令每轮最多 `chatPolicy.<群>.stewardBudget` 次（缺省 4，`-1` = 关），超了拒；corps MCP 与 ToolSearch 这类元工具不计。deny 的 reason 直接写改道说明：去 `delegate`。
+**手闸**（`steward-guard.ts`）：宪章说分派，领主实际上常常自己埋头干——一忙，群里没点名的话就全排在它后面。守护进程在 PreToolUse 判定链的最前面拦它（排在 matcher、allowRules、⏱ 窗口、`skip_all` 之前，拦的不是危险而是越位）：`Edit` / `Write` / `MultiEdit` / `NotebookEdit` / `Agent` / `Task` 一律拒（Bash 写文件同拦）；读代码（Read / Grep / Glob 与 cat / grep / git show 等只读命令）放行、不计数；其余跑命令每轮最多 `chatPolicy.<群>.stewardBudget` 次（缺省 4，`-1` = 关），超了拒；corps MCP 与 ToolSearch 这类元工具不计。deny 的 reason 直接写改道说明：`spawn` 新起一个、或 `chat_ask` 交给已有的人。
 
 ### 编排：控制流留在发起方
 
@@ -527,7 +527,7 @@ corps ext status · rotate <名字>       # 诊断 / 换口令, 需要 daemon �
 - **账本里的身份**：调用方是 daemon 作者 `ext:<名字>`（同定时任务，没有人话那种特权），每个调用方一间 adhoc room，请求 id 就是 ask 行 id；`open` / `need` / `answered` / `failed` / `canceled` 等状态都从账本现算。`wait` 一次最多 60 秒，取走结果后要 `ack`。
 - **首连自动登记**：不用预先写配置，也不用点卡。`corps start` 之后外部 agent 就能连：第一次连接（首次必须带 `--as <名字>`）时 `ask` 发现自己还没有口令，会先打一次 `enroll`（凭本机的 daemon 口令），daemon 当场落登记表 `<stateDir>/external/principals.json`、自建专属接待成员 `ext-<名小写>`、生成口令文件 `<corps home>/external/<名>.token`，并往本机主人私聊写一行留痕；再登记是幂等的。也可在配置 `external.principals[]` 里手写（同名以配置为准，`enabled: false` 即停用它）。`external.enabled` 缺省开。`/external` 下没有无鉴权路由：登记认 daemon 口令，其余认调用方自己的口令。额度缺省每分钟 10 / 每天 50 / 同时未结 5，超限 429 并往归属 room 报一次警。
 - **在 rolepage 上看得到**：每个调用方的请求落进它自己的一间 room，接待成员是这间房唯一的成员——房与接待成员在 rolepage 的会话列表里都可见，点进去是账本，再点是接待成员的名片和过程框。
-- **接待成员被收紧**：外部请求只在接待成员名下开 duty，它再自己 `delegate`。它的轮次里除 corps 自家工具外，一切调用都单次发审批卡（压过一切放行，见[审批配置](../guides/approval-config.md#特殊调用)）；改配置、换工作区、绑 / 解 / 改 room、排日程、克隆、停别的成员、写群 / 工作区记忆等一律 403；往绑定 room 说话也被拒，dm / adhoc 照常；交还给外部的答案会抹掉各种口令、JWT、`sk-` / `ghp_` 之类的密钥形态（账本里保留原文）。
+- **接待成员被收紧**：外部请求只在接待成员名下开 duty，它再自己 `chat_ask` / `spawn`。它的轮次里除 corps 自家工具外，一切调用都单次发审批卡（压过一切放行，见[审批配置](../guides/approval-config.md#特殊调用)）；改配置、换工作区、绑 / 解 / 改 room、排日程、克隆、停别的成员、写群 / 工作区记忆等一律 403；往绑定 room 说话也被拒，dm / adhoc 照常；交还给外部的答案会抹掉各种口令、JWT、`sk-` / `ghp_` 之类的密钥形态（账本里保留原文）。
 - 外部请求逾期时，升级行发到调用方的归属 room（`owner`），不是接待成员的 home。
 
 ---
@@ -603,7 +603,7 @@ corps ext status · rotate <名字>       # 诊断 / 换口令, 需要 daemon �
 
 ## 缓存冷热判定（路由冷门控）
 
-**冷热判定**（路由 `route_candidates` / `delegate` 与 roster 的忙闲列，`route.wakeCostOf`）：TTL 由 `peers.cacheTtlSec` 读最近一次分档写入（`cache_creation.ephemeral_1h/5m` → 3600 / 300 秒，读不到按 300 秒兜底）；起点由 `peers.cacheTouchMs` 读最近一次已应答请求的**开始**时刻（它前面那行 user / tool_result），读不到才退回 mtime。mtime 是响应写完的时刻，实测比请求开始晚 p50 5 秒、p99 59 秒、最长 396 秒，还会被不碰缓存的元数据行推动；在 TTL 边界附近，用它会把已经冷了的判成热。
+**冷热判定**（`route.wakeCostOf`，供 roster 的忙闲列与 `route.ts` 内部的候选表使用）：TTL 由 `peers.cacheTtlSec` 读最近一次分档写入（`cache_creation.ephemeral_1h/5m` → 3600 / 300 秒，读不到按 300 秒兜底）；起点由 `peers.cacheTouchMs` 读最近一次已应答请求的**开始**时刻（它前面那行 user / tool_result），读不到才退回 mtime。mtime 是响应写完的时刻，实测比请求开始晚 p50 5 秒、p99 59 秒、最长 396 秒，还会被不碰缓存的元数据行推动；在 TTL 边界附近，用它会把已经冷了的判成热。
 
 ---
 
