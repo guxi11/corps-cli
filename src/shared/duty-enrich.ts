@@ -127,7 +127,11 @@ export interface EnrichOpt {
 export const enrichBoard = (board: DutyBoard, states: readonly RoomState[], n: RenderNames, rd: TurnReader, opt: EnrichOpt = {}): DutyBoard => {
   let cards = boardCardsOf(board);
   if (opt.keys) cards = cards.filter((c) => opt.keys!.has(c.key));
-  else if (opt.limit !== undefined) cards = cards.slice(0, Math.max(0, opt.limit));
+  else if (opt.limit !== undefined) {
+    // 在跑的卡 (blocker=running) 不受 limit 限: 「正在: …」是它的当前执行态, 不能排在第 31 张就要点开才见 (liveOf 只是内存读, 很便宜)。
+    const head = Math.max(0, opt.limit);
+    cards = cards.filter((c, i) => i < head || c.blocker === "running");
+  }
   enrichCards(cards, states, n, rd);
   return board;
 };
