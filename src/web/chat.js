@@ -611,6 +611,959 @@
       : rankTip(steward, host, lead);
     return '<span class="gs-gear' + (host ? ' gs-host' : '') + '" title="' + esc(tip) + '">' + gearIcon(g, 'gs-ico', 11) + '</span>';
   };
+  // ══ 关系图 (统计旁的面板, 与统计共用正文窗口) ══
+  var graphEl = $('#graph-in');
+  // ── 二部图 ─────────────────────────────────────────────────────────
+  var participants = function (rooms) {
+    var seen = {};
+    (rooms || []).forEach(function (r) {
+      (r.members || []).forEach(function (m) {
+        if (m.role === 'monitor') return;   // 兜底: monitor 不当成员画进图 (新数据已在服务端从 members 里排除)
+        var id = nodeIdOf(m.who);
+        if (id) seen[id] = true;
+      });
+    });
+    // 画在图上的 room, 它的成员一个都不能缺: 以前这里按活跃度 / 时间窗再筛一遍成员,
+    // 被筛掉的成员没有节点, room 的成员边画不出来, 两人 dm 就剩一个孤零零的 room 胶囊。
+    // room 本身已经按时间窗 / 未决 duty 取舍过, 成员跟着 room 走。
+    return Object.keys(seen).map(nodeOf);
+  };
+  // ── 力导向图 ───────────────────────────────────────────────────────
+  //  room = 胶囊, 人 = 方块, wizard = 圆点 (填色 / 外圈示意 working · idle · warm · cold)。
+  //  边三种: 成员 (细灰) / host → room (橙色加粗) / 两个 wizard 的 dm 收成的直连线 (点线 = 打开那个 room)。
+  //  布局 = stress majorization (无依赖, 见 gStep): 初次出图从径向树起点一次排到收敛,
+  //  之后在帧循环里继续松弛; 拖节点会升温, 邻居跟着走, 松手后放开它继续排布。
+  //  数据刷新只做增量: 节点对象 (坐标 / 速度) 常驻在 S.gnodes, 新来的落在邻居旁, 没了的删掉,
+  //  其余只改样式 / 文字 —— 不整图重建、不重排; 只有节点或边真的增减才给模拟补一点热量。
+  // 有人 (human) 的 room 始终画 room 节点; 只有恰好两个 wizard 才收成直连线。
+  var directPair = function (r, people) {
+    if (r.channel) return null;   // 频道名下的 room (帖子 / 存档) 必须留成 room 节点: 它要被画进频道框, 收成直连线就出框了
+    var ids = {}, human = false;
+    (r.members || []).forEach(function (m) {
+      if (m.role === 'monitor') return;   // monitor 不是成员, 不参与「两人 wizard 收成直连线」的判断
+      var id = nodeIdOf(m.who);
+      if (!id) return;
+      ids[id] = true;
+      if (m.who.kind !== 'wizard') human = true;
+    });
+    var ks = Object.keys(ids);
+    if (human || ks.length !== 2) return null;
+    var have = {};
+    people.forEach(function (p) { have[p.target] = true; });
+    return have[ks[0]] && have[ks[1]] ? ks : null;
+  };
+  // 刚结束: 空闲 (busy→idle) 后 FADE_MS 内, 节点从醒目色渐变回常态色。结束时刻 = 名册的 lastTs (空闲时它就是最后一次写盘, 即那一轮收口),
+  // 所以页面重载 / 晚开页也能按「已过多久」补算剩余 fade, 不重播满程; 不另记状态、不给每个节点挂 JS 定时器 ——
+  // 动画是 CSS (负 animation-delay 对齐进度), 世界视图 6s 一拍的重画顺带摘掉过期的 class。只认有注册表事实的 (known): 占位节点的 lastTs 是 room 动静, 不是收口。
+  var FADE_MS = 180000;
+  var fadeAtOf = function (n) {
+    if (n.kind === 'human' || !n.known || !n.lastTs || stateOfNode(n) !== 'idle') return 0;
+    var el = srvNow() - n.lastTs;
+    return el >= 0 && el < FADE_MS ? n.lastTs : 0;
+  };
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  var nodeR = function (p) { return NODE_R; };
+
+  // 帽子要戴的「头顶」半径: 奇数边是尖 (外接圆半径), 偶数边是平顶 (内切圆半径 = r·cos(π/n)), 圆就是圆。
+  var topR = function (n, r) { return n && n % 2 === 0 ? r * Math.cos(Math.PI / n) : r; };
+  // 图上 room 胶囊里的字: 帖子 room 在频道框里, 名字本来就不带频道名 (见 topicName); 完整名在 tooltip。
+  // 旧的频道 room (kind=channel) 现在只是只读存档, 名字前冠「存档 · 」(再配 .arch 的弱化样式)。
+  var graphLabel = function (r) {
+    var l = roomLabelOf(r);
+    return isContainer(r) ? '存档 · ' + l : l;
+  };
+  // ── 频道框 ──
+  // 频道不是 room, 但图上要把它名下的 room (topic room / 旧帖子 room / 存档频道 room) 框在一起。框 = 每个在**这个窗口里真有 room** 的频道一个
+  // (窗口内一个 room 都没有的频道整框不出, 连标题一起隐藏); 里面只装「窗口内画出来的」room; 人 (wizard / 用户) 不进框, 布局时被推到框外。框不是节点: 它由一个看不见的 hub 节点 (id `c:<topic_id>`, 用虚拟边连着框内每个 room) 把
+  // 一个频道的 room 聚在一起, 再按框内 room 的包围盒现算矩形 (gFrameBox); hub 不画、不参与碰撞, 虚拟边 (virt) 不画、不参与交叉 / 让点。
+  var channelFrames = function (rooms) {
+    var by = {}, order = [];
+    var touch = function (id, name, host) {
+      if (!by[id]) { by[id] = { id: 'c:' + id, cid: id, name: '', host: null, rooms: [] }; order.push(id); }
+      var f = by[id];
+      // 服务端的原始占位 (`chat:<id>`) 不算名字: 后面哪个来源有真名就用它。
+      if (name && name !== 'chat:' + id && (!f.name || f.name === 'chat:' + id)) f.name = name;
+      if (host && !f.host) f.host = host;
+      return f;
+    };
+    (W.channels || []).forEach(function (c) { touch(c.id, c.name, c.host); });
+    // room.channel.name 是读时算的 (可能已掺进 chatNames 的 cwd 自动名): 只把频道**自己那个 room 的人起 title**
+    // 当名字用 (room_name 过的才算人起的名字); 帖子 room 的 title 是帖子名, 不能拿来命名频道。
+    rooms.forEach(function (r) { if (r.channel && r.channel.id) touch(r.channel.id, isContainer(r) ? r.title : '', r.channel.host).rooms.push(r.id); });
+    return order.filter(function (id) { return by[id].rooms.length; }).sort().map(function (id) {
+      var f = by[id]; f.name = channelName(f.cid, f.name);
+      return f;
+    });
+  };
+  // 文字宽的估值 (12px 粗体): 汉字 / 全角 12.5, emoji 15, 其余 7。
+  var textW = function (t) {
+    return Array.from(String(t)).reduce(function (w, ch) { var c = ch.codePointAt(0); return w + (c > 0xffff ? 15 : c >= 0x2e80 ? 12.5 : 7); }, 0);
+  };
+  // 胶囊里 13px 字的宽度 (px): 汉字 / 全角 13, emoji 15, 其余 7.2。
+  var gCharW = function (ch) { var c = ch.codePointAt(0); return c > 0xffff ? 15 : c >= 0x2e80 ? 13 : 7.2; };
+  var gTextW = function (t) {
+    return Array.from(String(t == null ? '' : t)).reduce(function (w, ch) { return w + gCharW(ch); }, 0);
+  };
+  // 胶囊每行名字的像素预算 (不含图标): 窄屏 ~9 个汉字, 宽屏 ~12 个汉字; 折两行合计比原来的单行上限更长。
+  var gRoomLineW = function () { return (panelBox().w || 332) <= 420 ? 122 : 170; };
+  // 名字折成至多两行 (按真字宽折断): 放得下一行就一行, 否则找让较长一行最短的折点 (两行尽量均衡,
+  // 胶囊不会为第一行撑到满宽); 两行还放不下就第二行末尾截断加省略号。完整名留在 tooltip (<title>)。
+  var roomLabelLines = function (label) {
+    var maxW = gRoomLineW();
+    var cs = Array.from(String(label == null ? '' : label));
+    var totalW = gTextW(cs.join(''));
+    if (totalW <= maxW || cs.length < 2) return [cs.join('')];
+    var best = 0, bestMax = Infinity, w1 = 0;
+    for (var k = 1; k < cs.length; k++) {
+      w1 += gCharW(cs[k - 1]);
+      if (w1 > maxW) break;
+      var w2 = totalW - w1, mm = Math.max(w1, w2);
+      if (w2 <= maxW && mm < bestMax) { bestMax = mm; best = k; }
+    }
+    if (best) return [cs.slice(0, best).join(''), cs.slice(best).join('')];
+    var line = '', w = 0, i = 0;
+    while (i < cs.length) { var cw = gCharW(cs[i]); if (w + cw > maxW && line) break; line += cs[i]; w += cw; i++; }
+    var l2 = [], w2 = 0, ew = gCharW('…');
+    while (i < cs.length) { var c2 = gCharW(cs[i]); if (w2 + c2 + ew > maxW) break; l2.push(cs[i]); w2 += c2; i++; }
+    return [line, l2.join('') + '…'];
+  };
+  // 框的标题: 频道名 + 领主冠 + 「领主」名 (频道绑的 host 身份就是领主; 没绑显示「未绑领主」; 冠是 FT_CROWN 占位字的位置上叠的小 svg, 见 syncFrameCrown) ; 窄屏截得更短 (monitor 不在标题里, 它是 room 节点旁的小节点, 见 graphModel)。w = 标题像素宽 (框宽 minW 按它兜底)。
+  var FT_CROWN = '\u3000';   // 全角空格: 标题文字里给领主冠留的位置 (测它的起点放冠)
+  var frameTitle = function (f) {
+    var narrow = (panelBox().w || 332) <= 420;
+    var name = clipText(f.name, narrow ? 8 : 14);
+    var host = f.host && f.host.name ? clipText(f.host.name, narrow ? 7 : 12) : '';
+    var tail = host ? ' · ' + FT_CROWN + ' 领主 ' + host : ' · 未绑领主';
+    return { name: name, tail: tail, bound: !!host, w: textW(name + tail) };
+  };
+  var FR_PAD = 12, FR_HEAD = 26;   // 框离框内 room 的边距 / 顶部标题条高
+  // 框的矩形: 框内 room 的包围盒 (胶囊 ±3 / ±16) 外扩 FR_PAD, 顶上多留标题条, 宽不小于标题 (框一定有 room: 空频道不出框)。
+  // X / Y 把布局坐标映成屏幕坐标 (布局里传恒等), 边距是固定像素, 不随视野缩放。
+  var gFrameBox = function (f, X, Y) {
+    var minW = frameTitle(f).w + 24;
+    var x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    f.nodes.concat(f.mons || []).forEach(function (p) {
+      var hh = (p.h || 26) / 2 + 3, hw = p.w / 2 + 3, x = X(p), y = Y(p);
+      x0 = Math.min(x0, x - hw); x1 = Math.max(x1, x + hw); y0 = Math.min(y0, y - hh); y1 = Math.max(y1, y + hh);
+    });
+    x0 -= FR_PAD; x1 += FR_PAD; y0 -= FR_PAD + FR_HEAD; y1 += FR_PAD;
+    return { x0: x0, x1: Math.max(x1, x0 + minW), y0: y0, y1: y1 };
+  };
+  // 这一轮想画的图 (纯数据, 不碰坐标): 节点 + 边, 边按身份去重。
+  var graphModel = function (rooms, people, directs) {
+    var nodes = [], links = [], seen = {}, have = {};
+    rooms.forEach(function (r) {
+      // 胶囊按真实字宽估 (13px: 汉字 13 / emoji 15 / ASCII 7.2), 名字折两行 (见 roomLabelLines);
+      // 选中的 room 名字加粗 (见 CSS .rv-room.on > text), 字宽再 ×1.14, 胶囊跟着撑开, 免得字溢出边框 / 压到两侧 chevron.
+      // 图标 (emoji / #️⃣) + 空格按 ~22px 估, 实际图标在 nodeHtml 里画。
+      var label = graphLabel(r);
+      var lines = roomLabelLines(label);
+      var sel = !!D.roomId && D.roomId === r.id;
+      var lineW = lines.reduce(function (m, l) { return Math.max(m, gTextW(l)); }, 0) * (sel ? 1.14 : 1);
+      var w = Math.max(64, 8 + 22 + lineW + 10);
+      var h = lines.length > 1 ? 40 : 26;
+      nodes.push({ id: 'r:' + r.id, ref: r, label: label, lines: lines, isRoom: true, w: w, h: h, r: Math.max(w, 22) / 2 });
+    });
+    people.forEach(function (p) {
+      have['p:' + p.target] = true;
+      nodes.push({ id: 'p:' + p.target, ref: p, isRoom: false, w: 0, r: nodeR(p) });
+    });
+    var add = function (l) { if (!seen[l.key]) { seen[l.key] = true; links.push(l); } };
+    rooms.forEach(function (r) {
+      (r.members || []).forEach(function (m) {
+        var pid = 'p:' + nodeIdOf(m.who);
+        // host 边方向 = room → host (线从 room 出发, 箭头落在 host 的圆点边上); 普通成员边无向、同样粗细。
+        if (have[pid]) add({ key: 'm|' + r.id + '|' + pid, a: 'r:' + r.id, b: pid, room: r.id, host: !!m.host });
+      });
+    });
+    // 频道框: 每个频道一个 hub + 连向框内各 room 的虚拟边 (不画)。归属由框表达, 不再有「帖子 → 频道 room」的弱连线。
+    var frames = channelFrames(rooms);
+    frames.forEach(function (f) {
+      nodes.push({ id: f.id, hub: true, ref: f, isRoom: false, w: 0, r: 0 });
+      f.rooms.forEach(function (rid) { add({ key: 'f|' + f.id + '|' + rid, a: f.id, b: 'r:' + rid, room: rid, virt: true }); });
+    });
+    // 框与框之间再串一条虚拟边: 否则没有真实边连着的框 (只有孤立 host 的频道) 会被当成不连通块甩到图的远处。
+    frames.forEach(function (f, i) { if (i) add({ key: 'f|' + frames[i - 1].id + '|' + f.id, a: frames[i - 1].id, b: f.id, room: '', virt: true }); });
+    // 节点级 host: 在任一 room 里是 host 就戴礼帽 (边上不再有箭头)。
+    var hostIds = {};
+    links.forEach(function (l) { if (l.host) hostIds[l.b] = true; });
+    nodes.forEach(function (n) { if (hostIds[n.id]) n.host = true; });
+    (directs || []).forEach(function (d) {
+      add({ key: 'd|' + d.room.id, a: 'p:' + d.pair[0], b: 'p:' + d.pair[1], room: d.room.id, direct: true, unread: unreadOf(d.room) > 0 });
+    });
+    return { nodes: nodes, links: links, frames: frames };
+  };
+  // 把 model 并进常驻节点表: 已有的沿用对象 (坐标 / 速度 / 钉子都在), 新的落在已就位邻居的旁边。
+  // 图所在面板的尺寸: 每次 reconcile / viewBox 都现读 clientWidth 会把刚改的 DOM 强制同步排版一遍 (点 room 一次两趟, 24~116ms)。
+  // 缓存一份, 由 ResizeObserver (尺寸真变了才触发) 刷新; 还没有缓存时读一次。
+  var panelBox = function () {
+    if (!S.panelBox) S.panelBox = { w: graphEl.clientWidth, h: graphEl.clientHeight };
+    return S.panelBox;
+  };
+  // 图例的高度: 窄屏上它折成两行, 写死的余量会让第二行 (lead / 大小) 被压到底栏下面。量一次缓存, 面板尺寸变了 (panelBox 作废) 再量。
+  var legendH = function () {
+    if (S.lgBox !== S.panelBox || !S.lgH) {
+      var e = graphEl.querySelector('.rv-legend');
+      S.lgH = e ? e.offsetHeight : 0; S.lgBox = S.panelBox;
+    }
+    return S.lgH || 24;
+  };
+  var reconcileGraph = function (model) {
+    var old = S.gnodes || {}, next = {}, fresh = [];
+    var nb = {};
+    model.links.forEach(function (l) { (nb[l.a] = nb[l.a] || []).push(l.b); (nb[l.b] = nb[l.b] || []).push(l.a); });
+    model.nodes.forEach(function (n) {
+      var o = old[n.id];
+      if (o) { o.ref = n.ref; o.label = n.label; o.lines = n.lines; o.w = n.w; o.h = n.h; o.r = n.r; next[n.id] = o; } else { next[n.id] = n; fresh.push(n); }
+    });
+    var panelW = Math.max(240, (panelBox().w || 332) - 12);
+    var panelH = Math.max(300, (panelBox().h || 620) - 30);
+    var hw = Math.max(104, Math.min(panelW * 0.46, Math.sqrt(model.nodes.length) * 26));
+    var hh = hw * Math.max(1.4, Math.min(2.2, panelH / panelW));
+    fresh.forEach(function (n, i) {
+      var ps = (nb[n.id] || []).map(function (id) { return next[id]; }).filter(function (p) { return p && p.x !== undefined; });
+      var ang = (Object.keys(old).length + i) * 2.39996;
+      if (ps.length) {
+        var cx = 0, cy = 0;
+        ps.forEach(function (p) { cx += p.x; cy += p.y; });
+        n.x = cx / ps.length + Math.cos(ang) * 42; n.y = cy / ps.length + Math.sin(ang) * 42;
+      } else { n.x = Math.cos(ang) * hw * 0.85; n.y = Math.sin(ang) * hh * 0.85; }
+    });
+    var gone = Object.keys(old).filter(function (id) { return !next[id]; }).length;
+    S.gnodes = next;
+    var links = model.links.map(function (l) { l.s = next[l.a]; l.t = next[l.b]; return l; });
+    var lsig = links.map(function (l) { return l.key; }).sort().join(',');
+    var changed = fresh.length > 0 || gone > 0 || lsig !== S.glsig;
+    S.glsig = lsig;
+    // 框: 每轮的 frame 对象是新的, 把 hub / 框内 room 解析成常驻节点 (坐标在节点上)。
+    var frames = (model.frames || []).map(function (f) {
+      f.hub = next[f.id];
+      f.nodes = f.rooms.map(function (rid) { return next['r:' + rid]; }).filter(Boolean);
+      f.set = {};
+      f.nodes.forEach(function (n) { f.set[n.id] = true; });
+      return f;
+    });
+    return { g: { nodes: model.nodes.map(function (n) { return next[n.id]; }), links: links, frames: frames, hw: hw, hh: hh }, changed: changed };
+  };
+  // 布局 = stress majorization (局部 SMACOF, 即 Graphviz neato 的做法): 任意两点的目标距离 = 图上的带权最短路,
+  // 每一步把每个点挪到「让它与所有点的距离最接近目标」的位置 (权 1/d², 近处的关系说了算)。比之前的
+  // 斥力 + 弹簧 + 交叉力 + 椭圆墙 + 随机多起点 (几项互相打架, 真实拓扑上 10~30 条交叉、叶子叠成一团、每次增量整图挪动)
+  // 少了所有调不平的魔数: 一份确定的起点 (径向树) 跑到收敛就是结果, 增量从当前位置接着收敛, 只动该动的。
+  // 节点不重叠由一个包围盒碰撞项单独负责 (含名字标签, 按缩放后的字号算)。
+  var GK = 70;   // 一条普通边的目标长度 (像素, 间距倍数 S.gs = 1 时): 名字是 16px 字, 一个名字 ~70~100px 宽, 边要比它长一截
+  var gDeg = function (g) {
+    if (g._deg) return g._deg;
+    var d = {};
+    g.links.forEach(function (l) { if (l.virt) return; d[l.s.id] = (d[l.s.id] || 0) + 1; d[l.t.id] = (d[l.t.id] || 0) + 1; });
+    return (g._deg = d);
+  };
+  // 边的目标长度: 枢纽的边要长到一圈放得下它所有的邻居 (每个邻居约占 44px 弧长, 名字上下错开), 否则叶子只能叠在一起;
+  // room 胶囊比圆点宽, 边从胶囊中心出发, 补上胶囊的半宽; host 边略短, 让 host 贴着自己的 room。
+  var gLen = function (g, l) {
+    // 框内 room 到 hub 的虚拟边: 短, 让一个频道的 room 聚成一团 (不随间距倍数放大, 框才紧凑)。
+    if (l.virt) return l.s.isRoom || l.t.isRoom ? (l.s.isRoom ? l.s : l.t).w * 0.3 + 28 : 120;
+    var dg = gDeg(g), m = Math.max(dg[l.s.id] || 1, dg[l.t.id] || 1);
+    var ex = (l.s.isRoom ? l.s.w / 2 - 10 : 0) + (l.t.isRoom ? l.t.w / 2 - 10 : 0);
+    return (Math.max(GK, m * 44 / (2 * Math.PI)) * (l.host ? 0.85 : 1) + ex) * (S.gs || 1);
+  };
+  // 目标距离矩阵 (Floyd, n ≤ 一两百时几毫秒): 拓扑或 room 宽度没变就沿用上一份。不连通的块按「比最远还远一点」摆在旁边。
+  var gPrep = function (g) {
+    if (g._D) return g._D;
+    var ns = g.nodes, n = ns.length, ix = {}, i, j, k;
+    var key = ns.map(function (p) { return p.id + ':' + (p.w || 0) + ':' + (p.h || 0); }).join('|') + '#' + S.glsig + '@' + (S.gs || 1);
+    if (S.gD && S.gD.key === key) return (g._D = S.gD.D);
+    var D = new Float64Array(n * n).fill(Infinity);
+    ns.forEach(function (p, i) { ix[p.id] = i; D[i * n + i] = 0; });
+    g.links.forEach(function (l) {
+      var a = ix[l.s.id], b = ix[l.t.id], L = gLen(g, l);
+      if (a !== b && L < D[a * n + b]) { D[a * n + b] = L; D[b * n + a] = L; }
+    });
+    var E = D.slice();   // 直接相连的两点
+    for (k = 0; k < n; k++) for (i = 0; i < n; i++) {
+      var dik = D[i * n + k];
+      if (dik === Infinity) continue;
+      for (j = 0; j < n; j++) { var v = dik + D[k * n + j]; if (v < D[i * n + j]) D[i * n + j] = v; }
+    }
+    // 相连的两点按自己那条边的长度, 不让最短路改短: 否则 A–B 的边比 A–C–B 绕路还长时, 目标距离会被压成
+    // 「C 正好在 A、B 连线上」, 三角形塌成一条线, 两条边叠在第三条上。
+    for (i = 0; i < n * n; i++) if (E[i] !== Infinity && E[i] > D[i]) D[i] = E[i];
+    var mx = 0;
+    for (i = 0; i < n * n; i++) if (D[i] !== Infinity && D[i] > mx) mx = D[i];
+    for (i = 0; i < n * n; i++) if (D[i] === Infinity) D[i] = mx * 0.6 + GK * 2;
+    S.gD = { key: key, D: D };
+    return (g._D = D);
+  };
+  // 布局坐标就是屏幕像素 (视野缩放 k = 1 时): 节点半径、名字字号都是固定像素 (人 / wizard 名字 GFS = 12px, room 胶囊 13px, 字号在 CSS .rv-nm / .rv-room text, 名字基线 y 见 nodeHtml),
+  // 不随画布缩放; 画布大小只改变间距 —— 首排按面板大小把目标边长整体乘 S.gs (gFitScale)。
+  var GFS = 12;
+  var gNameMax = function () { return (panelBox().w || 332) <= 420 ? 9 : 11; };   // 名字最多几个字, 再长省略号 (窄屏更短)
+  // 包围盒 [半宽, 半高, 中心下移] (像素): 人 = 圆点 + 下方名字, 圆点上方留 4 (选中环 / 视角箭头在左右); room = 胶囊 (单行 26 高 / 两行 40 高)。
+  var gBox = function (p) {
+    if (p.hub) return [0, 0, 0];
+    if (p.isRoom) return [p.w / 2 + 3, (p.h || 26) / 2 + 3, 0];
+    var hw = Math.max(p.r + 12, Math.min(gNameMax(), String((p.ref && p.ref.name) || '').length) * 0.29 * GFS + 3);
+    var top = p.r + 4, bot = p.r + 5 + GFS;
+    return [hw, (top + bot) / 2, (bot - top) / 2];
+  };
+  // 碰撞: 两个包围盒相交就沿穿透最浅的轴各退一半 (被钉住的不动, 另一个退全程)。
+  var gCollide = function (g, s) {
+    var ns = g.nodes, n = ns.length;
+    var bs = ns.map(gBox);
+    for (var a = 0; a < n; a++) for (var b = a + 1; b < n; b++) {
+      var p = ns[a], q = ns[b], A = bs[a], B = bs[b];
+      var dx = q.x - p.x, dy = (q.y + B[2]) - (p.y + A[2]);
+      var ox = A[0] + B[0] - Math.abs(dx), oy = A[1] + B[1] - Math.abs(dy);
+      if (ox <= 0 || oy <= 0) continue;
+      var fp = p.fx == null, fq = q.fx == null;
+      if (!fp && !fq) continue;
+      var wp = fp && fq ? 0.5 : fp ? 1 : 0;
+      if (ox < oy) { var mx = ox * s * (dx < 0 ? -1 : 1); p.x -= mx * wp; q.x += mx * (1 - wp); }
+      else { var my = oy * s * (dy < 0 ? -1 : 1); p.y -= my * wp; q.y += my * (1 - wp); }
+    }
+  };
+  // 框的碰撞 (只在有频道框时): ① 不属于某框的节点 (别的 room / 人 / wizard) 的包围盒压进了这个框, 沿「出框最近」的方向推出去 (被钉住的不动);
+  // ② 两个框的矩形相交, 沿穿透最浅的轴把两边框内的 room 各退一半。框没有自己的坐标, 矩形每步由框内 room 现算 (gFrameBox)。
+  var gFrameCollide = function (g, s) {
+    var fs = g.frames;
+    if (!fs || !fs.length) return;
+    var ix = function (p) { return p.x; }, iy = function (p) { return p.y; };
+    var rs = fs.map(function (f) { return gFrameBox(f, ix, iy); });
+    // 视野缩到 1 以下 (窄屏塞频道框) 时, 节点形状 (圆的半径 / 名字宽度) 不跟着缩: 判「压进框」要按屏幕尺寸
+    // 把节点包围盒放大 1/k, 否则框边会切掉一点圆点 (图上看是人贴/压在虚线上)。
+    var vk = Math.max(0.5, Math.min(1, (S.gvNow && S.gvNow.k) || 1)), ik = 1 / vk;
+    fs.forEach(function (f, i) {
+      var R = rs[i];
+      g.nodes.forEach(function (p) {
+        if (p.hub || p.fx != null || f.set[p.id]) return;
+        var b = gBox(p), cy = p.y + b[2], l = p.x - b[0] * ik, r = p.x + b[0] * ik, t = cy - b[1] * ik, d = cy + b[1] * ik;
+        if (r <= R.x0 || l >= R.x1 || d <= R.y0 || t >= R.y1) return;
+        // 只推到框边 (m = 穿透), 不额外加固定 10px 空隙: 加了它会每帧过冲 —— 这一帧被推出框 10px, 下一帧 gCollide
+        // 把邻居推回来又被整段推出 20px, 60fps 下就是 +-10~20px 的抖动 (拖动时最明显)。不阻尼: 阻尼会让被两个
+        // 约束夹住的人停在框内十几到几十像素 (实测 q50 12px), 全推反而每帧停在框边上 (实测 q50 1px)。
+        var ex = [r - R.x0, R.x1 - l, d - R.y0, R.y1 - t], k = ex.indexOf(Math.min.apply(null, ex)), m = ex[k] * s;
+        if (k === 0) p.x -= m; else if (k === 1) p.x += m; else if (k === 2) p.y -= m; else p.y += m;
+      });
+    });
+    for (var a = 0; a < fs.length; a++) for (var c = a + 1; c < fs.length; c++) {
+      var A = rs[a], B = rs[c];
+      var ox = Math.min(A.x1, B.x1) - Math.max(A.x0, B.x0), oy = Math.min(A.y1, B.y1) - Math.max(A.y0, B.y0);
+      if (ox <= 0 || oy <= 0) continue;
+      // 窄长的面板 (手机 / 左栏) 优先上下错开、宽面板优先左右错开: 框很大, 沿面板的短边排会把图撑出画布。
+      var horiz = g.hh >= g.hw ? ox < oy * 0.4 : ox < oy * 2.5, sg = horiz ? ((A.x0 + A.x1) < (B.x0 + B.x1) ? -1 : 1) : ((A.y0 + A.y1) < (B.y0 + B.y1) ? -1 : 1), m2 = (horiz ? ox : oy) * s / 2;
+      var mv = function (f, dir) {
+        f.nodes.concat(f.mons || []).forEach(function (p) { if (p.fx == null) { if (horiz) p.x += dir * m2; else p.y += dir * m2; } });
+      };
+      mv(fs[a], sg); mv(fs[c], -sg);
+    }
+  };
+  // 边让点: 一个点离一条不以它为端点的边太近 (投影在线段内部) 就沿法线推到够远 —— stress 只管点对点的距离,
+  // 不管点压在边上; 三角形挤扁时第三个点会躺在对边上, 边和点完全重叠看不出连着谁。只推点, 不动边的两端:
+  // 枢纽是几十条边的端点, 每条都让它退一点会把整张图推着走。正好共线 (距离 0) 时按点的序号奇偶定往哪边推, 保持确定性。
+  // 推离一条边可能又推到另一条边上 (点夹在两条边之间): 最多来回三遍, 直到一遍里没人再动。
+  var gEdgeClear = function (g) {
+    var ns = g.nodes, ls = g.links, moved = true;
+    for (var pass = 0; pass < 3 && moved; pass++) {
+      moved = false;
+      for (var li = 0; li < ls.length; li++) {
+        var l = ls[li], A = l.s, B = l.t, vx = B.x - A.x, vy = B.y - A.y, L2 = vx * vx + vy * vy;
+        if (l.virt || L2 < 1) continue;
+        var Ln = Math.sqrt(L2), nx = -vy / Ln, ny = vx / Ln;
+        for (var i = 0; i < ns.length; i++) {
+          var p = ns[i];
+          if (p === A || p === B || p.fx != null || p.hub) continue;
+          var t = ((p.x - A.x) * vx + (p.y - A.y) * vy) / L2;
+          if (t <= 0.03 || t >= 0.97) continue;
+          var d = (p.x - A.x - t * vx) * nx + (p.y - A.y - t * vy) * ny;
+          var gap = (p.isRoom ? (p.h || 26) / 2 : p.r) + 6 - Math.abs(d);
+          if (gap <= 0) continue;
+          var m = gap * (d > 0.01 ? 1 : d < -0.01 ? -1 : (i % 2 ? 1 : -1));
+          p.x += nx * m; p.y += ny * m; moved = true;
+        }
+      }
+    }
+  };
+  // 一步: 每个点一次局部 SMACOF 更新 (Gauss–Seidel, 就地), alpha 决定这一步走多远; 被钉住 (拖动中) 的 fx/fy 不动。
+  // g.anchor (拖动时): 每个点额外拴在拖动开始时的位置上, 权重 = 它全部 stress 权重 —— 离被拖点越远越不动;
+  // 不拴的话 stress 只认相对距离, 拖一个点整张图会跟着平移。cs = 碰撞力度 (缺省随 alpha); rough = 不做边让点 (首排的粗排阶段, 先让 stress 把大形状排开, 早推会把点推过别的边)。返回这一步最大的位移, 供收敛判断。
+  var gStep = function (g, alpha, cs, rough) {
+    var ns = g.nodes, n = ns.length, mv = 0;
+    if (n < 2) return 0;
+    var D = gPrep(g), t = Math.min(1, alpha * 2.5), an = g.anchor;
+    for (var i = 0; i < n; i++) {
+      var p = ns[i];
+      if (p.fx != null) { p.x = p.fx; p.y = p.fy; continue; }
+      var sx = 0, sy = 0, sw = 0;
+      for (var j = 0; j < n; j++) {
+        if (j === i) continue;
+        var q = ns[j], d = D[i * n + j], w = 1 / (d * d);
+        var dx = p.x - q.x, dy = p.y - q.y, e = Math.sqrt(dx * dx + dy * dy);
+        if (e < 0.01) { dx = 0.5 - Math.random(); dy = 0.5 - Math.random(); e = Math.sqrt(dx * dx + dy * dy); }
+        sx += w * (q.x + d * dx / e); sy += w * (q.y + d * dy / e); sw += w;
+      }
+      if (an && an[p.id]) { sx += sw * an[p.id][0]; sy += sw * an[p.id][1]; sw *= 2; }
+      var mx = (sx / sw - p.x) * t, my = (sy / sw - p.y) * t;
+      p.x += mx; p.y += my;
+      mv = Math.max(mv, Math.abs(mx), Math.abs(my));
+    }
+    gCollide(g, cs == null ? 1 : cs);
+    gFrameCollide(g, cs == null ? 1 : cs);
+    // 边让点是硬约束 (每步把压边的点整段推出去), 不随热量衰减: 软的话热量小时 stress 每帧往回拉一点, 又慢慢压回边上。
+    if (!rough) gEdgeClear(g);
+    return mv;
+  };
+  // 径向树起点: 每个连通块从度数最大的点 BFS, 子树按叶子数分扇区、按目标边长外推 —— 树上零交叉, stress 只需微调。
+  var gRadialInit = function (g) {
+    var ns = g.nodes, dg = gDeg(g), adj = {}, done = {}, offX = 0;
+    g.links.forEach(function (l) { (adj[l.s.id] = adj[l.s.id] || []).push(l); (adj[l.t.id] = adj[l.t.id] || []).push(l); });
+    var other = function (l, u) { return l.s === u ? l.t : l.s; };
+    ns.slice().sort(function (a, b) { return (dg[b.id] || 0) - (dg[a.id] || 0) || (a.id < b.id ? -1 : 1); }).forEach(function (root) {
+      if (done[root.id]) return;
+      var kids = {}, q = [root], comp = [], leaves = {}, R = 0;
+      done[root.id] = true;
+      while (q.length) {
+        var u = q.shift();
+        comp.push(u); kids[u.id] = [];
+        (adj[u.id] || []).slice().sort(function (a, b) { return (dg[other(a, u).id] || 0) - (dg[other(b, u).id] || 0); }).forEach(function (l) {
+          var v = other(l, u);
+          if (done[v.id]) return;
+          done[v.id] = true; kids[u.id].push({ v: v, len: gLen(g, l) }); q.push(v);
+        });
+      }
+      var count = function (u) { var k = kids[u.id]; return (leaves[u.id] = k.length ? k.reduce(function (s, c) { return s + count(c.v); }, 0) : 1); };
+      var place = function (u, a0, a1, rad) {
+        var at = a0;
+        kids[u.id].forEach(function (c) {
+          var w = (a1 - a0) * leaves[c.v.id] / leaves[u.id], mid = at + w / 2, r = rad + c.len;
+          c.v.x = Math.cos(mid) * r; c.v.y = Math.sin(mid) * r; R = Math.max(R, r);
+          place(c.v, at, at + w, r); at += w;
+        });
+      };
+      count(root);
+      root.x = 0; root.y = 0;
+      place(root, -Math.PI, Math.PI, 0);
+      comp.forEach(function (p) { p.x += offX + R; });
+      offX += 2 * R + GK * 2;
+    });
+    var cx = 0;
+    ns.forEach(function (p) { cx += p.x; });
+    cx /= ns.length || 1;
+    ns.forEach(function (p) { p.x -= cx; });
+  };
+  // 主轴转到面板的长边方向: 只转不缩, 距离一概不变 (左栏竖条 / 宽屏都填得满)。
+  var gAlign = function (g) {
+    var ns = g.nodes, n = ns.length;
+    if (n < 3) return;
+    var cx = 0, cy = 0, sxx = 0, syy = 0, sxy = 0;
+    ns.forEach(function (p) { cx += p.x; cy += p.y; });
+    cx /= n; cy /= n;
+    ns.forEach(function (p) { var x = p.x - cx, y = p.y - cy; sxx += x * x; syy += y * y; sxy += x * y; });
+    var rot = (g.hh >= g.hw ? Math.PI / 2 : 0) - 0.5 * Math.atan2(2 * sxy, sxx - syy), c = Math.cos(rot), s = Math.sin(rot);
+    ns.forEach(function (p) { var x = p.x - cx, y = p.y - cy; p.x = x * c - y * s; p.y = x * s + y * c; });
+  };
+  // 图的画布 (像素): 面板减去标题行与图例 (legendH 量图例实际高度: 窄屏折两行时第二行不被压到底栏下)。
+  var gPanel = function () {
+    return { w: Math.max(240, (panelBox().w || 332) - 12), h: Math.max(260, (panelBox().h || 620) - 38 - legendH()) };
+  };
+  // 要多大的缩放才能把整张图 (节点中心 ± 各自的像素包围盒) 放进画布: 节点大小不缩, 只缩中心之间的距离。
+  var gFitK = function (g, pn) {
+    var x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, el = 0, er = 0, et = 0, eb = 0;
+    g.nodes.forEach(function (p) {
+      var b = gBox(p);
+      x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+      el = Math.max(el, b[0]); er = el; et = Math.max(et, b[1] - b[2]); eb = Math.max(eb, b[1] + b[2]);
+    });
+    if (!g.nodes.length) return { k: 1, cx: 0, cy: 0 };
+    // 有频道框时按「节点包围盒 + 框矩形」的真实外框来定中心与缩放 (框在节点之外还有一圈边距和标题条, 只按节点中心算会让框被画布边切掉)。
+    if ((g.frames || []).length) {
+      var X0 = 1e9, X1 = -1e9, Y0 = 1e9, Y1 = -1e9, ix = function (p) { return p.x; }, iy = function (p) { return p.y; };
+      g.nodes.forEach(function (p) {
+        var b = gBox(p);
+        X0 = Math.min(X0, p.x - b[0]); X1 = Math.max(X1, p.x + b[0]); Y0 = Math.min(Y0, p.y + b[2] - b[1]); Y1 = Math.max(Y1, p.y + b[2] + b[1]);
+      });
+      g.frames.forEach(function (f) { var b = gFrameBox(f, ix, iy); X0 = Math.min(X0, b.x0); X1 = Math.max(X1, b.x1); Y0 = Math.min(Y0, b.y0); Y1 = Math.max(Y1, b.y1); });
+      return { k: Math.max(0.05, Math.min((pn.w - 28) / Math.max(1, X1 - X0), (pn.h - 28) / Math.max(1, Y1 - Y0))), cx: (X0 + X1) / 2, cy: (Y0 + Y1) / 2 };
+    }
+    var pad = 14, kx = (pn.w - 2 * pad - el - er) / Math.max(1, x1 - x0), ky = (pn.h - 2 * pad - et - eb) / Math.max(1, y1 - y0);
+    return { k: Math.max(0.05, Math.min(kx, ky)), cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
+  };
+  // 间距随画布: 把整张图 (连同目标边长) 按「恰好放满画布」等比缩放, 夹在 0.8~2 倍之间 —— 再小就宁可让图溢出画布 (拖背景平移),
+  // 也不把点挤到名字压在一起; 节点本身不缩放。
+  var gFitScale = function (g) {
+    var f = gFitK(g, gPanel()), s0 = S.gs || 1, s1 = Math.max(0.8, Math.min(2, s0 * f.k)), r = s1 / s0;
+    if (Math.abs(r - 1) < 0.02) return false;
+    g.nodes.forEach(function (p) { p.x = f.cx + (p.x - f.cx) * r; p.y = f.cy + (p.y - f.cy) * r; });
+    S.gs = s1; g._D = null;
+    return true;
+  };
+  // 首次出图: 径向树起点 → stress 跑到收敛 → 主轴对齐面板 → 按估计的标签尺寸再收一段 (碰撞跟上)。确定性, 同一张图每次一样。
+  var gLayout = function (g) {
+    if (g.nodes.length < 2) { g.nodes.forEach(function (p) { p.x = 0; p.y = 0; }); return; }
+    S.gs = 1; g._D = null;
+    gRadialInit(g);
+    for (var i = 0; i < 300; i++) if (gStep(g, 0.4, undefined, true) < 0.05 && i > 20) break;
+    gAlign(g);
+    // 按画布定间距: 缩放 → 带碰撞排一段 (碰撞会把图撑大) → 再按画布缩放, 来回三轮, 让「放满画布」时名字不压在一起。
+    for (var it = 0; it < 3; it++) {
+      gFitScale(g);
+      for (var k = 0; k < 60; k++) gStep(g, 0.4 * Math.pow(0.95, k), 0.5);
+    }
+    // 收尾: stress 步子逐渐收小, 碰撞保持全力 —— 最后由碰撞说了算, 名字标签不压在一起。
+    for (var j = 0; j < 80; j++) gStep(g, 0.4 * Math.pow(0.95, j), 0.5);
+  };
+  // 常驻循环: alpha 逐帧衰减, 衰减到几乎为 0 就停帧; 拖动时 gtarget 把热量吊在 0.3 上。
+  // 视野是否还是「整张图」(没缩放 / 平移过): 是的话 drawPos 每帧让视野跟着内容走 (见 gView)。
+  var gUntouched = function () { return (S.gzoom || 1) === 1 && !S.gpx && !S.gpy; };
+  var gLoop = function () {
+    S.graf = 0;
+    var g = S.g;
+    if (!g || !S.gdom) return;
+    gStep(g, Math.max(S.galpha || 0, S.gtarget || 0));
+    S.galpha = (S.galpha || 0) * 0.97;
+    drawPos(g);
+    if (S.galpha > 0.012 || S.gtarget) S.graf = requestAnimationFrame(gLoop);
+  };
+  var gKick = function (alpha, hold) {
+    S.galpha = Math.max(S.galpha || 0, alpha);
+    if (hold) S.gtarget = alpha;
+    if (!S.graf && S.gdom) S.graf = requestAnimationFrame(gLoop);
+  };
+  // 换到列表 / 离开图: 停帧, DOM 引用作废; 节点坐标留在 S.gnodes, 回到图时接着用。
+  var gStop = function () {
+    if (S.graf) cancelAnimationFrame(S.graf);
+    S.graf = 0; S.gtarget = 0; S.gdom = null; S.gdrag = '';
+  };
+  var nodeOn = function (n) {
+    if (n.hub) return false;
+    return n.isRoom ? (!!D.roomId && D.roomId === n.ref.id) : isRoleId(n.ref.target);
+  };
+  var nodeCls = function (n) {
+    if (n.isRoom) return 'rv-node rv-room' + (isContainer(n.ref) ? ' arch' : '') + (nodeOn(n) ? ' on' : '');
+    var human = n.ref.kind === 'human';
+    return 'rv-node rv-person ' + (human ? 'human' : 'wizard st-' + stateOfNode(n.ref) + (coldOfNode(n.ref) ? ' cold' : '') + (fadeAtOf(n.ref) ? ' fade' : '')) + (nodeOn(n) ? ' on' : '') + (n.ref.ghost ? ' ghost' : '');
+  };
+  // 名字过长用省略号收尾 (全名在节点 <title> 悬停里), 不再硬截成 `DavidDavi` 这种半截词。
+  var clipName = function (t, n) { t = String(t); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+  // 帽子底边 y: 戴在「节点圆本身」(不是选中环) 头上 —— 底边两角落在圆弧上 (x = 半宽, 夹在 0.8r 内防小圆开方为负), 中段略陷进圆里, 所以按每个节点自己的半径算、无缝隙。
+  var gearY = function (rr, hw) {
+    var x = Math.min(hw, rr * 0.8);
+    return -Math.sqrt(rr * rr - x * x);
+  };
+  // 一顶帽子的 <g>: 底边中点落在 (x, y) —— 素材先平移到自己的底边中点, 再缩放。
+  var hatAt = function (kind, x, y, s) {
+    var h = HATS[kind];
+    return '<g class="' + h.cls + '" transform="translate(' + x.toFixed(1) + ' ' + y.toFixed(1) + ') scale(' + (s || h.s) + ') translate(-32 -' + h.bottom + ')">' + h.parts + '</g>';
+  };
+  // 节点头顶: 底边贴圆上沿 (gearY), 略陷进圆里 .6px 无缝; 画在 .rv-body 外面, 不跟呼吸动画缩放。
+  var headGear = function (rr, steward, host, lead) {
+    var g = gearOf(steward, host, lead);
+    return g ? hatAt(g, 0, gearY(rr, HATS[g].hw * HATS[g].s) + 0.6) : '';
+  };
+  var nodeHtml = function (n) {
+    if (n.isRoom) {
+      var r = n.ref;
+      var un = unreadOf(r);
+      var lines = n.lines && n.lines.length ? n.lines : [String(n.label != null ? n.label : roomLabelOf(r))];
+      var h = n.h || 26, top = -h / 2, left = -n.w / 2 + 8;
+      var icon = roomIcon(r);
+      var iconW = gTextW(icon + ' ');
+      var two = lines.length > 1;
+      var spans = lines.map(function (line, i) {
+        var x = i === 0 ? left : left + iconW;
+        var y = two ? (i === 0 ? -3.5 : 12.5) : 4.7;
+        return '<tspan x="' + x.toFixed(1) + '" y="' + y + '">' + esc((i === 0 ? icon + ' ' : '') + line) + '</tspan>';
+      }).join(' ');
+      var dot = un ? '<g class="rv-un"><circle cx="' + (n.w / 2 - 2).toFixed(1) + '" cy="' + top.toFixed(1) + '" r="' + (un > 9 ? 8 : 7) + '"/><text x="' + (n.w / 2 - 2).toFixed(1) + '" y="' + (top + 3).toFixed(1) + '" text-anchor="middle">' + (un > 99 ? '99+' : un) + '</text></g>' : '';
+      return '<title>' + esc(roomLabelOf(r) + ' · ' + roomKindWord(r) + (isContainer(r) ? ' · 旧频道 room (只读存档)' : '') + (r.channel ? ' · 频道 ' + channelName(r.channel.id, r.channel.name) : '') + (un ? ' · 未读 ' + un + ' 条' : '') + (r.openDuties ? ' · 未决 duty ' + r.openDuties + ' 件' : '')) + '</title>' +
+        '<rect x="' + (-n.w / 2).toFixed(1) + '" y="' + top.toFixed(1) + '" width="' + n.w.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="9"/>' +
+        '<text x="' + left.toFixed(1) + '" y="' + (two ? -3.5 : 4.7) + '">' + spans + '</text>' + dot;
+    }
+    var p = n.ref, human = p.kind === 'human', st = stateOfNode(p), rr = n.r;
+    var sides = human ? 0 : polySides(p);
+    // 本体 (sh) 按聪明程度画 n 边形 (n=0 → 圆), 填色 / 虚线 / 白底都走同一个 .sh 样式, 与形状无关; 选中不再有圆环也不改描边, 只靠名字蓝色加粗 (.on)。
+    var shape = function (cls, grow) {
+      return polyEl(sides, rr + grow, cls);
+    };
+    // 命中区: 形状本身只有 14~20px, 用户按的是「这个节点」而不是那个小多边形 —— 再垫一个透明圆,
+    // 否则点在图形与名字之间的空隙只落到 svg 上 (被当成拖背景), 看着就是「点不动」。
+    var tap = '<circle class="rv-tap" r="' + (rr + 8) + '"/>';
+    // 用户不画圆: 一个 👤 emoji + 名字 (多位用户靠名字分辨); 选中与否只靠名字蓝色加粗 (.on)。
+    if (human) return '<title>' + esc(p.name + ' · 用户') + '</title>' + tap +
+      '<g class="rv-body"><text class="rv-emo" y="5.5" text-anchor="middle">👤</text></g>' +
+      '<text class="rv-nm" y="' + (rr + 13) + '" text-anchor="middle">' + esc(clipName(p.name, gNameMax())) + '</text>';
+    var tip = [p.name, ST_WORD[st], coldOfNode(p) ? COLD_WORD : '', fadeAtOf(p) ? '刚结束 (' + Math.ceil((FADE_MS - (srvNow() - fadeAtOf(p))) / 60000) + ' 分钟内渐隐)' : '', rankTip(p.steward, n.host, p.lead), smartsTip(p)].filter(Boolean).join(' · ');
+    return '<title>' + esc(tip) + '</title>' + tap +
+      '<g class="rv-body">' + shape('sh', 0) + '</g>' + headGear(topR(sides, rr), p.steward, n.host, p.lead) +
+      '<text class="rv-nm" y="' + (rr + 13) + '" text-anchor="middle">' + esc(clipName(p.name, gNameMax())) + '</text>';
+  };
+  // 选中 room 时只有「当前 role → 该 room」那条 (直连线则是它自己) 是 .on.sel; 该 room 的其余成员边保持普通灰, 不抢「哪条是选中的 edge」。
+  // role 不是成员 (旧链接) 时没有这条边, 只有 room 节点 .on。
+  var edgeCls = function (l) {
+    var sel = !!D.roomId && D.roomId === l.room && (l.direct || isRoleId(String(l.b).slice(2)));
+    return 'rv-edge' + (l.host ? ' host' : '') + (l.direct ? ' direct' : '') + (l.direct && l.unread ? ' unread' : '') +
+      (sel ? ' on sel' : '');
+  };
+  // 频道框配色: 对频道 id 做稳定 hash 取色相 —— 同一频道每次加载颜色不变, 不同频道可辨;
+  // 填充压到 7% 不压住框内胶囊与虚线, 描边 50% 够分辨。
+  var channelTint = function (cid) {
+    var h = 0;
+    for (var i = 0; i < cid.length; i++) h = (h * 31 + cid.charCodeAt(i)) >>> 0;
+    // 黄金角散布: 相近的 id 也会落到相隔很远的色相上 (直接取模会挤在相邻的绿/黄)。
+    var hue = Math.round((h * 137.508) % 360);
+    return { fill: 'hsla(' + hue + ', 62%, 62%, .07)', stroke: 'hsla(' + hue + ', 46%, 52%, .5)' };
+  };
+  // 频道框的 tooltip 与矩形 (标题文字在上层, 见 syncGraphDom); 矩形的坐标每帧由 drawPos 设。
+  var frameHtml = function (f) {
+    return '<title>' + esc('频道 ' + f.name + (f.host && f.host.name ? ' · 领主 ' + f.host.name : ' · 未绑领主') + ' · ' + f.nodes.length + ' 个 room') + '</title>' +
+      '<rect rx="14"/>';
+  };
+  // 增量同步 DOM: 没了的删, 新的建, 其余只在内容 / class 变了时才写。
+  var syncGraphDom = function (svg, g) {
+    var dom = S.gdom;
+    var layer = function (c) { return svg.querySelector('.' + c); };
+    var ids = {}, ks = {}, fids = {};
+    // hub 节点与虚拟边只参与布局, 不进 DOM; 频道框单独一层 (rv-gframes), 画在最底下。
+    var nodes = g.nodes.filter(function (n) { return !n.hub; }), links = g.links.filter(function (l) { return !l.virt; });
+    nodes.forEach(function (n) { ids[n.id] = true; });
+    links.forEach(function (l) { ks[l.key] = true; });
+    (g.frames || []).forEach(function (f) { fids[f.id] = true; });
+    Object.keys(dom.frames).forEach(function (id) { if (!fids[id]) { dom.frames[id].remove(); dom.frames[id]._tx.remove(); if (dom.frames[id]._cr) dom.frames[id]._cr.remove(); delete dom.frames[id]; } });
+    // 框 = 底层的一个 <g> (矩形 + tooltip) + 标题文字另放在边的上面一层 (rv-gftl): 边穿过标题时字不被线划掉, 字带一圈底色描边。
+    (g.frames || []).forEach(function (f) {
+      var e = dom.frames[f.id];
+      if (!e) {
+        e = document.createElementNS(SVGNS, 'g');
+        e.setAttribute('data-channel', f.cid);
+        var tint = channelTint(f.cid);
+        e.style.setProperty('--cf', tint.fill);
+        e.style.setProperty('--cs', tint.stroke);
+        e._tx = document.createElementNS(SVGNS, 'text');
+        layer('rv-gframes').appendChild(e);
+        layer('rv-gftl').appendChild(e._tx);
+        dom.frames[f.id] = e;
+      }
+      if (e.getAttribute('class') !== 'rv-frame') e.setAttribute('class', 'rv-frame');
+      var h = frameHtml(f), t = frameTitle(f);
+      if (e._h !== h) { e._h = h; e.innerHTML = h; e._rc = e.querySelector('rect'); }
+      var th = '<tspan class="fn">' + esc(t.name) + '</tspan><tspan class="fh' + (t.bound ? '' : ' none') + '">' + esc(t.tail) + '</tspan>';
+      if (e._tx._h !== th) { e._tx._h = th; e._tx.setAttribute('class', 'rv-ftl'); e._tx.innerHTML = th; }
+      // 领主冠: 绑了领主才有; 与标题文字同层, 位置每帧跟着文字走 (见 drawPos)。
+      if (t.bound && !e._cr) { e._cr = document.createElementNS(SVGNS, 'g'); e._cr.setAttribute('class', 'rv-ftcrown'); e._cr.innerHTML = hatAt('lord', 0, 0, 0.2); layer('rv-gftl').appendChild(e._cr); }
+      if (!t.bound && e._cr) { e._cr.remove(); e._cr = null; }
+    });
+    Object.keys(dom.nodes).forEach(function (id) { if (!ids[id]) { dom.nodes[id].remove(); delete dom.nodes[id]; } });
+    Object.keys(dom.edges).forEach(function (k) {
+      if (ks[k]) return;
+      dom.edges[k].ln.remove(); if (dom.edges[k].hit) dom.edges[k].hit.remove();
+      delete dom.edges[k];
+    });
+    links.forEach(function (l) {
+      var d = dom.edges[l.key];
+      if (!d) {
+        d = { ln: document.createElementNS(SVGNS, 'line'), hit: null };
+        layer('rv-gedges').appendChild(d.ln);
+        // 每条边 (成员边 / 直连线) 都叠一条透明粗线当点击区: 点边 = 切换这个 room 的选中 (选中的再点 = 取消选中)。
+        d.hit = document.createElementNS(SVGNS, 'line');
+        d.hit.setAttribute('class', 'rv-hit');
+        d.hit.setAttribute('data-link', l.room);
+        d.hit.setAttribute('data-edge', l.key);
+        d.hit.onclick = function () { if (S.gmoved) return; graphOpenRoom(l.room); };
+        layer('rv-ghits').appendChild(d.hit);
+        dom.edges[l.key] = d;
+      }
+      d.l = l;
+      var c = edgeCls(l);
+      if (d.ln.getAttribute('class') !== c) d.ln.setAttribute('class', c);
+    });
+    nodes.forEach(function (n) {
+      var e = dom.nodes[n.id];
+      if (!e) {
+        e = document.createElementNS(SVGNS, 'g');
+        if (n.isRoom) { e.setAttribute('data-room', n.ref.id); e.onclick = function () { if (S.gmoved) return; graphOpenRoom(n.ref.id); }; }
+        else { e.setAttribute('data-node', n.ref.target); e.onclick = function () { if (S.gmoved) return; setPane('msgs'); goRole(n.ref.target); }; }
+        layer('rv-gnodes').appendChild(e);
+        dom.nodes[n.id] = e;
+      }
+      var c = nodeCls(n);
+      if (e.getAttribute('class') !== c) e.setAttribute('class', c);
+      // fade 的进度 = 结束时刻到现在已过多久 (负 delay); 新一轮收口 (fadeAt 变了) 才重设, 平时不碰样式。
+      var fa = n.isRoom ? 0 : fadeAtOf(n.ref);
+      if (e._fa !== fa) {
+        e._fa = fa;
+        if (fa) e.style.setProperty('--fd', '-' + Math.max(0, srvNow() - fa) + 'ms'); else e.style.removeProperty('--fd');
+      }
+      var h = nodeHtml(n);
+      if (e._h !== h) { e._h = h; e.innerHTML = h; }
+    });
+    // 选中的节点 (含它两侧的 < >) 提到最上层: 邻近节点名字的白色描边 (paint-order: stroke) 否则会盖住 chevron 的一截。
+    // 只在有选中节点后面还跟着别的节点时才挪 (新节点按创建顺序排在后面), 平时不动 DOM。
+    var nodesLayer = layer('rv-gnodes'), picked = nodes.filter(nodeOn).map(function (n) { return dom.nodes[n.id]; }).filter(Boolean);
+    var buried = picked.some(function (e) { var nx = e.nextElementSibling; return !!nx && picked.indexOf(nx) < 0; });
+    if (buried) picked.forEach(function (e) { nodesLayer.appendChild(e); });
+  };
+  var bindGraph = function (svg) {
+    if (!svg) return;
+    // 指针 → 布局坐标: drawPos 的逆 (viewBox 与像素 1:1, 只需扣掉 svg 的位置)。
+    var toWorld = function (e) {
+      var v = S.gvNow, rc = svg.getBoundingClientRect();
+      if (!v) return { x: 0, y: 0 };
+      return { x: (e.clientX - rc.left - v.ox) / v.k + v.cx, y: (e.clientY - rc.top - v.oy) / v.k + v.cy };
+    };
+    var start = null;
+    svg.onpointerdown = function (e) {
+      var el = e.target.closest ? e.target.closest('[data-node],[data-room]') : null;
+      var node = el && el.getAttribute('data-node'), room = el && el.getAttribute('data-room');
+      // monitor 卫星节点 (同一个 monitor 可在多个 room 旁各有一个): data-node 是 monitor 的 target, 节点 id 另带在 data-nid。
+      start = { id: el && el.getAttribute('data-nid') || (node ? 'p:' + node : room ? 'r:' + room : ''), el: el,
+        x: e.clientX, y: e.clientY, px: S.gpx || 0, py: S.gpy || 0 };
+      S.gmoved = false;
+      S.gdrag = start.id;
+      // 不能在这里 capture: 指针捕获会把随后的 click 改派给 svg, 节点上的点开就失灵了。
+      // 等真的开始拖了再捕获。
+    };
+    svg.onpointermove = function (e) {
+      if (!start) return;
+      var dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (!S.gmoved && dx * dx + dy * dy < 16) return;
+      if (!S.gmoved) {
+        try { svg.setPointerCapture(e.pointerId); } catch (err) { /* 老浏览器 */ }
+        // 拖节点: 其余点拴在此刻的位置上 (见 gStep 的 anchor), 只有近邻被带着走。
+        if (start.id && S.g) { var an = {}; S.g.nodes.forEach(function (p) { an[p.id] = [p.x, p.y]; }); S.g.anchor = an; }
+      }
+      S.gmoved = true;
+      // 拖动期间只改这一处, 不重建 DOM —— 重建会把指针捕获和这次拖拽一起丢掉。
+      if (start.id) {
+        var w = toWorld(e);
+        // 抓住的节点钉在指针上, 热量吊在 0.3: 邻居被弹簧 / 斥力带着走; 松手后放开它继续松弛。
+        var node = S.gnodes && S.gnodes[start.id];
+        if (node) {
+          node.x = w.x; node.y = w.y; node.fx = w.x; node.fy = w.y;
+          gKick(0.3, true);
+        }
+      } else {
+        // 平移: 像素直接加到平移量上 (viewBox 与像素 1:1)。
+        S.gpx = start.px + dx || 0.001;   // 拖回原点也算动过 (0 会被当成「没平移」, 视野又开始跟内容)
+        S.gpy = start.py + dy;
+        if (S.g) drawPos(S.g);
+      }
+    };
+    var stop = function (e) {
+      var held = start && start.id && S.gnodes && S.gnodes[start.id];
+      start = null;
+      S.gdrag = '';
+      try { svg.releasePointerCapture(e.pointerId); } catch (err) { /* 已释放 */ }
+      // 放开钉子, 热量不再吊着: 它和邻居在力的作用下自然落定。
+      if (held) { held.fx = null; held.fy = null; }
+      if (S.g) S.g.anchor = null;
+      S.gtarget = 0;
+      gKick(0.15);
+    };
+    svg.onpointerup = stop;
+    svg.onpointercancel = stop;
+    svg.onwheel = function (e) {
+      e.preventDefault();
+      var z = Math.max(0.35, Math.min(4, (S.gzoom || 1) * (e.deltaY < 0 ? 1.12 : 0.89)));
+      // 以画布中点为不动点缩放: 平移量跟着同比缩放。只缩放中心之间的距离, 节点 / 字号不变。
+      var f = z / (S.gzoom || 1);
+      S.gzoom = z; S.gpx = (S.gpx || 0) * f; S.gpy = (S.gpy || 0) * f;
+      if (S.g) drawPos(S.g);
+    };
+    // 双击 = 复位视野并整图重排 (拖乱了 / 增量攒多了时回到确定的那一份)。
+    svg.ondblclick = function () { S.gzoom = 1; S.gpx = 0; S.gpy = 0; S.gfit = true; S.grelayout = true; renderGraph(); };
+    svg.onclick = function () { setTimeout(function () { S.gmoved = false; }, 0); };
+  };
+  // 视野: svg 的 viewBox 恒等于它的像素尺寸 (1 单位 = 1 像素), 节点半径 / 名字字号 / 线宽 / 箭头都是固定像素;
+  // 视野缩放 (k) 与平移只作用在节点中心的坐标上 —— 屏幕坐标 = (布局坐标 − 中心) × k + 画布中点 + 平移。
+  // 取景只在首次出图 / 双击重排 / 画布尺寸变化时算一次, 之后不再跟着内容跑 (否则谁动一下整张图就重新居中, 看着像自己往左滑)。
+  // k 夹在 0.95~1: 不放大, 也几乎不缩 ——
+  // 节点和字是固定像素, 再缩只会把名字压到一起; 画布实在放不下 (手机上三十几个节点) 就溢出, 拖背景平移看其余部分;
+  // 例外: 有频道框时下限放到 0.8 —— 一个框刚好比画布宽一点时宁可按比例缩进画布, 也别把虚线框切在画布边上 (框是频道边界, 切一半看着像少个频道);
+
+  // 视野 = 取景 (v0) 叠加用户的缩放 (S.gzoom) 与平移 (S.gpx / S.gpy, 像素): 平移永远由用户拖背景决定, 图不会自己滑。
+  // 以前是「没缩放/平移过就每帧按内容重算」: 布局还在收敛时包围盒每帧都变 → 中心与缩放跟着变, 整张图自己在滑。
+  var gViewFit = function (f, pn, frames, rescue) {
+    // 窄屏 (手机 / 左栏) 上的频道框: 宁可缩到 0.8 也要整个框进画布 (不让虚线框被画布边切掉); 宽屏不变。
+    // rescue = 兜底修正 (见 gRescueView): 内容确实放不下时允许再缩一些, 也要让框 (和它的标题条) 整个进画布。
+    var kmin = rescue ? 0.55 : ((frames || []).length && pn.w < 420 ? 0.8 : 0.95);
+    return { k: Math.max(kmin, Math.min(1, f.k)), cx: f.cx, cy: f.cy };
+  };
+  // 取景只做一次 (首次出图 / 双击重排 / 画布尺寸变了): 不再按内容每帧重算 —— 以前谁动一下 (拖节点、来一条新消息)
+  // 整张图就跟着重新居中/缩放, 看起来就是自己在往左滑。现在视野由用户拖背景平移 (S.gpx / S.gpy) 与滚轮缩放控制。
+  var gView = function (g) {
+    var pn = gPanel();
+    if (!S.gv0) S.gv0 = gViewFit(gFitK(g, pn), pn, g.frames);
+    var v0 = S.gv0;
+    return { w: pn.w, h: pn.h, k: v0.k * (S.gzoom || 1), cx: v0.cx, cy: v0.cy, ox: pn.w / 2 + (S.gpx || 0), oy: pn.h / 2 + (S.gpy || 0) };
+  };
+  // 取景兜底: 首帧取的景是那一刻的包围盒, 之后布局还在收敛 / 又来了 room 或频道框, 内容就长出了画布 ——
+  // 最上面那个框的标题条 (连着 👁 chip) 被推到画布上边界之外, 既看不见也点不到。
+  // 这里只做一次性修正: 发现框出了画布就按当前内容重新取一次景; 用户自己平移 / 缩放过就完全不动 (视野归用户)。
+  // 不动「每帧按内容重算视野」—— 那会让整张图自己在滑 (见 gViewFit 上面的注释)。
+  var gRescueView = function (g) {
+    if (S.gpx || S.gpy || (S.gzoom || 1) !== 1) return false;
+    var pn = gPanel(), v = gView(g);
+    var X = function (p) { return (p.x - v.cx) * v.k + v.ox; }, Y = function (p) { return (p.y - v.cy) * v.k + v.oy; };
+    var cut = false;
+    (g.frames || []).forEach(function (f) {
+      var b = gFrameBox(f, X, Y);
+      if (b.x0 < -1 || b.y0 < -1 || b.x1 > v.w + 1 || b.y1 > v.h + 1) cut = true;
+    });
+    if (!cut) return false;
+    S.gv0 = gViewFit(gFitK(g, pn), pn, g.frames, true);
+    return true;
+  };
+  var drawPos = function (g) {
+    var dom = S.gdom, svg = graphEl.querySelector('.rv-graph');
+    if (!dom || !svg) return;
+    if (!S.gdrag) gRescueView(g);   // 正在拖节点时不动视野
+    var v = gView(g), box = '0 0 ' + v.w + ' ' + v.h;
+    if (svg.getAttribute('width') !== String(v.w)) svg.setAttribute('width', v.w);
+    if (svg.getAttribute('height') !== String(v.h)) svg.setAttribute('height', v.h);
+    if (svg.getAttribute('viewBox') !== box) svg.setAttribute('viewBox', box);
+    S.gvNow = v;
+    var X = function (p) { return (p.x - v.cx) * v.k + v.ox; }, Y = function (p) { return (p.y - v.cy) * v.k + v.oy; };
+    g.nodes.forEach(function (p) {
+      var e = dom.nodes[p.id];
+      if (e) e.setAttribute('transform', 'translate(' + X(p).toFixed(1) + ' ' + Y(p).toFixed(1) + ')');
+    });
+    (g.frames || []).forEach(function (f) {
+      var e = dom.frames[f.id];
+      if (!e || !e._rc) return;
+      var b = gFrameBox(f, X, Y);
+      e._rc.setAttribute('x', b.x0.toFixed(1)); e._rc.setAttribute('y', b.y0.toFixed(1));
+      e._rc.setAttribute('width', (b.x1 - b.x0).toFixed(1)); e._rc.setAttribute('height', (b.y1 - b.y0).toFixed(1));
+      e._tx.setAttribute('x', (b.x0 + 11).toFixed(1)); e._tx.setAttribute('y', (b.y0 + 18).toFixed(1));
+      if (e._cr) {
+        // 冠落在占位字的位置上: 量占位字的起点 (字体 / 缩放不同, 量比估准); 量不到 (还没排版) 就先藏起来。
+        var at = e._tx.textContent.indexOf(FT_CROWN), pos = null;
+        try { pos = at >= 0 ? e._tx.getStartPositionOfChar(at) : null; } catch (er) { pos = null; }
+        if (pos) { e._cr.removeAttribute('display'); e._cr.setAttribute('transform', 'translate(' + (pos.x + 6.5).toFixed(1) + ' ' + (b.y0 + 19).toFixed(1) + ')'); }
+        else e._cr.setAttribute('display', 'none');
+      }
+    });
+    Object.keys(dom.edges).forEach(function (k) {
+      var d = dom.edges[k], l = d.l;
+      if (!l || !l.s || !l.t) return;
+      var sx = X(l.s), sy = Y(l.s), ex = X(l.t), ey = Y(l.t);
+      [d.ln, d.hit].forEach(function (ln) {
+        if (!ln) return;
+        ln.setAttribute('x1', sx.toFixed(1)); ln.setAttribute('y1', sy.toFixed(1));
+        ln.setAttribute('x2', ex.toFixed(1)); ln.setAttribute('y2', ey.toFixed(1));
+      });
+    });
+  };
+  // 面板尺寸变了 (窗口缩放 / 旋转屏 / 左栏宽度变): 画布跟着撑满, 间距按新画布重定 (gFitScale, 节点大小不变),
+  // 补一点热量让碰撞 / 边让点重新落定; 不重排、不重建。
+  var fitToPanel = function (g) {
+    var pn = gPanel(), key = pn.w + 'x' + pn.h;
+    if (S.gpanel === key) return false;
+    var had = !!S.gpanel;
+    S.gpanel = key;
+    S.gv0 = null;   // 画布尺寸变了: 取景重算一次 (唯一的「自己动」的合法时机之外, 视野不跟着内容跑)
+    if (had && gFitScale(g)) gKick(0.2);
+    return true;
+  };
+  var GRAPH_LEGEND = '<div class="rv-legend">' +
+    '<span><i class="lg wz working"></i>工作中</span><span title="停在审批框 / 弹窗上等人点"><i class="lg wz blocked"></i>等审批</span>' +
+    '<span><i class="lg wz idle"></i>空闲</span><span title="工作刚结束 (busy→idle): 3 分钟内从橙色渐变回空闲色"><i class="lg wz fresh"></i>刚结束</span><span title="pane 不在, 下一句话会重新拉起"><i class="lg wz asleep"></i>休眠</span>' +
+    '<span title="叠加属性: 提示缓存已超 TTL, 下一句要重写缓存。空闲 / 休眠的节点都会变白 (休眠的服务端不报缓存, 按最近动静超过 5 分钟估); 工作中 / 等审批不受影响"><i class="lg wz cold"></i>缓存冷</span>' +
+    '<span><span class="lgemo">👤</span>用户</span><span title="room 图标: 多人群聊 (绑定的群 / 多人 room, 有人参与)"><span class="lgemo">👥</span>群聊</span><span title="room 图标: 人与 agent 的单聊 (绑定的单聊)"><span class="lgemo">💬</span>单聊</span><span title="虚线框 = 一个频道: 框住它名下的 room (帖子 room / 存档频道 room); 标题 = 频道名 + 领主冠 + 领主 (频道没有自己的 room, 只绑一个领主身份)"><i class="lg frm"></i>频道</span><span title="room 图标: 帖子 (频道下某个 topic 帖的评论区, 一帖一个 room)"><span class="lgemo">' + POST_ICON + '</span>帖子</span><span title="旧频道 room: 改造前的频道 room, 现为只读存档 (淡色虚线胶囊), 画在频道框里"><span class="lgemo">#️⃣</span>存档</span><span title="room 图标: 只有 agent 的 room (dm / 临时多人)"><span class="lgemo">' + WZ.tierEmoji() + '</span>agent room</span><span title="领主冠: 绑定一块领地 (项目目录) 的那一位 —— 所在聊天此刻的领主分身; 一个节点只戴一顶, 领主优先 (即使它同时是队长)">' + gearIcon('lord', 'lglord') + '领主</span>' +
+    '<span title="队长帽: 本 room 的 host (加入序最小的 agent; 没点名的人话先唤醒它) 或被派来领一件复杂活的 lead (daemon 在 lead 派活时记下, 不能自封); 两者兼有也只戴这一顶">' + gearIcon('captain', 'lgcap') + '队长 (room host / lead)</span>' +
+    '<span title="host 边: room → 它的 host 那条线画成粗线 (host = 本 room 里加入序最小的 agent); 领主兼 host 时, 节点上只戴领主冠, room 胶囊上不画帽子"><svg class="lgedge" viewBox="0 0 22 8" width="22" height="8" aria-hidden="true"><line class="rv-edge host" x1="1" y1="4" x2="21" y2="4"/></svg>host 边</span>' +
+    '<span title="聪明程度 = 档位 (tier): 三角形 mini · 四边形 light · 五边形 standard · 六边形 hard · 圆 ultra; 档位记在名册里 (出生时按 spawn 的档位, set_model 换模型后按档位表反查更新), 实际模型只作附注; 没有档位 = 五边形"><svg class="lgpoly" viewBox="-6 -6 12 12" width="12" height="12" aria-hidden="true">'+polyEl(3,5.2)+'</svg><svg class="lgpoly" viewBox="-6 -6 12 12" width="12" height="12" aria-hidden="true">'+polyEl(0,5.2)+'</svg>边数 = 聪明程度</span>' +
+    '</div>';
+  // 选中的 role 不在任何可见 room 里 (时间范围把它所有 room 都筛掉了, 或点进了一个只在隐藏 room 里的人 / 只剩一间过期两人 dm 的 wizard) 时,
+  // 图里仍要有它 —— 视角总得在图上看得见 (👁 标记照常按 isRoleId 画): 作为没有任何边的孤立节点补进 people。
+  // 只补名册里有的 (W.nodes) 或 human: / uid: 形态的 id; 认不出的 id 不凭空造节点。
+  var povLoneNode = function (people) {
+    if (!D.role || people.some(function (p) { return isRoleId(p.target); })) return null;
+    var hit = (W.nodes || []).filter(function (n) { return isRoleId(n.target); })[0];
+    if (hit) return hit;
+    return /^(human|uid):/.test(D.role) ? nodeOf(D.role) : null;
+  };
+  // 时间范围 (只有图用): 按 room 最后一条消息切 —— 1d / 2d / 全部; 正在看的 room 滑出窗口也不从眼前消失。选中档记在 localStorage, 默认 2d。
+  var GWIN_KEY = 'corps.role.graphWinMin';
+  var GWINS = [[1440, '1d'], [2880, '2d'], [0, '全部']];
+  var GWIN = 2880;
+  try { var gws = localStorage.getItem(GWIN_KEY); if (gws !== null && GWINS.some(function (w) { return String(w[0]) === gws; })) GWIN = +gws; } catch (e) { /* 隐私模式 */ }
+  var gInWin = function (ts) { return !GWIN || (!!ts && ts >= srvNow() - GWIN * 60000); };
+  // 图的标题行 (计数 + 时间窗) 单独成件: 定时刷新只换它, svg 不动。
+  var graphHead = function (label) {
+    return '<div class="rv-gh"><span>' + esc(label) + '</span><span class="rv-gwin" role="group" aria-label="图的时间范围">' + GWINS.map(function (w) {
+      return '<button type="button" class="' + (w[0] === GWIN ? 'on' : '') + '" data-gwin="' + w[0] + '" aria-pressed="' + (w[0] === GWIN) + '">' + w[1] + '</button>';
+    }).join('') + '</span></div>';
+  };
+  var bindGraphHead = function () {
+    graphEl.querySelectorAll('[data-gwin]').forEach(function (b) {
+      b.onclick = function () {
+        GWIN = +b.getAttribute('data-gwin');
+        try { localStorage.setItem(GWIN_KEY, String(GWIN)); } catch (e) { /* 隐私模式 */ }
+        S.gfit = true; S.grelayout = true;
+        renderGraph();
+      };
+    });
+  };
+  // 点 room: 图占着正文窗口, 要看它的历史就得先让位 —— 关面板再打开 (点人同理, 见 syncGraphDom)。
+  var graphOpenRoom = function (id) {
+    if (D.roomId !== id && D.role && !roomHasRole(roomById(id), isRoleId)) adoptRole(pickRoleForRoom(id, { id: D.role, uid: D.uid }));
+    setPane('msgs');
+    return goRoom(id);
+  };
+  var renderGraph = function () {
+    if (S.gdrag || !graphEl) return;    // 正在拖: 定时刷新别来动节点
+    var rooms = (W.rooms || []).filter(function (r) { return gInWin(r.last && r.last.at) || (!!D.roomId && D.roomId === r.id); });
+    var people = participants(rooms).sort(function (a, b) { return (b.lastTs || 0) - (a.lastTs || 0) || (a.name < b.name ? -1 : 1); });
+    var lone = povLoneNode(people);
+    if (lone) people.push(lone);
+    var directs = [];
+    rooms = rooms.filter(function (r) {
+      var pair = directPair(r, people);
+      if (pair) directs.push({ room: r, pair: pair });
+      return !pair;
+    });
+    var rec = reconcileGraph(graphModel(rooms, people, directs));
+    var g = rec.g;
+    S.g = g;
+    var label = (rooms.length + directs.length) + ' 个 room · ' + people.length + ' 位参与者';
+    var head = graphHead(label);
+    var svg = graphEl.querySelector('.rv-graph');
+    var first = !svg || !S.gdom;
+    if (first) {
+      graphEl.innerHTML = head +
+        // 层序 (下 → 上): 框 < 边 < 命中线 < 节点 < 标题 (标题只是字, 不接指针, 在节点之上免得被线 / 节点盖住)。
+        '<svg class="rv-graph"><g class="rv-gframes"></g><g class="rv-gedges"></g><g class="rv-ghits"></g><g class="rv-gnodes"></g><g class="rv-gftl"></g></svg>' + GRAPH_LEGEND;
+      graphEl._gh = head;
+      svg = graphEl.querySelector('.rv-graph');
+      S.gdom = { nodes: {}, edges: {}, frames: {} };
+      bindGraphHead();
+      bindGraph(svg);
+    } else if (graphEl._gh !== head) {
+      // 只换标题行 (时间窗 / 计数变了), 图原样不动。
+      graphEl._gh = head;
+      var h = graphEl.querySelector('.rv-gh');
+      if (h) { h.outerHTML = head; bindGraphHead(); }
+    }
+    syncGraphDom(svg, g);
+    // 整图排一次只在还没排过时 (首次出图 / 双击重排); 从别的面板切回沿用常驻坐标, 拖过的位置不丢。
+    var lay = first && !S.glaid || S.grelayout;
+    if (lay) { gLayout(g); S.glaid = true; S.grelayout = false; S.gpanel = gPanel().w + 'x' + gPanel().h; }
+    else fitToPanel(g);
+    if (first || S.gfit) { S.gv0 = null; S.gfit = false; }
+    drawPos(g);
+    if (lay) gKick(0.02);
+    else if (rec.changed) gKick(0.35);
+    else if (first) gKick(0.05);
+  };
+  // 面板尺寸变了 (窗口缩放 / 旋转屏 / 左栏宽度变): 画布撑满, 间距按新画布重定; 面板隐藏时 clientWidth 为 0, 不算。
+  if (window.ResizeObserver && graphEl) {
+    var gRoTimer = 0;
+    new ResizeObserver(function () {
+      if (!graphEl.clientWidth) return;
+      S.panelBox = { w: graphEl.clientWidth, h: graphEl.clientHeight };
+      clearTimeout(gRoTimer);
+      gRoTimer = setTimeout(function () { if (S.pane === 'graph' && S.gdom && S.g) renderGraph(); }, 80);
+    }).observe(graphEl);
+  }
+
   // ── 左栏: 对话列表 ─────────────────────────────────────────────────
   var isDirectRoom = function (r) { return !isPeopleRoom(r) && (r.members || []).length === 2; };
   var isPeopleRoom = function (r) {
@@ -619,7 +1572,7 @@
   };
   // 筛选行右端是面板钮「统计」「我」(原时间筛选器的位置): goNav 打开 / 关闭面板, 面板开着时对应按钮亮着。
   // 占满正文区的面板 (统计 / 我) 与日程: 开着时消息面板的各种重画 / 取数都要让路。
-  var isPanel = function (v) { return v === 'stats' || v === 'me'; };
+  var isPanel = function (v) { return v === 'stats' || v === 'me' || v === 'graph'; };
   var inPane = function () { return isPanel(S.pane) || S.pane === 'plan'; };
   // 「创建军团」入口 (+ 图标钮): 住在左栏顶行、搜索左侧 (见 sbox); 登录后才显示 (renderWebSess 同步 hidden)。
   var newChatBtn = function () {
@@ -798,7 +1751,9 @@
       var open = S.pane === id;
       return '<button type="button" class="nav-tool' + (open ? ' on' : '') + '" aria-pressed="' + open + '" data-nav="' + id + '" title="' + esc(title) + '" aria-label="' + label + '">' + svg + '</button>';
     };
-    var statBtn = toolBtn('stats', '统计: 按模型的用量 (tokens/分钟)、调用耗时与 tok/s、并行数', '统计',
+    var statBtn = toolBtn('graph', '关系图: room 与成员的二部图 (点 room / 成员进它的历史)', '关系图',
+      '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.6 5 7 11.3M11.4 5 9 11.3M5.6 4h4.8"/><circle cx="3.6" cy="4" r="1.7" fill="currentColor" stroke="none"/><circle cx="12.4" cy="4" r="1.7" fill="currentColor" stroke="none"/><circle cx="8" cy="12.4" r="1.7" fill="currentColor" stroke="none"/></svg>') +
+      toolBtn('stats', '统计: 按模型的用量 (tokens/分钟)、调用耗时与 tok/s、并行数', '统计',
       '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V4M11.5 11V6.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>') +
       toolBtn('me', '我: 我的分身学到的规则、待我点头的候选、以及它对我答复的预测与对账 (只有本人看得到)', '我',
       '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="5.5" r="2.6" stroke="currentColor" stroke-width="1.7" fill="none"/><path d="M2.8 13.5c.6-2.6 2.6-4 5.2-4s4.6 1.4 5.2 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>');
@@ -1759,6 +2714,7 @@
     if (app) app.classList.add('side-list');
     applySbw();
     renderList();
+    if (S.pane === 'graph') renderGraph();   // 图开着: 世界快照一到 (6s 一拍) 跟着增量刷新
   };
 
   // ── 右侧 ───────────────────────────────────────────────────────────
@@ -4248,6 +5204,8 @@
     if (planEl && planEl.parentNode) planEl.parentNode.hidden = true;
     if (statsEl && statsEl.parentNode) statsEl.parentNode.hidden = true;
     if (meEl && meEl.parentNode) meEl.parentNode.hidden = true;
+    if (graphEl && graphEl.parentNode) graphEl.parentNode.hidden = true;
+    gStop();   // 图不在眼前就停帧; 节点坐标留在 S.gnodes, 再打开接着用
   };
   var setPane = function (v) {
     if (v === 'plan' || isPanel(v)) {
@@ -4255,11 +5213,14 @@
       if (planEl && planEl.parentNode) planEl.parentNode.hidden = v !== 'plan';
       if (statsEl && statsEl.parentNode) statsEl.parentNode.hidden = v !== 'stats';
       if (meEl && meEl.parentNode) meEl.parentNode.hidden = v !== 'me';
+      if (graphEl && graphEl.parentNode) graphEl.parentNode.hidden = v !== 'graph';
+      if (v !== 'graph') gStop();
     } else resetPane();
-    if (S.pane === 'stats') renderStatsPane();
+    if (S.pane === 'graph') { S.panelBox = null; S.gdom = null; renderGraph(); }
+    else if (S.pane === 'stats') renderStatsPane();
     else if (S.pane === 'me') renderMePane();
     else if (D.roomId && S.pane !== 'plan') renderRoom(); else renderWizard(true);
-    try { history.replaceState(null, '', location.pathname + location.search + (S.pane === 'stats' ? '#stats' : S.pane === 'me' ? '#me' : '')); } catch (e) { /* 忽略 */ }
+    try { history.replaceState(null, '', location.pathname + location.search + (S.pane === 'stats' ? '#stats' : S.pane === 'me' ? '#me' : S.pane === 'graph' ? '#graph' : '')); } catch (e) { /* 忽略 */ }
     renderSide();   // 侧栏标题行的「统计」开关跟着亮灭
     syncComposer();
   };
@@ -4289,6 +5250,7 @@
   if (statsEl) statsEl.parentNode.hidden = true;
   var meEl = $('#me-in');
   if (meEl) meEl.parentNode.hidden = true;
+  if (graphEl) graphEl.parentNode.hidden = true;
   var STATS_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13.5h11M3.5 11l3-4 2.5 2.5L13 4"/></svg>';
   var stColor = function (m) {
     if (m === 'other') return '#9aa3b2';
@@ -5153,6 +6115,7 @@
   var renderRoom = function () {
     if (S.pane === 'stats') return renderStatsPane();
     if (S.pane === 'me') return renderMePane();
+    if (S.pane === 'graph') return renderGraph();
     if (S.pane === 'plan') return renderWizard(true);   // 日程是 role 的另一面: 选中着 room 也照样画它
     var r = D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 };
     var label = roomTitle(r);
@@ -5187,6 +6150,7 @@
   var renderWizard = function (skipBody) {
     if (S.pane === 'stats') return renderStatsPane();
     if (S.pane === 'me') return renderMePane();
+    if (S.pane === 'graph') return renderGraph();
     var w = D.wizard || { name: D.role, label: WZ.tierEmoji() };
     var plan = S.pane === 'plan';
     // 顶栏只有标题与视角切换: 模型 / 在线 / 职责都属于这个 role, 在左上名片 (模型在成员右栏底部的用量条上)。
@@ -5981,6 +6945,7 @@
   }
   var tick = function () {
     if (document.hidden || Date.now() - scrollAt < 1200) return;
+    if (S.pane === 'graph') return;   // 图跟着 6s 一拍的世界快照走 (renderSide), 不取 room / wizard
     if (S.pane === 'me') { if (Date.now() - ME.at > ME_REFRESH_MS) loadMe(); return; }
     if (S.pane === 'stats') { if ((ST.win === '6h' || ST.win === '24h') && Date.now() - ST.at > ST_REFRESH_MS) loadStats(); return; }
     // 轮询只取最新 60 条 (固定大小, 别随已加载条数涨成每拍重传一份长历史): 被挤掉的旧头由 keepPrevHead 接回来。
@@ -7175,7 +8140,7 @@
     });
   };
   var boot = function () {
-    return bootMain().then(function () { if (BOOT_HASH === '#stats' || BOOT_HASH === '#me') { setReading(true); setPane(BOOT_HASH.slice(1)); } })
+    return bootMain().then(function () { if (BOOT_HASH === '#stats' || BOOT_HASH === '#me' || BOOT_HASH === '#graph') { setReading(true); setPane(BOOT_HASH.slice(1)); } })
       .then(function () { WEB.booted = true; webRedraw(); }, function (e) { WEB.booted = true; throw e; });
   };
   var showFirstRoom = function () {
