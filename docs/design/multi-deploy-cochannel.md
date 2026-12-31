@@ -365,3 +365,75 @@ MVP = 阶段 1 + 阶段 2。阶段 1 不依赖任何跨机工作, 且修的是�
 - `/ask` 按钮提问卡与 hook 授信卡 (codex hook-review) 没有成员身份, 生效后只认运营者; 同一个人跨两个传输 (企微 + 飞书) 各有一个 id, 分属不同命名空间, 不会让 `auto` 开启。
 - 名册 / rolepage 显示主人标记: 阶段 2 (§6.5 第 6 条) 一起做。
 - 跨主人派活的同意 `need`: 阶段 3。
+
+## 8. 阶段 2 计划: 远端入座 (单主人)
+
+> 2026-12-31 计划稿, 未动手。依据 `.WendyBrown0` 的只读清点 (main @ 9b93b991, 行号相对 `src/`; 全文 `~/.wezard/workspace/stage2-probe.md`, 其中 §4/5/6/8 是子查询扫的, 关键几处抽查过; 第二个 daemon 没有真起)。范围 = §7.8 表的阶段 2: 主人把自己的第二个部署接到自己的中枢, 单主人; 多主人 (按主人唤醒、跨主人同意 `need`) 是阶段 3。
+
+### 8.1 三个切缝决定
+
+1. **节点上拦在 room 存储层, 不拦在路由层。** 节点给已入座的中枢 room 存一份**只读副本**; 读 (`room_read` / `pending_items` / 节点 pump) 全读副本, 只有 `hub.append` / `write` / `amend` (`daemon/room-hub.ts:199/257/349`) 落到副本 room 时才上行。路由层判不出 room 归属: 缺省 room (`hub.defaultRoom`)、`re` 反查 (`roomOfMsg` 8 处)、缺省 `for` 都靠节点本地轮次状态算, 在路由层重做一遍漏一个分支账本就分叉; 存储层拿到的已是显式 `{room, draft}`。副本默认拒绝本地 append —— 漏接的地方报错, 不静默分叉。代价: 对副本 room 的 append 从同步变异步 (先等中枢 verdict, 再等该行下行进副本), 只涉及成员发起写的约 15 个 handler; 82 处 daemon 系统行不改, 但节点上写系统行的扫描器 (overdue / stale-gc / watchdog / after-reconcile / 判忙告警 / undelivered) 只扫本地 room —— 副本 room 的系统行由中枢写。
+2. **中枢 pump 不投远端成员, 唤醒由节点 pump 判** (§7.2): `deliver` 开头 (`room-hub.ts:484`) 对远端成员直接返回; 中枢按游标把已入座 room 的新行流给节点, 节点 pump 沿用中枢 `judge` 算好的 `row.wake`; 节点确认贴入后上行回报, **seen 行仍由中枢写** (校验 uid 属该节点、room 已入座、seq 不回退)。uncertain 不回报, 节点本地重投并标「可能已读」, 语义同 §6.1。
+3. **链路照抄 web-forward 的形状**: 节点外拨 WSS 到中枢 svr; svr 把帧转成 `POST /node/<op>` 打中枢 daemon 的 unix socket (`svr/web-forward.ts:40-68` 同形)。daemon 不新开传输, 控制面仍只在 unix socket (`docs/design/control-unix-socket.md:45` 立场不动)。
+
+### 8.2 路由清点 (节点侧, 远端成员调 MCP 时)
+
+daemon 路由键去重约 123 个, MCP 实际调到的 44 条路径:
+
+| 类 | 数 | 内容 |
+|---|---|---|
+| 上行 (落中枢 room 的写) | 20 | `/room/say|file|notify|ask|reply|steps|name|invite|join|approve|duty-cancel|leave|watch|bind|unbind|open`, `/channel/read`, `/user/name` 等; `notify` 的 room 数组按本地 / 中枢拆; 在中枢开 adhoc、远端成员 bind/unbind MVP 拒 |
+| 混合 | 9 | `room_read` / `room_members` / `room_search` 读副本 (`query` 只搜本地 + 已入座副本, 不暴露中枢全库); `pending_items` 读副本 (`drop` = 上行 canceled); `wizard_roster` 并入中枢名册的只读快照 (只含已入座 room 的成员); `chat_ask` 的 `to` 按 room 归属解析 (本地 room 点名中枢成员拒); `spawn` 在本地生, `from` 是中枢成员拒; `stop_wizard` / `peek_peer` / `set_model` 目标是中枢成员拒 (链路上没有这些, §7.2-2), 结束自己 = 上行离座; `handoff` 换 uid 时座位随迁 (上行); 改名要中枢先批 |
+| 本地 | 15 | `remember` / `tasks/*` / `config/*` / 只读 whoami / 角色工具 / 退役存根 |
+
+### 8.3 与阶段 1 主人模型的衔接
+
+- **远端成员的 owner = 节点的主人** = 兑换 `/attach` 码时登记的发码人 principal (`principalOf` 归一)。中枢为远端成员建一条 `WizardRecord {uid, name, description, tier, node, owner}`, `target` 用合成键 `node:<nodeId>/<uid>` (本地 tmux / binding 永远查不到), 无 parent (parent 在节点上)。**owner 由中枢按节点登记记录写, 不接受节点自报**。不建记录的后果: 名字显示成 `.w…`、`pickName` 排不开撞名、overdue leaf-first 把它的子件当孤儿。
+- 中枢侧阶段 1 的检查对远端成员原样生效: 别人的成员 (含 room host 一档) 打断不了它、别人的 allow_window 不覆盖它的卡。打断行的 `interrupt` 由中枢 `judge` 判权, 节点照行 Esc 自己的 pane。
+- **审批卡**: 审批引擎在节点跑, 用节点的规则与节点自己的主人模型 (allow_window 也在节点按主人记)。节点没配 bot 时卡经中枢转: 节点 `CardPort` 换成 `cardPortOfRelay`, 三个 RPC —— `card.send {card(可序列化的中性卡), owner}` 节点→中枢 (中枢发主人单聊, 失败回原因) · `card.click {ref, key, selections, actor}` 中枢→节点 · `card.update {clickId, card}` 节点→中枢。**点击闸在中枢跑, 只认该节点的主人** (取中枢登记的 owner, 不是 `card.send` 里带的)。企微 5s 窗口: 中枢同步转点击, 最多等约 3.5s 节点回最终卡 (节点 resolve 后同步渲染, 正常几十 ms), 超时或断链先改成中性「⏳ 已提交 · <按钮>」卡, 节点照常 resolve; 飞书 / Slack 无此限, 异步更新。最终卡渲染不能移到中枢 (要节点独有的工具入参 / cwd / danger / sweep 快照)。
+- 节点有自己的 bot 时可选卡只走自己的单聊 (§7.4 的「不愿把审批交给中枢运营者」), MVP 先只做经中枢转。
+
+### 8.4 链路与状态
+
+- **接入**: 人在中枢 bot 单聊发 `/attach` → 一次性码 (复用 `shared/web-auth.ts` 纯函数: 10 位 / 5 分钟 / 一次性 / 限流; **另开一张表**, 不与网页登录码共用, 否则两种码可以互换; 比较改常数时间 `secureEqual`)。节点 `corps attach <中枢 URL> <码>`: 本地生成 ed25519 密钥对 (`crypto.generateKeyPairSync`, 仓里目前没有签名代码, 从头写), 中枢 `<stateDir>/nodes.json` 记 `{nodeId, pubkey, owner, label}`, 回 nodeId 与中枢指纹; 幂等。两侧 `corps node ls`; 中枢 `corps node revoke`, 节点 `corps detach`。
+- **握手**: WS upgrade 头带 node-id / 时间戳 / nonce / 签名 + 协议版本, svr 热载模块验签 (公钥经 socket `GET /node/key` 查, 学 `/web/who` 的 5s 缓存); 版本不一致拒连并说明。连接内帧带 seq, 不逐帧签名。
+- **下行**: 中枢按 `(room, seq)` 游标推已入座 room 的行; 重连时节点报各 room 游标续传。节点侧写进副本 (append-only, 与本地 room 同格式)。
+- **上行幂等**: 每条上行写带节点生成的 `idemKey`; 中枢按 `(nodeId, idemKey)` 去重 (持久化到账本行上或一张有界表, 实现时定), 重发得到同一条 verdict, 不产生第二行。中枢宕机时节点上行在本地排队, 恢复后按幂等键补写。
+- **断链 = 未知, 不是 gone / idle** (§6.3-2): `roomWizardOf` (`index.ts:1732`) 多回 `remote: {node, linkUp}`, 驱动 5 处: pump `deliver` 跳过; `coldStartVerdict` (`steward.ts:239`) 对 `rec.node` 回 declined —— 否则中枢会**在本地给远端成员起一个 pane** (已核实的误判); overdue 与 stale-gc 的 `isBusy` (`index.ts:4103` / `3989`) 断链回 true (= 跳过), 通时取节点上报的 busy / parked; `isParked` 同理。watchdog / zombie reaper / relayless / legacy-panes 判据都要本地 pane, 碰不到远端成员, 不改。断多久都不自动取消, 只有 `corps node revoke` / `corps detach` 让它离座并给它手上的 duty 各落一行 canceled。
+- **身份**: 入座时中枢 `pickName` (`wizard.ts:194`) 撞名退 `-N`, 回给节点 `rename` (不换会话键)。MVP 只许自由成员 (无 `ordinal`) 入座 —— 分身改名会改到领主名上。名册 / rolepage 带「@节点 · 主人 · 链路状态」; 中枢没有它的 turn 记录, 过程盒为空 (预期)。
+
+### 8.5 步骤与验收
+
+| # | 步 | 验收 | 依赖 |
+|---|---|---|---|
+| 0 | 协议契约 (帧类型 / 版本 / 幂等键 / 游标) 写进本节附录; 同机双部署脚本: 节点 `CORPS_HOME=~/.corps-node` + `CORPS_CONFIG`、`daemon.port` 避开 17890–17911、`wrc.tmuxPrefix: "corps-node"`、独立工作区、不配 IM、不起 svr | 两个 daemon 同时在跑, 各自 `status` 正常; 互相的 zombie reaper / `reapUnborn` / `/sessions` 扫描不碰对方 pane | — |
+| 1 | 中枢: `nodes.json` 登记、`/attach` 码 (独立表) 与 IM 命令、`/node/*` 路由骨架、`corps node ls / revoke` | 码 10 位 / 5 分钟 / 一次性 / 绑发码人; 网页登录码不能兑换入网; 常数时间比较; 纯函数测试 | 0 |
+| 2 | svr: supervisor 加 `upgrade` 转热载模块 (**一次 kickstart**), 连接表放 `SvrState`, 关机关掉已升级 socket; 握手验签 + 版本; 帧 → daemon socket。节点: `corps attach` + 常驻链路客户端 (退避重连) | 节点连上; svr 热载 / 中枢 daemon reload / 节点 reload 后都自动恢复; 错签名 / 错版本 / 已撤销节点被拒并说明原因 | 1 |
+| 3 | 入座与身份: `corps seat <成员> <room>` (节点) → 中枢建远端记录 (node / 合成 target / owner = 节点主人) → 撞名 `-N` 回写节点; 名册 / rolepage 标记 | 两侧同名时第二个拿到 `-N` 且两侧一致; 中枢 `wizard_roster` 显示 @节点 · 主人; 分身入座被拒 | 2 |
+| 4 | 下行 + 节点副本: 中枢按游标流行, 节点 `ReplicaStore` 只读, 节点 pump 按 `row.wake` 唤醒, seen 上行由中枢写; 节点扫描器排除副本 | 群里点名远端成员 → 节点 pane 被唤醒; 断链重连从游标续、不丢不重; uncertain 重投带「可能已读」; 副本 room 里没有节点写的系统行 | 3 |
+| 5 | 上行 + 幂等: 副本 room 的 append 异步上行, 中枢 `(nodeId, idemKey)` 去重; 按 §8.2 分流 20 + 9 条, 不支持的拒 | 远端成员 `chat_reply` 在中枢账本关账; 群里只有中枢 bot 一套头; 投递中途断链后重发不出第二行; 节点内部 dm / adhoc 不出现在中枢账本 | 4 |
+| 6 | 「未知」: `remote` 标记接 5 处 | 断链并把 overdue / stale-gc 阈值调到分钟级: 无 canceled、无 overdue 行、中枢不在本地起 pane; 恢复后照常提醒 | 3 (与 5 可并行) |
+| 7 | 审批中转: `cardPortOfRelay` + 三个 RPC + 中枢点击闸认节点主人 + 3.5s 中性卡 | 远端成员触发审批 → 卡在主人单聊 (经中枢 bot); 主人点击后节点 hook 放行; 别人点被拒; 断链时卡点击得到中性卡, 节点 hook 按现有规则继续等 | 3 (与 5/6 可并行) |
+| 8 | 两台机器复验 §6.5 六条 + 本表验收; `revoke` / `detach` (离座 + duty 各落 canceled); 文档 / CHANGELOG | §7.8 阶段 2 验证全过; 撤销后远端成员在中枢各 room 离座, 它持有的 duty 各一行 canceled 给提问人 | 4–7 |
+
+并行度: 0→1→2→3→4→5 是主链; 6、7 在 3 之后可各占一个 worktree 执行者 (同时活着的执行者 ≤ 2)。
+
+### 8.6 工作量与风险
+
+- **工作量 (粗估)**: 中枢 4–6 人日 · 节点 5–7 · 链路与 svr 3–4 · 审批中转 2–3, 合计约 **15–20 人日**, 新增约 2.5–3.5k 行 (含测试)。§7.9 未核实的「svr 承接长连改动量」已清点: supervisor 加 upgrade 约 0.5 人日 (要 kickstart 一次), 协议 / 连接表 / 签名 2–3 人日; Node 20 上 svr 热载不生效 (`svr/hot.ts:6`, 需 ≥22.15), 改热载模块后要重启 svr。
+- **最大的风险: room-hub append 对副本 room 变异步。** 它碰的是账本单写者这个核心不变量; 调用方当场用 `v.row.id` 的地方都要改。缓解: 副本默认拒绝本地 append (漏了报错不分叉), 第 5 步先只开 `chat_reply` / `chat_say` 两条走通再铺开。
+- 副本与中枢分叉: 只读副本 + 游标 + 中枢单写, 节点不在副本上写系统行; 第 4 步验收专测断链重连。
+- 5s 窗口: 跨链路同步等最终卡; 超时中性卡兜底, 不会让企微点击失效。
+- 同机双部署共用 tmux server 与 `~/.claude/projects`: 必配 `tmuxPrefix` 与独立工作区, 否则 reaper 互杀 / 会话被领走 (已读码确认)。节点 daemon 的 hook 认不出非 `corps.service` 的服务名, 挂掉时等约 60s 才放手 (小毛病)。
+- 内存: 本机 3.7GB, 第二个 daemon + 1–2 个成员 pane 可以, 测试期间别同时跑别的重活。
+- 不引入 bot 互相触发的循环: 成员间的行走链路, 不经 IM; 群里只有中枢一个 bot。
+
+### 8.7 要人拍板
+
+1. **WSS 的 TLS 在哪终结**: svr 现在是明文 http; 跨机要么 svr 前面已有 HTTPS 反代, 要么 svr 自带证书 (§6.5 原列「不做 TLS 监听」)。同机验证用 loopback 明文即可, 跨机前必须定。
+2. **显式加 `ws` 依赖** (现在只是三个 SDK 的传递依赖; Node 没有内置 WS 服务端, Node 20 客户端也要实验开关)。
+3. **svr supervisor 改动 = 一次 `systemctl --user restart corps-svr.service`**。
+4. MVP 审批只做「经中枢 bot 转到主人单聊」, 节点自带 bot 的路线推后 —— 接受吗。
+5. 入座入口 MVP 只做节点侧 `corps seat`, 群里 `.foo` 拉远端成员推后 —— 接受吗。
+6. 断链永不自动取消, 只能 `revoke` / `detach` —— 确认 (代价: 节点永久消失时它的 duty 要人手动撤)。
+7. 15–20 人日的投入, 以及第 5 步「先两条写路由走通再铺开」的节奏。
