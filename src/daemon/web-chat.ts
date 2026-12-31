@@ -21,7 +21,7 @@ import {
   WEB_WRITE_ROUTES, type AuthLimits, type CodeTable, type Issuer, type WebSession, type WriteReq,
 } from "../shared/web-auth.js";
 import { isWebRoom, parseWebRoom, webRoomId } from "../shared/web-room.js";
-import { leadingMe } from "../shared/web-me.js";
+import { leadingMe, leadingNamedSlash, ME_TAG } from "../shared/web-me.js";
 import { checkMedia, inboxName, saveToInbox, sniffExt } from "./media.js";
 import type { CardAction } from "../shared/transport.js";
 import type { Handler } from "./http.js";
@@ -83,7 +83,7 @@ export interface WebChatDeps {
   /** 人侧 room 改名 (统一入口): 系统身份写改名消息; 不建 dm / 不要求登录人是成员。缺省 = 路由不可用。 */
   renameRoom?: (room: string, rawName: string, by: Who) => RenameRoomResult;
   /** web 斜杠命令执行 (web 1:1 / 成员对话 / web 输入框所在 room): 返回 true = 已处理 (回执已落账本), false = 没有可执行目标。 */
-  slash?: (o: { room: string; text: string; human: string; toUid?: string }) => Promise<boolean>;
+  slash?: (o: { room: string; text: string; human: string; toUid?: string; named?: { own: boolean } }) => Promise<boolean>;
   /** web 卡片点击 (POST /api/web/card): 与 IM 点击同一入口 (审批 / ask / mirror 各自认 key); 缺省 = 点击路由不可用。 */
   onCardAction?: (a: CardAction) => Promise<void>;
 }
@@ -431,7 +431,14 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     if (!rate.ok) { reply(res, 429, { ok: false, reason: rate.reason }, { "retry-after": String(Math.ceil(rate.retryAfterMs / 1000)) }); return; }
     // `.me` 前缀: 发到本人的 me-room (发生地 = 当前 room, 落在行 src 上); 当前 room 零行, 不带 to, re 忽略 (指向另一本账)。
     // 同 nonce 重投在 me-room 按 ext 去重。缺 ensureMe = 不启用分流, 照旧落当前 room。
-    const meDest = leadingMe(text) ? deps.ensureMe?.(s.human) : undefined;
+    // `.name /cmd` (含 `.me /kill`): 斜杠命令作用于被点名的成员, 不进 me-room / 不落人话行; 走下面同一条 slash 通道。
+    const ns = leadingNamedSlash(text);
+    const nsWho = !ns ? undefined
+      : ns.name === ME_TAG ? deps.ensureMe?.(s.human)
+      : deps.wizardByNameOrUid(ns.name);
+    if (ns && ns.name !== ME_TAG && !nsWho) { reply(res, 404, { ok: false, reason: "名册里没有这个成员" }); return; }
+    const named = ns && nsWho ? { cmd: ns.cmd, uid: nsWho.uid, own: ns.name === ME_TAG } : undefined;
+    const meDest = !named && leadingMe(text) ? deps.ensureMe?.(s.human) : undefined;
     if (meDest) {
       const verdict = deps.append(meDest.room, { author: humanWho(s.human), kind: "say", text: text.trim(), origin: "inbound", via: "web", ext: "web:" + nonce, src: room });
       if (!verdict.ok) { reply(res, verdict.status, { ok: false, reason: verdict.reason }); return; }
@@ -447,11 +454,11 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     if (!st) { reply(res, 404, { ok: false, reason: "room 不存在" }); return; }
     if (re && !st.byId.has(re)) { reply(res, 400, { ok: false, reason: "re 指向的消息不在这个 room" }); return; }
     // 斜杠命令: 不落人话行、不唤醒模型。daemon 自己执行的 / 透传 CLI 的都经 slash 回执落账本。
-    const cmdText = text.trim();
-    if (cmdText.startsWith("/")) {
+    const cmdText = named ? named.cmd : text.trim();
+    if (named || cmdText.startsWith("/")) {
       let handled = false;
       if (deps.slash) {
-        try { handled = await deps.slash({ room, text: cmdText, human: s.human, ...(toW ? { toUid: toW.uid } : {}) }); }
+        try { handled = await deps.slash({ room, text: cmdText, human: s.human, ...(named ? { toUid: named.uid, named: { own: named.own } } : toW ? { toUid: toW.uid } : {}) }); }
         catch (e) { deps.log.warn({ err: (e as Error).message, room }, "web: slash 执行失败"); }
       }
       if (!handled) {

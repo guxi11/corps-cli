@@ -55,6 +55,13 @@ export const mayControlPane = (room: string, human: string, ownDm: string): bool
   return web ? web.human === human : room === ownDm;
 };
 
+/** `.name /cmd` 点名的成员能不能管: 本人自己的 me 可以; 其余只有「本人 web 1:1 里的那位对方」(= mayControlPane 本来放行的那个成员), 不放宽。 */
+export const mayControlNamed = (o: { own: boolean; room: string; human: string; ownDm: string; targetUid: string }): boolean => {
+  if (o.own) return true;
+  const web = parseWebRoom(o.room);
+  return !!web && mayControlPane(o.room, o.human, o.ownDm) && web.wizardUid === o.targetUid;
+};
+
 export const isSlashText = (text: string): boolean => text.trimStart().startsWith("/");
 
 export interface ParsedWebSlash { name: string; args: string; text: string }

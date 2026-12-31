@@ -9,3 +9,13 @@ export const leadingMe = (text: string): boolean => {
   const m = nameTokenRe().exec(text.trimStart());
   return !!m && m.index === 0 && m[2] === ME_TAG;
 };
+
+/** 行首 `.name` 后紧跟 `/cmd [args]` (`.me /kill` / `.fix: /stop`) = 对该成员执行斜杠命令。
+ *  命令名只认字母/数字/-/? 的单段 (`/tmp/x` 之类路径不算); `.name 文本` 与句中的 `/cmd` 都不算。 */
+export const leadingNamedSlash = (text: string): { name: string; cmd: string } | undefined => {
+  const lead = text.trimStart();
+  const m = nameTokenRe().exec(lead);
+  if (!m || m.index !== 0) return undefined;
+  const cmd = lead.slice(m[0].length).replace(/^[\s​-‍⁠﻿:：]+/u, "").trim();
+  return /^\/[\p{L}\p{N}?_-]+(?:\s|$)/u.test(cmd) ? { name: m[2] ?? "", cmd } : undefined;
+};

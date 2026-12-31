@@ -80,7 +80,7 @@ import { createSlackTransport } from "./transport/slack/index.js";
 import { createWebTransport } from "./transport/web/index.js";
 import { isWebRoom, parseWebRoom, webShownTitle } from "../shared/web-room.js";
 import { createWebChat, receiptFor, type WebChat } from "./web-chat.js";
-import { mayControlPane, runWebSlash } from "./web-slash.js";
+import { mayControlNamed, mayControlPane, runWebSlash } from "./web-slash.js";
 import { viewScope } from "../shared/view-scope.js";
 import { renameRoomAsSystem } from "./room-rename.js";
 import { cardPortOfRegistry } from "./card-port.js";
@@ -2148,7 +2148,10 @@ const main = async (): Promise<void> => {
           return r?.target ? { uid: r.uid || uid, target: r.target, name: r.name || r.target } : undefined;
         };
         const web = parseWebRoom(req.room);
-        let w = web ? recOfUid(web.wizardUid) : undefined;
+        // `.name /cmd` 点名了成员: 以它为准, 不看 room 里的默认成员 (否则 web 1:1 里的 `.me /kill` 会杀到对话方)。
+        const named = req.named ? recOfUid(req.toUid) : undefined;
+        if (req.named && !named) return false;
+        let w = named ?? (web ? recOfUid(web.wizardUid) : undefined);
         if (!w && req.toUid) w = recOfUid(req.toUid);
         if (!w) {
           const st = roomState(req.room);
@@ -2187,7 +2190,10 @@ const main = async (): Promise<void> => {
             return submitted ?? { ok: true };
           },
           // 本人对这个 room 的成员会话有没有控制权 (/new /clear /kill /stop): 见 mayControlPane。
-          canControl: mayControlPane(req.room, req.human, dmRoomOfUser(req.human)),
+          // 点名的成员: 本人的 me 归本人管; 其余只有「本来就会控制的那个成员」(同一把 mayControlPane 判据, 不放宽)。
+          canControl: req.named
+            ? mayControlNamed({ own: req.named.own, room: req.room, human: req.human, ownDm: dmRoomOfUser(req.human), targetUid: wiz.uid })
+            : mayControlPane(req.room, req.human, dmRoomOfUser(req.human)),
           // /audit 只认查看者 view-scope 内的成员 (与 rolepage 的 roleOk 同一把尺); 范围外 = 当作没有, 回同一句「未找到」。
           resolveTarget: (name) => {
             const r = wizards.byName(name);
