@@ -1079,6 +1079,8 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .av-h.sq { border-radius: 8px }
 .av.av-me, .rolebar .id .av.av-me { background: #F2B01E; color: #fff; font-weight: 600; box-shadow: none }
 .rolebar .id .av.av-me { font-size: 22px }
+/* 顶层会话行的 me 头像: 盖过 .ci.top > .av.lord 的领地色 / 内边距 / 行高, 保持该行原有的圆角方块尺寸 */
+.ci.top > .av.lord.av-me { background: #F2B01E; padding: 0; display: grid; place-items: center; letter-spacing: 0; font-size: 18px; line-height: 1 }
 .av-s { border-radius: 50%; background: #e8e8e8; color: var(--mute); cursor: default }
 .av-c { border-radius: 8px; background: var(--corps-logo) center / contain no-repeat; cursor: default }
 .sk-it > .av.av-c { background: var(--corps-logo) center / contain no-repeat }
