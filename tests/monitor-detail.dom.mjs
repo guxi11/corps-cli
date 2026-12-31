@@ -40,6 +40,17 @@ const ROUNDS = [
   { id: "h2", at: T0 + 2000, kind: "say", author: who("human", "U1"), authorName: "张三", text: "随口一句", re: "h2", verdict: { at: T0 + 2500, to: [], toNames: [], byName: "mon", why: "不需要任何人回应" } },
   { id: "h3", at: T0 + 3000, kind: "say", author: who("human", "U1"), authorName: "张三", text: "还没判的一句", re: "h3" },
   { id: "t4", at: T0 + 3500, kind: "trigger", author: who("daemon", "corps"), authorName: "corps", text: "重判 h3", sys: "monitor-recheck", re: "h3" },
+  // 一次性判决 (oneshot): wakeInput = 喂给模型的 prompt, oneshot = 模型原文 / 结局 / 用时
+  { id: "h5", at: T0 + 4000, kind: "say", author: who("human", "U1"), authorName: "张三", text: "README 安装那段过时了", re: "h5", turnId: "perceive:h5",
+    wakeInput: "你是 room「有 monitor 的群」的 perceptron (感知器)。\n\n## 候选成员 (只能从这里选)\n- host · .alice: 群管家\n- .bob: 文档维护\n\n## 待判的人话\n[h5] 张三: README 安装那段过时了",
+    oneshot: { outcome: "verdict", ms: 7182, model: "sonnet/medium", output: "{\"to\": [\".bob\"], \"reason\": \"文档维护归 bob\"}" },
+    verdict: { at: T0 + 4100, to: [who("wizard", B)], toNames: ["bob"], byName: "mon", why: "文档维护归 bob" } },
+  { id: "h6", at: T0 + 5000, kind: "say", author: who("human", "U1"), authorName: "张三", text: "部署挂了", re: "h6", turnId: "perceive:h6",
+    wakeInput: "你是 room「有 monitor 的群」的 perceptron (感知器)。\n\n## 待判的人话\n[h6] 张三: 部署挂了",
+    oneshot: { outcome: "host", ms: 60000, model: "sonnet/medium", why: "一次性判决失败 (Command failed · exit null (timeout))" },
+    verdict: { at: T0 + 5100, to: [who("wizard", A)], toNames: ["alice"], byName: "corps", byDaemon: true, why: "perceptron 一次性判决失败 (timeout), 交 host" } },
+  // 判过、但没有输入记录 (留档上线前 / 过 24h): 不再说「旧版 daemon」
+  { id: "h7", at: T0 + 6000, kind: "say", author: who("human", "U1"), authorName: "张三", text: "早上那句", re: "h7", verdict: { at: T0 + 6100, to: [who("wizard", A)], toNames: ["alice"], byName: "mon" } },
 ];
 const WORLD = {
   ok: true, at: Date.now(), base: G, self: "chat:wrG#guide", rooms: [ROOM_G, ROOM_G2],
@@ -105,7 +116,7 @@ try {
     special: !!document.querySelector(".mon-head-tag"),
     pressed: document.querySelector("#rv-mon").getAttribute("aria-pressed"),
   }));
-  assert.equal(det.rounds, 4, "四轮输入 (3 人话 + 1 触发)");
+  assert.equal(det.rounds, 7, "七轮输入 (6 人话 + 1 触发)");
   assert.equal(det.msgs, 0, "monitor detail 里没有普通聊天消息流");
   assert.equal(det.pending, 2, "未判的人话 + 它的重判触发都标 pending");
   assert.equal(det.special, true, "有特殊视角标记");
@@ -117,6 +128,19 @@ try {
   assert.ok(det.txt.includes("还没判的一句") && det.txt.includes("未判"), "未判轮次");
   assert.ok(det.txt.includes("触发 · monitor-recheck"), "触发轮次");
   assert.ok(!det.txt.includes("Bash") && !det.txt.includes("room_activate"), "不展示工具调用");
+  assert.ok(det.txt.includes("一次性判决输入") && det.txt.includes("sonnet/medium") && det.txt.includes("7.2s"), "oneshot 轮: 输入标题 + 模型 + 用时");
+  assert.ok(det.txt.includes("候选成员 (只能从这里选)") && det.txt.includes("模型原样回复") && det.txt.includes("文档维护归 bob"), "oneshot 轮: prompt 原文 + 模型原文");
+  assert.ok(det.txt.includes("模型没给出可用判决, 已交 host") && det.txt.includes("timeout"), "oneshot 没成: 写明交了 host 与原因");
+  assert.ok(det.txt.includes("没找到这一轮的判决输入记录"), "没有输入记录的判决轮: 新文案");
+  assert.ok(!det.txt.includes("旧版 daemon"), "不再报「旧版 daemon」");
+  if (process.env.WZ_SHOT) {
+    // 截图要真样式 (外壳只带布局骨架): 注入 rolepage 的完整样式表。
+    const css = execFileSync(process.execPath, ["--import", "tsx", "-e", 'import { chatStyles } from "./src/shared/chat-render.ts"; process.stdout.write(chatStyles().body);'], { cwd: root, encoding: "utf8", maxBuffer: 16 << 20 });
+    await pg.addStyleTag({ content: css });
+    await pg.waitForTimeout(300);
+    await pg.locator('.mon-round[data-round="h5"]').scrollIntoViewIfNeeded();
+    await pg.screenshot({ path: process.env.WZ_SHOT, fullPage: false });
+  }
 
   await pg.click("#rv-mon");
   await pg.waitForSelector(".rv-msg", { timeout: 5000 });
