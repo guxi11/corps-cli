@@ -501,7 +501,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
   };
 
   /** 「逾期」判决 (只认服务端, 口径 = daemon 催办 / 看板超时列): 对全体已载入的 room 建一次血缘索引, 按 room 取判决函数。
-   *  阈值取 facts.overdueMin (svr 靠它与 daemon 对齐, 老快照缺省 60 / 120); 处理人此刻在跑一轮 (busy 且没停在审批卡上) 不算逾期。 */
+   *  阈值取 facts.overdueMin (svr 靠它与 daemon 对齐, 老快照缺省 60 / 120 —— 不带该字段的是老 daemon, 它的缺省仍是 60, 见 world.ts overdueMin); 处理人此刻在跑一轮 (busy 且没停在审批卡上) 不算逾期。 */
   const lateFor = (f: WorldFacts, now: number, states: readonly RoomState[]) => {
     const uids = new Set(f.wizards.flatMap((w) => (w.uid ? [w.uid] : [])));
     const live = new Map(f.wizards.flatMap((w) => (w.uid ? [[w.uid, !!w.busy && !w.parked] as const] : [])));

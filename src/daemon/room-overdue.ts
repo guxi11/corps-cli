@@ -75,7 +75,7 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
       // 不走唤醒预算 (照 room-hub reconcileAfter): 预算用尽时 trigger 照写但 wake=[], 去重又认它给过 —— 提醒就静默丢了。
       const v = p.append(room, {
         author: DAEMON, kind: "trigger", origin: "daemon", sys: SYS_OVERDUE_REMIND, to: [holder], re: [duty.msg],
-        text: settled ? SETTLED_REMIND_TEXT(duty.msg) : `[corps] ${duty.msg} 已 ${n} 分钟没有动静 —— ${STATUS_GUIDE}`,
+        text: settled ? SETTLED_REMIND_TEXT(duty.msg) : `[corps] ${duty.msg} 已 ${n} 分钟没有动静 (你的会话与账本都静默) —— ${STATUS_GUIDE}`,
       }, { budget: Number.MAX_SAFE_INTEGER });
       if (v.ok) out.remind++; else p.log?.warn({ room, msg: duty.msg, reason: v.reason }, "overdue: remind 写入被拒");
       return;

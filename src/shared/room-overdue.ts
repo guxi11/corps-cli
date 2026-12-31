@@ -43,7 +43,7 @@ export const SETTLED_REMIND_TEXT = (msg: string): string =>
 // group 级照旧按 groupMs 走 (两个 wizard 互相 need 的静默死锁要让人看见)。对人 (人名下那条 need 账还开着) 两级都不计, 如旧:
 // 人那条自己会按 humanMaxReminds 到群里报几行, holder 再报一行只是重复刷群。
 // **退避 + 上限**: 同一条 duty 自「最后一次非 progress 的实质行」(anchor) 以来, 每催一次只换来 progress, 下一次提醒的间隔就乘
-// `backoff` (60→120→240); 连续催了 `maxReminds` 次后不再唤醒 holder, 改落**一次** group 行 (hit.exhausted: 「球可能不在 .X 手里」)。
+// `backoff` (30→60→120); 连续催了 `maxReminds` 次后不再唤醒 holder, 改落**一次** group 行 (hit.exhausted: 「球可能不在 .X 手里」)。
 // 第 1 次 remind 照旧 remindMs。backoff ≤ 1 = 不退避, maxReminds 0 = 不设上限。
 import { DAEMON, HOST_SLOT, MAX_LINEAGE_DEPTH, afterSatisfied, holderOf, openDuties, sameWho, whoKey, type Duty, type MsgRow, type OpenChildDuty, type RoomState, type Who } from "./room.js";
 

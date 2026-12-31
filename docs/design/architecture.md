@@ -424,12 +424,12 @@ spawn/clone 的 parent 始终是调用者；跨 cwd/chat 创建、从其他成�
 
 #### overdue：久无动静的 duty
 
-「被唤醒就要交代」只管一轮之内；一件活做了几个小时没人吭声，靠 overdue 兜（`rooms.overdue.*`，每次看门狗节拍现读，设 0 即关该级）。账本里一条未关的 ask / task / 人话 duty，处理人是成员，距**最后一次非 daemon 活动**（原行、`re` 它的行都算，daemon 自己的提醒不算）超过 `remindMin`（60 分钟）：daemon 写一行 `trigger` 唤醒处理人，要它交代；到 `groupMin`（120 分钟）再往 room 里记一行不唤醒的系统行，duty 所在 room 没绑定企微时同时报到处理人（找不到就是提问者）的 home 群，让人看得见。空闲满 `zombieMin`（1440）再落一行「疑似僵尸账」（`overdue-zombie@<uid>`，按同间隔重复，不唤醒），不再永久静默。它从不自动 `canceled`；陈旧账（缺省空闲满 24 小时）由 `rooms.staleGc.autoRunMin` 定时兜底收（缺省每 60 分钟，0 = 关），也可手动 `corps rooms gc`。
+「被唤醒就要交代」只管一轮之内；一件活做了几个小时没人吭声，靠 overdue 兜（`rooms.overdue.*`，每次看门狗节拍现读，设 0 即关该级）。账本里一条未关的 ask / task / 人话 duty，处理人是成员，距**最后一次非 daemon 活动**（原行、`re` 它的行都算，daemon 自己的提醒不算；处理人会话的 transcript 最新记录与在飞工具调用也算）超过 `remindMin`（30 分钟）：daemon 写一行 `trigger` 唤醒处理人，要它交代；到 `groupMin`（120 分钟）再往 room 里记一行不唤醒的系统行，duty 所在 room 没绑定企微时同时报到处理人（找不到就是提问者）的 home 群，让人看得见。空闲满 `zombieMin`（1440）再落一行「疑似僵尸账」（`overdue-zombie@<uid>`，按同间隔重复，不唤醒），不再永久静默。它从不自动 `canceled`；陈旧账（缺省空闲满 24 小时）由 `rooms.staleGc.autoRunMin` 定时兜底收（缺省每 60 分钟，0 = 关），也可手动 `corps rooms gc`。
 
 要点是**别催错人、别空转**：
 - **叶子优先**：一条 duty 派生出的子 duty（`chat_ask` 的 `for` 记血缘，缺省由 daemon 补成唤醒本轮的那一条）还开着，就催子的处理人，不催父；子关了才重新给父计时。子的任何动静（含它名下更深的后代）也算父的活动。
 - **球在别处不催**：处理人正忙（跑着一轮或停在审批卡上）就跳过这一轮，闲下来再判；孤儿子 duty（处理人已不在名册）不拦父。
-- **退避与上限**：同一条 duty 自上次实质进展以来，每催一次却只换回 `progress`，下次间隔乘 `backoff`（60→120→240）；连催 `maxReminds`（2）次仍只有 progress，就不再唤醒，改记一行「球可能不在 .X 手里」。
+- **退避与上限**：同一条 duty 自上次实质进展以来，每催一次却只换回 `progress`，下次间隔乘 `backoff`（30→60→120）；连催 `maxReminds`（2）次仍只有 progress，就不再唤醒，改记一行「球可能不在 .X 手里」。
 - 提醒行按账本去重，reload 后不会重复催。
 
 ### 交接：换会话，不换身份
