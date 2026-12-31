@@ -45,11 +45,44 @@
   };
   // 稳定哈希 → 8 色之一 (人头像底色 / 帖子 room 头像底色, 同一个名字 / id 永远同一色)。
   var hueOf = function (s) { var h = 0; s = String(s == null ? '' : s); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h % 8; };
+  var abortErr = function () { try { return new DOMException('Aborted', 'AbortError'); } catch (e) { var x = new Error('Aborted'); x.name = 'AbortError'; return x; } };
+  // 同一 URL 的 GET 在飞时共用一发: 4s 轮询 / 人点开 / 预取常撞在一起, 服务端慢时叠发只会把它压得更慢。
+  // 每个调用方拿自己的一份 promise —— 自己的 signal 取消只让自己 reject AbortError, 不连累共享的那发;
+  // 所有带 signal 的调用方都走了 (且没有不带 signal 的) 才真掐掉。掐的判定推迟一个微任务: 「取消旧的、同步发同 URL 的新一发」(loadWizard) 直接接上, 不重发。
+  var inflight = {};
+  var apiShared = function (url) {
+    var f = inflight[url];
+    if (f) return f;
+    var ctl = window.AbortController ? new AbortController() : null;
+    f = inflight[url] = { n: 0, ctl: ctl, p: apiFetch(url, ctl && ctl.signal) };
+    var done = function () { if (inflight[url] === f) delete inflight[url]; };
+    f.p.then(done, done);
+    return f;
+  };
   var api = function (path, params, signal) {
     var p = new URLSearchParams();
     if (TOKEN) p.set('id', TOKEN);
     Object.keys(params || {}).forEach(function (k) { if (params[k] !== undefined && params[k] !== null && params[k] !== '') p.set(k, params[k]); });
-    return fetch(path + '?' + p.toString(), { cache: 'no-store', signal: signal }).then(function (r) {
+    var url = path + '?' + p.toString();
+    if (signal && signal.aborted) return Promise.reject(abortErr());
+    var f = apiShared(url);
+    f.n++;
+    if (!signal) return f.p;
+    return new Promise(function (resolve, reject) {
+      var left = false;
+      var leave = function () { left = true; signal.removeEventListener('abort', onAbort); };
+      var onAbort = function () {
+        if (left) return;
+        leave(); reject(abortErr());
+        if (--f.n > 0) return;
+        Promise.resolve().then(function () { if (f.n > 0 || !f.ctl) return; if (inflight[url] === f) delete inflight[url]; f.ctl.abort(); });
+      };
+      signal.addEventListener('abort', onAbort);
+      f.p.then(function (j) { if (!left) { leave(); resolve(j); } }, function (e) { if (!left) { leave(); reject(e); } });
+    });
+  };
+  var apiFetch = function (url, signal) {
+    return fetch(url, { cache: 'no-store', signal: signal }).then(function (r) {
       // 反代 / 网关在 svr 重启空窗里回的 502 / 503 / 504 (多半不是 JSON): 与连不上同一种失败, 不当业务错误画出来。
       if (r.status === 502 || r.status === 503 || r.status === 504) throw new Error('HTTP ' + r.status);
       return r.json();
