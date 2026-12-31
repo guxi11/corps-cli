@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.4.5] - 2027-01-01
+
 ### Added
 - **引用转发 `forward` (管家 / lead 不再重写子件的交代; 设计 [docs/design/forward-not-summarize.md](docs/design/forward-not-summarize.md) P1)** — `chat_reply` / `chat_say` 加 `forward: string | string[]` (消息 id, 可跨 room), 账本行加 `MsgRow.forward` (只存引用)。IM 侧先转发, 再总结: 源行在 dm / adhoc 时 daemon 先以原作者头发出它的确定性截取 (标明谁转的、交代的是哪件活, ≤600 字按段截, 截断补 commit / ARTIFACT 并指向全文, 不经模型), 再发转发者的增量; 源行已在同一个群里出过站时改为增量前的一行引用块。v1 边界 (`shared/forward.ts` `judgeForward`): 只转成员对你派出去的活的回话, 转发者须是源 room 成员, 不跨群 / 跨传输, 一次 ≤5 条。只带 `forward` 不带正文的 reply 记 done。唤醒注入里转发只露 `↪转发 <id>`; rolepage 画成可跳回原行的引用块。宪章「交代回来」改为「forward 它那条 done + 一句增量, 别重写」(golden 同步)。已在跑的 pane 缓存的是旧工具表, 没有这个参数, 照旧手写交代 (退化为现状)。`tests/forward.test.ts`。
 - **文档: 调研稿 [docs/design/forward-not-summarize.md](docs/design/forward-not-summarize.md)** — A2A / LangGraph supervisor / OpenAI Agents SDK / AutoGen / MetaGPT / CrewAI / Anthropic 怎么避免上层复述下层结果; corps 账本里 41 天 710 次「子件 dm 交代 → 管家向人重写」的度量 (包含度中位 0.46, 基线 0.16); P1 引用转发 / P2 直通交代的形态、风险与改动点。
@@ -15,6 +17,8 @@
 - **`owners.enforce` (`auto` 缺省 / `on` / `off`, 热, `config` 写入走 card)** — `auto` = `wrc.allowFrom` (全局 ∪ 各实例) 里**同一个传输命名空间** (`wecom` / `feishu` / `wecom@<名>` / `slack` / `weixin`) 的不同**人** ≥ 2 才生效 (跨传输不合并计: 同一个人在企微 + 飞书 + 命名账号各有一个 id 不算多人), 群 id 不算人 (靠「群进 allowFrom」放人的多人部署要显式 `on`)。**缺省 `auto` 下单人部署永远不生效 = 零行为变化; 多人部署要配 `approval.approvers` 指定运营者** (否则「无主卡只认运营者」那一档没有运营者, 退回 approvers 空 = 谁都能点的现状)。
 - **`principalOf` 对飞书 / Slack 收紧 (评审返修, 影响 `approval.approvers` / allowFrom 的「人」判定)**: `chat:` / `thread:` / `topic:` 开头的一律不是人 (原先 `feishu:chat:oc_1`、`slack:chat:C1` 被当成人); `<ns>:user:x` 对所有传输折成 `<ns>:x` (与点击人同形); `user:<带命名空间的 id>` 递归归一 (房间唤醒的 speaker `user:feishu:ou_x` 不再拼成 `wecom:feishu:ou_x`)。**行为变化**: 飞书 / Slack 的 approvers 名单里若只有群去处, 现在算「名单里没人 = 不限」, 与企微一致。picker (原生权限确认框) 的放行窗口键与审批卡共用 `windowKeyForTarget`, 生效后按人。
 - `tests/owner-model.test.ts`: ownerOf 推导 / enforce 判定 / 点击闸 / allow_window 与 sweep / 驱动他人成员 / IM 命令 / `.me-<id>` / 身份自报 + 真 `makeApproveHandler` 的集成 (卡去向、投不进回落、A 点 B 的卡被拒、A 的窗口不放行 B、未生效与现状一致)。
+- **网页 chat 分组视图 (成员 + 多 room) 输入框可选回复 room** — 落点候选 = 组内可写的 room, 选项用各 room 的高亮色; 缺省 = 时间轴最后一条非系统消息所在 room, 过滤到某 room 时跟着切; 输入区顶部留白可点 (同点高亮块), 选中后 room 色只留在落点 chip 上。
+- **文档: 设计稿「宪章拆分」与「终句与 chat_reply 去重调研」** — 全员常量段走 `--append-system-prompt`、专属段留首条注入 (含 1.4s 复测与 snapshot 语义); 终句去重的基线与离线 A/B。
 
 ### Security
 - **生效后 (见上)**: ① 审批 / AskUserQuestion / 计划 / 原生权限 (picker) 卡只发成员主人的单聊 (投不进回落原去处, 点击闸不因此放宽), 点击闸只认主人或运营者, 无主成员的卡只认运营者; ② `allow_window` 按人 (窗口键 `owner:<principal>`, 跨群), A 开的窗口不放行 B 成员的卡, sweep 只放行同主人且非必发卡的待批卡; ③ `allow_always` 写全局规则只有运营者点才落, 别人点降为一次 `allow`; ④ `stop_wizard` 打断 / `spawn from` (fork 他人上下文并带走其记忆) / `set_model` / `handoff` 他人、room 里 host 一档的 `interrupt`: 自己 / 对方 parent 链上游 / 同主人 / 对方无主放行, 其余 403 并写明「这是 .x 的成员 (主人 …)」, 无主调用者不继承运营者特权; ⑤ IM `/use cli|wecom` (全机审批模式) 与 `/sessions <名>` (把本机会话绑进本群) 只运营者, `/kill` `/new .x` `/stop .x` 目标有主且发话人既非主人也非运营者则拒; ⑥ 准入闸: 群目标不再靠「群里已有绑定会话」放不在 allowFrom 的人。
@@ -37,6 +41,9 @@
 - **rolepage 「等待」态改成人头像的黄, 并按「等没等」重分侧栏圆点颜色** (人 z) — 等待 = 球在别人手里 (`human` 等人 / `peer` 等同伴: 反问了提问者或派出的子 duty 还开着); 没在等的 (闲着 / 休眠 / 启动中) 只是进行中, 圆点改 `--st-go` 蓝 (词仍在 title 里), 不再借暗黄冒充等待。新增 `--human` (#F2B01E, 人头像 `.av-h` 同源), `--st-wait` 取它, `--st-wait-ink` 是同色压暗的文字档; 全局的暗黄 (`#b7791f` / `#9a6700` / `#bf8700`) 一并换成这些 token (`/detail` 页自带样式, 未动)。
 - **宪章再瘦身: 会变的快照移出宪章** (人 z, 设计 [docs/design/charter-slimming.md](docs/design/charter-slimming.md) §9): 「出生时同群的成员」删掉 (长住成员头一条注入的 `corps="roster"` 整表本来就带, 克隆找人走 `wizard_roster`); 「本领主公告」改走尾巴 `corps="bulletin"` —— 新宪章渲染时 `rewind` 游标, 头一条注入带齐未过期公告; 「自我管理」节删 (越线有 `handoffNudge`), 两句并进工具面; `mustReply` / `needRule` 去掉 daemon 兜底机制的复述; home 群长 id 写 `#hash8` (短 id 原样, 单聊标「home 单聊」), 绑领主路径写 `chatPolicy.<room #hash8 或全 id>`。执行者宪章 (不含工作区记忆) ≈2.2k → 1.8k token, host ≈4.2k → 3.5k。
 - **rolepage 工具调用过程详情重做** (人 z) — ① 去框去卡: 过程面板只留一道左竖线, 展开的步骤不再有边框 / 白卡 / 标题条; ② 点一步直接平铺 INPUT / OUTPUT, 去掉 `details` 二级折叠、RAW 开关与 `max-height` 内部滚动框 (只有 >160 行的输出先裁高度并给就地「显示全部」); ③ 工具调用之间的 CLI 原话 (reasoning) 作为 `say` 步骤随 `/api/steps` 下发、按发生先后穿插显示 (`stepsOf` 新增 `kind:"say"`, 正文 ≤6000 字); ④ final reply 改成末尾永远展开的「最终回复」结论块 (markdown), 与气泡同文只留一行标注; ⑤ 入参 / 回包按类型排版: Bash 命令 / REPL 代码高亮、Edit / Write = 行号 + 增删底色 diff (不再重复 old / new)、Read = 行号代码、JSON = 缩进着色、终端输出保留 ANSI 色、多行入参独立成块。着色改用随包的 highlight.js (37 种语言, 离线), 缺席时退回原小 tokenizer; 无新增依赖。服务端遗留 `renderToolBody` HTML 仍作老前端兜底, 但前端不再与它逐字一致。
+- **MCP 回包最小化** — `room` 改已有 room 成功只回 `{ok:true}`, 开 adhoc 只回 `{ok, room}`; `chat_say` / `chat_reply` / `chat_ask` 删 `seq` / 空 `woke` / 与 `name` 重复的 `names`, `spawn` 删恒值字段; 参数与 schema 不变, 失败回包照旧带错误详情。
+- **rolepage 步骤详情精简 corps 工具回包** — room 全 id 缩成 `#hash8`, 成功回包压成一行; 派活行标题写明 `spawn → X` / `chat_ask → X` 且保持单行省略。
+- **侧栏「闲着」标记改为单个灰点** (与在跑绿点同尺寸, `--st-off`); 侧栏 chatitem 收起后不再写「已隐藏 N 个」, 只留折叠三角。
 
 ### Fixed
 - **rolepage 侧栏: 成员空闲后 chatitem 第二行还挂着「● 正在 Bash … · 52m」** — 服务端只给在跑 (`blocker: running`) 且这一轮没收口的卡 `live`, 但前端的卡片详情缓存 (localStorage `corps.role.listTreeDetail.v1`) 在服务端不再给 `live` 后没清, 而 `d.at` 随 `dg` 每拍刷新, 旧 `live` 永远算「近 2 分钟内的新鲜值」被 `tgApplyDetail` 贴回。现在服务端补过的卡没带 `live` 就删掉缓存里的; 缓存只贴回 `running` 的卡; 行的「正在」(`factsOf`) 也只认 `running` 卡 —— 空闲 / 休眠的显示 room 最后一条消息。`tests/room-graph.dom.mjs` 加一段。
@@ -45,6 +52,11 @@
 - **`.name /cmd` (含 `.me /kill`) 现在等价于对该成员执行斜杠命令** (人 z) — web 输入框里 `.me /kill` 以前被 `.me` 前缀分流当成普通话投进 me-room, `/kill` 没执行; 现在行首 `.name` (可带 `:`) 后紧跟 `/cmd [args]` 就按 `/cmd` 作用于被点名的成员, 回执落在当前 room, 不落人话行、不唤醒模型 (`shared/web-me.ts` `leadingNamedSlash`)。命令名只认单段 (`.me /tmp/x` 之类路径照旧当普通话); 点名不在名册 = 404。权限不放宽: 本人的 me 归本人管, 其余只有本人自己 web 1:1 里的那位对方 (`mayControlNamed`, 与 `mayControlPane` 同口径), 群里点名别人的成员仍被拦。IM 侧 `.name /kill` 本来就走 parseTag + 斜杠命令, 不变 (测试钉住)。
 - **`.me` 全局唯一 + 被 safety classifier 拦下的会话不再「判忙→Esc→重投」循环** (人 z 2026-12-31) — ① 退役旧编码 me 时连同 mirror 绑定 / pane 一起清 (`daemon/me-legacy.ts` 加 `release` / `busy`), 不再只 drop 注册记录 —— 以前绑定还在, 记录会按 slot 名 `me` 被复活成 worker, 裸名 `.me` / `peek_peer("me")` 反被旧会话占着; 退役在启动后与每 10 分钟各扫一次 (有 duty / 正忙的下一轮再试); ② 裸名 `me` 是保留别名: `byName("me")` 恒指 me 分身 (机器上只有一个 me 时), 别的成员不能叫 me (`rename` / `spawn` 都拒); ③ 定时任务 target 过 `canonMeTarget`, 旧编码 key 折回现役 me; ④ 识别分类器拦截 (`shared/refusal.ts`: transcript 尾巴最后一条消息是 `refusalRetry` 旁注): `MirrorBridge.refused` → `HubPorts.refused` —— 命中时本批不探 pane / 不 Esc / 不重贴 / 不进失败退避, 只给提问者写一行 `sys:"undelivered"` (说清要人确认后重生, 不会自动重生), 投递账 `reason:"refused"`; 旁注翻篇 (后面有回复 / 新人话) 后自然恢复。
 - **duty 版 plan 的 3 个缺陷** — ① 同文步骤 (第二步 `after` 指第一步) 不再被 10 分钟文本去重合并: `dedupKey` 纳入 `after` / `for`, after 不再丢; ② 前置被 canceled / passed 关账后, 下游 holder 收到一条 `sys:"after-dead"` trigger (叫它决定: amend 摘掉死前置继续做, 或 canceled; 不自动 canceled), 账本去重, boot `reconcileAfter` 同样覆盖停机期间的关账; ③ `plan_create` 原子且可幂等: 整份步骤先经 judge 预判 (`hub.append(…, {dry:true})`) 全过才落盘, 任一步被拒则一行不落; 新增可选 `requestId` (写在步骤行 `planId` 上, 同 requestId 重放返回原 id, 重启后仍有效; 形状对不上 409), 旧 pane 缓存的 schema 不带它也照常工作。
+- **侧栏: 同持有人同提问方同 room 的兄弟账有子件在推时不再判「闲着」** — 人回 need 开了新账、子件只挂在新账上时, 旧账被判 idle 压过 peer, 下游在跑却显示闲着。
+- **对话列表筛选 / 折叠不再悄悄吞掉子项** — 「进行中」「卡住」档的剪枝档位不再跨加载持久化; 折叠表不再只在加载时读一次、点击时整表覆盖 (多窗口互相抹掉)。
+- **网页 chat 分组视图过滤到某 room 时发出的消息立即进 chat detail**; detail 底部色带不再与最后一块高亮叠色。
+- **登录态未回前不按 room 补树** (已完成标记未知时会白拉全部 room); 侧栏预览折空白成单行, chat detail 标题栏 room 名单行省略。
+- **网页 chat 高亮块: 点气泡旁空白也算点背景** (统一判定 `hlBlankHit`); 空群输入区不再预染落点色。
 
 ## [0.4.4] - 2026-12-31
 
@@ -695,7 +707,8 @@
 - **`wezard update` / `uninstall` 跟上 npm 包名 `corps-cli`, 并迁走旧全局包** — `cli/wezard.sh update` 的 `npm view` / `npm root -g` 下的目录 / `npm i -g` / 各条提示全部改为 `corps-cli` (命令名 `wezard*`、状态目录、插件与 marketplace 名 `wezard@wezard-local` 不变); `uninstall` 末尾提示、重装提示、帮助行同步。机器上全局装的还是旧包 `wezard` 时, 它们与 corps-cli 提供同名 bin, 直接 `npm i -g corps-cli` 会 `EEXIST`: 现在「已是最新」只按 corps-cli 的全局目录判, 有旧包 (哪怕 corps-cli 已最新) 一律算需要更新, 并**先 `npm uninstall -g` 旧包 (有 corps-cli 则一并卸, 让重装重建 bin 链), 再 `npm i -g corps-cli@<ver>`**, 不用 `--force` —— 实测先 `--force` 装新包、再卸旧包会把新包的 `wezard` bin 链一并删掉。update 本身可能就跑在旧包目录里的脚本上: bash 已把整段 `case` 解析进内存、被 unlink 的文件靠已打开的 fd 照读, 之后只 `exec` 新副本的 `__update-finish`; 装新包失败则尽力把原先那个包装回去并退出非 0。`__update-finish` 认得 daemon 的 unit / plist 仍指向 `…/node_modules/wezard`, 打印专门提示并 repoint 到新目录 (这类路径不再可能被误判成 dev 检出); 若 Claude 的 `wezard-local` marketplace (目录源, 绝对路径) 仍指向旧包目录, 打印重新注册的命令 (只提示不自动改)。`scripts/postinstall.sh` / `install.sh` / `uninstall.sh` 不含包名或全局目录名依赖, 未改。
   - 测试: `tests/update-pkg-migrate.test.ts` (新: 假 `npm` 放进 PATH 驱动真的 `wezard.sh update`, 断言 npm 调用及顺序 —— 只装旧 `wezard` / 已是最新 corps-cli / 旧版 corps-cli, 另含脚本跑在被卸的旧包目录里、装新包失败回装、corps-cli 旁残留旧包、`__update-finish` 认旧目录)。
 
-[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.4.4...HEAD
+[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.4.5...HEAD
+[0.4.5]: https://github.com/guxi11/corps-cli/compare/corps-v0.4.4...corps-v0.4.5
 [0.4.4]: https://github.com/guxi11/corps-cli/compare/corps-v0.4.3...corps-v0.4.4
 [0.4.3]: https://github.com/guxi11/corps-cli/compare/corps-v0.4.2...corps-v0.4.3
 [0.4.2]: https://github.com/guxi11/corps-cli/compare/corps-v0.4.1...corps-v0.4.2
