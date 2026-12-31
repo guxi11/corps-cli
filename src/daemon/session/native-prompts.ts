@@ -25,7 +25,7 @@ import type { SessionTable } from "./table.js";
 import type { CardPort } from "../card-port.js";
 import type { PickerPress } from "../../shared/native-modal.js";
 import { hookReviewCard, hookReviewProgressCard } from "./hook-review-cards.js";
-import { busySkip, memoAfter, pickerDue, type GateMemo } from "./picker-gate.js";
+import { busySkip, memoAfter, modalStill, pickerDue, type GateMemo } from "./picker-gate.js";
 import { paneIsBusy } from "../peers.js";
 import { isShellCommand, paneTable } from "./pane-table.js";
 
@@ -519,6 +519,7 @@ export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps
         // codex hook 审查走自己的读屏, 不进门; 其余 pane 静止且上回不是确认框就跳过这拍。
         if (!reviewsHooks(a) && !pickerDue({ memo: gateMemo.get(pane), act, now, modal: modalSeen.has(pane) })) continue;
         if (!reviewsHooks(a) && !modalSeen.has(pane) && busySkip({ busyAt: busyAt.get(pane), act, now })) continue;
+        if (!reviewsHooks(a) && modalSeen.has(pane) && modalStill({ memo: gateMemo.get(pane), act, now, handled: a.pickerSentinelFp !== undefined })) continue;
         void maintenance.schedule(`picker:${a.target}`, pane, (signal) => pickerOne(a, pane, sid, gen, signal, { act, now }))
           ?.catch((e: unknown) => {
             if (maintenanceValid(a, pane, sid, gen, maintenance.signal)) a.pickerSentinelFp = undefined;

@@ -5,7 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import { createKeyedScheduler } from "../src/shared/keyed-scheduler.js";
 import { agentCliNamed } from "../src/daemon/session/cli/index.js";
-import { BUSY_REFRESH_MS, busySkip, memoAfter, pickerDue, REFRESH_MS } from "../src/daemon/session/picker-gate.js";
+import { BUSY_REFRESH_MS, busySkip, memoAfter, modalStill, pickerDue, REFRESH_MS } from "../src/daemon/session/picker-gate.js";
 import { paneIsBusy } from "../src/daemon/peers.js";
 import { isShellCommand, parsePaneTable } from "../src/daemon/session/pane-table.js";
 
@@ -46,7 +46,7 @@ const ctx = vm.createContext({
   tmuxPaneAlive: async () => true,
   // 取不到 pane 表 = 不门控 (退回每拍全抓), 下面的并发 / 抢占断言照旧; 门控本身在文件末尾单测。
   runTmux: async () => ({ ok: false, stdout: "" }), memoAfter, pickerDue,
-  paneTable: { get: async () => undefined }, isShellCommand, hasMirrorPicker: () => false, busySkip, paneIsBusy,
+  paneTable: { get: async () => undefined }, isShellCommand, hasMirrorPicker: () => false, busySkip, paneIsBusy, modalStill,
   detectModalPicker: async (pane: string) => {
     calls.set(pane, (calls.get(pane) ?? 0) + 1);
     active.set(pane, (active.get(pane) ?? 0) + 1);
@@ -131,7 +131,7 @@ for (const cancelAt of ["read", "settle", "arrow"] as const) {
     log: { warn() {}, info() {}, debug() {} }, mootMirrorPicker() {}, looksLikePicker: () => false, makeClickGuard: () => async () => true,
     hasMirrorPicker: (sid: string) => sid !== "s",   // 其余 pane 当作审批卡在途 (不走发卡分支); shell pane 没有卡
     withPaneInput: async (_pane: string, action: (live: () => boolean) => Promise<void>, opts: { guard: () => boolean }) => { if (opts.guard()) await action(opts.guard); },
-    tmuxPaneAlive: async () => true, memoAfter, pickerDue, isShellCommand, busySkip, paneIsBusy,
+    tmuxPaneAlive: async () => true, memoAfter, pickerDue, isShellCommand, busySkip, paneIsBusy, modalStill,
     runTmux: async () => ({ ok: false, stdout: "" }),
     paneTable: { get: async () => (listOk ? parsePaneTable(Object.entries(acts).map(([p, a]) => `${p}\t${a}\t${p === "%4" ? cmd4 : "claude"}\t/w`).join("\n")) : undefined) },
     detectModalPicker: async (pane: string) => { caps.set(pane, (caps.get(pane) ?? 0) + 1); return { modal: pane === "%3" || (pane === "%4" && shellModal), screen: pane === "%2" && busyScreen ? "⏺ 干活中\n✻ Working… (12s · esc to interrupt)" : "x", captured: true }; },
@@ -168,6 +168,19 @@ for (const cancelAt of ["read", "settle", "arrow"] as const) {
   assert.equal(caps.get("%2"), b0 + 2, "到了忙 pane 的兜底期照抓");
   busyScreen = false; quiet2 = true; await tick(); await tick();
   assert.equal(caps.get("%2"), b0 + 3, "输出静下来 (框顶掉了 spinner): 下一拍就抓");
+  // 一直摆着同一只框、已经处理过 (去重键在) 的 pane: 没有新输出就不再每拍抓; 一有输出 / 去重键被清 (发卡失败) / 兜底期 → 照抓。
+  const m = gatePanes.get("m")! as { pickerSentinelFp?: string };
+  m.pickerSentinelFp = "call-1"; const m0 = caps.get("%3")!;
+  await tick(); await tick(); await tick();
+  assert.equal(caps.get("%3"), m0, "同一只框已处理、屏没动: 跳过");
+  acts["%3"] = nowSec() - 10; await tick();
+  assert.equal(caps.get("%3"), m0 + 1, "框所在 pane 有了输出 (本地按掉 / 换框): 照抓");
+  await tick();
+  assert.equal(caps.get("%3"), m0 + 1, "抓过之后又静了: 再跳");
+  m.pickerSentinelFp = undefined; await tick();
+  assert.equal(caps.get("%3"), m0 + 2, "去重键被清 (发卡失败要重试): 照抓");
+  m.pickerSentinelFp = "call-1"; await tick(); await tick(REFRESH_MS);
+  assert.equal(caps.get("%3"), m0 + 3, "兜底期到了照抓");
   g.stop();
 }
 console.log("maintenance scheduler: independent probes, shared pane serialization, dedup, errors and stop passed");
