@@ -5015,11 +5015,12 @@ const main = async (): Promise<void> => {
     };
     /** 工作区记忆的键: 身份的工作区 (锚点 workspace) 优先, 没写才退回会话所在目录。记忆只与
      *  workspace 绑定 (人 2026-11-17): 同一身份在哪个群、哪个 pane 起, 读写的都是同一份。 */
-    const memoryCwdOf = (t: string, cwd = ""): string => {
+    // `ws` = 身份工作区的查法: 单个问缺省现查; 对全部绑定逐个问的调用方传 identityWorkspaceIndex 建好的索引 (逐个现查是 O(N²))。
+    const memoryCwdOf = (t: string, cwd = "", ws: (target: string) => string = (x) => identityWorkspaceOf(wizards, x)): string => {
       const c = m.getCwd(t);
       // worktree 折回主仓 (workspaceRootOf): 并行执行者在 .claude/worktrees/<x> 里也读写主仓那份记忆。
       // 所有读 / 写 / 提议 / 整理者的 cwd 都从这里过, 所以一处归一就读写一致; 会话 cwd 与绑定不受影响。
-      return workspaceRootOf(identityWorkspaceOf(wizards, t) || cwd || c.runningCwd || c.defaultCwd);
+      return workspaceRootOf(ws(t) || cwd || c.runningCwd || c.defaultCwd);
     };
 
     // 每个会话的宪章里写进了哪些 self 记忆。`/clear` 抹掉对话却不重写系统提示, 此后
@@ -6632,7 +6633,8 @@ const main = async (): Promise<void> => {
     stewardWiring = {
       refsOf: (md) => {
         // cwd 候选: 提议里带的 (提议者可能早收工了) + 在场绑定的; 再正向算出 md 比对。
-        const cwds = [...new Set([...proposedCwds(stateDir).map(workspaceRootOf), ...boundTargets().map((t) => memoryCwdOf(t))].filter(Boolean))];
+        const ws = identityWorkspaceIndex(wizards);
+        const cwds = [...new Set([...proposedCwds(stateDir).map(workspaceRootOf), ...boundTargets().map((t) => memoryCwdOf(t, "", ws))].filter(Boolean))];
         const cwd = cwdOfMd(stateDir, md, cwds);
         if (!cwd) return [];
         return [...PROJECT_DOCS.map((f) => join(cwd, f)), ...projectDirsFor(cwd).map((d) => join(d.dir, "memory", "MEMORY.md"))].filter((f) => existsSync(f));
@@ -6643,11 +6645,12 @@ const main = async (): Promise<void> => {
         const snap = await runTmux(["list-panes", "-a", "-F", "#{pane_id}"]);
         if (!snap.ok) return;
         const live = new Set(parsePaneIds(snap.stdout)); // 解析统一走 parsePaneIds (修复单 §1)
+        const ws = identityWorkspaceIndex(wizards);
         for (const t of boundTargets()) {
           const pane = m.sessionInfo(t)?.tmuxPane;
           if (!pane || !live.has(pane)) continue;
           const where = (scope: MemoryScope): string => (scope === "workspace" ? "本工作区" : baseOfKey(t).startsWith("user:") ? "本单聊" : "本群");
-          for (const h of mdsOf(stateDir, baseOfKey(t), memoryCwdOf(t)).filter((x) => changed.has(x.md))) {
+          for (const h of mdsOf(stateDir, baseOfKey(t), memoryCwdOf(t, "", ws)).filter((x) => changed.has(x.md))) {
             notices.post([t], `${where(h.scope)}记忆已更新, 全文见 \`${h.md}\``);
           }
         }

@@ -44,6 +44,16 @@ r = await run({ duty: true });
 assert.deepEqual([r.dropped, r.backups, r.warns], [[], 0, ["open duty"]], "有未关 duty → 跳过 + warn");
 r = await run({ targets: [meTargetOf(Z)] });
 assert.deepEqual([r.dropped, r.backups, r.warns], [[], 0, []], "drop 之后再跑 = 空操作 (幂等, 不备份)");
+{
+  // 戳 (要读 transcript 尾) 只给 me target 算: 名册上别的上千个 target 不碰
+  const asked: string[] = [];
+  await retireLegacyMe({
+    targets: ["chat:wrA", "chat:wrA#worker", Z_LEGACY_T, meTargetOf(Z), "user:u1"],
+    stampOf: (t) => { asked.push(t); return 0; }, holdsOpenDuty: () => false,
+    backup: () => {}, release: async () => {}, drop: () => {}, warn: () => {},
+  });
+  assert.deepEqual(asked.sort(), [Z_LEGACY_T, meTargetOf(Z)].sort(), "stampOf 只问 me target");
+}
 
 // 独占判据 (extraMeTargets): 现行编码优先 (即使旧编码 stamp 更大), 没有现行的才比 stamp, 不同人互不相干
 import { extraMeTargets } from "../src/shared/me-legacy.js";

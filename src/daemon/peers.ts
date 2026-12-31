@@ -137,8 +137,8 @@ export const makeStatMemo = <T>(max: number) => {
   };
 };
 
-// 标量 / 一行字符串: 便宜, 给宽一点; 材料清单是对象数组, 每份可到几十 KB, 给窄一点。
-const scalarMemo = makeStatMemo<unknown>(2048);
+// 标量 / 一行字符串: 便宜, 给宽一点 (名册 / 判忙 / 统计对上千个会话各记几种, 2048 会互相挤掉); 材料清单是对象数组, 每份可到几十 KB, 给窄一点。
+const scalarMemo = makeStatMemo<unknown>(8192);
 const materialsMemo = makeStatMemo<ContextMaterial[]>(256);
 const memoed = <T>(name: string, path: string, args: string, compute: () => T): T =>
   scalarMemo.get(`${name}|${path}|${args}`, path, compute as () => unknown) as T;
@@ -341,11 +341,11 @@ const foldMarks = (items: readonly Item[]): Turn[] =>
 /** 这一轮已经说完、CLI 闲着: 转录最后一行是轮终记录, 且紧跟在一句 assistant 正文 (非中途句)
  *  后面。说不准 (没有轮终记录、之后又起了动静、读不到) 一律 false —— 调用方退回 pane 裁决,
  *  这里只给得出「确定闲了」。 */
-export const turnClosed = (jsonlPath: string): boolean => {
+export const turnClosed = (jsonlPath: string): boolean => memoed("turnClosed", jsonlPath, "", () => {
   const items = readTailUntil(jsonlPath, (raw) => lineItems(jsonlPath, raw, false, true), (xs) => xs.length >= 2);
   const [prev, last] = items.slice(-2);
   return last === "end" && typeof prev === "object" && prev.role === "assistant" && !prev.mid;
-};
+});
 
 // Flatten a message's content for QUOTE DEDUP only — unlike `blockText` this
 // also lifts `tool_use` (name + stringified input) and `tool_result` text.
@@ -498,8 +498,9 @@ export const renderDialog = (turns: readonly Turn[], per = 800, lastPer = per): 
  *  peek 从前靠刮终端回答「它卡在哪」; transcript 答得更准: 一个不在转圈、却悬着
  *  工具调用的会话, 就是停在审批卡 / 本地弹窗上等人点。一句新的人话会让没收到结果
  *  的调用作废 (被打断的那些), 所以遇到带正文的 user 行就清空。 */
+// 判忙 / 停审批 / 在途 / 空闲判定各问一遍, 一拍里同一份 transcript 要读 5 次: 按文件戳记住 (返回副本, 调用方改不到缓存)。
 export const openToolUses = (jsonlPath: string, sinceMs = 0): string[] =>
-  readTailUntil(jsonlPath, (raw) => parseOpenTools(jsonlPath, raw, sinceMs), (r) => r.rows > 0).names;
+  [...memoed("openToolUses", jsonlPath, String(sinceMs), () => readTailUntil(jsonlPath, (raw) => parseOpenTools(jsonlPath, raw, sinceMs), (r) => r.rows > 0).names)];
 
 /** 这个会话的 transcript 尾巴停在「回复被 safety classifier 拦下」上: 返回拦截旁注的时刻 (ms), 否则 0。
  *  后面有 assistant 回复 / 新的人话就翻篇 (0)。判据见 shared/refusal.ts。 */
@@ -747,14 +748,14 @@ const pickCacheTouch = (jsonlPath: string, raw: string): number => {
  *  `mode` / `permission-mode` / `last-prompt` 之类元数据行本就不带 timestamp。
  *  0 = 没有带时间戳的记录 (刚起、还没说过话) —— 调用方回落 mtime。 */
 export const lastRecordMs = (jsonlPath: string): number =>
-  readTailUntil(
+  memoed("lastRecordMs", jsonlPath, "", () => readTailUntil(
     jsonlPath,
     (raw) => raw.split("\n").reduce((acc, line) => {
       if (!line.includes('"timestamp"')) return acc;
       try { return Math.max(acc, stampMs((JSON.parse(line) as { timestamp?: unknown }).timestamp)); } catch { return acc; }
     }, 0),
     (ms) => ms > 0,
-  );
+  ));
 
 /** A row's `timestamp` as epoch ms (Claude: ISO string, CodeBuddy: number); 0 if absent / unparsable. */
 const stampMs = (ts: unknown): number => {

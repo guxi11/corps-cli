@@ -436,8 +436,29 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
   /** provider 给的原始快照 (daemon: 带 TTL 的采集; svr: 推来的那份); 取不到 = 占位。 */
   const rawFacts = (t: Ticket): Promise<WorldFacts> => Promise.resolve(facts ? facts(t.src) : EMPTY_FACTS).catch(() => EMPTY_FACTS);
   /** 原始快照 → 这张票据看到的快照 (账本现读的 rooms 盖上去、按记录裁掉久未活动的); 不含登录人的裁剪。 */
-  const derive = (f: WorldFacts, t: Ticket, records: readonly DetailRecord[], states: readonly RoomState[]): WorldFacts =>
+  const deriveNow = (f: WorldFacts, t: Ticket, records: readonly DetailRecord[], states: readonly RoomState[]): WorldFacts =>
     withData(recentFacts(roomsNow(withChatNameFallback(f), t, states), records, Date.now()), records, Date.now());
+  // derive 是 (快照, 记录, 账本状态, 来源, 带不带冷归档) 的纯函数, 外加 6h / 3 天这类慢时间窗: buildView 一次、每条路由的
+  // deriveFacts 又各一次, 前端一拍并发好几条请求, 以前每条都把全部 room 的 RoomFact 重建一遍 (空闲 profile 里 web 请求最大的一块)。
+  // 键 = worldSig (快照摘要 + 记录 + 各 room rev) —— 输入没变结果就不变; 再加 DERIVE_MEMO_AGE_MS 时龄上限兜住时间窗。
+  // 结果是只读共享的 (同一份 raw 快照本来就跨请求共享, 下游不就地改)。
+  const DERIVE_MEMO_AGE_MS = 10_000;
+  const DERIVE_MEMO_MAX = 16;
+  const deriveMemo = new Map<string, { at: number; f: WorldFacts }>();
+  const derive = (f: WorldFacts, t: Ticket, records: readonly DetailRecord[], states: readonly RoomState[]): WorldFacts => {
+    // roomsNow 的口径: 裁剪过的视角不带冷归档, 其余 (含建视图时尚无 view) 带。
+    const withArchived = !(t.view && !t.view.all);
+    const archived = withArchived ? liveRooms(t)?.archived?.().length ?? 0 : 0;
+    const key = [t.src ?? "", withArchived ? "a" : "s", worldSig(f, records, states, archived)].join("\u0000");
+    const now = Date.now();
+    const hit = deriveMemo.get(key);
+    if (hit && now - hit.at < DERIVE_MEMO_AGE_MS) return hit.f;
+    const out = deriveNow(f, t, records, states);
+    deriveMemo.delete(key);
+    deriveMemo.set(key, { at: now, f: out });
+    while (deriveMemo.size > DERIVE_MEMO_MAX) deriveMemo.delete(deriveMemo.keys().next().value!);
+    return out;
+  };
   /** 路由看到的快照 = derive(经裁剪的 room / 记录) 再按登录人裁名册。 */
   const deriveFacts = (f: WorldFacts, t: Ticket, records: readonly DetailRecord[] = listRecent(t)): WorldFacts =>
     t.view ? t.view.facts(derive(f, t, records, t.view.states)) : EMPTY_FACTS;
@@ -451,6 +472,19 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
   // 按 (登录人, 来源) 缓存, 输入签名 (快照 / 记录 / 各 room 的 op 数) 变了才重算。
   const viewMemo = new Map<string, { sig: string; view: View }>();
   const VIEW_MEMO_MAX = 32;
+  // 可见范围只由账本决定 (viewScope 是 states × 登录人的纯函数): 快照每 5s 一变就让视图整个重建, 但 room 没动时范围不变 ——
+  // 按 (登录人, 各 room 的 id+rev) 单独记住, 只在账本动过才重算 (它是 buildView 里最贵的一步, 要沿 re / for 走全部行)。
+  const visibleMemo = new Map<string, { sig: string; scope: ViewScope }>();
+  const scopeOf = (key: string, states: readonly RoomState[], who: Who): ViewScope => {
+    const sig = roomsSig(states);
+    const hit = visibleMemo.get(key);
+    if (hit && hit.sig === sig) return hit.scope;
+    const scope = viewScope(states, who);
+    if (visibleMemo.size >= VIEW_MEMO_MAX) visibleMemo.delete(visibleMemo.keys().next().value!);
+    visibleMemo.delete(key);
+    visibleMemo.set(key, { sig, scope });
+    return scope;
+  };
   const buildView = async (t: Ticket, viewer: Viewer): Promise<View | undefined> => {
     const key = [viewer.who.kind, viewer.who.id, t.src ?? ""].join("\u0000");
     if (viewer.all) {
@@ -467,7 +501,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     const hit = viewMemo.get(key);
     if (hit && hit.sig === sig) return hit.view;
     const f = derive(raw, t, records, states);
-    const scope: ViewScope = viewScope(states, viewer.who);
+    const scope: ViewScope = scopeOf(key, states, viewer.who);
     const scoped = scopeStates(states, scope);
     const n = namesOf(f), link = turnLinker(records, f);
     const links = states.flatMap((s) => s.msgs.filter((m) => m.author.kind === "wizard").flatMap((m) => {
@@ -911,12 +945,14 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
   /** 世界里有随时间自己变的字段 (runningUntil / 「相关」6h 窗 / 3 天视界): 签名没变也最多复用这么久。 */
   const WORLD_MEMO_AGE_MS = 20_000;
   const digest8 = (parts: readonly string[]): string => parts.reduce((h, x) => h.update(x), createHash("md5")).digest("base64url").slice(0, 16);
+  /** 各 room 的 (id, 已折 op 数) 摘要: 账本动过 (含不占 seq 的 seen / join / 改名 / 公告) 才变。 */
+  const roomsSig = (states: readonly RoomState[]): string =>
+    states.reduce((h, s) => h.update(s.id).update(String(s.rev ?? s.seq)).update(","), createHash("md5")).digest("base64url");
   /** 输入签名: 快照内容摘要 + 可见记录 (条数与更新时刻) + 每个 room 的 (id, 已折 op 数) + 归档数。
    *  room 用 rev 而不是 seq: seen / join / 改名 / 公告都不占 seq, 却会改 unread 与成员。 */
   const worldSig = (raw: WorldFacts, records: readonly DetailRecord[], states: readonly RoomState[], archived: number): string => {
     const recs = records.reduce((h, r) => Math.imul(h ^ (lastTsOf(r) % 0x7fffffff), 16777619) | 0, records.length);
-    const rooms = states.reduce((h, s) => h.update(s.id).update(String(s.rev ?? s.seq)).update(","), createHash("md5"));
-    return [factsDigest(raw), recs, states.length, archived, rooms.digest("base64url")].join(":");
+    return [factsDigest(raw), recs, states.length, archived, roomsSig(states)].join(":");
   };
   /** 裁过的快照 + 名录, 按 (来源 × 登录人视角) 缓存: memo 键要先解析出 self, 不能为此每次重算 deriveFacts。
    *  失效口径与 worldMemo 相同 (签名 + 时龄)。 */
