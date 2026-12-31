@@ -15,7 +15,7 @@
 import { isWebRoom } from "../shared/web-room.js";
 import type { Logger } from "pino";
 import {
-  DAEMON, judgeAmend, afterIsFake, afterTriggerText, afterWakeDue, dutyAnswered, hasMonitor, holderOf, isBoundRoom, judge, mirrors, coversBubble, openDuties,
+  DAEMON, judgeAmend, afterDeadDue, afterDeadText, afterIsFake, afterTriggerText, afterWakeDue, dutyAnswered, hasMonitor, holderOf, isBoundRoom, judge, mirrors, coversBubble, openDuties,
   renderMsgLine, replyHintDue, sameWho, unreadFor, whoKey, type AmendDraft, type AmendVerdict, type Draft, type Duty, type JudgeCtx, type MsgRow, type OpenChildDuty, type RoomOp, type RoomState, type Verdict, type Who,
   afterSatisfied, CHILD_OPEN_REASON, isDirectParent, lineageTooDeep, MAX_LINEAGE_DEPTH, msgIdOf, roomHash, roomMark, SYS_PARENT_CANCELED,
 } from "../shared/room.js";
@@ -115,7 +115,9 @@ export interface HubPorts {
 }
 
 interface AfterScan { closed?: readonly string[]; fake?: boolean; only?: readonly string[] }
-export interface AfterDue { room: string; msg: string; holder: Who; asker: Who; after: string[]; at: number; fake: boolean }
+export interface AfterDue { room: string; msg: string; holder: Who; asker: Who; after: string[]; at: number; fake: boolean;
+  /** 有值 = 前置被 canceled / passed 放弃 (已死的前置 id), 写 after-dead 提示而不是 after-wake。 */
+  dead?: string[] }
 
 /** 一轮里它被什么唤醒、交代了什么 (只在内存: 轮界由 mirror 报, reload 后从账本重算唤醒)。 */
 interface Owed { room: string; key: string; msg: string; asker: Who }
@@ -188,7 +190,7 @@ export const createRoomHub = (p: HubPorts) => {
   };
 
   /** 唯一的 append 口子。成功 → 已落盘并已触发扇出。 */
-  const append = (room: string, d: Draft, extra: Partial<JudgeCtx> = {}, opts: { noMirror?: boolean } = {}): Verdict => {
+  const append = (room: string, d: Draft, extra: Partial<JudgeCtx> = {}, opts: { noMirror?: boolean; dry?: boolean } = {}): Verdict => {
     const s = state(room);
     if (!s) return { ok: false, status: 400, reason: "没有这个 room: " + room };
     // perceptron 的发言权是硬的 (§2.2, 2026-11-23 人定): **一行消息都不写** —— 判决走 perceive op
@@ -220,9 +222,11 @@ export const createRoomHub = (p: HubPorts) => {
       nameOf: (w) => (w.kind === "wizard" ? "." + p.nameOf(w).replace(/^\./, "") : p.nameOf(w)),
       ...extra,
     });
-    if (!v.ok && v.status === 409 && v.reason.startsWith(CHILD_OPEN_REASON) && d.author.kind === "wizard")
+    if (!v.ok && !opts.dry && v.status === 409 && v.reason.startsWith(CHILD_OPEN_REASON) && d.author.kind === "wizard")
       stat({ k: "r", t: now(), e: "child-open", ...(p.wizardOf(d.author.id)?.target ? { w: p.wizardOf(d.author.id)!.target } : {}), room });
     if (!v.ok || v.duplicate) return v;
+    // dry = 只预判 (plan_create 整份先过一遍 judge 再落盘): 不写账本、不扇出。
+    if (opts.dry) return v;
     p.store.append(room, [v.row]);
     if (d.author.kind === "wizard") { const tw = turns.get(d.author.id); if (tw) tw.wrote += 1; }
     if (v.degraded.length) p.log?.info({ room, id: v.row.id, degraded: v.degraded }, "room: 回合预算用尽, 这几位只推游标不唤醒");
@@ -230,7 +234,8 @@ export const createRoomHub = (p: HubPorts) => {
     fanout(room, v.row, opts.noMirror);
     if (v.row.closes?.length) closedHook();
     // 以 done 关账 = 可能有 after 等着它: 只重算 after 含被关消息的那些 duty (trigger 行无 closes, 不递归)。
-    if (v.row.closes?.length && v.row.status === "done") reconcileAfter({ closed: v.row.re ?? [] });
+    // canceled / passed 关账同理: 等它的下游永远不会满足, 要叫 holder 决定 (afterDeadDue)。
+    if (v.row.closes?.length && (v.row.status === "done" || v.row.status === "canceled" || v.row.status === "passed")) reconcileAfter({ closed: v.row.re ?? [] });
     return v;
   };
 
@@ -255,6 +260,15 @@ export const createRoomHub = (p: HubPorts) => {
     if (!s) return false;
     const ds = [...s.duties.values()].filter((x) => x.msg === msg);
     return ds.length > 0 && ds.every((x) => x.closed?.status === "done");
+  };
+
+  /** 前置已放弃 (canceled / passed 关的, 非 done)。 */
+  const closedDeadAnywhere = (msg: string): boolean => {
+    const room = p.store.roomOfMsg(msg);
+    const s = room ? state(room) : undefined;
+    if (!s) return false;
+    const ds = [...s.duties.values()].filter((x) => x.msg === msg);
+    return ds.length > 0 && ds.every((x) => !!x.closed) && ds.some((x) => x.closed?.status === "canceled" || x.closed?.status === "passed");
   };
 
   /** noMirror: 这一行的传输已经由调用方做完了 (频道开新帖: send_post 本身就是外发, 再 mirror 就发两遍)。 */
@@ -287,7 +301,9 @@ export const createRoomHub = (p: HubPorts) => {
         if (o.only && !o.only.includes(d.msg)) continue;
         if (!o.closed && !o.fake && afterIsFake(d.after)) continue;
         const holder = afterWakeDue(s, d, closedDoneAnywhere);
-        if (holder) out.push({ room, msg: d.msg, holder, asker: d.asker, after: d.after, at: d.at, fake: afterIsFake(d.after) });
+        if (holder) { out.push({ room, msg: d.msg, holder, asker: d.asker, after: d.after, at: d.at, fake: afterIsFake(d.after) }); continue; }
+        const dead = afterDeadDue(s, d, closedDeadAnywhere);
+        if (dead) out.push({ room, msg: d.msg, holder: dead.holder, asker: d.asker, after: d.after, at: d.at, fake: false, dead: dead.dead });
       }
     }
     return out;
@@ -303,8 +319,8 @@ export const createRoomHub = (p: HubPorts) => {
       const ask = state(x.room)?.byId.get(x.msg);
       if (!ask) continue;
       const v = append(x.room, {
-        author: DAEMON, kind: "trigger", origin: "daemon", sys: "after-wake", to: [x.holder], re: [x.msg],
-        text: afterTriggerText(ask, p.nameOf(x.asker)),
+        author: DAEMON, kind: "trigger", origin: "daemon", sys: x.dead ? "after-dead" : "after-wake", to: [x.holder], re: [x.msg],
+        text: x.dead ? afterDeadText(ask, x.dead, p.nameOf(x.asker)) : afterTriggerText(ask, p.nameOf(x.asker)),
       }, { budget: Number.MAX_SAFE_INTEGER });
       if (v.ok) written.push(v.row.id);
       else p.log?.warn({ room: x.room, msgId: x.msg, reason: v.reason }, "room: after 补唤醒写入被拒");

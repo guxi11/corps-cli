@@ -47,6 +47,7 @@ import { POST_NAME_SYS, postNameDue, postNameMarkerText } from "./channel-post-n
 import { ROOM_NAME_SYS, roomNameDue, roomNameMarkerText } from "./room-name-hint.js";
 import { ballInHandUids, owingUids } from "./idle-reap.js";
 import { healGhostRoom } from "./ghost-room.js";
+import { commitPlanSteps } from "./plan-steps.js";
 import { TOPIC_ROOM_PREFIX, channelBaseOf, foreignThreadRoomId, isForeignId, isTopicRoomId, parseForeignThreadId, parseThreadRoomId, parseTopicRoomId, parseTopicRoomIdWith, topicOfChannelBase, topicRoomLabel } from "../shared/topic-room.js";
 import { channelKeyOf, channelMonitorLeaveOps, channelMonitorWanted, channelGuideJoinOps, hostJoinOps, planChannelGuideTurn, topicRoomBirthOps, type ChannelGuideTurn } from "./channel-onboarding.js";
 import { rebindChannel, reseatChannelHosts, reseatDmHost } from "./channel-rebind.js";
@@ -2640,7 +2641,7 @@ const main = async (): Promise<void> => {
       if (READ_ROOM_FAIL(res, self)) return;
       const me = roomSelfOf(self);
       if (!me) { json(res, 400, { ok: false, reason: "caller 不在名册上, 没有 uid" }); return; }
-      const b = body as { room?: string; for?: string; steps?: Array<{ key?: string; text?: string; after?: string[]; to?: string | string[]; kind?: string }> };
+      const b = body as { room?: string; for?: string; steps?: Array<{ key?: string; text?: string; after?: string[]; to?: string | string[]; kind?: string }>; requestId?: string };
       const steps = Array.isArray(b.steps) ? b.steps : [];
       const plan = planStepsOf(steps);
       if (!plan.ok) { json(res, 400, { ok: false, reason: plan.reason }); return; }
@@ -2652,18 +2653,10 @@ const main = async (): Promise<void> => {
       const target = roomTargetOf(me, [me], b.room);
       if (target.error || !target.room) { json(res, target.status ?? 400, { ok: false, reason: target.error ?? target.reason }); return; }
       if (refuseReception(res, "POST /room/steps", self, { rooms: [target.room] })) return;
-      const created: Array<{ key: string; id: string; to: string; after: string[] }> = [];
-      const idOfKey = new Map<string, string>();
-      for (const [i, st] of plan.steps.entries()) {
-        const after = st.after.map((k) => idOfKey.get(k) ?? k);
-        const to = tos[i]?.who?.length ? tos[i]!.who! : [me];
-        const v = hub.append(target.room, { author: me, kind: "task", text: st.text, origin: "tool", to,
-          ...(after.length ? { after } : {}), ...(forOf ? { for: forOf } : {}) });
-        if (!v.ok) { json(res, v.status, { ok: false, reason: "第 " + (i + 1) + " 步 (" + st.key + ") 落账被拒: " + v.reason, created }); return; }
-        idOfKey.set(st.key, v.row.id);
-        created.push({ key: st.key, id: v.row.id, to: to.map((w) => w.id).join(","), after });
-      }
-      json(res, 200, { ok: true, room: target.room, ...(forOf ? { for: forOf } : {}), steps: created, ...(forNote ? { forNote } : {}) });
+      const r = commitPlanSteps({ hub, roomState, me, room: target.room, steps: plan.steps, tos: tos.map((t) => t?.who), ...(forOf ? { forOf } : {}),
+        ...(typeof b.requestId === "string" ? { requestId: b.requestId } : {}) });
+      if (r.status !== 200) { json(res, r.status, r.body); return; }
+      json(res, 200, { ...r.body, room: target.room, ...(forOf ? { for: forOf } : {}), ...(forNote ? { forNote } : {}) });
     });
     http.register("POST /room/reply", async (req, res) => {
       const { self, body } = await readPeerBody(req);

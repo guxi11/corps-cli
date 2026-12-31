@@ -137,7 +137,8 @@ let pre: MsgRow, dep: MsgRow;
   tick();
   ok(hub.append(room, { author: W(B), kind: "reply", origin: "tool", re: [pc.id], text: "不做了", status: "canceled", statusGiven: true }));
   hub.reconcileAfter();
-  assert.equal(triggersFor(room, dc.id).length, 0, "canceled 不满足 after");
+  assert.equal(triggersFor(room, dc.id).filter((m) => m.sys === "after-wake").length, 0, "canceled 不满足 after, 不补 after-wake");
+  assert.equal(triggersFor(room, dc.id).filter((m) => m.sys === "after-dead").length, 1, "改叫 holder 决定 (after-dead, 见 plan-fix.test.ts)");
 }
 
 // ⑤ after:["undefined"] (旧 bug 的假 id) 视为满足; 旧受害行 boot 不自动补, 管理入口 fake:true 才补, 幂等

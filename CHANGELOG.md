@@ -6,6 +6,10 @@
 
 ### Changed
 - **宪章再瘦身: 会变的快照移出宪章** (人 z, 设计 [docs/design/charter-slimming.md](docs/design/charter-slimming.md) §9): 「出生时同群的成员」删掉 (长住成员头一条注入的 `corps="roster"` 整表本来就带, 克隆找人走 `wizard_roster`); 「本领主公告」改走尾巴 `corps="bulletin"` —— 新宪章渲染时 `rewind` 游标, 头一条注入带齐未过期公告; 「自我管理」节删 (越线有 `handoffNudge`), 两句并进工具面; `mustReply` / `needRule` 去掉 daemon 兜底机制的复述; home 群长 id 写 `#hash8` (短 id 原样, 单聊标「home 单聊」), 绑领主路径写 `chatPolicy.<room #hash8 或全 id>`。执行者宪章 (不含工作区记忆) ≈2.2k → 1.8k token, host ≈4.2k → 3.5k。
+- **rolepage 工具调用过程详情重做** (人 z) — ① 去框去卡: 过程面板只留一道左竖线, 展开的步骤不再有边框 / 白卡 / 标题条; ② 点一步直接平铺 INPUT / OUTPUT, 去掉 `details` 二级折叠、RAW 开关与 `max-height` 内部滚动框 (只有 >160 行的输出先裁高度并给就地「显示全部」); ③ 工具调用之间的 CLI 原话 (reasoning) 作为 `say` 步骤随 `/api/steps` 下发、按发生先后穿插显示 (`stepsOf` 新增 `kind:"say"`, 正文 ≤6000 字); ④ final reply 改成末尾永远展开的「最终回复」结论块 (markdown), 与气泡同文只留一行标注; ⑤ 入参 / 回包按类型排版: Bash 命令 / REPL 代码高亮、Edit / Write = 行号 + 增删底色 diff (不再重复 old / new)、Read = 行号代码、JSON = 缩进着色、终端输出保留 ANSI 色、多行入参独立成块。着色改用随包的 highlight.js (37 种语言, 离线), 缺席时退回原小 tokenizer; 无新增依赖。服务端遗留 `renderToolBody` HTML 仍作老前端兜底, 但前端不再与它逐字一致。
+
+### Fixed
+- **duty 版 plan 的 3 个缺陷** — ① 同文步骤 (第二步 `after` 指第一步) 不再被 10 分钟文本去重合并: `dedupKey` 纳入 `after` / `for`, after 不再丢; ② 前置被 canceled / passed 关账后, 下游 holder 收到一条 `sys:"after-dead"` trigger (叫它决定: amend 摘掉死前置继续做, 或 canceled; 不自动 canceled), 账本去重, boot `reconcileAfter` 同样覆盖停机期间的关账; ③ `plan_create` 原子且可幂等: 整份步骤先经 judge 预判 (`hub.append(…, {dry:true})`) 全过才落盘, 任一步被拒则一行不落; 新增可选 `requestId` (写在步骤行 `planId` 上, 同 requestId 重放返回原 id, 重启后仍有效; 形状对不上 409), 旧 pane 缓存的 schema 不带它也照常工作。
 
 ## [0.4.4] - 2026-12-31
 
