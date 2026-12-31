@@ -2632,6 +2632,12 @@
       }, { passive: true });
     }
     var role = e.getAttribute('data-role');
+    // 预取: 指针停在「会开 room」的位置上 ~80ms (pointerover 随子元素换目标, 判定与 onclick 同一条) 或按下时, 先把 /api/room 发出去, 点下去直接接上。
+    var pfT = 0;
+    var pfRoom = function (ev) { return !role || !!(ev.target && ev.target.closest && ev.target.closest('[data-pick="room"]')) ? e.getAttribute('data-room') : ''; };
+    e.addEventListener('pointerover', function (ev) { clearTimeout(pfT); var rid = pfRoom(ev); if (rid) pfT = setTimeout(function () { prefetchRoom(rid); }, 80); });
+    e.addEventListener('pointerleave', function () { clearTimeout(pfT); });
+    e.addEventListener('pointerdown', function (ev) { clearTimeout(pfT); var rid = pfRoom(ev); if (rid) prefetchRoom(rid); });
     // 点话题 (摘要) = 这个 room; 点行的其余部分 = 这位成员 (没有成员的行本来就开 room)。
     // 选中态挂在「被点的那一行」(data-k → S.selKey): 同一成员可能有多行, 只有点的那行亮 (见 syncListSel)。
     e.onclick = function (ev) {
@@ -6428,6 +6434,24 @@
     if (r && r.room) applyRoomTitleOverride(r.room);
     roomCache[id] = r;
   };
+  // 悬停 / 按下 chat item 时预取的首页 (/api/room limit=60): 点开时 5s 内的那发直接拿来用 (在飞就接上, 回来了就当场画), 过期的丢掉。
+  // 只给点开用, 不进 roomCache (那是「去过的 room」, 别让扫过的行把它挤掉)。
+  var ROOM_PRE_MS = 5000;
+  var roomPre = {};
+  var prefetchRoom = function (id) {
+    id = canonRoom(id);
+    var now = Date.now();
+    Object.keys(roomPre).forEach(function (k) { if (now - roomPre[k].at > ROOM_PRE_MS) delete roomPre[k]; });
+    if (!id || (D.mode === 'room' && D.roomId === id) || roomPre[id]) return;
+    var p = api('api/room', { room: id, limit: 60 });
+    p.catch(function () { if (roomPre[id] && roomPre[id].p === p) delete roomPre[id]; });
+    roomPre[id] = { p: p, at: now };
+  };
+  var takePrefetch = function (id, limit) {
+    var x = roomPre[id];
+    delete roomPre[id];
+    return x && (!limit || limit === 60) && Date.now() - x.at <= ROOM_PRE_MS ? x.p : null;
+  };
   // 服务端一页只回最近的 limit 条: 新消息进来会把最老的几条挤出窗口。轮询时把上一份里被挤掉的
   // 头部接回前面 (像 wizard 时间轴那样只增不减), 否则 scrollTop 写回去了、正在看的内容却整体上移。
   // 新旧窗口没有交集 (一次进来 ≥ limit 条, 如页面隐藏很久后恢复) 就不接: 中间缺一段不如整页换掉。
@@ -6462,9 +6486,10 @@
       if (jumpId && landRow(jumpId)) S.jumpSeated = jumpId; else scrollBottom();
       shown = true; S.roomSig = sigOf(roomCache[id]);
     } else if (!poll) setSwitching(true);   // 没缓存: 压淡旧视图留着, 等回包到了再换
-    var req = api('api/room', { room: id, limit: limit || 60 }).then(function (r) {
+    var req = ((!poll && takePrefetch(id, limit)) || api('api/room', { room: id, limit: limit || 60 })).then(function (r) {
       if (gen !== S.roomGen || D.roomId !== id) return false;
       if (!r.ok) { setSwitching(false); inner.innerHTML = '<div class="rv-none">' + esc(r.error || '加载失败') + '</div>'; if (gside) gside.hidden = true; return; }
+      S.roomAt = { id: id, at: Date.now() };
       if (!limit || limit <= 60) cacheRoom(id, r);
       // live (谁正在做什么) 不参与「有没有变」: 它每调一次工具就变, 只刷新底部指示行, 不为它重画整条消息流。
       var sig = sigOf(r);
@@ -7165,7 +7190,8 @@
     if (S.pane === 'me') { if (Date.now() - ME.at > ME_REFRESH_MS) loadMe(); return; }
     if (S.pane === 'stats') { if ((ST.win === '6h' || ST.win === '24h') && Date.now() - ST.at > ST_REFRESH_MS) loadStats(); return; }
     // 轮询只取最新 60 条 (固定大小, 别随已加载条数涨成每拍重传一份长历史): 被挤掉的旧头由 keepPrevHead 接回来。
-    if (D.mode === 'room') loadRoom(D.roomId, 60, false, true);
+    // 刚到手 (<TICK_MS/2, 如点开的那发慢回来) 的 room 这一拍不再取: 定时器按固定节拍走, 不看上一份是什么时候到的。
+    if (D.mode === 'room') { if (!(S.roomAt && S.roomAt.id === D.roomId && Date.now() - S.roomAt.at < TICK_MS / 2)) loadRoom(D.roomId, 60, false, true); }
     else if (D.mode === 'wizard' && !S.wizBusy) loadWizard(D.role, true, true);
   };
   setInterval(tick, TICK_MS);
