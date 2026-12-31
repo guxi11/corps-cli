@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **duty 版 plan 的 3 个缺陷** — ① 同文步骤 (第二步 `after` 指第一步) 不再被 10 分钟文本去重合并: `dedupKey` 纳入 `after` / `for`, after 不再丢; ② 前置被 canceled / passed 关账后, 下游 holder 收到一条 `sys:"after-dead"` trigger (叫它决定: amend 摘掉死前置继续做, 或 canceled; 不自动 canceled), 账本去重, boot `reconcileAfter` 同样覆盖停机期间的关账; ③ `plan_create` 原子且可幂等: 整份步骤先经 judge 预判 (`hub.append(…, {dry:true})`) 全过才落盘, 任一步被拒则一行不落; 新增可选 `requestId` (写在步骤行 `planId` 上, 同 requestId 重放返回原 id, 重启后仍有效; 形状对不上 409), 旧 pane 缓存的 schema 不带它也照常工作。
+
 ## [0.4.4] - 2026-12-31
 
 ### Added

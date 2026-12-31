@@ -213,7 +213,7 @@ export interface MsgRow extends OpBase {
   /** 返工链: 这条 ask / task 是对那条**已关**的 duty 的返工 (消息 id, 可跨 room)。只记引用, 不重开旧账、不改任何 duty 的状态
    *  (终态不重开; 对应 A2A 的 referenceTaskIds) —— 有它返工才是账本上数得出的事实。读侧容忍缺省 (老行没有)。 */
   redo?: string;
-  /** 老账本行带的 plan 关联 (plan 记录已退役, 只读侧容忍, 不再写)。 */
+  /** 老账本行带的 plan 关联 (plan 记录已退役); 现只有 plan_create 的 requestId 写在这里 (幂等键, 重放认批)。 */
   planId?: string;
   /** 自派行: ask / task 的收话人全是作者自己 (plan 的一步 = owner 开给自己的一条 duty), 或 reply / system 的 re 全指向自派行。
    *  只记账: 不镜像进企微 (否则一个 N 步计划在群里刷 N 行 + N 行交代)。judge 落定, 重放照抄。 */
@@ -681,6 +681,24 @@ export const afterWakeDue = (s: RoomState, d: Duty, closedDone: (msg: string) =>
   return handled ? undefined : holder;
 };
 
+/** 前置被 canceled / passed 关掉 (不是 done) 的下游 duty 是否欠一次「请决定」提示 —— 欠则返回该叫的 holder 与已死前置。
+ *  afterSatisfied 只认 done, 前置被放弃后下游永远「排队中」, 唤醒 / 逾期 / GC 都看不见它; 不自动 canceled
+ *  (做不做由 holder 定), 只写一条 trigger 叫它来决定。幂等: 账本里已有写给 holder 的 after-dead trigger 就不再写。 */
+export const afterDeadDue = (s: RoomState, d: Duty, deadOf: (msg: string) => boolean): { holder: Who; dead: string[] } | undefined => {
+  if (d.closed || !d.after?.length) return undefined;
+  const dead = d.after.filter((id) => id !== FAKE_AFTER_ID && deadOf(id));
+  if (!dead.length) return undefined;
+  const holder = holderOf(s, d);
+  if (holder?.kind !== "wizard" || !s.members.has(whoKey(holder))) return undefined;
+  const told = s.msgs.some((r) => r.kind === "trigger" && r.sys === "after-dead" && (r.re ?? []).includes(d.msg) && (r.to ?? []).some((t) => sameWho(t, holder)));
+  return told ? undefined : { holder, dead };
+};
+/** 前置已被放弃: 这条 duty 不会自动开工, 请 holder 决定做 (先 amend 摘掉死前置) 还是 canceled。 */
+export const afterDeadText = (ask: MsgRow, dead: readonly string[], askerName: string): string =>
+  "[corps] 前置 " + dead.join(", ") + " 已被取消 / 放弃 (没有 done), " + ask.id + " 不会自动轮到你。请你决定: 仍要做 → 先 chat_ask({amend:\"" + ask.id
+  + "\", after:[…去掉已死前置]}) 摘掉它再动手; 不做了 → chat_reply({re:\"" + ask.id + "\", status:\"canceled\"})。"
+  + "\n原话 (" + ask.kind + ", 来自 " + askerName + "): " + ask.text;
+
 /** 补唤醒 trigger 行的正文: 原 ask 可能已在 holder 的游标之前 (渲染时不会再列), 所以带上原文。 */
 export const afterTriggerText = (ask: MsgRow, askerName: string): string =>
   (afterIsFake(ask.after)
@@ -775,6 +793,8 @@ export interface Draft {
   interrupt?: boolean;
   for?: string;
   after?: string[];
+  /** plan_create 的幂等键 (requestId): 落在步骤行的 planId 上, 重放时按它认出已落的那一批。 */
+  planId?: string;
   /** 见 MsgRow.redo (只对 ask / task; 引用的是否已关由调用方在 judge 之前核, judge 只原样落行)。 */
   redo?: string;
   files?: FileRef[];
@@ -825,9 +845,11 @@ export const DEDUP_WINDOW_MS = 10 * 60_000;
 
 const fail = (status: 400 | 403 | 409, reason: string): Verdict => ({ ok: false, status, reason });
 
-/** 去重键: (author, kind, text, to, re, status) —— 10 分钟内同键视为同一次发言, 返回已有行。 */
-const dedupKey = (author: Who, kind: MsgKind, text: string, to: readonly Who[] | undefined, re: readonly string[] | undefined, status?: ReplyStatus): string =>
-  [whoKey(author), kind, sha1(text).slice(0, 12), (to ?? []).map(whoKey).sort().join(","), (re ?? []).join(","), status ?? ""].join("|");
+/** 去重键: (author, kind, text, to, re, status, after, for) —— 10 分钟内同键视为同一次发言, 返回已有行。
+ *  after / for 也进键: 同文步骤 (「跑全量测试」两步, 第二步 after 指第一步) 只差这两个字段, 不纳入就被合并成一行, after 丢失。 */
+const dedupKey = (author: Who, kind: MsgKind, text: string, to: readonly Who[] | undefined, re: readonly string[] | undefined, status?: ReplyStatus,
+  after?: readonly string[], forOf?: string): string =>
+  [whoKey(author), kind, sha1(text).slice(0, 12), (to ?? []).map(whoKey).sort().join(","), (re ?? []).join(","), status ?? "", (after ?? []).join(","), forOf ?? ""].join("|");
 
 /** 请求体里的 id 列表: 缺省 = []。别写成 [x].map(String) —— undefined 会变成假 id "undefined"
  *  (2026-11-20: chat_ask 没给 after 时 after=["undefined"], 前置永不算满足, 被点名的人永不唤醒)。 */
@@ -1112,8 +1134,8 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
   // (人可能真连续说两句一样的话; 频道两路入站的同句配对在 channel.ts 里做, 不靠正文吞)。
   const dupExt = d.ext && d.origin === "inbound" ? [...s.msgs].reverse().find((m) => m.ext === d.ext) : undefined;
   if (dupExt) return { ok: true, row: dupExt, duplicate: true, degraded: [] };
-  const key = dedupKey(d.author, d.kind, d.text, to, re, status);
-  const dup = [...s.msgs].reverse().find((m) => ctx.now - m.at < DEDUP_WINDOW_MS && dedupKey(m.author, m.kind, m.text, m.to, m.re, m.status) === key);
+  const key = dedupKey(d.author, d.kind, d.text, to, re, status, d.after, d.for);
+  const dup = [...s.msgs].reverse().find((m) => ctx.now - m.at < DEDUP_WINDOW_MS && dedupKey(m.author, m.kind, m.text, m.to, m.re, m.status, m.after, m.for) === key);
   if (dup && d.origin !== "inbound") return { ok: true, row: dup, duplicate: true, degraded: [] };
 
   // ⑧ 唤醒 + 回合预算
@@ -1131,7 +1153,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
     kind: d.kind, text: d.text, ...(to.length ? { to } : {}), ...(re.length ? { re } : {}), ...(status ? { status } : {}),
     ...(d.mention ? { mention: d.mention } : {}), ...(d.atOthers?.length ? { atOthers: d.atOthers } : {}), ...(d.post ? { post: d.post } : {}), ...(d.src ? { src: d.src } : {}), ...(toMonitor ? { monitor: true as const } : {}),
     ...(closes.length ? { closes } : {}), wake: [], ...(d.interrupt ? { interrupt: true } : {}),
-    ...(d.for ? { for: d.for } : {}), ...(d.after?.length ? { after: d.after } : {}),
+    ...(d.for ? { for: d.for } : {}), ...(d.after?.length ? { after: d.after } : {}), ...(d.planId ? { planId: d.planId } : {}),
     ...(d.redo && (d.kind === "ask" || d.kind === "task") ? { redo: d.redo } : {}),
     ...(self ? { self: true as const } : {}),
     ...(d.files?.length ? { files: d.files } : {}), origin: d.origin, ...(d.via ? { via: d.via } : {}), ...(d.ext ? { ext: d.ext } : {}),

@@ -307,12 +307,13 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         to: z.union([z.string(), z.array(z.string())]).optional().describe("执行者; 缺省 = 你自己 (自派步骤)"),
         oracle: z.string().optional().describe("判据: 证明这一步做完的命令或标准"),
       })).optional(),
+      requestId: z.string().optional().describe("幂等键 (可选): 同一个 requestId 重放 = 返回原结果、不重复落账; 网络重试 / 重发时带上"),
     },
   }, async (a) => {
-    const { steps, room, for: lineage } = a as { steps?: unknown[]; room?: string; for?: string };
+    const { steps, room, for: lineage, requestId } = a as { steps?: unknown[]; room?: string; for?: string; requestId?: string };
     // 旧写法 (title / tasks) 与没给 steps 的调用一并交给桩路由, 回「已退役」+ 新写法指引。
     if (!steps) return unwrap("plan_create", await daemonPost("/plans/create", {}));
-    return unwrap("plan_create", await daemonPost("/room/steps", { steps, ...(room ? { room } : {}), ...(lineage ? { for: lineage } : {}) }));
+    return unwrap("plan_create", await daemonPost("/room/steps", { steps, ...(room ? { room } : {}), ...(lineage ? { for: lineage } : {}), ...(requestId ? { requestId } : {}) }));
   });
   // 退役桩: plan 记录没了 (步骤 = duty)。在跑 pane 的 MCP schema 出生时缓存, 它们还会调 —— 只挂给 tools/call。
   for (const name of ["plan_get", "plan_list", "plan_update"] as const)
