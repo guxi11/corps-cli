@@ -12,7 +12,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { BRAND_EMOJI } from "../shared/brand-ids.js";
+import { BRAND_EMOJI, header } from "../shared/brand-ids.js";
 import { daemonRequest } from "../shared/daemon-client.js";
 import { DAEMON_TOKEN_HEADER, readDaemonToken } from "../shared/daemon-token.js";
 import { EFFORTS } from "../shared/effort.js";
@@ -105,13 +105,19 @@ const SLOW_TIMEOUT_MS = 60_000;
 const DEFAULT_TIMEOUT_MS = 30_000;
 export const timeoutForPath = (path: string): number => (SLOW_PATHS.has(path) ? SLOW_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
 
-const daemonPost = async (path: string, body: Record<string, unknown>): Promise<DaemonReply> =>
-  asReply(await daemonRequest("POST", path, {
+/** 身份头: 路由侧见到它就忽略体里自报的 target / sessionId / tmuxPane (shared/self-identity.ts), 身份只来自这条 MCP 通路自己认出的 pane / 会话。 */
+const identHeaders = (id: { sessionId?: string; tmuxPane?: string }): Record<string, string> =>
+  ({ ...(id.tmuxPane ? { [header("pane")]: id.tmuxPane } : {}), ...(id.sessionId ? { [header("session")]: id.sessionId } : {}) });
+
+const daemonPost = async (path: string, body: Record<string, unknown>): Promise<DaemonReply> => {
+  const self = selfRef();
+  return asReply(await daemonRequest("POST", path, {
     // 口令每次现读: daemon 可能在本进程起来之后才生成它。
-    headers: { [DAEMON_TOKEN_HEADER]: readDaemonToken() },
-    body: { ...selfRef(), ...body },
+    headers: { [DAEMON_TOKEN_HEADER]: readDaemonToken(), ...identHeaders(self) },
+    body: { ...body, ...self },
     timeoutMs: timeoutForPath(path),
   }));
+};
 
 const daemonGet = async (path: string): Promise<DaemonReply> => asReply(await daemonRequest("GET", path, { timeoutMs: timeoutForPath(path) }));
 

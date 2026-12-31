@@ -1,6 +1,9 @@
 // Inbound text router. Hands the message off to the mirror bridge.
 import { DEFAULT_ACCOUNT, isNamedWecom, isNamespaced, parseNs } from "../shared/account-ns.js";
 import { principalOfHuman } from "../shared/user-id.js";
+import { bindingAdmits, dmOwnerOf, imTouchRefusal, meNameRefusal, operatorOnlyRefusal } from "../shared/owner-model.js";
+import { principalOf } from "../shared/principal.js";
+import { ownerView } from "./owners.js";
 import { parseMeCommand, USER_NAME_MAX } from "../shared/user-names.js";
 import type { UserNameStore } from "./user-names.js";
 import { claimGroup, claimedOwner, nativeKeyOf, type GroupClaims } from "../shared/chat-owner.js";
@@ -803,9 +806,20 @@ export const installInboundRouter = (
   const claimAsked = (who: string, asked: string): void => {
     if (asked) wizardStore()?.claim(who, asked);
   };
-  const autoSpawnAndAttach = (who: string, asked: string, model?: string): Promise<{ err?: string }> =>
+  /** 主人盖章 (主人模型): 人在群里 `/new` slot / `.name` 新起的成员归发话人。只给**这一次才出生**的记录盖 (起之前名册里没有它): 重开别人已有的成员、
+   *  无主的老成员不会被顺手认领; 群默认会话 (无 #slot) 与单聊 (base 本身推出主人) 不盖。 */
+  const bornHere = (who: string): boolean => !wizardStore()?.get(who);
+  const stampBirth = (who: string, speaker: string | undefined, fresh: boolean): void => {
+    const store = wizardStore();
+    const p = speaker ? principalOf(speaker) : undefined;
+    if (!store || !fresh || !p || !tagOfKey(who) || dmOwnerOf(who)) return;
+    store.upsert(who, { owner: p });
+  };
+  const autoSpawnAndAttach = (who: string, asked: string, model?: string, speaker?: string): Promise<{ err?: string }> =>
     serializeSpawn(who, async () => {
+      const fresh = bornHere(who);
       claimAsked(who, asked);
+      stampBirth(who, speaker, fresh);
       settleName(wizardStore(), chatNameOf(cfg, who), who);
       // 领主化身 (/new 或裸消息首条) 落在身份的工作区 (引导落的身份级 workspace,
       // 或锚点会话的 live cwd), 不落兜底目录。
@@ -814,10 +828,12 @@ export const installInboundRouter = (
 
   // 隐式建会话(新 `.name` 的第一条消息):轮到自己时若前一条已经把会话建好,直接
   // 复用,不再 respawn —— 否则先到的消息会被注入进一个刚被杀掉的 pane。
-  const ensureSession = (who: string, asked: string, cwd?: string): Promise<{ err?: string }> =>
+  const ensureSession = (who: string, asked: string, cwd?: string, speaker?: string): Promise<{ err?: string }> =>
     serializeSpawn(who, async () => {
       if (bridge.hasMirrorTarget(who)) return {};
+      const fresh = bornHere(who);
       claimAsked(who, asked);
+      stampBirth(who, speaker, fresh);
       return settleFresh(who, await spawnSession(who, true, undefined, cwd));
     });
 
@@ -968,13 +984,29 @@ export const installInboundRouter = (
       allow = allowNow();
       // fall through to dispatch
     }
-    if (!isAllowed(allow, auths) && !isMirrorTarget(bridge, who)) {
+    // 主人模型: 群目标「已有绑定会话」不再放人 (绑定即授权信号只对单聊成立) —— 生效后要么人要么群在 allowFrom。
+    const ov = ownerView();
+    const enforced = ov?.enforced() ?? false;
+    if (!isAllowed(allow, auths) && !(bindingAdmits(enforced, who) && isMirrorTarget(bridge, who))) {
       log.warn({ from: who, auths }, "drop: not in allowFrom");
       try {
         await say(frame, msg, `未授权\n${renderIds(msg, allow)}\n请将上述任一权限id加入 config 的 wrc.allowFrom 数组`, true);
       } catch { /* ignore */ }
       return { stop: true };
     }
+    // 发话人 / 运营者 (主人模型, 点名 `.x` 解析出的 who 是被点的成员)。
+    const speaker = String(msg.from?.userid ?? "");
+    const lineNow = currentLine.getStore();
+    const operators = ov?.operators(lineNow?.transport, lineNow?.account) ?? [];
+    // `.me-<id>` 只能是发话人自己的 (始终生效: 单人无副作用)。
+    const meRefusal = meNameRefusal({ kind: wizardStore()?.get(who)?.kind, meOwner: dmOwnerOf(who), speaker });
+    if (meRefusal) {
+      log.warn({ from: speaker, who }, "drop: .me of someone else");
+      await replyText(frame, msg, who, `[corps] ${meRefusal}`);
+      return { stop: true };
+    }
+    /** 目标成员有主且发话人既非主人也非运营者 → 拒 (/new .x /stop .x /kill); 未生效 = 放行。 */
+    const touchRefusal = (): string => imTouchRefusal({ enforced, owner: ov?.ownerOf(who), speaker, operators, targetName: ov?.nameOf(who) ?? displayName(who) });
     // Authorized `/notice [clear|<文字>]` — 本群 room 的公告; 人在绑定 room 里改的就是这个 room 的。
     const notice = parseNoticeCommand(text);
     if (notice) {
@@ -1031,6 +1063,9 @@ export const installInboundRouter = (
         await replyText(frame, msg, who, "用法: `/use cli` 交给本地 CLI · `/use wecom` 交回企微卡片 · `/use` 看当前");
         return { stop: true };
       }
+      // 切全机审批模式是全机状态, 不是这个群的事: 生效后只运营者能切 (show 只读, 谁都行)。
+      const useRefusal = use === "show" ? "" : operatorOnlyRefusal({ enforced, speaker, operators, what: "/use cli|wecom (切全机审批模式)" });
+      if (useRefusal) { await replyText(frame, msg, who, `[corps] ${useRefusal}`); return { stop: true }; }
       if (use !== "show") writeHookMode(cfg.daemon.stateDir, use);
       const now = readHookMode(cfg.daemon.stateDir);
       const body = now === "cli"
@@ -1087,7 +1122,9 @@ export const installInboundRouter = (
         await send(frame, msg, who, "[系统] /new 已拦: 学徒是连续身份、唯一会话, 不换会话。请整理记忆 (值得跨会话留下的用 wizard_remember 记下) 后在原会话继续; 上下文紧张用 handoff 压简报, 会话与身份不变。");
         return { stop: true };
       }
-      const { err } = await autoSpawnAndAttach(who, asked, nu.model);
+      const newRefusal = touchRefusal();
+      if (newRefusal) { await replyText(frame, msg, who, `[corps] ${newRefusal}`); return { stop: true }; }
+      const { err } = await autoSpawnAndAttach(who, asked, nu.model, speaker);
       if (err) {
         await replyText(frame, msg, who, err);
         return { stop: true };
@@ -1110,6 +1147,8 @@ export const installInboundRouter = (
       // Stay silent on a clean stop (the pane going quiet IS the receipt);
       // only speak up when a half actually failed — a live pane that refuses
       // Esc is a very different situation from a chat merely stuck on a bubble.
+      const stopRefusal = touchRefusal();
+      if (stopRefusal) { await replyText(frame, msg, who, `[corps] ${stopRefusal}`); return { stop: true }; }
       const r = await bridge.interruptPane(who, { teardown: true });
       if (!r.ok) {
         await replyText(frame, msg, who, `[corps] /stop failed: ${r.reason ?? "unknown"}`);
@@ -1128,6 +1167,8 @@ export const installInboundRouter = (
         await replyText(frame, msg, who, "学徒是连续身份, 不可 /kill —— pane 死了会带着记忆同身份重生; 要停它这一轮用 /stop。");
         return { stop: true };
       }
+      const killRefusal = touchRefusal();
+      if (killRefusal) { await replyText(frame, msg, who, `[corps] ${killRefusal}`); return { stop: true }; }
       const r = await bridge.killPane(who);
       await replyText(frame, msg, who, r.ok ? "🗑️ 会话已结束，pane 已移除" : `[corps] /kill failed: ${r.reason ?? "unknown"}`);
       return { stop: true };
@@ -1201,6 +1242,9 @@ export const installInboundRouter = (
         await replyText(frame, msg, who, renderSessionsList(sessions, currentSid));
         return { stop: true };
       }
+      // 把本机任意会话绑进这个群 = 之后能在群里驱动它: 生效后只运营者能做 (只列不拦)。
+      const bindRefusal = operatorOnlyRefusal({ enforced, speaker, operators, what: "/sessions <名> (把本机会话绑进这个群)" });
+      if (bindRefusal) { await replyText(frame, msg, who, `[corps] ${bindRefusal}`); return { stop: true }; }
       const hit = matchSession(sessions, sc.arg);
       if (!hit) {
         const avail = sessions.map((s) => `${s.label || BRAND_EMOJI} ${s.sessionId.slice(0, 8)}`).join("、") || "无";
@@ -1231,7 +1275,7 @@ export const installInboundRouter = (
     // dispatch 的 --resume 自动同身份重生 (§7), 不再走这条。
     const apprenticeHere = isApprentice(wizardStore(), who);
     if (!bridge.hasMirrorTarget(who) && (text.trimStart().startsWith("/") || freshSteward.has(who) || apprenticeHere)) {
-      const { err } = await ensureSession(who, asked, freshSteward.get(who) || identityWorkspaceOf(wizardStore(), who) || (apprenticeHere ? cfg.wrc.apprentice.workspace : undefined));
+      const { err } = await ensureSession(who, asked, freshSteward.get(who) || identityWorkspaceOf(wizardStore(), who) || (apprenticeHere ? cfg.wrc.apprentice.workspace : undefined), speaker);
       if (err) {
         await replyText(frame, msg, who, err);
         return { stop: true };

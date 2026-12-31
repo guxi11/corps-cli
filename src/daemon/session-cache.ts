@@ -65,6 +65,8 @@ const autoApproveUntilByChat = new Map<string, number>();
 // 的授权 — 用户点一次「放行 N 分钟」是对这个聊天说的, 不是对某个 tag 会话说的,
 // 所以所有窗口读写都先塌到 base principal, 同 chat 下新开的 `#tag` 会话直接继承。
 // 调用方仍传带 tag 的 key (卡片渲染要 tag emoji), 归一化只发生在存储边界。
+// 主人模型生效时, 有主成员的窗口键是 `owner:<principal>` (按人跨群, shared/owner-model.ts `windowKeyOf`): 没有 `#`, baseOfKey 原样放过,
+// 所以这一层存取 / 持久化 / 过期都不用懂「按人」—— 桶怎么分是调用方 (approval.ts) 选键的事。
 const scopeOf = baseOfKey;
 
 // 保存最近一次窗口卡片的元信息，用于"取消"时重建卡片不丢上下文。

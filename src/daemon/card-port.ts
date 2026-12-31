@@ -7,9 +7,11 @@
 //     接线完成后这条路随旧 patch 栈一起删。
 import type { WSClient } from "@wecom/aibot-node-sdk";
 import pino, { type Logger } from "pino";
-import { parseNs } from "../shared/account-ns.js";
 import { ConfigSchema, type Config } from "../shared/config.js";
 import { approversOf } from "../shared/instance-policy.js";
+import { clickAllowed, type OwnerView } from "../shared/owner-model.js";
+import { approverAllowed, principalOf } from "../shared/principal.js";
+import { ownerView } from "./owners.js";
 import type { Addr, Card, CardAction, OutMsg, SendResult } from "../shared/transport.js";
 import { reachable } from "./reach.js";
 import type { TransportRegistry } from "./transports.js";
@@ -85,53 +87,38 @@ export const resolveCardPort = (o: { cards?: CardPort; client?: WSClient; cfg?: 
 
 // ── approvers 点击闸 ───────────────────────────────────────────────────────
 
-/** 名单项 / 点击人 id → 带传输命名空间的规范形: 企微裸 userid、`user:x`、`wecom:x` 都是 `wecom:x`; `feishu:` / `slack:` / `weixin:` 原样。
- *  微信用户的 id 就是 chatId `wx_…` (weixin-port 与微信适配器的点击 actor 都是裸 chatId, 没有命名空间): 凡 `wx_` 开头一律归 `weixin:wx_…`,
- *  所以名单里写 `weixin:wx_x` / 裸 `wx_x` / `user:wx_x`, 点击人是裸 `wx_x` 都对得上; 微信一人一个 `chat:wx_x`, 它指的就是这个人, 也认。
- *  `#slot` 与副机器人后缀 `~bN` 剥掉; 其余 `chat:` / `topic:` 这类是发卡去处 (pickApprover 会拿 approvers[0] 当目的地), 不是人 → undefined。 */
-export const principalOf = (s: string): string | undefined => {
-  const v = (s.trim().split("#")[0] ?? "").replace(/~b\d+$/, "");
-  // 命名账号 (`feishu@sales:ou_x`) 带账号段, 原样是规范形 —— 老 `feishu:ou_x` 与它不是同一个人 (open_id 是应用级的)。
-  const named = parseNs(v);
-  if (named?.rest) {
-    // 命名企微与默认 bot 对称: `wecom@b2:user:x` = 人 `wecom@b2:x` (点击人就是这个形); `wecom@b2:chat:…` 是发卡去处不是人。
-    if (named.kind === "wecom") return named.rest.startsWith("chat:") ? undefined : named.rest.startsWith("user:") ? `${v.slice(0, v.length - named.rest.length)}${named.rest.slice(5)}` : v;
-    return v;
-  }
-  const m = /^([a-z]+):(.+)$/.exec(v);
-  const [ns, id] = m ? [m[1]!, m[2]!] : ["", v];
-  if (!id) return undefined;
-  if (ns === "feishu" || ns === "slack" || ns === "weixin") return `${ns}:${id}`;
-  if (ns === "" || ns === "wecom" || ns === "user") return id.startsWith("wx_") ? `weixin:${id}` : `wecom:${id}`;
-  return ns === "chat" && id.startsWith("wx_") ? `weixin:${id}` : undefined;
-};
+export { principalOf };
 
-/** 配了名单才拦: 名单里一个「人」都没有 (空 / 只有群目的地) = 不限, 与今天一致。 */
-export const approverAllowed = (approvers: readonly string[], actor: string): boolean => {
-  const allow = approvers.flatMap((a) => principalOf(a) ?? []);
-  const who = principalOf(actor);
-  return allow.length === 0 || (who !== undefined && allow.includes(who));
-};
+export { approverAllowed };
 
 const NOTICE_TTL_MS = 30_000;
 const NOTICE_CAP = 200;
 
 /** 点击闸: 通过 = true; 不在名单 = 点击不生效 (调用方直接 return, 卡不变), 并往点击所在的地址回一句可见的拒绝
- *  (同卡同人 30s 只回一次, 免得连点刷屏)。名单每次现读 (热配置)。 */
+ *  (同卡同人 30s 只回一次, 免得连点刷屏)。名单每次现读 (热配置)。
+ *  主人模型生效时 (owners.enforce, 视图每次现读) 先按卡所属成员的主人判 (`clickAllowed`): 有主 → 只认主人或运营者, 无主 → 只认运营者;
+ *  没生效 / 没传 `cardOwner` 的调用方与改前逐字一致。判定只读内存 —— 企微更新卡只有点击后 5s 的窗口。 */
 export const makeClickGuard = (
   cfg: Pick<Config, "approval"> & { transports?: Config["transports"] }, cards: Pick<CardPort, "replyAt">, log: Logger, now: () => number = Date.now,
-): ((a: CardAction) => Promise<boolean>) => {
+  owners: () => Pick<OwnerView, "enforced" | "operators"> | undefined = ownerView,
+): ((a: CardAction, cardOwner?: string) => Promise<boolean>) => {
   const told = new Map<string, number>();
-  return async (a) => {
+  return async (a, cardOwner) => {
     // 名单按点击来自的实例取 (实例 approvers, 缺省回落全局): 企微 / 微信没有实例配置 = 全局。
-    if (approverAllowed(approversOf(cfg, a.transport, a.account), a.actor)) return true;
-    log.warn({ actor: a.actor, card: a.card, key: a.key, transport: a.transport }, "card click rejected: actor not in approval.approvers");
+    const ov = owners();
+    const enforced = ov?.enforced() ?? false;
+    if (clickAllowed({ enforced, owner: cardOwner, actor: a.actor, operators: ov?.operators(a.transport, a.account) ?? [], approvers: approversOf(cfg, a.transport, a.account) })) return true;
+    log.warn({ actor: a.actor, card: a.card, key: a.key, transport: a.transport, owner: cardOwner }, enforced ? "card click rejected: actor is neither the member's owner nor an operator" : "card click rejected: actor not in approval.approvers");
     const t = now();
     const k = `${a.card}|${a.actor}`;
     if ((told.get(k) ?? -Infinity) + NOTICE_TTL_MS <= t) {
       if (told.size >= NOTICE_CAP) for (const [key, at] of told) if (at + NOTICE_TTL_MS <= t) told.delete(key);
       told.set(k, t);
-      await cards.replyAt(a, { md: `⛔ ${a.actor || "这位用户"} 不在审批人名单 (approval.approvers) 里, 点击没有生效, 卡片保持原样。` }).catch(() => undefined);
+      const who = a.actor || "这位用户";
+      const md = enforced
+        ? `⛔ ${who} 不是这张卡所属成员的主人${cardOwner ? ` (${cardOwner})` : ""}, 也不是运营者 (approval.approvers), 点击没有生效, 卡片保持原样。`
+        : `⛔ ${who} 不在审批人名单 (approval.approvers) 里, 点击没有生效, 卡片保持原样。`;
+      await cards.replyAt(a, { md }).catch(() => undefined);
     }
     return false;
   };
