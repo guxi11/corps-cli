@@ -129,8 +129,8 @@ for (const fragment of [
 ])
   assert.ok(charter.includes(fragment), `charter must state room visibility: ${fragment}`);
 assert.ok(
-  stewardChapter.includes("它那条 done 人已在群里看到, 别复述"),
-  "host: member 的 done 回复人已经看见, 不许再复述",
+  stewardChapter.includes("forward: 它那条 done 的 id") && stewardChapter.includes("别重写它的交代"),
+  "host: 交代回来 = forward 子件的 done + 一句增量, 不许重写",
 );
 assert.ok(
   !charter.includes("结论要人知道就用你自己的话讲"),

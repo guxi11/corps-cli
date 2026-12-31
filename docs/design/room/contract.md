@@ -161,6 +161,7 @@ spawn / clone / delegate 增 `room?` (子成员以 via:"spawn" 免审入群); de
 - **topic room 的出站一律评论根帖** (`send_reply`; 被拒回退新帖并带引用), `chat_say` (含发文件 / 发多个 room) / `chat_reply` 同口径。
 - 形态: 气泡头署作者名; 人话行带 bubble 时, **第一条 re 它的 reply** 覆盖占位气泡, 之后的作为新消息。file 行走媒体消息。
 - 镜像失败只改 Xport 状态, 不回滚、不影响完成。
+- **引用转发 (`forward`, 2026-12-31; 设计 [forward-not-summarize.md](../forward-not-summarize.md) P1)**: `chat_reply` / `chat_say` 可带 `forward: [msgId]`, 行上记 `forward` (只存 id, 不复制正文)。准入在 judge 之前由 `shared/forward.ts` `judgeForward` 判: ≤5 条、认得出、转发者是源 room 成员、源行是**成员 (非自己) 对转发者所派 ask / task 的回话**、源在绑定 room 时只能是本 room (不跨群 / 跨传输); 违反 400 / 403, 不落行。只有 `forward`、没有正文的行照样成行 (处理人不带 status = done) 并镜像。出站先发再补 (`forwardPlan`): 源行不在本 room (dm / adhoc) → 先以**原作者**头发一条 daemon 确定性截取 (「↪ .转发者 转发 · 交代「派活题」」+ 原文 ≤600 字按段截, 截断时补 commit / ARTIFACT 行并指向全文); 源行在本 room 且已出过站 → 不重发, 本行正文前加一行引用块; 然后发本行正文 (增量, 空就不发)。占位气泡由第一条发出的那条覆盖。唤醒渲染里转发只露 `↪转发 <id>` 引用, 要原文 `room_read`; rolepage 画成行内引用块 (`quoted`, 点了跳回原行)。
 
 ## 3b. 打断一个正忙的成员 (人已拍 I-1)
 

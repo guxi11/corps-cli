@@ -213,6 +213,10 @@ export interface MsgRow extends OpBase {
   /** 返工链: 这条 ask / task 是对那条**已关**的 duty 的返工 (消息 id, 可跨 room)。只记引用, 不重开旧账、不改任何 duty 的状态
    *  (终态不重开; 对应 A2A 的 referenceTaskIds) —— 有它返工才是账本上数得出的事实。读侧容忍缺省 (老行没有)。 */
   redo?: string;
+  /** 引用转发 (forward-not-summarize P1): 这一行转发了哪几条已有的行 (消息 id, 可跨 room)。只存引用、不复制正文;
+   *  IM 出站时 daemon 先把被转那条确定性截取发出去 (同一个绑定 room 里人已看过的改成引用块), 再发本行正文 (增量)。
+   *  谁能转什么由调用方在 judge 之前用 judgeForward 核过 (跨 room), judge 只原样落行。读侧容忍缺省 (老行没有)。 */
+  forward?: string[];
   /** 老账本行带的 plan 关联 (plan 记录已退役); 现只有 plan_create 的 requestId 写在这里 (幂等键, 重放认批)。 */
   planId?: string;
   /** 自派行: ask / task 的收话人全是作者自己 (plan 的一步 = owner 开给自己的一条 duty), 或 reply / system 的 re 全指向自派行。
@@ -717,7 +721,7 @@ export const msgClosedDone = (s: RoomState, msg: string): boolean => {
  *  只有身份头的空评论) 不出站 —— 账本里它照常存在并关账, 只是没东西可给人看。 */
 export const mirrors = (row: RoomOp): boolean =>
   row.op === "msg" && !row.self && isBoundRoom(row.room) && ((row.origin !== "inbound" && row.origin !== "migrate") || (row.via === "web" && row.origin === "inbound")) && row.kind !== "trigger"
-  && (String(row.text ?? "").trim() !== "" || (row.files?.length ?? 0) > 0);
+  && (String(row.text ?? "").trim() !== "" || (row.files?.length ?? 0) > 0 || (row.forward?.length ?? 0) > 0);
 
 // ── 出站: 一行的目标源 (§4.2, 纯判定; 传输句柄由 daemon 注入) ──────────
 
@@ -797,6 +801,8 @@ export interface Draft {
   planId?: string;
   /** 见 MsgRow.redo (只对 ask / task; 引用的是否已关由调用方在 judge 之前核, judge 只原样落行)。 */
   redo?: string;
+  /** 见 MsgRow.forward (只对 wizard 的 reply / say; 调用方先过 judgeForward)。 */
+  forward?: string[];
   files?: FileRef[];
   /** 见 MsgRow.via。 */
   via?: "web" | "me-proxy";
@@ -850,8 +856,8 @@ const fail = (status: 400 | 403 | 409, reason: string): Verdict => ({ ok: false,
 /** 去重键: (author, kind, text, to, re, status, after, for) —— 10 分钟内同键视为同一次发言, 返回已有行。
  *  after / for 也进键: 同文步骤 (「跑全量测试」两步, 第二步 after 指第一步) 只差这两个字段, 不纳入就被合并成一行, after 丢失。 */
 const dedupKey = (author: Who, kind: MsgKind, text: string, to: readonly Who[] | undefined, re: readonly string[] | undefined, status?: ReplyStatus,
-  after?: readonly string[], forOf?: string): string =>
-  [whoKey(author), kind, sha1(text).slice(0, 12), (to ?? []).map(whoKey).sort().join(","), (re ?? []).join(","), status ?? "", (after ?? []).join(","), forOf ?? ""].join("|");
+  after?: readonly string[], forOf?: string, forward?: readonly string[]): string =>
+  [whoKey(author), kind, sha1(text).slice(0, 12), (to ?? []).map(whoKey).sort().join(","), (re ?? []).join(","), status ?? "", (after ?? []).join(","), forOf ?? "", (forward ?? []).join(",")].join("|");
 
 /** 请求体里的 id 列表: 缺省 = []。别写成 [x].map(String) —— undefined 会变成假 id "undefined"
  *  (2026-11-20: chat_ask 没给 after 时 after=["undefined"], 前置永不算满足, 被点名的人永不唤醒)。 */
@@ -912,7 +918,11 @@ export const wakesInWindow = (s: RoomState, now: number, windowMs = WAKE_WINDOW_
 /** reply 的 status: 显式给的原样; 没给且调用方是 re 里某条 duty 的 holder → text ? done : passed;
  *  没给且不是 holder → undefined (普通线程回复)。 */
 const resolveStatus = (d: Draft, holdsAny: boolean): ReplyStatus | undefined =>
-  d.statusGiven && d.status ? d.status : holdsAny ? (d.text.trim() ? "done" : "passed") : undefined;
+  d.statusGiven && d.status ? d.status : holdsAny ? (d.text.trim() || forwardOf(d).length ? "done" : "passed") : undefined;
+
+/** 这份草稿真正落行的转发引用: 只认 wizard 的 reply / say (人话 / daemon / 派活不转发)。 */
+const forwardOf = (d: Pick<Draft, "author" | "kind" | "forward">): string[] =>
+  d.author.kind === "wizard" && (d.kind === "reply" || d.kind === "say") ? [...new Set(d.forward ?? [])] : [];
 
 /** 追问 / 补充行本身不开账: 处理人把交代回在它上面时, 认回它所跟的那条账 —— 沿 re 链上溯到第一条开过账的行,
  *  是自己名下且还开着的才认 (开在别人名下的行, 如对人的 need, 回它说的是那件事, 到此为止); 通向不止一条 = 有歧义, 不认。不认回就成了「活干完了, 账永远开着」(need → 提问者回一句 → done 回在那句上)。 */
@@ -996,7 +1006,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
   if (activate && member?.role !== "monitor") return fail(403, "activate 行只有本 room 的 monitor 能写");
   if (d.kind === "join-req" && member) return fail(409, "你已经是成员");
   // activate 可以不带正文 (判决 "不回应" 就是一行空话)。
-  if (!d.text.trim() && d.kind !== "reply" && !d.files?.length && !activate) return fail(400, "text required");
+  if (!d.text.trim() && d.kind !== "reply" && !d.files?.length && !activate && !forwardOf(d).length) return fail(400, "text required");
 
   // ② re 必须都在本 room
   const given_re = [...new Set(d.re ?? [])];
@@ -1136,8 +1146,9 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
   // (人可能真连续说两句一样的话; 频道两路入站的同句配对在 channel.ts 里做, 不靠正文吞)。
   const dupExt = d.ext && d.origin === "inbound" ? [...s.msgs].reverse().find((m) => m.ext === d.ext) : undefined;
   if (dupExt) return { ok: true, row: dupExt, duplicate: true, degraded: [] };
-  const key = dedupKey(d.author, d.kind, d.text, to, re, status, d.after, d.for);
-  const dup = [...s.msgs].reverse().find((m) => ctx.now - m.at < DEDUP_WINDOW_MS && dedupKey(m.author, m.kind, m.text, m.to, m.re, m.status, m.after, m.for) === key);
+  const fwd = forwardOf(d);
+  const key = dedupKey(d.author, d.kind, d.text, to, re, status, d.after, d.for, fwd);
+  const dup = [...s.msgs].reverse().find((m) => ctx.now - m.at < DEDUP_WINDOW_MS && dedupKey(m.author, m.kind, m.text, m.to, m.re, m.status, m.after, m.for, m.forward) === key);
   if (dup && d.origin !== "inbound") return { ok: true, row: dup, duplicate: true, degraded: [] };
 
   // ⑧ 唤醒 + 回合预算
@@ -1157,6 +1168,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
     ...(closes.length ? { closes } : {}), wake: [], ...(d.interrupt ? { interrupt: true } : {}),
     ...(d.for ? { for: d.for } : {}), ...(d.after?.length ? { after: d.after } : {}), ...(d.planId ? { planId: d.planId } : {}),
     ...(d.redo && (d.kind === "ask" || d.kind === "task") ? { redo: d.redo } : {}),
+    ...(fwd.length ? { forward: fwd } : {}),
     ...(self ? { self: true as const } : {}),
     ...(d.files?.length ? { files: d.files } : {}), origin: d.origin, ...(d.via ? { via: d.via } : {}), ...(d.ext ? { ext: d.ext } : {}),
     ...(d.bubble ? { bubble: d.bubble } : {}), ...(d.sys ? { sys: d.sys } : {}),
@@ -1363,7 +1375,9 @@ export const renderMsgLine = (m: MsgRow, n: RenderNames, max = 500, hash?: strin
   const to = m.to?.length ? " → " + m.to.map(n.nameOf).join(", ") : "";
   const body = rowText(m).replace(/\s+/g, " ").trim();
   const files = m.files?.length ? " 📎" + m.files.map((f) => f.name).join(",") : "";
-  return "[" + id + "] " + n.nameOf(m.author) + to + reTag(hash, m.re) + statusTag(m) + fromTag(m, n) + ": " + (body.length > max ? body.slice(0, max) + "…(+" + (body.length - max) + ")" : body) + files;
+  // 转发只给引用 (要看原文 room_read 那个 id): 读侧不展开, 上一层也能原样再转。
+  const fwd = m.forward?.length ? " ↪转发 " + m.forward.map((x) => shortId(hash, x) ?? x).join(",") : "";
+  return "[" + id + "] " + n.nameOf(m.author) + to + reTag(hash, m.re) + statusTag(m) + fromTag(m, n) + ": " + (body.length > max ? body.slice(0, max) + "…(+" + (body.length - max) + ")" : body) + fwd + files;
 };
 
 /** who 的游标之后、别人说的行数 (不含自己) —— rolepage 的未读角标; 与 unreadFor 同一口径, 不装预算。 */

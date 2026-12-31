@@ -4780,6 +4780,15 @@
     }
     return viewMember({ inRoom: inRoom, members: D.members, isRole: isRole });
   };
+  // 引用转发 (账本 forward → 服务端 quoted): 原作者 + 截取画成引用块, 点了跳回原行; 本行正文 (增量) 照常画在下面。
+  var quotedHTML = function (m) {
+    var q = m.quoted;
+    if (!q || !q.length) return '';
+    return q.map(function (x) {
+      return '<blockquote class="rv-quo"><button type="button" class="rv-quoh dt-jump" data-qid="' + esc(x.id) + '" data-qroom="' + esc(x.room) + '" title="点击跳到原行">↪ 转发 ' + esc(safeName(x.authorName)) + '</button>' +
+        '<div class="rv-quot">' + md(x.text) + (x.cut ? '<p class="rv-empty">…(截取, 点上面看全文)</p>' : '') + '</div></blockquote>';
+    }).join('');
+  };
   var fwdHTML = function (m) {
     var f = m.fwd;
     if (!f || !f.length) return '';
@@ -4838,7 +4847,7 @@
       '<time title="' + esc(fmtDay(m.at)) + '">' + esc(fmtDay(m.at)) + '</time>' + (noDg ? '' : dgLine(m, true, opt && opt.procLive)) + statusSlot(m, to) + tools + '</div>';
     var v = D.verdicts && D.verdicts[m.id];
     var verdict = v ? '<div class="rv-verdict">感知 → ' + esc((v.toNames || []).join(', ')) + (v.why ? ' · ' + esc(v.why) : '') + '</div>' : '';
-    var bub = hand ? handoffHTML(m) : (bubbleHTML(m, { noQuote: prog }) || '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>');
+    var bub = quotedHTML(m) + (hand ? handoffHTML(m) : (bubbleHTML(m, { noQuote: prog }) || (m.quoted && m.quoted.length ? '' : '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>')));
     return '<article class="rv-msg wb ' + (me ? 'me' : 'them') + ' k-' + esc(m.kind) + (prog ? ' st-prog' : '') + (needSt(m) === 'need' ? ' st-need' : '') + (m.status === 'error' ? ' st-err' : '') + (hand ? ' hand' : '') + (cont ? ' cont' : '') + (m.author && (m.author.kind === 'system' || m.author.kind === 'daemon') ? ' by-sys' : '') + '" data-id="' + esc(m.id) + '"' + (opt && opt.procLive ? ' data-proc-live="1"' : '') + (m.room ? ' data-hl-room="' + esc(m.room) + '"' : '') + (hlSysMsg(m) ? ' data-hl-sys="1"' : '') + '>' +
       '<div class="rv-avc">' + (cont ? '' : avatarHTML(m.author, m.authorName, author)) + '</div>' +
       '<div class="rv-body">' + (cont ? tools : head) +
@@ -4993,7 +5002,7 @@
         tail: kindStatusTail(m) + dutyTail(m, recips.length ? { who: recips } : { name: f.toName || f.to || '' }) +
           '<time>' + esc(fmtDay(m.at)) + '</time>' + (i === 0 && f.meta ? '<span class="mstat">' + metaHTML(f.meta) + '</span>' : '')
       });
-      return '<div class="rv-spk" data-said="' + esc(m.id) + '">' + head + (bubbleHTML(m) || '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>') + fwdHTML(m) + '</div>';
+      return '<div class="rv-spk" data-said="' + esc(m.id) + '">' + head + quotedHTML(m) + (bubbleHTML(m) || (m.quoted && m.quoted.length ? '' : '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>')) + fwdHTML(m) + '</div>';
     }).join('');
   };
   var toTagOf = function (f) {

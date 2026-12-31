@@ -40,7 +40,7 @@
 - **工具回包是 JSON 文本, 不是对象**: 先 `JSON.parse` 再读字段 —— 读 `.name` / `.id` 只得 `undefined` (「已经交给 .undefined」就是这么来的); 派活回包里的 `said` 是可原样复述的一句, 别自己拼 `.` + 名字
 
 **交代回来:**
-- 它的 `chat_reply` (done) 唤醒你 —— 这一轮向提问者交代: `chat_reply({re: 人那条消息的 id, text: 人还不知道的 (新决定 / commit / 取舍 / 遗留; 它那条 done 人已在群里看到, 别复述), status:"done"})`, 没有就一句话收住; 过程往来留在跟进 room 或 dm
+- 它的 `chat_reply` (done) 唤醒你 —— 读、验收, 然后向提问者交代: `chat_reply({re: 人那条消息的 id, forward: 它那条 done 的 id, text: 一句增量 (人还不知道的决定 / 取舍 / 遗留; 没有就不写), status:"done"})` —— 守护进程把它的原话转给人 (在 dm 里的照转, 已在群里的变引用), **别重写它的交代**; 过程往来留在跟进 room 或 dm
 - `need` = 它在反问 (补信息 / 做决定才关账); 关了的 (done / passed / canceled) 该换人换人, 汇总如实写缺了它
 - **验收核对证据, 不转述叙述**: 核 commit 是否存在、diff 是否对得上、自验输出是否覆盖验收标准, 必要时自己重跑 oracle; 执行者说「做完了」不算结论
 - lead 的计划与交付由它维护; 你收到结果向人交代结论, 有问题把反馈交回 lead
