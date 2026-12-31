@@ -210,6 +210,7 @@ import {
   slotInUse,
   identityOf as identityOfRec,
   identityWorkspaceOf,
+  identityWorkspaceIndex,
   identityEditRefusal,
   instancesOf,
   newInstance,
@@ -4812,6 +4813,8 @@ const main = async (): Promise<void> => {
       const anchorSelf = cfg.defaultChat || m.chatRoster("").at(0)?.base || "";
       const peers = await m.worldPeers(anchorSelf);
       const known = wizards.all();
+      // 每个成员都要问工作区: 先建一次锚点索引 (逐个 identityWorkspaceOf 是 O(N²), 1363 条时一次采集 ~4s)。
+      const workspaceOf = identityWorkspaceIndex(wizards);
       // 显示名层: me 分身的注册名是 id 拼的 (me-feishu-ou_…), rolepage 里一律显示 me-<昵称>; 注册名 / 寻址不动。
       const shownMe = meDisplayMap(known, userNames.table());
       const shown = (target: string, real: string): string => shownMe.get(target) ?? real;
@@ -4858,7 +4861,7 @@ const main = async (): Promise<void> => {
           name: shown(p.target, settleName(wizards, chatNameOf(cfg, p.target), p.target)),
           description: w?.description ?? "",
           chat: chatNameOf(cfg, p.target) || p.chat,
-          cwd: snapshotWizardCwd(p.cwd, identityWorkspaceOf(wizards, p.target), w?.workspace),
+          cwd: snapshotWizardCwd(p.cwd, workspaceOf(p.target), w?.workspace),
           model: p.model,
           ...((e) => (e ? { effort: e } : {}))(mirrorStore.get(p.target)?.effort),
           cli: p.cli,
@@ -4898,7 +4901,7 @@ const main = async (): Promise<void> => {
           name: shown(w.target, settleName(wizards, chatNameOf(cfg, w.target), w.target)),
           description: w.description,
           chat: chatNameOf(cfg, w.target),
-          cwd: snapshotWizardCwd(identityWorkspaceOf(wizards, w.target), w.workspace), model: "", cli: "",
+          cwd: snapshotWizardCwd(workspaceOf(w.target), w.workspace), model: "", cli: "",
           busy: false, alive: false,
           ...(startingOf(w.target) ? { starting: true } : {}),
           ...(w.node ? { remote: remoteFactOf(w.node) } : {}),
