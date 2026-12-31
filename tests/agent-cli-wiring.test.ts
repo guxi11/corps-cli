@@ -242,6 +242,7 @@ try {
         log: { warn() {}, info() {}, debug() {} }, mootMirrorPicker() {}, looksLikePicker: () => false, makeClickGuard: () => async () => true,
         withPaneInput: async (_p: string, action: (live: () => boolean) => Promise<void>, opts: { guard: () => boolean }) => { if (opts.guard()) await action(opts.guard); },
         tmuxPaneAlive: async () => true, runTmux: async () => ({ ok: false, stdout: "" }), memoAfter, parseActivity, pickerDue,
+        paneTable: { get: async () => undefined }, isShellCommand: () => false, hasMirrorPicker: () => false,
         detectModalPicker: async (pane: string) => { scanned.push(pane); return { modal: false, screen: "" }; },
       });
       vm.runInContext(code, ctx);

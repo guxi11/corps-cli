@@ -15,6 +15,7 @@ import { labelFor, tagOfKey, baseOfKey, stripSigil, displayName, isInternalKey }
 import { chatNameOf, listChatNames, peerAddress } from "../chat-name.js";
 import { paneIsBusy, lastRecordMs, summarizeTail, lastAssistantText, lastReply, replyToPeer as replyToPeerIn, lastContextTokens, talkRounds, openToolUses, refusedTail, turnClosed, renderDialog, peekDialogOf, type PeerInfo, type PeerReply } from "../peers.js";
 import { capturePaneTail, readPaneInput, paneRunsShell, probePane } from "./pane-io.js";
+import { createGatedCapture, isShellCommand, paneTable, presentIn } from "./pane-table.js";
 import type { MirrorDeps, AttachState } from "./types.js";
 import type { SessionTable } from "./table.js";
 
@@ -280,8 +281,21 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
   // Busy comes from the native lifecycle or an interrupt hint. A dead/unbound pane is
   // reported idle, not busy: "nothing is running there" is the truthful answer
   // so a wait does not block forever on a session that vanished.
+  // 只读状态探针 (判忙 / 名册 / 存活展示 / 泵的 live 预判) 先查全场 pane 表 (pane-table.ts), 不逐 pane spawn:
+  // 在表里 = 活着; 号不比表新却不在 = 没了; 无头 / 表取不到 / 号比表新 → 照旧现问。最多旧 TABLE_TTL_MS ——
+  // 注入 / 收 pane / idleNow 这类要动手的判断不走这里。
+  const aliveSeen = async (pane: string): Promise<boolean> => {
+    const t = isHeadlessPane(pane) ? undefined : await paneTable.get();
+    return (t && presentIn(t, pane)) ?? tmuxPaneAlive(pane);
+  };
+  const shellSeen = async (pane: string): Promise<boolean> => {
+    const row = isHeadlessPane(pane) ? undefined : (await paneTable.get())?.rows.get(pane);
+    return row ? isShellCommand(row.cmd) : paneRunsShell(pane);
+  };
+  // 判忙读屏: 输出没动过的 pane 复用上一次的屏 (活动时间门, 同 picker 哨兵)。
+  const captureSeen = createGatedCapture(paneTable, capturePaneTail);
   const paneBusy = async (pane: string): Promise<boolean> =>
-    !!pane && (await tmuxPaneAlive(pane)) && paneIsBusy(await capturePaneTail(pane, 12));
+    !!pane && (await aliveSeen(pane)) && paneIsBusy(await captureSeen(pane, 12));
 
   // 无头会话 (`hl:` pane) 的忙闲由驱动直接答: 写入到 result 之间算忙, 没有 spinner 可抓。
   const headlessBusy = (pane: string): boolean | undefined => (isHeadlessPane(pane) ? headlessDriver()?.busy(pane) ?? false : undefined);
@@ -295,20 +309,20 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
     if (live) return hanging(target, live.sessionId, live.startedAt);
     const jsonl = jsonlOf(target);
     if (!jsonl || !existsSync(jsonl) || !openToolUses(jsonl).length) return false;
-    return !(await paneRunsShell(pane));
+    return !(await shellSeen(pane));
   };
   const isBusyProbe = async (target: string, pane: string): Promise<boolean> => {
     const verdict = idleVerdict(target);
     if (verdict === false) return true;
     // 注册表认不出这个 pane (codebuddy / 旧版 / 会话已换): 先看 session log 里悬着的工具调用, 再看 pane 截屏。
     if (verdict === undefined && await transcriptBusy(target, pane)) return true;
-    return paneIsBusy(await capturePaneTail(pane, 12));
+    return paneIsBusy(await captureSeen(pane, 12));
   };
   const isBusy = async (target: string): Promise<boolean> => {
     const pane = paneOf(target);
     const hl = headlessBusy(pane);
     if (hl !== undefined) return hl;
-    return !!pane && (await tmuxPaneAlive(pane)) && isBusyProbe(target, pane);
+    return !!pane && (await aliveSeen(pane)) && isBusyProbe(target, pane);
   };
   /** 调用方刚探过 pane 活着: 不再重复 display-message (isBusy + paneBusy 各问一遍, 一个 pane 白白多 spawn 两次)。 */
   const isBusyKnownAlive = async (target: string, pane: string): Promise<boolean> =>
@@ -445,7 +459,7 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
   // 而不去 --resume 重生 (loop-3 事故: 12-27 12:37 CLI 被杀, 人的话投进去后再没人回, 后续投递全卡在判忙)。
   const paneAliveFor = async (target: string): Promise<boolean> => {
     const pane = paneOf(target);
-    return !!pane && (await tmuxPaneAlive(pane)) && !(await paneRunsShell(pane));
+    return !!pane && (await aliveSeen(pane)) && !(await shellSeen(pane));
   };
 
   // 等到它闲下来, 事件驱动: 注册表目录一有写入就重判, 翻成 idle 的那一刻即返回。
@@ -539,7 +553,7 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
     const rec = deps.store.get(t);
     const jsonlPath = jsonlOf(t);
     const pane = paneOf(t);
-    const paneAlive = pane && probe ? !!livePanes?.has(pane) || await tmuxPaneAlive(pane) : false;
+    const paneAlive = pane && probe ? !!livePanes?.has(pane) || await aliveSeen(pane) : false;
     const tag = tagOfKey(t);
     const name = displayName(t);
     // 只认真记录, 不信外部 mtime (metadata 行 / 重写会把闲置 transcript 碰新) —— 同 transcriptActiveAt。
@@ -617,7 +631,8 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
       try { return statSync(p).mtimeMs; } catch { return 0; }
     };
     const named = new Set(identity.targets());
-    const livePanes = (await paneSnapshot())?.watchedBy;
+    // 名册只要「这块 pane 在不在」: 用共用的 pane 表 (与同一拍里的判忙 / 探活共用一次 list-panes), 不另起快照。
+    const livePanes = (await paneTable.get())?.rows;
     const ranked = allTargets()
       .map((t) => ({ t, ts: mtimeOf(t), live: !!paneOf(t) && !!livePanes?.has(paneOf(t)), named: named.has(t) }))
       .sort((a, b) => (a.live !== b.live ? (a.live ? -1 : 1) : a.named !== b.named ? (a.named ? -1 : 1) : b.ts - a.ts));

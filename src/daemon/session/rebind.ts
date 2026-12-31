@@ -4,6 +4,7 @@ import { join, dirname } from "node:path";
 import { expandHome } from "../../shared/paths.js";
 import { backendForPath, projectDirFor, sameProjectDir } from "../../shared/cli-backends.js";
 import { runTmux } from "../spawn-tmux.js";
+import { paneTable } from "./pane-table.js";
 import { sessionOnPane } from "../corps-session.js";
 import { recordStatsLine } from "../detail.js";
 import type { CtxCut } from "../detail.js";
@@ -417,16 +418,12 @@ export const createRebind = (table: SessionTable, deps: RebindDeps) => {
     try {
       const attachments = Array.from(byTarget.values()).filter((a) => a.tmuxPane);
       if (attachments.length === 0) return;
-      const r = await runTmux(["list-panes", "-a", "-F", "#{pane_id}\t#{pane_current_path}"]);
-      if (r.code !== 0) return;
-      const paneCwd = new Map<string, string>();
-      for (const line of r.stdout.split("\n")) {
-        const tab = line.indexOf("\t");
-        if (tab !== -1) paneCwd.set(line.slice(0, tab).trim(), line.slice(tab + 1).trim());
-      }
+      // 共用的全场 pane 表 (pane-table.ts): 与同一秒里的判忙 / 名册 / 哨兵合用一次 list-panes。
+      const table = await paneTable.get();
+      if (!table) return;
       for (const a of attachments) {
         if (a.migrationWatcher) continue;                    // inject-driven migration in flight
-        const cwd = paneCwd.get(a.tmuxPane);
+        const cwd = table.rows.get(a.tmuxPane)?.cwd.trim();
         if (!cwd) continue;                                   // pane gone
         const started = agentCli(backendForPath(a.jsonlPath));
         if (started.sessionStartOnPane) {

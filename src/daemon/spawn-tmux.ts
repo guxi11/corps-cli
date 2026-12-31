@@ -118,6 +118,10 @@ export interface RunTmuxOpts {
  *  所以「每秒 spawn 几次」比耗时更能稳定比较改动前后 —— 耗时随机器负载漂, 次数不会。cpu-profile 采样前后各读一次。 */
 let tmuxSpawns = 0;
 export const tmuxSpawnCount = (): number => tmuxSpawns;
+/** 本进程发出过多少条会建 / 杀 pane 的命令 (只增): pane 表 (session/pane-table.ts) 见它变了就重取, 不拿旧表答刚变过的 pane。 */
+let paneMutations = 0;
+export const tmuxPaneMutations = (): number => paneMutations;
+const PANE_MUTATING = new Set(["kill-pane", "kill-window", "kill-session", "kill-server", "new-window", "new-session", "split-window", "respawn-pane", "respawn-window", "break-pane", "join-pane", "swap-pane", "move-pane"]);
 
 /** 无头会话的「pane」(`hl:…`, shared/headless.ts) 不在 tmux 里。所有 `-t hl:…` 的调用都在这里截住,
  *  交给无头驱动按语义回答 (探活 / 收掉 / Esc 中断), 一条也不发给 tmux —— 否则 tmux 一句
@@ -137,6 +141,9 @@ export const runTmux = (args: string[], opts: RunTmuxOpts = {}): Promise<ExecRes
 
 const runRealTmux = (args: string[], opts: RunTmuxOpts): Promise<ExecResult> =>  new Promise((resolve) => {
     tmuxSpawns += 1;
+    // 起跑与收尾各记一次: 命令在途时取的表 (可能在变动之前) 到收尾时也作废。
+    const mutating = PANE_MUTATING.has(args[0] ?? "");
+    if (mutating) paneMutations += 1;
     // `-u`: launchd/systemd 起的 daemon 没有 LANG/LC_*, tmux 把这样的 client 当非
     // UTF-8, 输出里的控制字符一律洗成 `_` —— `-F "#{pane_id}\t…"` 的 tab 也在其中,
     // 于是按 tab 切的每一处 (boot 恢复的 pane 快照 / pane 漂移跟随 / pane 上限) 都认不出
@@ -154,6 +161,7 @@ const runRealTmux = (args: string[], opts: RunTmuxOpts): Promise<ExecResult> => 
     const finish = (r: ExecResult): void => {
       if (settled) return;
       settled = true;
+      if (mutating) paneMutations += 1;
       if (timer) clearTimeout(timer);
       resolve(r);
     };

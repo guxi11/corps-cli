@@ -5,7 +5,8 @@ import vm from "node:vm";
 import ts from "typescript";
 import { createKeyedScheduler } from "../src/shared/keyed-scheduler.js";
 import { agentCliNamed } from "../src/daemon/session/cli/index.js";
-import { memoAfter, parseActivity, pickerDue } from "../src/daemon/session/picker-gate.js";
+import { memoAfter, pickerDue } from "../src/daemon/session/picker-gate.js";
+import { isShellCommand, parsePaneTable } from "../src/daemon/session/pane-table.js";
 
 // Execute the production maintenance closures with controlled pane probes. This
 // keeps tmux/WeCom out of the test while exercising the actual tick wiring.
@@ -42,8 +43,9 @@ const ctx = vm.createContext({
   },
   // 哨兵每 tick 只 capture 一次 (抓到屏 = pane 活着, 不再先问 tmuxPaneAlive): 慢 / 失败 / 并发的探测现在都落在 detectModalPicker 上。
   tmuxPaneAlive: async () => true,
-  // 取不到活动时间 = 不门控 (退回每拍全抓), 下面的并发 / 抢占断言照旧; 门控本身在文件末尾单测。
-  runTmux: async () => ({ ok: false, stdout: "" }), memoAfter, parseActivity, pickerDue,
+  // 取不到 pane 表 = 不门控 (退回每拍全抓), 下面的并发 / 抢占断言照旧; 门控本身在文件末尾单测。
+  runTmux: async () => ({ ok: false, stdout: "" }), memoAfter, pickerDue,
+  paneTable: { get: async () => undefined }, isShellCommand, hasMirrorPicker: () => false,
   detectModalPicker: async (pane: string) => {
     calls.set(pane, (calls.get(pane) ?? 0) + 1);
     active.set(pane, (active.get(pane) ?? 0) + 1);
@@ -115,24 +117,27 @@ for (const cancelAt of ["read", "settle", "arrow"] as const) {
 {
   let clock = 1_800_000_000_000;
   const nowSec = () => Math.floor(clock / 1000);
-  const acts: Record<string, number> = { "%1": nowSec() - 3600, "%2": nowSec(), "%3": nowSec() - 3600 };
+  const acts: Record<string, number> = { "%1": nowSec() - 3600, "%2": nowSec(), "%3": nowSec() - 3600, "%4": nowSec() };
+  // %4 的 CLI 已退回 shell: 不可能有原生框, 哪怕一直有输出也不抓 (shellModal 置真 = 上回抓到过框, 要照抓好作废卡)。
+  let shellModal = false, cmd4 = "bash";
   const caps = new Map<string, number>();
   let listOk = true;
-  const gatePanes = new Map(["q", "b", "m"].map((t, i) => [t, { target: t, tmuxPane: `%${i + 1}`, sessionId: t, jsonlPath: `${t}.jsonl`, injectGen: 0 }]));
+  const gatePanes = new Map(["q", "b", "m", "s"].map((t, i) => [t, { target: t, tmuxPane: `%${i + 1}`, sessionId: t, jsonlPath: `${t}.jsonl`, injectGen: 0 }]));
   const gctx = vm.createContext({
     createKeyedScheduler, client: { on() {} }, byTarget: gatePanes, cfg: { wrc: { mirror: {} }, approval: { enabled: true }, daemon: { stateDir: "/unused" } }, readHookMode: () => "wecom",
     PaneInputError, agentCliNamed, process: { env: {} }, envOf: () => undefined, Date: { now: () => clock }, setInterval: () => 0,
     normAssistant: (text: string) => text, statSync: () => ({ mtimeMs: 0 }), cliOf: () => "codebuddy",
     log: { warn() {}, info() {}, debug() {} }, mootMirrorPicker() {}, looksLikePicker: () => false, makeClickGuard: () => async () => true,
-    hasMirrorPicker: () => true,
+    hasMirrorPicker: (sid: string) => sid !== "s",   // 其余 pane 当作审批卡在途 (不走发卡分支); shell pane 没有卡
     withPaneInput: async (_pane: string, action: (live: () => boolean) => Promise<void>, opts: { guard: () => boolean }) => { if (opts.guard()) await action(opts.guard); },
-    tmuxPaneAlive: async () => true, memoAfter, parseActivity, pickerDue,
-    runTmux: async () => (listOk ? { ok: true, stdout: Object.entries(acts).map(([p, a]) => `${p}\t${a}`).join("\n") } : { ok: false, stdout: "" }),
-    detectModalPicker: async (pane: string) => { caps.set(pane, (caps.get(pane) ?? 0) + 1); return { modal: pane === "%3", screen: "x", captured: true }; },
+    tmuxPaneAlive: async () => true, memoAfter, pickerDue, isShellCommand,
+    runTmux: async () => ({ ok: false, stdout: "" }),
+    paneTable: { get: async () => (listOk ? parsePaneTable(Object.entries(acts).map(([p, a]) => `${p}\t${a}\t${p === "%4" ? cmd4 : "claude"}\t/w`).join("\n")) : undefined) },
+    detectModalPicker: async (pane: string) => { caps.set(pane, (caps.get(pane) ?? 0) + 1); return { modal: pane === "%3" || (pane === "%4" && shellModal), screen: "x", captured: true }; },
   });
   vm.runInContext(code, gctx);
   const g = gctx.harness as { pickerTick: () => Promise<void>; stop: () => void };
-  const tick = async (advanceMs = 5000) => { clock += advanceMs; acts["%2"] = nowSec(); await g.pickerTick(); await flush(); await flush(); };
+  const tick = async (advanceMs = 5000) => { clock += advanceMs; acts["%2"] = nowSec(); acts["%4"] = nowSec(); await g.pickerTick(); await flush(); await flush(); };
   await tick(); await tick(); await tick();
   assert.equal(caps.get("%1"), 1, "静止 pane: 首拍抓一次, 之后跳过");
   assert.equal(caps.get("%2"), 3, "有输出的 pane 每拍都抓");
@@ -141,8 +146,17 @@ for (const cancelAt of ["read", "settle", "arrow"] as const) {
   assert.equal(caps.get("%1"), 2, "静止 pane 一有输出 (活动时间变了) 下一拍就抓");
   await tick(30_000);
   assert.equal(caps.get("%1"), 3, "兜底刷新期到了, 静止 pane 也抓一次");
+  assert.equal(caps.get("%4") ?? 0, 0, "前台是 shell 的 pane 不抓 (有输出 / 兜底期都不抓)");
   listOk = false; const before = caps.get("%1")!; await tick();
-  assert.equal(caps.get("%1"), before + 1, "list-panes 失败: 不门控, 退回每拍全抓");
+  assert.equal(caps.get("%1"), before + 1, "pane 表取不到: 不门控, 退回每拍全抓");
+  assert.equal(caps.get("%4"), 1, "pane 表取不到时认不出 shell, 照旧抓");
+  // CLI 在跑时弹了框 (抓到 → modalSeen), 随后退回 shell: 框还记着就照抓, 抓到框没了才开始跳过。
+  listOk = true; cmd4 = "claude"; shellModal = true; await tick();
+  assert.equal(caps.get("%4"), 2, "CLI 在跑: 照抓");
+  cmd4 = "bash"; await tick();
+  assert.equal(caps.get("%4"), 3, "上回抓到过框的 shell pane 照抓 (框消失要靠这一拍作废卡)");
+  shellModal = false; await tick(); await tick();
+  assert.equal(caps.get("%4"), 4, "抓到框已消失之后, shell pane 回到跳过");
   g.stop();
 }
 console.log("maintenance scheduler: independent probes, shared pane serialization, dedup, errors and stop passed");
