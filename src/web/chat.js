@@ -2870,7 +2870,18 @@
     if (!rl || !a) return;
     rl.scrollTop = a.top;
     var row = a.k && rl.querySelector('.ci[data-k="' + cssEsc(a.k) + '"]');
-    if (row) rl.scrollTop += row.getBoundingClientRect().top - rl.getBoundingClientRect().top - a.dy;
+    if (!row) return;
+    var seat = function () { if (row.isConnected) rl.scrollTop += row.getBoundingClientRect().top - rl.getBoundingClientRect().top - a.dy; };
+    seat();
+    // 新块要到下一帧才按视口决定排不排版, 视口附近的块换成真实高度后行会挪 (浏览器的滚动锚定不补这一下, 实测):
+    // 块尺寸一变就再摆一次 (ResizeObserver 在排版后、绘制前回调, 不闪), 人自己滚了或过 1s 就撒手。
+    if (typeof ResizeObserver !== 'function') return;
+    var ro = new ResizeObserver(seat);
+    var HANDS = ['wheel', 'pointerdown', 'keydown'];   // 人接手滚动的信号
+    var stop = function () { ro.disconnect(); HANDS.forEach(function (t) { rl.removeEventListener(t, stop); }); };
+    rl.querySelectorAll('.tg-c').forEach(function (c) { ro.observe(c); });
+    HANDS.forEach(function (t) { rl.addEventListener(t, stop, { passive: true }); });
+    setTimeout(stop, 1000);
   };
     var renderList = function () {
     loadServerPrefs();
