@@ -49,6 +49,28 @@ const FLAG_RE = new RegExp("(?<![\\w-])((?:--|-(?=(?:password|passwd|passphrase|
 const USER_PW_RE = /(?<![\w-])((?:-u|--user|--proxy-user)(?:\s+|=)["']?[^\s:"']+:)[^\s"']+/g;           // curl -u user:pw
 // 「吃口令的短旗标」按命令名上下文判: 同一个字母在别处是端口 / 建目录 / 插件 (`ssh -p 22` · `docker run -p 80:80` · `mkdir -p` · `pytest -p x` · `redis-cli -p 6379`), 只有在认得的命令之后、同一条命令内 (到 ; & | 换行为止) 才当口令。
 //   spaced = `-X secret`; attached = `-Xsecret`; skipNumeric = 紧贴值是纯数字时当端口放过 (psql -p5432)。旗标区分大小写 (-P ≠ -p)。
+// ── 锚点法: 正则的每个命中都从某类位置开始时, 只在这些位置用粘连 (y) 版本试, 结果与全局扫描逐字相同 ──
+// 全局 replace 的语义 = 从游标起找最左命中、替换、游标跳到命中末尾; 命中只可能落在锚点上, 所以按升序逐个锚点试 (跳过游标之前的) 就是同一串命中。
+// 锚点集必须是「所有可能命中起点」的超集 —— 多给只是白试, 少给就漏遮; 每处用法旁写明为什么是超集。命中长度都 > 0。
+const litPositions = (s: string, lits: readonly string[]): number[] => {
+  const out: number[] = [];
+  for (const l of lits) for (let i = s.indexOf(l); i >= 0; i = s.indexOf(l, i + 1)) out.push(i);
+  return out.sort((a, b) => a - b);
+};
+const someAt = (s: string, sticky: RegExp, starts: readonly number[]): boolean =>
+  starts.some((i) => { sticky.lastIndex = i; return sticky.test(s); });
+const replaceAt = (s: string, sticky: RegExp, starts: readonly number[], fn: (m: RegExpExecArray) => string): string => {
+  let out = "", cur = 0;
+  for (const i of starts) {
+    if (i < cur) continue;
+    sticky.lastIndex = i;
+    const m = sticky.exec(s);
+    if (!m) continue;
+    out += s.slice(cur, i) + fn(m);
+    cur = i + m[0].length;
+  }
+  return cur === 0 ? s : out + s.slice(cur);
+};
 type PwFlag = { cmd: string; flag: string; spaced?: boolean; attached?: boolean; skipNumeric?: boolean };
 const PW_FLAGS: readonly PwFlag[] = [
   { cmd: "sshpass|mysql\\w*|mariadb[\\w-]*|mongo\\w*|xtrabackup|mydumper|myloader|(?:docker|podman|nerdctl)\\s+login", flag: "p", spaced: true, attached: true },
@@ -78,20 +100,58 @@ const PW_RULES: ReadonlyArray<(s: string) => string> = PW_FLAGS.map((f) => {
   ];
   return (s: string) => s.replace(head, (seg) => tails.reduce((acc, [re, to]) => acc.replace(re, to), seg));
 });
-const redactPwFlags = (s: string): string => (CMD_PRESENT_RE.test(s) ? PW_RULES.reduce((acc, rule) => rule(acc), s) : s);
+// CMD_PRESENT_RE 带后顾 + 长分支, 不能走字面量快扫, 直接跑要逐位置试一遍 (实测 17MB 正文 ~150ms; 只用字面量筛也不够 —— gzip / library 里就有 zip / rar)。
+// 它的命中一定以 CMD_STARTS 之一开头 (区分大小写, 同 PW_FLAGS 的 cmd; zipcloak / unzip 以 zip / un… 开头已列): 只在这些位置试 (锚点法, 见 litPositions)。
+// 给 PW_FLAGS 加命令要同步加这里 (tests/redact-large.test.ts 逐条核对)。
+const CMD_STARTS = ["sshpass", "mysql", "mariadb", "mongo", "xtrabackup", "mydumper", "myloader", "docker", "podman", "nerdctl", "7z", "unrar", "rar", "psql", "pg_dump", "pg_restore", "redis-cli", "ldap", "zip", "openssl", "mosquitto_", "ssh-keygen"];
+const CMD_AT_RE = new RegExp(CMD_PRESENT_RE.source, "y");
+const redactPwFlags = (s: string): string => (someAt(s, CMD_AT_RE, litPositions(s, CMD_STARTS)) ? PW_RULES.reduce((acc, rule) => rule(acc), s) : s);
 
 // passwd 是命令时才认 (一条命令的开头 / sudo 之后), 不遮「the passwd file」这样的行文。
 const PASSWD_RE = /((?:^|[;&|(\n])\s*(?:sudo\s+(?:-\S+\s+)*)?passwd\s+)(?!-)[^\s;&|]+/g;
 
+// 每一遍之前的「必要条件」: 正则要命中, 文本里一定有这段字面量 (按各正则自己的大小写口径); 没有就整遍跳过, 结果与跑一遍完全相同。
+// 为什么要: 出门副本要把全部轮次的工具结果 (实测 ~13MB) 过一遍, 冷启动 (daemon 重启 / svr 热载) 的第一条请求同步跑 ~0.7s,
+// 绝大多数正文根本不含这些字面量, 而 ASSIGN_RE 这类以 `[\w.-]*` 起头的正则要在每个词边界回扫一次。
+// 判据对「上一遍改过的文本」求值 (不是原文): 各遍只把一段换成 `***` 或原样保留, 不会凭空拼出字面量, 但这样连这一点都不必依赖。
+const KEY_HINT_RE = /pass|pw|secret|token|api[_-]?key|access[_-]?key|authorization|cookie/i;   // ⊇ KEY_SRC (password / passwd ⊃ pass, pwd ⊃ pw) ∪ pass|pw
+const BARE_LITS = ["eyJ", "sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "xoxa-", "xoxb-", "xoxp-", "xoxr-", "xoxs-", "AKIA", "ASIA"];   // = TOKEN_SRC 的各个前缀
+// ASSIGN_RE 的锚点: 命中的第 1 组全由 [\w.-] 组成且含 KEY_HINT 里的一个词 (⊇ KEY_SRC ∪ pass|pw; 非 u 的 i 不把非 ASCII 折成 ASCII,
+// 词一定是 ASCII), 所以命中起点落在「含这类词的 [\w.-] 连续段」里 —— 取这些段的每个位置 (不是 \b 的位置粘连版第一步就失败)。
+const ASSIGN_AT_RE = new RegExp(ASSIGN_RE.source, "iy");
+const KEY_HINT_G = new RegExp(KEY_HINT_RE.source, "gi");
+const RUN_CH = /[\w.-]/;
+const keyRunPositions = (s: string): number[] => {
+  const out: number[] = [];
+  let done = 0;   // 已收进 out 的段的末尾 (各段互不重叠, 按序)
+  for (const m of s.matchAll(KEY_HINT_G)) {
+    if (m.index! < done) continue;
+    let a = m.index!, b = m.index! + m[0].length;
+    while (a > done && RUN_CH.test(s[a - 1]!)) a--;
+    while (b < s.length && RUN_CH.test(s[b]!)) b++;
+    for (let i = a; i < b; i++) out.push(i);
+    done = b;
+  }
+  return out;
+};
+// BARE_RE 的命中以 TOKEN_SRC 某个分支的字面前缀开头 (区分大小写)。
+const BARE_AT_RE = new RegExp(BARE_RE.source, "y");
+const gated = (when: (s: string) => boolean, step: (s: string) => string) => (s: string): string => (when(s) ? step(s) : s);
+const TEXT_PASSES: ReadonlyArray<(s: string) => string> = [
+  redactString,
+  redactPwFlags,
+  gated((s) => s.includes("PRIVATE KEY-----"), (s) => s.replace(PEM_RE, "***")),
+  gated((s) => s.includes("://") && s.includes("@"), (s) => s.replace(URL_CRED_RE, "$1***@")),
+  gated((s) => s.includes("-"), (s) => s.replace(FLAG_RE, (m, flag: string) => (isCountKey(flag) ? m : flag + "***"))),
+  gated((s) => s.includes("-u") || s.includes("--user") || s.includes("--proxy-user"), (s) => s.replace(USER_PW_RE, "$1***")),
+  gated((s) => s.includes("passwd"), (s) => s.replace(PASSWD_RE, "$1***")),
+  gated((s) => s.includes("=") || s.includes(":"), (s) => replaceAt(s, ASSIGN_AT_RE, keyRunPositions(s), (m) => maskAssign(m[0], m[1]!, m[2]!))),
+  gated((s) => s.includes("Bearer") || s.includes("Basic"), (s) => s.replace(BEARER_RE, "$1 ***")),
+  (s) => replaceAt(s, BARE_AT_RE, litPositions(s, BARE_LITS), () => "***"),
+];
+
 /** 自由文本脱敏: PEM 私钥块 · URL 内凭据 · 命令行旗标 · 赋值式 (含 Bearer) · 裸 token; 整串像凭据同样 ***。 */
-export const redactText = (s: string): string =>
-  redactPwFlags(redactString(s))
-    .replace(PEM_RE, "***")
-    .replace(URL_CRED_RE, "$1***@")
-    .replace(FLAG_RE, (m, flag: string) => (isCountKey(flag) ? m : flag + "***"))
-    .replace(USER_PW_RE, "$1***")
-    .replace(PASSWD_RE, "$1***")
-    .replace(ASSIGN_RE, maskAssign).replace(BEARER_RE, "$1 ***").replace(BARE_RE, "***");
+export const redactText = (s: string): string => TEXT_PASSES.reduce((acc, pass) => pass(acc), s);
 
 /** 给 rolepage 的工具入参: 键级脱敏 + 每个字符串值按自由文本再过一遍 (command / code 里常带 `TOKEN=…`)。 */
 export const redactView: (input: unknown) => unknown = redactWith(redactText);
@@ -100,10 +160,21 @@ export const redactView: (input: unknown) => unknown = redactWith(redactText);
 // 只脱敏副本, store 里的原记录不动 (审计 / 回放要原文)。chat-http 在入口把 store 包一层, 之后 /api/steps ·
 // 过程摘要 · 实时「正在」· /detail 都从包过的口子读, 不必在每个调用点各加一遍。
 
-const redactItem = (it: TurnItem): TurnItem =>
+const redactItemNow = (it: TurnItem): TurnItem =>
   it.t === "tool_use" ? { ...it, toolInput: redactView(it.toolInput) }
     : it.t === "tool_result" ? { ...it, body: redactText(it.body) }
       : it;
+// 项按对象记忆: 轮次记录每追加一项 / 记一次用量就换一个新对象 (`{...r, items: [...r.items, item]}`), 旧项对象原样沿用 ——
+// 整轮重算只为新来的那一项付钱。项从不就地改 (detail-store 只整条替换), 同一对象的脱敏结果不会变。模块级: 同进程各路由表共用。
+const itemMemo = new WeakMap<TurnItem, TurnItem>();
+const redactItem = (it: TurnItem): TurnItem => {
+  if (it.t !== "tool_use" && it.t !== "tool_result") return it;
+  const hit = itemMemo.get(it);
+  if (hit) return hit;
+  const out = redactItemNow(it);
+  itemMemo.set(it, out);
+  return out;
+};
 
 /** 一轮 / 一次工具 / 一张审批卡记录的入参与结果脱敏后的副本 (其余字段原样; 其它记录原样返回)。 */
 export const redactRecord = (r: DetailRecord): DetailRecord =>
@@ -112,26 +183,68 @@ export const redactRecord = (r: DetailRecord): DetailRecord =>
       : r.kind === "approval" ? { ...r, toolInput: redactView(r.toolInput), transcriptTail: redactText(r.transcriptTail) }
         : r;
 
+const WARM_SLICE_MS = 8;
+const WARM_DELAY_MS = 200;
+
+/** 脱敏 store 视图: 同步的 get / list 照旧 (每条读到的都是脱敏副本), 另加 ready() —— 把还没算过的记录分片算完。 */
+export type RedactedStore = DetailStore & { ready(): Promise<void> };
+
 /** get / list 都返回脱敏副本的 store 视图。按 (原记录对象, updatedAt, items 数) 记忆, 轮询不为没变的轮重算。 */
-export const redactedStore = (store: DetailStore): DetailStore => {
+export const redactedStore = (store: DetailStore, warm = true): RedactedStore => {
   const memo = new WeakMap<object, { at: number; n: number; out: DetailRecord }>();
+  const approvals = new WeakMap<object, DetailRecord>();   // 审批记录不可变 (decision 另写新对象): 按对象记即可
+  const hit = (r: DetailRecord): boolean => {
+    if (r.kind === "approval") return approvals.has(r);
+    if (r.kind !== "turn") return true;
+    const h = memo.get(r);
+    return !!h && h.at === r.updatedAt && h.n === r.items.length;
+  };
   const view = (r: DetailRecord): DetailRecord => {
-    if (r.kind === "approval") return redactRecord(r);   // 卡片内联展开读它; 不可变 (decision 另写新对象), 不必记忆
+    if (r.kind === "approval") {   // 卡片内联展开读它
+      const a = approvals.get(r);
+      if (a) return a;
+      const out = redactRecord(r);
+      approvals.set(r, out);
+      return out;
+    }
     if (r.kind !== "turn") return r;
-    const hit = memo.get(r);
-    if (hit && hit.at === r.updatedAt && hit.n === r.items.length) return hit.out;
+    const h = memo.get(r);
+    if (h && h.at === r.updatedAt && h.n === r.items.length) return h.out;
     const out = redactRecord(r);
     memo.set(r, { at: r.updatedAt, n: r.items.length, out });
     return out;
   };
+  // 冷启动 (daemon 重启 / svr 热载) 后第一条 list 要把全部轮次过一遍 (实测 ~900 轮 · 17MB 文本 0.4~0.8s), 同步跑就整段堵住事件循环。
+  // ready(): 把没命中记忆的记录按 WARM_SLICE_MS 分片算掉, 片间 setImmediate 让出 (别的请求 / IO 照常进来); 并发调用共用一趟。
+  // 路由入口 (chat-http withTicket / canView) 先 await 它再建视图, 之后的同步 list 只剩命中记忆; 建好后也在后台先跑一趟。
+  // 只是预先算 —— 结果与同步现算的是同一个函数、同一份记忆, 期间新来的记录照样在 list 里现算。
+  let inflight: Promise<void> | undefined;
+  const ready = (): Promise<void> => {
+    if (inflight) return inflight;
+    let queue: DetailRecord[];
+    try { queue = store.list().filter((r) => !hit(r)); } catch { return Promise.resolve(); }
+    if (!queue.length) return Promise.resolve();
+    inflight = new Promise<void>((done) => {
+      const slice = (): void => {
+        const until = Date.now() + WARM_SLICE_MS;
+        try { while (queue.length && Date.now() < until) view(queue.pop()!); } catch { queue = []; }
+        if (queue.length) setImmediate(slice);
+        else { inflight = undefined; done(); }
+      };
+      slice();
+    });
+    return inflight;
+  };
+  if (warm) setTimeout(() => void ready(), WARM_DELAY_MS).unref?.();
   return new Proxy(store, {
     get: (t, p, rx) => {
       if (p === "get") return (id: string) => { const r = t.get(id); return r && view(r); };
       if (p === "list") return () => t.list().map(view);
+      if (p === "ready") return ready;
       const v = Reflect.get(t, p, rx);
       return typeof v === "function" ? v.bind(t) : v;
     },
-  });
+  }) as RedactedStore;
 };
 
 /** /api/transcript 的一项: 工具调用 / 结果的文本过自由文本脱敏 (`more` 是原文长度, 不动)。 */
