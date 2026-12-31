@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import type { Logger } from "pino";
 import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 import {
-  judgeSeat, localSeatRefusal, nodeTargetOf, parseNodeSeats, recordSeat, seatAdmission, type NodeSeats, type SeatReq,
+  humansOfRoom, judgeSeat, localSeatRefusal, nodeTargetOf, parseNodeSeats, recordSeat, seatAdmission, type NodeSeats, type SeatReq,
 } from "../shared/node-seat.js";
 import { expandHome } from "../shared/paths.js";
 import { DAEMON, whoKey, type RoomOp, type RoomState, type Who } from "../shared/room.js";
@@ -19,8 +19,8 @@ export interface HubSeatDeps {
   roomState: (id: string) => RoomState | undefined;
   write: (room: string, ops: readonly RoomOp[]) => void;
   systemSay: (room: string, o: { text: string }) => void;
-  /** 这个 room 所属传输实例的 allowFrom (全局 ∪ 实例)。 */
-  allowFromOf: (room: string) => readonly string[];
+  /** 这个 room 所属传输实例的中枢运营者 (owner-model operatorsOf, principal 形)。 */
+  operatorsOf: (room: string) => readonly string[];
   log: Logger;
   now?: () => number;
 }
@@ -37,7 +37,7 @@ export const createHubSeat = (deps: HubSeatDeps) => {
       req, nodeId: node.nodeId,
       existing: prev ? { ...(prev.node ? { node: prev.node } : {}), name: prev.name } : undefined,
       roomExists: !!s, isMember: !!s?.members.has(whoKey(who)),
-      admission: seatAdmission({ room: req.room, owner: node.owner, allowFrom: deps.allowFromOf(req.room) }),
+      admission: seatAdmission({ room: req.room, owner: node.owner, humans: s ? humansOfRoom(s) : [], operators: deps.operatorsOf(req.room) }),
       hubNames: wizards.all().map((w) => w.name),
       pick: (want, taken) => pickName(want, taken, reserved),
     });

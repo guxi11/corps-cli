@@ -17,6 +17,7 @@ import {
 import { secureEqual } from "../src/shared/secure-equal.js";
 import { CODE_TTL_MS, SHORT_ALPHABET, SHORT_LEN, issueBatch, redeemCode, shortCodeOf, type Issuer } from "../src/shared/web-auth.js";
 import { createNodeAttach, nodesFileOf } from "../src/daemon/node-attach.js";
+import { LOCAL_CODE_NOTICE } from "../src/shared/node-attach.js";
 
 const ok = (what: string): void => console.log(`  ✓ ${what}`);
 const T0 = Date.UTC(2026, 11, 31, 12, 0, 0);
@@ -200,6 +201,23 @@ try {
   const c4 = na.issue(zs);
   const again = await call(R["POST /node/redeem"]!, { code: c4.ok ? c4.short : "", pubkey: pk });
   assert.ok(again.status === 409 && again.body.code === "revoked", "撤销后同钥再兑换被拒");
+
+  // 本机 POST /node/code {as}: 不经 IM 签发 → 给 as 那个人单聊知会一句; IM issue 不发 (人自己要的)
+  {
+    const told: Array<{ human: string; md: string }> = [];
+    const naN = createNodeAttach({ cfg: () => cfg, log: pino({ level: "silent" }), now: () => now, rand: (n) => bytes(seed++, n), notify: (who, md) => { told.push({ human: who.human, md }); } });
+    naN.issue(zs);
+    assert.equal(told.length, 0, "IM /attach 签发不另发知会");
+    const lc = await call(naN.routes["POST /node/code"]!, { as: "user:zs" });
+    assert.equal(lc.status, 200);
+    assert.equal(told.length, 1);
+    assert.equal(told[0]!.human, "zs", "发给 as 那个人");
+    assert.equal(told[0]!.md, LOCAL_CODE_NOTICE);
+    assert.match(LOCAL_CODE_NOTICE, /本机为你签发了入网码 \(来源: 本机 \/node\/code.*corps node revoke/);
+    const deniedCode = await call(naN.routes["POST /node/code"]!, { as: "user:ls" });
+    assert.ok(deniedCode.status === 403 && told.length === 1, "签发被拒不发知会");
+    ok("本机 /node/code 签发: 给被署名的人单聊知会");
+  }
 
   // 重启 (重新读盘): 登记表还在, 码全作废
   const na2 = mk();

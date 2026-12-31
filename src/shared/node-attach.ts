@@ -22,3 +22,6 @@ export const attachReceipt = (r: { short: string; ttlMs: number; hub?: string })
     `在要接入的机器上运行: \`corps attach ${r.hub || "<中枢地址>"} ${showShort(r.short)}\``,
     "那台机器会成为你名下的节点; 不认识的人找你要这个码, 别给。",
   ].join("\n");
+
+/** 本机 (`POST /node/code`, 不经 IM) 替某人签发了入网码时, 发给那个人单聊的知会: 同 uid 的进程 (含 pane 里的模型) 都能这样以他的名义发码。 */
+export const LOCAL_CODE_NOTICE = "ℹ️ 本机为你签发了入网码 (来源: 本机 /node/code, 不是你在 IM 里要的)。不是你要的请 `corps node revoke <节点>` 撤掉用它接入的节点。";

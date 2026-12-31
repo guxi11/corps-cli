@@ -135,9 +135,15 @@ export const judgeHandshake = (
   return { ok: true };
 };
 
-/** 明文链路的来源闸: 缺省只收本机 (loopback); allowRemote 显式打开才收别处。remote 取不到 = 拒。 */
-export const remoteAllowed = (remote: string | undefined, allowRemote: boolean): boolean =>
-  allowRemote || (remote !== undefined && isLoopback(remote));
+/** 请求带了反代转发头 (X-Forwarded-For / Forwarded / X-Real-IP): 经过了一层代理, socket 上的来源地址不是真客户端。 */
+export const PROXY_HEADERS = ["x-forwarded-for", "forwarded", "x-real-ip"] as const;
+export const viaProxy = (get: (name: string) => string | undefined): boolean => PROXY_HEADERS.some((h) => get(h) !== undefined);
+
+/** 明文链路的来源闸: 缺省只收本机 (loopback); allowRemote 显式打开才收别处。remote 取不到 = 拒。
+ *  proxied (带转发头) 一律按非本机处理: 同机明文反代 (nginx → 127.0.0.1) 会把所有来源都变成 loopback, 只看 socket 地址闸就形同虚设;
+ *  转发头本身可伪造也无妨 —— 伪造只会让自己被拒, 不会被放行。 */
+export const remoteAllowed = (remote: string | undefined, allowRemote: boolean, proxied = false): boolean =>
+  allowRemote || (!proxied && remote !== undefined && isLoopback(remote));
 
 /** 拒连的 HTTP 响应 (写在升级前的裸 socket 上)。 */
 export const rejectResponse = (code: RejectCode, reason: string, extra: Record<string, string | number> = {}): string => {

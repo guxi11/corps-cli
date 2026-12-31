@@ -27,7 +27,7 @@ import { aibotSendMedia, uploadMediaId } from "./aibot-media.js";
 import { startNetWatch } from "./net-watch.js";
 import { startHttp, json, readBody, inflightRoutes, type Handler } from "./http.js";
 import { bindOwnerView, makeOwnerView } from "./owners.js";
-import { driveRefusal, stampOwner } from "../shared/owner-model.js";
+import { driveRefusal, operatorsOf, stampOwner } from "../shared/owner-model.js";
 import { principalOf } from "../shared/principal.js";
 import { claimedTargetRefusal } from "../shared/self-identity.js";
 import { startLoopLagMonitor } from "./loop-lag.js";
@@ -88,7 +88,6 @@ import { createNodeAttach } from "./node-attach.js";
 import { createNodeLinkClient } from "./node-link-client.js";
 import { createHubSeat, createNodeSeat } from "./node-seat.js";
 import { dropUnseatedRemoteJoins, isNodeTarget, mentionRoute, REMOTE_INVITE_REFUSAL, REMOTE_MENTION_NOTE, REMOTE_OP_REFUSAL } from "../shared/node-seat.js";
-import { allowFromOf } from "../shared/instance-policy.js";
 import { accountOfRoomId, transportOfRoomId } from "../shared/room-kind.js";
 import { packageVersion } from "../shared/skill-sync.js";
 import { mayControlNamed, mayControlPane, runWebSlash } from "./web-slash.js";
@@ -562,7 +561,12 @@ const main = async (): Promise<void> => {
   let hubSeat: { seat: NonNullable<Parameters<typeof createNodeAttach>[0]["seat"]>; seatsOf: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }> } | undefined;
   const nodeAttach = createNodeAttach({
     cfg: () => cfg, log: log.child({ mod: "nodes" }),
-    notify: (issuer, md) => { void registry.send(dmRoomOfUser(issuer.human), { md }).catch(() => undefined); },
+    notify: (issuer, md) => {
+      const room = dmRoomOfUser(issuer.human);
+      void registry.send(room, { md })
+        .then((r) => { if (!r.ok) log.warn({ mod: "nodes", room, reason: (r as { reason?: string }).reason }, "nodes: 单聊知会发不出"); })
+        .catch((e: unknown) => log.warn({ mod: "nodes", room, err: errText(e) }, "nodes: 单聊知会发不出"));
+    },
     seat: (req, node) => hubSeat ? hubSeat.seat(req, node) : { ok: false, uid: req.uid, room: req.room, code: "not-seatable", reason: "中枢的名册 / room 还没就绪, 稍后重试" },
     seatsOf: (nodeId) => hubSeat?.seatsOf(nodeId) ?? [],
   });
@@ -4500,7 +4504,7 @@ const main = async (): Promise<void> => {
         wizards, roomState, log: log.child({ mod: "nodes" }),
         write: (room, ops) => { hub.write(room, ops); },
         systemSay: (room, o) => { hub.systemSay(room, o); },
-        allowFromOf: (room) => allowFromOf(cfg, transportOfRoomId(room) ?? "", accountOfRoomId(room)),
+        operatorsOf: (room) => operatorsOf(cfg, transportOfRoomId(room) ?? "", accountOfRoomId(room)),
       });
       hubSeat = { seat: hs.seat, seatsOf: (nodeId) => hs.seatsOf(nodeId, roomStore.ids) };
     }

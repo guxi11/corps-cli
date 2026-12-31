@@ -6,9 +6,7 @@
 // 凡是会拿 target 去碰 tmux / 绑定的入口都必须先问 isNodeTarget 并拒 (REMOTE_OP_REFUSAL)。
 import { isUid } from "./room.js";
 import { isBoundId, kindOfId } from "./room-kind.js";
-import { parseForeignThreadId } from "./topic-room.js";
 import { principalOf } from "./principal.js";
-import { sanitizeId } from "./paths.js";
 import { normalizeTag } from "./session-label.js";
 
 export const NODE_TARGET_PREFIX = "node:";
@@ -60,9 +58,15 @@ export const parseSeatReq = (f: Record<string, unknown>): { ok: true; req: SeatR
   return { ok: true, req: { ...(idem ? { idem } : {}), uid, name, room, description: str("description").slice(0, SEAT_DESC_MAX), ...(tier ? { tier } : {}), avoid } };
 };
 
+/** 这个 room 的人类成员 (人类成员表 ∪ 账本里人写的行的作者, 与 rolepage 参与者同口径): 人的 id 原样 (企微裸 userid / `feishu:ou_…`)。 */
+export const humansOfRoom = (s: { members: ReadonlyMap<string, { who: { kind: string; id: string } }>; msgs: readonly { author: { kind: string; id: string } }[] }): string[] =>
+  [...new Set([...[...s.members.values()].map((m) => m.who), ...s.msgs.map((r) => r.author)].filter((w) => w.kind === "human").map((w) => w.id))];
+
 /** 节点主人能不能把成员请进这个 room (MVP): 只认绑定 room —— dm / adhoc / `.me` 拒。
- *  单聊 room 只能是主人自己的单聊; 群 / 话题 = 该群 (或话题的容器群) 在对应传输的 allowFrom 里, 或主人本人在 allowFrom 里。 */
-export const seatAdmission = (a: { room: string; owner: string; allowFrom: readonly string[] }): { ok: true } | SeatFail => {
+ *  单聊 room 只能是主人自己的单聊; 群 / 话题 = 主人是该 room 的人类成员 (在里面说过话 / 在人类成员表里), 或主人是中枢运营者。
+ *  刻意**不**认「主人 / 群在 allowFrom」: 兑换入网码时主人本来就在 allowFrom, 那条兜底等于放行任何群 —— 多人部署里 A 的节点
+ *  能把成员塞进 A 从没进过的 B 群 (步骤 4 之后 B 群账本就流到 A 的节点上)。单主人部署不受影响 (主人本来就在自己的群里说过话)。 */
+export const seatAdmission = (a: { room: string; owner: string; humans: readonly string[]; operators: readonly string[] }): { ok: true } | SeatFail => {
   const refused = (reason: string): SeatFail => ({ ok: false, code: "room-refused", reason });
   if (!isBoundId(a.room)) return refused("MVP 只能入座绑定了传输的 room (群 / 单聊 / 话题), dm / adhoc 不行");
   const kind = kindOfId(a.room);
@@ -70,13 +74,9 @@ export const seatAdmission = (a: { room: string; owner: string; allowFrom: reado
   if (!owner) return refused(`节点主人认不出是谁: ${a.owner || "(空)"}`);
   if (kind === "me") return refused("`.me` 的 room 不收远端成员");
   if (kind === "direct") return principalOf(a.room) === owner ? { ok: true } : refused("单聊 room 只能是节点主人自己的单聊");
-  const allow = a.allowFrom.map(sanitizeId);
-  if (allow.includes("all")) return { ok: true };
-  const container = parseForeignThreadId(a.room)?.channel;
-  const places = [a.room, ...(container ? [container] : [])];
-  if (places.some((p) => allow.includes(p))) return { ok: true };
-  if (allow.some((x) => principalOf(x) === owner)) return { ok: true };
-  return refused("节点主人与这个群都不在该传输的放行名单 (allowFrom) 里");
+  if (a.operators.some((o) => principalOf(o) === owner)) return { ok: true };
+  if (a.humans.some((h) => principalOf(h) === owner)) return { ok: true };
+  return refused(`节点主人 ${owner} 不在该 room (没在里面说过话, 也不是中枢运营者) —— 主人先在这个群里说一句, 再 corps seat`);
 };
 
 /** 中枢名册里这个 uid 现有的记录 (只看判定要的几个字段)。 */

@@ -512,7 +512,7 @@ GET /node/link
 | `hello` | N→H | `node: {nodeId, label, corps}` (`corps` = 节点 corps 版本) · `cursors?: {[room]: n}` (步骤 4 用, A.3) · `seats?: string[]` (节点认为已入座的 uid) | `ack` | 必须是节点发的第一帧, 否则 4002。`nodeId` 与握手头不同 = 4002 |
 | `ack` | 双向 | 通用成功回答, 按被回答的帧带载荷; 回 `hello` 时: `hubId` · `owner` (中枢登记的节点主人 principal, 只供显示 —— 节点不得据此授权) · `seats: [{uid, name, rooms: string[]}]` (中枢视角的已入座, 以它为准, 节点据此纠正本地) · `hubTime` · `limits: {maxFrame, pingSec}`; 回 `ping` 时: `t` (原样带回) | — | |
 | `error` | 双向 | `code` · `reason` (人话) · `retry: boolean` | — | 带 `re` = 那一帧失败, 连接不断; 不带 `re` = 连接级错误, 发完即关 (4002) |
-| `seat.req` | N→H | `idem` (A.3) · `uid` · `name` (节点现名) · `room` (中枢 room id) · `description?` · `tier?` · `avoid?: string[]` (节点本地别的身份已占的名字, 中枢挑名时一并避开, 节点就地改名才不会再撞) | `seat.res` | 申请让本地成员入座中枢 room。节点先挡分身 (有 `ordinal` 的不发); 中枢验 uid 未被占用 (或已属本节点)、room 存在且允许远端入座 (MVP: 已存在的 room, 不在中枢开 adhoc)、名字撞名 `pickName` 退 `-N` |
+| `seat.req` | N→H | `idem` (A.3) · `uid` · `name` (节点现名) · `room` (中枢 room id) · `description?` · `tier?` · `avoid?: string[]` (节点本地别的身份已占的名字, 中枢挑名时一并避开, 节点就地改名才不会再撞) | `seat.res` | 申请让本地成员入座中枢 room。节点先挡分身 (有 `ordinal` 的不发); 中枢验 uid 未被占用 (或已属本节点)、room 存在且允许远端入座 (MVP: 已存在的绑定 room, 不在中枢开 adhoc; 节点主人须是该 room 的人类成员或中枢运营者, 单聊只能是主人自己的)、名字撞名 `pickName` 退 `-N` |
 | `seat.res` | H→N | `idem` · `ok` · `uid` · `room` · `name` (中枢最终名) · `renamed: boolean` · 失败时 `code` / `reason` | — | `renamed` = true 时节点就地 `wizards.rename` (不换会话键), 与 `rename` 同效, 不再另发 `rename`。失败码: `uid-taken` / `room-unknown` / `room-refused` / `name-invalid` / `not-seatable` |
 | `rename` | H→N | `uid` · `name` · `why: "collision" \| "hub"` | `ack` 或 `error` | 中枢主动改名 (例如中枢本地后来者抢先、运营者改名)。节点改不了 (例如名字非法) 回 `error`, 中枢保留旧名并在日志里报 |
 | `ping` | 双向 | `t` (发送方 unix 毫秒) | `ack{t}` | 空闲 `pingSec` (缺省 25s) 发一次; 连续 3 个无回答 = 4004 |
@@ -528,3 +528,13 @@ GET /node/link
 - **幂等键 `idem`**: 节点生成, 形如 `<unix 毫秒 base36>-<8 位随机 hex>` (只要求 8–64 位 `[A-Za-z0-9_-]`; 时间前缀只为排查好读)。**生成后先和待发内容一起落进节点的上行队列文件, 再发送** —— 节点重启后重发用的是同一个键。中枢按 `(nodeId, idem)` 存 `{payload 的 sha256, verdict, at}`: 同键同内容 = 原样回上次的 verdict, 不产生第二行; 同键不同内容 = `error{code:"idem-conflict"}`。保留期至少 7 天 (远长于任何重连 / 排队), 落盘形状 (行上字段还是有界表) 步骤 5 定。`seat.req` 同样走它。
 - **游标 `n`**: 每个 room 一条, 值 = 该 room 账本里已下行的**op 序号** (1 起, 数的是账本文件里的有效行, 与 `RoomState.rev` 同口径)。不用消息 `seq`: `seq` 只数 msg 行, `join` / `leave` / `seen` / `amend` / `move` / `notice` / `name` 都不占 seq, 按 seq 续传副本会丢这些 op, fold 出来的成员表 / duty 覆盖就和中枢不一样。账本是 append-only + 尾行撕裂丢弃 + 中间坏行整 room 停用 ([room/contract.md](room/contract.md)), 所以 op 序号在中枢侧稳定 (冷 room 归档 / 恢复不改行)。`hello.cursors` 报各 room 的 `n`, 中枢从 `n+1` 起推; 节点副本按收到的顺序 append, 收到的首个 op 序号 ≠ 本地 `n+1` 就丢弃该 room 副本并以 `n=0` 重拉 (不尝试修补)。
 - **seen 与游标是两件事**: 游标 `n` 是「副本抄到哪」(节点私有); `seen` 是「成员读到哪」(中枢账本上的 op, 由中枢写)。
+
+#### A.4 遗留 / 跨机前要做
+
+步骤 0–3 评审 (`.RoseVance0`, 2027-01-01) 留下、本轮不改的项, 和打开跨机前必须先做的事放在一起:
+
+- **跨机前必须**
+  - **TLS**: 明文 `ws://` 只限同机 / 受信网络 (A.1); 跨机前 svr 前面上 HTTPS 反代或 svr 自带证书, URL 改 `wss://` (§8.7-1)。来源闸已把带 `X-Forwarded-For` / `Forwarded` / `X-Real-IP` 头的请求一律当非本机 —— 所以经反代的跨机部署必须显式 `svr.nodeLink.allowRemote`, 不会因「反代在本机」被静默放行。
+  - **握手限频与未知 nodeId 负缓存** (评审 nit 5): 现在只按 (来源地址, nodeId) 每分钟限频, 没有对未知 nodeId 的负缓存, 也没有按「不同 nodeId 数」的全局上限 —— 每个没登记的 id 都花一次 daemon `GET /node/key`。缺省只收 loopback 时无所谓; 打开 `allowRemote` 前补上 (未知 id 缓存若干分钟 + 每来源地址每分钟不同 nodeId 数上限)。
+- **遗留 (低风险, 后续步骤顺手做)**
+  - **入座 uid 只查名册** (评审 nit 4): `judgeSeat` 判 uid 撞号只看中枢名册, 节点可以拿一个已被遗忘的本地成员的 uid 入座, 账本里旧行的作者 / `seen` 游标就和它对上了。uid 是 48 位随机数, 撞上的概率很低; 收紧办法是再查一遍各 room 的成员表 / `everMembers`。

@@ -12,7 +12,7 @@ import pino from "pino";
 import WebSocket from "ws";
 import {
   CLOSE, LINK_VERSION, REJECT, TS_WINDOW_MS, backoffMs, canonicalString, generateNodeKey, handshakeHeaders, headerName, judgeHandshake,
-  linkUrlOf, parseFrame, parseHandshake, pubkeyOfPrivate, reconnectAfterClose, rejectResponse, remoteAllowed, verifySig, type KeyAnswer,
+  linkUrlOf, parseFrame, parseHandshake, pubkeyOfPrivate, reconnectAfterClose, rejectResponse, remoteAllowed, verifySig, viaProxy, type KeyAnswer,
 } from "../src/shared/node-link.js";
 import { nodeIdOf } from "../src/shared/node-registry.js";
 import { loadOrCreateNodeKey, nodeKeyFileOf, readNodeLink, writeNodeLink, forgetNodeLink } from "../src/shared/node-local.js";
@@ -98,6 +98,13 @@ const getter = (h: Record<string, string>) => (n: string): string | undefined =>
   assert.ok(remoteAllowed("127.0.0.1", false) && remoteAllowed("::1", false) && remoteAllowed("::ffff:127.0.0.1", false));
   assert.ok(!remoteAllowed("10.0.0.5", false) && !remoteAllowed("100.100.1.1", false) && !remoteAllowed(undefined, false));
   assert.ok(remoteAllowed("10.0.0.5", true));
+  // 带转发头 = 经过反代: socket 上的 loopback 不算本机 (同机明文反代会把所有来源都变成 127.0.0.1); allowRemote 照旧放行
+  for (const h of ["x-forwarded-for", "forwarded", "x-real-ip"]) {
+    const proxied = viaProxy((n) => (n === h ? "203.0.113.9" : undefined));
+    assert.ok(proxied && !remoteAllowed("127.0.0.1", false, proxied), `${h}: 本机 + 转发头 → 按非本机拒`);
+    assert.ok(remoteAllowed("127.0.0.1", true, proxied), `${h}: allowRemote 打开 → 放行`);
+  }
+  assert.ok(!viaProxy(() => undefined) && remoteAllowed("127.0.0.1", false, viaProxy(() => undefined)), "没有转发头的本机直连照旧放行");
   ok("可重试的只有 clock-skew / replay / rate-limited / hub-down; 4001/4003 不重连; 缺省只收 loopback");
 }
 
@@ -213,6 +220,17 @@ const until = async (what: string, pred: () => boolean, ms = 8_000): Promise<voi
     await gen.redeem({ socket: { remoteAddress: "198.51.100.1" } } as unknown as IncomingMessage, res);
     assert.equal(status, 403);
     assert.equal(JSON.parse(out).code, "remote-refused");
+    // 本机 socket 但带转发头 (同机明文反代转来的) → 同样按非本机拒
+    const fakeP = new PassThrough();
+    let wroteP = "";
+    fakeP.on("data", (c: Buffer) => { wroteP += c.toString(); });
+    const reqP = { url: "/node/link", headers: { ...handshakeHeaders(node.privatePem, { nodeId, hubId: HUB, ts: Date.now(), nonce: nonce() }), "x-forwarded-for": "203.0.113.9" }, socket: { remoteAddress: "127.0.0.1" } } as unknown as IncomingMessage;
+    gen.upgrade(reqP, fakeP, Buffer.alloc(0));
+    await until("反代拒连回包", () => wroteP.includes("\r\n\r\n"));
+    assert.match(wroteP, /^HTTP\/1\.1 403 remote-refused/, "本机 + X-Forwarded-For 的升级被拒");
+    assert.equal(frames.length, before);
+    await gen.redeem({ headers: { forwarded: "for=203.0.113.9" }, socket: { remoteAddress: "127.0.0.1" } } as unknown as IncomingMessage, res);
+    assert.equal(status, 403, "本机 + Forwarded 的 redeem 被拒");
     allowRemote = true;
     const fake2 = new PassThrough();
     let wrote2 = "";

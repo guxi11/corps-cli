@@ -2,6 +2,7 @@
 import { DEFAULT_ACCOUNT, isNamedWecom, isNamespaced, parseNs } from "../shared/account-ns.js";
 import { principalOfHuman } from "../shared/user-id.js";
 import { bindingAdmits, dmOwnerOf, imTouchRefusal, meNameRefusal, operatorOnlyRefusal } from "../shared/owner-model.js";
+import { isNodeTarget, REMOTE_OP_REFUSAL } from "../shared/node-seat.js";
 import { principalOf } from "../shared/principal.js";
 import { ownerView } from "./owners.js";
 import { parseMeCommand, USER_NAME_MAX } from "../shared/user-names.js";
@@ -1013,7 +1014,9 @@ export const installInboundRouter = (
       return { stop: true };
     }
     /** 目标成员有主且发话人既非主人也非运营者 → 拒 (/new .x /stop .x /kill); 未生效 = 放行。 */
-    const touchRefusal = (): string => imTouchRefusal({ enforced, owner: ov?.ownerOf(who), speaker, operators, targetName: ov?.nameOf(who) ?? displayName(who) });
+    // 远端成员 (`node:…`) 住在别的节点: 中枢没有它的 pane, /new /stop /kill 一律说清楚, 不落到「没有绑定 / 起不来」的含糊报错。
+    const touchRefusal = (): string => isNodeTarget(who) ? REMOTE_OP_REFUSAL(wizardStore()?.get(who)?.name ?? displayName(who))
+      : imTouchRefusal({ enforced, owner: ov?.ownerOf(who), speaker, operators, targetName: ov?.nameOf(who) ?? displayName(who) });
     // Authorized `/notice [clear|<文字>]` — 本群 room 的公告; 人在绑定 room 里改的就是这个 room 的。
     const notice = parseNoticeCommand(text);
     if (notice) {

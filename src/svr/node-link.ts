@@ -17,7 +17,7 @@ import { WEB_CLIENT_SUFFIX, header } from "../shared/brand-ids.js";
 import { DAEMON_TOKEN_HEADER, readDaemonToken } from "../shared/daemon-token.js";
 import {
   CLOSE, HANDSHAKES_PER_MIN, LINK_PATH, MAX_FRAME, NONCE_TTL_MS, PING_SEC, judgeHandshake, parseFrame, parseHandshake, rejectResponse,
-  remoteAllowed, seqCounter, type Frame, type KeyAnswer, type RejectCode,
+  remoteAllowed, seqCounter, viaProxy, type Frame, type KeyAnswer, type RejectCode,
 } from "../shared/node-link.js";
 
 export interface NodeLinkDeps {
@@ -187,17 +187,20 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
     ws.on("error", (e) => log.warn({ nodeId, err: e.message }, "node link: socket error"));
   };
 
+  const headerOf = (req: IncomingMessage) => (n: string): string | undefined => { const v = req.headers?.[n]; return Array.isArray(v) ? v[0] : v; };
+
   const upgrade = (req: IncomingMessage, socket: Duplex, head: Buffer): void => {
     void (async () => {
       const path = (req.url ?? "").split("?")[0];
       if (path !== LINK_PATH) { socket.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\ncontent-length: 0\r\n\r\n"); return; }
       const remote = req.socket?.remoteAddress;
       const ctx: Record<string, unknown> = { remote };
-      if (!remoteAllowed(remote, deps.allowRemote())) {
-        reject(socket, "remote-refused", "明文链路只收本机来源 (svr.nodeLink.allowRemote 关着); 跨机要先加 TLS 再打开它", ctx);
+      const get = headerOf(req);
+      // 带转发头 = 经过了反代, socket 上的 loopback 不是真来源 (同机明文反代会把所有来源变成 127.0.0.1): 按非本机算。
+      if (!remoteAllowed(remote, deps.allowRemote(), viaProxy(get))) {
+        reject(socket, "remote-refused", "明文链路只收本机直连 (svr.nodeLink.allowRemote 关着; 经反代转来的也不算本机); 跨机要先加 TLS 再打开它", ctx);
         return;
       }
-      const get = (n: string): string | undefined => { const v = req.headers[n]; return Array.isArray(v) ? v[0] : v; };
       const h = parseHandshake(get);
       if (!h.ok) { reject(socket, h.code, h.reason, ctx); return; }
       ctx.nodeId = h.value.nodeId;
@@ -221,7 +224,8 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
       res.end(JSON.stringify(body));
     };
     const remote = req.socket?.remoteAddress;
-    if (!remoteAllowed(remote, deps.allowRemote())) { out(403, { ok: false, code: "remote-refused", reason: "明文链路只收本机来源 (svr.nodeLink.allowRemote 关着)" }); return; }
+    const proxied = viaProxy(headerOf(req)); // 同 upgrade: 经反代的不算本机
+    if (!remoteAllowed(remote, deps.allowRemote(), proxied)) { out(403, { ok: false, code: "remote-refused", reason: "明文链路只收本机直连 (svr.nodeLink.allowRemote 关着; 经反代转来的也不算本机)" }); return; }
     const chunks: Buffer[] = [];
     let n = 0;
     for await (const c of req) { n += (c as Buffer).length; if (n > MAX_REDEEM_BODY) { out(413, { ok: false, reason: "请求体过大" }); return; } chunks.push(c as Buffer); }

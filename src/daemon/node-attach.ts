@@ -12,7 +12,7 @@ import type { Logger } from "pino";
 import type { Config } from "../shared/config.js";
 import { daemonSourceOf } from "../shared/instance-id.js";
 import { allowFromOf } from "../shared/instance-policy.js";
-import { attachReceipt } from "../shared/node-attach.js";
+import { LOCAL_CODE_NOTICE, attachReceipt } from "../shared/node-attach.js";
 import {
   EMPTY_NODES, keyLookup, normalizeLabel, normalizePubkey, parseNodes, registerNode, resolveNodeRef, revokeNode, serializeNodes,
   type NodeRecord, type NodeTable,
@@ -33,7 +33,7 @@ export interface NodeAttachDeps {
   log: Logger;
   now?: () => number;
   rand?: (n: number) => Uint8Array;
-  /** 给签发人的单聊发一句 (兑换失败熔断时告警); 缺省 = 不发。 */
+  /** 给签发人的单聊发一句 (兑换失败熔断时告警 / 本机 /node/code 签发时知会); 缺省 = 不发。发不出由实现记日志。 */
   notify?: (to: Issuer, text: string) => void;
   /** 中枢处理一次 `seat.req` (步骤 3; 名册 / room / 准入都在 index.ts 接线)。缺省 = 不认 seat.req (回 unknown-type)。
    *  node = 登记表里的这个节点 (owner 以它为准, 不收节点自报)。 */
@@ -175,6 +175,8 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
     if (!issuer) { reply(res, 400, { ok: false, reason: `as 要人的 principal (user:<id> / feishu:ou_… / wecom@<名>:<id>), 收到 ${as || "(空)"}` }); return; }
     const r = issue(issuer);
     if (!r.ok) { reply(res, r.status, { ok: false, reason: r.reason }); return; }
+    // 本机签发不经 IM, 被署名的人并不知情: 给他单聊知会一句 (发不出由 notify 自己记日志, 不挡签发)。
+    deps.notify?.(issuer, LOCAL_CODE_NOTICE);
     reply(res, 200, { ok: true, short: showShort(r.short), expiresAt: r.expiresAt, owner: ownerOf(issuer), text: r.text });
   };
 

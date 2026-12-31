@@ -11,7 +11,7 @@ import { Readable } from "node:stream";
 import pino from "pino";
 import { ConfigSchema } from "../src/shared/config.js";
 import {
-  dropUnseatedRemoteJoins, isNodeTarget, judgeSeat, mentionRoute, localSeatRefusal, nodeTargetOf, parseNodeSeats, parseNodeTarget, parseSeatReq, recordSeat, seatAdmission, type SeatReq,
+  dropUnseatedRemoteJoins, humansOfRoom, isNodeTarget, judgeSeat, mentionRoute, localSeatRefusal, nodeTargetOf, parseNodeSeats, parseNodeTarget, parseSeatReq, recordSeat, seatAdmission, type SeatReq,
 } from "../src/shared/node-seat.js";
 import { EMPTY_NODES, nodeIdOf, registerNode, serializeNodes } from "../src/shared/node-registry.js";
 import { driveRefusal } from "../src/shared/owner-model.js";
@@ -40,13 +40,25 @@ const UID = "w0123456789ab";
   const noName = parseSeatReq({ uid: UID, name: "!!!", room: "chat:wrG" });
   assert.ok(!noName.ok && noName.code === "name-invalid", "名字规整后为空 = name-invalid");
 
-  const adm = (room: string, allowFrom: string[], owner = "wecom:alice") => seatAdmission({ room, owner, allowFrom });
-  assert.ok(adm("chat:wrG", ["user:alice"]).ok, "主人在 allowFrom → 群可入座");
-  assert.ok(adm("chat:wrG", ["chat:wrG"], "wecom:bob").ok, "群本身在 allowFrom");
-  assert.ok(!adm("chat:wrG", ["user:carol"], "wecom:bob").ok, "主人与群都不在 → 拒");
-  assert.ok(adm("feishu:thread:oc_c/om_r", ["feishu:chat:oc_c"], "feishu:ou_x").ok, "话题认容器群");
-  assert.ok(adm("user:alice", []).ok && !adm("user:bob", ["all"]).ok, "单聊只能是主人自己的");
-  for (const r of ["dm:wa|wb", "adhoc:abc"]) { const v = adm(r, ["all"]); assert.ok(!v.ok && v.code === "room-refused", `${r} MVP 拒`); }
+  const adm = (room: string, humans: string[], owner = "wecom:alice", operators: string[] = []) => seatAdmission({ room, owner, humans, operators });
+  const aToB = adm("chat:wrB", ["bob", "carol"]);
+  assert.ok(!aToB.ok && aToB.code === "room-refused" && /节点主人 \S*alice\S* 不在该 room/.test(aToB.reason), "A 的节点往 B 的群入座 → 拒, 原因写明主人不在: " + JSON.stringify(aToB));
+  assert.ok(adm("chat:wrB", ["bob", "alice"]).ok, "主人在群里说过话 (人类成员) → 放行; 裸 userid 与 wecom:alice 归一比较");
+  assert.ok(adm("chat:wrB", [], "wecom:alice", ["user:alice"]).ok, "主人是中枢运营者 → 放行");
+  assert.ok(!adm("chat:wrB", [], "wecom:alice", ["user:boss"]).ok, "运营者是别人 → 拒");
+  assert.ok(adm("feishu:thread:oc_c/om_r", ["feishu:ou_x"], "feishu:ou_x").ok, "飞书话题: 主人在话题 room 里");
+  assert.ok(!adm("feishu:thread:oc_c/om_r", ["feishu:ou_y"], "feishu:ou_x").ok);
+  assert.ok(adm("user:alice", []).ok && !adm("user:bob", ["alice", "bob"]).ok && !adm("user:bob", [], "wecom:alice", ["user:alice"]).ok, "单聊只能是主人自己的 (运营者也不例外)");
+  for (const r of ["dm:wa|wb", "adhoc:abc"]) { const v = adm(r, ["alice"], "wecom:alice", ["user:alice"]); assert.ok(!v.ok && v.code === "room-refused", `${r} MVP 拒`); }
+  // 人类成员口径 = 人类成员表 ∪ 账本里人写的行的作者
+  {
+    const ops: RoomOp[] = [
+      { op: "join", at: 1, room: "chat:wrB", who: { kind: "human", id: "bob" }, ord: 1, via: "inbound", by: DAEMON },
+      { op: "join", at: 1, room: "chat:wrB", who: { kind: "wizard", id: UID }, ord: 2, via: "founder", by: DAEMON },
+      { op: "msg", at: 2, room: "chat:wrB", id: "x.1", seq: 1, author: { kind: "human", id: "alice" }, kind: "msg", text: "hi", origin: "inbound" } as RoomOp,
+    ];
+    assert.deepEqual(humansOfRoom(foldRoom("chat:wrB", ops)).sort(), ["alice", "bob"]);
+  }
 
   const req: SeatReq = { uid: UID, name: "foo", room: "chat:wrG", description: "", avoid: ["foo-2"] };
   const base = { req, nodeId: "n1", existing: undefined, roomExists: true, isMember: false, admission: { ok: true as const }, hubNames: ["foo"], pick: (w: string, t: readonly string[]) => pickName(w, t) };
@@ -132,20 +144,22 @@ try {
   await import("node:fs").then((fs) => fs.mkdirSync(hubDir, { recursive: true }));
   writeFileSync(nf, serializeNodes(reg.table));
 
-  // 中枢: 本地成员 foo 坐在群 chat:wrG; 另有一个 room chat:wrOther 没放行
+  // 中枢: 本地成员 foo 和主人 alice 都在群 chat:wrG; 另有一个 room chat:wrOther 主人没进过
   const hub = loadWizardStore(join(hubDir, "wizards.json"));
   const hubFoo = hub.upsert("chat:wrG", { name: "foo", kind: "steward" });
   const rooms = new Map<string, RoomOp[]>([
-    ["chat:wrG", [{ op: "join", at: 1, room: "chat:wrG", who: { kind: "wizard", id: hubFoo.uid! }, ord: 1, via: "founder", by: DAEMON }]],
+    ["chat:wrG", [{ op: "join", at: 1, room: "chat:wrG", who: { kind: "wizard", id: hubFoo.uid! }, ord: 1, via: "founder", by: DAEMON },
+      { op: "join", at: 1, room: "chat:wrG", who: { kind: "human", id: "alice" }, ord: 2, via: "inbound", by: DAEMON }]],
     ["chat:wrOther", []],
   ]);
   const said: Array<{ room: string; text: string }> = [];
+  let operators: string[] = [];
   const roomState = (id: string) => (rooms.has(id) ? foldRoom(id, rooms.get(id)!) : undefined);
   const hs = createHubSeat({
     wizards: hub, roomState, log, now: () => 1000,
     write: (room, ops) => { rooms.get(room)!.push(...ops); },
     systemSay: (room, o) => { said.push({ room, ...o }); },
-    allowFromOf: () => cfg.wrc.allowFrom,
+    operatorsOf: () => operators,
   });
   const na = createNodeAttach({ cfg: () => cfg, log, seat: hs.seat, seatsOf: (n) => hs.seatsOf(n, () => [...rooms.keys()]) });
   const frame = (f: Record<string, unknown>) => call(na.routes["POST /node/frame"]!, { nodeId, connId: "c1", frame: f });
@@ -210,16 +224,22 @@ try {
   linkState = "up";
   const unk = await ns.seat("foo-2", "chat:wrNope");
   assert.ok(!unk.ok && unk.code === "room-unknown");
-  cfg.wrc.allowFrom = ["user:carol"];
   const refused = await ns.seat("foo-2", "chat:wrOther");
-  assert.ok(!refused.ok && refused.code === "room-refused", JSON.stringify(refused));
-  cfg.wrc.allowFrom = ["user:alice"];
+  assert.ok(!refused.ok && refused.code === "room-refused" && /不在该 room/.test(refused.reason), "主人没进过的群 → 拒 (allowFrom 里有他也不算): " + JSON.stringify(refused));
+  rooms.get("chat:wrOther")!.push({ op: "msg", at: 3, room: "chat:wrOther", id: "o.1", seq: 1, author: { kind: "human", id: "alice" }, kind: "msg", text: "我来了", origin: "inbound" } as RoomOp);
+  const afterSpoke = await ns.seat("foo-2", "chat:wrOther");
+  assert.ok(afterSpoke.ok, "主人在群里说过话后放行: " + JSON.stringify(afterSpoke));
+  rooms.set("chat:wrOps", []);
+  operators = ["user:alice"];
+  const asOp = await ns.seat("foo-3", "chat:wrOps");
+  assert.ok(asOp.ok, "主人是中枢运营者 → 放行: " + JSON.stringify(asOp));
+  operators = [];
   const taken = await frame({ type: "seat.req", seq: 9, uid: hubFoo.uid, name: "x", room: "chat:wrG" });
   assert.equal((taken.body.frames as Array<{ code: string }>)[0]!.code, "uid-taken");
   const badReq = await frame({ type: "seat.req", seq: 10, uid: "bad", name: "x", room: "chat:wrG" });
   assert.ok((badReq.body.frames as Array<{ type: string; ok: boolean; re: number }>)[0]!.type === "seat.res" && (badReq.body.frames as Array<{ re: number }>)[0]!.re === 10);
   assert.equal(node.get("user:nodeuser#foo2")!.name, "foo-2", "失败的入座不动本地名字");
-  ok("拒绝: 分身 · 链路不通 · room 不存在 · 未放行 · uid 撞中枢本地成员 · 坏请求");
+  ok("拒绝: 分身 · 链路不通 · room 不存在 · 主人不在该 room (说过话后 / 运营者放行) · uid 撞中枢本地成员 · 坏请求");
 
   // 中枢不替它起 pane / 不当领主 / 打断走主人闸
   assert.equal(coldStartVerdict({ rec, spoke: false, hasBinding: false, spawning: false }), "declined", "冷启动判据: 远端成员 declined");
