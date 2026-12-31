@@ -1265,7 +1265,8 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
    坐标 (行内): 顶层头像 36 居中 x=28; 子行第 n 层头像 28 居中 = 52+(n-1)*24 = 下一层的竖线 x。
    子行左边保留缩进 (--kid-ml), 右缘与顶层对齐 (不再留右侧 8px); hover / 选中底从缩进后的内容起点起, 不占满整行宽。 */
 .tg > h2 { margin-top: 6px }
-.rv-list .ci { margin-bottom: 0; padding-top: 11px; padding-bottom: 11px }
+.rv-list .ci { margin-bottom: 0; padding-top: 9px; padding-bottom: 9px; border-top: 2px solid transparent; border-bottom: 2px solid transparent }
+.rv-list .ci .tr { top: -2px; bottom: -2px }
 .rv-list .ci.kid {
   --kid-ml: calc(30px + (var(--lv, 1) - 1) * var(--tr-step));
   --pl: 8px;   /* 行的左内边距 (未读角标 .ub 跟着头像走): 头像 left = --kid-ml + --pl = 38+(lv-1)*24 */
@@ -1850,6 +1851,8 @@ button.du-pill { cursor: pointer }
 /* 触屏没有 hover: 已完成勾子仍用宽屏同款 (右缘渐隐底 + ✓), 平时不显示; 右滑该行 (chat.js 加 .swiped) 才露出来, 再点 ✓ 标记 / 取消已完成 */
 .ci.swiped { background: #f4f4f4 }
 .ci.on.swiped { background: #d8ecdf }
+/* 行高亮只画在 padding-box (透明上下边框留 4px 缝): 相邻行的 hover/选中底不贴在一起, 行盒本身仍紧贴让树线连续 */
+.app .rv-list .ci.ci { background-clip: padding-box }
 .ci.swiped .ci-done { opacity: 1 }
 .ci.swiped .ci-done-ic, .ci.swiped .ci-pin-ic { pointer-events: auto }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
