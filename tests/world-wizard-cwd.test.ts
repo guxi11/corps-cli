@@ -12,6 +12,7 @@ assert.equal(snapshotWizardCwd(undefined, undefined, undefined), "", "全都没�
 assert.equal(snapshotWizardCwd("/live", "/identity", "/record"), "/live", "live 优先于 workspace");
 
 const idx = readFileSync(new URL("../src/daemon/index.ts", import.meta.url), "utf8");
-assert.match(idx, /cwd: snapshotWizardCwd\(p\.cwd, identityWorkspaceOf\(wizards, p\.target\), w\?\.workspace\)/, "live 分支走回落");
-assert.match(idx, /cwd: snapshotWizardCwd\(identityWorkspaceOf\(wizards, w\.target\), w\.workspace\), model:/, "cold 分支走回落");
+assert.match(idx, /const workspaceOf = identityWorkspaceIndex\(wizards\);/, "一次采集建一份锚点索引");
+assert.match(idx, /cwd: snapshotWizardCwd\(p\.cwd, workspaceOf\(p\.target\), w\?\.workspace\)/, "live 分支走回落");
+assert.match(idx, /cwd: snapshotWizardCwd\(workspaceOf\(w\.target\), w\.workspace\), model:/, "cold 分支走回落");
 console.log("world-wizard-cwd: ok");

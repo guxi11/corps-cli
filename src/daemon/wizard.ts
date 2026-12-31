@@ -600,14 +600,38 @@ export const identityFieldsOf = (rec: WizardRecord | undefined): Partial<Pick<Wi
 
 /** 身份的工作区: 锚点记录的 workspace 字段。
  *  新群引导新建领主时写; 没写返回 "" —— 调用方照旧从锚点会话的 live cwd 推。 */
-export const identityWorkspaceOf = (store: WizardStore | undefined, target: string): string => {
-  const rec = store?.get(target);
-  if (!store || !rec) return "";
+export const identityWorkspaceOf = (store: WizardStore | undefined, target: string): string =>
+  store ? workspaceVia(store, (id) => anchorOf(store, id))(target) : "";
+
+/** 一次扫全表建 identity → 锚点 (与 anchorOf 同一规则: target === identity 优先, 再 bornAt 最早,
+ *  同分取表序在前 —— 即稳定排序的第一条)。逐个成员调 anchorOf 是 O(N²) (每次复制整张名册再 filter)。 */
+export const anchorIndex = (rows: readonly WizardRecord[]): Map<string, WizardRecord> => {
+  const rank = (w: WizardRecord, id: string): number => Number(w.target !== id);
+  const out = new Map<string, WizardRecord>();
+  for (const w of rows) {
+    const id = identityOf(w);
+    const cur = out.get(id);
+    if (!cur || (rank(w, id) - rank(cur, id) || w.bornAt - cur.bornAt) < 0) out.set(id, w);
+  }
+  return out;
+};
+
+/** identityWorkspaceOf 的批量版: 先建一份锚点索引, 返回的函数逐个 target 查 O(1)。
+ *  索引是调用时刻的快照 —— 只给一次采集 (如 world facts) 用, 别长期持有。 */
+export const identityWorkspaceIndex = (store: WizardStore | undefined): ((target: string) => string) => {
+  if (!store) return () => "";
+  const idx = anchorIndex(store.all());
+  return workspaceVia(store, (id) => idx.get(id));
+};
+
+const workspaceVia = (store: WizardStore, anchor: (identity: string) => WizardRecord | undefined) => (target: string): string => {
+  const rec = store.get(target);
+  if (!rec) return "";
   const id = identityOf(rec);
   // 有领主: 工作区是**领主**的字段 (人物的 <role, workspace>), 分身各自不再写一份。
   const cls = store.classes?.get(id);
   if (cls) return cls.workspace;
-  return anchorOf(store, id)?.workspace ?? "";
+  return anchor(id)?.workspace ?? "";
 };
 
 
