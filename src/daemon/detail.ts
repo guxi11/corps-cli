@@ -23,6 +23,7 @@ import {
   type DetailRecord,
   type DetailStore,
   type MarkDetailRecord,
+  type PerceiveRecord,
   type ToolDetailRecord,
   type TurnDetailRecord,
   type TurnInject,
@@ -231,6 +232,14 @@ export const recordMark = (rec: Omit<MarkDetailRecord, "kind" | "createdAt"> & {
 export const recordCharter = (target: string, text: string, lineage?: CharterLineage, sessionId?: string): void => {
   if (!store || !target || !text.trim()) return;
   const full: CharterRecord = { kind: "charter", id: `k${randomBytes(12).toString("base64url")}`, createdAt: Date.now(), target, text, ...(sessionId ? { sessionId } : {}), ...(lineage ? { lineage } : {}) };
+  store.put(full);
+  forwardToRemote(full);
+};
+
+// perceptron 一次性判决的输入 / 输出: 一句人话一条 (重判覆盖), monitor 判断详情按 re 配对。
+export const recordPerceive = (rec: Omit<PerceiveRecord, "kind" | "id" | "createdAt">): void => {
+  if (!store) return;
+  const full: PerceiveRecord = { kind: "perceive", id: "perceive:" + rec.re, createdAt: Date.now(), ...rec };
   store.put(full);
   forwardToRemote(full);
 };

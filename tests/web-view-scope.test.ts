@@ -244,6 +244,32 @@ const run = async (): Promise<void> => {
     assert.ok(!JSON.stringify(r.body.monitorRounds).includes("SECRET"), "范围外 room 的唤醒原文 / room_read / 名册 / 全局搜索回包都不出现");
     assert.deepEqual(round.extraInputs.map((x: { text: string }) => x.text), ["OWN-room_read回包"], "只留读了可见 room 的 room_read 回包");
   }
+  // monitor 判断 detail · 一次性判决 (oneshot): perceive 记录按 re 配对 —— prompt 进 wakeInput, 模型原文 / 结局进 oneshot; 记录的 room 不可见就整份不给。
+  {
+    const M = W(uid(9));
+    const GMon = room("chat:wrMon", [A, H1, M]);
+    applyOp(GMon, { op: "join", at: 9_000, room: GMon.id, who: M, ord: GMon.nextOrd, via: "invite", by: DAEMON, role: "monitor" });
+    const h1 = say(GMon, { author: H1, kind: "say", text: "第一句", origin: "inbound", monitor: true, wake: [M] } as never);
+    applyOp(GMon, { op: "perceive", at: now - 2000, room: GMon.id, duty: h1.id, to: [A], asker: H1, by: M, why: "A 管" });
+    const h2 = say(GMon, { author: H1, kind: "say", text: "第二句", origin: "inbound", monitor: true, wake: [M] } as never);
+    applyOp(GMon, { op: "perceive", at: now - 1000, room: GMon.id, duty: h2.id, to: [A], asker: H1, by: DAEMON, why: "交 host" });
+    const recs: DetailRecord[] = [
+      { kind: "chat", id: "tkp", createdAt: now - 9000, target: "chat:wrMon#a" } as DetailRecord,
+      { kind: "perceive", id: "perceive:" + h1.id, createdAt: now - 2000, target: "chat:wrMon#monitor", room: GMon.id, re: h1.id, input: "PROMPT-第一句", output: '{"to":["A"]}', outcome: "verdict", ms: 7100, model: "sonnet/medium" },
+      { kind: "perceive", id: "perceive:" + h2.id, createdAt: now - 1000, target: "chat:wrMon#monitor", room: G2.id, re: h2.id, input: "SECRET-PROMPT", outcome: "host", why: "超时", ms: 60000 },
+    ];
+    const pstore = { get: (id: string) => recs.find((r) => r.id === id), list: () => recs } as unknown as DetailStore;
+    const prooms = { ids: () => [GMon.id, G2.id], get: (id: string) => [GMon, G2].find((r) => r.id === id) };
+    const proutes = createChatRoutes(pstore, () => facts, undefined, prooms, undefined, undefined, undefined, { authn });
+    const r = await call(proutes.room, "id=tkp&room=chat:wrMon", "h1");
+    assert.equal(r.status, 200);
+    const r1 = r.body.monitorRounds.find((x: { id: string }) => x.id === h1.id);
+    assert.equal(r1.wakeInput, "PROMPT-第一句", "prompt 原文作这一轮输入");
+    assert.deepEqual(r1.oneshot, { outcome: "verdict", ms: 7100, output: '{"to":["A"]}', model: "sonnet/medium" });
+    const r2 = r.body.monitorRounds.find((x: { id: string }) => x.id === h2.id);
+    assert.ok(r2 && !r2.wakeInput && !r2.oneshot, "记录落在不可见 room: 整份不给");
+    assert.ok(!JSON.stringify(r.body.monitorRounds).includes("SECRET"));
+  }
   console.log("web-view-scope ok");
 };
 run().catch((e) => { console.error(e); process.exit(1); });
