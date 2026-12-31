@@ -1570,8 +1570,8 @@
     // 进展树按最新优先分页: 首屏取最靠前的 60 棵, 超出的给「加载更多」(每次按 offset 追下一页 60 棵, 不封顶)。
     var cut = TG.data && TG.total > TG.data.roots.length
       ? (TG.moreBusy
-        ? '<div class="rv-foot tg-cut" aria-busy="true">进展树只取了最靠前的 ' + TG.data.roots.length + ' 棵 (共 ' + TG.total + ' 棵), 加载中…</div>'
-        : '<button type="button" class="rv-foot tg-cut" data-tgmore="1">进展树只取了最靠前的 ' + TG.data.roots.length + ' 棵 (共 ' + TG.total + ' 棵), 更早的不在这里 · 加载更多</button>')
+        ? '<div class="rv-foot tg-cut" aria-busy="true">' + TG.data.roots.length + '/' + TG.total + ', 加载中…</div>'
+        : '<button type="button" class="rv-foot tg-cut" data-tgmore="1">' + TG.data.roots.length + '/' + TG.total + ', 加载更多</button>')
       : '';
     var NONE = '<div class="rv-none">这个范围里没有对话 —— 换个状态筛选看看。</div>';
     var wrap = function (item) {

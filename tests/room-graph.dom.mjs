@@ -1999,7 +1999,7 @@ try {
     assert.ok(/正在\s*Bash/.test(L.t2live || "") && L.t2run, "在跑: 写「正在 Bash …」、绿脉动点: " + JSON.stringify(L));
     assert.ok(L.kid2 && L.kid2[0] && /已办完 · abc1234/.test(L.kid2[1]), "已交代的成员行: brief + commit: " + JSON.stringify(L.kid2));
     assert.ok(/陈年\s*1/.test(L.stale || "") && !L.staleRow && L.doneRow, "陈年收进底部折叠条, 默认不展开; 已交代的留在主列表: " + JSON.stringify(L));
-    assert.ok(/最靠前的 4 棵 \(共 75 棵\)/.test(L.cut || ""), "进展树被截断时有脚注: " + L.cut);
+    assert.ok(/4\/75, 加载更多/.test(L.cut || ""), "进展树被截断时有脚注: " + L.cut);
     // 展开陈年: 行置灰 (.st-stale), 灰空心点
     await pg.click(".tg-stale");
     if (process.env.CORPS_TEST_SHOT) await pg.screenshot({ path: process.env.CORPS_TEST_SHOT + "/list.png", clip: { x: 0, y: 0, width: 460, height: 560 } });   // 自验用: 看一眼列表长什么样
