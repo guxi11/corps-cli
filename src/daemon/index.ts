@@ -33,7 +33,7 @@ import { toolLatency } from "./tool-latency.js";
 import { registerMcpHttp } from "./mcp-http.js";
 import { parsePath } from "../shared/config-meta.js";
 import { pickTier, tierOfModel, type TierProbe } from "../shared/model-tiers.js";
-import { applyHot, chatKeyKnownOf, chatKeyOfRef, makeRoomKeyResolver, patchedTop, pinChatKeys, unknownChatKeyWarning, configGet, planSet, renderPlan, tierEvidence, type Plan, type RoomKeyResolver, type SetReq, type TierUsage, type UsageTotals } from "./config-api.js";
+import { applyHot, chatKeyKnownOf, scopeConfig, scopePlan, chatKeyOfRef, makeRoomKeyResolver, patchedTop, pinChatKeys, unknownChatKeyWarning, configGet, planSet, renderPlan, tierEvidence, type ChatSees, type Plan, type RoomKeyResolver, type SetReq, type TierUsage, type UsageTotals } from "./config-api.js";
 import { computeUsage, costOf, fmtCost, fmtTokens, sumTotal, type ModelTotals } from "./usage.js";
 import { humanWakeTail, wakeInjectOpts, wakeTailPorts } from "./wake-tail.js";
 import { newStewardSpec } from "./steward-model.js";
@@ -47,7 +47,7 @@ import { POST_NAME_SYS, postNameDue, postNameMarkerText } from "./channel-post-n
 import { ROOM_NAME_SYS, roomNameDue, roomNameMarkerText } from "./room-name-hint.js";
 import { ballInHandUids, owingUids } from "./idle-reap.js";
 import { healGhostRoom } from "./ghost-room.js";
-import { channelBaseOf, foreignThreadRoomId, isForeignId, isTopicRoomId, parseForeignThreadId, parseThreadRoomId, parseTopicRoomId, parseTopicRoomIdWith, topicOfChannelBase, topicRoomLabel } from "../shared/topic-room.js";
+import { TOPIC_ROOM_PREFIX, channelBaseOf, foreignThreadRoomId, isForeignId, isTopicRoomId, parseForeignThreadId, parseThreadRoomId, parseTopicRoomId, parseTopicRoomIdWith, topicOfChannelBase, topicRoomLabel } from "../shared/topic-room.js";
 import { channelKeyOf, channelMonitorLeaveOps, channelMonitorWanted, channelGuideJoinOps, hostJoinOps, planChannelGuideTurn, topicRoomBirthOps, type ChannelGuideTurn } from "./channel-onboarding.js";
 import { rebindChannel, reseatChannelHosts, reseatDmHost } from "./channel-rebind.js";
 import { loadMirrorStore } from "./mirror-store.js";
@@ -6147,28 +6147,45 @@ const main = async (): Promise<void> => {
 
     // chatPolicy.<键> 的 room 简写 (#hash8 / 房名) → 全 id: 只在**调用者看得见的 room** 里找 (成员; 没有成员身份的
     // 终端 / 持口令的人 = 全可见; 报了身份却解不出 = 一个也看不见), 候选 / 撞车列表同样按此过滤, 命不中一律「认不出聊天」。
-    // config 的读写共用。
-    const configRoomKey = (who: Partial<{ target: string; sessionId: string; tmuxPane: string }>): RoomKeyResolver => {
+    // config 的读写共用: 读口按同一可见范围裁剪 chatPolicy / chats / 频道表 / defaultChat 等带别的群 id 的字段 (scopeConfig),
+    // 写口对已存在而调用者不在的全 id 拒写 (pinChatKeys 的 guard)。
+    const configViewer = (who: Partial<{ target: string; sessionId: string; tmuxPane: string }>): { member: (room: string) => boolean; sees: ChatSees } | undefined => {
       const claimed = !!(who.target?.trim() || who.sessionId?.trim() || who.tmuxPane?.trim());
-      const me = claimed ? roomSelfOf(resolveSelf(who)) : undefined;
-      const visible = !claimed ? () => true : !me ? () => false : (room: string) => roomPeek(room)?.members.has(whoKey(me)) ?? false;
-      return makeRoomKeyResolver({ ids: () => roomStore.ids(), visible, labelOf: roomLabel });
+      if (!claimed) return undefined;
+      const me = roomSelfOf(resolveSelf(who));
+      const member = !me ? () => false : (room: string): boolean => roomPeek(room)?.members.has(whoKey(me)) ?? false;
+      // 看得见的键 = 自己是成员的 room + 它们所属的频道 / 话题容器键 (一次扫完, 按请求缓存)。
+      let keys: Set<string> | undefined;
+      const mine = (): Set<string> => keys ??= new Set(roomStore.ids().filter(member).flatMap((r) => { const t = parseThreadRoomId(r); return t ? [r, t.channel] : [r]; }));
+      const sees: ChatSees = !me ? () => false : (k) => mine().has(k) || mine().has(channelBaseOf(k)) || [...mine()].some((r) => r.startsWith(`${TOPIC_ROOM_PREFIX}${k}/`));
+      return { member, sees };
+    };
+    const configRoomKey = (who: Partial<{ target: string; sessionId: string; tmuxPane: string }>): RoomKeyResolver => {
+      const v = configViewer(who);
+      return makeRoomKeyResolver({ ids: () => roomStore.ids(), visible: v ? v.member : () => true, labelOf: roomLabel });
     };
     const chatKeyKnown = chatKeyKnownOf(cfg, {
       roomExists: (id) => !!roomPeek(id) || roomStore.archived().has(id),
       hasThreads: (container) => roomStore.ids().some((r) => parseForeignThreadId(r)?.channel === container),
     });
-    // POST /config/get —— `path` (可空) 拿渲染好的配置文本。
+    // 写口的「已存在」: 上面那些 + 频道表里有 + 频道下有 (企微 topic / 飞书话题) room + 旧式 chat:<topic_id> room。
+    const writeKnown = (key: string): boolean =>
+      chatKeyKnown(key) || key in cfg.wrc.channel.steward || key in cfg.wrc.channel.name
+      || roomStore.ids().some((r) => parseThreadRoomId(r)?.channel === key) || !!roomPeek(channelBaseOf(key));
+    // POST /config/get —— `path` (可空) 拿渲染好的配置文本。带身份的调用者读到的是裁剪视图 (他不在的群的条目 / 全 id / 领主名都不出现)。
     http.register("POST /config/get", async (req, res) => {
-      const body = (await readBody(req)) as { path?: string; sessionId?: string; tmuxPane?: string };
+      const body = (await readBody(req)) as { path?: string; sessionId?: string; tmuxPane?: string; target?: string };
       if (Object.prototype.hasOwnProperty.call(body, "key")) { json(res, 400, { ok: false, reason: "key is unsupported; use path" }); return; }
+      const viewer = configViewer(body);
+      const view = viewer ? scopeConfig(cfg, viewer.sees) : cfg;
       // chatPolicy.<聊天名>… 换成它指向的 principal 再查 (同 config_set 的 pinChatKeys); 认不出的原样查。
       const p = parsePath(body.path);
       // 键也认 #hash8 / 房名 (同 config_set, 同样只认调用者看得见的 room); 歧义直接报, 认不出的仍原样查。
-      const keyRef = p[0] === "chatPolicy" && p[1] ? chatKeyOfRef(cfg, p[1], configRoomKey(body)) : undefined;
+      // 别名表也用裁剪视图: 指向别的群的别名等于不存在, 不会把它解析出的全 id 带进回包。
+      const keyRef = p[0] === "chatPolicy" && p[1] ? chatKeyOfRef(view, p[1], configRoomKey(body)) : undefined;
       if (keyRef && "error" in keyRef) { json(res, 400, { ok: false, reason: keyRef.error }); return; }
-      const base = keyRef ? chatBaseOf(cfg, keyRef.key) : "";
-      const r = configGet(cfg, sourcePath, base ? ["chatPolicy", base, ...p.slice(2)].join(".") : body.path, configEvidence);
+      const base = keyRef ? chatBaseOf(view, keyRef.key) : "";
+      const r = configGet(view, sourcePath, base ? ["chatPolicy", base, ...p.slice(2)].join(".") : body.path, configEvidence);
       json(res, r.ok ? 200 : 400, r);
     });
 
@@ -6183,17 +6200,23 @@ const main = async (): Promise<void> => {
       const body = raw as SetReq & { sessionId?: string; tmuxPane?: string; target?: string };
       if (refuseReception(res, "POST /config/set", resolveSelf(body))) return;
       const viaRoom = configRoomKey(body);
-      const ask = pinChatKeys(cfg, body, (container) => roomStore.ids().some((r) => parseForeignThreadId(r)?.channel === container), viaRoom);
+      const viewer = configViewer(body);
+      // 带身份的调用者: 别名 / 键解析用裁剪视图 (指向别的群的别名不认), 全 id 写入过成员检查 (已存在而他不在 = 拒, 不存在放行)。
+      const view = viewer ? scopeConfig(cfg, viewer.sees) : cfg;
+      const ask = pinChatKeys(view, body, (container) => roomStore.ids().some((r) => parseForeignThreadId(r)?.channel === container), viaRoom,
+        viewer ? { sees: viewer.sees, known: writeKnown, full: cfg } : undefined);
       if ("ok" in ask) { json(res, 400, ask); return; }
       // 幻觉 id 软提示: 形如 chat:… 的全 id 不在账本 / chats 里照旧放行, 只在回包的 warning 里提醒 (不改 ok 语义)。
-      const warning = unknownChatKeyWarning(cfg, body, chatKeyKnown, viaRoom);
+      const warning = unknownChatKeyWarning(view, body, chatKeyKnown, viaRoom);
+      // 回包 / 确认卡里的改前改后 diff 同样按可见范围裁剪 (确认卡贴在调用者的群里, 那里的人未必在别的群)。
+      const shown = (pl: Plan): Plan => viewer ? scopePlan(pl, viewer.sees) : pl;
       const unknownSteward = stewardBindingError(wizards, parsePath(ask.path), ask.op, ask.value);
       if (unknownSteward) { json(res, 400, { ok: false, reason: unknownSteward }); return; }
       const reply = (pl: Plan, text: string, extra: Record<string, unknown> = {}): void =>
         json(res, 200, { ok: true, text, ...(warning ? { warning } : {}), ...extra });
       const pl = planSet(cfg, sourcePath, ask);
       if (!pl.ok) { json(res, 400, pl); return; }
-      if (ask.dryRun || !pl.changed) { reply(pl, `${ask.dryRun ? "dryRun, 没写:\n" : ""}${renderPlan(pl)}`); return; }
+      if (ask.dryRun || !pl.changed) { reply(pl, `${ask.dryRun ? "dryRun, 没写:\n" : ""}${renderPlan(shown(pl))}`); return; }
 
       // 落盘时重算一遍: 等卡期间文件可能被别人改过, 按那一刻的文件打补丁、再校验。
       // 宪章快照取在落盘之前 (守卫里): hot 项一 applyHot, 活的 cfg 就已经是新的了。
@@ -6225,7 +6248,7 @@ const main = async (): Promise<void> => {
         return now.ok ? { ...now, charter: await note } : now;
       };
       const done = (now: Plan & { charter: string }): string =>
-        `已写入${now.apply === "hot" ? ", 已生效" : "; 需 reload (`./cli/corps.sh reload`) 才生效"}:\n${renderPlan(now)}${now.charter}`;
+        `已写入${now.apply === "hot" ? ", 已生效" : "; 需 reload (`./cli/corps.sh reload`) 才生效"}:\n${renderPlan(shown(now))}${now.charter}`;
 
       if (pl.gate !== "card") {
         const now = await commit();
@@ -6240,7 +6263,7 @@ const main = async (): Promise<void> => {
         ({ decided } = await requestConfirm({
           cards: cardPort, cfg, principal: self, who: displayName(self),
           title: `配置变更待确认 · ${pl.path.join(".")}`,
-          body: `${displayName(self)} 要改配置:\n${renderPlan(pl)}`,
+          body: `${displayName(self)} 要改配置:\n${renderPlan(shown(pl))}`,
           timeoutMs: CONFIRM_TIMEOUT_MS,
         }));
       } catch (e) {
@@ -6260,7 +6283,7 @@ const main = async (): Promise<void> => {
       }
       void decided.then(async (yes) => notices.post([self], `config 的确认卡有结果了: ${await settle(yes)}`))
         .catch((e: unknown) => log.warn({ err: errText(e) }, "config_set: 迟到的确认落盘失败"));
-      json(res, 200, { ok: true, pending: true, ...(warning ? { warning } : {}), text: `确认卡已发到群里, 还没人点 (卡 ${CONFIRM_TIMEOUT_MS / 60_000} 分钟内有效)。点了之后守护进程自动落盘, 结果会捎在你下一条收到的消息上 —— 不用重发。\n${renderPlan(pl)}` });
+      json(res, 200, { ok: true, pending: true, ...(warning ? { warning } : {}), text: `确认卡已发到群里, 还没人点 (卡 ${CONFIRM_TIMEOUT_MS / 60_000} 分钟内有效)。点了之后守护进程自动落盘, 结果会捎在你下一条收到的消息上 —— 不用重发。\n${renderPlan(shown(pl))}` });
     }));
 
     http.register("GET /mirror/cwd", async (req, res) => {
