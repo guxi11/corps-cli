@@ -1500,7 +1500,6 @@
   };
   var rowSheetKey = function (ev) { if (ev.key === 'Escape') closeRowSheet(); };
   var openRowSheet = function (row) {
-    if (document.getElementById('row-sheet')) closeRowSheet('swap');   // 遮罩挡着理论上不会再长按第二行; 万一, 同步收掉上一张, 它占的历史格 + 栈项沿用给新的 (不异步 back, 不留僵尸格)
     var pn = row.querySelector('[data-cpin]'), dn = row.querySelector('[data-cdone]'), nmEl = row.querySelector('.t .nm');
     var markIds = (row.getAttribute('data-rooms') || row.getAttribute('data-room') || '').split(/\s+/).filter(Boolean);
     var noEv = { stopPropagation: function () {}, preventDefault: function () {} };
@@ -1508,7 +1507,8 @@
     if (pn && pn.onclick) acts.push([pn.classList.contains('on') ? '取消置顶' : '置顶', function () { pn.onclick(noEv); }]);
     if (dn && dn.onclick) acts.push([dn.classList.contains('on') ? '取消已完成' : '标记为已完成', function () { dn.onclick(noEv); }]);
     if (row.querySelector('.ub') && markIds.length) acts.push(['标为已读', function () { markIds.forEach(function (id) { markSeen(id); }); renderList(); }]);
-    if (!acts.length) return false;
+    if (!acts.length) return false;   // 先算 acts 再收旧 sheet: 新行没动作就整个不动, 旧 sheet 与它的历史格保持一致 (先收再 return 会留下僵尸格)
+    if (document.getElementById('row-sheet')) closeRowSheet('swap');   // 遮罩挡着理论上不会再长按第二行; 万一, 同步收掉上一张, 它占的历史格 + 栈项沿用给新的 (不异步 back)
     var m = document.createElement('div');
     m.id = 'row-sheet'; m.className = 'ras';
     m.innerHTML = '<div class="ras-scrim"></div><div class="ras-card" role="dialog" aria-modal="true" aria-label="列表项操作"><div class="ras-t">' + esc(nmEl ? nmEl.textContent : '') + '</div>' +

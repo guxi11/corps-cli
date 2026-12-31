@@ -250,6 +250,26 @@ try {
         check(tag + pane + " " + via + "回列表后第一下点钮就能打开面板", () => assert.equal(reopened, true));
       }
     }
+    // ── 3b2. 顶栏 ‹ 的 else 分支 (栈顶不是 'list' 格 = 没有可 history.back() 的格): 也要收掉面板态 —— 钮不亮、URL 去掉 #、第一下点钮就打开 ──
+    // 入口两种: ① 窄屏深链 #stats / #me 且不带 room (启动栈里是否有 list 格以实测为准, 两种都得对) ② 宽屏打开面板后缩到窄屏 (宽屏 pushNav 不压 list 格, 栈空)
+    for (const pane of ["stats", "me"]) {
+      for (const how of ["窄屏无 room 深链", "宽屏开面板后缩窄"]) {
+        const sel = '.nav-tool[data-nav="' + pane + '"]', panel = pane === "stats" ? ".st-sec" : ".me-sec";
+        await page.goto("about:blank");
+        if (how === "宽屏开面板后缩窄") await page.setViewportSize({ width: 1280, height: 800 });
+        await page.goto(base + "/role?id=tk&role=" + encodeURIComponent("human:U1") + (how === "窄屏无 room 深链" ? "" : "&room=" + encodeURIComponent(G)) + "#" + pane, { waitUntil: "load" });
+        await page.waitForSelector(panel, { state: "visible", timeout: 8000 });
+        if (how === "宽屏开面板后缩窄") { await page.setViewportSize({ width: vp[0], height: vp[1] }); await page.waitForTimeout(300); }
+        await page.waitForSelector("#tb-back", { state: "visible", timeout: 8000 });
+        await page.tap("#tb-back"); await page.waitForTimeout(500);
+        const st = await page.evaluate((s) => { const b = document.querySelector(s); return { on: b.classList.contains("on"), pressed: b.getAttribute("aria-pressed"), reading: document.querySelector(".app").classList.contains("reading"), hash: location.hash }; }, sel);
+        check(tag + how + " #" + pane + " 点顶栏 ‹: 钮不亮 / URL 去掉 # / 回到列表", () => assert.deepEqual(st, { on: false, pressed: "false", reading: false, hash: "" }));
+        await page.tap(sel, { timeout: 3000 });
+        const opened = await page.waitForSelector(panel, { state: "visible", timeout: 3000 }).then(() => true, () => false);
+        check(tag + how + " #" + pane + " 回列表后第一下点钮就打开", () => assert.equal(opened, true));
+      }
+    }
+    await page.setViewportSize({ width: vp[0], height: vp[1] });
     // ── 3c. 「我」面板数字字段统一 Number(): 字符串 / 带标签的值不能原样进 HTML ──
     {
       const EVIL = '<i id="meN-evil">9</i>';

@@ -3108,6 +3108,21 @@ try {
       const end = await hist();
       assert.ok(!end.sheet && end.list && end.nav === h0.nav && !end.rs && end.href === h0.href, "关掉后历史格回到起点, 没有僵尸格: " + JSON.stringify([h0, end]));
     }
+    // 旧 sheet 开着时长按一个没有任何动作的行 (acts 为空 → openRowSheet 返回 false): 旧 sheet 保持, 历史格与 sheet 状态一致 (先收旧再 return 会删掉 sheet 却留着历史格 = 僵尸格)
+    {
+      await openSheet(); const first = await hist(), len0 = await pg.evaluate(() => history.length);
+      await pg.evaluate(() => { window.__ev.length = 0; window.__rm = [...document.querySelectorAll(".rv-list .ci.top [data-cpin], .rv-list .ci.top [data-cdone], .rv-list .ci.top .ub")].map((el) => ({ el, parent: el.parentNode, next: el.nextSibling })); window.__rm.forEach((r) => r.el.remove()); });
+      await touch("touchstart", 120, 200); await pg.waitForTimeout(800); await touch("touchend", 120, 200);
+      await pg.waitForTimeout(400);
+      const two = await hist(), len1 = await pg.evaluate(() => history.length), n = await pg.evaluate(() => document.querySelectorAll("#row-sheet").length), ev2 = await evs();
+      await pg.evaluate(() => { [...window.__rm].reverse().forEach((r) => r.parent.insertBefore(r.el, r.next)); window.__rm = null; });
+      // 不比 history.state (轮询里的 syncUrl 会 replaceState(null) 抹掉 rs 标记, 与本用例无关): 比 sheet 数与历史条数 —— 旧 sheet 在 = 格在; 旧顺序下 sheet 被删而格还在 → n===0 变红
+      assert.ok(n === 1 && two.sheet && len1 === len0, "空动作行长按: 旧 sheet 仍在 (sheet 与历史格同在, 不是 sheet 没了格还在): " + JSON.stringify([first, two, n, len0, len1]) + " 事件: " + ev2);
+      assert.ok(!/\bback\b/.test(ev2) && !/push/.test(ev2) && !/pop/.test(ev2), "空动作行长按不动历史: " + ev2);
+      await pg.click(".ras-x"); await settle();
+      const end = await hist();
+      assert.ok(!end.sheet && end.list && end.nav === h0.nav && !end.rs && end.href === h0.href, "关掉后历史格回到起点, 没有僵尸格: " + JSON.stringify([h0, end]));
+    }
     // 读掉: 点进老群 → 角标没了, 标题前缀没了 (等过长按「吞 click」标记的有效期)
     await pg.waitForTimeout(800);
     await pg.click('.rv-list .ci[data-room="' + OLD + '"] .nm');
