@@ -44,4 +44,21 @@ assert.notEqual(skipReason(pane(legacy[0]!), c(unset)), "other-session", "缺省
 assert.equal(skipReason(pane(legacy[0]!), c(explicit("mine"))), "other-session", "显式: 旧名 session 不碰");
 assert.equal(skipReason(pane("work"), c(unset)), "other-session", "用户自己的 session 照旧不碰");
 ok("zombie-panes.skipReason 按 mainSessions 判");
+
+// 同机双部署 (scripts/node-dev.sh): 共用一个 tmux server, 节点显式 corps-node。僵尸回收 / reapUnborn /
+// 孤儿清扫都只认 isOurTmuxSession, 所以两边的主 / 暖 / usage session 互不相认 —— 线上不论显式钉旧名还是缺省。
+const node = explicit("corps-node");
+const nodeSessions = ["corps-node", "corps-node-warm", "corps-node-usage"];
+for (const hub of [explicit(legacy[0]!), unset]) {
+  for (const s of nodeSessions) {
+    assert.equal(isOurTmuxSession(hub, s), false, `线上不认节点的 ${s}`);
+    assert.equal(skipReason(pane(s), c(hub)), "other-session", `线上的僵尸回收不碰 ${s}`);
+  }
+  for (const s of [tmuxSessionOf(hub), `${tmuxSessionOf(hub)}-warm`, `${tmuxSessionOf(hub)}-usage`, ...tmuxSessionsOurs(hub)]) {
+    assert.equal(isOurTmuxSession(node, s), false, `节点不认线上的 ${s}`);
+    assert.equal(skipReason(pane(s), c(node)), "other-session", `节点的僵尸回收不碰 ${s}`);
+  }
+}
+assert.equal(isOurTmuxSession(node, tmuxSessionOf(node)), true, "节点认自己的主 session");
+ok("同机双部署: 线上与 corps-node 互不认对方的 session");
 console.log("tmux-session: ok");

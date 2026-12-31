@@ -437,3 +437,89 @@ daemon 路由键去重约 123 个, MCP 实际调到的 44 条路径:
 5. 入座入口 MVP 只做节点侧 `corps seat`, 群里 `.foo` 拉远端成员推后 —— 接受吗。
 6. 断链永不自动取消, 只能 `revoke` / `detach` —— 确认 (代价: 节点永久消失时它的 duty 要人手动撤)。
 7. 15–20 人日的投入, 以及第 5 步「先两条写路由走通再铺开」的节奏。
+
+### 附录 A: 链路协议 v1
+
+> 2026-12-31 步骤 0 契约 (`.DavidHill0`)。本轮 (步骤 0–3) 只实现 `hello` / `ack` / `error` / `seat.req` / `seat.res` / `rename` / `ping`; `rows` / `seen` / `write` 只占名, 字段在步骤 4–5 定稿时补进本附录。头名走 `shared/brand-ids.ts` 的 `header()` (写侧只发 `x-corps-*`), 本附录写的是现行名。
+
+#### A.1 连接
+
+- **方向**: 节点外拨, 中枢 svr 承接; daemon 不监听, svr 把帧转成 `POST /node/<op>` 打中枢 daemon 的 unix socket (§8.1-3)。
+- **URL**: `ws://<svr host>:<svr port>/node/link` (同机验证期明文; 跨机前定 TLS 后改 `wss://`, 路径不变, §8.7-1)。`<svr host>:<svr port>` 就是 `corps attach <中枢 URL>` 给的那个 base, 节点只存它, 不另配。
+- **upgrade**: 标准 RFC 6455 `GET /node/link` + `Upgrade: websocket`; 不用 `Sec-WebSocket-Protocol` 协商版本 (握手头里有), 其余路径的 upgrade 一律 404 后关 socket。
+- **身份材料**: 节点密钥对 ed25519, 公钥以 **raw 32 字节的 base64url** 登记 (= JWK `x`, Node 用 `createPublicKey({key:{kty:"OKP",crv:"Ed25519",x}, format:"jwk"})` 导入); `nodeId = "n" + sha256(raw 公钥) 的前 16 位 hex` —— 自证明: 同一把钥匙兑换几次都是同一个 id (`corps attach` 幂等), 换钥匙 = 新节点。`hubId` = 中枢 `daemonSourceOf(stateDir)` (`shared/instance-id.ts`), 兑换时回给节点并存下。
+
+**握手头** (全部必带, 值均为 ASCII):
+
+| 头 | 值 |
+|---|---|
+| `x-corps-link-v` | 协议版本, 十进制整数; 本版 `1` |
+| `x-corps-node-id` | `nodeId` |
+| `x-corps-node-ts` | 节点当前 unix 毫秒, 十进制 |
+| `x-corps-node-nonce` | 16 随机字节的 base64url (22 字符), 每次握手新取 |
+| `x-corps-node-sig` | 对下面规范串的 ed25519 签名, base64url (86 字符) |
+
+**签名覆盖的规范串** (UTF-8, `\n` 分隔, 末尾无换行; 任一字段含 `\n` 即拒):
+
+```
+corps-link
+1
+<nodeId>
+<hubId>
+<ts>
+<nonce>
+GET /node/link
+```
+
+带 `hubId` 是为了让一次握手只对一个中枢有效 (同一节点接两个中枢时, 一个中枢转播不了它的握手给另一个); 带方法 + 路径是为了以后新开端点时旧签名不能挪用。
+
+**验签** (svr 热载模块, 公钥与状态经 socket `GET /node/key?id=` 取, 5s 缓存, 与 `/web/who` 同形; 撤销须在缓存过期后生效 —— revoke 时 daemon 同时主动断开该节点的现存连接, 见 A.2 关闭码): 版本 → 头齐全且合形 → 节点已登记 → 未撤销 → `|now − ts| ≤ 60s` → nonce 在 120s 内未见过 (svr 内存表, 进程重启清空; 60s 时窗兜住重启后的重放) → 签名。比较全用常数时间 (`secureEqual`)。
+
+**拒连**: upgrade 前直接回 HTTP 状态, 头 `x-corps-link-reject: <code>`, body `{"ok":false,"code":"…","reason":"人话"}`。节点按 `retry` 列决定退避重连还是停下报人:
+
+| code | HTTP | retry | 含义 / 节点该做什么 |
+|---|---|---|---|
+| `bad-version` | 426 | 否 | 版本不认; 回包另带 `x-corps-link-v: <中枢支持的版本, 逗号分隔>`; 提示升级哪一侧 |
+| `bad-request` | 400 | 否 | 缺头 / 头不合形 / 规范串字段含换行 |
+| `unknown-node` | 401 | 否 | 未登记 (或已被删除); 要重新 `corps attach` |
+| `revoked` | 403 | 否 | 已被 `corps node revoke`; 节点标记 detached, 不再重连 |
+| `bad-sig` | 401 | 否 | 签名不对 (钥匙不对 / hubId 不对) |
+| `clock-skew` | 401 | 是 (退避) | 时差超 60s; body 带 `hubTime` 便于诊断 |
+| `replay` | 401 | 是 | nonce 重复 (几乎只出现在重放攻击或 bug) |
+| `rate-limited` | 429 | 是 | 同一 nodeId 握手过频 (每分钟 > 10 次) |
+| `hub-down` | 503 | 是 | svr 连不上中枢 daemon 的 socket (reload 空窗) |
+
+同一节点再次连上 = **新连接取代旧连接** (旧的以 4003 关闭): 半开的 TCP 不会把节点挡在门外。
+
+**关闭码** (连接建立后): `1000` 主动 detach · `1012` svr / 中枢 daemon 重启 (退避重连) · `4001` 已撤销 (不再重连) · `4002` 协议错 (首帧不是 hello、坏 JSON、二进制帧、超限; 退避重连) · `4003` 被同一节点的新连接取代 (不重连) · `4004` 心跳超时 (重连)。节点重连退避: 1s 起 ×2, 上限 60s, ±20% 抖动; 不重连的几种只写日志并在 `corps node ls` 上显示原因。
+
+#### A.2 帧
+
+- 每帧一个 WS **文本**帧, 内容是一个 JSON 对象; 二进制帧 = 协议错。单帧上限 1 MiB (`ack.limits.maxFrame` 为准), 超限 = 协议错。
+- 公共字段 `{ "v": 1, "type": "<类型>", "seq": <int>, "re"?: <int> }`:
+  - `v`: 帧格式版本, 与握手的 `x-corps-link-v` 相同; 不同 = 协议错。
+  - `seq`: 发送方本连接内从 1 起严格递增 (两个方向各数各的, 重连归 1)。它只用于配对请求与回答、发现乱序, **不是**账本游标、不跨连接。
+  - `re`: 回答的是对方哪一帧的 `seq` (只在 `ack` / `error` / `*.res` 上出现)。
+- 未知 `type` → 回 `error{code:"unknown-type"}`, 连接不断 (向前兼容); 未知字段忽略。
+- 每个请求帧都有且只有一个回答 (`ack` / 对应的 `*.res` / `error`); 回答超时 30s 视作链路坏, 关连接重连 (4004)。
+
+| type | 方向 | 字段 (除公共字段) | 回答 | 说明 |
+|---|---|---|---|---|
+| `hello` | N→H | `node: {nodeId, label, corps}` (`corps` = 节点 corps 版本) · `cursors?: {[room]: n}` (步骤 4 用, A.3) · `seats?: string[]` (节点认为已入座的 uid) | `ack` | 必须是节点发的第一帧, 否则 4002。`nodeId` 与握手头不同 = 4002 |
+| `ack` | 双向 | 通用成功回答, 按被回答的帧带载荷; 回 `hello` 时: `hubId` · `owner` (中枢登记的节点主人 principal, 只供显示 —— 节点不得据此授权) · `seats: [{uid, name, rooms: string[]}]` (中枢视角的已入座, 以它为准, 节点据此纠正本地) · `hubTime` · `limits: {maxFrame, pingSec}`; 回 `ping` 时: `t` (原样带回) | — | |
+| `error` | 双向 | `code` · `reason` (人话) · `retry: boolean` | — | 带 `re` = 那一帧失败, 连接不断; 不带 `re` = 连接级错误, 发完即关 (4002) |
+| `seat.req` | N→H | `idem` (A.3) · `uid` · `name` (节点现名) · `room` (中枢 room id) · `description?` · `tier?` | `seat.res` | 申请让本地成员入座中枢 room。节点先挡分身 (有 `ordinal` 的不发); 中枢验 uid 未被占用 (或已属本节点)、room 存在且允许远端入座 (MVP: 已存在的 room, 不在中枢开 adhoc)、名字撞名 `pickName` 退 `-N` |
+| `seat.res` | H→N | `idem` · `ok` · `uid` · `room` · `name` (中枢最终名) · `renamed: boolean` · 失败时 `code` / `reason` | — | `renamed` = true 时节点就地 `wizards.rename` (不换会话键), 与 `rename` 同效, 不再另发 `rename`。失败码: `uid-taken` / `room-unknown` / `room-refused` / `name-invalid` / `not-seatable` |
+| `rename` | H→N | `uid` · `name` · `why: "collision" \| "hub"` | `ack` 或 `error` | 中枢主动改名 (例如中枢本地后来者抢先、运营者改名)。节点改不了 (例如名字非法) 回 `error`, 中枢保留旧名并在日志里报 |
+| `ping` | 双向 | `t` (发送方 unix 毫秒) | `ack{t}` | 空闲 `pingSec` (缺省 25s) 发一次; 连续 3 个无回答 = 4004 |
+| `rows` | H→N | (步骤 4) | | 下行: 已入座 room 的账本 op, 按 A.3 游标续 |
+| `seen` | N→H | (步骤 4) | | 节点确认贴入后回报, 中枢写 `seen` 行 |
+| `write` | N→H | (步骤 5) | | 上行: 副本 room 上的 append / write / amend, 带 `idem`, 回 verdict |
+
+后续步骤预计再占的名 (不在 v1 契约内, 加了也不升版本 —— 未知 type 本来就不断连): `status` (忙闲 / parked 上报, 步骤 6)、`card.send` / `card.click` / `card.update` (步骤 7)、`leave` (离座 / detach, 步骤 8)。
+
+#### A.3 幂等键与游标 (后续步骤用)
+
+- **幂等键 `idem`**: 节点生成, 形如 `<unix 毫秒 base36>-<8 位随机 hex>` (只要求 8–64 位 `[A-Za-z0-9_-]`; 时间前缀只为排查好读)。**生成后先和待发内容一起落进节点的上行队列文件, 再发送** —— 节点重启后重发用的是同一个键。中枢按 `(nodeId, idem)` 存 `{payload 的 sha256, verdict, at}`: 同键同内容 = 原样回上次的 verdict, 不产生第二行; 同键不同内容 = `error{code:"idem-conflict"}`。保留期至少 7 天 (远长于任何重连 / 排队), 落盘形状 (行上字段还是有界表) 步骤 5 定。`seat.req` 同样走它。
+- **游标 `n`**: 每个 room 一条, 值 = 该 room 账本里已下行的**op 序号** (1 起, 数的是账本文件里的有效行, 与 `RoomState.rev` 同口径)。不用消息 `seq`: `seq` 只数 msg 行, `join` / `leave` / `seen` / `amend` / `move` / `notice` / `name` 都不占 seq, 按 seq 续传副本会丢这些 op, fold 出来的成员表 / duty 覆盖就和中枢不一样。账本是 append-only + 尾行撕裂丢弃 + 中间坏行整 room 停用 ([room/contract.md](room/contract.md)), 所以 op 序号在中枢侧稳定 (冷 room 归档 / 恢复不改行)。`hello.cursors` 报各 room 的 `n`, 中枢从 `n+1` 起推; 节点副本按收到的顺序 append, 收到的首个 op 序号 ≠ 本地 `n+1` 就丢弃该 room 副本并以 `n=0` 重拉 (不尝试修补)。
+- **seen 与游标是两件事**: 游标 `n` 是「副本抄到哪」(节点私有); `seen` 是「成员读到哪」(中枢账本上的 op, 由中枢写)。

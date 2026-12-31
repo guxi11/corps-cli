@@ -15,9 +15,10 @@ type McpFile = { mcpServers: Record<string, Record<string, unknown>> };
 
 const dir = mkdtempSync(join(tmpdir(), "corps-session-mcp-"));
 const SOCK = join(dir, "run", "daemon.sock");
+const HOME = join(dir, "home");
 try {
   // relay (缺省): 入口是 mcp/relay.js
-  const spec = prepareSessionMcp(dir, { socketPath: SOCK, transport: "relay" });
+  const spec = prepareSessionMcp(dir, { socketPath: SOCK, transport: "relay", home: HOME });
   assert.equal(spec.file, join(dir, "session-mcp-sock.json"), "新文件名 = 起于新控制面的判据");
   const raw = readFileSync(spec.file, "utf8");
   const cfg = JSON.parse(raw) as McpFile;
@@ -26,22 +27,22 @@ try {
   assert.equal(entry.command, "node");
   assert.equal(args.length, 1);
   assert.ok(args[0]!.endsWith("/mcp/relay.js"), `入口应指向 mcp/relay.js, 实际: ${args[0]}`);
-  assert.deepEqual(entry.env, { CORPS_DAEMON_SOCK: SOCK, CORPS_DAEMON_SOCK: SOCK }, "带 socket 路径 (新旧两套前缀)");
+  assert.deepEqual(entry.env, { CORPS_DAEMON_SOCK: SOCK, CORPS_HOME: HOME }, "带 socket 路径与 home (relay 按 home 找口令; MCP 子进程未必继承 pane env)");
   assert.equal(entry.type, undefined, "不再有 type:http");
   assert.ok(!/token/i.test(raw), "产物里没有口令");
   // dist 没构建时入口文件不存在, 但路径必须落在 dist/mcp 下 (load-bearing)
   assert.ok(/\/dist\/mcp\/relay\.js$/.test(args[0]!) || existsSync(args[0]!), "指向 dist/mcp/relay.js");
 
   // stdio: 入口是全量 server.js
-  const stdio = prepareSessionMcp(dir, { socketPath: SOCK, transport: "stdio" });
+  const stdio = prepareSessionMcp(dir, { socketPath: SOCK, transport: "stdio", home: HOME });
   const sargs = (JSON.parse(readFileSync(stdio.file, "utf8")) as McpFile).mcpServers.corps!.args as string[];
   assert.ok(sargs[0]!.endsWith("/mcp/server.js"), `stdio 入口应指向 mcp/server.js, 实际: ${sargs[0]}`);
   assert.equal(stdio.file, spec.file, "同一个文件名, 内容随传输换");
 
   // 每次 spawn 都会调: 内容没变就不该重写 (mtime 不动)。
   const before = statSync(spec.file).mtimeMs;
-  prepareSessionMcp(dir, { socketPath: SOCK, transport: "stdio" });
-  prepareSessionMcp(dir, { socketPath: SOCK, transport: "stdio" });
+  prepareSessionMcp(dir, { socketPath: SOCK, transport: "stdio", home: HOME });
+  prepareSessionMcp(dir, { socketPath: SOCK, transport: "stdio", home: HOME });
   assert.equal(statSync(spec.file).mtimeMs, before, "同样内容重复调用不应重写");
 
   // 参数: 只加 --mcp-config, 绝不加 --strict-mcp-config (那会挡掉用户自己的 MCP)。
