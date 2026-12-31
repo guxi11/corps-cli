@@ -175,7 +175,7 @@ const ticketRecords = (records: readonly DetailRecord[], t: Ticket): DetailRecor
 
 /** 浏览器收 gzip 吗 (ServerResponse.req 就是这条请求)。远端 svr 的 room / world 回包 5~70KB, 资源 200KB+, 全文本, 压后 1/5 ~ 1/8。 */
 const wantsGzip = (res: ServerResponse): boolean => /\bgzip\b/i.test(String(res.req?.headers["accept-encoding"] ?? ""));
-/** 浏览器收 brotli 吗 (Chrome / Firefox 只在 https 上声明 br, 本机 http 直连仍是 gzip)。 */
+/** 浏览器收 brotli 吗 (无头 chromium 经 http 直连实测也声明 br; 别的客户端 / 反代可能只给 gzip, 照旧回 gzip)。 */
 const wantsBr = (res: ServerResponse): boolean => /\bbr\b/i.test(String(res.req?.headers["accept-encoding"] ?? ""));
 const GZIP_MIN = 1024;
 /** 静态资源 br 质量: 一个版本只压一次 (按 etag 缓存、线程池里跑), 质量 11 比 9 再小 ~8% 但慢 ~15 倍 (chat.js 1.2s vs 80ms), 压在后台不占请求, 取 11。
