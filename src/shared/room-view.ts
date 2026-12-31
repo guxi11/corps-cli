@@ -667,8 +667,17 @@ export interface MonitorRoundFact {
   wakeInput?: string;
   /** monitor 这一轮额外读到的上下文 (room_read / read_channel / wizard_roster 的实际回包)。 */
   extraInputs?: Array<{ tool: string; args?: string; text: string }>;
-  /** 对应的 monitor turn id (取证用)。 */
+  /** 对应的 monitor turn id (取证用; oneshot = perceive 记录 id)。 */
   turnId?: string;
+  /** 这一轮是一次性判决 (wrc.channel.monitor.mode = oneshot): wakeInput 是喂给模型的 prompt, 这里是模型原文与结局。 */
+  oneshot?: OneShotFact;
+}
+export interface OneShotFact {
+  outcome: "verdict" | "host" | "skipped";
+  ms: number;
+  output?: string;
+  why?: string;
+  model?: string;
 }
 const MONITOR_RECHECK_MSG_RE = /人话 (\S+) 还没有你的判决/;
 

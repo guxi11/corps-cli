@@ -40,7 +40,7 @@ import { isMark, isTurn, turnDone } from "./chat-view.js";
 import { buildWorld, EMPTY_FACTS, withChatNameFallback, withData, type WorldFacts } from "./world.js";
 import { factsDigest } from "./facts-stable.js";
 import { scopeExtraInputs, scopeWakeInput } from "./monitor-scope.js";
-import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, monitorRounds, verdictFacts, type ChannelOf, lastSaidAt, memberNotes, roomCreatedAt, toRoomMsg, whoRef, wizardMessages, wokeRows, type MonitorRoundFact, type RoomFact, type RoomMsg } from "./room-view.js";
+import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, monitorRounds, verdictFacts, type ChannelOf, type OneShotFact, lastSaidAt, memberNotes, roomCreatedAt, toRoomMsg, whoRef, wizardMessages, wokeRows, type MonitorRoundFact, type RoomFact, type RoomMsg } from "./room-view.js";
 import { hasMonitor, roomHash, unnamedWizard, unreadCount, whoKey, type CardDetailWire, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
 import { scopeFacts, scopeStates, viewScope, visibleTurnIds, type ViewScope } from "./view-scope.js";
 import { channelOf, makeDirectory, roleInfo, roleStats, sessionsOf, spanKey, type SessionSpan } from "./role-view.js";
@@ -690,7 +690,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
           }
           if (!rounds.length) return { monitorRounds: rounds, ...(monitorShared ? { monitorShared: true } : {}) };
           type Extra = { tool: string; args?: string; text: string };
-          type Rec = { wakeInput: string; extraInputs: Extra[]; turnId: string };
+          type Rec = { wakeInput: string; extraInputs: Extra[]; turnId: string; oneshot?: OneShotFact; room?: string };
           const byRe = new Map<string, Rec>();
           const norm = (x: string): string => String(x || "").trim().replace(/^#/, "");
           const shortTool = (x: unknown): string => String(x || "").replace(/^.*__/, "");
@@ -700,6 +700,15 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
           {
             for (const rec of recentRecords(store.list(), Date.now() - HORIZON_MS)) {
               if (!sameSrc(ticket.src)(rec)) continue;
+              // 一次性判决 (oneshot) 没有 pane turn: 输入 = 喂给模型的 prompt, 输出 = 模型原文 (perceive 记录, 一句人话一条)。
+              if (rec.kind === "perceive") {
+                const re = norm(rec.re);
+                if (re && !byRe.has(re)) byRe.set(re, {
+                  wakeInput: rec.input, extraInputs: [], turnId: rec.id, room: rec.room,
+                  oneshot: { outcome: rec.outcome, ms: rec.ms, ...(rec.output !== undefined ? { output: rec.output } : {}), ...(rec.why ? { why: rec.why } : {}), ...(rec.model ? { model: rec.model } : {}) },
+                });
+                continue;
+              }
               if (!isTurn(rec) || !rec.target || !/#monitor(?:-\d+)?$/.test(rec.target)) continue;
               const results = new Map<string, string>();
               for (const it of rec.items ?? []) if (it.t === "tool_result") results.set(it.toolUseId, it.body);
@@ -730,6 +739,8 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
           const enriched = rounds.map((rr) => {
             const rec = byRe.get(norm(rr.re || rr.id)) || byRe.get(norm(rr.id));
             if (!rec) return rr;
+            // oneshot 的 prompt 只含它那一个 room 的内容: 那个 room 可见就整份给, 否则一个字都不给。
+            if (rec.oneshot) return visible && !visible.has(rec.room ?? "") ? rr : { ...rr, wakeInput: rec.wakeInput, oneshot: rec.oneshot, turnId: rec.turnId };
             const wake = visible ? scopeWakeInput(rec.wakeInput, visible) : rec.wakeInput;
             const extras = visible ? scopeExtraInputs(rec.extraInputs, visible) : rec.extraInputs;
             return { ...rr, ...(wake ? { wakeInput: wake } : {}), ...(extras.length ? { extraInputs: extras } : {}), turnId: rec.turnId };

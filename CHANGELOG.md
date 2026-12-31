@@ -25,6 +25,7 @@
 
 ### Fixed
 - **依赖树里同一棵子树重复出现** (人 z 手机端: corps-45 及其下 Carol 青蛙既挂在 wezard 工作区顶层下、又挂在 me-z 下) — `topsOf` 把顶层 room 里「持有人 ≠ 顶层持有人」的根 (`rest`) 当成员行, 却又把它的 children 也并进顶层的下游, 同一子树画两遍, `n/m` 下游计数同样重算; 现在只展开持有人 = 顶层持有人的根的下游, `rest` 根的下游只出现在它自己那一行下。回归: `tests/list-tree-dedup.dom.mjs` (修前 5 行, 修后 3 行)。
+- **monitor 判断详情看不到一次性判决的输入** (人 z a0a9107b.6: 详情里报「未找到这一轮的 monitor 原始注入记录 (超出详情窗口 / 旧版 daemon)」) — oneshot 判决没有 pane, 也就没有 turn 记录可配。现在每次判决落一条 detail 记录 `kind:"perceive"` (`shared/detail-store.ts` `PerceiveRecord`, id = `perceive:<人话 id>`, 重判覆盖, 24h TTL; `daemon/detail.ts` `recordPerceive`, 转发给 svr, svr 的 `isDetailRecord` 认这个 kind): 喂给模型的 prompt 原文、模型原样回复、结局 (`verdict` / `host` / `skipped`) 与原因、用时、模型。`/api/room` 的 monitor 详情按 re 配对 (`MonitorRoundFact.oneshot`), 非全权查看者只在记录所属 room 可见时整份给。前端: oneshot 轮显示「一次性判决输入 · 模型 · 用时」+「模型原样回复」, 没成时写明交了 host 还是未代判; 没有输入记录的轮按情形说清 (daemon 兜底代判 / 留档过 24h 或早于留档上线), 不再提「旧版 daemon」。
 - **消息正文 `& < > " '` 被双重转义成字面 `&gt;` `&#39;`** (移动端盘点 M-09) — `detail-render.ts` 把 markdown 原文 `escHtml` 后塞进 `<script>`, 浏览器不解码; 改为 JSON 承载 (`mdSrc`, `application/json`, `</script` / `<!--` 不提前收口), `chat.js` `fillMd` 读侧 `JSON.parse` (非 JSON 回退原文)。`tests/md-src-roundtrip.test.ts`。
 - **流式刷新不跟到底** — 消息列 `overflow-anchor:none` 而 `ipRender` (4s 过程刷新) 没有滚动护栏, 贴底看进行中的过程时新步骤长出来不跟 (实测落后 123px); 现在画前记 `scrollState`、画后 `restore`: 贴底跟到底, 上滑时按首个可见行对齐不被拽回。`tests/stream-scroll.dom.mjs`。
 - **rolepage `#stats` 直达链接无效** — 启动途中 URL 同步 (`syncUrl`) 会抹掉 fragment, 带 `#stats` 打开页面落不到统计面板; 现在启动时先记下 `BOOT_HASH` 再恢复面板 (新增的 `#me` 同理)。

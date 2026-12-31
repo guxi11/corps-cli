@@ -26,6 +26,19 @@ export interface OneShotPerceiveDeps {
   /** 照 room_activate 落判决 (refs = 名字 / `host`; 空 = 判不回应)。 */
   activate: (room: string, re: string, refs: readonly string[], why: string) => { ok: true } | { ok: false; reason: string };
   handToHost: (room: string, row: MsgRow, why: string) => boolean;
+  /** 每次判决的输入 / 输出留档 (rolepage 的 monitor 判断详情读它); 不给 = 不留。 */
+  record?: (r: PerceiveRun) => void;
+}
+
+/** 一次判决的留档: 喂了什么、回了什么、结局。 */
+export interface PerceiveRun {
+  room: string;
+  re: string;
+  input: string;
+  output?: string;
+  outcome: "verdict" | "host" | "skipped";
+  why?: string;
+  ms: number;
 }
 
 export const createOneShotPerceiver = (d: OneShotPerceiveDeps) => {
@@ -36,19 +49,29 @@ export const createOneShotPerceiver = (d: OneShotPerceiveDeps) => {
     const row = s ? awaitingVerdict(s, now()) : undefined;
     if (!s || !row) return;
     const t0 = now();
+    const input = perceivePrompt(d.factsOf(s, row));
+    let output: string | undefined;
     let why: string;
+    const keep = (outcome: PerceiveRun["outcome"], w?: string): void =>
+      d.record?.({ room, re: row.id, input, ...(output !== undefined ? { output } : {}), outcome, ...(w ? { why: w } : {}), ms: now() - t0 });
     try {
-      const v = parseVerdict(await d.generate(perceivePrompt(d.factsOf(s, row))));
+      output = await d.generate(input);
+      const v = parseVerdict(output);
       if (v) {
         const r = d.activate(room, row.id, v.to, v.reason);
-        if (r.ok) { d.log?.info({ room, re: row.id, to: v.to, why: v.reason, ms: now() - t0 }, "perceptron: 一次性判决"); return; }
+        if (r.ok) {
+          keep("verdict");
+          d.log?.info({ room, re: row.id, to: v.to, why: v.reason, ms: now() - t0 }, "perceptron: 一次性判决");
+          return;
+        }
         why = "判决被拒 (" + r.reason + ")";
       } else why = "判决输出解析不出";
     } catch (e) { why = "一次性判决失败 (" + errText(e).slice(0, 200) + ")"; }
     // 等模型这段时间里它可能已被判过 / 被新人话取代: 那就不再代判。
     const still = d.stateOf(room);
-    if (!still || awaitingVerdict(still, now())?.id !== row.id) return;
+    if (!still || awaitingVerdict(still, now())?.id !== row.id) { keep("skipped", why); return; }
     const ok = d.handToHost(room, row, "perceptron " + why + ", 交 host");
+    keep(ok ? "host" : "skipped", why);
     d.log?.warn({ room, re: row.id, why, toHost: ok }, "perceptron: 一次性判决没成, 转 host");
   };
   return async (rooms: ReadonlyMap<string, readonly MsgRow[]>): Promise<"ok"> => {

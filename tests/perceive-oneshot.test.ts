@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { applyOp, type MsgRow, type RoomState } from "../src/shared/room.js";
 import { awaitingVerdict } from "../src/shared/monitor-fallback.js";
 import { parseVerdict, perceivePrompt, type PerceiveFacts } from "../src/shared/perceive-oneshot.js";
-import { createOneShotPerceiver } from "../src/daemon/perceive-oneshot.js";
+import { createOneShotPerceiver, type PerceiveRun } from "../src/daemon/perceive-oneshot.js";
 import { H, room as mkRoom, say, uid, W } from "./room-fixture.js";
 
 const A = W(uid(1)), M = W(uid(9)), H1 = H("u1");
@@ -42,9 +42,9 @@ const withMonitor = (): RoomState => {
 const human = (s: RoomState, text = "登录挂了", at = T0): MsgRow => say(s, { author: H1, kind: "say", text, origin: "inbound" }, { now: at });
 const facts = (s: RoomState, row: MsgRow): PerceiveFacts => ({ room: s.id, label: "", notice: "", note: "", candidates: [], recent: [], target: { id: row.id, author: "z", text: row.text } });
 
-type Rec = { activated: { re: string; refs: readonly string[]; why: string }[]; host: { re: string; why: string }[] };
+type Rec = { activated: { re: string; refs: readonly string[]; why: string }[]; host: { re: string; why: string }[]; runs: PerceiveRun[] };
 const shell = (s: RoomState, gen: (p: string) => Promise<string>, act: (refs: readonly string[]) => { ok: true } | { ok: false; reason: string } = () => ({ ok: true })) => {
-  const rec: Rec = { activated: [], host: [] };
+  const rec: Rec = { activated: [], host: [], runs: [] };
   const run = createOneShotPerceiver({
     now: () => T0 + 1_000,
     stateOf: (id) => (id === s.id ? s : undefined),
@@ -52,6 +52,7 @@ const shell = (s: RoomState, gen: (p: string) => Promise<string>, act: (refs: re
     generate: gen,
     activate: (_room, re, refs, why) => { rec.activated.push({ re, refs, why }); return act(refs); },
     handToHost: (_room, row, why) => { rec.host.push({ re: row.id, why }); return true; },
+    record: (r) => { rec.runs.push(r); },
   });
   return { run: (rows: MsgRow[]) => run(new Map([[s.id, rows]])), rec };
 };
@@ -65,6 +66,9 @@ await (async () => {
   assert.equal(await run([row]), "ok");
   assert.deepEqual(rec.activated, [{ re: row.id, refs: ["host"], why: "bug 报告" }]);
   assert.equal(rec.host.length, 0);
+  assert.equal(rec.runs.length, 1, "判决留档");
+  assert.deepEqual({ ...rec.runs[0]!, input: "" }, { room: s.id, re: row.id, input: "", output: '{"to":["host"],"reason":"bug 报告"}', outcome: "verdict", ms: 0 });
+  assert.ok(rec.runs[0]!.input.includes("登录挂了"), "留档的是实际喂给模型的 prompt");
 })();
 
 await (async () => {
@@ -75,6 +79,9 @@ await (async () => {
   assert.equal(await run([row]), "ok", "失败也推游标 (重试归 monitor-fallback)");
   assert.equal(rec.host.length, 1);
   assert.match(rec.host[0]!.why, /一次性判决失败/);
+  assert.equal(rec.runs[0]!.outcome, "host");
+  assert.equal(rec.runs[0]!.output, undefined, "调用失败没有模型原文");
+  assert.match(rec.runs[0]!.why ?? "", /一次性判决失败/);
 })();
 
 await (async () => {
@@ -99,6 +106,7 @@ await (async () => {
   const { run, rec } = shell(s, async () => { human(s, "算了", T0 + 500); throw new Error("boom"); });
   await run([row]);
   assert.equal(rec.host.length, 0);
+  assert.equal(rec.runs[0]!.outcome, "skipped", "被取代的那句也留档 (结局 skipped)");
 })();
 
 await (async () => {

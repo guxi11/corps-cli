@@ -60,7 +60,7 @@ import { startMirror, type MirrorDispatchArgs } from "./mirror-bridge.js";
 import { backendFor, prewarmShell, runTmux, setTmuxTimeoutReporter, spawnTmuxClaude } from "./spawn-tmux.js";
 import { bindCardChannel, makeApprovalActionHandler, makeApproveHandler, releaseForSkipAll, requestConfirm, hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow } from "./approval.js";
 import { tailnetIp } from "./tailscale.js";
-import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, recordCharter, backfillCharter, lastChannelOf, setChannelRef, setViewAuthn, targetOfSession, lastTurnTsOf } from "./detail.js";
+import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, recordCharter, recordPerceive, backfillCharter, lastChannelOf, setChannelRef, setViewAuthn, targetOfSession, lastTurnTsOf } from "./detail.js";
 import { findJsonlBySid } from "./session/transcript.js";
 import { EMPTY_FACTS, snapshotWizardCwd, type WorldFacts, type WorldFactWizard } from "../shared/world.js";
 import { stabilize } from "../shared/facts-stable.js";
@@ -3725,6 +3725,10 @@ const main = async (): Promise<void> => {
     });
     monitorPreflight = monitorFallback.preflight;
     // perceptron 一次性判决 (monitor 无头化): 输入 = monitor 笔记 / 群记忆 + 候选职责 + 最近 N 条 + 待判人话。
+    const perceiveSpec = (): { model?: string; effort?: string } => {
+      const pick = pickTier(cfg, cfg.wrc.channel.monitor.tier, {}, resolveCliBackend(cfg.wrc).name);
+      return pick.ok ? { ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) } : {};
+    };
     monitorPerceive = createOneShotPerceiver({
       log: roomLog,
       stateOf: roomState,
@@ -3748,8 +3752,7 @@ const main = async (): Promise<void> => {
       generate: async (prompt) => {
         const backend = resolveCliBackend(cfg.wrc);
         if (!backend.oneShotArgs) throw new Error("后端 " + backend.name + " 没有一次性 (-p) 模式");
-        const pick = pickTier(cfg, cfg.wrc.channel.monitor.tier, {}, backend.name);
-        const spec = pick.ok ? { ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) } : {};
+        const spec = perceiveSpec();
         // claude 家族不挂 MCP (用户自己的 MCP 冷启动拖慢判决; 判决本来就不给工具)。
         const args = [...backend.oneShotArgs(prompt, spec), ...(isClaudeFamily(backend.name) ? ["--strict-mcp-config"] : [])];
         return runOneShot(backend.bin, args, join(expandHome(cfg.daemon.stateDir), "perceive-cwd"), cfg.wrc.channel.monitor.timeoutSec * 1000);
@@ -3767,6 +3770,13 @@ const main = async (): Promise<void> => {
         hub.write(room, [{ op: "perceive", at: Date.now(), room, duty: row.id, to: [host], asker: row.author, by: DAEMON, why }]);
         hub.kick();
         return true;
+      },
+      // 留档给 rolepage 的 monitor 判断详情 (一次性判决没有 pane turn 可读)。
+      record: (r) => {
+        const s = roomState(r.room);
+        const mon = s ? monitorsOf(s)[0] : undefined;
+        const spec = perceiveSpec();
+        recordPerceive({ ...r, target: (mon ? roomWizardOf(mon.id)?.target : undefined) ?? "", ...(spec.model ? { model: spec.model + (spec.effort ? "/" + spec.effort : "") } : {}) });
       },
     });
     monitorFallbackScan = monitorFallback.scan;
