@@ -94,7 +94,9 @@ const server = createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = "http://127.0.0.1:" + server.address().port;
-const browser = await chromium.launch({ channel: "chrome", args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] }).catch(() => chromium.launch({ args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] }));const cached = (pg) => pg.evaluate(() => { const c = JSON.parse(localStorage.getItem("corps.role.listTreeCache.v1") || "{}"); const b = Object.values(c.buckets || {})[0] || {}; const r = (b.tree && b.tree.roots) || []; return { n: r.length, first: r[0] && r[0].card.title }; });
+const browser = await chromium.launch({ channel: "chrome", args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] }).catch(() => chromium.launch({ args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] }));
+// 树快照: 内存里那份 (IndexedDB 落盘的就是它, 写盘有合并窗口, 假时钟下不等)。
+const cached = (pg) => pg.evaluate(() => { const c = window.__TG.cache; const b = Object.values(c.buckets || {})[0] || {}; const r = (b.tree && b.tree.roots) || []; return { n: r.length, first: r[0] && r[0].card.title }; });
 const fresh = async () => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
@@ -176,7 +178,7 @@ try {
     for (let i = 0; i < 40 && refreshes() < before + 2; i++) { await page.clock.fastForward(20000); await page.waitForTimeout(100); }
     assert.equal(refreshes(), before + 2, "R2 已发出");
     const g2 = gen;   // R2 的世代 (R1 = g2-1)
-    await page.waitForFunction((t) => { const c = JSON.parse(localStorage.getItem("corps.role.listTreeCache.v1") || "{}"); const b = Object.values(c.buckets || {})[0]; return !!b && b.tree.roots[0].card.title === t; }, "任务 0 g" + g2, { timeout: 10000 });
+    await page.waitForFunction((t) => { const c = window.__TG.cache; const b = Object.values(c.buckets || {})[0]; return !!b && b.tree.roots[0].card.title === t; }, "任务 0 g" + g2, { timeout: 10000 });
     const r2 = await cached(page);
     assert.equal(r2.first, "任务 0 g" + g2, "R2 先落地: 缓存是新世代: " + JSON.stringify(r2));
     await page.waitForTimeout(3500);   // R1 迟到

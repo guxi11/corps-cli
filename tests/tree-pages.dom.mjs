@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
+import { idbFirst, idbPatch, until } from "./support/web-idb.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const loadChromium = async () => {
@@ -105,24 +106,22 @@ try {
   assert.equal(await rows(), 300, "加载更多翻到 300 棵");
 
   // 2) 缓存快照过期后 reload: 先摆 300 行缓存, 后台刷新必须按页回放 (offset 0 / limit 200, offset 200 / limit 100), 刷新完仍是 300 棵 —— 不缩回 200
-  await page.evaluate(() => {
-    const k = "corps.role.listTreeCache.v1";
-    const o = JSON.parse(localStorage.getItem(k) || "{}");
-    Object.keys(o.buckets || {}).forEach((b) => { o.buckets[b].at = Date.now() - 60_000; });
-    localStorage.setItem(k, JSON.stringify(o));
-  });
+  await until(async () => { const b = await idbFirst(page, "tree|"); return b && b.tree.roots.length === 300; });
+  await idbPatch(page, "tree|", "return Object.assign({}, v, { at: Date.now() - 60000 });");
   const mark = reqs.length;
   dutiesDelay = 300;   // 让缓存行先摆一会儿, 再看刷新回包后的结果
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => document.querySelectorAll(".ci.top").length >= 300, null, { timeout: 5000 });
-  for (let i = 0; i < 50 && reqs.slice(mark).filter((r) => !r.keys.length).length < 2; i++) await page.waitForTimeout(100);
+  // 分页回放只数按页取的 (带 treeOffset); 按 room 补树 (treeRooms=, tgEnsureRooms) 是另一条线, 不在这里数。
+  const paged = (r) => !r.keys.length && r.treeOffset !== null;
+  for (let i = 0; i < 50 && reqs.slice(mark).filter(paged).length < 2; i++) await page.waitForTimeout(100);
   await page.waitForTimeout(900);
   dutiesDelay = 0;
-  const refresh = reqs.slice(mark).filter((r) => !r.keys.length).map((r) => [r.treeOffset, r.treeLimit, r.enrich]);
+  const refresh = reqs.slice(mark).filter(paged).map((r) => [r.treeOffset, r.treeLimit, r.enrich]);
   assert.deepEqual(refresh.map((r) => r.slice(0, 2)), [["0", "200"], ["200", "100"]], "刷新按页回放: " + JSON.stringify(refresh));
   assert.equal(refresh[1][2], "0", "后续页不再要求补过程摘要 (enrich=0)");
   assert.equal(await rows(), 300, "刷新后仍是 300 棵, 没缩回 200");
-  assert.equal(await page.evaluate(() => { const c = JSON.parse(localStorage.getItem("corps.role.listTreeCache.v1") || "{}"); const b = Object.values(c.buckets || {})[0] || {}; return b.tree && b.tree.roots.length; }), 300, "缓存里也是 300 棵");
+  assert.equal(await until(async () => { const b = await idbFirst(page, "tree|"); return b && Date.now() - b.at < 5000 ? b : null; }).then((b) => b && b.tree.roots.length), 300, "缓存里也是 300 棵");
 
   // 3) 第 250 棵 (在第 200 棵之后) 点开: 发 keys 请求补详情 (服务端在整片森林里找, 见 tests/duties-tree-page.test.ts)
   const far = page.locator('.ci.top[data-room="' + rooms[249] + '"]');
@@ -131,7 +130,7 @@ try {
   await page.waitForTimeout(500);
   const kreq = reqs.slice(km).find((r) => r.keys.length);
   assert.ok(kreq && kreq.keys.includes("c249"), "点第 250 棵触发 keys=c249: " + JSON.stringify(kreq));
-  const det = await page.evaluate(() => JSON.parse(localStorage.getItem("corps.role.listTreeDetail.v1") || "{}").map || {});
+  const det = await until(async () => { const d = await idbFirst(page, "detail|"); return d && d.map && d.map.c249 ? d.map : null; }) || {};
   assert.equal(det.c249 && det.c249.dg, "按需详情:c249", "第 250 棵的详情补到了");
 
   assert.deepEqual(errs, [], "页面无 JS 报错");

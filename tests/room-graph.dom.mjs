@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import { demoChannelWorld } from "./fixture-channel-world.mjs";
+import { idbDel, idbFirst, until } from "./support/web-idb.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** playwright 不是本仓库的依赖 (rolepage 的运行环境用不到它): 本机装了就直接用, 否则跳过。
@@ -2147,7 +2148,7 @@ try {
     await pg.waitForTimeout(500);
     const A1 = await look();
     assert.ok(A1[0] && !A1[0].live && A1[0].pv === "最后一句-" + R5, "成员转空闲后: 第二行 = 最后一条消息, 不再是缓存里的旧「正在」: " + JSON.stringify(A1));
-    const cached = await pg.evaluate(() => (JSON.parse(localStorage.getItem("corps.role.listTreeDetail.v1") || "{}").map || {})["lb-i5"]);
+    const cached = await until(async () => { const d = await idbFirst(pg, "detail|"); const x = d && d.map && d.map["lb-i5"]; return x && x.live === undefined ? x : null; }, 3000) || ((await idbFirst(pg, "detail|")) || { map: {} }).map["lb-i5"];
     assert.ok(cached && cached.live === undefined, "详情缓存里的旧 live 随服务端不再给而清掉: " + JSON.stringify(cached));
     assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join("; "));
     await pg.close();
@@ -2194,7 +2195,7 @@ try {
     const K2 = await kidsOfFar();
     assert.ok(K2 && K2.length === 1, "刷新后下游仍在: " + JSON.stringify(K2));
     assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join("; "));
-    await pg.evaluate(() => { localStorage.removeItem("corps.role.listTreeCache.v1"); localStorage.removeItem("corps.role.listTreeDetail.v1"); });
+    await idbDel(pg, "tree|"); await idbDel(pg, "detail|");
     await pg.close();
     globalThis.__extraRooms = []; globalThis.__tree = undefined; globalThis.__treeTotal = undefined; globalThis.__treeByRooms = undefined; globalThis.__treeRoomsAsked = undefined;
   }
