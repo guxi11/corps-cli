@@ -2476,7 +2476,7 @@
       memName = t.node ? lordName : '';
       land = t.node ? '<span class="ci-mem" data-pick="member" title="' + esc('成员 ' + lordName + ' · 领地 ' + terr + ' · 点击只选该成员 (自动补全全部 rooms)') + '">' + esc(lordName) + '</span><span class="ci-sep">：</span>' : '';
       // 第二行 = 最近一句的正文, 不再带说话人 (说话人是谁看成员名 / 点进去看)。
-      pv = r && r.last ? flatText(r.last.preview) : '';
+      pv = r && r.last ? lastPv(r.last) : '';
       pvHtml = t.live ? liveHTML(t.live) : esc(pv);
       roomTip = roomName;
       tip = (lordName ? lordName + '：' : '') + title + ' · room ' + roomName + ' · 领地 ' + terr + (t.dg ? ' · 做: ' + t.dg : '') + ' · 点整行看成员, 点话题打开 room';
@@ -2484,7 +2484,7 @@
       attrs = ' data-room="' + esc(t.room) + '"' + (t.node && t.node.target ? ' data-role="' + esc(t.node.target) + '"' : '');
     } else {
       var node = t.node, nid = node ? node.target : '';
-      var rm = roomById(t.room), lastp = rm && rm.last ? flatText(rm.last.preview) : '';
+      var rm = roomById(t.room), lastp = rm && rm.last ? lastPv(rm.last) : '';
       // 子会话 chat item 同样: 显式 room 名优先, 没起名才回落到 duty 标题。
       title = (rm && rm.title) || t.title || '(没有标题)';
       var mf = t.holder && t.holder.kind === 'human' ? null : meFaceOf(node);
@@ -2775,7 +2775,7 @@
       if (!kids.length) return [t];
       var rm = roomById(t.room);
       // 给下游带上去: 祖先的 room 与 room 最近消息预览 (用来判断成员行是否在重复抄同一句)
-      var next = { rooms: (anc ? anc.rooms : []).concat([t.room]), pvs: (anc ? anc.pvs : []).concat([rm && rm.last ? flatText(rm.last.preview) : '']) };
+      var next = { rooms: (anc ? anc.rooms : []).concat([t.room]), pvs: (anc ? anc.pvs : []).concat([rm && rm.last ? lastPv(rm.last) : '']) };
       return [t].concat(kids.reduce(function (a, k, i) { return a.concat(rows(k, false, next, (guides || []).concat([i < kids.length - 1]))); }, []));
     };
     var pinGroups = pinned.map(function (t) { return rows(t, true, null, []); });
@@ -3157,7 +3157,8 @@
       if (!r) return;
       if (out.some(function (x) { return x.roomId === r.id; })) return;
       // 从 chat item 点整行进组合时, 打开的这一项用 chat item 上展示的名字 (labels), 不用另一个来源的名字。
-      out.push({ roomId: r.id, roomName: labels[r.id] || roomNameOf(r, r.id) });
+      // 例外: room 起过显式名 (title) 时 chat item 本来就显示它 —— 用实时的名字, 别让快照把之后的改名 (成员 / 别的标签页改的) 挡在旧名上。
+      out.push({ roomId: r.id, roomName: (r.title ? '' : labels[r.id]) || roomNameOf(r, r.id) });
     });
     if (!out.length) return null;
     return { role: m ? m.role : D.role, rooms: out, roomId: out[0].roomId, roomName: out[0].roomName };
@@ -4914,9 +4915,32 @@
   // noDg: 同一轮说了好几句时, 活动条只挂在第一句上 (listHTML / streamHTML 按轮记)。
   // corps 系统通知 (kind=system、作者是系统身份; 「会话已结束」「room 改名」…): 一行居中小灰字, 无头像无作者名, 与成员进出同款 (noteHTML)。
   // 多行的 (/usage /help 的报表、带代码块的回执) 是内容不是通知, 仍走下面的折叠气泡。
+  // 系统行正文开头的 `[corps] ` 头: 居中灰字本身就说明是系统通知, 头只是 IM 里认作者用的, 这里去掉 (读侧认两代品牌, 同 SYSTEM_IDS)。
+  var SYS_HEAD_RE = new RegExp('^\\[(?:' + Object.keys(SYSTEM_IDS).join('|') + ')\\]\\s*');
+  // 改名行 (daemon renameNoticeText: `✏️ room 改名: 旧 → 新`): 主文只说改成了什么, 旧名 (常是首句自动摘要的长文) 进下面的灰框。
+  // 名字里也可能有 ` → `: 旧名多是长摘要, 新名短, 按最后一个切。
+  var RENAME_RE = /^✏️ room 改名: ([\s\S]*) → ([\s\S]*)$/;
+  var renameNote = function (text) {
+    var x = RENAME_RE.exec(text);
+    if (!x) return null;
+    var from = x[1] === '(无名)' ? '' : x[1], to = x[2] === '(清空)' ? '' : x[2];
+    return { text: to ? '✏️ 改名为「' + to + '」' : '✏️ 清掉了 room 名', ctx: from ? '原名：' + from : '' };
+  };
+  // 侧栏预览同一个读法 (预览服务端截到 80 字, 截掉了新名就只去头)。
+  var lastPv = function (last) {
+    var t = flatText(last.preview);
+    if (!isCorpsWho(last.author)) return t;
+    t = t.replace(SYS_HEAD_RE, '');
+    var rn = renameNote(t);
+    return rn ? rn.text : t;
+  };
+  var sysNoteOf = function (m, ctx) {
+    var text = String(m.text).trim().replace(SYS_HEAD_RE, ''), rn = renameNote(text);
+    return { id: m.id, note: 'sys' + (rn ? ' rename' : ''), text: rn ? rn.text : text, ctx: rn ? rn.ctx : '', room: m.room, roomLabel: ctx ? m.roomLabel : '', at: m.at };
+  };
   var isSysNotice = function (m) { return m.kind === 'system' && isCorpsWho(m.author) && !/\n/.test(String(m.text || '').trim()); };
   var msgHTML = function (m, ctx, cont, noDg, prevSrc, opt) {
-    if (isSysNotice(m)) return noteHTML({ id: m.id, note: 'sys', text: String(m.text).trim(), room: m.room, roomLabel: ctx ? m.roomLabel : '', at: m.at });
+    if (isSysNotice(m)) return noteHTML(sysNoteOf(m, ctx));
     if (m.text !== undefined) MSG_TEXT[m.id] = m.text || '';
     if (m.turn && m.text) { var tt = TURN_TEXTS[m.turn] || (TURN_TEXTS[m.turn] = []); if (tt.indexOf(m.text) < 0) tt.push(m.text); }
     var author = nodeIdOf(m.author);
@@ -4951,7 +4975,8 @@
   // 成员进出 = 居中的小号灰色系统通知 (服务端已把同类连续变动折成一条, 文案也是它写好的)。
   var noteHTML = function (n) {
     return '<div class="rv-sys ' + esc(n.note || n.kind || '') + '" data-id="' + esc(n.id) + '" data-hl-sys="1"' + (n.room ? ' data-hl-room="' + esc(n.room) + '"' : '') + '><span>' + esc(n.text) +
-      (n.roomLabel ? ' · ' + esc(n.roomLabel) : '') + '</span><time>' + esc(fmtDay(n.at || n.ts)) + '</time></div>';
+      (n.roomLabel ? ' · ' + esc(n.roomLabel) : '') + '</span><time>' + esc(fmtDay(n.at || n.ts)) + '</time>' +
+      (n.ctx ? '<div class="rv-sys-ctx">' + esc(n.ctx) + '</div>' : '') + '</div>';
   };
   // <notes-merge>: 通知按 at 插进已加载的那一段消息里; 还有更早的页 (earlier) 时, 早于最早一条已加载消息的通知先不画 (翻到那一页才出现)。
   var mergeNotes = function (msgs, notes, earlier, cards) {
@@ -6348,6 +6373,11 @@
     }); };
     if (r.room && r.room.members) r.room = Object.assign({}, r.room, { members: fixM(r.room.members) });
     if (r.room) applyRoomTitleOverride(r.room);
+    // room 快照 (4s 一拍) 比世界快照 (6s 一拍, 还要整包构建) 新时, 它带的名字就是最新的: 回写 W.rooms 并重画侧栏 ——
+    // 别人 (成员 / 别的标签页) 改了正开着的 room 的名, 详情里改名行一到, 侧栏 chat item 跟着变, 不再落后一拍世界。
+    var wr = r.room && (r.at || 0) > (W.at || 0) ? roomById(r.room.id) : null;
+    var renamed = !!wr && (wr.title || '') !== (r.room.title || '');
+    if (renamed) wr.title = r.room.title;
     D.room = r.room; D.label = r.label || ''; D.members = fixM(r.members); D.duties = r.duties || []; D.roomGraph = r.graph || null; D.createdAt = r.createdAt || 0;
     D.verdicts = {}; (r.verdicts || []).forEach(function (v) { D.verdicts[v.msg] = v; });
     D.monitorRounds = r.monitorRounds || []; D.monitorShared = !!r.monitorShared;
@@ -6356,6 +6386,7 @@
     D.cards = r.cards || [];
     D.live = r.live || [];
     D.total = r.total || 0; D.earlier = r.earlier || ''; D.at = r.at;
+    if (renamed) renderSide();
   };
   // 每个 room 最近一次的回包: 点开时先用它即时渲染 (不等网络), 后台照常取新的盖上去。只存 60 条的首页, 最多 12 个 room。
   var roomCache = {}, roomCacheOrder = [];

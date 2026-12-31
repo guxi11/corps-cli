@@ -2343,6 +2343,9 @@ button.gs-src { cursor: pointer }
 .rv-sys { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 0 8px; margin: 8px 12px; padding: 0 4px; min-width: 0; color: var(--faint); font-size: 11.5px; line-height: 1.6; text-align: center; overflow-wrap: anywhere }
 .rv-sys time { flex: none; font-size: 10.5px; opacity: .8 }
 .rv-sys.remove > span { color: var(--mute) }
+/* 系统行的次要内容 (改名行的原名长文): 主文下一整行, 浅灰底框, 左对齐、最多三行 */
+.rv-sys-ctx { flex: 0 1 100%; max-width: min(560px, 100%); margin: 3px auto 0; padding: 5px 10px; border-radius: 6px; background: var(--them); color: var(--faint); font-size: 11px; line-height: 1.5; text-align: left; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
+.rv-sys.rename > span { color: var(--mute) }
 /* wizard 全部聊天记录: 宪章块放在时间轴最顶, 默认收起成安静的一条 bar */
 .rv-charter-box { margin: 0 0 2px; border: 0; border-radius: 0; background: none; overflow: visible }
 .rv-charter-box.in-stream { margin: 6px 12px 8px }
