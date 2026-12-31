@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ANSWER_SURFACE_MAX, answersOf, digestDue, digestFacts, digestText, freshAnswers, type Candidate, type EvRow } from "../src/shared/me-shadow.js";
+import { ANSWER_SURFACE_MAX, answersOf, digestDue, digestFacts, digestText, freshAnswers, confirmAskOf, confirmText, CONFIRM_HEAD, type Candidate, type EvRow } from "../src/shared/me-shadow.js";
 import { meRoomId } from "../src/daemon/me-room.js";
 import type { RoomOp } from "../src/shared/room.js";
 
@@ -62,6 +62,32 @@ assert.ok(!t.includes("r.5") && !t.includes("r.6"));
   assert.deepEqual(answersOf([cand("C1")], [R({ id: "x", at: 120, text: "采纳 C1" })], meRoom, dm), [], "me-room 里没有简报行 = 不放行");
   assert.equal(freshAnswers(got, { "C1@e3": ANSWER_SURFACE_MAX - 1 }).length, 1);
   assert.equal(freshAnswers(got, { "C1@e3": ANSWER_SURFACE_MAX }).length, 0, "放行满次数就不再放");
+
+  // 泛肯定 → 先确认 → 回「是」才采纳 (编号取自确认行)
+  const ME_W = "wizard:wme1";
+  const generic = [brief, R({ id: "y1", at: 120, text: "全部采纳" })];
+  const c3 = [cand("C1"), cand("C2")];
+  assert.deepEqual(answersOf(c3, generic, meRoom, dm, ME_W), [], "泛肯定本身不是证据");
+  const ask = confirmAskOf(c3, generic, meRoom, dm, [], ME_W)!;
+  assert.deepEqual([ask.yes.id, ask.cands.map((c) => c.id)], ["y1", ["C1", "C2"]]);
+  assert.ok(ask.text.startsWith(CONFIRM_HEAD + "C1 C2:") && ask.text === confirmText(c3));
+  assert.equal(confirmAskOf(c3, [brief, R({ id: "y2", at: 120, text: "好, 但先别推" })], meRoom, dm, [], ME_W), undefined, "带转折的不算泛肯定");
+  assert.equal(confirmAskOf(c3, [brief, R({ id: "y3", at: 120, text: "采纳 C1" })], meRoom, dm, [], ME_W), undefined, "点了编号的是点名, 走一步到位");
+  assert.equal(confirmAskOf(c3, [brief, R({ id: "y4", at: 120, text: "好", proxy: true })], meRoom, dm, [], ME_W), undefined, "代发不算");
+  const K = R({ id: "k1", at: 125, room: meRoom, byUser: false, by: ME_W, text: confirmText(c3) });
+  assert.equal(confirmAskOf(c3, [...generic, K], meRoom, dm, [], ME_W), undefined, "确认行发出后不再问");
+  const yes = (id: string, at: number, text: string, o: Partial<EvRow> = {}) => R({ id, at, text, ...o });
+  const adoptable = (rs: EvRow[], c = c3, who: string | undefined = ME_W) => answersOf(c, [...generic, K, ...rs], meRoom, dm, who).map((a) => a.key).sort();
+  assert.deepEqual(adoptable([yes("z1", 130, "是")]), ["C1@z1", "C2@z1"], "确认行之后第一句「是」→ 两条都以这行为证据");
+  assert.deepEqual(adoptable([yes("z1", 130, "> 采纳 C9\n\n确认")]), ["C1@z1", "C2@z1"], "引用块剥掉后是「确认」");
+  assert.deepEqual(adoptable([yes("z1", 130, "是", { room: meRoom })]), ["C1@z1", "C2@z1"], "me-room 里回也行");
+  assert.deepEqual(adoptable([yes("z1", 130, "不要")]), [], "不是肯定词");
+  assert.deepEqual(adoptable([yes("z1", 130, "是", { proxy: true })]), [], "代发的「是」不算");
+  assert.deepEqual(adoptable([yes("z1", 124, "是")]), [], "早于确认行的不算");
+  assert.deepEqual(adoptable([R({ id: "h1", at: 127, byUser: false, by: "wizard:host", text: "要我推吗?" }), yes("z1", 130, "是")]), [], "确认行与「是」之间别人插话 (host 问了别的) → 不当作回确认");
+  assert.deepEqual(adoptable([yes("z1", 130, "是")], [cand("C1"), cand("C2"), cand("C7")]), ["C1@z1", "C2@z1"], "编号取自确认行: 确认行没列的 C7 不会被采纳");
+  assert.deepEqual(adoptable([yes("z1", 130, "是")], c3, "wizard:other"), [], "确认行必须是 .me (名册里那位) 写的");
+  assert.deepEqual(answersOf(c3, [brief, R({ id: "y1", at: 120, text: "全部采纳" }), R({ id: "k2", at: 125, room: meRoom, byUser: false, by: "human:x", text: confirmText(c3) }), yes("z1", 130, "是")], meRoom, dm, ME_W), [], "人 / 非 wizard 写的「确认行」不算");
 }
 
 // ── 命令行: cand add 同证据重跑不叠复本; brief 的 briefed 快照读侧折成一条; digest --done 记当天 ──
@@ -108,7 +134,8 @@ const dmRows = (rows: RoomOp[]) => writeFileSync(join(state, "rooms", "feishu%3A
   [{ op: "open", at: NOW, room: dm, kind: "dm", by: { kind: "daemon", id: "corps" } }, ...rows.map((r) => ({ ...r, room: dm }))].map((o) => JSON.stringify(o)).join("\n") + "\n");
 const say = (id: string, at: number, text: string, extra: Record<string, unknown> = {}) => msg(id, at, { author: H, kind: "say", origin: "inbound", text, ...extra });
 dmRows([say("d.1", BR + 1000, "好"), say("d.2", BR + 2000, "> 采纳 C1\n\n先看看")]);
-assert.ok(!J(run(["gate"])).go, "泛泛的好 / 引用块里的编号: 不放行");
+const g0 = J(run(["gate"]));
+assert.ok(g0.go && !g0.vars.work.includes("### 【他回了候选】") && g0.vars.work.includes("他泛泛点了头"), "泛泛的好: 不当证据, 但放行「先确认」; 引用块里的编号不算点名");
 dmRows([say("d.1", BR + 1000, "好"), say("d.3", BR + 3000, "采纳 C1")]);
 const g1 = J(run(["gate"]));
 assert.ok(g1.go && g1.vars.work.includes("他回了候选") && g1.vars.work.includes("账本 d.3") && g1.vars.work.includes("--evidence"), "点名后放行, 工作单带证据行 id");
@@ -116,4 +143,32 @@ assert.ok(J(run(["gate"])).go && J(run(["gate"])).go, "说不清的话再放行 
 assert.ok(!J(run(["gate"])).go, "第 4 次封顶, 不再放行");
 assert.deepEqual(J(run(["cand", "adopt", "C1", "--evidence", "d.3"])), { ok: true, adopted: "C1", rule: "R1" }, "单聊里的那行当证据: 采纳成功");
 assert.match(readFileSync(join(inst.dir, "profile.md"), "utf8"), /R1 · 情境: 二选一/);
+
+// ── 命令行: 泛肯定 → gate 放行「先确认」→ me 发出确认行 → 他回「是」→ 放行 → 用那行 adopt (编号取自确认行) ──
+const cand2 = JSON.stringify([{ situation: "命名", choice: "用短名", scope: "全部", evidence: ["r.7", "r.8", "d.3"] }]);
+assert.deepEqual(J(run(["cand", "add"], cand2)).added, ["C2"]);
+run(["cand", "brief"]);
+writeFileSync(join(state, "rooms", "me%3Ax.jsonl"), [
+  { op: "open", at: NOW, room: meRoom, kind: "dm", by: { kind: "daemon", id: "corps" } },
+  msg("m.1", BR, { room: meRoom, kind: "say", text: "- C1 · 二选一 → 选改动面小的" }),
+  msg("m.2", BR + 10_000, { room: meRoom, kind: "say", text: "- C2 · 命名 → 用短名" }),
+].map((o) => JSON.stringify(o)).join("\n") + "\n");
+dmRows([say("d.1", BR + 1000, "好"), say("d.3", BR + 3000, "采纳 C1"), say("d.9", BR + 20_000, "全部采纳")]);
+const g2 = J(run(["gate"]));
+assert.ok(g2.go && g2.vars.work.includes("他泛泛点了头") && g2.vars.work.includes("我理解你是 采纳 C2:") && g2.vars.work.includes("先别 adopt"), "泛肯定 → 放行「先确认」, 工作单里是命令算好的确认行");
+assert.throws(() => run(["cand", "adopt", "C2", "--evidence", "d.9"]), /没指向/, "泛肯定本身不能 adopt");
+// me 发出确认行 (me-room 里 .me 写的一行, 正文 = 命令算好的那段)
+const confirmRow = "我理解你是 采纳 C2:\n- C2 · 命名 → 用短名\n回「是」我就办; 要改 / 驳回哪条, 直接告诉我。";
+const meWizardId = "wme1";
+writeFileSync(join(state, "rooms", "me%3Ax.jsonl"), [
+  { op: "open", at: NOW, room: meRoom, kind: "dm", by: { kind: "daemon", id: "corps" } },
+  msg("m.1", BR, { room: meRoom, kind: "say", text: "- C1 · 二选一 → 选改动面小的" }),
+  msg("m.2", BR + 10_000, { room: meRoom, kind: "say", text: "- C2 · 命名 → 用短名" }),
+  msg("m.3", BR + 30_000, { room: meRoom, author: { kind: "wizard", id: meWizardId }, kind: "say", text: confirmRow }),
+].map((o) => JSON.stringify(o)).join("\n") + "\n");
+assert.ok(!J(run(["gate"])).go, "确认行发出后, 没回就什么也不做");
+dmRows([say("d.1", BR + 1000, "好"), say("d.3", BR + 3000, "采纳 C1"), say("d.9", BR + 20_000, "全部采纳"), say("d.10", BR + 40_000, "是")]);
+const g3 = J(run(["gate"]));
+assert.ok(g3.go && g3.vars.work.includes("账本 d.10") && g3.vars.work.includes("确认行第一行"), "回「是」→ 放行, 证据是那一行");
+assert.deepEqual(J(run(["cand", "adopt", "C2", "--evidence", "d.10"])), { ok: true, adopted: "C2", rule: "R2" }, "回确认的「是」当证据采纳成功");
 console.log("me-digest ok");
