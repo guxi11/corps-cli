@@ -42,7 +42,7 @@ assert.equal(artifact(dry), undefined);
 
 // 非派活工具不受影响。
 assert.deepEqual(present("chat_say", { ok: true, room: "r", id: "x.1", seq: 1, name: "ignored" }),
-  { ok: true, room: "r", id: "x.1", seq: 1 });
+  { ok: true, room: "r", id: "x.1" });   // seq 已是 id 的后缀, 回包不再带 (mcp-reply-size.test.ts)
 
 // 出站兜底: 把拼坏的 .undefined 换成一句人话 (变量名 / 代码里的 `.undefined` 不动)。
 assert.equal(scrubUndefinedName("已经交给 .undefined 评估，它还没交回。"), "已经交给 一个执行者 评估，它还没交回。");

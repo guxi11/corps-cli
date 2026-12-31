@@ -17,7 +17,7 @@ import { daemonRequest } from "../shared/daemon-client.js";
 import { DAEMON_TOKEN_HEADER, readDaemonToken } from "../shared/daemon-token.js";
 import { EFFORTS } from "../shared/effort.js";
 import { TIERS } from "../shared/config.js";
-import { present, recovery } from "./output.js";
+import { present, presentRoomManaged, recovery, type RoomStepRows } from "./output.js";
 import { askText, delegateRoute, listArg, spawnText, withNote } from "./args.js";
 import { MCP_SERVER } from "../shared/brand-ids.js";
 
@@ -500,19 +500,23 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         if (!members?.length) return fail(`${tool} failed: 开新 room 要给 \`with\` (拉进来的成员); 改已有 room 请给 \`room\``);
         return unwrap(tool, await daemonPost("/room/open", { with: members, ...(title ? { title } : {}) }));
       }
-      const steps: Record<string, unknown>[] = [];
+      // 各步的原始回包先收着, 成功时由 presentRoomManaged 压成最短的一句 (失败照旧带错误详情)。
+      const steps: RoomStepRows = { invites: [] };
+      const done: string[] = [];
       if (title !== undefined || notice !== undefined || auto !== undefined) {
         const r = await daemonPost("/room/name", { room, ...(title !== undefined ? { name: title } : {}), ...(notice !== undefined ? { notice } : {}), ...(auto !== undefined ? { auto } : {}) });
         if (!r.j.ok) return unwrap(tool, r);
-        steps.push({ name: present("room_name", r.j) });
+        steps.name = r.j;
+        done.push("name");
       }
       for (const who of members ?? []) {
         const r = await daemonPost("/room/invite", { room, who, ...(reason ? { reason } : {}), ...(history !== undefined ? { history } : {}) });
-        if (!r.j.ok) return fail(`${tool} failed (${who}): ${(r.j.reason ?? r.j.error ?? `http ${r.status}`) as string}${steps.length || members!.indexOf(who) ? "\n前面几步已生效: " + JSON.stringify(steps) : ""}`);
-        steps.push({ [who]: present("room_invite", r.j) });
+        if (!r.j.ok) return fail(`${tool} failed (${who}): ${(r.j.reason ?? r.j.error ?? `http ${r.status}`) as string}${done.length ? "\n前面几步已生效: " + done.join(", ") : ""}`);
+        steps.invites.push({ who, row: r.j });
+        done.push(who);
       }
-      if (!steps.length) return fail(`${tool} failed: 给了 \`room\` 却没说改什么 —— 给 \`with\` / \`title\` / \`notice\` 至少一样`);
-      return ok({ ok: true, room, steps });
+      if (!done.length) return fail(`${tool} failed: 给了 \`room\` 却没说改什么 —— 给 \`with\` / \`title\` / \`notice\` 至少一样`);
+      return ok(presentRoomManaged(steps, { ...(title !== undefined ? { title } : {}), ...(notice !== undefined ? { notice } : {}) }));
     },
   );
   registerAlias("room_name", { title: "room_name (merged into room({room, title, notice}))", description: "已并入 room({room, title, notice, auto})。",

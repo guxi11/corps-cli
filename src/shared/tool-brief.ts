@@ -28,11 +28,19 @@ const woke = (r: Record<string, unknown>): string => {
 const outputOf = (tool: string, input: Record<string, unknown>, r: Record<string, unknown>): string | undefined => {
   if (r.ok !== true) return undefined;
   if (tool === "room") {
-    const steps = Array.isArray(r.steps) ? r.steps.map(asRecord) : [];
-    const parts = steps.flatMap((s) => Object.entries(s).map(([k, v]) => ({ k, v: asRecord(v) })))
-      .filter(({ v }) => v.ok === true)
-      .map(({ k, v }) => k === "name" ? `改名「${strOrEmpty(v.name)}」` : k === "notice" ? "改了公告" : k === "with" || k === "invite" ? "拉人" : k);
-    return parts.length ? parts.map((p) => p + " ✓").join(" · ") : r.room && !steps.length ? `已开 ${roomTag(strOrEmpty(r.room))} ✓` : undefined;
+    // 新回包只剩 `{ok:true}` (+ 少数调用方不知道的事), 摘要以入参为准; 旧回包 (历史 transcript, 带 steps 数组) 同样成立。
+    if (!input.room) return r.room ? `已开 ${roomTag(strOrEmpty(r.room))} ✓` : undefined;
+    const title = typeof input.title === "string" ? input.title : undefined, notice = typeof input.notice === "string" ? input.notice : undefined;
+    const names = (v: unknown): string[] => (Array.isArray(v) ? v.map((x) => strOrEmpty(asRecord(x).who) || strOrEmpty(x)).filter(Boolean) : []);
+    const joined = names(r.joined), pending = names(r.pending);
+    const parts = [
+      title === undefined ? "" : title === "" ? "清除名字" : `改名「${title}」`,
+      notice === undefined ? "" : notice === "" ? "清除公告" : "改公告",
+      r.skipped ? "(已有显式名字, 未改)" : r.unchanged ? "(无变化)" : "",
+      joined.length ? `拉入 ${joined.join(", ")}` : "",
+      pending.length ? `待 host 批准: ${pending.join(", ")}` : "",
+    ].filter(Boolean);
+    return parts.length ? parts.join(" · ") + " ✓" : undefined;
   }
   if (tool === "spawn") {
     const name = strOrEmpty(r.name);

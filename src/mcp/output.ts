@@ -49,6 +49,52 @@ const dispatchSaid = (tool: string, source: Row): string => {
 const withSaid = (tool: string, picked: Row, source: Row): Row =>
   DISPATCH_TOOLS.has(tool) ? { ...picked, said: dispatchSaid(tool, source) } : picked;
 
+// 回包瘦身: 这些字段对调用方是纯噪声, 每次调用都白烧 token。
+//  · `seq`: 消息 id 就是 `<hash8>.<seq>`, 已在 `id` 里;
+//  · 空的 `woke` / `names` (没唤醒谁 / 与 `name` 重复): 缺省即「没有」;
+//  · `inherited:false` / `dispatched:true`: 默认值 / 有 `event` 就已蕴含。
+// 只删这几样; 调用方后续要用的 id / name / said / room / queued 一律保留。
+const slimMsg = (row: Row): Row => {
+  const { seq, woke, ...rest } = row;
+  return {
+    ...rest,
+    ...(typeof row.id === "string" || seq === undefined ? {} : { seq }),
+    ...(Array.isArray(woke) && woke.length === 0 ? {} : woke === undefined ? {} : { woke }),
+  };
+};
+const dropDupNames = (row: Row): Row => {
+  const { names, ...rest } = row;
+  const redundant = Array.isArray(names) && (names.length === 0 || (names.length === 1 && names[0] === row.name));
+  return { ...rest, ...(names === undefined || redundant ? {} : { names }) };
+};
+const dropSpawnDefaults = (row: Row): Row => {
+  const { inherited, dispatched, ...rest } = row;
+  return { ...rest, ...(inherited === false || inherited === undefined ? {} : { inherited }), ...(dispatched === true || dispatched === undefined ? {} : { dispatched }) };
+};
+
+/** `room` 开新 adhoc 的回包: 只要新 room 的 id (调用方自己给的成员 / 名字不回显; `id` 与 `room` 同值)。 */
+export const presentRoomOpened = (row: Row): Row => pick(row, ["ok", "room", "reason"]);
+
+/** `room` 管理已有 room 的回包: 成功 = `{ok:true}` 起步, 只在有「调用方不知道的事」时多一项 ——
+ *  没生效的 (已有显式名字被跳过 / 名字、公告本就如此) · 受邀者是直接入座还是转成了待批的 join-req。
+ *  不回显 room 全 id、steps 数组、嵌套对象、changed / messageId (调用方已知或无用)。 */
+export interface RoomStepRows { name?: Row; invites: { who: string; row: Row }[] }
+export const presentRoomManaged = (steps: RoomStepRows, asked: { title?: string; notice?: string }): Row => {
+  const n = steps.name;
+  const onlyOne = (asked.title !== undefined) !== (asked.notice !== undefined);
+  const touched = n === undefined ? {}
+    : {
+      ...pick(n, ["skipped", "alias", "unchanged"]),
+      ...(n.skipped !== undefined && typeof n.reason === "string" ? { reason: n.reason } : {}),
+      // /room/name 只在真改了时回 changed:true; 单改一项又没改 = 本就如此 (两项一起改时 changed 混着, 不猜)。
+      ...(onlyOne && n.changed !== true && n.skipped === undefined && n.alias === undefined && n.unchanged === undefined ? { unchanged: true } : {}),
+    };
+  const joined = steps.invites.filter((i) => i.row.joined !== undefined).map((i) => i.who);
+  const pending = steps.invites.filter((i) => i.row.joined === undefined)
+    .map((i) => ({ who: i.who, ...pick(i.row, ["id", "note"]) }));
+  return { ok: true, ...touched, ...(joined.length ? { joined } : {}), ...(pending.length ? { pending } : {}) };
+};
+
 export const present = (tool: string, raw: unknown, input?: Row): unknown => {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const row = raw as Row;
@@ -68,12 +114,13 @@ export const present = (tool: string, raw: unknown, input?: Row): unknown => {
   // chat_ask 的 `name` / `names` 是 daemon 早已给回来的落定收件人名 (2026-11-25 发现这里一直把它们
   // pick 掉 —— 工具描述说有名字, 回包其实没有, 模型只能自己拼, 于是拼出 .undefined)。
   if (tool === "chat_ask")
-    return withSaid("chat_ask", pick(row, ["ok", "room", "id", "seq", "name", "names", "duplicate", "degraded", "woke", "reason", "forNote"]), row);
+    return withSaid("chat_ask", dropDupNames(slimMsg(pick(row, ["ok", "room", "id", "seq", "name", "names", "duplicate", "degraded", "woke", "reason", "forNote"]))), row);
   if (tool === "chat_say" || tool === "chat_reply" || tool === "room_watch")
-    return pick(row, ["ok", "room", "rooms", "id", "seq", "status", "re", "duplicate", "degraded", "woke", "reason", "note", "cascaded", "cascadeFailed"]);
-  if (tool === "room" || tool === "room_open" || tool === "room_invite" || tool === "room_join" || tool === "room_approve" || tool === "room_leave" || tool === "room_duty_cancel" || tool === "room_activate" || tool === "notify" || tool === "send_file")
+    return slimMsg(pick(row, ["ok", "room", "rooms", "id", "seq", "status", "re", "duplicate", "degraded", "woke", "reason", "note", "cascaded", "cascadeFailed"]));
+  if (tool === "room") return presentRoomOpened(row);
+  if (tool === "room_open" || tool === "room_invite" || tool === "room_join" || tool === "room_approve" || tool === "room_leave" || tool === "room_duty_cancel" || tool === "room_activate" || tool === "notify" || tool === "send_file")
     return pick(row, ["ok", "room", "id", "msg", "to", "who", "members", "holder", "canceled", "woken", "sent", "held", "bytes", "visible", "reason"]);
-  if (SPAWN_TOOLS.has(tool)) return withSaid(tool, pick(row, ["ok", "name", "cwd", "inherited", "model", "effort", "tier", "modelWarning", "dispatched", "queued", "event", "eventId", "planId", "warnings", "warning", "forNote"]), row);
+  if (SPAWN_TOOLS.has(tool)) return withSaid(tool, dropSpawnDefaults(pick(row, ["ok", "name", "cwd", "inherited", "model", "effort", "tier", "modelWarning", "dispatched", "queued", "event", "eventId", "planId", "warnings", "warning", "forNote"])), row);
   if (tool === "wizard_identity") {
     const result: Row = { ...pick(row, ["ok", "name", "renamed", "class", "note"]) };
     if (input?.description !== undefined && String(input.description).trim()) result.description = row.description;
