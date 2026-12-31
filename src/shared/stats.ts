@@ -49,17 +49,29 @@ export interface SampleRow {
   owT?: string[]; whT?: string[]; pkT?: string[];
   /** MemAvailable / swap 已用, MB。 */
   mem?: number; sw?: number;
+  /** 管家 (各聊天的领主 / 默认成员, daemon/steward.ts isStewardTarget) 里此刻在线的 / 其中工作中的个数; 0 个在线不写。
+   *  老行没有 = 不计入管家忙时占比 (不猜)。 */
+  so?: number; sb?: number;
 }
 
-export type EventName = "overdue-remind" | "overdue-group" | "undelivered" | "pane-revive" | "wake" | ProbeEventName;
+export type EventName = "overdue-remind" | "overdue-group" | "undelivered" | "pane-revive" | "wake" | ProbeEventName | DispatchEventName;
 /** 诊断埋点 (duty 评审 P0-④, 回答「唤醒轮为什么空转」): 只落盘 / 计数, 不上泳道标记 (前端不认识它们)。
  *  child-open = 一次 done 被 409「子件未关」拦下; idle-remind = 轮末空闲路径给它贴了「还没交代」提醒;
  *  wake-turn = 一个被唤醒的轮收口, src = 唤醒它的行的来源类 (shared/stats-events.ts wakeSourceOf, 多个用 + 连), n = 这一轮它写了几行账本。 */
 export const PROBE_EVENT_NAMES = ["child-open", "idle-remind", "wake-turn"] as const;
 export type ProbeEventName = (typeof PROBE_EVENT_NAMES)[number];
-export const EVENT_NAMES: readonly EventName[] = ["overdue-remind", "overdue-group", "undelivered", "pane-revive", "wake", ...PROBE_EVENT_NAMES];
+/** 分派度量 (同样只落盘 / 计数, 不上泳道): first-reply = 处理人在一条 ask / task duty 线程里写的第一行, ms = 开账 → 它, src = duty 的消息 id;
+ *  amend = 一次 chat_ask({amend}), src = 被改的 duty 消息 id; redo = 一条带 redo 的 ask / task 行, src = 它返工的那条;
+ *  merge = 集成脚本合一个分支 (它自己追加进日文件): w = 集成者, src = 分支, n = 冲突文件数 (0 = 干净), ms = 耗时。 */
+export const DISPATCH_EVENT_NAMES = ["first-reply", "amend", "redo", "merge"] as const;
+export type DispatchEventName = (typeof DISPATCH_EVENT_NAMES)[number];
+/** 不上泳道标记的事件 (前端只认得停滞类)。 */
+export const QUIET_EVENT_NAMES = [...PROBE_EVENT_NAMES, ...DISPATCH_EVENT_NAMES] as const;
+export type QuietEventName = (typeof QUIET_EVENT_NAMES)[number];
+export const EVENT_NAMES: readonly EventName[] = ["overdue-remind", "overdue-group", "undelivered", "pane-revive", "wake", ...QUIET_EVENT_NAMES];
 /** 账本里的停滞事件; wake = 一次叫醒投成功, ms = 从那一行落账到贴进输入框 (确认) 的耗时。 */
 export interface EventRow { k: "r"; t: number; e: EventName; w?: string; room?: string; ms?: number; src?: string; n?: number }
+export type LaneEventName = Exclude<EventName, QuietEventName>;
 
 export type StatRow = CallRow | TurnRow | SampleRow | EventRow;
 
@@ -87,7 +99,7 @@ export const parseStatLines = (text: string): StatRow[] =>
 export const dedupeRows = (rows: readonly StatRow[]): StatRow[] => {
   const seen = new Set<string>();
   return rows.filter((r) => {
-    const key = r.k === "c" ? "c" + r.id : r.k === "t" ? `t${r.s}|${r.e}|${r.x ?? ""}` : r.k === "s" ? `s${r.t}` : `r${r.t}|${r.e}|${r.w ?? ""}|${r.room ?? ""}`;
+    const key = r.k === "c" ? "c" + r.id : r.k === "t" ? `t${r.s}|${r.e}|${r.x ?? ""}` : r.k === "s" ? `s${r.t}` : `r${r.t}|${r.e}|${r.w ?? ""}|${r.room ?? ""}|${r.src ?? ""}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -102,6 +114,8 @@ export interface HistSpec { base: number; bins: number }
 export const DUR_SPEC: HistSpec = { base: 100, bins: 56 };
 /** tok/s: 1 起, 48 箱 ≈ 4096 封顶。 */
 export const TPS_SPEC: HistSpec = { base: 1, bins: 48 };
+/** 派出 → 首个回话: 1s 起, 80 箱 ≈ 12 天封顶 (DUR_SPEC 27 分钟封顶, 装不下等了几小时的 duty)。 */
+export const LAG_SPEC: HistSpec = { base: 1000, bins: 80 };
 
 const PER_OCTAVE = 4;
 const binOf = (v: number, s: HistSpec): number =>
@@ -216,14 +230,19 @@ export interface ModelBucket {
   /** 耗时直方图 / tok/s 直方图。 */
   dh: Hist; th: Hist;
 }
-/** 状态采样的桶内累加 (除以 n 得平均); mem 另有自己的计数, 因为不是每行都带。 */
-export interface SampleBucket { n: number; wk: number; pk: number; id: number; cd: number; ow: number; wh: number; mem: number; memN: number }
+/** 状态采样的桶内累加 (除以 n 得平均); mem 另有自己的计数, 因为不是每行都带; so / sb = 管家在线 / 工作中的「个·采样」和 (老桶没有)。 */
+export interface SampleBucket { n: number; wk: number; pk: number; id: number; cd: number; ow: number; wh: number; mem: number; memN: number; so?: number; sb?: number }
+/** 分派度量的桶内累加 (都可相加): fr = 派出 → 首个回话的直方图 (LAG_SPEC); am = duty 消息 id → 被 amend 次数;
+ *  mc / mf = 有冲突的合并次数 / 冲突文件数之和。返工数 / 合并数直接是 ev["redo"] / ev["merge"]。 */
+export interface DispatchBucket { fr: Hist; am: Record<string, number>; mc: number; mf: number }
 export interface Bucket {
   m: Record<string, ModelBucket>;
   /** 状态采样 / 停滞事件计数 / 叫醒延迟直方图 (P3; 老桶没有)。 */
   sm?: SampleBucket;
   ev?: Record<string, number>;
   wh?: Hist;
+  /** 分派度量 (老桶没有)。 */
+  dd?: DispatchBucket;
   /** 在跑的轮的「轮·毫秒」积分 (除以窗口长度 = 时间加权平均并行数) / 峰值 / 各并行数持续的毫秒。 */
   pm: number; px: number; pd: Record<string, number>;
 }
@@ -279,7 +298,8 @@ const addSample = (b: Buckets, r: SampleRow): Buckets => {
   const k = keyOf(r.t, AGG_STEP);
   const bk = b[k] ?? emptyBucket();
   const sm = bk.sm ?? { n: 0, wk: 0, pk: 0, id: 0, cd: 0, ow: 0, wh: 0, mem: 0, memN: 0 };
-  bk.sm = { n: sm.n + 1, wk: sm.wk + r.wk, pk: sm.pk + r.pk, id: sm.id + r.id, cd: sm.cd + r.cd, ow: sm.ow + r.ow, wh: (sm.wh ?? 0) + (r.wh ?? 0), mem: sm.mem + (r.mem ?? 0), memN: sm.memN + (r.mem !== undefined ? 1 : 0) };
+  bk.sm = { n: sm.n + 1, wk: sm.wk + r.wk, pk: sm.pk + r.pk, id: sm.id + r.id, cd: sm.cd + r.cd, ow: sm.ow + r.ow, wh: (sm.wh ?? 0) + (r.wh ?? 0), mem: sm.mem + (r.mem ?? 0), memN: sm.memN + (r.mem !== undefined ? 1 : 0),
+    ...(sm.so !== undefined || r.so !== undefined ? { so: (sm.so ?? 0) + (r.so ?? 0), sb: (sm.sb ?? 0) + (r.sb ?? 0) } : {}) };
   b[k] = bk;
   return b;
 };
@@ -288,12 +308,25 @@ const addEvent = (b: Buckets, r: EventRow): Buckets => {
   const bk = b[k] ?? emptyBucket();
   bk.ev = { ...bk.ev, [r.e]: (bk.ev?.[r.e] ?? 0) + 1 };
   if (r.e === "wake" && r.ms !== undefined && r.ms >= 0) bk.wh = histAdd(bk.wh ?? {}, Math.max(r.ms, 1), DUR_SPEC);
+  const dd = dispatchOf(bk.dd, r);
+  if (dd) bk.dd = dd;
   b[k] = bk;
   return b;
 };
 
+/** 一行分派事件记进分派桶; 不是分派事件 (或 first-reply 缺 ms) = undefined (桶不变)。 */
+const dispatchOf = (dd: DispatchBucket | undefined, r: EventRow): DispatchBucket | undefined => {
+  const d = (): DispatchBucket => dd ?? { fr: {}, am: {}, mc: 0, mf: 0 };
+  if (r.e === "first-reply" && r.ms !== undefined && r.ms >= 0) return { ...d(), fr: histAdd(d().fr, r.ms, LAG_SPEC) };
+  if (r.e === "amend" && r.src) return { ...d(), am: { ...d().am, [r.src]: (d().am[r.src] ?? 0) + 1 } };
+  if (r.e === "merge" && (r.n ?? 0) > 0) return { ...d(), mc: d().mc + 1, mf: d().mf + r.n! };
+  return undefined;
+};
+const mergeDispatch = (a: DispatchBucket | undefined, b: DispatchBucket | undefined): DispatchBucket | undefined =>
+  !a ? b : !b ? a : { fr: histMerge(a.fr, b.fr), am: histMerge(a.am, b.am), mc: a.mc + b.mc, mf: a.mf + b.mf };
 const mergeSample = (a: SampleBucket | undefined, b: SampleBucket | undefined): SampleBucket | undefined =>
-  !a ? b : !b ? a : { n: a.n + b.n, wk: a.wk + b.wk, pk: a.pk + b.pk, id: a.id + b.id, cd: a.cd + b.cd, ow: a.ow + b.ow, wh: (a.wh ?? 0) + (b.wh ?? 0), mem: a.mem + b.mem, memN: a.memN + b.memN };
+  !a ? b : !b ? a : { n: a.n + b.n, wk: a.wk + b.wk, pk: a.pk + b.pk, id: a.id + b.id, cd: a.cd + b.cd, ow: a.ow + b.ow, wh: (a.wh ?? 0) + (b.wh ?? 0), mem: a.mem + b.mem, memN: a.memN + b.memN,
+    ...(a.so !== undefined || b.so !== undefined ? { so: (a.so ?? 0) + (b.so ?? 0), sb: (a.sb ?? 0) + (b.sb ?? 0) } : {}) };
 const mergeEv = (a: Record<string, number> | undefined, b: Record<string, number> | undefined): Record<string, number> | undefined => {
   if (!a || !b) return a ?? b;
   const out = { ...a };
@@ -309,8 +342,8 @@ const mergeBucket = (a: Bucket, b: Bucket): Bucket => {
   for (const [k, v] of Object.entries(b.m)) m[k] = m[k] ? mergeModel(m[k]!, v) : v;
   const pd: Record<string, number> = { ...a.pd };
   for (const [k, v] of Object.entries(b.pd)) pd[k] = (pd[k] ?? 0) + v;
-  const sm = mergeSample(a.sm, b.sm), ev = mergeEv(a.ev, b.ev), wh = a.wh && b.wh ? histMerge(a.wh, b.wh) : a.wh ?? b.wh;
-  return { m, pm: a.pm + b.pm, px: Math.max(a.px, b.px), pd, ...(sm ? { sm } : {}), ...(ev ? { ev } : {}), ...(wh ? { wh } : {}) };
+  const sm = mergeSample(a.sm, b.sm), ev = mergeEv(a.ev, b.ev), wh = a.wh && b.wh ? histMerge(a.wh, b.wh) : a.wh ?? b.wh, dd = mergeDispatch(a.dd, b.dd);
+  return { m, pm: a.pm + b.pm, px: Math.max(a.px, b.px), pd, ...(sm ? { sm } : {}), ...(ev ? { ev } : {}), ...(wh ? { wh } : {}), ...(dd ? { dd } : {}) };
 };
 export const mergeBuckets = (a: Buckets, b: Buckets): Buckets => {
   const out: Buckets = { ...a };
@@ -382,7 +415,34 @@ export interface StatsView {
   eventTotals: Record<string, number>;
   /** 叫醒延迟 (账本行落账 → 贴进输入框确认): 每格 p50 / p90 与整窗合计。 */
   wake: { p50: (number | null)[]; p90: (number | null)[]; total: { n: number; p50: number | null; p90: number | null } };
+  dispatch: DispatchTotals;
 }
+
+/** 分派度量的整窗合计 (不点名: 不带成员 / room / 分支)。 */
+export interface DispatchTotals {
+  /** 管家工作中 / 在线的「个·采样」和; ratio = busy / online (没有带管家字段的采样 = null)。 */
+  steward: { busy: number; online: number; ratio: number | null };
+  /** 派出 (ask / task) → 处理人在线程里写第一行的时长 ms。 */
+  firstReply: { n: number; p50: number | null; p90: number | null };
+  /** 被 amend 过的 duty 数 / amend 总次数 / 单条最多几次。同一条 duty 跨格的 amend 按消息 id 合并。 */
+  amend: { duties: number; total: number; max: number };
+  /** redo = 带 redo 的 ask / task 行数; merges / conflicted / conflictFiles = 合并次数 / 有冲突的次数 / 冲突文件数之和。 */
+  rework: { redo: number; merges: number; conflicted: number; conflictFiles: number };
+}
+
+/** 窗内各桶 → 分派度量合计。 */
+export const dispatchTotalsOf = (bs: readonly Bucket[]): DispatchTotals => {
+  const dd = bs.reduce<DispatchBucket | undefined>((a, b) => mergeDispatch(a, b.dd), undefined) ?? { fr: {}, am: {}, mc: 0, mf: 0 };
+  const so = bs.reduce((a, b) => a + (b.sm?.so ?? 0), 0), sb = bs.reduce((a, b) => a + (b.sm?.sb ?? 0), 0);
+  const ev = (e: EventName): number => bs.reduce((a, b) => a + (b.ev?.[e] ?? 0), 0);
+  const am = Object.values(dd.am);
+  return {
+    steward: { busy: sb, online: so, ratio: so ? Math.round((sb / so) * 1000) / 1000 : null },
+    firstReply: { n: histCount(dd.fr), p50: round(histQuantile(dd.fr, 0.5, LAG_SPEC)), p90: round(histQuantile(dd.fr, 0.9, LAG_SPEC)) },
+    amend: { duties: am.length, total: am.reduce((a, n) => a + n, 0), max: am.reduce((a, n) => Math.max(a, n), 0) },
+    rework: { redo: ev("redo"), merges: ev("merge"), conflicted: dd.mc, conflictFiles: dd.mf },
+  };
+};
 
 const round = (v: number | undefined, d = 0): number | null => (v === undefined ? null : Math.round(v * 10 ** d) / 10 ** d);
 
@@ -464,6 +524,7 @@ export const buildView = (buckets: Buckets, win: WinName, to: number): StatsView
     events: Object.fromEntries(names.map((e) => [e, evs.map((x) => x[e] ?? 0)])),
     eventTotals: Object.fromEntries(names.map((e) => [e, evs.reduce((a, x) => a + (x[e] ?? 0), 0)])),
     wake: { p50: whs.map((h) => round(histQuantile(h, 0.5, DUR_SPEC))), p90: whs.map((h) => round(histQuantile(h, 0.9, DUR_SPEC))), total: { n: histCount(allWh), p50: round(histQuantile(allWh, 0.5, DUR_SPEC)), p90: round(histQuantile(allWh, 0.9, DUR_SPEC)) } },
+    dispatch: dispatchTotalsOf(Object.values(inWin)),
   };
 };
 
@@ -478,7 +539,7 @@ export interface Lane {
   wait: [number, number][];
   park: [number, number][];
   /** [时刻, 事件名, 叫醒延迟 ms?]: 叫醒只带超过阈值的。 */
-  marks: [number, Exclude<EventName, ProbeEventName>, number?][];
+  marks: [number, LaneEventName, number?][];
 }
 export interface LanesView { from: number; to: number; sampled: boolean; lanes: Lane[] }
 
@@ -499,7 +560,7 @@ export const buildLanes = (rows: readonly StatRow[], from: number, to: number, t
   const turns = rows.filter((r): r is TurnRow => r.k === "t" && !!r.w && r.e > from && r.s < to);
   const samples = rows.filter((r): r is SampleRow => r.k === "s" && r.t >= from && r.t < to);
   // 快速叫醒不是停滞: 不打标记, 也不为它单开一行 (账本里几千次叫醒, 绝大多数是秒级)。
-  const events = rows.filter((r): r is EventRow & { e: Exclude<EventName, ProbeEventName> } => r.k === "r" && !!r.w && r.t >= from && r.t < to && !(PROBE_EVENT_NAMES as readonly string[]).includes(r.e) && (r.e !== "wake" || (r.ms ?? 0) >= SLOW_WAKE_MS));
+  const events = rows.filter((r): r is EventRow & { e: LaneEventName } => r.k === "r" && !!r.w && r.t >= from && r.t < to && !(QUIET_EVENT_NAMES as readonly string[]).includes(r.e) && (r.e !== "wake" || (r.ms ?? 0) >= SLOW_WAKE_MS));
   const busy = turns.reduce<Map<string, number>>((m, t) => m.set(t.w!, (m.get(t.w!) ?? 0) + Math.min(t.e, to) - Math.max(t.s, from)), new Map());
   // 欠账 / 等人 / 审批的 wizard 即使这段时间没跑过轮也要有一行 —— 那正是「停下来」。
   samples.forEach((x) => [...(x.owT ?? []), ...(x.whT ?? []), ...(x.pkT ?? [])].forEach((w) => { if (!busy.has(w)) busy.set(w, 0); }));
@@ -515,7 +576,7 @@ export const buildLanes = (rows: readonly StatRow[], from: number, to: number, t
       owe: spansOf(samples.filter((x) => x.owT?.includes(w)).map((x) => x.t)),
       wait: spansOf(samples.filter((x) => x.whT?.includes(w)).map((x) => x.t)),
       park: spansOf(samples.filter((x) => x.pkT?.includes(w)).map((x) => x.t)),
-      marks: events.filter((e) => e.w === w).map((e): [number, Exclude<EventName, ProbeEventName>, number?] => (e.ms !== undefined ? [e.t, e.e, e.ms] : [e.t, e.e])).sort((a, b) => a[0] - b[0]),
+      marks: events.filter((e) => e.w === w).map((e): [number, LaneEventName, number?] => (e.ms !== undefined ? [e.t, e.e, e.ms] : [e.t, e.e])).sort((a, b) => a[0] - b[0]),
     })),
   };
 };

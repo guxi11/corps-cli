@@ -4205,7 +4205,7 @@ const main = async (): Promise<void> => {
         try { if (await m.paneAliveFor(w.target)) alive.add(w.target); } catch { /* 探活失败按冷 */ }
       }
       const { live: liveWizards, cold } = sampledCandidatesOf(all, (t) => m.hasAttach(t), (t) => alive.has(t));
-      const live = liveWizards.map((w) => ({ target: w.target, uid: w.uid, idleVerdict: m.idleVerdict(w.target), parked: m.parkedNow(w.target) }));
+      const live = liveWizards.map((w) => ({ target: w.target, uid: w.uid, idleVerdict: m.idleVerdict(w.target), parked: m.parkedNow(w.target), steward: isStewardTarget(cfg, wizards, w.target) }));
       recordStatRows([sampleOf({ live, owing, waiting, cold, ...readMem() }, Date.now())]);
     };
     const statsTimer = setInterval(() => void bg.track("stats-sample", statsSample).catch((e) => roomLog.warn({ err: (e as Error).message }, "stats: 采样失败")), 60_000);

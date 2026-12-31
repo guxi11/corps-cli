@@ -5410,6 +5410,23 @@
   };
   var stLaneName = function (w) { var n = nodeOf(w); return (n && n.name) || String(w).replace(/^chat:/, '').slice(-10); };
   var stMin = function (ms) { return ms >= 3600000 ? (ms / 3600000).toFixed(1) + ' 小时' : Math.max(1, Math.round(ms / 60000)) + ' 分钟'; };
+  // 分派度量 (四项整窗数字): 老 daemon 的回包没有 d.dispatch → 整块不画。
+  var stDispatchSection = function (d) {
+    var x = d.dispatch;
+    if (!x) return '';
+    var lag = function (ms) { return ms == null ? '–' : ms >= 3600000 ? (ms / 3600000).toFixed(1) + 'h' : stSec(ms); };
+    var pct = function (v) { return v == null ? '–' : Math.round(v * 1000) / 10 + '%'; };
+    var rows = [
+      ['管家忙时占比', pct(x.steward.ratio), x.steward.online ? '工作中 ' + stNum(x.steward.busy) + ' / 在线 ' + stNum(x.steward.online) + ' 个·采样' : '没有带管家字段的采样'],
+      ['派出 → 首个回话', 'p50 ' + lag(x.firstReply.p50) + ' · p90 ' + lag(x.firstReply.p90), x.firstReply.n + ' 条 ask / task'],
+      ['amend', x.amend.total + ' 次', x.amend.duties + ' 条 duty 被改过 · 单条最多 ' + x.amend.max + ' 次'],
+      ['返工 / 合并冲突', x.rework.redo + ' 次返工 · ' + x.rework.conflicted + ' 次冲突', '合并 ' + x.rework.merges + ' 次 · 冲突文件共 ' + x.rework.conflictFiles + ' 个'],
+    ];
+    return '<section class="st-sec"><div class="st-h"><h3>分派 <small>整窗合计 · 管家 = 各聊天的领主 / 默认成员, 忙 = 工作中 (停在审批卡不算) · 首个回话 = 处理人在 duty 线程里的第一行 (含 progress) · 返工 = 带 redo 的派活</small></h3></div>' +
+      '<div class="st-tblw"><table class="st-tbl"><thead><tr><th>度量</th><th>数值</th><th>明细</th></tr></thead><tbody>' +
+      rows.map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td><td>' + esc(r[2]) + '</td></tr>'; }).join('') +
+      '</tbody></table></div></section>';
+  };
   var stLanesSection = function (d) {
     var L = d.lanes;
     if (d.win !== '6h' && d.win !== '24h') return '';
@@ -5546,7 +5563,7 @@
       (parNote ? '<div class="st-sub">' + esc(parNote) + '</div>' : '') + (hasS ? '' : '<div class="st-sub">这段时间没有 60s 状态采样 (采样从 daemon 带着统计代码跑起来才有, 更早的历史只有「在跑的成员数」)</div>') + parChart + '</section>' +
       '<section class="st-sec"><div class="st-h"><h3>停滞事件 <small>账本里的催办 / 通报 / 投不到 / pane 重建</small></h3><span class="st-sub">' + esc(evSub) + '</span><span class="st-ro" data-ro="ev"></span></div>' +
       (evTotal ? stLegend(evSeries.map(function (x) { return { name: x.name + ' ' + (d.eventTotals[EVS[evSeries.indexOf(x)][0]] || 0), color: x.color }; })) + evChart : '<div class="bd-none">这段时间账本里没有停滞事件。</div>') + '</section>' +
-      stLanesSection(d);
+      stDispatchSection(d) + stLanesSection(d);
   };
 
   var bindStats = function () {

@@ -916,7 +916,7 @@ const resolveStatus = (d: Draft, holdsAny: boolean): ReplyStatus | undefined =>
 
 /** 追问 / 补充行本身不开账: 处理人把交代回在它上面时, 认回它所跟的那条账 —— 沿 re 链上溯到第一条开过账的行,
  *  是自己名下且还开着的才认 (开在别人名下的行, 如对人的 need, 回它说的是那件事, 到此为止); 通向不止一条 = 有歧义, 不认。不认回就成了「活干完了, 账永远开着」(need → 提问者回一句 → done 回在那句上)。 */
-const threadRoot = (s: RoomState, id: string, who: Who): string | undefined => {
+export const threadRoot = (s: RoomState, id: string, who: Who): string | undefined => {
   const walk = (at: string): string[] => {
     const opened = [...s.duties.values()].filter((x) => x.msg === at);
     if (opened.length) return opened.some((x) => !x.closed && holderMatches(s, x, who)) ? [at] : [];

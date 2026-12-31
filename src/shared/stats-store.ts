@@ -47,7 +47,10 @@ const readAgg = (dir: string, day: string): AggFile | undefined => {
   } catch { return undefined; }
 };
 
-/** 一天的 5 分钟桶。过去的日子读 / 写 .agg.json (签名对得上才信); 今天现算。 */
+/** 一天的 5 分钟桶。过去的日子读 / 写 .agg.json (签名对得上才信); 今天现算。
+ *  加新度量 (如分派度量 dd / 采样的 so·sb) 不升 v: 老 agg 缺字段读作「没有」, 只在源文件变了 (签名变) 时自然重折。
+ *  代价: 新代码上线前已被旧代码折过的过去日子, 里面若已有新事件行 (如集成脚本先写的 merge 行), 要等那天的源文件再变才会被数进来 ——
+ *  需要时删掉那天的 .agg.json (原始文件还在就会按新代码重折), 或重跑回填 (重写 .bf.jsonl, 签名随之变)。 */
 export const dayBuckets = (dir: string, day: string, now: number): Buckets => {
   const lo = dayStart(day);
   const hi = lo + DAY_MS;
