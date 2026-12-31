@@ -15,6 +15,9 @@ const UPLOAD_TIMEOUT_MS = 60_000;
 export const isWebRoute = (method: string | undefined, pathname: string): boolean =>
   (WEB_WRITE_ROUTES as readonly string[]).includes(`${method ?? "GET"} ${pathname}`);
 
+/** 「我」面板的画像读口: 画像是私有数据 (不进 svr 的盘、不读它的目录), 所以 svr 一律转给同机 daemon 答 (登录人 / 会话都在 daemon)。 */
+export const isMeRoute = (method: string | undefined, pathname: string): boolean => (method ?? "GET") === "GET" && pathname === "/api/me";
+
 const readLimited = async (req: IncomingMessage, max = MAX_BODY): Promise<Buffer | undefined> => {
   const chunks: Buffer[] = [];
   let n = 0;
@@ -39,7 +42,15 @@ export const forwardWeb = async (req: IncomingMessage, res: ServerResponse, sock
   const body = await readLimited(req, upload ? MAX_UPLOAD_BODY : MAX_BODY);
   if (!body) { fail(res, 413, "请求体过大"); return; }
   const isMe = req.method === "GET" && (req.url ?? "").split("?")[0] === "/api/web/me";
-  const down = (): void => fail(res, isMe ? 404 : 502, "chat 写入口不可用 (svr 连不上本机 daemon): 页面只读");
+  // /api/me 连不上 daemon: 回 available:false (前端写「暂时读不到」), 不是 502 —— 面板只是读不到画像, 不是写失败。
+  const meDown = isMeRoute(req.method, (req.url ?? "").split("?")[0] ?? "");
+  const down = (): void => {
+    if (!meDown) { fail(res, isMe ? 404 : 502, "chat 写入口不可用 (svr 连不上本机 daemon): 页面只读"); return; }
+    res.statusCode = 200;
+    res.setHeader("content-type", "application/json");
+    res.setHeader("cache-control", "no-store");
+    res.end(JSON.stringify({ ok: true, available: false }));
+  };
   await new Promise<void>((resolve) => {
     const up = request({
       socketPath, method: req.method, path: req.url ?? "/", timeout: upload ? UPLOAD_TIMEOUT_MS : TIMEOUT_MS,

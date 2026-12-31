@@ -15,7 +15,7 @@ import { saveFacts } from "./facts-store.js";
 import { stabilize } from "../shared/facts-stable.js";
 import { createStatsReader } from "../shared/stats-store.js";
 import { canonicalDir } from "../shared/instance-id.js";
-import { forwardWeb, isWebRoute } from "./web-forward.js";
+import { forwardWeb, isMeRoute, isWebRoute } from "./web-forward.js";
 import { createSvrAuthn } from "./view-auth.js";
 import { FACTS_TTL_MS, type SvrArgs, type SvrState } from "./runtime.js";
 
@@ -131,7 +131,7 @@ export const createApp = ({ args, log, token, state }: AppDeps): SvrHandler => {
         return;
       }
       // chat 的 web 写入口: 原样转给同机 daemon (鉴权全在 daemon), svr 不碰。
-      if (isWebRoute(req.method, url.pathname)) { await forwardWeb(req, res, expandHome(args.daemonSock)); return; }
+      if (isWebRoute(req.method, url.pathname) || isMeRoute(req.method, url.pathname)) { await forwardWeb(req, res, expandHome(args.daemonSock)); return; }
       const chatHandler = chat[`${req.method ?? "GET"} ${url.pathname}`];
       if (chatHandler) { chatHandler(req, res, url); return; }
       if (req.method === "GET" && url.pathname === "/detail") {
