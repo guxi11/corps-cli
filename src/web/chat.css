@@ -1168,12 +1168,11 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .lf-seg button.on { background: var(--them); color: var(--ink); font-weight: 600 }
 .lf .nav-tool { margin-left: auto }
 /* 树与树之间不留空, 列表连续排布; 层级靠「树线」(.tr, VSCode 缩进线式) + 子行左缩进 + 子行缩小淡化。
-   行与行之间留 4px margin (树线 .tr 向下多伸 4px 把缝跨过去, 竖线不断)。
+   行与行之间不留 margin 缝: 视觉间隔靠行内上下 padding (11px) 撑出, 行盒紧贴、树线 .tr 连续不断。
    坐标 (行内): 顶层头像 36 居中 x=28; 子行第 n 层头像 28 居中 = 52+(n-1)*24 = 下一层的竖线 x。
    子行左边保留缩进 (--kid-ml), 右缘与顶层对齐 (不再留右侧 8px); hover / 选中底从缩进后的内容起点起, 不占满整行宽。 */
 .tg > h2 { margin-top: 6px }
-.rv-list .ci { margin-bottom: 4px; padding-top: 9px; padding-bottom: 9px }
-.rv-list .ci .tr { bottom: -4px }
+.rv-list .ci { margin-bottom: 0; padding-top: 11px; padding-bottom: 11px }
 .rv-list .ci.kid {
   --kid-ml: calc(30px + (var(--lv, 1) - 1) * var(--tr-step));
   --pl: 8px;   /* 行的左内边距 (未读角标 .ub 跟着头像走): 头像 left = --kid-ml + --pl = 38+(lv-1)*24 */
