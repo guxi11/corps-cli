@@ -23,6 +23,23 @@ export const parseNodeTarget = (t: string): { nodeId: string; uid: string } | un
 export const REMOTE_OP_REFUSAL = (name: string): string =>
   `.${name || "?"} 是远端成员 (住在别的节点上), 链路上没有此操作 —— 只能在 room 里跟它说话`;
 
+/** 人在群里点名远端成员时落的系统行: 这次点名不算数 (MVP 不从群里拉远端成员, 入座只走节点侧 corps seat)。 */
+export const REMOTE_MENTION_NOTE = (name: string): string =>
+  `.${name || "?"} 是远端成员 (住在别的节点上), 还不能在群里点名叫它 —— 这句已按没点名交给本群; 要请它进本群, 由它的节点主人在节点上 corps seat`;
+
+/** 想把远端成员拉进 room (room({with}) / 邀请 / chat_ask 自动落 dm·adhoc) 时的拒绝原话: 入座只走节点侧 corps seat (过准入)。 */
+export const REMOTE_INVITE_REFUSAL = (name: string): string =>
+  `.${name || "?"} 是远端成员 (住在别的节点上): 只能由它的节点主人在节点上 corps seat 请进 room (要过入座准入), 不能被拉进来 —— 在它已入座的 room 里找它`;
+
+/** 人话点名的落点 (中枢 inbound humanLine 用): 点到远端成员 = 点名不算数, 落点退回这个聊天 (base) 自己 ——
+ *  不拉它进 room、不给它开账、不让它当新 room 的 founder / 卡头 / 冷启动对象。remote = 被点到的远端成员 (要落一行提示)。 */
+export const mentionRoute = <R extends { node?: string }>(named: R | undefined, principal: string, base: string): { principal: string; routed: R | undefined; remote: R | undefined } =>
+  named?.node ? { principal: base, routed: undefined, remote: named } : { principal, routed: named, remote: undefined };
+
+/** 落盘前的兜底闸: 远端成员的 join 只认入座写的那种 (role remote); 别的入口漏网拉它进来的行丢掉。 */
+export const dropUnseatedRemoteJoins = <O extends { op: string; who?: { kind: string; id: string }; role?: string }>(ops: readonly O[], isRemote: (uid: string) => boolean): O[] =>
+  ops.filter((o) => !(o.op === "join" && o.who?.kind === "wizard" && o.role !== "remote" && isRemote(o.who.id)));
+
 export const SEAT_DESC_MAX = 300;
 export const SEAT_AVOID_MAX = 2000;
 

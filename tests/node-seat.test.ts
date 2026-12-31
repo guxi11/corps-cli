@@ -11,11 +11,11 @@ import { Readable } from "node:stream";
 import pino from "pino";
 import { ConfigSchema } from "../src/shared/config.js";
 import {
-  isNodeTarget, judgeSeat, localSeatRefusal, nodeTargetOf, parseNodeSeats, parseNodeTarget, parseSeatReq, recordSeat, seatAdmission, type SeatReq,
+  dropUnseatedRemoteJoins, isNodeTarget, judgeSeat, mentionRoute, localSeatRefusal, nodeTargetOf, parseNodeSeats, parseNodeTarget, parseSeatReq, recordSeat, seatAdmission, type SeatReq,
 } from "../src/shared/node-seat.js";
 import { EMPTY_NODES, nodeIdOf, registerNode, serializeNodes } from "../src/shared/node-registry.js";
 import { driveRefusal } from "../src/shared/owner-model.js";
-import { DAEMON, foldRoom, whoKey, type RoomOp } from "../src/shared/room.js";
+import { DAEMON, foldRoom, roomHost, whoKey, type RoomOp } from "../src/shared/room.js";
 import { createNodeAttach, nodesFileOf } from "../src/daemon/node-attach.js";
 import { createHubSeat, createNodeSeat, nodeSeatsFileOf, readNodeSeats } from "../src/daemon/node-seat.js";
 import { makeOwnerView } from "../src/daemon/owners.js";
@@ -67,6 +67,43 @@ const UID = "w0123456789ab";
   assert.deepEqual(recordSeat(s2, { uid: UID, hubId: "h2", name: "foo", room: "chat:c", at: 3 })[UID]!.rooms, ["chat:c"], "换中枢 = 旧座位作废");
   assert.deepEqual(parseNodeSeats({ version: 1, seats: { ...s2, bad: { hubId: "x" } } }), s2);
   ok("纯核: 合成 target · seat.req 形状 · 准入 · 判定 · 节点本地检查 · 座位表");
+}
+
+// ── 评审 I1: 人在群里点名远端成员不拉它进 room、不开账 (落点退回聊天自己); 漏网的非入座 join 落盘前丢掉 ──
+{
+  const remote = { node: "n1", name: "foo-2", target: `node:n1/${UID}` };
+  const local = { name: "bar", target: "chat:wrB#bar" };
+  assert.deepEqual(mentionRoute(remote, remote.target, "chat:wrB"), { principal: "chat:wrB", routed: undefined, remote }, "点名远端 = 按没点名处理");
+  assert.deepEqual(mentionRoute(local, local.target, "chat:wrB"), { principal: local.target, routed: local, remote: undefined }, "本地成员照旧");
+  assert.deepEqual(mentionRoute(undefined, "chat:wrB", "chat:wrB"), { principal: "chat:wrB", routed: undefined, remote: undefined });
+  const W = (id: string) => ({ kind: "wizard" as const, id });
+  const ops: RoomOp[] = [
+    { op: "join", at: 1, room: "chat:wrB", who: W(UID), ord: 2, via: "mention", by: { kind: "human", id: "zs" } },
+    { op: "join", at: 1, room: "chat:wrB", who: W(UID), ord: 2, via: "invite", by: DAEMON, role: "remote" },
+    { op: "join", at: 1, room: "chat:wrB", who: W("wlocal0000001"), ord: 3, via: "invite", by: DAEMON },
+    { op: "join", at: 1, room: "chat:wrB", who: { kind: "human", id: "zs" }, ord: 4, via: "inbound", by: DAEMON },
+  ];
+  const kept = dropUnseatedRemoteJoins(ops, (u) => u === UID);
+  assert.deepEqual(kept.map((o) => (o as { via: string }).via), ["invite", "invite", "inbound"], "只丢远端成员的非入座 join (mention / 普通 invite); 入座行、本地成员、人照旧");
+  assert.equal((kept[0] as { role?: string }).role, "remote");
+  ok("I1: 点名远端成员不算数 · 非入座 join 兜底丢弃");
+}
+
+// ── 评审 I2: 远端成员不当 host ───────────────────────────────────────────
+{
+  const room = "chat:wrH";
+  const R = { kind: "wizard" as const, id: UID }, L = { kind: "wizard" as const, id: "w00000000aaaa" };
+  const base: RoomOp[] = [
+    { op: "open", at: 1, room, kind: "group", by: DAEMON },
+    { op: "join", at: 2, room, who: { kind: "human", id: "zs" }, ord: 1, via: "inbound", by: DAEMON },
+    { op: "join", at: 3, room, who: R, ord: 2, via: "invite", by: DAEMON, role: "remote" },
+  ];
+  assert.equal(roomHost(foldRoom(room, base)), undefined, "只有远端成员 + 人: 没有 host");
+  const withLocal = [...base, { op: "join" as const, at: 4, room, who: L, ord: 3, via: "invite" as const, by: DAEMON }];
+  assert.deepEqual(roomHost(foldRoom(room, withLocal)), L, "本地成员后入座 (ord 更大) 也是它当 host");
+  const reseat = [...withLocal, { op: "join" as const, at: 5, room, who: R, ord: 2, via: "invite" as const, by: DAEMON, reseat: true as const }];
+  assert.deepEqual(roomHost(foldRoom(room, reseat)), L, "不带 role 的重入座行不洗掉 remote");
+  ok("I2: 远端成员 (role remote) 不当 host");
 }
 
 // ── 中枢 frame + 节点 seat 串起来 ────────────────────────────────────────
@@ -141,8 +178,10 @@ try {
     { uid: nFoo.uid, name: "foo-3", node: nodeId, owner: "wecom:alice", kind: "worker", parent: undefined, tier: "standard", description: "本地 foo" });
   assert.equal(hub.byUid(nFoo.uid!)?.target, remoteT);
   const st = roomState("chat:wrG")!;
-  const joinOp = rooms.get("chat:wrG")!.find((o) => o.op === "join" && o.who.id === nFoo.uid) as { by: unknown; via: string } | undefined;
+  const joinOp = rooms.get("chat:wrG")!.find((o) => o.op === "join" && o.who.id === nFoo.uid) as { by: unknown; via: string; role?: string } | undefined;
   assert.ok(st.members.has(whoKey({ kind: "wizard", id: nFoo.uid! })) && joinOp && JSON.stringify(joinOp.by) === JSON.stringify(DAEMON), "账本有 join 行, 作者 corps");
+  assert.equal(joinOp!.role, "remote", "入座行带 role remote (I2)");
+  assert.equal(st.members.get(whoKey({ kind: "wizard", id: nFoo.uid! }))!.role, "remote");
   assert.match(said[0]?.text ?? "", /foo-3 远端入座 @devnode \(主人 wecom:alice\)/);
   const seats = readNodeSeats(nodeDir);
   assert.deepEqual(seats[nFoo.uid!], { hubId: na.hubId, name: "foo-3", rooms: ["chat:wrG"], at: 2000 }, "节点记下 {room, hubId}");

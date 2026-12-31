@@ -87,7 +87,7 @@ import { createWebChat, receiptFor, type WebChat } from "./web-chat.js";
 import { createNodeAttach } from "./node-attach.js";
 import { createNodeLinkClient } from "./node-link-client.js";
 import { createHubSeat, createNodeSeat } from "./node-seat.js";
-import { isNodeTarget, REMOTE_OP_REFUSAL } from "../shared/node-seat.js";
+import { dropUnseatedRemoteJoins, isNodeTarget, mentionRoute, REMOTE_INVITE_REFUSAL, REMOTE_MENTION_NOTE, REMOTE_OP_REFUSAL } from "../shared/node-seat.js";
 import { allowFromOf } from "../shared/instance-policy.js";
 import { accountOfRoomId, transportOfRoomId } from "../shared/room-kind.js";
 import { packageVersion } from "../shared/skill-sync.js";
@@ -154,7 +154,7 @@ import { procSnapshot as procSnapshotRaw, scanClaudeSessions as scanClaudeSessio
 import { createLegacyPaneReaper, parsePanePids } from "./legacy-panes.js";
 import { createRelaylessPaneReaper, linuxProcAgeMs } from "./relayless-panes.js";
 import { appendReclaimed, createZombiePaneReaper, PANE_FORMAT, parsePaneRows, procStartedAtMs, type BindingRef } from "./zombie-panes.js";
-import { SIGIL_SRC, SYSTEM_AUTHOR, headerFrom, systemHeadRe, webSayHead } from "../shared/brand-ids.js";
+import { SIGIL_SRC, SYSTEM_AUTHOR, SYSTEM_HEAD, headerFrom, systemHeadRe, webSayHead } from "../shared/brand-ids.js";
 import { removeLegacyMcpFiles } from "../shared/session-mcp.js";
 import {
   startScheduler,
@@ -650,7 +650,10 @@ const main = async (): Promise<void> => {
     // 人话进 room 账本 (wiring B): 绑定 room = 本聊天的 base principal, 原样作 room id (契约 §1)。
     // room 块还没装上 (启动竞态) 或落行被拒 → 退回老路径, 人话不能丢。
     const author: Who = { kind: "human", id: String(a.speaker ?? "").replace(/^user:/, "") };
-    const routed = wizardStore()?.get(a.principal);
+    // 人点名远端成员 (`.foo` 解析到 `node:<nodeId>/<uid>`): 点名不算数 —— 不拉它进 room (那会绕过 seat 的准入, 且 §8 决定 5:
+    // 群里点名拉远端成员推后)、不给它开账 (中枢投不进去), 也不让它当新 room 的 founder / 卡头 / 冷启动对象;
+    // 这句按没点名处理 (交给本群 host / 领主), 再落一行系统提示告诉人为什么。
+    const { principal, routed, remote: remoteNamed } = mentionRoute(wizardStore()?.get(a.principal), a.principal, baseOfKey(a.channel!));
     // .me 分流 (人 2026-11-24 拍板): 路由到说话人自己的克隆 (kind "me") → 这句人话不落
     // 发生地 room, 落他的私有 me-room (幂等开房, me/人入座)。发生地零行: 不 ensureRoom、
     // monitor/host 看不见、不耗发生地预算; duty 开在 me 名下 (host 槽位 —— me 是唯一 wizard
@@ -658,7 +661,7 @@ const main = async (): Promise<void> => {
     const meRoom = routed?.kind === "me" && author.id
       ? ensureMeRoom({ state: (r) => roomStateOf?.(r), write: (r, ops) => { roomHub?.write(r, ops); }, meUid: () => routed.uid }, author.id)
       : undefined;
-    const room = meRoom ?? (ensureRoom ? ensureRoom(baseOfKey(a.channel!), a.principal) : baseOfKey(a.channel!));
+    const room = meRoom ?? (ensureRoom ? ensureRoom(baseOfKey(a.channel!), principal) : baseOfKey(a.channel!));
     // .me 的「发生地」: 他说这句话的 room (所有平台都记在行的 src 上 —— 唤醒头带出, me 要上文先 room_read 它; 出站也按它选路)。
     // 频道 / 帖子自带的 a.src 优先; 占位卡开在发生地, 账 (rowOpen) 仍查 me-room (bubble-table 的 ledger)。
     const meSrc = meRoom ? (a.src ?? baseOfKey(a.channel!)) : undefined;
@@ -704,7 +707,7 @@ const main = async (): Promise<void> => {
     const placeholder = wecomBubble || heldMs !== undefined;
     if (wecomBubble) {
       rememberBubble?.(streamId, a.frame, expires);
-      if (a.frame && streamId) void ws.client.replyStream(a.frame, streamId, withTagHeader(a.principal, "…"), false).catch(() => undefined);
+      if (a.frame && streamId) void ws.client.replyStream(a.frame, streamId, withTagHeader(principal, "…"), false).catch(() => undefined);
     } else if (heldMs === undefined) typingOn(a.handle);
     // 引用了哪一行 → re: 人话关账只关被引用的那条 (对不上就不带 re, 关它在本 room 名下全部的账, 见 humanCloses)。
     // 帖子 room 的 quote 是整帖正文 (含全部历史评论), 不是被回复的那一条 —— quotedRowIds 对它直接返回 []。
@@ -719,7 +722,7 @@ const main = async (): Promise<void> => {
       // 被拒不回退旧路径 (wiring C): 按 verdict 原因回一行系统提示 —— 人话不能丢, 也不能绕过账本。
       const reason = v ? v.reason : "room 接线还没就绪 (启动竞态), 稍后再发一句";
       log.warn({ mod: "room", room, reason }, "room: 人话落行被拒");
-      const refusal = withTagHeader(a.principal, "[corps] 这句没能进账本: " + reason);
+      const refusal = withTagHeader(principal, "[corps] 这句没能进账本: " + reason);
       // 提示回到人话的来源 room: 落账的 room 可能是没有传输的 (me-room 等), 那就退到发话的聊天 (a.channel)。
       if (!isWecomHandle(a.handle)) void registry.send(registry.of(room) ? room : (a.channel && registry.of(a.channel) ? a.channel : room), { md: refusal }).catch(() => undefined);
       else if (a.frame && a.streamId) void ws.client.replyStream(a.frame, a.streamId, refusal, true).catch(() => undefined);
@@ -728,8 +731,9 @@ const main = async (): Promise<void> => {
     // 卡头 / 冷启动的对象 = 真会回话的人 (点名者 > host > 接待人), 不是入站路由出的 a.principal:
     // 话题 room 里接待人可能是已退群的分身, 而 bareDefersToHost 已把这句交给 host。
     const replier = replierTargetOf({ to, host: (() => { const s = roomStateOf?.(room); return s ? roomHost(s) : undefined; })(),
-      targetOf: (uid) => wizardStore()?.byUid(uid)?.target, fallback: a.principal });
+      targetOf: (uid) => wizardStore()?.byUid(uid)?.target, fallback: principal });
     if (heldMs !== undefined && a.handle && !v.duplicate) hangBubble?.({ msgid: streamId, room: meSrc ?? room, row: v.row.id, handle: a.handle, principal: replier, expires: cardExpires, ...(meSrc ? { ledger: room } : {}) });
+    if (remoteNamed && !v.duplicate) roomHub?.systemSay(room, { text: SYSTEM_HEAD + REMOTE_MENTION_NOTE(remoteNamed.name) });
     if (fromChannel) noteNativeRow({ room, author: author.id, text: baseText, msgid: streamId });
     // 冷目标 (会话还没起): pump 贴不进没有绑定的 pane, 先起一个; pump 30s 重 kick 会接上。
     if (!bridge.hasMirrorTarget(replier)) {
@@ -2022,7 +2026,11 @@ const main = async (): Promise<void> => {
     // 统计事件的只读旁路: hub 的每次落账先交给 statEventsOfOps (停滞类 sys 行 / 叫醒延迟), 落账成功后才记; 任何一步出错都不影响账本写入。
     const hubStore: RoomStore = {
       ...roomStore,
-      append: (id, ops) => {
+      append: (id, raw) => {
+        // 兜底闸: 远端成员的 join 只认入座写的那种 (role remote, 过了 seat 准入) —— 任何别的入口 (点名 / 邀请 / dm / 开 room / 重入座)
+        // 漏网拉它进来的那一行在落盘前丢掉并告警。各入口自己先拒并说明原因, 这里只防漏。
+        const ops = dropUnseatedRemoteJoins(raw, (uid) => !!wizards.byUid(uid)?.node);
+        if (ops.length !== raw.length) roomLog.warn({ room: id, dropped: raw.length - ops.length }, "room: 拦下远端成员的非入座 join (远端成员只经 corps seat 入座)");
         let events: ReturnType<typeof statEventsOfOps> = [];
         try { events = statEventsOfOps(roomStore.get(id), ops, (uid) => wizards.byUid(uid)?.target); } catch { /* 统计不拦账本 */ }
         const s = roomStore.append(id, ops);
@@ -2406,6 +2414,9 @@ const main = async (): Promise<void> => {
       }
       return { who: out };
     };
+    /** 这几个人里第一个远端成员的名字 (没有 = undefined): 远端成员只经 corps seat 入座, 拉人类入口一律拒。 */
+    const remoteAmong = (ws: readonly Who[]): string | undefined =>
+      ws.flatMap((w) => (w.kind === "wizard" ? [wizards.byUid(w.id)] : [])).find((r) => r?.node)?.name;
     /** 开一个 adhoc room: founder 第一个, 其余按序 invite 入座 (POST /room/open 与 dm 拉人后的另开共用)。 */
     const openAdhoc = (me: Who, others: Who[], title = ""): string => {
       let id = adhocRoomId(randomBytes(4).toString("hex"));
@@ -2455,10 +2466,11 @@ const main = async (): Promise<void> => {
         return { status: 400, reason: "自派步骤要落在一个 room 里: 本轮没有缺省 room — 显式给 room" };
       }
       if (to?.length) {
-        if (d.room) {
-          const s = roomState(d.room);
-          if (s && to.every((t) => s.members.has(whoKey(t)))) return { room: d.room };
-        }
+        const ds = d.room ? roomState(d.room) : undefined;
+        if (ds && to.every((t) => ds.members.has(whoKey(t)))) return { room: d.room };
+        // 下面都会把缺省 room 之外的人拉进 dm / adhoc: 远端成员不行 (绕过入座准入)。
+        const remote = remoteAmong(to.filter((t) => !ds?.members.has(whoKey(t))));
+        if (remote !== undefined) return { status: 409, reason: REMOTE_INVITE_REFUSAL(remote) };
         if (to.length === 1 && to[0]!.kind === "wizard") return { room: ensureDmRoom(me.id, to[0]!.id) };
         // 仅 chat_ask: 多个群外 wizard → 按成员集合复用 / 新开 adhoc (不 invite 进缺省群; interrupt 限权见 room-auto-adhoc.ts)。
         if (opts.autoAdhoc && to.length >= 2) {
@@ -2877,6 +2889,8 @@ const main = async (): Promise<void> => {
       const b = body as { with?: string[]; title?: string };
       const inv = whosOf(b.with ?? []);
       if (inv.error) { json(res, 400, { ok: false, reason: inv.error }); return; }
+      const remote = remoteAmong(inv.who!);
+      if (remote !== undefined) { json(res, 409, { ok: false, reason: REMOTE_INVITE_REFUSAL(remote) }); return; }
       const id = openAdhoc(me, inv.who!, (b.title ?? "").toString().trim());
       json(res, 200, { ok: true, room: id, id, members: [me, ...inv.who!].map(roomNameOf),
         ...((b.title ?? "").toString().trim() ? {} : { hint: "这个 room 没有名字, rolepage 上只显示成员名; 用 room({room, title}) 补一个, 写它在干什么" }) });
@@ -2981,6 +2995,8 @@ const main = async (): Promise<void> => {
       }
       if (!s.members.has(whoKey(me))) { json(res, 403, { ok: false, reason: "你不是 " + roomLabel(r.room) + " 的成员, 邀请不了别人" }); return; }
       if (s.members.has(whoKey(target))) { json(res, 409, { ok: false, reason: roomNameOf(target) + " 已是成员" }); return; }
+      const remoteName = remoteAmong([target]);
+      if (remoteName !== undefined) { json(res, 409, { ok: false, reason: REMOTE_INVITE_REFUSAL(remoteName) }); return; }
       const host = roomHost(s);
       const direct = sameWho(host, me) || (target.kind === "wizard" && roomWizardOf(target.id)?.parentUid === me.id);
       if (direct) {

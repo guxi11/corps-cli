@@ -137,8 +137,11 @@ export const expandMsgRefs = (ids: readonly string[], roomsOf: (id: string) => r
 
 export type JoinVia = "founder" | "invite" | "approve" | "mention" | "spawn" | "transfer" | "inbound" | "migrate";
 /** 成员角色: "monitor" = 本 room 的感知器 (perceptron, 2026-11-24 起; 值沿用 monitor 保旧账本重放) ——
- *  不发言、不当 host、不持有 duty, 只写感知判决 (perceive op)。 */
-export type MemberRole = "monitor";
+ *  不发言、不当 host、不持有 duty, 只写感知判决 (perceive op)。
+ *  "remote" = 远端成员 (阶段 2 远端入座, 只由中枢处理 seat.req 时写): 住在别的节点上, 中枢没有它的 pane ——
+ *  照常发言 / 持有 duty, 但**不当 host** (join-req / 收卡死的账 / 公告 / 未点名人话的兜底都得落在中枢能驱动的成员上)。
+ *  记在账本行上而不是现查名册: hostOf 是纯函数, 重放即得。 */
+export type MemberRole = "monitor" | "remote";
 export type MsgKind = "say" | "ask" | "task" | "reply" | "file" | "join-req" | "system" | "trigger";
 export type ReplyStatus = "done" | "need" | "progress" | "passed" | "canceled" | "error";
 /** 关 duty 的终态。need / progress / error 不关。 */
@@ -521,11 +524,11 @@ export const foldRoom = (id: string, ops: readonly RoomOp[]): RoomState => ops.r
 
 // ── host ───────────────────────────────────────────────────────────────
 
-/** host = 当前 wizard 成员里加入序最小的那个; 人不参与, monitor 也不当 host (它的活是激活, 不是回答)。
+/** host = 当前 wizard 成员里加入序最小的那个; 人不参与, monitor 也不当 host (它的活是激活, 不是回答), 远端成员 (role remote) 也不当。
  *  每次读时算, 不落盘。undefined = 没有 wizard 成员 (人兜底 / 绑定 room 下一句人话触发 onboarding)。 */
 export const hostOf = (members: Iterable<{ who: Who; ord: number; role?: MemberRole }>): Who | undefined => {
   let best: { who: Who; ord: number } | undefined;
-  for (const m of members) if (m.who.kind === "wizard" && m.role !== "monitor" && (!best || m.ord < best.ord)) best = m;
+  for (const m of members) if (m.who.kind === "wizard" && m.role !== "monitor" && m.role !== "remote" && (!best || m.ord < best.ord)) best = m;
   return best?.who;
 };
 export const roomHost = (s: RoomState): Who | undefined => hostOf(s.members.values());

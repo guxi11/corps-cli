@@ -54,7 +54,7 @@ export const createHubSeat = (deps: HubSeatDeps) => {
       }
     } else wizards.upsert(prev!.target, meta);
     if (v.join) {
-      deps.write(req.room, [{ op: "join", at, room: req.room, who, ord: s!.nextOrd, via: "invite", by: DAEMON }]);
+      deps.write(req.room, [{ op: "join", at, room: req.room, who, ord: s!.nextOrd, via: "invite", by: DAEMON, role: "remote" }]);
       deps.systemSay(req.room, { text: `${SYSTEM_HEAD}.${v.name} 远端入座 @${node.label} (主人 ${node.owner})` });
     }
     deps.log.info({ nodeId: node.nodeId, uid: req.uid, room: req.room, name: v.name, fresh: v.fresh, joined: v.join }, "nodes: 远端入座");
