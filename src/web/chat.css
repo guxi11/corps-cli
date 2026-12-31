@@ -36,6 +36,7 @@
   /* 图标 (mask, 跟随 currentColor / --bk): 等人 = 人形, 等同伴 = 沙漏 —— 两者同为人的黄, 靠形状分 */
   --ico-person: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='5' r='3.2'/%3E%3Cpath d='M1.8 15c0-3.6 2.8-5.6 6.2-5.6s6.2 2 6.2 5.6z'/%3E%3C/svg%3E");
   --ico-hourglass: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 1h10v3L9.4 8l3.6 4v3H3v-3l3.6-4L3 4z'/%3E%3C/svg%3E");
+  --ico-moon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M12.2 2.2A6.4 6.4 0 1 0 14.1 10.6 5.4 5.4 0 0 1 12.2 2.2z'/%3E%3C/svg%3E");
   --st-go-bg: color-mix(in srgb, var(--st-go) 10%, #fff);
   --st-wait-bg: color-mix(in srgb, var(--st-wait) 12%, #fff);
   --st-ok-bg: color-mix(in srgb, var(--st-ok) 10%, #fff);
@@ -1388,9 +1389,11 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .ci-bk { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: auto }
 .ci-bk i { width: 8px; height: 8px; border-radius: 50%; background: var(--bk, #1f9d55) }
 .ci-bk.stale i { background: none; border: 1.5px solid var(--faint); width: 7px; height: 7px }
-/* 进行中但没在跑 (颜色同为 --st-off 灰, 靠形状分): 闲着 = 暂停条 · 休眠 = 月牙 · 启动中 = 虚线圈; 陈年 = 更淡的空心细圈 */
-.ci-bk.idle i { width: 9px; height: 10px; border-radius: 1px; background: none; border-left: 3px solid var(--bk); border-right: 3px solid var(--bk); box-sizing: border-box }
-.ci-bk.cold i { width: 11px; height: 11px; background: none; box-shadow: inset -3.5px -1px 0 0 var(--bk); transform: rotate(-20deg) }
+/* 进行中但没在跑 (颜色同为 --st-off 灰, 靠形状分): 闲着 = 三点 (await) · 休眠 = 月牙 · 启动中 = 虚线圈; 陈年 = 更淡的空心细圈 */
+/* 闲着 = await: 三点省略号 (在等下一条指令); 静态不动, 免得和「在跑」的脉动混 */
+.ci-bk.idle i { width: 3px; height: 3px; border-radius: 50%; background: var(--bk); box-shadow: -5px 0 var(--bk), 5px 0 var(--bk) }
+/* 休眠 = 月牙: 与人形 / 沙漏同一套 mask 图标, 视觉重量一致 */
+.ci-bk.cold i { width: 11px; height: 11px; border-radius: 0; background: var(--bk); -webkit-mask: var(--ico-moon) center / contain no-repeat; mask: var(--ico-moon) center / contain no-repeat }
 .ci-bk.starting i { width: 10px; height: 10px; background: none; border: 2px dashed var(--bk); box-sizing: border-box }
 /* 一行里「正在: 工具 对象 · 多久前」(取代预览句); 根行的 已交代/下游总数 */
 .ci-live { color: #898b8e }
