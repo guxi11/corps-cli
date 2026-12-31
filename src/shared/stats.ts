@@ -36,6 +36,9 @@ export interface TurnRow {
   id?: string;
   /** sessionId 前 8 位: 并行数按「不同会话数」去重的键 (同一会话重叠的轮只算 1); 老行没有 = 每行自成一键 (旧口径)。 */
   x?: string;
+  /** 发过言的轮: room 发言之后的 CLI 终句字数 / 对发言的 bigram 包含度 ×100 (shared/final-text.ts; 只是指标, 老行没有)。 */
+  fl?: number;
+  fc?: number;
 }
 
 /** 60s 状态采样 (P3): 每个 wizard 此刻落在哪一类。ow = 没在跑、没停在审批卡、名下却有开着的 duty (「欠账闲着」);

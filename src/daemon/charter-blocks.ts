@@ -13,7 +13,7 @@ export const CHARTER_BLOCKS = {
   /** 工具回包是 JSON 文本: host 章与 lead 编排共用。 */
   jsonReply: "**工具回包是 JSON 文本, 不是对象**: 先 `JSON.parse` 再读字段 —— 读 `.name` / `.id` 只得 `undefined` (「已经交给 .undefined」就是这么来的); 派活回包里的 `said` 是可原样复述的一句, 别自己拼 `.` + 名字",
   /** room 协议 (所有角色共用): 终句语义 / 关账 / 交代 / need / 交付格式。 */
-  noRoute: "**终句没有任何路由语义**: 只进本轮记录与 rolepage, 不进 room、不关 duty、谁也不会收到。要谁看见就写成一行",
+  noRoute: "**交代即交付, 终句只是 CLI 里的一行状态**: 人只看 room, 终句不进 room、不关 duty、谁也收不到 —— 要谁看见就写成一行 (chat_reply / chat_say)。发完之后终句只写一行 (`已交代 <id> <status>` + 下一步 / 在等谁, 没有就不写), 不复述、不写总结 / 列表 / 标题。反例: chat_reply 之后又来一段「## 结论 1. … 2. …」",
   statusRule: "**完成只认 chat_reply 的 status**: done / passed / canceled 关账, need / progress 不关; 只有处理人 (或人) 能写",
   // 「不交代会怎样」(Stop hook 提醒 / 给提问者写一行) 是 daemon 的兜底, 触发时它自己会说, 不进宪章。
   mustReply: "**被唤醒就要交代**: chat_ask / 人话 / join-req 唤醒你 = 开了 duty, 这一轮必须 chat_reply 交代",
@@ -30,3 +30,20 @@ export const CHARTER_BLOCKS = {
 
 export type CharterBlockId = keyof typeof CHARTER_BLOCKS;
 export const charterBlockIds = Object.keys(CHARTER_BLOCKS) as CharterBlockId[];
+
+/** 系统提示层的「终句只写一行」(docs/design/final-text-vs-chat-reply.md 方案 s): CLI 自己的系统提示要求轮末向用户汇报,
+ *  宪章在首条 user 消息里压不过它 (实测 a / t 都时灵时不灵, 这一句 9/9)。固定文本、不带名字 / 会话 —— 所有 pane 的
+ *  系统提示前缀一样, prompt cache 共享; 不绑死工具名 (chat_reply / chat_say / 以后的 room 工具都算)。英文: 和它要压过的
+ *  那段系统提示同一语言。 */
+export const FINAL_LINE_RULE =
+  "In this session people read only the corps rooms, not your terminal output: what they see is what you send through the corps room tools (chat_reply, chat_say, ...), and that message is your deliverable. "
+  + "Once you have sent it, end the turn with ONE short status line (<= 80 chars, e.g. `已交代 <id> done`) — do not summarize or restate what you sent; your final message is a reasoning trace, not a report.";
+
+/** 把 FINAL_LINE_RULE 挂上启动行: 认系统提示追加旗标的后端 (claude 系 / codebuddy) 才加; 没有的 (codex 走
+ *  developer_instructions, 未知后端) 返回 [] —— 退化成只有宪章 noRoute 那条。 */
+export const finalLineArgs = (backend: { systemPromptFlag?: string }): string[] =>
+  backend.systemPromptFlag ? [backend.systemPromptFlag, FINAL_LINE_RULE] : [];
+
+/** codex 的 developer_instructions = 宪章 + 同一句 (它没有系统提示追加旗标)。 */
+export const withFinalLine = (instructions: string | undefined): string =>
+  [instructions?.trim(), FINAL_LINE_RULE].filter(Boolean).join("\n\n");

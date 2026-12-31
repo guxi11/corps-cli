@@ -9,6 +9,7 @@ import { prepareSessionHooks, sessionHookArgs } from "../../../shared/session-ho
 import { prepareSessionSkills, sessionSkillArgs, skillTransportOf } from "../../../shared/session-skills.js";
 import type { AgentCli, AgentCliCaps, HeadlessSpec, NativeClear, SessionRef } from "./types.js";
 import { idleFromTranscriptFile } from "./transcript-idle.js";
+import { finalLineArgs } from "../../charter-blocks.js";
 
 /** `<dir>/<sid>.jsonl` 平铺布局 (claude / codebuddy 共用): 目录读不出就是没有。 */
 export const flatSessionsIn = (dir: string): SessionRef[] => {
@@ -58,7 +59,7 @@ export const printResumePlan = (backend: CliBackend, { cfg, log, sessionId, fina
   return Promise.resolve({
     ok: true,
     cwd: expandHome(cfg.wrc.cwd),
-    args: ["-p", finalText, ...hookArgs, ...skillArgs, "--resume", sessionId, "--output-format", "stream-json", "--verbose", ...cfg.wrc.extraArgs],
+    args: ["-p", finalText, ...hookArgs, ...skillArgs, ...finalLineArgs(backend), "--resume", sessionId, "--output-format", "stream-json", "--verbose", ...cfg.wrc.extraArgs],
     env: HEADLESS_ENV[backend.name] ?? {},
   });
 };

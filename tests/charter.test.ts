@@ -106,7 +106,7 @@ for (const fragment of ["禁止亲自执行", "不亲自 push", "不做简单 / 
 assert.ok(renderLeadPlaybook().join("\n").includes("建 ultra 时必须同时拉一个 standard"), "lead 打法带 ultra 配对规则");
 
 const roomChapter = chapter(charter, "## room 是唯一的沟通对象");
-for (const fragment of ["终句没有任何路由语义", "完成只认 chat_reply 的 status", "被唤醒就要交代", "绑定 room 里每条消息都进聊天"])
+for (const fragment of ["终句只是 CLI 里的一行状态", "完成只认 chat_reply 的 status", "被唤醒就要交代", "绑定 room 里每条消息都进聊天"])
   assert.ok(roomChapter.includes(fragment), `room contract must include ${fragment}`);
 assert.ok(!roomChapter.includes("room_watch"), "room_watch 已摘牌, 宪章不再教订阅");
 
@@ -327,7 +327,7 @@ assert.ok(renderLeadPlaybook().join("\n").includes("派活前先做成本估算"
     me: rendered({ ...gold, self: { ...gold.self, kind: "me" } }), apprentice: rendered({ ...gold, self: { ...gold.self, kind: "apprentice" } }),
   };
   const invariants: Array<[string, string[]]> = [
-    ["终句无路由", ["终句没有任何路由语义", "不关 duty"]],
+    ["终句无路由", ["终句只是 CLI 里的一行状态", "不关 duty"]],
     ["完成只认 status", ["完成只认 chat_reply 的 status", "done / passed / canceled 关账"]],
     ["被唤醒必须交代", ["被唤醒就要交代", "这一轮必须 chat_reply 交代"]],
     ["need 只对提问方", ["need 只用于向提问方反问", "不是 need"]],
