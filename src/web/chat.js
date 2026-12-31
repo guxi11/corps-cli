@@ -267,8 +267,6 @@
       if (nr) nr.hidden = false;
       if (nb) { nb.setAttribute('aria-expanded', 'true'); nb.classList.add('on'); }
     });
-    // 老节点里的过程面板要被丢掉: 先把各步展开的工具详情状态记下来, ipRender 重建时还原。
-    captureStepDetails(oldEl);
     newEl.querySelectorAll('details.tool-call[open]').forEach(function (d) { loadTool(d); });
   };
   // opts.same(oldEl, newEl): 容器自己判「这个节点内容没变」 (节点可能被用户在本地展开/填过, 不能只比 _src)。
@@ -293,7 +291,6 @@
     });
     oldNodes.forEach(function (o) {
       if (next.indexOf(o) >= 0) return;
-      if (o.nodeType === 1) captureStepDetails(o);
       if (o.parentNode === container) container.removeChild(o);
     });
     for (var i = 0; i < next.length; i++) {
@@ -3976,31 +3973,9 @@
   // 线程底部「正在」指示点开 = 摊出该成员此刻这一轮 (按 uid 让服务端现判)。数据 = /api/steps (结构化: 类别 · 工具名 · 参数摘要 · 耗时 · 状态);
   // 点一步才取正文 (/api/tool 懒加载)。room 工具 (chat_reply / chat_say / notify) 不在步骤里 —— 它们的产物就是消息流里的气泡。
   // 展开的步骤按 use id 记在 PX 里, 摊开的轮按 key (消息 id / live:uid) 记在 IP 里: 4s 轮询整段重画后按它们回填。
-  var PX = { open: {}, body: {}, raw: {}, det: {} };
-  // 一步的工具正文里用户自己展开过的 <details> (INPUT / OUTPUT 等): 面板重建或步骤状态变了时按
-  // 「class + 摘要文字」搬回新节点, 不然 4s 轮询一次就全收回去。
-  var captureStepDetails = function (root) {
-    if (!root || !root.querySelectorAll) return;
-    root.querySelectorAll('.px-step[data-use]').forEach(function (li) {
-      var dets = li.querySelectorAll('.px-body details');
-      if (!dets.length) return;
-      PX.det[li.getAttribute('data-use')] = Array.prototype.map.call(dets, function (d) { return [detKeyOf(d), !!d.open]; });
-    });
-  };
-  var applyStepDetails = function (root) {
-    if (!root || !root.querySelectorAll) return;
-    root.querySelectorAll('.px-step[data-use]').forEach(function (li) {
-      var rec = PX.det[li.getAttribute('data-use')];
-      if (!rec) return;
-      li.querySelectorAll('.px-body details').forEach(function (d) {
-        var k = detKeyOf(d);
-        for (var i = 0; i < rec.length; i++) if (rec[i][0] === k) { if (rec[i][1]) d.open = true; else d.removeAttribute('open'); break; }
-      });
-    });
-  };
+  var PX = { open: {}, body: {}, more: {} };   // 展开的步骤 / 已取到的正文 HTML / 「显示全部」已点开的步骤
   var IP = { open: {}, data: {}, closed: {}, timer: 0, scope: '' };
   var KIND_WORD = { read: 'Read', edit: 'Edit', run: 'Run', search: 'Search', dispatch: 'Dispatch', other: 'Other', final: 'Final reply' };
-  var FINAL_TEXT = {};   // final step id → 正文 (点开直接摊开, 不再走 /api/tool)
   var MSG_TEXT = {}, TURN_TEXTS = {};   // 消息正文: 判 final reply 是否已经是气泡正文, 避免重复展示
   var sqText = function (s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); };
   // 耗时 / 状态两枚小件: 进行中的一步没有 ms, 写「已用时」走 1s 的 .tg-dur.live 计时器。
@@ -4014,25 +3989,27 @@
     return s.state === 'wait' ? '<span class="px-st wait">等审批</span>' : s.state === 'fail' ? '<span class="px-st fail">失败</span>'
       : s.state === 'run' ? '<span class="px-st run">进行中</span>' : '<span class="px-st ok" aria-label="完成">✓</span>';
   };
+  // 一步 = 三种形状: 工具调用 (一行, 点开 = INPUT / OUTPUT 平铺) · say (两次调用之间的 CLI 原话 = reasoning, 直接可读, 不用点) ·
+  // final (这一轮的收尾 = 结论块, 永远展开; 与气泡同文只留一行标注)。
   var stepHTML = function (s) {
-    var dur = stepDur(s), st = stepSt(s);
-    var isFin = !!s.final, kk = isFin ? 'final' : s.kind;
-    if (isFin) FINAL_TEXT[s.id] = s.text || '';
+    if (s.kind === 'say') return '<li class="px-say" data-use="' + esc(s.id) + '"><div class="px-saytx">' + md(s.text || '') + '</div></li>';
+    if (s.final) {
+      var same = !!s.sameBubble;
+      return '<li class="px-step k-final' + (same ? ' same' : '') + '" data-use="' + esc(s.id) + '"><div class="px-fhead"><span class="px-nm">最终回复</span>' +
+        (same ? '<span class="px-tg">与上方气泡正文相同</span>' : '') + '</div>' + (same ? '' : '<div class="px-final">' + md(s.text || '') + '</div>') + '</li>';
+    }
+    var dur = stepDur(s), st = stepSt(s), kk = s.kind;
     var main = s.kind === 'dispatch'
       ? '<span class="px-tx"><span class="px-nm">→ 派给 ' + esc(s.to || '?') + '</span>' + (s.target ? '<span class="px-tg" title="' + esc(s.full || s.target) + '">: ' + esc(s.target) + '</span>' : '') + '</span>'
       : '<span class="px-tx"><span class="px-nm">' + esc(s.name) + '</span>' + (s.target ? '<span class="px-tg" title="' + esc(s.full || s.target) + '">' + esc(s.target) + '</span>' : '') + '</span>';
     var go = s.kind === 'dispatch' && s.room && s.msg ? '<button type="button" class="px-go" data-room="' + esc(s.room) + '" data-msg="' + esc(s.msg) + '" title="打开派活的那个 room">↗</button>' : '';
     var open = !!PX.open[s.id];
-    var rawOn = !!PX.raw[s.id];
-    var rawBtn = isFin ? '' : '<button type="button" class="px-rawbtn' + (rawOn ? ' on' : '') + '" aria-pressed="' + (rawOn ? 'true' : 'false') + '" title="切换 RAW 原文 / 结构化视图">RAW</button>';
-    var bodyHtml = open
-      ? (isFin ? '<div class="px-final">' + md(s.text || '') + '</div>' : (PX.body[s.id] !== undefined ? PX.body[s.id] : '<div class="rv-none">加载中…</div>'))
-      : '';
+    var bodyHtml = open ? (PX.body[s.id] !== undefined ? PX.body[s.id] : '<div class="rv-none">加载中…</div>') : '';
     return '<li class="px-step k-' + esc(kk) + ' st-' + esc(s.state) + (open ? ' open' : '') + '" data-use="' + esc(s.id) + '"' + (s.turn ? ' data-turn="' + esc(s.turn) + '"' : '') + '>' +
       '<div class="px-row" role="button"' + (s.full ? ' title="' + esc(s.full) + '"' : '') + ' tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '"><span class="px-k" role="img" title="' + esc(KIND_WORD[kk] || '') + '" aria-label="' + esc(KIND_WORD[kk] || '') + '"></span>' + main + dur + st + go + '</div>' +
-      '<div class="px-bodywrap"' + (open ? '' : ' hidden') + '>' + rawBtn + '<div class="px-body">' + bodyHtml + '</div></div></li>';
+      '<div class="px-bodywrap"' + (open ? '' : ' hidden') + '><div class="px-body">' + bodyHtml + '</div></div></li>';
   };
-  var ipSum = function (d) { var n = (d.steps || []).filter(function (s) { return !s.final; }).length; return d.live ? '<span class="px-live">进行中</span> · ' + n + ' 步' : (d.line ? esc(d.line) : n + ' 步'); };
+  var ipSum = function (d) { var n = (d.steps || []).filter(function (s) { return !s.final && s.kind !== 'say'; }).length; return d.live ? '<span class="px-live">进行中</span> · ' + n + ' 步' : (d.line ? esc(d.line) : n + ' 步'); };
   var ipHTML = function (d, key) {
     if (!d || d.state === 'loading') return '<div class="rv-none">加载中…</div>';
     if (d.state === 'err') return '<div class="rv-none">' + esc(d.err) + '</div>';
@@ -4046,7 +4023,7 @@
       if (seen.length) steps = steps.map(function (s) {
         if (!s.final || !s.text) return s;
         var sq = sqText(s.text);
-        for (var i = 0; i < seen.length; i++) if (sq && sqText(seen[i]) === sq) return Object.assign({}, s, { sameBubble: true, target: '已作为消息气泡正文', text: '（正文与消息气泡相同，不重复展示）' });
+        for (var i = 0; i < seen.length; i++) if (sq && sqText(seen[i]) === sq) return Object.assign({}, s, { sameBubble: true, text: '' });
         return s;
       });
     }
@@ -4054,9 +4031,10 @@
       (steps.length ? '<ol class="px-steps">' + steps.map(stepHTML).join('') + '</ol>' : '<div class="rv-none">' + (d.live ? '这一轮还没有工具调用。' : '这一轮没有工具调用 (只有对话)。') + '</div>');
   };
   // ── 工具正文 (GET /api/tool): 纯数据 + 前端渲染 ───────────────────────────────
-  // 服务端只给 ToolBodyData (toolName / input / result / diffs[].hunks / resultDiffs); 这里拼成与旧版
-  // 服务端 toolBody 一字不差的 HTML, 后面的 normStepBody / fillMd / applyRawState 照旧收紧展示。
-  // 高亮 / ANSI / 扩展名印象由 shared 注入的同一份 WZ 函数做 (不另抄一份词表)。
+  // 展示原则 (过程详情重做): 无框无卡无二级折叠 —— 点开一步, INPUT / OUTPUT 两段平铺, 各自按内容类型着色排版,
+  // 长度由页面自己撑开 (不开内部滚动框; 只有极长的输出裁到 TB_CLIP 行并给一个就地「显示全部」)。
+  // 服务端只给 ToolBodyData (toolName / input / result / diffs[].hunks / resultDiffs); 着色一律走随包的 highlight.js
+  // (/chat/vendor.js, 离线, 37 种语言), 它缺席 (或语言不认识) 时退回 shared 注入的同一份 WZ 小 tokenizer / ANSI。
   // 旧服务端仍只回 {ok, html} 时 (缓存没刷新的前端/过渡) 直接透传 html。
   var wzHl = function (s, lang) {
     return (typeof WZ !== 'undefined' && WZ.highlightCode) ? WZ.highlightCode(String(s), lang) : esc(String(s));
@@ -4067,306 +4045,169 @@
   var wzLang = function (p) {
     return (typeof WZ !== 'undefined' && WZ.langFromPath) ? WZ.langFromPath(String(p || '')) : undefined;
   };
+  var TB_CLIP = 160;   // 超过这么多行的输出先只摊开前 TB_CLIP 行 (点「显示全部」就地摊完, 不滚动)
+  var TB_MAX_PARSE = 200000;
+  var HL_EXT = {
+    js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript', ts: 'typescript', tsx: 'typescript', mts: 'typescript', cts: 'typescript',
+    py: 'python', pyi: 'python', rb: 'ruby', rs: 'rust', go: 'go', kt: 'kotlin', cs: 'csharp', h: 'c', hpp: 'cpp', cc: 'cpp', cxx: 'cpp',
+    sh: 'bash', bash: 'bash', zsh: 'bash', yml: 'yaml', toml: 'ini', conf: 'ini', cfg: 'ini', md: 'markdown', mdx: 'markdown',
+    html: 'xml', htm: 'xml', svg: 'xml', vue: 'xml', xml: 'xml', json: 'json', jsonc: 'json', json5: 'json', patch: 'diff', diff: 'diff', mk: 'makefile'
+  };
+  var HL_OLD = { typescript: 'ts', javascript: 'ts', python: 'py', go: 'go', rust: 'rust', bash: 'bash' };   // hljs 缺席时 WZ tokenizer 认得的名字
+  var tbHljs = function () { return typeof window !== 'undefined' && window.hljs ? window.hljs : null; };
+  var tbLangOfPath = function (p) {
+    var s = String(p || ''), base = s.split('/').pop() || '';
+    if (/^makefile$/i.test(base)) return 'makefile';
+    var m = /\.([A-Za-z0-9]+)$/.exec(base);
+    if (!m) return '';
+    var l = HL_EXT[m[1].toLowerCase()] || m[1].toLowerCase(), h = tbHljs();
+    return !h || h.getLanguage(l) ? l : '';
+  };
+  // 着色: hljs 认得就用 hljs, 否则退回小 tokenizer, 再退回纯转义。
+  var tbHl = function (text, lang) {
+    var t = String(text == null ? '' : text), h = tbHljs();
+    if (lang && h && h.getLanguage(lang)) {
+      try { return h.highlight(t, { language: lang, ignoreIllegals: true }).value; } catch (e) { /* 退回 */ }
+    }
+    return lang && HL_OLD[lang] ? wzHl(t, HL_OLD[lang]) : esc(t);
+  };
   var tbJsonText = function (v) {
     try { var s = JSON.stringify(v, null, 2); return s == null ? 'null' : s; } catch (e) { return String(v); }
   };
-  var tbHighlightJson = function (json) {
-    var escaped = esc(json);
-    return escaped.replace(
-      /("(?:\\.|[^"\\])*"\s*:)|("(?:\\.|[^"\\])*")|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
-      function (_m, key, str, kw, num) {
-        if (key) return '<span class="jk">' + key + '</span>';
-        if (str) return '<span class="js">' + str + '</span>';
-        if (kw) return '<span class="jb">' + kw + '</span>';
-        if (num) return '<span class="jn">' + num + '</span>';
-        return _m;
-      });
-  };
-  var VT_MAX_DEPTH = 12, VT_MAX_ROWS = 300, VT_MAX_PARSE = 200000;
   var tbParseContainer = function (raw) {
     var t = String(raw == null ? '' : raw).trim();
-    if (t.length > VT_MAX_PARSE || !/^[{[]/.test(t)) return undefined;
+    if (t.length > TB_MAX_PARSE || !/^[{[]/.test(t)) return undefined;
     try {
       var v = JSON.parse(t);
       return v !== null && typeof v === 'object' ? v : undefined;
     } catch (e) { return undefined; }
   };
-  var VT_KEY = /^[A-Za-z_$][\w$.\-]*$/;
-  var tbVtKey = function (k) { return esc(VT_KEY.test(k) ? k : JSON.stringify(k)); };
-  var tbVtValue = function (v, depth) {
-    if (v !== null && typeof v === 'object') return '<div class="vt vt-nest">' + tbVtContainer(v, depth + 1) + '</div>';
+  var tbLines = function (t) { return String(t).split('\n').length; };
+  var tbPre = function (inner, cls) { return '<pre class="tb-pre' + (cls ? ' ' + cls : '') + '"><code>' + inner + '</code></pre>'; };
+  // 极长内容: 只裁高度 (overflow:hidden, 不是滚动框), 按钮就地摊完; 展开态按 data-use 记在 PX.more 里 (见 ipClick / 回填)。
+  var tbClip = function (html, nLines) {
+    return nLines > TB_CLIP
+      ? '<div class="tb-clip" data-n="' + nLines + '">' + html + '</div><button type="button" class="tb-more">显示全部 ' + nLines + ' 行</button>'
+      : html;
+  };
+  var tbSec = function (label, inner, extra) {
+    return '<div class="tb-sec"><div class="tb-lb">' + esc(label) + (extra ? '<span class="tb-lx">' + extra + '</span>' : '') + '</div>' + inner + '</div>';
+  };
+  var tbJsonBlock = function (v) { return tbPre(tbHl(tbJsonText(v), 'json'), 'tb-json'); };
+  // 一个入参值: 短标量内联, 多行 / 长串 / 容器各占一块 (JSON 串展开成缩进 JSON)。
+  var tbKVValue = function (v) {
+    if (v === null || v === undefined) return { blk: false, html: '<span class="tb-nil">' + (v === null ? 'null' : 'undefined') + '</span>' };
+    if (typeof v === 'number' || typeof v === 'boolean') return { blk: false, html: '<span class="tb-num">' + esc(String(v)) + '</span>' };
     if (typeof v === 'string') {
       var parsed = tbParseContainer(v);
-      return parsed !== undefined
-        ? '<span class="vt-flag">json</span><div class="vt vt-nest">' + tbVtContainer(parsed, depth + 1) + '</div>'
-        : '<span class="vt-str">' + esc(v) + '</span>';
+      if (parsed !== undefined) return { blk: true, html: tbJsonBlock(parsed) };
+      if (v.indexOf('\n') >= 0 || v.length > 100) return { blk: true, html: tbPre(esc(v), 'tb-str') };
+      return { blk: false, html: '<span class="tb-s">' + esc(v) + '</span>' };
     }
-    if (v === null || v === undefined) return '<span class="jb">' + (v === null ? 'null' : 'undefined') + '</span>';
-    if (typeof v === 'number') return '<span class="jn">' + esc(String(v)) + '</span>';
-    if (typeof v === 'boolean') return '<span class="jb">' + String(v) + '</span>';
-    return '<span class="jb">' + esc(String(v)) + '</span>';
+    var flat = tbJsonText(v);
+    if (flat.length <= 90 && flat.indexOf('\n') < 0) return { blk: false, html: '<code class="tb-inl">' + tbHl(flat, 'json') + '</code>' };
+    return { blk: true, html: tbJsonBlock(v) };
   };
-  var tbVtContainer = function (v, depth) {
-    if (depth > VT_MAX_DEPTH) return '<span class="vt-more">… 层级过深, 见 raw</span>';
-    var isArr = Array.isArray(v);
-    var entries = isArr
-      ? v.map(function (x, i) { return [String(i), x]; })
-      : Object.keys(v).map(function (k) { return [k, v[k]]; });
-    if (!entries.length) return '<span class="vt-empty">' + (isArr ? '[]' : '{}') + '</span>';
-    var rows = entries.slice(0, VT_MAX_ROWS).map(function (e) {
-      return '<div class="vt-row"><div class="vt-k">' + tbVtKey(e[0]) + '</div><div class="vt-v">' + tbVtValue(e[1], depth) + '</div></div>';
-    }).join('');
-    var more = entries.length > VT_MAX_ROWS
-      ? '<div class="vt-more">… 共 ' + entries.length + ' 项, 余下 ' + (entries.length - VT_MAX_ROWS) + ' 项见 raw</div>'
-      : '';
-    return rows + more;
+  var tbKV = function (obj, skip) {
+    var keys = Object.keys(obj).filter(function (k) { return !skip || skip.indexOf(k) < 0; });
+    if (!keys.length) return '';
+    return '<div class="tb-kvs">' + keys.map(function (k) {
+      var r = tbKVValue(obj[k]);
+      return '<div class="tb-kv' + (r.blk ? ' blk' : '') + '"><span class="tb-k">' + esc(k) + '</span>' + (r.blk ? r.html : '<span class="tb-v">' + r.html + '</span>') + '</div>';
+    }).join('') + '</div>';
   };
-  var tbValueView = function (v) {
-    var body = v !== null && typeof v === 'object'
-      ? tbVtContainer(v, 0)
-      : '<div class="vt-row"><div class="vt-v">' + tbVtValue(v, 0) + '</div></div>';
-    return '<div class="vt">' + body + '</div>';
-  };
-  var tbRenderText = function (t, lang) { return t === '' ? '&nbsp;' : (lang ? wzHl(t, lang) : esc(t)); };
+  var tbIsObj = function (v) { return v !== null && typeof v === 'object' && !Array.isArray(v); };
+  // unified diff: 单列行号 (增 / 上下文 = 新行号, 删 = 旧行号) + 符号 + 逐行着色; 行宽自己折行, 不横滚。
   var tbRenderHunks = function (d) {
-    var adds = 0, dels = 0;
-    var rowsHtml = (d.hunks || []).map(function (h) {
-      var header = '<div class="row hunk">@@ -' + h.oldStart + ',' + h.oldLines + ' +' + h.newStart + ',' + h.newLines + ' @@</div>';
+    var adds = 0, dels = 0, lang = tbLangOfPath(d.path) || '';
+    var rows = (d.hunks || []).map(function (h) {
       var oa = h.oldStart, nb = h.newStart;
       var body = (h.lines || []).filter(function (ln) { return ln.charAt(0) !== '\\'; }).map(function (ln) {
-        var sign = ln.charAt(0) || ' ';
-        var text = ln.slice(1);
+        var sign = ln.charAt(0) || ' ', text = ln.slice(1);
         var tag = sign === '+' ? 'add' : sign === '-' ? 'del' : 'eq';
-        var oldLn = tag === 'add' ? '' : oa++;
-        var newLn = tag === 'del' ? '' : nb++;
+        var num = tag === 'del' ? oa : nb;
+        if (tag !== 'add') oa++;
+        if (tag !== 'del') nb++;
         if (tag === 'add') adds++; else if (tag === 'del') dels++;
-        return '<div class="row ' + tag + '"><div class="ln">' + oldLn + '</div><div class="ln">' + newLn + '</div><div class="sign">' + esc(sign) + '</div><div class="txt">' + tbRenderText(text, d.lang) + '</div></div>';
+        return '<div class="tb-dr ' + tag + '"><span class="tb-ln">' + num + '</span><span class="tb-sg">' + (tag === 'eq' ? '' : esc(sign)) + '</span><span class="tb-tx">' + (text === '' ? '&nbsp;' : tbHl(text, lang)) + '</span></div>';
       }).join('');
-      return header + body;
+      return '<div class="tb-dh">@@ -' + h.oldStart + ',' + h.oldLines + ' +' + h.newStart + ',' + h.newLines + ' @@</div>' + body;
     }).join('');
-    var head = d.label ? esc(d.label) + ' · ' : '';
-    return '<section>\n    <h2>' + head + '<span style="color:#1a7f37">+' + adds + '</span> <span style="color:#cf222e">-' + dels + '</span>' +
-      (d.path ? ' · <span style="color:#1f2328;text-transform:none;letter-spacing:0">' + esc(d.path) + '</span>' : '') +
-      '</h2>\n    <div class="diff">' + rowsHtml + '</div>\n  </section>';
+    var head = '<div class="tb-dt">' + (d.path ? '<span class="tb-path">' + esc(d.path) + '</span>' : '') + (d.label ? '<span class="tb-lx">' + esc(d.label) + '</span>' : '') +
+      '<span class="tb-add">+' + adds + '</span><span class="tb-del">−' + dels + '</span></div>';
+    return '<div class="tb-diff">' + head + tbClip('<div class="tb-dbody">' + rows + '</div>', adds + dels) + '</div>';
   };
+  // Read 的回包 (`  12\t行内容`): 行号列 + 按文件扩展名着色的正文。
   var tbRenderRead = function (text, filePath) {
-    var lang = wzLang(filePath);
+    var lang = tbLangOfPath(filePath);
     var lines = String(text).split('\n');
     if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
     var rows = lines.map(function (line) {
       var m = /^\s*(\d+)\t(.*)$/.exec(line);
-      var num = m ? m[1] : '';
       var content = m ? m[2] : line;
-      var txt = content === '' ? '&nbsp;' : wzHl(content, lang);
-      return '<div class="row"><div class="ln">' + num + '</div><div class="txt">' + txt + '</div></div>';
+      return '<div class="tb-dr eq"><span class="tb-ln">' + (m ? m[1] : '') + '</span><span class="tb-tx">' + (content === '' ? '&nbsp;' : tbHl(content, lang)) + '</span></div>';
     }).join('');
-    var langLabel = lang ? ' · <span style="color:#1f2328;text-transform:none;letter-spacing:0;font-weight:400">' + esc(lang) + '</span>' : '';
-    var head = filePath
-      ? '<span style="color:#1f2328;text-transform:none;letter-spacing:0;font-weight:400">' + esc(filePath) + '</span>' + langLabel
-      : 'content' + langLabel;
-    return '<section><h2>' + head + '</h2><div class="codeview">' + rows + '</div></section>';
+    return '<div class="tb-diff tb-read">' + tbClip('<div class="tb-dbody">' + rows + '</div>', lines.length) + '</div>';
   };
-  var tbRenderBash = function (input) {
-    if (!input || typeof input !== 'object') return '';
-    var cmd = typeof input.command === 'string' ? input.command : '';
-    if (!cmd) return '';
-    var desc = typeof input.description === 'string' ? input.description : '';
-    var subtitle = desc ? ' · <span style="color:#1f2328;text-transform:none;letter-spacing:0;font-weight:400">' + esc(desc) + '</span>' : '';
-    return '<section><h2>command' + subtitle + '</h2><pre><code>' + wzHl(cmd, 'bash') + '</code></pre></section>';
+  var tbIsRepl = function (name) { return /^(?:functions[._])?(?:exec|REPL)$/.test(name || ''); };
+  var tbCaption = function (t) { return t ? '<div class="tb-cap">' + esc(t) + '</div>' : ''; };
+  // INPUT: 按工具类型挑最可读的形状; 改文件的入参 = 它的 diff (old_string / new_string 不再原样重复一遍)。
+  var tbInputHTML = function (toolName, input, diffs) {
+    if (diffs.length) {
+      var rest = tbIsObj(input) ? tbKV(input, ['file_path', 'old_string', 'new_string', 'content', 'edits', 'replace_all']) : '';
+      return diffs.map(tbRenderHunks).join('') + rest;
+    }
+    if (toolName === 'Bash' && tbIsObj(input) && typeof input.command === 'string' && input.command) {
+      return tbCaption(typeof input.description === 'string' ? input.description : '') + tbPre(tbHl(input.command, 'bash'), 'tb-cmd') + tbKV(input, ['command', 'description']);
+    }
+    if (tbIsRepl(toolName) && tbIsObj(input) && typeof input.code === 'string' && input.code) {
+      return tbCaption(typeof input.description === 'string' ? input.description : '') + tbPre(tbHl(input.code, 'javascript'), 'tb-cmd') + tbKV(input, ['code', 'description']);
+    }
+    if (tbIsObj(input)) return tbKV(input) || '<div class="tb-none">(无参数)</div>';
+    if (input === null || input === undefined) return '<div class="tb-none">(无参数)</div>';
+    if (typeof input === 'string') return tbPre(esc(input), 'tb-str');
+    return tbJsonBlock(input);
   };
-  var tbRenderRepl = function (toolName, input) {
-    if (!/^(?:functions[._])?(?:exec|REPL)$/.test(toolName || '')) return '';
-    var i = (input && typeof input === 'object' && !Array.isArray(input)) ? input : {};
-    var code = typeof i.code === 'string' ? i.code : '';
-    var desc = typeof i.description === 'string' ? i.description.trim() : '';
-    if (!code || !desc) return '';
-    return '<section><h2><span style="color:#1f2328;text-transform:none;letter-spacing:0">' + esc(desc) + '</span></h2>' +
-      '<details><summary>code</summary><pre><code>' + wzHl(code, 'javascript') + '</code></pre></details></section>';
-  };
-  var tbFilePath = function (input) {
-    if (!input || typeof input !== 'object') return '';
-    return typeof input.file_path === 'string' ? input.file_path : '';
+  var TB_FAIL = /^\s*(?:<tool_use_error>|Exit code [1-9]\d*\b|Error:)/;
+  var tbLooksDiff = function (t) { return /^(?:diff --git |--- .+\n\+\+\+ )/m.test(t) && /^@@ /m.test(t); };
+  // OUTPUT: Read = 行号代码; 补丁 = diff; JSON = 缩进着色; 其余 = ANSI 终端文本 (颜色保留, 折行不滚动)。
+  var tbOutputHTML = function (toolName, input, rawResult, data) {
+    if (!rawResult) return '<div class="tb-none">(尚未捕获)</div>';
+    if (toolName === 'Read') return tbRenderRead(rawResult, tbIsObj(input) && typeof input.file_path === 'string' ? input.file_path : '');
+    if ((data.resultDiffs || []).length) return data.resultDiffs.map(tbRenderHunks).join('');
+    var structured = tbParseContainer(rawResult);
+    if (structured !== undefined) return tbClip(tbJsonBlock(structured), tbLines(tbJsonText(structured)));
+    var n = tbLines(rawResult), bad = TB_FAIL.test(rawResult) ? ' tb-err' : '';
+    return tbClip(tbPre(tbLooksDiff(rawResult) ? tbHl(rawResult, 'diff') : wzAnsi(rawResult), 'tb-out' + bad), n);
   };
   var tbBodyHTML = function (data) {
-    var toolName = data.toolName || '';
-    var input = data.input;
-    var rawResult = data.result == null ? '' : String(data.result);
-    var isRead = toolName === 'Read';
-    var replHtml = tbRenderRepl(toolName, input);
-    var bashHtml = toolName === 'Bash' ? tbRenderBash(input) : '';
-    var diffHtml = (data.diffs || []).map(tbRenderHunks).join('');
-    var readResultHtml = isRead && rawResult ? tbRenderRead(rawResult, tbFilePath(input)) : '';
-    var diffResultHtml = rawResult && !isRead ? (data.resultDiffs || []).map(tbRenderHunks).join('') : '';
-    var primary = [replHtml, bashHtml, diffHtml, readResultHtml, diffResultHtml].filter(Boolean).join('');
-    var inputSection = '<details' + (primary ? '' : ' open') + '><summary>input</summary>' + tbValueView(input) + '</details>';
-    var inputRawSection = '<details><summary>input raw</summary><pre><code>' + tbHighlightJson(tbJsonText(input)) + '</code></pre></details>';
-    var structured = rawResult && !isRead && !diffResultHtml ? tbParseContainer(rawResult) : undefined;
-    var outputSection;
-    if (!rawResult) {
-      outputSection = '<details' + (primary ? '' : ' open') + '><summary>output</summary><pre style="color:#656d76;font-style:italic;margin:0;padding:12px"><code>(尚未捕获)</code></pre></details>';
-    } else if (structured !== undefined) {
-      outputSection = '<details open><summary>output</summary>' + tbValueView(structured) + '</details>';
-    } else {
-      outputSection = '<details' + (primary && (isRead || diffResultHtml) ? '' : ' open') + '><summary>output</summary><pre><code>' + wzAnsi(rawResult) + '</code></pre></details>';
-    }
-    var outputRawSection = structured !== undefined
-      ? '<details><summary>output raw</summary><pre><code>' + wzAnsi(rawResult) + '</code></pre></details>'
-      : '';
-    return primary + inputSection + outputSection + inputRawSection + outputRawSection;
+    var toolName = data.toolName || '', input = data.input, rawResult = data.result == null ? '' : String(data.result);
+    var diffs = data.diffs || [];
+    return '<div class="tb">' + tbSec('Input', tbInputHTML(toolName, input, diffs)) + tbSec('Output', tbOutputHTML(toolName, input, rawResult, data)) + '</div>';
   };
   // /api/tool 回包: 优先 data (纯数据 → 前端渲染); 过渡期老回包只有 html 时透传。
   var toolBodyFromResp = function (r) {
     if (r && r.data) return tbBodyHTML(r.data);
     return (r && r.html) || '';
   };
-  // ── 工具正文的后处理 (前端只修展示, 不改服务端 HTML) ──────────────────────────
-  // 1) 默认只展开关键块 (output);
-  // 2) INPUT / OUTPUT 各自带一个 RAW 开关, 服务端独立的 input raw / output raw 两组收进开关后面;
-  // 3) beautify (.vt) 增强: JSON 文本着色/排版、数组下标去引号, 内嵌多段 JSON 格式化 (非 JSON 原样回退)。
-  var jsonColorHtml = function (text) {
-    var out = '', i = 0, n = text.length;
-    while (i < n) {
-      var ch = text[i];
-      if (ch === '"') {
-        var j = i + 1;
-        while (j < n) {
-          if (text[j] === '\\') { j += 2; continue; }
-          if (text[j] === '"') { j++; break; }
-          j++;
-        }
-        var raw = text.slice(i, j), k = j;
-        while (k < n && /\s/.test(text[k])) k++;
-        out += '<span class="' + (text[k] === ':' ? 'vt-jk' : 'vt-js') + '">' + esc(raw) + '</span>';
-        i = j; continue;
-      }
-      if (ch === '-' || (ch >= '0' && ch <= '9')) {
-        var m = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text.slice(i));
-        if (m) { out += '<span class="vt-jn">' + esc(m[0]) + '</span>'; i += m[0].length; continue; }
-      }
-      var lit = /^(?:true|false|null)\b/.exec(text.slice(i));
-      if (lit) { out += '<span class="vt-jb">' + lit[0] + '</span>'; i += lit[0].length; continue; }
-      if ('{}[],:'.indexOf(ch) >= 0) { out += '<span class="vt-jp">' + esc(ch) + '</span>'; i++; continue; }
-      out += esc(ch); i++;
-    }
-    return out;
+  // ── 工具正文的后处理 ──────────────────────────────────────────────────────────
+  // 展开的「显示全部」按 use id 记在 PX.more 里: 4s 轮询复用 DOM 时不丢; 新填进来的正文按它回填。
+  var applyMore = function (root, id) {
+    if (!root || !root.querySelectorAll || !PX.more[id]) return;
+    root.querySelectorAll('.tb-clip').forEach(function (c) { openClip(c); });
   };
-  var prettyJson = function (val) {
-    try { return JSON.stringify(val, null, 2); } catch (e) { return ''; }
-  };
-  // 内嵌 JSON 文本 (stdout 里多段 JSON / JSON Lines): 能整体 parse 或逐行 parse 才排版着色, 否则返回空串走原样回退。
-  var fmtEmbeddedJson = function (text) {
-    var t = String(text || '').trim();
-    if (!t || t.length > 200000) return '';
-    if (t[0] === '{' || t[0] === '[') {
-      try {
-        var v = JSON.parse(t);
-        if (v && typeof v === 'object') return jsonColorHtml(prettyJson(v));
-      } catch (e) { /* 试逐行多段 */ }
-    }
-    var lines = text.split(/\r?\n/), out = [], parsedCount = 0;
-    for (var i = 0; i < lines.length; i++) {
-      var line = lines[i], tt = line.trim();
-      if (!tt) { out.push(''); continue; }
-      if (tt[0] === '{' || tt[0] === '[') {
-        try {
-          var lv = JSON.parse(tt);
-          if (lv && typeof lv === 'object') { out.push(jsonColorHtml(prettyJson(lv))); parsedCount++; continue; }
-        } catch (e) { /* 非 JSON 行原样 */ }
-      }
-      out.push('<span class="vt-jraw">' + esc(line) + '</span>');
-    }
-    return parsedCount >= 2 ? out.join('\n') : '';
-  };
-  var decorateVt = function (root) {
-    if (!root || !root.querySelectorAll) return;
-    // 数组下标: 服务端把数组键写成 "0" / "1" (带引号); 去掉引号并淡显, 整块标 .vt-arr 收窄下标列。
-    root.querySelectorAll('.vt-k').forEach(function (k) {
-      var s = k.textContent;
-      if (/^"\d+"$/.test(s)) { k.textContent = s.slice(1, -1); k.classList.add('vt-idx'); }
-    });
-    root.querySelectorAll('.vt').forEach(function (box) {
-      var rows = box.querySelectorAll(':scope > .vt-row');
-      if (!rows.length) return;
-      var allIdx = true;
-      for (var i = 0; i < rows.length; i++) {
-        var kk = rows[i].querySelector(':scope > .vt-k');
-        if (!kk || !kk.classList.contains('vt-idx')) { allIdx = false; break; }
-      }
-      if (allIdx) box.classList.add('vt-arr');
-    });
-    root.querySelectorAll('.vt-str').forEach(function (el) {
-      var txt = el.textContent;
-      if (!txt || txt.length < 3) return;
-      var h = fmtEmbeddedJson(txt);
-      if (!h) return;
-      el.classList.add('vt-json');
-      el.innerHTML = h;
-    });
-  };
-  var normStepBody = function (html) {
-    var tpl = document.createElement('template');
-    tpl.innerHTML = html;
-    var top = [], byLabel = {};
-    for (var i = 0; i < tpl.content.children.length; i++) {
-      var ch = tpl.content.children[i];
-      if (ch.tagName === 'DETAILS') top.push(ch);
-    }
-    var labelOf = function (d) {
-      var s = d.querySelector(':scope > summary');
-      return s ? s.textContent.trim().toLowerCase() : '';
-    };
-    top.forEach(function (d) { var lb = labelOf(d); if (lb && !byLabel[lb]) byLabel[lb] = d; });
-    // 只留关键块 (output) 默认展开, 其余顶层 details 收回。
-    var openMain = top.filter(function (d) {
-      var lb = labelOf(d);
-      return d.hasAttribute('open') && lb !== 'input raw' && lb !== 'output raw';
-    });
-    if (openMain.length > 1) {
-      var keep = byLabel['output'] && openMain.indexOf(byLabel['output']) >= 0 ? byLabel['output'] : null;
-      openMain.forEach(function (d) { if (d !== keep) d.removeAttribute('open'); });
-    }
-    // RAW 内容: input raw / output raw 不再单列分组, 内容搬到 INPUT / OUTPUT 的 .px-raw 里, 由步骤行右边的 RAW 按钮统一切换。
-    ['input', 'output'].forEach(function (kind) {
-      var raw = byLabel[kind + ' raw'], main = byLabel[kind];
-      if (!raw || !main) return;
-      var rawWrap = document.createElement('div');
-      rawWrap.className = 'px-raw';
-      var kids = [];
-      for (var j = 0; j < raw.children.length; j++) if (raw.children[j].tagName !== 'SUMMARY') kids.push(raw.children[j]);
-      kids.forEach(function (n) { rawWrap.appendChild(n); });
-      if (!rawWrap.children.length) { raw.remove(); return; }
-      main.appendChild(rawWrap);
-      raw.remove();
-    });
-    decorateVt(tpl.content);
-    return tpl.innerHTML;
-  };
-  var applyRawState = function (root, id) {
-    if (!root || !root.querySelectorAll) return;
-    var on = !!(PX.raw && PX.raw[id]);
-    root.querySelectorAll('details').forEach(function (d) {
-      if (d.querySelector(':scope > .px-raw')) d.classList.toggle('raw-on', on);
-    });
-  };
-  var setRawStep = function (id, on) {
-    if (!id) return;
-    PX.raw = PX.raw || {};
-    PX.raw[id] = !!on;
-    document.querySelectorAll('.px-step[data-use="' + cssEsc(id) + '"]').forEach(function (li) {
-      li.querySelectorAll('.px-body details').forEach(function (d) {
-        if (d.querySelector(':scope > .px-raw')) d.classList.toggle('raw-on', !!on);
-      });
-      var btn = li.querySelector('.px-rawbtn');
-      if (btn) { btn.classList.toggle('on', !!on); btn.setAttribute('aria-pressed', on ? 'true' : 'false'); }
-    });
+  var openClip = function (c) {
+    c.classList.add('all');
+    var b = c.nextElementSibling;
+    if (b && b.classList.contains('tb-more')) b.remove();
   };
   var loadStepBody = function (li, turnId) {
     if (li.classList.contains('k-final')) return;   // final reply 正文随 /api/steps 下发, 不取 /api/tool
     var id = li.getAttribute('data-use'), turn = li.getAttribute('data-turn') || turnId;
     if (PX.body[id] !== undefined) return;
     api('api/tool', { turn: turn, use: id }).then(function (r) {
-      PX.body[id] = r.ok ? normStepBody(toolBodyFromResp(r)) : '<div class="rv-none">' + esc(r.error || '取不到') + '</div>';
-      document.querySelectorAll('.px-step[data-use="' + cssEsc(id) + '"] .px-body').forEach(function (el) { if (PX.open[id]) { el.innerHTML = PX.body[id]; fillMd(el); applyRawState(el, id); } });
+      PX.body[id] = r.ok ? toolBodyFromResp(r) : '<div class="rv-none">' + esc(r.error || '取不到') + '</div>';
+      document.querySelectorAll('.px-step[data-use="' + cssEsc(id) + '"] .px-body').forEach(function (el) { if (PX.open[id]) { el.innerHTML = PX.body[id]; applyMore(el, id); } });
     }).catch(function () { delete PX.body[id]; });
   };
   // 「正在」指示的步骤住在线程底部独立的一块 (轮询重画消息流碰不到它): 在 drawTyping 之前定义, 它与消息里的 host 同一套 ipRender。
@@ -4412,7 +4253,6 @@
     var data = IP.data[key];
     var stepSig = {}, stepList = data && data.state === 'ok' && data.steps ? data.steps : [];
     stepList.forEach(function (s) { stepSig[s.id] = JSON.stringify(s); });
-    captureStepDetails(host);
     // 逐条步骤复用 DOM: 步骤列表本身也是按步骤键对齐的 —— 服务端这一条的数据没变就原样留着
     // (连同里面展开的正文 / 详情 / 滚动位置); 用户在本地点开的步骤 html 跟首次渲染不同, 所以按
     // 步骤数据指纹比, 不比 _src。
@@ -4435,16 +4275,13 @@
       patchChildren(host, html);
     }
     host._h = html;
-    host.querySelectorAll('.px-step[data-use]').forEach(function (li) {
+    host.querySelectorAll('li[data-use]').forEach(function (li) {
       var u = li.getAttribute('data-use');
       if (stepSig[u] !== undefined) li._stepSig = stepSig[u];
     });
-    applyStepDetails(host);
-    host.querySelectorAll('.px-body').forEach(function (el) {
-      var wrap = el.parentNode && el.parentNode.classList.contains('px-bodywrap') ? el.parentNode : el;
-      if (!el.hidden && !wrap.hidden) fillMd(el);
+    host.querySelectorAll('.px-step .px-body').forEach(function (el) {
       var st = el.closest('.px-step');
-      if (st) applyRawState(el, st.getAttribute('data-use'));
+      if (st) applyMore(el, st.getAttribute('data-use'));
     });
     paintDurs(host);
     var turn = o.turn || (IP.data[key] && IP.data[key].turn) || '';
@@ -4533,14 +4370,13 @@
   var ipClick = function (e) {
     var go = e.target.closest && e.target.closest('.px-go');
     if (go) { e.stopPropagation(); jumpRow({ id: go.getAttribute('data-msg'), room: go.getAttribute('data-room') }); return; }
-    var rb = e.target.closest && e.target.closest('.px-rawbtn');
-    if (rb) {
+    var more = e.target.closest && e.target.closest('.tb-more');
+    if (more) {
       e.stopPropagation();
-      var rli = rb.closest('.px-step');
-      if (!rli) return;
-      var rid = rli.getAttribute('data-use'), ron = !PX.raw[rid];
-      setRawStep(rid, ron);
-      if (ron && !rli.classList.contains('open')) { var rrow = rli.querySelector('.px-row'); if (rrow) rrow.click(); }
+      var mli = more.closest('.px-step, .tool-call');
+      var mid = mli && mli.getAttribute('data-use');
+      if (mid) PX.more[mid] = true;
+      if (more.previousElementSibling) openClip(more.previousElementSibling);
       return;
     }
     var row = e.target.closest && e.target.closest('.px-row');
@@ -4553,10 +4389,9 @@
     var wrap = body && body.parentNode && body.parentNode.classList.contains('px-bodywrap') ? body.parentNode : body;
     wrap.hidden = !now;
     if (!now) return;
-    if (li.classList.contains('k-final')) { body.innerHTML = '<div class="px-final">' + md(FINAL_TEXT[id] || '') + '</div>'; return; }
     var host = li.closest('.rv-inproc'), key = host && host.getAttribute('data-ip'), o = key && IP.open[key], d = key && IP.data[key];
     body.innerHTML = PX.body[id] !== undefined ? PX.body[id] : '<div class="rv-none">加载中…</div>';
-    if (PX.body[id] !== undefined) { fillMd(body); applyRawState(body, id); } else loadStepBody(li, (o && o.turn) || (d && d.turn) || '');
+    if (PX.body[id] !== undefined) applyMore(body, id); else loadStepBody(li, (o && o.turn) || (d && d.turn) || '');
   };
   var ipKey = function (e) {
     if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('px-row')) { e.preventDefault(); e.target.click(); }

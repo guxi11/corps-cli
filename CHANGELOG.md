@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Changed
+- **rolepage 工具调用过程详情重做** (人 z) — ① 去框去卡: 过程面板只留一道左竖线, 展开的步骤不再有边框 / 白卡 / 标题条; ② 点一步直接平铺 INPUT / OUTPUT, 去掉 `details` 二级折叠、RAW 开关与 `max-height` 内部滚动框 (只有 >160 行的输出先裁高度并给就地「显示全部」); ③ 工具调用之间的 CLI 原话 (reasoning) 作为 `say` 步骤随 `/api/steps` 下发、按发生先后穿插显示 (`stepsOf` 新增 `kind:"say"`, 正文 ≤6000 字); ④ final reply 改成末尾永远展开的「最终回复」结论块 (markdown), 与气泡同文只留一行标注; ⑤ 入参 / 回包按类型排版: Bash 命令 / REPL 代码高亮、Edit / Write = 行号 + 增删底色 diff (不再重复 old / new)、Read = 行号代码、JSON = 缩进着色、终端输出保留 ANSI 色、多行入参独立成块。着色改用随包的 highlight.js (37 种语言, 离线), 缺席时退回原小 tokenizer; 无新增依赖。服务端遗留 `renderToolBody` HTML 仍作老前端兜底, 但前端不再与它逐字一致。
+
 ## [0.4.4] - 2026-12-31
 
 ### Added

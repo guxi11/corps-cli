@@ -34,6 +34,8 @@ export interface TurnDigest {
 
 /** 动作类别: 活动条收起态按它计数, 过程时间线按它配图标。 */
 export type StepKind = "read" | "edit" | "run" | "search" | "dispatch" | "other";
+/** 时间线上一步的种类: 工具调用 (StepKind) 或两次调用之间的 CLI 原话 (say = reasoning)。 */
+export type TimelineKind = StepKind | "say";
 
 /** 此刻在做什么: 最后一次调用。 */
 export interface LiveLine { tool: string; target: string; at: number }
@@ -193,7 +195,7 @@ export const activityLine = (d: TurnDigest): string => {
 
 /** 时间线上的一步。room 工具不进 (见 isRoomTool); 步骤正文不在这里 —— 点开才由 /api/tool 取。 */
 export interface Step {
-  id: string; kind: StepKind; name: string;
+  id: string; kind: TimelineKind; name: string;
   /** 参数摘要: 文件短路径 / 命令首 56 字 / 关键词; 派活类 = 活的标题 (第一句)。 */
   target: string;
   /** hover 用的完整命令 (只有 Bash, 摘要用了 description 或剥过铺垫时才给; 裁到 600 字)。 */
@@ -207,9 +209,12 @@ export interface Step {
   to?: string; room?: string; msg?: string;
   /** 这一轮收尾的 final reply (不是工具调用; 永远排在时间线最后, 正文随 /api/steps 一起下发, 点开不走 /api/tool)。 */
   final?: true;
-  /** final reply 全文 (markdown)。 */
+  /** final reply / say 全文 (markdown)。 */
   text?: string;
 }
+
+/** say 步骤正文的上限: 中间的话可以很长 (贴整段分析), 随 /api/steps 一起下发, 太长的截尾免得一轮几十 KB。 */
+const SAY_MAX = 6000;
 
 const FAIL_BODY = /^\s*(?:<tool_use_error>|Exit code [1-9]\d*\b|Error:)/;
 
@@ -248,7 +253,8 @@ export const stepsOf = (items: readonly TurnItem[], live = true, turnId = ""): S
   const waiting = new Set(items
     .filter((i): i is Extract<TurnItem, { t: "approval" }> => i.t === "approval" && !i.decision)
     .flatMap((a) => uses.filter((u) => u.toolName === a.toolName && !results.has(u.toolUseId)).slice(-1).map((u) => u.toolUseId)));
-  const steps = uses.filter((u) => !isRoomTool(u.toolName)).map((u): Step => {
+  const fin = finalReplyOf(items, live);
+  const toStep = (u: Use): Step => {
     const r = results.get(u.toolUseId);
     const kind = kindOfTool(u.toolName);
     const ev: ToolEvent = { name: u.toolName, input: u.toolInput, ts: u.ts };
@@ -259,9 +265,17 @@ export const stepsOf = (items: readonly TurnItem[], live = true, turnId = ""): S
       ...(r ? { ms: Math.max(0, r.ts - u.ts) } : {}),
       state: waiting.has(u.toolUseId) ? "wait" : !r ? (live ? "run" : "ok") : FAIL_BODY.test(r.body) ? "fail" : "ok",
     };
+  };
+  // 工具调用之间的 CLI 原话 (reasoning): 与调用按发生先后穿插; final reply 另列在最后, 不在这里重复。
+  const toSay = (it: Extract<TurnItem, { t: "text" }>, i: number): Step => ({
+    id: `say:${it.ts}:${i}`, kind: "say", name: "", target: "", state: "ok", ts: it.ts,
+    text: it.body.length > SAY_MAX ? `${it.body.slice(0, SAY_MAX)}\n\n…(+${it.body.length - SAY_MAX} 字)` : it.body,
   });
-  const ordered = [...steps.filter((s) => s.state === "wait"), ...steps.filter((s) => s.state !== "wait")];
-  const fin = finalReplyOf(items, live);
+  const timeline = items.flatMap((it, i): Step[] =>
+    it.t === "tool_use" ? (isRoomTool(it.toolName) ? [] : [toStep(it)])
+      : it.t === "text" && it !== fin && it.body.trim() ? [toSay(it, i)] : []);
+  // 等审批的置顶 (人唯一需要立刻动手的过程信息); 其余按发生先后。
+  const ordered = [...timeline.filter((s) => s.state === "wait"), ...timeline.filter((s) => s.state !== "wait")];
   if (fin) {
     const line = fin.body.replace(/\s+/g, " ").trim();
     ordered.push({

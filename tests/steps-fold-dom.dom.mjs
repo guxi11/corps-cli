@@ -116,21 +116,17 @@ try {
     const bc = getComputedStyle(b), hc = getComputedStyle(host);
     const finRow = a.querySelector(".px-step.k-final");
     return { on: b.classList.contains("on"), exp: b.getAttribute("aria-expanded"), edge: a.classList.contains("proc-on"),
-      chipBg: bc.backgroundColor, chipColor: bc.color, panelBg: hc.backgroundColor, panelBorder: hc.borderTopWidth + " " + hc.borderTopStyle, panelRadius: hc.borderTopLeftRadius,
-      finName: finRow ? finRow.querySelector(".px-nm").textContent : "", finTg: finRow ? (finRow.querySelector(".px-tg") || {}).textContent || "" : "", finLast: !!(finRow && finRow === a.querySelector(".px-steps .px-step:last-child")),
+      chipBg: bc.backgroundColor, chipColor: bc.color, panelBg: hc.backgroundColor, panelBorder: hc.borderTopWidth + " " + hc.borderTopStyle, panelRail: hc.borderLeftWidth, panelRadius: hc.borderTopLeftRadius,
+      finName: finRow ? finRow.querySelector(".px-nm").textContent : "", finBody: finRow ? (finRow.querySelector(".px-final") || {}).textContent || "" : "", finHasRow: !!(finRow && finRow.querySelector(".px-row")), finLast: !!(finRow && finRow === a.querySelector(".px-steps .px-step:last-child")),
       hostIdx: kids.indexOf(host), headIdx: kids.findIndex((e) => e.classList.contains("rv-hd")), bubIdx: kids.findIndex((e) => e.classList.contains("rv-bub")),
       steps: [...host.querySelectorAll(".px-step .px-nm")].map((e) => e.textContent) };
   });
   assert.ok(opened.on && opened.exp === "true" && opened.edge, "展开态标记: " + JSON.stringify(opened));
-  assert.ok(opened.chipBg !== first.a1Chip.bg && opened.panelBg !== "rgba(0, 0, 0, 0)" && opened.panelRadius === "10px", "展开态 chip 高亮 + 配套面板: " + JSON.stringify(opened));
+  assert.ok(opened.chipBg !== first.a1Chip.bg && opened.panelBg === "rgba(0, 0, 0, 0)" && opened.panelBorder.startsWith("0px") && opened.panelRadius === "0px" && opened.panelRail === "2px", "展开态 chip 高亮 + 无框无卡的面板 (只留一道左竖线): " + JSON.stringify(opened));
   assert.ok(opened.headIdx < opened.hostIdx && opened.hostIdx < opened.bubIdx, "步骤展开在发送人行下方、气泡上方: " + JSON.stringify(opened));
   assert.ok(opened.steps.includes("Bash"), "步骤清单有内容: " + JSON.stringify(opened));
-  assert.ok(opened.finLast && opened.finName === "Final reply" && opened.finTg.includes("第一轮收尾 final reply 文本"), "final reply 作为最后一步带标识: " + JSON.stringify(opened));
-  // 点开 final reply 行: 正文随 /api/steps 下发, 直接摊开 (不取 /api/tool)
-  await page.click('.rv-msg[data-id="e1.1"] .px-step.k-final .px-row');
-  await page.waitForSelector('.rv-msg[data-id="e1.1"] .px-step.k-final .px-final', { timeout: 4000 });
-  assert.equal(await page.evaluate(() => document.querySelector('.rv-msg[data-id="e1.1"] .px-step.k-final .px-final').textContent.trim()), "第一轮收尾 final reply 文本", "final reply 全文摊开");
-  await page.click('.rv-msg[data-id="e1.1"] .px-step.k-final .px-row');
+  // final reply = 收尾的结论块: 排在最后、标「最终回复」、正文永远展开 (随 /api/steps 下发, 不用点, 也不是可折叠的步骤行)
+  assert.ok(opened.finLast && opened.finName === "最终回复" && opened.finBody.trim() === "第一轮收尾 final reply 文本" && !opened.finHasRow, "final reply 作为最后的结论块直接展开: " + JSON.stringify(opened));
   await page.click('.rv-msg[data-id="e1.1"] .rv-hd .rv-open.rv-dg');
   await page.waitForFunction(() => !document.querySelector('.rv-msg[data-id="e1.1"] .rv-inproc'), null, { timeout: 5000 });
   assert.equal(await page.evaluate(() => document.querySelectorAll(".rv-inproc").length), 1, "只剩进行中的一条仍开着");
@@ -138,9 +134,9 @@ try {
   // final reply 与消息气泡正文相同 (e2.1): 只留类型标, 不再重复摊文字。
   await page.click('.rv-msg[data-id="e2.1"] .rv-hd .rv-open.rv-dg');
   await page.waitForSelector('.rv-msg[data-id="e2.1"] .px-step.k-final', { timeout: 5000 });
-  const dedup = await page.evaluate(() => { const a = document.querySelector('.rv-msg[data-id="e2.1"]'); const r = a.querySelector('.px-step.k-final'); return { tg: (r.querySelector('.px-tg') || {}).textContent || "", nm: r.querySelector('.px-nm').textContent, bubble: (a.querySelector('.rv-bub .rv-tx') || {}).textContent || "" }; });
-  assert.equal(dedup.nm, "Final reply");
-  assert.equal(dedup.tg, "已作为消息气泡正文", "与气泡同文: 不再重复展示正文: " + JSON.stringify(dedup));
+  const dedup = await page.evaluate(() => { const a = document.querySelector('.rv-msg[data-id="e2.1"]'); const r = a.querySelector('.px-step.k-final'); return { tg: (r.querySelector('.px-tg') || {}).textContent || "", nm: r.querySelector('.px-nm').textContent, body: !!r.querySelector('.px-final'), same: r.classList.contains("same"), bubble: (a.querySelector('.rv-bub .rv-tx') || {}).textContent || "" }; });
+  assert.equal(dedup.nm, "最终回复");
+  assert.ok(dedup.same && !dedup.body && dedup.tg === "与上方气泡正文相同", "与气泡同文: 只留一行标注, 不再重复展示正文: " + JSON.stringify(dedup));
   await page.click('.rv-msg[data-id="e2.1"] .rv-hd .rv-open.rv-dg');
   await page.waitForFunction(() => !document.querySelector('.rv-msg[data-id="e2.1"] .rv-inproc'), null, { timeout: 5000 });
 
