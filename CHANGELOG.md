@@ -16,6 +16,7 @@
 - **me `cand add` 重跑不再叠候选复本**: 证据集合与已有候选相同即跳过 (蒸馏会话中途死掉后重跑, 原先会再写一份新编号)。注: candidates.jsonl 里同 id 出现两次是 `cand brief` 追加的 briefed 状态快照 (只追加事件流, 读侧最新快照赢), 不是重复写, 不应去重。
 
 ### Changed
+- **「我」分身的头像也用在列表顶层会话行** (人 z「分身头像也应用到顶层会话 item」) — 顶层行头像本来按「领主 = 持有人节点」画领地头像 (工作区末段名 + 领地色, `terrAvatar`); 现在领主节点 `tag==='me'` (主人是用户) 时改画主人名首字 + 金底圆角方块, 判据只有 `meFaceOf(t.node)` 一条, 普通领地行 / 没有领主的 room 不受影响, 领地名仍进配色表 (其他领地颜色不挪位)。回归 `tests/list-tree-me-top.dom.mjs`。
 - **「我」的分身用主人自己的头像** (人 z 手机端反馈) — me 分身 (`node.tag==='me'`) 在列表成员行 / 消息头像 / 搜索 / 名片里改画主人名首字 + 金底 (同 human 头像), 消息里是圆角矩形 (`.av-h.sq`), 列表 / 名片沿用各处原有圆角; 主人取自 `base` 里编码的 principal 查名册, 查不到退回 `me-<名>`; 其他成员头像不变。系统里没有真实头像图片数据, 仍是首字头像。
 - **svr 把 `GET /api/me` 转给同机 daemon** (人 z 手机端「我」面板提示「去 daemon 里看」) — 手机 / 小程序走 svr (`detailRemoteBase`), svr 没有画像读口, 「我」面板永远是不可用; 现在 `svr/app.ts` 把 `/api/me` 原样转给 daemon 控制 socket (鉴权 / 画像读取仍只在 daemon, svr 不落盘不读画像目录); daemon 连不上回 `available:false` (不是 502)。不可用文案改成「暂时读不到你的画像 (本机 daemon 没有连上), 稍后再试」。
 - **移动端 A0 (屏障批): 「窄屏」判定 + hover 收口** (盘点 `docs/design/mobile-audit.md` M-02 / M-20) — 窄屏 = `(max-width: 760px), (max-height: 500px) and (pointer: coarse)`, 横屏手机 (如 844×390) 不再落进桌面三栏; `chat.css` 25 处窄屏 `@media` 与 2 处补集 (`min-width:761px` → `… and (not ((max-height:500px) and (pointer:coarse)))`) 同一写法, `chat.js` 的 `narrow()` / `isNarrow()` 合并为一个 (`NARROW_MQ`)。`chat.css` 全部 `:hover` 规则 (131 处) 收进 `@media (hover: hover)` (原地包裹, 层叠顺序不变), 触屏不再粘住 hover; `html { touch-action: manipulation }` 去掉双击缩放; 页头补 `theme-color` / `mobile-web-app-capable` / `apple-mobile-web-app-*`。桌面 (hover 设备) 渲染不变。

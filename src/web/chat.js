@@ -1337,7 +1337,10 @@
       var roomName = r ? roomTitle(r) : t.room;
       // 没有领主的 room (没挂在任何 duty 树上、room 也没有 wizard host): 头像退回标题前两字 (用 room 名, 不用会变的摘要), 底色由 room id 稳定哈希。
       var cols = terrColors(S.terrNames || []), terr = t.node ? terrName(t.node) : roomName, col = t.node && cols[terr] ? cols[terr] : TERR_COLORS[strHash(t.room) % TERR_COLORS.length];
-      av = terrAvatar(terr, col);
+      // 顶层头像按「领主 = 这行的持有人节点」画, 不是按工作区: 领主是「我」的分身 (tag==='me', 主人是用户) 就用主人的头像 (首字 + 金底, 同 human, 圆角方块), 领地头像只给普通领主 / 没有领主的 room。
+      // 判据只有 meFaceOf(t.node) 一条: 普通领地行的 node 不带 tag==='me', 不会被误伤; 领地名仍进 S.terrNames 配色表 (其他领地的颜色不因 me 行而挪位)。
+      var mf = meFaceOf(t.node);
+      av = mf ? '<span class="av lord av-me" aria-hidden="true">' + esc(mf.ch) + '</span>' : terrAvatar(terr, col);
       // title = 「成员：话题」: 成员 = 点这行默认看的那位 (领主的分身, 普通文本色), 话题 = room 的一句话摘要 (daemon 侧 LLM 生成并缓存; 没有 / 失败 = 回落 room 标题)。
       // 点整行 = 看这位成员, 点话题部分 = 开这个 room (bindRoomItem 认 data-pick="room"); 没有成员的 room 只有话题, 点哪都是 room。
       // 显式起过名的 room 用名字 (改名后侧栏要立刻看得见新名); 没显式 title 才用 LLM 摘要话题, 再回落 roomName。
