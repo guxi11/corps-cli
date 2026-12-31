@@ -1152,6 +1152,8 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
       const treeOn = url.searchParams.get("tree") === "1";
       const keys = (url.searchParams.get("keys") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
       const treeLimitParam = num("treeLimit"), treeOffsetParam = num("treeOffset");
+      // treeRooms=a,b: 列表上露出来、根却排在已加载页之外的对话, 按 room 补它们的树 (见 buildDutyTree 的 rooms)。
+      const treeRooms = (url.searchParams.get("treeRooms") ?? "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 80);
       const board = buildDutyBoard(states, {
         since, ...(until !== undefined ? { until } : {}), ...(who ? { who } : {}),
         ...(url.searchParams.get("room") ? { room: url.searchParams.get("room")! } : {}),
@@ -1160,6 +1162,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
         // keys= 只回 details 不回树: 在整片森林里找目标卡 (不受 200 一页的上界, 翻过很多页之后点的卡才找得到)。
         ...(keys.length ? { treeLimit: Number.MAX_SAFE_INTEGER, treeUncapped: true } : treeLimitParam !== undefined ? { treeLimit: treeLimitParam } : {}),
         ...(treeOffsetParam !== undefined ? { treeOffset: treeOffsetParam } : {}),
+        ...(treeRooms.length ? { treeRooms } : {}),
         ...(treeOn ? { tree: true } : {}),
       }, { names: n, now, thresholds, known: (uid) => uids.has(uid) || !!f.names?.[uid] || memberUids.has(uid), channelOf: ch, channelName: (id) => n.roomLabel(channelBaseOf(id)),
         holderState: (uid) => live.get(uid), staleMs: STALE_MS, dmAnchorOf });

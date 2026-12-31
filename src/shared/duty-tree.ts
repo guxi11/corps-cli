@@ -96,7 +96,8 @@ const nodes = (n: TreeNode): TreeNode[] => [n, ...n.children.flatMap(nodes)];
  *  keep: 只留「子树里至少有一张它认的卡」的树 (「仅我相关」过滤: 整棵树都给, 不把我相关的那条从上下文里剪出来)。
  *  timeOf: 一张卡所属对话的「最新消息时刻」; 根按树里这个值的最大值从新到旧排 (不按 duty 开/关账时刻)。缺省退回 duty 自身的开/关账时刻。
  *  limit / offset: 根按上面的全序取 [offset, offset + limit) 一页 (分页; total 是全部根数, counts 数全部树, 不受分页影响)。 */
-export const buildDutyTree = (cards: readonly BoardCard[], keep: (c: BoardCard) => boolean = () => true, limit = 60, timeOf?: (c: BoardCard) => number, offset = 0): DutyTree => {
+/** `rooms` 给了 = 不分页, 只回根卡落在这些对话里 (room 或 topRoom 命中) 的根, 至多 limit 棵 (仍按全序): 列表上已经露出来、但它的根排在已加载页之外的对话, 按 room 补它的树。 */
+export const buildDutyTree = (cards: readonly BoardCard[], keep: (c: BoardCard) => boolean = () => true, limit = 60, timeOf?: (c: BoardCard) => number, offset = 0, rooms?: ReadonlySet<string>): DutyTree => {
   const byMsg = new Map<string, BoardCard[]>();
   cards.forEach((c) => byMsg.set(c.msg, [...(byMsg.get(c.msg) ?? []), c]));
   const parentOf = (c: BoardCard): BoardCard | undefined => {
@@ -129,7 +130,8 @@ export const buildDutyTree = (cards: readonly BoardCard[], keep: (c: BoardCard) 
   // 取舍: 极活跃的单个对话可能连续占多席 —— 它确实是当下最新发生的; 更早的根/对话靠 offset 分页翻到。
   const from = Math.max(0, Math.floor(offset) || 0);
   const size = Math.max(0, Math.floor(limit) || 0);
-  const roots = sorted.slice(from, from + size);
+  const inRooms = (r: TreeNode): boolean => rooms!.has(r.card.room) || (!!r.card.topRoom && rooms!.has(r.card.topRoom));
+  const roots = rooms ? sorted.filter(inRooms).slice(0, size) : sorted.slice(from, from + size);
   const shown = forest.flatMap(nodes);
   const counts = BLOCKERS.reduce((m, b) => ({ ...m, [b]: shown.filter((x) => x.card.blocker === b).length }), {} as Record<Blocker, number>);
   return { roots, total: sorted.length, counts };

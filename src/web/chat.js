@@ -1780,7 +1780,7 @@
   };
   var markOldChatsDone = function () {
     var cut = srvNow() - BULK_DONE_MS;
-    var tops = TG.data ? topsOf(TG.data.roots, scopedRooms()) : [];
+    var tops = TG.data ? topsOf(tgRoots(), scopedRooms()) : [];
     var cands = bulkDoneCandidates(tops, cut, curPrefs(), lastAtOf);
     if (!cands.length) { webToast('没有可标记的对话 (2 天前、没有未结 duty、未置顶)'); return; }
     openBulkDoneConfirm(cands.length, function () {
@@ -1903,7 +1903,7 @@
   var TG_DETAIL_KEY = 'corps.role.listTreeDetail.v1', TG_DETAIL_MAX = 600, TG_LIVE_FRESH_MS = 120000;
   var TG_ENRICH_N = 30, TG_TREE_STEP = 60, TG_PAGE_MAX = 200;   // 分页拉取: 已加载的根数可远超 200, 但服务端单页封顶 200 (TREE_LIMIT_MAX), 刷新要按页回放 (tgFetchTree)
   var TG = { data: null, total: 0, live: false, at: 0, tryAt: 0, win: null, since: undefined, busy: false, moreBusy: false, moreAt: 0, moreTok: 0, seq: 0, fold: {},
-    bucket: '', treeLimit: TG_TREE_STEP, lazy: false, detailBusy: {}, rows: {}, cards: {},
+    bucket: '', treeLimit: TG_TREE_STEP, lazy: false, detailBusy: {}, rows: {}, cards: {}, extra: { roots: [], at: 0, sig: '', busy: false },
     cache: (function () { try { var o = JSON.parse(localStorage.getItem(TG_CACHE_KEY) || '{}'); return o && o.v === 1 && o.buckets && typeof o.buckets === 'object' ? o : { v: 1, buckets: {} }; } catch (e) { return { v: 1, buckets: {} }; } })(),
     detail: (function () { try { var o = JSON.parse(localStorage.getItem(TG_DETAIL_KEY) || '{}'); return o && o.v === 1 && o.map && typeof o.map === 'object' ? o : { v: 1, map: {} }; } catch (e) { return { v: 1, map: {} }; } })() };
   // 「加载更多」在途: 超过 TG_MORE_TIMEOUT_MS 仍没回包 (fetch 挂死) 就不再算 —— 按钮恢复可点、刷新放行; 迟到的回包按 TG.seq / 归属令牌 (moreAt) 丢弃。
@@ -1982,8 +1982,9 @@
       TG.treeLimit = Math.max(TG_TREE_STEP, snap.treeLimit || TG_TREE_STEP);   // 已加载的根数 (可超过 200)
       TG.lazy = snap.lazy !== false;   // 缓存快照也要记住「服务端支持按需详情」: 否则 reload 后 15s 内点 31+ 行不会补
       TG.at = snap.at || 0;
-      tgApplyDetail(TG.data);
-    } else { TG.data = null; TG.total = 0; TG.live = false; TG.treeLimit = TG_TREE_STEP; TG.lazy = false; }
+      TG.extra = { roots: Array.isArray(snap.extra) ? snap.extra : [], at: 0, sig: '', busy: false };
+      tgApplyDetail(TG.data); tgApplyDetail({ roots: TG.extra.roots });
+    } else { TG.data = null; TG.total = 0; TG.live = false; TG.treeLimit = TG_TREE_STEP; TG.lazy = false; TG.extra = { roots: [], at: 0, sig: '', busy: false }; }
   };
   // 取前 n 棵根: 每页 ≤ TG_PAGE_MAX (服务端封顶), 逐页按 treeOffset 取、按 card.key 去重拼起来; 首页带 enrich, 后页 enrich=0 (详情点开时再按 keys 补)。
   // 任何一页失败 = 整次刷新作废 (返回 null, 调用方保留手上的旧数据, 不拿半截树顶掉); 老 daemon 不认 treeOffset 会重复回首页 —— 拼不出新根就收手。
@@ -2029,10 +2030,48 @@
       TG.at = Date.now();
       tgRecordTreeDetails(TG.data);
       tgApplyDetail(TG.data);
-      TG.cache.buckets[bucket] = { at: TG.at, treeLimit: limit, lazy: TG.lazy, tree: TG.data };
+      TG.cache.buckets[bucket] = { at: TG.at, treeLimit: limit, lazy: TG.lazy, tree: TG.data, extra: TG.extra.roots };
       tgSaveCache();
       renderList();
     }).catch(function () { TG.busy = false; });
+  };
+  // 列表的顶层来自全部可见 room (W.rooms), 树却按根分页 (首屏 60 棵): 一间热群几百条根账就能把别的对话的根挤到已加载页之外,
+  // 那些对话照样作为顶层露出来, 但走 topsOf 的平铺兜底 (kids: []) —— 「刷新后子项没了」就是这样来的 (刷新只回放已加载的页)。
+  // 所以列表上露出来、却没有任何已加载根落在它名下的对话, 按 room 另取它们的树 (treeRooms=), 与分页的树合并着画 (TG.extra, 不计入分页偏移)。
+  // 已加载页里有根落在它名下 = 算已覆盖; 但后面还有页时, 页尾那间对话多半被页界切开 (同一对话的根排序时刻相同、挨在一起), 不算覆盖。
+  var tgCovered = function () {
+    var o = {}, rs = (TG.data && TG.data.roots) || [], tail = TG.total > rs.length && rs.length ? rs[rs.length - 1].card : null;
+    rs.forEach(function (r) { if (r && r.card) { o[r.card.room] = 1; if (r.card.topRoom) o[r.card.topRoom] = 1; } });
+    if (tail) { delete o[tail.room]; if (tail.topRoom) delete o[tail.topRoom]; }
+    return o;
+  };
+  var tgRoots = function () {
+    var main = (TG.data && TG.data.roots) || [], have = {};
+    main.forEach(function (r) { if (r && r.card) have[r.card.key] = 1; });
+    return main.concat(TG.extra.roots.filter(function (r) { return r && r.card && !have[r.card.key]; }));
+  };
+  var tgEnsureRooms = function (ids) {
+    if (!TG.data || TG.extra.busy) return;
+    var cov = tgCovered(), seen = {};
+    var want = ids.filter(function (id) { if (!id || cov[id] || seen[id]) return false; seen[id] = 1; return true; }).slice(0, 80).sort();
+    var sig = want.join(',');
+    if (!want.length) { if (TG.extra.roots.length) { TG.extra = { roots: [], at: 0, sig: '', busy: false }; } return; }
+    if (sig === TG.extra.sig && Date.now() - TG.extra.at < (TG.live ? TG_LIVE_MS : TG_MS)) return;
+    var bucket = TG.bucket;
+    TG.extra.busy = true;
+    api('api/duties', { since: tgSince(), tree: '1', limit: 1, enrich: 0, treeRooms: sig }).then(function (r) {
+      TG.extra.busy = false;
+      if (TG.bucket !== bucket) return;
+      if (!r || !r.ok || !r.tree || !Array.isArray(r.tree.roots)) { TG.extra.at = Date.now(); TG.extra.sig = sig; return; }   // 老 daemon / 失败: 本轮不再问, 下一拍再说
+      TG.extra = { roots: r.tree.roots, at: Date.now(), sig: sig, busy: false };
+      TG.live = TG.live || tgHasLive(TG.extra.roots);
+      tgRecordTreeDetails(r.tree);
+      tgApplyDetail(r.tree);
+      var snap = TG.cache.buckets[bucket];
+      if (snap) { snap.extra = TG.extra.roots; tgSaveCache(); }
+      convsEl._html = '';
+      renderList();
+    }).catch(function () { TG.extra.busy = false; TG.extra.at = Date.now(); TG.extra.sig = sig; });
   };
   // 加载更多: 按 offset 拉下一页 (每次 TG_TREE_STEP 棵), 追加到已加载的 roots 后面; 老 daemon 不认 treeOffset 会回第一页, 检测到重复就整页替换兜底。
   var loadMoreTree = function () {
@@ -2066,7 +2105,7 @@
       TG.moreBusy = false;
       tgRecordTreeDetails(TG.data);
       tgApplyDetail(TG.data);
-      TG.cache.buckets[bucket] = { at: TG.at, treeLimit: TG.treeLimit, lazy: TG.lazy, tree: TG.data };
+      TG.cache.buckets[bucket] = { at: TG.at, treeLimit: TG.treeLimit, lazy: TG.lazy, tree: TG.data, extra: TG.extra.roots };
       tgSaveCache();
       renderList();
     }).catch(function () { release(); });
@@ -2670,9 +2709,9 @@
     loadServerPrefs();
     loadSideTree();
     var rooms = scopedRooms();
-    var roots = TG.data ? TG.data.roots : [];
+    var roots = TG.data ? tgRoots() : [];
     TG.cards = {};
-    tgWalkCards(TG.data, function (c) { if (c.key) TG.cards[c.key] = c; });
+    tgWalkCards({ roots: roots }, function (c) { if (c.key) TG.cards[c.key] = c; });
     var allTops = topsOf(roots, rooms);
     // 嵌套项的已完成标记 (键 <成员, room>): 带标记的下游从树里摘出, 平铺进「已完成」(与它的上游是否顶层 / 是否已完成无关)。
     var nestedDone = doneKidsOf(allTops.reduce(function (a, t) { return a.concat(t.kids); }, [])).map(function (k) { return Object.assign({}, k, { nested: true }); });
@@ -2705,6 +2744,8 @@
     }) : [];
     var unpinned = S.lf === 'all' ? fresh.filter(function (t) { return !pins[t.room]; }) : fresh;
     var shown = S.lf === 'completed' ? doneAll : S.lf === 'all' ? unpinned : fresh.filter(function (t) { return pred[S.lf](t); });
+    // 露出来的顶层里, 根不在已加载页的对话: 按 room 补树 (筛选按树的状态判, 所以问的是整个 fresh, 不只是当前档命中的)。
+    tgEnsureRooms(pinned.concat(fresh, S.staleOpen ? stale : [], S.lf === 'completed' ? doneTops : []).map(function (t) { return t.room; }));
     var its = {}, keys = [], meta = {}, collected = [];
     var rows = function (t, isTop, anc, guides) {
       collected.push({ t: t, isTop: isTop, anc: anc, guides: guides });

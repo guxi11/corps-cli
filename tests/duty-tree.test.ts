@@ -212,6 +212,16 @@ const idle: HolderState = { alive: true, busy: false };
   const q0 = buildDutyTree(tie, () => true, 2, () => 5, 0), q1 = buildDutyTree(tie, () => true, 2, () => 5, 2);
   assert.deepEqual(q0.roots.map((r) => r.card.msg), ["k1", "k2"]);
   assert.deepEqual(q1.roots.map((r) => r.card.msg), ["k3", "k4"], "分页稳定不重");
+  // 按 room 补树 (rooms): 热群 300 根把 chat:old 挤出首页; 给 rooms 就不分页、只回落在这些对话里的根 (room 或 topRoom 命中), 子树随根带出
+  const crowd = Array.from({ length: 300 }, (_, i) => mkCard("w" + i, "chat:wr", 1));
+  const oldRoot = mkCard("o1", "chat:old", 1), oldKid = { ...mkCard("o2", "dm:x", 1), for: "o1" }, moved = { ...mkCard("o3", "dm:y", 1), topRoom: "chat:old" };
+  const tOf = (c: BoardCard) => (c.room === "chat:wr" ? 9000 : 100);
+  const page = buildDutyTree([...crowd, oldRoot, oldKid, moved], () => true, 60, tOf, 0);
+  assert.ok(!page.roots.some((r) => r.card.msg === "o1"), "首页里没有 chat:old 的根 (被热群挤出去)");
+  const byRoom = buildDutyTree([...crowd, oldRoot, oldKid, moved], () => true, 60, tOf, 0, new Set(["chat:old"]));
+  assert.deepEqual(byRoom.roots.map((r) => r.card.msg).sort(), ["o1", "o3"], "按 room 取回 chat:old 的根 + 归并过来的根 (topRoom)");
+  assert.deepEqual(byRoom.roots.find((r) => r.card.msg === "o1")!.children.map((c) => c.card.msg), ["o2"], "子树随根带出");
+  assert.equal(buildDutyTree(crowd, () => true, 50, tOf, 120, new Set(["chat:wr"])).roots.length, 50, "rooms 模式忽略 offset, 至多 limit 棵");
 }
 
 const _typecheck: Blocker = "idle"; void _typecheck;

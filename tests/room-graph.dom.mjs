@@ -182,6 +182,13 @@ const server = createServer((req, res) => {
     return send("application/json", JSON.stringify(w.msgs && globalThis.__landRows ? { ...w, msgs: [...w.msgs, ...globalThis.__landRows] } : w));
   }
   // P3: 过程在右栏, 数据是结构化的 /api/steps (一步一行); 步骤正文仍走 /api/tool 懒加载。
+  // treeRooms= (按 room 补树): __treeByRooms(rooms) 给那几间对话的根; __treeRoomsAsked 记下前端问过哪些 room。
+  if (u.pathname === "/api/duties" && u.searchParams.get("treeRooms") && globalThis.__treeByRooms) {
+    const rs = u.searchParams.get("treeRooms").split(",");
+    globalThis.__treeRoomsAsked = (globalThis.__treeRoomsAsked || []).concat([rs]);
+    const roots = globalThis.__treeByRooms(rs);
+    return send("application/json", JSON.stringify({ ok: true, tree: { roots, total: globalThis.__treeTotal ?? roots.length }, columns: [], loaded: 0, archived: 0 }));
+  }
   if (u.pathname === "/api/duties" && globalThis.__tree) return send("application/json", JSON.stringify({ ok: true, tree: { roots: globalThis.__tree, total: globalThis.__treeTotal ?? globalThis.__tree.length }, columns: [], loaded: 0, archived: 0 }));
   if (u.pathname === "/api/steps" && globalThis.__stepsFn) { globalThis.__stepsCalls = (globalThis.__stepsCalls || 0) + 1; return send("application/json", JSON.stringify(globalThis.__stepsFn(u.searchParams.get("turn") || ""))); }
   if (u.pathname === "/api/steps") return send("application/json", JSON.stringify({ ok: true, turn: u.searchParams.get("turn") || "", line: "3 步 · 读 1 · 改 1 · 跑 1", live: false, steps: [
@@ -2086,6 +2093,51 @@ try {
     await pg.evaluate(() => localStorage.removeItem("corps.role.listFilter"));
     await pg.close();
     globalThis.__extraRooms = []; globalThis.__tree = undefined; globalThis.__treeTotal = undefined;
+  }
+
+  // ── 根排在已加载页之外的对话也要有下游 (z 反馈「刷新后顶层的 children 还是没了」):
+  //    树按根分页 (首屏 60 棵), 一间热群几百条根账把别的对话的根挤出首屏; 列表顶层却来自全部 room, 被挤出的对话走平铺兜底 (kids: []) ——
+  //    前端要对「露出来、却没有已加载根落在它名下」的顶层按 room 补树 (treeRooms=), 刷新后照样有下游。
+  {
+    const HOT = "dm:hot1", FAR = "dm:far1";
+    globalThis.__extraRooms = [[HOT, A, T0 + 900], [FAR, B, T0 + 800]].map(([id, h, at]) => roomFact(id, "wecom-dm", [
+      { who: who("wizard", h), name: h === A ? "alice" : "bob", via: "founder", since: 7, ord: 1, host: true },
+      { who: who("human", "U1"), name: "张三", via: "inbound", since: 8, ord: 2, host: false },
+    ], who("wizard", h), at));
+    const c = (key, room, holder, name, title, extra) => ({ key, msg: key, room, holder: who("wizard", holder), holderName: name, title, openedAt: T0, blocker: "done", closedAt: T0 + 10, ...extra });
+    const nd = (card, children = []) => ({ card, children, summary: card.blocker, descendants: children.length, closed: children.length });
+    // 首屏: 热群的 3 条根 (总数 500, 远没翻完); FAR 的根 + 它派给 bob 的子账不在首屏
+    // (页尾那间 G 多半被页界切开, 照样要补; 这里断言的是页中间的热群不重复问)
+    globalThis.__tree = [1, 2, 3].map((i) => nd(c("hot-" + i, HOT, A, "alice", "热群的活 " + i))).concat([nd(c("tail-g", G, A, "alice", "页尾"))]);
+    globalThis.__treeTotal = 500;
+    globalThis.__treeByRooms = (rs) => (rs.includes(FAR) ? [nd(c("far-r", FAR, B, "bob", "被挤出首屏的对话"), [nd(c("far-k", DM, A, "alice", "far 的下游"))])] : []);
+    globalThis.__treeRoomsAsked = [];
+    const pg = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errs = [];
+    pg.on("pageerror", (e) => errs.push(String(e)));
+    const kidsOfFar = () => pg.evaluate((far) => {
+      const top = document.querySelector('.ci.top[data-room="' + far + '"]');
+      if (!top) return null;
+      const out = []; let e = top.nextElementSibling;
+      while (e && e.classList.contains("kid")) { out.push(e.textContent.replace(/\s+/g, " ").trim()); e = e.nextElementSibling; }
+      return out;
+    }, FAR);
+    await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
+    await pg.waitForSelector('.rv-list .ci.top[data-room="' + FAR + '"]', { timeout: 8000 });
+    await pg.waitForFunction((far) => { const t = document.querySelector('.ci.top[data-room="' + far + '"]'); return !!t && !!t.nextElementSibling && t.nextElementSibling.classList.contains("kid"); }, FAR, { timeout: 8000 }).catch(() => {});
+    const K1 = await kidsOfFar();
+    assert.ok(K1 && K1.length === 1 && /far 的下游/.test(K1[0]), "根不在首屏的对话按 room 补树后有下游行: " + JSON.stringify(K1));
+    assert.ok(globalThis.__treeRoomsAsked.some((rs) => rs.includes(FAR) && rs.includes(G) && !rs.includes(HOT)), "只问没被首屏覆盖的对话 (热群在页中间已有根, 不问; 页尾的 G 要问): " + JSON.stringify(globalThis.__treeRoomsAsked));
+    // 刷新: 快照里带着补来的树, 首帧就有下游 (不等补树回包也不缩回平铺)
+    globalThis.__treeByRooms = (rs) => (rs.includes(FAR) ? [nd(c("far-r", FAR, B, "bob", "被挤出首屏的对话"), [nd(c("far-k", DM, A, "alice", "far 的下游"))])] : []);
+    await pg.reload({ waitUntil: "load" });
+    await pg.waitForSelector('.rv-list .ci.top[data-room="' + FAR + '"]', { timeout: 8000 });
+    const K2 = await kidsOfFar();
+    assert.ok(K2 && K2.length === 1, "刷新后下游仍在: " + JSON.stringify(K2));
+    assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join("; "));
+    await pg.evaluate(() => { localStorage.removeItem("corps.role.listTreeCache.v1"); localStorage.removeItem("corps.role.listTreeDetail.v1"); });
+    await pg.close();
+    globalThis.__extraRooms = []; globalThis.__tree = undefined; globalThis.__treeTotal = undefined; globalThis.__treeByRooms = undefined; globalThis.__treeRoomsAsked = undefined;
   }
 
   // ── 列表筛选 / 折叠不再悄悄吞掉子项 (z 反馈「顶层的 children 全不显示」):

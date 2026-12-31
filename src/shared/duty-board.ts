@@ -70,6 +70,8 @@ export interface BoardCard {
 
 /** 一页进展树最多多少棵根: 调用方给再大也封顶 (分页翻页取下一页, 不靠放大单页)。 */
 export const TREE_LIMIT_MAX = 200;
+/** 按 room 补树 (`treeRooms`) 一次最多回多少棵根: 一个很热的群可以有几百条根账, 这里比一页宽, 免得那间对话的下游被截掉。 */
+export const TREE_ROOMS_LIMIT = 400;
 
 export interface BoardQuery {
   since?: number;
@@ -84,6 +86,8 @@ export interface BoardQuery {
   tree?: boolean;
   treeLimit?: number;
   treeOffset?: number;
+  /** 只要这些对话 (room id) 的树: 不分页 (忽略 treeOffset), 至多 TREE_ROOMS_LIMIT 棵根。 */
+  treeRooms?: readonly string[];
   /** 内部口 (HTTP 参数设不了): 不套 TREE_LIMIT_MAX。给 `keys=` 按卡取详情用 —— 目标卡可能在第 200 棵之后, 页内找不到就取不到; 那条路径不回树, 不吐大包。 */
   treeUncapped?: boolean;
 }
@@ -214,7 +218,9 @@ export const buildDutyBoard = (states: readonly RoomState[], q: BoardQuery, env:
   return {
     since, until: Number.isFinite(until) ? until : 0,
     columns: { overdue: column("overdue"), open: column("open"), done: column("done"), dropped: column("dropped"), stale: column("stale") },
-    ...(q.tree ? { tree: buildDutyTree(all.map((x) => x.card), (c) => mine.has(c), Math.max(1, q.treeUncapped ? Math.floor(q.treeLimit ?? 60) || 60 : Math.min(Math.floor(q.treeLimit ?? 60) || 60, TREE_LIMIT_MAX)), treeTimeOf, Math.max(0, Math.floor(q.treeOffset ?? 0) || 0)) } : {}),
+    ...(q.tree ? { tree: q.treeRooms?.length
+      ? buildDutyTree(all.map((x) => x.card), (c) => mine.has(c), TREE_ROOMS_LIMIT, treeTimeOf, 0, new Set(q.treeRooms))
+      : buildDutyTree(all.map((x) => x.card), (c) => mine.has(c), Math.max(1, q.treeUncapped ? Math.floor(q.treeLimit ?? 60) || 60 : Math.min(Math.floor(q.treeLimit ?? 60) || 60, TREE_LIMIT_MAX)), treeTimeOf, Math.max(0, Math.floor(q.treeOffset ?? 0) || 0)) } : {}),
   };
 };
 
