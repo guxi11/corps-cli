@@ -2288,21 +2288,41 @@
       return '<details class="mon-extra" open><summary><span class="mon-extra-t">补充读取 · ' + esc(e.tool) + '</span>' + args + '</summary><pre class="mon-extra-b">' + esc(e.text || '') + '</pre></details>';
     }).join('');
   };
+  // 一次性判决 (oneshot) 的附注: 模型 · 用时; 结局不是「判决已落」时写明为什么。
+  var monOneShotMeta = function (o) {
+    var bits = [o.model ? esc(o.model) : '', typeof o.ms === 'number' ? (o.ms / 1000).toFixed(1) + 's' : ''].filter(Boolean);
+    return bits.length ? ' · ' + bits.join(' · ') : '';
+  };
+  var monOneShotOut = function (o) {
+    var fail = o.outcome === 'verdict' ? '' : '<div class="mon-noraw">' + (o.outcome === 'host' ? '模型没给出可用判决, 已交 host' : '模型没给出可用判决, 那句已被判过 / 被新人话取代, 未代判') + (o.why ? ': ' + esc(o.why) : '') + '</div>';
+    var out = o.output !== undefined
+      ? '<details class="mon-extra" open><summary><span class="mon-extra-t">模型原样回复</span></summary><pre class="mon-extra-b">' + esc(o.output || '（空）') + '</pre></details>'
+      : '';
+    return out + fail;
+  };
+  // 没有输入记录时说清是哪种「没有」: daemon 兜底代判本来就没有 monitor 输入; 其余是记录过了 24h 详情窗口 (或判决早于留档)。
+  var monNoRawText = function (x) {
+    if (!x.verdict) return '尚未判决 — 只列出触发它的账本行。';
+    if (x.verdict.byDaemon) return '这一轮由 daemon 兜底代判 (monitor 没给出判决), 没有 monitor 输入记录 — 只列出触发它的账本行。';
+    return '没找到这一轮的判决输入记录 (留档只保留 24 小时, 或判于留档上线之前) — 只列出触发它的账本行。';
+  };
   var monitorDetailHTML = function () {
     var mo = curRoomMonitor() || {};
     var rs = D.monitorRounds || [];
     var head = '<div class="mon-head"><span class="mon-head-ic" aria-hidden="true">👁</span>' +
       '<div class="mon-head-tx"><b>monitor 判断详情</b><span class="mon-head-sub">' + esc(mo.name || 'monitor') + ' · 只展示每一轮的输入与判决, 不展示工具调用过程' + (D.monitorShared ? ' · 本 room 暂无自身判决, 展示频道共享 monitor 的记录' : '') + '</span></div>' +
       '<span class="mon-head-tag">特殊视角</span></div>' +
-      '<div class="mon-note">输入 = monitor 这一轮实际收到的完整唤醒注入原文 (含同批未读窗口里更早的消息 / 触发 / 「更早还有 N 条」提示) + 它额外读取的 room_read / read_channel / wizard_roster 回包; 宪章等固定系统提示每轮相同, 不重复列在每轮里。</div>';
+      '<div class="mon-note">输入 = 一次性判决 (oneshot) 喂给模型的完整 prompt 原文与模型原样回复; 旧的常驻 pane 判决则是它这一轮收到的唤醒注入原文 + 额外读取的 room_read / read_channel / wizard_roster 回包 (宪章等固定系统提示每轮相同, 不重复列)。</div>';
     if (!rs.length) return '<div class="mon-detail">' + head + '<div class="mon-empty">还没有 monitor 判断记录 —— 本 room 里没点名的人话交给 monitor 判后, 每一轮的输入与判决会出现在这里。</div></div>';
     var cards = rs.map(function (x) {
       var kindW = x.kind === 'trigger' ? '触发' : '人话';
       var sub = x.kind === 'trigger' && x.sys ? x.sys : '';
       var extras = monExtraHTML(x.extraInputs);
-      var inbox = x.wakeInput
+      var inbox = x.wakeInput && x.oneshot
+        ? '<div class="mon-inbody"><div class="mon-inh">一次性判决输入 <span>喂给模型的 prompt 原文' + monOneShotMeta(x.oneshot) + '</span></div><div class="mon-tx mon-raw">' + esc(x.wakeInput) + '</div>' + monOneShotOut(x.oneshot) + '</div>'
+        : x.wakeInput
         ? '<div class="mon-inbody"><div class="mon-inh">实际注入原文 <span>monitor 这一轮看到的完整上下文</span></div><div class="mon-tx mon-raw">' + esc(x.wakeInput) + '</div>' + extras + '</div>'
-        : '<div class="mon-inbody"><div class="mon-tx">' + esc(x.text || '（空）') + '</div><div class="mon-noraw">' + (x.verdict ? '未找到这一轮的 monitor 原始注入记录 (超出详情窗口 / 旧版 daemon) — 只列出触发它的账本行。' : '尚未判决 / 还没有这一轮的 turn 记录 — 只列出触发它的账本行。') + '</div>' + extras + '</div>';
+        : '<div class="mon-inbody"><div class="mon-tx">' + esc(x.text || '（空）') + '</div><div class="mon-noraw">' + monNoRawText(x) + '</div>' + extras + '</div>';
       return '<article class="mon-round' + (x.verdict ? '' : ' pending') + '" data-round="' + esc(x.id) + '">' +
         '<div class="mon-rhead"><span class="mon-kind k-' + esc(x.kind) + '">' + kindW + (sub ? ' · ' + esc(sub) : '') + '</span>' +
         '<span class="mon-au">' + esc(safeName(x.authorName || '')) + '</span>' +
