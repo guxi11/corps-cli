@@ -1,5 +1,6 @@
-// /api/tool 纯数据 + 前端渲染: 前端 (web/chat.js 的 tbBodyHTML) 按 data 画出的 HTML 必须与服务端
-// 遗留渲染 (shared/detail-render.ts 的 renderToolBody) 一字不差 —— DOM/CSS 契约不变 (.vt/.diff/.codeview …)。
+// /api/tool 纯数据 + 前端渲染: 前端 (web/chat.js 的 tbBodyHTML) 按 data 画出平铺的 INPUT / OUTPUT (无 details 二级折叠、
+// 无内部滚动框 / 限高), 各自按内容类型排版 (命令 / diff / 行号代码 / JSON / ANSI 终端文本)。服务端遗留 HTML (renderToolBody)
+// 只作老前端的 html 兜底, 不再与前端逐字一致。
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chatScript } from "../src/shared/chat-render.js";
@@ -52,18 +53,45 @@ const cases: Array<[string, TurnDetailRecord]> = [
   ["trailing-bs", mk("Bash", { command: "ls" }, "a\n\\ No newline at end of file\n")],
 ];
 
+const has = (name: string, html: string, ...needles: string[]) => needles.forEach((n) => assert.ok(html.includes(n), `${name}: 应含 ${n}\n${html.slice(0, 600)}`));
+const lacks = (name: string, html: string, ...needles: string[]) => needles.forEach((n) => assert.ok(!html.includes(n), `${name}: 不应含 ${n}`));
+const out = new Map<string, string>();
 for (const [name, rec] of cases) {
-  const server = renderToolBody(rec, "u1");
   const data = toolBodyData(rec, "u1");
-  assert.ok(server !== undefined && data !== undefined, name + ": 工具调用认得出来");
-  assert.equal(tbBodyHTML(data), server, name + ": 前端 data 渲染与服务端 HTML 一致");
+  assert.ok(data !== undefined, name + ": 工具调用认得出来");
+  const html = tbBodyHTML(data);
+  out.set(name, html);
   assert.ok(!JSON.stringify(data).includes("<span"), name + ": data 是纯数据 (不含 HTML 标签)");
+  // 共同: INPUT / OUTPUT 两段平铺; 没有二级折叠 (details / summary)、没有 RAW 开关、没有限高滚动框
+  has(name, html, '<div class="tb">', ">Input<", ">Output<");
+  lacks(name, html, "<details", "<summary", "px-raw", "max-height", "overflow");
 }
+const get = (n: string) => out.get(n)!;
+has("bash", get("bash"), "tb-cmd", "看一下", "echo", "one\ntwo");
+has("bash-nores", get("bash-nores"), "(尚未捕获)");
+has("bash-ansi", get("bash-ansi"), "red", "normal");
+lacks("bash-ansi", get("bash-ansi"), "\x1b");
+has("bash-json-out", get("bash-json-out"), "tb-json", "&quot;a&quot;");
+has("read", get("read"), "tb-read", 'class="tb-ln">1<', "const</span> x");
+has("edit", get("edit"), "tb-diff", "tb-dr add", "tb-dr del".replace("del", "eq"), "/w/a.ts", "tb-add");
+lacks("edit", get("edit"), "old_string", "new_string");   // 入参 = 它的 diff, 不再把 old/new 原样重复一遍
+has("write", get("write"), "tb-diff", "tb-dr add");
+has("repl", get("repl"), "tb-cmd", "跑一下检查", "mcp_corps");
+has("unified-diff", get("unified-diff"), "tb-diff", "tb-dr del", "tb-dr add");
+has("input-string", get("input-string"), "tb-str", "just a string");
+has("input-null", get("input-null"), "(无参数)");
+has("input-array", get("input-array"), "tb-json");
+has("deep-json", get("deep-json"), "tb-kv", "tb-json", "tb-clip", "tb-more", "显示全部");   // 嵌套入参缩进 JSON; 310 项数组的输出超 TB_CLIP 行 → 就地裁剪 + 展开钮
+has("err-result", get("err-result"), "tb-out", "tool failed: boom");
+has("fail", tbBodyHTML({ toolName: "Bash", input: { command: "x" }, result: "Exit code 2\nboom" }), "tb-err");
+// 多行 / 超长字符串入参单独成块, 短标量内联
+const kv = tbBodyHTML({ toolName: "SomeTool", input: { n: 3, s: "短", text: "a\nb", j: '{"k":1}' }, result: "ok" });
+has("kv", kv, 'class="tb-kv"', 'class="tb-kv blk"', "tb-num", "tb-str", "tb-json");
 // 过渡期兼容: 只有 html 的老回包直接透传; 有 data 时优先 data。
 const probe = mk("Bash", { command: "ls" }, "x");
-assert.equal(toolBodyFromResp({ data: toolBodyData(probe, "u1") }), renderToolBody(probe, "u1"));
+assert.equal(toolBodyFromResp({ data: toolBodyData(probe, "u1") }), tbBodyHTML(toolBodyData(probe, "u1")));
 assert.equal(toolBodyFromResp({ html: "<p>old</p>" }), "<p>old</p>");
-console.log("tool-body-render: 前端按 data 渲染与服务端 HTML 逐例一致 (" + cases.length + " 例)");
+console.log("tool-body-render: 前端按 data 平铺渲染 INPUT / OUTPUT (" + cases.length + " 例)");
 
 // /api/tool 回包: data 纯数据 + 过渡期 html 兜底 (同一份渲染); 找不到调用仍 404。
 const { createChatRoutes } = await import("../src/shared/chat-http.js");

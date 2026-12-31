@@ -175,8 +175,17 @@ assert.equal(kindOfTool("mcp__corps__delegate"), "dispatch"); assert.equal(kindO
     { t: "text", body: "途中一句", ts: 500, final: false },
     { t: "text", body: "最后一句", ts: 900 },
   ];
-  assert.equal(stepsOf(soft, false)[1]!.text, "最后一句", "软收口: 已结束的轮取最后一个动作之后的文字");
+  assert.equal(stepsOf(soft, false).find((s) => s.final)!.text, "最后一句", "软收口: 已结束的轮取最后一个动作之后的文字");
   assert.equal(stepsOf(soft, true).some((s) => s.final), false, "进行中且无 final 标记: 途中话不当成 final reply");
+  // 工具调用之间的话 = reasoning: 作为 say 步骤按发生先后穿插, final reply 不在其中重复
+  assert.deepEqual(stepsOf(soft, false).map((s) => [s.kind, s.text ?? s.name]), [["run", "Bash"], ["say", "途中一句"], ["other", "最后一句"]], "途中话进时间线, 末句仍是 final");
+  assert.deepEqual(stepsOf(soft, true).map((s) => s.kind), ["run", "say", "say"], "进行中且无 final 标记: 两句都是 reasoning");
+  const mixed: TurnItem[] = [
+    { t: "text", body: "先看一下", ts: 1 }, ...use("Read", { file_path: "/a/b.ts" }, 2, "x"), { t: "text", body: "  ", ts: 3 },
+    { t: "text", body: "再改", ts: 4 }, ...use("Edit", { file_path: "/a/b.ts" }, 5, "ok"), { t: "text", body: "收尾", ts: 9, final: true },
+  ];
+  assert.deepEqual(stepsOf(mixed, false).map((s) => s.kind === "say" ? "say:" + s.text : s.name), ["say:先看一下", "Read", "say:再改", "Edit", "Final reply"], "空白话不进; 顺序 = 发生先后");
+  assert.ok(stepsOf([{ t: "text", body: "x".repeat(7000), ts: 1 }, ...use("Read", { file_path: "/a" }, 2, "x")], false)[0]!.text!.length < 6100, "say 正文截尾");
   assert.deepEqual(stepsOf([{ t: "text", body: "hello", ts: 1, final: true }], false).map((s) => [s.final === true, s.name]), [[true, "Final reply"]], "只有对话没有工具: final reply 是唯一一步");
 }
 console.log("turn-digest ok");
