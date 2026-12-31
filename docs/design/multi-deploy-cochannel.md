@@ -320,3 +320,47 @@ MVP = 阶段 1 + 阶段 2。阶段 1 不依赖任何跨机工作, 且修的是�
 - 飞书侧: 同租户两个自建应用的 union_id 是否一致、bot 能否 @ bot (只影响已砍掉的多 bot 路线)。
 - 单 daemon 现状里读码未实测的几处: 未授权的人能否经已绑定会话放行 (`inbound.ts:971`)、他人点名 `.me-<id>` 的行为、调用者身份自报能否冒充 (`index.ts:911-917`)。阶段 1 开工前应实测。
 - 外部资料由子 agent 提取, 未逐条复核; WhatsApp 设备列表签名、Matrix cross-signing 现行条文、A2A 全文是否有 on-behalf-of 条款均未核实。
+
+### 7.10 阶段 1 落地: 主人模型 (单 daemon)
+
+> 2026-12-31 定稿, 依据 `.XavierDavis0` 的只读核对 (行号为 5284abd7 的 `src/`)。
+
+#### 核对结论 (含 §7.9 三处)
+
+- §7.3 九行全部仍成立 (只有行号漂移); 另一处同类: IM `/sessions <名>` 能把本机任意会话绑进当前群, 无身份判断 (`daemon/inbound.ts:1190`)。
+- **未授权的人经已绑定会话放行: 成立。** 准入闸是 `!isAllowed(...) && !isMirrorTarget(...)` (`inbound.ts:971`), 群里只要有绑定会话, 不在 allowFrom 的人也过闸, 能发 `/use` `/kill` `/new` `/sessions`。单聊不受影响。(读码, 未起 fixture。)
+- **他人点名 `.me-<id>`: 成立。** 只有字面 `.me` 按发话人解析 (`inbound.ts:1316`); `.me-<A>` 落到 `byName` 命中 A 的 me, 再被拉进 B 的 me-room (`index.ts:630`), 它的读范围是 A 的全部 room。(读码。)
+- **调用者身份自报: 成立。** `resolveSelf` 让请求体 `target` 排在 pane 之前 (`index.ts:912-918`), 大部分 `/wizard/*` 路由不验口令。实测: 不带口令、body 只给别人的 `target`, 读到了它的 whoami。
+
+#### 边界
+
+阶段 1 挡的是**走 IM 与 MCP 工具面**的越权: 同群别的人、模型误操作。挡不住同 uid 下有 shell 的成员 (能读 `daemon-token`、改请求头) —— 那要 OS 隔离, 不在此列。
+
+#### 规则
+
+- **主人是什么**: `WizardRecord.owner` = 人的 principal, 存 `principalOf` 归一形 (`card-port.ts`; 默认企微 `wecom:<id>`, 命名账号 / 飞书原样), 比较两边都归一。不进 `IdentityField` (否则跨群同步主人)。
+- **推导** `ownerOf(t)`: `rec.owner` → target 的 base 是某人单聊 (`user:<id>` 及命名账号 / 飞书同形, 含 `.me`) 则是那个人 → `ownerOf(parent)` (深度上限, 容忍手改的环) → 无主。旧记录不用迁移。
+- **盖章**: 人在群里 `/new` slot、`.name` 新起成员 → 发话人; spawn / clone / 定时任务执行体在唯一出生口 (`claimSlot.reserve`) 取 `ownerOf(parent)`; parent 无主 (如群管家) 且它这一轮的提问者是人 (`currentAsker`) → 那个人 —— 「谁要的它」, 否则两个人都找群管家时所有执行者都归运营者。群默认会话、领主化身、daemon 自建的 (perceptron / 记忆整理 / 学徒 / 引导) 无主。
+- **运营者** = `approval.approvers` (归一; 实例级 `approversOf`), 为空时只取 `defaultChat` 指向的那个人; 都没有 = 没有运营者。不取 allowFrom (那是准入, 不是权力)。
+- **开关** `owners.enforce: "auto" | "on" | "off"`, 缺省 `auto` = allowFrom (全局 ∪ 各实例) 里不同的**人** ≥ 2 才生效; 群 id 不算人, 靠「群进 allowFrom」放人的部署要显式 `on`。不生效时下面带 ⚙ 的全部是现状。单人部署永远不生效 → 零行为变化。
+
+| 面 | 生效后 |
+|---|---|
+| ⚙ 审批卡 / AskUserQuestion 卡去向 | 有主 → 主人单聊 (`dmRoomOfUser`); 发送失败回落原去处。无主 → 原去处 |
+| ⚙ 点击闸 | 有主 → 只认主人或运营者; 无主 → 只认运营者, 没有运营者 = 现状 (approvers 规则) |
+| ⚙ `allow_window` | 有主 → 窗口键 `owner:<principal>` (按人, 跨群); sweep 只放行同主人、非 forceSingle 的卡。无主 → 现状 (按群) |
+| ⚙ `allow_always` | 只有运营者点才写全局规则; 别人点降为一次 `allow` |
+| ⚙ `stop_wizard` interrupt / fork (`spawn from`) / `set_model` 他人 / `handoff` 他人 | 放行: 自己、对方的 parent 链上游、同主人 (两边有主且相等)、对方无主; 其余 403 并写明「这是 X 的成员」。无主调用者不继承运营者特权 (群管家谁都能驱动) |
+| ⚙ room 打断 (`chat_ask/chat_say interrupt`) 的 host 一档 | host 只能打断同主人或无主的成员; parent / 人 不变 |
+| ⚙ IM `/use` (非 show)、`/sessions <名>` | 只运营者 |
+| ⚙ IM `/kill` `/new .x` `/stop .x` | 目标有主且发话人 ≠ 主人且非运营者 → 拒 |
+| ⚙ 准入闸 | 群目标不再靠「已有绑定会话」放人, 要么人要么群在 allowFrom |
+| `.me-<id>` | 解析到 kind `me` 且不是发话人自己的 → 拒 (始终生效, 单人无副作用) |
+| 身份自报 | 请求带 relay 的 pane 头时忽略 body 里的 `target` / `sessionId` / `tmuxPane` (始终生效; 先清点 body `target` 的合法写入方, 有则保留其路径) |
+
+#### 推后 (不在阶段 1)
+
+- `room_read` 按成员 / `query` 全库搜索的读范围: 改动面最大, 与三条验收无关; 阶段 2 的「远端成员只读入座的 room」一并做。
+- `chat_say({file})` 路径白名单、`daemon-token` / `daemon.sock` 进 danger 规则、rolepage 同群互看工具入参 (`chat-http.ts:475-491`): 属 OS / 读面隔离。
+- 名册 / rolepage 显示主人标记: 阶段 2 (§6.5 第 6 条) 一起做。
+- 跨主人派活的同意 `need`: 阶段 3。
