@@ -3355,6 +3355,14 @@
       if (prev === o.rid) { el.classList.add('hl-cont-top'); if (prevEl) prevEl.classList.add('hl-cont-bot'); }
       prev = o.rid; prevEl = el;
     }
+    // detail 底部留白跟着最后一条 (未被过滤掉的) 消息块的底色走: 它是高亮块且没处在选中态 (选中态块底色透明) 才染。
+    var last = null;
+    for (var j = info.length - 1; j >= 0 && !last; j--) if (!(info[j].el.classList && info[j].el.classList.contains('hl-filter-off'))) last = info[j];
+    var tail = last && last.idx >= 0 && !sel ? hlRgb(last.idx) : '';
+    if (thread && thread.classList) {
+      thread.classList.toggle('tail-tint', !!tail);
+      if (tail) thread.style.setProperty('--tail-rgb', tail); else thread.style.removeProperty('--tail-rgb');
+    }
     if (webEl) syncComposer();   // 分组视图的缺省落点看时间轴最后一条消息: 正文画完再对一次 (落点 / 染色)
   };
   var detailTitle = function (plain, roomOnly) {
@@ -7521,13 +7529,14 @@
     if (el._html !== html) { el._html = html; el.innerHTML = html; }
     webEl.classList.toggle('dest-open', WEB.destOpen && many);
   };
-  // 分组视图: 落点 chip 带落点 room 的高亮色; 输入区 (不含顶部留白 —— 那段归 detail) 预先染成同色, 但只在没选中 (过滤到) 某个 room 时:
+  // 分组视图: 落点 chip 带落点 room 的高亮色; 输入区 (含顶部留白) 预先染成同色, 但只在没选中 (过滤到) 某个 room 时:
   // 选中后 detail 的消息块去掉了底色, 输入区跟着不染, 和 detail 一样。hl 缺省 = 全部去掉。
   var tintComposer = function (hl) {
     var on = hl !== undefined, rooms = on ? memberHLRooms() : null;
     var bg = on && !(rooms && hlSelectedRoom({ rooms: rooms }));
     var dest = webEl.querySelector('.wc-dest');
     webEl.classList.toggle('wc-tint', bg);
+    webEl.classList.toggle('wc-hl', on);   // 分组视图: 输入区的空白处可点, 与点消息高亮块同一行为 (进入 / 取消过滤到落点 room)
     dest.classList.toggle('wc-dtint', on);
     [webEl, dest].forEach(function (el) { if (on) el.style.setProperty('--wc-rgb', hlRgb(hl)); else el.style.removeProperty('--wc-rgb'); });
   };
@@ -7908,6 +7917,15 @@
       '<input type="file" class="wc-file-in" accept="image/png,image/jpeg,image/gif" multiple hidden>' +
       '<div class="wc-err" role="alert" hidden></div></div>';
     box.parentNode.insertBefore(webEl, box.nextSibling);
+    // 分组视图: 点输入区的空白处 (外壳 / 行容器本身, 不是气泡或按钮) = 点落点 room 的高亮块; 锚点取该 room 最后一块, 过滤前后它不跳。
+    webEl.addEventListener('click', function (e) {
+      var t = e.target;
+      if (!webEl.classList.contains('wc-hl') || !t.classList || !(t === webEl || t.classList.contains('wc-form') || t.classList.contains('wc-row') || t.classList.contains('wc-meta'))) return;
+      if (String(window.getSelection() || '')) return;
+      var rid = canonRoom(webDest().id), blocks = inner.querySelectorAll('[data-hl-room]'), anchor = null;
+      for (var i = blocks.length - 1; i >= 0 && !anchor; i--) if (canonRoom(blocks[i].getAttribute('data-hl-room')) === rid && !blocks[i].classList.contains('hl-filter-off')) anchor = blocks[i];
+      toggleMemberHL(rid, anchor);
+    });
     var ta = webEl.querySelector('textarea'), comp = false;
     ta.addEventListener('input', function () { growComposer(); if (webEl._room) draftSet(webEl._room, ta.value); if (WEB.pending) setComposerErr(''); });
     // 粘贴截图: 剪贴板里的图片直接进附件列表 (与选图同一上路); 纯文本粘贴不拦。
