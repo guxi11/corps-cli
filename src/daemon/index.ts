@@ -84,6 +84,7 @@ import { createSlackTransport } from "./transport/slack/index.js";
 import { createWebTransport } from "./transport/web/index.js";
 import { isWebRoom, parseWebRoom, webShownTitle } from "../shared/web-room.js";
 import { createWebChat, receiptFor, type WebChat } from "./web-chat.js";
+import { createNodeAttach } from "./node-attach.js";
 import { mayControlNamed, mayControlPane, runWebSlash } from "./web-slash.js";
 import { viewScope } from "../shared/view-scope.js";
 import { renameRoomAsSystem } from "./room-rename.js";
@@ -550,6 +551,11 @@ const main = async (): Promise<void> => {
   let roomStateOf: ((id: string) => RoomState | undefined) | undefined;
   /** chat (web 接入点) 的服务端: room 块装好后才有; inbound 的 `/chat` 经它签发 / 作废。 */
   let webChatPort: WebChat | undefined;
+  // 中枢侧节点接入 (阶段 2): 入网码表 (与网页登录码是两张表) + nodes.json 登记; 只依赖配置, 不等 room 块。路由在 guarded 定义处注册。
+  const nodeAttach = createNodeAttach({
+    cfg: () => cfg, log: log.child({ mod: "nodes" }),
+    notify: (issuer, md) => { void registry.send(dmRoomOfUser(issuer.human), { md }).catch(() => undefined); },
+  });
   let roomIdsOf: (() => string[]) | undefined;
   let rememberBubble: ((msgid: string, frame: unknown, expires: number) => void) | undefined;
   /** 落行后给人话挂一张持句柄的占位卡 (room 块里回填; 见 heldWindowOf)。 */
@@ -726,6 +732,10 @@ const main = async (): Promise<void> => {
     getNotice: (base) => (getNoticeHook ? getNoticeHook(base) : undefined),
     setNotice: (base, text, by) => (setNoticeHook ? setNoticeHook(base, text, by) : { ok: false, reason: "room 接线还没就绪, 稍后再试" }),
     userNames,
+    nodeAttach: {
+      allowed: (i) => nodeAttach.allowed(i),
+      code: (i) => { const r = nodeAttach.issue(i); return r.ok ? { ok: true, text: r.text } : { ok: false, reason: r.reason }; },
+    },
     webChat: {
       code: (i) => {
         const r = webChatPort?.issue(i) ?? ({ ok: false, status: 503, reason: "web 接入点还没就绪, 稍后再试" } as const);
@@ -859,6 +869,8 @@ const main = async (): Promise<void> => {
   http.register("POST /claim/start", guarded(makeClaimStartHandler({ guard: claims, log: claimLog })));
   http.register("GET /claim/status", makeClaimStatusHandler({ guard: claims }));
   http.register("POST /claim/reset", guarded(makeClaimResetHandler({ guard: claims })));
+  // 节点接入 (/node/*): 只在控制面 socket (视图口不挂, 410), 一律要 daemon token —— svr / corps CLI 调。
+  for (const [key, handler] of Object.entries(nodeAttach.routes)) http.register(key, guarded(handler));
   http.register("GET /detail", makeDetailHandler(log.child({ mod: "detail" })));
   for (const [key, handler] of Object.entries(chatHandlers())) http.register(key, handler);
   // 终端 / 持口令的进程发起绑定: 先推确认卡给审批人 (口令每个 wizard 都读得到), 点了才出二维码。

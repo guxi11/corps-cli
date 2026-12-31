@@ -1,0 +1,250 @@
+// 中枢侧的节点接入 (阶段 2 步骤 1, docs/design/multi-deploy-cochannel.md §8.4): `/attach` 入网码的签发 / 兑换,
+// `<stateDir>/nodes.json` 节点登记, 以及给 svr / CLI 用的 `/node/*` 路由。纯判定在 shared/node-registry.ts 与 shared/web-auth.ts。
+//
+// 入网码与网页登录码是**两张表** (这里的 `codes` 与 daemon/web-chat.ts 的不是同一个变量), 码批上还带 purpose = "attach"
+// —— 网页码兑不成入网, 入网码也登不了网页。码只在内存: daemon 重启即作废, 重发一次就行。
+// 路由只挂在控制面 unix socket (视图口只挂 chatRouteTable, 其余 410), 由 index.ts 用 guarded (daemon token) 包住。
+import { randomBytes } from "node:crypto";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { dirname, join } from "node:path";
+import type { Logger } from "pino";
+import type { Config } from "../shared/config.js";
+import { daemonSourceOf } from "../shared/instance-id.js";
+import { allowFromOf } from "../shared/instance-policy.js";
+import { attachReceipt } from "../shared/node-attach.js";
+import {
+  EMPTY_NODES, keyLookup, normalizeLabel, normalizePubkey, parseNodes, registerNode, resolveNodeRef, revokeNode, serializeNodes,
+  type NodeRecord, type NodeTable,
+} from "../shared/node-registry.js";
+import { expandHome } from "../shared/paths.js";
+import { principalOf } from "../shared/principal.js";
+import { principalOfHuman } from "../shared/user-id.js";
+import {
+  CODE_TTL_MS, EMPTY_LIMITS, clientIpOf, issueBatch, issuerKey, issuerOfPrincipal, judgeIssue, judgeRedeem, recordFailure, recordIssue,
+  redeemCode, selfAllowed, shortCodeOf, showShort, voidAll, type AuthLimits, type CodeTable, type Issuer,
+} from "../shared/web-auth.js";
+import { isControlRequest, trustedPeerOf } from "../shared/web-forward.js";
+import type { Handler } from "./http.js";
+
+export interface NodeAttachDeps {
+  cfg: () => Config;
+  log: Logger;
+  now?: () => number;
+  rand?: (n: number) => Uint8Array;
+  /** 给签发人的单聊发一句 (兑换失败熔断时告警); 缺省 = 不发。 */
+  notify?: (to: Issuer, text: string) => void;
+}
+
+export type AttachIssue = { ok: true; short: string; expiresAt: number; text: string } | { ok: false; status: number; reason: string };
+
+export interface NodeAttach {
+  /** 签发入网码 (IM `/attach` 与 `POST /node/code` 共用; 单聊 / 群的判断在 IM 侧)。 */
+  issue: (issuer: Issuer) => AttachIssue;
+  /** 发码人是不是在 allowFrom (IM 侧先问它, 给出拒绝理由)。 */
+  allowed: (issuer: Issuer) => boolean;
+  hubId: string;
+  /** 路由键 → handler (index.ts 逐个 guarded 后注册)。 */
+  routes: Record<string, Handler>;
+  /** 当前登记表 (测试 / status 用)。 */
+  nodes: () => readonly NodeRecord[];
+}
+
+const MAX_BODY = 16 * 1024;
+const TRIP_ALERT_GAP_MS = 10 * 60_000;
+
+const reply = (res: ServerResponse, status: number, body: unknown): void => {
+  res.statusCode = status;
+  res.setHeader("content-type", "application/json");
+  res.setHeader("cache-control", "no-store");
+  res.end(JSON.stringify(body));
+};
+
+const readJson = async (req: IncomingMessage): Promise<Record<string, unknown> | undefined> => {
+  const chunks: Buffer[] = [];
+  let n = 0;
+  for await (const c of req) {
+    n += (c as Buffer).length;
+    if (n > MAX_BODY) return undefined;
+    chunks.push(c as Buffer);
+  }
+  if (!chunks.length) return {};
+  try {
+    const v = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+  } catch { return undefined; }
+};
+
+type Loaded = { table: NodeTable; broken?: string };
+
+/** 读盘: 没有文件 = 空表; 读不懂 = broken (之后一律不写, 免得覆盖掉人能修的文件)。 */
+const loadNodes = (file: string, log: Logger): Loaded => {
+  let text: string;
+  try { text = readFileSync(file, "utf8"); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { table: EMPTY_NODES };
+    return { table: EMPTY_NODES, broken: `读不了 ${file}: ${(e as Error).message}` };
+  }
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch (e) { return { table: EMPTY_NODES, broken: `${file} 不是合法 JSON: ${(e as Error).message}` }; }
+  const p = parseNodes(raw);
+  if (!p.ok) return { table: EMPTY_NODES, broken: `${file}: ${p.reason}` };
+  if (p.dropped) log.warn({ file, dropped: p.dropped }, "nodes: 有登记记录读不懂, 已忽略 (这些节点会被拒连)");
+  return { table: p.table };
+};
+
+/** 原子写 0600: 同目录临时文件 → rename。 */
+const writeNodes = (file: string, t: NodeTable): void => {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, serializeNodes(t), { mode: 0o600 });
+  chmodSync(tmp, 0o600);
+  renameSync(tmp, file);
+};
+
+export const nodesFileOf = (cfg: Pick<Config, "daemon">): string => join(expandHome(cfg.daemon.stateDir), "nodes.json");
+
+const view = (n: NodeRecord) => ({
+  nodeId: n.nodeId, label: n.label, owner: n.owner, pubkey: n.pubkey, attachedAt: n.attachedAt,
+  ...(n.revokedAt !== undefined ? { revokedAt: n.revokedAt } : {}),
+});
+
+export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
+  const now = deps.now ?? Date.now;
+  const rand = deps.rand ?? ((n: number) => randomBytes(n));
+  const file = nodesFileOf(deps.cfg());
+  const hubId = daemonSourceOf(deps.cfg().daemon.stateDir);
+  const loaded = loadNodes(file, deps.log);
+  if (loaded.broken) deps.log.error({ file, reason: loaded.broken }, "nodes: 登记表读不懂 —— /node/* 停用 (不覆盖原文件); 修好文件后重启 daemon");
+  let table = loaded.table;
+  let codes: CodeTable = [];
+  let limits: AuthLimits = EMPTY_LIMITS;
+  const alertedAt = new Map<string, number>();
+
+  const allowed = (i: Issuer): boolean => selfAllowed(i, allowFromOf(deps.cfg(), i.transport, i.account));
+  /** 节点主人 = 发码人的规范 principal (principalOf 归一; owner-model 的比较两边都归一)。 */
+  const ownerOf = (i: Issuer): string | undefined => principalOf(principalOfHuman(i.human));
+  const hubBase = (): string => (deps.cfg().daemon.detailPublicBase || deps.cfg().daemon.detailRemoteBase || "").trim();
+
+  const commit = (next: NodeTable): void => { writeNodes(file, next); table = next; };
+
+  const issue = (issuer: Issuer): AttachIssue => {
+    if (loaded.broken) return { ok: false, status: 503, reason: "节点登记表读不懂, 入网暂停 (见 daemon 日志)" };
+    if (!allowed(issuer)) return { ok: false, status: 403, reason: "你不在放行名单 (allowFrom) 里, 不能签发入网码" };
+    if (!ownerOf(issuer)) return { ok: false, status: 400, reason: `认不出签发人是谁: ${issuer.human}` };
+    const t = now();
+    const g = judgeIssue(limits, issuer, t);
+    if (!g.ok) return { ok: false, status: g.status, reason: g.reason };
+    const short = shortCodeOf(rand(10));
+    codes = issueBatch(codes, issuer, { short, long: "" }, t, CODE_TTL_MS, "attach");
+    limits = recordIssue(limits, issuer, t);
+    deps.log.info({ issuer: issuerKey(issuer) }, "nodes: 签发入网码");
+    return { ok: true, short, expiresAt: t + CODE_TTL_MS, text: attachReceipt({ short, ttlMs: CODE_TTL_MS, hub: hubBase() }) };
+  };
+
+  const header = (req: IncomingMessage, k: string): string | undefined => { const v = req.headers[k]; return Array.isArray(v) ? v[0] : v; };
+  const ipOf = (req: IncomingMessage): string =>
+    clientIpOf(trustedPeerOf(isControlRequest(req), req.socket?.remoteAddress, (n) => header(req, n)), header(req, "x-forwarded-for"));
+  const brokenReply = (res: ServerResponse): boolean => {
+    if (!loaded.broken) return false;
+    reply(res, 503, { ok: false, code: "registry-broken", reason: loaded.broken });
+    return true;
+  };
+
+  // POST /node/code {as} — 本机签发 (corps CLI / 测试; IM 走 /attach)。as = 人的 principal, 必填 (没有缺省签发人: 主人要明说)。
+  const codeRoute: Handler = async (req, res) => {
+    const b = await readJson(req);
+    const as = typeof b?.as === "string" ? b.as.trim() : "";
+    const issuer = as ? issuerOfPrincipal(as) : undefined;
+    if (!issuer) { reply(res, 400, { ok: false, reason: `as 要人的 principal (user:<id> / feishu:ou_… / wecom@<名>:<id>), 收到 ${as || "(空)"}` }); return; }
+    const r = issue(issuer);
+    if (!r.ok) { reply(res, r.status, { ok: false, reason: r.reason }); return; }
+    reply(res, 200, { ok: true, short: showShort(r.short), expiresAt: r.expiresAt, owner: ownerOf(issuer), text: r.text });
+  };
+
+  // POST /node/redeem {code, pubkey, label} → 登记并回 {nodeId, hubId, owner}。同一把钥匙再兑换 = 同一 nodeId, 码照样作废。
+  const redeemRoute: Handler = async (req, res) => {
+    if (brokenReply(res)) return;
+    const t = now();
+    const ip = ipOf(req);
+    const gate = judgeRedeem(limits, ip, t);
+    if (!gate.ok) { reply(res, 429, { ok: false, code: "rate-limited", reason: gate.reason, retryAfterMs: gate.retryAfterMs }); return; }
+    const b = await readJson(req);
+    // 请求本身不合形 (钥匙 / label) 先拒, 不碰码: 这不是猜码, 不计失败、不作废。
+    const pubkey = normalizePubkey(b?.pubkey);
+    const label = normalizeLabel(b?.label);
+    if (!b || !pubkey) { reply(res, 400, { ok: false, code: "bad-request", reason: "pubkey 要 ed25519 raw 32 字节的 base64url" }); return; }
+    if (label === undefined) { reply(res, 400, { ok: false, code: "bad-request", reason: "label 要 1..40 字、不含控制字符" }); return; }
+    const red = redeemCode(codes, b.code, t, "attach");
+    codes = red.table;
+    const owner = red.ok && allowed(red.issuer) ? ownerOf(red.issuer) : undefined;
+    if (!red.ok || !owner) {
+      const f = recordFailure(limits, ip, t);
+      limits = f.limits;
+      if (f.tripped) {
+        const v = voidAll(codes, t);
+        codes = v.table;
+        v.issuers.filter((i) => t - (alertedAt.get(issuerKey(i)) ?? -Infinity) >= TRIP_ALERT_GAP_MS).forEach((i) => {
+          alertedAt.set(issuerKey(i), t);
+          deps.notify?.(i, "⚠️ 入网码兑换失败过多, 已作废全部未使用的入网码。需要接入请重新发 /attach。");
+        });
+        deps.log.warn({ ip, voided: v.issuers.length }, "nodes: 入网码兑换失败超全局上限, 暂停兑换并作废全部未兑换的码");
+      }
+      reply(res, 401, { ok: false, code: "bad-code", reason: "入网码无效或已过期" }); // 错码 / 过期 / 已用 / 发码人已不在放行名单 不区分
+      return;
+    }
+    const r = registerNode(table, { pubkey, owner, label }, t);
+    if (!r.ok) { deps.log.warn({ code: r.code, owner }, `nodes: 兑换被拒 — ${r.reason}`); reply(res, 409, { ok: false, code: r.code, reason: r.reason }); return; }
+    if (r.fresh) {
+      try { commit(r.table); } catch (e) {
+        deps.log.error({ file, err: (e as Error).message }, "nodes: 登记表写不进去");
+        reply(res, 500, { ok: false, code: "write-failed", reason: `登记表写不进去: ${(e as Error).message}` });
+        return;
+      }
+    }
+    deps.log.info({ nodeId: r.record.nodeId, owner, label: r.record.label, fresh: r.fresh }, r.fresh ? "nodes: 新节点登记" : "nodes: 已登记的节点重新兑换 (幂等)");
+    reply(res, 200, { ok: true, nodeId: r.record.nodeId, hubId, owner: r.record.owner, label: r.record.label, fresh: r.fresh });
+  };
+
+  // GET /node/key?id= — svr 握手验签查钥。未登记 404 / 已撤销 403, 各带 code (附录 A.1 拒连码)。
+  const keyRoute: Handler = (_req, res, url) => {
+    if (brokenReply(res)) return;
+    const k = keyLookup(table, url.searchParams.get("id") ?? "");
+    if (k.ok) { reply(res, 200, { ...k, hubId }); return; }
+    reply(res, k.code === "revoked" ? 403 : 404, k);
+  };
+
+  const listRoute: Handler = (_req, res) => {
+    if (brokenReply(res)) return;
+    reply(res, 200, { ok: true, hubId, file, nodes: table.nodes.map(view) });
+  };
+
+  // POST /node/revoke {node} — nodeId 或 label。幂等: 已撤销的回 already。
+  const revokeRoute: Handler = async (req, res) => {
+    if (brokenReply(res)) return;
+    const b = await readJson(req);
+    const ref = typeof b?.node === "string" ? b.node.trim() : "";
+    if (!ref) { reply(res, 400, { ok: false, reason: "node 要 nodeId 或 label" }); return; }
+    const hit = resolveNodeRef(table, ref);
+    if (!hit.ok) { reply(res, hit.code === "ambiguous" ? 409 : 404, hit); return; }
+    const r = revokeNode(table, hit.record.nodeId, now())!;
+    if (!r.already) {
+      try { commit(r.table); } catch (e) {
+        reply(res, 500, { ok: false, code: "write-failed", reason: `登记表写不进去: ${(e as Error).message}` });
+        return;
+      }
+      deps.log.info({ nodeId: r.record.nodeId, label: r.record.label, owner: r.record.owner }, "nodes: 节点已撤销");
+    }
+    reply(res, 200, { ok: true, node: view(r.record), already: r.already });
+  };
+
+  return {
+    issue, allowed, hubId, nodes: () => table.nodes,
+    routes: {
+      "POST /node/code": codeRoute,
+      "POST /node/redeem": redeemRoute,
+      "GET /node/key": keyRoute,
+      "GET /node/list": listRoute,
+      "POST /node/revoke": revokeRoute,
+    },
+  };
+};
