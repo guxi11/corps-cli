@@ -15,7 +15,7 @@
 //       --forbid <正则> (可重复; 遮罩之后若截图元素里仍有可见文本匹配就报错退出、不出图 —— 隐私闸, 与 --redact 配对用)
 //       --base <http://host:port> (默认本机守护进程回环; 想看 svr 就传它)  --out <png 路径>
 //       --as <principal> (web 端现在必须先登录才能看: 用 `corps chat code --as <principal>` 现签一个登录码, 在浏览器上下文里兑换后再截; 只看得到该人所在的 duty 链; principal 形如 user:<id> / feishu:ou_…)
-// 输出: 末行打印 png 的绝对路径 (默认 ~/.corps/shots/)。送图给人: send_file 发进群。
+// 输出: 末行打印 png 的绝对路径 (默认 ~/.corps/shots/)。送图给人: chat_say({file}) 发进群。
 //
 // 票据 (rolepage 的 `?id=`) 现取: 从守护进程自己的 details.jsonl 里取最新一条 turn 的 id —— 票据只负责定位, 看数据要另外登录 (--as, 见
 // shared/chat-http.ts), 所以不硬编码、不进仓库、不进日志 (输出里的 URL 一律把 id 抹成 <ticket>)。

@@ -1,7 +1,7 @@
 # 开发者清单: 三种常见改动要动哪几处
 
 三个问题: 加一个 MCP 工具 / 加一种 room 行类型 (或给行加字段) / 加一种 reminder kind。每条给「文件 + 函数/表名 · 为什么 · 怎么测」。
-以现行代码为准, 写于 v3 分支; 机制总览看 [CLAUDE.md](../../CLAUDE.md) 与按模块拆出的 [docs/dev/arch/](arch/), room 契约看 [docs/design/room/contract.md](../design/room/contract.md)。
+以现行代码 (主干 `main`) 为准; 机制总览看 [CLAUDE.md](../../CLAUDE.md) 与按模块拆出的 [docs/dev/arch/](arch/), room 契约看 [docs/design/room/contract.md](../design/room/contract.md)。
 
 ---
 
@@ -11,7 +11,7 @@
 
 **要动的**
 
-1. [mcp/tools.ts](../../src/mcp/tools.ts) — 在 `createCorpsServer()` 里 `server.registerTool(name, {title, description, inputSchema}, handler)`。
+1. [mcp/tools.ts](../../src/mcp/tools.ts) — 在 `createCorpsServer()` 里 `register(name, {title, description, inputSchema}, handler)` (对 `server.registerTool` 的包装, 进默认 tools/list)。
    - handler 一律是「`daemonPost(path, body)` → `unwrap(name, r)`」: 一次 POST, 不持有任何 WeCom 状态。读侧工具回的是 daemon 排好的文本, 用 `unwrapText`。
    - 要用 `z.object(...).strict()` 的写法, 用 `currentAddressSchema({...})`: 退役的 `tag` / `tags` 参数会被当场拒。
    - **`selfRef()` 不用自己调**: `daemonPost` 已把 `{sessionId, tmuxPane}` 摊进每个 POST 体。只有 `daemonGet` 不带, 所以要知道「谁在问」的工具必须走 POST。身份来源: stdio 读 env, http 读 `mcpIdentity` (`daemon/mcp-http.ts` 的 `identityOf` 从 `x-corps-pane` / `x-corps-session` 头进 ALS)。
@@ -38,8 +38,8 @@
 
 **怎么测**
 
-- `npx tsx tests/charter.test.ts` — 断言核心工具名出现在 charter 里 (`wizard_roster` / `chat_*` / `room` / `room_read|watch` / `handoff`), 并**反向核对「`createCorpsServer()` 默认注册的每个工具都出现在 charter 名册里」** (只给引导 / monitor 用的 `onboard_bind` / `room_activate` 在 `charterExempt` 豁免; 豁免项若已不再注册同样失败) —— 漏写 charter 行这条测试会红。
-- `npx tsx tests/chat-record.test.ts` 第 4 节的 `toolNames()` 是现成的探针 (`createCorpsServer()` + `InMemoryTransport` + `client.listTools()`), 想断言「新工具在清单里 / `registerRare` 的不在」就照抄它。
+- `npx tsx tests/charter.test.ts` — 断言核心工具名出现在 charter 里 (`wizard_roster` / `chat_ask` / `chat_reply` / `chat_say` / `room` / `room_read`; 已摘牌的 `room_watch` 反向断言**不**出现), 并**反向核对「`createCorpsServer()` 默认注册的每个工具都出现在某一类角色的 charter 里」** (executor / host / lead / ultra / me / apprentice; 豁免表 `charterExempt` 现为空 —— 按角色挂载的 `onboard_bind` / `room_activate` 默认面本来就不列; 加豁免项要写理由, 项若已不再注册同样失败) —— 漏写 charter 行这条测试会红。
+- `npx tsx tests/chat-record.test.ts` 第 4 节的 `toolNames()` 是现成的探针 (`createCorpsServer()` + `InMemoryTransport` + `client.listTools()`), 想断言「新工具在默认清单里 / 别名 (`registerAlias`) 不在」就照抄它。
 - `npx tsx tests/tool-hints.test.ts` (改了 `HINT_TOOL` / `hintOf` 时); `npx tsx tests/session-mcp.test.ts` (只测注入配置, 不测工具清单)。
 - 路由本身: 起 daemon 后 `curl` 或在真实 pane 里调一次; 带口令的路由先 `cat ~/.corps/daemon-token` 当 `x-corps-token`。
 
@@ -180,8 +180,8 @@ reminder = 挂在一句话尾巴上的 `<system-reminder corps="<kind>" …>…<
 ## 通用规矩
 
 - **改 daemon 后**: `npm run build && ./cli/corps.sh reload`。`reload` 只重启 daemon, 不动 svr; svr 的请求处理 (`src/svr/app.ts`) 与它 import 的所有项目模块 (`src/shared/*`, `src/web/*`) 会自动热更新 — build 后下一请求即生效, `src/web/*` 甚至不用 build, **不要**再 `launchctl kickstart` / `systemctl --user restart corps-svr.service`。只有 supervisor 自身 `src/svr/index.ts` (args/listen/shutdown/watch) 改了、或人明确要求重启 svr 进程时才重启它。先 `npm run typecheck`, 它不含 tests。
-- **测试**是单个脚本, 没有 `npm test`: `npx tsx tests/<f>.test.ts` (`.mjs` 用 `node`)。改哪块跑哪块, 并看 [docs/archive/room/test-baseline.md](../archive/room/test-baseline.md) 里的基线。
+- **测试**是单个脚本, 没有 `npm test`: 一律 `npx tsx tests/<f>` (`.mjs` 也用 `npx tsx`: 不少 `.mjs` 会 import `.ts` 源码, 裸 `node` 找不到 `.js`→`.ts`); 浏览器 dom 测试 (`tests/*.dom.mjs`) 另要 playwright 与 `LD_LIBRARY_PATH` (见 [arch/web.md](arch/web.md)), 读写配置的测试先把 `CORPS_HOME` 指临时目录。改哪块跑哪块; 全量基线是**没有已知失败** —— 新出现的红都算回归 ([docs/archive/room/test-baseline.md](../archive/room/test-baseline.md) 是 2026-11 的历史记录, 不再是基线)。
 - **改 charter**: 改 `renderCharter` 的代码本身**不会**通知在跑的成员 — 它们只在 `/new`、`/clear`、压缩、死 pane 重生、spare 池认领时重新读到。但经 `config` 工具改配置、而 charter 里读了该配置时, daemon 会渲染前后两份 charter 并让受影响的成员 (和调用者) `handoff`。因此动 charter 相关配置要**攒成一批**再改, 别逐项 `config` 写入把全员折腾几遍; 档位行被当作出生快照, 改档位不触发。
 - **前端改动** (`web/chat.js` / `web/chat.css` / rolepage 渲染): 改完 build + reload (它截的是正在跑的 daemon) 后 `node scripts/shot.mjs --role <名字>` 截图, 用 `Read` 亲眼看; 窄屏加 `--mobile`; 首次先 `sh scripts/shot-setup.sh`。本机内存小, 截图脚本有单实例锁, 别多个克隆同时截。
-- **共用工作区提交**: 多个成员共用一个 git index, 提交前用临时 index 只放自己的文件 (`I=$(mktemp); GIT_INDEX_FILE=$I git read-tree HEAD; GIT_INDEX_FILE=$I git add <paths>; GIT_INDEX_FILE=$I git diff --cached --stat; GIT_INDEX_FILE=$I git commit …; git reset -q -- <paths>`)。别用 `git stash`。
+- **共用工作区提交**: 多个成员共用一个 git index, 用 `node scripts/commit-own.mjs -m <msg> <path>…` 只提交自己的文件 (私有 index 从 HEAD 拼提交、CAS 落 HEAD、跑 tsc; 文件里混着别人的 hunk 就 `--patch`, 用法见脚本头注释)。别用 `git stash`。
 - **版本号变更必须同步 [CHANGELOG.md](../../CHANGELOG.md)** (见 CLAUDE.md「Release / changelog」)。

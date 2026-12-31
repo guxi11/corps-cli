@@ -6,9 +6,9 @@
 
 ## What this project is
 
-`corps` (npm package `corps-cli`; commands `corps-cli` and `corps`) bridges agent CLIs (Claude Code / claude-internal / CodeBuddy) and WeCom (企业微信) smart bots:
-- **PreToolUse approval forwarding**: every tool call is gated by a button card pushed to WeCom; clicking ✅/❌/⏱ resolves the long-poll the hook is parked on.
-- **Remote control**: messages sent to the bot drive a local agent CLI — the daemon spawns an interactive session in tmux and mirrors it to the chat. Sessions are opened from the chat side (first inbound, `/new`, `.name`, IM `/sessions`) or by a wizard (`spawn_wizard` / `clone_wizard` / `delegate`).
+`corps` (npm package `corps-cli`; commands `corps-cli` and `corps`) bridges agent CLIs (Claude Code / claude-internal / CodeBuddy / Codex) and IM bots (WeCom 企业微信, plus WeChat / Feishu / Slack):
+- **PreToolUse approval forwarding**: every tool call can be gated by a button card pushed to the chat; clicking ✅/❌/⏱ resolves the long-poll the hook is parked on.
+- **Remote control**: messages sent to the bot drive a local agent CLI — the daemon spawns an interactive session in tmux and mirrors it to the chat. Sessions are opened from the chat side (first inbound, `/new`, `.name`, IM `/sessions`) or by a member (`spawn`, blank or `from` = fork; `chat_ask` to an existing member — `spawn_wizard` / `clone_wizard` / `delegate` are retired aliases, see [mcp.md](mcp.md)).
 - **MCP server** (`corps`): the wizard's whole tool surface, each tool one thin POST to the resident daemon over its unix socket — rooms (`chat_ask` / `chat_reply` / `chat_say` (also sends files) / `room` (open or manage a room) / `room_read` / `room_leave`: the only way wizards talk), dispatch is two verbs — ask an existing member (`chat_ask`) or spawn one (`spawn`, blank or `from` = fork a member's context) — plus `stop_wizard`, awareness (`wizard_roster`, `peek_peer`, `pending_items`, `wizard_whoami`), identity and memory (`wizard_whoami` with args, `wizard_remember`), self-dispatched step plans (`plan_create steps`), schedules (`schedule_task` / `list_tasks`), `handoff` (with `cwd` = switch workspace), `set_model`, `config` (read, or write with `value` / `op`). Role-mounted: `room_activate` (perceptron) / `onboard_bind` (onboarding guide). Human-facing outbound cards (approval / AskUserQuestion) are pushed by the daemon itself, not through MCP.
 
 ## Naming (wezard → corps) and brand emoji
@@ -29,7 +29,7 @@
 ## Shared primitives (full text)
 
 **Shared primitives** — reach for these before writing a local copy:
-- `shared/json-map-store.ts` (`loadJsonMap`) is the write-through keyed-JSON file behind recovery state such as `mirror-store.ts` and `wizard.ts`. Its tolerant reads/writes must not be reused for durable plan state: `daemon/plans.ts` owns the stricter fsync journal and health checks.
+- `shared/json-map-store.ts` (`loadJsonMap`) is the write-through keyed-JSON file behind recovery state such as `mirror-store.ts` and `wizard.ts`. Its tolerant reads/writes are for recovery state only; there is no durable plan store any more (plans are duties, see [rooms.md](rooms.md) — `daemon/plans.ts` is retired).
 - `shared/exec-path.ts` (`augmentedPath`) — PATH widening for every daemon-side spawn.
 - `shared/std.ts` — `sleep`, `truncate`, `truncateWithCount` (`…(+N)`), `clipLine` (collapse whitespace, then cut).
 - `shared/paths.ts` (`expandHome`, `sanitizeId`), `shared/session-label.ts` (`tagOfKey` / `baseOfKey` / `withTagHeader` / `nameTokenRe` / `displayName` — use these names, don't re-alias them locally; names reach it through the injected `TagLinker`, since `shared/` can't import the daemon registry).

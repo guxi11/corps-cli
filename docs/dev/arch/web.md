@@ -22,7 +22,7 @@ node scripts/shot.mjs --role <…> --click 'text=A ↔ B'         # 点进某个
 - 截完用 `Read` 看图, 要给人看就 `chat_say({file})` 发进群。
 - 首次 (或换机器) 先 `sh scripts/shot-setup.sh`: 不用 sudo, 装 chromium-headless-shell + 缺的系统库 + 中文/emoji 字体到用户目录 (~310MB 盘)。`NODE_ENV=production` 的机器要 `npm install --include=dev` (playwright 是 devDependency)。
 - **内存**: 本机 3.7GB, 一次截图峰值 ~300MB; 脚本带单实例锁, 并发只许 1 个, 别在多个成员里同时截。用完即关, 无常驻进程。
-- `tests/room-graph.dom.mjs` 现在能起浏览器跑了 (目前还有一处 fixture 缩放断言过期, 见 CHANGELOG): `LD_LIBRARY_PATH=$HOME/.cache/corps-shot-libs/root/usr/lib/x86_64-linux-gnu node tests/room-graph.dom.mjs`。
+- 浏览器 dom 测试 (`tests/*.dom.mjs`, 如 `room-graph.dom.mjs`) 要带系统库路径跑: `LD_LIBRARY_PATH=$HOME/.cache/corps-shot-libs/root/usr/lib/x86_64-linux-gnu npx tsx tests/room-graph.dom.mjs` (`npx tsx` 与裸 `node` 都行, 有的 dom 测试 import `.ts` 源码只能 `npx tsx`)。
 
 ## rolepage
 
