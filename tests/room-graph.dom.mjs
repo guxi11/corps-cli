@@ -1934,7 +1934,7 @@ try {
         letters: [g0, g1].map((e) => e.querySelector(".av.lord").textContent), hues: [hue(g0), hue(g1)],
         terrEls: document.querySelectorAll(".ci-terr").length,
         land: [g0, g1].map((e) => { const c = e.querySelector(".l1 > .t.has-mem > .ci-mem"); return c ? [c.textContent, [getComputedStyle(c).color === getComputedStyle(e.querySelector(".nm")).color, getComputedStyle(c).fontWeight, getComputedStyle(e.querySelector(".nm")).fontWeight, getComputedStyle(e.querySelector(".l2 .pv")).color].join(), c.nextElementSibling.textContent === "：" && [...c.parentElement.children].indexOf(c.parentElement.querySelector(".nm")) > 1 /* 「：」之后是 .nm (接入点图标已内嵌在 .nm 里) */, e.querySelectorAll(".l2 .ci-mem").length, getComputedStyle(c).flexShrink] : null; }),
-        before: [g0, g1, kid].map((e) => getComputedStyle(e, "::before").content),
+        before: [g0, g1, kid].map((e) => { const b = getComputedStyle(e, "::before"); return [b.content, b.position, b.top, b.bottom, b.left, b.backgroundColor]; }),
         titles: [g0, g1].map((e) => e.getAttribute("title")),
         avSize: [g0, g1].map((e) => { const a = e.querySelector(".av.lord"); return [a.offsetWidth, a.offsetHeight]; }),
         rowH: [g0, g1].map((e) => e.offsetHeight),
@@ -1961,7 +1961,7 @@ try {
     assert.ok(R.summ[0][0] !== "" && R.summ.every((x) => x[1] === "room"), "没有摘要回落 room 标题; 话题段是单独的「开 room」点击区: " + JSON.stringify(R.summ));
     assert.ok(R.summ.every((x) => !/^(alice|bob|张三)[:：]/.test(x[2])), "第二行不再带说话人 / 当前成员: " + JSON.stringify(R.summ));
     assert.deepEqual(R.nmPad, ["4px", true], "话题段 (.nm) 的背景/内边距不被父级 .t 的 overflow:hidden 裁掉 (右 4px 内边距可见, 文字不贴右边缘): " + JSON.stringify(R.nmPad));
-    assert.ok(R.before.every((c) => c === "none" || c === "normal"), "列表项没有 ::before 左缘条: " + JSON.stringify(R.before));
+    assert.ok(R.before.every((b) => b[0] === '""' && b[1] === "absolute" && b[2] === "2px" && b[3] === "2px" && b[4] === "0px" && b[5] === "rgba(0, 0, 0, 0)"), "列表项 ::before = 上下内缩 2px 的行高亮底 (非选中态透明, 不是左缘条): " + JSON.stringify(R.before));
     assert.ok(R.titles[0].includes("领地 wezard") && R.titles[1].includes("领地 bob"), "title 里仍写领地全名: " + JSON.stringify(R.titles));
     assert.deepEqual(R.avSize, [[36, 36], [36, 36]], "头像尺寸不变: " + JSON.stringify(R.avSize));
     assert.notEqual(R.hues[0], R.hues[1], "不同领地 (wezard / bob) 的底色不同: " + JSON.stringify(R.hues));
