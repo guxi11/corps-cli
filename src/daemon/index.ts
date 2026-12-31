@@ -167,6 +167,7 @@ import { startSteward, stewardEnvelope, STEWARD_ID, STEWARD_RUN_MS, STEWARD_TARG
 import { bareDefersToHost, liveHostOf, replierTargetOf } from "./bare-route.js";
 import { chatBaseOf, chatNameOf, chatPolicyOf, listChatNames, peerAddress, type CharterChange, type CharterGuard } from "./chat-name.js";
 import { appointedSteward, stewardBindingError, coldStartVerdict, isStewardTarget, localManifestation, markGlobalSteward, STEWARD_KINDS, stewardIdentityOf, stewardRoute, stewardsAt } from "./steward.js";
+import { judgeHandoff, handoffNudgeText, type HandoffSeen } from "./handoff-nudge.js";
 import { apprenticeOf, ensureApprentice, ensurePatrolTask, handoffLineOf, isApprentice } from "./apprentice.js";
 import {
   anchorOf,
@@ -4578,19 +4579,14 @@ const main = async (): Promise<void> => {
     // 越过交接判断线 (handoffAt): 每涨 50k 上下文或又过了 40 次注入再提一次 —— 以前每段会话
     // 只提一次 (12-07: 单会话 cacheRead 最高 66M, 提一次等于没提)。轮末的 Stop hook block 文案
     // 也带同一句 (见 /room/stop-check), 那里不消耗这里的节流。
-    const handoffSeen = new Map<string, { ctx: number; probes: number }>();
+    const handoffSeen = new Map<string, HandoffSeen>();
     const handoffNudge = (t: string): string[] => {
       const i = m.sessionInfo(t);
       if (!i?.sessionId) return [];
       const line = handoffLineOf(wizards, t, lastModel(i.jsonlPath) || i.model);
-      if (i.contextTokens < line) return [];
-      const prev = handoffSeen.get(i.sessionId);
-      if (prev && i.contextTokens - prev.ctx < 50_000 && prev.probes < 40) {
-        handoffSeen.set(i.sessionId, { ctx: prev.ctx, probes: prev.probes + 1 });
-        return [];
-      }
-      handoffSeen.set(i.sessionId, { ctx: i.contextTokens, probes: 0 });
-      return [`你的上下文已到 ${Math.round(i.contextTokens / 1000)}k: 该判断要不要 \`handoff\` 了 —— 手上这摊活告一段落、或往后的活不再依赖前面的大段材料, 就交接 (必须让下一个成员开局就知道的规矩先 \`wizard_remember\`, 没有就不记); 还在一件离不开它们的活中间, 做完这一段再交`];
+      const v = judgeHandoff(i.contextTokens, line, handoffSeen.get(i.sessionId));
+      if (i.contextTokens >= line) handoffSeen.set(i.sessionId, v.next);
+      return v.fire ? [handoffNudgeText(i.contextTokens, v.first)] : [];
     };
     // 挂起事项的提醒 (见 pending-items.digest): 只给领主 —— 各群的默认会话, 同时挂着多件活、
     // 又被人随时打断的就是它。上次全表时的样子纯内存: reload 后头一次见到只立基线。

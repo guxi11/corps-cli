@@ -1236,7 +1236,7 @@ const TOOL_ROSTER: ReadonlyArray<{ need: ToolNeed; text: string | ((a: CharterAr
   { need: "all", text: "`pending_items` 看派出未交代的件 (含自派步骤)" },
   { need: "planner", text: "复杂任务 `plan_create({steps:[{key,text,after?,to?}]})` 一次开出 N 条自派 duty · 改某条 duty 的 text / after / to 用 `chat_ask({amend})`" },
   { need: "all", text: "`wizard_whoami` ctx / 克隆 (带 `name` / `description` = 改名 / 职责) · `wizard_remember` 跨会话记忆 (群 / 仓的规矩与硬约束选对 `scope`, 下一个成员开局就知道)" },
-  { need: "all", text: "`handoff` 交接自己 (给 `cwd` = 同时换工作区; ctx 越线 daemon 会提醒, 告一段落就交, 别等快满) · `set_model` 换模型 / effort" },
+  { need: "all", text: "`set_model` 换模型 / effort" },
   { need: "all", text: "`stop_wizard` 打断 / 结束 · `schedule_task` 定时活 · `list_tasks` 列 (`cancel` 删)" },
   { need: "all", text: "`config` 读配置 (给 `value` / `op` = 改; `dryRun`; 放权项推卡)" },
   { need: "host", text: "人说「绑定 xx 项目 / 身份」= 把本群 / 本单聊绑给领主: `config({path:\"chatPolicy.<room #hash8 或全 id>.steward\", value:领主名})`, 先 `wizard_roster({classes:true})` 看领主目录; 解绑 = `op:\"unset\"`; 该目录已有领主时**不要换工作区**, 别回人「没法绑」" },
