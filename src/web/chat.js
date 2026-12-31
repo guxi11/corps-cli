@@ -638,6 +638,30 @@
     var d = seq - m[r.id];
     return d > 0 ? d : 0;
   };
+  // 当前 detail 正在展示哪些 room 的消息 (顶层对话 / 成员页的时间轴, 或 room 详情的消息):
+  // 这些消息已经摆在眼前, 对应的 chat item 不再重复计未读。窄屏列表与 detail 二选一, 只有 list 不在眼前 (reading) 才算;
+  // 日程 / 统计等非消息栏 (S.pane !== 'msgs') 不算。
+  var detailShownRooms = function () {
+    var out = {};
+    if (D.mode !== 'room' && D.mode !== 'wizard') return out;
+    if ((S.pane || 'msgs') !== 'msgs') return out;
+    if (narrow() && appEl && !appEl.classList.contains('reading')) return out;
+    var add = function (id) { if (!id) return; out[id] = 1; var c = canonRoom(id); if (c) out[c] = 1; };
+    if (D.roomId) add(D.roomId);
+    (D.msgs || []).forEach(function (m) { if (m && m.room && !hlSysMsg(m)) add(m.room); });
+    (D.streamOld || []).concat(D.stream || []).forEach(function (f) {
+      if (!f || hlSysRow(f)) return;
+      if (f.room) add(f.room);
+      if (f.row && f.row.room && !hlSysMsg(f.row)) add(f.row.room);
+      if (f.said) f.said.forEach(function (m) { if (m && m.room && !hlSysMsg(m)) add(m.room); });
+    });
+    return out;
+  };
+  var unreadIn = function (id, uid, shown) {
+    if (shown && (shown[id] || shown[canonRoom(id)])) return 0;
+    var r = roomById(id);
+    return r ? unreadOf(r, uid) : 0;
+  };
   // ── 查看者与「等我」 (chat-workbench P2) ──
   // 查看者 = web 登录人; 没登录 = 当前视角 (人或成员)。「等我」= 球在查看者手里的 room: 服务端 room 快照的 `ball` (whoKey → 他手上未决 duty 件数) 里有查看者。
   // 老 daemon / svr 推来的 world 没有 ball: 查不到 = 0, 没有「等我」组也不报错。
@@ -2596,7 +2620,7 @@
     if (withKids) t.kids.forEach(function (k) { out = out.concat(nodeRoomIds(k, true)); });
     return out.filter(function (x, i, a) { return !!x && a.indexOf(x) === i; });
   };
-  var kidUnread = function (t) { return t.kids.reduce(function (n, k) { var uid = k.holder && k.holder.kind === 'wizard' ? k.holder.id : ''; return n + k.rooms.reduce(function (m, id) { var r = roomById(id); return m + (r ? unreadOf(r, uid) : 0); }, 0) + kidUnread(k); }, 0); };
+  var kidUnread = function (t, shown) { return t.kids.reduce(function (n, k) { var uid = k.holder && k.holder.kind === 'wizard' ? k.holder.id : ''; return n + k.rooms.reduce(function (m, id) { return m + unreadIn(id, uid, shown); }, 0) + kidUnread(k, shown); }, 0); };
   // 折叠图标 (在时间左边): 外层是 <button class="ci">, 里面不能再嵌 button, 用 span[role=button]; 点它只折叠 / 展开该行的下游, 不开 room / 成员。
   var foldIcon = function (f) {
     return '<span class="ci-fold' + (f.open ? ' open' : '') + '" role="button" tabindex="0" data-tfold="' + esc(f.key) + '" data-open="' + (f.open ? 1 : 0) + '" aria-expanded="' + f.open +
@@ -2649,9 +2673,10 @@
   };
   var itemHTML = function (t, isTop, meta, isSel, guides, wait) {
     var r = roomById(t.room), uid = t.holder && t.holder.kind === 'wizard' ? t.holder.id : '';
-    var un = t.ask ? 0 : (r ? unreadOf(r, uid) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x, uid) : 0); }, 0);
+    var shown = S.detailShown || {};
+    var un = t.ask ? 0 : unreadIn(t.room, uid, shown) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { return n + unreadIn(id, uid, shown); }, 0);
     var f = t.kids.length ? { key: t.key, open: tgOpen(t), kids: kidCount(t) } : null;
-    if (f && !f.open) un += kidUnread(t);   // 收起时下游的未读并到这一行上
+    if (f && !f.open) un += kidUnread(t, shown);   // 收起时下游的未读并到这一行上
     if (isTop) S.unAcc = (S.unAcc || 0) + un;
     var markRooms = nodeRoomIds(t, !!f && !f.open);   // 点这一行要标已读的 room (含收起时并进来的下游)
     // 选中的这一行 = 正在看 (开着的 room, 或选中行的成员页): 角标恒为 0 并推进它的游标 —— 新到的消息不再在选中行上冒未读。
@@ -3031,6 +3056,9 @@
       selKey = selRow ? selRow.t.key : '';
     }
     TG.rows = {}; S.unAcc = 0;
+    // 当前 detail 已经展示的 room 视为看过 (推进游标), 这些 room 不再给任何 chat item 计未读。
+    S.detailShown = detailShownRooms();
+    Object.keys(S.detailShown).forEach(function (id) { markSeen(id); });
     collected.forEach(function (x) {
       TG.rows[x.t.key] = x.t;
       var isSel = D.roomId ? (x.isTop && x.t.room === D.roomId) : (x.t.key === selKey);
