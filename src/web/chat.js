@@ -2313,11 +2313,12 @@
     return isFull(c) ? 1 : /[iljtf.,;:'|!1I]/.test(c) ? .38 : c === '-' ? .42 : c === 'r' ? .46 : /[mwMW@%]/.test(c) ? .95 : /[A-Z0-9]/.test(c) ? .7 : .6;
   };
   // 宽度优先用 canvas 按页面真字体量 (列表在窄屏是隐藏的, DOM 里量不到); 没有 canvas 才退回上面的字形估值。letter-spacing -.03em 按字扣。
-  var emCtx;
+  // 字族在第一次量时取一次 (getComputedStyle + 设 font 都不便宜, terrLayout 每个字号档每片都要量), 同一片字只量一次。
+  var emCtx, emMemo = Object.create(null);
   var measureEm = function (txt) {
-    if (emCtx === undefined) { try { emCtx = document.createElement('canvas').getContext('2d'); } catch (e) { emCtx = null; } }
-    if (emCtx) emCtx.font = '600 100px ' + getComputedStyle(document.body).fontFamily;
-    return emCtx ? emCtx.measureText(txt).width / 100 - .03 * Array.from(txt).length : null;
+    if (emCtx === undefined) { try { emCtx = document.createElement('canvas').getContext('2d'); emCtx.font = '600 100px ' + getComputedStyle(document.body).fontFamily; } catch (e) { emCtx = null; } }
+    if (!emCtx) return null;
+    return txt in emMemo ? emMemo[txt] : (emMemo[txt] = emCtx.measureText(txt).width / 100 - .03 * Array.from(txt).length);
   };
   var TERR_W = 29, TERR_H = 29, TERR_LH = 1.05;   // (窄屏头像 42px: terrLayout 开头按 narrow() 改成 35 / 35, 字号地板 8px —— 6~7px 在手机上读不出)   // 36px 头像 − 2×3px 内边距 − 1px 余量: 文字离圆角方块的边留 ≥ 3px
   var termEm = function (t) { var x = t.trim(), m = measureEm(x); return m === null ? Array.from(x).reduce(function (n, c) { return n + glyphEm(c); }, 0) : m; };
@@ -2351,7 +2352,14 @@
     var ok = !lone && tokens.every(function (t) { return termEm(t) <= cap; }) && lines.length * fs * TERR_LH <= TERR_H;
     return { ok: ok, fs: fs, lines: lines.map(function (l) { return l.join(''); }) };
   };
+  // 同一个名字 + 框在一页里要排很多遍 (列表每画一次每个领主行一次, 开页要画好几遍; canvas 量字是大头): 按 名字|框|窄屏 记住结果。
+  // 字体只有系统字族 (chat.css 没有 @font-face), 量出来的宽度不会因字体晚到而变。
+  var terrMemo = Object.create(null);
   var terrLayout = function (name, box) {
+    var mk = String(name) + '|' + (box || 0) + '|' + (narrow() ? 1 : 0);
+    return terrMemo[mk] || (terrMemo[mk] = terrLayout0(name, box));
+  };
+  var terrLayout0 = function (name, box) {
     // 窄屏头像是 42px (宽屏 36px): 排版框随之放大, 字号地板抬到 8px (9px 会把 8 个字母的英文词 delegate 这类挤到拆行); 放不下的超长名截断 (装饰性, aria-hidden, 全名在 title / 行内文字里)
     // box = 显式给的内框边长 (别处的领地 avatar, 见 terrAvatarHTML): 字号地板 6px, 放不下同样截断。
     var phone = narrow(), minFs = box ? 6 : phone ? 8 : 6, clip = !!box || phone;
@@ -2461,21 +2469,30 @@
     n.descendants = n.children.reduce(function (a, k) { return a + 1 + k.descendants; }, 0);
     n.closed = n.children.reduce(function (a, k) { return a + (cardDone(k.card) ? 1 : 0) + k.closed; }, 0);
   };
+  // 子树里 (先序) 第一个「有一条子账落在 room、且不在 mine 里」的账; 找到即停, 不摊平子树。
+  var hostIn = function (p, room, mine) {
+    for (var i = 0; i < p.children.length; i++) if (p.children[i].card.room === room && !mine.has(p.children[i])) return p;
+    for (var j = 0; j < p.children.length; j++) { var h = hostIn(p.children[j], room, mine); if (h) return h; }
+    return null;
+  };
   // 嫁接成「那条子账的兄弟」(挂在它的父账下): 同一处理人的两条账是同一层的兄弟, kidsOf 按处理人并成一行, r2 自己的下游随之并进这一行。
   // 只嫁接自成另一条顶层的根 (topOf 不同): 同一间 bound room 里人话各开一条自己的根账, 它们的 top 是同一个 room, 本来就并进同一条顶层 ——
   // 再按 room 相等互相挂只会把它们串成一条链, 同一个 member 在同一棵树上重复出现。
   var graftDup = function (roots, topOf) {
     var rs = roots.map(copyNode);
+    // 开页时列表要画好几遍, 这里是 根² × 子树 的扫描: 每个根的 top 只算一次; 先记下每个 room 里的子账落在哪些 top 的树里 ——
+    // 没有一棵 top 不同的树在 r2 的 room 里有子账, 就不可能有宿主, 跳过扫描。嫁接过一次树就变了, 之后老老实实全扫 (嫁接很少见)。
+    var tops = new Map(rs.map(function (r) { return [r, topOf(r.card)]; }));
+    var kidTops = Object.create(null), grafted = false;
+    var noteKids = function (n, top) { n.children.forEach(function (k) { (kidTops[k.card.room] = kidTops[k.card.room] || {})[top] = 1; noteKids(k, top); }); };
+    rs.forEach(function (r) { noteKids(r, tops.get(r)); });
     rs.slice().forEach(function (r2) {
-      var idx = rs.indexOf(r2), mine = subtreeOf(r2), host = null;   // host = { parent, node }
-      var top2 = topOf(r2.card);
-      rs.forEach(function (r) {
-        if (host || r === r2 || topOf(r.card) === top2) return;
-        subtreeOf(r).forEach(function (p) {
-          p.children.forEach(function (n) { if (!host && n.card.room === r2.card.room && mine.indexOf(n) < 0) host = p; });
-        });
-      });
-      if (host) { host.children = host.children.concat([r2]); rs.splice(idx, 1); }
+      var kt = kidTops[r2.card.room];
+      if (!grafted && !(kt && Object.keys(kt).some(function (t) { return t !== tops.get(r2); }))) return;
+      var idx = rs.indexOf(r2), mine = new Set(subtreeOf(r2)), host = null;   // host = 收留 r2 的父账
+      var top2 = tops.get(r2);
+      for (var i = 0; i < rs.length && !host; i++) if (rs[i] !== r2 && tops.get(rs[i]) !== top2) host = hostIn(rs[i], r2.card.room, mine);
+      if (host) { host.children = host.children.concat([r2]); rs.splice(idx, 1); grafted = true; }
     });
     rs.forEach(recount);
     return rs;
@@ -2522,8 +2539,9 @@
     });
     // 列表按树里最新的消息时刻从新到旧 (与行上显示的时间同源), 不按 duty 的开/关账 (工具调用) 时刻。
     // 置顶不在这里改序: 只在「全部」视图里由 renderList 抽成独立的置顶区 (pin.at 新的在前)。
-    return out.concat(other).sort(function (a, b) {
-      return lastAtOf(b) - lastAtOf(a) || (a.room < b.room ? 1 : a.room > b.room ? -1 : 0);
+    var all = out.concat(other), last = new Map(all.map(function (t) { return [t, lastAtOf(t)]; }));
+    return all.sort(function (a, b) {
+      return last.get(b) - last.get(a) || (a.room < b.room ? 1 : a.room > b.room ? -1 : 0);
     });
   };
   var kidCount = function (t) { return t.kids.reduce(function (n, k) { return n + 1 + kidCount(k); }, 0); };
@@ -3028,7 +3046,12 @@
   // ── 侧栏宽度: 拖右缘调 (localStorage wz.sbw.list); 双击恢复默认; 窄屏不启用。
   // 「窄屏」唯一定义: 宽 ≤760, 或横屏手机 (矮 + 粗指针)。chat.css 里每处窄屏 @media (及其补集 min-width:761px) 必须写同一串。
   var NARROW_MQ = '(max-width: 760px), (max-height: 500px) and (pointer: coarse)';
-  var narrow = function () { return !!(window.matchMedia && window.matchMedia(NARROW_MQ).matches); };
+  // MediaQueryList 的 matches 是活的: 建一次留着 (列表一画要问几百次, 每次 matchMedia 都重新解析查询串)。
+  var narrowMql = null;
+  var narrow = function () {
+    if (!narrowMql && window.matchMedia) narrowMql = window.matchMedia(NARROW_MQ);
+    return !!(narrowMql && narrowMql.matches);
+  };
   // 主指针是粗指针 (手指): 软键盘的回车 = 换行, 发送只走「发送」钮 (桌面保持 Enter 发 / Shift+Enter 换行)。每次按键现判, 外接键盘 / 平板切换后不用重载。
   var coarse = function () { return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); };
   var SBW_MIN = 220, SBW_MAX = 0.7;
@@ -6261,6 +6284,8 @@
   // 重绘后按这一行对齐而不是只写回 scrollTop: 轮询回包窗口滑动 / 上方块折叠展开都会让内容高度变,
   // 只恢复数字 scrollTop 时正在看的那一截会整体上移 (闪走)。
   var scrollState = function () {
+    // 下一帧要贴底 (scrollBottomNext 还没跑): 逻辑上已经贴底, 别为量位置在这一拍把整页排一遍。
+    if (bottomRaf) return { top: 0, pinned: true, anchor: null };
     var boxTop = thread.getBoundingClientRect().top;
     var anchor = null;
     for (var i = 0; i < inner.children.length; i++) {
@@ -6272,6 +6297,7 @@
     return { top: thread.scrollTop, pinned: thread.scrollHeight - thread.scrollTop - thread.clientHeight < 90, anchor: anchor };
   };
   var restore = function (st) {
+    dropBottom();
     if (st.pinned) { thread.scrollTop = thread.scrollHeight; return; }
     if (st.anchor) {
       for (var i = 0; i < inner.children.length; i++) {
@@ -6283,10 +6309,29 @@
     }
     thread.scrollTop = st.top;
   };
-  var scrollBottom = function () { thread.scrollTop = thread.scrollHeight; };
+  var scrollBottom = function () { dropBottom(); thread.scrollTop = thread.scrollHeight; };
+  // 开 room 的首画贴底挪到下一帧: 这一拍只跑 JS (拼串 + 换 DOM), 整条消息流的排版落进浏览器自己的渲染帧 —— 两段各自不到 150ms,
+  // 不再连成一个 300ms 的长任务; rAF 在绘制之前, 不会先闪一帧顶部。等这一帧的时候 scrollState 当它已贴底 (轮询 / 名片重画照样贴底)。
+  // 这一帧之前谁动了滚动位置 (跳转落点 / 返回栈还原 / 人自己滚) 就作废: 程序写 scrollTop 的 scroll 事件在下一帧的 rAF 之前派发。
+  // 标签页在后台时 rAF 不跑: 直接同步贴底 (反正没人看, 不怕长任务)。
+  var bottomRaf = 0;
+  var dropBottom = function () {
+    if (!bottomRaf) return;
+    cancelAnimationFrame(bottomRaf); bottomRaf = 0;
+    thread.removeEventListener('scroll', dropBottom);
+  };
+  // 重画后还原滚动: 贴底的同样挪到下一帧贴 (这一拍不排版), 停在中间的要按锚点行当场摆好。
+  var restoreNext = function (st) { if (st.pinned) scrollBottomNext(); else restore(st); };
+  var scrollBottomNext = function () {
+    if (typeof requestAnimationFrame !== 'function' || document.hidden) return scrollBottom();
+    dropBottom();
+    bottomRaf = requestAnimationFrame(function () { bottomRaf = 0; thread.removeEventListener('scroll', dropBottom); scrollBottom(); });
+    thread.addEventListener('scroll', dropBottom, { passive: true });
+  };
   // 把一行直接摆到位 (居中; 比半屏还高的顶对齐): 算一次目标 scrollTop 直接写, 不走 scrollIntoView 的多段滚动。
   var scrollToRow = function (row) {
     if (!row) return;
+    dropBottom();
     var tr = thread.getBoundingClientRect(), rr = row.getBoundingClientRect(), vh = thread.clientHeight, h = rr.height;
     var want = thread.scrollTop + (rr.top - tr.top) - (h > vh * 0.6 ? 0 : (vh - h) / 2);
     thread.scrollTop = Math.max(0, Math.min(want, Math.max(0, thread.scrollHeight - vh)));
@@ -6450,6 +6495,7 @@
     if (S.pane === 'me') return renderMePane();
     if (S.pane === 'graph') return renderGraph();
     if (S.pane === 'plan') return renderWizard(true);   // 日程是 role 的另一面: 选中着 room 也照样画它
+    WEB.dirty = false;   // 这一遍按当前会话态画 (含页头 / 右栏): boot 末尾的 webRedraw 不必紧跟着再整画一遍
     var r = D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 };
     var label = roomTitle(r);
     // 顶栏 = room 标题 (选中列表条目时用它的 summary, 不带成员前缀; 没有选中条目时回落 room 名) + 副行 (成员头像叠放 · 人数 · 进行中 N · 传输徽标)。
@@ -6485,6 +6531,7 @@
     if (S.pane === 'stats') return renderStatsPane();
     if (S.pane === 'me') return renderMePane();
     if (S.pane === 'graph') return renderGraph();
+    WEB.dirty = false;   // 同 renderRoom: 页头 / 右栏这一遍已按当前会话态画
     var w = D.wizard || { name: D.role, label: WZ.tierEmoji() };
     var plan = S.pane === 'plan';
     // 顶栏只有标题与视角切换: 模型 / 在线 / 职责都属于这个 role, 在左上名片 (模型在成员右栏底部的用量条上)。
@@ -6618,7 +6665,7 @@
       // 本地有上次的回包: 先画出来 (instant), 不白屏; 新鲜的到了再按签名决定要不要重画。
       setSwitching(false);
       applyRoom(roomCache[id]); renderRoom();
-      if (jumpId && landRow(jumpId)) S.jumpSeated = jumpId; else scrollBottom();
+      if (jumpId && landRow(jumpId)) S.jumpSeated = jumpId; else scrollBottomNext();
       shown = true; S.roomSig = sigOf(roomCache[id]);
     } else if (!poll) setSwitching(true);   // 没缓存: 压淡旧视图留着, 等回包到了再换
     var req = ((!poll && takePrefetch(id, limit)) || api('api/room', { room: id, limit: limit || 60 })).then(function (r) {
@@ -6641,8 +6688,8 @@
         S.jumpSeated = jumpId;
       } else if (poll || shown) {
         var hr = S.hit && S.hit.until > Date.now() && rowEl(S.hit.id);
-        if (hr) scrollToRow(hr); else restore(st);
-      } else scrollBottom();
+        if (hr) scrollToRow(hr); else restoreNext(st);
+      } else scrollBottomNext();
     }).catch(function (e) {
       // 人点开的那次连不上 (svr 重启空窗): 别让视图永远压淡; 提示条在报断线, 恢复后 tick 的轮询会把这个 room 补出来。轮询失败照旧静默。
       if (!poll && gen === S.roomGen && D.roomId === id) { setSwitching(false); if (!shown) inner.innerHTML = '<div class="rv-none">加载失败, 稍后会自动重试</div>'; }
@@ -6676,8 +6723,9 @@
       if (D.mode === 'wizard' && !D.roomId) { renderWizard(true); return true; }
       if (D.roomId && D.mode === 'room') {
         // 名片到手: 「我」(D.uid) 与顶栏的视角名才算得准, 第一次到要把 room 重画一遍 (滚动位置不动); 之后 6s 一刷只换名片与用量, 不碰消息。
+        var st = fresh ? scrollState() : null;   // 先取再动 DOM: 取在改动之后会多一次整页同步排版
         rolebar(); renderUsage();
-        if (fresh) { var st = scrollState(); renderRoom(); restore(st); }
+        if (fresh) { renderRoom(); restoreNext(st); }
       }
       return true;
     }).catch(function () { return false; });
@@ -8089,8 +8137,9 @@
     if (!WEB.booted || !WEB.dirty) return;
     WEB.dirty = false;
     try {
+      var st0 = D.mode === 'room' && D.room && !isPanel(S.pane) ? scrollState() : null;   // 先取再动 DOM (右栏一改, 取滚动态就要先排一遍版)
       rolebar(); renderGraphSide();
-      if (D.mode === 'room' && D.room && !isPanel(S.pane)) { var st0 = scrollState(); renderRoom(); restore(st0); }
+      if (st0) { renderRoom(); restoreNext(st0); }
     } catch (e) { if (window.console) console.error('chat: web redraw', e); }
   };
   // 登录人对上快照: 换了人 → 清掉旧人的快照与缓存态; 登出 / 401 (anon) → 清掉并忘了这个人; 只读 / 网络错 (null) 不动。
