@@ -561,7 +561,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     res.statusCode = 200;
     res.setHeader("content-type", "text/html; charset=utf-8");
     res.setHeader("cache-control", "no-store");
-    warmAssets(res);
+    if (wantsBr(res)) warmAssets();
     res.end(renderChatPage());
   };
 
@@ -587,10 +587,10 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     p.brBusy = true;
     brotli(p.raw, BR_STATIC_Q, (err, out) => { p.brBusy = false; if (!err) p.br = out; });
   };
-  /** 开页前先把三份资源的 br 备好: 壳 (/role) 先到、资源请求随后, 后台压的这段时间刚好够用。 */
-  const warmAssets = (res: ServerResponse): void => {
-    if (wantsBr(res)) [chatStyles, chatScript, chatVendor].forEach((make) => warmBr(packedOf(make())));
-  };
+  /** 三份资源的 br 提前备好: 路由建好后 (进程起来 / svr 热载) 排一次, 之后壳 (/role) 每被请求一次再补 (改了文件版本就变)。
+   *  不预备的话, 部署后第一个冷启动的浏览器资源请求会赶在 q11 压完之前, 回的是 gzip。 */
+  const warmAssets = (): void => [chatStyles, chatScript, chatVendor].forEach((make) => warmBr(packedOf(make())));
+  setTimeout(warmAssets, 0).unref();
 
   // 前端资源: ETag 跟着文件 mtime 走 —— 改一次 web/chat.js 浏览器就重新取一次。
   // 壳里的链接带 ?v=<版本>: v 与当前版本一致 = 这个 URL 的内容永远是这一份, 回 immutable 一年, 浏览器连条件请求都不发;
