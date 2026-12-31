@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Changed
+- **宪章再瘦身: 会变的快照移出宪章** (人 z, 设计 [docs/design/charter-slimming.md](docs/design/charter-slimming.md) §9): 「出生时同群的成员」删掉 (长住成员头一条注入的 `corps="roster"` 整表本来就带, 克隆找人走 `wizard_roster`); 「本领主公告」改走尾巴 `corps="bulletin"` —— 新宪章渲染时 `rewind` 游标, 头一条注入带齐未过期公告; 「自我管理」节删 (越线有 `handoffNudge`), 两句并进工具面; `mustReply` / `needRule` 去掉 daemon 兜底机制的复述; home 群长 id 写 `#hash8` (短 id 原样, 单聊标「home 单聊」), 绑领主路径写 `chatPolicy.<room #hash8 或全 id>`。执行者宪章 (不含工作区记忆) ≈2.2k → 1.8k token, host ≈4.2k → 3.5k。
+
 ## [0.4.4] - 2026-12-31
 
 ### Added

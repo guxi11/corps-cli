@@ -141,20 +141,15 @@ const lines = (s: string): string[] => s.split(String.fromCharCode(10));
   assert.equal(rosterLayerOf({ chat: "topic:T/P" }, true), "L1", "显式 chat 收窄不受降级影响");
 }
 
-// ── 6. charter 出生名册: ROSTER_MAX 15 → 8 ───────────────────────────────
+// ── 6. 出生名册已移出宪章 (同群名单由注入尾巴的 corps="roster" 给) ─────────────
 {
-  const siblings = Array.from({ length: 20 }, (_, i) => ({
-    name: "sib" + i, address: "sib" + i, description: "职责" + i, cwd: "/w",
-  }));
   const charter = renderCharter({
     self: { name: "me", address: "me", description: "", cwd: "/w" },
-    chat: "群A", principal: "chat:A", inherited: false, siblings, memory: [],
+    chat: "群A", principal: "chat:A", inherited: false, memory: [],
     chatMemory: "", workspaceMemory: "", steward: false, stewardBudget: 4,
     lead: false, tiers: [],
   } satisfies CharterArgs);
-  const shown = siblings.filter((s) => charter.includes(s.name));
-  assert.ok(shown.length <= 8, "出生名册 ≤8 个 (v3 L0 快照), 实际 " + shown.length);
-  assert.ok(charter.includes("另有 12 个"), "其余报个数指向 wizard_roster");
+  assert.ok(!charter.includes("出生时同群"), "宪章不带出生名册");
 }
 
-console.log("roster pyramid: L0 caps/membership/48h, L1 lines+total, L2 grouping+names, census dedup, hints, charter 8 all passed");
+console.log("roster pyramid: L0 caps/membership/48h, L1 lines+total, L2 grouping+names, census dedup, hints, charter without birth roster all passed");

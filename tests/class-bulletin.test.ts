@@ -1,4 +1,4 @@
-// 类公告栏: 写入 → 兄弟实例下一次注入的尾巴收到 → 确认贴进去才推进游标、之后不重发 → 新会话宪章带公告且首条注入不重复。
+// 类公告栏: 写入 → 兄弟实例下一次注入的尾巴收到 → 确认贴进去才推进游标、之后不重发 → 新会话 (rewind) 尾巴重带。
 import assert from "node:assert/strict";
 import { appendFileSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,36 +46,38 @@ assert.equal(bulletinsIn(inject("lisct-2", "third")).length, 0, "确认后不重
 noticeCommitFor("lisct-2", "unrelated text");
 assert.deepEqual(JSON.parse(readFileSync(seenFile, "utf8"))["lisct-2"], { cls: "chat:cls", seq: 1 });
 
-// ④ 新会话: 宪章带未过期公告; 首条注入的尾巴不重复宪章里已有的; 贴进去后游标推到头。
+// ④ 新会话: 公告不进宪章, 只走尾巴 —— 渲染新宪章时 rewind 把游标归零, 头一条注入的尾巴带齐未过期公告;
+//    贴进去后游标推到头, 之后只带新的。
 board.post("lisct-1", "lisct-1", "周五冻结发版");
 const base: CharterArgs = {
   self: { name: "lisct-3", address: "lisct-3", description: "", cwd: "/w" },
-  chat: "", principal: "chat:p3", inherited: false, siblings: [], memory: [], chatMemory: "", workspaceMemory: "",
+  chat: "", principal: "chat:p3", inherited: false, memory: [], chatMemory: "", workspaceMemory: "",
   steward: true, stewardBudget: 4, lead: false, tiers: [], classOf: { name: "lisct", role: "steward", workspace: "/w" },
 };
-const peek = board.charter("lisct-3", false);
-assert.equal(peek.length, 2);
-noticeCommitFor("lisct-3", renderCharter({ ...base, bulletins: peek }));
-assert.equal(loadJsonMap<BulletinSeen>(seenFile).get("lisct-3"), undefined, "stage=false (config_set 对比) 不推进");
-const charter = renderCharter({ ...base, bulletins: board.charter("lisct-3") });
-assert.match(charter, /## 本领主公告/);
-assert.match(charter, /周五冻结发版/);
+const charter = renderCharter(base);
+assert.ok(!charter.includes("## 本领主公告") && !charter.includes("周五冻结发版"), "宪章不带公告");
 assert.match(charter, /scope:"class"/, "类实例宪章指路 scope=class");
-const first = inject("lisct-3", "hello", charterPreamble(charter));
-assert.equal(bulletinsIn(first).length, 0, "宪章里已有的不再挂尾巴");
-assert.deepEqual(loadJsonMap<BulletinSeen>(seenFile).get("lisct-3"), { cls: "chat:cls", seq: 2 }, "宪章贴进去后游标推到头");
+board.rewind("lisct-3");
+const first = bulletinsIn(inject("lisct-3", "hello", charterPreamble(charter)));
+assert.equal(first.length, 1, "新会话头一条注入的尾巴带公告");
+assert.ok(first[0]!.body.includes("API 换了 v2 端点") && first[0]!.body.includes("周五冻结发版"), "带齐全部未过期的");
+assert.deepEqual(loadJsonMap<BulletinSeen>(seenFile).get("lisct-3"), { cls: "chat:cls", seq: 2 }, "贴进去后游标推到头");
 board.post("lisct-2", "lisct-2", "第三条");
 const later = bulletinsIn(inject("lisct-3", "again"));
 assert.equal(later.length, 1);
 assert.ok(later[0]!.body.includes("第三条") && !later[0]!.body.includes("周五冻结发版"), "之后只带新的");
+// /clear / 压缩 / 重生 = 又一份新宪章: rewind 后已读过的未过期公告重带一遍 (上下文里没了)。
+board.rewind("lisct-3");
+assert.equal(loadJsonMap<BulletinSeen>(seenFile).get("lisct-3"), undefined, "rewind 清游标 (落盘)");
+const again = bulletinsIn(inject("lisct-3", "after clear"));
+assert.ok(again[0]!.body.includes("周五冻结发版") && again[0]!.body.includes("第三条"), "截断后重带");
 
-// ⑤ 过期: 不进尾巴, 也不进宪章; 撕裂的尾行跳过。
+// ⑤ 过期: 不进尾巴; 撕裂的尾行跳过。
 appendFileSync(pathOf("chat:cls"), '{"seq":9,"at":1,"by":"x"');
 clock += BULLETIN_TTL_MS + 1;
 board.post("lisct-1", "lisct-1", "新的");
-assert.equal(board.charter("lisct-9", false).length, 1, "只剩未过期的那条");
 const fresh = bulletinsIn(inject("lisct-9", "hi"));
 assert.equal(fresh.length, 1);
 assert.ok(fresh[0]!.body.includes("新的") && !fresh[0]!.body.includes("第三条"));
 
-console.log("class bulletin: post / sibling tail / confirm-only cursor / charter without duplicate / expiry passed");
+console.log("class bulletin: post / sibling tail / confirm-only cursor / rewind on new charter / expiry passed");

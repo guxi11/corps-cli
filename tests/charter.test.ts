@@ -5,7 +5,7 @@ import { CHARTER_MEMORY_MAX, clipForCharter, memoryOverflow, overflowNotice } fr
 const base: CharterArgs = {
   self: { name: "worker", address: "worker", description: "test role", cwd: "/workspace" },
   chat: "team", principal: "user:admin", inherited: false,
-  siblings: [], memory: [], chatMemory: "", workspaceMemory: "", steward: false,
+  memory: [], chatMemory: "", workspaceMemory: "", steward: false,
   stewardBudget: 4, lead: false, tiers: [],
 };
 
@@ -151,8 +151,8 @@ assert.ok(renamed.includes("**`renamed`**"));
 assert.ok(!renamed.includes("**`.renamed`**"));
 assert.ok(!/(?:\u{1F9D9}|\u{1F46E}) renamed/u.test(renamed), "名字不带记号前缀 (回复头的记号只在「回复头自动带」那句里出现)");
 assert.ok(renamed.includes("人点你写作 `.name`"));
-assert.ok(renamed.includes("你给人的回复头自动带 `\u{1FAE1} 名字：`"), "回复头说明: 统一 🫡, 不随档位变");
-for (const tier of ["ultra", "hard", "standard", "light", "mini"]) assert.ok(renderCharter({ ...base, tier }).includes("回复头自动带 `\u{1FAE1} 名字：`"), `${tier} 档宪章的回复头同样是 🫡`);
+assert.ok(renamed.includes("回复头 `\u{1FAE1} 名字：` 由 daemon 加"), "回复头说明: 统一 🫡, 不随档位变");
+for (const tier of ["ultra", "hard", "standard", "light", "mini"]) assert.ok(renderCharter({ ...base, tier }).includes("回复头 `\u{1FAE1} 名字：` 由 daemon 加"), `${tier} 档宪章的回复头同样是 🫡`);
 
 // ── 默认注册的 MCP 工具必须都在 charter 名册里 (charter 是唯一保证进上下文的发现层) ──
 const toolNames = async (): Promise<string[]> => {
@@ -200,8 +200,8 @@ assert.ok(renderLeadPlaybook().join("\n").includes("派活前先做成本估算"
   const sib = { name: "peer", address: "peer", description: "同群成员", cwd: "/workspace" };
   const variants: Record<string, string> = {
     plain: renderCharter(base),
-    spawned: renderCharter({ ...base, parent: sib, siblings: [sib] }),
-    cloned: renderCharter({ ...base, parent: sib, forkOf: sib, inherited: true, siblings: [sib] }),
+    spawned: renderCharter({ ...base, parent: sib }),
+    cloned: renderCharter({ ...base, parent: sib, forkOf: sib, inherited: true }),
     steward: renderCharter({ ...base, steward: true, lead: true, tier: "ultra" }),
     monitor: renderCharter({ ...base, self: { ...base.self, kind: "monitor" } }),
     apprentice: renderCharter({ ...base, self: { ...base.self, kind: "apprentice" } }),
@@ -211,18 +211,18 @@ assert.ok(renderLeadPlaybook().join("\n").includes("派活前先做成本估算"
     const left = text.replace(identifier, "");
     assert.ok(!/wizard|wezard/i.test(left), `${name} 宪章除标识符引用外不该含 wizard / wezard: ${left.match(/.{0,12}(wizard|wezard).{0,12}/i)?.[0]}`);
   }
-  assert.ok(variants.plain!.includes("# 你是 corps 的一名成员"), "宪章标题改成「成员」");
+  assert.ok(variants.plain!.includes("# 你是 corps (聊天 ↔ 本机 agent CLI) 的一名常驻成员"), "宪章标题是「成员」, 一行");
   assert.ok(variants.spawned!.includes("生的子成员 —— 白板起步"), "子成员出身行");
-  assert.ok(variants.spawned!.includes("## 出生时同群的成员"), "出生名册章名");
+  assert.ok(!variants.spawned!.includes("出生时同群"), "出生名册已移出宪章 (同群名单走 corps=\"roster\" 尾巴)");
 }
 
 // 术语 (0.2.2): 「类」→ 管家 (0.3.1 起叫「领主」), 「类实例」→ 分身, 原「分身」(clone) → 克隆。宪章 (含领主分身 / 有公告 /
 // host / lead / 克隆几种) 与名册里不再出现「类实例」、作术语的「类」; clone 不再叫「分身」(出身行 / 名册)。
 {
   const sib = { name: "peer", address: "peer", description: "同群成员", cwd: "/workspace" };
-  const classed = renderCharter({ ...base, classOf: { name: "corps", role: "steward", workspace: "/workspace" }, bulletins: ["- [12:00] corps-2: 注意 X"], steward: true, lead: true });
-  const cloned = renderCharter({ ...base, parent: sib, forkOf: sib, inherited: true, siblings: [sib] });
-  const inherited = renderCharter({ ...base, parent: sib, inherited: true, siblings: [sib] });
+  const classed = renderCharter({ ...base, classOf: { name: "corps", role: "steward", workspace: "/workspace" }, steward: true, lead: true });
+  const cloned = renderCharter({ ...base, parent: sib, forkOf: sib, inherited: true });
+  const inherited = renderCharter({ ...base, parent: sib, inherited: true });
   const row = (over: Partial<RosterRow>): RosterRow => ({ name: "corps-1", address: "corps-1", busy: false, alive: true, self: false, lastActivity: 0, summary: "", clones: [], ...over } as RosterRow);
   const roster = renderRoster([row({ className: "corps", clones: [{ name: "c1", address: "c1" } as never] })], Date.now());
   const rosterWithout = renderRoster([row({})], Date.now());
@@ -234,7 +234,7 @@ assert.ok(renderLeadPlaybook().join("\n").includes("派活前先做成本估算"
     assert.ok(!classTerm.test(text), `${name}: 不再有作术语的「类」: ${text.match(/.{0,10}(?<![这那种各哪别其人一此两之核对布每该同发分])类(?![型别似]).{0,10}/)?.[0]}`);
     assert.ok(!text.split("\n").some((l) => /^- 出身:/.test(l) && l.includes("分身")), `${name}: 出身行 (clone) 不说「分身」`);
   }
-  assert.ok(classed.includes("**`corps`** 的分身") && classed.includes("## 本领主公告"), "领主分身: 「领主 X 的分身」+「本领主公告」");
+  assert.ok(classed.includes("**`corps`** 的分身") && !classed.includes("## 本领主公告"), "领主分身: 「领主 X 的分身」; 公告不进宪章 (走 corps=\"bulletin\" 尾巴)");
   assert.ok(cloned.includes("的克隆") && inherited.includes("的克隆"), "克隆的出身行写「克隆」");
   assert.ok(roster.includes("领主 corps") && roster.includes("克隆 "), "名册行: 「领主 X」「克隆 …」");
   assert.ok(!rosterWithout.includes("领主 ") && !roster.includes("分身"), "没有领主的成员不画「领主」; 名册的 clones 不叫「分身」");
@@ -244,13 +244,13 @@ assert.ok(renderLeadPlaybook().join("\n").includes("派活前先做成本估算"
 {
   const sib = { name: "peer", address: "peer", description: "同群成员", cwd: "/workspace" };
   const row = (over: Partial<RosterRow>): RosterRow => ({ name: "corps-1", address: "corps-1", busy: false, alive: true, self: false, lastActivity: 0, summary: "", clones: [], ...over } as RosterRow);
-  const classed = renderCharter({ ...base, classOf: { name: "corps", role: "steward", workspace: "/workspace" }, bulletins: ["- [12:00] corps-2: 注意 X"], steward: true, lead: true });
+  const classed = renderCharter({ ...base, classOf: { name: "corps", role: "steward", workspace: "/workspace" }, steward: true, lead: true });
   const all: Record<string, string> = {
     plain: charter,
     classed,
     host: renderCharter({ ...base, steward: true }),
     lead: renderCharter({ ...base, lead: true }),
-    cloned: renderCharter({ ...base, parent: sib, forkOf: sib, inherited: true, siblings: [sib] }),
+    cloned: renderCharter({ ...base, parent: sib, forkOf: sib, inherited: true }),
     ultra: renderCharter({ ...base, tier: "ultra" }),
     leadPlaybook: renderLeadPlaybook().join("\n"),
     roster: renderRoster([row({ className: "corps" })], Date.now()),
@@ -267,24 +267,21 @@ assert.ok(renderLeadPlaybook().join("\n").includes("派活前先做成本估算"
 // (为跨成员 / 跨会话命中同一段前缀缓存; 每轮变的 roster / pending 在消息尾巴, 不进宪章)。
 {
   const one = renderCharter({
-    ...base, workspaceMemory: "ws", chatMemory: "chat", notice: "公告", memory: ["m"], bulletins: ["- 公告"],
-    siblings: [{ name: "peer", address: "peer", description: "p" }],
+    ...base, workspaceMemory: "ws", chatMemory: "chat", notice: "公告", memory: ["m"],
   });
   const order = [
     "## 话是怎么到你这儿的",
     "## room 是唯一的沟通对象",
     "## 怎么说话",
-    "## 自我管理",
     "## 我是执行者 (普通成员)",
     "## 我能做什么",
     "## 我是谁",
     "## 本工作区记忆",
     "## 本群记忆",
-    "## 本领主公告",
     "## 本群公告",
     "## 我的记忆",
-    "## 出生时同群的成员",
   ];
+  for (const gone of ["## 自我管理", "## 本领主公告", "## 出生时同群的成员"]) assert.ok(!one.includes(gone), `已移出宪章: ${gone}`);
   const pos = order.map((h) => one.indexOf(h));
   pos.forEach((p, i) => assert.notEqual(p, -1, `missing chapter ${order[i]}`));
   for (let i = 1; i < pos.length; i++) {
@@ -305,7 +302,6 @@ assert.ok(renderLeadPlaybook().join("\n").includes("派活前先做成本估算"
   const gold: CharterArgs = {
     self: { name: "worker", address: "worker", description: "核实与修复", cwd: "/workspace" },
     chat: "team", principal: "chat:wrTEST",
-    siblings: [{ name: "helper", address: "helper", description: "跑腿" }],
     memory: ["记住的一条"], chatMemory: "", workspaceMemory: "", steward: false,
     stewardBudget: 4, lead: false, tiers: ["light=haiku·low", "standard=sonnet·high"],
   };
@@ -356,8 +352,8 @@ assert.ok(renderLeadPlaybook().join("\n").includes("派活前先做成本估算"
   for (const f of ["人的每句话先过这张检查单", "1. 问进度", "2. 一条状态命令就能答", "3. 要看代码才答得了的"]) assert.ok(every.host!.includes(f), `host 检查单缺 ${f}`);
   // 工具面: 执行者不发派活工具 / 档位; 派活方发; host 专属只给 host; 绑领主在 host (细则在 config 工具描述)
   assert.ok(!every.executor!.includes("`plan_create"), "executor 不带 plan_create");
-  assert.ok(every.host!.includes("chatPolicy.<room 全 id>.steward"), "host 带「绑领主」");
-  assert.ok(!every.lead!.includes("chatPolicy.<room 全 id>.steward"), "lead 不带「绑领主」(在 config 工具描述里)");
+  assert.ok(every.host!.includes("chatPolicy.<room #hash8 或全 id>.steward"), "host 带「绑领主」");
+  assert.ok(!every.lead!.includes("chatPolicy.<room #hash8 或全 id>.steward"), "lead 不带「绑领主」(在 config 工具描述里)");
   assert.ok(!every.lead!.includes("卡死的账"), "lead 不带卡死账 / join-req (只 host)");
   assert.ok(every.host!.includes("卡死的账"), "host 带卡死账 / join-req");
   assert.ok(!every.hostLead!.split("\n").filter((l) => l.includes("**多步的活默认开一个跟进 room**")).length || every.hostLead!.split("**多步的活默认开一个跟进 room**").length === 2, "host+lead: 多步 room 规矩只出现一次");

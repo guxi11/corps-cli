@@ -212,7 +212,7 @@ const charterArgs: CharterArgs = {
   chat: "", principal: DM, inherited: false, siblings: [], memory: [], chatMemory: "", workspaceMemory: "", steward: true, stewardBudget: 4, lead: false, tiers: [],
 };
 const charter = renderCharter(charterArgs);
-for (const frag of ["单聊", "user:", "wizard_roster({classes:true})", "不要换工作区", "绑定 xx 项目", "解绑", 'config({path:"chatPolicy.<room 全 id>.steward", value:领主名})'])
+for (const frag of ["home 单聊", "wizard_roster({classes:true})", "不要换工作区", "绑定 xx 项目", "解绑", 'config({path:"chatPolicy.<room #hash8 或全 id>.steward", value:领主名})'])
   assert.ok(charter.includes(frag), "宪章缺: " + frag);
 assert.ok(!charter.includes("类名查 `wizard_roster`;"), "旧的「类名查 wizard_roster」(roster 里根本没有类) 已改");
 

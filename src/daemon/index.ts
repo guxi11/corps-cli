@@ -179,7 +179,6 @@ import {
   renderCharter,
   renderLead,
   renderLeadPlaybook,
-  ROSTER_FRESH_MS,
   rosterL0,
   rosterL1,
   rosterL2,
@@ -2106,7 +2105,7 @@ const main = async (): Promise<void> => {
         }));
       },
       // 为选中领主创建新副本 (名字按 <领主名>-<N> 规则; home 落在该领主的领地 base = cls.id, 不是发起人的单聊 ——
-      // 副本属于选中的领主, 宪章的 home 群 / 出生时同群成员 / chat 记忆都应跟领主走)。会话不预起:
+      // 副本属于选中的领主, 宪章的 home 群 / chat 记忆都应跟领主走)。会话不预起:
       // 首条人话唤醒时由泵的 coldStart 按「记录在、从没起过」冷启动 (与帖子 / 频道分身同一条路)。
       createSteward: (human, ref) => {
         const q = ref.trim().replace(/^\./, "");
@@ -4518,7 +4517,7 @@ const main = async (): Promise<void> => {
     // pending_items 已退役 (wiring C): 挂起账 = room 的 open duty, 工具面走 /room/*;
     // 注入尾巴不再带这份摘要, 只保留空 Part 让组装处不用改。
     const pendingDigest = (_t: string, _via: Via): Part => () => ({ text: "", keys: [] });
-    // 领主公告栏: 同领主的分身之间捎一句, 随下一次注入的尾巴到 (确认贴进去才推进游标), 新会话随宪章到。
+    // 领主公告栏: 同领主的分身之间捎一句, 随下一次注入的尾巴到 (确认贴进去才推进游标), 新会话由 rewind 归零游标、头一条注入的尾巴带齐。
     const bulletins = createBulletinBoard({
       classOf: (t) => {
         const rec = wizards.get(t);
@@ -4856,12 +4855,6 @@ const main = async (): Promise<void> => {
       return workspaceRootOf(identityWorkspaceOf(wizards, t) || cwd || c.runningCwd || c.defaultCwd);
     };
 
-    /** transcript 最后写入的时刻; 没有会话 / 读不到 = 0。 */
-    const lastTouched = (t: string): number => {
-      const p = m.sessionInfo(t)?.jsonlPath;
-      try { return p ? statSync(p).mtimeMs : 0; } catch { return 0; }
-    };
-
     // 每个会话的宪章里写进了哪些 self 记忆。`/clear` 抹掉对话却不重写系统提示, 此后
     // 新记的那些就只活在被抹掉的对话里 —— onContextCut 据这份快照补发差集。纯内存: reload
     // 之后没有快照, 只指路不补发。
@@ -4883,17 +4876,7 @@ const main = async (): Promise<void> => {
         parent: o.parent ? briefOf(target, o.parent) : undefined,
         inherited: !!o.inherited,
         forkOf: o.forkOf ? briefOf(target, o.forkOf) : undefined,
-        // 最近动过的排前面: 名册只点名前几个, 截掉的该是早就停了的那些。
-        // 没有 transcript 的冷记录按 bornAt 算, 刚生下还没开口的照样在。
-        siblings: m.chatTargets(baseOfKey(target))
-          .filter((t) => t !== target)
-          .map((t) => [t, Math.max(lastTouched(t), wizards.get(t)?.bornAt ?? 0)] as const)
-          .filter(([, at]) => Date.now() - at <= ROSTER_FRESH_MS)
-          .sort((x, y) => y[1] - x[1])
-          .map(([t]) => briefOf(target, t)),
         memory: wizards.get(target)?.memory ?? [],
-        // config_set 的前后对比 (forDiff) 只看不暂存: 那份宪章不会贴进任何 pane。
-        bulletins: bulletins.charter(target, !forDiff),
         tiers: forDiff ? [] : TIERS.map((n) => { const s = tiersForBackend(cfg, o.cli ?? m.sessionInfo(target)?.cli)[n]; return `${n}=${s.model || "默认"}${s.effort ? `·${s.effort}` : ""}${s.route ? `（白板成员改用 ${s.route.cli}·${s.route.model || "默认"}）` : ""}`; }),
         notice: roomState(baseOfKey(target))?.notice ?? "",
         chatMemory: sharedMemory("chat", baseOfKey(target)),
@@ -4915,6 +4898,8 @@ const main = async (): Promise<void> => {
      *  让它一睁眼就知道自己不是一个人在跑。 */
     const charterFor = (target: string, o: CharterOpts): string => {
       chartered.set(target, wizards.get(target)?.memory ?? []);
+      // 领主公告不进宪章, 只走尾巴: 新宪章 = 上下文里一条公告也没有, 游标归零让头一条注入带齐。
+      bulletins.rewind(target);
       const text = charterText(target, o);
       recordCharter(target, text, o.parent ? { parent: o.parent, kind: o.inherited ? "clone" : "spawn", ...(o.forkOf ? { forkOf: o.forkOf } : {}) } : undefined, o.sessionId);
       return text;
@@ -5503,7 +5488,7 @@ const main = async (): Promise<void> => {
         if (!note) { json(res, 400, { ok: false, reason: "scope=class 要给 note (公告正文); 公告 7 天后自动过期, 不支持 forget" }); return; }
         const posted = bulletins.post(self, selfAddress(self).replace(/^\./, ""), note);
         if (!posted) { json(res, 400, { ok: false, reason: "你不是分身, 没有同领主的分身可发公告; 要群 / 仓共享用 scope=chat / workspace" }); return; }
-        json(res, 200, { ok: true, scope, seq: posted.seq, hint: "已发到本领主公告栏: 该领主的其他分身下一条消息随尾巴收到, 新会话随宪章收到; 7 天后过期" });
+        json(res, 200, { ok: true, scope, seq: posted.seq, hint: "已发到本领主公告栏: 该领主的其他分身下一条消息随尾巴收到, 新会话随头一条消息收到; 7 天后过期" });
         return;
       }
       if (scope === "chat" || scope === "workspace") {
@@ -6094,14 +6079,10 @@ const main = async (): Promise<void> => {
     // 清单迟早漏; 改前改后各渲染一遍有会话的 wizard 的宪章, 变了的就是受影响的。
     const charterSections = (text: string): Map<string, string> =>
       new Map(text.split(/^(?=## )/m).map((sec) => [sec.split("\n", 1)[0]!.replace(/^## /, ""), sec] as const));
-    // 「出生时同群的 wizard」是出生快照 (宪章自己声明名册随时可查), 且渲染途中的懒定居
-    // (settleName / 自动补名写注册表) 会让前后两次渲染无辜地不同 —— 只它变不触发交接
-    // (档位行同此待遇, 见 charterText 的 forDiff)。它一参与比对, 一次无关的 config_set
-    // 就会把同群还活着的 wizard 全量交接一遍。
-    const VOLATILE_SECTIONS = new Set(["出生时同群的 wizard", "出生时同群的成员"]);
+    // 档位行是出生快照, 不参与比对 (见 charterText 的 forDiff); 出生名册已移出宪章, 不再需要略过名单。
     const changedSections = (a: string, b: string): string[] => {
       const x = charterSections(a), y = charterSections(b);
-      return [...new Set([...x.keys(), ...y.keys()])].filter((k) => !VOLATILE_SECTIONS.has(k) && x.get(k) !== y.get(k));
+      return [...new Set([...x.keys(), ...y.keys()])].filter((k) => x.get(k) !== y.get(k));
     };
     /** 宪章挂在 pane 上的 wizard —— 候选。同步取: 守卫要在写之前拍快照, 中间不能 await。 */
     const attachedWizards = (): string[] => wizards.all().map((w) => w.target).filter((t) => !!m.sessionInfo(t)?.tmuxPane);

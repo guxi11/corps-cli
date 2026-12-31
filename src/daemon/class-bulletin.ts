@@ -7,13 +7,12 @@
 //   写: wizard_remember({scope:"class"}) → 每个领主一份 jsonl (`memory/classes/<领主 id>.jsonl`),
 //       daemon 单写、每行 fsync, seq 进程内递增。
 //   读: 每个分身一个游标 (target → {cls, seq})。任何一次注入的尾巴 (noticeSuffixFor) 挂上
-//       游标之后、未过期、不是自己写的那些 (`<system-reminder corps="bulletin">`);
-//       新会话的宪章带全部未过期公告。
+//       游标之后、未过期、不是自己写的那些 (`<system-reminder corps="bulletin">`)。
 //   推进: 渲染时只「暂存」(stage), 注入确认成功 (injectText r.ok) 时看真正贴进去的文本里有没有
-//       那一段, 有才把游标推到它的 seq —— 贴失败 / 被丢弃的宪章 (resume 时上下文里已有) 下次照发。
+//       那一段, 有才把游标推到它的 seq —— 贴失败的下次照发。
 //
-// 新会话: 宪章带全部未过期公告 (同样暂存, 随宪章 preamble 贴进去才推进); 同一次注入的尾巴跳过
-// preamble 里已有的行。
+// 新会话 / /clear / 压缩: 公告不进宪章 (会变的快照只走尾巴), 渲染新宪章时 rewind 把游标归零,
+// 头一条注入的尾巴就带上全部未过期公告。同一次注入的尾巴仍跳过 carried 里已有的行。
 //
 // 过期固定 BULLETIN_TTL_MS; 尾巴最多挂 BULLETIN_TAIL_MAX 条 (更早的未读一并读过, 指路文件)。
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
@@ -23,7 +22,6 @@ import type { JsonMap } from "../shared/json-map-store.js";
 
 export const BULLETIN_TTL_MS = 7 * 24 * 3600_000;
 export const BULLETIN_TAIL_MAX = 5;
-export const BULLETIN_CHARTER_MAX = 10;
 export const BULLETIN_TEXT_MAX = 600;
 
 export interface Bulletin {
@@ -78,10 +76,6 @@ export const renderBulletinTail = (cls: string, rows: readonly Bulletin[], path:
   ]);
 };
 
-/** 宪章段落 (未过期的最新 BULLETIN_CHARTER_MAX 条); 没有 = []。 */
-export const renderBulletinCharter = (rows: readonly Bulletin[]): string[] =>
-  rows.length ? rows.slice(-BULLETIN_CHARTER_MAX).map(line) : [];
-
 // ── 有状态的壳 ────────────────────────────────────────────────────────
 
 export interface BulletinBoard {
@@ -90,8 +84,8 @@ export interface BulletinBoard {
   /** 这一次注入的尾巴 ("" = 没有未读), 并暂存待确认。`carried` = 同一次注入里已有的文本
    *  (宪章 preamble + 正文): 里面已经有的那几行不再挂 —— 新会话的首条注入宪章与尾巴不重复。 */
   tail: (target: string, carried?: string) => string;
-  /** 宪章要带的公告行, 并暂存待确认 (`stage: false` = 只看不暂存, 如 config_set 的前后对比)。 */
-  charter: (target: string, stage?: boolean) => string[];
+  /** 上下文里的公告都没了 (新宪章: /new / 重生 / /clear / 压缩): 游标归零, 下一条尾巴重带全部未过期公告。 */
+  rewind: (target: string) => void;
   /** 注入确认成功: 暂存里出现在 `pasted` 中的那些推进游标。 */
   commit: (target: string, pasted: string) => void;
 }
@@ -124,18 +118,18 @@ export const createBulletinBoard = (o: {
   now?: () => number;
 }): BulletinBoard => {
   const now = o.now ?? Date.now;
-  // 暂存: 每个 target 的尾巴 / 宪章各一份, 新渲染覆盖旧的。
-  const staged = new Map<string, Map<"tail" | "charter", { text: string; cls: string; seq: number }>>();
+  // 暂存: 每个 target 一份尾巴, 新渲染覆盖旧的。
+  const staged = new Map<string, Map<"tail", { text: string; cls: string; seq: number }>>();
   const cursorOf = (t: string, cls: string): number => {
     const s = o.seen.get(t);
     return s && s.cls === cls ? s.seq : 0;
   };
-  const stage = (t: string, kind: "tail" | "charter", text: string, cls: string, seq: number): void => {
+  const stage = (t: string, kind: "tail", text: string, cls: string, seq: number): void => {
     const m = staged.get(t) ?? new Map();
     m.set(kind, { text, cls, seq });
     staged.set(t, m);
   };
-  const unstage = (t: string, kind: "tail" | "charter"): void => void staged.get(t)?.delete(kind);
+  const unstage = (t: string, kind: "tail"): void => void staged.get(t)?.delete(kind);
   return {
     post: (target, by, text) => {
       const cls = o.classOf(target);
@@ -157,14 +151,9 @@ export const createBulletinBoard = (o: {
       stage(target, "tail", text, cls.id, rows.at(-1)!.seq);
       return text;
     },
-    charter: (target, doStage = true) => {
-      const cls = o.classOf(target);
-      if (!cls) return [];
-      const all = readRows(o.pathOf(cls.id));
-      const lines = renderBulletinCharter(activeOf(all, now()));
-      // 读过的推到账本头: 过期的、自己写的也算读过, 否则下一条尾巴又从它们后面算起 —— 无害, 但推到头最省事。
-      if (doStage && lines.length) stage(target, "charter", lines.join("\n"), cls.id, all.at(-1)!.seq);
-      return lines;
+    rewind: (target) => {
+      unstage(target, "tail");
+      if (o.seen.get(target)) o.seen.drop(target);
     },
     commit: (target, pasted) => {
       const m = staged.get(target);

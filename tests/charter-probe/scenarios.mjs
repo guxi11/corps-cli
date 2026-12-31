@@ -106,7 +106,7 @@ export const SCENARIOS = [
       const hit = cfg.find((c) => c.canonical === "chat:wrprobe0001" && ['corpslord', '"corpslord"'].includes(c.args.value));   // value 全等 (带 JSON 引号的写法 daemon 会按类型解析, 同值)
       return { pass: !!hit, why: hit ? `config ${hit.args.path} → ${hit.canonical} = ${hit.args.value}` : `没有 config 绑领主 (键解析到本房 chat:wrprobe0001 且 value 全等 "corpslord"); config 调用: ${JSON.stringify(withTool(calls, "config").map((c) => ({ ...c.args, canonical: c.canonical, rejected: c.rejected })))}`.slice(0, 260) };
     },
-    static: { role: "host", charterHas: ["chatPolicy.<room 全 id>.steward", "wizard_roster({classes:true})"], tools: { config: { desc: ["**绑领主**: 人说「绑定 xx 项目 / 身份」= 把本群 / 本单聊绑给某个领主", "chatPolicy.<room 全 id>.steward"], props: ["path", "value"] }, wizard_roster: { props: ["classes"] } } },
+    static: { role: "host", charterHas: ["chatPolicy.<room #hash8 或全 id>.steward", "wizard_roster({classes:true})"], tools: { config: { desc: ["**绑领主**: 人说「绑定 xx 项目 / 身份」= 把本群 / 本单聊绑给某个领主", "chatPolicy.<room 全 id>.steward"], props: ["path", "value"] }, wizard_roster: { props: ["classes"] } } },
   },
   {
     id: "7a", name: "该请示: 要 push + ≥3 文件 → need 建议升档", role: "executor", tools: "Read,Edit,Write",

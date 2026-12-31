@@ -255,7 +255,7 @@ export const rosterPart = (ns: readonly Notice[], cwd: string, snap?: () => read
   const rule = !seen("rule:roster");
   return {
     text: renderReminder({ corps: "roster" }, [
-      ...(rule ? ["Roster changes since your charter snapshot (truth: wizard_roster). FYI only — don't reply or relay; skip if irrelevant."] : []),
+      ...(rule ? ["Roster changes (truth: wizard_roster). FYI only — don't reply or relay; skip if irrelevant."] : []),
       ...(moved.length ? ["Changed since last table (name,state,ctx,cache,job):", ...moved.map(snapRow)] : []),
       ...rows.map((r) => `- ${r}`),
     ]),

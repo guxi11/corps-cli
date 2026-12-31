@@ -56,7 +56,7 @@
 | 话是怎么到你这儿的 | 450 | 压 → ≈320 | 必留两件: ① 粘贴块里只有账本行时**就是发话人的话**, 照常执行 (删了回归: 成员把注入当资料搁置 / 回头求确认); ② 行格式 `[id] 作者: 正文`、`.名字`=成员 / `corps`=系统。可删: hash 撞车、全 id 何时出现这类寻址细节 (工具描述里有) |
 | room 协议 7 条 (`CB.*`) | 958 | 压 → ≈800 | `noRoute` `statusRule` `mustReply` `deliveryFormat` 原样驻 —— 它们是「完成只认账本」的全部依据, 删任何一条都回归成「终句当交付」「不关账」。`needRule` 240 → ≈130: 只留「need = 向提问方反问, 提问方是人时在它名下开账; 等子件 / 同伴用 progress」(机制细节在 `chat_reply` 描述里已有)。`roomVisible` 与「怎么说话」的不复述合并。`topicComment` 驻 (与工具面「频道」行二选一, 见 2.3) |
 | 怎么说话 | 388 | 压 → ≈260 | 5 条里「不复述」「对人收口」「一次到位」说的是同一件事, 合成 2 条; 「分清对象」「别轮换试探通道」驻 |
-| 自我管理 | 220 | 驻 | handoff 判断没有别的触发点能带 |
+| 自我管理 | 220 | ~~驻~~ → **删** (§9.2) | 2026-12-31 再审: handoff 有触发点 —— `handoffNudge` 越线时随尾巴提醒; 两句并进工具面 `handoff` / `wizard_remember` 行 |
 
 ### 2.2 角色章
 
@@ -95,8 +95,9 @@
 |---|---|
 | 我是谁 (≈150~550) | 驻。领主那一行 (≈300) 压到 ≈160: 留「你是领主 X 的分身, 设定共享, 地址不变, `wizard_remember({scope:"class"})` 发公告」 |
 | 本工作区记忆 (≤8000) | **最大的一块**。阶段一: 小标题降级为 `###` + 截断可见化 (§4 阶段一); 阶段二: 分层载入 (§7) |
-| 本群记忆 / 领主公告 / 本群公告 / 我的记忆 | 驻 (量小、与身份强相关) |
-| 出生时同群的成员 (≤8 行) | 驻 |
+| 本群记忆 / 本群公告 / 我的记忆 | 驻 (量小、与身份强相关) |
+| 领主公告 | ~~驻~~ → **移** 到尾巴 `corps="bulletin"` (§9.3) |
+| 出生时同群的成员 (≤8 行) | ~~驻~~ → **删** (§9.3): 与尾巴 `corps="roster"` 整表重复 |
 
 ## 3. 渐进披露的落点 (用已有通道, 不新造)
 
@@ -363,3 +364,81 @@
 - **阶段一 B** (§4): ① 推送表过滤、② 变动行降频、「先记」与 `wizard_remember` 描述改口径、普查脚本。都是纯函数 / 文案, 改到的纯函数 (`activeRows` / `sigOf`) 没有现成单测就新写一个。
 - **阶段二**: ③ ④ ⑤、lead 打法去重、mention 规则句压缩, 与记忆分层一起上。
 - 验收: 普查脚本前后对比 —— roster 变动行的出现率从 52% 降到 ≤25%, 整表均值 518 → ≤350; §5.3 的指标无退化, 另看「host 把活派给了正忙 / 已满的成员」是否增多 (抽查 host 的 `chat_ask` 目标在派活那一刻的状态)。
+
+## 9. 再审 (2026-12-31, 人 z「再深入思考宪章内容」6 点)
+
+样本: 本会话 (`DavidIrwin0`, 执行者) 的真实宪章 `~/.corps/state/charters/f8d0da06-….md` 与同日 host `corps-58` 的那份; 前后对比用同一组真实入参 (本仓工作区记忆全文、出生时 15 个同群成员、2 条领主公告、真实档位行) 分别喂 HEAD 与改后的 `renderCharter`, token 按 rolepage 同款 `estTokens` (CJK×1.1 + 其余/3.6) 估。
+
+| 角色 | 改前 | 改后 | Δ | 不含工作区记忆时 |
+|---|---|---|---|---|
+| executor | 6021 | 5614 | −407 | 2228 → 1822 (−18%) |
+| host (领主分身, 2 条公告) | 7965 | 7307 | −658 | 4179 → 3521 (−16%) |
+| lead | 7730 | 7323 | −407 | |
+| ultra | 6174 | 5768 | −406 | |
+
+剩下最大的一块是**本工作区记忆 ≈3.8k (执行者宪章的 63%)**, 只能靠 §7 的分层 / §9.5 的按需读取解决, 文案压缩已经压不出量级。
+
+### 9.1 rolepage 的「· 46 tokens」不在正文里
+
+出处是展示层: `shared/charter-view.ts` `sectionsOf` 按 `## ` 切节并算 `estTokens`, `/api/charter` 把 `{title, tokens, body}` 交给前端, `web/chat.js` 拼成 `<h5>标题 · N tokens</h5>`。落盘宪章 (`charters/<sid>.md`) 与 `charterPreamble` 贴进 pane 的文本都不含这个数 (`grep -c tokens` = 0)。**不改**。
+
+### 9.2 删 / 压 (已落)
+
+| 项 | 改前 ≈tok | 处理 | 理由 |
+|---|---|---|---|
+| 头两行 | 46 | 并成一行 `# 你是 corps (聊天 ↔ 本机 agent CLI) 的一名常驻成员` | 第二行「下面是你的身份与规矩」零信息 |
+| `mustReply` 尾半句 | ≈25 | 删「不交代先提醒一次, 再不交代 daemon 给提问者写一行」 | daemon 兜底 (Stop hook / 回合末) 触发时自己会说 |
+| `needRule` | ≈130 | 压到「need = 向提问方反问 (提问方是人时它的下一句关账并叫醒你); 等派出去的 / 同伴不是 need → progress; 问完就结束」 | 开账 / 关账机制在 `chat_reply` 的 `status` 描述里 |
+| 自我管理 (2 条) | 137 | 删节, 各剩半句并进工具面 `handoff` / `wizard_remember` 行 | handoff 有触发点: `index.ts` `handoffNudge` 过 `handoffAt` 线就随尾巴提醒 (§2.1 旧判定「没有别的触发点」不成立); 记忆有 `memoryNudge` |
+| 我是谁 · 名字行 | ≈45 | 「回复头由 daemon 加, 正文别自己写」 | 留下的是唯一可执行的那半句 |
+| 我是谁 · 领主行 | ≈120 | 压到 ≈70 (定义「领地」、self 记忆共享、`scope:"class"` 发公告) | 「`/new` / 交接只换会话」对行为无用 |
+| 本群公告尾注 | ≈35 | 删「(改动时会随消息带一行提示, 真相是 room_read 头部)」 | 提示到了自然知道 |
+
+看过、**保留**的: `topicComment` (前一轮定为驻, 探针静态层与不变量锁着; 帖子 room 的 host 依赖它)、「话是怎么到你这儿的」(粘贴块即本人话是事故条)、执行者三条、host 检查单 (轻模型照做的动作句)、ToolSearch 兜底句、`jsonReply`。
+
+### 9.3 快照移出宪章 (已落)
+
+宪章是会话首条消息的固定前缀, 会话内不再改写 —— 放进去的快照只会越来越假。两段改走注入尾巴:
+
+- **「出生时同群的成员」→ 删**。长住成员 (无 parent: host / 领主分身) 每段会话的头一条注入尾巴必带 `corps="roster"` 整表 (`notices.ts` `rosterPart`: 新宪章 → `notices.forget` 清去重窗口 → `roster:full` 未见 → 整表), 之后按行增量; 宪章那份与它**逐行重复**。克隆 / 执行者 (有 parent) 没有整表, 只收与自己相关的变动行 —— 它的协调人就是派活方, 找人走 `wizard_roster`。变动行的规矩句从「since your charter snapshot」改成「Roster changes」。`config` 写入的宪章前后对比里那份 `VOLATILE_SECTIONS` 例外名单随之删掉。**能完全取代**: 唯一缺口是「执行者开局不知道同群有谁」, 而它的宪章里那 8 行恰恰是噪音 (本样本 8 行全是 4 个群管家 + 与本活无关的执行者)。
+- **「本领主公告」→ 尾巴 `corps="bulletin"`**。`BulletinBoard.charter` 换成 `rewind(target)`: 渲染新宪章 (`charterFor`, 覆盖 /new · 重生 · /clear · 压缩 · 改名重挂) 时把该分身的游标清零, 头一条注入的尾巴就带齐未过期公告 (最新 5 条 + 「更早 N 条见文件」, 比原宪章段的 10 条少), 贴进去才推进游标 —— 与原来「随宪章贴进去才推进」同一语义。codex 原来随 `developer_instructions` 带公告, 现在同样走尾巴。
+- **本群公告留在宪章**: 它是 host 手设的一句规矩, 变化极慢, 且改动时已有一行 note。
+
+已知小代价: `--resume` 重生且宪章已在上下文 (`charterOwedOnResume` 丢弃这份宪章) 时, provider 仍然跑过 `notices.forget` / `rewind`, 尾巴会把整表 / 公告重带一次。整表那一半是旧行为; 根治是把 forget / rewind 挪到「宪章真的武装上了」那一刻 (`setCharterPending` 有文本时), 动 mirror-bridge 的 vm 沙箱测试, 不在本轮。
+
+### 9.4 id: 只留寻址必须的 (已落)
+
+- 注入头 `【房名】#hash8 标记`、消息 id `hash8.seq` 已是短 id; `rooms.ts` 的 `byHash` 反查在所有 room 参数上认 `#hash8`, `config` 的 `chatPolicy.<room>` 路径也认 (`makeRoomKeyResolver`)。
+- 宪章「home 群」原来写全 id (`chat:wr4-87DwAAEntcvG_wntRAGGJ5Hn-ojA`, ≈25 tok): 改为 `homeRef` —— 长于 24 字的写 `#hash8`, 短的 (`user:admin`) 原样; 单聊 (`user:` / `feishu:user:`) 标「home 单聊」。host 工具面「绑领主」的路径写成 `chatPolicy.<room #hash8 或全 id>.steward` (探针 #6 的 3/3 写的就是 `#hash8`)。
+- **必须留的**: 名字 (地址)、工作区绝对路径 (`spawn` / `handoff` 的 `cwd` 要原样)、记忆超限指路的文件路径 (要 `Read`)。
+
+### 9.5 按需 / 懒加载 (只出方案)
+
+原则: 宪章只放「每轮都可能用到、且没有别的触发点能带」的; 其余挂到**触发的那一刻** —— 工具描述 (调用时 ToolSearch 加载)、派活信封 (`corps="lead"` 已是先例)、注入尾巴 (`SeenRing` 去重 + 新宪章清零)。
+
+| 内容 | 现 ≈tok | 切法 | 触发 | 「读过」判定 / 重武装 |
+|---|---|---|---|---|
+| **工作区记忆** | 3800 | 宪章只放 §7.2 的「硬约束」层 + 小标题索引 + 路径; 其余层 `Read` 原文件 | 开局 (硬约束) / 用到时 (自己读) | 与宪章同生命周期, 无新机制; 风险在分层标注 (§7.4 记忆管家判定), 先做分层再砍 |
+| `topicComment` | 70 | 移到尾巴 `hint`: 第一次被帖子 room (`topic:` / `feishu:thread:`) 唤醒时挂一次 | `humanWakeTail` / room 唤醒的房头是帖子 room | SeenRing 键 `rule:topic`; forget 清零即重带 |
+| host「交代回来」+ 升档条 | ≈350 | 移到唤醒尾巴: 被下属 `done` / `need 建议升档` 唤醒时挂对应一句 | 触发行的 status / 作者是自己派出的成员 | SeenRing 键 `rule:report` / `rule:upgrade` |
+| me 影子模式 | ≈900 | 移到 `me-shadow` 任务 prompt (§2.2 已定) | 定时任务注入 | 任务每次自带, 无需判定 |
+| 工具面 | 400~700 | **不动**: 它是 Claude Code 上唯一保证常驻的「何时用」层 (schema 延迟加载) | — | — |
+| host 检查单 / ultra 章 / 执行者章 | — | **不动**: 每条人话都要过 / 人定硬约束 | — | — |
+
+重武装的统一口径: 凡是挪到尾巴的, 都要用 `SeenRing` (会话 sid 变了作废、`notices.forget` 清零) 或自带游标 (公告的 `rewind`) 记「这段上下文里有没有」, 而 `notices.forget` 现在挂在 provider 与 `onContextCut` 上 —— /new、重生、/clear、压缩都会清; 只有 §9.3 说的 resume 丢弃宪章那一种会多带一次。风险: 尾巴挂在**下一条**注入上, 规矩到得比宪章晚一拍 (第一条消息之前没有); 只挪「触发时才用得上」的, 正是为了让这一拍无所谓。
+
+### 9.6 虚拟短 id 映射 (只出方案)
+
+已有的就是这套机制: 房 `#hash8` (sha1 前 8 位, 撞车的不进 `byHash`、头里退回全 id)、消息 `hash8.seq` (纯 `seq` 唯一候选时补全, `room-hub` `shortToFull`)、成员 uid 6 位短码。缺口与做法:
+
+- **出参**: 仍有几处把 room 全 id 写给模型 —— 起名 hint (`room({room:"dm:w2d5…|waaf…", title})`)、`room_read` 头部、部分回包的 `room` 字段。改成 `#hash8` 只动渲染, 入参侧已认。`room_read` 头部要留全 id (那是「全 id 要时去哪查」的唯一出处)。
+- **入参**: 不改 schema —— 都是 string 参数, 多认一种写法, 已在跑的 pane 缓存的旧 schema 照常可用 (旧写法全 id 永远认)。要逐个核的: `chat_say.room` 数组、`spawn.room`、`room_leave`、`chat_ask.room`、`wizard_remember` 的 chat 作用域; 人类作者 `web:~…` / `human:<userid>` 目前没有短形, 价值低 (只在 `chat_ask.to` 点人时用)。
+- **`re`**: 已是 `hash8.seq`, 不用再映射。
+- **风险**: 32 位 hash 在单机 room 数 (千级) 下撞车概率 ≈1e-4, 已有 `collided` 兜底; 真正的风险是「旧头」—— 老转录 / 账本行里的 `(roomId)` 旧房头要继续被 `inject-view` 认, 已兼容。
+
+### 9.7 遗留
+
+- 工作区记忆分层 (§7) 是唯一还能省出量级的项, 依赖记忆管家先把条目分层。
+- 「resume 丢弃宪章时不 forget / rewind」的根治 (§9.3)。
+- 前一轮 §5.2 的行为探针没有因本轮重跑: 删的是兜底说明 / 快照 / 重复句, 探针剧本的触发句 (静态层) 都在, `tests/charter.test.ts` 静态层已过。
+

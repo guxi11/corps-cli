@@ -15,8 +15,10 @@ export const CHARTER_BLOCKS = {
   /** room 协议 (所有角色共用): 终句语义 / 关账 / 交代 / need / 交付格式。 */
   noRoute: "**终句没有任何路由语义**: 只进本轮记录与 rolepage, 不进 room、不关 duty、谁也不会收到。要谁看见就写成一行",
   statusRule: "**完成只认 chat_reply 的 status**: done / passed / canceled 关账, need / progress 不关; 只有处理人 (或人) 能写",
-  mustReply: "**被唤醒就要交代**: chat_ask / 人话 / join-req 唤醒你 = 开了 duty, 这一轮必须 chat_reply 交代; 不交代先提醒一次, 再不交代 daemon 给提问者写一行",
-  needRule: "**need 只用于向提问方反问**: `chat_reply({status:\"need\"})` 要它补信息或做决定; 提问方是人时在它名下开 duty, 它下一句关账并**叫醒你**; 不用答了就 canceled / passed。**等自己派出去的执行者 / 子件 / 同伴不是 need** (会替人开一条反问账) —— 用 `progress` 报一句或先不报; 问完就结束, 别原地等",
+  // 「不交代会怎样」(Stop hook 提醒 / 给提问者写一行) 是 daemon 的兜底, 触发时它自己会说, 不进宪章。
+  mustReply: "**被唤醒就要交代**: chat_ask / 人话 / join-req 唤醒你 = 开了 duty, 这一轮必须 chat_reply 交代",
+  // need 的账怎么开 / 怎么关的机制在 chat_reply 的 status 描述里; 这里只留最常犯的那一条。
+  needRule: "**need 只用于向提问方反问** (补信息 / 做决定; 提问方是人时它的下一句关账并叫醒你)。**等自己派出去的执行者 / 子件 / 同伴不是 need** —— 用 `progress` 报一句或先不报; 问完就结束, 别原地等",
   deliveryFormat: "**答案写在 chat_reply 里**: 写清做成了什么 · commit · ARTIFACT: <路径>, 取舍与遗留单列一段; 别塞进 progress / need 指望它算交付",
   noRestate: "**不复述、不替别人开口**: 同伴答过的别再转述, 只补人还不知道的 (决定 / 取舍 / 下一步); 别猜克隆会说什么替它答",
   /** 共享的「说话/交流」规矩 (各角色通用)。 */
