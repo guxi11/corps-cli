@@ -62,7 +62,7 @@
 - 恒真桩: `eventOwned` / `bubbleOwned` / `receiptProgress` (3490–3492, 3975) 永远返回 true —— 已退役的
   回执路由留下的壳, 以及它们守着的分支。
 - 非 brief 打字机流 (`openStream` / `flushStream` / `enterDeferred` / `promoteTo*` / `OutboundState`,
-  ≈500 行): `wrc.mirror.brief` 缺省 true; CLAUDE.md 已声明「终句没有路由语义, 说话只走 room 工具」。
+  ≈500 行): `wrc.mirror.brief` 缺省 true; [session.md](../dev/arch/session.md) (原 CLAUDE.md) 已声明「终句没有路由语义, 说话只走 room 工具」。
   它是 bridge 还握着 `WSClient` 的唯一理由。**去留是产品决定** (见 §6 待人定)。
 - `AttachState` 把绑定 (≈17 字段)、轮归属 (印章 / 频道 / 出处, ≈13)、呈现 (气泡 / CoT / 软收口 / 子 agent, ≈28)
   摊在一个结构里, 任何函数都能改任何字段 —— 这是「拆不动」的真正原因, 不是行数。

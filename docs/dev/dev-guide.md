@@ -1,7 +1,7 @@
 # 开发者清单: 三种常见改动要动哪几处
 
 三个问题: 加一个 MCP 工具 / 加一种 room 行类型 (或给行加字段) / 加一种 reminder kind。每条给「文件 + 函数/表名 · 为什么 · 怎么测」。
-以现行代码为准, 写于 v3 分支; 机制总览看 [CLAUDE.md](../../CLAUDE.md), room 契约看 [docs/design/room/contract.md](../design/room/contract.md)。
+以现行代码为准, 写于 v3 分支; 机制总览看 [CLAUDE.md](../../CLAUDE.md) 与按模块拆出的 [docs/dev/arch/](arch/), room 契约看 [docs/design/room/contract.md](../design/room/contract.md)。
 
 ---
 

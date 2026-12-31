@@ -1,0 +1,21 @@
+# Session layer: inbound, mirror bridge, cloning
+
+> 从根 [CLAUDE.md](../../../CLAUDE.md) 拆出的模块细节 (原文搬迁, 只改了相对链接)。裸路径 `daemon/x.ts` / `shared/x.ts` 都指 `src/<路径>`; 根文件里的硬约束仍以根文件为准。
+
+何时读: 改 `inbound.ts` / `mirror-bridge.ts` / `daemon/session/**` / `mirror-store.ts` 前读。
+
+## Inbound
+
+- `inbound.ts` routes `message.text` / `message.image` / `message.mixed` → `mirror-bridge.ts`. Gates on `allowFrom`; one-shot exception is the per-transport bootstrap claim (see below).
+
+## Mirror bridge / session layer
+
+- `mirror-bridge.ts` (the session layer; `startMirror` / `MirrorBridge`) is now a **facade** over `daemon/session/` — the migration out of the old single-closure module is done (target + per-step record: [docs/design/architecture-target.md](../../design/architecture-target.md), 「已落」 paragraphs; CHANGELOG [0.3.8]). Under it: `transcript.ts` (jsonl locate / line model / tail), `inject.ts` + `pane-io.ts` + `ensure-pane.ts` (tmux paste / `--resume` / pane probing and respawn), `table.ts` (`SessionTable`: the sid / target binding maps over `mirror-store.ts`), `events.ts` (`SessionEvents` / `SessionObserver`: `item` / `turn-end` / `context-cut` / `spawned`, dispatched synchronously in registration order — the order is the contract), `turns.ts` (turn ownership: stamps / channel / provenance), `presenter/brief.ts` (`createBriefPresenter`: placeholder bubble, progress, soft close), `status.ts` · `native-prompts.ts` · `clear.ts` · `rebind.ts` · `reap.ts` · `birth.ts`, `cli/{claude,codebuddy,codex}.ts` (`AgentCli`, the per-backend behaviour adapters; `CliBackend` in `shared/cli-backends.ts` stays the data description), and `views.ts` (`Pick<MirrorBridge, …>` role views that consumers such as `inbound.ts` / `wake-tail.ts` import instead of the whole bridge). It tails `<projectsDir>/<encoded(cwd)>/<sid>.jsonl` and records every turn into the turn store (the rolepage's "how it was done"). **It delivers a turn's final text to no one** (`concludeBriefTurn`: final lines have zero routing semantics): a wizard speaks into a chat only through room tools (`chat_say` / `chat_reply` / `notify`), which the room hub mirrors out. What mirror still pushes to the chat itself: approval/askq cards, `[mirror]` notices, and the placeholder "brief" bubble opened when a human line arrives (the first `re`ing reply covers it; `hardTimer` closes it before WeCom's ~6 min stream window). **There is only this one presentation**: the non-brief typewriter stream was retired (**BREAKING**) and the session layer no longer holds a WeCom client — `wrc.mirror.brief` and `wrc.mirror.outboundDeferMs` are still accepted by the schema but ignored (`brief:false` logs a startup warn and is treated as brief), to be removed in a later major. Inbound injection is either `claude --resume <sid> -p` (writes a turn into the same jsonl) or `tmux paste-buffer` against a live TTY (only path that makes WeCom messages visible in the user's CLI window). `recentInjects` ring buffer suppresses the WeCom→CLI echo when tailing (which is why an injected line's text is stamped as the turn's `userQuery` at inject time — the tail never sees it). **Every turn has a channel** (`TurnDetailRecord.channel`): the chat it was spoken in (`""` = a private wizard↔wizard turn); the rolepage files the turn by it, and follow-up injections that serve the turn (approval resumes, handoff carry) inherit it.
+
+## Cloning
+
+- **Cloning is a context fork**: `MirrorBridge.cloneSession` spawns `--resume <parent sid> --fork-session`, so the child starts holding everything the parent had read while the parent is untouched — that is what makes "load the shared material once, then fan out" work. Two invariants: `--fork-session` is mandatory (without it a second pane appends to the parent's jsonl and two chats cross-wire), and the attach waits for the forked transcript (codebuddy 2.167 writes it at process start — a byte copy of the parent plus a `session-meta` row, no API call; older CLIs only on the first message); if it never appears the pane is killed rather than bound to the parent's sid.
+
+## Transcripts
+
+- **Transcripts** live under each backend's own projects root (`~/.claude/projects/`, `~/.claude-internal/projects/`, `~/.codebuddy/projects/`); `backendForPath` in `shared/cli-backends.ts` recovers the backend from a jsonl path.
