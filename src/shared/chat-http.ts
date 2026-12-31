@@ -30,7 +30,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { SYSTEM_AUTHOR } from "./brand-ids.js";
 import { createHash } from "node:crypto";
-import { gzip, gzipSync } from "node:zlib";
+import { brotliCompress, constants, gzip, gzipSync } from "node:zlib";
 import type { URL } from "node:url";
 import { baseOfKey } from "./session-label.js";
 import { channelBaseOf } from "./topic-room.js";
@@ -60,7 +60,7 @@ import { boardCardsOf, debtsOf, enrichBoard, enrichCards, lateOracle, msgDecorat
 import { dutyGraphOf } from "./duty-graph.js";
 import { foldWebPairs, mergedHistory } from "./web-pair.js";
 import { STALE_MS } from "./duty-tree.js";
-import { chatScript, chatStyles, chatVendor, renderChatPage } from "./chat-render.js";
+import { assetVersion, chatScript, chatStyles, chatVendor, renderChatPage } from "./chat-render.js";
 import type { Asset } from "./web-assets.js";
 import { redactedStore, redactTl } from "./redact.js";
 import type { DetailRecord, DetailStore, MarkDetailRecord, TurnDetailRecord } from "./detail-store.js";
@@ -175,7 +175,16 @@ const ticketRecords = (records: readonly DetailRecord[], t: Ticket): DetailRecor
 
 /** 浏览器收 gzip 吗 (ServerResponse.req 就是这条请求)。远端 svr 的 room / world 回包 5~70KB, 资源 200KB+, 全文本, 压后 1/5 ~ 1/8。 */
 const wantsGzip = (res: ServerResponse): boolean => /\bgzip\b/i.test(String(res.req?.headers["accept-encoding"] ?? ""));
+/** 浏览器收 brotli 吗 (Chrome / Firefox 只在 https 上声明 br, 本机 http 直连仍是 gzip)。 */
+const wantsBr = (res: ServerResponse): boolean => /\bbr\b/i.test(String(res.req?.headers["accept-encoding"] ?? ""));
 const GZIP_MIN = 1024;
+/** 静态资源 br 质量: 一个版本只压一次 (按 etag 缓存、线程池里跑), 质量 11 比 9 再小 ~8% 但慢 ~15 倍 (chat.js 1.2s vs 80ms), 压在后台不占请求, 取 11。
+ *  动态回包 (/api/world) 每拍可能换内容, 用 5: 7ms 级, 仍比 gzip 小 ~20%。 */
+const BR_STATIC_Q = 11;
+const BR_DYNAMIC_Q = 5;
+/** zlib.brotliCompress (libuv 线程池, 不占主线程)。 */
+const brotli = (raw: Buffer, quality: number, cb: (err: Error | null, out: Buffer) => void): void =>
+  brotliCompress(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: quality, [constants.BROTLI_PARAM_SIZE_HINT]: raw.length } }, cb);
 const sendText = (res: ServerResponse, body: string | Buffer, gz?: () => Buffer): void => {
   const raw = typeof body === "string" ? Buffer.from(body) : body;
   if (raw.length >= GZIP_MIN && wantsGzip(res)) {
@@ -552,6 +561,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     res.statusCode = 200;
     res.setHeader("content-type", "text/html; charset=utf-8");
     res.setHeader("cache-control", "no-store");
+    warmAssets(res);
     res.end(renderChatPage());
   };
 
@@ -561,17 +571,45 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     json(res, 200, { ok: true, css: chatStyles().etag, js: chatScript().etag });
   };
 
-  const gzCache = new Map<string, Buffer>();
+  /** 每个资源版本 (etag) 一份打包: 原文 Buffer + gzip + br。gzip 第一次请求时同步压 (老行为); br 在线程池里后台压, 没压好之前先回 gzip, 压好后下一个请求起走 br。 */
+  interface Packed { raw: Buffer; gz?: Buffer; br?: Buffer; brBusy?: boolean }
+  const packedCache = new Map<string, Packed>();
+  const packedOf = (a: Asset): Packed => {
+    const hit = packedCache.get(a.etag);
+    if (hit) return hit;
+    if (packedCache.size > 16) packedCache.clear();
+    const p: Packed = { raw: Buffer.from(a.body) };
+    packedCache.set(a.etag, p);
+    return p;
+  };
+  const warmBr = (p: Packed): void => {
+    if (p.br || p.brBusy || p.raw.length < GZIP_MIN) return;
+    p.brBusy = true;
+    brotli(p.raw, BR_STATIC_Q, (err, out) => { p.brBusy = false; if (!err) p.br = out; });
+  };
+  /** 开页前先把三份资源的 br 备好: 壳 (/role) 先到、资源请求随后, 后台压的这段时间刚好够用。 */
+  const warmAssets = (res: ServerResponse): void => {
+    if (wantsBr(res)) [chatStyles, chatScript, chatVendor].forEach((make) => warmBr(packedOf(make())));
+  };
+
   // 前端资源: ETag 跟着文件 mtime 走 —— 改一次 web/chat.js 浏览器就重新取一次。
-  const asset = (make: () => Asset): SimpleHandler => (req, res) => {
+  // 壳里的链接带 ?v=<版本>: v 与当前版本一致 = 这个 URL 的内容永远是这一份, 回 immutable 一年, 浏览器连条件请求都不发;
+  // 没带 v (老页面) 或 v 已过期 (热换 / 壳比文件旧) = 照旧 no-cache + ETag/304, 过期的 v 绝不被 immutable 钉死 (否则旧 URL 会永远拿到旧内容)。
+  const asset = (make: () => Asset): SimpleHandler => (req, res, url) => {
     const a = make();
-    res.setHeader("cache-control", "no-cache");
+    const v = url.searchParams.get("v");
+    const pinned = v !== null && (v === assetVersion(a) || v === a.etag);
+    res.setHeader("cache-control", pinned ? "public, max-age=31536000, immutable" : "no-cache");
     res.setHeader("etag", a.etag);
+    res.setHeader("vary", "accept-encoding");
     if (req.headers["if-none-match"] === a.etag) { res.statusCode = 304; res.end(); return; }
     res.statusCode = 200;
     res.setHeader("content-type", a.type);
-    // 资源按 etag 缓存压缩结果: 压一次, 之后每个浏览器直接发。
-    sendText(res, a.body, () => { const k = a.etag; let z = gzCache.get(k); if (!z) { z = gzipSync(typeof a.body === "string" ? Buffer.from(a.body) : a.body); if (gzCache.size > 16) gzCache.clear(); gzCache.set(k, z); } return z; });
+    const p = packedOf(a);
+    if (p.raw.length >= GZIP_MIN && wantsBr(res) && p.br) { res.setHeader("content-encoding", "br"); res.end(p.br); return; }
+    if (p.raw.length >= GZIP_MIN && wantsBr(res)) warmBr(p);
+    if (p.raw.length >= GZIP_MIN && wantsGzip(res)) { p.gz ??= gzipSync(p.raw); res.setHeader("content-encoding", "gzip"); res.end(p.gz); return; }
+    res.end(p.raw);
   };
 
   /** 数据路由的闸: 先验登录 (没有 = 401, 一律拒绝; 没配 access 的部署同样拒绝), 再验票据 (定位用 — 缺或失效时落地到登录人自己的页面:
@@ -1026,9 +1064,21 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     res.statusCode = 200;
     res.setHeader("content-type", "application/json; charset=utf-8");
     res.setHeader("cache-control", "no-store");
-    if (raw.length < GZIP_MIN || !wantsGzip(res)) { res.end(raw); return; }
-    res.setHeader("content-encoding", "gzip");
+    if (raw.length < GZIP_MIN || !(wantsGzip(res) || wantsBr(res))) { res.end(raw); return; }
     res.setHeader("vary", "accept-encoding");
+    // 收 br 的走 br (质量 5: 7ms 级, 比 gzip 小 ~20%), 缓存另档 (`br:` 前缀)。
+    if (wantsBr(res)) {
+      res.setHeader("content-encoding", "br");
+      const hit = m.gz.get("br:" + variant);
+      if (hit) { res.end(hit); return; }
+      brotli(raw, BR_DYNAMIC_Q, (err, z) => {
+        if (err) { res.removeHeader("content-encoding"); res.end(raw); return; }
+        m.gz.set("br:" + variant, z);
+        res.end(z);
+      });
+      return;
+    }
+    res.setHeader("content-encoding", "gzip");
     const cached = m.gz.get(variant);
     if (cached) { res.end(cached); return; }
     // 压 1.4MB 约 35ms: 丢给线程池, 不占主线程; 压好的存回缓存 (按省略了哪几块分档), 之后每个浏览器直接发。
