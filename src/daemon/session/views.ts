@@ -16,7 +16,7 @@ export const VIEW_KEYS = {
   /** 「让它做事」: 注入 / 开关会话 / 打断 / 改模型。 */
   control: ["dispatch", "injectText", "newSession", "cloneSession", "killPane", "sleepPane", "takeover", "interruptPane", "setPendingCwd", "setModel", "setEffort", "armCharter"],
   /** 「它现在怎样」: 忙闲 / 在线 / 同伴 / 最近一轮说了什么 (只读)。 */
-  status: ["isBusy", "idleNow", "idleVerdict", "parkedNow", "parkedOnPrompt", "inFlight", "untilIdle", "paneAliveFor", "paneState", "paneLive", "peers", "foreignPeers", "worldPeers", "peekTurns", "lastRecordAt", "lastActivity", "lastText", "lastReply", "replyToPeer"],
+  status: ["isBusy", "idleNow", "idleVerdict", "parkedNow", "parkedOnPrompt", "inFlight", "refused", "untilIdle", "paneAliveFor", "paneState", "paneLive", "peers", "foreignPeers", "worldPeers", "peekTurns", "lastRecordAt", "lastActivity", "lastText", "lastReply", "replyToPeer"],
   /** 「直接动 pane」: 键入 / 开关窗口 / 原生 /clear / 原生弹窗。 */
   pane: ["submitPane", "revealPane", "retitlePane", "answerNativeModal", "hasLivePane", "humanAtTerminal", "clearContext", "verifyClearContext", "nativeClearSupport", "processIdentity", "usageOnPane"],
   /** 「回收」: index.ts 定时器按水位清闲置 / 超额 / 未出生的 pane。 */

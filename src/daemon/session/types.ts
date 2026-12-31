@@ -381,6 +381,8 @@ export interface MirrorBridge {
   /** 此刻有在飞的工具调用 (tool_use 无 tool_result) —— 不关心会话状态: 工具执行期间
    *  transcript 不写行, room-hub 的判忙升级靠它区分「长工具调用」与「真卡住」。 */
   inFlight: (target: string) => boolean;
+  /** 最近一次回复被 safety classifier 拦下、此后没有进展 (shared/refusal.ts): 重投只会再被拦, room-hub 据此停投并提示提问者。 */
+  refused: (target: string) => boolean;
   /** 同步的忙闲: 只问注册表, 不抓 pane —— 给注入尾巴这种不能等的地方。认不得 = undefined。 */
   idleVerdict: (target: string) => boolean | undefined;
   /** Resolves the moment `target` turns idle (registry-event driven; pane polling

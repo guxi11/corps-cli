@@ -89,6 +89,8 @@ interface SchedulerDeps {
   cwdOf?: (target: string) => string;
   /** 任务文件没写 target 时投给谁 (排班者那个机器人的 defaultChat)。 */
   fallbackTarget: (t: TaskRecord) => string;
+  /** 投递前最后一步归一 target (旧编码 me → 现役 me: .me 全局唯一, 任务文件里写着旧 key 也只落到同一个会话)。缺省不变。 */
+  canonTarget?: (target: string) => string;
   /** 会话绑定恢复完毕之后才允许投递。 */
   ready?: Promise<void>;
   /** 预告 / 失败提醒的进群出口。缺省 deliverToChat 只认 @wecom 裸 chatid: topic 帖 room 的
@@ -103,7 +105,7 @@ const announce = async (client: WSClient, target: string, markdown: string, noti
   await deliverToChat(client, baseOfKey(target), markdown);
 };
 
-export const startScheduler = ({ client, registry, log, inject, cwdOf, fallbackTarget, ready, notify }: SchedulerDeps): { stop: () => void; tick: () => void } => {
+export const startScheduler = ({ client, registry, log, inject, cwdOf, fallbackTarget, canonTarget, ready, notify }: SchedulerDeps): { stop: () => void; tick: () => void } => {
   const fires = createKeyedScheduler(4);
   // Gates use task slots; only the injection needs the target's exclusive slot.
   const injections = createKeyedScheduler(4);
@@ -177,7 +179,7 @@ export const startScheduler = ({ client, registry, log, inject, cwdOf, fallbackT
     return interpolate(t.prompt, v.vars);
   };
   const fire = async (t: TaskRecord, signal: AbortSignal): Promise<boolean> => {
-    const target = t.target || fallbackTarget(t);
+    const target = (canonTarget ?? ((x: string) => x))(t.target || fallbackTarget(t));
     if (!inject) { log.warn({ id: t.id, target }, "scheduled task skipped: not in mirror mode"); return false; }
     if (!target) { log.warn({ id: t.id }, "scheduled task skipped: no target"); return false; }
     const pending = registry.stateOf(t.id).pending;

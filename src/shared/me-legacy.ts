@@ -27,3 +27,11 @@ export const legacyMeRooms = (ids: readonly string[]): Set<string> => {
   const current = lossySet(ids.map((id) => CURRENT_ROOM.exec(id)?.[1]));
   return new Set(ids.filter((id) => { const k = LEGACY_ROOM.exec(id)?.[1]; return !!k && current.has(k); }));
 };
+
+/** target 是旧写法且同一批里有现役兄弟 → 换成现役 target; 其余原样返回。纯函数: 定时任务 / 点名 / 投递在最后一步过它,
+ *  任何路径拿着旧编码 key 也只会落到同一个 .me (全局唯一不变量的读侧兜底; 写侧是 daemon/me-legacy.ts 的退役)。 */
+export const canonMeTarget = (targets: readonly string[], target: string): string => {
+  const k = LEGACY_TARGET.exec(target)?.[1];
+  if (!k) return target;
+  return targets.find((t) => { const e = CURRENT_TARGET.exec(t)?.[1]; return !!e && lossyOf(e) === k; }) ?? target;
+};

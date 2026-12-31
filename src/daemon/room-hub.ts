@@ -70,6 +70,10 @@ export interface HubPorts {
    *  缺省不给 = 老行为 (只看 activeAt)。 */
   inFlight?: (target: string) => boolean;
   inApproval?: (target: string) => boolean;
+  /** 目标最近一次回复被 safety classifier 拦下、此后没有进展 (shared/refusal.ts): 它不是忙而是写不出回复,
+   *  重投只会再被拦一次。给了且为真 = 本批不贴、不 Esc、不进失败退避, 只给提问者写一行 `sys:"undelivered"` 提示 (账本去重);
+   *  拦截翻篇 (后面有新回复 / 换了会话) 后下一轮泵自然照常投。缺省不给 = 老行为。 */
+  refused?: (target: string) => boolean;
   interrupt: (target: string) => Promise<void>;
   /** 此刻这个目标是否在一轮之中 (同步判据): true = 确定在轮, false = 确定闲着 / 已结束,
    *  undefined / 缺省 = 判不出 (codebuddy 这类只说 idle / undefined 的后端)。内存里没有本轮 (reload 之后) 时,
@@ -479,6 +483,25 @@ export const createRoomHub = (p: HubPorts) => {
     });
     if (!eligible.length) return;
     const eligibleKeys = new Set(eligible.map((e) => e.key));
+    // 回复被分类器拦下的会话: 先于探 pane / 判忙 / Esc —— 否则「判忙 → Esc → 重投 → 再被拦」会一直循环, 而提问者什么都看不到。
+    // 不记失败退避 (拦截翻篇后要能立刻投), 只写一次可见提示; 投递账每 (uid,room,msg) 记一行。
+    if (p.refused?.(w.target)) {
+      reportUndeliverable(uid, rooms, "refused");
+      if (p.delivery) {
+        const at = now();
+        for (const [room, rows] of rooms) for (const m of rows) {
+          const key = failKey(uid, room, m.id);
+          if (deliveryLogged.get(key) === "failed|refused") continue;
+          deliveryLogged.set(key, "failed|refused");
+          p.delivery({ t: at, uid, target: w.target, room, msg: m.id, result: "failed", reason: "refused", lagMs: at - m.at });
+        }
+      }
+      if (failedAs.get(uid) !== "failed") {
+        failedAs.set(uid, "failed");
+        p.log?.warn({ uid, target: w.target, msgs: entries.map((e) => e.row.id) }, "room: 目标的回复被 safety classifier 拦下, 暂停投递 (不 Esc 不重投), 等它换干净上下文");
+      }
+      return;
+    }
     const wantsInterrupt = [...rooms.values()].some((rows) => rows.some((r) => r.interrupt));
     // 这一轮走了升级 (Esc) 路径: 收尾时不清退避状态, 判忙计时从 Esc 那一刻接着算。
     let escalatedHere = false;
@@ -641,10 +664,10 @@ export const createRoomHub = (p: HubPorts) => {
     }
   };
 
-  type UndeliverableKind = "gone" | "modal" | "exhausted";
+  type UndeliverableKind = "gone" | "modal" | "exhausted" | "refused";
   /** 投不进去时给提问者 (或 room) 写一条可见的系统行 —— 不然 chat_ask 只落在账本里, 提问方以为对方在做,
    *  泵沉默重试到天荒地老。账本里有 (同 re + 含 uid) 即不重复 (同 escalate); 游标不推, 重生后照样读得到。
-   *  gone = 没有任何会话 / 被结束; modal = 目标停在 CLI 原生确认框; exhausted = 连续失败到上限。 */
+   *  gone = 没有任何会话 / 被结束; modal = 目标停在 CLI 原生确认框; exhausted = 连续失败到上限; refused = 回复被 safety classifier 拦下。 */
   const reportUndeliverable = (uid: string, rooms: Map<string, MsgRow[]>, kind: UndeliverableKind): number => {
     const who: Who = { kind: "wizard", id: uid };
     let wrote = 0;
@@ -657,7 +680,9 @@ export const createRoomHub = (p: HubPorts) => {
         // 原因写清楚 (P2-1): 被显式结束 / 根本没有会话 / 停在原生弹框 / 重试用尽 —— 处置不一样。
         const ended = p.endedOf?.(p.wizardOf(uid)?.target ?? "") ?? false;
         const name = p.nameOf(who);
-        const text = kind === "modal"
+        const text = kind === "refused"
+          ? "[corps] " + name + " 的回复被 safety classifier 拦下了 (同一段上下文再投也会被拦), " + d.msg + " 暂时投不进去 (" + uid + "): 已停止重投、没有 Esc; 要换一个干净上下文的会话才能继续 —— 需要人确认后重生它 (不会自动重生)"
+          : kind === "modal"
           ? "[corps] " + name + " 停在 CLI 原生确认框等待确认, " + d.msg + " 投不进去 (" + uid + "): 请到 tmux 里处理该确认框 (或 /stop 取消当前操作) 后再试"
           : kind === "exhausted"
             ? "[corps] " + name + " 连续 " + DELIVERY_FAIL_MAX_ATTEMPTS + " 次投递失败, " + d.msg + " 投不进去 (" + uid + "): 检查它的会话 / pane 是否能恢复, 或用 spawn 同名重生 / 改派别人"

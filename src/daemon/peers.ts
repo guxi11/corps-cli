@@ -12,6 +12,7 @@
 import { resolve, isAbsolute, basename } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { refusalAtTail } from "../shared/refusal.js";
 import { callsInExec } from "../shared/tool-hints.js";
 import { existsSync, openSync, readSync, closeSync, statSync } from "node:fs";
 import { backendForPath, TURN_METRICS, type CliBackendName, type NormalizedTranscriptLine } from "../shared/cli-backends.js";
@@ -499,6 +500,11 @@ export const renderDialog = (turns: readonly Turn[], per = 800, lastPer = per): 
  *  的调用作废 (被打断的那些), 所以遇到带正文的 user 行就清空。 */
 export const openToolUses = (jsonlPath: string, sinceMs = 0): string[] =>
   readTailUntil(jsonlPath, (raw) => parseOpenTools(jsonlPath, raw, sinceMs), (r) => r.rows > 0).names;
+
+/** 这个会话的 transcript 尾巴停在「回复被 safety classifier 拦下」上: 返回拦截旁注的时刻 (ms), 否则 0。
+ *  后面有 assistant 回复 / 新的人话就翻篇 (0)。判据见 shared/refusal.ts。 */
+export const refusedTail = (jsonlPath: string): number =>
+  memoed("refused", jsonlPath, "", () => readTailUntil(jsonlPath, refusalAtTail, (at) => at !== undefined) ?? 0);
 
 const parseOpenTools = (jsonlPath: string, raw: string, sinceMs = 0): { names: string[]; rows: number } => {
   const normalize = backendForPath(jsonlPath).normalizeTranscriptLine;

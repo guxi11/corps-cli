@@ -13,7 +13,7 @@ import { registrySnapshot, sessionOnPane, watchRegistry } from "../corps-session
 import { waitForIdle, type IdleResult } from "../wait-idle.js";
 import { labelFor, tagOfKey, baseOfKey, stripSigil, displayName, isInternalKey } from "../../shared/session-label.js";
 import { chatNameOf, listChatNames, peerAddress } from "../chat-name.js";
-import { paneIsBusy, lastRecordMs, summarizeTail, lastAssistantText, lastReply, replyToPeer as replyToPeerIn, lastContextTokens, talkRounds, openToolUses, turnClosed, renderDialog, peekDialogOf, type PeerInfo, type PeerReply } from "../peers.js";
+import { paneIsBusy, lastRecordMs, summarizeTail, lastAssistantText, lastReply, replyToPeer as replyToPeerIn, lastContextTokens, talkRounds, openToolUses, refusedTail, turnClosed, renderDialog, peekDialogOf, type PeerInfo, type PeerReply } from "../peers.js";
 import { capturePaneTail, readPaneInput, paneRunsShell, probePane } from "./pane-io.js";
 import type { MirrorDeps, AttachState } from "./types.js";
 import type { SessionTable } from "./table.js";
@@ -375,6 +375,19 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
     const jsonl = jsonlOf(target);
     return !!jsonl && existsSync(jsonl) && openToolUses(jsonl).length > 0;
   };
+  /** 这个会话的最近一次回复被 safety classifier 拦下、此后没有新进展: 它不是「忙」而是「写不出回复」,
+   *  重投只会再被拦一次 (room-hub 据此不再 Esc / 重贴, 改写一行系统提示)。只认当前 CLI 进程发出的拦截
+   *  (旁注时刻 ≥ 进程 startedAt): --resume 重生读到的是上一个进程留下的旧旁注, 不算 —— 否则新 pane 永远等不到
+   *  第一次投递来翻篇。注册表认不出 pane (codebuddy) 时按旁注本身判。 */
+  const refusedNow = (target: string): boolean => {
+    const jsonl = jsonlOf(target);
+    if (!jsonl || !existsSync(jsonl)) return false;
+    const at = refusedTail(jsonl);
+    if (at <= 0) return false;
+    const pane = paneOf(target);
+    const live = pane ? activeBackends().map((b) => sessionOnPane(b.homeDir, pane)).find(Boolean) : undefined;
+    return !live || at >= live.startedAt;
+  };
   /** 当前屏幕, 不含 scrollback (裸 -p, 纯文本): 弹窗/布局判据只认它 —— scrollback 里已答过的
    *  confirm 永远在那儿, 拿它判 modal 会把 pane 永久判成「停在弹窗上」焊死 (同 detectModalPicker
    *  上面 1367-1371 的警告)。 */
@@ -631,5 +644,5 @@ export const createStatus = (table: SessionTable, deps: StatusDeps) => {
     const waiting = busy ? [] : openToolUses(jsonl);
     return dialog ? { ok: true, dialog, busy, waiting } : { ok: false, reason: "transcript 里还没有对话", busy, waiting };
   };
-  return { sessionInfo, getCwd, knownCwd, setPendingCwd, downPane, allTargets, chatTargets, resolvePeerTag, chatRoster, paneOf, jsonlOf, paneSnapshot, putDownPane, inputSessionInfo, isBusy, idleVerdict, hanging, parkedNow, parkedOnPrompt, inFlightNow, idleNow, paneAliveFor, untilIdle, lastText, replySince, replyToPeerSince, paneLiveOf, paneState, isOpenBubbleQuote, peers, foreignPeers, worldPeers, peekTurns };
+  return { sessionInfo, getCwd, knownCwd, setPendingCwd, downPane, allTargets, chatTargets, resolvePeerTag, chatRoster, paneOf, jsonlOf, paneSnapshot, putDownPane, inputSessionInfo, isBusy, idleVerdict, hanging, parkedNow, parkedOnPrompt, inFlightNow, refusedNow, idleNow, paneAliveFor, untilIdle, lastText, replySince, replyToPeerSince, paneLiveOf, paneState, isOpenBubbleQuote, peers, foreignPeers, worldPeers, peekTurns };
 };

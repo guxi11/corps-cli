@@ -186,6 +186,8 @@ export const foldName = (n: string): string => stripSigil(n).toLowerCase();
 /** `want` 规整成合法名字, 再避开 `others` 已占的 (大小写不敏感)。空 → "wizard"。
  *  `reserved` = 领主名字空间 (领主名 + `<领主名>-<数字>`): 那可是分身的地址, 自由名撞上去
  *  会让一个分身永远解析不回它的领主, 所以撞了就继续往后取 `-N`。 */
+/** 保留裸名: `.me` 恒指用户分身 (kind "me"), 别的成员不许叫 me (含 slot 名 `#me` 派生出的 worker)。 */
+export const ME_ALIAS = "me";
 export const pickName = (want: string, others: readonly string[], reserved: readonly string[] = []): string => {
   const taken = new Set(others.map(foldName).filter(Boolean));
   const base = normalizeTag(want) || "wizard";
@@ -376,7 +378,7 @@ export const loadWizardStore = (filePath: string, bornOf: BornOf = () => undefin
       insts.forEach((w) => upsert(w.target, { name: instanceName(next, w.ordinal!) }));
       return instanceName(next, inst.ordinal);
     }
-    const name = pickName(want, namesExcept(t), classNames());
+    const name = pickName(want, namesExcept(t), db.get(t)?.kind === "me" ? classNames() : [...classNames(), ME_ALIAS]);
     upsert(t, { name });
     // 名字是身份的地址: 改名同步同身份的全部化身, 否则「名字→身份」的寻址会裂开。
     all().filter((w) => w.target !== t && identityOf(w) === id).forEach((w) => upsert(w.target, { name }));
@@ -415,6 +417,12 @@ export const loadWizardStore = (filePath: string, bornOf: BornOf = () => undefin
     // 是 resolveName (§2 切片二) 的事, 这里只保证名字回到一个稳定的身份入口。
     byName: (n) => {
       const k = foldName(n);
+      // 裸名 `me` 是保留别名: 指向 .me 分身 (kind "me"), 不是哪个叫 me 的 worker。机器上恰有一个 me 身份时它就是答案
+      // (全局唯一不变量); 多个 (多用户) 二义, 退回按名字精确匹配 —— 点名时 inbound 另按发话人解析。
+      if (k === ME_ALIAS) {
+        const mes = all().filter((w) => w.kind === "me");
+        if (mes.length === 1) return mes[0];
+      }
       const hits = k ? all().filter((w) => foldName(w.name) === k) : [];
       if (!hits.length) {
         // 没命中任何记录名: 领主名是它锚点分身的地址 (target === 领主 id 那条; 没有就序号最小)。

@@ -126,7 +126,7 @@ import { createRoomHub, type RoomHub } from "./room-hub.js";
 import { createExternal, type ExternalGateway } from "./external.js";
 import { extLabel, extNameOf, extReceptionTagOf, extReceptionTargetOf, receptionDenial } from "../shared/external.js";
 import { retireLegacyMe } from "./me-legacy.js";
-import { legacyMeTargets } from "../shared/me-legacy.js";
+import { canonMeTarget, legacyMeTargets } from "../shared/me-legacy.js";
 import { dmRoomOfUser, draftText, ensureMeRoom, ensureMeWizard, isMeRoom, latestSaidOf, meChannelSay, meRoomId, meRowMirror, meScopeOf, proxyAddressee, proxyRow, meUserOf, meUserOfTarget, meWorkspaceOf, proxyBody, proxyVerdict, sentText, userInRoom } from "./me-room.js";
 import { autoAdhocTarget } from "./room-auto-adhoc.js";
 import { checkRoomTarget, seatThenAppend, type SeatResult } from "./room-spawn.js";
@@ -167,6 +167,7 @@ import {
   loadWizardStore,
   migrateIdentities,
   pickName,
+  ME_ALIAS,
   reconcileKin,
   wizardStore,
   manifestationOf,
@@ -1243,6 +1244,8 @@ const main = async (): Promise<void> => {
     ): Promise<({ ok: true } & BirthSlot) | { ok: false; status: number; body: Record<string, unknown> }> => {
       const asked = normalizeTag(want);
       const claimKey = asked.toLowerCase();
+      // .me 是用户分身的保留名, 由 `.me` 点名惰性创建 (全局唯一): spawn 不许另起一个叫 me 的成员。
+      if (asked.toLowerCase() === ME_ALIAS) return { ok: false, status: 409, body: { ok: false, reason: "名字 '.me' 保留给用户的分身 (全局唯一), 不能 spawn; 要找它直接说 .me / chat_ask 它" } };
       if (asked && namingClaims.has(claimKey)) return { ok: false, status: 409, body: { ok: false, reason: "member name is being claimed" } };
       if (asked) namingClaims.add(claimKey);
       try {
@@ -1985,6 +1988,7 @@ const main = async (): Promise<void> => {
       // 判忙升级前的「真在干活」判据 (P0-1): 悬着 tool_use = 长工具调用在执行 (执行期间
       // transcript 不写行), 挂着审批卡 = 在等人点。两者都空才是真卡住, 才 Esc。
       inFlight: (target) => m.inFlight(target),
+      refused: (target) => m.refused(target),
       inApproval: (target) => {
         const sid = m.sessionInfo(target)?.sessionId;
         return !!sid && listPending().some((p) => p.meta.sessionId === sid);
@@ -4580,18 +4584,23 @@ const main = async (): Promise<void> => {
     const settleTargets = [...m.chatRoster("").flatMap((c) => c.targets), ...wizards.all().map((w) => w.target)];
     const legacyMe = new Set(legacyMeTargets(settleTargets));
     settleAll(wizards, settleTargets.filter((t) => !legacyMe.has(t)), (t) => chatNameOf(cfg, t));
-    // 一次性退役旧编码 me 的注册记录 (只改注册表; 等绑定恢复完再判 pane 是否活着)。
-    void m.restored
-      .then(() => retireLegacyMe({
-        targets: wizards.all().filter((w) => w.kind === "me").map((w) => w.target),
-        alive: (t) => m.paneAliveFor(t).catch(() => true),   // 探不出来按活着算: 宁可不 drop
-        holdsOpenDuty: (t) => { const uid = wizards.get(t)?.uid; return !uid || heldDuties({ kind: "wizard", id: uid }).length > 0; },
-        backup: () => { const f = expandHome(cfg.wrc.mirror.wizardsFile); copyFileSync(f, `${f}.bak-legacy-me-${Date.now()}`); },
-        drop: (t) => wizards.drop(t),
-        warn: (o, msg) => log.child({ mod: "wizard" }).warn(o, msg),
-      }))
-      .then((dropped) => { if (dropped.length) log.child({ mod: "wizard" }).info({ dropped }, "legacy me identities retired"); })
-      .catch((e: unknown) => log.warn({ err: (e as Error).message }, "legacy me retire failed"));
+    // .me 全局唯一: 旧编码遗留的 me (有现役兄弟) 整个退役 —— 注册记录 + mirror 绑定 + pane (见 daemon/me-legacy.ts)。
+    // 启动时 (等绑定恢复完再判 pane) 与之后每 10 分钟各扫一遍: 现役 me 是 .me 首次被点名时才惰性创建的, 旧的可能晚于启动才变成「有兄弟」;
+    // 手上有 duty / 正忙的这轮跳过, 下一轮再试。
+    const sweepLegacyMe = (): Promise<string[]> => retireLegacyMe({
+      targets: [...m.chatRoster("").flatMap((c) => c.targets), ...wizards.all().map((w) => w.target)],
+      alive: (t) => m.paneAliveFor(t).catch(() => true),   // 探不出来按活着算
+      busy: (t) => m.isBusy(t).catch(() => true),           // 探不出来按忙算: 宁可不 drop
+      holdsOpenDuty: (t) => { const uid = wizards.get(t)?.uid; return !!uid && heldDuties({ kind: "wizard", id: uid }).length > 0; },
+      backup: () => { const f = expandHome(cfg.wrc.mirror.wizardsFile); copyFileSync(f, `${f}.bak-legacy-me-${Date.now()}`); },
+      release: (t) => m.killPane(t).then(() => undefined, () => undefined),
+      drop: (t) => wizards.drop(t),
+      warn: (o, msg) => log.child({ mod: "wizard" }).warn(o, msg),
+    })
+      .then((dropped) => { if (dropped.length) log.child({ mod: "wizard" }).info({ dropped }, "legacy me identities retired"); return dropped; })
+      .catch((e: unknown) => { log.warn({ err: (e as Error).message }, "legacy me retire failed"); return []; });
+    void m.restored.then(() => { void sweepLegacyMe(); });
+    setInterval(() => { void sweepLegacyMe(); }, 10 * 60_000).unref();
     // 上一个进程生到一半就没了的身份 (spawn 途中 reload): 没会话的删掉, 腾出名字。
     // 它们的 tmux window 也一并收掉 (没人叫得到它, 只会占着 pane): 等绑定恢复完再看,
     // 免得把还没恢复的活 pane 当成没绑定; 期间名字已被新 spawn 认领的不碰。
@@ -6470,6 +6479,7 @@ const main = async (): Promise<void> => {
     cwdOf: (t) => { const c = bridge.getCwd(t); return c.runningCwd || c.pendingCwd || c.defaultCwd; },
     // 没写 target 的日程兜底到排班者那个机器人的默认聊天 (副机器人没配就不放枪, 不冒用主机器人)。
     fallbackTarget: (t) => cfg.defaultChat.trim(),
+    canonTarget: (t) => canonMeTarget(wizardStore()?.all().map((w) => w.target) ?? [], t),
     // 预告 / 失败提醒走 registry 出站: topic 帖 room 的 `topic:<频道>/<帖>` 去前缀后仍 >64 字节,
     // 旧的 deliverToChat 直发会 40058 (2026-12-26/27/28 定时任务日志里每天 10:00 那条)。
     notify: (target, markdown) => sendChatText(target, markdown),
