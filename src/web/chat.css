@@ -1384,6 +1384,10 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .ci-bk { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: auto }
 .ci-bk i { width: 8px; height: 8px; border-radius: 50%; background: var(--bk, #1f9d55) }
 .ci-bk.stale i { background: none; border: 1.5px solid var(--faint); width: 7px; height: 7px }
+/* 进行中但没在跑 (颜色同为 --st-off 灰, 靠形状分): 闲着 = 暂停条 · 休眠 = 月牙 · 启动中 = 虚线圈; 陈年 = 更淡的空心细圈 */
+.ci-bk.idle i { width: 9px; height: 10px; border-radius: 1px; background: none; border-left: 3px solid var(--bk); border-right: 3px solid var(--bk); box-sizing: border-box }
+.ci-bk.cold i { width: 11px; height: 11px; background: none; box-shadow: inset -3.5px -1px 0 0 var(--bk); transform: rotate(-20deg) }
+.ci-bk.starting i { width: 10px; height: 10px; background: none; border: 2px dashed var(--bk); box-sizing: border-box }
 /* 一行里「正在: 工具 对象 · 多久前」(取代预览句); 根行的 已交代/下游总数 */
 .ci-live { color: #898b8e }
 .ci-live code { font-size: 11.5px; background: none; padding: 0; color: #898b8e }
