@@ -186,7 +186,7 @@ export const candidateErrors = (c: Pick<Candidate, "situation" | "choice" | "evi
 // ── 采纳的证据: 「人点头」只认他在 me-room 里、简报之后、点了这条候选的话 ──
 
 /** 证据校验要看的账本行 (MsgRow 的子集, 纯函数不依赖 room.ts)。 */
-export interface EvRow { id: string; at: number; room: string; text: string; re?: string[]; byUser: boolean; proxy: boolean; kind?: string }
+export interface EvRow { id: string; at: number; room: string; text: string; re?: string[]; byUser: boolean; proxy: boolean; kind?: string; /** 作者 whoKey (确认行要认得出是 .me 写的) */ by?: string }
 
 /** 简报那一行: 候选所在 me-room 里、简报时刻之后、非人写的第一行, 且正文带这条候选的编号行 (`- C1 ·`)。 */
 export const briefRowOf = (cand: Pick<Candidate, "id" | "briefedAt">, meRoom: string, rows: readonly EvRow[]): EvRow | undefined =>
@@ -198,6 +198,20 @@ const squash = (t: string): string => t.replace(/\s+/g, "");
 /** 去掉入站 quote 渲染出的 `> …` 引用行: 引用的是别人 (可能是成员) 的话, 编号 / 改写文字只认他自己写的那部分。 */
 export const stripQuote = (t: string): string => t.split("\n").filter((l) => !/^\s*>/.test(l)).join("\n");
 
+// ── 泛肯定要确认: 他说「好 / 全部采纳」没点编号 → .me 先发一行确认, 他回「是」才办 (取代「泛肯定一律不算」) ──
+
+/** 确认行的开头: 采纳的编号只取这一行第一行里的 `C<n>` (取自 .me 自己写的确认, 不取他的原话 —— 防成员往他的引用里埋词)。 */
+export const CONFIRM_HEAD = "我理解你是 采纳 ";
+const confirmIds = (text: string): string[] => text.startsWith(CONFIRM_HEAD) ? (text.split("\n")[0]!.match(/C\d+/g) ?? []) : [];
+/** 回确认的肯定词 (剥引用块后整句): 是 / 对 / 好 / 确认 …。 */
+export const isConfirmReply = (t: string): boolean => { const o = stripQuote(t).trim(); return isAffirm(o) || /^确认[\s!！。.~]*$/.test(o); };
+/** 泛泛的肯定 (没点编号): 「好」「同意」「全部采纳」…; 点了任一 C<n> 的是点名, 不算泛肯定。 */
+export const isGenericYes = (t: string): boolean => {
+  const o = stripQuote(t).trim();
+  return !/\bC\d+/i.test(o) && (isAffirm(o) || (o.length <= 24 && /^(全部|都|全都)?(采纳|同意|通过|确认)/.test(o) && !/(不|别|改|但|没有|否)/.test(o)));
+};
+const byWizard = (r: EvRow, meWho?: string): boolean => !r.byUser && (r.by ?? "").startsWith("wizard:") && (!meWho || r.by === meWho);
+
 /** 采纳 / 驳回候选 cand 的证据行 ev 为什么不成立 (空串 = 成立)。三条都要过, 缺一不可:
  *   ① 本人写的、不是 .me 代发, 且发生在 me-room 或他自己的单聊 dmRoom (不是别的群里一句「好」; 单聊只有他一个人说话, 作者判据看账本 author, 成员 / 转述伪造不了);
  *   ② 晚于简报那一行 (简报行必须在账本里找得到);
@@ -205,7 +219,7 @@ export const stripQuote = (t: string): string => t.split("\n").filter((l) => !/^
  *      一句泛泛的「好」不指向任何东西, 不算点头。
  *  改写 (--text): 改写后的规则文字必须原样出现在这句话里 (忽略空白), 即「改 C2 为 …」是他自己写的, 不是 me 代他编的。 */
 export const evidenceError = (
-  cand: Pick<Candidate, "id" | "briefedAt">, ev: EvRow | undefined, meRoom: string, rows: readonly EvRow[], rewrite?: string, dmRoom?: string,
+  cand: Pick<Candidate, "id" | "briefedAt">, ev: EvRow | undefined, meRoom: string, rows: readonly EvRow[], rewrite?: string, dmRoom?: string, meWho?: string,
 ): string => {
   if (!ev) return "账本里查不到这行";
   if (!ev.byUser || ev.proxy) return "要的是他本人写的一行 (不是成员、也不是 .me 代发)";
@@ -214,7 +228,10 @@ export const evidenceError = (
   if (!brief) return `me-room 里找不到 ${cand.id} 的简报行 (简报要原样 chat_say 进 ${meRoom})`;
   if (ev.at <= brief.at) return "要晚于简报那一行";
   const own = stripQuote(ev.text);
-  if (!(ev.re ?? []).includes(brief.id) && !idMentioned(own, cand.id)) return `这句话没指向 ${cand.id}: 要引用简报那一行, 或正文点名「${cand.id}」`;
+  // 回确认: 确认行 (me-room · .me 写的 · 简报之后 · 第一行点了这个编号) 之后、同房间里紧接着的第一句肯定
+  const ask = rows.filter((r) => r.room === meRoom && byWizard(r, meWho) && r.at > brief.at && r.at < ev.at && confirmIds(r.text).includes(cand.id)).sort((a, b) => b.at - a.at)[0];
+  const confirmed = !!ask && isConfirmReply(ev.text) && !rows.some((r) => r.room === ev.room && r.id !== ev.id && r.at > ask.at && r.at < ev.at);
+  if (!(ev.re ?? []).includes(brief.id) && !idMentioned(own, cand.id) && !confirmed) return `这句话没指向 ${cand.id}: 要引用简报那一行, 或正文点名「${cand.id}」`;
   if (rewrite && !squash(own).includes(squash(rewrite))) return "改写后的规则文字必须是他自己在这句话里写的原文 (--text 要逐字出现在证据行里)";
   return "";
 };
@@ -276,12 +293,35 @@ export interface Answer { cand: Candidate; ev: EvRow; key: string }
 
 /** 已简报未决的候选, 各取他**最近一句**过得了证据判据的话 (evidenceError 与 cand adopt 同一把尺子: 本人 · 单聊或 me-room · 晚于简报行 · 点名编号)。
  *  放行与采纳判据一致, 所以放行出去的行 me 一定拿得去当 --evidence; 他想的是采纳 / 驳回 / 改写, 由 me 读原话判。 */
-export const answersOf = (cands: readonly Candidate[], rows: readonly EvRow[], meRoom: string, dmRoom: string): Answer[] =>
+export const answersOf = (cands: readonly Candidate[], rows: readonly EvRow[], meRoom: string, dmRoom: string, meWho?: string): Answer[] =>
   cands.filter((c) => c.status === "briefed").flatMap((c) => {
-    const ev = rows.filter((r) => !evidenceError(c, r, meRoom, rows, undefined, dmRoom)).sort((a, b) => b.at - a.at)[0];
+    const ev = rows.filter((r) => !evidenceError(c, r, meRoom, rows, undefined, dmRoom, meWho)).sort((a, b) => b.at - a.at)[0];
     return ev ? [{ cand: c, ev, key: `${c.id}@${ev.id}` }] : [];
   });
 
 /** 还没被放行满 ANSWER_SURFACE_MAX 次的那些。 */
 export const freshAnswers = (all: readonly Answer[], surfaced: Readonly<Record<string, number>> = {}): Answer[] =>
   all.filter((a) => (surfaced[a.key] ?? 0) < ANSWER_SURFACE_MAX);
+
+// ── 泛肯定 → 先确认 ──
+export interface ConfirmAsk { yes: EvRow; cands: Candidate[]; text: string }
+/** 确认行正文 (命令算好, me 原样发; 采纳的编号以后只认这一行的第一行)。 */
+export const confirmText = (cs: readonly Candidate[]): string => [
+  CONFIRM_HEAD + cs.map((c) => c.id).join(" ") + ":",
+  ...cs.map((c) => `- ${c.id} · ${clipLine(c.situation, 60)} → ${clipLine(c.choice, 80)}`),
+  "回「是」我就办; 要改 / 驳回哪条, 直接告诉我。",
+].join("\n");
+
+/** 他简报之后说了泛肯定、还没被点名答复也没被确认过的已简报候选: 取最近那句泛肯定, 该问一次「我理解你是 采纳 …」。没有 → undefined。 */
+export const confirmAskOf = (cands: readonly Candidate[], rows: readonly EvRow[], meRoom: string, dmRoom: string, answered: readonly Answer[], meWho?: string): ConfirmAsk | undefined => {
+  const done = new Set(answered.map((a) => a.cand.id));
+  const per = cands.filter((c) => c.status === "briefed" && !done.has(c.id)).flatMap((c) => {
+    const brief = briefRowOf(c, meRoom, rows);
+    const yes = brief && rows.filter((r) => r.byUser && !r.proxy && (r.room === meRoom || r.room === dmRoom) && r.at > brief.at && isGenericYes(r.text)).sort((a, b) => b.at - a.at)[0];
+    const asked = yes && rows.some((r) => r.room === meRoom && byWizard(r, meWho) && r.at > yes.at && confirmIds(r.text).includes(c.id));
+    return yes && !asked ? [{ c, yes }] : [];
+  });
+  const top = per.sort((a, b) => b.yes.at - a.yes.at)[0]?.yes;
+  const cs = per.filter((x) => x.yes.id === top?.id).map((x) => x.c);
+  return top ? { yes: top, cands: cs, text: confirmText(cs) } : undefined;
+};
