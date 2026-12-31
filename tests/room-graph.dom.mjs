@@ -2088,6 +2088,73 @@ try {
     globalThis.__extraRooms = []; globalThis.__tree = undefined; globalThis.__treeTotal = undefined;
   }
 
+  // ── 列表筛选 / 折叠不再悄悄吞掉子项 (z 反馈「顶层的 children 全不显示」):
+  //    1) 「进行中」「卡住」只决定哪些顶层进列表, 命中顶层的子项整棵保留 (已交代的置灰); 2) 筛选档不跨加载持久化, 冷启动恒为「全部」;
+  //    3) 折叠表跨窗口同步 (storage 事件), 写前先重读再只改被点的键 (不整表覆盖别的窗口的折叠); 4) 收起的行写「已隐藏 N 个」。
+  {
+    const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
+    const C3 = "w" + "3".padStart(12, "0"), KF2 = "dm:kf2", KF3 = "dm:kf3", KF4 = "dm:kf4", FOLD = "corps.role.listTreeFold";
+    globalThis.__extraRooms = [[KF2, C3], [KF3, A], [KF4, B]].map(([id, h]) => roomFact(id, "wecom-dm", [
+      { who: who("wizard", h), name: "m", via: "founder", since: 7, ord: 1, host: true },
+    ], who("wizard", h), T0 + 2000));
+    const card = (key, room, holder, name, title, closed) => ({ key, msg: key, room, holder: who("wizard", holder), holderName: name, title, openedAt: T0, blocker: closed ? "done" : "running", ...(closed ? { closedAt: T0 + 1000, brief: { line: "收到, 已办妥" } } : {}) });
+    const node = (c, children = []) => ({ card: c, children, summary: c.blocker, descendants: children.length, closed: 0 });
+    globalThis.__tree = [
+      node(card("r1", G, A, "alice", "总结一下", false), [node(card("c1", DM, B, "bob", "已办妥的活", true)), node(card("c2", KF2, C3, "carol", "还在做的活", false))]),
+      node(card("r3", KF3, A, "alice", "第二棵", false), [node(card("c3", KF4, B, "bob", "第二棵的子活", false))]),
+    ];
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const openIn = async () => {
+      const pg = await ctx.newPage();
+      pg._errs = []; pg.on("pageerror", (e) => pg._errs.push(String(e)));
+      await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
+      await pg.addStyleTag({ content: css });
+      await pg.waitForFunction(() => document.querySelectorAll(".rv-list .ci.kid").length === 3, null, { timeout: 8000 });
+      return pg;
+    };
+    const kids = (pg) => pg.evaluate(() => [...document.querySelectorAll(".rv-list .ci.kid")].map((e) => e.getAttribute("data-room") + ":" + (e.className.match(/st-(run|done|stale)/) || [])[1]));
+    const fold = (pg, room) => pg.click('.ci.top[data-room="' + room + '"] .ci-fold');
+    const hint = (pg, room) => pg.evaluate((r) => { const h = document.querySelector('.ci.top[data-room="' + r + '"] .ci-hid'); return h ? h.textContent.trim() : null; }, room);
+    const p1 = await openIn();
+    // 1) 「进行中」「卡住」: 命中顶层的子项整棵留着, 已交代的子项 (c1) 还在、置灰
+    await p1.click('[data-lf="run"]');
+    await p1.waitForFunction(() => document.querySelector('[data-lf="run"]').classList.contains("on"), null, { timeout: 4000 });
+    assert.deepEqual((await kids(p1)).sort(), [DM + ":done", KF2 + ":run", KF4 + ":run"].sort(), "进行中档子项不被剪: " + JSON.stringify(await kids(p1)));
+    await p1.click('[data-lf="all"]');
+    await p1.waitForFunction(() => document.querySelector('[data-lf="all"]').classList.contains("on"), null, { timeout: 4000 });
+    // 2) 筛选档不进 localStorage; 重载回「全部」
+    assert.equal(await p1.evaluate(() => localStorage.getItem("corps.role.listFilter")), null, "筛选档不写 localStorage");
+    await p1.evaluate(() => localStorage.setItem("corps.role.listFilter", "run"));   // 老版本留下的值
+    await p1.reload({ waitUntil: "load" });
+    await p1.addStyleTag({ content: css });   // reload 丢掉贴进去的样式
+    await p1.waitForFunction(() => document.querySelectorAll(".rv-list .ci.kid").length === 3, null, { timeout: 8000 });
+    assert.equal(await p1.evaluate(() => [document.querySelector(".lf-seg button.on").getAttribute("data-lf"), localStorage.getItem("corps.role.listFilter")].join("|")), "all|", "冷启动恒为「全部」, 老值被抹掉");
+    // 4) 收起: 子项不渲染, 行上写「已隐藏 N 个」; 展开后提示消失
+    assert.equal(await hint(p1, G), null, "展开时没有提示");
+    await fold(p1, G);
+    await p1.waitForFunction(() => document.querySelectorAll(".rv-list .ci.kid").length === 1, null, { timeout: 4000 });
+    assert.equal(await hint(p1, G), "已隐藏 2 个", "收起写明被藏的个数");
+    // 3) 第二个窗口: 同源共享折叠表, 另一窗口的折叠经 storage 事件进来; 写前重读合并, 不整表覆盖
+    const p2 = await ctx.newPage();
+    p2._errs = []; p2.on("pageerror", (e) => p2._errs.push(String(e)));
+    await p2.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
+    await p2.addStyleTag({ content: css });
+    await p2.waitForSelector(".rv-list .ci.top", { timeout: 8000 });
+    await p2.waitForFunction((r) => !!document.querySelector('.ci.top[data-room="' + r + '"] .ci-hid'), G, { timeout: 8000 });   // 冷启动读到别的窗口的折叠
+    await fold(p1, G);   // p1 展开 G
+    await p2.waitForFunction((r) => !document.querySelector('.ci.top[data-room="' + r + '"] .ci-hid'), G, { timeout: 4000 });   // storage 事件: p2 同步展开
+    await fold(p1, G);   // p1 再折叠
+    await p2.waitForFunction((r) => !!document.querySelector('.ci.top[data-room="' + r + '"] .ci-hid'), G, { timeout: 4000 });
+    await p1.evaluate((k) => localStorage.setItem(k, JSON.stringify(Object.assign(JSON.parse(localStorage.getItem(k) || "{}"), { "zzz-other-window": 0 }))), FOLD);   // 别的窗口写了一个键 (本窗口内存里没有)
+    await fold(p2, KF3);   // p2 折叠第二棵: 只改自己点的键
+    const stored = await p2.evaluate((k) => JSON.parse(localStorage.getItem(k) || "{}"), FOLD);
+    assert.deepEqual([stored[G], stored[KF3], stored["zzz-other-window"]], [0, 0, 0], "折叠表逐键合并, 不整表覆盖: " + JSON.stringify(stored));
+    assert.deepEqual([...p1._errs, ...p2._errs], [], "页面无脚本错误");
+    await ctx.close();
+    globalThis.__extraRooms = []; globalThis.__tree = undefined;
+  }
+
+
   // ── 同一个 room 只出现一次: 一条没有 `for` 的根账 (人点名成员的话) 与领主树下挂在同一个 room 的子账, 不再一个是顶层行、一个是成员行。
   //    根整棵嫁接到子账的兄弟位置, 同一处理人的两条账并成一行, 根自己的下游跟着并进来。
   {

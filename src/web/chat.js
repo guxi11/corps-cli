@@ -1635,12 +1635,12 @@
     if (m < 1440) return Math.floor(m / 60) + ' 小时';
     return Math.floor(m / 1440) + ' 天' + (Math.floor((m % 1440) / 60) ? ' ' + Math.floor((m % 1440) / 60) + ' 小时' : '');
   };
-  // 列表筛选 = 按状态 (全部 / 进行中 / 卡住 / 已完成) + 时间范围: 同一行, 选择记 localStorage。列表只有一种结构 —— 领主树 (见 renderList)。
+  // 列表筛选 = 按状态 (全部 / 进行中 / 卡住 / 已完成): 只记在当前窗口内存里, 不进 localStorage (冷启动一律「全部」; 老版本写下的值启动时抹掉, 否则新开窗口会被别处留下的「进行中」档悄悄筛掉子项)。列表只有一种结构 —— 领主树 (见 renderList)。
   // 状态是树的状态: 一棵树 (一次对话) 里还有没交代的事项 = 进行中 (其中球卡在人 / 审批 / 没人在跑的另归「卡住」), 都交代了 = 已交代, 开着的全都陈年 (静默超 24 小时 / 持有人已不在名册) = 陈年 (置灰, 收在列表底)。
   var LF_KEY = 'corps.role.listFilter';
   var LFS = [['all', '全部', '所有对话 (不含陈年, 陈年收在列表底部)'], ['run', '进行中', '还有事项没交代的对话'], ['stuck', '卡住', '球卡在人 / 审批卡 / 没人在跑的对话: 等人 · 卡审批 · 休眠 · 闲着'], ['completed', '已完成', '手动标记为已完成的对话 (不再在其它筛选里显示)']];
   S.lf = 'all';
-  try { var lfSaved = localStorage.getItem(LF_KEY); if (LFS.some(function (x) { return x[0] === lfSaved; })) S.lf = lfSaved; } catch (e) { /* 隐私模式 */ }
+  try { localStorage.removeItem(LF_KEY); } catch (e) { /* 隐私模式 */ }
   // 已完成 / pin 置顶: 按查看者分桶的偏好 (room id → 基线/时刻), 本地 localStorage 缓存 + 服务端 /api/web/list-prefs 持久化。
   // done 的值是标记完成那一刻的最后消息基线 {at, seq}: 新消息不自动取消已完成, 只由人手动再点取消。
   // pin 的值是置顶时刻 {at}; 只改同桶内排序, 不改变筛选 / 陈年折叠的归属。
@@ -1845,7 +1845,6 @@
     convsEl.querySelectorAll('[data-lf]').forEach(function (b) {
       b.onclick = function () {
         S.lf = b.getAttribute('data-lf');
-        try { localStorage.setItem(LF_KEY, S.lf); } catch (e) { /* 隐私模式 */ }
         convsEl._html = '';
         renderSide();
       };
@@ -1952,12 +1951,24 @@
     return (since === '' || since === 0 || since === '0' ? 'all' : 'win') + '|' + tag;
   };
   var tgHasLive = function (roots) { var walk = function (n) { return !!n.card.live || n.children.some(walk); }; return (roots || []).some(walk); };
-  try { TG.fold = JSON.parse(localStorage.getItem(TG_KEY) || '{}') || {}; } catch (e) { /* 隐私模式 / 坏值 */ }
-  var tgOpen = function (t) { return t.key in TG.fold ? !!TG.fold[t.key] : true; };
-  var tgSave = function (live) {
-    if (Object.keys(TG.fold).length > 300) TG.fold = Object.keys(TG.fold).reduce(function (o, k) { if (live[k]) o[k] = TG.fold[k]; return o; }, {});
-    try { localStorage.setItem(TG_KEY, JSON.stringify(TG.fold)); } catch (e) { /* 隐私模式 */ }
+  // 折叠表在窗口之间共享 (同源 localStorage), 不能只在加载时读一次、点击时整表覆盖 (后写的窗口会抹掉别的窗口的折叠): 读 = 现取现解析, 写 = 先重读再只改被点的那一个键, 其它窗口的写经 storage 事件进来。
+  var tgReadFold = function () {
+    try { var o = JSON.parse(localStorage.getItem(TG_KEY) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch (e) { return {}; }   // 隐私模式 / 坏值
   };
+  TG.fold = tgReadFold();
+  var tgOpen = function (t) { return t.key in TG.fold ? !!TG.fold[t.key] : true; };
+  var tgSave = function (live, key) {
+    var cur = tgReadFold();
+    if (key !== undefined) cur[key] = TG.fold[key];
+    if (Object.keys(cur).length > 300) cur = Object.keys(cur).reduce(function (o, k) { if (live[k]) o[k] = cur[k]; return o; }, {});
+    TG.fold = cur;
+    try { localStorage.setItem(TG_KEY, JSON.stringify(cur)); } catch (e) { /* 隐私模式 */ }
+  };
+  window.addEventListener('storage', function (ev) {
+    if (ev.key !== TG_KEY && ev.key !== null) return;   // key === null = 别的窗口 clear() 了
+    TG.fold = tgReadFold();
+    if (typeof renderList === 'function') { convsEl._html = ''; renderList(); }
+  });
   // 不再有时间窗: 树请求不带 since (全量树), 列表也不按窗口筛 room。
   var tgSince = function () { return ''; };
   // 切桶 (时间范围 / 票据 / 置顶是否在窗外) 时: 有该桶快照就立刻摆上来 (乐观首屏), 没有就清掉旧桶数据, 不拿别的范围充数。
@@ -2328,10 +2339,6 @@
       return lastAtOf(b) - lastAtOf(a) || (a.room < b.room ? 1 : a.room > b.room ? -1 : 0);
     });
   };
-  // 过滤时只留命中 pred 的成员行 (及通向它们的上游), 其余下游剪掉。
-  var pruneKids = function (kids, pred) {
-    return kids.filter(function (k) { return pred(k) || (k.kids || []).length; }).map(function (k) { return Object.assign({}, k, { kids: pruneKids(k.kids, pred) }); }).filter(function (k) { return pred(k) || k.kids.length; });
-  };
   var kidCount = function (t) { return t.kids.reduce(function (n, k) { return n + 1 + kidCount(k); }, 0); };
   // 一行涉及的 room: 自己的 + t.rooms; withKids (收起时未读并到本行) 连下游一起。
   var nodeRoomIds = function (t, withKids) {
@@ -2454,7 +2461,7 @@
     // 置顶只给顶层; 完成勾子顶层 / 嵌套项都有 (嵌套项键 = <成员, room>, 找不到成员就不给勾子)。
     var doneBtn = dkey ? '<span class="ci-done' + (doneOn ? ' on' : '') + '"><span class="ci-acts">' + (isTop ? pinIc : '') + doneIc + '</span></span>' : '';
     return '<button class="ci ' + (isTop ? 'top' : 'kid') + ' st-' + t.st + (f ? ' root' : '') + '" style="--lv:' + (guides || []).length + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + (dkey ? ' data-dkey="' + esc(dkey) + '"' : '') + attrs + ' title="' + esc(tip) + '">' + treeGuides(guides, !!f && f.open) + av + unreadBadge(un) + '<span class="b">' +
-      '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span></span>' + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
+      '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span></span>' + (f ? foldIcon(f) : '') + (f && !f.open ? '<span class="ci-hid" title="' + esc('已收起 ' + f.kids + ' 个下游 · 点三角展开') + '">已隐藏 ' + f.kids + ' 个</span>' : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
       '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, isTop ? r : null) + '</span></span>' + doneBtn + '</button>';
   };
   // 点成员行: 清掉 room 选中, 看这位成员的全部对话记录 (goRole 在 ta 是选中 room 的成员时会留着 room, 这里要的恰恰相反)。
@@ -2652,7 +2659,7 @@
       var tfk = f.getAttribute('data-tfold'), willOpen = f.getAttribute('data-open') !== '1';
       TG.fold[tfk] = willOpen ? 1 : 0;
       if (willOpen) tgEnsureRow(tfk, true);   // 展开才把下游行的详情拉下来
-      tgSave((S.lordKeys || []).reduce(function (o, k) { o[k] = 1; return o; }, {}));
+      tgSave((S.lordKeys || []).reduce(function (o, k) { o[k] = 1; return o; }, {}), tfk);
       convsEl._html = '';
       renderList();
     };
@@ -2697,7 +2704,7 @@
       return pinAt(b) - pinAt(a) || lastAtOf(b) - lastAtOf(a) || (a.room < b.room ? 1 : a.room > b.room ? -1 : 0);
     }) : [];
     var unpinned = S.lf === 'all' ? fresh.filter(function (t) { return !pins[t.room]; }) : fresh;
-    var shown = S.lf === 'completed' ? doneAll : S.lf === 'all' ? unpinned : fresh.filter(function (t) { return pred[S.lf](t); }).map(function (t) { return Object.assign({}, t, { kids: pruneKids(t.kids, pred[S.lf]) }); });
+    var shown = S.lf === 'completed' ? doneAll : S.lf === 'all' ? unpinned : fresh.filter(function (t) { return pred[S.lf](t); });
     var its = {}, keys = [], meta = {}, collected = [];
     var rows = function (t, isTop, anc, guides) {
       collected.push({ t: t, isTop: isTop, anc: anc, guides: guides });
