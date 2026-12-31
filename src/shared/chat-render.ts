@@ -28,6 +28,10 @@ import { packageVersion } from "./skill-sync.js";
 const etagOf = (parts: readonly (Asset | undefined)[]): string =>
   `W/"${parts.map((a) => a?.etag.slice(3, -1) ?? "-").join("+")}"`;
 
+/** 资源 URL 里的 ?v=: etag 的短摘要 (etag 本身形如 `W/"a+b+c"`, 带引号 / 斜杠, 放进 URL 又长又丑)。
+ *  服务端比对时也认完整 etag (热换 CSS 拼的就是 `?v=<etag>`), 见 chat-http 的 asset 路由。 */
+export const assetVersion = (a: Asset): string => createHash("sha1").update(a.etag).digest("hex").slice(0, 12);
+
 /** 编进代码里的那几片样式 (SHARED_CSS / TURN_CSS) 没有文件 mtime: 按内容哈希算它那一片的 ETag ——
  *  只改了它们时 ETag 也得变, 否则浏览器拿 304 一直用旧样式 (改 detail-render 的 CSS 在页面上不生效)。 */
 const BUILTIN_CSS: Asset = ((body) => ({ body, type: "text/css", etag: `W/"${createHash("sha1").update(body).digest("hex").slice(0, 12)}"` }))(`${SHARED_CSS}${TURN_CSS}`);
@@ -108,7 +112,7 @@ export const renderChatPage = (): string =>
 <meta name="apple-mobile-web-app-title" content="corps">
 <title>${escHtml(chatPageTitle())}</title>
 <link rel="icon" href="data:image/svg+xml,${FAVICON}">
-<link rel="stylesheet" href="chat/app.css">
+<link rel="stylesheet" href="chat/app.css?v=${assetVersion(chatStyles())}">
 </head><body>
 <div class="app" id="app">
   <aside class="side">
@@ -143,6 +147,6 @@ export const renderChatPage = (): string =>
     </div>
   </aside>
 </div>
-<script src="chat/vendor.js" defer></script>
-<script src="chat/app.js" defer></script>
+<script src="chat/vendor.js?v=${assetVersion(chatVendor())}" defer></script>
+<script src="chat/app.js?v=${assetVersion(chatScript())}" defer></script>
 </body></html>`;
