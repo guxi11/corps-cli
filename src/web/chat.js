@@ -3341,6 +3341,12 @@
       }
     });
   };
+  // detail 底部留白的染色 (rgb 串; '' = 不染)。挂在 .thread 上, 各视图共用 —— room 视图没有分组高亮, 进来要清掉 (否则沿用上一个成员视图的色带)。
+  var setTailTint = function (rgb) {
+    if (!thread || !thread.classList) return;
+    thread.classList.toggle('tail-tint', !!rgb);
+    if (rgb) thread.style.setProperty('--tail-rgb', rgb); else thread.style.removeProperty('--tail-rgb');
+  };
   // 给当前时间轴里属于组合 rooms 的消息块挂高亮 class; 相邻同 room 的连成一片 (hl-cont-top / hl-cont-bot)。
   // 选中某 room 时: 只展示该 room 的消息块 (其余直接子块挂 hl-filter-off 隐藏), 不使用加深底色的选中态。
   // 系统消息 (data-hl-sys): 本身不计入 room / 不高亮; 若前后最近的非系统消息都是有高亮且同 room, 并入该 room 连续块 (data-hl-merged)。
@@ -3404,11 +3410,7 @@
     // detail 底部留白跟着最后一条 (未被过滤掉的) 消息块的底色走: 它是高亮块且没处在选中态 (选中态块底色透明) 才染。
     var last = null;
     for (var j = info.length - 1; j >= 0 && !last; j--) if (!(info[j].el.classList && info[j].el.classList.contains('hl-filter-off'))) last = info[j];
-    var tail = last && last.idx >= 0 && !sel ? hlRgb(last.idx) : '';
-    if (thread && thread.classList) {
-      thread.classList.toggle('tail-tint', !!tail);
-      if (tail) thread.style.setProperty('--tail-rgb', tail); else thread.style.removeProperty('--tail-rgb');
-    }
+    setTailTint(last && last.idx >= 0 && !sel ? hlRgb(last.idx) : '');
     if (webEl) syncComposer();   // 分组视图的缺省落点看时间轴最后一条消息: 正文画完再对一次 (落点 / 染色)
   };
   var detailTitle = function (plain, roomOnly) {
@@ -6286,6 +6288,7 @@
     renderUsage();
     renderGraphSide();
     drawTyping();
+    setTailTint('');   // room 视图没有分组高亮: 别沿用上一个成员视图的底部色带
     // monitor 判断 detail (特殊视角, 只读): 标题旁的 👁 按钮切换; 只画每轮的输入与判决, 没有普通消息流 / 工具调用。
     if (curRoomMonitor() && monOpenOf(D.roomId)) {
       inner.classList.add('mon-detail-open');
@@ -7386,12 +7389,16 @@
   var webDefaultRoom = function (uid) { return WEB.me && uid ? 'web:' + webEnc(WEB.me.who.id) + '|' + uid : ''; };
   // 分组视图 (<member, room1, room2>: memberHLRooms 非空) 的落点 = 组里我能写的 room, 按组内顺序, hl = 该 room 的高亮色下标 (与标题 / 消息块同色);
   // 不是分组视图或组里一个能写的都没有 → null (回到下面的通用落点)。
+  // 组里的 room 是读侧并过的主 room (canonRoom): 缺省 web 1:1 并进了它 (如 me-room / 绑定单聊) 时, 它本身我写不了, 落点就是那条 web 1:1 ——
+  // 否则这组被判成没有可写的, 落回通用落点, 输入区对着的正是高亮着的那块却不染色。
   var groupDests = function () {
     var rooms = memberHLRooms();
     if (!rooms) return null;
-    var def = webDefaultRoom(D.uid);
-    var ds = rooms.map(function (r, i) { return { id: r.roomId, name: r.roomName, def: r.roomId === def, hl: i }; })
-      .filter(function (d) { return webCan(d.id); });
+    var def = webDefaultRoom(D.uid), defMain = def ? canonRoom(def) : '';
+    var ds = rooms.map(function (r, i) {
+      var id = webCan(r.roomId) ? r.roomId : r.roomId === defMain ? def : '';
+      return { id: id, name: r.roomName, def: id === def, hl: i };
+    }).filter(function (d) { return !!d.id; });
     return ds.length ? ds : null;
   };
   // 分组视图的缺省落点: 时间轴上最后一条 (非系统) 消息所在的 room; 时间轴里一条都没有就取账本最近有话的那个。

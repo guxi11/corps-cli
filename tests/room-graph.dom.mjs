@@ -2751,6 +2751,31 @@ try {
     await pgE.close();
     globalThis.__wizMsgs = undefined; globalThis.__webMe = undefined; globalThis.__webRooms = undefined;
 
+    // a1b) 分组视图里登录人只能经缺省 web 1:1 写、而它在读侧并进了组里的 G (webMerged): 落点 = 那条 web 1:1, 带 G 的色 ——
+    //      输入区跟高亮块同色 (不能因 G 本身不可写就落回通用落点「你和它的对话」不染色)。
+    //      再点标题里的 G 进 room 视图: detail 底部不沿用分组视图的色带 (tail-tint)。
+    const WEB_B = "web:U1|" + B;
+    globalThis.__webMe = { id: "U1", name: "张三", transport: "web" }; globalThis.__webRooms = []; globalThis.__webMerged = { [WEB_B]: G };
+    const pgM = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    await pgM.goto(base + "/role?id=t-ticket&role=" + enc(TB) + "&room=&mrooms=" + enc(G + "," + DM), { waitUntil: "load" });
+    await pgM.waitForFunction(() => document.querySelector(".wc-form") && !document.querySelector(".wc-form").hidden && document.querySelector("#thread-in .room-hl"), null, { timeout: 8000 });
+    await pgM.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
+    await pgM.waitForTimeout(350);
+    const merged = await pgM.evaluate(() => {
+      const wc = document.querySelector("#web-composer"), th = document.querySelector("#thread"), d = document.querySelector(".wc-dest");
+      return { wcTint: wc.classList.contains("wc-tint"), rgb: wc.style.getPropertyValue("--wc-rgb").trim(), shadow: getComputedStyle(wc).boxShadow, dest: d.hidden ? "" : d.textContent.replace(/\s+/g, " ").trim(), tail: th.classList.contains("tail-tint") };
+    });
+    assert.ok(merged.wcTint && merged.rgb === "255, 196, 0" && merged.shadow !== "none", "并进 G 的 web 1:1 当落点: 输入区染 G 的色: " + JSON.stringify(merged));
+    assert.ok(!/你和它的对话/.test(merged.dest), "落点不回落成通用的「你和它的对话」: " + JSON.stringify(merged));
+    assert.ok(merged.tail, "分组视图底部有色带 (下一步的前提): " + JSON.stringify(merged));
+    await pgM.click('.rv-ttl .rv-ttl-sum[data-room-go="' + G + '"]');
+    await pgM.waitForFunction((g) => new URL(location.href).searchParams.get("room") === g && !new URL(location.href).searchParams.get("mrooms"), G, { timeout: 5000 });
+    await pgM.waitForTimeout(350);
+    const roomView = await pgM.evaluate(() => { const th = document.querySelector("#thread"); return { tail: th.classList.contains("tail-tint"), bg: getComputedStyle(th).backgroundImage, rgb: th.style.getPropertyValue("--tail-rgb") }; });
+    assert.ok(!roomView.tail && roomView.bg === "none" && !roomView.rgb, "进 room 视图: detail 底部不沿用分组视图的色带: " + JSON.stringify(roomView));
+    await pgM.close();
+    globalThis.__webMe = undefined; globalThis.__webRooms = undefined; globalThis.__webMerged = undefined;
+
     // a2) 只有 member (URL 不带 mrooms): 自动补全该成员的全部 rooms; 每个 room 标题底色 = 其消息高亮色
     const pgA = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     await pgA.goto(base + "/role?id=t-ticket&role=" + enc(TB) + "&room=", { waitUntil: "load" });
