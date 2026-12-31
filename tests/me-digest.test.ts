@@ -4,7 +4,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { digestDue, digestFacts, digestText } from "../src/shared/me-shadow.js";
+import { ANSWER_SURFACE_MAX, answersOf, digestDue, digestFacts, digestText, freshAnswers, type Candidate, type EvRow } from "../src/shared/me-shadow.js";
+import { meRoomId } from "../src/daemon/me-room.js";
 import type { RoomOp } from "../src/shared/room.js";
 
 const U = "feishu:ou_test";
@@ -46,6 +47,23 @@ assert.match(t, /今天 1 次代答/);
 assert.match(t, /\[r\.4\] chat:wrX: \[\.me 代发\] 选 B/);
 assert.ok(!t.includes("r.5") && !t.includes("r.6"));
 
+// ── 他回了候选 (纯核): 与 cand adopt 同一把尺子; 取他最近一句; 说不清的话封顶放行 ──
+{
+  const meRoom = meRoomId(U), dm = "feishu:user:ou_test";
+  const cand = (id: string, status: Candidate["status"] = "briefed"): Candidate => ({ id, at: 1, situation: "s", choice: "c", scope: "", evidence: ["a", "b"], status, briefedAt: 100 });
+  const R = (o: Partial<EvRow> & { id: string; at: number }): EvRow => ({ room: dm, text: "", byUser: true, proxy: false, ...o });
+  const brief = R({ id: "b", at: 101, room: meRoom, byUser: false, text: "- C1 · x\n- C2 · y\n- C3 · z" });
+  const rows = [brief, R({ id: "e1", at: 110, text: "好" }), R({ id: "e2", at: 120, text: "采纳 C1" }), R({ id: "e3", at: 130, text: "驳回 C1" }),
+    R({ id: "e4", at: 140, text: "> 采纳 C2\n\n好的" }), R({ id: "e5", at: 150, room: "chat:other", text: "采纳 C3" })];
+  const got = answersOf([cand("C1"), cand("C2"), cand("C3"), cand("C4"), cand("C5", "adopted")], rows, meRoom, dm);
+  assert.deepEqual(got.map((a) => a.key), ["C1@e3"], "只有点名的、他自己写的、在单聊或 me-room 的: C1 取最近一句; 引用块里的 C2 / 别的群里的 C3 / 泛泛的「好」都不放行");
+  assert.deepEqual(answersOf([cand("C1")], [R({ id: "m", at: 120, room: meRoom, text: "采纳 C1" }), brief], meRoom, dm).map((a) => a.key), ["C1@m"], "me-room 里的也算");
+  assert.deepEqual(answersOf([cand("C1")], [R({ id: "x", at: 120, text: "采纳 C1", proxy: true }), brief], meRoom, dm), [], "代发不算");
+  assert.deepEqual(answersOf([cand("C1")], [R({ id: "x", at: 120, text: "采纳 C1" })], meRoom, dm), [], "me-room 里没有简报行 = 不放行");
+  assert.equal(freshAnswers(got, { "C1@e3": ANSWER_SURFACE_MAX - 1 }).length, 1);
+  assert.equal(freshAnswers(got, { "C1@e3": ANSWER_SURFACE_MAX }).length, 0, "放行满次数就不再放");
+}
+
 // ── 命令行: cand add 同证据重跑不叠复本; brief 的 briefed 快照读侧折成一条; digest --done 记当天 ──
 const root = mkdtempSync(join(tmpdir(), "me-digest-"));
 const state = join(root, "state");
@@ -77,4 +95,25 @@ assert.ok(g.go && g.vars.work.includes("每日摘要"), "21 点后摘要到期, 
 assert.match(run(["digest"]), /^\*\*今日摘要\*\*: 今天 0 次代答, 派出 0 件, 等你 0 件$/);
 run(["digest", "--done"]);
 assert.ok(!J(run(["gate"])).vars?.work?.includes("每日摘要"), "交过后当天不再出现");
+
+// ── 命令行: z 在单聊点名 C1 → gate 放行 (封顶 3 次) → 用那行 id adopt 成功 ──
+const meRoom = meRoomId(U);
+const dm = "feishu:user:ou_test";
+const BR = NOW + 60_000;
+writeFileSync(join(state, "rooms", "me%3Ax.jsonl"), [
+  { op: "open", at: NOW, room: meRoom, kind: "dm", by: { kind: "daemon", id: "corps" } },
+  msg("m.1", BR, { room: meRoom, kind: "say", text: "- C1 · 二选一 → 选改动面小的" }),
+].map((o) => JSON.stringify(o)).join("\n") + "\n");
+const dmRows = (rows: RoomOp[]) => writeFileSync(join(state, "rooms", "feishu%3Auser%3Aou_test.jsonl"),
+  [{ op: "open", at: NOW, room: dm, kind: "dm", by: { kind: "daemon", id: "corps" } }, ...rows.map((r) => ({ ...r, room: dm }))].map((o) => JSON.stringify(o)).join("\n") + "\n");
+const say = (id: string, at: number, text: string, extra: Record<string, unknown> = {}) => msg(id, at, { author: H, kind: "say", origin: "inbound", text, ...extra });
+dmRows([say("d.1", BR + 1000, "好"), say("d.2", BR + 2000, "> 采纳 C1\n\n先看看")]);
+assert.ok(!J(run(["gate"])).go, "泛泛的好 / 引用块里的编号: 不放行");
+dmRows([say("d.1", BR + 1000, "好"), say("d.3", BR + 3000, "采纳 C1")]);
+const g1 = J(run(["gate"]));
+assert.ok(g1.go && g1.vars.work.includes("他回了候选") && g1.vars.work.includes("账本 d.3") && g1.vars.work.includes("--evidence"), "点名后放行, 工作单带证据行 id");
+assert.ok(J(run(["gate"])).go && J(run(["gate"])).go, "说不清的话再放行 2 次");
+assert.ok(!J(run(["gate"])).go, "第 4 次封顶, 不再放行");
+assert.deepEqual(J(run(["cand", "adopt", "C1", "--evidence", "d.3"])), { ok: true, adopted: "C1", rule: "R1" }, "单聊里的那行当证据: 采纳成功");
+assert.match(readFileSync(join(inst.dir, "profile.md"), "utf8"), /R1 · 情境: 二选一/);
 console.log("me-digest ok");
