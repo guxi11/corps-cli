@@ -12,6 +12,7 @@ import { agentCli, agentCliNamed } from "./cli/index.js";
 import { isCodexHookReviewPane, parseModalOptions, pickAutoAllowAnswer, parseConfirmContext, modalFingerprint, modalCallFingerprint, looksLikePicker, type ModalPaneVerdict } from "../../shared/modal-pane.js";
 import { makeClickGuard } from "../card-port.js";
 import { isAutoWindowActive } from "../session-cache.js";
+import { windowKeyForTarget } from "../owners.js";
 import { dispatchPickerPolicy, pickerPolicy, pressNoticeOf } from "../picker-policy.js";
 import { runTmux } from "../spawn-tmux.js";
 import { errText } from "../last-response.js";
@@ -403,7 +404,7 @@ export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps
         return;
       }
       const ctx = parseConfirmContext(v.screen);
-      const policy = pickerPolicy(cfg, cliOf(a), ctx, isAutoWindowActive(a.target));
+      const policy = pickerPolicy(cfg, cliOf(a), ctx, isAutoWindowActive(windowKeyForTarget(a.target)));
       if (policy.decision === "leave") {
         log.info({ target: a.target, reason: policy.reason }, "picker sentinel: independent approval left on CLI");
       }

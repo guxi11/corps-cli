@@ -51,8 +51,8 @@ import { holdWhilePresent } from "../shared/tty-presence.js";
 import { pickedIds, type Card, type CardAction, type CardButton } from "../shared/transport.js";
 import { cardActionOf, type Frame } from "./transport/wecom/index.js";
 import { makeClickGuard, resolveCardPort, type CardPort } from "./card-port.js";
-import { cardDestOf, dmOfPrincipal, mayWriteAlways, ownerOfWindowKey, windowKeyOf, type OwnerView } from "../shared/owner-model.js";
-import { ownerView } from "./owners.js";
+import { cardDestOf, dmOfPrincipal, mayWriteAlways, ownerOfWindowKey, type OwnerView } from "../shared/owner-model.js";
+import { ownerView, windowKeyForTarget } from "./owners.js";
 
 export type { CardPort } from "./card-port.js";
 
@@ -1022,7 +1022,8 @@ const cardRouteOf = (target: string, ov: OwnerView | undefined = ownerView()): C
   const owner = ov?.ownerOf(target);
   const enforced = ov?.enforced() ?? false;
   const dest = cardDestOf(enforced, owner, target, dmOfPrincipal);
-  return { dest, home: target, ...(owner ? { owner } : {}), ...(enforced && owner ? { windowKey: windowKeyOf(true, owner, dest) } : {}) };
+  const wk = windowKeyForTarget(target, ov);
+  return { dest, home: target, ...(owner ? { owner } : {}), ...(wk !== target ? { windowKey: wk } : {}) };
 };
 const failText = (message: string): string => message.replace(/^errcode=\S+\s*/u, "") || message;
 

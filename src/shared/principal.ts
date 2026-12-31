@@ -8,18 +8,26 @@ import { parseNs } from "./account-ns.js";
  *  `#slot` 与副机器人后缀 `~bN` 剥掉; 其余 `chat:` / `topic:` 这类是发卡去处 (pickApprover 会拿 approvers[0] 当目的地), 不是人 → undefined。 */
 export const principalOf = (s: string): string | undefined => {
   const v = (s.trim().split("#")[0] ?? "").replace(/~b\d+$/, "");
+  // 发卡去处 / 群容器 (`chat:` `thread:` `topic:`) 在任何传输下都不是人: 飞书 / Slack 的群 id 进 allowFrom 不能被数成一个人。
+  const place = (rest: string): boolean => /^(chat|thread|topic):/.test(rest);
   // 命名账号 (`feishu@sales:ou_x`) 带账号段, 原样是规范形 —— 老 `feishu:ou_x` 与它不是同一个人 (open_id 是应用级的)。
+  // `<前缀>user:x` 对所有传输都折成 `<前缀>x` (认领时写进 defaultChat 的就是 `feishu:user:ou_x`, 点击人是 `feishu:ou_x`): 命名企微与默认 bot 对称。
   const named = parseNs(v);
   if (named?.rest) {
-    // 命名企微与默认 bot 对称: `wecom@b2:user:x` = 人 `wecom@b2:x` (点击人就是这个形); `wecom@b2:chat:…` 是发卡去处不是人。
-    if (named.kind === "wecom") return named.rest.startsWith("chat:") ? undefined : named.rest.startsWith("user:") ? `${v.slice(0, v.length - named.rest.length)}${named.rest.slice(5)}` : v;
-    return v;
+    if (place(named.rest)) return undefined;
+    return named.rest.startsWith("user:") ? `${v.slice(0, v.length - named.rest.length)}${named.rest.slice(5)}` : v;
   }
   const m = /^([a-z]+):(.+)$/.exec(v);
   const [ns, id] = m ? [m[1]!, m[2]!] : ["", v];
   if (!id) return undefined;
-  if (ns === "feishu" || ns === "slack" || ns === "weixin") return `${ns}:${id}`;
-  if (ns === "" || ns === "wecom" || ns === "user") return id.startsWith("wx_") ? `weixin:${id}` : `wecom:${id}`;
+  // `user:<id>`: id 本身可带命名空间 (房间唤醒的 speaker 是 `user:` + author.id, 飞书人 = `user:feishu:ou_x`) —— 递归, 与 principalOfHuman 互逆。
+  if (ns === "user") return principalOf(id);
+  if (ns === "feishu" || ns === "slack" || ns === "weixin") {
+    if (place(id)) return undefined;
+    return `${ns}:${id.startsWith("user:") ? id.slice(5) : id}`;
+  }
+  if (ns === "wecom" && id.startsWith("user:")) return principalOf(id);
+  if (ns === "" || ns === "wecom") return id.startsWith("wx_") ? `weixin:${id}` : `wecom:${id}`;
   return ns === "chat" && id.startsWith("wx_") ? `weixin:${id}` : undefined;
 };
 

@@ -22,7 +22,8 @@ import {
 import { relayIdentOf, scrubIdentity } from "../src/shared/self-identity.js";
 import { daemonRequest } from "../src/shared/daemon-client.js";
 import { readBody } from "../src/daemon/http.js";
-import { bindOwnerView, makeOwnerView } from "../src/daemon/owners.js";
+import { bindOwnerView, makeOwnerView, windowKeyForTarget } from "../src/daemon/owners.js";
+import { principalOf } from "../src/shared/principal.js";
 import type { WizardStore } from "../src/daemon/wizard.js";
 import { makeApprovalActionHandler, makeApproveHandler } from "../src/daemon/approval.js";
 import { makeClickGuard, type CardPort } from "../src/daemon/card-port.js";
@@ -464,6 +465,39 @@ const bash = (sid: string, cmd: string) => ({ session_id: sid, cwd: "/w", tool_n
   const g = makeClickGuard(cfgOf({ approvers: ["user:alice"] }), port, log, Date.now, () => undefined);
   assert.equal(await g(action("c", "k", "alice"), "wecom:bob"), true, "没有视图: owner 被忽略, 只看 approvers");
   assert.equal(await g(action("c", "k", "mallory"), "wecom:bob"), false);
+}
+
+// ── 评审返修 (ca8fe417): principalOf 归一 / 出生盖章的命名空间提问者 / picker 窗口键 ─────────────────────
+{
+  // 1. 飞书 / Slack 群容器不是人; `<ns>:user:x` 折成 `<ns>:x` (与点击人同形)
+  assert.equal(principalOf("feishu:chat:oc_1"), undefined, "飞书群 id 不是人");
+  assert.equal(principalOf("slack:chat:C1"), undefined, "Slack 群 id 不是人");
+  assert.equal(principalOf("feishu:thread:oc_1/om_2"), undefined, "飞书话题 room 不是人");
+  assert.equal(principalOf("feishu@sales:chat:oc_1"), undefined, "命名飞书账号的群也不是人");
+  assert.equal(principalOf("feishu:user:ou_x"), "feishu:ou_x", "认领写的 feishu:user:ou_x = 点击人 feishu:ou_x");
+  assert.equal(principalOf("feishu@sales:user:ou_x"), "feishu@sales:ou_x", "命名账号对称");
+  assert.equal(principalOf("wecom@b2:user:x"), "wecom@b2:x", "命名企微不变");
+  assert.equal(principalOf("wecom@b2:chat:wr1"), undefined, "命名企微群不变");
+  const one = cfgOf({ feishu: ["feishu:ou_x", "feishu:chat:oc_1"], defaultChat: "feishu:user:ou_x" });
+  assert.deepEqual(allowedPeople(one), ["feishu:ou_x"], "单人飞书部署: 群 id 不算第二个人");
+  assert.equal(ownersEnforced(one), false, "单人飞书部署 auto 不生效 (零变化)");
+  assert.deepEqual(operatorsOf(one, "feishu"), ["feishu:ou_x"], "运营者与点击人同形");
+  assert.equal(clickAllowed({ enforced: true, operators: ["feishu:ou_x"], approvers: [], owner: undefined, actor: "feishu:ou_x" }), true, "唯一用户点得了无主卡");
+  // 2. 房间唤醒的 speaker = `user:` + author.id, author.id 自带命名空间 → 递归归一, 不拼出不存在的人
+  assert.equal(principalOf("user:feishu:ou_x"), "feishu:ou_x", "user:feishu:ou_x");
+  assert.equal(principalOf("user:wecom@b2:x"), "wecom@b2:x", "user:wecom@b2:x");
+  assert.equal(principalOf("user:alice"), "wecom:alice", "裸企微人不变");
+  assert.equal(stampOwner(undefined, principalOf("user:feishu:ou_x")), "feishu:ou_x", "无主群管家 spawn: 盖提问者本人");
+  // 3. picker 的放行窗口键与审批卡同一个函数: 生效 + 有主 = 按人; 否则 = target (今天的键)
+  const cfg2 = cfgOf({ allowFrom: ["user:alice", "user:bob"] });
+  const mem = { "chat:g#a1": { owner: "wecom:alice" }, "chat:g#steward": {} } as Record<string, unknown>;
+  const view = makeOwnerView(cfg2, () => ({ get: (t: string) => mem[t] }) as unknown as WizardStore);
+  assert.equal(windowKeyForTarget("chat:g#a1", view), "owner:wecom:alice", "生效 + 有主: picker 查按人的窗口");
+  assert.equal(windowKeyForTarget("chat:g#steward", view), "chat:g#steward", "无主: 仍按 target");
+  const off = makeOwnerView(cfgOf({ allowFrom: ["user:alice"] }), () => ({ get: (t: string) => mem[t] }) as unknown as WizardStore);
+  assert.equal(windowKeyForTarget("chat:g#a1", off), "chat:g#a1", "未生效: 返回值与今天一致");
+  assert.equal(windowKeyForTarget("chat:g#a1", undefined), "chat:g#a1", "视图没绑: 同上");
+  console.log("  ✓ 返修: principalOf 群容器不是人 · user:<ns:id> 递归 · picker 窗口键按人");
 }
 
 drainForReload();
