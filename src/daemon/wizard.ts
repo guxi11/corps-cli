@@ -858,8 +858,9 @@ const rosterEntry = (r: RosterRow, now: number, home: string): string[] => {
     r.uid ? `id ${uidShort(r.uid)}` : "",
     r.remote ? `@${r.remote.label} · 主人 ${r.remote.owner || "?"} · 链路 ${r.remote.linkUp ? "up" : "down"}` : "",
     r.className ? `领主 ${r.className}` : "",
-    r.chat ? `${r.solo ? "单聊" : "群"} ${r.chat}` : "",
-    r.cwd ? (home && r.cwd.startsWith(home) ? `~${r.cwd.slice(home.length)}` : r.cwd) : "",
+    // 远端成员: 住处就是 @节点 (上面那段), 中枢这边推出来的群名 / 工作区都不是它的。
+    r.chat && !r.remote ? `${r.solo ? "单聊" : "群"} ${r.chat}` : "",
+    r.cwd && !r.remote ? (home && r.cwd.startsWith(home) ? `~${r.cwd.slice(home.length)}` : r.cwd) : "",
     r.model ?? "",
     ctxOf(r.contextTokens),
     agoOf(r.lastActivity, now),

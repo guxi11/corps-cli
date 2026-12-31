@@ -5314,9 +5314,10 @@ const main = async (): Promise<void> => {
       const q = (b.query ?? "").trim().toLowerCase();
       const chat = (b.chat ?? "").trim().toLowerCase();
       const cwd = (b.cwd ?? "").trim().toLowerCase();
-      return (w: { name: string; address: string; description: string; expertise?: string; cwd: string; chat: string; target: string; alive: boolean }): boolean =>
+      return (w: { name: string; address: string; description: string; expertise?: string; cwd: string; chat: string; target: string; alive: boolean; remote?: { rooms: readonly string[] } }): boolean =>
         (!q || [w.name, w.address, w.description, w.expertise, w.target].some((f) => (f ?? "").toLowerCase().includes(q))) &&
-        (!chat || (w.chat ?? "").toLowerCase() === chat || (w.target ?? "").toLowerCase().includes(chat)) &&
+        // 远端成员没有 home 聊天: 坐在被问的聊天的 room 里就算这个聊天的。
+        (!chat || (w.chat ?? "").toLowerCase() === chat || (w.target ?? "").toLowerCase().includes(chat) || !!w.remote?.rooms.some((r) => r.toLowerCase() === chat)) &&
         (!cwd || (w.cwd ?? "").toLowerCase().includes(cwd)) &&
         (b.alive !== true || w.alive);
     };
