@@ -1930,7 +1930,8 @@
       if (!c.key || (c.dg === undefined && c.live === undefined)) return;
       var d = TG.detail.map[c.key] || {};
       if (c.dg !== undefined) d.dg = c.dg;
-      if (c.live !== undefined) d.live = c.live;
+      // 服务端补过这张卡 (有 dg) 却没给 live = 这一轮已收口: 清掉缓存里的旧「正在」, 否则 d.at 随 dg 每拍刷新, 旧 live 永远「新鲜」被 tgApplyDetail 贴回去。
+      if (c.live !== undefined) d.live = c.live; else delete d.live;
       d.at = now; d.tried = 1; TG.detail.map[c.key] = d; hit++;
     });
     if (hit) tgSaveDetail();
@@ -1942,7 +1943,7 @@
       var d = TG.detail.map[c.key];
       if (!d) return;
       if (d.dg && c.dg === undefined) c.dg = d.dg;
-      if (d.live && c.live === undefined && now - (d.at || 0) < TG_LIVE_FRESH_MS) c.live = d.live;
+      if (d.live && c.live === undefined && c.blocker === 'running' && now - (d.at || 0) < TG_LIVE_FRESH_MS) c.live = d.live;   // 只给持有人此刻在跑的卡
     });
   };
   var tgBucketOf = function (since) {
@@ -2155,7 +2156,7 @@
       want.forEach(function (k) {
         var d = TG.detail.map[k] || {}, g = got[k] || { tried: 1 };
         if (g.dg !== undefined) d.dg = g.dg;
-        if (g.live !== undefined) d.live = g.live;
+        if (g.live !== undefined) d.live = g.live; else delete d.live;
         d.at = now; d.tried = 1; TG.detail.map[k] = d;
       });
       tgSaveDetail();
@@ -2274,7 +2275,7 @@
     bk = kids.reduce(function (a, k) { return bkWorst(a, k.bk); }, bk);
     var quiet = open.filter(function (c) { return c.blocker !== 'running' && c.blocker !== 'stale' && c.idleMs !== undefined; });
     var idles = quiet.map(function (c) { return c.idleMs; }).concat(kids.filter(function (k) { return k.idle; }).map(function (k) { return k.idle; }));
-    var lv = cards.filter(function (c) { return c.live; }).pop();
+    var lv = cards.filter(function (c) { return c.live && c.blocker === 'running'; }).pop();   // 「正在」只认持有人在跑的卡: 空闲 / 休眠的显示最后一条消息
     return {
       bk: bk, st: bk === 'done' || bk === 'dropped' ? 'done' : bk === 'stale' ? 'stale' : 'run',
       idle: idles.length ? Math.min.apply(null, idles) : 0,

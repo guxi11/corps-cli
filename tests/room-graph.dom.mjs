@@ -2107,6 +2107,43 @@ try {
     globalThis.__extraRooms = []; globalThis.__tree = undefined; globalThis.__treeTotal = undefined;
   }
 
+  // ── 成员空闲时 chatitem 第二行不显示「正在 …」, 而是 room 最后一条消息 (z 2026-12-31: corps-76 已 idle 仍挂着「正在 Bash …」)。
+  //    根因: 卡片详情缓存 (localStorage) 里的旧 live 在服务端不再给 live 后没清, d.at 随 dg 每拍刷新, 被 tgApplyDetail 当新鲜的贴回去。
+  {
+    const R5 = "dm:lb5", R6 = "dm:lb6";
+    globalThis.__extraRooms = [R5, R6].map((id, i) => ({ ...roomFact(id, "wecom-dm", [
+      { who: who("wizard", B), name: "bob", via: "founder", since: 7, ord: 1, host: true },
+      { who: who("human", "U1"), name: "张三", via: "inbound", since: 8, ord: 2, host: false },
+    ], who("wizard", B), T0 + 900 + i), last: { seq: 2, at: T0 + 900 + i, preview: "最后一句-" + id } }));
+    const card = (key, room, extra) => ({ key, msg: key, room, holder: who("wizard", B), holderName: "bob", title: "空闲判定", openedAt: T0, dg: "1 步 · 跑 1", ...extra });
+    const nd = (c) => ({ card: c, children: [], summary: c.blocker, descendants: 0, closed: 0 });
+    const run = { tool: "Bash", target: "for i in 1 2 3", at: Date.now() - 5000 };
+    globalThis.__tree = [nd(card("lb-i5", R5, { blocker: "running", live: run })), nd(card("lb-i6", R6, { blocker: "idle", idleMs: 60000, live: run }))];
+    const pg = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errs = [];
+    pg.on("pageerror", (e) => errs.push(String(e)));
+    const look = () => pg.evaluate(([a, b]) => [a, b].map((r) => { const e = document.querySelector('.ci.top[data-room="' + r + '"]'); return e ? { live: !!e.querySelector(".ci-live"), pv: e.querySelector(".pv").textContent } : null; }), [R5, R6]);
+    await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
+    await pg.waitForSelector('.rv-list .ci.top[data-room="' + R5 + '"] .ci-live', { timeout: 8000 });
+    const A0 = await look();
+    assert.ok(A0[0].live && /正在\s*Bash/.test(A0[0].pv), "在跑的成员: 写「正在 Bash …」: " + JSON.stringify(A0));
+    assert.ok(A0[1] && !A0[1].live && A0[1].pv === "最后一句-" + R6, "卡片不在跑 (idle) 即使带着 live 也不显示 toolcall, 显示最后一条消息: " + JSON.stringify(A0));
+    // 轮收口: 服务端同一张卡转 idle、仍带 dg、不再给 live。重载页面 (详情缓存在 localStorage 里留着) 后不得把旧 live 贴回去。
+    globalThis.__tree = [nd(card("lb-i5", R5, { blocker: "idle", idleMs: 1000 })), nd(card("lb-i6", R6, { blocker: "idle", idleMs: 60000 }))];
+    await pg.reload({ waitUntil: "load" });
+    await pg.waitForSelector('.rv-list .ci.top[data-room="' + R5 + '"]', { timeout: 8000 });
+    // 首屏先画本地缓存的树快照 (stale-while-revalidate, 那时卡还是 running), 等新树回包重画。
+    await pg.waitForFunction((r) => { const e = document.querySelector('.ci.top[data-room="' + r + '"]'); return e && !e.querySelector(".ci-live"); }, R5, { timeout: 8000 }).catch(() => {});
+    await pg.waitForTimeout(500);
+    const A1 = await look();
+    assert.ok(A1[0] && !A1[0].live && A1[0].pv === "最后一句-" + R5, "成员转空闲后: 第二行 = 最后一条消息, 不再是缓存里的旧「正在」: " + JSON.stringify(A1));
+    const cached = await pg.evaluate(() => (JSON.parse(localStorage.getItem("corps.role.listTreeDetail.v1") || "{}").map || {})["lb-i5"]);
+    assert.ok(cached && cached.live === undefined, "详情缓存里的旧 live 随服务端不再给而清掉: " + JSON.stringify(cached));
+    assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join("; "));
+    await pg.close();
+    globalThis.__extraRooms = []; globalThis.__tree = undefined;
+  }
+
   // ── 根排在已加载页之外的对话也要有下游 (z 反馈「刷新后顶层的 children 还是没了」):
   //    树按根分页 (首屏 60 棵), 一间热群几百条根账把别的对话的根挤出首屏; 列表顶层却来自全部 room, 被挤出的对话走平铺兜底 (kids: []) ——
   //    前端要对「露出来、却没有已加载根落在它名下」的顶层按 room 补树 (treeRooms=), 刷新后照样有下游。
