@@ -1753,6 +1753,9 @@ button.du-pill { cursor: pointer }
 .dag-seg button.on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line) }
 .dg { display: flex; flex-direction: column; gap: 10px; min-width: 0 }
 .dg-i { display: flex; flex-direction: column; gap: 4px; min-width: 0 }
+/* 右栏依赖图常有几千 px 高、只露一屏: 顶层每棵树视口外不排版 (开 room 时同步排版的一半在这里), 估高取实测中位数, 排过一次就记住真高。
+   content-visibility 自带 paint 包含会裁掉溢出的绘制 (卡的 flash 外圈 3px / 焦点框): 用 3px 内边距 + -3px 外边距把框撑大, 卡的位置不动。 */
+.dg > .dg-i { content-visibility: auto; contain-intrinsic-height: auto 250px; margin: -3px; padding: 3px }
 /* 缩进连线与左栏对话列表 (.ci .tr) 同一套语言: 同色 --rail / 同宽 --tr-w / 同缩进 --tr-step / 同圆角拐角 (┗ 末子, ├ 非末子)。
    每个子卡自带两段线: ::before = 从父卡底画到本卡标题行的拐角 (末子到此收尾), ::after = 非末子的竖线续到下一兄弟; 兄弟间 6px 缝由 top:-6px / bottom:-6px 补齐, 竖线不断。
    --ey = 拐角到卡顶的距离 (卡: 标题行中线; 「看不到的上层」占位: 单行文字中线)。 */
