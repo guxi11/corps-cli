@@ -188,7 +188,7 @@ const hasEnv = (command: string | undefined, name: string): boolean =>
 export const isCorpsCodexHook = (command: string | undefined): boolean =>
   Boolean(hasEnv(command, "CORPS_CONFIG") && (hasEnv(command, "CORPS_DAEMON_SOCK") || hasEnv(command, "CORPS_DAEMON_BASE")) && /\/cli\/codex-hook\.js'?$/.test(command ?? ""));
 
-export const codexHookGroups = (command: string, timeout: number, statusMessage = "等待企业微信审批"): string =>
+export const codexHookGroups = (command: string, timeout: number, statusMessage = "等待聊天里审批"): string =>
   `[{matcher=".*",hooks=[{type="command",command=${JSON.stringify(command)},timeout=${timeout},statusMessage=${JSON.stringify(statusMessage)}}]}]`;
 
 /** Trust only our exact invocation-local definitions, leaving other hooks alone. */

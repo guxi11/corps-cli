@@ -192,6 +192,21 @@ assert.equal(await meRowMirror(row({}), undefined, { ...fbDeps, latestSaid: () =
 assert.deepEqual(fbChan, ["chat:topic1|p9"], "回退到的发生地是频道帖 → 评论回原帖");
 assert.equal(fbSent.length, 3, "评论路径不再私发");
 
+// 主动简报 / 每日摘要: me 写 chat_say({room: me-room, to:[human:用户]}) —— hub 接受 (人是 me-room 成员), 不唤醒谁、不开 duty;
+// 出站不查最近的发生地 (帖), 固定发用户单聊; 带 re 的答复、点名别人的话仍按发生地。
+const briefV = hub.append(room, { author: ME, kind: "say", text: "今日摘要", to: [H1], origin: "tool" });
+assert.ok(briefV.ok, "chat_say 的 to 点名 human 被 judge 接受");
+assert.deepEqual(briefV.ok && briefV.row.wake, [], "只是指出对谁说: 不唤醒");
+const toUser = row({ to: [H1], kind: "say" });
+const tuSent = fbSent.length;
+assert.equal(await meRowMirror(toUser, undefined, fbDeps), true);
+assert.deepEqual(fbSent.slice(tuSent).map((x) => x.principal), ["user:tester"], "to 点名用户本人且无 re → 单聊, 不进最近的帖");
+assert.equal(await meRowMirror(toUser, undefined, { ...fbDeps, replyToSource: async () => { throw new Error("不该评论回帖"); } }), true);
+await meRowMirror(row({ to: [{ kind: "wizard", id: "w1" }], kind: "say" }), undefined, fbDeps);
+assert.equal(fbSent.at(-1)?.principal, "feishu:thread:C/R", "点名的不是用户本人 → 仍按发生地");
+await meRowMirror(row({ to: [H1], re: ["nope"], kind: "reply" }), undefined, fbDeps);
+assert.equal(fbSent.at(-1)?.principal, "feishu:thread:C/R", "带 re 的答复仍按发生地");
+
 // ── ④ 审批卡路由: me 会话 target 剥 #tag → 用户 DM chatid ────────────────
 assert.equal(targetChatId("user:tester#me"), "tester", "me 的审批卡一律到用户私聊");
 assert.equal(targetChatId("user:abc"), "abc");

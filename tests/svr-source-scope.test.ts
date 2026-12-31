@@ -53,10 +53,10 @@ const run = async (): Promise<void> => {
   await get(routes.world, "id=tL");
   assert.equal(asked.at(-1), undefined, "旧票据 (没署名) 看合并视图");
 
-  assert.equal((await get(routes.turn, "id=tA&turn=tB")).status, 404, "A 的票据打不开 B 的那一轮");
+  assert.equal((await get(routes.steps, "id=tA&turn=tB")).status, 404, "A 的票据打不开 B 的那一轮");
   assert.equal((await get(routes.tool, "id=tA&turn=tB&use=x")).status, 404, "工具体同样");
-  assert.equal((await get(routes.turn, "id=tA&turn=tA")).ok, true, "自己的那一轮照常");
-  assert.equal((await get(routes.turn, "id=tA&turn=tL")).ok, true, "没署名的旧记录不分区 (兼容)");
+  assert.equal((await get(routes.steps, "id=tA&turn=tA")).ok, true, "自己的那一轮照常");
+  assert.equal((await get(routes.steps, "id=tA&turn=tL")).ok, true, "没署名的旧记录不分区 (兼容)");
 
   const ca = await get(routes.wizard, `id=tA&role=${encodeURIComponent(T)}&card=1`);
   assert.equal(ca.ledger, true, "账本归 A: A 的票据读本地账本");

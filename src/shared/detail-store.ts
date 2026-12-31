@@ -264,6 +264,30 @@ export interface CharterRecord {
   lineage?: CharterLineage;
 }
 
+// 感知判决 —— perceptron 一次性判决 (wrc.channel.monitor.mode = oneshot, daemon/perceive-oneshot.ts) 的一份输入与输出。
+// 一次性判决没有 pane, 也就没有 turn 记录; rolepage 的 monitor 判断详情靠它显示「喂给模型的是什么、模型回了什么」。
+// 一句人话一条 (id = perceive:<人话 id>), 重判覆盖; 进 TTL 与 turn 同寿。不借 turn 来装: 那会算进轮次与用量。
+export interface PerceiveRecord {
+  kind: "perceive";
+  id: string;
+  createdAt: number;
+  /** perceptron 的 target (`…#monitor`)。 */
+  target: string;
+  room: string;
+  /** 被判的人话 id。 */
+  re: string;
+  /** 喂给模型的 prompt 原文。 */
+  input: string;
+  /** 模型原文 (调用失败 = 没有)。 */
+  output?: string;
+  /** verdict = 模型判决已落账; host = 没成, 已交 host; skipped = 没成, 那句已被判过 / 被新人话取代。 */
+  outcome: "verdict" | "host" | "skipped";
+  /** 没成的原因。 */
+  why?: string;
+  ms: number;
+  model?: string;
+}
+
 export interface CharterLineage {
   parent: string;
   kind: "clone" | "spawn";
@@ -277,7 +301,8 @@ export type DetailRecord =
   | TurnDetailRecord
   | MarkDetailRecord
   | PostDetailRecord
-  | ChatTicketRecord;
+  | ChatTicketRecord
+  | PerceiveRecord;
 
 export interface DetailStore {
   recordTool(rec: Omit<ToolDetailRecord, "kind" | "createdAt"> & { createdAt?: number }): void;

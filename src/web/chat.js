@@ -5,7 +5,7 @@
 //   右栏  room 历史 (author / to / re / status 都是账本行上的显式字段, 点一条消息可以展开
 //         产出它的那一轮的过程框), 或一个 wizard 与它相关的消息 (它说的 / 点名它的 / 回它那几条的)。
 //
-// 数据面 (全部 GET, ?id= 是票据): /api/world · /api/room · /api/wizard · /api/turn · /api/tool
+// 数据面 (全部 GET, ?id= 是票据): /api/world · /api/room · /api/wizard · /api/tool
 // 视角状态 (room / role / all) 全在 URL 里。
 //
 // 无构建步骤: 保持 var / function 写法, 直接被浏览器加载。
@@ -24,11 +24,20 @@
   var W = { at: 0, rooms: [], webMerged: {}, nodes: [], channels: [], uidTargets: {}, chatNames: {}, names: {}, degraded: false };
   var D = { mode: '', roomId: '', role: '', uid: '', at: 0, msgs: [], notes: [], total: 0, earlier: '', room: null, label: '', members: [], duties: [], verdicts: {}, monitorRounds: [], monitorShared: false, wizard: null, sessions: [], session: 'all', ledger: true, schedules: [], charterBrief: null, charters: null, stream: null, streamOld: [], streamMore: false, streamSess: '', streamSig: '', stats: null };
   var S = { charter: null, selKey: '', charterTop: null, charterMap: {}, memberRoom: null, hlSel: '' };
+  var BASE_TITLE = document.title;   // 服务端注入的「Corps v<版本>」; 各 role 页签标题挂在它前面, 不在前端写死版本
+  // 页签标题 = (未读总数) + 正文; 正文记在 S.titleBase, 未读数 (S.unTotal, renderList 累计) 变了只重拼前缀
+  var setTitle = function (base) {
+    if (base !== undefined) S.titleBase = base;
+    var n = S.unTotal || 0;
+    document.title = (n > 0 ? '(' + (n > 99 ? '99+' : n) + ') ' : '') + (S.titleBase || BASE_TITLE);
+  };
   // 侧栏列表 = 全部 room, 按最近动静降序 (不再有时间窗筛选)。
   var scopedRooms = function () {
     return (W.rooms || []).slice().sort(function (a, b) { return (b.last ? b.last.at : 0) - (a.last ? a.last.at : 0); });
   };
 
+  // 打开时的 #锚 (#stats / #me 直达面板): URL 同步 (syncUrl) 会在启动途中把 fragment 抹掉, 所以先记下来。
+  var BOOT_HASH = location.hash;
   var esc = function (s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -176,6 +185,10 @@
           }
           return '';
         } });
+      // 表格自带横滑容器 (M-08): 只有 .tbl-w 滚, 页面不横向溢出; 样式在 shared/detail-render.ts SHARED_CSS。
+      var rules = mdInst._i.renderer.rules;
+      rules.table_open = function (tk, idx, opts, env, self) { return '<div class="tbl-w">' + self.renderToken(tk, idx, opts); };
+      rules.table_close = function (tk, idx, opts, env, self) { return self.renderToken(tk, idx, opts) + '</div>'; };
     }
     return mdInst._i;
   };
@@ -185,8 +198,13 @@
     if (i) return i.render(String(text || ''));
     return '<p>' + esc(text).replace(/\n/g, '<br>') + '</p>';
   };
-  // 服务端渲染的 turn 片段把正文原文放在 <script class=md-src> 里 (免转义歧义),
-  // 由页面填进 .md-body —— 711353b 换读侧时把这一步丢了, 气泡只剩空壳。
+  // 服务端渲染的 turn 片段把正文原文以 JSON 字符串放在 <script class=md-src> 里 (shared/detail-render.ts mdSrc;
+  // 不做 HTML 实体转义 —— script 内容不会被解码, 转义了就是双重转义), 由页面 JSON.parse 还原后填进 .md-body —— 711353b 换读侧时把这一步丢了, 气泡只剩空壳。
+  var mdSrcText = function (src) {
+    var raw = src.textContent || '';
+    try { var v = JSON.parse(raw); if (typeof v === 'string') return v; } catch (e) { /* 老格式: 原文直放 */ }
+    return raw;
+  };
   var fillMd = function (scope) {
     var i = null;
     try { i = mdInst(); } catch (e) { return; }
@@ -195,7 +213,7 @@
       var src = b.querySelector('script.md-src'), body = b.querySelector('.md-body');
       if (!src || !body || body.dataset.rendered === '1') return;
       var lead = body.querySelector(':scope > .to-in');
-      body.innerHTML = i.render(src.textContent || '');
+      body.innerHTML = i.render(mdSrcText(src));
       if (lead) {
         var p = body.firstElementChild;
         (p && p.tagName === 'P' ? p : body).prepend(lead, ' ');
@@ -593,21 +611,978 @@
       : rankTip(steward, host, lead);
     return '<span class="gs-gear' + (host ? ' gs-host' : '') + '" title="' + esc(tip) + '">' + gearIcon(g, 'gs-ico', 11) + '</span>';
   };
+  // ══ 关系图 (统计旁的面板, 与统计共用正文窗口) ══
+  var graphEl = $('#graph-in');
+  // ── 二部图 ─────────────────────────────────────────────────────────
+  var participants = function (rooms) {
+    var seen = {};
+    (rooms || []).forEach(function (r) {
+      (r.members || []).forEach(function (m) {
+        if (m.role === 'monitor') return;   // 兜底: monitor 不当成员画进图 (新数据已在服务端从 members 里排除)
+        var id = nodeIdOf(m.who);
+        if (id) seen[id] = true;
+      });
+    });
+    // 画在图上的 room, 它的成员一个都不能缺: 以前这里按活跃度 / 时间窗再筛一遍成员,
+    // 被筛掉的成员没有节点, room 的成员边画不出来, 两人 dm 就剩一个孤零零的 room 胶囊。
+    // room 本身已经按时间窗 / 未决 duty 取舍过, 成员跟着 room 走。
+    return Object.keys(seen).map(nodeOf);
+  };
+  // ── 力导向图 ───────────────────────────────────────────────────────
+  //  room = 胶囊, 人 = 方块, wizard = 圆点 (填色 / 外圈示意 working · idle · warm · cold)。
+  //  边三种: 成员 (细灰) / host → room (橙色加粗) / 两个 wizard 的 dm 收成的直连线 (点线 = 打开那个 room)。
+  //  布局 = stress majorization (无依赖, 见 gStep): 初次出图从径向树起点一次排到收敛,
+  //  之后在帧循环里继续松弛; 拖节点会升温, 邻居跟着走, 松手后放开它继续排布。
+  //  数据刷新只做增量: 节点对象 (坐标 / 速度) 常驻在 S.gnodes, 新来的落在邻居旁, 没了的删掉,
+  //  其余只改样式 / 文字 —— 不整图重建、不重排; 只有节点或边真的增减才给模拟补一点热量。
+  // 有人 (human) 的 room 始终画 room 节点; 只有恰好两个 wizard 才收成直连线。
+  var directPair = function (r, people) {
+    if (r.channel) return null;   // 频道名下的 room (帖子 / 存档) 必须留成 room 节点: 它要被画进频道框, 收成直连线就出框了
+    var ids = {}, human = false;
+    (r.members || []).forEach(function (m) {
+      if (m.role === 'monitor') return;   // monitor 不是成员, 不参与「两人 wizard 收成直连线」的判断
+      var id = nodeIdOf(m.who);
+      if (!id) return;
+      ids[id] = true;
+      if (m.who.kind !== 'wizard') human = true;
+    });
+    var ks = Object.keys(ids);
+    if (human || ks.length !== 2) return null;
+    var have = {};
+    people.forEach(function (p) { have[p.target] = true; });
+    return have[ks[0]] && have[ks[1]] ? ks : null;
+  };
+  // 刚结束: 空闲 (busy→idle) 后 FADE_MS 内, 节点从醒目色渐变回常态色。结束时刻 = 名册的 lastTs (空闲时它就是最后一次写盘, 即那一轮收口),
+  // 所以页面重载 / 晚开页也能按「已过多久」补算剩余 fade, 不重播满程; 不另记状态、不给每个节点挂 JS 定时器 ——
+  // 动画是 CSS (负 animation-delay 对齐进度), 世界视图 6s 一拍的重画顺带摘掉过期的 class。只认有注册表事实的 (known): 占位节点的 lastTs 是 room 动静, 不是收口。
+  var FADE_MS = 180000;
+  var fadeAtOf = function (n) {
+    if (n.kind === 'human' || !n.known || !n.lastTs || stateOfNode(n) !== 'idle') return 0;
+    var el = srvNow() - n.lastTs;
+    return el >= 0 && el < FADE_MS ? n.lastTs : 0;
+  };
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  var nodeR = function (p) { return NODE_R; };
+
+  // 帽子要戴的「头顶」半径: 奇数边是尖 (外接圆半径), 偶数边是平顶 (内切圆半径 = r·cos(π/n)), 圆就是圆。
+  var topR = function (n, r) { return n && n % 2 === 0 ? r * Math.cos(Math.PI / n) : r; };
+  // 图上 room 胶囊里的字: 帖子 room 在频道框里, 名字本来就不带频道名 (见 topicName); 完整名在 tooltip。
+  // 旧的频道 room (kind=channel) 现在只是只读存档, 名字前冠「存档 · 」(再配 .arch 的弱化样式)。
+  var graphLabel = function (r) {
+    var l = roomLabelOf(r);
+    return isContainer(r) ? '存档 · ' + l : l;
+  };
+  // ── 频道框 ──
+  // 频道不是 room, 但图上要把它名下的 room (topic room / 旧帖子 room / 存档频道 room) 框在一起。框 = 每个在**这个窗口里真有 room** 的频道一个
+  // (窗口内一个 room 都没有的频道整框不出, 连标题一起隐藏); 里面只装「窗口内画出来的」room; 人 (wizard / 用户) 不进框, 布局时被推到框外。框不是节点: 它由一个看不见的 hub 节点 (id `c:<topic_id>`, 用虚拟边连着框内每个 room) 把
+  // 一个频道的 room 聚在一起, 再按框内 room 的包围盒现算矩形 (gFrameBox); hub 不画、不参与碰撞, 虚拟边 (virt) 不画、不参与交叉 / 让点。
+  var channelFrames = function (rooms) {
+    var by = {}, order = [];
+    var touch = function (id, name, host) {
+      if (!by[id]) { by[id] = { id: 'c:' + id, cid: id, name: '', host: null, rooms: [] }; order.push(id); }
+      var f = by[id];
+      // 服务端的原始占位 (`chat:<id>`) 不算名字: 后面哪个来源有真名就用它。
+      if (name && name !== 'chat:' + id && (!f.name || f.name === 'chat:' + id)) f.name = name;
+      if (host && !f.host) f.host = host;
+      return f;
+    };
+    (W.channels || []).forEach(function (c) { touch(c.id, c.name, c.host); });
+    // room.channel.name 是读时算的 (可能已掺进 chatNames 的 cwd 自动名): 只把频道**自己那个 room 的人起 title**
+    // 当名字用 (room_name 过的才算人起的名字); 帖子 room 的 title 是帖子名, 不能拿来命名频道。
+    rooms.forEach(function (r) { if (r.channel && r.channel.id) touch(r.channel.id, isContainer(r) ? r.title : '', r.channel.host).rooms.push(r.id); });
+    return order.filter(function (id) { return by[id].rooms.length; }).sort().map(function (id) {
+      var f = by[id]; f.name = channelName(f.cid, f.name);
+      return f;
+    });
+  };
+  // 文字宽的估值 (12px 粗体): 汉字 / 全角 12.5, emoji 15, 其余 7。
+  var textW = function (t) {
+    return Array.from(String(t)).reduce(function (w, ch) { var c = ch.codePointAt(0); return w + (c > 0xffff ? 15 : c >= 0x2e80 ? 12.5 : 7); }, 0);
+  };
+  // 胶囊里 13px 字的宽度 (px): 汉字 / 全角 13, emoji 15, 其余 7.2。
+  var gCharW = function (ch) { var c = ch.codePointAt(0); return c > 0xffff ? 15 : c >= 0x2e80 ? 13 : 7.2; };
+  var gTextW = function (t) {
+    return Array.from(String(t == null ? '' : t)).reduce(function (w, ch) { return w + gCharW(ch); }, 0);
+  };
+  // 胶囊每行名字的像素预算 (不含图标): 窄屏 ~9 个汉字, 宽屏 ~12 个汉字; 折两行合计比原来的单行上限更长。
+  var gRoomLineW = function () { return (panelBox().w || 332) <= 420 ? 122 : 170; };
+  // 名字折成至多两行 (按真字宽折断): 放得下一行就一行, 否则找让较长一行最短的折点 (两行尽量均衡,
+  // 胶囊不会为第一行撑到满宽); 两行还放不下就第二行末尾截断加省略号。完整名留在 tooltip (<title>)。
+  var roomLabelLines = function (label) {
+    var maxW = gRoomLineW();
+    var cs = Array.from(String(label == null ? '' : label));
+    var totalW = gTextW(cs.join(''));
+    if (totalW <= maxW || cs.length < 2) return [cs.join('')];
+    var best = 0, bestMax = Infinity, w1 = 0;
+    for (var k = 1; k < cs.length; k++) {
+      w1 += gCharW(cs[k - 1]);
+      if (w1 > maxW) break;
+      var w2 = totalW - w1, mm = Math.max(w1, w2);
+      if (w2 <= maxW && mm < bestMax) { bestMax = mm; best = k; }
+    }
+    if (best) return [cs.slice(0, best).join(''), cs.slice(best).join('')];
+    var line = '', w = 0, i = 0;
+    while (i < cs.length) { var cw = gCharW(cs[i]); if (w + cw > maxW && line) break; line += cs[i]; w += cw; i++; }
+    var l2 = [], w2 = 0, ew = gCharW('…');
+    while (i < cs.length) { var c2 = gCharW(cs[i]); if (w2 + c2 + ew > maxW) break; l2.push(cs[i]); w2 += c2; i++; }
+    return [line, l2.join('') + '…'];
+  };
+  // 框的标题: 频道名 + 领主冠 + 「领主」名 (频道绑的 host 身份就是领主; 没绑显示「未绑领主」; 冠是 FT_CROWN 占位字的位置上叠的小 svg, 见 syncFrameCrown) ; 窄屏截得更短 (monitor 不在标题里, 它是 room 节点旁的小节点, 见 graphModel)。w = 标题像素宽 (框宽 minW 按它兜底)。
+  var FT_CROWN = '\u3000';   // 全角空格: 标题文字里给领主冠留的位置 (测它的起点放冠)
+  var frameTitle = function (f) {
+    var narrow = (panelBox().w || 332) <= 420;
+    var name = clipText(f.name, narrow ? 8 : 14);
+    var host = f.host && f.host.name ? clipText(f.host.name, narrow ? 7 : 12) : '';
+    var tail = host ? ' · ' + FT_CROWN + ' 领主 ' + host : ' · 未绑领主';
+    return { name: name, tail: tail, bound: !!host, w: textW(name + tail) };
+  };
+  var FR_PAD = 12, FR_HEAD = 26;   // 框离框内 room 的边距 / 顶部标题条高
+  // 框的矩形: 框内 room 的包围盒 (胶囊 ±3 / ±16) 外扩 FR_PAD, 顶上多留标题条, 宽不小于标题 (框一定有 room: 空频道不出框)。
+  // X / Y 把布局坐标映成屏幕坐标 (布局里传恒等), 边距是固定像素, 不随视野缩放。
+  var gFrameBox = function (f, X, Y) {
+    var minW = frameTitle(f).w + 24;
+    var x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    f.nodes.concat(f.mons || []).forEach(function (p) {
+      var hh = (p.h || 26) / 2 + 3, hw = p.w / 2 + 3, x = X(p), y = Y(p);
+      x0 = Math.min(x0, x - hw); x1 = Math.max(x1, x + hw); y0 = Math.min(y0, y - hh); y1 = Math.max(y1, y + hh);
+    });
+    x0 -= FR_PAD; x1 += FR_PAD; y0 -= FR_PAD + FR_HEAD; y1 += FR_PAD;
+    return { x0: x0, x1: Math.max(x1, x0 + minW), y0: y0, y1: y1 };
+  };
+  // 这一轮想画的图 (纯数据, 不碰坐标): 节点 + 边, 边按身份去重。
+  var graphModel = function (rooms, people, directs) {
+    var nodes = [], links = [], seen = {}, have = {};
+    rooms.forEach(function (r) {
+      // 胶囊按真实字宽估 (13px: 汉字 13 / emoji 15 / ASCII 7.2), 名字折两行 (见 roomLabelLines);
+      // 选中的 room 名字加粗 (见 CSS .rv-room.on > text), 字宽再 ×1.14, 胶囊跟着撑开, 免得字溢出边框 / 压到两侧 chevron.
+      // 图标 (emoji / #️⃣) + 空格按 ~22px 估, 实际图标在 nodeHtml 里画。
+      var label = graphLabel(r);
+      var lines = roomLabelLines(label);
+      var sel = !!D.roomId && D.roomId === r.id;
+      var lineW = lines.reduce(function (m, l) { return Math.max(m, gTextW(l)); }, 0) * (sel ? 1.14 : 1);
+      var w = Math.max(64, 8 + 22 + lineW + 10);
+      var h = lines.length > 1 ? 40 : 26;
+      nodes.push({ id: 'r:' + r.id, ref: r, label: label, lines: lines, isRoom: true, w: w, h: h, r: Math.max(w, 22) / 2 });
+    });
+    people.forEach(function (p) {
+      have['p:' + p.target] = true;
+      nodes.push({ id: 'p:' + p.target, ref: p, isRoom: false, w: 0, r: nodeR(p) });
+    });
+    var add = function (l) { if (!seen[l.key]) { seen[l.key] = true; links.push(l); } };
+    rooms.forEach(function (r) {
+      (r.members || []).forEach(function (m) {
+        var pid = 'p:' + nodeIdOf(m.who);
+        // host 边方向 = room → host (线从 room 出发, 箭头落在 host 的圆点边上); 普通成员边无向、同样粗细。
+        if (have[pid]) add({ key: 'm|' + r.id + '|' + pid, a: 'r:' + r.id, b: pid, room: r.id, host: !!m.host });
+      });
+    });
+    // 频道框: 每个频道一个 hub + 连向框内各 room 的虚拟边 (不画)。归属由框表达, 不再有「帖子 → 频道 room」的弱连线。
+    var frames = channelFrames(rooms);
+    frames.forEach(function (f) {
+      nodes.push({ id: f.id, hub: true, ref: f, isRoom: false, w: 0, r: 0 });
+      f.rooms.forEach(function (rid) { add({ key: 'f|' + f.id + '|' + rid, a: f.id, b: 'r:' + rid, room: rid, virt: true }); });
+    });
+    // 框与框之间再串一条虚拟边: 否则没有真实边连着的框 (只有孤立 host 的频道) 会被当成不连通块甩到图的远处。
+    frames.forEach(function (f, i) { if (i) add({ key: 'f|' + frames[i - 1].id + '|' + f.id, a: frames[i - 1].id, b: f.id, room: '', virt: true }); });
+    // 节点级 host: 在任一 room 里是 host 就戴礼帽 (边上不再有箭头)。
+    var hostIds = {};
+    links.forEach(function (l) { if (l.host) hostIds[l.b] = true; });
+    nodes.forEach(function (n) { if (hostIds[n.id]) n.host = true; });
+    (directs || []).forEach(function (d) {
+      add({ key: 'd|' + d.room.id, a: 'p:' + d.pair[0], b: 'p:' + d.pair[1], room: d.room.id, direct: true, unread: unreadOf(d.room) > 0 });
+    });
+    return { nodes: nodes, links: links, frames: frames };
+  };
+  // 把 model 并进常驻节点表: 已有的沿用对象 (坐标 / 速度 / 钉子都在), 新的落在已就位邻居的旁边。
+  // 图所在面板的尺寸: 每次 reconcile / viewBox 都现读 clientWidth 会把刚改的 DOM 强制同步排版一遍 (点 room 一次两趟, 24~116ms)。
+  // 缓存一份, 由 ResizeObserver (尺寸真变了才触发) 刷新; 还没有缓存时读一次。
+  var panelBox = function () {
+    if (!S.panelBox) S.panelBox = { w: graphEl.clientWidth, h: graphEl.clientHeight };
+    return S.panelBox;
+  };
+  // 图例的高度: 窄屏上它折成两行, 写死的余量会让第二行 (lead / 大小) 被压到底栏下面。量一次缓存, 面板尺寸变了 (panelBox 作废) 再量。
+  var legendH = function () {
+    if (S.lgBox !== S.panelBox || !S.lgH) {
+      var e = graphEl.querySelector('.rv-legend');
+      S.lgH = e ? e.offsetHeight : 0; S.lgBox = S.panelBox;
+    }
+    return S.lgH || 24;
+  };
+  var reconcileGraph = function (model) {
+    var old = S.gnodes || {}, next = {}, fresh = [];
+    var nb = {};
+    model.links.forEach(function (l) { (nb[l.a] = nb[l.a] || []).push(l.b); (nb[l.b] = nb[l.b] || []).push(l.a); });
+    model.nodes.forEach(function (n) {
+      var o = old[n.id];
+      if (o) { o.ref = n.ref; o.label = n.label; o.lines = n.lines; o.w = n.w; o.h = n.h; o.r = n.r; next[n.id] = o; } else { next[n.id] = n; fresh.push(n); }
+    });
+    var panelW = Math.max(240, (panelBox().w || 332) - 12);
+    var panelH = Math.max(300, (panelBox().h || 620) - 30);
+    var hw = Math.max(104, Math.min(panelW * 0.46, Math.sqrt(model.nodes.length) * 26));
+    var hh = hw * Math.max(1.4, Math.min(2.2, panelH / panelW));
+    fresh.forEach(function (n, i) {
+      var ps = (nb[n.id] || []).map(function (id) { return next[id]; }).filter(function (p) { return p && p.x !== undefined; });
+      var ang = (Object.keys(old).length + i) * 2.39996;
+      if (ps.length) {
+        var cx = 0, cy = 0;
+        ps.forEach(function (p) { cx += p.x; cy += p.y; });
+        n.x = cx / ps.length + Math.cos(ang) * 42; n.y = cy / ps.length + Math.sin(ang) * 42;
+      } else { n.x = Math.cos(ang) * hw * 0.85; n.y = Math.sin(ang) * hh * 0.85; }
+    });
+    var gone = Object.keys(old).filter(function (id) { return !next[id]; }).length;
+    S.gnodes = next;
+    var links = model.links.map(function (l) { l.s = next[l.a]; l.t = next[l.b]; return l; });
+    var lsig = links.map(function (l) { return l.key; }).sort().join(',');
+    var changed = fresh.length > 0 || gone > 0 || lsig !== S.glsig;
+    S.glsig = lsig;
+    // 框: 每轮的 frame 对象是新的, 把 hub / 框内 room 解析成常驻节点 (坐标在节点上)。
+    var frames = (model.frames || []).map(function (f) {
+      f.hub = next[f.id];
+      f.nodes = f.rooms.map(function (rid) { return next['r:' + rid]; }).filter(Boolean);
+      f.set = {};
+      f.nodes.forEach(function (n) { f.set[n.id] = true; });
+      return f;
+    });
+    return { g: { nodes: model.nodes.map(function (n) { return next[n.id]; }), links: links, frames: frames, hw: hw, hh: hh }, changed: changed };
+  };
+  // 布局 = stress majorization (局部 SMACOF, 即 Graphviz neato 的做法): 任意两点的目标距离 = 图上的带权最短路,
+  // 每一步把每个点挪到「让它与所有点的距离最接近目标」的位置 (权 1/d², 近处的关系说了算)。比之前的
+  // 斥力 + 弹簧 + 交叉力 + 椭圆墙 + 随机多起点 (几项互相打架, 真实拓扑上 10~30 条交叉、叶子叠成一团、每次增量整图挪动)
+  // 少了所有调不平的魔数: 一份确定的起点 (径向树) 跑到收敛就是结果, 增量从当前位置接着收敛, 只动该动的。
+  // 节点不重叠由一个包围盒碰撞项单独负责 (含名字标签, 按缩放后的字号算)。
+  var GK = 70;   // 一条普通边的目标长度 (像素, 间距倍数 S.gs = 1 时): 名字是 16px 字, 一个名字 ~70~100px 宽, 边要比它长一截
+  var gDeg = function (g) {
+    if (g._deg) return g._deg;
+    var d = {};
+    g.links.forEach(function (l) { if (l.virt) return; d[l.s.id] = (d[l.s.id] || 0) + 1; d[l.t.id] = (d[l.t.id] || 0) + 1; });
+    return (g._deg = d);
+  };
+  // 边的目标长度: 枢纽的边要长到一圈放得下它所有的邻居 (每个邻居约占 44px 弧长, 名字上下错开), 否则叶子只能叠在一起;
+  // room 胶囊比圆点宽, 边从胶囊中心出发, 补上胶囊的半宽; host 边略短, 让 host 贴着自己的 room。
+  var gLen = function (g, l) {
+    // 框内 room 到 hub 的虚拟边: 短, 让一个频道的 room 聚成一团 (不随间距倍数放大, 框才紧凑)。
+    if (l.virt) return l.s.isRoom || l.t.isRoom ? (l.s.isRoom ? l.s : l.t).w * 0.3 + 28 : 120;
+    var dg = gDeg(g), m = Math.max(dg[l.s.id] || 1, dg[l.t.id] || 1);
+    var ex = (l.s.isRoom ? l.s.w / 2 - 10 : 0) + (l.t.isRoom ? l.t.w / 2 - 10 : 0);
+    return (Math.max(GK, m * 44 / (2 * Math.PI)) * (l.host ? 0.85 : 1) + ex) * (S.gs || 1);
+  };
+  // 目标距离矩阵 (Floyd, n ≤ 一两百时几毫秒): 拓扑或 room 宽度没变就沿用上一份。不连通的块按「比最远还远一点」摆在旁边。
+  var gPrep = function (g) {
+    if (g._D) return g._D;
+    var ns = g.nodes, n = ns.length, ix = {}, i, j, k;
+    var key = ns.map(function (p) { return p.id + ':' + (p.w || 0) + ':' + (p.h || 0); }).join('|') + '#' + S.glsig + '@' + (S.gs || 1);
+    if (S.gD && S.gD.key === key) return (g._D = S.gD.D);
+    var D = new Float64Array(n * n).fill(Infinity);
+    ns.forEach(function (p, i) { ix[p.id] = i; D[i * n + i] = 0; });
+    g.links.forEach(function (l) {
+      var a = ix[l.s.id], b = ix[l.t.id], L = gLen(g, l);
+      if (a !== b && L < D[a * n + b]) { D[a * n + b] = L; D[b * n + a] = L; }
+    });
+    var E = D.slice();   // 直接相连的两点
+    for (k = 0; k < n; k++) for (i = 0; i < n; i++) {
+      var dik = D[i * n + k];
+      if (dik === Infinity) continue;
+      for (j = 0; j < n; j++) { var v = dik + D[k * n + j]; if (v < D[i * n + j]) D[i * n + j] = v; }
+    }
+    // 相连的两点按自己那条边的长度, 不让最短路改短: 否则 A–B 的边比 A–C–B 绕路还长时, 目标距离会被压成
+    // 「C 正好在 A、B 连线上」, 三角形塌成一条线, 两条边叠在第三条上。
+    for (i = 0; i < n * n; i++) if (E[i] !== Infinity && E[i] > D[i]) D[i] = E[i];
+    var mx = 0;
+    for (i = 0; i < n * n; i++) if (D[i] !== Infinity && D[i] > mx) mx = D[i];
+    for (i = 0; i < n * n; i++) if (D[i] === Infinity) D[i] = mx * 0.6 + GK * 2;
+    S.gD = { key: key, D: D };
+    return (g._D = D);
+  };
+  // 布局坐标就是屏幕像素 (视野缩放 k = 1 时): 节点半径、名字字号都是固定像素 (人 / wizard 名字 GFS = 12px, room 胶囊 13px, 字号在 CSS .rv-nm / .rv-room text, 名字基线 y 见 nodeHtml),
+  // 不随画布缩放; 画布大小只改变间距 —— 首排按面板大小把目标边长整体乘 S.gs (gFitScale)。
+  var GFS = 12;
+  var gNameMax = function () { return (panelBox().w || 332) <= 420 ? 9 : 11; };   // 名字最多几个字, 再长省略号 (窄屏更短)
+  // 包围盒 [半宽, 半高, 中心下移] (像素): 人 = 圆点 + 下方名字, 圆点上方留 4 (选中环 / 视角箭头在左右); room = 胶囊 (单行 26 高 / 两行 40 高)。
+  var gBox = function (p) {
+    if (p.hub) return [0, 0, 0];
+    if (p.isRoom) return [p.w / 2 + 3, (p.h || 26) / 2 + 3, 0];
+    var hw = Math.max(p.r + 12, Math.min(gNameMax(), String((p.ref && p.ref.name) || '').length) * 0.29 * GFS + 3);
+    var top = p.r + 4, bot = p.r + 5 + GFS;
+    return [hw, (top + bot) / 2, (bot - top) / 2];
+  };
+  // 碰撞: 两个包围盒相交就沿穿透最浅的轴各退一半 (被钉住的不动, 另一个退全程)。
+  var gCollide = function (g, s) {
+    var ns = g.nodes, n = ns.length;
+    var bs = ns.map(gBox);
+    for (var a = 0; a < n; a++) for (var b = a + 1; b < n; b++) {
+      var p = ns[a], q = ns[b], A = bs[a], B = bs[b];
+      var dx = q.x - p.x, dy = (q.y + B[2]) - (p.y + A[2]);
+      var ox = A[0] + B[0] - Math.abs(dx), oy = A[1] + B[1] - Math.abs(dy);
+      if (ox <= 0 || oy <= 0) continue;
+      var fp = p.fx == null, fq = q.fx == null;
+      if (!fp && !fq) continue;
+      var wp = fp && fq ? 0.5 : fp ? 1 : 0;
+      if (ox < oy) { var mx = ox * s * (dx < 0 ? -1 : 1); p.x -= mx * wp; q.x += mx * (1 - wp); }
+      else { var my = oy * s * (dy < 0 ? -1 : 1); p.y -= my * wp; q.y += my * (1 - wp); }
+    }
+  };
+  // 框的碰撞 (只在有频道框时): ① 不属于某框的节点 (别的 room / 人 / wizard) 的包围盒压进了这个框, 沿「出框最近」的方向推出去 (被钉住的不动);
+  // ② 两个框的矩形相交, 沿穿透最浅的轴把两边框内的 room 各退一半。框没有自己的坐标, 矩形每步由框内 room 现算 (gFrameBox)。
+  var gFrameCollide = function (g, s) {
+    var fs = g.frames;
+    if (!fs || !fs.length) return;
+    var ix = function (p) { return p.x; }, iy = function (p) { return p.y; };
+    var rs = fs.map(function (f) { return gFrameBox(f, ix, iy); });
+    // 视野缩到 1 以下 (窄屏塞频道框) 时, 节点形状 (圆的半径 / 名字宽度) 不跟着缩: 判「压进框」要按屏幕尺寸
+    // 把节点包围盒放大 1/k, 否则框边会切掉一点圆点 (图上看是人贴/压在虚线上)。
+    var vk = Math.max(0.5, Math.min(1, (S.gvNow && S.gvNow.k) || 1)), ik = 1 / vk;
+    fs.forEach(function (f, i) {
+      var R = rs[i];
+      g.nodes.forEach(function (p) {
+        if (p.hub || p.fx != null || f.set[p.id]) return;
+        var b = gBox(p), cy = p.y + b[2], l = p.x - b[0] * ik, r = p.x + b[0] * ik, t = cy - b[1] * ik, d = cy + b[1] * ik;
+        if (r <= R.x0 || l >= R.x1 || d <= R.y0 || t >= R.y1) return;
+        // 只推到框边 (m = 穿透), 不额外加固定 10px 空隙: 加了它会每帧过冲 —— 这一帧被推出框 10px, 下一帧 gCollide
+        // 把邻居推回来又被整段推出 20px, 60fps 下就是 +-10~20px 的抖动 (拖动时最明显)。不阻尼: 阻尼会让被两个
+        // 约束夹住的人停在框内十几到几十像素 (实测 q50 12px), 全推反而每帧停在框边上 (实测 q50 1px)。
+        var ex = [r - R.x0, R.x1 - l, d - R.y0, R.y1 - t], k = ex.indexOf(Math.min.apply(null, ex)), m = ex[k] * s;
+        if (k === 0) p.x -= m; else if (k === 1) p.x += m; else if (k === 2) p.y -= m; else p.y += m;
+      });
+    });
+    for (var a = 0; a < fs.length; a++) for (var c = a + 1; c < fs.length; c++) {
+      var A = rs[a], B = rs[c];
+      var ox = Math.min(A.x1, B.x1) - Math.max(A.x0, B.x0), oy = Math.min(A.y1, B.y1) - Math.max(A.y0, B.y0);
+      if (ox <= 0 || oy <= 0) continue;
+      // 窄长的面板 (手机 / 左栏) 优先上下错开、宽面板优先左右错开: 框很大, 沿面板的短边排会把图撑出画布。
+      var horiz = g.hh >= g.hw ? ox < oy * 0.4 : ox < oy * 2.5, sg = horiz ? ((A.x0 + A.x1) < (B.x0 + B.x1) ? -1 : 1) : ((A.y0 + A.y1) < (B.y0 + B.y1) ? -1 : 1), m2 = (horiz ? ox : oy) * s / 2;
+      var mv = function (f, dir) {
+        f.nodes.concat(f.mons || []).forEach(function (p) { if (p.fx == null) { if (horiz) p.x += dir * m2; else p.y += dir * m2; } });
+      };
+      mv(fs[a], sg); mv(fs[c], -sg);
+    }
+  };
+  // 边让点: 一个点离一条不以它为端点的边太近 (投影在线段内部) 就沿法线推到够远 —— stress 只管点对点的距离,
+  // 不管点压在边上; 三角形挤扁时第三个点会躺在对边上, 边和点完全重叠看不出连着谁。只推点, 不动边的两端:
+  // 枢纽是几十条边的端点, 每条都让它退一点会把整张图推着走。正好共线 (距离 0) 时按点的序号奇偶定往哪边推, 保持确定性。
+  // 推离一条边可能又推到另一条边上 (点夹在两条边之间): 最多来回三遍, 直到一遍里没人再动。
+  var gEdgeClear = function (g) {
+    var ns = g.nodes, ls = g.links, moved = true;
+    for (var pass = 0; pass < 3 && moved; pass++) {
+      moved = false;
+      for (var li = 0; li < ls.length; li++) {
+        var l = ls[li], A = l.s, B = l.t, vx = B.x - A.x, vy = B.y - A.y, L2 = vx * vx + vy * vy;
+        if (l.virt || L2 < 1) continue;
+        var Ln = Math.sqrt(L2), nx = -vy / Ln, ny = vx / Ln;
+        for (var i = 0; i < ns.length; i++) {
+          var p = ns[i];
+          if (p === A || p === B || p.fx != null || p.hub) continue;
+          var t = ((p.x - A.x) * vx + (p.y - A.y) * vy) / L2;
+          if (t <= 0.03 || t >= 0.97) continue;
+          var d = (p.x - A.x - t * vx) * nx + (p.y - A.y - t * vy) * ny;
+          var gap = (p.isRoom ? (p.h || 26) / 2 : p.r) + 6 - Math.abs(d);
+          if (gap <= 0) continue;
+          var m = gap * (d > 0.01 ? 1 : d < -0.01 ? -1 : (i % 2 ? 1 : -1));
+          p.x += nx * m; p.y += ny * m; moved = true;
+        }
+      }
+    }
+  };
+  // 一步: 每个点一次局部 SMACOF 更新 (Gauss–Seidel, 就地), alpha 决定这一步走多远; 被钉住 (拖动中) 的 fx/fy 不动。
+  // g.anchor (拖动时): 每个点额外拴在拖动开始时的位置上, 权重 = 它全部 stress 权重 —— 离被拖点越远越不动;
+  // 不拴的话 stress 只认相对距离, 拖一个点整张图会跟着平移。cs = 碰撞力度 (缺省随 alpha); rough = 不做边让点 (首排的粗排阶段, 先让 stress 把大形状排开, 早推会把点推过别的边)。返回这一步最大的位移, 供收敛判断。
+  var gStep = function (g, alpha, cs, rough) {
+    var ns = g.nodes, n = ns.length, mv = 0;
+    if (n < 2) return 0;
+    var D = gPrep(g), t = Math.min(1, alpha * 2.5), an = g.anchor;
+    for (var i = 0; i < n; i++) {
+      var p = ns[i];
+      if (p.fx != null) { p.x = p.fx; p.y = p.fy; continue; }
+      var sx = 0, sy = 0, sw = 0;
+      for (var j = 0; j < n; j++) {
+        if (j === i) continue;
+        var q = ns[j], d = D[i * n + j], w = 1 / (d * d);
+        var dx = p.x - q.x, dy = p.y - q.y, e = Math.sqrt(dx * dx + dy * dy);
+        if (e < 0.01) { dx = 0.5 - Math.random(); dy = 0.5 - Math.random(); e = Math.sqrt(dx * dx + dy * dy); }
+        sx += w * (q.x + d * dx / e); sy += w * (q.y + d * dy / e); sw += w;
+      }
+      if (an && an[p.id]) { sx += sw * an[p.id][0]; sy += sw * an[p.id][1]; sw *= 2; }
+      var mx = (sx / sw - p.x) * t, my = (sy / sw - p.y) * t;
+      p.x += mx; p.y += my;
+      mv = Math.max(mv, Math.abs(mx), Math.abs(my));
+    }
+    gCollide(g, cs == null ? 1 : cs);
+    gFrameCollide(g, cs == null ? 1 : cs);
+    // 边让点是硬约束 (每步把压边的点整段推出去), 不随热量衰减: 软的话热量小时 stress 每帧往回拉一点, 又慢慢压回边上。
+    if (!rough) gEdgeClear(g);
+    return mv;
+  };
+  // 径向树起点: 每个连通块从度数最大的点 BFS, 子树按叶子数分扇区、按目标边长外推 —— 树上零交叉, stress 只需微调。
+  var gRadialInit = function (g) {
+    var ns = g.nodes, dg = gDeg(g), adj = {}, done = {}, offX = 0;
+    g.links.forEach(function (l) { (adj[l.s.id] = adj[l.s.id] || []).push(l); (adj[l.t.id] = adj[l.t.id] || []).push(l); });
+    var other = function (l, u) { return l.s === u ? l.t : l.s; };
+    ns.slice().sort(function (a, b) { return (dg[b.id] || 0) - (dg[a.id] || 0) || (a.id < b.id ? -1 : 1); }).forEach(function (root) {
+      if (done[root.id]) return;
+      var kids = {}, q = [root], comp = [], leaves = {}, R = 0;
+      done[root.id] = true;
+      while (q.length) {
+        var u = q.shift();
+        comp.push(u); kids[u.id] = [];
+        (adj[u.id] || []).slice().sort(function (a, b) { return (dg[other(a, u).id] || 0) - (dg[other(b, u).id] || 0); }).forEach(function (l) {
+          var v = other(l, u);
+          if (done[v.id]) return;
+          done[v.id] = true; kids[u.id].push({ v: v, len: gLen(g, l) }); q.push(v);
+        });
+      }
+      var count = function (u) { var k = kids[u.id]; return (leaves[u.id] = k.length ? k.reduce(function (s, c) { return s + count(c.v); }, 0) : 1); };
+      var place = function (u, a0, a1, rad) {
+        var at = a0;
+        kids[u.id].forEach(function (c) {
+          var w = (a1 - a0) * leaves[c.v.id] / leaves[u.id], mid = at + w / 2, r = rad + c.len;
+          c.v.x = Math.cos(mid) * r; c.v.y = Math.sin(mid) * r; R = Math.max(R, r);
+          place(c.v, at, at + w, r); at += w;
+        });
+      };
+      count(root);
+      root.x = 0; root.y = 0;
+      place(root, -Math.PI, Math.PI, 0);
+      comp.forEach(function (p) { p.x += offX + R; });
+      offX += 2 * R + GK * 2;
+    });
+    var cx = 0;
+    ns.forEach(function (p) { cx += p.x; });
+    cx /= ns.length || 1;
+    ns.forEach(function (p) { p.x -= cx; });
+  };
+  // 主轴转到面板的长边方向: 只转不缩, 距离一概不变 (左栏竖条 / 宽屏都填得满)。
+  var gAlign = function (g) {
+    var ns = g.nodes, n = ns.length;
+    if (n < 3) return;
+    var cx = 0, cy = 0, sxx = 0, syy = 0, sxy = 0;
+    ns.forEach(function (p) { cx += p.x; cy += p.y; });
+    cx /= n; cy /= n;
+    ns.forEach(function (p) { var x = p.x - cx, y = p.y - cy; sxx += x * x; syy += y * y; sxy += x * y; });
+    var rot = (g.hh >= g.hw ? Math.PI / 2 : 0) - 0.5 * Math.atan2(2 * sxy, sxx - syy), c = Math.cos(rot), s = Math.sin(rot);
+    ns.forEach(function (p) { var x = p.x - cx, y = p.y - cy; p.x = x * c - y * s; p.y = x * s + y * c; });
+  };
+  // 图的画布 (像素): 面板减去标题行与图例 (legendH 量图例实际高度: 窄屏折两行时第二行不被压到底栏下)。
+  var gPanel = function () {
+    return { w: Math.max(240, (panelBox().w || 332) - 12), h: Math.max(260, (panelBox().h || 620) - 38 - legendH()) };
+  };
+  // 要多大的缩放才能把整张图 (节点中心 ± 各自的像素包围盒) 放进画布: 节点大小不缩, 只缩中心之间的距离。
+  var gFitK = function (g, pn) {
+    var x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, el = 0, er = 0, et = 0, eb = 0;
+    g.nodes.forEach(function (p) {
+      var b = gBox(p);
+      x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+      el = Math.max(el, b[0]); er = el; et = Math.max(et, b[1] - b[2]); eb = Math.max(eb, b[1] + b[2]);
+    });
+    if (!g.nodes.length) return { k: 1, cx: 0, cy: 0 };
+    // 有频道框时按「节点包围盒 + 框矩形」的真实外框来定中心与缩放 (框在节点之外还有一圈边距和标题条, 只按节点中心算会让框被画布边切掉)。
+    if ((g.frames || []).length) {
+      var X0 = 1e9, X1 = -1e9, Y0 = 1e9, Y1 = -1e9, ix = function (p) { return p.x; }, iy = function (p) { return p.y; };
+      g.nodes.forEach(function (p) {
+        var b = gBox(p);
+        X0 = Math.min(X0, p.x - b[0]); X1 = Math.max(X1, p.x + b[0]); Y0 = Math.min(Y0, p.y + b[2] - b[1]); Y1 = Math.max(Y1, p.y + b[2] + b[1]);
+      });
+      g.frames.forEach(function (f) { var b = gFrameBox(f, ix, iy); X0 = Math.min(X0, b.x0); X1 = Math.max(X1, b.x1); Y0 = Math.min(Y0, b.y0); Y1 = Math.max(Y1, b.y1); });
+      return { k: Math.max(0.05, Math.min((pn.w - 28) / Math.max(1, X1 - X0), (pn.h - 28) / Math.max(1, Y1 - Y0))), cx: (X0 + X1) / 2, cy: (Y0 + Y1) / 2 };
+    }
+    var pad = 14, kx = (pn.w - 2 * pad - el - er) / Math.max(1, x1 - x0), ky = (pn.h - 2 * pad - et - eb) / Math.max(1, y1 - y0);
+    return { k: Math.max(0.05, Math.min(kx, ky)), cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
+  };
+  // 间距随画布: 把整张图 (连同目标边长) 按「恰好放满画布」等比缩放, 夹在 0.8~2 倍之间 —— 再小就宁可让图溢出画布 (拖背景平移),
+  // 也不把点挤到名字压在一起; 节点本身不缩放。
+  var gFitScale = function (g) {
+    var f = gFitK(g, gPanel()), s0 = S.gs || 1, s1 = Math.max(0.8, Math.min(2, s0 * f.k)), r = s1 / s0;
+    if (Math.abs(r - 1) < 0.02) return false;
+    g.nodes.forEach(function (p) { p.x = f.cx + (p.x - f.cx) * r; p.y = f.cy + (p.y - f.cy) * r; });
+    S.gs = s1; g._D = null;
+    return true;
+  };
+  // 首次出图: 径向树起点 → stress 跑到收敛 → 主轴对齐面板 → 按估计的标签尺寸再收一段 (碰撞跟上)。确定性, 同一张图每次一样。
+  var gLayout = function (g) {
+    if (g.nodes.length < 2) { g.nodes.forEach(function (p) { p.x = 0; p.y = 0; }); return; }
+    S.gs = 1; g._D = null;
+    gRadialInit(g);
+    for (var i = 0; i < 300; i++) if (gStep(g, 0.4, undefined, true) < 0.05 && i > 20) break;
+    gAlign(g);
+    // 按画布定间距: 缩放 → 带碰撞排一段 (碰撞会把图撑大) → 再按画布缩放, 来回三轮, 让「放满画布」时名字不压在一起。
+    for (var it = 0; it < 3; it++) {
+      gFitScale(g);
+      for (var k = 0; k < 60; k++) gStep(g, 0.4 * Math.pow(0.95, k), 0.5);
+    }
+    // 收尾: stress 步子逐渐收小, 碰撞保持全力 —— 最后由碰撞说了算, 名字标签不压在一起。
+    for (var j = 0; j < 80; j++) gStep(g, 0.4 * Math.pow(0.95, j), 0.5);
+  };
+  // 常驻循环: alpha 逐帧衰减, 衰减到几乎为 0 就停帧; 拖动时 gtarget 把热量吊在 0.3 上。
+  // 视野是否还是「整张图」(没缩放 / 平移过): 是的话 drawPos 每帧让视野跟着内容走 (见 gView)。
+  var gUntouched = function () { return (S.gzoom || 1) === 1 && !S.gpx && !S.gpy; };
+  var gLoop = function () {
+    S.graf = 0;
+    var g = S.g;
+    if (!g || !S.gdom) return;
+    gStep(g, Math.max(S.galpha || 0, S.gtarget || 0));
+    S.galpha = (S.galpha || 0) * 0.97;
+    drawPos(g);
+    if (S.galpha > 0.012 || S.gtarget) S.graf = requestAnimationFrame(gLoop);
+  };
+  var gKick = function (alpha, hold) {
+    S.galpha = Math.max(S.galpha || 0, alpha);
+    if (hold) S.gtarget = alpha;
+    if (!S.graf && S.gdom) S.graf = requestAnimationFrame(gLoop);
+  };
+  // 换到列表 / 离开图: 停帧, DOM 引用作废; 节点坐标留在 S.gnodes, 回到图时接着用。
+  var gStop = function () {
+    if (S.graf) cancelAnimationFrame(S.graf);
+    S.graf = 0; S.gtarget = 0; S.gdom = null; S.gdrag = '';
+  };
+  var nodeOn = function (n) {
+    if (n.hub) return false;
+    return n.isRoom ? (!!D.roomId && D.roomId === n.ref.id) : isRoleId(n.ref.target);
+  };
+  var nodeCls = function (n) {
+    if (n.isRoom) return 'rv-node rv-room' + (isContainer(n.ref) ? ' arch' : '') + (nodeOn(n) ? ' on' : '');
+    var human = n.ref.kind === 'human';
+    return 'rv-node rv-person ' + (human ? 'human' : 'wizard st-' + stateOfNode(n.ref) + (coldOfNode(n.ref) ? ' cold' : '') + (fadeAtOf(n.ref) ? ' fade' : '')) + (nodeOn(n) ? ' on' : '') + (n.ref.ghost ? ' ghost' : '');
+  };
+  // 名字过长用省略号收尾 (全名在节点 <title> 悬停里), 不再硬截成 `DavidDavi` 这种半截词。
+  var clipName = function (t, n) { t = String(t); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+  // 帽子底边 y: 戴在「节点圆本身」(不是选中环) 头上 —— 底边两角落在圆弧上 (x = 半宽, 夹在 0.8r 内防小圆开方为负), 中段略陷进圆里, 所以按每个节点自己的半径算、无缝隙。
+  var gearY = function (rr, hw) {
+    var x = Math.min(hw, rr * 0.8);
+    return -Math.sqrt(rr * rr - x * x);
+  };
+  // 一顶帽子的 <g>: 底边中点落在 (x, y) —— 素材先平移到自己的底边中点, 再缩放。
+  var hatAt = function (kind, x, y, s) {
+    var h = HATS[kind];
+    return '<g class="' + h.cls + '" transform="translate(' + x.toFixed(1) + ' ' + y.toFixed(1) + ') scale(' + (s || h.s) + ') translate(-32 -' + h.bottom + ')">' + h.parts + '</g>';
+  };
+  // 节点头顶: 底边贴圆上沿 (gearY), 略陷进圆里 .6px 无缝; 画在 .rv-body 外面, 不跟呼吸动画缩放。
+  var headGear = function (rr, steward, host, lead) {
+    var g = gearOf(steward, host, lead);
+    return g ? hatAt(g, 0, gearY(rr, HATS[g].hw * HATS[g].s) + 0.6) : '';
+  };
+  var nodeHtml = function (n) {
+    if (n.isRoom) {
+      var r = n.ref;
+      var un = unreadOf(r);
+      var lines = n.lines && n.lines.length ? n.lines : [String(n.label != null ? n.label : roomLabelOf(r))];
+      var h = n.h || 26, top = -h / 2, left = -n.w / 2 + 8;
+      var icon = roomIcon(r);
+      var iconW = gTextW(icon + ' ');
+      var two = lines.length > 1;
+      var spans = lines.map(function (line, i) {
+        var x = i === 0 ? left : left + iconW;
+        var y = two ? (i === 0 ? -3.5 : 12.5) : 4.7;
+        return '<tspan x="' + x.toFixed(1) + '" y="' + y + '">' + esc((i === 0 ? icon + ' ' : '') + line) + '</tspan>';
+      }).join(' ');
+      var dot = un ? '<g class="rv-un"><circle cx="' + (n.w / 2 - 2).toFixed(1) + '" cy="' + top.toFixed(1) + '" r="' + (un > 9 ? 8 : 7) + '"/><text x="' + (n.w / 2 - 2).toFixed(1) + '" y="' + (top + 3).toFixed(1) + '" text-anchor="middle">' + (un > 99 ? '99+' : un) + '</text></g>' : '';
+      return '<title>' + esc(roomLabelOf(r) + ' · ' + roomKindWord(r) + (isContainer(r) ? ' · 旧频道 room (只读存档)' : '') + (r.channel ? ' · 频道 ' + channelName(r.channel.id, r.channel.name) : '') + (un ? ' · 未读 ' + un + ' 条' : '') + (r.openDuties ? ' · 未决 duty ' + r.openDuties + ' 件' : '')) + '</title>' +
+        '<rect x="' + (-n.w / 2).toFixed(1) + '" y="' + top.toFixed(1) + '" width="' + n.w.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="9"/>' +
+        '<text x="' + left.toFixed(1) + '" y="' + (two ? -3.5 : 4.7) + '">' + spans + '</text>' + dot;
+    }
+    var p = n.ref, human = p.kind === 'human', st = stateOfNode(p), rr = n.r;
+    var sides = human ? 0 : polySides(p);
+    // 本体 (sh) 按聪明程度画 n 边形 (n=0 → 圆), 填色 / 虚线 / 白底都走同一个 .sh 样式, 与形状无关; 选中不再有圆环也不改描边, 只靠名字蓝色加粗 (.on)。
+    var shape = function (cls, grow) {
+      return polyEl(sides, rr + grow, cls);
+    };
+    // 命中区: 形状本身只有 14~20px, 用户按的是「这个节点」而不是那个小多边形 —— 再垫一个透明圆,
+    // 否则点在图形与名字之间的空隙只落到 svg 上 (被当成拖背景), 看着就是「点不动」。
+    var tap = '<circle class="rv-tap" r="' + (rr + 8) + '"/>';
+    // 用户不画圆: 一个 👤 emoji + 名字 (多位用户靠名字分辨); 选中与否只靠名字蓝色加粗 (.on)。
+    if (human) return '<title>' + esc(p.name + ' · 用户') + '</title>' + tap +
+      '<g class="rv-body"><text class="rv-emo" y="5.5" text-anchor="middle">👤</text></g>' +
+      '<text class="rv-nm" y="' + (rr + 13) + '" text-anchor="middle">' + esc(clipName(p.name, gNameMax())) + '</text>';
+    var tip = [p.name, ST_WORD[st], coldOfNode(p) ? COLD_WORD : '', fadeAtOf(p) ? '刚结束 (' + Math.ceil((FADE_MS - (srvNow() - fadeAtOf(p))) / 60000) + ' 分钟内渐隐)' : '', rankTip(p.steward, n.host, p.lead), smartsTip(p)].filter(Boolean).join(' · ');
+    return '<title>' + esc(tip) + '</title>' + tap +
+      '<g class="rv-body">' + shape('sh', 0) + '</g>' + headGear(topR(sides, rr), p.steward, n.host, p.lead) +
+      '<text class="rv-nm" y="' + (rr + 13) + '" text-anchor="middle">' + esc(clipName(p.name, gNameMax())) + '</text>';
+  };
+  // 选中 room 时只有「当前 role → 该 room」那条 (直连线则是它自己) 是 .on.sel; 该 room 的其余成员边保持普通灰, 不抢「哪条是选中的 edge」。
+  // role 不是成员 (旧链接) 时没有这条边, 只有 room 节点 .on。
+  var edgeCls = function (l) {
+    var sel = !!D.roomId && D.roomId === l.room && (l.direct || isRoleId(String(l.b).slice(2)));
+    return 'rv-edge' + (l.host ? ' host' : '') + (l.direct ? ' direct' : '') + (l.direct && l.unread ? ' unread' : '') +
+      (sel ? ' on sel' : '');
+  };
+  // 频道框配色: 对频道 id 做稳定 hash 取色相 —— 同一频道每次加载颜色不变, 不同频道可辨;
+  // 填充压到 7% 不压住框内胶囊与虚线, 描边 50% 够分辨。
+  var channelTint = function (cid) {
+    var h = 0;
+    for (var i = 0; i < cid.length; i++) h = (h * 31 + cid.charCodeAt(i)) >>> 0;
+    // 黄金角散布: 相近的 id 也会落到相隔很远的色相上 (直接取模会挤在相邻的绿/黄)。
+    var hue = Math.round((h * 137.508) % 360);
+    return { fill: 'hsla(' + hue + ', 62%, 62%, .07)', stroke: 'hsla(' + hue + ', 46%, 52%, .5)' };
+  };
+  // 频道框的 tooltip 与矩形 (标题文字在上层, 见 syncGraphDom); 矩形的坐标每帧由 drawPos 设。
+  var frameHtml = function (f) {
+    return '<title>' + esc('频道 ' + f.name + (f.host && f.host.name ? ' · 领主 ' + f.host.name : ' · 未绑领主') + ' · ' + f.nodes.length + ' 个 room') + '</title>' +
+      '<rect rx="14"/>';
+  };
+  // 增量同步 DOM: 没了的删, 新的建, 其余只在内容 / class 变了时才写。
+  var syncGraphDom = function (svg, g) {
+    var dom = S.gdom;
+    var layer = function (c) { return svg.querySelector('.' + c); };
+    var ids = {}, ks = {}, fids = {};
+    // hub 节点与虚拟边只参与布局, 不进 DOM; 频道框单独一层 (rv-gframes), 画在最底下。
+    var nodes = g.nodes.filter(function (n) { return !n.hub; }), links = g.links.filter(function (l) { return !l.virt; });
+    nodes.forEach(function (n) { ids[n.id] = true; });
+    links.forEach(function (l) { ks[l.key] = true; });
+    (g.frames || []).forEach(function (f) { fids[f.id] = true; });
+    Object.keys(dom.frames).forEach(function (id) { if (!fids[id]) { dom.frames[id].remove(); dom.frames[id]._tx.remove(); if (dom.frames[id]._cr) dom.frames[id]._cr.remove(); delete dom.frames[id]; } });
+    // 框 = 底层的一个 <g> (矩形 + tooltip) + 标题文字另放在边的上面一层 (rv-gftl): 边穿过标题时字不被线划掉, 字带一圈底色描边。
+    (g.frames || []).forEach(function (f) {
+      var e = dom.frames[f.id];
+      if (!e) {
+        e = document.createElementNS(SVGNS, 'g');
+        e.setAttribute('data-channel', f.cid);
+        var tint = channelTint(f.cid);
+        e.style.setProperty('--cf', tint.fill);
+        e.style.setProperty('--cs', tint.stroke);
+        e._tx = document.createElementNS(SVGNS, 'text');
+        layer('rv-gframes').appendChild(e);
+        layer('rv-gftl').appendChild(e._tx);
+        dom.frames[f.id] = e;
+      }
+      if (e.getAttribute('class') !== 'rv-frame') e.setAttribute('class', 'rv-frame');
+      var h = frameHtml(f), t = frameTitle(f);
+      if (e._h !== h) { e._h = h; e.innerHTML = h; e._rc = e.querySelector('rect'); }
+      var th = '<tspan class="fn">' + esc(t.name) + '</tspan><tspan class="fh' + (t.bound ? '' : ' none') + '">' + esc(t.tail) + '</tspan>';
+      if (e._tx._h !== th) { e._tx._h = th; e._tx.setAttribute('class', 'rv-ftl'); e._tx.innerHTML = th; }
+      // 领主冠: 绑了领主才有; 与标题文字同层, 位置每帧跟着文字走 (见 drawPos)。
+      if (t.bound && !e._cr) { e._cr = document.createElementNS(SVGNS, 'g'); e._cr.setAttribute('class', 'rv-ftcrown'); e._cr.innerHTML = hatAt('lord', 0, 0, 0.2); layer('rv-gftl').appendChild(e._cr); }
+      if (!t.bound && e._cr) { e._cr.remove(); e._cr = null; }
+    });
+    Object.keys(dom.nodes).forEach(function (id) { if (!ids[id]) { dom.nodes[id].remove(); delete dom.nodes[id]; } });
+    Object.keys(dom.edges).forEach(function (k) {
+      if (ks[k]) return;
+      dom.edges[k].ln.remove(); if (dom.edges[k].hit) dom.edges[k].hit.remove();
+      delete dom.edges[k];
+    });
+    links.forEach(function (l) {
+      var d = dom.edges[l.key];
+      if (!d) {
+        d = { ln: document.createElementNS(SVGNS, 'line'), hit: null };
+        layer('rv-gedges').appendChild(d.ln);
+        // 每条边 (成员边 / 直连线) 都叠一条透明粗线当点击区: 点边 = 切换这个 room 的选中 (选中的再点 = 取消选中)。
+        d.hit = document.createElementNS(SVGNS, 'line');
+        d.hit.setAttribute('class', 'rv-hit');
+        d.hit.setAttribute('data-link', l.room);
+        d.hit.setAttribute('data-edge', l.key);
+        d.hit.onclick = function () { if (S.gmoved) return; graphOpenRoom(l.room); };
+        layer('rv-ghits').appendChild(d.hit);
+        dom.edges[l.key] = d;
+      }
+      d.l = l;
+      var c = edgeCls(l);
+      if (d.ln.getAttribute('class') !== c) d.ln.setAttribute('class', c);
+    });
+    nodes.forEach(function (n) {
+      var e = dom.nodes[n.id];
+      if (!e) {
+        e = document.createElementNS(SVGNS, 'g');
+        if (n.isRoom) { e.setAttribute('data-room', n.ref.id); e.onclick = function () { if (S.gmoved) return; graphOpenRoom(n.ref.id); }; }
+        else { e.setAttribute('data-node', n.ref.target); e.onclick = function () { if (S.gmoved) return; setPane('msgs'); goRole(n.ref.target); }; }
+        layer('rv-gnodes').appendChild(e);
+        dom.nodes[n.id] = e;
+      }
+      var c = nodeCls(n);
+      if (e.getAttribute('class') !== c) e.setAttribute('class', c);
+      // fade 的进度 = 结束时刻到现在已过多久 (负 delay); 新一轮收口 (fadeAt 变了) 才重设, 平时不碰样式。
+      var fa = n.isRoom ? 0 : fadeAtOf(n.ref);
+      if (e._fa !== fa) {
+        e._fa = fa;
+        if (fa) e.style.setProperty('--fd', '-' + Math.max(0, srvNow() - fa) + 'ms'); else e.style.removeProperty('--fd');
+      }
+      var h = nodeHtml(n);
+      if (e._h !== h) { e._h = h; e.innerHTML = h; }
+    });
+    // 选中的节点 (含它两侧的 < >) 提到最上层: 邻近节点名字的白色描边 (paint-order: stroke) 否则会盖住 chevron 的一截。
+    // 只在有选中节点后面还跟着别的节点时才挪 (新节点按创建顺序排在后面), 平时不动 DOM。
+    var nodesLayer = layer('rv-gnodes'), picked = nodes.filter(nodeOn).map(function (n) { return dom.nodes[n.id]; }).filter(Boolean);
+    var buried = picked.some(function (e) { var nx = e.nextElementSibling; return !!nx && picked.indexOf(nx) < 0; });
+    if (buried) picked.forEach(function (e) { nodesLayer.appendChild(e); });
+  };
+  var bindGraph = function (svg) {
+    if (!svg) return;
+    // 指针 → 布局坐标: drawPos 的逆 (viewBox 与像素 1:1, 只需扣掉 svg 的位置)。
+    var toWorld = function (e) {
+      var v = S.gvNow, rc = svg.getBoundingClientRect();
+      if (!v) return { x: 0, y: 0 };
+      return { x: (e.clientX - rc.left - v.ox) / v.k + v.cx, y: (e.clientY - rc.top - v.oy) / v.k + v.cy };
+    };
+    var start = null;
+    svg.onpointerdown = function (e) {
+      var el = e.target.closest ? e.target.closest('[data-node],[data-room]') : null;
+      var node = el && el.getAttribute('data-node'), room = el && el.getAttribute('data-room');
+      // monitor 卫星节点 (同一个 monitor 可在多个 room 旁各有一个): data-node 是 monitor 的 target, 节点 id 另带在 data-nid。
+      start = { id: el && el.getAttribute('data-nid') || (node ? 'p:' + node : room ? 'r:' + room : ''), el: el,
+        x: e.clientX, y: e.clientY, px: S.gpx || 0, py: S.gpy || 0 };
+      S.gmoved = false;
+      S.gdrag = start.id;
+      // 不能在这里 capture: 指针捕获会把随后的 click 改派给 svg, 节点上的点开就失灵了。
+      // 等真的开始拖了再捕获。
+    };
+    svg.onpointermove = function (e) {
+      if (!start) return;
+      var dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (!S.gmoved && dx * dx + dy * dy < 16) return;
+      if (!S.gmoved) {
+        try { svg.setPointerCapture(e.pointerId); } catch (err) { /* 老浏览器 */ }
+        // 拖节点: 其余点拴在此刻的位置上 (见 gStep 的 anchor), 只有近邻被带着走。
+        if (start.id && S.g) { var an = {}; S.g.nodes.forEach(function (p) { an[p.id] = [p.x, p.y]; }); S.g.anchor = an; }
+      }
+      S.gmoved = true;
+      // 拖动期间只改这一处, 不重建 DOM —— 重建会把指针捕获和这次拖拽一起丢掉。
+      if (start.id) {
+        var w = toWorld(e);
+        // 抓住的节点钉在指针上, 热量吊在 0.3: 邻居被弹簧 / 斥力带着走; 松手后放开它继续松弛。
+        var node = S.gnodes && S.gnodes[start.id];
+        if (node) {
+          node.x = w.x; node.y = w.y; node.fx = w.x; node.fy = w.y;
+          gKick(0.3, true);
+        }
+      } else {
+        // 平移: 像素直接加到平移量上 (viewBox 与像素 1:1)。
+        S.gpx = start.px + dx || 0.001;   // 拖回原点也算动过 (0 会被当成「没平移」, 视野又开始跟内容)
+        S.gpy = start.py + dy;
+        if (S.g) drawPos(S.g);
+      }
+    };
+    var stop = function (e) {
+      var held = start && start.id && S.gnodes && S.gnodes[start.id];
+      start = null;
+      S.gdrag = '';
+      try { svg.releasePointerCapture(e.pointerId); } catch (err) { /* 已释放 */ }
+      // 放开钉子, 热量不再吊着: 它和邻居在力的作用下自然落定。
+      if (held) { held.fx = null; held.fy = null; }
+      if (S.g) S.g.anchor = null;
+      S.gtarget = 0;
+      gKick(0.15);
+    };
+    svg.onpointerup = stop;
+    svg.onpointercancel = stop;
+    svg.onwheel = function (e) {
+      e.preventDefault();
+      var z = Math.max(0.35, Math.min(4, (S.gzoom || 1) * (e.deltaY < 0 ? 1.12 : 0.89)));
+      // 以画布中点为不动点缩放: 平移量跟着同比缩放。只缩放中心之间的距离, 节点 / 字号不变。
+      var f = z / (S.gzoom || 1);
+      S.gzoom = z; S.gpx = (S.gpx || 0) * f; S.gpy = (S.gpy || 0) * f;
+      if (S.g) drawPos(S.g);
+    };
+    // 双击 = 复位视野并整图重排 (拖乱了 / 增量攒多了时回到确定的那一份)。
+    svg.ondblclick = function () { S.gzoom = 1; S.gpx = 0; S.gpy = 0; S.gfit = true; S.grelayout = true; renderGraph(); };
+    svg.onclick = function () { setTimeout(function () { S.gmoved = false; }, 0); };
+  };
+  // 视野: svg 的 viewBox 恒等于它的像素尺寸 (1 单位 = 1 像素), 节点半径 / 名字字号 / 线宽 / 箭头都是固定像素;
+  // 视野缩放 (k) 与平移只作用在节点中心的坐标上 —— 屏幕坐标 = (布局坐标 − 中心) × k + 画布中点 + 平移。
+  // 取景只在首次出图 / 双击重排 / 画布尺寸变化时算一次, 之后不再跟着内容跑 (否则谁动一下整张图就重新居中, 看着像自己往左滑)。
+  // k 夹在 0.95~1: 不放大, 也几乎不缩 ——
+  // 节点和字是固定像素, 再缩只会把名字压到一起; 画布实在放不下 (手机上三十几个节点) 就溢出, 拖背景平移看其余部分;
+  // 例外: 有频道框时下限放到 0.8 —— 一个框刚好比画布宽一点时宁可按比例缩进画布, 也别把虚线框切在画布边上 (框是频道边界, 切一半看着像少个频道);
+
+  // 视野 = 取景 (v0) 叠加用户的缩放 (S.gzoom) 与平移 (S.gpx / S.gpy, 像素): 平移永远由用户拖背景决定, 图不会自己滑。
+  // 以前是「没缩放/平移过就每帧按内容重算」: 布局还在收敛时包围盒每帧都变 → 中心与缩放跟着变, 整张图自己在滑。
+  var gViewFit = function (f, pn, frames, rescue) {
+    // 窄屏 (手机 / 左栏) 上的频道框: 宁可缩到 0.8 也要整个框进画布 (不让虚线框被画布边切掉); 宽屏不变。
+    // rescue = 兜底修正 (见 gRescueView): 内容确实放不下时允许再缩一些, 也要让框 (和它的标题条) 整个进画布。
+    var kmin = rescue ? 0.55 : ((frames || []).length && pn.w < 420 ? 0.8 : 0.95);
+    return { k: Math.max(kmin, Math.min(1, f.k)), cx: f.cx, cy: f.cy };
+  };
+  // 取景只做一次 (首次出图 / 双击重排 / 画布尺寸变了): 不再按内容每帧重算 —— 以前谁动一下 (拖节点、来一条新消息)
+  // 整张图就跟着重新居中/缩放, 看起来就是自己在往左滑。现在视野由用户拖背景平移 (S.gpx / S.gpy) 与滚轮缩放控制。
+  var gView = function (g) {
+    var pn = gPanel();
+    if (!S.gv0) S.gv0 = gViewFit(gFitK(g, pn), pn, g.frames);
+    var v0 = S.gv0;
+    return { w: pn.w, h: pn.h, k: v0.k * (S.gzoom || 1), cx: v0.cx, cy: v0.cy, ox: pn.w / 2 + (S.gpx || 0), oy: pn.h / 2 + (S.gpy || 0) };
+  };
+  // 取景兜底: 首帧取的景是那一刻的包围盒, 之后布局还在收敛 / 又来了 room 或频道框, 内容就长出了画布 ——
+  // 最上面那个框的标题条 (连着 👁 chip) 被推到画布上边界之外, 既看不见也点不到。
+  // 这里只做一次性修正: 发现框出了画布就按当前内容重新取一次景; 用户自己平移 / 缩放过就完全不动 (视野归用户)。
+  // 不动「每帧按内容重算视野」—— 那会让整张图自己在滑 (见 gViewFit 上面的注释)。
+  var gRescueView = function (g) {
+    if (S.gpx || S.gpy || (S.gzoom || 1) !== 1) return false;
+    var pn = gPanel(), v = gView(g);
+    var X = function (p) { return (p.x - v.cx) * v.k + v.ox; }, Y = function (p) { return (p.y - v.cy) * v.k + v.oy; };
+    var cut = false;
+    (g.frames || []).forEach(function (f) {
+      var b = gFrameBox(f, X, Y);
+      if (b.x0 < -1 || b.y0 < -1 || b.x1 > v.w + 1 || b.y1 > v.h + 1) cut = true;
+    });
+    if (!cut) return false;
+    S.gv0 = gViewFit(gFitK(g, pn), pn, g.frames, true);
+    return true;
+  };
+  var drawPos = function (g) {
+    var dom = S.gdom, svg = graphEl.querySelector('.rv-graph');
+    if (!dom || !svg) return;
+    if (!S.gdrag) gRescueView(g);   // 正在拖节点时不动视野
+    var v = gView(g), box = '0 0 ' + v.w + ' ' + v.h;
+    if (svg.getAttribute('width') !== String(v.w)) svg.setAttribute('width', v.w);
+    if (svg.getAttribute('height') !== String(v.h)) svg.setAttribute('height', v.h);
+    if (svg.getAttribute('viewBox') !== box) svg.setAttribute('viewBox', box);
+    S.gvNow = v;
+    var X = function (p) { return (p.x - v.cx) * v.k + v.ox; }, Y = function (p) { return (p.y - v.cy) * v.k + v.oy; };
+    g.nodes.forEach(function (p) {
+      var e = dom.nodes[p.id];
+      if (e) e.setAttribute('transform', 'translate(' + X(p).toFixed(1) + ' ' + Y(p).toFixed(1) + ')');
+    });
+    (g.frames || []).forEach(function (f) {
+      var e = dom.frames[f.id];
+      if (!e || !e._rc) return;
+      var b = gFrameBox(f, X, Y);
+      e._rc.setAttribute('x', b.x0.toFixed(1)); e._rc.setAttribute('y', b.y0.toFixed(1));
+      e._rc.setAttribute('width', (b.x1 - b.x0).toFixed(1)); e._rc.setAttribute('height', (b.y1 - b.y0).toFixed(1));
+      e._tx.setAttribute('x', (b.x0 + 11).toFixed(1)); e._tx.setAttribute('y', (b.y0 + 18).toFixed(1));
+      if (e._cr) {
+        // 冠落在占位字的位置上: 量占位字的起点 (字体 / 缩放不同, 量比估准); 量不到 (还没排版) 就先藏起来。
+        var at = e._tx.textContent.indexOf(FT_CROWN), pos = null;
+        try { pos = at >= 0 ? e._tx.getStartPositionOfChar(at) : null; } catch (er) { pos = null; }
+        if (pos) { e._cr.removeAttribute('display'); e._cr.setAttribute('transform', 'translate(' + (pos.x + 6.5).toFixed(1) + ' ' + (b.y0 + 19).toFixed(1) + ')'); }
+        else e._cr.setAttribute('display', 'none');
+      }
+    });
+    Object.keys(dom.edges).forEach(function (k) {
+      var d = dom.edges[k], l = d.l;
+      if (!l || !l.s || !l.t) return;
+      var sx = X(l.s), sy = Y(l.s), ex = X(l.t), ey = Y(l.t);
+      [d.ln, d.hit].forEach(function (ln) {
+        if (!ln) return;
+        ln.setAttribute('x1', sx.toFixed(1)); ln.setAttribute('y1', sy.toFixed(1));
+        ln.setAttribute('x2', ex.toFixed(1)); ln.setAttribute('y2', ey.toFixed(1));
+      });
+    });
+  };
+  // 面板尺寸变了 (窗口缩放 / 旋转屏 / 左栏宽度变): 画布跟着撑满, 间距按新画布重定 (gFitScale, 节点大小不变),
+  // 补一点热量让碰撞 / 边让点重新落定; 不重排、不重建。
+  var fitToPanel = function (g) {
+    var pn = gPanel(), key = pn.w + 'x' + pn.h;
+    if (S.gpanel === key) return false;
+    var had = !!S.gpanel;
+    S.gpanel = key;
+    S.gv0 = null;   // 画布尺寸变了: 取景重算一次 (唯一的「自己动」的合法时机之外, 视野不跟着内容跑)
+    if (had && gFitScale(g)) gKick(0.2);
+    return true;
+  };
+  var GRAPH_LEGEND = '<div class="rv-legend">' +
+    '<span><i class="lg wz working"></i>工作中</span><span title="停在审批框 / 弹窗上等人点"><i class="lg wz blocked"></i>等审批</span>' +
+    '<span><i class="lg wz idle"></i>空闲</span><span title="工作刚结束 (busy→idle): 3 分钟内从橙色渐变回空闲色"><i class="lg wz fresh"></i>刚结束</span><span title="pane 不在, 下一句话会重新拉起"><i class="lg wz asleep"></i>休眠</span>' +
+    '<span title="叠加属性: 提示缓存已超 TTL, 下一句要重写缓存。空闲 / 休眠的节点都会变白 (休眠的服务端不报缓存, 按最近动静超过 5 分钟估); 工作中 / 等审批不受影响"><i class="lg wz cold"></i>缓存冷</span>' +
+    '<span><span class="lgemo">👤</span>用户</span><span title="room 图标: 多人群聊 (绑定的群 / 多人 room, 有人参与)"><span class="lgemo">👥</span>群聊</span><span title="room 图标: 人与 agent 的单聊 (绑定的单聊)"><span class="lgemo">💬</span>单聊</span><span title="虚线框 = 一个频道: 框住它名下的 room (帖子 room / 存档频道 room); 标题 = 频道名 + 领主冠 + 领主 (频道没有自己的 room, 只绑一个领主身份)"><i class="lg frm"></i>频道</span><span title="room 图标: 帖子 (频道下某个 topic 帖的评论区, 一帖一个 room)"><span class="lgemo">' + POST_ICON + '</span>帖子</span><span title="旧频道 room: 改造前的频道 room, 现为只读存档 (淡色虚线胶囊), 画在频道框里"><span class="lgemo">#️⃣</span>存档</span><span title="room 图标: 只有 agent 的 room (dm / 临时多人)"><span class="lgemo">' + WZ.tierEmoji() + '</span>agent room</span><span title="领主冠: 绑定一块领地 (项目目录) 的那一位 —— 所在聊天此刻的领主分身; 一个节点只戴一顶, 领主优先 (即使它同时是队长)">' + gearIcon('lord', 'lglord') + '领主</span>' +
+    '<span title="队长帽: 本 room 的 host (加入序最小的 agent; 没点名的人话先唤醒它) 或被派来领一件复杂活的 lead (daemon 在 lead 派活时记下, 不能自封); 两者兼有也只戴这一顶">' + gearIcon('captain', 'lgcap') + '队长 (room host / lead)</span>' +
+    '<span title="host 边: room → 它的 host 那条线画成粗线 (host = 本 room 里加入序最小的 agent); 领主兼 host 时, 节点上只戴领主冠, room 胶囊上不画帽子"><svg class="lgedge" viewBox="0 0 22 8" width="22" height="8" aria-hidden="true"><line class="rv-edge host" x1="1" y1="4" x2="21" y2="4"/></svg>host 边</span>' +
+    '<span title="聪明程度 = 档位 (tier): 三角形 mini · 四边形 light · 五边形 standard · 六边形 hard · 圆 ultra; 档位记在名册里 (出生时按 spawn 的档位, set_model 换模型后按档位表反查更新), 实际模型只作附注; 没有档位 = 五边形"><svg class="lgpoly" viewBox="-6 -6 12 12" width="12" height="12" aria-hidden="true">'+polyEl(3,5.2)+'</svg><svg class="lgpoly" viewBox="-6 -6 12 12" width="12" height="12" aria-hidden="true">'+polyEl(0,5.2)+'</svg>边数 = 聪明程度</span>' +
+    '</div>';
+  // 选中的 role 不在任何可见 room 里 (时间范围把它所有 room 都筛掉了, 或点进了一个只在隐藏 room 里的人 / 只剩一间过期两人 dm 的 wizard) 时,
+  // 图里仍要有它 —— 视角总得在图上看得见 (👁 标记照常按 isRoleId 画): 作为没有任何边的孤立节点补进 people。
+  // 只补名册里有的 (W.nodes) 或 human: / uid: 形态的 id; 认不出的 id 不凭空造节点。
+  var povLoneNode = function (people) {
+    if (!D.role || people.some(function (p) { return isRoleId(p.target); })) return null;
+    var hit = (W.nodes || []).filter(function (n) { return isRoleId(n.target); })[0];
+    if (hit) return hit;
+    return /^(human|uid):/.test(D.role) ? nodeOf(D.role) : null;
+  };
+  // 时间范围 (只有图用): 按 room 最后一条消息切 —— 1d / 2d / 全部; 正在看的 room 滑出窗口也不从眼前消失。选中档记在 localStorage, 默认 2d。
+  var GWIN_KEY = 'corps.role.graphWinMin';
+  var GWINS = [[1440, '1d'], [2880, '2d'], [0, '全部']];
+  var GWIN = 2880;
+  try { var gws = localStorage.getItem(GWIN_KEY); if (gws !== null && GWINS.some(function (w) { return String(w[0]) === gws; })) GWIN = +gws; } catch (e) { /* 隐私模式 */ }
+  var gInWin = function (ts) { return !GWIN || (!!ts && ts >= srvNow() - GWIN * 60000); };
+  // 图的标题行 (计数 + 时间窗) 单独成件: 定时刷新只换它, svg 不动。
+  var graphHead = function (label) {
+    return '<div class="rv-gh"><span>' + esc(label) + '</span><span class="rv-gwin" role="group" aria-label="图的时间范围">' + GWINS.map(function (w) {
+      return '<button type="button" class="' + (w[0] === GWIN ? 'on' : '') + '" data-gwin="' + w[0] + '" aria-pressed="' + (w[0] === GWIN) + '">' + w[1] + '</button>';
+    }).join('') + '</span></div>';
+  };
+  var bindGraphHead = function () {
+    graphEl.querySelectorAll('[data-gwin]').forEach(function (b) {
+      b.onclick = function () {
+        GWIN = +b.getAttribute('data-gwin');
+        try { localStorage.setItem(GWIN_KEY, String(GWIN)); } catch (e) { /* 隐私模式 */ }
+        S.gfit = true; S.grelayout = true;
+        renderGraph();
+      };
+    });
+  };
+  // 点 room: 图占着正文窗口, 要看它的历史就得先让位 —— 关面板再打开 (点人同理, 见 syncGraphDom)。
+  var graphOpenRoom = function (id) {
+    if (D.roomId !== id && D.role && !roomHasRole(roomById(id), isRoleId)) adoptRole(pickRoleForRoom(id, { id: D.role, uid: D.uid }));
+    setPane('msgs');
+    return goRoom(id);
+  };
+  var renderGraph = function () {
+    if (S.gdrag || !graphEl) return;    // 正在拖: 定时刷新别来动节点
+    var rooms = (W.rooms || []).filter(function (r) { return gInWin(r.last && r.last.at) || (!!D.roomId && D.roomId === r.id); });
+    var people = participants(rooms).sort(function (a, b) { return (b.lastTs || 0) - (a.lastTs || 0) || (a.name < b.name ? -1 : 1); });
+    var lone = povLoneNode(people);
+    if (lone) people.push(lone);
+    var directs = [];
+    rooms = rooms.filter(function (r) {
+      var pair = directPair(r, people);
+      if (pair) directs.push({ room: r, pair: pair });
+      return !pair;
+    });
+    var rec = reconcileGraph(graphModel(rooms, people, directs));
+    var g = rec.g;
+    S.g = g;
+    var label = (rooms.length + directs.length) + ' 个 room · ' + people.length + ' 位参与者';
+    var head = graphHead(label);
+    var svg = graphEl.querySelector('.rv-graph');
+    var first = !svg || !S.gdom;
+    if (first) {
+      graphEl.innerHTML = head +
+        // 层序 (下 → 上): 框 < 边 < 命中线 < 节点 < 标题 (标题只是字, 不接指针, 在节点之上免得被线 / 节点盖住)。
+        '<svg class="rv-graph"><g class="rv-gframes"></g><g class="rv-gedges"></g><g class="rv-ghits"></g><g class="rv-gnodes"></g><g class="rv-gftl"></g></svg>' + GRAPH_LEGEND;
+      graphEl._gh = head;
+      svg = graphEl.querySelector('.rv-graph');
+      S.gdom = { nodes: {}, edges: {}, frames: {} };
+      bindGraphHead();
+      bindGraph(svg);
+    } else if (graphEl._gh !== head) {
+      // 只换标题行 (时间窗 / 计数变了), 图原样不动。
+      graphEl._gh = head;
+      var h = graphEl.querySelector('.rv-gh');
+      if (h) { h.outerHTML = head; bindGraphHead(); }
+    }
+    syncGraphDom(svg, g);
+    // 整图排一次只在还没排过时 (首次出图 / 双击重排); 从别的面板切回沿用常驻坐标, 拖过的位置不丢。
+    var lay = first && !S.glaid || S.grelayout;
+    if (lay) { gLayout(g); S.glaid = true; S.grelayout = false; S.gpanel = gPanel().w + 'x' + gPanel().h; }
+    else fitToPanel(g);
+    if (first || S.gfit) { S.gv0 = null; S.gfit = false; }
+    drawPos(g);
+    if (lay) gKick(0.02);
+    else if (rec.changed) gKick(0.35);
+    else if (first) gKick(0.05);
+  };
+  // 面板尺寸变了 (窗口缩放 / 旋转屏 / 左栏宽度变): 画布撑满, 间距按新画布重定; 面板隐藏时 clientWidth 为 0, 不算。
+  if (window.ResizeObserver && graphEl) {
+    var gRoTimer = 0;
+    new ResizeObserver(function () {
+      if (!graphEl.clientWidth) return;
+      S.panelBox = { w: graphEl.clientWidth, h: graphEl.clientHeight };
+      clearTimeout(gRoTimer);
+      gRoTimer = setTimeout(function () { if (S.pane === 'graph' && S.gdom && S.g) renderGraph(); }, 80);
+    }).observe(graphEl);
+  }
+
   // ── 左栏: 对话列表 ─────────────────────────────────────────────────
   var isDirectRoom = function (r) { return !isPeopleRoom(r) && (r.members || []).length === 2; };
   var isPeopleRoom = function (r) {
     return !!r.bound || !isPrivateRoom(r) ||
       (r.members || []).some(function (m) { return m.who && m.who.kind === 'human'; });
   };
-  // 筛选行右端是「统计」面板钮 (原时间筛选器的位置): goNav 打开 / 关闭统计面板, 面板开着时按钮亮着。
+  // 筛选行右端是面板钮「统计」「我」(原时间筛选器的位置): goNav 打开 / 关闭面板, 面板开着时对应按钮亮着。
+  // 占满正文区的面板 (统计 / 我) 与日程: 开着时消息面板的各种重画 / 取数都要让路。
+  var isPanel = function (v) { return v === 'stats' || v === 'me' || v === 'graph'; };
+  var inPane = function () { return isPanel(S.pane) || S.pane === 'plan'; };
   // 「创建军团」入口 (+ 图标钮): 住在左栏顶行、搜索左侧 (见 sbox); 登录后才显示 (renderWebSess 同步 hidden)。
   var newChatBtn = function () {
     return '<button type="button" class="c-new" data-web="new-chat" aria-label="创建军团" title="创建军团"' + (typeof WEB !== 'undefined' && WEB.state === 'authed' ? '' : ' hidden') + '>' +
       '<svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg></button>';
   };
   var goNav = function (v) {
-    if (v !== 'stats') return;
+    if (!isPanel(v)) return;
     if (S.pane === v) { setPane('msgs'); return; }   // 再点一次 = 关面板
+    pushNav();   // 窄屏从列表进面板 = 压一格 'list' (系统返回 / 顶栏 ‹ 回列表, 而不是把人带出页面); 已在 detail 里 (reading) 时 pushNav 自己什么都不做
     setReading(true); setPane(v);
   };
   // 一张卡此刻「卡在谁」(服务端 shared/duty-tree.ts blockerOf 的结果): [词, 色, 说明]。列表行的状态点 / 「卡住」过滤读它。
@@ -734,23 +1709,63 @@
     else { p.done[id] = lastOfRoom(id); schedulePrefsPush({ op: 'done', room: id, value: p.done[id] }); }
     savePrefsLocal();
   };
-  // profile 浮层里的批量整理: 最后动静在 2 天前的顶层对话全部标记为已完成 (已有标记 / 没有消息的不动)。
-  var markOldChatsDone = function () {
-    var cut = srvNow() - 2 * 86400000;
-    var tops = TG.data ? topsOf(TG.data.roots, scopedRooms()) : [];
-    var p = curPrefs(), n = 0;
-    tops.forEach(function (t) {
-      var id = t.room, at = lastAtOf(t);
-      if (!id || p.done[id] || !at || at >= cut) return;
-      p.done[id] = lastOfRoom(id);
-      n++;
+  // profile 浮层里的批量整理: 最后动静在 2 天前的顶层对话标记为已完成 —— 先确认 (带数量), 做完给「撤销」。
+  // 候选规则 (纯函数, tests/bulk-done.test.ts 按这两行标记把它抠出来直接跑): 只要「没有任何未结 duty (st=done)」「没有已完成标记」「没置顶」「有消息且最后动静早于 cut」的顶层行;
+  // st=run / stale 都还有账开着, 置顶是人明说要留在眼前的, 都不动。
+  // <bulk-done-pure>
+  var bulkDoneCandidates = function (tops, cut, prefs, atOf) {
+    return tops.filter(function (t) {
+      var at = atOf(t);
+      return !!t.room && t.st === 'done' && !!at && at < cut && !prefs.done[t.room] && !prefs.pin[t.room];
     });
-    if (!n) { webToast('没有 2 天前的未完成对话'); return; }
-    savePrefsLocal();
-    schedulePrefsPush({ op: 'merge', prefs: { done: p.done, pin: p.pin } });
-    convsEl._html = '';
-    renderList();
-    webToast('已标记 ' + n + ' 个 2 天前的对话为已完成');
+  };
+  // </bulk-done-pure>
+  var BULK_DONE_MS = 2 * 86400000;
+  var bulkDoneModal = null;
+  var closeBulkDoneModal = function () { if (bulkDoneModal) { bulkDoneModal.remove(); bulkDoneModal = null; } };
+  var openBulkDoneConfirm = function (n, go) {
+    closeBulkDoneModal();
+    var m = document.createElement('div');
+    m.className = 'web-modal';
+    m.innerHTML = '<div class="wm-card" role="alertdialog" aria-modal="true" aria-labelledby="wm-bd">' +
+      '<h3 id="wm-bd">标记 ' + n + ' 个对话为已完成？</h3>' +
+      '<p class="wm-hint">这 ' + n + ' 个对话最后一条消息都在 2 天前、名下没有未结的 duty。已置顶的、仍有 duty 开着的对话不会动。标完可以在提示条上撤销。</p>' +
+      '<div class="wm-btns"><button type="button" class="wm-cancel">取消</button><button type="button" class="wm-ok">标记 ' + n + ' 个</button></div></div>';
+    document.body.appendChild(m);
+    bulkDoneModal = m;
+    m.querySelector('.wm-cancel').onclick = closeBulkDoneModal;
+    m.querySelector('.wm-ok').onclick = function () { closeBulkDoneModal(); go(); };
+    m.addEventListener('mousedown', function (e) { if (e.target === m) closeBulkDoneModal(); });
+    m.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); closeBulkDoneModal(); } });
+    m.querySelector('.wm-cancel').focus();   // 默认焦点落在「取消」: 误按 Enter 不会批量改
+  };
+  var markOldChatsDone = function () {
+    var cut = srvNow() - BULK_DONE_MS;
+    var tops = TG.data ? topsOf(TG.data.roots, scopedRooms()) : [];
+    var cands = bulkDoneCandidates(tops, cut, curPrefs(), lastAtOf);
+    if (!cands.length) { webToast('没有可标记的对话 (2 天前、没有未结 duty、未置顶)'); return; }
+    openBulkDoneConfirm(cands.length, function () {
+      var p = curPrefs(), marks = {};
+      cands.forEach(function (t) { if (!p.done[t.room]) { marks[t.room] = p.done[t.room] = lastOfRoom(t.room); } });
+      var ids = Object.keys(marks);
+      savePrefsLocal();
+      schedulePrefsPush({ op: 'merge', prefs: { done: p.done, pin: p.pin } });
+      convsEl._html = '';
+      renderList();
+      webToast('已标记 ' + ids.length + ' 个 2 天前的对话为已完成', { label: '撤销', go: function () {
+        var q = curPrefs();
+        ids.forEach(function (id) {
+          var cur = q.done[id];
+          if (!cur || cur.at !== marks[id].at || cur.seq !== marks[id].seq) return;   // 期间被人重新标过 / 取消过的不碰 (按值比: 服务端回灌会换对象)
+          delete q.done[id];
+          schedulePrefsPush({ op: 'done', room: id, value: null });
+        });
+        savePrefsLocal();
+        convsEl._html = '';
+        renderList();
+        webToast('已撤销, ' + ids.length + ' 个对话恢复');
+      } });
+    });
   };
   var chatPinned = function (id) { return !!curPrefs().pin[id]; };
   var togglePin = function (id) {
@@ -772,9 +1787,16 @@
   // 筛选行 = 轻量文字筛选 (无底色 / 无胶囊): 选中 = 强调色 + 下划线, 每项后跟该状态下的对话数 (灰, 0 不写)。
   // 右侧是「统计」按钮 (原时间筛选器的位置): 图标 + 短标签, aria-pressed, 再点一次关面板回消息区。
   var listFilter = function (cnt) {
-    var open = S.pane === 'stats';
-    var statBtn = '<button type="button" class="nav-tool' + (open ? ' on' : '') + '" aria-pressed="' + open + '" data-nav="stats" title="' + esc('统计: 按模型的用量 (tokens/分钟)、调用耗时与 tok/s、并行数') + '" aria-label="统计">' +
-      '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V4M11.5 11V6.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg></button>';
+    var toolBtn = function (id, title, label, svg) {
+      var open = S.pane === id;
+      return '<button type="button" class="nav-tool' + (open ? ' on' : '') + '" aria-pressed="' + open + '" data-nav="' + id + '" title="' + esc(title) + '" aria-label="' + label + '">' + svg + '</button>';
+    };
+    var statBtn = toolBtn('graph', '关系图: room 与成员的二部图 (点 room / 成员进它的历史)', '关系图',
+      '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.6 5 7 11.3M11.4 5 9 11.3M5.6 4h4.8"/><circle cx="3.6" cy="4" r="1.7" fill="currentColor" stroke="none"/><circle cx="12.4" cy="4" r="1.7" fill="currentColor" stroke="none"/><circle cx="8" cy="12.4" r="1.7" fill="currentColor" stroke="none"/></svg>') +
+      toolBtn('stats', '统计: 按模型的用量 (tokens/分钟)、调用耗时与 tok/s、并行数', '统计',
+      '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V4M11.5 11V6.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>') +
+      toolBtn('me', '我: 我的分身学到的规则、待我点头的候选、以及它对我答复的预测与对账 (只有本人看得到)', '我',
+      '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="5.5" r="2.6" stroke="currentColor" stroke-width="1.7" fill="none"/><path d="M2.8 13.5c.6-2.6 2.6-4 5.2-4s4.6 1.4 5.2 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>');
     return '<div class="lf"><span class="lf-seg" role="group" aria-label="按状态筛选">' + LFS.map(function (x) {
       return '<button type="button" class="' + (x[0] === S.lf ? 'on' : '') + (cnt[x[0]] ? '' : ' zero') + '" data-lf="' + x[0] + '" aria-pressed="' + (x[0] === S.lf) + '" title="' + esc(x[2]) + '">' + x[1] + (cnt[x[0]] ? '<i class="lf-n">' + cnt[x[0]] + '</i>' : '') + '</button>';
     }).join('') + '</span>' + statBtn + '</div>';
@@ -791,7 +1813,7 @@
     });
     convsEl.querySelectorAll('[data-stale]').forEach(function (b) { b.onclick = function () { S.staleOpen = !S.staleOpen; convsEl._html = ''; renderList(); }; });
     convsEl.querySelectorAll('[data-tgmore]').forEach(function (b) { b.onclick = function () {
-      if (TG.moreBusy || TG.busy) return;
+      if (tgMoreBusy() || TG.busy) return;
       loadMoreTree();
       convsEl._html = '';
       renderList();   // 立刻显示「加载中」, 不等 1-2s 的回包
@@ -841,11 +1863,14 @@
   var TG_KEY = 'corps.role.listTreeFold', TG_MS = 15000, TG_LIVE_MS = 6000;
   var TG_CACHE_KEY = 'corps.role.listTreeCache.v1', TG_CACHE_MAX = 8;
   var TG_DETAIL_KEY = 'corps.role.listTreeDetail.v1', TG_DETAIL_MAX = 600, TG_LIVE_FRESH_MS = 120000;
-  var TG_ENRICH_N = 30, TG_TREE_STEP = 60;   // 分页拉取, 不再有 200 棵硬上限
-  var TG = { data: null, total: 0, live: false, at: 0, tryAt: 0, win: null, since: undefined, busy: false, moreBusy: false, fold: {},
+  var TG_ENRICH_N = 30, TG_TREE_STEP = 60, TG_PAGE_MAX = 200;   // 分页拉取: 已加载的根数可远超 200, 但服务端单页封顶 200 (TREE_LIMIT_MAX), 刷新要按页回放 (tgFetchTree)
+  var TG = { data: null, total: 0, live: false, at: 0, tryAt: 0, win: null, since: undefined, busy: false, moreBusy: false, moreAt: 0, moreTok: 0, seq: 0, fold: {},
     bucket: '', treeLimit: TG_TREE_STEP, lazy: false, detailBusy: {}, rows: {}, cards: {},
     cache: (function () { try { var o = JSON.parse(localStorage.getItem(TG_CACHE_KEY) || '{}'); return o && o.v === 1 && o.buckets && typeof o.buckets === 'object' ? o : { v: 1, buckets: {} }; } catch (e) { return { v: 1, buckets: {} }; } })(),
     detail: (function () { try { var o = JSON.parse(localStorage.getItem(TG_DETAIL_KEY) || '{}'); return o && o.v === 1 && o.map && typeof o.map === 'object' ? o : { v: 1, map: {} }; } catch (e) { return { v: 1, map: {} }; } })() };
+  // 「加载更多」在途: 超过 TG_MORE_TIMEOUT_MS 仍没回包 (fetch 挂死) 就不再算 —— 按钮恢复可点、刷新放行; 迟到的回包按 TG.seq / 归属令牌 (moreAt) 丢弃。
+  var TG_MORE_TIMEOUT_MS = 30000;
+  var tgMoreBusy = function () { return TG.moreBusy && Date.now() - TG.moreAt < TG_MORE_TIMEOUT_MS; };
   var tgSaveCache = function () {
     var ks = Object.keys(TG.cache.buckets).sort(function (a, b) { return (TG.cache.buckets[b].at || 0) - (TG.cache.buckets[a].at || 0); });
     if (ks.length > TG_CACHE_MAX) { var keep = {}; ks.slice(0, TG_CACHE_MAX).forEach(function (k) { keep[k] = TG.cache.buckets[k]; }); TG.cache.buckets = keep; }
@@ -910,42 +1935,69 @@
       tgApplyDetail(TG.data);
     } else { TG.data = null; TG.total = 0; TG.live = false; TG.treeLimit = TG_TREE_STEP; TG.lazy = false; }
   };
+  // 取前 n 棵根: 每页 ≤ TG_PAGE_MAX (服务端封顶), 逐页按 treeOffset 取、按 card.key 去重拼起来; 首页带 enrich, 后页 enrich=0 (详情点开时再按 keys 补)。
+  // 任何一页失败 = 整次刷新作废 (返回 null, 调用方保留手上的旧数据, 不拿半截树顶掉); 老 daemon 不认 treeOffset 会重复回首页 —— 拼不出新根就收手。
+  var tgFetchTree = function (since, n) {
+    var ask = function (off) {
+      return api('api/duties', { since: since, tree: '1', limit: 1, enrich: off ? 0 : TG_ENRICH_N, treeLimit: Math.min(TG_PAGE_MAX, n - off), treeOffset: off });
+    };
+    var ok = function (r) { return !!(r && r.ok && r.tree); };
+    var more = function (head, off) {
+      if (off >= n || off >= (head.tree.total || 0)) return Promise.resolve(head);
+      return ask(off).then(function (r) {
+        if (!ok(r)) return null;
+        var have = {};
+        head.tree.roots.forEach(function (x) { if (x && x.card) have[x.card.key] = 1; });
+        var page = r.tree.roots || [];
+        var fresh = page.filter(function (x) { return !(x && x.card && have[x.card.key]); });
+        if (!fresh.length) return head;
+        return more(Object.assign({}, head, { tree: Object.assign({}, head.tree, { roots: head.tree.roots.concat(fresh) }) }), off + page.length);
+      });
+    };
+    return ask(0).then(function (r) { return ok(r) ? more(r, (r.tree.roots || []).length) : r; });
+  };
   var loadSideTree = function () {
     var since = tgSince();
     var bucket = tgBucketOf(since);
     tgHydrate(bucket, since);
     var last = Math.max(TG.at || 0, TG.tryAt || 0);
     if (TG.busy || Date.now() - last < (TG.live ? TG_LIVE_MS : TG_MS)) return;
+    // 「加载更多」在途时不发刷新: 它按旧长度重取, 落地会把刚追加的页顶掉 (缩回); 在途超过 30s 视为挂死, 放行 (落地时按序号丢弃)。
+    if (tgMoreBusy()) return;
     TG.busy = true; TG.tryAt = Date.now();
     var limit = TG.treeLimit;
-    // 刷新按「已加载的根数」整段重取首页 (treeOffset=0); 更早的根由 loadMoreTree 按 offset 追加。
-    api('api/duties', { since: since, tree: '1', limit: 1, enrich: TG_ENRICH_N, treeLimit: limit, treeOffset: 0 }).then(function (r) {
+    var seq = ++TG.seq;   // 刷新 / 加载更多共用一把请求序号: 发起时取号, 落地前比对, 过期的丢弃 —— 两个方向的互相覆盖都堵住
+    // 刷新按「已加载的根数」逐页回放 (offset 0 / 200 / …) 拼回同样长, 不让已翻开的页在轮询后缩回一页; 更早的根由 loadMoreTree 按 offset 追加。
+    tgFetchTree(since, limit).then(function (r) {
       TG.busy = false;
       if (TG.bucket !== bucket) return;   // 回包时已切范围: 丢弃旧范围结果
+      if (seq !== TG.seq) return;   // 期间有更新的请求发起 (加载更多 / 更新一轮刷新): 这份是旧长度的树, 不能覆盖它
       if (!r || !r.ok || !r.tree) return;
       TG.data = r.tree; TG.total = TG.data.total || 0;
       TG.lazy = typeof r.enriched === 'number';   // 老 daemon 不认 enrich / keys, 回的是全量补好的树, 不走按需补
       TG.live = tgHasLive(TG.data.roots);
-      TG.at = Date.now(); TG.moreBusy = false;
+      TG.at = Date.now();
       tgRecordTreeDetails(TG.data);
       tgApplyDetail(TG.data);
       TG.cache.buckets[bucket] = { at: TG.at, treeLimit: limit, lazy: TG.lazy, tree: TG.data };
       tgSaveCache();
       renderList();
-    }).catch(function () {
-      TG.busy = false;
-      if (TG.moreBusy) { TG.moreBusy = false; renderList(); }
-    });
+    }).catch(function () { TG.busy = false; });
   };
   // 加载更多: 按 offset 拉下一页 (每次 TG_TREE_STEP 棵), 追加到已加载的 roots 后面; 老 daemon 不认 treeOffset 会回第一页, 检测到重复就整页替换兜底。
   var loadMoreTree = function () {
-    if (TG.moreBusy || TG.busy || !TG.data || !TG.data.roots) return;
+    if (tgMoreBusy() || TG.busy || !TG.data || !TG.data.roots) return;
     if (TG.data.roots.length >= TG.total) return;
     var bucket = TG.bucket, base = TG.data, off = base.roots.length;
-    TG.moreBusy = true; TG.tryAt = Date.now();
+    var tok = ++TG.moreTok;   // 本次加载更多的归属令牌: 只有持令牌者能释放 moreBusy (迟到的旧请求不会误放新的)
+    TG.moreBusy = true; TG.moreAt = TG.tryAt = Date.now();
+    var seq = ++TG.seq;   // 同 loadSideTree: 落地前比对, 过期 (期间有别的刷新落地过) 就丢弃, 免得用旧 base 把新结果顶掉
+    var release = function () { if (TG.moreTok === tok && TG.moreBusy) { TG.moreBusy = false; renderList(); } };
+    setTimeout(function () { if (TG.bucket === bucket) release(); }, TG_MORE_TIMEOUT_MS + 50);   // fetch 挂死: 到点把「加载中」放开 (renderList 才会重画按钮)
     api('api/duties', { since: tgSince(), tree: '1', limit: 1, enrich: TG_ENRICH_N, treeLimit: TG_TREE_STEP, treeOffset: off }).then(function (r) {
       if (TG.bucket !== bucket) return;
-      if (!r || !r.ok || !r.tree) { TG.moreBusy = false; renderList(); return; }
+      if (seq !== TG.seq || TG.moreTok !== tok) { release(); return; }
+      if (!r || !r.ok || !r.tree) { release(); return; }
       var got = r.tree.roots || [];
       var have = {};
       base.roots.forEach(function (n) { if (n && n.card) have[n.card.key] = 1; });
@@ -967,7 +2019,7 @@
       TG.cache.buckets[bucket] = { at: TG.at, treeLimit: TG.treeLimit, lazy: TG.lazy, tree: TG.data };
       tgSaveCache();
       renderList();
-    }).catch(function () { TG.moreBusy = false; renderList(); });
+    }).catch(function () { release(); });
   };
   // 一张卡是否还缺过程摘要 (服务端只补了前 30 张): 已取过且空的卡不再反复要; 开着的卡 60s 后允许重取 (live 会变)。
   var tgMissingDetail = function (c) {
@@ -995,7 +2047,7 @@
     want = want.slice(0, 80);
     want.forEach(function (k) { TG.detailBusy[k] = 1; });
     var bucket = TG.bucket;
-    // treeLimit 用已加载的根数 (含分页追加进来的): 目标卡在已加载页内才找得到。
+    // 新 daemon 按 keys 在整片森林里找 (不看 treeLimit, 目标卡在第 200 棵之后也行); treeLimit 只给老 daemon (它回整棵树, 要够大才含目标)。
     api('api/duties', { since: tgSince(), tree: '1', limit: 1, keys: want.join(','), enrich: TG_ENRICH_N, treeLimit: Math.max(TG_TREE_STEP, TG.treeLimit) }).then(function (r) {
       want.forEach(function (k) { delete TG.detailBusy[k]; });
       if (TG.bucket !== bucket) return;
@@ -1050,7 +2102,7 @@
     if (emCtx) emCtx.font = '600 100px ' + getComputedStyle(document.body).fontFamily;
     return emCtx ? emCtx.measureText(txt).width / 100 - .03 * Array.from(txt).length : null;
   };
-  var TERR_W = 29, TERR_H = 29, TERR_LH = 1.05;   // 36px 头像 − 2×3px 内边距 − 1px 余量: 文字离圆角方块的边留 ≥ 3px
+  var TERR_W = 29, TERR_H = 29, TERR_LH = 1.05;   // (窄屏头像 42px: terrLayout 开头按 narrow() 改成 35 / 35, 字号地板 8px —— 6~7px 在手机上读不出)   // 36px 头像 − 2×3px 内边距 − 1px 余量: 文字离圆角方块的边留 ≥ 3px
   var termEm = function (t) { var x = t.trim(), m = measureEm(x); return m === null ? Array.from(x).reduce(function (n, c) { return n + glyphEm(c); }, 0) : m; };
   // 可断片段: 汉字各自一片; 英文 / 数字一段, 连字符归前一片 (「lisct-」「remote」), 空白只做分隔。
   var terrTokens = function (name) {
@@ -1083,14 +2135,19 @@
     return { ok: ok, fs: fs, lines: lines.map(function (l) { return l.join(''); }) };
   };
   var terrLayout = function (name) {
+    // 窄屏头像是 42px (宽屏 36px): 排版框随之放大, 字号地板抬到 8px (9px 会把 8 个字母的英文词 delegate 这类挤到拆行); 放不下的超长名截断 (装饰性, aria-hidden, 全名在 title / 行内文字里)
+    var phone = narrow(), minFs = phone ? 8 : 6;
+    TERR_W = TERR_H = phone ? 35 : 29;
     var tokens = terrTokens(String(name || '?').trim()), res = null;
-    for (var fs = 13; fs >= 6 && !(res && res.ok); fs -= .5) res = terrFit(tokens, fs);
+    for (var fs = 13; fs >= minFs && !(res && res.ok); fs -= .5) res = terrFit(tokens, fs);
     if (res.ok) return res;
-    // 6px 仍放不下 (超长单词): 最后手段才在词内硬切, 按每行放得下的字数切开。
+    // 地板字号仍放不下 (超长单词): 最后手段才在词内硬切, 按每行放得下的字数切开; 窄屏再按框高截行数, 末行以 … 收尾。
     var chars = Array.from(tokens.join('')), out = [], cur = '', w = 0;
-    chars.forEach(function (c) { var cw = c === ' ' ? 0 : glyphEm(c) * 6; if (cur && w + cw > TERR_W) { out.push(cur); cur = ''; w = 0; } cur += c; w += cw; });
+    chars.forEach(function (c) { var cw = c === ' ' ? 0 : glyphEm(c) * minFs; if (cur && w + cw > TERR_W) { out.push(cur); cur = ''; w = 0; } cur += c; w += cw; });
     if (cur) out.push(cur);
-    return { fs: 6, lines: out };
+    var maxLines = Math.max(1, Math.floor(TERR_H / (minFs * TERR_LH)));
+    if (phone && out.length > maxLines) { out = out.slice(0, maxLines); out[maxLines - 1] = Array.from(out[maxLines - 1]).slice(0, -1).join('') + '…'; }
+    return { fs: minFs, lines: out };
   };
   var terrAvatar = function (name, col) {
     var L = terrLayout(name);
@@ -1212,9 +2269,11 @@
       var holder = hostRoot ? hostRoot.card.holder : g.roots[0] ? g.roots[0].card.holder : host || asker;
       // 同一 room 里没有 for 血缘、各自成根的账 (如 reload 后派活丢了 for): 持有人不同于顶层的根也当成员行, 不静默丢。
       var rest = g.roots.filter(function (r) { return !sameWho(r.card.holder, holder); });
-      var kids = kidsOf(g.roots.reduce(function (a, r) { return a.concat(r.children); }, []).concat(g.moved, rest), 1, g.room);
+      // 作成员行的根 (rest) 连同它自己的下游整棵交给 kidsOf: 这里只展开「持有人 = 顶层持有人」的根的下游, 否则 rest 根的子树会被画两遍 (一次在顶层下, 一次在它自己那一行下)。
+      var own = g.roots.filter(function (r) { return rest.indexOf(r) < 0; });
+      var kids = kidsOf(own.reduce(function (a, r) { return a.concat(r.children); }, []).concat(g.moved, rest), 1, g.room);
       // n / m = 服务端数的下游总账数 / 已交代数 (按账, 不按并过的成员行); 归并来的根自己也是下游的一条账。
-      var nm = g.roots.reduce(function (a, r) { return { n: a.n + (r.descendants || 0), m: a.m + (r.closed || 0) }; }, { n: 0, m: 0 });
+      var nm = own.reduce(function (a, r) { return { n: a.n + (r.descendants || 0), m: a.m + (r.closed || 0) }; }, { n: 0, m: 0 });
       nm = g.moved.concat(rest).reduce(function (a, r) { return { n: a.n + 1 + (r.descendants || 0), m: a.m + (cardDone(r.card) ? 1 : 0) + (r.closed || 0) }; }, nm);
       return Object.assign({ key: g.room, depth: 0, room: g.room, rooms: [], ck: g.roots.map(function (r) { return r.card.key; }), kids: kids, holder: holder, node: holderNode(holder), nDown: nm.n, nClosed: nm.m },
         factsOf(g.roots.map(function (r) { return r.card; }), kids));
@@ -1294,6 +2353,7 @@
     var un = (r ? unreadOf(r, uid) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x, uid) : 0); }, 0);
     var f = t.kids.length ? { key: t.key, open: tgOpen(t), kids: kidCount(t) } : null;
     if (f && !f.open) un += kidUnread(t);   // 收起时下游的未读并到这一行上
+    if (isTop) S.unAcc = (S.unAcc || 0) + un;
     var markRooms = nodeRoomIds(t, !!f && !f.open);   // 点这一行要标已读的 room (含收起时并进来的下游)
     // 选中的这一行 = 正在看 (开着的 room, 或选中行的成员页): 角标恒为 0 并推进它的游标 —— 新到的消息不再在选中行上冒未读。
     if (isSel) { markRooms.forEach(function (id) { markSeen(id); }); un = 0; }
@@ -1302,7 +2362,10 @@
       var roomName = r ? roomTitle(r) : t.room;
       // 没有领主的 room (没挂在任何 duty 树上、room 也没有 wizard host): 头像退回标题前两字 (用 room 名, 不用会变的摘要), 底色由 room id 稳定哈希。
       var cols = terrColors(S.terrNames || []), terr = t.node ? terrName(t.node) : roomName, col = t.node && cols[terr] ? cols[terr] : TERR_COLORS[strHash(t.room) % TERR_COLORS.length];
-      av = terrAvatar(terr, col);
+      // 顶层头像按「领主 = 这行的持有人节点」画, 不是按工作区: 领主是「我」的分身 (tag==='me', 主人是用户) 就用主人的头像 (首字 + 金底, 同 human, 圆角方块), 领地头像只给普通领主 / 没有领主的 room。
+      // 判据只有 meFaceOf(t.node) 一条: 普通领地行的 node 不带 tag==='me', 不会被误伤; 领地名仍进 S.terrNames 配色表 (其他领地的颜色不因 me 行而挪位)。
+      var mf = meFaceOf(t.node);
+      av = mf ? '<span class="av lord av-me" aria-hidden="true">' + esc(mf.ch) + '</span>' : terrAvatar(terr, col);
       // title = 「成员：话题」: 成员 = 点这行默认看的那位 (领主的分身, 普通文本色), 话题 = room 的一句话摘要 (daemon 侧 LLM 生成并缓存; 没有 / 失败 = 回落 room 标题)。
       // 点整行 = 看这位成员, 点话题部分 = 开这个 room (bindRoomItem 认 data-pick="room"); 没有成员的 room 只有话题, 点哪都是 room。
       // 显式起过名的 room 用名字 (改名后侧栏要立刻看得见新名); 没显式 title 才用 LLM 摘要话题, 再回落 roomName。
@@ -1321,7 +2384,8 @@
       var rm = roomById(t.room), lastp = rm && rm.last ? rm.last.preview : '';
       // 子会话 chat item 同样: 显式 room 名优先, 没起名才回落到 duty 标题。
       title = (rm && rm.title) || t.title || '(没有标题)';
-      av = '<span class="av mem" aria-hidden="true">' + esc(t.holder && t.holder.kind === 'human' ? '👤' : (node && node.label) || WZ.tierEmoji()) + '</span>';
+      var mf = t.holder && t.holder.kind === 'human' ? null : meFaceOf(node);
+      av = '<span class="av mem' + (mf ? ' av-me' : '') + '" aria-hidden="true">' + esc(mf ? mf.ch : t.holder && t.holder.kind === 'human' ? '👤' : (node && node.label) || WZ.tierEmoji()) + '</span>';
       // 成员行同一个读法: 「成员：标题」(标题 = 领主首次派给 ta 的那句话, 本来就是这件事的一句话; 点它开这件事所在的 room), 第二行只剩进展 / 结果, 不再带成员名。
       // 父 / 顶层行已经显示同一句 (同 room, 或产出同一句 room 最近消息预览) 时不重复抄 lastp:
       // 退回这条 duty 自己的摘要 / 状态 (过程摘要 dg → 自己的 blocker 状态词), 都没有就不显示第二行。
@@ -1383,6 +2447,41 @@
     }
     return openMember(target);
   };
+  // 列表项长按菜单 (底部 action sheet): 置顶 / 标记完成 / 标已读。动作直接复用行上的勾子 / 图钉处理器, 与右滑露出的按钮同一条路。
+  var EDGE_BACK_PX = 24, LONGPRESS_MS = 500, lpDone = false;
+  // 返回栈: 窄屏下 sheet 占一格历史 ({k:'rowsheet'}, 同抽屉 / 灯箱的做法), 系统返回 / 边缘返回只关 sheet 不退页面。
+  // 关闭的每条路径 (遮罩 / 取消 / Esc / 选了动作) 都走 closeRowSheet → history.back(), popstate 里以 'pop' 收尾; 返回手势本身直接以 'pop' 进来 (格已经退了, 不再 back)。
+  var rsHist = false;
+  var closeRowSheet = function (how) {
+    var x = document.getElementById('row-sheet'); if (x) x.remove();
+    document.removeEventListener('keydown', rowSheetKey);
+    if (!rsHist || how === 'swap') return;   // swap: 马上要换一张新的, 历史格原地留给它 (back 是异步的, 紧跟着 pushState 会把新格当成旧格弹掉)
+    rsHist = false;
+    if (how !== 'pop') history.back();
+  };
+  var rowSheetKey = function (ev) { if (ev.key === 'Escape') closeRowSheet(); };
+  var openRowSheet = function (row) {
+    var pn = row.querySelector('[data-cpin]'), dn = row.querySelector('[data-cdone]'), nmEl = row.querySelector('.t .nm');
+    var markIds = (row.getAttribute('data-rooms') || row.getAttribute('data-room') || '').split(/\s+/).filter(Boolean);
+    var noEv = { stopPropagation: function () {}, preventDefault: function () {} };
+    var acts = [];
+    if (pn && pn.onclick) acts.push([pn.classList.contains('on') ? '取消置顶' : '置顶', function () { pn.onclick(noEv); }]);
+    if (dn && dn.onclick) acts.push([dn.classList.contains('on') ? '取消已完成' : '标记为已完成', function () { dn.onclick(noEv); }]);
+    if (row.querySelector('.ub') && markIds.length) acts.push(['标为已读', function () { markIds.forEach(function (id) { markSeen(id); }); renderList(); }]);
+    if (!acts.length) return false;   // 先算 acts 再收旧 sheet: 新行没动作就整个不动, 旧 sheet 与它的历史格保持一致 (先收再 return 会留下僵尸格)
+    if (document.getElementById('row-sheet')) closeRowSheet('swap');   // 遮罩挡着理论上不会再长按第二行; 万一, 同步收掉上一张, 它占的历史格 + 栈项沿用给新的 (不异步 back)
+    var m = document.createElement('div');
+    m.id = 'row-sheet'; m.className = 'ras';
+    m.innerHTML = '<div class="ras-scrim"></div><div class="ras-card" role="dialog" aria-modal="true" aria-label="列表项操作"><div class="ras-t">' + esc(nmEl ? nmEl.textContent : '') + '</div>' +
+      acts.map(function (a, i) { return '<button type="button" class="ras-b" data-i="' + i + '">' + esc(a[0]) + '</button>'; }).join('') + '<button type="button" class="ras-b ras-x">取消</button></div>';
+    m.querySelector('.ras-scrim').onclick = function () { closeRowSheet(); };
+    m.querySelector('.ras-x').onclick = function () { closeRowSheet(); };
+    m.querySelectorAll('.ras-b[data-i]').forEach(function (b) { b.onclick = function () { closeRowSheet(); acts[Number(b.getAttribute('data-i'))][1](); }; });
+    document.body.appendChild(m);
+    document.addEventListener('keydown', rowSheetKey);
+    if (narrow() && !rsHist) { rsHist = true; S.stack.push({ k: 'rowsheet' }); history.pushState({ nav: S.stack.length, rs: 1 }, '', location.href); }
+    return true;
+  };
   var bindRoomItem = function (e) {
     // 点 / 触到右滑行以外的地方: 收起已露出的完成勾子 (只挂一次)
     if (!bindRoomItem._swBind) {
@@ -1399,6 +2498,7 @@
     e.onclick = function (ev) {
       // 刚滑完手指抬起, 浏览器补发的 click: 吞掉 (否则会把刚露出的 ✓ 又收回去)
       if (swFired && Date.now() - swFired < 500) { swFired = 0; return; }
+      if (lpDone) { lpDone = false; return; }   // 长按弹出了操作菜单: 手指抬起补发的 click 不再进 room
       // 行处于右滑态时点行: 收起勾子, 但照常选中 / 进 room (不吞掉这一下点击)
       if (e.classList.contains('swiped')) { e.classList.remove('swiped'); clearSwipe(e); }
       else clearSwipe(e);
@@ -1445,16 +2545,29 @@
     // 判定横滑后 touchmove 用 passive:false 并 preventDefault, 别让浏览器把手势抢去 (iOS 回退/横滚);
     // CSS .ci 上有 touch-action: pan-y, 竖向滚动仍归浏览器。
     var clearSwipe = function (keep) { convsEl.querySelectorAll('.ci.swiped').forEach(function (x) { if (x !== keep) x.classList.remove('swiped'); }); };
-    var swx = 0, swy = 0, swAxis = '', swFired = 0;
+    var swx = 0, swy = 0, swAxis = '', swFired = 0, lpT = 0;
+    var lpCancel = function () { clearTimeout(lpT); lpT = 0; };
     e.addEventListener('touchstart', function (ev) {
-      clearSwipe(e);
+      clearSwipe(e); lpCancel(); lpDone = false;
       if (ev.touches.length !== 1) { swAxis = 'v'; return; }   // 多指 (捏合等) 不接
       var t = ev.touches[0]; swx = t.clientX; swy = t.clientY; swAxis = '';
+      // 从屏幕左缘起手 (iOS 边缘返回区 ≈20px) 是系统返回手势: 右滑 / 长按都不接管, 否则一次手势同时触发两件事
+      if (swx < EDGE_BACK_PX) { swAxis = 'v'; return; }
+      // 长按 = 操作菜单 (置顶 / 标记完成 / 标已读): 右滑露出按钮不可发现, 长按是移动端列表的通行入口; 没走动才算
+      lpT = setTimeout(function () {
+        lpT = 0;
+        if (!openRowSheet(e)) return;
+        lpDone = true; swFired = Date.now(); swAxis = 'v';
+        try { if (navigator.vibrate) navigator.vibrate(10); } catch (x) { /* 无震动 */ }
+      }, LONGPRESS_MS);
     }, { passive: true });
+    // Android 长按会补发 contextmenu (原生菜单): 触屏上拦掉, 走上面的计时器; 桌面右键不动
+    e.addEventListener('contextmenu', function (ev) { if (coarse()) ev.preventDefault(); });
     e.addEventListener('touchmove', function (ev) {
       if (swAxis === 'v') return;
       if (!ev.touches.length) return;
       var t = ev.touches[0], dx = t.clientX - swx, dy = t.clientY - swy;
+      if (lpT && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) lpCancel();   // 手指走动 = 滑动 / 滚动, 不是长按
       if (!swAxis) {
         if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;       // 还没定方向, 等指头走一点
         swAxis = Math.abs(dx) >= Math.abs(dy) ? 'h' : 'v';
@@ -1464,8 +2577,8 @@
       if (dx > 36) { clearSwipe(e); e.classList.add('swiped'); swFired = Date.now(); swAxis = 'v'; }
       else if (dx < -36) { e.classList.remove('swiped'); swFired = Date.now(); swAxis = 'v'; }
     }, { passive: false });
-    e.addEventListener('touchend', function () { swAxis = ''; }, { passive: true });
-    e.addEventListener('touchcancel', function () { swAxis = ''; }, { passive: true });
+    e.addEventListener('touchend', function () { swAxis = ''; lpCancel(); if (lpDone) setTimeout(function () { lpDone = false; }, 700); }, { passive: true });   // 长按后浏览器可能不补 click (iOS): 吞 click 的标记只留一小会儿, 不留到下一次点击
+    e.addEventListener('touchcancel', function () { swAxis = ''; lpCancel(); }, { passive: true });
     var dn = e.querySelector('[data-cdone]');
     if (dn) {
       var toggleDone = function (ev) {
@@ -1478,6 +2591,12 @@
       dn.onkeydown = function (ev) { if (ev.key === 'Enter' || ev.key === ' ') toggleDone(ev); };
     }
     var pn = e.querySelector('[data-cpin]');
+    if (pn && narrow() && coarse() && !lsGet('corps.hint.rowact')) {   // 只提示一次: 置顶 / 完成平时看不见, 靠长按 (或右滑) 进
+      setTimeout(function () {   // 列表正在眼前才提示 (深链直接落在 room 里时不弹, 留到下次看到列表)
+        if (typeof webToast !== 'function' || !appEl || appEl.classList.contains('reading') || lsGet('corps.hint.rowact')) return;
+        lsSet('corps.hint.rowact', '1'); webToast('小提示: 长按列表项可置顶 / 标记完成');
+      }, 800);
+    }
     if (pn) {
       var togglePn = function (ev) {
         ev.stopPropagation(); ev.preventDefault();
@@ -1559,13 +2678,14 @@
       var selRow = hit || collected.filter(function (x) { return matchRole(x.t); })[0];
       selKey = selRow ? selRow.t.key : '';
     }
-    TG.rows = {};
+    TG.rows = {}; S.unAcc = 0;
     collected.forEach(function (x) {
       TG.rows[x.t.key] = x.t;
       var isSel = D.roomId ? (x.isTop && x.t.room === D.roomId) : (x.t.key === selKey);
       its[x.t.key] = itemHTML(x.t, x.isTop, meta, x.anc, isSel, x.guides);
       keys.push(x.t.key);
     });
+    S.unTotal = S.unAcc; setTitle();   // 页签标题带未读总数 (后台标签 / 桌面图标上也看得到)
     var staleBar = showStale ? '<button type="button" class="tg-stale" data-stale="1" aria-expanded="' + !!S.staleOpen + '" title="' + esc(BK.stale[2]) + '">' + (S.staleOpen ? '▾' : '▸') + ' 陈年 <b>' + stale.length + '</b></button>' : '';
     // 进展树按最新优先分页: 首屏取最靠前的 60 棵, 超出的给「加载更多」(每次按 offset 追下一页 60 棵, 不封顶)。
     var cut = TG.data && TG.total > TG.data.roots.length
@@ -1624,7 +2744,11 @@
     });
   };
   // ── 侧栏宽度: 拖右缘调 (localStorage wz.sbw.list); 双击恢复默认; 窄屏不启用。
-  var narrow = function () { return !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches); };
+  // 「窄屏」唯一定义: 宽 ≤760, 或横屏手机 (矮 + 粗指针)。chat.css 里每处窄屏 @media (及其补集 min-width:761px) 必须写同一串。
+  var NARROW_MQ = '(max-width: 760px), (max-height: 500px) and (pointer: coarse)';
+  var narrow = function () { return !!(window.matchMedia && window.matchMedia(NARROW_MQ).matches); };
+  // 主指针是粗指针 (手指): 软键盘的回车 = 换行, 发送只走「发送」钮 (桌面保持 Enter 发 / Shift+Enter 换行)。每次按键现判, 外接键盘 / 平板切换后不用重载。
+  var coarse = function () { return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); };
   var SBW_MIN = 220, SBW_MAX = 0.7;
   var sbwKey = function () { return 'wz.sbw.list'; };
   var sbwClamp = function (w) { return Math.round(Math.max(SBW_MIN, Math.min(w, window.innerWidth * SBW_MAX))); };
@@ -1660,6 +2784,7 @@
     if (app) app.classList.add('side-list');
     applySbw();
     renderList();
+    if (S.pane === 'graph') renderGraph();   // 图开着: 世界快照一到 (6s 一拍) 跟着增量刷新
   };
 
   // ── 右侧 ───────────────────────────────────────────────────────────
@@ -2195,21 +3320,41 @@
       return '<details class="mon-extra" open><summary><span class="mon-extra-t">补充读取 · ' + esc(e.tool) + '</span>' + args + '</summary><pre class="mon-extra-b">' + esc(e.text || '') + '</pre></details>';
     }).join('');
   };
+  // 一次性判决 (oneshot) 的附注: 模型 · 用时; 结局不是「判决已落」时写明为什么。
+  var monOneShotMeta = function (o) {
+    var bits = [o.model ? esc(o.model) : '', typeof o.ms === 'number' ? (o.ms / 1000).toFixed(1) + 's' : ''].filter(Boolean);
+    return bits.length ? ' · ' + bits.join(' · ') : '';
+  };
+  var monOneShotOut = function (o) {
+    var fail = o.outcome === 'verdict' ? '' : '<div class="mon-noraw">' + (o.outcome === 'host' ? '模型没给出可用判决, 已交 host' : '模型没给出可用判决, 那句已被判过 / 被新人话取代, 未代判') + (o.why ? ': ' + esc(o.why) : '') + '</div>';
+    var out = o.output !== undefined
+      ? '<details class="mon-extra" open><summary><span class="mon-extra-t">模型原样回复</span></summary><pre class="mon-extra-b">' + esc(o.output || '（空）') + '</pre></details>'
+      : '';
+    return out + fail;
+  };
+  // 没有输入记录时说清是哪种「没有」: daemon 兜底代判本来就没有 monitor 输入; 其余是记录过了 24h 详情窗口 (或判决早于留档)。
+  var monNoRawText = function (x) {
+    if (!x.verdict) return '尚未判决 — 只列出触发它的账本行。';
+    if (x.verdict.byDaemon) return '这一轮由 daemon 兜底代判 (monitor 没给出判决), 没有 monitor 输入记录 — 只列出触发它的账本行。';
+    return '没找到这一轮的判决输入记录 (留档只保留 24 小时, 或判于留档上线之前) — 只列出触发它的账本行。';
+  };
   var monitorDetailHTML = function () {
     var mo = curRoomMonitor() || {};
     var rs = D.monitorRounds || [];
     var head = '<div class="mon-head"><span class="mon-head-ic" aria-hidden="true">👁</span>' +
       '<div class="mon-head-tx"><b>monitor 判断详情</b><span class="mon-head-sub">' + esc(mo.name || 'monitor') + ' · 只展示每一轮的输入与判决, 不展示工具调用过程' + (D.monitorShared ? ' · 本 room 暂无自身判决, 展示频道共享 monitor 的记录' : '') + '</span></div>' +
       '<span class="mon-head-tag">特殊视角</span></div>' +
-      '<div class="mon-note">输入 = monitor 这一轮实际收到的完整唤醒注入原文 (含同批未读窗口里更早的消息 / 触发 / 「更早还有 N 条」提示) + 它额外读取的 room_read / read_channel / wizard_roster 回包; 宪章等固定系统提示每轮相同, 不重复列在每轮里。</div>';
+      '<div class="mon-note">输入 = 一次性判决 (oneshot) 喂给模型的完整 prompt 原文与模型原样回复; 旧的常驻 pane 判决则是它这一轮收到的唤醒注入原文 + 额外读取的 room_read / read_channel / wizard_roster 回包 (宪章等固定系统提示每轮相同, 不重复列)。</div>';
     if (!rs.length) return '<div class="mon-detail">' + head + '<div class="mon-empty">还没有 monitor 判断记录 —— 本 room 里没点名的人话交给 monitor 判后, 每一轮的输入与判决会出现在这里。</div></div>';
     var cards = rs.map(function (x) {
       var kindW = x.kind === 'trigger' ? '触发' : '人话';
       var sub = x.kind === 'trigger' && x.sys ? x.sys : '';
       var extras = monExtraHTML(x.extraInputs);
-      var inbox = x.wakeInput
+      var inbox = x.wakeInput && x.oneshot
+        ? '<div class="mon-inbody"><div class="mon-inh">一次性判决输入 <span>喂给模型的 prompt 原文' + monOneShotMeta(x.oneshot) + '</span></div><div class="mon-tx mon-raw">' + esc(x.wakeInput) + '</div>' + monOneShotOut(x.oneshot) + '</div>'
+        : x.wakeInput
         ? '<div class="mon-inbody"><div class="mon-inh">实际注入原文 <span>monitor 这一轮看到的完整上下文</span></div><div class="mon-tx mon-raw">' + esc(x.wakeInput) + '</div>' + extras + '</div>'
-        : '<div class="mon-inbody"><div class="mon-tx">' + esc(x.text || '（空）') + '</div><div class="mon-noraw">' + (x.verdict ? '未找到这一轮的 monitor 原始注入记录 (超出详情窗口 / 旧版 daemon) — 只列出触发它的账本行。' : '尚未判决 / 还没有这一轮的 turn 记录 — 只列出触发它的账本行。') + '</div>' + extras + '</div>';
+        : '<div class="mon-inbody"><div class="mon-tx">' + esc(x.text || '（空）') + '</div><div class="mon-noraw">' + monNoRawText(x) + '</div>' + extras + '</div>';
       return '<article class="mon-round' + (x.verdict ? '' : ' pending') + '" data-round="' + esc(x.id) + '">' +
         '<div class="mon-rhead"><span class="mon-kind k-' + esc(x.kind) + '">' + kindW + (sub ? ' · ' + esc(sub) : '') + '</span>' +
         '<span class="mon-au">' + esc(safeName(x.authorName || '')) + '</span>' +
@@ -2287,7 +3432,7 @@
     m.innerHTML = '<div class="wm-card" role="dialog" aria-modal="true" aria-labelledby="wm-tr">' +
       '<h3 id="wm-tr">给 room 改名</h3>' +
       '<p class="wm-hint">' + esc(shown) + ' —— 名字写这个 room 在干什么，一句话（如「账单迁移 review」），最多 60 字，多余空白会合并；留空 = 清掉名字。改名会在这个 room 里由系统写一条改名消息。</p>' +
-      '<input class="wm-in" style="text-transform:none;letter-spacing:normal;font-family:inherit;font-size:14px" type="text" maxlength="80" placeholder="新名字（留空 = 清除）" value="' + esc(rm.title || '') + '" aria-label="新名字" autocomplete="off" spellcheck="false">' +
+      '<input class="wm-in wm-plain" style="text-transform:none;letter-spacing:normal;font-family:inherit" type="text" maxlength="80" placeholder="新名字（留空 = 清除）" value="' + esc(rm.title || '') + '" aria-label="新名字" autocomplete="off" spellcheck="false">' +
       '<div class="wm-err" role="alert" hidden></div>' +
       '<div class="wm-btns"><button type="button" class="wm-cancel">取消</button><button type="button" class="wm-ok">保存</button></div></div>';
     document.body.appendChild(m);
@@ -2368,7 +3513,7 @@
   };
   // 列表条目数据变了 (tree 回包 / 摘要刷新) 只换标题文字, 不重画正文。
   var refreshDetailTitle = function () {
-    if (S.pane === 'stats' || S.pane === 'plan') return;
+    if (inPane()) return;
     var el = chWho.querySelector('.rv-ttl');
     if (!el) return;
     var rr = roomById(D.roomId) || D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 };
@@ -2390,6 +3535,9 @@
     bindMonBtn(chWho);
     chActs.innerHTML = acts || '';
     var b = $('#rv-back'); if (b) b.onclick = function () { setPane('msgs'); };
+    // 统计 / 我 面板: 窄屏副标题只占一行 (CSS 省略), 点一下展开全文 / 再点收起; 不绑别的视图的副标题 (里头可能有链接)。
+    var subEl = isPanel(S.pane) ? chWho.querySelector('.rv-sub') : null;
+    if (subEl) { subEl.classList.add('pane-sub'); subEl.onclick = function () { subEl.classList.toggle('open'); }; }
     var x = $('#rv-clr'); if (x) x.onclick = function () { if (D.roomId) toggleRoom(D.roomId); };
     syncComposer();   // web 输入区的显隐跟着「画的是哪个 room」走
   };
@@ -2406,7 +3554,7 @@
   // 只有 room 视图有成员表; 看某个 wizard 时整列收起, 把宽度还给 chat detail。
   // 每成员: 名字 · 角色 (领主冠 / 队长帽 / 人 / 成员) · 状态 (忙 / 闲 / 冷 / 等审批) ; 下一行 聪明度 · 最近发言;
   // 名下有「待交代」(= 本 room 账本里 chat_ask / 派活 / 人话开出、他还没 chat_reply done|passed|canceled 的 duty) 的挂一枚可展开的红标。
-  // 窄屏 (≤760px) 没有第三列的位置: detail 头右侧一个「成员 N」入口, 把同一份 HTML 当底部抽屉铺出来。
+  // 窄屏 (见 NARROW_MQ) 没有第三列的位置: detail 头右侧一个「成员 N」入口, 把同一份 HTML 当底部抽屉铺出来。
   var GS_WORD = { working: '工作中', blocked: '等审批', idle: '空闲', starting: '启动中', asleep: '休眠' };
   var DUTY_KIND = { ask: '问', task: '派', human: '人话', need: '反问', 'join-req': '入群申请' };
   S.gsOpen = S.gsOpen || {}; S.gsNotice = S.gsNotice || {}; S.gsSheet = false;
@@ -2521,12 +3669,21 @@
           (post ? '📝' : '💬') + ' ' + esc(s.name) + '</' + tag + '>';
       }).join('') + '</div>' : '';
     var noticeEl = notice ? '<button type="button" class="gs-notice' + (noticeOpen ? ' on' : '') + '" id="gs-notice" aria-expanded="' + (noticeOpen ? 'true' : 'false') + '" title="群公告 · 点击' + (noticeOpen ? '收起' : '展开全文') + '"><span class="gs-np">📌</span><span class="gs-nt">' + esc(notice) + '</span></button>' : '';
+    // 窄屏抽屉: 「成员 / 依赖」两个页签 (顶栏 sticky, CSS 只在窄屏显示它并按 data-gtab 收起另一段) —— 依赖不再被 N 行成员挤到屏幕下半截。
+    // 缺省页签: 有开着的事就落在「依赖」, 否则「成员」; 人点过一次后按人的选择 (S.gsTab)。
+    var gtab = S.gsTab || (duties.length ? 'duties' : 'members');
+    if (gtab === 'duties' && !duties.length) gtab = 'members';   // S.gsTab 跨 room 记忆: 选过「依赖」后进了没有 duty 的 room, 不能落在空白页签上
+    var tabsEl = '<div class="gs-tabs" role="tablist" aria-label="抽屉内容">' + [['members', '成员', D.members.length], ['duties', '依赖', duties.length]].map(function (t) {
+      return '<button type="button" role="tab" class="gs-tab' + (gtab === t[0] ? ' on' : '') + '" data-gstab="' + t[0] + '" aria-selected="' + (gtab === t[0]) + '">' + t[1] + ' <b>' + t[2] + '</b></button>';
+    }).join('') + '</div>';
     // 自上而下: 成员 → 事项 (依赖) → 公告 / 绑定 (低频, 在底部)。不再画「房间」标题行。
-    var html = '<div class="cx-sec cx-members"><h3 class="cx-sh">成员 <b>' + D.members.length + '</b></h3><div class="gs-list">' + rows + '</div>' +
+    var html = tabsEl + '<div class="cx-sec cx-members"><h3 class="cx-sh">成员 <b>' + D.members.length + '</b></h3><div class="gs-list">' + rows + '</div>' +
       (orphan > 0 ? '<div class="gs-meta"><span>另有 ' + orphan + ' 条在已离开的成员名下</span></div>' : '') + '</div>' +
       dutySectionHTML() +
       ((noticeEl || srcEl) ? '<div class="cx-sec cx-foot">' + noticeEl + srcEl + '</div>' : '');
+    gbody.setAttribute('data-gtab', gtab);
     if (putBody('room', html)) {
+      gside.querySelectorAll('[data-gstab]').forEach(function (b) { b.onclick = function () { S.gsTab = b.getAttribute('data-gstab'); renderGraphSide(); gbody.scrollTop = 0; }; });
       gside.querySelectorAll('[data-node]').forEach(function (el) {
         el.onclick = function () {
           setGsSheet(false, 'nav');
@@ -2560,9 +3717,8 @@
   // 右栏 (成员 / 它欠的) 默认展开; 收起一次后记住人的选择 (`corps.role.ctxCollapsed = 1`)。把手上带未决数。
   S.cx = { collapsed: lsGet(CX_KEY) === '1', scroll: {} };
   var gbody = $('#cx-body'), ghead = $('#cx-head'), ghandle = $('#cx-handle');
-  var isNarrow = function () { return !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches); };
   var ctxMode = function () {
-    if (S.pane === 'plan' || S.pane === 'stats') return '';
+    if (inPane()) return '';
     if (D.roomId && (D.members || []).length) return 'room';
     if (!D.roomId && D.role && D.wizard && D.cardRole === D.role && !/^human:/.test(D.role)) return 'member';
     return '';
@@ -2591,7 +3747,8 @@
   // tab 选择记 localStorage (`corps.role.dagFilter` = all | open)，刷新/重开 rolepage 后保持上次选的 tab; 缺省/非法回落 all (老存 open 仍认)。
   var DAGF_KEY = 'corps.role.dagFilter';
   var dagFSaved = lsGet(DAGF_KEY);
-  S.dagF = dagFSaved === 'all' || dagFSaved === 'open' ? dagFSaved : 'all';
+  // 窄屏 (手机) 没人选过时默认「进行中」: 抽屉一屏装不下 60 张, 已交代的占掉大半; 选过一次就按人的选择。
+  S.dagF = dagFSaved === 'all' || dagFSaved === 'open' ? dagFSaved : narrow() ? 'open' : 'all';
   var setDagF = function (f) { S.dagF = f === 'open' ? 'open' : 'all'; lsSet(DAGF_KEY, S.dagF); renderGraphSide(); };
   var dagVisible = function (g, mode) {
     var nodes = g.nodes || [], byId = {};
@@ -2618,6 +3775,12 @@
     nodes.forEach(function (n) { byId[n.id] = n; kids[n.id] = []; });
     // 根 / 兄弟的顺序 = g.nodes 的数组顺序 (服务端 dutyGraphOf 已排好: 新的在上), 这里不再排。
     nodes.forEach(function (n) { if (n.parent && byId[n.parent]) kids[n.parent].push(n); else roots.push(n); });
+    // 窄屏一屏只装得下几张卡: 子树里有「我」持有的账的根排前面 (分区, 各自保持服务端顺序); 成员面板 (self) 里全是它自己的账, 不动。
+    var cur = narrow() && !opt.self ? curMember() : null;
+    if (cur) {
+      var hasMine = function (n, depth) { return !!n && depth < 20 && ((!n.ghost && !!n.holderWho && cur(n.holderWho)) || (kids[n.id] || []).some(function (c) { return hasMine(c, depth + 1); })); };
+      roots = roots.filter(function (r) { return hasMine(r, 0); }).concat(roots.filter(function (r) { return !hasMine(r, 0); }));
+    }
     // 前置: 已经是它的子卡的不再重复列
     (g.after || []).forEach(function (e) {
       var a = byId[e.from], b = byId[e.to];
@@ -2669,12 +3832,12 @@
     var mode = ctxMode();
     if (!mode) { ghandle.hidden = true; gside.hidden = true; gside.className = 'gside'; gbody.innerHTML = ''; gbody._mode = ''; gbody._k = ''; ghead.innerHTML = ''; if (S.gsSheet) setGsSheet(false, 'nav'); return; }
     gside.hidden = false;
-    var collapsed = S.cx.collapsed && !isNarrow();   // 窄屏没有把手, 面板是 sheet
+    var collapsed = S.cx.collapsed && !narrow();   // 窄屏没有把手, 面板是 sheet
     gside.className = 'gside ctx-' + mode + (collapsed ? ' collapsed' : '') + (S.gsSheet ? ' sheet' : '');
     var n = ctxCount(mode);
     // 把手住在中间 view 的标题栏右侧 (chat-render), 展开 / 收起都露面: 图标是右侧栏 (sidebar) 形: 展开时右栏内侧加粗, 收起时只剩线框; 有底色。
     ghandle.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/>' + (collapsed ? '' : '<path d="M11.4 6.4v3.2" stroke-width="2.2"/>') + '</svg>' + (n ? '<b class="cx-hn" title="未决事项">' + n + '</b>' : '');
-    ghandle.hidden = isNarrow();   // 窄屏是 sheet, 没有把手
+    ghandle.hidden = narrow();   // 窄屏是 sheet, 没有把手
     ghandle.title = (collapsed ? '展开' : '收起') + CX_TITLE[mode] + (n ? ' · 未决 ' + n : '');
     ghandle.setAttribute('aria-label', (collapsed ? '展开' : '收起') + '上下文面板');
     if (collapsed) return;   // 收起: 只剩把手, 内容不用画 (展开时再画)
@@ -2693,14 +3856,14 @@
   var gswClamp = function (w) { return Math.round(Math.max(GSW_MIN, Math.min(w, window.innerWidth * GSW_MAX))); };
   var applyGsw = function () {
     var w = Number(lsGet('wz.gsw')) || 0;
-    if (w && !isNarrow()) gside.style.setProperty('--gs-w', gswClamp(w) + 'px'); else gside.style.removeProperty('--gs-w');
+    if (w && !narrow()) gside.style.setProperty('--gs-w', gswClamp(w) + 'px'); else gside.style.removeProperty('--gs-w');
   };
   if (gside && !gside.querySelector('.gs-rs')) {
     var grs = document.createElement('div');
     grs.className = 'gs-rs'; grs.title = '拖动调整宽度 · 双击恢复默认'; grs.setAttribute('role', 'separator'); grs.setAttribute('aria-orientation', 'vertical');
     gside.appendChild(grs);
     grs.onpointerdown = function (e) {
-      if (isNarrow()) return;
+      if (narrow()) return;
       e.preventDefault();
       var x0 = e.clientX, w0 = gside.getBoundingClientRect().width;
       grs.setPointerCapture(e.pointerId); grs.classList.add('drag'); document.body.classList.add('sb-dragging');
@@ -3195,7 +4358,10 @@
     if (at) at.after(host); else body.appendChild(host);
     return host;
   };
-  var ipRender = function (key) {
+  // 流式刷新 (4s ipTick) 会让过程块长高 / 变矮: 不带滚动护栏的话, 贴底的用户看不到新步骤, 上滑看别处的用户被拽走
+  // (消息列 overflow-anchor:none, 浏览器不帮忙)。每次画前取一次滚动态、画完按它还原: 贴底 → 跟到底; 否则按首个可见行对齐。
+  var ipRender = function (key) { var st = scrollState(); ipRenderRaw(key); restore(st); };
+  var ipRenderRaw = function (key) {
     var o = IP.open[key], host = o && ipHost(key);
     if (!host) return;
     var html = ipHTML(IP.data[key], key);
@@ -3362,7 +4528,7 @@
   // 「正在」指示的数据源: 房间视图 = 本 room 此刻在跑的成员 (/api/room 的 live[]);
   // 成员「全部聊天记录」视图没有 room, 取名片里的 D.doing (同一判据: 服务端 liveOf 只给在跑的轮) —— 只有本人一位。
   var liveNow = function () {
-    if (S.pane === 'stats' || S.pane === 'plan') return [];
+    if (inPane()) return [];
     if (D.roomId) return D.live || [];
     var d = D.mode === 'wizard' ? D.doing : null;
     return d && D.uid ? [{ who: D.uid, name: (D.wizard && D.wizard.name) || D.role, tool: d.tool, target: d.target, since: d.since, turn: d.turn || '' }] : [];
@@ -3473,9 +4639,12 @@
     var st = m.status && m.status !== 'done' ? chip(m.status, 'st ' + (ST_CLS[m.status] || '')) : '';
     return chip(k, 'kind') + st;
   };
+  // 图片加载失败 (文件被清理 / 无权限 / 格式不支持) 的地址: error 事件登记, 之后重画直接出「无法加载」条, 不再重复请求、也不留 0×0 空框 (M-23)。
+  var BAD_IMG = {};
   var fileHTML = function (f) {
     if (f.kind === 'image') {
       var u = 'api/web/media?path=' + encodeURIComponent(f.path || '');
+      if (BAD_IMG[u]) return '<span class="rv-imgw bad" title="' + esc(f.name || '') + '">🖼 ' + esc(f.name || '图片') + ' · 无法加载</span>';
       return '<a class="rv-imgw" href="' + esc(u) + '" rel="noopener"><img class="rv-img" src="' + esc(u) + '" alt="' + esc(f.name || '图片') + '" title="' + esc(f.name || '') + '" loading="lazy"></a>';
     }
     return chip('📎 ' + f.name, 'file');
@@ -3509,19 +4678,40 @@
     var k = who && who.kind;
     return k === 'system' || (k === 'daemon' && (!who.id || !!SYSTEM_IDS[who.id]));
   };
+  // 头像里只放一个字形 (emoji / 首字): label 万一是个名字 (「alice」) 就会在 24px 的方块里折成两行。用 Intl.Segmenter 取第一个 grapheme (ZWJ emoji 不被劈开), 没有就退到 Array.from。
+  var glyphOf = function (label) {
+    var t = String(label || '').trim();
+    if (!t) return '';
+    try { if (window.Intl && Intl.Segmenter) { var it = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(t)[Symbol.iterator]().next(); if (it && it.value) return it.value.segment; } } catch (e) { /* 退回 */ }
+    return Array.from(t)[0] || '';
+  };
+  // 「我」的分身 (node.tag==='me', base = user:~<主人 principal 的 base64url>) 用主人自己的头像: 主人名首字 + 金底 (同 human), 其他成员不动。
+  // 取主人用 base 解出来的 principal 查名册, 查不到退回分身名去掉 `me-` (me 分身的名字就是 me-<主人名>); 不用「当前查看者」—— 别人的 me 也可能出现在可见 room 里。
+  var meFaceOf = function (node) {
+    if (!node || node.tag !== 'me') return null;
+    var pr = '';
+    try { pr = atob(String(node.base || '').replace(/^user:~/, '').replace(/-/g, '+').replace(/_/g, '/')); } catch (e) { /* 认不出就走名字回落 */ }
+    var nm = safeName((pr && W.names[pr]) || String(node.name || '').replace(/^me-/, ''));
+    var ch = Array.from(String(nm || '?').replace(/^[.@]/, ''))[0] || '?';
+    return { ch: ch.toUpperCase(), hue: hueOf(nm) };
+  };
   var avatarHTML = function (who, name, nid, cls) {
     var k = who && who.kind, node = nid ? ' data-node="' + esc(nid) + '"' : '';
+    var mf = k === 'wizard' && nid ? meFaceOf(nodeOf(nid)) : null;
+    if (mf) return '<span class="av-x av-h sq h' + mf.hue + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true">' + esc(mf.ch) + '</span>';
     if (k === 'human') {
       var ch = Array.from(String(name || '?').replace(/^[.@]/, ''))[0] || '?';
       return '<span class="av-x av-h h' + hueOf(name) + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true">' + esc(ch.toUpperCase()) + '</span>';
     }
-    if (k === 'wizard') return '<span class="av-x av-w' + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true">' + esc(nodeOf(nid).label || WZ.tierEmoji()) + '</span>';
+    if (k === 'wizard') return '<span class="av-x av-w' + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true">' + esc(glyphOf(nodeOf(nid).label) || WZ.tierEmoji()) + '</span>';
     if (isCorpsWho(who)) return '<span class="av-x av-c' + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true"></span>';
     return '<span class="av-x av-s' + (cls ? ' ' + cls : '') + '" aria-hidden="true">' + GEAR_SVG + '</span>';
   };
   // 搜索结果里的 30px 头像: 与消息栏同一口径 —— 系统作者 corps 用 logo, 人 👤, 其余节点 emoji。
   var hitAvHTML = function (who, human) {
     if (isCorpsWho(who)) return '<span class="av av-c" aria-hidden="true"></span>';
+    var mf = human ? null : meFaceOf(nodeOf(nodeIdOf(who)));
+    if (mf) return '<span class="av av-me">' + esc(mf.ch) + '</span>';
     return '<span class="av">' + (human ? '👤' : esc(nodeOf(nodeIdOf(who)).label || WZ.tierEmoji())) + '</span>';
   };
   var whoKey = function (w) { return w.kind + ':' + w.id; };
@@ -3712,7 +4902,7 @@
       '<div class="rv-avc">' + (cont ? '' : avatarHTML(m.author, m.authorName, author)) + '</div>' +
       '<div class="rv-body">' + (cont ? tools : head) +
       // 过程发生在这句话之前: 活动条 / 过程框排在头与气泡之间, 与一轮里「先过程、后回复」的时间顺序一致。
-      (cont && !noDg ? dgLine(m) : '') + bub + originHTML(m, prevSrc) + verdict + fwdHTML(m) + '</div></article>';
+      (cont && !noDg ? dgLine(m) : '') + bub + needActHTML(m) + originHTML(m, prevSrc) + verdict + fwdHTML(m) + '</div></article>';
   };
   // 成员进出 = 居中的小号灰色系统通知 (服务端已把同类连续变动折成一条, 文案也是它写好的)。
   var noteHTML = function (n) {
@@ -4084,16 +5274,24 @@
     thread.hidden = false;
     if (planEl && planEl.parentNode) planEl.parentNode.hidden = true;
     if (statsEl && statsEl.parentNode) statsEl.parentNode.hidden = true;
+    if (meEl && meEl.parentNode) meEl.parentNode.hidden = true;
+    if (graphEl && graphEl.parentNode) graphEl.parentNode.hidden = true;
+    gStop();   // 图不在眼前就停帧; 节点坐标留在 S.gnodes, 再打开接着用
   };
   var setPane = function (v) {
-    if (v === 'plan' || v === 'stats') {
+    if (v === 'plan' || isPanel(v)) {
       S.pane = v; thread.hidden = true;
       if (planEl && planEl.parentNode) planEl.parentNode.hidden = v !== 'plan';
       if (statsEl && statsEl.parentNode) statsEl.parentNode.hidden = v !== 'stats';
+      if (meEl && meEl.parentNode) meEl.parentNode.hidden = v !== 'me';
+      if (graphEl && graphEl.parentNode) graphEl.parentNode.hidden = v !== 'graph';
+      if (v !== 'graph') gStop();
     } else resetPane();
-    if (S.pane === 'stats') renderStatsPane();
+    if (S.pane === 'graph') { S.panelBox = null; S.gdom = null; renderGraph(); }
+    else if (S.pane === 'stats') renderStatsPane();
+    else if (S.pane === 'me') renderMePane();
     else if (D.roomId && S.pane !== 'plan') renderRoom(); else renderWizard(true);
-    try { history.replaceState(null, '', location.pathname + location.search + (S.pane === 'stats' ? '#stats' : '')); } catch (e) { /* 忽略 */ }
+    try { history.replaceState(null, '', location.pathname + location.search + (S.pane === 'stats' ? '#stats' : S.pane === 'me' ? '#me' : S.pane === 'graph' ? '#graph' : '')); } catch (e) { /* 忽略 */ }
     renderSide();   // 侧栏标题行的「统计」开关跟着亮灭
     syncComposer();
   };
@@ -4121,6 +5319,9 @@
   try { var stp = localStorage.getItem(ST_PAR_KEY); if (stp && ST_PARS.some(function (x) { return x[0] === stp; })) ST.par = stp; ST.deps = localStorage.getItem(ST_DEPS_KEY) !== '0'; } catch (e) { /* 隐私模式 */ }
   var statsEl = $('#stats-in');
   if (statsEl) statsEl.parentNode.hidden = true;
+  var meEl = $('#me-in');
+  if (meEl) meEl.parentNode.hidden = true;
+  if (graphEl) graphEl.parentNode.hidden = true;
   var STATS_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13.5h11M3.5 11l3-4 2.5 2.5L13 4"/></svg>';
   var stColor = function (m) {
     if (m === 'other') return '#9aa3b2';
@@ -4378,7 +5579,7 @@
     if (!d) return LOADING_HTML;
     if (d.available === false) return '<div class="rv-note">这个部署读不到统计 (没有统计目录, 或它不属于这张票据对应的 daemon)。</div>';
     var win = '<div class="bd-bar"><span class="bd-seg">' + ST_WINS.map(function (w) { return '<button data-st-win="' + w[0] + '"' + (ST.win === w[0] ? ' class="on"' : '') + '>' + w[1] + '</button>'; }).join('') + '</span>' +
-      '<span class="st-sub">每格 ' + (d.step >= 3600000 ? d.step / 3600000 + ' 小时' : d.step / 60000 + ' 分钟') + ' · 同一时间轴, 鼠标移上去三张图联动 · 耗时 = 上一条 user 行 → 该次调用最后一行 (含排队 / thinking), tok/s 只算输出 ≥ 300 tok 的调用 (短调用耗时全在排队 / 首字)</span></div>';
+      '<span class="st-sub">每格 ' + (d.step >= 3600000 ? d.step / 3600000 + ' 小时' : d.step / 60000 + ' 分钟') + ' · 同一时间轴, 鼠标移上去 / 手指点按拖动, 三张图联动 · 耗时 = 上一条 user 行 → 该次调用最后一行 (含排队 / thinking), tok/s 只算输出 ≥ 300 tok 的调用 (短调用耗时全在排队 / 首字)</span></div>';
     if (!d.models.length) return win + '<div class="bd-none">这段时间没有调用记录 (统计日志从部署起才有, 更早的要跑 <code>cli/stats-backfill.ts</code> 回填)。</div>';
     var table = '<div class="st-tblw"><table class="st-tbl"><thead><tr><th>模型</th><th>调用</th><th>输出 tok</th><th>总 tok (含缓存)</th><th>缓存命中</th><th>耗时 p50</th><th>p90</th><th>tok/s p50</th><th>p10</th></tr></thead><tbody>' + stRows(d) + '</tbody></table></div>';
     var mins = d.step / 60000, per = function (v) { return v == null ? null : v / mins; };
@@ -4471,12 +5672,24 @@
       });
       statsEl.querySelectorAll('[data-ro]').forEach(function (ro) { var id = ro.getAttribute('data-ro'), f = ST.ro[id], i = idx[id]; ro.textContent = i >= 0 && f ? f(i) : ""; ro.title = ro.textContent; });
     };
+    // pointer 事件 (鼠标 + 触摸 + 笔共用一条路): 鼠标 = 悬停跟随、移开收起; 触摸 = 点按 / 按住横拖读数, 抬手后十字线留着让人读, 点图外或换一张图再收 (CSS touch-action:pan-y 让竖向滑动照常滚页)。
+    var at = function (c, e) {
+      var r = c.getBoundingClientRect(), l = +c.getAttribute('data-l'), pw = +c.getAttribute('data-pw');
+      show((e.clientX - r.left - l) / pw);
+    };
     charts.forEach(function (c) {
-      c.onmousemove = function (e) {
-        var r = c.getBoundingClientRect(), l = +c.getAttribute('data-l'), pw = +c.getAttribute('data-pw');
-        show((e.clientX - r.left - l) / pw);
-      };
-      c.onmouseleave = function () { show(-1); };
+      c.onpointerdown = function (e) { if (e.pointerType !== 'mouse') at(c, e); };
+      c.onpointermove = function (e) { if (e.pointerType === 'mouse' || e.buttons) at(c, e); };
+      c.onpointerleave = function (e) { if (e.pointerType === 'mouse') show(-1); };
+    });
+    statsEl.onpointerdown = function (e) { if (e.pointerType !== 'mouse' && !(e.target.closest && e.target.closest('.st-chart'))) show(-1); };
+    tblFades(statsEl);
+  };
+  // 宽表横向滚动的右缘提示: 右边还有内容 → .more (CSS 渐隐), 滚到底去掉; 统计 / 我 两个面板共用。
+  var tblFades = function (root) {
+    root.querySelectorAll('.st-tblw').forEach(function (w) {
+      var sync = function () { w.classList.toggle('more', w.scrollWidth > w.clientWidth + 1 && w.scrollLeft + w.clientWidth < w.scrollWidth - 1); };
+      w.onscroll = sync; sync();
     });
   };
   var paintStats = function () {
@@ -4503,13 +5716,140 @@
     }).catch(function () { ST.loading = false; ST.at = Date.now(); ST.err = '统计取不到 (网络)'; paintStats(); });
   };
   var renderStatsPane = function () {
-    header('<span class="rv-lb">📈</span> 统计', '模型用量 · 延迟 · 并行 (来自 daemon 的统计事件日志)', '<button class="rv-act" id="rv-back">‹ 对话</button>');
+    header('<span class="rv-lb">📈</span> 统计', '模型用量 · 延迟 · 并行 (来自 daemon 的统计事件日志)', '<button class="rv-act pane-back" id="rv-back">‹ 对话</button>');
     rolebar();
     renderGraphSide();
     renderUsage();
     paintStats();
     if (!ST.data && !ST.loading) loadStats();
     else if (Date.now() - ST.at > ST_REFRESH_MS && (ST.win === '6h' || ST.win === '24h')) loadStats();
+  };
+  // ══ 「我」面板 ═════════════════════════════════════════════════════
+  // 数据 /api/me (shared/me-view.ts): 登录人自己的 me 画像 —— 影子对账 / 已采纳规则 / 待点头的候选 / 逐条预测。
+  // 数字口径全在服务端 (statsOf, 与 CLI 报告同一份算法), 这里只排版。设计: docs/design/me-panel.md。
+  var ME = { data: null, err: '', loading: false, at: 0, all: false };
+  var ME_REFRESH_MS = 30000, ME_ROWS_SHOWN = 15, ME_SAMPLE_MIN = 30;
+  var ME_VERDICT = { agree: ['一致', 'ok'], partial: ['部分', 'wait'], opposite: ['相反', 'bad'], unclear: ['看不清', 'off'], lapsed: ['无人答复', 'off'], waiting: ['等你', 'go'] };
+  var ME_CAND = { proposed: ['待简报', 'off'], briefed: ['已简报 · 等你点头', 'go'], adopted: ['已采纳', 'ok'], rejected: ['已驳回', 'off'] };
+  var ME_CLS = { A0: '观察', A1: '催办转达', A2: '可逆决定', A3: '不可逆', none: '无类别' };
+  // 颜色之外永远带字 (色盲 / 灰度截图都读得出)。
+  var meChip = function (text, tone, title) {
+    return '<span class="me-chip ' + (tone || 'off') + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + esc(text) + '</span>';
+  };
+  var meSec = function (title, sub, body) {
+    return '<section class="st-sec me-sec"><div class="st-h"><h3>' + title + '</h3>' + (sub ? '<span class="st-sub">' + sub + '</span>' : '') + '</div>' + body + '</section>';
+  };
+  var meEvidence = function (ids) {
+    return ids && ids.length ? '<span class="me-ev" title="证据 = 账本里他本人说的原话, 消息 id: ' + esc(ids.join(', ')) + '">证据 ' + ids.length + ' 条 <i>' + esc(ids.slice(0, 2).join(' · ')) + (ids.length > 2 ? ' …' : '') + '</i></span>' : '';
+  };
+  // 一根比例条: fill = a/n; mark = 基线 (全猜「好」会得到的比例), 画成一根竖线。
+  // 「我」面板的数字字段来自 JSON (磁盘文件 / 老版本可能写成字符串、缺省或别的东西), 进 HTML 前统一过 Number(); 不是有限数 = 0, 不会把原串当标记写进页面。
+  var meN = function (v) { var n = Number(v); return isFinite(n) ? n : 0; };
+  var meBar = function (label, a, n, mark, hint) {
+    a = meN(a); n = meN(n);
+    var pct = n ? Math.round(a / n * 100) : null;
+    return '<div class="me-bar" title="' + esc(hint || '') + '"><span class="me-bl">' + esc(label) + '</span>' +
+      '<span class="me-trk" role="img" aria-label="' + esc(label + ' ' + (pct === null ? '没有样本' : pct + '%')) + '"><span class="me-fill' + (pct === null ? ' none' : '') + '" style="width:' + (pct || 0) + '%"></span>' +
+      (mark !== null && mark !== undefined ? '<span class="me-mark" style="left:' + Math.round(mark * 100) + '%" title="基线: 全猜「好」也能得到 ' + Math.round(mark * 100) + '%"></span>' : '') + '</span>' +
+      '<b class="me-bv">' + (pct === null ? '—' : pct + '%') + '</b><span class="me-bn">' + (n ? a + ' / ' + n : '无样本') + '</span></div>';
+  };
+  var meStatsHTML = function (d) {
+    var st = d.stats, sh = d.shadow;
+    var tiles = [['预测', meN(st.predicted), ''], ['已对账', meN(st.judged), ''], ['等你答复', meN(st.waiting), meN(st.waiting) ? 'go' : ''], ['无人答复就被关', meN(st.lapsed), ''], ['看不清', meN(st.unclear), '']];
+    var tl = '<div class="me-tiles">' + tiles.map(function (t) { return '<div class="me-tile ' + t[2] + '"><b>' + t[1] + '</b><span>' + t[0] + '</span></div>'; }).join('') + '</div>';
+    if (!st.predicted) return meSec('① 影子对账', '', tl + '<div class="bd-none">影子期还没有记下任何预测: 要等有「向你反问」的 duty 过了宽限期 (10 分钟) 仍没人答, me 才会写下它的预测。</div>');
+    var base = meN(st.judged) ? meN(st.affirmShare) : null;
+    var bars = meBar('全部', st.all.agree, st.all.n, base, '严格一致 = 预测与你的答复完全相同; 竖线是「全猜好」的基线') +
+      meBar('你没说好的', st.nonAffirm.agree, st.nonAffirm.n, null, '只看你没有回「好」的答复: 永远说好的孪生在「全部」上也很高, 这一行才是真本事');
+    var cls = Object.keys(st.byClass).sort();
+    var tbl = cls.length ? '<div class="st-tblw"><table class="st-tbl"><thead><tr><th>类别</th><th>n</th><th>一致</th><th>部分</th><th>相反</th><th title="严格一致 = 预测与你的答复完全相同">一致率</th></tr></thead><tbody>' + cls.map(function (c) {
+      var v = st.byClass[c];
+      return '<tr><td title="' + esc(ME_CLS[c] || '') + '">' + esc(c) + ' <i class="st-d">' + esc(ME_CLS[c] || '') + '</i></td><td>' + meN(v.n) + '</td><td>' + meN(v.agree) + '</td><td>' + meN(v.partial) + '</td><td>' + meN(v.opposite) + '</td><td>' + (meN(v.n) ? Math.round(meN(v.agree) / meN(v.n) * 100) + '%' : '—') + '</td></tr>';
+    }).join('') + '</tbody></table></div>' : '';
+    var warn = meN(st.judged) < ME_SAMPLE_MIN ? '<div class="me-warn">⚠ 已对账样本 ' + meN(st.judged) + ' &lt; ' + ME_SAMPLE_MIN + ': 只够看流程通不通, <b>不足以</b>决定放权。</div>' : '';
+    var cov = '<div class="st-sub">规则覆盖: ' + meN(st.ruleCovered) + ' / ' + meN(st.predicted) + ' 条预测引用了已采纳规则 (其余凭上下文判断, 不能升自动)' + (meN(st.judged) ? ' · 你说好占 ' + Math.round(meN(st.affirmShare) * 100) + '%' : '') + '</div>';
+    return meSec('① 影子对账', sh ? esc(fmtDay(sh.start)) + ' 起 ' + meN(sh.hours) + ' 小时' : '', tl + bars + warn + tbl + cov);
+  };
+  var meRulesHTML = function (d) {
+    var body = d.rules.length ? '<ol class="me-list">' + d.rules.map(function (r) {
+      var main = r.raw ? '<span class="me-raw">' + esc(r.raw) + '</span>' : '<span class="me-sit">' + esc(r.situation) + '</span><i class="me-arr" aria-hidden="true">→</i><span class="me-cho">' + esc(r.choice) + '</span>';
+      var meta = [r.scope ? '<span>范围 ' + esc(r.scope) + '</span>' : '', r.tier ? meChip(r.tier, r.tier === '自动' ? 'wait' : 'ok', r.tier === '自动' ? '自动代答 (可撤)' : '只出建议, 不自动代答') : '',
+        '<span title="命中 / 被你推翻 (state.json ruleStats)">命中 ' + (r.hit == null ? '—' : meN(r.hit)) + ' · 推翻 ' + (r.overturned == null ? '—' : meN(r.overturned)) + '</span>', meEvidence(r.evidence)].filter(Boolean).join('');
+      return '<li class="me-item"><b class="me-id">' + esc(r.id) + '</b><div class="me-main">' + main + '</div><div class="me-meta">' + meta + '</div></li>';
+    }).join('') + '</ol>' : '<div class="bd-none">还没有采纳的规则。你在 me-room 回「.me 采纳 C1」后候选才会进来; 也可以直接编辑 profile.md。</div>';
+    return meSec('② 已采纳的规则', d.rules.length + ' 条', body);
+  };
+  var meCandsHTML = function (d) {
+    var cs = d.candidates.slice().sort(function (a, b) { return (b.status === 'briefed') - (a.status === 'briefed') || b.at - a.at; });
+    var body = cs.length ? '<ol class="me-list">' + cs.map(function (c) {
+      var st = ME_CAND[c.status] || [c.status, 'off'];
+      return '<li class="me-item"><b class="me-id">' + esc(c.id) + '</b><div class="me-main"><span class="me-sit">' + esc(c.situation) + '</span><i class="me-arr" aria-hidden="true">→</i><span class="me-cho">' + esc(c.choice) + '</span></div>' +
+        '<div class="me-meta">' + meChip(st[0], st[1]) + (c.scope ? '<span>范围 ' + esc(c.scope) + '</span>' : '') + meEvidence(c.evidence) +
+        (c.status === 'briefed' ? '<span class="me-hint">在 me-room 回「.me 采纳 ' + esc(c.id) + '」</span>' : '') + '</div></li>';
+    }).join('') + '</ol>' : '<div class="bd-none">没有待你点头的候选。</div>';
+    return meSec('③ 候选规则', '只是候选: 你点头才写进规则', body);
+  };
+  var meRowsHTML = function (d) {
+    var all = d.rows, shown = ME.all ? all : all.slice(0, ME_ROWS_SHOWN);
+    var body = shown.length ? '<ol class="me-list me-rows">' + shown.map(function (r) {
+      var v = ME_VERDICT[r.verdict] || [r.verdict, 'off'];
+      var rm = roomById(r.room);
+      var rl = rm ? roomLabelOf(rm) : (r.room || '');
+      var neg = r.affirm === false && r.verdict !== 'lapsed' && r.verdict !== 'waiting';
+      return '<li class="me-item me-row" data-me-msg="' + esc(r.msg) + '" data-me-room="' + esc(r.room) + '" role="button" tabindex="0" title="跳到原 room 里这条反问">' +
+        '<div class="me-rh"><span class="me-time">' + esc(fmtDay(r.at)) + '</span><span class="me-rl">' + esc(rl) + '</span>' + meChip(r.cls, 'off', ME_CLS[r.cls] || '') + (r.rule ? '<span class="me-rule">' + esc(r.rule) + '</span>' : '') +
+        (neg ? '<span class="me-neg" title="你这次没有回「好」: 对账时单独统计的那部分样本">你没说好</span>' : '') + '<span class="me-rv">' + meChip(v[0], v[1], r.note || '') + '</span></div>' +
+        '<div class="me-kv"><b>预测</b><span>' + esc(r.prediction) + '</span></div>' +
+        (r.actual !== undefined ? '<div class="me-kv"><b>' + (r.verdict === 'lapsed' ? '系统' : '你') + '</b><span>' + esc(r.actual) + '</span></div>' : '') + '</li>';
+    }).join('') + '</ol>' + (all.length > shown.length ? '<button type="button" class="rv-act me-more" data-me-more="1">显示更多 (' + (all.length - shown.length) + ')</button>' : '') +
+      (d.rowsTotal > all.length ? '<div class="st-sub">只保留最近 ' + all.length + ' 条, 共 ' + d.rowsTotal + ' 条。</div>' : '') : '<div class="bd-none">还没有预测。</div>';
+    return meSec('④ 预测 vs 你的答复', '新 → 旧 · 点一行回到原 room', body);
+  };
+  var meHTML = function () {
+    var d = ME.data;
+    if (ME.err) return '<div class="bd-none">' + esc(ME.err) + '</div>';
+    if (!d) return LOADING_HTML;
+    if (d.available === false) return '<div class="bd-none">暂时读不到你的画像 (本机 daemon 没有连上), 稍后再试。</div>';
+    if (!d.has) return '<div class="bd-none">还没有你的 me 画像。在 corps 所在的那台机器上跑 <code>node dist/cli/me-shadow.js install --user &lt;你的用户 id&gt;</code> 开一个影子期: 零权限, 只预测、不发言, 你点头才写进规则。</div>';
+    var sh = d.shadow;
+    var phase = !sh ? '' : sh.phase === 'running' ? meChip('影子期进行中 · 剩 ' + Math.max(0, Math.ceil((sh.end - srvNow()) / 3600000)) + ' 小时', 'go') : meChip('影子期已结束' + (sh.reportedAt ? ' · 报告已交' : ' · 报告未交'), sh.reportedAt ? 'ok' : 'wait');
+    return '<div class="me-lead">' + phase + '<span class="st-sub">零权限: me 只预测、不发言; 对账只取你在账本里的原话, 不取模型转述。</span></div>' +
+      meStatsHTML(d) + meRulesHTML(d) + meCandsHTML(d) + meRowsHTML(d);
+  };
+  var paintMe = function () {
+    if (!meEl || S.pane !== 'me') return;
+    var html = meHTML();
+    if (meEl._html === html) return;
+    meEl._html = html;
+    var top = meEl.scrollTop;
+    meEl.innerHTML = html;
+    meEl.scrollTop = top;
+    tblFades(meEl);
+    var more = meEl.querySelector('[data-me-more]');
+    if (more) more.onclick = function () { ME.all = true; meEl._html = ''; paintMe(); };
+    meEl.querySelectorAll('.me-row').forEach(function (el) {
+      var go = function () { setPane('msgs'); jumpRow({ id: el.getAttribute('data-me-msg'), room: el.getAttribute('data-me-room') }); };
+      el.onclick = go;
+      el.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
+    });
+  };
+  var loadMe = function () {
+    if (ME.loading) return;
+    ME.loading = true;
+    return api('api/me').then(function (r) {
+      ME.loading = false; ME.at = Date.now();
+      if (!r || r.ok === false) { ME.err = (r && r.error) || '我的画像取不到'; ME.data = null; } else { ME.err = ''; ME.data = r; }
+      paintMe();
+    }).catch(function () { ME.loading = false; ME.at = Date.now(); ME.err = '我的画像取不到 (网络)'; paintMe(); });
+  };
+  var renderMePane = function () {
+    header('<span class="rv-lb">🙋</span> 我', '我的分身学到了什么 · 预测得准不准 (只有你本人看得到)', '<button class="rv-act pane-back" id="rv-back">‹ 对话</button>');
+    rolebar();
+    renderGraphSide();
+    renderUsage();
+    paintMe();
+    if (!ME.data && !ME.loading) loadMe();
+    else if (Date.now() - ME.at > ME_REFRESH_MS) loadMe();
   };
   var stResize = null;
   window.addEventListener('resize', function () {
@@ -4648,6 +5988,8 @@
     });
     planEl.querySelectorAll('.strip .pin').forEach(function (p) {
       p.onclick = function () {
+        planEl.querySelectorAll('.strip .pin.tip').forEach(function (x) { if (x !== p) x.classList.remove('tip'); });
+        p.classList.toggle('tip');   // 触屏没有 hover: 点一下亮出这枚的标签 (CSS .pin.tip span), 再点收起
         var card = planEl.querySelector('.tcard[data-id="' + cssEsc(p.getAttribute('data-id')) + '"]');
         if (!card) return;
         card.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -4751,8 +6093,9 @@
       if (!D.role) { el.innerHTML = ''; el._html = ''; return; }
       el._html = '';
       var ph = nodeOf(D.role);
-      document.title = mrName ? mrName + ' · ' + BASE_TITLE : (ph.label ? ph.label + ' ' : '') + (ph.name || D.role) + ' · ' + BASE_TITLE;
-      el.innerHTML = '<div class="id"><span class="av">' + esc(ph.label || WZ.tierEmoji()) + '</span><span class="l"><span class="nl"><span class="nm">' + esc(ph.name || D.role) + '</span></span></span></div>';
+      setTitle(mrName ? mrName + ' · ' + BASE_TITLE : (ph.label ? ph.label + ' ' : '') + (ph.name || D.role) + ' · ' + BASE_TITLE);
+      var phf = meFaceOf(ph);
+      el.innerHTML = '<div class="id"><span class="av' + (phf ? ' av-me' : '') + '">' + esc(phf ? phf.ch : ph.label || WZ.tierEmoji()) + '</span><span class="l"><span class="nl"><span class="nm">' + esc(ph.name || D.role) + '</span></span></span></div>';
       return;
     }
     var born = w.bornAt || (D.sessions || []).reduce(function (m, s) { return s.start && (!m || s.start < m) ? s.start : m; }, 0);
@@ -4804,7 +6147,8 @@
     var sess = !D.roomId && (D.sessions || []).length > 1 ? sessPicker() : '';
     // 名片 = 头像 · 名字 · 状态 · 会话 (下一行: 模型 · effort · 聪明度), 其下 职责 (单行) / 关系行 / 环境行, 不折叠。
     // 6s 一次的名片刷新照原样重画 (没变就不动 DOM, 见下 _html 比较), 焦点 / 会话下拉不丢。
-    var html = '<div class="id rb-one"><span class="av">' + esc(w.label || WZ.tierEmoji()) + '</span><span class="l">' +
+    var wf = meFaceOf(nodeOf(D.role));
+    var html = '<div class="id rb-one"><span class="av' + (wf ? ' av-me' : '') + '">' + esc(wf ? wf.ch : w.label || WZ.tierEmoji()) + '</span><span class="l">' +
       '<span class="nl"><span class="cp" title="' + esc('点击复制 ' + (w.name || w.id) + (w.id && w.id !== w.name ? ' · ' + w.id : '')) + '"><span class="nm">' + esc(safeName(w.name || w.id)) + '</span></span>' + ranks +
       '<span id="rb-st">' + st + '</span><span id="rb-sp">' + sess + '</span></span>' + brain +
       '</span></div>' +
@@ -4827,7 +6171,7 @@
           : function () { setPane(S.pane === 'plan' ? 'msgs' : 'plan'); };
       });
     }
-    document.title = mrName ? mrName + ' · ' + BASE_TITLE : (w.label ? w.label + ' ' : '') + (w.name || w.id) + ' · ' + BASE_TITLE;
+    setTitle(mrName ? mrName + ' · ' + BASE_TITLE : (w.label ? w.label + ' ' : '') + (w.name || w.id) + ' · ' + BASE_TITLE);
   };
   var echoHTML = null;   // web 发话的本地回显, 由 web 模块装上 (见 sendWeb)
   // detail 头的副行 (chat-workbench §4.2): 成员头像叠放 + 人数 · 进行中 N · 传输徽标 (身份只在右上角登录态写一处, §7)。
@@ -4844,6 +6188,8 @@
   var TRANSPORT_WORD = { wecom: '企微', weixin: '微信', feishu: '飞书', slack: 'Slack', web: 'web' };
   var renderRoom = function () {
     if (S.pane === 'stats') return renderStatsPane();
+    if (S.pane === 'me') return renderMePane();
+    if (S.pane === 'graph') return renderGraph();
     if (S.pane === 'plan') return renderWizard(true);   // 日程是 role 的另一面: 选中着 room 也照样画它
     var r = D.room || { id: D.roomId, kind: 'group', members: [], openDuties: 0 };
     var label = roomTitle(r);
@@ -4877,6 +6223,8 @@
   var LOADING_HTML = '<div class="rv-none rv-loading">加载中…</div>';
   var renderWizard = function (skipBody) {
     if (S.pane === 'stats') return renderStatsPane();
+    if (S.pane === 'me') return renderMePane();
+    if (S.pane === 'graph') return renderGraph();
     var w = D.wizard || { name: D.role, label: WZ.tierEmoji() };
     var plan = S.pane === 'plan';
     // 顶栏只有标题与视角切换: 模型 / 在线 / 职责都属于这个 role, 在左上名片 (模型在成员右栏底部的用量条上)。
@@ -5118,7 +6466,7 @@
     renderWizard();
     thread.scrollTop = 0;
   };
-  // 窄屏 (≤760px) 是「列表 / 图」与「chat detail」二选一的两页: CSS 默认只显示 .side, 加了 .app.reading 才换成 .main。
+  // 窄屏 (见 NARROW_MQ) 是「列表 / 图」与「chat detail」二选一的两页: CSS 默认只显示 .side, 加了 .app.reading 才换成 .main。
   // 这个 class 曾经没有任何代码会加 —— 窄屏点进聊天后 detail 一直被 display:none, 只看得到列表 / 图。
   // 人主动点开 (列表 / 图 / 搜索 / 成员 / 深链) 才进 detail; 定时刷新直接调 loadRoom / loadWizard, 不翻页。
   var appEl = $('#app');
@@ -5137,7 +6485,10 @@
   var tbb = $('#tb-back');
   if (tbb && !tbb.querySelector('svg')) tbb.innerHTML = BACK_SVG;
   // #tb-back (窄屏「返回会话列表」): 从 chat item 点进详情后收掉 (平级切换); 深链 / 图节点等其它入口照旧保留。
-  var syncTbBack = function () { if (tbb) tbb.hidden = !!S.tbBackOff; };
+  // 窄屏是「列表 / detail」二选一的单栏, 进了 detail 列表就被藏起来, 顶栏的 ← 是回列表的唯一显式入口 (企微 / 飞书 WebView 的返回在外壳上, 主屏独立窗口根本没有返回):
+  // tbBackOff (侧栏点选 = 平级切换不显示 ←) 只对宽屏三栏成立, 窄屏恒显示。
+  var syncTbBack = function () { if (tbb) tbb.hidden = !!S.tbBackOff && !narrow(); };
+  if (window.matchMedia) { var narrowMq = window.matchMedia(NARROW_MQ); if (narrowMq.addEventListener) narrowMq.addEventListener('change', function () { syncTbBack(); }); }
   var syncJb = function () {
     if (!chatheadEl) return;
     var top = S.stack[S.stack.length - 1], on = !!top && top.k === 'view' && !top.flat, jb = chatheadEl.querySelector('#tb-jb');
@@ -5164,14 +6515,24 @@
     else history.pushState({ nav: S.stack.length }, '', location.href);
     syncJb();
   };
+  // 回列表 (系统返回 / 顶栏 ‹ 共用): 面板 (统计 / 我) 是 detail 的一面, 离开 detail 就一并收掉 —— 状态跟视图走。
+  // 不收的话列表上的面板钮仍亮着 (S.pane 还是 'stats'), 第一下点它被 goNav 当成「再点一次 = 关面板」, 要点第二下才开。
+  // 只重置不重画 detail (它被 .reading 藏着, 下次进 detail 本来就会重载); URL 的 #stats / #me 由 syncUrl 抹掉。
+  var backToList = function () {
+    S.tbBackOff = false; syncTbBack();
+    if (isPanel(S.pane)) { resetPane(); renderSide(); syncComposer(); }
+    setReading(false); syncUrl();
+  };
   window.addEventListener('popstate', function () {
     if (S.skipPop) { S.skipPop--; return; }
     var e = S.stack.pop();
     if (!e) return;
     if (e.k === 'sheet') { setGsSheet(false, 'pop'); return; }
+    if (e.k === 'img') { closeImgViewer(); return; }
+    if (e.k === 'rowsheet') { closeRowSheet('pop'); return; }
     syncJb();
     // 返回回列表: 浏览器退到的那一格 URL 是压栈时的旧 URL, 而选中态没变 —— 把 URL 改回与当前 role / room 一致, 复制 / 刷新才不丢选中。
-    if (e.k === 'list') { S.tbBackOff = false; syncTbBack(); setReading(false); syncUrl(); return; }
+    if (e.k === 'list') { backToList(); return; }
     S.fromMain = false; S.fromSide = false; S.fromItem = false;
     // 视角与选中态一起恢复: role 先落定 (名片按它取), 再按 room 有无选画哪一页。
     var moved = adoptRole(e.role);
@@ -5226,7 +6587,7 @@
   var tbBack = $('#tb-back');
   if (tbBack) tbBack.onclick = function () {
     var top = S.stack[S.stack.length - 1];
-    if (top && top.k === 'list') history.back(); else { S.tbBackOff = false; syncTbBack(); setReading(false); }
+    if (top && top.k === 'list') history.back(); else backToList();
   };
   // wizard 视图的「更早」: 时间轴服务端只回最近一页 (shared/stream-page.ts), 往前翻按已加载那段最早一行的 ts 取上一页。
   var olderStream = function () {
@@ -5666,6 +7027,8 @@
   }
   var tick = function () {
     if (document.hidden || Date.now() - scrollAt < 1200) return;
+    if (S.pane === 'graph') return;   // 图跟着 6s 一拍的世界快照走 (renderSide), 不取 room / wizard
+    if (S.pane === 'me') { if (Date.now() - ME.at > ME_REFRESH_MS) loadMe(); return; }
     if (S.pane === 'stats') { if ((ST.win === '6h' || ST.win === '24h') && Date.now() - ST.at > ST_REFRESH_MS) loadStats(); return; }
     // 轮询只取最新 60 条 (固定大小, 别随已加载条数涨成每拍重传一份长历史): 被挤掉的旧头由 keepPrevHead 接回来。
     if (D.mode === 'room') loadRoom(D.roomId, 60, false, true);
@@ -5684,7 +7047,6 @@
   sbox.className = 'sbox'; sbox.type = 'button'; sbox.id = 'sbox'; sbox.title = '搜索 room、成员、消息 (' + KBD + ')';
   sbox.innerHTML = '<span class="ic">' + SEARCH_SVG + '</span>';   // 按钮只露图标; 快捷键在点开后的输入框里展示
   sbox.onclick = function () { openSearch(); };
-  var BASE_TITLE = document.title;   // 服务端注入的「Corps v<版本>」; 各 role 页签标题挂在它前面, 不在前端写死版本
   var sideHeadEl = $('#side-head');
   if (sideHeadEl) { sideHeadEl.insertAdjacentHTML('beforeend', newChatBtn()); sideHeadEl.appendChild(sbox); }
 
@@ -6027,8 +7389,9 @@
   };
   var composerNote = function (mv) {
     // 当前 room 在页面上时底部那一行: 只读部署 / 没会话。null = 不画提示 (输入框, 或已登录但这里没有可说话的对象 —— 那就什么都不写, 不再写「不开放」)。
-    if (WEB.state === 'readonly') return '这里是只读视图。要在 web 里说话, 请打开本机 daemon 的 chat (在 IM 单聊里发 /chat 取凭据)。';
-    if (WEB.state === 'anon') return '<button type="button" class="web-link" data-web="login">输入凭据</button> 后可以' + (mv ? '对 ' + esc(mv) + ' 说话' : '在这个 room 里说话') + ' (在 IM 单聊里发 /chat 获取)。';
+    // 窄屏只留一行 (.wc-n-s, 常驻吃 ~100px 的是它); 完整说明 (.wc-n-l) 宽屏才画 —— 两份都在 DOM 里, 靠 CSS 的窄屏判据切, 旋转 / 缩放不用重画 (M-07)。
+    if (WEB.state === 'readonly') return '<span class="wc-n-l">这里是只读视图。要在 web 里说话, 请打开本机 daemon 的 chat (在 IM 单聊里发 /chat 取凭据)。</span><span class="wc-n-s">只读视图 · 发言请用本机 daemon 的 chat</span>';
+    if (WEB.state === 'anon') return '<button type="button" class="web-link" data-web="login">输入凭据</button><span class="wc-n-l"> 后可以' + (mv ? '对 ' + esc(mv) + ' 说话' : '在这个 room 里说话') + ' (在 IM 单聊里发 /chat 获取)。</span><span class="wc-n-s"> 后可发言 (IM 发 /chat 取)</span>';
     return null;
   };
   var webPane = function () { return !S.pane || S.pane === 'msgs'; };
@@ -6142,9 +7505,10 @@
     var ta = webEl && webEl.querySelector('textarea');
     if (!ta) return;
     var pinned = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 90;
+    var mh = parseFloat(getComputedStyle(ta).maxHeight); if (!(mh > 0)) mh = 150;   // 上限在 CSS 里 (窄屏随可视高度缩), 这里只读它
     ta.style.height = 'auto';
-    ta.style.height = Math.min(ta.scrollHeight, 150) + 'px';
-    ta.style.overflowY = ta.scrollHeight > 150 ? 'auto' : 'hidden';   // 超过 max-height 才出滚动条 (且样式在 CSS 里收得很细)
+    ta.style.height = Math.min(ta.scrollHeight, mh) + 'px';
+    ta.style.overflowY = ta.scrollHeight > mh ? 'auto' : 'hidden';   // 超过 max-height 才出滚动条 (且样式在 CSS 里收得很细)
     var sb = webEl.querySelector('.wc-send'); if (sb) sb.hidden = !ta.value.trim() && !hasAtts(webEl._room);   // 没有输入也没有图片不显示「发送」
     if (pinned) scrollBottom();   // 输入区长高挤的是消息区: 原本贴底的继续贴底
   };
@@ -6155,7 +7519,7 @@
     WEB.dirty = false;
     try {
       rolebar(); renderGraphSide();
-      if (D.mode === 'room' && D.room && S.pane !== 'stats') { var st0 = scrollState(); renderRoom(); restore(st0); }
+      if (D.mode === 'room' && D.room && !isPanel(S.pane)) { var st0 = scrollState(); renderRoom(); restore(st0); }
     } catch (e) { if (window.console) console.error('chat: web redraw', e); }
   };
   var refreshMe = function () {
@@ -6307,7 +7671,7 @@
     return outHtml + meHtml;
   };
   var redrawEcho = function () {
-    if (S.pane === 'stats' || S.pane === 'plan') return;
+    if (inPane()) return;
     if (D.mode !== 'room' && !(D.mode === 'wizard' && memberView())) return;
     var st = scrollState(), atBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight <= 80;
     if (D.mode === 'room') renderRoom(); else renderWizard(false);
@@ -6494,7 +7858,7 @@
     webEl.innerHTML = '<div class="wc-note" hidden></div>' +
       '<div class="wc-form" hidden><div class="wc-re" hidden></div>' +
       '<div class="wc-atts" hidden></div>' +
-      '<div class="wc-row"><div class="wc-bar" hidden></div><div class="wc-bub"><div class="wc-dest" hidden></div><button type="button" class="wc-img-btn" data-web="pick-img" aria-label="添加图片" title="添加图片 (也可以直接粘贴截图)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8.5" cy="9.5" r="1.5" fill="currentColor"/><path d="M4 17l5-4 4 3 3-2 4 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><textarea rows="1" placeholder="' + (isNarrow() ? '说点什么…' : '说点什么… (Enter 发送 · Shift+Enter 换行)') + '" aria-label="消息" maxlength="8000"></textarea>' +
+      '<div class="wc-row"><div class="wc-bar" hidden></div><div class="wc-bub"><div class="wc-dest" hidden></div><button type="button" class="wc-img-btn" data-web="pick-img" aria-label="添加图片" title="添加图片 (也可以直接粘贴截图)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8.5" cy="9.5" r="1.5" fill="currentColor"/><path d="M4 17l5-4 4 3 3-2 4 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><textarea rows="1" placeholder="' + (narrow() ? '说点什么…' : '说点什么… (Enter 发送 · Shift+Enter 换行)') + '" aria-label="消息" maxlength="8000"></textarea>' +
       '<button type="button" class="wc-send" data-web="send" hidden>发送</button></div></div>' +
       '<input type="file" class="wc-file-in" accept="image/png,image/jpeg,image/gif" multiple hidden>' +
       '<div class="wc-err" role="alert" hidden></div></div>';
@@ -6516,15 +7880,47 @@
     ta.addEventListener('compositionstart', function () { comp = true; });
     ta.addEventListener('compositionend', function () { comp = false; });
     ta.addEventListener('keydown', function (e) {
-      // IME 组字中 Enter 是选词 (Safari 的 compositionend 之后那一下 keyCode 仍是 229), 不发。
-      if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !comp && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendWeb(); }
+      // IME 组字中 Enter 是选词 (Safari 的 compositionend 之后那一下 keyCode 仍是 229), 永远不发; 触屏上 Enter 不拦 = 换行。
+      if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !comp && !e.isComposing && e.keyCode !== 229 && !coarse()) { e.preventDefault(); sendWeb(); }
     });
+    // 软键盘上回车键的字样跟着判定走 (触屏「换行」, 桌面「发送」); 聚焦时再判一次
+    var hintKey = function () { ta.setAttribute('enterkeyhint', coarse() ? 'enter' : 'send'); };
+    hintKey(); ta.addEventListener('focus', hintKey);
     window.addEventListener('resize', growComposer);
-    // 键盘弹起: visualViewport 比布局视口矮出一截 (>120px) 即视为弹起, 此时去掉 safe-area 垫高 (.kb-up)
+    // 软键盘 (M-01): 键盘弹起 = 正在输入 + 可视视口比「没键盘时的高度」矮出一截 (>120px)。不能只比 innerHeight: iOS 键盘不改 innerHeight, 而 Android
+    // (interactive-widget=resizes-content) 连 innerHeight 一起缩 —— 所以记下没在输入时看到的高度 fullH 当基准。弹起时 <html> 加 .kb-up, 并把
+    // --vvh (可视高度) / --vvt (iOS 把布局视口往上推的位移) 交给 CSS 让整页跟可视区走; 捏合放大 (scale>1) 时不算。静态推断, 需真机复核。
     var vv = window.visualViewport;
     if (vv) {
-      var kbSync = function () { webEl.classList.toggle('kb-up', window.innerHeight - vv.height > 120); };
-      vv.addEventListener('resize', kbSync); kbSync();
+      var root = document.documentElement, fullH = 0, fw = 0, last = '', stick = false, stickT = 0;
+      var typing = function () {
+        var a = document.activeElement;
+        return !!a && (a.tagName === 'TEXTAREA' || a.isContentEditable || (a.tagName === 'INPUT' && !/^(button|checkbox|radio|file|submit|reset|range|color|image)$/i.test(a.type)));
+      };
+      var kbSync = function () {
+        var h = vv.height, ty = typing();
+        if (window.innerWidth !== fw) { fw = window.innerWidth; fullH = 0; }   // 转屏: 基准作废重取 (只取大不取小, 否则键盘还没收时的 blur 会把基准压成键盘上方的高度)
+        if (!ty || !fullH) fullH = Math.max(fullH, window.innerHeight, h);
+        var up = ty && vv.scale < 1.01 && fullH - h > 120;
+        root.classList.toggle('kb-up', up);
+        if (up) { root.style.setProperty('--vvh', h + 'px'); root.style.setProperty('--vvt', vv.offsetTop + 'px'); }
+        else { root.style.removeProperty('--vvh'); root.style.removeProperty('--vvt'); }
+        var key = up + '|' + Math.round(h);
+        if (key === last) return;   // iOS 滚动可视视口时 scroll 事件很密: 只有 offsetTop 变就到此为止
+        last = key;
+        growComposer();   // 长高上限 (CSS max-height) 跟着可视高度变了
+        if (stick) scrollBottom();   // 键盘 / 输入区挤掉的是消息区: 聚焦前贴底的继续贴底 (growComposer 里的贴底判断此时已被新布局误导)
+      };
+      vv.addEventListener('resize', kbSync); vv.addEventListener('scroll', kbSync);
+      ta.addEventListener('focus', function () {
+        clearTimeout(stickT);
+        stick = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 90;   // 键盘动画开始之前判: 此刻布局还没被挤
+        kbSync();
+      });
+      ta.addEventListener('blur', function () {
+        clearTimeout(stickT); stickT = setTimeout(function () { stick = false; kbSync(); }, 500);   // 键盘收起的 resize 在 blur 之后才到, 留够时间还原一次贴底
+      });
+      kbSync();
     }
   };
   // 点击分发: 入口 / 输入区 / 对话按钮 / 回复按钮都是 data-web 动作, 一处委托 (顶栏、名片、成员栏、消息行重画后仍有效)。
@@ -6741,10 +8137,18 @@
   var webTalkBtn = function (name, cls) {
     return WEB.state === 'authed' && name ? '<button type="button" class="' + cls + '" data-web="open" data-to="' + esc(name) + '" title="与 ' + esc(name) + ' 对话 (在 web 里开一个 1:1 room)">对话</button>' : '';
   };
-  var webReplyBtn = function (m) {
+  // cls / label 缺省 = 头行工具条里那枚小「↩ 回复」; need 行底部的整宽主按钮 (needActHTML) 传自己的。
+  var webReplyBtn = function (m, cls, label) {
     if (WEB.state !== 'authed' || !webCan(m.room || D.roomId) || D.mode !== 'room') return '';
     var snip = clipText(String(m.text || '').replace(/\s+/g, ' ').trim(), QUOTE_MAX);   // 与消息顶部引用 chip 同一个上限
-    return '<button type="button" class="rv-rep" data-web="reply" data-id="' + esc(m.id) + '" data-who="' + esc(m.authorName || '') + '" data-snip="' + esc(snip) + '" title="回复这一条">↩ 回复</button>';
+    return '<button type="button" class="' + (cls || 'rv-rep') + '" data-web="reply" data-id="' + esc(m.id) + '" data-who="' + esc(m.authorName || '') + '" data-snip="' + esc(snip) + '" title="回复这一条">' + (label || '↩ 回复') + '</button>';
+  };
+  // 成员向我 need 的那一条 (琥珀、账还开着): 气泡正下方一枚整宽「回复」主按钮, 点了 = 同一条 reply 路径 (带引用进输入框并聚焦)。
+  // 只在窄屏 / 触屏显示 (CSS), 宽屏仍是头行 hover 工具条里的小「↩ 回复」。选项 (是 / 否) 不另造快捷发送: 前端只有「回复一条 + 打字」这一种写入能力。
+  var needActHTML = function (m) {
+    if (needSt(m) !== 'need') return '';
+    var b = webReplyBtn(m, 'rv-rep rv-rep-go', '↩ 回复 ' + esc(m.authorName || ''));
+    return b ? '<div class="rv-need-act">' + b + '</div>' : '';
   };
   var webInit = function () {
     try { webInitNow(); } catch (e) { if (window.console) console.error('chat: web init', e); }   // web 模块起不来也不能挡住启动
@@ -6818,7 +8222,7 @@
     });
   };
   var boot = function () {
-    return bootMain().then(function () { if (location.hash === '#stats') { setReading(true); setPane('stats'); } })
+    return bootMain().then(function () { if (BOOT_HASH === '#stats' || BOOT_HASH === '#me' || BOOT_HASH === '#graph') { setReading(true); setPane(BOOT_HASH.slice(1)); } })
       .then(function () { WEB.booted = true; webRedraw(); }, function (e) { WEB.booted = true; throw e; });
   };
   var showFirstRoom = function () {
@@ -6861,28 +8265,118 @@
   };
   setInterval(checkAssets, 2000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) checkAssets(); });
-  // ── 图片页内预览: 点击消息 / 附件图片弹页内 dialog (遮罩 / Esc / 关闭按钮关闭), 不再开新标签页 ──
-  var imgDlg = null;
+  // ── 图片页内预览 (M-23): 点击消息 / 附件图片弹页内 dialog。
+  // 手势: 双指捏合缩放 (锚在两指中点) · 放大后单指平移 · 未放大时竖向拖动 → 下滑 / 上滑够远关闭, 随拖动渐隐遮罩 ·
+  // 轻点: 放大态回到适配、否则关闭 · 桌面滚轮缩放。关闭入口 (轻点 / ✕ / Esc / 系统返回) 窄屏下共用返回栈的一格
+  // ({k:'img'} + 一条浏览器历史, 与 6c1db460 的抽屉同做法): 系统返回只关灯箱, 不把页面带出聊天。
+  // 纯数学 (钳位 / 捏合) 拆在 imgClampG / imgPinchG, 不碰 DOM。
+  var IMG_MAX = 6, IMG_DISMISS = 110;
+  // g = {s, x, y}: 缩放 + 平移 (相对舞台中心); W×H 舞台, w×h 图在 s=1 时的显示尺寸。放大后图比舞台小的那一轴锁在中心。
+  var imgClampG = function (g, W, H, w, h) {
+    var mx = Math.max(0, (w * g.s - W) / 2), my = Math.max(0, (h * g.s - H) / 2);
+    return { s: g.s, x: Math.min(mx, Math.max(-mx, g.x)), y: Math.min(my, Math.max(-my, g.y)) };
+  };
+  // 捏合: 起手时两指中点 m0 下的那个图上点, 在两指距离 / 中点变成 d / m 之后仍在中点下。
+  var imgPinchG = function (base, d0, m0, d, m) {
+    var s = Math.min(IMG_MAX, Math.max(1, base.s * (d / (d0 || 1))));
+    var cx = (m0.x - base.x) / base.s, cy = (m0.y - base.y) / base.s;
+    return { s: s, x: m.x - cx * s, y: m.y - cy * s };
+  };
+  var imgDlg = null, imgHist = false, imgClosing = false;
+  var imgInit = function () {
+    imgDlg = document.createElement('dialog');
+    imgDlg.className = 'img-dlg';
+    imgDlg.setAttribute('aria-label', '图片预览');
+    imgDlg.innerHTML = '<div class="img-dlg-wrap"><button type="button" class="img-dlg-x" aria-label="关闭预览">✕</button>' +
+      '<img class="img-dlg-img" alt="" draggable="false"></div>';
+    document.body.appendChild(imgDlg);
+    var stage = imgDlg.querySelector('.img-dlg-wrap'), im = imgDlg.querySelector('.img-dlg-img');
+    var g = { s: 1, x: 0, y: 0 }, pts = {}, n = 0, gest = null;
+    var paint = function (anim, fade) {
+      im.style.transition = anim ? 'transform .2s ease' : 'none';
+      im.style.transform = 'translate3d(' + g.x + 'px,' + g.y + 'px,0) scale(' + g.s + ')';
+      imgDlg.style.setProperty('--bd', String(.72 * (1 - (fade || 0))));
+    };
+    var box = function () { var r = stage.getBoundingClientRect(); return { W: r.width, H: r.height, w: im.offsetWidth, h: im.offsetHeight, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; };
+    var clampTo = function () { var b = box(); g = g.s > 1 ? imgClampG(g, b.W, b.H, b.w, b.h) : { s: 1, x: 0, y: 0 }; };
+    var rel = function (p, b) { return { x: p.x - b.cx, y: p.y - b.cy }; };
+    var two = function () { var ids = Object.keys(pts), a = pts[ids[0]], c = pts[ids[1]]; return { d: Math.hypot(a.x - c.x, a.y - c.y), m: { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 } }; };
+    // 用户要关: 窄屏有历史格就退一格 (popstate 收尾), 否则直接关。imgClosing 防连点退两格。
+    var requestClose = function () {
+      if (imgHist) { if (!imgClosing) { imgClosing = true; history.back(); } return; }
+      if (imgDlg.open) imgDlg.close ? imgDlg.close() : imgDlg.removeAttribute('open');
+    };
+    imgDlg.requestClose = requestClose;
+    imgDlg.reset = function () { g = { s: 1, x: 0, y: 0 }; pts = {}; n = 0; gest = null; paint(false, 0); };
+    var rebase = function (id) { var b = box(); gest = { mode: 'pan', sx: pts[id].x, sy: pts[id].y, bx: g.x, by: g.y, t: Date.now(), moved: true, b: b }; };
+    stage.addEventListener('pointerdown', function (e) {
+      if (e.target.closest && e.target.closest('.img-dlg-x')) return;
+      pts[e.pointerId] = { x: e.clientX, y: e.clientY }; n++;
+      try { stage.setPointerCapture(e.pointerId); } catch (x) { /* 忽略 */ }
+      var b = box();
+      if (n === 1) gest = { mode: null, sx: e.clientX, sy: e.clientY, bx: g.x, by: g.y, t: Date.now(), moved: false, b: b };
+      else if (n === 2) { var t = two(); gest = { mode: 'pinch', d0: t.d, m0: rel(t.m, b), base: { s: g.s, x: g.x, y: g.y }, moved: true, b: b }; }
+    });
+    stage.addEventListener('pointermove', function (e) {
+      if (!pts[e.pointerId] || !gest) return;
+      pts[e.pointerId] = { x: e.clientX, y: e.clientY };
+      if (gest.mode === 'pinch' && n >= 2) { var t = two(); g = imgPinchG(gest.base, gest.d0, gest.m0, t.d, rel(t.m, gest.b)); var b = gest.b; g = g.s > 1 ? imgClampG(g, b.W, b.H, b.w, b.h) : { s: 1, x: 0, y: 0 }; paint(false, 0); return; }
+      if (n !== 1) return;
+      var dx = e.clientX - gest.sx, dy = e.clientY - gest.sy;
+      if (!gest.mode && Math.hypot(dx, dy) > 10) { gest.moved = true; gest.mode = g.s > 1 ? 'pan' : (Math.abs(dy) > Math.abs(dx) ? 'drag' : 'none'); }
+      if (gest.mode === 'pan') { g = { s: g.s, x: gest.bx + dx, y: gest.by + dy }; clampTo(); paint(false, 0); }
+      else if (gest.mode === 'drag') { g = { s: 1, x: 0, y: dy }; paint(false, Math.min(1, Math.abs(dy) / 320)); }
+    });
+    var up = function (e) {
+      if (!pts[e.pointerId]) return;
+      delete pts[e.pointerId]; n = Object.keys(pts).length;
+      if (!gest) return;
+      if (n === 1 && gest.mode === 'pinch') { rebase(Object.keys(pts)[0]); if (g.s < 1.02) { g = { s: 1, x: 0, y: 0 }; paint(true, 0); } return; }
+      if (n > 0) return;
+      var m = gest.mode, tap = !gest.moved && Date.now() - gest.t < 500; gest = null;
+      if (m === 'drag') { if (Math.abs(g.y) > IMG_DISMISS) requestClose(); else { g = { s: 1, x: 0, y: 0 }; paint(true, 0); } return; }
+      if (m === 'pinch') { if (g.s < 1.02) g = { s: 1, x: 0, y: 0 }; paint(true, 0); return; }
+      if (tap) { if (g.s > 1) { g = { s: 1, x: 0, y: 0 }; paint(true, 0); } else requestClose(); }
+    };
+    stage.addEventListener('pointerup', up);
+    stage.addEventListener('pointercancel', function (e) { up(e); gest = null; g = g.s > 1 ? g : { s: 1, x: 0, y: 0 }; paint(true, 0); });
+    stage.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      var b = box(), m = rel({ x: e.clientX, y: e.clientY }, b);
+      g = imgPinchG({ s: g.s, x: g.x, y: g.y }, 1, m, Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .002)), m);
+      clampTo(); paint(false, 0);
+    }, { passive: false });
+    imgDlg.querySelector('.img-dlg-x').addEventListener('click', requestClose);
+    // 原生 Esc / Android 返回 (close watcher) 先发 cancel: 拦下来走同一条关闭路径, 返回栈才对得上。
+    imgDlg.addEventListener('cancel', function (e) { e.preventDefault(); requestClose(); });
+    // 任何路径关掉后: 清图; 历史格若还在 (原生关闭没走 requestClose) 就退掉 —— popstate 里弹栈收尾、不再重复关。
+    imgDlg.addEventListener('close', function () { im.removeAttribute('src'); imgDlg.reset(); if (imgHist) history.back(); });
+  };
+  // popstate 收尾 (系统返回 / history.back): 历史格已经没了, 只管把灯箱关上。
+  var closeImgViewer = function () {
+    imgHist = false; imgClosing = false;
+    if (imgDlg && imgDlg.open) imgDlg.close ? imgDlg.close() : imgDlg.removeAttribute('open');
+  };
   var openImageViewer = function (src, alt) {
     if (!src) return;
-    if (!imgDlg) {
-      imgDlg = document.createElement('dialog');
-      imgDlg.className = 'img-dlg';
-      imgDlg.setAttribute('aria-label', '图片预览');
-      imgDlg.innerHTML = '<div class="img-dlg-wrap"><button type="button" class="img-dlg-x" aria-label="关闭预览">✕</button>' +
-        '<img class="img-dlg-img" alt=""></div>';
-      document.body.appendChild(imgDlg);
-      var close = function () { if (imgDlg.open) { if (imgDlg.close) imgDlg.close(); else imgDlg.removeAttribute('open'); } };
-      imgDlg.addEventListener('click', function (e) {
-        if (e.target === imgDlg || (e.target.closest && e.target.closest('.img-dlg-x')) || e.target === imgDlg.querySelector('.img-dlg-wrap')) close();
-      });
-      imgDlg.addEventListener('cancel', function () { close(); });
-      imgDlg.addEventListener('close', function () { imgDlg.querySelector('.img-dlg-img').removeAttribute('src'); });
-    }
+    if (!imgDlg) imgInit();
+    imgDlg.reset();
     var im = imgDlg.querySelector('.img-dlg-img');
     im.src = src; im.alt = alt || '图片';
     if (imgDlg.showModal) imgDlg.showModal(); else imgDlg.setAttribute('open', '');
+    if (!imgHist && narrow()) { imgHist = true; S.stack.push({ k: 'img' }); history.pushState({ nav: S.stack.length, img: 1 }, '', location.href); }
   };
+  // error 不冒泡: 捕获阶段接。登记失败地址, 并把眼前这个框换成「无法加载」条。
+  document.addEventListener('error', function (e) {
+    var t = e.target, a = t && t.matches && t.matches('img.rv-img') ? t.closest('a.rv-imgw') : null;
+    if (!a) return;
+    var href = a.getAttribute('href') || '';
+    BAD_IMG[href] = 1;
+    var bad = document.createElement('span');
+    bad.className = 'rv-imgw bad'; bad.title = t.title || '';
+    bad.textContent = '🖼 ' + (t.alt || '图片') + ' · 无法加载';
+    a.replaceWith(bad);
+  }, true);
   document.addEventListener('click', function (e) {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var t = e.target;

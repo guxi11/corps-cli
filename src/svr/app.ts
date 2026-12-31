@@ -15,7 +15,7 @@ import { saveFacts } from "./facts-store.js";
 import { stabilize } from "../shared/facts-stable.js";
 import { createStatsReader } from "../shared/stats-store.js";
 import { canonicalDir } from "../shared/instance-id.js";
-import { forwardWeb, isWebRoute } from "./web-forward.js";
+import { forwardWeb, isMeRoute, isWebRoute } from "./web-forward.js";
 import { createSvrAuthn } from "./view-auth.js";
 import { FACTS_TTL_MS, type SvrArgs, type SvrState } from "./runtime.js";
 
@@ -78,7 +78,7 @@ const isDetailRecord = (v: unknown): v is DetailRecord => {
   if (!v || typeof v !== "object") return false;
   const r = v as Record<string, unknown>;
   if (typeof r.id !== "string" || !r.id) return false;
-  if (r.kind !== "tool" && r.kind !== "approval" && r.kind !== "turn" && r.kind !== "mark" && r.kind !== "post" && r.kind !== "chat" && r.kind !== "charter") return false;
+  if (r.kind !== "tool" && r.kind !== "approval" && r.kind !== "turn" && r.kind !== "mark" && r.kind !== "post" && r.kind !== "chat" && r.kind !== "charter" && r.kind !== "perceive") return false;
   if (typeof r.createdAt !== "number") return false;
   return true;
 };
@@ -131,7 +131,7 @@ export const createApp = ({ args, log, token, state }: AppDeps): SvrHandler => {
         return;
       }
       // chat 的 web 写入口: 原样转给同机 daemon (鉴权全在 daemon), svr 不碰。
-      if (isWebRoute(req.method, url.pathname)) { await forwardWeb(req, res, expandHome(args.daemonSock)); return; }
+      if (isWebRoute(req.method, url.pathname) || isMeRoute(req.method, url.pathname)) { await forwardWeb(req, res, expandHome(args.daemonSock)); return; }
       const chatHandler = chat[`${req.method ?? "GET"} ${url.pathname}`];
       if (chatHandler) { chatHandler(req, res, url); return; }
       if (req.method === "GET" && url.pathname === "/detail") {

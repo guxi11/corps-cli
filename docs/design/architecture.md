@@ -496,7 +496,7 @@ flowchart LR
 - **用量条**：页脚两条（当前视角、窗口对端）——模型简名与 effort（取 transcript assistant 行上的 `effort`，没有才用绑定里的，都没有不显示）、估算费用（`shared/model-prices.ts` 是 LiteLLM 价格表的快照，认不出的模型不猜价、费用前加「≥」）、轮次、工具调用、API 请求、上下文（最近一轮主会话最后一次调用送入的 input + 缓存）、cache read / input / cache write / output 分布。
 - **名片与日程**：身份、cwd、创建时间；同名下多个 session（`/clear`、`/new`、交接轮换）出切换器；「日程」列它名下（`owner`）的定时任务。
 - **消息头**：多方会话（群、整个 chat）的名字行带这一轮的模型 / ctx / 耗时，两个 role 之间的对话只留时刻与耗时；同伴派来的那句带发话方发出它那一轮的账；进行中的一轮按开始时刻每秒走表。`<system-reminder>` 按种类收成一个小标签（`<roster>`、`<envelope · .x>` …），点开看原文。
-- **路由**（`shared/chat-http.ts`，daemon 与独立 svr 共用）：`GET /role` 是单页壳，`/chat/app.css` · `/chat/app.js` · `/chat/vendor.js` 是随包静态资源；数据走 `/api/world`（rooms + 成员 / 人节点 + 家谱图层 + plans / 日程，带 ETag）、`/api/room`（一个 room 的快照 + `before` / `limit` 历史分页）、`/api/wizard`（名片 + 它说的和指向它的 / 全部消息）、`/api/turn` 与 `/api/tool`（一条消息的过程框，工具正文展开时才取）、`/api/charter`（出生时的宪章）、`/api/search`（⌘K：room 名 / 成员 / 消息正文）。独立 svr 没有 room 读者时 room 视图退化成只有图与成员。`?id=` 是一条不可猜的记录 id，它就是凭据；页面的核心动作是顺着消息走到对端，而对端可能住在任何 room，所以**任一有效票据可以看全部 role**（单用户部署下的取舍：名册本来就对每个成员敞开）。要把正文严格关在一个群里的部署，不该对外暴露这些路由。链接里的 `role=` 用 target key 而不是名字，改名后旧链接照样能开。
+- **路由**（`shared/chat-http.ts`，daemon 与独立 svr 共用）：`GET /role` 是单页壳，`/chat/app.css` · `/chat/app.js` · `/chat/vendor.js` 是随包静态资源；数据走 `/api/world`（rooms + 成员 / 人节点 + 家谱图层 + plans / 日程，带 ETag）、`/api/room`（一个 room 的快照 + `before` / `limit` 历史分页）、`/api/wizard`（名片 + 它说的和指向它的 / 全部消息）、`/api/steps` 与 `/api/tool`（一轮的步骤时间线，工具正文展开时才取；遗留的 `/api/turn` HTML 过程框已下线）、`/api/charter`（出生时的宪章）、`/api/search`（⌘K：room 名 / 成员 / 消息正文）。独立 svr 没有 room 读者时 room 视图退化成只有图与成员。`?id=` 是一条不可猜的记录 id，它就是凭据；页面的核心动作是顺着消息走到对端，而对端可能住在任何 room，所以**任一有效票据可以看全部 role**（单用户部署下的取舍：名册本来就对每个成员敞开）。要把正文严格关在一个群里的部署，不该对外暴露这些路由。链接里的 `role=` 用 target key 而不是名字，改名后旧链接照样能开。
 
 ---
 

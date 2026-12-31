@@ -56,7 +56,7 @@ const msgs = [
   { id: "bb000002.1", seq: 1, at: T0 + 5000, room: DM, author: who("wizard", B), authorName: "bob", ord: 2, speak: "member", kind: "say", text: "私聊一句", origin: "tool", turn: "t2" },
 ];
 const HM = "user:U1";
-const OLD = "chat:wrOld";   // 3 天前有动静: 默认 2d 不画, 选「全部」才出来
+const OLD = "chat:wrOld";   // 3 天前有动静: 时间筛选已去掉 (128a4cb8), 不再按窗口剔除, 列表里照常画
 const ROOMS = [
   roomFact(G, "wecom-group", [
     { who: who("wizard", A), name: "alice", via: "founder", since: 1, ord: 1, host: true },
@@ -206,7 +206,6 @@ const server = createServer((req, res) => {
     req.on("end", () => { const b = JSON.parse(raw || "{}"); (globalThis.__says = globalThis.__says || []).push(b); send0("application/json", JSON.stringify({ ok: true, id: "zz" + globalThis.__says.length + ".1" })); });
     return;
   }
-  if (u.pathname === "/api/turn") return send("application/json", JSON.stringify({ ok: true, html: '<section class="turn-group" data-key="t:t1">box</section>' }));
   if (u.pathname === "/api/tool") return send("application/json", JSON.stringify({ ok: true, html: "tool" }));
   if (u.pathname === "/api/search") return send("application/json", JSON.stringify(SEARCH(u.searchParams.get("q") || "")));
   res.statusCode = 404; res.end("no");
@@ -253,7 +252,7 @@ try {
     addLeftOfSearch: (() => { const a = document.querySelector("#side-head .c-new"), b = document.querySelector("#sbox"); return !!(a && b && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)); })(),
     addHiddenAnon: (() => { const a = document.querySelector("#side-head .c-new"); return !a || a.hidden; })(),
     navRow: document.querySelectorAll(".nav-row, .nav-seg").length,
-    statsInLf: !!document.querySelector('.lf .lf-seg + .nav-tool[data-nav="stats"]'),
+    statsInLf: !!document.querySelector('.lf .lf-seg + .nav-tool[data-nav="graph"] + .nav-tool[data-nav="stats"]'),
     tools: [...document.querySelectorAll(".lf [data-nav]")].map((b) => b.getAttribute("data-nav") + ":" + b.getAttribute("aria-pressed") + ":" + !!b.title + ":" + b.textContent),
     win: document.querySelectorAll(".sp[data-dd=win]").length,
     lordAv: [...document.querySelectorAll(".rv-list .ci.top > .av.lord")].map((e) => e.textContent),
@@ -279,7 +278,7 @@ try {
   assert.equal(list.addHiddenAnon, true, "未登录时添加入口隐藏");
   assert.equal(list.navRow, 0, "「对话 | 关系图」整行已去掉");
   assert.equal(list.statsInLf, true, "统计按钮在筛选行右端 (原时间筛选器的位置)");
-  assert.deepEqual(list.tools, ["stats:false:true:"], "统计是简化后的图标面板按钮 (aria-pressed, 有 title 无文字)");
+  assert.deepEqual(list.tools, ["graph:false:true:", "stats:false:true:", "me:false:true:"], "(关系图按钮 graph 在统计左侧; e6ee06bf 起多一枚「我」面板按钮 me) 关系图 / 统计是简化后的图标面板按钮 (aria-pressed, 有 title 无文字)");
   assert.equal(list.win, 0, "时间筛选器已移除");
   assert.equal(list.mosaic, 0, "顶层头像不再是成员拼块");
   assert.equal(list.chipBound, false, "名片上不再有「已绑定企微」chip");
@@ -479,7 +478,7 @@ try {
     clr: (() => { const x = document.querySelector("#ch-who #rv-clr"); if (!x) return null; const r = x.getBoundingClientRect(); return { title: x.title, w: r.width, h: r.height }; })(), btns: document.querySelectorAll("#ch-acts button:not(.gs-open)").length,
     sess: !!document.querySelector("#rb-who #rb-sp .sp"), me: (document.querySelector("#gside .gs-mem.me .nm") || {}).textContent }));
   assert.equal(a1.ttl, "群G", "标题 = room 名");
-  assert.equal(a1.ttlAcc, 1, "chat detail 的 room 名里内嵌接入点图标: " + JSON.stringify(a1));
+  assert.equal(a1.ttlAcc, 0, "chat detail 的 room 名里不再内嵌接入点图标 (b015e94d): " + JSON.stringify(a1));
   // P1: 去向 `→ x` 只在有歧义时画; 人在群里直接说的话 (无 to / re), 唤醒的是 host/默认收件人 —— 不画收件人, 头只有「名字 · 时间」。
   const hh = await page.evaluate(() => { const m = document.querySelector('#thread-in .rv-msg[data-id="aa000001.1"]'); return { au: m && m.querySelector(".rv-hd .rv-au") ? m.querySelector(".rv-hd .rv-au").textContent : "", to: m ? [...m.querySelectorAll(".rv-hd .rv-to .rv-tag")].map((e) => e.textContent) : ["?"] }; });
   assert.deepEqual(hh.to, [], "默认收件人不画 (wakeTo 单收件人 = 默认): " + JSON.stringify(hh));
@@ -515,7 +514,7 @@ try {
     pov: document.querySelector("#rb-pov") ? 1 : null, cardAcc: document.querySelectorAll("#rb-room .rb-roomid .nm .ci-ap .ci-api").length, me: [...document.querySelectorAll("#gside .gs-mem.me .nm")].map((e) => e.textContent), mode: document.querySelector("#gside").className }));
   assert.ok(/rb-room/.test(rc.cls) && /ctx-room/.test(rc.mode), "选中 room: 右栏壳是房间模式、名片区带 rb-room: " + JSON.stringify(rc));
   assert.equal(rc.nm, "群G", "房间名片写 room 名: " + JSON.stringify(rc));
-  assert.equal(rc.cardAcc, 1, "房间名片的名字里内嵌接入点图标: " + JSON.stringify(rc));
+  assert.equal(rc.cardAcc, 0, "房间名片的名字里不再内嵌接入点图标 (b015e94d): " + JSON.stringify(rc));
   assert.ok(rc.kind && !/\d+ 人/.test(rc.facts), "房间名片有种类词、不再显示人数: " + JSON.stringify(rc));
   assert.equal(rc.pov, null, "房间名片顶部不再渲染视角栏 (#rb-pov)"); assert.deepEqual(rc.me, ["alice"], "视角成员在成员列里被标出 (.me)");
   const cardIc = await page.evaluate(() => ({ hostAv: document.querySelectorAll("#rb-room .facts .av-x.av-w").length, hostCr: document.querySelectorAll("#rb-room .facts .rb-host-cr svg.rv-lord").length, hostAllCr: document.querySelectorAll("#rb-room .facts .rb-host svg.rv-lord").length, hostTxt: ((document.querySelector("#rb-room .facts .rb-host") || {}).textContent || "").replace(/\s+/g, " ").trim(), factsAp: document.querySelectorAll("#rb-room .facts .rb-ap").length, brainAp: [...document.querySelectorAll("#rb-room .rb-brain .rb-ap")].map((e) => ({ text: e.textContent.trim(), tip: e.getAttribute("title") || "", icons: e.querySelectorAll(".ci-api").length, badges: [...e.querySelectorAll(".rb-ap-b")].map((b) => ({ text: b.textContent.trim(), cls: b.className })) })), brain: ((document.querySelector("#rb-room .rb-brain") || {}).textContent || "").replace(/\s+/g, " ").trim(), facts: document.querySelector("#rb-room .facts").textContent }));
@@ -729,7 +728,7 @@ try {
   await page.dblclick(".sb-rs");
   const sw2 = await page.evaluate(() => ({ side: document.querySelector(".side").getBoundingClientRect().width, key: localStorage.getItem("wz.sbw.list") }));
   assert.ok(Math.abs(sw2.side - sw0.side) < 3 && sw2.key === null, "双击恢复默认并清掉记录: " + JSON.stringify(sw2));
-  // 移动端 (≤760px): 列表 / 图与 chat detail 二选一; 深链进来有 ‹ 返回列表, 从 chat item 点 member / room 进 detail 则平级切换, 不留返回键。
+  // 移动端 (≤760px): 列表 / 图与 chat detail 二选一; 深链进来有 ‹ 返回列表, 从 chat item 点 member / room 进 detail 也有 (单栏下 ‹ 是回列表的唯一显式入口; tbBackOff 只对宽屏三栏生效)。
   await page.setViewportSize({ width: 400, height: 760 });
   await page.goto(base + "/role?id=t-ticket", { waitUntil: "load" });
   // 深链进来直接是 detail (窄屏 .reading); 先点 ‹ 回到列表 / 图那一页。
@@ -744,14 +743,14 @@ try {
   await ttlRole("alice");
   assert.equal(await vis(".main"), true, "点进聊天后窄屏能看到 chat detail");
   assert.equal(await vis(".side"), false, "进入 detail 后列表收起");
-  assert.equal(await vis("#tb-back"), false, "点 chat item 的 member 进 detail: 返回键去掉");
+  assert.equal(await vis("#tb-back"), true, "点 chat item 的 member 进 detail: 窄屏单栏, 返回键常显 (M-13)");
   await page.goBack();
   await page.waitForFunction(() => !document.querySelector("#app").classList.contains("reading"), null, { timeout: 5000 });
   await page.waitForSelector('.rv-list .ci[data-room="' + G + '"] .nm', { timeout: 5000 });
   await page.click('.rv-list .ci[data-room="' + G + '"] .nm');   // 点话题 (room 入口); 指名 G: 列表按最近消息排, 第一行是后补进来的 user:U1
   await page.waitForSelector(".rv-msg", { timeout: 5000 });
   await ttlIs("群G");
-  assert.equal(await vis("#tb-back"), false, "点 chat item 的 room 进 detail: 返回键去掉");
+  assert.equal(await vis("#tb-back"), true, "点 chat item 的 room 进 detail: 窄屏单栏, 返回键常显 (M-13)");
   await page.goBack();
   await page.waitForFunction(() => !document.querySelector("#app").classList.contains("reading"), null, { timeout: 5000 });
   assert.equal(await vis(".side"), true, "系统返回: 回列表");
@@ -1376,6 +1375,8 @@ try {
     assert.equal(mem.dupJob, false, "右栏不重复名片内容 (职责 / facts)");
     assert.deepEqual(mem.states, ["doing:进行中", "wait:等 张三"], "被欠的那张: 球在 张三 → 等 张三: " + JSON.stringify(mem.states));
     // 成员视图 4s 一拍的轮询: 右栏 / 名片 HTML 没变就不动 DOM, 展开态不丢。
+    // 先等过一拍轮询让首屏数据 (debts / wizard 卡) 落定再打标: 首屏之后的那一次重绘是「内容真变了」, 不是这条断言要抓的「内容没变却重建」。
+    await mp.waitForTimeout(5000);
     await mp.evaluate(() => { document.querySelector("#gside .cx-sec").__keep = 1; document.querySelector("#gside .du-card").__keep = 1; document.querySelector("#rb-who .rb-one").__keep = 1; });
     await mp.waitForTimeout(9000);
     const keptM = await mp.evaluate(() => ({ mem: !!document.querySelector("#gside .cx-sec").__keep, card: !!document.querySelector("#gside .du-card").__keep, one: !!document.querySelector("#rb-who .rb-one").__keep }));
@@ -1527,7 +1528,7 @@ try {
         navRow: document.querySelectorAll(".nav-row, .nav-seg").length, win: document.querySelectorAll(".sp[data-dd=win]").length };
     });
     const n0 = await nav();
-    assert.equal(n0.filters, 4, "状态筛选 4 项"); assert.equal(n0.svg, 1, "统计按钮是内联 svg 图标, 不是 emoji");
+    assert.equal(n0.filters, 4, "状态筛选 4 项"); assert.equal(n0.svg, 3, "关系图 / 统计 / 「我」按钮 (e6ee06bf) 各是一枚内联 svg 图标, 不是 emoji");
     assert.equal(n0.navRow, 0, "「对话 | 关系图」整行已去掉"); assert.equal(n0.win, 0, "时间筛选器已移除");
     assert.ok(n0.tools.l >= n0.seg.r && Math.abs(n0.tools.t - n0.seg.t) < 20 && n0.lf.h <= 48, "统计按钮在筛选 tabs 右侧同一行: " + JSON.stringify(n0));
     assert.deepEqual(n0.labels, ["统计"], "按钮有 title 与 aria-label");
@@ -1540,6 +1541,44 @@ try {
     await pg.waitForTimeout(400);
     assert.deepEqual((await nav()).pressed, ["false"], "再点一次 = 关面板");
     await pg.waitForSelector('.rv-msg[data-id="cc000001.6"]', { timeout: 5000 });
+    // ①b 关系图: 图标钮与统计同款, 点开在统计所在的正文窗口里显示 (与统计 / 我互斥), 再点一次或点统计切走; 点图里的 room 关面板进它的历史。
+    {
+      const st = () => pg.evaluate(() => {
+        const vis = (s) => { const e = document.querySelector(s); return !!e && !e.hidden && e.offsetWidth > 0; };
+        const pr = (n) => document.querySelector('.lf [data-nav="' + n + '"]').getAttribute("aria-pressed");
+        const gp = document.querySelector("#pane-graph").getBoundingClientRect(), sp = document.querySelector("#pane-stats").getBoundingClientRect();
+        const svg = document.querySelector("#graph-in .rv-graph");
+        return { graph: vis("#pane-graph"), stats: vis("#pane-stats"), thread: vis("#thread"), pr: [pr("graph"), pr("stats")],
+          nodes: document.querySelectorAll("#graph-in .rv-gnodes > g").length, legend: !!document.querySelector("#graph-in .rv-legend"),
+          fits: !!svg && svg.getBoundingClientRect().width <= gp.width + 1, hash: location.hash };
+      });
+      await pg.click('.lf [data-nav="graph"]');
+      await pg.waitForSelector("#graph-in .rv-gnodes > g", { timeout: 5000 });
+      const g1 = await st();
+      assert.deepEqual([g1.graph, g1.stats, g1.thread], [true, false, false], "点关系图 → 图占正文窗口 (消息区 / 统计让位): " + JSON.stringify(g1));
+      assert.deepEqual(g1.pr, ["true", "false"], "关系图按钮亮, 统计不亮");
+      assert.ok(g1.nodes > 0 && g1.legend && g1.fits && g1.hash === "#graph", "图画出节点 + 图例, 不超出窗口, URL #graph: " + JSON.stringify(g1));
+      await pg.click('.lf [data-nav="stats"]');
+      await pg.waitForTimeout(400);
+      const g2 = await st();
+      assert.deepEqual([g2.graph, g2.stats], [false, true], "再点统计 → 切到统计 (两者互斥, 同一窗口)");
+      assert.deepEqual(g2.pr, ["false", "true"]);
+      await pg.click('.lf [data-nav="graph"]');
+      await pg.waitForSelector("#graph-in .rv-gnodes > g", { timeout: 5000 });
+      assert.equal((await st()).graph, true, "从统计切回图");
+      await pg.click('.lf [data-nav="graph"]');
+      await pg.waitForTimeout(300);
+      const g3 = await st();
+      assert.deepEqual([g3.graph, g3.thread], [false, true], "再点一次图标 = 关面板回消息区");
+      await pg.click('.lf [data-nav="graph"]');
+      await pg.waitForSelector('#graph-in [data-room]', { timeout: 5000 });
+      const rid = await pg.evaluate(() => document.querySelector('#graph-in [data-room]').getAttribute("data-room"));
+      await pg.evaluate(() => document.querySelector('#graph-in [data-room]').dispatchEvent(new MouseEvent("click", { bubbles: true })));
+      await pg.waitForTimeout(600);
+      const g4 = await pg.evaluate(() => ({ graph: !document.querySelector("#pane-graph").hidden, thread: !document.querySelector("#thread").hidden, url: location.search }));
+      assert.deepEqual([g4.graph, g4.thread], [false, true], "点图里的 room → 关图回消息区");
+      assert.ok(decodeURIComponent(g4.url).includes(rid), "…并打开那个 room: " + rid + " / " + g4.url);
+    }
     // ② need: 账还开着 = 琥珀 + 「需要回复」; 账已关 = 普通消息 + 灰「已回复」。
     const needs = await pg.evaluate(() => ["cc000001.1", "cc000001.2"].map((id) => {
       const a = document.querySelector('.rv-msg[data-id="' + id + '"]'), p = a.querySelector(".rv-hd .du-pill");
@@ -1680,9 +1719,9 @@ try {
     assert.equal(cs.lfOn.bb, "2px", "筛选选中 = 2px 下划线: " + JSON.stringify(cs.lfOn));
     assert.notEqual(cs.lfOn.color, cs.lfOff.color, "筛选选中 = 强调色文字, 与未选中不同: " + JSON.stringify([cs.lfOn, cs.lfOff]));
     assert.ok(cs.counts.every((t) => !/0$/.test(t) || /[1-9]0$/.test(t)) && cs.counts.some((t) => /\d$/.test(t)), "筛选项后跟计数, 0 不写: " + JSON.stringify(cs.counts));
-    assert.deepEqual(cs.webTag, ["web"], "web 1:1 的列表行带 web 接入点图标: " + JSON.stringify(cs.webTag));
-    assert.deepEqual(cs.grpTag, ["企微"], "企微群的列表行带企微接入点图标: " + JSON.stringify(cs.grpTag));
-    assert.ok(cs.webInNm && cs.grpInNm, "接入点图标内嵌在 room 名 (.nm) 里: " + JSON.stringify(cs));
+    assert.deepEqual(cs.webTag, [], "web 1:1 的列表行不再带接入点图标 (b015e94d): " + JSON.stringify(cs.webTag));
+    assert.deepEqual(cs.grpTag, [], "企微群的列表行不再带接入点图标 (b015e94d): " + JSON.stringify(cs.grpTag));
+    assert.ok(!cs.webInNm && !cs.grpInNm, "room 名 (.nm) 里没有接入点图标: " + JSON.stringify(cs));
     await pg.close();
     globalThis.__extraRooms = [];
     // 窄屏: 没会话时「输入凭据」收进头部空档, 不再独占一行压在列表上
@@ -1747,7 +1786,7 @@ try {
       assert.ok(r.has && !r.standalone, label + ": 入口在头行里、消息体上方没有独占行: " + JSON.stringify(r));
       assert.ok(r.kids.indexOf("time") >= 0 && r.kids.findIndex((k) => k.startsWith("button")) === r.kids.indexOf("time") + 1, label + ": 头行顺序 名字 … 时间 · 入口: " + JSON.stringify(r.kids));
       assert.ok(Math.abs(r.cyAu - r.cyT) <= 2, label + ": 名字与时间同一行: " + JSON.stringify(r));
-      assert.ok(r.h >= 20 && r.fsDg === r.fsT && r.colDg === r.colT, label + ": 点击区 ≥ 头行行高、与时间同字号同灰度: " + JSON.stringify(r));
+      assert.ok(r.h >= 20 && (r.fsDg === "11.5px" || r.fsDg === "12px") && parseFloat(r.fsDg) <= parseFloat(r.fsT), label + ": 点击区 ≥ 20px, 入口是 .in-hd 胶囊 (宽屏 11.5px / 窄屏字号地板 12px, 均不大于时间字号; 现行样式 chat.css .rv-dg.in-hd, 不再与时间同字号同灰度): " + JSON.stringify(r));
       assert.ok(r.secondCont && !r.secondDg, label + ": 同一轮后续句并进上一句、不重复画入口");
       assert.ok(!r.overflow, label + ": 无横向溢出");
       if (label === "桌面") assert.ok(Math.abs(r.cyDg - r.cyT) <= 2, "桌面: 入口与时间同一行: " + JSON.stringify(r));
@@ -1941,7 +1980,7 @@ try {
     }, G);
     assert.deepEqual([D2.kids, D2.st, D2.ok, D2.run, D2.foldOpen], [1, "done", false, false, true], "已交代: 默认展开、不再画 ✓ 勾子 (c54a6f64 起已完成行无状态标, 靠淡出 + 变细表达)、也没有进行中标: " + JSON.stringify(D2));
     assert.ok(Number(D2.nmWeight) < 600 && Number(D2.avOpacity) < 1, "已交代的标题变细、头像淡出: " + JSON.stringify(D2));
-    assert.ok(/^全部[23]$/.test(D2.lf[0]) && D2.lf[1] === "进行中" && D2.lf[2] === "卡住" && /^已交代[23]$/.test(D2.lf[3]) && D2.lf[0].slice(2) === D2.lf[3].slice(3), "已交代计数: " + JSON.stringify(D2.lf));
+    assert.ok(/^全部\d+$/.test(D2.lf[0]) && D2.lf[1] === "进行中" && D2.lf[2] === "卡住" && D2.lf[3] === "已完成" && D2.lf.length === 4 && !D2.lf.some((t) => /已交代/.test(t)), "筛选行只有 全部 / 进行中 / 卡住 / 已完成 (b5e3eaba 删了「已交代」分组): " + JSON.stringify(D2.lf));
     await pd.close();
     // 头像边线是发丝 (0.5px)
     {
@@ -1977,8 +2016,8 @@ try {
     await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
     await pg.addStyleTag({ content: css });
     await pg.waitForSelector('.rv-list .ci.top[data-room="' + R1 + '"]', { timeout: 8000 });
-    // 左栏的行是随 world / 树的几次回包陆续画齐的: 等「全部」计数到 4 再量, 不然只量到先到的那几行 (时序抖动, 与被测逻辑无关)。
-    await pg.waitForFunction(() => /全部\s*4/.test((document.querySelector('.lf-seg button[data-lf="all"]') || {}).textContent || ""), null, { timeout: 8000 }).catch(() => {});
+    // 左栏的行是随 world / 树的几次回包陆续画齐的: 等「全部」计数到 5 再量, 不然只量到先到的那几行 (时序抖动, 与被测逻辑无关)。
+    await pg.waitForFunction(() => /全部\s*5/.test((document.querySelector('.lf-seg button[data-lf="all"]') || {}).textContent || ""), null, { timeout: 8000 }).catch(() => {});
     const L = await pg.evaluate(([r1, r2, r3, r4]) => {
       const q = (sel) => document.querySelector(sel), top = (r) => q('.ci.top[data-room="' + r + '"]');
       const t1 = top(r1), t2 = top(r2);
@@ -1992,7 +2031,7 @@ try {
         cut: (q(".tg-cut") || {}).textContent,
       };
     }, [R1, R2, R3, R4]);
-    assert.equal(L.lf.join("|").replace(/\s+/g, ""), "all:全部4|run:进行中2|stuck:卡住1|done:已交代2|completed:已完成", "计数 (基线里不在树里的人 room 另算一个已交代): 全部 4 (陈年不计) · 进行中 2 · 卡住 1 · 已交代 2: " + JSON.stringify(L.lf));
+    assert.equal(L.lf.join("|").replace(/\s+/g, ""), "all:全部5|run:进行中2|stuck:卡住1|completed:已完成", "计数 (基线里不在树里的两个人 room 也算, 时间筛选去掉后 3 天前的 wrOld 不再被剔; 陈年不计): 全部 5 · 进行中 2 · 卡住 1, 没有「已交代」分组 (b5e3eaba): " + JSON.stringify(L.lf));
     assert.ok(/ci-bk idle/.test(L.t1bk || "") && /ci-bk idle/.test(L.kid1bk || ""), "根与成员行都带「闲着」点 (根取下游里最该被看到的): " + JSON.stringify(L));
     assert.equal(L.t1nm, "0/1", "根行 已交代/下游总数");
     // 「⏱ 静默钟」(.ci-idle) 已在 f5bd68e9 去掉 (列表只留状态点), 不再断言静默 / 逾期红字。
@@ -2138,9 +2177,12 @@ try {
       const rows = await runAt(vp);
       rows.forEach((r, i) => {
         const nm = NAMES[i], ctx = " [" + vp.width + "px " + nm + "] " + JSON.stringify(r);
-        assert.equal(r.text, nm, "头像展示领地全名 (空格留在行尾, 只是断点)" + ctx);
-        assert.deepEqual(r.size, [36, 36], "头像尺寸不变" + ctx);
-        assert.ok(r.fs >= 6 && r.fs <= 13, "字号 6~13px (4df1d441 起头像内留 3px 边, terrLayout 的下限是 6)" + ctx);
+        // 窄屏 (M-22): 字号地板 8px, 超长名放不下就截成前几字 + …, 全名仍在行内文字 / title 里 (头像 aria-hidden, 装饰性)
+        const cut = vp.width <= 760 && r.text.endsWith("…") && nm.startsWith(r.text.slice(0, -1));
+        assert.ok(r.text === nm || cut, "头像展示领地全名 (窄屏超长名允许截断加 …; 空格留在行尾, 只是断点)" + ctx);
+        const avPx = vp.width <= 760 ? 42 : 36;   // 窄屏对话行头像加大到 42 (091fdcd0), 桌面 36
+        assert.deepEqual(r.size, [avPx, avPx], "头像尺寸 (桌面 36 / 窄屏 42)" + ctx);
+        assert.ok(r.fs >= (vp.width <= 760 ? 8 : 6) && r.fs <= 13, "字号 6~13px (宽屏下限 6, 窄屏 42px 头像下限 8)" + ctx);
         assert.equal(r.wrap, "nowrap", "每行自己不再折行" + ctx);
         r.ext.forEach((e) => assert.ok(e.l >= -.6 && e.r >= -.6 && e.t >= -.6 && e.b >= -.6, "每行都落在头像内容框里 (不溢出)" + ctx));
         assert.ok(TERR_COLORS.includes(r.lc) && /^rgb/.test(r.bg), "底色取自固定色表" + ctx);
@@ -2174,7 +2216,7 @@ try {
       const T = await pg.evaluate(() => {
         const t = document.querySelector(".chathead .rv-ttl"), cs = getComputedStyle(t), head = document.querySelector(".chathead"), acts = document.querySelector(".chathead .ch-acts");
         const tr = t.getBoundingClientRect(), ar = acts ? acts.getBoundingClientRect() : null, hr = head.getBoundingClientRect();
-        return { text: t.textContent, h: t.offsetHeight, lh: parseFloat(cs.lineHeight), ws: cs.whiteSpace, to: cs.textOverflow, ov: cs.overflow, fs: cs.fontSize, right: tr.right, actsLeft: ar ? ar.left : null, headRight: hr.right, vw: innerWidth, scrollX: document.documentElement.scrollWidth };
+        return { text: t.textContent, h: t.offsetHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom), lh: parseFloat(cs.lineHeight), ws: cs.whiteSpace, to: cs.textOverflow, ov: cs.overflow, fs: cs.fontSize, right: tr.right, actsLeft: ar ? ar.left : null, headRight: hr.right, vw: innerWidth, scrollX: document.documentElement.scrollWidth };
       });
       assert.ok(T.text.startsWith("SamDavis0：") && /群G/.test(T.text), "标题 = 成员：自动补全的 rooms: " + JSON.stringify(T));
       assert.ok(T.h <= T.lh + 1, "标题只占一行 (高度 ≤ 行高): " + width + JSON.stringify(T));
@@ -2430,7 +2472,7 @@ try {
     const tagAlpha = (bg) => parseFloat((bg.match(/([\d.]+)\)$/) || [])[1] || "1");
     const v0Bg = Object.fromEntries(v0.tags.map((t) => [t.room, t.bg]));
     assert.ok(v0.tags.every((t) => t.op === "1" && !/room-ttl-(dim|sel)/.test(t.cls) && Math.abs(tagAlpha(t.bg) - 0.14) < 0.01), "默认标题全不透明且底色 alpha .14: " + JSON.stringify(v0.tags));
-    // 点 G 高亮区域 → 进入过滤视图: 只显示 G 的消息, DM 隐藏; G 高亮底色在动效里渐隐到透明 (色条保留); 只加深 G 标题底色, DM 标题样式不变
+    // 点 G 高亮区域 → 进入过滤视图: 只显示 G 的消息, DM 隐藏; G 高亮底色在动效里渐隐到透明 (选中区无左侧色条, 768b811d); 只加深 G 标题底色, DM 标题样式不变
     await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
     const vG0 = await viewOf();
     assert.ok(vG0.d.length && vG0.d.every((x) => x.disp === "none" && /hl-filter-off/.test(x.cls)), "选中 G: DM 消息被过滤隐藏: " + JSON.stringify(vG0.d[0]));
@@ -2854,7 +2896,7 @@ try {
     assert.ok(flipIn.nAnim > 0 && flipIn.g1Anim, "过滤时剩余块做 FLIP 动画: " + JSON.stringify(flipIn));
     assert.ok(flipIn.bgTrans, "选中过滤时高亮底色走 background-color 过渡 (渐隐): " + JSON.stringify(flipIn));
     assert.ok(flipIn.ghosts >= 2 && flipIn.ghostAnim, "被过滤隐藏的块有淡出层动画: " + JSON.stringify(flipIn));
-    assert.ok(/inset/.test(flipIn.bar) && /3px 0px 0px 0px/.test(flipIn.bar), "过滤过程中左侧色条保留: " + flipIn.bar);
+    assert.equal(flipIn.bar, "none", "选中 (过滤) 的高亮区不再画左侧色条, 底色渐隐到透明 (768b811d: 色条改由 detail 列左分界线承担): " + flipIn.bar);
     // 淡出层被裁在 thread 可见区内, 不盖住 chat detail 标题 (被滚动裁到标题栏后面的块不再重画到上方)
     const hitHead = (r) => r.bottom > flipIn.headRect.top + 0.5 && r.top < flipIn.headRect.bottom - 0.5 && r.right > flipIn.headRect.left + 0.5 && r.left < flipIn.headRect.right - 0.5;
     const hitTitle = (r) => r.bottom > flipIn.titleRect.top + 0.5 && r.top < flipIn.titleRect.bottom - 0.5 && r.right > flipIn.titleRect.left + 0.5 && r.left < flipIn.titleRect.right - 0.5;
@@ -2878,7 +2920,7 @@ try {
     });
     assert.ok(Math.abs(flipInAfter.aTop - flipIn.oldTop) < 1.5, "过滤动画结束后锚点仍在原位: " + JSON.stringify([flipIn, flipInAfter]));
     assert.ok(flipInAfter.off >= 2 && Math.abs(flipInAfter.g1Top - flipIn.oldG1) > 1, "DM 隐藏 / G1 位置变化后动画落位: " + JSON.stringify([flipIn, flipInAfter]));
-    assert.ok(flipInAfter.aAlpha === 0 && flipInAfter.g1Alpha === 0 && /3px 0px 0px 0px/.test(flipInAfter.bar), "过滤结束后底色透明且色条仍在: " + JSON.stringify(flipInAfter));
+    assert.ok(flipInAfter.aAlpha === 0 && flipInAfter.g1Alpha === 0 && flipInAfter.bar === "none", "过滤结束后底色透明, 选中区无左侧色条 (768b811d): " + JSON.stringify(flipInAfter));
     assert.equal(flipInAfter.ghosts, 0, "淡出层动画结束后已清理: " + JSON.stringify(flipInAfter));
     // 再点取消过滤: 锚点 top 保持, 恢复动画存在, 全部块恢复
     const flipOut = await pgF.evaluate(() => {
@@ -2957,7 +2999,7 @@ try {
     const flipRedAfter = await pgF.evaluate(() => ({ nAnim: document.getAnimations().length, ghosts: document.querySelectorAll(".hl-ghost").length }));
     assert.ok(Math.abs(flipRed.newTop - flipRed.oldTop) < 1.5, "reduced-motion 下仍保持锚点 top: " + JSON.stringify(flipRed));
     assert.equal(flipRed.nAnim + flipRedAfter.nAnim, 0, "reduced-motion 跳过 FLIP 动画: " + JSON.stringify([flipRed, flipRedAfter]));
-    assert.ok(flipRed.bgAlpha === 0 && /3px 0px 0px 0px/.test(flipRed.bar), "reduced-motion 底色直接到位且色条保留: " + JSON.stringify(flipRed));
+    assert.ok(flipRed.bgAlpha === 0 && flipRed.bar === "none", "reduced-motion 底色直接到位, 选中区无左侧色条 (768b811d): " + JSON.stringify(flipRed));
     assert.ok(flipRed.ghosts === 0 && flipRedAfter.ghosts === 0, "reduced-motion 不建淡出层: " + JSON.stringify([flipRed, flipRedAfter]));
     await pgF.close();
     globalThis.__wizMsgs = undefined;
@@ -3037,6 +3079,111 @@ try {
     assert.deepEqual(fake.tags, [G], "room 列表只剩真实消息所在的 G: " + JSON.stringify(fake));
     await pgS3.close();
     globalThis.__wizMsgs = undefined; globalThis.__extraNodes = [];
+  }
+
+  // ── 移动端 B5fix: 列表项长按 sheet 接返回栈 (关闭的每条路径之后历史格回到打开前) + 未读角标实际渲染 / 页签标题 (N) 前缀随未读变化 ──
+  {
+    globalThis.__webMe = { id: "U1", name: "张三", transport: "web" }; globalThis.__webRooms = [G];
+    const cssAll = readFileSync(join(root, "src/web/chat.css"), "utf8");
+    let seqNow = 5;   // 老群 (OLD) 的 last.seq; 查看者游标首次落在 seq-3 → 未读 3, 之后 seq 涨 = 未读涨
+    const pg = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    const errs2 = []; pg.on("pageerror", (e) => errs2.push(String(e)));
+    await pg.route("**/api/world*", async (route) => {
+      const resp = await route.fetch(), j = await resp.json();
+      j.rooms.forEach((r) => { if (r.id === OLD) { r.members = [...r.members, { who: who("wizard", A), name: "alice", via: "invite", since: 9, ord: 9, host: false }]; r.unread = 3; r.unreadBy = { [A]: 3 }; r.last = { ...(r.last || {}), seq: seqNow }; } });
+      await route.fulfill({ response: resp, json: j });
+    });
+    const land = async () => {
+      await pg.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent("chat:wrG#guide"), { waitUntil: "load" });
+      await pg.addStyleTag({ content: cssAll });
+      await pg.waitForSelector("#tb-back", { state: "visible", timeout: 5000 });
+      await pg.click("#tb-back");
+      await pg.waitForSelector('.rv-list .ci[data-room="' + OLD + '"]', { timeout: 5000 });
+    };
+    await land();
+    // 未读: .ub 实际渲染 ≥11px, 标题带 (N) 前缀
+    await pg.waitForFunction((n) => /^\(\d+\) /.test(document.title), null, { timeout: 5000 });
+    const ub1 = await pg.evaluate((o) => { const b = document.querySelector('.rv-list .ci[data-room="' + o + '"] .ub'); const q = b && b.getBoundingClientRect(); return { n: b && b.textContent, fs: b && parseFloat(getComputedStyle(b).fontSize), h: q && Math.round(q.height), title: document.title }; }, OLD);
+    assert.ok(ub1.n === "3" && ub1.fs >= 11 && ub1.h >= 18 && /^\(3\) /.test(ub1.title), "窄屏未读角标 ≥11px / 18 高, 标题 (3) 前缀: " + JSON.stringify(ub1));
+    // 他人未读 .pub 当前没有生产者 (chat.js 不再画), 只验样式: 放进 .nm 里量字号 ≥11
+    const pubFs = await pg.evaluate(() => { const n = document.querySelector(".rv-list .ci .nm"); n.insertAdjacentHTML("beforeend", '<b class="pub">2</b>'); const f = parseFloat(getComputedStyle(n.querySelector(".pub")).fontSize); n.querySelector(".pub").remove(); return f; });
+    assert.ok(pubFs >= 11, ".nm .pub 触屏 ≥11px: " + pubFs);
+    await pg.screenshot({ path: join(process.env.HOME ?? "", ".corps", "shots", "mob-b5fix-390x844-unread.png") }).catch(() => {});
+    // 未读涨: 刷新后 seq 涨 2 → (5)
+    seqNow = 7; await pg.reload({ waitUntil: "load" }); await pg.addStyleTag({ content: cssAll });
+    await pg.waitForFunction(() => /^\(5\) /.test(document.title), null, { timeout: 5000 }).catch(async () => { await pg.click("#tb-back"); await pg.waitForFunction(() => /^\(5\) /.test(document.title), null, { timeout: 5000 }); });
+    // ── 长按 sheet 的返回栈 ──
+    if (await pg.evaluate(() => document.querySelector("#app").classList.contains("reading"))) await pg.click("#tb-back");
+    await pg.waitForSelector(".rv-list .ci.top", { timeout: 5000 });
+    const touch = (type, x, y) => pg.evaluate(([type, x, y]) => { const el = document.querySelector(".rv-list .ci.top"); const t = new Touch({ identifier: 1, target: el, clientX: x, clientY: y }); el.dispatchEvent(new TouchEvent(type, { touches: type === "touchend" ? [] : [t], changedTouches: [t], bubbles: true, cancelable: true })); }, [type, x, y]);
+    const hist = () => pg.evaluate(() => ({ nav: history.state && history.state.nav, rs: history.state && history.state.rs, href: location.href, list: !document.querySelector("#app").classList.contains("reading"), sheet: !!document.getElementById("row-sheet") }));
+    const openSheet = async () => { await touch("touchstart", 120, 200); await pg.waitForSelector("#row-sheet", { timeout: 3000 }); await touch("touchend", 120, 200); };
+    // 历史回退是异步的 (history.back → popstate): 等到 sheet 没了且历史格回到起点, 再留一拍确认不再变
+    const settle = async () => { await pg.waitForFunction((n) => !document.getElementById("row-sheet") && ((history.state && history.state.nav) || null) === n && !(history.state && history.state.rs), h0.nav || null, { timeout: 5000 }).catch(() => {}); await pg.waitForTimeout(150); };
+    await pg.evaluate(() => { window.__ev = []; const ps = history.pushState.bind(history), bk = history.back.bind(history); history.pushState = (...a) => { window.__ev.push("push " + JSON.stringify(a[0])); return ps(...a); }; history.back = () => { window.__ev.push("back"); return bk(); }; addEventListener("popstate", () => window.__ev.push("pop " + JSON.stringify(history.state))); });
+    const evs = () => pg.evaluate(() => window.__ev.join(" ; "));
+    const h0 = await hist();
+    assert.ok(h0.list && !h0.sheet, "长按 sheet 测试起点: 在列表页: " + JSON.stringify(h0));
+    for (const [name, close] of [["遮罩", () => pg.evaluate(() => document.querySelector(".ras-scrim").click())], ["取消", () => pg.click(".ras-x")], ["Esc", () => pg.keyboard.press("Escape")], ["系统返回", () => pg.goBack()], ["选了动作", () => pg.click('.ras-b[data-i="0"]')]]) {
+      await openSheet();
+      const open = await hist();
+      assert.ok(open.sheet && open.rs === 1 && open.nav === (h0.nav || 0) + 1, name + ": 打开后压了一格 (rs 标记, nav+1): " + JSON.stringify([h0, open]) + " 事件: " + await evs());
+      await close(); await settle();
+      const after = await hist();
+      assert.ok(!after.sheet && after.list && after.href === h0.href && after.nav === h0.nav && !after.rs, name + ": 关闭后 sheet 没了, 仍在列表页, 历史格回到打开前: " + JSON.stringify([h0, after]));
+    }
+    assert.ok((await pg.evaluate(() => document.querySelectorAll(".ci-pin-ic.on").length)) >= 1, "选了动作 = 置顶生效");
+    // 已有 sheet 时再开一张 (理论上遮罩挡着, 万一): 同步换掉旧的, 历史格原地沿用 —— 不异步 back 再 push (那会把新 sheet 当旧格弹掉, 留下僵尸历史格)
+    {
+      await openSheet(); const first = await hist();
+      await pg.evaluate(() => { window.__ev.length = 0; });
+      await touch("touchstart", 120, 200); await pg.waitForTimeout(800); await touch("touchend", 120, 200);   // 第二次长按, 第一张还开着
+      await pg.waitForTimeout(400);   // 留足异步 popstate 的时间, 有 bug 的话新 sheet 此刻已被弹掉
+      const two = await hist(), n = await pg.evaluate(() => document.querySelectorAll("#row-sheet").length), ev2 = await evs();
+      assert.ok(n === 1 && two.sheet && two.rs === 1 && two.nav === first.nav, "第二张 sheet 还在 / 只有一张 / 历史格没多没少: " + JSON.stringify([first, two, n]) + " 事件: " + ev2);
+      assert.ok(!/\bback\b/.test(ev2) && !/push/.test(ev2) && !/pop/.test(ev2), "换 sheet 不动历史 (无 back / push / popstate): " + ev2);
+      await pg.click(".ras-x"); await settle();
+      const end = await hist();
+      assert.ok(!end.sheet && end.list && end.nav === h0.nav && !end.rs && end.href === h0.href, "关掉后历史格回到起点, 没有僵尸格: " + JSON.stringify([h0, end]));
+    }
+    // 旧 sheet 开着时长按一个没有任何动作的行 (acts 为空 → openRowSheet 返回 false): 旧 sheet 保持, 历史格与 sheet 状态一致 (先收旧再 return 会删掉 sheet 却留着历史格 = 僵尸格)
+    {
+      await openSheet(); const first = await hist(), len0 = await pg.evaluate(() => history.length);
+      await pg.evaluate(() => { window.__ev.length = 0; window.__rm = [...document.querySelectorAll(".rv-list .ci.top [data-cpin], .rv-list .ci.top [data-cdone], .rv-list .ci.top .ub")].map((el) => ({ el, parent: el.parentNode, next: el.nextSibling })); window.__rm.forEach((r) => r.el.remove()); });
+      await touch("touchstart", 120, 200); await pg.waitForTimeout(800); await touch("touchend", 120, 200);
+      await pg.waitForTimeout(400);
+      const two = await hist(), len1 = await pg.evaluate(() => history.length), n = await pg.evaluate(() => document.querySelectorAll("#row-sheet").length), ev2 = await evs();
+      await pg.evaluate(() => { [...window.__rm].reverse().forEach((r) => r.parent.insertBefore(r.el, r.next)); window.__rm = null; });
+      // 不比 history.state (轮询里的 syncUrl 会 replaceState(null) 抹掉 rs 标记, 与本用例无关): 比 sheet 数与历史条数 —— 旧 sheet 在 = 格在; 旧顺序下 sheet 被删而格还在 → n===0 变红
+      assert.ok(n === 1 && two.sheet && len1 === len0, "空动作行长按: 旧 sheet 仍在 (sheet 与历史格同在, 不是 sheet 没了格还在): " + JSON.stringify([first, two, n, len0, len1]) + " 事件: " + ev2);
+      assert.ok(!/\bback\b/.test(ev2) && !/push/.test(ev2) && !/pop/.test(ev2), "空动作行长按不动历史: " + ev2);
+      await pg.click(".ras-x"); await settle();
+      const end = await hist();
+      assert.ok(!end.sheet && end.list && end.nav === h0.nav && !end.rs && end.href === h0.href, "关掉后历史格回到起点, 没有僵尸格: " + JSON.stringify([h0, end]));
+    }
+    // 轮询 (tick → loadWizard → syncUrl) 会 replaceState(null) 抹掉 sheet 格上的 {rs:1} 标记; popstate 只认 S.stack 不读 history.state, 所以抹掉后系统返回仍只关 sheet、一下就够
+    {
+      await pg.evaluate(() => { window.__sameDoc3 = 1; });
+      await openSheet();
+      const wiped = await pg.waitForFunction(() => !(history.state && history.state.rs), null, { timeout: 12000 }).then(() => true, () => false);
+      if (!wiped) await pg.evaluate(() => history.replaceState(null, "", location.href));   // 轮询没赶上就手工抹 (等价于 syncUrl 的动作)
+      await pg.goBack(); await settle();
+      const w = await hist(), same = await pg.evaluate(() => window.__sameDoc3 === 1);
+      assert.ok(!w.sheet && w.list && same && w.href === h0.href, "sheet 格 state 被抹掉后系统返回一下就只关 sheet (同一文档, 仍在列表): " + JSON.stringify([wiped, h0, w, same]));
+      await openSheet(); await pg.click(".ras-x"); await settle();   // 之后照常再开 / 关: 栈与历史没错位
+      const w2 = await hist();
+      assert.ok(!w2.sheet && w2.list && w2.href === h0.href, "再开再关仍对齐: " + JSON.stringify(w2));
+    }
+    // 读掉: 点进老群 → 角标没了, 标题前缀没了 (等过长按「吞 click」标记的有效期)
+    await pg.waitForTimeout(800);
+    await pg.click('.rv-list .ci[data-room="' + OLD + '"] .nm');
+    await pg.waitForFunction(() => !/^\(\d+\) /.test(document.title), null, { timeout: 5000 }).catch(async (e) => { throw new Error("读掉后标题仍带前缀: " + JSON.stringify(await pg.evaluate(() => ({ title: document.title, reading: document.querySelector("#app").className, ub: [...document.querySelectorAll(".ub")].map((b) => b.textContent), seen: localStorage.getItem("corps.role.seenSeq.v2") })))); });
+    await pg.click("#tb-back"); await pg.waitForSelector(".rv-list .ci.top", { timeout: 5000 });
+    const gone = await pg.evaluate((o) => ({ ub: !!document.querySelector('.rv-list .ci[data-room="' + o + '"] .ub'), title: document.title }), OLD);
+    assert.ok(!gone.ub && !/^\(\d+\) /.test(gone.title), "读掉后角标消失、标题无前缀: " + JSON.stringify(gone));
+    assert.deepEqual(errs2, [], "页面无报错: " + errs2.join("|"));
+    await pg.close();
+    globalThis.__webMe = undefined; globalThis.__webRooms = undefined;
   }
 
 } finally {

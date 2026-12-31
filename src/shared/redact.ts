@@ -1,0 +1,139 @@
+// Sensitive value redaction for tool_input before it leaves the machine (IM card / rolepage).
+// Keep it boring: regex on JSON keys/values that look like credentials.
+import type { DetailRecord, DetailStore, TurnItem } from "./detail-store.js";
+// 住在 shared/ 因为 rolepage 的 /api/tool (shared/chat-http.ts) 也要用, shared/ 不能反向依赖 daemon/。
+const KEY_SRC = "password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|authorization|cookie";
+// 短缩写 pass / pw 只在「独立成段」时算 (DB_PASS · db-pass · pw · MYSQL_PW), 免得 bypass / compass / passthrough / passenger 被误遮。
+const KEY_RE = new RegExp("(" + KEY_SRC + ")|(?:^|[_.-])(?:pass|pw)(?:$|[_.-])", "i");
+// 计数类键 (max_tokens · input_tokens · token_count · token_limit …): 值是用量不是凭据, 不遮。
+const COUNT_KEY_RE = /(?:^|[_.-])(?:max|min|num|n|total|input|output|prompt|completion|cached?|reasoning|context|remaining|used)[_.-]?tokens?$|^tokens?[_.-](?:count|limit|usage|budget|len|length|size|num|total|used|remaining)$/i;
+const isCountKey = (k: string): boolean => COUNT_KEY_RE.test(k.replace(/^-+/, "").replace(/["'\s=:]+$/, ""));
+// 已知前缀的凭据 (整串或夹在文本里都认): JWT · sk- · GitHub (ghp/gho/ghu/ghs/ghr · github_pat_) · Slack xox* · AWS 访问键 AKIA/ASIA。
+const TOKEN_SRC = "eyJ[A-Za-z0-9_-]{10,}(?:\\.[A-Za-z0-9_-]+){0,2}|sk-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}";
+const VALUE_RE = new RegExp("^(?:" + TOKEN_SRC + "|[A-Fa-f0-9]{32,})$");
+
+const redactString = (s: string): string => (VALUE_RE.test(s) ? "***" : s);
+
+const redactWith = (str: (s: string) => string) => {
+  const go = (input: unknown): unknown => {
+    if (input === null || input === undefined) return input;
+    if (typeof input === "string") return str(input);
+    if (Array.isArray(input)) return input.map(go);
+    if (typeof input === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+        out[k] = KEY_RE.test(k) && !isCountKey(k) && typeof v === "string" ? "***" : go(v);
+      }
+      return out;
+    }
+    return input;
+  };
+  return go;
+};
+
+/** 结构化入参: 敏感键的字符串值 → ***, 整串像凭据的值 → ***。(审批卡用) */
+export const redact: (input: unknown) => unknown = redactWith(redactString);
+
+// 自由文本 (命令行 / env 输出 / 工具结果) 里的凭据: `KEY=value` / `KEY: value` / `Authorization: Bearer x`, 以及夹在文本里的裸 token。
+const ASSIGN_RE = new RegExp("(\\b(?:[\\w.-]*(?:" + KEY_SRC + ")[\\w.-]*|(?:[\\w.-]*[_.-])?(?:pass|pw)(?:[_.-][\\w.-]*)?)[\"']?\\s*[=:]\\s*)((?:(?:Bearer|Basic|Token)\\s+)?(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|]+))", "gi");
+// 只有 `tokens: 1200` 这种「复数 + 纯数字」是用量; `access_tokens=abc` 仍遮。
+const maskAssign = (m: string, pre: string, val: string): string =>
+  isCountKey(pre) || (/(?:^|[^\w])tokens["']?\s*[=:]\s*$/i.test(pre) && /^["']?\d+["']?$/.test(val)) ? m : pre + "***";
+const BEARER_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/g;
+const BARE_RE = new RegExp("\\b(?:" + TOKEN_SRC + ")\\b", "g");
+// 命令行形态 (无 `=` 的): 都只遮值, 留下旗标 / 用户名让人看得出是哪条命令。宁可多遮 (`--token-file x` 也会遮 x), 不要漏。
+const PEM_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;   // 整块; 被截断没有 END 就遮到结尾
+const URL_CRED_RE = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]*:)[^\s/'"]*@/gi;                                // scheme://user:pw@host · redis://:pw@host (空用户名) (pw 里允许 @, 取到 host 前最后一个)
+const VAL_SRC = "(?:\"[^\"\\n]+\"|'[^'\\n]+'|[^\\s\"';&|]+)";   // 引号里至少一个字符: 空串 (ssh-keygen -N "") 不遮
+const FLAG_RE = new RegExp("(?<![\\w-])((?:--|-(?=(?:password|passwd|passphrase|pass|pwd|pw|secret|token)\\s))(?:[\\w-]*(?:password|passwd|pwd|passphrase|secret|token|api-?key|access-?key)[\\w-]*|(?:[\\w-]*-)?(?:pass|pw)(?:-[\\w-]*)?)\\s+)(?!-)(" + VAL_SRC + ")", "gi"); // --password x
+const USER_PW_RE = /(?<![\w-])((?:-u|--user|--proxy-user)(?:\s+|=)["']?[^\s:"']+:)[^\s"']+/g;           // curl -u user:pw
+// 「吃口令的短旗标」按命令名上下文判: 同一个字母在别处是端口 / 建目录 / 插件 (`ssh -p 22` · `docker run -p 80:80` · `mkdir -p` · `pytest -p x` · `redis-cli -p 6379`), 只有在认得的命令之后、同一条命令内 (到 ; & | 换行为止) 才当口令。
+//   spaced = `-X secret`; attached = `-Xsecret`; skipNumeric = 紧贴值是纯数字时当端口放过 (psql -p5432)。旗标区分大小写 (-P ≠ -p)。
+type PwFlag = { cmd: string; flag: string; spaced?: boolean; attached?: boolean; skipNumeric?: boolean };
+const PW_FLAGS: readonly PwFlag[] = [
+  { cmd: "sshpass|mysql\\w*|mariadb[\\w-]*|mongo\\w*|xtrabackup|mydumper|myloader|(?:docker|podman|nerdctl)\\s+login", flag: "p", spaced: true, attached: true },
+  { cmd: "7z[a-z]?|unrar|rar", flag: "p", attached: true },                                   // 压缩包工具: 只认紧贴
+  { cmd: "psql|pg_dump\\w*|pg_restore", flag: "p", attached: true, skipNumeric: true },       // 它们的 -p 是端口: 只遮紧贴且非纯数字的 (psql -p 5432 / -p5432 不动)
+  { cmd: "redis-cli", flag: "a", spaced: true },
+  { cmd: "ldap\\w+", flag: "w", spaced: true, attached: true },                                // ldapsearch / ldapadd / ldapmodify … -w
+  { cmd: "zip|unzip|zipcloak", flag: "P", spaced: true, attached: true },
+  { cmd: "openssl", flag: "k", spaced: true },                                                 // openssl enc -k
+  { cmd: "mosquitto_(?:pub|sub|rr)", flag: "P", spaced: true, attached: true },
+  { cmd: "ssh-keygen", flag: "[NP]", spaced: true },                                           // -N 新口令 / -P 旧口令
+];
+// 实现 = 先整体判一次文本里有没有这些命令名 (没有就整体跳过), 有则按命令名定位一次、只在命令后面 ≤2000 字符的片段 (到 ; & | 真换行为止, 反斜杠续行算空白) 里处理旗标。
+// 不用后顾: 后顾会在每个 ` -a` 位置都回扫整段上限, 大输出 (数 MB 的 env / 日志) 里同步跑会堵住 svr 事件循环。一条命令里几个口令旗标各自命中 (ssh-keygen -P old -N new)。
+// 命令片段: 命令名之后最多 SEG_MAX 个单位, 到 ; & | 或真换行为止; 「反斜杠 + 换行」(含 \r\n) 是续行 = 空白, 不结束命令 (无反斜杠的换行仍结束)。
+// 上限只是线性扫描的界 (片段首尾相接地切文本, 总成本仍线性): 命令名到旗标隔超长内联参数 (base64 / JSON) 超过它的口令旗标不遮。
+const SEG_MAX = 2000;
+const CONT_SRC = "\\\\\\r?\\n";
+const SEG_SRC = "(?:" + CONT_SRC + "|[^\\n;&|]){0," + SEG_MAX + "}[^\\s;&|]*";   // 末尾补齐被上限切断的那个词, 免得口令只遮前半
+const CMD_PRESENT_RE = new RegExp("(?<![\\w-])(?:" + PW_FLAGS.map((f) => f.cmd).join("|") + ")(?![\\w-])");
+const PW_RULES: ReadonlyArray<(s: string) => string> = PW_FLAGS.map((f) => {
+  const head = new RegExp("(?<![\\w-])(?:" + f.cmd + ")(?![\\w-])" + SEG_SRC, "g");
+  const flag = "(\\s-" + f.flag + ")";
+  const tails: Array<readonly [RegExp, string]> = [
+    ...(f.attached ? [[new RegExp(flag + "(?=[^\\s-])" + (f.skipNumeric ? "(?!\\d+(?:[\\s;&|]|$))" : "") + "\\S+", "g"), "$1***"] as const] : []),
+    ...(f.spaced ? [[new RegExp(flag + "((?:\\s|" + CONT_SRC + ")+)(?!-)" + VAL_SRC, "g"), "$1$2***"] as const] : []),
+  ];
+  return (s: string) => s.replace(head, (seg) => tails.reduce((acc, [re, to]) => acc.replace(re, to), seg));
+});
+const redactPwFlags = (s: string): string => (CMD_PRESENT_RE.test(s) ? PW_RULES.reduce((acc, rule) => rule(acc), s) : s);
+
+// passwd 是命令时才认 (一条命令的开头 / sudo 之后), 不遮「the passwd file」这样的行文。
+const PASSWD_RE = /((?:^|[;&|(\n])\s*(?:sudo\s+(?:-\S+\s+)*)?passwd\s+)(?!-)[^\s;&|]+/g;
+
+/** 自由文本脱敏: PEM 私钥块 · URL 内凭据 · 命令行旗标 · 赋值式 (含 Bearer) · 裸 token; 整串像凭据同样 ***。 */
+export const redactText = (s: string): string =>
+  redactPwFlags(redactString(s))
+    .replace(PEM_RE, "***")
+    .replace(URL_CRED_RE, "$1***@")
+    .replace(FLAG_RE, (m, flag: string) => (isCountKey(flag) ? m : flag + "***"))
+    .replace(USER_PW_RE, "$1***")
+    .replace(PASSWD_RE, "$1***")
+    .replace(ASSIGN_RE, maskAssign).replace(BEARER_RE, "$1 ***").replace(BARE_RE, "***");
+
+/** 给 rolepage 的工具入参: 键级脱敏 + 每个字符串值按自由文本再过一遍 (command / code 里常带 `TOKEN=…`)。 */
+export const redactView: (input: unknown) => unknown = redactWith(redactText);
+
+// ── 出门副本: 一轮记录 (turn store) / transcript 项 ──
+// 只脱敏副本, store 里的原记录不动 (审计 / 回放要原文)。chat-http 在入口把 store 包一层, 之后 /api/steps ·
+// 过程摘要 · 实时「正在」· /detail 都从包过的口子读, 不必在每个调用点各加一遍。
+
+const redactItem = (it: TurnItem): TurnItem =>
+  it.t === "tool_use" ? { ...it, toolInput: redactView(it.toolInput) }
+    : it.t === "tool_result" ? { ...it, body: redactText(it.body) }
+      : it;
+
+/** 一轮 / 一次工具 / 一张审批卡记录的入参与结果脱敏后的副本 (其余字段原样; 其它记录原样返回)。 */
+export const redactRecord = (r: DetailRecord): DetailRecord =>
+  r.kind === "turn" ? { ...r, items: r.items.map(redactItem) }
+    : r.kind === "tool" ? { ...r, toolInput: redactView(r.toolInput), ...(r.toolResult !== undefined ? { toolResult: redactText(r.toolResult) } : {}) }
+      : r.kind === "approval" ? { ...r, toolInput: redactView(r.toolInput), transcriptTail: redactText(r.transcriptTail) }
+        : r;
+
+/** get / list 都返回脱敏副本的 store 视图。按 (原记录对象, updatedAt, items 数) 记忆, 轮询不为没变的轮重算。 */
+export const redactedStore = (store: DetailStore): DetailStore => {
+  const memo = new WeakMap<object, { at: number; n: number; out: DetailRecord }>();
+  const view = (r: DetailRecord): DetailRecord => {
+    if (r.kind === "approval") return redactRecord(r);   // 卡片内联展开读它; 不可变 (decision 另写新对象), 不必记忆
+    if (r.kind !== "turn") return r;
+    const hit = memo.get(r);
+    if (hit && hit.at === r.updatedAt && hit.n === r.items.length) return hit.out;
+    const out = redactRecord(r);
+    memo.set(r, { at: r.updatedAt, n: r.items.length, out });
+    return out;
+  };
+  return new Proxy(store, {
+    get: (t, p, rx) => {
+      if (p === "get") return (id: string) => { const r = t.get(id); return r && view(r); };
+      if (p === "list") return () => t.list().map(view);
+      const v = Reflect.get(t, p, rx);
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
+};
+
+/** /api/transcript 的一项: 工具调用 / 结果的文本过自由文本脱敏 (`more` 是原文长度, 不动)。 */
+export const redactTl = <T extends { k: string; text: string }>(it: T): T =>
+  it.k === "tool" || it.k === "result" ? { ...it, text: redactText(it.text) } : it;

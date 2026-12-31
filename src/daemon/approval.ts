@@ -20,7 +20,7 @@ import { BRAND_EMOJI, SYSTEM_AUTHOR } from "../shared/brand-ids.js";
 import { evaluateAllow, isCorpsMcpTool, ruleMatchesAny, alwaysAllowRulesFor, splitSegments, NEVER_RULE_ALLOW, type DenyReason } from "../shared/allow-rules.js";
 import { EXEC_SHELLS, shortToolOf } from "./exec-surface.js";
 import { replToolNames } from "../shared/repl-script.js";
-import { redact } from "./redact.js";
+import { redact } from "../shared/redact.js";
 import { readHookMode } from "../shared/hook-mode.js";
 import { dangerOf, dangerEarlyExit, keepCardOf, selfConfigWriteOf, type DangerHit } from "./danger.js";
 import { appendUnique } from "../shared/config-writer.js";
@@ -1072,7 +1072,7 @@ const handleExitPlanMode = async ({ cfg, log, cards, body, getMirrorTarget, flus
     return {
       decision: "deny",
       reason:
-        "✅ 用户已在企业微信批准此计划。这不是拒绝——ExitPlanMode 返回 deny 只是 corps 的远程批准信号。请视为计划已通过,立即开始执行计划内容,不要再次调用 ExitPlanMode,也不要重新规划。",
+        "✅ 用户已在聊天里批准此计划。这不是拒绝——ExitPlanMode 返回 deny 只是 corps 的远程批准信号。请视为计划已通过,立即开始执行计划内容,不要再次调用 ExitPlanMode,也不要重新规划。",
     };
   }
   if (raw === `${PLAN_PICKED_PREFIX}revise`) {
@@ -1317,8 +1317,8 @@ export const runMirrorAskqFlow = async ({ cfg, log, client, cards: port, session
   }
 
   const reason = total === 1
-    ? `User answered ${answers[0]} via WeCom`
-    : `User answered ${total} questions via WeCom — ${answers.join("; ")}`;
+    ? `User answered ${answers[0]} via chat`
+    : `User answered ${total} questions via chat — ${answers.join("; ")}`;
   mirrorAskqSlots.set(sessionId, { reason, at: Date.now() });
   // 驱动前再确认槽还是自己的: 用户若在收票期间本地答了 (hook 到达会清槽),
   // 面板已经消失, 按键会落进主输入框 (Down 翻历史 / Enter 误提交) — 必须放弃。
@@ -1749,7 +1749,7 @@ const handleAskUserQuestion = async ({ cfg, log, cards, body, getMirrorTarget, f
 
   return {
     decision: "allow",
-    reason: "answered via WeCom",
+    reason: "answered via chat",
     updated_input: { ...(body.tool_input as Record<string, unknown>), answers },
   };
 };
@@ -2037,7 +2037,7 @@ export const makeApproveHandler = ({ cfg, log, client, cards: port, sourcePath, 
     if (cancelled.ok) await new Promise((res) => setTimeout(res, 800));
     const why = `⚠️ 刚才那步（写 \`${hit.path}\`）被 corps 取消了：`
       + `改动 \`.claude/**\` 会让 Claude Code 弹它自己的原生确认框，那个框不经过 PreToolUse hook、`
-      + `企微端点不到，我这次也没能安全代按（${r.status}）。`
+      + `聊天端点不到，我这次也没能安全代按（${r.status}）。`
       + `请改用实体真实路径（例如把 skill 实体放在别处再软链回 \`.claude/skills/\`），`
       + `或让我在你本地终端旁边时再做这一步。`;
     const told = cancelled.ok ? await nm.tell(sessionId, why) : { ok: false, reason: cancelled.reason };

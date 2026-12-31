@@ -1,6 +1,7 @@
 // Pure HTML rendering for detail records — no IO, no state. Consumed by daemon's
 // local /detail handler and the standalone svr binary. Any UI change here 自动
 // 让两端保持同款外观。
+import { redactRecord, redactText, redactView } from "./redact.js";
 import { structuredPatch, parsePatch, type StructuredPatchHunk } from "diff";
 import { highlightCode, langFromPath } from "./highlight.js";
 import { ansiToHtml } from "./ansi.js";
@@ -226,7 +227,8 @@ export const SHARED_CSS = `
     letter-spacing:.3px;vertical-align:1px}
   /* rolepage: 注入原文的折叠块 —— 默认只露「注入原文」, 点开才是逐字的那段。 */
   .rv-rawbtn{margin-left:auto;border:1px solid var(--line);background:transparent;border-radius:6px;padding:0 5px;font-size:10.5px;line-height:16px;color:var(--faint);cursor:pointer;font-family:ui-monospace,Menlo,monospace}
-  .rv-rawbtn:hover,.rv-rawbtn.on{color:var(--accent);border-color:var(--accent)}
+  .rv-rawbtn.on{color:var(--accent);border-color:var(--accent)}
+  @media (hover:hover){.rv-rawbtn:hover{color:var(--accent);border-color:var(--accent)}}
   .rv-rawpre{display:none;margin:0;padding:6px 8px;max-height:320px;overflow:auto;background:var(--card);border:1px dashed var(--line);border-radius:6px;color:var(--mute);font-size:11.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
   .rv-msg.raw>.rv-bub{display:none}
   .rv-msg.raw>.rv-rawpre{display:block}
@@ -482,12 +484,19 @@ const TURN_CSS = `
   .steps-head{display:flex;align-items:baseline;gap:8px;width:100%;padding:2px 6px;
     border:0;background:none;cursor:pointer;text-align:left;font-size:11.5px;color:#626c7b;
     font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-  .steps-head:hover{color:#57606a}
+  @media (hover:hover){.steps-head:hover{color:#57606a}}
   .steps-head::after{content:"›";margin-left:auto;font-size:14px;color:#b1bac4;
     transform:rotate(90deg);transition:transform .12s}
   .steps.folded{padding-bottom:4px}
   .steps.folded>.bubbles{display:none}
   .steps.folded>.steps-head::after{transform:none}
+  /* 触屏热区 (M-06): 过程框头 / 工具调用行直接加到 40px 高; 小钮 (注入原文 / handoff 三角) 用 ::after 把热区向外撑, 版面不动 */
+  @media (max-width:760px), (max-height:500px) and (pointer:coarse){
+    .steps-head{min-height:40px;align-items:center}
+    .bubble .tool-call>summary{min-height:40px;align-items:center}
+    .rv-rawbtn,.handoff .ho-chev{position:relative}
+    .rv-rawbtn::after,.handoff .ho-chev::after{content:"";position:absolute;inset:-12px -8px}
+  }
   .bubble.approval{background:transparent;border:0;border-radius:0}
   .bubble.approval .bubble-head{padding:3px 6px}
   .bubble-head{display:flex;align-items:center;gap:8px;padding:10px 14px;
@@ -511,11 +520,31 @@ const TURN_CSS = `
     margin:.7em 0;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
   .md-body pre code{background:transparent;padding:0;font-size:12.5px;line-height:1.5}
   .md-body pre code.hljs{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+  /* 代码块 (M-10): 窄屏不折行 —— 折行把缩进打散、看不出哪是续行; 改成块自己横滑, 保缩进。
+     长单行 URL / 日志只撑宽 pre 的内容盒, 由 pre 自己滚: max-width:100% + min-width:0 不让它顶宽气泡 / 页面。 */
+  @media (max-width:760px), (max-height:500px) and (pointer:coarse){
+    .md-body pre,.md-body pre code.hljs,.rv-bub .rv-tx pre{white-space:pre;overflow-wrap:normal;word-break:normal;
+      max-width:100%;min-width:0;overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;tab-size:2}
+    .md-body pre code.hljs{overflow-x:visible}
+  }
   .md-body blockquote{margin:.6em 0;padding:.2em 1em;border-left:3px solid #d0d7de;color:#656d76}
   .md-body table{border-collapse:collapse;margin:.7em 0}
   .md-body th,.md-body td{border:1px solid #d0d7de;padding:6px 10px}
+  /* 表格 (M-08): chat.js 的 markdown-it 把每张表包进 .tbl-w, 只有它自己横滑, 页面不横向溢出。
+     气泡带 overflow-wrap:anywhere, min-content 会被压到一个字符宽 → 列逐字拆开; 这里把格内换行改回
+     只在空格 / 标点处断 (整词放不下才撑宽表格、由 .tbl-w 横滑)。两个选择器多叠一层类, 压过 chat.css 里同名 .rv-tx table 规则。
+     右缘 / 左缘的渐隐提示 (local 盖板 + scroll 阴影): 只有真的还能往那边滑时才露出来。 */
+  .md-body .tbl-w,.rv-bub .rv-tx .tbl-w{--tbl-bg:#fff;max-width:100%;margin:.7em 0;overflow-x:auto;overflow-y:hidden;
+    -webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;
+    background:linear-gradient(to right,var(--tbl-bg) 30%,#fff0) left center/28px 100% no-repeat local,
+      linear-gradient(to left,var(--tbl-bg) 30%,#fff0) right center/28px 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%,#0000001a,#0000) left center/10px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%,#0000001a,#0000) right center/10px 100% no-repeat scroll}
+  .rv-bub .rv-tx .tbl-w{--tbl-bg:var(--them,#f4f4f4)}
+  .md-body .tbl-w table,.rv-bub .rv-tx .tbl-w table{display:table;margin:0;max-width:none;overflow:visible;min-width:100%}
+  .md-body .tbl-w :is(th,td),.rv-bub .rv-tx .tbl-w :is(th,td){overflow-wrap:normal;word-break:normal;min-width:3.5em;vertical-align:top}
   .md-body a{color:#0969da;text-decoration:none}
-  .md-body a:hover{text-decoration:underline}
+  @media (hover:hover){.md-body a:hover{text-decoration:underline}}
   .bubble details{border-top:1px solid #eaeef2}
   .bubble details summary{background:#f6f8fa;border-bottom:0}
   .typing{color:#626c7b;font-style:italic;font-size:12.5px;padding:0 2px}
@@ -544,7 +573,7 @@ const TURN_CSS = `
     text-transform:none;letter-spacing:0}
   .bubble .tool-call>summary::-webkit-details-marker{display:none}
   .bubble .tool-call>summary::before{content:none}
-  .bubble .tool-call>summary:hover{background:#f0f3f6}
+  @media (hover:hover){.bubble .tool-call>summary:hover{background:#f0f3f6}}
   .tool-dot{color:#1a7f37;font-size:11px;align-self:center;flex:none}
   .tool-call[open]>summary .tool-dot{color:#0969da}
   .tool-name{font-weight:600;flex:none;
@@ -583,7 +612,7 @@ const TURN_CSS = `
   .handoff .ho-first{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:#626c7b}
   .handoff .ho-chev{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;
     border-radius:4px;color:#626c7b;cursor:pointer;transition:transform .12s}
-  .handoff .ho-chev:hover{color:#1f2328;background:#0000000d}
+  @media (hover:hover){.handoff .ho-chev:hover{color:#1f2328;background:#0000000d}}
   .handoff .ho-chev svg{width:10px;height:10px}
   .handoff[open] .ho-chev{transform:rotate(90deg)}
   /* 展开 = 交过去的那段原文 (chat_ask 的 text), 按 markdown 分行。 */
@@ -1080,20 +1109,28 @@ const renderToolBubble = (
   </section>`;
 };
 
-const findToolOf = <T extends "tool_use" | "tool_result">(r: TurnDetailRecord, toolUseId: string, t: T) =>
-  r.items.find((it): it is Extract<TurnItem, { t: T }> => it.t === t && it.toolUseId === toolUseId);
+// 取工具调用 / 结果的唯一入口, 出门前统一脱敏: html (renderToolBody) 与纯数据 (toolBodyData) 两路都从这里取,
+// 不会有一路漏过 (/api/tool 的 input / result 原文里常带 env / token)。
+const findUse = (r: TurnDetailRecord, id: string): ToolUse | undefined => {
+  const it = r.items.find((x): x is ToolUse => x.t === "tool_use" && x.toolUseId === id);
+  return it && { ...it, toolInput: redactView(it.toolInput) };
+};
+const findResult = (r: TurnDetailRecord, id: string): ToolResult | undefined => {
+  const it = r.items.find((x): x is ToolResult => x.t === "tool_result" && x.toolUseId === id);
+  return it && { ...it, body: redactText(it.body) };
+};
 
 /** 懒气泡的另一半: 一轮里某次工具调用的展开正文。不认识这次调用 → undefined。 */
 export const renderToolBody = (r: TurnDetailRecord, toolUseId: string): string | undefined => {
-  const use = findToolOf(r, toolUseId, "tool_use");
-  return use && toolBody(use, findToolOf(r, toolUseId, "tool_result"));
+  const use = findUse(r, toolUseId);
+  return use && toolBody(use, findResult(r, toolUseId));
 };
 
 /** 同上, 但给 /api/tool 的纯数据结构 (前端渲染); 不认识这次调用 → undefined。 */
 export const toolBodyData = (r: TurnDetailRecord, toolUseId: string): ToolBodyData | undefined => {
-  const use = findToolOf(r, toolUseId, "tool_use");
+  const use = findUse(r, toolUseId);
   if (!use) return undefined;
-  const result = findToolOf(r, toolUseId, "tool_result");
+  const result = findResult(r, toolUseId);
   const diffs = extractDiffBlocks(use.toolName, use.toolInput).map(diffDataOf);
   const rawResult = result?.body ?? "";
   const isRead = use.toolName === "Read";
@@ -1129,10 +1166,15 @@ const extractFilePath = (input: unknown): string => {
   return typeof v === "string" ? v : "";
 };
 
-// 原文用 <script type="text/plain"> 承载 —— 免转义歧义, JS 端 textContent 读回原样。
+// 原文放进 <script type="application/json" class="md-src"> (JSON 字符串), 读侧 JSON.parse 还原。
+// 不能用 escHtml: <script> 内容是原始文本、浏览器不做实体解码, 读回的 textContent 会带着字面
+// `&gt;` `&#39;`, markdown-it 再转义一遍 = 双重转义 (M-09)。JSON 自己处理引号 / 换行 / 反斜杠,
+// 只需把 `<` 写成 \u003c, 正文里的 `</script` / `<!--` 就不会提前收口或进入 script 双转义态。
 // `lead` 预先挂在空 .md-body 里, 客户端填进 markdown 后把它塞进第一段 (「发给谁」.to-in)。
-const mdBody = (body: string, lead = ""): string =>
-  `<div class="md-body">${lead}</div><script type="text/plain" class="md-src">${escHtml(body)}</script>`;
+export const mdSrc = (body: string): string =>
+  `<script type="application/json" class="md-src">${JSON.stringify(body).replace(/</g, "\\u003c")}</script>`;
+
+const mdBody = (body: string, lead = ""): string => `<div class="md-body">${lead}</div>${mdSrc(body)}`;
 
 type TextItem = Extract<TurnItem, { t: "text" }>;
 
@@ -1153,7 +1195,7 @@ const renderNote = (item: TextItem, key: string): string =>
     : `<div class="bubble note" data-key="${key}">${mdBody(item.body)}</div>`;
 
 // 本轮的账 (结构化): 模型 / 上下文 / 耗时。前端自己拼 chips HTML (rolepage 不再下发服务端 HTML);
-// 服务端渲染 (/api/turn 遗留片段 / 独立 turn 卡) 用同一份数据经 usageChipsHtml 画。
+// 服务端渲染 (独立 turn 卡) 用同一份数据经 usageChipsHtml 画。
 export interface TurnUsage {
   /** 原始 model id (title 用)。 */
   model?: string;
@@ -1336,7 +1378,7 @@ const renderAgent = (r: TurnDetailRecord): string => {
 
 // 一句话尾巴上的 `<system-reminder>`: 默认收成一个按种类命名的标签 (`<envelope · .x>` / `<roster>` …,
 // 见 reminderLabel), 点一下展开原文。下发的是结构化列表 (label / machine / raw), 前端自己画;
-// 服务端渲染 (/api/turn 遗留片段等) 用 renderReminders 出同一份 HTML。
+// 服务端渲染 (独立 turn 卡等) 用 renderReminders 出同一份 HTML。
 export interface ReminderWire {
   label: string;
   machine?: boolean;
@@ -1484,11 +1526,13 @@ export const renderTurnGroup = (
 
 export { escHtml, fmtTs, fmtDuration, fmtTok, hashStr, tagSig, TURN_CSS };
 
-export const renderDetailPage = (r: DetailRecord): string => {
+export const renderDetailPage = (rec: DetailRecord): string => {
+  // 详情页 (/detail) 是出门口之一: 工具记录的入参 / 结果同样脱敏后才渲染 (审批记录的入参落库时已脱敏)。
+  const r = redactRecord(rec);
   if (r.kind === "tool") return renderToolPage(r);
   // turn / 断点标记 / 聊天票据都没有自己的页面 —— 前两者只是 rolepage 线程里的
   // 一张卡片 / 一行, 票据只出现在 /role 的 `?id=` 上。
-  if (r.kind === "turn" || r.kind === "mark" || r.kind === "post" || r.kind === "chat" || r.kind === "charter") return renderNotFound(r.id);
+  if (r.kind === "turn" || r.kind === "mark" || r.kind === "post" || r.kind === "chat" || r.kind === "charter" || r.kind === "perceive") return renderNotFound(r.id);
   return renderApprovalPage(r);
 };
 

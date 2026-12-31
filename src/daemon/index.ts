@@ -1,6 +1,6 @@
 import { wxMarkdown } from "../shared/wx-text.js";
 // Daemon entry. Resident process — exits only on signal or fatal WS auth failure.
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { timingSafeEqual, randomBytes, randomUUID } from "node:crypto";
 import { loadOrCreateSvrToken } from "../shared/svr-token.js";
@@ -10,7 +10,7 @@ import { TIERS, tiersForBackend, loadConfig, webCfgOf, type TierName } from "../
 import { migrateHome } from "../shared/home.js";
 import { makeLogger } from "../shared/log.js";
 import { memAvailableMb, memShortfall } from "../shared/mem-guard.js";
-import { clipLine, createSerial, sleep } from "../shared/std.js";
+import { clipLine, createLimiter, createSerial, sleep, truncate } from "../shared/std.js";
 import { patchJsonc } from "../shared/config-writer.js";
 import { EFFORTS, parseEffort } from "../shared/effort.js";
 import { bindCliBackends, isClaudeFamily, projectDirsFor, resolveCliBackend, type CliBackendName } from "../shared/cli-backends.js";
@@ -33,7 +33,7 @@ import { toolLatency } from "./tool-latency.js";
 import { registerMcpHttp } from "./mcp-http.js";
 import { parsePath } from "../shared/config-meta.js";
 import { pickTier, tierOfModel, type TierProbe } from "../shared/model-tiers.js";
-import { applyHot, patchedTop, pinChatKeys, configGet, planSet, renderPlan, tierEvidence, type Plan, type SetReq, type TierUsage, type UsageTotals } from "./config-api.js";
+import { applyHot, chatKeyKnownOf, scopeConfig, scopePlan, chatKeyOfRef, makeRoomKeyResolver, patchedTop, pinChatKeys, unknownChatKeyWarning, configGet, planSet, renderPlan, tierEvidence, type ChatSees, type Plan, type RoomKeyResolver, type SetReq, type TierUsage, type UsageTotals } from "./config-api.js";
 import { computeUsage, costOf, fmtCost, fmtTokens, sumTotal, type ModelTotals } from "./usage.js";
 import { humanWakeTail, wakeInjectOpts, wakeTailPorts } from "./wake-tail.js";
 import { newStewardSpec } from "./steward-model.js";
@@ -47,7 +47,7 @@ import { POST_NAME_SYS, postNameDue, postNameMarkerText } from "./channel-post-n
 import { ROOM_NAME_SYS, roomNameDue, roomNameMarkerText } from "./room-name-hint.js";
 import { ballInHandUids, owingUids } from "./idle-reap.js";
 import { healGhostRoom } from "./ghost-room.js";
-import { channelBaseOf, foreignThreadRoomId, isForeignId, isTopicRoomId, parseForeignThreadId, parseThreadRoomId, parseTopicRoomId, parseTopicRoomIdWith, topicOfChannelBase, topicRoomLabel } from "../shared/topic-room.js";
+import { TOPIC_ROOM_PREFIX, channelBaseOf, foreignThreadRoomId, isForeignId, isTopicRoomId, parseForeignThreadId, parseThreadRoomId, parseTopicRoomId, parseTopicRoomIdWith, topicOfChannelBase, topicRoomLabel } from "../shared/topic-room.js";
 import { channelKeyOf, channelMonitorLeaveOps, channelMonitorWanted, channelGuideJoinOps, hostJoinOps, planChannelGuideTurn, topicRoomBirthOps, type ChannelGuideTurn } from "./channel-onboarding.js";
 import { rebindChannel, reseatChannelHosts, reseatDmHost } from "./channel-rebind.js";
 import { loadMirrorStore } from "./mirror-store.js";
@@ -60,7 +60,7 @@ import { startMirror, type MirrorDispatchArgs } from "./mirror-bridge.js";
 import { backendFor, prewarmShell, runTmux, setTmuxTimeoutReporter, spawnTmuxClaude } from "./spawn-tmux.js";
 import { bindCardChannel, makeApprovalActionHandler, makeApproveHandler, releaseForSkipAll, requestConfirm, hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow } from "./approval.js";
 import { tailnetIp } from "./tailscale.js";
-import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, recordCharter, backfillCharter, lastChannelOf, setChannelRef, setViewAuthn, targetOfSession, lastTurnTsOf } from "./detail.js";
+import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, recordCharter, recordPerceive, backfillCharter, lastChannelOf, setChannelRef, setViewAuthn, targetOfSession, lastTurnTsOf } from "./detail.js";
 import { findJsonlBySid } from "./session/transcript.js";
 import { EMPTY_FACTS, snapshotWizardCwd, type WorldFacts, type WorldFactWizard } from "../shared/world.js";
 import { stabilize } from "../shared/facts-stable.js";
@@ -110,7 +110,9 @@ import { statEventsOfOps } from "../shared/stats-events.js";
 import { pruneLeaveOps, selectRoomPrune } from "./room-prune.js";
 import { createOverdueScan } from "./room-overdue.js";
 import { createMonitorFallback } from "./monitor-fallback.js";
+import { createOneShotPerceiver, runOneShot } from "./perceive-oneshot.js";
 import { MONITOR_FALLBACK_DEFAULTS, SYS_MONITOR_RECHECK } from "../shared/monitor-fallback.js";
+import { isolationActive, judgePerceiveMode, SETTINGS_HINT } from "../shared/perceive-oneshot.js";
 import { servedListOf } from "./mcp-http.js";
 import { createStaleGc, staleGcAutoDue } from "./room-stale-gc.js";
 import { ballElsewhere, buildClosedDone, buildDescendantActivity, overdueStateOf } from "../shared/room-overdue.js";
@@ -122,11 +124,13 @@ import { selectTidy, tidyLeaveOps } from "./room-tidy.js";
 import { createRoomHub, type RoomHub } from "./room-hub.js";
 import { createExternal, type ExternalGateway } from "./external.js";
 import { extLabel, extNameOf, extReceptionTagOf, extReceptionTargetOf, receptionDenial } from "../shared/external.js";
+import { retireLegacyMe } from "./me-legacy.js";
+import { legacyMeTargets } from "../shared/me-legacy.js";
 import { dmRoomOfUser, draftText, ensureMeRoom, ensureMeWizard, isMeRoom, latestSaidOf, meChannelSay, meRoomId, meRowMirror, meScopeOf, proxyAddressee, proxyRow, meUserOf, meUserOfTarget, meWorkspaceOf, proxyBody, proxyVerdict, sentText, userInRoom } from "./me-room.js";
 import { autoAdhocTarget } from "./room-auto-adhoc.js";
 import { checkRoomTarget, seatThenAppend, type SeatResult } from "./room-spawn.js";
 import {
-  DAEMON, activateRefOf, adhocRoomId, dutyKey, bubbleSourceOf, canRename, dmPeers, dmRoomId, expandMsgRefs as sharedExpandRefs, findPairAdhoc, hasHumanAudience, hasMonitor, holderOf, idList, isUid, judgeActivate, judgeNotice, leaveOps, dutiesHeldBy, judgeRedo, normalizeRoomName, outboundSourceOf, perceptronCandidates, planDm, quotedRowIds, seatSeenOps, openDuties, roomHost, roomsArchiveDirOf, roomsDirOf, sameWho, whoKey,
+  DAEMON, activateRefOf, monitorsOf, rowText, adhocRoomId, dutyKey, bubbleSourceOf, canRename, dmPeers, dmRoomId, expandMsgRefs as sharedExpandRefs, findPairAdhoc, hasHumanAudience, hasMonitor, holderOf, idList, isUid, judgeActivate, judgeNotice, leaveOps, dutiesHeldBy, judgeRedo, normalizeRoomName, outboundSourceOf, perceptronCandidates, planDm, quotedRowIds, seatSeenOps, openDuties, roomHost, roomsArchiveDirOf, roomsDirOf, sameWho, whoKey,
   type Duty, type MsgRow, type ReplyStatus, type RoomOp, type RoomState, type Verdict, type Who,
 } from "../shared/room.js";
 import { CLASS_NAME_MAX, loadClassMerges, loadClassStore, migrateClasses, parseInstanceName, planClasses, renderClassReport, validClassName, type ClassMigration } from "./classes.js";
@@ -150,7 +154,7 @@ import { describeTrigger, nextFire, parseTrigger, WHEN_HELP } from "../shared/tr
 import { slugify, uniqueId } from "../shared/task-file.js";
 import { baseOfKey, bindTagLinker, headed, ownHead, isGroupBase, isInternalKey, keyOf, linkTags, normalizeTag, stripSigil, tagOfKey, uniqueTag, withTagHeader } from "../shared/session-label.js";
 import { createBulletinBoard, type BulletinSeen } from "./class-bulletin.js";
-import { appendEpisode, bulletinPath, clipForCharter, cwdOfMd, episodePath, inboxPath, mdsOf, proposedCwds, memoryPath, memoryRoot, proposeMemory, readMemory, workspaceRootOf, type MemoryScope } from "./wizard-memory.js";
+import { appendEpisode, bulletinPath, clipForCharter, cwdOfMd, memoryOverflow, overflowNotice, episodePath, inboxPath, mdsOf, proposedCwds, memoryPath, memoryRoot, monitorNotePath, proposeMemory, readMemory, workspaceRootOf, type MemoryScope } from "./wizard-memory.js";
 import { startSteward, stewardEnvelope, STEWARD_ID, STEWARD_RUN_MS, STEWARD_TARGET, type RefsOf } from "./memory-steward.js";
 import { bareDefersToHost, liveHostOf, replierTargetOf } from "./bare-route.js";
 import { chatBaseOf, chatNameOf, chatPolicyOf, listChatNames, peerAddress, type CharterChange, type CharterGuard } from "./chat-name.js";
@@ -1922,6 +1926,19 @@ const main = async (): Promise<void> => {
     const roomLog = log.child({ mod: "room" });
     let monitorPreflight: ((target: string) => Promise<void>) | undefined;
     let monitorFallbackScan: (() => Promise<unknown>) | undefined;
+    let monitorPerceive: ((rooms: ReadonlyMap<string, readonly MsgRow[]>) => Promise<"ok">) | undefined;
+    /** perceptron 走一次性判决 (wrc.channel.monitor.mode, 每次现读): 唤醒不贴 pane, 由 monitorPerceive 直接判。 */
+    // 判一次 (auto: 后端有 -p 就 oneshot, 没有回 pane); 显式 oneshot 而后端不支持 = 告警一次 (同一条文案只记一回)。
+    const warnedMode = new Set<string>();
+    const perceiveMode = (): "oneshot" | "pane" => {
+      const b = resolveCliBackend(cfg.wrc);
+      const v = judgePerceiveMode(cfg.wrc.channel.monitor.mode, { name: b.name, hasOneShot: !!b.oneShotArgs });
+      if (v.warn && !warnedMode.has(v.warn)) { warnedMode.add(v.warn); log.warn(v.warn); }
+      return v.mode;
+    };
+    perceiveMode();   // 启动即判一次: 配置错位在启动日志里就能看到, 不等第一条人话
+    const oneShotMonitor = (target: string): boolean =>
+      wizards.get(target)?.kind === "monitor" && perceiveMode() === "oneshot";
     // 本 room 的 host 槽位 (读时求值): 频道帖子 room 还没有 host 时就地领号新开**本 room** 的分身 (绝不借用别的 room 的 host)。
     // room_activate 的 `to:host` 与 perceptron 判决兜底共用。
     const hostOfRoom = (roomId: string): Who | undefined => {
@@ -1953,8 +1970,10 @@ const main = async (): Promise<void> => {
       endedOf: (target) => !!wizards.get(target)?.endedAt,
       wizardOf: roomWizardOf, nameOf: roomNameOf, roomLabel,
       mirror: roomMirror,
-      live: (target) => m.paneAliveFor(target),
+      // 一次性判决的 perceptron 没有 pane 要等 (旧 pane 若还在, 它忙不忙都与判决无关)。
+      live: (target) => (oneShotMonitor(target) ? Promise.resolve(false) : m.paneAliveFor(target)),
       idle: (target) => m.idleNow(target),
+      perceive: (_uid, target, rooms) => (oneShotMonitor(target) && monitorPerceive ? monitorPerceive(rooms) : undefined),
       // 缺省 room / 本轮唤醒的消息 / defaultFor 在 reload 后回落读投递记录的依据。
       // 只答「确定闲/忙」, 判不出返 undefined —— 交给 room-hub 用落盘批次 + 会话活跃补判;
       // 不能写死 === false: codebuddy 的 idleVerdict 只能说 idle / undefined, reload 中派活会静默丢 for。
@@ -2741,7 +2760,7 @@ const main = async (): Promise<void> => {
       if (target.error || !target.room) { json(res, target.status ?? 400, { ok: false, reason: target.error ?? target.reason }); return; }
       // 文件只能发往有人看得见的 room: dm / adhoc 只在 rolepage 存在, 文件到不了人那边, 发了等于石沉大海。
       if (!hasHumanAudience(roomState(target.room), target.room)) {
-        json(res, 403, { ok: false, reason: "这个 room 没有人类可见 (" + roomLabel(target.room) + " 是 dm / adhoc, 只在 rolepage 里存在): 文件到不了人那边 — 改发到绑定企微的群 / 单聊, 或有人成员的 room" });
+        json(res, 403, { ok: false, reason: "这个 room 没有人类可见 (" + roomLabel(target.room) + " 是 dm / adhoc, 只在 rolepage 里存在): 文件到不了人那边 — 改发到绑定了传输的群 / 单聊, 或有人成员的 room" });
         return;
       }
       if (refuseReception(res, "POST /room/file", self, { rooms: [target.room] })) return;
@@ -3002,7 +3021,7 @@ const main = async (): Promise<void> => {
       if (!i?.sessionId || !i.contextTokens) return "";
       const line = handoffLineOf(wizards, target, lastModel(i.jsonlPath) || i.model);
       if (i.contextTokens < line) return "";
-      return "你的上下文已到 " + Math.round(i.contextTokens / 1000) + "k (交接线 " + Math.round(line / 1000) + "k): 这一段做完就判断要不要 handoff (值得跨会话留下的先 wizard_remember)。";
+      return "你的上下文已到 " + Math.round(i.contextTokens / 1000) + "k (交接线 " + Math.round(line / 1000) + "k): 这一段做完就判断要不要 handoff (必须让下一个成员开局就知道的规矩先 wizard_remember, 没有就不记)。";
     };
     http.register("POST /room/stop-check", async (req, res) => {
       const { self } = await readPeerBody(req);
@@ -3062,6 +3081,36 @@ const main = async (): Promise<void> => {
       });
       json(res, 200, { ok: true, applied: b.apply === true, keepRecentHours: keepRecentMs / 3600_000, rooms });
     }));
+    /** 感知判决落账 (room_activate 与一次性判决共用): refs 解析成成员 → judgeActivate 校验 → 落 perceive op。 */
+    const applyVerdict = (roomId: string, s: RoomState, me: Who, re: string[], refs: readonly string[], reason: string):
+      { ok: true; to: Who[] } | { ok: false; status: number; reason: string } => {
+      // to = 应回应名单 (可多个, 2026-11-24 人定); 空 / 缺省 = 判不回应。
+      // `host` 是保留字 = 本 room 的 host 槽位 (读时求值, 2026-12-04 人报): 新帖 room 的 host 刚领号
+      // 诞生、从未发言, 账本 / 降级的名册里都看不到它的名字 —— perceptron 只能猜别的帖的分身名 (全被拒)
+      // 或空判决。频道帖子 room 还没有 host 时就地领号新开**本 room** 的分身 (绝不借用别的 room 的
+      // host, 与 room 诞生 / boot 自愈同一条路)。
+      const hostNow = (): Who | undefined => hostOfRoom(roomId);
+      const tos: Who[] = [];
+      for (const ref of refs) {
+        const r = activateRefOf(ref, hostNow, (x) => whoRefOf(x) ?? memberRefOf(s, x));
+        if ("error" in r) return { ok: false, status: 400, reason: r.error };
+        if (!tos.some((x) => sameWho(x, r.who))) tos.push(r.who);
+      }
+      const v = judgeActivate(s, me, re, tos);
+      if (!v.ok) return { ok: false, status: v.status, reason: v.reason };
+      // 感知判决 (2026-11-24 人定): 一条 perceive op 带全名单 + 理由 —— 不写消息行、不占 seq、不镜像,
+      // 名单里每个成员名下开 duty 并唤醒; fold 出的 verdict 供 rolepage。
+      const why = reason.trim();
+      // 空判决 = 「判过了, 不回应」: 落一条 to:[] 的 perceive (不开 duty、不唤醒、人话行上不显示), 让 monitor 判决兜底
+      // 分得清「判了不回应」与「没判」(后者才换新 / 转 host)。带 reason 的话一并记下, 供 monitor 判断 detail 展示「为什么不判」。
+      hub.write(roomId, [{ op: "perceive", at: Date.now(), room: roomId, duty: re[0]!, to: tos,
+        asker: s.byId.get(re[0]!)!.author, by: me, ...(why ? { why } : {}) }]);
+      if (tos.length) {
+        hub.kick();
+        roomLog.info({ room: roomId, re: re[0], to: tos.map((t) => roomNameOf(t)), why }, "perceptron: perceive");
+      } else roomLog.info({ room: roomId, re: re[0] }, "perceptron: perceive (空判决, 落 to:[] 记「判过」)");
+      return { ok: true, to: tos };
+    };
     /** monitor 的判决: 为 re 那条人话在 to 名下开 duty (to 为空 = 判不回应)。
      *  只有本 room 的 monitor 成员能写; 校验 (最后一条人话 / 重复激活 / to 是成员) 在 shared/room.ts 的 judge。 */
     http.register("POST /room/activate", async (req, res) => {
@@ -3081,35 +3130,9 @@ const main = async (): Promise<void> => {
         json(res, 403, { ok: false, reason: "只有本 room 的 perceptron 能写感知判决" });
         return;
       }
-      // to = 应回应名单 (可多个, 2026-11-24 人定); 空 / 缺省 = 判不回应, 不落任何记录。
-      // `host` 是保留字 = 本 room 的 host 槽位 (读时求值, 2026-12-04 人报): 新帖 room 的 host 刚领号
-      // 诞生、从未发言, 账本 / 降级的名册里都看不到它的名字 —— perceptron 只能猜别的帖的分身名 (全被拒)
-      // 或空判决。频道帖子 room 还没有 host 时就地领号新开**本 room** 的分身 (绝不借用别的 room 的
-      // host, 与 room 诞生 / boot 自愈同一条路)。
-      const hostNow = (): Who | undefined => hostOfRoom(roomId);
-      const tos: Who[] = [];
-      for (const ref of idList(Array.isArray(b.to) ? b.to : b.to ?? [])) {
-        const r = activateRefOf(ref, hostNow, (x) => whoRefOf(x) ?? memberRefOf(s, x));
-        if ("error" in r) { json(res, 400, { ok: false, reason: r.error }); return; }
-        if (!tos.some((x) => sameWho(x, r.who))) tos.push(r.who);
-      }
-      const v = judgeActivate(s, me, re, tos);
+      const v = applyVerdict(roomId, s, me, re, idList(Array.isArray(b.to) ? b.to : b.to ?? []), typeof b.reason === "string" ? b.reason : "");
       if (!v.ok) { json(res, v.status, { ok: false, reason: v.reason }); return; }
-      // 感知判决 (2026-11-24 人定): 一条 perceive op 带全名单 + 理由 —— 不写消息行、不占 seq、不镜像,
-      // 名单里每个成员名下开 duty 并唤醒; fold 出的 verdict 供 rolepage。空名单什么都不落。
-      const why = typeof b.reason === "string" ? b.reason.trim() : "";
-      if (tos.length) {
-        hub.write(roomId, [{ op: "perceive", at: Date.now(), room: roomId, duty: re[0]!, to: tos,
-          asker: s.byId.get(re[0]!)!.author, by: me, ...(why ? { why } : {}) }]);
-        hub.kick();
-        roomLog.info({ room: roomId, re: re[0], to: tos.map((t) => roomNameOf(t)), why }, "perceptron: perceive");
-      } else {
-        // 空判决 = 「判过了, 不回应」: 落一条 to:[] 的 perceive (不开 duty、不唤醒、人话行上不显示), 让 monitor 判决兜底
-        // 分得清「判了不回应」与「没判」(后者才换新 / 转 host)。带 reason 的话一并记下, 供 monitor 判断 detail 展示「为什么不判」。
-        hub.write(roomId, [{ op: "perceive", at: Date.now(), room: roomId, duty: re[0]!, to: [], asker: s.byId.get(re[0]!)!.author, by: me, ...(why ? { why } : {}) }]);
-        roomLog.info({ room: roomId, re: re[0] }, "perceptron: perceive (空判决, 落 to:[] 记「判过」)");
-      }
-      json(res, 200, { ok: true, room: roomId, msg: re[0], to: tos.map((t) => whoKey(t)) });
+      json(res, 200, { ok: true, room: roomId, msg: re[0], to: v.to.map((t) => whoKey(t)) });
     });
     http.register("POST /room/read", async (req, res) => {
       const { self, body } = await readPeerBody(req);
@@ -3713,6 +3736,67 @@ const main = async (): Promise<void> => {
       kick: () => void hub.kick(),
     });
     monitorPreflight = monitorFallback.preflight;
+    // perceptron 一次性判决 (monitor 无头化): 输入 = monitor 笔记 / 群记忆 + 候选职责 + 最近 N 条 + 待判人话。
+    // 全局并发闸: 本机内存小, 多 room 同时有人话不能同时起一堆 claude -p (maxConcurrent 现读, 热生效)。
+    const perceiveLimiter = createLimiter(() => cfg.wrc.channel.monitor.maxConcurrent);
+    const perceiveSpec = (): { model?: string; effort?: string } => {
+      const pick = pickTier(cfg, cfg.wrc.channel.monitor.tier, {}, resolveCliBackend(cfg.wrc).name);
+      return pick.ok ? { ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) } : {};
+    };
+    monitorPerceive = createOneShotPerceiver({
+      log: roomLog,
+      slot: perceiveLimiter.run,
+      settingsHint: () => (isolationActive(resolveCliBackend(cfg.wrc).name, cfg.wrc.channel.monitor.isolateSettings) ? SETTINGS_HINT : ""),
+      stateOf: roomState,
+      factsOf: (s, row) => {
+        const mc = cfg.wrc.channel.monitor;
+        const stateDir = expandHome(cfg.daemon.stateDir);
+        const key = channelKeyOf(cfg, s.id) || baseOfKey(s.id);
+        const note = [readMemory(monitorNotePath(stateDir, key)), readMemory(memoryPath(stateDir, "chat", key))]
+          .filter(Boolean).map((t) => truncate(t, 3000)).join("\n\n");
+        const host = roomHost(s);
+        const line = (r: MsgRow) => ({ id: r.id, author: roomNameOf(r.author), text: rowText(r) });
+        return {
+          room: s.id, label: roomLabel(s.id), notice: s.notice ?? "", note,
+          candidates: perceptronCandidates(s).map((w) => ({
+            name: roomNameOf(w), description: wizards.byUid(w.id)?.description ?? "", host: !!host && sameWho(host, w),
+          })),
+          recent: s.msgs.filter((r) => r.id !== row.id && r.author.kind !== "daemon" && r.kind !== "system" && r.kind !== "trigger").slice(-mc.recent).map(line),
+          target: line(row),
+        };
+      },
+      generate: async (prompt) => {
+        const backend = resolveCliBackend(cfg.wrc);
+        if (!backend.oneShotArgs) throw new Error("后端 " + backend.name + " 没有一次性 (-p) 模式");
+        const spec = perceiveSpec();
+        // claude 家族不挂 MCP (用户自己的 MCP 冷启动拖慢判决; 判决本来就不给工具)。
+        // isolateSettings: 只有 claude 实测过 --setting-sources (2.1.347); 其余后端的旗标 / 鉴权落点未验, 不加。
+        const args = [...backend.oneShotArgs(prompt, spec), ...(isClaudeFamily(backend.name) ? ["--strict-mcp-config"] : []),
+          ...(isolationActive(backend.name, cfg.wrc.channel.monitor.isolateSettings) ? ["--setting-sources", "project"] : [])];
+        return runOneShot(backend.bin, args, join(expandHome(cfg.daemon.stateDir), "perceive-cwd"), cfg.wrc.channel.monitor.timeoutSec * 1000);
+      },
+      activate: (room, re, refs, why) => {
+        const s = roomState(room);
+        const me = s ? monitorsOf(s)[0] : undefined;
+        if (!s || !me) return { ok: false, reason: "本 room 没有 perceptron" };
+        const v = applyVerdict(room, s, me, [re], refs, why);
+        return v.ok ? { ok: true } : { ok: false, reason: v.reason };
+      },
+      handToHost: (room, row, why) => {
+        const host = hostOfRoom(room);
+        if (!host) return false;
+        hub.write(room, [{ op: "perceive", at: Date.now(), room, duty: row.id, to: [host], asker: row.author, by: DAEMON, why }]);
+        hub.kick();
+        return true;
+      },
+      // 留档给 rolepage 的 monitor 判断详情 (一次性判决没有 pane turn 可读)。
+      record: (r) => {
+        const s = roomState(r.room);
+        const mon = s ? monitorsOf(s)[0] : undefined;
+        const spec = perceiveSpec();
+        recordPerceive({ ...r, target: (mon ? roomWizardOf(mon.id)?.target : undefined) ?? "", ...(spec.model ? { model: spec.model + (spec.effort ? "/" + spec.effort : "") } : {}) });
+      },
+    });
     monitorFallbackScan = monitorFallback.scan;
     // mirror 轮终 (事件驱动主路): 更新看门狗的活动时钟 + hub.onIdle (F-1 提醒/升级)。
     const roomWatchdog = createRoomWatchdog({
@@ -4408,7 +4492,7 @@ const main = async (): Promise<void> => {
       if (!i?.sessionId || nudged.has(i.sessionId) || i.contextTokens < MEMORY_NUDGE_FLOOR) return [];
       if (i.contextTokens < memoryNudgeAt(lastModel(i.jsonlPath) || i.model)) return [];
       nudged.add(i.sessionId);
-      return [`你的上下文已到 ${Math.round(i.contextTokens / 1000)}k, 快到自动压缩了: 这段里学到的、值得跨会话活下来的东西, 先 \`wizard_remember\` 记下 (自己的选 self, 属于群 / 仓库的选 chat / workspace), 再考虑 \`handoff\``];
+      return [`你的上下文已到 ${Math.round(i.contextTokens / 1000)}k, 快到自动压缩了: 只把「下一个成员开局就必须知道」的规矩先 \`wizard_remember\` 记下 (一句话, 不写经过; 自己的选 self, 属于群 / 仓库的选 chat / workspace), 没有就不记, 再考虑 \`handoff\``];
     };
     // 越过交接判断线 (handoffAt): 每涨 50k 上下文或又过了 40 次注入再提一次 —— 以前每段会话
     // 只提一次 (12-07: 单会话 cacheRead 最高 66M, 提一次等于没提)。轮末的 Stop hook block 文案
@@ -4425,7 +4509,7 @@ const main = async (): Promise<void> => {
         return [];
       }
       handoffSeen.set(i.sessionId, { ctx: i.contextTokens, probes: 0 });
-      return [`你的上下文已到 ${Math.round(i.contextTokens / 1000)}k: 该判断要不要 \`handoff\` 了 —— 手上这摊活告一段落、或往后的活不再依赖前面的大段材料, 就交接 (值得跨会话留下的先 \`wizard_remember\`); 还在一件离不开它们的活中间, 做完这一段再交`];
+      return [`你的上下文已到 ${Math.round(i.contextTokens / 1000)}k: 该判断要不要 \`handoff\` 了 —— 手上这摊活告一段落、或往后的活不再依赖前面的大段材料, 就交接 (必须让下一个成员开局就知道的规矩先 \`wizard_remember\`, 没有就不记); 还在一件离不开它们的活中间, 做完这一段再交`];
     };
     // 挂起事项的提醒 (见 pending-items.digest): 只给领主 —— 各群的默认会话, 同时挂着多件活、
     // 又被人随时打断的就是它。上次全表时的样子纯内存: reload 后头一次见到只立基线。
@@ -4462,7 +4546,8 @@ const main = async (): Promise<void> => {
             const state = ((v) => (v === undefined ? "-" : v ? "idle" : m.parkedNow(x) ? "parked" : "busy"))(m.idleVerdict(x));
             const touch = i?.jsonlPath ? touchOf(i.jsonlPath) : 0;
             // 冷热与 route_candidates / chat_ask 冷门控同一口径 (touchOf / ttlOf)。
-            const warmth = i?.jsonlPath ? { ctx: i.contextTokens, cold: !!coldGateOf(displayName(x), i.contextTokens, touch, now, ttlOf(i.jsonlPath)) } : {};
+            // over: ctx 已过它自己的交接线 (学徒线减半) —— 推送表不逐行列 (§8.2 ①)。
+            const warmth = i?.jsonlPath ? { ctx: i.contextTokens, cold: !!coldGateOf(displayName(x), i.contextTokens, touch, now, ttlOf(i.jsonlPath)), over: i.contextTokens >= handoffLineOf(wizards, x, lastModel(i.jsonlPath) || i.model) } : {};
             return { name: displayName(x), state, ...warmth, job: wizards.get(x)?.description || (tagOfKey(x) ? "" : "steward"), touch };
           }), now);
       }),
@@ -4499,11 +4584,22 @@ const main = async (): Promise<void> => {
     // 优先的顺序落定已知 wizard 名称; 后续空名记录仍由对应入口补齐。
     const reborn = backfillBorn(wizards, bornOf);
     if (reborn.length) log.child({ mod: "wizard" }).info({ n: reborn.length }, "bornAt backfilled from transcript heads");
-    settleAll(
-      wizards,
-      [...m.chatRoster("").flatMap((c) => c.targets), ...wizards.all().map((w) => w.target)],
-      (t) => chatNameOf(cfg, t),
-    );
+    // 旧编码遗留的 me (有现役兄弟) 不参与落名: 它的 attachment 还在, 不滤掉 claim 会把刚退役的记录原样复活。
+    const settleTargets = [...m.chatRoster("").flatMap((c) => c.targets), ...wizards.all().map((w) => w.target)];
+    const legacyMe = new Set(legacyMeTargets(settleTargets));
+    settleAll(wizards, settleTargets.filter((t) => !legacyMe.has(t)), (t) => chatNameOf(cfg, t));
+    // 一次性退役旧编码 me 的注册记录 (只改注册表; 等绑定恢复完再判 pane 是否活着)。
+    void m.restored
+      .then(() => retireLegacyMe({
+        targets: wizards.all().filter((w) => w.kind === "me").map((w) => w.target),
+        alive: (t) => m.paneAliveFor(t).catch(() => true),   // 探不出来按活着算: 宁可不 drop
+        holdsOpenDuty: (t) => { const uid = wizards.get(t)?.uid; return !uid || heldDuties({ kind: "wizard", id: uid }).length > 0; },
+        backup: () => { const f = expandHome(cfg.wrc.mirror.wizardsFile); copyFileSync(f, `${f}.bak-legacy-me-${Date.now()}`); },
+        drop: (t) => wizards.drop(t),
+        warn: (o, msg) => log.child({ mod: "wizard" }).warn(o, msg),
+      }))
+      .then((dropped) => { if (dropped.length) log.child({ mod: "wizard" }).info({ dropped }, "legacy me identities retired"); })
+      .catch((e: unknown) => log.warn({ err: (e as Error).message }, "legacy me retire failed"));
     // 上一个进程生到一半就没了的身份 (spawn 途中 reload): 没会话的删掉, 腾出名字。
     // 它们的 tmux window 也一并收掉 (没人叫得到它, 只会占着 pane): 等绑定恢复完再看,
     // 免得把还没恢复的活 pane 当成没绑定; 期间名字已被新 spawn 认领的不碰。
@@ -4739,9 +4835,17 @@ const main = async (): Promise<void> => {
     /** 自己的地址 = 全局名字, 与住在哪个群无关。 */
     const selfAddress = (target: string): string => settleName(wizards, chatNameOf(cfg, target), target);
 
+    const memoryOverflowWarned = new Map<string, number>();
     const sharedMemory = (scope: MemoryScope, key: string): string => {
       const path = memoryPath(cfg.daemon.stateDir, scope, key);
-      return clipForCharter(readMemory(path), path);
+      const text = readMemory(path);
+      const over = memoryOverflow(text);
+      // 超限只截尾 (最新追加的条目先丢): 按 路径+字数 去重 warn 一次, 让人 / 记忆管家知道该整理了。
+      if (over > 0 && memoryOverflowWarned.get(path) !== text.length) {
+        memoryOverflowWarned.set(path, text.length);
+        log.warn({ path, over, len: text.length }, `共享记忆 ${overflowNotice(over)} (${path}); 请整理 / 归档`);
+      }
+      return clipForCharter(text, path);
     };
     /** 工作区记忆的键: 身份的工作区 (锚点 workspace) 优先, 没写才退回会话所在目录。记忆只与
      *  workspace 绑定 (人 2026-11-17): 同一身份在哪个群、哪个 pane 起, 读写的都是同一份。 */
@@ -6054,14 +6158,47 @@ const main = async (): Promise<void> => {
       } catch (e) { return { r, note: Promise.resolve(fail(e)) }; }
     };
 
-    // POST /config/get —— `path` (可空) 拿渲染好的配置文本。
+    // chatPolicy.<键> 的 room 简写 (#hash8 / 房名) → 全 id: 只在**调用者看得见的 room** 里找 (成员; 没有成员身份的
+    // 终端 / 持口令的人 = 全可见; 报了身份却解不出 = 一个也看不见), 候选 / 撞车列表同样按此过滤, 命不中一律「认不出聊天」。
+    // config 的读写共用: 读口按同一可见范围裁剪 chatPolicy / chats / 频道表 / defaultChat 等带别的群 id 的字段 (scopeConfig),
+    // 写口对已存在而调用者不在的全 id 拒写 (pinChatKeys 的 guard)。
+    const configViewer = (who: Partial<{ target: string; sessionId: string; tmuxPane: string }>): { member: (room: string) => boolean; sees: ChatSees } | undefined => {
+      const claimed = !!(who.target?.trim() || who.sessionId?.trim() || who.tmuxPane?.trim());
+      if (!claimed) return undefined;
+      const me = roomSelfOf(resolveSelf(who));
+      const member = !me ? () => false : (room: string): boolean => roomPeek(room)?.members.has(whoKey(me)) ?? false;
+      // 看得见的键 = 自己是成员的 room + 它们所属的频道 / 话题容器键 (一次扫完, 按请求缓存)。
+      let keys: Set<string> | undefined;
+      const mine = (): Set<string> => keys ??= new Set(roomStore.ids().filter(member).flatMap((r) => { const t = parseThreadRoomId(r); return t ? [r, t.channel] : [r]; }));
+      const sees: ChatSees = !me ? () => false : (k) => mine().has(k) || mine().has(channelBaseOf(k)) || [...mine()].some((r) => r.startsWith(`${TOPIC_ROOM_PREFIX}${k}/`));
+      return { member, sees };
+    };
+    const configRoomKey = (who: Partial<{ target: string; sessionId: string; tmuxPane: string }>): RoomKeyResolver => {
+      const v = configViewer(who);
+      return makeRoomKeyResolver({ ids: () => roomStore.ids(), visible: v ? v.member : () => true, labelOf: roomLabel });
+    };
+    const chatKeyKnown = chatKeyKnownOf(cfg, {
+      roomExists: (id) => !!roomPeek(id) || roomStore.archived().has(id),
+      hasThreads: (container) => roomStore.ids().some((r) => parseForeignThreadId(r)?.channel === container),
+    });
+    // 写口的「已存在」: 上面那些 + 频道表里有 + 频道下有 (企微 topic / 飞书话题) room + 旧式 chat:<topic_id> room。
+    const writeKnown = (key: string): boolean =>
+      chatKeyKnown(key) || key in cfg.wrc.channel.steward || key in cfg.wrc.channel.name
+      || roomStore.ids().some((r) => parseThreadRoomId(r)?.channel === key) || !!roomPeek(channelBaseOf(key));
+    // POST /config/get —— `path` (可空) 拿渲染好的配置文本。带身份的调用者读到的是裁剪视图 (他不在的群的条目 / 全 id / 领主名都不出现)。
     http.register("POST /config/get", async (req, res) => {
-      const body = (await readBody(req)) as { path?: string; sessionId?: string; tmuxPane?: string };
+      const body = (await readBody(req)) as { path?: string; sessionId?: string; tmuxPane?: string; target?: string };
       if (Object.prototype.hasOwnProperty.call(body, "key")) { json(res, 400, { ok: false, reason: "key is unsupported; use path" }); return; }
+      const viewer = configViewer(body);
+      const view = viewer ? scopeConfig(cfg, viewer.sees) : cfg;
       // chatPolicy.<聊天名>… 换成它指向的 principal 再查 (同 config_set 的 pinChatKeys); 认不出的原样查。
       const p = parsePath(body.path);
-      const base = p[0] === "chatPolicy" && p[1] ? chatBaseOf(cfg, p[1]) : "";
-      const r = configGet(cfg, sourcePath, base ? ["chatPolicy", base, ...p.slice(2)].join(".") : body.path, configEvidence);
+      // 键也认 #hash8 / 房名 (同 config_set, 同样只认调用者看得见的 room); 歧义直接报, 认不出的仍原样查。
+      // 别名表也用裁剪视图: 指向别的群的别名等于不存在, 不会把它解析出的全 id 带进回包。
+      const keyRef = p[0] === "chatPolicy" && p[1] ? chatKeyOfRef(view, p[1], configRoomKey(body)) : undefined;
+      if (keyRef && "error" in keyRef) { json(res, 400, { ok: false, reason: keyRef.error }); return; }
+      const base = keyRef ? chatBaseOf(view, keyRef.key) : "";
+      const r = configGet(view, sourcePath, base ? ["chatPolicy", base, ...p.slice(2)].join(".") : body.path, configEvidence);
       json(res, r.ok ? 200 : 400, r);
     });
 
@@ -6075,15 +6212,24 @@ const main = async (): Promise<void> => {
       }
       const body = raw as SetReq & { sessionId?: string; tmuxPane?: string; target?: string };
       if (refuseReception(res, "POST /config/set", resolveSelf(body))) return;
-      const ask = pinChatKeys(cfg, body, (container) => roomStore.ids().some((r) => parseForeignThreadId(r)?.channel === container));
+      const viaRoom = configRoomKey(body);
+      const viewer = configViewer(body);
+      // 带身份的调用者: 别名 / 键解析用裁剪视图 (指向别的群的别名不认), 全 id 写入过成员检查 (已存在而他不在 = 拒, 不存在放行)。
+      const view = viewer ? scopeConfig(cfg, viewer.sees) : cfg;
+      const ask = pinChatKeys(view, body, (container) => roomStore.ids().some((r) => parseForeignThreadId(r)?.channel === container), viaRoom,
+        viewer ? { sees: viewer.sees, known: writeKnown, full: cfg } : undefined);
       if ("ok" in ask) { json(res, 400, ask); return; }
+      // 幻觉 id 软提示: 形如 chat:… 的全 id 不在账本 / chats 里照旧放行, 只在回包的 warning 里提醒 (不改 ok 语义)。
+      const warning = unknownChatKeyWarning(view, body, chatKeyKnown, viaRoom);
+      // 回包 / 确认卡里的改前改后 diff 同样按可见范围裁剪 (确认卡贴在调用者的群里, 那里的人未必在别的群)。
+      const shown = (pl: Plan): Plan => viewer ? scopePlan(pl, viewer.sees) : pl;
       const unknownSteward = stewardBindingError(wizards, parsePath(ask.path), ask.op, ask.value);
       if (unknownSteward) { json(res, 400, { ok: false, reason: unknownSteward }); return; }
       const reply = (pl: Plan, text: string, extra: Record<string, unknown> = {}): void =>
-        json(res, 200, { ok: true, text, ...extra });
+        json(res, 200, { ok: true, text, ...(warning ? { warning } : {}), ...extra });
       const pl = planSet(cfg, sourcePath, ask);
       if (!pl.ok) { json(res, 400, pl); return; }
-      if (ask.dryRun || !pl.changed) { reply(pl, `${ask.dryRun ? "dryRun, 没写:\n" : ""}${renderPlan(pl)}`); return; }
+      if (ask.dryRun || !pl.changed) { reply(pl, `${ask.dryRun ? "dryRun, 没写:\n" : ""}${renderPlan(shown(pl))}`); return; }
 
       // 落盘时重算一遍: 等卡期间文件可能被别人改过, 按那一刻的文件打补丁、再校验。
       // 宪章快照取在落盘之前 (守卫里): hot 项一 applyHot, 活的 cfg 就已经是新的了。
@@ -6115,7 +6261,7 @@ const main = async (): Promise<void> => {
         return now.ok ? { ...now, charter: await note } : now;
       };
       const done = (now: Plan & { charter: string }): string =>
-        `已写入${now.apply === "hot" ? ", 已生效" : "; 需 reload (`./cli/corps.sh reload`) 才生效"}:\n${renderPlan(now)}${now.charter}`;
+        `已写入${now.apply === "hot" ? ", 已生效" : "; 需 reload (`./cli/corps.sh reload`) 才生效"}:\n${renderPlan(shown(now))}${now.charter}`;
 
       if (pl.gate !== "card") {
         const now = await commit();
@@ -6130,7 +6276,7 @@ const main = async (): Promise<void> => {
         ({ decided } = await requestConfirm({
           cards: cardPort, cfg, principal: self, who: displayName(self),
           title: `配置变更待确认 · ${pl.path.join(".")}`,
-          body: `${displayName(self)} 要改配置:\n${renderPlan(pl)}`,
+          body: `${displayName(self)} 要改配置:\n${renderPlan(shown(pl))}`,
           timeoutMs: CONFIRM_TIMEOUT_MS,
         }));
       } catch (e) {
@@ -6145,12 +6291,12 @@ const main = async (): Promise<void> => {
       const inline = await Promise.race([decided, sleep(CONFIRM_INLINE_MS).then(() => undefined)]);
       if (inline !== undefined) {
         const text = await settle(inline);
-        json(res, 200, { ok: true, text, confirmed: inline });
+        json(res, 200, { ok: true, text, confirmed: inline, ...(warning ? { warning } : {}) });
         return;
       }
       void decided.then(async (yes) => notices.post([self], `config 的确认卡有结果了: ${await settle(yes)}`))
         .catch((e: unknown) => log.warn({ err: errText(e) }, "config_set: 迟到的确认落盘失败"));
-      json(res, 200, { ok: true, pending: true, text: `确认卡已发到群里, 还没人点 (卡 ${CONFIRM_TIMEOUT_MS / 60_000} 分钟内有效)。点了之后守护进程自动落盘, 结果会捎在你下一条收到的消息上 —— 不用重发。\n${renderPlan(pl)}` });
+      json(res, 200, { ok: true, pending: true, ...(warning ? { warning } : {}), text: `确认卡已发到群里, 还没人点 (卡 ${CONFIRM_TIMEOUT_MS / 60_000} 分钟内有效)。点了之后守护进程自动落盘, 结果会捎在你下一条收到的消息上 —— 不用重发。\n${renderPlan(shown(pl))}` });
     }));
 
     http.register("GET /mirror/cwd", async (req, res) => {

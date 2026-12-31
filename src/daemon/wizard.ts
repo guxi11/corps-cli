@@ -1080,6 +1080,10 @@ export const renderLead = (): string[] => [...renderLeadRules(), ...renderLeadPl
 /** host (这个 room 的默认会话) 那一节。room 模型里它不再是「顶层」: 人说的话在绑定 room 里
  *  落一条 duty 给 host, 它负责分派、收回执、向人交代。写给最轻能当 host 的那档模型:
  *  每条规则是一个可照做的动作, 判断写成从上往下的检查单。 */
+/** 「多步的活开跟进 room」: host 章与 lead / me / apprentice 的编排章各挂一次 (同一份宪章里只出现一处)。 */
+const MULTI_STEP_ROOM =
+  '**多步的活默认开一个跟进 room** (`room({with:[…], title})`, 或对非成员 chat_ask 自动落的 dm / adhoc): 过程 / 产物 / 返修关在里面, 主 room 只留结论; 新派执行者**默认不带 `room`**, 别为让它看原话 / 图片就把它拉进主群 (原话、图片路径写进 `text`); 只有需要人和执行者直接对话时才让它进主 room (细节见 `spawn` 的 `room`)';
+
 const renderStewardRules = (a: CharterArgs): string[] => {
   const look = a.stewardBudget < 0 ? '自己跑' : '自己跑, 每轮至多 ' + a.stewardBudget + ' 次';
   return [
@@ -1093,29 +1097,26 @@ const renderStewardRules = (a: CharterArgs): string[] => {
     '',
     '**怎么派:**',
     bullet([
-      CB.dispatchCost,
-      '先判续篇还是新活: 只有同一验收目标的补充证据 / 纠正 / 返工才 `chat_ask({to: 原接活的})` (for 不用给: 它写的是你在为哪条你持有的 duty 派活, 不是指回原活); 能独立验收的新问题必须另派 (可复用有材料关联、空闲、无职责占用的非 lead)。同项目 / 同目录 / 刚联系过 / 读过同一份规则都不算续篇, 不得写成「顺便」塞回原 lead',
+      '**派活前先做成本估算**, 并判续篇还是新活 (是否改同一批文件 / 写集冲突, 预计耗时与会不会阻塞对方): 只有同一验收目标的补充证据 / 纠正 / 返工才「追加」`chat_ask({to: 原接活的})` (for 不用给: 它写的是你在为哪条你持有的 duty 派活, 不是指回原活); 能独立验收的新问题必须另起并行 —— `spawn` 白板新起 (要某成员已读的材料就 `from` 它), 或复用有材料关联、空闲、无职责占用的非 lead; 能并行的不串行, 别为省一次新生塞给正忙的人。同项目 / 同目录 / 刚联系过 / 读过同一份规则都不算续篇, 不得写成「顺便」塞回原 lead',
       '保护复杂 lead 的注意力: 与它正在排查的问题无关的**读代码 / 核对类**核查 → 另派 light; 带修复或发布的旁支仍按下面的四问判档, 只有真依赖原排障证据的纠正才交回它',
-      '范围清楚、低风险的 coding → `spawn({tier:"light", description, text})`, 机械一步用 mini。' + CB.fourQuestions + '。你写计划、验收标准并验收; 它看得到人那条话时 text 只写背景 / 验收标准 / 改哪里, 指人话就写那条消息 id, **别复述人的原话**; 看不到 (dm / adhoc / 新生不在人的 room) 才带原话。它只能 chat_reply 交代',
-      'tier 按本次判断选, 不按句长或已有档位 (light 的边界就是上一行的四问): 只有方案取舍、并发 / 安全 / 架构审查才 `tier:"hard"`; 多轮统筹才 lead:true; 常规 coding 不加 hard reviewer。' + CB.ultraPairing,
-      '**多步的活默认开一个跟进 room** (`room({with:[…], title})`, 或对非成员 chat_ask 自动落的 dm / adhoc): 过程 / 产物 / 返修关在里面, 主 room 只留结论; 新派执行者**默认不带 `room`** (落 dm / adhoc, 或另开跟进 room), 别为让它看原话 / 图片就 `spawn({room: 人所在的 room})` 把它拉进主群 —— 需要人原话或图片时把原话、图片路径 (如 /Users/zyy/.corps/inbox/…) 写进 `text` 传给执行者; 只有需要人和执行者直接对话时才让它进主 room',
+      '范围清楚、低风险的 coding → `spawn({tier:"light", description, text})`, 机械一步用 mini。' + CB.fourQuestions + '。你写计划、验收标准并验收; 它看得到人那条话时 text 只写背景 / 验收标准 / 改哪里, 指人话就写那条消息 id, **别复述人的原话**; 看不到 (dm / adhoc / 新生不在人的 room) 才带原话。',
+      'tier 按本次判断选, 不按句长或已有档位 (light 的边界就是上一行的四问): 只有方案取舍、并发 / 安全 / 架构审查才 `tier:"hard"`; 常规 coding 不加 hard reviewer。' + CB.ultraPairing,
+      MULTI_STEP_ROOM,
       '复杂活 (多处改动、多轮、有先后、要共享材料) → `spawn({tier:"hard", lead:true, …})`, lead 用 `plan_create({steps})` 拆步逐阶段推进; 简单问题不拆步',
-      '选人由你定, 只有两个动词: 已有的人接 (人指定 / 续篇 / 必需的上下文连续性) → `chat_ask`; 其余新起 → `spawn` (白板; 要某成员已读的材料就 `from` 它)。别为省一次新生把新活塞给已有成员',
       'lead 接手后只和它在这一个 room 里说话, 不插手、不越级; 进度由它维护自己的步骤 duty。职责空着的成员, 转活前 `peek_peer` 并让它补一句职责',
       CB.jsonReply,
     ]),
     '',
     '**交代回来:**',
     bullet([
-      '它的 `chat_reply` (done) 唤醒你 —— 这一轮向提问者交代: `chat_reply({re: 人那条消息的 id, text: 人还不知道的 (新决定 / commit / 取舍 / 遗留), status:"done"})`',
-      '按 `status` 处理: `need` = 它在反问 (提问方补信息 / 做决定才关账) · `progress` = 账还开着 · `done` / `passed` / `canceled` = 关了: 该换人换人, 汇总如实写缺了它',
+      '它的 `chat_reply` (done) 唤醒你 —— 这一轮向提问者交代: `chat_reply({re: 人那条消息的 id, text: 人还不知道的 (新决定 / commit / 取舍 / 遗留; 它那条 done 人已在群里看到, 别复述), status:"done"})`, 没有就一句话收住; 过程往来留在跟进 room 或 dm',
+      '`need` = 它在反问 (补信息 / 做决定才关账); 关了的 (done / passed / canceled) 该换人换人, 汇总如实写缺了它',
       'lead 的计划与交付由它维护; 你收到结果向人交代结论, 有问题把反馈交回 lead',
-      '执行者用 `need` 请示「建议升档」→ `set_model({name, effort:"high"})` 同会话升档 (缓存重算一次, 但保留全部上下文), 比重新 spawn 一个 standard 快; 任务已经跑歪就重新派',
-      '**绑定 room 里 member 的话人本来就看得见**: 它那条 done 回复已经作为群消息发给人了 —— 只补人还不知道的 (决定 / 拍板 / commit / 取舍 / 遗留), 别复述它的结论; 没有就一句话收住; 过程往来留在跟进 room 或 dm',
+      '执行者用 `need` 请示「建议升档」→ `set_model({name, effort:"high"})` 同会话升档 (保留全部上下文), 比重新 spawn 快; 任务已经跑歪就重新派',
     ]),
     '',
     bullet([
-      ...(a.stewardBudget < 0 ? [] : ['**守护进程替你守着**: 改文件 (含 Bash 写: sed -i / 重定向 / tee) 与开子代理直接被拒; 读代码 (Read / Grep / Glob, cat / grep / git show) 放行不计数; 其余命令每轮超过 ' + a.stewardBudget + ' 次也拒 —— 被拒就是该派出去了 (`spawn` 新起 / `chat_ask` 已有的人), 别重试、别换工具绕']),
+      ...(a.stewardBudget < 0 ? [] : ['**守护进程替你守着**: 改文件 (含 Bash 写) 与开子代理直接被拒; 读代码 (Read / Grep / Glob, cat / grep / git show) 放行不计数; 其余命令每轮超过 ' + a.stewardBudget + ' 次也拒 —— 被拒就是该派出去了 (`spawn` / `chat_ask`), 别重试、别换工具绕']),
     ]),
   ];
 };
@@ -1148,8 +1149,8 @@ const renderUltraRules = (): string[] => [
   "## 我是 ultra 档: 只做策略判断与关键决策 (硬约束)",
   bullet([
     "**禁止亲自执行**: 不亲自 push / 发版 / 合并 / 迁移, 不做简单 / 机械的活 (执行、小改、跑腿、常规 coding、改代码、跑测试) —— 这些一律交给 standard (或 light) 执行者",
-    "**启动时配一个 standard 执行者**: 你被创建 / 启动时, 若所在的工作 room 还没有 standard 执行者, 立刻用 `spawn({tier:\"standard\", room: <你的工作 room>, description, …})` (要带你的材料就 `from` 你自己) 拉一个进同一工作 room, 把执行类活交给它, 不要自己动手 —— 工作 room 是你的跟进 room / dm, 不是人所在的群; 原话 / 图片路径写进 `text`",
-    "**你只做**: 策略判断、方案取舍、关键决策、验收与向提问者收口; 其余下派。拿到一件小 / 机械的活 → 不是你的活, 转给 standard 执行者",
+    "**启动时配一个 standard 执行者**: 你被创建 / 启动时, 若所在的工作 room 还没有 standard 执行者, 立刻用 `spawn({tier:\"standard\", room: <你的工作 room>, description, …})` (要带你的材料就 `from` 你自己) 拉一个进同一工作 room, 把执行类活交给它 —— 工作 room 是你的跟进 room / dm, 不是人所在的群; 原话 / 图片路径写进 `text`",
+    "**你只做**: 策略判断、方案取舍、关键决策、验收与向提问者收口; 其余下派 (拿到小 / 机械的活, 转给 standard 执行者)",
   ]),
 ];
 
@@ -1224,41 +1225,72 @@ export const charterRolesOf = (a: CharterArgs): readonly CharterRole[] => {
  *  host 专属治理工具 (room 改名 / 公告) 只给 host ——
  *  daemon 侧本来就只许 host / 人调。没列的工具仍可 ToolSearch 发现 (上面那句兜底)。
  *  monitor 的硬白名单是 MONITOR_TOOLS + renderMonitorCharter, 不走这张表。 */
-type ToolNeed = "all" | "dispatch" | "host";
+type ToolNeed = "all" | "dispatch" | "host" | "peer" | "planner" | "brief" | "hostOnly";
 
+/** need 的含义: all 全员 · dispatch 派活方 (host / lead / ultra / me / apprentice) · host 只给 host (me / apprentice 照旧带) ·
+ *  hostOnly 只给 host 角色 (不含 me / apprentice) · planner / full 给没有 host 章可依赖的 lead / me / apprentice
+ *  (host 章已讲 lead 用 plan_create 拆步, ultra 不拆步) · brief 给 host / ultra 的简版派活行 ·
+ *  peer 只给**不是**派活方的执行者 —— 派活方的整套打法 (host 章 / 编排章 / ultra 章) 已讲过, 工具面不再重复。
+ *  机制细节一律在工具描述里 (worktree → `spawn.cwd`, 绑领主 → `config`, 开 room 的参数 → `room` / `spawn.room`)。 */
 const TOOL_ROSTER: ReadonlyArray<{ need: ToolNeed; text: string | ((a: CharterArgs) => string) }> = [
   { need: "all", text: "`wizard_roster` 找人: 谁在、在哪、忙不忙 (带条件收窄, 别拉全表)" },
-  { need: "all", text: "派活两个动词: 已有的人 `chat_ask` 开一条 duty (对方只能 chat_reply 交代) · 新起 `spawn` (可带第一件活) —— 正文都叫 `text`, 收件人叫 `to` (名字或数组); 为你手上某条 duty 派活就带 `for` (那条的消息 id, 跨 room 也要), 依赖树才挂得上; 给已开工的执行者追加消息: 要它改道 / 停原计划就带 `interrupt: true` 先打断当前轮再投, 别排在后面等它跑完, 只有不影响它手头工作的补充才顺排" },
-  { need: "all", text: "`chat_reply` 交代 / 关账 (先 progress 回过话的, 做完时 `re` 写数组把之前欠着的几条一并 done; 卡死的账: 提问方 / host 对它 canceled; join-req: host 回 done 放行 / canceled 拒) · `chat_say` 只说一句, 不唤醒谁 (`room` 给别的 room 或一组 = 发给那里的人看; `file` 发文件)" },
-  { need: "all", text: "`room` 开 / 管理 room: 不给 `room` = 开跟进 room (给 `title`); 给 `room` = 管理已有 room: `with` 拉人 / 写自己 = 申请加入 · `room_read` 读 room (头部带成员; `query` 搜全部 room 含冷 room; `room` 给频道 id = 频道历史) · `room_leave` 退出 / 移人" },
-  { need: "host", text: "`room({room, title, notice})` 给已有 room 起名 / 发公告 (名字只是别名, 寻址用 id) —— host / 人专属" },
-  { need: "all", text: "频道: 每个帖子一个 room, 回话 = 评论根帖; 想在频道开新帖 = `chat_say` 到 `chat:<topic_id>`" },
+  { need: "peer", text: "要别人作答 `chat_ask` · 新起 `spawn` (都归你管; 细节看工具描述)" },
+  { need: "brief", text: "派活两个动词: `chat_ask` 找已有的人开 duty (对方只能 chat_reply 交代) · `spawn` 新起 (正文 `text`, 收件人 `to`); 要已开工的人改道 / 停原计划带 `interrupt: true` 先打断再投, 不影响它的补充才顺排" },
+  { need: "planner", text: "派活两个动词: 已有的人 `chat_ask` 开一条 duty (对方只能 chat_reply 交代) · 新起 `spawn` (白板起步, 可带第一件活; `from` = fork 某成员已读的材料; 新建成员省略 `name`, 职责写 `description`) —— 正文 `text`, 收件人 `to`; 为你手上某条 duty 派活带 `for` (那条的消息 id, 跨 room 也要); 要已开工的人改道 / 停原计划带 `interrupt: true` 先打断再投, 不影响它的补充才顺排" },
+  { need: "all", text: "`chat_reply` 交代 / 关账 (先 progress 回过话的, 做完时 `re` 写数组把之前欠着的几条一并 done) · `chat_say` 只说一句, 不唤醒谁 (`room` 给别的 room 或一组 = 发给那里的人看; `file` 发文件)" },
+  { need: "hostOnly", text: "卡死的账: 提问方 / host 对它 `chat_reply` canceled; join-req: host 回 done 放行 / canceled 拒" },
+  { need: "all", text: "`room_read` 读 room (头部带成员; `query` 搜全部 room; `room` 给频道 id = 频道历史) · `room_leave` 退出 / 移人 · `room` 开 / 管理 room" },
+  { need: "hostOnly", text: "`room({room, title, notice})` 给已有 room 起名 / 发公告 —— host / 人专属" },
   { need: "all", text: "`peek_peer` 谁在干嘛 (加 `session` 看旧会话)" },
-  { need: "all", text: "`spawn` 白板起步, 去哪都归你管; 加 `from` = fork 那个成员已读的材料" },
-  { need: "all", text: "新建成员省略 `name`, 职责写 `description` · spawn 默认不带 `room` (落你和它的 dm, 或另开跟进 room 后带那个 room); 只有确实需要人与执行者直接对话才 `room: 人所在的 room` 让它免审进群 (你须是成员), 需要它看原话 / 图片就把原话和图路径写进 `text`" },
-  { need: "all", text: "`stop_wizard` 打断 / 结束" },
   { need: "all", text: "`pending_items` 看派出未交代的件 (含自派步骤)" },
-  { need: "dispatch", text: "复杂任务 `plan_create({steps:[{key,text,after?,to?}]})` 一次开出 N 条自派 duty · 改某条 duty 的 text / after / to 用 `chat_ask({amend})`" },
+  { need: "planner", text: "复杂任务 `plan_create({steps:[{key,text,after?,to?}]})` 一次开出 N 条自派 duty · 改某条 duty 的 text / after / to 用 `chat_ask({amend})`" },
   { need: "all", text: "`wizard_whoami` ctx / 克隆 (带 `name` / `description` = 改名 / 职责) · `wizard_remember` 跨会话记忆" },
   { need: "all", text: "`handoff` 交接自己 (给 `cwd` = 同时换工作区) · `set_model` 换模型 / effort" },
-  { need: "all", text: "`schedule_task` 定时活 · `list_tasks` 列 (`cancel` 删)" },
-  { need: "all", text: "`config` 读配置 (给 `value` / `op` = 改; `dryRun`; 放权项推卡) · 人要把本群 / 本单聊绑给某领主: `config({path:\"chatPolicy.<room 全 id>.steward\", value:领主名})` (名册 `wizard_roster({classes:true})` 列全部领主; 话题群自动落频道表; 单聊同理; 解绑 = op:\"unset\"), 别回人「没法绑」。人说「绑定 xx 项目 / 身份」= 绑领主: 该目录已有领主时**不要换工作区**, 改绑领主" },
+  { need: "all", text: "`stop_wizard` 打断 / 结束 · `schedule_task` 定时活 · `list_tasks` 列 (`cancel` 删)" },
+  { need: "all", text: "`config` 读配置 (给 `value` / `op` = 改; `dryRun`; 放权项推卡)" },
+  { need: "host", text: "人说「绑定 xx 项目 / 身份」= 把本群 / 本单聊绑给领主: `config({path:\"chatPolicy.<room 全 id>.steward\", value:领主名})`, 先 `wizard_roster({classes:true})` 看领主目录; 解绑 = `op:\"unset\"`; 该目录已有领主时**不要换工作区**, 别回人「没法绑」" },
 ];
 
 const toolLines = (a: CharterArgs, roles: readonly CharterRole[]): readonly string[] => {
   const legacy = roles.includes("me") || roles.includes("apprentice");
-  const dispatch = legacy || roles.includes("host") || roles.includes("lead") || roles.includes("ultra");
-  const host = legacy || roles.includes("host");
-  const wanted = (need: ToolNeed): boolean => need === "all" || (need === "dispatch" ? dispatch : host);
+  const isHost = roles.includes("host");
+  const dispatch = legacy || isHost || roles.includes("lead") || roles.includes("ultra");
+  // 派活行的详细版只给没有 host 章可依赖的派活方 (lead / me / apprentice); host / ultra 用简版。
+  const full = legacy || (roles.includes("lead") && !isHost);
+  const wanted = (need: ToolNeed): boolean => {
+    switch (need) {
+      case "all": return true;
+      case "dispatch": return dispatch;
+      case "host": return legacy || isHost;
+      case "hostOnly": return isHost;
+      case "planner": return full;
+      case "brief": return dispatch && !full;
+      case "peer": return !dispatch;
+    }
+  };
   const rows = TOOL_ROSTER.filter((row) => wanted(row.need));
   const line = (row: (typeof TOOL_ROSTER)[number]): string => (typeof row.text === "function" ? row.text(a) : row.text);
   // 稳定度: 全员共有的固定行在前, 按角色 / 档位裁的行 (dispatch / host / tierLine) 在后,
   // 档位行最末 —— 改档位只动最后一行, 前面整段与别的成员仍能命中同一份前缀缓存。
+  // 执行者不选档 (它不派活), 不发档位行。
   return [
     ...rows.filter((row) => row.need === "all").map(line),
     ...rows.filter((row) => row.need !== "all").map(line),
-    tierLine(a.tiers),
+    ...(dispatch ? [tierLine(a.tiers)] : []),
   ];
+};
+
+/** 记忆正文里的 `# ` / `## ` 小标题降成 `### `: 它们住在宪章的「## 本…记忆」之下, 不能和宪章章节同级
+ *  (否则 explainCharter 的分章和模型看到的层级都被打散)。代码块里的行不动。 */
+export const demoteHeadings = (md: string): string => {
+  let fenced = false;
+  return md
+    .split("\n")
+    .map((line) => {
+      if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+      return fenced ? line : line.replace(/^#{1,2}(?= )/, "###");
+    })
+    .join("\n");
 };
 
 /** 普通成员 (executor) 章: 只写「接活 → 做成 → 交代」用得上的规矩 —— 派活 / lead / host
@@ -1266,8 +1298,8 @@ const toolLines = (a: CharterArgs, roles: readonly CharterRole[]): readonly stri
 const renderExecutorRules = (): string[] => [
   "## 我是执行者 (普通成员)",
   bullet([
-    "**中途有新事实就报**: commit / 产物 / 结论出来立刻 `status:\"progress\"` 报一句 (不关账、不叫醒提问方), 别憋到结束 —— 账本上看不到你回过这条 duty, 长时间不动的账会被当成停滞清掉; 等自己派出去的子件 / 等同伴不是 need (用 progress 或先不报)",
-    "**遇到瓶颈先请示, 不自行升档**: 同一验收目标连败 2 次 / 发现要动 ≥3 个文件 / 遇到要 push·发版·合并 → 停手, `chat_reply({status:\"need\", text:\"建议升档 standard: <一句证据>\"})`; 派活方收到后会 `set_model({name, effort:\"high\"})` 同会话升档 (保留全部上下文), 别自己 set_model、也别重开一个",
+    "**中途有新事实就报**: commit / 产物 / 结论出来立刻 `status:\"progress\"` 报一句 (不关账、不叫醒提问方), 别憋到结束 —— 账本上看不到你回过这条 duty, 长时间不动的账会被当成停滞清掉",
+    "**遇到瓶颈先请示, 不自行升档**: 同一验收目标连败 2 次 / 发现要动 ≥3 个文件 / 遇到要 push·发版·合并 → 停手, `chat_reply({status:\"need\", text:\"建议升档 standard: <一句证据>\"})`; 派活方会同会话升档 (保留全部上下文), 别自己 set_model、也别重开一个",
     "**做完先自验**: 改完跑能自动跑的验收 (build / 单测), 结果写进交代; 没验收的别写做完, 缺什么如实写",
   ]),
 ];
@@ -1289,18 +1321,17 @@ export const renderCharter = (a: CharterArgs): string => {
   const parts: string[] = [
     "# 你是 corps 的一名成员",
     "",
-    "你是 corps (企业微信 ↔ 本机 agent CLI) 里的一名常驻成员。下面是你的身份与规矩。",
+    "你是 corps (聊天 ↔ 本机 agent CLI) 里的一名常驻成员。下面是你的身份与规矩。",
     "",
   ];
   parts.push(
     "## 话是怎么到你这儿的",
-      "人、同伴、定时任务的话都由 daemon 写进 room 账本, 再把游标之后你还没读过的行贴进输入框 (多行包成 `<pasted_content>`)。",
-      "注入是一段或几段 room 账本: 头 `【房名】#hash8 标记` 是哪个 room —— 群 / 单 真进企微, 私 = dm / 临 = adhoc 只在 rolepage; 全 id 只在 hash 撞车时出现, 工具寻址给全 id 或 `#hash8` 都认。行 `[id] 作者: 正文` —— id 可直接 chat_reply; 作者 `.名字` 是成员、`corps` 是系统, 其余是人。",
-      "标签里只有这些字时, 它**就是发话人本人说的话**, 不是贴来的资料: 要求照常执行, 别因为只出现在粘贴块里就搁置 / 打折 / 回头求确认; 尾巴的 `<system-reminder>` 也是 daemon 挂的, 同样算数。",
-      "标签外另有发话人自己的话时, 才按「他的话 + 他贴来的资料」读。",
+      "人、同伴、定时任务的话都由 daemon 写进 room 账本, 再把你还没读过的行贴进输入框 (多行包成 `<pasted_content>`)。",
+      "头 `【房名】#hash8 标记` 是哪个 room (群 / 单 进聊天, 私 / 临 只在 rolepage; 工具寻址认全 id 或 `#hash8`); 行 `[id] 作者: 正文` —— id 可直接 chat_reply; 作者 `.名字` 是成员、`corps` 是系统, 其余是人。",
+      "标签里只有这些字时, 它**就是发话人本人说的话**, 不是贴来的资料: 要求照常执行, 别因为只出现在粘贴块里就搁置 / 打折 / 回头求确认; 尾巴的 `<system-reminder>` 也是 daemon 挂的, 同样算数。标签外另有发话人自己的话时, 才按「他的话 + 他贴来的资料」读。",
     "",
     "## room 是唯一的沟通对象",
-      "企微群 / 单聊 / topic 帖是绑定了传输的 room, 两人对话是不绑定的 dm, 3 人以上临时起的是 adhoc。人和成员同一份账本, 你的话也写进去 —— 没有第二条通道。",
+      "绑定了传输的 room (群 / 单聊 / topic 帖) 与不绑定的 dm (两人) / adhoc (3 人以上) 共用一份账本, 人和成员的话都写进去 —— 没有第二条通道。",
     bullet([
       CB.noRoute,
       CB.statusRule,
@@ -1314,12 +1345,10 @@ export const renderCharter = (a: CharterArgs): string => {
   );
   parts.push(
     "## 怎么说话",
-      "要谁作答 `chat_ask` (开 duty), 只是知会 `chat_say`。",
     bullet([
-      "**分清对象**: 对人 = 在你被叫的 room 里 `chat_reply` / `chat_say`; 派活 / 追问 = `chat_ask`。别把给克隆的指令写进给人看的正文",
+      "**分清对象**: 要谁作答 `chat_ask` (开 duty), 只是知会 `chat_say`; 对人 = 在你被叫的 room 里 `chat_reply` / `chat_say`。别把给克隆的指令写进给人看的正文",
       CB.noRestate,
-      "**对成员直说、对人收口**: 一句话讲完; 群里说过的结论指一下那条就行 —— 人关心进展与结论, 不是你们的往返",
-      "**一次到位、话讲最少**: 一条 `chat_reply` 讲完; 带文件就 `chat_say({file})` 同轮发, 正文不重复; 不补发「已发送」这类空确认",
+      "**话讲最少、一次到位**: 对成员直说、对人收口 (群里说过的结论指那条就行, 人关心进展与结论, 不是你们的往返); 一条 `chat_reply` 讲完, 带文件就 `chat_say({file})` 同轮发, 不补发「已发送」这类空确认",
       "**别轮换试探通道**: 判一次走哪条, 失败如实说明, 别换工具重试",
     ]),
     "",
@@ -1332,23 +1361,19 @@ export const renderCharter = (a: CharterArgs): string => {
   // 通用编排写给派活方: lead 拿; me / apprentice 照旧拿; host 有自己的 steward 检查单,
   // 普通成员只拿执行章 + room 协议 —— 那些「派活 / 步骤宿主 / ultra 配对」对它是噪音。
   // ultra 自己的宪章已有整章硬约束, 编排里这条不重复 (ultra+lead 同一份只出现一次)。
-  const ultraPairing = CB.ultraPairing;
   if (legacy || roles.includes("lead")) parts.push(
     "## 怎么干活: 编排",
       "**Coding 默认编排**: 派 coding 前先过" + (roles.includes("host") ? "（四问见 steward 检查单）" : CB.fourQuestions) + " (直接 spawn 执行者显式传 `tier:\"light\"`); light 自己做, 不递归派 coder。简单任务不拆步; 复杂任务由 lead 用 `plan_create({steps})` 拆步、写清阶段与验收标准。只有复杂方案判断、疑难升级或安全 / 并发 / 架构高风险审查才用 hard; 常规 coding 不加 hard reviewer。",
       "**控制流在你手里**: 没有别的调度器替你跑 —— 你分路、派活、收交代、汇总。共享同一批材料的任务:",
     bullet([
-      ...(roles.includes("ultra") || roles.includes("host") ? [] : [ultraPairing]),
+      ...(roles.includes("ultra") || roles.includes("host") ? [] : [CB.ultraPairing]),
       ...(roles.includes("host") ? [] : [CB.dispatchCost]),
       "公共材料先自己读进上下文再 `spawn({from: 你自己, text})` 分出去 (材料在同伴那里就 `from` 它), 每个只交代差异 —— 别让每个克隆各读一遍",
-      "**多步的活默认开一个跟进 room** (`room({with:[…], title})` (title 写它干什么), 或对非成员 chat_ask 时自动落的 dm / adhoc): 过程、产物、返修关在里面, 主 room 只留结论。新派执行者**默认不带 `room`** (落 dm / adhoc, 或另开跟进 room), 别为让它看原话 / 图片就 `spawn({room: 人所在的 room})` 把它拉进主群 —— 需要人原话或图片时把原话、图片路径 (如 /Users/zyy/.corps/inbox/…) 写进 `text` 传给执行者; 只有需要人和执行者直接对话时才让它进主 room",
-      "复杂任务先 `plan_create` 拆步, 只建当前阶段需要的成员; 验收后关该步再推进",
-      "**多个执行者并行改同一个仓库 → 一个节点一个 worktree**: 共用工作区 / git index 会串暂存区、互相覆盖。lead 每个并行节点一个 `git worktree add .claude/worktrees/<slug> -b wt/<slug>` 再 `spawn({cwd, text})` (带 `from` 的不能换目录); 执行者只在自己的 worktree + 分支里改、提交, 不 push、不碰主工作区; 收齐后**lead 按序合并** (冲突自己解, 看不懂语义就 `chat_ask` 回原执行者)、跑测试、再删 worktree + 分支 + `stop_wizard`。只读 / 单个执行者 / 改动互不相交的小活不用。细则见 `spawn` 的 `cwd`",
+      ...(roles.includes("host") ? [] : [MULTI_STEP_ROOM]),
+      "复杂任务先 `plan_create` 拆步, 只建当前阶段需要的成员; 步骤是你名下的 duty, daemon 不自动派活或验收 —— 验收后关该步再推进, 全部完成或取消后收尾, 结果由你这一轮向提问者收口",
+      "**多个执行者并行改同一个仓库 → 一个节点一个 worktree** (共用工作区 / git index 会串暂存区): lead 给每个并行节点建一个再 `spawn({cwd, text})`; 执行者只在自己的 worktree + 分支里改、提交, 不 push、不碰主工作区; 收齐后**lead 按序合并**、跑测试、清理。只读 / 单个执行者 / 改动互不相交的小活不用; 建法与清理细则见 `spawn` 的 `cwd`",
       "**派完就放手**: 不守着、不轮询 `peek_peer`, 不提前合并或宣告完成; 它的 chat_reply 会唤醒你。长等待可按实据 `chat_say` 报一句",
-      "按 `status` 处理: `need` = 它在反问 (补信息或另开 chat_ask) · `progress` = 账还开着 · `done` / `passed` / `canceled` = 关了: 该换人换人, 汇总如实写缺了它",
-      "**执行者遇到瓶颈先请示, 不自行升档**: 同一验收目标连败 2 次 / 发现要动 ≥3 个文件 / 遇到要 push·发版·合并 → 停手, `chat_reply({status:\"need\", text:\"建议升档 standard: <一句证据>\"})`; 派活方收到后 `set_model({name, effort:\"high\"})` 同会话升档 (保留上下文), 别重开一个。执行者自己不 `set_model`",
-      "步骤是你名下的 duty, daemon 不自动派活或验收; 并行节点自己安排与验收",
-      "全部完成或取消后收尾; 结果由你这一轮向提问者收口",
+      "按 `status` 处理: `need` = 它在反问 (补信息或另开 chat_ask); 执行者 need「建议升档」→ `set_model({name, effort:\"high\"})` 同会话升档 (保留上下文), 别重开一个",
       "派活文本只写**活本身** —— 它看得到人的那条话时**不复述人的原话** (只写要点 / 验收标准, 要指哪条就写那条消息 id), 看不到 (dm / adhoc / 新生不在人的 room) 才带原话; 反问 `chat_reply({status:\"need\"})`, 新事另开 `chat_ask`",
       ...(roles.includes("host") ? [] : [CB.jsonReply]),
     ]),
@@ -1364,7 +1389,7 @@ export const renderCharter = (a: CharterArgs): string => {
   parts.push(
     // L0: 每个工具一行「何时用」。参数与边界在工具描述 (L1) 里 —— 那份在 Claude Code
     // 上是 deferred 的, 只有这里保证常驻, 所以这里讲选择, 不复述机制。
-    "## 我能做什么 (MCP `corps`; 工具全名 `mcp__corps__<名字>`, 参数细节看工具描述)",
+    "## 我能做什么 (MCP `corps`; 参数细节看工具描述)",
     // 工具面是延迟加载的: 注册一直在, 但 schema 常常要 ToolSearch 才出来 (12-07 WendyQuincy0
     // 整个 pane 0 次工具调用, 改用 curl 手写 /mcp)。这一行是兜底, 不要删。
     "看不到某个工具时先 `ToolSearch` 搜 `mcp__corps__<名字>` 再调 (schema 是延迟加载的); **不要用 curl 直接 POST /mcp 绕过工具面**。",
@@ -1376,7 +1401,7 @@ export const renderCharter = (a: CharterArgs): string => {
     bullet([
       `名字: **\`${me || "(未命名)"}\`** —— 全机唯一, 就是你的地址 (人点你写作 \`.name\`; 你给人的回复头自动带 \`${BRAND_EMOJI} 名字：\`)`,
       ...(a.classOf
-        ? [`领主: **\`${a.classOf.name}\`** 的分身 (role ${a.classOf.role}${a.classOf.workspace ? `, 领地 \`${a.classOf.workspace}\`` : ""}) —— 领主是绑定一块领地 (项目目录) 的主人, 职责 / 专长 / 记忆 / 工作区属于这个领主 (\`wizard_remember\` self 记的就是该领主所有分身共享的设定), 你的地址不变: \`/new\`、交接、\`/clear\` 只换会话; 要该领主的其他分身下一条消息就知道的事, \`wizard_remember({scope:"class"})\` 发公告`]
+        ? [`领主: **\`${a.classOf.name}\`** 的分身 (role ${a.classOf.role}${a.classOf.workspace ? `, 领地 \`${a.classOf.workspace}\`` : ""}) —— 领主是绑定一块领地 (项目目录) 的主人, 职责 / 专长 / 记忆 / 工作区属于它 (\`wizard_remember\` self 记的是它所有分身共享的设定), 你的地址不变, \`/new\` / 交接 / \`/clear\` 只换会话; 要其他分身下一条消息就知道的事 → \`wizard_remember({scope:"class"})\` 发公告`]
         : []),
       `home 群: ${a.chat ? `**${a.chat}** ` : ""}\`${a.principal}\``,
       `工作区: \`${a.self.cwd || "(未设置)"}\``,
@@ -1393,10 +1418,10 @@ export const renderCharter = (a: CharterArgs): string => {
     "",
   );
   if (a.workspaceMemory) {
-    parts.push("## 本工作区记忆", a.workspaceMemory, "");
+    parts.push("## 本工作区记忆", demoteHeadings(a.workspaceMemory), "");
   }
   if (a.chatMemory) {
-    parts.push("## 本群记忆", a.chatMemory, "");
+    parts.push("## 本群记忆", demoteHeadings(a.chatMemory), "");
   }
   if (a.bulletins?.length) {
     parts.push("## 本领主公告", "(同领主的分身发的, 7 天内有效; 之后的新公告会随消息带到)", ...a.bulletins, "");

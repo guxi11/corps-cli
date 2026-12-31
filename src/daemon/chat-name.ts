@@ -42,13 +42,17 @@ export const chatNameOf = (cfg: Config, target: string): string => {
   return entries(cfg).find(([, p]) => p === base)?.[0] ?? "";
 };
 
+/** 写的就是 base principal 形 (`chat:wr…` / `feishu:chat:oc_…` / `user:…`), 不是聊天名别名。 */
+export const isBaseRef = (ref: string): boolean =>
+  /^(?:chat|user|group|external_user):[^#/]+(?:#[^#/]+)?$/.test(stripNs(normChatName(ref ?? "")));
+
 /** 当前聊天全名或 canonical principal/target key → base principal; friendly wizard 地址不解析。
  *  名字解析只对存量冻结标签生效 —— 新聊天没有名字, 一律直接给 principal。 */
 export const chatBaseOf = (cfg: Config, ref: string): string => {
   const r = normChatName(ref ?? "");
   if (!r) return "";
   // 传输命名空间前缀 (feishu: / slack:) 可选: `feishu:chat:oc_…` 与 `chat:wr…` 同为 base principal。
-  if (/^(?:chat|user|group|external_user):[^#/]+(?:#[^#/]+)?$/.test(stripNs(r))) return baseOfKey(r);
+  if (isBaseRef(ref)) return baseOfKey(r);
   if (/^(?:chat|user|group|external_user):/.test(stripNs(r)) || /[#/]/.test(r)) return "";
   const f = fold(r);
   return entries(cfg).find(([n]) => fold(n) === f)?.[1] ?? "";

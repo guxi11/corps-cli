@@ -169,17 +169,33 @@ export const groupRows = (ns: readonly Notice[], cwd: string): string[] => {
 
 /** 群况快照的一行: 此刻在这个聊天里、与收件人相关的一个 wizard。
  *  `ctx` / `cold` 读不到 (没有会话) 就缺: 表里留空, 不是 0 / 热。 */
-export interface SnapRow { name: string; state: "busy" | "parked" | "idle" | "-"; ctx?: number; cold?: boolean; job: string }
+export interface SnapRow { name: string; state: "busy" | "parked" | "idle" | "-"; ctx?: number; cold?: boolean; job: string; over?: boolean }
 export const SNAP_MAX = 16;
 /** CSV 的值: 有逗号 / 引号才加引号 (内部引号双写)。 */
 const csv = (s: string): string => (/[",]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
 const kTok = (n: number | undefined): string => (n === undefined ? "" : `${Math.round(n / 1000)}k`);
 const cacheOf = (cold: boolean | undefined): string => (cold === undefined ? "" : cold ? "cold" : "warm");
+/** 推送表里逐行列的 = 此刻能直接接活、或正在干活的: 忙 / 挂在审批卡上, 或空闲且缓存热且 ctx 没过交接线。
+ *  无会话 (`-`)、缓存已冷、ctx 过线的不逐行列 —— 对派活没用, 想复用它们时 wizard_roster 兜底 (§8.2 ①)。
+ *  冷热 / ctx 读不到 (`undefined`) 不算冷, 不算满: 读不到 ≠ 不能接。 */
+export const isHot = (r: SnapRow): boolean =>
+  r.state === "busy" || r.state === "parked" || (r.state === "idle" && !r.cold && !r.over);
+/** 合成一行的个数提示: 各类各报个数, 指路 wizard_roster。没有被滤掉的 = 无此行。 */
+export const hiddenLine = (rest: readonly SnapRow[]): string[] => {
+  const n = (f: (r: SnapRow) => boolean): number => rest.filter(f).length;
+  const parts = [
+    [n((r) => r.state === "-"), "no-session"],
+    [n((r) => r.state !== "-" && !!r.over), "over-handoff-line"],
+    [n((r) => r.state !== "-" && !r.over && !!r.cold), "cold"],
+  ].filter(([k]) => k).map(([k, w]) => `${k} ${w}`);
+  return rest.length ? [`+${rest.length} not listed (${parts.join(" · ")}) — wizard_roster`] : [];
+};
 /** 快照 → `name,state,ctx,cache,job` 表; 太多就截断并指路 wizard_roster。 */
-export const renderSnapshot = (rows: readonly SnapRow[]): string[] => [
-  "name,state,ctx,cache,job",
+export const renderSnapshot = (rows: readonly SnapRow[], rest: readonly SnapRow[] = []): string[] => [
+  ...(rows.length ? ["name,state,ctx,cache,job"] : []),
   ...rows.slice(0, SNAP_MAX).map(snapRow),
   ...(rows.length > SNAP_MAX ? [`…(+${rows.length - SNAP_MAX}) wizard_roster`] : []),
+  ...hiddenLine(rest),
 ];
 /** reminder 名册的活跃阈值: 超过 2 天没活动的冷绑定不进表 (full / delta 同一口径)。
  *  wizard_roster 的全表语义不变 —— 只滤这份推送。 */
@@ -193,10 +209,9 @@ export const activeRows = (rows: readonly TimedSnapRow[], now = Date.now()): Sna
     .filter((r) => r.state === "busy" || r.state === "parked" || !r.touch || now - r.touch <= ROSTER_ACTIVE_MS)
     .map(({ touch: _, ...r }) => r);
 
-/** 一行快照「变没变」的口径: ctx 按 CTX_STEP 分档 —— 每轮涨几 k 不值得再说一遍, 跨档 (含 COLD_GATE 100k) 才说。 */
-export const CTX_STEP = 50_000;
-const sigOf = (r: SnapRow): string =>
-  [r.state, r.ctx === undefined ? "" : Math.floor(r.ctx / CTX_STEP), cacheOf(r.cold), r.job].join("|");
+/** 一行快照「变没变」的口径: 只认 state (忙 / 闲 / 挂起) 与职责。ctx 跨档、冷热翻转不再算变 (§8.2 ②):
+ *  那两个量是派活那一刻才要的, 那一刻 chat_ask 的成本估算与 wizard_roster 都给得出; 推了几轮后也已过期。 */
+export const sigOf = (r: SnapRow): string => [r.state, r.job].join("|");
 /** 记「上次告诉它的这一行」的键。 */
 const valKey = (r: SnapRow): string => `v:${r.name}=${sigOf(r)}`;
 const snapRow = (r: SnapRow): string => [r.name, r.state, kTok(r.ctx), cacheOf(r.cold), csv(clip(r.job))].join(",");
@@ -214,19 +229,25 @@ const subsumed = (n: Notice): boolean => n.op === "born" || n.op === "ended" || 
 export const rosterPart = (ns: readonly Notice[], cwd: string, snap?: () => readonly SnapRow[]): Part => (seen) => {
   const fresh = [...new Map(netNotices(ns).map((n) => [renderNotice(n, cwd), n] as const))].filter(([r]) => !seen(`r:${r}`));
   const full = !seen("roster:full");
-  const now = snap?.().slice(0, SNAP_MAX);
-  const table = full ? now : undefined;
-  const moved = full ? [] : (now ?? []).filter((r) => seen.latest(`v:${r.name}=`) !== valKey(r));
-  if (table?.length) {
+  const all = snap?.();
+  const hot = (all ?? []).filter(isHot);
+  const rest = (all ?? []).filter((r) => !isHot(r));
+  // 变动行: 现在列得出的 (热的) 与上次告诉过它的 (有基线的, 状态变了照推) 才比; 没告诉过它又不热的不新增噪声。
+  const moved = full ? [] : (all ?? []).filter((r) => {
+    const last = seen.latest(`v:${r.name}=`);
+    return last !== valKey(r) && (isHot(r) || last !== undefined);
+  }).slice(0, SNAP_MAX);
+  const table = full && all && (hot.length || rest.length) ? hot : undefined;
+  if (table) {
     const notes = fresh.filter(([, n]) => !subsumed(n));
     return {
       text: renderReminder({ corps: "roster" }, [
         // 列义只随整表给 (每个窗口一次), 变动行不重复。c 列只在点名 `to` / chat_ask 时要看。 delegate 不点名时自己算冷热。
         "Members now (truth: wizard_roster; FYI, don't reply). state: busy|parked|idle|-=no session; cache cold = waking rewrites its whole ctx.",
-        ...renderSnapshot(table),
+        ...renderSnapshot(table, rest),
         ...groupRows(notes.map(([, n]) => n), cwd).map((r) => `- ${r}`),
       ]),
-      keys: ["roster:full", ...table.map(valKey), ...fresh.map(([r]) => `r:${r}`)],
+      keys: ["roster:full", ...table.slice(0, SNAP_MAX).map(valKey), ...fresh.map(([r]) => `r:${r}`)],
     };
   }
   if (!fresh.length && !moved.length) return none;

@@ -149,6 +149,11 @@ const Channel = z.object({
   monitor: z.object({
     enabled: z.boolean().default(true).describe("为需要感知的 room 自动建一个 perceptron (没点名的人话由它判该谁回应)"),
     tier: z.string().default("light").describe("perceptron 使用的模型档位 (读账本 + 一次判断, 轻档够)"),
+    mode: hot(z.enum(["auto", "oneshot", "pane"]).default("auto").describe("perceptron 怎么判: auto (缺省) = 后端有一次性 (`-p`) 模式 (claude / claude-internal / tclaude / codebuddy) 就 oneshot, 没有 (codex) 回 pane; oneshot = 每句待判人话一次无工具 `-p` 调用, 输入 = monitor 笔记 / 群记忆 + 候选成员职责 + 最近 recent 条消息, 失败 / 超时直接交 host, 不占 pane (后端不支持时告警一次并回 pane); pane = 旧的常驻会话 (room_activate)。每次唤醒现读")),
+    recent: hot(z.number().int().min(1).max(50).default(5).describe("oneshot 判决带最近多少条对话")),
+    timeoutSec: hot(z.number().int().min(5).max(600).default(60).describe("oneshot 判决单次调用超时 (秒; 只计子进程跑的时间, 不含排队), 超时交 host")),
+    maxConcurrent: knob(z.number().int().min(0).default(2).describe("oneshot 判决的全局并发上限 (所有 room 合计同时最多几个 `-p` 子进程; 本机内存小, 每个约 200~300MB): 超限的按到达顺序排队, 不丢、不插队; 0 = 不限 (撤掉这道闸)"), { gate: "card", apply: "hot" }),
+    isolateSettings: hot(z.boolean().default(true).describe("oneshot 判决给 claude 加 `--setting-sources project`: 不读用户级 settings (用户 SessionStart hook 注入的上下文 / 插件 / hooks 不进判决), 判决本来只需要 prompt; 若你的 claude 把 API 地址 / key 放在 ~/.claude/settings.json 的 env 里, 判决连不上时关掉它。只对 claude (已实测), 其余后端不加")),
   }).default({}),
   // 频道历史的本地缓存 (daemon/channel-store.ts) 与「给 wizard 看多少」的口径
   // (daemon/channel-context.ts)。官方接口仍是事实来源: 本地只做最近上下文与回填,

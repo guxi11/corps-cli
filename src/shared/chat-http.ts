@@ -10,13 +10,13 @@
 //   GET /api/world        → 二部图: rooms + wizard/人 节点 + 家谱图层 + plans / 日程
 //   GET /api/room         → 一个 room 的快照 + 历史分页 (before / limit)
 //   GET /api/wizard       → 一个 wizard 的名片 + 与它相关的消息 (它说的 + 指向它的)
-//   GET /api/turn         → 遗留: 一条消息对应的那一轮的过程框 HTML (前端已不再调用; rolepage 走 /api/steps + /api/tool, 保留兼容老调用方/测试)
 //   GET /api/steps        → 一轮的步骤时间线 (turn= 按轮 id; uid= 按成员取它此刻开着的那一轮, 取不到带 why) (结构化: 类别 / 工具 / 参数摘要 / 耗时 / 状态; 右栏「过程」模式画它, 正文仍走 /api/tool)
 //   GET /api/tool         → 一次工具调用的展开正文 —— 过程框的第二级, 展开时才取 (data 纯数据; html 仅过渡期兜底)
 //   GET /api/transcript   → 一个 wizard 的完整上下文历史 (整个会话 transcript 的连续时间线, 可翻页; sid= 选旧会话, at/i= 取一项全文)
 //   GET /api/charter      → 一个 wizard 出生时被压进系统提示的宪章
 //   GET /api/search       → ⌘K: 搜 room 名 / 成员 / 消息正文 (账本全量)
 //   GET /api/duties       → duty 账 (前端只剩左栏对话列表读它的 tree): duty 分五列 (超时 / 开着 / 完成 / 取消·passed / 陈年), 带时间范围与当事人 / room / 频道过滤; tree=1 另给进展树 (按 for 串成的森林)
+//   GET /api/me           → 「我」面板: 登录人自己的 me 画像 / 规则 / 影子对账 (shared/me-view.ts; 只给本人, 只 daemon 侧有读口)
 //   GET /api/stats        → 统计视图: 按模型的用量 / 延迟 / tok/s / 并行数, win=6h/24h/7d/30d (shared/stats.ts, 读 <stateDir>/stats)
 //
 // 资源路由 (GET /role · /chat/app.*) 不校验任何东西 —— 它们是纯静态前端代码, 不含会话数据 (没登录时前端要靠它画登录框)。
@@ -39,7 +39,8 @@ import { isMark, isTurn, turnDone } from "./chat-view.js";
 import { buildWorld, EMPTY_FACTS, withChatNameFallback, withData, type WorldFacts } from "./world.js";
 import { factsDigest } from "./facts-stable.js";
 import { scopeExtraInputs, scopeWakeInput } from "./monitor-scope.js";
-import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, monitorRounds, verdictFacts, type ChannelOf, lastSaidAt, memberNotes, roomCreatedAt, toRoomMsg, whoRef, wizardMessages, wokeRows, type MonitorRoundFact, type RoomFact, type RoomMsg } from "./room-view.js";
+import { legacyMeRooms } from "./me-legacy.js";
+import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, monitorRounds, verdictFacts, type ChannelOf, type OneShotFact, lastSaidAt, memberNotes, roomCreatedAt, toRoomMsg, whoRef, wizardMessages, wokeRows, type MonitorRoundFact, type RoomFact, type RoomMsg } from "./room-view.js";
 import { hasMonitor, roomHash, unnamedWizard, unreadCount, whoKey, type CardDetailWire, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
 import { scopeFacts, scopeStates, viewScope, visibleTurnIds, type ViewScope } from "./view-scope.js";
 import { channelOf, makeDirectory, roleInfo, roleStats, sessionsOf, spanKey, type SessionSpan } from "./role-view.js";
@@ -49,7 +50,7 @@ import { renderToolBody, toolBodyData } from "./detail-render.js";
 import { streamPage } from "./stream-page.js";
 import { scrubNames } from "./display-names.js";
 import { webShownTitle } from "./web-room.js";
-import { cardRow, isInjection, noteRow, renderTurnBox, roomDeco, spokenTurn, wireMsg, withNotes, wizardStream } from "./role-render.js";
+import { cardRow, noteRow, wireMsg, withNotes, wizardStream } from "./role-render.js";
 import { searchRooms } from "./room-search.js";
 import { accessPointsOf, classifyRoom, kindShortOf, withRoomClass } from "./room-class.js";
 import { laneDeps, type LaneDep } from "./lane-deps.js";
@@ -61,10 +62,12 @@ import { foldWebPairs, mergedHistory } from "./web-pair.js";
 import { STALE_MS } from "./duty-tree.js";
 import { chatScript, chatStyles, chatVendor, renderChatPage } from "./chat-render.js";
 import type { Asset } from "./web-assets.js";
+import { redactedStore, redactTl } from "./redact.js";
 import type { DetailRecord, DetailStore, MarkDetailRecord, TurnDetailRecord } from "./detail-store.js";
 import type { SeenLog } from "./seen-log.js";
 import { isParBucket, isWin, parBucketOk, type WinName } from "./stats.js";
 import type { StatsReader } from "./stats-store.js";
+import type { MeReader } from "./me-view.js";
 import { itemAt, pageBefore, resolveSid, type ByteSource, type SessionPick } from "./transcript-view.js";
 
 export type SimpleHandler = (req: IncomingMessage, res: ServerResponse, url: URL) => void;
@@ -112,7 +115,6 @@ export interface ChatRoutes {
   world: SimpleHandler;
   room: SimpleHandler;
   wizard: SimpleHandler;
-  turn: SimpleHandler;
   steps: SimpleHandler;
   tool: SimpleHandler;
   transcript: SimpleHandler;
@@ -120,6 +122,8 @@ export interface ChatRoutes {
   search: SimpleHandler;
   duties: SimpleHandler;
   stats: SimpleHandler;
+  /** 「我」面板: 登录人自己的 me 画像 / 规则 / 影子对账 (shared/me-view.ts)。只给本人, 只在 daemon 侧可读。 */
+  me: SimpleHandler;
   /** `/detail?id=` 这种不走路由表的单条详情页的闸: 登录了、且这条记录在登录人的可见范围内才放行 (非 turn 的记录 = 工具 / 审批原文, 一律不给)。 */
   canView: (req: IncomingMessage, url: URL) => Promise<{ ok: true } | { ok: false; status: 401 | 403 | 404 | 503; error: string }>;
 }
@@ -364,7 +368,10 @@ const ledgerIndex = (states: readonly RoomState[]): Ledger => {
   };
 };
 
-export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider, _seen?: SeenLog, rooms?: RoomReader, channelResolver?: ChannelOf, stats?: StatsReader, transcripts?: TranscriptReader, access?: ViewAccess): ChatRoutes => {
+export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvider, _seen?: SeenLog, rooms?: RoomReader, channelResolver?: ChannelOf, stats?: StatsReader, transcripts?: TranscriptReader, access?: ViewAccess, meReader?: MeReader): ChatRoutes => {
+  // 出门唯一入口: 此后 store.get / list 读到的 turn 记录, 工具 input / result 都已脱敏 (副本, 原记录不动) ——
+  // /api/steps · 过程摘要 · 实时「正在」· 客户端渲染都从这里读, 不会有一路漏过。
+  const store = redactedStore(rawStore);
   // room 账本在手边 (daemon / 同机 svr) 就以账本为准重建 rooms —— 推送快照只补认表,
   // 不然 daemon 没重启时这里会一直是旧的一份 (比如人节点缺失)。
   const liveRooms = (t: Ticket): RoomReader | undefined =>
@@ -421,7 +428,10 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     // 账本里存的 title / 预览带着成员的注册名 (web · z ↔ .me-feishu-ou_…): 与消息正文同一张别名表换成显示名。
     const scrub = scrubNames(f.nameAliases);
     const shown = (r: RoomFact): RoomFact => ({ ...r, title: webShownTitle(r.id, scrub(r.title)), ...(r.last ? { last: { ...r.last, preview: scrub(r.last.preview) } } : {}) });
-    return states.length ? { ...f, rooms: buildRoomFacts(states, namesOf(f), chFrom(f), archived).map(shown) } : f;
+    // 旧编码遗留的 me-room (有现役兄弟) 只在列表层折掉: 账本不动, 直接点名仍可读。
+    const hidden = legacyMeRooms([...states, ...archived].map((s) => s.id));
+    const visible = (s: RoomState): boolean => !hidden.has(s.id);
+    return states.length ? { ...f, rooms: buildRoomFacts(states.filter(visible), namesOf(f), chFrom(f), archived.filter(visible)).map(shown) } : f;
   };
   /** provider 给的原始快照 (daemon: 带 TTL 的采集; svr: 推来的那份); 取不到 = 占位。 */
   const rawFacts = (t: Ticket): Promise<WorldFacts> => Promise.resolve(facts ? facts(t.src) : EMPTY_FACTS).catch(() => EMPTY_FACTS);
@@ -682,7 +692,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
           }
           if (!rounds.length) return { monitorRounds: rounds, ...(monitorShared ? { monitorShared: true } : {}) };
           type Extra = { tool: string; args?: string; text: string };
-          type Rec = { wakeInput: string; extraInputs: Extra[]; turnId: string };
+          type Rec = { wakeInput: string; extraInputs: Extra[]; turnId: string; oneshot?: OneShotFact; room?: string };
           const byRe = new Map<string, Rec>();
           const norm = (x: string): string => String(x || "").trim().replace(/^#/, "");
           const shortTool = (x: unknown): string => String(x || "").replace(/^.*__/, "");
@@ -692,6 +702,15 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
           {
             for (const rec of recentRecords(store.list(), Date.now() - HORIZON_MS)) {
               if (!sameSrc(ticket.src)(rec)) continue;
+              // 一次性判决 (oneshot) 没有 pane turn: 输入 = 喂给模型的 prompt, 输出 = 模型原文 (perceive 记录, 一句人话一条)。
+              if (rec.kind === "perceive") {
+                const re = norm(rec.re);
+                if (re && !byRe.has(re)) byRe.set(re, {
+                  wakeInput: rec.input, extraInputs: [], turnId: rec.id, room: rec.room,
+                  oneshot: { outcome: rec.outcome, ms: rec.ms, ...(rec.output !== undefined ? { output: rec.output } : {}), ...(rec.why ? { why: rec.why } : {}), ...(rec.model ? { model: rec.model } : {}) },
+                });
+                continue;
+              }
               if (!isTurn(rec) || !rec.target || !/#monitor(?:-\d+)?$/.test(rec.target)) continue;
               const results = new Map<string, string>();
               for (const it of rec.items ?? []) if (it.t === "tool_result") results.set(it.toolUseId, it.body);
@@ -722,6 +741,8 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
           const enriched = rounds.map((rr) => {
             const rec = byRe.get(norm(rr.re || rr.id)) || byRe.get(norm(rr.id));
             if (!rec) return rr;
+            // oneshot 的 prompt 只含它那一个 room 的内容: 那个 room 可见就整份给, 否则一个字都不给。
+            if (rec.oneshot) return visible && !visible.has(rec.room ?? "") ? rr : { ...rr, wakeInput: rec.wakeInput, oneshot: rec.oneshot, turnId: rec.turnId };
             const wake = visible ? scopeWakeInput(rec.wakeInput, visible) : rec.wakeInput;
             const extras = visible ? scopeExtraInputs(rec.extraInputs, visible) : rec.extraInputs;
             return { ...rr, ...(wake ? { wakeInput: wake } : {}), ...(extras.length ? { extraInputs: extras } : {}), turnId: rec.turnId };
@@ -1001,22 +1022,6 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     json(res, 200, { ok: true, data, html: renderToolBody(r, use) });
   });
 
-  /** 一条消息对应的那一轮的过程框。 */
-  const turn: SimpleHandler = withTicket((ticket, url, res) => {
-    const r = store.get(url.searchParams.get("turn") ?? "");
-    if (!r || !isTurn(r) || !sees(ticket)(r)) {
-      json(res, 404, { ok: false, error: "未找到这一轮" });
-      return;
-    }
-    void getFacts(ticket).then((f) => {
-      const lx = ledgerIndex(statesNow(ticket));
-      const deco = roomDeco(makeDirectory(listRecent(ticket), f), { chatLabel: roomShortOf(f), repliesOf: lx.repliesOf, lookup: lx.lookup });
-      // room 视图点开的过程框: 气泡就是那一行账本本身, 框里的 CLI 原话 (账本时代) 一律是过程。
-      const era = r.createdAt >= lx.roomFrom || isInjection(r);
-      json(res, 200, { ok: true, html: renderTurnBox(spokenTurn(r, [], era), ticketRecords(store.list(), ticket), Date.now(), deco) });
-    });
-  });
-
   /** 一轮的步骤时间线 (右栏「过程」模式): 结构化数据, 不是 HTML —— 每步一行由前端画, 正文点开才去 /api/tool 取。
    *  `live` = 这一轮还没收口 (前端据此继续轮询)。 */
   const stepsJson = (r: TurnDetailRecord) => ({ ok: true, turn: r.id, steps: stepsOf(r.items, !r.closed, r.id), line: activityLine(digestTurn(r.items)), live: !r.closed });
@@ -1063,11 +1068,11 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         if (at !== undefined) {
           const item = itemAt(src, at, num("i") ?? 0);
           if (!item) { json(res, 404, { ok: false, error: "这一项已读不到" }); return; }
-          json(res, 200, { ok: true, item });
+          json(res, 200, { ok: true, item: redactTl(item) });
           return;
         }
         const page = pageBefore(src, num("before"), Math.min(Math.max(num("limit") ?? 60, 1), 200));
-        json(res, 200, { ok: true, available: true, role, sessions: picks, sid: pick.sid, ...page });
+        json(res, 200, { ok: true, available: true, role, sessions: picks, sid: pick.sid, ...page, items: page.items.map(redactTl) });
       } catch (e) { json(res, 500, { ok: false, error: String((e as Error)?.message ?? e) }); }
     }).catch((e: unknown) => { if (!res.headersSent) json(res, 500, { ok: false, error: String((e as Error)?.message ?? e) }); });
   });
@@ -1152,7 +1157,8 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
         ...(url.searchParams.get("room") ? { room: url.searchParams.get("room")! } : {}),
         ...(url.searchParams.get("channel") ? { channel: url.searchParams.get("channel")! } : {}),
         ...(num("limit") !== undefined ? { limit: num("limit")! } : {}),
-        ...(treeLimitParam !== undefined ? { treeLimit: treeLimitParam } : keys.length ? { treeLimit: 200 } : {}),
+        // keys= 只回 details 不回树: 在整片森林里找目标卡 (不受 200 一页的上界, 翻过很多页之后点的卡才找得到)。
+        ...(keys.length ? { treeLimit: Number.MAX_SAFE_INTEGER, treeUncapped: true } : treeLimitParam !== undefined ? { treeLimit: treeLimitParam } : {}),
         ...(treeOffsetParam !== undefined ? { treeOffset: treeOffsetParam } : {}),
         ...(treeOn ? { tree: true } : {}),
       }, { names: n, now, thresholds, known: (uid) => uids.has(uid) || !!f.names?.[uid] || memberUids.has(uid), channelOf: ch, channelName: (id) => n.roomLabel(channelBaseOf(id)),
@@ -1180,6 +1186,19 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
       json(res, 200, { ok: true, at: now, ...board, enriched, loaded: states.length, archived: ticket.view!.all ? (ledger.archived?.() ?? []).length : 0 });
     });
   });
+
+  /** 「我」面板的数据。画像是每用户私有的 (设计 global-me-proposal §3.3: 不进他人宪章、不上 svr), 所以:
+   *  不走 withTicket (票据只负责定位, 与「谁的画像」无关); 取的目录永远是登录人自己的, 没有「看别人」的参数,
+   *  `Viewer.all` (测试口) 也不放开; 登录人必须是人; 没有读口 (独立 svr) = available:false。 */
+  const meRoute: SimpleHandler = (req, res) => {
+    void (async () => {
+      const viewer = access ? await Promise.resolve(access.authn(req)).catch(() => undefined) : undefined;
+      if (!viewer) { json(res, 401, { ok: false, error: NEED_LOGIN, login: true }); return; }
+      if (viewer.who.kind !== "human") { json(res, 403, { ok: false, error: "只有人有自己的 me 画像" }); return; }
+      if (!meReader) { json(res, 200, { ok: true, available: false }); return; }
+      json(res, 200, { ok: true, available: true, at: Date.now(), ...meReader.read(viewer.who.id) });
+    })().catch((e: unknown) => { if (!res.headersSent) json(res, 500, { ok: false, error: String((e as Error)?.message ?? e) }); });
+  };
 
   /** 统计视图。读口缺 / 不归这张票据的来源 (多 daemon 共 svr) = available:false, 前端说一句「读不到」, 不报错。 */
   const statsRoute: SimpleHandler = withTicket((ticket, url, res) => {
@@ -1225,7 +1244,7 @@ export const createChatRoutes = (store: DetailStore, facts?: WorldFactsProvider,
     return rec && isTurn(rec) && view.recordOk(rec) ? { ok: true } : { ok: false, status: 403, error: "这条记录不在你的可见范围内" };
   };
 
-  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), assets, world, room, wizard, turn, steps, tool, transcript, charter, search, duties, stats: statsRoute, canView };
+  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), assets, world, room, wizard, steps, tool, transcript, charter, search, duties, stats: statsRoute, me: meRoute, canView };
 };
 
 /** Path → handler map; the daemon registers each, svr dispatches through it. */
@@ -1238,7 +1257,6 @@ export const chatRouteTable = (routes: ChatRoutes): Record<string, SimpleHandler
   "GET /api/world": routes.world,
   "GET /api/room": routes.room,
   "GET /api/wizard": routes.wizard,
-  "GET /api/turn": routes.turn,
   "GET /api/steps": routes.steps,
   "GET /api/tool": routes.tool,
   "GET /api/transcript": routes.transcript,
@@ -1246,10 +1264,11 @@ export const chatRouteTable = (routes: ChatRoutes): Record<string, SimpleHandler
   "GET /api/search": routes.search,
   "GET /api/duties": routes.duties,
   "GET /api/stats": routes.stats,
+  "GET /api/me": routes.me,
 });
 
 /** Route keys, single-sourced so the daemon's registration can't drift. */
 export const CHAT_ROUTE_KEYS = [
   "GET /role", "GET /chat/app.css", "GET /chat/app.js", "GET /chat/vendor.js", "GET /chat/assets",
-  "GET /api/world", "GET /api/room", "GET /api/wizard", "GET /api/turn", "GET /api/steps", "GET /api/tool", "GET /api/transcript", "GET /api/charter", "GET /api/search", "GET /api/duties", "GET /api/stats",
+  "GET /api/world", "GET /api/room", "GET /api/wizard", "GET /api/steps", "GET /api/tool", "GET /api/transcript", "GET /api/charter", "GET /api/search", "GET /api/duties", "GET /api/stats", "GET /api/me",
 ] as const;

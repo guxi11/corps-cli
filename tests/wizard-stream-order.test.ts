@@ -52,11 +52,10 @@ const run = async (): Promise<void> => {
   const rows = r.stream as Array<{ kind: string; id: string; ts: number; html?: string; headless?: boolean; row?: { id: string } }>;
   assert.deepEqual(rows.map((x) => x.kind), ["in", "out", "ledger", "out"], "入 / 工具块 / 人的消息 / 工具块 —— 按时间排成一条流");
   assert.equal(rows[2]!.row!.id, mid.id, "中途插进来的消息排在自己的时刻上, 不在过程块下面");
-  assert.match(rows[1]!.html!, /data-use="u1"/, "第一块只有消息之前的那次调用");
-  assert.ok(!/data-use="u2"/.test(rows[1]!.html!), "消息之后的调用不并进前一块");
-  assert.match(rows[3]!.html!, /data-use="u2"/, "第二块是消息之后的调用");
-  assert.match(rows[3]!.html!, /class="bubble note/, "中间没有消息的相邻调用与 CLI 原话合在同一块里");
-  assert.ok(!/data-use="u1"/.test(rows[3]!.html!), "第二块不重复第一次调用");
+  // 过程行 (proc) 是纯数据 (33ba7946): 不带服务端 HTML, 断块只能由行 id / 顺序体现 —— 块内明细走 /api/steps。
+  assert.deepEqual([rows[1]!, rows[3]!].map((x) => (x as { proc?: boolean }).proc), [true, true], "两块都是过程行");
+  assert.ok(rows[1]!.html === undefined && rows[3]!.html === undefined, "过程行不带服务端 HTML");
+  assert.deepEqual([rows[1]!.id, rows[3]!.id], ["t1:out", "t1:out:p1"], "消息前一块 / 消息后一块, 各自独立成行 (后一块 id 带 :p1)");
   assert.ok(rows[1]!.ts < rows[2]!.ts && rows[2]!.ts < rows[3]!.ts, "行按 ts 严格递增");
   assert.equal(rows[1]!.headless, false, "第一块带轮次头");
   assert.equal(rows[3]!.headless, true, "后续块不重复轮次头");
@@ -111,8 +110,9 @@ const runTail = async (): Promise<void> => {
   const rows = r2.stream as Array<{ kind: string; id: string; ts: number; html?: string; said?: Array<{ id: string; text: string }> }>;
   assert.deepEqual(rows.map((x) => x.kind), ["ledger", "in", "out", "out"], "开头的账本行 / 入 / 工具块 / 气泡");
   const block = rows[2]!, bubble = rows[3]!;
-  assert.match(block.html!, /data-use="c1"/, "工具块里有那次调用");
-  assert.match(block.html!, /最后收尾/, "final text 并进前一个工具块");
+  // 过程行是纯数据 (33ba7946, 无服务端 HTML): 「final text 并进前一个工具块」体现为它没有自己的 out 行 (上面的 kind 序列只有一块) —— 块内明细走 /api/steps。
+  assert.equal((block as { proc?: boolean }).proc, true, "工具块是过程行");
+  assert.equal(block.html, undefined, "过程行不带服务端 HTML");
   assert.equal(block.ts, now - 2500, "合并块的排序时刻取前一个工具块的时刻, 不是 final text 的");
   assert.equal(bubble.said![0]!.id, replied2.id, "账本气泡仍按自己的时刻独立成行");
   assert.equal(bubble.ts, now - 2420);
@@ -121,8 +121,10 @@ const runTail = async (): Promise<void> => {
   const r3 = await get(createChatRoutes(store3, () => facts3, undefined, l3, undefined, undefined, undefined, { authn: () => ({ who: { kind: "human", id: "t" }, all: true }) }).wizard, "id=t3&role=alice");
   const rows3 = r3.stream as Array<{ kind: string; ts: number; html?: string }>;
   assert.deepEqual(rows3.map((x) => x.kind), ["ledger", "in", "out", "ledger", "out"], "中间插过消息: 工具块 / 消息 / final text 三块仍分开");
-  assert.ok(!/最后收尾/.test(rows3[2]!.html!), "foreign cut 之前的工具块不并入 final text");
-  assert.match(rows3[4]!.html!, /最后收尾/, "final text 单独成块");
+  assert.equal((rows3[2] as { proc?: boolean }).proc, true, "foreign cut 之前的是过程行");
+  assert.equal(rows3[2]!.html, undefined, "过程行不带服务端 HTML, 不并入 final text");
+  assert.equal((rows3[4] as { proc?: boolean }).proc, true, "final text 单独成块 (同为过程行, 在 foreign cut 之后另起一行)");
+  assert.notEqual(rows3[4]!.id, rows3[2]!.id, "两块是两行, 不并成一行");
   console.log("wizard-stream-order: final text 并回前一个工具块 (跨气泡) / foreign cut 仍断开");
 };
 
