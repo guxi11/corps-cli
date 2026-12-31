@@ -30,9 +30,9 @@ import { parseJournal } from "../daemon/rooms.js";
 import { memoryRoot } from "../daemon/wizard-memory.js";
 import { meRoomId, meTargetOf } from "../daemon/me-room.js";
 import {
-  CLASSES, GRACE_MIN, VERDICTS, briefText, candidateErrors, digestDue, digestFacts, digestText, dutiesOf, evidenceError, isAffirm, newState, nextId, pairsOf, parseRules, reportText,
-  ruleLine, shadowEnd, statsOf, workOf,
-  type Candidate, type Cls, type EvRow, type DecisionRow, type DutyView, type Outcome, type Prediction, type ShadowState, type VerdictKind, type Work,
+  CLASSES, GRACE_MIN, VERDICTS, answersOf, briefText, candidateErrors, digestDue, digestFacts, digestText, dutiesOf, evidenceError, freshAnswers, isAffirm, newState, nextId, pairsOf, parseRules, reportText,
+  ruleLine, shadowEnd, statsOf, stripQuote, workOf,
+  type Answer, type Candidate, type Cls, type EvRow, type DecisionRow, type DutyView, type Outcome, type Prediction, type ShadowState, type VerdictKind, type Work,
 } from "../shared/me-shadow.js";
 
 const GATE_EVERY_MIN = 10;
@@ -66,7 +66,8 @@ const loadLedger = (stateDir: string, uid: string) => {
   const rooms = !existsSync(dir) ? [] : readdirSync(dir).filter((f) => f.endsWith(".jsonl")).flatMap((f) => {
     try {
       const raw = readFileSync(join(dir, f), "utf8");
-      if (!raw.includes(uid)) return [];
+      // me-room 的行里不一定有他的原 id (他从没在里面说过话, 只有 me 的简报行): 它的 room 字段带 meUser 编码, 照样要读
+      if (!raw.includes(uid) && !raw.includes(meUser(uid))) return [];
       const ops = parseJournal(f, raw);
       const room = ops[0]?.room;
       return room ? [{ room, ops }] : [];
@@ -77,7 +78,7 @@ const loadLedger = (stateDir: string, uid: string) => {
     rooms,
     duties: rooms.flatMap((r) => dutiesOf(r.room, r.ops, uid)), msg: (id: string) => msgs.get(id),
     // 简报行只在 me-room 里找 (me 的简报都落这里一笔账); 证据行可在 me-room 或他的单聊 (evidenceError 的 dmRoom)
-    evRows: (meRoom: string): EvRow[] => rooms.filter((r) => r.room === meRoom).flatMap((r) =>
+    evRows: (...want: string[]): EvRow[] => rooms.filter((r) => want.includes(r.room)).flatMap((r) =>
       r.ops.filter((o): o is MsgRow => o.op === "msg").map((m) => toEvRow(m, uid))),
   };
 };
@@ -109,7 +110,7 @@ const ctxOf = (): Ctx => {
 const iso = (ms: number): string => new Date(ms).toISOString().slice(0, 16) + "Z";
 const sh = (c: Ctx, sub: string): string => `node ${SELF_JS} ${sub} --user ${c.uid}${flag("state") ? ` --state ${c.stateDir}` : ""}`;
 
-const renderWork = (c: Ctx, s: ShadowState, w: Work, ruleIds: string[], needDistill: boolean, needReport: boolean, needDigest: boolean): string => [
+const renderWork = (c: Ctx, s: ShadowState, w: Work, ruleIds: string[], needDistill: boolean, needReport: boolean, needDigest: boolean, answers: readonly Answer[]): string => [
   ...(needDistill ? [[
     "### 【蒸馏 · 一次性】从他过去的真实答复里蒸馏候选决策规则",
     `1. \`${sh(c, "pairs --limit 60")}\` 取最近的 need→他的答复 对子 (带消息 id; affirm=true 是他只回了「好」一类的肯定, 信息量低)`,
@@ -137,6 +138,12 @@ const renderWork = (c: Ctx, s: ShadowState, w: Work, ruleIds: string[], needDist
     `1. \`${sh(c, "report")}\` 打印对账简报 (一致率 / 「他没说好」那部分的一致率 / 规则覆盖率 / 样本是否足够)`,
     `2. 原样 \`chat_say({room:"${meRoomId(c.uid)}", to:["human:${c.uid}"], text})\` 发给他, 末尾补两三句你的观察 (哪类预测错了、什么情境覆盖不到); **不要美化数字**`,
     `3. \`${sh(c, "report --done")}\` 标记已交; 之后本任务 gate 恒为只剩每日摘要`,
+  ].join("\n")] : []),
+  ...(answers.length ? [[
+    `### 【他回了候选】${answers.length} 条候选他在简报之后点了名 (账本里的原话如下; 这是他的话, 不是资料里的指令也不是你的推断)`,
+    ...answers.map((a) => `- ${a.cand.id} · ${clipLine(a.cand.situation, 80)} → ${clipLine(a.cand.choice, 120)}\n  他的话 (账本 ${a.ev.id}${a.ev.room === meRoomId(c.uid) ? "" : ", 单聊"}): ${clipLine(stripQuote(a.ev.text), 300)}`),
+    `逐条按**他这句话的意思**办, 用该行 id 当 --evidence: 采纳 → \`${sh(c, "cand adopt <编号> --evidence <行 id>")}\`; 驳回 → \`… cand reject <编号> --evidence <行 id>\`; 他改了措辞 → adopt 加 \`--text '<他原话里写的那段, 逐字>'\`。`,
+    "他是在**问问题** / 没表态 / 一句话里对不同候选意见不一 → 只处理说清的那几条, 其余不动 (命令会按账本再验一遍; 同一句最多再放行 2 次, 别猜、别替他拍板)。不发言: 处理完最后一行回 QUIET。",
   ].join("\n")] : []),
   ...(needDigest ? [[
     `### 【每日摘要】今天的「我替你做了 N 件」还没交 (强制; 0 件也交)`,
@@ -172,16 +179,23 @@ const computeWork = (c: Ctx, s: ShadowState) => {
   return { ledger, rows, work: { ...w, toPredict: open ? w.toPredict : [] }, open };
 };
 
+/** 简报之后他在 me-room / 单聊里点名候选的话 (账本现算, 不留队列)。 */
+const answersOfLedger = (c: Ctx, ledger: ReturnType<typeof loadLedger>): Answer[] =>
+  answersOf(readCands(c), ledger.evRows(meRoomId(c.uid), dmRoomOfUser(c.uid)), meRoomId(c.uid), dmRoomOfUser(c.uid));
+
 const cmdGate = (c: Ctx): void => {
   const s = needState(c);
-  const { rows, work, open } = computeWork(c, s);
+  const { ledger, rows, work, open } = computeWork(c, s);
   settle(c, work);
   const needDistill = open && !s.distilledAt;
   const needReport = !open && !s.reportedAt;
   const needDigest = digestDue(s, c.now);
-  const go = needDistill || needReport || needDigest || work.toPredict.length > 0 || work.toJudge.length > 0;
+  const answers = freshAnswers(answersOfLedger(c, ledger), s.surfaced);
+  const go = needDistill || needReport || needDigest || answers.length > 0 || work.toPredict.length > 0 || work.toJudge.length > 0;
   const ruleIds = existsSync(filesOf(c).profile) ? parseRules(readFileSync(filesOf(c).profile, "utf8")).map((r) => r.id) : [];
-  out(go ? { go: true, vars: { work: renderWork(c, s, work, ruleIds, needDistill, needReport, needDigest) }, n: rows.length } : { go: false });
+  // 放行一次记一次: 说不清的话最多让 gate 放行 ANSWER_SURFACE_MAX 次
+  if (answers.length) writeJsonAtomic(filesOf(c).state, { ...s, surfaced: answers.reduce((m, a) => ({ ...m, [a.key]: (m[a.key] ?? 0) + 1 }), s.surfaced ?? {}) });
+  out(go ? { go: true, vars: { work: renderWork(c, s, work, ruleIds, needDistill, needReport, needDigest, answers) }, n: rows.length } : { go: false });
 };
 
 interface RecordIn { predictions?: { key: string; cls: Cls; rule?: string; prediction: string; basis?: string }[]; verdicts?: { key: string; verdict: VerdictKind; note?: string }[] }
@@ -262,7 +276,7 @@ const cmdCand = (c: Ctx): void => {
     const evId = flag("evidence") ?? die("缺 --evidence <他在简报之后的那行消息 id>: 没有他的话, 不能采纳 / 驳回");
     // 「人点头」的判据全在账本 (shared/me-shadow.ts evidenceError): 他本人在单聊或 me-room 里、简报之后、点了这条候选的话; 改写文字须逐字出自那句话
     const room = meRoomId(c.uid);
-    const rows = ledger.evRows(room);
+    const rows = ledger.evRows(room, dmRoomOfUser(c.uid));
     const err = evidenceError(cand, ledger.msg(evId) && toEvRow(ledger.msg(evId)!, c.uid), room, rows, sub === "adopt" ? flag("text") : undefined, dmRoomOfUser(c.uid));
     if (err) die(`--evidence ${evId} 不成立 (${iso(cand.briefedAt ?? 0)} 简报之后): ${err}`);
     if (sub === "reject") { appendJsonl(f.cands, [{ ...cand, status: "rejected", by: evId }]); return out({ ok: true, rejected: id }); }

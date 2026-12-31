@@ -68,6 +68,8 @@ export interface ShadowState {
   reportedAt?: number;
   /** 最近一次每日摘要交出的时刻 (digest --done 写); 与影子期无关, 影子期结束后摘要照发。 */
   digestAt?: number;
+  /** 「他回了候选」工作单每条 (候选@证据行) 已让 gate 放行过几次: 说不清的话 (问题 / 没点头) 不会让 gate 永远放行 (ANSWER_SURFACE_MAX 次封顶)。 */
+  surfaced?: Record<string, number>;
   /** 每条规则的命中 / 推翻计数: 只进 state.json, 不回写人能编辑的 profile.md。 */
   ruleStats: Record<string, { hit: number; overturned: number }>;
 }
@@ -266,3 +268,20 @@ export const digestText = (f: DigestFacts): string => [
   ...f.proxied.slice(0, DIGEST_LIST_MAX).map((p) => `- [${p.id}] ${p.room}: ${clipLine(p.text, 80)}`),
   ...(f.proxied.length > DIGEST_LIST_MAX ? [`- …另 ${f.proxied.length - DIGEST_LIST_MAX} 条`] : []),
 ].join("\n");
+
+// ── 他回了候选: 简报之后他点名某候选的话 → gate 放行, 让 me 带这行 id 跑 cand adopt / reject ──
+
+export const ANSWER_SURFACE_MAX = 3;
+export interface Answer { cand: Candidate; ev: EvRow; key: string }
+
+/** 已简报未决的候选, 各取他**最近一句**过得了证据判据的话 (evidenceError 与 cand adopt 同一把尺子: 本人 · 单聊或 me-room · 晚于简报行 · 点名编号)。
+ *  放行与采纳判据一致, 所以放行出去的行 me 一定拿得去当 --evidence; 他想的是采纳 / 驳回 / 改写, 由 me 读原话判。 */
+export const answersOf = (cands: readonly Candidate[], rows: readonly EvRow[], meRoom: string, dmRoom: string): Answer[] =>
+  cands.filter((c) => c.status === "briefed").flatMap((c) => {
+    const ev = rows.filter((r) => !evidenceError(c, r, meRoom, rows, undefined, dmRoom)).sort((a, b) => b.at - a.at)[0];
+    return ev ? [{ cand: c, ev, key: `${c.id}@${ev.id}` }] : [];
+  });
+
+/** 还没被放行满 ANSWER_SURFACE_MAX 次的那些。 */
+export const freshAnswers = (all: readonly Answer[], surfaced: Readonly<Record<string, number>> = {}): Answer[] =>
+  all.filter((a) => (surfaced[a.key] ?? 0) < ANSWER_SURFACE_MAX);
