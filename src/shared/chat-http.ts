@@ -39,6 +39,7 @@ import { isMark, isTurn, turnDone } from "./chat-view.js";
 import { buildWorld, EMPTY_FACTS, withChatNameFallback, withData, type WorldFacts } from "./world.js";
 import { factsDigest } from "./facts-stable.js";
 import { scopeExtraInputs, scopeWakeInput } from "./monitor-scope.js";
+import { legacyMeRooms } from "./me-legacy.js";
 import { buildChannelFacts, buildRoomFact, buildRoomFacts, dutyFacts, monitorRounds, verdictFacts, type ChannelOf, type OneShotFact, lastSaidAt, memberNotes, roomCreatedAt, toRoomMsg, whoRef, wizardMessages, wokeRows, type MonitorRoundFact, type RoomFact, type RoomMsg } from "./room-view.js";
 import { hasMonitor, roomHash, unnamedWizard, unreadCount, whoKey, type CardDetailWire, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
 import { scopeFacts, scopeStates, viewScope, visibleTurnIds, type ViewScope } from "./view-scope.js";
@@ -427,7 +428,10 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     // 账本里存的 title / 预览带着成员的注册名 (web · z ↔ .me-feishu-ou_…): 与消息正文同一张别名表换成显示名。
     const scrub = scrubNames(f.nameAliases);
     const shown = (r: RoomFact): RoomFact => ({ ...r, title: webShownTitle(r.id, scrub(r.title)), ...(r.last ? { last: { ...r.last, preview: scrub(r.last.preview) } } : {}) });
-    return states.length ? { ...f, rooms: buildRoomFacts(states, namesOf(f), chFrom(f), archived).map(shown) } : f;
+    // 旧编码遗留的 me-room (有现役兄弟) 只在列表层折掉: 账本不动, 直接点名仍可读。
+    const hidden = legacyMeRooms([...states, ...archived].map((s) => s.id));
+    const visible = (s: RoomState): boolean => !hidden.has(s.id);
+    return states.length ? { ...f, rooms: buildRoomFacts(states.filter(visible), namesOf(f), chFrom(f), archived.filter(visible)).map(shown) } : f;
   };
   /** provider 给的原始快照 (daemon: 带 TTL 的采集; svr: 推来的那份); 取不到 = 占位。 */
   const rawFacts = (t: Ticket): Promise<WorldFacts> => Promise.resolve(facts ? facts(t.src) : EMPTY_FACTS).catch(() => EMPTY_FACTS);
