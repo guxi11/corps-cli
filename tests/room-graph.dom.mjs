@@ -2025,7 +2025,7 @@ try {
       const kid1 = q('.ci.kid[data-role="chat:wrG#worker"]'), kid2 = [...document.querySelectorAll(".ci.kid")].find((e) => /已办完/.test(e.textContent));
       return {
         lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.getAttribute("data-lf") + ":" + b.textContent.trim()),
-        t1bk: t1.querySelector(".ci-bk") && t1.querySelector(".ci-bk").className, t1nm: (t1.querySelector(".ci-nm") || {}).textContent, kid1bk: kid1 && kid1.querySelector(".ci-bk") && kid1.querySelector(".ci-bk").className,
+        t1bk: t1.querySelector(".ci-bk") && t1.querySelector(".ci-bk").className, t1nm: !!t1.querySelector(".ci-nm"), kid1bk: kid1 && kid1.querySelector(".ci-bk") && kid1.querySelector(".ci-bk").className,
         t2live: (t2.querySelector(".ci-live") || {}).textContent, t2run: !!t2.querySelector(".ci-run"),
         kid2: kid2 && [kid2.className.includes("st-done"), kid2.querySelector(".pv").textContent],
         stale: (q(".tg-stale") || {}).textContent, staleRow: !!top(r3), doneRow: !!top(r4),
@@ -2034,7 +2034,7 @@ try {
     }, [R1, R2, R3, R4]);
     assert.equal(L.lf.join("|").replace(/\s+/g, ""), "all:全部5|run:进行中2|stuck:卡住1|completed:已完成", "计数 (基线里不在树里的两个人 room 也算, 时间筛选去掉后 3 天前的 wrOld 不再被剔; 陈年不计): 全部 5 · 进行中 2 · 卡住 1, 没有「已交代」分组 (b5e3eaba): " + JSON.stringify(L.lf));
     assert.ok(/ci-bk idle/.test(L.t1bk || "") && /ci-bk idle/.test(L.kid1bk || ""), "根与成员行都带「闲着」点 (根取下游里最该被看到的): " + JSON.stringify(L));
-    assert.equal(L.t1nm, "0/1", "根行 已交代/下游总数");
+    assert.equal(L.t1nm, false, "列表项不再画 已交代/下游总数 (x/y)");
     // 「⏱ 静默钟」(.ci-idle) 已在 f5bd68e9 去掉 (列表只留状态点), 不再断言静默 / 逾期红字。
     assert.ok(/正在\s*Bash/.test(L.t2live || "") && L.t2run, "在跑: 写「正在 Bash …」、绿脉动点: " + JSON.stringify(L));
     assert.ok(L.kid2 && L.kid2[0] && /已办完 · abc1234/.test(L.kid2[1]), "已交代的成员行: brief + commit: " + JSON.stringify(L.kid2));
@@ -2079,13 +2079,13 @@ try {
     await pg.waitForSelector('.rv-list .ci.top[data-room="' + RL + '"]', { timeout: 8000 });
     const D = await pg.evaluate(([rl, rs, rs2]) => {
       const q = (sel) => document.querySelector(sel), kids = [...document.querySelectorAll(".ci.kid")].map((e) => [e.getAttribute("data-role"), e.className.match(/\bd(\d)\b/)?.[1] || "", e.querySelector(".nm").textContent]);
-      return { dupTop: !!q('.ci.top[data-room="' + rs + '"]'), lordTop: !!q('.ci.top[data-room="' + rl + '"]'), kids, nm: (q('.ci.top[data-room="' + rl + '"] .ci-nm') || {}).textContent };
+      return { dupTop: !!q('.ci.top[data-room="' + rs + '"]'), lordTop: !!q('.ci.top[data-room="' + rl + '"]'), kids, nm: !!q('.ci.top[data-room="' + rl + '"] .ci-nm') };
     }, [RL, RS, RS2]);
     assert.equal(D.dupTop, false, "挂在领主下的 room 不再自成顶层行: " + JSON.stringify(D));
     assert.ok(D.lordTop, "领主的对话仍是顶层");
     assert.equal(D.kids.filter((k) => k[0] === "chat:wrG#worker").length, 1, "bob 在领主下只有一行 (两条账并成一行): " + JSON.stringify(D.kids));
     assert.equal(D.kids.filter((k) => k[0] === "chat:wrG#guide").length, 1, "根自己的下游 (bob 再派给 alice 的活) 跟着并进来, 挂在 bob 行下: " + JSON.stringify(D.kids));
-    assert.equal(D.nm, "0/3", "n/m 数的是嫁接后的整棵: " + D.nm);
+    assert.equal(D.nm, false, "列表项不再画 n/m: " + D.nm);
     if (process.env.CORPS_TEST_SHOT) await pg.screenshot({ path: process.env.CORPS_TEST_SHOT + "/dedup.png", clip: { x: 0, y: 0, width: 460, height: 360 } });
     assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join("; "));
     await pg.close();
@@ -2123,7 +2123,7 @@ try {
       return {
         tops: [...document.querySelectorAll(".ci.top")].filter((e) => e.getAttribute("data-room") === rt).length,
         kids: kids.length, kidMem: kids.map((e) => e.querySelector(".ci-mem").textContent), kidLv: kids.map((e) => e.style.getPropertyValue("--lv")),
-        nestedKid: kids.filter((e) => e.querySelector(".ci.kid")).length, nm: (top.querySelector(".ci-nm") || {}).textContent || "",
+        nestedKid: kids.filter((e) => e.querySelector(".ci.kid")).length, nm: !!top.querySelector(".ci-nm"),
         indent: kid && av ? Math.round(av.getBoundingClientRect().left - tav.getBoundingClientRect().left) : -1,
         bgInsetL: kid ? Math.round(kb.left - tb.left) : -1, bgInsetR: kid ? Math.round(tb.right - kb.right) : -1,
       };
@@ -2133,7 +2133,7 @@ try {
     assert.equal(D.nestedKid, 0, "不再串成嵌套链: " + JSON.stringify(D));
     assert.deepEqual(D.kidMem, ["bob"], "成员行是派活的那位 (不是 host 自己): " + JSON.stringify(D));
     assert.deepEqual(D.kidLv, ["1"], "成员行缩进一层: " + JSON.stringify(D));
-    assert.equal(D.nm, "0/3", "下游账数按整棵算: " + JSON.stringify(D));
+    assert.equal(D.nm, false, "列表项不再画下游账数 x/y: " + JSON.stringify(D));
     assert.ok(D.indent >= 24 && D.indent <= 32, "子行头像仍缩进 24px (树线坐标不变): " + JSON.stringify(D));
     assert.ok(D.bgInsetL >= 24 && Math.abs(D.bgInsetR) <= 1, "子行底色从缩进后的内容起点起 (左缘避开树线), 右缘与父行对齐 (3b15722c: 不再留右侧空), 不占满整行宽: " + JSON.stringify(D));
     assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join("; "));

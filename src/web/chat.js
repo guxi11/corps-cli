@@ -2202,10 +2202,7 @@
       // 作成员行的根 (rest) 连同它自己的下游整棵交给 kidsOf: 这里只展开「持有人 = 顶层持有人」的根的下游, 否则 rest 根的子树会被画两遍 (一次在顶层下, 一次在它自己那一行下)。
       var own = g.roots.filter(function (r) { return rest.indexOf(r) < 0; });
       var kids = kidsOf(own.reduce(function (a, r) { return a.concat(r.children); }, []).concat(g.moved, rest), 1, g.room);
-      // n / m = 服务端数的下游总账数 / 已交代数 (按账, 不按并过的成员行); 归并来的根自己也是下游的一条账。
-      var nm = own.reduce(function (a, r) { return { n: a.n + (r.descendants || 0), m: a.m + (r.closed || 0) }; }, { n: 0, m: 0 });
-      nm = g.moved.concat(rest).reduce(function (a, r) { return { n: a.n + 1 + (r.descendants || 0), m: a.m + (cardDone(r.card) ? 1 : 0) + (r.closed || 0) }; }, nm);
-      return Object.assign({ key: g.room, depth: 0, room: g.room, rooms: [], ck: g.roots.map(function (r) { return r.card.key; }), kids: kids, holder: holder, node: holderNode(holder), nDown: nm.n, nClosed: nm.m },
+      return Object.assign({ key: g.room, depth: 0, room: g.room, rooms: [], ck: g.roots.map(function (r) { return r.card.key; }), kids: kids, holder: holder, node: holderNode(holder) },
         factsOf(g.roots.map(function (r) { return r.card; }), kids));
     }).filter(function (t) {
       var seen = allRooms(t).filter(function (id) { return byId[id]; });
@@ -2346,7 +2343,7 @@
     var doneIc = '<span class="ci-done-ic' + (doneOn ? ' on' : '') + '" role="button" tabindex="0" data-cdone="1" title="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span>';
     var doneBtn = isTop ? '<span class="ci-done' + (doneOn ? ' on' : '') + '"><span class="ci-acts">' + pinIc + doneIc + '</span></span>' : '';
     return '<button class="ci ' + (isTop ? 'top' : 'kid') + ' st-' + t.st + (f ? ' root' : '') + '" style="--lv:' + (guides || []).length + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + attrs + ' title="' + esc(tip) + '">' + treeGuides(guides, !!f && f.open) + av + unreadBadge(un) + '<span class="b">' +
-      '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span></span>' + (f ? foldIcon(f) : '') + (f && isTop && t.nDown ? '<span class="ci-nm" title="' + esc('下游一共 ' + t.nDown + ' 条账, 已交代 ' + t.nClosed + ' 条') + '">' + t.nClosed + '/' + t.nDown + '</span>' : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
+      '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span></span>' + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
       '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, isTop ? r : null) + '</span></span>' + doneBtn + '</button>';
   };
   // 点成员行: 清掉 room 选中, 看这位成员的全部对话记录 (goRole 在 ta 是选中 room 的成员时会留着 room, 这里要的恰恰相反)。
