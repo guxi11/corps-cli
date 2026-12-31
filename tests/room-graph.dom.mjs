@@ -1692,6 +1692,38 @@ try {
     assert.deepEqual(st.src, [["dd000001.1", true, "网页"]], "只有并进来的 web 行带来源标 (主 room 自己的行没有): " + JSON.stringify(st.src));
     assert.ok(!/web ·/.test(st.txt), "页面文本没有「web ·」前缀");
     await pg.close();
+    // 并进来的 web room 里另有一棵账 (持有人 bob, 如 me-room 的分身派活): 顶层仍只有主 room 一条, 两棵树的成员都挂在它下面 ——
+    // 以前 topsOf 按原始 card.room 分顶层, web room 自成第二条, roomById 又解析回主 room, 同名 item 出现两次 (主 room 置顶时一条在置顶区、一条在下面)。
+    globalThis.__tree = treeOf([G]).concat([{
+      card: { key: "k:web", msg: "k.web", room: WEBID, holder: who("wizard", B), holderName: "bob", title: "web 里的活", openedAt: T0 + 9000, blocker: "running" },
+      children: [{ card: { key: "k:web>dm", msg: "k.webdm", room: DM, holder: who("wizard", A), holderName: "alice", title: "派出去的活", openedAt: T0 + 9100, blocker: "running" }, children: [], summary: "running", descendants: 0, closed: 0 }],
+      summary: "running", descendants: 1, closed: 0,
+    }]);
+    for (const pinG of [false, true]) {
+      const pd = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+      await pd.addInitScript((g) => {
+        const k = "corps.role.listPrefs.v1", all = JSON.parse(localStorage.getItem(k) || "{}");
+        Object.keys(all).forEach((v) => { if (all[v] && all[v].pin) delete all[v].pin[g]; });
+        localStorage.setItem(k, JSON.stringify(all));
+      }, G);
+      await pd.goto(base + "/role?id=t-ticket&room=" + enc(G), { waitUntil: "load" });
+      await pd.waitForSelector('.rv-list .ci.top[data-room="' + G + '"]', { timeout: 5000 });
+      if (pinG) {
+        await pd.evaluate((g) => document.querySelector('.rv-list .ci.top[data-room="' + g + '"] [data-cpin]').click(), G);
+        await pd.waitForSelector('.rv-pinned .ci.top[data-room="' + G + '"]', { timeout: 3000 });
+      }
+      const top = await pd.evaluate(([g, w]) => ({
+        gTops: document.querySelectorAll('.rv-list .ci.top[data-room="' + g + '"]').length,
+        wTops: document.querySelectorAll('.rv-list .ci.top[data-room="' + w + '"]').length,
+        kids: [...document.querySelectorAll(".rv-list .ci.kid")].map((k) => k.getAttribute("data-room")),
+      }), [G, WEBID]);
+      assert.equal(top.gTops, 1, "主 room 顶层只出现一次 (pin=" + pinG + "): " + JSON.stringify(top));
+      assert.equal(top.wTops, 0, "并进的 web room 不自成顶层 (pin=" + pinG + "): " + JSON.stringify(top));
+      assert.ok(top.kids.includes(WEBID) && top.kids.includes(DM), "web room 里那棵账 (连同它的下游) 作为子项挂在主 room 下, 不丢 (pin=" + pinG + "): " + JSON.stringify(top));
+      if (pinG) await pd.evaluate((g) => document.querySelector('.rv-list .ci.top[data-room="' + g + '"] [data-cpin]').click(), G);
+      await pd.close();
+    }
+    globalThis.__tree = undefined;
     globalThis.__webMerged = undefined; globalThis.__extraMsgs = undefined;
   }
 
