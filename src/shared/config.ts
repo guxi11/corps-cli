@@ -627,9 +627,9 @@ export const ConfigSchema = z.object({
       staleMin: z.number().int().min(1).default(5).describe("成员距最后一次事件 (turn_end / 注入) 超过这么多分钟且仍有未结 duty, 才进看门狗的视野"),
     }).default({}).describe("room 看门狗 (boot 读一次)"),
     overdue: z.object({
-      remindMin: z.number().int().min(0).default(60).describe("duty 距最后一次活动超过这么多分钟仍未关: daemon 提醒处理人一次 (它必须交代); 0 = 关这一级"),
+      remindMin: z.number().int().min(0).default(30).describe("处理人会话 (transcript 记录 / 在飞工具调用) 与账本都连续这么多分钟无活动、duty 仍未关: daemon 提醒处理人一次 (它必须交代); 忙着跑一轮的不催; 0 = 关这一级"),
       groupMin: z.number().int().min(0).default(120).describe("超过这么多分钟仍无动静: 在 duty 所在 room 记一行, 非绑定 room 再通知处理人 (退到提问者) 的 home 群让人看见; 0 = 关这一级"),
-      backoff: z.number().min(1).default(2).describe("提醒退避倍数: 同一条 duty 自上一条非 progress 实质行以来, 每催一次只换来 progress, 下一次提醒的间隔 = remindMin × backoff^已催次数 (60→120→240); 人名下 duty 的重复提醒同用这个倍数 (120→240→480); 1 = 不退避"),
+      backoff: z.number().min(1).default(2).describe("提醒退避倍数: 同一条 duty 自上一条非 progress 实质行以来, 每催一次只换来 progress, 下一次提醒的间隔 = remindMin × backoff^已催次数 (30→60→120); 人名下 duty 的重复提醒同用这个倍数 (120→240→480); 1 = 不退避"),
       maxReminds: z.number().int().min(0).default(2).describe("连续催了这么多次仍只换来 progress 后, 不再唤醒处理人, 改在 room 记一次「球可能不在 .X 手里」(非绑定 room 同样转 home 群); 0 = 不设上限"),
       humanMaxReminds: z.number().int().min(0).default(3).describe("人名下的 duty (成员的 need / 点名人的 ask) 最多提醒几次: 首次过 groupMin 落一行, 之后按 backoff 翻倍间隔再落, 每行标「第 k 次」, 人 / 提问者说一句新话即重新计数; 只落 system 行、不唤醒谁; 0 = 不设上限"),
       humanCloseMin: z.number().int().min(0).default(1440).describe("人名下的 duty 到 humanMaxReminds 之后, 再过这么多分钟仍无任何新活动就自动收账 (daemon 写 canceled, 唤醒提问的成员让它改派 / 重问 / 自己做完), 并在原 room 记一行; 这是「问了一个不理的人」那条永远开着的账的出口; 0 = 不自动收"),

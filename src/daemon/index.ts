@@ -3017,7 +3017,7 @@ const main = async (): Promise<void> => {
       const v = judgeDutyCancel(s, msg, me, {
         now: Date.now(),
         groupMin: cfg.rooms?.overdue?.groupMin ?? 120,
-        remindMin: cfg.rooms?.overdue?.remindMin ?? 60,
+        remindMin: cfg.rooms?.overdue?.remindMin ?? 30,
         ended: (uid) => { const r = wizards.byUid(uid); return !!r && !!wizards.get(r.target)?.endedAt; },
       });
       if (!v.ok) { json(res, v.status, { ok: false, reason: v.reason }); return; }
@@ -4092,7 +4092,7 @@ const main = async (): Promise<void> => {
     // 就这一轮不催; 下游还有未关 duty 时只催下游 (递归式, 见 shared/room-overdue)。
     const overdue = createOverdueScan({
       log: roomLog, now: () => Date.now(),
-      thresholds: () => ({ remindMin: cfg.rooms?.overdue?.remindMin ?? 60, groupMin: cfg.rooms?.overdue?.groupMin ?? 120, backoff: cfg.rooms?.overdue?.backoff, maxReminds: cfg.rooms?.overdue?.maxReminds, humanMaxReminds: cfg.rooms?.overdue?.humanMaxReminds, humanCloseMin: cfg.rooms?.overdue?.humanCloseMin ?? 0, zombieMin: cfg.rooms?.overdue?.zombieMin ?? 1440 }),
+      thresholds: () => ({ remindMin: cfg.rooms?.overdue?.remindMin ?? 30, groupMin: cfg.rooms?.overdue?.groupMin ?? 120, backoff: cfg.rooms?.overdue?.backoff, maxReminds: cfg.rooms?.overdue?.maxReminds, humanMaxReminds: cfg.rooms?.overdue?.humanMaxReminds, humanCloseMin: cfg.rooms?.overdue?.humanCloseMin ?? 0, zombieMin: cfg.rooms?.overdue?.zombieMin ?? 1440 }),
       rooms: roomStore.ids, stateOf: roomState, append: (room, d, extra) => hub.append(room, d, extra),
       wizardOf: roomWizardOf, nameOf: roomNameOf, roomLabel,
       externalOf: (w) => {
@@ -4829,7 +4829,7 @@ const main = async (): Promise<void> => {
         // 已知频道 (没有 room 的绑定频道也要有一个框): 种子, /api/world 再并上 rooms 里归并出的。
         channels: knownChannels(cfg).map((id) => ({ id, name: channelNameOf(cfg, id) || channelBaseOf(id), ...((h) => (h ? { host: h } : {}))(hostOfChannel(id)) })),
         classes: classes.all().map((c) => ({ id: c.id, name: c.name, role: c.role, workspace: c.workspace })),
-        overdueMin: { remind: cfg.rooms?.overdue?.remindMin ?? 60, group: cfg.rooms?.overdue?.groupMin ?? 120 },
+        overdueMin: { remind: cfg.rooms?.overdue?.remindMin ?? 30, group: cfg.rooms?.overdue?.groupMin ?? 120 },
       };
     };
     // 一次采集失败 (某个 pane 的 tmux 抖了一下) 不等于注册表没了: 退回上一份好的,
