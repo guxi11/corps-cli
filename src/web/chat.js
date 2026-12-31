@@ -1610,7 +1610,7 @@
     pushNav();   // 窄屏从列表进面板 = 压一格 'list' (系统返回 / 顶栏 ‹ 回列表, 而不是把人带出页面); 已在 detail 里 (reading) 时 pushNav 自己什么都不做
     setReading(true); setPane(v);
   };
-  // 颜色按「等没等」分两类: 等待 = 球在别人手里、要等对方交代 (human 反问 / 打在人名下; peer 反问了提问者或派出的子 duty 还开着) = 人的黄 (--st-wait); 其余没在等的 (闲着 / 休眠 / 启动中) 都只是进行中但没在跑 = 中性灰 --st-off, 靠形状分 (暂停条 / 月牙 / 虚线圈, 见 chat.css .ci-bk), 不用蓝 (z: 蓝不像「歇着」); 在跑 = 绿; 审批卡 = 橙。
+  // 颜色按「等没等」分两类 (等待都是人的黄, 靠图标分: 等人 = 人形 · 等同伴 = 沙漏; 没在等的是灰形状, 见 chat.css .ci-bk): 等待 = 球在别人手里、要等对方交代 (human 反问 / 打在人名下; peer 反问了提问者或派出的子 duty 还开着) = 人的黄 (--st-wait); 其余没在等的 (闲着 / 休眠 / 启动中) 都只是进行中但没在跑 = 中性灰 --st-off, 靠形状分 (暂停条 / 月牙 / 虚线圈, 见 chat.css .ci-bk), 不用蓝 (z: 蓝不像「歇着」); 在跑 = 绿; 审批卡 = 橙。
   // 一张卡此刻「卡在谁」(服务端 shared/duty-tree.ts blockerOf 的结果): [词, 色, 说明]。列表行的状态点 / 「卡住」过滤读它。
   var BK = {
     human: ['等人', 'var(--st-wait)', '球在人手里: 人话还没回, 或成员反问了人'],
@@ -2850,15 +2850,15 @@
   // 前端不再按「开账多久」自己猜: 没有 late 就是「进行中」(蓝), 不画红框。
   var DU = {
     doing: { word: '进行中', hint: '球在处理人手里, 正在做' },
-    wait: { word: '等', hint: '球在人手里: 处理人是人, 或成员反问了人' },
-    peer: { word: '等', hint: '球在同伴手里: 处理人反问了提问方, 等对方回话' },
+    wait: { word: '等', ico: 'person', hint: '球在人手里: 处理人是人, 或成员反问了人' },
+    peer: { word: '等', ico: 'hourglass', hint: '球在同伴手里: 处理人反问了提问方, 等对方回话' },
     queue: { word: '排队中', hint: '前置 (after) 还没交代, 暂未轮到' },
     late: { word: '逾期', hint: '处理人这条账已久无动静 (按催办口径, 由服务端判定)' },
     ok: { word: '已交代', ic: '✓', hint: '处理人已 done 关账' },
     passed: { word: '无需答复', ic: '⊘', hint: '处理人以 passed 关账: 这件事无需答复 (不算交付)' },
     off: { word: '已取消', ic: '⊘', hint: '处理人以 canceled 关账' },
     // 一条 need (成员反问人) 自己的两态: 它在人名下开的账还开着 = 仍在等人 (琥珀); 人已回 (账已关) = 中性灰。duState 不产出它们, 由 needSt 按账本读。
-    need: { word: '需要回复', hint: '成员在等你回复这一条 (它在你名下开的账还开着)' },
+    need: { word: '需要回复', ico: 'person', hint: '成员在等你回复这一条 (它在你名下开的账还开着)' },
     replied: { word: '已回复', hint: '你已经回复过这一条 (账已关)' },
   };
   // o = { open, status, at, late, ball: { who, name } | null }; 已关: canceled → off, passed → passed (无需答复, 单列不与已交代同词), 其余 → ok。球在人手里恒是 wait (逾期也不盖掉: 人才是要动的那个)。
@@ -2879,7 +2879,7 @@
   };
   // 状态词本体: 三种形态里同一状态的这一段文字必须一字不差 (dom 测试按 .du-w 比)。
   var duWordHTML = function (st, o) {
-    return (DU[st].ic ? '<i class="du-ic" aria-hidden="true">' + DU[st].ic + '</i>' : '') + '<b class="du-w">' + esc(duWord(st, o)) + '</b>';
+    return (DU[st].ico ? '<i class="du-ic ico-' + DU[st].ico + '" aria-hidden="true"></i>' : DU[st].ic ? '<i class="du-ic" aria-hidden="true">' + DU[st].ic + '</i>' : '') + '<b class="du-w">' + esc(duWord(st, o)) + '</b>';
   };
   // pill: opt.x = 词后的一小段补充 (谁 · 多久); opt.n = 件数; opt.cls = 额外 class; opt.attrs 给了就画成 button。
   var duPill = function (o, opt) {
@@ -5628,8 +5628,8 @@
   // 数字口径全在服务端 (statsOf, 与 CLI 报告同一份算法), 这里只排版。设计: docs/design/me-panel.md。
   var ME = { data: null, err: '', loading: false, at: 0, all: false };
   var ME_REFRESH_MS = 30000, ME_ROWS_SHOWN = 15, ME_SAMPLE_MIN = 30;
-  var ME_VERDICT = { agree: ['一致', 'ok'], partial: ['部分', 'wait'], opposite: ['相反', 'bad'], unclear: ['看不清', 'off'], lapsed: ['无人答复', 'off'], waiting: ['等你', 'go'] };
-  var ME_CAND = { proposed: ['待简报', 'off'], briefed: ['已简报 · 等你点头', 'go'], adopted: ['已采纳', 'ok'], rejected: ['已驳回', 'off'] };
+  var ME_VERDICT = { agree: ['一致', 'ok'], partial: ['部分', 'wait'], opposite: ['相反', 'bad'], unclear: ['看不清', 'off'], lapsed: ['无人答复', 'off'], waiting: ['等你', 'wait'] };
+  var ME_CAND = { proposed: ['待简报', 'off'], briefed: ['已简报 · 等你点头', 'wait'], adopted: ['已采纳', 'ok'], rejected: ['已驳回', 'off'] };
   var ME_CLS = { A0: '观察', A1: '催办转达', A2: '可逆决定', A3: '不可逆', none: '无类别' };
   // 颜色之外永远带字 (色盲 / 灰度截图都读得出)。
   var meChip = function (text, tone, title) {
@@ -5654,7 +5654,7 @@
   };
   var meStatsHTML = function (d) {
     var st = d.stats, sh = d.shadow;
-    var tiles = [['预测', meN(st.predicted), ''], ['已对账', meN(st.judged), ''], ['等你答复', meN(st.waiting), meN(st.waiting) ? 'go' : ''], ['无人答复就被关', meN(st.lapsed), ''], ['看不清', meN(st.unclear), '']];
+    var tiles = [['预测', meN(st.predicted), ''], ['已对账', meN(st.judged), ''], ['等你答复', meN(st.waiting), meN(st.waiting) ? 'wait' : ''], ['无人答复就被关', meN(st.lapsed), ''], ['看不清', meN(st.unclear), '']];
     var tl = '<div class="me-tiles">' + tiles.map(function (t) { return '<div class="me-tile ' + t[2] + '"><b>' + t[1] + '</b><span>' + t[0] + '</span></div>'; }).join('') + '</div>';
     if (!st.predicted) return meSec('① 影子对账', '', tl + '<div class="bd-none">影子期还没有记下任何预测: 要等有「向你反问」的 duty 过了宽限期 (10 分钟) 仍没人答, me 才会写下它的预测。</div>');
     var base = meN(st.judged) ? meN(st.affirmShare) : null;

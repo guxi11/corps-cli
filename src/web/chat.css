@@ -33,6 +33,9 @@
   /* 状态色只有这五个, 且只用于状态 (docs/design/chat-workbench-redesign.md §3): 进行 · 等人 · 完成 · 异常 / 逾期 · 取消 (中性灰); 各带一档 10% 淡底。 */
   --human: #F2B01E;   /* 人的黄: 人头像底色 (.av-h) 与「等待」态共用这一个 token */
   --st-go: #2f6fed; --st-wait: var(--human); --st-wait-ink: color-mix(in srgb, var(--st-wait) 55%, #000);   /* ink = 落在浅底上当文字用的深一档 (同一个黄, 只压暗保可读) */ --st-ok: #1a7f4b; --st-bad: #c0392b; --st-off: #757575;
+  /* 图标 (mask, 跟随 currentColor / --bk): 等人 = 人形, 等同伴 = 沙漏 —— 两者同为人的黄, 靠形状分 */
+  --ico-person: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='5' r='3.2'/%3E%3Cpath d='M1.8 15c0-3.6 2.8-5.6 6.2-5.6s6.2 2 6.2 5.6z'/%3E%3C/svg%3E");
+  --ico-hourglass: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 1h10v3L9.4 8l3.6 4v3H3v-3l3.6-4L3 4z'/%3E%3C/svg%3E");
   --st-go-bg: color-mix(in srgb, var(--st-go) 10%, #fff);
   --st-wait-bg: color-mix(in srgb, var(--st-wait) 12%, #fff);
   --st-ok-bg: color-mix(in srgb, var(--st-ok) 10%, #fff);
@@ -781,6 +784,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .me-tile b { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2 }
 .me-tile span { font-size: 11.5px; color: var(--mute) }
 .me-tile.go b { color: var(--st-go) }
+.me-tile.wait b { color: var(--st-wait-ink) }
 .me-bar { display: grid; grid-template-columns: 7em 1fr 3.2em 5em; align-items: center; gap: 8px; font-size: 12.5px }
 .me-bl { color: var(--mute) }
 .me-trk { position: relative; height: 10px; border-radius: 5px; background: var(--them-soft); overflow: visible }
@@ -1618,7 +1622,13 @@ button.du-pill { cursor: pointer }
 .du-pill .du-x::before { content: "· " }
 .du-pill.st-doing { color: var(--st-go); background: var(--st-go-bg) }
 .du-pill.st-wait { color: var(--st-wait-ink); background: var(--st-wait-bg) }
-.du-pill.st-peer { color: var(--st-go); border-color: var(--st-go); background: transparent }
+.du-pill.st-peer { color: var(--st-wait-ink); border-color: var(--st-wait); background: transparent }   /* 等同伴: 黄描边 (等人是黄底), 不再蓝 */
+.du-ic.ico-person, .du-ic.ico-hourglass, .ci-bk.human i, .ci-bk.peer i { background: currentColor; -webkit-mask: var(--ico) center / contain no-repeat; mask: var(--ico) center / contain no-repeat }
+.du-ic.ico-person, .du-ic.ico-hourglass { display: inline-block; width: 10px; height: 10px; font-style: normal }
+.du-ic.ico-person, .ci-bk.human i { --ico: var(--ico-person) }
+.du-ic.ico-hourglass, .ci-bk.peer i { --ico: var(--ico-hourglass) }
+/* 侧栏圆点: 等人 = 人形 · 等同伴 = 沙漏 (同一个黄, --bk 由 BK 表给) */
+.ci-bk.human i, .ci-bk.peer i { width: 11px; height: 11px; border-radius: 0; background: var(--bk) }
 .du-pill.st-late { color: var(--st-bad); border-color: var(--st-bad); background: transparent }
 .du-pill.st-queue { color: var(--st-off); border-color: var(--st-off); background: transparent; border-style: dashed }
 .du-pill.st-ok { color: var(--st-ok); background: var(--st-ok-bg) }
