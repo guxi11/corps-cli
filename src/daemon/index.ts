@@ -1,6 +1,6 @@
 import { wxMarkdown } from "../shared/wx-text.js";
 // Daemon entry. Resident process — exits only on signal or fatal WS auth failure.
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { timingSafeEqual, randomBytes, randomUUID } from "node:crypto";
 import { loadOrCreateSvrToken } from "../shared/svr-token.js";
@@ -123,6 +123,8 @@ import { selectTidy, tidyLeaveOps } from "./room-tidy.js";
 import { createRoomHub, type RoomHub } from "./room-hub.js";
 import { createExternal, type ExternalGateway } from "./external.js";
 import { extLabel, extNameOf, extReceptionTagOf, extReceptionTargetOf, receptionDenial } from "../shared/external.js";
+import { retireLegacyMe } from "./me-legacy.js";
+import { legacyMeTargets } from "../shared/me-legacy.js";
 import { dmRoomOfUser, draftText, ensureMeRoom, ensureMeWizard, isMeRoom, latestSaidOf, meChannelSay, meRoomId, meRowMirror, meScopeOf, proxyAddressee, proxyRow, meUserOf, meUserOfTarget, meWorkspaceOf, proxyBody, proxyVerdict, sentText, userInRoom } from "./me-room.js";
 import { autoAdhocTarget } from "./room-auto-adhoc.js";
 import { checkRoomTarget, seatThenAppend, type SeatResult } from "./room-spawn.js";
@@ -4566,11 +4568,22 @@ const main = async (): Promise<void> => {
     // 优先的顺序落定已知 wizard 名称; 后续空名记录仍由对应入口补齐。
     const reborn = backfillBorn(wizards, bornOf);
     if (reborn.length) log.child({ mod: "wizard" }).info({ n: reborn.length }, "bornAt backfilled from transcript heads");
-    settleAll(
-      wizards,
-      [...m.chatRoster("").flatMap((c) => c.targets), ...wizards.all().map((w) => w.target)],
-      (t) => chatNameOf(cfg, t),
-    );
+    // 旧编码遗留的 me (有现役兄弟) 不参与落名: 它的 attachment 还在, 不滤掉 claim 会把刚退役的记录原样复活。
+    const settleTargets = [...m.chatRoster("").flatMap((c) => c.targets), ...wizards.all().map((w) => w.target)];
+    const legacyMe = new Set(legacyMeTargets(settleTargets));
+    settleAll(wizards, settleTargets.filter((t) => !legacyMe.has(t)), (t) => chatNameOf(cfg, t));
+    // 一次性退役旧编码 me 的注册记录 (只改注册表; 等绑定恢复完再判 pane 是否活着)。
+    void m.restored
+      .then(() => retireLegacyMe({
+        targets: wizards.all().filter((w) => w.kind === "me").map((w) => w.target),
+        alive: (t) => m.paneAliveFor(t).catch(() => true),   // 探不出来按活着算: 宁可不 drop
+        holdsOpenDuty: (t) => { const uid = wizards.get(t)?.uid; return !uid || heldDuties({ kind: "wizard", id: uid }).length > 0; },
+        backup: () => { const f = expandHome(cfg.wrc.mirror.wizardsFile); copyFileSync(f, `${f}.bak-legacy-me-${Date.now()}`); },
+        drop: (t) => wizards.drop(t),
+        warn: (o, msg) => log.child({ mod: "wizard" }).warn(o, msg),
+      }))
+      .then((dropped) => { if (dropped.length) log.child({ mod: "wizard" }).info({ dropped }, "legacy me identities retired"); })
+      .catch((e: unknown) => log.warn({ err: (e as Error).message }, "legacy me retire failed"));
     // 上一个进程生到一半就没了的身份 (spawn 途中 reload): 没会话的删掉, 腾出名字。
     // 它们的 tmux window 也一并收掉 (没人叫得到它, 只会占着 pane): 等绑定恢复完再看,
     // 免得把还没恢复的活 pane 当成没绑定; 期间名字已被新 spawn 认领的不碰。
