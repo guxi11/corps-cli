@@ -1050,6 +1050,35 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 @media (hover: hover) { .c-new:hover { border-color: var(--line); color: var(--ink); outline: none } }
 .c-new[hidden] { display: none }
 .wm-card.wm-pick { width: min(460px, 100%); max-height: min(70vh, 580px); display: flex; flex-direction: column }
+/* 本地缓存面板 (profile 浮层「本地缓存」): 两段列表 (缓存 / localStorage), 行 = 名字 + 说明 · 大小 · 清理; 窄屏大小与按钮折到第二行。 */
+.wm-card.wm-cache { width: min(560px, 100%); max-height: min(80vh, 680px); display: flex; flex-direction: column }
+.wm-cache .lc-body { flex: 1 1 auto; min-height: 60px; overflow-y: auto; overscroll-behavior: contain; margin: 0 -6px; padding: 0 6px }
+.lc-sec { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; gap: 8px; padding: 10px 2px 4px; background: var(--card); font-size: var(--fs-meta); font-weight: 600; color: var(--mute) }
+.lc-tot { margin-left: auto; font-weight: 400; color: var(--faint); font-variant-numeric: tabular-nums }
+.lc-row { display: flex; align-items: center; gap: 4px 10px; padding: 7px 2px; border-top: 1px solid var(--line) }
+.lc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px }
+.lc-name { display: flex; align-items: center; gap: 7px; font-size: 13.5px; color: var(--ink); cursor: pointer }
+.lc-name input { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer }
+.lc-key { font: 12px/1.45 ui-monospace, Menlo, monospace; color: var(--ink); overflow-wrap: anywhere }
+.lc-what { font-size: 11.5px; line-height: 1.5; color: var(--faint) }
+.lc-name + .lc-what { padding-left: 22px }
+.lc-what.unk { color: var(--st-wait-ink) }
+.lc-size { flex: none; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap }
+.lc-clr { flex: none; border: 1px solid var(--line); border-radius: 7px; padding: 3px 10px; background: var(--card); color: var(--mute); font-size: 12px; cursor: pointer }
+.lc-clr:disabled { opacity: .45; cursor: default }
+@media (hover: hover) { .lc-clr:not(:disabled):hover { border-color: var(--st-bad); color: var(--st-bad) } }
+.wm-cache .wm-btns { flex: none; flex-wrap: wrap; align-items: center }
+.wm-cache .wm-btns .lc-all { margin-right: auto; border-color: var(--st-bad); color: var(--st-bad) }
+.wm-cache .wm-btns .lc-go { border-color: var(--st-bad); background: var(--st-bad) }
+.lc-ask { flex: 1 1 100%; font-size: 12.5px; line-height: 1.5; color: var(--ink) }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .lc-row { flex-wrap: wrap }
+  .lc-main { flex-basis: 100% }
+  .lc-size { margin-right: auto }
+  .lc-row[data-cache] .lc-size { margin-left: 22px }   /* 与勾选框后的名字对齐 */
+  .lc-clr { padding: 6px 14px; font-size: 13px }
+  .wm-card.wm-cache { max-height: calc(var(--vvh, 100dvh) - 32px) }
+}
 /* 搜索框: 左侧放大镜 + 圆角输入; type=search 去掉原生清除钮, 外观统一 */
 .wm-search { position: relative; flex: none }
 .wm-search > svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none }

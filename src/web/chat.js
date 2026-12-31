@@ -134,6 +134,7 @@
       del: function (k) { return run('readwrite', function (st) { return st.delete(k); }); },
       keys: function (prefix) { return run('readonly', function (st) { return st.getAllKeys(inRange(prefix)); }).then(function (ks) { return ks || []; }); },
       delPrefix: function (prefix) { return run('readwrite', function (st) { return st.delete(inRange(prefix)); }); },
+      clear: function () { return run('readwrite', function (st) { return st.clear(); }); },
       // 估算字节数 (JSON 长度 ×2 ≈ UTF-16): 只给设置页偶尔用, 不在热路径上。
       size: function (prefix) {
         return run('readonly', function (st) { return st.getAll(inRange(prefix)); }).then(function (vs) {
@@ -142,13 +143,17 @@
       },
     };
   })();
-  // 缓存登记表: 每类一个名字 (设置页显示) / 键前缀 / 开关键 (localStorage, '0' = 关; 关了不读不写)。界面在 s7 做, 这里先留口子。
+  // 缓存登记表: 每类一个名字 / 说明 (设置页显示) / 开关键 (localStorage, '0' = 关; 关了不读不写, 关的那一刻清掉已存的)。
+  // 存 IndexedDB 的带键前缀; 只在内存里的 (预取) 带 mem: { stat() → {n, bytes}, clear() }, 由持有那份数据的代码挂上。
+  // 设置页 (profile 浮层「本地缓存」, openCachePanel) 按这张表逐类列出, 新加一类只要在这里登记。
   var CACHES = {
-    world: { name: '对话列表快照 (世界)', prefix: 'world|', flag: 'corps.cache.world' },
-    tree: { name: '对话树快照 (duties 树)', prefix: 'tree|', flag: 'corps.cache.tree' },
-    detail: { name: '过程摘要 (卡片详情)', prefix: 'detail|', flag: 'corps.cache.detail' },
+    world: { name: '对话列表快照 (世界)', hint: '开页先画上次的列表, 网络回来再对账', prefix: 'world|', flag: 'corps.cache.world' },
+    tree: { name: '对话树快照 (duties 树)', hint: '列表里的上下游树', prefix: 'tree|', flag: 'corps.cache.tree' },
+    detail: { name: '过程摘要 (卡片详情)', hint: '列表行上「在做什么」的摘要', prefix: 'detail|', flag: 'corps.cache.detail' },
+    prefetch: { name: '预取 (内存)', hint: '悬停 / 按下对话时先拉的消息、空闲时先拉的领主列表; 关页即失', flag: 'corps.cache.prefetch', mem: null },
   };
   var cacheOn = function (kind) { try { return localStorage.getItem(CACHES[kind].flag) !== '0'; } catch (e) { return true; } };
+  var idbKinds = function () { return Object.keys(CACHES).filter(function (k) { return !!CACHES[k].prefix; }); };
   // 快照归属: (登录人 × 视角 × 来源)。登录人在 /api/web/me 回来前未知, 先用上次确认过的 (WHO_KEY; null = 从没确认过, '' = 未登录却能读数据的部署);
   // 对不上时 noteWho 清掉旧人的快照。来源 = 本页的 origin + 路径 (同一 svr 背后多 daemon 时分不开, 见 web.md)。
   var WHO_KEY = 'corps.web.who';
@@ -157,10 +162,10 @@
   var confirmedWho = function () { var st = typeof WEB !== 'undefined' ? WEB.state : 'unknown'; return st === 'authed' && WEB.me && WEB.me.who ? WEB.me.who.id : st === 'anon' ? '' : null; };
   var CACHE_SRC = location.origin + location.pathname;
   var cacheKey = function (kind, who, rest) { return CACHES[kind].prefix + CACHE_SRC + '|' + who + (rest !== undefined ? '|' + rest : ''); };
-  // 某人的快照全清 (登出 / 401 / 换人): 三类都按人分键。
+  // 某人的快照全清 (登出 / 401 / 换人): IndexedDB 里的各类都按人分键。
   var dropCachesOf = function (who) {
     if (who === null || who === undefined) return;
-    ['world', 'tree', 'detail'].forEach(function (k) { IDB.delPrefix(CACHES[k].prefix + CACHE_SRC + '|' + who + '|'); IDB.del(cacheKey(k, who)); });
+    idbKinds().forEach(function (k) { IDB.delPrefix(CACHES[k].prefix + CACHE_SRC + '|' + who + '|'); IDB.del(cacheKey(k, who)); });
   };
   // 连接中断 (svr 重启 / 网络抖动): 页面不白屏、不清数据 (轮询失败本来就静默), 只挂一条「连接中断, 自动重连…」提示, 并每 1.5s 重取一拍 (世界 + 当前视图),
   // 第一发成功就收掉提示、立刻补一拍 —— 不用等 4s / 6s 的常规轮询, 也不用人去刷新。重启空窗 ≈1~3s, 人通常只看到提示条一闪。
@@ -6572,9 +6577,9 @@
     id = canonRoom(id);
     var now = Date.now();
     Object.keys(roomPre).forEach(function (k) { if (now - roomPre[k].at > ROOM_PRE_MS) delete roomPre[k]; });
-    if (!id || (D.mode === 'room' && D.roomId === id) || roomPre[id]) return;
+    if (!id || (D.mode === 'room' && D.roomId === id) || roomPre[id] || !cacheOn('prefetch')) return;
     var p = api('api/room', { room: id, limit: 60 });
-    p.catch(function () { if (roomPre[id] && roomPre[id].p === p) delete roomPre[id]; });
+    p.then(function (r) { if (roomPre[id] && roomPre[id].p === p) roomPre[id].r = r; }, function () { if (roomPre[id] && roomPre[id].p === p) delete roomPre[id]; });
     roomPre[id] = { p: p, at: now };
   };
   var takePrefetch = function (id, limit) {
@@ -7262,7 +7267,7 @@
   var cacheBoot = function (wrole) {
     migrateLegacyTree();
     var who = lastWho;
-    if (who === null) return Promise.resolve(false);
+    if (who === null || !idbKinds().some(cacheOn)) return Promise.resolve(false);   // 全关 = 原来的网络首屏, 连库都不开
     var b = tgBucketOf(tgSince());
     return Promise.all([
       cacheOn('world') ? IDB.get(cacheKey('world', who, wrole)) : null,
@@ -7761,6 +7766,7 @@
         '<div class="web-pop" role="dialog" aria-label="账号" hidden><div class="wp-who">' + avatarHTML({ kind: 'human' }, nm, '', 'sm') +
         '<span class="wp-name"><b>' + esc(nm) + '</b><span class="wp-sub">' + esc(sub) + '</span></span></div>' +
         '<button type="button" class="web-mkdone" data-web="done-old">标记 2 天前的为已完成</button>' +
+        '<button type="button" class="web-mkdone" data-web="cache">本地缓存</button>' +
         '<button type="button" class="web-logout" data-web="logout">退出</button></div>';
     }
     webSlots.forEach(function (el) {
@@ -7784,6 +7790,158 @@
     var open = pop.hidden;
     closeProfile(false);
     if (open) { pop.hidden = false; slot.classList.add('open'); b.setAttribute('aria-expanded', 'true'); }
+  };
+  // ── 本地缓存面板 (profile 浮层「本地缓存」): 按 CACHES 登记表列各类缓存的条数 / 估算大小 / 开关 / 清理, 再按键列本站 localStorage。
+  // 只动这台浏览器里的副本: 清掉不影响服务端, 下次用到时重新取; 登录 cookie 不在这里 (HttpOnly, 页面碰不到)。
+  var fmtBytes = function (n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(2) + ' MB'; };
+  // 估算: JSON 长度 ×2 ≈ UTF-16 字节 (与 IDB.size 同一把尺)
+  var jsonBytes = function (v) { try { return JSON.stringify(v).length * 2; } catch (e) { return 0; } };
+  // 内存里的预取: 悬停预取的 room (过期的先摘掉) + 空闲预取的领主列表
+  CACHES.prefetch.mem = {
+    stat: function () {
+      var now = Date.now();
+      var live = Object.keys(roomPre).filter(function (k) { return now - roomPre[k].at <= ROOM_PRE_MS; });
+      var bytes = live.reduce(function (n, k) { return n + (roomPre[k].r ? jsonBytes(roomPre[k].r) : 0); }, 0) + (STEW.r ? jsonBytes(STEW.r.body) : 0);
+      return { n: live.length + (STEW.r ? 1 : 0), bytes: bytes };
+    },
+    clear: function () { roomPre = {}; STEW.r = null; },
+  };
+  var cacheStat = function (kind) {
+    var c = CACHES[kind];
+    if (c.mem) return Promise.resolve(c.mem.stat());
+    return Promise.all([IDB.keys(c.prefix), IDB.size(c.prefix)]).then(function (a) { return { n: a[0].length, bytes: a[1] }; });
+  };
+  var cacheClear = function (kind) { var c = CACHES[kind]; return c.mem ? Promise.resolve(c.mem.clear()) : IDB.delPrefix(c.prefix); };
+  // 关 = 记 '0' 并立刻清掉这一类已存的; 开 = 删掉开关键 (缺省就是开)
+  var setCacheOn = function (kind, on) {
+    if (on) { try { localStorage.removeItem(CACHES[kind].flag); } catch (e) { /* 无痕 */ } return Promise.resolve(); }
+    lsSet(CACHES[kind].flag, '0');
+    return cacheClear(kind);
+  };
+  // localStorage 键的用途 (设置页标注; 认不出的标「未知」)。键名常量散在各自模块里, 用到时才取 (此时都已赋值)。
+  var lsMeaning = function (k) {
+    var flag = Object.keys(CACHES).filter(function (c) { return CACHES[c].flag === k; })[0];
+    if (flag) return '缓存开关: ' + CACHES[flag].name;
+    var known = {};
+    known[WHO_KEY] = '上次确认的登录人 (本地缓存按人分开存)';
+    known[SEEN_KEY] = '已读位置 (每个 room 读到哪, 未读角标靠它)';
+    known[SEEN_LEGACY_KEY] = '旧版已读位置 (迁移用)';
+    known[GWIN_KEY] = '关系图: 时间范围';
+    known[GREL_KEY] = '关系图: 只看相关';
+    known[LF_KEY] = '旧版列表筛选 (开页抹掉)';
+    known[DONE_KEY] = '旧版「已完成」标记 (迁移用)';
+    known[DONE_MIGRATED_KEY] = '「已完成」迁移记号';
+    known[PREFS_KEY] = '列表的已完成 / 置顶 (服务端另存一份)';
+    known[TG_KEY] = '对话树的折叠状态';
+    known[TG_CACHE_KEY] = '旧版对话树缓存 (已改存 IndexedDB, 开页即删)';
+    known[TG_DETAIL_KEY] = '旧版过程摘要缓存 (已改存 IndexedDB, 开页即删)';
+    known[sbwKey()] = '左栏宽度';
+    known['wz.gsw'] = '右栏宽度';
+    known[CX_KEY] = '右栏收起 / 展开';
+    known[DAGF_KEY] = '事项筛选 (全部 / 未结)';
+    known[ST_KEY] = '统计视图: 时间窗';
+    known[ST_PAR_KEY] = '统计视图: 并行图桶宽';
+    known[ST_DEPS_KEY] = '统计视图: 依赖选项';
+    known[DRAFT_KEY] = '输入框草稿';
+    known[ME_ECHO_KEY] = '发给 .me 的消息回显 (每 room 最近 50 条)';
+    known['corps.hint.rowact'] = '「长按列表项」提示已看过';
+    return known[k] || '';
+  };
+  var lsEntries = function () {
+    var out = [];
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i), v = localStorage.getItem(k) || '';
+        out.push({ k: k, what: lsMeaning(k), bytes: (k.length + v.length) * 2 });
+      }
+    } catch (e) { /* 无痕 / 被禁: 列空 */ }
+    return out.sort(function (a, b) { return b.bytes - a.bytes || (a.k < b.k ? -1 : 1); });
+  };
+  var cachePanel = null;
+  // Esc 挂在 document 上: 重画面板会换掉刚点过的按钮, 焦点掉回 body 后弹框自己收不到按键
+  var cachePanelKey = function (e) { if (e.key === 'Escape') { e.preventDefault(); closeCachePanel(); } };
+  var closeCachePanel = function () { if (cachePanel) { cachePanel.remove(); cachePanel = null; document.removeEventListener('keydown', cachePanelKey); } };
+  var openCachePanel = function () {
+    closeCachePanel();
+    var m = document.createElement('div');
+    m.className = 'web-modal';
+    m.innerHTML = '<div class="wm-card wm-cache" role="dialog" aria-modal="true" aria-labelledby="wm-cc">' +
+      '<h3 id="wm-cc">本地缓存</h3>' +
+      '<p class="wm-hint">存在这台浏览器里的副本, 只为开页快、少拉数据。清掉不影响服务端, 用到时会重新取; 不会退出登录。</p>' +
+      '<div class="lc-body"></div>' +
+      '<div class="wm-btns"><button type="button" class="lc-all">全部清理</button><button type="button" class="wm-cancel">关闭</button></div></div>';
+    document.body.appendChild(m);
+    cachePanel = m;
+    var body = m.querySelector('.lc-body'), btns = m.querySelector('.wm-btns');
+    var row = function (attrs, main, size, acts) {
+      return '<div class="lc-row"' + attrs + '><div class="lc-main">' + main + '</div><span class="lc-size">' + size + '</span>' + acts + '</div>';
+    };
+    var draw = function () {
+      var kinds = Object.keys(CACHES);
+      return Promise.all(kinds.map(cacheStat)).then(function (st) {
+        if (cachePanel !== m) return;
+        var ls = lsEntries(), lsTotal = ls.reduce(function (n, x) { return n + x.bytes; }, 0);
+        var cacheRows = kinds.map(function (k, i) {
+          var c = CACHES[k], on = cacheOn(k);
+          return row(' data-cache="' + esc(k) + '"',
+            '<label class="lc-name"><input type="checkbox" class="lc-on"' + (on ? ' checked' : '') + ' aria-label="启用' + esc(c.name) + '"><b>' + esc(c.name) + '</b></label>' +
+            '<span class="lc-what">' + esc(c.hint || '') + (on ? '' : ' · 已关 (不读不写)') + '</span>',
+            '<span class="lc-n">' + st[i].n + ' 条</span> · ' + fmtBytes(st[i].bytes),
+            '<button type="button" class="lc-clr"' + (st[i].n ? '' : ' disabled') + '>清理</button>');
+        }).join('');
+        var lsRows = ls.map(function (x) {
+          return row(' data-ls="' + esc(x.k) + '"',
+            '<code class="lc-key">' + esc(x.k) + '</code><span class="lc-what' + (x.what ? '' : ' unk') + '">' + esc(x.what || '未知') + '</span>',
+            fmtBytes(x.bytes), '<button type="button" class="lc-clr">清理</button>');
+        }).join('') || '<div class="wm-note">没有</div>';
+        // 重画前记住焦点在哪一行的哪个控件, 画完放回去 (键盘操作不丢位置)
+        var fo = document.activeElement, fr = fo && body.contains(fo) ? fo.closest('.lc-row') : null;
+        var fsel = fr ? '.lc-row[' + (fr.hasAttribute('data-cache') ? 'data-cache' : 'data-ls') + '="' + cssEsc(fr.getAttribute(fr.hasAttribute('data-cache') ? 'data-cache' : 'data-ls')) + '"] .' + fo.className.split(' ')[0] : '';
+        body.innerHTML = '<div class="lc-sec">缓存</div>' + cacheRows +
+          '<div class="lc-sec">本地偏好 (localStorage) <span class="lc-tot">' + ls.length + ' 项 · ' + fmtBytes(lsTotal) + '</span></div>' + lsRows;
+        var back = fsel && body.querySelector(fsel);
+        if (back && !back.disabled) back.focus();
+      });
+    };
+    var allBtns = btns.innerHTML;
+    var bindBtns = function () {
+      btns.querySelector('.wm-cancel').onclick = closeCachePanel;
+      // 全部清理要二次确认: 底栏就地换成确认句, 不再叠一层弹框
+      btns.querySelector('.lc-all').onclick = function () {
+        btns.innerHTML = '<span class="lc-ask">清掉全部缓存和本地偏好? (宽度、折叠、草稿等都会回到默认; 缓存开关保留)</span>' +
+          '<button type="button" class="wm-cancel">取消</button><button type="button" class="wm-ok lc-go">全部清理</button>';
+        btns.querySelector('.wm-cancel').onclick = function () { btns.innerHTML = allBtns; bindBtns(); };
+        btns.querySelector('.lc-go').onclick = function () {
+          clearAllLocal().then(function () { btns.innerHTML = allBtns; bindBtns(); return draw(); }).then(function () { webToast('本地缓存与偏好已清理'); });
+        };
+        btns.querySelector('.wm-cancel').focus();   // 默认焦点在「取消」: 误按 Enter 不会清
+      };
+    };
+    bindBtns();
+    body.addEventListener('click', function (e) {
+      var b = e.target.closest && e.target.closest('.lc-clr');
+      if (!b) return;
+      var r = b.closest('.lc-row'), kind = r.getAttribute('data-cache'), key = r.getAttribute('data-ls');
+      b.disabled = true;
+      (kind ? cacheClear(kind) : Promise.resolve().then(function () { localStorage.removeItem(key); })).then(draw, draw);
+    });
+    body.addEventListener('change', function (e) {
+      var t = e.target;
+      if (!t.classList || !t.classList.contains('lc-on')) return;
+      setCacheOn(t.closest('.lc-row').getAttribute('data-cache'), t.checked).then(draw, draw);
+    });
+    m.addEventListener('mousedown', function (e) { if (e.target === m) closeCachePanel(); });
+    document.addEventListener('keydown', cachePanelKey);
+    draw();
+    btns.querySelector('.wm-cancel').focus();
+  };
+  // 全部清理: IndexedDB 整库清空 + 内存预取 + 本站 localStorage (缓存开关留着: 那是人的选择, 不是缓存)。登录 cookie 是 HttpOnly, 不受影响。
+  var clearAllLocal = function () {
+    var flags = Object.keys(CACHES).reduce(function (o, k) { var v = lsGet(CACHES[k].flag); if (v !== null) o[CACHES[k].flag] = v; return o; }, {});
+    Object.keys(CACHES).forEach(function (k) { if (CACHES[k].mem) CACHES[k].mem.clear(); });
+    try { localStorage.clear(); } catch (e) { /* 无痕 */ }
+    Object.keys(flags).forEach(function (k) { lsSet(k, flags[k]); });
+    return IDB.clear();
   };
   var composerNote = function (mv) {
     // 当前 room 在页面上时底部那一行: 只读部署 / 没会话。null = 不画提示 (输入框, 或已登录但这里没有可说话的对象 —— 那就什么都不写, 不再写「不开放」)。
@@ -8392,7 +8550,7 @@
     return p;
   };
   var whenIdle = function (fn) { if (window.requestIdleCallback) requestIdleCallback(fn, { timeout: 5000 }); else setTimeout(fn, 1500); };
-  var prefetchStewards = function () { if (WEB.state === 'authed' && !STEW.r && !STEW.p) whenIdle(function () { if (WEB.state === 'authed' && !STEW.r) fetchStewards(); }); };
+  var prefetchStewards = function () { if (WEB.state === 'authed' && !STEW.r && !STEW.p && cacheOn('prefetch')) whenIdle(function () { if (WEB.state === 'authed' && !STEW.r) fetchStewards(); }); };
   var closeCreateChat = function () { if (createChatModal) { createChatModal.remove(); createChatModal = null; } };
   var WM_SEARCH_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.4 10.4 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
   var openCreateChat = function () {
@@ -8502,6 +8660,7 @@
     else if (a === 'new-chat') openCreateChat();
     else if (a === 'profile') toggleProfile(t.closest('.web-sess'));
     else if (a === 'done-old') { closeProfile(false); markOldChatsDone(); }
+    else if (a === 'cache') { closeProfile(false); openCachePanel(); }
     else if (a === 'logout') { closeProfile(false); webLogout(); }
     else if (a === 'send') sendWeb();
     else if (a === 'pick-img') { var fip = webEl && webEl.querySelector('.wc-file-in'); if (fip) fip.click(); }
