@@ -1570,6 +1570,39 @@ try {
       await pg.waitForTimeout(300);
       const g3 = await st();
       assert.deepEqual([g3.graph, g3.thread], [false, true], "再点一次图标 = 关面板回消息区");
+      // ①b' 展示模式: 时间窗 1h/2h/6h/1d/7d/全部 + 「相关」开关 (只留选中 room / member 相关的 room), 切视图再回来不丢。
+      {
+        const roomsOn = () => pg.evaluate(() => [...document.querySelectorAll("#graph-in .rv-gnodes [data-room]")].map((e) => e.getAttribute("data-room")));
+        const head = () => pg.evaluate(() => ({ wins: [...document.querySelectorAll("#graph-in [data-gwin]")].map((b) => b.textContent), rel: document.querySelector("#graph-in [data-grel]").getAttribute("aria-pressed"), label: document.querySelector("#graph-in .rv-gh > span").textContent }));
+        await pg.click('.lf [data-nav="graph"]');
+        await pg.waitForSelector("#graph-in .rv-gnodes > g", { timeout: 5000 });
+        await pg.click('#graph-in [data-gwin="0"]');
+        await pg.waitForTimeout(200);
+        const h0 = await head(), all = await roomsOn();
+        assert.deepEqual(h0.wins, ["1h", "2h", "6h", "1d", "7d", "全部"], "时间范围档位");
+        assert.equal(h0.rel, "false", "相关缺省关");
+        assert.ok(all.length > 1, "全部 = 多个 room: " + all.length);
+        await pg.click('#graph-in [data-grel]');
+        await pg.waitForTimeout(200);
+        const h1 = await head(), rel = await roomsOn();
+        assert.equal(h1.rel, "true"); assert.match(h1.label, /相关: /, "标题行写明相关的是谁: " + h1.label);
+        assert.deepEqual(rel, [G], "选中 room G + 相关 = 只剩它自己: " + JSON.stringify(rel));
+        await pg.click('.lf [data-nav="stats"]');
+        await pg.waitForTimeout(300);
+        await pg.click('.lf [data-nav="graph"]');
+        await pg.waitForSelector("#graph-in .rv-gnodes > g", { timeout: 5000 });
+        const h2 = await head();
+        assert.deepEqual([h2.rel, (await roomsOn()).length], ["true", 1], "切到统计再回来, 相关与时间窗不丢");
+        await pg.click('#graph-in [data-grel]');
+        await pg.waitForTimeout(200);
+        assert.equal((await roomsOn()).length, all.length, "关掉相关 = 全部 room 回来");
+        await pg.click('#graph-in [data-gwin="60"]');
+        await pg.waitForTimeout(200);
+        assert.equal(await pg.evaluate(() => document.querySelector('#graph-in [data-gwin="60"]').getAttribute("aria-pressed")), "true", "1h 档被选中");
+        await pg.click('#graph-in [data-gwin="0"]');
+        await pg.click('.lf [data-nav="graph"]');
+        await pg.waitForTimeout(300);
+      }
       await pg.click('.lf [data-nav="graph"]');
       await pg.waitForSelector('#graph-in [data-room]', { timeout: 5000 });
       const rid = await pg.evaluate(() => document.querySelector('#graph-in [data-room]').getAttribute("data-room"));

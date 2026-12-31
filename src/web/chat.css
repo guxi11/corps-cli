@@ -2477,7 +2477,11 @@ button.gs-src { cursor: pointer }
 .graph-in { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden }
 .rv-gh { flex: none; box-sizing: border-box; height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 14px; font-size: 12px; color: var(--mute); white-space: nowrap; min-width: 0 }
 .rv-gh > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis }
-.rv-gwin { margin-left: auto; display: inline-flex; gap: 2px }
+.rv-gctl { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 8px }
+.rv-gwin { display: inline-flex; gap: 2px; padding-left: 8px; border-left: 1px solid var(--line, rgba(128,128,128,.25)) }
+.rv-grel { border: 1px solid var(--line, rgba(128,128,128,.35)); border-radius: var(--r-chip); padding: 0 8px; background: none; color: var(--mute); font-size: 12px; line-height: 20px; cursor: pointer }
+.rv-grel:hover { color: var(--ink) }
+.rv-grel.on { background: var(--them); color: var(--ink); font-weight: 600; border-color: transparent }
 .rv-gwin button { border: 0; border-radius: var(--r-chip); padding: 1px 8px; background: none; color: var(--mute); font-size: 12px; line-height: 20px; cursor: pointer }
 .rv-gwin button:hover { color: var(--ink) }
 .rv-gwin button.on { background: var(--them); color: var(--ink); font-weight: 600 }

@@ -1480,25 +1480,46 @@
     if (hit) return hit;
     return /^(human|uid):/.test(D.role) ? nodeOf(D.role) : null;
   };
-  // 时间范围 (只有图用): 按 room 最后一条消息切 —— 1d / 2d / 全部; 正在看的 room 滑出窗口也不从眼前消失。选中档记在 localStorage, 默认 2d。
-  var GWIN_KEY = 'corps.role.graphWinMin';
-  var GWINS = [[1440, '1d'], [2880, '2d'], [0, '全部']];
-  var GWIN = 2880;
-  try { var gws = localStorage.getItem(GWIN_KEY); if (gws !== null && GWINS.some(function (w) { return String(w[0]) === gws; })) GWIN = +gws; } catch (e) { /* 隐私模式 */ }
+  // 展示模式 (只有图用), 两个正交的开关, 都记在 localStorage (切视图再回来 / 刷新都不丢):
+  //  · 时间范围: 按 room 最后一条消息切 —— 1h / 2h / 6h / 1d / 7d / 全部; 正在看的 room 滑出窗口也不从眼前消失。默认 1d。
+  //  · 相关: 只留与「当前选中」相关的 room (及随 room 带出的成员) —— 选中 room = 只有它; 选中 member = 该成员所在的 room; 没选中任何一个时不裁剪 (标题行提示)。
+  var GWIN_KEY = 'corps.role.graphWinMin', GREL_KEY = 'corps.role.graphRel';
+  var GWINS = [[60, '1h'], [120, '2h'], [360, '6h'], [1440, '1d'], [10080, '7d'], [0, '全部']];
+  var GWIN = 1440, GREL = false;
+  try {
+    var gws = localStorage.getItem(GWIN_KEY); if (gws !== null && GWINS.some(function (w) { return String(w[0]) === gws; })) GWIN = +gws;
+    GREL = localStorage.getItem(GREL_KEY) === '1';
+  } catch (e) { /* 隐私模式 */ }
   var gInWin = function (ts) { return !GWIN || (!!ts && ts >= srvNow() - GWIN * 60000); };
-  // 图的标题行 (计数 + 时间窗) 单独成件: 定时刷新只换它, svg 不动。
+  // 「相关」的种子 = 此刻选中的对象: room 页 → 这个 room; 成员页 → 这个成员 (D.role); 其余 (无选中) → null。
+  var gRelSeed = function () {
+    if (D.mode === 'room' && D.roomId) return { room: canonRoom(D.roomId), name: roomNameOf(roomById(D.roomId), D.roomId) };
+    if (D.mode === 'wizard' && D.role) return { role: D.role, name: roleNodeName() };
+    return null;
+  };
+  var gRelKeep = function (seed, r) { return !seed || (seed.room ? r.id === seed.room : roomHasRole(r, isRoleId)); };
+  // 图的标题行 (计数 + 模式) 单独成件: 定时刷新只换它, svg 不动。
   var graphHead = function (label) {
-    return '<div class="rv-gh"><span>' + esc(label) + '</span><span class="rv-gwin" role="group" aria-label="图的时间范围">' + GWINS.map(function (w) {
-      return '<button type="button" class="' + (w[0] === GWIN ? 'on' : '') + '" data-gwin="' + w[0] + '" aria-pressed="' + (w[0] === GWIN) + '">' + w[1] + '</button>';
-    }).join('') + '</span></div>';
+    return '<div class="rv-gh"><span>' + esc(label) + '</span><span class="rv-gctl">' +
+      '<button type="button" class="rv-grel' + (GREL ? ' on' : '') + '" data-grel="1" aria-pressed="' + GREL + '" title="只显示与当前选中的 member / room 相关的节点和边">相关</button>' +
+      '<span class="rv-gwin" role="group" aria-label="图的时间范围">' + GWINS.map(function (w) {
+        return '<button type="button" class="' + (w[0] === GWIN ? 'on' : '') + '" data-gwin="' + w[0] + '" aria-pressed="' + (w[0] === GWIN) + '">' + w[1] + '</button>';
+      }).join('') + '</span></span></div>';
   };
   var bindGraphHead = function () {
+    var again = function () { S.gfit = true; S.grelayout = true; renderGraph(); };
     graphEl.querySelectorAll('[data-gwin]').forEach(function (b) {
       b.onclick = function () {
         GWIN = +b.getAttribute('data-gwin');
         try { localStorage.setItem(GWIN_KEY, String(GWIN)); } catch (e) { /* 隐私模式 */ }
-        S.gfit = true; S.grelayout = true;
-        renderGraph();
+        again();
+      };
+    });
+    graphEl.querySelectorAll('[data-grel]').forEach(function (b) {
+      b.onclick = function () {
+        GREL = !GREL;
+        try { localStorage.setItem(GREL_KEY, GREL ? '1' : '0'); } catch (e) { /* 隐私模式 */ }
+        again();
       };
     });
   };
@@ -1510,9 +1531,13 @@
   };
   var renderGraph = function () {
     if (S.gdrag || !graphEl) return;    // 正在拖: 定时刷新别来动节点
-    var rooms = (W.rooms || []).filter(function (r) { return gInWin(r.last && r.last.at) || (!!D.roomId && D.roomId === r.id); });
+    var seed = GREL ? gRelSeed() : null;
+    // 相关的种子换了 (点了别的 room / 成员再回到图): 取景 + 布局重来一次, 不沿用上一批节点的位置。
+    var rk = GREL ? (seed ? (seed.room || '') + '|' + (seed.room ? '' : seed.role) : '*') : '';
+    if (S.grelKey !== rk) { if (S.grelKey !== undefined) { S.gfit = true; S.grelayout = true; } S.grelKey = rk; }
+    var rooms = (W.rooms || []).filter(function (r) { return (gInWin(r.last && r.last.at) || (!!D.roomId && D.roomId === r.id)) && gRelKeep(seed, r); });
     var people = participants(rooms).sort(function (a, b) { return (b.lastTs || 0) - (a.lastTs || 0) || (a.name < b.name ? -1 : 1); });
-    var lone = povLoneNode(people);
+    var lone = seed && seed.room ? null : povLoneNode(people);
     if (lone) people.push(lone);
     var directs = [];
     rooms = rooms.filter(function (r) {
@@ -1523,7 +1548,8 @@
     var rec = reconcileGraph(graphModel(rooms, people, directs));
     var g = rec.g;
     S.g = g;
-    var label = (rooms.length + directs.length) + ' 个 room · ' + people.length + ' 位参与者';
+    var label = (rooms.length + directs.length) + ' 个 room · ' + people.length + ' 位参与者' +
+      (!GREL ? '' : seed ? ' · 相关: ' + seed.name : ' · 未选中 member / room, 显示全部');
     var head = graphHead(label);
     var svg = graphEl.querySelector('.rv-graph');
     var first = !svg || !S.gdom;
