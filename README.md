@@ -65,7 +65,7 @@ corps init
 | 定时任务、说人话改配置、文件、多 CLI、部署、命令速查、常见问题 | [docs/guides/usage.md](docs/guides/usage.md) |
 | 接入飞书 / Slack / 企业微信、多账号 | [docs/guides/transports.md](docs/guides/transports.md) |
 | 首次授权暗号 | [docs/guides/claim.md](docs/guides/claim.md) |
-| 架构与实现 | [技术说明](docs/design/architecture.md) · [CLAUDE.md](CLAUDE.md) |
+| 架构与实现 | [技术说明](docs/design/architecture.md) · [CLAUDE.md](CLAUDE.md) · [模块文档](docs/dev/arch/) |
 | 带注释的配置样例 | [config.example.jsonc](docs/config.example.jsonc) |
 | 从 wezard 迁移 | [docs/guides/migrate-from-wezard.md](docs/guides/migrate-from-wezard.md) |
 | 各版本变更 | [CHANGELOG](CHANGELOG.md) |
@@ -82,7 +82,7 @@ cd corps-cli && npm install
 npm run build && npm run typecheck
 ```
 
-模块职责与改动清单见 [CLAUDE.md](CLAUDE.md)、[docs/dev/dev-guide.md](docs/dev/dev-guide.md)。
+模块职责见 [CLAUDE.md](CLAUDE.md) 的模块表与 [docs/dev/arch/](docs/dev/arch/), 改动清单见 [docs/dev/dev-guide.md](docs/dev/dev-guide.md)。
 
 ## License
 
