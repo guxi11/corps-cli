@@ -75,10 +75,10 @@ node scripts/integrate.mjs --land --by <名字> wt/a wt/b # 全绿才 ff 到主�
 node scripts/integrate.mjs --all --base main wt/a      # 全量 tests/*.test.ts
 ```
 
-- **合并**: `git worktree add --detach <tmp> <base>` (node_modules 软链主工作区), 按给的顺序 `merge --no-ff`; 冲突即停 —— 列冲突文件、退出码 2、保留 worktree 并打印路径, 后面的分支不再合。
+- **合并**: `git worktree add --detach <tmp> <base>` (node_modules 软链主工作区), 按给的顺序 `merge --no-ff`; 冲突即停 —— 列冲突文件、退出码 2、保留 worktree 并打印路径, 后面的分支不再合。 例外: 冲突文件**全部**落在 union 白名单 (缺省只有 `CHANGELOG.md`, `--union <路径>` 追加; 并行分支几乎都在 `[Unreleased]` 同处加条目) 时, 用 `git merge-file --union` (取 :1/:2/:3 三个 stage) 两边都留、`git add` 后提交这次 merge, 报告标「CHANGELOG.md union 自动解」继续测; 白名单外还有冲突就一个都不自动解, 照旧停。
 - **测试**: 缺省只跑受影响的 —— 改动的测试本身 ∪ `import` / 引用了改动文件的 `tests/*.test.ts` ∪ 动了宪章 (`*charter*` / `daemon/wizard.ts`) 时的 `charter-golden` + `charter-blocks`; 动了 `.md` 跑 `scripts/check-doc-links.mjs`, 只报相对 base 新增的断链。`--all` = 全量。串行, 每个 `--timeout` 秒 (缺省 300; typecheck 至少 600)。红了保留 worktree 供排查, 绿了删掉 (没 `--land` 时报告首行有集成头 sha)。
 - **`--land`**: 全绿才落; 依次核 ① 主工作区当前就在 base 上, ② base 现头仍是集成头的祖先 (`merge-base --is-ancestor`, 被人推进了就重跑), ③ 主工作区没有与本次改动重叠的未提交 tracked 改动 (有就拒绝并列出 —— 不 stash、不 checkout 别人的文件; 不重叠的不挡); 然后 `merge --ff-only`, 落完核 `rev-parse <base>` == 集成头。
 - **不做**: push / build / reload / 清理执行者的 worktree 与分支 —— 由 lead 决定 (清理照 `spawn.cwd` 描述)。
 - **退出码**: 0 全绿 (含已 land) · 1 typecheck / 测试 / 断链红 · 2 合并冲突 · 3 land 被拒 · 64 参数错。
-- **统计**: 每次合并 (成功或冲突) 往 `<home>/state/stats/<UTC 日>.jsonl` 追加 `{"k":"r","t","e":"merge","w":<--by>,"src":<分支>,"n":<冲突文件数>,"ms"}` (home 按 `scripts/home-lib.sh`: `$CORPS_HOME` → `$WEZARD_HOME` → `~/.corps` → `~/.wezard`; 写失败只警告)。
+- **统计**: 每次合并 (成功或冲突) 往 `<home>/state/stats/<UTC 日>.jsonl` 追加 `{"k":"r","t","e":"merge","w":<--by>,"src":<分支>,"n":<未能自动解的冲突文件数, union 解掉的不算>,"ms"}` (home 按 `scripts/home-lib.sh`: `$CORPS_HOME` → `$WEZARD_HOME` → `~/.corps` → `~/.wezard`; 写失败只警告)。
 - 测试: `tests/integrate-script.test.ts` (纯逻辑 + 临时 git 仓真跑)。

@@ -13,7 +13,11 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const script = join(repoRoot, "scripts", "integrate.mjs");
 
 // ── 纯逻辑 ──
-assert.deepEqual(I.parseCli(["--land", "--by", "Bob", "wt/a", "wt/b"]), { base: "main", all: false, land: true, by: "Bob", timeoutSec: 300, branches: ["wt/a", "wt/b"] });
+assert.deepEqual(I.parseCli(["--land", "--by", "Bob", "wt/a", "wt/b"]), { base: "main", all: false, land: true, by: "Bob", timeoutSec: 300, union: ["CHANGELOG.md"], branches: ["wt/a", "wt/b"] });
+assert.deepEqual(I.parseCli(["--union", "guide/x.md", "b"]).union, ["CHANGELOG.md", "guide/x.md"], "--union 追加到缺省白名单");
+assert.deepEqual(I.unionPlan(["CHANGELOG.md"], I.UNION_DEFAULT), { auto: ["CHANGELOG.md"], rest: [] });
+assert.deepEqual(I.unionPlan(["CHANGELOG.md", "src/a.ts"], I.UNION_DEFAULT), { auto: [], rest: ["CHANGELOG.md", "src/a.ts"] }, "白名单外还有冲突就一个都不自动解");
+assert.deepEqual(I.unionPlan([], I.UNION_DEFAULT), { auto: [], rest: [] });
 assert.throws(() => I.parseCli([]), /至少给一个/);
 assert.throws(() => I.parseCli(["--timeout", "0", "x"]), /--timeout/);
 
@@ -32,12 +36,12 @@ assert.deepEqual(I.selectTests(["tests/d.test.ts", "README.md"], pool), ["tests/
 assert.deepEqual(I.selectTests(["src/daemon/charter-blocks.ts"], pool), ["tests/charter-blocks.test.ts", "tests/charter-golden.test.ts"]);
 assert.deepEqual(I.failTail("x\nAssertionError [ERR_ASSERTION]: boom\n  at a\n  at b\n}\n", 2), ["AssertionError [ERR_ASSERTION]: boom", "  at b", "}"]);
 assert.deepEqual(I.failTail("a\nb\n", 6), ["a", "b"]);
-assert.equal(I.touchesDocs(["docs/a.md"]), true);
+assert.equal(I.touchesDocs(["guide/a.md"]), true);
 assert.equal(I.touchesDocs(["src/a.ts"]), false);
 
-const baseOut = "docs/a.md:3  link x.md  (→ docs/x.md)\ncheck-doc-links: 1 broken (9 tracked files scanned)";
-const headOut = "docs/a.md:5  link x.md  (→ docs/x.md)\ndocs/b.md:1  link y.md  (→ docs/y.md)\ncheck-doc-links: 2 broken (9 tracked files scanned)";
-assert.deepEqual(I.newBrokenLinks(baseOut, headOut), ["docs/b.md  link y.md  (→ docs/y.md)"], "老断链挪了行不算新增");
+const baseOut = "guide/a.md:3  link x.md  (→ guide/x.md)\ncheck-doc-links: 1 broken (9 tracked files scanned)";
+const headOut = "guide/a.md:5  link x.md  (→ guide/x.md)\nguide/b.md:1  link y.md  (→ guide/y.md)\ncheck-doc-links: 2 broken (9 tracked files scanned)";
+assert.deepEqual(I.newBrokenLinks(baseOut, headOut), ["guide/b.md  link y.md  (→ guide/y.md)"], "老断链挪了行不算新增");
 
 assert.deepEqual(I.dirtyTracked(" M src/a.ts\0M  src/b.ts\0R  new.ts\0old.ts\0"), ["src/a.ts", "src/b.ts", "new.ts", "old.ts"]);
 assert.deepEqual(I.dirtyTracked(""), []);
@@ -97,6 +101,7 @@ try {
   sh(repo, "config", "user.email", "t@example.invalid"); sh(repo, "config", "user.name", "t"); sh(repo, "config", "commit.gpgsign", "false");
   put("package.json", JSON.stringify({ name: "t", private: true, type: "module", scripts: { typecheck: "node -e 0" } }));
   put(".gitignore", "node_modules\n");
+  put("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n### Added\n\n## [0.1.0]\n");
   put("src/a.ts", "export const a = 1;\n");
   put("src/b.ts", "export const b = 2;\n");
   put("tests/a.test.ts", 'import assert from "node:assert/strict";\nimport { a } from "../src/a.js";\nassert.ok(a > 0);\n');
@@ -108,6 +113,11 @@ try {
   commitOn("wt/bad", { "src/b.ts": "export const b = 3;\n" });
   commitOn("wt/c1", { "src/a.ts": "export const a = 7;\n" });
   commitOn("wt/c2", { "src/a.ts": "export const a = 8;\n" });
+  const entry = (x: string) => "# Changelog\n\n## [Unreleased]\n\n### Added\n- " + x + "\n\n## [0.1.0]\n";
+  commitOn("wt/cl1", { "CHANGELOG.md": entry("条目一") });
+  commitOn("wt/cl2", { "CHANGELOG.md": entry("条目二"), "src/b.ts": "export const b = 2; // cl2\n" });
+  commitOn("wt/cs1", { "CHANGELOG.md": entry("条目三"), "src/a.ts": "export const a = 10;\n" });
+  commitOn("wt/cs2", { "CHANGELOG.md": entry("条目四"), "src/a.ts": "export const a = 11;\n" });
   const main0 = sh(repo, "rev-parse", "main");
 
   // 干净 + 绿: 只跑受影响的 a.test.ts, 不留 worktree, 不动 main
@@ -146,6 +156,26 @@ try {
   const rows = readFileSync(join(home, "state", "stats", `${day}.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   assert.deepEqual(rows.map((x) => [x.k, x.e, x.w, x.src, x.n]), [["r", "merge", "Bob", "wt/x", 0], ["r", "merge", "", "wt/bad", 0], ["r", "merge", "Bob", "wt/c1", 0], ["r", "merge", "Bob", "wt/c2", 1]]);
   assert.ok(rows.every((x) => typeof x.t === "number" && typeof x.ms === "number"));
+
+  // CHANGELOG 同处冲突 → union 自动解, 两条都在, 继续测 (b.test.ts 受影响, 绿); n 只计未自动解的
+  const u = integrate("--by", "Bob", "wt/cl1", "wt/cl2");
+  assert.equal(u.code, 0, u.out);
+  assert.match(u.out, /merge wt\/cl2 {2}ok \([\d.]+s\), CHANGELOG\.md union 自动解/);
+  assert.match(u.out, /ok {3}tests\/b\.test\.ts/);
+  assert.match(u.out, /result: GREEN/);
+  const uHead = u.out.match(/→ ([0-9a-f]{8})/)![1];
+  const merged = sh(repo, "show", `${uHead}:CHANGELOG.md`);
+  assert.ok(merged.includes("- 条目一") && merged.includes("- 条目二") && !merged.includes("<<<<<<<"), merged);
+  console.log("--- 报告样例 (CHANGELOG union) ---\n" + u.out.trim());
+  // 同时还有 src 冲突 → 照旧停, CHANGELOG 也不动
+  const us = integrate("wt/cs1", "wt/cs2");
+  assert.equal(us.code, 2, us.out);
+  assert.match(us.out, /merge wt\/cs2 {2}CONFLICT \(2\): CHANGELOG\.md, src\/a\.ts/);
+  const usWt = keptPath(us.out)!;
+  assert.match(readFileSync(join(usWt, "CHANGELOG.md"), "utf8"), /<<<<<<</, "白名单外有冲突时 CHANGELOG 也留给人");
+  sh(repo, "worktree", "remove", "--force", usWt);
+  const rows2 = readFileSync(join(home, "state", "stats", `${day}.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l)).slice(rows.length);
+  assert.deepEqual(rows2.map((x) => [x.src, x.n]), [["wt/cl1", 0], ["wt/cl2", 0], ["wt/cs1", 0], ["wt/cs2", 2]]);
 
   // land 拒绝: 主工作区有重叠的未提交改动 → 不碰它
   put("src/a.ts", "export const a = 99; // 别人的未提交改动\n");

@@ -3,7 +3,8 @@
 // 合并后自动 typecheck + 跑测试, 出一份短报告; `--land` 时全绿才把集成头 ff 到主工作区的 base。
 // 设计: docs/design/worktree-parallel.md 「集成脚本」。
 //
-// 用法: node scripts/integrate.mjs [--base main] [--all] [--land] [--by <名字>] [--timeout <秒>] <分支...>
+// 用法: node scripts/integrate.mjs [--base main] [--all] [--land] [--by <名字>] [--timeout <秒>] [--union <路径>]... <分支...>
+//   冲突文件全落在 union 白名单 (缺省 CHANGELOG.md, `--union` 追加) 里时用 `git merge-file --union` 自动解并继续; 白名单外还有冲突就停。
 //   缺省测试 = 受影响的 tests/*.test.ts (改动文件被 import / 引用到的; 动了宪章加 charter-golden / charter-blocks;
 //   动了 .md 跑 scripts/check-doc-links.mjs, 只报相对 base 新增的断链); --all = tests/*.test.ts 全量。串行跑, 各带超时。
 // 退出码: 0 全绿 (land 了也是 0) · 1 测试 / typecheck 红 · 2 合并冲突 · 3 land 被拒 · 64 参数错。
@@ -12,11 +13,20 @@
 // 纯逻辑 (选测试 / 渲染报告 / land 判定 / 事件行 / stateDir 解析) 导出给 tests/integrate-script.test.ts;
 // IO (git / 子进程 / 文件) 只在 main 里。
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, lstatSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, lstatSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+
+/** 可 union 自动解的文件: 并行分支几乎都在 [Unreleased] 同处加条目, 两边都留就是对的解。 */
+export const UNION_DEFAULT = ["CHANGELOG.md"];
+
+/** 冲突文件 → 能否整体自动解: 全在白名单里才 union (白名单外还有冲突就一个都不碰, 现场原样留给人)。 */
+export const unionPlan = (conflicts, whitelist) => {
+  const rest = conflicts.filter((f) => !whitelist.includes(f));
+  return rest.length || !conflicts.length ? { auto: [], rest: conflicts } : { auto: conflicts, rest: [] };
+};
 
 export const EXIT = { ok: 0, red: 1, conflict: 2, landRefused: 3, usage: 64 };
 
@@ -33,12 +43,13 @@ export const parseCli = (argv) => {
       land: { type: "boolean", default: false },
       by: { type: "string", default: "" },
       timeout: { type: "string", default: "300" },
+      union: { type: "string", multiple: true, default: [] },
     },
   });
   const timeoutSec = Number(values.timeout);
   if (!positionals.length) throw new Error("至少给一个要合并的分支");
   if (!Number.isFinite(timeoutSec) || timeoutSec <= 0) throw new Error(`--timeout 要正数秒, 收到 ${values.timeout}`);
-  return { base: values.base, all: values.all, land: values.land, by: values.by, timeoutSec, branches: positionals };
+  return { base: values.base, all: values.all, land: values.land, by: values.by, timeoutSec, union: [...UNION_DEFAULT, ...values.union], branches: positionals };
 };
 
 // ── 选测试 ──────────────────────────────────────────────────────────────
@@ -109,6 +120,7 @@ export const landVerdict = ({ green, base, branch, baseIsAncestor, dirty, change
 // ── 事件行 / stateDir ───────────────────────────────────────────────────
 
 /** stats 「r」行 (字段与 stats 侧约定, 别改): 每次合并一行, n = 冲突文件数 (0 = 干净)。 */
+// n 口径: 自动 union 解掉的不算, 只计要人手解的冲突文件数。
 export const mergeEvent = ({ t, by, branch, conflicts, ms }) =>
   ({ k: "r", t, e: "merge", w: by || "", src: branch, n: conflicts, ms });
 
@@ -136,7 +148,7 @@ const indentTail = (tail) => tail.map((l) => "    | " + l);
 export const renderReport = (r) => {
   const lines = [`integrate: ${r.base} @ ${r.baseSha.slice(0, 8)}${r.head ? ` → ${r.head.slice(0, 8)}` : ""}`];
   for (const m of r.merges)
-    lines.push(m.ok ? `merge ${m.branch}  ok (${secs(m.ms)})` : `merge ${m.branch}  CONFLICT (${m.conflicts.length}): ${m.conflicts.join(", ")}`);
+    lines.push(m.ok ? `merge ${m.branch}  ok (${secs(m.ms)})${m.unioned?.length ? `, ${m.unioned.join(", ")} union 自动解` : ""}` : `merge ${m.branch}  CONFLICT (${m.conflicts.length}): ${m.conflicts.join(", ")}`);
   if (r.typecheck) lines.push(`typecheck  ${r.typecheck.ok ? "ok" : "FAIL"} (${secs(r.typecheck.ms)})`, ...(r.typecheck.ok ? [] : indentTail(r.typecheck.tail)));
   if (r.typecheck) lines.push(`tests (${r.testMode}): ${r.tests.length ? `${r.tests.filter((t) => t.ok).length}/${r.tests.length} ok` : "无受影响的测试"}`);
   for (const t of r.tests) lines.push(`  ${t.ok ? "ok  " : "FAIL"} ${t.file} (${t.timedOut ? "超时" : secs(t.ms)})`, ...(t.ok ? [] : indentTail(t.tail)));
@@ -211,17 +223,52 @@ const tsxOf = (wt) => {
   return existsSync(local) ? [local, []] : ["npx", ["tsx"]];
 };
 
-/** 合并一个分支; 冲突时不 abort (留现场)。 */
-const mergeOne = (git, branch, by) => {
+/** 冲突文件某 stage 的内容 (1 base / 2 ours / 3 theirs); 没有这个 stage (增删冲突) → null。 */
+const stageOf = (wt, stage, f) => {
+  const r = spawnSync("git", ["show", `:${stage}:${f}`], { cwd: wt, encoding: "utf8", maxBuffer: 1 << 28 });
+  return r.status === 0 ? r.stdout : null;
+};
+
+/** `git merge-file --union` 解一个冲突文件并 git add; 两边任一缺 (删改冲突) 解不了 → false。base 缺 (两边都新增) 当空。 */
+const unionResolve = (wt, git, f) => {
+  const [base, ours, theirs] = [1, 2, 3].map((n) => stageOf(wt, n, f));
+  if (ours === null || theirs === null) return false;
+  const dir = mkdtempSync(path.join(tmpdir(), "corps-union-"));
+  try {
+    const [b, o, t] = [["base", base ?? ""], ["ours", ours], ["theirs", theirs]].map(([n, text]) => { const p = path.join(dir, n); writeFileSync(p, text); return p; });
+    const r = spawnSync("git", ["merge-file", "--union", "-p", o, b, t], { cwd: wt, encoding: "utf8", maxBuffer: 1 << 28 });
+    if (r.status !== 0 || r.error) return false;
+    writeFileSync(path.join(wt, f), r.stdout);
+    return git("add", "--", f).code === 0;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+/** 冲突全在白名单里就 union 解掉并提交这次 merge; 返回仍要人解的文件 (空 = 已解完)。 */
+const autoResolve = (wt, git, conflicts, whitelist) => {
+  const plan = unionPlan(conflicts, whitelist);
+  if (!plan.auto.length) return { unioned: [], rest: plan.rest };
+  const failed = plan.auto.filter((f) => !unionResolve(wt, git, f));
+  if (failed.length) return { unioned: [], rest: conflicts };
+  const c = git("commit", "--no-edit", "-q");
+  return c.code === 0 ? { unioned: plan.auto, rest: [] } : { unioned: [], rest: conflicts };
+};
+
+/** 合并一个分支; 冲突能 union 就自动解, 否则不 abort (留现场)。 */
+const mergeOne = (wt, git, branch, by, whitelist) => {
   const t0 = Date.now();
   const tip = git("log", "-1", "--format=%s", branch);
   const subject = tip.code === 0 ? tip.stdout : "";
   const r = git("merge", "--no-ff", "-m", `merge ${branch}: ${subject}`, branch);
   const conflicts = r.code === 0 ? [] : git("diff", "--name-only", "--diff-filter=U").stdout.split("\n").filter(Boolean);
-  const ms = Date.now() - t0;
   // 合并失败但不是冲突 (分支不存在 / 未提交改动挡路): 当一处冲突报, 正文给 git 原话。
-  const m = { branch, ok: r.code === 0, conflicts: r.code === 0 ? [] : conflicts.length ? conflicts : [`(git: ${tailOf(r.out, 1)[0] ?? "merge 失败"})`], ms };
-  appendEvent(mergeEvent({ t: Date.now(), by, branch, conflicts: m.conflicts.length, ms }));
+  const { unioned, rest } = r.code === 0 ? { unioned: [], rest: [] }
+    : conflicts.length ? autoResolve(wt, git, conflicts, whitelist)
+    : { unioned: [], rest: [`(git: ${tailOf(r.out, 1)[0] ?? "merge 失败"})`] };
+  const ms = Date.now() - t0;
+  const m = { branch, ok: rest.length === 0, conflicts: rest, unioned, ms };
+  appendEvent(mergeEvent({ t: Date.now(), by, branch, conflicts: rest.length, ms }));
   return m;
 };
 
@@ -273,7 +320,7 @@ const land = (git, mainWt, opts, head, changed) => {
 const main = (argv) => {
   let opts;
   try { opts = parseCli(argv); } catch (e) {
-    console.error(`integrate: ${e.message}\n用法: node scripts/integrate.mjs [--base main] [--all] [--land] [--by <名字>] [--timeout <秒>] <分支...>`);
+    console.error(`integrate: ${e.message}\n用法: node scripts/integrate.mjs [--base main] [--all] [--land] [--by <名字>] [--timeout <秒>] [--union <路径>]... <分支...>`);
     return EXIT.usage;
   }
   const git = gitIn(process.cwd());
@@ -286,7 +333,7 @@ const main = (argv) => {
 
   const merges = [];
   for (const b of opts.branches) {
-    const m = mergeOne(wgit, b, opts.by);
+    const m = mergeOne(wt, wgit, b, opts.by, opts.union);
     merges.push(m);
     if (!m.ok) break; // 冲突即停: 后面的分支不再合, 现场留给人
   }
