@@ -2020,9 +2020,20 @@ try {
     }, G);
     assert.deepEqual([D2.kids, D2.st, D2.ok, D2.run, D2.foldOpen], [1, "done", false, false, true], "已交代: 默认展开、不再画 ✓ 勾子 (c54a6f64 起已完成行无状态标, 靠淡出 + 变细表达)、也没有进行中标: " + JSON.stringify(D2));
     assert.ok(Number(D2.nmWeight) < 600 && Number(D2.avOpacity) === 1, "已交代的标题变细、头像不淡出: " + JSON.stringify(D2));
-    assert.ok(D2.kidBg === D2.lordBg && D2.kidBg !== "rgba(0, 0, 0, 0)", "副本头像底色 = 所属领主的领地色: " + JSON.stringify(D2));
+    assert.ok(D2.kidBg !== D2.lordBg, "非领主副本 (spawn 出的执行者) 头像保持原浅底, 不用领主色: " + JSON.stringify(D2));
     assert.ok(/^全部\d+$/.test(D2.lf[0]) && D2.lf[1] === "进行中" && D2.lf[2] === "卡住" && D2.lf[3] === "已完成" && D2.lf.length === 4 && !D2.lf.some((t) => /已交代/.test(t)), "筛选行只有 全部 / 进行中 / 卡住 / 已完成 (b5e3eaba 删了「已交代」分组): " + JSON.stringify(D2.lf));
     await pd.close();
+    // 领主副本 (node.steward) 的子行头像 = 所属领主的领地色
+    WORLD.nodes[1].steward = true;
+    try {
+      const pl = await open(treeOf2(true));
+      const L = await pl.evaluate((g) => {
+        const g0 = document.querySelector('.ci.top[data-room="' + g + '"]'), k = document.querySelector('.ci.kid > .av.mem');
+        return { lordBg: getComputedStyle(g0.querySelector(".av")).backgroundColor, kidBg: getComputedStyle(k).backgroundColor, lk: k.classList.contains("lk") };
+      }, G);
+      assert.ok(L.lk && L.kidBg === L.lordBg, "领主副本头像底色 = 所属领主的领地色: " + JSON.stringify(L));
+      await pl.close();
+    } finally { delete WORLD.nodes[1].steward; }
     // 头像边线是发丝 (0.5px)
     {
       const css0 = css;

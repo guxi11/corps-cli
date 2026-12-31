@@ -2473,8 +2473,9 @@
       // 子会话 chat item 同样: 显式 room 名优先, 没起名才回落到 duty 标题。
       title = (rm && rm.title) || t.title || '(没有标题)';
       var mf = t.holder && t.holder.kind === 'human' ? null : meFaceOf(node);
-      // 副本头像底色 = 所属领主的领地色 (rows 沿树带下来的 anc.lc; me 分身 / 人的行也一样, 一眼看出属于哪块领地)。
-      av = '<span class="av mem' + (mf ? ' av-me' : '') + '" style="--lc:' + (anc && anc.lc || lordColorOf(t, t.room)) + '" aria-hidden="true">' + esc(mf ? mf.ch : t.holder && t.holder.kind === 'human' ? '👤' : (node && node.label) || WZ.tierEmoji()) + '</span>';
+      // 领主副本 (node.steward: 领主 class 的分身) 的头像底色 = 所属领主的领地色 (rows 沿树带下来的 anc.lc); 执行者 / 人 / me 分身保持原样 (emoji 浅底 / 金底)。
+      var lordKid = !mf && !!node && !!node.steward && !(t.holder && t.holder.kind === 'human');
+      av = '<span class="av mem' + (mf ? ' av-me' : '') + (lordKid ? ' lk' : '') + '"' + (lordKid ? ' style="--lc:' + (anc && anc.lc || lordColorOf(t, t.room)) + '"' : '') + ' aria-hidden="true">' + esc(mf ? mf.ch : t.holder && t.holder.kind === 'human' ? '👤' : (node && node.label) || WZ.tierEmoji()) + '</span>';
       // 成员行同一个读法: 「成员：标题」(标题 = 领主首次派给 ta 的那句话, 本来就是这件事的一句话; 点它开这件事所在的 room), 第二行只剩进展 / 结果, 不再带成员名。
       // 父 / 顶层行已经显示同一句 (同 room, 或产出同一句 room 最近消息预览) 时不重复抄 lastp:
       // 退回这条 duty 自己的摘要 / 状态 (过程摘要 dg → 自己的 blocker 状态词), 都没有就不显示第二行。

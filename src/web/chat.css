@@ -1385,8 +1385,8 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .ci.top > .av.lord .tx { display: block }
 .ci.top > .av.lord .ln { display: block; white-space: nowrap }
 .ci.kid > .av.mem { width: 28px; height: 28px; border-radius: 8px; font-size: 16px }
-/* 副本头像 = 所属领主的领地色 (--lc 由 chat.js 沿树带下来, 满色); 盖过 av-me 的金底; 深底上去掉 inset 描边, 字母白字 */
-.ci.kid > .av.mem { background: var(--lc, var(--av-bg)); box-shadow: none; color: #fff; font-weight: 600 }
+/* 领主副本 (.lk, 领主 class 的分身) 头像 = 所属领主的领地色 (--lc 由 chat.js 沿树带下来, 满色), 深底上去掉 inset 描边; 执行者 / 人 / me 分身不带 .lk, 保持原样 */
+.ci.kid > .av.mem.lk { background: var(--lc); box-shadow: none; color: #fff; font-weight: 600 }
 /* 子行 = 次要信息: 标题 / 预览各小半号 (顶层 14 / 12.5 → 13.5 / 12), 层级一眼分开 */
 .ci.kid .t, .ci.kid .t .nm { font-size: 13.5px }
 .ci.kid .pv { font-size: 12px }
