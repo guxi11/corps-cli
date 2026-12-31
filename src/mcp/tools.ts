@@ -43,7 +43,7 @@ const RESULT_IS_JSON_TEXT =
 // 派活回包自带一句可直接复述的人话 (`said`, 见 mcp/output.ts): 模型取字段失败时也别自己拼名字 ——
 // 原样抄这句话, 群里就不会出现「已经交给 .undefined」。
 const DISPATCH_SAID_DOC =
-  "回包的 `said` 是可直接复述的一句人话 (如「已交给 .TessDavis」; 名字还没落定时是「已交给一个刚起的执行者 (名字稍后出现在名册里)」) —— 对人转述派活结果就**原样复制 `said`**, 别自己拼 `.` + 名字。";
+  "回包的 `said` 是可直接复述的一句人话 (如「已交给 .TessDavis」; 名字还没落定时是「已交给一个刚起的执行者 (名字稍后出现在名册里)」) —— 对人转述派活结果就**原样复制 `said`**, 别自己拼 `.` + 名字。可能带 `advisory` (对方手上未交代数 / worktree 改动相交), 只供估算。";
 
 type Shape = Record<string, z.ZodTypeAny>;
 

@@ -91,6 +91,8 @@ import { cardPortOfRegistry } from "./card-port.js";
 import { openSilentPlaceholder, type Card, type CardAction, type InboundSink, type ReplyHandle, type SendResult } from "../shared/transport.js";
 import { resolveInboundRoom } from "./inbound-room.js";
 import { evidenceProbeIn } from "./evidence-probe.js";
+import { createWorktreeProbe, within } from "./worktree-probe.js";
+import { dispatchAdvisory, heldByUid, type WorkSpot } from "../shared/dispatch-advisory.js";
 import { evidenceRefusal, verifyEvidence, type EvidenceMode } from "../shared/evidence.js";
 import { makeCardHandler, makeAskHandler, makeAskActionHandler } from "./ask.js";
 import { drainForReload, getPending, listPending } from "./pending.js";
@@ -2435,6 +2437,31 @@ const main = async (): Promise<void> => {
         ...(v.duplicate ? { duplicate: true } : {}), ...(!v.duplicate && v.note ? { note: v.note } : {}) });
       else json(res, v.status, { ok: false, reason: v.reason });
     };
+    // 派活回包的 advisory (shared/dispatch-advisory.ts): 只提示不拦。duty 快照同步取 (调用方在落新行之前调 =
+    // 不含本次刚开的那条), git 探测按 cwd 缓存, 整体最多等 ADVISORY_WAIT_MS; 任何失败 = 不出这个字段。
+    const ADVISORY_WAIT_MS = 900;
+    const worktreeProbe = createWorktreeProbe();
+    const spotOf = async (uid: string): Promise<WorkSpot | undefined> => {
+      const rec = wizards.byUid(uid);
+      const cwd = rec ? m.knownCwd(rec.target).runningCwd || identityWorkspaceOf(wizards, rec.target) : "";
+      const t = rec?.name && cwd ? await worktreeProbe(cwd) : undefined;
+      return t ? { name: rec!.name!, ...t } : undefined;
+    };
+    /** targets = 被派成员 uid; countHeld=false (spawn: 新成员手上只有出生那件) 只看 worktree; exclude = 调用方自己。 */
+    const startAdvisory = (targets: readonly string[], opts: { countHeld: boolean; exclude: string }): Promise<string | undefined> => {
+      try {
+        if (!targets.length) return Promise.resolve(undefined);
+        const held = heldByUid(roomStore.ids().flatMap((id) => roomState(id) ?? []));
+        const peers = [...held.keys()].filter((u) => u !== opts.exclude);
+        return within((async () => {
+          const [mine, others] = await Promise.all([
+            Promise.all(targets.map(async (u) => ({ name: wizards.byUid(u)?.name ?? u, held: opts.countHeld ? held.get(u) ?? [] : [], spot: await spotOf(u) }))),
+            Promise.all(peers.map(spotOf)),
+          ]);
+          return dispatchAdvisory(mine, others.filter((x): x is WorkSpot => !!x));
+        })(), ADVISORY_WAIT_MS);
+      } catch { return Promise.resolve(undefined); }
+    };
     /** .me 的读权限边界 (「user 的副本, 看 user 所看」): 调用者是 me → 只许读该用户参与的 room (他的单聊 / 群 / 帖子 / 说过话的地方, 含别人在里面说的话)
      *  + me 自己坐着的 (它的 dm / adhoc / me-room); 别人的私聊、别的群一律不给。非 me 调用者返回 undefined = 照旧口径 (不在这里设限)。
      *  认不出用户 (旧版截断过的 me target) → 只剩 me 自己坐着的, 宁窄勿宽。 */
@@ -2651,6 +2678,7 @@ const main = async (): Promise<void> => {
       const after = afterRefs.ids!;
       // for 缺省 = 本轮唤醒它的那一条欠账 (血缘; 逾期计时靠它把子件的活动算进来)。显式给的已关账 → 同样回落;
       // 多候选歧义已在上面 resolveForEx 处拒派。此变量为上方解构结果。
+      const advising = startAdvisory(to.who.filter((w) => w.kind === "wizard").map((w) => w.id), { countHeld: true, exclude: me.id });
       const v = hub.append(target.room, { author: me, kind: b.kind === "task" ? "task" : "ask", text, origin: "tool", to: to.who,
         ...(after.length ? { after } : {}), ...(forOf ? { for: forOf } : {}), ...(redoOf ? { redo: redoOf } : {}),
         ...(b.interrupt ? { interrupt: true } : {}) });
@@ -2659,7 +2687,9 @@ const main = async (): Promise<void> => {
       const names = v.ok
         ? (v.row.to ?? []).map((w) => w.kind === "wizard" ? peerAddress(cfg, wizards.byUid(w.id)?.target ?? w.id) : w.id).filter(Boolean)
         : [];
-      roomReply(res, v, { ...(names.length === 1 ? { name: names[0], names } : names.length ? { names } : {}), ...(forNote ? { forNote } : {}) });
+      const advisory = v.ok && !v.duplicate ? await advising : undefined;
+      roomReply(res, v, { ...(names.length === 1 ? { name: names[0], names } : names.length ? { names } : {}), ...(forNote ? { forNote } : {}),
+        ...(advisory ? { advisory } : {}) });
     });
     // plan_create 的新写法 (批量语法糖): 一个 plan = owner 开给自己的 N 条 duty。按序各落一条 task 行
     // (to 缺省 = 自己, for = 根 duty, after = 前面步骤的 id), 回 key → 消息 id; after 只许指前面的步骤, 所以天然无环。
@@ -5756,7 +5786,9 @@ const main = async (): Promise<void> => {
       const r = await bearAs(self, body);
       // room? 参数 (契约 §3): 出生落地即入座 (via spawn, 免审)。
       if (r.status === 200) joinRoomSpawn(self, (body as { room?: string }).room, String((r.body as { name?: string }).name ?? ""));
-      json(res, r.status, r.body);
+      const born = r.status === 200 ? wizards.get(String((r.body as { target?: string }).target ?? ""))?.uid : undefined;
+      const advisory = born ? await startAdvisory([born], { countHeld: false, exclude: roomSelfOf(self)?.id ?? "" }) : undefined;
+      json(res, r.status, advisory ? { ...r.body, advisory } : r.body);
     });
 
     // 收掉一个 wizard。interrupt = 打断它这一轮 (Esc); end = 结束它并回收 pane。
