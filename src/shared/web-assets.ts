@@ -11,7 +11,9 @@ import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-const WEB_DIR = [join(HERE, "..", "web"), join(HERE, "..", "..", "src", "web")]
+// src/web 排第一: tsc 不往 dist/web 拷静态资源, 那里若有文件只会是过期的人工副本 (曾遮住 src/web
+// 让线上一直跑旧前端); 源码跑时 ../../src/web 与 ../web 是同一目录, 顺序无影响。
+const WEB_DIR = [join(HERE, "..", "..", "src", "web"), join(HERE, "..", "web")]
   .find((p) => existsSync(join(p, "chat.js")));
 
 export interface Asset { body: string; type: string; etag: string }
