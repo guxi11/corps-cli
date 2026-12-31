@@ -2,6 +2,7 @@
 // 节点侧接入 (阶段 2 远端入座):
 //   corps attach <中枢 svr URL> <入网码> [--label x] — 生成 / 复用 <stateDir>/node-key, 调中枢 svr 的 POST /node/redeem,
 //                                                       把 {url,nodeId,hubId,owner,label} 写进 <stateDir>/node-link.json, 再叫本机 daemon 立即外拨。
+//   corps seat <成员> <中枢 room> — 经本机 daemon 与链路请中枢把这个本地自由成员请进 room; 中枢撞名定 -N, 本地照改。
 //   corps detach — 经本机 daemon 先在链路上通知中枢 (中枢据此撤销本节点), 再删本地链接与钥匙; daemon 不在就只删本地。
 // ⚠ 明文: v1 链路是 http / ws 明文, 只适合同机 / 受信网络验证; 跨机前必须加 TLS。
 import { loadConfig } from "../shared/config.js";
@@ -18,8 +19,8 @@ const stateDir = cfg.daemon.stateDir;
 const sock = clientSocketPath(cfg);
 
 const fail = (msg: string, code = 1): never => { console.error(`[corps] ${msg}`); process.exit(code); };
-const local = (method: string, path: string) =>
-  daemonRequest(method, path, { socketPath: sock, timeoutMs: 8_000, headers: { [DAEMON_TOKEN_HEADER]: readDaemonToken() } });
+const local = (method: string, path: string, body?: unknown, timeoutMs = 8_000) =>
+  daemonRequest(method, path, { socketPath: sock, timeoutMs, headers: { [DAEMON_TOKEN_HEADER]: readDaemonToken() }, ...(body !== undefined ? { body } : {}) });
 
 /** 中枢地址 → origin (只认 http/https; 路径 / 查询丢掉)。 */
 const baseOf = (raw: string): string => {
@@ -81,6 +82,17 @@ const detach = async (): Promise<void> => {
   if (conf) console.log(`[corps] 中枢没收到通知: 让中枢运营者 corps node revoke ${conf.nodeId}`);
 };
 
+/** 本机成员入座中枢 room: 节点 daemon 校验自由成员 → 链路 seat.req → 中枢定名 → 本地就地改名。 */
+const seat = async (): Promise<void> => {
+  const [name, room] = argv.slice(1);
+  if (!name || !room) fail("usage: corps seat <成员名> <中枢 room id>", 2);
+  const r = await local("POST", "/node/seat", { name, room }, 25_000).catch((e: Error) => fail(`本机 daemon 不可达: ${e.message}`));
+  const b = r.json as { ok?: boolean; name?: string; localName?: string; room?: string; renamed?: boolean; code?: string; reason?: string } | undefined;
+  if (r.status !== 200 || !b?.ok) fail(`入座失败 (${b?.code ?? r.status}): ${b?.reason ?? "?"}`);
+  console.log(`[corps] .${b!.name} 已入座中枢 room ${b!.room}${b!.renamed ? ` (中枢撞名, 本地已改名为 .${b!.localName})` : ""}`);
+};
+
 if (cmd === "attach") await attach();
 else if (cmd === "detach") await detach();
-else fail("usage: corps attach <中枢 URL> <入网码> [--label x] | corps detach", 2);
+else if (cmd === "seat") await seat();
+else fail("usage: corps attach <中枢 URL> <入网码> [--label x] | corps detach | corps seat <成员名> <中枢 room id>", 2);

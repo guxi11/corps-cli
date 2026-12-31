@@ -512,7 +512,7 @@ GET /node/link
 | `hello` | N→H | `node: {nodeId, label, corps}` (`corps` = 节点 corps 版本) · `cursors?: {[room]: n}` (步骤 4 用, A.3) · `seats?: string[]` (节点认为已入座的 uid) | `ack` | 必须是节点发的第一帧, 否则 4002。`nodeId` 与握手头不同 = 4002 |
 | `ack` | 双向 | 通用成功回答, 按被回答的帧带载荷; 回 `hello` 时: `hubId` · `owner` (中枢登记的节点主人 principal, 只供显示 —— 节点不得据此授权) · `seats: [{uid, name, rooms: string[]}]` (中枢视角的已入座, 以它为准, 节点据此纠正本地) · `hubTime` · `limits: {maxFrame, pingSec}`; 回 `ping` 时: `t` (原样带回) | — | |
 | `error` | 双向 | `code` · `reason` (人话) · `retry: boolean` | — | 带 `re` = 那一帧失败, 连接不断; 不带 `re` = 连接级错误, 发完即关 (4002) |
-| `seat.req` | N→H | `idem` (A.3) · `uid` · `name` (节点现名) · `room` (中枢 room id) · `description?` · `tier?` | `seat.res` | 申请让本地成员入座中枢 room。节点先挡分身 (有 `ordinal` 的不发); 中枢验 uid 未被占用 (或已属本节点)、room 存在且允许远端入座 (MVP: 已存在的 room, 不在中枢开 adhoc)、名字撞名 `pickName` 退 `-N` |
+| `seat.req` | N→H | `idem` (A.3) · `uid` · `name` (节点现名) · `room` (中枢 room id) · `description?` · `tier?` · `avoid?: string[]` (节点本地别的身份已占的名字, 中枢挑名时一并避开, 节点就地改名才不会再撞) | `seat.res` | 申请让本地成员入座中枢 room。节点先挡分身 (有 `ordinal` 的不发); 中枢验 uid 未被占用 (或已属本节点)、room 存在且允许远端入座 (MVP: 已存在的 room, 不在中枢开 adhoc)、名字撞名 `pickName` 退 `-N` |
 | `seat.res` | H→N | `idem` · `ok` · `uid` · `room` · `name` (中枢最终名) · `renamed: boolean` · 失败时 `code` / `reason` | — | `renamed` = true 时节点就地 `wizards.rename` (不换会话键), 与 `rename` 同效, 不再另发 `rename`。失败码: `uid-taken` / `room-unknown` / `room-refused` / `name-invalid` / `not-seatable` |
 | `rename` | H→N | `uid` · `name` · `why: "collision" \| "hub"` | `ack` 或 `error` | 中枢主动改名 (例如中枢本地后来者抢先、运营者改名)。节点改不了 (例如名字非法) 回 `error`, 中枢保留旧名并在日志里报 |
 | `ping` | 双向 | `t` (发送方 unix 毫秒) | `ack{t}` | 空闲 `pingSec` (缺省 25s) 发一次; 连续 3 个无回答 = 4004 |

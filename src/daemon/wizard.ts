@@ -149,6 +149,9 @@ export interface WizardRecord {
   /** 分身的序号 (1 起); 有它 = 这条记录的 identity 是一个领主的 id, 名字恒为 `<领主名>-<序号>`。
    *  缺省 = 自由 wizard (临时 worker / 学徒 / 未迁移的旧记录), 名字照旧走 pickName 的 -N 退避。 */
   ordinal?: number;
+  /** 远端成员 (阶段 2 远端入座): 它住在哪个节点 (nodes.json 的 nodeId)。有它 = target 是合成的 `node:<nodeId>/<uid>`,
+   *  中枢没有它的 pane / 绑定 / transcript —— 凡碰 tmux / 绑定的入口都拒 (shared/node-seat.ts isNodeTarget)。owner 取登记表, 不收节点自报。 */
+  node?: string;
 }
 
 export interface WizardStore {
@@ -347,7 +350,8 @@ export const loadWizardStore = (filePath: string, bornOf: BornOf = () => undefin
     const base = prev ?? blank(t, bornOf(t) ?? Date.now());
     const next: WizardRecord = { ...base, ...patch, target: t };
     // uid 只读: 已有的永远保留; 新分身随机铸 (同 target 被 drop 后重生 = 新分身, 新 uid)。
-    next.uid = isUid(prev?.uid) ? prev.uid : prev ? uidOf(prev) : mintUid(randomBytes(6).toString("hex"));
+    // 远端入座例外: 新记录带着节点那边的 uid 来 (patch.uid), 照收 —— 账本里它就是那个 uid (已被别的记录占用的 uid 不收, 照旧新铸)。
+    next.uid = isUid(prev?.uid) ? prev.uid : prev ? uidOf(prev) : isUid(patch.uid) && !uidIndex().has(patch.uid) ? patch.uid : mintUid(randomBytes(6).toString("hex"));
     // 身份字段的兜底归一: 老盘上没迁移过的记录无论从哪条路写盘, 落下去的都是已迁移形态
     // (与 migrateIdentities 同一组值 —— 两条路径殊途同归, 这是幂等的另一半)。
     next.identity = next.identity || t;
@@ -809,7 +813,12 @@ export interface RosterRow extends WizardBrief {
   contextTokens?: number;
   parent?: WizardBrief;
   clones: readonly WizardBrief[];
+  /** 远端成员 (rec.node): 住哪个节点 (label)、主人、链路通不通、坐在中枢哪些 room。中枢没有它的 pane, 忙闲一律不知道。 */
+  remote?: { label: string; owner: string; linkUp: boolean; rooms: readonly string[] };
 }
+
+/** 远端成员在不在这个聊天「在场」: 它坐在该聊天的 room 里 (绑定 room 的 id 就是聊天的 base)。 */
+const seatedIn = (r: RosterRow, base: string): boolean => !!r.remote?.rooms.includes(base);
 
 // 「先记」的线按窗口算 (六成), 它防的是自动压缩: 20 万窗口 = 12 万, 1M 窗口 = 60 万。
 // 交接线见 handoffAt —— 1M 窗口下它远早于压缩, 交接的提醒里自己带着「先记」。
@@ -843,10 +852,11 @@ export const agoOf = (ms: number, now: number): string => {
 export const uidShort = (uid: string): string => uid.replace(/^w/, "").slice(0, 6);
 
 const rosterEntry = (r: RosterRow, now: number, home: string): string[] => {
-  const state = r.busy ? "忙" : r.alive ? "闲" : "冷";
+  const state = r.remote ? "远端" : r.busy ? "忙" : r.alive ? "闲" : "冷";
   const head = [
     `\`${addr(r)}\`${r.self ? " (你)" : ""} ${state}`,
     r.uid ? `id ${uidShort(r.uid)}` : "",
+    r.remote ? `@${r.remote.label} · 主人 ${r.remote.owner || "?"} · 链路 ${r.remote.linkUp ? "up" : "down"}` : "",
     r.className ? `领主 ${r.className}` : "",
     r.chat ? `${r.solo ? "单聊" : "群"} ${r.chat}` : "",
     r.cwd ? (home && r.cwd.startsWith(home) ? `~${r.cwd.slice(home.length)}` : r.cwd) : "",
@@ -971,8 +981,8 @@ export const rosterL0 = (rows: readonly RosterRow[], a: L0Args): string => {
     .sort((x, y) => Number(y.self) - Number(x.self)
       || Number(y.target === a.stewardTarget) - Number(x.target === a.stewardTarget));
   const active = rows
-    .filter((r) => !pinned.includes(r) && baseOfKey(r.target) === a.base
-      && a.now - r.lastActivity <= ROSTER_L0_ACTIVE_MS)
+    .filter((r) => !pinned.includes(r) && ((baseOfKey(r.target) === a.base
+      && a.now - r.lastActivity <= ROSTER_L0_ACTIVE_MS) || seatedIn(r, a.base)))
     .slice()
     .sort((x, y) => (y.lastActivity ?? 0) - (x.lastActivity ?? 0));
   // 钉住的先占行, 活跃的填剩余; 字符预算不够再从活跃尾部减。
@@ -989,7 +999,7 @@ export const rosterL0 = (rows: readonly RosterRow[], a: L0Args): string => {
 /** L1 本群: 该聊天全部化身 (含冷), 完整条目 (职责/最近/家谱), 总行数 ≤ ROSTER_L1_MAX_LINES。 */
 export const rosterL1 = (rows: readonly RosterRow[], a: { base: string; now: number; home?: string }): string => {
   const kin = rows
-    .filter((r) => baseOfKey(r.target) === a.base)
+    .filter((r) => baseOfKey(r.target) === a.base || seatedIn(r, a.base))
     .slice()
     .sort((x, y) => Number(y.self) - Number(x.self) || (y.lastActivity ?? 0) - (x.lastActivity ?? 0));
   const lines = kin.flatMap((r) => rosterEntry(r, a.now, a.home ?? ""));

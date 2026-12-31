@@ -214,7 +214,8 @@ export const stewardRoute = (
  *  target 永远不算 (手闸只管名册里的人)。 */
 export const isStewardTarget = (cfg: Config, store: WizardStore | undefined, target: string): boolean => {
   const rec = store?.get(target);
-  if (!rec) return false;
+  // 远端成员的合成 target (`node:…`) 没有 #slot, 会被当成「某个聊天的默认会话」—— 它永远不是中枢任何群的领主。
+  if (!rec || rec.node) return false;
   const id = stewardIdentityOf(cfg, store, baseOfKey(target));
   return !!id && identityOf(rec) === id;
 };
@@ -234,7 +235,8 @@ export const markGlobalSteward = (store: WizardStore, home: string): { marked: b
  *   - endedAt 在 → stop_wizard 显式结束过 (人的动作), 不替它重生;
  *   - parent / clonedFrom / forkOf / tier 在 → 当年是 spawn / clone 出来的, 有过会话;
  *   - 它在本机任何 room 里发过言 → 有过会话;
- *   - 现在已有绑定 → 不是 gone。
+ *   - 现在已有绑定 → 不是 gone;
+ *   - node 在 → 远端成员, 会话在别的节点上, 中枢不替它起。
  *  判据不齐时宁可不重生 (误重生 = 白花一次 spawn 并复活一个被人收掉的会话; 漏判只是这一条晚点到)。 */
 export const coldStartVerdict = (a: {
   rec: WizardRecord | undefined;
@@ -243,6 +245,7 @@ export const coldStartVerdict = (a: {
   spawning: boolean;
 }): "yes" | "declined" | "birthing" =>
   a.rec && a.rec.endedAt === undefined
+    && !a.rec.node // 远端成员住在别的节点: 中枢永远不替它起 pane
     && !a.rec.parent && !a.rec.clonedFrom && !a.rec.forkOf && !a.rec.tier
     && !a.spoke && !a.hasBinding
     ? (a.spawning ? "birthing" : "yes")

@@ -13,6 +13,7 @@ import {
 } from "../shared/node-link.js";
 import { forgetNodeLink, readNodeKey, readNodeLink, type NodeLinkConf } from "../shared/node-local.js";
 import { nodeIdOf } from "../shared/node-registry.js";
+import { readNodeSeats } from "./node-seat.js";
 
 export type LinkState = "off" | "connecting" | "handshaking" | "up" | "backoff" | "stopped";
 export interface LinkError { code: string; reason: string; at: number }
@@ -36,12 +37,16 @@ export interface NodeLinkClientDeps {
 }
 
 const ACK_TIMEOUT_MS = 30_000;
+/** hello 的 seats: 节点认为已在这个中枢入座的 uid (node-seats.json)。 */
+const seatUidsOf = (stateDir: string, hubId: string): string[] =>
+  Object.entries(readNodeSeats(stateDir)).filter(([, s]) => s.hubId === hubId).map(([uid]) => uid);
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 
 export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
   const now = deps.now ?? Date.now;
   const log = deps.log;
   const stateDir = (): string => deps.cfg().daemon.stateDir;
+  const seatUids = (hubId: string): string[] => seatUidsOf(stateDir(), hubId);
   let status: LinkStatus = { state: "off", since: now(), attempts: 0 };
   let ws: WebSocket | undefined;
   let confMtime = -1;
@@ -128,7 +133,7 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     });
     w.on("open", () => {
       set({ state: "handshaking" });
-      send({ type: "hello", node: { nodeId: conf!.nodeId, label: conf!.label, corps: deps.version }, seats: [] }, (ack) => {
+      send({ type: "hello", node: { nodeId: conf!.nodeId, label: conf!.label, corps: deps.version }, seats: seatUids(conf!.hubId) }, (ack) => {
         if (ack.type !== "ack") { fail(String(ack.code ?? "hello-refused"), String(ack.reason ?? "hello 没被接受")); return; }
         set({ state: "up", attempts: 0, hubId: typeof ack.hubId === "string" ? ack.hubId : conf!.hubId, owner: typeof ack.owner === "string" ? ack.owner : conf!.owner });
         log.info({ url, nodeId: conf!.nodeId, hubId: status.hubId }, "node link: 已连通");
@@ -205,7 +210,20 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     return { notified, removed, ...(reason ? { reason } : {}) };
   };
 
+  /** 发一帧并等它的回答 (按 re 配对); 链路不通 / 超时 / 发不出去 = ok:false。入座 (seat.req) 用。
+   *  超时只放弃这一次等待 (从 waiting 摘掉), 不算心跳失败 —— 心跳只看 ping 与 ACK_TIMEOUT_MS 内的请求。 */
+  const request = (f: Record<string, unknown>, timeoutMs: number): Promise<{ ok: true; frame: Record<string, unknown> } | { ok: false; reason: string }> => {
+    const send = activeSend;
+    if (!send || status.state !== "up") return Promise.resolve({ ok: false, reason: `链路不通 (state ${status.state})` });
+    return new Promise((resolve) => {
+      let seq = -1;
+      const t = setTimeout(() => { waiting.delete(seq); resolve({ ok: false, reason: `中枢 ${Math.round(timeoutMs / 1000)}s 内没回答` }); }, timeoutMs);
+      try { seq = send(f, (r) => { clearTimeout(t); resolve({ ok: true, frame: r }); }); }
+      catch (e) { clearTimeout(t); resolve({ ok: false, reason: `发不出去: ${(e as Error).message}` }); }
+    });
+  };
+
   const stop = (): void => { stopped = true; clearInterval(pollTimer); drop(CLOSE.goingAway, "node daemon shutdown"); };
 
-  return { status: (): LinkStatus => status, detach, stop, poll };
+  return { status: (): LinkStatus => status, detach, stop, poll, request };
 };

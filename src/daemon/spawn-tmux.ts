@@ -50,6 +50,7 @@ import { prepareSessionHooks, sessionHookArgs, type SessionHookSpec } from "../s
 import { daemonSocketPath } from "../shared/daemon-addr.js";
 import { MCP_SERVER, PANE_MARK } from "../shared/brand-ids.js";
 import { isHeadlessPane } from "../shared/headless.js";
+import { isNodeTarget } from "../shared/node-seat.js";
 import { mcpEntry, prepareSessionMcp, sessionMcpArgs, type SessionMcpSpec } from "../shared/session-mcp.js";
 import { prepareSessionSkills, readSkillManifest, sessionSkillArgs, skillScopeKey, skillTransportOf, type SessionSkillSpec } from "../shared/session-skills.js";
 
@@ -1531,6 +1532,8 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
  *  —— 里面十几处提前 return, 挂进任何一处都得漏; 而无论成败, 该 cwd 的暖 pane 都已经被
  *  领走或根本没建, 补一条下次才省得下来。补位是 fire-and-forget, 绝不影响这次的结果。 */
 export const spawnTmuxClaude = async (args: SpawnArgs): Promise<SpawnResult> => {
+  // 远端成员 (`node:<nodeId>/<uid>`) 的会话在别的节点上: 任何路径都不许在中枢替它起 pane (最后一道闸)。
+  if (isNodeTarget(args.target)) return { ok: false, retryable: false, reason: "远端成员的会话在它的节点上, 中枢不替它起 pane" };
   const result = await spawnTmuxInner(args);
   const cwd = expandHome((args.cwdOverride ?? "").trim() || args.cfg.wrc.cwd);
   // 失败不补暖 shell: 起不来的循环里每轮补一条, 等于每轮多占一个 pty。
@@ -1570,6 +1573,7 @@ export interface HeadlessLaunch {
  *  claude 2.1.347 支持) —— 不必像 tmux 那样先说一句话再去目录里等分叉文件。 */
 export const headlessLaunchPlan = (args: SpawnArgs): { ok: true; plan: HeadlessLaunch } | { ok: false; reason: string } => {
   const { cfg, log, resumeSessionId, sessionId: freshSessionId, cwdOverride, cli, model, effort, systemPrompt, forkSession, target } = args;
+  if (isNodeTarget(target)) return { ok: false, reason: "远端成员的会话在它的节点上, 中枢不替它起无头进程" };
   const backend = cli ? resolveCliBackend({ ...cfg.wrc, defaultCli: cli }) : backendFor(cfg);
   if (!isClaudeFamily(backend.name)) return { ok: false, reason: `无头驱动不支持后端 ${backend.name}` };
   activateBackend(backend);

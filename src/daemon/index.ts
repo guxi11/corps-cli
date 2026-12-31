@@ -86,6 +86,10 @@ import { isWebRoom, parseWebRoom, webShownTitle } from "../shared/web-room.js";
 import { createWebChat, receiptFor, type WebChat } from "./web-chat.js";
 import { createNodeAttach } from "./node-attach.js";
 import { createNodeLinkClient } from "./node-link-client.js";
+import { createHubSeat, createNodeSeat } from "./node-seat.js";
+import { isNodeTarget, REMOTE_OP_REFUSAL } from "../shared/node-seat.js";
+import { allowFromOf } from "../shared/instance-policy.js";
+import { accountOfRoomId, transportOfRoomId } from "../shared/room-kind.js";
 import { packageVersion } from "../shared/skill-sync.js";
 import { mayControlNamed, mayControlPane, runWebSlash } from "./web-slash.js";
 import { viewScope } from "../shared/view-scope.js";
@@ -554,9 +558,13 @@ const main = async (): Promise<void> => {
   /** chat (web 接入点) 的服务端: room 块装好后才有; inbound 的 `/chat` 经它签发 / 作废。 */
   let webChatPort: WebChat | undefined;
   // 中枢侧节点接入 (阶段 2): 入网码表 (与网页登录码是两张表) + nodes.json 登记; 只依赖配置, 不等 room 块。路由在 guarded 定义处注册。
+  // 入座 (步骤 3) 要名册与 room 块: 建好后回填; 之前来的 seat.req 如实回「没就绪」。
+  let hubSeat: { seat: NonNullable<Parameters<typeof createNodeAttach>[0]["seat"]>; seatsOf: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }> } | undefined;
   const nodeAttach = createNodeAttach({
     cfg: () => cfg, log: log.child({ mod: "nodes" }),
     notify: (issuer, md) => { void registry.send(dmRoomOfUser(issuer.human), { md }).catch(() => undefined); },
+    seat: (req, node) => hubSeat ? hubSeat.seat(req, node) : { ok: false, uid: req.uid, room: req.room, code: "not-seatable", reason: "中枢的名册 / room 还没就绪, 稍后重试" },
+    seatsOf: (nodeId) => hubSeat?.seatsOf(nodeId) ?? [],
   });
   // 节点侧链路客户端 (阶段 2): 有 <stateDir>/node-link.json (corps attach 写) 就外拨中枢 svr; 没有 = off, 什么都不做。
   const nodeLink = createNodeLinkClient({ cfg: () => cfg, log: log.child({ mod: "node-link" }), version: packageVersion() });
@@ -879,6 +887,13 @@ const main = async (): Promise<void> => {
   for (const [key, handler] of Object.entries(nodeAttach.routes)) http.register(key, guarded(handler));
   // 节点侧: `corps detach` 经这里先通知中枢 (链路通着时) 再删本地链接与钥匙; `corps attach` 写完配置后点一下 /node/link/poll 立即外拨。
   http.register("POST /node/detach", guarded(async (_req, res) => json(res, 200, { ok: true, ...(await nodeLink.detach()) })));
+  // `corps seat <成员> <room>` (节点侧): 本地自由成员经链路请中枢入座, 中枢定名后就地改名。
+  const nodeSeat = createNodeSeat({ wizards: () => wizardStore(), link: nodeLink, stateDir: () => cfg.daemon.stateDir, log: log.child({ mod: "node-link" }) });
+  http.register("POST /node/seat", guarded(async (req, res) => {
+    const b = ((await readBody(req)) ?? {}) as { name?: unknown; room?: unknown };
+    const r = await nodeSeat.seat(String(b.name ?? ""), String(b.room ?? ""));
+    json(res, r.ok ? 200 : r.status, r);
+  }));
   http.register("POST /node/link/poll", guarded((_req, res) => { nodeLink.poll(); json(res, 200, { ok: true, nodeLink: nodeLink.status() }); }));
   http.register("GET /detail", makeDetailHandler(log.child({ mod: "detail" })));
   for (const [key, handler] of Object.entries(chatHandlers())) http.register(key, handler);
@@ -912,6 +927,7 @@ const main = async (): Promise<void> => {
       const name = (body.name ?? "").trim().replace(/^\./, "");
       const target = (body.target ?? "").trim() || (name ? wizardStore()?.byName(name)?.target ?? "" : "");
       if (!target) { json(res, 404, { ok: false, reason: `no member named ${name || "(empty)"}` }); return; }
+      if (isNodeTarget(target)) { json(res, 409, { ok: false, target, reason: REMOTE_OP_REFUSAL(wizardStore()?.get(target)?.name ?? name) }); return; }
       const r = await m.takeover(target, { force: body.force === true });
       json(res, r.ok ? 200 : 409, { ...r, target });
     }));
@@ -922,6 +938,7 @@ const main = async (): Promise<void> => {
         json(res, 400, { ok: false, reason: "target required (and cfg.defaultChat empty)" });
         return;
       }
+      if (isNodeTarget(target)) { json(res, 409, { ok: false, target, reason: REMOTE_OP_REFUSAL(wizardStore()?.get(target)?.name ?? target) }); return; }
       const spawnLog = log.child({ mod: "mirror", sub: "spawn-init", target });
       const backendName = backendFor(cfg).name;
       const charter = charterFor(target, { cli: backendName });
@@ -1014,6 +1031,7 @@ const main = async (): Promise<void> => {
       const text = (body.text ?? "").toString();
       if (!target) { json(res, 400, { ok: false, reason: "target required" }); return; }
       if (!text.trim()) { json(res, 400, { ok: false, reason: "text required" }); return; }
+      if (isNodeTarget(target)) { json(res, 409, { ok: false, target, reason: REMOTE_OP_REFUSAL(wizardStore()?.get(target)?.name ?? target) }); return; }
       const r = await m.injectText(target, text);
       json(res, r.ok ? 200 : 500, r);
     });
@@ -1103,7 +1121,11 @@ const main = async (): Promise<void> => {
     const resolvePeer = (
       self: string,
       address: string,
-    ): { ok: true; target: string; foreign: boolean } | { ok: false; status: number; reason: string; candidates?: string[] } => {
+    ): { ok: true; target: string; foreign: boolean } | { ok: false; status: number; reason: string; candidates?: string[]; remote?: true } => {
+      // 远端成员 (target `node:…`): 中枢没有它的 pane / 绑定, 点名它做本机操作 (peek / handoff / stop / set_model / fork / 定时) 一律 409 说明。
+      const raw = stripSigil(address);
+      const remote = isNodeTarget(raw) ? wizardStore()?.get(raw) : (() => { const rec = raw ? wizardStore()?.byName(raw) : undefined; return rec && isNodeTarget(rec.target) ? rec : undefined; })();
+      if (remote || isNodeTarget(raw)) return { ok: false, status: 409, reason: REMOTE_OP_REFUSAL(remote?.name ?? raw), remote: true };
       const r = m.resolvePeerTag(self, address);
       if (r.ok) return r;
       return { ok: false, status: 404, reason: r.reason, candidates: r.candidates };
@@ -1372,6 +1394,7 @@ const main = async (): Promise<void> => {
       if (addressError) { json(res, 400, { ok: false, reason: addressError }); return; }
       const turns = Math.min(Math.max(Number((body as { turns?: number }).turns ?? 6) || 6, 1), 40);
       const r = resolvePeer(self, addrOf(body));
+      if (!r.ok && r.remote) { json(res, r.status, { ok: false, reason: r.reason }); return; }
       // `session` (可选): 读旧会话 / 按 sid 直读 / 列会话。没给 = 下面原来的「现役会话」路径, 一字不变。
       const sessionArg = String((body as { session?: unknown }).session ?? "").trim();
       if (sessionArg) {
@@ -1752,7 +1775,8 @@ const main = async (): Promise<void> => {
     if ((ws.client as { isConnected?: boolean }).isConnected) sweepStaleStreams();
     // ── hub ports ────────────────────────────────────────────────────────
     /** uid → 现在的 target / 名字 / 直属 parent (投递与渲染那一刻现查, 改名跟着走)。 */
-    const roomWizardOf = (uid: string): { target: string; name: string; parentUid?: string } | undefined => {
+    /** 远端成员 (rec.node) 多带 remote: 中枢没有它的 pane, 泵 / 冷启动 / 判忙都按它分流 (链路 = svr 45s 内报过这个节点)。 */
+    const roomWizardOf = (uid: string): { target: string; name: string; parentUid?: string; remote?: { node: string; linkUp: boolean } } | undefined => {
       const rec = wizards.byUid(uid);
       if (!rec) return undefined;
       const parent = rec.parent ? wizards.get(rec.parent) : undefined;
@@ -1760,6 +1784,7 @@ const main = async (): Promise<void> => {
         target: rec.target,
         name: settleName(wizards, chatNameOf(cfg, rec.target), rec.target) || rec.target,
         ...(parent?.uid ? { parentUid: parent.uid } : {}),
+        ...(rec.node ? { remote: { node: rec.node, linkUp: nodeAttach.statusView().links.some((l) => l.nodeId === rec.node) } } : {}),
       };
     };
     const roomNameOf = (w: Who): string =>
@@ -4038,7 +4063,8 @@ const main = async (): Promise<void> => {
       thresholds: () => ({ minIdleMin: cfg.rooms?.staleGc?.minIdleMin ?? 1440, humanWaitMin: cfg.rooms?.staleGc?.humanWaitMin ?? 1440 }),
       rooms: roomStore.ids, stateOf: roomState, append: (room, d, extra, opts) => hub.append(room, d, extra, opts),
       wizardOf: roomWizardOf, nameOf: roomNameOf,
-      isBusy: async (uid) => { const rec = roomWizardOf(uid); return rec ? await m.isBusy(rec.target) : false; },
+      // 远端成员一律当忙 (跳过): 断链 = 不知道它在不在干, 断链永不自动收账; 链路通时由节点上报忙闲是步骤 4 的事。
+      isBusy: async (uid) => { const rec = roomWizardOf(uid); return rec ? (rec.remote ? true : await m.isBusy(rec.target)) : false; },
       quietWizard,
     });
     http.register("POST /rooms/stale-gc", guarded(async (req, res) => {
@@ -4154,7 +4180,8 @@ const main = async (): Promise<void> => {
       },
       isBusy: async (uid) => {
         const rec = roomWizardOf(uid);
-        return rec ? await m.isBusy(rec.target) : false;
+        // 远端成员: 同 stale-gc, 一律当忙 (步骤 4 接上节点的忙闲上报前不催、不升级)。
+        return rec ? (rec.remote ? true : await m.isBusy(rec.target)) : false;
       },
       isParked: async (uid) => {
         const rec = roomWizardOf(uid);
@@ -4452,6 +4479,15 @@ const main = async (): Promise<void> => {
     // 回填外层引用 (入站包装在 mirror 块之外)。
     roomHub = hub;
     roomStateOf = roomState;
+    {
+      const hs = createHubSeat({
+        wizards, roomState, log: log.child({ mod: "nodes" }),
+        write: (room, ops) => { hub.write(room, ops); },
+        systemSay: (room, o) => { hub.systemSay(room, o); },
+        allowFromOf: (room) => allowFromOf(cfg, transportOfRoomId(room) ?? "", accountOfRoomId(room)),
+      });
+      hubSeat = { seat: hs.seat, seatsOf: (nodeId) => hs.seatsOf(nodeId, roomStore.ids) };
+    }
     roomIdsOf = roomStore.ids;
     rememberBubble = rememberBubbleFrame;
     hangBubble = (a) => bubbles.hang(a.msgid, a.room, a.row, a.handle, withTagHeader(a.principal, "⏳ 处理中…"), a.expires, a.ledger, !!registry.byId(a.handle.transport, a.handle.account)?.ack);
@@ -4750,10 +4786,13 @@ const main = async (): Promise<void> => {
       // (没有绑定的 sessionId / transcript)。它们不是「休眠」(休眠 = 有过会话, pane 不在, 下一句重新拉起) ——
       // 给 world facts 一个显式的 starting 事实, 前端不把 alive:false 一律画成休眠。
       // 被 stop_wizard 显式结束 (endedAt) 或认不出的不算启动中。
+      const nodeRecs = new Map(nodeAttach.nodes().map((n) => [n.nodeId, n] as const));
+      const upNodes = new Set(nodeAttach.statusView().links.map((l) => l.nodeId));
+      const remoteFactOf = (node: string) => ({ node, label: nodeRecs.get(node)?.label ?? node, owner: nodeRecs.get(node)?.owner ?? "", linkUp: upNodes.has(node) });
       const STARTING_FRESH_MS = 2 * 60_000;
       const startingOf = (target: string): boolean => {
         const w = byTarget.get(target);
-        if (!w || w.endedAt !== undefined) return false;
+        if (!w || w.endedAt !== undefined || w.node) return false;
         if (w.spawning || stewardSpawning.has(target) || channelGuideSpawning.has(target)) return true;
         const i = m.sessionInfo(target);
         if (i?.sessionId && i?.jsonlPath) return false;
@@ -4815,6 +4854,7 @@ const main = async (): Promise<void> => {
           cwd: snapshotWizardCwd(identityWorkspaceOf(wizards, w.target), w.workspace), model: "", cli: "",
           busy: false, alive: false,
           ...(startingOf(w.target) ? { starting: true } : {}),
+          ...(w.node ? { remote: remoteFactOf(w.node) } : {}),
           ...(w.ordinal !== undefined ? { ordinal: w.ordinal } : {}),
           steward: isStewardTarget(cfg, wizards, w.target),
           ...(w.tier ? { tier: w.tier } : {}),
@@ -5117,14 +5157,24 @@ const main = async (): Promise<void> => {
         };
       });
       const seen = new Set(live.map((r) => r.target));
+      // 远端成员的显示信息: 节点 label / 主人取登记表, 链路取 svr 报来的在线快照, room 取账本成员表。
+      const nodesById = new Map(nodeAttach.nodes().map((n) => [n.nodeId, n] as const));
+      const upNodes = new Set(nodeAttach.statusView().links.map((l) => l.nodeId));
+      const remoteOf = (w: (typeof all)[number]) => {
+        if (!w.node) return undefined;
+        const n = nodesById.get(w.node);
+        const rooms = w.uid ? roomStore.ids().filter((r) => { try { return roomState(r)?.members.has(whoKey({ kind: "wizard", id: w.uid! })) ?? false; } catch { return false; } }) : [];
+        return { label: n?.label ?? w.node, owner: w.owner ?? n?.owner ?? "", linkUp: upNodes.has(w.node), rooms };
+      };
       // live 已由 peers (同 base) / foreignPeers 收窄。
       const cold = all
         .filter((w) => !seen.has(w.target))
         .map((w) => ({
           ...briefOf(self, w.target),
+          ...((r) => (r ? { remote: r } : {}))(remoteOf(w)),
           target: w.target,
           uid: w.uid,
-          chat: chatNameOf(cfg, w.target),
+          chat: w.node ? "@" + (nodesById.get(w.node)?.label ?? w.node) : chatNameOf(cfg, w.target),
           solo: baseOfKey(w.target).startsWith("user:"),
           jsonlPath: "",
           model: "",
@@ -5839,6 +5889,8 @@ const main = async (): Promise<void> => {
       if (addressError) { json(res, 400, { ok: false, reason: addressError }); return; }
       const b = body as { name?: string; mode?: string; forget?: boolean; turn?: string; force?: boolean };
       const r = resolvePeer(self, addrOf(b));
+      // 远端成员: 下面「冷记录直接收」那条也不许走 (它的会话在节点上活着, 中枢收不了它)。
+      if (!r.ok && r.remote) { json(res, r.status, { ok: false, reason: r.reason }); return; }
       // 有身份没会话 (冷记录 / 生到一半的僵尸): resolvePeer 够不着它, 但收它不需要
       // 会话 —— end 视为早已结束, forget 删掉记录、腾出名字。interrupt 无从谈起。
       const found = r.ok || r.candidates?.length ? undefined : wizards.byName(addrOf(b));

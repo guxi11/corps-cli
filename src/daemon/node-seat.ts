@@ -1,0 +1,136 @@
+// 远端入座 (阶段 2 步骤 3) 的两端 IO; 判定在 shared/node-seat.ts。
+//  - 中枢 `createHubSeat`: node-attach 的 frameRoute 收到 seat.req 后调它 —— 判一次, 建远端名册记录, 经 room-hub 正规入座 (join 行 + 一条系统行)。
+//  - 节点 `createNodeSeat`: `POST /node/seat {name, room}` (corps seat) —— 校验本地自由成员, 经链路发 seat.req, 收 seat.res 后就地改名并记 node-seats.json。
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { randomBytes } from "node:crypto";
+import type { Logger } from "pino";
+import { SYSTEM_HEAD } from "../shared/brand-ids.js";
+import {
+  judgeSeat, localSeatRefusal, nodeTargetOf, parseNodeSeats, recordSeat, seatAdmission, type NodeSeats, type SeatReq,
+} from "../shared/node-seat.js";
+import { expandHome } from "../shared/paths.js";
+import { DAEMON, whoKey, type RoomOp, type RoomState, type Who } from "../shared/room.js";
+import type { SeatAnswer } from "./node-attach.js";
+import { foldName, ME_ALIAS, pickName, type WizardStore } from "./wizard.js";
+
+export interface HubSeatDeps {
+  wizards: WizardStore;
+  roomState: (id: string) => RoomState | undefined;
+  write: (room: string, ops: readonly RoomOp[]) => void;
+  systemSay: (room: string, o: { text: string }) => void;
+  /** 这个 room 所属传输实例的 allowFrom (全局 ∪ 实例)。 */
+  allowFromOf: (room: string) => readonly string[];
+  log: Logger;
+  now?: () => number;
+}
+
+export const createHubSeat = (deps: HubSeatDeps) => {
+  const now = deps.now ?? Date.now;
+  const seat = (req: SeatReq, node: { nodeId: string; label: string; owner: string }): SeatAnswer => {
+    const { wizards } = deps;
+    const prev = wizards.byUid(req.uid);
+    const s = deps.roomState(req.room);
+    const who: Who = { kind: "wizard", id: req.uid };
+    const reserved = [...(wizards.classes?.all().map((c) => c.name) ?? []), ME_ALIAS];
+    const v = judgeSeat({
+      req, nodeId: node.nodeId,
+      existing: prev ? { ...(prev.node ? { node: prev.node } : {}), name: prev.name } : undefined,
+      roomExists: !!s, isMember: !!s?.members.has(whoKey(who)),
+      admission: seatAdmission({ room: req.room, owner: node.owner, allowFrom: deps.allowFromOf(req.room) }),
+      hubNames: wizards.all().map((w) => w.name),
+      pick: (want, taken) => pickName(want, taken, reserved),
+    });
+    if (!v.ok) return { ok: false, uid: req.uid, room: req.room, code: v.code, reason: v.reason };
+    const at = now();
+    // owner 一律取登记表 (节点自报的不收); 描述 / 档位跟着最近一次入座刷新, 只供显示。
+    const meta = { owner: node.owner, ...(req.description ? { description: req.description } : {}), ...(req.tier ? { tier: req.tier } : {}) };
+    if (v.fresh) {
+      const target = nodeTargetOf(node.nodeId, req.uid);
+      const rec = wizards.upsert(target, { uid: req.uid, name: v.name, node: node.nodeId, kind: "worker", identity: target, bornAt: at, memory: [], ...meta });
+      if (rec.uid !== req.uid) { // 守 upsert 的 uid 例外: 收不下就撤掉这条, 不留一个 uid 对不上的远端记录
+        wizards.drop(target);
+        return { ok: false, uid: req.uid, room: req.room, code: "uid-taken", reason: "中枢名册收不下这个 uid" };
+      }
+    } else wizards.upsert(prev!.target, meta);
+    if (v.join) {
+      deps.write(req.room, [{ op: "join", at, room: req.room, who, ord: s!.nextOrd, via: "invite", by: DAEMON }]);
+      deps.systemSay(req.room, { text: `${SYSTEM_HEAD}.${v.name} 远端入座 @${node.label} (主人 ${node.owner})` });
+    }
+    deps.log.info({ nodeId: node.nodeId, uid: req.uid, room: req.room, name: v.name, fresh: v.fresh, joined: v.join }, "nodes: 远端入座");
+    return { ok: true, uid: req.uid, room: req.room, name: v.name, renamed: v.renamed };
+  };
+  /** hello ack 的 seats: 这个节点在中枢的远端记录 + 它坐在哪些 room。 */
+  const seatsOf = (nodeId: string, roomIds: () => string[]): Array<{ uid: string; name: string; rooms: string[] }> => {
+    const mine = deps.wizards.all().filter((w) => w.node === nodeId && w.uid);
+    if (!mine.length) return [];
+    const ids = roomIds();
+    return mine.map((w) => ({
+      uid: w.uid!, name: w.name,
+      rooms: ids.filter((r) => { try { return deps.roomState(r)?.members.has(whoKey({ kind: "wizard", id: w.uid! })) ?? false; } catch { return false; } }),
+    }));
+  };
+  return { seat, seatsOf };
+};
+
+// ── 节点侧 ─────────────────────────────────────────────────────────────
+
+export const nodeSeatsFileOf = (stateDir: string): string => join(expandHome(stateDir), "node-seats.json");
+export const readNodeSeats = (stateDir: string): NodeSeats => {
+  try { return parseNodeSeats(JSON.parse(readFileSync(nodeSeatsFileOf(stateDir), "utf8"))); } catch { return {}; }
+};
+const writeNodeSeats = (stateDir: string, t: NodeSeats): void => {
+  const file = nodeSeatsFileOf(stateDir);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify({ version: 1, seats: t }, null, 2)}\n`, { mode: 0o600 });
+  chmodSync(tmp, 0o600);
+  renameSync(tmp, file);
+};
+
+/** 节点链路客户端里入座要用的那一小块。 */
+export interface SeatLink {
+  status: () => { state: string; hubId?: string; label?: string };
+  request: (f: Record<string, unknown>, timeoutMs: number) => Promise<{ ok: true; frame: Record<string, unknown> } | { ok: false; reason: string }>;
+}
+export interface NodeSeatDeps { wizards: () => WizardStore | undefined; link: SeatLink; stateDir: () => string; log: Logger; now?: () => number }
+export type NodeSeatResult = { ok: true; name: string; room: string; uid: string; renamed: boolean; hubId: string; localName: string } | { ok: false; status: number; code: string; reason: string };
+
+const SEAT_TIMEOUT_MS = 15_000;
+const idemOf = (t: number): string => `${t.toString(36)}-${randomBytes(4).toString("hex")}`;
+
+export const createNodeSeat = (deps: NodeSeatDeps) => {
+  const now = deps.now ?? Date.now;
+  const seat = async (ask: string, room: string): Promise<NodeSeatResult> => {
+    const wizards = deps.wizards();
+    const name = ask.trim().replace(/^\./, "");
+    if (!wizards) return { ok: false, status: 503, code: "not-ready", reason: "名册还没就绪" };
+    if (!name || !room.trim()) return { ok: false, status: 400, code: "bad-request", reason: "用法: corps seat <成员名> <中枢 room id>" };
+    const rec = wizards.byName(name);
+    const refusal = localSeatRefusal(rec, name);
+    if (refusal) return { ok: false, status: rec ? 409 : 404, code: "not-seatable", reason: refusal };
+    const st = deps.link.status();
+    if (st.state !== "up") return { ok: false, status: 409, code: "link-down", reason: `节点没连上中枢 (链路 ${st.state}) —— 先 corps attach, 用 corps status 看 nodeLink` };
+    // avoid = 本机别的身份已占的名字: 中枢挑名时一并避开, 节点就地改名才不会再撞出第二个 -N。
+    const avoid = [...new Set(wizards.all().filter((w) => w.target !== rec!.target && w.name && foldName(w.name) !== foldName(rec!.name)).map((w) => w.name))];
+    const r = await deps.link.request({
+      type: "seat.req", idem: idemOf(now()), uid: rec!.uid, name: rec!.name, room: room.trim(),
+      ...(rec!.description ? { description: rec!.description } : {}), ...(rec!.tier ? { tier: rec!.tier } : {}), avoid,
+    }, SEAT_TIMEOUT_MS);
+    if (!r.ok) return { ok: false, status: 504, code: "link-error", reason: r.reason };
+    const f = r.frame;
+    if (f.type === "error") return { ok: false, status: 502, code: String(f.code ?? "error"), reason: String(f.reason ?? "中枢回了 error") };
+    if (f.type !== "seat.res") return { ok: false, status: 502, code: "bad-reply", reason: `中枢回了 ${String(f.type)} 而不是 seat.res` };
+    if (f.ok !== true) return { ok: false, status: 409, code: String(f.code ?? "refused"), reason: String(f.reason ?? "中枢拒绝入座") };
+    const hubName = String(f.name ?? "");
+    const hubId = st.hubId ?? "";
+    // 中枢定名: 本地照改 (不换会话键); 落定的若仍与中枢不同 (本地刚好有人抢了这个名) 如实报出, 不静默。
+    const localName = hubName && foldName(hubName) !== foldName(rec!.name) ? wizards.rename(rec!.target, hubName) : rec!.name;
+    if (foldName(localName) !== foldName(hubName)) deps.log.warn({ uid: rec!.uid, hubName, localName }, "node seat: 本地改名没落到中枢定的名字");
+    try { writeNodeSeats(deps.stateDir(), recordSeat(readNodeSeats(deps.stateDir()), { uid: rec!.uid!, hubId, name: hubName, room: String(f.room ?? room), at: now() })); }
+    catch (e) { deps.log.warn({ err: (e as Error).message }, "node seat: node-seats.json 写不进去 (中枢已入座)"); }
+    deps.log.info({ uid: rec!.uid, room, hubName, localName, renamed: f.renamed === true }, "node seat: 已入座");
+    return { ok: true, name: hubName, room: String(f.room ?? room), uid: rec!.uid!, renamed: f.renamed === true, hubId, localName };
+  };
+  return { seat };
+};

@@ -18,6 +18,7 @@ import {
   type NodeRecord, type NodeTable,
 } from "../shared/node-registry.js";
 import { expandHome } from "../shared/paths.js";
+import { parseSeatReq, type SeatReq } from "../shared/node-seat.js";
 import { principalOf } from "../shared/principal.js";
 import { principalOfHuman } from "../shared/user-id.js";
 import {
@@ -34,7 +35,14 @@ export interface NodeAttachDeps {
   rand?: (n: number) => Uint8Array;
   /** 给签发人的单聊发一句 (兑换失败熔断时告警); 缺省 = 不发。 */
   notify?: (to: Issuer, text: string) => void;
+  /** 中枢处理一次 `seat.req` (步骤 3; 名册 / room / 准入都在 index.ts 接线)。缺省 = 不认 seat.req (回 unknown-type)。
+   *  node = 登记表里的这个节点 (owner 以它为准, 不收节点自报)。 */
+  seat?: (req: SeatReq, node: { nodeId: string; label: string; owner: string }) => SeatAnswer;
+  /** hello 的 ack 里带的「中枢视角的已入座」。缺省 = []。 */
+  seatsOf?: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }>;
 }
+/** seat.res 的载荷 (不含 type / re / idem, frameRoute 补)。 */
+export type SeatAnswer = { ok: true; uid: string; room: string; name: string; renamed: boolean } | { ok: false; uid: string; room: string; code: string; reason: string };
 
 export type AttachIssue = { ok: true; short: string; expiresAt: number; text: string } | { ok: false; status: number; reason: string };
 
@@ -247,7 +255,7 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
   };
 
   // POST /node/frame {nodeId, connId, frame} — svr 转来的业务帧 (握手已在 svr 验过; 这里只再认一遍节点仍有效)。
-  // 回 {frames: [...]} (不带 seq, svr 编) 与可选 {close: {code, reason}}。本轮只有 hello / detach, 其余回 unknown-type (连接不断)。
+  // 回 {frames: [...]} (不带 seq, svr 编) 与可选 {close: {code, reason}}。认 hello / detach / seat.req, 其余回 unknown-type (连接不断)。
   const frameRoute: Handler = async (req, res) => {
     if (brokenReply(res)) return;
     const b = await readJson(req);
@@ -260,7 +268,7 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
     if (type === "hello") {
       deps.log.info({ nodeId, label: k.label, conn: b?.connId }, "nodes: 节点 hello");
       // seats: 中枢视角的已入座 (步骤 3 起有内容)。owner 只供显示, 节点不得据此授权。
-      reply(res, 200, { frames: [{ type: "ack", re, hubId, owner: k.owner, label: k.label, seats: [], hubTime: now() }] });
+      reply(res, 200, { frames: [{ type: "ack", re, hubId, owner: k.owner, label: k.label, seats: deps.seatsOf?.(nodeId) ?? [], hubTime: now() }] });
       return;
     }
     if (type === "detach") {
@@ -271,6 +279,17 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
       }
       deps.log.info({ nodeId, label: k.label, owner: k.owner }, "nodes: 节点自行 detach, 已撤销");
       reply(res, 200, { frames: [{ type: "ack", re }], close: { code: 1000, reason: "detached" } });
+      return;
+    }
+    if (type === "seat.req" && deps.seat) {
+      const fr = f as Record<string, unknown>;
+      const idem = typeof fr.idem === "string" ? { idem: fr.idem } : {};
+      const p = parseSeatReq(fr);
+      const ans: SeatAnswer = p.ok
+        ? deps.seat(p.req, { nodeId, label: k.label, owner: k.owner })
+        : { ok: false, uid: String(fr.uid ?? ""), room: String(fr.room ?? ""), code: p.code, reason: p.reason };
+      deps.log.info({ nodeId, label: k.label, uid: ans.uid, room: ans.room, ok: ans.ok, ...(ans.ok ? { name: ans.name, renamed: ans.renamed } : { code: ans.code, reason: ans.reason }) }, "nodes: seat.req");
+      reply(res, 200, { frames: [{ type: "seat.res", re, ...idem, ...ans }] });
       return;
     }
     reply(res, 200, { frames: [{ type: "error", re, code: "unknown-type", reason: `中枢不认识帧类型 ${type || "(空)"}`, retry: false }] });
