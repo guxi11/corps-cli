@@ -118,10 +118,11 @@ export interface RunTmuxOpts {
  *  所以「每秒 spawn 几次」比耗时更能稳定比较改动前后 —— 耗时随机器负载漂, 次数不会。cpu-profile 采样前后各读一次。 */
 let tmuxSpawns = 0;
 export const tmuxSpawnCount = (): number => tmuxSpawns;
-/** 本进程发出过多少条会建 / 杀 pane 的命令 (只增): pane 表 (session/pane-table.ts) 见它变了就重取, 不拿旧表答刚变过的 pane。 */
+/** 本进程发出过多少条会建 / 杀 pane、或往 pane 里输入的命令 (只增): pane 表 (session/pane-table.ts) 见它变了就重取,
+ *  不拿旧表答刚变过的 pane (活着吗 / 刚投递完还闲着吗)。 */
 let paneMutations = 0;
 export const tmuxPaneMutations = (): number => paneMutations;
-const PANE_MUTATING = new Set(["kill-pane", "kill-window", "kill-session", "kill-server", "new-window", "new-session", "split-window", "respawn-pane", "respawn-window", "break-pane", "join-pane", "swap-pane", "move-pane"]);
+const PANE_MUTATING = new Set(["kill-pane", "kill-window", "kill-session", "kill-server", "new-window", "new-session", "split-window", "respawn-pane", "respawn-window", "break-pane", "join-pane", "swap-pane", "move-pane", "send-keys", "paste-buffer"]);
 
 /** 无头会话的「pane」(`hl:…`, shared/headless.ts) 不在 tmux 里。所有 `-t hl:…` 的调用都在这里截住,
  *  交给无头驱动按语义回答 (探活 / 收掉 / Esc 中断), 一条也不发给 tmux —— 否则 tmux 一句

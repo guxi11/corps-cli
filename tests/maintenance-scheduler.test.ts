@@ -5,7 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import { createKeyedScheduler } from "../src/shared/keyed-scheduler.js";
 import { agentCliNamed } from "../src/daemon/session/cli/index.js";
-import { memoAfter, pickerDue } from "../src/daemon/session/picker-gate.js";
+import { memoAfter, pickerDue, REFRESH_MS } from "../src/daemon/session/picker-gate.js";
 import { isShellCommand, parsePaneTable } from "../src/daemon/session/pane-table.js";
 
 // Execute the production maintenance closures with controlled pane probes. This
@@ -144,7 +144,7 @@ for (const cancelAt of ["read", "settle", "arrow"] as const) {
   assert.equal(caps.get("%3"), 3, "上回抓到确认框的 pane 每拍都抓 (发卡重试 / 本地按掉作废卡)");
   acts["%1"] = nowSec() + 1; await tick();
   assert.equal(caps.get("%1"), 2, "静止 pane 一有输出 (活动时间变了) 下一拍就抓");
-  await tick(30_000);
+  await tick(REFRESH_MS);
   assert.equal(caps.get("%1"), 3, "兜底刷新期到了, 静止 pane 也抓一次");
   assert.equal(caps.get("%4") ?? 0, 0, "前台是 shell 的 pane 不抓 (有输出 / 兜底期都不抓)");
   listOk = false; const before = caps.get("%1")!; await tick();

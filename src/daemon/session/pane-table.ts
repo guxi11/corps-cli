@@ -3,8 +3,10 @@
 // 为什么值得: 每次 tmux spawn 都要 fork 整个 daemon (常驻 ~400MB, 页表拷贝同步堵事件循环 ~20ms);
 // 空闲时状态探针 (判忙 / 探活 / 名册) + 哨兵 + 漂移跟随合计 ~3 次/秒, CPU profile 里 spawn 是最大的自耗时。
 //
-// 新鲜度: 表最多旧 TABLE_TTL_MS; 同一时刻的并发问询共用一次 spawn (in-flight 合并)。daemon 自己建 / 杀
-// pane 的命令 (tmuxPaneMutations 计数) 之后第一次问询必重取 —— 旧表不能把刚杀的 pane 报成活着。
+// 新鲜度: 表最多旧 TABLE_TTL_MS (3s = 漂移跟随的节拍: 它每拍取一次, 同一窗口里的判忙 / 名册 / 哨兵都蹭这一份);
+// 同一时刻的并发问询共用一次 spawn (in-flight 合并)。daemon 自己建 / 杀 pane 或往 pane 里输入
+// (tmuxPaneMutations 计数) 之后第一次问询必重取 —— 旧表不能把刚杀的 pane 报成活着, 也不能让刚投递的那块
+// pane 的判忙拿投递前的活动时间去复用旧屏。
 // 只给**只读**判断用 (判忙、名册、探活展示); 注入 / 重生 / 收 pane 这类动作照旧现问 tmux。
 import { runTmux, tmuxPaneMutations, type ExecResult } from "../spawn-tmux.js";
 import { memoAfter, pickerDue, type GateMemo } from "./picker-gate.js";
@@ -25,7 +27,7 @@ export interface PaneTable {
 
 // cwd 放最后: 路径里万一带 tab, 也只会落在最后一列里。
 export const PANE_TABLE_FORMAT = "#{pane_id}\t#{window_activity}\t#{pane_current_command}\t#{pane_current_path}";
-export const TABLE_TTL_MS = 1_000;
+export const TABLE_TTL_MS = 3_000;
 
 const paneNum = (id: string): number => (/^%\d+$/.test(id) ? Number(id.slice(1)) : NaN);
 

@@ -7,8 +7,10 @@ export interface GateMemo { act: number; at: number }
 
 /** 活动时间距「取快照的此刻」不足这么久就不信: window_activity 只有秒精度, 同一秒里后到的输出会让活动时间纹丝不动。 */
 export const SETTLE_MS = 2_000;
-/** 兜底: 再安静的 pane 也每隔这么久抓一次 (门判错 / tmux 活动时间不可信时的最后保险)。 */
-export const REFRESH_MS = 30_000;
+/** 兜底: 再安静的 pane 也每隔这么久抓一次 (门判错 / tmux 活动时间不可信时的最后保险)。
+ *  30s → 90s: 门本身靠得住 (框一弹出就有输出, 下一拍必抓), 兜底只防极少的误判; 30s 时光这一项就是
+ *  「活 CLI pane 数 / 30」次/秒的 fork (10 个 pane = 0.33 次/秒), 是空闲 daemon 最大的一笔 spawn。 */
+export const REFRESH_MS = 90_000;
 
 /** `list-panes -a -F '#{pane_id}\t#{window_activity}'` 的 stdout → pane id → 活动秒数 (坏行丢弃)。 */
 export const parseActivity = (stdout: string): Map<string, number> =>
