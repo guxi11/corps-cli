@@ -4,8 +4,8 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync, utimesSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  cacheTtlSec, contextMaterials, lastContextTokens, lastExchange, lastModel, makeStatMemo,
-  peersMemoClear, peersMemoStats, recentAsks, summarizeTail,
+  cacheTtlSec, contextMaterials, lastContextTokens, lastExchange, lastModel, lastRecordMs, makeStatMemo,
+  openToolUses, peersMemoClear, peersMemoStats, recentAsks, summarizeTail, turnClosed,
 } from "../src/daemon/peers.js";
 
 const dir = mkdtempSync(join(tmpdir(), "peers-memo-"));
@@ -79,6 +79,30 @@ try {
   assert.equal(lastModel(ghost), "");
   assert.equal(lastContextTokens(ghost), 0);
   assert.equal(summarizeTail(ghost, 3, 80), "(新会话 · 暂无对话)");
+  // 判忙 / 空闲 / 名册的三个尾读 (每拍对同一份 transcript 问好几遍): 文件没动命中, 追加后读到新值; 返回的数组改了不污染缓存。
+  {
+    const p2 = join(dir, "busy.jsonl");
+    const ask = user("跑一下");
+    const toolUse = JSON.stringify({ type: "assistant", timestamp: stamp(), message: { role: "assistant", content: [{ type: "tool_use", id: "tu1", name: "Bash", input: {} }] } }) + "\n";
+    const toolRes = JSON.stringify({ type: "user", timestamp: stamp(), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu1", content: "ok" }] } }) + "\n";
+    writeFileSync(p2, ask + toolUse);
+    peersMemoClear();
+    const at1 = lastRecordMs(p2);
+    assert.ok(at1 > 0);
+    assert.deepEqual(openToolUses(p2), ["Bash"]);
+    const closed1 = turnClosed(p2);
+    const miss1 = peersMemoStats().scalar.misses;
+    assert.equal(lastRecordMs(p2), at1);
+    const names = openToolUses(p2);
+    names.push("污染");
+    assert.deepEqual(openToolUses(p2), ["Bash"], "调用方改返回值不影响缓存");
+    assert.equal(turnClosed(p2), closed1);
+    assert.equal(peersMemoStats().scalar.misses, miss1, "文件没动: 全部命中");
+    appendFileSync(p2, toolRes);
+    assert.deepEqual(openToolUses(p2), [], "追加 tool_result 后悬着的调用没了");
+    assert.ok(lastRecordMs(p2) > at1, "追加后读到新时刻");
+  }
+
   peersMemoClear();
   const before = peersMemoStats().scalar;
   assert.equal(before.size, 0, "clear 后清空");
