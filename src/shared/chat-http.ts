@@ -581,6 +581,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
       const viewer = access ? await Promise.resolve(access.authn(req)).catch(() => undefined) : undefined;
       if (!viewer) { json(res, 401, { ok: false, error: NEED_LOGIN, login: true }); return; }
       const ticket = resolveTicket(store, url) ?? { selfTarget: "" };
+      await store.ready();   // 冷启动时脱敏分片算完再建视图 (之后各路由的同步 list 只剩命中记忆), 不在这条请求里同步跑满
       const view = await buildView(ticket, viewer);
       if (!view) { json(res, 503, { ok: false, error: "这个部署读不到 room 账本, 算不出你可见的范围 (只在 daemon 同机可读)" }); return; }
       handler({ ...ticket, view }, url, res);
@@ -1293,6 +1294,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     if (!viewer) return { ok: false, status: 401, error: NEED_LOGIN };
     const ticket = resolveTicket(store, url);
     if (!ticket) return { ok: false, status: 404, error: NOT_FOUND };
+    await store.ready();
     const view = await buildView(ticket, viewer);
     if (!view) return { ok: false, status: 503, error: "算不出你可见的范围" };
     const rec = store.get(url.searchParams.get("id") ?? "");

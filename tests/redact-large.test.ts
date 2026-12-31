@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import type { DetailStore, TurnDetailRecord, TurnItem } from "../src/shared/detail-store.js";
 import { redactedStore, redactRecord, redactText } from "../src/shared/redact.js";
+import { readFileSync } from "node:fs";
 
 // ── 每个门的边界: 文本里刚好只有那段字面量 (藏在 MB 级无关内容中间), 照样遮 ──
 const JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig_part-123";
@@ -24,6 +25,32 @@ const CASES: Array<[string, string, string]> = [   // [名字, 片段, 不得出
   ["unzip -P", "unzip -P zippw22 a.zip", "zippw22"],
   ["pg_dump -p 非数字", "pg_dump -pPgpw11 db", "Pgpw11"],
   ["ssh-keygen -N", "ssh-keygen -t ed25519 -N newpass99 -f k", "newpass99"],
+  // 口令旗标的每个命令族各一条: 锚点 (CMD_STARTS) 漏一个, 这里就有一条不遮
+  ["sshpass", "sshpass -p sshpw01 ssh h", "sshpw01"],
+  ["mariadb-dump", "mariadb-dump -p mdpw02 db", "mdpw02"],
+  ["mongosh", "mongosh -p mgpw03 x", "mgpw03"],
+  ["xtrabackup", "xtrabackup -p xbpw04 --backup", "xbpw04"],
+  ["mydumper", "mydumper -p mdupw05", "mdupw05"],
+  ["myloader", "myloader -p mlpw06", "mlpw06"],
+  ["docker login", "docker login -p dkpw07 reg", "dkpw07"],
+  ["podman login", "podman login -p pmpw08 reg", "pmpw08"],
+  ["nerdctl login", "nerdctl login -p ncpw09 reg", "ncpw09"],
+  ["7za", "7za x -p7zpw10 a.7z", "7zpw10"],
+  ["unrar", "unrar x -purpw11 a.rar", "urpw11"],
+  ["rar", "rar a -prarpw12 a.rar f", "rarpw12"],
+  ["psql", "psql -pPsqlpw13 db", "Psqlpw13"],
+  ["pg_restore", "pg_restore -pPgrpw14 f", "Pgrpw14"],
+  ["redis-cli", "redis-cli -a rdpw15 ping", "rdpw15"],
+  ["ldapsearch", "ldapsearch -w ldpw16 -b dc", "ldpw16"],
+  ["zipcloak", "zipcloak -P zcpw17 a.zip", "zcpw17"],
+  ["zip", "zip -P zpw18 a.zip f", "zpw18"],
+  ["openssl", "openssl enc -k ospw19 -in f", "ospw19"],
+  ["mosquitto_pub", "mosquitto_pub -P mqpw20 -t x", "mqpw20"],
+  ["ssh-keygen -P", "ssh-keygen -p -P oldpw21 -N newpw22 -f k", "oldpw21"],
+  // 赋值式的锚点 = 含关键词的 [\w.-] 段里每个位置: 关键词在段中间 / 段很长 / 段首是 . 或 -
+  ["赋值 (长点号段)", "x " + "a.".repeat(3000) + "db.password = longrunpw23", "longrunpw23"],
+  ["赋值 (段首 -)", "-my-api-key: dashpw24", "dashpw24"],
+  ["赋值 (Cookie 大写)", "COOKIE=ckpw25", "ckpw25"],
 ];
 // 无关填充: 代码 / 日志 / 路径 / 长 base64, 不含任何门的字面量 (会让门全关的那种正文)
 const filler = Array.from({ length: 2000 }, (_, i) => `line ${i}: const value_${i} = compute(${i}); // src/x/y${i}.ts ok QUJDRA${"x".repeat(i % 50)}\n`).join("");
@@ -74,6 +101,27 @@ const run = async (): Promise<void> => {
   assert.deepEqual(out, turns.map((r) => redactRecord(r)), "与现算一致");
   const cold = redactedStore(raw, false);
   assert.deepEqual(cold.list(), out, "关掉预热结果相同");
-  console.log("redact-large: 门是必要条件 · 大正文照遮 · 项记忆 · 预热");
+  // ready(): 冷记忆分片算, 片间让出事件循环 (期间别的回调照常跑), 算完 list 命中记忆、结果与现算相同
+  {
+    const big = Array.from({ length: 80 }, (_, i) => ({ kind: "turn", id: "r" + i, createdAt: 1, updatedAt: 1, items: [{ t: "tool_result", toolUseId: "v" + i, body: `PASSWORD=ready${i}\n` + filler.slice(0, 60_000), ts: 1 }] }) as unknown as TurnDetailRecord);
+    const rs = redactedStore({ get: (id: string) => big.find((r) => r.id === id), list: () => big } as unknown as DetailStore, false);
+    let ticks = 0, maxGap = 0, last = performance.now();
+    const iv = setInterval(() => { const now = performance.now(); maxGap = Math.max(maxGap, now - last); last = now; ticks++; }, 1);
+    const t0 = performance.now();
+    await Promise.all([rs.ready(), rs.ready()]);   // 并发调用共用一趟
+    const spent = performance.now() - t0;
+    clearInterval(iv);
+    assert.ok(ticks >= 2, `分片之间让出了事件循环 (定时器跑了 ${ticks} 次, 总 ${spent.toFixed(0)}ms)`);
+    const t1 = performance.now();
+    const got = rs.list();
+    assert.ok(performance.now() - t1 < 20, "ready 之后 list 只剩命中记忆");
+    assert.ok(!JSON.stringify(got).includes("ready1\\n") && JSON.stringify(got).includes("PASSWORD=***"), "照常脱敏");
+    assert.deepEqual(got, big.map((r) => redactRecord(r)));
+    await rs.ready();   // 全命中: 立即返回
+  }
+  // chat-http 两个入口都先 await ready 再建视图
+  const src = readFileSync(new URL("../src/shared/chat-http.ts", import.meta.url), "utf8");
+  assert.equal(src.match(/await store\.ready\(\);[^\n]*\n\s*const view = await buildView/g)?.length, 2, "withTicket / canView 都先 await store.ready()");
+  console.log("redact-large: 门 / 锚点是必要条件 · 大正文照遮 · 项记忆 · 预热 · ready 分片");
 };
 run().catch((e) => { console.error(e); process.exit(1); });
