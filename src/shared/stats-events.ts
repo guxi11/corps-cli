@@ -1,7 +1,8 @@
 // 账本落行 → 统计事件行 (r) 的纯翻译。daemon 在 hub 的存储口子上挂一个只读旁路, 把每次 append 的 ops 交给它:
 // 停滞类 sys 行 (overdue-remind / overdue-group / undelivered / pane-revive) 记一条, 批量 seen (一次叫醒投成功)
-// 记一条带延迟的 wake。不复制正文; 失败 / 认不得的行都不产出, 绝不影响账本写入。
-import { CLOSING, holderOf, SYS_PARENT_CANCELED, whoKey, type MsgRow, type RoomOp, type RoomState, type Who } from "./room.js";
+// 记一条带延迟的 wake; 分派度量: 派出 duty 线程里处理人的第一行 (first-reply) / amend / 带 redo 的派活各记一条。
+// 不复制正文; 失败 / 认不得的行都不产出, 绝不影响账本写入。
+import { CLOSING, holderOf, openDuties, sameWho, SYS_PARENT_CANCELED, threadRoot, whoKey, type Duty, type MsgRow, type RoomOp, type RoomState, type Who } from "./room.js";
 import { SYS_OVERDUE_GROUP, SYS_OVERDUE_REMIND, SYS_OVERDUE_ZOMBIE } from "./room-overdue.js";
 import type { EventRow } from "./stats.js";
 
@@ -22,10 +23,36 @@ const subjectOf = (prev: RoomState, row: MsgRow): string | undefined => {
 
 const STALL_SYS = new Set([SYS_OVERDUE_REMIND, SYS_OVERDUE_GROUP, "undelivered", "pane-revive"]);
 
+/** 行 m 是否落在 duty d 的线程里: 关了它, 或 re 直指 / 沿 re 链上溯到它 (与 judge 认关账同一条 threadRoot)。 */
+const inThread = (s: RoomState, m: MsgRow, d: Duty): boolean =>
+  (m.closes ?? []).includes(d.key) || (m.re ?? []).some((id) => id === d.msg || threadRoot(s, id, m.author) === d.msg);
+
+/** 这行回复是处理人在哪些派出的 duty (ask / task, 不含自派步骤) 线程里写的**第一行** (progress / need / 任何 status 都算):
+ *  每条一个 first-reply 事件, ms = 开账 → 这一行 (带 after 的也从开账算, 等前置的时间算在内)。 */
+const firstReplies = (prev: RoomState, row: MsgRow): Duty[] => {
+  if (row.kind !== "reply" || row.author.kind !== "wizard") return [];
+  return openDuties(prev).filter((d) => (d.kind === "ask" || d.kind === "task") && !prev.byId.get(d.msg)?.self
+    && sameWho(holderOf(prev, d), row.author) && inThread(prev, row, d)
+    && !prev.msgs.some((m) => m.seq > d.seq && m.kind === "reply" && sameWho(m.author, row.author) && inThread(prev, m, d)));
+};
+
+/** 分派度量的事件 (first-reply / amend / redo); merge 不从账本来, 由集成脚本直接写日文件。 */
+const dispatchEventsOf = (prev: RoomState, op: RoomOp, targetOf: (uid: string) => string | undefined): EventRow[] => {
+  const who = (w: Who | undefined): { w?: string } => { const t = wizardId(w) ? targetOf(w!.id) : undefined; return t ? { w: t } : {}; };
+  if (op.op === "amend") return [{ k: "r", t: op.at, e: "amend", ...who(op.by), room: prev.id, src: op.duty }];
+  if (op.op !== "msg") return [];
+  if ((op.kind === "ask" || op.kind === "task") && op.redo) return [{ k: "r", t: op.at, e: "redo", ...who(op.author), room: prev.id, src: op.redo }];
+  return firstReplies(prev, op).map((d): EventRow => ({ k: "r", t: op.at, e: "first-reply", ...who(op.author), room: prev.id, src: d.msg, ms: Math.max(0, op.at - d.at) }));
+};
+
 /** prev = 这批 ops 落账之前的 room 状态 (没有 = 新建 room, 只可能是 open 行, 不产出)。 */
 export const statEventsOfOps = (prev: RoomState | undefined, ops: readonly RoomOp[], targetOf: (uid: string) => string | undefined): EventRow[] => {
   if (!prev) return [];
-  return ops.flatMap((op): EventRow[] => {
+  return [...stallEventsOf(prev, ops, targetOf), ...ops.flatMap((op) => dispatchEventsOf(prev, op, targetOf))];
+};
+
+const stallEventsOf = (prev: RoomState, ops: readonly RoomOp[], targetOf: (uid: string) => string | undefined): EventRow[] =>
+  ops.flatMap((op): EventRow[] => {
     if (op.op === "msg" && op.sys) {
       const base = op.sys.startsWith(SYS_OVERDUE_GROUP + "@") ? SYS_OVERDUE_GROUP
         : op.sys.startsWith(SYS_OVERDUE_ZOMBIE + "@") ? SYS_OVERDUE_GROUP
@@ -45,7 +72,6 @@ export const statEventsOfOps = (prev: RoomState | undefined, ops: readonly RoomO
     }
     return [];
   });
-};
 
 // ── 诊断埋点 (duty 评审 P0-④) ─────────────────────────────────────────
 

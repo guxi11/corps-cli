@@ -12,7 +12,7 @@ export const classify = (idleVerdict: boolean | undefined, parked: boolean): Wiz
 
 export interface SamplerView {
   /** 有活 attach 的 wizard: target + uid + 此刻的忙闲判据。 */
-  live: Array<{ target: string; uid?: string; idleVerdict: boolean | undefined; parked: boolean }>;
+  live: Array<{ target: string; uid?: string; idleVerdict: boolean | undefined; parked: boolean; steward?: boolean }>;
   /** 名下有开着的 duty 的 wizard uid (含 waiting 的那些)。 */
   owing: ReadonlySet<string>;
   /** 名下有账但**球全在人手里** (need 开在人名下且没回) 的 wizard uid: 「等人」, 不是「欠活」。
@@ -50,6 +50,8 @@ export const sampleOf = (v: SamplerView, t: number): SampleRow => {
   const owe = rows.filter((w) => w.state === "idle" && w.owes && !w.waits);
   const wait = rows.filter((w) => w.state === "idle" && w.waits);
   const park = rows.filter((w) => w.state === "parked");
+  // 管家忙 = 工作中 (停在审批卡不算忙: 那是在等人点卡, 不是占着它在干活)。
+  const stewards = rows.filter((w) => w.steward);
   return {
     k: "s", t,
     wk: rows.filter((w) => w.state === "working").length,
@@ -63,6 +65,7 @@ export const sampleOf = (v: SamplerView, t: number): SampleRow => {
     ...(park.length ? { pkT: park.map((w) => w.target) } : {}),
     ...(v.memAvailMb !== undefined ? { mem: v.memAvailMb } : {}),
     ...(v.swapUsedMb !== undefined ? { sw: v.swapUsedMb } : {}),
+    ...(stewards.length ? { so: stewards.length, sb: stewards.filter((w) => w.state === "working").length } : {}),
   };
 };
 
