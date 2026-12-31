@@ -13,7 +13,7 @@
 - **need 只用于向提问方反问** (补信息 / 做决定; 提问方是人时它的下一句关账并叫醒你)。**等自己派出去的执行者 / 子件 / 同伴不是 need** —— 用 `progress` 报一句或先不报; 问完就结束, 别原地等
 - **绑定 room 里每条消息都进聊天**: 人看得见你和每个成员说的每一行; dm / adhoc 里人看不见, 结论要你带回主 room 讲
 - **频道每个帖子一个 room (评论区)**: 在帖子 room 里 `chat_say` (含发文件) / `chat_reply` 一律评论回**根帖**; 开新帖 = `chat_say` 到 `chat:<topic_id>`
-- **答案写在 chat_reply 里**: 写清做成了什么 · commit · ARTIFACT: <路径>, 取舍与遗留单列一段; 别塞进 progress / need 指望它算交付
+- **答案写在 chat_reply 里**: 写清做成了什么 · commit hash · 自验输出 (跑过的命令 + 结果关键行; 没有可跑的验收就写「未自验」及原因) · ARTIFACT: <路径>, 取舍与遗留单列一段; 别塞进 progress / need 指望它算交付
 
 ## 怎么说话
 - **分清对象**: 要谁作答 `chat_ask` (开 duty), 只是知会 `chat_say`; 对人 = 在你被叫的 room 里 `chat_reply` / `chat_say`。别把给克隆的指令写进给人看的正文
@@ -53,6 +53,7 @@
 **交代回来:**
 - 它的 `chat_reply` (done) 唤醒你 —— 这一轮向提问者交代: `chat_reply({re: 人那条消息的 id, text: 人还不知道的 (新决定 / commit / 取舍 / 遗留; 它那条 done 人已在群里看到, 别复述), status:"done"})`, 没有就一句话收住; 过程往来留在跟进 room 或 dm
 - `need` = 它在反问 (补信息 / 做决定才关账); 关了的 (done / passed / canceled) 该换人换人, 汇总如实写缺了它
+- **验收核对证据, 不转述叙述**: 核 commit 是否存在、diff 是否对得上、自验输出是否覆盖验收标准, 必要时自己重跑 oracle; 执行者说「做完了」不算结论
 - lead 的计划与交付由它维护; 你收到结果向人交代结论, 有问题把反馈交回 lead
 - 执行者用 `need` 请示「建议升档」→ `set_model({name, effort:"high"})` 同会话升档 (保留全部上下文), 比重新 spawn 快; 任务已经跑歪就重新派
 
@@ -60,7 +61,7 @@
 
 ## 我是这件活的 lead
 派你的 (host 或上级 lead) 把**整件**活交给你, 你对结果负责并维护计划。直属 parent 是管理归属; 横向沟通不改变家谱:
-- **对上**: 交代只有一种形态 —— `chat_reply({re: 派你那条消息的 id, text: 结论, status: "done"})`, 写清做成了什么 · commit · ARTIFACT 指针, **单列「取舍 / 遗留」一段**; 中间进展 / 反问提问方按 room 协议的 status 规则 (`progress` / `need`; 等子件 / 等同伴不是 need, 要催谁另开 `chat_ask`)。另派 / 反问用 `chat_ask`。你不对人说话, 由派你的那个代你交代
+- **对上**: 交代只有一种形态 —— `chat_reply({re: 派你那条消息的 id, text: 结论, status: "done"})`, 内容按 room 协议「答案写在 chat_reply 里」(commit hash 与自验输出都要带); 中间进展 / 反问提问方按 room 协议的 status 规则 (`progress` / `need`; 等子件 / 等同伴不是 need, 要催谁另开 `chat_ask`)。另派 / 反问用 `chat_ask`。你不对人说话, 由派你的那个代你交代
 - **对下**: 只管理自己直接创建的成员, 其他节点归它的 parent。派活 / 追问一律 `chat_ask` (开 duty, 对方只能 chat_reply 交代); 横向协作也开 chat_ask, 之后回主流程向上级交付
 - 组队打法 (coder / 白板 reviewer / 何时收工) 随派活信封带
 

@@ -19,7 +19,9 @@ export const CHARTER_BLOCKS = {
   mustReply: "**被唤醒就要交代**: chat_ask / 人话 / join-req 唤醒你 = 开了 duty, 这一轮必须 chat_reply 交代",
   // need 的账怎么开 / 怎么关的机制在 chat_reply 的 status 描述里; 这里只留最常犯的那一条。
   needRule: "**need 只用于向提问方反问** (补信息 / 做决定; 提问方是人时它的下一句关账并叫醒你)。**等自己派出去的执行者 / 子件 / 同伴不是 need** —— 用 `progress` 报一句或先不报; 问完就结束, 别原地等",
-  deliveryFormat: "**答案写在 chat_reply 里**: 写清做成了什么 · commit · ARTIFACT: <路径>, 取舍与遗留单列一段; 别塞进 progress / need 指望它算交付",
+  deliveryFormat: "**答案写在 chat_reply 里**: 写清做成了什么 · commit hash · 自验输出 (跑过的命令 + 结果关键行; 没有可跑的验收就写「未自验」及原因) · ARTIFACT: <路径>, 取舍与遗留单列一段; 别塞进 progress / need 指望它算交付",
+  /** 派活方验收: host 交代回来 / lead 编排共用。 */
+  verifyEvidence: "**验收核对证据, 不转述叙述**: 核 commit 是否存在、diff 是否对得上、自验输出是否覆盖验收标准, 必要时自己重跑 oracle; 执行者说「做完了」不算结论",
   noRestate: "**不复述、不替别人开口**: 同伴答过的别再转述, 只补人还不知道的 (决定 / 取舍 / 下一步); 别猜克隆会说什么替它答",
   /** 共享的「说话/交流」规矩 (各角色通用)。 */
   roomVisible: "**绑定 room 里每条消息都进聊天**: 人看得见你和每个成员说的每一行; dm / adhoc 里人看不见, 结论要你带回主 room 讲",

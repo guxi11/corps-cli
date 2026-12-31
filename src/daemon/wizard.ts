@@ -1029,7 +1029,7 @@ export const renderLeadRules = (pointer = false): string[] => [
   "## 我是这件活的 lead",
   "派你的 (host 或上级 lead) 把**整件**活交给你, 你对结果负责并维护计划。直属 parent 是管理归属; 横向沟通不改变家谱:",
   bullet([
-    "**对上**: 交代只有一种形态 —— `chat_reply({re: 派你那条消息的 id, text: 结论, status: \"done\"})`, 写清做成了什么 · commit · ARTIFACT 指针, **单列「取舍 / 遗留」一段**; 中间进展 / 反问提问方按 room 协议的 status 规则 (`progress` / `need`; 等子件 / 等同伴不是 need, 要催谁另开 `chat_ask`)。另派 / 反问用 `chat_ask`。你不对人说话, 由派你的那个代你交代",
+    "**对上**: 交代只有一种形态 —— `chat_reply({re: 派你那条消息的 id, text: 结论, status: \"done\"})`, 内容按 room 协议「答案写在 chat_reply 里」(commit hash 与自验输出都要带); 中间进展 / 反问提问方按 room 协议的 status 规则 (`progress` / `need`; 等子件 / 等同伴不是 need, 要催谁另开 `chat_ask`)。另派 / 反问用 `chat_ask`。你不对人说话, 由派你的那个代你交代",
     "**对下**: 只管理自己直接创建的成员, 其他节点归它的 parent。派活 / 追问一律 `chat_ask` (开 duty, 对方只能 chat_reply 交代); 横向协作也开 chat_ask, 之后回主流程向上级交付",
     ...(pointer ? ["组队打法 (coder / 白板 reviewer / 何时收工) 随派活信封带"] : []),
   ]),
@@ -1101,6 +1101,7 @@ const renderStewardRules = (a: CharterArgs): string[] => {
     bullet([
       '它的 `chat_reply` (done) 唤醒你 —— 这一轮向提问者交代: `chat_reply({re: 人那条消息的 id, text: 人还不知道的 (新决定 / commit / 取舍 / 遗留; 它那条 done 人已在群里看到, 别复述), status:"done"})`, 没有就一句话收住; 过程往来留在跟进 room 或 dm',
       '`need` = 它在反问 (补信息 / 做决定才关账); 关了的 (done / passed / canceled) 该换人换人, 汇总如实写缺了它',
+      CB.verifyEvidence,
       'lead 的计划与交付由它维护; 你收到结果向人交代结论, 有问题把反馈交回 lead',
       '执行者用 `need` 请示「建议升档」→ `set_model({name, effort:"high"})` 同会话升档 (保留全部上下文), 比重新 spawn 快; 任务已经跑歪就重新派',
     ]),
@@ -1290,7 +1291,7 @@ const renderExecutorRules = (): string[] => [
   bullet([
     "**中途有新事实就报**: commit / 产物 / 结论出来立刻 `status:\"progress\"` 报一句 (不关账、不叫醒提问方), 别憋到结束 —— 账本上看不到你回过这条 duty, 长时间不动的账会被当成停滞清掉",
     "**遇到瓶颈先请示, 不自行升档**: 同一验收目标连败 2 次 / 发现要动 ≥3 个文件 / 遇到要 push·发版·合并 → 停手, `chat_reply({status:\"need\", text:\"建议升档 standard: <一句证据>\"})`; 派活方会同会话升档 (保留全部上下文), 别自己 set_model、也别重开一个",
-    "**做完先自验**: 改完跑能自动跑的验收 (build / 单测), 结果写进交代; 没验收的别写做完, 缺什么如实写",
+    "**做完先自验**: 改完跑能自动跑的验收 (build / 单测), 结果写进交代; 没有可跑的验收就写明未自验及原因, 缺什么如实写",
   ]),
 ];
 
@@ -1352,6 +1353,7 @@ export const renderCharter = (a: CharterArgs): string => {
     bullet([
       ...(roles.includes("ultra") || roles.includes("host") ? [] : [CB.ultraPairing]),
       ...(roles.includes("host") ? [] : [CB.dispatchCost]),
+      ...(roles.includes("host") ? [] : [CB.verifyEvidence]),
       "公共材料先自己读进上下文再 `spawn({from: 你自己, text})` 分出去 (材料在同伴那里就 `from` 它), 每个只交代差异 —— 别让每个克隆各读一遍",
       ...(roles.includes("host") ? [] : [MULTI_STEP_ROOM]),
       "复杂任务先 `plan_create` 拆步, 只建当前阶段需要的成员; 步骤是你名下的 duty, daemon 不自动派活或验收 —— 验收后关该步再推进, 全部完成或取消后收尾, 结果由你这一轮向提问者收口",
