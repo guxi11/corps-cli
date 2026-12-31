@@ -83,7 +83,7 @@ for (const fragment of ["多步的活默认开一个跟进 room", "只有需要�
   assert.ok(codingChapter.includes(fragment), `orchestration contract must include ${fragment}`);
 
 // worktree 并行 (docs/design/worktree-parallel.md): 宪章只写「何时用 + 谁合并」, 机制在 spawn 的 cwd 描述里。
-for (const fragment of ["一个节点一个 worktree", "spawn({cwd, text})", "lead 按序合并", "不 push、不碰主工作区"])
+for (const fragment of ["一个节点一个 worktree", "spawn({cwd, text})", "scripts/integrate.mjs", "全绿才 `--land`", "不 push、不碰主工作区"])
   assert.ok(codingChapter.includes(fragment), `worktree guidance must include ${fragment}`);
 
 // ultra 档硬约束 (2026-12-15): ultra 只做策略判断与关键决策, 禁止亲自 push / 做简单机械活;

@@ -64,3 +64,21 @@
 ③ **`wizard_roster` / 看门狗对 worktree 的可见性** (小): `git worktree list` 里有 `wt/*` 但名下没有活成员的 → overdue 式提醒 lead 清理 (防遗留)。同样先观察再说。
 
 ④ **不建议做**: daemon 自动合并 / 自动解冲突 / 自动派发 —— 违背「daemon 不代替 owner 推进」的既有原则 (plan 章节同理)。
+
+## 5. 集成脚本 `scripts/integrate.mjs` (集成剥离)
+
+合并从 lead 的手艺换成一条命令: lead (或专设 integrator) 跑脚本, 合并前自动 typecheck + 测试; 管家 / host 不亲自合并, 只看报告批准 `--land`。不做 daemon 自动合并 / 自动派发 (§4 ④)。
+
+```bash
+node scripts/integrate.mjs wt/a wt/b                  # 临时 worktree 里按序 merge --no-ff + typecheck + 受影响测试, 不动 main
+node scripts/integrate.mjs --land --by <名字> wt/a wt/b # 全绿才 ff 到主工作区的 main
+node scripts/integrate.mjs --all --base main wt/a      # 全量 tests/*.test.ts
+```
+
+- **合并**: `git worktree add --detach <tmp> <base>` (node_modules 软链主工作区), 按给的顺序 `merge --no-ff`; 冲突即停 —— 列冲突文件、退出码 2、保留 worktree 并打印路径, 后面的分支不再合。
+- **测试**: 缺省只跑受影响的 —— 改动的测试本身 ∪ `import` / 引用了改动文件的 `tests/*.test.ts` ∪ 动了宪章 (`*charter*` / `daemon/wizard.ts`) 时的 `charter-golden` + `charter-blocks`; 动了 `.md` 跑 `scripts/check-doc-links.mjs`, 只报相对 base 新增的断链。`--all` = 全量。串行, 每个 `--timeout` 秒 (缺省 300; typecheck 至少 600)。红了保留 worktree 供排查, 绿了删掉 (没 `--land` 时报告首行有集成头 sha)。
+- **`--land`**: 全绿才落; 依次核 ① 主工作区当前就在 base 上, ② base 现头仍是集成头的祖先 (`merge-base --is-ancestor`, 被人推进了就重跑), ③ 主工作区没有与本次改动重叠的未提交 tracked 改动 (有就拒绝并列出 —— 不 stash、不 checkout 别人的文件; 不重叠的不挡); 然后 `merge --ff-only`, 落完核 `rev-parse <base>` == 集成头。
+- **不做**: push / build / reload / 清理执行者的 worktree 与分支 —— 由 lead 决定 (清理照 `spawn.cwd` 描述)。
+- **退出码**: 0 全绿 (含已 land) · 1 typecheck / 测试 / 断链红 · 2 合并冲突 · 3 land 被拒 · 64 参数错。
+- **统计**: 每次合并 (成功或冲突) 往 `<home>/state/stats/<UTC 日>.jsonl` 追加 `{"k":"r","t","e":"merge","w":<--by>,"src":<分支>,"n":<冲突文件数>,"ms"}` (home 按 `scripts/home-lib.sh`: `$CORPS_HOME` → `$WEZARD_HOME` → `~/.corps` → `~/.wezard`; 写失败只警告)。
+- 测试: `tests/integrate-script.test.ts` (纯逻辑 + 临时 git 仓真跑)。
