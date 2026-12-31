@@ -475,7 +475,8 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     const verdict = deps.append(room, { author: humanWho(s.human), kind: "say", text: ledgerText, origin: "inbound", via: "web", ext: "web:" + nonce, ...(fileRefs.length ? { files: fileRefs } : {}), ...(toW ? { to: [{ kind: "wizard", id: toW.uid }] } : {}), ...(re ? { re: [re] } : {}) });
     if (!verdict.ok) { reply(res, verdict.status, { ok: false, reason: verdict.reason }); return; }
     if (!verdict.duplicate) { try { deps.afterWrite?.(room, verdict.row); } catch (e) { deps.log.warn({ err: (e as Error).message, room }, "web: afterWrite 失败 (不影响落行)"); } }
-    reply(res, 200, { ok: true, id: verdict.row.id, ...(verdict.duplicate ? { duplicate: true } : {}) });
+    // at / seq = 这一行的账本时刻与序号: 前端拿它当场改写侧栏 chatitem 的时间 / 排序 (不等下一拍 world)。
+    reply(res, 200, { ok: true, id: verdict.row.id, at: verdict.row.at, seq: verdict.row.seq, ...(verdict.duplicate ? { duplicate: true } : {}) });
   };
 
   /** web 卡片点击: 只认自己的 web 1:1 room 里真实存在的 card op; 交给 onCardAction (审批 / ask / mirror 三路)。

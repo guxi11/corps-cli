@@ -3481,6 +3481,36 @@
   var applyRoomTitleOverrides = function () {
     (W.rooms || []).forEach(applyRoomTitleOverride);
   };
+  // 发话后的侧栏 last (chatitem 的预览 / 时间 / 排序都读它): say 回包一到就用这一行改写, 不等下一拍 world (6s, 在途那发还是旧的就再等一拍)。
+  // world 追上 (它的 last 不早于这一行) 或 20s 后作废; 换成新对象, 不改 world 分块缓存里的那份 (same:[rooms] 会原样补回它)。
+  var lastCovers = function (have, mine) {
+    return !!have && (have.seq && mine.seq ? have.seq >= mine.seq : (have.at || 0) >= mine.at);
+  };
+  var applyRoomLastOverrides = function () {
+    var xs = S.roomLasts;
+    if (!xs || !Object.keys(xs).length) return;
+    W.rooms = (W.rooms || []).map(function (r) {
+      var x = r && xs[r.id];
+      if (!x) return r;
+      if (Date.now() - x.set > 20000 || lastCovers(r.last, x.last)) { delete xs[r.id]; return r; }
+      return Object.assign({}, r, { last: x.last });
+    });
+  };
+  var setRoomLastLocal = function (rid, last) {
+    S.roomLasts = S.roomLasts || {};
+    var x = { last: last, set: Date.now() };
+    [rid, canonRoom(rid)].forEach(function (id) { if (id) S.roomLasts[id] = x; });
+    applyRoomLastOverrides();
+    renderSide();
+    // 账本对齐: 在途的 world 是发话前发出的, 等它落地再取一发新的。
+    Promise.resolve(worldReq).then(function () { loadWorld(); });
+  };
+  // 我刚说的这一行在侧栏上的样子 (与服务端 buildRoomFact 的 last 同口径: 无正文的附件行 = 📎 文件名)。
+  var myLast = function (body, text, files) {
+    var who = WEB.me && WEB.me.who ? WEB.me.who : null;
+    var preview = (text ? flatText(text) : files.length ? '📎 ' + files.map(function (f) { return f.name; }).join(', ') : '').slice(0, 80);
+    return { seq: body.seq || 0, at: body.at || Date.now(), author: { kind: 'human', id: who ? who.id : '' }, authorName: who ? (who.name || who.id) : '', preview: preview };
+  };
   var setRoomTitleLocal = function (rid, name) {
     var cid = canonRoom(rid), at = Date.now(), title = name || '';
     S.roomTitles = S.roomTitles || {};
@@ -6904,7 +6934,7 @@
       // 名册缺席 (svr 刚重启, 还没收到 daemon 推来的快照): 这份回包里的名字全是 id。已有一份好的就原样留着, 不拿 id 覆盖;
       // 没有好的 (首屏) 就用占位名先画, 2s 后重取, 名册一到立刻补上 —— 不让 id 当名字露出来。
       if (r.degraded && W.good) { W.degraded = true; scheduleWorldRetry(); return r; }
-      W.at = r.at; W.rooms = r.rooms || []; applyRoomTitleOverrides(); W.webMerged = r.webMerged || {}; W.nodes = (r.nodes || []).map(function (n) { return n.name && ID_LIKE.test(n.name) ? Object.assign({}, n, { name: safeName(n.name) }) : n; });
+      W.at = r.at; W.rooms = r.rooms || []; applyRoomTitleOverrides(); applyRoomLastOverrides(); W.webMerged = r.webMerged || {}; W.nodes = (r.nodes || []).map(function (n) { return n.name && ID_LIKE.test(n.name) ? Object.assign({}, n, { name: safeName(n.name) }) : n; });
       W.channels = r.channels || []; W.uidTargets = r.uidTargets || {}; W.chatNames = r.chatNames || {}; W.names = r.names || {}; W.degraded = !!r.degraded;
       if (!r.degraded) W.good = true; else scheduleWorldRetry();
       S.worldTag = !r.degraded && r.etag ? { role: wrole, etag: r.etag } : null;
@@ -7758,6 +7788,7 @@
           return;
         }
         if (wcRoom() === room) { renderReChip(); redrawEcho(); }
+        if (!r.body.duplicate) setRoomLastLocal(room, myLast(r.body, text, atts));
         // 回包到了再补拉一次真行 (回显随之撤掉), 并开 30s 的加密轮询等对方回话。
         if (D.mode === 'room' && D.roomId === room) loadRoom(room, 60, false, true);
         else if (D.mode === 'wizard' && wcRoom() === room && !S.wizBusy) loadWizard(D.role, true, true);
@@ -7799,6 +7830,7 @@
         if (webEl._room === key) { renderAtts(); growComposer(); }
         ta.focus();
         if (r.body.me) { webToast('已发给全局 me · 回复在独立会话里'); return; }
+        if (!r.body.duplicate) setRoomLastLocal(web, myLast(r.body, text, atts));
         // 这个 web 对话并进当前这条线 (一个对话一个 item): 不跳走, 刷新当前 room 就看得到, 并加密轮询等回话。
         // 第一次发时 web 对话刚建, 世界快照里还没有「并进」关系: 先重取世界再判。
         var landed = function () {
