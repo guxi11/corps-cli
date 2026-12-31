@@ -3221,6 +3221,7 @@
     }
     var reduce = hlMotionOff();
     S.hlSel = hlSelectedRoom({ rooms: rooms }) === rid ? '' : rid;
+    if (S.hlSel) WEB.dest = { role: D.role, room: S.hlSel };   // 只看某个 room 时, 输入框也对着它 (webDest 仍按候选校验)
     // 过滤时被隐藏的其它 room 高亮块: 先克隆一份固定定位的淡出层 (真实块立刻 display:none, 剩余块照常 FLIP)。
     var leaving = [];
     if (!reduce && S.hlSel) {
@@ -3348,6 +3349,7 @@
       if (prev === o.rid) { el.classList.add('hl-cont-top'); if (prevEl) prevEl.classList.add('hl-cont-bot'); }
       prev = o.rid; prevEl = el;
     }
+    if (webEl) syncComposer();   // 分组视图的缺省落点看时间轴最后一条消息: 正文画完再对一次 (落点 / 染色)
   };
   var detailTitle = function (plain, roomOnly) {
     var it = selectedListItem();
@@ -7289,7 +7291,30 @@
     return D.mode === 'wizard' && !D.roomId && !!D.role && !!D.uid && !!D.wizard && D.cardRole === D.role && D.wizard.kind === 'wizard';
   };
   var webDefaultRoom = function (uid) { return WEB.me && uid ? 'web:' + webEnc(WEB.me.who.id) + '|' + uid : ''; };
+  // 分组视图 (<member, room1, room2>: memberHLRooms 非空) 的落点 = 组里我能写的 room, 按组内顺序, hl = 该 room 的高亮色下标 (与标题 / 消息块同色);
+  // 不是分组视图或组里一个能写的都没有 → null (回到下面的通用落点)。
+  var groupDests = function () {
+    var rooms = memberHLRooms();
+    if (!rooms) return null;
+    var def = webDefaultRoom(D.uid);
+    var ds = rooms.map(function (r, i) { return { id: r.roomId, name: r.roomName, def: r.roomId === def, hl: i }; })
+      .filter(function (d) { return webCan(d.id); });
+    return ds.length ? ds : null;
+  };
+  // 分组视图的缺省落点: 时间轴上最后一条 (非系统) 消息所在的 room; 时间轴里一条都没有就取账本最近有话的那个。
+  var latestDest = function (ds) {
+    var ids = {}; ds.forEach(function (d) { ids[canonRoom(d.id)] = d; });
+    var kids = (inner && inner.children) || [];
+    for (var i = kids.length - 1; i >= 0; i--) {
+      var el = kids[i], raw = el.getAttribute ? el.getAttribute('data-hl-room') : '';
+      if (raw && !el.getAttribute('data-hl-sys') && ids[canonRoom(raw)]) return ids[canonRoom(raw)];
+    }
+    var at = function (d) { var r = roomById(d.id); return r && r.last ? r.last.at : 0; };
+    return ds.reduce(function (a, d) { return at(d) > at(a) ? d : a; }, ds[0]);
+  };
   var webDests = function () {
+    var gd = groupDests();
+    if (gd) return gd;
     var uid = D.uid, def = webDefaultRoom(uid);
     var rest = (W.rooms || []).filter(function (r) {
       return r.id !== def && webCan(r.id) && (r.members || []).some(function (m) { return m.who && m.who.kind === 'wizard' && m.who.id === uid; });
@@ -7306,6 +7331,7 @@
   var webDest = function () {
     var ds = webDests(), sel = WEB.dest.role === D.role ? WEB.dest.room : '';
     var pick = ds.filter(function (d) { return d.id === sel; })[0];
+    if (!pick && ds[0].hl !== undefined) return latestDest(ds);
     if (!pick) { var rm = selItemRoom(); pick = rm ? ds.filter(function (d) { return d.id === rm; })[0] : null; }
     return pick || ds[0];   // ds[0] = 1:1 单聊, 只在没有可用的 chat item room 时兜底
   };
@@ -7474,18 +7500,29 @@
   var renderDest = function (on) {
     var el = webEl.querySelector('.wc-dest');
     el.hidden = !on;
-    if (!on) { WEB.destOpen = false; webEl.classList.remove('dest-open'); return; }
+    if (!on) { WEB.destOpen = false; webEl.classList.remove('dest-open'); tintComposer(); return; }
     var ds = webDests(), cur = webDest(), many = ds.length > 1;
+    tintComposer(cur.hl);
     // 只有缺省一个落点时它只是一行「你和它的对话」: 没有功能, 不占行; 有多个可换时才作为气泡里左侧的小胶囊露出 (下拉向上展开)。
     if (!many) { el.hidden = true; if (el._html) { el._html = ''; el.innerHTML = ''; } WEB.destOpen = false; webEl.classList.remove('dest-open'); return; }
     var html = (many ? '<button type="button" class="wc-dsel" data-web="dest" aria-haspopup="listbox" aria-expanded="' + (WEB.destOpen ? 'true' : 'false') + '" title="换一个发话的 room"><span class="wc-dn">' + esc(cur.name) + '</span><span class="wc-car" aria-hidden="true">▾</span></button>'
         : '<span class="wc-dcur">' + esc(cur.name) + '</span>') +
       (many ? '<div class="wc-dlist" role="listbox">' + ds.map(function (d) {
-        return '<button type="button" role="option" class="wc-dopt' + (d.id === cur.id ? ' on' : '') + '" data-web="dest-pick" data-room="' + esc(d.id) + '" aria-selected="' + (d.id === cur.id) + '">' +
+        var hl = d.hl !== undefined;
+        return '<button type="button" role="option" class="wc-dopt' + (d.id === cur.id ? ' on' : '') + (hl ? ' room-opt-hl' : '') + '"' + (hl ? ' style="--hl-rgb:' + hlRgb(d.hl) + '"' : '') + ' data-web="dest-pick" data-room="' + esc(d.id) + '" aria-selected="' + (d.id === cur.id) + '">' +
           esc(d.name) + ' <span class="wc-dk">' + esc(d.def ? '单聊' : d.id.indexOf('web:') === 0 ? '对话' : '群 / 会话') + '</span></button>';
       }).join('') + '</div>' : '');
     if (el._html !== html) { el._html = html; el.innerHTML = html; }
     webEl.classList.toggle('dest-open', WEB.destOpen && many);
+  };
+  // 分组视图: 输入区与它上方的间隔 (消息区底部留白 + 「正在输入」行) 预先就染成落点 room 的高亮色; hl 缺省 = 去掉染色。
+  var tintComposer = function (hl) {
+    var box = webEl.previousElementSibling, on = hl !== undefined, rgb = on ? hlRgb(hl) : '';
+    [webEl, box && box.classList.contains('thread-box') ? box : null].forEach(function (el) {
+      if (!el) return;
+      el.classList.toggle('wc-tint', on);
+      if (on) el.style.setProperty('--wc-rgb', rgb); else el.style.removeProperty('--wc-rgb');
+    });
   };
   var setComposerErr = function (t) {
     var el = webEl && webEl.querySelector('.wc-err');

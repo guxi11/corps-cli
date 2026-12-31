@@ -993,6 +993,16 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 @media (hover: hover) { .wc-dopt:hover { background: var(--them) } }
 .wc-dopt.on { color: var(--accent); font-weight: 600 }
 .wc-dk { flex: none; font-size: 11px; font-weight: 400; color: var(--faint) }
+/* 分组视图 (<member, room1, room2>): 落点选项用各自 room 的高亮色 (同标题 chip 的 .14 / 选中 .38); 选中的 room 预先把输入区
+   和它上方的间隔 (消息区底部留白 + 正在输入行) 染成该 room 的消息块底色 (.05 + 左侧 3px 色条), 视觉上它们就属于那个 room。--wc-rgb 由 JS (tintComposer) 赋。 */
+.wc-dopt.room-opt-hl { background: rgba(var(--hl-rgb), .14); box-shadow: inset 3px 0 0 rgb(var(--hl-rgb)); margin-bottom: 2px }
+.wc-dopt.room-opt-hl.on { background: rgba(var(--hl-rgb), .38); color: var(--ink) }
+@media (hover: hover) { .wc-dopt.room-opt-hl:hover { background: rgba(var(--hl-rgb), .26) } }
+.web-composer.wc-tint { background-image: linear-gradient(rgba(var(--wc-rgb), .05), rgba(var(--wc-rgb), .05)); box-shadow: inset 3px 0 0 rgb(var(--wc-rgb)) }
+.web-composer.wc-tint .wc-dest { background: rgba(var(--wc-rgb), .14); border-color: rgba(var(--wc-rgb), .55) }
+.thread-box.wc-tint > .thread { --wc-pb: 28px; background-image: linear-gradient(to right, rgb(var(--wc-rgb)) 3px, rgba(var(--wc-rgb), .05) 3px); background-size: 100% var(--wc-pb); background-position: left bottom; background-repeat: no-repeat }
+.thread-box.wc-tint > .rv-typing { background-image: linear-gradient(to right, rgb(var(--wc-rgb)) 3px, rgba(var(--wc-rgb), .05) 3px) }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) { .thread-box.wc-tint > .thread { --wc-pb: calc(12px + env(safe-area-inset-bottom)) } }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .web-composer { padding: 8px 12px calc(8px + env(safe-area-inset-bottom)) }
   /* 刘海 / 圆角屏横屏时左右 inset 非 0: 整个 app 一起让出来 (竖屏恒 0, 不变) */
