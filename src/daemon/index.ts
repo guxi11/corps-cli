@@ -29,6 +29,7 @@ import { startHttp, json, readBody, inflightRoutes, type Handler } from "./http.
 import { bindOwnerView, makeOwnerView } from "./owners.js";
 import { driveRefusal, stampOwner } from "../shared/owner-model.js";
 import { principalOf } from "../shared/principal.js";
+import { claimedTargetRefusal } from "../shared/self-identity.js";
 import { startLoopLagMonitor } from "./loop-lag.js";
 import { bg } from "./bg-tasks.js";
 import { createPaneCensus, fdCount, memo, rssMb, startMetricsSampler, storeSizes } from "./store-metrics.js";
@@ -994,10 +995,13 @@ const main = async (): Promise<void> => {
     });
     // 工作目录属于 CLI 进程; 活会话先记录 pending, 由调用方收尾后 self-handoff 应用。
     http.register("POST /mirror/workspace", async (req, res) => {
-      const body = (await readBody(req)) as Partial<{ target: string; sessionId: string; tmuxPane: string; cwd: string }>;
+      const body = (await readBody(req)) as Partial<{ target: string; claimedTarget: string; sessionId: string; tmuxPane: string; cwd: string }>;
       const cwd = (body.cwd ?? "").toString();
       const target = resolveSelf(body);
       if (!target) { json(res, 400, { ok: false, reason: "target required (or pass sessionId of an attached chat)" }); return; }
+      // set_workspace 别名带的 target 在有 relay 身份头时已被抹掉 (身份只来自头); 它点名的不是调用者自己 → 403 写明原因, 不悄悄改成改自己的工作区。
+      const claimedRefusal = claimedTargetRefusal(body.claimedTarget, target, wizardStore()?.get(target)?.name, "set_workspace");
+      if (claimedRefusal) { json(res, 403, { ok: false, target, reason: claimedRefusal }); return; }
       if (refuseReception(res, "POST /mirror/workspace", target)) return;
       const caller = resolveSelf({ sessionId: body.sessionId, tmuxPane: body.tmuxPane });
       if (refuseGuide(res, caller, "set_workspace") || refuseGuide(res, target, "set_workspace", false)) return;

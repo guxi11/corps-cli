@@ -23,3 +23,11 @@ export const scrubIdentity = (body: unknown, relay: RelayIdent | undefined): unk
   const { target: _t, sessionId: _s, tmuxPane: _p, ...rest } = b;
   return { ...rest, ...relay };
 };
+
+/** 调用方点名的 target (`claimedTarget`) 与 relay 认定的自己不一致 → 403 的原话; 一致 / 没点名 = ""。认全 target 或 `.name` / `name`。 */
+export const claimedTargetRefusal = (claimed: string | undefined, self: string, selfName: string | undefined, tool: string): string => {
+  const c = (claimed ?? "").trim();
+  return !c || c === self || (selfName !== undefined && c.replace(/^\./, "") === selfName)
+    ? ""
+    : `${tool} 只能作用于自己: 你点名的 target「${c}」不是调用者自己 (${self}); 身份由 MCP 通路认定, 不接受请求体自报`;
+};

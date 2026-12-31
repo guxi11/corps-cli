@@ -1921,17 +1921,7 @@ interface ApprovalDeps {
   sleep?: (ms: number) => Promise<void>;
 }
 
-const resolveApprover = (
-  cfg: Config,
-  sessionId: string,
-  getMirrorTarget?: (sid: string) => string | undefined,
-): string | undefined => {
-  const mirror = sessionId ? getMirrorTarget?.(sessionId) : undefined;
-  if (mirror) return mirror;
-  return pickApprover(cfg);
-};
-
-/** resolveApprover + 主人模型的去向: 有镜像绑定 = 成员本人的会话 → 按它的主人改道 (cardRouteOf); 没有 = 配置里的去处, 无主, 原样。 */
+/** 审批卡的去向 (主人模型): 有镜像绑定 = 成员本人的会话 → 按它的主人改道 (cardRouteOf); 没有 = 配置里的去处, 无主, 原样。 */
 const approverRouteOf = (
   cfg: Config,
   sessionId: string,

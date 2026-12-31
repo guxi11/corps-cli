@@ -726,7 +726,8 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
     inputSchema: { cwd: z.string(), target: z.string().optional() } },
     async ({ cwd, target }) => {
       const normalizedTarget = normalizeTarget(target);
-      const { j } = await daemonPost("/mirror/workspace", { cwd, ...(normalizedTarget ? { target: normalizedTarget } : {}) });
+      // target 同时以 `claimedTarget` 再送一份: 带 relay 身份头时 `target` 会被 daemon 抹掉 (身份只来自头), 抹掉后不能悄悄落到调用者自己身上 —— 由路由比对, 不一致 403 说明原因。
+      const { j } = await daemonPost("/mirror/workspace", { cwd, ...(normalizedTarget ? { target: normalizedTarget, claimedTarget: normalizedTarget } : {}) });
       if (!j.ok) return fail(JSON.stringify({ ok: false, tool: "set_workspace", reason: j.reason ?? "unknown", ...(j.pendingCwd ? { pendingCwd: j.pendingCwd } : {}) }));
       return ok({ ok: true, target: j.target, sessionId: j.sessionId, cwd: j.cwd, ...(j.pendingCwd ? { pendingCwd: j.pendingCwd, appliedTo: "future-sessions" } : {}) });
     },

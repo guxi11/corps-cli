@@ -19,7 +19,7 @@ import {
   allowedPeople, bindingAdmits, cardDestOf, clickAllowed, dmOfPrincipal, dmOwnerOf, driveRefusal, imTouchRefusal, isOperator, isUpstreamOf, mayWriteAlways,
   meNameRefusal, operatorOnlyRefusal, operatorsOf, ownerOf, ownerOfWindowKey, ownersEnforced, stampOwner, windowKeyOf, type OwnerRec,
 } from "../src/shared/owner-model.js";
-import { relayIdentOf, scrubIdentity } from "../src/shared/self-identity.js";
+import { claimedTargetRefusal, relayIdentOf, scrubIdentity } from "../src/shared/self-identity.js";
 import { daemonRequest } from "../src/shared/daemon-client.js";
 import { readBody } from "../src/daemon/http.js";
 import { bindOwnerView, makeOwnerView, windowKeyForTarget } from "../src/daemon/owners.js";
@@ -262,6 +262,12 @@ const cfgOf = (o: { allowFrom?: string[]; approvers?: string[]; defaultChat?: st
   assert.equal(bindingAdmits(true, "user:alice"), true, "单聊照旧");
   assert.equal(bindingAdmits(true, "chat:wx_abc"), true, "微信一人一个 chat:wx_ 是单聊, 照旧");
   assert.equal(bindingAdmits(true, "feishu:chat:oc_1"), false, "飞书群同理");
+  assert.equal(bindingAdmits(true, "topic:T1/P1"), false, "企微频道帖也按群处理");
+  assert.equal(bindingAdmits(true, "feishu:thread:oc_1/om_2"), false, "飞书话题 room 也按群处理");
+  assert.equal(bindingAdmits(true, "feishu@sales:thread:oc_1/om_2"), false, "命名飞书账号的话题同理");
+  assert.equal(bindingAdmits(true, "slack:chat:C1"), false, "Slack 群同理");
+  assert.equal(bindingAdmits(true, "feishu:user:ou_x"), true, "飞书单聊照旧");
+  assert.equal(bindingAdmits(false, "topic:T1/P1"), true, "未生效 = 现状");
   assert.equal(bindingAdmits(false, "chat:wrG"), true, "未生效 = 现状");
   // .me-<id>
   assert.equal(meNameRefusal({ kind: "me", meOwner: dmOwnerOf("user:alice#me"), speaker: "alice" }), "", "自己的 .me");
@@ -498,6 +504,16 @@ const bash = (sid: string, cmd: string) => ({ session_id: sid, cwd: "/w", tool_n
   assert.equal(windowKeyForTarget("chat:g#a1", off), "chat:g#a1", "未生效: 返回值与今天一致");
   assert.equal(windowKeyForTarget("chat:g#a1", undefined), "chat:g#a1", "视图没绑: 同上");
   console.log("  ✓ 返修: principalOf 群容器不是人 · user:<ns:id> 递归 · picker 窗口键按人");
+}
+
+// ── 评审 nit: set_workspace 别名点名别人 → 403 写明原因 ─────────────────────────
+{
+  assert.equal(claimedTargetRefusal(undefined, "chat:g#a1", "alice1", "set_workspace"), "", "没点名: 放行");
+  assert.equal(claimedTargetRefusal("chat:g#a1", "chat:g#a1", "alice1", "set_workspace"), "", "点名自己 (全 target): 放行");
+  assert.equal(claimedTargetRefusal(".alice1", "chat:g#a1", "alice1", "set_workspace"), "", "点名自己 (.name): 放行");
+  const r = claimedTargetRefusal("chat:g#b1", "chat:g#a1", "alice1", "set_workspace");
+  assert.match(r, /set_workspace.*chat:g#b1.*不是调用者自己/, "点名别人: 拒, 原话写明点名对象与原因");
+  console.log("  ✓ nit: set_workspace 别名 target 与调用者不一致 → 403 原因");
 }
 
 drainForReload();

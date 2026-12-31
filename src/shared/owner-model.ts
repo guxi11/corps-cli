@@ -183,7 +183,9 @@ export const operatorOnlyRefusal = (o: { enforced: boolean; speaker: string; ope
 export const bindingAdmits = (enforced: boolean, target: string): boolean => {
   const base = baseOfKey(target);
   // 微信一人一个 `chat:wx_…` 是单聊 (只是长得像群 id), 不算群目标。
-  return !(enforced && isGroupBase(base) && !/^chat:wx_/.test(base));
+  // 群类 room 都按群处理: 企微 / 飞书 / Slack 群 (isGroupBase)、企微频道帖 `topic:`、飞书话题 `feishu:thread:`; 微信 `chat:wx_` 与单聊 / dm 不是。
+  const groupLike = isGroupBase(base) || /^(?:[a-z]+(?:@[a-z0-9_-]+)?:)?(?:topic|thread):/.test(base);
+  return !(enforced && groupLike && !/^chat:wx_/.test(base));
 };
 
 /** `.me-<id>` 只能是发话人自己的 (始终生效, 单人无副作用): 解析到 me 分身, 它的主人 ≠ 发话人 → 拒。 */

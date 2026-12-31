@@ -681,7 +681,7 @@ export const ConfigSchema = z.object({
   // 主人模型 (docs/design/multi-deploy-cochannel.md §7.10): 成员有主人, 卡 / 窗口 / 打断 / fork / 改模型 / IM 管理命令按主人隔离。
   // gate=card: 把它放宽 (off) 或让别人绕过 (auto 下加 / 减 allowFrom 里的人是另一个键) 是放权, 要人点卡。
   owners: knob(z.object({
-    enforce: z.enum(["auto", "on", "off"]).default("auto").describe("主人隔离开关: auto (缺省) = allowFrom (全局 + 各实例) 里不同的「人」≥ 2 才生效, 群 id 不算人, 单人部署永远不生效 = 零变化; on = 始终生效 (靠「群进 allowFrom」放人的多人部署要显式 on); off = 关。生效后: 审批 / 提问卡只发成员的主人、只认主人或运营者 (approval.approvers) 点, allow_window 按人, 他人成员的打断 / fork / set_model / handoff 与 IM /use /sessions /kill /new /stop 按主人限制。多人部署请配 approval.approvers 指定运营者"),
+    enforce: z.enum(["auto", "on", "off"]).default("auto").describe("主人隔离开关: auto (缺省) = allowFrom (全局 + 各实例) 里不同的「人」≥ 2 才生效, 群 id 不算人, 单人部署永远不生效 = 零变化 (注意: 同一个人在两个传输 (如企微 + 飞书) 各有一个 id, 算 2 个人, auto 会因此开启 —— 不想要就显式 off); on = 始终生效 (靠「群进 allowFrom」放人的多人部署要显式 on); off = 关。生效后: 审批 / 提问卡只发成员的主人、只认主人或运营者 (approval.approvers) 点, allow_window 按人, 他人成员的打断 / fork / set_model / handoff 与 IM /use /sessions /kill /new /stop 按主人限制。多人部署请配 approval.approvers 指定运营者"),
   }).default({}).describe("成员主人模型: 多人共用一个 bot 时的隔离开关"), { gate: "card", apply: "hot" }),
   models: hot(Models.default({}).describe("按任务难度分档的模型 / effort, 以及领主档位")),
   sync: knob(Sync.default({ targets: [] }).describe("把 MCP / hook 注册写进各 CLI 的 settings.json; 改完跑 `corps sync` 才生效"), { gate: "card" }),
