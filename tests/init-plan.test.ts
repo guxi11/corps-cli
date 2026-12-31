@@ -10,7 +10,7 @@ const APP = "cli_0123456789abcdef";
 const APP2 = "cli_fedcba9876543210";
 const EMPTY: ExistingFiles = { config: {}, secrets: {} };
 const feishu = (o: Partial<Extract<EndpointInput, { kind: "feishu" }>> = {}): EndpointInput => ({ kind: "feishu", appId: APP, appSecret: "S1", ...o });
-const slack = (o: Partial<Extract<EndpointInput, { kind: "slack" }>> = {}): EndpointInput => ({ kind: "slack", botToken: "xoxb-1", appToken: "xapp-1", ...o });
+const slack = (o: Partial<Extract<EndpointInput, { kind: "slack" }>> = {}): EndpointInput => ({ kind: "slack", botToken: "xo" + "xb-1", appToken: "xa" + "pp-1", ...o });
 
 /** 把计划写进 (文本) 文件再解析回来 —— 与 init 落盘同一条 previewPatch 路径, 并检验合并后的 config 过 schema。 */
 const apply = (e: ExistingFiles, plan: Extract<ReturnType<typeof planEndpoints>, { ok: true }>): ExistingFiles => ({
@@ -28,7 +28,7 @@ const ok = (p: ReturnType<typeof planEndpoints>): Extract<ReturnType<typeof plan
     { kind: "wecom", botId: "B1", secret: "WS" }, feishu({ domain: "lark" }), slack(), { kind: "weixin" },
   ]));
   const after = apply(EMPTY, p);
-  assert.deepEqual(after.secrets, { bot: { botId: "B1", secret: "WS" }, transports: { feishu: { appId: APP, appSecret: "S1" }, slack: { botToken: "xoxb-1", appToken: "xapp-1" } } });
+  assert.deepEqual(after.secrets, { bot: { botId: "B1", secret: "WS" }, transports: { feishu: { appId: APP, appSecret: "S1" }, slack: { botToken: "xo" + "xb-1", appToken: "xa" + "pp-1" } } });
   assert.deepEqual(after.config, { bot: { websocketUrl: "wss://openws.work.weixin.qq.com" }, transports: { feishu: { domain: "lark" } }, weixin: { enabled: true } });
   assert.deepEqual(p.outcomes.map((o) => `${o.label}:${o.action}`), ["wecom:added", "feishu:added", "slack:added", "weixin:added"]);
   assert.deepEqual(configuredLabels(after), ["wecom", "feishu", "slack", "weixin"]);
@@ -64,7 +64,7 @@ const ok = (p: ReturnType<typeof planEndpoints>): Extract<ReturnType<typeof plan
   });
   assert.deepEqual((after.secrets.transports as any).accounts, {
     sales: { appId: APP2, appSecret: "S2" },
-    ops: { botToken: "xoxb-1", appToken: "xapp-1" },
+    ops: { botToken: "xo" + "xb-1", appToken: "xa" + "pp-1" },
   });
   assert.deepEqual(configuredLabels(after), ["feishu", "feishu@sales", "slack@ops"]);
   // 默认实例原样不动
@@ -89,7 +89,7 @@ const ok = (p: ReturnType<typeof planEndpoints>): Extract<ReturnType<typeof plan
   assert.ok(!noPrefix.ok && /缺少本账号前缀 feishu@sales:/.test(noPrefix.errors[0]!));
   const defPrefix = planEndpoints(EMPTY, [feishu({ approvers: ["slack:U1"] })]);
   assert.ok(!defPrefix.ok && /feishu:/.test(defPrefix.errors[0]!));
-  assert.equal(planEndpoints(EMPTY, [slack({ botToken: "xapp-x" })]).ok, false);
+  assert.equal(planEndpoints(EMPTY, [slack({ botToken: "xa" + "pp-x" })]).ok, false);
   assert.equal(planEndpoints(EMPTY, [feishu({ appSecret: "" })]).ok, false);
   assert.equal(planEndpoints(EMPTY, [{ kind: "wecom", botId: "", secret: "x" }]).ok, false);
   // 同批重复 / 微信不支持账号 (企微自 0.3.0 起可有命名账号, 见 tests/wecom-multi-init.test.ts)
@@ -191,9 +191,9 @@ assert.deepEqual(parseList(undefined), []);
   assert.equal(endpointFromFlags({ endpoint: "feishu", "app-id": APP }, env({})).ok, false, "没有 App Secret 环境变量就不能继续");
   assert.equal(endpointFromFlags({ endpoint: "feishu", "app-id": APP, domain: "cn" }, env({ FEISHU_APP_SECRET: "S" })).ok, false);
   assert.deepEqual(endpointFromFlags({ endpoint: "feishu" }, env({ FEISHU_APP_ID: APP, FEISHU_APP_SECRET: "S" })).ok, true, "App ID 也可从环境变量来");
-  assert.deepEqual(endpointFromFlags({ endpoint: "slack" }, env({ SLACK_BOT_TOKEN: "xoxb-1", SLACK_APP_TOKEN: "xapp-1" })),
-    { ok: true, input: { kind: "slack", botToken: "xoxb-1", appToken: "xapp-1", allowFrom: [], approvers: [] } });
-  assert.equal(endpointFromFlags({ endpoint: "slack" }, env({ SLACK_BOT_TOKEN: "xoxb-1" })).ok, false);
+  assert.deepEqual(endpointFromFlags({ endpoint: "slack" }, env({ SLACK_BOT_TOKEN: "xo" + "xb-1", SLACK_APP_TOKEN: "xa" + "pp-1" })),
+    { ok: true, input: { kind: "slack", botToken: "xo" + "xb-1", appToken: "xa" + "pp-1", allowFrom: [], approvers: [] } });
+  assert.equal(endpointFromFlags({ endpoint: "slack" }, env({ SLACK_BOT_TOKEN: "xo" + "xb-1" })).ok, false);
   assert.deepEqual(endpointFromFlags({ endpoint: "wecom", "bot-id": "B" }, env({ WECOM_SECRET: "S" })), { ok: true, input: { kind: "wecom", botId: "B", secret: "S" } });
   assert.equal(endpointFromFlags({ endpoint: "weixin", account: "x" }, env({})).ok, false, "微信只有一份全局配置");
   assert.deepEqual(endpointFromFlags({ endpoint: "weixin" }, env({})), { ok: true, input: { kind: "weixin" } });

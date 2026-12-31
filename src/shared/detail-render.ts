@@ -1195,7 +1195,7 @@ const renderNote = (item: TextItem, key: string): string =>
     : `<div class="bubble note" data-key="${key}">${mdBody(item.body)}</div>`;
 
 // 本轮的账 (结构化): 模型 / 上下文 / 耗时。前端自己拼 chips HTML (rolepage 不再下发服务端 HTML);
-// 服务端渲染 (/api/turn 遗留片段 / 独立 turn 卡) 用同一份数据经 usageChipsHtml 画。
+// 服务端渲染 (独立 turn 卡) 用同一份数据经 usageChipsHtml 画。
 export interface TurnUsage {
   /** 原始 model id (title 用)。 */
   model?: string;
@@ -1378,7 +1378,7 @@ const renderAgent = (r: TurnDetailRecord): string => {
 
 // 一句话尾巴上的 `<system-reminder>`: 默认收成一个按种类命名的标签 (`<envelope · .x>` / `<roster>` …,
 // 见 reminderLabel), 点一下展开原文。下发的是结构化列表 (label / machine / raw), 前端自己画;
-// 服务端渲染 (/api/turn 遗留片段等) 用 renderReminders 出同一份 HTML。
+// 服务端渲染 (独立 turn 卡等) 用 renderReminders 出同一份 HTML。
 export interface ReminderWire {
   label: string;
   machine?: boolean;

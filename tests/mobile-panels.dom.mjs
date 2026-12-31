@@ -44,6 +44,15 @@ const room = (() => {
   applyOp(s, { op: "msg", at: now - 500000, room: G, id: "n1.1", seq: seq++, author: wz(2), ord: 1, speak: "member", kind: "reply", status: "need", re: ["o0.1"], to: [H1], text: "方案 A 还是 B?", wake: [] });
   return s;
 })();
+// 同一个群 G 的「没有任何 duty」版本 (S.gsTab 跨 room 记忆回退用例: 页面开着时把 facts 换成它, 等轮询刷新)
+const roomBare = (() => {
+  const s = emptyRoom(G);
+  applyOp(s, { op: "open", at: now - 90000000, room: G, kind: "wecom-group", by: DAEMON });
+  W.forEach((id, i) => applyOp(s, { op: "join", at: now - 89000000 + i, room: G, who: wz(i), ord: i + 1, via: "founder", by: DAEMON }));
+  applyOp(s, { op: "join", at: now - 88000000, room: G, who: H1, ord: 9, via: "founder", by: DAEMON });
+  applyOp(s, { op: "msg", at: now - 7000, room: G, id: "q1.1", seq: 1, author: wz(0), ord: 1, speak: "member", kind: "say", text: "这个群还没派过活", wake: [] });
+  return s;
+})();
 const records = [{ kind: "chat", id: "tk", createdAt: now - 9000, target: "chat:wrG#alice" }];
 const store = { get: (id) => records.find((r) => r.id === id), list: () => records };
 const NAMES = { nameOf: (w) => (w.kind === "human" ? "张一" : names[W.indexOf(w.id)] ?? "x"), roomLabel: (r) => r };
@@ -67,7 +76,8 @@ for (let i = 0; i < 160; i++) { const t = now - i * 120000; const m = i % 3 ? "c
   appendStat(sdir, { k: "c", t, id: "m" + i, w, m, d: 2000 + (i * 137) % 9000, f: 600 + (i * 53) % 1500, i: 3, o: 200 + (i * 31) % 900, cr: 40000 + i * 100, cw: 2000 });
   appendStat(sdir, { k: "t", s: t - 90000, e: t, w, m, n: 3, id: "t" + i, x: "s" + (i % 6) });
   appendStat(sdir, { k: "s", t, wk: i % 4, pk: i % 3 === 0 ? 1 : 0, id: 2, cd: 3, ow: i % 5 === 0 ? 1 : 0 }); }
-const rooms = { ids: () => [G], get: () => room };
+let roomNow = room;   // 测试里可换成 roomBare (无 duty 版)
+const rooms = { ids: () => [G], get: () => roomNow };
 const routes = createChatRoutes(store, () => facts, undefined, rooms, undefined, createStatsReader(sdir), undefined, { authn: () => ({ who: H1 }) }, createMeReader(usersDir));
 const table = chatRouteTable(routes);
 const server = createServer((req, res) => {
@@ -153,6 +163,27 @@ try {
     await page.goBack(); await page.waitForTimeout(300);
     const b = await page.evaluate(() => ({ sheet: !!document.querySelector(".gside.sheet:not([hidden])"), room: !!document.querySelector(".rv-msg"), path: location.pathname }));
     check(tag + "系统返回只关抽屉, 留在聊天里", () => assert.deepEqual(b, { sheet: false, room: true, path: "/role" }));
+    // 轮询里的 syncUrl 会 replaceState(null) 抹掉抽屉格上的 {sheet:1} 标记; popstate 只认 S.stack (不读 history.state), 所以抹掉后系统返回仍只关抽屉、一下就够
+    {
+      await page.evaluate(() => { window.__sameDoc2 = 1; });
+      await page.click("#gs-open"); await page.waitForTimeout(300);
+      const wiped = await page.waitForFunction(() => !(history.state && history.state.sheet), null, { timeout: 12000 }).then(() => true, () => false);
+      if (!wiped) await page.evaluate(() => history.replaceState(null, "", location.href));   // 轮询没赶上就手工抹 (等价于 syncUrl 的动作)
+      const len = await page.evaluate(() => history.length);
+      await page.goBack(); await page.waitForTimeout(400);
+      const w = await page.evaluate(() => ({ sheet: !!document.querySelector(".gside.sheet:not([hidden])"), room: !!document.querySelector(".rv-msg"), same: window.__sameDoc2 === 1, path: location.pathname }));
+      check(tag + "抽屉格 state 被轮询抹掉后: 系统返回一下就只关抽屉 (同一文档)" + (wiped ? "" : " [手工抹]"), () => assert.deepEqual(w, { sheet: false, room: true, same: true, path: "/role" }, JSON.stringify([wiped, len])));
+    }
+    // S.gsTab 跨 room 记忆: 上面最后点的是「依赖」(S.gsTab='duties'); 换成一个没有 duty 的 room 视图 (这里让事实源把 duty 清空, 等轮询刷新),
+    // 抽屉不能停在空白的依赖页签上, 要回退「成员」
+    await page.click("#gs-open"); await page.waitForTimeout(400);
+    const factsFull = facts.rooms;
+    roomNow = roomBare; facts.rooms = buildRoomFacts([roomBare], NAMES);
+    const g2ok = await page.waitForFunction(() => { const t = document.querySelector(".gs-tabs [aria-selected=true]"); return t && t.dataset.gstab === "members"; }, null, { timeout: 20000 }).then(() => true, () => false);
+    roomNow = room; facts.rooms = factsFull;
+    const g2 = await page.evaluate(() => ({ sel: (document.querySelector(".gs-tabs [aria-selected=true]") || {}).dataset?.gstab, body: document.querySelector("#cx-body")?.getAttribute("data-gtab"), memVis: getComputedStyle(document.querySelector(".gside.sheet .cx-members")).display !== "none", duty: (document.querySelector('.gs-tabs [data-gstab="duties"] b') || {}).textContent }));
+    check(tag + "无 duty 的 room: 抽屉回退「成员」页签 (不落空白的「依赖」)", () => assert.ok(g2ok && g2.sel === "members" && g2.body === "members" && g2.memVis && g2.duty === "0", JSON.stringify(g2)));
+    await page.goBack(); await page.waitForTimeout(300);
     // 窄屏安全区: 抽屉正文右侧留出横屏刘海
     check("css: 抽屉正文有 safe-area 右 / 底留白", () => assert.match(css, /\.gside\.sheet \.cx-body\s*\{[^}]*safe-area-inset-right/));
 
@@ -209,6 +240,66 @@ try {
     await page.goBack(); await page.waitForTimeout(400);
     const bk = await page.evaluate(() => ({ sameDoc: window.__sameDoc === 1, reading: document.querySelector(".app").classList.contains("reading"), path: location.pathname }));
     check(tag + "从列表点「统计」后系统返回 = 回列表 (同一文档, 不是退出页面)", () => assert.deepEqual(bk, { sameDoc: true, reading: false, path: "/role" }));
+    // ── 3b. 返回后再点一次能打开 (回列表要把面板态一并收掉, 否则列表上的钮仍亮着, 第一下点它 = 「关面板」什么都不发生) ──
+    for (const pane of ["stats", "me"]) {
+      for (const via of ["系统返回", "顶栏 ‹"]) {
+        const sel = '.nav-tool[data-nav="' + pane + '"]', panel = pane === "stats" ? ".st-sec" : ".me-sec";
+        const shown = () => page.waitForSelector(panel, { state: "visible", timeout: 3000 }).then(() => true, () => false);
+        // 每例都从干净的列表态起 (整页重载, 不让上一例的残留态影响这一例)
+        await page.goto(base + "/role?id=tk&role=" + encodeURIComponent("human:U1"), { waitUntil: "load" });
+        await page.waitForSelector("#tb-back", { timeout: 8000 });
+        await page.tap("#tb-back"); await page.waitForTimeout(400);
+        await page.waitForSelector(sel, { state: "visible", timeout: 8000 });
+        await page.tap(sel, { timeout: 3000 });
+        const first = await shown();
+        if (via === "系统返回") await page.goBack(); else await page.tap("#tb-back");
+        await page.waitForTimeout(400);
+        const st = await page.evaluate((s) => { const b = document.querySelector(s); return { on: b.classList.contains("on"), pressed: b.getAttribute("aria-pressed"), reading: document.querySelector(".app").classList.contains("reading") }; }, sel);
+        check(tag + pane + " " + via + "回列表: 面板钮不再亮着", () => { assert.equal(first, true); assert.deepEqual(st, { on: false, pressed: "false", reading: false }); });
+        await page.tap(sel, { timeout: 3000 });
+        const reopened = await shown();
+        check(tag + pane + " " + via + "回列表后第一下点钮就能打开面板", () => assert.equal(reopened, true));
+      }
+    }
+    // ── 3b2. 顶栏 ‹ 的 else 分支 (栈顶不是 'list' 格 = 没有可 history.back() 的格): 也要收掉面板态 —— 钮不亮、URL 去掉 #、第一下点钮就打开 ──
+    // 入口两种: ① 窄屏深链 #stats / #me 且不带 room (启动栈里是否有 list 格以实测为准, 两种都得对) ② 宽屏打开面板后缩到窄屏 (宽屏 pushNav 不压 list 格, 栈空)
+    for (const pane of ["stats", "me"]) {
+      for (const how of ["窄屏无 room 深链", "宽屏开面板后缩窄"]) {
+        const sel = '.nav-tool[data-nav="' + pane + '"]', panel = pane === "stats" ? ".st-sec" : ".me-sec";
+        await page.goto("about:blank");
+        if (how === "宽屏开面板后缩窄") await page.setViewportSize({ width: 1280, height: 800 });
+        await page.goto(base + "/role?id=tk&role=" + encodeURIComponent("human:U1") + (how === "窄屏无 room 深链" ? "" : "&room=" + encodeURIComponent(G)) + "#" + pane, { waitUntil: "load" });
+        await page.waitForSelector(panel, { state: "visible", timeout: 8000 });
+        if (how === "宽屏开面板后缩窄") { await page.setViewportSize({ width: vp[0], height: vp[1] }); await page.waitForTimeout(300); }
+        await page.waitForSelector("#tb-back", { state: "visible", timeout: 8000 });
+        await page.tap("#tb-back"); await page.waitForTimeout(500);
+        const st = await page.evaluate((s) => { const b = document.querySelector(s); return { on: b.classList.contains("on"), pressed: b.getAttribute("aria-pressed"), reading: document.querySelector(".app").classList.contains("reading"), hash: location.hash }; }, sel);
+        check(tag + how + " #" + pane + " 点顶栏 ‹: 钮不亮 / URL 去掉 # / 回到列表", () => assert.deepEqual(st, { on: false, pressed: "false", reading: false, hash: "" }));
+        await page.tap(sel, { timeout: 3000 });
+        const opened = await page.waitForSelector(panel, { state: "visible", timeout: 3000 }).then(() => true, () => false);
+        check(tag + how + " #" + pane + " 回列表后第一下点钮就打开", () => assert.equal(opened, true));
+      }
+    }
+    await page.setViewportSize({ width: vp[0], height: vp[1] });
+    // ── 3c. 「我」面板数字字段统一 Number(): 字符串 / 带标签的值不能原样进 HTML ──
+    {
+      const EVIL = '<i id="meN-evil">9</i>';
+      await page.route(/\/api\/me(\?|$)/, async (route) => {
+        const r = await route.fetch(); const j = await r.json();
+        if (j.shadow) j.shadow.hours = EVIL;
+        if (j.stats) { j.stats.waiting = EVIL; j.stats.lapsed = "7"; Object.values(j.stats.byClass || {}).forEach((v) => { v.n = EVIL; v.agree = EVIL; }); }
+        (j.rules || []).forEach((x) => { x.hit = EVIL; x.overturned = "3"; });
+        await route.fulfill({ response: r, json: j });
+      });
+      await page.goto("about:blank");
+      await page.goto(roomUrl + "#me", { waitUntil: "load" });
+      await page.waitForSelector(".me-sec", { timeout: 8000 });
+      await page.waitForTimeout(600);
+      const nn = await page.evaluate(() => ({ evil: document.querySelectorAll("#meN-evil").length, txt: document.querySelector("#me-in").innerText, rule: (document.querySelectorAll("#me-in .me-sec")[1] || {}).innerText || "" }));
+      check(tag + "我面板: 数字字段带标签的值不进 HTML (Number() 后输出)", () => { assert.equal(nn.evil, 0); assert.ok(!nn.txt.includes("meN-evil")); });
+      check(tag + "我面板: 字符串数字照常当数字显示 / 非数字落 0", () => { assert.match(nn.rule, /命中 0 · 推翻 3/, nn.rule); assert.match(nn.txt, /0\s*等你答复/, nn.txt.slice(0, 200)); });
+      await page.unroute(/\/api\/me(\?|$)/);
+    }
     check(tag + "无脚本错误", () => assert.deepEqual(errs, []));
     await ctx.close();
   }

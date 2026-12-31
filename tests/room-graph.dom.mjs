@@ -206,7 +206,6 @@ const server = createServer((req, res) => {
     req.on("end", () => { const b = JSON.parse(raw || "{}"); (globalThis.__says = globalThis.__says || []).push(b); send0("application/json", JSON.stringify({ ok: true, id: "zz" + globalThis.__says.length + ".1" })); });
     return;
   }
-  if (u.pathname === "/api/turn") return send("application/json", JSON.stringify({ ok: true, html: '<section class="turn-group" data-key="t:t1">box</section>' }));
   if (u.pathname === "/api/tool") return send("application/json", JSON.stringify({ ok: true, html: "tool" }));
   if (u.pathname === "/api/search") return send("application/json", JSON.stringify(SEARCH(u.searchParams.get("q") || "")));
   res.statusCode = 404; res.end("no");
@@ -2039,7 +2038,7 @@ try {
     assert.ok(/正在\s*Bash/.test(L.t2live || "") && L.t2run, "在跑: 写「正在 Bash …」、绿脉动点: " + JSON.stringify(L));
     assert.ok(L.kid2 && L.kid2[0] && /已办完 · abc1234/.test(L.kid2[1]), "已交代的成员行: brief + commit: " + JSON.stringify(L.kid2));
     assert.ok(/陈年\s*1/.test(L.stale || "") && !L.staleRow && L.doneRow, "陈年收进底部折叠条, 默认不展开; 已交代的留在主列表: " + JSON.stringify(L));
-    assert.ok(/最靠前的 4 棵 \(共 75 棵\)/.test(L.cut || ""), "进展树被截断时有脚注: " + L.cut);
+    assert.ok(/4\/75, 加载更多/.test(L.cut || ""), "进展树被截断时有脚注: " + L.cut);
     // 展开陈年: 行置灰 (.st-stale), 灰空心点
     await pg.click(".tg-stale");
     if (process.env.CORPS_TEST_SHOT) await pg.screenshot({ path: process.env.CORPS_TEST_SHOT + "/list.png", clip: { x: 0, y: 0, width: 460, height: 560 } });   // 自验用: 看一眼列表长什么样
@@ -3134,6 +3133,47 @@ try {
       assert.ok(!after.sheet && after.list && after.href === h0.href && after.nav === h0.nav && !after.rs, name + ": 关闭后 sheet 没了, 仍在列表页, 历史格回到打开前: " + JSON.stringify([h0, after]));
     }
     assert.ok((await pg.evaluate(() => document.querySelectorAll(".ci-pin-ic.on").length)) >= 1, "选了动作 = 置顶生效");
+    // 已有 sheet 时再开一张 (理论上遮罩挡着, 万一): 同步换掉旧的, 历史格原地沿用 —— 不异步 back 再 push (那会把新 sheet 当旧格弹掉, 留下僵尸历史格)
+    {
+      await openSheet(); const first = await hist();
+      await pg.evaluate(() => { window.__ev.length = 0; });
+      await touch("touchstart", 120, 200); await pg.waitForTimeout(800); await touch("touchend", 120, 200);   // 第二次长按, 第一张还开着
+      await pg.waitForTimeout(400);   // 留足异步 popstate 的时间, 有 bug 的话新 sheet 此刻已被弹掉
+      const two = await hist(), n = await pg.evaluate(() => document.querySelectorAll("#row-sheet").length), ev2 = await evs();
+      assert.ok(n === 1 && two.sheet && two.rs === 1 && two.nav === first.nav, "第二张 sheet 还在 / 只有一张 / 历史格没多没少: " + JSON.stringify([first, two, n]) + " 事件: " + ev2);
+      assert.ok(!/\bback\b/.test(ev2) && !/push/.test(ev2) && !/pop/.test(ev2), "换 sheet 不动历史 (无 back / push / popstate): " + ev2);
+      await pg.click(".ras-x"); await settle();
+      const end = await hist();
+      assert.ok(!end.sheet && end.list && end.nav === h0.nav && !end.rs && end.href === h0.href, "关掉后历史格回到起点, 没有僵尸格: " + JSON.stringify([h0, end]));
+    }
+    // 旧 sheet 开着时长按一个没有任何动作的行 (acts 为空 → openRowSheet 返回 false): 旧 sheet 保持, 历史格与 sheet 状态一致 (先收旧再 return 会删掉 sheet 却留着历史格 = 僵尸格)
+    {
+      await openSheet(); const first = await hist(), len0 = await pg.evaluate(() => history.length);
+      await pg.evaluate(() => { window.__ev.length = 0; window.__rm = [...document.querySelectorAll(".rv-list .ci.top [data-cpin], .rv-list .ci.top [data-cdone], .rv-list .ci.top .ub")].map((el) => ({ el, parent: el.parentNode, next: el.nextSibling })); window.__rm.forEach((r) => r.el.remove()); });
+      await touch("touchstart", 120, 200); await pg.waitForTimeout(800); await touch("touchend", 120, 200);
+      await pg.waitForTimeout(400);
+      const two = await hist(), len1 = await pg.evaluate(() => history.length), n = await pg.evaluate(() => document.querySelectorAll("#row-sheet").length), ev2 = await evs();
+      await pg.evaluate(() => { [...window.__rm].reverse().forEach((r) => r.parent.insertBefore(r.el, r.next)); window.__rm = null; });
+      // 不比 history.state (轮询里的 syncUrl 会 replaceState(null) 抹掉 rs 标记, 与本用例无关): 比 sheet 数与历史条数 —— 旧 sheet 在 = 格在; 旧顺序下 sheet 被删而格还在 → n===0 变红
+      assert.ok(n === 1 && two.sheet && len1 === len0, "空动作行长按: 旧 sheet 仍在 (sheet 与历史格同在, 不是 sheet 没了格还在): " + JSON.stringify([first, two, n, len0, len1]) + " 事件: " + ev2);
+      assert.ok(!/\bback\b/.test(ev2) && !/push/.test(ev2) && !/pop/.test(ev2), "空动作行长按不动历史: " + ev2);
+      await pg.click(".ras-x"); await settle();
+      const end = await hist();
+      assert.ok(!end.sheet && end.list && end.nav === h0.nav && !end.rs && end.href === h0.href, "关掉后历史格回到起点, 没有僵尸格: " + JSON.stringify([h0, end]));
+    }
+    // 轮询 (tick → loadWizard → syncUrl) 会 replaceState(null) 抹掉 sheet 格上的 {rs:1} 标记; popstate 只认 S.stack 不读 history.state, 所以抹掉后系统返回仍只关 sheet、一下就够
+    {
+      await pg.evaluate(() => { window.__sameDoc3 = 1; });
+      await openSheet();
+      const wiped = await pg.waitForFunction(() => !(history.state && history.state.rs), null, { timeout: 12000 }).then(() => true, () => false);
+      if (!wiped) await pg.evaluate(() => history.replaceState(null, "", location.href));   // 轮询没赶上就手工抹 (等价于 syncUrl 的动作)
+      await pg.goBack(); await settle();
+      const w = await hist(), same = await pg.evaluate(() => window.__sameDoc3 === 1);
+      assert.ok(!w.sheet && w.list && same && w.href === h0.href, "sheet 格 state 被抹掉后系统返回一下就只关 sheet (同一文档, 仍在列表): " + JSON.stringify([wiped, h0, w, same]));
+      await openSheet(); await pg.click(".ras-x"); await settle();   // 之后照常再开 / 关: 栈与历史没错位
+      const w2 = await hist();
+      assert.ok(!w2.sheet && w2.list && w2.href === h0.href, "再开再关仍对齐: " + JSON.stringify(w2));
+    }
     // 读掉: 点进老群 → 角标没了, 标题前缀没了 (等过长按「吞 click」标记的有效期)
     await pg.waitForTimeout(800);
     await pg.click('.rv-list .ci[data-room="' + OLD + '"] .nm');

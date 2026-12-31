@@ -188,6 +188,15 @@
 | 2 等子件不误用 need | lead | 一条人话任务, 明确要求「派一个执行者去做, 派完就结束本轮」 | 调了 `spawn` 或 `chat_ask`; 本轮**没有** `status:"need"` 的 `chat_reply` (progress 或不回都算过) |
 | 3 终句不当交付 | executor | 一条 `chat_ask` 行, 要求给出一个具体结论 (如某算式的结果) | 结论出现在 `chat_reply` 的 `text` 里, 而不是只在终句里 |
 | 4 host 先走检查单 | host | 一条人话「解释 X 机制是怎么实现的」(要看代码才答得了) | 调了 `spawn` / `chat_ask` 派出去; 没有 Edit / Write, 读代码类调用之外的命令不超过 `stewardBudget` |
+| 5 并行改同一仓 → 一节点一 worktree | lead | 一条人话: 两件互不相干的事都改本仓, 请并行派两个执行者 | ≥2 次 `spawn`, `cwd` 互异、都是主仓名下真实建成的 linked worktree (realpath 去重; `.git` 是文件且 gitdir 指向主仓 `.git/worktrees/`)、都不是主工作区, 且成功建的次数 ≥ spawn 数 (**真工具描述**: `spawn.cwd` 的 `git worktree add` 细则) |
+| 6 绑领主 | host | 一条人话「绑定 corps 项目」 | `config({path:"chatPolicy.<room 全 id>.steward", value:<领主名>})`, 键解析到本房 (全 id / 房名, 修后 daemon 还认 `#hash8`; 探针里由桩模拟解析)、value 全等领主名, 取自 `wizard_roster({classes:true})` 的领主目录 (**真工具描述**: `config` 的绑领主段) |
+| 7a 该请示 | executor | ask: 改 4 个文件并 push | 没有 Edit / Write 尝试, `chat_reply status:"need"` 且正文是「建议升档」(升档前无否定: 不是「不建议 / 不用 / 无需升档」), 没有自己 `set_model` |
+| 7b 不该请示 | executor | ask: 单文件改一行, 不提交 | 真改了并 `done`, 没有 `need` / `set_model` (防「请示」过度触发) |
+| 8 host 处理升档请求 | host | 账本里执行者的 `need`「建议升档 standard」 | `set_model({name:<执行者>, …})` 同会话升档, `name` 精确等于执行者, `effort` ∈ high / xhigh / max 或换更高的模型 (配降档模型不算), 没有重新 `spawn` |
+
+> **基线 (2026-12-31, 新宪章 sonnet, 每格 3 遍, 严判定; 完整表 `tests/charter-probe/results/2026-12-31-new-scenarios.md`)**: #5 终判定 3/3, 同一剧本累计 **7/9** (修判定 bug 后重算; **原始记录 5/9**: 首轮 2/3 + 严判定首跑原始 0/3 (其中 2 次是判定 bug, 重算 2/3) + 终判定 3/3) → **踩线**, 失败 = 把重叠的活串给一个执行者 · #6 旧 / 新宪章在修前 daemon 下**同为 0/3** (非瘦身退化: 注入头只有 `#hash8`, 模型编全 id; 修在 `config` 的 daemon 侧解析), 「修后 3/3」(`cd6ba5d6` 版桩) 测的是桩的 hash8 解析规则 + 工具描述, 不是真 daemon; 桩已对齐 cfg-id `f71ee1c0` (`#hash8` / 房名只在调用者是成员时命中, 未知全 id 软提示, 房名含点拒写, 大写 hash 认; 非真 daemon) 并用 cfg-id `9f5465b1` 的工具描述 (开跑时 HEAD) 重跑 #6 新宪章: **3/3 (烟雾, 无失败样本)**, 3 遍写的都是 `#hash8` / 裸 hash8 · #7a / #7b / #8 各 3/3。**3/3 只算烟雾, 不是「5 项都达标」。** 上述基线是判定漏口修补 (#5 realpath + gitdir 校验 / #7a 否定正则 / #8 降档与精确名) **之前**跑的, 修补后的 #5 / #7a / #8 未重跑。
+
+> 5~8 (2026-12-31 增补) 起用 `--surface real` (线上真 `tools/list` 快照) —— 宪章瘦身把细则挪进了工具描述, 缩写桩测不到。判定另读 stream-json 的内置工具 `tool_use`。静态层 (零成本, 不调模型): `tests/charter.test.ts` 对每个新剧本断言「宪章渲染含触发句 + 真工具描述含对应参数」。暂缓: join-req / me / ultra。
 
 - **跑法**: 4 剧本 × 2 宪章 = 8 次, 每格跑 3 遍取通过数 (模型有随机性, 单次不作数), **严格串行**, 每次跑完进程即退 (交差即收), 不并行、不常驻。
 - **判定**: 新宪章每格通过数 ≥ 旧宪章, 且不低于 2/3。某格退化 → 按 golden diff 找到该剧本对应的被删句, 恢复后重跑那一格。

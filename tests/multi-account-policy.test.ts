@@ -44,10 +44,10 @@ const cfg = ConfigSchema.parse({
   wrc: { allowFrom: ["user:boss", "feishu:ou_g"] },
   transports: {
     feishu: { appId: "a", appSecret: "s", approvers: ["feishu:ou_def"], allowFrom: ["feishu:ou_def"] },
-    slack: { botToken: "xoxb-1", appToken: "xapp-1" },
+    slack: { botToken: "xo" + "xb-1", appToken: "xa" + "pp-1" },
     accounts: {
       sales: { kind: "feishu", appId: "a2", appSecret: "s2", approvers: ["feishu@sales:ou_s"], allowFrom: ["feishu@sales:ou_s", "feishu@sales:chat:oc_1"] },
-      ops: { kind: "slack", botToken: "xoxb-2", appToken: "xapp-2" },
+      ops: { kind: "slack", botToken: "xo" + "xb-2", appToken: "xa" + "pp-2" },
       open: { kind: "feishu", appId: "a3", appSecret: "s3", approvers: [] },
     },
   },

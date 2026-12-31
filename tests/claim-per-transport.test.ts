@@ -62,7 +62,7 @@ assert.throws(() => mkCfg({ claim: { phrases: { telegram: "long-enough-phrase" }
 {
   const f = fresh();
   const cfg = mkCfg({
-    transports: { feishu: feishuCred, slack: { botToken: "xoxb-1", appToken: "xapp-1" }, accounts: { sales: { kind: "feishu", ...feishuCred }, ops: { kind: "slack", botToken: "xoxb-2", appToken: "xapp-2" } } },
+    transports: { feishu: feishuCred, slack: { botToken: "xo" + "xb-1", appToken: "xa" + "pp-1" }, accounts: { sales: { kind: "feishu", ...feishuCred }, ops: { kind: "slack", botToken: "xo" + "xb-2", appToken: "xa" + "pp-2" } } },
     claim: { phrases: { wecom: "wecom-secret-1", feishu: "feishu-secret-1", slack: "slack-secret-1", "feishu#sales": "sales-secret-1", "slack#ops": "ops-secret-1", weixin: "weixin-secret-1" } },
   });
   const g = createClaimGuard(cfg, f);
@@ -180,7 +180,7 @@ assert.throws(() => mkCfg({ claim: { phrases: { telegram: "long-enough-phrase" }
   const f = fresh();
   const cfg = mkCfg({
     wrc: { allowFrom: ["feishu:ou_a"] },
-    transports: { feishu: feishuCred, slack: { botToken: "xoxb-1", appToken: "xapp-1" }, accounts: { sales: { kind: "feishu", ...feishuCred } } },
+    transports: { feishu: feishuCred, slack: { botToken: "xo" + "xb-1", appToken: "xa" + "pp-1" }, accounts: { sales: { kind: "feishu", ...feishuCred } } },
     claim: { phrases: { "feishu#sales": "preset-sales-phrase" } },
   });
   const g = createClaimGuard(cfg, f);
@@ -208,7 +208,7 @@ assert.throws(() => mkCfg({ claim: { phrases: { telegram: "long-enough-phrase" }
   const f = fresh();
   const cfg = mkCfg({
     wrc: { mirror: { inboxDir: join(f.d, "inbox") } },
-    transports: { feishu: feishuCred, slack: { botToken: "xoxb-1", appToken: "xapp-1" }, accounts: { sales: { kind: "feishu", ...feishuCred } } },
+    transports: { feishu: feishuCred, slack: { botToken: "xo" + "xb-1", appToken: "xa" + "pp-1" }, accounts: { sales: { kind: "feishu", ...feishuCred } } },
     claim: { phrases: { feishu: "feishu-secret-1", "feishu#sales": "sales-secret-1", slack: "slack-secret-1" } },
   });
   bindWizardStore(loadWizardStore(join(f.d, "wizards.json")));

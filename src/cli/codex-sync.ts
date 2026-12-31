@@ -38,7 +38,7 @@ export const syncCodexHooks = async (path: string, bin: string, cwd: string, com
       return hooks.length ? [{ ...group, hooks }] : [];
     });
     return { path: ["hooks", event], value: remove ? others : [...others, {
-      matcher: ".*", hooks: [{ type: "command", command, timeout: event === "SessionStart" ? 10 : timeout, statusMessage: event === "SessionStart" ? "登记 corps 会话" : "等待企业微信审批" }],
+      matcher: ".*", hooks: [{ type: "command", command, timeout: event === "SessionStart" ? 10 : timeout, statusMessage: event === "SessionStart" ? "登记 corps 会话" : "等待聊天里审批" }],
     }] };
   });
   patchJsonc(path, [

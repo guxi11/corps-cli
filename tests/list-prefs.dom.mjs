@@ -183,9 +183,10 @@ try {
   assert.equal(await page2.locator('.rv-pinned > .rv-pin-sep').count(), 1, "置顶区底部有 separator");
   const sepInfo = await page2.locator('.rv-pinned > .rv-pin-sep').evaluate((e) => {
     const cs = getComputedStyle(e);
-    return { h: parseFloat(cs.height), display: cs.display, bg: cs.backgroundColor };
+    const h = Math.max(parseFloat(cs.height) || 0, parseFloat(cs.borderTopWidth) || 0);
+    return { h, display: cs.display, bg: cs.backgroundColor, bt: cs.borderTopStyle, btw: parseFloat(cs.borderTopWidth) || 0 };
   });
-  assert.ok(sepInfo.display !== "none" && sepInfo.h >= 1 && sepInfo.h <= 1.5 && sepInfo.bg !== "rgba(0, 0, 0, 0)", "separator 可见且为细线 1px: " + JSON.stringify(sepInfo));
+  assert.ok(sepInfo.display !== "none" && sepInfo.h >= 1 && sepInfo.h <= 1.5 && sepInfo.bt === "dashed" && sepInfo.btw >= 1, "separator 可见且为虚线细线 1px: " + JSON.stringify(sepInfo));
   assert.equal(await page2.evaluate(() => {
     const p = document.querySelector('.rv-pinned');
     const sep = p && p.querySelector('.rv-pin-sep');

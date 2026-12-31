@@ -161,9 +161,9 @@ const HISTORY_DOC =
   '被拉者入座后第一次被唤醒时能读到的旧话范围: "none" 只看之后的 | 正整数 N 最近 N 条 | "from:<msgId>" 从那条起 | "all" 全部 (缺省)。仍受 ~6000 字未读预算截断; 更早的随时 room_read。';
 const historyArg = () => z.union([z.literal("none"), z.literal("all"), z.number().int().min(1), z.string().regex(/^from:.+/)]).optional().describe(HISTORY_DOC);
 const ROOM_DOC =
-  "room: 绑定了企微传输的群 / 单聊 / topic 帖写 base principal 原样 (`chat:…` / `user:…`) 或聊天名; " +
+  "room: 绑定了传输的群 / 单聊 / topic 帖写 base principal 原样 (`chat:…` / `user:…`) 或聊天名; " +
   "`dm:…` 是你和某个成员的两人 room, `adhoc:…` 是 room 工具开的临时 room。缺省 = 唤醒你这一轮的那条消息所在的 room; " +
-  "本轮由多个 room 一起唤醒时必须显式给 (否则 400)。绑定 room 里每条消息都真的进企微, dm / adhoc 只在 rolepage。";
+  "本轮由多个 room 一起唤醒时必须显式给 (否则 400)。绑定 room 里每条消息都真的进聊天, dm / adhoc 只在 rolepage。";
 
 const TO_DOC =
   "点名的成员 (裸名, 带 `.` 也认); chat_ask 还可点名本 room 的人 (`human:<userid>`, room_read 的头部能看到)。只认本 room 的成员 —— chat_say 的 `to` 只是指出对谁说, 不唤醒、不开 duty; chat_ask 的每个 `to` 各开一条 duty (人名下的那条由人的下一句话关账, 并唤醒你)。";
@@ -296,7 +296,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
   // ── 计划 = 一批自派 duty ─────────────────────────────────────────────────
   register("plan_create", {
     title: "Create a plan (a batch of self-dispatched duties)",
-    description: "为复杂任务立计划 = 一次开出 N 条 duty 给自己 (或指定成员): 每步 `{key, text, after?: [前面步骤的 key], to?, oracle?}`, 按序落账, 回 key → 消息 id。`after` 只许指前面的步骤 (或已有 duty 的完整消息 id), 前置全 done 之前该步不唤醒, 前置 done 后 daemon 恰叫醒处理人一次 (「轮到你了」); `to` 缺省 = 你自己 (自派步骤只记账, 不进企微、不算回合末欠账)。轮到某步时自己做, 或 chat_ask / spawn 派子件 (带 `for=<该步 id>`), 做完 chat_reply done 关该步; 步骤要改就 chat_ask 带 `amend=<id>` 原位改 text / after / to, 不想做了 chat_reply canceled。`for` 缺省 = 本轮唤醒你的那条 duty (这些步骤挂在它名下); `room` 缺省 = 本轮缺省 room。`oracle` 写进该步正文 (判据)。",
+    description: "为复杂任务立计划 = 一次开出 N 条 duty 给自己 (或指定成员): 每步 `{key, text, after?: [前面步骤的 key], to?, oracle?}`, 按序落账, 回 key → 消息 id。`after` 只许指前面的步骤 (或已有 duty 的完整消息 id), 前置全 done 之前该步不唤醒, 前置 done 后 daemon 恰叫醒处理人一次 (「轮到你了」); `to` 缺省 = 你自己 (自派步骤只记账, 不进聊天、不算回合末欠账)。轮到某步时自己做, 或 chat_ask / spawn 派子件 (带 `for=<该步 id>`), 做完 chat_reply done 关该步; 步骤要改就 chat_ask 带 `amend=<id>` 原位改 text / after / to, 不想做了 chat_reply canceled。`for` 缺省 = 本轮唤醒你的那条 duty (这些步骤挂在它名下); `room` 缺省 = 本轮缺省 room。`oracle` 写进该步正文 (判据)。",
     inputSchema: {
       room: z.string().optional().describe(ROOM_DOC),
       for: z.string().optional().describe(FOR_DOC),
@@ -330,7 +330,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
     {
       title: "Say something (or send a file) in a room",
       description:
-        "在一个 (或一组) room 里说一句 (不开 duty、不关账、不唤醒谁)。绑定 room 里这一行就真的进企微; dm / adhoc 只在 rolepage。派活 ack / 中间进展 / 只是想让别人看见一句话 / 长活跑完通知另一个群, 都用它。`to` 只指出对谁说, 不唤醒、不开 duty —— 要对方交代就用 chat_ask。room 给 `chat:<topic_id>` (已知频道 id; 频道本身没有 room) = 在该频道发新帖: 帖子发出后开 `topic:<频道>/<post_id>` room (你入座); 飞书话题群同理 —— room 给话题群的 id `feishu:chat:<chat_id>` = 在群里开新话题, 开 `feishu:thread:<chat_id>/<根消息 id>` room, 这句话记在新 room 里, 回包带 `room` / `post`; 发帖失败 → 报错、不落行; 发出了但拿不到 post_id → 回包 ok 带 `warning`、没有新 room。除此之外, 帖子 room 里说话一律评论回根帖。\n" +
+        "在一个 (或一组) room 里说一句 (不开 duty、不关账、不唤醒谁)。绑定 room 里这一行就真的进聊天; dm / adhoc 只在 rolepage。派活 ack / 中间进展 / 只是想让别人看见一句话 / 长活跑完通知另一个群, 都用它。`to` 只指出对谁说, 不唤醒、不开 duty —— 要对方交代就用 chat_ask。room 给 `chat:<topic_id>` (已知频道 id; 频道本身没有 room) = 在该频道发新帖: 帖子发出后开 `topic:<频道>/<post_id>` room (你入座); 飞书话题群同理 —— room 给话题群的 id `feishu:chat:<chat_id>` = 在群里开新话题, 开 `feishu:thread:<chat_id>/<根消息 id>` room, 这句话记在新 room 里, 回包带 `room` / `post`; 发帖失败 → 报错、不落行; 发出了但拿不到 post_id → 回包 ok 带 `warning`、没有新 room。除此之外, 帖子 room 里说话一律评论回根帖。\n" +
         "**发文件** = 给 `file` (本机路径): 截图 / 图表 / 报表 / 日志包要给人时用它, 别只在正文里写一个本地路径 (人那边打不开); `text` 作说明先发, 类型按扩展名定 (png/jpg/gif → 图片, mp4 → 视频, amr → 语音, 其余文件; 企微图片 / 视频 ≤10MB、文件 ≤20MB; 飞书图片 ≤10MB、文件 ≤30MB; 超了报错说怎么改), `re` 只把它挂到那条消息的线程上 (不关账)。只能发往有人看得见的 room (绑定的群 / 单聊 / 帖子; dm / adhoc 拒)。",
       inputSchema: currentAddressSchema({
         room: z.union([z.string(), z.array(z.string())]).optional().describe(ROOM_DOC + " 给一组 = 同一句发进每个 room (只给人看: 不能带 `to` / `interrupt` / `file`; 认不出的整条拒绝并列出来, 不会部分送达)。"),
@@ -377,7 +377,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
     {
       title: "Ask a member in a room (opens a duty)",
       description:
-        "向 room 里的一个或多个成员开一条 duty —— 派活、提问、催一件没交代的事都走它; 也可点名本 room 的人 (`human:<userid>`) 向人提问 —— 人名下的 duty 不用 chat_reply, 人在本 room 的下一句话就关账 (带企微引用只关被引用的那条) 并唤醒你, 不需要了就对那条 id chat_reply canceled / passed。对方只能用 chat_reply 交代 (done / passed / canceled 才关账)。缺省 room 的落点: `to` 全是本 room 成员 → 本 room; 单个 `to` 不是成员 → 自动落你和它的 dm room; 多个 `to` 里有不在本 room 的 agent → 按成员集合 {你 + 它们} 复用或新开一个 adhoc (你是 host, 不会把它们拉进缺省群; 这条分支里 `interrupt` 只给被点名者的直属 parent); `to` 里含人且不全在缺省 room → 400, 要先在同一个 room。回包的 `id` 就是这一行的消息 id, 之后可以用 room_read 查、用 chat_reply 答; 回包还带落定的收件人名 (`name` / `names`)。**派新活 / 追加前先做成本估算**: 是否与它手上在做的同一验收目标 / 续篇? 是否改同一批文件 (写集冲突)? 预计耗时与会不会阻塞对方? 不相关的新活另起并行或 spawn 新成员, 别塞给正忙的人串行; 只有同一验收目标的补充 / 纠正 / 返工才追加。" + DISPATCH_SAID_DOC + RESULT_IS_JSON_TEXT,
+        "向 room 里的一个或多个成员开一条 duty —— 派活、提问、催一件没交代的事都走它; 也可点名本 room 的人 (`human:<userid>`) 向人提问 —— 人名下的 duty 不用 chat_reply, 人在本 room 的下一句话就关账 (带引用只关被引用的那条) 并唤醒你, 不需要了就对那条 id chat_reply canceled / passed。对方只能用 chat_reply 交代 (done / passed / canceled 才关账)。缺省 room 的落点: `to` 全是本 room 成员 → 本 room; 单个 `to` 不是成员 → 自动落你和它的 dm room; 多个 `to` 里有不在本 room 的 agent → 按成员集合 {你 + 它们} 复用或新开一个 adhoc (你是 host, 不会把它们拉进缺省群; 这条分支里 `interrupt` 只给被点名者的直属 parent); `to` 里含人且不全在缺省 room → 400, 要先在同一个 room。回包的 `id` 就是这一行的消息 id, 之后可以用 room_read 查、用 chat_reply 答; 回包还带落定的收件人名 (`name` / `names`)。**派新活 / 追加前先做成本估算**: 是否与它手上在做的同一验收目标 / 续篇? 是否改同一批文件 (写集冲突)? 预计耗时与会不会阻塞对方? 不相关的新活另起并行或 spawn 新成员, 别塞给正忙的人串行; 只有同一验收目标的补充 / 纠正 / 返工才追加。" + DISPATCH_SAID_DOC + RESULT_IS_JSON_TEXT,
       inputSchema: currentAddressSchema({
         room: z.string().optional().describe(ROOM_DOC + " 别拿它把执行者拉进人所在的群 —— 需要它看原话 / 图片时把原话和图路径写进 `text`; 默认落点是 dm / adhoc, 见工具描述。"),
         to: z.union([z.string(), z.array(z.string())]).optional().describe(TO_DOC + " 开新 duty 时必填; 带 `amend` 时 = 改派给这一个成员。"),
@@ -783,13 +783,17 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
   // 配置面: 整份 ConfigSchema 渐进式披露。说明 / 类型 / 默认 / 谁能改 / 何时生效都由守护
   // 进程从 schema 读出来渲染, 这里不复述任何一项配置。读与改是一个工具: 不给 value / op 就是读。
   const configGet = async (tool: string, path: string | undefined) => unwrapText(tool, await daemonPost("/config/get", { path: path ?? "" }));
-  const configSet = async (tool: string, a: { path: string; value?: unknown; op?: string; dryRun?: boolean }) =>
-    unwrapText(tool, await daemonPost("/config/set", {
+  const configSet = async (tool: string, a: { path: string; value?: unknown; op?: string; dryRun?: boolean }) => {
+    const r = await daemonPost("/config/set", {
       path: a.path,
       ...(a.value !== undefined ? { value: a.value } : {}),
       ...(a.op ? { op: a.op } : {}),
       ...(a.dryRun ? { dryRun: a.dryRun } : {}),
-    }));
+    });
+    // 软提示 (如「该 room 尚不存在」) 不改 ok 语义, 只挂在正文后面带给模型; 老 daemon 没有这个字段 = 无事。
+    const warn = r.j.ok && typeof r.j.text === "string" && typeof r.j.warning === "string" && r.j.warning ? r.j.warning : "";
+    return unwrapText(tool, warn ? { ...r, j: { ...r.j, text: `${r.j.text}\n⚠ ${warn}` } } : r);
+  };
   register(
     "config",
     {
@@ -797,7 +801,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
       description:
         "读 / 改 corps 守护进程的配置。**读** (不给 value / op): 一层一层展开 —— 不给 path 列各节一行说明; 给 path (点分, 如 'approval.danger' / 'models.backends.claude.tiers.light.model') 列这一层的子项: 类型、当前值、默认值、说明, ✋ (改动要人在卡片上确认) / ↻ (改完要 reload 才生效), * 标出与默认不同的项; `models` 下附各档模型的实际用量。机器人凭据与口令不可见。\n" +
         "**改** (给 value 或 op): 先过 schema 校验 (整份配置一起验), 再写进 config.jsonc (注释保留); `dryRun:true` 只回改前→改后与 diff。✋ 项 (allowFrom、approval.*、CLI 二进制与启动参数、sync、监听 / 外送地址、defaultChat) 推一张确认卡给人, 点了才落盘 —— 约 45 秒没人点就先回 pending, 点了之后自动写, 结果捎在你下一条消息上, 别重发; 其余直接写, 热生效的写完即用, 其余回包会说要 reload。人让你「改个设置」时先读找到确切路径。\n" +
-        "**绑领主**: 人说「绑定 xx 项目 / 身份」= 把本群 / 本单聊绑给某个领主 —— `config({path:\"chatPolicy.<room 全 id>.steward\", value:领主名})` (领主名从 `wizard_roster({classes:true})` 的领主目录里取; 话题群自动落频道表, 单聊同理; 解绑 = `op:\"unset\"`); 该目录已有领主时**不要换工作区**, 改绑领主; 别回人「没法绑」。Keywords: 设置、配置、cfg、allowFrom、审批、窗口、danger、模型分档、tier。",
+        "**绑领主**: 人说「绑定 xx 项目 / 身份」= 把本群 / 本单聊绑给某个领主 —— `config({path:\"chatPolicy.<room 全 id>.steward\", value:领主名})` (`<room 全 id>` 也可写注入头里的 `#hash8` 或房名, daemon 解析成全 id 再落盘; 撞车会列候选) (领主名从 `wizard_roster({classes:true})` 的领主目录里取; 话题群自动落频道表, 单聊同理; 解绑 = `op:\"unset\"`); 该目录已有领主时**不要换工作区**, 改绑领主; 别回人「没法绑」。Keywords: 设置、配置、cfg、allowFrom、审批、窗口、danger、模型分档、tier。",
       inputSchema: {
         path: z.string().optional().describe("点分路径 (数组项用下标, 'sync.targets.0'); 读时省略 = 顶层各节, 改时必填。"),
         value: z.any().optional().describe("新值, 按该项类型给 JSON (true / 5 / \"opus\" / [\"a\"] / {...}); 写成字符串的也会按类型解析。"),

@@ -1,4 +1,4 @@
-// rolepage 的 room 数据面: /api/world (二部图的节点数) · /api/room (历史) · /api/wizard (与它相关的消息) · /api/turn。
+// rolepage 的 room 数据面: /api/world (二部图的节点数) · /api/room (历史) · /api/wizard (与它相关的消息) · /api/steps。
 //
 // 验收口径与前端一致: 图上的节点数 = room 数 + 参与者数; 每个 room 成员都能对到一个节点
 // (uidTargets); room 历史的每一条都带 author / status / re。
@@ -160,11 +160,11 @@ const run = async (): Promise<void> => {
   const cardLanding = await get(routes.wizard, "id=t-ticket&card=1");
   assert.equal(cardLanding.role.id, "chat:wrG#guide", "role 空 → 票据落点 role");
 
-  // ── /api/turn: 过程框 ──────────────────────────────────────────────
-  const box = await get(routes.turn, "id=t-ticket&turn=t-ticket");
-  assert.equal(box.ok, true);
-  assert.match(box.html, /class="turn-group/);
-  assert.match(box.html, /hello/);
+  // ── /api/steps: 一轮的步骤 (/api/turn 遗留 HTML 路由已下线) ──
+  const stp = await get(routes.steps, "id=t-ticket&turn=t-ticket");
+  assert.equal(stp.ok, true);
+  assert.equal(stp.turn, "t-ticket");
+  assert.ok(Array.isArray(stp.steps));
 
   // ── /api/search: room 名 / 成员 / 消息 ───────────────────────────────
   const s1 = await get(routes.search, "id=t-ticket&q=" + encodeURIComponent("配置"));

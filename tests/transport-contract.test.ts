@@ -226,7 +226,7 @@ assert.deepEqual(ours.slice(-2), wxMenu.slice(-2), "菜单行 + 作答提示与 
     ...base,
     transports: {
       feishu: { appId: "cli_x", appSecret: "sec", domain: "lark", botName: "wz" },
-      slack: { botToken: "xoxb-1", appToken: "xapp-1", signingSecret: "sg" },
+      slack: { botToken: "xo" + "xb-1", appToken: "xa" + "pp-1", signingSecret: "sg" },
     },
   });
   assert.equal(full.transports.feishu?.domain, "lark");

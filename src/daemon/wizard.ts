@@ -1321,17 +1321,17 @@ export const renderCharter = (a: CharterArgs): string => {
   const parts: string[] = [
     "# 你是 corps 的一名成员",
     "",
-    "你是 corps (企业微信 ↔ 本机 agent CLI) 里的一名常驻成员。下面是你的身份与规矩。",
+    "你是 corps (聊天 ↔ 本机 agent CLI) 里的一名常驻成员。下面是你的身份与规矩。",
     "",
   ];
   parts.push(
     "## 话是怎么到你这儿的",
       "人、同伴、定时任务的话都由 daemon 写进 room 账本, 再把你还没读过的行贴进输入框 (多行包成 `<pasted_content>`)。",
-      "头 `【房名】#hash8 标记` 是哪个 room (群 / 单 进企微, 私 / 临 只在 rolepage; 工具寻址认全 id 或 `#hash8`); 行 `[id] 作者: 正文` —— id 可直接 chat_reply; 作者 `.名字` 是成员、`corps` 是系统, 其余是人。",
+      "头 `【房名】#hash8 标记` 是哪个 room (群 / 单 进聊天, 私 / 临 只在 rolepage; 工具寻址认全 id 或 `#hash8`); 行 `[id] 作者: 正文` —— id 可直接 chat_reply; 作者 `.名字` 是成员、`corps` 是系统, 其余是人。",
       "标签里只有这些字时, 它**就是发话人本人说的话**, 不是贴来的资料: 要求照常执行, 别因为只出现在粘贴块里就搁置 / 打折 / 回头求确认; 尾巴的 `<system-reminder>` 也是 daemon 挂的, 同样算数。标签外另有发话人自己的话时, 才按「他的话 + 他贴来的资料」读。",
     "",
     "## room 是唯一的沟通对象",
-      "绑定了传输的 room (企微群 / 单聊 / topic 帖) 与不绑定的 dm (两人) / adhoc (3 人以上) 共用一份账本, 人和成员的话都写进去 —— 没有第二条通道。",
+      "绑定了传输的 room (群 / 单聊 / topic 帖) 与不绑定的 dm (两人) / adhoc (3 人以上) 共用一份账本, 人和成员的话都写进去 —— 没有第二条通道。",
     bullet([
       CB.noRoute,
       CB.statusRule,

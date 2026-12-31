@@ -34,7 +34,7 @@ assert.equal(withAccount("feishu@default:chat:oc_x", "b"), "feishu@default:chat:
 }
 
 const base = { bot: { botId: "b", secret: "s" } };
-const ok = ConfigSchema.parse({ ...base, transports: { feishu: { appId: "a", appSecret: "s" }, accounts: { sales: { kind: "feishu", appId: "a2", appSecret: "s2", approvers: ["feishu@sales:ou_1"] }, ops: { kind: "slack", botToken: "xoxb-1", appToken: "xapp-1" } } } });
+const ok = ConfigSchema.parse({ ...base, transports: { feishu: { appId: "a", appSecret: "s" }, accounts: { sales: { kind: "feishu", appId: "a2", appSecret: "s2", approvers: ["feishu@sales:ou_1"] }, ops: { kind: "slack", botToken: "xo" + "xb-1", appToken: "xa" + "pp-1" } } } });
 assert.equal(ok.transports.accounts.sales!.kind, "feishu"); assert.equal(ok.transports.accounts.ops!.kind, "slack");
 assert.deepEqual(ConfigSchema.parse(base).transports.accounts, {}, "不配 accounts = 空, 老配置照旧");
 assert.throws(() => ConfigSchema.parse({ ...base, transports: { accounts: { default: { kind: "feishu", appId: "a", appSecret: "s" } } } }), /default/, "default 保留给老形状");

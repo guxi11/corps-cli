@@ -10,7 +10,7 @@ import { TIERS, tiersForBackend, loadConfig, webCfgOf, type TierName } from "../
 import { migrateHome } from "../shared/home.js";
 import { makeLogger } from "../shared/log.js";
 import { memAvailableMb, memShortfall } from "../shared/mem-guard.js";
-import { clipLine, createSerial, sleep, truncate } from "../shared/std.js";
+import { clipLine, createLimiter, createSerial, sleep, truncate } from "../shared/std.js";
 import { patchJsonc } from "../shared/config-writer.js";
 import { EFFORTS, parseEffort } from "../shared/effort.js";
 import { bindCliBackends, isClaudeFamily, projectDirsFor, resolveCliBackend, type CliBackendName } from "../shared/cli-backends.js";
@@ -33,7 +33,7 @@ import { toolLatency } from "./tool-latency.js";
 import { registerMcpHttp } from "./mcp-http.js";
 import { parsePath } from "../shared/config-meta.js";
 import { pickTier, tierOfModel, type TierProbe } from "../shared/model-tiers.js";
-import { applyHot, patchedTop, pinChatKeys, configGet, planSet, renderPlan, tierEvidence, type Plan, type SetReq, type TierUsage, type UsageTotals } from "./config-api.js";
+import { applyHot, chatKeyKnownOf, scopeConfig, scopePlan, chatKeyOfRef, makeRoomKeyResolver, patchedTop, pinChatKeys, unknownChatKeyWarning, configGet, planSet, renderPlan, tierEvidence, type ChatSees, type Plan, type RoomKeyResolver, type SetReq, type TierUsage, type UsageTotals } from "./config-api.js";
 import { computeUsage, costOf, fmtCost, fmtTokens, sumTotal, type ModelTotals } from "./usage.js";
 import { humanWakeTail, wakeInjectOpts, wakeTailPorts } from "./wake-tail.js";
 import { newStewardSpec } from "./steward-model.js";
@@ -47,7 +47,7 @@ import { POST_NAME_SYS, postNameDue, postNameMarkerText } from "./channel-post-n
 import { ROOM_NAME_SYS, roomNameDue, roomNameMarkerText } from "./room-name-hint.js";
 import { ballInHandUids, owingUids } from "./idle-reap.js";
 import { healGhostRoom } from "./ghost-room.js";
-import { channelBaseOf, foreignThreadRoomId, isForeignId, isTopicRoomId, parseForeignThreadId, parseThreadRoomId, parseTopicRoomId, parseTopicRoomIdWith, topicOfChannelBase, topicRoomLabel } from "../shared/topic-room.js";
+import { TOPIC_ROOM_PREFIX, channelBaseOf, foreignThreadRoomId, isForeignId, isTopicRoomId, parseForeignThreadId, parseThreadRoomId, parseTopicRoomId, parseTopicRoomIdWith, topicOfChannelBase, topicRoomLabel } from "../shared/topic-room.js";
 import { channelKeyOf, channelMonitorLeaveOps, channelMonitorWanted, channelGuideJoinOps, hostJoinOps, planChannelGuideTurn, topicRoomBirthOps, type ChannelGuideTurn } from "./channel-onboarding.js";
 import { rebindChannel, reseatChannelHosts, reseatDmHost } from "./channel-rebind.js";
 import { loadMirrorStore } from "./mirror-store.js";
@@ -112,6 +112,7 @@ import { createOverdueScan } from "./room-overdue.js";
 import { createMonitorFallback } from "./monitor-fallback.js";
 import { createOneShotPerceiver, runOneShot } from "./perceive-oneshot.js";
 import { MONITOR_FALLBACK_DEFAULTS, SYS_MONITOR_RECHECK } from "../shared/monitor-fallback.js";
+import { isolationActive, judgePerceiveMode, SETTINGS_HINT } from "../shared/perceive-oneshot.js";
 import { servedListOf } from "./mcp-http.js";
 import { createStaleGc, staleGcAutoDue } from "./room-stale-gc.js";
 import { ballElsewhere, buildClosedDone, buildDescendantActivity, overdueStateOf } from "../shared/room-overdue.js";
@@ -1927,8 +1928,17 @@ const main = async (): Promise<void> => {
     let monitorFallbackScan: (() => Promise<unknown>) | undefined;
     let monitorPerceive: ((rooms: ReadonlyMap<string, readonly MsgRow[]>) => Promise<"ok">) | undefined;
     /** perceptron 走一次性判决 (wrc.channel.monitor.mode, 每次现读): 唤醒不贴 pane, 由 monitorPerceive 直接判。 */
+    // 判一次 (auto: 后端有 -p 就 oneshot, 没有回 pane); 显式 oneshot 而后端不支持 = 告警一次 (同一条文案只记一回)。
+    const warnedMode = new Set<string>();
+    const perceiveMode = (): "oneshot" | "pane" => {
+      const b = resolveCliBackend(cfg.wrc);
+      const v = judgePerceiveMode(cfg.wrc.channel.monitor.mode, { name: b.name, hasOneShot: !!b.oneShotArgs });
+      if (v.warn && !warnedMode.has(v.warn)) { warnedMode.add(v.warn); log.warn(v.warn); }
+      return v.mode;
+    };
+    perceiveMode();   // 启动即判一次: 配置错位在启动日志里就能看到, 不等第一条人话
     const oneShotMonitor = (target: string): boolean =>
-      cfg.wrc.channel.monitor.mode === "oneshot" && wizards.get(target)?.kind === "monitor";
+      wizards.get(target)?.kind === "monitor" && perceiveMode() === "oneshot";
     // 本 room 的 host 槽位 (读时求值): 频道帖子 room 还没有 host 时就地领号新开**本 room** 的分身 (绝不借用别的 room 的 host)。
     // room_activate 的 `to:host` 与 perceptron 判决兜底共用。
     const hostOfRoom = (roomId: string): Who | undefined => {
@@ -2750,7 +2760,7 @@ const main = async (): Promise<void> => {
       if (target.error || !target.room) { json(res, target.status ?? 400, { ok: false, reason: target.error ?? target.reason }); return; }
       // 文件只能发往有人看得见的 room: dm / adhoc 只在 rolepage 存在, 文件到不了人那边, 发了等于石沉大海。
       if (!hasHumanAudience(roomState(target.room), target.room)) {
-        json(res, 403, { ok: false, reason: "这个 room 没有人类可见 (" + roomLabel(target.room) + " 是 dm / adhoc, 只在 rolepage 里存在): 文件到不了人那边 — 改发到绑定企微的群 / 单聊, 或有人成员的 room" });
+        json(res, 403, { ok: false, reason: "这个 room 没有人类可见 (" + roomLabel(target.room) + " 是 dm / adhoc, 只在 rolepage 里存在): 文件到不了人那边 — 改发到绑定了传输的群 / 单聊, 或有人成员的 room" });
         return;
       }
       if (refuseReception(res, "POST /room/file", self, { rooms: [target.room] })) return;
@@ -3727,12 +3737,16 @@ const main = async (): Promise<void> => {
     });
     monitorPreflight = monitorFallback.preflight;
     // perceptron 一次性判决 (monitor 无头化): 输入 = monitor 笔记 / 群记忆 + 候选职责 + 最近 N 条 + 待判人话。
+    // 全局并发闸: 本机内存小, 多 room 同时有人话不能同时起一堆 claude -p (maxConcurrent 现读, 热生效)。
+    const perceiveLimiter = createLimiter(() => cfg.wrc.channel.monitor.maxConcurrent);
     const perceiveSpec = (): { model?: string; effort?: string } => {
       const pick = pickTier(cfg, cfg.wrc.channel.monitor.tier, {}, resolveCliBackend(cfg.wrc).name);
       return pick.ok ? { ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) } : {};
     };
     monitorPerceive = createOneShotPerceiver({
       log: roomLog,
+      slot: perceiveLimiter.run,
+      settingsHint: () => (isolationActive(resolveCliBackend(cfg.wrc).name, cfg.wrc.channel.monitor.isolateSettings) ? SETTINGS_HINT : ""),
       stateOf: roomState,
       factsOf: (s, row) => {
         const mc = cfg.wrc.channel.monitor;
@@ -3756,7 +3770,9 @@ const main = async (): Promise<void> => {
         if (!backend.oneShotArgs) throw new Error("后端 " + backend.name + " 没有一次性 (-p) 模式");
         const spec = perceiveSpec();
         // claude 家族不挂 MCP (用户自己的 MCP 冷启动拖慢判决; 判决本来就不给工具)。
-        const args = [...backend.oneShotArgs(prompt, spec), ...(isClaudeFamily(backend.name) ? ["--strict-mcp-config"] : [])];
+        // isolateSettings: 只有 claude 实测过 --setting-sources (2.1.347); 其余后端的旗标 / 鉴权落点未验, 不加。
+        const args = [...backend.oneShotArgs(prompt, spec), ...(isClaudeFamily(backend.name) ? ["--strict-mcp-config"] : []),
+          ...(isolationActive(backend.name, cfg.wrc.channel.monitor.isolateSettings) ? ["--setting-sources", "project"] : [])];
         return runOneShot(backend.bin, args, join(expandHome(cfg.daemon.stateDir), "perceive-cwd"), cfg.wrc.channel.monitor.timeoutSec * 1000);
       },
       activate: (room, re, refs, why) => {
@@ -6142,14 +6158,47 @@ const main = async (): Promise<void> => {
       } catch (e) { return { r, note: Promise.resolve(fail(e)) }; }
     };
 
-    // POST /config/get —— `path` (可空) 拿渲染好的配置文本。
+    // chatPolicy.<键> 的 room 简写 (#hash8 / 房名) → 全 id: 只在**调用者看得见的 room** 里找 (成员; 没有成员身份的
+    // 终端 / 持口令的人 = 全可见; 报了身份却解不出 = 一个也看不见), 候选 / 撞车列表同样按此过滤, 命不中一律「认不出聊天」。
+    // config 的读写共用: 读口按同一可见范围裁剪 chatPolicy / chats / 频道表 / defaultChat 等带别的群 id 的字段 (scopeConfig),
+    // 写口对已存在而调用者不在的全 id 拒写 (pinChatKeys 的 guard)。
+    const configViewer = (who: Partial<{ target: string; sessionId: string; tmuxPane: string }>): { member: (room: string) => boolean; sees: ChatSees } | undefined => {
+      const claimed = !!(who.target?.trim() || who.sessionId?.trim() || who.tmuxPane?.trim());
+      if (!claimed) return undefined;
+      const me = roomSelfOf(resolveSelf(who));
+      const member = !me ? () => false : (room: string): boolean => roomPeek(room)?.members.has(whoKey(me)) ?? false;
+      // 看得见的键 = 自己是成员的 room + 它们所属的频道 / 话题容器键 (一次扫完, 按请求缓存)。
+      let keys: Set<string> | undefined;
+      const mine = (): Set<string> => keys ??= new Set(roomStore.ids().filter(member).flatMap((r) => { const t = parseThreadRoomId(r); return t ? [r, t.channel] : [r]; }));
+      const sees: ChatSees = !me ? () => false : (k) => mine().has(k) || mine().has(channelBaseOf(k)) || [...mine()].some((r) => r.startsWith(`${TOPIC_ROOM_PREFIX}${k}/`));
+      return { member, sees };
+    };
+    const configRoomKey = (who: Partial<{ target: string; sessionId: string; tmuxPane: string }>): RoomKeyResolver => {
+      const v = configViewer(who);
+      return makeRoomKeyResolver({ ids: () => roomStore.ids(), visible: v ? v.member : () => true, labelOf: roomLabel });
+    };
+    const chatKeyKnown = chatKeyKnownOf(cfg, {
+      roomExists: (id) => !!roomPeek(id) || roomStore.archived().has(id),
+      hasThreads: (container) => roomStore.ids().some((r) => parseForeignThreadId(r)?.channel === container),
+    });
+    // 写口的「已存在」: 上面那些 + 频道表里有 + 频道下有 (企微 topic / 飞书话题) room + 旧式 chat:<topic_id> room。
+    const writeKnown = (key: string): boolean =>
+      chatKeyKnown(key) || key in cfg.wrc.channel.steward || key in cfg.wrc.channel.name
+      || roomStore.ids().some((r) => parseThreadRoomId(r)?.channel === key) || !!roomPeek(channelBaseOf(key));
+    // POST /config/get —— `path` (可空) 拿渲染好的配置文本。带身份的调用者读到的是裁剪视图 (他不在的群的条目 / 全 id / 领主名都不出现)。
     http.register("POST /config/get", async (req, res) => {
-      const body = (await readBody(req)) as { path?: string; sessionId?: string; tmuxPane?: string };
+      const body = (await readBody(req)) as { path?: string; sessionId?: string; tmuxPane?: string; target?: string };
       if (Object.prototype.hasOwnProperty.call(body, "key")) { json(res, 400, { ok: false, reason: "key is unsupported; use path" }); return; }
+      const viewer = configViewer(body);
+      const view = viewer ? scopeConfig(cfg, viewer.sees) : cfg;
       // chatPolicy.<聊天名>… 换成它指向的 principal 再查 (同 config_set 的 pinChatKeys); 认不出的原样查。
       const p = parsePath(body.path);
-      const base = p[0] === "chatPolicy" && p[1] ? chatBaseOf(cfg, p[1]) : "";
-      const r = configGet(cfg, sourcePath, base ? ["chatPolicy", base, ...p.slice(2)].join(".") : body.path, configEvidence);
+      // 键也认 #hash8 / 房名 (同 config_set, 同样只认调用者看得见的 room); 歧义直接报, 认不出的仍原样查。
+      // 别名表也用裁剪视图: 指向别的群的别名等于不存在, 不会把它解析出的全 id 带进回包。
+      const keyRef = p[0] === "chatPolicy" && p[1] ? chatKeyOfRef(view, p[1], configRoomKey(body)) : undefined;
+      if (keyRef && "error" in keyRef) { json(res, 400, { ok: false, reason: keyRef.error }); return; }
+      const base = keyRef ? chatBaseOf(view, keyRef.key) : "";
+      const r = configGet(view, sourcePath, base ? ["chatPolicy", base, ...p.slice(2)].join(".") : body.path, configEvidence);
       json(res, r.ok ? 200 : 400, r);
     });
 
@@ -6163,15 +6212,24 @@ const main = async (): Promise<void> => {
       }
       const body = raw as SetReq & { sessionId?: string; tmuxPane?: string; target?: string };
       if (refuseReception(res, "POST /config/set", resolveSelf(body))) return;
-      const ask = pinChatKeys(cfg, body, (container) => roomStore.ids().some((r) => parseForeignThreadId(r)?.channel === container));
+      const viaRoom = configRoomKey(body);
+      const viewer = configViewer(body);
+      // 带身份的调用者: 别名 / 键解析用裁剪视图 (指向别的群的别名不认), 全 id 写入过成员检查 (已存在而他不在 = 拒, 不存在放行)。
+      const view = viewer ? scopeConfig(cfg, viewer.sees) : cfg;
+      const ask = pinChatKeys(view, body, (container) => roomStore.ids().some((r) => parseForeignThreadId(r)?.channel === container), viaRoom,
+        viewer ? { sees: viewer.sees, known: writeKnown, full: cfg } : undefined);
       if ("ok" in ask) { json(res, 400, ask); return; }
+      // 幻觉 id 软提示: 形如 chat:… 的全 id 不在账本 / chats 里照旧放行, 只在回包的 warning 里提醒 (不改 ok 语义)。
+      const warning = unknownChatKeyWarning(view, body, chatKeyKnown, viaRoom);
+      // 回包 / 确认卡里的改前改后 diff 同样按可见范围裁剪 (确认卡贴在调用者的群里, 那里的人未必在别的群)。
+      const shown = (pl: Plan): Plan => viewer ? scopePlan(pl, viewer.sees) : pl;
       const unknownSteward = stewardBindingError(wizards, parsePath(ask.path), ask.op, ask.value);
       if (unknownSteward) { json(res, 400, { ok: false, reason: unknownSteward }); return; }
       const reply = (pl: Plan, text: string, extra: Record<string, unknown> = {}): void =>
-        json(res, 200, { ok: true, text, ...extra });
+        json(res, 200, { ok: true, text, ...(warning ? { warning } : {}), ...extra });
       const pl = planSet(cfg, sourcePath, ask);
       if (!pl.ok) { json(res, 400, pl); return; }
-      if (ask.dryRun || !pl.changed) { reply(pl, `${ask.dryRun ? "dryRun, 没写:\n" : ""}${renderPlan(pl)}`); return; }
+      if (ask.dryRun || !pl.changed) { reply(pl, `${ask.dryRun ? "dryRun, 没写:\n" : ""}${renderPlan(shown(pl))}`); return; }
 
       // 落盘时重算一遍: 等卡期间文件可能被别人改过, 按那一刻的文件打补丁、再校验。
       // 宪章快照取在落盘之前 (守卫里): hot 项一 applyHot, 活的 cfg 就已经是新的了。
@@ -6203,7 +6261,7 @@ const main = async (): Promise<void> => {
         return now.ok ? { ...now, charter: await note } : now;
       };
       const done = (now: Plan & { charter: string }): string =>
-        `已写入${now.apply === "hot" ? ", 已生效" : "; 需 reload (`./cli/corps.sh reload`) 才生效"}:\n${renderPlan(now)}${now.charter}`;
+        `已写入${now.apply === "hot" ? ", 已生效" : "; 需 reload (`./cli/corps.sh reload`) 才生效"}:\n${renderPlan(shown(now))}${now.charter}`;
 
       if (pl.gate !== "card") {
         const now = await commit();
@@ -6218,7 +6276,7 @@ const main = async (): Promise<void> => {
         ({ decided } = await requestConfirm({
           cards: cardPort, cfg, principal: self, who: displayName(self),
           title: `配置变更待确认 · ${pl.path.join(".")}`,
-          body: `${displayName(self)} 要改配置:\n${renderPlan(pl)}`,
+          body: `${displayName(self)} 要改配置:\n${renderPlan(shown(pl))}`,
           timeoutMs: CONFIRM_TIMEOUT_MS,
         }));
       } catch (e) {
@@ -6233,12 +6291,12 @@ const main = async (): Promise<void> => {
       const inline = await Promise.race([decided, sleep(CONFIRM_INLINE_MS).then(() => undefined)]);
       if (inline !== undefined) {
         const text = await settle(inline);
-        json(res, 200, { ok: true, text, confirmed: inline });
+        json(res, 200, { ok: true, text, confirmed: inline, ...(warning ? { warning } : {}) });
         return;
       }
       void decided.then(async (yes) => notices.post([self], `config 的确认卡有结果了: ${await settle(yes)}`))
         .catch((e: unknown) => log.warn({ err: errText(e) }, "config_set: 迟到的确认落盘失败"));
-      json(res, 200, { ok: true, pending: true, text: `确认卡已发到群里, 还没人点 (卡 ${CONFIRM_TIMEOUT_MS / 60_000} 分钟内有效)。点了之后守护进程自动落盘, 结果会捎在你下一条收到的消息上 —— 不用重发。\n${renderPlan(pl)}` });
+      json(res, 200, { ok: true, pending: true, ...(warning ? { warning } : {}), text: `确认卡已发到群里, 还没人点 (卡 ${CONFIRM_TIMEOUT_MS / 60_000} 分钟内有效)。点了之后守护进程自动落盘, 结果会捎在你下一条收到的消息上 —— 不用重发。\n${renderPlan(shown(pl))}` });
     }));
 
     http.register("GET /mirror/cwd", async (req, res) => {

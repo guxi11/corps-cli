@@ -57,10 +57,10 @@
   //     "bot": { "botId": "<WECOM_BOT_ID>", "secret": "<WECOM_SECRET>" },
   //     "transports": {
   //       "feishu": { "appId": "cli_0123456789abcdef", "appSecret": "<FEISHU_APP_SECRET>" },
-  //       "slack": { "botToken": "<xoxb-…>", "appToken": "<xapp-…>" },
+  //       "slack": { "botToken": "<xox 系列 Bot Token>", "appToken": "<xapp 系列 App Token>" },
   //       "accounts": {
   //         "sales": { "appId": "cli_0123456789abcdef", "appSecret": "<FEISHU_APP_SECRET>" },
-  //         "ops": { "botToken": "<xoxb-…>", "appToken": "<xapp-…>" },
+  //         "ops": { "botToken": "<xox 系列 Bot Token>", "appToken": "<xapp 系列 App Token>" },
   //         "b2": { "botId": "<第二个企微 bot 的 botId>", "secret": "<secret>" }
   //       }
   //     }

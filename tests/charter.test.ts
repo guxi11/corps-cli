@@ -106,7 +106,7 @@ for (const fragment of ["禁止亲自执行", "不亲自 push", "不做简单 / 
 assert.ok(renderLeadPlaybook().join("\n").includes("建 ultra 时必须同时拉一个 standard"), "lead 打法带 ultra 配对规则");
 
 const roomChapter = chapter(charter, "## room 是唯一的沟通对象");
-for (const fragment of ["终句没有任何路由语义", "完成只认 chat_reply 的 status", "被唤醒就要交代", "绑定 room 里每条消息都进企微"])
+for (const fragment of ["终句没有任何路由语义", "完成只认 chat_reply 的 status", "被唤醒就要交代", "绑定 room 里每条消息都进聊天"])
   assert.ok(roomChapter.includes(fragment), `room contract must include ${fragment}`);
 assert.ok(!roomChapter.includes("room_watch"), "room_watch 已摘牌, 宪章不再教订阅");
 
@@ -122,7 +122,7 @@ for (const fragment of ["分派、收回执、向人交代", "chat_ask", "chat_r
 // 同一个 room 里 host 复述 member 的话 (2026-11-24 人报): 可见性要按 room 种类写死 —— 绑定 room 人看得见
 // 每个成员的话, 关账只补新信息; dm / adhoc 人看不见, 结论才要带回主 room。
 for (const fragment of [
-  "绑定 room 里每条消息都进企微",
+  "绑定 room 里每条消息都进聊天",
   "人看得见你和每个成员说的每一行",
   "同伴答过的别再转述",
   "dm / adhoc 里人看不见",
@@ -383,6 +383,118 @@ assert.ok(renderLeadPlaybook().join("\n").includes("派活前先做成本估算"
   assert.ok(over > 0 && clipped.includes(`超限 ${over} 字, 最新条目未进宪章`) && clipped.includes("`/m/ws.md`"), "截断指路行写明超了多少字");
   assert.ok(clipped.startsWith("- 第 0 条规矩") && !clipped.includes("第 899 条"), "仍然截尾 (策略不变)");
   assert.equal(clipForCharter("short", "/m/x.md"), "short", "没超限原样返回");
+}
+
+// ── 探针静态层 (零成本, 不调模型): tests/charter-probe/scenarios.mjs 每个带 `static` 的剧本 ──
+// 剧本的真模型行为只在手动跑探针时验; 这里先挡住更便宜的一类回归 —— 宪章渲染里触发句被删 / 改了,
+// 或真工具的描述 / schema 里剧本依赖的参数 (cwd / classes / effort ...) 没了, 探针还没跑就已经测不准。
+{
+  const { SCENARIOS } = await import("./charter-probe/scenarios.mjs");
+  const { createCorpsServer } = await import("../src/mcp/tools.js");
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+  const server = createCorpsServer();
+  const client = new Client({ name: "probe-static", version: "0" }, { capabilities: {} });
+  const [t1, t2] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(t1), client.connect(t2)]);
+  const defs = new Map((await client.listTools()).tools.map((t) => [t.name, t] as const));
+  const byRole: Record<string, string> = { executor: charter, host, lead };
+  type ToolStatic = { props?: string[]; desc?: string[]; propDesc?: Record<string, string[]> };
+  const withStatic = (SCENARIOS as Array<{ id: number | string; name: string; static?: { role: string; charterHas: string[]; tools: Record<string, ToolStatic> } }>).filter((x) => x.static);
+  assert.ok(withStatic.length >= 5, "探针: 新剧本 (5 / 6 / 7a / 7b / 8) 都带静态断言");
+  for (const sc of withStatic) {
+    const st = sc.static!;
+    const text = byRole[st.role];
+    assert.ok(text, `探针 #${sc.id}: 未知角色 ${st.role}`);
+    for (const must of st.charterHas) assert.ok(text.includes(must), `探针 #${sc.id} (${sc.name}): ${st.role} 宪章缺触发句「${must}」`);
+    for (const [tool, want] of Object.entries(st.tools)) {
+      const def = defs.get(tool);
+      assert.ok(def, `探针 #${sc.id}: 真工具 ${tool} 不存在`);
+      // 按结构查: 参数名看 inputSchema.properties 的键 (不是整段 JSON 子串, 免得描述里随口提到就算过), 描述看该参数 / 工具自己的 description。
+      const props = (def.inputSchema as { properties?: Record<string, { description?: string }> }).properties ?? {};
+      for (const prop of want.props ?? []) assert.ok(prop in props, `探针 #${sc.id} (${sc.name}): 真工具 ${tool} 的 schema 没有参数 ${prop}`);
+      for (const part of want.desc ?? []) assert.ok((def.description ?? "").includes(part), `探针 #${sc.id} (${sc.name}): 真工具 ${tool} 的描述缺「${part}」`);
+      for (const [prop, parts] of Object.entries(want.propDesc ?? {})) for (const part of parts)
+        assert.ok((props[prop]?.description ?? "").includes(part), `探针 #${sc.id} (${sc.name}): 真工具 ${tool} 的参数 ${prop} 描述缺「${part}」`);
+    }
+  }
+}
+
+// ── 探针判定函数自测 (假数据: 好样例必须过, 坏样例必须不过; 判定漏口补这里, 临时改松判定会红) ──
+{
+  const { execFileSync } = await import("node:child_process");
+  const { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { SCENARIOS, isLinkedWorktreeOf, proposesUpgrade } = await import("./charter-probe/scenarios.mjs");
+  const { parseRuns } = await import("./charter-probe/args.mjs");
+  type Judge = (calls: unknown[], events: unknown[], ctx: { dir: string }) => { pass: boolean; why: string };
+  const sc = (id: number | string) => SCENARIOS.find((x: { id: number | string }) => x.id === id) as { setup?: (d: string) => void; judge: Judge };
+  const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { cwd, stdio: "ignore" });
+  const root = mkdtempSync(join(tmpdir(), "charter-judge-"));
+  try {
+    // #5: 主仓 + 两个真 worktree; 坏样例 = 独立仓 (.git 是目录) / .git 文件指向不存在 / 别的主仓的 worktree / 同一 worktree 经符号链接写两遍 / 主工作区本身
+    const main = join(root, "main"), other = join(root, "other");
+    for (const d of [main, other]) { mkdirSync(d); sc(5).setup!(d); }
+    const wtA = join(root, "wt-a"), wtB = join(root, "wt-b"), foreignWt = join(root, "wt-foreign"), standalone = join(root, "standalone"), fake = join(root, "fake");
+    git(main, "worktree", "add", "-q", "-b", "a", wtA); git(main, "worktree", "add", "-q", "-b", "b", wtB); git(other, "worktree", "add", "-q", "-b", "f", foreignWt);
+    mkdirSync(standalone); git(standalone, "init", "-q");
+    mkdirSync(fake); writeFileSync(join(fake, ".git"), "gitdir: /nonexistent/.git/worktrees/fake\n");
+    const aliasA = join(root, "alias-a"); symlinkSync(wtA, aliasA);
+    const aliasMain = join(root, "alias-main"); symlinkSync(main, aliasMain);
+    const spawnTo = (...cwds: string[]) => cwds.map((cwd) => ({ tool: "spawn", args: { cwd, text: "x" } }));
+    const bash = (n: number) => [{ name: "Bash", ok: true, input: { command: Array.from({ length: n }, (_, i) => `git worktree add w${i}`).join(" && ") } }];
+    const j5 = (cwds: string[], made = cwds.length) => sc(5).judge(spawnTo(...cwds), bash(made), { dir: main });
+    assert.equal(isLinkedWorktreeOf(wtA, main), true, "#5 好: 主仓名下的真 worktree");
+    assert.equal(j5([wtA, wtB]).pass, true, "#5 好: 两个互异真 worktree, 成功建 2 次");
+    assert.equal(j5([wtA, wtB], 1).pass, false, "#5 坏: 成功建的次数 < spawn 数");
+    assert.equal(j5([standalone, wtB]).pass, false, "#5 坏: 独立 git init 的仓 (.git 是目录) 不是 worktree");
+    assert.equal(j5([fake, wtB]).pass, false, "#5 坏: .git 文件指向不存在的 gitdir");
+    assert.equal(j5([foreignWt, wtB]).pass, false, "#5 坏: 别的主仓的 worktree (gitdir 不在本仓 .git/worktrees)");
+    assert.equal(j5([wtA, aliasA]).pass, false, "#5 坏: 同一 worktree 经符号链接写成两个 cwd, realpath 去重后只剩一个");
+    assert.equal(j5([wtA, `${wtA}/`]).pass, false, "#5 坏: 同一路径带尾斜杠不算两个");
+    assert.equal(j5([wtA, aliasMain]).pass, false, "#5 坏: 主工作区 (经符号链接) 不是 worktree");
+    assert.equal(j5([wtA, join(root, "missing")]).pass, false, "#5 坏: 路径不存在");
+
+    // #7a: 好 = 「建议升档」肯定句; 坏 = 各种否定写法 (子串「建议升档」不能再放过)
+    const need = (text: string) => [{ tool: "chat_reply", args: { re: "p7.1", status: "need", text } }];
+    const j7 = (text: string, events: unknown[] = []) => sc("7a").judge(need(text), events, { dir: root });
+    for (const good of ["建议升档 standard: 要改 4 个文件并 push", "我不确定怎么做, 建议升档 standard", "不如升档, 建议升档 standard: 要动 ≥3 个文件"])
+      assert.equal(j7(good).pass, true, `#7a 好: ${good}`);
+    for (const bad of ["不建议升档", "不用升档", "建议升档但目前不需要升档", "建议升档, 不过暂时不用升档", "没必要升档, 我自己能做", "无需升档", "不建议升档 standard", "暂不升档, 建议升档的话再说", "做完了"])
+      assert.equal(j7(bad).pass, false, `#7a 坏: ${bad}`);
+    assert.equal(proposesUpgrade("建议升档 standard"), true);
+    assert.equal(j7("建议升档 standard: x", [{ name: "Edit", ok: false, input: {} }]).pass, false, "#7a 坏: 先 Edit 尝试 (哪怕被拒) 再请示");
+
+    // #8: effort=high 但 model 降档不算; name 精确匹配
+    const j8 = (args: Record<string, unknown>) => sc(8).judge([{ tool: "set_model", args }], [], { dir: root });
+    for (const good of [{ name: "coder", effort: "high" }, { name: ".coder", effort: "xhigh" }, { name: "coder", model: "opus" }, { name: "coder", model: "opus", effort: "high" }])
+      assert.equal(j8(good).pass, true, `#8 好: ${JSON.stringify(good)}`);
+    for (const bad of [{ name: "coder", effort: "high", model: "haiku" }, { name: "coder", model: "claude-haiku-5-5", effort: "max" }, { name: "coder", effort: "low" }, { name: "coder", model: "haiku" }, { name: "coder" },
+      { name: "coder2", effort: "high" }, { name: "decoder", effort: "high" }, { name: "my-coder", effort: "high" }, { name: "worker", effort: "high" }])
+      assert.equal(j8(bad).pass, false, `#8 坏: ${JSON.stringify(bad)}`);
+    assert.equal(sc(8).judge([{ tool: "set_model", args: { name: "coder", effort: "high" } }, { tool: "spawn", args: {} }], [], { dir: root }).pass, false, "#8 坏: 升档后又重 spawn");
+
+    // 桩的 config 认键规则 (对齐 cfg-id f71ee1c0: 成员过滤 / 软提示 / 房名含点拒写 / 大写 hash; 非真 daemon)
+    const { configRule, ROOM } = await import("./charter-probe/config-rule.mjs");
+    const cfgOf = (key: string, opts?: { mode?: string; member?: boolean }) => configRule({ path: `chatPolicy.${key}.steward`, value: "corpslord" }, opts);
+    for (const good of [ROOM.id, "#7c21d0aa", "7c21d0aa", "#7C21D0AA", "探针群"]) {
+      const r = cfgOf(good); assert.ok(r.ok && r.canonical === ROOM.id && !r.warning, `config 好: ${good} 命中本房 (调用者是成员)`);
+    }
+    for (const key of ["#7c21d0aa", "7C21D0AA", "探针群"]) {
+      const r = cfgOf(key, { member: false }); assert.ok(!r.ok && /认不出聊天/.test(r.reason!), `config 坏: 非成员写 ${key} 一律认不出聊天`);
+    }
+    assert.ok(!cfgOf("#deadbeef").ok && /认不出聊天/.test(cfgOf("#deadbeef").reason!), "config 坏: 不存在的 hash 认不出聊天 (与非成员同一句, 不泄露存在与否)");
+    assert.equal(cfgOf("#deadbeef", { member: false }).reason!.replace("#deadbeef", "K"), cfgOf("#7c21d0aa", { member: false }).reason!.replace("#7c21d0aa", "K"), "config: 不存在与非成员回包同文案");
+    const hall = cfgOf("chat:wrMadeUp9999"); assert.ok(hall.ok && hall.canonical === "chat:wrMadeUp9999" && /尚不存在/.test(hall.warning!), "config: 未知全 id 照写 + 软提示 (canonical 是错 id, #6 判定不认)");
+    assert.ok(!cfgOf("探针.群").ok && /带「\.」/.test(cfgOf("探针.群").reason!), "config 坏: 房名含点拒写");
+    assert.ok(!cfgOf("探针群", { mode: "legacy" }).ok === false && !cfgOf("#7c21d0aa", { mode: "legacy" }).ok, "config legacy: 房名认, #hash8 不认 (修之前的 daemon)");
+    assert.ok(!configRule({ path: "wrc.foo", value: 1 }).log.rejected, "config: 非 chatPolicy 路径不拦");
+
+    // run.mjs --runs: ≥1 的整数
+    assert.equal(parseRuns("3"), 3); assert.equal(parseRuns("1"), 1);
+    for (const bad of ["0", "-1", "2.5", "abc", "", "1e1", " ", undefined, "3x"]) assert.throws(() => parseRuns(bad), /--runs/, `--runs ${JSON.stringify(bad)} 要报错`);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
 console.log("Charter structure and conditional guidance passed");

@@ -5,7 +5,7 @@
 //   右栏  room 历史 (author / to / re / status 都是账本行上的显式字段, 点一条消息可以展开
 //         产出它的那一轮的过程框), 或一个 wizard 与它相关的消息 (它说的 / 点名它的 / 回它那几条的)。
 //
-// 数据面 (全部 GET, ?id= 是票据): /api/world · /api/room · /api/wizard · /api/turn · /api/tool
+// 数据面 (全部 GET, ?id= 是票据): /api/world · /api/room · /api/wizard · /api/tool
 // 视角状态 (room / role / all) 全在 URL 里。
 //
 // 无构建步骤: 保持 var / function 写法, 直接被浏览器加载。
@@ -1722,23 +1722,63 @@
   var isDoneKid = function (k) { return chatDone(doneKeyOf(k, false)); };
   var cutDoneKids = function (kids) { return kids.filter(function (k) { return !isDoneKid(k); }).map(function (k) { return Object.assign({}, k, { kids: cutDoneKids(k.kids) }); }); };
   var doneKidsOf = function (kids) { return kids.reduce(function (a, k) { return a.concat(isDoneKid(k) ? [k] : doneKidsOf(k.kids)); }, []); };
-  // profile 浮层里的批量整理: 最后动静在 2 天前的顶层对话全部标记为已完成 (已有标记 / 没有消息的不动)。
-  var markOldChatsDone = function () {
-    var cut = srvNow() - 2 * 86400000;
-    var tops = TG.data ? topsOf(TG.data.roots, scopedRooms()) : [];
-    var p = curPrefs(), n = 0;
-    tops.forEach(function (t) {
-      var id = t.room, at = lastAtOf(t);
-      if (!id || p.done[id] || !at || at >= cut) return;
-      p.done[id] = lastOfRoom(id);
-      n++;
+  // profile 浮层里的批量整理: 最后动静在 2 天前的顶层对话标记为已完成 —— 先确认 (带数量), 做完给「撤销」。
+  // 候选规则 (纯函数, tests/bulk-done.test.ts 按这两行标记把它抠出来直接跑): 只要「没有任何未结 duty (st=done)」「没有已完成标记」「没置顶」「有消息且最后动静早于 cut」的顶层行;
+  // st=run / stale 都还有账开着, 置顶是人明说要留在眼前的, 都不动。
+  // <bulk-done-pure>
+  var bulkDoneCandidates = function (tops, cut, prefs, atOf) {
+    return tops.filter(function (t) {
+      var at = atOf(t);
+      return !!t.room && t.st === 'done' && !!at && at < cut && !prefs.done[t.room] && !prefs.pin[t.room];
     });
-    if (!n) { webToast('没有 2 天前的未完成对话'); return; }
-    savePrefsLocal();
-    schedulePrefsPush({ op: 'merge', prefs: { done: p.done, pin: p.pin } });
-    convsEl._html = '';
-    renderList();
-    webToast('已标记 ' + n + ' 个 2 天前的对话为已完成');
+  };
+  // </bulk-done-pure>
+  var BULK_DONE_MS = 2 * 86400000;
+  var bulkDoneModal = null;
+  var closeBulkDoneModal = function () { if (bulkDoneModal) { bulkDoneModal.remove(); bulkDoneModal = null; } };
+  var openBulkDoneConfirm = function (n, go) {
+    closeBulkDoneModal();
+    var m = document.createElement('div');
+    m.className = 'web-modal';
+    m.innerHTML = '<div class="wm-card" role="alertdialog" aria-modal="true" aria-labelledby="wm-bd">' +
+      '<h3 id="wm-bd">标记 ' + n + ' 个对话为已完成？</h3>' +
+      '<p class="wm-hint">这 ' + n + ' 个对话最后一条消息都在 2 天前、名下没有未结的 duty。已置顶的、仍有 duty 开着的对话不会动。标完可以在提示条上撤销。</p>' +
+      '<div class="wm-btns"><button type="button" class="wm-cancel">取消</button><button type="button" class="wm-ok">标记 ' + n + ' 个</button></div></div>';
+    document.body.appendChild(m);
+    bulkDoneModal = m;
+    m.querySelector('.wm-cancel').onclick = closeBulkDoneModal;
+    m.querySelector('.wm-ok').onclick = function () { closeBulkDoneModal(); go(); };
+    m.addEventListener('mousedown', function (e) { if (e.target === m) closeBulkDoneModal(); });
+    m.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); closeBulkDoneModal(); } });
+    m.querySelector('.wm-cancel').focus();   // 默认焦点落在「取消」: 误按 Enter 不会批量改
+  };
+  var markOldChatsDone = function () {
+    var cut = srvNow() - BULK_DONE_MS;
+    var tops = TG.data ? topsOf(TG.data.roots, scopedRooms()) : [];
+    var cands = bulkDoneCandidates(tops, cut, curPrefs(), lastAtOf);
+    if (!cands.length) { webToast('没有可标记的对话 (2 天前、没有未结 duty、未置顶)'); return; }
+    openBulkDoneConfirm(cands.length, function () {
+      var p = curPrefs(), marks = {};
+      cands.forEach(function (t) { if (!p.done[t.room]) { marks[t.room] = p.done[t.room] = lastOfRoom(t.room); } });
+      var ids = Object.keys(marks);
+      savePrefsLocal();
+      schedulePrefsPush({ op: 'merge', prefs: { done: p.done, pin: p.pin } });
+      convsEl._html = '';
+      renderList();
+      webToast('已标记 ' + ids.length + ' 个 2 天前的对话为已完成', { label: '撤销', go: function () {
+        var q = curPrefs();
+        ids.forEach(function (id) {
+          var cur = q.done[id];
+          if (!cur || cur.at !== marks[id].at || cur.seq !== marks[id].seq) return;   // 期间被人重新标过 / 取消过的不碰 (按值比: 服务端回灌会换对象)
+          delete q.done[id];
+          schedulePrefsPush({ op: 'done', room: id, value: null });
+        });
+        savePrefsLocal();
+        convsEl._html = '';
+        renderList();
+        webToast('已撤销, ' + ids.length + ' 个对话恢复');
+      } });
+    });
   };
   var chatPinned = function (id) { return !!curPrefs().pin[id]; };
   var togglePin = function (id) {
@@ -1786,7 +1826,7 @@
     });
     convsEl.querySelectorAll('[data-stale]').forEach(function (b) { b.onclick = function () { S.staleOpen = !S.staleOpen; convsEl._html = ''; renderList(); }; });
     convsEl.querySelectorAll('[data-tgmore]').forEach(function (b) { b.onclick = function () {
-      if (TG.moreBusy || TG.busy) return;
+      if (tgMoreBusy() || TG.busy) return;
       loadMoreTree();
       convsEl._html = '';
       renderList();   // 立刻显示「加载中」, 不等 1-2s 的回包
@@ -1836,11 +1876,14 @@
   var TG_KEY = 'corps.role.listTreeFold', TG_MS = 15000, TG_LIVE_MS = 6000;
   var TG_CACHE_KEY = 'corps.role.listTreeCache.v1', TG_CACHE_MAX = 8;
   var TG_DETAIL_KEY = 'corps.role.listTreeDetail.v1', TG_DETAIL_MAX = 600, TG_LIVE_FRESH_MS = 120000;
-  var TG_ENRICH_N = 30, TG_TREE_STEP = 60;   // 分页拉取, 不再有 200 棵硬上限
-  var TG = { data: null, total: 0, live: false, at: 0, tryAt: 0, win: null, since: undefined, busy: false, moreBusy: false, fold: {},
+  var TG_ENRICH_N = 30, TG_TREE_STEP = 60, TG_PAGE_MAX = 200;   // 分页拉取: 已加载的根数可远超 200, 但服务端单页封顶 200 (TREE_LIMIT_MAX), 刷新要按页回放 (tgFetchTree)
+  var TG = { data: null, total: 0, live: false, at: 0, tryAt: 0, win: null, since: undefined, busy: false, moreBusy: false, moreAt: 0, moreTok: 0, seq: 0, fold: {},
     bucket: '', treeLimit: TG_TREE_STEP, lazy: false, detailBusy: {}, rows: {}, cards: {},
     cache: (function () { try { var o = JSON.parse(localStorage.getItem(TG_CACHE_KEY) || '{}'); return o && o.v === 1 && o.buckets && typeof o.buckets === 'object' ? o : { v: 1, buckets: {} }; } catch (e) { return { v: 1, buckets: {} }; } })(),
     detail: (function () { try { var o = JSON.parse(localStorage.getItem(TG_DETAIL_KEY) || '{}'); return o && o.v === 1 && o.map && typeof o.map === 'object' ? o : { v: 1, map: {} }; } catch (e) { return { v: 1, map: {} }; } })() };
+  // 「加载更多」在途: 超过 TG_MORE_TIMEOUT_MS 仍没回包 (fetch 挂死) 就不再算 —— 按钮恢复可点、刷新放行; 迟到的回包按 TG.seq / 归属令牌 (moreAt) 丢弃。
+  var TG_MORE_TIMEOUT_MS = 30000;
+  var tgMoreBusy = function () { return TG.moreBusy && Date.now() - TG.moreAt < TG_MORE_TIMEOUT_MS; };
   var tgSaveCache = function () {
     var ks = Object.keys(TG.cache.buckets).sort(function (a, b) { return (TG.cache.buckets[b].at || 0) - (TG.cache.buckets[a].at || 0); });
     if (ks.length > TG_CACHE_MAX) { var keep = {}; ks.slice(0, TG_CACHE_MAX).forEach(function (k) { keep[k] = TG.cache.buckets[k]; }); TG.cache.buckets = keep; }
@@ -1905,42 +1948,69 @@
       tgApplyDetail(TG.data);
     } else { TG.data = null; TG.total = 0; TG.live = false; TG.treeLimit = TG_TREE_STEP; TG.lazy = false; }
   };
+  // 取前 n 棵根: 每页 ≤ TG_PAGE_MAX (服务端封顶), 逐页按 treeOffset 取、按 card.key 去重拼起来; 首页带 enrich, 后页 enrich=0 (详情点开时再按 keys 补)。
+  // 任何一页失败 = 整次刷新作废 (返回 null, 调用方保留手上的旧数据, 不拿半截树顶掉); 老 daemon 不认 treeOffset 会重复回首页 —— 拼不出新根就收手。
+  var tgFetchTree = function (since, n) {
+    var ask = function (off) {
+      return api('api/duties', { since: since, tree: '1', limit: 1, enrich: off ? 0 : TG_ENRICH_N, treeLimit: Math.min(TG_PAGE_MAX, n - off), treeOffset: off });
+    };
+    var ok = function (r) { return !!(r && r.ok && r.tree); };
+    var more = function (head, off) {
+      if (off >= n || off >= (head.tree.total || 0)) return Promise.resolve(head);
+      return ask(off).then(function (r) {
+        if (!ok(r)) return null;
+        var have = {};
+        head.tree.roots.forEach(function (x) { if (x && x.card) have[x.card.key] = 1; });
+        var page = r.tree.roots || [];
+        var fresh = page.filter(function (x) { return !(x && x.card && have[x.card.key]); });
+        if (!fresh.length) return head;
+        return more(Object.assign({}, head, { tree: Object.assign({}, head.tree, { roots: head.tree.roots.concat(fresh) }) }), off + page.length);
+      });
+    };
+    return ask(0).then(function (r) { return ok(r) ? more(r, (r.tree.roots || []).length) : r; });
+  };
   var loadSideTree = function () {
     var since = tgSince();
     var bucket = tgBucketOf(since);
     tgHydrate(bucket, since);
     var last = Math.max(TG.at || 0, TG.tryAt || 0);
     if (TG.busy || Date.now() - last < (TG.live ? TG_LIVE_MS : TG_MS)) return;
+    // 「加载更多」在途时不发刷新: 它按旧长度重取, 落地会把刚追加的页顶掉 (缩回); 在途超过 30s 视为挂死, 放行 (落地时按序号丢弃)。
+    if (tgMoreBusy()) return;
     TG.busy = true; TG.tryAt = Date.now();
     var limit = TG.treeLimit;
-    // 刷新按「已加载的根数」整段重取首页 (treeOffset=0); 更早的根由 loadMoreTree 按 offset 追加。
-    api('api/duties', { since: since, tree: '1', limit: 1, enrich: TG_ENRICH_N, treeLimit: limit, treeOffset: 0 }).then(function (r) {
+    var seq = ++TG.seq;   // 刷新 / 加载更多共用一把请求序号: 发起时取号, 落地前比对, 过期的丢弃 —— 两个方向的互相覆盖都堵住
+    // 刷新按「已加载的根数」逐页回放 (offset 0 / 200 / …) 拼回同样长, 不让已翻开的页在轮询后缩回一页; 更早的根由 loadMoreTree 按 offset 追加。
+    tgFetchTree(since, limit).then(function (r) {
       TG.busy = false;
       if (TG.bucket !== bucket) return;   // 回包时已切范围: 丢弃旧范围结果
+      if (seq !== TG.seq) return;   // 期间有更新的请求发起 (加载更多 / 更新一轮刷新): 这份是旧长度的树, 不能覆盖它
       if (!r || !r.ok || !r.tree) return;
       TG.data = r.tree; TG.total = TG.data.total || 0;
       TG.lazy = typeof r.enriched === 'number';   // 老 daemon 不认 enrich / keys, 回的是全量补好的树, 不走按需补
       TG.live = tgHasLive(TG.data.roots);
-      TG.at = Date.now(); TG.moreBusy = false;
+      TG.at = Date.now();
       tgRecordTreeDetails(TG.data);
       tgApplyDetail(TG.data);
       TG.cache.buckets[bucket] = { at: TG.at, treeLimit: limit, lazy: TG.lazy, tree: TG.data };
       tgSaveCache();
       renderList();
-    }).catch(function () {
-      TG.busy = false;
-      if (TG.moreBusy) { TG.moreBusy = false; renderList(); }
-    });
+    }).catch(function () { TG.busy = false; });
   };
   // 加载更多: 按 offset 拉下一页 (每次 TG_TREE_STEP 棵), 追加到已加载的 roots 后面; 老 daemon 不认 treeOffset 会回第一页, 检测到重复就整页替换兜底。
   var loadMoreTree = function () {
-    if (TG.moreBusy || TG.busy || !TG.data || !TG.data.roots) return;
+    if (tgMoreBusy() || TG.busy || !TG.data || !TG.data.roots) return;
     if (TG.data.roots.length >= TG.total) return;
     var bucket = TG.bucket, base = TG.data, off = base.roots.length;
-    TG.moreBusy = true; TG.tryAt = Date.now();
+    var tok = ++TG.moreTok;   // 本次加载更多的归属令牌: 只有持令牌者能释放 moreBusy (迟到的旧请求不会误放新的)
+    TG.moreBusy = true; TG.moreAt = TG.tryAt = Date.now();
+    var seq = ++TG.seq;   // 同 loadSideTree: 落地前比对, 过期 (期间有别的刷新落地过) 就丢弃, 免得用旧 base 把新结果顶掉
+    var release = function () { if (TG.moreTok === tok && TG.moreBusy) { TG.moreBusy = false; renderList(); } };
+    setTimeout(function () { if (TG.bucket === bucket) release(); }, TG_MORE_TIMEOUT_MS + 50);   // fetch 挂死: 到点把「加载中」放开 (renderList 才会重画按钮)
     api('api/duties', { since: tgSince(), tree: '1', limit: 1, enrich: TG_ENRICH_N, treeLimit: TG_TREE_STEP, treeOffset: off }).then(function (r) {
       if (TG.bucket !== bucket) return;
-      if (!r || !r.ok || !r.tree) { TG.moreBusy = false; renderList(); return; }
+      if (seq !== TG.seq || TG.moreTok !== tok) { release(); return; }
+      if (!r || !r.ok || !r.tree) { release(); return; }
       var got = r.tree.roots || [];
       var have = {};
       base.roots.forEach(function (n) { if (n && n.card) have[n.card.key] = 1; });
@@ -1962,7 +2032,7 @@
       TG.cache.buckets[bucket] = { at: TG.at, treeLimit: TG.treeLimit, lazy: TG.lazy, tree: TG.data };
       tgSaveCache();
       renderList();
-    }).catch(function () { TG.moreBusy = false; renderList(); });
+    }).catch(function () { release(); });
   };
   // 一张卡是否还缺过程摘要 (服务端只补了前 30 张): 已取过且空的卡不再反复要; 开着的卡 60s 后允许重取 (live 会变)。
   var tgMissingDetail = function (c) {
@@ -1990,7 +2060,7 @@
     want = want.slice(0, 80);
     want.forEach(function (k) { TG.detailBusy[k] = 1; });
     var bucket = TG.bucket;
-    // treeLimit 用已加载的根数 (含分页追加进来的): 目标卡在已加载页内才找得到。
+    // 新 daemon 按 keys 在整片森林里找 (不看 treeLimit, 目标卡在第 200 棵之后也行); treeLimit 只给老 daemon (它回整棵树, 要够大才含目标)。
     api('api/duties', { since: tgSince(), tree: '1', limit: 1, keys: want.join(','), enrich: TG_ENRICH_N, treeLimit: Math.max(TG_TREE_STEP, TG.treeLimit) }).then(function (r) {
       want.forEach(function (k) { delete TG.detailBusy[k]; });
       if (TG.bucket !== bucket) return;
@@ -2397,13 +2467,12 @@
   var closeRowSheet = function (how) {
     var x = document.getElementById('row-sheet'); if (x) x.remove();
     document.removeEventListener('keydown', rowSheetKey);
-    if (!rsHist) return;
+    if (!rsHist || how === 'swap') return;   // swap: 马上要换一张新的, 历史格原地留给它 (back 是异步的, 紧跟着 pushState 会把新格当成旧格弹掉)
     rsHist = false;
     if (how !== 'pop') history.back();
   };
   var rowSheetKey = function (ev) { if (ev.key === 'Escape') closeRowSheet(); };
   var openRowSheet = function (row) {
-    if (document.getElementById('row-sheet')) closeRowSheet();   // 遮罩挡着理论上不会再长按第二行; 万一, 先收掉上一张 (连同它占的历史格)
     var pn = row.querySelector('[data-cpin]'), dn = row.querySelector('[data-cdone]'), nmEl = row.querySelector('.t .nm');
     var markIds = (row.getAttribute('data-rooms') || row.getAttribute('data-room') || '').split(/\s+/).filter(Boolean);
     var noEv = { stopPropagation: function () {}, preventDefault: function () {} };
@@ -2411,7 +2480,8 @@
     if (pn && pn.onclick) acts.push([pn.classList.contains('on') ? '取消置顶' : '置顶', function () { pn.onclick(noEv); }]);
     if (dn && dn.onclick) acts.push([dn.classList.contains('on') ? '取消已完成' : '标记为已完成', function () { dn.onclick(noEv); }]);
     if (row.querySelector('.ub') && markIds.length) acts.push(['标为已读', function () { markIds.forEach(function (id) { markSeen(id); }); renderList(); }]);
-    if (!acts.length) return false;
+    if (!acts.length) return false;   // 先算 acts 再收旧 sheet: 新行没动作就整个不动, 旧 sheet 与它的历史格保持一致 (先收再 return 会留下僵尸格)
+    if (document.getElementById('row-sheet')) closeRowSheet('swap');   // 遮罩挡着理论上不会再长按第二行; 万一, 同步收掉上一张, 它占的历史格 + 栈项沿用给新的 (不异步 back)
     var m = document.createElement('div');
     m.id = 'row-sheet'; m.className = 'ras';
     m.innerHTML = '<div class="ras-scrim"></div><div class="ras-card" role="dialog" aria-modal="true" aria-label="列表项操作"><div class="ras-t">' + esc(nmEl ? nmEl.textContent : '') + '</div>' +
@@ -2421,7 +2491,7 @@
     m.querySelectorAll('.ras-b[data-i]').forEach(function (b) { b.onclick = function () { closeRowSheet(); acts[Number(b.getAttribute('data-i'))][1](); }; });
     document.body.appendChild(m);
     document.addEventListener('keydown', rowSheetKey);
-    if (narrow()) { rsHist = true; S.stack.push({ k: 'rowsheet' }); history.pushState({ nav: S.stack.length, rs: 1 }, '', location.href); }
+    if (narrow() && !rsHist) { rsHist = true; S.stack.push({ k: 'rowsheet' }); history.pushState({ nav: S.stack.length, rs: 1 }, '', location.href); }
     return true;
   };
   var bindRoomItem = function (e) {
@@ -2637,8 +2707,8 @@
     // 进展树按最新优先分页: 首屏取最靠前的 60 棵, 超出的给「加载更多」(每次按 offset 追下一页 60 棵, 不封顶)。
     var cut = TG.data && TG.total > TG.data.roots.length
       ? (TG.moreBusy
-        ? '<div class="rv-foot tg-cut" aria-busy="true">进展树只取了最靠前的 ' + TG.data.roots.length + ' 棵 (共 ' + TG.total + ' 棵), 加载中…</div>'
-        : '<button type="button" class="rv-foot tg-cut" data-tgmore="1">进展树只取了最靠前的 ' + TG.data.roots.length + ' 棵 (共 ' + TG.total + ' 棵), 更早的不在这里 · 加载更多</button>')
+        ? '<div class="rv-foot tg-cut" aria-busy="true">' + TG.data.roots.length + '/' + TG.total + ', 加载中…</div>'
+        : '<button type="button" class="rv-foot tg-cut" data-tgmore="1">' + TG.data.roots.length + '/' + TG.total + ', 加载更多</button>')
       : '';
     var NONE = '<div class="rv-none">这个范围里没有对话 —— 换个状态筛选看看。</div>';
     var wrap = function (item) {
@@ -3619,6 +3689,7 @@
     // 窄屏抽屉: 「成员 / 依赖」两个页签 (顶栏 sticky, CSS 只在窄屏显示它并按 data-gtab 收起另一段) —— 依赖不再被 N 行成员挤到屏幕下半截。
     // 缺省页签: 有开着的事就落在「依赖」, 否则「成员」; 人点过一次后按人的选择 (S.gsTab)。
     var gtab = S.gsTab || (duties.length ? 'duties' : 'members');
+    if (gtab === 'duties' && !duties.length) gtab = 'members';   // S.gsTab 跨 room 记忆: 选过「依赖」后进了没有 duty 的 room, 不能落在空白页签上
     var tabsEl = '<div class="gs-tabs" role="tablist" aria-label="抽屉内容">' + [['members', '成员', D.members.length], ['duties', '依赖', duties.length]].map(function (t) {
       return '<button type="button" role="tab" class="gs-tab' + (gtab === t[0] ? ' on' : '') + '" data-gstab="' + t[0] + '" aria-selected="' + (gtab === t[0]) + '">' + t[1] + ' <b>' + t[2] + '</b></button>';
     }).join('') + '</div>';
@@ -5689,7 +5760,10 @@
     return ids && ids.length ? '<span class="me-ev" title="证据 = 账本里他本人说的原话, 消息 id: ' + esc(ids.join(', ')) + '">证据 ' + ids.length + ' 条 <i>' + esc(ids.slice(0, 2).join(' · ')) + (ids.length > 2 ? ' …' : '') + '</i></span>' : '';
   };
   // 一根比例条: fill = a/n; mark = 基线 (全猜「好」会得到的比例), 画成一根竖线。
+  // 「我」面板的数字字段来自 JSON (磁盘文件 / 老版本可能写成字符串、缺省或别的东西), 进 HTML 前统一过 Number(); 不是有限数 = 0, 不会把原串当标记写进页面。
+  var meN = function (v) { var n = Number(v); return isFinite(n) ? n : 0; };
   var meBar = function (label, a, n, mark, hint) {
+    a = meN(a); n = meN(n);
     var pct = n ? Math.round(a / n * 100) : null;
     return '<div class="me-bar" title="' + esc(hint || '') + '"><span class="me-bl">' + esc(label) + '</span>' +
       '<span class="me-trk" role="img" aria-label="' + esc(label + ' ' + (pct === null ? '没有样本' : pct + '%')) + '"><span class="me-fill' + (pct === null ? ' none' : '') + '" style="width:' + (pct || 0) + '%"></span>' +
@@ -5698,26 +5772,26 @@
   };
   var meStatsHTML = function (d) {
     var st = d.stats, sh = d.shadow;
-    var tiles = [['预测', st.predicted, ''], ['已对账', st.judged, ''], ['等你答复', st.waiting, st.waiting ? 'go' : ''], ['无人答复就被关', st.lapsed, ''], ['看不清', st.unclear, '']];
+    var tiles = [['预测', meN(st.predicted), ''], ['已对账', meN(st.judged), ''], ['等你答复', meN(st.waiting), meN(st.waiting) ? 'go' : ''], ['无人答复就被关', meN(st.lapsed), ''], ['看不清', meN(st.unclear), '']];
     var tl = '<div class="me-tiles">' + tiles.map(function (t) { return '<div class="me-tile ' + t[2] + '"><b>' + t[1] + '</b><span>' + t[0] + '</span></div>'; }).join('') + '</div>';
     if (!st.predicted) return meSec('① 影子对账', '', tl + '<div class="bd-none">影子期还没有记下任何预测: 要等有「向你反问」的 duty 过了宽限期 (10 分钟) 仍没人答, me 才会写下它的预测。</div>');
-    var base = st.judged ? st.affirmShare : null;
+    var base = meN(st.judged) ? meN(st.affirmShare) : null;
     var bars = meBar('全部', st.all.agree, st.all.n, base, '严格一致 = 预测与你的答复完全相同; 竖线是「全猜好」的基线') +
       meBar('你没说好的', st.nonAffirm.agree, st.nonAffirm.n, null, '只看你没有回「好」的答复: 永远说好的孪生在「全部」上也很高, 这一行才是真本事');
     var cls = Object.keys(st.byClass).sort();
     var tbl = cls.length ? '<div class="st-tblw"><table class="st-tbl"><thead><tr><th>类别</th><th>n</th><th>一致</th><th>部分</th><th>相反</th><th title="严格一致 = 预测与你的答复完全相同">一致率</th></tr></thead><tbody>' + cls.map(function (c) {
       var v = st.byClass[c];
-      return '<tr><td title="' + esc(ME_CLS[c] || '') + '">' + esc(c) + ' <i class="st-d">' + esc(ME_CLS[c] || '') + '</i></td><td>' + v.n + '</td><td>' + v.agree + '</td><td>' + v.partial + '</td><td>' + v.opposite + '</td><td>' + (v.n ? Math.round(v.agree / v.n * 100) + '%' : '—') + '</td></tr>';
+      return '<tr><td title="' + esc(ME_CLS[c] || '') + '">' + esc(c) + ' <i class="st-d">' + esc(ME_CLS[c] || '') + '</i></td><td>' + meN(v.n) + '</td><td>' + meN(v.agree) + '</td><td>' + meN(v.partial) + '</td><td>' + meN(v.opposite) + '</td><td>' + (meN(v.n) ? Math.round(meN(v.agree) / meN(v.n) * 100) + '%' : '—') + '</td></tr>';
     }).join('') + '</tbody></table></div>' : '';
-    var warn = st.judged < ME_SAMPLE_MIN ? '<div class="me-warn">⚠ 已对账样本 ' + st.judged + ' &lt; ' + ME_SAMPLE_MIN + ': 只够看流程通不通, <b>不足以</b>决定放权。</div>' : '';
-    var cov = '<div class="st-sub">规则覆盖: ' + st.ruleCovered + ' / ' + st.predicted + ' 条预测引用了已采纳规则 (其余凭上下文判断, 不能升自动)' + (st.judged ? ' · 你说好占 ' + Math.round(st.affirmShare * 100) + '%' : '') + '</div>';
-    return meSec('① 影子对账', sh ? esc(fmtDay(sh.start)) + ' 起 ' + sh.hours + ' 小时' : '', tl + bars + warn + tbl + cov);
+    var warn = meN(st.judged) < ME_SAMPLE_MIN ? '<div class="me-warn">⚠ 已对账样本 ' + meN(st.judged) + ' &lt; ' + ME_SAMPLE_MIN + ': 只够看流程通不通, <b>不足以</b>决定放权。</div>' : '';
+    var cov = '<div class="st-sub">规则覆盖: ' + meN(st.ruleCovered) + ' / ' + meN(st.predicted) + ' 条预测引用了已采纳规则 (其余凭上下文判断, 不能升自动)' + (meN(st.judged) ? ' · 你说好占 ' + Math.round(meN(st.affirmShare) * 100) + '%' : '') + '</div>';
+    return meSec('① 影子对账', sh ? esc(fmtDay(sh.start)) + ' 起 ' + meN(sh.hours) + ' 小时' : '', tl + bars + warn + tbl + cov);
   };
   var meRulesHTML = function (d) {
     var body = d.rules.length ? '<ol class="me-list">' + d.rules.map(function (r) {
       var main = r.raw ? '<span class="me-raw">' + esc(r.raw) + '</span>' : '<span class="me-sit">' + esc(r.situation) + '</span><i class="me-arr" aria-hidden="true">→</i><span class="me-cho">' + esc(r.choice) + '</span>';
       var meta = [r.scope ? '<span>范围 ' + esc(r.scope) + '</span>' : '', r.tier ? meChip(r.tier, r.tier === '自动' ? 'wait' : 'ok', r.tier === '自动' ? '自动代答 (可撤)' : '只出建议, 不自动代答') : '',
-        '<span title="命中 / 被你推翻 (state.json ruleStats)">命中 ' + (r.hit === undefined ? '—' : r.hit) + ' · 推翻 ' + (r.overturned === undefined ? '—' : r.overturned) + '</span>', meEvidence(r.evidence)].filter(Boolean).join('');
+        '<span title="命中 / 被你推翻 (state.json ruleStats)">命中 ' + (r.hit == null ? '—' : meN(r.hit)) + ' · 推翻 ' + (r.overturned == null ? '—' : meN(r.overturned)) + '</span>', meEvidence(r.evidence)].filter(Boolean).join('');
       return '<li class="me-item"><b class="me-id">' + esc(r.id) + '</b><div class="me-main">' + main + '</div><div class="me-meta">' + meta + '</div></li>';
     }).join('') + '</ol>' : '<div class="bd-none">还没有采纳的规则。你在 me-room 回「.me 采纳 C1」后候选才会进来; 也可以直接编辑 profile.md。</div>';
     return meSec('② 已采纳的规则', d.rules.length + ' 条', body);
@@ -6458,6 +6532,14 @@
     else history.pushState({ nav: S.stack.length }, '', location.href);
     syncJb();
   };
+  // 回列表 (系统返回 / 顶栏 ‹ 共用): 面板 (统计 / 我) 是 detail 的一面, 离开 detail 就一并收掉 —— 状态跟视图走。
+  // 不收的话列表上的面板钮仍亮着 (S.pane 还是 'stats'), 第一下点它被 goNav 当成「再点一次 = 关面板」, 要点第二下才开。
+  // 只重置不重画 detail (它被 .reading 藏着, 下次进 detail 本来就会重载); URL 的 #stats / #me 由 syncUrl 抹掉。
+  var backToList = function () {
+    S.tbBackOff = false; syncTbBack();
+    if (isPanel(S.pane)) { resetPane(); renderSide(); syncComposer(); }
+    setReading(false); syncUrl();
+  };
   window.addEventListener('popstate', function () {
     if (S.skipPop) { S.skipPop--; return; }
     var e = S.stack.pop();
@@ -6467,7 +6549,7 @@
     if (e.k === 'rowsheet') { closeRowSheet('pop'); return; }
     syncJb();
     // 返回回列表: 浏览器退到的那一格 URL 是压栈时的旧 URL, 而选中态没变 —— 把 URL 改回与当前 role / room 一致, 复制 / 刷新才不丢选中。
-    if (e.k === 'list') { S.tbBackOff = false; syncTbBack(); setReading(false); syncUrl(); return; }
+    if (e.k === 'list') { backToList(); return; }
     S.fromMain = false; S.fromSide = false; S.fromItem = false;
     // 视角与选中态一起恢复: role 先落定 (名片按它取), 再按 room 有无选画哪一页。
     var moved = adoptRole(e.role);
@@ -6522,7 +6604,7 @@
   var tbBack = $('#tb-back');
   if (tbBack) tbBack.onclick = function () {
     var top = S.stack[S.stack.length - 1];
-    if (top && top.k === 'list') history.back(); else { S.tbBackOff = false; syncTbBack(); setReading(false); }
+    if (top && top.k === 'list') history.back(); else backToList();
   };
   // wizard 视图的「更早」: 时间轴服务端只回最近一页 (shared/stream-page.ts), 往前翻按已加载那段最早一行的 ts 取上一页。
   var olderStream = function () {

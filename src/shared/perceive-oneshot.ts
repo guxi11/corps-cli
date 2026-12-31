@@ -64,3 +64,38 @@ export const parseVerdict = (raw: string): PerceiveVerdict | undefined => {
   }
   return undefined;
 };
+
+export type PerceiveModeCfg = "auto" | "oneshot" | "pane";
+
+/** 这次唤醒 perceptron 用哪种判法 (与 judgeDriver 同型: 一次纯判定, 不满足就回 pane)。
+ *  auto = 后端有一次性 (-p) 模式就 oneshot, 否则 pane; 显式 oneshot 而后端没有 = 回 pane 并带一句告警
+ *  (不然每条人话都「失败 → 转 host」, 实际全转 host)。warn 只在这种配置错位时有。 */
+export const judgePerceiveMode = (cfg: PerceiveModeCfg, backend: { name: string; hasOneShot: boolean }): { mode: "oneshot" | "pane"; warn?: string } =>
+  cfg === "pane" ? { mode: "pane" }
+  : backend.hasOneShot ? { mode: "oneshot" }
+  : cfg === "oneshot" ? { mode: "pane", warn: `wrc.channel.monitor.mode=oneshot 但后端 ${backend.name} 没有一次性 (-p) 模式, perceptron 回常驻 pane 模式` }
+  : { mode: "pane" };
+
+// ── 设置隔离的连续失败告警 (纯判定 + 小状态机) ────────────────────────────
+// isolateSettings 给 claude 加了 `--setting-sources project`: 若用户把 API 地址 / key / apiKeyHelper 放在
+// ~/.claude/settings.json, 隔离之后判决会一直连不上, 表现只是每条人话都「失败 → 转 host」。单次失败看不出来,
+// 连续 N 次才值得提醒 (一段连续失败只告一次, 成功一次清零并重新武装)。
+
+/** 隔离是否实际生效: 只有 claude 后端且开关开着才会带 `--setting-sources` (其余后端不加, 见 daemon/index.ts)。 */
+export const isolationActive = (backendName: string, isolateSettings: boolean): boolean => backendName === "claude" && isolateSettings;
+
+export const SETTINGS_HINT = "isolateSettings 开着, 若 API 地址 / key / apiKeyHelper 在 ~/.claude/settings.json 请关掉 (wrc.channel.monitor.isolateSettings=false)";
+export const STREAK_WARN_AT = 3;
+
+export interface FailStreak { fails: number; warned: boolean }
+export const FRESH_STREAK: FailStreak = { fails: 0, warned: false };
+
+/** 记一次判决结果: ok = 调用走通 (含判决被拒, 那是账本状态问题, 不是设置问题) → 清零并重新武装;
+ *  失败 → 计数 +1, 连续达 `at` 且 `armed` (隔离实际生效) 且这段还没告过 → warn。
+ *  armed=false 时不标记「已告」: 之后若开了隔离、失败仍在继续, 下一次失败就会告。 */
+export const stepStreak = (s: FailStreak, ok: boolean, armed: boolean, at: number = STREAK_WARN_AT): { next: FailStreak; warn: boolean } => {
+  if (ok) return { next: FRESH_STREAK, warn: false };
+  const fails = s.fails + 1;
+  const warn = armed && !s.warned && fails >= at;
+  return { next: { fails, warned: s.warned || warn }, warn };
+};

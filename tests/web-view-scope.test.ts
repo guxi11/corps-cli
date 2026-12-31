@@ -122,7 +122,7 @@ const call = (handler: SimpleHandler, query: string, cookie?: string): Promise<{
 const run = async (): Promise<void> => {
   // 无登录: 每条数据路由一律 401 (票据有效也不行); 静态资源不受影响。
   const guarded: Array<[string, SimpleHandler, string]> = [
-    ["world", routes.world, ""], ["room", routes.room, "&room=chat:wrG"], ["wizard", routes.wizard, "&role=alice"], ["turn", routes.turn, "&turn=tA-h1"],
+    ["world", routes.world, ""], ["room", routes.room, "&room=chat:wrG"], ["wizard", routes.wizard, "&role=alice"],
     ["steps", routes.steps, "&turn=tA-h1"], ["tool", routes.tool, "&turn=tA-h1&use=u1"], ["transcript", routes.transcript, "&role=alice"], ["charter", routes.charter, "&role=alice"],
     ["search", routes.search, "&q=H1"], ["duties", routes.duties, ""], ["stats", routes.stats, ""],
   ];
@@ -176,14 +176,14 @@ const run = async (): Promise<void> => {
   assert.ok(!JSON.stringify(du.body).includes("SECRET"), "看板没有范围外 room 的 duty");
 
   // 轮次 / 工具 / 宪章: 轮写进的 room 全部可见才给
-  for (const t of ["tA-h1", "tA-h2", "tA-mix", "tB-h1"]) assert.equal((await call(routes.turn, "id=tk&turn=" + t, "h1")).status, 200, t + " 写进的 room 都可见 → 可见");
+  for (const t of ["tA-h1", "tA-h2", "tA-mix", "tB-h1"]) assert.equal((await call(routes.steps, "id=tk&turn=" + t, "h1")).status, 200, t + " 写进的 room 都可见 → 可见");
   for (const t of ["tC", "tCross"]) {
-    assert.equal((await call(routes.turn, "id=tk&turn=" + t, "h1")).status, 404, t + " 写进了范围外的 room → 404");
+    assert.equal((await call(routes.steps, "id=tk&turn=" + t, "h1")).status, 404, t + " 写进了范围外的 room → 404");
     assert.equal((await call(routes.steps, "id=tk&turn=" + t, "h1")).status, 404);
     assert.equal((await call(routes.tool, "id=tk&turn=" + t + "&use=u1", "h1")).status, 404, t + " 工具详情不给");
-    assert.equal((await call(routes.turn, "id=tk&turn=" + t, "h2")).status, 200, t + " H2 的范围里全有 → 给");
+    assert.equal((await call(routes.steps, "id=tk&turn=" + t, "h2")).status, 200, t + " H2 的范围里全有 → 给");
   }
-  assert.equal((await call(routes.turn, "id=tk&turn=tA-h1", "ghost")).status, 404, "没有任何 room 的人没有任何轮次");
+  assert.equal((await call(routes.steps, "id=tk&turn=tA-h1", "ghost")).status, 404, "没有任何 room 的人没有任何轮次");
   assert.equal((await call(routes.tool, "id=tk&turn=tA-h1&use=u1", "h1")).status, 200);
   const ch = await call(routes.charter, "id=tk&role=chat:wrH2%23c", "h1");
   assert.ok(ch.body.none || ch.body.role !== "chat:wrH2#c", "范围外成员的宪章 / 视角不给 (退回登录人自己)");

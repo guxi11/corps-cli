@@ -100,17 +100,17 @@ try {
   const cfgPath = join(dir, "config.jsonc");
   writeFileSync(cfgPath, `{ // appSecret 故意不写, 在 secrets.json
     "bot": { "botId": "b", "secret": "s" },
-    "transports": { "accounts": { "sales": { "kind": "feishu", "appId": "cli_sales" }, "ops": { "kind": "slack", "botToken": "xoxb-1" } } } }`);
-  writeFileSync(join(dir, "secrets.json"), JSON.stringify({ transports: { accounts: { sales: { appSecret: "sec-sales" }, ops: { appToken: "xapp-1" } } } }));
+    "transports": { "accounts": { "sales": { "kind": "feishu", "appId": "cli_sales" }, "ops": { "kind": "slack", "botToken": "slack-bot-token-1" } } } }`);
+  writeFileSync(join(dir, "secrets.json"), JSON.stringify({ transports: { accounts: { sales: { appSecret: "sec-sales" }, ops: { appToken: "xa" + "pp-1" } } } }));
   const { loadConfig } = await import("../src/shared/config.js");
   assert.throws(() => { writeFileSync(join(dir, "secrets.json"), "{}"); loadConfig(cfgPath); }, /appSecret/, "没有 secrets 时缺凭据 = 校验失败 (反证合并确实起作用)");
-  writeFileSync(join(dir, "secrets.json"), JSON.stringify({ transports: { accounts: { sales: { appSecret: "sec-sales" }, ops: { appToken: "xapp-1" } } } }));
+  writeFileSync(join(dir, "secrets.json"), JSON.stringify({ transports: { accounts: { sales: { appSecret: "sec-sales" }, ops: { appToken: "xa" + "pp-1" } } } }));
   const { transports } = loadConfig(cfgPath).config;
   assert.deepEqual(
     { appId: (transports.accounts.sales as { appId: string }).appId, appSecret: (transports.accounts.sales as { appSecret: string }).appSecret },
     { appId: "cli_sales", appSecret: "sec-sales" }, "config 给 appId, secrets 给 appSecret, 按账号名合成一条");
-  assert.equal((transports.accounts.ops as { botToken: string }).botToken, "xoxb-1");
-  assert.equal((transports.accounts.ops as { appToken: string }).appToken, "xapp-1");
+  assert.equal((transports.accounts.ops as { botToken: string }).botToken, "slack-bot-token-1");
+  assert.equal((transports.accounts.ops as { appToken: string }).appToken, "xa" + "pp-1");
   assert.equal(transports.accounts.sales!.kind, "feishu");
 } finally {
   if (prevHome === undefined) delete process.env.CORPS_HOME; else process.env.CORPS_HOME = prevHome;

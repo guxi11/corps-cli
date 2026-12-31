@@ -7,7 +7,7 @@
 
 | 问题 | 官方文档结论 | caps / 实现 |
 |---|---|---|
-| 收事件 + 点击是否都走 WebSocket、无需公网 | 是。Socket Mode 把 Events API **与** interactivity 都经 `apps.connections.open` 换来的 WS 送达, 不需要 Request URL; 需要 app-level token (`xapp-…`); 同时最多 10 条连接, 连接每隔数小时 `refresh_requested` 要换新 URL; Socket Mode 的 app 不能上架 Marketplace。[using-socket-mode](https://docs.slack.dev/apis/events-api/using-socket-mode) | `@slack/socket-mode` 自带自动重连 / 换连接; `connected`/`disconnected` → `lifecycle up/down` |
+| 收事件 + 点击是否都走 WebSocket、无需公网 | 是。Socket Mode 把 Events API **与** interactivity 都经 `apps.connections.open` 换来的 WS 送达, 不需要 Request URL; 需要 app-level token (`xapp 系列 App Token`); 同时最多 10 条连接, 连接每隔数小时 `refresh_requested` 要换新 URL; Socket Mode 的 app 不能上架 Marketplace。[using-socket-mode](https://docs.slack.dev/apis/events-api/using-socket-mode) | `@slack/socket-mode` 自带自动重连 / 换连接; `connected`/`disconnected` → `lifecycle up/down` |
 | 3 秒内 ack | 「3 秒」的措辞只出现在 HTTP 派发 (`200 OK within 3 seconds`) [handling-user-interaction](https://docs.slack.dev/interactivity/handling-user-interaction); Socket Mode 页只说「每个 envelope 都要用 `envelope_id` 回包, Slack 才知道要不要重发」。 | 不赌时限: 收到即 ack (`void ack()` 在任何处理之前), 被过滤 / 去重的事件也 ack |
 | 话题回复 | `chat.postMessage` 的 `thread_ts` (+ 可选 `reply_broadcast`); 顶层发一条即话题根, 其 `ts` 就是后续 `thread_ts`。[chat.postMessage](https://docs.slack.dev/reference/methods/chat.postMessage) | `threads:true` `createThread:true`; room `slack:thread:<C>/<ts>` |
 | `chat.update` 时限 | 机器人可改自己发的消息; **文档没有时限**; 唯一相关错误是 `edit_window_closed` = 「团队的消息编辑设置不允许」。改带 `blocks` 的消息会按新 `blocks` 重画 (传 `blocks: []` 才清掉旧块)。[chat.update](https://docs.slack.dev/reference/methods/chat.update) | `cardUpdateWindowMs: null` (设计稿写「~无限」, 改为「无文档化时限」); 失败 (含 `edit_window_closed` / `message_not_found`) → `updateCard` 返回 false |
@@ -29,13 +29,13 @@
 ## 真机冒烟: admin 要在 Slack app 里配什么
 
 1. **Socket Mode**: Settings → Socket Mode → Enable。
-2. **App-level token**: Basic Information → App-Level Tokens → 生成, scope `connections:write` → `xapp-…`。
+2. **App-level token**: Basic Information → App-Level Tokens → 生成, scope `connections:write` → `xapp 系列 App Token`。
 3. **Bot Token Scopes** (OAuth & Permissions): `chat:write` · `app_mentions:read` · `channels:history` · `groups:history` · `im:history` · `mpim:history` · `im:write` (首次主动给人发 DM 要 `conversations.open`) · `files:read` · `files:write` · `users:read` (人名解析)。
 4. **Event Subscriptions** → Subscribe to bot events: `app_mention` · `message.channels` · `message.groups` · `message.im` · `message.mpim` (Socket Mode 下不用填 Request URL)。只订 `app_mention` 也能跑, 但群里没 @ 的话就收不到 (host 接待无点名人话需要 `message.*`)。
 5. **Interactivity & Shortcuts**: 打开 (按钮 / 选择卡的 `block_actions` 靠它; Socket Mode 下不用填 Request URL)。
 6. **App Home**: 打开 Messages Tab, 勾「Allow users to send Slash commands and messages from the messages tab」(否则 DM 里不能给机器人发话)。
 7. 安装到工作区, 把机器人拉进要用的频道 (`/invite @bot`)。
-8. 凭据放 `secrets.json`: `{"transports":{"slack":{"botToken":"xoxb-…","appToken":"xapp-…"}}}`; `botName` 可留空 (按 `auth.test` 取的 user id 判 @)。
+8. 凭据放 `secrets.json`: `{"transports":{"slack":{"botToken":"xox 系列 Bot Token","appToken":"xapp 系列 App Token"}}}`; `botName` 可留空 (按 `auth.test` 取的 user id 判 @)。
 
 冒烟项: 频道 @ 机器人 (只来一条) → 回话题 · DM → 占位覆盖 · 审批卡点 ✅/❌ (卡变灰字) · askq 多选 + 哨兵项 + 提交 (**验 `selected_options`**) · 发图 / 文件进来能下载 · `createThread` 开帖 · 机器人发图 / 文件进话题 · 超长回复分块 · 断网重连。
 
