@@ -193,35 +193,38 @@ export const briefRowOf = (cand: Pick<Candidate, "id" | "briefedAt">, meRoom: st
 
 const idMentioned = (text: string, id: string): boolean => new RegExp(`(^|[^A-Za-z0-9])${id}(?![0-9])`, "i").test(text);
 const squash = (t: string): string => t.replace(/\s+/g, "");
+/** 去掉入站 quote 渲染出的 `> …` 引用行: 引用的是别人 (可能是成员) 的话, 编号 / 改写文字只认他自己写的那部分。 */
+export const stripQuote = (t: string): string => t.split("\n").filter((l) => !/^\s*>/.test(l)).join("\n");
 
 /** 采纳 / 驳回候选 cand 的证据行 ev 为什么不成立 (空串 = 成立)。三条都要过, 缺一不可:
- *   ① 本人写的、不是 .me 代发, 且发生在 me-room (不是别的群里一句「好」);
+ *   ① 本人写的、不是 .me 代发, 且发生在 me-room 或他自己的单聊 dmRoom (不是别的群里一句「好」; 单聊只有他一个人说话, 作者判据看账本 author, 成员 / 转述伪造不了);
  *   ② 晚于简报那一行 (简报行必须在账本里找得到);
- *   ③ 这句话是冲着这条候选说的: `re` 指向简报行, 或正文点了候选编号 (「采纳 C1」) ——
+ *   ③ 这句话是冲着这条候选说的: `re` 指向简报行, 或他自己写的正文 (不含 `>` 引用行) 点了候选编号 (「采纳 C1」) ——
  *      一句泛泛的「好」不指向任何东西, 不算点头。
  *  改写 (--text): 改写后的规则文字必须原样出现在这句话里 (忽略空白), 即「改 C2 为 …」是他自己写的, 不是 me 代他编的。 */
 export const evidenceError = (
-  cand: Pick<Candidate, "id" | "briefedAt">, ev: EvRow | undefined, meRoom: string, rows: readonly EvRow[], rewrite?: string,
+  cand: Pick<Candidate, "id" | "briefedAt">, ev: EvRow | undefined, meRoom: string, rows: readonly EvRow[], rewrite?: string, dmRoom?: string,
 ): string => {
   if (!ev) return "账本里查不到这行";
   if (!ev.byUser || ev.proxy) return "要的是他本人写的一行 (不是成员、也不是 .me 代发)";
-  if (ev.room !== meRoom) return `必须是他在自己的 me-room (${meRoom}) 里写的, 这行在 ${ev.room}`;
+  if (ev.room !== meRoom && ev.room !== dmRoom) return `必须是他在自己的 me-room (${meRoom})${dmRoom ? ` 或单聊 (${dmRoom})` : ""} 里写的, 这行在 ${ev.room}`;
   const brief = briefRowOf(cand, meRoom, rows);
   if (!brief) return `me-room 里找不到 ${cand.id} 的简报行 (简报要原样 chat_say 进 ${meRoom})`;
   if (ev.at <= brief.at) return "要晚于简报那一行";
-  if (!(ev.re ?? []).includes(brief.id) && !idMentioned(ev.text, cand.id)) return `这句话没指向 ${cand.id}: 要引用简报那一行, 或正文点名「${cand.id}」`;
-  if (rewrite && !squash(ev.text).includes(squash(rewrite))) return "改写后的规则文字必须是他自己在这句话里写的原文 (--text 要逐字出现在证据行里)";
+  const own = stripQuote(ev.text);
+  if (!(ev.re ?? []).includes(brief.id) && !idMentioned(own, cand.id)) return `这句话没指向 ${cand.id}: 要引用简报那一行, 或正文点名「${cand.id}」`;
+  if (rewrite && !squash(own).includes(squash(rewrite))) return "改写后的规则文字必须是他自己在这句话里写的原文 (--text 要逐字出现在证据行里)";
   return "";
 };
 
 export const ruleLine = (id: string, c: Candidate, choice = c.choice): string =>
   `- ${id} · 情境: ${c.situation} · 选择: ${choice} · 范围: ${c.scope || "全部"} · 档位: 建议 · 证据: ${c.evidence.join(",")}`;
 
-/** 简报正文: 编号 + 情境 → 选择 + 证据数。人回「.me 采纳 C1 C3 / .me 改 C2 为 … / .me 驳回 C4」(带 `.me` 才落进 me-room, 才算数)。 */
+/** 简报正文: 编号 + 情境 → 选择 + 证据数。人在自己的单聊 (或 me-room) 回「采纳 C1 C3 / 改 C2 为 … / 驳回 C4」。 */
 export const briefText = (cs: readonly Candidate[]): string => [
   `**我从你过去的答复里学到 ${cs.length} 条候选规则** (只是候选, 你点头才写进 profile.md; 采纳后档位是「建议」, 不会自动代答)`,
   ...cs.map((c) => `- ${c.id} · ${c.situation} → ${c.choice} (范围 ${c.scope || "全部"} · 证据 ${c.evidence.length} 条)`),
-  "请在这里回「.me 采纳 C1 C3」/「.me 改 C2 为 …」/「.me 驳回 C4」(要点名编号, 或引用本条; 带 `.me` 才会落进你的 me-room, 别处的话不算点头); 也可以直接编辑 profile.md。",
+  "请在这个单聊里直接回「采纳 C1 C3」/「改 C2 为 …」/「驳回 C4」(要点名编号, 不必带 .me; 在别的群里说的不算点头); 也可以直接编辑 profile.md。",
 ].join("\n");
 
 // ── 历史对子: need → 人的答复 (蒸馏原料) ─────────────────────────────

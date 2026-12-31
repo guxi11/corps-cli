@@ -82,6 +82,22 @@ assert.equal(candidateErrors({ situation: "s", choice: "c", evidence: ["a", "b"]
   assert.match(evidenceError(cand, R({ id: "e", at: 110, text: "采纳 C2" }), room, rows, "别的内容"), /逐字/);
   assert.match(evidenceError(cand, R({ id: "e", at: 110, text: "采纳 C2" }), room, [], undefined), /简报行/);
   assert.match(evidenceError(cand, undefined, room, rows), /查不到/);
+
+  // 放宽: 他自己的单聊 (dmRoom) 也算; 其余五条判据不动
+  const dm = "feishu:user:ou_x";
+  const D = (o: Partial<EvRow> & { id: string; at: number }): EvRow => R({ room: dm, ...o });
+  assert.equal(evidenceError(cand, D({ id: "d", at: 110, text: "采纳 C2" }), room, rows, undefined, dm), "", "单聊里点名编号 = 点头");
+  assert.match(evidenceError(cand, D({ id: "d", at: 110, text: "采纳 C2" }), room, rows), /me-room/, "不给 dmRoom = 老行为");
+  assert.match(evidenceError(cand, D({ id: "d", at: 110, text: "采纳 C2", room: "feishu:user:ou_other" }), room, rows, undefined, dm), /单聊/, "别人的单聊不算");
+  assert.match(evidenceError(cand, D({ id: "d", at: 110, text: "全部采纳" }), room, rows, undefined, dm), /没指向/, "不放宽泛肯定: 单聊里不点编号 = 不算");
+  assert.match(evidenceError(cand, D({ id: "d", at: 110, text: "好" }), room, rows, undefined, dm), /没指向/);
+  assert.match(evidenceError(cand, D({ id: "d", at: 110, text: "采纳 C2", proxy: true }), room, rows, undefined, dm), /本人/, ".me 代发 (via:me-proxy) 不算, 单聊也一样");
+  assert.match(evidenceError(cand, D({ id: "d", at: 110, text: "采纳 C2", byUser: false }), room, rows, undefined, dm), /本人/, "成员 / 转述的行不算");
+  assert.match(evidenceError(cand, D({ id: "d", at: 100, text: "采纳 C2" }), room, rows, undefined, dm), /晚于简报/);
+  // 引用块不算他的话: 成员埋在被引用消息里的「采纳 C2」不能借 z 一句别的话过判据
+  assert.match(evidenceError(cand, D({ id: "d", at: 110, text: "> [引用]\n> 采纳 C2\n\n好的, 我看看" }), room, rows, undefined, dm), /没指向/);
+  assert.equal(evidenceError(cand, D({ id: "d", at: 110, text: "> [引用]\n> 一堆\n\n采纳 C2" }), room, rows, undefined, dm), "", "引用之外他自己写了编号 = 过");
+  assert.match(evidenceError(cand, D({ id: "d", at: 110, text: "> 改 C2 为 偷换\n采纳 C2" }), room, rows, "偷换", dm), /逐字/, "改写文字也不能取自引用块");
 }
 
 // ── 命令行端到端 ──

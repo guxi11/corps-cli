@@ -258,7 +258,10 @@ export const meRowMirror = async (row: MsgRow, cover: MsgRow | undefined, d: MeM
   if (!text && !files.length) return false;
   const plain = text || (files.length ? "📎 " + files.map((f) => f.name).join(", ") : "");
   // 发生地: re 到的人话行 > me-room 最近一句人话行 (定时 / 主动发言没有 re, 人当前在哪就回哪) > 下面回用户单聊。
-  const said = (row.re ?? []).map((id) => d.rowById?.(row.room, id)).find((r) => r?.author.kind === "human" && r.src)
+  // 例外: 无 re 且 `to` 点名了用户本人 = 主动简报 / 每日摘要, 发到他的单聊 (不查最近的发生地: 那常是他随口 .me 过的某个帖, 简报发进去等于丢了)。
+  // 仍是 me 自己的话 (本函数出站, 不进单聊账本): 不是 z 的话, 也不唤醒单聊里的 host。
+  const toUser = !row.re?.length && (row.to ?? []).some((t) => t.kind === "human" && t.id.trim() === meUserOf(row.room));
+  const said = toUser ? undefined : (row.re ?? []).map((id) => d.rowById?.(row.room, id)).find((r) => r?.author.kind === "human" && r.src)
     ?? d.latestSaid?.(row.room);
   // 标注只在这里加一次; 正文里模型自己抄进来的先剥掉 (stripMeMark)。
   const md = roomBubble(authorTarget, (stripMeMark(plain) || plain) + "\n\n" + meMark());
