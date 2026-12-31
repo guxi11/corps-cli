@@ -1314,9 +1314,11 @@
       var holder = hostRoot ? hostRoot.card.holder : g.roots[0] ? g.roots[0].card.holder : host || asker;
       // 同一 room 里没有 for 血缘、各自成根的账 (如 reload 后派活丢了 for): 持有人不同于顶层的根也当成员行, 不静默丢。
       var rest = g.roots.filter(function (r) { return !sameWho(r.card.holder, holder); });
-      var kids = kidsOf(g.roots.reduce(function (a, r) { return a.concat(r.children); }, []).concat(g.moved, rest), 1, g.room);
+      // 作成员行的根 (rest) 连同它自己的下游整棵交给 kidsOf: 这里只展开「持有人 = 顶层持有人」的根的下游, 否则 rest 根的子树会被画两遍 (一次在顶层下, 一次在它自己那一行下)。
+      var own = g.roots.filter(function (r) { return rest.indexOf(r) < 0; });
+      var kids = kidsOf(own.reduce(function (a, r) { return a.concat(r.children); }, []).concat(g.moved, rest), 1, g.room);
       // n / m = 服务端数的下游总账数 / 已交代数 (按账, 不按并过的成员行); 归并来的根自己也是下游的一条账。
-      var nm = g.roots.reduce(function (a, r) { return { n: a.n + (r.descendants || 0), m: a.m + (r.closed || 0) }; }, { n: 0, m: 0 });
+      var nm = own.reduce(function (a, r) { return { n: a.n + (r.descendants || 0), m: a.m + (r.closed || 0) }; }, { n: 0, m: 0 });
       nm = g.moved.concat(rest).reduce(function (a, r) { return { n: a.n + 1 + (r.descendants || 0), m: a.m + (cardDone(r.card) ? 1 : 0) + (r.closed || 0) }; }, nm);
       return Object.assign({ key: g.room, depth: 0, room: g.room, rooms: [], ck: g.roots.map(function (r) { return r.card.key; }), kids: kids, holder: holder, node: holderNode(holder), nDown: nm.n, nClosed: nm.m },
         factsOf(g.roots.map(function (r) { return r.card; }), kids));
@@ -1424,7 +1426,8 @@
       var rm = roomById(t.room), lastp = rm && rm.last ? rm.last.preview : '';
       // 子会话 chat item 同样: 显式 room 名优先, 没起名才回落到 duty 标题。
       title = (rm && rm.title) || t.title || '(没有标题)';
-      av = '<span class="av mem" aria-hidden="true">' + esc(t.holder && t.holder.kind === 'human' ? '👤' : (node && node.label) || WZ.tierEmoji()) + '</span>';
+      var mf = t.holder && t.holder.kind === 'human' ? null : meFaceOf(node);
+      av = '<span class="av mem' + (mf ? ' av-me' : '') + '" aria-hidden="true">' + esc(mf ? mf.ch : t.holder && t.holder.kind === 'human' ? '👤' : (node && node.label) || WZ.tierEmoji()) + '</span>';
       // 成员行同一个读法: 「成员：标题」(标题 = 领主首次派给 ta 的那句话, 本来就是这件事的一句话; 点它开这件事所在的 room), 第二行只剩进展 / 结果, 不再带成员名。
       // 父 / 顶层行已经显示同一句 (同 room, 或产出同一句 room 最近消息预览) 时不重复抄 lastp:
       // 退回这条 duty 自己的摘要 / 状态 (过程摘要 dg → 自己的 blocker 状态词), 都没有就不显示第二行。
@@ -3703,8 +3706,20 @@
     try { if (window.Intl && Intl.Segmenter) { var it = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(t)[Symbol.iterator]().next(); if (it && it.value) return it.value.segment; } } catch (e) { /* 退回 */ }
     return Array.from(t)[0] || '';
   };
+  // 「我」的分身 (node.tag==='me', base = user:~<主人 principal 的 base64url>) 用主人自己的头像: 主人名首字 + 金底 (同 human), 其他成员不动。
+  // 取主人用 base 解出来的 principal 查名册, 查不到退回分身名去掉 `me-` (me 分身的名字就是 me-<主人名>); 不用「当前查看者」—— 别人的 me 也可能出现在可见 room 里。
+  var meFaceOf = function (node) {
+    if (!node || node.tag !== 'me') return null;
+    var pr = '';
+    try { pr = atob(String(node.base || '').replace(/^user:~/, '').replace(/-/g, '+').replace(/_/g, '/')); } catch (e) { /* 认不出就走名字回落 */ }
+    var nm = safeName((pr && W.names[pr]) || String(node.name || '').replace(/^me-/, ''));
+    var ch = Array.from(String(nm || '?').replace(/^[.@]/, ''))[0] || '?';
+    return { ch: ch.toUpperCase(), hue: hueOf(nm) };
+  };
   var avatarHTML = function (who, name, nid, cls) {
     var k = who && who.kind, node = nid ? ' data-node="' + esc(nid) + '"' : '';
+    var mf = k === 'wizard' && nid ? meFaceOf(nodeOf(nid)) : null;
+    if (mf) return '<span class="av-x av-h sq h' + mf.hue + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true">' + esc(mf.ch) + '</span>';
     if (k === 'human') {
       var ch = Array.from(String(name || '?').replace(/^[.@]/, ''))[0] || '?';
       return '<span class="av-x av-h h' + hueOf(name) + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true">' + esc(ch.toUpperCase()) + '</span>';
@@ -3716,6 +3731,8 @@
   // 搜索结果里的 30px 头像: 与消息栏同一口径 —— 系统作者 corps 用 logo, 人 👤, 其余节点 emoji。
   var hitAvHTML = function (who, human) {
     if (isCorpsWho(who)) return '<span class="av av-c" aria-hidden="true"></span>';
+    var mf = human ? null : meFaceOf(nodeOf(nodeIdOf(who)));
+    if (mf) return '<span class="av av-me">' + esc(mf.ch) + '</span>';
     return '<span class="av">' + (human ? '👤' : esc(nodeOf(nodeIdOf(who)).label || WZ.tierEmoji())) + '</span>';
   };
   var whoKey = function (w) { return w.kind + ':' + w.id; };
@@ -4807,8 +4824,8 @@
     var d = ME.data;
     if (ME.err) return '<div class="bd-none">' + esc(ME.err) + '</div>';
     if (!d) return LOADING_HTML;
-    if (d.available === false) return '<div class="bd-none">画像只在 daemon 侧可读 (这里是独立 svr, 读不到 me 的画像目录)。请打开 daemon 的 chat。</div>';
-    if (!d.has) return '<div class="bd-none">还没有你的 me 画像。在 daemon 那台机器上跑 <code>node dist/cli/me-shadow.js install --user &lt;你的用户 id&gt;</code> 开一个影子期: 零权限, 只预测、不发言, 你点头才写进规则。</div>';
+    if (d.available === false) return '<div class="bd-none">暂时读不到你的画像 (本机 daemon 没有连上), 稍后再试。</div>';
+    if (!d.has) return '<div class="bd-none">还没有你的 me 画像。在 corps 所在的那台机器上跑 <code>node dist/cli/me-shadow.js install --user &lt;你的用户 id&gt;</code> 开一个影子期: 零权限, 只预测、不发言, 你点头才写进规则。</div>';
     var sh = d.shadow;
     var phase = !sh ? '' : sh.phase === 'running' ? meChip('影子期进行中 · 剩 ' + Math.max(0, Math.ceil((sh.end - srvNow()) / 3600000)) + ' 小时', 'go') : meChip('影子期已结束' + (sh.reportedAt ? ' · 报告已交' : ' · 报告未交'), sh.reportedAt ? 'ok' : 'wait');
     return '<div class="me-lead">' + phase + '<span class="st-sub">零权限: me 只预测、不发言; 对账只取你在账本里的原话, 不取模型转述。</span></div>' +
@@ -5092,7 +5109,8 @@
       el._html = '';
       var ph = nodeOf(D.role);
       setTitle(mrName ? mrName + ' · ' + BASE_TITLE : (ph.label ? ph.label + ' ' : '') + (ph.name || D.role) + ' · ' + BASE_TITLE);
-      el.innerHTML = '<div class="id"><span class="av">' + esc(ph.label || WZ.tierEmoji()) + '</span><span class="l"><span class="nl"><span class="nm">' + esc(ph.name || D.role) + '</span></span></span></div>';
+      var phf = meFaceOf(ph);
+      el.innerHTML = '<div class="id"><span class="av' + (phf ? ' av-me' : '') + '">' + esc(phf ? phf.ch : ph.label || WZ.tierEmoji()) + '</span><span class="l"><span class="nl"><span class="nm">' + esc(ph.name || D.role) + '</span></span></span></div>';
       return;
     }
     var born = w.bornAt || (D.sessions || []).reduce(function (m, s) { return s.start && (!m || s.start < m) ? s.start : m; }, 0);
@@ -5144,7 +5162,8 @@
     var sess = !D.roomId && (D.sessions || []).length > 1 ? sessPicker() : '';
     // 名片 = 头像 · 名字 · 状态 · 会话 (下一行: 模型 · effort · 聪明度), 其下 职责 (单行) / 关系行 / 环境行, 不折叠。
     // 6s 一次的名片刷新照原样重画 (没变就不动 DOM, 见下 _html 比较), 焦点 / 会话下拉不丢。
-    var html = '<div class="id rb-one"><span class="av">' + esc(w.label || WZ.tierEmoji()) + '</span><span class="l">' +
+    var wf = meFaceOf(nodeOf(D.role));
+    var html = '<div class="id rb-one"><span class="av' + (wf ? ' av-me' : '') + '">' + esc(wf ? wf.ch : w.label || WZ.tierEmoji()) + '</span><span class="l">' +
       '<span class="nl"><span class="cp" title="' + esc('点击复制 ' + (w.name || w.id) + (w.id && w.id !== w.name ? ' · ' + w.id : '')) + '"><span class="nm">' + esc(safeName(w.name || w.id)) + '</span></span>' + ranks +
       '<span id="rb-st">' + st + '</span><span id="rb-sp">' + sess + '</span></span>' + brain +
       '</span></div>' +
