@@ -270,6 +270,20 @@ const run = async (): Promise<void> => {
     assert.ok(r2 && !r2.wakeInput && !r2.oneshot, "记录落在不可见 room: 整份不给");
     assert.ok(!JSON.stringify(r.body.monitorRounds).includes("SECRET"));
   }
+  // 可见范围按账本单独记住 (chat-http visibleMemo / deriveMemo): 账本没动就复用; 有人把 H1 拉进新 room → 下一次请求就看得到,
+  // 退出账本 (room 不在了) → 下一次就看不到 —— 不等快照变, 也不因记忆而漏 / 多给。
+  {
+    const has = (b: { rooms?: { id: string }[] }, id: string): boolean => (b.rooms ?? []).some((r) => r.id === id);
+    const before = await call(routes.world, "id=tk", "h1");
+    const NR = room("chat:wrNew", [A, H1]);
+    say(NR, { author: A, kind: "say", text: "新拉的群", origin: "tool" });
+    ROOMS.push(NR);
+    const after = await call(routes.world, "id=tk", "h1");
+    assert.ok(!has(before.body, NR.id) && has(after.body, NR.id), "账本多了 H1 所在的 room: 立刻可见");
+    assert.ok(!has((await call(routes.world, "id=tk", "h2")).body, NR.id), "H2 不在里面: 仍不可见");
+    ROOMS.pop();
+    assert.ok(!has((await call(routes.world, "id=tk", "h1")).body, NR.id), "room 没了: 立刻不再出现");
+  }
   console.log("web-view-scope ok");
 };
 run().catch((e) => { console.error(e); process.exit(1); });
