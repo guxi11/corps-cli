@@ -11,6 +11,7 @@ import { daemonRequest } from "../shared/daemon-client.js";
 import { DAEMON_TOKEN_HEADER, readDaemonToken } from "../shared/daemon-token.js";
 import { forgetNodeLink, loadOrCreateNodeKey, readNodeLink, writeNodeLink } from "../shared/node-local.js";
 import { hostname } from "node:os";
+import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 
 const argv = process.argv.slice(2);
 const cmd = argv[0];
@@ -18,7 +19,7 @@ const { config: cfg } = loadConfig();
 const stateDir = cfg.daemon.stateDir;
 const sock = clientSocketPath(cfg);
 
-const fail = (msg: string, code = 1): never => { console.error(`[corps] ${msg}`); process.exit(code); };
+const fail = (msg: string, code = 1): never => { console.error(`${SYSTEM_HEAD}${msg}`); process.exit(code); };
 const local = (method: string, path: string, body?: unknown, timeoutMs = 8_000) =>
   daemonRequest(method, path, { socketPath: sock, timeoutMs, headers: { [DAEMON_TOKEN_HEADER]: readDaemonToken() }, ...(body !== undefined ? { body } : {}) });
 
@@ -40,7 +41,7 @@ const attach = async (): Promise<void> => {
   const code = pos[1]!;
   const prev = readNodeLink(stateDir)?.conf;
   const key = loadOrCreateNodeKey(stateDir);
-  if (prev && prev.nodeId === key.nodeId && prev.url !== base) console.error(`[corps] 本机原先接在 ${prev.url} (hub ${prev.hubId}), 这次改接 ${base}`);
+  if (prev && prev.nodeId === key.nodeId && prev.url !== base) console.error(`${SYSTEM_HEAD}本机原先接在 ${prev.url} (hub ${prev.hubId}), 这次改接 ${base}`);
   let res: Response;
   try {
     res = await fetch(`${base}/node/redeem`, {
@@ -54,32 +55,32 @@ const attach = async (): Promise<void> => {
   writeNodeLink(stateDir, {
     url: base, nodeId: key.nodeId, hubId: String(body.hubId), owner: String(body.owner ?? ""), label: String(body.label ?? label), attachedAt: Date.now(),
   });
-  console.log(`[corps] 已接入 hub ${String(body.hubId)} (${base}) — node ${key.nodeId} · ${String(body.label ?? label)} · owner ${String(body.owner ?? "")}${body.fresh === false ? " (已登记过, 复用)" : ""}${key.created ? "" : " · 复用已有钥匙"}`);
+  console.log(`${SYSTEM_HEAD}已接入 hub ${String(body.hubId)} (${base}) — node ${key.nodeId} · ${String(body.label ?? label)} · owner ${String(body.owner ?? "")}${body.fresh === false ? " (已登记过, 复用)" : ""}${key.created ? "" : " · 复用已有钥匙"}`);
   // 叫本机 daemon 立刻读配置外拨, 然后等它连通 (≤10s); daemon 不在也不算失败: 它起来时会读到。
   const poked = await local("POST", "/node/link/poll").catch(() => undefined);
-  if (!poked || poked.status !== 200) { console.log("[corps] 本机 daemon 没在跑 (或口令不对); 它下次启动会按 node-link.json 外拨"); return; }
+  if (!poked || poked.status !== 200) { console.log(SYSTEM_HEAD + "本机 daemon 没在跑 (或口令不对); 它下次启动会按 node-link.json 外拨"); return; }
   for (let i = 0; i < 20; i++) {
     const st = await local("GET", "/status").catch(() => undefined);
     const link = (st?.json as { nodeLink?: { state?: string; lastError?: { code: string; reason: string } } } | undefined)?.nodeLink;
-    if (link?.state === "up") { console.log("[corps] 链路已连通"); return; }
+    if (link?.state === "up") { console.log(SYSTEM_HEAD + "链路已连通"); return; }
     if (link?.state === "stopped") return fail(`链路被拒: ${link.lastError?.code} — ${link.lastError?.reason}`);
     await new Promise((r) => setTimeout(r, 500));
   }
-  console.log("[corps] 链路 10s 内还没连通, 看 corps status 的 nodeLink.lastError");
+  console.log(SYSTEM_HEAD + "链路 10s 内还没连通, 看 corps status 的 nodeLink.lastError");
 };
 
 const detach = async (): Promise<void> => {
   const r = await local("POST", "/node/detach").catch(() => undefined);
   const b = r?.json as { ok?: boolean; notified?: boolean; removed?: string[]; reason?: string } | undefined;
   if (r?.status === 200 && b?.ok) {
-    console.log(`[corps] 已撤本地链接 (${(b.removed ?? []).join(", ") || "本来就没有"})`);
-    console.log(b.notified ? "[corps] 中枢已收到, 本节点在中枢那边已撤销" : `[corps] 没能通知中枢 (${b.reason ?? "?"}); 让中枢运营者 corps node revoke 这个节点`);
+    console.log(`${SYSTEM_HEAD}已撤本地链接 (${(b.removed ?? []).join(", ") || "本来就没有"})`);
+    console.log(b.notified ? SYSTEM_HEAD + "中枢已收到, 本节点在中枢那边已撤销" : `${SYSTEM_HEAD}没能通知中枢 (${b.reason ?? "?"}); 让中枢运营者 corps node revoke 这个节点`);
     return;
   }
   const conf = readNodeLink(stateDir)?.conf;
   const removed = forgetNodeLink(stateDir);
-  console.log(`[corps] 本机 daemon 不可达, 只删了本地: ${removed.join(", ") || "本来就没有"}`);
-  if (conf) console.log(`[corps] 中枢没收到通知: 让中枢运营者 corps node revoke ${conf.nodeId}`);
+  console.log(`${SYSTEM_HEAD}本机 daemon 不可达, 只删了本地: ${removed.join(", ") || "本来就没有"}`);
+  if (conf) console.log(`${SYSTEM_HEAD}中枢没收到通知: 让中枢运营者 corps node revoke ${conf.nodeId}`);
 };
 
 /** 本机成员入座中枢 room: 节点 daemon 校验自由成员 → 链路 seat.req → 中枢定名 → 本地就地改名。 */
@@ -89,7 +90,7 @@ const seat = async (): Promise<void> => {
   const r = await local("POST", "/node/seat", { name, room }, 25_000).catch((e: Error) => fail(`本机 daemon 不可达: ${e.message}`));
   const b = r.json as { ok?: boolean; name?: string; localName?: string; room?: string; renamed?: boolean; code?: string; reason?: string } | undefined;
   if (r.status !== 200 || !b?.ok) fail(`入座失败 (${b?.code ?? r.status}): ${b?.reason ?? "?"}`);
-  console.log(`[corps] .${b!.name} 已入座中枢 room ${b!.room}${b!.renamed ? ` (中枢撞名, 本地已改名为 .${b!.localName})` : ""}`);
+  console.log(`${SYSTEM_HEAD}.${b!.name} 已入座中枢 room ${b!.room}${b!.renamed ? ` (中枢撞名, 本地已改名为 .${b!.localName})` : ""}`);
 };
 
 if (cmd === "attach") await attach();

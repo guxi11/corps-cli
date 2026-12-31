@@ -28,8 +28,8 @@ const GROUP = "feishu:chat:oc_group";
 
 // ── B ──
 {
-  for (const t of ["发", "发吧", " 发! ", "ok", "OK。", "确认发送", "👍", ".me 发吧", "👮 me 可以", ".me, 好的"]) assert.equal(isAffirm(t), true, t);
-  for (const t of ["别发", "先别发", "发之前改一下", "不要", "改短一点", "", ".me", "发给老板"]) assert.equal(isAffirm(t), false, t);
+  for (const t of ["发", "发吧", " 发! ", "ok", "OK。", "确认发送", "👍", ".me 发吧", "👮 me 可以", ".me, 好的", "🫡 me 发吧", "🤠 me 好", "🧙 me ok", "🧑‍✈️me 可以"]) assert.equal(isAffirm(t), true, t);
+  for (const t of ["别发", "先别发", "发之前改一下", "不要", "改短一点", "", ".me", "发给老板", ".meow 发", "🫡 me 别发"]) assert.equal(isAffirm(t), false, t);
   ok("B. 只有整句肯定才算授权");
 }
 

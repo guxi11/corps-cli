@@ -28,6 +28,7 @@ import { expandHome } from "../shared/paths.js";
 import { homeRef } from "../shared/home.js";
 import { augmentedPath } from "../shared/exec-path.js";
 import { activeBackends, type CliBackend, type CliBackendName } from "../shared/cli-backends.js";
+import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 
 // Subdirectories synced under each backend's project config dir. settings.json
 // is excluded on purpose: hook paths, plugin roots and MCP entries are per-CLI,
@@ -298,7 +299,7 @@ const ICON: Record<ItemStatus, string> = {
 
 export const renderSyncReport = (r: SyncReport): string => {
   if (r.roots.length < 2) {
-    return `[corps] /cfgsync: 本项目只发现 ${r.roots.length} 个 CLI 配置树 (${r.roots.join(", ") || "无"}),无需同步。`;
+    return `${SYSTEM_HEAD}/cfgsync: 本项目只发现 ${r.roots.length} 个 CLI 配置树 (${r.roots.join(", ") || "无"}),无需同步。`;
   }
   const changed = r.items.filter((i) => i.status !== "same" && i.status !== "skip");
   const head = `📐 项目配置同步 \`${r.cwd}\`\nCLI: ${r.roots.join(" ⇄ ")}`;

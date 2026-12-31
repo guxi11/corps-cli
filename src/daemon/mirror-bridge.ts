@@ -4,7 +4,7 @@ import { headlessAwareSpawn } from "./session/headless-ports.js";
 import { envelopeFor, parseEnvelope, renderTail } from "../shared/reminder.js";
 import { charterInContext, charterPreamble, charterToRearm } from "../shared/charter-rearm.js";
 import { agentCli, agentCliNamed, charterRidesLaunch, forkKnownAtLaunch } from "./session/cli/index.js";
-import { systemHeadRe } from "../shared/brand-ids.js";
+import { SYSTEM_HEAD, systemHeadRe } from "../shared/brand-ids.js";
 import { envOf } from "../shared/home.js";
 // Mirror-mode bridge.
 //
@@ -1960,7 +1960,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       // claude session instead of getting "not attached".
       const a = await boundOrRestored(principal);
       if (!a) {
-        await replyOnInbound(inbound, inRoom, withTagHeader(principal, "[corps] 本聊天还没有会话 — 发 `/new` 开一个"));
+        await replyOnInbound(inbound, inRoom, withTagHeader(principal, SYSTEM_HEAD + "本聊天还没有会话 — 发 `/new` 开一个"));
         return;
       }
       // 人说的普通消息不再问「你现在忙不忙」: 忙就贴进去, 顺序交给 CLI 自己的输入队列 ——

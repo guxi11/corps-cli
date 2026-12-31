@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { priceOf, costOf as costWith } from "../shared/pricing.js";
 import { pad2 } from "../shared/std.js";
+import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 
 export interface ModelTotals {
   input: number;
@@ -346,7 +347,7 @@ const fmtLocalDate = (ts: number): string => {
 };
 
 export const renderUsageReport = (r: UsageReport): string => {
-  const out: string[] = ["[corps] 📊 Usage 概览"];
+  const out: string[] = [SYSTEM_HEAD + "📊 Usage 概览"];
 
   if (r.active) {
     const b = r.active;

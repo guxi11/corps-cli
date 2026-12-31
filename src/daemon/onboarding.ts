@@ -23,6 +23,7 @@ import { appointedChannelSteward, appointedSteward, localManifestation, stewards
 import { foldName, identityOf, pickName, type WizardRecord, type WizardStore } from "./wizard.js";
 import { channelOf, postsOfChannel } from "./channel-posts.js";
 import { DAEMON, applyOp, dutyAnswered, holderOf, leaveOps, msgIdOf, openDuties, sameWho, whoKey, type Duty, type MsgRow, type RoomOp, type RoomState, type Who } from "../shared/room.js";
+import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 
 export type OnboardingStep = "workspace";
 
@@ -517,7 +518,7 @@ export const guideHandoffOps = (
     // daemon trigger: 不镜像、不唤醒, 只把已处理掉的账关掉 (host 槽位的若留着会自动落到新 host 领主头上)。
     const seq = cur.seq + 1;
     push([{ op: "msg", at: a.now, room: cur.id, id: msgIdOf(cur.id, seq), seq, author: DAEMON, ord: 0, speak: "daemon",
-      kind: "trigger", text: "[corps] 引导阶段已答掉 / 触发绑定的人话不再转给领主", re: dropped.map((d) => d.msg),
+      kind: "trigger", text: SYSTEM_HEAD + "引导阶段已答掉 / 触发绑定的人话不再转给领主", re: dropped.map((d) => d.msg),
       closes: dropped.map((d) => d.key), wake: [], origin: "daemon", sys: "onboard-drop" }]);
   }
   push(leaveOps(cur, a.guide, a.guide, a.now, "引导完成, 领主接手"));
@@ -598,9 +599,9 @@ export const renderGuideRetry = (reason: string, candidates: readonly GuideCandi
 
 export const renderOnboardingDone = (b: OnboardingBound): string =>
   b.fresh
-    ? "[corps] ✅ 引导完成: 本群领主 ." + b.name + " 已就位 (工作区 " + b.workspace + ")。之后直接在群里说话就是找它; 想改名 / 改职责对它说一声即可。"
+    ? SYSTEM_HEAD + "✅ 引导完成: 本群领主 ." + b.name + " 已就位 (工作区 " + b.workspace + ")。之后直接在群里说话就是找它; 想改名 / 改职责对它说一声即可。"
     // 绑的是领主: 说清本 room 用的是哪个分身, 以及它是不是这次新开的 —— 同一个领主在别的 room 是别的分身,
     // 别让人以为「绑定的是别处那个」。「已有的」只用于本 room 本来就有这个身份的化身。
-    : "[corps] ✅ 引导完成: 本群领主 ." + (b.instance || b.name)
+    : SYSTEM_HEAD + "✅ 引导完成: 本群领主 ." + (b.instance || b.name)
       + (b.classId ? " (." + b.name + " 领主在本群" + (b.instanceOpened ? "新建的分身" : "已有的分身") + ")" : "")
       + " (工作区跟身份走: " + (b.workspace || "身份未记录工作区") + ")。之后直接在群里说话就是找它。";

@@ -20,7 +20,7 @@ import { expandHome } from "../shared/paths.js";
 import { loadAutoNames } from "./wizard-names.js";
 import { EXEC_SHELLS, FACE_META_TOOLS, execToolRefusal, shortToolOf } from "./exec-surface.js";
 import { baseOfKey, keyOf, normalizeTag, stripSigil, tagOfKey, uniqueTag } from "../shared/session-label.js";
-import { BRAND_EMOJI } from "../shared/brand-ids.js";
+import { BRAND_EMOJI, mcpToolName } from "../shared/brand-ids.js";
 import { CLASS_NAME_MAX, inClassSpace, instanceName, parseInstanceName, validClassName, type ClassRecord, type ClassStore } from "./classes.js";
 import { CHARTER_BLOCKS as CB, charterBlockIds, type CharterBlockId } from "./charter-blocks.js";
 import { CONTEXT_WINDOWS, contextWindowOf } from "../shared/context-window.js";
@@ -1205,7 +1205,7 @@ export const renderMonitorCharter = (a: CharterArgs): string => {
       "**只判本 room 里的成员** (名字从 wizard_roster / 账本里取; 本 room 的 host 一律写 `host`); 帖子的 host、频道领主都在成员里。",
       "**不发言**: 你没有 chat_say / chat_reply; 被激活者按自己的游标读上下文, 不需要你转写或写意图。",
       "**判不了就不给 to** —— 不投递比乱点人好。",
-      "**工具面是硬的**: room_read / wizard_roster / room_activate / handoff, 其余一律被拒 (含 REPL 下钻、改文件、开子 agent); 唯一的例外是 `ToolSearch` (只查 schema): 这四件的参数看不到时先 `ToolSearch` 搜 `mcp__corps__<名字>` 再调, 别盲猜参数。",
+      "**工具面是硬的**: room_read / wizard_roster / room_activate / handoff, 其余一律被拒 (含 REPL 下钻、改文件、开子 agent); 唯一的例外是 `ToolSearch` (只查 schema): 这四件的参数看不到时先 `ToolSearch` 搜 `" + mcpToolName("<名字>") + "` 再调, 别盲猜参数。",
       "**你不持有 duty**: 这一轮结束就结束, 不关账、不交代。",
     ]),
     "",
@@ -1413,7 +1413,7 @@ export const renderCharter = (a: CharterArgs): string => {
     "## 我能做什么 (MCP `corps`; 参数细节看工具描述)",
     // 工具面是延迟加载的: 注册一直在, 但 schema 常常要 ToolSearch 才出来 (12-07 WendyQuincy0
     // 整个 pane 0 次工具调用, 改用 curl 手写 /mcp)。这一行是兜底, 不要删。
-    "看不到某个工具时先 `ToolSearch` 搜 `mcp__corps__<名字>` 再调 (schema 是延迟加载的); **不要用 curl 直接 POST /mcp 绕过工具面**。",
+    "看不到某个工具时先 `ToolSearch` 搜 `" + mcpToolName("<名字>") + "` 再调 (schema 是延迟加载的); **不要用 curl 直接 POST /mcp 绕过工具面**。",
     bullet(toolLines(a, roles)),
     "",
   );

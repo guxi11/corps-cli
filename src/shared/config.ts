@@ -12,7 +12,7 @@ import { resolveCliBackend, type CliBackendName } from "./cli-backends.js";
 import { EFFORTS } from "./effort.js";
 import { knob } from "./config-meta.js";
 import { envOf, homeRef } from "./home.js";
-import { MCP_ALLOW_RULES } from "./brand-ids.js";
+import { BRAND, LEGACY_BRANDS, MCP_ALLOW_RULES, PANE_MARK, PANE_MARKS, SYSTEM_HEAD } from "./brand-ids.js";
 
 // 守护进程每次用时都现读 `cfg.x` 的项 —— 逐个核实过, 没核实的一律留默认 reload。
 const hot = <T extends z.ZodTypeAny>(s: T): T => knob(s, { apply: "hot" });
@@ -205,7 +205,7 @@ const Wrc = z.object({
   mirror: Mirror.default({}).describe("会话镜像: 推送、分页、详情页、pane 上限"),
   // Auto-spawn fires when an authorized inbound finds no mirror attached for that
   // chat — allowFrom IS the authorization.
-  tmuxPrefix: z.string().optional().describe("自动起的 tmux 主会话名 (缺省 = 现行品牌名 `corps`; 没写时 daemon 还认旧代名 wezard 的 session 里的 pane 是自己的 —— 升级用户的老 pane 住那里; 显式写了就只认这一个名字, 精确匹配。见 shared/tmux-session.ts)"),
+  tmuxPrefix: z.string().optional().describe("自动起的 tmux 主会话名 (缺省 = 现行品牌名 `" + BRAND + "`; 没写时 daemon 还认旧代名 " + LEGACY_BRANDS.join(" / ") + " 的 session 里的 pane 是自己的 —— 升级用户的老 pane 住那里; 显式写了就只认这一个名字, 精确匹配。见 shared/tmux-session.ts)"),
   // 空白备用池 (daemon/spawn-tmux.ts): 一个会话的输入 (cwd / 后端 / model / effort) 在启
   // 动前就定了, 所以可以提前按这四个值冷启动好空白 CLI 白养着, 新会话直接领 —— 省掉冷启
   // 动的 2.4–2.9s (热 spawn p50 约 1.7s, p90 5s)。一条空白备用的真实内存 (2026-12-28 在 Linux 2 核 3.7GB 上
@@ -259,7 +259,7 @@ const Wrc = z.object({
     .describe("无头驱动 (阶段 1, 仅 claude): 派生的、没人看的成员不开 tmux pane, 直接驱动常驻 CLI 进程; 审批仍走 PreToolUse hook"), { gate: "card", apply: "hot" }),
   // 机器人显示名由建机器人的人自己取, 我们无法从消息里读到。群里 @ 它 / 引用它的
   // 气泡时, WeCom 会把 `@<显示名>` 塞进正文; 配上真名才能把它从 prompt 里剥干净。
-  botNames: z.array(z.string()).default([]).describe("机器人在企微里的显示名 (可多个业务别名), 用于剥掉 @; 内置 corps (旧名 wezard) 恒生效"),
+  botNames: z.array(z.string()).default([]).describe("机器人在企微里的显示名 (可多个业务别名), 用于剥掉 @; 内置 " + BRAND + " (旧名 " + LEGACY_BRANDS.join(" / ") + ") 恒生效"),
   channel: Channel.default({}).describe("频道: 频道 / 帖子 room 的传输与感知 (monitor = 为需要感知的 room 建 perceptron, 没点名的人话由它判该谁回应; history = 本地缓存)"),
   // v3 §7 学徒: 每 bot 实例唯一、代表人、连续唯一会话 (不是每群一个化身)。
   apprentice: z.object({
@@ -676,7 +676,7 @@ export const ConfigSchema = z.object({
       perScan: z.number().int().min(1).max(200).default(20).describe("每拍 (看门狗节拍) 最多处理几个 room"),
     }).default({}).describe("room 成员自动清退 (每拍现读)"),
     zombiePanes: z.object({
-      idleMin: z.number().int().min(0).default(360).describe("僵尸 pane 回收 (daemon/zombie-panes.ts): 主 tmux session 里带 @corps_managed (或旧代 @wezard_managed)、前台是 shell 且没有任何子进程、窗口独占、没人 attach、没有任何绑定认领 (pane id / shell pid / CLI pid)、窗口已空闲这么多分钟的裸 bash 壳 (earlyoom 杀掉 claude 后的遗留), 连续两拍都满足才 kill-pane; 回收前先追加 <stateDir>/reclaimed-panes.jsonl。0 = 关"),
+      idleMin: z.number().int().min(0).default(360).describe("僵尸 pane 回收 (daemon/zombie-panes.ts): 主 tmux session 里带 " + PANE_MARK + " (或旧代 " + PANE_MARKS.slice(1).join(" / ") + ")、前台是 shell 且没有任何子进程、窗口独占、没人 attach、没有任何绑定认领 (pane id / shell pid / CLI pid)、窗口已空闲这么多分钟的裸 bash 壳 (earlyoom 杀掉 claude 后的遗留), 连续两拍都满足才 kill-pane; 回收前先追加 <stateDir>/reclaimed-panes.jsonl。0 = 关"),
       perScan: z.number().int().min(1).max(100).default(10).describe("每拍 (看门狗节拍) 最多回收几块"),
     }).default({}).describe("僵尸 pane 回收 (每拍现读)"),
   }).default({}).describe("room 账本相关 (磁盘护栏 / 看门狗 / 归档 / 僵尸 pane)")),
@@ -795,7 +795,7 @@ const parseWithSecrets = (base: Record<string, unknown>) => {
   const mig = migrateApprovalMode(merged);
   if (mig.mode) {
     merged = { ...merged, approval: { ...(merged.approval as object), mode: mig.mode } };
-    if (mig.note) console.warn(`[corps] ${mig.note}`);
+    if (mig.note) console.warn(`${SYSTEM_HEAD}${mig.note}`);
   }
   return ConfigSchema.safeParse(merged);
 };

@@ -702,15 +702,15 @@ export const afterDeadDue = (s: RoomState, d: Duty, deadOf: (msg: string) => boo
 };
 /** 前置已被放弃: 这条 duty 不会自动开工, 请 holder 决定做 (先 amend 摘掉死前置) 还是 canceled。 */
 export const afterDeadText = (ask: MsgRow, dead: readonly string[], askerName: string): string =>
-  "[corps] 前置 " + dead.join(", ") + " 已被取消 / 放弃 (没有 done), " + ask.id + " 不会自动轮到你。请你决定: 仍要做 → 先 chat_ask({amend:\"" + ask.id
+  SYSTEM_HEAD + "前置 " + dead.join(", ") + " 已被取消 / 放弃 (没有 done), " + ask.id + " 不会自动轮到你。请你决定: 仍要做 → 先 chat_ask({amend:\"" + ask.id
   + "\", after:[…去掉已死前置]}) 摘掉它再动手; 不做了 → chat_reply({re:\"" + ask.id + "\", status:\"canceled\"})。"
   + "\n原话 (" + ask.kind + ", 来自 " + askerName + "): " + ask.text;
 
 /** 补唤醒 trigger 行的正文: 原 ask 可能已在 holder 的游标之前 (渲染时不会再列), 所以带上原文。 */
 export const afterTriggerText = (ask: MsgRow, askerName: string): string =>
   (afterIsFake(ask.after)
-    ? "[corps] 补投: " + ask.id + " 当时因 after 写坏 (假 id \"undefined\") 没有唤醒你, 它其实没有前置, 现在补上。"
-    : "[corps] 前置 " + (ask.after ?? []).join(", ") + " 已完成, " + ask.id + " 现在轮到你了。")
+    ? SYSTEM_HEAD + "补投: " + ask.id + " 当时因 after 写坏 (假 id \"undefined\") 没有唤醒你, 它其实没有前置, 现在补上。"
+    : SYSTEM_HEAD + "前置 " + (ask.after ?? []).join(", ") + " 已完成, " + ask.id + " 现在轮到你了。")
   + "\n原话 (" + ask.kind + ", 来自 " + askerName + "): " + ask.text;
 export const msgClosedDone = (s: RoomState, msg: string): boolean => {
   const ds = [...s.duties.values()].filter((d) => d.msg === msg);
@@ -1316,7 +1316,7 @@ export const leaveOps = (s: RoomState, who: Who, by: Who, now: number, why = "")
     if (next && ask && asker.kind === "human") {
       rows.push({
         op: "msg", at: now, room: s.id, id: msgIdOf(s.id, seq), seq, author: DAEMON, ord: 0, speak: "daemon",
-        kind: "trigger", text: "[corps] " + who.id + " 已离开" + (why ? " (" + why + ")" : "") + ", 人问的这条转给本 room 的 host。\n原话 (来自 " + asker.id + "): " + ask.text,
+        kind: "trigger", text: SYSTEM_HEAD + who.id + " 已离开" + (why ? " (" + why + ")" : "") + ", 人问的这条转给本 room 的 host。\n原话 (来自 " + asker.id + "): " + ask.text,
         to: [next], re: [msg], wake: [next.id], origin: "daemon", sys: "left-handoff",
       } satisfies MsgRow);
       moves.push(...ds.map((d): RoomOp => ({ op: "move", at: now, room: s.id, duty: d.msg, from: who, to: next, by })));
@@ -1324,7 +1324,7 @@ export const leaveOps = (s: RoomState, who: Who, by: Who, now: number, why = "")
     }
     rows.push({
       op: "msg", at: now, room: s.id, id: msgIdOf(s.id, seq), seq, author: DAEMON, ord: 0, speak: "daemon",
-      kind: "reply", text: "[corps] " + who.id + " 已离开" + (why ? " (" + why + ")" : "") + ", 这条没有答案了", re: [msg],
+      kind: "reply", text: SYSTEM_HEAD + who.id + " 已离开" + (why ? " (" + why + ")" : "") + ", 这条没有答案了", re: [msg],
       status: "canceled", closes: ds.map((d) => d.key), wake: asker.kind === "wizard" && !sameWho(asker, who) ? [asker.id] : [],
       origin: "daemon", sys: "left", ...(ask?.self ? { self: true as const } : {}),
     } satisfies MsgRow);

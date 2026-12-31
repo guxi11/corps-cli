@@ -9,6 +9,7 @@
 // B 超时 (人话落账后 reactMin 分钟没判决 → 换新; 换新后再过 afterMin 分钟 → 转 host)。
 // 「判过」= 有判决 (含空判决 = 判不回应, 由 /room/activate 落成 to:[] 的 perceive) 或已被 assign 开了账。
 import { isBoundRoom, wasActivated, type MsgRow, type RoomState } from "./room.js";
+import { SYSTEM_HEAD } from "./brand-ids.js";
 
 export interface MonitorFallbackCfg {
   /** 人话落账后多少分钟 monitor 还没判决 → 换新; 0 = 关这一级 (A 自检另由 probe 管)。 */
@@ -69,4 +70,4 @@ export const judgeFallback = (i: FallbackInput, cfg: MonitorFallbackCfg): Fallba
 
 /** daemon 写进 trigger 行的话: 叫 monitor 重判一句已经落账的人话。 */
 export const recheckText = (msgId: string): string =>
-  "[corps] 人话 " + msgId + " 还没有你的判决 (你的会话被换新过): 读一下本 room 账本, 然后对它 room_activate (re=" + msgId + ", to 写应回应者或 host; 不用回应就 to 留空)。";
+  SYSTEM_HEAD + "人话 " + msgId + " 还没有你的判决 (你的会话被换新过): 读一下本 room 账本, 然后对它 room_activate (re=" + msgId + ", to 写应回应者或 host; 不用回应就 to 留空)。";

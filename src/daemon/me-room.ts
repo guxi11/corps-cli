@@ -18,6 +18,7 @@
 //   ② 说 = 按发生地的传输出站 (行上 src 就是发生地 room id, 所有平台都记), 不再往 me: 的假地址发;
 //   ③ 用户 id 无损进 room / target (meUser 可逆编码, 不再被 normalizeTag 截成 32 字符)。
 import { dirname } from "node:path";
+import { SIGIL_SRC } from "../shared/brand-ids.js";
 import { DAEMON, PROXY_HEAD_LABEL, stripProxyHead, whoKey, type Draft, type FileRef, type MsgRow, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
 import { allNames, keyOf, nameTokenRe, normalizeTag, unlinkTags } from "../shared/session-label.js";
 import { dmRoomOfUser, meUser, unmeUser } from "../shared/user-id.js";
@@ -196,11 +197,14 @@ const SENT_HEAD = "已代发 ";
 /** 一条草稿发出去后 me-room 里留的记录行 (一稿一发的闸靠它)。 */
 export const sentText = (draftId: string, label: string, text: string): string => SENT_HEAD + draftId + " → " + label + ": " + text.trim();
 
-/** 用户这一句是不是「发吧」: 去掉开头的 `.me` / `👮 me` 点名后, 整句只是一个肯定词。
+/** 开头的 `.me` / `<记号> me` 点名 (记号认 brand-ids 的 SIGIL_SRC: 品牌 / 各档位 / 旧 mage, 不只一个); 名字后接逗号也剥。 */
+const ME_LEAD = new RegExp(`^(?:\\.|${SIGIL_SRC}[ \\t]?)me(?![\\p{L}\\p{N}_-])[\\s,，:：]*`, "iu");
+
+/** 用户这一句是不是「发吧」: 去掉开头的 me 点名后, 整句只是一个肯定词。
  *  整句匹配 (不是包含): 「别发」「先别发」「发之前改一下」都不算。 */
 export const isAffirm = (text: string): boolean =>
   /^(?:发|发吧|发出去|发送|确认|确认发送|可以|可以发|好|好的|行|没问题|ok|okay|yes|y|send|send it|go|👍|✅)[\s!！。.~]*$/i
-    .test(text.trim().replace(/^(?:\.me|👮\s*me)\b[\s,，:：]*/i, "").trim());
+    .test(text.trim().replace(ME_LEAD, "").trim());
 
 /** `me.proxyRooms` 里的通配项: 用户能发言的全部 room 免确认 (范围仍由路由侧 userInRoom + 传输可直发把关)。 */
 export const PROXY_ALL = "*";

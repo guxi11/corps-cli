@@ -4704,7 +4704,7 @@
   // 三种权重: 人话 / 普通发言 = 标准气泡; progress = 紧凑行 (无引用、细蓝条); 关账回复 (m.closed) = 交代卡。
   // 「回复」「过程」「行 id」收进 hover 才出现的行内工具条 (触屏常显)。去向 `→ x` 只在有歧义时画。
   // 头像: wizard = 圆角方 + tier emoji (名册节点的 label, 不在前端写 emoji 字面量); 人 = 圆形 + 名字首字 (底色统一为 logo 左节点金 #F2B01E); 系统作者 corps = 圆角方 + corps logo (见 chat.css --corps-logo); 其余 daemon (定时 / 外部) = 灰色齿轮。
-  var SYSTEM_IDS = { corps: 1, wezard: 1 };
+  var SYSTEM_IDS = ((typeof WZ !== 'undefined' && WZ.systemAuthors) || []).reduce(function (o, id) { o[id] = 1; return o; }, {});
   var isCorpsWho = function (who) {
     var k = who && who.kind;
     return k === 'system' || (k === 'daemon' && (!who.id || !!SYSTEM_IDS[who.id]));
@@ -7453,7 +7453,7 @@
   // 一次请求 → {status, body}; 网络错 status=0。写请求带 CSRF 头与 same-origin cookie。
   var webCall = function (method, path, body) {
     var opt = { method: method, cache: 'no-store', credentials: 'same-origin', headers: {} };
-    if (method !== 'GET') { opt.headers['x-corps-web'] = '1'; opt.headers['content-type'] = 'application/json'; opt.body = JSON.stringify(body || {}); }
+    if (method !== 'GET') { opt.headers[WZ.csrfHeader] = '1'; opt.headers['content-type'] = 'application/json'; opt.body = JSON.stringify(body || {}); }
     return fetch(path, opt).then(function (r) {
       return r.text().then(function (t) {
         var j = null; try { j = t ? JSON.parse(t) : null; } catch (e) { /* 非 JSON (反代错误页) */ }

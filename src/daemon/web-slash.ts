@@ -9,6 +9,7 @@ import { computeAuditReport } from "./audit.js";
 import { isUsageCommand, parseNewCommand, renderHelp, renderModelReply } from "./inbound.js";
 import { captureQuota, renderQuotaReport, type QuotaReport } from "./quota.js";
 import { computeUsage, renderUsageReport } from "./usage.js";
+import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 
 export interface WebSlashBridge {
   newSession: (target: string, windowName?: string, opts?: { model?: string; silent?: boolean }) => Promise<{ ok: boolean; reason?: string; cwd?: string; model?: string; modelWarning?: string }>;
@@ -116,7 +117,7 @@ export const runWebSlash = async (deps: WebSlashDeps, raw: string): Promise<bool
   const appendHuman = (p: string): void => { deps.appendHuman?.(p); };
 
   if (!name) {
-    reply("[corps] 未知命令: / · 发 `/help` 看可用命令");
+    reply(SYSTEM_HEAD + "未知命令: / · 发 `/help` 看可用命令");
     return true;
   }
   if (name === "help" || name === "?" || name === "h") {
@@ -124,7 +125,7 @@ export const runWebSlash = async (deps: WebSlashDeps, raw: string): Promise<bool
     return true;
   }
   if (CONTROL_SLASHES.has(name) && deps.canControl !== true) {
-    reply(`[corps] /${name} 已拦: 这个 room 里的成员会话不归你管 (只有自己的 web 1:1 / 单聊能用)`);
+    reply(`${SYSTEM_HEAD}/${name} 已拦: 这个 room 里的成员会话不归你管 (只有自己的 web 1:1 / 单聊能用)`);
     return true;
   }
   if (name === "new") {
@@ -135,7 +136,7 @@ export const runWebSlash = async (deps: WebSlashDeps, raw: string): Promise<bool
       return true;
     }
     const r = await bridge.newSession(target, deps.wizardName || target, { silent: true, ...(nu.model ? { model: nu.model } : {}) });
-    if (!r.ok) { reply(`[corps] /new failed: ${r.reason ?? "unknown"}`); return true; }
+    if (!r.ok) { reply(`${SYSTEM_HEAD}/new failed: ${r.reason ?? "unknown"}`); return true; }
     const bits = ["🌱 新会话已就绪"];
     if (r.cwd) bits.push("📂 " + r.cwd);
     if (r.model) bits.push(r.model);
@@ -151,13 +152,13 @@ export const runWebSlash = async (deps: WebSlashDeps, raw: string): Promise<bool
     if (pending && pending !== cwd.runningCwd) {
       // 与 IM /clear 同口径: 有待切目录时 /clear 升级为 /new (换进程/换目录)。
       const r = await bridge.newSession(target, deps.wizardName || target, { silent: true });
-      if (!r.ok) { reply(`[corps] /clear failed: ${r.reason ?? "unknown"}`); return true; }
+      if (!r.ok) { reply(`${SYSTEM_HEAD}/clear failed: ${r.reason ?? "unknown"}`); return true; }
       reply(`🗑️ 已切换目录并新开会话${r.cwd ? " · 📂 " + r.cwd : ""}`);
       return true;
     }
-    if (!deps.dispatchSlash) { reply("[corps] /clear 暂不可用"); return true; }
+    if (!deps.dispatchSlash) { reply(SYSTEM_HEAD + "/clear 暂不可用"); return true; }
     const r = await deps.dispatchSlash({ target, text: "/clear", room: deps.room, speaker: deps.human });
-    if (!r.ok) reply(`[corps] /clear failed: ${r.reason ?? "unknown"}`);
+    if (!r.ok) reply(`${SYSTEM_HEAD}/clear failed: ${r.reason ?? "unknown"}`);
     // 成功时 mirror 的 cleared 回执经 web 传输落到账本 (见 index.ts 的 web onSend)。
     return true;
   }
@@ -173,24 +174,24 @@ export const runWebSlash = async (deps: WebSlashDeps, raw: string): Promise<bool
       }
       reply("```\n" + renderQuotaReport(report) + "\n```");
     } catch (e) {
-      reply(`[corps] /usage failed: ${(e as Error).message}`);
+      reply(`${SYSTEM_HEAD}/usage failed: ${(e as Error).message}`);
     }
     return true;
   }
   if (name === "cost") {
     if (args) { reply("用法: `/cost` (不带参数)"); return true; }
-    try { reply(renderUsageReport(computeUsage())); } catch (e) { reply(`[corps] /cost failed: ${(e as Error).message}`); }
+    try { reply(renderUsageReport(computeUsage())); } catch (e) { reply(`${SYSTEM_HEAD}/cost failed: ${(e as Error).message}`); }
     return true;
   }
   if (name === "audit") {
     const want = stripDot(args);
     const tgt = want ? deps.resolveTarget?.(want)?.target : target;
     const mirror = tgt ? bridge.status().mirrors.find((m) => m.target === tgt) : undefined;
-    if (!want && !mirror) { reply(`[corps] /audit: 未找到 ${target} 绑定的 Agent 会话`); return true; }
-    if (want && !tgt) { reply("[corps] /audit: 未找到 `." + want + "` 对应的 Agent 会话"); return true; }
-    if (!mirror) { reply("[corps] /audit: 未找到 `." + want + "` 对应的 Agent 会话"); return true; }
+    if (!want && !mirror) { reply(`${SYSTEM_HEAD}/audit: 未找到 ${target} 绑定的 Agent 会话`); return true; }
+    if (want && !tgt) { reply(SYSTEM_HEAD + "/audit: 未找到 `." + want + "` 对应的 Agent 会话"); return true; }
+    if (!mirror) { reply(SYSTEM_HEAD + "/audit: 未找到 `." + want + "` 对应的 Agent 会话"); return true; }
     try { reply(computeAuditReport({ sessionId: mirror.sessionId, jsonlPath: mirror.jsonlPath })); }
-    catch (e) { reply(`[corps] /audit failed: ${(e as Error).message}`); }
+    catch (e) { reply(`${SYSTEM_HEAD}/audit failed: ${(e as Error).message}`); }
     return true;
   }
   if (name === "model") {
@@ -203,12 +204,12 @@ export const runWebSlash = async (deps: WebSlashDeps, raw: string): Promise<bool
     return true;
   }
   if (name === "id") {
-    reply(`[corps] 发送者: ${deps.human} · 会话: ${deps.room}`);
+    reply(`${SYSTEM_HEAD}发送者: ${deps.human} · 会话: ${deps.room}`);
     return true;
   }
   if (name === "stop") {
     const r = await bridge.interruptPane(target, { teardown: true });
-    if (!r.ok) reply(`[corps] /stop failed: ${r.reason ?? "unknown"}`);
+    if (!r.ok) reply(`${SYSTEM_HEAD}/stop failed: ${r.reason ?? "unknown"}`);
     else if (!r.escOk) {
       const td = r.torndown ? ` · 已收口 ${r.torndown} 个挂起气泡` : "";
       reply(`⚠️ Esc 未送达（${r.escReason ?? "unknown"}）${td} · 保活已暂停`);
@@ -218,30 +219,30 @@ export const runWebSlash = async (deps: WebSlashDeps, raw: string): Promise<bool
   if (name === "kill") {
     if (deps.isApprentice?.(target)) { reply("学徒是连续身份, 不可 /kill —— 要停它这一轮用 /stop。"); return true; }
     const r = await bridge.killPane(target);
-    reply(r.ok ? "🗑️ 会话已结束，pane 已移除" : `[corps] /kill failed: ${r.reason ?? "unknown"}`);
+    reply(r.ok ? "🗑️ 会话已结束，pane 已移除" : `${SYSTEM_HEAD}/kill failed: ${r.reason ?? "unknown"}`);
     return true;
   }
   if (name === "n") {
     const r = await bridge.submitPane(target);
-    reply(r.ok ? "Enter sent" : `[corps] /n failed: ${r.reason ?? "unknown"}`);
+    reply(r.ok ? "Enter sent" : `${SYSTEM_HEAD}/n failed: ${r.reason ?? "unknown"}`);
     return true;
   }
   if (name === "reveal") {
     const r = await bridge.revealPane(target);
-    reply(r.ok ? "✅ 已切到本会话的 tmux 窗口" : `[corps] /reveal failed: ${r.reason ?? "unknown"}`);
+    reply(r.ok ? "✅ 已切到本会话的 tmux 窗口" : `${SYSTEM_HEAD}/reveal failed: ${r.reason ?? "unknown"}`);
     return true;
   }
   if (WEB_UNSUPPORTED[name]) {
-    reply("[corps] " + WEB_UNSUPPORTED[name] + " · 发 `/help` 看可用命令");
+    reply(SYSTEM_HEAD + WEB_UNSUPPORTED[name] + " · 发 `/help` 看可用命令");
     return true;
   }
   if (CLI_SLASHES.has(name)) {
-    if (!deps.dispatchSlash) { reply(`[corps] /${name} 暂不可用`); return true; }
+    if (!deps.dispatchSlash) { reply(`${SYSTEM_HEAD}/${name} 暂不可用`); return true; }
     const r = await deps.dispatchSlash({ target, text, room: deps.room, speaker: deps.human });
-    if (!r.ok) reply(`[corps] /${name} 未发送: ${r.reason ?? "unknown"}`);
+    if (!r.ok) reply(`${SYSTEM_HEAD}/${name} 未发送: ${r.reason ?? "unknown"}`);
     else reply(`⚙️ /${name} 已发送到会话`);
     return true;
   }
-  reply("[corps] 未知命令: /" + name + " · 发 `/help` 看可用命令");
+  reply(SYSTEM_HEAD + "未知命令: /" + name + " · 发 `/help` 看可用命令");
   return true;
 };
