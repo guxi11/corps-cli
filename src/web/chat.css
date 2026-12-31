@@ -1161,7 +1161,7 @@ span.av.go:hover { background: var(--av-hot); box-shadow: 0 0 0 3px var(--av-hot
 .nav-tool.on { color: var(--st-go); background: var(--st-go-bg); font-weight: 600 }
 .nav-tool svg { flex: none }
 /* 筛选行: 按状态 (全部 / 进行中 / 卡住 / 已完成), 右侧是「统计」; 整行固定不随列表滚动 */
-.lf { flex: none; display: flex; align-items: center; gap: 8px; margin: 2px 10px 0 14px }
+.lf { flex: none; display: flex; align-items: center; gap: 8px; margin: 8px 10px 0 14px }
 .lf-seg { display: inline-flex; gap: 2px }
 .lf-seg button { border: 0; border-radius: var(--r-chip); padding: 1px 8px; background: none; color: var(--mute); font-size: 12px; line-height: 20px; cursor: pointer }
 .lf-seg button:hover { color: var(--ink) }
