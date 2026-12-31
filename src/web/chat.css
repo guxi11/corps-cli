@@ -904,7 +904,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .wc-note .web-link, .web-link { border: 0; background: none; padding: 0; font-size: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px }
 .wc-row { display: flex; gap: 10px; align-items: flex-end }
 /* 输入气泡: 圆角胶囊, 轮廓在气泡上 (textarea 自己无边框 —— 以前边框算进 border-box 高度, 单行就差 2px 出滚动条); 发送钮在气泡里右侧, 有输入才出现。 */
-.wc-bub { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 6px; box-sizing: border-box; min-height: 42px; padding: 4px 5px 4px 16px; border: 1px solid var(--line); border-radius: 21px; background: var(--card); transition: border-color .12s, box-shadow .12s }
+.wc-bub { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 6px; box-sizing: border-box; position: relative; min-height: 42px; padding: 4px 42px 4px 16px; border: 1px solid var(--line); border-radius: 21px; background: var(--card); transition: border-color .12s, box-shadow .12s }
 .wc-bub:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent) }
 .wc-bub textarea {
   flex: 1; min-width: 0; resize: none; box-sizing: border-box; max-height: 150px; padding: 7px 0; margin: 0;
@@ -929,7 +929,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .wc-att-st { position: absolute; left: 0; right: 0; bottom: 0; padding: 1px 0; background: rgba(0, 0, 0, .55); color: #fff; font-size: 10px; text-align: center }
 .wc-att-x { position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; border: 0; border-radius: 8px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 10px; line-height: 16px; padding: 0; cursor: pointer }
 @media (hover: hover) { .wc-att-x:hover { background: rgba(0, 0, 0, .78) } }
-.wc-img-btn { flex: none; align-self: flex-end; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 16px; background: none; color: var(--faint); cursor: pointer }
+.wc-img-btn { position: absolute; right: 5px; bottom: 4px; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 16px; background: none; color: var(--faint); cursor: pointer }
 @media (hover: hover) { .wc-img-btn:hover { background: var(--them); color: var(--accent) } }
 /* 气泡里的图片消息 (账本行 files kind=image, 经 api/web/media 读) */
 .rv-files .rv-imgw { display: inline-block; margin: 2px 6px 2px 0; vertical-align: top }
@@ -939,22 +939,26 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 
 
 .wc-err { margin-top: 5px; padding: 5px 9px; border-radius: 8px; background: #fdecec; color: #b42318; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere }
-.wc-re { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; padding: 4px 8px; border-radius: 8px; background: var(--them); font-size: 12px; color: var(--mute); min-width: 0 }
-.wc-re .wc-ret { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+/* 输入框上方一行 (.wc-meta): 对话目标 (.wc-bar / .wc-dest) 与进行中的回复 (.wc-re) 同一套 chip 样式 */
+.wc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin-bottom: 6px }
+.wc-meta:not(:has(> :not([hidden]))) { display: none }
+.wc-bar, .wc-dest, .wc-re { box-sizing: border-box; display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; max-width: 100%; height: 24px; padding: 0 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); font-size: 12px; line-height: 20px; color: var(--mute); white-space: nowrap }
+.wc-bar[hidden], .wc-dest[hidden], .wc-re[hidden] { display: none }
+.wc-re .wc-ret { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .wc-re .wc-ret b { color: var(--accent); font-weight: 600 }
 .wc-rex { flex: none; border: 0; background: none; color: var(--mute); cursor: pointer; padding: 0 4px; font-size: 12px }
 /* 「对谁说 / 私聊」: 和输入框同一行 (靠左, 底边与气泡对齐), 小号触发器 + 浮层列表, 样式对齐名片的会话选择 (.sp-btn); 只有一个对象时是一行字 */
-.wc-bar { display: flex; align-items: center; gap: 4px; flex: 0 1 auto; align-self: flex-end; margin: 0 0 9px; min-width: 0; max-width: 45%; font-size: 12px; color: var(--mute); white-space: nowrap }
 .wc-lab { flex: none; color: var(--faint) }
 .wc-one { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink) }
 .wc-pick { position: relative; flex: 0 1 auto; min-width: 0; max-width: 100% }
-.wc-to { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; font-weight: 600; line-height: 1.4; padding: 3px 6px; cursor: pointer }
-.wc-pick.open .wc-to, .wc-to:focus { background: var(--paper); color: var(--ink); outline: none }
-@media (hover: hover) { .wc-to:hover { background: var(--paper); color: var(--ink); outline: none } }
+.wc-to { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; font-weight: 600; line-height: 20px; padding: 0 2px; cursor: pointer }
+.wc-pick.open .wc-to, .wc-to:focus { color: var(--accent); outline: none }
+.wc-bar:has(.wc-pick.open), .wc-bar:has(.wc-to:focus-visible) { border-color: var(--accent) }
+@media (hover: hover) { .wc-to:hover { color: var(--accent) } .wc-bar:hover { border-color: var(--accent) } }
 .wc-tot { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .wc-to .wc-car { flex: none; transition: transform .15s }
 .wc-pick.open .wc-to .wc-car { transform: rotate(180deg) }
-.wc-tolist { display: none; position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 30; min-width: 180px; max-width: min(320px, 80vw); max-height: 260px; overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: 0 6px 24px rgba(20, 30, 50, .16) }
+.wc-tolist { display: none; position: absolute; left: -10px; bottom: calc(100% + 9px); z-index: 30; min-width: 180px; max-width: min(320px, 80vw); max-height: 260px; overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: 0 6px 24px rgba(20, 30, 50, .16) }
 .wc-pick.open .wc-tolist { display: block }
 .wc-topt { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; border: 0; border-radius: 7px; padding: 6px 9px; background: none; color: var(--ink); font-size: 12.5px; text-align: left; cursor: pointer }
 @media (hover: hover) { .wc-topt:hover { background: var(--them) } }
@@ -965,17 +969,18 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .web-toast-act { margin-left: 10px; border: 0; border-radius: 6px; padding: 1px 8px; background: #ffffff24; color: #fff; font: inherit; cursor: pointer }
 @media (hover: hover) { .web-toast-act:hover { background: #ffffff3d } }
 /* 成员视图的落点行: 发给谁 · 哪个 room; 可点开换成「我有写权且它在座」的其它 room。 */
-.wc-dest { position: relative; flex: none; align-self: center; display: flex; align-items: center; max-width: 11em; font-size: 12px; color: var(--mute); min-width: 0 }   /* 气泡里左侧的落点胶囊 (仅有多个可换的落点时才画) */
+.wc-dest { position: relative }   /* 输入框上方 chip 行里的落点 (仅有多个可换的落点时才画) */
 .wc-dest b { color: var(--accent); font-weight: 600 }
 .wc-dcur { color: var(--ink) }
-.wc-dsel { display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--line); border-radius: 999px; padding: 0 9px; background: var(--card); color: var(--ink); font-size: 12px; line-height: 20px; cursor: pointer; max-width: 100%; white-space: nowrap }
+.wc-dsel { display: inline-flex; align-items: center; gap: 3px; border: 0; padding: 0; background: none; color: var(--ink); font: inherit; font-weight: 600; line-height: 20px; cursor: pointer; max-width: 100%; white-space: nowrap }
 .wc-dsel .wc-dn { min-width: 0; overflow: hidden; text-overflow: ellipsis }   /* 名字吃省略号, 下拉箭头 (.wc-car) 永远留得下 */
-.web-composer.dest-open .wc-dsel { border-color: var(--accent); color: var(--accent) }
-@media (hover: hover) { .wc-dsel:hover { border-color: var(--accent); color: var(--accent) } }
+.web-composer.dest-open .wc-dest { border-color: var(--accent) }
+.web-composer.dest-open .wc-dsel { color: var(--accent) }
+@media (hover: hover) { .wc-dsel:hover { color: var(--accent) } .wc-dest:hover { border-color: var(--accent) } }
 .wc-car { font-size: 10px }
 /* 有视角主体 (成员视图 / 有 wizard 的 room): 主体的气泡在右, 输入区收窄靠左, 视觉上输入方是客体 */
 .web-composer.vm-left .wc-form { max-width: min(640px, 100%); margin-right: auto }
-.wc-dlist { display: none; position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 30; min-width: 220px; max-width: min(420px, 100%); max-height: 260px; overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: 0 6px 24px rgba(20, 30, 50, .16) }
+.wc-dlist { display: none; position: absolute; left: -10px; bottom: calc(100% + 9px); z-index: 30; min-width: 220px; max-width: min(420px, 100%); max-height: 260px; overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: 0 6px 24px rgba(20, 30, 50, .16) }
 .web-composer.dest-open .wc-dlist { display: block }
 .wc-dopt { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; border: 0; border-radius: 7px; padding: 6px 9px; background: none; color: var(--ink); font-size: 12.5px; text-align: left; cursor: pointer }
 @media (hover: hover) { .wc-dopt:hover { background: var(--them) } }
@@ -987,9 +992,6 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
   body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); box-sizing: border-box }
   /* 输入框长高上限随可视高度走: 矮屏 / 键盘弹起后 (--vvh 已是键盘上方的高度) 不让它吃掉消息区; 高屏仍是 150px */
   .wc-bub textarea { font-size: 16px; max-height: min(150px, calc(var(--vvh, 100dvh) * .28)) }
-  /* 窄屏不再和输入框挤一行: 允许换行, 「对谁说」独占上一行 (可伸缩), 输入框保住整行宽度 */
-  .wc-row { flex-wrap: wrap }
-  .wc-row .wc-bar { order: -1; flex: 1 1 100%; max-width: 100%; margin: 0 0 4px }
   .wc-topt { font-size: 15px; padding: 9px 11px }
 }
 
@@ -1794,14 +1796,11 @@ button.du-pill { cursor: pointer }
   .web-composer { padding: 6px 12px calc(8px + env(safe-area-inset-bottom)) }
   /* 键盘弹起 (chat.js visualViewport 判定, 类在 <html> 上): 键盘已盖住 home indicator, 不再垫 safe-area */
   .kb-up .web-composer { padding-bottom: 8px }
-  /* 键盘弹起时压缩非必要行 (M-04): 顶栏副行收起; 「对谁说」从独占一行并回气泡左侧的小 chip (去掉「对谁说」标签字) */
+  /* 键盘弹起时压缩非必要行 (M-04): 顶栏副行收起; 输入框上方 chip 行去掉「对谁说」标签字 */
   .kb-up .chathead .rv-sub { display: none }
   .kb-up .chathead { min-height: 0; padding-top: 6px; padding-bottom: 6px }
-  .kb-up .wc-row { flex-wrap: nowrap }
-  .kb-up .wc-row .wc-bar { order: 0; flex: 0 1 auto; max-width: 6.5em; margin: 0 0 3px }
   .kb-up .wc-bar .wc-lab { display: none }
   .wc-bub textarea { padding: 6px 0 }
-  .wc-dest { max-width: 5.5em }
 }
 
 /* ══ 窄屏触控适配 (≤760px): 热区 ≥40px / 已交代卡不挤 / 落点胶囊不吞箭头 / 触屏上能点到的已完成勾子 ═══════
@@ -1828,17 +1827,19 @@ button.du-pill { cursor: pointer }
   .ci .l1 { padding: 9px 0; margin: -9px 0 }
   .ci .l1 .ci-fold { width: 30px; height: 40px; margin: -9px -4px }
   .wc-send { height: 36px; min-width: 56px; border-radius: 18px }
-  .wc-img-btn { width: 40px; height: 36px }
-  .wc-to { min-height: 36px; padding: 6px 8px }
+  .wc-bub { padding-right: 46px }
+  .wc-img-btn { width: 40px; height: 36px; right: 3px; bottom: 5px }
+  .wc-bar, .wc-dest, .wc-re { height: 28px }
+  .wc-to { min-height: 0; padding: 0 2px }
   /* 输入区按钮热区 ≥40px (M-05): 视觉尺寸不变, 隐形伪元素向外撑; 发送 / 图片在气泡里, 向外撑不会压到 textarea 的有效区 */
-  .wc-send, .wc-img-btn, .wc-to, .wc-rex { position: relative }
+  .wc-send, .wc-to, .wc-rex { position: relative }   /* .wc-img-btn 本身 absolute (钉在气泡右下角), 已是 ::after 的定位参照 */
   .wc-send::after, .wc-img-btn::after { content: ""; position: absolute; inset: -3px -4px }
-  .wc-to::after { content: ""; position: absolute; inset: -2px -4px }
+  .wc-to::after { content: ""; position: absolute; inset: -8px -8px }
   .wc-rex::after, .wc-att-x::after { content: ""; position: absolute; inset: -12px }
   .wc-topt, .wc-dopt { min-height: 40px; padding: 8px 12px; font-size: 14px }
   .wc-bar { font-size: 13px }
   .wc-dest { max-width: 9em }
-  .wc-dsel { min-height: 28px; font-size: 13px }
+  .wc-dsel { min-height: 0; font-size: 13px }
 
   /* 已交代 / 已回复 卡头: 状态词 + 用时一行, 引用 chip 独占下一整行 (标题在 chip 内折行) */
   .rv-hbar .rv-ht { white-space: normal; overflow: visible; overflow-wrap: anywhere }
