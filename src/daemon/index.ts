@@ -4589,8 +4589,7 @@ const main = async (): Promise<void> => {
     // 手上有 duty / 正忙的这轮跳过, 下一轮再试。
     const sweepLegacyMe = (): Promise<string[]> => retireLegacyMe({
       targets: [...m.chatRoster("").flatMap((c) => c.targets), ...wizards.all().map((w) => w.target)],
-      alive: (t) => m.paneAliveFor(t).catch(() => true),   // 探不出来按活着算
-      busy: (t) => m.isBusy(t).catch(() => true),           // 探不出来按忙算: 宁可不 drop
+      stampOf: (t) => Math.max(wizards.get(t)?.bornAt ?? 0, m.lastRecordAt(t) ?? 0),
       holdsOpenDuty: (t) => { const uid = wizards.get(t)?.uid; return !!uid && heldDuties({ kind: "wizard", id: uid }).length > 0; },
       backup: () => { const f = expandHome(cfg.wrc.mirror.wizardsFile); copyFileSync(f, `${f}.bak-legacy-me-${Date.now()}`); },
       release: (t) => m.killPane(t).then(() => undefined, () => undefined),

@@ -28,11 +28,11 @@ assert.equal(legacyMeRooms([Z_LEGACY_R, "dm:a|b"]).size, 0, "没有现役 me-roo
 assert.equal(legacyMeRooms([meRoomId(Z), meRoomId(other)]).size, 0);
 
 // 退役
-const run = async (o: { alive?: boolean; busy?: boolean; duty?: boolean; targets?: string[] } = {}) => {
+const run = async (o: { duty?: boolean; targets?: string[] } = {}) => {
   const log = { backups: 0, dropped: [] as string[], released: [] as string[], warns: [] as string[] };
   const dropped = await retireLegacyMe({
     targets: o.targets ?? [Z_LEGACY_T, meTargetOf(Z)],
-    alive: async () => !!o.alive, busy: async () => !!o.busy, holdsOpenDuty: () => !!o.duty,
+    stampOf: () => 0, holdsOpenDuty: () => !!o.duty,
     backup: () => { log.backups++; }, release: async (t) => { log.released.push(t); }, drop: (t) => log.dropped.push(t), warn: (x) => log.warns.push(x.why),
   });
   return { dropped, ...log };
@@ -40,12 +40,19 @@ const run = async (o: { alive?: boolean; busy?: boolean; duty?: boolean; targets
 let r = await run();
 assert.deepEqual(r.dropped, [Z_LEGACY_T]); assert.equal(r.backups, 1); assert.deepEqual(r.dropped, r.dropped);
 assert.deepEqual(r.released, [Z_LEGACY_T], "退役 = 先 release (杀 pane + 摘绑定) 再 drop 记录 —— 只 drop 记录会被绑定按 slot 名 me 复活");
-r = await run({ alive: true });
-assert.deepEqual([r.dropped, r.released], [[Z_LEGACY_T], [Z_LEGACY_T]], "pane 活着但闲 → 照退 (全局唯一: 重复的 me 不留活会话)");
-r = await run({ alive: true, busy: true });
-assert.deepEqual([r.dropped, r.backups, r.warns, r.released], [[], 0, ["busy"], []], "pane 活着且正忙 → 跳过 + warn, 下一轮再试, 不备份");
 r = await run({ duty: true });
 assert.deepEqual([r.dropped, r.backups, r.warns], [[], 0, ["open duty"]], "有未关 duty → 跳过 + warn");
 r = await run({ targets: [meTargetOf(Z)] });
 assert.deepEqual([r.dropped, r.backups, r.warns], [[], 0, []], "drop 之后再跑 = 空操作 (幂等, 不备份)");
+
+// 独占判据 (extraMeTargets): 现行编码优先 (即使旧编码 stamp 更大), 没有现行的才比 stamp, 不同人互不相干
+import { extraMeTargets } from "../src/shared/me-legacy.js";
+const L2 = "user:feishu-ou_5062c052522f336e7b30bf#me";
+assert.deepEqual(extraMeTargets([{ target: Z_LEGACY_T, stamp: 9e12 }, { target: meTargetOf(Z), stamp: 1 }]), [Z_LEGACY_T], "现行编码优先: 旧编码再新也留不下 (系统只认现行写法)");
+assert.deepEqual(extraMeTargets([{ target: meTargetOf(Z), stamp: 1 }]), [], "单个不动");
+assert.deepEqual(extraMeTargets([{ target: Z_LEGACY_T, stamp: 5 }]), [], "只有一个旧编码 = 唯一的 me, 不动");
+assert.deepEqual(extraMeTargets([{ target: Z_LEGACY_T, stamp: 1 }, { target: "user:feishu-ou_5062c052522f336e7b30bf#me", stamp: 1 }]), [], "同一 target 重复列不算多个");
+assert.deepEqual(extraMeTargets([{ target: Z_LEGACY_T, stamp: 1 }, { target: O_LEGACY_T, stamp: 9 }, { target: meTargetOf(Z), stamp: 3 }, { target: meTargetOf(other), stamp: 2 }]).sort(), [Z_LEGACY_T, O_LEGACY_T].sort(), "每个人各留自己的现行 me");
+assert.deepEqual(extraMeTargets([{ target: Z_LEGACY_T, stamp: 5 }, { target: worker, stamp: 99 }]), [], "非 me target 忽略");
+void L2;
 console.log("me-legacy-fold ok");

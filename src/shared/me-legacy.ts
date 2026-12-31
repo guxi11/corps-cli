@@ -35,3 +35,30 @@ export const canonMeTarget = (targets: readonly string[], target: string): strin
   if (!k) return target;
   return targets.find((t) => { const e = CURRENT_TARGET.exec(t)?.[1]; return !!e && lossyOf(e) === k; }) ?? target;
 };
+
+const userKeyOf = (target: string): string | undefined => {
+  const legacy = LEGACY_TARGET.exec(target)?.[1];
+  if (legacy) return legacy;
+  const cur = CURRENT_TARGET.exec(target)?.[1];
+  return cur ? lossyOf(cur) : undefined;
+};
+
+export interface MeCandidate { target: string; /** 新旧戳: max(创建时刻, 最近一次 transcript 写入) ms。 */ stamp: number }
+
+/** 同一个人的 me 只留一个, 返回该退役的 target (纯函数)。判据 (人 z 2026-12-31: 保留最新的):
+ *  ① 现行编码 (`user:~…#me`) 的那个优先 —— me-room / meUserOfTarget / ensureMeWizard 只认得它, 旧编码是有损截断的 id,
+ *    留下它就还得再造一个现行的; 现行的同时也几乎总是最新的 (旧编码是老版本写的);
+ *  ② 没有现行的 (只剩旧编码若干个) → 留 stamp 最大 (创建 / 最近活动更晚) 的, 平手按 target 字典序小者;
+ *  ③ 不同人的 me 互不相干 (按用户分组); 不是 me target 的原样忽略。 */
+export const extraMeTargets = (cands: readonly MeCandidate[]): string[] => {
+  const groups = cands.reduce<Map<string, MeCandidate[]>>((m, c) => {
+    const k = userKeyOf(c.target);
+    return k ? m.set(k, [...(m.get(k) ?? []), c]) : m;
+  }, new Map());
+  return [...groups.values()].flatMap((g) => {
+    const cur = g.filter((c) => CURRENT_TARGET.test(c.target));
+    const pool = cur.length ? cur : g;
+    const keep = [...pool].sort((a, b) => b.stamp - a.stamp || (a.target < b.target ? -1 : 1))[0]!;
+    return g.filter((c) => c.target !== keep.target).map((c) => c.target);
+  });
+};

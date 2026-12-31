@@ -55,7 +55,7 @@ const store = () => loadWizardStore(join(mkdtempSync(join(tmpdir(), "me-single-"
   const order: string[] = [];
   const dropped = await retireLegacyMe({
     targets: [meTargetOf(Z), Z_LEGACY, Z_LEGACY],           // 重复 target (名册 + 花名册各报一次) 只处理一次
-    alive: async () => true, busy: async () => false, holdsOpenDuty: () => false,
+    stampOf: () => 0, holdsOpenDuty: () => false,
     backup: () => order.push("backup"), release: async (t) => { order.push("release:" + t); }, drop: (t) => order.push("drop:" + t), warn: () => {},
   });
   assert.deepEqual(dropped, [Z_LEGACY]);
