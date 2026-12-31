@@ -10,7 +10,7 @@
 // 时间范围按「开账或关账落在范围内」收已关的; 开着的 (含超时) 无论多久都在, 开账早于范围起点的标 carried。
 // 调用方只喂「已载入的 room 状态」: 冷归档 room 不在其中 (本层从不触发归档恢复)。
 import {
-  holderOf, sameWho, type Duty, type MsgRow, type RenderNames, type RoomState, type Who,
+  holderOf, sameWho, whoKey, type Duty, type MsgRow, type RenderNames, type RoomState, type Who,
 } from "./room.js";
 import {
   buildClosedDone, buildDependencyLeaf, buildDescendantActivity, buildOpenChildDuties, overdueStateOf, type OverdueThresholds,
@@ -121,6 +121,16 @@ export interface BoardEnv {
   dmAnchorOf?: (s: RoomState) => string | undefined;
 }
 
+/** 一个 room 里「同一持有人 · 同一提问方」开着的账, 只要其中一条名下挂着未关子件, 这一组都算在等下游。
+ *  人回 need 时常常开一条新账而旧账仍开着 (成员一次 `re` 数组 progress 两条), 子件 `for` 只挂得上其中一条;
+ *  不并组, 旧账就被判「闲着」—— 下游明明在跑, 行尾却说没人推。只并同 room 同两人, 别的提问方 / 别的 room 的真闲着不受影响。 */
+const pushedSiblings = (s: RoomState, openChild: (msg: string) => boolean): Set<string> => {
+  const groupOf = (d: Duty): string | undefined => { const h = holderOf(s, d); return h && whoKey(h) + "|" + whoKey(d.asker); };
+  const open = [...s.duties.values()].filter((d) => !d.closed);
+  const pushed = new Set(open.filter((d) => openChild(d.msg)).map(groupOf).filter((g): g is string => !!g));
+  return new Set(open.filter((d) => { const g = groupOf(d); return !!g && pushed.has(g); }).map((d) => d.key));
+};
+
 const closedColumn = (d: Duty): BoardColumn => (d.closed?.status === "done" ? "done" : "dropped");
 
 const inRange = (t: number, since: number, until: number): boolean => t >= since && t < until;
@@ -152,6 +162,13 @@ export const buildDutyBoard = (states: readonly RoomState[], q: BoardQuery, env:
     closers.set(s, idx);
     return idx.get(d.key);
   };
+  const siblings = new Map<RoomState, Set<string>>();
+  const hasDownstream = (s: RoomState, d: Duty): boolean => {
+    if (openChild(d.msg)) return true;
+    const idx = siblings.get(s) ?? pushedSiblings(s, openChild);
+    siblings.set(s, idx);
+    return idx.has(d.key);
+  };
   const cardOf = (s: RoomState, d: Duty): BoardCard => {
     const holder = holderOf(s, d);
     const ch = env.channelOf?.(s.id);
@@ -163,7 +180,7 @@ export const buildDutyBoard = (states: readonly RoomState[], q: BoardQuery, env:
       ...(d.closed ? { closedAt: d.closed.at, closeStatus: d.closed.status } : { idleMs: st!.idleMs }),
       asker: d.asker, ...(holder ? { holder } : {}), ...(d.last ? { lastStatus: d.last.status } : {}),
     };
-    const blocker = blockerOf(facts, holder?.kind === "wizard" ? env.holderState?.(holder.id) : undefined, { openChild: open && openChild(d.msg), holderGone: gone, staleMs: env.staleMs });
+    const blocker = blockerOf(facts, holder?.kind === "wizard" ? env.holderState?.(holder.id) : undefined, { openChild: open && hasDownstream(s, d), holderGone: gone, staleMs: env.staleMs });
     const asked = s.byId.get(d.msg);
     const closer = d.closed ? closerOf(s, d) : undefined;
     const top = topRoomOf(s.id, d.msg);

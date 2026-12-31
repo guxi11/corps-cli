@@ -70,6 +70,24 @@ const idle: HolderState = { alive: true, busy: false };
   assert.equal(buildDutyBoard([home], {}, env(10 * MIN)).tree, undefined);
 }
 
+// ── corps-71 形状: 同一持有人在同一 room 对同一个人开着两条账 (旧人话回过 need/progress, 人回话开了新账), 子件 for 只挂在新账上 ──
+//    旧账没有自己的子件, 但这件事有下游在推: 不判「闲着」, 与有子件的兄弟同判 peer; 换一个提问方 / 换一个 room 的账不沾光。
+{
+  const web = room("web:z|a", [A, C, U]), dm = room("dm:a|b", [A, B]);
+  const first = say(web, { author: U, kind: "say", text: "配色", origin: "inbound" }, { now: 0 });
+  reply(web, first.id, A, "need", 1 * MIN);
+  const second = say(web, { author: U, kind: "say", to: [A], text: "每个副本都用领主色", origin: "inbound" }, { now: 2 * MIN });
+  say(web, { author: A, kind: "reply", re: [second.id, first.id], status: "progress", statusGiven: true, text: "已起了 B" }, { now: 3 * MIN });
+  ask(dm, A, B, 3 * MIN, { for: second.id });
+  const other = say(web, { author: C, kind: "ask", to: [A], text: "别人问的" }, { now: 4 * MIN });
+  live[A.id] = { alive: true, busy: false }; live[B.id] = { alive: true, busy: true };
+  const cards = buildDutyBoard([web, dm], { tree: true }, env(10 * MIN)).tree!.roots.map((r) => r.card);
+  const bk = (id: string) => cards.find((c) => c.msg === id)?.blocker;
+  assert.equal(bk(second.id), "peer", "新账名下子件开着");
+  assert.equal(bk(first.id), "peer", "旧账: 同持有人同提问方的兄弟账有下游在推, 不是闲着");
+  assert.equal(bk(other.id), "idle", "换个提问方: 真没人推, 仍是闲着");
+}
+
 // ── 没有 for / for 指向不存在的 duty = 自成一根 (退化成平的, 不报错); 排序: 树里最新消息时刻从新到旧 ──
 {
   const s = room("adhoc:flat", [A, B, C]);
