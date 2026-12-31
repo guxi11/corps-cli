@@ -7693,8 +7693,10 @@
     WEB.outbox = WEB.outbox.filter(function (o) { return !landed(o); });
     // 与账本行同一套消息行结构 (头像栏 / 头行 / 气泡), 且一定靠右: 回显是网页登录人自己刚说的话。
     var meNode = nodeIdOf({ kind: 'human', id: meId });
+    // 回显也标上所属 room: 分组视图过滤到某 room 时, 没有 data-hl-room 的块会被 paintMemberHL 当成别的 room 藏掉 (发出去看不见, 要等刷新)。
+    var hlAttr = room ? ' data-hl-room="' + esc(room) + '"' : '';
     var outHtml = WEB.outbox.filter(function (o) { return o.room === room; }).map(function (o) {
-      return '<article class="rv-msg wb ' + (curMember() ? 'them' : 'me') + ' k-say web-echo" data-echo="' + esc(o.nonce) + '">' +
+      return '<article class="rv-msg wb ' + (curMember() ? 'them' : 'me') + ' k-say web-echo" data-echo="' + esc(o.nonce) + '"' + hlAttr + '>' +
         '<div class="rv-avc">' + avatarHTML({ kind: 'human', id: meId }, o.who, meNode) + '</div>' +
         '<div class="rv-body"><div class="rv-hd"><span class="rv-au human">' + esc(o.who) + '</span><time>' + (o.id ? '已送达' : '发送中…') + '</time></div>' +
         '<div class="rv-bub">' + (o.text ? '<div class="rv-tx"><p>' + esc(o.text).replace(/\n/g, '<br>') + '</p></div>' : '') +
@@ -7704,7 +7706,7 @@
     }).join('');
     // 已发给全局 me 的气泡: 不属于本 room 账本, 不会被「落地」撤掉; 头部标明去向。
     var meHtml = (meEchoMap[room] || []).map(function (o) {
-      return '<article class="rv-msg wb ' + (curMember() ? 'them' : 'me') + ' k-say web-echo web-me-echo" data-me-echo="' + esc(o.nonce) + '">' +
+      return '<article class="rv-msg wb ' + (curMember() ? 'them' : 'me') + ' k-say web-echo web-me-echo" data-me-echo="' + esc(o.nonce) + '"' + hlAttr + '>' +
         '<div class="rv-avc">' + avatarHTML({ kind: 'human', id: meId }, o.who, meNode) + '</div>' +
         '<div class="rv-body"><div class="rv-hd"><span class="rv-au human">' + esc(o.who) + '</span><time title="已发给全局 me · 独立会话">已发给全局 me · 独立会话</time></div>' +
         '<div class="rv-bub"><div class="rv-tx"><p>' + esc(o.text).replace(/\n/g, '<br>') + '</p></div></div></div></article>';
