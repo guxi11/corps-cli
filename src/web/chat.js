@@ -4767,7 +4767,11 @@
       : '<span class="rv-from" title="' + esc(tip) + '"><i class="rv-pin" aria-hidden="true"></i><span>' + esc(label) + '</span></span>';
   };
   // noDg: 同一轮说了好几句时, 活动条只挂在第一句上 (listHTML / streamHTML 按轮记)。
+  // corps 系统通知 (kind=system、作者是系统身份; 「会话已结束」「room 改名」…): 一行居中小灰字, 无头像无作者名, 与成员进出同款 (noteHTML)。
+  // 多行的 (/usage /help 的报表、带代码块的回执) 是内容不是通知, 仍走下面的折叠气泡。
+  var isSysNotice = function (m) { return m.kind === 'system' && isCorpsWho(m.author) && !/\n/.test(String(m.text || '').trim()); };
   var msgHTML = function (m, ctx, cont, noDg, prevSrc, opt) {
+    if (isSysNotice(m)) return noteHTML({ id: m.id, note: 'sys', text: String(m.text).trim(), room: m.room, roomLabel: ctx ? m.roomLabel : '', at: m.at });
     if (m.text !== undefined) MSG_TEXT[m.id] = m.text || '';
     if (m.turn && m.text) { var tt = TURN_TEXTS[m.turn] || (TURN_TEXTS[m.turn] = []); if (tt.indexOf(m.text) < 0) tt.push(m.text); }
     var author = nodeIdOf(m.author);

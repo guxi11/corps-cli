@@ -17,6 +17,7 @@ import {
   isBoundRoom,
 } from "./room.js";
 import { stripNs } from "./account-ns.js";
+import { isSystemAuthor } from "./brand-ids.js";
 import { classifyRoom } from "./room-class.js";
 import { isSingleChatRoom } from "./room-label.js";
 import { kindOfId, transportOfRoomId, type RoomKindV2 } from "./room-kind.js";
@@ -392,6 +393,13 @@ export const addressesWho = (s: RoomState, m: MsgRow, uid: string): boolean =>
   !!m.to?.some((t) => t.kind === "wizard" && t.id === uid) ||
   !!m.re?.some((id) => { const r = s.byId.get(id); return !!r && r.author.kind === "wizard" && r.author.id === uid; });
 
+/** corps 系统通知行 (会话已结束 / room 改名 …): daemon 写的 system 行, 没有 to / re, 不「指向」任何人。 */
+export const isSystemNotice = (m: MsgRow): boolean => m.kind === "system" && m.author.kind === "daemon" && isSystemAuthor(m.author.id);
+
+/** 这条系统通知属于 uid 的视野: 它是 / 曾是该 room 的成员 (系统行没有收话人, 只能按房判)。 */
+const noticeOf = (s: RoomState, m: MsgRow, uid: string): boolean =>
+  isSystemNotice(m) && [...s.everMembers.values()].some((w) => w.kind === "wizard" && w.id === uid);
+
 export interface WizardQuery {
   limit?: number;
   /** 游标: 只取它之前的 (跨 room 合并后的位置, 用 orderKey 的形式)。 */
@@ -411,7 +419,7 @@ export const wokeRows = (states: readonly RoomState[], uid: string, since: numbe
 export const wizardMessages = (states: readonly RoomState[], uid: string, q: WizardQuery, n: RenderNames): { msgs: WizardMsg[]; total: number; earlier?: string } => {
   const limit = Math.max(0, Math.min(q.limit ?? 60, LIMIT_MAX));
   const rows = states
-    .flatMap((s) => s.msgs.filter((m) => addressesWho(s, m, uid) && !isNamingMarker(m)))
+    .flatMap((s) => s.msgs.filter((m) => (addressesWho(s, m, uid) || noticeOf(s, m, uid)) && !isNamingMarker(m)))
     .sort((a, b) => a.at - b.at || (a.room < b.room ? -1 : a.room > b.room ? 1 : 0) || a.seq - b.seq);
   const pool = q.before ? rows.filter((m) => orderKey(m) < q.before!) : rows;
   const page = limit === 0 ? pool : pool.slice(-limit);

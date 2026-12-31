@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Changed
+- **网页 chat: corps 系统通知居中显示、不带发送者** — 「🗑️ 会话已结束，pane 已移除」「[corps] ✏️ room 改名…」这类 daemon 写的单行 `system` 行, 以前在成员视图 (`/api/wizard` 时间轴) 里根本不出现 (`wizardMessages` 只收「指向该成员」的行, 系统行没有 `to` / `re`), 在 room 视图里则是带头像的折叠气泡; 现在成员 (含曾经) 所在的 room 里的系统通知进时间轴 (`isSystemNotice`, 作者判定走 `isSystemAuthor`), 前端 `msgHTML` 把单行系统通知画成与成员进出同款的居中小灰字 (无头像无作者名); 多行的 (`/usage` `/help` 报表) 仍是折叠气泡。
 - **rolepage 侧栏 chatitem: 在跑的账不再懒加载「正在: …」** (人 z) — 服务端 `enrichBoard` 只补前 30 张卡 (`enrich=30`), 排在第 31 张之后的在跑账要点开才见当前执行情况; 现在 `limit` 之外 `blocker=running` 的卡也照补 (`liveOf` 只是内存读, 很便宜), 随 6s 活动轮询刷新; 已收口的账仍按需补摘要。
 - **rolepage 「等待」态改成人头像的黄, 并按「等没等」重分侧栏圆点颜色** (人 z) — 等待 = 球在别人手里 (`human` 等人 / `peer` 等同伴: 反问了提问者或派出的子 duty 还开着); 没在等的 (闲着 / 休眠 / 启动中) 只是进行中, 圆点改 `--st-go` 蓝 (词仍在 title 里), 不再借暗黄冒充等待。新增 `--human` (#F2B01E, 人头像 `.av-h` 同源), `--st-wait` 取它, `--st-wait-ink` 是同色压暗的文字档; 全局的暗黄 (`#b7791f` / `#9a6700` / `#bf8700`) 一并换成这些 token (`/detail` 页自带样式, 未动)。
 - **宪章再瘦身: 会变的快照移出宪章** (人 z, 设计 [docs/design/charter-slimming.md](docs/design/charter-slimming.md) §9): 「出生时同群的成员」删掉 (长住成员头一条注入的 `corps="roster"` 整表本来就带, 克隆找人走 `wizard_roster`); 「本领主公告」改走尾巴 `corps="bulletin"` —— 新宪章渲染时 `rewind` 游标, 头一条注入带齐未过期公告; 「自我管理」节删 (越线有 `handoffNudge`), 两句并进工具面; `mustReply` / `needRule` 去掉 daemon 兜底机制的复述; home 群长 id 写 `#hash8` (短 id 原样, 单聊标「home 单聊」), 绑领主路径写 `chatPolicy.<room #hash8 或全 id>`。执行者宪章 (不含工作区记忆) ≈2.2k → 1.8k token, host ≈4.2k → 3.5k。
