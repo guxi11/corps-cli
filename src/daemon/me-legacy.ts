@@ -5,7 +5,7 @@
 // 重新登记成 worker, 裸名 `.me` 与 peek_peer("me") 反而被旧会话占着 (2026-12-31 实测)。transcript / 账本仍不动 (历史照读)。
 // z 已授权杀多余分身: 多余的 pane 空闲 / 正忙都退; 只有它手上还有未关 duty 才跳过并 warn (退了 duty 就成孤账), 下一轮周期再试。
 // 被保留的那个一个字节都不动 (身份 / 记忆 / 会话原样)。
-import { extraMeTargets, type MeCandidate } from "../shared/me-legacy.js";
+import { extraMeTargets, isMeTarget, type MeCandidate } from "../shared/me-legacy.js";
 
 export interface RetireDeps {
   /** 注册表 + 聊天花名册里的全部 target (含只剩绑定、没有注册记录的)。 */
@@ -24,7 +24,8 @@ export interface RetireDeps {
 
 /** 返回实际退役的 target。幂等: 退役后没有多余的, 再跑是空操作。 */
 export const retireLegacyMe = async (d: RetireDeps): Promise<string[]> => {
-  const cands: MeCandidate[] = [...new Set(d.targets)].map((target) => ({ target, stamp: d.stampOf(target) }));
+  // 只给 me target 算戳: stampOf 要读 transcript 尾, 名册上千个 target 每 10 分钟全读一遍曾一口气堵事件循环 ~1.8s。
+  const cands: MeCandidate[] = [...new Set(d.targets)].filter(isMeTarget).map((target) => ({ target, stamp: d.stampOf(target) }));
   const verdicts = extraMeTargets(cands).map((target) => ({ target, ...(d.holdsOpenDuty(target) ? { why: "open duty" } : {}) }));
   verdicts.filter((v) => v.why).forEach((v) => d.warn({ target: v.target, why: v.why! }, "extra me retire skipped"));
   const ok = verdicts.filter((v) => !v.why).map((v) => v.target);

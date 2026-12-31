@@ -43,6 +43,9 @@ const userKeyOf = (target: string): string | undefined => {
   return cur ? lossyOf(cur) : undefined;
 };
 
+/** 这个 target 是不是一个 me (现行或旧编码): 只有它们参与 extraMeTargets 的分组, 别的不必算新旧戳。 */
+export const isMeTarget = (target: string): boolean => userKeyOf(target) !== undefined;
+
 export interface MeCandidate { target: string; /** 新旧戳: max(创建时刻, 最近一次 transcript 写入) ms。 */ stamp: number }
 
 /** 同一个人的 me 只留一个, 返回该退役的 target (纯函数)。判据 (人 z 2026-12-31: 保留最新的):
