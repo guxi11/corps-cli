@@ -117,7 +117,7 @@ button { font: inherit; color: inherit }
 }
 .side-head .side-title .side-ver { font-size: 12px; font-weight: 500; color: var(--faint); letter-spacing: 0; margin-left: -2px }
 .side-head .side-title .side-logo {
-  flex: none; width: 22px; height: 22px; border-radius: 5px;
+  flex: none; width: 26px; height: 26px; border-radius: 6px;
   background: var(--corps-logo) center / contain no-repeat;
 }
 @media (hover: hover) { .side-head .side-title .side-logo:hover { opacity: .8 } }
@@ -1150,8 +1150,8 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
    P5 清理时再把两处合并。 */
 .thread { background: var(--card) }
 /* 头像: 28 (消息) / 24 (成员栏) —— wizard 圆角方 + tier emoji, 人 圆形 + 名字首字, 系统作者 corps 圆角方 + corps logo, 其余系统 (定时 / 外部) 灰圆 + 齿轮。 */
-.av-x { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; font-size: 15px; line-height: 1; user-select: none; cursor: pointer }
-.av-x.sm { width: 24px; height: 24px; font-size: 13px }
+.av-x { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; font-size: 17px; line-height: 1; user-select: none; cursor: pointer }
+.av-x.sm { width: 26px; height: 26px; font-size: 14px }
 .av-w { border-radius: 8px; background: var(--av-bg); border: .5px solid var(--line); box-sizing: border-box }
 /* 人像底色统一取 corps logo 左侧主导节点的金 #F2B01E; 文字白色 (按人指定) */
 .av-h { border-radius: 50%; background: var(--human); color: #fff; font-size: 12.5px; font-weight: 600 }
@@ -1171,14 +1171,14 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 /* 头像绝对定位在首行左侧 (我这边在右侧), 不再占下面消息体的列宽; 消息体在头像与头行下方, 另一侧留 38px 空隙。 */
 .rv-msg.wb { display: block; margin: 0; padding: 0; position: relative }
 .rv-msg.wb.cont { margin-top: -10px }
-.rv-avc { position: absolute; top: 1px; left: 0; width: 28px; z-index: 1 }
+.rv-avc { position: absolute; top: 1px; left: 0; width: 32px; z-index: 1 }
 .rv-msg.wb.me .rv-avc { left: auto; right: 0 }
-.rv-msg.wb .rv-body { position: relative; width: fit-content; display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: min(calc(100% - 38px), 760px) }
+.rv-msg.wb .rv-body { position: relative; width: fit-content; display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: min(calc(100% - 42px), 760px) }
 .rv-msg.wb.me .rv-body { margin-left: auto; align-items: flex-end }
 
 /* 头行: 名字 · 时间 · 至多 1 个状态。去向只在有歧义时才有 (.rv-to)。 */
-.rv-msg.wb .rv-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; max-width: 100%; min-height: 28px; box-sizing: border-box; padding-left: 38px; font-size: var(--fs-meta); line-height: 20px; color: var(--mute) }
-.rv-msg.wb.me .rv-hd { flex-direction: row-reverse; padding-left: 0; padding-right: 38px }
+.rv-msg.wb .rv-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; max-width: 100%; min-height: 32px; box-sizing: border-box; padding-left: 42px; font-size: var(--fs-meta); line-height: 20px; color: var(--mute) }
+.rv-msg.wb.me .rv-hd { flex-direction: row-reverse; padding-left: 0; padding-right: 42px }
 .rv-msg.wb .rv-au, .rv-msg.wb .rv-au.human, .rv-msg.wb .rv-au.daemon { font-size: 13px; font-weight: 600; color: var(--ink) }
 .rv-msg.wb .rv-to { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 4px; color: var(--faint); min-width: 0; overflow-wrap: anywhere }
 .rv-msg.wb.me .rv-to { flex-direction: row-reverse }
@@ -1411,11 +1411,11 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 
 /* 窄屏: 头像与间距缩一档, 消息体吃满剩余宽度 */
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
-  .rv-avc { width: 24px }
-  .rv-msg.wb .av-x { width: 24px; height: 24px; font-size: 13px }
-  .rv-msg.wb .rv-hd { min-height: 24px; padding-left: 32px }
-  .rv-msg.wb.me .rv-hd { padding-left: 0; padding-right: 32px }
-  .rv-msg.wb .rv-body { max-width: calc(100% - 32px) }
+  .rv-avc { width: 28px }
+  .rv-msg.wb .av-x { width: 28px; height: 28px; font-size: 15px }
+  .rv-msg.wb .rv-hd { min-height: 28px; padding-left: 36px }
+  .rv-msg.wb.me .rv-hd { padding-left: 0; padding-right: 36px }
+  .rv-msg.wb .rv-body { max-width: calc(100% - 36px) }
   .rv-hbar { flex-wrap: wrap; row-gap: 4px }
   .rv-hbar .rv-hh { flex: 1 0 100%; order: 3 }
 }
