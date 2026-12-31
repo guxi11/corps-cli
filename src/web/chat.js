@@ -2051,7 +2051,8 @@
     return main.concat(TG.extra.roots.filter(function (r) { return r && r.card && !have[r.card.key]; }));
   };
   var tgEnsureRooms = function (ids) {
-    if (!TG.data || TG.extra.busy) return;
+    // 登录态还没回来时已完成标记 (按人分桶) 还读不到, 这时的「露出来的顶层」是全部 room —— 等它回来再问, 免得开局白拉一大包。
+    if (!TG.data || TG.extra.busy || typeof WEB === 'undefined' || !WEB || WEB.state === 'unknown') return;
     var cov = tgCovered(), seen = {};
     var want = ids.filter(function (id) { if (!id || cov[id] || seen[id]) return false; seen[id] = 1; return true; }).slice(0, 80).sort();
     var sig = want.join(',');
