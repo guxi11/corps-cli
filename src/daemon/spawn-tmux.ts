@@ -39,6 +39,7 @@ import { tmuxSessionOf } from "../shared/tmux-session.js";
 import { augmentedPath, resolveExecutable, tmuxClientEnv } from "../shared/exec-path.js";
 import { sleep } from "../shared/std.js";
 import { isSessionKey, windowLabel } from "../shared/session-label.js";
+import { finalLineArgs, withFinalLine } from "./charter-blocks.js";
 import { activateBackend, isClaudeFamily, resolveCliBackend, spawnProjectDir, type CliBackend, type CliBackendName } from "../shared/cli-backends.js";
 import { selectModel } from "./model-select.js";
 import type { Effort } from "../shared/effort.js";
@@ -597,6 +598,7 @@ const buildSpare = async (
       ...(hooks ? sessionHookArgs(spec.backend.name, hooks) : []),
       ...(mcp ? sessionMcpArgs(mcp) : []),
       ...(skills ? sessionSkillArgs(spec.backend.name, skills) : []),
+      ...finalLineArgs(spec.backend),
       ...(spec.model && spec.backend.modelFlag ? [spec.backend.modelFlag, spec.model] : []),
       ...(spec.effort && spec.backend.effortFlag ? [spec.backend.effortFlag, spec.effort] : []),
       ...cfg.wrc.extraArgs,
@@ -1236,7 +1238,7 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
     catch (e) { return { ok: false, reason: `Codex approval hooks unavailable: ${(e as Error).message}` }; }
     try {
       const native = await prepareCodexSession(launchBin, cwd, winName, [...codexApprovalArgs, ...codexSandboxArgs], {
-        resumeSessionId, forkSession, model, systemPrompt, sandboxMode: codexSandboxMode(sandboxDisabled),
+        resumeSessionId, forkSession, model, systemPrompt: withFinalLine(systemPrompt), sandboxMode: codexSandboxMode(sandboxDisabled),
       });
       sessionId = native.sessionId;
       jsonlPath = native.jsonlPath;
@@ -1368,7 +1370,8 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
       ...(sessionMcp && backend.name !== "codex" ? sessionMcpArgs(sessionMcp) : []),
       ...(sessionSkills && backend.name !== "codex" ? sessionSkillArgs(backend.name, sessionSkills) : []),
       ...(backend.name === "codex" && effort ? ["-c", `model_reasoning_effort=${JSON.stringify(effort)}`] : []),
-      ...(backend.name === "codex" && systemPrompt ? ["-c", `developer_instructions=${JSON.stringify(systemPrompt)}`] : []),
+      // 终句一行规则: claude 系 / codebuddy 走系统提示追加旗标, codex 拼进 developer_instructions (同一个常量)。
+      ...(backend.name === "codex" ? ["-c", `developer_instructions=${JSON.stringify(withFinalLine(systemPrompt))}`] : finalLineArgs(backend)),
       ...(flagModel ? [backend.modelFlag!, flagModel] : []),
       ...(effortArg && backend.effortFlag ? [backend.effortFlag, effortArg] : []),
       ...cfg.wrc.extraArgs.filter((arg) => backend.name !== "codex" || !arg.startsWith("--disallowedTools")),
@@ -1597,6 +1600,7 @@ export const headlessLaunchPlan = (args: SpawnArgs): { ok: true; plan: HeadlessL
     ...(hooks ? sessionHookArgs(backend.name, hooks) : []),
     ...(mcp ? sessionMcpArgs(mcp) : []),
     ...(skills ? sessionSkillArgs(backend.name, skills) : []),
+    ...finalLineArgs(backend),
     ...(wanted && backend.modelFlag ? [backend.modelFlag, wanted] : []),
     ...(effortArg && backend.effortFlag ? [backend.effortFlag, effortArg] : []),
     ...cfg.wrc.extraArgs,

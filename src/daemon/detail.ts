@@ -3,6 +3,7 @@
 //   • record*() 写本地 + 可选转发到 remote svr (共享网络上的 detail 服务)
 //   • buildDetailUrl 用 config.detailPublicBase / detailRemoteBase / LAN IP 兜底
 //   • makeDetailHandler 把 GET /detail?id=xxx 渲染成 HTML
+import { finalTextStat } from "../shared/final-text.js";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type { Logger } from "pino";
@@ -324,7 +325,7 @@ const statsOnClose = (r: DetailRecord | undefined): void => {
   if (r?.kind !== "turn" || r.closed) return;
   if (r.sessionId) flushStatsSession(r.sessionId);
   if (r.agent) return; // 子 agent 的轮挂在父会话上, 不单独算并行
-  recordStatsTurn({ s: r.createdAt, e: Date.now(), ...(r.target ? { w: r.target } : {}), ...(r.model ? { m: r.model } : {}), ...(r.usage ? { n: r.usage.calls } : {}), ...(r.sessionId ? { x: r.sessionId.slice(0, 8) } : {}), id: r.id });
+  recordStatsTurn({ s: r.createdAt, e: Date.now(), ...(r.target ? { w: r.target } : {}), ...(r.model ? { m: r.model } : {}), ...(r.usage ? { n: r.usage.calls } : {}), ...(r.sessionId ? { x: r.sessionId.slice(0, 8) } : {}), id: r.id, ...finalTextStat(r.items) });
 };
 
 export const recordTurnClose = (id: string): void => {

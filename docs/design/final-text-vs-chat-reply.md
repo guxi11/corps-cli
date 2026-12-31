@@ -1,6 +1,6 @@
 # 终句与 chat_reply 的重复：让交付只写一次
 
-> 状态：调研稿（2026-12-31，`.LeoPrice0`，派活方 `.corps-69`）。只出报告，线上没改。代码依据是 main@fb42f91d，路径都相对 `src/`。
+> 状态：方案 s + a + c(指标) 已落地（2027-01-01，z 批；落地记录见 §7）。调研稿写于 2026-12-31，`.LeoPrice0`，派活方 `.corps-69`。代码依据是 main@fb42f91d，路径都相对 `src/`。
 > 问题（z）：「你注意看你刚才的回复和 cli 里的最终回复，也是存在大量重复的。预期是，希望 llm 学会使用 chat reply 来作为最终回复，final reply 就作为 cli 里的 reasoning 的部分，找到可靠的方法来做。之前就是用 final reply 来当作 chat reply 的，但是感觉在多个任务并行的时候不太好管理。」
 > 数据来源：本机 `~/.claude/projects/*/*.jsonl`（2026-11-25 ～ 12-31）和一组离线 A/B（`claude -p` 加模拟的 corps MCP，共 53 次有效运行）。实测做到一半被 earlyoom 杀掉了，没跑完的格子都标成「未测」。脚本放在 scratchpad，是一次性的，口径写在 §1.1 和 §3.1。
 
@@ -149,9 +149,13 @@ Claude Code 的 Stop hook 能从 payload 拿到 `last_assistant_message`（前�
 
 `charter-blocks.ts` `noRoute` 改成实测 a 的那段文字：「终句只是 CLI 里的一行状态…交代完只写一行 `已交代 <id> <status>` + 下一步，不复述；反例…」。单独用它不可靠（3/6），但它让宪章和系统提示说同一件事，也覆盖了没有 `systemPromptFlag` 的后端。改完要同步 `tests/charter-golden.test.ts` 的金样。
 
-### 4.3 风险：冷启动开销（未测）
+### 4.3 冷启动开销（已测，可忽略）
 
-以前宪章全文（约 10KB）走 `--append-system-prompt`，冷启动的中位数多了 1.4s。这次只加约 400 字符，预计可以忽略，但没测。上线前在本机测一次：同一 cwd、各起 10 次冷启动、加和不加这一句，比较「pane 起来到 TUI 就绪」的时间。差距超过 0.3s，就考虑只在首条注入里放一份 `<system-reminder>` 版本（效果会退到 a 的水平）。
+交互 pane 冷启动从启动到 TUI 就绪 (`shift+tab` 提示出现)，在本机串行测了各 3 次：
+- 不加：1.90 / 2.77 / 1.48s
+- 加这一句 (401 字符)：3.11 / 2.07 / 2.15s
+
+中位差 0.25s，在单次抖动 (1.2～3.1s) 之内。以前那 +1.4s 是整份宪章 (约 10KB) 带来的，和这一句无关。
 
 ### 4.4 c 的指标版：记终句长度，不拦截
 
@@ -173,3 +177,36 @@ Claude Code 的 Stop hook 能从 payload 拿到 `last_assistant_message`（前�
 - **b**（工具回包加 note）：sb 相对 s 没有可测的提升，反而每次 chat_reply 都多几十个 token。只有将来出现一个既不支持系统提示、也没有 developer_instructions 的后端时，才考虑它。
 - **t**（注入尾巴）：1/9 次达标，是几种方案里最差的。尾巴离轮末太远，模型做完一长串工具调用之后已经不记得了。
 - **d**：理由见 §3.4。
+
+## 6. Claude Code 原有系统提示能不能裁？
+
+z 问：能不能通过设置减少 Claude Code 自己的系统提示。本机 2.1.347，交互 pane，cwd 为本仓库，每种取法各起一个 pane 发一句 `hi`，从 transcript 读首次调用的 prompt 总量 (input + cache 读 + cache 写)，结果如下：
+
+| 取法 | 交互 TUI 认不认 | 首次调用 prompt token |
+|---|---|---|
+| 原样 | — | 71782 / 71770 |
+| `--append-system-prompt <FINAL_LINE_RULE>` | 认 | 70308 / 71903 |
+| `--append-system-prompt x` (对照) | 认 | 68100 |
+| `--system-prompt <一句话 + FINAL_LINE_RULE>` (全量替换) | 认 | 69195 |
+| output style `keep-coding-instructions: false` (`--plugin-dir` 带 `output-styles/`，`--settings {"outputStyle":"flprobe:corps-member"}`) | 能起，没报错；没核实这个 style 是否真的生效 | 71319 |
+
+读法：
+- **同一配置单次就有 ±2k 抖动**：开局附带的上下文 (hook 输出、git 状态等) 每次不一样，所以一千左右的差都不能当信号。
+- **系统提示正文本身只有 2～3k token**：全量替换成一句话，也只比原样少约 2.5k，和抖动同一量级。开局 7 万 token 的大头是：内建工具 schema、corps MCP 的 19 个工具、CLAUDE.md (本仓库这份很长)、记忆索引、skills 列表、SessionStart hook 的注入。这些不受 `--system-prompt` / output style 影响。
+- **裁掉的代价**：`--system-prompt` 全量替换会连带去掉 Claude Code 对工具用法、安全、git 提交流程、计划工具、任务纪律等的说明，成员就是在写代码，这些都是它在用的能力。`keep-coding-instructions: false` 去掉的正好是「软件工程」那一节，同样是成员在用的。能省的上限约 2.5k token (占开局约 3.5%)，而且它在缓存里，按缓存读价计费，实际金额更小。
+
+**结论：不做，也不做成可配。** 收益在噪声以内，代价是能力。真要压开局，应该去量、去压那 7 万里的大头，那是另一件事：CLAUDE.md 分层、skills 列表、MCP 工具描述的长度。
+
+## 7. 落地记录（2027-01-01）
+
+- **常量**：`daemon/charter-blocks.ts` `FINAL_LINE_RULE`，带两个 helper：`finalLineArgs(backend)` (有 `systemPromptFlag` 才加) 和 `withFinalLine(instructions)` (给 codex 用)。
+- **启动路径**：
+  - `spawn-tmux.ts` 的备用池 argv、`commandFor` (fresh `--session-id` / `--resume` 重生 / `--fork-session` 克隆)、无头驱动 argv
+  - `session/cli/claude.ts` 的 `printResumePlan` (claude 系与 codebuddy 的 `-p --resume` 一次性注入)
+  - codex：启动行的 `developer_instructions`，加上 `prepareCodexSession` 的 `developerInstructions` (`thread/start` 落盘，`exec resume` 无头注入沿用)
+  - 不加的：perceptron 的一次性判决 (不发言、不挂 MCP)
+  - claude-internal：沿用 `systemPromptFlag: "--append-system-prompt"`。这个旗标在宪章搬去首条注入之前，就是全部 claude 系 / codebuddy 交互 pane 的宪章通道；没有这个旗标的后端返回 `[]`，退化成只靠宪章 noRoute。本机没有 claude-internal / codebuddy / codex 二进制，这三个后端未实机测。
+- **宪章**：`noRoute` 改成正面定义，6 份 golden 同步更新。
+- **指标**：`shared/final-text.ts` `finalTextStat`，`detail.ts` `statsOnClose` 往 stats `t` 行写 `fl` / `fc`。只记不拦。
+- **验收 (最终措辞，离线实验台，串行)**：e1 / e2 / h1 各 3 次，9/9 终句 ≤80 字，全是 19 字的 `已交代 <id> done`。交代中位 995 字 (base 1074)，输出 token 均值 1742 (base 2382)。
+- **生效范围**：只对新起 / 重生的 pane 生效。在跑的 pane 等下次 `--resume` 重生时自然带上，不专门回收。
