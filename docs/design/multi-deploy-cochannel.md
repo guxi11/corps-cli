@@ -1,0 +1,322 @@
+# 多部署 bot + 多人同频道协作: 现状、调研与方案
+
+> 状态: 调研结论 (2026-12-31), 未实施。场景: 同一个飞书群 / 话题群里有多个 corps 机器人,
+> 各由不同机器上的 daemon + 独立 state 目录驱动, 互不知道对方; 群里还有多个人。
+> 代码证据由 `.KateQuincy0` 只读核对 (行号为核对时的 main); 外部资料附 URL, 标「未核实」的没开原页或没有来源。
+
+## 1. 判断
+
+**现在不能顺畅协作, 只能「互不可见地并排共存」。** 不会出循环 (这点是安全的), 但会双答、误起成员、刷拒绝语, 两机的账各算各的。
+
+- 安全面: 飞书入站把所有非 `user` 发送者丢掉 (`daemon/transport/feishu/inbound.ts:114,117`), 外加出站 footer 入站即丢 (`shared/message-footer.ts:56-60`) —— bot↔bot 互相触发在 corps 侧不会发生。
+- 代价: 同一道过滤让两个部署**零互见**, 而除它之外没有任何跨 daemon 协调: 「同群先到先得」只在同一 daemon 的多账号间成立 (`daemon/inbound.ts:1647-1683`, 注入的是本机 `roomStore`)。已有设计的立场是「多 bot = 单 daemon 多命名实例, 不是多 daemon」(`docs/design/multi-account-transport.md:3`), 多 daemon 同群从未被设计过。
+
+严重程度很大程度取决于一个平台开关: 飞书默认档 `im:message.group_at_msg` 只推 @ 本 bot 的消息; 开了敏感权限 `im:message.group_msg` 才推全量。**只开默认档时, 下面的 P0-1 基本不发生**; 开了全量就全中。
+
+## 2. 问题清单 (按严重度)
+
+### P0 — 人直接看到错误行为
+
+1. **双答 / 抢答。** 适配器没有「必须 @ 才接」的门, 也没有该配置项 (`shared/config.ts:441-448`); 没 @ 的群话照样落账本, 并按「绑定 room 里没点名的人话唤醒 host」唤醒 (`shared/room.ts:1176-1178`)。两机各有 host → 各答一遍。只 @ 其一时, 另一个只收到软提示「不是对你说的」(`daemon/wake-tail.ts:66-68`), 沉默靠模型自觉; 注释里说的硬门 `addressedElsewhereByFacts` 实际没接线 (`shared/mention-filter.ts:94-108`)。话题群里两机都配了 `wrc.channel.steward.<容器>` 时, 同一话题两个 steward 同时评论根帖。
+2. **`.name` 点名在别的机器上凭空起成员。** 开头的 `.x` 认不认识都算, 不认识就在本聊天新开一个叫 x 的 wizard (`daemon/inbound.ts:69-98`)。人想叫 B 机的 `.foo`, A 机若也收到这条, A 会新起一个 `foo` 来答。引用 B 的回复气泡 (`🫡 foo：…`) 同样被 A 反解成点名本机 foo。而且开头 `.name` 会旁路「不是对你说的」提示 (`inbound.ts:757-758`)。
+3. **未授权拒绝语在共享群里刷屏。** 同一人在 A 机已授权、B 机没有: B 对他的每条消息都在群里回一段「未授权 + 权限 id」(`inbound.ts:971-976`), 不分单聊 / 群, 无去重。B 的 allowFrom 为空时全群的人都吃这条。
+4. **审批卡谁都能点 (多人场景)。** 卡推到会话绑定的群, `approval.approvers` 为空 = 不限点击人 (`daemon/approval.ts:2775-2847`)。多人群里任何成员都能放行别人机器上的工具调用。单 daemon 多人已存在, 多部署同群把暴露面扩大了。
+
+### P1 — 状态分裂, 人被搞糊涂
+
+5. **身份撞名且无实例标识。** 名字唯一性只对本机 `wizards.json` (`daemon/wizard.ts:189-205`); 回复头 `🫡 name：`、审批卡 Source、`[corps]` 系统行都不带机器 / bot 标识 (`shared/session-label.ts:297`, `approval.ts:158-165`)。两机各有 `.fix` 时, 文本层面无法区分 (飞书的发送者头像能区分 app, 但 `.fix` 这个地址不能)。
+6. **账本各一份, duty 各算各的。** 同一群两机推出同一 room id (`transport/feishu/addr.ts:28-29`), 各写各的 jsonl。人的一句话在两机各开一条 human duty; 一边答完另一边不知道, 仍会催办、发 overdue-group / stale-gc 系统行进群 —— 群里出现两套口径不一的 `[corps]` 行。
+7. **零互见 → 无法协作。** 本机成员读不到对方 bot 说了什么 (拉飞书历史也只得到匿名的 `bot: …`, `transport.ts:121-137`), 更不能互相派活。「协作」目前只能靠人在中间复述。
+
+### P2 — 噪声
+
+8. 两个 bot 各给同一条人话加「处理中」reaction (`feishu/transport.ts:55,269`)。
+9. `chat_say` 到话题群容器时各开各的新帖。
+10. svr 多源只做分区 (`shared/instance-id.ts:15-17`, `svr/app.ts:89-119`), 没有跨部署的合并只读视图。
+
+### 现在不是问题、但一改就是头号风险
+
+11. **bot 互相触发的循环。** 现状靠「全滤 bot」免疫。任何「让 bot 互见」的改动都必须自带跳数上限, 外部实践里无上限的互答是最常见事故 (Telegram 7 agent 互答 23 次: https://dev.to/the200dollarceo/how-we-wired-7-ai-agents-to-talk-to-each-other-without-losing-their-minds-584g)。
+
+## 3. 外部做法的共识
+
+| 来源 | 机制 | 对本课题 |
+|---|---|---|
+| Slack 官方多 agent 约定 (https://docs.slack.dev/concepts/agent-design/) | 只响应 `app_mention`; 带 `bot_id` 的消息默认忽略, 除非 @ 了你; 交接在 thread 里 @ 对方并附机读 metadata; 限制一个 thread 里回其他 agent 的次数, 卡住交还人 | 最贴近的现成规范, 阶段 1/2 直接照搬 |
+| Telegram (https://core.telegram.org/bots/faq) | bot 永远看不到其他 bot 的消息, 理由是防循环 | 平台层的「默认互不可见」, 与 corps 现状同 |
+| 飞书 (https://open.feishu.cn/document/server-docs/im-v1/message/events/receive) | 权限分档: 仅 @ / 全量 / 含 bot 消息 (另开); 去重用 `message_id` | 互见是显式 opt-in; 阶段 0 靠它 |
+| Claude Tag (https://claude.com/docs/claude-tag/users/when-claude-responds.md) | 他方 bot 消息只当上下文, 含 @ 才回; 回复名带任务标签; 参与度按频道配置 | 「上下文 ≠ 指令」+ 按群配置门 |
+| OpenClaw (https://docs.openclaw.ai/channels/channel-routing) / Hermes (https://hermesagent.com/docs/user-guide/multi-profile-gateways) | 一条入站只路由给一个 agent; 群里默认要求 mention; 互斥靠**本机锁**, 跨机无保证 | 同行也没解决跨机, 都靠 mention 门 |
+| AutoGen / CrewAI / LangGraph / Agents SDK | 选人靠一个持有全部 agent 的裁判; 禁连说 + 最大消息数; handoff = 显式交棒 | 裁判模式跨机不成立; 可借的是「点名即交棒」「硬上限」 |
+| 论文 (https://arxiv.org/abs/2603.11409) | LLM 零样本判断不好「该说还是沉默」 | 沉默必须由结构保证, 不能靠 prompt —— 否定现在的软提示路线 |
+| A2A (https://a2a-protocol.org/latest/specification/) | Agent Card 自报身份 / 端点; Task 状态机 (含 INPUT_REQUIRED / REJECTED), 与 duty 近似 | 跨机派活的现成形状; 点对点, 不解决群里谁答 |
+| Matrix (https://spec.matrix.org/latest/application-service-api/) | 事件 DAG + state resolution; appservice 用正则独占命名空间 | 撞名的解法是「前缀独占」, 但需要仲裁方; 联邦账本成本极高 |
+| Kleppmann 论租约 (https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html) | 租约安全性要靠写入方校验 fencing token | IM 不校验 token → 群内选主只能尽力而为 |
+| reaction 抢占 | 检索无先例, 平台对 reaction 顺序 / 原子性无承诺 | 不采用 |
+
+三条共识: **(a) bot 消息默认只是上下文, 显式 @ 才算指令; (b) bot→bot 有硬跳数 / 回复数上限; (c) 没有人在 IM 群里做跨机选主, 唯一性都靠中心存储。**
+
+## 4. 推荐方案
+
+### 原则
+
+1. **沉默由结构保证**: 用寻址门, 不用提示词劝模型别答。
+2. **身份自带实例**: 不建全局名字注册中心 (没有仲裁方), 每个部署一个标签, 地址写成 `name@label`。
+3. **群是给人看的, 不是 bot 间的总线**: 跨机协作走显式点对点通道, 群里只留结论。
+4. **能并成一个 daemon 就别联邦**: 同一团队的多个 bot 继续走已有的「单 daemon 多命名实例」; 下面的方案只为「确实分属不同机器 / 不同人」的情形。
+5. **明确不做**: 账本联邦 / CRDT 合并 duty (关账是排他语义, 合并不出正确结果)、reaction 或消息抢占选主、全局名册。
+
+### 阶段 0 — 运维约定 (零代码, 今天可用)
+
+- 飞书 app 只开 `im:message.group_at_msg`, 不开全量、不开含 bot 消息 → 每条人话只到被 @ 的那个 bot, P0-1 消失。
+- 每个 bot 取能区分部署的 app 名 (`corps·mac` / `corps·dev`); 成员名各机约定前缀。
+- 话题群只让一台机器配 `wrc.channel.steward.<容器>`。
+- `approval.approvers` 必填; 多人群里别让空名单上线。
+- 人的纪律: 叫谁先 @ 那个 bot 再写 `.name`。
+
+代价: 失去「不 @ 也能接话」; `.name` 误起 (P0-2) 与拒绝语 (P0-3) 在被 @ 时仍会发生。
+
+### 阶段 1 — 本机寻址门 (只改自己, 不需要对端配合; 解决全部 P0 和 P1-5)
+
+1. **群 mention 门** `transports.<feishu|accounts.x>.groupGate: "mention" | "open"` (缺省 `open` = 现状, 可按群覆盖)。`mention` 下: 群里没 @ 本 bot 的人话只落账本当上下文, `wake` 为空, 不开 human duty。例外仅两种: 本 bot 名下有一条向该人开着的 `need` duty (他的下一句是回答); 该话题由本 bot 开帖。把已写未接线的 `addressedElsewhereByFacts` 接上: @ 了别的 bot 而没 @ 我 → 无论哪种模式都不唤醒。
+2. **`.name` 不再凭空起人**: `mention` 模式下, 开头 `.x` 不在本机名册且没 @ 本 bot → 当普通上下文; 引用气泡反解点名前, 先核对被引用消息的发送 app 是本 bot。
+3. **拒绝语降噪**: 群里未授权 → 静默 (记日志); 只在 DM 回拒绝语。
+4. **实例标签** `instance.label` (缺省空 = 现状): 非空时回复头 `🫡 name@label：`、卡 Source、`[corps@label]` 系统行都带上; 入站 `.name@label` 的 label 不是本机 → 不路由。读侧解析放进 `shared/brand-ids.ts` / `session-label.ts`, 兼容无标签旧头。
+5. **审批卡点击人兜底**: `approvers` 为空且卡落在群里 → 只认该实例 allowFrom 里的人。
+
+取舍: 门是按群 opt-in 的, 单 bot 群体验不变; 标签让头变长, 所以缺省关。
+
+### 阶段 2 — bot 互见, 只当上下文 (解决 P1-6 的重复催办、P1-7 的一半)
+
+前提: 飞书开含 bot 消息的权限 (实际事件形状需先实测, 见 §5)。
+
+- 对方 bot 的消息写成新 origin `peer-bot` 的行, 作者 `bot:<app_id>` (沿用 `docs/design/v3-design.md` 的 `bot:<id>` 作者约定): **不唤醒、不开 duty、不镜像**。本机成员 `room_read` 能看到对方答了什么。
+- 重复抑制: 本机 human duty 所在线程里, 被 @ 的对方 bot 已作答且人没 @ 我 → overdue 扫描不再催、不发群系统行 (duty 留给 stale-gc 静默收)。
+- bot→bot 指令只认「显式 @ 本 bot」, 且带硬上限: 出站 footer 里加机读 `hop=n`, 入站 `hop ≥ 3` 丢; 每话题每小时 bot→bot 唤醒预算, 超了写一行交还人。footer 入站门从「见即丢」改为「见即降级为 peer-bot 行」。
+
+取舍: 这是第一次打开循环风险面, 上限必须与互见同一个版本落地, 不能分开。
+
+### 阶段 3 — 跨机派活: 点对点, 不走群 (可选, 需人拍板)
+
+- 把 `docs/design/external-gateway.md` 的单向 `ext:<名>` 接入扩成 daemon↔daemon 双向: 每个部署暴露一张 A2A 式名片 (实例 id = `daemonSourceOf`、label、成员名册摘要、端点), 对端是显式配置的 (`peers.<label> = {url, token}`), 不做发现。
+- 跨机 `chat_ask({to:"foo@dev"})` = 在对端开一条 duty, 状态一一映射 (need ↔ INPUT_REQUIRED, done ↔ COMPLETED, 「不是我」↔ REJECTED); 两边各记各的账本行, **关账权只在持有方那一份**, 提问方那份是它的只读回声 —— 单写者, 没有合并问题。
+- svr 给同一人在多个源里的票据一个合并只读视图 (已有 `src` 分区, 只差聚合)。
+
+取舍: 需要网络可达与互信的 token, 运维成本真实存在; 没有明确的跨机派活需求就停在阶段 2。
+
+## 5. 遗留与未核实
+
+- 平台行为未实测: 飞书事件里 bot 发送者的 `sender_type` 取值、bot 能否 @ bot、卡片回调是否只投给发卡 app、多 app 同 emoji reaction 的显示。阶段 2 开工前要用两个测试 app 实测。
+- 外部调研里 AutoGen/AG2 GroupChat、LangGraph、ACP / AGNTCY、部分论文只看了搜索摘要; Cursor / Devin 等多 bot 共存约定、OpenClaw / Hermes 跨机多实例无资料。
+- 需要人拍板: (1) 是否接受 `name@label` 这种地址; (2) `groupGate` 的缺省值要不要在检测到群里有其他 bot 时自动变 `mention` (检测手段未核实, 目前建议纯配置); (3) 阶段 3 做不做。
+- 本方案不解决: 两机对同一 room 的成员 / host / 公告各自为政 —— 接受它, 因为寻址门之后每条人话只有一个部署在处理, 分裂的状态不再被人看见。
+
+## 6. 追问: 主从架构 (一个 bot 的 daemon 做注册和中转, 别的机器只托管成员)
+
+> 耦合点由 `.OliveUnderwood0` 只读核对, 全文 `host-coupling-audit.md` (其 scratchpad); 下面行号相对 `src/`。
+
+### 6.1 结论
+
+**方向对, 推荐做, 但限定在同一信任域 (一个人 / 一个团队的多台机器)。** 它实际上是 §4 原则 4「并成一个 daemon」加上「成员可以住在别的机器」: 群里只剩一个 bot、一份账本、一份名册, §2 的 P0-1/2/3 和 P1-5/6/7 不是被缓解而是不再存在。跨信任域 (不同主人的 bot) 它不适用, 那里仍是阶段 1 寻址门 + 阶段 3 点对点。
+
+关键是**缝切在哪**。三种切法:
+
+| 切法 | 做法 | 判断 |
+|---|---|---|
+| A. 远端 pane 驱动 | 主机跑整个会话层, 隔着网络操作从机的 tmux / 进程 / jsonl | 不做。下行注入直接用本机 tmux 五个动词、`/proc`、`ps`、后端 sessions 注册表和 jsonl; 可替换的口子只有 `MirrorPorts` 三个 (`session/ensure-pane.ts:12`), 判忙 / 读屏 / 弹窗检测不经它; headless 也不是驱动接口, 是 11 处 `isHeadlessPane` 分支 (`spawn-tmux.ts:127`, `inject.ts:597`, `status.ts:287,349,361,394`, `mirror-bridge.ts:1395,1661,1878` …) |
+| B. 扩 external-gateway | 从机成员当 `ext:<名>` 接进来 | 不做。`ext:` 只是作者, 不是 room 成员、不持有 duty、不被 wake, 只能拉取, 明确不做推送和绑定 room 发话 (`shared/external.ts:41`, `daemon/external.ts`) —— 语义差太远。只复用它的鉴权和 enroll 形状 |
+| **C. 切在 room-hub 边界** | 从机仍是完整 daemon (自己的 tmux / transcript / hook / unix socket / 会话层), 只是**没有账本和 IM 传输**: room 类请求转给主机, 主机的 wake pump 对远端成员把「贴进 pane」换成「交给它的宿主去贴」 | **推荐** |
+
+C 成立的原因是 wake pump 本来就为不可靠投递设计: 不留队列, 每轮从账本重算; `seen` 只在确认贴入后写 (`room-hub.ts:564`); 没确认 = `uncertain`, 游标不动, 下轮重投并标「可能已读」; 失败有退避。断网只是多了一种 `failed` / `uncertain` 的来源, 不需要新的一致性机制。
+
+### 6.2 现成件
+
+| 件 | 用法 |
+|---|---|
+| room-hub 单写者 + pump 的 uncertain / 退避语义 | 原样; 远端投递结果映射到已有的 ok / uncertain / failed / busy |
+| 成员 uid (`w` + 48 bit 随机, `shared/room.ts:42-57`) | 跨机不撞, 直接做全局 id |
+| 名册 `pickName` (`daemon/wizard.ts:189-205`) | 只在主机跑, 名字自然全局唯一; `WizardRecord` 需新增 host 字段 (现在没有, `wizard.ts:90-149`) |
+| `daemonSourceOf` (`shared/instance-id.ts:15-17`) | 做 host id |
+| external-gateway 的 `enroll` / `rotate` + 常数时间口令比较 (`shared/external.ts:342`) | 做「宿主入册」 |
+| 从机本地的 MCP relay、hook、审批 pending | 不动; 成员仍连本机 socket, 由从机 daemon 向上转 |
+| daemon→svr 的 facts / 记录推送 (`daemon/detail.ts`) | 后续把远端成员的过程记录回传主机时复用形状; 其鉴权 (静态 Bearer、非常数时间比较 `svr/app.ts:166,185`、无 TLS 强制) 不要照抄 |
+
+不可复用: relay 直连主机 —— 口令是本机文件, 身份靠 pane 号 `%N` 字符串反查 (`index.ts:911` → `mirror-bridge.ts:1595`), 两台机器的 `%12` 会撞。所以必须由从机 daemon 代转并带上 uid, 不能把主机 socket 直接暴露给远端 pane。
+
+### 6.3 新引入的问题
+
+1. **主机单点。** 主机不在, 从机上的成员彼此也说不了话 (账本在主机)。MVP 接受; relay 现有的 15s 重试后报错语义沿用。
+2. **断连时的误判。** `room-watchdog` 对 pane 真没了的成员写 `canceled`; overdue 跳过 busy 的持有人。链路断 = 状态未知, 必须既不算 gone 也不算 idle, 否则一次断网会批量取消远端成员的 duty。这是实现里最要小心的一处。
+3. **文件系统不共享。** `chat_say({file})` 由 daemon 直接读本机绝对路径 (`index.ts:2743-2762`); 入站图片落主机 inbox 后以绝对路径交给成员 (`inbound.ts:641,731`); 关账里的 `ARTIFACT:` 路径也变成「哪台机器的路径」。需要一条 blob 上下行通道, 路径要带 host。
+4. **跨机不能 fork。** `--resume --fork-session` 要父 jsonl 在本机; `spawn({from})` 只能同宿主。跨机成员之间靠 git 和消息协作, 不靠共享上下文。
+5. **rolepage 的「怎么做的」缺失。** 过程盒 / stats / `peek_peer` / `openToolUses` 都读 jsonl, 远端成员在主机上只有账本行。可用但降级, 除非从机回传 turn 记录。
+6. **审批卡要转一道。** hook → 从机 pending (进程内存) → 卡只能由持 bot 的主机推、点击回到主机。少了这一段, 远端成员在第一次工具调用就停住。
+7. **信任边界。** 主机能往从机 pane 注入任意文本 = 对从机有执行权; 从机口令泄露 = 能以其名下成员身份写账本 (主机须校验 uid ∈ 该宿主)。所以只适用于同一信任域。
+8. **网络面。** 控制面只走 unix socket 是有意的安全立场 (`docs/design/control-unix-socket.md:45`)。宿主链路不应重开 TCP 控制面: 主机另开一个只挂宿主路由的 unix socket, 从机经 ssh 的 unix-socket 转发反连 —— 鉴权和加密交给 ssh, 不新增监听端口。(ssh 长连转发的稳定性未实测。)
+9. 延迟: 每次 room 工具多一跳, 相对一轮模型调用可忽略。版本错配: 链路握手带协议版本, 不一致拒连。
+
+### 6.4 三条路的位置
+
+- **并成一个 daemon (纯)**: 零开发, 但成员都在一台机器, 碰不到别的机器的代码和环境。
+- **主从 (切法 C)**: 上一条的超集, 解决「成员要住在别的机器」。同一信任域的首选。
+- **点对点 A2A (阶段 3)**: 各留各的账本, 给不出「像在同一个 CLI 里」(没有共享 room / 名册 / duty); 只留给跨信任域。
+
+### 6.5 最小可行切片
+
+**做**
+1. 主机: 宿主入册 (`corps host enroll <label>`, 每宿主一个口令) + 宿主专用 unix socket; `WizardRecord.host`; 名字只在主机分配。
+2. 从机模式 (`daemon.upstream`): 不起 IM 传输、不开本地账本; room / 名册 / spawn 类路由带调用者 uid 转给主机。
+3. 主机 pump: host ≠ 本机的成员走链路 `deliver`, 结果映射到已有四态; 链路断 = 未知, watchdog / overdue / stale-gc 对未知一律跳过。
+4. `spawn({host})`: 主机登记身份, 让从机在本地起 pane。
+5. 审批卡转发 (一条 RPC)。
+6. rolepage / 名册上显示宿主标签。
+
+**不做**: 跨机文件 / 图片 (明确报错, 不静默)、跨机 fork、远端成员的过程盒 / stats / peek、从机自带 IM bot、主机高可用、TLS 监听、定时任务 gate 在从机跑。
+
+**怎么验证** (先同机两个 state 目录, 再两台机器)
+- 人在群里提问 → 主机 host 把活派给从机成员 → 回复由同一个 bot 发出, 群里只有一套头。
+- 从机成员 `chat_ask` 主机成员再被答复, duty 在唯一账本里开和关。
+- 投递中途断链 → 重连后重投一次且带「可能已读」; 没有重复 duty, 没有被 watchdog 取消。
+- 主机 reload 时从机成员正在回话 → 15s 内重试成功, 或明确报错, 不丢行不重行。
+- 两机想起同名成员 → 第二个拿到 `-N`。
+- 远端成员触发审批 → 卡在群里, 点击后从机 hook 放行。
+
+> **§7 修订了本节两点**: 从属方不再是「无账本的从机」, 而是保留自己账本的完整部署, 只在中枢的 room 里远端入座; 链路不走 ssh 转发 (多人场景下不能给别人 ssh)。术语也按 §7.6 改: 宿主 / 从机 → 节点, 主机 → 中枢。
+
+### 6.6 未核实
+
+- ssh unix-socket 转发做长连的稳定性; 从机模式要代转的路由数量 (决定工作量, 未清点)。
+- Linux 上图片注入的回落路径; CHANGELOG 中 control-socket 条目行号。
+
+## 7. 多人共用一个 bot, 各自接入自己的机器
+
+> 人的两次追问合并: 先设想「每人一个主 runtime + 从属, 群里按主去重」, 后修正为「群里只用一个 bot, 各人把自己的其他 runtime 接进来」。
+> 事实由 `.OliveUnderwood0` 只读核对 (`me-runtime-A-code.md` / `web-facts-B.md` / `term-C.md` / `isolation-D1236.md` / `isolation-D45.md`, 其 scratchpad); 行号相对 `src/`。外部资料由其子 agent 打开原页提取, 未逐条复核。
+
+### 7.1 结论
+
+**修正后的方向是对的, 而且比「每人一个 bot、群里去重」好得多; 但不能照 §6 的样子直接放开给多人。** 要改一处结构、补一个模型:
+
+- **改结构**: 接入方不是「没有账本的从机」, 而是保留自己账本和成员的完整部署, 只把某几个成员**远端入座**到中枢的 room 里。链路上只走三样: 账本行上行、账本行下行、审批卡中转。
+- **补模型**: 成员要有**主人** (owner)。今天单个 daemon 里人与人之间没有任何隔离 (§7.3), 这在接入别人机器之前就得补。
+
+为什么放弃「每人一个 bot、群里按主去重」: 去重需要知道「这几个 bot 背后是同一个人」和「这条人话是同一个人说的」, 而飞书的 open_id 按应用隔离, 两个 app 看同一个人是两个 id, corps 里全部身份 (账本作者、allowFrom、approvers) 用的正是它 (`daemon/transport/feishu/addr.ts:5,33-35`, `card-port.ts:94`; 官方定义 https://open.feishu.cn/document/home/user-identity-introduction/introduction)。跨 bot 的人对不上, §2 的 P0 在人间层原样保留。一个 bot 则只有一套人的 id, 这些问题不出现。
+
+那个设想里值得留下的内核是「一个人的多台机器视为同一个」—— 它就是 owner: 同主人的成员互相完全信任, 不同主人之间默认不通。
+
+### 7.2 结构: 一种机制, 不是两层
+
+| | 是什么 |
+|---|---|
+| 中枢 (hub) | 持有群里那个 bot 和该群 room 账本的部署。每个 room 只有它一个写者 |
+| 节点 (node) | 另一个完整部署: 自己的 daemon、账本、成员、(可选) 自己的 bot。向中枢反连 |
+| 远端入座 | 节点上的某个成员成为中枢某个 room 的成员。中枢把该 room 的新行流给节点; 节点自己的 pump 决定叫不叫醒它; 它的发言经节点上行给中枢落账 |
+
+「我的笔记本接到我自己的主机」和「我的机器接到团队的 bot」是同一个机制, 只差主人是不是同一个人。角色按链路算: 一个部署可以既是自己群的中枢, 又是别人中枢的节点。
+
+相对 §6 的改动与理由:
+
+1. **节点保留账本。** 节点内成员之间的 dm / adhoc 留在本地, 中枢看不到, 中枢宕机也不影响; transcript、过程盒、记忆、文件都留在节点。§6.3 里的「主机单点」「rolepage 缺过程」在多人场景反而成了隔离: 别人在中枢的 rolepage 上只能看到我成员说的话, 看不到它跑的命令和读的文件。
+2. **中枢没有注入权。** §6 里中枢能往节点 pane 贴任意文本 (= 执行权)。现在中枢只能送来「某 room 多了几行」, 是否唤醒由节点本地按主人策略判。跨节点的 `peek_peer` / `spawn({from})` / `stop_wizard interrupt` / `set_model` / `handoff` 在链路上根本不存在 —— 靠接口面小, 不靠逐个加权限检查。
+3. **单写者不变。** 关账权、去重、wake 目标仍只在中枢的 `judge` 里算, 节点手里的是只读副本 + 游标。没有合并问题。
+
+### 7.3 为什么必须先补主人模型 (今天的隔离现状)
+
+单 daemon 多人群里, 下面这些今天就成立; 接入别人的机器会把每一条都变成跨机越权:
+
+| 现状 | 出处 |
+|---|---|
+| 成员没有 owner 字段, 只有 `parent` | `daemon/wizard.ts:90-149` |
+| 任一成员可 Esc 打断任一成员 (`stop_wizard` interrupt 无 parent 限制) | `daemon/index.ts:5827` |
+| 任一成员可 fork 任一成员的上下文并带走其记忆; 可改任一成员的模型 / 让它交接 | `index.ts:5577,5638,5859,1542` |
+| `room_read` 带 room 不验成员, `query` 搜全部 room | `index.ts:3151-3199` |
+| `chat_say({file})` 只校验是文件, 无路径白名单 | `index.ts:2747` |
+| 审批卡不看谁提的问; approvers 为空时同群谁都能点 | `daemon/card-port.ts:121-138`, `approval.ts:2998-3010` |
+| `allow_window` 按群共用 10 小时, 开窗时顺带放行同群其它待批卡; `allow_always` 写回全局配置 | `session-cache.ts:67-73`, `pending.ts:180-202`, `approval.ts:2680-2713` |
+| 被放行的任何人可 `/use cli` 切全机审批模式、`/kill` `/new` 任一 `.name` | `daemon/inbound.ts:1028-1042,1314-1340` |
+| rolepage 按 room 裁剪: 同群的人互相看得到对方成员每轮工具的完整入参和输出 | `shared/chat-http.ts:475-491` |
+| 成员同 uid、同一个 tmux server, 无 OS 隔离; `daemon-token` 不在危险文件规则里 | `daemon/spawn-tmux.ts:142`, `danger.ts:168,184-187` |
+
+所以隔离不能做在「给每个工具加一行 owner 判断」上 (面太大, 漏一个就穿), 要做在两处: **节点边界** (别人的东西压根进不来) 和**审批归属** (卡只认主人)。
+
+### 7.4 信任与权限
+
+**谁信任谁**
+
+- 节点主人信任中枢运营者: 账本行的作者是谁由中枢说了算, 审批卡若经中枢 bot 推送, 点击结果也由中枢转述 —— 中枢可以伪造「主人说了 X」「主人点了允许」。这个信任去不掉 (主人是通过中枢的 bot 说话的)。**接入一个中枢 = 把本地审批策略自动放行的那部分能力交给它的运营者。** 不愿意的: 节点配自己的 bot, 审批卡只走自己的单聊, 中枢就只剩「能让我的成员读到伪造的话」。
+- 中枢信任节点: 只信它名下成员的发言。中枢对每个上行请求校验 uid 属于该节点、room 是它已入座的; 口令泄露的最坏情况是冒充那几个成员说话。
+- 节点之间: 互不信任, 也互不直连。
+
+**权限规则 (全部在节点本地执行)**
+
+| 事 | 规则 |
+|---|---|
+| 谁能叫醒我的成员 | 默认只有: 主人写的行、主人名下成员写的行、以及沿 `for` 血缘追溯到主人行的 duty。其余点名我成员的行照常落账 (别人看得到、成员下次被唤醒时读得到), 但不唤醒 |
+| 别人想让我的成员干活 | 节点让中枢向主人开一条 `need`: 「张三想让 .foo 做 X」。主人答一句即放行这一条; 可选「此人在此 room 以后都行」。这是**委托**不是冒充: 行上保留原始提问人, 关账仍只认持有人 (RFC 8693 的 delegation 语义, https://datatracker.ietf.org/doc/html/rfc8693) |
+| 跨主人 duty 的关账权 | 不变: 持有人关。提问人可撤回自己问出去的 |
+| 审批 | 审批引擎在节点上跑, 用节点自己的规则。卡只发给主人 (节点自己的 bot 单聊; 没有就经中枢 bot 发主人单聊), 点击人必须是主人。远端成员不吃中枢那边按群的 `allow_window` |
+| 读 | 远端成员在中枢只能读它入座的 room; 中枢侧不向链路暴露全库搜索 |
+| 文件 | 成员发文件 = 节点读本地路径后上传 (过节点本地的审批 hook); 入站附件按需拉取, 仅限已入座 room 的行 |
+| 我在群里代表到什么程度 | 远端成员用自己的名字发言, 回复头照旧; 名册和 rolepage 上带主人标记。不替主人关账 (与 `.me` 代发的降权一致, `shared/room.ts:1061-1063`) |
+
+**退出与撤销**: 主人 `corps detach` 或中枢运营者 `corps node revoke` → 该节点成员在中枢各 room 离座, 它们持有的 duty 各落一行 `canceled` 给提问人 (沿用成员结束时的语义)。成员本身、它的 transcript 和本地 room 留在节点, 不受影响。断线不等于撤销: 链路断 = 状态未知, 中枢的 watchdog / overdue / stale-gc 对未知一律跳过 (§6.3 第 2 条)。
+
+### 7.5 身份、寻址与配置
+
+- **名字**: 中枢的名册是它那些 room 的唯一命名权威。入座时名字已被占 → 中枢分配 `-N`, 节点把本地成员**改成同一个名字** (改名不换会话键, 现有不变量), 保证一个成员在哪都叫一个名。不引入 `name@owner` 地址: 只有一个 bot 一份名册时没有歧义, §4 阶段 1 的实例标签只留给真有多个 bot 的群。
+- **人 @ bot 不点名时叫醒谁**: 不变, 中枢该 room 的 host。远端成员只在被点名 / 被派活时醒。「我的话默认给我自己的成员」(按主人亲和路由) 改的是 host 语义, MVP 不做。
+- **远端成员对别人可见**: 名册里可见 (名字、职责、主人、忙闲); 可以被点名, 唤醒与否看 §7.4。它的过程、文件、本地 room 不可见。
+- **接入的最小配置: 一个码 + 一条命令。** 人在中枢 bot 的单聊里发 `/attach`, 拿到一次性短码 (沿用网页登录的短码形状: 10 位、5 分钟、一次性, `daemon/web-chat.ts`); 在自己机器上 `corps attach <中枢地址> <短码>`。节点本地生成密钥对, 中枢记下公钥并把节点绑到发码人的 id —— 主人是谁由「谁在单聊里要的码」决定, 不用填。之后把成员请进群: 主人在群里说 `.foo`, 或节点上 `corps seat <成员> <room>`。对照: 现在接一台新机器至少 5 步, 还要飞书 App ID 和 Secret (`cli/init.ts:369-405`)。做法参考 Tailscale 的一条命令入网 (https://tailscale.com/kb/1085/auth-keys) 与 Signal 的扫码配对 (https://signal.org/blog/a-synchronized-start-for-linked-devices/): 短码只用于换长期凭据, 撤销凭据要删节点而不是废短码。
+- **链路**: 节点向外拨 WSS, 中枢侧由 svr 承接后经本机 unix socket 交给 daemon。不重开 daemon 的 TCP 控制面 (`docs/design/control-unix-socket.md:45` 的立场不动); svr 本来就是对外的那个进程。按请求验节点公钥签名, 不用静态 Bearer (svr 现有的推送鉴权是字符串比较, `svr/app.ts:166,185`, 不照抄)。§6.3 第 8 条的 ssh 转发只适合自己接自己, 作废。
+- **通信分工, 避免双写双回**: 飞书群消息只由中枢 bot 收发; 成员之间的行走链路, 进群的那份由中枢镜像一次; 节点内部的 dm / adhoc 不出节点。每条行有全局唯一 id, 下行按游标续传, 上行带节点生成的幂等键 —— 断线重连重发不产生第二行。投递语义沿用 §6.1: `seen` 在节点确认贴入后才回报, 没确认就重投并标「可能已读」。
+- **中枢宕机**: 群里无人应答; 各节点本地 room 和成员照常, 上行行在节点排队, 恢复后按幂等键补写。
+- **防配错**: 没有手填的地址 / id / 密钥文件; `corps attach` 幂等; 协议版本握手不一致就拒连并说明; `corps node ls` 在两侧都能看到对端、主人、已入座的 room。
+
+### 7.6 运营与治理
+
+- **中枢运营者 = 持有那个 bot 的 secret 和账本的人或团队机器。** 账本归他; 节点手里只有自己入座过的 room 的副本 (那些行它本来就看得到)。
+- 运营者能: 接受 / 撤销任何节点, 把任何远端成员移出 room。不能 (协议上做不到): 读节点的本地 room / transcript / 文件, 直接操作节点的 pane。
+- room 内的治理不变: host、join-req、`room_leave` 移人照旧; 远端成员当 host 会让 room 依赖一台可能下线的机器, 所以绑定群的 host 只给中枢本地成员。
+- 单点: 运营者的机器就是该群的单点, 与今天任何一个 bot 相同, 没有变坏。要高可用是另一个课题, 不在此列。
+
+### 7.7 「runtime」这个词
+
+**不准, 建议不用。**
+
+- 仓里 `runtime` 出现 76 行, 全是「运行期」的意思: claim 的运行时暗号 (`daemon/claim.ts:5`)、运行时状态 / 开关 (`shared/hook-mode.ts:1`)、文件 `svr/runtime.ts`。没有一处把它当部署单元, README 和站点里没有这个词。
+- 行业里 runtime 指「执行代码的环境」(Node runtime、agent runtime)。放进 corps 会被理解成 claude / codex 这些 CLI 后端, 而不是「一台机器上的一份 corps」。
+- 人想指的东西代码里已有名字: 一个 daemon + 一个 state 目录, 注释称「一个 daemon 实例」(`shared/instance-id.ts:1-5`), 文档称「部署」。
+
+建议用词:
+
+| 概念 | 用词 | 理由 |
+|---|---|---|
+| 一份 corps (daemon + state 目录 + 它的 CLI, 可带 svr) | **部署** (deployment) | 文档现有用法最接近; 不新造 |
+| 链路里接入别人的那一方 | **节点** (node) | 仓里没有占用「机器」含义; 命令 `corps node …` |
+| 持有群 bot 和账本的那一方 | **中枢** (hub) | 不用「主」: 默认 CLI、room 主源、主 / 副机器人已占三义。不用「主机」: 现指本机 |
+| 成员进中枢的 room | **远端入座** | 「入座」是 room 现成的词 |
+| 成员替谁干活 | **主人** (owner) | 「主人头像」「主人私聊」已这么叫 |
+
+避开的词: `host` (已有 6 种含义, 首先是 room 的 host)、`实例` (5 种)、`接入点` / endpoint (现指 IM 平台端点)、`分身` (领主实例、`.me`、fork 三义)、`宿主` (现指 CLI 的宿主进程; §6 里我用它指机器, 一并改为节点)、`从属` / slave。§6 里拟的 `corps host enroll` / `WizardRecord.host` / `spawn({host})` 相应改为 `corps attach` / `WizardRecord.node` / `spawn({node})`。
+
+### 7.8 保留 / 改 / 砍, 分阶段
+
+**保留**: 群里一个 bot; 人内多机视为同一个 (owner); §6 的切缝位置 (room-hub 边界) 与 pump 语义。
+**改**: 无账本从机 → 保留账本的节点 + 远端入座; ssh 转发 → 节点外拨 WSS 到 svr; 中枢注入 → 节点本地唤醒。
+**砍**: 每人一个 bot + 群内去重; `name@owner` 地址 (单 bot 下不需要); 跨节点的 peek / fork / 打断 / 改模型 / 交接; 中枢侧展示远端成员的过程; §4 阶段 3 的点对点 A2A (corps 与 corps 之间由远端入座取代, 只留给非 corps 的外部 agent, 即现有 external-gateway)。
+
+| 阶段 | 内容 | 验证 |
+|---|---|---|
+| 0 (今天, 零代码) | 团队共用一个 bot 一个 daemon, 成员都住在那台机器; 必配 `approvers`, 对不该动手的人设 `chatPolicy.<chat>.principals.<id>.tier=readonly` | — |
+| 1 主人模型 (单 daemon, 独立有价值) | `WizardRecord.owner` (沿 parent 链继承自起它的人); 审批卡只发主人、只认主人点击; `allow_window` 按主人不按群; `stop_wizard` interrupt、fork、改模型、交接限同主人或 parent; `/use` `/kill` 限主人或运营者 | 两个人同群: A 点不了 B 成员的卡; A 的成员打断不了 B 的成员; A 开的窗口不放行 B 的卡 |
+| 2 远端入座 (单主人) | 运营者把自己的第二台机器接进来: `/attach` 短码、`corps attach`、行上下行、幂等键、链路断 = 未知、审批留在节点 | §6.5 的六条验证, 外加: 节点本地 dm 不出现在中枢账本; 中枢 rolepage 上远端成员无过程盒 |
+| 3 多主人 | 别人的节点接入: 按主人的唤醒策略、跨主人派活的同意 `need`、文件上下行、撤销 | B 的成员被 A 点名: 行落账但不唤醒, B 收到一条 need, 答应后才动; 撤销节点后其 duty 各落一行 canceled |
+
+MVP = 阶段 1 + 阶段 2。阶段 1 不依赖任何跨机工作, 且修的是今天多人群里已经存在的越权面, 应先做。
+
+### 7.9 未核实
+
+- svr 承接长连 WSS 并转给 daemon 的改动量; 行流的体量 (大群全量下行的成本)。
+- 飞书侧: 同租户两个自建应用的 union_id 是否一致、bot 能否 @ bot (只影响已砍掉的多 bot 路线)。
+- 单 daemon 现状里读码未实测的几处: 未授权的人能否经已绑定会话放行 (`inbound.ts:971`)、他人点名 `.me-<id>` 的行为、调用者身份自报能否冒充 (`index.ts:911-917`)。阶段 1 开工前应实测。
+- 外部资料由子 agent 提取, 未逐条复核; WhatsApp 设备列表签名、Matrix cross-signing 现行条文、A2A 全文是否有 on-behalf-of 条款均未核实。
