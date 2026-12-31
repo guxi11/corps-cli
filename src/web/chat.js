@@ -3225,6 +3225,36 @@
       thread.scrollTop += need;
     }
   };
+  // 高亮块 / 分组输入区里「点到的是不是背景」的统一判定: 从点中元素往上走到 root, 路上任一层是内容就不是背景。
+  // 内容 = 可交互 / 媒体元素 · 行内元素 (盒子即内容) · 自己画了底色 / 底图 / 边框 / 阴影的盒子 (气泡、卡片、胶囊) · 点在它自己的字上;
+  // 其余是透明的排版容器 (rv-body / rv-hd / 行 flex …) —— 气泡左右的空白点中的就是它们, 算背景。不逐个列选择器。
+  var HL_CONTENT_TAG = /^(a|button|input|textarea|select|option|label|summary|img|svg|video|audio|canvas|iframe)$/i;
+  var HL_CONTENT_ROLE = /^(button|link|option|checkbox|radio|switch|tab|menuitem|textbox)$/;
+  var hlPainted = function (cs) {
+    if (cs.backgroundImage !== 'none' || cs.boxShadow !== 'none') return true;
+    var bg = (cs.backgroundColor || '').match(/[\d.]+/g);
+    if (bg && (bg.length < 4 || +bg[3] > 0)) return true;
+    return ['Top', 'Right', 'Bottom', 'Left'].some(function (s) { return parseFloat(cs['border' + s + 'Width']) > 0 && cs['border' + s + 'Style'] !== 'none'; });
+  };
+  var hlOnOwnText = function (el, x, y) {
+    for (var n = el.firstChild; n; n = n.nextSibling) {
+      if (n.nodeType !== 3 || !/\S/.test(n.nodeValue)) continue;
+      var r = document.createRange(); r.selectNodeContents(n);
+      var rs = r.getClientRects();
+      for (var i = 0; i < rs.length; i++) if (x >= rs[i].left && x <= rs[i].right && y >= rs[i].top && y <= rs[i].bottom) return true;
+    }
+    return false;
+  };
+  var hlBlankHit = function (e, root) {
+    var el = e.target;
+    for (; el && el !== root; el = el.parentElement) {
+      if (HL_CONTENT_TAG.test(el.tagName) || el.isContentEditable || HL_CONTENT_ROLE.test(el.getAttribute('role') || '')) return false;
+      var cs = getComputedStyle(el);
+      if (/^inline/.test(cs.display) || hlPainted(cs)) return false;
+      if (el === e.target && hlOnOwnText(el, e.clientX, e.clientY)) return false;
+    }
+    return el === root && !String(window.getSelection() || '');
+  };
   var toggleMemberHL = function (rid, anchorEl) {
     var rooms = memberHLRooms();
     if (!rooms || !rooms.length) return;   // 点击逻辑通用: 只要该块被高亮, 单 room 也进入过滤视图
@@ -6991,10 +7021,10 @@
     if (!t.closest) return;
     // 行尾 chevron 只管展开原文; 提示行 (<summary>) 上的名字 / 整行点了换到那个 wizard, 不顺带展开。
     if (t.closest('.ho-chev')) return;
-    // 成员 + room 组合: 只有真正点在背景空白处 (target 就是高亮块元素自身) 才进入/取消过滤;
-    // 高亮背景上的所有子元素 (气泡、文字、按钮、过程块内容…) 的点击一律不冒泡触发背景逻辑。
+    // 成员 + room 组合: 点在高亮块的空白处 (块自身或块里的透明排版容器, 如气泡旁) 进入/取消过滤;
+    // 点到内容 (气泡、文字、按钮、过程块内容…) 不触发背景逻辑 —— 判定见 hlBlankHit。
     var hlm = t.closest('.room-hl');
-    if (hlm && t === hlm && !String(window.getSelection() || '')) {
+    if (hlm && hlBlankHit(e, hlm)) {
       var hrid = hlm.getAttribute('data-hl-merged') || hlm.getAttribute('data-hl-room');
       if (hrid) { toggleMemberHL(hrid, hlm); return; }
     }
@@ -7549,12 +7579,14 @@
   };
   // 分组视图: 落点 chip 带落点 room 的高亮色; 输入区 (含顶部留白) 预先染成同色, 但只在没选中 (过滤到) 某个 room 时:
   // 选中后 detail 的消息块去掉了底色, 输入区跟着不染, 和 detail 一样。hl 缺省 = 全部去掉。
+  // detail 里还没有高亮块 (新建的空群) 时输入区既不染也不可点: 它是接在消息块下面的延续, 上面没有块就没有可接的色。
   var tintComposer = function (hl) {
     var on = hl !== undefined, rooms = on ? memberHLRooms() : null;
-    var bg = on && !(rooms && hlSelectedRoom({ rooms: rooms }));
+    var blocks = on && !!(inner && inner.querySelector('.room-hl'));
+    var bg = blocks && !(rooms && hlSelectedRoom({ rooms: rooms }));
     var dest = webEl.querySelector('.wc-dest');
     webEl.classList.toggle('wc-tint', bg);
-    webEl.classList.toggle('wc-hl', on);   // 分组视图: 输入区的空白处可点, 与点消息高亮块同一行为 (进入 / 取消过滤到落点 room)
+    webEl.classList.toggle('wc-hl', blocks);   // 分组视图: 输入区的空白处可点, 与点消息高亮块同一行为 (进入 / 取消过滤到落点 room)
     dest.classList.toggle('wc-dtint', on);
     [webEl, dest].forEach(function (el) { if (on) el.style.setProperty('--wc-rgb', hlRgb(hl)); else el.style.removeProperty('--wc-rgb'); });
   };
@@ -7935,11 +7967,9 @@
       '<input type="file" class="wc-file-in" accept="image/png,image/jpeg,image/gif" multiple hidden>' +
       '<div class="wc-err" role="alert" hidden></div></div>';
     box.parentNode.insertBefore(webEl, box.nextSibling);
-    // 分组视图: 点输入区的空白处 (外壳 / 行容器本身, 不是气泡或按钮) = 点落点 room 的高亮块; 锚点取该 room 最后一块, 过滤前后它不跳。
+    // 分组视图: 点输入区的空白处 (判定同高亮块, hlBlankHit) = 点落点 room 的高亮块; 锚点取该 room 最后一块, 过滤前后它不跳。
     webEl.addEventListener('click', function (e) {
-      var t = e.target;
-      if (!webEl.classList.contains('wc-hl') || !t.classList || !(t === webEl || t.classList.contains('wc-form') || t.classList.contains('wc-row') || t.classList.contains('wc-meta'))) return;
-      if (String(window.getSelection() || '')) return;
+      if (!webEl.classList.contains('wc-hl') || !hlBlankHit(e, webEl)) return;
       var rid = canonRoom(webDest().id), blocks = inner.querySelectorAll('[data-hl-room]'), anchor = null;
       for (var i = blocks.length - 1; i >= 0 && !anchor; i--) if (canonRoom(blocks[i].getAttribute('data-hl-room')) === rid && !blocks[i].classList.contains('hl-filter-off')) anchor = blocks[i];
       toggleMemberHL(rid, anchor);

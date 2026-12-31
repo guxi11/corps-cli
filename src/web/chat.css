@@ -2071,9 +2071,9 @@ button.du-pill { cursor: pointer }
 /* 高亮块内气泡保持各自原不透明配色 (浅色 #f4f4f4 / #eef7f2, 对比度 ≥14:1); 高亮由满宽块底色 + 左侧 room 色条表达,
    避免半透明叠层把气泡染色发脏、也保留 me/them 气泡的语义区分与文字清晰度。 */
 
-/* 光标: 仅高亮块背景空白处 pointer (点击触发过滤); 块内气泡/文字/过程块内容/系统消息文本用 text,
-   按钮/链接仍保持自己的 pointer (元素自身规则优先, 这里补齐通用兜底)。 */
-.rv-msg.room-hl .rv-body, .rv-msg.room-hl .rv-hd, .rv-msg.room-hl .rv-bub, .rv-msg.room-hl .rv-tx,
+/* 光标: 高亮块背景空白处 pointer (点击触发过滤, 含气泡旁 .rv-body / .rv-hd 这些透明排版容器, 与 chat.js hlBlankHit 同口径);
+   块内气泡/文字/过程块内容/系统消息文本用 text, 按钮/链接仍保持自己的 pointer (元素自身规则优先, 这里补齐通用兜底)。 */
+.rv-msg.room-hl .rv-hd > :not(.rv-au), .rv-msg.room-hl .rv-bub, .rv-msg.room-hl .rv-tx,
 .rv-msg.room-hl.by-sys .rv-bub, .rv-msg.room-hl .rv-turn,
 .rv-tproc.room-hl .rv-inproc, .rv-tproc.room-hl .rv-inproc .px-tx,
 .rv-sys.room-hl > span, .rv-sys.room-hl > time { cursor: text }

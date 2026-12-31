@@ -2649,7 +2649,8 @@ try {
       const m = document.querySelector('#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
       return { self: getComputedStyle(m).cursor, body: getComputedStyle(m.querySelector(".rv-body")).cursor, hd: getComputedStyle(m.querySelector(".rv-hd")).cursor, bub: getComputedStyle(m.querySelector(".rv-bub")).cursor, tx: getComputedStyle(m.querySelector(".rv-tx")).cursor };
     });
-    assert.deepEqual(curStatic, { self: "pointer", body: "text", hd: "text", bub: "text", tx: "text" }, "高亮块背景 pointer, 块内气泡/正文 text: " + JSON.stringify(curStatic));
+    // .rv-body / .rv-hd 是透明排版容器 (气泡旁的空白), 与块自身同为背景: pointer
+    assert.deepEqual(curStatic, { self: "pointer", body: "pointer", hd: "pointer", bub: "text", tx: "text" }, "高亮块背景 (含透明容器) pointer, 块内气泡/正文 text: " + JSON.stringify(curStatic));
     const curPts = await pg.evaluate(() => {
       const m = document.querySelector('#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
       const r = m.getBoundingClientRect(), tx = m.querySelector(".rv-tx").getBoundingClientRect();
@@ -2714,7 +2715,41 @@ try {
     await clickBg(pg, '#thread-in .rv-msg.room-hl[data-id="bb000002.1"]');
     const vRestore = await viewOf();
     assert.ok(vRestore.off === 0 && vRestore.tags.every((t) => t.op === "1" && !/room-ttl-(dim|sel)/.test(t.cls) && t.bg === v0Bg[t.room]), "DM 取消选中后全部恢复: " + JSON.stringify(vRestore));
+    // 气泡旁的空白 (点中的是透明排版容器 .rv-body / .rv-hd, 不是块自身) 同样算背景: 进入 / 取消过滤, 光标 pointer
+    for (const id of ["aa000001.1", "aa000001.4"]) {
+      const pt = await pg.evaluate((id) => {
+        const m = document.querySelector('#thread-in .rv-msg.room-hl[data-id="' + id + '"]');
+        const bub = m.querySelector(".rv-bub").getBoundingClientRect(), body = m.querySelector(".rv-body").getBoundingClientRect();
+        const right = body.right - bub.right > bub.left - body.left;   // 气泡靠哪边, 就点另一边的空白
+        const x = right ? (bub.right + body.right) / 2 : (body.left + bub.left) / 2, y = bub.top + bub.height / 2;
+        const el = document.elementFromPoint(x, y);
+        return { x, y, inRow: m.contains(el) && el !== m, cls: el.className, cursor: getComputedStyle(el).cursor };
+      }, id);
+      assert.ok(pt.inRow && pt.cursor === "pointer", "气泡旁空白: 点中块内透明容器, cursor=pointer: " + id + " " + JSON.stringify(pt));
+      await pg.mouse.click(pt.x, pt.y);
+      const on = await viewOf();
+      assert.ok(on.off > 0 && on.sel > 0, "点气泡旁空白 = 点高亮背景: 进入过滤: " + id + " " + JSON.stringify({ off: on.off, sel: on.sel }));
+      await pg.mouse.click(pt.x, pt.y);
+      const off = await viewOf();
+      assert.ok(off.off === 0 && off.sel === 0, "再点气泡旁空白: 取消过滤: " + id + " " + JSON.stringify({ off: off.off, sel: off.sel }));
+    }
     await pg.close();
+
+    // a1) 空群 (成员还没有任何消息): detail 底部不染色带, 输入区也不预染落点色 —— 上面没有高亮块可接
+    globalThis.__wizMsgs = []; globalThis.__webMe = { id: "U1", name: "张三", transport: "web" }; globalThis.__webRooms = [G];
+    const pgE = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    await pgE.goto(base + "/role?id=t-ticket&role=" + enc(TB) + "&room=&mrooms=" + enc(G), { waitUntil: "load" });
+    await pgE.waitForFunction(() => document.querySelector(".wc-form") && !document.querySelector(".wc-form").hidden, null, { timeout: 8000 });
+    await pgE.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
+    await pgE.waitForTimeout(350);
+    const empty = await pgE.evaluate(() => {
+      const th = document.querySelector("#thread"), wc = document.querySelector("#web-composer"), cs = getComputedStyle(th), ws = getComputedStyle(wc);
+      return { blocks: document.querySelectorAll("#thread-in [data-hl-room]").length, tail: th.classList.contains("tail-tint"), thBg: cs.backgroundImage, wcTint: wc.classList.contains("wc-tint"), wcBg: ws.backgroundColor, wcShadow: ws.boxShadow };
+    });
+    assert.ok(empty.blocks === 0 && !empty.tail && empty.thBg === "none", "空群: detail 底部无色带: " + JSON.stringify(empty));
+    assert.ok(!empty.wcTint && empty.wcShadow === "none", "空群: 输入区不预染落点色: " + JSON.stringify(empty));
+    await pgE.close();
+    globalThis.__wizMsgs = undefined; globalThis.__webMe = undefined; globalThis.__webRooms = undefined;
 
     // a2) 只有 member (URL 不带 mrooms): 自动补全该成员的全部 rooms; 每个 room 标题底色 = 其消息高亮色
     const pgA = await browser.newPage({ viewport: { width: 1200, height: 800 } });
