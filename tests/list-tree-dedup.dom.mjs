@@ -79,13 +79,13 @@ try {
   assert.equal(kids.length, 3, "成员行 3 个 (me-z / corps-45 / Carol): " + JSON.stringify(kids));
   assert.equal(kids.filter((k) => k.av === "🐸").length, 1, "Carol 只出现一次");
   assert.equal(kids.filter((k) => k.av === "🦋").length, 1, "corps-45 的成员行只出现一次");
-  // me 分身: 主人名 (名册里 feishu:ou_abc = Kay) 首字 + 金底圆角方块; 其他成员仍是名册 emoji
+  // me 分身: 主人名 (名册里 feishu:ou_abc = Kay) 首字 + 所属领主的领地色圆角方块 (副本行一律用领主色, 不再金底); 其他成员仍是名册 emoji
   const mine = kids.filter((k) => k.me);
   assert.equal(mine.length, 1, "只有 me 分身用主人头像");
   assert.equal(mine[0].av, "K", "首字取自主人名 (Kay), 不是随机动物 emoji");
   assert.deepEqual(kids.filter((k) => !k.me).map((k) => k.av).sort(), ["🐸", "🦋"].sort(), "其他成员头像不变");
-  const css = await page.locator(".ci.kid .av.mem.av-me").evaluate((e) => { const c = getComputedStyle(e); return { bg: c.backgroundColor, r: c.borderTopLeftRadius, color: c.color }; });
-  assert.equal(css.bg, "rgb(242, 176, 30)", "金底: " + JSON.stringify(css));
+  const css = await page.locator(".ci.kid .av.mem.av-me").evaluate((e) => { const c = getComputedStyle(e), top = e.closest(".ci.kid").parentElement.querySelector(".ci.top > .av.lord"); return { bg: c.backgroundColor, lord: top ? getComputedStyle(top).backgroundColor : "", r: c.borderTopLeftRadius, color: c.color }; });
+  assert.ok(css.bg === css.lord && css.bg !== "rgb(242, 176, 30)", "领主色底 (同顶层领地头像): " + JSON.stringify(css));
   assert.equal(css.r, "8px", "圆角矩形 (不是圆形): " + JSON.stringify(css));
   assert.equal(css.color, "rgb(255, 255, 255)", "白字");
   assert.deepEqual(errs, [], "页面无 JS 报错");

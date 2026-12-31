@@ -1379,6 +1379,8 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .ci.top > .av.lord .tx { display: block }
 .ci.top > .av.lord .ln { display: block; white-space: nowrap }
 .ci.kid > .av.mem { width: 28px; height: 28px; border-radius: 8px; font-size: 16px }
+/* 副本头像 = 所属领主的领地色 (--lc 由 chat.js 沿树带下来, 满色); 盖过 av-me 的金底; 深底上去掉 inset 描边, 字母白字 */
+.ci.kid > .av.mem { background: var(--lc, var(--av-bg)); box-shadow: none; color: #fff; font-weight: 600 }
 /* 子行 = 次要信息: 标题 / 预览各小半号 (顶层 14 / 12.5 → 13.5 / 12), 层级一眼分开 */
 .ci.kid .t, .ci.kid .t .nm { font-size: 13.5px }
 .ci.kid .pv { font-size: 12px }
@@ -1391,7 +1393,6 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .ci-ok i { font-style: normal; font-weight: 700 }
 @media (prefers-reduced-motion: reduce) { .ci-run i { animation: none } }
 .ci.st-done .t .nm { color: #000; font-weight: 400 }
-.ci.st-done > .av { opacity: .7; filter: saturate(.5) }
 .ci.st-done .pv { color: #898b8e }
 /* 卡在谁: 进行中的点按 blocker 着色 (--bk 由 BK 表给); 在跑沿用绿色脉动点 .ci-run, 其余静止 —— 一眼分得出是在干活还是在等。陈年 = 灰空心点, 行整体置灰。 */
 .ci-bk { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: auto }

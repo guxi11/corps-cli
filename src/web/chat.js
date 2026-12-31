@@ -2243,9 +2243,9 @@
     var L = terrLayout(name);
     return '<span class="av lord" style="--lc:' + col + ';font-size:' + L.fs + 'px" aria-hidden="true"><span class="tx">' + L.lines.map(function (l) { return '<span class="ln">' + esc(l) + '</span>'; }).join('') + '</span></span>';
   };
-  // 领地色: 一张固定色表 (每一色与白字对比度 ≥ 4.7、偏暖偏艳 (橙 / 红 / 玫 / 琥珀为主), 色相拉开), 按领地名归色 —— 同一领地的所有领主同一色, 不同领地尽量不同色。
+  // 领地色: 一张固定色表 (8 色色相散开: 蓝 · 青 · 绿 · 琥珀 · 橘 · 玫红 · 紫 · 石板, 每一色与白字对比度 ≥ 4.5), 按领地名归色 —— 同一领地的所有领主同一色, 不同领地尽量不同色。
   // 领地名的稳定哈希给起点, 按名字序依次占色、撞了顺延到下一个空色 (≤ 表长个领地时两两不同; 同一批领地在任何机器 / 刷新下颜色不变)。
-  var TERR_COLORS = ['#cf3f08', '#e11d48', '#b45309', '#d81b60', '#a16207', '#c026d3', '#dc2626', '#9a3412', '#be185d', '#7c3aed', '#a21caf', '#92400e', '#c2410c'];
+  var TERR_COLORS = ['#2f6fde', '#0f8a7e', '#3d8b37', '#b7791f', '#d2552a', '#c23a5a', '#8b4fd1', '#5b6b82'];
   var strHash = function (nm) { var h = 0; for (var i = 0; i < nm.length; i++) h = (h * 131 + nm.charCodeAt(i)) >>> 0; return h; };
   var terrColors = function (names) {
     var key = names.join('\u0001');
@@ -2258,6 +2258,11 @@
     });
     S.terrKey = key; S.terrColor = out;
     return out;
+  };
+  // 一行顶层的领地色: 有领主按领地名查色表, 没有领主的 room 按 room id 稳定哈希; 它名下的副本行头像用同一个值。
+  var lordColorOf = function (t, roomName) {
+    var cols = terrColors(S.terrNames || []), terr = t.node ? terrName(t.node) : roomName;
+    return t.node && cols[terr] ? cols[terr] : TERR_COLORS[strHash(t.room) % TERR_COLORS.length];
   };
   // 一组卡 (+ 它名下已成行的下游) → 这一行的状态事实, 列表的状态点 / 静默 / 过滤都读它:
   // bk = 最该被看到的 blocker (含下游); st = 由它定的三态 (done 全交代 / stale 开着的都陈年 / run); idle = 开着且没在跑的账里最近一次动静距今 (没有 = 0);
@@ -2444,7 +2449,7 @@
     if (isTop) {
       var roomName = r ? roomTitle(r) : t.room;
       // 没有领主的 room (没挂在任何 duty 树上、room 也没有 wizard host): 头像退回标题前两字 (用 room 名, 不用会变的摘要), 底色由 room id 稳定哈希。
-      var cols = terrColors(S.terrNames || []), terr = t.node ? terrName(t.node) : roomName, col = t.node && cols[terr] ? cols[terr] : TERR_COLORS[strHash(t.room) % TERR_COLORS.length];
+      var terr = t.node ? terrName(t.node) : roomName, col = lordColorOf(t, roomName);
       // 顶层头像按「领主 = 这行的持有人节点」画, 不是按工作区: 领主是「我」的分身 (tag==='me', 主人是用户) 就用主人的头像 (首字 + 金底, 同 human, 圆角方块), 领地头像只给普通领主 / 没有领主的 room。
       // 判据只有 meFaceOf(t.node) 一条: 普通领地行的 node 不带 tag==='me', 不会被误伤; 领地名仍进 S.terrNames 配色表 (其他领地的颜色不因 me 行而挪位)。
       var mf = meFaceOf(t.node);
@@ -2468,7 +2473,8 @@
       // 子会话 chat item 同样: 显式 room 名优先, 没起名才回落到 duty 标题。
       title = (rm && rm.title) || t.title || '(没有标题)';
       var mf = t.holder && t.holder.kind === 'human' ? null : meFaceOf(node);
-      av = '<span class="av mem' + (mf ? ' av-me' : '') + '" aria-hidden="true">' + esc(mf ? mf.ch : t.holder && t.holder.kind === 'human' ? '👤' : (node && node.label) || WZ.tierEmoji()) + '</span>';
+      // 副本头像底色 = 所属领主的领地色 (rows 沿树带下来的 anc.lc; me 分身 / 人的行也一样, 一眼看出属于哪块领地)。
+      av = '<span class="av mem' + (mf ? ' av-me' : '') + '" style="--lc:' + (anc && anc.lc || lordColorOf(t, t.room)) + '" aria-hidden="true">' + esc(mf ? mf.ch : t.holder && t.holder.kind === 'human' ? '👤' : (node && node.label) || WZ.tierEmoji()) + '</span>';
       // 成员行同一个读法: 「成员：标题」(标题 = 领主首次派给 ta 的那句话, 本来就是这件事的一句话; 点它开这件事所在的 room), 第二行只剩进展 / 结果, 不再带成员名。
       // 父 / 顶层行已经显示同一句 (同 room, 或产出同一句 room 最近消息预览) 时不重复抄 lastp:
       // 退回这条 duty 自己的摘要 / 状态 (过程摘要 dg → 自己的 blocker 状态词), 都没有就不显示第二行。
@@ -2754,7 +2760,7 @@
       if (!kids.length) return [t];
       var rm = roomById(t.room);
       // 给下游带上去: 祖先的 room 与 room 最近消息预览 (用来判断成员行是否在重复抄同一句)
-      var next = { rooms: (anc ? anc.rooms : []).concat([t.room]), pvs: (anc ? anc.pvs : []).concat([rm && rm.last ? flatText(rm.last.preview) : '']) };
+      var next = { rooms: (anc ? anc.rooms : []).concat([t.room]), pvs: (anc ? anc.pvs : []).concat([rm && rm.last ? flatText(rm.last.preview) : '']), lc: anc && anc.lc || lordColorOf(t, rm ? roomTitle(rm) : t.room) };
       return [t].concat(kids.reduce(function (a, k, i) { return a.concat(rows(k, false, next, (guides || []).concat([i < kids.length - 1]))); }, []));
     };
     var pinGroups = pinned.map(function (t) { return rows(t, true, null, []); });

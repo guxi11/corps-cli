@@ -2010,16 +2010,17 @@ try {
     await pg.waitForFunction((h) => new URLSearchParams(location.search).get("room") === h, HMX, { timeout: 5000 });
     assert.deepEqual(pg._errs, [], "页面无脚本错误: " + pg._errs.join("; "));
     await pg.close();
-    // 已交代的树: 默认展开 (不自动折叠, 手动折叠才收起)、淡出, 行尾「✓ 已交代」, 没有进行中标
+    // 已交代的树: 默认展开 (不自动折叠, 手动折叠才收起)、标题变细 (头像不淡出), 行尾「✓ 已交代」, 没有进行中标
     const pd = await open(treeOf2(true));
     const D2 = await pd.evaluate((g) => {
       const g0 = document.querySelector('.ci.top[data-room="' + g + '"]');
       const cs = (e, sel) => getComputedStyle(e.querySelector(sel));
       return { kids: document.querySelectorAll(".ci.kid").length, st: g0.className.match(/st-(run|done)/)[1], ok: !!g0.querySelector(".ci-ok"), run: !!g0.querySelector(".ci-run"), foldOpen: g0.querySelector(".ci-fold").classList.contains("open"),
-        nmWeight: cs(g0, ".nm").fontWeight, avOpacity: getComputedStyle(g0.querySelector(".av")).opacity, lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.textContent.trim()) };
+        nmWeight: cs(g0, ".nm").fontWeight, avOpacity: getComputedStyle(g0.querySelector(".av")).opacity, lordBg: getComputedStyle(g0.querySelector(".av")).backgroundColor, kidBg: getComputedStyle(document.querySelector(".ci.kid > .av.mem")).backgroundColor, lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.textContent.trim()) };
     }, G);
     assert.deepEqual([D2.kids, D2.st, D2.ok, D2.run, D2.foldOpen], [1, "done", false, false, true], "已交代: 默认展开、不再画 ✓ 勾子 (c54a6f64 起已完成行无状态标, 靠淡出 + 变细表达)、也没有进行中标: " + JSON.stringify(D2));
-    assert.ok(Number(D2.nmWeight) < 600 && Number(D2.avOpacity) < 1, "已交代的标题变细、头像淡出: " + JSON.stringify(D2));
+    assert.ok(Number(D2.nmWeight) < 600 && Number(D2.avOpacity) === 1, "已交代的标题变细、头像不淡出: " + JSON.stringify(D2));
+    assert.ok(D2.kidBg === D2.lordBg && D2.kidBg !== "rgba(0, 0, 0, 0)", "副本头像底色 = 所属领主的领地色: " + JSON.stringify(D2));
     assert.ok(/^全部\d+$/.test(D2.lf[0]) && D2.lf[1] === "进行中" && D2.lf[2] === "卡住" && D2.lf[3] === "已完成" && D2.lf.length === 4 && !D2.lf.some((t) => /已交代/.test(t)), "筛选行只有 全部 / 进行中 / 卡住 / 已完成 (b5e3eaba 删了「已交代」分组): " + JSON.stringify(D2.lf));
     await pd.close();
     // 头像边线是发丝 (0.5px)
@@ -2326,7 +2327,7 @@ try {
       await pg.close();
       return rows;
     };
-    const TERR_COLORS = ["#cf3f08", "#e11d48", "#b45309", "#d81b60", "#a16207", "#c026d3", "#dc2626", "#9a3412", "#be185d", "#7c3aed", "#a21caf", "#92400e", "#c2410c"];
+    const TERR_COLORS = ["#2f6fde", "#0f8a7e", "#3d8b37", "#b7791f", "#d2552a", "#c23a5a", "#8b4fd1", "#5b6b82"];
     for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
       const rows = await runAt(vp);
       rows.forEach((r, i) => {
