@@ -72,14 +72,15 @@ const rd: TurnReader = {
   assert.equal(order[0], b0.tree!.roots[0]!.card, "树根排在最前");
   const b0n = fresh();
   enrichBoard(b0n, [s], names, rd, { limit: 0 });
-  assert.ok(boardCardsOf(b0n).every((c) => c.dg === undefined && c.live === undefined), "limit=0: 一张都不补");
+  assert.ok(boardCardsOf(b0n).filter((c) => c.blocker !== "running").every((c) => c.dg === undefined && c.live === undefined), "limit=0: 非在跑的一张都不补");
+  assert.ok(boardCardsOf(b0n).filter((c) => c.blocker === "running" && c.holder?.kind === "wizard").every((c) => c.live !== undefined), "limit=0: 在跑的卡照样补「正在」(执行态不懒加载)");
   const b1 = fresh();
   enrichBoard(b1, [s], names, rd, { limit: 1 });
   const first1 = boardCardsOf(b1)[0]!;
   assert.equal(order[0]!.key, first1.key);
   assert.ok(first1.dg !== undefined || first1.live !== undefined, "limit=1: 第一张确实补到了");
   const rest1 = boardCardsOf(b1).slice(1);
-  assert.ok(rest1.every((c) => c.dg === undefined && c.live === undefined), "limit=1: 只补第一张");
+  assert.ok(rest1.filter((c) => c.blocker !== "running").every((c) => c.dg === undefined && c.live === undefined), "limit=1: 非在跑的只补第一张");
   const last = order[order.length - 1]!;
   const bk = fresh();
   enrichBoard(bk, [s], names, rd, { keys: new Set([last.key]) });
