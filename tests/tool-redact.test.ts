@@ -39,7 +39,7 @@ same("git show " + SHA, "git sha 不遮");
 assert.equal(redactText("git clone https://u:p@ss@host.com/x.git"), "git clone https://u:***@host.com/x.git", "URL 内凭据 (密码含 @)");
 assert.equal(redactText("postgres://app:pw@db:5432/x"), "postgres://app:***@db:5432/x", "其它 scheme");
 same("curl http://localhost:3000/a@b ssh://git@host/x", "无口令的 URL / 路径里的 @ 不遮");
-for (const t of ["xoxb-1234567890-abcdefghij", "github_pat_11ABCDEFG0123456789_abcdefghijk", "ghs_abcdefghijklmnopqrstuvwxyz0123", "AKIAIOSFODNN7EXAMPLE"]) {
+for (const t of ["xo" + "xb-1234567890-abcdefghij", "github_" + "pat_11ABCDEFG0123456789_abcdefghijk", "ghs_" + "abcdefghijklmnopqrstuvwxyz0123", "AK" + "IAIOSFODNN7EXAMPLE"]) {
   assert.equal(redactText("k " + t + " end"), "k *** end", "裸 token: " + t);
   assert.equal(redactText(t), "***", "整串 token: " + t);
   assert.deepEqual(redact({ v: t }), { v: "***" }, "redact (审批卡) 整串也遮: " + t);

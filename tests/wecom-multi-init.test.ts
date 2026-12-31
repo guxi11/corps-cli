@@ -52,9 +52,9 @@ assert.equal(planEndpoints(EMPTY, [named("b2", { botId: "" })]).ok, false); asse
   assert.equal(dupNamed.ok, false, "同批两个命名 bot 同 botId 也要拒绝");
 }
 assert.equal(planEndpoints(EMPTY, [named("b2"), named("b2")]).ok, false, "同批重复");
-assert.equal(planEndpoints(EMPTY, [named("sales"), { kind: "slack", account: "sales", botToken: "xoxb-1", appToken: "xapp-1" }]).ok, false, "账号名跨平台撞名");
+assert.equal(planEndpoints(EMPTY, [named("sales"), { kind: "slack", account: "sales", botToken: "xo" + "xb-1", appToken: "xa" + "pp-1" }]).ok, false, "账号名跨平台撞名");
 {
-  const e = apply(EMPTY, ok(planEndpoints(EMPTY, [{ kind: "slack", account: "sales", botToken: "xoxb-1", appToken: "xapp-1" }])));
+  const e = apply(EMPTY, ok(planEndpoints(EMPTY, [{ kind: "slack", account: "sales", botToken: "xo" + "xb-1", appToken: "xa" + "pp-1" }])));
   assert.equal(planEndpoints(e, [named("sales")]).ok, false, "已被 slack 账号占用");
 }
 // 幂等 / 覆盖

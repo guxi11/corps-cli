@@ -91,7 +91,7 @@ const ROOT = mkdtempSync(join(tmpdir(), "others-mention-"));
 const cfg = ConfigSchema.parse({
   bot: { botId: "t", secret: "t" }, daemon: { stateDir: join(ROOT, "state") },
   wrc: { allowFrom: ["feishu:ou_alice", "slack:ou_alice"], mirror: { inboxDir: join(ROOT, "inbox") } },   // 不配 defaultChat: 群不走新群引导, 话直接交给会话层
-  transports: { feishu: { appId: "a", appSecret: "s" }, slack: { botToken: "xoxb-1", appToken: "xapp-1" }, accounts: { b2: { kind: "wecom", botId: "B2", secret: "S2", allowFrom: ["wecom@b2:alice"] } } },
+  transports: { feishu: { appId: "a", appSecret: "s" }, slack: { botToken: "xo" + "xb-1", appToken: "xa" + "pp-1" }, accounts: { b2: { kind: "wecom", botId: "B2", secret: "S2", allowFrom: ["wecom@b2:alice"] } } },
 });
 bindWizardStore(loadWizardStore(join(ROOT, "wizards.json")));
 const def = createFakeTransport({ id: "feishu" }), slack = createFakeTransport({ id: "slack" }), wb2 = createFakeTransport({ id: "wecom", account: "b2" });

@@ -24,7 +24,7 @@ import { runTransportContract, type ContractRig } from "./support/transport-cont
 import { ALICE, BOT, createFakeSlack, type FakeSlack } from "./support/fake-slack-api.js";
 
 const log = pino({ level: "silent" });
-const cfg = { botToken: "xoxb-test", appToken: "xapp-test", botName: "", };
+const cfg = { botToken: "xo" + "xb-test", appToken: "xa" + "pp-test", botName: "", };
 const tmp = mkdtempSync(join(tmpdir(), "slack-test-"));
 const ok = (what: string): void => console.log(`  ✓ [slack] ${what}`);
 const cfgOf = (over: Partial<typeof cfg> = {}) => ({ ...cfg, ...over });

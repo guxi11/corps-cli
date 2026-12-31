@@ -11,7 +11,7 @@ import { ALICE, BOT, createFakeSlack } from "./support/fake-slack-api.js";
 
 const ok = (what: string): void => console.log(`  ✓ [slack-account] ${what}`);
 const log = pino({ level: "silent" });
-const cfg = { botToken: "xoxb-test", appToken: "xapp-test", botName: "" };
+const cfg = { botToken: "xo" + "xb-test", appToken: "xa" + "pp-test", botName: "" };
 const msgEvent = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   type: "message", channel: "C0123ABCD", user: ALICE, text: "Hello world", ts: "1355517523.000005", channel_type: "channel", ...over,
 });

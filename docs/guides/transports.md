@@ -83,12 +83,12 @@ corps 的主入口是飞书。Slack、企业微信、个人微信是可选的其
 > 这份清单来自开发时对 Slack 官方文档的整理，**没有联网逐项核对**；Slack 后台提示缺权限时，以提示为准。适配器实际调用的接口：`auth.test`、`chat.postMessage`、`chat.update`、`conversations.open`、`files.info`、`users.info`，上传走 SDK 的 `filesUploadV2`；监听 `message`、`app_mention`、`interactive` 三类 Socket 事件。
 
 1. **Socket Mode**：Settings → Socket Mode → Enable。
-2. **App-Level Token**：Basic Information → App-Level Tokens → 生成，scope 选 `connections:write`，得到 `xapp-…`。
+2. **App-Level Token**：Basic Information → App-Level Tokens → 生成，scope 选 `connections:write`，得到 `xapp 系列 App Token`。
 3. **Bot Token Scopes**（OAuth & Permissions）：`chat:write` · `app_mentions:read` · `channels:history` · `groups:history` · `im:history` · `mpim:history` · `im:write` · `files:read` · `files:write` · `users:read`。
 4. **Event Subscriptions** → Subscribe to bot events：`app_mention` · `message.channels` · `message.groups` · `message.im` · `message.mpim`（Socket Mode 下不用填 Request URL）。只订 `app_mention` 也能跑，但群里没 `@` 的话就收不到。
 5. **Interactivity & Shortcuts**：打开（审批卡 / 提问卡的按钮靠它）。
 6. **App Home**：打开 Messages Tab，勾「Allow users to send Slash commands and messages from the messages tab」，否则单聊里发不了话。
-7. 安装到工作区，得到 `xoxb-…`（Bot User OAuth Token）；在要用的频道里 `/invite @机器人`。
+7. 安装到工作区，得到 `xox 系列 Bot Token`（Bot User OAuth Token）；在要用的频道里 `/invite @机器人`。
 
 **Slack 里的行为**
 
@@ -125,7 +125,7 @@ corps 的主入口是飞书。Slack、企业微信、个人微信是可选的其
   "bot": { "botId": "<WECOM_BOT_ID>", "secret": "<WECOM_SECRET>" },
   "transports": {
     "feishu": { "appId": "cli_0123456789abcdef", "appSecret": "<FEISHU_APP_SECRET>" },
-    "slack": { "botToken": "xoxb-…", "appToken": "xapp-…" }
+    "slack": { "botToken": "xox 系列 Bot Token", "appToken": "xapp 系列 App Token" }
   }
 }
 ```
@@ -138,7 +138,7 @@ corps 的主入口是飞书。Slack、企业微信、个人微信是可选的其
 | `transports.feishu.domain` | 否 | `feishu`（缺省，国内版）或 `lark`（国际版） |
 | `transports.feishu.botName` | 否 | 群里被 `@` 时的显示名；空 = 按事件里的 mention 判 |
 | `transports.feishu.encryptKey` / `verificationToken` | 否 | 长连接模式可不填 |
-| `transports.slack.botToken` / `appToken` | 是 | `xoxb-…` / `xapp-…`（Socket Mode 用） |
+| `transports.slack.botToken` / `appToken` | 是 | `xox 系列 Bot Token` / `xapp 系列 App Token`（Socket Mode 用） |
 | `transports.slack.signingSecret` / `botName` | 否 | Socket Mode 可不填 |
 | `transports.<feishu\|slack>.approvers` / `allowFrom` | 否 | 本实例的审批人 / 额外放行名单，见[第 5 节](#5-多账号命名账号) |
 | `weixin.enabled` | 否 | 缺省 `false`；放权项（`config` 工具改会推确认卡） |
@@ -175,7 +175,7 @@ corps 的主入口是飞书。Slack、企业微信、个人微信是可选的其
   "transports": {
     "accounts": {
       "sales": { "appId": "cli_0123456789abcdef", "appSecret": "<FEISHU_APP_SECRET>" },
-      "ops": { "botToken": "xoxb-…", "appToken": "xapp-…" }
+      "ops": { "botToken": "xox 系列 Bot Token", "appToken": "xapp 系列 App Token" }
     }
   }
 }

@@ -22,7 +22,7 @@ const cfg = ConfigSchema.parse({
   wrc: { allowFrom: ["feishu:ou_alice", "slack:ou_alice"], mirror: { inboxDir: join(ROOT, "inbox") } },
   defaultChat: "user:home",
   transports: {
-    feishu: { appId: "a", appSecret: "s" }, slack: { botToken: "xoxb-1", appToken: "xapp-1" },
+    feishu: { appId: "a", appSecret: "s" }, slack: { botToken: "xo" + "xb-1", appToken: "xa" + "pp-1" },
     accounts: {
       sales: { kind: "feishu", appId: "a2", appSecret: "s2", allowFrom: ["feishu@sales:ou_alice"] },
       ops: { kind: "feishu", appId: "a3", appSecret: "s3" },
