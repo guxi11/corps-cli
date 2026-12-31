@@ -163,6 +163,17 @@ try {
     await page.goBack(); await page.waitForTimeout(300);
     const b = await page.evaluate(() => ({ sheet: !!document.querySelector(".gside.sheet:not([hidden])"), room: !!document.querySelector(".rv-msg"), path: location.pathname }));
     check(tag + "系统返回只关抽屉, 留在聊天里", () => assert.deepEqual(b, { sheet: false, room: true, path: "/role" }));
+    // 轮询里的 syncUrl 会 replaceState(null) 抹掉抽屉格上的 {sheet:1} 标记; popstate 只认 S.stack (不读 history.state), 所以抹掉后系统返回仍只关抽屉、一下就够
+    {
+      await page.evaluate(() => { window.__sameDoc2 = 1; });
+      await page.click("#gs-open"); await page.waitForTimeout(300);
+      const wiped = await page.waitForFunction(() => !(history.state && history.state.sheet), null, { timeout: 12000 }).then(() => true, () => false);
+      if (!wiped) await page.evaluate(() => history.replaceState(null, "", location.href));   // 轮询没赶上就手工抹 (等价于 syncUrl 的动作)
+      const len = await page.evaluate(() => history.length);
+      await page.goBack(); await page.waitForTimeout(400);
+      const w = await page.evaluate(() => ({ sheet: !!document.querySelector(".gside.sheet:not([hidden])"), room: !!document.querySelector(".rv-msg"), same: window.__sameDoc2 === 1, path: location.pathname }));
+      check(tag + "抽屉格 state 被轮询抹掉后: 系统返回一下就只关抽屉 (同一文档)" + (wiped ? "" : " [手工抹]"), () => assert.deepEqual(w, { sheet: false, room: true, same: true, path: "/role" }, JSON.stringify([wiped, len])));
+    }
     // S.gsTab 跨 room 记忆: 上面最后点的是「依赖」(S.gsTab='duties'); 换成一个没有 duty 的 room 视图 (这里让事实源把 duty 清空, 等轮询刷新),
     // 抽屉不能停在空白的依赖页签上, 要回退「成员」
     await page.click("#gs-open"); await page.waitForTimeout(400);

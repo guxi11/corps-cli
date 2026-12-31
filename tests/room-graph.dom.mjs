@@ -3123,6 +3123,19 @@ try {
       const end = await hist();
       assert.ok(!end.sheet && end.list && end.nav === h0.nav && !end.rs && end.href === h0.href, "关掉后历史格回到起点, 没有僵尸格: " + JSON.stringify([h0, end]));
     }
+    // 轮询 (tick → loadWizard → syncUrl) 会 replaceState(null) 抹掉 sheet 格上的 {rs:1} 标记; popstate 只认 S.stack 不读 history.state, 所以抹掉后系统返回仍只关 sheet、一下就够
+    {
+      await pg.evaluate(() => { window.__sameDoc3 = 1; });
+      await openSheet();
+      const wiped = await pg.waitForFunction(() => !(history.state && history.state.rs), null, { timeout: 12000 }).then(() => true, () => false);
+      if (!wiped) await pg.evaluate(() => history.replaceState(null, "", location.href));   // 轮询没赶上就手工抹 (等价于 syncUrl 的动作)
+      await pg.goBack(); await settle();
+      const w = await hist(), same = await pg.evaluate(() => window.__sameDoc3 === 1);
+      assert.ok(!w.sheet && w.list && same && w.href === h0.href, "sheet 格 state 被抹掉后系统返回一下就只关 sheet (同一文档, 仍在列表): " + JSON.stringify([wiped, h0, w, same]));
+      await openSheet(); await pg.click(".ras-x"); await settle();   // 之后照常再开 / 关: 栈与历史没错位
+      const w2 = await hist();
+      assert.ok(!w2.sheet && w2.list && w2.href === h0.href, "再开再关仍对齐: " + JSON.stringify(w2));
+    }
     // 读掉: 点进老群 → 角标没了, 标题前缀没了 (等过长按「吞 click」标记的有效期)
     await pg.waitForTimeout(800);
     await pg.click('.rv-list .ci[data-room="' + OLD + '"] .nm');
