@@ -19,7 +19,7 @@ const head = (t: string) => `[.${nameOf(t)}](${urlOf(t)}): `;
 const footer = ` [✦](${urlOf(home)})`;
 const bodyLink = `[.worker](${urlOf(worker)})`;
 // 署名一律裸 `🫡 name：` (名字外不包反引号, 2026-11-16 人口径: 反引号在企微渲染成代码样式); 链接统一落尾部 ✦。
-const bare = (t: string, body: string) => `🫡 ${nameOf(t)}： ${body} [✦](${urlOf(t)})`;
+const bare = (t: string, body: string) => `🫡${nameOf(t)}： ${body} [✦](${urlOf(t)})`;
 const signed = bare;
 assert.equal(withMessageFooter(`${head(home)}hello \n\t`, policy), bare(home, "hello"));
 assert.equal(withMessageFooter(`${head(worker)}hello`, policy), signed(worker, "hello"));
@@ -91,8 +91,8 @@ assert.equal(getLastResponse(home), "[✦](https://foreign.test/role?id=article)
   const multiTrusted = (u: string) => footerTarget(u, roots, (t) => known.includes(t));
   bindTagLinker({ urlOf: (t) => urlsOf(t)[0]!, urlsOf, nameOf, resolve, targetOfUrl: multiTrusted, voiceOf: (t) => t === voice ? home : t });
   const mhead = (t: string) => `[.${nameOf(t)}](${urlsOf(t)[0]}): `;
-  const tail = (t: string) => `[✦](${urlsOf(t)[0]}) [🌐](${urlsOf(t)[1]}) [🔗](${urlsOf(t)[2]})`;
-  const multi = (t: string, body: string) => `🫡 ${nameOf(t)}： ${body} ${tail(t)}`;
+  const tail = (t: string) => urlsOf(t).slice(0, 3).map((u) => `[✦](${u})`).join(" ");
+  const multi = (t: string, body: string) => `🫡${nameOf(t)}： ${body} ${tail(t)}`;
   assert.deepEqual(FOOTER_GLYPHS.slice(0, 3), ["✦", "🌐", "🔗"], "第一个 ✦, 之后各不相同");
   assert.equal(new Set(FOOTER_GLYPHS).size, FOOTER_GLYPHS.length, "记号互不相同");
   assert.equal(withMessageFooter(`${mhead(worker)}hello`, policy), multi(worker, "hello"), "全部入口按序挂在尾部, 记号依次不同");
@@ -110,6 +110,6 @@ assert.equal(getLastResponse(home), "[✦](https://foreign.test/role?id=article)
   assert.equal(withMessageFooter(`${mhead(worker)}x [✨](${urlsOf(worker)[0]})`, policy), multi(worker, `x [✨](${urlsOf(worker)[0]})`), "✨ 仍按正文算");
   // 单入口时仍是老的 `[✦](url)`。
   roots.length = 1;
-  assert.equal(withMessageFooter(`${mhead(worker)}hello`, policy), `🫡 worker： hello [✦](${urlsOf(worker)[0]})`, "单入口 = 老格式");
+  assert.equal(withMessageFooter(`${mhead(worker)}hello`, policy), `🫡worker： hello [✦](${urlsOf(worker)[0]})`, "单入口 = 老格式");
 }
 console.log("message-footer tests passed");

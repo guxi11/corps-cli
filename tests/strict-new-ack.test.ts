@@ -20,12 +20,12 @@ let NAMES: Record<string, string> = { "chat:room": "Nova", "chat:other": "Patch"
 bindTagLinker({ urlOf: () => undefined, resolve: () => undefined, nameOf: (t) => NAMES[t] ?? "" });
 
 const ack = createdAck("chat:room");
-assert.equal(ack, `${BRAND_EMOJI} Nova created`, "room 口径: 唯一形态, 带身份名与记号");
+assert.equal(ack, `${BRAND_EMOJI}Nova created`, "room 口径: 唯一形态, 带身份名与记号");
 assert.doesNotMatch(ack, /^\[(mirror|corps)\]/, "created 不带系统前缀 (前缀写法只留给 daemon 系统行那一处)");
 // 名字拿不到也要有记号 —— 不出现空白身份。
 assert.equal(createdAck(undefined), `${BRAND_EMOJI} created`);
 // 记号必须与气泡头同一个原子: tagHead 的头就是 `tierEmoji() name`, 这里用它做前缀原子。
-assert.ok(ack.startsWith(`${BRAND_EMOJI} Nova `), "created 的记号/名字与气泡头同源");
+assert.ok(ack.startsWith(`${BRAND_EMOJI}Nova `), "created 的记号/名字与气泡头同源");
 // 它不是气泡头: 没有全角冒号, parseTagHeader 不该把它当 bot 发言剥掉。
 {
   const parsed = parseTagHeader(ack);

@@ -37,9 +37,9 @@ const withTicketOf = (links: readonly string[], headUrl: string): string[] => {
   };
   return links.map((l, i) => (i === 0 ? headUrl : retick(l)));
 };
-/** 尾部的 markdown: 第 i 条用第 i 个记号。 */
+/** 尾部的 markdown: 所有链接统一用 ✦ (读侧仍认 FOOTER_GLYPHS 里的老记号)。 */
 export const renderFooter = (links: readonly string[]): string =>
-  links.map((url, i) => `[${FOOTER_GLYPHS[i % FOOTER_GLYPHS.length]}](${url})`).join(" ");
+  links.map((url) => `[${FOOTER_GLYPHS[0]}](${url})`).join(" ");
 
 const endsWithClosedFence = (content: string): boolean => {
   const lines = content.split("\n");

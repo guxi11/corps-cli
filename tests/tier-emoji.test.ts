@@ -69,7 +69,7 @@ for (const e of [...NEW5, BRAND, LEGACY, LEGACY_FULL]) {
   assert.equal(unlinkTags(`见 [${e} worker](${url}) 的回复`), `见 ${e} worker 的回复`, `unlink 保留记号 ${label}`);
 }
 assert.equal(parseTagHeader("🎖️ worker： x").fromBot, false, "上一版草案的 🎖️ 本分支没发布过, 不认");
-assert.deepEqual(parseTagHeader("🫡 worker： x"), { fromBot: true, tag: "worker", body: "x" }, "🫡 是现行回复头");
+assert.deepEqual(parseTagHeader("🫡worker： x"), { fromBot: true, tag: "worker", body: "x" }, "🫡 是现行回复头");
 assert.equal(parseTagHeader("💂 worker： x").fromBot, false, "💂 不认");
 assert.equal(parseTagHeader("🧑 worker： x").fromBot, false, "拆开的 🧑 不是记号");
 assert.equal(parseTagHeader("今天 worker： x").fromBot, false, "普通文字不是头");
@@ -87,12 +87,12 @@ bindTagLinker({
 });
 const tierEmojis = new RegExp(`(?:${NEW5.map((e) => e.replace(/\uFE0F/g, "")).join("|")})`, "u");
 for (const [t, n] of Object.entries(names)) {
-  assert.equal(tagHead(t), `${BRAND} ${n}`, `tagHead ${t} 与档位无关`);
-  assert.equal(tagBadge(t), `${BRAND} ${n} `, `tagBadge ${t}`);
-  assert.equal(chatHead(t, undefined), `${BRAND} ${n}：`, `裸头 ${t}`);
-  assert.equal(chatHead(t, urlOf(t)), `[${BRAND} ${n}](${urlOf(t)})：`, `链接头 ${t}`);
-  assert.equal(withTagHeader(t, "hi", "2/3").startsWith(`[${BRAND} ${n}](${urlOf(t)})： 2/3 hi`), true, `分片头 ${t}`);
-  assert.equal(createdAck(t), `${BRAND} ${n} created`, `created ${t}`);
+  assert.equal(tagHead(t), `${BRAND}${n}`, `tagHead ${t} 与档位无关`);
+  assert.equal(tagBadge(t), `${BRAND}${n} `, `tagBadge ${t}`);
+  assert.equal(chatHead(t, undefined), `${BRAND}${n}：`, `裸头 ${t}`);
+  assert.equal(chatHead(t, urlOf(t)), `[${BRAND}${n}](${urlOf(t)})：`, `链接头 ${t}`);
+  assert.equal(withTagHeader(t, "hi", "2/3").startsWith(`[${BRAND}${n}](${urlOf(t)})： 2/3 hi`), true, `分片头 ${t}`);
+  assert.equal(createdAck(t), `${BRAND}${n} created`, `created ${t}`);
   for (const out of [tagHead(t), tagBadge(t), chatHead(t, undefined), chatHead(t, urlOf(t)), withTagHeader(t, "hi"), createdAck(t)])
     assert.ok(!tierEmojis.test(out), `进 IM 的头不带档位 emoji: ${out}`);
   // 写出去的头自己必须读得回来 (气泡引用 / 去重靠它)
@@ -103,7 +103,7 @@ for (const [t, n] of Object.entries(names)) {
 }
 // 公开 peer 轮: 对象也是 🫡
 assert.equal(
-  withLinkedTagHeader("chat:a#u", "x", undefined, undefined, "chat:a#m").startsWith(`${BRAND} uu： [${BRAND} mm](${urlOf("chat:a#m")})`),
+  withLinkedTagHeader("chat:a#u", "x", undefined, undefined, "chat:a#m").startsWith(`${BRAND}uu： [${BRAND}mm](${urlOf("chat:a#m")})`),
   true,
   "头里自己和对象都是 🫡",
 );

@@ -294,7 +294,7 @@ export const SPEAKER_KIT: Readonly<Record<string, (...a: never[]) => string>> = 
  *  displayName / stripSigil 的裸名 (§1.5 矩阵); 名字都拿不到时为空 (不写头)。 */
 export const tagHead = (target: string | undefined): string => {
   const name = shownName(target);
-  return name ? `${BRAND_EMOJI} ${name}` : "";
+  return name ? `${BRAND_EMOJI}${name}` : "";
 };
 
 /** 会话边界确认文案: `👮 <身份名> created`。记号与名字都从 tagHead 取 —— 与气泡头
