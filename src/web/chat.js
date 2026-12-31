@@ -2225,10 +2225,11 @@
     var ok = !lone && tokens.every(function (t) { return termEm(t) <= cap; }) && lines.length * fs * TERR_LH <= TERR_H;
     return { ok: ok, fs: fs, lines: lines.map(function (l) { return l.join(''); }) };
   };
-  var terrLayout = function (name) {
+  var terrLayout = function (name, box) {
     // 窄屏头像是 42px (宽屏 36px): 排版框随之放大, 字号地板抬到 8px (9px 会把 8 个字母的英文词 delegate 这类挤到拆行); 放不下的超长名截断 (装饰性, aria-hidden, 全名在 title / 行内文字里)
-    var phone = narrow(), minFs = phone ? 8 : 6;
-    TERR_W = TERR_H = phone ? 35 : 29;
+    // box = 显式给的内框边长 (别处的领地 avatar, 见 terrAvatarHTML): 字号地板 6px, 放不下同样截断。
+    var phone = narrow(), minFs = box ? 6 : phone ? 8 : 6, clip = !!box || phone;
+    TERR_W = TERR_H = box || (phone ? 35 : 29);
     var tokens = terrTokens(String(name || '?').trim()), res = null;
     for (var fs = 13; fs >= minFs && !(res && res.ok); fs -= .5) res = terrFit(tokens, fs);
     if (res.ok) return res;
@@ -2237,13 +2238,21 @@
     chars.forEach(function (c) { var cw = c === ' ' ? 0 : glyphEm(c) * minFs; if (cur && w + cw > TERR_W) { out.push(cur); cur = ''; w = 0; } cur += c; w += cw; });
     if (cur) out.push(cur);
     var maxLines = Math.max(1, Math.floor(TERR_H / (minFs * TERR_LH)));
-    if (phone && out.length > maxLines) { out = out.slice(0, maxLines); out[maxLines - 1] = Array.from(out[maxLines - 1]).slice(0, -1).join('') + '…'; }
+    if (clip && out.length > maxLines) { out = out.slice(0, maxLines); out[maxLines - 1] = Array.from(out[maxLines - 1]).slice(0, -1).join('') + '…'; }
     return { fs: minFs, lines: out };
   };
-  var terrAvatar = function (name, col) {
-    var L = terrLayout(name);
-    return '<span class="av lord" style="--lc:' + col + ';font-size:' + L.fs + 'px" aria-hidden="true"><span class="tx">' + L.lines.map(function (l) { return '<span class="ln">' + esc(l) + '</span>'; }).join('') + '</span></span>';
+  var terrFace = function (cls, col, L, attrs) {
+    return '<span class="' + cls + '" style="--lc:' + col + ';font-size:' + L.fs + 'px"' + (attrs || '') + ' aria-hidden="true"><span class="tx">' + L.lines.map(function (l) { return '<span class="ln">' + esc(l) + '</span>'; }).join('') + '</span></span>';
   };
+  var terrAvatar = function (name, col) { return terrFace('av lord', col, terrLayout(name)); };
+  // 领主副本 (node.steward) 在 rolepage 任何地方的头像 = 领地 avatar: 与对话列表顶层 .av.lord 同一个样子 (领地名排字 + 领地色底, 白字), 尺寸随所在处。
+  // px = 该处 CSS 定的头像边长; ≥ 26px 按 terrLayout 排全名 (字号地板 6px); 更小 (24px 小标 / 20px 叠放) 排不下可读的全名, 只放领地名首字 (全名在 title)。
+  var terrAvatarHTML = function (node, px, cls, attrs) {
+    var terr = terrName(node), col = terrColorOf(terr);
+    var L = px >= 26 ? terrLayout(terr, px - 7) : { fs: Math.round(px * .55), lines: [(Array.from(terr.replace(/^[.@]/, ''))[0] || '?').toUpperCase()] };
+    return terrFace((cls ? cls + ' ' : '') + 'tav' + (px >= 26 ? '' : ' one'), col, L, (attrs || '') + ' title="' + esc('领地 ' + terr) + '"');
+  };
+  var isLordNode = function (node) { return !!node && !!node.steward && !meFaceOf(node); };
   // 领地色: 一张固定色表 (8 色色相散开: 蓝 · 青 · 绿 · 琥珀 · 橘 · 玫红 · 紫 · 石板, 每一色与白字对比度 ≥ 4.5), 按领地名归色 —— 同一领地的所有领主同一色, 不同领地尽量不同色。
   // 领地名的稳定哈希给起点, 按名字序依次占色、撞了顺延到下一个空色 (≤ 表长个领地时两两不同; 同一批领地在任何机器 / 刷新下颜色不变)。
   var TERR_COLORS = ['#2f6fde', '#0f8a7e', '#3d8b37', '#b7791f', '#d2552a', '#c23a5a', '#8b4fd1', '#5b6b82'];
@@ -2261,6 +2270,11 @@
     return out;
   };
   // 一行顶层的领地色: 有领主按领地名查色表, 没有领主的 room 按 room id 稳定哈希; 它名下的副本行头像用同一个值。
+  // 一块领地的颜色: 与对话列表同一张配色表 (S.terrNames; 列表还没画过时退回所有领主节点的领地)。
+  var terrColorOf = function (terr) {
+    var names = S.terrNames || (W.nodes || []).filter(function (n) { return n.steward; }).map(terrName).filter(function (x, i, a) { return a.indexOf(x) === i; });
+    return terrColors(names)[terr] || TERR_COLORS[strHash(terr) % TERR_COLORS.length];
+  };
   var lordColorOf = function (t, roomName) {
     var cols = terrColors(S.terrNames || []), terr = t.node ? terrName(t.node) : roomName;
     return t.node && cols[terr] ? cols[terr] : TERR_COLORS[strHash(t.room) % TERR_COLORS.length];
@@ -2474,9 +2488,8 @@
       // 子会话 chat item 同样: 显式 room 名优先, 没起名才回落到 duty 标题。
       title = (rm && rm.title) || t.title || '(没有标题)';
       var mf = t.holder && t.holder.kind === 'human' ? null : meFaceOf(node);
-      // 领主副本 (node.steward: 领主 class 的分身) 的头像底色 = 所属领主的领地色 (rows 沿树带下来的 anc.lc); 执行者 / 人 / me 分身保持原样 (emoji 浅底 / 金底)。
-      var lordKid = !mf && !!node && !!node.steward && !(t.holder && t.holder.kind === 'human');
-      av = '<span class="av mem' + (mf ? ' av-me' : '') + (lordKid ? ' lk' : '') + '"' + (lordKid ? ' style="--lc:' + (anc && anc.lc || lordColorOf(t, t.room)) + '"' : '') + ' aria-hidden="true">' + esc(mf ? mf.ch : t.holder && t.holder.kind === 'human' ? '👤' : (node && node.label) || WZ.tierEmoji()) + '</span>';
+      // 领主副本 (node.steward: 领主 class 的分身) = 领地 avatar (terrAvatarHTML); 执行者 / 人 / me 分身保持原样 (emoji 浅底 / 金底)。
+      av = isLordNode(node) && !(t.holder && t.holder.kind === 'human') ? terrAvatarHTML(node, narrow() ? 32 : 28, 'av mem') : '<span class="av mem' + (mf ? ' av-me' : '') + '" aria-hidden="true">' + esc(mf ? mf.ch : t.holder && t.holder.kind === 'human' ? '👤' : (node && node.label) || WZ.tierEmoji()) + '</span>';
       // 成员行同一个读法: 「成员：标题」(标题 = 领主首次派给 ta 的那句话, 本来就是这件事的一句话; 点它开这件事所在的 room), 第二行只剩进展 / 结果, 不再带成员名。
       // 父 / 顶层行已经显示同一句 (同 room, 或产出同一句 room 最近消息预览) 时不重复抄 lastp:
       // 退回这条 duty 自己的摘要 / 状态 (过程摘要 dg → 自己的 blocker 状态词), 都没有就不显示第二行。
@@ -2762,7 +2775,7 @@
       if (!kids.length) return [t];
       var rm = roomById(t.room);
       // 给下游带上去: 祖先的 room 与 room 最近消息预览 (用来判断成员行是否在重复抄同一句)
-      var next = { rooms: (anc ? anc.rooms : []).concat([t.room]), pvs: (anc ? anc.pvs : []).concat([rm && rm.last ? flatText(rm.last.preview) : '']), lc: anc && anc.lc || lordColorOf(t, rm ? roomTitle(rm) : t.room) };
+      var next = { rooms: (anc ? anc.rooms : []).concat([t.room]), pvs: (anc ? anc.pvs : []).concat([rm && rm.last ? flatText(rm.last.preview) : '']) };
       return [t].concat(kids.reduce(function (a, k, i) { return a.concat(rows(k, false, next, (guides || []).concat([i < kids.length - 1]))); }, []));
     };
     var pinGroups = pinned.map(function (t) { return rows(t, true, null, []); });
@@ -4688,6 +4701,8 @@
       var ch = Array.from(String(name || '?').replace(/^[.@]/, ''))[0] || '?';
       return '<span class="av-x av-h h' + hueOf(name) + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true">' + esc(ch.toUpperCase()) + '</span>';
     }
+    // 领主副本 = 领地 avatar; 边长按 cls (xs 20 · sm 24 · 缺省 28, 窄屏消息行缩到 24)。
+    if (k === 'wizard' && isLordNode(nodeOf(nid))) return terrAvatarHTML(nodeOf(nid), cls === 'xs' ? 20 : cls === 'sm' || narrow() ? 24 : 28, 'av-x' + (cls ? ' ' + cls : ''), node);
     if (k === 'wizard') return '<span class="av-x av-w' + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true">' + esc(glyphOf(nodeOf(nid).label) || WZ.tierEmoji()) + '</span>';
     if (isCorpsWho(who)) return '<span class="av-x av-c' + (cls ? ' ' + cls : '') + '"' + node + ' aria-hidden="true"></span>';
     return '<span class="av-x av-s' + (cls ? ' ' + cls : '') + '" aria-hidden="true">' + GEAR_SVG + '</span>';
@@ -4697,6 +4712,7 @@
     if (isCorpsWho(who)) return '<span class="av av-c" aria-hidden="true"></span>';
     var mf = human ? null : meFaceOf(nodeOf(nodeIdOf(who)));
     if (mf) return '<span class="av av-me">' + esc(mf.ch) + '</span>';
+    if (!human && isLordNode(nodeOf(nodeIdOf(who)))) return terrAvatarHTML(nodeOf(nodeIdOf(who)), 30, 'av');
     return '<span class="av">' + (human ? '👤' : esc(nodeOf(nodeIdOf(who)).label || WZ.tierEmoji())) + '</span>';
   };
   var whoKey = function (w) { return w.kind + ':' + w.id; };
@@ -6110,7 +6126,7 @@
       var ph = nodeOf(D.role);
       setTitle(mrName ? mrName + ' · ' + BASE_TITLE : (ph.label ? ph.label + ' ' : '') + (ph.name || D.role) + ' · ' + BASE_TITLE);
       var phf = meFaceOf(ph);
-      el.innerHTML = '<div class="id"><span class="av' + (phf ? ' av-me' : '') + '">' + esc(phf ? phf.ch : ph.label || WZ.tierEmoji()) + '</span><span class="l"><span class="nl"><span class="nm">' + esc(ph.name || D.role) + '</span></span></span></div>';
+      el.innerHTML = '<div class="id">' + (isLordNode(ph) ? terrAvatarHTML(ph, 44, 'av') : '<span class="av' + (phf ? ' av-me' : '') + '">' + esc(phf ? phf.ch : ph.label || WZ.tierEmoji()) + '</span>') + '<span class="l"><span class="nl"><span class="nm">' + esc(ph.name || D.role) + '</span></span></span></div>';
       return;
     }
     var born = w.bornAt || (D.sessions || []).reduce(function (m, s) { return s.start && (!m || s.start < m) ? s.start : m; }, 0);
@@ -6163,7 +6179,7 @@
     // 名片 = 头像 · 名字 · 状态 · 会话 (下一行: 模型 · effort · 聪明度), 其下 职责 (单行) / 关系行 / 环境行, 不折叠。
     // 6s 一次的名片刷新照原样重画 (没变就不动 DOM, 见下 _html 比较), 焦点 / 会话下拉不丢。
     var wf = meFaceOf(nodeOf(D.role));
-    var html = '<div class="id rb-one"><span class="av' + (wf ? ' av-me' : '') + '">' + esc(wf ? wf.ch : w.label || WZ.tierEmoji()) + '</span><span class="l">' +
+    var html = '<div class="id rb-one">' + (isLordNode(nodeOf(D.role)) ? terrAvatarHTML(nodeOf(D.role), 44, 'av') : '<span class="av' + (wf ? ' av-me' : '') + '">' + esc(wf ? wf.ch : w.label || WZ.tierEmoji()) + '</span>') + '<span class="l">' +
       '<span class="nl"><span class="cp" title="' + esc('点击复制 ' + (w.name || w.id) + (w.id && w.id !== w.name ? ' · ' + w.id : '')) + '"><span class="nm">' + esc(safeName(w.name || w.id)) + '</span></span>' + ranks +
       '<span id="rb-st">' + st + '</span><span id="rb-sp">' + sess + '</span></span>' + brain +
       '</span></div>' +

@@ -1385,8 +1385,13 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .ci.top > .av.lord .tx { display: block }
 .ci.top > .av.lord .ln { display: block; white-space: nowrap }
 .ci.kid > .av.mem { width: 28px; height: 28px; border-radius: 8px; font-size: 16px }
-/* 领主副本 (.lk, 领主 class 的分身) 头像 = 所属领主的领地色 (--lc 由 chat.js 沿树带下来, 满色), 深底上去掉 inset 描边; 执行者 / 人 / me 分身不带 .lk, 保持原样 */
-.ci.kid > .av.mem.lk { background: var(--lc); box-shadow: none; color: #fff; font-weight: 600 }
+/* 领主副本的领地 avatar (.tav, chat.js terrAvatarHTML): 与顶层 .av.lord 同一个样子 —— 领地名排字 (字号由 chat.js 内联) + 领地色底 (--lc), 白字; 尺寸沿用所在处的 .av / .av-x。
+   .one = 小尺寸 (< 26px) 只放领地名首字。选择器带上各处原规则的前缀, 盖过它们的浅底 / inset 描边。 */
+.av.tav, .av-x.tav, .ci > .av.tav, .ci.kid > .av.mem.tav, .rolebar .id .av.tav, .sk-it > .av.tav { background: var(--lc); color: #fff; font-weight: 600; letter-spacing: -.03em; box-shadow: none; border: 0; box-sizing: border-box; padding: 3px; overflow: hidden; text-align: center; line-height: 1.05 }
+.tav .tx, .tav .ln { display: block }
+.tav .ln { white-space: nowrap }
+.av.tav.one, .av-x.tav.one { padding: 0; letter-spacing: 0; line-height: 1 }
+.av-stack .av-x.tav { box-shadow: 0 0 0 1px var(--card) }
 /* 子行 = 次要信息: 标题 / 预览各小半号 (顶层 14 / 12.5 → 13.5 / 12), 层级一眼分开 */
 .ci.kid .t, .ci.kid .t .nm { font-size: 13.5px }
 .ci.kid .pv { font-size: 12px }

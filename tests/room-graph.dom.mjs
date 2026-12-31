@@ -2023,15 +2023,25 @@ try {
     assert.ok(D2.kidBg !== D2.lordBg, "非领主副本 (spawn 出的执行者) 头像保持原浅底, 不用领主色: " + JSON.stringify(D2));
     assert.ok(/^全部\d+$/.test(D2.lf[0]) && D2.lf[1] === "进行中" && D2.lf[2] === "卡住" && D2.lf[3] === "已完成" && D2.lf.length === 4 && !D2.lf.some((t) => /已交代/.test(t)), "筛选行只有 全部 / 进行中 / 卡住 / 已完成 (b5e3eaba 删了「已交代」分组): " + JSON.stringify(D2.lf));
     await pd.close();
-    // 领主副本 (node.steward) 的子行头像 = 所属领主的领地色
+    // 领主副本 (node.steward) 不管在哪都画成领地 avatar (与顶层 .av.lord 同样: 领地名排字 + 领地色底): bob 的领地 = 名字 bob (无 cwd), 与它当领主的 HMX 顶层行同色
     WORLD.nodes[1].steward = true;
     try {
       const pl = await open(treeOf2(true));
-      const L = await pl.evaluate((g) => {
-        const g0 = document.querySelector('.ci.top[data-room="' + g + '"]'), k = document.querySelector('.ci.kid > .av.mem');
-        return { lordBg: getComputedStyle(g0.querySelector(".av")).backgroundColor, kidBg: getComputedStyle(k).backgroundColor, lk: k.classList.contains("lk") };
-      }, G);
-      assert.ok(L.lk && L.kidBg === L.lordBg, "领主副本头像底色 = 所属领主的领地色: " + JSON.stringify(L));
+      const L = await pl.evaluate((hmx) => {
+        const g1 = document.querySelector('.ci.top[data-room="' + hmx + '"] > .av'), k = document.querySelector('.ci.kid > .av.mem'), ks = getComputedStyle(k);
+        return { tav: k.classList.contains("tav"), text: k.textContent, kidBg: ks.backgroundColor, color: ks.color, shadow: ks.boxShadow, hmxBg: getComputedStyle(g1).backgroundColor };
+      }, HMX);
+      assert.ok(L.tav && L.text === "bob" && L.kidBg === L.hmxBg && L.color === "rgb(255, 255, 255)" && L.shadow === "none", "领主副本子行 = 领地 avatar (领地名 + 同领地顶层色, 白字, 无描边): " + JSON.stringify(L));
+      // 同一个领主副本在名片 (44px) 与消息行 / 成员列表 (av-x) 里也是领地 avatar, 同色
+      await pl.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent("chat:wrG#worker"), { waitUntil: "load" });
+      await pl.addStyleTag({ content: css });
+      await pl.waitForSelector(".rolebar .id .av", { timeout: 8000 });
+      const C = await pl.evaluate(() => {
+        const card = document.querySelector(".rolebar .id .av"), xs = [...document.querySelectorAll('.av-x[data-node="chat:wrG#worker"]')];
+        return { card: card.className, cardText: card.textContent, cardBg: getComputedStyle(card).backgroundColor, avx: xs.map((e) => e.className + "|" + getComputedStyle(e).backgroundColor) };
+      });
+      assert.ok(/\btav\b/.test(C.card) && C.cardText === "bob" && C.cardBg === L.hmxBg, "名片头像 = 领地 avatar: " + JSON.stringify(C));
+      assert.ok(C.avx.every((x) => /\btav\b/.test(x) && x.endsWith("|" + L.hmxBg)), "消息行 / 成员列表里的 bob 头像 = 领地 avatar: " + JSON.stringify(C));
       await pl.close();
     } finally { delete WORLD.nodes[1].steward; }
     // 头像边线是发丝 (0.5px)
