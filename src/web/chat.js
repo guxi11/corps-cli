@@ -2570,7 +2570,7 @@
     adoptRole(target);
     // 不调 showSwitching(): 不清空正文 (先不要白屏)。有本地缓存就由 loadWizard 立刻画出来, 没有就压淡旧视图等回包。
     var q = loadWizard(target);
-    loadCard();
+    if (!cardFresh(target)) loadCard();
     return q;
   };
   // 只选成员本身 (不带 room 子集): 已有全量 wizard 数据时原地清掉显式组合/过滤并重画; 否则走 openMember 不带 fromRoom。
@@ -6502,13 +6502,15 @@
     D.debts = r.debts || null; D.graph = r.graph || null; D.doing = r.doing || null;
     D.sessions = r.sessions || []; D.at = r.at; D.recvAt = Date.now(); D.cardRole = D.role; S.cardAt = Date.now();
   };
+  // 刚到手的名片 (启动时 bootMain 已取过 / 2s 内取过) 不必再取一次。
+  var cardFresh = function (role) { return D.cardRole === role && Date.now() - (S.cardAt || 0) < 2000; };
   var loadCard = function () {
     var role = D.role;
     if (!role) return Promise.resolve(false);
     return api('api/wizard', { role: role, card: '1' }).then(function (r) {
       if (!r.ok || role !== D.role) return false;
       var fresh = D.cardRole !== ((r.role && r.role.id) || role);
-      if (r.role && r.role.id && r.role.id !== D.role) { D.role = r.role.id; syncUrl(); }
+      if (r.role && r.role.id && r.role.id !== D.role) { noteRoleAlias(D.role, r.role.id); D.role = r.role.id; syncUrl(); }
       applyCard(r);
       // 看某个 role 的全部记录时: 名片 (/api/wizard?card=1, ~20ms) 比时间轴先到, 先把页头 / 名片 / 用量画出来, 正文等它自己的回包。
       if (D.mode === 'wizard' && !D.roomId) { renderWizard(true); return true; }
@@ -6532,7 +6534,7 @@
     var rid = (r.role && r.role.id) || D.role;
     D.mode0 = 'wizard'; D.role0 = rid;
     // 没在 URL 里指定视角的老链接 / 只有 id 的票据 / 用名字点进来的: 认下规范身份并回写 URL。
-    if (rid !== D.role) { D.role = rid; syncUrl(); }
+    if (rid !== D.role) { noteRoleAlias(D.role, rid); D.role = rid; syncUrl(); }
     D.msgs = r.msgs || []; D.total = r.total || 0; D.earlier = r.earlier || '';
     var tail = r.stream || null;
     if (keepOld && D.stream && tail && tail.length) {
@@ -6706,7 +6708,7 @@
     // 重数据同时发 (互不依赖): 时间轴 / 名片 / 名册 (adoptRole 里已发), 然后立刻画骨架。
     showSwitching();
     var q = loadWizard(target, keepScroll);
-    loadCard();
+    if (!cardFresh(target)) loadCard();
     return q;
   };
   var tbBack = $('#tb-back');
@@ -7037,8 +7039,15 @@
     if (worldRetry) return;
     worldRetry = setTimeout(function () { worldRetry = 0; loadWorld(); }, 2000);
   };
+  // 同一个人的两种写法 (URL 里的 `z` / 服务端规范 id `human:admin`): 世界按已经取过的那种写法接着拉 ——
+  // 服务端按 role 原串缓存整包, 换个写法 = 重建一次 + 全量重传 (内容一模一样)。名片 / 时间轴回包认出规范 id 时登记。
+  var WORLD_AS = {};
+  var noteRoleAlias = function (asked, canon) {
+    if (canon && asked !== canon && S.worldRole === asked && WORLD_AS[canon] === undefined) WORLD_AS[canon] = asked;
+  };
   var loadWorld = function () {
     var wrole = D.role || ROLE || '';
+    if (WORLD_AS[wrole] !== undefined) wrole = WORLD_AS[wrole];
     // 在路上的那发是替旧视角取的 (未读数按 role 算): 换了人就重发, 旧的回包丢掉。
     if (worldReq && S.worldRole === wrole) return worldReq;
     S.worldRole = wrole;
@@ -8375,16 +8384,20 @@
   //  · role 形如 room (dm: / adhoc:) → 当 room, role 另选; 有 room 没 role → pickRoleForRoom;
   //  · room 参数缺省 (detail link) → 用票据落点 landingRoom (role 是它的成员才选中); room= 空 → 明确不选。落点只在这里用一次。
   var bootMain = function () {
+    var role = ROLE, room = ROOM, hasRoom = qs.has('room');
+    if (/^(dm|adhoc):/.test(role)) { room = role; hasRoom = true; role = ''; }
+    // 名片不依赖世界: 与 /api/world 同时发 (服务端忙时两个各要几秒, 串着等就是相加)。
+    var cardP = TOKEN ? api('api/wizard', { role: role, card: '1' }) : null;
+    if (cardP) cardP.catch(function () { /* 下面的 .catch 兜底 */ });
     return loadWorld().then(function () {
-      var role = ROLE, room = ROOM, hasRoom = qs.has('room');
-      if (/^(dm|adhoc):/.test(role)) { room = role; hasRoom = true; role = ''; }
       if (!TOKEN) {   // 没有票据取不到名片: 照旧按 URL 直开
         if (room) return goRoom(room);
         if (role) { if (MROOMS.length) { S.memberRoom = { role: role, rooms: MROOMS }; S.hlSel = ''; syncHLSideBar(''); } return goRole(role); }
         return showFirstRoom();
       }
-      return api('api/wizard', { role: role, card: '1' }).then(function (c) {
+      return cardP.then(function (c) {
         if (!c.ok || !c.role || !c.role.id) { if (room) return goRoom(room); return showFirstRoom(); }
+        noteRoleAlias(role, c.role.id);
         var landing = { id: c.role.id, uid: c.uid || '' };
         var pick = room ? (role ? c.role.id : pickRoleForRoom(room, landing)) : c.role.id;
         if (!room && !hasRoom && c.landingRoom && roomById(c.landingRoom) && isMemberOf(c.landingRoom, pick)) room = c.landingRoom;
