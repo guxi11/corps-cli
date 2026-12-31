@@ -26,6 +26,7 @@ try {
     tclaude:           { turnEndQuietMs: 4000, modelRecord: "inline",   hookBlindDialogs: false, charter: "first-message", imageInput: "clipboard",     nativeConfirm: "pressable",   liveModelSwitch: true,  forkClaim: "await-transcript", resumeByTranscript: true,  hookReview: false },
     codebuddy:         { turnEndQuietMs: 1000, modelRecord: "inline",   hookBlindDialogs: true,  charter: "first-message", imageInput: "path-ref",      nativeConfirm: "pressable",   liveModelSwitch: true,  forkClaim: "await-transcript", resumeByTranscript: true,  hookReview: false },
     codex:             { turnEndQuietMs: 4000, modelRecord: "separate", hookBlindDialogs: false, charter: "launch-arg",    imageInput: "verified-paste", nativeConfirm: "independent", liveModelSwitch: false, forkClaim: "at-launch",        resumeByTranscript: false, hookReview: true },
+    pi:                { turnEndQuietMs: 4000, modelRecord: "inline",   hookBlindDialogs: false, charter: "first-message", imageInput: "path-ref",      nativeConfirm: "independent", liveModelSwitch: false, forkClaim: "at-launch",        resumeByTranscript: true,  hookReview: false },
   };
   assert.deepEqual(Object.keys(CLI_BACKEND_DEFAULTS).sort(), Object.keys(EXPECT).sort(), "caps 表覆盖每一个已知后端");
   for (const name of Object.keys(EXPECT) as CliBackendName[]) {
@@ -81,12 +82,12 @@ try {
   assert.deepEqual(codex.findSession(rollouts, "sid-2"), [r2]);
   assert.deepEqual(codex.findSession(rollouts, "nope"), []);
 
-  // ── D. SessionStart 身份: 只有 codex 有 ──────────────────────────────────
+  // ── D. SessionStart 身份: codex (SessionStart hook) 与 pi (corps 扩展的 session_start) 有 ──
   const state = join(root, "state");
   bindCodexStateDir(state);
   recordCodexPaneSession({ sessionId: "sid-1", jsonlPath: r1, cwd: "/work/a", pane: "%7", startedAt: 1000 });
   for (const cli of everyAgentCli()) {
-    const isCodex = cli.name === "codex";
+    const isCodex = cli.name === "codex" || cli.name === "pi";
     assert.equal(typeof cli.sessionStartOnPane, isCodex ? "function" : "undefined", `${cli.name} sessionStartOnPane`);
     // idleFromTranscript: codex 读 rollout, claude / codebuddy 读 jsonl (transcript-idle.ts), 三家都有
     assert.equal(typeof cli.idleFromTranscript, "function", `${cli.name} idleFromTranscript`);
@@ -131,7 +132,7 @@ try {
   assert.match(bad.ok ? "" : bad.reason, /^Codex resume setup failed: /, "读不到 rollout = 拒绝, 不带病起");
 
   // ── F. 原生 /clear ───────────────────────────────────────────────────────
-  assert.deepEqual(everyAgentCli().map((c) => [c.name, !!c.nativeClear]).sort(), [["claude", true], ["claude-internal", true], ["codebuddy", true], ["codex", true], ["tclaude", true]].sort());
+  assert.deepEqual(everyAgentCli().map((c) => [c.name, !!c.nativeClear]).sort(), [["claude", true], ["claude-internal", true], ["codebuddy", true], ["codex", true], ["pi", false], ["tclaude", true]].sort());
   assert.equal(codex.nativeClear!.statusCommand, true);
   for (const name of ["claude", "codebuddy"] as const) assert.equal(agentCli(CLI_BACKEND_DEFAULTS[name]).nativeClear!.statusCommand, false);
   // 谁带哪些可选成员

@@ -1,4 +1,6 @@
 import { recordCodexPaneSession } from "../shared/codex.js";
+import { piFindSession, piSessionForPane } from "../shared/pi.js";
+import { piExtensionPath } from "./session/cli/pi.js";
 import { codexHookLaunchArgs, codexHookCommand, prepareCodexSession, codexSandboxLaunchArgs, codexSandboxMode, codexSandboxArgConflict } from "../shared/codex-hooks.js";
 import { envFor, envOf, envPair, homeDir, newEnvName } from "../shared/home.js";
 // Auto-spawn helper for mirror mode.
@@ -720,7 +722,8 @@ export const ensureSpare = async (cfg: Config, log: Logger, cwd: string, model: 
   if (!sparePoolEnabled(cfg) || !existsSync(cwd)) return;
   const backend = backendFor(cfg);
   // codex 的会话由 app-server 预热出来, 不是一条命令 —— 备用的形状不一样, 不掺和。
-  if (backend.name === "codex") return;
+  // pi 的会话身份要等扩展报映射, 备用池按 `<sid>.jsonl` 预测路径的那套不适用。
+  if (backend.name === "codex" || backend.name === "pi") return;
   const eff = spareEffort(backend, effort);
   const key = spareKeyOf(cwd, backend.name, model ?? "", eff ?? "", skillScopeKey(readSkillManifest(), skillKind));
   if (spareInflight.has(key)) return;
@@ -982,11 +985,17 @@ const waitForTuiReady = async (
     // 只以本拍为准: 人点掉之后同一轮里不该继续背着「等人」的旧状态。
     blocked = external === "waiting-human" ? "external-imports" : undefined;
     if (startupDialog(cap)) continue;
-    if (registryIdle) return { ready: true };
-    // 注册表认不到这个 pane (schema 不认识 / 后端不写) 时, pane 读屏就是唯一证人;
-    // 注册表已认下 (sawSession) 则仍以它报的 idle 为准, 尾部裁决不变。
-    if (sawSession) continue;
-    if (TUI_READY_RE.test(cap)) return { ready: true };
+    if (backend.name === "pi") {
+      // pi 的就绪证人是 corps 扩展本次启动报的 session_start 映射; 它的 TUI 没有 TUI_READY_RE 认得的提示符。
+      const started = piSessionForPane(pane, cfg.daemon.stateDir);
+      if (started && started.startedAt >= t0) return { ready: true };
+    } else {
+      if (registryIdle) return { ready: true };
+      // 注册表认不到这个 pane (schema 不认识 / 后端不写) 时, pane 读屏就是唯一证人;
+      // 注册表已认下 (sawSession) 则仍以它报的 idle 为准, 尾部裁决不变。
+      if (sawSession) continue;
+      if (TUI_READY_RE.test(cap)) return { ready: true };
+    }
     // Shell prompt eating our Enter: an interactive blocker (omz update, etc.)
     // swallowed it. Dismiss with "N" + Enter, then re-send the full command.
     if (!resent && BLOCKER_RE.test(cap)) {
@@ -1228,7 +1237,14 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
   // this folder?" / onboarding prompts — those prompts swallow paste-buffer
   // injects and the approval card never fires. Best-effort: log + continue
   // on failure (worst case the user clicks through the prompts manually).
-  if (backend.name !== "codex") trustWorkspace(launchBin, cwd, log, { allow: cfg.wrc.externalImports.allow, homes: [expandHome(backend.homeDir)] });
+  if (backend.name !== "codex" && backend.name !== "pi") trustWorkspace(launchBin, cwd, log, { allow: cfg.wrc.externalImports.allow, homes: [expandHome(backend.homeDir)] });
+
+  // pi: 会话文件名带 pi 现定的时间戳, 续接 / 分叉要先按 sid 找到原文件 (`--session` / `--fork` 认路径)。
+  // 新会话的真实路径由扩展的 session_start 映射报上来 (落地后读), 这里不预测。
+  const isPi = backend.name === "pi";
+  const piSource = isPi && resumeSessionId ? piFindSession(expandHome(backend.projectsDir), resumeSessionId)[0] : undefined;
+  if (isPi && resumeSessionId && !piSource) return { ok: false, retryable: false, reason: `会话转录已不存在, 无法续接 pi 会话 ${resumeSessionId}; 发 /new 开新会话` };
+  if (piSource && !forkSession) jsonlPath = piSource;
 
   let codexApprovalArgs: string[] = [];
   const sandboxDisabled = cfg.wrc.cliBackends.codex.disableSandbox;
@@ -1357,7 +1373,9 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
     const argv = [
       ...(backend.name === "codex"
         ? ["resume", sessionId]
-        : (resume ? ["--resume", sessionId, ...(forkSession ? ["--fork-session"] : [])] : ["--session-id", sessionId])),
+        : isPi
+          ? [...(piSource ? [forkSession ? "--fork" : "--session", piSource] : ["--session-id", sessionId]), "-e", piExtensionPath()]
+          : (resume ? ["--resume", sessionId, ...(forkSession ? ["--fork-session"] : [])] : ["--session-id", sessionId])),
       ...(backend.name === "codex" ? [
         "--no-daemon",
         // Keep the startup update picker out of this managed invocation only.
@@ -1371,15 +1389,16 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
         "-c", `mcp_servers.${MCP_SERVER}.env.CODEX_THREAD_ID=${JSON.stringify(sessionId)}`,
       ] : []),
       ...codexApprovalArgs,
-      ...(sessionHooks && backend.name !== "codex" ? sessionHookArgs(backend.name, sessionHooks) : []),
-      ...(sessionMcp && backend.name !== "codex" ? sessionMcpArgs(sessionMcp) : []),
-      ...(sessionSkills && backend.name !== "codex" ? sessionSkillArgs(backend.name, sessionSkills) : []),
+      // pi 的 hook / MCP 由 -e 扩展自带, 不认 --settings / --mcp-config / --plugin-dir (未知旗标直接退出)。
+      ...(sessionHooks && backend.name !== "codex" && !isPi ? sessionHookArgs(backend.name, sessionHooks) : []),
+      ...(sessionMcp && backend.name !== "codex" && !isPi ? sessionMcpArgs(sessionMcp) : []),
+      ...(sessionSkills && backend.name !== "codex" && !isPi ? sessionSkillArgs(backend.name, sessionSkills) : []),
       ...(backend.name === "codex" && effort ? ["-c", `model_reasoning_effort=${JSON.stringify(effort)}`] : []),
       // 终句一行规则: claude 系 / codebuddy 走系统提示追加旗标, codex 拼进 developer_instructions (同一个常量)。
       ...(backend.name === "codex" ? ["-c", `developer_instructions=${JSON.stringify(withFinalLine(systemPrompt))}`] : finalLineArgs(backend)),
       ...(flagModel ? [backend.modelFlag!, flagModel] : []),
       ...(effortArg && backend.effortFlag ? [backend.effortFlag, effortArg] : []),
-      ...cfg.wrc.extraArgs.filter((arg) => backend.name !== "codex" || !arg.startsWith("--disallowedTools")),
+      ...cfg.wrc.extraArgs.filter((arg) => (backend.name !== "codex" && !isPi) || !arg.startsWith("--disallowedTools")),
       ...codexSandboxArgs,
     ].map(shQuote);
     const cmd = [...envPrefix, shQuote(launchBin), ...argv].filter(Boolean).join(" ");
@@ -1451,7 +1470,7 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
   const flagModel = wanted && backend.modelFlag ? wanted : undefined;
   // 池里能领就先领: 领用只是搬窗口 + 核屏, 比冷启动省一个数量级。只有全新会话可以领 ——
   // resume/fork 的 sid 是给定的, 交接那条路的 sid 要按 id 复活 (池里那条不是它)。
-  const claimable = !resumeSessionId && !forkSession && !handoffId && (!wanted || !!flagModel);
+  const claimable = !isPi && !resumeSessionId && !forkSession && !handoffId && (!wanted || !!flagModel);
   const spare = claimable
     ? await claimSpare(cfg, log, { cwd, backend, model: wanted, effort: effortArg, tmuxName, winName, skillKind })
     : undefined;
@@ -1514,6 +1533,17 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
   }
   if (launchFailure) modelWarning = `${launchFailure}; ${modelWarning ?? "已不带 --model 重起并改走 /model 选择器"}`;
 
+  if (isPi) {
+    // 扩展在 session_start 报的才是真身份 (fork 出的新 sid / 新会话带时间戳的文件名)。
+    const started = landed.ready ? piSessionForPane(tmuxPane, cfg.daemon.stateDir) : undefined;
+    if (!started?.sessionId || !started.jsonlPath) {
+      const startupScreen = await capturePaneBottom(tmuxPane, 20);
+      await runTmux(["kill-pane", "-t", tmuxPane]);
+      return { ok: false, reason: `pi pane 没有报出会话身份 (corps 扩展未加载?). ${startupScreen.slice(-500)}` };
+    }
+    sessionId = started.sessionId;
+    jsonlPath = started.jsonlPath;
+  }
   if (backend.name === "codex") {
     if (!landed.ready || !existsSync(jsonlPath)) {
       const startupScreen = await capturePaneBottom(tmuxPane, 20);

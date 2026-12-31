@@ -15,6 +15,7 @@ import { patchJsonc } from "../shared/config-writer.js";
 import { EFFORTS, parseEffort } from "../shared/effort.js";
 import { bindCliBackends, isClaudeFamily, projectDirsFor, resolveCliBackend, type CliBackendName } from "../shared/cli-backends.js";
 import { bindCodexStateDir } from "../shared/codex.js";
+import { bindPiStateDir } from "../shared/pi.js";
 import { isNamedWecom } from "../shared/account-ns.js";
 import { startWs, type DaemonWs } from "./ws.js";
 import { createNamedWecom, detachOnFatal, planNamedWecom, reconnectLive } from "./wecom-accounts.js";
@@ -330,6 +331,7 @@ const main = async (): Promise<void> => {
   // attach / tmux spawn.
   const { primary, backends } = bindCliBackends({ ...cfg.wrc, projectsDirOverride: cfg.wrc.mirror.projectsDir });
   bindCodexStateDir(cfg.daemon.stateDir);
+  bindPiStateDir(cfg.daemon.stateDir);
   log.info({ primary: primary.name, bin: primary.bin, backends: backends.map((b) => b.name) }, "cli backends bound");
   // 状态目录迁到 ~/.corps 后, 放在里面的 workspace 真实路径变了, 各 CLI 按真实路径编码的转录目录名跟着变 —— 给旧目录补新名软链,
   // 否则 --resume 旧 sid 找不到转录。每次启动都跑 (cli/corps.sh 可能先迁过); 幂等, 失败只打一行, 不挡启动。codex 的转录不按 cwd 分目录, 不在此列。

@@ -456,6 +456,7 @@ const main = async (): Promise<void> => {
       { name: "tclaude (Claude Code 包装器, ~/.tclaude)", value: "tclaude" },
       { name: "codebuddy (Tencent CodeBuddy)", value: "codebuddy" },
       { name: "codex (OpenAI; 支持企业微信审批卡)", value: "codex" },
+      { name: "pi (pi coding agent; 审批 / MCP 由 corps 扩展按会话注入)", value: "pi" },
     ],
     required: true,
     loop: false,
@@ -465,7 +466,8 @@ const main = async (): Promise<void> => {
     default: true,
   });
 
-  const targets = agentKinds.map((k) => ({
+  // pi 没有全局注册可清 (一切经 -e 扩展按会话注入), 不进 sync.targets。
+  const targets = agentKinds.filter((k) => k !== "pi").map((k) => ({
     kind: syncKindFor(k),
     settingsPath: settingsPathFor(k),
     scope: "user" as const,

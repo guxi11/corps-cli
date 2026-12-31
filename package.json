@@ -52,6 +52,8 @@
     "dist/cli/codex-hook.js.map",
     "dist/cli/codex-sync.js",
     "dist/cli/codex-sync.js.map",
+    "dist/cli/pi-extension.js",
+    "dist/cli/pi-extension.js.map",
     "dist/cli/hook-mode.js",
     "dist/cli/hook-mode.js.map",
     "dist/daemon/**/*.js",

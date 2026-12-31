@@ -83,6 +83,7 @@ Three processes, all coordinating via the daemon's unix control socket (`<stateD
 | scheduled tasks (`tasks.ts`, gate, trigger AST) | [tasks.md](docs/dev/arch/tasks.md) |
 | rolepage, `chat-http.ts`, view scope, stats, svr, screenshots | [web.md](docs/dev/arch/web.md) |
 | Codex backend | [codex.md](docs/dev/arch/codex.md) |
+| pi backend (`shared/pi*.ts`, `cli/pi-extension.ts`, `daemon/session/cli/pi.ts`) | [pi.md](docs/dev/arch/pi.md) |
 | config schema, naming lists, repo layout | [repo.md](docs/dev/arch/repo.md) |
 
 改动清单 (加 MCP 工具 / room 行类型 / reminder kind 各要动哪几处, 含 vm 沙箱测试的坑): [docs/dev/dev-guide.md](docs/dev/dev-guide.md)。
