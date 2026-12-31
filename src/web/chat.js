@@ -2855,6 +2855,35 @@
     f.onclick = flip;
     f.onkeydown = function (ev) { if (ev.key === 'Enter' || ev.key === ' ') flip(ev); };
   };
+  var LIST_CHUNK = 16;   // 侧栏列表每块的行数 (≈ 一屏), 见 renderList 的 grp
+  // 整张重建要保住滚动位置: 视口外的块按估算高度占位 (content-visibility), 按 scrollTop 像素复原会错位 ——
+  // 记视口里第一行 (key + 离列表顶的距离), 重建后把同一行摆回原处。没滚动就什么都不读: 读几何会强制同步排版整张列表。
+  var listAnchor = function (rl) {
+    if (!rl || !rl.scrollTop) return null;
+    var top = rl.getBoundingClientRect().top;
+    var below = function (e) { return e.getBoundingClientRect().bottom > top; };
+    // 先按块找 (视口外的块不排版, 对它的行量几何会逼它排版), 再在那一块里找行
+    var g = Array.prototype.find.call(rl.querySelectorAll('.tg-c'), below);
+    var row = g && Array.prototype.find.call(g.querySelectorAll('.ci[data-k]'), below);
+    return { top: rl.scrollTop, k: row ? row.getAttribute('data-k') : '', dy: row ? row.getBoundingClientRect().top - top : 0 };
+  };
+  var restoreAnchor = function (rl, a) {
+    if (!rl || !a) return;
+    rl.scrollTop = a.top;
+    var row = a.k && rl.querySelector('.ci[data-k="' + cssEsc(a.k) + '"]');
+    if (!row) return;
+    var seat = function () { if (row.isConnected) rl.scrollTop += row.getBoundingClientRect().top - rl.getBoundingClientRect().top - a.dy; };
+    seat();
+    // 新块要到下一帧才按视口决定排不排版, 视口附近的块换成真实高度后行会挪 (浏览器的滚动锚定不补这一下, 实测):
+    // 块尺寸一变就再摆一次 (ResizeObserver 在排版后、绘制前回调, 不闪), 人自己滚了或过 1s 就撒手。
+    if (typeof ResizeObserver !== 'function') return;
+    var ro = new ResizeObserver(seat);
+    var HANDS = ['wheel', 'pointerdown', 'keydown'];   // 人接手滚动的信号
+    var stop = function () { ro.disconnect(); HANDS.forEach(function (t) { rl.removeEventListener(t, stop); }); };
+    rl.querySelectorAll('.tg-c').forEach(function (c) { ro.observe(c); });
+    HANDS.forEach(function (t) { rl.addEventListener(t, stop, { passive: true }); });
+    setTimeout(stop, 1000);
+  };
     var renderList = function () {
     loadServerPrefs();
     loadSideTree();
@@ -2936,7 +2965,15 @@
       : '';
     var NONE = '<div class="rv-none">这个范围里没有对话 —— 换个状态筛选看看。</div>';
     var wrap = function (item) {
-      var grp = function (g) { return '<div class="tg">' + g.map(function (t) { return item(t.key); }).join('') + '</div>'; };
+      // 行按 LIST_CHUNK 一块 (.tg-c) 包起来: 块在视口外时不排版 (chat.css 的 content-visibility), 按行数 --n 估高度占位。
+      // 一棵树可能挂着几百行 (home 群下的全部成员), 所以按块切而不是按组; 小组本身就是一块, 不多包一层。
+      var chunk = function (rs) { return rs.map(function (t) { return item(t.key); }).join(''); };
+      var grp = function (g) {
+        if (g.length <= LIST_CHUNK) return '<div class="tg tg-c" style="--n:' + g.length + '">' + chunk(g) + '</div>';
+        var cs = [];
+        for (var i = 0; i < g.length; i += LIST_CHUNK) cs.push(g.slice(i, i + LIST_CHUNK));
+        return '<div class="tg">' + cs.map(function (c) { return '<div class="tg-c" style="--n:' + c.length + '">' + chunk(c) + '</div>'; }).join('') + '</div>';
+      };
       var pinHtml = pinGroups.length ? '<div class="rv-pinned" data-pinned="1">' + pinGroups.map(grp).join('') + '<div class="rv-pin-sep" aria-hidden="true"></div></div>' : '';
       return listFilter(cnt) + '<div class="rv-list">' + pinHtml + (groups.map(grp).join('') || (pinGroups.length ? '' : NONE)) + staleBar + staleGroups.map(grp).join('') + cut + '</div>';
     };
@@ -2945,7 +2982,8 @@
     var skel = wrap(function (k) { return '\u0001' + k + '\u0002'; });
     // 没变就不碰 DOM: 定时刷新会把列表的滚动与焦点蹭掉。
     if (convsEl._html !== html) {
-      if (convsEl._html && convsEl._skel === skel && convsEl._its) {
+      // 骨架没变就逐条比 (_html 被清空 = 「重新比一遍」, 不是「整张重建」): 详情 / 标记回包只改了几行的内容。
+      if (convsEl._skel === skel && convsEl._its) {
         // 换视角时未读数跟着换, 但只波及几个行: 逐条换掉变了的, 不整张重建。
         keys.forEach(function (k) {
           if (convsEl._its[k] === its[k]) return;
@@ -2956,11 +2994,9 @@
           if (ne) bindRoomItem(ne);
         });
       } else {
-        var rl0 = convsEl.querySelector('.rv-list');
-        var top = rl0 ? rl0.scrollTop : 0;
+        var anchor = listAnchor(convsEl.querySelector('.rv-list'));
         convsEl.innerHTML = html;
-        var rl1 = convsEl.querySelector('.rv-list');
-        if (rl1) rl1.scrollTop = top;
+        restoreAnchor(convsEl.querySelector('.rv-list'), anchor);
         bindHead();
         convsEl.querySelectorAll('.ci').forEach(bindRoomItem);
       }
@@ -3886,9 +3922,10 @@
     var k = mode + '\0' + html;
     if (gbody._k === k && gbody._mode === mode) return false;
     // 回复的 html 变了 (成员状态 / 「做」的摘要 / 事项状态) 时保住右栏滚动位置, 不把人拽回顶部。
-    var top = gbody.scrollTop;
+    // 空栏 / 没滚动就不读写 scrollTop: 读写都会强制同步排版 (连同刚换的消息流), 开页这一拍能省几十 ms。
+    var top = gbody.firstChild ? gbody.scrollTop : 0;
     gbody._k = k; gbody.innerHTML = html;
-    gbody.scrollTop = top;
+    if (top) gbody.scrollTop = top;
     return true;
   };
   // 「事项」段 = 与成员名片同一棵依赖树 (dagHTML): 范围 = 本 room 的 duty, for / after 沿线补室外上下文 (服务端 /api/room 的 graph, 画淡)。
@@ -4155,15 +4192,16 @@
     ghandle.title = (collapsed ? '展开' : '收起') + CX_TITLE[mode] + (n ? ' · 未决 ' + n : '');
     ghandle.setAttribute('aria-label', (collapsed ? '展开' : '收起') + '上下文面板');
     if (collapsed) return;   // 收起: 只剩把手, 内容不用画 (展开时再画)
-    var switched = gbody._mode !== mode;
-    if (switched && gbody._mode) S.cx.scroll[gbody._mode] = gbody.scrollTop;
+    var prev = gbody._mode, switched = prev !== mode;
+    if (switched && prev) S.cx.scroll[prev] = gbody.scrollTop;
     var title = mode === 'room' ? drawRoomPanel() : drawMemberPanel();
     gbody._mode = mode;
     var btns = '<button type="button" class="gs-x" id="gs-x" aria-label="关闭面板">✕</button>';
     ghead.innerHTML = '<div class="gs-head cx-' + mode + '">' + title + '<span class="gs-hbtns">' + btns + '</span></div>';
     var el;
     if ((el = $('#gs-x'))) el.onclick = function () { setGsSheet(false); };
-    if (switched) gbody.scrollTop = S.cx.scroll[mode] || 0;
+    // 首画 (prev 空 = 栏刚清空 / 藏起过, 本来就在顶上) 且要回到 0 时不写: 写 scrollTop 会强制同步排版。
+    if (switched && (prev || S.cx.scroll[mode])) gbody.scrollTop = S.cx.scroll[mode] || 0;
   };
   // ── 右栏宽度: 拖左缘调 (localStorage wz.gsw), 双击恢复 300px; 窄屏 = sheet 不启用。宽度走 CSS 变量 --gs-w, 收起时不被盖住 (收起仍是 0 宽)。
   var GSW_MIN = 240, GSW_MAX = 0.5, GSW_DEF = 300;
@@ -7268,7 +7306,7 @@
         if (D.roomId && D.role && Date.now() - (S.cardAt || 0) > 30000) loadCard();
         return r;
       }
-      if (!r.ok) { convsEl.innerHTML = '<div class="rv-none">' + esc(r.error || '世界视图加载失败') + '</div>'; return; }
+      if (!r.ok) { convsEl._skel = ''; convsEl.innerHTML = '<div class="rv-none">' + esc(r.error || '世界视图加载失败') + '</div>'; return; }
       // 名册缺席 (svr 刚重启, 还没收到 daemon 推来的快照): 这份回包里的名字全是 id。已有一份好的就原样留着, 不拿 id 覆盖;
       // 没有好的 (首屏) 就用占位名先画, 2s 后重取, 名册一到立刻补上 —— 不让 id 当名字露出来。
       if (r.degraded && W.good) { W.degraded = true; scheduleWorldRetry(); return r; }

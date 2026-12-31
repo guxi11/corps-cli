@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // web 性能基线 / 回归测量: 登录 (本机签码, 缺省 defaultChat) → 首屏 → 列表 → 点 chat item → 新建 chat 搜领主; 记各阶段请求数 / 字节 / 耗时 / long task。
-//   node scripts/perf-web.mjs [--runs 3] [--cold] [--role z] [--base http://127.0.0.1:17890] [--json] [--script <chat.js>] [--trace]
+//   node scripts/perf-web.mjs [--runs 3] [--cold] [--role z] [--base http://127.0.0.1:17890] [--json] [--script <chat.js>] [--css <chat.css>] [--trace]
 //   --script: 把 /chat/app.js 换成「线上回包里 "// Rolepage SPA" 之前的前导 (chat-render KIT) + 这份 chat.js」, 不上线就能测 worktree 版。
+//   --css:    把 /chat/app.css 里的 web/chat.css 段 (从它的首行注释起到结尾) 换成这份, 配 --script 测 worktree 的样式改动。
 //   --trace:  每个 /api 请求附发起栈 (chat.js 行号), 找重复请求的源头。
 // 测的是**正在跑的**守护进程 (先 build + reload); 与 shot.mjs 一样同时只许一个浏览器 (本机 3.7GB)。票据 / cookie 不落盘、不打印。
 import { readFileSync, openSync, closeSync, unlinkSync, mkdirSync } from "node:fs";
@@ -43,6 +44,16 @@ try {
         lead = live.slice(0, at);
       }
       await route.fulfill({ status: 200, contentType: "application/javascript; charset=utf-8", headers: { "cache-control": "no-store" }, body: lead + mine });
+    });
+  }
+  if (args.css) {
+    const mine = readFileSync(String(args.css), "utf8");
+    const head = mine.slice(0, mine.indexOf("\n"));
+    await ctx.route(/\/chat\/app\.css(\?|$)/, async (route) => {
+      const live = await (await route.fetch()).text();
+      const at = live.indexOf(head);
+      if (at < 0) throw new Error("perf-web --css: 线上 app.css 里找不到 chat.css 的首行");
+      await route.fulfill({ status: 200, contentType: "text/css; charset=utf-8", headers: { "cache-control": "no-store" }, body: live.slice(0, at) + mine });
     });
   }
   const lr = await ctx.request.post(`${BASE}/api/web/login`, { data: { code }, headers: { "x-corps-web": "1" } });

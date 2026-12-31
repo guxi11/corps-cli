@@ -1291,6 +1291,10 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
    坐标 (行内): 顶层头像 36 居中 x=28; 子行第 n 层头像 28 居中 = 52+(n-1)*24 = 下一层的竖线 x。
    子行左边保留缩进 (--kid-ml), 右缘与顶层对齐 (不再留右侧 8px); hover / 选中底从缩进后的内容起点起, 不占满整行宽。 */
 .tg > h2 { margin-top: 6px }
+/* 视口外的块 (.tg-c, renderList 每 16 行一块) 不排版 / 不绘制: 列表几百行 (上万节点) 时一次整张排版要 100ms+, 每拍刷新与开页都卡主线程。
+   占位高度 = 行数 (--n, 写在块上) × 一行的高度; 画过一次后 auto 记住真实高度。
+   放在块上而不是行上: 子行的树线 .tr 往左伸出行盒, 行级的 paint containment 会把它裁掉。 */
+.rv-list .tg-c { content-visibility: auto; contain-intrinsic-height: auto calc(var(--n, 1) * 59px) }
 .rv-list .ci { margin-bottom: 0; padding-top: 11px; padding-bottom: 11px }
 .rv-list .ci.kid {
   --kid-ml: calc(30px + (var(--lv, 1) - 1) * var(--tr-step));
