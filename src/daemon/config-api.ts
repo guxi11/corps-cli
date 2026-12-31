@@ -154,7 +154,8 @@ export const configGet = (
 // ── 可见范围 (读 / 写口共用) ──────────────────────────────────────────────
 // config 里有几处带着「别的群」的全 id / 领主名: chatPolicy / chats / 频道表 / defaultChat …。按调用者裁剪:
 // `sees(键)` = 调用者看得见这个群 (是它的成员; 话题容器 / 频道键 = 看得见其下任一话题 room)。人 / 无身份终端 / 持口令的进程
-// 不裁剪 (调用方不传 sees); 带了身份却解不出 = sees 恒假。裁剪只作用于读出来的文本, 盘上与活的 cfg 不动。
+// 不裁剪 (调用方不传 sees; 没带 sessionId / pane / target 的请求等同终端, 同 uid 持口令的进程可借此绕过 —— 这套过滤是防幻觉 / 防误绑 /
+// 防无意枚举, 不防蓄意); 带了身份却解不出 = sees 恒假。裁剪只作用于读出来的文本, 盘上与活的 cfg 不动。
 export type ChatSees = (chatKey: string) => boolean;
 /** 被裁掉的单值 (defaultChat 等) 读出来的占位: 不是空串 —— 空串会被读成「没写」。 */
 export const HIDDEN_CHAT = "〈你不在该群, 已隐藏〉";
@@ -166,7 +167,9 @@ const isGroupItem = (k: string): boolean => /^chat:/.test(stripNs(k));
 const pickBy = <T,>(o: Record<string, T>, keep: (k: string, v: T) => boolean): Record<string, T> =>
   Object.fromEntries(Object.entries(o).filter(([k, v]) => keep(k, v)));
 
-/** 带着别的群 id 的配置字段, 按 `sees` 裁出一份只读视图 (浅拷贝沿途各层, 不碰入参)。 */
+/** 带着别的群 id 的配置字段, 按 `sees` 裁出一份只读视图 (浅拷贝沿途各层, 不碰入参)。
+ *  **白名单式**: 只有下面点名的字段会被裁。新增「带群 id / 领主名」的配置项 (键或值是 room / 群 / 频道 id) 必须手工加进来,
+ *  同时视情况加进 GUARDED_TABLES / pinChatKeys 的写口检查, 否则它会原样读出去。 */
 export const scopeConfig = (cfg: Config, sees: ChatSees): Config => {
   const ok = (k: string): boolean => !groupish(k) || sees(k);
   const one = (v: string): string => (groupish(v) && !sees(v) ? HIDDEN_CHAT : v);
@@ -373,7 +376,7 @@ export type RoomKeyResolver = (ref: string) => { room: string } | { error: strin
 /** 注入头给的只有 `#hash8` (全 id 47 字符太贵), 房名也是人 / 模型最顺手的写法: 聊天键认不出时再按 room 解析,
  *  落盘的键永远是规范全 id。**只在调用者看得见的 room 里找** (`visible`: 调用者是该 room 成员; 人 / 终端
  *  调用方恒真) —— hash / 房名 / 撞车候选都按此过滤, 命不中 (不存在 / 不是成员 / 过滤后为空) 一律 undefined,
- *  上层统一回「认不出聊天」, 不泄露别的 room 存在与否, 也不列出全 id。hash 大小写不敏感 (统一小写)。
+ *  上层统一回「认不出聊天」: #hash8 / 房名这条路上「不存在」与「不是成员」同文案, 也不列出全 id。hash 大小写不敏感 (统一小写)。
  *  可见范围内撞车 = 报错并列候选, 绝不猜; 单聊 / 临时 room 没有 chatPolicy。 */
 export const makeRoomKeyResolver = (d: {
   ids: () => readonly string[];
@@ -484,8 +487,9 @@ export const pinChatKeys = (
 ): SetReq | { ok: false; reason: string } => {
   const p = parsePath(req.path);
   const bad = (k: string) => ({ ok: false as const, reason: `认不出聊天 \`${k}\`: 键写 base principal (\`chat:wr…\` / \`user:…\`)、聊天名 (/chats)、你所在群的房名或注入头里的 #hash8` });
-  const table = guard && p.length ? GUARDED_TABLES.find((t) => t.path.slice(0, p.length).every((s, i) => p[i] === s) && p.slice(0, t.path.length).every((s, i) => t.path[i] === s)) : undefined;
-  if (guard && table) return guardTable(req, p, guard, table, bad) ?? req;
+  // 祖先节写 (`wrc` / `wrc.channel`) 同时盖住 steward 与 name 两张表: 逐张都过, 第一个拒的为准 (别用 find 只取一张)。
+  const tables = guard && p.length ? GUARDED_TABLES.filter((t) => t.path.slice(0, p.length).every((s, i) => p[i] === s) && p.slice(0, t.path.length).every((s, i) => t.path[i] === s)) : [];
+  if (guard && tables.length) return tables.map((t) => guardTable(req, p, guard, t, bad)).find((r) => r !== undefined) ?? req;
   if (p[0] !== "chatPolicy") return req;
   if (p.length === 1) {
     const lostMsg = { ok: false as const, reason: "`chatPolicy` 里有你不在的群的条目, 整表写会覆盖 / 删掉它们: 请逐键写 `chatPolicy.<键>`" };
@@ -520,7 +524,8 @@ export const pinChatKeys = (
   // unset 一个盘上原样存在的键不换 (见上): 认不出时仍落到下面的原样判断。
   const key = ref ? ref.key : p[1]!;
   const channel = p.length === 3 && p[2] === "steward" ? channelKeyOfChatKey(key, hasThreads) : "";
-  // 全 id 写入也查成员 (含 unset 与话题 → 容器键): 已存在而调用者不在 = 同「认不出聊天」, 不泄露存在性。
+  // 全 id 写入也查成员 (含 unset 与话题 → 容器键): 已存在而调用者不在 = 同「认不出聊天」文案 (拒绝文案本身不带领主名 / 别的 id)。
+  // 注意: 「放行 = 不存在、拒 = 存在」仍是 oracle (保留「群先绑后有消息」例外的代价); 全 id 难猜, 影响低。这是防幻觉 / 防误绑, 不防蓄意。
   if (guard && [key, channel].some((k) => groupish(k) && !mayWrite(guard, k))) return bad(p[1]!);
   if (channel) return { ...req, path: `wrc.channel.steward.${channel}` };
   if (req.op === "unset" && p.length === 2 && key in cfg.chatPolicy) return req;

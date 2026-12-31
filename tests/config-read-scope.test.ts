@@ -152,6 +152,23 @@ assert.equal(pin("wrc.channel.steward.TOPIC_NEW", "lordX").path, "wrc.channel.st
 assert.equal(pin("wrc.channel", { steward: { "feishu:chat:oc_topicgrp": "z" } }).ok, false, "祖先节整写会抹掉别人的频道领主 → 拒");
 assert.equal(pin("wrc.channel.steward", {}).ok, false);
 assert.equal(pin("wrc.channel.name", {}, "set").ok, false, "频道名表整写同拒");
+// 祖先节写 (wrc / wrc.channel) 同时盖住 steward 与 name 两张表: 两张的隐藏项都得保留 (回归: 曾用 find 只校验 steward)
+{
+  const keepSteward = { "feishu:chat:oc_topicgrp": "lordF", "feishu:chat:oc_other": "lordO", TOPIC_B: "lordTB" };
+  const keepName = { TOPIC_B: "乙频道" };
+  const wrcOf = (channel: unknown) => ({ channel });
+  for (const [path, wrap] of [["wrc.channel", (c: object) => c], ["wrc", wrcOf]] as const) {
+    const ch = (steward: object, name: object) => wrap({ steward, name });
+    assert.equal(pin(path, ch(keepSteward, { TOPIC_B: "HACK" })).ok, false, `${path}: 改隐藏的频道名项 → 拒`);
+    assert.equal(pin(path, ch(keepSteward, {})).ok, false, `${path}: 清掉隐藏的频道名项 → 拒`);
+    assert.equal(pin(path, ch({ ...keepSteward, TOPIC_B: "HACK" }, keepName)).ok, false, `${path}: 改隐藏的领主项 → 拒`);
+    assert.equal(pin(path, ch({ "feishu:chat:oc_topicgrp": "lordF" }, keepName)).ok, false, `${path}: 清掉隐藏的领主项 → 拒`);
+    assert.ok(!("ok" in pin(path, ch({ ...keepSteward, "feishu:chat:oc_topicgrp": "lordF2" }, keepName))), `${path}: 只改可见项, 隐藏项原样 → 放行`);
+    assert.ok(!("ok" in pin(path, ch(keepSteward, { ...keepName, TOPIC_NEW: "新" }))), `${path}: 隐藏项原样 + 新增不存在的频道名 → 放行`);
+  }
+  // 终端 / 人不传 guard: 祖先写不受限
+  assert.ok(!("ok" in pin("wrc.channel", { steward: {}, name: {} }, "set", null, cfg)));
+}
 assert.equal(pin("approval.longPollSec", 5).path, "approval.longPollSec", "非 chat 路径不受影响");
 assert.equal(pin("wrc.channel.history", {}).path, "wrc.channel.history", "同节的别的子项不受影响");
 
