@@ -252,7 +252,7 @@ try {
     addLeftOfSearch: (() => { const a = document.querySelector("#side-head .c-new"), b = document.querySelector("#sbox"); return !!(a && b && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)); })(),
     addHiddenAnon: (() => { const a = document.querySelector("#side-head .c-new"); return !a || a.hidden; })(),
     navRow: document.querySelectorAll(".nav-row, .nav-seg").length,
-    statsInLf: !!document.querySelector('.lf .lf-seg + .nav-tool[data-nav="stats"]'),
+    statsInLf: !!document.querySelector('.lf .lf-seg + .nav-tool[data-nav="graph"] + .nav-tool[data-nav="stats"]'),
     tools: [...document.querySelectorAll(".lf [data-nav]")].map((b) => b.getAttribute("data-nav") + ":" + b.getAttribute("aria-pressed") + ":" + !!b.title + ":" + b.textContent),
     win: document.querySelectorAll(".sp[data-dd=win]").length,
     lordAv: [...document.querySelectorAll(".rv-list .ci.top > .av.lord")].map((e) => e.textContent),
@@ -278,7 +278,7 @@ try {
   assert.equal(list.addHiddenAnon, true, "未登录时添加入口隐藏");
   assert.equal(list.navRow, 0, "「对话 | 关系图」整行已去掉");
   assert.equal(list.statsInLf, true, "统计按钮在筛选行右端 (原时间筛选器的位置)");
-  assert.deepEqual(list.tools, ["stats:false:true:", "me:false:true:"], "(e6ee06bf 起多一枚「我」面板按钮 me) 统计是简化后的图标面板按钮 (aria-pressed, 有 title 无文字)");
+  assert.deepEqual(list.tools, ["graph:false:true:", "stats:false:true:", "me:false:true:"], "(关系图按钮 graph 在统计左侧; e6ee06bf 起多一枚「我」面板按钮 me) 关系图 / 统计是简化后的图标面板按钮 (aria-pressed, 有 title 无文字)");
   assert.equal(list.win, 0, "时间筛选器已移除");
   assert.equal(list.mosaic, 0, "顶层头像不再是成员拼块");
   assert.equal(list.chipBound, false, "名片上不再有「已绑定企微」chip");
@@ -1528,7 +1528,7 @@ try {
         navRow: document.querySelectorAll(".nav-row, .nav-seg").length, win: document.querySelectorAll(".sp[data-dd=win]").length };
     });
     const n0 = await nav();
-    assert.equal(n0.filters, 4, "状态筛选 4 项"); assert.equal(n0.svg, 2, "统计 / 「我」按钮 (e6ee06bf) 各是一枚内联 svg 图标, 不是 emoji");
+    assert.equal(n0.filters, 4, "状态筛选 4 项"); assert.equal(n0.svg, 3, "关系图 / 统计 / 「我」按钮 (e6ee06bf) 各是一枚内联 svg 图标, 不是 emoji");
     assert.equal(n0.navRow, 0, "「对话 | 关系图」整行已去掉"); assert.equal(n0.win, 0, "时间筛选器已移除");
     assert.ok(n0.tools.l >= n0.seg.r && Math.abs(n0.tools.t - n0.seg.t) < 20 && n0.lf.h <= 48, "统计按钮在筛选 tabs 右侧同一行: " + JSON.stringify(n0));
     assert.deepEqual(n0.labels, ["统计"], "按钮有 title 与 aria-label");
@@ -1541,6 +1541,44 @@ try {
     await pg.waitForTimeout(400);
     assert.deepEqual((await nav()).pressed, ["false"], "再点一次 = 关面板");
     await pg.waitForSelector('.rv-msg[data-id="cc000001.6"]', { timeout: 5000 });
+    // ①b 关系图: 图标钮与统计同款, 点开在统计所在的正文窗口里显示 (与统计 / 我互斥), 再点一次或点统计切走; 点图里的 room 关面板进它的历史。
+    {
+      const st = () => pg.evaluate(() => {
+        const vis = (s) => { const e = document.querySelector(s); return !!e && !e.hidden && e.offsetWidth > 0; };
+        const pr = (n) => document.querySelector('.lf [data-nav="' + n + '"]').getAttribute("aria-pressed");
+        const gp = document.querySelector("#pane-graph").getBoundingClientRect(), sp = document.querySelector("#pane-stats").getBoundingClientRect();
+        const svg = document.querySelector("#graph-in .rv-graph");
+        return { graph: vis("#pane-graph"), stats: vis("#pane-stats"), thread: vis("#thread"), pr: [pr("graph"), pr("stats")],
+          nodes: document.querySelectorAll("#graph-in .rv-gnodes > g").length, legend: !!document.querySelector("#graph-in .rv-legend"),
+          fits: !!svg && svg.getBoundingClientRect().width <= gp.width + 1, hash: location.hash };
+      });
+      await pg.click('.lf [data-nav="graph"]');
+      await pg.waitForSelector("#graph-in .rv-gnodes > g", { timeout: 5000 });
+      const g1 = await st();
+      assert.deepEqual([g1.graph, g1.stats, g1.thread], [true, false, false], "点关系图 → 图占正文窗口 (消息区 / 统计让位): " + JSON.stringify(g1));
+      assert.deepEqual(g1.pr, ["true", "false"], "关系图按钮亮, 统计不亮");
+      assert.ok(g1.nodes > 0 && g1.legend && g1.fits && g1.hash === "#graph", "图画出节点 + 图例, 不超出窗口, URL #graph: " + JSON.stringify(g1));
+      await pg.click('.lf [data-nav="stats"]');
+      await pg.waitForTimeout(400);
+      const g2 = await st();
+      assert.deepEqual([g2.graph, g2.stats], [false, true], "再点统计 → 切到统计 (两者互斥, 同一窗口)");
+      assert.deepEqual(g2.pr, ["false", "true"]);
+      await pg.click('.lf [data-nav="graph"]');
+      await pg.waitForSelector("#graph-in .rv-gnodes > g", { timeout: 5000 });
+      assert.equal((await st()).graph, true, "从统计切回图");
+      await pg.click('.lf [data-nav="graph"]');
+      await pg.waitForTimeout(300);
+      const g3 = await st();
+      assert.deepEqual([g3.graph, g3.thread], [false, true], "再点一次图标 = 关面板回消息区");
+      await pg.click('.lf [data-nav="graph"]');
+      await pg.waitForSelector('#graph-in [data-room]', { timeout: 5000 });
+      const rid = await pg.evaluate(() => document.querySelector('#graph-in [data-room]').getAttribute("data-room"));
+      await pg.evaluate(() => document.querySelector('#graph-in [data-room]').dispatchEvent(new MouseEvent("click", { bubbles: true })));
+      await pg.waitForTimeout(600);
+      const g4 = await pg.evaluate(() => ({ graph: !document.querySelector("#pane-graph").hidden, thread: !document.querySelector("#thread").hidden, url: location.search }));
+      assert.deepEqual([g4.graph, g4.thread], [false, true], "点图里的 room → 关图回消息区");
+      assert.ok(decodeURIComponent(g4.url).includes(rid), "…并打开那个 room: " + rid + " / " + g4.url);
+    }
     // ② need: 账还开着 = 琥珀 + 「需要回复」; 账已关 = 普通消息 + 灰「已回复」。
     const needs = await pg.evaluate(() => ["cc000001.1", "cc000001.2"].map((id) => {
       const a = document.querySelector('.rv-msg[data-id="' + id + '"]'), p = a.querySelector(".rv-hd .du-pill");
