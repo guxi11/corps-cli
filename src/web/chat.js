@@ -7731,7 +7731,7 @@
       } else if (r.body && r.body.ok && r.body.who) { WEB.state = 'authed'; WEB.me = r.body; }
       else { WEB.state = 'anon'; WEB.me = null; }
       renderWebSess(); syncComposer();
-      if (WEB.state === 'authed') loadServerSeen();
+      if (WEB.state === 'authed') { loadServerSeen(); prefetchStewards(); } else STEW.r = null;
       // 数据路由 401 过 (需要登录才能看): 登上了就重载取数, 还没登就弹凭据框。10s 内重载过不再重载 (会话与数据路由对不上时别循环)。
       if (WEB.gate) {
         if (WEB.state === 'authed') {
@@ -8157,6 +8157,19 @@
   // 「创建军团」弹框: 列 role=steward 的领主 (不列已有分身), 一个输入框同时筛领主名 / 领地 (workspace) / 描述 (任一命中即显示);
   // 选中 = 为它创建新副本并打开对话 (只在 web 里使用, 不同步到其他接入点)。
   var createChatModal = null;
+  // 领主列表 (/api/web/stewards): 在飞的那发共用, 成功的回包留一份 —— 打开「创建军团」先画它再后台刷新; 登录后空闲时预取一次。
+  var STEW = { r: null, p: null };
+  var fetchStewards = function () {
+    if (STEW.p) return STEW.p;
+    var p = STEW.p = webCall('GET', 'api/web/stewards').then(function (r) {
+      if (STEW.p === p) STEW.p = null;
+      if (r.body && r.body.ok && Array.isArray(r.body.stewards)) STEW.r = r;
+      return r;
+    });
+    return p;
+  };
+  var whenIdle = function (fn) { if (window.requestIdleCallback) requestIdleCallback(fn, { timeout: 5000 }); else setTimeout(fn, 1500); };
+  var prefetchStewards = function () { if (WEB.state === 'authed' && !STEW.r && !STEW.p) whenIdle(function () { if (WEB.state === 'authed' && !STEW.r) fetchStewards(); }); };
   var closeCreateChat = function () { if (createChatModal) { createChatModal.remove(); createChatModal = null; } };
   var WM_SEARCH_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.4 10.4 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
   var openCreateChat = function () {
@@ -8224,10 +8237,14 @@
     m.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); close(); } });
     fin.addEventListener('input', render);
     var load = function () {
-      body.innerHTML = '<div class="wm-note">加载中…</div>';
-      webCall('GET', 'api/web/stewards').then(function (r) {
-        if (!createChatModal) return;
+      // 有缓存 (空闲时预取过 / 上次打开时取过) 就先画它, 后台照常取新鲜的; 新的与手里一样就不重画 (别打断正在看的列表)。
+      var seen = STEW.r;
+      if (seen) applyStewards(seen); else body.innerHTML = '<div class="wm-note">加载中…</div>';
+      fetchStewards().then(function (r) {
+        if (!createChatModal || createChatModal !== m) return;
+        if (seen && r === seen) return;
         if (!(r.body && r.body.ok && Array.isArray(r.body.stewards))) {
+          if (seen) return;   // 已画着上一份: 刷新失败不把它换成报错
           meta.textContent = '';
           body.innerHTML = '<div class="wm-err" role="alert">加载失败: ' + esc(webReason(r)) + '</div>' +
             '<div class="wm-btns"><button type="button" class="wm-retry">重试</button></div>';
@@ -8236,16 +8253,20 @@
           if (r.status === 401 || r.status === 403) refreshMe();
           return;
         }
-        // 按领主最后副本活跃时间倒序 (最近活跃在前); 没有活跃时间的排最后, 同档保持服务端序。
-        list = r.body.stewards.slice().sort(function (a, b) {
-          return (Number(b.lastActiveAt) || 0) - (Number(a.lastActiveAt) || 0);
-        });
-        // 同一领地 (同名) 只占一个色位 —— terrColors 按名字序分配, 重名会连占两色。
-        var terrOf = function (g) { return terrName({ cwd: String(g.workspace || ''), name: g.name }); };
-        var names = list.map(terrOf).filter(function (n, i, a) { return a.indexOf(n) === i; });
-        colors = terrColors(names);
-        render();
+        if (seen && JSON.stringify(r.body.stewards) === JSON.stringify(seen.body.stewards)) return;
+        applyStewards(r);
       });
+    };
+    var applyStewards = function (r) {
+      // 按领主最后副本活跃时间倒序 (最近活跃在前); 没有活跃时间的排最后, 同档保持服务端序。
+      list = r.body.stewards.slice().sort(function (a, b) {
+        return (Number(b.lastActiveAt) || 0) - (Number(a.lastActiveAt) || 0);
+      });
+      // 同一领地 (同名) 只占一个色位 —— terrColors 按名字序分配, 重名会连占两色。
+      var terrOf = function (g) { return terrName({ cwd: String(g.workspace || ''), name: g.name }); };
+      var names = list.map(terrOf).filter(function (n, i, a) { return a.indexOf(n) === i; });
+      colors = terrColors(names);
+      render();
     };
     load();
     setTimeout(function () { fin.focus(); }, 0);
