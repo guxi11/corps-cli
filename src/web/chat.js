@@ -1701,14 +1701,27 @@
       if (r && r.body && r.body.ok && r.body.prefs) applyServerPrefs(r.body.prefs);
     });
   };
-  var chatDone = function (id) { return !!curPrefs().done[id]; };
+  // 已完成标记的键 = <成员, room>: 嵌套项 (子会话 chat item) 用 「<成员 target> » <room>」, 与是否顶层无关地各自独立标记 / 取消。
+  // 顶层行沿用老键 = 裸 room id (老数据继续可读, 不迁移; room id 里没有空格, 与新键不会撞)。
+  var DKEY_SEP = ' » ';
+  var doneKeyOf = function (t, isTop) {
+    if (isTop) return t.room || '';
+    var m = (t.node && t.node.target) || (t.holder && t.holder.id) || '';
+    return m && t.room ? m + DKEY_SEP + t.room : '';
+  };
+  var roomOfDoneKey = function (k) { var i = k.indexOf(DKEY_SEP); return i < 0 ? k : k.slice(i + DKEY_SEP.length); };
+  var chatDone = function (key) { return !!key && !!curPrefs().done[key]; };
   var toggleChatDone = function (id) {
     if (!id) return;
     var p = curPrefs();
     if (p.done[id]) { delete p.done[id]; schedulePrefsPush({ op: 'done', room: id, value: null }); }
-    else { p.done[id] = lastOfRoom(id); schedulePrefsPush({ op: 'done', room: id, value: p.done[id] }); }
+    else { p.done[id] = lastOfRoom(roomOfDoneKey(id)); schedulePrefsPush({ op: 'done', room: id, value: p.done[id] }); }
     savePrefsLocal();
   };
+  // 嵌套项的已完成: 带标记的下游从各自的树里摘出 (连同它的子树), 只在「已完成」里以平铺行出现。
+  var isDoneKid = function (k) { return chatDone(doneKeyOf(k, false)); };
+  var cutDoneKids = function (kids) { return kids.filter(function (k) { return !isDoneKid(k); }).map(function (k) { return Object.assign({}, k, { kids: cutDoneKids(k.kids) }); }); };
+  var doneKidsOf = function (kids) { return kids.reduce(function (a, k) { return a.concat(isDoneKid(k) ? [k] : doneKidsOf(k.kids)); }, []); };
   // profile 浮层里的批量整理: 最后动静在 2 天前的顶层对话全部标记为已完成 (已有标记 / 没有消息的不动)。
   var markOldChatsDone = function () {
     var cut = srvNow() - 2 * 86400000;
@@ -1740,7 +1753,7 @@
     var p = curPrefs(), changed = false;
     Object.keys(p.done).forEach(function (id) {
       var b = p.done[id];
-      if (!b || typeof b !== 'object') { p.done[id] = lastOfRoom(id); changed = true; }
+      if (!b || typeof b !== 'object') { p.done[id] = lastOfRoom(roomOfDoneKey(id)); changed = true; }
     });
     if (changed) savePrefsLocal();
   };
@@ -2332,7 +2345,8 @@
     // 详情区标题照抄选中 item 的标题 (成员：summary), 记下这里算好的文案与对应 room 供 renderRoom / renderWizard 用。
     if (meta) meta[t.key] = { key: t.key, room: t.room, role: (t.node && t.node.target) || '', mem: memName, topic: title, top: !!isTop };
     // 已标记完成 / 未标记都是同一枚勾子, 悬停行才显. 状态随 chatDone 走, 点勾子取消 / 标记后重新渲染即回显。
-    var doneOn = isTop && chatDone(t.room);
+    var dkey = doneKeyOf(t, isTop);
+    var doneOn = chatDone(dkey);
     var pinOn = isTop && chatPinned(t.room);
     // 置顶 + 完成勾子所有顶层对话行都显示 (任何状态都能标记完成 / 置顶)。
     // 置顶 pin 图标: 经典图钉; 未置顶 = 细线描边空心, 已置顶 = 实心 + 主题色 (两态一眼可分)。
@@ -2341,8 +2355,9 @@
       : '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.7 2.7h4.6l-.45 2.7 1.65 2v1.05H4.5V7.4l1.65-2-.45-2.7Z"/><path d="M8 8.45V13.4"/></svg>';
     var pinIc = '<span class="ci-pin-ic' + (pinOn ? ' on' : '') + '" role="button" tabindex="0" data-cpin="1" title="' + esc(pinOn ? '取消置顶' : '置顶') + '" aria-label="' + esc(pinOn ? '取消置顶' : '置顶') + '"><i aria-hidden="true">' + pinSvg + '</i></span>';
     var doneIc = '<span class="ci-done-ic' + (doneOn ? ' on' : '') + '" role="button" tabindex="0" data-cdone="1" title="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span>';
-    var doneBtn = isTop ? '<span class="ci-done' + (doneOn ? ' on' : '') + '"><span class="ci-acts">' + pinIc + doneIc + '</span></span>' : '';
-    return '<button class="ci ' + (isTop ? 'top' : 'kid') + ' st-' + t.st + (f ? ' root' : '') + '" style="--lv:' + (guides || []).length + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + attrs + ' title="' + esc(tip) + '">' + treeGuides(guides, !!f && f.open) + av + unreadBadge(un) + '<span class="b">' +
+    // 置顶只给顶层; 完成勾子顶层 / 嵌套项都有 (嵌套项键 = <成员, room>, 找不到成员就不给勾子)。
+    var doneBtn = dkey ? '<span class="ci-done' + (doneOn ? ' on' : '') + '"><span class="ci-acts">' + (isTop ? pinIc : '') + doneIc + '</span></span>' : '';
+    return '<button class="ci ' + (isTop ? 'top' : 'kid') + ' st-' + t.st + (f ? ' root' : '') + '" style="--lv:' + (guides || []).length + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + (dkey ? ' data-dkey="' + esc(dkey) + '"' : '') + attrs + ' title="' + esc(tip) + '">' + treeGuides(guides, !!f && f.open) + av + unreadBadge(un) + '<span class="b">' +
       '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span></span>' + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
       '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, isTop ? r : null) + '</span></span>' + doneBtn + '</button>';
   };
@@ -2510,7 +2525,7 @@
     if (dn) {
       var toggleDone = function (ev) {
         ev.stopPropagation(); ev.preventDefault();
-        toggleChatDone(e.getAttribute('data-room'));
+        toggleChatDone(e.getAttribute('data-dkey') || e.getAttribute('data-room'));
         convsEl._html = '';
         renderList();
       };
@@ -2555,7 +2570,10 @@
     var roots = TG.data ? TG.data.roots : [];
     TG.cards = {};
     tgWalkCards(TG.data, function (c) { if (c.key) TG.cards[c.key] = c; });
-    var tops = topsOf(roots, rooms);
+    var allTops = topsOf(roots, rooms);
+    // 嵌套项的已完成标记 (键 <成员, room>): 带标记的下游从树里摘出, 平铺进「已完成」(与它的上游是否顶层 / 是否已完成无关)。
+    var nestedDone = doneKidsOf(allTops.reduce(function (a, t) { return a.concat(t.kids); }, [])).map(function (k) { return Object.assign({}, k, { nested: true }); });
+    var tops = allTops.map(function (t) { return t.kids.length ? Object.assign({}, t, { kids: cutDoneKids(t.kids) }) : t; });
     // 领地名册 (配色按它): 所有标了领主的节点的领地 + 这一批顶层的领主的领地。
     var names = {};
     (W.nodes || []).forEach(function (n) { if (n.steward) names[terrName(n)] = 1; });
@@ -2566,12 +2584,14 @@
     tops.forEach(mark); S.lordKeys = Object.keys(live);
     // 手工标记已完成的对话单独归一类: 不进其它筛选, 只在「已完成」里显示 (陈年与否不再区分, 新消息也不自动取消)。
     pruneDone();
-    var doneTops = tops.filter(function (t) { return chatDone(t.room); });
-    var rest = tops.filter(function (t) { return !chatDone(t.room); });
+    var doneTops = tops.filter(function (t) { return chatDone(doneKeyOf(t, true)); });
+    var rest = tops.filter(function (t) { return !chatDone(doneKeyOf(t, true)); });
+    // 「已完成」= 所有带标记的项 (顶层 + 嵌套), 按最近动静从新到旧。
+    var doneAll = doneTops.concat(nestedDone).sort(function (a, b) { return lastAtOf(b) - lastAtOf(a); });
     // 陈年的对话不进「全部」「进行中」「卡住」的计数与主列表, 收在列表底的折叠条里; 已交代与陈年互斥。
     var stuck = function (t) { return t.st === 'run' && BK_STUCK.indexOf(t.bk) >= 0; };
     var fresh = rest.filter(function (t) { return t.st !== 'stale'; }), stale = rest.filter(function (t) { return t.st === 'stale'; });
-    var cnt = { all: fresh.length, run: fresh.filter(function (t) { return t.st === 'run'; }).length, stuck: fresh.filter(stuck).length, completed: doneTops.length };
+    var cnt = { all: fresh.length, run: fresh.filter(function (t) { return t.st === 'run'; }).length, stuck: fresh.filter(stuck).length, completed: doneAll.length };
     var pred = { run: function (k) { return k.st === 'run'; }, stuck: function (k) { return BK_STUCK.indexOf(k.bk) >= 0 && k.st === 'run'; } };
     // 置顶区只在「全部」视图: 从 fresh 里抽出已置顶的顶层行, 按 pin.at 降序 (最近 pin 的在最前);
     // 未置顶的照旧按 lastAt desc / room id。已完成 / 陈年折叠的分桶不动。
@@ -2581,7 +2601,7 @@
       return pinAt(b) - pinAt(a) || lastAtOf(b) - lastAtOf(a) || (a.room < b.room ? 1 : a.room > b.room ? -1 : 0);
     }) : [];
     var unpinned = S.lf === 'all' ? fresh.filter(function (t) { return !pins[t.room]; }) : fresh;
-    var shown = S.lf === 'completed' ? doneTops : S.lf === 'all' ? unpinned : fresh.filter(function (t) { return pred[S.lf](t); }).map(function (t) { return Object.assign({}, t, { kids: pruneKids(t.kids, pred[S.lf]) }); });
+    var shown = S.lf === 'completed' ? doneAll : S.lf === 'all' ? unpinned : fresh.filter(function (t) { return pred[S.lf](t); }).map(function (t) { return Object.assign({}, t, { kids: pruneKids(t.kids, pred[S.lf]) }); });
     var its = {}, keys = [], meta = {}, collected = [];
     var rows = function (t, isTop, anc, guides) {
       collected.push({ t: t, isTop: isTop, anc: anc, guides: guides });
@@ -2593,7 +2613,7 @@
       return [t].concat(kids.reduce(function (a, k, i) { return a.concat(rows(k, false, next, (guides || []).concat([i < kids.length - 1]))); }, []));
     };
     var pinGroups = pinned.map(function (t) { return rows(t, true, null, []); });
-    var groups = shown.map(function (t) { return rows(t, true, null, []); });
+    var groups = shown.map(function (t) { return rows(t, !t.nested, null, []); });
     // 陈年折叠条 (只在「全部」「进行中」下出): 展开后按同一种行画, 行置灰 (.st-stale)。
     var showStale = (S.lf === 'all' || S.lf === 'run') && stale.length > 0;
     var staleGroups = showStale && S.staleOpen ? stale.map(function (t) { return rows(t, true, null, []); }) : [];

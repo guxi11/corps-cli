@@ -32,6 +32,9 @@ const ROLE = "chat:wrG#guide";
 const T0 = Date.now() - 60_000;
 const OLD_AT = T0 - 3 * 3600_000;
 let withOld = false;
+let withKid = false;
+const B = "w" + "2".padStart(12, "0");
+const ROLE_B = "chat:wrG#bob";
 const member = { who: { kind: "wizard", id: A }, name: "alice", via: "founder", since: 1, ord: 1, host: true };
 let msgAt = T0 + 1000, msgSeq = 1;
 const roomDefs = () => {
@@ -46,8 +49,9 @@ const roomDefs = () => {
   return m;
 };
 const world = () => ({
-  ok: true, at: Date.now(), base: G, self: ROLE, rooms: Object.values(roomDefs()), uidTargets: { [A]: ROLE },
-  nodes: [{ target: ROLE, kind: "wizard", uid: A, name: "alice", label: "alice", base: G, tag: "guide", chat: "群", cwd: "/w", busy: false, alive: true, lastTs: T0 + 1000, rels: [] }],
+  ok: true, at: Date.now(), base: G, self: ROLE, rooms: Object.values(roomDefs()), uidTargets: withKid ? { [A]: ROLE, [B]: ROLE_B } : { [A]: ROLE },
+  nodes: [{ target: ROLE, kind: "wizard", uid: A, name: "alice", label: "alice", base: G, tag: "guide", chat: "群", cwd: "/w", busy: false, alive: true, lastTs: T0 + 1000, rels: [] }]
+    .concat(withKid ? [{ target: ROLE_B, kind: "wizard", uid: B, name: "bob", label: "bob", base: G, tag: "bob", chat: "群", cwd: "/w", busy: false, alive: true, lastTs: T0 + 1000, rels: [] }] : []),
   plans: [], schedules: [], chatNames: { [G]: "群" }, names: { [A]: "alice" }, humanNames: {}, degraded: false,
 });
 const roomResp = (id) => {
@@ -65,6 +69,11 @@ const wizardOf = () => ({
 const node = (key, room, title, at) => ({ card: { key, msg: key, room, holder: { kind: "wizard", id: A }, holderName: "alice", title, openedAt: at, closedAt: at + 1, blocker: "done", closedAt: at + 1, closeStatus: "done" }, children: [], summary: "done", descendants: 0, closed: 0 });
 const tree = () => {
   const roots = [node("rootP", P, "便宜任务", T0), node("rootG", G, "新任务", T0 + 5000)];
+  if (withKid) {
+    const kid = node("kidB", G, "子任务", T0 + 6000);
+    kid.card.holder = { kind: "wizard", id: B }; kid.card.holderName = "bob"; kid.card.asker = { kind: "wizard", id: A };
+    roots[1].children.push(kid); roots[1].descendants = 1; roots[1].card.blocker = "run"; delete roots[1].card.closedAt; delete roots[1].card.closeStatus;
+  }
   if (withOld) roots.push(node("rootO", OLD, "旧任务", OLD_AT), node("rootO2", OLD2, "旧任务2", OLD_AT - 1000));
   return { roots, total: roots.length };
 };
@@ -267,6 +276,45 @@ try {
   assert.equal(await page4.locator('.rv-pinned [data-room="' + OLD + '"] [data-cpin].on').count(), 1, "置顶行图标仍为已置顶态");
   assert.deepEqual(errs4, [], "第 5 步页面无 JS 报错");
   await ctx4.close();
+  // 6) 嵌套 chat item 标记已完成: 键 <成员, room>, 与顶层是否被标无关; 老键 (裸 room id) 仍可读
+  withOld = false; withKid = true;
+  store.viewers[vk] = { done: {}, pin: {} };
+  const ctx5 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page5 = await ctx5.newPage();
+  const errs5 = []; page5.on("pageerror", (e) => errs5.push(String(e)));
+  await page5.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent(ROLE), { waitUntil: "domcontentloaded" });
+  await page5.waitForSelector(".ci.kid", { timeout: 10000 });
+  await page5.click('[data-lf="all"]');
+  const KEY = ROLE_B + " » " + G;
+  const kidSel = '.ci.kid[data-dkey="' + KEY + '"]';
+  assert.equal(await page5.locator(kidSel).count(), 1, "嵌套行带 <成员, room> 键");
+  assert.equal(await page5.locator(kidSel + " [data-cpin]").count(), 0, "嵌套行不给置顶");
+  await page5.hover(kidSel);
+  await page5.locator(kidSel + " [data-cdone]").click();
+  assert.ok(posts.some((b) => b.op === "done" && b.room === KEY && b.value && b.value.seq >= 1), "嵌套项 done POST 的键 = <成员, room>: " + JSON.stringify(posts.slice(-3)));
+  await page5.waitForFunction((k) => !document.querySelector('.ci.kid[data-dkey="' + k + '"]'), KEY, { timeout: 5000 });
+  assert.equal(await page5.locator('.ci.top[data-room="' + G + '"]').count(), 1, "标嵌套项不连带顶层: 顶层仍在全部里");
+  await page5.click('[data-lf="completed"]');
+  await page5.waitForFunction((k) => !!document.querySelector('.ci[data-dkey="' + k + '"]'), KEY, { timeout: 5000 });
+  assert.equal(await page5.locator('.ci.top').count(), 0, "顶层没标记, 不在已完成里; 只有嵌套项单独出现");
+  assert.equal(await page5.locator('.ci[data-dkey="' + KEY + '"] [data-cdone].on').count(), 1, "已完成里的嵌套项勾子为已标记态");
+  // 取消: 回到全部里它的树下
+  await page5.hover('.ci[data-dkey="' + KEY + '"]');
+  await page5.locator('.ci[data-dkey="' + KEY + '"] [data-cdone]').click();
+  await page5.waitForFunction(() => document.querySelectorAll(".ci").length === 0, null, { timeout: 5000 });
+  assert.ok(posts.some((b) => b.op === "done" && b.room === KEY && b.value === null), "取消 POST value=null");
+  // 老数据: 裸 room id 的顶层标记仍然生效, 与嵌套标记并存
+  store.viewers[vk] = { done: { [G]: { at: T0, seq: 1 } }, pin: {} };
+  const ctx6 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page6 = await ctx6.newPage();
+  await page6.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent(ROLE), { waitUntil: "domcontentloaded" });
+  await page6.waitForSelector(".ci", { timeout: 10000 });
+  await page6.waitForTimeout(500);
+  await page6.click('[data-lf="completed"]');
+  await page6.waitForFunction((g) => !!document.querySelector('.ci.top[data-room="' + g + '"]'), G, { timeout: 5000 });
+  assert.equal(await page6.locator(".ci.kid").count(), 1, "顶层(老键)已完成, 其下游仍随它显示, 不丢");
+  assert.deepEqual(errs5, [], "第 6 步页面无 JS 报错");
+  await ctx5.close(); await ctx6.close();
   console.log("list-prefs.dom.mjs ok");
 } finally {
   await browser.close();
