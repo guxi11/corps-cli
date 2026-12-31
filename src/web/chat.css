@@ -284,6 +284,8 @@ body.sb-dragging { cursor: col-resize; user-select: none }
 .mosaic.n3 i:first-child { grid-row: span 2 }
 
 .convs { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 0 }
+/* 缓存态: 列表画的是上次的快照 (IndexedDB), 新鲜的世界到了就摘掉 —— 只淡一点, 不挡点击 */
+.convs.is-cached .rv-list { opacity: .72; transition: opacity .2s }
 .convs h2 {
   margin: 14px 8px 4px; font-size: 12px; font-weight: 600; color: var(--mute);
   display: flex; align-items: baseline; gap: 6px;

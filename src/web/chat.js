@@ -96,6 +96,72 @@
       throw e;
     });
   };
+  // ── 本地缓存 (IndexedDB) ─────────────────────────────────────────────
+  // 很薄的一层 kv: 一个库一张表, 值按结构化克隆存 (不经 JSON, 也不像 localStorage 那样开页同步解析)。打不开 (无痕 / 被禁 / 老浏览器) 时
+  // 每个操作都静默落空 (get → undefined), 调用方退回只用内存, 不报错。键带类别前缀 (`<cache>|…`), s7 设置页按前缀列 / 估算 / 清理。
+  var IDB = (function () {
+    var NAME = 'corps.web', STORE = 'kv', dbp = null;
+    var open = function () {
+      if (dbp) return dbp;
+      dbp = new Promise(function (res) {
+        try {
+          if (!window.indexedDB) { res(null); return; }
+          var rq = indexedDB.open(NAME, 1);
+          rq.onupgradeneeded = function () { rq.result.createObjectStore(STORE); };
+          rq.onsuccess = function () { var db = rq.result; db.onversionchange = function () { db.close(); dbp = null; }; res(db); };
+          rq.onerror = rq.onblocked = function () { res(null); };
+        } catch (e) { res(null); }
+      });
+      return dbp;
+    };
+    // 一次事务: fn(store) 返回 IDBRequest 就取它的 result; 失败 / 不可用 = undefined。
+    var run = function (mode, fn) {
+      return open().then(function (db) {
+        if (!db) return undefined;
+        return new Promise(function (res) {
+          try {
+            var t = db.transaction(STORE, mode), rq = fn(t.objectStore(STORE));
+            t.oncomplete = function () { res(rq ? rq.result : undefined); };
+            t.onerror = t.onabort = function () { res(undefined); };
+          } catch (e) { res(undefined); }
+        });
+      });
+    };
+    var inRange = function (prefix) { return prefix ? IDBKeyRange.bound(prefix, prefix + '\uffff') : undefined; };
+    return {
+      get: function (k) { return run('readonly', function (st) { return st.get(k); }); },
+      set: function (k, v) { return run('readwrite', function (st) { return st.put(v, k); }); },
+      del: function (k) { return run('readwrite', function (st) { return st.delete(k); }); },
+      keys: function (prefix) { return run('readonly', function (st) { return st.getAllKeys(inRange(prefix)); }).then(function (ks) { return ks || []; }); },
+      delPrefix: function (prefix) { return run('readwrite', function (st) { return st.delete(inRange(prefix)); }); },
+      // 估算字节数 (JSON 长度 ×2 ≈ UTF-16): 只给设置页偶尔用, 不在热路径上。
+      size: function (prefix) {
+        return run('readonly', function (st) { return st.getAll(inRange(prefix)); }).then(function (vs) {
+          return (vs || []).reduce(function (n, v) { try { return n + JSON.stringify(v).length * 2; } catch (e) { return n; } }, 0);
+        });
+      },
+    };
+  })();
+  // 缓存登记表: 每类一个名字 (设置页显示) / 键前缀 / 开关键 (localStorage, '0' = 关; 关了不读不写)。界面在 s7 做, 这里先留口子。
+  var CACHES = {
+    world: { name: '对话列表快照 (世界)', prefix: 'world|', flag: 'corps.cache.world' },
+    tree: { name: '对话树快照 (duties 树)', prefix: 'tree|', flag: 'corps.cache.tree' },
+    detail: { name: '过程摘要 (卡片详情)', prefix: 'detail|', flag: 'corps.cache.detail' },
+  };
+  var cacheOn = function (kind) { try { return localStorage.getItem(CACHES[kind].flag) !== '0'; } catch (e) { return true; } };
+  // 快照归属: (登录人 × 视角 × 来源)。登录人在 /api/web/me 回来前未知, 先用上次确认过的 (WHO_KEY; null = 从没确认过, '' = 未登录却能读数据的部署);
+  // 对不上时 noteWho 清掉旧人的快照。来源 = 本页的 origin + 路径 (同一 svr 背后多 daemon 时分不开, 见 web.md)。
+  var WHO_KEY = 'corps.web.who';
+  var lastWho = (function () { try { return localStorage.getItem(WHO_KEY); } catch (e) { return null; } })();
+  // 此刻确认过的登录人: authed = 他的 id, anon = '', 还没问到 / 只读部署 = null (不落盘)。
+  var confirmedWho = function () { var st = typeof WEB !== 'undefined' ? WEB.state : 'unknown'; return st === 'authed' && WEB.me && WEB.me.who ? WEB.me.who.id : st === 'anon' ? '' : null; };
+  var CACHE_SRC = location.origin + location.pathname;
+  var cacheKey = function (kind, who, rest) { return CACHES[kind].prefix + CACHE_SRC + '|' + who + (rest !== undefined ? '|' + rest : ''); };
+  // 某人的快照全清 (登出 / 401 / 换人): 三类都按人分键。
+  var dropCachesOf = function (who) {
+    if (who === null || who === undefined) return;
+    ['world', 'tree', 'detail'].forEach(function (k) { IDB.delPrefix(CACHES[k].prefix + CACHE_SRC + '|' + who + '|'); IDB.del(cacheKey(k, who)); });
+  };
   // 连接中断 (svr 重启 / 网络抖动): 页面不白屏、不清数据 (轮询失败本来就静默), 只挂一条「连接中断, 自动重连…」提示, 并每 1.5s 重取一拍 (世界 + 当前视图),
   // 第一发成功就收掉提示、立刻补一拍 —— 不用等 4s / 6s 的常规轮询, 也不用人去刷新。重启空窗 ≈1~3s, 人通常只看到提示条一闪。
   var NET = { down: false, timer: 0, bar: null };
@@ -517,6 +583,8 @@
     clearTimeout(seenPushT); seenPushT = setTimeout(flushSeenPush, 400);
   };
   var markSeen = function (id) {
+    // 缓存态 (列表画的是上次的快照): 快照里的 last.seq 是旧的, 记下来等新鲜的世界到了再标。
+    if (W.cached) { (S.seenLater = S.seenLater || {})[id] = 1; return; }
     var r = roomById(id), q = r && r.last ? r.last.seq : 0;
     if (!(q > 0)) return;
     var m = seenMap();
@@ -1770,8 +1838,10 @@
   };
   var roomOfDoneKey = function (k) { var i = k.indexOf(DKEY_SEP); return i < 0 ? k : k.slice(i + DKEY_SEP.length); };
   var chatDone = function (key) { return !!key && !!curPrefs().done[key]; };
+  // 「已完成」记的是 room 当下的 last (基线): 缓存态里那是旧值, 不拿它写。
+  var cachedBlock = function () { if (!W.cached) return false; webToast('列表还在刷新, 稍等再试'); return true; };
   var toggleChatDone = function (id) {
-    if (!id) return;
+    if (!id || cachedBlock()) return;
     var p = curPrefs();
     if (p.done[id]) { delete p.done[id]; schedulePrefsPush({ op: 'done', room: id, value: null }); }
     else { p.done[id] = lastOfRoom(roomOfDoneKey(id)); schedulePrefsPush({ op: 'done', room: id, value: p.done[id] }); }
@@ -1812,6 +1882,7 @@
     m.querySelector('.wm-cancel').focus();   // 默认焦点落在「取消」: 误按 Enter 不会批量改
   };
   var markOldChatsDone = function () {
+    if (cachedBlock()) return;
     var cut = srvNow() - BULK_DONE_MS;
     var tops = TG.data ? topsOf(tgRoots(), scopedRooms()) : [];
     var cands = bulkDoneCandidates(tops, cut, curPrefs(), lastAtOf);
@@ -1849,6 +1920,7 @@
   };
   // 渲染前补齐旧版只存 1 的标记 (补记当前基线); 已过的标记不再因新消息删除 (见上)。
   var pruneDone = function () {
+    if (W.cached) return;
     var p = curPrefs(), changed = false;
     Object.keys(p.done).forEach(function (id) {
       var b = p.done[id];
@@ -1932,25 +2004,34 @@
   // 成本控制: 服务端只补前 30 张卡的过程摘要 (enrich=30), 其余点开 / 展开时按 keys 小批补; 本地缓存树快照 (按时间范围/票据分桶, stale-while-revalidate)
   // 与卡片详情缓存 (dg 长期有效, live 只在近 2 分钟内可用), 首屏先生效缓存再后台刷新。
   var TG_KEY = 'corps.role.listTreeFold', TG_MS = 15000, TG_LIVE_MS = 6000;
-  var TG_CACHE_KEY = 'corps.role.listTreeCache.v1', TG_CACHE_MAX = 8;
+  // 树快照 / 卡片详情在 IndexedDB (CACHES.tree / CACHES.detail, 开页由 cacheBoot 读回内存); 旧版存在 localStorage 的这两个键开页时迁一次就删。
+  var TG_CACHE_KEY = 'corps.role.listTreeCache.v1';
   var TG_DETAIL_KEY = 'corps.role.listTreeDetail.v1', TG_DETAIL_MAX = 600, TG_LIVE_FRESH_MS = 120000;
   var TG_ENRICH_N = 30, TG_TREE_STEP = 60, TG_PAGE_MAX = 200;   // 分页拉取: 已加载的根数可远超 200, 但服务端单页封顶 200 (TREE_LIMIT_MAX), 刷新要按页回放 (tgFetchTree)
   var TG = { data: null, total: 0, live: false, at: 0, tryAt: 0, win: null, since: undefined, busy: false, moreBusy: false, moreAt: 0, moreTok: 0, seq: 0, fold: {},
     bucket: '', treeLimit: TG_TREE_STEP, lazy: false, detailBusy: {}, rows: {}, cards: {}, extra: { roots: [], at: 0, sig: '', busy: false },
-    cache: (function () { try { var o = JSON.parse(localStorage.getItem(TG_CACHE_KEY) || '{}'); return o && o.v === 1 && o.buckets && typeof o.buckets === 'object' ? o : { v: 1, buckets: {} }; } catch (e) { return { v: 1, buckets: {} }; } })(),
-    detail: (function () { try { var o = JSON.parse(localStorage.getItem(TG_DETAIL_KEY) || '{}'); return o && o.v === 1 && o.map && typeof o.map === 'object' ? o : { v: 1, map: {} }; } catch (e) { return { v: 1, map: {} }; } })() };
+    cache: { v: 1, buckets: {} }, detail: { v: 1, map: {} } };
   // 「加载更多」在途: 超过 TG_MORE_TIMEOUT_MS 仍没回包 (fetch 挂死) 就不再算 —— 按钮恢复可点、刷新放行; 迟到的回包按 TG.seq / 归属令牌 (moreAt) 丢弃。
   var TG_MORE_TIMEOUT_MS = 30000;
   var tgMoreBusy = function () { return TG.moreBusy && Date.now() - TG.moreAt < TG_MORE_TIMEOUT_MS; };
+  // 写盘合并成一拍 (树 15s / 详情随点随补, 都不必每次都写): 只写当前桶, 且只在登录人已确认、就是这个桶的主人时写; 否则只留内存。
+  var tgSaveT = 0, tgDetailT = 0;
   var tgSaveCache = function () {
-    var ks = Object.keys(TG.cache.buckets).sort(function (a, b) { return (TG.cache.buckets[b].at || 0) - (TG.cache.buckets[a].at || 0); });
-    if (ks.length > TG_CACHE_MAX) { var keep = {}; ks.slice(0, TG_CACHE_MAX).forEach(function (k) { keep[k] = TG.cache.buckets[k]; }); TG.cache.buckets = keep; }
-    try { localStorage.setItem(TG_CACHE_KEY, JSON.stringify(TG.cache)); } catch (e) { /* 隐私模式 / 满了 */ }
+    clearTimeout(tgSaveT);
+    tgSaveT = setTimeout(function () {
+      tgSaveT = 0;
+      var b = TG.bucket, who = tgWhoOf(b), snap = TG.cache.buckets[b];
+      if (snap && who === confirmedWho() && cacheOn('tree')) IDB.set(cacheKey('tree', who), snap);
+    }, 300);
   };
   var tgSaveDetail = function () {
     var ks = Object.keys(TG.detail.map).sort(function (a, b) { return (TG.detail.map[b].at || 0) - (TG.detail.map[a].at || 0); });
     if (ks.length > TG_DETAIL_MAX) { var keep = {}; ks.slice(0, TG_DETAIL_MAX).forEach(function (k) { keep[k] = TG.detail.map[k]; }); TG.detail.map = keep; }
-    try { localStorage.setItem(TG_DETAIL_KEY, JSON.stringify(TG.detail)); } catch (e) { /* 隐私模式 / 满了 */ }
+    clearTimeout(tgDetailT);
+    tgDetailT = setTimeout(function () {
+      var who = confirmedWho();
+      if (who !== null && cacheOn('detail')) IDB.set(cacheKey('detail', who), TG.detail);
+    }, 500);
   };
   var tgValidTree = function (t) { return !!(t && Array.isArray(t.roots) && typeof t.total === 'number'); };
   var tgWalkCards = function (tree, fn) {
@@ -1979,11 +2060,13 @@
       if (d.live && c.live === undefined && c.blocker === 'running' && now - (d.at || 0) < TG_LIVE_FRESH_MS) c.live = d.live;   // 只给持有人此刻在跑的卡
     });
   };
+  // 桶 = (范围 × 登录人): 登录人确认前用上次那位 (lastWho; 从没确认过 = '?', 不落盘), 换人 / 登出后桶跟着换, 旧人的树不拿来充数。
   var tgBucketOf = function (since) {
-    var tag = '0';
-    try { tag = String(strHash(String(TOKEN)) % 100000); } catch (e) { /* 没值就落到 0 */ }
-    return (since === '' || since === 0 || since === '0' ? 'all' : 'win') + '|' + tag;
+    var who = confirmedWho();
+    if (who === null) who = lastWho === null ? '?' : lastWho;
+    return (since === '' || since === 0 || since === '0' ? 'all' : 'win') + '|' + who;
   };
+  var tgWhoOf = function (bucket) { return String(bucket || '').split('|').slice(1).join('|'); };
   var tgHasLive = function (roots) { var walk = function (n) { return !!n.card.live || n.children.some(walk); }; return (roots || []).some(walk); };
   // 折叠表在窗口之间共享 (同源 localStorage), 不能只在加载时读一次、点击时整表覆盖 (后写的窗口会抹掉别的窗口的折叠): 读 = 现取现解析, 写 = 先重读再只改被点的那一个键, 其它窗口的写经 storage 事件进来。
   var tgReadFold = function () {
@@ -2008,7 +2091,12 @@
   // 切桶 (时间范围 / 票据 / 置顶是否在窗外) 时: 有该桶快照就立刻摆上来 (乐观首屏), 没有就清掉旧桶数据, 不拿别的范围充数。
   var tgHydrate = function (bucket, since) {
     if (TG.bucket === bucket) return;
+    // 登录人确认前 (桶里没有人) 取到 / 迁来的那份就是这位登录人的: 改记到他名下, 不因换桶清掉重取。
+    var carry = tgWhoOf(TG.bucket) === '?' && TG.cache.buckets[TG.bucket] && !TG.cache.buckets[bucket] ? TG.cache.buckets[TG.bucket] : null;
+    if (tgWhoOf(TG.bucket) === '?') delete TG.cache.buckets[TG.bucket];
+    if (carry) TG.cache.buckets[bucket] = carry;
     TG.bucket = bucket; TG.since = since;
+    if (carry) tgSaveCache();
     TG.lazy = false; TG.detailBusy = {}; TG.busy = false; TG.moreBusy = false; TG.tryAt = 0; TG.at = 0;
     var snap = TG.cache.buckets[bucket];
     if (snap && tgValidTree(snap.tree)) {
@@ -7074,6 +7162,89 @@
   var noteRoleAlias = function (asked, canon) {
     if (canon && asked !== canon && S.worldRole === asked && WORLD_AS[canon] === undefined) WORLD_AS[canon] = asked;
   };
+  // 一份世界回包 (网络的, 或开页读回的快照) 灌进 W, 并记下 etag / 各块标签供下一拍对账。
+  var applyWorld = function (r, wrole) {
+    W.at = r.at; W.rooms = r.rooms || []; applyRoomTitleOverrides(); applyRoomLastOverrides(); W.webMerged = r.webMerged || {}; W.nodes = (r.nodes || []).map(function (n) { return n.name && ID_LIKE.test(n.name) ? Object.assign({}, n, { name: safeName(n.name) }) : n; });
+    W.channels = r.channels || []; W.uidTargets = r.uidTargets || {}; W.chatNames = r.chatNames || {}; W.names = r.names || {}; W.degraded = !!r.degraded;
+    if (!r.degraded) W.good = true;
+    S.worldTag = !r.degraded && r.etag ? { role: wrole, etag: r.etag } : null;
+    S.worldSec = !r.degraded && r.tags ? { role: wrole, parts: Object.keys(r.tags).reduce(function (o, k) { if (r[k] !== undefined) o[k] = { tag: r.tags[k], val: r[k] }; return o; }, {}) } : null;
+    // 日程栏要的 plans / 定时任务: 名册快照里就是全量 (带 gate 与出错), 每 6s 一次, 开着就看得到最新。
+    W.schedules = r.schedules || [];
+  };
+  // 世界快照 (CACHES.world): 非降级的全量回包 (合过 same 之后) 存进 IDB, 下次开页先画它。世界 6s 一拍且常变 (lastTs / 未读):
+  // 第一份立刻写, 之后最多 30s 写一次, 页面藏起来 / 关掉时补写最后一份。
+  var WORLD_SAVE_MS = 30000;
+  var worldSnap = { r: null, role: '', dirty: false, at: 0, t: 0 };
+  var saveWorldNow = function () {
+    clearTimeout(worldSnap.t); worldSnap.t = 0;
+    var who = confirmedWho();
+    if (!worldSnap.dirty || who === null || !cacheOn('world')) return;
+    worldSnap.dirty = false; worldSnap.at = Date.now();
+    IDB.set(cacheKey('world', who, worldSnap.role), worldSnap.r);
+  };
+  var noteWorldSnap = function (r, role) {
+    worldSnap.r = r; worldSnap.role = role; worldSnap.dirty = true;
+    if (!worldSnap.t) worldSnap.t = setTimeout(saveWorldNow, Math.max(0, WORLD_SAVE_MS - (Date.now() - worldSnap.at)));
+  };
+  // 藏起来 / 关页时把还在合并窗口里的那份立刻写掉 (树 / 详情同理)。
+  var flushCaches = function () {
+    saveWorldNow();
+    if (tgSaveT) { clearTimeout(tgSaveT); tgSaveT = 0; var b = TG.bucket, snap = TG.cache.buckets[b]; if (snap && tgWhoOf(b) === confirmedWho() && cacheOn('tree')) IDB.set(cacheKey('tree', tgWhoOf(b)), snap); }
+  };
+  document.addEventListener('visibilitychange', function () { if (document.hidden) flushCaches(); });
+  window.addEventListener('pagehide', flushCaches);
+  // 缓存态: 列表画的是上次的快照。点开 room 照常 (数据另取), 但不拿快照写东西 (markSeen 延后、「已完成」先拦下); 新鲜的世界一到就退出。
+  var setCachedLook = function (on) { if (convsEl) { convsEl.classList.toggle('is-cached', on); if (on) convsEl.setAttribute('title', '显示的是上次的缓存, 正在刷新…'); else convsEl.removeAttribute('title'); } };
+  var leaveCached = function () {
+    if (!W.cached) return;
+    W.cached = false; setCachedLook(false);
+    var later = Object.keys(S.seenLater || {}); S.seenLater = {};
+    later.forEach(markSeen);
+  };
+  // 换人 / 登出: 缓存态画着的是旧人的快照, 整份收掉 (等网络那份); 内存里的树 / 详情也一并清。
+  var dropCachedView = function () {
+    TG.cache.buckets = {}; TG.detail = { v: 1, map: {} };
+    if (!W.cached) return;
+    W.cached = false; setCachedLook(false); S.seenLater = {};
+    W.rooms = []; W.nodes = []; W.good = false; S.worldTag = null; S.worldSec = null;
+    convsEl._html = ''; renderSide();
+  };
+  // 旧版的树 / 详情缓存在 localStorage (~500KB, 每次开页同步解析): 读一次搬进内存 (下次存盘落到 IDB), 旧键删掉。
+  // 树按票据分桶, 只认当前票据那一桶, 记到 (上次的) 登录人名下。
+  var migrateLegacyTree = function () {
+    var take = function (k) { try { var v = localStorage.getItem(k); if (v === null) return null; localStorage.removeItem(k); return JSON.parse(v); } catch (e) { return null; } };
+    var c = take(TG_CACHE_KEY), d = take(TG_DETAIL_KEY);
+    if (d && d.v === 1 && d.map && typeof d.map === 'object') { TG.detail.map = Object.assign({}, d.map, TG.detail.map); tgSaveDetail(); }
+    var old = c && c.v === 1 && c.buckets ? c.buckets['all|' + String(strHash(String(TOKEN)) % 100000)] : null;
+    var b = tgBucketOf(tgSince());
+    if (old && tgValidTree(old.tree) && !TG.cache.buckets[b]) TG.cache.buckets[b] = old;
+  };
+  // 开页先读快照 (世界 + 树 + 详情), 读到就立刻画列表 (缓存态); 网络那份已经先到了就不拿旧的盖。
+  var cacheBoot = function (wrole) {
+    migrateLegacyTree();
+    var who = lastWho;
+    if (who === null) return Promise.resolve(false);
+    var b = tgBucketOf(tgSince());
+    return Promise.all([
+      cacheOn('world') ? IDB.get(cacheKey('world', who, wrole)) : null,
+      cacheOn('tree') ? IDB.get(cacheKey('tree', who)) : null,
+      cacheOn('detail') ? IDB.get(cacheKey('detail', who)) : null,
+    ]).then(function (xs) {
+      var wr = xs[0], tree = xs[1], det = xs[2];
+      if (who !== lastWho) return false;   // 读的时候已经确认换了人
+      if (det && det.v === 1 && det.map) TG.detail.map = Object.assign({}, det.map, TG.detail.map);
+      if (tree && tgValidTree(tree.tree) && !TG.cache.buckets[b]) {
+        TG.cache.buckets[b] = tree;
+        if (TG.bucket === b && !TG.data) TG.bucket = '';   // 已经按空桶画过: 让下一次 loadSideTree 重新摆上快照
+      }
+      if (W.good || !wr || !wr.ok || wr.degraded) return false;
+      applyWorld(wr, wrole);
+      W.cached = true; setCachedLook(true);
+      renderSide();
+      return true;
+    }, function () { return false; });
+  };
   var loadWorld = function () {
     var wrole = D.role || ROLE || '';
     if (WORLD_AS[wrole] !== undefined) wrole = WORLD_AS[wrole];
@@ -7091,7 +7262,8 @@
       worldReq = null;
       if (r.ok && r.same && r.same.length) r = Object.assign({}, r, r.same.reduce(function (o, k) { if (wsec[k]) o[k] = wsec[k].val; return o; }, {}));
       if (r.ok && r.unchanged && wsince) {
-        // 世界没变: 手里的 W 就是最新, 只做每拍本来就要做的两件事 (重画侧栏的相对时间 / 名片 30s 一刷)。
+        // 世界没变: 手里的 W 就是最新 (缓存态的快照也就此算新鲜), 只做每拍本来就要做的两件事 (重画侧栏的相对时间 / 名片 30s 一刷)。
+        leaveCached();
         renderSide();
         if (D.roomId && D.role && Date.now() - (S.cardAt || 0) > 30000) loadCard();
         return r;
@@ -7100,13 +7272,9 @@
       // 名册缺席 (svr 刚重启, 还没收到 daemon 推来的快照): 这份回包里的名字全是 id。已有一份好的就原样留着, 不拿 id 覆盖;
       // 没有好的 (首屏) 就用占位名先画, 2s 后重取, 名册一到立刻补上 —— 不让 id 当名字露出来。
       if (r.degraded && W.good) { W.degraded = true; scheduleWorldRetry(); return r; }
-      W.at = r.at; W.rooms = r.rooms || []; applyRoomTitleOverrides(); applyRoomLastOverrides(); W.webMerged = r.webMerged || {}; W.nodes = (r.nodes || []).map(function (n) { return n.name && ID_LIKE.test(n.name) ? Object.assign({}, n, { name: safeName(n.name) }) : n; });
-      W.channels = r.channels || []; W.uidTargets = r.uidTargets || {}; W.chatNames = r.chatNames || {}; W.names = r.names || {}; W.degraded = !!r.degraded;
-      if (!r.degraded) W.good = true; else scheduleWorldRetry();
-      S.worldTag = !r.degraded && r.etag ? { role: wrole, etag: r.etag } : null;
-      S.worldSec = !r.degraded && r.tags ? { role: wrole, parts: Object.keys(r.tags).reduce(function (o, k) { if (r[k] !== undefined) o[k] = { tag: r.tags[k], val: r[k] }; return o; }, {}) } : null;
-      // 日程栏要的 plans / 定时任务: 名册快照里就是全量 (带 gate 与出错), 每 6s 一次, 开着就看得到最新。
-      W.schedules = r.schedules || [];
+      applyWorld(r, wrole);
+      if (r.degraded) scheduleWorldRetry(); else noteWorldSnap(r, wrole);
+      leaveCached();
       renderSide();
       // 选中 room 时名片不随 /api/wizard 轮询: 跟着 world 这一拍刷新, 但名片本身不常变 (card=1 服务端要算名录 / 用量 / 宪章), 30s 一次足够; 换 role 时由 loadRoom 即时补取。
       if (D.roomId && D.role && Date.now() - (S.cardAt || 0) > 30000) loadCard();
@@ -7729,6 +7897,14 @@
       if (D.mode === 'room' && D.room && !isPanel(S.pane)) { var st0 = scrollState(); renderRoom(); restore(st0); }
     } catch (e) { if (window.console) console.error('chat: web redraw', e); }
   };
+  // 登录人对上快照: 换了人 → 清掉旧人的快照与缓存态; 登出 / 401 (anon) → 清掉并忘了这个人; 只读 / 网络错 (null) 不动。
+  var noteWho = function (id) {
+    if (id === null || id === lastWho) return;
+    if (lastWho !== null) { dropCachesOf(lastWho); dropCachedView(); }
+    lastWho = id;
+    try { localStorage.setItem(WHO_KEY, id); } catch (e) { /* 无痕 */ }
+    tgSaveDetail();   // 确认前迁来 / 取到的详情落到这位名下 (树在换桶时由 tgHydrate 接过去再存)
+  };
   var refreshMe = function () {
     return webCall('GET', 'api/web/me').then(function (r) {
       WEB.meAt = Date.now();
@@ -7740,6 +7916,7 @@
       else { WEB.state = 'anon'; WEB.me = null; }
       renderWebSess(); syncComposer();
       if (WEB.state === 'authed') { loadServerSeen(); prefetchStewards(); } else STEW.r = null;
+      noteWho(WEB.state === 'authed' ? WEB.me.who.id : WEB.state === 'anon' ? '' : null);
       // 数据路由 401 过 (需要登录才能看): 登上了就重载取数, 还没登就弹凭据框。10s 内重载过不再重载 (会话与数据路由对不上时别循环)。
       if (WEB.gate) {
         if (WEB.state === 'authed') {
@@ -8438,13 +8615,18 @@
   // 启动: URL 的 role (视角) 与 room (选中) 各自解析, 老链接兜底:
   //  · role 形如 room (dm: / adhoc:) → 当 room, role 另选; 有 room 没 role → pickRoleForRoom;
   //  · room 参数缺省 (detail link) → 用票据落点 landingRoom (role 是它的成员才选中); room= 空 → 明确不选。落点只在这里用一次。
+  var CACHE_WAIT_MS = 300;
   var bootMain = function () {
     var role = ROLE, room = ROOM, hasRoom = qs.has('room');
     if (/^(dm|adhoc):/.test(role)) { room = role; hasRoom = true; role = ''; }
     // 名片不依赖世界: 与 /api/world 同时发 (服务端忙时两个各要几秒, 串着等就是相加)。
     var cardP = TOKEN ? api('api/wizard', { role: role, card: '1' }) : null;
     if (cardP) cardP.catch(function () { /* 下面的 .catch 兜底 */ });
-    return loadWorld().then(function () {
+    // 先等本地快照 (最多 CACHE_WAIT_MS): 读到了列表当场画出来, 世界请求还能带上快照的 etag / have, 没变就只回一句 unchanged。
+    var cached = cacheBoot(ROLE || '');
+    var capped = new Promise(function (res) { setTimeout(res, CACHE_WAIT_MS); });
+    // 快照画出来了就不等网络的世界: 落点 / 视角按快照里的 room 先定, 名片与 room 照常取新鲜的 (世界在后台对账)。
+    return Promise.race([cached, capped]).then(function (hit) { var w = loadWorld(); return hit === true ? null : w; }).then(function () {
       if (!TOKEN) {   // 没有票据取不到名片: 照旧按 URL 直开
         if (room) return goRoom(room);
         if (role) { if (MROOMS.length) { S.memberRoom = { role: role, rooms: MROOMS }; S.hlSel = ''; syncHLSideBar(''); } return goRole(role); }

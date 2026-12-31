@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
+import { idbFirst, idbPatch, until } from "./support/web-idb.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const loadChromium = async () => {
@@ -102,7 +103,8 @@ try {
   assert.equal(first.treeLimit, "60", "初始 treeLimit=60");
   assert.equal(first.treeOffset, "0", "初始 treeOffset=0");
   assert.equal(await page.locator(".tg-cut[data-tgmore]").count(), 1, "有「加载更多」");
-  assert.ok(await page.evaluate(() => !!localStorage.getItem("corps.role.listTreeCache.v1")), "树快照落本地缓存");
+  assert.ok(await until(() => idbFirst(page, "tree|")), "树快照落本地缓存 (IndexedDB)");
+  assert.equal(await page.evaluate(() => localStorage.getItem("corps.role.listTreeCache.v1")), null, "树快照不再进 localStorage");
   // 样式: 不带头浏览器原生按钮边框底色
   await page.addStyleTag({ content: CSS });
   const cutCss = await page.locator(".tg-cut").evaluate((e) => { const c = getComputedStyle(e); return { bg: c.backgroundColor, bw: parseFloat(c.borderTopWidth), cursor: c.cursor }; });
@@ -127,19 +129,13 @@ try {
   assert.ok(keyReq && keyReq.keys.includes("c64"), "点第 65 行触按需详情请求 keys=c64: " + JSON.stringify(keyReq));
   assert.ok(reqs.find((r) => r.keys.length) && !reqs.find((r) => r.keys.length).q.includes("since="), "按需详情请求不再带 since (时间筛选器已移除)");
   // 按需返回后写进详情缓存 (下次点开直接用)
-  await page.waitForTimeout(100);
-  const det = await page.evaluate(() => JSON.parse(localStorage.getItem("corps.role.listTreeDetail.v1") || "{}").map || {});
+  const det = await until(async () => { const d = await idbFirst(page, "detail|"); return d && d.map && d.map.c64 ? d.map : null; }) || {};
   assert.equal(det.c64 && det.c64.dg, "按需详情:c64", "详情写入本地缓存");
   const keysCount = reqs.filter((r) => r.keys.length).length;
   assert.equal(keysCount, before + 1, "同一条卡只补一次");
 
   // 再次打开 (本地快照过期): 先立即显示缓存行, 后台再刷新 (stale-while-revalidate)
-  await page.evaluate(() => {
-    const k = "corps.role.listTreeCache.v1";
-    const o = JSON.parse(localStorage.getItem(k) || "{}");
-    Object.keys(o.buckets || {}).forEach((b) => { o.buckets[b].at = Date.now() - 60_000; });
-    localStorage.setItem(k, JSON.stringify(o));
-  });
+  await idbPatch(page, "tree|", "return Object.assign({}, v, { at: Date.now() - 60000 });");
   dutiesDelay = 800;
   const reqBefore = reqs.filter((r) => !r.keys.length).length;
   const t0 = Date.now();
@@ -151,7 +147,7 @@ try {
   await page.waitForFunction((n) => document.querySelectorAll(".ci.top").length === 65, null, { timeout: 5000 });
   await page.waitForTimeout(1200);
   assert.ok(reqs.filter((r) => !r.keys.length).length > reqBefore, "后台仍发一次刷新请求");
-  assert.equal(await page.evaluate(() => { const c = JSON.parse(localStorage.getItem("corps.role.listTreeCache.v1") || "{}"); const b = Object.values(c.buckets || {})[0] || {}; return b.lazy; }), true, "缓存快照记住 lazy 能力");
+  assert.equal(await until(async () => { const b = await idbFirst(page, "tree|"); return b && Date.now() - b.at < 5000 ? b : null; }).then((b) => b && b.lazy), true, "缓存快照记住 lazy 能力");
   // 缓存仍在有效期: 再次 reload 不发主请求, 但点未带详情的行仍要发 keys (lazy 从快照恢复)
   const reqFresh = reqs.length;
   dutiesDelay = 0;
