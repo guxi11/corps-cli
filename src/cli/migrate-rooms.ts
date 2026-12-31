@@ -18,6 +18,7 @@ import { unsettledRoutes } from "../shared/legacy-routes.js";
 import { expandHome } from "../shared/paths.js";
 import { homeDir } from "../shared/home.js";
 import { roomsDirOf, type RoomOp } from "../shared/room.js";
+import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 import {
   migrateRooms, renderReport,
   type ChatSnap, type MemberSnap, type MigratePlan, type StoredEvent, type TurnSnap, type WizardSnap,
@@ -188,7 +189,7 @@ if (entry && pathToFileURL(entry).href === import.meta.url) {
     main();
   } catch (e) {
     // eslint-disable-next-line no-console
-    console.error("[corps] migrate-rooms: " + (e as Error).message);
+    console.error(SYSTEM_HEAD + "migrate-rooms: " + (e as Error).message);
     process.exit(1);
   }
 }

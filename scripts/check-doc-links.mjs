@@ -23,6 +23,8 @@ const NOT_OUR_PATHS = {
   "tests/danger-tighten.test.ts": ["docs/guide.md"],
   "tests/danger-word-position.test.ts": ["docs/deploy.md"],
   "tests/room-search-tool.test.ts": ["docs/rollback.md"],
+  "src/shared/evidence.ts": ["docs/x.md"],
+  "tests/evidence.test.ts": ["docs/x.md", "docs/nope.md"],
 };
 
 const ignored = (p) => /(^|\/)(node_modules|dist)(\/|$)/.test(p);
@@ -34,7 +36,10 @@ const mdLinks = (text) => [
   ...[...text.matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)].map((m) => [m[1], m.index]),
   ...[...text.matchAll(/^\s*\[[^\]]+\]:\s*(\S+)/gm)].map((m) => [m[1], m.index]),
 ];
-const docMentions = (text) => [...text.matchAll(/(?<![\w.-])docs\/[\w./-]+\.(?:md|mjs)\b/g)].map((m) => [m[0], m.index]);
+// URL 里的 `docs/…` (`https://x.com/docs/a.md`) 是别人站点的路径: 所在的非空白串里 `docs/` 之前出现过 `://` 就跳过。
+const inUrl = (text, idx) => /:\/\//.test(text.slice(0, idx).match(/\S*$/)[0]);
+const docMentions = (text) => [...text.matchAll(/(?<![\w.-])docs\/[\w./-]+\.(?:md|mjs)\b/g)]
+  .filter((m) => !inUrl(text, m.index)).map((m) => [m[0], m.index]);
 
 const broken = tracked.flatMap((f) => {
   const text = readFileSync(path.join(root, f), "utf8");

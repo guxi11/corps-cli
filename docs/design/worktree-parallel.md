@@ -9,7 +9,7 @@
 | 维度 | Claude Code 官方 | Conductor / Cursor | 取舍 |
 |---|---|---|---|
 | 隔离粒度 | 一个会话 / 一个 subagent 一个 worktree (`claude --worktree <name>` / subagent frontmatter `isolation: worktree`) [查] | Conductor 一个 workspace = 一个 worktree + 分支, 聊天 / 终端 / diff 挂在上面; Cursor 本地 worktree 是会话级沙箱 [查] | 隔离到「会写文件的执行者」一级; 只读 reviewer 不需要 (官方指南也建议别给只读 agent 开) |
-| 位置 / 分支 | `.claude/worktrees/<name>/`, 分支 `worktree-<name>`, 默认从远端默认分支切 (`worktree.baseRef`: `fresh` / `head`) [查] | 各自管理 | 我们: `.claude/worktrees/<slug>` + `wt/<slug>`; **基线要显式写** (HEAD 还是 main) —— 本仓库的活常基于未合的 `v3` |
+| 位置 / 分支 | `.claude/worktrees/<name>/`, 分支 `worktree-<name>` (Claude Code 自己的命名; 本仓不用, 见右栏 `wt/<slug>`), 默认从远端默认分支切 (`worktree.baseRef`: `fresh` / `head`) [查] | 各自管理 | 我们: `.claude/worktrees/<slug>` + `wt/<slug>`; **基线要显式写** (HEAD 还是 main) —— 以主干 `main` 为准 |
 | 谁合并 | 官方文档没有合并指引, 只讲删除 [查]; 社区指南共识 = 事前按模块 / 文件边界拆活, 避免同文件并行 [查] | Conductor 一 workspace 一 PR, 合并走 PR [查] | wezard 没有 PR 流: **合并是 lead 的活** (它拥有 plan 与验收), 不是 daemon 的 |
 | 冲突 | 无自动解 | 无自动解 | 拆活时避免相交 > 事后解; 冲突由 lead 解, 看不懂语义就问原执行者 (只有它知道自己为什么这么改) |
 | 清理 | 交互退出: 干净且未命名则自动删, 有改动提示保留 / 删除; `-p` 非交互不清理, 要手动 `git worktree remove`; subagent worktree 干净即删, 否则留到定期清扫 (`cleanupPeriodDays`) [查] | 归档 workspace 时删 | wezard 的执行者是 tmux 常驻 pane, 没有「退出」时机, 所以**清理必须是 lead 合并后的显式步骤**, 否则 worktree 与分支只增不减 |
@@ -25,7 +25,9 @@
 
 ## 3. 落点: 引导, 不强制
 
-**不加 daemon 参数就够用**: `spawn_wizard` 早有 `cwd`, 并且 daemon 已认得 worktree —— `shared/claude-config-path.ts` 把 `.claude/worktrees/**` 当代码树而非配置面 (不弹配置写入卡), `mirror-bridge.ts` 认得 worktree 内的会话迁移 / 漂移。所以 lead 自己 `git worktree add` + `spawn_wizard({cwd})` 今天就能跑通。
+> 现行工具名: 下文的 `spawn_wizard` / `delegate` 是写作时的名字, 现已退役为别名 —— 起执行者用 `spawn({cwd})` (白板; `from` fork 上下文时不能给 `cwd`), 交给已有成员用 `chat_ask`。分支一律 `wt/<slug>`。
+
+**不加 daemon 参数就够用**: `spawn` (当时叫 `spawn_wizard`) 早有 `cwd`, 并且 daemon 已认得 worktree —— `shared/claude-config-path.ts` 把 `.claude/worktrees/**` 当代码树而非配置面 (不弹配置写入卡), `mirror-bridge.ts` 认得 worktree 内的会话迁移 / 漂移。所以 lead 自己 `git worktree add .claude/worktrees/<slug> -b wt/<slug> <base>` + `spawn({cwd})` 今天就能跑通。
 
 已落 (本次提交):
 1. **宪章** (`renderCharter`「怎么干活: 编排」一条): 何时用 (多个执行者并行改同一仓库) + 谁合并 (lead 按序) + 红线 (执行者不 push、不碰主工作区); 不用的情形 (只读 / 单执行者 / 改动不相交的小活) 一并写明。机制不进宪章 (宪章只写「何时用」)。

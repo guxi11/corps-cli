@@ -918,10 +918,22 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     const rooms = states.reduce((h, s) => h.update(s.id).update(String(s.rev ?? s.seq)).update(","), createHash("md5"));
     return [factsDigest(raw), recs, states.length, archived, rooms.digest("base64url")].join(":");
   };
-  /** 构建响应, 按块序列化 (大块各一段 JSON, 其余合成 small), 并给每块一个内容标签。 */
-  const buildWorldMemo = (raw: WorldFacts, ticket: Ticket, url: URL, records: readonly DetailRecord[], states: readonly RoomState[], sig: string, now: number): WorldMemo => {
+  /** 裁过的快照 + 名录, 按 (来源 × 登录人视角) 缓存: memo 键要先解析出 self, 不能为此每次重算 deriveFacts。
+   *  失效口径与 worldMemo 相同 (签名 + 时龄)。 */
+  interface ScopeMemo { sig: string; builtAt: number; f: WorldFacts; dir: ReturnType<typeof makeDirectory> }
+  const scopeMemo = new Map<string, ScopeMemo>();
+  const viewFactsOf = (scope: string, raw: WorldFacts, ticket: Ticket, records: readonly DetailRecord[], sig: string, now: number): ScopeMemo => {
+    const hit = scopeMemo.get(scope);
+    if (hit && hit.sig === sig && now - hit.builtAt < WORLD_MEMO_AGE_MS) return hit;
     const f = ((): WorldFacts => { try { return deriveFacts(raw, ticket, records); } catch { return EMPTY_FACTS; } })();
-    const self = pickRole(makeDirectory(records, f), ticket, url);
+    const fresh = { sig, builtAt: now, f, dir: makeDirectory(records, f) };
+    scopeMemo.delete(scope);
+    scopeMemo.set(scope, fresh);
+    for (const k of [...scopeMemo.keys()].slice(0, Math.max(0, scopeMemo.size - WORLD_MEMO_MAX))) scopeMemo.delete(k);
+    return fresh;
+  };
+  /** 构建响应, 按块序列化 (大块各一段 JSON, 其余合成 small), 并给每块一个内容标签。 */
+  const buildWorldMemo = (f: WorldFacts, self: string, records: readonly DetailRecord[], states: readonly RoomState[], sig: string, now: number): WorldMemo => {
     const { at, ...w } = buildWorld(records, f, { base: baseOfKey(self), self }, Date.now());
     // 未读 = 当前查看的 role 在每个 room 里游标之后别人说的行数 (room 账本的 member.seen); 只有 wizard 有游标。
     const uid = f.wizards.find((x) => x.target === self)?.uid ?? (self.startsWith("uid:") ? self.slice(4) : "");
@@ -996,12 +1008,16 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
       const records = listRecent(ticket);
       const states = statesNow(ticket);
       // 来源也进键: 多 daemon 共 svr 时两个来源的同名视角不能互用。
-      const key = [ticket.src ?? "", ticket.view!.key, ticket.selfTarget, url.searchParams.get("role") ?? ""].join("\u0000");
+      const scope = [ticket.src ?? "", ticket.view!.key].join("\u0000");
       const sig = worldSig(raw, records, states, ticket.view!.all ? liveRooms(ticket)?.archived?.().length ?? 0 : 0);
       const now = Date.now();
+      const sf = viewFactsOf(scope, raw, ticket, records, sig, now);
+      // 键用解析后的视角 (pickRole), 不用原始 role 串: `role=z` 与 `role=human:admin` 落到同一视角时共用一份。
+      const self = pickRole(sf.dir, ticket, url);
+      const key = [scope, self].join("\u0000");
       const hit = worldMemo.get(key);
       const m = hit && hit.sig === sig && now - hit.builtAt < WORLD_MEMO_AGE_MS ? hit : (() => {
-        const fresh = buildWorldMemo(raw, ticket, url, records, states, sig, now);
+        const fresh = buildWorldMemo(sf.f, self, records, states, sig, now);
         worldMemo.delete(key);
         worldMemo.set(key, fresh);
         for (const k of [...worldMemo.keys()].slice(0, Math.max(0, worldMemo.size - WORLD_MEMO_MAX))) worldMemo.delete(k);

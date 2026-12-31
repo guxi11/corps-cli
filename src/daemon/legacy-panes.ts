@@ -11,6 +11,7 @@
 // MCP 痕迹的 pane 不是这次升级造成的, 不碰。只回收空闲的 (没在跑一轮、没停在审批卡上),
 // 忙的等下一拍。纯函数 `isLegacyCtlArgs` / `legacyPaneIds` 可单测, IO 全由 deps 注入。
 import type { Logger } from "pino";
+import { LEGACY_CODEX_MCP_ENV_SRC } from "../shared/brand-ids.js";
 
 /** 一个 pane: tmux pane id + 它里面第一个进程 (shell) 的 pid。 */
 export interface PaneRef { id: string; pid: number }
@@ -19,8 +20,7 @@ export interface ProcRow { ppid: number; cmd: string }
 // claude 系: 旧版两份产物都在 `--mcp-config` 后面; 新版是 session-mcp-sock.json, 不匹配。
 // 锚在 `--mcp-config` 上, 免得 pane 里随手 `grep session-mcp.json` 的子进程被误当成 CLI。
 // codex: 旧版必带这条 `-c` 覆盖 (daemon/spawn-tmux.ts 老写法)。
-const LEGACY_CTL_RE =
-  /--mcp-config[ =]\S*session-mcp(?:-http)?\.json(?=\s|$)|mcp_servers\.wezard\.env\.WEZARD_DAEMON_BASE=/;
+const LEGACY_CTL_RE = new RegExp(`--mcp-config[ =]\\S*session-mcp(?:-http)?\\.json(?=\\s|$)|${LEGACY_CODEX_MCP_ENV_SRC}`);
 
 /** 这条 argv 是不是旧控制面时代启动的 agent CLI。 */
 export const isLegacyCtlArgs = (args: string): boolean => LEGACY_CTL_RE.test(args);

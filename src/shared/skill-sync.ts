@@ -9,10 +9,11 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SKILL_STAMP_FILES } from "./brand-ids.js";
 
-export const STAMP_FILE = ".corps-skills.json";
+export const STAMP_FILE = SKILL_STAMP_FILES[0]!;
 /** 改名前的 stamp 文件名: 读侧回落 (否则升级后已物化的 skill 会被当成「用户自己的」永不更新), 写新文件后顺手删掉。 */
-export const LEGACY_STAMP_FILES: readonly string[] = [".wezard-skills.json"];
+export const LEGACY_STAMP_FILES: readonly string[] = SKILL_STAMP_FILES.slice(1);
 
 export interface SkillFile { rel: string; sha: string }
 

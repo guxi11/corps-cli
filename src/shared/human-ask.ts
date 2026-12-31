@@ -4,6 +4,7 @@
 // 各 transport 都没有出站原生 @, 所以 @ 写成 `@显示名` 文本; nameOf 由调用方注入 (有昵称映射时它优先给昵称)。
 import { dutyTitle } from "./duty-title.js";
 import type { MsgRow, Who } from "./room.js";
+import { SYSTEM_HEAD } from "./brand-ids.js";
 
 /** 人名下开账的 wizard 行: need 回复, 或点名了人的 ask / task。 */
 export const humanAsked = (row: Pick<MsgRow, "kind" | "status" | "author" | "to">): Who[] =>
@@ -32,5 +33,5 @@ export interface HumanRemind {
 }
 
 export const humanRemindText = (r: HumanRemind): string =>
-  `[corps] ⏰ @${r.holder} 第 ${r.reminds} 次提醒 · ${r.asker} 在等你处理: 「${dutyTitle(r.text) || "(无正文)"}」(${r.msg}${r.where ? ", 在 " + r.where : ""})`
+  `${SYSTEM_HEAD}⏰ @${r.holder} 第 ${r.reminds} 次提醒 · ${r.asker} 在等你处理: 「${dutyTitle(r.text) || "(无正文)"}」(${r.msg}${r.where ? ", 在 " + r.where : ""})`
   + ` · 已等 ${waited(r.minutes)} —— 直接回复这条消息即可${r.final ? " (这是最后一次提醒, 之后不再催)" : ""}`;

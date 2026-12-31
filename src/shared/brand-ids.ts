@@ -14,6 +14,8 @@ export const BRANDS: readonly string[] = ["corps", "wezard"];
 export const BRAND = BRANDS[0]!;
 /** 正则交替片段: `corps|wezard` (名字都是纯字母, 无需转义)。 */
 export const BRAND_ALT = BRANDS.join("|");
+/** 旧代品牌名 (只给读侧回落用, 写侧永远不取)。 */
+export const LEGACY_BRANDS: readonly string[] = BRANDS.slice(1);
 
 // ── MCP server 名 ────────────────────────────────────────────────────
 export const MCP_SERVER = BRAND;
@@ -95,7 +97,7 @@ export const headerFrom = (get: (name: string) => string | undefined, suffix: st
 
 // ── chat (web 接入点) ────────────────────────────────────────────────
 // 浏览器 ↔ daemon: 写路由必带的 CSRF 头 `x-corps-web: 1` 与会话 cookie `corps_chat` (docs/design/web-transport.md §4.3 / §4.6)。
-// 新名字、没有旧代 (只写现行名); 前端 web/chat.js 自己拼同样两个字面量 (浏览器里不能 import)。
+// 新名字、没有旧代 (只写现行名); 前端 web/chat.js 不写字面量: 头名经 chat-render 的前导注入 (`WZ.csrfHeader`, 同 `WZ.systemAuthors`)。
 export const WEB_CSRF_HEADER = header("web");
 export const WEB_COOKIE = `${BRAND}_chat`;
 /** svr → daemon 转发 web 写入口时, 浏览器的真实对端地址放这个头 (写侧 `x-corps-web-client`, 读侧 headerFrom 认两代; daemon 只在请求来自控制 socket 时才信它)。 */
@@ -108,6 +110,14 @@ export const webSayHead = (displayName: string): string => `[web] ${displayName}
 // `corps` / `corps-cli` / `cli/corps.sh` (旧代 `wezard`) 的调用: 只认命令名在开头 (可带路径), 后面接空白或结尾。
 const SELF_CLI_RE = new RegExp(`^\\s*(?:[^\\s]*/)?(?:${BRAND_ALT})(?:-cli)?(?:\\.sh)?(?:\\s|$)`);
 export const isSelfCliCommand = (command: string): boolean => SELF_CLI_RE.test(command);
+
+// ── 旧控制面 / 旧 stamp 的落盘名 ─────────────────────────────────────
+/** 旧代 codex 启动行必带的 `-c mcp_servers.<旧名>.env.<旧前缀>DAEMON_BASE=` 覆盖 (TCP 控制面时代 spawn-tmux 的老写法) 的正则源:
+ *  legacy-panes 靠它认出旧控制面起的 pane。只认旧代 —— 现行名从没写过这条覆盖。env 前缀与 shared/home.ts 的 ENV_PREFIXES 同一规则 (大写名 + `_`)。 */
+export const LEGACY_CODEX_MCP_ENV_SRC =
+  `mcp_servers\\.(?:${LEGACY_BRANDS.join("|")})\\.env\\.(?:${LEGACY_BRANDS.map((b) => `${b.toUpperCase()}_`).join("|")})DAEMON_BASE=`;
+/** 物化 skill 的 stamp 文件名 (`<stateDir>/skills/.corps-skills.json`), 现行在前、旧代 (`.wezard-skills.json`) 读侧回落。 */
+export const SKILL_STAMP_FILES: readonly string[] = BRANDS.map((b) => `.${b}-skills.json`);
 
 // ── 技能 / 插件命名空间 ──────────────────────────────────────────────
 // `Skill` 工具的 skill 名形如 `corps:audit`; 读侧各代命名空间都认 (旧 transcript / 旧 pane 的 `wezard:*`)。

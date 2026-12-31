@@ -153,7 +153,7 @@ import { procSnapshot as procSnapshotRaw, scanClaudeSessions as scanClaudeSessio
 import { createLegacyPaneReaper, parsePanePids } from "./legacy-panes.js";
 import { createRelaylessPaneReaper, linuxProcAgeMs } from "./relayless-panes.js";
 import { appendReclaimed, createZombiePaneReaper, PANE_FORMAT, parsePaneRows, procStartedAtMs, type BindingRef } from "./zombie-panes.js";
-import { SIGIL_SRC, SYSTEM_AUTHOR, SYSTEM_HEAD, headerFrom, systemHeadRe, webSayHead } from "../shared/brand-ids.js";
+import { SIGIL_SRC, SYSTEM_AUTHOR, SYSTEM_HEAD, headerFrom, mcpToolName, systemHeadRe, webSayHead } from "../shared/brand-ids.js";
 import { removeLegacyMcpFiles } from "../shared/session-mcp.js";
 import {
   startScheduler,
@@ -210,6 +210,7 @@ import {
   slotInUse,
   identityOf as identityOfRec,
   identityWorkspaceOf,
+  identityWorkspaceIndex,
   identityEditRefusal,
   instancesOf,
   newInstance,
@@ -277,7 +278,7 @@ const fatalExit = (msg: string, extra?: Record<string, unknown>): never => {
 
 const main = async (): Promise<void> => {
   // 最早处、读配置之前: ~/.wezard → ~/.corps 原子迁移 (留软链; 失败不动数据, 只打一行)。
-  { const m = migrateHome(); if (m.status !== "noop") console.warn("[corps] state dir migration:", JSON.stringify(m)); }
+  { const m = migrateHome(); if (m.status !== "noop") console.warn(SYSTEM_HEAD + "state dir migration:", JSON.stringify(m)); }
   const { config: cfg, sourcePath } = loadConfig();
   // 契约 §7: 旧 chatPolicy 出站门键已废 —— 忽略不拒启动, 但 boot 时 warn 一次。
   // (键名拆开写, 免得代码里再留下这几个词的存量引用。)
@@ -285,11 +286,11 @@ const main = async (): Promise<void> => {
     const staleKeys = ["top" + "Only", "spe" + "ech"];
     const stale = Object.entries(cfg.chatPolicy ?? {}).flatMap(([base, p]) =>
       staleKeys.filter((k) => k in (p as object)).map((k) => base + "." + k));
-    if (stale.length) console.warn("[corps] 配置里还有已废弃的 chatPolicy 旧键 (room 模型已移除, 忽略): " + stale.join(", "));
+    if (stale.length) console.warn(SYSTEM_HEAD + "配置里还有已废弃的 chatPolicy 旧键 (room 模型已移除, 忽略): " + stale.join(", "));
   }
   // 频道改造 (docs/design/channel-topic-rooms.md): rooms.binding.decideTimeoutMin 已随首触接待删除 —— 同样忽略不拒启动, warn 一次。
   if ("decideTimeoutMin" in ((cfg.rooms?.binding ?? {}) as object))
-    console.warn("[corps] 配置里还有已废弃的 rooms.binding.decideTimeoutMin (频道帖子每帖一个 room, 没有首触判定, 忽略)");
+    console.warn(SYSTEM_HEAD + "配置里还有已废弃的 rooms.binding.decideTimeoutMin (频道帖子每帖一个 room, 没有首触判定, 忽略)");
   const log = makeLogger({
     logFile: cfg.daemon.logFile,
     logLevel: cfg.daemon.logLevel,
@@ -728,7 +729,7 @@ const main = async (): Promise<void> => {
       // 被拒不回退旧路径 (wiring C): 按 verdict 原因回一行系统提示 —— 人话不能丢, 也不能绕过账本。
       const reason = v ? v.reason : "room 接线还没就绪 (启动竞态), 稍后再发一句";
       log.warn({ mod: "room", room, reason }, "room: 人话落行被拒");
-      const refusal = withTagHeader(principal, "[corps] 这句没能进账本: " + reason);
+      const refusal = withTagHeader(principal, SYSTEM_HEAD + "这句没能进账本: " + reason);
       // 提示回到人话的来源 room: 落账的 room 可能是没有传输的 (me-room 等), 那就退到发话的聊天 (a.channel)。
       if (!isWecomHandle(a.handle)) void registry.send(registry.of(room) ? room : (a.channel && registry.of(a.channel) ? a.channel : room), { md: refusal }).catch(() => undefined);
       else if (a.frame && a.streamId) void ws.client.replyStream(a.frame, a.streamId, refusal, true).catch(() => undefined);
@@ -1193,7 +1194,7 @@ const main = async (): Promise<void> => {
       log.warn({ target, action, reap }, "onboarding: guide tool surface refused");
       if (!reap) return true;
       void m.killPane(target).then(() => wizardStore()?.drop(target));
-      notifyChat(baseOfKey(target), "[corps] 引导会话越权调用了 " + action + ", 已收掉; 请再发一次上一条, 引导会重新接上。");
+      notifyChat(baseOfKey(target), SYSTEM_HEAD + "引导会话越权调用了 " + action + ", 已收掉; 请再发一次上一条, 引导会重新接上。");
       return true;
     };
     /** monitor 的工具面硬限 (wizard.ts monitorRefusal): 审批层已全拒, 审批关掉时在这里兜一道。 */
@@ -2943,7 +2944,7 @@ const main = async (): Promise<void> => {
       if (!j.changed) return j;
       hub.write(room, [{ op: "notice", at: Date.now(), room, text: next, by }]);
       const v = hub.append(room, { author: DAEMON, kind: "system", origin: "daemon", sys: "notice",
-        text: next ? "[corps] 📌 群公告: " + next : "[corps] 📌 群公告已清除" });
+        text: next ? SYSTEM_HEAD + "📌 群公告: " + next : SYSTEM_HEAD + "📌 群公告已清除" });
       if (!v.ok) roomLog.warn({ room, reason: v.reason }, "notice: 系统行被拒 (公告已生效)");
       const hint = roomLabel(room) + " 的群公告" + (next ? "更新了: " + next : "已清除");
       const heard = [...(roomState(room)?.members.values() ?? [])]
@@ -3152,7 +3153,7 @@ const main = async (): Promise<void> => {
       const holderRec = wizards.byUid(v.holder.id);
       const row = hub.append(roomId, {
         author: DAEMON, kind: "reply", re: [msg], status: "canceled", statusGiven: true, origin: "daemon", sys: "duty-cancel",
-        text: "[corps] " + roomNameOf(me) + " 收掉了这条"
+        text: SYSTEM_HEAD + roomNameOf(me) + " 收掉了这条"
           + (v.ended ? " (处理人 ." + (holderRec?.name || v.holder.id) + " 已结束)" : " (逾期 " + Math.round(v.idleMs / 60_000) + " 分钟)")
           + (why ? ": " + why : ""),
       });
@@ -3553,7 +3554,7 @@ const main = async (): Promise<void> => {
         roomLog.info({ mb: Math.round(bytes / 1048576), rooms: roomStore.ids().length }, "rooms/ 总大小");
         if (bytes > 1_000_000_000) {
           roomLog.warn({ gb: (bytes / 1e9).toFixed(2) }, "rooms/ 超过 1G");
-          if (cfg.defaultChat.trim()) notifyChat(cfg.defaultChat, "[corps] room 账本目录已超过 1G (" + (bytes / 1e9).toFixed(2) + "G) — 保留策略见 docs/archive/room/cutover.md「磁盘与保留期」");
+          if (cfg.defaultChat.trim()) notifyChat(cfg.defaultChat, SYSTEM_HEAD + "room 账本目录已超过 1G (" + (bytes / 1e9).toFixed(2) + "G) — 保留策略见 docs/archive/room/cutover.md「磁盘与保留期」");
         }
       } catch { /* 目录还没有 = 0 字节 */ }
     };
@@ -3988,7 +3989,7 @@ const main = async (): Promise<void> => {
           const v = hub.append(room, {
             author: DAEMON, kind: "trigger", origin: "daemon", sys: "long-turn",
             to: [{ kind: "wizard", id: uid }], re: mine.slice(0, 5),
-            text: "[corps] 这一轮已经连续跑了 " + mins + " 分钟, 还握着 " + mine.length + " 条 duty: 回一条 progress (chat_reply status:\"progress\") 让提问方知道进展, 不用停手。",
+            text: SYSTEM_HEAD + "这一轮已经连续跑了 " + mins + " 分钟, 还握着 " + mine.length + " 条 duty: 回一条 progress (chat_reply status:\"progress\") 让提问方知道进展, 不用停手。",
           }, { budget: Number.MAX_SAFE_INTEGER });
           if (v.ok) wrote++;
         }
@@ -4718,7 +4719,7 @@ const main = async (): Promise<void> => {
         return hit ? [w.target] : [];
       })[0];
       if (!target) return;
-      notices.post([target], "你的 MCP 工具面没被发现 (initialize 后 30s 没有 tools/list): 工具全名是 `mcp__corps__<名字>`, 先 ToolSearch 搜它再调 —— 不要用 curl 直接 POST /mcp。");
+      notices.post([target], "你的 MCP 工具面没被发现 (initialize 后 30s 没有 tools/list): 工具全名是 `" + mcpToolName("<名字>") + "`, 先 ToolSearch 搜它再调 —— 不要用 curl 直接 POST /mcp。");
     };
     /** `who` = 这次变动的当事人 (见 hears): 不给 = 聊天自己的事 (改名), 全群都听。 */
     // 听众只在主角那个聊天里。
@@ -4812,6 +4813,8 @@ const main = async (): Promise<void> => {
       const anchorSelf = cfg.defaultChat || m.chatRoster("").at(0)?.base || "";
       const peers = await m.worldPeers(anchorSelf);
       const known = wizards.all();
+      // 每个成员都要问工作区: 先建一次锚点索引 (逐个 identityWorkspaceOf 是 O(N²), 1363 条时一次采集 ~4s)。
+      const workspaceOf = identityWorkspaceIndex(wizards);
       // 显示名层: me 分身的注册名是 id 拼的 (me-feishu-ou_…), rolepage 里一律显示 me-<昵称>; 注册名 / 寻址不动。
       const shownMe = meDisplayMap(known, userNames.table());
       const shown = (target: string, real: string): string => shownMe.get(target) ?? real;
@@ -4858,7 +4861,7 @@ const main = async (): Promise<void> => {
           name: shown(p.target, settleName(wizards, chatNameOf(cfg, p.target), p.target)),
           description: w?.description ?? "",
           chat: chatNameOf(cfg, p.target) || p.chat,
-          cwd: snapshotWizardCwd(p.cwd, identityWorkspaceOf(wizards, p.target), w?.workspace),
+          cwd: snapshotWizardCwd(p.cwd, workspaceOf(p.target), w?.workspace),
           model: p.model,
           ...((e) => (e ? { effort: e } : {}))(mirrorStore.get(p.target)?.effort),
           cli: p.cli,
@@ -4898,7 +4901,7 @@ const main = async (): Promise<void> => {
           name: shown(w.target, settleName(wizards, chatNameOf(cfg, w.target), w.target)),
           description: w.description,
           chat: chatNameOf(cfg, w.target),
-          cwd: snapshotWizardCwd(identityWorkspaceOf(wizards, w.target), w.workspace), model: "", cli: "",
+          cwd: snapshotWizardCwd(workspaceOf(w.target), w.workspace), model: "", cli: "",
           busy: false, alive: false,
           ...(startingOf(w.target) ? { starting: true } : {}),
           ...(w.node ? { remote: remoteFactOf(w.node) } : {}),
@@ -5998,7 +6001,7 @@ const main = async (): Promise<void> => {
           return;
         }
         const v = hub.append(roomId, { author: DAEMON, kind: "reply", re: [turn],
-          text: "[corps] " + displayName(self) + " 撤回了这件", status: "canceled", statusGiven: true, origin: "daemon" });
+          text: SYSTEM_HEAD + displayName(self) + " 撤回了这件", status: "canceled", statusGiven: true, origin: "daemon" });
         const busy = !(await m.idleNow(target));
         const esc = busy ? await m.interruptPane(target) : undefined;
         json(res, 200, {

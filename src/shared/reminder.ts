@@ -9,7 +9,7 @@
 // 由 REMINDER_KINDS 约束、renderTail 拼出。不嵌套、不另起 tag 名、属性不塞 JSON、不打版本号: 有没有 `msg`
 // 本身就分得出新旧。
 //
-// reminder **不是路由的真相来源**: 去向 / 放行闸 / 追述 / GC 只读 router 的 journal; 这里是
+// reminder **不是路由的真相来源**: 去向 / 放行闸 / 追述 / GC 只读 room 账本 (router journal 已退役); 这里是
 // 给模型的快照, 与 mirror / chat-log 认出处的回读。会过期的派生量 (行状态、是否追述) 不写成属性。
 //
 // 退役并忽略的: receipt-delivery (包括 event), 派活信封的 event / quiet / act / deadline,

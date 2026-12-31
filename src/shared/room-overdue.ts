@@ -30,7 +30,7 @@ export const settledHumanDuty = (d: Duty, openChild: (msgId: string) => boolean)
 
 /** 逾期提醒的「收齐了」措辞: 人话账、派出过件、而 (到这一步) 没有一个还开着 —— 该收口了, 别再 progress。 */
 export const SETTLED_REMIND_TEXT = (msg: string): string =>
-  `[corps] ${msg} 派出的件都交代了, 这条还没关: 该 done 就 chat_reply done (写清做成了什么), 别再只回 progress; 确实还有没做完的, 正文里写清差什么`;
+  `${SYSTEM_HEAD}${msg} 派出的件都交代了, 这条还没关: 该 done 就 chat_reply done (写清做成了什么), 别再只回 progress; 确实还有没做完的, 正文里写清差什么`;
 
 // 它们 room 里非 daemon 行对它们的回应 (含子件 done 关账那一刻) 以及孙辈的同类活动, 都并入 lastActivity
 // (`descendantActivityOf`, 跨 room 由调用方建一次索引传进来); 子件也静止超时才照常提醒。
@@ -46,6 +46,7 @@ export const SETTLED_REMIND_TEXT = (msg: string): string =>
 // `backoff` (30→60→120); 连续催了 `maxReminds` 次后不再唤醒 holder, 改落**一次** group 行 (hit.exhausted: 「球可能不在 .X 手里」)。
 // 第 1 次 remind 照旧 remindMs。backoff ≤ 1 = 不退避, maxReminds 0 = 不设上限。
 import { DAEMON, HOST_SLOT, MAX_LINEAGE_DEPTH, afterSatisfied, holderOf, openDuties, sameWho, whoKey, type Duty, type MsgRow, type OpenChildDuty, type RoomState, type Who } from "./room.js";
+import { SYSTEM_HEAD } from "./brand-ids.js";
 
 export type OverdueLevel = "remind" | "group" | "close";
 export interface OverdueThresholds { remindMs: number; groupMs: number; backoff?: number; maxReminds?: number; humanMaxReminds?: number; humanCloseMs?: number; zombieMs?: number }

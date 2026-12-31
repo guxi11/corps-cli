@@ -17,6 +17,7 @@ import { answerWorkspaceTrust, parseTmuxVersion, runTmux, trustWorkspace } from 
 import { startupConfirmation } from "../shared/workspace-trust.js";
 import { resolveCliBackend } from "../shared/cli-backends.js";
 import { sleep } from "../shared/std.js";
+import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 
 
 // One rate-limit bar from the panel. `label` is verbatim from the header
@@ -198,7 +199,7 @@ const headingFor = (label: string): string => {
 };
 
 export const renderQuotaReport = (r: QuotaReport): string => {
-  const out: string[] = ["[corps] 📊 真实额度 · Claude Code /usage"];
+  const out: string[] = [SYSTEM_HEAD + "📊 真实额度 · Claude Code /usage"];
 
   for (const l of r.limits) {
     out.push("", headingFor(l.label), `  ${bar20(l.pct)} **${l.pct}%**`);

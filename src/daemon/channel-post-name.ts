@@ -4,6 +4,7 @@
 // 提示不单独唤醒领主: 它是领主被人话唤醒那次注入末尾的一次性 hint (wake-tail.ts 的 postNamePart),
 // 提示一经渲染就落一条不唤醒、对人隐藏的 trigger 行作去重标记 (一帖一次, 重启 / reload 不重发)。
 import { POST_NAME_SYS, rowText, type RoomState } from "../shared/room.js";
+import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 
 /** 标记行的机器语义 (去重 / 查账用): 一个 room 最多一条 = 只提示一次; 人在 web 上看不到它 (isPostNameMarker)。 */
 export { POST_NAME_SYS };
@@ -22,4 +23,4 @@ export const postNameHintText = (room: string): string =>
   + "已有显式名字时会被忽略。只做这一次, 不要为此在频道里发言或回复; 本轮仍照常回应人的话。";
 
 /** 去重标记行的正文 (只给 room_read / 账本读者看, 不唤醒谁)。 */
-export const postNameMarkerText = "[corps] 已提示领主给本帖起短名 (一次性)";
+export const postNameMarkerText = SYSTEM_HEAD + "已提示领主给本帖起短名 (一次性)";

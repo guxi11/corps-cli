@@ -5,6 +5,7 @@
 // trigger 标记行 (ROOM_NAME_SYS) 作去重; 重启 / reload 后读账本仍只提示一次。
 import { ROOM_NAME_SYS, rowText, type RoomState } from "../shared/room.js";
 import { webShownTitle } from "../shared/web-room.js";
+import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 
 export { ROOM_NAME_SYS };
 
@@ -24,4 +25,4 @@ export const roomNameHintText = (room: string): string =>
   + "只做这一次, 本轮仍照常回应。";
 
 /** 去重标记行的正文 (只给 room_read / 账本读者看, 不唤醒谁, rolepage 不显示)。 */
-export const roomNameMarkerText = "[corps] 已提示成员给本 room 起名 (一次性)";
+export const roomNameMarkerText = SYSTEM_HEAD + "已提示成员给本 room 起名 (一次性)";

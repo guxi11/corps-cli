@@ -18,6 +18,7 @@ import { json, readBody, type Handler } from "./http.js";
 import { planMedia, kindOf, type SendMedia, type MediaKind } from "./media.js";
 import { wizardStore } from "./wizard.js";
 import { WX_MEDIA_MAX, type BindView, type Weixin, type WxAccount, type WxMediaKind } from "./weixin.js";
+import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 
 // ── 命令解析 (纯) ────────────────────────────────────────────────────
 export type WxCommand = { verb: "list" } | { verb: "bind"; name: string } | { verb: "code"; code: string } | { verb: "unbind"; arg: string } | { verb: "help" };
@@ -49,7 +50,7 @@ const ago = (t?: number): string => {
 
 export const renderAccounts = (cfg: Config, xs: readonly WxAccount[]): string =>
   xs.length === 0
-    ? "[corps] 还没有绑定微信。"
+    ? SYSTEM_HEAD + "还没有绑定微信。"
     : [
       `*微信 ClawBot* (${xs.length}/${cfg.weixin.maxAccounts}${cfg.weixin.enabled ? "" : " · ⚠️ 通道未开启"})`,
       ...xs.map((a, i) => {
@@ -173,24 +174,24 @@ export const makeWxCommands = (d: CmdDeps) => async (ctx: WxCmdCtx, cmd: WxComma
   const { cfg, wx } = d;
   if (!isWxAdmin(cfg, ctx.sender)) {
     d.log.info({ sender: ctx.sender, chat: ctx.chat, admins: wxAdmins(cfg) }, "/wx rejected: not an admin");
-    return ctx.reply(`[corps] \`/wx\` 只有审批人能用 (approval.approvers; 空则 defaultChat 与 allowFrom 里的人), 你是 \`${ctx.sender}\``);
+    return ctx.reply(`${SYSTEM_HEAD}\`/wx\` 只有审批人能用 (approval.approvers; 空则 defaultChat 与 allowFrom 里的人), 你是 \`${ctx.sender}\``);
   }
   if (cmd.verb === "help") return ctx.reply(HELP);
   if (cmd.verb === "list") return ctx.reply(renderAccounts(cfg, wx.list()));
   if (cmd.verb === "bind") {
-    if (!cfg.weixin.enabled) return ctx.reply("[corps] 微信通道未开启: 先 `config({path:\"weixin.enabled\", value:true})` (放权项, 会推卡确认), reload 后再 `/wx bind`");
+    if (!cfg.weixin.enabled) return ctx.reply(SYSTEM_HEAD + "微信通道未开启: 先 `config({path:\"weixin.enabled\", value:true})` (放权项, 会推卡确认), reload 后再 `/wx bind`");
     const r = wx.startBind(ctx.sender, cmd.name, wecomBindSink(d, ctx.chat), ctx.chat);
-    return r.ok ? undefined : ctx.reply(`[corps] ${r.reason}`);
+    return r.ok ? undefined : ctx.reply(`${SYSTEM_HEAD}${r.reason}`);
   }
   if (cmd.verb === "code") {
     const r = wx.submitCode(ctx.sender, cmd.code);
-    return ctx.reply(r.ok ? "🔢 配对码已提交, 校验中…" : `[corps] ${r.reason}`);
+    return ctx.reply(r.ok ? "🔢 配对码已提交, 校验中…" : `${SYSTEM_HEAD}${r.reason}`);
   }
   const a = pickAccount(cfg, wx.list(), cmd.arg);
-  if (!a) return ctx.reply(`[corps] 认不出要解绑哪个: \`${cmd.arg || "(空)"}\`\n\n${renderAccounts(cfg, wx.list())}`);
+  if (!a) return ctx.reply(`${SYSTEM_HEAD}认不出要解绑哪个: \`${cmd.arg || "(空)"}\`\n\n${renderAccounts(cfg, wx.list())}`);
   const r = wx.unbind(a.chatId);
   if (r.ok) revokeAllow(cfg, d.sourcePath, a.chatId);
-  return ctx.reply(r.ok ? `🗑️ 已解绑 \`${chatNameOf(cfg, `chat:${a.chatId}`) || a.chatId}\` (群聊、成员与记录保留; 微信客户端里那个对话可能还在, 但已无人应答)` : `[corps] ${r.reason}`);
+  return ctx.reply(r.ok ? `🗑️ 已解绑 \`${chatNameOf(cfg, `chat:${a.chatId}`) || a.chatId}\` (群聊、成员与记录保留; 微信客户端里那个对话可能还在, 但已无人应答)` : `${SYSTEM_HEAD}${r.reason}`);
 };
 
 // inbound 的 gate 只认这一个钩子, 不改 installInboundRouter 的签名。

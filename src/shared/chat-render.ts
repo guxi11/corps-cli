@@ -20,7 +20,7 @@ import { SPEAKER_KIT } from "./session-label.js";
 import { escHtml as stdEscHtml } from "./std.js";
 import { makeHighlight } from "./highlight.js";
 import { makeAnsi } from "./ansi.js";
-import { DEFAULT_TIER, TIER_EMOJI, tierEmoji } from "./brand-ids.js";
+import { DEFAULT_TIER, SYSTEM_AUTHORS, TIER_EMOJI, WEB_CSRF_HEADER, tierEmoji } from "./brand-ids.js";
 import { needState } from "./need-view.js";
 import { packageVersion } from "./skill-sync.js";
 
@@ -69,7 +69,9 @@ const KIT: Asset = ((body) => ({ body, type: "text/javascript", etag: `W/"${crea
     `  var _hl = makeHighlight(escHtml);\n` +
     `  var _an = makeAnsi(escHtml);\n` +
     `${Object.entries(KIT_FNS).map(([k, f]) => `  var ${k} = ${f.toString()};`).join("\n")}\n` +
-    `  return { ${Object.keys(KIT_FNS).map((k) => `${k}: ${k}`).join(", ")}, highlightCode: _hl.highlightCode, langFromPath: _hl.langFromPath, ansiToHtml: _an.ansiToHtml };\n})();\n`,
+    // 品牌标识 (写路由的 CSRF 头名、各代系统作者 id) 同样从 brand-ids 注入, chat.js 里不写品牌字面量。
+    `  return { ${Object.keys(KIT_FNS).map((k) => `${k}: ${k}`).join(", ")}, highlightCode: _hl.highlightCode, langFromPath: _hl.langFromPath, ansiToHtml: _an.ansiToHtml, ` +
+    `csrfHeader: ${JSON.stringify(WEB_CSRF_HEADER)}, systemAuthors: ${JSON.stringify(SYSTEM_AUTHORS)} };\n})();\n`,
 );
 
 export const chatScript = (): Asset => {

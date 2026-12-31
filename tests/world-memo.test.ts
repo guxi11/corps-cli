@@ -121,6 +121,16 @@ const run = async (): Promise<void> => {
   assert.notEqual(wa.etag, wc.etag);
   // 缓存回来还是各自的视角
   assert.equal((await world("id=t1&role=alice")).self, w6.self);
+  // 同一视角的不同写法 (名字 / target / 大小写) 共用一份: 键是 pickRole 解析后的 self, 不是原始 role 串
+  const byTarget = await world("id=t1&role=" + encodeURIComponent("chat:wrG#guide"));
+  const byFold = await world("id=t1&role=Alice");
+  assert.equal(byTarget.self, w6.self);
+  assert.equal(byTarget.at, w6.at, "role=<target> 命中 role=alice 的缓存");
+  assert.equal(byFold.at, w6.at, "role=Alice 命中同一份");
+  // 解析不出的 role 退回票据落点 = 与它同一视角, 也共用
+  const lost = await world("id=t1&role=nobody");
+  assert.equal(lost.self, "chat:wrG#guide");
+  assert.equal(lost.at, w6.at, "退回落点的视角共用缓存");
 
   // 9. 分段省略: 内容变了但某些大块没变 → have 对得上的块不再传, same 点名; 对不上 / 认不得的照传
   const base = await world("id=t1&role=alice");

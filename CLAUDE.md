@@ -21,7 +21,9 @@ npm run dev:cli      # tsx src/cli/init.ts
 
 **Repo layout**: all TypeScript and the browser front end live under `src/{cli,daemon,mcp,shared,svr,web}`; **every bare path in this file and in `docs/` (`daemon/approval.ts`, `shared/home.ts`, `web/chat.js` …) means `src/<that path>`**. Build output keeps `dist/daemon/index.js`, `dist/mcp/relay.js`, `dist/mcp/server.js`, `dist/cli/*.js`, `dist/svr/index.js` as load-bearing entry paths (service templates, pane MCP configs, bins) — don't move them. `web/*` is not compiled. At the root on purpose: `cli/corps.sh`, `hooks/`, `scripts/`, `deploy/`, `tests/`, `site/`, `skills/`. corps registers no global Claude plugin / marketplace (no `plugin/`, no `.claude-plugin/`). Details: [docs/dev/arch/repo.md](docs/dev/arch/repo.md).
 
-Tests are individual assertion scripts under `tests/`; there is no `npm test` script. Run relevant TypeScript scripts with `npx tsx tests/<name>.test.ts` after checking prerequisites. Typechecking excludes tests. Documentation changes require link and command review.
+Tests are individual assertion scripts under `tests/`; there is no `npm test` script. Run relevant scripts with `npx tsx tests/<name>` — `.mjs` too (several import `.ts` sources, which bare `node` cannot resolve); browser dom tests (`tests/*.dom.mjs`) also need playwright and `LD_LIBRARY_PATH=$HOME/.cache/corps-shot-libs/root/usr/lib/x86_64-linux-gnu` ([docs/dev/arch/web.md](docs/dev/arch/web.md)); tests that read config set `CORPS_HOME` to a temp dir. The full suite has no known failures — any new red is a regression. Typechecking excludes tests. `tests/brand-literals.test.ts` guards the brand rule below. Documentation changes require link and command review: run `node scripts/check-doc-links.mjs` (exit 0 = no dead links).
+
+**Dev scripts**: `node scripts/commit-own.mjs -m <msg> <path>…` commits only your own files from a shared worktree / index (private index from HEAD, CAS onto HEAD, runs tsc; `--patch` when a file mixes others' hunks); `node scripts/integrate.mjs [--land] <branch…>` merges parallel `wt/<slug>` worktree branches in a throwaway integration worktree, then typechecks and runs the affected tests ([docs/design/worktree-parallel.md](docs/design/worktree-parallel.md)); `node scripts/check-doc-links.mjs` checks relative doc links and `docs/…` paths cited in code.
 
 Local dev loop:
 ```bash
@@ -105,8 +107,8 @@ Background reading for humans: [docs/design/architecture.md](docs/design/archite
 
 ## Project conventions
 
-`rules/chat.md` and `rules/code.md` (loaded from `~/develop/Guxi11/aiconfig/rules/`) take precedence over generic style. Highlights enforced in this codebase:
+`rules/chat.md` and `rules/code.md` (injected by modeck from `~/develop/aiconfig/rules/`) take precedence over generic style; in this repo `rules/corps.md` overrides `chat.md` where they disagree (this file and the corps charter win; no auto-commit; CHANGELOG / tests / docs are part of the job). Highlights enforced in this codebase:
 - Functional first: `map`/`filter`/`reduce`, deep-merge by recursion, immutable transforms; side effects pushed to module boundaries (file IO in `shared/`, child_process in bridges, network in `ws.ts` / `http.ts`).
-- One function = one sentence. Helpers like `extractText`, `renderInput`, `decodeKey` are pure and testable in isolation; the IO-bearing functions wire them together.
+- One function = one sentence. Helpers like `summarizeUnknown`, `renderInput`, `decodeKey` (all in `daemon/approval.ts`) are pure and testable in isolation; the IO-bearing functions wire them together.
 - Comments in source files lean toward "why" (subtle invariants like the dual `event_key` path in `approval.ts`, the 5s update window, the dedup ring buffer). Preserve them on edits.
 - Errors should never break the workflow: `approval.fallbackOnError` defaults to `ask`, a hook that can't reach the daemon answers nothing — the CLI's own permission flow decides, never `allow` (see Hook + sync); other hook failures emit `ask`, every WeCom send is wrapped in try/catch that logs and continues.

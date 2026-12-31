@@ -6,6 +6,7 @@ import { ConfigSchema } from "../src/shared/config.js";
 import { installInboundRouter } from "../src/daemon/inbound.js";
 import { renderSyncReport } from "../src/daemon/cfg-sync.js";
 import { renderAccounts } from "../src/daemon/weixin-cmd.js";
+import { SYSTEM_HEAD } from "../src/shared/brand-ids.js";
 
 // Run the production reply closures with controlled transports, avoiding tmux
 // or live sessions.
@@ -73,7 +74,7 @@ assert.match(await run("/model"), /当前无活会话.*默认模型/);
 assert.equal(spawned.length, spawnedBefore, "/model never spawns or injects");
 
 const sessions = closure(inbound, "const renderSessionsList =", "// /peers —");
-const renderSessions = new Function(transpile(`${sessions}\nreturn renderSessionsList;`))();
+const renderSessions = new Function("SYSTEM_HEAD", transpile(`${sessions}\nreturn renderSessionsList;`))(SYSTEM_HEAD);
 assert.equal(renderSessions([], ""), "[corps] 未发现正在运行的 Agent 会话");
 assert.equal(renderSessions([{ cli: "codex", label: "👮", sessionId: "12345678abcdef", cwd: "/repo/current" }], "12345678abcdef"),
   "[corps] 正在运行的会话：\n👮 `12345678` current ⬅️ 当前");

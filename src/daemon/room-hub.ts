@@ -31,6 +31,7 @@ import type { DeliveryEvent } from "./delivery-log.js";
 import { sleep } from "../shared/std.js";
 import { buildOpenChildren, settledHumanDuty, STATUS_GUIDE } from "../shared/room-overdue.js";
 import { parseThreadRoomId } from "../shared/topic-room.js";
+import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 
 /** gone = 目标没有任何会话绑定 (stop_wizard end / /kill 丢掉了它): 重试也贴不进去, 要有人重生或改派。
  *  唯一例外是先过 coldStart (帖子 / 频道 room 只落记录的分身, 第一次唤醒时由它起会话)。
@@ -133,15 +134,15 @@ interface TurnWake { rooms: Set<string>; msgs: Set<string>; replied: Set<string>
   wrote: number }
 
 export const REMIND_TEXT = (ids: readonly string[]): string =>
-  "[corps] 你这一轮被唤醒处理的 " + ids.join(", ") + " 还没交代 —— 终句不会送到任何人那里。用 chat_reply({re, text, status}) 交代; 不需要答就 chat_reply({re}) 记 passed。";
+  SYSTEM_HEAD + "你这一轮被唤醒处理的 " + ids.join(", ") + " 还没交代 —— 终句不会送到任何人那里。用 chat_reply({re, text, status}) 交代; 不需要答就 chat_reply({re}) 记 passed。";
 
 /** Stop hook 拦截时给模型的话 (同一轮里接着做, 不是新的一轮)。 */
 export const STOP_TEXT = (ids: readonly string[]): string =>
-  "[corps] 结束这一轮之前: 唤醒你的 " + ids.join(", ") + " 还没交代 —— 终句不会送到任何人那里。现在用 chat_reply({re, text, status}) 交代 (" + STATUS_GUIDE + "; 不需要答就 chat_reply({re}) 记 passed), 然后再结束。";
+  SYSTEM_HEAD + "结束这一轮之前: 唤醒你的 " + ids.join(", ") + " 还没交代 —— 终句不会送到任何人那里。现在用 chat_reply({re, text, status}) 交代 (" + STATUS_GUIDE + "; 不需要答就 chat_reply({re}) 记 passed), 然后再结束。";
 
 /** Stop hook 的「收口」提醒 (同一轮里接着做): 它手上 progress 交代过的人话账, 派出的件已全收齐 / 没有在等的件。 */
 export const SETTLED_STOP_TEXT = (ids: readonly string[]): string =>
-  "[corps] 结束这一轮之前: 你回过进展的 " + ids.join(", ") + " 还开着, 而你派出去的件都已交代 (或没有在等的件) —— 做完了就现在 chat_reply({re:[…这几条…], status:\"done\", text}) 一并关掉 (re 可以写数组); 还在等人回话 / 等别人就不用管, 这条只提醒一次。";
+  SYSTEM_HEAD + "结束这一轮之前: 你回过进展的 " + ids.join(", ") + " 还开着, 而你派出去的件都已交代 (或没有在等的件) —— 做完了就现在 chat_reply({re:[…这几条…], status:\"done\", text}) 一并关掉 (re 可以写数组); 还在等人回话 / 等别人就不用管, 这条只提醒一次。";
 
 /** 判忙多久算「不是这一轮」: 正常一轮的收口在秒级到分钟级, 5 分钟还贴不进去就只可能是
  *  探测误判或会话本身卡住 (2026-11-27 实测: 一次 handoff 卡死连带 5 条唤醒静默 12 分钟,
@@ -363,7 +364,7 @@ export const createRoomHub = (p: HubPorts) => {
       && afterSatisfied(row.after, closedDoneAnywhere)) {
       append(room, {
         author: DAEMON, kind: "trigger", origin: "daemon", sys: "amended", to: [holder], re: [draft.msg],
-        text: "[corps] " + p.nameOf(draft.by) + " 改了你名下的 " + draft.msg + " (" + v.changed.map((c) => ({ text: "正文", after: "前置", to: "改派给你" })[c]).join(" / ") + "), 现在的全文:\n" + row.text,
+        text: SYSTEM_HEAD + p.nameOf(draft.by) + " 改了你名下的 " + draft.msg + " (" + v.changed.map((c) => ({ text: "正文", after: "前置", to: "改派给你" })[c]).join(" / ") + "), 现在的全文:\n" + row.text,
       }, { budget: Number.MAX_SAFE_INTEGER });
     }
     if (v.changed.includes("after")) reconcileAfter({ only: [draft.msg] });
@@ -567,7 +568,7 @@ export const createRoomHub = (p: HubPorts) => {
           if (!state(room)) continue;
           append(room, {
             author: DAEMON, kind: "system", origin: "daemon",
-            text: "[corps] " + p.nameOf({ kind: "wizard", id: uid }) + " 判忙已 " + Math.round(stuckMs / 60_000)
+            text: SYSTEM_HEAD + p.nameOf({ kind: "wizard", id: uid }) + " 判忙已 " + Math.round(stuckMs / 60_000)
               + " 分钟, 唤醒 (" + msgs.join(", ") + ") 一直投不进去 —— 已强制 Esc 后投递; 若它仍不动, 用 spawn 同名重生它",
           });
         }
@@ -694,12 +695,12 @@ export const createRoomHub = (p: HubPorts) => {
         const ended = p.endedOf?.(p.wizardOf(uid)?.target ?? "") ?? false;
         const name = p.nameOf(who);
         const text = kind === "refused"
-          ? "[corps] " + name + " 的回复被 safety classifier 拦下了 (同一段上下文再投也会被拦), " + d.msg + " 暂时投不进去 (" + uid + "): 已停止重投、没有 Esc; 要换一个干净上下文的会话才能继续 —— 需要人确认后重生它 (不会自动重生)"
+          ? SYSTEM_HEAD + name + " 的回复被 safety classifier 拦下了 (同一段上下文再投也会被拦), " + d.msg + " 暂时投不进去 (" + uid + "): 已停止重投、没有 Esc; 要换一个干净上下文的会话才能继续 —— 需要人确认后重生它 (不会自动重生)"
           : kind === "modal"
-          ? "[corps] " + name + " 停在 CLI 原生确认框等待确认, " + d.msg + " 投不进去 (" + uid + "): 请到 tmux 里处理该确认框 (或 /stop 取消当前操作) 后再试"
+          ? SYSTEM_HEAD + name + " 停在 CLI 原生确认框等待确认, " + d.msg + " 投不进去 (" + uid + "): 请到 tmux 里处理该确认框 (或 /stop 取消当前操作) 后再试"
           : kind === "exhausted"
-            ? "[corps] " + name + " 连续 " + DELIVERY_FAIL_MAX_ATTEMPTS + " 次投递失败, " + d.msg + " 投不进去 (" + uid + "): 检查它的会话 / pane 是否能恢复, 或用 spawn 同名重生 / 改派别人"
-            : "[corps] " + name + (ended ? " 已被结束 (endedAt)" : " 没有会话")
+            ? SYSTEM_HEAD + name + " 连续 " + DELIVERY_FAIL_MAX_ATTEMPTS + " 次投递失败, " + d.msg + " 投不进去 (" + uid + "): 检查它的会话 / pane 是否能恢复, 或用 spawn 同名重生 / 改派别人"
+            : SYSTEM_HEAD + name + (ended ? " 已被结束 (endedAt)" : " 没有会话")
               + ", " + d.msg + " 投不进去 (" + uid + "): " + (ended ? "用 spawn 同名重生它, 或改派别人" : "用 spawn 重新起它, 或改派别人");
         append(room, {
           author: DAEMON, kind: "system", origin: "daemon", sys: "undelivered", re: [d.msg],
@@ -852,7 +853,7 @@ export const createRoomHub = (p: HubPorts) => {
       append(o.room, {
         author: DAEMON, kind: "system", origin: "daemon", sys: "undelivered", re: [o.msg],
         ...(o.asker.kind !== "daemon" ? { to: [o.asker] } : {}),
-        text: "[corps] " + p.nameOf(who) + " 被提醒后仍没有交代 " + o.msg + " (" + uid + ")",
+        text: SYSTEM_HEAD + p.nameOf(who) + " 被提醒后仍没有交代 " + o.msg + " (" + uid + ")",
       });
     }
   };
@@ -1096,7 +1097,7 @@ export const createRoomHub = (p: HubPorts) => {
     const stillOpen = new Set(states.flatMap((s) => openDuties(s).map((d) => d.msg)));
     for (const t of cascadeTargets(states, roots.filter((r) => !stillOpen.has(r)))) {
       const wake = t.holders.filter((h) => h.kind === "wizard" && !sameWho(h, by));
-      const text = "[corps] 上游 duty " + t.parent + " 已被 " + byName + " 取消" + (why.trim() ? " (" + why.trim().slice(0, 120) + ")" : "")
+      const text = SYSTEM_HEAD + "上游 duty " + t.parent + " 已被 " + byName + " 取消" + (why.trim() ? " (" + why.trim().slice(0, 120) + ")" : "")
         + ", 这条 (" + t.msg + ") 沿 for 血缘随之取消: 不用再做了, 手上的进展按需留作记录。";
       // 人名下的子件 (还在等他回话的 need) 被静默关掉他会白答 / 一直挂着疑惑: 有人持账就让这一行照常镜像出去 (绑定 room 才真发; dm / adhoc 本就只在 rolepage),
       // 与 stale-gc 对人问的账同一规矩; 纯 wizard 持账仍不镜像。

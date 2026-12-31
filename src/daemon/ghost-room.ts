@@ -7,6 +7,7 @@
 //   · 引导离群 + 收掉引导会话/身份 + 清在途引导状态。
 // 只有 kind=wecom-group、未绑进别的 room、且 guide 还是成员的 room 才算幽灵 (存量帖子 room 不动)。
 import { DAEMON, leaveOps, openDuties, whoKey, type Draft, type JudgeCtx, type RoomOp, type RoomState, type Verdict, type Who } from "../shared/room.js";
+import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 
 export interface GhostRoomDeps {
   roomOf: (id: string) => RoomState | undefined;
@@ -26,7 +27,7 @@ export interface GhostRoomDeps {
   log?: (info: Record<string, unknown>, msg: string) => void;
 }
 
-export const GHOST_HEAL_TEXT = "[corps] 这条帖子已与频道配对: 本群 room 是配对超时误生的引导房, 自动收掉";
+export const GHOST_HEAL_TEXT = SYSTEM_HEAD + "这条帖子已与频道配对: 本群 room 是配对超时误生的引导房, 自动收掉";
 
 export const healGhostRoom = (base: string, deps: GhostRoomDeps): boolean => {
   if (!base.startsWith("chat:")) return false;

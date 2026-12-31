@@ -7,7 +7,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, extname, join, sep } from "node:path";
 import type { Logger } from "pino";
 import { webCfgOf, type Config } from "../shared/config.js";
-import { WEB_COOKIE, WEB_CSRF_HEADER } from "../shared/brand-ids.js";
+import { SYSTEM_HEAD, WEB_COOKIE, WEB_CSRF_HEADER } from "../shared/brand-ids.js";
 import { isControlRequest, trustedPeerOf } from "../shared/web-forward.js";
 import { allowFromOf } from "../shared/instance-policy.js";
 import { expandHome } from "../shared/paths.js";
@@ -462,7 +462,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
         catch (e) { deps.log.warn({ err: (e as Error).message, room }, "web: slash 执行失败"); }
       }
       if (!handled) {
-        deps.append(room, { author: DAEMON, kind: "system", text: "[corps] 这个房间还没有可执行斜杠命令的成员会话", origin: "daemon", sys: "web-slash" });
+        deps.append(room, { author: DAEMON, kind: "system", text: SYSTEM_HEAD + "这个房间还没有可执行斜杠命令的成员会话", origin: "daemon", sys: "web-slash" });
       }
       stamps.set(s.hash, [...(stamps.get(s.hash) ?? []).filter((x) => now() - x < 60_000), now()]);
       reply(res, 200, { ok: true, command: true });

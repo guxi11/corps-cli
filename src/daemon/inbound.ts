@@ -14,7 +14,7 @@ import { parseForeignThreadId } from "../shared/topic-room.js";
 import type { WSClient, WsFrame, TextMessage, ImageMessage, MixedMessage, FileMessage, VideoMessage, VoiceMessage, BaseMessage, QuoteContent } from "@wecom/aibot-node-sdk";
 import { attachmentLine, inboxName, saveToInbox, sniffExt } from "./media.js";
 import type { Logger } from "pino";
-import { BRAND_EMOJI, BUILTIN_BOT_NAMES } from "../shared/brand-ids.js";
+import { BRAND_EMOJI, BUILTIN_BOT_NAMES, SYSTEM_HEAD } from "../shared/brand-ids.js";
 import { type Config } from "../shared/config.js";
 import type { MirrorBridge, MirrorDispatchArgs } from "./mirror-bridge.js";
 import type { SessionDirectory, SessionControl, SessionStatus, PaneOps, SessionLifecycle, CardHooks } from "./session/views.js";
@@ -227,9 +227,9 @@ export const renderModelReply = (text: string, who: string, info: ModelInfo, def
   const name = displayName(who) || tagOf(who) || who;
   const hasArg = text.trim().split(/\s+/).length > 1;
   const tip = hasArg ? " · /model 不切换, 换模型请让成员用 set_model 或改 config" : "";
-  if (!info) return `[corps] .${name} 当前无活会话${defaultCli ? `, 新会话用 ${defaultCli} 默认模型 (config 的 tiers 可按档固定)` : ""}${tip}`;
+  if (!info) return `${SYSTEM_HEAD}.${name} 当前无活会话${defaultCli ? `, 新会话用 ${defaultCli} 默认模型 (config 的 tiers 可按档固定)` : ""}${tip}`;
   const model = (info.jsonlPath ? lastModel(info.jsonlPath) : "") || info.model || "CLI 默认 (本会话还没发过言)";
-  return `[corps] .${name} 当前模型: ${model} · effort ${info.effort || "默认"} · cli ${info.cli}${tip}`;
+  return `${SYSTEM_HEAD}.${name} 当前模型: ${model} · effort ${info.effort || "默认"} · cli ${info.cli}${tip}`;
 };
 const isHelpCommand =(text: string): boolean => /^\/(?:help|\?|h)$/i.test(text.trim());
 
@@ -324,7 +324,7 @@ const parseSessionsCommand = (text: string): { arg: string } | undefined => {
 // Render the scanned session list into a WeCom-friendly markdown block. The
 // session currently mirrored to this chat's target (if any) is flagged.
 const renderSessionsList = (sessions: SessionInfo[], currentSid: string): string => {
-  if (sessions.length === 0) return "[corps] 未发现正在运行的 Agent 会话";
+  if (sessions.length === 0) return SYSTEM_HEAD + "未发现正在运行的 Agent 会话";
   // Only annotate the CLI when the list actually spans more than one — with a
   // single backend the tag is pure noise on every row.
   const mixed = new Set(sessions.map((s) => s.cli)).size > 1;
@@ -335,7 +335,7 @@ const renderSessionsList = (sessions: SessionInfo[], currentSid: string): string
     return `${s.label || BRAND_EMOJI} \`${s.sessionId.slice(0, 8)}\` ${dir}${cli}${here}`;
   });
   return [
-    "[corps] 正在运行的会话：",
+    SYSTEM_HEAD + "正在运行的会话：",
     ...lines,
   ].join("\n");
 };
@@ -353,7 +353,7 @@ const dirOf = (p: PeerInfo): string => p.cwd.replace(/^.*\//, "") || p.cwd;
 // they actually differ. Rows are blank-line separated so a wrapped summary can't
 // visually merge into the next peer.
 const renderPeers = (peers: PeerInfo[], chatName: string): string => {
-  if (peers.length === 0) return "[corps] 本聊天还没有成员。";
+  if (peers.length === 0) return SYSTEM_HEAD + "本聊天还没有成员。";
   const reg = wizardStore();
   const dirs = uniq(peers.map(dirOf));
   const clis = uniq(peers.map((p) => p.cli));
@@ -385,7 +385,7 @@ const renderPeers = (peers: PeerInfo[], chatName: string): string => {
   });
   const named = chatName || peers.find((p) => p.chat)?.chat || "";
   return [
-    `[corps] 本聊天${named ? ` \`${named}\`` : ""}的成员 · ${peers.length} 个${shared.length ? ` · ${shared.join(" · ")}` : ""}`,
+    `${SYSTEM_HEAD}本聊天${named ? ` \`${named}\`` : ""}的成员 · ${peers.length} 个${shared.length ? ` · ${shared.join(" · ")}` : ""}`,
     "",
     ...rows,
   ].join("\n");
@@ -784,7 +784,7 @@ export const installInboundRouter = (
   // "created + cwd" bubble. Only failures produce user-facing text.
   const spawnSession = async (who: string, silent?: boolean, model?: string, cwd?: string): Promise<{ err?: string }> => {
     const r = await bridge.newSession(who, displayName(who) || tagOf(who) || who, { silent, model, ...(cwd ? { cwd } : {}) });
-    return r.ok ? {} : { err: `[corps] /new failed: ${r.reason ?? "unknown"}` };
+    return r.ok ? {} : { err: `${SYSTEM_HEAD}/new failed: ${r.reason ?? "unknown"}` };
   };
 
   // 同一 wizard 的两条消息会并发落进 gate,双双判定「未附着」→ 双 spawn,后者
@@ -918,7 +918,7 @@ export const installInboundRouter = (
       try {
         body = renderUsageReport(computeUsage());
       } catch (e) {
-        body = `[corps] /cost failed: ${(e as Error).message}`;
+        body = `${SYSTEM_HEAD}/cost failed: ${(e as Error).message}`;
       }
       await replyText(frame, msg, who, body);
       return { stop: true };
@@ -939,8 +939,8 @@ export const installInboundRouter = (
       let body: string;
       if (!mirror) {
         body = audit.name
-          ? `[corps] /audit: 未找到 \`.${audit.name}\` 对应的 Agent 会话。`
-          : `[corps] /audit: 未找到 ${who} 绑定的 Agent 会话。先 \`/new\` 或用 \`corps mirror\` 绑定后再试。`;
+          ? `${SYSTEM_HEAD}/audit: 未找到 \`.${audit.name}\` 对应的 Agent 会话。`
+          : `${SYSTEM_HEAD}/audit: 未找到 ${who} 绑定的 Agent 会话。先 \`/new\` 或用 \`corps mirror\` 绑定后再试。`;
       } else {
         try {
           body = computeAuditReport({
@@ -948,7 +948,7 @@ export const installInboundRouter = (
             jsonlPath: mirror.jsonlPath,
           });
         } catch (e) {
-          body = `[corps] /audit failed: ${(e as Error).message}`;
+          body = `${SYSTEM_HEAD}/audit failed: ${(e as Error).message}`;
         }
       }
       await replyText(frame, msg, who, body);
@@ -1010,7 +1010,7 @@ export const installInboundRouter = (
     const meRefusal = meNameRefusal({ kind: wizardStore()?.get(who)?.kind, meOwner: dmOwnerOf(who), speaker });
     if (meRefusal) {
       log.warn({ from: speaker, who }, "drop: .me of someone else");
-      await replyText(frame, msg, who, `[corps] ${meRefusal}`);
+      await replyText(frame, msg, who, `${SYSTEM_HEAD}${meRefusal}`);
       return { stop: true };
     }
     /** 目标成员有主且发话人既非主人也非运营者 → 拒 (/new .x /stop .x /kill); 未生效 = 放行。 */
@@ -1031,7 +1031,7 @@ export const installInboundRouter = (
         : { ok: false as const, reason: "room 接线还没就绪, 稍后再试" };
       log.info({ who, op: notice.op, ok: r.ok }, "/notice");
       // 成功时群里已有 daemon 的系统行 (📌 群公告…), 不再另回; 没变化 / 失败才答一句。
-      if (!r.ok) await replyText(frame, msg, who, `[corps] /notice 没生效: ${r.reason}`);
+      if (!r.ok) await replyText(frame, msg, who, `${SYSTEM_HEAD}/notice 没生效: ${r.reason}`);
       else if (!r.changed) await replyText(frame, msg, who, notice.op === "clear" ? "📌 本群本来就没有公告" : "📌 公告没变");
       return { stop: true };
     }
@@ -1043,10 +1043,10 @@ export const installInboundRouter = (
       const id = String(msg.from.userid);
       const names = opts.userNames;
       const cur = names?.nameOf(id) ?? "";
-      const reply = !names ? "[corps] /me 暂不可用"
+      const reply = !names ? SYSTEM_HEAD + "/me 暂不可用"
         : me.op === "show" ? (cur ? `你的名字: ${cur} · \`/me <名字>\` 改 · \`/me clear\` 清` : `你还没设名字 (现在显示为 ${id}) · \`/me <名字>\` 设置`)
         : me.op === "invalid" ? `名字不合法 (1-${USER_NAME_MAX} 个字, 不含换行): ${me.raw.slice(0, 30)}`
-        : (names.set(id, me.op === "clear" ? "" : me.name) ? (me.op === "clear" ? "已清除你的名字" : `好的, 以后叫你 ${me.name}`) : "[corps] 名字没存上, 稍后再试");
+        : (names.set(id, me.op === "clear" ? "" : me.name) ? (me.op === "clear" ? "已清除你的名字" : `好的, 以后叫你 ${me.name}`) : SYSTEM_HEAD + "名字没存上, 稍后再试");
       log.info({ who, op: me.op }, "/me");
       await replyText(frame, msg, who, reply);
       return { stop: true };
@@ -1056,11 +1056,11 @@ export const installInboundRouter = (
     if (chat) {
       const wc = opts.webChat;
       const issuer = { human: String(msg.from.userid), transport: line?.transport ?? "wecom", ...(line?.account ? { account: line.account } : {}) };
-      const body = !wc ? "[corps] /chat 暂不可用"
+      const body = !wc ? SYSTEM_HEAD + "/chat 暂不可用"
         : chat === "invalid" ? "用法: `/chat` 取网页登录码 · `/chat logout` 作废你所有网页登录"
         : !isDm ? "请在**单聊**里发 `/chat` (登录码是凭据, 不在群里发)"
         : chat === "logout" ? `已作废你的 ${wc.logout(issuer)} 个网页登录`
-        : (() => { const r = wc.code(issuer); return r.ok ? r.text : `[corps] 没能签发登录码: ${r.reason}`; })();
+        : (() => { const r = wc.code(issuer); return r.ok ? r.text : `${SYSTEM_HEAD}没能签发登录码: ${r.reason}`; })();
       log.info({ who, op: chat, dm: isDm }, "/chat");
       await replyText(frame, msg, who, body);
       return { stop: true };
@@ -1070,10 +1070,10 @@ export const installInboundRouter = (
     if (attach) {
       const na = opts.nodeAttach;
       const issuer = { human: String(msg.from.userid), transport: line?.transport ?? "wecom", ...(line?.account ? { account: line.account } : {}) };
-      const refusal = !na ? "[corps] /attach 暂不可用"
+      const refusal = !na ? SYSTEM_HEAD + "/attach 暂不可用"
         : attach === "invalid" ? "用法: 在单聊里发 `/attach` 取入网码 (不带参数)"
         : attachIssueRefusal({ dm: isDm, allowed: na.allowed(issuer) });
-      const body = refusal ?? (() => { const r = na!.code(issuer); return r.ok ? r.text : `[corps] 没能签发入网码: ${r.reason}`; })();
+      const body = refusal ?? (() => { const r = na!.code(issuer); return r.ok ? r.text : `${SYSTEM_HEAD}没能签发入网码: ${r.reason}`; })();
       log.info({ who, op: attach, dm: isDm, issued: !refusal }, "/attach");
       await replyText(frame, msg, who, body);
       return { stop: true };
@@ -1088,7 +1088,7 @@ export const installInboundRouter = (
       }
       // 切全机审批模式是全机状态, 不是这个群的事: 生效后只运营者能切 (show 只读, 谁都行)。
       const useRefusal = use === "show" ? "" : operatorOnlyRefusal({ enforced, speaker, operators, what: "/use cli|wecom (切全机审批模式)" });
-      if (useRefusal) { await replyText(frame, msg, who, `[corps] ${useRefusal}`); return { stop: true }; }
+      if (useRefusal) { await replyText(frame, msg, who, `${SYSTEM_HEAD}${useRefusal}`); return { stop: true }; }
       if (use !== "show") writeHookMode(cfg.daemon.stateDir, use);
       const now = readHookMode(cfg.daemon.stateDir);
       const body = now === "cli"
@@ -1126,7 +1126,7 @@ export const installInboundRouter = (
         // monospace bubble (columns stay lined up).
         body = "```\n" + renderQuotaReport(report) + "\n```";
       } catch (e) {
-        body = `[corps] /usage failed: ${(e as Error).message}`;
+        body = `${SYSTEM_HEAD}/usage failed: ${(e as Error).message}`;
         log.error({ who, err: (e as Error).message }, "/usage panel: failed");
       }
       await replyText(frame, msg, who, body);
@@ -1146,7 +1146,7 @@ export const installInboundRouter = (
         return { stop: true };
       }
       const newRefusal = touchRefusal();
-      if (newRefusal) { await replyText(frame, msg, who, `[corps] ${newRefusal}`); return { stop: true }; }
+      if (newRefusal) { await replyText(frame, msg, who, `${SYSTEM_HEAD}${newRefusal}`); return { stop: true }; }
       const { err } = await autoSpawnAndAttach(who, asked, nu.model, speaker);
       if (err) {
         await replyText(frame, msg, who, err);
@@ -1171,10 +1171,10 @@ export const installInboundRouter = (
       // only speak up when a half actually failed — a live pane that refuses
       // Esc is a very different situation from a chat merely stuck on a bubble.
       const stopRefusal = touchRefusal();
-      if (stopRefusal) { await replyText(frame, msg, who, `[corps] ${stopRefusal}`); return { stop: true }; }
+      if (stopRefusal) { await replyText(frame, msg, who, `${SYSTEM_HEAD}${stopRefusal}`); return { stop: true }; }
       const r = await bridge.interruptPane(who, { teardown: true });
       if (!r.ok) {
-        await replyText(frame, msg, who, `[corps] /stop failed: ${r.reason ?? "unknown"}`);
+        await replyText(frame, msg, who, `${SYSTEM_HEAD}/stop failed: ${r.reason ?? "unknown"}`);
       } else if (!r.escOk) {
         const torndown = r.torndown ? ` · 已收口 ${r.torndown} 个挂起气泡` : "";
         await replyText(frame, msg, who, `⚠️ Esc 未送达（${r.escReason ?? "unknown"}）${torndown} · 保活已暂停`);
@@ -1191,9 +1191,9 @@ export const installInboundRouter = (
         return { stop: true };
       }
       const killRefusal = touchRefusal();
-      if (killRefusal) { await replyText(frame, msg, who, `[corps] ${killRefusal}`); return { stop: true }; }
+      if (killRefusal) { await replyText(frame, msg, who, `${SYSTEM_HEAD}${killRefusal}`); return { stop: true }; }
       const r = await bridge.killPane(who);
-      await replyText(frame, msg, who, r.ok ? "🗑️ 会话已结束，pane 已移除" : `[corps] /kill failed: ${r.reason ?? "unknown"}`);
+      await replyText(frame, msg, who, r.ok ? "🗑️ 会话已结束，pane 已移除" : `${SYSTEM_HEAD}/kill failed: ${r.reason ?? "unknown"}`);
       return { stop: true };
     }
     // `/model`: 原样注入 pane 会让 TUI 弹出交互式模型选择器, 把 pane 卡死 —— 所以绝不注入。
@@ -1208,7 +1208,7 @@ export const installInboundRouter = (
     // the input box. Bails cleanly when no attachment.
     if (isEnterCommand(text)) {
       const r = await bridge.submitPane(who);
-      await replyText(frame, msg, who, r.ok ? "Enter sent" : `[corps] /n failed: ${r.reason ?? "unknown"}`);
+      await replyText(frame, msg, who, r.ok ? "Enter sent" : `${SYSTEM_HEAD}/n failed: ${r.reason ?? "unknown"}`);
       return { stop: true };
     }
     // Authorized `/reveal` — switch the attached tmux client to this session's
@@ -1216,7 +1216,7 @@ export const installInboundRouter = (
     // `.name` like any other session command.
     if (isRevealCommand(text)) {
       const r = await bridge.revealPane(who);
-      await replyText(frame, msg, who, r.ok ? "✅ 已切到本会话的 tmux 窗口" : `[corps] /reveal failed: ${r.reason ?? "unknown"}`);
+      await replyText(frame, msg, who, r.ok ? "✅ 已切到本会话的 tmux 窗口" : `${SYSTEM_HEAD}/reveal failed: ${r.reason ?? "unknown"}`);
       return { stop: true };
     }
     // /cfgsync [apply] — 3-way merge of the bound project's per-CLI config
@@ -1229,7 +1229,7 @@ export const installInboundRouter = (
       try {
         body = renderSyncReport(await syncProjectConfig(cwd, cs.apply));
       } catch (e) {
-        body = `[corps] /cfgsync failed: ${(e as Error).message}`;
+        body = `${SYSTEM_HEAD}/cfgsync failed: ${(e as Error).message}`;
       }
       log.info({ who, cwd, apply: cs.apply }, "/cfgsync");
       await replyText(frame, msg, who, body);
@@ -1242,7 +1242,7 @@ export const installInboundRouter = (
       try {
         body = renderPeers(await bridge.peers(who), chatNameOf(cfg, who));
       } catch (e) {
-        body = `[corps] /peers failed: ${(e as Error).message}`;
+        body = `${SYSTEM_HEAD}/peers failed: ${(e as Error).message}`;
       }
       await replyText(frame, msg, who, body);
       return { stop: true };
@@ -1267,15 +1267,15 @@ export const installInboundRouter = (
       }
       // 把本机任意会话绑进这个群 = 之后能在群里驱动它: 生效后只运营者能做 (只列不拦)。
       const bindRefusal = operatorOnlyRefusal({ enforced, speaker, operators, what: "/sessions <名> (把本机会话绑进这个群)" });
-      if (bindRefusal) { await replyText(frame, msg, who, `[corps] ${bindRefusal}`); return { stop: true }; }
+      if (bindRefusal) { await replyText(frame, msg, who, `${SYSTEM_HEAD}${bindRefusal}`); return { stop: true }; }
       const hit = matchSession(sessions, sc.arg);
       if (!hit) {
         const avail = sessions.map((s) => `${s.label || BRAND_EMOJI} ${s.sessionId.slice(0, 8)}`).join("、") || "无";
-        await replyText(frame, msg, who, `[corps] 未找到会话 \`${sc.arg}\`。可用：${avail}`);
+        await replyText(frame, msg, who, `${SYSTEM_HEAD}未找到会话 \`${sc.arg}\`。可用：${avail}`);
         return { stop: true };
       }
       if (hit.sessionId === currentSid) {
-        await replyText(frame, msg, who, `[corps] 已经在该会话 ${hit.label} \`${hit.sessionId.slice(0, 8)}\``);
+        await replyText(frame, msg, who, `${SYSTEM_HEAD}已经在该会话 ${hit.label} \`${hit.sessionId.slice(0, 8)}\``);
         return { stop: true };
       }
       const att = bridge.attach({ sessionId: hit.sessionId, jsonlPath: hit.jsonlPath, target: who, tmuxPane: hit.tmuxPane, tmuxSession: hit.tmuxSession, cwd: hit.cwd });
@@ -1283,7 +1283,7 @@ export const installInboundRouter = (
         frame, msg, who,
         att.ok
           ? `✅ 已切到 ${hit.label} \`${hit.sessionId.slice(0, 8)}\` (${hit.cwd})`
-          : `[corps] 切换失败: ${att.reason ?? "unknown"}`,
+          : `${SYSTEM_HEAD}切换失败: ${att.reason ?? "unknown"}`,
       );
       return { stop: true };
     }
@@ -1486,7 +1486,7 @@ export const installInboundRouter = (
     // 引导期每条消息落一行: 「人说了但没反应」时要先分清是没进 daemon 还是判定没走通 —— 这条
     // 路径原本一个日志都没有, 空正文那条回复也只走 replySystem (不落日志)。
     log.info({ base, len: text.length, guide: guideOf(store, base) }, "onboarding: guideGate");
-    if (!text) { await replySystem(frame, msg, "[corps] 本群还在初始化引导中 — 请发文字: " + GUIDE_TWO_WAYS + "。"); return true; }
+    if (!text) { await replySystem(frame, msg, SYSTEM_HEAD + "本群还在初始化引导中 — 请发文字: " + GUIDE_TWO_WAYS + "。"); return true; }
     // 点名 .x / 👮 x 的消息不拦: 人在明确找某个 wizard (或叫一个新的), 与本群初始化无关。
     if (parseTag(text).tag) return false;
     // 免授权的发现面 (/id /help) 引导期照样给 —— 直接答, 不走 route (那会顺手注册领主化身)。
@@ -1494,7 +1494,7 @@ export const installInboundRouter = (
     if (isHelpCommand(text)) { await replySystem(frame, msg, renderHelp()); return true; }
     const input = classifyOnboardingInput(text);
     if (input.kind === "command") {
-      await replySystem(frame, msg, "[corps] 本群还没完成初始化 — 先" + GUIDE_TWO_WAYS + ", 命令引导完成后可用。");
+      await replySystem(frame, msg, SYSTEM_HEAD + "本群还没完成初始化 — 先" + GUIDE_TWO_WAYS + ", 命令引导完成后可用。");
       return true;
     }
     const first = !onboarding.get(base);
@@ -1529,7 +1529,7 @@ export const installInboundRouter = (
       log.info({ base, guide }, "onboarding: guide session spawned");
     }
     const { err } = await ensureSession(guide, "guide", expandHome(cfg.wrc.cwd));
-    if (err) { await replySystem(frame, msg, "[corps] 引导会话起不来: " + err + " — 稍后再发一句试试。"); return true; }
+    if (err) { await replySystem(frame, msg, SYSTEM_HEAD + "引导会话起不来: " + err + " — 稍后再发一句试试。"); return true; }
     const candidates = guideCandidatesOf(store?.classes?.all() ?? []);
     bridge.armCharter(guide, first ? renderGuideOpening(candidates) : renderGuideRetry(retryReason, candidates));
     const sent = opts.guideInbound
@@ -1537,7 +1537,7 @@ export const installInboundRouter = (
       : { ok: false, reason: "room 接线还没就绪" };
     if (sent.ok) return true;
     log.warn({ base, guide, reason: sent.reason }, "onboarding: 人这句没能进 room");
-    await replySystem(frame, msg, "[corps] 引导没接上 (" + (sent.reason ?? "未知原因") + ") — 稍后再发一句。");
+    await replySystem(frame, msg, SYSTEM_HEAD + "引导没接上 (" + (sent.reason ?? "未知原因") + ") — 稍后再发一句。");
     return true;
   };
   /** `text` 进 prompt (可带引用前缀); `spoken` = 人自己打的那部分, 账本人话行只存它;
@@ -1555,7 +1555,7 @@ export const installInboundRouter = (
       await (isSlashLine(text) ? bridge.slash : bridge.humanLine)({ eventId: undefined, identity: JSON.stringify(msg), originalAt: msg.create_time ? (msg.create_time < 1e12 ? msg.create_time * 1000 : msg.create_time) : Date.now(), principal: who, text, rawText: spoken || text, images, frame, streamId: msg.msgid, handle: handleOfFrame(frame), channel, speaker: `user:${msg.from.userid}`, quoted: parseQuote(msg.quote)?.body, ...(mentionBot ? { mentionBot: true } : {}), ...(atOthers.length ? { atOthers: [...atOthers] } : {}), ...(named !== undefined ? { named } : {}), ...(sr?.src && sr.room !== sr.src ? { src: sr.src } : {}), ...(sr?.post ? { post: sr.post } : {}) });
     } catch (e) {
       log.error({ err: (e as Error).message }, "bridge dispatch failed");
-      try { await say(frame, msg, withTagHeader(who, `[corps] error: ${(e as Error).message}`), true); } catch { /* ignore */ }
+      try { await say(frame, msg, withTagHeader(who, `${SYSTEM_HEAD}error: ${(e as Error).message}`), true); } catch { /* ignore */ }
     }
   };
 
@@ -1572,7 +1572,7 @@ export const installInboundRouter = (
     if (source === "channel") noteNativeChannelFrame(msg.from?.userid ?? "", chatPrincipal(msg), { msgid: msg.msgid });
     if (ROUTED_MSGTYPES.has(msg.msgtype) || NO_REPLY_MSGTYPES.has(msg.msgtype)) return;
     log.warn({ body: msg }, "rx frame — unhandled msgtype, not routed to any wizard");
-    void replySystem(frame, msg, "[corps] 收到一条暂不支持的消息 (类型 " + msg.msgtype + "), 没有转给任何成员 — 请改发文字。");
+    void replySystem(frame, msg, SYSTEM_HEAD + "收到一条暂不支持的消息 (类型 " + msg.msgtype + "), 没有转给任何成员 — 请改发文字。");
   });
 
   const onText = async (frame: WsFrame<TextMessage>): Promise<void> => {
@@ -1608,7 +1608,7 @@ export const installInboundRouter = (
     if (stop) return;
     const path = (await downloadToInbox(dl, msg.image.url, msg.image.aeskey, msg.msgid, 0))?.path;
     if (!path) {
-      try { await say(frame, msg, "[corps] 图片下载失败", true); } catch { /* ignore */ }
+      try { await say(frame, msg, SYSTEM_HEAD + "图片下载失败", true); } catch { /* ignore */ }
       return;
     }
     // Pass the path through the bridge's `images` channel — mirror mode pumps
@@ -1733,7 +1733,7 @@ export const installInboundRouter = (
     const told = `${mine}|${native}`;
     if (authorized && !toldNotOwner.has(told)) {
       toldNotOwner.add(told);
-      void opts.transports?.send(room, { md: `[corps] 本群已由 bot ${transportNameOf(line.transport, owner)} 接待, 这个 bot 在本群不会回应。` })
+      void opts.transports?.send(room, { md: `${SYSTEM_HEAD}本群已由 bot ${transportNameOf(line.transport, owner)} 接待, 这个 bot 在本群不会回应。` })
         .catch((e: unknown) => log.warn({ room, err: (e as Error).message }, "inbound: 同群归属提示发送失败"));
     }
     return false;

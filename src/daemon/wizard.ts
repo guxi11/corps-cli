@@ -20,7 +20,7 @@ import { expandHome } from "../shared/paths.js";
 import { loadAutoNames } from "./wizard-names.js";
 import { EXEC_SHELLS, FACE_META_TOOLS, execToolRefusal, shortToolOf } from "./exec-surface.js";
 import { baseOfKey, keyOf, normalizeTag, stripSigil, tagOfKey, uniqueTag } from "../shared/session-label.js";
-import { BRAND_EMOJI } from "../shared/brand-ids.js";
+import { BRAND_EMOJI, mcpToolName } from "../shared/brand-ids.js";
 import { CLASS_NAME_MAX, inClassSpace, instanceName, parseInstanceName, validClassName, type ClassRecord, type ClassStore } from "./classes.js";
 import { CHARTER_BLOCKS as CB, charterBlockIds, type CharterBlockId } from "./charter-blocks.js";
 import { CONTEXT_WINDOWS, contextWindowOf } from "../shared/context-window.js";
@@ -600,14 +600,38 @@ export const identityFieldsOf = (rec: WizardRecord | undefined): Partial<Pick<Wi
 
 /** 身份的工作区: 锚点记录的 workspace 字段。
  *  新群引导新建领主时写; 没写返回 "" —— 调用方照旧从锚点会话的 live cwd 推。 */
-export const identityWorkspaceOf = (store: WizardStore | undefined, target: string): string => {
-  const rec = store?.get(target);
-  if (!store || !rec) return "";
+export const identityWorkspaceOf = (store: WizardStore | undefined, target: string): string =>
+  store ? workspaceVia(store, (id) => anchorOf(store, id))(target) : "";
+
+/** 一次扫全表建 identity → 锚点 (与 anchorOf 同一规则: target === identity 优先, 再 bornAt 最早,
+ *  同分取表序在前 —— 即稳定排序的第一条)。逐个成员调 anchorOf 是 O(N²) (每次复制整张名册再 filter)。 */
+export const anchorIndex = (rows: readonly WizardRecord[]): Map<string, WizardRecord> => {
+  const rank = (w: WizardRecord, id: string): number => Number(w.target !== id);
+  const out = new Map<string, WizardRecord>();
+  for (const w of rows) {
+    const id = identityOf(w);
+    const cur = out.get(id);
+    if (!cur || (rank(w, id) - rank(cur, id) || w.bornAt - cur.bornAt) < 0) out.set(id, w);
+  }
+  return out;
+};
+
+/** identityWorkspaceOf 的批量版: 先建一份锚点索引, 返回的函数逐个 target 查 O(1)。
+ *  索引是调用时刻的快照 —— 只给一次采集 (如 world facts) 用, 别长期持有。 */
+export const identityWorkspaceIndex = (store: WizardStore | undefined): ((target: string) => string) => {
+  if (!store) return () => "";
+  const idx = anchorIndex(store.all());
+  return workspaceVia(store, (id) => idx.get(id));
+};
+
+const workspaceVia = (store: WizardStore, anchor: (identity: string) => WizardRecord | undefined) => (target: string): string => {
+  const rec = store.get(target);
+  if (!rec) return "";
   const id = identityOf(rec);
   // 有领主: 工作区是**领主**的字段 (人物的 <role, workspace>), 分身各自不再写一份。
   const cls = store.classes?.get(id);
   if (cls) return cls.workspace;
-  return anchorOf(store, id)?.workspace ?? "";
+  return anchor(id)?.workspace ?? "";
 };
 
 
@@ -1181,7 +1205,7 @@ export const renderMonitorCharter = (a: CharterArgs): string => {
       "**只判本 room 里的成员** (名字从 wizard_roster / 账本里取; 本 room 的 host 一律写 `host`); 帖子的 host、频道领主都在成员里。",
       "**不发言**: 你没有 chat_say / chat_reply; 被激活者按自己的游标读上下文, 不需要你转写或写意图。",
       "**判不了就不给 to** —— 不投递比乱点人好。",
-      "**工具面是硬的**: room_read / wizard_roster / room_activate / handoff, 其余一律被拒 (含 REPL 下钻、改文件、开子 agent); 唯一的例外是 `ToolSearch` (只查 schema): 这四件的参数看不到时先 `ToolSearch` 搜 `mcp__corps__<名字>` 再调, 别盲猜参数。",
+      "**工具面是硬的**: room_read / wizard_roster / room_activate / handoff, 其余一律被拒 (含 REPL 下钻、改文件、开子 agent); 唯一的例外是 `ToolSearch` (只查 schema): 这四件的参数看不到时先 `ToolSearch` 搜 `" + mcpToolName("<名字>") + "` 再调, 别盲猜参数。",
       "**你不持有 duty**: 这一轮结束就结束, 不关账、不交代。",
     ]),
     "",
@@ -1389,7 +1413,7 @@ export const renderCharter = (a: CharterArgs): string => {
     "## 我能做什么 (MCP `corps`; 参数细节看工具描述)",
     // 工具面是延迟加载的: 注册一直在, 但 schema 常常要 ToolSearch 才出来 (12-07 WendyQuincy0
     // 整个 pane 0 次工具调用, 改用 curl 手写 /mcp)。这一行是兜底, 不要删。
-    "看不到某个工具时先 `ToolSearch` 搜 `mcp__corps__<名字>` 再调 (schema 是延迟加载的); **不要用 curl 直接 POST /mcp 绕过工具面**。",
+    "看不到某个工具时先 `ToolSearch` 搜 `" + mcpToolName("<名字>") + "` 再调 (schema 是延迟加载的); **不要用 curl 直接 POST /mcp 绕过工具面**。",
     bullet(toolLines(a, roles)),
     "",
   );
