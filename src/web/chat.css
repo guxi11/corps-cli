@@ -1498,7 +1498,8 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .rv-inproc .px-bodywrap[hidden] { display: none }
 .rv-inproc .px-body { min-width: 0; font-size: 12.5px; color: var(--ink) }
 .rv-inproc .px-body .rv-none { padding: 2px 0; color: var(--faint) }
-.rv-inproc .px-step.open .px-tg { white-space: normal }
+.rv-inproc .px-step.open:not(.k-dispatch) .px-tg { white-space: normal }   /* 派活行永远单行省略: 展开也不折, 右侧耗时 / ✓ 不被挤 */
+.rv-inproc .k-dispatch .px-tx { flex-wrap: nowrap }
 /* reasoning: 两次调用之间 CLI 说的话 —— 直接可读, 比工具行淡一档; final reply = 收尾的结论块, 永远展开 */
 .rv-inproc .px-say { list-style: none; margin: 3px 0; padding: 2px 8px 2px 20px; min-width: 0 }
 .rv-inproc .px-saytx { font-size: 12.5px; line-height: 1.6; color: var(--mute); overflow-wrap: anywhere }
@@ -2560,3 +2561,4 @@ g.rv-lord, g.rv-captain { pointer-events: none }
 .rv-room text { font-size: 13px; line-height: 16px }
 .rv-person.ghost .sh { fill: #f6f7f9; stroke: #c9d0da; stroke-dasharray: 3 2.5 }
 .rv-person.ghost text { fill: var(--faint) }
+.tb .tb-brief { font-size: 12.5px; line-height: 1.6; color: var(--ink) }

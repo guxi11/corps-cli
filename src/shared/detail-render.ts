@@ -19,6 +19,7 @@ import type {
 } from "./detail-store.js";
 import { clipLine, escHtml, truncate } from "./std.js";
 import { digestEvents, digestLine, type ToolEvent } from "./turn-digest.js";
+import { briefOfTool, type ToolBrief } from "./tool-brief.js";
 import { parseReminders, reminderLabel, stripReminders, type Reminder } from "./reminder.js";
 import { stripMcpPrefix } from "./brand-ids.js";
 import { stripNs } from "./account-ns.js";
@@ -279,6 +280,8 @@ export interface ToolBodyData {
   diffs?: ToolDiff[];
   /** 结果本身是一段 unified diff 时解析出的补丁。 */
   resultDiffs?: ToolDiff[];
+  /** corps 工具 (room / chat_ask / spawn / chat_reply / chat_say) 的精简视图: room id 缩成 #hash8, 成功回包压成一行 (见 tool-brief.ts)。 */
+  brief?: ToolBrief;
 }
 
 const hunksOf = (hs: readonly StructuredPatchHunk[]): ToolHunk[] =>
@@ -1135,12 +1138,14 @@ export const toolBodyData = (r: TurnDetailRecord, toolUseId: string): ToolBodyDa
   const rawResult = result?.body ?? "";
   const isRead = use.toolName === "Read";
   const resultDiffs = rawResult && !isRead ? unifiedDiffData(rawResult) : [];
+  const brief = briefOfTool(use.toolName, use.toolInput, result?.body);
   return {
     toolName: use.toolName,
     input: use.toolInput,
     ...(result ? { result: result.body } : {}),
     ...(diffs.length ? { diffs } : {}),
     ...(resultDiffs.length ? { resultDiffs } : {}),
+    ...(brief ? { brief } : {}),
   };
 };
 

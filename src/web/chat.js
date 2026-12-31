@@ -4010,7 +4010,7 @@
     }
     var dur = stepDur(s), st = stepSt(s), kk = s.kind;
     var main = s.kind === 'dispatch'
-      ? '<span class="px-tx"><span class="px-nm">→ 派给 ' + esc(s.to || '?') + '</span>' + (s.target ? '<span class="px-tg" title="' + esc(s.full || s.target) + '">: ' + esc(s.target) + '</span>' : '') + '</span>'
+      ? '<span class="px-tx"><span class="px-nm">' + esc(s.name || 'dispatch') + ' → ' + esc(s.to || '?') + '</span>' + (s.target ? '<span class="px-tg" title="' + esc(s.full || s.target) + '">: ' + esc(s.target) + '</span>' : '') + '</span>'
       : '<span class="px-tx"><span class="px-nm">' + esc(s.name) + '</span>' + (s.target ? '<span class="px-tg" title="' + esc(s.full || s.target) + '">' + esc(s.target) + '</span>' : '') + '</span>';
     var go = s.kind === 'dispatch' && s.room && s.msg ? '<button type="button" class="px-go" data-room="' + esc(s.room) + '" data-msg="' + esc(s.msg) + '" title="打开派活的那个 room">↗</button>' : '';
     var open = !!PX.open[s.id];
@@ -4193,6 +4193,13 @@
   var tbBodyHTML = function (data) {
     var toolName = data.toolName || '', input = data.input, rawResult = data.result == null ? '' : String(data.result);
     var diffs = data.diffs || [];
+    // corps 工具 (room / chat_ask / spawn …): 服务端给了精简视图 → 入参里 room 全 id 已缩成 #hash8, 成功回包压成一行;
+    // 没有 brief.output (失败 / 认不出的回包) = 照旧展示原文, 错误不吞。
+    var br = data.brief;
+    if (br && tbIsObj(br.input)) {
+      return '<div class="tb">' + tbSec('Input', tbKV(br.input) || '<div class="tb-none">(无参数)</div>') +
+        tbSec('Output', br.output ? '<div class="tb-brief">' + esc(br.output) + '</div>' : tbOutputHTML(toolName, input, rawResult, data)) + '</div>';
+    }
     return '<div class="tb">' + tbSec('Input', tbInputHTML(toolName, input, diffs)) + tbSec('Output', tbOutputHTML(toolName, input, rawResult, data)) + '</div>';
   };
   // /api/tool 回包: 优先 data (纯数据 → 前端渲染); 过渡期老回包只有 html 时透传。
