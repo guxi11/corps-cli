@@ -32,9 +32,8 @@ import { statsDirOf } from "../shared/stats-store.js";
 import { DEFAULT_PORT_SPAN, EXIT_CONFIG, listenWithFallback, portsFileOf, writePorts } from "../shared/ports.js";
 import { envOf, homeRef } from "../shared/home.js";
 import { clientSocketPath, socketFromEnv } from "../shared/daemon-addr.js";
-import { FACTS_TTL_MS, type SvrArgs, type SvrState } from "./runtime.js";
+import { FACTS_TTL_MS, type SvrArgs, type SvrHandler, type SvrState } from "./runtime.js";
 import { openHotModule } from "./hot.js";
-import type { SvrHandler } from "./app.js";
 
 export type { SvrArgs as Args } from "./runtime.js";
 
@@ -128,6 +127,8 @@ const main = async (): Promise<void> => {
     factsBySource: loadFacts(factsPath, Date.now(), FACTS_TTL_MS),
     factsPath,
     mergeMemo: new Map(),
+    upgraded: new Set(),
+    bag: new Map(),
   };
   // 请求处理逻辑在 app.ts: 每次 tsc 写完 dist (或改 src 后由 tsx 跑时) 自动重新载入, 不重启进程。
   const selfPath = fileURLToPath(import.meta.url);
@@ -160,6 +161,24 @@ const main = async (): Promise<void> => {
         } else { try { res.destroy(); } catch { /* ignore */ } }
       }
     })();
+  });
+
+  // WebSocket 升级 (节点链路 /node/link, docs/design/multi-deploy-cochannel.md 附录 A): 协议逻辑全在热载模块的 upgrade,
+  // supervisor 只做三件事 —— 转给当前一代、记下这条 socket (关机时自己关)、热载模块没有 upgrade 时回 404。
+  // 已建立的连接一直持有接受它那一代的闭包 (热载不会换掉在跑的连接); 要跨代共享的状态放 state.bag。
+  server.on("upgrade", (req, socket, head) => {
+    state.upgraded.add(socket);
+    socket.once("close", () => state.upgraded.delete(socket));
+    // 交给热载模块之前先挂一个 error 监听: 对端 RST 不能把整个 svr 带走 (ws 接手后有它自己的)。
+    socket.on("error", () => undefined);
+    try {
+      const up = hot.value().upgrade;
+      if (!up) { socket.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\ncontent-length: 0\r\n\r\n"); return; }
+      up(req, socket, head);
+    } catch (e) {
+      log.error({ err: (e as Error).message, path: req.url?.split("?")[0] }, "upgrade handler failed");
+      socket.destroy();
+    }
   });
 
   // 首选口被占就 +1 再试; 全被占 = 配置问题, 再重拉也一样: 一行原因 + 退出码 78, systemd 单元
@@ -198,7 +217,10 @@ const main = async (): Promise<void> => {
 
   const shutdown = (sig: string): void => {
     log.info({ sig }, "shutdown");
+    // 长连先收尾 (热载模块给每条 WS 发关闭帧, 节点据此退避重连), 再停热载; 500ms 后还没关掉的升级 socket 硬断。
+    try { hot.value().shutdown?.(); } catch (e) { log.warn({ err: (e as Error).message }, "app shutdown hook failed"); }
     hot.stop();
+    setTimeout(() => { for (const sock of state.upgraded) sock.destroy(); }, 500).unref();
     // 重启空窗 = 关停 + 启动: 关停要快。close() 立刻停收新连接并断掉空闲 keep-alive; 还在飞的请求 (浏览器轮询 / daemon 推送) 给 500ms 收尾,
     // 再硬断 —— 以前干等到 3s 的兜底定时器, 单这一项就占空窗的大头 (浏览器的重试在断开后立刻接上, 不吃亏)。
     server.close(() => process.exit(0));

@@ -17,7 +17,9 @@ import { createStatsReader } from "../shared/stats-store.js";
 import { canonicalDir } from "../shared/instance-id.js";
 import { forwardWeb, isMeRoute, isWebRoute } from "./web-forward.js";
 import { createSvrAuthn } from "./view-auth.js";
-import { FACTS_TTL_MS, type SvrArgs, type SvrState } from "./runtime.js";
+import { createNodeLink } from "./node-link.js";
+import { loadConfig } from "../shared/config.js";
+import { FACTS_TTL_MS, type SvrArgs, type SvrHandler, type SvrState } from "./runtime.js";
 
 export interface AppDeps {
   args: SvrArgs;
@@ -26,7 +28,7 @@ export interface AppDeps {
   state: SvrState;
 }
 
-export type SvrHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+export type { SvrHandler, SvrRequestHandler } from "./runtime.js";
 
 const readBody = async (req: IncomingMessage): Promise<Buffer> => {
   const chunks: Buffer[] = [];
@@ -83,6 +85,19 @@ const isDetailRecord = (v: unknown): v is DetailRecord => {
   return true;
 };
 
+/** svr.nodeLink.allowRemote 现读 (5s 缓存): 热配置, 改了不用重启 svr。读不到配置 = 缺省 false (只收本机)。 */
+const allowRemoteReader = (): (() => boolean) => {
+  let at = 0;
+  let v = false;
+  return () => {
+    if (Date.now() - at > 5_000) {
+      at = Date.now();
+      try { v = loadConfig().config.svr.nodeLink.allowRemote; } catch { v = false; }
+    }
+    return v;
+  };
+};
+
 export const createApp = ({ args, log, token, state }: AppDeps): SvrHandler => {
   const { store, factsBySource, factsPath, mergeMemo } = state;
   const stateDir = expandHome(args.stateDir);
@@ -122,14 +137,19 @@ export const createApp = ({ args, log, token, state }: AppDeps): SvrHandler => {
   // 读路由的登录人问 daemon (会话表只在它那儿); 问不到 = 401。
   const chatRoutes = createChatRoutes(store, currentFacts, openSeenLog(join(stateDir, "seen.json"), HORIZON_MS), createLedgerReader(roomsDir, ledgerServes), undefined, statsReader, undefined, { authn: createSvrAuthn(expandHome(args.daemonSock)) });
   const chat = chatRouteTable(chatRoutes);
+  // 节点链路 (WS 升级 + redeem 转发); 跨代状态在 state.bag。
+  // 旧 supervisor (升级前那一版, 还没重启) 给的 state 没有 bag: 就地补一个 —— 否则 createApp 抛错, 热载会一直停在上一代。
+  const bag = state.bag ?? ((state as { bag?: Map<string, unknown> }).bag = new Map());
+  const nodeLink = createNodeLink({ log: log.child({ mod: "node-link" }), bag, daemonSock: expandHome(args.daemonSock), allowRemote: allowRemoteReader() });
 
-  return async (req: IncomingMessage, res: ServerResponse) => {
+  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host || "localhost"}`);
     try {
       if (req.method === "GET" && url.pathname === "/healthz") {
         json(res, 200, { ok: true });
         return;
       }
+      if (req.method === "POST" && url.pathname === "/node/redeem") { await nodeLink.redeem(req, res); return; }
       // chat 的 web 写入口: 原样转给同机 daemon (鉴权全在 daemon), svr 不碰。
       if (isWebRoute(req.method, url.pathname) || isMeRoute(req.method, url.pathname)) { await forwardWeb(req, res, expandHome(args.daemonSock)); return; }
       const chatHandler = chat[`${req.method ?? "GET"} ${url.pathname}`];
@@ -209,4 +229,5 @@ export const createApp = ({ args, log, token, state }: AppDeps): SvrHandler => {
       try { json(res, 500, { ok: false, error: (e as Error).message }); } catch { /* ignore */ }
     }
   };
+  return Object.assign(handle, { upgrade: nodeLink.upgrade, shutdown: nodeLink.shutdown });
 };

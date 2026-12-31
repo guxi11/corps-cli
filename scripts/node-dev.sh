@@ -7,6 +7,8 @@
 #   scripts/node-dev.sh env           打印切到节点的 shell 片段: eval "$(scripts/node-dev.sh env)"
 #   scripts/node-dev.sh down          停 daemon, 收掉节点的 tmux session, 确认 socket / pane 不留
 #
+# 同机再起一个 (例如步骤 2 验收用的临时中枢): CORPS_NODE_HOME / CORPS_NODE_PORT / CORPS_NODE_PREFIX 三个一起换。
+#
 # 隔离靠这几样 (缺一样就会和线上互相踩, 见 §8.6 与 stage2-probe §8):
 #   · CORPS_HOME / CORPS_CONFIG 指向 $NODE_HOME —— state 目录、socket、名册、账本全分开;
 #   · wrc.tmuxPrefix 显式写 corps-node —— 两边共用同一个 tmux server, reaper / reapUnborn / 孤儿清扫
@@ -21,7 +23,7 @@ set -uo pipefail
 REPO_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NODE_HOME="${CORPS_NODE_HOME:-$HOME/.corps-node}"
 NODE_PORT="${CORPS_NODE_PORT:-17990}"
-PREFIX="corps-node"
+PREFIX="${CORPS_NODE_PREFIX:-corps-node}"   # 同机再起一个 (如临时中枢) 时换前缀, 免得两边互认 session
 CONFIG="$NODE_HOME/config.jsonc"
 SOCK="$NODE_HOME/state/run/daemon.sock"
 PIDFILE="$NODE_HOME/run/node-dev.pid"

@@ -92,11 +92,13 @@ corps <subcommand>
   rooms restore <id…>  restore archived rooms now (any by-id access restores them anyway)
   takeover <name> [--force]   无头成员交给人看: 停无头进程, 同一会话在 tmux 里 --resume (正忙时 --force 先中断)
   rooms gc [--run] [--min-idle-min N] [--human-wait-min N] [--max N] [--include-busy] [--room id…]
-  node ls              (中枢) 已登记的节点: nodeId / label / 主人 / 接入时间 / 是否撤销 (<stateDir>/nodes.json)
-  node revoke <nodeId|label>   (中枢) 撤销一个节点: 之后它的握手一律被拒 (同一把钥匙不能再接入)
                        stale-duty 批量收账: 缺省 dry-run 只列候选; --run 才经 daemon 的写入口落 canceled
                        (silent, 不唤醒处理人)。判据见 shared/room-stale.ts: 空闲 ≥ 阈值、血缘无未关子件、
                        不属于活跃 plan、球不在人手里; 默认跳过正忙 (含停审批卡) 的 holder
+  node ls              (中枢) 已登记的节点: nodeId / label / 主人 / 接入时间 / 是否撤销 (<stateDir>/nodes.json)
+  node revoke <nodeId|label>   (中枢) 撤销一个节点: 之后它的握手一律被拒 (同一把钥匙不能再接入)
+  attach <中枢 URL> <码> [--label x]   (节点) 用中枢 /attach 给的码接入: 钥匙 <stateDir>/node-key, 链接 node-link.json
+  detach               (节点) 撤本地链接与钥匙, 链路通着时先通知中枢撤销本节点 (明文 v1, 跨机前要 TLS)
   svr [args...]        run standalone detail relay (deploy on a host chat + cli both reach)
   logs [-f]            tail daemon log
   config-path            show resolved config path
@@ -417,6 +419,13 @@ case "$cmd" in
         jq -e '.ok' >/dev/null 2>&1 <<<"$out" || exit 1 ;;
       *) echo "usage: corps node ls [--json] | revoke <nodeId|label>"; exit 1 ;;
     esac
+    ;;
+  attach|detach)
+    # 节点侧接入 (阶段 2): attach = 钥匙 + 中枢 redeem + node-link.json; detach = 经本机 daemon 通知中枢后删本地。明文 v1, 跨机前要 TLS。
+    NODE_BIN="$(command -v node)"
+    SCRIPT="$REPO_ROOT/dist/cli/node-link.js"
+    [[ -f "$SCRIPT" ]] || { echo "build first: npm run build"; exit 1; }
+    exec "$NODE_BIN" "$SCRIPT" "$cmd" "$@"
     ;;
   svr)
     NODE_BIN="$(command -v node)"

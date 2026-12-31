@@ -85,6 +85,8 @@ import { createWebTransport } from "./transport/web/index.js";
 import { isWebRoom, parseWebRoom, webShownTitle } from "../shared/web-room.js";
 import { createWebChat, receiptFor, type WebChat } from "./web-chat.js";
 import { createNodeAttach } from "./node-attach.js";
+import { createNodeLinkClient } from "./node-link-client.js";
+import { packageVersion } from "../shared/skill-sync.js";
 import { mayControlNamed, mayControlPane, runWebSlash } from "./web-slash.js";
 import { viewScope } from "../shared/view-scope.js";
 import { renameRoomAsSystem } from "./room-rename.js";
@@ -556,6 +558,10 @@ const main = async (): Promise<void> => {
     cfg: () => cfg, log: log.child({ mod: "nodes" }),
     notify: (issuer, md) => { void registry.send(dmRoomOfUser(issuer.human), { md }).catch(() => undefined); },
   });
+  // 节点侧链路客户端 (阶段 2): 有 <stateDir>/node-link.json (corps attach 写) 就外拨中枢 svr; 没有 = off, 什么都不做。
+  const nodeLink = createNodeLinkClient({ cfg: () => cfg, log: log.child({ mod: "node-link" }), version: packageVersion() });
+  /** `/status` 的节点两段: nodeLink = 本机作为节点外拨的状态, nodes = 本机作为中枢的登记数与在线链路 (svr 报来的)。 */
+  const nodeStatus = (): Record<string, unknown> => ({ nodeLink: nodeLink.status(), nodes: nodeAttach.statusView() });
   let roomIdsOf: (() => string[]) | undefined;
   let rememberBubble: ((msgid: string, frame: unknown, expires: number) => void) | undefined;
   /** 落行后给人话挂一张持句柄的占位卡 (room 块里回填; 见 heldWindowOf)。 */
@@ -829,7 +835,7 @@ const main = async (): Promise<void> => {
   // /status 的 store 规模 / 进程资源 / 后台任务: room 块就绪后换成带账本的完整版 (见那里)。
   // 各端点 (企微 / 微信 / 飞书 / Slack, 含命名账号) 的连接状态: wsConnected 只反映企微, 多端点要看这个。
   const endpointsNow = () => endpointViews(registry.status(), { wecom: wecomConfigured(cfg.bot), weixin: cfg.weixin.enabled });
-  const statusExtraRef = { get: (): Record<string, unknown> => ({ transports: endpointsNow(), process: { rssMb: rssMb(), fd: fdCount() ?? null }, backgroundTasks: bg.recent(300_000).slice(0, 10) }) };
+  const statusExtraRef = { get: (): Record<string, unknown> => ({ transports: endpointsNow(), process: { rssMb: rssMb(), fd: fdCount() ?? null }, backgroundTasks: bg.recent(300_000).slice(0, 10), ...nodeStatus() }) };
   const http = startHttp({ cfg, ws, log, sourcePath, roomStatus: roomStatusRef, onView, loopLag, statusExtra: statusExtraRef });
   // 控制面 socket 绑不上 (活 daemon 在听 / 目录不是自己的 / 路径超长) = 起不来: 报原因后 exit 1,
   // systemd / launchd 重试, 对方退出后自然接手。视图 TCP 监听失败不走这里 (只告警)。
@@ -871,6 +877,9 @@ const main = async (): Promise<void> => {
   http.register("POST /claim/reset", guarded(makeClaimResetHandler({ guard: claims })));
   // 节点接入 (/node/*): 只在控制面 socket (视图口不挂, 410), 一律要 daemon token —— svr / corps CLI 调。
   for (const [key, handler] of Object.entries(nodeAttach.routes)) http.register(key, guarded(handler));
+  // 节点侧: `corps detach` 经这里先通知中枢 (链路通着时) 再删本地链接与钥匙; `corps attach` 写完配置后点一下 /node/link/poll 立即外拨。
+  http.register("POST /node/detach", guarded(async (_req, res) => json(res, 200, { ok: true, ...(await nodeLink.detach()) })));
+  http.register("POST /node/link/poll", guarded((_req, res) => { nodeLink.poll(); json(res, 200, { ok: true, nodeLink: nodeLink.status() }); }));
   http.register("GET /detail", makeDetailHandler(log.child({ mod: "detail" })));
   for (const [key, handler] of Object.entries(chatHandlers())) http.register(key, handler);
   // 终端 / 持口令的进程发起绑定: 先推确认卡给审批人 (口令每个 wizard 都读得到), 点了才出二维码。
@@ -3949,6 +3958,7 @@ const main = async (): Promise<void> => {
       store: sizesNow(),
       panes: paneCensus.get() ?? null,
       backgroundTasks: bg.recent(300_000).slice(0, 10),
+      ...nodeStatus(),
     });
     const paneCensusTimer = setInterval(() => void bg.track("pane-census", () => paneCensus.refresh()), 60_000);
     paneCensusTimer.unref?.();
@@ -6677,6 +6687,7 @@ const main = async (): Promise<void> => {
 
   let shuttingDown = false;
   const shutdown = async (signal: string): Promise<void> => {
+    nodeLink.stop();
     if (shuttingDown) return;
     shuttingDown = true;
     log.info({ signal }, "shutdown signal");

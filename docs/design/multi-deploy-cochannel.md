@@ -440,12 +440,13 @@ daemon 路由键去重约 123 个, MCP 实际调到的 44 条路径:
 
 ### 附录 A: 链路协议 v1
 
-> 2026-12-31 步骤 0 契约 (`.DavidHill0`)。本轮 (步骤 0–3) 只实现 `hello` / `ack` / `error` / `seat.req` / `seat.res` / `rename` / `ping`; `rows` / `seen` / `write` 只占名, 字段在步骤 4–5 定稿时补进本附录。头名走 `shared/brand-ids.ts` 的 `header()` (写侧只发 `x-corps-*`), 本附录写的是现行名。
+> 2026-12-31 步骤 0 契约 (`.DavidHill0`)。本轮 (步骤 0–3) 只实现 `hello` / `ack` / `error` / `seat.req` / `seat.res` / `rename` / `ping` (步骤 2 另加 `detach`); `rows` / `seen` / `write` 只占名, 字段在步骤 4–5 定稿时补进本附录。头名走 `shared/brand-ids.ts` 的 `header()` (写侧只发 `x-corps-*`), 本附录写的是现行名。
 
 #### A.1 连接
 
 - **方向**: 节点外拨, 中枢 svr 承接; daemon 不监听, svr 把帧转成 `POST /node/<op>` 打中枢 daemon 的 unix socket (§8.1-3)。
-- **URL**: `ws://<svr host>:<svr port>/node/link` (同机验证期明文; 跨机前定 TLS 后改 `wss://`, 路径不变, §8.7-1)。`<svr host>:<svr port>` 就是 `corps attach <中枢 URL>` 给的那个 base, 节点只存它, 不另配。
+- **URL**: `ws://<svr host>:<svr port>/node/link` (同机验证期明文; 跨机前定 TLS 后改 `wss://`, 路径不变, §8.7-1)。
+- **⚠ 明文只限同机 / 受信网络**: v1 的握手签名防冒充、防重放, 不防窃听 —— 连接建立后的帧不逐帧签名, 明文链路上谁都看得见、改得了。所以 svr 缺省**只收 loopback 来源**的 upgrade 与 `POST /node/redeem` (非本机 = `remote-refused`), 要接受别处来的必须显式打开 `svr.nodeLink.allowRemote` (热配置, 缺省 false), 打开它即表示你确认那条网络可信 (tailscale 之类)。**跨机前必须加 TLS**。`<svr host>:<svr port>` 就是 `corps attach <中枢 URL>` 给的那个 base, 节点只存它, 不另配。
 - **upgrade**: 标准 RFC 6455 `GET /node/link` + `Upgrade: websocket`; 不用 `Sec-WebSocket-Protocol` 协商版本 (握手头里有), 其余路径的 upgrade 一律 404 后关 socket。
 - **身份材料**: 节点密钥对 ed25519, 公钥以 **raw 32 字节的 base64url** 登记 (= JWK `x`, Node 用 `createPublicKey({key:{kty:"OKP",crv:"Ed25519",x}, format:"jwk"})` 导入); `nodeId = "n" + sha256(raw 公钥) 的前 16 位 hex` —— 自证明: 同一把钥匙兑换几次都是同一个 id (`corps attach` 幂等), 换钥匙 = 新节点。`hubId` = 中枢 `daemonSourceOf(stateDir)` (`shared/instance-id.ts`), 兑换时回给节点并存下。
 
@@ -473,7 +474,7 @@ GET /node/link
 
 带 `hubId` 是为了让一次握手只对一个中枢有效 (同一节点接两个中枢时, 一个中枢转播不了它的握手给另一个); 带方法 + 路径是为了以后新开端点时旧签名不能挪用。
 
-**验签** (svr 热载模块, 公钥与状态经 socket `GET /node/key?id=` 取, 5s 缓存, 与 `/web/who` 同形; 撤销须在缓存过期后生效 —— revoke 时 daemon 同时主动断开该节点的现存连接, 见 A.2 关闭码): 版本 → 头齐全且合形 → 节点已登记 → 未撤销 → `|now − ts| ≤ 60s` → nonce 在 120s 内未见过 (svr 内存表, 进程重启清空; 60s 时窗兜住重启后的重放) → 签名。比较全用常数时间 (`secureEqual`)。
+**验签** (svr 热载模块 `src/svr/node-link.ts`, 公钥与状态经 socket `GET /node/key?id=` 取, 只缓存有效回答 5s, 与 `/web/who` 同形; 撤销在握手层最迟 5s 生效, 但 `hello` 帧会经 daemon 再认一遍节点 (已撤销 = `error{revoked}` + 4001), 已在线的连接由 svr 的在线快照回包点名断开 (见下 svr ↔ daemon), 最迟 15s): 版本 → 头齐全且合形 → 节点已登记 → 未撤销 → `|now − ts| ≤ 60s` → nonce 在 120s 内未见过 (svr 内存表, 进程重启清空; 60s 时窗兜住重启后的重放) → 签名。比较全用常数时间 (`secureEqual`)。
 
 **拒连**: upgrade 前直接回 HTTP 状态, 头 `x-corps-link-reject: <code>`, body `{"ok":false,"code":"…","reason":"人话"}`。节点按 `retry` 列决定退避重连还是停下报人:
 
@@ -488,10 +489,13 @@ GET /node/link
 | `replay` | 401 | 是 | nonce 重复 (几乎只出现在重放攻击或 bug) |
 | `rate-limited` | 429 | 是 | 同一 nodeId 握手过频 (每分钟 > 10 次) |
 | `hub-down` | 503 | 是 | svr 连不上中枢 daemon 的 socket (reload 空窗) |
+| `remote-refused` | 403 | 否 | 来源不是本机而 `svr.nodeLink.allowRemote` 关着 (明文链路缺省只收 loopback); 配好之前重连无用 |
 
 同一节点再次连上 = **新连接取代旧连接** (旧的以 4003 关闭): 半开的 TCP 不会把节点挡在门外。
 
-**关闭码** (连接建立后): `1000` 主动 detach · `1012` svr / 中枢 daemon 重启 (退避重连) · `4001` 已撤销 (不再重连) · `4002` 协议错 (首帧不是 hello、坏 JSON、二进制帧、超限; 退避重连) · `4003` 被同一节点的新连接取代 (不重连) · `4004` 心跳超时 (重连)。节点重连退避: 1s 起 ×2, 上限 60s, ±20% 抖动; 不重连的几种只写日志并在 `corps node ls` 上显示原因。
+**关闭码** (连接建立后): `1000` 主动 detach · `1012` svr / 中枢 daemon 重启 (退避重连) · `4001` 已撤销 (不再重连) · `4002` 协议错 (首帧不是 hello、坏 JSON、二进制帧、超限; 退避重连) · `4003` 被同一节点的新连接取代 (不重连) · `4004` 心跳超时 (重连)。节点重连退避: 1s 起 ×2, 上限 60s, ±20% 抖动; 不重连的几种 (拒连码 retry=否、4001、4003) 停下, 原因码写进节点 `GET /status` 的 `nodeLink.lastError`, 改了 `node-link.json` (重新 attach) 才再拨。
+
+**svr ↔ 中枢 daemon** (控制 socket, 一律带 daemon 口令): `GET /node/key?id=` 查钥; 连接内的帧除 `ping` (svr 自己答, 保活不打扰 daemon) 外原样 `POST /node/frame {nodeId, connId, frame}`, daemon 回 `{frames: [...], close?: {code, reason}}` (帧不带 `seq`, svr 按本方序号编), daemon 不可达 = `error{hub-down, retry:true}` (hello 时再以 1012 关); svr 每 15s 及每次连接变化 `POST /node/links {links}` 报在线快照 (整表替换, 45s 没再报 = 不算在线, 中枢 `GET /status` 的 `nodes.links` 由它来), 回包 `{revoked: [nodeId]}` 点名的连接就地 4001 断开; 节点 attach 时的 `POST /node/redeem` 经 svr 原样转给 daemon, 带真实客户端地址头 (daemon 按它限流)。连接表 / nonce 表 / 查钥缓存放 svr 的跨代状态袋 (`SvrState.bag`): 热载换代不断已建立的连接, 同节点取代跨代也成立。
 
 #### A.2 帧
 
@@ -512,11 +516,12 @@ GET /node/link
 | `seat.res` | H→N | `idem` · `ok` · `uid` · `room` · `name` (中枢最终名) · `renamed: boolean` · 失败时 `code` / `reason` | — | `renamed` = true 时节点就地 `wizards.rename` (不换会话键), 与 `rename` 同效, 不再另发 `rename`。失败码: `uid-taken` / `room-unknown` / `room-refused` / `name-invalid` / `not-seatable` |
 | `rename` | H→N | `uid` · `name` · `why: "collision" \| "hub"` | `ack` 或 `error` | 中枢主动改名 (例如中枢本地后来者抢先、运营者改名)。节点改不了 (例如名字非法) 回 `error`, 中枢保留旧名并在日志里报 |
 | `ping` | 双向 | `t` (发送方 unix 毫秒) | `ack{t}` | 空闲 `pingSec` (缺省 25s) 发一次; 连续 3 个无回答 = 4004 |
+| `detach` | N→H | (无) | `ack`, 随后中枢以 `1000` 关 | 节点主动退出 (`corps detach`): 经已验签的链路来, 中枢据此撤销本节点 (等同 `corps node revoke`); 链路不通时节点只删本地并提示运营者 revoke |
 | `rows` | H→N | (步骤 4) | | 下行: 已入座 room 的账本 op, 按 A.3 游标续 |
 | `seen` | N→H | (步骤 4) | | 节点确认贴入后回报, 中枢写 `seen` 行 |
 | `write` | N→H | (步骤 5) | | 上行: 副本 room 上的 append / write / amend, 带 `idem`, 回 verdict |
 
-后续步骤预计再占的名 (不在 v1 契约内, 加了也不升版本 —— 未知 type 本来就不断连): `status` (忙闲 / parked 上报, 步骤 6)、`card.send` / `card.click` / `card.update` (步骤 7)、`leave` (离座 / detach, 步骤 8)。
+后续步骤预计再占的名 (不在 v1 契约内, 加了也不升版本 —— 未知 type 本来就不断连): `status` (忙闲 / parked 上报, 步骤 6)、`card.send` / `card.click` / `card.update` (步骤 7)、`leave` (离座, 步骤 8)。
 
 #### A.3 幂等键与游标 (后续步骤用)
 

@@ -414,6 +414,11 @@ const Svr = z.object({
   tokenFile: knob(z.string().default(() => homeRef("svr-token")).describe("svr 口令文件"), { gate: "hidden" }),
   token: knob(z.string().default("").describe("svr 口令"), { gate: "hidden" }),
   logLevel: z.enum(LOG_LEVELS).default("info").describe("svr 日志级别"),
+  // 节点链路 (阶段 2 远端入座, docs/design/multi-deploy-cochannel.md 附录 A)。热: svr 的热载模块每次握手现读。
+  nodeLink: z.object({
+    // v1 是明文 WS: 只在同机 / 受信网络 (tailscale 等) 验证; 跨机前必须加 TLS。打开它 = 你确认这条网络是可信的。
+    allowRemote: knob(z.boolean().default(false).describe("svr 接受非本机 (非 loopback) 来源的节点链路升级与 /node/redeem; 缺省 false = 只收本机。链路是明文 WS, 跨机前必须加 TLS"), { gate: "card" }),
+  }).default({}).describe("节点链路 (中枢 svr 承接节点外拨的 WS)"),
 });
 
 // 微信 ClawBot 通道 (daemon/weixin.ts)。每个扫码绑定的微信用户 = 一个群聊 `chat:wx_…`。

@@ -48,7 +48,15 @@ export interface NodeAttach {
   routes: Record<string, Handler>;
   /** 当前登记表 (测试 / status 用)。 */
   nodes: () => readonly NodeRecord[];
+  /** `/status` 的 `nodes` 段: 登记数 + svr 报来的在线链路 (过了 LINKS_TTL_MS 没再报 = 不算在线)。 */
+  statusView: () => { registered: number; revoked: number; links: LinkView[]; reportedAt: number | null };
 }
+
+/** svr 报来的一条在线链路 (`POST /node/links`)。 */
+export interface LinkReport { nodeId: string; connId: string; remote: string; since: number; lastSeen: number }
+export interface LinkView extends LinkReport { label: string; owner: string }
+/** svr 每 15s 报一次快照; 三倍余量内没再报 = svr 走了, 链路一律当不在线。 */
+const LINKS_TTL_MS = 45_000;
 
 const MAX_BODY = 16 * 1024;
 const TRIP_ALERT_GAP_MS = 10 * 60_000;
@@ -119,6 +127,7 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
   let codes: CodeTable = [];
   let limits: AuthLimits = EMPTY_LIMITS;
   const alertedAt = new Map<string, number>();
+  let linkReport: { at: number; links: LinkReport[] } | undefined;
 
   const allowed = (i: Issuer): boolean => selfAllowed(i, allowFromOf(deps.cfg(), i.transport, i.account));
   /** 节点主人 = 发码人的规范 principal (principalOf 归一; owner-model 的比较两边都归一)。 */
@@ -237,9 +246,64 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
     reply(res, 200, { ok: true, node: view(r.record), already: r.already });
   };
 
+  // POST /node/frame {nodeId, connId, frame} — svr 转来的业务帧 (握手已在 svr 验过; 这里只再认一遍节点仍有效)。
+  // 回 {frames: [...]} (不带 seq, svr 编) 与可选 {close: {code, reason}}。本轮只有 hello / detach, 其余回 unknown-type (连接不断)。
+  const frameRoute: Handler = async (req, res) => {
+    if (brokenReply(res)) return;
+    const b = await readJson(req);
+    const nodeId = typeof b?.nodeId === "string" ? b.nodeId : "";
+    const f = b?.frame as { type?: unknown; seq?: unknown } | undefined;
+    const k = keyLookup(table, nodeId);
+    if (!k.ok) { reply(res, k.code === "revoked" ? 403 : 404, k); return; }
+    const re = typeof f?.seq === "number" ? f.seq : undefined;
+    const type = typeof f?.type === "string" ? f.type : "";
+    if (type === "hello") {
+      deps.log.info({ nodeId, label: k.label, conn: b?.connId }, "nodes: 节点 hello");
+      // seats: 中枢视角的已入座 (步骤 3 起有内容)。owner 只供显示, 节点不得据此授权。
+      reply(res, 200, { frames: [{ type: "ack", re, hubId, owner: k.owner, label: k.label, seats: [], hubTime: now() }] });
+      return;
+    }
+    if (type === "detach") {
+      // 节点主动退出 (`corps detach`): 经已验签的链路来的, 等同运营者 revoke 这个节点。
+      const r = revokeNode(table, nodeId, now())!;
+      if (!r.already) {
+        try { commit(r.table); } catch (e) { reply(res, 500, { frames: [{ type: "error", re, code: "write-failed", reason: (e as Error).message, retry: true }] }); return; }
+      }
+      deps.log.info({ nodeId, label: k.label, owner: k.owner }, "nodes: 节点自行 detach, 已撤销");
+      reply(res, 200, { frames: [{ type: "ack", re }], close: { code: 1000, reason: "detached" } });
+      return;
+    }
+    reply(res, 200, { frames: [{ type: "error", re, code: "unknown-type", reason: `中枢不认识帧类型 ${type || "(空)"}`, retry: false }] });
+  };
+
+  // POST /node/links {links} — svr 报来的在线链路快照 (整表替换)。回包点名其中已撤销 / 未登记的, svr 就地断开。
+  const linksRoute: Handler = async (req, res) => {
+    const b = await readJson(req);
+    const raw = Array.isArray(b?.links) ? (b!.links as unknown[]) : [];
+    const links = raw.flatMap((x): LinkReport[] => {
+      const r = x as Record<string, unknown>;
+      return typeof r?.nodeId === "string" && typeof r.connId === "string"
+        ? [{ nodeId: r.nodeId, connId: r.connId, remote: String(r.remote ?? ""), since: Number(r.since) || 0, lastSeen: Number(r.lastSeen) || 0 }] : [];
+    });
+    linkReport = { at: now(), links };
+    reply(res, 200, { ok: true, revoked: links.filter((l) => !keyLookup(table, l.nodeId).ok).map((l) => l.nodeId) });
+  };
+
+  const statusView: NodeAttach["statusView"] = () => {
+    const fresh = linkReport && now() - linkReport.at <= LINKS_TTL_MS ? linkReport.links : [];
+    return {
+      registered: table.nodes.filter((n) => n.revokedAt === undefined).length,
+      revoked: table.nodes.filter((n) => n.revokedAt !== undefined).length,
+      links: fresh.flatMap((l) => { const k = keyLookup(table, l.nodeId); return k.ok ? [{ ...l, label: k.label, owner: k.owner }] : []; }),
+      reportedAt: linkReport?.at ?? null,
+    };
+  };
+
   return {
-    issue, allowed, hubId, nodes: () => table.nodes,
+    issue, allowed, hubId, nodes: () => table.nodes, statusView,
     routes: {
+      "POST /node/frame": frameRoute,
+      "POST /node/links": linksRoute,
       "POST /node/code": codeRoute,
       "POST /node/redeem": redeemRoute,
       "GET /node/key": keyRoute,
