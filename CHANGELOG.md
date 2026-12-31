@@ -5,9 +5,13 @@
 ## [Unreleased]
 
 ### Added
+- **me 每日摘要** (设计 §4.3 强制项): `me-shadow digest [--done]` 出「今天 N 次代答, 派出 X 件, 等你 Y 件」(N=0 也出; 代答逐条带消息 id), 本地 21 点后每天到期一次, 由既有 me-shadow 定时任务的 gate 放行、me 原样 `chat_say` 进 me-room (复用现有机制, 无新 kind / 无 daemon 改动; 已装的任务文件需 `me-shadow install --force` 才带上新工作单与提示词)。
 - **perceptron 一次性判决 (monitor 无头化)** (人 z a0a9107b.1「monitor 是不是用无头模式就可以了, 固定读 monitor 笔记 + 最新 5 条就能评估」) — 新配置 `wrc.channel.monitor.mode` (`oneshot` 缺省 / `pane` 旧行为, 每次唤醒现读) + `recent` (5) + `timeoutSec` (60)。`oneshot` 下 room-hub 唤醒 perceptron 不再贴常驻 pane (新口子 `RoomHubPorts.perceive`, 接管时代替 `paste`), 由 `daemon/perceive-oneshot.ts` 对每个 room 的待判人话 (`awaitingVerdict`, 与 monitor-fallback 同口径) 拼事实 —— monitor 笔记 `memory/monitor/<key>.md` + 群记忆 `memory/chats/<key>.md` (key = 频道 / 群 base) + 群公告 + 候选成员职责 (host 标出) + 最近 N 条对话 + 待判那句 (纯核 `shared/perceive-oneshot.ts` `perceivePrompt`) —— 调一次后端的 `oneShotArgs` (`-p`, 无工具、不落会话, claude 家族另加 `--strict-mcp-config`; 模型取 `channel.monitor.tier`), 回一行 JSON `{to, reason}` (`parseVerdict`, 容忍代码块 / 字符串里的裸换行), 经与 `room_activate` 共用的 `applyVerdict` (从 `/room/activate` 抽出, 行为不变) 落 perceive op。调用失败 / 超时 / 解析不出 / 判决被拒 → 立即代写判决交 host; 等模型期间那句已被判过或被新人话取代则不动。perceptron 身份 / 入座 / `hasMonitor` 分流 / monitor-fallback 契约都不变 (recheck trigger 再唤醒 = 再判一次)。实测 (claude, light = sonnet/medium) 一次 ~7s。
 
 - **rolepage「我」面板: me 的画像 / 规则 / 影子对账** (设计 `docs/design/me-panel.md`; 人 z 要求在 chat detail 里设计并实现「me」的展示) — 侧栏导航「统计」旁新增面板按钮「我」(`#me`, 与统计同一套 pane 机制), 单列四节: ① 影子对账 (预测 / 已对账 / 等你 / 无人答复计数, 「全部」与「你没说好的」两根一致率条, 「全猜好」基线竖线, 样本 < 30 警示, 按 A0–A3 分类表) ② 已采纳规则 (情境 → 选择 · 范围 · 档位 · 命中 / 推翻 · 证据) ③ 候选 (最新快照, 「已简报 · 等你点头」) ④ 逐条预测 vs 你的真实答复 (判定 chip 带字, 点行跳回原 room 的那条反问)。数据来自新只读路由 `GET /api/me` (`shared/me-view.ts` 纯折叠 + 盘上读口, 数字复用 `me-shadow.ts` `statsOf`, 与 CLI 报告同口径): **只给登录人本人** (画像私有; 无「看别人」参数, `Viewer.all` 也不放开, 非人 403), 独立 svr 没有读口 = `available:false`。不做面板内采纳 / 编辑 (采纳须人在 me-room 的原话)。测试 `tests/me-view.test.ts` (折叠 + 路由隐私闸) / `tests/me-panel.dom.mjs` (面板开关 / 四节 / 跳转 / 空态 / 窄屏)。
+
+### Fixed
+- **me `cand add` 重跑不再叠候选复本**: 证据集合与已有候选相同即跳过 (蒸馏会话中途死掉后重跑, 原先会再写一份新编号)。注: candidates.jsonl 里同 id 出现两次是 `cand brief` 追加的 briefed 状态快照 (只追加事件流, 读侧最新快照赢), 不是重复写, 不应去重。
 
 ### Changed
 - **「我」的分身用主人自己的头像** (人 z 手机端反馈) — me 分身 (`node.tag==='me'`) 在列表成员行 / 消息头像 / 搜索 / 名片里改画主人名首字 + 金底 (同 human 头像), 消息里是圆角矩形 (`.av-h.sq`), 列表 / 名片沿用各处原有圆角; 主人取自 `base` 里编码的 principal 查名册, 查不到退回 `me-<名>`; 其他成员头像不变。系统里没有真实头像图片数据, 仍是首字头像。

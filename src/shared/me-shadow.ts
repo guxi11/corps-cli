@@ -7,6 +7,7 @@
 //   · 单独统计「人没说好」的那部分样本 —— 人八成回「好」, 永远说好的孪生也有八成命中 (失败模式 ②);
 //   · 候选规则要有 ≥2 条证据, 人在简报之后点头才进 profile.md (adopt 校验在 CLI 里按账本做)。
 import { rowText, whoKey, type MsgRow, type RoomOp } from "./room.js";
+import { clipLine } from "./std.js";
 
 export const GRACE_MIN = 10;
 export const LOOKBACK_H = 48;
@@ -65,6 +66,8 @@ export interface ShadowState {
   hours: number;
   distilledAt?: number;
   reportedAt?: number;
+  /** 最近一次每日摘要交出的时刻 (digest --done 写); 与影子期无关, 影子期结束后摘要照发。 */
+  digestAt?: number;
   /** 每条规则的命中 / 推翻计数: 只进 state.json, 不回写人能编辑的 profile.md。 */
   ruleStats: Record<string, { hit: number; overturned: number }>;
 }
@@ -229,3 +232,34 @@ export const pairsOf = (duties: readonly DutyView[]): Pair[] =>
     .filter((d): d is DutyView & { closed: Closure } => !!d.closed?.byHuman)
     .map((d) => ({ key: d.key, room: d.room, at: d.at, need: d.text, reply: d.closed.text, replyId: d.closed.id, affirm: isAffirm(d.closed.text) }))
     .sort((a, b) => b.at - a.at);
+
+// ── 每日摘要 (设计 §4.3 强制项: 「今天我替你做了 N 件」, N=0 也发) ──────────
+
+/** 摘要在本地几点之后到期 (晚间收口; 任务窗口 08:00-23:00 内)。 */
+export const DIGEST_HOUR = 21;
+export const DIGEST_LIST_MAX = 10;
+export interface DigestFacts { proxied: { id: string; room: string; text: string }[]; dispatched: number; waiting: number }
+
+const dayOf = (ms: number): string => { const d = new Date(ms); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; };
+/** 今天的摘要到期了吗: 本地过了 DIGEST_HOUR 点、且今天还没交过。 */
+export const digestDue = (s: Pick<ShadowState, "digestAt">, now: number): boolean =>
+  new Date(now).getHours() >= DIGEST_HOUR && (s.digestAt === undefined || dayOf(s.digestAt) !== dayOf(now));
+
+/** 近 24h 的事实, 全取自账本: 代答 = 用户名下的 me-proxy 代发行 (me-deleg 受托行落地后在此并入); 派出 = me 自己开的 ask / task 行; 等你 = 仍开着的人名下 need。 */
+export const digestFacts = (rooms: readonly { room: string; ops: readonly RoomOp[] }[], uid: string, meUid: string | undefined, now: number): DigestFacts => {
+  const human = whoKey({ kind: "human", id: uid });
+  const since = now - 24 * HOUR;
+  const rows = rooms.flatMap((r) => r.ops.filter((o): o is MsgRow => o.op === "msg" && o.at >= since));
+  return {
+    proxied: rows.filter((m) => m.via === "me-proxy" && whoKey(m.author) === human).map((m) => ({ id: m.id, room: m.room, text: rowText(m) })),
+    dispatched: meUid ? rows.filter((m) => (m.kind === "ask" || m.kind === "task") && whoKey(m.author) === whoKey({ kind: "wizard", id: meUid })).length : 0,
+    waiting: rooms.flatMap((r) => dutiesOf(r.room, r.ops, uid)).filter((d) => !d.closed && now - d.at <= LOOKBACK_H * HOUR).length,
+  };
+};
+
+/** 摘要正文: N=0 也一行; 代答逐条带消息 id (可逐条撤)。 */
+export const digestText = (f: DigestFacts): string => [
+  `**今日摘要**: 今天 ${f.proxied.length} 次代答, 派出 ${f.dispatched} 件, 等你 ${f.waiting} 件`,
+  ...f.proxied.slice(0, DIGEST_LIST_MAX).map((p) => `- [${p.id}] ${p.room}: ${clipLine(p.text, 80)}`),
+  ...(f.proxied.length > DIGEST_LIST_MAX ? [`- …另 ${f.proxied.length - DIGEST_LIST_MAX} 条`] : []),
+].join("\n");
