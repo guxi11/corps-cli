@@ -31,7 +31,8 @@
   --av-hot: color-mix(in srgb, var(--accent) 14%, var(--card));
   --hot: #ffe0c2;     /* 悬停 chat item 标题 (话题段) 的浅橘底 —— 标出「点这段 = 开 room」; 比细虚线醒目 */
   /* 状态色只有这五个, 且只用于状态 (docs/design/chat-workbench-redesign.md §3): 进行 · 等人 · 完成 · 异常 / 逾期 · 取消 (中性灰); 各带一档 10% 淡底。 */
-  --st-go: #2f6fed; --st-wait: #b7791f; --st-ok: #1a7f4b; --st-bad: #c0392b; --st-off: #757575;
+  --human: #F2B01E;   /* 人的黄: 人头像底色 (.av-h) 与「等待」态共用这一个 token */
+  --st-go: #2f6fed; --st-wait: var(--human); --st-wait-ink: color-mix(in srgb, var(--st-wait) 55%, #000);   /* ink = 落在浅底上当文字用的深一档 (同一个黄, 只压暗保可读) */ --st-ok: #1a7f4b; --st-bad: #c0392b; --st-off: #757575;
   --st-go-bg: color-mix(in srgb, var(--st-go) 10%, #fff);
   --st-wait-bg: color-mix(in srgb, var(--st-wait) 12%, #fff);
   --st-ok-bg: color-mix(in srgb, var(--st-ok) 10%, #fff);
@@ -505,11 +506,11 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 }
 .strip .pin {
   position: absolute; top: -4px; width: 10px; height: 16px; margin-left: -5px; padding: 0; cursor: pointer;
-  border: 0; border-radius: 3px; background: #9a6700; box-shadow: 0 0 0 2px #fff;
+  border: 0; border-radius: 3px; background: var(--st-wait); box-shadow: 0 0 0 2px #fff;
 }
 .strip .pin span {
   position: absolute; bottom: 19px; left: 50%; transform: translateX(-50%); white-space: nowrap;
-  font: 600 9.5px ui-monospace, Menlo, monospace; color: #9a6700; opacity: 0; transition: opacity .12s; pointer-events: none;
+  font: 600 9.5px ui-monospace, Menlo, monospace; color: var(--st-wait-ink); opacity: 0; transition: opacity .12s; pointer-events: none;
 }
 .strip .pin:focus-visible span { opacity: 1 }
 @media (hover: hover) { .strip .pin:hover span { opacity: 1 } }
@@ -599,14 +600,14 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 @media (hover: hover) { .tcard:hover { border-color: #c2c2c2 } }
 .tcard.bad { border-color: #cf222e55; border-left: 3px solid #cf222e }
 .tcard.flash { animation: flash 1.2s ease-out }
-@keyframes flash { 0% { box-shadow: 0 0 0 4px #9a670055 } 100% { box-shadow: 0 0 0 4px #9a670000 } }
+@keyframes flash { 0% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--st-wait) 33%, transparent) } 100% { box-shadow: 0 0 0 4px transparent } }
 .tc-time {
   flex: none; width: 92px; display: flex; flex-direction: column; gap: 1px;
   border-right: 1px dashed #eeeeee; padding-right: 14px;
 }
 .tc-time b { font: 700 22px/28px ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; color: var(--ink) }
 .tc-time span { font-size: 11px; color: var(--mute) }
-.tc-time em { font-style: normal; font-size: 11px; color: #9a6700; font-weight: 600 }
+.tc-time em { font-style: normal; font-size: 11px; color: var(--st-wait-ink); font-weight: 600 }
 .tc-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 7px }
 .perr {
   font-size: 11.5px; color: #82071e; background: #ffebe9; border: 1px solid #ff818266; border-radius: 8px;
@@ -772,7 +773,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .me-chip { display: inline-block; padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; font-size: 11px; line-height: 1.6; white-space: nowrap; font-weight: 600 }
 .me-chip.ok { color: var(--st-ok); background: var(--st-ok-bg) }
 .me-chip.go { color: var(--st-go); background: var(--st-go-bg) }
-.me-chip.wait { color: var(--st-wait); background: var(--st-wait-bg) }
+.me-chip.wait { color: var(--st-wait-ink); background: var(--st-wait-bg) }
 .me-chip.bad { color: var(--st-bad); background: var(--st-bad-bg) }
 .me-chip.off { color: var(--st-off); background: var(--st-off-bg); font-weight: 500 }
 .me-tiles { display: flex; flex-wrap: wrap; gap: 8px }
@@ -807,7 +808,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .me-rh { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 11.5px; color: var(--faint) }
 .me-rl { color: var(--mute); max-width: 22em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .me-rule { font-weight: 600; color: var(--mute) }
-.me-neg { color: var(--st-wait); font-weight: 600 }
+.me-neg { color: var(--st-wait-ink); font-weight: 600 }
 .me-rv { margin-left: auto }
 .me-kv { display: grid; grid-template-columns: 3em 1fr; gap: 8px; align-items: baseline }
 .me-kv b { font-size: 11.5px; font-weight: 500; color: var(--faint) }
@@ -1076,7 +1077,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .av-x.sm { width: 24px; height: 24px; font-size: 13px }
 .av-w { border-radius: 8px; background: var(--av-bg); border: .5px solid var(--line); box-sizing: border-box }
 /* 人像底色统一取 corps logo 左侧主导节点的金 #F2B01E; 文字白色 (按人指定) */
-.av-h { border-radius: 50%; background: #F2B01E; color: #fff; font-size: 12.5px; font-weight: 600 }
+.av-h { border-radius: 50%; background: var(--human); color: #fff; font-size: 12.5px; font-weight: 600 }
 .av-x.sm.av-h { font-size: 11.5px }
 /* 「我」的分身: 主人自己的头像 (首字 + 金底, 同 human) 但画成圆角矩形, 与其他成员的圆角方块同形; 带 .av 的 (列表 / 名片 / 搜索) 只换底色和字, 圆角沿用各处原有的 */
 .av-h.sq { border-radius: 8px }
@@ -1121,7 +1122,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .rv-msg.wb .rv-hd time { color: var(--faint); font-variant-numeric: tabular-nums }
 .rv-st { display: inline-flex; align-items: center; max-width: min(100%, 28em); padding: 0 7px; border-radius: var(--r-chip); font-size: 11px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .rv-st.go { color: var(--st-go); background: var(--st-go-bg) }
-.rv-st.wait { color: var(--st-wait); background: var(--st-wait-bg); font-weight: 600 }
+.rv-st.wait { color: var(--st-wait-ink); background: var(--st-wait-bg); font-weight: 600 }
 .rv-st.ok { color: var(--st-ok); background: var(--st-ok-bg) }
 .rv-st.bad { color: var(--st-bad); background: var(--st-bad-bg); font-weight: 600 }
 .rv-st.off { color: var(--st-off); background: var(--st-off-bg) }
@@ -1226,7 +1227,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .gs-sw { display: inline-flex; align-items: center; gap: 5px; flex: none; white-space: nowrap }
 .gs-sw i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--st-off); box-sizing: border-box }
 .gs-sw.st-working { color: var(--st-go) } .gs-sw.st-working i { background: var(--st-go) }
-.gs-sw.st-blocked { color: var(--st-wait); font-weight: 600 } .gs-sw.st-blocked i { background: var(--st-wait) }
+.gs-sw.st-blocked { color: var(--st-wait-ink); font-weight: 600 } .gs-sw.st-blocked i { background: var(--st-wait) }
 .gs-sw.st-idle i { background: #bbbbbb }
 .gs-sw.st-asleep { color: var(--faint) } .gs-sw.st-asleep i { background: none; border: 1.5px solid #bbbbbb }
 .gs-sw.human { color: var(--faint) }
@@ -1291,7 +1292,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 /* 行尾「进行中 N」只留图标 + 数字 (词在 title 里) */
 .du-pill.ci-st.st-doing .du-w { display: none }
 /* 分组标题: 按注意力。等我 = 琥珀, 进行中 = 蓝, 最近 = 中性 */
-.convs h2.lg-wait > span:first-child { color: var(--st-wait); font-weight: 600 }
+.convs h2.lg-wait > span:first-child { color: var(--st-wait-ink); font-weight: 600 }
 .convs h2.lg-doing > span:first-child { color: var(--st-go); font-weight: 600 }
 .convs h2.lg-recent > span:first-child { color: var(--mute); font-weight: 600 }
 /* 列表行: 标题纯黑 (#000), 类型交给头像; 头像 36; 行间 2px; hover 浅底 (选中态见 .ci.on / .ci.on:hover) */
@@ -1485,7 +1486,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .rv-inproc .px-st.ok { color: var(--st-ok) }
 .rv-inproc .px-st.run { color: var(--st-go) }
 .rv-inproc .px-st.fail { padding: 0 6px; border-radius: var(--r-chip); background: var(--st-bad-bg); color: var(--st-bad); font-weight: 600 }
-.rv-inproc .px-st.wait { padding: 0 6px; border-radius: var(--r-chip); background: var(--st-wait-bg); color: var(--st-wait); font-weight: 600 }
+.rv-inproc .px-st.wait { padding: 0 6px; border-radius: var(--r-chip); background: var(--st-wait-bg); color: var(--st-wait-ink); font-weight: 600 }
 .rv-inproc .st-fail > .px-row { background: var(--st-bad-bg) }
 .rv-inproc .st-wait > .px-row { background: var(--st-wait-bg); box-shadow: inset 2px 0 0 var(--st-wait) }
 .rv-inproc .px-go { flex: none; width: 22px; height: 22px; border: 0; border-radius: 6px; background: none; color: var(--accent); cursor: pointer; font-size: 13px }
@@ -1609,13 +1610,13 @@ button.du-pill { cursor: pointer }
 .du-pill .du-x { margin-left: 2px; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 400; opacity: .85 }
 .du-pill .du-x::before { content: "· " }
 .du-pill.st-doing { color: var(--st-go); background: var(--st-go-bg) }
-.du-pill.st-wait { color: var(--st-wait); background: var(--st-wait-bg) }
+.du-pill.st-wait { color: var(--st-wait-ink); background: var(--st-wait-bg) }
 .du-pill.st-peer { color: var(--st-go); border-color: var(--st-go); background: transparent }
 .du-pill.st-late { color: var(--st-bad); border-color: var(--st-bad); background: transparent }
 .du-pill.st-queue { color: var(--st-off); border-color: var(--st-off); background: transparent; border-style: dashed }
 .du-pill.st-ok { color: var(--st-ok); background: var(--st-ok-bg) }
 .du-pill.st-off, .du-pill.st-passed { color: var(--st-off); background: var(--st-off-bg) }
-.du-pill.st-need { color: var(--st-wait); background: var(--st-wait-bg); font-weight: 600 }
+.du-pill.st-need { color: var(--st-wait-ink); background: var(--st-wait-bg); font-weight: 600 }
 .du-pill.st-replied { color: var(--st-off); background: var(--st-off-bg) }
 @media (hover: hover) { .du-pill.dt-jump:hover { filter: brightness(.95); text-decoration: underline } }
 .du-pill.ci-st { flex: none; margin-left: auto }
@@ -1738,7 +1739,7 @@ button.du-pill { cursor: pointer }
 /* 计数 = 小药丸 (GitHub counter): 灰底; 选中跟主题色; 「卡住」有数时恒琥珀色 —— 是要人动手的那一项 */
 .lf-n { min-width: 16px; padding: 0 5px; border-radius: 8px; background: #0000000a; color: var(--mute); font-size: 10.5px; font-style: normal; font-weight: 500; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums }
 .lf-seg button.on .lf-n { background: color-mix(in srgb, var(--accent) 14%, #fff); color: var(--accent) }
-.lf-seg button[data-lf="stuck"] .lf-n { background: var(--st-wait-bg); color: var(--st-wait) }
+.lf-seg button[data-lf="stuck"] .lf-n { background: var(--st-wait-bg); color: var(--st-wait-ink) }
 
 /* ══ 头行里的过程入口 (P4e): 名字 · 来源 · 时间 · 过程入口 · 状态位 ═══════════════════════════
    次要元素: 与时间同字号同灰度, hover 才加深 + 下划线; 点击区高 ≥ 头行行高 (20px); 窄屏放不下整枚折到第二行 (头行本就 flex-wrap), 间距用 gap / margin。 */
@@ -1797,7 +1798,7 @@ button.du-pill { cursor: pointer }
 .rv-msg.wb.web-me-echo .rv-hd time { color: var(--faint) }
 
 /* 窄屏「成员」入口上的待办数: 琥珀小胶囊, 比一个红点说得清。 */
-.gs-open .gs-n { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--st-wait-bg); color: var(--st-wait); font-size: 11.5px; font-weight: 600; line-height: 18px }
+.gs-open .gs-n { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--st-wait-bg); color: var(--st-wait-ink); font-size: 11.5px; font-weight: 600; line-height: 18px }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   /* 输入区压成一行: 去掉上下多余留白, 把「你和它的对话」选择条并入同一行的节奏里 */
   .web-composer { padding: 6px 12px calc(8px + env(safe-area-inset-bottom)) }
@@ -1937,7 +1938,7 @@ button.du-pill { cursor: pointer }
 .mon-empty { margin: 16px 2px 8px; padding: 14px; border: 1px dashed var(--line); border-radius: 10px; color: var(--faint); font-size: 12.5px; line-height: 1.6; text-align: center }
 .mon-timeline { display: flex; flex-direction: column; gap: 12px; padding: 14px 0 6px }
 .mon-round { border: 1px solid color-mix(in srgb, var(--corps) 18%, var(--line)); border-left: 3px solid var(--corps); border-radius: 12px; background: var(--card); padding: 10px 12px 11px; display: flex; flex-direction: column; gap: 7px }
-.mon-round.pending { border-left-style: dashed; border-left-color: var(--st-wait, #b7791f) }
+.mon-round.pending { border-left-style: dashed; border-left-color: var(--st-wait-ink) }
 .mon-rhead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 11.5px; color: var(--mute) }
 .mon-kind { flex: none; padding: 0 7px; border-radius: 999px; font-size: 11px; line-height: 18px; font-weight: 600; letter-spacing: .02em }
 .mon-kind.k-say { background: color-mix(in srgb, var(--corps) 13%, var(--card)); color: var(--corps) }
@@ -1956,9 +1957,9 @@ button.du-pill { cursor: pointer }
 .mon-vmain.st-to { color: var(--ink) }
 .mon-vmain.st-to b { color: var(--accent); font-weight: 700 }
 .mon-vmain.st-none { color: var(--mute); font-weight: 500 }
-.mon-out.st-pending .mon-vmain.st-none { color: var(--st-wait, #b7791f); font-style: italic }
+.mon-out.st-pending .mon-vmain.st-none { color: var(--st-wait-ink); font-style: italic }
 .mon-vby { padding: 0 6px; border-radius: 999px; font-size: 10.5px; line-height: 17px; background: var(--paper); color: var(--mute); border: 1px solid var(--line) }
-.mon-vby.st-daemon { background: color-mix(in srgb, var(--st-wait, #b7791f) 12%, var(--card)); color: var(--st-wait, #b7791f); border-color: transparent }
+.mon-vby.st-daemon { background: color-mix(in srgb, var(--st-wait) 12%, var(--card)); color: var(--st-wait-ink); border-color: transparent }
 .mon-vline time { margin-left: auto; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums }
 .mon-why { font-size: 12px; line-height: 1.55; color: var(--mute); overflow-wrap: anywhere }
 .mon-why-k { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 4px; background: var(--paper); color: var(--faint); font-size: 10.5px; line-height: 17px; font-weight: 600 }
