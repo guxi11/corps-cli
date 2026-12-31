@@ -2483,13 +2483,14 @@
     var initing = function (id) { return !!(byId[id] && byId[id].initializing); };
     // 归并到链顶: 服务端给的 topRoom = 这条账沿 re / for 往上 (跨 room) 到链顶那行所在的 room (dm 里的活 → 最初说起它的那间群 / 单聊)。
     // 链顶 room 不在这批可见 room 里 (出了时间窗 / 没权限) 就退回自己所在的 room, 不凭空丢账。归过去的根不再是顶层本身, 而是它名下的一位成员行。
-    var topOf = function (c) { return c.topRoom && byId[c.topRoom] ? c.topRoom : c.room; };
+    // 顶层 key 一律是读侧主 room (canonRoom): web 1:1 已并进 me-room / 两人对话时, 落在 web room 里的账归到主 room 那一条, 不自成第二条同名顶层。
+    var topOf = function (c) { var t = canonRoom(c.topRoom || ''); return canonRoom(t && byId[t] ? t : c.room); };
     graftDup(roots || [], topOf).forEach(function (root) {
       if (initing(root.card.room)) return;
       var top = topOf(root.card), i = at[top];
       if (initing(top)) return;
       if (i === undefined) { at[top] = tops.length; tops.push({ room: top, roots: [], moved: [] }); }
-      tops[at[top]][top === root.card.room ? 'roots' : 'moved'].push(root);
+      tops[at[top]][top === canonRoom(root.card.room) ? 'roots' : 'moved'].push(root);
     });
     var out = tops.map(function (g) {
       // 顶层的「成员」: 优先取本 room 的 host (它在原生根里的话); 否则有原生根 = 第一个根的持有人; 全是归并来的 = host (没有就取归并账的提问者)。
