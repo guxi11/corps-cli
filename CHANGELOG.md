@@ -4,8 +4,21 @@
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-31
+
+### Added
+- **rolepage 关系图展示模式** — 时间窗 1h / 2h / 6h / 1d / 7d / 全部 + 「相关」开关 (只留与选中 room / member 相关的 room), 都记 localStorage, 切视图再回来不丢。
+- **嵌套 chat item 可标记已完成** — 标记键泛化为 `<成员, room>`, 「已完成」分组只看标记 (不再看是否顶层); 顶层沿用裸 room id 老键, 老数据照读。
+
 ### Changed
 - **IM 气泡头 emoji 后不加空格, 尾部链接统一 ✦** (人 z): 头由 `🫡 name：` 改 `🫡name：` (`tagHead`); `renderFooter` 的每条链接都用 `✦` (不再 ✦ 🌐 🔗 轮换), 读侧仍认老记号与带空格的老头。
+- **rolepage 输入区** — 对话目标上移到输入框上方 chip 行 (与回复 chip 同样式); 发送钮在最右、图片钮紧挨其左, 两者同组钉在气泡底部, 多行增高仍在右下角。
+- **会话列表项去掉 x/y (已交代 / 下游总数) 进度提示** — 渲染 / 样式 / 死计算一并清理。
+- **聊天列表行样式** — 行间距改行内 padding、行高亮改 `::before` 内缩绘制 (行盒紧贴, tree 竖线保持连续); tabs 对齐 / 间距、置顶虚线、「加载更多」文案居中。
+
+### Fixed
+- **静态资源优先读 `src/web`** — 过期的 `dist/web` 不再遮住前端。
+- **旧有损编码遗留的 me 同一人顶层出现两项** — 启动时一次性退役「旧写法且有现役兄弟」的 me 注册记录 (pane 活 / 有未关 duty 的跳过并 warn, 备份 `wizards.json` 至多一次, 幂等; 账本 / transcript 不动), 列表层折掉旧 me-room。
 
 ## [0.4.3] - 2026-12-31
 
@@ -640,7 +653,8 @@
 - **`wezard update` / `uninstall` 跟上 npm 包名 `corps-cli`, 并迁走旧全局包** — `cli/wezard.sh update` 的 `npm view` / `npm root -g` 下的目录 / `npm i -g` / 各条提示全部改为 `corps-cli` (命令名 `wezard*`、状态目录、插件与 marketplace 名 `wezard@wezard-local` 不变); `uninstall` 末尾提示、重装提示、帮助行同步。机器上全局装的还是旧包 `wezard` 时, 它们与 corps-cli 提供同名 bin, 直接 `npm i -g corps-cli` 会 `EEXIST`: 现在「已是最新」只按 corps-cli 的全局目录判, 有旧包 (哪怕 corps-cli 已最新) 一律算需要更新, 并**先 `npm uninstall -g` 旧包 (有 corps-cli 则一并卸, 让重装重建 bin 链), 再 `npm i -g corps-cli@<ver>`**, 不用 `--force` —— 实测先 `--force` 装新包、再卸旧包会把新包的 `wezard` bin 链一并删掉。update 本身可能就跑在旧包目录里的脚本上: bash 已把整段 `case` 解析进内存、被 unlink 的文件靠已打开的 fd 照读, 之后只 `exec` 新副本的 `__update-finish`; 装新包失败则尽力把原先那个包装回去并退出非 0。`__update-finish` 认得 daemon 的 unit / plist 仍指向 `…/node_modules/wezard`, 打印专门提示并 repoint 到新目录 (这类路径不再可能被误判成 dev 检出); 若 Claude 的 `wezard-local` marketplace (目录源, 绝对路径) 仍指向旧包目录, 打印重新注册的命令 (只提示不自动改)。`scripts/postinstall.sh` / `install.sh` / `uninstall.sh` 不含包名或全局目录名依赖, 未改。
   - 测试: `tests/update-pkg-migrate.test.ts` (新: 假 `npm` 放进 PATH 驱动真的 `wezard.sh update`, 断言 npm 调用及顺序 —— 只装旧 `wezard` / 已是最新 corps-cli / 旧版 corps-cli, 另含脚本跑在被卸的旧包目录里、装新包失败回装、corps-cli 旁残留旧包、`__update-finish` 认旧目录)。
 
-[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.4.3...HEAD
+[Unreleased]: https://github.com/guxi11/corps-cli/compare/corps-v0.4.4...HEAD
+[0.4.4]: https://github.com/guxi11/corps-cli/compare/corps-v0.4.3...corps-v0.4.4
 [0.4.3]: https://github.com/guxi11/corps-cli/compare/corps-v0.4.2...corps-v0.4.3
 [0.4.2]: https://github.com/guxi11/corps-cli/compare/corps-v0.4.1...corps-v0.4.2
 [0.4.1]: https://github.com/guxi11/corps-cli/compare/corps-v0.4.0...corps-v0.4.1
