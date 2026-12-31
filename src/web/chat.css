@@ -1001,11 +1001,13 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .wc-dopt.room-opt-hl.on { background: rgba(var(--hl-rgb), .38); color: var(--ink) }
 @media (hover: hover) { .wc-dopt.room-opt-hl:hover { background: rgba(var(--hl-rgb), .26) } }
 .wc-dest.wc-dtint { background: rgba(var(--wc-rgb), .14); border-color: rgba(var(--wc-rgb), .55) }
-.web-composer.wc-tint { background-image: linear-gradient(to right, rgb(var(--wc-rgb)) 3px, rgba(var(--wc-rgb), .05) 3px) }
+/* 底色 / 色条与消息高亮块同写法 (background-color + inset 色条), 选中 / 取消的过渡复用下面 .room-hl / .hl-selected 那两条 transition (选择器里带 .web-composer.wc-hl) */
+.web-composer.wc-tint { background-color: rgba(var(--wc-rgb), .05); box-shadow: inset 3px 0 0 rgb(var(--wc-rgb)) }
 .web-composer.wc-hl { cursor: pointer }
 .web-composer.wc-hl .wc-bub, .web-composer.wc-hl .wc-meta > *, .web-composer.wc-hl .wc-atts, .web-composer.wc-hl .wc-err { cursor: auto }
-.thread.tail-tint { --tail-pb: 28px; background-image: linear-gradient(to right, rgb(var(--tail-rgb)) 3px, rgba(var(--tail-rgb), .05) 3px); background-size: 100% var(--tail-pb); background-position: left bottom; background-repeat: no-repeat; background-attachment: local }
-@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) { .thread.tail-tint { --tail-pb: calc(12px + env(safe-area-inset-bottom)) } }
+/* 最后一块高亮块的下 padding (--hl-py 7px) 本就伸进 .thread 的 padding-bottom: 色带只铺剩下那段 (28 − 7), 不和它叠成两层 */
+.thread.tail-tint { --tail-pb: 21px; background-image: linear-gradient(to right, rgb(var(--tail-rgb)) 3px, rgba(var(--tail-rgb), .05) 3px); background-size: 100% var(--tail-pb); background-position: left bottom; background-repeat: no-repeat; background-attachment: local }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) { .thread.tail-tint { --tail-pb: calc(5px + env(safe-area-inset-bottom)) } }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .web-composer { padding: 8px 12px calc(8px + env(safe-area-inset-bottom)) }
   /* 刘海 / 圆角屏横屏时左右 inset 非 0: 整个 app 一起让出来 (竖屏恒 0, 不变) */
@@ -2039,11 +2041,11 @@ button.du-pill { cursor: pointer }
 .hl-filtered .rv-rt-go { display: none }
 /* 过滤动效: 保留左侧色条, 高亮块底色在选中/取消时渐隐/渐显; reduced-motion 直接到位不做过渡 */
 /* 底色曲线按选/取消区分: 取消选中 (恢复) 用前快后慢 ease-out; 选中 (渐隐到透明) 在 .hl-selected 里改回前慢后快 ease-in */
-.rv-msg.room-hl, .rv-msg.wb.room-hl, .rv-tproc.room-hl, .rv-sys.room-hl { transition: background-color .24s cubic-bezier(.2,.7,.2,1), opacity .18s ease }
-.rv-msg.room-hl.hl-selected, .rv-msg.wb.room-hl.hl-selected, .rv-tproc.room-hl.hl-selected, .rv-sys.room-hl.hl-selected { background-color: transparent; box-shadow: none; transition-timing-function: cubic-bezier(.6,0,.9,.4), ease }
+.rv-msg.room-hl, .rv-msg.wb.room-hl, .rv-tproc.room-hl, .rv-sys.room-hl, .web-composer.wc-hl { transition: background-color .24s cubic-bezier(.2,.7,.2,1), opacity .18s ease }
+.rv-msg.room-hl.hl-selected, .rv-msg.wb.room-hl.hl-selected, .rv-tproc.room-hl.hl-selected, .rv-sys.room-hl.hl-selected, .web-composer.wc-hl:not(.wc-tint) { background-color: transparent; box-shadow: none; transition-timing-function: cubic-bezier(.6,0,.9,.4), ease }
 /* 选中某 room: 左侧竖 bar 去掉, 改由 PC 下 detail 列左分界线 (--hl-side, 由 JS 按选中 room 的颜色设到 .side 上) 显示该 room 的 bar 色 */
 @media (prefers-reduced-motion: reduce) {
-  .rv-msg.room-hl, .rv-msg.wb.room-hl, .rv-tproc.room-hl, .rv-sys.room-hl { transition: none }
+  .rv-msg.room-hl, .rv-msg.wb.room-hl, .rv-tproc.room-hl, .rv-sys.room-hl, .web-composer.wc-hl { transition: none }
 }
 /* 组合视图标题里的每个 room: 底色 = 它在消息高亮里的同一个颜色 (同一个 --hl-rgb + --hl-bg); 方角风格与消息块一致 */
 .chathead .rv-ttl-sum.room-ttl-hl { --hl-bg: rgba(var(--hl-rgb, 255, 196, 0), .14); --hl-hover: rgba(var(--hl-rgb, 255, 196, 0), .26); background: var(--hl-bg); border-radius: 0; padding: 0 4px }
