@@ -1,7 +1,7 @@
 // picker 哨兵抓屏门: 静止 pane 跳过, 一切拿不准的情况都抓
 // 运行: npx tsx tests/picker-gate.test.ts
 import assert from "node:assert/strict";
-import { memoAfter, parseActivity, pickerDue, REFRESH_MS, SETTLE_MS } from "../src/daemon/session/picker-gate.js";
+import { BUSY_REFRESH_MS, busySkip, memoAfter, parseActivity, pickerDue, REFRESH_MS, SETTLE_MS } from "../src/daemon/session/picker-gate.js";
 
 const NOW = 1_800_000_000_000;
 const sec = (ms: number): number => Math.floor(ms / 1000);
@@ -25,4 +25,13 @@ assert.equal(memoAfter(undefined, NOW), undefined);
 // 端到端: 落定前抓过的 pane, 下一拍 memo 为空 → 必抓
 assert.equal(pickerDue({ memo: memoAfter(sec(NOW - 500), NOW), act: sec(NOW - 500), now: NOW + 5000, modal: false }), true);
 
+// 忙 pane 隔拍: 上回抓到 spinner 且输出还在动才跳; 没抓到过 spinner / 屏已落定 / 到兜底期 / 问不出活动时间 都照抓
+{
+  const now = 1_800_000_000_000, fresh = Math.floor(now / 1000);
+  assert.equal(busySkip({ busyAt: now - 5000, act: fresh, now }), true, "还在转圈: 跳");
+  assert.equal(busySkip({ busyAt: undefined, act: fresh, now }), false, "没抓到过 spinner: 抓");
+  assert.equal(busySkip({ busyAt: now - 5000, act: fresh - 5, now }), false, "输出静下来了: 抓");
+  assert.equal(busySkip({ busyAt: now - BUSY_REFRESH_MS, act: fresh, now }), false, "到忙 pane 兜底期: 抓");
+  assert.equal(busySkip({ busyAt: now - 5000, act: undefined, now }), false, "问不出活动时间: 抓");
+}
 console.log("picker-gate tests passed");

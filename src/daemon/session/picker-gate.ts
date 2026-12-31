@@ -33,6 +33,15 @@ export interface GateInput {
 export const pickerDue = ({ memo, act, now, modal }: GateInput): boolean =>
   modal || act === undefined || !memo || memo.act !== act || now - memo.at >= REFRESH_MS;
 
+/** 正在干活的 pane (上回抓到的屏带 spinner 脚注) 抓屏的最长间隔。 */
+export const BUSY_REFRESH_MS = 20_000;
+
+/** 忙 pane 这拍能不能跳过: 上回抓到 spinner (busyAt = 那次的时刻) 且输出还在动 (活动时间没落定) = 它还在转圈干活。
+ *  原生确认框一弹出就顶掉 spinner、屏随之静下来 (落定) —— 那一拍照抓; 再忙也每 BUSY_REFRESH_MS 抓一次,
+ *  兜住「框弹着 spinner 还在动」的 CLI。忙 pane 的屏每秒都在变, 不加这道门就是每拍一次 fork。 */
+export const busySkip = ({ busyAt, act, now }: { busyAt: number | undefined; act: number | undefined; now: number }): boolean =>
+  busyAt !== undefined && act !== undefined && now - act * 1000 < SETTLE_MS && now - busyAt < BUSY_REFRESH_MS;
+
 /** 抓完后记什么: 活动时间太新 (还没「落定」) 就不记, 下一拍无条件再抓。 */
 export const memoAfter = (act: number | undefined, now: number): GateMemo | undefined =>
   act !== undefined && now - act * 1000 >= SETTLE_MS ? { act, at: now } : undefined;
