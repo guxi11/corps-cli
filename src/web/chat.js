@@ -45,11 +45,44 @@
   };
   // 稳定哈希 → 8 色之一 (人头像底色 / 帖子 room 头像底色, 同一个名字 / id 永远同一色)。
   var hueOf = function (s) { var h = 0; s = String(s == null ? '' : s); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h % 8; };
+  var abortErr = function () { try { return new DOMException('Aborted', 'AbortError'); } catch (e) { var x = new Error('Aborted'); x.name = 'AbortError'; return x; } };
+  // 同一 URL 的 GET 在飞时共用一发: 4s 轮询 / 人点开 / 预取常撞在一起, 服务端慢时叠发只会把它压得更慢。
+  // 每个调用方拿自己的一份 promise —— 自己的 signal 取消只让自己 reject AbortError, 不连累共享的那发;
+  // 所有带 signal 的调用方都走了 (且没有不带 signal 的) 才真掐掉。掐的判定推迟一个微任务: 「取消旧的、同步发同 URL 的新一发」(loadWizard) 直接接上, 不重发。
+  var inflight = {};
+  var apiShared = function (url) {
+    var f = inflight[url];
+    if (f) return f;
+    var ctl = window.AbortController ? new AbortController() : null;
+    f = inflight[url] = { n: 0, ctl: ctl, p: apiFetch(url, ctl && ctl.signal) };
+    var done = function () { if (inflight[url] === f) delete inflight[url]; };
+    f.p.then(done, done);
+    return f;
+  };
   var api = function (path, params, signal) {
     var p = new URLSearchParams();
     if (TOKEN) p.set('id', TOKEN);
     Object.keys(params || {}).forEach(function (k) { if (params[k] !== undefined && params[k] !== null && params[k] !== '') p.set(k, params[k]); });
-    return fetch(path + '?' + p.toString(), { cache: 'no-store', signal: signal }).then(function (r) {
+    var url = path + '?' + p.toString();
+    if (signal && signal.aborted) return Promise.reject(abortErr());
+    var f = apiShared(url);
+    f.n++;
+    if (!signal) return f.p;
+    return new Promise(function (resolve, reject) {
+      var left = false;
+      var leave = function () { left = true; signal.removeEventListener('abort', onAbort); };
+      var onAbort = function () {
+        if (left) return;
+        leave(); reject(abortErr());
+        if (--f.n > 0) return;
+        Promise.resolve().then(function () { if (f.n > 0 || !f.ctl) return; if (inflight[url] === f) delete inflight[url]; f.ctl.abort(); });
+      };
+      signal.addEventListener('abort', onAbort);
+      f.p.then(function (j) { if (!left) { leave(); resolve(j); } }, function (e) { if (!left) { leave(); reject(e); } });
+    });
+  };
+  var apiFetch = function (url, signal) {
+    return fetch(url, { cache: 'no-store', signal: signal }).then(function (r) {
       // 反代 / 网关在 svr 重启空窗里回的 502 / 503 / 504 (多半不是 JSON): 与连不上同一种失败, 不当业务错误画出来。
       if (r.status === 502 || r.status === 503 || r.status === 504) throw new Error('HTTP ' + r.status);
       return r.json();
@@ -2537,7 +2570,7 @@
     adoptRole(target);
     // 不调 showSwitching(): 不清空正文 (先不要白屏)。有本地缓存就由 loadWizard 立刻画出来, 没有就压淡旧视图等回包。
     var q = loadWizard(target);
-    loadCard();
+    if (!cardFresh(target)) loadCard();
     return q;
   };
   // 只选成员本身 (不带 room 子集): 已有全量 wizard 数据时原地清掉显式组合/过滤并重画; 否则走 openMember 不带 fromRoom。
@@ -2599,6 +2632,12 @@
       }, { passive: true });
     }
     var role = e.getAttribute('data-role');
+    // 预取: 指针停在「会开 room」的位置上 ~80ms (pointerover 随子元素换目标, 判定与 onclick 同一条) 或按下时, 先把 /api/room 发出去, 点下去直接接上。
+    var pfT = 0;
+    var pfRoom = function (ev) { return !role || !!(ev.target && ev.target.closest && ev.target.closest('[data-pick="room"]')) ? e.getAttribute('data-room') : ''; };
+    e.addEventListener('pointerover', function (ev) { clearTimeout(pfT); var rid = pfRoom(ev); if (rid) pfT = setTimeout(function () { prefetchRoom(rid); }, 80); });
+    e.addEventListener('pointerleave', function () { clearTimeout(pfT); });
+    e.addEventListener('pointerdown', function (ev) { clearTimeout(pfT); var rid = pfRoom(ev); if (rid) prefetchRoom(rid); });
     // 点话题 (摘要) = 这个 room; 点行的其余部分 = 这位成员 (没有成员的行本来就开 room)。
     // 选中态挂在「被点的那一行」(data-k → S.selKey): 同一成员可能有多行, 只有点的那行亮 (见 syncListSel)。
     e.onclick = function (ev) {
@@ -6398,6 +6437,24 @@
     if (r && r.room) applyRoomTitleOverride(r.room);
     roomCache[id] = r;
   };
+  // 悬停 / 按下 chat item 时预取的首页 (/api/room limit=60): 点开时 5s 内的那发直接拿来用 (在飞就接上, 回来了就当场画), 过期的丢掉。
+  // 只给点开用, 不进 roomCache (那是「去过的 room」, 别让扫过的行把它挤掉)。
+  var ROOM_PRE_MS = 5000;
+  var roomPre = {};
+  var prefetchRoom = function (id) {
+    id = canonRoom(id);
+    var now = Date.now();
+    Object.keys(roomPre).forEach(function (k) { if (now - roomPre[k].at > ROOM_PRE_MS) delete roomPre[k]; });
+    if (!id || (D.mode === 'room' && D.roomId === id) || roomPre[id]) return;
+    var p = api('api/room', { room: id, limit: 60 });
+    p.catch(function () { if (roomPre[id] && roomPre[id].p === p) delete roomPre[id]; });
+    roomPre[id] = { p: p, at: now };
+  };
+  var takePrefetch = function (id, limit) {
+    var x = roomPre[id];
+    delete roomPre[id];
+    return x && (!limit || limit === 60) && Date.now() - x.at <= ROOM_PRE_MS ? x.p : null;
+  };
   // 服务端一页只回最近的 limit 条: 新消息进来会把最老的几条挤出窗口。轮询时把上一份里被挤掉的
   // 头部接回前面 (像 wizard 时间轴那样只增不减), 否则 scrollTop 写回去了、正在看的内容却整体上移。
   // 新旧窗口没有交集 (一次进来 ≥ limit 条, 如页面隐藏很久后恢复) 就不接: 中间缺一段不如整页换掉。
@@ -6432,9 +6489,10 @@
       if (jumpId && landRow(jumpId)) S.jumpSeated = jumpId; else scrollBottom();
       shown = true; S.roomSig = sigOf(roomCache[id]);
     } else if (!poll) setSwitching(true);   // 没缓存: 压淡旧视图留着, 等回包到了再换
-    var req = api('api/room', { room: id, limit: limit || 60 }).then(function (r) {
+    var req = ((!poll && takePrefetch(id, limit)) || api('api/room', { room: id, limit: limit || 60 })).then(function (r) {
       if (gen !== S.roomGen || D.roomId !== id) return false;
       if (!r.ok) { setSwitching(false); inner.innerHTML = '<div class="rv-none">' + esc(r.error || '加载失败') + '</div>'; if (gside) gside.hidden = true; return; }
+      S.roomAt = { id: id, at: Date.now() };
       if (!limit || limit <= 60) cacheRoom(id, r);
       // live (谁正在做什么) 不参与「有没有变」: 它每调一次工具就变, 只刷新底部指示行, 不为它重画整条消息流。
       var sig = sigOf(r);
@@ -6472,13 +6530,15 @@
     D.debts = r.debts || null; D.graph = r.graph || null; D.doing = r.doing || null;
     D.sessions = r.sessions || []; D.at = r.at; D.recvAt = Date.now(); D.cardRole = D.role; S.cardAt = Date.now();
   };
+  // 刚到手的名片 (启动时 bootMain 已取过 / 2s 内取过) 不必再取一次。
+  var cardFresh = function (role) { return D.cardRole === role && Date.now() - (S.cardAt || 0) < 2000; };
   var loadCard = function () {
     var role = D.role;
     if (!role) return Promise.resolve(false);
     return api('api/wizard', { role: role, card: '1' }).then(function (r) {
       if (!r.ok || role !== D.role) return false;
       var fresh = D.cardRole !== ((r.role && r.role.id) || role);
-      if (r.role && r.role.id && r.role.id !== D.role) { D.role = r.role.id; syncUrl(); }
+      if (r.role && r.role.id && r.role.id !== D.role) { noteRoleAlias(D.role, r.role.id); D.role = r.role.id; syncUrl(); }
       applyCard(r);
       // 看某个 role 的全部记录时: 名片 (/api/wizard?card=1, ~20ms) 比时间轴先到, 先把页头 / 名片 / 用量画出来, 正文等它自己的回包。
       if (D.mode === 'wizard' && !D.roomId) { renderWizard(true); return true; }
@@ -6502,7 +6562,7 @@
     var rid = (r.role && r.role.id) || D.role;
     D.mode0 = 'wizard'; D.role0 = rid;
     // 没在 URL 里指定视角的老链接 / 只有 id 的票据 / 用名字点进来的: 认下规范身份并回写 URL。
-    if (rid !== D.role) { D.role = rid; syncUrl(); }
+    if (rid !== D.role) { noteRoleAlias(D.role, rid); D.role = rid; syncUrl(); }
     D.msgs = r.msgs || []; D.total = r.total || 0; D.earlier = r.earlier || '';
     var tail = r.stream || null;
     if (keepOld && D.stream && tail && tail.length) {
@@ -6676,7 +6736,7 @@
     // 重数据同时发 (互不依赖): 时间轴 / 名片 / 名册 (adoptRole 里已发), 然后立刻画骨架。
     showSwitching();
     var q = loadWizard(target, keepScroll);
-    loadCard();
+    if (!cardFresh(target)) loadCard();
     return q;
   };
   var tbBack = $('#tb-back');
@@ -7007,8 +7067,15 @@
     if (worldRetry) return;
     worldRetry = setTimeout(function () { worldRetry = 0; loadWorld(); }, 2000);
   };
+  // 同一个人的两种写法 (URL 里的 `z` / 服务端规范 id `human:admin`): 世界按已经取过的那种写法接着拉 ——
+  // 服务端按 role 原串缓存整包, 换个写法 = 重建一次 + 全量重传 (内容一模一样)。名片 / 时间轴回包认出规范 id 时登记。
+  var WORLD_AS = {};
+  var noteRoleAlias = function (asked, canon) {
+    if (canon && asked !== canon && S.worldRole === asked && WORLD_AS[canon] === undefined) WORLD_AS[canon] = asked;
+  };
   var loadWorld = function () {
     var wrole = D.role || ROLE || '';
+    if (WORLD_AS[wrole] !== undefined) wrole = WORLD_AS[wrole];
     // 在路上的那发是替旧视角取的 (未读数按 role 算): 换了人就重发, 旧的回包丢掉。
     if (worldReq && S.worldRole === wrole) return worldReq;
     S.worldRole = wrole;
@@ -7126,7 +7193,8 @@
     if (S.pane === 'me') { if (Date.now() - ME.at > ME_REFRESH_MS) loadMe(); return; }
     if (S.pane === 'stats') { if ((ST.win === '6h' || ST.win === '24h') && Date.now() - ST.at > ST_REFRESH_MS) loadStats(); return; }
     // 轮询只取最新 60 条 (固定大小, 别随已加载条数涨成每拍重传一份长历史): 被挤掉的旧头由 keepPrevHead 接回来。
-    if (D.mode === 'room') loadRoom(D.roomId, 60, false, true);
+    // 刚到手 (<TICK_MS/2, 如点开的那发慢回来) 的 room 这一拍不再取: 定时器按固定节拍走, 不看上一份是什么时候到的。
+    if (D.mode === 'room') { if (!(S.roomAt && S.roomAt.id === D.roomId && Date.now() - S.roomAt.at < TICK_MS / 2)) loadRoom(D.roomId, 60, false, true); }
     else if (D.mode === 'wizard' && !S.wizBusy) loadWizard(D.role, true, true);
   };
   setInterval(tick, TICK_MS);
@@ -7670,7 +7738,7 @@
       } else if (r.body && r.body.ok && r.body.who) { WEB.state = 'authed'; WEB.me = r.body; }
       else { WEB.state = 'anon'; WEB.me = null; }
       renderWebSess(); syncComposer();
-      if (WEB.state === 'authed') loadServerSeen();
+      if (WEB.state === 'authed') { loadServerSeen(); prefetchStewards(); } else STEW.r = null;
       // 数据路由 401 过 (需要登录才能看): 登上了就重载取数, 还没登就弹凭据框。10s 内重载过不再重载 (会话与数据路由对不上时别循环)。
       if (WEB.gate) {
         if (WEB.state === 'authed') {
@@ -8096,6 +8164,19 @@
   // 「创建军团」弹框: 列 role=steward 的领主 (不列已有分身), 一个输入框同时筛领主名 / 领地 (workspace) / 描述 (任一命中即显示);
   // 选中 = 为它创建新副本并打开对话 (只在 web 里使用, 不同步到其他接入点)。
   var createChatModal = null;
+  // 领主列表 (/api/web/stewards): 在飞的那发共用, 成功的回包留一份 —— 打开「创建军团」先画它再后台刷新; 登录后空闲时预取一次。
+  var STEW = { r: null, p: null };
+  var fetchStewards = function () {
+    if (STEW.p) return STEW.p;
+    var p = STEW.p = webCall('GET', 'api/web/stewards').then(function (r) {
+      if (STEW.p === p) STEW.p = null;
+      if (r.body && r.body.ok && Array.isArray(r.body.stewards)) STEW.r = r;
+      return r;
+    });
+    return p;
+  };
+  var whenIdle = function (fn) { if (window.requestIdleCallback) requestIdleCallback(fn, { timeout: 5000 }); else setTimeout(fn, 1500); };
+  var prefetchStewards = function () { if (WEB.state === 'authed' && !STEW.r && !STEW.p) whenIdle(function () { if (WEB.state === 'authed' && !STEW.r) fetchStewards(); }); };
   var closeCreateChat = function () { if (createChatModal) { createChatModal.remove(); createChatModal = null; } };
   var WM_SEARCH_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.4 10.4 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
   var openCreateChat = function () {
@@ -8163,10 +8244,14 @@
     m.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); close(); } });
     fin.addEventListener('input', render);
     var load = function () {
-      body.innerHTML = '<div class="wm-note">加载中…</div>';
-      webCall('GET', 'api/web/stewards').then(function (r) {
-        if (!createChatModal) return;
+      // 有缓存 (空闲时预取过 / 上次打开时取过) 就先画它, 后台照常取新鲜的; 新的与手里一样就不重画 (别打断正在看的列表)。
+      var seen = STEW.r;
+      if (seen) applyStewards(seen); else body.innerHTML = '<div class="wm-note">加载中…</div>';
+      fetchStewards().then(function (r) {
+        if (!createChatModal || createChatModal !== m) return;
+        if (seen && r === seen) return;
         if (!(r.body && r.body.ok && Array.isArray(r.body.stewards))) {
+          if (seen) return;   // 已画着上一份: 刷新失败不把它换成报错
           meta.textContent = '';
           body.innerHTML = '<div class="wm-err" role="alert">加载失败: ' + esc(webReason(r)) + '</div>' +
             '<div class="wm-btns"><button type="button" class="wm-retry">重试</button></div>';
@@ -8175,16 +8260,20 @@
           if (r.status === 401 || r.status === 403) refreshMe();
           return;
         }
-        // 按领主最后副本活跃时间倒序 (最近活跃在前); 没有活跃时间的排最后, 同档保持服务端序。
-        list = r.body.stewards.slice().sort(function (a, b) {
-          return (Number(b.lastActiveAt) || 0) - (Number(a.lastActiveAt) || 0);
-        });
-        // 同一领地 (同名) 只占一个色位 —— terrColors 按名字序分配, 重名会连占两色。
-        var terrOf = function (g) { return terrName({ cwd: String(g.workspace || ''), name: g.name }); };
-        var names = list.map(terrOf).filter(function (n, i, a) { return a.indexOf(n) === i; });
-        colors = terrColors(names);
-        render();
+        if (seen && JSON.stringify(r.body.stewards) === JSON.stringify(seen.body.stewards)) return;
+        applyStewards(r);
       });
+    };
+    var applyStewards = function (r) {
+      // 按领主最后副本活跃时间倒序 (最近活跃在前); 没有活跃时间的排最后, 同档保持服务端序。
+      list = r.body.stewards.slice().sort(function (a, b) {
+        return (Number(b.lastActiveAt) || 0) - (Number(a.lastActiveAt) || 0);
+      });
+      // 同一领地 (同名) 只占一个色位 —— terrColors 按名字序分配, 重名会连占两色。
+      var terrOf = function (g) { return terrName({ cwd: String(g.workspace || ''), name: g.name }); };
+      var names = list.map(terrOf).filter(function (n, i, a) { return a.indexOf(n) === i; });
+      colors = terrColors(names);
+      render();
     };
     load();
     setTimeout(function () { fin.focus(); }, 0);
@@ -8349,16 +8438,20 @@
   //  · role 形如 room (dm: / adhoc:) → 当 room, role 另选; 有 room 没 role → pickRoleForRoom;
   //  · room 参数缺省 (detail link) → 用票据落点 landingRoom (role 是它的成员才选中); room= 空 → 明确不选。落点只在这里用一次。
   var bootMain = function () {
+    var role = ROLE, room = ROOM, hasRoom = qs.has('room');
+    if (/^(dm|adhoc):/.test(role)) { room = role; hasRoom = true; role = ''; }
+    // 名片不依赖世界: 与 /api/world 同时发 (服务端忙时两个各要几秒, 串着等就是相加)。
+    var cardP = TOKEN ? api('api/wizard', { role: role, card: '1' }) : null;
+    if (cardP) cardP.catch(function () { /* 下面的 .catch 兜底 */ });
     return loadWorld().then(function () {
-      var role = ROLE, room = ROOM, hasRoom = qs.has('room');
-      if (/^(dm|adhoc):/.test(role)) { room = role; hasRoom = true; role = ''; }
       if (!TOKEN) {   // 没有票据取不到名片: 照旧按 URL 直开
         if (room) return goRoom(room);
         if (role) { if (MROOMS.length) { S.memberRoom = { role: role, rooms: MROOMS }; S.hlSel = ''; syncHLSideBar(''); } return goRole(role); }
         return showFirstRoom();
       }
-      return api('api/wizard', { role: role, card: '1' }).then(function (c) {
+      return cardP.then(function (c) {
         if (!c.ok || !c.role || !c.role.id) { if (room) return goRoom(room); return showFirstRoom(); }
+        noteRoleAlias(role, c.role.id);
         var landing = { id: c.role.id, uid: c.uid || '' };
         var pick = room ? (role ? c.role.id : pickRoleForRoom(room, landing)) : c.role.id;
         if (!room && !hasRoom && c.landingRoom && roomById(c.landingRoom) && isMemberOf(c.landingRoom, pick)) room = c.landingRoom;

@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // web 性能基线 / 回归测量: 登录 (本机签码, 缺省 defaultChat) → 首屏 → 列表 → 点 chat item → 新建 chat 搜领主; 记各阶段请求数 / 字节 / 耗时 / long task。
-//   node scripts/perf-web.mjs [--runs 3] [--cold] [--role z] [--base http://127.0.0.1:17890] [--json]
+//   node scripts/perf-web.mjs [--runs 3] [--cold] [--role z] [--base http://127.0.0.1:17890] [--json] [--script <chat.js>] [--trace]
+//   --script: 把 /chat/app.js 换成「线上回包里 "// Rolepage SPA" 之前的前导 (chat-render KIT) + 这份 chat.js」, 不上线就能测 worktree 版。
+//   --trace:  每个 /api 请求附发起栈 (chat.js 行号), 找重复请求的源头。
 // 测的是**正在跑的**守护进程 (先 build + reload); 与 shot.mjs 一样同时只许一个浏览器 (本机 3.7GB)。票据 / cookie 不落盘、不打印。
 import { readFileSync, openSync, closeSync, unlinkSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -30,6 +32,19 @@ const med = (xs) => { const s = xs.filter((x) => x != null).sort((a, b) => a - b
 const out = { runs: [] };
 try {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  if (args.script) {
+    const mine = readFileSync(String(args.script), "utf8");
+    let lead = null;
+    await ctx.route(/\/chat\/app\.js(\?|$)/, async (route) => {
+      if (lead == null) {
+        const live = await (await route.fetch()).text();
+        const at = live.indexOf("// Rolepage SPA");
+        if (at < 0) throw new Error("perf-web --script: 线上 app.js 里找不到 \"// Rolepage SPA\"");
+        lead = live.slice(0, at);
+      }
+      await route.fulfill({ status: 200, contentType: "application/javascript; charset=utf-8", headers: { "cache-control": "no-store" }, body: lead + mine });
+    });
+  }
   const lr = await ctx.request.post(`${BASE}/api/web/login`, { data: { code }, headers: { "x-corps-web": "1" } });
   if (!lr.ok()) throw new Error("login " + lr.status());
   for (let run = 0; run < RUNS; run++) {
@@ -38,7 +53,8 @@ try {
     await cdp.send("Network.enable");
     if (run === 0 || args.cold) await cdp.send("Network.clearBrowserCache");
     const reqs = new Map();
-    cdp.on("Network.requestWillBeSent", (e) => reqs.set(e.requestId, { url: e.request.url.replace(/[?&]id=[^&]+/, ""), t0: e.timestamp }));
+    const stackOf = (i) => { const out = []; for (let s = i && i.stack; s; s = s.parent) for (const f of s.callFrames) if (/app\.js/.test(f.url)) out.push(`${f.functionName || "?"}:${f.lineNumber + 1}`); return out.slice(0, 6).join(" < "); };
+    cdp.on("Network.requestWillBeSent", (e) => reqs.set(e.requestId, { url: e.request.url.replace(/[?&]id=[^&]+/, ""), t0: e.timestamp, ...(args.trace ? { by: stackOf(e.initiator) } : {}) }));
     cdp.on("Network.responseReceived", (e) => { const r = reqs.get(e.requestId); if (r) { r.status = e.response.status; r.ttfb = e.response.timing ? e.response.timing.receiveHeadersEnd : null; } });
     cdp.on("Network.loadingFinished", (e) => { const r = reqs.get(e.requestId); if (r) { r.t1 = e.timestamp; r.bytes = e.encodedDataLength; } });
     const phase = (name) => { const snap = [...reqs.values()].filter((r) => !r.phase); snap.forEach((r) => (r.phase = name)); };
@@ -58,7 +74,8 @@ try {
     const rid = await pick.getAttribute("data-room");
     const c0 = Date.now();
     await pick.click();
-    await page.waitForFunction(() => document.querySelectorAll("article.rv-msg").length > 0, null, { timeout: 30000 }).catch(() => {});
+    // 「消息出现」= 点开后的视图落定: 不再压淡 (.switching, 没缓存时点下去同步加上, 新回包画完才摘) 且有消息 / 空态 —— 不拿上一个视图的消息充数。
+    await page.waitForFunction(() => { const inner = document.querySelector("#thread-in"); return !!inner && !inner.classList.contains("switching") && !!inner.querySelector("article.rv-msg, .rv-none"); }, null, { timeout: 30000 }).catch(() => {});
     const clickMs = Date.now() - c0;
     await page.waitForTimeout(1500);
     phase("click");
@@ -81,7 +98,7 @@ try {
     }
     await page.waitForTimeout(500);
     phase("newchat");
-    const rl = [...reqs.values()].map((r) => ({ phase: r.phase || "tail", url: r.url.replace(BASE, "").slice(0, 120), status: r.status, ms: r.t1 ? Math.round((r.t1 - r.t0) * 1000) : null, bytes: r.bytes || 0 }));
+    const rl = [...reqs.values()].map((r) => ({ phase: r.phase || "tail", url: r.url.replace(BASE, "").slice(0, 120), status: r.status, ms: r.t1 ? Math.round((r.t1 - r.t0) * 1000) : null, bytes: r.bytes || 0, ...(r.by ? { by: r.by } : {}) }));
     out.runs.push({ run, dcl, listAt, clickRoom: rid ? rid.slice(0, 12) : null, clickMs, msgs, ncOpen, ncRows, ncSearch, list, reqs: rl });
     await page.close();
   }
@@ -93,4 +110,6 @@ else for (const r of out.runs) {
   const lt = r.list.lt; console.log(`run ${r.run}: dcl ${r.dcl}ms · list ${r.listAt}ms (${r.list.rows} 行, dom ${r.list.dom}) · click ${r.clickMs}ms (${r.msgs} 条) · newchat ${r.ncOpen}ms (${r.ncRows} 位) 搜 ${r.ncSearch}ms · longtask ${lt.length} 个 sum ${Math.round(lt.reduce((a, b) => a + b[1], 0))}ms max ${Math.round(Math.max(0, ...lt.map((x) => x[1])))}ms · localStorage ${Math.round(r.list.ls / 1024)}KB`);
   for (const [k, b] of Object.entries(by)) console.log(`   ${k}: ${b.n} req ${Math.round(b.kb)}KB 最慢 ${b.maxMs}ms`);
   for (const q of r.reqs.filter((q) => (q.ms || 0) > 500)) console.log(`     slow ${q.ms}ms ${Math.round(q.bytes / 1024)}KB ${q.url.slice(0, 90)}`);
+  // 各阶段 /api 请求逐条列 (路径 + 关键参数): 验「同一个请求只发一次」。
+  for (const q of r.reqs.filter((q) => /\/api\//.test(q.url))) console.log(`     ${q.phase.padEnd(7)} ${String(q.ms ?? "-").padStart(5)}ms ${q.url.replace(/^\/?/, "/").slice(0, 100)}${q.by ? "  ← " + q.by : ""}`);
 }
