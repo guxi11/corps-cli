@@ -579,6 +579,8 @@
   var smartsWord = function (sm) { return sm && sm.tier && sm.level ? '档位 ' + sm.tier + ' · 聪明程度 ' + sm.level + '/5' + (sm.note ? ' · 模型 ' + sm.note : '') : ''; };
   // 没有档位就说「档位未知」并带上实际模型 —— 不猜档位。
   var smartsTip = function (nd) { return smartsWord(nd && nd.smarts) || (nd && nd.model ? '档位未知 · 模型 ' + nd.model : '档位未知'); };
+  // 侧栏第二行预览: 换行 / 制表等空白折成单个空格 (单行省略前先压平, 不靠 CSS 吞)。
+  var flatText = function (t) { return String(t == null ? '' : t).replace(/\s+/g, ' ').trim(); };
   var clipText = function (t, n) { t = String(t); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
   var gearOf = function (steward, host, lead) { return steward ? 'lord' : host || lead ? 'captain' : ''; };
   // 身份全集 (tooltip / 侧栏 / 名片共用一句): 领主 · 队长 (host / lead) —— 帽子只画一顶, 兼有的身份靠这行说清。
@@ -2406,7 +2408,7 @@
       memName = t.node ? lordName : '';
       land = t.node ? '<span class="ci-mem" data-pick="member" title="' + esc('成员 ' + lordName + ' · 领地 ' + terr + ' · 点击只选该成员 (自动补全全部 rooms)') + '">' + esc(lordName) + '</span><span class="ci-sep">：</span>' : '';
       // 第二行 = 最近一句的正文, 不再带说话人 (说话人是谁看成员名 / 点进去看)。
-      pv = r && r.last ? r.last.preview : '';
+      pv = r && r.last ? flatText(r.last.preview) : '';
       pvHtml = t.live ? liveHTML(t.live) : esc(pv);
       roomTip = roomName;
       tip = (lordName ? lordName + '：' : '') + title + ' · room ' + roomName + ' · 领地 ' + terr + (t.dg ? ' · 做: ' + t.dg : '') + ' · 点整行看成员, 点话题打开 room';
@@ -2414,7 +2416,7 @@
       attrs = ' data-room="' + esc(t.room) + '"' + (t.node && t.node.target ? ' data-role="' + esc(t.node.target) + '"' : '');
     } else {
       var node = t.node, nid = node ? node.target : '';
-      var rm = roomById(t.room), lastp = rm && rm.last ? rm.last.preview : '';
+      var rm = roomById(t.room), lastp = rm && rm.last ? flatText(rm.last.preview) : '';
       // 子会话 chat item 同样: 显式 room 名优先, 没起名才回落到 duty 标题。
       title = (rm && rm.title) || t.title || '(没有标题)';
       var mf = t.holder && t.holder.kind === 'human' ? null : meFaceOf(node);
@@ -2428,9 +2430,9 @@
       memName = kn;
       land = kn ? '<span class="ci-mem" data-pick="member" title="' + esc('点击只选该成员 ' + kn + ' (自动补全全部 rooms)') + '">' + esc(kn) + '</span><span class="ci-sep">：</span>' : '';
       roomTip = rm ? roomNameOf(rm, t.room) : t.room;
-      pvHtml = t.live ? liveHTML(t.live) : t.brief ? esc(clipText(t.brief, 80))
+      pvHtml = t.live ? liveHTML(t.live) : t.brief ? esc(clipText(flatText(t.brief), 80))
         : lastp && !dupPv ? esc(clipText(lastp, 80))
-        : ownPv ? esc(clipText(ownPv, 80)) : '';
+        : ownPv ? esc(clipText(flatText(ownPv), 80)) : '';
       tip = kn + '：' + title + ' · room ' + roomTip + (t.st === 'done' ? ' · 已交代' : t.st === 'stale' ? ' · 陈年' : ' · 进行中' + (BK[t.bk] ? ' (' + BK[t.bk][0] + ')' : '')) + (t.dg ? ' · 做: ' + t.dg : '') + ' · 点整行看成员, 点话题打开 room';
       attrs = ' data-room="' + esc(t.room) + '"' + (nid ? ' data-role="' + esc(nid) + '"' : '');
     }
@@ -2702,7 +2704,7 @@
       if (!kids.length) return [t];
       var rm = roomById(t.room);
       // 给下游带上去: 祖先的 room 与 room 最近消息预览 (用来判断成员行是否在重复抄同一句)
-      var next = { rooms: (anc ? anc.rooms : []).concat([t.room]), pvs: (anc ? anc.pvs : []).concat([rm && rm.last ? rm.last.preview : '']) };
+      var next = { rooms: (anc ? anc.rooms : []).concat([t.room]), pvs: (anc ? anc.pvs : []).concat([rm && rm.last ? flatText(rm.last.preview) : '']) };
       return [t].concat(kids.reduce(function (a, k, i) { return a.concat(rows(k, false, next, (guides || []).concat([i < kids.length - 1]))); }, []));
     };
     var pinGroups = pinned.map(function (t) { return rows(t, true, null, []); });

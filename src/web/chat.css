@@ -1395,11 +1395,12 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 @media (hover: hover) { .tg-cut:hover { color: var(--ink) } }
 .tg-cut[disabled] { cursor: default; opacity: .7 }
 
-/* detail 头: 标题最多两行不截断; 副行 = 头像叠放 · 进行中 · 传输徽标 · 以谁的身份 */
+/* detail 头: 标题单行, 超长省略; 副行 = 头像叠放 · 进行中 · 传输徽标 · 以谁的身份 */
 .chathead { min-height: 0; align-items: flex-start }
 .chathead .ch-who { align-items: flex-start }
 .chathead .back { margin-top: 2px }
-.chathead .rv-ttl { font-size: 16px; line-height: 22px; font-weight: 700; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }
+.chathead .rv-ttl { display: block; min-width: 0; font-size: 16px; line-height: 22px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal }
+.chathead .ch-who { min-width: 0 }
 /* 标题里的 summary = 可点进对应 room 的那一段 (成员名只是前缀); 只认标题元素自己的 :hover/:focus-visible, 浅橘底 + 蓝色虚线下划线, 与侧栏列表行同一读法 */
 .chathead .rv-ttl-sum { color: inherit; cursor: pointer; border-radius: 4px; transition: background .1s }
 .chathead .rv-ttl-sum:focus-visible { color: var(--accent); background: var(--hot); text-decoration: underline dashed var(--accent); text-underline-offset: 3px; outline: none }
@@ -2036,7 +2037,7 @@ button.du-pill { cursor: pointer }
 .rv-sys.room-hl > span, .rv-sys.room-hl > time { cursor: text }
 .room-hl a[href], .room-hl button, .room-hl [role="button"] { cursor: pointer }
 
-/* 标题行呼吸空间: chathead / rv-ttl 及标题里的成员与 room span 行高 22→28 (不裁切, 仍受 2 行 clamp) */
+/* 标题行呼吸空间: chathead / rv-ttl 及标题里的成员与 room span 行高 22→28 (单行省略) */
 .chathead { line-height: 28px }
 .chathead .rv-ttl { line-height: 28px }
 .chathead .rv-ttl-mem, .chathead .rv-ttl-sep, .chathead .rv-ttl-sum.room-ttl-hl { line-height: 28px }
