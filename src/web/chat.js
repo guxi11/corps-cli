@@ -5317,9 +5317,17 @@
   // 出消息的正文/工具调用是服务端渲染好的 HTML (renderTurnGroup), 直接注入 —— 工具正文
   // 仍是空壳, 展开时由 loadTool 去 /api/tool 取。
   // a 与 b 之间的箭头整体就是 room, 整枚可点 (打开该 room): 两人 dm 不写 room 名, 就是一枚 `a → b`;
-  // 其余 `a —room→ b`, room 名超过 ARROW_ROOM_MAX 字省略 (全名在 title)。cls = 箭头所在的排版 (rv-arw 消息头 / rv-arr 时间轴行头)。
+  // 其余 `a —room→ b`, room 名按显示宽度超过 ARROW_ROOM_MAX 个全角单位就截断加「…」(全名在 title)。cls = 箭头所在的排版 (rv-arw 消息头 / rv-arr 时间轴行头)。
+  // <clip-room-name> 宽度: 全角 / CJK 记 1, 半角 (ASCII、拉丁等 U+1100 之前的字符, 以及半角片假名 / 半角符号) 记 0.5 —— 中文 6 字 = 英文 12 字。
   var ARROW_ROOM_MAX = 6;
-  var clipRoomName = function (s) { var a = Array.from(String(s || '')); return a.length > ARROW_ROOM_MAX ? a.slice(0, ARROW_ROOM_MAX).join('') + '…' : a.join(''); };
+  var charUnits = function (ch) { var c = ch.codePointAt(0); return c < 0x1100 || (c >= 0xff61 && c <= 0xffdc) || (c >= 0xffe8 && c <= 0xffee) ? 0.5 : 1; };
+  var clipRoomName = function (s) {
+    var a = Array.from(String(s || '')), w = 0, out = '';
+    if (a.reduce(function (n, ch) { return n + charUnits(ch); }, 0) <= ARROW_ROOM_MAX) return a.join('');
+    for (var i = 0; i < a.length && w + charUnits(a[i]) <= ARROW_ROOM_MAX; i++) { w += charUnits(a[i]); out += a[i]; }
+    return out + '…';
+  };
+  // </clip-room-name>
   var isDmRoom = function (room) { var r = roomById(room); return r ? r.kind === 'dm' : /^dm:/.test(String(room || '')); };
   var roomArrow = function (room, label, cls) {
     if (!room) return '<span class="' + cls + '" aria-hidden="true"></span>';
