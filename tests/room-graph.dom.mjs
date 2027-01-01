@@ -3321,6 +3321,7 @@ try {
       sysm("sysmix.1", G, 3, "G/DM 之间系统"),
       nm("sysd4.1", DM, msgs[4], 4, "DM 1"),
       sysm("sysend.1", DM, 5, "末尾系统"),
+      { ...sysm("sysrn.1", G, 6, "[corps] ✏️ room 改名: 旧 G → 新 G"), author: { kind: "system", id: "corps" }, authorName: "corps" },
     ];
     const pgS2 = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     await pgS2.goto(base + "/role?id=t-ticket&role=" + enc("chat:wrG#sam") + "&room=", { waitUntil: "load" });
@@ -3335,6 +3336,7 @@ try {
       return {
         g1: info("sysg1.1"), sysG: info("sysg2.1"), g2: info("sysg3.1"),
         mix: info("sysmix.1"), d1: info("sysd4.1"), end: info("sysend.1"),
+        rn: (() => { const e = inner.querySelector('.rv-sys[data-id="sysrn.1"]'); return { cls: e.className, bg: getComputedStyle(e).backgroundColor }; })(),
         threadW: th.clientWidth, threadX: tb.x, tags,
       };
     }, [G, DM]);
@@ -3344,6 +3346,7 @@ try {
     assert.ok(!/room-hl/.test(sysInfo.mix.cls) && !sysInfo.mix.merged, "前后高亮不同 (G/DM) 的系统消息保持中性: " + JSON.stringify(sysInfo.mix));
     assert.ok(!/room-hl/.test(sysInfo.end.cls) && !sysInfo.end.merged, "一侧无高亮的系统消息保持中性: " + JSON.stringify(sysInfo.end));
     assert.equal(sysInfo.sysG.bg, sysInfo.g1.bg, "并入的系统消息与 G 同底色: " + sysInfo.sysG.bg + " vs " + sysInfo.g1.bg);
+    assert.ok(/room-hl/.test(sysInfo.rn.cls) && /hl-c0/.test(sysInfo.rn.cls) && sysInfo.rn.bg === sysInfo.g1.bg, "改名行按自己的 room (G) 上色, 不看邻居 (前面是 DM): " + JSON.stringify([sysInfo.rn, sysInfo.g1.bg]));
     const sysCur = await pgS2.evaluate(() => {
       const s = document.querySelector('#thread-in .rv-sys.room-hl') || document.querySelector('#thread-in .rv-msg.room-hl.by-sys');
       const inner = s.querySelector(".rv-tx") || s.querySelector("span") || s;
@@ -3360,8 +3363,9 @@ try {
     const sysPick = await pgS2.evaluate(([dm]) => {
       const inner = document.querySelector("#thread-in");
       const vis = [...inner.querySelectorAll(".rv-msg")].filter((e) => getComputedStyle(e).display !== "none").map((e) => e.getAttribute("data-id"));
-      return { vis, dmHid: [...inner.querySelectorAll(".rv-msg")].filter((e) => e.getAttribute("data-hl-room") === dm).every((e) => getComputedStyle(e).display === "none") };
+      return { vis, rnVis: getComputedStyle(inner.querySelector('.rv-sys[data-id="sysrn.1"]')).display !== "none", dmHid: [...inner.querySelectorAll(".rv-msg")].filter((e) => e.getAttribute("data-hl-room") === dm).every((e) => getComputedStyle(e).display === "none") };
     }, [DM]);
+    assert.ok(sysPick.rnVis, "过滤到 G 时 G 的改名行留着: " + JSON.stringify(sysPick));
     assert.ok(sysPick.vis.includes("sysg2.1") && !sysPick.vis.includes("sysd4.1") && sysPick.dmHid, "点并入的系统消息高亮: 过滤到 G, DM 隐藏: " + JSON.stringify(sysPick));
     await clickBg(pgS2, '#thread-in .rv-msg[data-id="sysg2.1"]');
     await pgS2.close();

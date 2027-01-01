@@ -3542,6 +3542,7 @@
   // 给当前时间轴里属于组合 rooms 的消息块挂高亮 class; 相邻同 room 的连成一片 (hl-cont-top / hl-cont-bot)。
   // 选中某 room 时: 只展示该 room 的消息块 (其余直接子块挂 hl-filter-off 隐藏), 不使用加深底色的选中态。
   // 系统消息 (data-hl-sys): 本身不计入 room / 不高亮; 若前后最近的非系统消息都是有高亮且同 room, 并入该 room 连续块 (data-hl-merged)。
+  // 例外 data-hl-own (改名行): 属于自己的 room, 按该 room 上色 / 过滤, 与普通消息同等。
   var paintMemberHL = function () {
     var rooms = memberHLRooms(), map = {};
     if (rooms) rooms.forEach(function (r, i) { map[canonRoom(r.roomId)] = i; });
@@ -3556,7 +3557,7 @@
       var el = kids[i];
       var raw = el.getAttribute ? el.getAttribute('data-hl-room') : '';
       var rid = raw ? canonRoom(raw) : '';
-      var sys = !!(el.getAttribute && el.getAttribute('data-hl-sys'));
+      var sys = !!(el.getAttribute && el.getAttribute('data-hl-sys') && !el.getAttribute('data-hl-own'));
       var idx = (!sys && rid && map[rid] !== undefined) ? map[rid] : -1;
       info.push({ el: el, sys: sys, rid: sys ? '' : rid, idx: idx, merged: false });
     }
@@ -5171,8 +5172,9 @@
       (cont && !noDg ? dgLine(m) : '') + bub + needActHTML(m) + originHTML(m, prevSrc) + verdict + fwdHTML(m) + '</div></article>';
   };
   // 成员进出 = 居中的小号灰色系统通知 (服务端已把同类连续变动折成一条, 文案也是它写好的)。
+  // 改名行说的是它所属 room 的事: 仍是系统行 (data-hl-sys, 不当缺省落点), 但带 data-hl-own —— 高亮按自己的 room 上色、过滤到该 room 时留着 (paintMemberHL)。
   var noteHTML = function (n) {
-    return '<div class="rv-sys ' + esc(n.note || n.kind || '') + '" data-id="' + esc(n.id) + '" data-hl-sys="1"' + (n.room ? ' data-hl-room="' + esc(n.room) + '"' : '') + '><span>' + esc(n.text) +
+    return '<div class="rv-sys ' + esc(n.note || n.kind || '') + '" data-id="' + esc(n.id) + '" data-hl-sys="1"' + (n.room ? ' data-hl-room="' + esc(n.room) + '"' : '') + (n.room && /\brename\b/.test(n.note || '') ? ' data-hl-own="1"' : '') + '><span>' + esc(n.text) +
       (n.roomLabel ? ' · ' + esc(n.roomLabel) : '') + '</span><time>' + esc(fmtDay(n.at || n.ts)) + '</time>' +
       (n.ctx ? '<div class="rv-sys-ctx">' + esc(n.ctx) + '</div>' : '') + '</div>';
   };
