@@ -123,12 +123,14 @@ try {
   // CLI 浅米色 token 的实际值 (探针取计算色, 与块 / 面板的背景逐字比)
   const tok = await page.evaluate(() => { const d = document.createElement("div"); document.body.appendChild(d); const v = (x) => { d.style.background = "var(" + x + ")"; return getComputedStyle(d).backgroundColor; }; const r = { hover: v("--cli-hover"), bg: v("--cli-bg") }; d.remove(); return r; });
   assert.ok(tok.hover !== "rgba(0, 0, 0, 0)" && tok.bg !== "rgba(0, 0, 0, 0)" && tok.hover !== tok.bg, "有 --cli-hover / --cli-bg 两档浅米色: " + JSON.stringify(tok));
+  const alphaOf = (c) => { const m = /\/\s*([\d.]+)\s*\)$/.exec(c) || /rgba\([^)]*,\s*([\d.]+)\)$/.exec(c); return m ? Number(m[1]) : 1; };
+  assert.ok(alphaOf(tok.bg) <= 0.35 && alphaOf(tok.hover) < alphaOf(tok.bg), "浅浅的米色: 展开底透明度 ≤ 0.35 (之前 0.62), hover 更浅: " + JSON.stringify(tok));
   const geo = (k) => page.evaluate((k) => {
     const b = document.querySelector('.rv-wproc[data-ip="' + k + '"]'), bar = b.querySelector(".rv-tproc-bar"), cs = getComputedStyle(bar), col = b.closest(".thread") || b.parentElement, cr = col.getBoundingClientRect(), br = b.getBoundingClientRect(), bcs = getComputedStyle(b);
     const ip = b.querySelector(".rv-inproc"), ics = ip && getComputedStyle(ip);
     const sum = b.querySelector(".rv-inproc > .px-sum");
     return { barLeft: Math.round(bar.getBoundingClientRect().left), barW: Math.round(bar.getBoundingClientRect().width), innerW: Math.round(br.width - parseFloat(bcs.paddingLeft) - parseFloat(bcs.paddingRight)),
-      blkL: Math.round(br.left), blkR: Math.round(br.right), colL: Math.round(cr.left + col.clientLeft), colR: Math.round(cr.left + col.clientLeft + col.clientWidth), blkBg: bcs.backgroundColor, padL: parseFloat(bcs.paddingLeft),
+      blkL: Math.round(br.left), blkR: Math.round(br.right), colL: Math.round(cr.left + col.clientLeft), colR: Math.round(cr.left + col.clientLeft + col.clientWidth), blkBg: bcs.backgroundColor, padL: parseFloat(bcs.paddingLeft), radius: bcs.borderTopLeftRadius + "/" + bcs.borderBottomRightRadius, cur: bcs.cursor, ipCur: ip ? getComputedStyle(ip).cursor : null,
       sumShown: !!(sum && sum.getClientRects().length), bg: cs.backgroundColor, bw: cs.borderTopWidth + "/" + cs.borderLeftWidth, ipBar: ics ? ics.borderLeftWidth : null };
   }, k);
   const g0 = await geo(headKey);
@@ -148,6 +150,18 @@ try {
   assert.equal(g1.barLeft, g0.barLeft, "触发条展开前后不左右跳: " + JSON.stringify([g0, g1]));
   assert.equal(g1.blkBg, tok.bg, "展开: 整块浅米色 (--cli-bg): " + JSON.stringify(g1));
   assert.ok(g1.blkL === g1.colL && g1.blkR === g1.colR, "展开后左右仍贴边无空隙: " + JSON.stringify(g1));
+  assert.equal(g1.radius, "0px/0px", "展开的米色区域无圆角");
+  assert.ok(/^url\(/.test(g1.cur) && /zoom-out$/.test(g1.cur) && g1.cur === g1.ipCur, "左右 padding 处是「收起」光标 (自绘 svg, 退回 zoom-out): " + g1.cur.slice(0, 40) + "… / " + String(g1.ipCur).slice(-20));
+  assert.equal(await page.evaluate((k) => getComputedStyle(document.querySelector('.rv-wproc[data-ip="' + k + '"] .px-row')).cursor, headKey), "pointer", "步骤行本身仍是手形 (点了展开那一步)");
+  // 组合视图里被过滤高亮的块 (.room-hl) 也铺米色、无圆角、两侧贴边; 点 padding 也是收起 (不被当成点高亮块的空白去切过滤)
+  const hl = await page.evaluate((k) => { const b = document.querySelector('.rv-wproc[data-ip="' + k + '"]'); b.classList.add("room-hl", "hl-selected"); const cs = getComputedStyle(b), r = b.getBoundingClientRect(), t = b.closest(".thread"), tr = t.getBoundingClientRect(); return { bg: cs.backgroundColor, radius: cs.borderTopLeftRadius, l: Math.round(r.left), r: Math.round(r.right), tl: Math.round(tr.left + t.clientLeft), tr: Math.round(tr.left + t.clientLeft + t.clientWidth) }; }, headKey);
+  assert.ok(hl.bg === tok.bg && hl.radius === "0px" && hl.l === hl.tl && hl.r === hl.tr, "room-hl 的展开块同样米色 / 无圆角 / 贴边: " + JSON.stringify(hl));
+  const hp = await page.evaluate((k) => { const b = document.querySelector('.rv-wproc[data-ip="' + k + '"]'), r = b.getBoundingClientRect(), row = b.querySelector(".px-row").getBoundingClientRect(); return { x: Math.round(r.left + 4), y: Math.round(row.top + row.height / 2) }; }, headKey);
+  await page.mouse.click(hp.x, hp.y);
+  await page.waitForFunction((k) => !document.querySelector('.rv-wproc.open[data-ip="' + k + '"]'), headKey, { timeout: 3000 });
+  await page.evaluate((k) => document.querySelector('.rv-wproc[data-ip="' + k + '"]').classList.remove("room-hl", "hl-selected"), headKey);
+  await page.click('.rv-wproc[data-ip="' + headKey + '"] .rv-tproc-bar');
+  await page.waitForSelector('.rv-wproc[data-ip="' + headKey + '"] .rv-inproc .px-step', { timeout: 5000 });
   assert.equal(g1.ipBar, "0px", "展开的清单没有左侧竖线: " + JSON.stringify(g1));
   assert.equal(g1.sumShown, false, "展开后不再重复「N 步 / N 段话」标题: " + JSON.stringify(g1));
   // 点左右 padding (块自己的内边距 / 清单两侧留白) = 收起 (点步骤行本身仍是展开那一步)
