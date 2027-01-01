@@ -949,6 +949,8 @@ const main = async (): Promise<void> => {
     const b = (await readBody(req).catch(() => undefined)) as Record<string, unknown> | undefined;
     if (!b || typeof b.card !== "string" || typeof b.key !== "string" || typeof b.actor !== "string") { json(res, 400, { ok: false, reason: "要 {card, key, actor}" }); return; }
     const a: CardAction = { transport: "wecom", card: b.card, key: b.key, actor: b.actor, selections: Array.isArray(b.selections) ? (b.selections as CardAction["selections"]) : [], at: Date.now(), addr: { kind: "direct", chat: b.actor }, handle: { transport: "wecom", data: {} } };
+    // 只许点转发卡: 否则拿着口令就能以任意 actor 点中枢本地的审批卡。
+    if (!hubCards.owns(a)) { json(res, 400, { ok: false, reason: "只认节点转发的卡 (id nr-<nodeId>-…)" }); return; }
     await onCardAction(a);
     json(res, 200, { ok: true });
   }));

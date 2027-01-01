@@ -316,7 +316,13 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
     const cards = type === "card.send" || type === "card.pull" || type === "card.update" ? deps.cards?.() : undefined;
     if (cards) {
       const op = type === "card.send" ? cards.send : type === "card.pull" ? cards.pull : cards.update;
-      reply(res, 200, { frames: [{ ...(await op(nodeId, f as Record<string, unknown>)), re }] });
+      // 抛错不变成 HTTP 500: card.send 回 ok:false (节点据此把中转判为不可达, 审批不自动放行), 其余回可重试的 error。
+      const ans = await op(nodeId, f as Record<string, unknown>).catch((e: unknown): Record<string, unknown> => {
+        const reason = (e as Error)?.message ?? String(e);
+        deps.log.warn({ nodeId, type, err: reason }, "nodes: card 帧处理失败");
+        return type === "card.send" ? { type: "card.sent", ok: false, reason: `hub-error: ${reason}`, retryable: true } : { type: "error", code: "hub-error", reason, retry: true };
+      });
+      reply(res, 200, { frames: [{ ...ans, re }] });
       return;
     }
     const write = type === "write" ? deps.write?.() : undefined;

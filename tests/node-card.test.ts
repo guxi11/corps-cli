@@ -6,10 +6,15 @@
 //      c. 主人点 → 节点 hook 放行, 中枢在窗口内把卡改成节点渲染的最终卡
 //      d. 断链时主人点 → 窗口到点改成中性卡, 节点 hook 继续等; 链路恢复后点击送到, hook 才放行
 //      e. 纯展示点击 (菜单项) 节点不改卡时回不带 card 的收口, 中枢不等满窗口、不盖中性卡
+//      f/g. 链路通着但中转发不出卡 (中枢到主人单聊不通 / 老中枢 unknown-type) → hook pass, 不 allow; 失败粘性到重试间隔
+//      h. 最终卡的 inert 按钮 / 中性卡按钮不被盖成中性卡
+//   3. 中性卡与最终卡不并发抢改 (最终卡一定在上); cardPortWithRelay 按 room 分流
 // 运行: npx tsx tests/node-card.test.ts
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
-import { mkdtempSync } from "node:fs";
+import { generateKeyPairSync } from "node:crypto";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { Readable } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
@@ -21,6 +26,8 @@ import type { Card, CardAction, OutMsg, SendResult } from "../src/shared/transpo
 import type { CardPort } from "../src/daemon/card-port.js";
 import { makeApprovalActionHandler, makeApproveHandler } from "../src/daemon/approval.js";
 import { cardPortWithRelay, createHubCards, createNodeCards } from "../src/daemon/node-card.js";
+import { createNodeAttach, nodesFileOf } from "../src/daemon/node-attach.js";
+import { EMPTY_NODES, nodeIdOf, registerNode, serializeNodes } from "../src/shared/node-registry.js";
 
 const ok = (what: string): void => console.log(`  ✓ ${what}`);
 const log = pino({ level: "silent" });
@@ -79,6 +86,7 @@ const NID = "n0123456789abcdef";
 }
 
 // ── 2. 端到端 ────────────────────────────────────────────────────────────────
+let imUp = true;
 interface Im { cards: Array<{ room: string; card: Card }>; updates: Array<{ on: CardAction; card: Card }>; sends: Array<{ room: string; m: OutMsg }>; replies: Array<{ on: CardAction; m: OutMsg }> }
 const fakeIm = (): CardPort & Im => {
   const rec: Im = { cards: [], updates: [], sends: [], replies: [] };
@@ -88,7 +96,7 @@ const fakeIm = (): CardPort & Im => {
     send: async (room: string, m: OutMsg) => { rec.sends.push({ room, m }); return sent; },
     updateCard: async (on: CardAction, card: Card) => { rec.updates.push({ on, card }); return true; },
     replyAt: async (on: CardAction, m: OutMsg) => { rec.replies.push({ on, m }); return sent; },
-    reachable: () => true,
+    reachable: () => imUp,
   });
 };
 /** 节点本机没有 bot: registry 的卡面一律发不出。 */
@@ -108,8 +116,10 @@ const deadPort: CardPort = {
   // 内存链路: up = false 时请求当场失败, 挂着的请求也随之作废 (同 node-link-client 的 clearTimers)。
   let up = true;
   const inflight = new Set<(r: { ok: false; reason: string }) => void>();
+  let oldHub = false; // 老中枢: 不认 card.send (card.pull 也不认, 但那会让节点的点击循环睡 30s, 测试只拦 card.send)
   const dispatch = (f: Record<string, unknown>): Promise<Record<string, unknown>> =>
-    f.type === "card.send" ? hub.send(NID, f) : f.type === "card.pull" ? hub.pull(NID, { ...f, waitMs: 300 }) : f.type === "card.update" ? hub.update(NID, f) : Promise.resolve({ type: "error", code: "unknown-type" });
+    oldHub && f.type === "card.send" ? Promise.resolve({ type: "error", code: "unknown-type", reason: "中枢不认识帧类型", retry: false })
+    : f.type === "card.send" ? hub.send(NID, f) : f.type === "card.pull" ? hub.pull(NID, { ...f, waitMs: 300 }) : f.type === "card.update" ? hub.update(NID, f) : Promise.resolve({ type: "error", code: "unknown-type" });
   const link = {
     status: () => ({ state: up ? "up" : "backoff", owner: "wecom:someone-else" }),
     request: (f: Record<string, unknown>) => {
@@ -130,7 +140,7 @@ const deadPort: CardPort = {
   });
   assert.equal(hasOwnBot(nodeCfg), false);
   let act: ((a: CardAction) => Promise<void>) | undefined;
-  const node = createNodeCards({ link, act: () => act, log });
+  const node = createNodeCards({ link, act: () => act, log, retryMs: 300 });
   const port = cardPortWithRelay(deadPort, node.port, () => !hasOwnBot(nodeCfg));
   act = makeApprovalActionHandler({ cards: port, log, cfg: nodeCfg });
   node.start();
@@ -145,8 +155,9 @@ const deadPort: CardPort = {
   const approve = (command: string) => {
     let v: string | undefined;
     const p = daemonRequest("POST", "/approve", { socketPath: sock, body: { session_id: `s-remote-${++sid}`, cwd: "/w", tool_name: "Bash", tool_input: { command } }, timeoutMs: 20_000 })
-      .then((r) => { v = (r.json as { decision?: string }).decision; });
-    return { p, decision: () => v };
+      .then((r) => { v = (r.json as { decision?: string }).decision; why = (r.json as { reason?: string }).reason; });
+    let why: string | undefined;
+    return { p, decision: () => v, reason: () => why };
   };
   const click = (card: Card, key: string, actor: string): CardAction =>
     ({ transport: "wecom", card: card.id, key, selections: [], actor, at: Date.now(), addr: { kind: "direct", chat: actor }, handle: { transport: "wecom", data: {} } });
@@ -209,11 +220,129 @@ const deadPort: CardPort = {
     assert.equal(im.updates.length, n0, "纯展示点击不改卡");
     ok("e. 节点不改卡的点击回空收口, 中枢不盖中性卡");
     assert.equal(hub.status().clicks, 0, "点击都收口了");
+
+    // f. 链路通着, 但中枢到主人单聊不通 → card.sent ok:false → hook 得 pass (交 CLI 自己的权限流), 不是 card_send_fail 的 allow
+    imUp = false;
+    const before = im.cards.length;
+    const h3 = approve("curl -X POST https://example.invalid/c");
+    await h3.p;
+    assert.equal(h3.decision(), "pass", `中转发不出卡 = pass, 实际 ${h3.decision()} (${h3.reason()})`);
+    assert.match(String(h3.reason()), /no_auto_allow/);
+    assert.equal(im.cards.length, before, "中枢先查可达, 不通不去试");
+    // 失败是粘性的: 紧接着的下一次不再试发, 直接 pass
+    assert.equal(node.port.reachable("user:x"), false, "中转失败后 reachable = false");
+    const h4 = approve("curl -X POST https://example.invalid/d");
+    await h4.p;
+    assert.equal(h4.decision(), "pass");
+    // 过了重试间隔、中枢恢复 → 再给一次机会, 成功即清
+    imUp = true;
+    await sleep(350);
+    assert.equal(node.port.reachable("user:x"), true, "过了重试间隔再给一次机会");
+    const h5 = approve("curl -X POST https://example.invalid/e");
+    await until("恢复后卡又发得出", () => im.cards.length === before + 1);
+    const c5 = im.cards.at(-1)!;
+    await hub.click(click(c5.card, keyOf(c5.card, "deny"), "boss"));
+    await h5.p;
+    assert.equal(h5.decision(), "deny");
+    ok("f. 链路通着但中转发不出卡 (中枢到主人单聊不通) → hook pass, 失败粘性到重试间隔, 恢复后照常");
+
+    // g. 老中枢不认 card.send (unknown-type) → 同样 pass, 不 allow
+    oldHub = true;
+    await sleep(350);
+    const h6 = approve("curl -X POST https://example.invalid/f");
+    await h6.p;
+    assert.equal(h6.decision(), "pass", `老中枢 = pass, 实际 ${h6.decision()} (${h6.reason()})`);
+    oldHub = false;
+    ok("g. 老中枢回 unknown-type → hook pass, 不 allow");
+
+    // h. 最终卡上的 inert 按钮 / 中性卡按钮: 点了不盖中性卡
+    const fin = im.updates.at(-1)!.card; // h5 的最终卡 (节点渲染, 已记进缓存)
+    const inert = fin.buttons!.find((b) => b.inert)!;
+    setUp(false);
+    const n1 = im.updates.length;
+    await hub.click(click(fin, inert.key, "boss"));
+    assert.equal(im.updates.length, n1, "最终卡的 inert 按钮超时也不盖中性卡");
+    await hub.click(click(fin, "nr-noop:x", "boss"));
+    assert.equal(im.updates.length, n1, "中性卡按钮直接忽略");
+    setUp(true);
+    await until("inert 点击收口", () => hub.status().clicks === 0, 8000);
+    ok("h. 最终卡的 inert 按钮与中性卡按钮不会被盖成中性卡");
   } finally {
     node.stop();
     setUp(false);
     server.close();
   }
+}
+// ── 3. 竞态与分流 ────────────────────────────────────────────────────────────
+{
+  // 中性卡改得慢 (100ms), 改到一半节点的最终卡到了: 最终卡等中性卡改完再改, 结果一定是最终卡在上。
+  const order: string[] = [];
+  const slow: CardPort = {
+    sendCard: async () => ({ ok: true }), send: async () => ({ ok: true }), replyAt: async () => ({ ok: true }), reachable: () => true,
+    updateCard: async (_on, c) => { if (c.title.startsWith("⏳")) { await sleep(100); order.push("neutral"); } else order.push("final"); return true; },
+  };
+  const hub = createHubCards({ cards: slow, cfg: ConfigSchema.parse({}), log, waitMs: 50, nodeOf: () => ({ owner: "wecom:boss", label: "mac" }), linked: () => true });
+  const card: Card = { id: "r9", title: "Bash", buttons: [{ key: "r9|allow", label: "✅" }] };
+  await hub.send(NID, { card });
+  const id = relayCardId(NID, "r9");
+  const a: CardAction = { transport: "wecom", card: id, key: "r9|allow", selections: [], actor: "boss", at: Date.now(), handle: { transport: "wecom", data: {} } };
+  const clicking = hub.click(a);
+  const got = await hub.pull(NID, { waitMs: 1000 });
+  const clickId = (got.clicks as Array<{ clickId: string }>)[0]!.clickId;
+  await sleep(70); // 过了 50ms 窗口, 中性卡正在改
+  const ack = await hub.update(NID, { clickId, card: { id: "r9", title: "Bash", buttons: [{ key: "noop:r9", label: "✅ 已通过", inert: true }] } });
+  await clicking;
+  assert.deepEqual(order, ["neutral", "final"], "最终卡后改、盖在中性卡上");
+  assert.equal(ack.late, true);
+  // 最终卡先到 (窗口内): 中性卡根本不改
+  order.length = 0;
+  const b = { ...a, at: Date.now() };
+  const clicking2 = hub.click(b);
+  const got2 = await hub.pull(NID, { waitMs: 1000 });
+  await hub.update(NID, { clickId: (got2.clicks as Array<{ clickId: string }>)[0]!.clickId });
+  await clicking2;
+  assert.deepEqual(order, [], "窗口内收口 = 不改卡, 也不改中性卡");
+  ok("中性卡与最终卡不并发: 中性卡在改时最终卡等它改完; 窗口内收口不盖中性卡");
+
+  // 按 room 分流: 本机送得到的 room (web) 照走本机, 送不到的交中转。
+  const hits: string[] = [];
+  const mk = (tag: string, reach: (r: string) => boolean): CardPort => ({
+    sendCard: async () => { hits.push(tag); return { ok: true }; }, send: async () => { hits.push(tag); return { ok: true }; },
+    updateCard: async () => true, replyAt: async () => ({ ok: true }), reachable: reach,
+  });
+  const p = cardPortWithRelay(mk("base", (r) => r.startsWith("web:")), mk("relay", () => true), () => true);
+  await p.sendCard("web:room1", card);
+  await p.sendCard("user:node-dev#x", card);
+  assert.deepEqual(hits, ["base", "relay"]);
+  assert.equal(p.reachable("user:node-dev#x"), true);
+  ok("cardPortWithRelay 按 room 分流: web room 走本机, 本机送不到的交中转");
+}
+// ── 4. /node/frame 的 card.* 处理抛错: 不 500; card.send 回 ok:false (驱动节点的中转不可达), 其余回可重试 error ──
+{
+  const stateDir = join(mkdtempSync(join(tmpdir(), "node-card-attach-")), "state");
+  const cfg = ConfigSchema.parse({ daemon: { stateDir } });
+  const pk = generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }).x as string;
+  const reg = registerNode(EMPTY_NODES, { pubkey: pk, owner: "wecom:boss", label: "mac" }, 1);
+  assert.ok(reg.ok);
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(nodesFileOf(cfg), serializeNodes(reg.table));
+  const boom = async (): Promise<Record<string, unknown>> => { throw new Error("boom"); };
+  const na = createNodeAttach({ cfg: () => cfg, log, cards: () => ({ send: boom, pull: boom, update: boom }) });
+  const call = async (frame: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> => {
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify({ nodeId: nodeIdOf(pk), connId: "c", frame }))]), { headers: {}, socket: {} }) as unknown as IncomingMessage;
+    let text = "";
+    const res = { statusCode: 0, setHeader: () => undefined, end: (x: string) => { text = x; } } as unknown as ServerResponse;
+    await (na.routes["POST /node/frame"] as unknown as (rq: IncomingMessage, rs: ServerResponse, u: URL) => Promise<void>)(req, res, new URL("http://corps/x"));
+    return { status: res.statusCode, body: JSON.parse(text) as Record<string, unknown> };
+  };
+  const sent = await call({ type: "card.send", seq: 3, card: { id: "r1", title: "x" } });
+  assert.equal(sent.status, 200);
+  assert.deepEqual((sent.body.frames as Array<Record<string, unknown>>)[0], { type: "card.sent", ok: false, reason: "hub-error: boom", retryable: true, re: 3 });
+  const pulled = await call({ type: "card.pull", seq: 4 });
+  assert.equal(pulled.status, 200);
+  assert.equal((pulled.body.frames as Array<Record<string, unknown>>)[0]!.code, "hub-error");
+  assert.equal((pulled.body.frames as Array<Record<string, unknown>>)[0]!.retry, true);
+  ok("/node/frame: card.* 处理抛错 → 不 500, card.send 回 ok:false, 其余回可重试 error");
 }
 console.log("node-card: all passed");
 process.exit(0);

@@ -651,4 +651,10 @@ GET /node/link
 - **断链时点了**: 中性卡之后点击仍在中枢队列里 (≤10 分钟), 链路恢复后送到节点, 节点照常 resolve —— hook 在那之前按现有规则继续等 (长轮询 12h 不变)。超过 10 分钟没送到就丢 (warn 日志), 卡上的「恢复后生效」落空, 要人回 CLI 处理; 持久化点击队列推后。
 - **最终卡不移到中枢**: 渲染要节点独有的工具入参 / cwd / danger / sweep 快照。中枢只净化形状 (`cardOfWire`: 已知字段、按钮要 key / label), 不审内容 —— 节点本来就能在卡上写任何字。
 - **同机实测的捕获口**: 中枢进程环境里设 `CORPS_DEV_CARD_CAPTURE=<文件>` 时, 转发卡的发卡 / 改卡 / 回话不进 IM, 逐条 JSON 追加到该文件; 同时注册 `POST /node/dev/card-click {card, key, actor, selections?}` (daemon 口令), 伪造一次 IM 点击走与真点击同一条 `onCardAction` (含点击闸)。线上不设。
-- **`/status`**: 节点 `nodeLink.cards {running, pulls, clicks}`; 中枢 `nodes.cards {clicks (待收口), parked (挂着的 card.pull), sent (按钮文案缓存)}`。
+- **`/status`**: 节点 `nodeLink.cards {running, pulls, clicks, relayDownSince?}`; 中枢 `nodes.cards {clicks (待收口), parked (挂着的 card.pull), sent (按钮文案缓存)}`。
+- **评审修复 (`.VictorBrown0` 评审 f0a58c37)**:
+  - **中转发不出 ≠ bot 可达** (P1): 以前 relay 的 `reachable` 只看链路 up, `card.send` 失败 (老中枢 `unknown-type`、中枢自己的 bot 断了 / 没有到主人单聊的传输、中枢 10s 没回、卡形状被拒) 后 approval 复查 canReach 得 true, 落进 `card_send_fail:auto_allow` —— 出错变成 allow。现在节点记一个粘性的中转失败: 任何 `card.send` 失败 (链路层失败或中枢回 `ok:false` / `error`) 之后 `reachable = false`, 复查走 botDown (`pass`, 交 CLI 自己的权限流); 成功一次即清, 另外链路重连 (连接 `since` 变了) 或 30s 后再给一次机会 (否则一次失败之后永远不再试)。中枢发卡前先问 `reachable(主人单聊)`, 不通回 `card.sent {ok:false, reason:"hub-unreachable: …"}`, 不去试。`/node/frame` 处理 `card.*` 抛错时 card.send 回 `ok:false` (`hub-error: …`)、其余回可重试的 `error`, 不再是 HTTP 500。
+  - **按 room 分流**: `cardPortWithRelay` 只把本机传输送不到的 room 交中转 (`useRelay && !base.reachable(room)`), 没配 bot 的节点上 web room 的卡照旧落 web room, 不进主人 IM 单聊。
+  - **中性卡不盖最终卡**: `card.update` 到达即置标志, 中性卡改写前看到就跳过; 中性卡已在改时最终卡等它改完再改 (顺序确定, 最终卡在上)。最终卡也记进按钮文案缓存, 它上面的 inert 按钮再被点时超时不盖; 中性卡自己的按钮 (`nr-noop:` 前缀) 中枢直接忽略, 不转节点。节点 `touched` 集合与 `seen` 同样有上限。
+  - **`POST /node/dev/card-click` 只许点转发卡**, 其余 400 (否则拿着口令就能以任意 actor 点中枢本地的审批卡)。
+- **已知限制 (本轮不做)**: 不经点击的带外改卡 —— 终端里作答后卡被 moot、超时 / 已决的收尾改卡、Codex hook 审查卡 (`session/native-prompts.ts`) —— 在节点上落进空的本地 registry (改不了中枢上的卡), 中枢那张卡的按钮还活着; 再点会转到节点, 节点按「已失效 / 已处理」答。要修得给中转加一条按 `CardRef` 改卡的帧 (节点 → 中枢 `card.update {ref, card}`, 中枢用发卡时的 msgId 改), 步骤 8 之后再定。

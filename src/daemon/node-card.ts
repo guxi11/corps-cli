@@ -9,7 +9,7 @@ import { appendFileSync } from "node:fs";
 import type { Logger } from "pino";
 import type { Config } from "../shared/config.js";
 import {
-  CLICK_REDELIVER_MS, CLICK_TTL_MS, CLICK_WAIT_MS, actionOfClick, cardOfWire, clickWireOf, hubCardOf, msgOfWire, neutralCard, parseRelayCardId, relayClickOf,
+  CLICK_REDELIVER_MS, CLICK_TTL_MS, CLICK_WAIT_MS, NEUTRAL_KEY_PREFIX, actionOfClick, cardOfWire, clickWireOf, hubCardOf, msgOfWire, neutralCard, parseRelayCardId, relayClickOf,
   type ClickWire,
 } from "../shared/node-card.js";
 import { clampWait, PULL_WAIT_MAX_MS } from "../shared/node-replica.js";
@@ -49,6 +49,10 @@ interface Click {
   late: boolean;
   timer?: NodeJS.Timeout;
   done?: () => void;
+  /** 节点的 card.update 已到 (中性卡不再改写, 免得与最终卡并发抢改)。 */
+  updating?: boolean;
+  /** 正在改的中性卡 (晚到的最终卡等它改完再改, 顺序确定)。 */
+  neutral?: Promise<unknown>;
 }
 
 const SENT_CAP = 500;
@@ -92,6 +96,8 @@ export const createHubCards = (deps: HubCardsDeps) => {
     const claimed = typeof f.owner === "string" ? principalOf(f.owner) : undefined;
     if (claimed && claimed !== node.owner) log.warn({ nodeId, claimed, owner: node.owner }, "node cards: card.send 自报的 owner 与登记的不一致, 按登记的发");
     const dest = dmOfPrincipal(node.owner);
+    // 中枢自己到主人单聊不通 (bot / WS 挂了、没有这条传输): 当场回失败, 不去试 —— 节点据此把中转判为不可达 (hook 走 botDown → pass, 不 allow)。
+    if (!deps.cards.reachable(dest)) return { type: "card.sent", ok: false, reason: `hub-unreachable: 中枢此刻发不到主人单聊 ${dest} (bot 未连上或没有这条传输)`, retryable: true };
     const answer = (r: SendResult, card?: string): Frame => ({ type: "card.sent", ok: r.ok, ...(card ? { card } : {}), ...(r.msgId ? { msgId: r.msgId } : {}), ...(r.ok ? {} : { reason: r.reason ?? "send_failed", retryable: r.retryable === true }) });
     if (f.card === undefined) {
       const m = msgOfWire(f.msg);
@@ -116,6 +122,8 @@ export const createHubCards = (deps: HubCardsDeps) => {
   const click = async (a: CardAction): Promise<void> => {
     const ref = parseRelayCardId(a.card);
     if (!ref) return;
+    // 中性卡自己的按钮: 纯展示, 不转节点、不过闸。
+    if (a.key.startsWith(NEUTRAL_KEY_PREFIX)) return;
     const node = deps.nodeOf(ref.nodeId);
     if (!node) {
       log.warn({ nodeId: ref.nodeId, card: a.card, actor: a.actor }, "node cards: 点击的卡来自未登记 / 已撤销的节点");
@@ -136,9 +144,12 @@ export const createHubCards = (deps: HubCardsDeps) => {
     });
     c.late = true;
     if (answered) return;
+    if (c.updating) return; // 最终卡已经在路上, 不再盖中性卡
     const n = neutralCard(sent.get(a.card), a.card, a.key, !deps.linked(ref.nodeId));
     log.info({ nodeId: ref.nodeId, clickId, neutral: !!n }, "node cards: 节点没在窗口内回最终卡, 先改中性卡");
-    if (n && !(await deps.cards.updateCard(a, n).catch(() => false))) log.warn({ nodeId: ref.nodeId, clickId }, "node cards: 中性卡改不上");
+    if (!n) return;
+    c.neutral = deps.cards.updateCard(a, n).catch(() => false);
+    if (!(await c.neutral)) log.warn({ nodeId: ref.nodeId, clickId }, "node cards: 中性卡改不上");
   };
 
   /** card.pull: 有待送的点击当场回, 没有就挂到有点击 / waitMs 到点 (空)。 */
@@ -162,11 +173,15 @@ export const createHubCards = (deps: HubCardsDeps) => {
     const card = f.card === undefined ? undefined : cardOfWire(f.card);
     if (f.card !== undefined && !card) return { type: "error", code: "bad-request", reason: "card 形状不对", retry: false };
     clicks.delete(id);
+    c.updating = true;
     if (c.timer) clearTimeout(c.timer);
     const late = c.late;
+    await c.neutral; // 中性卡正在改 = 等它改完, 最终卡后到、一定盖在它上面
     // 身份位照发卡时补上节点名; id 用点击回调里的 (企微改卡要与 task_id 一致)。
     const label = deps.nodeOf(nodeId)?.label;
     const shown = card && label ? { ...hubCardOf(card, nodeId, label), id: c.a.card } : card && { ...card, id: c.a.card };
+    // 记下最终卡: 它上面的 inert 按钮 (终态 / 取消窗口之外的纯展示) 再被点时, 超时也不会被盖成中性卡。
+    if (shown) remember(shown);
     const applied = shown ? await deps.cards.updateCard(c.a, shown).catch(() => false) : false;
     c.done?.();
     if (card && !applied) log.warn({ nodeId, clickId: id, late }, "node cards: 节点的最终卡改不上");
@@ -182,13 +197,18 @@ export type HubCards = ReturnType<typeof createHubCards>;
 
 type Request = (f: Frame, timeoutMs: number) => Promise<{ ok: true; frame: Frame } | { ok: false; reason: string }>;
 export interface NodeCardsDeps {
-  link: { request: Request; status: () => { state: string; owner?: string } };
+  link: { request: Request; status: () => { state: string; owner?: string; since?: number } };
   /** 本地三路点击处理器 (审批 / ask / mirror); index.ts 里比 CardPort 晚建, 所以是取值函数。 */
   act: () => ((a: CardAction) => Promise<void>) | undefined;
   log: Logger;
+  now?: () => number;
+  /** 测试注入短值。 */
+  retryMs?: number;
 }
 
 const SEND_TIMEOUT_MS = 10_000;
+/** 中转发卡失败后, 多久再给一次机会 (或链路重连后立刻)。期间 reachable = false: 审批走 botDown → pass, 不 allow。 */
+const RELAY_RETRY_MS = 30_000;
 const UPDATE_TIMEOUT_MS = 5_000;
 const SEEN_CAP = 1_000;
 
@@ -201,6 +221,26 @@ export const createNodeCards = (deps: NodeCardsDeps) => {
   let stopped = false;
   let running = false;
   let stats = { pulls: 0, clicks: 0 };
+  const now = deps.now ?? Date.now;
+  const retryMs = deps.retryMs ?? RELAY_RETRY_MS;
+  /** 粘性的「中转能发卡」: 最近一次 card.send 失败 (链路层失败 / 中枢回 ok:false / unknown-type 之类) 记下时刻与当时的连接;
+   *  成功清掉。失败期间 reachable = false —— approval 发卡失败后复查 canReach 得 false, 走 botDown (pass), 不落到 card_send_fail 的自动放行。
+   *  重连 (link since 变了) 或过了 retryMs 再给一次机会, 否则一次失败之后永远不再试。 */
+  let relayFail: { at: number; since: number } | undefined;
+  const relayOk = (): boolean => !relayFail || relayFail.since !== linkSince() || now() - relayFail.at >= retryMs;
+  const linkSince = (): number => deps.link.status().since ?? 0;
+  const track = (r: SendResult): SendResult => {
+    if (r.ok) relayFail = undefined;
+    else {
+      if (!relayFail || relayOk()) log.warn({ reason: r.reason }, "node cards: 中转发不出, 暂判不可达 (审批按 bot 断开处理, 不自动放行)");
+      relayFail = { at: now(), since: linkSince() };
+    }
+    return r;
+  };
+  const touch = (clickId: string): void => {
+    touched.add(clickId);
+    if (touched.size > SEEN_CAP) touched.delete(touched.values().next().value!);
+  };
 
   const sentOf = (r: Awaited<ReturnType<Request>>): SendResult =>
     !r.ok ? { ok: false, reason: r.reason, retryable: true }
@@ -208,8 +248,8 @@ export const createNodeCards = (deps: NodeCardsDeps) => {
       : { ok: false, reason: String(r.frame.reason ?? r.frame.code ?? "中枢没收下这张卡"), retryable: r.frame.retry === true };
 
   const port: CardPort = {
-    sendCard: async (room, c) => sentOf(await deps.link.request({ type: "card.send", card: c, room, ...(deps.link.status().owner ? { owner: deps.link.status().owner } : {}) }, SEND_TIMEOUT_MS)),
-    send: async (room, m) => sentOf(await deps.link.request({ type: "card.send", msg: { md: m.md }, room }, SEND_TIMEOUT_MS)),
+    sendCard: async (room, c) => track(sentOf(await deps.link.request({ type: "card.send", card: c, room, ...(deps.link.status().owner ? { owner: deps.link.status().owner } : {}) }, SEND_TIMEOUT_MS))),
+    send: async (room, m) => track(sentOf(await deps.link.request({ type: "card.send", msg: { md: m.md }, room }, SEND_TIMEOUT_MS))),
     replyAt: async (on, m) => {
       const clickId = relayClickOf(on);
       return clickId ? sentOf(await deps.link.request({ type: "card.send", msg: { md: m.md }, clickId }, SEND_TIMEOUT_MS)) : { ok: false, reason: "no_addr", retryable: false };
@@ -217,11 +257,11 @@ export const createNodeCards = (deps: NodeCardsDeps) => {
     updateCard: async (on, c) => {
       const clickId = relayClickOf(on);
       if (!clickId) return false;
-      touched.add(clickId);
+      touch(clickId);
       const r = await deps.link.request({ type: "card.update", clickId, card: c }, UPDATE_TIMEOUT_MS);
       return r.ok && r.frame.type === "ack" && r.frame.applied === true;
     },
-    reachable: () => deps.link.status().state === "up",
+    reachable: () => deps.link.status().state === "up" && relayOk(),
   };
 
   const settle = (clickId: string): void => { void deps.link.request({ type: "card.update", clickId }, UPDATE_TIMEOUT_MS); };
@@ -266,18 +306,22 @@ export const createNodeCards = (deps: NodeCardsDeps) => {
 
   const start = (): void => { if (!running && !stopped) void loop(); };
   const stop = (): void => { stopped = true; };
-  const status = () => ({ running, ...stats });
+  const status = () => ({ running, ...stats, ...(relayFail && !relayOk() ? { relayDownSince: relayFail.at } : {}) });
   return { port, start, stop, status, handle };
 };
 
 /** 节点的 CardPort: 没配 bot 且接着中枢 (useRelay) = 发卡 / 回话走链路; 点击是经中枢转来的 = 改卡 / 就地回话走链路; 其余原样走本机 registry。 */
-export const cardPortWithRelay = (base: CardPort, relay: CardPort, useRelay: () => boolean): CardPort => ({
-  sendCard: (room, c, asker) => (useRelay() ? relay : base).sendCard(room, c, asker),
-  send: (room, m) => (useRelay() ? relay : base).send(room, m),
-  reachable: (room) => (useRelay() ? relay : base).reachable(room),
-  updateCard: (on, c) => (relayClickOf(on) ? relay : base).updateCard(on, c),
-  replyAt: (on, m) => (relayClickOf(on) ? relay : base).replyAt(on, m),
-});
+export const cardPortWithRelay = (base: CardPort, relay: CardPort, useRelay: () => boolean): CardPort => {
+  // 按 room 分流: 本机传输送得到的 (web room 之类) 照走本机, 送不到的才交中枢 —— 否则没配 bot 的节点上 web room 的卡也进了主人 IM 单聊。
+  const via = (room: string): CardPort => (useRelay() && !base.reachable(room) ? relay : base);
+  return {
+    sendCard: (room, c, asker) => via(room).sendCard(room, c, asker),
+    send: (room, m) => via(room).send(room, m),
+    reachable: (room) => via(room).reachable(room),
+    updateCard: (on, c) => (relayClickOf(on) ? relay : base).updateCard(on, c),
+    replyAt: (on, m) => (relayClickOf(on) ? relay : base).replyAt(on, m),
+  };
+};
 
 /** 同机实测用的中枢卡面 (临时中枢没有真 IM): 发卡 / 改卡 / 回话逐条追加进 file (JSON 行), 一律当发成功。
  *  只在设了 `<前缀>DEV_CARD_CAPTURE=<文件>` 时由 index.ts 换上, 点击配套由 `POST /node/dev/card-click` 注入 (过同一个点击闸)。 */

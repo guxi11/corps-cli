@@ -97,6 +97,9 @@ const isInert = (c: Card | undefined, key: string): boolean =>
 const labelOf = (c: Card | undefined, key: string): string | undefined =>
   c?.buttons?.find((b) => b.key === key)?.label ?? (c?.choice?.submit.key === key ? c.choice.submit.label || "提交" : undefined);
 
+/** 中性卡按钮的 key 前缀: 中枢见到直接忽略 (不转节点)。 */
+export const NEUTRAL_KEY_PREFIX = "nr-noop:";
+
 /** 超时 / 断链时先改成的中性卡「⏳ 已提交 · <按钮>」(§8.3): 结果以节点为准, 节点照常 resolve。纯展示点击 = undefined (不改卡)。
  *  down = 此刻中枢这边没看到节点连着, 说明一句「恢复后生效」。 */
 export const neutralCard = (c: Card | undefined, id: string, key: string, down: boolean): Card | undefined => {
@@ -107,7 +110,7 @@ export const neutralCard = (c: Card | undefined, id: string, key: string, down: 
     ...(c?.from ? { from: c.from } : {}),
     subtitle: down ? "节点暂时连不上, 恢复后按这次点击生效" : "节点还没回最终结果, 以节点为准",
     ...(c?.quote ? { quote: c.quote } : {}),
-    buttons: [{ key: `nr-noop:${id}`.slice(0, 1024), label: label ? `已提交 · ${label}` : "已提交", inert: true }],
+    buttons: [{ key: `${NEUTRAL_KEY_PREFIX}${id}`.slice(0, 1024), label: label ? `已提交 · ${label}` : "已提交", inert: true }],
   };
 };
 
