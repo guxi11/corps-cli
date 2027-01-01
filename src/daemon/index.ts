@@ -2263,6 +2263,8 @@ const main = async (): Promise<void> => {
         const target = newInstance(wizards, lordBase, cls.id, anchorOf(wizards, cls.id)?.kind ?? "steward");
         const rec = target ? wizards.get(target) : undefined;
         if (!target || !rec?.uid || !rec.name) return { ok: false, status: 500, reason: "副本创建失败" };
+        // 作废 world 快照 (5s TTL): 网页紧接着按新 target 取名片 / 时间轴, 旧快照里没有它, pickRole 会退回查看者本人, 视角被带走。
+        worldCache = undefined;
         return { ok: true, uid: rec.uid, name: rec.name, target };
       },
       // web 卡片点击 (POST /api/web/card): 与 IM 卡片点击同一入口 (审批 / ask / mirror 三路各自认自己的 key)。
