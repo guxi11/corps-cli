@@ -1716,7 +1716,7 @@
     pushNav();   // 窄屏从列表进面板 = 压一格 'list' (系统返回 / 顶栏 ‹ 回列表, 而不是把人带出页面); 已在 detail 里 (reading) 时 pushNav 自己什么都不做
     setReading(true); setPane(v);
   };
-  // 颜色按「等没等」分两类 (等待都是人的黄, 靠图标分: 等人 = 人形 · 等同伴 = 沙漏; 没在等的是灰形状, 见 chat.css .ci-bk): 等待 = 球在别人手里、要等对方交代 (human 反问 / 打在人名下; peer 反问了提问者或派出的子 duty 还开着) = 人的黄 (--st-wait); 其余没在等的 (闲着 / 休眠 / 启动中) 都只是进行中但没在跑 = 中性灰 --st-off, 靠形状分 (灰点 / 月牙 / 虚线圈, 见 chat.css .ci-bk), 不用蓝 (z: 蓝不像「歇着」); 在跑 = 绿; 审批卡 = 橙。
+  // 颜色按「等没等」分两类 (等待都是人的黄, 靠图标分: 等人 = 人形 · 等同伴 = 沙漏; 侧栏行只对在等的画树线箭头, 见 awaitOf): 等待 = 球在别人手里、要等对方交代 (human 反问 / 打在人名下; peer 反问了提问者或派出的子 duty 还开着) = 人的黄 (--st-wait); 其余没在等的 (闲着 / 休眠 / 启动中) 都只是进行中但没在跑 = 中性灰 --st-off, 靠形状分 不用蓝 (z: 蓝不像「歇着」); 在跑 = 绿; 审批卡 = 橙。
   // 一张卡此刻「卡在谁」(服务端 shared/duty-tree.ts blockerOf 的结果): [词, 色, 说明]。列表行的状态点 / 「卡住」过滤读它。
   var BK = {
     human: ['等人', 'var(--st-wait)', '球在人手里: 人话还没回, 或成员反问了人'],
@@ -2416,7 +2416,6 @@
   // 一组卡 (+ 它名下已成行的下游) → 这一行的状态事实, 列表的状态点 / 静默 / 过滤都读它:
   // bk = 最该被看到的 blocker (含下游); st = 由它定的三态 (done 全交代 / stale 开着的都陈年 / run); idle = 开着且没在跑的账里最近一次动静距今 (没有 = 0);
   // late = 其中有逾期的 —— 持有人在跑的不算 (那是在干活, 不是欠着, 红色按 blocker 判); live / dg = 自己名下在跑的「正在…」与过程摘要 (下游的留在下游行)。
-  var briefText = function (b) { return (b.line || '') + (b.commits || []).filter(function (h) { return (b.line || '').indexOf(h) < 0; }).map(function (h) { return ' · ' + h; }).join(''); };
   var factsOf = function (cards, kids) {
     var open = cards.filter(function (c) { return !cardDone(c); });
     var bk = cards.reduce(function (a, c) { return bkWorst(a, c.blocker); }, '');
@@ -2444,12 +2443,10 @@
       var c = grp[0].card, key = path + '>' + hk;
       var kids = kidsOf(grp.reduce(function (a, n) { return a.concat(n.children); }, []), depth + 1, key);
       var fx = factsOf(grp.map(function (n) { return n.card; }), kids);
-      var done = fx.st === 'done';
-      var last = grp.filter(function (n) { return n.card.brief && (n.card.brief.line || (n.card.brief.commits || []).length); }).pop();
       var at = grp.reduce(function (m, n) { var rm = roomById(n.card.room); return Math.max(m, n.card.closedAt || n.card.openedAt || 0, rm && rm.last ? rm.last.at : 0); }, 0);
-      var ownBk = grp.reduce(function (a, n) { return bkWorst(a, n.card.blocker); }, '');   // 自己卡在哪 (只看本组卡, 不含下游): 没有 dg 时成员行第二行的状态词
+      var ownBk = grp.reduce(function (a, n) { return bkWorst(a, n.card.blocker); }, '');   // 自己卡在哪 (只看本组卡, 不含下游): 等待箭头读它
       return Object.assign({ key: key, depth: Math.min(depth, 2), holder: c.holder, name: c.holderName || '', node: holderNode(c.holder), room: c.room, title: c.title || c.summary || '',
-        brief: done && last ? briefText(last.card.brief) : '', ownBk: ownBk, rooms: grp.map(function (n) { return n.card.room; }), ck: grp.map(function (n) { return n.card.key; }), kids: kids, at: at }, fx);
+        ownBk: ownBk, rooms: grp.map(function (n) { return n.card.room; }), ck: grp.map(function (n) { return n.card.key; }), kids: kids, at: at }, fx);
     });
   };
   var allRooms = function (t) { return [t.room].concat(t.rooms || [], (t.kids || []).reduce(function (a, k) { return a.concat(allRooms(k)); }, [])); };
@@ -2526,7 +2523,8 @@
       // 作成员行的根 (rest) 连同它自己的下游整棵交给 kidsOf: 这里只展开「持有人 = 顶层持有人」的根的下游, 否则 rest 根的子树会被画两遍 (一次在顶层下, 一次在它自己那一行下)。
       var own = g.roots.filter(function (r) { return rest.indexOf(r) < 0; });
       var kids = kidsOf(own.reduce(function (a, r) { return a.concat(r.children); }, []).concat(g.moved, rest), 1, g.room);
-      return Object.assign({ key: g.room, depth: 0, room: g.room, rooms: [], ck: g.roots.map(function (r) { return r.card.key; }), kids: kids, holder: holder, node: holderNode(holder) },
+      var ownBk = own.reduce(function (a, r) { return bkWorst(a, r.card.blocker); }, '');
+      return Object.assign({ key: g.room, depth: 0, room: g.room, rooms: [], ck: g.roots.map(function (r) { return r.card.key; }), kids: kids, holder: holder, node: holderNode(holder), ownBk: ownBk },
         factsOf(g.roots.map(function (r) { return r.card; }), kids));
     }).filter(function (t) {
       var seen = allRooms(t).filter(function (id) { return byId[id]; });
@@ -2557,21 +2555,16 @@
     return '<span class="ci-fold' + (f.open ? ' open' : '') + '" role="button" tabindex="0" data-tfold="' + esc(f.key) + '" data-open="' + (f.open ? 1 : 0) + '" aria-expanded="' + f.open +
       '" title="' + esc((f.open ? '收起' : '展开') + '下游 ' + f.kids + ' 位成员') + '"><i></i></span>';
   };
-  // 状态位: 等你 (琥珀, 球在查看者手里); 之后一定有一枚「进行中 / 已交代」, 两种状态一眼分开 (行底色 / 头像 / 标题浓淡在 CSS 里随 .st-run / .st-done)。
-  var itemStatus = function (t, r) {
-    var wait = r && ballOf(r) ? duPill({ st: 'wait', me: true }, { cls: 'ci-st', title: '球在你手里: 有 ' + ballOf(r) + ' 件事等你交代 / 回复' }) : '';
-    // 只留图标, 词在 title / aria-label 里 (图标本身不可读, 所以 role=img)。
-    var k = BK[t.bk];
-    // 进行中 = 一枚按 blocker 着色的点 (在跑 = 原来的绿色脉动点 .ci-run, 其余静止 .ci-bk; 词在 title 里, 点本身不可读所以 role=img); 陈年 = 灰空心点; 已交代 = ✓。
-    var chip = t.st === 'done' ? ''
-      : t.st === 'stale' ? '<span class="ci-bk stale" role="img" title="' + esc('陈年: ' + BK.stale[2]) + '" aria-label="陈年"><i aria-hidden="true"></i></span>'
-      : k && t.bk !== 'running' ? '<span class="ci-bk ' + t.bk + '" style="--bk:' + k[1] + '" role="img" title="' + esc(k[0] + ': ' + k[2]) + '" aria-label="' + esc(k[0]) + '"><i aria-hidden="true"></i></span>'
-      : '<span class="ci-run" role="img" title="' + (k ? '进行中 · 在跑: ' + k[2] : '进行中: 还有事项没交代') + '" aria-label="进行中"><i aria-hidden="true"></i></span>';
-    return wait + (wait ? '' : chip);
+  // 在等 (await): 这一行自己卡在等人 / 等同伴 / 卡审批, 或顶层 room 的球在查看者手里 (等你)。第二行不再挂状态 (闲着 / 休眠等看时间就够),
+  // 只有在等才在树线末端加一枚指向头像的箭头 (颜色同为等待的黄, 词在行的 title 里; 顶层没有连线, 箭头在头像左侧)。
+  var AWAIT_BK = ['human', 'peer', 'approval'];
+  var awaitOf = function (t, r) {
+    if (r && ballOf(r)) return { k: 'you', word: '等你', tip: '球在你手里: 有 ' + ballOf(r) + ' 件事等你交代 / 回复' };
+    return t.st === 'run' && AWAIT_BK.indexOf(t.ownBk) >= 0 ? { k: t.ownBk, word: BK[t.ownBk][0], tip: BK[t.ownBk][2] } : null;
   };
-  // 在跑的账的「正在: 工具 对象 · 多久前」(同一份服务端 live 行, 来自持有人最近一次工具调用)。
+  // 在跑的账的「正在: 工具 对象 · 多久前」(同一份服务端 live 行, 来自持有人最近一次工具调用): 行的第三行, 浅绿底的执行说明块。
   var liveHTML = function (l) {
-    return '<span class="ci-live"><i class="bt-pulse" aria-hidden="true"></i>正在 <b>' + esc(l.tool) + '</b>' + (l.target ? ' <code>' + esc(clipText(l.target, 40)) + '</code>' : '') + ' · ' + esc(fmtAgo(l.at)) + '</span>';
+    return '<span class="l3"><span class="ci-live"><i class="bt-pulse" aria-hidden="true"></i>正在 <b>' + esc(l.tool) + '</b>' + (l.target ? ' <code>' + esc(clipText(l.target, 40)) + '</code>' : '') + ' · ' + esc(fmtAgo(l.at)) + '</span></span>';
   };
   // 接入点徽标: 这个 room 由哪些传输承载 (服务端 access: 自身 id / 副源 sources / 并进来的 web 1:1; 老数据没有 access 时按 transport + merged 兜底)。
   var ACCESS_WORD = { wecom: '企微', weixin: '微信', feishu: '飞书', slack: 'Slack', web: 'web' };
@@ -2588,15 +2581,17 @@
   // 树线 (VSCode 缩进线式): guides[j] = 第 j+1 层的祖先 (含自己) 后面还有没有兄弟。
   // 祖先层: 还有兄弟 → 竖线贯穿本行; 自己这层: 竖线到行中 (最后一个) 或贯穿 (后面还有), 再拐一道横线指向头像。线只画在行的左内边距里, 不占布局。
   // stub = 本行自己带着展开的下游: 在头像下面接一小段竖线 (x = 自己头像中线), 把父行和第一个子行连上。
-  var treeGuides = function (g, stub) {
+  // aw = 在等: 自己这层连线末端加一枚指向头像的箭头。
+  var treeGuides = function (g, stub, aw) {
     g = g || [];
     var lines = g.map(function (more, j) {
       var own = j === g.length - 1;
       return own ? '<i class="g own' + (more ? ' f' : '') + '" style="--j:' + j + '"></i>' : more ? '<i class="g f" style="--j:' + j + '"></i>' : '';
-    }).join('') + (stub ? '<i class="g stub" style="--j:' + g.length + '"></i>' : '');
+    }).join('') + (stub ? '<i class="g stub" style="--j:' + g.length + '"></i>' : '') +
+      (aw ? '<i class="aw' + (g.length ? '' : ' top') + '" style="--j:' + Math.max(0, g.length - 1) + '"></i>' : '');
     return lines ? '<span class="tr" aria-hidden="true">' + lines + '</span>' : '';
   };
-  var itemHTML = function (t, isTop, meta, anc, isSel, guides) {
+  var itemHTML = function (t, isTop, meta, isSel, guides) {
     var r = roomById(t.room), uid = t.holder && t.holder.kind === 'wizard' ? t.holder.id : '';
     var un = (r ? unreadOf(r, uid) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x, uid) : 0); }, 0);
     var f = t.kids.length ? { key: t.key, open: tgOpen(t), kids: kidCount(t) } : null;
@@ -2620,9 +2615,9 @@
       title = (r && r.title) ? roomName : ((r && (r.summary || '').trim()) || roomName);
       memName = t.node ? lordName : '';
       land = t.node ? '<span class="ci-mem" data-pick="member" title="' + esc('成员 ' + lordName + ' · 领地 ' + terr + ' · 点击只选该成员 (自动补全全部 rooms)') + '">' + esc(lordName) + '</span><span class="ci-sep">：</span>' : '';
-      // 第二行 = 最近一句的正文, 不再带说话人 (说话人是谁看成员名 / 点进去看)。
+      // 第二行 = 最近一句的正文, 不再带说话人 (说话人是谁看成员名 / 点进去看); 在跑的「正在…」是第三行, 不顶掉它。
       pv = r && r.last ? lastPv(r.last) : '';
-      pvHtml = t.live ? liveHTML(t.live) : esc(pv);
+      pvHtml = esc(pv);
       roomTip = roomName;
       tip = (lordName ? lordName + '：' : '') + title + ' · room ' + roomName + ' · 领地 ' + terr + (t.dg ? ' · 做: ' + t.dg : '') + ' · 点整行看成员, 点话题打开 room';
       // 顶层 = 领主的分身: 点它看这位分身的全部记录 (同成员行); data-room 留着给选中态 / 未读 / 测试定位。
@@ -2635,22 +2630,18 @@
       var mf = t.holder && t.holder.kind === 'human' ? null : meFaceOf(node);
       // 领主副本 (node.steward: 领主 class 的分身) = 领地 avatar (terrAvatarHTML); 执行者 / 人 / me 分身保持原样 (emoji 浅底 / 金底)。
       av = isLordNode(node) && !(t.holder && t.holder.kind === 'human') ? terrAvatarHTML(node, narrow() ? 32 : 28, 'av mem') : '<span class="av mem' + (mf ? ' av-me' : '') + '" aria-hidden="true">' + esc(mf ? mf.ch : t.holder && t.holder.kind === 'human' ? '👤' : (node && node.label) || WZ.tierEmoji()) + '</span>';
-      // 成员行同一个读法: 「成员：标题」(标题 = 领主首次派给 ta 的那句话, 本来就是这件事的一句话; 点它开这件事所在的 room), 第二行只剩进展 / 结果, 不再带成员名。
-      // 父 / 顶层行已经显示同一句 (同 room, 或产出同一句 room 最近消息预览) 时不重复抄 lastp:
-      // 退回这条 duty 自己的摘要 / 状态 (过程摘要 dg → 自己的 blocker 状态词), 都没有就不显示第二行。
-      var dupPv = !!lastp && !!anc && (anc.rooms.indexOf(t.room) >= 0 || anc.pvs.indexOf(lastp) >= 0);
-      var ownPv = t.dg || (t.ownBk && BK[t.ownBk] ? BK[t.ownBk][0] : '');
+      // 成员行同一个读法: 「成员：标题」(标题 = 领主首次派给 ta 的那句话, 本来就是这件事的一句话; 点它开这件事所在的 room), 第二行同顶层: 始终是这个 room 最后一条消息。
       var kn = safeName(t.name || (node && node.name) || '');
       memName = kn;
       land = kn ? '<span class="ci-mem" data-pick="member" title="' + esc('点击只选该成员 ' + kn + ' (自动补全全部 rooms)') + '">' + esc(kn) + '</span><span class="ci-sep">：</span>' : '';
       roomTip = rm ? roomNameOf(rm, t.room) : t.room;
-      pvHtml = t.live ? liveHTML(t.live) : t.brief ? esc(clipText(flatText(t.brief), 80))
-        : lastp && !dupPv ? esc(clipText(lastp, 80))
-        : ownPv ? esc(clipText(flatText(ownPv), 80)) : '';
+      pvHtml = lastp ? esc(clipText(lastp, 80)) : '';
       tip = kn + '：' + title + ' · room ' + roomTip + (t.st === 'done' ? ' · 已交代' : t.st === 'stale' ? ' · 陈年' : ' · 进行中' + (BK[t.bk] ? ' (' + BK[t.bk][0] + ')' : '')) + (t.dg ? ' · 做: ' + t.dg : '') + ' · 点整行看成员, 点话题打开 room';
       attrs = ' data-room="' + esc(t.room) + '"' + (nid ? ' data-role="' + esc(nid) + '"' : '');
     }
     var at = isTop ? (r && r.last ? r.last.at : 0) : t.at;
+    var aw = awaitOf(t, isTop ? r : null);
+    if (aw) tip += ' · ' + aw.word + ': ' + aw.tip;
     // 详情区标题照抄选中 item 的标题 (成员：summary), 记下这里算好的文案与对应 room 供 renderRoom / renderWizard 用。
     if (meta) meta[t.key] = { key: t.key, room: t.room, role: (t.node && t.node.target) || '', mem: memName, topic: title, top: !!isTop };
     // 已标记完成 / 未标记都是同一枚勾子, 悬停行才显. 状态随 chatDone 走, 点勾子取消 / 标记后重新渲染即回显。
@@ -2666,9 +2657,10 @@
     var doneIc = '<span class="ci-done-ic' + (doneOn ? ' on' : '') + '" role="button" tabindex="0" data-cdone="1" title="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span>';
     // 置顶只给顶层; 完成勾子顶层 / 嵌套项都有 (嵌套项键 = <成员, room>, 找不到成员就不给勾子)。
     var doneBtn = dkey ? '<span class="ci-done' + (doneOn ? ' on' : '') + '"><span class="ci-acts">' + (isTop ? pinIc : '') + doneIc + '</span></span>' : '';
-    return '<button class="ci ' + (isTop ? 'top' : 'kid') + ' st-' + t.st + (f ? ' root' : '') + '" style="--lv:' + (guides || []).length + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + (dkey ? ' data-dkey="' + esc(dkey) + '"' : '') + attrs + ' title="' + esc(tip) + '">' + treeGuides(guides, !!f && f.open) + av + unreadBadge(un) + '<span class="b">' +
+    // 第三行 (.l3) 不在 .b 里: 它是整行的第二条 flex 行 (chat.css .ci.has-l3), 头像只对前两行居中, 不随它下移。
+    return '<button class="ci ' + (isTop ? 'top' : 'kid') + ' st-' + t.st + (f ? ' root' : '') + (t.live ? ' has-l3' : '') + '" style="--lv:' + (guides || []).length + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + (dkey ? ' data-dkey="' + esc(dkey) + '"' : '') + (aw ? ' data-await="' + aw.k + '"' : '') + attrs + ' title="' + esc(tip) + '">' + treeGuides(guides, !!f && f.open, !!aw) + av + unreadBadge(un) + '<span class="b">' +
       '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span></span>' + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
-      '<span class="l2"><span class="pv">' + pvHtml + '</span>' + itemStatus(t, isTop ? r : null) + '</span></span>' + doneBtn + '</button>';
+      '<span class="l2"><span class="pv">' + pvHtml + '</span></span></span>' + (t.live ? liveHTML(t.live) : '') + doneBtn + '</button>';
   };
   // 点成员行: 清掉 room 选中, 看这位成员的全部对话记录 (goRole 在 ta 是选中 room 的成员时会留着 room, 这里要的恰恰相反)。
   // fromRoom (单个 room id 或数组): 从 room / chat item 点成员进来时记下来源 room(s): 正文仍是成员全部记录,
@@ -2949,20 +2941,17 @@
     // 露出来的顶层里, 根不在已加载页的对话: 按 room 补树 (筛选按树的状态判, 所以问的是整个 fresh, 不只是当前档命中的)。
     tgEnsureRooms(pinned.concat(fresh, S.staleOpen ? stale : [], S.lf === 'completed' ? doneTops : []).map(function (t) { return t.room; }));
     var its = {}, keys = [], meta = {}, collected = [];
-    var rows = function (t, isTop, anc, guides) {
-      collected.push({ t: t, isTop: isTop, anc: anc, guides: guides });
+    var rows = function (t, isTop, guides) {
+      collected.push({ t: t, isTop: isTop, guides: guides });
       var kids = t.kids.length && tgOpen(t) ? t.kids : [];
       if (!kids.length) return [t];
-      var rm = roomById(t.room);
-      // 给下游带上去: 祖先的 room 与 room 最近消息预览 (用来判断成员行是否在重复抄同一句)
-      var next = { rooms: (anc ? anc.rooms : []).concat([t.room]), pvs: (anc ? anc.pvs : []).concat([rm && rm.last ? lastPv(rm.last) : '']) };
-      return [t].concat(kids.reduce(function (a, k, i) { return a.concat(rows(k, false, next, (guides || []).concat([i < kids.length - 1]))); }, []));
+      return [t].concat(kids.reduce(function (a, k, i) { return a.concat(rows(k, false, (guides || []).concat([i < kids.length - 1]))); }, []));
     };
-    var pinGroups = pinned.map(function (t) { return rows(t, true, null, []); });
-    var groups = shown.map(function (t) { return rows(t, !t.nested, null, []); });
+    var pinGroups = pinned.map(function (t) { return rows(t, true, []); });
+    var groups = shown.map(function (t) { return rows(t, !t.nested, []); });
     // 陈年折叠条 (只在「全部」「进行中」下出): 展开后按同一种行画, 行置灰 (.st-stale)。
     var showStale = (S.lf === 'all' || S.lf === 'run') && stale.length > 0;
-    var staleGroups = showStale && S.staleOpen ? stale.map(function (t) { return rows(t, true, null, []); }) : [];
+    var staleGroups = showStale && S.staleOpen ? stale.map(function (t) { return rows(t, true, []); }) : [];
     // 选中行的 key (与 syncListSel 同一口径: 开着的 room → 顶层行; 成员页 → S.selKey 匹配当前 role 的行, 否则第一行匹配的)。
     var selKey = '';
     if (!D.roomId) {
@@ -2975,7 +2964,7 @@
     collected.forEach(function (x) {
       TG.rows[x.t.key] = x.t;
       var isSel = D.roomId ? (x.isTop && x.t.room === D.roomId) : (x.t.key === selKey);
-      its[x.t.key] = itemHTML(x.t, x.isTop, meta, x.anc, isSel, x.guides);
+      its[x.t.key] = itemHTML(x.t, x.isTop, meta, isSel, x.guides);
       keys.push(x.t.key);
     });
     S.unTotal = S.unAcc; setTitle();   // 页签标题带未读总数 (后台标签 / 桌面图标上也看得到)
@@ -8639,7 +8628,15 @@
       if (r.body && r.body.ok && r.body.room) {
         if (onOk) onOk();
         // 新房在 world 里要等下一拍才出现: 先直接按 id 打开, 再补一次 world。
-        goRoom(r.body.room); loadWorld();
+        // 新建领主副本 (回包带 wizard) 打开组合 <副本, room>, 与点对话列表整行一致 —— 开成纯 room 视图, 之后发话 / 轮询都停在纯 room 头上。
+        // 视角 id 用回包的注册 target (老服务端没有才退回 uid: —— 新副本这时还不在 world 里, uid: 形态取不到名片, 头上只剩占位名)。
+        // 组合标题要 room 在 world 里才画得出 (memberRoomState 按 roomById 取名): world 到了再刷一次标题。
+        var wz = r.body.wizard;
+        if (wz && wz.uid) {
+          var nid = wz.target || nodeIdOf({ kind: 'wizard', id: wz.uid });
+          openMember(nid, r.body.room);
+          loadWorld().then(function () { if (S.memberRoom && S.memberRoom.role === nid) refreshDetailTitle(); });
+        } else { goRoom(r.body.room); loadWorld(); }
         refreshMe();
       } else {
         webToast('无法对话: ' + webReason(r));

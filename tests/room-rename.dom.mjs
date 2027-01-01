@@ -132,7 +132,7 @@ try {
 
   // 2) 子会话 chat detail (成员视图): 侧栏子行点行身 (不是话题) → 成员视图; room 起过显式名时顶栏话题用 room 名,
   //    改名后子会话顶栏立即变新名 (不看会话列表)
-  await page.click('.ci.kid[data-room="' + G + '"] .l2');
+  await page.click('.ci.kid[data-room="' + G + '"] .av');   // 行身 = 头像 (第二行没有最后一条消息时是空的, 不可点)
   await page.waitForFunction(() => /alice：旧名/.test((document.querySelector(".rv-ttl") || {}).innerText || ""), null, { timeout: 5000 });
   const childMember = await look();
   assert.match(childMember.ttl, /alice：旧名/, "子会话 chat detail 顶栏 = 成员：room 名 (不是 duty 标题「子任务标题」): " + JSON.stringify(childMember));

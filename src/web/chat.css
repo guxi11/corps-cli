@@ -299,7 +299,10 @@ body.sb-dragging { cursor: col-resize; user-select: none }
   padding: 8px 10px; border: 0; border-radius: 9px; background: transparent; cursor: pointer; touch-action: pan-y;
 }
 .ci.on { background: #e7f4ec }
-.ci { position: relative; --av: 36px; --avh: 18px }
+/* --cy = 前两行 (头像那一条 flex 行) 的中线: 角标 / 树线 / 等待箭头都对它, 不对整行 50% —— 有第三行 (.has-l3) 时整行变高, 头像与这些标记不跟着下移。
+   --l3h = 第三行占的高度 (行距 4px + 执行说明块 22px), 与下面 .ci .l3 / .ci-live 的尺寸一起改。 */
+.ci { position: relative; --av: 36px; --avh: 18px; --cy: 50% }
+.ci.has-l3 { flex-wrap: wrap; row-gap: 4px; --l3h: 26px; --cy: calc(50% - var(--l3h) / 2) }
 .ci.kid { --av: 28px; --avh: 14px }
 .ci > .av {
   flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px;
@@ -326,7 +329,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .ci .l2 { display: flex; align-items: center; gap: 6px; min-width: 0 }
 .ci .l2 .pv { flex: 1; min-width: 0 }
 .ub {
-  position: absolute; z-index: 1; top: calc(50% - var(--avh) + 2px); left: calc(var(--pl, 10px) + var(--av) - 2px); transform: translate(-50%, -50%);
+  position: absolute; z-index: 1; top: calc(var(--cy) - var(--avh) + 2px); left: calc(var(--pl, 10px) + var(--av) - 2px); transform: translate(-50%, -50%);
   min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px;
   background: #e5484d; color: #fff; font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center;
   font-variant-numeric: tabular-nums; white-space: nowrap; box-shadow: 0 0 0 1.5px var(--card), 0 1px 3px rgba(0, 0, 0, .18);
@@ -1340,9 +1343,9 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .ci .tr { position: absolute; inset: 0; pointer-events: none }
 .ci.kid .tr { left: calc(-1 * var(--kid-ml)) }
 .ci .tr .g { position: absolute; top: 0; bottom: 0; left: calc(28px + var(--j, 0) * var(--tr-step) - 0.75px); width: var(--tr-w); background: var(--rail) }
-.ci .tr .g.own:not(.f) { bottom: 50%; width: 8px; background: none; border: solid var(--rail); border-width: 0 0 1.5px 1.5px; border-radius: 0 0 0 6px; box-sizing: border-box }
-.ci .tr .g.stub { top: calc(50% + var(--avh) + 1px) }
-.ci .tr .g.own.f::after { content: ''; position: absolute; left: 0; top: 50%; width: 8px; height: 1.5px; background: var(--rail) }
+.ci .tr .g.own:not(.f) { bottom: calc(100% - var(--cy)); width: 8px; background: none; border: solid var(--rail); border-width: 0 0 1.5px 1.5px; border-radius: 0 0 0 6px; box-sizing: border-box }
+.ci .tr .g.stub { top: calc(var(--cy) + var(--avh) + 1px) }
+.ci .tr .g.own.f::after { content: ''; position: absolute; left: 0; top: var(--cy); width: 8px; height: 1.5px; background: var(--rail) }
 /* 折叠图标住在第一行、紧跟 room 名之后 (有下游的行才有) */
 .ci-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin: -5px 0; align-self: center; border-radius: 7px; color: var(--mute); cursor: pointer }
 .ci .l1 .t { flex: 0 1 auto }
@@ -1351,8 +1354,6 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 @media (hover: hover) { .ci-fold:hover { background: var(--paper); color: var(--ink); outline: none } }
 .ci-fold i { width: 0; height: 0; border-left: 4.5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .12s }
 .ci-fold.open i { transform: rotate(90deg) }
-/* 行尾「进行中 N」只留图标 + 数字 (词在 title 里) */
-.du-pill.ci-st.st-doing .du-w { display: none }
 /* 分组标题: 按注意力。等我 = 琥珀, 进行中 = 蓝, 最近 = 中性 */
 .convs h2.lg-wait > span:first-child { color: var(--st-wait-ink); font-weight: 600 }
 .convs h2.lg-doing > span:first-child { color: var(--st-go); font-weight: 600 }
@@ -1439,26 +1440,19 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .ci.kid .t, .ci.kid .t .nm { font-size: 13.5px }
 .ci.kid .pv { font-size: 12px }
 .ci.kid .ts { font-size: 11.5px }
-/* 进行中 ⇄ 已交代: 进行中 = 蓝色脉动点 + 标题墨色加粗; 已交代 = 头像与标题淡出、灰色 ✓ */
-.ci-run, .ci-ok { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: auto; font-size: 12px; line-height: 1 }
-/* 进行中 = 健康绿 (#1f9d55 对白底 ≥3:1, 图标够用); 已交代 = 中性灰 ✓, 比绿点淡, 一眼分得开。 */
-.ci-run i { width: 8px; height: 8px; border-radius: 50%; background: #1f9d55; animation: pulse 1.4s infinite }
-.ci-ok { color: var(--faint) }
-.ci-ok i { font-style: normal; font-weight: 700 }
-@media (prefers-reduced-motion: reduce) { .ci-run i { animation: none } }
 .ci.st-done .t .nm { color: #000; font-weight: 400 }
 .ci.st-done .pv { color: #898b8e }
-/* 卡在谁: 进行中的点按 blocker 着色 (--bk 由 BK 表给); 在跑沿用绿色脉动点 .ci-run, 其余静止 —— 一眼分得出是在干活还是在等。陈年 = 灰空心点, 行整体置灰。 */
-.ci-bk { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: auto }
-.ci-bk i { width: 8px; height: 8px; border-radius: 50%; background: var(--bk, #1f9d55) }
-.ci-bk.stale i { background: none; border: 1.5px solid var(--faint); width: 7px; height: 7px }
-/* 进行中但没在跑 (颜色同为 --st-off 灰, 靠形状分): 闲着 = 灰实心点 (即上面 .ci-bk i 的缺省形状, 与在跑的绿点同尺寸、静止不脉动) · 休眠 = 月牙 · 启动中 = 虚线圈; 陈年 = 更淡的空心细圈 */
-/* 休眠 = 月牙: 与人形 / 沙漏同一套 mask 图标, 视觉重量一致 */
-.ci-bk.cold i { width: 11px; height: 11px; border-radius: 0; background: var(--bk); -webkit-mask: var(--ico-moon) center / contain no-repeat; mask: var(--ico-moon) center / contain no-repeat }
-.ci-bk.starting i { width: 10px; height: 10px; background: none; border: 2px dashed var(--bk); box-sizing: border-box }
-/* 一行里「正在: 工具 对象 · 多久前」(取代预览句); 根行的 已交代/下游总数 */
-.ci-live { color: #898b8e }
-.ci-live code { font-size: 11.5px; background: none; padding: 0; color: #898b8e }
+/* 第三行: 成员正在执行的工具调用「正在: 工具 对象 · 多久前」—— 浅绿底的执行说明块 (第二行照旧是 room 最后一条消息)。
+   它是 .ci 的直接子项、独占第二条 flex 行 (.has-l3 换行), 左缘对齐文字列 (头像宽 + 10px 间距); 高度固定 22px (= --l3h − 行距)。 */
+.ci .l3 { display: flex; min-width: 0; flex: 0 0 calc(100% - var(--av) - 10px); margin-left: calc(var(--av) + 10px) }
+.ci-live { display: block; min-width: 0; max-width: 100%; height: 22px; box-sizing: border-box; padding: 2px 7px; border-radius: var(--r-chip); background: var(--st-ok-bg); color: var(--st-ok);
+  font-size: 12px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ci-live .bt-pulse { margin-right: 5px }
+.ci-live code { font-size: 11.5px; background: none; padding: 0; color: inherit }
+/* 在等 (等人 / 等同伴 / 卡审批 / 等你): 自己这层树线的末端加一枚指向头像的箭头; 顶层没有连线, 箭头落在头像左侧的内边距里。 */
+.ci .tr .aw { position: absolute; top: calc(var(--cy) - 4px); left: calc(28px + var(--j, 0) * var(--tr-step) + 2.5px); width: 0; height: 0;
+  border-left: 6px solid var(--st-wait); border-top: 4px solid transparent; border-bottom: 4px solid transparent }
+.ci .tr .aw.top { left: calc(var(--pl, 10px) - 7px) }
 .ci.st-stale .t .nm { color: var(--mute); font-weight: 500 }
 .ci.st-stale > .av { opacity: .55; filter: grayscale(1) }
 .ci.st-stale .pv { color: #898b8e }
@@ -1679,12 +1673,10 @@ button.du-pill { cursor: pointer }
 .du-pill.st-doing { color: var(--st-go); background: var(--st-go-bg) }
 .du-pill.st-wait { color: var(--st-wait-ink); background: var(--st-wait-bg) }
 .du-pill.st-peer { color: var(--st-wait-ink); border-color: var(--st-wait); background: transparent }   /* 等同伴: 黄描边 (等人是黄底), 不再蓝 */
-.du-ic.ico-person, .du-ic.ico-hourglass, .ci-bk.human i, .ci-bk.peer i { background: currentColor; -webkit-mask: var(--ico) center / contain no-repeat; mask: var(--ico) center / contain no-repeat }
+.du-ic.ico-person, .du-ic.ico-hourglass { background: currentColor; -webkit-mask: var(--ico) center / contain no-repeat; mask: var(--ico) center / contain no-repeat }
 .du-ic.ico-person, .du-ic.ico-hourglass { display: inline-block; width: 10px; height: 10px; font-style: normal }
-.du-ic.ico-person, .ci-bk.human i { --ico: var(--ico-person) }
-.du-ic.ico-hourglass, .ci-bk.peer i { --ico: var(--ico-hourglass) }
-/* 侧栏圆点: 等人 = 人形 · 等同伴 = 沙漏 (同一个黄, --bk 由 BK 表给) */
-.ci-bk.human i, .ci-bk.peer i { width: 11px; height: 11px; border-radius: 0; background: var(--bk) }
+.du-ic.ico-person { --ico: var(--ico-person) }
+.du-ic.ico-hourglass { --ico: var(--ico-hourglass) }
 .du-pill.st-late { color: var(--st-bad); border-color: var(--st-bad); background: transparent }
 .du-pill.st-queue { color: var(--st-off); border-color: var(--st-off); background: transparent; border-style: dashed }
 .du-pill.st-ok { color: var(--st-ok); background: var(--st-ok-bg) }
@@ -1692,8 +1684,6 @@ button.du-pill { cursor: pointer }
 .du-pill.st-need { color: var(--st-wait-ink); background: var(--st-wait-bg); font-weight: 600 }
 .du-pill.st-replied { color: var(--st-off); background: var(--st-off-bg) }
 @media (hover: hover) { .du-pill.dt-jump:hover { filter: brightness(.95); text-decoration: underline } }
-.du-pill.ci-st { flex: none; margin-left: auto }
-.du-pill.ci-st.st-wait { background: var(--st-wait); border-color: var(--st-wait); color: #fff }
 .du-wd { display: inline-flex; align-items: center; gap: 3px; flex: none }
 .du-wd .du-w { font-weight: 700 }
 .du-list { display: flex; flex-direction: column; gap: 6px }

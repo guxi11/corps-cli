@@ -709,6 +709,8 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
     const steward = typeof b?.steward === "string" ? b.steward.trim() : "";
     if (!to && !steward) { reply(res, 400, { ok: false, reason: "需要 to (wizard 名或 uid) 或 steward (领主 id 或名字)" }); return; }
     let w: WizardRef | undefined;
+    // 新副本的注册 target: 前端拿它当视角 id 开组合视图 (uid: 形态的 role 对已注册副本取不到名片, 头上只剩占位名)。
+    let target = "";
     if (to) {
       w = deps.wizardByNameOrUid(to);
       if (!w) { reply(res, 404, { ok: false, reason: "名册里没有这个成员" }); return; }
@@ -723,6 +725,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
       const made = deps.createSteward(s.human, steward);
       if (!made.ok) { reply(res, made.status, { ok: false, reason: made.reason }); return; }
       w = { uid: made.uid, name: made.name };
+      target = made.target;
     }
     const v = judgeRoomWrite({ ...reqFor(s, webRoomId(s.human, w.uid), "", false) });
     if (!v.ok) {
@@ -730,7 +733,7 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
       reply(res, v.status, { ok: false, reason: v.reason });
       return;
     }
-    reply(res, 200, { ok: true, room: ensureWebRoom(s.human, w), ...(steward && !to ? { wizard: { uid: w.uid, name: w.name } } : {}) });
+    reply(res, 200, { ok: true, room: ensureWebRoom(s.human, w), ...(steward && !to ? { wizard: { uid: w.uid, name: w.name, target } } : {}) });
   };
 
   // ── 控制面: 签发 (guarded 由调用方包) ──

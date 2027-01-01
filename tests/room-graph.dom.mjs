@@ -1183,7 +1183,7 @@ try {
   await pgD.waitForTimeout(300);
   const badges = await pgD.evaluate(() => ({
     nums: Object.fromEntries([...document.querySelectorAll(".rv-list .ci")].map((b) => [b.getAttribute("data-room"), (b.querySelector(".ub") || {}).textContent || ""])),
-    run: !!document.querySelector('.rv-list .ci[data-room="adhoc:duty3"] .ci-run'),
+    chip: !!document.querySelector('.rv-list .ci[data-room="adhoc:duty3"] .l2 > :not(.pv)'),
     unTip: (document.querySelector('.rv-list .ci[data-room="adhoc:unmine"] .ub') || {}).title,
     unTipBob: (document.querySelector('.rv-list .ci[data-room="adhoc:bobunread"] .ub') || {}).title,
   }));
@@ -1191,7 +1191,7 @@ try {
   assert.equal(badges.nums["adhoc:bobunread"], "4", "unreadBy: 行按自己的成员 bob 取未读, 视角还是 alice、没点这一行就显示: " + JSON.stringify(badges));
   assert.match(badges.unTipBob, /未读 4 条/, "unreadBy 角标悬停: " + badges.unTipBob);
   assert.equal(badges.nums["adhoc:duty3"], "", "只有未决 duty、没有未读 → 列表不再画角标");
-  assert.equal(badges.run, true, "有未收口的账 → 行尾「进行中」: " + JSON.stringify(badges));
+  assert.equal(badges.chip, false, "第二行末尾不再挂状态 (有未收口的账也不挂): " + JSON.stringify(badges));
   assert.match(badges.unTip, /未读 2 条/, "角标悬停: " + badges.unTip);
   // 查看者未读: 点该行 (openMember 路径) 立即消角标, 刷新后仍消 (seenSeq 按查看者落 localStorage)。
   await pgD.click('.rv-list .ci[data-room="adhoc:unmine"]');
@@ -1347,8 +1347,8 @@ try {
     await pg.evaluate(() => document.querySelector('.rv-msg[data-id="aa000001.3"]').classList.remove("hit"));
     await pg.click('.rv-msg[data-id="aa000001.4"] .rv-hbar .du-wd');
     await pg.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.3"]').classList.contains("hit"), null, { timeout: 3000 });
-    const listWait = await pg.evaluate((g) => { const ci = [...document.querySelectorAll(".rv-list .ci")].find((c) => c.getAttribute("data-room") === g); const p = ci && ci.querySelector('.du-pill[data-du="wait"] .du-w'); return p ? p.textContent : ""; }, G);
-    assert.equal(listWait, "等你", "列表行的「等你」与事项卡同一个词: " + listWait);
+    const listWait = await pg.evaluate((g) => { const ci = [...document.querySelectorAll(".rv-list .ci")].find((c) => c.getAttribute("data-room") === g); return ci ? [ci.getAttribute("data-await"), !!ci.querySelector(".tr .aw"), /等你/.test(ci.title), !!ci.querySelector(".du-pill")] : null; }, G);
+    assert.deepEqual(listWait, ["you", true, true, false], "球在你手里的列表行: 不挂「等你」胶囊, 画等待箭头, 词「等你」(与事项卡同一个词) 在 title 里: " + JSON.stringify(listWait));
     // ④ 轮询不动 DOM: 打标 + 展开名片, 过一次 4s / 6s 轮询后标还在、展开还在。
     await pg.evaluate(() => { document.querySelector("#cx-duties").__keep = 1; document.querySelector("#rb-who .rb-one").__keep = 1; document.querySelector("#gside .cx-members").__keep = 1; });
     await pg.waitForTimeout(7000);
@@ -1981,12 +1981,11 @@ try {
         kidAv: kid.querySelector(".av.mem").textContent, kidTitle: kid.querySelector(".nm").textContent, kidWho: kid.querySelector(".ci-mem").textContent, kidPv: kid.querySelector(".l2 .pv").textContent,
         sameGroup: kid.parentElement === grp && kid.previousElementSibling === g0, depth: kid.style.getPropertyValue("--lv") === "1" && !!kid.querySelector(".tr .g.own"),
         foldAfterName: !!fold && fold.previousElementSibling === g0.querySelector(".l1 .t") && fold.getBoundingClientRect().left < g0.querySelector(".l1 .ts").getBoundingClientRect().left, foldOnKid: !!q(".ci.kid .ci-fold"), foldOnPlain: !!g1.querySelector(".ci-fold"),
-        st: [g0, g1, kid].map((e) => e.className.match(/st-(run|done)/)[1]), chips: [g0, kid].map((e) => !!e.querySelector(".ci-run")),
+        st: [g0, g1, kid].map((e) => e.className.match(/st-(run|done)/)[1]), chips: [g0, kid].map((e) => !!e.querySelector(".l2 > :not(.pv)")), await: [g0, g1, kid].map((e) => e.getAttribute("data-await")),
         lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.getAttribute("data-lf") + ":" + b.textContent.trim()),
         title0: g0.querySelector(".nm").textContent,
         nmPad: (() => { const e = g0.querySelector(".nm"), b = e.getBoundingClientRect(), tb = e.closest(".t").getBoundingClientRect(); return [getComputedStyle(e).paddingRight, b.right <= tb.right + 0.5]; })(),
         summ: [g0, g1].map((e) => [e.querySelector(".nm").textContent, e.querySelector(".nm").getAttribute("data-pick"), e.querySelector(".l2 .pv").textContent]),
-        chipText: [g0, g1].map((e) => { const c = e.querySelector(".ci-run, .ci-ok"); return [c.className, c.textContent.trim(), c.getAttribute("aria-label"), c.getAttribute("title") ? 1 : 0]; }),
         divider: [g0, kid].map((e) => getComputedStyle(e, "::after").content),
         indent: kid.querySelector(".av").getBoundingClientRect().left - g0.querySelector(".av").getBoundingClientRect().left, railOff: Math.abs(kid.querySelector(".tr .g").getBoundingClientRect().left + 0.75 - (g0.querySelector(".av").getBoundingClientRect().left + g0.querySelector(".av").getBoundingClientRect().width / 2)), kidFits: kid.getBoundingClientRect().right <= g0.getBoundingClientRect().right + 0.5,
       };
@@ -2013,8 +2012,8 @@ try {
     assert.ok(R.sameGroup && R.depth, "成员行紧跟在顶层之后、缩一层: " + JSON.stringify(R));
     assert.ok(R.foldAfterName && !R.foldOnPlain && !R.foldOnKid, "有下游的行把折叠图标紧跟 room 名之后 (时间之前), 没有下游的不画: " + JSON.stringify(R));
     assert.deepEqual(R.st, ["run", "run", "run"], "未收口 = 进行中");
-    assert.deepEqual(R.chips, [true, true], "行尾「进行中」标");
-    assert.deepEqual(R.chipText.map((c) => c.slice(1)), [["", "进行中", 1], ["", "进行中", 1]], "状态标只剩图标: 无文字, 语义在 aria-label / title: " + JSON.stringify(R.chipText));
+    assert.deepEqual(R.chips, [false, false], "第二行末尾不再挂「进行中」等状态标: " + JSON.stringify(R.chips));
+    assert.deepEqual(R.await, [null, null, null], "在跑 (running) 不是等待, 不画等待箭头: " + JSON.stringify(R.await));
     assert.deepEqual(R.divider, ["none", "none"], "列表行之间没有分割线 (.ci::after 已去掉)");
     assert.ok(R.indent >= 24 && R.indent <= 32 && R.kidFits && R.railOff <= 1.5, "子行头像比父行右缩 28px (树线, 不是 margin)、不溢出父行, 竖线落在父头像中线上: " + JSON.stringify([R.indent, R.railOff, R.kidFits]));
     assert.ok(/^all:全部[2-4]$/.test(R.lf[0]) && R.lf[1] === "run:进行中2" && R.lf[2] === "stuck:卡住" && /^completed:已完成[0-9]*$/.test(R.lf[3]), "按状态筛选 + 计数 (无时间窗, 全部可见): " + JSON.stringify(R.lf));
@@ -2119,26 +2118,33 @@ try {
       const kid1 = q('.ci.kid[data-role="chat:wrG#worker"]'), kid2 = [...document.querySelectorAll(".ci.kid")].find((e) => /已办完/.test(e.textContent));
       return {
         lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.getAttribute("data-lf") + ":" + b.textContent.trim()),
-        t1bk: t1.querySelector(".ci-bk") && t1.querySelector(".ci-bk").className, t1nm: !!t1.querySelector(".ci-nm"), kid1bk: kid1 && kid1.querySelector(".ci-bk") && kid1.querySelector(".ci-bk").className,
-        t2live: (t2.querySelector(".ci-live") || {}).textContent, t2run: !!t2.querySelector(".ci-run"),
+        t1aw: [t1.getAttribute("data-await"), !!t1.querySelector(".tr .aw.top"), /等同伴/.test(t1.title)], t1nm: !!t1.querySelector(".ci-nm"),
+        kid1: kid1 && [kid1.getAttribute("data-await"), !!kid1.querySelector(".tr .aw"), kid1.querySelectorAll(".l2 > :not(.pv), .ci-bk").length, /闲着/.test(kid1.innerText)],
+        // 头像对前两行居中: 头像中线 − (l1 上沿 + l2 下沿)/2; 有 / 无第三行的两行应一样 (≈0), 第三行在两行文字之下。
+        geo: [t1, t2].map((e) => { const av = e.querySelector(":scope > .av").getBoundingClientRect(), l1 = e.querySelector(".l1").getBoundingClientRect(), l2 = e.querySelector(".l2").getBoundingClientRect(), l3 = e.querySelector(".l3");
+          return { off: Math.round((av.top + av.height / 2 - (l1.top + l2.bottom) / 2) * 10) / 10, l3Below: l3 ? l3.getBoundingClientRect().top >= l2.bottom && l3.getBoundingClientRect().left >= l1.left - 0.5 : null, h: Math.round(e.getBoundingClientRect().height) }; }),
+        t2live: (t2.querySelector(".l3 .ci-live") || {}).textContent, t2pv: t2.querySelector(".l2 .pv").textContent, t2bg: (() => { const p = document.createElement("i"); p.style.background = "var(--st-ok-bg)"; t2.appendChild(p); const want = getComputedStyle(p).backgroundColor; p.remove(); return [getComputedStyle(t2.querySelector(".ci-live")).backgroundColor === want, want]; })(),
         kid2: kid2 && [kid2.className.includes("st-done"), kid2.querySelector(".pv").textContent],
         stale: (q(".tg-stale") || {}).textContent, staleRow: !!top(r3), doneRow: !!top(r4),
         cut: (q(".tg-cut") || {}).textContent,
       };
     }, [R1, R2, R3, R4]);
     assert.equal(L.lf.join("|").replace(/\s+/g, ""), "all:全部5|run:进行中2|stuck:卡住1|completed:已完成", "计数 (基线里不在树里的两个人 room 也算, 时间筛选去掉后 3 天前的 wrOld 不再被剔; 陈年不计): 全部 5 · 进行中 2 · 卡住 1, 没有「已交代」分组 (b5e3eaba): " + JSON.stringify(L.lf));
-    assert.ok(/ci-bk idle/.test(L.t1bk || "") && /ci-bk idle/.test(L.kid1bk || ""), "根与成员行都带「闲着」点 (根取下游里最该被看到的): " + JSON.stringify(L));
+    assert.deepEqual(L.t1aw, ["peer", true, true], "在等 (等同伴) 的顶层: 树线位置画一枚等待箭头, 词在 title 里: " + JSON.stringify(L));
+    assert.deepEqual(L.kid1, [null, false, 0, false], "闲着 (idle) 的成员行不展示任何状态: 没有箭头 / 状态点 / 词: " + JSON.stringify(L));
     assert.equal(L.t1nm, false, "列表项不再画 已交代/下游总数 (x/y)");
     // 「⏱ 静默钟」(.ci-idle) 已在 f5bd68e9 去掉 (列表只留状态点), 不再断言静默 / 逾期红字。
-    assert.ok(/正在\s*Bash/.test(L.t2live || "") && L.t2run, "在跑: 写「正在 Bash …」、绿脉动点: " + JSON.stringify(L));
-    assert.ok(L.kid2 && L.kid2[0] && /已办完 · abc1234/.test(L.kid2[1]), "已交代的成员行: brief + commit: " + JSON.stringify(L.kid2));
+    assert.ok(/正在\s*Bash/.test(L.t2live || "") && !/正在/.test(L.t2pv), "在跑: 第三行写「正在 Bash …」, 第二行仍是最后一条消息: " + JSON.stringify(L));
+    assert.ok(L.geo.every((g) => Math.abs(g.off) <= 1) && L.geo[1].l3Below === true && L.geo[1].h > L.geo[0].h, "第三行不动头像: 有 / 无第三行的行头像都对前两行居中, 第三行另起在两行文字下方、左缘对齐文字列: " + JSON.stringify(L.geo));
+    assert.ok(L.t2bg[0] && L.t2bg[1] !== "rgba(0, 0, 0, 0)", "第三行执行说明块是浅绿底 (--st-ok-bg): " + JSON.stringify(L));
+    assert.ok(L.kid2 && L.kid2[0] && !/abc1234/.test(L.kid2[1]), "已交代的成员行第二行也是 room 最后一条消息, 不再换成 brief: " + JSON.stringify(L.kid2));
     assert.ok(/陈年\s*1/.test(L.stale || "") && !L.staleRow && L.doneRow, "陈年收进底部折叠条, 默认不展开; 已交代的留在主列表: " + JSON.stringify(L));
     assert.ok(/4\/75, 加载更多/.test(L.cut || ""), "进展树被截断时有脚注: " + L.cut);
     // 展开陈年: 行置灰 (.st-stale), 灰空心点
     await pg.click(".tg-stale");
     if (process.env.CORPS_TEST_SHOT) await pg.screenshot({ path: process.env.CORPS_TEST_SHOT + "/list.png", clip: { x: 0, y: 0, width: 460, height: 560 } });   // 自验用: 看一眼列表长什么样
-    const S1 = await pg.evaluate((r3) => { const e = document.querySelector('.ci.top[data-room="' + r3 + '"]'); return e && [e.classList.contains("st-stale"), !!e.querySelector(".ci-bk.stale"), Number(getComputedStyle(e.querySelector(".av")).opacity) < 1]; }, R3);
-    assert.deepEqual(S1, [true, true, true], "展开后陈年行置灰: " + JSON.stringify(S1));
+    const S1 = await pg.evaluate((r3) => { const e = document.querySelector('.ci.top[data-room="' + r3 + '"]'); return e && [e.classList.contains("st-stale"), !!e.querySelector(".l2 > :not(.pv)"), Number(getComputedStyle(e.querySelector(".av")).opacity) < 1]; }, R3);
+    assert.deepEqual(S1, [true, false, true], "展开后陈年行置灰 (不再挂状态点): " + JSON.stringify(S1));
     // 「卡住」过滤: 只剩球卡着的那一棵
     await pg.click('.lf-seg button[data-lf="stuck"]');
     const F = await pg.evaluate(() => ({ tops: [...document.querySelectorAll(".ci.top")].map((e) => e.getAttribute("data-room")), stale: !!document.querySelector(".tg-stale") }));
@@ -2165,11 +2171,11 @@ try {
     const pg = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errs = [];
     pg.on("pageerror", (e) => errs.push(String(e)));
-    const look = () => pg.evaluate(([a, b]) => [a, b].map((r) => { const e = document.querySelector('.ci.top[data-room="' + r + '"]'); return e ? { live: !!e.querySelector(".ci-live"), pv: e.querySelector(".pv").textContent } : null; }), [R5, R6]);
+    const look = () => pg.evaluate(([a, b]) => [a, b].map((r) => { const e = document.querySelector('.ci.top[data-room="' + r + '"]'); return e ? { live: !!e.querySelector(".l3 .ci-live"), pv: e.querySelector(".pv").textContent, l3: (e.querySelector(".l3") || {}).textContent || "" } : null; }), [R5, R6]);
     await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
     await pg.waitForSelector('.rv-list .ci.top[data-room="' + R5 + '"] .ci-live', { timeout: 8000 });
     const A0 = await look();
-    assert.ok(A0[0].live && /正在\s*Bash/.test(A0[0].pv), "在跑的成员: 写「正在 Bash …」: " + JSON.stringify(A0));
+    assert.ok(A0[0].live && /正在\s*Bash/.test(A0[0].l3) && A0[0].pv === "最后一句-" + R5, "在跑的成员: 第三行写「正在 Bash …」, 第二行仍是最后一条消息: " + JSON.stringify(A0));
     assert.ok(A0[1] && !A0[1].live && A0[1].pv === "最后一句-" + R6, "卡片不在跑 (idle) 即使带着 live 也不显示 toolcall, 显示最后一条消息: " + JSON.stringify(A0));
     // 轮收口: 服务端同一张卡转 idle、仍带 dg、不再给 live。重载页面 (详情缓存在 localStorage 里留着) 后不得把旧 live 贴回去。
     globalThis.__tree = [nd(card("lb-i5", R5, { blocker: "idle", idleMs: 1000 })), nd(card("lb-i6", R6, { blocker: "idle", idleMs: 60000 }))];
