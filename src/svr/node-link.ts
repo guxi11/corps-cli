@@ -21,6 +21,10 @@ import {
   remoteAllowed, seqCounter, viaProxy, type Frame, type KeyAnswer, type RejectCode,
 } from "../shared/node-link.js";
 
+/** daemon 回非 200 且没给帧时要不要叫节点重发: 只有网关类 (502/503/504) 或 daemon 明说可重试。500 (处理函数抛了) 之类重发同一帧还是 500 ——
+ *  标可重试会让节点上行队头永远堵着。 */
+export const hubErrorRetry = (status: number, body: Record<string, unknown>): boolean => status >= 502 || body.retry === true;
+
 export interface NodeLinkDeps {
   log: Logger;
   /** 跨热载的状态袋 (SvrState.bag)。 */
@@ -158,7 +162,7 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
       }
       if (r.status === 403 && r.body.code === "revoked") { send({ type: "error", re: f.seq, code: "revoked", reason: String(r.body.reason ?? "revoked"), retry: false }); ws.close(CLOSE.revoked, "revoked"); return; }
       const frames = Array.isArray(r.body.frames) ? (r.body.frames as Record<string, unknown>[]) : [];
-      if (r.status !== 200 && !frames.length) { send({ type: "error", re: f.seq, code: String(r.body.code ?? "hub-error"), reason: String(r.body.reason ?? `http ${r.status}`), retry: true }); return; }
+      if (r.status !== 200 && !frames.length) { send({ type: "error", re: f.seq, code: String(r.body.code ?? "hub-error"), reason: String(r.body.reason ?? `http ${r.status}`), retry: hubErrorRetry(r.status, r.body) }); return; }
       for (const out of frames) send(f.type === "hello" && out.type === "ack" ? { ...out, limits: { maxFrame: MAX_FRAME, pingSec: PING_SEC } } : out);
       const close = r.body.close as { code?: number; reason?: string } | undefined;
       if (close && typeof close.code === "number") ws.close(close.code, String(close.reason ?? "").slice(0, 120));

@@ -91,8 +91,8 @@ import { createHubSeat, createNodeSeat, readNodeSeats } from "./node-seat.js";
 import { createHubFeed, type HubFeed } from "./node-feed.js";
 import { createNodeDownlink, openReplicaTable, type NodeDownlink } from "./node-replica.js";
 import { createHubWrite, type HubWrite } from "./node-write.js";
-import { createUplink, openOutbox } from "./node-outbox.js";
-import { QUEUED_NOTE, REPLICA_WRITE_REFUSAL, UPLINK_WAIT_MS, replyOfAnswer, type WriteKind } from "../shared/node-write.js";
+import { FrameTooLarge, createUplink, openOutbox, watchUplinkFailures } from "./node-outbox.js";
+import { QUEUED_NOTE, REPLICA_WRITE_REFUSAL, UPLINK_WAIT_MS, hubToRefusal, replyOfAnswer, uplinkFailureNotice, type WriteKind } from "../shared/node-write.js";
 import { dropUnseatedRemoteJoins, isNodeTarget, mentionRoute, REMOTE_INVITE_REFUSAL, REMOTE_MENTION_NOTE, REMOTE_OP_REFUSAL } from "../shared/node-seat.js";
 import { accountOfRoomId, transportOfRoomId } from "../shared/room-kind.js";
 import { packageVersion } from "../shared/skill-sync.js";
@@ -592,6 +592,8 @@ const main = async (): Promise<void> => {
   // 节点上行队列 (步骤 5): write 与 seen 都先落 <stateDir>/node-outbox.jsonl 再发, 回答才删; 没有链路时只是空队列 + 2s 一看内存状态。
   const nodeUplink = createUplink({ link: nodeLink, outbox: openOutbox(cfg.daemon.stateDir, log.child({ mod: "node-link" })), log: log.child({ mod: "node-link" }) });
   nodeUplink.start();
+  /** 上行 write 的 HTTP 调用方还在等回答的 idem (15s 内): 回答交给它; 不在这里 (已回 202 / 节点重启过) 的失败由 room 块里的监听叫醒作者。 */
+  const uplinkAwaited = new Set<string>();
   /** `/status` 的节点两段: nodeLink = 本机作为节点外拨的状态, nodes = 本机作为中枢的登记数与在线链路 (svr 报来的)。 */
   const nodeStatus = (): Record<string, unknown> => ({ nodeLink: { ...nodeLink.status(), ...(nodeDownlink ? { downlink: nodeDownlink.status() } : {}), uplink: nodeUplink.status() }, nodes: { ...nodeAttach.statusView(), ...(hubFeed ? { pulling: hubFeed.waiting() } : {}) } });
   let roomIdsOf: (() => string[]) | undefined;
@@ -917,7 +919,12 @@ const main = async (): Promise<void> => {
   // 节点接入 (/node/*): 只在控制面 socket (视图口不挂, 410), 一律要 daemon token —— svr / corps CLI 调。
   for (const [key, handler] of Object.entries(nodeAttach.routes)) http.register(key, guarded(handler));
   // 节点侧: `corps detach` 经这里先通知中枢 (链路通着时) 再删本地链接与钥匙; `corps attach` 写完配置后点一下 /node/link/poll 立即外拨。
-  http.register("POST /node/detach", guarded(async (_req, res) => json(res, 200, { ok: true, ...(await nodeLink.detach()) })));
+  // detach 之后上行队列一并清掉 (换中枢 attach 后不该把旧队列发给新中枢); 清掉的 write 各叫醒作者一次 (room 块里的监听)。
+  http.register("POST /node/detach", guarded(async (_req, res) => {
+    const r = await nodeLink.detach();
+    const cleared = nodeUplink.clear();
+    json(res, 200, { ok: true, ...r, ...(cleared ? { uplinkCleared: cleared } : {}) });
+  }));
   // `corps seat <成员> <room>` (节点侧): 本地自由成员经链路请中枢入座, 中枢定名后就地改名。
   const nodeSeat = createNodeSeat({ wizards: () => wizardStore(), link: nodeLink, stateDir: () => cfg.daemon.stateDir, log: log.child({ mod: "node-link" }), replica: () => nodeDownlink });
   http.register("POST /node/seat", guarded(async (req, res) => {
@@ -2441,8 +2448,9 @@ const main = async (): Promise<void> => {
       return sharedExpandRefs(ids, (id) => (uid && /^\d+$/.test(id) ? hub.msgRoomsOfSeq(uid, Number(id)) : []));
     };
 
-    /** 名字 (带不带 .) / uid / human:<id> → Who。 */
-    const whoRefOf = (ref: string): Who | undefined => {
+    /** 名字 (带不带 .) / uid / human:<id> → Who。hubNames = 本机名册认不出时再按副本表里中枢成员的名字认 (步骤 5) ——
+     *  只给写目标是副本 room 的调用口 (/room/say) 开: 否则节点成员 chat_ask(".Alice") 会在本地 dm / adhoc 里 join 一个中枢 uid 并开账, 之后无声悬空。 */
+    const whoRefOf = (ref: string, opts: { hubNames?: boolean } = {}): Who | undefined => {
       const raw = stripSigil((ref ?? "").trim());
       if (!raw) return undefined;
       if (raw.startsWith("human:")) return { kind: "human", id: raw.slice(6) };
@@ -2450,9 +2458,11 @@ const main = async (): Promise<void> => {
       if (rec?.uid) return { kind: "wizard", id: rec.uid };
       if (isUid(raw) && wizards.byUid(raw)) return { kind: "wizard", id: raw };
       // 节点上: 中枢成员不在本机名册, 按下行 rows.names 认 (步骤 5)。
-      const hubUid = replicaTable.uidOf(raw);
+      const hubUid = opts.hubNames ? replicaTable.uidOf(raw) : undefined;
       return hubUid ? { kind: "wizard", id: hubUid } : undefined;
     };
+    /** 只在中枢认得的成员 (本机名册没有, 是按副本表认出来的)。 */
+    const hubOnly = (w: Who): boolean => w.kind === "wizard" && !wizards.byUid(w.id);
     /** 名册里已经没有的身份只剩一条成员行 (迁移 / 分身结束留下, 迁移带进来的无名成员就是这样):
      *  按地址找「本 room 的人」的路径 (room_leave) 要能认出它, 否则它永远移不掉。
      *  只认本 room 现有的成员 —— uid (可带 uid: 前缀) 优先, 其次成员显示名。 */
@@ -2463,11 +2473,11 @@ const main = async (): Promise<void> => {
       if (byUid) return byUid.who;
       return [...s.members.values()].map((m) => m.who).find((w) => stripSigil(roomNameOf(w)).toLowerCase() === stripSigil(raw).toLowerCase());
     };
-    const whosOf = (refs: readonly unknown[]): { who?: Who[]; error?: string } => {
+    const whosOf = (refs: readonly unknown[], opts: { hubNames?: boolean } = {}): { who?: Who[]; error?: string } => {
       const list = (Array.isArray(refs) ? refs : [refs]).map((x) => String(x)).filter((x) => x.trim());
       const out: Who[] = [];
       for (const ref of list) {
-        const w = whoRefOf(ref);
+        const w = whoRefOf(ref, opts);
         if (!w) return { error: "认不出这个地址: " + ref };
         out.push(w);
       }
@@ -2567,12 +2577,20 @@ const main = async (): Promise<void> => {
     /** 节点 (步骤 5): 对副本 room 的 say / reply 上行 —— 先落上行队列再发, 等 write.res 至多 15s, 翻成与本地同形的回包;
      *  链路不通 / 超时 = 202 queued (不报成功也不报失败, 链路恢复后按同一 idem 补写)。行本身随后经 rows 下行进副本, 这里不先写。 */
     const uplinkWrite = async (res: import("node:http").ServerResponse, room: string, as: string, kind: WriteKind, draft: Record<string, unknown>, extra: Record<string, unknown> = {}): Promise<void> => {
-      const { idem, answer } = nodeUplink.submit({ type: "write", room, as, kind, draft });
+      let sub: ReturnType<typeof nodeUplink.submit>;
+      try { sub = nodeUplink.submit({ type: "write", room, as, kind, draft }); } catch (e) {
+        // 超过一帧上限: 不进队列 (进了会被 svr 按 maxPayload 断连, 队头永远堵着)。
+        if (e instanceof FrameTooLarge) { json(res, 413, { ok: false, code: e.code, reason: e.message }); return; }
+        throw e;
+      }
+      const { idem, answer } = sub;
       let t: NodeJS.Timeout | undefined;
       // 链路此刻不通 = 不空等 15s, 直接回 queued (队列会在链路恢复后补写)。
       const wait = nodeLink.status().state === "up" ? UPLINK_WAIT_MS : 0;
+      if (wait) uplinkAwaited.add(idem);
       const a = wait ? await Promise.race([answer, new Promise<undefined>((r) => { t = setTimeout(() => r(undefined), wait); })]) : undefined;
       clearTimeout(t);
+      uplinkAwaited.delete(idem);
       if (!a) { json(res, 202, { ok: true, queued: true, idem, room, note: QUEUED_NOTE }); return; }
       const out = replyOfAnswer(a);
       json(res, out.status, out.status === 200 ? { ...out.body, ...extra } : out.body);
@@ -2661,8 +2679,15 @@ const main = async (): Promise<void> => {
       const b = body as { room?: string; text?: string; to?: string[]; interrupt?: boolean; forward?: string[] | string };
       const text = (b.text ?? "").toString();
       if (!text.trim() && !idList(b.forward).length) { json(res, 400, { ok: false, reason: "text required" }); return; }
-      const to = b.to ? whosOf(b.to) : undefined;
+      const to = b.to ? whosOf(b.to, { hubNames: true }) : undefined;
       if (to?.error) { json(res, 400, { ok: false, reason: to.error }); return; }
+      // 点了只在中枢认得的成员: 写目标必须是有它在座的副本 room (显式 room / 本轮缺省 room), 否则拒 —— 不能落进本地 dm / adhoc。
+      const hubTo = (to?.who ?? []).filter(hubOnly);
+      const hubRefusal = hubTo.length
+        ? hubToRefusal(hubTo, b.room?.trim() ? roomResolve(b.room).room : hub.defaultRoom(me.id).room, replicaTable.is,
+          (r, w) => !!roomState(r)?.members.has(whoKey(w)), replicaTable.nameOf)
+        : undefined;
+      if (hubRefusal) { json(res, 400, { ok: false, reason: hubRefusal }); return; }
       // 频道 id 是「开新帖」的虚地址 (频道自己没有 room; 旧频道 room 只读存档): 先发帖, 再开 topic room 记这句。
       // 全 id `chat:<T>` 与 #hash8 / 聊天名指到存档频道 room 同一口径 (后者经 roomResolve 还原成 id)。
       const channelOfRef = (base: string): string => channelOf(cfg, base);
@@ -3925,6 +3950,16 @@ const main = async (): Promise<void> => {
       const v = hub.append(room, { author: DAEMON, kind: "trigger", text, to: [who], origin: "daemon", ext });
       if (!v.ok) roomLog.warn({ room, ext, reason: v.reason }, "trigger: 落行被拒");
     };
+    // 节点: 上行 write 最终没写进中枢 (202 queued 之后中枢拒收 / 队头放弃 / 换中枢 / detach), 而调用方早已不在等 ——
+    // 在作者自己的 room 落一条 trigger 叫醒它 (带原因与原文摘要; 不写副本)。
+    watchUplinkFailures(nodeUplink, {
+      awaited: uplinkAwaited, notice: uplinkFailureNotice, log: roomLog,
+      fire: (uid, text) => {
+        const target = wizards.byUid(uid)?.target;
+        if (target) fireTaskTrigger(target, SYSTEM_HEAD + text, "node-uplink");
+        else roomLog.warn({ uid }, "nodes: 上行失败, 作者已不在名册, 没人可提醒");
+      },
+    });
     // plan → duty 统一: 旧 plans.jsonl 里没结束的 plan 通知 owner 后改名 .retired (一次性, 幂等)。
     void m.restored.then(() => retirePlanJournal(cfg.wrc.mirror.plansFile, fireTaskTrigger, roomLog));
     // perceptron 判决兜底 (shared/monitor-fallback.ts 判定, daemon/monitor-fallback.ts 接线): 工具面缺 room_activate / 超时 → 换新, 再无判决 → 转 host。

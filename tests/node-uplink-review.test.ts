@@ -1,0 +1,253 @@
+// 阶段 2 步骤 5 评审修复 (486ab542 的评审, 契约 docs/design/multi-deploy-cochannel.md 附录 A.2 / A.6):
+// ① 超大帧 submit 当场拒 (FrameTooLarge → 413); 队头重试上限 + 排队时长 → 出队放弃; svr 对 daemon 500 不再标 retry
+// ② 202 queued 之后中枢拒收 / 放弃 / 换中枢 / detach → 叫醒作者 (带原因与原文摘要), 调用方还在等的不重复提醒
+// ③ 中枢成员名只在写目标是有它在座的副本 room 时认
+// nit: 幂等先于入座校验 · 账本行带 idem (幂等表缺行时按它认) · 常驻定期整理 · seen / write 两条 lane · del fsync · 条目带 hubId · detach 清队列
+// 运行: npx tsx tests/node-uplink-review.test.ts
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import pino from "pino";
+import { IDEM_TTL_MS, hubToRefusal, uplinkFailureNotice } from "../src/shared/node-write.js";
+import { DAEMON, whoKey, type Who } from "../src/shared/room.js";
+import { openRoomStore } from "../src/daemon/rooms.js";
+import { createRoomHub } from "../src/daemon/room-hub.js";
+import { PRUNE_EVERY_MS, createHubWrite, idemFileOf } from "../src/daemon/node-write.js";
+import {
+  FrameTooLarge, GIVE_UP_AGE_MS, GIVE_UP_TRIES, UPLINK_FRAME_MAX, createUplink, frameBytes, openOutbox, shouldGiveUp, watchUplinkFailures, type OutboxEntry,
+} from "../src/daemon/node-outbox.js";
+import { hubErrorRetry } from "../src/svr/node-link.js";
+import { uid } from "./room-fixture.js";
+
+const ok = (what: string): void => console.log(`  ✓ ${what}`);
+const log = pino({ level: "silent" });
+const W = (id: string): Who => ({ kind: "wizard", id });
+const tmp = (p: string): string => mkdtempSync(join(tmpdir(), p));
+const tick = (ms = 2): Promise<void> => new Promise((r) => setTimeout(r, ms));
+type Req = { ok: true; frame: Record<string, unknown> } | { ok: false; reason: string };
+
+// ── 纯规则 ────────────────────────────────────────────────────────────
+{
+  assert.equal(shouldGiveUp(GIVE_UP_TRIES, GIVE_UP_AGE_MS), true);
+  assert.equal(shouldGiveUp(GIVE_UP_TRIES - 1, GIVE_UP_AGE_MS * 10), false, "次数不够不放弃");
+  assert.equal(shouldGiveUp(GIVE_UP_TRIES * 10, GIVE_UP_AGE_MS - 1), false, "排队不够久不放弃 (中枢短暂不可达)");
+  assert.equal(hubErrorRetry(500, {}), false, "daemon 处理函数抛了 = 重发也没用");
+  assert.equal(hubErrorRetry(503, {}), true); assert.equal(hubErrorRetry(400, { retry: true }), true); assert.equal(hubErrorRetry(404, {}), false);
+  assert.ok(frameBytes({ type: "write", draft: { text: "x".repeat(UPLINK_FRAME_MAX) } }) > UPLINK_FRAME_MAX);
+  ok("放弃门槛要次数 + 排队时长都到; svr 只对 502/503/504 或明说 retry 的标可重试; 帧大小按最长 idem / seq 估");
+  // 失败提醒正文
+  const f = { type: "write", room: "chat:r", as: "wR", kind: "reply", draft: { text: "做完了 ".repeat(50), re: ["ab.3"], status: "done" } };
+  assert.equal(uplinkFailureNotice(f, { type: "write.res", ok: true, id: "x" }), undefined);
+  const n1 = uplinkFailureNotice(f, { type: "write.res", ok: false, status: 409, reason: "子件未关" })!;
+  assert.match(n1, /chat_reply \(chat:r re=ab\.3\) 没写进中枢 —— 中枢拒收 \(409\): 子件未关/);
+  assert.ok(n1.includes("做完了") && n1.includes("…"), "带原文摘要 (截断)");
+  assert.match(uplinkFailureNotice(f, { type: "error", code: "gave-up", reason: "试了 10 次", local: true })!, /节点放弃 \(gave-up\)/);
+  assert.match(uplinkFailureNotice({ ...f, kind: "say" }, { type: "error", code: "idem-conflict", reason: "x" })!, /chat_say .*中枢拒收 \(idem-conflict\)/);
+  assert.equal(uplinkFailureNotice({ type: "seen", uid: "wR", room: "r", upTo: 1 }, { type: "error", code: "seen-ahead" }), undefined, "seen 不提醒");
+  ok("失败提醒: 原因 (中枢拒收 / 节点放弃 + 码) + 工具 + room / re + 原文摘要; 成功与 seen 不提醒");
+  // 中枢成员名的准入
+  const hubA = W("wHUB");
+  const members: Record<string, string[]> = { "chat:rep": ["wHUB"], "chat:rep2": [] };
+  const isRep = (r: string): boolean => r.startsWith("chat:rep");
+  const isMember = (r: string, w: Who): boolean => (members[r] ?? []).includes(w.id);
+  const name = (u: string): string | undefined => (u === "wHUB" ? "lead" : undefined);
+  assert.equal(hubToRefusal([], "adhoc:x", isRep, isMember, name), undefined);
+  assert.equal(hubToRefusal([hubA], "chat:rep", isRep, isMember, name), undefined, "副本 room 里有它 = 放行");
+  assert.match(hubToRefusal([hubA], "chat:rep2", isRep, isMember, name)!, /lead 是中枢成员/, "副本里没它");
+  assert.match(hubToRefusal([hubA], "dm:local", isRep, isMember, name)!, /只能在有它在座的远端入座 room 里点名/, "本地 room = 拒 (不开 dm 不 join 中枢 uid)");
+  assert.ok(hubToRefusal([hubA], undefined, isRep, isMember, name), "没有 room (本轮无缺省) = 拒");
+  ok("中枢成员名: 只在写目标是有它在座的副本 room 时认, 其余一律拒 (不落进本地 dm / adhoc)");
+}
+
+// ── 节点上行队列 ─────────────────────────────────────────────────────
+const mkLink = (hubId = "hub1") => {
+  const st = { state: "up", hubId };
+  const handlers: { on: (f: Record<string, unknown>) => Promise<Req> } = { on: async () => ({ ok: true, frame: { type: "ack" } }) };
+  const sent: Array<Record<string, unknown>> = [];
+  return { st, handlers, sent, link: { status: () => st, request: async (f: Record<string, unknown>): Promise<Req> => { sent.push(f); return handlers.on(f); } } };
+};
+{
+  // ① 超大帧: 当场抛, 不进队列。
+  const dir = tmp("ob-big-");
+  const { link } = mkLink();
+  const outbox = openOutbox(dir, log);
+  const up = createUplink({ link, outbox, log });
+  assert.throws(() => up.submit({ type: "write", room: "chat:r", as: "wR", kind: "say", draft: { text: "长".repeat(400_000) } }),
+    (e) => e instanceof FrameTooLarge && e.code === "frame-too-large" && /超过链路上限/.test(e.message));
+  assert.equal(outbox.all().length, 0);
+  ok("超过一帧上限的 submit 当场 FrameTooLarge (节点路由回 413), 不进队列 (以前 svr 1009 断连 → 重连 → 再发同一队头, 上下行全停)");
+}
+{
+  // ① 队头一直没回答: 次数 + 时长都到了就出队放弃, 以本地 error 交给监听方 / 等的人; 后面的照常发。
+  const dir = tmp("ob-giveup-");
+  let clock = 1_000_000;
+  const L = mkLink();
+  const outbox = openOutbox(dir, log);
+  const up = createUplink({ link: L.link, outbox, log, now: () => clock });
+  const answers: Array<[string, Record<string, unknown>]> = [];
+  up.onAnswer((e, a) => answers.push([e.idem, a]));
+  L.handlers.on = async (f) => (f.draft as { text: string }).text === "卡住" ? { ok: true, frame: { type: "error", code: "hub-down", reason: "中枢不可达", retry: true } } : { ok: true, frame: { type: "write.res", ok: true, id: "x.1" } };
+  const stuck = up.submit({ type: "write", room: "chat:r", as: "wR", kind: "say", draft: { text: "卡住" } });
+  const next = up.submit({ type: "write", room: "chat:r", as: "wR", kind: "say", draft: { text: "后面的" } });
+  for (let i = 0; i < GIVE_UP_TRIES + 3; i++) { up.kick(); await tick(); }
+  assert.equal(outbox.all().length, 2, "时长不够: 次数再多也不放弃");
+  clock += GIVE_UP_AGE_MS;
+  up.kick(); await tick(); await tick();
+  assert.equal(outbox.all().length, 0, "放弃队头后, 后面的照常发完");
+  const a = answers.find(([i]) => i === stuck.idem)![1];
+  assert.deepEqual([a.type, a.code, a.local, a.retry], ["error", "gave-up", true, false]);
+  assert.match(String(a.reason), /可能已落账也可能没有/);
+  assert.equal((await stuck.answer).code, "gave-up", "等的人也拿到");
+  assert.equal((await next.answer).ok, true);
+  assert.equal(up.status().gaveUp, 1);
+  ok("队头没回答 ≥10 次且排队 ≥30 分钟 = 出队放弃 (本地 error gave-up), 后面的照常发");
+}
+{
+  // nit: 条目带 hubId, 换中枢后旧条目不发给新中枢。
+  const dir = tmp("ob-hub-");
+  const L = mkLink("hub1");
+  L.st.state = "backoff";
+  const outbox = openOutbox(dir, log);
+  const up = createUplink({ link: L.link, outbox, log });
+  const answers: Array<Record<string, unknown>> = [];
+  up.onAnswer((_e, a) => answers.push(a));
+  up.submit({ type: "write", room: "chat:r", as: "wR", kind: "say", draft: { text: "给 hub1 的" } });
+  assert.equal(outbox.all()[0]!.hubId, "hub1");
+  assert.equal(JSON.parse(readFileSync(outbox.file, "utf8").trim()).hubId, "hub1", "hubId 落盘");
+  L.st.hubId = "hub2"; L.st.state = "up";
+  up.kick(); await tick(); await tick();
+  assert.equal(L.sent.length, 0, "没发给新中枢");
+  assert.deepEqual([answers[0]!.code, answers[0]!.local], ["hub-changed", true]);
+  assert.equal(outbox.all().length, 0);
+  ok("条目记排队时的中枢, 换中枢 attach 后不发, 以本地 error hub-changed 结掉");
+}
+{
+  // nit: 两条 lane —— seen 卡着 (在飞不回) 时 write 照发。
+  const dir = tmp("ob-lane-");
+  const L = mkLink();
+  const outbox = openOutbox(dir, log);
+  const up = createUplink({ link: L.link, outbox, log });
+  let release: (() => void) | undefined;
+  L.handlers.on = (f) => f.type === "seen"
+    ? new Promise<Req>((r) => { release = () => r({ ok: true, frame: { type: "ack" } }); })
+    : Promise.resolve({ ok: true, frame: { type: "write.res", ok: true, id: "x.1" } });
+  up.submit({ type: "seen", uid: "wR", room: "chat:r", upTo: 1, batchAt: 1 });
+  up.submit({ type: "seen", uid: "wR", room: "chat:s", upTo: 1, batchAt: 1 });
+  const w = up.submit({ type: "write", room: "chat:r", as: "wR", kind: "say", draft: { text: "别排在 seen 后面" } });
+  const got = await Promise.race([w.answer, tick(200).then(() => undefined)]);
+  assert.equal(got?.ok, true, "write 没被在飞的 seen 挡住");
+  assert.equal(up.status().seenQueued, 2);
+  assert.ok(up.status().seenInflight);
+  release!(); await tick(); release!(); await tick();
+  assert.equal(outbox.all().length, 0);
+  // del 之后文件与内存一致 (tmp 写完 fsync 再 rename)。
+  assert.equal(readFileSync(outbox.file, "utf8"), "");
+  ok("seen / write 两条 lane 各自串行: 一串 seen 在飞时 write 照发 (不再假 202); 删条目后文件与内存一致");
+}
+{
+  // nit: detach 清队列, 每条以本地 error detached 交给监听方; 叫醒作者只对 write、只对没人在等的。
+  const dir = tmp("ob-detach-");
+  const L = mkLink();
+  L.st.state = "backoff";
+  const outbox = openOutbox(dir, log);
+  const up = createUplink({ link: L.link, outbox, log });
+  const awaited = new Set<string>();
+  const fired: Array<[string, string]> = [];
+  watchUplinkFailures(up, { awaited, notice: uplinkFailureNotice, fire: (u, t) => fired.push([u, t]), log });
+  const a = up.submit({ type: "write", room: "chat:r", as: "wR", kind: "say", draft: { text: "排着的一句" } });
+  const b = up.submit({ type: "write", room: "chat:r", as: "wQ", kind: "say", draft: { text: "有人在等的" } });
+  up.submit({ type: "seen", uid: "wR", room: "chat:r", upTo: 1 });
+  awaited.add(b.idem);
+  assert.equal(up.clear(), 3);
+  assert.equal(outbox.all().length, 0);
+  assert.equal(readFileSync(outbox.file, "utf8"), "");
+  assert.equal((await a.answer).code, "detached");
+  assert.deepEqual(fired.map(([u]) => u), ["wR"], "只提醒没人在等的 write 作者 (seen 不提醒)");
+  assert.match(fired[0]![1], /排着的一句/);
+  ok("detach 清队列 (本地 error detached); 失败提醒只给没人在等的 write 作者");
+}
+{
+  // ② 202 之后中枢迟到的拒收: 调用方已不在等 → 叫醒作者; 还在等的 → 不重复提醒。
+  const dir = tmp("ob-late-");
+  const L = mkLink();
+  const outbox = openOutbox(dir, log);
+  const up = createUplink({ link: L.link, outbox, log });
+  const awaited = new Set<string>();
+  const fired: string[] = [];
+  watchUplinkFailures(up, { awaited, notice: uplinkFailureNotice, fire: (_u, t) => fired.push(t), log });
+  let answer: ((r: Req) => void) | undefined;
+  L.handlers.on = () => new Promise<Req>((r) => { answer = r; });
+  const s = up.submit({ type: "write", room: "chat:r", as: "wR", kind: "reply", draft: { text: "交了", re: ["ab.1"], status: "done" } });
+  awaited.add(s.idem);
+  await tick();
+  awaited.delete(s.idem); // 15s 到了, 调用方拿到 202
+  answer!({ ok: true, frame: { type: "write.res", ok: false, status: 409, reason: "子件未关, done 被拒" } });
+  await tick(); await tick();
+  assert.equal(fired.length, 1);
+  assert.match(fired[0]!, /chat_reply \(chat:r re=ab\.1\) 没写进中枢 —— 中枢拒收 \(409\): 子件未关/);
+  const s2 = up.submit({ type: "write", room: "chat:r", as: "wR", kind: "say", draft: { text: "在等" } });
+  awaited.add(s2.idem);
+  await tick();
+  answer!({ ok: true, frame: { type: "write.res", ok: false, status: 403, reason: "x" } });
+  await tick(); await tick();
+  assert.equal(fired.length, 1, "调用方还在等的: 回包里就有, 不另提醒");
+  ok("202 queued 之后中枢拒收 = 叫醒作者 (原因 + 原文摘要); 15s 内等到的不重复提醒");
+}
+
+// ── 中枢 write: 幂等先于入座校验 · 账本行带 idem · 常驻整理 ─────────
+{
+  const NODE = "n0123456789abcdef";
+  const A = uid(1), R = uid(2);
+  const ROOM = "chat:wrIDEM";
+  let clock = 5_000_000;
+  const hubDir = tmp("hw-");
+  const store = openRoomStore(join(hubDir, "rooms"));
+  const hubWiz: Record<string, { target: string; name: string; node?: string }> = { [A]: { target: "hub:a", name: "lead" }, [R]: { target: `node:${NODE}/${R}`, name: "foo", node: NODE } };
+  const hub = createRoomHub({
+    store, log, now: () => clock, wizardOf: (u) => hubWiz[u] && { ...hubWiz[u]!, ...(hubWiz[u]!.node ? { remote: { node: hubWiz[u]!.node!, linkUp: true } } : {}) },
+    nameOf: (w) => (w.kind === "wizard" ? "." + (hubWiz[w.id]?.name ?? w.id) : w.id), roomLabel: (r) => r,
+    mirror: async () => true, idle: async () => true, interrupt: async () => undefined, paste: async () => "ok",
+  });
+  const mk = () => createHubWrite({ stateDir: hubDir, nodeOf: (u) => hubWiz[u]?.node, roomState: (r) => store.get(r), append: (room, d) => hub.append(room, d), log, now: () => clock });
+  store.ensure(ROOM, { at: 1, kind: "wecom-group", by: DAEMON });
+  hub.write(ROOM, [{ op: "join", at: 2, room: ROOM, who: W(A), ord: 1, via: "founder", by: DAEMON }, { op: "join", at: 3, room: ROOM, who: W(R), ord: 2, via: "invite", by: DAEMON, role: "remote" }]);
+  const wf = (idem: string, text: string) => ({ type: "write", idem, room: ROOM, as: R, kind: "say", draft: { text } });
+  const msgs = () => store.get(ROOM)!.msgs.filter((m) => m.author.kind === "wizard" && m.author.id === R);
+  let hw = mk();
+  const r1 = hw.write(NODE, wf("k-aaaaaaaa", "第一句"));
+  assert.equal(r1.ok, true);
+  assert.equal(msgs()[0]!.idem, `${NODE}|k-aaaaaaaa`, "账本行带 <nodeId>|<idem>");
+  // 回答丢了、期间被移出 room: 重发回原 verdict, 不是 not-seated。
+  hub.write(ROOM, [{ op: "leave", at: clock, room: ROOM, who: W(R), by: DAEMON }]);
+  const again = hw.write(NODE, wf("k-aaaaaaaa", "第一句"));
+  assert.deepEqual([again.type, again.replay, again.id], ["write.res", true, r1.id]);
+  assert.equal(hw.write(NODE, wf("k-bbbbbbbb", "新的一句")).code, "not-seated", "新键照常校验入座");
+  hub.write(ROOM, [{ op: "join", at: clock, room: ROOM, who: W(R), ord: 3, via: "invite", by: DAEMON, role: "remote" }]);
+  ok("幂等先于入座校验: 已落行的重发 (期间被移出) 回原 verdict; 新键照常 not-seated");
+
+  // 崩溃窗口: 账本落了、幂等行没落 —— 幂等表丢了也按账本行上的 idem 认出来。
+  rmSync(idemFileOf(hubDir));
+  hw = mk();
+  assert.equal(hw.size(), 0);
+  const r3 = hw.write(NODE, wf("k-aaaaaaaa", "第一句"));
+  assert.deepEqual([r3.replay, r3.id], [true, r1.id]);
+  assert.equal(msgs().length, 1, "没出第二行");
+  assert.equal(hw.size(), 1, "认出后补进幂等表");
+  assert.equal(hw.write(NODE, wf("k-aaaaaaaa", "改过的内容")).code, "idem-conflict", "同键不同正文 = conflict");
+  assert.equal(hw.write("nfedcba9876543210", wf("k-aaaaaaaa", "第一句")).code, "not-seated", "别的节点撞同一个 idem 认不到 (键按 nodeId 隔开)");
+  ok("幂等表缺行 (崩在账本 fsync 与幂等行之间) 时按账本行上的 idem 认出重发, 不出第二行; 同键不同内容 conflict");
+
+  // 常驻整理: 超过 PRUNE_EVERY_MS 且有超期的才重写。
+  clock += IDEM_TTL_MS + 1;
+  hw.write(NODE, wf("k-cccccccc", "一周后"));
+  clock += PRUNE_EVERY_MS;
+  hw.write(NODE, wf("k-dddddddd", "再过 6 小时"));
+  const lines = readFileSync(idemFileOf(hubDir), "utf8").trim().split("\n").map((l) => JSON.parse(l).idem);
+  assert.deepEqual(lines, ["k-cccccccc", "k-dddddddd"], "7 天前的整理掉了 (不等重启)");
+  assert.equal(hw.size(), 2);
+  ok("幂等表常驻时每 6 小时整理一次 (超期的丢掉, 原子重写)");
+  void whoKey;
+}
+
+console.log("node-uplink-review ok");

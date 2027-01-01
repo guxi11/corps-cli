@@ -2,7 +2,7 @@
 // IO 两边: 中枢 daemon/node-write.ts (校验入座 → 作者按 as 重写 → hub.append, (nodeId, idem) 去重落 node-idem.jsonl),
 // 节点 daemon/node-outbox.ts (上行队列 node-outbox.jsonl: 先落后发, 回答才删, 重连按序重发)。
 import { createHash } from "node:crypto";
-import type { Draft, ReplyStatus, Verdict, Who } from "./room.js";
+import type { Draft, MsgRow, ReplyStatus, Verdict, Who } from "./room.js";
 
 /** 幂等键形状 (A.3): 8–64 位 [A-Za-z0-9_-]。 */
 export const IDEM_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -98,6 +98,14 @@ export type IdemJudge = { kind: "fresh" } | { kind: "replay"; verdict: WriteAnsw
 export const judgeIdem = (prev: IdemEntry | undefined, sha: string): IdemJudge =>
   !prev ? { kind: "fresh" } : prev.sha === sha ? { kind: "replay", verdict: prev.verdict } : { kind: "conflict" };
 
+/** 幂等表里没有时, 按账本行上的 idem (MsgRow.idem = idemKey) 认重发 (纯): 找到且作者 / 正文对得上 = replay 那一行; 对不上 = conflict。 */
+export const judgeIdemRow = (rows: readonly MsgRow[], key: string, as: string, text: string): IdemJudge => {
+  const r = rows.find((x) => x.idem === key);
+  if (!r) return { kind: "fresh" };
+  if (r.author.kind !== "wizard" || r.author.id !== as || r.text !== text) return { kind: "conflict" };
+  return { kind: "replay", verdict: { ok: true, room: r.room, id: r.id, msgSeq: r.seq, ...(r.wake.length ? { woke: r.wake } : {}), ...(r.closes?.length ? { closes: r.closes } : {}) } };
+};
+
 /** hub.append 的 verdict → write.res 载荷。 */
 export const answerOfVerdict = (v: Verdict): WriteAnswer =>
   v.ok
@@ -121,4 +129,29 @@ export const replyOfAnswer = (f: Record<string, unknown>): { status: number; bod
   const code = String(f.code ?? "");
   const status = code === "bad-request" ? 400 : code === "not-seated" || code === "idem-conflict" || code === "room-unknown" ? 409 : 502;
   return { status, body: { ok: false, code, reason: `中枢拒了: ${String(f.reason ?? code)}` } };
+};
+
+/** 上行 write 最终没写进中枢时给作者的提醒正文 (纯; 写进了 = undefined)。调用方只在作者已拿到 202 queued (或节点重启、没人在等) 时发 ——
+ *  在 15s 内等到回答的调用方已经从 HTTP 回包里看见了。 */
+export const uplinkFailureNotice = (frame: Record<string, unknown>, answer: Record<string, unknown>): string | undefined => {
+  if (frame.type !== "write") return undefined;
+  if (answer.type === "write.res" && answer.ok === true) return undefined;
+  const why = answer.type === "write.res"
+    ? `中枢拒收 (${String(answer.status ?? "?")}): ${String(answer.reason ?? "")}`
+    : `${answer.local === true ? "节点放弃" : "中枢拒收"} (${String(answer.code ?? "error")}): ${String(answer.reason ?? "")}`;
+  const d = (frame.draft ?? {}) as Record<string, unknown>;
+  const tool = frame.kind === "reply" ? "chat_reply" : "chat_say";
+  const re = Array.isArray(d.re) && d.re.length ? ` re=${d.re.join(",")}` : "";
+  const text = String(d.text ?? "").replace(/\s+/g, " ").trim();
+  const clip = text.length > 160 ? text.slice(0, 160) + "…" : text;
+  return `你之前排队上行的 ${tool} (${String(frame.room ?? "")}${re}) 没写进中枢 —— ${why}。原文: 「${clip}」。要补就按原因改好再发一次 (别原样重试)。`;
+};
+
+/** 节点 /room/say 点了只在中枢认得的成员 (按副本表认出来的 uid) 时的准入 (纯): 写目标必须是有它们在座的副本 room, 否则给拒绝原话。
+ *  不拦的话 roomTargetOf 会给它开本地 dm / adhoc、join 一个中枢 uid, 之后无声悬空。 */
+export const hubToRefusal = (hubTo: readonly Who[], room: string | undefined, isReplica: (room: string) => boolean,
+  isMember: (room: string, w: Who) => boolean, nameOf: (uid: string) => string | undefined): string | undefined => {
+  if (!hubTo.length) return undefined;
+  if (room && isReplica(room) && hubTo.every((w) => isMember(room, w))) return undefined;
+  return "认不出这个地址: " + hubTo.map((w) => nameOf(w.id) ?? w.id).join(", ") + " 是中枢成员, 只能在有它在座的远端入座 room 里点名 (给 room)";
 };

@@ -238,6 +238,9 @@ export interface MsgRow extends OpBase {
   sys?: string;
   /** done 交代里点名、但核不到的证据 (commit / ARTIFACT 条目标签): daemon 在 judge 之前核验 (shared/evidence.ts), 警告而非拒收; 缺省 = 没核到问题或没核。 */
   unverified?: string[];
+  /** 远端成员经链路上行的行: `<nodeId>|<idem>` (只由中枢 daemon/node-write.ts 写)。幂等表没来得及落 (账本 fsync 了、幂等行没落就崩) 时,
+   *  中枢按它在该 room 里认出重发 —— 账本本身就是第二份幂等记录。 */
+  idem?: string;
 }
 /** 把一个副源 (信息源 base principal: 群 / 频道帖子) 绑进本 room: 该源的入站落本 room,
  *  re 到本 room 的回复按源回出去。事实只在账本里 (fold 出 bindings); room 字段必须就是承载
@@ -814,6 +817,8 @@ export interface Draft {
   sys?: string;
   /** 见 MsgRow.unverified。 */
   unverified?: string[];
+  /** 见 MsgRow.idem。 */
+  idem?: string;
 }
 
 /** 未关的下游子件 (按 `for` 血缘跨 room): 子 duty 的开账行 id + 所在 room + 处理人。 */
@@ -1175,7 +1180,7 @@ export const judge = (s: RoomState, d: Draft, ctx: JudgeCtx): Verdict => {
     ...(self ? { self: true as const } : {}),
     ...(d.files?.length ? { files: d.files } : {}), origin: d.origin, ...(d.via ? { via: d.via } : {}), ...(d.ext ? { ext: d.ext } : {}),
     ...(d.bubble ? { bubble: d.bubble } : {}), ...(d.sys ? { sys: d.sys } : {}),
-    ...(d.unverified?.length ? { unverified: d.unverified } : {}),
+    ...(d.unverified?.length ? { unverified: d.unverified } : {}), ...(d.idem ? { idem: d.idem } : {}),
   };
   const want = ctx.silent && isDaemon ? [] : wakeTargets(s, draftRow, ctx);
   const budget = ctx.budget ?? WAKE_BUDGET;

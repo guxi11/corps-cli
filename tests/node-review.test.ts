@@ -32,7 +32,7 @@ const W = (id: string): Who => ({ kind: "wizard", id });
 const HUMAN: Who = { kind: "human", id: "u1" };
 const tmp = (p: string): string => mkdtempSync(join(tmpdir(), p));
 const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
-type Entry = { room: string; from: number; ops: RoomOp[]; rev: number; gone?: true };
+type Entry = { room: string; from: number; ops: RoomOp[]; rev: number; gone?: true; names?: Record<string, string> };
 const roomsOf = (f: Record<string, unknown>): Entry[] => f.rooms as Entry[];
 
 const NODE = "n0123456789abcdef";
@@ -74,7 +74,7 @@ const A = uid(1), R = uid(2), R2 = uid(3);
   let idsCalls = 0;
   feed = createHubFeed({
     ids: () => { idsCalls++; return store.ids(); }, opsAfter: store.opsAfter, roomState: (r) => store.get(r),
-    archived: (r) => (store.archived().has(r) ? store.peek(r) : undefined),
+    archived: (r) => (store.archived().has(r) ? store.peek(r) : undefined), nameOf: (u) => hubWiz[u]?.name,
     remotes: () => remotes, write: (room, ops) => { hub.write(room, ops); }, log, now: () => clock,
   });
   const mk = (room: string, seatR: boolean): void => {
@@ -92,6 +92,8 @@ const A = uid(1), R = uid(2), R2 = uid(3);
   assert.equal(by(r1, SEAT)!.ops.length, 4);
   assert.deepEqual([by(r1, OTHER)!.ops.length, by(r1, OTHER)!.gone, by(r1, OTHER)!.rev], [0, true, 0], "没入座 = gone 空段, rev 也不漏");
   assert.deepEqual([by(r1, "chat:wrNONE")!.ops.length, by(r1, "chat:wrNONE")!.gone], [0, true]);
+  assert.deepEqual(by(r1, OTHER)!.names, {}, "没入座的 room 不漏成员名");
+  assert.deepEqual(by(r1, SEAT)!.names, { [A]: "lead", [R]: "r" }, "names 只含本节点入座 room 的成员");
   ok("pull: 游标报一个从没入座的 room = gone 空段 (0 op、rev 0), 不是全量账本");
 
   // 正常离座: 给到 leave op 为止, 之后写的不给。
