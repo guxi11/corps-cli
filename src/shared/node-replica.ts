@@ -1,0 +1,117 @@
+// 阶段 2 步骤 4 (下行 + 节点只读副本 + seen 上报) 的纯规则, 契约 docs/design/multi-deploy-cochannel.md 附录 A.2 `pull` / `rows` / `seen`、
+// A.3 游标、A.6。IO 两边: 中枢 daemon/node-feed.ts (按游标切账本 op、挂起等写入、写 seen op), 节点 daemon/node-replica.ts
+// (副本表 node-replicas.json、拉取循环、按 from 校验追加、seen 覆盖层)。
+//
+// 游标 n = 该 room 账本里已下行的 op 序号 (1 起, 与 RoomState.rev 同口径) —— 不是消息 seq (seq 不数 join / seen / amend …)。
+import type { RoomOp } from "./room.js";
+
+/** pull 的 waitMs 上限 (必须小于请求回答超时 30s)。 */
+export const PULL_WAIT_MAX_MS = 20_000;
+/** 一次 rows 的上限: op 数 / 字节 (JSON 长度之和)。 */
+export const ROWS_MAX_OPS = 1000;
+export const ROWS_MAX_BYTES = 512 * 1024;
+
+/** 规整 pull 的 waitMs: 缺省 / 非法 = 上限, 夹在 [0, PULL_WAIT_MAX_MS]。 */
+export const clampWait = (v: unknown): number =>
+  typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(PULL_WAIT_MAX_MS, Math.floor(v))) : PULL_WAIT_MAX_MS;
+
+/** svr 转 pull 给 daemon 的 socket 超时: 挂起时长 + 余量 (其余帧 5s)。 */
+export const frameTimeoutMs = (f: { type?: unknown; waitMs?: unknown }): number =>
+  f.type === "pull" ? clampWait(f.waitMs) + 5_000 : 5_000;
+
+/** cursors 规整: 只收 `{[room]: 非负整数}`, 其余丢掉。 */
+export const parseCursors = (v: unknown): Record<string, number> => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  return Object.fromEntries(Object.entries(v as Record<string, unknown>)
+    .filter(([room, n]) => !!room && Number.isSafeInteger(n) && (n as number) >= 0) as Array<[string, number]>);
+};
+
+export interface RowsEntry { room: string; from: number; ops: RoomOp[]; rev: number; gone?: true }
+export interface RowsPlan { rooms: RowsEntry[]; more: boolean }
+
+/** 中枢视角下的一个 room: 当前 op 总数 + 按需读 n 之后的 op (只在 rev > n 时才读盘)。 */
+export interface FeedRoom { room: string; rev: number; opsAfter: (n: number) => RoomOp[] }
+
+/** 算一次 rows (纯): seated = 本节点已入座的 room (游标缺 = 0 从头给); cursors 里不再入座的 room 把剩下的 op 给完后标 gone。
+ *  节点游标比中枢 rev 还大 (中枢账本不是它抄的那一份) = 从 1 起重给, 节点按 from 不连续丢副本重拉。
+ *  截断: 总 op 数 ≤ maxOps、总字节 ≤ maxBytes, 但每次至少给一个 op (单个大 op 不能把下行卡死); 截了就 more。 */
+export const planRows = (
+  seated: readonly FeedRoom[], left: readonly FeedRoom[], cursors: Readonly<Record<string, number>>,
+  lim: { maxOps: number; maxBytes: number } = { maxOps: ROWS_MAX_OPS, maxBytes: ROWS_MAX_BYTES },
+): RowsPlan => {
+  const out: RowsEntry[] = [];
+  let ops = 0, bytes = 0, more = false;
+  const take = (r: FeedRoom, gone: boolean): void => {
+    const cur = cursors[r.room] ?? 0;
+    const n = cur > r.rev ? 0 : cur;
+    if (r.rev <= n) { if (gone) out.push({ room: r.room, from: n + 1, ops: [], rev: r.rev, gone: true }); return; }
+    if (more) return;
+    const all = r.opsAfter(n);
+    const picked: RoomOp[] = [];
+    for (const o of all) {
+      const size = JSON.stringify(o).length;
+      if ((ops > 0 || picked.length > 0) && (ops + 1 > lim.maxOps || bytes + size > lim.maxBytes)) { more = true; break; }
+      picked.push(o); ops += 1; bytes += size;
+    }
+    if (picked.length) out.push({ room: r.room, from: n + 1, ops: picked, rev: r.rev, ...(gone && picked.length === all.length ? { gone: true as const } : {}) });
+    else if (all.length) more = true;
+  };
+  seated.forEach((r) => take(r, false));
+  left.forEach((r) => take(r, true));
+  return { rooms: out, more };
+};
+
+/** 节点收到一段 rows 后怎么处理这个 room (纯): 接上就追加; from ≠ n+1 = 丢副本从 0 重拉; 空段只看 gone。 */
+export type RowsAction = { act: "append"; ops: RoomOp[]; gone: boolean } | { act: "resync" } | { act: "none"; gone: boolean };
+export const judgeRows = (n: number, e: { from: number; ops: readonly RoomOp[]; gone?: boolean }): RowsAction => {
+  if (!e.ops.length) return { act: "none", gone: !!e.gone };
+  if (e.from !== n + 1) return { act: "resync" };
+  return { act: "append", ops: [...e.ops], gone: !!e.gone };
+};
+
+/** 中枢对一帧 seen 的校验 (纯)。dup = 与现有游标相等 (重发), 回 ack 但不写第二行。 */
+export type SeenVerdict = { ok: true; dup: boolean } | { ok: false; code: string; reason: string };
+export const judgeSeen = (a: {
+  /** uid 在中枢名册里属于哪个节点 (undefined = 不是远端成员 / 没有这条记录)。 */
+  uidNode: string | undefined; nodeId: string; roomExists: boolean; isMember: boolean; seq: number; maxSeq: number; curSeen: number;
+}): SeenVerdict => {
+  if (a.uidNode !== a.nodeId) return { ok: false, code: "not-seated", reason: "这个 uid 不是本节点的远端成员" };
+  if (!a.roomExists) return { ok: false, code: "room-unknown", reason: "中枢没有这个 room" };
+  if (!a.isMember) return { ok: false, code: "not-seated", reason: "这个成员不在该 room" };
+  if (!Number.isSafeInteger(a.seq) || a.seq < 1) return { ok: false, code: "bad-request", reason: "seq 要正整数" };
+  if (a.seq > a.maxSeq) return { ok: false, code: "seen-ahead", reason: `seq ${a.seq} 超过该 room 最大 seq ${a.maxSeq}` };
+  if (a.seq < a.curSeen) return { ok: false, code: "seen-regress", reason: `seq ${a.seq} 比中枢已记的 ${a.curSeen} 小 (seen 不回退)` };
+  return { ok: true, dup: a.seq === a.curSeen };
+};
+
+// ── 节点副本表 `<stateDir>/node-replicas.json` ─────────────────────────────
+
+/** 一个副本: 属于哪个中枢、抄到哪 (n, 镜像; 真值是副本文件 fold 出的 rev)、是否已冻结 (离座 = gone, 不再拉)。 */
+export interface Replica { hubId: string; n: number; frozen?: boolean; at: number }
+export type Replicas = Readonly<Record<string, Replica>>;
+
+export const parseReplicas = (v: unknown): Replicas => {
+  const t = (v as { replicas?: unknown } | null)?.replicas;
+  if (!t || typeof t !== "object" || Array.isArray(t)) return {};
+  return Object.fromEntries(Object.entries(t as Record<string, unknown>).flatMap(([room, r]) => {
+    const x = r as Record<string, unknown> | null;
+    if (!room || !x || typeof x.hubId !== "string") return [];
+    return [[room, { hubId: x.hubId, n: Number.isSafeInteger(x.n) && (x.n as number) >= 0 ? (x.n as number) : 0, ...(x.frozen === true ? { frozen: true } : {}), at: Number(x.at) || 0 }]];
+  }));
+};
+export const serializeReplicas = (t: Replicas): string => `${JSON.stringify({ version: 1, replicas: t }, null, 2)}\n`;
+
+/** 这一轮 pull 报哪些游标: 本中枢名下未冻结的副本 ∪ node-seats.json 里入座过的 room (没有副本的报 0)。
+ *  rev = 副本此刻的 op 数 (文件真值; 没有文件 = 0)。 */
+export const cursorsFor = (t: Replicas, hubId: string, seatedRooms: readonly string[], rev: (room: string) => number): Record<string, number> => {
+  const frozen = (room: string): boolean => t[room]?.hubId === hubId && !!t[room]?.frozen;
+  const rooms = new Set([...Object.entries(t).filter(([, r]) => r.hubId === hubId).map(([room]) => room), ...seatedRooms].filter((r) => !frozen(r)));
+  return Object.fromEntries([...rooms].map((room) => [room, rev(room)]));
+};
+
+// ── seen 覆盖层 (节点内存) ───────────────────────────────────────────────
+
+/** 「已报未回」: 投递成功、seen 帧发了、中枢写的 seen op 还没下行。有效游标 = max(副本上的 seen, 覆盖层)。 */
+export const effectiveSeen = (replicaSeen: number, overlay: number | undefined): number => Math.max(replicaSeen, overlay ?? 0);
+/** 覆盖层这条可以撤了: 副本上的 seen 已追上。 */
+export const overlayCaughtUp = (replicaSeen: number, overlay: number): boolean => replicaSeen >= overlay;

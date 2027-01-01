@@ -1391,8 +1391,9 @@ export const unreadCount = (s: RoomState, who: Who): number => {
 
 export const UNREAD_BUDGET = 3000;
 /** 游标之后、who 没看过的行 (不含自己说的), 触发行全文, 其余从新到旧装到预算为止。 */
-export const unreadFor = (s: RoomState, who: Who, triggers: readonly string[] = [], budget = UNREAD_BUDGET): { rows: MsgRow[]; more: number; to: number } => {
-  const seen = s.members.get(whoKey(who))?.seen ?? 0;
+/** floor = 账本外的已读下限 (节点副本的「已报未回」seen 覆盖层); 有效游标取两者大者。 */
+export const unreadFor = (s: RoomState, who: Who, triggers: readonly string[] = [], budget = UNREAD_BUDGET, floor = 0): { rows: MsgRow[]; more: number; to: number } => {
+  const seen = Math.max(s.members.get(whoKey(who))?.seen ?? 0, floor);
   const eligible = s.msgs.filter((m) => m.seq > seen && !sameWho(m.author, who));
   const picked: MsgRow[] = [];
   let used = 0;

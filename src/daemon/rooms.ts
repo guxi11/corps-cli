@@ -11,6 +11,13 @@ import { archiveVeto, entryOf, fsyncDir, gzFileOf, healArchive, liteState, resto
 import { applyOp, emptyRoom, parseMsgId, roomHash, type Binding, type BindOp, type OpenOp, type RoomOp, type RoomState, type UnbindOp } from "../shared/room.js";
 import { errMsg } from "../shared/std.js";
 
+/** 节点上对副本 room (中枢 room 的只读副本, 阶段 2 步骤 4) 的本地写: 一律拒 —— 只有下行写入口 (appendDownlink) 能写。
+ *  漏接的调用方当场报错, 不会静默分叉 (docs/design/multi-deploy-cochannel.md §8.1-1 / A.6)。 */
+export class ReplicaReadonly extends Error {
+  readonly code = "replica-readonly";
+  constructor(readonly room: string) { super("replica-readonly: " + room + " 是中枢 room 的只读副本, 本地不能写 (上行写是步骤 5)"); }
+}
+
 export class RoomBroken extends Error {
   constructor(readonly room: string, reason: string) { super("room " + room + " 账本损坏: " + reason); }
 }
@@ -68,6 +75,13 @@ export interface RoomStore {
   /** 读一个归档 room 的完整账本 (异步解压, 折成状态), **不恢复、不进缓存** —— 调用方用完即丢 (room_search 逐个扫冷账本)。
    *  没归档 / 读不出 / 账本损坏 = undefined。不做 sha 校验 (只读; 校验在恢复那一步)。 */
   readArchived: (id: string) => Promise<RoomState | undefined>;
+  // ── 节点副本 (阶段 2 步骤 4; 没给 isReplica = 没有副本, 下面两个对任何 id 都抛) ──
+  /** 下行写入口: 把中枢推来的 op 原样追加进副本 room (不过 ReplicaReadonly 闸, 不进绑定索引)。不是副本 id = 抛。 */
+  appendDownlink: (id: string, ops: readonly RoomOp[]) => RoomState;
+  /** 丢掉一个副本 room 的本地文件与缓存 (from 不连续时从 0 重拉)。不是副本 id = 抛。 */
+  resetReplica: (id: string) => void;
+  /** 读账本里第 n 个 op 之后的全部 op (op 序号 1 起, 与 RoomState.rev 同口径); 没有这个 room = []。中枢下行用。 */
+  opsAfter: (id: string, n: number) => RoomOp[];
 }
 
 export interface RoomStoreOpts {
@@ -75,6 +89,10 @@ export interface RoomStoreOpts {
   archiveDir?: string;
   /** boot 自愈 / 恢复的日志 (缺省 console)。 */
   log?: (msg: string, extra?: Record<string, unknown>) => void;
+  /** 这个 id 是不是节点上的副本 room (热读)。是 = 本地 append 抛 ReplicaReadonly、boot 不进绑定索引。 */
+  isReplica?: (id: string) => boolean;
+  /** 每次落盘成功之后 (任何写口, 含下行) —— 中枢 pull 长轮询据此唤醒。抛错不影响写入。 */
+  onAppend?: (id: string, ops: readonly RoomOp[]) => void;
 }
 
 const gzipP = promisify(gzip);
@@ -121,6 +139,10 @@ export const openRoomStore = (dir: string, opts: RoomStoreOpts = {}): RoomStore 
   mkdirSync(dir, { recursive: true });
   const note = opts.log ?? ((msg: string, extra?: Record<string, unknown>) => console.warn("[rooms] " + msg, extra ?? ""));
   const arcDir = opts.archiveDir;
+  const isReplica = (id: string): boolean => opts.isReplica?.(id) ?? false;
+  const appended = (id: string, ops: readonly RoomOp[]): void => {
+    try { opts.onAppend?.(id, ops); } catch (e) { note("onAppend 回调失败 (不影响写入)", { room: id, err: errMsg(e) }); }
+  };
   // 先自愈再建任何索引: 半完成的归档 / 恢复在这里收拾成「原文件 / gz + 索引行」恰有其一。
   let arcIdx: ArchiveIndex = { version: 1, rooms: {} };
   if (arcDir) {
@@ -153,6 +175,7 @@ export const openRoomStore = (dir: string, opts: RoomStoreOpts = {}): RoomStore 
     const problems: string[] = [];
     let folded = 0;
     for (const id of ids().sort()) {
+      if (isReplica(id)) continue; // 副本的 bind 行是中枢的绑定, 不是本机的路由 (副本照常懒加载)
       let ops: RoomOp[];
       try {
         ops = parseJournal(id, readFileSync(fileOf(id), "utf8"));
@@ -326,6 +349,7 @@ export const openRoomStore = (dir: string, opts: RoomStoreOpts = {}): RoomStore 
   };
 
   const append = (id: string, ops: readonly RoomOp[]): RoomState => {
+    if (isReplica(id)) throw new ReplicaReadonly(id);
     const st = load(id) ?? emptyRoom(id);
     if (!ops.length) return st;
     if (ops.some((o) => o.room !== id)) throw new Error("append: op.room ≠ " + id);
@@ -338,10 +362,39 @@ export const openRoomStore = (dir: string, opts: RoomStoreOpts = {}): RoomStore 
     }
     cache.set(id, st);
     indexRoomHash(byHash, collided, roomHash(id), id);
+    appended(id, ops);
     return st;
   };
 
+  const appendDownlink = (id: string, ops: readonly RoomOp[]): RoomState => {
+    if (!isReplica(id)) throw new Error("appendDownlink: " + id + " 不是副本 room");
+    const st = load(id) ?? emptyRoom(id);
+    if (!ops.length) return st;
+    if (ops.some((o) => o.room !== id)) throw new Error("appendDownlink: op.room ≠ " + id);
+    write(id, ops);
+    ops.forEach((o) => applyOp(st, o));
+    cache.set(id, st);
+    indexRoomHash(byHash, collided, roomHash(id), id);
+    appended(id, ops);
+    return st;
+  };
+
+  const resetReplica = (id: string): void => {
+    if (!isReplica(id)) throw new Error("resetReplica: " + id + " 不是副本 room");
+    try { unlinkSync(fileOf(id)); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+    cache.delete(id);
+    broken.delete(id);
+  };
+
+  const opsAfter = (id: string, n: number): RoomOp[] => {
+    if (!load(id)) return [];
+    return parseJournal(id, readFileSync(fileOf(id), "utf8")).slice(Math.max(0, n));
+  };
+
   return {
+    appendDownlink,
+    resetReplica,
+    opsAfter,
     get: load,
     ensure: (id, open) => load(id) ?? append(id, [{ op: "open", room: id, ...open }]),
     append,

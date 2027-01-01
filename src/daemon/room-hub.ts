@@ -50,7 +50,7 @@ export interface HubPorts {
   log?: Logger;
   now?: () => number;
   /** uid → 现在的 target 与名字 (投递 / 渲染那一刻现查)。 */
-  /** remote = 远端成员 (住在别的节点, 中枢没有它的 pane): 泵不贴、不写 seen、不冷启动 (经链路转发是步骤 4)。 */
+  /** remote = 远端成员 (住在别的节点, 中枢没有它的 pane): 泵不贴、不写 seen、不冷启动 (下行与投递在节点侧, daemon/node-feed.ts)。 */
   wizardOf: (uid: string) => { target: string; name: string; parentUid?: string; remote?: { node: string; linkUp: boolean } } | undefined;
   /** 名字渲染: wizard → .名字, 人 → userid (或人名), daemon → corps。 */
   nameOf: (w: Who) => string;
@@ -120,6 +120,15 @@ export interface HubPorts {
   /** 这个 target 是不是被显式结束过 (WizardRecord.endedAt): 区分 gone 的原因
    *  (ended / no-session), 写进投递账与 undelivered 文案。 */
   endedOf?: (target: string) => boolean;
+  /** 节点上的副本 room (阶段 2 步骤 4; 中枢 room 的只读副本, 行与 wake 由中枢 judge 写好): 不给 = 没有副本 (中枢 / 单机)。
+   *  副本 room 照本地规则投递 (用行上的 wake, 不重判); 投递成功不写本地 seen, 改 reportSeen (发 seen 帧 + 内存覆盖层 seenFloor 挡重投,
+   *  直到中枢写的 seen op 下行); 本文件里会写系统行的扫描 (判忙告警 / undelivered / after 补唤醒) 一律跳过副本 —— 副本的系统行由中枢写。 */
+  replica?: {
+    is: (room: string) => boolean;
+    /** 已报未回的 seen (没有 = undefined); 有效游标 = max(副本 seen, 它)。 */
+    seenFloor: (uid: string, room: string) => number | undefined;
+    reportSeen: (uid: string, room: string, seq: number) => void;
+  };
 }
 
 interface AfterScan { closed?: readonly string[]; fake?: boolean; only?: readonly string[] }
@@ -181,6 +190,8 @@ export const createRoomHub = (p: HubPorts) => {
   const backoffMsOf = (attempts: number): number => Math.min(DELIVERY_FAIL_BASE_MS * 2 ** Math.max(0, attempts - 1), DELIVERY_FAIL_MAX_BACKOFF_MS);
 
   const state = (room: string): RoomState | undefined => p.store.get(room);
+  const isReplica = (room: string): boolean => p.replica?.is(room) ?? false;
+  const seenFloorOf = (uid: string, room: string): number => p.replica?.seenFloor(uid, room) ?? 0;
   const stat = (row: EventRow): void => { try { p.stat?.([row]); } catch { /* 埋点不拦主流程 */ } };
   const closedHook = (): void => { try { p.onClosed?.(); } catch (e) { p.log?.warn({ err: (e as Error).message }, "room: onClosed 失败 (不影响 append)"); } };
 
@@ -201,6 +212,8 @@ export const createRoomHub = (p: HubPorts) => {
   const append = (room: string, d: Draft, extra: Partial<JudgeCtx> = {}, opts: { noMirror?: boolean; dry?: boolean } = {}): Verdict => {
     const s = state(room);
     if (!s) return { ok: false, status: 400, reason: "没有这个 room: " + room };
+    // 节点上的副本 room: 本地一律不写 (上行写是步骤 5)。在 judge 之前拒, 不做懒建 / 不算预算。
+    if (isReplica(room)) return { ok: false, status: 409, reason: "replica-readonly: " + room + " 是中枢 room 的只读副本, 本地不能写" };
     // perceptron 的发言权是硬的 (§2.2, 2026-11-23 人定): **一行消息都不写** —— 判决走 perceive op
     // (room_activate), 不进消息记录; 不发言、不派活、不关账。
     if (s.members.get(whoKey(d.author))?.role === "monitor")
@@ -311,6 +324,7 @@ export const createRoomHub = (p: HubPorts) => {
       let s: RoomState | undefined;
       try { s = state(room); } catch { continue; }
       if (!s) continue;
+      if (isReplica(room)) continue; // 副本的 after 补唤醒由中枢写
       for (const d of openDuties(s)) {
         if (!d.after?.length) continue;
         if (o.closed && !d.after.some((id) => o.closed!.includes(id))) continue;
@@ -392,10 +406,11 @@ export const createRoomHub = (p: HubPorts) => {
         if (m.who.kind !== "wizard") continue;
         // 触发行: 原 wake 列表 (游标之后); 或 monitor 判决 assign 在这条人话上开的账 —— 没有 trigger 行,
         // 行本身在未读里就该投; 已经读过的行 (别的唤醒把游标推过去了) 只有「判决晚于它最近一次唤醒批次」时才补投。
+        const seen = Math.max(m.seen, seenFloorOf(m.who.id, room));
         const rows = s.msgs.filter((r) => {
-          if (r.seq > m.seen && r.wake.includes(m.who.id)) return true;
+          if (r.seq > seen && r.wake.includes(m.who.id)) return true;
           const d = assigned.get(r.id)?.find((x) => sameWho(holderOf(s!, x), m.who));
-          return !!d && (r.seq > m.seen || d.at > (m.batches[m.batches.length - 1] ?? 0));
+          return !!d && (r.seq > seen || d.at > (m.batches[m.batches.length - 1] ?? 0));
         });
         if (!rows.length) continue;
         const per = out.get(m.who.id) ?? new Map<string, MsgRow[]>();
@@ -432,7 +447,7 @@ export const createRoomHub = (p: HubPorts) => {
     let hintGiven = false;
     for (const [room, triggers] of rooms) {
       const s = state(room)!;
-      const u = unreadFor(s, who, triggers.map((t) => t.id));
+      const u = unreadFor(s, who, triggers.map((t) => t.id), undefined, seenFloorOf(uid, room));
       const label = p.roomLabel(room);
       const h8 = roomHash(room);
       // 房头: 默认 #hash8 + 一个字标记 (群 / 单 / 私 / 临) —— 全 id 47 字符太贵; 只在 hash 撞车时
@@ -485,7 +500,7 @@ export const createRoomHub = (p: HubPorts) => {
   const deliver = async (uid: string, rooms: Map<string, MsgRow[]>): Promise<void> => {
     const w = p.wizardOf(uid);
     if (!w) return;
-    // 远端成员: 中枢没有它的 pane —— 不探 pane、不贴、不推 seen 游标 (行留着等步骤 4 经链路转给节点), 也不进失败退避 / undelivered。
+    // 远端成员: 中枢没有它的 pane —— 不探 pane、不贴、不推 seen 游标 (行经 pull 下行到节点, 由节点 pump 投递, seen 由节点上报后中枢写), 也不进失败退避 / undelivered。
     if (w.remote) return;
     // 失败退避 / 上限: 这一批里没有任何一行可再试 (全在退避窗口内 / 都已到上限) 就直接返回,
     // 不探 pane、不重复投递、不刷 warn / delivery.jsonl。新行到来是新的 key (attempts=0) → 立刻可试。
@@ -565,7 +580,7 @@ export const createRoomHub = (p: HubPorts) => {
         escalated.add(uid);
         p.log?.warn({ uid, target: w.target, stuckMs, msgs }, "room: 判忙超时, 强制投递");
         for (const room of rooms.keys()) {
-          if (!state(room)) continue;
+          if (!state(room) || isReplica(room)) continue;
           append(room, {
             author: DAEMON, kind: "system", origin: "daemon",
             text: SYSTEM_HEAD + p.nameOf({ kind: "wizard", id: uid }) + " 判忙已 " + Math.round(stuckMs / 60_000)
@@ -614,7 +629,10 @@ export const createRoomHub = (p: HubPorts) => {
       for (const [room, rows] of rooms) for (const t of rows)
         p.log?.info({ room, msgId: t.id, target: w.target, lagMs: now() - t.at }, "room: delivered"); // O3: 账本行 at → 注入成功 (msgId 同上, 避开 pino 的 msg 键)
       const batchAt = now(); // 同一批跨 room 共用一个 at: 「最近 N 批」按它去重
-      for (const { room, seq } of seen) p.store.append(room, [{ op: "seen", at: batchAt, room, who: { kind: "wizard", id: uid }, seq, batch: true }]);
+      for (const { room, seq } of seen) {
+        if (isReplica(room)) p.replica!.reportSeen(uid, room, seq); // 副本: seen 由中枢写, 这里只上报 + 覆盖层挡重投
+        else p.store.append(room, [{ op: "seen", at: batchAt, room, who: { kind: "wizard", id: uid }, seq, batch: true }]);
+      }
       // 投递事实落盘: 轮终 / reload 之后短 id 还要能反查到是哪一批的哪一行。
       p.deliveryLog?.record(uid, { at: batchAt, rooms: shown });
       uncertain.delete(uid);
@@ -687,7 +705,7 @@ export const createRoomHub = (p: HubPorts) => {
     let wrote = 0;
     for (const [room, rows] of rooms) {
       const s = state(room);
-      if (!s) continue;
+      if (!s || isReplica(room)) continue;
       for (const d of openDuties(s)) {
         if (!sameWho(holderOf(s, d), who) || !rows.some((r) => r.id === d.msg || (r.re ?? []).includes(d.msg))) continue;
         if (s.msgs.some((m) => m.sys === "undelivered" && (m.re ?? []).includes(d.msg) && m.text.includes(uid))) continue;
@@ -846,7 +864,7 @@ export const createRoomHub = (p: HubPorts) => {
   /** 已提醒过仍未交代 → 给提问者写系统行 (账本里有即不重复)。正文自带 [corps], 镜像不再叠 (roomBubble)。 */
   const escalate = (uid: string, owed: readonly Owed[]): void => {
     const who: Who = { kind: "wizard", id: uid };
-    for (const o of owed.filter((x) => reminded.has(x.key))) {
+    for (const o of owed.filter((x) => reminded.has(x.key) && !isReplica(x.room))) {
       const s = state(o.room)!;
       const done = s.msgs.some((m) => m.sys === "undelivered" && (m.re ?? []).includes(o.msg) && m.text.includes(uid));
       if (done) continue;

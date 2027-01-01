@@ -34,6 +34,8 @@ export interface NodeLinkClientDeps {
   now?: () => number;
   /** 链接配置的轮询间隔 (ms); 测试注入短值。 */
   pollMs?: number;
+  /** hello 里报的各副本游标 (步骤 4; 下行实际以 pull 帧里的游标为准)。 */
+  helloCursors?: (hubId: string) => Record<string, number>;
 }
 
 const ACK_TIMEOUT_MS = 30_000;
@@ -133,7 +135,7 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     });
     w.on("open", () => {
       set({ state: "handshaking" });
-      send({ type: "hello", node: { nodeId: conf!.nodeId, label: conf!.label, corps: deps.version }, seats: seatUids(conf!.hubId) }, (ack) => {
+      send({ type: "hello", node: { nodeId: conf!.nodeId, label: conf!.label, corps: deps.version }, seats: seatUids(conf!.hubId), cursors: deps.helloCursors?.(conf!.hubId) ?? {} }, (ack) => {
         if (ack.type !== "ack") { fail(String(ack.code ?? "hello-refused"), String(ack.reason ?? "hello 没被接受")); return; }
         set({ state: "up", attempts: 0, hubId: typeof ack.hubId === "string" ? ack.hubId : conf!.hubId, owner: typeof ack.owner === "string" ? ack.owner : conf!.owner });
         log.info({ url, nodeId: conf!.nodeId, hubId: status.hubId }, "node link: 已连通");

@@ -15,6 +15,7 @@ import type { Logger } from "pino";
 import { WebSocketServer, type WebSocket } from "ws";
 import { WEB_CLIENT_SUFFIX, header } from "../shared/brand-ids.js";
 import { DAEMON_TOKEN_HEADER, readDaemonToken } from "../shared/daemon-token.js";
+import { frameTimeoutMs } from "../shared/node-replica.js";
 import {
   CLOSE, HANDSHAKES_PER_MIN, LINK_PATH, MAX_FRAME, NONCE_TTL_MS, PING_SEC, judgeHandshake, parseFrame, parseHandshake, rejectResponse,
   remoteAllowed, seqCounter, viaProxy, type Frame, type KeyAnswer, type RejectCode,
@@ -148,7 +149,8 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
     beat.unref();
 
     const forward = async (f: Frame): Promise<void> => {
-      const r = await daemon("POST", "/node/frame", { nodeId, connId: conn.connId, frame: f });
+      // pull 是长轮询 (daemon 挂到有写入 / waitMs): socket 超时放宽到 waitMs + 余量, 其余帧仍 5s。
+      const r = await daemon("POST", "/node/frame", { nodeId, connId: conn.connId, frame: f }, undefined, frameTimeoutMs(f));
       if (!r) {
         send({ type: "error", re: f.seq, code: "hub-down", reason: "中枢 daemon 暂时不可达", retry: true });
         if (f.type === "hello") ws.close(CLOSE.restart, "hub daemon down");

@@ -40,6 +40,8 @@ export interface NodeAttachDeps {
   seat?: (req: SeatReq, node: { nodeId: string; label: string; owner: string }) => SeatAnswer;
   /** hello 的 ack 里带的「中枢视角的已入座」。缺省 = []。 */
   seatsOf?: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }>;
+  /** 下行 (步骤 4; daemon/node-feed.ts): pull 挂起到有写入 / waitMs, seen 由中枢写 op。回的是不带 re 的回答帧。缺省 = 不认 (unknown-type)。 */
+  feed?: () => { pull: (nodeId: string, f: Record<string, unknown>) => Promise<Record<string, unknown>>; seen: (nodeId: string, f: Record<string, unknown>) => Record<string, unknown> } | undefined;
 }
 /** seat.res 的载荷 (不含 type / re / idem, frameRoute 补)。 */
 export type SeatAnswer = { ok: true; uid: string; room: string; name: string; renamed: boolean } | { ok: false; uid: string; room: string; code: string; reason: string };
@@ -257,7 +259,7 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
   };
 
   // POST /node/frame {nodeId, connId, frame} — svr 转来的业务帧 (握手已在 svr 验过; 这里只再认一遍节点仍有效)。
-  // 回 {frames: [...]} (不带 seq, svr 编) 与可选 {close: {code, reason}}。认 hello / detach / seat.req, 其余回 unknown-type (连接不断)。
+  // 回 {frames: [...]} (不带 seq, svr 编) 与可选 {close: {code, reason}}。认 hello / detach / seat.req / pull / seen, 其余回 unknown-type (连接不断)。
   const frameRoute: Handler = async (req, res) => {
     if (brokenReply(res)) return;
     const b = await readJson(req);
@@ -294,6 +296,14 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
       reply(res, 200, { frames: [{ type: "seat.res", re, ...idem, ...ans }] });
       return;
     }
+    const feed = type === "pull" || type === "seen" ? deps.feed?.() : undefined;
+    if (feed && type === "pull") {
+      // 长轮询: 最多挂 waitMs (≤20s); svr 对 pull 放宽了 socket 超时 (frameTimeoutMs)。
+      const ans = await feed.pull(nodeId, f as Record<string, unknown>);
+      reply(res, 200, { frames: [{ ...ans, re }] });
+      return;
+    }
+    if (feed && type === "seen") { reply(res, 200, { frames: [{ ...feed.seen(nodeId, f as Record<string, unknown>), re }] }); return; }
     reply(res, 200, { frames: [{ type: "error", re, code: "unknown-type", reason: `中枢不认识帧类型 ${type || "(空)"}`, retry: false }] });
   };
 

@@ -87,7 +87,9 @@ import { isWebRoom, parseWebRoom, webShownTitle } from "../shared/web-room.js";
 import { createWebChat, receiptFor, type WebChat } from "./web-chat.js";
 import { createNodeAttach } from "./node-attach.js";
 import { createNodeLinkClient } from "./node-link-client.js";
-import { createHubSeat, createNodeSeat } from "./node-seat.js";
+import { createHubSeat, createNodeSeat, readNodeSeats } from "./node-seat.js";
+import { createHubFeed, type HubFeed } from "./node-feed.js";
+import { createNodeDownlink, openReplicaTable, type NodeDownlink } from "./node-replica.js";
 import { dropUnseatedRemoteJoins, isNodeTarget, mentionRoute, REMOTE_INVITE_REFUSAL, REMOTE_MENTION_NOTE, REMOTE_OP_REFUSAL } from "../shared/node-seat.js";
 import { accountOfRoomId, transportOfRoomId } from "../shared/room-kind.js";
 import { packageVersion } from "../shared/skill-sync.js";
@@ -564,6 +566,9 @@ const main = async (): Promise<void> => {
   // 中枢侧节点接入 (阶段 2): 入网码表 (与网页登录码是两张表) + nodes.json 登记; 只依赖配置, 不等 room 块。路由在 guarded 定义处注册。
   // 入座 (步骤 3) 要名册与 room 块: 建好后回填; 之前来的 seat.req 如实回「没就绪」。
   let hubSeat: { seat: NonNullable<Parameters<typeof createNodeAttach>[0]["seat"]>; seatsOf: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }> } | undefined;
+  // 下行 (步骤 4): 中枢的 pull / seen 处理 (room 块里建好回填; 之前来的 pull 回 unknown-type, 节点退避后再拉) 与节点的拉取循环。
+  let hubFeed: HubFeed | undefined;
+  let nodeDownlink: NodeDownlink | undefined;
   const nodeAttach = createNodeAttach({
     cfg: () => cfg, log: log.child({ mod: "nodes" }),
     notify: (issuer, md) => {
@@ -574,11 +579,12 @@ const main = async (): Promise<void> => {
     },
     seat: (req, node) => hubSeat ? hubSeat.seat(req, node) : { ok: false, uid: req.uid, room: req.room, code: "not-seatable", reason: "中枢的名册 / room 还没就绪, 稍后重试" },
     seatsOf: (nodeId) => hubSeat?.seatsOf(nodeId) ?? [],
+    feed: () => hubFeed,
   });
   // 节点侧链路客户端 (阶段 2): 有 <stateDir>/node-link.json (corps attach 写) 就外拨中枢 svr; 没有 = off, 什么都不做。
-  const nodeLink = createNodeLinkClient({ cfg: () => cfg, log: log.child({ mod: "node-link" }), version: packageVersion() });
+  const nodeLink = createNodeLinkClient({ cfg: () => cfg, log: log.child({ mod: "node-link" }), version: packageVersion(), helloCursors: (hubId) => nodeDownlink?.cursors(hubId) ?? {} });
   /** `/status` 的节点两段: nodeLink = 本机作为节点外拨的状态, nodes = 本机作为中枢的登记数与在线链路 (svr 报来的)。 */
-  const nodeStatus = (): Record<string, unknown> => ({ nodeLink: nodeLink.status(), nodes: nodeAttach.statusView() });
+  const nodeStatus = (): Record<string, unknown> => ({ nodeLink: { ...nodeLink.status(), ...(nodeDownlink ? { downlink: nodeDownlink.status() } : {}) }, nodes: { ...nodeAttach.statusView(), ...(hubFeed ? { pulling: hubFeed.waiting() } : {}) } });
   let roomIdsOf: (() => string[]) | undefined;
   let rememberBubble: ((msgid: string, frame: unknown, expires: number) => void) | undefined;
   /** 落行后给人话挂一张持句柄的占位卡 (room 块里回填; 见 heldWindowOf)。 */
@@ -901,7 +907,7 @@ const main = async (): Promise<void> => {
   // 节点侧: `corps detach` 经这里先通知中枢 (链路通着时) 再删本地链接与钥匙; `corps attach` 写完配置后点一下 /node/link/poll 立即外拨。
   http.register("POST /node/detach", guarded(async (_req, res) => json(res, 200, { ok: true, ...(await nodeLink.detach()) })));
   // `corps seat <成员> <room>` (节点侧): 本地自由成员经链路请中枢入座, 中枢定名后就地改名。
-  const nodeSeat = createNodeSeat({ wizards: () => wizardStore(), link: nodeLink, stateDir: () => cfg.daemon.stateDir, log: log.child({ mod: "node-link" }) });
+  const nodeSeat = createNodeSeat({ wizards: () => wizardStore(), link: nodeLink, stateDir: () => cfg.daemon.stateDir, log: log.child({ mod: "node-link" }), replica: () => nodeDownlink });
   http.register("POST /node/seat", guarded(async (req, res) => {
     const b = ((await readBody(req)) ?? {}) as { name?: unknown; room?: unknown };
     const r = await nodeSeat.seat(String(b.name ?? ""), String(b.room ?? ""));
@@ -1687,11 +1693,18 @@ const main = async (): Promise<void> => {
     // (daemon/room-hub.ts), 唤醒按 seen 游标重算, 镜像按 §3a 一条规则。旧的路由 /
     // 事件表这一步还并行活着 (B/C 节再拆), 这里只把新面接上。
     const roomsDir = roomsDirOf(cfg.daemon.stateDir);
+    // 节点副本表 (阶段 2 步骤 4): 表里的 id 是中枢 room 的只读副本 —— RoomStore 拒本地 append, 只有下行写口能写。
+    const replicaTable = openReplicaTable(cfg.daemon.stateDir, log.child({ mod: "node-link" }));
     const roomStore = openRoomStore(roomsDir, {
+      isReplica: replicaTable.is,
+      // 任何落盘 (本地写 / 下行) 之后叫醒挂着的 pull (中枢侧; 没有节点在拉时是空操作)。
+      onAppend: (id) => hubFeed?.notify(id),
       archiveDir: roomsArchiveDirOf(cfg.daemon.stateDir),
       log: (msg, extra) => log.info({ mod: "room", ...(extra ?? {}) }, "room-archive: " + msg),
     });
     roomOfHashHook = (h) => roomStore.roomByHash(h);
+    /** 本机自己的 room (去掉节点副本): 会写系统行的扫描器 (看门狗 / 逾期 / stale-gc / tidy) 只扫这些 —— 副本 room 的系统行由中枢写。 */
+    const localRoomIds = (): string[] => roomStore.ids().filter((id) => !replicaTable.is(id));
     chatOwnerHook = (k, alive) => chatOwnerIn(roomStore, k, alive);
     roomHostsOfChannel = (topic) => [...new Set([...topicRoomsOf(cfg, topic, roomStore.ids()), ...postsOfChannel(cfg, topic).filter((b) => roomStore.ids().includes(b))])]
       .flatMap((r) => {
@@ -2098,6 +2111,12 @@ const main = async (): Promise<void> => {
       },
       onClosed: () => { settleLeads(); void bubbles.sweep(); },
       replyHintWindow: () => cfg.rooms?.replyHint?.window ?? 10,
+      // 节点副本 room: 照行上的 wake 投递, seen 改上报中枢 (覆盖层挡重投), 系统行扫描跳过。
+      replica: {
+        is: replicaTable.is,
+        seenFloor: (uid, room) => nodeDownlink?.seenFloor(uid, room),
+        reportSeen: (uid, room, seq) => nodeDownlink?.reportSeen(uid, room, seq),
+      },
       tailOf: (target, triggers) => humanWakeTail({ ...wakeTailPorts(cfg, m), postNameDue: (t, r) => postNameDueFor?.(t, r) === true, markPostNamed: (r) => postNameMark?.(r), roomNameDue: (t, r) => roomNameDueFor?.(t, r) === true, markRoomNamed: (r) => roomNameMark?.(r) }, target, triggers),
       // 感知懒建 (2026-11-24): 人话需要感知而本 room 还没有 perceptron 时, append 先建再判 (见 ensurePerceptron)。
       ensurePerceptron: (room: string) => { ensurePerceptron(room); },
@@ -3869,7 +3888,7 @@ const main = async (): Promise<void> => {
     const monitorFallback = createMonitorFallback({
       log: roomLog,
       cfg: () => ({ ...MONITOR_FALLBACK_DEFAULTS, ...(cfg.rooms?.monitorFallback ?? {}) }),
-      rooms: () => roomStore.ids().map(roomState).filter((x): x is RoomState => !!x),
+      rooms: () => localRoomIds().map(roomState).filter((x): x is RoomState => !!x),
       targetOf: (uid) => roomWizardOf(uid)?.target,
       paneOf: (target) => watchedPaneOf(m.hasAttach(target), m.sessionInfo(target)?.tmuxPane),
       served: (pane) => servedListOf(pane),
@@ -3963,7 +3982,7 @@ const main = async (): Promise<void> => {
         return w ? { target: w.target, name: w.name, paneId: watchedPaneOf(m.hasAttach(w.target), m.sessionInfo(w.target)?.tmuxPane) } : undefined;
       },
       isBusy: (target) => m.isBusy(target),
-      rooms: roomStore.ids,
+      rooms: localRoomIds,
       stateOf: roomState,
       // pane 不在了、会话绑定还在 → 落一条 trigger 行把它叫起来 (2026-11-24): 泵投递时
       // injectText 探活 gone 会 --resume 重生 pane 再贴。不开预算、不判分身结束。
@@ -4116,7 +4135,7 @@ const main = async (): Promise<void> => {
     const staleGc = createStaleGc({
       log: roomLog, now: () => Date.now(),
       thresholds: () => ({ minIdleMin: cfg.rooms?.staleGc?.minIdleMin ?? 1440, humanWaitMin: cfg.rooms?.staleGc?.humanWaitMin ?? 1440 }),
-      rooms: roomStore.ids, stateOf: roomState, append: (room, d, extra, opts) => hub.append(room, d, extra, opts),
+      rooms: localRoomIds, stateOf: roomState, append: (room, d, extra, opts) => hub.append(room, d, extra, opts),
       wizardOf: roomWizardOf, nameOf: roomNameOf,
       // 远端成员一律当忙 (跳过): 断链 = 不知道它在不在干, 断链永不自动收账; 链路通时由节点上报忙闲是步骤 4 的事。
       isBusy: async (uid) => { const rec = roomWizardOf(uid); return rec ? (rec.remote ? true : await m.isBusy(rec.target)) : false; },
@@ -4226,7 +4245,7 @@ const main = async (): Promise<void> => {
     const overdue = createOverdueScan({
       log: roomLog, now: () => Date.now(),
       thresholds: () => ({ remindMin: cfg.rooms?.overdue?.remindMin ?? 30, groupMin: cfg.rooms?.overdue?.groupMin ?? 120, backoff: cfg.rooms?.overdue?.backoff, maxReminds: cfg.rooms?.overdue?.maxReminds, humanMaxReminds: cfg.rooms?.overdue?.humanMaxReminds, humanCloseMin: cfg.rooms?.overdue?.humanCloseMin ?? 0, zombieMin: cfg.rooms?.overdue?.zombieMin ?? 1440 }),
-      rooms: roomStore.ids, stateOf: roomState, append: (room, d, extra) => hub.append(room, d, extra),
+      rooms: localRoomIds, stateOf: roomState, append: (room, d, extra) => hub.append(room, d, extra),
       wizardOf: roomWizardOf, nameOf: roomNameOf, roomLabel,
       externalOf: (w) => {
         const name = extNameOf(w);
@@ -4269,7 +4288,7 @@ const main = async (): Promise<void> => {
       if (!wizards.all().length) return;
       const now = Date.now();
       const ctx = { now, settleMs: (cfg.rooms?.tidy?.settleMin ?? 360) * 60_000, graceMs: 10 * 60_000, known: (uid: string) => !!wizards.byUid(uid) };
-      roomStore.ids().flatMap((id) => {
+      localRoomIds().flatMap((id) => {
         const s = roomState(id);
         const drops = s ? selectTidy(s, ctx) : [];
         return drops.length && s ? [{ s, drops }] : [];
@@ -4423,6 +4442,7 @@ const main = async (): Promise<void> => {
      *  postNamePart); 不单独唤醒领主。该不该挂 = postNameDue (无显式 title / 自动短名 / 没提示过 / 已有文字)
      *  ∧ 是频道帖 ∧ 频道有监控领主 ∧ 被唤醒的恰是这个帖子的领主。引导期 / 存量帖不特殊处理: 下一次领主被人话唤醒时同一条惰性路径。 */
     postNameDueFor = (target, room) => {
+      if (replicaTable.is(room)) return false; // 节点副本: 起名是中枢的事 (去重标记也落不进只读副本, 不挡就每次唤醒都重提)
       const s = roomState(room);
       if (!s || !postNameDue(s) || !postRefOf(cfg, room)?.post) return false;
       const key = channelKeyOf(cfg, room);
@@ -4445,6 +4465,7 @@ const main = async (): Promise<void> => {
      *  ∧ target 是本 room 可改名的 wizard 成员 (monitor / 已结束 / 外部接待除外, 与 /room/name 的拒绝面同口径)。
      *  存量无名 room 与频道帖同一条惰性路径: 下一次被消息唤醒时提示一次。 */
     roomNameDueFor = (target, room) => {
+      if (replicaTable.is(room)) return false; // 同上: 副本 room 不提示起名
       const s = roomState(room);
       if (!s || !roomNameDue(s)) return false;
       const kind = roomKindOf(s);
@@ -4506,7 +4527,7 @@ const main = async (): Promise<void> => {
       if (!topicId) return;
       // 坐最前 (同 config_set 写频道表 / 换绑): 话题 room 若早有别的 founder (飞书话题群在引导上线前由全局领主接待过),
       // 追加在末尾换不了 host。引导已在 guideSettleRoom 里交接过的 room 是「已在座」, 一个字节都不写。
-      const seats = reseatChannelHosts({ cfg, store: wizards, stateOf: roomState, roomIds: roomStore.ids, write: (room, ops) => { hub.write(room, ops); }, path: ["wrc", "channel", "steward", topicId] });
+      const seats = reseatChannelHosts({ cfg, store: wizards, stateOf: roomState, roomIds: localRoomIds, write: (room, ops) => { hub.write(room, ops); }, path: ["wrc", "channel", "steward", topicId] });
       roomLog.info({ room: base, topicId, rooms: seats.length }, "onboarding: 频道交出领主 (每个 topic room 一个分身)");
     };
     /** 引导收尸 (绑定后): 工具调用已经回成功, 等它这一轮结束 (或 60s 上限) 再 kill + drop ——
@@ -4542,6 +4563,20 @@ const main = async (): Promise<void> => {
         operatorsOf: (room) => operatorsOf(cfg, transportOfRoomId(room) ?? "", accountOfRoomId(room)),
       });
       hubSeat = { seat: hs.seat, seatsOf: (nodeId) => hs.seatsOf(nodeId, roomStore.ids) };
+      // 中枢下行: pull 按游标回本节点已入座 room 的账本 op (挂起等 onAppend), seen 由中枢写 op。
+      hubFeed = createHubFeed({
+        ids: roomStore.ids, opsAfter: roomStore.opsAfter, roomState, remotes: () => wizards.all(),
+        write: (room, ops) => { hub.write(room, ops); }, log: log.child({ mod: "nodes" }),
+      });
+      // 节点拉取循环: 链路 up 就常挂一个 pull; 没有 node-link.json 时链路一直 off, 循环只看内存状态。
+      nodeDownlink = createNodeDownlink({
+        link: nodeLink, table: replicaTable, get: (room) => roomStore.get(room), // 不经 roomState: 坏副本要抛出来, 由下行丢掉重拉
+        appendDownlink: (room, ops) => { roomStore.appendDownlink(room, ops); },
+        resetReplica: (room) => roomStore.resetReplica(room),
+        seatedRooms: (hubId) => Object.values(readNodeSeats(cfg.daemon.stateDir)).filter((x) => x.hubId === hubId).flatMap((x) => x.rooms),
+        kick: () => hub.kick(), log: log.child({ mod: "node-link" }),
+      });
+      nodeDownlink.start();
     }
     roomIdsOf = roomStore.ids;
     rememberBubble = rememberBubbleFrame;
@@ -4603,7 +4638,7 @@ const main = async (): Promise<void> => {
     };
     try {
       const rep = repairStewardInstances({
-        store: wizards, rooms: roomStore.ids(), stateOf: roomState,
+        store: wizards, rooms: localRoomIds(), stateOf: roomState,
         write: (room, ops) => { hub.write(room, ops); },
         rewriteBindings: (aliases) => rewriteStewardBindings(cfg, sourcePath, aliases),
         boundClassOf: (room) => boundClassOf(room) || channelClassOf(room),
@@ -4611,13 +4646,13 @@ const main = async (): Promise<void> => {
       if (rep.rebound || rep.rooms || rep.renamed.length) classLog.info({ ...rep }, "steward instances repaired (per-room)");
       // 自愈只写成员, 起不了会话: 直绑 room 里「记录在、pane 没有」的领主分身这里补起。
       // 幂等 (有 pane 的不收); 管存量恢复 (频道那个 OliveBrown-2) 与今后任何 pane 丢失的漂移。
-      const spawn = unspawnedStewards({ store: wizards, rooms: roomStore.ids(), stateOf: roomState,
+      const spawn = unspawnedStewards({ store: wizards, rooms: localRoomIds(), stateOf: roomState,
         boundClassOf, hasPane: (t) => m.hasMirrorTarget(t) });
       for (const target of spawn) spawnStewardPane(target);
       if (spawn.length) classLog.info({ spawn }, "steward panes spawned at boot (记录在, pane 没有)");
       // 已绑定频道的 topic room 一个 host 都没有 (绑完就崩 / 老数据): 补本 room 的分身。存档频道
       // room (chat:<topic_id>, 不再收入站) 不补座。
-      for (const room of roomStore.ids()) {
+      for (const room of localRoomIds()) {
         const ref = threadRefOf(cfg, room);
         if (!ref?.post || !(cfg.wrc.channel.steward ?? {})[ref.channel]) continue;
         const s = roomState(room);
@@ -6796,6 +6831,7 @@ const main = async (): Promise<void> => {
   let shuttingDown = false;
   const shutdown = async (signal: string): Promise<void> => {
     nodeLink.stop();
+    nodeDownlink?.stop();
     if (shuttingDown) return;
     shuttingDown = true;
     log.info({ signal }, "shutdown signal");

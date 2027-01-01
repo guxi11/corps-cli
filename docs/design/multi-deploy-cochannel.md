@@ -521,9 +521,9 @@ GET /node/link
 | `detach` | N→H | (无) | `ack`, 随后中枢以 `1000` 关 | 节点主动退出 (`corps detach`): 经已验签的链路来, 中枢据此撤销本节点 (等同 `corps node revoke`); 链路不通时节点只删本地并提示运营者 revoke |
 | `pull` | N→H | `cursors: {[room]: n}` (节点各副本已抄到的 op 序号, A.3) · `waitMs?` (≤ 20000, 缺省 20000) | `rows` | 下行是**节点发起的长轮询** (步骤 4 定稿): 中枢 daemon 没有推给 svr 的通道 (svr 是它 socket 的客户端), 长轮询保住「一问一答」, 也自带背压 —— 节点抄完上一批才要下一批。节点同一时刻只挂一个 `pull`; `waitMs` 必须小于回答超时 30s |
 | `rows` | H→N | `rooms: [{room, from, ops: RoomOp[], rev, gone?}]` · `more?: boolean` | — | 回 `pull`。中枢对本节点**已入座的 room** (它名下任一远端记录是成员) 给 `n+1` 起的账本 op, 原样 (与账本行同一 JSON); `from` = `ops[0]` 的 op 序号, `rev` = 该 room 当前总 op 数。新入座的 room 游标按 0 从头给。都没有新 op 就挂着等, 任一入座 room 有写入或 `waitMs` 到点才回 (可为空)。一次至多 1000 op / 512 KiB, 截断时 `more: true`, 节点立刻再 `pull`。`cursors` 里已不再入座的 room (离座 / 被移出) 回 `gone: true` (先把离座那条 op 给完), 节点冻结该副本、不再拉 |
-| `seen` | N→H | `idem` · `uid` · `room` · `seq` (读到的 msg seq) | `ack` 或 `error` | 节点 pump 把副本 room 的行贴进远端成员 pane 之后回报; 中枢校验 uid 是本节点的入座成员、room 已入座、`seq` ≤ 该 room 最大 seq 且不回退, 再由中枢写 `seen` op (它随后照常下行)。中枢写的那条下来之前, 节点 pump 用内存里的「已报未回」覆盖层挡重投 |
+| `seen` | N→H | `idem` · `uid` · `room` · `upTo` (读到的 msg seq) | `ack` (重发同一值带 `dup: true`) 或 `error` (`not-seated` / `room-unknown` / `seen-ahead` / `seen-regress` / `bad-request`, 均 `retry: false`) | 节点 pump 把副本 room 的行贴进远端成员 pane 之后回报; 中枢校验 uid 是本节点的入座成员、room 已入座、`upTo` ≤ 该 room 最大 seq 且不回退, 再由中枢写 `seen` op (它随后照常下行)。**字段名是 `upTo` 不是 `seq`** (步骤 4 实测改, 2027-01-01): `seq` 是公共帧序号, 链路客户端发帧时会覆盖同名载荷 —— 初稿写成 `seq`, 同机实测里读到的 3 到中枢变成帧序号 14 被拒。中枢写的那条下来之前, 节点 pump 用内存里的「已报未回」覆盖层挡重投 |
 | `write` | N→H | `idem` · `room` · `as` (作者 uid) · `kind: "say" \| "reply"` · `draft` (MCP 路由已解析好的显式字段: `text` / `re` / `status` / `to` / `for` / …) | `write.res` | 上行 (步骤 5): 远端成员对副本 room 的写。中枢校验 `as` 是本节点在该 room 入座的成员, **作者一律按 `as` 重写** (草稿里自带的 author / origin / sys / silent 之类特权字段丢掉), 再走 `hub.append` —— judge / 镜像 / 唤醒与本地成员同一条路。按 `(nodeId, idem)` 去重 (A.3)。步骤 5 只开 `say` (无 `file`) 与 `reply`, 其余 op 在节点路由层对副本 room 直接拒 `replica-readonly` |
-| `write.res` | H→N | `idem` · `ok` · 成功时 `id` / `seq` / `duplicate?` / `note?` · 失败时 `status` (judge 的 HTTP 码) / `reason` | — | 节点 MCP 路由把它原样翻成给成员的回包; 行本身随后经 `rows` 下行进副本 (节点不在副本上先写) |
+| `write.res` | H→N | `idem` · `ok` · 成功时 `id` / `msgSeq` (行的 msg seq; 同 `seen.upTo` 的理由, 不叫 `seq`) / `duplicate?` / `note?` · 失败时 `status` (judge 的 HTTP 码) / `reason` | — | 节点 MCP 路由把它原样翻成给成员的回包; 行本身随后经 `rows` 下行进副本 (节点不在副本上先写) |
 
 后续步骤预计再占的名 (不在 v1 契约内, 加了也不升版本 —— 未知 type 本来就不断连): `status` (忙闲 / parked 上报, 步骤 6)、`card.send` / `card.click` / `card.update` (步骤 7)、`leave` (离座, 步骤 8)。
 
@@ -560,6 +560,14 @@ GET /node/link
 - **下行写入口**: 节点收到 `rows` 后按 `from` 校验 (≠ 本地 `n+1` 就丢掉该副本、`n=0` 重拉), 原样追加这些 op, 推进 `n`, 再 kick 节点 pump。
 - **节点 pump**: 副本 room 的行照本地规则算谁该醒 (用中枢 judge 写在行上的 `wake`, 节点不重判); 投递成功后**不在副本上写 seen**, 改发 `seen` 帧, 并把 `(uid, room) → seq` 记进内存覆盖层挡重投, 直到中枢写的 seen op 下行; uncertain 不回报, 节点本地重投并标「可能已读」(§6.1 同语义)。
 - **节点扫描器排除副本**: overdue / stale-gc / watchdog / after-reconcile / 判忙告警 / undelivered 这些会写系统行的扫描只扫本地 room, 副本 room 的系统行一律由中枢写。
+- **步骤 4 落地与上面的出入 (2027-01-01, `.MayaPrice0`)**:
+  - **游标真值是副本文件的 op 数** (fold 出的 `RoomState.rev`, 与追加同一次 fsync), `node-replicas.json` 里的 `n` 只是镜像 —— 先写表再写文件或反过来, 崩在两步之间都会让两者不一致, 以文件为准才不会重抄 / 漏抄。表里另记 `hubId` 与 `frozen` (gone 之后冻结; 再次 `corps seat` 同一 room 解冻)。
+  - **中枢 pull 的唤醒**: `RoomStore` 加 `onAppend` 回调 (任何写口落盘之后), 挂起的 pull 在「挂起时已入座 / 游标里报过的 room」或「此刻有本节点成员的 room」有写入时醒 —— 成员表每次现算: 入座时远端记录与 join 同一拍新建, 挂起那一刻拍的快照里还没有它 (实测踩过, 新入座要等满 20s)。整个 pull 一只墙钟定时器。svr 转 pull 的 socket 超时 = `waitMs + 5s`, 其它帧仍 5s。
+  - **游标超前** (节点 n > 中枢 rev, 中枢账本不是它抄的那份): 中枢从 op 1 重给, 节点按 from 不连续丢副本重拉。截断至少给一个 op (单个 > 512 KiB 的 op 不卡死下行)。
+  - **副本拒写在两层**: `RoomStore.append` 抛 `ReplicaReadonly` (兜底), `room-hub.append` 在 judge 前先回 `409 replica-readonly` (MCP 调用方拿到的是正常拒绝而非 500)。另外排除副本的还有: 看门狗 / 逾期 / stale-gc / tidy / perceptron 兜底 / 频道领主自愈 (boot) 的 room 列表, room-hub 的 after 补唤醒 / 判忙告警 / undelivered / 轮终告状, 以及起名提示 (`roomNameDueFor` / `postNameDueFor`: 去重标记落不进副本, 不挡就每次唤醒都重提)。boot 绑定索引不读副本 (副本里的 bind 是中枢的路由)。
+  - **节点 pull 出错**: `unknown-type` (中枢不认 pull) 30s 后再问, 其余 (`hub-down` 等) 2s 退避。`hello.cursors` 照报, 但下行以每个 `pull` 里的游标为准。
+  - **seen 覆盖层只在内存**: 节点 daemon 重启 = 已报未回的几条丢掉, 那几行会再投一次 (不带「可能已读」); 持久化随步骤 5 的 `node-outbox.jsonl` 一起做。链路断着时 seen 留在覆盖层, 每轮 pull 前把 10s 没回 ack 的重发。
+  - **节点上中枢成员的名字显示成 uid** (`.w239…`): 节点名册里没有中枢成员, 渲染回落 uid; 名册快照是 §8.2「混合」类, 随步骤 5。
 - **上行幂等的落盘**: 中枢 `<stateDir>/state/node-idem.jsonl` (每行 `{nodeId, idem, sha, verdict, at}`, 启动时读入内存、只留 7 天, 超过 7 天的在下次启动时整理掉)。节点 `<stateDir>/node-outbox.jsonl`: 先落 `{idem, frame}` 再发, 收到 `write.res` / `seen` 的回答才删; 重连后按序重发同一个 `idem`。
 - **上行时 MCP 调用怎么回**: 节点路由等 `write.res` 至多 15s; 链路不通或超时 = 回成员 `202 {queued: true, idem}` 并写明「已排队, 链路恢复后按同一幂等键补写, 不会重复」—— 不报成功也不报失败。
 
