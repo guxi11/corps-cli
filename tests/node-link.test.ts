@@ -11,7 +11,7 @@ import { PassThrough } from "node:stream";
 import pino from "pino";
 import WebSocket from "ws";
 import {
-  CLOSE, LINK_VERSION, REJECT, TS_WINDOW_MS, backoffMs, canonicalString, generateNodeKey, handshakeHeaders, headerName, judgeHandshake,
+  CLOSE, CLOSE_TOO_BIG, LINK_VERSION, REJECT, closeErrorCode, TS_WINDOW_MS, backoffMs, canonicalString, generateNodeKey, handshakeHeaders, headerName, judgeHandshake,
   linkUrlOf, parseFrame, parseHandshake, pubkeyOfPrivate, reconnectAfterClose, rejectResponse, remoteAllowed, verifySig, viaProxy, type KeyAnswer,
   NODE_IDS_PER_MIN, UNKNOWN_TTL_MS, compileAllowFrom, noteNodeId, parseCidr, unknownCached, unmapV4,
 } from "../src/shared/node-link.js";
@@ -43,8 +43,11 @@ const getter = (h: Record<string, string>) => (n: string): string | undefined =>
   assert.ok(verifySig(k.pubkey, msg, sig));
   assert.ok(!verifySig(generateNodeKey().pubkey, msg, sig), "别人的公钥验不过");
   assert.ok(!verifySig(k.pubkey, msg.replace(HUB, "other:hub"), sig), "换了 hubId 验不过 (签名绑中枢)");
-  assert.ok(!verifySig(k.pubkey, msg, sig.slice(0, -2) + "AA"));
+  // 改签名: 翻转中段一个字节 (改 base64url 末两位不行 —— 末位只有部分比特有效, ~1/256 解出来还是原签名)。
+  const flipped = Buffer.from(sig, "base64url"); flipped[32]! ^= 0xff;
+  assert.ok(!verifySig(k.pubkey, msg, flipped.toString("base64url")));
   assert.ok(!verifySig("short", msg, sig));
+  assert.deepEqual([CLOSE_TOO_BIG, CLOSE.revoked, CLOSE.superseded, 1006].map(closeErrorCode), ["frame-too-large", "revoked", "superseded", "close-1006"], "1009 在 lastError 里记成 frame-too-large");
   ok("规范串固定 7 段、含换行拒; ed25519 签/验, 换钥匙 / 换 hubId / 改签名都验不过");
 }
 

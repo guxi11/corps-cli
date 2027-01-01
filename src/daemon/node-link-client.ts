@@ -9,7 +9,7 @@ import type { Logger } from "pino";
 import WebSocket from "ws";
 import type { Config } from "../shared/config.js";
 import {
-  CLOSE, MAX_FRAME, PING_SEC, REJECT, backoffMs, handshakeHeaders, headerName, isRejectCode, linkUrlOf, parseFrame, pubkeyOfPrivate, reconnectAfterClose, seqCounter,
+  CLOSE, CLOSE_TOO_BIG, MAX_FRAME, closeErrorCode, closeErrorReason, PING_SEC, REJECT, backoffMs, handshakeHeaders, headerName, isRejectCode, linkUrlOf, parseFrame, pubkeyOfPrivate, reconnectAfterClose, seqCounter,
 } from "../shared/node-link.js";
 import { forgetNodeLink, readNodeKey, readNodeLink, type NodeLinkConf } from "../shared/node-local.js";
 import { nodeIdOf } from "../shared/node-registry.js";
@@ -34,6 +34,8 @@ export interface NodeLinkClientDeps {
   now?: () => number;
   /** 链接配置的轮询间隔 (ms); 测试注入短值。 */
   pollMs?: number;
+  /** hello 里报的各副本游标 (步骤 4; 下行实际以 pull 帧里的游标为准)。 */
+  helloCursors?: (hubId: string) => Record<string, number>;
 }
 
 const ACK_TIMEOUT_MS = 30_000;
@@ -54,10 +56,10 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
   let retryTimer: NodeJS.Timeout | undefined;
   let pingTimer: NodeJS.Timeout | undefined;
   let stopped = false;
-  /** 等回答的请求: seq → 到期时刻 / 回调。 */
-  const waiting = new Map<number, { until: number; done: (f: Record<string, unknown>) => void }>();
+  /** 等回答的请求: seq → 到期时刻 / 回调; fail = 连接没了 (断链时当场回, 不让调用方干等自己的超时)。 */
+  const waiting = new Map<number, { until: number; done: (f: Record<string, unknown>) => void; fail?: (reason: string) => void }>();
   /** 当前连接的发帧口 (序号随连接走); 没连着 = undefined。 */
-  let activeSend: ((f: Record<string, unknown>, onReply?: (r: Record<string, unknown>) => void) => number) | undefined;
+  let activeSend: ((f: Record<string, unknown>, onReply?: (r: Record<string, unknown>) => void, onFail?: (reason: string) => void) => number) | undefined;
 
   const set = (patch: Partial<LinkStatus>): void => {
     const changed = patch.state !== undefined && patch.state !== status.state;
@@ -68,7 +70,10 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
   const clearTimers = (): void => {
     if (retryTimer) { clearTimeout(retryTimer); retryTimer = undefined; }
     if (pingTimer) { clearInterval(pingTimer); pingTimer = undefined; }
+    // 挂着的请求 (pull 挂 ~20s、上行帧) 随连接一起作废: 当场回 ok:false, 重连后下行 / 上行立刻重发, 不等各自的超时。
+    const gone = [...waiting.values()];
     waiting.clear();
+    for (const w of gone) { try { w.fail?.("链路断了, 请求作废"); } catch { /* 调用方的回调不拖垮断链 */ } }
   };
   const drop = (code: number = CLOSE.goingAway, reason = ""): void => {
     const w = ws;
@@ -107,11 +112,13 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     try { headers = handshakeHeaders(key, { nodeId: conf.nodeId, hubId: conf.hubId, ts: now(), nonce: randomBytes(16).toString("base64url") }); }
     catch (e) { fail("bad-request", (e as Error).message); after(false); return; }
     const w = new WebSocket(url, { headers, handshakeTimeout: HANDSHAKE_TIMEOUT_MS, maxPayload: MAX_FRAME });
+    // 本端收到超过 maxPayload 的帧: ws 先报 error (WS_ERR_UNSUPPORTED_MESSAGE_LENGTH) 再关, close 码是对端回的 (常是 1006) —— 记下来按 1009 报。
+    let tooBig = false;
     ws = w;
     const nextSeq = seqCounter();
-    const send = (f: Record<string, unknown>, onReply?: (r: Record<string, unknown>) => void): number => {
+    const send = (f: Record<string, unknown>, onReply?: (r: Record<string, unknown>) => void, onFail?: (reason: string) => void): number => {
       const seq = nextSeq();
-      if (onReply) waiting.set(seq, { until: now() + ACK_TIMEOUT_MS, done: onReply });
+      if (onReply) waiting.set(seq, { until: now() + ACK_TIMEOUT_MS, done: onReply, ...(onFail ? { fail: onFail } : {}) });
       w.send(JSON.stringify({ v: 1, ...f, seq }));
       return seq;
     };
@@ -133,7 +140,7 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     });
     w.on("open", () => {
       set({ state: "handshaking" });
-      send({ type: "hello", node: { nodeId: conf!.nodeId, label: conf!.label, corps: deps.version }, seats: seatUids(conf!.hubId) }, (ack) => {
+      send({ type: "hello", node: { nodeId: conf!.nodeId, label: conf!.label, corps: deps.version }, seats: seatUids(conf!.hubId), cursors: deps.helloCursors?.(conf!.hubId) ?? {} }, (ack) => {
         if (ack.type !== "ack") { fail(String(ack.code ?? "hello-refused"), String(ack.reason ?? "hello 没被接受")); return; }
         set({ state: "up", attempts: 0, hubId: typeof ack.hubId === "string" ? ack.hubId : conf!.hubId, owner: typeof ack.owner === "string" ? ack.owner : conf!.owner });
         log.info({ url, nodeId: conf!.nodeId, hubId: status.hubId }, "node link: 已连通");
@@ -157,14 +164,16 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
       }
       if (f.type === "error") fail(String(f.code ?? "error"), String(f.reason ?? ""));
     });
-    w.on("close", (code, reasonBuf) => {
+    w.on("close", (rawCode, reasonBuf) => {
       if (ws !== w) return; // 已被 drop / 取代
-      const reason = reasonBuf.toString();
-      if (status.state === "up" || status.state === "handshaking") fail(code === CLOSE.revoked ? "revoked" : code === CLOSE.superseded ? "superseded" : `close-${code}`, reason || `连接关闭 (${code})`);
+      const code = tooBig ? CLOSE_TOO_BIG : rawCode;
+      const reason = tooBig ? "" : reasonBuf.toString();
+      if (status.state === "up" || status.state === "handshaking") fail(closeErrorCode(code), reason || closeErrorReason(code));
       after(reconnectAfterClose(code));
     });
     w.on("error", (e) => {
       if (ws !== w) return;
+      if ((e as { code?: unknown }).code === "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH") tooBig = true;
       // unexpected-response 已处理的不再覆盖; 连不上 (ECONNREFUSED 等) 记网络错, close 事件随后排重连。
       if (status.state === "connecting" && !(e.message || "").startsWith("Unexpected server response")) fail("network", e.message);
     });
@@ -218,7 +227,7 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     return new Promise((resolve) => {
       let seq = -1;
       const t = setTimeout(() => { waiting.delete(seq); resolve({ ok: false, reason: `中枢 ${Math.round(timeoutMs / 1000)}s 内没回答` }); }, timeoutMs);
-      try { seq = send(f, (r) => { clearTimeout(t); resolve({ ok: true, frame: r }); }); }
+      try { seq = send(f, (r) => { clearTimeout(t); resolve({ ok: true, frame: r }); }, (reason) => { clearTimeout(t); resolve({ ok: false, reason }); }); }
       catch (e) { clearTimeout(t); resolve({ ok: false, reason: `发不出去: ${(e as Error).message}` }); }
     });
   };

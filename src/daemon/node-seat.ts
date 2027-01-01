@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import type { Logger } from "pino";
 import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 import {
-  humansOfRoom, judgeSeat, localSeatRefusal, nodeTargetOf, parseNodeSeats, recordSeat, seatAdmission, type NodeSeats, type SeatReq,
+  REPLICA_RESEAT_REFUSAL, humansOfRoom, judgeSeat, localSeatRefusal, nodeTargetOf, parseNodeSeats, recordSeat, seatAdmission, type NodeSeats, type SeatReq,
 } from "../shared/node-seat.js";
 import { expandHome } from "../shared/paths.js";
 import { DAEMON, whoKey, type RoomOp, type RoomState, type Who } from "../shared/room.js";
@@ -21,6 +21,8 @@ export interface HubSeatDeps {
   systemSay: (room: string, o: { text: string }) => void;
   /** 这个 room 所属传输实例的中枢运营者 (owner-model operatorsOf, principal 形)。 */
   operatorsOf: (room: string) => readonly string[];
+  /** 本部署作为节点拿到的只读副本 (一跳、不传递信任: 不给下游入座)。 */
+  isReplica?: (room: string) => boolean;
   log: Logger;
   now?: () => number;
 }
@@ -29,6 +31,8 @@ export const createHubSeat = (deps: HubSeatDeps) => {
   const now = deps.now ?? Date.now;
   const seat = (req: SeatReq, node: { nodeId: string; label: string; owner: string }): SeatAnswer => {
     const { wizards } = deps;
+    // 副本 room 在一切判定 / upsert 之前拒: 否则副本里有上游的人能过 seatAdmission, upsert 完 join 被副本闸抛错, 留半截远端记录。
+    if (deps.isReplica?.(req.room)) return { ok: false, uid: req.uid, room: req.room, code: "room-refused", reason: REPLICA_RESEAT_REFUSAL };
     const prev = wizards.byUid(req.uid);
     const s = deps.roomState(req.room);
     const who: Who = { kind: "wizard", id: req.uid };
@@ -93,7 +97,11 @@ export interface SeatLink {
   status: () => { state: string; hubId?: string; label?: string };
   request: (f: Record<string, unknown>, timeoutMs: number) => Promise<{ ok: true; frame: Record<string, unknown> } | { ok: false; reason: string }>;
 }
-export interface NodeSeatDeps { wizards: () => WizardStore | undefined; link: SeatLink; stateDir: () => string; log: Logger; now?: () => number }
+export interface NodeSeatDeps {
+  wizards: () => WizardStore | undefined; link: SeatLink; stateDir: () => string; log: Logger; now?: () => number;
+  /** 步骤 4 副本: 入座前问一句本地有没有同 id 的非副本 room (有 = 拒), 成功后告诉它 (解冻离座过的副本)。 */
+  replica?: () => { seatRefusal: (room: string, hubId?: string) => string | undefined; seated: (room: string, hubId: string) => void } | undefined;
+}
 export type NodeSeatResult = { ok: true; name: string; room: string; uid: string; renamed: boolean; hubId: string; localName: string } | { ok: false; status: number; code: string; reason: string };
 
 const SEAT_TIMEOUT_MS = 15_000;
@@ -110,6 +118,8 @@ export const createNodeSeat = (deps: NodeSeatDeps) => {
     const refusal = localSeatRefusal(rec, name);
     if (refusal) return { ok: false, status: rec ? 409 : 404, code: "not-seatable", reason: refusal };
     const st = deps.link.status();
+    const conflict = deps.replica?.()?.seatRefusal(room.trim(), st.hubId);
+    if (conflict) return { ok: false, status: 409, code: "room-refused", reason: conflict };
     if (st.state !== "up") return { ok: false, status: 409, code: "link-down", reason: `节点没连上中枢 (链路 ${st.state}) —— 先 corps attach, 用 corps status 看 nodeLink` };
     // avoid = 本机别的身份已占的名字: 中枢挑名时一并避开, 节点就地改名才不会再撞出第二个 -N。
     const avoid = [...new Set(wizards.all().filter((w) => w.target !== rec!.target && w.name && foldName(w.name) !== foldName(rec!.name)).map((w) => w.name))];
@@ -129,6 +139,7 @@ export const createNodeSeat = (deps: NodeSeatDeps) => {
     if (foldName(localName) !== foldName(hubName)) deps.log.warn({ uid: rec!.uid, hubName, localName }, "node seat: 本地改名没落到中枢定的名字");
     try { writeNodeSeats(deps.stateDir(), recordSeat(readNodeSeats(deps.stateDir()), { uid: rec!.uid!, hubId, name: hubName, room: String(f.room ?? room), at: now() })); }
     catch (e) { deps.log.warn({ err: (e as Error).message }, "node seat: node-seats.json 写不进去 (中枢已入座)"); }
+    deps.replica?.()?.seated(String(f.room ?? room), hubId);
     deps.log.info({ uid: rec!.uid, room, hubName, localName, renamed: f.renamed === true }, "node seat: 已入座");
     return { ok: true, name: hubName, room: String(f.room ?? room), uid: rec!.uid!, renamed: f.renamed === true, hubId, localName };
   };

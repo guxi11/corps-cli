@@ -216,6 +216,11 @@ export const startHttp = (ctx: Ctx): HttpServer => {
     try {
       await handler(req, res, url, ctx);
     } catch (e) {
+      // 节点上对副本 room 的写 (say / reply 之外的路由漏到 RoomStore): 正常拒绝 409, 不是 500 (阶段 2 步骤 5)。
+      if ((e as { code?: unknown }).code === "replica-readonly") {
+        if (!res.headersSent) json(res, 409, { ok: false, code: "replica-readonly", reason: (e as Error).message });
+        return;
+      }
       ctx.log.error({ err: (e as Error).message, route: key }, "http handler failed");
       if (!res.headersSent) json(res, 500, { error: "internal", message: (e as Error).message });
     } finally {
