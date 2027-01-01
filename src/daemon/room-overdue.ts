@@ -41,6 +41,9 @@ export interface OverdueDeps {
   /** 每轮扫描开头调一次, 返回「处理人有没有东西会让它动」的快照判定 (待投递的唤醒 / 指向它的定时任务; 忙不在此列, 由 isBusy 另判)。
    *  false 的叶子 duty 按 `deadLeafMin` 的短宽限即催, 不等 remindMin。缺省 = 不判死叶子 (单测 / 只读部署)。 */
   driven?: () => HolderDriven;
+  /** 死叶子早催 (hit.dead) 落行前再问: 处理人是不是在等一个还活着的 CLI 后台任务 (daemon/bg-lost.ts `waiting`) ——
+   *  是就这一拍不早催, CLI 的完成通知会叫醒它; 常规阈值的提醒不问它。缺省 = 不认后台任务。 */
+  bgWaiting?: (uid: string) => Promise<boolean> | boolean;
   /** 处理人这一轮还在跑 / 停在审批框上 (isBusy 把 parked 也算忙): 忙就不催, 等它闲下来。
    *  缺省 = 都不忙 (单测 / 只读部署)。 */
   isBusy?: (uid: string) => Promise<boolean> | boolean;
@@ -245,10 +248,14 @@ export const createOverdueScan = (p: OverdueDeps): { scan: () => Promise<{ remin
       }
       const sessionActivity = (uid: string): number => activityCache.get(uid) ?? 0;
       const stallOf = (uid: string): SessionStall | undefined => stallCache.get(uid);
+      const bgWaitingOf = async (uid: string): Promise<boolean> => {
+        try { return !!(await p.bgWaiting?.(uid)); } catch { return false; } // 判不出 = 不挡早催
+      };
       for (const [room, s] of states) {
         for (const hit of overdueDue(s, now, o, known, descendant, openChild, closedDone, p.quietWizard, sessionActivity, depLeaf, stallOf, driven)) {
           // 忙 = 这一轮还在跑 / 停在审批框上: 不落提醒, 等它闲下来下一轮再判 (去重认账本, 不认内存)。
           if (await busyOf(hit.holder.id)) continue;
+          if (hit.dead && await bgWaitingOf(hit.holder.id)) continue;
           // 一条 duty 一个 try: hub.append 遇损坏 room 的 state() 会直接抛, 一条坏的不饿死后面的。
           // 到这里 (remind) 它名下已没有开着的子件: 人话账而且派出过件 = 件都收齐了, 只差它自己 done。
           const settled = hit.level === "remind" && hit.duty.kind === "human" && hasChild(hit.duty.msg);

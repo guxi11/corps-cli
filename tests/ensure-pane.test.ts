@@ -22,6 +22,7 @@ const mk = (over: {
   const retired: string[] = [];
   const killed: string[][] = [];
   const pendings: Array<string | undefined> = [];
+  const respawns: Array<[string, string, number]> = [];
   const deps = {
     cfg: { wrc: { defaultCli: over.defaultCli ?? "claude" } } as never, log, store: { set: (_t: string, r: Record<string, unknown>) => { stored.push(r); } } as never,
     ports: {
@@ -42,12 +43,13 @@ const mk = (over: {
     forkOf: (() => () => true) as never,
     setCharterPending: (_a: unknown, c?: string) => { pendings.push(c); },
     charterOwedOnResume: (_a: unknown, c?: string) => ("owed" in over ? over.owed : c),
+    onRespawned: (a: AttachState, oldJsonl: string, before: number) => { respawns.push([a.target, oldJsonl, before]); },
   } as unknown as EnsurePaneDeps;
   const a = {
     target: "user:t", sessionId: "sid", jsonlPath: over.jsonl ?? "/nowhere/s.jsonl", tmuxPane: "%old", tmuxSession: "s-old",
     runningCwd: "/w", model: "m0", justSpawned: false,
   } as unknown as AttachState;
-  return { ensure: createEnsurePane(deps), a, calls, stored, watchers, retired, killed, pendings };
+  return { ensure: createEnsurePane(deps), a, calls, stored, watchers, retired, killed, pendings, respawns };
 };
 const yes = () => true;
 
@@ -140,6 +142,9 @@ for (const [retryable, expected] of [[undefined, true], [true, true], [false, fa
   assert.equal(t.watchers.length, 1, "--resume 会分叉转录, 要跟");
   assert.deepEqual([...t.watchers[0]!.baseline], ["old.jsonl"]);
   assert.deepEqual(t.pendings, ["CHARTER"], "重生后宪章重挂");
+  assert.equal(t.respawns.length, 1, "重生成功 → onRespawned 一次 (bg-lost 补报)");
+  assert.deepEqual(t.respawns[0]!.slice(0, 2), ["user:t", "/nowhere/s.jsonl"], "带旧进程写的 transcript");
+  assert.ok(t.respawns[0]![2] <= Date.now(), "before = 起新进程之前的时刻");
 }
 // 同上, gone (pane 都没了): 没有旧 shell 可退役; /clear 自带 watcher 时不再另起
 {

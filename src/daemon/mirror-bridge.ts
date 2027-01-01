@@ -1082,6 +1082,8 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   const onSpawn = (fn: () => void): void => { afterSpawn = fn; };
   let afterCut: (target: string, cut: "clear" | "compact") => void = () => {};
   const onContextCut = (fn: (target: string, cut: "clear" | "compact") => void): void => { afterCut = fn; };
+  let afterRespawn: (target: string, oldJsonl: string, before: number) => void = () => {};
+  const onRespawn = (fn: (target: string, oldJsonl: string, before: number) => void): void => { afterRespawn = fn; };
   const contextCut = (target: string, cut: "clear" | "compact"): void => {
     log.info({ target, cut }, "context cut");
     events.emit({ kind: "context-cut", target, cut });
@@ -1488,6 +1490,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   const ensurePane = createEnsurePane({
     cfg, log, store: deps.store, ports, runTmux, retireShellPane, codexPaneForTranscript, resumeTranscriptMissing, listJsonls,
     respawnRefusal, charterFor, respawnSpec, noticeExternalImports, refreshPaneIdentity, startMigrationWatcher, forkOf, setCharterPending, charterOwedOnResume,
+    onRespawned: (a, oldJsonl, before) => afterRespawn(a.target, oldJsonl, before),
   });
 
   return {
@@ -1939,6 +1942,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
     armCharter,
     onSpawn,
     onContextCut,
+    onRespawn,
     shutdown: () => {
       shutdownNativePrompts();
       clearInterval(paneDriftTimer);

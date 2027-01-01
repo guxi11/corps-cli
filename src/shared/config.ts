@@ -648,6 +648,8 @@ export const ConfigSchema = z.object({
       resumeMax: z.number().int().min(0).default(2).describe("同一条 duty 自上一条非 progress 实质行以来最多自动续跑几次 (每次报错至多一次; 与 overdue-remind 共用 maxReminds 计数, 用完落回常规提醒); 0 = 不自动续跑"),
       hungToolMin: z.number().int().min(0).default(60).describe("处理人判忙且工具调用悬着 (不在审批卡 / 确认框上)、transcript 连续这么多分钟没有新记录: 落一行「疑似挂死」(sys overdue-hung@<uid>, 不唤醒、不打断, 按那段静默去重); 0 = 关"),
       deadLeafMin: z.number().int().min(0).default(5).describe("依赖链叶子 duty 的处理人没在跑 (会话闲着、没有待投递的唤醒、没有指向它的定时任务 —— 这笔账不会自己动) 时的短宽限: 空闲满这么多分钟就提醒它一次, 不等 remindMin / zombieMin; 之后回常规退避; 0 = 关"),
+      bgWaitMin: z.number().int().min(0).default(60).describe("处理人的 pane 活着、transcript 里有这么多分钟之内起的、还没收到完成通知的 CLI 后台任务 (Bash run_in_background / Agent 异步 / Monitor) 时, 不发死叶子的早催 (CLI 的完成通知会叫醒它); 常规 remindMin / group / zombie 不受影响; 0 = 不认后台任务"),
+      bgLost: z.boolean().default(true).describe("pane 被 --resume 重生后, 旧进程里起的、没等到完成通知 (CLI 也没补报) 的后台任务, 在处理人最近开的那条 duty 上补一行 trigger sys:bg-lost (列出任务与输出文件, 叫醒它去看结果); false = 不补"),
     }).default({}).describe("duty 逾期两级提醒 + 僵尸账升级 + 人名下到顶自动收账 (每次看门狗间隔现读)"),
     monitorFallback: z.object({
       reactMin: z.number().min(0).default(1).describe("人话交给 perceptron 后多少分钟还没判决: 换新它的 pane (下一次唤醒 --resume 重拿工具表) 并补投一条 trigger 叫它重判; 0 = 关这一级"),

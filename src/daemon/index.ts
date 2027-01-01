@@ -236,7 +236,8 @@ import {
 } from "./wizard.js";
 import { faceOf, faceRefusal, faceTargetOf } from "./tool-face.js";
 import { activeRows, bindNoticeBox, createNoticeBox, createSeenRing, gcSeen, chatAudience, hears, type Notice, type Subject, type Part, type SeenRow, type TimedSnapRow, type Via } from "./notices.js";
-import { cacheTouchMs, cacheTtlSec, contextMaterials, firstStamp, lastContextTokens, lastExchange, lastModel, recentAsks } from "./peers.js";
+import { cacheTouchMs, cacheTtlSec, contextMaterials, firstStamp, lastContextTokens, lastExchange, lastModel, recentAsks, transcriptTail } from "./peers.js";
+import { createBgLostWatch } from "./bg-lost.js";
 import { expandHome } from "../shared/paths.js";
 import { linkLegacyProjects } from "../shared/project-links.js";
 import { tmuxSessionsOurs } from "../shared/tmux-session.js";
@@ -4398,6 +4399,19 @@ const main = async (): Promise<void> => {
     });
     const zombieTimer = setInterval(() => void bg.track("zombie-panes", () => zombieReaper.scan()).catch((e) => log.warn({ err: (e as Error).message }, "zombie-panes scan failed")), (cfg.rooms?.watchdog?.intervalSec ?? 60) * 1000);
     zombieTimer.unref?.();
+    // 后台任务跨会话唤醒 (daemon/bg-lost.ts): 重生丢掉的 CLI 后台任务补一行 bg-lost; 活着的后台任务挡死叶子早催。与 overdue 同节拍。
+    const bgLost = createBgLostWatch({
+      log: roomLog, now: () => Date.now(),
+      cfg: () => ({ waitMin: cfg.rooms?.overdue?.bgWaitMin ?? 60, lost: cfg.rooms?.overdue?.bgLost ?? true }),
+      rooms: localRoomIds, stateOf: roomState, append: (room, d, extra) => hub.append(room, d, extra),
+      memberOf: (target) => { const rec = wizards.get(target); return rec?.uid ? { uid: rec.uid, bornAt: rec.bornAt } : undefined; },
+      targetOf: (uid) => { const rec = roomWizardOf(uid); return rec && !rec.remote ? rec.target : undefined; },
+      jsonlOf: (target) => m.sessionInfo(target)?.jsonlPath,
+      readTail: transcriptTail,
+      statOf: (path) => { try { const st = statSync(path); return { size: st.size, mtimeMs: st.mtimeMs }; } catch { return undefined; } },
+      alive: (target) => m.paneAliveFor(target),
+    });
+    m.onRespawn((target, oldJsonl, before) => bgLost.respawned(target, oldJsonl, before));
     // duty 逾期两级提醒: 与看门狗同节拍, 阈值每轮现读 (hot)。处理人忙 (跑着这一轮 / 停在审批框上)
     // 就这一轮不催; 下游还有未关 duty 时只催下游 (递归式, 见 shared/room-overdue)。
     const overdue = createOverdueScan({
@@ -4414,6 +4428,7 @@ const main = async (): Promise<void> => {
       isBusy: busyProbe(roomWizardOf, (t) => m.isBusy(t), reportOf),
       isParked: parkedProbe(roomWizardOf, localParked, reportOf),
       // 死叶子判据 (每轮一份快照): 有待投递的唤醒 (hub.pending: 冷 pane 粘贴即复活) 或有仍会放枪的定时任务指向它 = 有东西会让它动。
+      bgWaiting: (uid) => bgLost.waiting(uid),
       driven: () => holderDrivenOf(new Set(hub.pending().keys()), scheduledTargetsOf(tasks.list(), tasks.stateOf), (uid) => roomWizardOf(uid)?.target),
       // session log 优先: transcript 最新记录 / 在飞工具调用 = 还在干活 (账本没有新行也照算)。
       // 在飞调用要确认会话真活着 (m.isBusy) —— 死进程留在 transcript 里的悬空调用不算。
@@ -4443,6 +4458,7 @@ const main = async (): Promise<void> => {
     });
     const overdueScan = (): void => {
       bg.track("room-overdue", () => overdue.scan()).catch((e) => roomLog.warn({ err: (e as Error).message }, "overdue: 扫描失败"));
+      try { bgLost.scan(); } catch (e) { roomLog.warn({ err: (e as Error).message }, "bg-lost: 扫描失败"); }
     };
     const overdueTimer = setInterval(overdueScan, (cfg.rooms?.watchdog?.intervalSec ?? 60) * 1000);
     overdueTimer.unref?.();

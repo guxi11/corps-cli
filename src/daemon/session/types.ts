@@ -338,6 +338,11 @@ export interface MirrorBridge {
    *  `compact` = `/compact` or auto-compaction (a `compact_boundary` line in the
    *  transcript). index.ts hangs the self-memory catch-up on it. Fire-and-forget. */
   onContextCut: (fn: (target: string, cut: "clear" | "compact") => void) => void;
+  /** Install the hook fired after a dead pane was `--resume`-respawned (ensure-pane, the one respawn path): the old CLI process —
+   *  and every background task it owned, whose completion notice only that process would have delivered — is gone.
+   *  `before` = just before the new process was started; `oldJsonl` = the transcript the old process wrote. index.ts hangs the
+   *  bg-lost watch on it (daemon/bg-lost.ts). Single-slot setter, fire-and-forget. */
+  onRespawn: (fn: (target: string, oldJsonl: string, before: number) => void) => void;
   /** Hard facts about one session — sessionId, transcript, cwd, backend, pane,
    *  and how full its context window is (prompt tokens of the last turn). */
   sessionInfo: (target: string) => { sessionId: string; jsonlPath: string; cwd: string; cli: CliBackendName; model: string; effort: string; tmuxPane: string; contextTokens: number } | undefined;

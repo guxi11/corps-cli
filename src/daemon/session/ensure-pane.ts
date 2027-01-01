@@ -30,6 +30,9 @@ export interface EnsurePaneDeps extends Pick<MirrorDeps, "cfg" | "log" | "store"
   forkOf: ReturnType<typeof createRebind>["forkOf"];
   setCharterPending: (a: AttachState, charter?: string) => void;
   charterOwedOnResume: (a: AttachState, charter: string | undefined) => string | undefined;
+  /** 重生成功之后 (已重绑到新 pane): 旧进程连同它的后台任务一起没了 —— `before` 是起新进程之前的时刻, `oldJsonl` 是旧进程写的 transcript
+   *  (bg-lost 补报用, daemon/bg-lost.ts)。不许抛、不许拖慢重生。 */
+  onRespawned?: (a: AttachState, oldJsonl: string, before: number) => void;
 }
 
 export type EnsurePaneFail = {
@@ -99,6 +102,7 @@ export const createEnsurePane = (deps: EnsurePaneDeps) => {
     // Respawn in the binding's runningCwd (pendingCwd doesn't apply to a mid-turn reincarnation —
     // only /new and /clear-with-pending swap cwd).
     const charter = charterFor(target, { cwd: a.runningCwd, cli: respawnCli, sessionId: sid });
+    const before = Date.now(), oldJsonl = a.jsonlPath;
     const r = await spawnTmuxClaude({ cfg, log: log.child({ sub: "respawn", sessionId: sid }), resumeSessionId: sid, target, windowName: displayName(target) || target, cwdOverride: a.runningCwd, cli: respawnCli, ...respawnSpec(a), systemPrompt: charter });
     // 起 pane 期间会话换了身 (sid 变) 也算撤权: 重绑会把旧 sid 写回绑定。
     if (!o.permitted() || a.tmuxPane !== probedPane || a.sessionId !== sid) {
@@ -137,6 +141,7 @@ export const createEnsurePane = (deps: EnsurePaneDeps) => {
     // 同一个会话 --resume 回来, 上下文里已有宪章 (最近一次切断之后) 就不再挂;
     // 欠着 / 读不到转录 / 被压缩压掉了才挂。
     setCharterPending(a, charterRidesLaunch(respawnCli) ? undefined : charterOwedOnResume(a, charter));
+    try { deps.onRespawned?.(a, oldJsonl, before); } catch (err) { log.warn({ target, err: (err as Error).message }, "mirror: onRespawned hook threw"); }
     return { ok: true, fresh: true };
   };
   return ensurePane;

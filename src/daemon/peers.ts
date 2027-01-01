@@ -58,6 +58,9 @@ const readTailBytes = (jsonlPath: string, want: number, endOffset?: number): str
   }
 };
 
+/** transcript 尾部原文 (至多 TAIL_BYTES_MAX, 首行可能残缺): 要自己折叠整段尾巴的调用方用 (bg-lost 的后台任务账)。 */
+export const transcriptTail = (jsonlPath: string): string => readTailBytes(jsonlPath, TAIL_BYTES_MAX);
+
 const HEAD_BYTES = 256 * 1024;
 
 /** transcript 第一条带时间戳的记录的时刻 (ms) —— 会话真正开始的那一刻。只读文件头;

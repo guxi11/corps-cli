@@ -22,7 +22,7 @@ export const VIEW_KEYS = {
   /** 「回收」: index.ts 定时器按水位清闲置 / 超额 / 未出生的 pane。 */
   reaper: ["reapIdle", "reapOverflow", "reapUnborn"],
   /** 「装配与生命周期」: 绑定 / 状态快照 / 关停 / 构造后注入的几个回调。 */
-  lifecycle: ["attach", "status", "shutdown", "restored", "setCharterProvider", "onSpawn", "onContextCut"],
+  lifecycle: ["attach", "status", "shutdown", "restored", "setCharterProvider", "onSpawn", "onContextCut", "onRespawn"],
   /** 「卡片与气泡的钩子」: 审批 / 提问卡落地前后的 mirror 侧动作。 */
   cardHooks: ["onCardAction", "flushBeforeCard", "isOpenBubbleQuote", "terminateLiveStream"],
 } as const;
