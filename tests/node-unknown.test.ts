@@ -242,5 +242,23 @@ for (const linkUp of [false, true]) {
   answer = { ok: true, frame: { type: "ack", n: 1 } }; t += 5_000;
   assert.equal(await rep.tick(), true, "下一拍 (快照没变) 照样重报");
   t += 5_000; assert.equal(await rep.tick(), false, "收全之后回到有变化 / 心跳才报");
+  // 评审 I2: 短 ack 一直不恢复 (座位表里有中枢不认的 uid) → 连着 3 次后退回 60s 心跳, 不再每拍重发
+  answer = { ok: true, frame: { type: "ack", n: 0 } }; busyNow = !busyNow;
+  const s0 = sent.length;
+  t += 5_000; assert.equal(await rep.tick(), false, "短 ack 第 1 次");
+  t += 5_000; assert.equal(await rep.tick(), false, "第 2 次");
+  t += 5_000; assert.equal(await rep.tick(), true, "第 3 次: 记下 last, 退回心跳");
+  assert.equal(sent.length - s0, 3);
+  t += 5_000; assert.equal(await rep.tick(), false, "之后不再每拍重发");
+  t += BUSY_HEARTBEAT_MS - 5_000 - 1; assert.equal(await rep.tick(), false);
+  t += 1; assert.equal(await rep.tick(), true, "满心跳再报一帧 (仍短, 仍按心跳)");
+  t += 5_000; assert.equal(await rep.tick(), false);
+  // 新连接: 计数从头来 (中枢可能刚升级 / 刚接上名册), 又是每拍重报直到第 3 次
+  since = 5; const s1 = sent.length;
+  for (let i = 1; i <= 3; i++) { t += 5_000; assert.equal(await rep.tick(), i === 3, `新连接短 ack 第 ${i} 次`); }
+  assert.equal(sent.length - s1, 3);
+  // 收全一次就清零: 之后再短, 又给 3 次
+  answer = { ok: true, frame: { type: "ack", n: 1 } }; busyNow = !busyNow; t += 5_000; assert.equal(await rep.tick(), true);
+  answer = { ok: true, frame: { type: "ack", n: 0 } }; busyNow = !busyNow; t += 5_000; assert.equal(await rep.tick(), false, "收全后计数清零, 再短又从第 1 次起");
 }
 console.log("node-unknown ok");

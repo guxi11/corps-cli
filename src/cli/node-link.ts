@@ -10,6 +10,7 @@ import { clientSocketPath } from "../shared/daemon-addr.js";
 import { daemonRequest } from "../shared/daemon-client.js";
 import { DAEMON_TOKEN_HEADER, readDaemonToken } from "../shared/daemon-token.js";
 import { forgetNodeLink, loadOrCreateNodeKey, readNodeLink, writeNodeLink } from "../shared/node-local.js";
+import { pruneNodeSeats } from "../daemon/node-seat.js";
 import { hostname } from "node:os";
 import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 
@@ -55,6 +56,10 @@ const attach = async (): Promise<void> => {
   writeNodeLink(stateDir, {
     url: base, nodeId: key.nodeId, hubId: String(body.hubId), owner: String(body.owner ?? ""), label: String(body.label ?? label), attachedAt: Date.now(),
   });
+  // 座位表只留「同一把钥匙接同一中枢」的: 换了中枢或拿到新 nodeId, 中枢都不认旧座位。
+  const sameNode = !key.created && (!prev || prev.nodeId === key.nodeId);
+  const stale = pruneNodeSeats(stateDir, (h) => sameNode && h === String(body.hubId));
+  if (stale) console.log(`${SYSTEM_HEAD}清掉了 ${stale} 个旧座位 (换了中枢或节点身份), 要的话重新 corps seat`);
   console.log(`${SYSTEM_HEAD}已接入 hub ${String(body.hubId)} (${base}) — node ${key.nodeId} · ${String(body.label ?? label)} · owner ${String(body.owner ?? "")}${body.fresh === false ? " (已登记过, 复用)" : ""}${key.created ? "" : " · 复用已有钥匙"}`);
   // 叫本机 daemon 立刻读配置外拨, 然后等它连通 (≤10s); daemon 不在也不算失败: 它起来时会读到。
   const poked = await local("POST", "/node/link/poll").catch(() => undefined);
@@ -79,6 +84,7 @@ const detach = async (): Promise<void> => {
   }
   const conf = readNodeLink(stateDir)?.conf;
   const removed = forgetNodeLink(stateDir);
+  pruneNodeSeats(stateDir, (h) => conf !== undefined && h !== conf.hubId);
   console.log(`${SYSTEM_HEAD}本机 daemon 不可达, 只删了本地: ${removed.join(", ") || "本来就没有"}`);
   if (conf) console.log(`${SYSTEM_HEAD}中枢没收到通知: 让中枢运营者 corps node revoke ${conf.nodeId}`);
 };

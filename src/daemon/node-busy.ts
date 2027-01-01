@@ -1,7 +1,8 @@
 // 节点侧忙闲上报 (阶段 2 步骤 6 续, 契约附录 A.7): 链路 up 时每拍 (5s) 探一遍本机已入座成员的忙闲,
 // 新连接 / 有变化 / 满一个心跳 (60s) 就发一帧 `busy` 全量快照。不落盘、不进上行队列 —— 丢了下一帧补上。
 // 中枢回 unknown-type (老中枢) = 这条连接上 10 分钟后再试, 不刷日志 (重连 = 中枢可能升级过, 暂停作废)。
-// ack 的 n 少于发出的条数 (中枢刚重启、名册还没接上, 或还不认其中几个) = 没报全, 不记 last, 下一拍重报。判定在 shared/node-busy.ts (busyDue)。
+// ack 的 n 少于发出的条数 (中枢刚重启、名册还没接上, 或还不认其中几个) = 没报全, 不记 last, 下一拍重报;
+// 同一条连接上连着 SHORT_ACK_LIMIT 次都没收全 = 中枢就是不认其中几个 (座位表有它不认的 uid), 记下 last 退回 60s 心跳, 不再每拍重发。判定在 shared/node-busy.ts (busyDue)。
 import type { Logger } from "pino";
 import { busyDue, type BusyReport, type BusySent, type BusySnapshot } from "../shared/node-busy.js";
 import type { LinkStatus } from "./node-link-client.js";
@@ -20,12 +21,15 @@ export interface BusyReporterDeps {
 const TICK_MS = 5_000;
 const REQ_TIMEOUT_MS = 10_000;
 const OLD_HUB_PAUSE_MS = 10 * 60_000;
+const SHORT_ACK_LIMIT = 3;
 
 export const createBusyReporter = (deps: BusyReporterDeps) => {
   const now = deps.now ?? Date.now;
   let last: BusySent | undefined;
   /** 老中枢暂停: 只对当时那条连接 (since) 有效。 */
   let paused: { until: number; since: number } | undefined;
+  /** 这条连接 (since) 上连着几次 ack.n 不足。 */
+  let short = { since: -1, n: 0 };
   let timer: NodeJS.Timeout | undefined;
   let running = false;
 
@@ -47,7 +51,11 @@ export const createBusyReporter = (deps: BusyReporterDeps) => {
       return false;
     }
     if (r.frame.type !== "ack") return false;
-    if (typeof r.frame.n === "number" && r.frame.n < uids.length) return false; // 没收全: 下一拍重报
+    if (typeof r.frame.n === "number" && r.frame.n < uids.length) {
+      short = { since: st.since, n: short.since === st.since ? short.n + 1 : 1 };
+      if (short.n < SHORT_ACK_LIMIT) return false; // 没收全: 下一拍重报
+      if (short.n === SHORT_ACK_LIMIT) deps.log.info({ sent: uids.length, acked: r.frame.n }, "node busy: 中枢连着几次没收全, 退回心跳节奏");
+    } else short = { since: -1, n: 0 };
     last = { upSince: st.since, at: now(), uids: snap };
     return true;
   };

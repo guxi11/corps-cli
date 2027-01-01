@@ -87,7 +87,7 @@ import { isWebRoom, parseWebRoom, webShownTitle } from "../shared/web-room.js";
 import { createWebChat, receiptFor, type WebChat } from "./web-chat.js";
 import { createNodeAttach } from "./node-attach.js";
 import { createNodeLinkClient } from "./node-link-client.js";
-import { createHubSeat, createNodeSeat, readNodeSeats } from "./node-seat.js";
+import { createHubSeat, createNodeSeat, pruneNodeSeats, readNodeSeats } from "./node-seat.js";
 import { createHubFeed, type HubFeed } from "./node-feed.js";
 import { liteState } from "./room-archive.js";
 import { readNodeLink } from "../shared/node-local.js";
@@ -145,6 +145,7 @@ import { openDeliveryLog } from "./delivery-log.js";
 import { makeNewSessionNoteHook, resolveReplyRe } from "./room-glue.js";
 import { isStale } from "../shared/duty-tree.js";
 import { selectTidy, tidyLeaveOps } from "./room-tidy.js";
+import { createLeaveRooms } from "./room-leave.js";
 import { createRoomHub, type RoomHub } from "./room-hub.js";
 import { createExternal, type ExternalGateway } from "./external.js";
 import { extLabel, extNameOf, extReceptionTagOf, extReceptionTargetOf, receptionDenial } from "../shared/external.js";
@@ -573,7 +574,7 @@ const main = async (): Promise<void> => {
   let webChatPort: WebChat | undefined;
   // 中枢侧节点接入 (阶段 2): 入网码表 (与网页登录码是两张表) + nodes.json 登记; 只依赖配置, 不等 room 块。路由在 guarded 定义处注册。
   // 入座 (步骤 3) 要名册与 room 块: 建好后回填; 之前来的 seat.req 如实回「没就绪」。
-  let hubSeat: { seat: NonNullable<Parameters<typeof createNodeAttach>[0]["seat"]>; seatsOf: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }>; revoke: (nodeId: string) => string[] } | undefined;
+  let hubSeat: { seat: NonNullable<Parameters<typeof createNodeAttach>[0]["seat"]>; seatsOf: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }>; revoke: (nodeId: string) => { left: string[]; kept: string[] } } | undefined;
   // 下行 (步骤 4): 中枢的 pull / seen 处理 (room 块里建好回填; 之前来的 pull 回 unknown-type, 节点退避后再拉) 与节点的拉取循环。
   let hubFeed: HubFeed | undefined;
   let nodeDownlink: NodeDownlink | undefined;
@@ -941,10 +942,14 @@ const main = async (): Promise<void> => {
   for (const [key, handler] of Object.entries(nodeAttach.routes)) http.register(key, guarded(handler));
   // 节点侧: `corps detach` 经这里先通知中枢 (链路通着时) 再删本地链接与钥匙; `corps attach` 写完配置后点一下 /node/link/poll 立即外拨。
   // detach 之后上行队列一并清掉 (换中枢 attach 后不该把旧队列发给新中枢); 清掉的 write 各叫醒作者一次 (room 块里的监听)。
+  // 座位表里这个中枢的座位一并删 (下次 attach 是新 nodeId, 中枢不认旧座位); 没有链接配置 = 座位全是旧的, 全删。
   http.register("POST /node/detach", guarded(async (_req, res) => {
+    const hubId = readNodeLink(cfg.daemon.stateDir)?.conf.hubId;
     const r = await nodeLink.detach();
     const cleared = nodeUplink.clear();
-    json(res, 200, { ok: true, ...r, ...(cleared ? { uplinkCleared: cleared } : {}) });
+    let seatsCleared = 0;
+    try { seatsCleared = pruneNodeSeats(cfg.daemon.stateDir, (h) => hubId !== undefined && h !== hubId); } catch (e) { log.warn({ mod: "node-link", err: errText(e) }, "node detach: node-seats.json 修剪失败"); }
+    json(res, 200, { ok: true, ...r, ...(cleared ? { uplinkCleared: cleared } : {}), ...(seatsCleared ? { seatsCleared } : {}) });
   }));
   // `corps seat <成员> <room>` (节点侧): 本地自由成员经链路请中枢入座, 中枢定名后就地改名。
   const nodeSeat = createNodeSeat({ wizards: () => wizardStore(), link: nodeLink, stateDir: () => cfg.daemon.stateDir, log: log.child({ mod: "node-link" }), replica: () => nodeDownlink });
@@ -3653,19 +3658,8 @@ const main = async (): Promise<void> => {
       isMember: (room, who) => roomState(room)?.members.has(whoKey(who)) ?? false,
     }, roomSelfOf(self), String(ref ?? "").trim());
     /** 分身退役: 从所有 room 退出, 手上的 duty 由 daemon 写 canceled (契约 §4)。 */
-    const leaveRooms = (target: string, why: string): void => {
-      const rec = wizards.get(target);
-      if (!rec?.uid) return;
-      const who: Who = { kind: "wizard", id: rec.uid };
-      const at = Date.now();
-      // 副本 room 的座位是中枢的 (本地写必抛 ReplicaReadonly): 只扫本机 room; 副本上的离座由中枢处理。
-      for (const room of localRoomIds()) {
-        const s = roomState(room);
-        if (!s?.members.has(whoKey(who))) continue;
-        try { hub.write(room, leaveOps(s, who, DAEMON, at, why)); }
-        catch (e) { roomLog.warn({ room, target, err: errText(e) }, "room: 退役离群失败"); }
-      }
-    };
+    // 副本 room 的座位是中枢的 (本地写必抛 ReplicaReadonly): 只扫本机 room; 副本上的离座由中枢处理。回没写成的 room 数 (daemon/room-leave.ts)。
+    const leaveRooms = createLeaveRooms({ uidOf: (t) => wizards.get(t)?.uid, roomIds: localRoomIds, roomState, write: (room, ops) => { hub.write(room, ops); }, log: roomLog });
     // rooms/ 磁盘护栏 (cutover「磁盘与保留期」): boot 与每天一次; 超 1G warn + 一条系统行给人。
     const roomsGuard = (): void => {
       try {
@@ -4672,6 +4666,8 @@ const main = async (): Promise<void> => {
       // 中枢侧入口只认本地 room: 本部署作为节点拿到的副本不给下游 (一跳、不传递信任, §8.8)。
       const localRoomIds = (): string[] => roomStore.ids().filter((id) => !replicaTable.is(id));
       hubSeat = { seat: hs.seat, seatsOf: (nodeId) => hs.seatsOf(nodeId, localRoomIds), revoke: hs.revoke };
+      // 对账: hubSeat 就位之前收到的 revoke / detach 只清了快照, 上次撤销半途有 room 没写成的也留着记录 —— 对登记表里每个已撤销节点补一遍 (幂等)。
+      try { hs.reconcile(nodeAttach.nodes()); } catch (e) { log.warn({ mod: "nodes", err: errText(e) }, "nodes: 启动对账已撤销节点失败"); }
       // 中枢下行: pull 按游标回本节点已入座 room 的账本 op (挂起等 onAppend), seen 由中枢写 op。
       hubFeed = createHubFeed({
         ids: localRoomIds, isReplica: replicaTable.is, opsAfter: roomStore.opsAfter, roomState, remotes: () => wizards.all(),

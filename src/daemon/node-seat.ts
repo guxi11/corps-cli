@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import type { Logger } from "pino";
 import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 import {
-  REPLICA_RESEAT_REFUSAL, humansOfRoom, judgeSeat, localSeatRefusal, nodeTargetOf, parseNodeSeats, recordSeat, seatAdmission, type NodeSeats, type SeatReq,
+  REPLICA_RESEAT_REFUSAL, humansOfRoom, judgeSeat, keepSeats, localSeatRefusal, nodeTargetOf, parseNodeSeats, recordSeat, seatAdmission, type NodeSeats, type SeatReq,
 } from "../shared/node-seat.js";
 import { expandHome } from "../shared/paths.js";
 import { DAEMON, whoKey, type RoomOp, type RoomState, type Who } from "../shared/room.js";
@@ -23,8 +23,8 @@ export interface HubSeatDeps {
   operatorsOf: (room: string) => readonly string[];
   /** 本部署作为节点拿到的只读副本 (一跳、不传递信任: 不给下游入座)。 */
   isReplica?: (room: string) => boolean;
-  /** 成员结束的离座 (index.ts leaveRooms: 各 room 写 leave, 名下未决 duty 落 canceled 叫醒提问者 / 人问的转 host)。 */
-  leaveRooms?: (target: string, why: string) => void;
+  /** 成员结束的离座 (daemon/room-leave.ts: 各 room 写 leave, 名下未决 duty 落 canceled 叫醒提问者 / 人问的转 host); 回没写成的 room 数。 */
+  leaveRooms?: (target: string, why: string) => number;
   log: Logger;
   now?: () => number;
 }
@@ -77,17 +77,22 @@ export const createHubSeat = (deps: HubSeatDeps) => {
     }));
   };
   /** 节点被撤销 (运营者 revoke / 节点 detach 帧, 同一入口): 它的每个远端成员按成员结束离座, 再删中枢名册里的远端记录。
-   *  幂等靠数据: 记录删了, 第二次什么都找不到, 不再落行。成员本身 / transcript / 节点本地 room 在节点上, 不归这里。 */
-  const revoke = (nodeId: string): string[] => {
+   *  幂等靠数据: 记录删了, 第二次什么都找不到, 不再落行。有 room 没写成 (ENOSPC / EIO) 的成员**留着记录** —— 它还坐在那间 room、duty 还开着,
+   *  下一次 revoke (或启动对账 reconcile) 照记录补完。成员本身 / transcript / 节点本地 room 在节点上, 不归这里。回 {left: 退干净的 uid, kept: 留着等补的}。 */
+  const revoke = (nodeId: string): { left: string[]; kept: string[] } => {
     const mine = deps.wizards.all().filter((w) => w.node === nodeId);
-    for (const w of mine) {
-      deps.leaveRooms?.(w.target, "节点已撤销");
-      deps.wizards.drop(w.target);
-    }
-    if (mine.length) deps.log.info({ nodeId, uids: mine.map((w) => w.uid) }, "nodes: 节点撤销, 远端成员已离座");
-    return mine.map((w) => w.uid ?? w.target);
+    const kept = mine.filter((w) => (deps.leaveRooms?.(w.target, "节点已撤销") ?? 0) > 0);
+    const left = mine.filter((w) => !kept.includes(w));
+    for (const w of left) deps.wizards.drop(w.target);
+    const uidsOf = (ws: typeof mine) => ws.map((w) => w.uid ?? w.target);
+    if (left.length) deps.log.info({ nodeId, uids: uidsOf(left) }, "nodes: 节点撤销, 远端成员已离座");
+    if (kept.length) deps.log.warn({ nodeId, uids: uidsOf(kept) }, "nodes: 节点撤销, 有 room 没写成, 远端记录留着等再 revoke / 启动对账补");
+    return { left: uidsOf(left), kept: uidsOf(kept) };
   };
-  return { seat, seatsOf, revoke };
+  /** 启动对账: 登记表里每个已撤销节点跑一遍 revoke (没有残留记录的是空操作)。回补上离座的 uid 数。 */
+  const reconcile = (nodes: readonly { nodeId: string; revokedAt?: number }[]): number =>
+    nodes.filter((n) => n.revokedAt !== undefined).reduce((k, n) => k + revoke(n.nodeId).left.length, 0);
+  return { seat, seatsOf, revoke, reconcile };
 };
 
 // ── 节点侧 ─────────────────────────────────────────────────────────────
@@ -95,6 +100,14 @@ export const createHubSeat = (deps: HubSeatDeps) => {
 export const nodeSeatsFileOf = (stateDir: string): string => join(expandHome(stateDir), "node-seats.json");
 export const readNodeSeats = (stateDir: string): NodeSeats => {
   try { return parseNodeSeats(JSON.parse(readFileSync(nodeSeatsFileOf(stateDir), "utf8"))); } catch { return {}; }
+};
+/** 按 keepSeats 修剪 node-seats.json, 有变化才写; 回删掉的座位数 (detach / attach 调)。 */
+export const pruneNodeSeats = (stateDir: string, keep: (hubId: string) => boolean): number => {
+  const old = readNodeSeats(stateDir);
+  const next = keepSeats(old, keep);
+  const gone = Object.keys(old).length - Object.keys(next).length;
+  if (gone) writeNodeSeats(stateDir, next);
+  return gone;
 };
 const writeNodeSeats = (stateDir: string, t: NodeSeats): void => {
   const file = nodeSeatsFileOf(stateDir);
