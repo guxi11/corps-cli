@@ -2657,9 +2657,10 @@
     var doneIc = '<span class="ci-done-ic' + (doneOn ? ' on' : '') + '" role="button" tabindex="0" data-cdone="1" title="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '" aria-label="' + esc(doneOn ? '取消已完成' : '标记为已完成') + '"><i aria-hidden="true">✓</i></span>';
     // 置顶只给顶层; 完成勾子顶层 / 嵌套项都有 (嵌套项键 = <成员, room>, 找不到成员就不给勾子)。
     var doneBtn = dkey ? '<span class="ci-done' + (doneOn ? ' on' : '') + '"><span class="ci-acts">' + (isTop ? pinIc : '') + doneIc + '</span></span>' : '';
-    return '<button class="ci ' + (isTop ? 'top' : 'kid') + ' st-' + t.st + (f ? ' root' : '') + '" style="--lv:' + (guides || []).length + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + (dkey ? ' data-dkey="' + esc(dkey) + '"' : '') + (aw ? ' data-await="' + aw.k + '"' : '') + attrs + ' title="' + esc(tip) + '">' + treeGuides(guides, !!f && f.open, !!aw) + av + unreadBadge(un) + '<span class="b">' +
+    // 第三行 (.l3) 不在 .b 里: 它是整行的第二条 flex 行 (chat.css .ci.has-l3), 头像只对前两行居中, 不随它下移。
+    return '<button class="ci ' + (isTop ? 'top' : 'kid') + ' st-' + t.st + (f ? ' root' : '') + (t.live ? ' has-l3' : '') + '" style="--lv:' + (guides || []).length + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + (dkey ? ' data-dkey="' + esc(dkey) + '"' : '') + (aw ? ' data-await="' + aw.k + '"' : '') + attrs + ' title="' + esc(tip) + '">' + treeGuides(guides, !!f && f.open, !!aw) + av + unreadBadge(un) + '<span class="b">' +
       '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span></span>' + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
-      '<span class="l2"><span class="pv">' + pvHtml + '</span></span>' + (t.live ? liveHTML(t.live) : '') + '</span>' + doneBtn + '</button>';
+      '<span class="l2"><span class="pv">' + pvHtml + '</span></span></span>' + (t.live ? liveHTML(t.live) : '') + doneBtn + '</button>';
   };
   // 点成员行: 清掉 room 选中, 看这位成员的全部对话记录 (goRole 在 ta 是选中 room 的成员时会留着 room, 这里要的恰恰相反)。
   // fromRoom (单个 room id 或数组): 从 room / chat item 点成员进来时记下来源 room(s): 正文仍是成员全部记录,

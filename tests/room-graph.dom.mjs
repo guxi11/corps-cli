@@ -2120,6 +2120,9 @@ try {
         lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.getAttribute("data-lf") + ":" + b.textContent.trim()),
         t1aw: [t1.getAttribute("data-await"), !!t1.querySelector(".tr .aw.top"), /等同伴/.test(t1.title)], t1nm: !!t1.querySelector(".ci-nm"),
         kid1: kid1 && [kid1.getAttribute("data-await"), !!kid1.querySelector(".tr .aw"), kid1.querySelectorAll(".l2 > :not(.pv), .ci-bk").length, /闲着/.test(kid1.innerText)],
+        // 头像对前两行居中: 头像中线 − (l1 上沿 + l2 下沿)/2; 有 / 无第三行的两行应一样 (≈0), 第三行在两行文字之下。
+        geo: [t1, t2].map((e) => { const av = e.querySelector(":scope > .av").getBoundingClientRect(), l1 = e.querySelector(".l1").getBoundingClientRect(), l2 = e.querySelector(".l2").getBoundingClientRect(), l3 = e.querySelector(".l3");
+          return { off: Math.round((av.top + av.height / 2 - (l1.top + l2.bottom) / 2) * 10) / 10, l3Below: l3 ? l3.getBoundingClientRect().top >= l2.bottom && l3.getBoundingClientRect().left >= l1.left - 0.5 : null, h: Math.round(e.getBoundingClientRect().height) }; }),
         t2live: (t2.querySelector(".l3 .ci-live") || {}).textContent, t2pv: t2.querySelector(".l2 .pv").textContent, t2bg: (() => { const p = document.createElement("i"); p.style.background = "var(--st-ok-bg)"; t2.appendChild(p); const want = getComputedStyle(p).backgroundColor; p.remove(); return [getComputedStyle(t2.querySelector(".ci-live")).backgroundColor === want, want]; })(),
         kid2: kid2 && [kid2.className.includes("st-done"), kid2.querySelector(".pv").textContent],
         stale: (q(".tg-stale") || {}).textContent, staleRow: !!top(r3), doneRow: !!top(r4),
@@ -2132,6 +2135,7 @@ try {
     assert.equal(L.t1nm, false, "列表项不再画 已交代/下游总数 (x/y)");
     // 「⏱ 静默钟」(.ci-idle) 已在 f5bd68e9 去掉 (列表只留状态点), 不再断言静默 / 逾期红字。
     assert.ok(/正在\s*Bash/.test(L.t2live || "") && !/正在/.test(L.t2pv), "在跑: 第三行写「正在 Bash …」, 第二行仍是最后一条消息: " + JSON.stringify(L));
+    assert.ok(L.geo.every((g) => Math.abs(g.off) <= 1) && L.geo[1].l3Below === true && L.geo[1].h > L.geo[0].h, "第三行不动头像: 有 / 无第三行的行头像都对前两行居中, 第三行另起在两行文字下方、左缘对齐文字列: " + JSON.stringify(L.geo));
     assert.ok(L.t2bg[0] && L.t2bg[1] !== "rgba(0, 0, 0, 0)", "第三行执行说明块是浅绿底 (--st-ok-bg): " + JSON.stringify(L));
     assert.ok(L.kid2 && L.kid2[0] && !/abc1234/.test(L.kid2[1]), "已交代的成员行第二行也是 room 最后一条消息, 不再换成 brief: " + JSON.stringify(L.kid2));
     assert.ok(/陈年\s*1/.test(L.stale || "") && !L.staleRow && L.doneRow, "陈年收进底部折叠条, 默认不展开; 已交代的留在主列表: " + JSON.stringify(L));

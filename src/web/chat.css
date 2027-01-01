@@ -299,7 +299,10 @@ body.sb-dragging { cursor: col-resize; user-select: none }
   padding: 8px 10px; border: 0; border-radius: 9px; background: transparent; cursor: pointer; touch-action: pan-y;
 }
 .ci.on { background: #e7f4ec }
-.ci { position: relative; --av: 36px; --avh: 18px }
+/* --cy = 前两行 (头像那一条 flex 行) 的中线: 角标 / 树线 / 等待箭头都对它, 不对整行 50% —— 有第三行 (.has-l3) 时整行变高, 头像与这些标记不跟着下移。
+   --l3h = 第三行占的高度 (行距 4px + 执行说明块 22px), 与下面 .ci .l3 / .ci-live 的尺寸一起改。 */
+.ci { position: relative; --av: 36px; --avh: 18px; --cy: 50% }
+.ci.has-l3 { flex-wrap: wrap; row-gap: 4px; --l3h: 26px; --cy: calc(50% - var(--l3h) / 2) }
 .ci.kid { --av: 28px; --avh: 14px }
 .ci > .av {
   flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px;
@@ -326,7 +329,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .ci .l2 { display: flex; align-items: center; gap: 6px; min-width: 0 }
 .ci .l2 .pv { flex: 1; min-width: 0 }
 .ub {
-  position: absolute; z-index: 1; top: calc(50% - var(--avh) + 2px); left: calc(var(--pl, 10px) + var(--av) - 2px); transform: translate(-50%, -50%);
+  position: absolute; z-index: 1; top: calc(var(--cy) - var(--avh) + 2px); left: calc(var(--pl, 10px) + var(--av) - 2px); transform: translate(-50%, -50%);
   min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px;
   background: #e5484d; color: #fff; font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center;
   font-variant-numeric: tabular-nums; white-space: nowrap; box-shadow: 0 0 0 1.5px var(--card), 0 1px 3px rgba(0, 0, 0, .18);
@@ -1340,9 +1343,9 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .ci .tr { position: absolute; inset: 0; pointer-events: none }
 .ci.kid .tr { left: calc(-1 * var(--kid-ml)) }
 .ci .tr .g { position: absolute; top: 0; bottom: 0; left: calc(28px + var(--j, 0) * var(--tr-step) - 0.75px); width: var(--tr-w); background: var(--rail) }
-.ci .tr .g.own:not(.f) { bottom: 50%; width: 8px; background: none; border: solid var(--rail); border-width: 0 0 1.5px 1.5px; border-radius: 0 0 0 6px; box-sizing: border-box }
-.ci .tr .g.stub { top: calc(50% + var(--avh) + 1px) }
-.ci .tr .g.own.f::after { content: ''; position: absolute; left: 0; top: 50%; width: 8px; height: 1.5px; background: var(--rail) }
+.ci .tr .g.own:not(.f) { bottom: calc(100% - var(--cy)); width: 8px; background: none; border: solid var(--rail); border-width: 0 0 1.5px 1.5px; border-radius: 0 0 0 6px; box-sizing: border-box }
+.ci .tr .g.stub { top: calc(var(--cy) + var(--avh) + 1px) }
+.ci .tr .g.own.f::after { content: ''; position: absolute; left: 0; top: var(--cy); width: 8px; height: 1.5px; background: var(--rail) }
 /* 折叠图标住在第一行、紧跟 room 名之后 (有下游的行才有) */
 .ci-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin: -5px 0; align-self: center; border-radius: 7px; color: var(--mute); cursor: pointer }
 .ci .l1 .t { flex: 0 1 auto }
@@ -1439,14 +1442,15 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .ci.kid .ts { font-size: 11.5px }
 .ci.st-done .t .nm { color: #000; font-weight: 400 }
 .ci.st-done .pv { color: #898b8e }
-/* 第三行: 成员正在执行的工具调用「正在: 工具 对象 · 多久前」—— 浅绿底的执行说明块 (第二行照旧是 room 最后一条消息) */
-.ci .l3 { display: flex; min-width: 0; margin-top: 4px }
-.ci-live { display: block; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 2px 7px; border-radius: var(--r-chip); background: var(--st-ok-bg); color: var(--st-ok);
+/* 第三行: 成员正在执行的工具调用「正在: 工具 对象 · 多久前」—— 浅绿底的执行说明块 (第二行照旧是 room 最后一条消息)。
+   它是 .ci 的直接子项、独占第二条 flex 行 (.has-l3 换行), 左缘对齐文字列 (头像宽 + 10px 间距); 高度固定 22px (= --l3h − 行距)。 */
+.ci .l3 { display: flex; min-width: 0; flex: 0 0 calc(100% - var(--av) - 10px); margin-left: calc(var(--av) + 10px) }
+.ci-live { display: block; min-width: 0; max-width: 100%; height: 22px; box-sizing: border-box; padding: 2px 7px; border-radius: var(--r-chip); background: var(--st-ok-bg); color: var(--st-ok);
   font-size: 12px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .ci-live .bt-pulse { margin-right: 5px }
 .ci-live code { font-size: 11.5px; background: none; padding: 0; color: inherit }
 /* 在等 (等人 / 等同伴 / 卡审批 / 等你): 自己这层树线的末端加一枚指向头像的箭头; 顶层没有连线, 箭头落在头像左侧的内边距里。 */
-.ci .tr .aw { position: absolute; top: calc(50% - 4px); left: calc(28px + var(--j, 0) * var(--tr-step) + 2.5px); width: 0; height: 0;
+.ci .tr .aw { position: absolute; top: calc(var(--cy) - 4px); left: calc(28px + var(--j, 0) * var(--tr-step) + 2.5px); width: 0; height: 0;
   border-left: 6px solid var(--st-wait); border-top: 4px solid transparent; border-bottom: 4px solid transparent }
 .ci .tr .aw.top { left: calc(var(--pl, 10px) - 7px) }
 .ci.st-stale .t .nm { color: var(--mute); font-weight: 500 }
