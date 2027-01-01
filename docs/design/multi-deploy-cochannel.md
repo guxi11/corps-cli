@@ -402,7 +402,7 @@ daemon 路由键去重约 123 个, MCP 实际调到的 44 条路径:
 - **下行**: 中枢按 `(room, seq)` 游标推已入座 room 的行; 重连时节点报各 room 游标续传。节点侧写进副本 (append-only, 与本地 room 同格式)。
 - **上行幂等**: 每条上行写带节点生成的 `idemKey`; 中枢按 `(nodeId, idemKey)` 去重 (持久化到账本行上或一张有界表, 实现时定), 重发得到同一条 verdict, 不产生第二行。中枢宕机时节点上行在本地排队, 恢复后按幂等键补写。
 - **断链 = 未知, 不是 gone / idle** (§6.3-2): `roomWizardOf` (`index.ts:1732`) 多回 `remote: {node, linkUp}`, 驱动 5 处: pump `deliver` 跳过; `coldStartVerdict` (`steward.ts:239`) 对 `rec.node` 回 declined —— 否则中枢会**在本地给远端成员起一个 pane** (已核实的误判); overdue 与 stale-gc 的 `isBusy` (`index.ts:4103` / `3989`) 断链回 true (= 跳过), 通时取节点上报的 busy / parked; `isParked` 同理。watchdog / zombie reaper / relayless / legacy-panes 判据都要本地 pane, 碰不到远端成员, 不改。断多久都不自动取消, 只有 `corps node revoke` / `corps detach` 让它离座并给它手上的 duty 各落一行 canceled。
-  - **步骤 6 落地 (2027-01-01, `.YaraBrown0`)**: overdue / stale-gc 的 `isBusy` 与 overdue 的 `isParked` 统一走 `daemon/remote-probe.ts` (`busyProbe` / `parkedProbe`, 纯函数, 参数是 `roomWizardOf` 与本地探针); `linkUp` 取中枢 `nodeAttach.statusView().links` (svr 每 15s 报, 45s TTL)。**现状: 链路协议里还没有节点忙闲上报帧**, 所以通链也当忙、也不报停卡 —— 远端成员的 duty 在中枢既不催也不收, 「恢复后照常」目前只指下行投递恢复 (断链期间的新问在链路恢复后被节点 pump 唤醒); 要让中枢在通链时催远端成员, 得先加忙闲上报帧, 改 `remoteBusy` 里的 `UNREPORTED_BUSY` 一处。overdue 的 `sessionActiveAt` 对远端成员回 0 (transcript 在节点上, 退回账本口径)。stale-gc 显式 `includeBusy` (人手动) 仍会收远端成员的账, 定时兜底不带它。
+  - **步骤 6 落地 (2027-01-01, `.YaraBrown0`)**: overdue / stale-gc 的 `isBusy` 与 overdue 的 `isParked` 统一走 `daemon/remote-probe.ts` (`busyProbe` / `parkedProbe`, 纯函数, 参数是 `roomWizardOf`、本地探针与上报查表); `linkUp` 取中枢 `nodeAttach.statusView().links` (svr 每 15s 报, 45s TTL)。通链时取节点 `busy` 帧上报的忙闲 / 停卡 (附录 A.7), 断链 / 没报 / 过期 (> 2 个心跳) 一律当忙、不报停卡。overdue 的 `sessionActiveAt` 对远端成员回 0 (transcript 在节点上, 退回账本口径)。stale-gc 显式 `includeBusy` (人手动) 仍会收远端成员的账, 定时兜底不带它。
 - **身份**: 入座时中枢 `pickName` (`wizard.ts:194`) 撞名退 `-N`, 回给节点 `rename` (不换会话键)。MVP 只许自由成员 (无 `ordinal`) 入座 —— 分身改名会改到领主名上。名册 / rolepage 带「@节点 · 主人 · 链路状态」; 中枢没有它的 turn 记录, 过程盒为空 (预期)。
 
 ### 8.5 步骤与验收
@@ -558,8 +558,9 @@ GET /node/link
 | `seen` | N→H | `idem` · `uid` · `room` · `upTo` (读到的 msg seq) · `batchAt?` (节点 pump 这一批投递的**名字**: 节点时刻, 同批跨 room 共用; 中枢只拿它对齐同批, 不当时刻比; 评审修复 2027-01-01 加) | `ack {at}` (`at` = 中枢记下的批次时刻, 中枢的钟; 重发 / 同 seq 非补投带 `dup: true`, `at` = 该成员已记的最近一批) 或 `error` (`not-seated` / `room-unknown` / `seen-ahead` / `seen-regress` / `bad-request`, 均 `retry: false`) | 节点 pump 把副本 room 的行贴进远端成员 pane 之后回报; 中枢校验 uid 是本节点的入座成员、room 已入座、`upTo` ≤ 该 room 最大 seq 且不回退, 再由中枢写 `seen` op (`at` = **中枢的钟**: 同一 `(节点, batchAt)` 第一次见到时取中枢 now, 同批别的 room 与重发复用它, 且不早于该成员已记的最近一批; 它随后照常下行)。`upTo` 等于已记游标时只有一种情况要记: 中枢自己核到该成员名下有开着的 assign duty 且 `duty.at` 晚于它已记的最近一批 (已读行被 monitor assign 补投的那一批, 不记就一直补投), 且算出的批次时刻比最近一批新; 核不到一律 dup —— 不看节点的 `batchAt` 判新旧, 节点拿同 seq 换 `batchAt` 刷不出 op (复核修复 2027-01-01, 取代先前的 1s 限频)。**字段名是 `upTo` 不是 `seq`** (步骤 4 实测改, 2027-01-01): `seq` 是公共帧序号, 链路客户端发帧时会覆盖同名载荷 —— 初稿写成 `seq`, 同机实测里读到的 3 到中枢变成帧序号 14 被拒。中枢写的那条下来之前, 节点 pump 用内存里的「已报未回」覆盖层挡重投 |
 | `write` | N→H | `idem` · `room` · `as` (作者 uid) · `kind: "say" \| "reply"` · `draft` (MCP 路由已解析好的显式字段: `text` / `re` / `status` / `to` / `for` / …) | `write.res` | 上行 (步骤 5): 远端成员对副本 room 的写。中枢校验 `as` 是本节点在该 room 入座的成员, **作者一律按 `as` 重写** (草稿里自带的 author / origin / sys / silent 之类特权字段丢掉), 再走 `hub.append` —— judge / 镜像 / 唤醒与本地成员同一条路。按 `(nodeId, idem)` 去重 (A.3), 先于入座校验; 落的行带 `idem: "<nodeId>|<idem>"` (幂等表缺行时按它认)。整帧 (按最长 idem / seq 估) 超过 `MAX_FRAME − 16 KiB` 的节点不发, 成员当场拿 413 `frame-too-large`。步骤 5 只开 `say` (无 `file`) 与 `reply`, 其余 op 在节点路由层对副本 room 直接拒 `replica-readonly` |
 | `write.res` | H→N | `idem` · `ok` · 成功时 `room` / `id` / `msgSeq` (行的 msg seq; 同 `seen.upTo` 的理由, 不叫 `seq`) / `woke?` / `closes?` / `degraded?` / `duplicate?` / `note?` · 失败时 `status` (judge 的 HTTP 码) / `reason` · 同键重放时另带 `replay: true` | — | 节点 MCP 路由把它原样翻成给成员的回包; 行本身随后经 `rows` 下行进副本 (节点不在副本上先写) |
+| `busy` | N→H | `uids: {<uid>: {busy: boolean, parked: "card" \| "prompt" \| false}}` —— 本节点在这个中枢**已入座成员的全量**快照 | `ack {n}` (`n` = 中枢收下的条目数); 老中枢回 `error unknown-type` | 忙闲上报 (步骤 6 续, 2027-01-01): 链路 up 时报一次、忙闲一变就报、至少 60s 一次心跳。中枢整份覆盖、只在内存, 只收 `node` = 本节点的远端 uid, 其余条目丢掉不报错; 不走幂等队列, 丢一帧下一帧补上。细节见 A.7 |
 
-后续步骤预计再占的名 (不在 v1 契约内, 加了也不升版本 —— 未知 type 本来就不断连): `status` (忙闲 / parked 上报, 步骤 6)、`card.send` / `card.click` / `card.update` (步骤 7)、`leave` (离座, 步骤 8)。
+后续步骤预计再占的名 (不在 v1 契约内, 加了也不升版本 —— 未知 type 本来就不断连): `card.send` / `card.click` / `card.update` (步骤 7)、`leave` (离座, 步骤 8)。
 
 #### A.3 幂等键与游标 (后续步骤用)
 
@@ -637,3 +638,10 @@ GET /node/link
   - **队列文件**: 删条目 = tmp 写完 fsync 再 rename; 条目记排队时的 `hubId`, 换中枢 attach 后旧条目不发 (本地 error `hub-changed`); `corps detach` 清空队列 (本地 error `detached`, write 的作者各被提醒一次)。
   - **人点名远端成员**: 它已入座该 room = 照常开 duty (`to`), 经下行唤醒; 落点 / 卡头仍是本群, 中枢不给它冷启动 pane。没入座的 room 仍不算数并落提示。
 
+#### A.7 忙闲上报 `busy` (步骤 6 续, 2027-01-01, `.YaraBrown0`)
+
+- **为什么**: 中枢没有远端成员的 pane, overdue / stale-gc 要知道它此刻忙不忙才能决定催不催 (§8.4「断链 = 未知」)。
+- **节点** (`daemon/node-busy.ts`): 每 5s 一拍, 链路 up 且本机在该中枢有入座成员 (`node-seats.json` 里 `hubId` 对上的 uid) 才探; 每个成员 `busy = m.isBusy(target)` (含停卡)、`parked` = 停审批卡 `"card"` / CLI 确认框 `"prompt"` / `false`, 探不出来报 `busy: true`。**新连接 (链路的 `since` 变了)、快照变了、距上次成功报满 60s** 三者任一就发一帧全量 (`shared/node-busy.ts` 的 `busyDue`); 发不出 / 超时 (10s) 不记, 下一拍重报; 中枢回 `unknown-type` = 老中枢, 10 分钟后再试。
+- **中枢**: `nodeId → {at, uids}` 整份覆盖, 只在内存 (重启 = 全部未知, 等节点下一帧; 最多 5s + 一个来回)。`at` 用中枢收到的时刻 (中枢的钟, 不比节点时刻)。
+- **怎么用** (`daemon/remote-probe.ts`, 查表 `freshReport`): 链路通 (svr 45s 内报过该节点) **且** 快照不超过 2 个心跳 (120s) **且** 快照里有这个 uid = 可信, overdue / stale-gc 的 `isBusy` 取 `busy`、overdue 的 `isParked` 取 `parked`; 任何一条不满足 = 未知 → 当忙、不报停卡 (不催、不升级、不收账)。老节点不发这一帧 = 一直未知, 中枢不报错。
+- `/status` 的 `nodes.busy` = 各节点最近一份快照 (排查用)。

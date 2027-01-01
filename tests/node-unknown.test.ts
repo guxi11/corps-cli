@@ -4,6 +4,8 @@
 //   ② coldStartVerdict 对 rec.node 回 declined (中枢不在本地给远端成员起 pane);
 //   ③ overdue 的 isBusy、④ stale-gc 的 isBusy 对远端成员回 true (= 跳过: 没有 overdue 行、没有 canceled 行);
 //   ⑤ isParked 对远端成员回 false (不补停卡 group 行)。
+// 以上是「节点没报忙闲」(老节点) 的情形; 末尾一段是 busy 帧 (附录 A.7) 接上后的四种情况:
+// 通链上报闲 → 照常 overdue / 通链上报忙 → 跳过 / 上报过期 → 当忙 / 断链 → 当忙, 以及节点侧上报的节拍。
 // 本地成员作对照: 同样的阈值下照常提醒 / 收账。
 // 运行: npx tsx tests/node-unknown.test.ts
 import assert from "node:assert/strict";
@@ -14,7 +16,9 @@ import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
 import { createOverdueScan } from "../src/daemon/room-overdue.js";
 import { createStaleGc } from "../src/daemon/room-stale-gc.js";
-import { busyProbe, parkedProbe, remoteBusy } from "../src/daemon/remote-probe.js";
+import { busyProbe, parkedProbe, remoteBusy, type ReportOf } from "../src/daemon/remote-probe.js";
+import { createBusyReporter } from "../src/daemon/node-busy.js";
+import { BUSY_HEARTBEAT_MS, BUSY_STALE_MS, freshReport, parseBusyFrame, type BusyEntry } from "../src/shared/node-busy.js";
 import { coldStartVerdict } from "../src/daemon/steward.js";
 import { DAEMON, openDuties, whoKey, type Who } from "../src/shared/room.js";
 import { uid } from "./room-fixture.js";
@@ -24,8 +28,9 @@ const log = { info: () => {}, warn: () => {}, debug: () => {}, child: () => log 
 type Wiz = { target: string; name: string; remote?: { node: string; linkUp: boolean } };
 
 // ── 纯探针 ────────────────────────────────────────────────────────────
-assert.equal(remoteBusy({ node: "n1", linkUp: false }), true, "断链 = 未知 → 忙");
-assert.equal(remoteBusy({ node: "n1", linkUp: true }), true, "通链但节点没报忙闲 → 保守当忙");
+assert.equal(remoteBusy(undefined), true, "没有可信上报 (断链 / 没报 / 过期) = 未知 → 忙");
+assert.equal(remoteBusy({ busy: false, parked: false }), false, "上报闲 → 闲");
+assert.equal(remoteBusy({ busy: true, parked: false }), true, "上报忙 → 忙");
 {
   const probed: string[] = [];
   const wiz: Record<string, Wiz> = {
@@ -129,5 +134,95 @@ for (const linkUp of [false, true]) {
   assert.ok(r.skipped.some((x) => x.holder === ".far"), tag + ": 远端 duty 记为跳过 (正忙)");
   assert.ok(s2.msgs.some((m) => m.status === "canceled" && aboutL(m)), tag + ": 对照: 本地陈旧 duty 照常收账");
   assert.ok(openDuties(s2).some((d) => askR.ok && d.msg === askR.row.id), tag + ": 远端 duty 一直开着");
+}
+
+// ── busy 帧 (附录 A.7) ─────────────────────────────────────────────────
+{
+  const U1 = uid(7), U2 = uid(8);
+  const snap = parseBusyFrame({ uids: { [U1]: { busy: false, parked: "card" }, [U2]: { busy: true }, [uid(9)]: { busy: "x" }, bogus: 1 } }, (u) => u === U1 || u === U2 || u === "bogus");
+  assert.deepEqual(snap, { [U1]: { busy: false, parked: "card" }, [U2]: { busy: true, parked: false } }, "只收本节点的 uid、形状对的条目");
+  assert.deepEqual(parseBusyFrame({ uids: [1] }, () => true), {}, "坏载荷 = 空快照, 不报错");
+  const e = { at: 1_000, uids: snap };
+  assert.deepEqual(freshReport(e, U1, 1_000 + BUSY_STALE_MS, true), { busy: false, parked: "card" }, "2 个心跳内 = 可信");
+  assert.equal(freshReport(e, U1, 1_001 + BUSY_STALE_MS, true), undefined, "过期 = 未知");
+  assert.equal(freshReport(e, U1, 1_000, false), undefined, "断链 = 未知");
+  assert.equal(freshReport(e, uid(9), 1_000, true), undefined, "快照里没有 = 未知");
+  assert.equal(freshReport(undefined, U1, 1_000, true), undefined, "老节点从没报过 = 未知");
+}
+
+// overdue 四种情况: 同一份账本, 只换 (链路, 上报)。holder 只有远端成员 R。
+{
+  const A = uid(1), R = uid(2);
+  const at0 = 5_000_000;
+  const run = async (linkUp: boolean, entry: BusyEntry | undefined, at: number): Promise<{ remind: number; group: number }> => {
+    const wiz: Record<string, Wiz> = {
+      [A]: { target: "chat:wrB#a", name: "lead" },
+      [R]: { target: `node:n1/${R}`, name: "far", remote: { node: "n1", linkUp } },
+    };
+    const nameOf = (w: Who): string => (w.kind === "wizard" ? "." + (wiz[w.id]?.name ?? w.id) : w.id);
+    const store = openRoomStore(mkdtempSync(join(tmpdir(), "node-busy-")));
+    const clock = { t: at0 };
+    const hub = createRoomHub({
+      store, log, now: () => clock.t, wizardOf: (u) => wiz[u], nameOf, roomLabel: (r) => r, mirror: async () => true,
+      live: async () => true, idle: async () => true, interrupt: async () => {}, paste: async () => "ok",
+    });
+    const room = "adhoc:busy";
+    store.ensure(room, { at: 1, kind: "adhoc", by: DAEMON });
+    hub.write(room, [
+      { op: "join", at: 1, room, who: { kind: "wizard", id: A }, ord: 1, via: "founder", by: DAEMON },
+      { op: "join", at: 2, room, who: { kind: "wizard", id: R }, ord: 2, via: "invite", by: DAEMON },
+    ]);
+    assert.ok(hub.append(room, { author: { kind: "wizard", id: A }, kind: "ask", origin: "tool", to: [{ kind: "wizard", id: R }], text: "干" }).ok);
+    const reportOf: ReportOf = (u, r) => freshReport(entry, u, clock.t, r.linkUp);
+    const scan = createOverdueScan({
+      log, now: () => clock.t, thresholds: () => ({ remindMin: 2, groupMin: 100 }), rooms: store.ids,
+      stateOf: (r) => store.get(r), append: (r, d, extra) => hub.append(r, d, extra),
+      wizardOf: (u) => wiz[u], nameOf, roomLabel: (r) => r,
+      isBusy: busyProbe((u) => wiz[u], async () => false, reportOf),
+      isParked: parkedProbe((u) => wiz[u], async () => false, reportOf),
+    });
+    clock.t = at;
+    return scan.scan();
+  };
+  const later = at0 + 3 * MIN;
+  const idle: BusyEntry = { at: later - 30_000, uids: { [R]: { busy: false, parked: false } } };
+  const busy: BusyEntry = { at: later - 30_000, uids: { [R]: { busy: true, parked: false } } };
+  const stale: BusyEntry = { at: later - BUSY_STALE_MS - 1, uids: { [R]: { busy: false, parked: false } } };
+  assert.equal((await run(true, idle, later)).remind, 1, "通链上报闲 → 照常 overdue 提醒");
+  assert.equal((await run(true, busy, later)).remind, 0, "通链上报忙 → 跳过");
+  assert.equal((await run(true, stale, later)).remind, 0, "上报过期 → 当忙");
+  assert.equal((await run(false, idle, later)).remind, 0, "断链 → 当忙 (哪怕上报是闲)");
+  assert.equal((await run(true, undefined, later)).remind, 0, "老节点没报过 → 当忙");
+}
+
+// 节点侧节拍: 新连接报全量 / 没变不报 / 变了就报 / 满心跳再报 / 失败下一拍重报 / 老中枢暂停。
+{
+  let t = 100_000;
+  let since = 1;
+  let state: "up" | "backoff" = "up";
+  const sent: Array<Record<string, unknown>> = [];
+  let answer: { ok: true; frame: Record<string, unknown> } | { ok: false; reason: string } = { ok: true, frame: { type: "ack", n: 1 } };
+  let busyNow = false;
+  const rep = createBusyReporter({
+    link: { status: () => ({ state, since, attempts: 0, hubId: "H" }), request: async (f) => { sent.push(f); return answer; } },
+    seatedUids: (h) => (h === "H" ? ["u1"] : []), probe: async () => ({ busy: busyNow, parked: false }), log, now: () => t,
+  });
+  assert.equal(await rep.tick(), true, "链路 up 第一拍报全量");
+  assert.deepEqual(sent[0], { type: "busy", uids: { u1: { busy: false, parked: false } } });
+  t += 5_000; assert.equal(await rep.tick(), false, "没变不报");
+  busyNow = true; t += 5_000; assert.equal(await rep.tick(), true, "变了就报");
+  t += BUSY_HEARTBEAT_MS - 1; assert.equal(await rep.tick(), false);
+  t += 1; assert.equal(await rep.tick(), true, "满一个心跳兜底再报");
+  since = 2; t += 1_000; assert.equal(await rep.tick(), true, "重连 (upSince 变了) 报全量");
+  answer = { ok: false, reason: "链路断了" }; busyNow = false; t += 1_000;
+  assert.equal(await rep.tick(), false, "发不出去");
+  answer = { ok: true, frame: { type: "ack", n: 1 } }; t += 1_000;
+  assert.equal(await rep.tick(), true, "下一拍重报");
+  state = "backoff"; busyNow = true; const n = sent.length; t += 1_000;
+  assert.equal(await rep.tick(), false, "断链不探不报"); assert.equal(sent.length, n);
+  state = "up"; answer = { ok: true, frame: { type: "error", code: "unknown-type" } }; t += 1_000;
+  assert.equal(await rep.tick(), false, "老中枢不认");
+  t += 60_000; const m = sent.length; assert.equal(await rep.tick(), false); assert.equal(sent.length, m, "老中枢: 10 分钟内不再发");
+  t += 10 * 60_000; answer = { ok: true, frame: { type: "ack", n: 1 } }; assert.equal(await rep.tick(), true, "10 分钟后再试");
 }
 console.log("node-unknown ok");

@@ -45,6 +45,8 @@ export interface NodeAttachDeps {
   feed?: () => { pull: (nodeId: string, f: Record<string, unknown>) => Promise<Record<string, unknown>>; seen: (nodeId: string, f: Record<string, unknown>) => Record<string, unknown> } | undefined;
   /** 上行 (步骤 5; daemon/node-write.ts): write 帧 → write.res / error (不带 re)。缺省 = 不认 (unknown-type)。 */
   write?: () => ((nodeId: string, f: Record<string, unknown>) => Record<string, unknown>) | undefined;
+  /** 忙闲上报 (步骤 6 续; 附录 A.7): busy 帧 → ack (不带 re)。缺省 = 不认 (unknown-type)。 */
+  busy?: (nodeId: string, f: Record<string, unknown>) => Record<string, unknown>;
 }
 /** seat.res 的载荷 (不含 type / re / idem, frameRoute 补)。 */
 export type SeatAnswer = { ok: true; uid: string; room: string; name: string; renamed: boolean } | { ok: false; uid: string; room: string; code: string; reason: string };
@@ -264,7 +266,7 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
   };
 
   // POST /node/frame {nodeId, connId, frame} — svr 转来的业务帧 (握手已在 svr 验过; 这里只再认一遍节点仍有效)。
-  // 回 {frames: [...]} (不带 seq, svr 编) 与可选 {close: {code, reason}}。认 hello / detach / seat.req / pull / seen / write, 其余回 unknown-type (连接不断)。
+  // 回 {frames: [...]} (不带 seq, svr 编) 与可选 {close: {code, reason}}。认 hello / detach / seat.req / pull / seen / write / busy, 其余回 unknown-type (连接不断)。
   const frameRoute: Handler = async (req, res) => {
     if (brokenReply(res)) return;
     const b = await readJson(req, MAX_FRAME_BODY);
@@ -309,6 +311,7 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
       return;
     }
     if (feed && type === "seen") { reply(res, 200, { frames: [{ ...feed.seen(nodeId, f as Record<string, unknown>), re }] }); return; }
+    if (type === "busy" && deps.busy) { reply(res, 200, { frames: [{ ...deps.busy(nodeId, f as Record<string, unknown>), re }] }); return; }
     const write = type === "write" ? deps.write?.() : undefined;
     if (write) { reply(res, 200, { frames: [{ ...write(nodeId, f as Record<string, unknown>), re }] }); return; }
     // 中枢认 write 但 room 块还没装好 (启动竞态): retry —— 节点留在队头稍后重发, 不当失败交给成员。

@@ -163,6 +163,16 @@ try {
   });
   const na = createNodeAttach({ cfg: () => cfg, log, seat: hs.seat, seatsOf: (n) => hs.seatsOf(n, () => [...rooms.keys()]) });
   const frame = (f: Record<string, unknown>) => call(na.routes["POST /node/frame"]!, { nodeId, connId: "c1", frame: f });
+  // busy 帧 (附录 A.7): 接了 busy 的中枢回 ack 带 re; 没接的 (老中枢) 回 unknown-type, 连接不断。
+  {
+    const got: string[] = [];
+    const nb = createNodeAttach({ cfg: () => cfg, log, busy: (n, f) => { got.push(n); return { type: "ack", n: Object.keys(f.uids as object).length }; } });
+    const r = await call(nb.routes["POST /node/frame"]!, { nodeId, connId: "c1", frame: { type: "busy", seq: 3, uids: { a: { busy: true } } } });
+    assert.deepEqual((r.body.frames as unknown[])[0], { type: "ack", n: 1, re: 3 });
+    assert.deepEqual(got, [nodeId], "nodeId 取登记过的链路, 不收帧里自报");
+    const old = await frame({ type: "busy", seq: 4, uids: {} });
+    assert.equal(((old.body.frames as Record<string, unknown>[])[0]!).code, "unknown-type");
+  }
 
   // 节点: 本地 foo (要入座的) + foo-2 (别的身份, 中枢挑名要避开) + 分身 bar-1
   const node = loadWizardStore(join(nodeDir, "wizards.json"));

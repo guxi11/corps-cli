@@ -136,7 +136,9 @@ import { MONITOR_FALLBACK_DEFAULTS, SYS_MONITOR_RECHECK } from "../shared/monito
 import { isolationActive, judgePerceiveMode, SETTINGS_HINT } from "../shared/perceive-oneshot.js";
 import { servedListOf } from "./mcp-http.js";
 import { createStaleGc, staleGcAutoDue } from "./room-stale-gc.js";
-import { busyProbe, parkedProbe } from "./remote-probe.js";
+import { busyProbe, parkedProbe, type ReportOf } from "./remote-probe.js";
+import { createBusyReporter } from "./node-busy.js";
+import { freshReport, parseBusyFrame, type BusyEntry } from "../shared/node-busy.js";
 import { ballElsewhere, buildClosedDone, buildDescendantActivity, overdueStateOf } from "../shared/room-overdue.js";
 import { judgeDutyCancel, replyDetour } from "./room-duty-cancel.js";
 import { openDeliveryLog } from "./delivery-log.js";
@@ -577,6 +579,11 @@ const main = async (): Promise<void> => {
   let nodeDownlink: NodeDownlink | undefined;
   // 上行 (步骤 5): 中枢的 write 处理 ((nodeId, idem) 去重; room 块里回填, 之前来的 write 回 not-ready retry)。
   let hubWrite: HubWrite | undefined;
+  // 远端成员忙闲 (中枢侧, 附录 A.7): nodeId → 最近一份 busy 快照 (只在内存; 重启 = 全部未知 = 忙, 等节点下一帧)。
+  // remoteUidNode 在名册就绪后接上 (room 块), 之前收到的帧一个 uid 都不认。
+  const busyBoard = new Map<string, BusyEntry>();
+  let remoteUidNode: ((uid: string) => string | undefined) | undefined;
+  const reportOf: ReportOf = (uid, r) => freshReport(busyBoard.get(r.node), uid, Date.now(), r.linkUp);
   const nodeAttach = createNodeAttach({
     cfg: () => cfg, log: log.child({ mod: "nodes" }),
     notify: (issuer, md) => {
@@ -589,6 +596,11 @@ const main = async (): Promise<void> => {
     seatsOf: (nodeId) => hubSeat?.seatsOf(nodeId) ?? [],
     feed: () => hubFeed,
     write: () => hubWrite?.write,
+    busy: (nodeId, f) => {
+      const uids = parseBusyFrame(f, (u) => remoteUidNode?.(u) === nodeId); // 只收本节点的远端成员
+      busyBoard.set(nodeId, { at: Date.now(), uids });
+      return { type: "ack", n: Object.keys(uids).length };
+    },
   });
   // 节点侧链路客户端 (阶段 2): 有 <stateDir>/node-link.json (corps attach 写) 就外拨中枢 svr; 没有 = off, 什么都不做。
   const nodeLink = createNodeLinkClient({ cfg: () => cfg, log: log.child({ mod: "node-link" }), version: packageVersion(), helloCursors: (hubId) => nodeDownlink?.cursors(hubId) ?? {} });
@@ -601,7 +613,7 @@ const main = async (): Promise<void> => {
   /** 上行失败提醒没落下的次数 (作者没有可写的本地 room 等): 进 /status 的 nodeLink.uplink.noticeDropped。 */
   const uplinkNotice = { dropped: 0 };
   /** `/status` 的节点两段: nodeLink = 本机作为节点外拨的状态, nodes = 本机作为中枢的登记数与在线链路 (svr 报来的)。 */
-  const nodeStatus = (): Record<string, unknown> => ({ nodeLink: { ...nodeLink.status(), ...(nodeDownlink ? { downlink: nodeDownlink.status() } : {}), uplink: { ...nodeUplink.status(), ...(uplinkNotice.dropped ? { noticeDropped: uplinkNotice.dropped } : {}) } }, nodes: { ...nodeAttach.statusView(), ...(hubFeed ? { pulling: hubFeed.waiting(), ...(hubFeed.oversize() ? { oversizeOps: hubFeed.oversize() } : {}) } : {}) } });
+  const nodeStatus = (): Record<string, unknown> => ({ nodeLink: { ...nodeLink.status(), ...(nodeDownlink ? { downlink: nodeDownlink.status() } : {}), uplink: { ...nodeUplink.status(), ...(uplinkNotice.dropped ? { noticeDropped: uplinkNotice.dropped } : {}) } }, nodes: { ...nodeAttach.statusView(), ...(busyBoard.size ? { busy: Object.fromEntries([...busyBoard].map(([k, v]) => [k, v])) } : {}), ...(hubFeed ? { pulling: hubFeed.waiting(), ...(hubFeed.oversize() ? { oversizeOps: hubFeed.oversize() } : {}) } : {}) } });
   let roomIdsOf: (() => string[]) | undefined;
   let rememberBubble: ((msgid: string, frame: unknown, expires: number) => void) | undefined;
   /** 落行后给人话挂一张持句柄的占位卡 (room 块里回填; 见 heldWindowOf)。 */
@@ -1838,6 +1850,9 @@ const main = async (): Promise<void> => {
         ...(rec.node ? { remote: { node: rec.node, linkUp: nodeAttach.statusView().links.some((l) => l.nodeId === rec.node) } } : {}),
       };
     };
+    /** 本地成员停在审批卡 ("card") / CLI 确认框 ("prompt") 上没有 (overdue 的 isParked 与节点忙闲上报共用)。 */
+    const localParked = async (target: string): Promise<"card" | "prompt" | false> =>
+      m.parkedNow(target) ? "card" : (await m.parkedOnPrompt(target)) ? "prompt" : false;
     const roomNameOf = (w: Who): string =>
       // 节点上: 中枢成员不在本机名册, 名字取下行 rows.names 记在副本表里的 (步骤 5)。
       w.kind === "wizard" ? "." + (roomWizardOf(w.id)?.name ?? replicaTable.nameOf(w.id) ?? w.id)
@@ -4227,8 +4242,8 @@ const main = async (): Promise<void> => {
       thresholds: () => ({ minIdleMin: cfg.rooms?.staleGc?.minIdleMin ?? 1440, humanWaitMin: cfg.rooms?.staleGc?.humanWaitMin ?? 1440 }),
       rooms: localRoomIds, stateOf: roomState, append: (room, d, extra, opts) => hub.append(room, d, extra, opts),
       wizardOf: roomWizardOf, nameOf: roomNameOf,
-      // 远端成员 (remote-probe): 断链 = 未知 → 当忙 (跳过), 断多久都不自动收账; 通链时节点还没上报忙闲, 也当忙。
-      isBusy: busyProbe(roomWizardOf, (t) => m.isBusy(t)),
+      // 远端成员 (remote-probe): 通链取节点 busy 帧的上报; 断链 / 没报 / 过期 = 未知 → 当忙 (跳过), 断多久都不自动收账。
+      isBusy: busyProbe(roomWizardOf, (t) => m.isBusy(t), reportOf),
       quietWizard,
     });
     http.register("POST /rooms/stale-gc", guarded(async (req, res) => {
@@ -4342,9 +4357,9 @@ const main = async (): Promise<void> => {
         if (!name) return undefined;
         return { name, owner: external.principals().find((x) => x.name === name)?.owner ?? "" };
       },
-      // 远端成员 (remote-probe): 同 stale-gc 当忙 (不催、不升级), 停卡判不出 (不补停卡 group 行)。
-      isBusy: busyProbe(roomWizardOf, (t) => m.isBusy(t)),
-      isParked: parkedProbe(roomWizardOf, async (t) => (m.parkedNow(t) ? "card" : (await m.parkedOnPrompt(t)) ? "prompt" : false)),
+      // 远端成员 (remote-probe): 忙闲 / 停卡取节点 busy 帧的上报; 断链 / 没报 / 过期 = 当忙、不报停卡。
+      isBusy: busyProbe(roomWizardOf, (t) => m.isBusy(t), reportOf),
+      isParked: parkedProbe(roomWizardOf, localParked, reportOf),
       // session log 优先: transcript 最新记录 / 在飞工具调用 = 还在干活 (账本没有新行也照算)。
       // 在飞调用要确认会话真活着 (m.isBusy) —— 死进程留在 transcript 里的悬空调用不算。
       sessionActiveAt: async (uid) => {
@@ -4676,6 +4691,17 @@ const main = async (): Promise<void> => {
         kick: () => hub.kick(), uplink: nodeUplink, log: log.child({ mod: "node-link" }),
       });
       nodeDownlink.start();
+      // 中枢: busy 帧只认本节点的远端成员。节点: 链路 up 时给中枢报本机已入座成员的忙闲 (附录 A.7)。
+      remoteUidNode = (u) => wizards.byUid(u)?.node;
+      createBusyReporter({
+        link: nodeLink, log: log.child({ mod: "node-link" }),
+        seatedUids: (hubId) => Object.entries(readNodeSeats(cfg.daemon.stateDir)).filter(([, x]) => x.hubId === hubId).map(([uid]) => uid),
+        probe: async (uid) => {
+          const rec = wizards.byUid(uid);
+          if (!rec || rec.node) return { busy: true, parked: false }; // 名册里没有 / 不是本机成员: 未知 = 忙
+          try { return { busy: await m.isBusy(rec.target), parked: await localParked(rec.target) }; } catch { return { busy: true, parked: false }; }
+        },
+      }).start();
     }
     roomIdsOf = roomStore.ids;
     rememberBubble = rememberBubbleFrame;
