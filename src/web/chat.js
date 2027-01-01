@@ -6873,13 +6873,30 @@
   };
   // 侧栏点选 = 重新定位: 之前 detail 内跳转压的 view 格不再有「回到刚才」的意义, 只标记不删 —— 栈与浏览器历史格一一对应, 浏览器后退 / 系统返回照旧一格一格退。
   var flattenViews = function () { S.stack.forEach(function (e) { if (e.k === 'view') e.flat = true; }); syncJb(); };
+  // 一格 view = 离开那一刻视图的全部选择态, 不只 role + room: <member,[room]> 组合 (S.memberRoom) 与组合里的过滤选中 (S.hlSel) / 会话筛选 /
+  // 面板 (日程 · 统计 …) / 已翻出来的更早页 (room 记条数, 时间轴记已加载的那段) —— 少记一样, 返回时它就回落成缺省 (组合丢 room 只剩 member 即此)。
+  var navSnap = function () {
+    var wiz = !D.roomId && D.mode === 'wizard';
+    return { k: 'view', role: D.role, room: D.roomId, top: thread.scrollTop, mr: S.memberRoom, hl: S.hlSel, sess: D.session, pane: S.pane,
+      n: D.roomId ? (D.msgs || []).length : 0, old: wiz && D.streamOld.length ? { rows: D.streamOld.concat(D.stream || []), more: D.streamMore, sess: D.streamSess } : null };
+  };
+  // 时间轴回包只带尾页: 返回同一段会话时把离开前翻出来的更早页接回去 (只接比新尾页更早的, 不留缺口不重行), 滚动位置才对得上。
+  var reattachOld = function (e) {
+    var o = e.old, tail = D.stream || [];
+    if (!o || D.mode !== 'wizard' || D.roomId || D.role !== e.role || D.streamSess !== o.sess || !tail.length || D.streamOld.length) return;
+    var cut = tail[0].ts;
+    D.streamOld = o.rows.filter(function (x) { return x.ts < cut; });
+    D.streamMore = o.more;
+    D.mode0 = 'wizard'; D.role0 = D.role;   // 之后的轮询按同一段会话累加, 不把接回的页冲掉
+    redraw();
+  };
   var pushNav = function () {
     if (S.fromSide) {
       flattenViews();
       // 图里点节点等非 chat item 的侧栏入口: 恢复成「窄屏可返回列表」的语义; chat item 点选的隐藏态已在点击处理里设好。
       if (!S.fromItem) { S.tbBackOff = false; syncTbBack(); }
     }
-    if (S.fromMain && D.mode) S.stack.push({ k: 'view', role: D.role, room: D.roomId, top: thread.scrollTop });
+    if (S.fromMain && D.mode) S.stack.push(navSnap());
     else if (narrow() && !(appEl && appEl.classList.contains('reading'))) S.stack.push({ k: 'list' });
     else return;
     if (S.reuseHist) { S.reuseHist = false; history.replaceState({ nav: S.stack.length }, '', location.href); }   // 抽屉那格历史改写成这一格, 不多压
@@ -6907,9 +6924,19 @@
     S.fromMain = false; S.fromSide = false; S.fromItem = false;
     // 视角与选中态一起恢复: role 先落定 (名片按它取), 再按 room 有无选画哪一页。
     var moved = adoptRole(e.role);
+    // 组合 / 过滤 / 会话筛选要在画之前落定: showSwitching / loadWizard 当场就按它们画标题、高亮并回写 URL (mrooms)。
+    if (!e.room) {
+      S.memberRoom = e.mr || null; S.hlSel = e.hl || ''; syncHLSideBar('');
+      if (S.hlSel) WEB.dest = { role: D.role, room: S.hlSel };
+      if (e.sess) D.session = e.sess;
+    }
     if (!e.room && (moved || D.mode0 !== 'wizard')) { loadCard(); showSwitching(); }
-    var back = e.room ? loadRoom(e.room, ROOM_PAGE) : loadWizard(e.role, true);
-    Promise.resolve(back).then(function () { thread.scrollTop = e.top; });
+    var back = e.room ? loadRoom(e.room, Math.max(ROOM_PAGE, e.n || 0)) : loadWizard(e.role, true);
+    Promise.resolve(back).then(function () {
+      if (!e.room) reattachOld(e);
+      thread.scrollTop = e.top;
+      if (e.pane && e.pane !== 'msgs' && e.pane !== S.pane) setPane(e.pane);
+    });
   });
   // 换 role: 宪章 / 日程栏 / 旧名片都属于上一个人, 清掉; 世界视图的未读 / 计划按新 role 重算。
   var adoptRole = function (role) {
@@ -6944,8 +6971,8 @@
   // 换视角: 新 role 还是选中 room 的成员 → 选中保留, 用新 role 重画这个 room (「我」换人); 否则清选中, 看它的全部记录。
   var goRole = function (target, keepScroll) {
     if (!target) { S.memberRoom = null; S.hlSel = ''; syncHLSideBar(''); return loadWizard('', keepScroll); }
+    pushNav(); setReading(true);   // 先压栈再清组合: 压的那一格要记着离开前的 <member,[room]>
     if (S.memberRoom && S.memberRoom.role !== target) { S.memberRoom = null; S.hlSel = ''; syncHLSideBar(''); }
-    pushNav(); setReading(true);
     var room = D.roomId, keep = !!room && isMemberOf(room, target);
     adoptRole(target);
     if (keep) return loadRoom(room, ROOM_PAGE, true);

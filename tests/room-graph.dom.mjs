@@ -2815,6 +2815,49 @@ try {
     await pgM.close();
     globalThis.__webMe = undefined; globalThis.__webRooms = undefined; globalThis.__webMerged = undefined;
 
+    // a1c) 返回栈恢复整个选择态: 组合 <bob,[G,DM]> 里点进 room / 别的成员, 浏览器后退回来 —— room 子集 (mrooms) 不丢、不回落成「只有 member」,
+    //      组合里点高亮块进的过滤选中 (只看 G) 也原样回来。之前返回栈只记 role + room, 组合视图的 room 子集在返回时丢掉。
+    {
+      const pgB = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+      const combo2 = G + "," + DM;
+      const state = () => pgB.evaluate(() => ({
+        role: new URL(location.href).searchParams.get("role"), room: new URL(location.href).searchParams.get("room"), mrooms: new URL(location.href).searchParams.get("mrooms"),
+        tags: [...document.querySelectorAll(".rv-ttl .rv-ttl-sum")].map((e) => e.getAttribute("data-room-go")),
+        filtered: document.querySelector("#thread-in").classList.contains("hl-filtered"),
+        vis: [...new Set([...document.querySelectorAll("#thread-in [data-hl-room]")].filter((e) => getComputedStyle(e).display !== "none").map((e) => e.getAttribute("data-hl-room")))],
+        jb: !!document.querySelector("#tb-jb"),
+      }));
+      const backToCombo = async (why) => {
+        await pgB.goBack();
+        await pgB.waitForFunction((tb) => new URL(location.href).searchParams.get("role") === tb && !new URL(location.href).searchParams.get("room") && document.querySelectorAll(".rv-ttl .rv-ttl-sum").length && document.querySelector("#thread-in .room-hl"), TB, { timeout: 5000 });
+        await pgB.waitForTimeout(300);
+        const st = await state();
+        assert.equal(st.mrooms, combo2, why + ": 返回后 URL 仍是组合的 room 子集: " + JSON.stringify(st));
+        assert.deepEqual(st.tags, [G, DM], why + ": 返回后标题仍列组合的两个 room (不回落成成员全部 rooms): " + JSON.stringify(st));
+        assert.equal(st.jb, false, why + ": 栈退空, 顶栏不再有返回");
+        return st;
+      };
+      await pgB.goto(base + "/role?id=t-ticket&role=" + enc(TB) + "&room=&mrooms=" + enc(combo2), { waitUntil: "load" });
+      await pgB.waitForFunction(() => document.querySelectorAll("#thread-in .rv-msg.room-hl").length >= 2, null, { timeout: 8000 });
+      await pgB.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
+      // 1) 标题里点 G 进 room 视图, 再后退
+      await pgB.click('.rv-ttl .rv-ttl-sum[data-room-go="' + G + '"]');
+      await pgB.waitForFunction((g) => new URL(location.href).searchParams.get("room") === g && document.querySelector("#tb-jb"), G, { timeout: 5000 });
+      await backToCombo("组合 → room");
+      // 2) 正文里点 alice 的名字换视角 (goRole), 再后退
+      await pgB.click('#thread-in .rv-msg[data-id="aa000001.2"] .rv-au');
+      await pgB.waitForFunction((tb) => new URL(location.href).searchParams.get("role") !== tb && document.querySelector("#tb-jb"), TB, { timeout: 5000 });
+      await backToCombo("组合 → 别的成员");
+      // 3) 组合里点 G 的高亮块 = 只看 G (过滤选中); 再进 room、后退: 过滤选中一并回来
+      await clickBg(pgB, '#thread-in .rv-msg.room-hl[data-id="aa000001.4"]');
+      await pgB.waitForFunction(() => document.querySelector("#thread-in").classList.contains("hl-filtered"), null, { timeout: 3000 });
+      await pgB.click('.rv-ttl .rv-ttl-sum[data-room-go="' + DM + '"]');
+      await pgB.waitForFunction((dm) => new URL(location.href).searchParams.get("room") === dm, DM, { timeout: 5000 });
+      const fb = await backToCombo("过滤态 → room");
+      assert.ok(fb.filtered && fb.vis.length === 1 && fb.vis[0] === G, "返回后仍只看 G (过滤选中恢复): " + JSON.stringify(fb));
+      await pgB.close();
+    }
+
     // a2) 只有 member (URL 不带 mrooms): 自动补全该成员的全部 rooms; 每个 room 标题底色 = 其消息高亮色
     const pgA = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     await pgA.goto(base + "/role?id=t-ticket&role=" + enc(TB) + "&room=", { waitUntil: "load" });

@@ -34,6 +34,7 @@
 
 ### Fixed
 - **网页 chat 新建领主副本后 chat detail 头是纯 room, 不是组合视图 `<副本, room>`** — 「创建军团」回包带 `wizard`, 但 `web/chat.js` `openChatReq` 仍 `goRoom` 开成纯 room 视图, 之后发话 / 轮询都停在 room 头上; 现在有 `wizard` 就 `openMember(副本, room)` 开组合视图 (与点对话列表整行一致), world 回包到了再刷一次标题; `POST /api/web/open` 的 `wizard` 回包多带注册 `target`, 前端拿它当视角 id (`uid:` 形态对刚建的副本取不到名片, 头上只剩「…」占位名); 建副本时作废 daemon 的 world 快照 (5s TTL), 否则紧接着的 `/api/wizard` 不认识新 target、退回查看者本人, 视角被带回「z 的全部聊天记录」。
+- **网页 chat detail 返回栈只恢复 role + room: 从 <member,[room]> 组合视图点进 room / 别的成员再返回, room 子集丢掉只剩 member** — 返回栈一格改记离开那一刻的全部选择态 (`navSnap`): 组合 (`S.memberRoom`) 与组合里的过滤选中 (`S.hlSel`, 连同输入框落点)、会话筛选、日程 / 统计等面板, 以及已翻出来的更早页 (room 按已加载条数重取, 时间轴把离开前的更早页接回) —— 返回后滚动位置才对得上; `goRole` 改为先压栈再清组合 (之前先清, 压进去的已是空组合)。`tests/room-graph.dom.mjs` a1c 覆盖组合 → room / 组合 → 别的成员 / 过滤态 → room 三种往返。
 - `src/cli/pi-extension.ts` 的 `CORPS_*` 环境变量字面量改走 `shared/home.ts` 的 `ENV.X`, `tests/brand-literals.test.ts` 恢复通过 (行为不变)。
 - **网页 chat 改名系统行新名出现两次 (「✏️ 改名为「X」 · X」)** — 跨 room 视图 (成员 / 组合视图) 给系统行尾挂「 · room 显示名」, 改名后显示名就是新名, 与主文重复; `web/chat.js` `sysNoteOf` 在 room 显示名等于新名时不再挂 (daemon 写账本的 `✏️ room 改名: 旧 → 新` 本身只写一次, 无重复)。
 - **网页 chat 跨 room 视图里改名系统行不带所属 room 的高亮色, 过滤到该 room 时还被藏掉** — 系统行一律不计 room, 只在前后同 room 时并入; 改名行说的正是它所属 room 的事, 现带 `data-hl-own`, `paintMemberHL` 按它自己的 room 上色 / 过滤 (仍不当输入框缺省落点)。
