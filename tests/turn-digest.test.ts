@@ -1,6 +1,6 @@
 // 过程摘要: 调用数 / 改了哪些文件 / commit / 已推 / 耗时 / 此刻在做什么。
 import assert from "node:assert/strict";
-import { activeLine, activityLine, bashSummary, stripLead, digestLine, digestTurn, isRoomTool, kindOfTool, liveLineOf, shortPath, stepsOf } from "../src/shared/turn-digest.js";
+import { activeLine, activityLine, bashSummary, stripLead, digestLine, digestTurn, isRoomTool, kindOfTool, liveLineOf, partsOfRow, rowIdsIn, segmentLine, segmentsOf, shortPath, stepsOf } from "../src/shared/turn-digest.js";
 import type { TurnItem } from "../src/shared/detail-store.js";
 
 let n = 0;
@@ -131,7 +131,7 @@ assert.equal(kindOfTool("mcp__corps__delegate"), "dispatch"); assert.equal(kindO
   assert.deepEqual(stepsOf([]), []);
   // 只调过 chat_reply 的轮 (e01884f6.15 那种「0 步」): 步骤里有它, 摘要带 re / status / 正文首行
   const only = stepsOf([...use("mcp__corps__chat_reply", { re: ["a.1", "a.2"], status: "progress", text: "已交代。\n第二行" }, 0, '{"ok":true}'), { t: "text", body: "收尾", ts: 1, final: true } as TurnItem], false);
-  assert.deepEqual(only.map((s) => [s.name, s.target, !!s.final]), [["chat_reply", "a.1,a.2 · progress · 已交代。 第二行", false], ["Final reply", "收尾", true]]);
+  assert.deepEqual(only.map((s) => [s.name, s.kind === "say" ? s.text : s.target]), [["chat_reply", "a.1,a.2 · progress · 已交代。 第二行"], ["", "收尾"]], "收尾那句只是一段 say, 不再单列 final reply");
 }
 
 // ── 时间线摘要: Bash 优先 description, 否则剥掉开头的变量赋值 / cd 铺垫 ──
@@ -159,37 +159,51 @@ assert.equal(kindOfTool("mcp__corps__delegate"), "dispatch"); assert.equal(kindO
   assert.deepEqual(activeLine(use("mcp__corps__chat_reply", { re: "x" }, 9), false), { tool: "", target: "", at: 0 }, "只发过话 = 空 tool (前端写「处理中」)");
   assert.deepEqual(activeLine([], false), { tool: "", target: "", at: 0 }, "刚开轮");
 }
-// ── final reply: stepsOf 末尾附最后一步 (带类型/正文), 软收口回退最后一个动作之后的文字 ──
+// ── 收尾那句不再特殊: 所有非空话都是 say 步骤, 按发生先后穿插 ──
 {
-  const withFinal: TurnItem[] = [
-    ...use("Read", { file_path: "/a/x.ts" }, 0, "ok"),
-    { t: "text", body: "已把结果交给 z。\n第二行", ts: 1000, final: true },
-  ];
-  const st = stepsOf(withFinal, false, "t1");
-  assert.equal(st.length, 2);
-  const fin = st[1]!;
-  assert.equal(fin.final, true);
-  assert.equal(fin.name, "Final reply");
-  assert.equal(fin.id, "final:t1");
-  assert.equal(fin.text, "已把结果交给 z。\n第二行");
-  assert.equal(fin.target, "已把结果交给 z。 第二行");
-  assert.equal(fin.state, "ok");
   const soft: TurnItem[] = [
     ...use("Bash", { command: "ls" }, 0, "ok"),
     { t: "text", body: "途中一句", ts: 500, final: false },
-    { t: "text", body: "最后一句", ts: 900 },
+    { t: "text", body: "最后一句", ts: 900, final: true },
   ];
-  assert.equal(stepsOf(soft, false).find((s) => s.final)!.text, "最后一句", "软收口: 已结束的轮取最后一个动作之后的文字");
-  assert.equal(stepsOf(soft, true).some((s) => s.final), false, "进行中且无 final 标记: 途中话不当成 final reply");
-  // 工具调用之间的话 = reasoning: 作为 say 步骤按发生先后穿插, final reply 不在其中重复
-  assert.deepEqual(stepsOf(soft, false).map((s) => [s.kind, s.text ?? s.name]), [["run", "Bash"], ["say", "途中一句"], ["other", "最后一句"]], "途中话进时间线, 末句仍是 final");
-  assert.deepEqual(stepsOf(soft, true).map((s) => s.kind), ["run", "say", "say"], "进行中且无 final 标记: 两句都是 reasoning");
+  assert.deepEqual(stepsOf(soft, false).map((s) => [s.kind, s.text ?? s.name]), [["run", "Bash"], ["say", "途中一句"], ["say", "最后一句"]], "final 标记的那句也只是 say");
   const mixed: TurnItem[] = [
     { t: "text", body: "先看一下", ts: 1 }, ...use("Read", { file_path: "/a/b.ts" }, 2, "x"), { t: "text", body: "  ", ts: 3 },
     { t: "text", body: "再改", ts: 4 }, ...use("Edit", { file_path: "/a/b.ts" }, 5, "ok"), { t: "text", body: "收尾", ts: 9, final: true },
   ];
-  assert.deepEqual(stepsOf(mixed, false).map((s) => s.kind === "say" ? "say:" + s.text : s.name), ["say:先看一下", "Read", "say:再改", "Edit", "Final reply"], "空白话不进; 顺序 = 发生先后");
+  assert.deepEqual(stepsOf(mixed, false).map((s) => s.kind === "say" ? "say:" + s.text : s.name), ["say:先看一下", "Read", "say:再改", "Edit", "say:收尾"], "空白话不进; 顺序 = 发生先后");
   assert.ok(stepsOf([{ t: "text", body: "x".repeat(7000), ts: 1 }, ...use("Read", { file_path: "/a" }, 2, "x")], false)[0]!.text!.length < 6100, "say 正文截尾");
-  assert.deepEqual(stepsOf([{ t: "text", body: "hello", ts: 1, final: true }], false).map((s) => [s.final === true, s.name]), [[true, "Final reply"]], "只有对话没有工具: final reply 是唯一一步");
+  assert.deepEqual(stepsOf([{ t: "text", body: "hello", ts: 1, final: true }], false).map((s) => s.kind), ["say"], "只有对话没有工具: 一段 say");
+}
+
+// ── 按消息切段: 写账本的调用 (回包带行 id) 把一轮切开, 它本身就是气泡、不进任何一段 ──
+{
+  assert.deepEqual(rowIdsIn('{"ok":true,"room":"dm:a|b","id":"1fcde435.4"}'), ["1fcde435.4"]);
+  assert.deepEqual(rowIdsIn('\\"id\\":\\"ab12cd34.7\\"'), ["ab12cd34.7"], "转义过的回包也认");
+  const turn: TurnItem[] = [
+    { t: "text", body: "先看看", ts: 1 },
+    ...use("Read", { file_path: "/a/x.ts" }, 2, "src"),
+    ...use("mcp__corps__chat_reply", { re: "q.1", status: "progress", text: "开工" }, 3, '{"ok":true,"room":"g","id":"aaaa0001.2"}'),
+    ...use("Edit", { file_path: "/a/x.ts" }, 4, "ok"),
+    ...use("Bash", { command: "npm test" }, 5, "ok"),
+    // 回包里碰巧有 id 的非发话调用不算边界
+    ...use("Bash", { command: "cat r.json" }, 6, '{"id":"bbbb0001.1"}'),
+    ...use("mcp__corps__chat_reply", { re: "q.1", status: "done", text: "做完了" }, 7, '{"ok":true,"room":"g","id":"aaaa0001.3"}'),
+    ...use("Bash", { command: "./cli/corps.sh reload" }, 8, "ok"),
+    { t: "text", body: "已交代 q.1 done", ts: 9, final: true },
+  ];
+  const segs = segmentsOf(turn);
+  assert.deepEqual(segs.map((g) => [g.rows, g.items.filter((i) => i.t !== "tool_result").length]), [[["aaaa0001.2"], 2], [["aaaa0001.3"], 3], [[], 2]], "三段: 开工之前 / 做完之前 / 收尾");
+  const p1 = partsOfRow(turn, "aaaa0001.2")!, p2 = partsOfRow(turn, "aaaa0001.3")!;
+  assert.deepEqual(stepsOf(p1.before, false).map((s) => s.kind === "say" ? "say" : s.name), ["say", "Read"]);
+  assert.deepEqual(p1.after, [], "不是最后一句话: 没有收尾段");
+  assert.deepEqual(stepsOf(p2.before, false).map((s) => s.name), ["Edit", "Bash", "Bash"], "上一条消息之后到这条之前; 发话调用本身不进");
+  assert.deepEqual(stepsOf(p2.after, false).map((s) => s.kind === "say" ? "say:" + s.text : s.name), ["Bash", "say:已交代 q.1 done"], "最后一句话之后的收尾");
+  assert.equal(segmentLine(p2.before), "3 步 · 改 1 (x.ts) · 跑 2");
+  assert.equal(segmentLine([{ t: "text", body: "想一下", ts: 1 }]), "1 段话", "只有话的一段");
+  assert.equal(segmentLine([]), "");
+  assert.equal(partsOfRow(turn, "zzzz0000.1"), undefined, "认不出的消息 = 调用方退回整轮");
+  // 回包还没到的发话调用不是边界 (照常算一步)
+  assert.equal(segmentsOf(use("mcp__corps__chat_say", { text: "x" }, 1)).length, 1);
 }
 console.log("turn-digest ok");

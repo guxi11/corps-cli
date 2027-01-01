@@ -212,9 +212,7 @@ export interface Step {
   ts: number;
   /** 派活类: 派给谁 / 派到哪个 room 哪一行 (从工具回包里取, 取不到就缺省 —— 不猜)。 */
   to?: string; room?: string; msg?: string;
-  /** 这一轮收尾的 final reply (不是工具调用; 永远排在时间线最后, 正文随 /api/steps 一起下发, 点开不走 /api/tool)。 */
-  final?: true;
-  /** final reply / say 全文 (markdown)。 */
+  /** say 全文 (markdown; 随 /api/steps 一起下发)。 */
   text?: string;
 }
 
@@ -234,31 +232,16 @@ const dispatchTarget = (e: Use, body: string | undefined): Pick<Step, "target" |
   return { target: title, ...(to ? { to } : {}), ...(room ? { room } : {}), ...(msg ? { msg } : {}) };
 };
 
-/** 这一轮的 final reply 文字项: 优先 final:true 的 text; 软收口 (已结束但没打 final 标记) 退回最后一个动作之后的那句文字
- *  —— 与 detail-render.turnParts 的 isSay 同口径。进行中的轮只有 final 标记明确时才给。 */
-const finalReplyOf = (items: readonly TurnItem[], live: boolean): Extract<TurnItem, { t: "text" }> | undefined => {
-  const texts = items.filter((it): it is Extract<TurnItem, { t: "text" }> => it.t === "text" && !it.aside && !!it.body.trim());
-  const flagged = [...texts].reverse().find((it) => it.final === true);
-  if (flagged) return flagged;
-  if (live) return undefined;
-  const sorted = [...items].sort((a, b) => a.ts - b.ts);
-  let lastAct = -1;
-  sorted.forEach((it, i) => { if (it.t !== "text") lastAct = i; });
-  const after = sorted.slice(lastAct + 1).filter((it): it is Extract<TurnItem, { t: "text" }> => it.t === "text" && !it.aside && !!it.body.trim());
-  return after[after.length - 1];
-};
-
-/** 一轮的 items → 时间线: 每个 tool_use 一步, 按发生先后; 等审批的置顶 (人唯一需要立刻动手的过程信息)。
- *  末尾若有 final reply, 作为最后一步 (final: true) 附上 —— 气泡照旧在账本里, 这里只是把这一轮收尾那句归到同一轮的过程里。
+/** 一轮的 items → 时间线: 每个 tool_use 一步, 工具调用之间的 CLI 原话 (含收尾那句) 作为 say 步骤按发生先后穿插; 等审批的置顶 (人唯一需要立刻动手的过程信息)。
+ *  收尾那句不再单列 —— chat detail 按消息切段 (segmentsOf), 它落在最后一条消息之后的那段里。
  *  live = 这一轮还没收口: 没回包的调用只有此时才是「还在跑」; 已收口的轮里它没等到回包 (被打断 / 会话重启), 照完成画, 不留一个永远转圈的步骤。 */
-export const stepsOf = (items: readonly TurnItem[], live = true, turnId = ""): Step[] => {
+export const stepsOf = (items: readonly TurnItem[], live = true): Step[] => {
   const uses = items.filter((i): i is Use => i.t === "tool_use");
   const results = new Map(items.filter((i): i is Result => i.t === "tool_result").map((r) => [r.toolUseId, r] as const));
   // 审批项只记工具名: 还没有决定的那条 = 同名、还没回包的最后一次调用在等它。
   const waiting = new Set(items
     .filter((i): i is Extract<TurnItem, { t: "approval" }> => i.t === "approval" && !i.decision)
     .flatMap((a) => uses.filter((u) => u.toolName === a.toolName && !results.has(u.toolUseId)).slice(-1).map((u) => u.toolUseId)));
-  const fin = finalReplyOf(items, live);
   const toStep = (u: Use): Step => {
     const r = results.get(u.toolUseId);
     const kind = kindOfTool(u.toolName);
@@ -271,24 +254,60 @@ export const stepsOf = (items: readonly TurnItem[], live = true, turnId = ""): S
       state: waiting.has(u.toolUseId) ? "wait" : !r ? (live ? "run" : "ok") : FAIL_BODY.test(r.body) ? "fail" : "ok",
     };
   };
-  // 工具调用之间的 CLI 原话 (reasoning): 与调用按发生先后穿插; final reply 另列在最后, 不在这里重复。
   const toSay = (it: Extract<TurnItem, { t: "text" }>, i: number): Step => ({
     id: `say:${it.ts}:${i}`, kind: "say", name: "", target: "", state: "ok", ts: it.ts,
     text: it.body.length > SAY_MAX ? `${it.body.slice(0, SAY_MAX)}\n\n…(+${it.body.length - SAY_MAX} 字)` : it.body,
   });
   const timeline = items.flatMap((it, i): Step[] =>
     it.t === "tool_use" ? [toStep(it)]
-      : it.t === "text" && it !== fin && it.body.trim() ? [toSay(it, i)] : []);
-  // 等审批的置顶 (人唯一需要立刻动手的过程信息); 其余按发生先后。
-  const ordered = [...timeline.filter((s) => s.state === "wait"), ...timeline.filter((s) => s.state !== "wait")];
-  if (fin) {
-    const line = fin.body.replace(/\s+/g, " ").trim();
-    ordered.push({
-      id: "final:" + (turnId || String(fin.ts)), kind: "other", name: "Final reply", final: true,
-      target: clipLine(line, 56), text: fin.body, state: "ok", ts: fin.ts,
-    });
+      : it.t === "text" && it.body.trim() ? [toSay(it, i)] : []);
+  return [...timeline.filter((s) => s.state === "wait"), ...timeline.filter((s) => s.state !== "wait")];
+};
+
+/** 回包 JSON 里的账本行 id (`"id":"ef965dca.157"`, 可能被转义过几层)。 */
+const ROW_ID_RE = /\bid\\*"\s*:\s*\\*"([0-9a-f]{8}\.\d+)\\*"/g;
+export const rowIdsIn = (body: string): string[] => [...body.matchAll(ROW_ID_RE)].map((m) => m[1]!);
+
+/** 一轮按「说出去的话」切开的一段: rows = 结束这一段的那次调用写下的账本行 (最后一段 = 最后一句话之后的收尾, rows 为空)。 */
+export interface Segment { rows: string[]; items: TurnItem[] }
+
+/** 一轮的 items → 按消息切段 (chat detail 一条消息只挂它之前、上一条消息之后的那段过程)。
+ *  边界 = 写账本的调用 (room 工具 / 派活类) 且回包里认得出行 id; 这次调用本身就是那颗气泡, 不进任何一段。
+ *  回包挂在它那次调用所在的段里; 认不出行 id 的发话调用 (失败 / 回包还没到) 照常算一步。 */
+export const segmentsOf = (items: readonly TurnItem[]): Segment[] => {
+  const rowsOf = new Map(items
+    .filter((i): i is Result => i.t === "tool_result")
+    .map((r) => [r.toolUseId, r.body] as const));
+  const writes = (u: Use): string[] => (isRoomTool(u.toolName) || kindOfTool(u.toolName) === "dispatch" ? rowIdsIn(rowsOf.get(u.toolUseId) ?? "") : []);
+  const segOfUse = new Map<string, number>();
+  const segs: Segment[] = [{ rows: [], items: [] }];
+  for (const it of items) {
+    if (it.t === "tool_use") {
+      const rows = writes(it);
+      if (rows.length) { segOfUse.set(it.toolUseId, -1); segs[segs.length - 1]!.rows = rows; segs.push({ rows: [], items: [] }); continue; }
+      segOfUse.set(it.toolUseId, segs.length - 1);
+    }
+    const k = it.t === "tool_result" ? segOfUse.get(it.toolUseId) ?? segs.length - 1 : segs.length - 1;
+    if (k >= 0) segs[k]!.items.push(it);
   }
-  return ordered;
+  return segs;
+};
+
+/** 一条消息在它那一轮里的两段: before = 它之前 (上一条消息之后) 的过程; after = 它是这一轮最后一句话时, 之后的收尾。
+ *  认不出这条消息 (按时刻兜底链上的轮 / 回包里没有行 id) = undefined, 调用方退回整轮。 */
+export const partsOfRow = (items: readonly TurnItem[], row: string): { before: TurnItem[]; after: TurnItem[] } | undefined => {
+  const segs = segmentsOf(items);
+  const k = segs.findIndex((s) => s.rows.includes(row));
+  if (k < 0) return undefined;
+  return { before: segs[k]!.items, after: k === segs.length - 2 ? segs[k + 1]!.items : [] };
+};
+
+/** 一段过程的收起态一行: 有工具调用 = activityLine; 只有话 = `N 段话`; 什么都没有 = 空 (不画入口)。 */
+export const segmentLine = (items: readonly TurnItem[]): string => {
+  const line = activityLine(digestTurn(items));
+  if (line) return line;
+  const says = items.filter((i) => i.t === "text" && i.body.trim()).length;
+  return says ? `${says} 段话` : "";
 };
 
 /** 每个 target 此刻「当前这一轮」: 开着的 (不论 createdAt 先后) 优先于已收口的, 同档取 createdAt 最新; 子 agent 的轮不算。

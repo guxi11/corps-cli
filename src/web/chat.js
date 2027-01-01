@@ -3245,8 +3245,20 @@
   var GEAR_SVG = '<svg class="rv-gear" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v1.8M8 12.6v1.8M1.6 8h1.8M12.6 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3"/></svg>';
   // 过程入口: 头行里的次要元素 (inHead: 与时间同字号同灰度, 无图标, hover 才加深 / 下划线); 没头行的合并句 (cont) 才退回独占一行的老样子。
   // live: 这一轮还在跑 —— 摘要前带脉冲圆点, 打开时默认摊开 (见 restoreOpen)。
+  // m.seg: 按消息切过段 —— 这枚只是这条消息之前 (上一条之后) 的那段, 之后的收尾另有 dgAfterLine。
   var dgLine = function (m, inHead, live) {
-    return m.dg && m.turn ? '<button type="button" class="rv-open rv-dg' + (inHead ? ' in-hd' : '') + (live ? ' live' : '') + '" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="' + esc(live ? '进行中 — 点开看这一轮的过程 (工具调用)' : '展开这一轮的过程 (工具调用)') + '">' + (inHead ? '' : GEAR_SVG) + '<span class="rv-dgt">' + esc(m.dg) + '</span><i class="rv-och" aria-hidden="true"></i></button>' : '';
+    var tip = live ? '进行中 — 点开看这一轮的过程 (工具调用)' : m.seg ? '展开这句话之前的过程 (工具调用)' : '展开这一轮的过程 (工具调用)';
+    return m.dg && m.turn ? '<button type="button" class="rv-open rv-dg' + (inHead ? ' in-hd' : '') + (live && !m.seg ? ' live' : '') + '" data-turn="' + esc(m.turn) + '"' + (m.seg ? ' data-seg="1"' : '') + ' aria-expanded="false" title="' + esc(tip) + '">' + (inHead ? '' : GEAR_SVG) + '<span class="rv-dgt">' + esc(m.dg) + '</span><i class="rv-och" aria-hidden="true"></i></button>' : '';
+  };
+  // 这一轮最后一句话之后的收尾 (工具调用 / 收尾那句话): 一枚收起的入口挂在气泡下方, 点开摊在它之后。
+  var dgAfterLine = function (m, live) {
+    return m.dgAfter && m.turn ? '<button type="button" class="rv-open rv-dg rv-dga' + (live ? ' live' : '') + '" data-turn="' + esc(m.turn) + '" data-part="after" aria-expanded="false" title="' + esc(live ? '进行中 — 点开看这句话之后的过程' : '展开这句话之后的过程 (收尾)') + '">' + GEAR_SVG + '<span class="rv-dgt">' + esc(m.dgAfter) + '</span><i class="rv-och" aria-hidden="true"></i></button>' : '';
+  };
+  // 入口按钮 → IP.open 的参数: 切过段的带 msg (+ part=after) 让 /api/steps 只回那一段。
+  var ipOpt = function (b, id) {
+    var o = { turn: b.getAttribute('data-turn') || '' };
+    if (b.getAttribute('data-part') === 'after') { o.msg = id; o.part = 'after'; } else if (b.getAttribute('data-seg')) o.msg = id;
+    return o;
   };
 
   // 右栏头只管「这是哪个窗口」: detail = f(选中的 room, 当前 role)。
@@ -4314,12 +4326,15 @@
   // 消息头上的活动条 (data-turn) 点开, 就在那条消息的头与气泡之间摊出这一轮的全部步骤 (一步不落, 一步一行), 再点收起;
   // 线程底部「正在」指示点开 = 摊出该成员此刻这一轮 (按 uid 让服务端现判)。数据 = /api/steps (结构化: 类别 · 工具名 · 参数摘要 · 耗时 · 状态);
   // 点一步才取正文 (/api/tool 懒加载)。room 工具 (chat_reply / chat_say / notify) 也是一步 —— 一轮的全部调用都列出来。
-  // 展开的步骤按 use id 记在 PX 里, 摊开的轮按 key (消息 id / live:uid) 记在 IP 里: 4s 轮询整段重画后按它们回填。
+  // 一轮说了好几句时按消息切段 (服务端 segmentsOf): 消息头上只挂它之前、上一条消息之后的那段 (key = 消息 id, /api/steps 带 msg=);
+  // 这一轮最后一句话之后的收尾另挂在气泡下方 (key = 消息 id + '~after', part=after)。认不出消息的老轮仍是整轮 (m.seg 不标)。
+  // 展开的步骤按 use id 记在 PX 里, 摊开的轮按 key (消息 id / <id>~after / live:uid) 记在 IP 里: 4s 轮询整段重画后按它们回填。
   var PX = { open: {}, body: {}, more: {} };   // 展开的步骤 / 已取到的正文 HTML / 「显示全部」已点开的步骤
   var IP = { open: {}, data: {}, closed: {}, timer: 0, scope: '' };
-  var KIND_WORD = { read: 'Read', edit: 'Edit', run: 'Run', search: 'Search', dispatch: 'Dispatch', other: 'Other', final: 'Final reply' };
-  var MSG_TEXT = {}, TURN_TEXTS = {};   // 消息正文: 判 final reply 是否已经是气泡正文, 避免重复展示
-  var sqText = function (s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); };
+  var KIND_WORD = { read: 'Read', edit: 'Edit', run: 'Run', search: 'Search', dispatch: 'Dispatch', other: 'Other' };
+  var AFTER = '~after';
+  var ipBase = function (key) { return String(key).replace(/~after$/, ''); };
+  var ipIsAfter = function (key) { return /~after$/.test(key); };
   // 耗时 / 状态两枚小件: 进行中的一步没有 ms, 写「已用时」走 1s 的 .tg-dur.live 计时器。
   var stepDur = function (s) {
     // 进行中的那一步耗时不在 html 里写死 (每次渲染都不一样 → 4s 轮询会把整块过程面板当成"变了"重建),
@@ -4331,15 +4346,9 @@
     return s.state === 'wait' ? '<span class="px-st wait">等审批</span>' : s.state === 'fail' ? '<span class="px-st fail">失败</span>'
       : s.state === 'run' ? '<span class="px-st run">进行中</span>' : '<span class="px-st ok" aria-label="完成">✓</span>';
   };
-  // 一步 = 三种形状: 工具调用 (一行, 点开 = INPUT / OUTPUT 平铺) · say (两次调用之间的 CLI 原话 = reasoning, 直接可读, 不用点) ·
-  // final (这一轮的收尾 = 结论块, 永远展开; 与气泡同文只留一行标注)。
+  // 一步 = 两种形状: 工具调用 (一行, 点开 = INPUT / OUTPUT 平铺) · say (调用之间的 CLI 原话, 含收尾那句; 直接可读, 不用点)。
   var stepHTML = function (s) {
     if (s.kind === 'say') return '<li class="px-say" data-use="' + esc(s.id) + '"><div class="px-saytx">' + md(s.text || '') + '</div></li>';
-    if (s.final) {
-      var same = !!s.sameBubble;
-      return '<li class="px-step k-final' + (same ? ' same' : '') + '" data-use="' + esc(s.id) + '"><div class="px-fhead"><span class="px-nm">最终回复</span>' +
-        (same ? '<span class="px-tg">与上方气泡正文相同</span>' : '') + '</div>' + (same ? '' : '<div class="px-final">' + md(s.text || '') + '</div>') + '</li>';
-    }
     var dur = stepDur(s), st = stepSt(s), kk = s.kind;
     var main = s.kind === 'dispatch'
       ? '<span class="px-tx"><span class="px-nm">' + esc(s.name || 'dispatch') + ' → ' + esc(s.to || '?') + '</span>' + (s.target ? '<span class="px-tg" title="' + esc(s.full || s.target) + '">: ' + esc(s.target) + '</span>' : '') + '</span>'
@@ -4351,26 +4360,15 @@
       '<div class="px-row" role="button"' + (s.full ? ' title="' + esc(s.full) + '"' : '') + ' tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '"><span class="px-k" role="img" title="' + esc(KIND_WORD[kk] || '') + '" aria-label="' + esc(KIND_WORD[kk] || '') + '"></span>' + main + dur + st + go + '</div>' +
       '<div class="px-bodywrap"' + (open ? '' : ' hidden') + '><div class="px-body">' + bodyHtml + '</div></div></li>';
   };
-  var ipSum = function (d) { var n = (d.steps || []).filter(function (s) { return !s.final && s.kind !== 'say'; }).length; return d.live ? '<span class="px-live">进行中</span> · ' + n + ' 步' : (d.line ? esc(d.line) : n + ' 步'); };
+  var ipSum = function (d) { var n = (d.steps || []).filter(function (s) { return s.kind !== 'say'; }).length; return d.live ? '<span class="px-live">进行中</span> · ' + n + ' 步' : (d.line ? esc(d.line) : n + ' 步'); };
   var ipHTML = function (d, key) {
     if (!d || d.state === 'loading') return '<div class="rv-none">加载中…</div>';
     if (d.state === 'err') return '<div class="rv-none">' + esc(d.err) + '</div>';
     if (d.state === 'pending') return '<div class="rv-none">' + esc(d.why || '正在向服务端取这一轮的步骤…') + '</div>';
     var steps = d.steps || [];
-    // final reply 的正文若已经是这条消息 (或同一轮别的气泡) 的正文: 只留类型标, 不把同样的文字再摊一遍。
-    if (steps.some(function (s) { return s.final; }) && key && !/^(live:|t:)/.test(key)) {
-      var o = IP.open[key] || {}, seen = [];
-      if (MSG_TEXT[key] !== undefined) seen.push(MSG_TEXT[key]);
-      if (o.turn && TURN_TEXTS[o.turn]) seen = seen.concat(TURN_TEXTS[o.turn]);
-      if (seen.length) steps = steps.map(function (s) {
-        if (!s.final || !s.text) return s;
-        var sq = sqText(s.text);
-        for (var i = 0; i < seen.length; i++) if (sq && sqText(seen[i]) === sq) return Object.assign({}, s, { sameBubble: true, text: '' });
-        return s;
-      });
-    }
+    var none = d.seg ? '这一段没有过程。' : d.live ? '这一轮还没有工具调用。' : '这一轮没有工具调用 (只有对话)。';
     return '<div class="px-sum">' + ipSum(d) + '</div>' +
-      (steps.length ? '<ol class="px-steps">' + steps.map(stepHTML).join('') + '</ol>' : '<div class="rv-none">' + (d.live ? '这一轮还没有工具调用。' : '这一轮没有工具调用 (只有对话)。') + '</div>');
+      (steps.length ? '<ol class="px-steps">' + steps.map(stepHTML).join('') + '</ol>' : '<div class="rv-none">' + none + '</div>');
   };
   // ── 工具正文 (GET /api/tool): 纯数据 + 前端渲染 ───────────────────────────────
   // 展示原则 (过程详情重做): 无框无卡无二级折叠 —— 点开一步, INPUT / OUTPUT 两段平铺, 各自按内容类型着色排版,
@@ -4551,7 +4549,6 @@
     if (b && b.classList.contains('tb-more')) b.remove();
   };
   var loadStepBody = function (li, turnId) {
-    if (li.classList.contains('k-final')) return;   // final reply 正文随 /api/steps 下发, 不取 /api/tool
     var id = li.getAttribute('data-use'), turn = li.getAttribute('data-turn') || turnId;
     if (PX.body[id] !== undefined) return;
     api('api/tool', { turn: turn, use: id }).then(function (r) {
@@ -4562,7 +4559,7 @@
   // 「正在」指示的步骤住在线程底部独立的一块 (轮询重画消息流碰不到它): 在 drawTyping 之前定义, 它与消息里的 host 同一套 ipRender。
   var liveEl = document.createElement('div');
   liveEl.className = 'rv-live'; liveEl.hidden = true;
-  var ipMsgEl = function (key) { return inner.querySelector('.rv-msg[data-id="' + cssEsc(key) + '"]'); };
+  var ipMsgEl = function (key) { return inner.querySelector('.rv-msg[data-id="' + cssEsc(ipBase(key)) + '"]'); };
   // 独立的进程块 (wizard 全部记录视图, key = t:<首轮 turn id>): 不在任何 .rv-msg 里。
   var ipTurnBlk = function (key) { return inner.querySelector('.rv-tproc[data-ip="' + cssEsc(key) + '"]'); };
   // host = 一轮步骤清单的容器: 消息里排在头与气泡之间 (过程发生在这句话之前), 「正在」的在 liveEl 里,
@@ -4582,9 +4579,10 @@
     }
     var art = ipMsgEl(key);
     if (!art) return null;
-    var host = art.querySelector('.rv-inproc');
+    var host = art.querySelector('.rv-inproc[data-ip="' + cssEsc(key) + '"]');
     if (host) return host;
-    var body = art.querySelector('.rv-body') || art, btn = art.querySelector('.rv-open'), hd = body.querySelector(':scope > .rv-hd');
+    // 收尾段 (~after) 摊在气泡下方它自己的入口之后; 之前那段摊在头与气泡之间。
+    var body = art.querySelector('.rv-body') || art, btn = art.querySelector(ipIsAfter(key) ? '.rv-open.rv-dga' : '.rv-open:not(.rv-dga)'), hd = body.querySelector(':scope > .rv-hd');
     var at = btn && btn.closest('.rv-tools') ? hd : btn;
     while (at && at.parentNode !== body) at = at.parentNode;
     host = document.createElement('div'); host.className = 'rv-inproc'; host.setAttribute('data-ip', key);
@@ -4638,7 +4636,8 @@
   };
   var apiSteps = function (o, i) {
     var turn = o.turns ? o.turns[i || 0] : o.turn;
-    return api('api/steps', o.uid ? { uid: o.uid } : { turn: turn }).catch(function () { return { ok: false, error: '取不到这一轮' }; });
+    var q = o.uid ? { uid: o.uid } : o.msg ? { turn: turn, msg: o.msg, part: o.part || '' } : { turn: turn };
+    return api('api/steps', q).catch(function () { return { ok: false, error: '取不到这一轮' }; });
   };
   var ipFetch = function (key) {
     var o = IP.open[key];
@@ -4671,7 +4670,7 @@
         if (!o.uid) IP.data[key] = { state: 'err', err: r.error || '取不到这一轮', steps: [] };
         else if (r.why === 'idle' && d && d.state === 'ok') IP.data[key] = Object.assign({}, d, { live: false, line: d.steps.length + ' 步 · 已结束' });   // 看着看着这一轮收口了: 定格已有步骤
         else IP.data[key] = { state: 'pending', why: r.error || '', steps: [] };
-      } else IP.data[key] = { state: 'ok', turn: r.turn, steps: r.steps, line: r.line, live: r.live };
+      } else IP.data[key] = { state: 'ok', turn: r.turn, steps: r.steps, line: r.line, live: r.live, seg: !!r.seg };
       ipRender(key);
       if (!(IP.data[key] && IP.data[key].live)) drawTyping();
     });
@@ -4693,8 +4692,8 @@
       }
       return;
     }
-    var a = ipMsgEl(key), b = a && a.querySelector('.rv-open');
-    if (a) a.classList.toggle('proc-on', on);
+    var a = ipMsgEl(key), b = a && a.querySelector(ipIsAfter(key) ? '.rv-open.rv-dga' : '.rv-open:not(.rv-dga)');
+    if (a) a.classList.toggle('proc-on', !!(IP.open[ipBase(key)] || IP.open[ipBase(key) + AFTER]));
     if (b) { b.setAttribute('aria-expanded', on ? 'true' : 'false'); b.classList.toggle('on', on); }
   };
   // 点活动条 / 「正在」/ 独立进程块: 摊开 ⇄ 收起。
@@ -4810,10 +4809,12 @@
       if (!IP.timer) IP.timer = setInterval(ipTick, 4000);
     });
     // 过程摘要已收进消息发送人行的进行中轮: 同样默认摊开 (人手动收起过的不再强开); 4s 重画后按消息 id 回填。
+    // 切过段的消息: 进行中的是它之后的收尾 (~after); 整轮的老样子仍开头行里的那枚。
     inner.querySelectorAll('.rv-msg[data-proc-live]').forEach(function (a) {
-      var k = a.getAttribute('data-id'), b = a.querySelector('.rv-hd .rv-open.rv-dg');
-      if (!k || !b || IP.open[k] || IP.closed[k]) return;
-      IP.open[k] = { turn: b.getAttribute('data-turn') || '' }; IP.data[k] = { state: 'loading', steps: [] };
+      var id = a.getAttribute('data-id'), b = a.querySelector('.rv-open.rv-dga') || a.querySelector('.rv-hd .rv-open.rv-dg:not([data-seg])');
+      var k = id && b ? (b.classList.contains('rv-dga') ? id + AFTER : id) : '';
+      if (!k || IP.open[k] || IP.closed[k]) return;
+      IP.open[k] = ipOpt(b, id); IP.data[k] = { state: 'loading', steps: [] };
       ipRender(k); ipSync(k); ipFetch(k);
       if (!IP.timer) IP.timer = setInterval(ipTick, 4000);
     });
@@ -4889,7 +4890,7 @@
   // 缺收件人时群聊只画 `发送人 —room→`。DOM 永远按阅读顺序排, 靠 CSS 镜像:
   // .me (气泡靠右) 整行 row-reverse + 箭头翻成 ←, 发送人总是贴着气泡的那一侧; 窄屏折行而不是溢出。
   var routeHead = function (o) {
-    var arrow = o.room ? '<span class="rv-arr rv-via">' + o.room + '</span>' : '<span class="rv-arr" aria-hidden="true"></span>';
+    var arrow = roomArrow(o.room, o.roomLabel, 'rv-arr');
     // 去向段 (箭头 / room / 收件人) 单独包一层: 成员+room 聚合过滤视图 (.hl-filtered) 里整段隐藏, 只留发送人与时间/状态等尾巴。
     var route = o.to ? arrow + o.to : (o.room ? arrow : '');
     var path = o.au + (route ? '<span class="rv-rt-go">' + route + '</span>' : '');
@@ -5141,8 +5142,6 @@
   var isSysNotice = function (m) { return m.kind === 'system' && isCorpsWho(m.author) && !/\n/.test(String(m.text || '').trim()); };
   var msgHTML = function (m, ctx, cont, noDg, prevSrc, opt) {
     if (isSysNotice(m)) return noteHTML(sysNoteOf(m, ctx));
-    if (m.text !== undefined) MSG_TEXT[m.id] = m.text || '';
-    if (m.turn && m.text) { var tt = TURN_TEXTS[m.turn] || (TURN_TEXTS[m.turn] = []); if (tt.indexOf(m.text) < 0) tt.push(m.text); }
     var author = nodeIdOf(m.author);
     // 「我」只有一个: 已登录 = 登录人 (只有 ta 的话靠右, 视角成员回左); 没登录 = 当前视角 (role)。room 选中与否都一样。
     // 有 current member (视角主体) 时视角翻转: 靠右的是它自己的话, user (含已登录的我) 与别的成员都回左; room 视图 / 成员视图同一套。没有 (纯人 room) 才走下面旧的「我」判定。
@@ -5152,14 +5151,15 @@
       : m.author.kind === 'human' ? author === D.role
       : m.author.kind === 'wizard' && (isRoleId(author) || (!!D.uid && m.author.id === D.uid));
     var to = shownTo(m, ctx), hand = isHandoff(m), prog = m.status === 'progress';
-    var room = ctx && m.roomLabel ? viaRoomHTML(m.room, m.roomLabel) : '';
+    var room = ctx && m.roomLabel ? m.room : '';
+    if (room && !to.length && isDmRoom(room)) to = dmPeerOf(m);
     // 并进来的 web 对话的行: 一枚很小的中性来源标 (同一条线, 不分两段); 行仍带自己的 room 与 id。
     var src = !ctx && D.mode === 'room' && D.roomId && m.room && m.room !== D.roomId && /^web:/.test(m.room) ? '<span class="rv-src" title="这一句来自你和 ta 的网页对话 (与这个对话合在一条线上)">网页</span>' : '';
-    var turnBtn = m.turn && !m.dg ? '<button type="button" class="rv-open" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="展开这一轮的过程 (工具调用)">过程<i class="rv-och" aria-hidden="true"></i></button>' : '';
+    var turnBtn = m.turn && !m.dg && !m.seg ? '<button type="button" class="rv-open" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="展开这一轮的过程 (工具调用)">过程<i class="rv-och" aria-hidden="true"></i></button>' : '';
     var tools = '<div class="rv-tools">' + turnBtn + webReplyBtn(m) + '<code class="rv-id" title="消息 id (chat_reply 的 re 写它)">' + esc(m.id) + '</code></div>';
     // 工具条 (过程 / 回复 / 行 id) 挂在头行尾端: 与 sender 行同高同线, hover 才显 (无头行的合并句留在 .rv-body 里绝对定位)。
-    var arw = '<span class="rv-arw' + (room ? ' rv-via' : '') + '"' + (room ? '' : ' aria-hidden="true"') + '>' + room + '</span>';
-    var route = to.length ? '<span class="rv-to">' + arw + '<span class="rv-tos">' + whoTags(to) + '</span></span>' : (room ? '<span class="rv-rm">' + room + '</span>' : '');
+    var arw = roomArrow(room, m.roomLabel, 'rv-arw');
+    var route = to.length || room ? '<span class="rv-to">' + arw + (to.length ? '<span class="rv-tos">' + whoTags(to) + '</span>' : '') + '</span>' : '';
     var head = '<div class="rv-hd"><span class="rv-au ' + esc(m.author.kind) + '" data-node="' + esc(author) + '">' + esc(m.authorName) + '</span>' +
       (route ? '<span class="rv-rt-go">' + route + '</span>' : '') + src +
       '<time title="' + esc(fmtDay(m.at)) + '">' + esc(fmtDay(m.at)) + '</time>' + (noDg ? '' : dgLine(m, true, opt && opt.procLive)) + statusSlot(m, to) + tools + '</div>';
@@ -5170,7 +5170,7 @@
       '<div class="rv-avc">' + (cont ? '' : avatarHTML(m.author, m.authorName, author)) + '</div>' +
       '<div class="rv-body">' + (cont ? tools : head) +
       // 过程发生在这句话之前: 活动条 / 过程框排在头与气泡之间, 与一轮里「先过程、后回复」的时间顺序一致。
-      (cont && !noDg ? dgLine(m) : '') + bub + needActHTML(m) + originHTML(m, prevSrc) + verdict + fwdHTML(m) + '</div></article>';
+      (cont && !noDg ? dgLine(m) : '') + bub + (noDg ? '' : dgAfterLine(m, opt && opt.procLive)) + needActHTML(m) + originHTML(m, prevSrc) + verdict + fwdHTML(m) + '</div></article>';
   };
   // 成员进出 = 居中的小号灰色系统通知 (服务端已把同类连续变动折成一条, 文案也是它写好的)。
   // 改名行说的是它所属 room 的事: 仍是系统行 (data-hl-sys, 不当缺省落点), 但带 data-hl-own —— 高亮按自己的 room 上色、过滤到该 room 时留着 (paintMemberHL)。
@@ -5287,8 +5287,9 @@
     return mergeNotes(msgs, notes, earlier, cards).map(function (x) {
       if (x.note) { prev = null; return noteHTML(x.note); }
       if (x.card) { prev = null; return cardHTML(x.card); }
-      var m = x.msg, dup = !!(m.turn && m.dg && seenT[m.turn]);
-      if (m.turn && m.dg) seenT[m.turn] = 1;
+      // 整轮摘要 (没切段的老轮) 同一轮只挂第一句; 切过段的每句各挂各的那段。
+      var m = x.msg, dup = !!(m.turn && m.dg && !m.seg && seenT[m.turn]);
+      if (m.turn && m.dg && !m.seg) seenT[m.turn] = 1;
       // 带过程入口的这一句要有自己的头行 (入口住在头行里): 不并进上一句。
       // 发生地只在变化时挂一次: 按「上一句带发生地的人话」比 (中间夹着 .me 的回话不算断开)。
       var h = msgHTML(m, ctx, contOf(prev, m) && (dup || !(m.turn && m.dg)), dup, lastSrc);
@@ -5301,15 +5302,24 @@
   // ── wizard 时间轴: 轮次为主线 (入 = 问的那句, 出 = 回复 + 过程框), 账本行挂在轮上 ──
   // 出消息的正文/工具调用是服务端渲染好的 HTML (renderTurnGroup), 直接注入 —— 工具正文
   // 仍是空壳, 展开时由 loadTool 去 /api/tool 取。
-  // 私聊 (dm / adhoc, 不绑定传输) 箭头线里不嵌 room 名; 但在它自己的 room 之外 (如成员的全部聊天记录) 头上挂「↗ room 名」交代发言场景; 绑定传输的群一律把 room 名嵌进箭头线。
-  // 箭头中间展示的 room: sender —room→ target; dm room 只显示「DM」文案; 都可点击打开该 room。
-  var roomTagOf = function (room, label) {
-    var r = roomById(room), name = roomNameOf(r, label || room);
-    var word = r && r.kind === 'dm' ? 'DM' : name;
-    return '<span class="rv-roomtag rv-via-rm" role="button" tabindex="0" data-jump-room="' + esc(room) + '" title="' +
-      esc('打开 room: ' + name) + '">' + esc(word) + '</span>';
+  // a 与 b 之间的箭头整体就是 room, 整枚可点 (打开该 room): 两人 dm 不写 room 名, 就是一枚 `a → b`;
+  // 其余 `a —room→ b`, room 名超过 ARROW_ROOM_MAX 字省略 (全名在 title)。cls = 箭头所在的排版 (rv-arw 消息头 / rv-arr 时间轴行头)。
+  var ARROW_ROOM_MAX = 6;
+  var clipRoomName = function (s) { var a = Array.from(String(s || '')); return a.length > ARROW_ROOM_MAX ? a.slice(0, ARROW_ROOM_MAX).join('') + '…' : a.join(''); };
+  var isDmRoom = function (room) { var r = roomById(room); return r ? r.kind === 'dm' : /^dm:/.test(String(room || '')); };
+  var roomArrow = function (room, label, cls) {
+    if (!room) return '<span class="' + cls + '" aria-hidden="true"></span>';
+    var name = roomNameOf(roomById(room), label || room), dm = isDmRoom(room);
+    return '<span class="' + cls + ' rv-go' + (dm ? ' rv-dm' : ' rv-via') + '" role="button" tabindex="0" data-jump-room="' + esc(room) + '" title="' + esc('打开 room: ' + name) + '">' +
+      (dm ? '' : '<span class="rv-roomtag">' + esc(clipRoomName(name)) + '</span>') + '</span>';
   };
-  var viaRoomHTML = function (room, label) { return roomTagOf(room, label); };
+  // dm 行没写收件人时, 收件人就是 room 里的另一位 (dm:<uidA>|<uidB>); 名册里认不出名字就不猜。
+  var dmPeerOf = function (m) {
+    var ids = /^dm:/.test(String(m.room || '')) ? String(m.room).slice(3).split('|') : [];
+    var other = ids.length === 2 && m.author ? ids.filter(function (x) { return x !== m.author.id; }) : [];
+    var w = other.length === 1 ? { kind: 'wizard', id: other[0] } : null;
+    return w && nodeNameOf(w) !== w.id ? [w] : [];
+  };
   // 一轮写进账本的那几行 = 这一轮说出去的话, 一行一颗气泡 (CLI 终句只在上面的过程框里)。
   // 每颗气泡头顶自带「我 → 群 → 收件人」: 过程框里发消息的调用不再重复这些, 所以一行也不省。
   // 这一轮的耗时 / token 统计 (f.meta) 只挂在第一颗的头上。
@@ -5318,7 +5328,7 @@
       var recips = recipientsOf(m);
       var to = whoTags(recips) || toTagOf(f);
       var head = routeHead({
-        cls: 'rv-smh', au: auOf(f), room: roomTagOf(m.room, m.roomLabel || m.room), to: to,
+        cls: 'rv-smh', au: auOf(f), room: m.room, roomLabel: m.roomLabel || m.room, to: to,
         tail: kindStatusTail(m) + dutyTail(m, recips.length ? { who: recips } : { name: f.toName || f.to || '' }) +
           '<time>' + esc(fmtDay(m.at)) + '</time>' + (i === 0 && f.meta ? '<span class="mstat">' + metaHTML(f.meta) + '</span>' : '')
       });
@@ -5380,10 +5390,10 @@
         continue;
       }
       if (f.kind === 'mark') { out.push('<div class="rv-mark" data-id="' + esc(f.id) + '">' + (f.html || markHTML(f.id, f.cut, f.ts)) + '</div>'); if (afterMark && f.sessionId) { var mch = afterMark(f.sessionId, f.cut || ''); if (mch) out.push(mch); } continue; }
-      if (f.kind === 'ledger') { var lr = f.row, ldup = !!(lr.turn && lr.dg && seenT[lr.turn]); if (lr.turn && lr.dg) seenT[lr.turn] = 1; var lh = msgHTML(lr, true, false, ldup, lastSrc); if (originOf(lr)) lastSrc = originOf(lr); out.push(lh); continue; }
+      if (f.kind === 'ledger') { var lr = f.row, ldup = !!(lr.turn && lr.dg && !lr.seg && seenT[lr.turn]); if (lr.turn && lr.dg && !lr.seg) seenT[lr.turn] = 1; var lh = msgHTML(lr, true, false, ldup, lastSrc); if (originOf(lr)) lastSrc = originOf(lr); out.push(lh); continue; }
       if (f.kind === 'card' && f.card) { out.push(cardHTML(f.card)); continue; }
       if (f.kind === 'note') { out.push(noteHTML(f)); continue; }
-      var room = f.roomLabel ? roomTagOf(f.room, f.roomLabel) : '';
+      var room = f.roomLabel ? f.room : '';
       if (f.kind === 'in') {
         var prevOrigin = lastSrc; if (originOf(f)) lastSrc = originOf(f);
         var inj = f.inj || null;
@@ -5404,7 +5414,7 @@
           routeHead({
             au: '<span class="rv-au' + (sysAu ? ' daemon' : /^human:/.test(f.from || '') ? ' human' : '') + '" data-node="' + esc(sysAu ? '' : f.from) + '">' +
               (sysAu ? '<i class="au-c" aria-hidden="true"></i>' : esc(f.fromLabel || '👤') + ' ') + esc(f.fromName || f.from) + '</span>',
-            room: room, to: toTagOf(f),
+            room: room, roomLabel: f.roomLabel, to: toTagOf(f),
             tail: '<time>' + esc(fmtDay(f.ts)) + '</time>' + injchips + tags + raw
           }) +
           bubbleHTML({ text: f.text, rems: f.rems }) + originHTML(f, prevOrigin) + rawBody + '</article>');
@@ -5414,8 +5424,8 @@
       var said = f.said || [];
       if (said.length) {
         out.push(said.map(function (sm) {
-          var dup = !!(sm.turn && sm.dg && seenT[sm.turn]); if (sm.turn && sm.dg) seenT[sm.turn] = 1;
-          // 过程摘要住在第一条消息的发送人行里 (同一轮只有第一条挂, 其余 dup 收掉); 还在跑的轮带进行中态, 默认展开。
+          var dup = !!(sm.turn && sm.dg && !sm.seg && seenT[sm.turn]); if (sm.turn && sm.dg && !sm.seg) seenT[sm.turn] = 1;
+          // 过程摘要住在消息的发送人行里: 切过段的每句挂它之前那段, 老的整轮摘要只挂第一句 (其余 dup 收掉); 还在跑的轮带进行中态, 默认展开。
           return msgHTML(sm, true, false, dup, undefined, { procLive: !dup && !!(sm.turn && liveTurns[sm.turn]) });
         }).join(''));
         continue;
@@ -5423,7 +5433,7 @@
       if (f.proc) continue;   // 没有 turn 的过程行画不出块 (与旧行为一致: 跳过)
       // 同一轮摊开成多段 (工具调用块 / 终句 / 气泡) 时, 轮次头只在最早那段画一次。
       var head = f.headless ? '' : routeHead({
-        au: auOf(f), room: room, to: toTagOf(f),
+        au: auOf(f), room: room, roomLabel: f.roomLabel, to: toTagOf(f),
         tail: '<time>' + esc(fmtDay(f.ts)) + '</time>' + (f.era && !f.staleAt ? chip('未发言', '') : '') +
           (f.meta ? '<span class="mstat">' + metaHTML(f.meta) + '</span>' : '')
       });
@@ -7481,8 +7491,8 @@
     if (rb) { var ra = rb.closest('.rv-msg'); if (ra) { ra.classList.toggle('raw'); rb.classList.toggle('on'); } return; }
     var b = t.closest('.rv-open');
     if (b) {
-      var msg = t.closest('.rv-msg');
-      ipToggle(msg.getAttribute('data-id'), { turn: b.getAttribute('data-turn') });
+      var mid = t.closest('.rv-msg').getAttribute('data-id');
+      ipToggle(mid + (b.getAttribute('data-part') === 'after' ? AFTER : ''), ipOpt(b, mid));
       return;
     }
   });
@@ -7601,7 +7611,7 @@
   };
   /** 这一行认得出它的 turn (行上有「过程」入口) 就在消息里摊开过程; 已经开着同一条就不动 (再点会收起)。 */
   var openRowTurn = function (id) {
-    var row = rowEl(id), b = row && row.querySelector('.rv-open[data-turn]');
+    var row = rowEl(id), b = row && row.querySelector('.rv-open[data-turn]:not(.rv-dga)');
     if (b && !IP.open[id]) b.click();
   };
   var jumpRow = function (h) {

@@ -125,7 +125,7 @@ assert.equal(humanFwd.forward, undefined, "人话不带 forward");
 // ── rolepage: quoted 引用块 ──
 {
   const n = { nameOf, roomLabel: (r: string) => r };
-  const deco = msgDecorator([group], n, undefined, all)(() => "");
+  const deco = msgDecorator([group], n, undefined, all)(() => ({}));
   const m = deco(toRoomMsg(relay, n));
   assert.deepEqual(m.forward, [done.id]);
   assert.equal(m.quoted?.length, 1);

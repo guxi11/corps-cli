@@ -1167,9 +1167,12 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .rv-msg.wb.me .rv-arw.rv-via::before { content: '←' }
 .rv-msg.wb.me .rv-arw.rv-via::after { content: '—' }
 .rv-msg.wb .rv-to .rv-tag { color: var(--mute) }
-.rv-msg.wb .rv-rm { font-size: var(--fs-meta) }
-.rv-msg.wb .rv-via-rm { cursor: pointer; font-weight: 600 }
-@media (hover: hover) { .rv-msg.wb .rv-via-rm:hover { text-decoration: underline dotted; text-underline-offset: 3px } }
+/* 箭头整体 = room, 整枚可点: dm 只是一枚 →, 其余 —room→ (room 名 JS 截到 6 字) */
+.rv-go { cursor: pointer; border-radius: 4px }
+.rv-go .rv-roomtag { font-weight: 600; margin: 0 1px; white-space: nowrap }
+@media (hover: hover) { .rv-go:hover, .rv-go:hover .rv-roomtag { color: var(--accent) } .rv-go:hover .rv-roomtag { text-decoration: underline dotted; text-underline-offset: 3px } }
+.rv-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.rv-msg.wb .rv-arw.rv-dm { padding: 0 2px }
 .rv-msg.wb .rv-hd time { color: var(--faint); font-variant-numeric: tabular-nums }
 .rv-st { display: inline-flex; align-items: center; max-width: min(100%, 28em); padding: 0 7px; border-radius: var(--r-chip); font-size: 11px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .rv-st.go { color: var(--st-go); background: var(--st-go-bg) }
@@ -1260,6 +1263,9 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .rv-msg.wb.me .rv-dg { align-self: flex-end }
 @media (hover: hover) { .rv-msg.wb .rv-dg:hover { background: var(--them); color: var(--ink) } }
 .rv-msg.wb .rv-dg.on { background: var(--st-go-bg); color: var(--st-go); font-weight: 400 }
+/* 收尾段 (这一轮最后一句话之后) 的入口: 气泡下方, 比头行里那枚再淡一档 */
+.rv-msg.wb .rv-dg.rv-dga { margin-top: -1px }
+.rv-msg.wb .rv-dg.rv-dga:not(.on) { color: var(--faint) }
 .rv-msg.wb .rv-dg .rv-dgt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .rv-gear { flex: none; color: var(--faint) }
 .rv-dg.on .rv-gear { color: inherit }
@@ -1544,7 +1550,6 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .rv-inproc .px-k { flex: none; width: 8px; height: 8px; margin: 0 4px; border-radius: 50%; background: var(--faint) }
 .rv-inproc .k-read .px-k { background: #64748b } .rv-inproc .k-search .px-k { background: #0e7490 } .rv-inproc .k-edit .px-k { background: #4f46e5 }
 .rv-inproc .k-run .px-k { background: #374151 } .rv-inproc .k-dispatch .px-k { background: #7c3aed } .rv-inproc .k-other .px-k { background: #a4a4a4 }
-.rv-inproc .k-final .px-nm { color: var(--accent) }
 .rv-inproc .px-tx { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap }
 .rv-inproc .px-nm { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; font-weight: 600; color: var(--ink) }
 .rv-inproc .px-tg { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--mute) }
@@ -1566,28 +1571,22 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .rv-inproc .px-body .rv-none { padding: 2px 0; color: var(--faint) }
 .rv-inproc .px-step.open:not(.k-dispatch) .px-tg { white-space: normal }   /* 派活行永远单行省略: 展开也不折, 右侧耗时 / ✓ 不被挤 */
 .rv-inproc .k-dispatch .px-tx { flex-wrap: nowrap }
-/* reasoning: 两次调用之间 CLI 说的话 —— 直接可读, 比工具行淡一档; final reply = 收尾的结论块, 永远展开 */
+/* reasoning: 调用之间 CLI 说的话 (含收尾那句) —— 直接可读, 比工具行淡一档 */
 .rv-inproc .px-say { list-style: none; margin: 3px 0; padding: 2px 8px 2px 20px; min-width: 0 }
 .rv-inproc .px-saytx { font-size: 12.5px; line-height: 1.6; color: var(--mute); overflow-wrap: anywhere }
-.rv-inproc .k-final { margin: 10px 0 2px; padding: 9px 8px 2px 20px; border-top: 1px solid var(--line) }
-.rv-inproc .k-final.same { padding-bottom: 6px }
-.rv-inproc .px-fhead { display: flex; align-items: baseline; gap: 8px; margin-bottom: 3px }
-.rv-inproc .px-fhead .px-nm { max-width: none; font-size: 12px; letter-spacing: .3px }
-.rv-inproc .px-fhead .px-tg { font-size: 12px; color: var(--faint) }
-.rv-inproc .px-final { font-size: 13.5px; line-height: 1.7; color: var(--ink); overflow-wrap: anywhere }
-.rv-inproc :is(.px-saytx, .px-final) > :first-child { margin-top: 0 }
-.rv-inproc :is(.px-saytx, .px-final) > :last-child { margin-bottom: 0 }
-.rv-inproc :is(.px-saytx, .px-final) p { margin: .45em 0 }
-.rv-inproc :is(.px-saytx, .px-final) :is(ul, ol) { margin: .35em 0; padding-left: 1.4em }
-.rv-inproc :is(.px-saytx, .px-final) li { margin: .15em 0 }
-.rv-inproc :is(.px-saytx, .px-final) :is(h1, h2, h3, h4) { margin: .8em 0 .3em; font-size: 1em; font-weight: 700; line-height: 1.4; color: var(--ink) }
-.rv-inproc :is(.px-saytx, .px-final) blockquote { margin: .5em 0; padding: 0 0 0 10px; border-left: 2px solid var(--line); color: var(--mute) }
-.rv-inproc :is(.px-saytx, .px-final) code { padding: 0 4px; border-radius: 4px; background: var(--them); font: .92em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace }
-.rv-inproc :is(.px-saytx, .px-final) pre { margin: .5em 0; padding: 8px 10px; border-radius: 6px; background: var(--them); font: 11.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere }
-.rv-inproc :is(.px-saytx, .px-final) pre code { padding: 0; background: none; font: inherit }
-.rv-inproc :is(.px-saytx, .px-final) .tbl-w { margin: .5em 0; overflow-x: auto }
-.rv-inproc :is(.px-saytx, .px-final) table { border-collapse: collapse; font-size: .95em }
-.rv-inproc :is(.px-saytx, .px-final) :is(th, td) { padding: 3px 10px 3px 0; border: 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top }
+.rv-inproc .px-saytx > :first-child { margin-top: 0 }
+.rv-inproc .px-saytx > :last-child { margin-bottom: 0 }
+.rv-inproc .px-saytx p { margin: .45em 0 }
+.rv-inproc .px-saytx :is(ul, ol) { margin: .35em 0; padding-left: 1.4em }
+.rv-inproc .px-saytx li { margin: .15em 0 }
+.rv-inproc .px-saytx :is(h1, h2, h3, h4) { margin: .8em 0 .3em; font-size: 1em; font-weight: 700; line-height: 1.4; color: var(--ink) }
+.rv-inproc .px-saytx blockquote { margin: .5em 0; padding: 0 0 0 10px; border-left: 2px solid var(--line); color: var(--mute) }
+.rv-inproc .px-saytx code { padding: 0 4px; border-radius: 4px; background: var(--them); font: .92em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace }
+.rv-inproc .px-saytx pre { margin: .5em 0; padding: 8px 10px; border-radius: 6px; background: var(--them); font: 11.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere }
+.rv-inproc .px-saytx pre code { padding: 0; background: none; font: inherit }
+.rv-inproc .px-saytx .tbl-w { margin: .5em 0; overflow-x: auto }
+.rv-inproc .px-saytx table { border-collapse: collapse; font-size: .95em }
+.rv-inproc .px-saytx :is(th, td) { padding: 3px 10px 3px 0; border: 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top }
 
 /* 工具正文 (.tb, chat.js tbBodyHTML): INPUT / OUTPUT 两段平铺; 着色走 highlight.js (hljs-github 主题), 折行不滚动 */
 .tb { display: flex; flex-direction: column; gap: 10px; min-width: 0 }
@@ -1628,7 +1627,6 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 @media (hover: hover) { .tb-more:hover { text-decoration: underline } }
 
 /* 正在看过程的那条消息: 视角色描边 */
-.rv-msg.wb.proc-on .rv-dg { background: var(--st-go-bg); color: var(--st-go) }
 
 /* 线程底部「正在」指示 */
 .thread-box .rv-typing { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 16px; font-size: var(--fs-sub); color: var(--mute) }   /* 整行无底色; 底色只给每位的胶囊 (.ty-one) */
@@ -2433,7 +2431,7 @@ button.gs-src { cursor: pointer }
   .rv-inproc .px-go { position: relative }
   .rv-inproc .px-go::after { content: ""; position: absolute; inset: -9px -6px }
   .rv-inproc .px-bodywrap { margin-left: 8px; padding-left: 10px }
-  .rv-inproc .px-say, .rv-inproc .k-final { padding-left: 14px }
+  .rv-inproc .px-say { padding-left: 14px }
   .rv-msg .rv-inproc .px-sum, .rv-tproc .rv-inproc .px-sum { display: none }
   /* 只读 / 未登录说明: 窄屏一行小字 (宽屏完整两行说明常驻吃 ~44px); 「正在」条里的目标命令不再被 36ch 截成 git push origin wt/… , 整条仍单行 + 省略号 (M-07) */
   .wc-note .wc-n-l { display: none }

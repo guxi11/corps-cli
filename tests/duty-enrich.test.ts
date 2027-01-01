@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { buildDutyBoard, type BoardEnv } from "../src/shared/duty-board.js";
 import { boardCardsOf, debtsOf, enrichBoard, fwdIndex, lateOracle, msgDecorator, type TurnReader } from "../src/shared/duty-enrich.js";
+// 消息行的过程摘要口子: (turn, 行 id) → { dg, dgAfter?, seg? }; 这里的夹具只有整轮摘要。
+const msgDg = (rd: TurnReader) => (t: string) => ({ dg: rd.digestOf(t) });
 import { dutyFacts, toRoomMsg } from "../src/shared/room-view.js";
 import type { RenderNames } from "../src/shared/room.js";
 import { H, room, say, uid, W } from "./room-fixture.js";
@@ -26,7 +28,7 @@ const rd: TurnReader = {
 
 // ── 消息装饰 ──
 {
-  const deco = msgDecorator([s], names)(rd.digestOf);
+  const deco = msgDecorator([s], names)(msgDg(rd));
   const ask = deco({ ...toRoomMsg(t1, names) });
   assert.equal(ask.duties!.length, 1);
   assert.deepEqual([ask.duties![0]!.open, ask.duties![0]!.status, ask.duties![0]!.holderName], [false, "done", "bob"]);
@@ -127,7 +129,7 @@ const rd: TurnReader = {
 {
   const open = (now: number, working?: (u: string) => boolean) => {
     const late = lateOracle([s], { now, thresholds: T, working });
-    return { late, facts: dutyFacts(s, names, late(s)), marks: msgDecorator([s], names, late)(rd.digestOf)({ ...toRoomMsg(t2, names) }).duties![0]!, debts: debtsOf([s], B.id, names, late) };
+    return { late, facts: dutyFacts(s, names, late(s)), marks: msgDecorator([s], names, late)(msgDg(rd))({ ...toRoomMsg(t2, names) }).duties![0]!, debts: debtsOf([s], B.id, names, late) };
   };
   const young = open(4 * MIN + 59 * MIN);          // 开账 59 分钟: 没到 remindMin
   assert.equal(young.facts[0]!.late, undefined, "不到 remindMin 不给 late");
@@ -139,7 +141,7 @@ const rd: TurnReader = {
   assert.equal(old.debts.owes[0]!.late, true, "DebtItem 带 late");
   assert.equal(open(4 * MIN + 61 * MIN, (u) => u === B.id).facts[0]!.late, undefined, "处理人此刻在跑一轮: 不算逾期 (催办扫描也不催忙的)");
   assert.equal(dutyFacts(s, names)[0]!.late, undefined, "不传判决 = 不给 late");
-  assert.equal(msgDecorator([s], names)(rd.digestOf)({ ...toRoomMsg(t1, names) }).duties![0]!.late, undefined, "已关的账没有 late");
+  assert.equal(msgDecorator([s], names)(msgDg(rd))({ ...toRoomMsg(t1, names) }).duties![0]!.late, undefined, "已关的账没有 late");
 }
 
 // ── 转发去向 (fwd): 子行的 `for` 指回父行, 且住在别的 room ──
@@ -154,11 +156,11 @@ const rd: TurnReader = {
   const idx = fwdIndex([G, D], names);
   assert.deepEqual(idx.get(human.id)!.map((x) => x.id), [same.id, kid.id, kid2.id], "按时间: 全体子行");
   assert.equal(idx.get(unrelated.id), undefined);
-  const deco = msgDecorator([G], names, undefined, [G, D])(rd.digestOf);
+  const deco = msgDecorator([G], names, undefined, [G, D])(msgDg(rd));
   const m = deco({ ...toRoomMsg(human, names) });
   assert.deepEqual(m.fwd!.map((x) => [x.id, x.room, x.roomLabel, x.toNames]), [[kid.id, "dm:x", "L:dm:x", ["bob"]], [kid2.id, "dm:x", "L:dm:x", ["bob"]]], "只挂落在别的 room 的子行 (同房那条不算转发)");
   assert.equal(deco({ ...toRoomMsg(same, names) }).fwd, undefined, "没派出子行的行不挂");
-  assert.equal(msgDecorator([G], names)(rd.digestOf)({ ...toRoomMsg(human, names) }).fwd, undefined, "没给全体账本 (svr 无读口) = 不挂, 不报错");
+  assert.equal(msgDecorator([G], names)(msgDg(rd))({ ...toRoomMsg(human, names) }).fwd, undefined, "没给全体账本 (svr 无读口) = 不挂, 不报错");
   assert.equal(JSON.stringify(deco({ ...toRoomMsg(human, names) })).includes('"text":"改首页第二屏"'), false, "只带指针, 不带子行正文");
 }
 

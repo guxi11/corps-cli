@@ -42,6 +42,11 @@ const m1at = now - 6000, m2at = now - 3000, m3at = now - 500;
 applyOp(room, sayMsg("e1.1", 1, m1at, "第一轮回复", "say"));
 applyOp(room, sayMsg("e2.1", 2, m2at, "第二轮回复", "say"));
 applyOp(room, sayMsg("e3.1", 3, m3at, "进行中的一句", "say", "progress"));
+// 第四轮 (已收口) 说了两句: 过程按消息切段 —— 每句只挂它之前那段, 最后一句之后的收尾挂在气泡下方。
+const t4 = "t-seg", S1 = "0000000a.4", S2 = "0000000a.5";
+applyOp(room, sayMsg(S1, 4, now - 300, "先报个进展", "say", "progress"));
+applyOp(room, sayMsg(S2, 5, now - 200, "做完了", "reply", "done"));
+const toolResult = (id, body, ts) => ({ t: "tool_result", toolUseId: id, body, ts });
 turns.push(
   { kind: "turn", id: t1, createdAt: now - 6500, updatedAt: now - 5500, closed: true, target: role, sessionId: "s-1", userQuery: "q1",
     items: [toolUse("u1", "Bash", { command: "git status" }, now - 6400), toolUse("u1b", "Edit", { file_path: "/w/src/a.ts" }, now - 6300), { t: "text", body: "第一轮收尾 final reply 文本", ts: now - 5600, final: true }] },
@@ -49,6 +54,14 @@ turns.push(
     items: [toolUse("u2", "Bash", { command: "ls" }, now - 3400), { t: "text", body: "第二轮回复", ts: now - 2600, final: true }] },
   { kind: "turn", id: t3, createdAt: now - 1000, updatedAt: now - 400, closed: false, target: role, sessionId: "s-1", userQuery: "q3",
     items: [toolUse("u3", "Read", { file_path: "/w/src/b.ts" }, now - 900)] },
+  { kind: "turn", id: t4, createdAt: now - 350, updatedAt: now - 150, closed: true, target: role, sessionId: "s-1", userQuery: "q4",
+    items: [toolUse("s1", "Read", { file_path: "/w/src/d.ts" }, now - 340), toolResult("s1", "x", now - 339),
+      toolUse("s2", "mcp__corps__chat_say", { text: "先报个进展" }, now - 310), toolResult("s2", JSON.stringify({ ok: true, room: G, id: S1 }), now - 300),
+      toolUse("s3", "Edit", { file_path: "/w/src/d.ts" }, now - 290), toolResult("s3", "ok", now - 289),
+      toolUse("s4", "Bash", { command: "npm test" }, now - 280), toolResult("s4", "ok", now - 270),
+      toolUse("s5", "mcp__corps__chat_reply", { text: "做完了", status: "done" }, now - 210), toolResult("s5", JSON.stringify({ ok: true, room: G, id: S2 }), now - 200),
+      toolUse("s6", "Bash", { command: "./cli/corps.sh reload" }, now - 190), toolResult("s6", "ok", now - 180),
+      { t: "text", body: "已交代 收尾那句", ts: now - 170, final: true }] },
 );
 let records = [{ kind: "chat", id: "tk", createdAt: now - 9000, target: role }, ...turns];
 const store = { get: (id) => records.find((r) => r.id === id), list: () => records };
@@ -114,10 +127,9 @@ try {
     const body = a.querySelector(".rv-body"), kids = [...body.children];
     const b = a.querySelector(".rv-hd .rv-open.rv-dg"), host = a.querySelector(".rv-inproc");
     const bc = getComputedStyle(b), hc = getComputedStyle(host);
-    const finRow = a.querySelector(".px-step.k-final");
     return { on: b.classList.contains("on"), exp: b.getAttribute("aria-expanded"), edge: a.classList.contains("proc-on"),
       chipBg: bc.backgroundColor, chipColor: bc.color, panelBg: hc.backgroundColor, panelBorder: hc.borderTopWidth + " " + hc.borderTopStyle, panelRail: hc.borderLeftWidth, panelRadius: hc.borderTopLeftRadius,
-      finName: finRow ? finRow.querySelector(".px-nm").textContent : "", finBody: finRow ? (finRow.querySelector(".px-final") || {}).textContent || "" : "", finHasRow: !!(finRow && finRow.querySelector(".px-row")), finLast: !!(finRow && finRow === a.querySelector(".px-steps .px-step:last-child")),
+      finRow: !!a.querySelector(".px-step.k-final"), says: [...host.querySelectorAll(".px-say")].map((e) => e.textContent.trim()),
       hostIdx: kids.indexOf(host), headIdx: kids.findIndex((e) => e.classList.contains("rv-hd")), bubIdx: kids.findIndex((e) => e.classList.contains("rv-bub")),
       steps: [...host.querySelectorAll(".px-step .px-nm")].map((e) => e.textContent) };
   });
@@ -125,20 +137,41 @@ try {
   assert.ok(opened.chipBg !== first.a1Chip.bg && opened.panelBg === "rgba(0, 0, 0, 0)" && opened.panelBorder.startsWith("0px") && opened.panelRadius === "0px" && opened.panelRail === "2px", "展开态 chip 高亮 + 无框无卡的面板 (只留一道左竖线): " + JSON.stringify(opened));
   assert.ok(opened.headIdx < opened.hostIdx && opened.hostIdx < opened.bubIdx, "步骤展开在发送人行下方、气泡上方: " + JSON.stringify(opened));
   assert.ok(opened.steps.includes("Bash"), "步骤清单有内容: " + JSON.stringify(opened));
-  // final reply = 收尾的结论块: 排在最后、标「最终回复」、正文永远展开 (随 /api/steps 下发, 不用点, 也不是可折叠的步骤行)
-  assert.ok(opened.finLast && opened.finName === "最终回复" && opened.finBody.trim() === "第一轮收尾 final reply 文本" && !opened.finHasRow, "final reply 作为最后的结论块直接展开: " + JSON.stringify(opened));
+  // 没有 final reply 特殊块了: 收尾那句只是一段 say (这一轮的消息认不出是哪次调用写的 → 整轮)
+  assert.ok(!opened.finRow && opened.says.includes("第一轮收尾 final reply 文本"), "收尾那句是普通 say: " + JSON.stringify(opened));
   await page.click('.rv-msg[data-id="e1.1"] .rv-hd .rv-open.rv-dg');
   await page.waitForFunction(() => !document.querySelector('.rv-msg[data-id="e1.1"] .rv-inproc'), null, { timeout: 5000 });
   assert.equal(await page.evaluate(() => document.querySelectorAll(".rv-inproc").length), 1, "只剩进行中的一条仍开着");
 
-  // final reply 与消息气泡正文相同 (e2.1): 只留类型标, 不再重复摊文字。
-  await page.click('.rv-msg[data-id="e2.1"] .rv-hd .rv-open.rv-dg');
-  await page.waitForSelector('.rv-msg[data-id="e2.1"] .px-step.k-final', { timeout: 5000 });
-  const dedup = await page.evaluate(() => { const a = document.querySelector('.rv-msg[data-id="e2.1"]'); const r = a.querySelector('.px-step.k-final'); return { tg: (r.querySelector('.px-tg') || {}).textContent || "", nm: r.querySelector('.px-nm').textContent, body: !!r.querySelector('.px-final'), same: r.classList.contains("same"), bubble: (a.querySelector('.rv-bub .rv-tx') || {}).textContent || "" }; });
-  assert.equal(dedup.nm, "最终回复");
-  assert.ok(dedup.same && !dedup.body && dedup.tg === "与上方气泡正文相同", "与气泡同文: 只留一行标注, 不再重复展示正文: " + JSON.stringify(dedup));
-  await page.click('.rv-msg[data-id="e2.1"] .rv-hd .rv-open.rv-dg');
-  await page.waitForFunction(() => !document.querySelector('.rv-msg[data-id="e2.1"] .rv-inproc'), null, { timeout: 5000 });
+  // 切段: 第一句只挂它之前的 Read; 第二句挂两句之间的 Edit / Bash (发话调用本身不进); 收尾 (reload + 收尾那句) 挂在第二句气泡下方。
+  const seg = await page.evaluate(([a1, a2]) => {
+    const x = document.querySelector('.rv-msg[data-id="' + a1 + '"]'), y = document.querySelector('.rv-msg[data-id="' + a2 + '"]');
+    const t = (el, sel) => ((el && el.querySelector(sel)) || {}).textContent || "";
+    const kids = y ? [...y.querySelector(".rv-body").children] : [];
+    return { x: t(x, ".rv-hd .rv-open.rv-dg").trim(), xAfter: !!(x && x.querySelector(".rv-dga")), y: t(y, ".rv-hd .rv-open.rv-dg").trim(), yAfter: t(y, ".rv-open.rv-dga").trim(),
+      afterBelowBub: kids.findIndex((e) => e.classList.contains("rv-dga")) > kids.findIndex((e) => e.classList.contains("rv-bub")) };
+  }, [S1, S2]);
+  assert.ok(/^1 步/.test(seg.x) && !seg.xAfter, "第一句: 只挂它之前那段, 不是最后一句没有收尾: " + JSON.stringify(seg));
+  assert.ok(/^2 步/.test(seg.y) && /^1 步/.test(seg.yAfter) && seg.afterBelowBub, "第二句: 之前 2 步, 收尾 1 步挂在气泡下方: " + JSON.stringify(seg));
+  await page.click('.rv-msg[data-id="' + S2 + '"] .rv-hd .rv-open.rv-dg');
+  await page.waitForSelector('.rv-msg[data-id="' + S2 + '"] .rv-inproc[data-ip="' + S2 + '"] .px-step', { timeout: 5000 });
+  await page.click('.rv-msg[data-id="' + S2 + '"] .rv-open.rv-dga');
+  await page.waitForSelector('.rv-msg[data-id="' + S2 + '"] .rv-inproc[data-ip="' + S2 + '~after"] .px-step', { timeout: 5000 });
+  const segOpen = await page.evaluate((a2) => {
+    const y = document.querySelector('.rv-msg[data-id="' + a2 + '"]'), kids = [...y.querySelector(".rv-body").children];
+    const pre = y.querySelector('.rv-inproc[data-ip="' + a2 + '"]'), post = y.querySelector('.rv-inproc[data-ip="' + a2 + '~after"]');
+    const names = (h) => [...h.querySelectorAll(".px-step .px-nm, .px-say")].map((e) => e.classList.contains("px-say") ? "say:" + e.textContent.trim() : e.textContent);
+    const at = (cls) => kids.findIndex((e) => e.classList.contains(cls));
+    return { pre: names(pre), post: names(post), order: [kids.indexOf(pre), at("rv-bub"), at("rv-dga"), kids.indexOf(post)],
+      on: [y.querySelector(".rv-hd .rv-open.rv-dg").classList.contains("on"), y.querySelector(".rv-open.rv-dga").classList.contains("on")] };
+  }, S2);
+  assert.deepEqual(segOpen.pre, ["Edit", "Bash"], "之前那段: 两句之间的调用, 不含 chat_say / chat_reply: " + JSON.stringify(segOpen));
+  assert.deepEqual(segOpen.post, ["Bash", "say:已交代 收尾那句"], "收尾段: 之后的调用 + 收尾那句 (普通 say): " + JSON.stringify(segOpen));
+  assert.ok(segOpen.order[0] < segOpen.order[1] && segOpen.order[1] < segOpen.order[2] && segOpen.order[2] < segOpen.order[3], "之前那段在气泡上方, 收尾段在气泡下方的入口之后: " + JSON.stringify(segOpen));
+  assert.deepEqual(segOpen.on, [true, true], "两枚入口各自的展开态");
+  await page.click('.rv-msg[data-id="' + S2 + '"] .rv-open.rv-dga');
+  await page.waitForFunction((a2) => !document.querySelector('.rv-inproc[data-ip="' + a2 + '~after"]') && !!document.querySelector('.rv-inproc[data-ip="' + a2 + '"]'), S2, { timeout: 5000 });
+  await page.click('.rv-msg[data-id="' + S2 + '"] .rv-hd .rv-open.rv-dg');
 
   // 再展开 e1.1; 改一轮的 updatedAt 造 sig 变化 → 等 4s 轮询整段重画, 展开态应回填不丢。
   await page.click('.rv-msg[data-id="e1.1"] .rv-hd .rv-open.rv-dg');
