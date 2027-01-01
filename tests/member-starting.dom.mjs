@@ -105,11 +105,9 @@ try {
   const dave = rows.find((r) => r.text.includes("dave"));
   const carol = rows.find((r) => r.text.includes("carol"));
   assert.ok(dave && carol, "两行成员行都在: " + JSON.stringify(rows));
-  assert.equal(dave.pv.trim(), "启动中", "新会话 (starting) 显示启动中, 不是休眠: " + JSON.stringify(dave));
-  assert.ok(!/休眠/.test(dave.text), "新会话不出现休眠: " + dave.text);
-  assert.deepEqual(dave.bk, ["starting"], "状态点按 starting 着色: " + JSON.stringify(dave.bk));
-  assert.equal(carol.pv.trim(), "休眠", "真休眠 (pane 不在、有过会话) 仍显示休眠: " + JSON.stringify(carol));
-  assert.deepEqual(carol.bk, ["cold"], "真休眠点仍是 cold: " + JSON.stringify(carol.bk));
+  // chatitem 不再展示 启动中 / 休眠 / 闲着 (z 2027-01-01: 看时间就够), 第二行是 room 最后一条消息; 两种状态只在成员栏分。
+  assert.ok(![dave, carol].some((r) => /启动中|休眠/.test(r.text)), "chatitem 不写启动中 / 休眠: " + JSON.stringify(rows));
+  assert.deepEqual([dave.bk, carol.bk], [[], []], "chatitem 不再有状态点: " + JSON.stringify(rows));
 
   await page.waitForSelector(".gs-mem", { timeout: 5000 }).catch(() => {});
   const members = await page.evaluate(() => [...document.querySelectorAll("#gside .gs-row")].map((e) => e.innerText.replace(/\n/g, " | ")));
