@@ -14,6 +14,7 @@ import {
   dropUnseatedRemoteJoins, humansOfRoom, isNodeTarget, judgeSeat, mentionRoute, localSeatRefusal, nodeTargetOf, parseNodeSeats, parseNodeTarget, parseSeatReq, recordSeat, seatAdmission, type SeatReq,
 } from "../src/shared/node-seat.js";
 import { EMPTY_NODES, nodeIdOf, registerNode, serializeNodes } from "../src/shared/node-registry.js";
+import { busyEntryOf, type BusyEntry } from "../src/shared/node-busy.js";
 import { driveRefusal } from "../src/shared/owner-model.js";
 import { DAEMON, foldRoom, roomHost, whoKey, type RoomOp } from "../src/shared/room.js";
 import { createNodeAttach, nodesFileOf } from "../src/daemon/node-attach.js";
@@ -172,6 +173,14 @@ try {
     assert.deepEqual(got, [nodeId], "nodeId 取登记过的链路, 不收帧里自报");
     const old = await frame({ type: "busy", seq: 4, uids: {} });
     assert.equal(((old.body.frames as Record<string, unknown>[])[0]!).code, "unknown-type");
+    // 评审: 经 frameRoute, 帧里夹带别的节点 / 中枢本地 / 不认识的 uid 一律丢掉, ack.n 只数收下的 (index.ts 同一个 busyEntryOf)
+    const board = new Map<string, BusyEntry>();
+    const owner: Record<string, string> = { w00000000000a: nodeId, w00000000000b: "nOtherNode000001" };
+    const nc = createNodeAttach({ cfg: () => cfg, log, busy: (n, f) => { const e = busyEntryOf(f, n, (u) => owner[u], 9); board.set(n, e); return { type: "ack", n: Object.keys(e.uids).length }; } });
+    const mixed = await call(nc.routes["POST /node/frame"]!, { nodeId, connId: "c1", frame: { type: "busy", seq: 8, uids: { w00000000000a: { busy: false }, w00000000000b: { busy: false }, w00000000000c: { busy: false } } } });
+    assert.deepEqual((mixed.body.frames as unknown[])[0], { type: "ack", n: 1, re: 8 }, "只收本节点的 1 个");
+    assert.deepEqual(board.get(nodeId), { at: 9, uids: { w00000000000a: { busy: false, parked: false } } });
+    assert.equal(board.has("nOtherNode000001"), false, "别的节点的 uid 不写进它的格子");
   }
 
   // 节点: 本地 foo (要入座的) + foo-2 (别的身份, 中枢挑名要避开) + 分身 bar-1

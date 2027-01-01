@@ -642,7 +642,7 @@ GET /node/link
 #### A.7 忙闲上报 `busy` (步骤 6 续, 2027-01-01, `.YaraBrown0`)
 
 - **为什么**: 中枢没有远端成员的 pane, overdue / stale-gc 要知道它此刻忙不忙才能决定催不催 (§8.4「断链 = 未知」)。
-- **节点** (`daemon/node-busy.ts`): 每 5s 一拍, 链路 up 且本机在该中枢有入座成员 (`node-seats.json` 里 `hubId` 对上的 uid) 才探; 每个成员 `busy = m.isBusy(target)` (含停卡)、`parked` = 停审批卡 `"card"` / CLI 确认框 `"prompt"` / `false`, 探不出来报 `busy: true`。**新连接 (链路的 `since` 变了)、快照变了、距上次成功报满 60s** 三者任一就发一帧全量 (`shared/node-busy.ts` 的 `busyDue`); 发不出 / 超时 (10s) 不记, 下一拍重报; 中枢回 `unknown-type` = 老中枢, 10 分钟后再试。
-- **中枢**: `nodeId → {at, uids}` 整份覆盖, 只在内存 (重启 = 全部未知, 等节点下一帧; 最多 5s + 一个来回)。`at` 用中枢收到的时刻 (中枢的钟, 不比节点时刻)。
-- **怎么用** (`daemon/remote-probe.ts`, 查表 `freshReport`): 链路通 (svr 45s 内报过该节点) **且** 快照不超过 2 个心跳 (120s) **且** 快照里有这个 uid = 可信, overdue / stale-gc 的 `isBusy` 取 `busy`、overdue 的 `isParked` 取 `parked`; 任何一条不满足 = 未知 → 当忙、不报停卡 (不催、不升级、不收账)。老节点不发这一帧 = 一直未知, 中枢不报错。
+- **节点** (`daemon/node-busy.ts`): 每 5s 一拍, 链路 up 且本机在该中枢有入座成员 (`node-seats.json` 里 `hubId` 对上的 uid) 才探; 每个成员 `busy = m.isBusy(target)` (含停卡)、`parked` = 停审批卡 `"card"` / CLI 确认框 `"prompt"` / `false`, 探不出来报 `busy: true`。**新连接 (链路的 `since` 变了)、快照变了、距上次成功报满 60s** 三者任一就发一帧全量 (`shared/node-busy.ts` 的 `busyDue`); 发不出 / 超时 (10s) 不记, 下一拍重报; 中枢回的 `ack.n` (收下的条数) 少于发出的条数 —— 中枢 daemon 刚重启、名册还没接上 (`n:0`), 或不认其中几个 —— 也不记, 下一拍重报 (代价: 节点座位表里有中枢不认的 uid 时每 5s 一帧, 一帧几百字节); 中枢回 `unknown-type` = 老中枢, **这条连接上** 10 分钟后再试, 重连 (`since` 变了, 中枢可能升级过) 暂停作废、立刻报。
+- **中枢**: `nodeId → {at, uids}` 整份覆盖, 只在内存 (中枢 daemon 重启 = 全部未知; svr 不断链, 节点 `since` 不变, 但重启后第一帧的 `ack.n` 少于发出条数, 节点下一拍重报, 所以最多约 2 拍 ≈ 10s + 来回; 名册接上之前来的帧都是 `n:0`)。`at` 用中枢收到的时刻 (中枢的钟, 不比节点时刻); 帧里不属于本节点的 uid 丢掉 (`busyEntryOf`)。
+- **怎么用** (`daemon/remote-probe.ts`, 查表 `freshReport`): 链路通 (svr 45s 内报过该节点) **且** 快照是在这条连接连通之后收到的 (`entry.at >= link.since`, since 是 svr 握手完成的时刻, 与中枢同机同钟 —— 断了又很快重连时, 断链前那份「闲」不算; 剩下的窗口是 svr 晚报新连接的那 ≤ 15s, 而节点在新连接上第一拍就报全量) **且** 快照不超过 2 个心跳 (120s) **且** 快照里有这个 uid = 可信, overdue / stale-gc 的 `isBusy` 取 `busy`、overdue 的 `isParked` 取 `parked`; 任何一条不满足 = 未知 → 当忙、不报停卡 (不催、不升级、不收账)。老节点不发这一帧 = 一直未知, 中枢不报错。
 - `/status` 的 `nodes.busy` = 各节点最近一份快照 (排查用)。

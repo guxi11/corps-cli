@@ -24,9 +24,15 @@ export const parseBusyFrame = (f: Record<string, unknown>, mine: (uid: string) =
   }));
 };
 
-/** 中枢查一个远端 uid 的上报: 断链 / 没上报 / 过期 / 快照里没有它 = undefined (未知)。 */
-export const freshReport = (entry: BusyEntry | undefined, uid: string, now: number, linkUp: boolean): BusyReport | undefined =>
-  linkUp && entry && now - entry.at <= BUSY_STALE_MS ? entry.uids[uid] : undefined;
+/** 中枢收下一帧 busy: 只留本节点 (nodeOf(uid) === nodeId) 的远端成员, at 记中枢收到的时刻。 */
+export const busyEntryOf = (f: Record<string, unknown>, nodeId: string, nodeOf: (uid: string) => string | undefined, now: number): BusyEntry =>
+  ({ at: now, uids: parseBusyFrame(f, (u) => nodeOf(u) === nodeId) });
+
+/** 中枢查一个远端 uid 的上报: 断链 (linkSince = undefined) / 没上报 / 过期 / 快照早于这条链路 / 快照里没有它 = undefined (未知)。
+ *  linkSince = svr 报的这条连接的连通起点 (svr 与中枢 daemon 同机, 同一个钟): 断了又很快重连时, 断链前那份「闲」不算数,
+ *  等节点在新连接上报来 (新连接它立刻报全量, busyDue)。 */
+export const freshReport = (entry: BusyEntry | undefined, uid: string, now: number, linkSince: number | undefined): BusyReport | undefined =>
+  linkSince !== undefined && entry && entry.at >= linkSince && now - entry.at <= BUSY_STALE_MS ? entry.uids[uid] : undefined;
 
 const sameSnapshot = (a: BusySnapshot, b: BusySnapshot): boolean => {
   const ka = Object.keys(a);

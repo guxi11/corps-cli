@@ -138,7 +138,7 @@ import { servedListOf } from "./mcp-http.js";
 import { createStaleGc, staleGcAutoDue } from "./room-stale-gc.js";
 import { busyProbe, parkedProbe, type ReportOf } from "./remote-probe.js";
 import { createBusyReporter } from "./node-busy.js";
-import { freshReport, parseBusyFrame, type BusyEntry } from "../shared/node-busy.js";
+import { busyEntryOf, freshReport, type BusyEntry } from "../shared/node-busy.js";
 import { ballElsewhere, buildClosedDone, buildDescendantActivity, overdueStateOf } from "../shared/room-overdue.js";
 import { judgeDutyCancel, replyDetour } from "./room-duty-cancel.js";
 import { openDeliveryLog } from "./delivery-log.js";
@@ -583,7 +583,8 @@ const main = async (): Promise<void> => {
   // remoteUidNode 在名册就绪后接上 (room 块), 之前收到的帧一个 uid 都不认。
   const busyBoard = new Map<string, BusyEntry>();
   let remoteUidNode: ((uid: string) => string | undefined) | undefined;
-  const reportOf: ReportOf = (uid, r) => freshReport(busyBoard.get(r.node), uid, Date.now(), r.linkUp);
+  // 链路起点取 svr 报的这条连接的 since: 重连前那份快照不算数 (freshReport)。
+  const reportOf: ReportOf = (uid, r) => freshReport(busyBoard.get(r.node), uid, Date.now(), r.linkUp ? nodeAttach.statusView().links.find((l) => l.nodeId === r.node)?.since : undefined);
   const nodeAttach = createNodeAttach({
     cfg: () => cfg, log: log.child({ mod: "nodes" }),
     notify: (issuer, md) => {
@@ -597,9 +598,9 @@ const main = async (): Promise<void> => {
     feed: () => hubFeed,
     write: () => hubWrite?.write,
     busy: (nodeId, f) => {
-      const uids = parseBusyFrame(f, (u) => remoteUidNode?.(u) === nodeId); // 只收本节点的远端成员
-      busyBoard.set(nodeId, { at: Date.now(), uids });
-      return { type: "ack", n: Object.keys(uids).length };
+      const e = busyEntryOf(f, nodeId, (u) => remoteUidNode?.(u), Date.now()); // 只收本节点的远端成员
+      busyBoard.set(nodeId, e);
+      return { type: "ack", n: Object.keys(e.uids).length }; // n 少于节点发的条数 = 节点下一拍重报
     },
     // 撤销 (步骤 8): 忙闲快照清掉; 远端成员离座 / 收 duty / 删记录 (room 块没就绪时只清快照, 再 revoke 一次补)。
     revoked: (nodeId) => { busyBoard.delete(nodeId); hubSeat?.revoke(nodeId); },
