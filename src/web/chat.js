@@ -3310,8 +3310,17 @@
       (p.to !== undefined && p.to !== null ? ' data-to="' + esc(String(p.to)) + '"' : '') + (p.room ? ' data-hl-room="' + esc(p.room) + '"' : '') + '>' +
       '<button type="button" class="rv-tproc-bar" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + esc((open ? '收起' : '展开') + '过程: ' + label) + '">' +
         (p.live ? '<span class="rv-tpb-live">进行中</span>' : '') +
-        '<span class="rv-tpb-dg">' + esc(label) + '</span><i class="rv-och" aria-hidden="true"></i></button>' +
+        diffBtnHTML(p.turn, p.line) + '<span class="rv-tpb-dg">' + esc(label) + '</span><i class="rv-och" aria-hidden="true"></i></button>' +
       (open ? '<div class="rv-inproc" data-ip="' + esc(key) + '"></div>' : '') + '</div>';
+  };
+  // 过程块摘要里有 commit (activityLine 写成 `commit <sha> <sha>`) = 触发条里加一枚「diff」: 点它开 diff 弹层, 不展开 / 收起过程块 (捕获阶段截走)。
+  var diffShasOf = function (line) {
+    var m = /(?:^| )commit ((?:[0-9a-f]{7,40})(?: [0-9a-f]{7,40})*)(?: |$)/.exec(String(line || ''));
+    return m ? m[1].split(' ') : [];
+  };
+  var diffBtnHTML = function (turn, line) {
+    var shas = diffShasOf(line);
+    return turn && shas.length ? '<span class="rv-tpb-diff" role="button" tabindex="0" data-diff-turn="' + esc(turn) + '" data-diff-sha="' + esc(shas.join(' ')) + '" title="看这段提交的 diff (' + esc(shas.join(', ')) + ')">diff</span>' : '';
   };
   // 过程块 → IP.open 的参数: 时间窗块带 from / to; 老的整轮块 (data-turns) 照旧按轮取。
   var blkOpt = function (blk) {
@@ -5063,9 +5072,16 @@
     while ((m = are.exec(t))) uniq(files, m[1]);
     return { commits: commits, files: files };
   };
+  var COPY_SVG = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5V3.6c0-.9-.7-1.6-1.6-1.6H3.6C2.7 2 2 2.7 2 3.6v5.3c0 .9.7 1.6 1.6 1.6h1.9"/></svg>';
   var artifactRow = function (m) {
     var a = artifactsOf(m.text);
-    var chips = a.commits.map(function (c) { return '<span class="rv-art commit" data-copy="' + esc(c) + '" title="点击复制 commit ' + esc(c) + '">' + esc(c) + '</span>'; }).concat(
+    // 有 turn (这条交代是哪一轮写的) = 点 chip 打开 diff (/api/diff 在这一轮的仓库里 git show), 复制退到 chip 尾的小按钮; 认不出轮 = 老样子, 点一下复制。
+    var chips = a.commits.map(function (c) {
+      return m.turn
+        ? '<span class="rv-art commit dv-chip"><button type="button" class="dv-open" data-diff-turn="' + esc(m.turn) + '" data-diff-sha="' + esc(c) + '" title="看 commit ' + esc(c) + ' 的 diff">' + esc(c) + '</button>' +
+          '<button type="button" class="dv-cp" data-copy="' + esc(c) + '" title="复制 commit ' + esc(c) + '" aria-label="复制 commit ' + esc(c) + '">' + COPY_SVG + '</button></span>'
+        : '<span class="rv-art commit" data-copy="' + esc(c) + '" title="点击复制 commit ' + esc(c) + '">' + esc(c) + '</span>';
+    }).concat(
       a.files.map(function (f) { return '<span class="rv-art file" title="' + esc(f) + '">' + esc(f.split('/').pop() || f) + '</span>'; }));
     // 验收证据核验 (warn): daemon 在这条 done 上记了核不到的 commit / 产物, 照实标出来 (没拒收)。
     if (m.unverified && m.unverified.length) chips.push('<span class="rv-art unv" title="daemon 在处理人 workspace 里没核到这些证据; 不在本机的可在正文写 evidence:skip">⚠ 未核到: ' + esc(m.unverified.join('、')) + '</span>');
@@ -5096,6 +5112,122 @@
     return '<div class="rv-bub rv-card ' + (c.status === 'done' ? 'ok' : 'off') + '">' + bar + '<div class="rv-cb">' + (body ? '<div class="rv-tx">' + body + '</div>' : '<p class="rv-empty">(无正文)</p>') +
       (files ? '<div class="rv-files">' + files + '</div>' : '') + remsHTML(m.rems) + artifactRow(m) + '</div></div>';
   };
+  // ── 本轮提交 diff (交代卡的 commit chip / 过程块的「diff」→ /api/diff): 以 git 为准, 服务端在这一轮的仓库里 git show ──
+  // 画成弹层, 不进消息流 (4s 轮询重画碰不到它); 多个 commit = 顶上一排页签; 一个文件一块可折, 正文第一次展开才画 (大 diff 不一次铺满 DOM)。
+  var DV = { el: null, turn: '', shas: [], cur: '', data: {} };
+  var DV_OPEN_LINES = 600;   // 从上往下累计行数在这之内的文件默认展开, 其余收起
+  var DV_ST = { A: '新增', D: '删除', R: '改名', C: '复制', M: '修改' };
+  var dvKey = function (e) { if (e.key === 'Escape' && DV.el) { e.preventDefault(); e.stopPropagation(); dvClose(); } };
+  var dvClose = function () {
+    if (!DV.el) return;
+    DV.el.remove(); DV.el = null;
+    document.removeEventListener('keydown', dvKey, true);
+  };
+  var dvLinesHTML = function (f) {
+    if (!f) return '';
+    if (f.binary) return '<div class="dv-none">二进制文件, 不显示内容</div>';
+    if (!f.hunks.length) return '<div class="dv-none">' + (f.status === 'R' || f.status === 'C' ? '内容没变' : '没有文本改动 (模式 / 权限变更)') + '</div>';
+    return f.hunks.map(function (h) {
+      var o = h.oldStart, n = h.newStart;
+      return '<div class="dv-hh">' + esc(h.head) + '</div>' + h.lines.map(function (l) {
+        var c = l.charAt(0), k = c === '+' ? 'add' : c === '-' ? 'del' : c === '\\' ? 'meta' : 'ctx';
+        var a = k === 'add' || k === 'meta' ? '' : o++, b = k === 'del' || k === 'meta' ? '' : n++;
+        return '<div class="dv-l ' + k + '"><span class="dv-no">' + a + '</span><span class="dv-no">' + b + '</span><span class="dv-s">' + (k === 'meta' ? '' : esc(c)) + '</span><span class="dv-c">' + esc(k === 'meta' ? l : l.slice(1)) + '</span></div>';
+      }).join('');
+    }).join('');
+  };
+  var dvFileHTML = function (f, i, open) {
+    var name = f.from ? f.from + ' → ' + f.path : f.path;
+    return '<details class="dv-file"' + (open ? ' open' : '') + ' data-i="' + i + '"><summary>' +
+      '<span class="dv-st st-' + esc(f.status) + '" title="' + esc(DV_ST[f.status] || f.status) + '">' + esc(f.status) + '</span>' +
+      '<span class="dv-fp" title="' + esc(name) + '">' + esc(name) + '</span>' +
+      '<span class="dv-fn">' + (f.add ? '<b class="add">+' + f.add + '</b>' : '') + (f.del ? '<b class="del">−' + f.del + '</b>' : '') + '</span></summary>' +
+      '<div class="dv-fb">' + (open ? dvLinesHTML(f) : '') + '</div></details>';
+  };
+  var dvCommitHTML = function (c, truncated) {
+    var total = 0;
+    var files = c.files.map(function (f, i) {
+      var n = f.hunks.reduce(function (a, h) { return a + h.lines.length; }, 0);
+      total += n;
+      return dvFileHTML(f, i, total <= DV_OPEN_LINES);
+    }).join('');
+    var more = truncated ? Math.max(0, (c.stat || []).length - c.files.length) : 0;
+    return '<div class="dv-meta"><div class="dv-subj">' + esc(c.subject || '(无标题)') + '</div>' +
+      '<div class="dv-sub"><code class="dv-sha" title="' + esc(c.sha) + '">' + esc(c.short || c.sha.slice(0, 9)) + '</code>' +
+        (c.author ? ' · ' + esc(c.author) : '') + (c.at ? ' · ' + esc(fmtDay(c.at)) : '') + (c.summary ? ' · ' + esc(c.summary) : '') + '</div>' +
+      (c.body ? '<pre class="dv-msg">' + esc(c.body) + '</pre>' : '') + '</div>' +
+      (truncated ? '<div class="dv-trunc">diff 太大, 已截断: 只显示前 ' + c.files.length + ' 个文件' + (more ? ', 还有 ' + more + ' 个没显示' : '') + ', 最后一个可能不完整。完整内容在本机跑 <code>git show ' + esc(c.short || c.sha) + '</code>。</div>' : '') +
+      (files || '<div class="dv-none">这个提交没有改动文件</div>');
+  };
+  var dvRender = function () {
+    if (!DV.el) return;
+    var d = DV.data[DV.cur], bd = DV.el.querySelector('.dv-bd');
+    DV.el.querySelector('.dv-tabs').innerHTML = DV.shas.length > 1 ? DV.shas.map(function (s) {
+      return '<button type="button" class="dv-tab' + (s === DV.cur ? ' on' : '') + '" data-dv-sha="' + esc(s) + '">' + esc(s.slice(0, 9)) + '</button>';
+    }).join('') : '';
+    bd.innerHTML = !d ? '<div class="dv-none">读取中…</div>' : d.err ? '<div class="dv-none dv-err">' + esc(d.err) + '</div>' : dvCommitHTML(d.commit, d.truncated);
+    bd._files = d && d.commit ? d.commit.files : null;
+    bd.scrollTop = 0;
+  };
+  var dvErr = function (r) { return !r ? '取不到' : r.available === false ? '此处不可用: 这个部署没有接 git 读口' : r.error || '取不到'; };
+  var dvLoad = function (sha) {
+    var turn = DV.turn;
+    DV.cur = sha; dvRender();
+    if (DV.data[sha]) return;
+    api('api/diff', { turn: turn, sha: sha }).then(function (r) {
+      if (DV.turn !== turn) return;
+      DV.data[sha] = r && r.ok && r.commit ? r : { err: dvErr(r) };
+      if (DV.cur === sha) dvRender();
+    }).catch(function () {
+      if (DV.turn !== turn || DV.cur !== sha) return;
+      DV.data[sha] = { err: '网络错误, 取不到 diff' }; dvRender(); delete DV.data[sha];   // 网络错误不记住: 再点一次页签重取
+    });
+  };
+  // turn = 哪一轮 (交代卡 = 写下这条交代的那一轮; 过程块 = 这一段所在的轮); shas 空 = 先问服务端这一轮有哪些提交。
+  var openDiff = function (turn, shas) {
+    dvClose();
+    DV = { el: null, turn: turn, shas: shas.slice(), cur: '', data: {} };
+    var m = document.createElement('div');
+    m.className = 'web-modal dv-modal';
+    m.innerHTML = '<div class="wm-card wm-diff" role="dialog" aria-modal="true" aria-label="提交 diff">' +
+      '<div class="dv-head"><span class="dv-t">提交 diff</span><span class="dv-tabs" role="tablist"></span>' +
+      '<button type="button" class="dv-x" title="关闭 (Esc)" aria-label="关闭">' + CLR_SVG + '</button></div><div class="dv-bd"></div></div>';
+    document.body.appendChild(m);
+    DV.el = m;
+    document.addEventListener('keydown', dvKey, true);
+    m.addEventListener('mousedown', function (e) { if (e.target === m) dvClose(); });
+    m.addEventListener('click', function (e) {
+      if (e.target.closest('.dv-x')) { dvClose(); return; }
+      var tb = e.target.closest('.dv-tab');
+      if (tb) dvLoad(tb.getAttribute('data-dv-sha'));
+    });
+    // 收起的文件第一次展开才画正文 (toggle 不冒泡, 在捕获阶段接)。
+    m.addEventListener('toggle', function (e) {
+      var det = e.target, bd = m.querySelector('.dv-bd');
+      if (!det.classList || !det.classList.contains('dv-file') || !det.open) return;
+      var fb = det.querySelector('.dv-fb');
+      if (fb && !fb.firstChild && bd._files) fb.innerHTML = dvLinesHTML(bd._files[Number(det.getAttribute('data-i'))]);
+    }, true);
+    if (shas.length) { dvLoad(shas[0]); return; }
+    dvRender();
+    api('api/diff', { turn: turn }).then(function (r) {
+      if (DV.turn !== turn || !DV.el) return;
+      var cs = r && r.ok && r.commits ? r.commits.filter(function (c) { return c.sha; }) : [];
+      if (!cs.length) { DV.data[''] = { err: r && r.ok && r.available !== false ? '这一轮没有认得出的提交' : dvErr(r) }; dvRender(); return; }
+      DV.shas = cs.map(function (c) { return c.sha; });
+      dvLoad(DV.shas[0]);
+    }).catch(function () { if (DV.turn === turn) { DV.data[''] = { err: '网络错误, 取不到 diff' }; dvRender(); } });
+  };
+  // 入口 (chip 的 .dv-open / 过程块触发条里的 .rv-tpb-diff) 在捕获阶段截走: 不顺带展开过程块、不触发 chip 的复制 / 行高亮。
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest && e.target.closest('[data-diff-turn]');
+    if (!t) return;
+    e.preventDefault(); e.stopPropagation();
+    openDiff(t.getAttribute('data-diff-turn'), (t.getAttribute('data-diff-sha') || '').split(' ').filter(Boolean));
+  }, true);
+  document.addEventListener('keydown', function (e) {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('rv-tpb-diff')) { e.preventDefault(); e.stopPropagation(); e.target.click(); }
+  }, true);
   // 被转发 / 派到别的 room 的去向 (服务端 fwd: 子行的 for = 这一行, 住在另一个 room): 一枚钮一个去处, 点了跳到被转发后的那一行。
   // ── current member (视角主体) ──
   // 无论打开的是某成员的全部记录还是某个 room, 都有一个视角主体, user 只是它视角里的来客: 它的话靠右, 输入区 (user 在说话) 靠左。
@@ -5474,6 +5606,7 @@
     var key = 't:' + turns[0], open = !!IP.open[key];
     var live = grp.some(function (f) { return f.staleAt && f.staleAt > srvNow(); });   // 这一轮还在跑 (服务端 staleAt 未到)
     var dg = dgs.join(' · ') || '过程';
+    var dgf = grp.filter(function (f) { return f.turn && diffShasOf(f.dg).length; })[0];   // 并成一块的几轮里第一轮有 commit 的: diff 入口按它的轮取
     var clock = grp[0].ts ? fmtClock(grp[0].ts) : '';
     var label = dg + (clock ? ' · ' + clock : '');
     var r0 = grp[0] && grp[0].room ? grp[0].room : '';
@@ -5481,7 +5614,7 @@
     return '<div class="rv-tproc' + (open ? ' open' : '') + (live ? ' live' : '') + '" data-ip="' + esc(key) + '" data-turns="' + esc(turns.join(',')) + '"' + hlroom + '>' +
       '<button type="button" class="rv-tproc-bar" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + esc((open ? '收起' : '展开') + '过程: ' + label) + '">' +
         (live ? '<span class="rv-tpb-live">进行中</span>' : '') +
-        '<span class="rv-tpb-dg">' + esc(label) + '</span><i class="rv-och" aria-hidden="true"></i></button>' +
+        (dgf ? diffBtnHTML(dgf.turn, dgf.dg) : '') + '<span class="rv-tpb-dg">' + esc(label) + '</span><i class="rv-och" aria-hidden="true"></i></button>' +
       (open ? '<div class="rv-inproc" data-ip="' + esc(key) + '"></div>' : '') + '</div>';
   };
   var streamHTML = function (rows, afterMark) {
@@ -7203,9 +7336,11 @@
     var r = e.target.closest && e.target.closest('.rem');
     if (r && !String(window.getSelection() || '')) r.classList.toggle('raw');
     // 交代卡产物药丸 (commit sha): 点一下复制, 标签闪成「已复制」。
-    var cp = e.target.closest && e.target.closest('.rv-art[data-copy]');
+    // 能看 diff 的 chip: 复制在 chip 尾的小按钮上 (.dv-cp), 闪的仍是整枚 chip。
+    var cpb = e.target.closest && e.target.closest('.rv-art[data-copy], .rv-art .dv-cp[data-copy]');
+    var cp = cpb && cpb.closest('.rv-art');
     if (cp && !cp.classList.contains('copied')) {
-      copyText(cp.getAttribute('data-copy'));
+      copyText(cpb.getAttribute('data-copy'));
       cp.classList.add('copied');
       setTimeout(function () { cp.classList.remove('copied'); }, 1200);
     }

@@ -16,6 +16,12 @@
   --cli-hover: color-mix(in srgb, var(--cli-tint) 20%, transparent);
   --cli-bg: color-mix(in srgb, var(--cli-tint) 32%, transparent);
   --cli-row-hover: color-mix(in srgb, var(--cli-tint) 60%, transparent);
+  /* 提交 diff 弹层 (/api/diff): 增删行 / 行内字色从状态色推出, hunk 头走 CLI 米色 */
+  --diff-add-bg: color-mix(in srgb, var(--st-ok) 11%, #fff);
+  --diff-add-ink: var(--st-ok);
+  --diff-del-bg: color-mix(in srgb, var(--st-bad) 10%, #fff);
+  --diff-del-ink: var(--st-bad);
+  --diff-hunk-bg: var(--cli-bg);
   /* 「点这里收起」的光标: 上下两道箭头朝中间合拢 (白描边保证深浅底上都看得见); 不支持自定义光标时退回 zoom-out */
   --cur-fold: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 4l5 5 5-5M7 20l5-5 5 5M5 12h14' stroke='%23fff' stroke-width='4'/%3E%3Cpath d='M7 4l5 5 5-5M7 20l5-5 5 5M5 12h14' stroke='%23333' stroke-width='1.8'/%3E%3C/g%3E%3C/svg%3E") 12 12, zoom-out;
   --them-soft: #ebebeb;
@@ -1273,8 +1279,70 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .rv-art.file::before { content: '产物' }
 .rv-art[data-copy] { cursor: copy; transition: background .12s }
 @media (hover: hover) { .rv-art[data-copy]:hover { background: color-mix(in srgb, var(--ink) 9%, transparent) } }
-.rv-art[data-copy].copied { color: var(--st-ok); cursor: default }
-.rv-art[data-copy].copied::before { content: '已复制' }
+.rv-art.copied { color: var(--st-ok); cursor: default }
+.rv-art.copied::before { content: '已复制' }
+/* 能看 diff 的 commit chip: 点 sha = 开 diff 弹层, 尾巴上的小按钮 = 复制 */
+.rv-art.dv-chip { padding-right: 0; gap: 0 }
+.rv-art.dv-chip::before { margin-right: 5px }
+.dv-chip > button { border: 0; background: none; color: inherit; font: inherit; padding: 0; cursor: pointer }
+.dv-chip > .dv-open { text-decoration: underline dotted color-mix(in srgb, var(--ink) 35%, transparent); text-underline-offset: 3px }
+.dv-chip > .dv-cp { display: inline-flex; align-self: stretch; align-items: center; margin-left: 6px; padding: 0 6px; border-left: 1px solid color-mix(in srgb, var(--ink) 9%, transparent); color: var(--faint); cursor: copy }
+@media (hover: hover) { .dv-chip > .dv-open:hover { color: var(--st-go) } .dv-chip > .dv-cp:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent) } }
+.dv-chip > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+
+/* 提交 diff 弹层: 顶栏 (页签 / 关闭) + 滚动区 (提交信息 → 每个文件一块 <details>); 窄屏铺满 */
+.wm-card.wm-diff { width: min(1100px, 100%); height: min(86vh, 960px); padding: 0; display: flex; flex-direction: column; overflow: hidden }
+.dv-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 12px 8px 16px; border-bottom: 1px solid var(--line) }
+.dv-t { flex: none; font-weight: 600; font-size: 14px }
+.dv-tabs { flex: 1 1 auto; min-width: 0; display: flex; gap: 4px; overflow-x: auto }
+.dv-tab { flex: none; border: 1px solid var(--line); border-radius: var(--r-chip); background: var(--card); color: var(--mute); padding: 1px 8px; font: 11.5px/20px ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer }
+.dv-tab.on { border-color: var(--st-go); color: var(--st-go); background: var(--st-go-bg) }
+.dv-x { flex: none; margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 0; border-radius: var(--r-chip); background: none; color: var(--faint); cursor: pointer }
+@media (hover: hover) { .dv-x:hover { color: var(--ink); background: var(--cli-hover) } }
+.dv-bd { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 12px 16px 16px }
+.dv-none { padding: 14px 4px; color: var(--faint); font-size: var(--fs-sub) }
+.dv-none.dv-err { color: var(--st-bad) }
+.dv-meta { margin-bottom: 10px }
+.dv-subj { font-weight: 600; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere }
+.dv-sub { margin-top: 2px; color: var(--faint); font-size: var(--fs-meta) }
+.dv-sha { font-size: 11.5px; color: var(--mute) }
+.dv-msg { margin: 6px 0 0; max-height: 9em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--mute); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace }
+.dv-trunc { margin: 0 0 10px; padding: 6px 10px; border-radius: var(--r-chip); background: var(--st-wait-bg); color: var(--st-wait-ink); font-size: var(--fs-sub); line-height: 1.5 }
+.dv-file { margin: 0 0 8px; border: 1px solid var(--line); border-radius: var(--r-chip); background: var(--card) }
+/* 盖掉 detail-render SHARED_CSS 的通用 details summary (大写 / 灰底 / ▶ 前缀) */
+.dv-file > summary { display: flex; align-items: center; gap: 8px; padding: 5px 10px; cursor: pointer; list-style: none; font: 12px/18px ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: none; letter-spacing: normal; color: var(--ink); border-bottom: 0; user-select: auto; position: sticky; top: -12px; z-index: 1; background: var(--card); border-radius: var(--r-chip) }
+.dv-file > summary::-webkit-details-marker { display: none }
+.dv-file > summary::before { content: ''; font-size: 0; flex: none; width: 0; height: 0; border: 4px solid transparent; border-left: 5px solid var(--faint); border-right: 0; transition: transform .12s }
+.dv-file[open] > summary::before { content: ''; transform: rotate(90deg) }
+.dv-file[open] > summary { border-bottom: 1px solid var(--line); border-radius: var(--r-chip) var(--r-chip) 0 0 }
+@media (hover: hover) { .dv-file > summary:hover { background: var(--cli-hover) } }
+.dv-st { flex: none; width: 16px; text-align: center; border-radius: 3px; font-size: 10.5px; font-weight: 600; color: var(--mute); background: var(--them) }
+.dv-st.st-A { color: var(--diff-add-ink); background: var(--diff-add-bg) }
+.dv-st.st-D { color: var(--diff-del-ink); background: var(--diff-del-bg) }
+.dv-st.st-R, .dv-st.st-C { color: var(--st-go); background: var(--st-go-bg) }
+.dv-fp { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left }   /* 长路径先省掉开头, 文件名留着 */
+.dv-fn { flex: none; display: inline-flex; gap: 6px; font-variant-numeric: tabular-nums }
+.dv-fn .add { color: var(--diff-add-ink); font-weight: 500 }
+.dv-fn .del { color: var(--diff-del-ink); font-weight: 500 }
+.dv-fb { overflow-x: auto; font: 12px/18px ui-monospace, SFMono-Regular, Menlo, monospace; tab-size: 4 }
+.dv-hh { padding: 2px 10px; background: var(--diff-hunk-bg); color: var(--faint); white-space: pre; min-width: max-content }
+.dv-l { display: flex; min-width: max-content; white-space: pre }
+.dv-l.add { background: var(--diff-add-bg) }
+.dv-l.del { background: var(--diff-del-bg) }
+.dv-l.meta { color: var(--faint); font-style: italic }
+.dv-no { flex: none; width: 4.2em; padding-right: 6px; box-sizing: border-box; text-align: right; color: var(--faint); opacity: .75; user-select: none; font-variant-numeric: tabular-nums }
+.dv-s { flex: none; width: 1.4em; text-align: center; user-select: none }
+.dv-l.add .dv-s { color: var(--diff-add-ink) }
+.dv-l.del .dv-s { color: var(--diff-del-ink) }
+.dv-c { padding-right: 12px }
+/* 过程块触发条里的「diff」: 一枚淡色小药丸, 点它只开弹层 (不展开过程块) */
+.rv-tpb-diff { flex: none; padding: 0 6px; border-radius: var(--r-chip); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent); color: var(--mute); font: 10.5px/16px ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer }
+@media (hover: hover) { .rv-tpb-diff:hover { color: var(--st-go); box-shadow: inset 0 0 0 1px var(--st-go) } }
+.rv-tpb-diff:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .dv-modal { padding: 0 }
+  .wm-card.wm-diff { width: 100%; height: 100%; max-height: none; border-radius: 0 }
+}
 .rv-art.unv { background: transparent; color: var(--warn, #b45309); border: 1px solid currentColor; line-height: 18px }
 
 /* 活动条: 挂在产出它的那条消息里 (头行之下、气泡之上), 一行、无框; 点开才是过程。 */

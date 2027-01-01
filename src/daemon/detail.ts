@@ -32,6 +32,7 @@ import {
   type TurnUsage,
 } from "../shared/detail-store.js";
 import { renderDetailPage, renderNotFound } from "../shared/detail-render.js";
+import { createGitCommitReader } from "../shared/git-show.js";
 import { createChatRoutes, chatRouteTable, CHAT_ROUTE_KEYS, type Authn, type ChatRoutes, type RoomReader, type TranscriptReader, type WorldFactsProvider } from "../shared/chat-http.js";
 import type { ChannelOf } from "../shared/room-view.js";
 import { EMPTY_FACTS } from "../shared/world.js";
@@ -529,7 +530,7 @@ export const setChannelRef = (f?: ChannelOf): void => { channelRefOfRoom = f; };
 export const chatHandlers = (): Record<string, Handler> => {
   // provider 以闭包间接引用 —— chatHandlers 在 boot 早期就被调用, 那时 mirror 块
   // 还没装上 provider; 直接把 worldFacts 传进去会把 undefined 钉死。
-  const chat = store ? createChatRoutes(store, () => (worldFacts ? worldFacts() : EMPTY_FACTS), undefined, liveRoomReader, channelRefOfRoom, statsReader, liveTranscriptReader, { authn: (req) => viewAuthn?.(req) }, meReader) : undefined;
+  const chat = store ? createChatRoutes(store, () => (worldFacts ? worldFacts() : EMPTY_FACTS), undefined, liveRoomReader, channelRefOfRoom, statsReader, liveTranscriptReader, { authn: (req) => viewAuthn?.(req) }, meReader, createGitCommitReader()) : undefined;
   canViewDetail = chat?.canView;
   const routes = chat ? chatRouteTable(chat) : {};
   const unavailable: Handler = (_req, res) => {

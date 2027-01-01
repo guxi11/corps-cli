@@ -20,6 +20,7 @@ import { createSvrAuthn } from "./view-auth.js";
 import { createNodeLink } from "./node-link.js";
 import { compileAllowFrom } from "../shared/node-link.js";
 import { loadConfig } from "../shared/config.js";
+import { createGitCommitReader } from "../shared/git-show.js";
 import { FACTS_TTL_MS, type SvrArgs, type SvrHandler, type SvrState } from "./runtime.js";
 
 export interface AppDeps {
@@ -142,7 +143,7 @@ export const createApp = ({ args, log, token, state }: AppDeps): SvrHandler => {
   };
   const statsReader = createStatsReader(expandHome(args.statsDir), { serves: statsServes });
   // 读路由的登录人问 daemon (会话表只在它那儿); 问不到 = 401。
-  const chatRoutes = createChatRoutes(store, currentFacts, openSeenLog(join(stateDir, "seen.json"), HORIZON_MS), createLedgerReader(roomsDir, ledgerServes), undefined, statsReader, undefined, { authn: createSvrAuthn(expandHome(args.daemonSock)) });
+  const chatRoutes = createChatRoutes(store, currentFacts, openSeenLog(join(stateDir, "seen.json"), HORIZON_MS), createLedgerReader(roomsDir, ledgerServes), undefined, statsReader, undefined, { authn: createSvrAuthn(expandHome(args.daemonSock)) }, undefined, createGitCommitReader());
   const chat = chatRouteTable(chatRoutes);
   // 节点链路 (WS 升级 + redeem 转发); 跨代状态在 state.bag。
   // 旧 supervisor (升级前那一版, 还没重启) 给的 state 没有 bag: 就地补一个 —— 否则 createApp 抛错, 热载会一直停在上一代。
