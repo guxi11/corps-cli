@@ -59,6 +59,12 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
   const keyCache = slot(deps.bag, "nodeKeyCache", () => new Map<string, { at: number; answer: KeyAnswer }>());
   const attempts = slot(deps.bag, "nodeHandshakes", () => new Map<string, number[]>());
   const unknown = slot(deps.bag, "nodeUnknown", () => new Map<string, number>()); // nodeId → daemon 答 unknown-node 的时刻
+  // nodeId → 经 svr 兑换成功的时刻: 兑换前发出、兑换后才回来的查钥答案 (unknown-node) 不能再把它写回负缓存。
+  const redeemed = slot(deps.bag, "nodeRedeemed", () => new Map<string, number>());
+  /** 过期的负缓存 / 兑换记录整表清掉: 宽网段下换来源刷新 id 不能让表无限长。 */
+  const sweepUnknown = (t: number): void => {
+    for (const m of [unknown, redeemed]) for (const [k, at] of m) if (!unknownCached(at, t)) m.delete(k);
+  };
   const idsBySrc = slot(deps.bag, "nodeIdsBySrc", () => new Map<string, Map<string, number>>()); // 来源 → {nodeId → 最近一次}
   const allowFrom = deps.allowFrom ?? (() => []);
   const gateOpen = (remote: string | undefined, proxied: boolean): boolean => remoteAllowed(remote, allowFrom(), deps.allowRemote(), proxied);
@@ -106,7 +112,7 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
       return answer;
     }
     keyCache.delete(nodeId);
-    if (b.code === "unknown-node") unknown.set(nodeId, now());
+    if (b.code === "unknown-node" && (redeemed.get(nodeId) ?? -Infinity) < t) { sweepUnknown(now()); unknown.set(nodeId, now()); }
     if (b.code === "revoked" || b.code === "unknown-node") return { ok: false, code: b.code, reason: String(b.reason ?? b.code) };
     return { ok: false, code: "hub-down", reason: `中枢 daemon 查钥失败 (http ${r.status}${b.reason ? `: ${String(b.reason)}` : ""})` };
   };
@@ -251,7 +257,7 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
     try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { out(400, { ok: false, code: "bad-request", reason: "不是 JSON" }); return; }
     const r = await daemon("POST", "/node/redeem", body, remote || "unknown", 10_000);
     if (!r) { out(503, { ok: false, code: "hub-down", reason: "svr 连不上中枢 daemon" }); return; }
-    if (r.status === 200 && typeof r.body.nodeId === "string") unknown.delete(r.body.nodeId);
+    if (r.status === 200 && typeof r.body.nodeId === "string") { unknown.delete(r.body.nodeId); sweepUnknown(now()); redeemed.set(r.body.nodeId, now()); }
     out(r.status, r.body);
   };
 
