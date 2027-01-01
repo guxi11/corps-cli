@@ -11,6 +11,13 @@
   --faint: #626c7b;   /* 元信息 (时间 / 计数 / 脚注): 白底 ≈5.3:1, --them ≈4.8:1, --mine ≈4.6:1 —— 过 WCAG AA 4.5:1; 层级靠字号与字重, 不再靠把对比度压到 3:1 以下 */
   --line: #dedede;
   --them: #f4f4f4;    /* 别人说的话 —— 浅灰 */
+  /* CLI (工具调用 / 过程) 的通用底色: 浅米色。hover = 带透明度的一层, 展开 / 选中 = 更实一档; 行内 hover 再深一档 */
+  --cli-tint: #efe3cc;
+  --cli-hover: color-mix(in srgb, var(--cli-tint) 20%, transparent);
+  --cli-bg: color-mix(in srgb, var(--cli-tint) 32%, transparent);
+  --cli-row-hover: color-mix(in srgb, var(--cli-tint) 60%, transparent);
+  /* 「点这里收起」的光标: 上下两道箭头朝中间合拢 (白描边保证深浅底上都看得见); 不支持自定义光标时退回 zoom-out */
+  --cur-fold: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 4l5 5 5-5M7 20l5-5 5 5M5 12h14' stroke='%23fff' stroke-width='4'/%3E%3Cpath d='M7 4l5 5 5-5M7 20l5-5 5 5M5 12h14' stroke='%23333' stroke-width='1.8'/%3E%3C/g%3E%3C/svg%3E") 12 12, zoom-out;
   --them-soft: #ebebeb;
   --them-line: #dcdcdc;
   --mine: #e7f4ec;       /* 当前视角说的话: 淡绿底 */
@@ -1564,7 +1571,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .rv-inproc .px-live { margin-left: 4px; padding: 0 6px; border-radius: var(--r-chip); background: var(--st-go-bg); color: var(--st-go); font-size: var(--fs-meta) }
 .rv-inproc .px-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px }
 .rv-inproc .px-row { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 3px 8px 3px 6px; border-radius: 6px; cursor: pointer; transition: background-color .12s ease }
-@media (hover: hover) { .rv-inproc .px-row:hover { background: var(--them) } }
+@media (hover: hover) { .rv-inproc .px-row:hover { background: var(--them) } .rv-tproc.open .rv-inproc .px-row:hover, .rv-inproc.rv-rc .px-row:hover { background: var(--cli-row-hover) } }
 /* 类别 = 一枚按类着色的小圆点 (不占字宽, 宽度让给参数); 类别名在 title / aria-label */
 .rv-inproc .px-k { flex: none; width: 8px; height: 8px; margin: 0 4px; border-radius: 50%; background: var(--faint) }
 .rv-inproc .k-read .px-k { background: #64748b } .rv-inproc .k-search .px-k { background: #0e7490 } .rv-inproc .k-edit .px-k { background: #4f46e5 }
@@ -2410,7 +2417,13 @@ button.gs-src { cursor: pointer }
 /* wizard 全部聊天记录: 工具调用独立成块 — 默认折叠成很淡的一条, 展开靠右 (左留 >=16%, 窄屏不溢出) */
 /* 过程块 (当前 member 的背景信息): 收起 / 展开都占满消息列 —— 块的几何不随展开变, 触发条永远贴右端同一位置 (不左右跳);
    触发条无底色无边框, 只是一行淡字; 展开的步骤清单全宽平铺, 不画左侧竖线。 */
-.rv-tproc { align-self: stretch; width: auto; min-width: 0; max-width: none; box-sizing: border-box; display: flex; flex-direction: column; align-items: stretch }
+.rv-tproc { align-self: stretch; width: auto; min-width: 0; max-width: none; box-sizing: border-box; display: flex; flex-direction: column; align-items: stretch;
+  /* 左右拉通到消息列边缘 (抵掉 .thread 的左右内边距): hover / 展开的米色底两侧不留空隙; 内边距 = 可点的收起区 */
+  margin-left: calc(-1 * var(--thread-px, 20px)); margin-right: calc(-1 * var(--thread-px, 20px)); padding: 2px var(--thread-px, 20px); transition: background-color .12s ease }
+/* 组合视图里被过滤高亮的块 (.room-hl) 也一样: 米色盖过高亮底, 铺满两侧、无圆角 */
+@media (hover: hover) { .rv-tproc:not(.open):hover, .rv-tproc.room-hl:not(.open):hover { background: var(--cli-hover) } }
+.rv-tproc.open, .rv-tproc.open.room-hl, .rv-tproc.open.room-hl.hl-selected { background: var(--cli-bg); border-radius: 0; cursor: var(--cur-fold) }
+.rv-tproc.open .rv-tproc-bar { cursor: pointer }
 .rv-tproc > .rv-tproc-bar { align-self: stretch; width: 100%; max-width: none; justify-content: flex-end }   /* 整行可点, 字仍贴右 */
 .rv-tproc-bar { display: inline-flex; align-items: center; gap: 4px; width: fit-content; max-width: 100%; box-sizing: border-box; min-height: 20px; padding: 0 2px; border: 0; border-radius: var(--r-chip); background: none; color: var(--faint); font: inherit; font-size: 11.5px; line-height: 18px; text-align: left; cursor: pointer; white-space: nowrap; transition: background-color .12s ease, border-color .12s ease, color .12s ease }
 @media (hover: hover) { .rv-tproc-bar:hover { color: var(--ink) } }
@@ -2423,7 +2436,7 @@ button.gs-src { cursor: pointer }
 .rv-tproc.open .rv-tproc-bar .rv-och { transform: rotate(90deg) }
 .rv-tproc.live:not(.open) .rv-tproc-bar { color: var(--mute) }
 .rv-tproc .rv-tpb-live { flex: none; padding: 0 6px; border-radius: var(--r-chip); background: var(--st-go-bg); color: var(--st-go); font-size: 10.5px; line-height: 16px }
-.rv-tproc .rv-inproc { margin: 3px 0 0; max-width: 100%; padding: 2px 20px 4px; border: 0; border-radius: 0; background: none; cursor: zoom-out }   /* 左右留白: 点清单两侧 (及行间) 的空白 = 收起 */
+.rv-tproc .rv-inproc { margin: 3px 0 0; max-width: 100%; padding: 2px 8px 4px; border: 0; border-radius: 0; background: none; cursor: var(--cur-fold) }   /* 清单两侧的留白 (连同块自己的左右内边距) = 点了收起 */
 .rv-tproc .rv-inproc .px-steps { cursor: auto }
 .rv-tproc .rv-inproc > .px-sum { display: none }   /* 触发条已写了摘要 (「N 段话」等), 展开后不再重复标题 */
 /* 气泡右下角的工具标记 (当前 member 的气泡 = 它的一次 chat_reply / chat_say …): 点开在气泡下方摊开这次调用的原文 */
@@ -2434,7 +2447,8 @@ button.gs-src { cursor: pointer }
 .rv-tcall:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 .rv-msg.wb .rv-body:has(> .rv-inproc.rv-rc) { width: 100% }   /* 摊开原始调用时消息体撑满 (气泡仍贴自己那侧) */
 .rv-inproc.rv-rc > .px-sum { display: none }   /* 就一步, 不再写「1 步」 */
-.rv-msg .rv-inproc.rv-rc { align-self: stretch; width: 100%; box-sizing: border-box; margin: 8px 0 0; padding: 2px 0 4px; border: 0; background: none; text-align: left }
+.rv-msg .rv-inproc.rv-rc { align-self: stretch; width: 100%; box-sizing: border-box; margin: 8px 0 0; padding: 6px 12px 8px; border: 0; border-radius: 0; background: var(--cli-bg); text-align: left; cursor: var(--cur-fold) }   /* 原始调用面板: 与展开的过程块同一浅米色; 点内边距收起 */
+.rv-msg .rv-inproc.rv-rc .px-steps { cursor: auto }
 /* 步骤行一律单行: 参数过长行内省略 (规则在 chat.css 的 .rv-inproc .px-tx / .px-tg), 全部记录视图不再另开折行 */
 /* wizard 视图的旧式 .rv-turn .steps 路径: 同一套 — 折叠态很淡, 展开后靠右、左留 >=16% */
 .thread-in .rv-turn .steps { width: fit-content; max-width: min(84%, 720px); margin-left: auto; box-sizing: border-box }

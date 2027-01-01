@@ -5237,7 +5237,8 @@
     if (a2 && aTop !== null) thread.scrollTop += a2.getBoundingClientRect().top - aTop;   // 点的那一行留在原来的高度
     flipPlay(snap);
   };
-  var TC_SVG = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M10.6 1.6a3.6 3.6 0 0 0-3.3 4.9L2 11.8a1.4 1.4 0 0 0 2 2l5.3-5.3a3.6 3.6 0 0 0 4.9-3.3l-2.1 2.1-2-.5-.5-2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+  // 原始调用标记: 终端提示符 (圆角框 + `>_`), 内联 svg, 颜色走 currentColor。
+  var TC_SVG = '<svg class="ic-term" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4.6 6.4l2.1 1.8-2.1 1.8M8.4 10.3h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   var tcallBtn = function (m) {
     var on = !!IP.open['r:' + m.id];
     return '<button type="button" class="rv-tcall' + (on ? ' on' : '') + '" data-turn="' + esc(m.turn) + '" aria-expanded="' + (on ? 'true' : 'false') + '" title="看写下这条消息的那次工具调用 (原文)" aria-label="看这条消息的原始工具调用">' + TC_SVG + '</button>';
@@ -7592,6 +7593,13 @@
     if (!t.closest) return;
     // 行尾 chevron 只管展开原文; 提示行 (<summary>) 上的名字 / 整行点了换到那个 wizard, 不顺带展开。
     if (t.closest('.ho-chev')) return;
+    // 展开的过程块 (先于组合视图的高亮块判定: 展开着的块点空白只管收起): 点清单左右 / 行间的空白 (不在某一步的行 / 正文 / 按钮上) = 收起。
+    // 原始调用面板同理: 点面板内边距 / 行间空白 = 收起。
+    var oblk = t.closest('.rv-tproc.open') || t.closest('.rv-inproc.rv-rc');
+    if (oblk && !t.closest('.rv-tproc-bar, .px-row, .px-body, .px-bodywrap, button, a, summary, details') && (t === oblk || t.closest('.rv-inproc')) && !(window.getSelection && String(window.getSelection()))) {
+      var ok2 = oblk.getAttribute('data-ip');
+      if (ok2 && IP.open[ok2]) { ipToggle(ok2); return; }
+    }
     // 成员 + room 组合: 点在高亮块的空白处 (块自身或块里的透明排版容器, 如气泡旁) 进入/取消过滤;
     // 点到内容 (气泡、文字、按钮、过程块内容…) 不触发背景逻辑 —— 判定见 hlBlankHit。
     var hlm = t.closest('.room-hl');
@@ -7602,12 +7610,6 @@
     var ct = t.closest('[data-charter-toggle]');
     if (ct) { var csid = ct.getAttribute('data-charter-sid'); toggleCharterTop(csid === null ? undefined : csid); return; }
     // 独立的进程块 (wizard 全部记录): 点摘要条展开 / 收起这一轮 (或相邻几轮) 的完整步骤清单。
-    // 展开的过程块: 点清单左右 / 行间的空白 (不在某一步的行 / 正文 / 按钮上) = 收起。
-    var oblk = t.closest('.rv-tproc.open');
-    if (oblk && !t.closest('.rv-tproc-bar, .px-row, .px-body, .px-bodywrap, button, a, summary, details') && (t === oblk || t.closest('.rv-inproc')) && !(window.getSelection && String(window.getSelection()))) {
-      var ok2 = oblk.getAttribute('data-ip');
-      if (ok2 && IP.open[ok2]) { ipToggle(ok2); return; }
-    }
     var tpb = t.closest('.rv-tproc-bar');
     if (tpb) {
       var blk = tpb.closest('.rv-tproc'), k = blk && blk.getAttribute('data-ip');
