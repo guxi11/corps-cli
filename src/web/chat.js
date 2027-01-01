@@ -2589,8 +2589,10 @@
     return t.st === 'run' && AWAIT_BK.indexOf(t.ownBk) >= 0 ? { k: t.ownBk, word: BK[t.ownBk][0], tip: BK[t.ownBk][2] } : null;
   };
   // 在跑的账的「正在: 工具 对象 · 多久前」(同一份服务端 live 行, 来自持有人最近一次工具调用): 行的第三行, 浅绿底的执行说明块。
+  // 块内是 flex (chat.css .ci-live): 只有对象 (code) 会缩、省略号落在它自己末尾; 「· 多久前」恒在块尾 —— 整块截断时省略号按字形截留下的尾部空白就没了。
   var liveHTML = function (l) {
-    return '<span class="l3"><span class="ci-live"><i class="bt-pulse" aria-hidden="true"></i>正在 <b>' + esc(l.tool) + '</b>' + (l.target ? ' <code>' + esc(clipText(l.target, 40)) + '</code>' : '') + ' · ' + esc(fmtAgo(l.at)) + '</span></span>';
+    return '<span class="l3"><span class="ci-live"><i class="bt-pulse" aria-hidden="true"></i><span class="lv-w">正在 <b>' + esc(l.tool) + '</b></span>' +
+      (l.target ? '<code>' + esc(clipText(l.target, 40)) + '</code>' : '') + '<span class="lv-t">· ' + esc(fmtAgo(l.at)) + '</span></span></span>';
   };
   // 接入点徽标: 这个 room 由哪些传输承载 (服务端 access: 自身 id / 副源 sources / 并进来的 web 1:1; 老数据没有 access 时按 transport + merged 兜底)。
   var ACCESS_WORD = { wecom: '企微', weixin: '微信', feishu: '飞书', slack: 'Slack', web: 'web' };

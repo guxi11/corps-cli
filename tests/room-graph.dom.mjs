@@ -2166,7 +2166,7 @@ try {
     ], who("wizard", B), T0 + 900 + i), last: { seq: 2, at: T0 + 900 + i, preview: "最后一句-" + id } }));
     const card = (key, room, extra) => ({ key, msg: key, room, holder: who("wizard", B), holderName: "bob", title: "空闲判定", openedAt: T0, dg: "1 步 · 跑 1", ...extra });
     const nd = (c) => ({ card: c, children: [], summary: c.blocker, descendants: 0, closed: 0 });
-    const run = { tool: "Bash", target: "for i in 1 2 3", at: Date.now() - 5000 };
+    const run = { tool: "Bash", target: "for i in 1 2 3; do npm run build && npm test -- --reporter dot; done", at: Date.now() - 5000 };   // 长对象: 第三行要截断
     globalThis.__tree = [nd(card("lb-i5", R5, { blocker: "running", live: run })), nd(card("lb-i6", R6, { blocker: "idle", idleMs: 60000, live: run }))];
     const pg = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errs = [];
@@ -2174,7 +2174,12 @@ try {
     const look = () => pg.evaluate(([a, b]) => [a, b].map((r) => { const e = document.querySelector('.ci.top[data-room="' + r + '"]'); return e ? { live: !!e.querySelector(".l3 .ci-live"), pv: e.querySelector(".pv").textContent, l3: (e.querySelector(".l3") || {}).textContent || "" } : null; }), [R5, R6]);
     await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
     await pg.waitForSelector('.rv-list .ci.top[data-room="' + R5 + '"] .ci-live', { timeout: 8000 });
+    await pg.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });   // 下面量第三行几何要真样式 (夹具外壳不带 chat.css)
     const A0 = await look();
+    // 线上长命令截断时 (z [16]): 只有对象 (code) 省略, 「· 多久前」恒在块尾; 块右缘 = 文字列右缘, 块尾到最后一段文字的空白只剩右内边距 (与左边对称)。
+    const TL = await pg.evaluate((r) => { const e = document.querySelector('.ci.top[data-room="' + r + '"]'), lv = e.querySelector(".ci-live"), v = lv.getBoundingClientRect(), t = lv.querySelector(".lv-t").getBoundingClientRect(), c = lv.querySelector("code");
+      return { tail: Math.round((v.right - parseFloat(getComputedStyle(lv).paddingRight) - t.right) * 10) / 10, flush: Math.round((e.querySelector(".l2").getBoundingClientRect().right - v.right) * 10) / 10, cut: c.scrollWidth > c.clientWidth, blockCut: lv.scrollWidth > lv.clientWidth + 0.5, t: lv.textContent }; }, R5);
+    assert.ok(Math.abs(TL.tail) <= 0.5 && Math.abs(TL.flush) <= 0.5 && TL.cut && !TL.blockCut && /·\s*\S/.test(TL.t), "第三行长命令: 只截对象, 时间恒在块尾, 块尾不留空白、右缘对齐第二行: " + JSON.stringify(TL));
     assert.ok(A0[0].live && /正在\s*Bash/.test(A0[0].l3) && A0[0].pv === "最后一句-" + R5, "在跑的成员: 第三行写「正在 Bash …」, 第二行仍是最后一条消息: " + JSON.stringify(A0));
     assert.ok(A0[1] && !A0[1].live && A0[1].pv === "最后一句-" + R6, "卡片不在跑 (idle) 即使带着 live 也不显示 toolcall, 显示最后一条消息: " + JSON.stringify(A0));
     // 轮收口: 服务端同一张卡转 idle、仍带 dg、不再给 live。重载页面 (详情缓存在 localStorage 里留着) 后不得把旧 live 贴回去。
