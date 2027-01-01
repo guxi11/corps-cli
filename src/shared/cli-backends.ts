@@ -12,11 +12,12 @@
 // are identity; codebuddy does the schema adapter work.
 
 import { normalizeCodex } from "./codex.js";
+import { encodePiProjectDir, normalizePi } from "./pi.js";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { expandHome } from "./paths.js";
 
-export type CliBackendName = "claude" | "claude-internal" | "tclaude" | "codebuddy" | "codex";
+export type CliBackendName = "claude" | "claude-internal" | "tclaude" | "codebuddy" | "codex" | "pi";
 
 /** Claude-family backends: same jsonl + hook dialect, different binary / config home. */
 type ClaudeFamilyName = "claude" | "claude-internal" | "tclaude";
@@ -29,6 +30,7 @@ const BACKEND_LABEL: Record<CliBackendName, string> = {
   "tclaude": "Claude",
   "codebuddy": "CodeBuddy",
   "codex": "Codex",
+  "pi": "Pi",
 };
 
 /** 未知 / 缺省后端退回中性的「Agent」—— 宁可不说, 也别说错一个产品名。 */
@@ -370,6 +372,37 @@ const makeCodebuddy = (bin: string): CliBackend => ({
   normalizeTranscriptLine: normalizeCodebuddy,
 });
 
+// pi: 家目录 `PI_CODING_AGENT_DIR` (缺省 ~/.pi/agent), 会话在 `<home>/sessions/--<cwd>--/<ts>_<sid>.jsonl`。
+// 没有 hook / settings 注入口, 审批 / MCP / 会话身份全经 corps 扩展 (`-e`, cli/pi-extension.ts)。
+// effort 对应 `--thinking` (off · minimal · low · medium · high · xhigh · max, 与 EFFORTS 同名)。
+const piArgs = (prompt: string, o: { model?: string; effort?: string }): string[] => [
+  "-p", prompt,
+  "--no-tools",
+  "--no-session",
+  "--no-extensions",
+  ...(o.model ? ["--model", o.model] : []),
+  ...(o.effort ? ["--thinking", o.effort] : []),
+];
+
+const makePi = (bin: string): CliBackend => {
+  const homeDir = process.env.PI_CODING_AGENT_DIR || "~/.pi/agent";
+  return {
+    name: "pi",
+    bin,
+    homeDir,
+    projectsDir: `${homeDir}/sessions`,
+    settingsPath: `${homeDir}/settings.json`,
+    projectDirEnv: "CLAUDE_PROJECT_DIR",
+    pluginRootEnv: "CLAUDE_PLUGIN_ROOT",
+    systemPromptFlag: "--append-system-prompt",
+    modelFlag: "--model",
+    effortFlag: "--thinking",
+    oneShotArgs: piArgs,
+    encodeProjectDir: encodePiProjectDir,
+    normalizeTranscriptLine: normalizePi,
+  };
+};
+
 // Built-in defaults. Each backend name is also its executable resolved via PATH.
 export const CLI_BACKEND_DEFAULTS: Record<CliBackendName, CliBackend> = {
   claude: makeClaude("claude", "claude"),
@@ -383,6 +416,7 @@ export const CLI_BACKEND_DEFAULTS: Record<CliBackendName, CliBackend> = {
     projectDirEnv: "CLAUDE_PROJECT_DIR", pluginRootEnv: "CLAUDE_PLUGIN_ROOT",
     modelFlag: "--model", encodeProjectDir: () => "", normalizeTranscriptLine: normalizeCodex,
   },
+  pi: makePi("pi"),
 };
 
 /** Minimal slice of Wrc that resolveCliBackend needs. */

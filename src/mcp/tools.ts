@@ -77,6 +77,7 @@ const selfRef = (): { sessionId?: string; tmuxPane?: string } => {
   if (bound) return bound;
   const sessionId =
     process.env.CODEX_THREAD_ID ??
+    process.env.PI_SESSION_ID ??
     process.env.CODEBUDDY_SESSION_ID ??
     process.env.CLAUDE_CODE_SESSION_ID ??
     process.env.CLAUDE_SESSION_ID;

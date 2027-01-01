@@ -16,6 +16,7 @@ import { spawn } from "node:child_process";
 import { readdirSync, readFileSync, existsSync, statSync, readlinkSync } from "node:fs";
 import { join, basename } from "node:path";
 import { activeBackends, backendForPath, projectDirsFor, type CliBackendName } from "../shared/cli-backends.js";
+import { piSessionForPane } from "../shared/pi.js";
 import { expandHome } from "../shared/paths.js";
 import { tmuxClientEnv } from "../shared/exec-path.js";
 import { labelFor } from "../shared/session-label.js";
@@ -181,11 +182,15 @@ const sessionIdFromCmd = (cmd: string): string => {
 // backend's binary name. Derived from the registry rather than hardcoded, so a
 // custom `cliBackends.<name>.bin` is recognized too — without this, codebuddy
 // panes were invisible to the scan and could never be listed or switched to.
+// pi's binary name is two letters: a substring test would claim every `spinner` / `api.ts` process, so it
+// must stand alone as the command word (pi sets process.title, `ps` shows a bare `pi …`).
+const PI_CMD_RE = /^(?:\S*\/)?pi(?:\s|$)/;
+const isPiCmd = (cmd: string): boolean => PI_CMD_RE.test(cmd.trim());
 const looksLikeAgentCli = (cmd: string): boolean =>
-  activeBackends().some((b) => cmd.toLowerCase().includes(basename(b.bin).toLowerCase()));
+  activeBackends().some((b) => b.name === "pi" ? isPiCmd(cmd) : cmd.toLowerCase().includes(basename(b.bin).toLowerCase()));
 
 // Transcript roots of every active backend, in registry order (primary first).
-const projectRoots = (): string[] => activeBackends().filter((b) => b.name !== "codex").map((b) => expandHome(b.projectsDir));
+const projectRoots = (): string[] => activeBackends().filter((b) => b.name !== "codex" && b.name !== "pi").map((b) => expandHome(b.projectsDir));
 
 // Locate `<sessionId>.jsonl` (UUID is globally unique, so we don't have to
 // reverse the cwd→dir encoding). Skips subagent transcripts (they live under a
@@ -219,7 +224,7 @@ const findJsonl = (sessionId: string): string => {
 // a brand-new `new_claude_session` still shows up in the list immediately.
 const expectedJsonl = (cwd: string, sessionId: string): string => {
   if (!cwd || !sessionId) return "";
-  const cands = projectDirsFor(cwd).filter(({ backend }) => backend.name !== "codex");
+  const cands = projectDirsFor(cwd).filter(({ backend }) => backend.name !== "codex" && backend.name !== "pi");
   const hit = cands.find(({ dir }) => existsSync(dir)) ?? cands[0];
   return hit ? join(hit.dir, `${sessionId}.jsonl`) : "";
 };
@@ -233,7 +238,7 @@ const inferByCwd = (cwd: string, taken: Set<string>): { sessionId: string; jsonl
   if (!cwd) return null;
   for (const { backend, dir } of projectDirsFor(cwd)) {
     // Codex identity comes from SessionStart or an explicit native thread id.
-    if (backend.name === "codex") continue;
+    if (backend.name === "codex" || backend.name === "pi") continue;
     if (!existsSync(dir)) continue;
     let files: string[];
     try {
@@ -326,6 +331,7 @@ export const scanClaudeSessions = async (): Promise<SessionInfo[]> => {
   const panes = Array.from(byPane.values()).map((w) => ({
     ...w, cwd: cwds.get(w.pid) ?? "",
     isCodex: Boolean(codexBackend && w.cmd.toLowerCase().includes(basename(codexBackend.bin).toLowerCase())),
+    isPi: isPiCmd(w.cmd),
   }));
 
   const seen = new Set<string>();
@@ -357,6 +363,12 @@ export const scanClaudeSessions = async (): Promise<SessionInfo[]> => {
   // session may not have written its jsonl yet — fall back to the expected
   // path so it still appears (summary reads as a new/empty session).
   for (const w of panes) {
+    // pi: 文件名里的时间戳推不出, 身份只认 corps 扩展报的 pane 映射; 没有映射 (人自己开的 pi) 不列。
+    if (w.isPi) {
+      const registered = piSessionForPane(w.owner.paneId);
+      if (registered) emit(registered.sessionId, registered.jsonlPath, registered.cwd, w.owner);
+      continue;
+    }
     if (w.isCodex) {
       // Native /new and /resume leave the process argv pointing at the old id.
       const registered = codexSessionForPane(w.owner.paneId);
@@ -376,7 +388,7 @@ export const scanClaudeSessions = async (): Promise<SessionInfo[]> => {
   // Pass 2: resume-mode (`-r`/`--resume`, no id) — infer via cwd→newest jsonl,
   // skipping any session already claimed in pass 1.
   for (const w of panes) {
-    if (w.explicitSid || w.isCodex) continue;
+    if (w.explicitSid || w.isCodex || w.isPi) continue;
     const inf = inferByCwd(w.cwd, seen);
     if (inf) emit(inf.sessionId, inf.jsonlPath, w.cwd, w.owner);
   }

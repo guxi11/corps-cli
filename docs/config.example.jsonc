@@ -112,8 +112,10 @@
     "allowFrom": [],             // ["user:zhangsan", "chat:wcXXXX", "all"]
     // 首次授权: 名单为空时用「暗号」授权第一个人 (每个接入层各一条, 见 docs/guides/claim.md)。
     // 暗号放 secrets.json 的 claim.phrases (如 {"wecom": "…", "feishu": "…", "feishu#sales": "…"}), 不配则首次启动随机生成。
-    // CLI backend selection. Four built-ins: "claude" / "claude-internal" /
-    // "codebuddy" / "codex". Omitted → "claude".
+    // CLI backend selection. Built-ins: "claude" / "claude-internal" / "tclaude" /
+    // "codebuddy" / "codex" / "pi". Omitted → "claude".
+    // pi (pi coding agent) uses ~/.pi/agent/sessions; approval, MCP and session identity come
+    // from the per-session corps extension (-e dist/cli/pi-extension.js), nothing is written to ~/.pi.
     "defaultCli": "claude",
     // Codex uses ~/.codex/sessions (or $CODEX_HOME/sessions), with native resume/fork.
     // For Codex set extraArgs: []; PreToolUse approval cards are not supported.

@@ -4,6 +4,7 @@ import type { AgentCli } from "./types.js";
 import { claudeCli } from "./claude.js";
 import { codebuddyCli } from "./codebuddy.js";
 import { codexCli } from "./codex.js";
+import { piCli } from "./pi.js";
 
 export type { AgentCli, AgentCliCaps, SessionRef } from "./types.js";
 
@@ -13,6 +14,7 @@ const FAMILIES: Record<CliBackendName, (backend: CliBackend) => AgentCli> = {
   tclaude: claudeCli,
   codebuddy: codebuddyCli,
   codex: codexCli,
+  pi: piCli,
 };
 
 // 以数据描述对象为键: `bindCliBackends` 给主后端换 projectsDir 会产生新对象, 适配器跟着换, 不串。

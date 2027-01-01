@@ -13,6 +13,7 @@
 // 注册表可用: codebuddy 2.143+ 也写 sessions/<pid>.json, 但 schema 不同 (无
 // tmux/status 字段) —— 有没有 tmux 字段才是「这个注册表我们读得懂」的判据。
 import { normalizeCodex } from "../shared/codex.js";
+import { normalizePi } from "../shared/pi.js";
 import { carriesMsg } from "../shared/reminder.js";
 import { augmentedPath } from "../shared/exec-path.js";
 import { execFileSync } from "node:child_process";
@@ -258,7 +259,9 @@ const submissionOf = (line: string): { text: string; at: number } | undefined =>
   if (!line.includes('"user"') && !line.includes("queued_command")) return undefined; // 便宜的预过滤
   try {
     const raw = JSON.parse(line) as Record<string, unknown>;
-    const r = (raw.type === "response_item" ? normalizeCodex(raw) : raw) as Record<string, unknown> | null;
+    // pi: `{type:"message", message:{role:"user", content}}` (消息嵌在 message 里; codebuddy 的 role 在顶层)。
+    const pi = raw.type === "message" && !!raw.message && typeof raw.message === "object";
+    const r = (raw.type === "response_item" ? normalizeCodex(raw) : pi ? normalizePi(raw) : raw) as Record<string, unknown> | null;
     if (!r) return undefined;
     const at = msOf(r.timestamp);
     if (r.type === "user" && r.isMeta !== true) return { text: textOfContent((r.message as { content?: unknown } | undefined)?.content), at };

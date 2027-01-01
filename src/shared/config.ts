@@ -17,7 +17,7 @@ import { BRAND, LEGACY_BRANDS, MCP_ALLOW_RULES, PANE_MARK, PANE_MARKS, SYSTEM_HE
 // 守护进程每次用时都现读 `cfg.x` 的项 —— 逐个核实过, 没核实的一律留默认 reload。
 const hot = <T extends z.ZodTypeAny>(s: T): T => knob(s, { apply: "hot" });
 
-const CLI_NAMES = ["claude", "claude-internal", "tclaude", "codebuddy", "codex"] as const;
+const CLI_NAMES = ["claude", "claude-internal", "tclaude", "codebuddy", "codex", "pi"] as const;
 const LOG_LEVELS = ["trace", "debug", "info", "warn", "error"] as const;
 
 // ── Schema ──────────────────────────────────────────────────────────
@@ -570,6 +570,8 @@ const Models = z.object({
     tclaude: z.object({ tiers: ClaudeTiers }).default({}),
     codebuddy: z.object({ tiers: CodebuddyTiers }).default({}),
     codex: z.object({ tiers: CodexTiers }).default({}),
+    // pi 接哪家模型由它自己的 settings.json 定 (defaultProvider / defaultModel), 档位名不通用: 同 codebuddy 留空。
+    pi: z.object({ tiers: CodebuddyTiers }).default({}),
   }).default({}).describe("各 backend 独立的五档模型配置; 按 wrc.defaultCli 取值"),
 });
 

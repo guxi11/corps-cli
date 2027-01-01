@@ -56,7 +56,7 @@ export const pickerPolicy = (
   ctx: ConfirmContext,
   windowActive: boolean,
 ): PickerPolicy => {
-  if (!cfg.approval.enabled || !backend || backend === "codex" || requestsNativePermission(ctx.toolInput)) {
+  if (!cfg.approval.enabled || !backend || backend === "codex" || backend === "pi" || requestsNativePermission(ctx.toolInput)) {
     return { decision: "leave", reason: "native approval outside picker authority" };
   }
   if (/^(?:AskUserQuestion|EnterPlanMode|ExitPlanMode|PermissionRequest)$/u.test(ctx.toolName)) {

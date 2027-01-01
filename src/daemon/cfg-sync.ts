@@ -98,7 +98,7 @@ const participates = (b: CliBackend, root: ProjectRoot): boolean =>
 // claude and claude-internal share `.claude` — same tree, keep one.
 const rootsFor = (cwd: string): ProjectRoot[] =>
   activeBackends()
-    .filter((b) => b.name !== "codex")
+    .filter((b) => b.name !== "codex" && b.name !== "pi")
     .map((b) => ({ b, root: projectRootOf(b, cwd) }))
     .filter(({ b, root }) => participates(b, root))
     .reduce<ProjectRoot[]>(
