@@ -2401,19 +2401,31 @@ button.gs-src { cursor: pointer }
 .rv-charter-bd h5:first-child { margin-top: 0 }
 .rv-charter-bd pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; line-height: 1.55; color: var(--mute) }
 /* wizard 全部聊天记录: 工具调用独立成块 — 默认折叠成很淡的一条, 展开靠右 (左留 >=16%, 窄屏不溢出) */
-.rv-tproc { align-self: flex-end; margin-left: auto; width: fit-content; min-width: 0; max-width: min(84%, 720px); box-sizing: border-box; display: flex; flex-direction: column; align-items: stretch }
-.rv-tproc-bar { display: inline-flex; align-items: center; gap: 4px; width: fit-content; max-width: 100%; box-sizing: border-box; min-height: 20px; padding: 0 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--them); color: var(--mute); font: inherit; font-size: 11.5px; line-height: 18px; text-align: left; cursor: pointer; white-space: nowrap; transition: background-color .12s ease, border-color .12s ease, color .12s ease }
-@media (hover: hover) { .rv-tproc-bar:hover { color: var(--ink); border-color: var(--faint); background: var(--them-soft) } }
+/* 过程块 (当前 member 的背景信息): 收起 / 展开都占满消息列 —— 块的几何不随展开变, 触发条永远贴右端同一位置 (不左右跳);
+   触发条无底色无边框, 只是一行淡字; 展开的步骤清单全宽平铺, 不画左侧竖线。 */
+.rv-tproc { align-self: stretch; width: auto; min-width: 0; max-width: none; box-sizing: border-box; display: flex; flex-direction: column; align-items: stretch }
+.rv-tproc > .rv-tproc-bar { align-self: flex-end }
+.rv-tproc-bar { display: inline-flex; align-items: center; gap: 4px; width: fit-content; max-width: 100%; box-sizing: border-box; min-height: 20px; padding: 0 2px; border: 0; border-radius: var(--r-chip); background: none; color: var(--faint); font: inherit; font-size: 11.5px; line-height: 18px; text-align: left; cursor: pointer; white-space: nowrap; transition: background-color .12s ease, border-color .12s ease, color .12s ease }
+@media (hover: hover) { .rv-tproc-bar:hover { color: var(--ink) } }
 .rv-tproc-bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 .rv-tproc-bar .rv-tpb-dg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .rv-tproc-bar .rv-och { flex: none; transition: transform .12s }
 /* 当前 member 的过程块 (一段一块, 与消息解耦): 上下留一点气, 不贴着气泡 */
 .rv-wproc { margin-top: 2px; margin-bottom: 2px }
-.rv-tproc.open .rv-tproc-bar { color: var(--st-go); border-color: color-mix(in srgb, var(--st-go) 32%, var(--line)); background: var(--st-go-bg) }
+.rv-tproc.open .rv-tproc-bar { color: var(--st-go) }
 .rv-tproc.open .rv-tproc-bar .rv-och { transform: rotate(90deg) }
-.rv-tproc.live:not(.open) .rv-tproc-bar { border-color: color-mix(in srgb, var(--st-go) 38%, var(--line)) }
+.rv-tproc.live:not(.open) .rv-tproc-bar { color: var(--mute) }
 .rv-tproc .rv-tpb-live { flex: none; padding: 0 6px; border-radius: var(--r-chip); background: var(--st-go-bg); color: var(--st-go); font-size: 10.5px; line-height: 16px }
-.rv-tproc .rv-inproc { margin: 3px 0 0; max-width: 100%; padding: 2px 0 4px 10px; border: 0; border-left: 2px solid var(--line); border-radius: 0; background: none }
+.rv-tproc .rv-inproc { margin: 3px 0 0; max-width: 100%; padding: 2px 0 4px; border: 0; border-radius: 0; background: none }
+/* 气泡右下角的工具标记 (当前 member 的气泡 = 它的一次 chat_reply / chat_say …): 点开在气泡下方摊开这次调用的原文 */
+.rv-bub:has(> .rv-tcall) { position: relative }
+.rv-tcall { position: absolute; right: -7px; bottom: -7px; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--faint); cursor: pointer; opacity: .85 }
+@media (hover: hover) { .rv-tcall:hover { color: var(--ink); opacity: 1 } }
+.rv-tcall.on { color: var(--st-go); border-color: color-mix(in srgb, var(--st-go) 40%, var(--line)); opacity: 1 }
+.rv-tcall:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.rv-msg.wb .rv-body:has(> .rv-inproc.rv-rc) { width: 100% }   /* 摊开原始调用时消息体撑满 (气泡仍贴自己那侧) */
+.rv-inproc.rv-rc > .px-sum { display: none }   /* 就一步, 不再写「1 步」 */
+.rv-msg .rv-inproc.rv-rc { align-self: stretch; width: 100%; box-sizing: border-box; margin: 8px 0 0; padding: 2px 0 4px; border: 0; background: none; text-align: left }
 /* 步骤行一律单行: 参数过长行内省略 (规则在 chat.css 的 .rv-inproc .px-tx / .px-tg), 全部记录视图不再另开折行 */
 /* wizard 视图的旧式 .rv-turn .steps 路径: 同一套 — 折叠态很淡, 展开后靠右、左留 >=16% */
 .thread-in .rv-turn .steps { width: fit-content; max-width: min(84%, 720px); margin-left: auto; box-sizing: border-box }
@@ -2421,9 +2433,7 @@ button.gs-src { cursor: pointer }
 .thread-in .rv-turn .steps.folded > .steps-head { width: auto; padding: 0; color: inherit; font: inherit }
 @media (hover: hover) { .thread-in .rv-turn .steps.folded > .steps-head:hover { color: var(--mute) } }
 .thread-in .rv-turn .steps:not(.folded) { border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--paper) 70%, transparent) }
-@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) { .rv-tproc, .thread-in .rv-turn .steps { max-width: calc(100% - 28px) } }
-/* 窄屏: 展开的过程块占满消息列 (步骤清单不挤在右侧一窄条里) */
-@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) { .rv-tproc.open { align-self: stretch; width: auto; max-width: none; margin-left: 0 } .rv-tproc.open > .rv-tproc-bar { align-self: flex-end } }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) { .thread-in .rv-turn .steps { max-width: calc(100% - 28px) } }
 /* ── 过程框触屏热区 (M-06) + 窄屏瘦身 (M-07) ──
    折叠条 / 折叠药丸这类「视觉很紧凑」的开关用 ::after 向外撑到 ≥40px (版面不动); 步骤行、INPUT / OUTPUT 分节行本来就是整行, 直接加到 40px。
    展开的步骤面板头那行摘要 (.px-sum) 在消息里与上方的摘要 chip 同文 (进行中另有标), 窄屏不再画第二遍。 */

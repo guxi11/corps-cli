@@ -55,7 +55,7 @@ import { searchRooms } from "./room-search.js";
 import { accessPointsOf, classifyRoom, kindShortOf, withRoomClass } from "./room-class.js";
 import { laneDeps, type LaneDep } from "./lane-deps.js";
 import { buildDutyBoard, loadCut, roomWorthLoading, whoOfRef, type BoardCard } from "./duty-board.js";
-import { activeLine, activityLine, currentTurnByTarget, digestTurn, procWindowsOf, rowIdsIn, segmentLine, stepsOf, windowItems, type ProcWindow } from "./turn-digest.js";
+import { activeLine, activityLine, currentTurnByTarget, digestTurn, procWindowsOf, rowIdsIn, rowItems, segmentLine, stepsOf, windowItems, type ProcWindow } from "./turn-digest.js";
 import { boardCardsOf, debtsOf, enrichBoard, enrichCards, lateOracle, msgDecorator, type TurnReader } from "./duty-enrich.js";
 import { dutyGraphOf } from "./duty-graph.js";
 import { foldWebPairs, mergedHistory } from "./web-pair.js";
@@ -1154,8 +1154,9 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
 
   /** 一轮的步骤时间线 (右栏「过程」模式): 结构化数据, 不是 HTML —— 每步一行由前端画, 正文点开才去 /api/tool 取。
    *  `live` = 这一轮还没收口 (前端据此继续轮询)。 */
-  const stepsJson = (r: TurnDetailRecord, win?: { from: number; to?: number }) => {
-    // from / to = 只取这一段 (chat detail 的独立过程块, 窗口见 procWindowsOf); 不给 = 整轮。
+  const stepsJson = (r: TurnDetailRecord, win?: { from: number; to?: number }, row?: string) => {
+    // row = 只取写下这一行 (气泡) 的那次调用 (气泡右下角的工具标记); from / to = 只取这一段 (chat detail 的独立过程块, 窗口见 procWindowsOf); 都不给 = 整轮。
+    if (row) { const items = rowItems(r.items, row); return { ok: true, turn: r.id, steps: stepsOf(items, !r.closed), line: segmentLine(items), live: !r.closed, row }; }
     const items = win ? windowItems(r.items, win.from, win.to) : r.items;
     return { ok: true, turn: r.id, steps: stepsOf(items, !r.closed), line: win ? segmentLine(items) : activityLine(digestTurn(r.items)), live: !r.closed, ...(win ? { seg: true } : {}) };
   };
@@ -1181,7 +1182,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     }
     const r = store.get(url.searchParams.get("turn") ?? "");
     if (!r || !isTurn(r) || !sees(ticket)(r)) { json(res, 404, { ok: false, error: "未找到这一轮" }); return; }
-    json(res, 200, stepsJson(r, winOf(url)));
+    json(res, 200, stepsJson(r, winOf(url), url.searchParams.get("row") || undefined));
   });
 
   /** 完整上下文历史: role 的某个会话 transcript 的连续时间线。

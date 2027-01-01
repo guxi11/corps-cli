@@ -1,6 +1,6 @@
 // 过程摘要: 调用数 / 改了哪些文件 / commit / 已推 / 耗时 / 此刻在做什么。
 import assert from "node:assert/strict";
-import { activeLine, activityLine, bashSummary, stripLead, digestLine, digestTurn, isRoomTool, kindOfTool, liveLineOf, procWindowsOf, rowIdsIn, segmentLine, segmentsOf, windowItems, shortPath, stepsOf } from "../src/shared/turn-digest.js";
+import { activeLine, activityLine, bashSummary, stripLead, digestLine, digestTurn, isRoomTool, kindOfTool, liveLineOf, procWindowsOf, rowIdsIn, rowItems, segmentLine, segmentsOf, windowItems, shortPath, stepsOf } from "../src/shared/turn-digest.js";
 import type { TurnItem } from "../src/shared/detail-store.js";
 
 let n = 0;
@@ -194,6 +194,11 @@ assert.equal(kindOfTool("mcp__corps__delegate"), "dispatch"); assert.equal(kindO
   ];
   const segs = segmentsOf(turn);
   assert.deepEqual(segs.map((g) => [g.rows, g.items.filter((i) => i.t !== "tool_result").length]), [[["aaaa0001.2"], 2], [["aaaa0001.3"], 3], [[], 2]], "三段: 开工之前 / 做完之前 / 收尾");
+  // 气泡右下角的工具标记: 写下某一行的那次调用 + 回包; 认不出的行 = 空。
+  const raw = rowItems(turn, "aaaa0001.3");
+  assert.deepEqual(raw.map((i) => i.t), ["tool_use", "tool_result"], "只有写下这一行的那次调用与回包");
+  assert.deepEqual(stepsOf(raw, false).map((s) => s.name), ["chat_reply"]);
+  assert.deepEqual(rowItems(turn, "zzzz0000.1"), [], "认不出的行");
   // 时间窗: 每段 [首项时刻, 结束它的那次发话调用) —— 最后一段开口; 窗里的发话调用 (气泡本身) 不进。
   const ws = procWindowsOf(turn);
   assert.deepEqual(ws.map((w) => [w.from, w.to, w.line]), [[1, 3, "1 步 · 读 1"], [4, 7, "3 步 · 改 1 (x.ts) · 跑 2"], [8, undefined, "1 步 · 跑 1"]], "一段一窗");

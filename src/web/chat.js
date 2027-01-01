@@ -4421,7 +4421,7 @@
     if (d.state === 'err') return '<div class="rv-none">' + esc(d.err) + '</div>';
     if (d.state === 'pending') return '<div class="rv-none">' + esc(d.why || '正在向服务端取这一轮的步骤…') + '</div>';
     var steps = d.steps || [];
-    var none = d.seg ? '这一段没有过程。' : d.live ? '这一轮还没有工具调用。' : '这一轮没有工具调用 (只有对话)。';
+    var none = d.row ? '没认出写下这条消息的那次调用。' : d.seg ? '这一段没有过程。' : d.live ? '这一轮还没有工具调用。' : '这一轮没有工具调用 (只有对话)。';
     return '<div class="px-sum">' + ipSum(d) + '</div>' +
       (steps.length ? '<ol class="px-steps">' + steps.map(stepHTML).join('') + '</ol>' : '<div class="rv-none">' + none + '</div>');
   };
@@ -4616,12 +4616,27 @@
   liveEl.className = 'rv-live'; liveEl.hidden = true;
   // 独立的过程块 (key = w:<turn>:<from> 一段 / t:<首轮 turn id> 老的整轮块): 不在任何 .rv-msg 里。
   var ipTurnBlk = function (key) { return inner.querySelector('.rv-tproc[data-ip="' + cssEsc(key) + '"]'); };
+  // 气泡的原始调用 (key = r:<行 id>): 挂在那条消息里, 气泡之后。
+  var isRowKey = function (key) { return /^r:/.test(key); };
+  var ipRowMsg = function (key) { return inner.querySelector('.rv-msg[data-id="' + cssEsc(String(key).slice(2)) + '"]'); };
+  var ipAnchor = function (key) { return isRowKey(key) ? ipRowMsg(key) : isBlkKey(key) ? ipTurnBlk(key) : null; };
   // host = 步骤清单的容器: 「正在」的在 liveEl 里, 过程块的在 .rv-tproc 里。没有就建。
   var ipHost = function (key) {
     if (/^live:/.test(key)) {
       var h = liveEl.querySelector('.rv-inproc[data-ip="' + cssEsc(key) + '"]');
       if (!h) { h = document.createElement('div'); h.className = 'rv-inproc'; h.setAttribute('data-ip', key); liveEl.appendChild(h); }
       return h;
+    }
+    if (isRowKey(key)) {
+      var art = ipRowMsg(key), bubs = art && art.querySelectorAll('.rv-bub');
+      if (!art) return null;
+      var rh = art.querySelector('.rv-inproc.rv-rc');
+      if (!rh) {
+        rh = document.createElement('div'); rh.className = 'rv-inproc rv-rc'; rh.setAttribute('data-ip', key);
+        var at = bubs.length ? bubs[bubs.length - 1] : null;
+        if (at) at.parentNode.insertBefore(rh, at.nextSibling); else (art.querySelector('.rv-body') || art).appendChild(rh);
+      }
+      return rh;
     }
     var blk = isBlkKey(key) && ipTurnBlk(key);
     if (!blk) return null;
@@ -4676,7 +4691,7 @@
   };
   var apiSteps = function (o, i) {
     var turn = o.turns ? o.turns[i || 0] : o.turn;
-    var q = o.uid ? { uid: o.uid } : o.from !== undefined ? { turn: turn, from: o.from, to: o.to === undefined ? '' : o.to } : { turn: turn };
+    var q = o.uid ? { uid: o.uid } : o.row ? { turn: turn, row: o.row } : o.from !== undefined ? { turn: turn, from: o.from, to: o.to === undefined ? '' : o.to } : { turn: turn };
     return api('api/steps', q).catch(function () { return { ok: false, error: '取不到这一轮' }; });
   };
   var ipFetch = function (key) {
@@ -4710,7 +4725,11 @@
         if (!o.uid) IP.data[key] = { state: 'err', err: r.error || '取不到这一轮', steps: [] };
         else if (r.why === 'idle' && d && d.state === 'ok') IP.data[key] = Object.assign({}, d, { live: false, line: d.steps.length + ' 步 · 已结束' });   // 看着看着这一轮收口了: 定格已有步骤
         else IP.data[key] = { state: 'pending', why: r.error || '', steps: [] };
-      } else IP.data[key] = { state: 'ok', turn: r.turn, steps: r.steps, line: r.line, live: r.live, seg: !!r.seg };
+      } else {
+        // 气泡的原始调用: 就这一步, 取到就直接摊开 Input / Output (人点标记就是要看原文)。
+        if (o.row) (r.steps || []).forEach(function (s) { if (PX.open[s.id] === undefined) PX.open[s.id] = true; });
+        IP.data[key] = { state: 'ok', turn: r.turn, steps: r.steps, line: r.line, live: r.live, seg: !!r.seg, row: !!o.row };
+      }
       ipRender(key);
       if (!(IP.data[key] && IP.data[key].live)) drawTyping();
     });
@@ -4722,7 +4741,13 @@
     if (!keys.length) { clearInterval(IP.timer); IP.timer = 0; }
   };
   var ipSync = function (key) {
-    var on = !!IP.open[key], blk = isBlkKey(key) && ipTurnBlk(key);
+    var on = !!IP.open[key];
+    if (isRowKey(key)) {
+      var rb = ipRowMsg(key), tc = rb && rb.querySelector('.rv-tcall');
+      if (tc) { tc.classList.toggle('on', on); tc.setAttribute('aria-expanded', on ? 'true' : 'false'); }
+      return;
+    }
+    var blk = isBlkKey(key) && ipTurnBlk(key);
     if (!blk) return;
     blk.classList.toggle('open', on);
     var tb = blk.querySelector('.rv-tproc-bar');
@@ -4743,7 +4768,7 @@
     delete IP.closed[key];
     ipRender(key); ipSync(key); ipFetch(key); drawTyping();
     if (!IP.timer) IP.timer = setInterval(ipTick, 4000);
-    var art = isBlkKey(key) ? ipTurnBlk(key) : null;
+    var art = ipAnchor(key);
     if (art) requestAnimationFrame(function () { art.scrollIntoView({ block: 'nearest' }); });
   };
   var ipClick = function (e) {
@@ -4825,7 +4850,7 @@
       if (!IP.open[blk.getAttribute('data-ip')]) { blk.classList.remove('open'); var tb = blk.querySelector('.rv-tproc-bar'); if (tb) tb.setAttribute('aria-expanded', 'false'); }
     });
     Object.keys(IP.open).filter(function (k) { return !/^live:/.test(k); }).forEach(function (k) {
-      if (!ipTurnBlk(k)) { delete IP.open[k]; delete IP.data[k]; return; }
+      if (!ipAnchor(k)) { delete IP.open[k]; delete IP.data[k]; return; }
       ipRender(k); ipSync(k);
     });
     // 执行中的轮 (全部记录里还在跑的那一轮): 过程块默认摊开, 随 4s 轮询经 /api/steps 实时刷新; 人手动收起过的不再强开。
@@ -5212,6 +5237,11 @@
     if (a2 && aTop !== null) thread.scrollTop += a2.getBoundingClientRect().top - aTop;   // 点的那一行留在原来的高度
     flipPlay(snap);
   };
+  var TC_SVG = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M10.6 1.6a3.6 3.6 0 0 0-3.3 4.9L2 11.8a1.4 1.4 0 0 0 2 2l5.3-5.3a3.6 3.6 0 0 0 4.9-3.3l-2.1 2.1-2-.5-.5-2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+  var tcallBtn = function (m) {
+    var on = !!IP.open['r:' + m.id];
+    return '<button type="button" class="rv-tcall' + (on ? ' on' : '') + '" data-turn="' + esc(m.turn) + '" aria-expanded="' + (on ? 'true' : 'false') + '" title="看写下这条消息的那次工具调用 (原文)" aria-label="看这条消息的原始工具调用">' + TC_SVG + '</button>';
+  };
   var msgHTML = function (m, ctx, cont, prevSrc) {
     if (isSysNotice(m)) return noteHTML(sysNoteOf(m, ctx));
     var author = nodeIdOf(m.author);
@@ -5238,6 +5268,8 @@
     var v = D.verdicts && D.verdicts[m.id];
     var verdict = v ? '<div class="rv-verdict">感知 → ' + esc((v.toNames || []).join(', ')) + (v.why ? ' · ' + esc(v.why) : '') + '</div>' : '';
     var bub = quotedHTML(m) + (hand ? handoffHTML(m) : (bubbleHTML(m, { noQuote: prog }) || (m.quoted && m.quoted.length ? '' : '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>')));
+    // 当前 member 自己的气泡 = 它的一次工具调用 (chat_reply / chat_say …): 气泡右下角一枚工具标记, 点开看这次调用的原文。
+    if (cur && me && m.turn && m.author.kind === 'wizard' && !hand && /<\/div>$/.test(bub)) bub = bub.replace(/<\/div>$/, tcallBtn(m) + '</div>');
     return '<article class="rv-msg wb ' + (me ? 'me' : 'them') + ' k-' + esc(m.kind) + (prog ? ' st-prog' : '') + (needSt(m) === 'need' ? ' st-need' : '') + (m.status === 'error' ? ' st-err' : '') + (hand ? ' hand' : '') + (cont ? ' cont' : '') + (m.author && (m.author.kind === 'system' || m.author.kind === 'daemon') ? ' by-sys' : '') + '" data-id="' + esc(m.id) + '"' + (m.turn ? ' data-turn="' + esc(m.turn) + '"' : '') + (m.room ? ' data-hl-room="' + esc(m.room) + '"' : '') + (hlSysMsg(m) ? ' data-hl-sys="1"' : '') + '>' +
       '<div class="rv-avc">' + (cont ? '' : avatarHTML(m.author, m.authorName, author)) + '</div>' +
       '<div class="rv-body">' + (cont ? tools : head) +
@@ -7573,6 +7605,12 @@
     if (tpb) {
       var blk = tpb.closest('.rv-tproc'), k = blk && blk.getAttribute('data-ip');
       if (k) { if (IP.open[k]) ipToggle(k); else ipToggle(k, blkOpt(blk)); }
+      return;
+    }
+    var tcb = t.closest('.rv-tcall');
+    if (tcb) {
+      var tm = tcb.closest('.rv-msg'), tk = tm && 'r:' + tm.getAttribute('data-id');
+      if (tk) { if (IP.open[tk]) ipToggle(tk); else ipToggle(tk, { turn: tcb.getAttribute('data-turn'), row: tk.slice(2) }); }
       return;
     }
     var pv = t.closest('.rv-pov');

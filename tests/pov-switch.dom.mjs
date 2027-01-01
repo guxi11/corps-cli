@@ -82,13 +82,14 @@ try {
     const seq = [...document.querySelectorAll(".rv-msg[data-id], .rv-wproc")].map((e) => e.classList.contains("rv-wproc") ? "P:" + e.getAttribute("data-turn") : "M:" + e.getAttribute("data-id"));
     const btn = (id, cls) => !!document.querySelector('.rv-msg[data-id="' + id + '"] .rv-hd .rv-pov.' + cls);
     return { a: side(ma), b: side(mb), seq, goA: btn(ma, "go"), goB: btn(mb, "go"), backA: btn(ma, "back"), backB: btn(mb, "back"),
-      chips: document.querySelectorAll(".rv-msg .rv-dg, .rv-msg .rv-open").length, role: new URL(location.href).searchParams.get("role") };
+      chips: document.querySelectorAll(".rv-msg .rv-dg, .rv-msg .rv-open").length, tcA: !!document.querySelector('.rv-msg[data-id="' + ma + '"] .rv-bub .rv-tcall'), tcB: !!document.querySelector('.rv-msg[data-id="' + mb + '"] .rv-bub .rv-tcall'), role: new URL(location.href).searchParams.get("role") };
   }, [MA, MB]);
 
   // A: 视角 = alice: 只有 alice 的过程块 (插在它那句之前), bob 的话只是输入 —— 不带过程; 气泡上没有过程入口。
   const v0 = await view();
   assert.deepEqual([v0.a, v0.b], ["me", "them"], "alice 的视角: 它的话在右: " + JSON.stringify(v0));
   assert.equal(v0.chips, 0, "气泡上没有过程入口");
+  assert.ok(v0.tcA && !v0.tcB, "只有当前 member (alice) 的气泡带工具标记 (它的 chat_say), bob 的只是输入: " + JSON.stringify(v0));
   assert.deepEqual(v0.seq.filter((x) => x.startsWith("P:")), ["P:tA"], "只画当前 member 的过程: " + JSON.stringify(v0.seq));
   assert.equal(v0.seq[v0.seq.indexOf("M:" + MA) - 1], "P:tA", "B: 过程块独立插在它那句之前 (不在气泡里): " + JSON.stringify(v0.seq));
   assert.ok(v0.goB && !v0.goA && !v0.backA, "C: 左侧 bob 的消息头上有 →, 右侧没有可退的 ←: " + JSON.stringify(v0));
@@ -99,6 +100,7 @@ try {
   const v1 = await view();
   assert.deepEqual([v1.a, v1.b], ["them", "me"], "bob 的视角: 它的话换到右边: " + JSON.stringify(v1));
   assert.deepEqual(v1.seq.filter((x) => x.startsWith("P:")), ["P:tB"], "过程块换成 bob 的: " + JSON.stringify(v1.seq));
+  assert.ok(v1.tcB && !v1.tcA, "工具标记跟着换到 bob 的气泡: " + JSON.stringify(v1));
   assert.ok(v1.role === RB || v1.role === "uid:" + B, "URL 的视角跟着换: " + v1.role);
   assert.ok(v1.backB && v1.goA, "右侧 bob 的消息头上有 ← (切回), 左侧 alice 的消息头上有 →: " + JSON.stringify(v1));
   await page.click('.rv-wproc[data-turn="tB"] .rv-tproc-bar');
