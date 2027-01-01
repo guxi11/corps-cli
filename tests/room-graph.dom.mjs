@@ -2156,6 +2156,50 @@ try {
     globalThis.__extraRooms = []; globalThis.__tree = undefined; globalThis.__treeTotal = undefined;
   }
 
+  // ── 等人回话的等待边是红的 (z 2027-01-01): 成员 need 了提问的人 → 树里补一行那个人 (人自己的头像: 首字 + 金底圆, 不是 👤), 红线 + 红箭头指向它;
+  //    成员 chat_ask 的人 (人持有的子行) 同样红。顶层行自己仍不画箭头。
+  {
+    const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
+    const H1 = "dm:hn1", H2 = "dm:hn2";
+    globalThis.__extraRooms = [[H1, A], [H2, B]].map(([id, h], i) => roomFact(id, "wecom-dm", [
+      { who: who("wizard", h), name: h === A ? "alice" : "bob", via: "founder", since: 7, ord: 1, host: true },
+      { who: who("human", "U1"), name: "张三", via: "inbound", since: 8, ord: 2, host: false },
+    ], who("wizard", h), T0 + 100 + i));
+    const nd = (card, children = []) => ({ card, children, summary: card.blocker, descendants: children.length, closed: 0 });
+    globalThis.__tree = [
+      nd({ key: "hn-r1", msg: "hn-r1", room: H1, holder: who("wizard", A), holderName: "alice", asker: who("human", "U1"), askerName: "张三", title: "要人拍板", openedAt: T0, blocker: "human", idleMs: 60000 }),
+      nd({ key: "hn-r2", msg: "hn-r2", room: H2, holder: who("wizard", B), holderName: "bob", asker: who("wizard", A), askerName: "alice", title: "问人", openedAt: T0, blocker: "peer" }, [
+        nd({ key: "hn-k2", msg: "hn-k2", room: H2, holder: who("human", "U1"), holderName: "张三", asker: who("wizard", B), askerName: "bob", title: "选哪个", openedAt: T0, blocker: "human", idleMs: 60000 }),
+      ]),
+    ];
+    const pg = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errs = [];
+    pg.on("pageerror", (e) => errs.push(String(e)));
+    await pg.goto(base + "/role?id=t-ticket&room=", { waitUntil: "load" });
+    await pg.addStyleTag({ content: css });
+    await pg.waitForSelector('.rv-list .ci.kid[data-room="' + H2 + '"]', { timeout: 8000 });
+    const L = await pg.evaluate(([h1, h2]) => {
+      const bad = (() => { const p = document.createElement("i"); p.style.color = "var(--st-bad)"; document.body.appendChild(p); const c = getComputedStyle(p).color; p.remove(); return c; })();
+      const kidOf = (r) => document.querySelector('.rv-list .ci.kid[data-room="' + r + '"]'), top = (r) => document.querySelector('.rv-list .ci.top[data-room="' + r + '"]');
+      const edge = (t, k) => { const av = k.querySelector(":scope > .av"), aw = k.querySelector(".tr .aw"), g = getComputedStyle(k.querySelector(".tr .g.own")), st = t.querySelector(".tr .g.stub");
+        return { av: av.textContent, avCls: av.className, avBg: getComputedStyle(av).backgroundColor, radius: getComputedStyle(av).borderRadius, awaited: k.getAttribute("data-awaited"), aw: !!aw && aw.classList.contains("r"),
+          awColor: aw && getComputedStyle(aw).borderLeftColor, line: [g.borderLeftColor, g.borderBottomColor, st && getComputedStyle(st).backgroundColor].every((c) => c === bad), topAw: !!t.querySelector(".tr .aw"),
+          done: !!k.querySelector(".ci-done"), nm: (k.querySelector(".ci-mem") || {}).textContent };
+      };
+      return { bad, need: edge(top(h1), kidOf(h1)), ask: edge(top(h2), kidOf(h2)), needKids: document.querySelectorAll('.rv-list .ci.kid[data-room="' + h1 + '"]').length };
+    }, [H1, H2]);
+    for (const k of ["need", "ask"]) {
+      const e = L[k];
+      assert.ok(e.av === "张" && /\bav-h\b/.test(e.avCls) && e.radius === "50%" && e.avBg !== "rgba(0, 0, 0, 0)", k + ": 人行用那个人自己的头像 (首字 + 金底圆), 不是 👤: " + JSON.stringify(e));
+      assert.ok(e.awaited === "1" && e.aw && e.awColor === L.bad && e.line && !e.topAw, k + ": 红线 + 红箭头指向人, 顶层自己不画箭头: " + JSON.stringify(e));
+    }
+    assert.ok(L.needKids === 1 && L.need.nm === "张三" && !L.need.done, "need 提问人 → 树里补一行那个人 (只一行, 不带完成勾子): " + JSON.stringify(L));
+    assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join("; "));
+    if (process.env.CORPS_TEST_SHOT) await pg.screenshot({ path: process.env.CORPS_TEST_SHOT + "/human-wait.png", clip: { x: 0, y: 0, width: 460, height: 420 } });
+    await pg.close();
+    globalThis.__extraRooms = []; globalThis.__tree = undefined;
+  }
+
   // ── 成员空闲时 chatitem 第二行不显示「正在 …」, 而是 room 最后一条消息 (z 2026-12-31: corps-76 已 idle 仍挂着「正在 Bash …」)。
   //    根因: 卡片详情缓存 (localStorage) 里的旧 live 在服务端不再给 live 后没清, d.at 随 dg 每拍刷新, 被 tgApplyDetail 当新鲜的贴回去。
   {

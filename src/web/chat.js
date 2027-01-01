@@ -2456,6 +2456,19 @@
     };
     return under('').reduce(function (a, hk) { return a.concat(nodesOf(hk)); }, []);
   };
+  // 在等人回话 (need 了提问的人: 卡的 blocker human、持有人是成员、提问方是人): 那个人本来不在侧栏 —— 给它补一行「人」子行 (ask), 红色等待边指向它。
+  // 同一个人只补一行; 它已是这一层的持有人行 (成员 chat_ask 过它) 就不补。rooms 留空: 未读 / 已读都记在持有人那一行, 人行不重复计。
+  var askRowsOf = function (cards, path, depth, kids) {
+    var seen = {};
+    kids.forEach(function (k) { if (k.holder && k.holder.kind === 'human') seen[k.holder.id] = 1; });
+    return cards.filter(function (c) { return !cardDone(c) && c.blocker === 'human' && c.holder && c.holder.kind === 'wizard' && c.asker && c.asker.kind === 'human'; }).reduce(function (a, c) {
+      if (seen[c.asker.id]) return a;
+      seen[c.asker.id] = 1;
+      var rm = roomById(c.room);
+      return a.concat([{ key: path + '>ask:' + c.asker.id, depth: Math.min(depth, 2), holder: c.asker, name: c.askerName || '', node: null, room: c.room, title: c.title || c.summary || '',
+        ownBk: '', ask: true, rooms: [], ck: [], kids: [], at: rm && rm.last ? rm.last.at : c.openedAt || 0, bk: 'human', st: 'run', idle: 0, late: false, live: null, dg: '' }]);
+    }, []);
+  };
   // 一组并列的子 duty (同一父下) → 成员行: 按处理人合并, 一位一行; 标题 = 最早那张卡的标题 (领主首次派的话); 它们各自派出去的活是下一层。
   var kidsOf = function (ns, depth, path) {
     var order = [], by = {};
@@ -2472,7 +2485,7 @@
       var at = grp.reduce(function (m, n) { var rm = roomById(n.card.room); return Math.max(m, n.card.closedAt || n.card.openedAt || 0, rm && rm.last ? rm.last.at : 0); }, 0);
       var ownBk = grp.reduce(function (a, n) { return bkWorst(a, n.card.blocker); }, '');   // 自己卡在哪 (只看本组卡, 不含下游): 等待箭头读它
       return Object.assign({ key: key, depth: Math.min(depth, 2), holder: c.holder, name: c.holderName || '', node: holderNode(c.holder), room: c.room, title: c.title || c.summary || '',
-        ownBk: ownBk, rooms: grp.map(function (n) { return n.card.room; }), ck: grp.map(function (n) { return n.card.key; }), kids: kids, at: at }, fx);
+        ownBk: ownBk, rooms: grp.map(function (n) { return n.card.room; }), ck: grp.map(function (n) { return n.card.key; }), kids: kids.concat(askRowsOf(grp.map(function (n) { return n.card; }), key, depth + 1, kids)), at: at }, fx);
     });
   };
   var allRooms = function (t) { return [t.room].concat(t.rooms || [], (t.kids || []).reduce(function (a, k) { return a.concat(allRooms(k)); }, [])); };
@@ -2550,7 +2563,8 @@
       var own = g.roots.filter(function (r) { return rest.indexOf(r) < 0; });
       var kids = kidsOf(soleHolders(own.reduce(function (a, r) { return a.concat(r.children); }, []).concat(g.moved, rest)), 1, g.room);
       var ownBk = own.reduce(function (a, r) { return bkWorst(a, r.card.blocker); }, '');
-      return Object.assign({ key: g.room, depth: 0, room: g.room, rooms: [], ck: g.roots.map(function (r) { return r.card.key; }), kids: kids, holder: holder, node: holderNode(holder), ownBk: ownBk },
+      var asks = askRowsOf(own.map(function (r) { return r.card; }), g.room, 1, kids);
+      return Object.assign({ key: g.room, depth: 0, room: g.room, rooms: [], ck: g.roots.map(function (r) { return r.card.key; }), kids: kids.concat(asks), holder: holder, node: holderNode(holder), ownBk: ownBk },
         factsOf(g.roots.map(function (r) { return r.card; }), kids));
     }).filter(function (t) {
       var seen = allRooms(t).filter(function (id) { return byId[id]; });
@@ -2610,23 +2624,25 @@
   // 祖先层: 还有兄弟 → 竖线贯穿本行; 自己这层: 竖线到行中 (最后一个) 或贯穿 (后面还有), 再拐一道横线指向头像。线只画在行的左内边距里, 不占布局。
   // stub = 本行自己带着展开的下游: 在头像下面接一小段竖线 (x = 自己头像中线), 把父行和第一个子行连上。
   // w = 等待边 (rows 算好): wb[j] = 第 j 层的竖线在本行以下是否还通向被等的行; up = 自己这层竖线的上半段 (到拐角) 是否在等待路径上;
-  // self = 本行就是被等方 (拐角横线变黄, 末端一枚指向头像的箭头); stub = 本行自己在等它展开的下游 (头像下那段竖线变黄)。
-  // 颜色只分段换 (wu 上半 / wd 下半 / wh 横线, chat.css), 线的形状不变。
+  // self = 本行就是被等方 (拐角横线变色, 末端一枚指向头像的箭头); stub = 本行自己在等它展开的下游 (头像下那段竖线变色)。
+  // 每段的值是等待的种类: 'p' 等同伴 (黄: wu 上半 / wd 下半 / wh 横线) · 'h' 等人回话 (红: ru / rd / rh, 箭头 .aw.r) · '' 不在等待路径上; 一段同时通向两种时取红 (rows 的 worstFrom)。
+  // 颜色只分段换 (chat.css), 线的形状不变。
   var treeGuides = function (g, stub, w) {
     g = g || []; w = w || {};
     var wb = w.wb || [];
+    var seg = function (k, part) { return k ? ' ' + (k === 'h' ? 'r' : 'w') + part : ''; };
     var lines = g.map(function (more, j) {
       var own = j === g.length - 1;
-      var cls = own ? 'g own' + (more ? ' f' : '') + (w.up ? ' wu' : '') + (wb[j] ? ' wd' : '') + (w.self ? ' wh' : '')
-        : more ? 'g f' + (wb[j] ? ' wu wd' : '') : '';
+      var cls = own ? 'g own' + (more ? ' f' : '') + seg(w.up, 'u') + seg(wb[j], 'd') + seg(w.self, 'h')
+        : more ? 'g f' + seg(wb[j], 'u') + seg(wb[j], 'd') : '';
       return cls ? '<i class="' + cls + '" style="--j:' + j + '"></i>' : '';
-    }).join('') + (stub ? '<i class="g stub' + (w.stub ? ' wd' : '') + '" style="--j:' + g.length + '"></i>' : '') +
-      (w.self && g.length ? '<i class="aw" style="--j:' + (g.length - 1) + '"></i>' : '');
+    }).join('') + (stub ? '<i class="g stub' + seg(w.stub, 'd') + '" style="--j:' + g.length + '"></i>' : '') +
+      (w.self && g.length ? '<i class="aw' + (w.self === 'h' ? ' r' : '') + '" style="--j:' + (g.length - 1) + '"></i>' : '');
     return lines ? '<span class="tr" aria-hidden="true">' + lines + '</span>' : '';
   };
   var itemHTML = function (t, isTop, meta, isSel, guides, wait) {
     var r = roomById(t.room), uid = t.holder && t.holder.kind === 'wizard' ? t.holder.id : '';
-    var un = (r ? unreadOf(r, uid) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x, uid) : 0); }, 0);
+    var un = t.ask ? 0 : (r ? unreadOf(r, uid) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x, uid) : 0); }, 0);
     var f = t.kids.length ? { key: t.key, open: tgOpen(t), kids: kidCount(t) } : null;
     if (f && !f.open) un += kidUnread(t);   // 收起时下游的未读并到这一行上
     if (isTop) S.unAcc = (S.unAcc || 0) + un;
@@ -2660,9 +2676,10 @@
       var rm = roomById(t.room), lastp = rm && rm.last ? lastPv(rm.last) : '';
       // 子会话 chat item 同样: 显式 room 名优先, 没起名才回落到 duty 标题。
       title = (rm && rm.title) || t.title || '(没有标题)';
-      var mf = t.holder && t.holder.kind === 'human' ? null : meFaceOf(node);
-      // 领主副本 (node.steward: 领主 class 的分身) = 领地 avatar (terrAvatarHTML); 执行者 / 人 / me 分身保持原样 (emoji 浅底 / 金底)。
-      av = isLordNode(node) && !(t.holder && t.holder.kind === 'human') ? terrAvatarHTML(node, narrow() ? 32 : 28, 'av mem') : '<span class="av mem' + (mf ? ' av-me' : '') + '" aria-hidden="true">' + esc(mf ? mf.ch : t.holder && t.holder.kind === 'human' ? '👤' : (node && node.label) || WZ.tierEmoji()) + '</span>';
+      var human = !!(t.holder && t.holder.kind === 'human'), mf = human ? null : meFaceOf(node);
+      var hch = human ? Array.from(safeName(t.name || W.names[t.holder.id] || t.holder.id || '?').replace(/^[.@]/, ''))[0] || '?' : '';
+      // 领主副本 (node.steward: 领主 class 的分身) = 领地 avatar (terrAvatarHTML); 人 = 它自己的头像 (名字首字 + 人的金底圆, 同消息行 avatarHTML); 执行者 / me 分身保持原样 (emoji 浅底 / 金底)。
+      av = isLordNode(node) && !human ? terrAvatarHTML(node, narrow() ? 32 : 28, 'av mem') : '<span class="av mem' + (mf ? ' av-me' : human ? ' av-h' : '') + '" aria-hidden="true">' + esc(mf ? mf.ch : human ? hch.toUpperCase() : (node && node.label) || WZ.tierEmoji()) + '</span>';
       // 成员行同一个读法: 「成员：标题」(标题 = 领主首次派给 ta 的那句话, 本来就是这件事的一句话; 点它开这件事所在的 room), 第二行同顶层: 始终是这个 room 最后一条消息。
       var kn = safeName(t.name || (node && node.name) || '');
       memName = kn;
@@ -2678,7 +2695,7 @@
     // 详情区标题照抄选中 item 的标题 (成员：summary), 记下这里算好的文案与对应 room 供 renderRoom / renderWizard 用。
     if (meta) meta[t.key] = { key: t.key, room: t.room, role: (t.node && t.node.target) || '', mem: memName, topic: title, top: !!isTop };
     // 已标记完成 / 未标记都是同一枚勾子, 悬停行才显. 状态随 chatDone 走, 点勾子取消 / 标记后重新渲染即回显。
-    var dkey = doneKeyOf(t, isTop);
+    var dkey = t.ask ? '' : doneKeyOf(t, isTop);
     var doneOn = chatDone(dkey);
     var pinOn = isTop && chatPinned(t.room);
     // 置顶 + 完成勾子所有顶层对话行都显示 (任何状态都能标记完成 / 置顶)。
@@ -2974,16 +2991,23 @@
     // 露出来的顶层里, 根不在已加载页的对话: 按 room 补树 (筛选按树的状态判, 所以问的是整个 fresh, 不只是当前档命中的)。
     tgEnsureRooms(pinned.concat(fresh, S.staleOpen ? stale : [], S.lf === 'completed' ? doneTops : []).map(function (t) { return t.room; }));
     var its = {}, keys = [], meta = {}, collected = [];
-    // 等待边 = 等待方 → 被等方, 都在侧栏里才画: 这一行自己在等同伴 (ownBk peer: 不在跑、派出的子活还开着) → 它展开着的、仍开着的成员行。
-    // wb / me 见 treeGuides; 被等方折叠 / 不在树里 (人、审批卡、你) 不画线, 只留 title / data-await。
+    // 等待边 = 等待方 → 被等方, 都在侧栏里才画: 这一行自己在等同伴 (ownBk peer: 不在跑、派出的子活还开着) → 它展开着的、仍开着的成员行 (黄);
+    // 等的是人 —— 它 chat_ask 的人 (人持有的子行) 或它 need 了的提问人 (askRowsOf 补的人行) —— 边是红的。
+    // wb / me 见 treeGuides; 被等方折叠 / 不在树里 (审批卡、你) 不画线, 只留 title / data-await。
+    var waitKind = function (t, k) {
+      if (k.st !== 'run') return '';
+      if (k.ask) return 'h';
+      if (k.holder && k.holder.kind === 'human') return t.ownBk === 'peer' || t.ownBk === 'human' ? 'h' : '';
+      return t.ownBk === 'peer' ? 'p' : '';
+    };
     var rows = function (t, isTop, guides, wb, me) {
       var kids = t.kids.length && tgOpen(t) ? t.kids : [];
-      var waited = kids.map(function (k) { return t.ownBk === 'peer' && k.st === 'run'; });
-      var anyFrom = function (i) { return waited.slice(i).indexOf(true) >= 0; };
-      collected.push({ t: t, isTop: isTop, guides: guides, wait: { wb: wb || [], up: !!(me && me.up), self: !!(me && me.self), stub: anyFrom(0) } });
+      var waited = kids.map(function (k) { return waitKind(t, k); });
+      var worstFrom = function (i) { var ks = waited.slice(i); return ks.indexOf('h') >= 0 ? 'h' : ks.indexOf('p') >= 0 ? 'p' : ''; };
+      collected.push({ t: t, isTop: isTop, guides: guides, wait: { wb: wb || [], up: (me && me.up) || '', self: (me && me.self) || '', stub: worstFrom(0) } });
       if (!kids.length) return [t];
       return [t].concat(kids.reduce(function (a, k, i) {
-        return a.concat(rows(k, false, (guides || []).concat([i < kids.length - 1]), (wb || []).concat([anyFrom(i + 1)]), { up: anyFrom(i), self: waited[i] }));
+        return a.concat(rows(k, false, (guides || []).concat([i < kids.length - 1]), (wb || []).concat([worstFrom(i + 1)]), { up: worstFrom(i), self: waited[i] }));
       }, []));
     };
     var pinGroups = pinned.map(function (t) { return rows(t, true, []); });

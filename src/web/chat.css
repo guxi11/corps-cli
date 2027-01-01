@@ -1348,6 +1348,10 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .ci .tr .g.wu { --gu: var(--st-wait) }
 .ci .tr .g.wd { --gd: var(--st-wait) }
 .ci .tr .g.wh { --gh: var(--st-wait) }
+/* 等人回话 (成员 need / chat_ask 了某个人) 的等待边是红的: 同样三段, 箭头 .aw.r */
+.ci .tr .g.ru { --gu: var(--st-bad) }
+.ci .tr .g.rd { --gd: var(--st-bad) }
+.ci .tr .g.rh { --gh: var(--st-bad) }
 /* 折叠图标住在第一行、紧跟 room 名之后 (有下游的行才有) */
 .ci-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin: -5px 0; align-self: center; border-radius: 7px; color: var(--mute); cursor: pointer }
 .ci .l1 .t { flex: 0 1 auto }
@@ -1429,6 +1433,8 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .ci.top > .av.lord .tx { display: block }
 .ci.top > .av.lord .ln { display: block; white-space: nowrap }
 .ci.kid > .av.mem { width: 28px; height: 28px; border-radius: 8px; font-size: 16px }
+/* 人的子行 = 那个人自己的头像 (名字首字 + 人的金底圆), 同消息行 .av-h */
+.ci.kid > .av.mem.av-h { border-radius: 50%; background: var(--human); color: #fff; box-shadow: none; font-size: 13px; font-weight: 600 }
 /* 领主副本的领地 avatar (.tav, chat.js terrAvatarHTML): 与顶层 .av.lord 同一个样子 —— 领地名排字 (字号由 chat.js 内联) + 领地色底 (--lc), 白字; 尺寸沿用所在处的 .av / .av-x。
    .one = 小尺寸 (< 26px) 只放领地名首字。选择器带上各处原规则的前缀, 盖过它们的浅底 / inset 描边。 */
 .av.tav, .av-x.tav, .ci > .av.tav, .ci.kid > .av.mem.tav, .rolebar .id .av.tav, .sk-it > .av.tav { background: var(--lc); color: #fff; font-weight: 600; letter-spacing: -.03em; box-shadow: none; border: 0; box-sizing: border-box; padding: 3px; overflow: hidden; text-align: center; line-height: 1.05 }
@@ -1459,6 +1465,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
    x 按头像实际位置算 (.tr 往左伸出 --kid-ml, 头像在 --kid-ml + --pl), 窄屏改了 --pl 也跟着走。 */
 .ci .tr .aw { position: absolute; top: calc(var(--cy) - 4px); left: calc(var(--kid-ml, 30px) + var(--pl, 8px) - 7px); width: 0; height: 0;
   border-left: 6px solid var(--st-wait); border-top: 4px solid transparent; border-bottom: 4px solid transparent }
+.ci .tr .aw.r { border-left-color: var(--st-bad) }
 .ci.st-stale .t .nm { color: var(--mute); font-weight: 500 }
 .ci.st-stale > .av { opacity: .55; filter: grayscale(1) }
 .ci.st-stale .pv { color: #898b8e }
