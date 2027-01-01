@@ -5120,7 +5120,7 @@
     var x = RENAME_RE.exec(text);
     if (!x) return null;
     var from = x[1] === '(无名)' ? '' : x[1], to = x[2] === '(清空)' ? '' : x[2];
-    return { text: to ? '✏️ 改名为「' + to + '」' : '✏️ 清掉了 room 名', ctx: from ? '原名：' + from : '' };
+    return { to: to, text: to ? '✏️ 改名为「' + to + '」' : '✏️ 清掉了 room 名', ctx: from ? '原名：' + from : '' };
   };
   // 侧栏预览同一个读法 (预览服务端截到 80 字, 截掉了新名就只去头)。
   var lastPv = function (last) {
@@ -5130,9 +5130,11 @@
     var rn = renameNote(t);
     return rn ? rn.text : t;
   };
+  // 跨 room 视图 (ctx) 给系统行尾挂「 · room 显示名」; 改名后显示名就是新名, 与主文「改名为「新名」」重复 —— 相同时不挂。
   var sysNoteOf = function (m, ctx) {
     var text = String(m.text).trim().replace(SYS_HEAD_RE, ''), rn = renameNote(text);
-    return { id: m.id, note: 'sys' + (rn ? ' rename' : ''), text: rn ? rn.text : text, ctx: rn ? rn.ctx : '', room: m.room, roomLabel: ctx ? m.roomLabel : '', at: m.at };
+    var label = ctx && !(rn && rn.to && m.roomLabel === rn.to) ? m.roomLabel : '';
+    return { id: m.id, note: 'sys' + (rn ? ' rename' : ''), text: rn ? rn.text : text, ctx: rn ? rn.ctx : '', room: m.room, roomLabel: label, at: m.at };
   };
   var isSysNotice = function (m) { return m.kind === 'system' && isCorpsWho(m.author) && !/\n/.test(String(m.text || '').trim()); };
   var msgHTML = function (m, ctx, cont, noDg, prevSrc, opt) {

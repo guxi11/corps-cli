@@ -3393,10 +3393,11 @@ try {
       corpsm("rn2.1", 11, "[corps] ✏️ room 改名: (无名) → 新起的名"),
       corpsm("rn3.1", 12, "[corps] ✏️ room 改名: 旧名 → (清空)"),
       corpsm("rn4.1", 13, "[corps] 会话已结束"),
+      corpsm("rn5.1", 14, "[corps] ✏️ room 改名: 旧名 → 群G"),
     ];
     const pgS4 = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     await pgS4.goto(base + "/role?id=t-ticket&role=" + enc("chat:wrG#sam") + "&room=", { waitUntil: "load" });
-    await pgS4.waitForFunction(() => document.querySelectorAll("#thread-in .rv-sys").length === 4, null, { timeout: 8000 });
+    await pgS4.waitForFunction(() => document.querySelectorAll("#thread-in .rv-sys").length === 5, null, { timeout: 8000 });
     await pgS4.addStyleTag({ content: readFileSync(join(root, "src/web/chat.css"), "utf8") });
     const rn = await pgS4.evaluate(() => ["rn1.1", "rn2.1", "rn3.1", "rn4.1"].map((id) => {
       const e = document.querySelector('#thread-in .rv-sys[data-id="' + id + '"]'), c = e.querySelector(".rv-sys-ctx");
@@ -3408,6 +3409,9 @@ try {
     assert.deepEqual([rn[1].main, rn[1].ctx], ["✏️ 改名为「新起的名」", null], "原来无名: 不画灰框: " + JSON.stringify(rn[1]));
     assert.deepEqual([rn[2].main, rn[2].ctx], ["✏️ 清掉了 room 名", "原名：旧名"], "清名: " + JSON.stringify(rn[2]));
     assert.deepEqual([rn[3].main, rn[3].ctx, /rename/.test(rn[3].cls)], ["会话已结束", null, false], "其余系统行只去 [corps] 头: " + JSON.stringify(rn[3]));
+    // 改名后 room 显示名 = 新名: 跨 room 视图行尾的「 · room 名」与主文重复, 不挂; 其余行照挂
+    const rn5 = await pgS4.evaluate(() => ["rn5.1", "rn4.1"].map((id) => document.querySelector('#thread-in .rv-sys[data-id="' + id + '"] > span').textContent));
+    assert.deepEqual(rn5, ["✏️ 改名为「群G」", "会话已结束 · 群G"], "新名 = room 显示名时不重复挂: " + JSON.stringify(rn5));
     await pgS4.close();
     globalThis.__wizMsgs = undefined; globalThis.__extraNodes = [];
   }
