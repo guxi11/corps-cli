@@ -47,6 +47,9 @@ export interface NodeAttachDeps {
   write?: () => ((nodeId: string, f: Record<string, unknown>) => Record<string, unknown>) | undefined;
   /** 忙闲上报 (步骤 6 续; 附录 A.7): busy 帧 → ack (不带 re)。缺省 = 不认 (unknown-type)。 */
   busy?: (nodeId: string, f: Record<string, unknown>) => Record<string, unknown>;
+  /** 节点已撤销 (步骤 8; revoke 路由与 detach 帧同一处调): 中枢清它的远端成员 (离座 / 收 duty / 删记录) 与忙闲快照。
+   *  每次都调 (含 already) —— 实现须按数据幂等; 上一次半途失败时重复 revoke 能补完。 */
+  revoked?: (nodeId: string) => void;
 }
 /** seat.res 的载荷 (不含 type / re / idem, frameRoute 补)。 */
 export type SeatAnswer = { ok: true; uid: string; room: string; name: string; renamed: boolean } | { ok: false; uid: string; room: string; code: string; reason: string };
@@ -246,6 +249,11 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
     reply(res, 200, { ok: true, hubId, file, nodes: table.nodes.map(view) });
   };
 
+  /** 撤销后的中枢清理 (两条路径同一个): 清理失败只记日志 —— 登记表已撤销, 链路照样拒, 再 revoke 一次可补。 */
+  const onRevoked = (nodeId: string): void => {
+    try { deps.revoked?.(nodeId); } catch (e) { deps.log.warn({ nodeId, err: (e as Error).message }, "nodes: 撤销后清理远端成员失败"); }
+  };
+
   // POST /node/revoke {node} — nodeId 或 label。幂等: 已撤销的回 already。
   const revokeRoute: Handler = async (req, res) => {
     if (brokenReply(res)) return;
@@ -262,6 +270,7 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
       }
       deps.log.info({ nodeId: r.record.nodeId, label: r.record.label, owner: r.record.owner }, "nodes: 节点已撤销");
     }
+    onRevoked(r.record.nodeId);
     reply(res, 200, { ok: true, node: view(r.record), already: r.already });
   };
 
@@ -289,6 +298,7 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
         try { commit(r.table); } catch (e) { reply(res, 500, { frames: [{ type: "error", re, code: "write-failed", reason: (e as Error).message, retry: true }] }); return; }
       }
       deps.log.info({ nodeId, label: k.label, owner: k.owner }, "nodes: 节点自行 detach, 已撤销");
+      onRevoked(nodeId);
       reply(res, 200, { frames: [{ type: "ack", re }], close: { code: 1000, reason: "detached" } });
       return;
     }

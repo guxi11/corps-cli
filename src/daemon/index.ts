@@ -573,7 +573,7 @@ const main = async (): Promise<void> => {
   let webChatPort: WebChat | undefined;
   // 中枢侧节点接入 (阶段 2): 入网码表 (与网页登录码是两张表) + nodes.json 登记; 只依赖配置, 不等 room 块。路由在 guarded 定义处注册。
   // 入座 (步骤 3) 要名册与 room 块: 建好后回填; 之前来的 seat.req 如实回「没就绪」。
-  let hubSeat: { seat: NonNullable<Parameters<typeof createNodeAttach>[0]["seat"]>; seatsOf: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }> } | undefined;
+  let hubSeat: { seat: NonNullable<Parameters<typeof createNodeAttach>[0]["seat"]>; seatsOf: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }>; revoke: (nodeId: string) => string[] } | undefined;
   // 下行 (步骤 4): 中枢的 pull / seen 处理 (room 块里建好回填; 之前来的 pull 回 unknown-type, 节点退避后再拉) 与节点的拉取循环。
   let hubFeed: HubFeed | undefined;
   let nodeDownlink: NodeDownlink | undefined;
@@ -601,6 +601,8 @@ const main = async (): Promise<void> => {
       busyBoard.set(nodeId, { at: Date.now(), uids });
       return { type: "ack", n: Object.keys(uids).length };
     },
+    // 撤销 (步骤 8): 忙闲快照清掉; 远端成员离座 / 收 duty / 删记录 (room 块没就绪时只清快照, 再 revoke 一次补)。
+    revoked: (nodeId) => { busyBoard.delete(nodeId); hubSeat?.revoke(nodeId); },
   });
   // 节点侧链路客户端 (阶段 2): 有 <stateDir>/node-link.json (corps attach 写) 就外拨中枢 svr; 没有 = off, 什么都不做。
   const nodeLink = createNodeLinkClient({ cfg: () => cfg, log: log.child({ mod: "node-link" }), version: packageVersion(), helloCursors: (hubId) => nodeDownlink?.cursors(hubId) ?? {} });
@@ -4659,11 +4661,11 @@ const main = async (): Promise<void> => {
         write: (room, ops) => { hub.write(room, ops); },
         systemSay: (room, o) => { hub.systemSay(room, o); },
         operatorsOf: (room) => operatorsOf(cfg, transportOfRoomId(room) ?? "", accountOfRoomId(room)),
-        isReplica: replicaTable.is,
+        isReplica: replicaTable.is, leaveRooms,
       });
       // 中枢侧入口只认本地 room: 本部署作为节点拿到的副本不给下游 (一跳、不传递信任, §8.8)。
       const localRoomIds = (): string[] => roomStore.ids().filter((id) => !replicaTable.is(id));
-      hubSeat = { seat: hs.seat, seatsOf: (nodeId) => hs.seatsOf(nodeId, localRoomIds) };
+      hubSeat = { seat: hs.seat, seatsOf: (nodeId) => hs.seatsOf(nodeId, localRoomIds), revoke: hs.revoke };
       // 中枢下行: pull 按游标回本节点已入座 room 的账本 op (挂起等 onAppend), seen 由中枢写 op。
       hubFeed = createHubFeed({
         ids: localRoomIds, isReplica: replicaTable.is, opsAfter: roomStore.opsAfter, roomState, remotes: () => wizards.all(),

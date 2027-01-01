@@ -23,6 +23,8 @@ export interface HubSeatDeps {
   operatorsOf: (room: string) => readonly string[];
   /** 本部署作为节点拿到的只读副本 (一跳、不传递信任: 不给下游入座)。 */
   isReplica?: (room: string) => boolean;
+  /** 成员结束的离座 (index.ts leaveRooms: 各 room 写 leave, 名下未决 duty 落 canceled 叫醒提问者 / 人问的转 host)。 */
+  leaveRooms?: (target: string, why: string) => void;
   log: Logger;
   now?: () => number;
 }
@@ -74,7 +76,18 @@ export const createHubSeat = (deps: HubSeatDeps) => {
       rooms: ids.filter((r) => { try { return deps.roomState(r)?.members.has(whoKey({ kind: "wizard", id: w.uid! })) ?? false; } catch { return false; } }),
     }));
   };
-  return { seat, seatsOf };
+  /** 节点被撤销 (运营者 revoke / 节点 detach 帧, 同一入口): 它的每个远端成员按成员结束离座, 再删中枢名册里的远端记录。
+   *  幂等靠数据: 记录删了, 第二次什么都找不到, 不再落行。成员本身 / transcript / 节点本地 room 在节点上, 不归这里。 */
+  const revoke = (nodeId: string): string[] => {
+    const mine = deps.wizards.all().filter((w) => w.node === nodeId);
+    for (const w of mine) {
+      deps.leaveRooms?.(w.target, "节点已撤销");
+      deps.wizards.drop(w.target);
+    }
+    if (mine.length) deps.log.info({ nodeId, uids: mine.map((w) => w.uid) }, "nodes: 节点撤销, 远端成员已离座");
+    return mine.map((w) => w.uid ?? w.target);
+  };
+  return { seat, seatsOf, revoke };
 };
 
 // ── 节点侧 ─────────────────────────────────────────────────────────────
