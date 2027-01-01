@@ -311,7 +311,8 @@ export const openInstance = (
 // 「写进注册表的时刻」不是出生; 真新生的还没有 transcript, 才退回此刻。
 // `classes` = 领主表 (daemon/classes.ts)。不传 = 完全旧行为: 名字照旧在 wizard 级去重,
 // 记录上没有 ordinal, byName 也不会把领主名解析成分身 —— 接线 (boot) 是下一阶段的事。
-export const loadWizardStore = (filePath: string, bornOf: BornOf = () => undefined, classes?: ClassStore): WizardStore => {
+// `onBorn` = 名册里新落下一条记录 (以前没有这个 target) 之后调一次 (daemon 用它把名册现推给 svr); 抛错被吞, 不拦写盘。
+export const loadWizardStore = (filePath: string, bornOf: BornOf = () => undefined, classes?: ClassStore, onBorn?: (rec: WizardRecord) => void): WizardStore => {
   const db = loadJsonMap<WizardRecord>(filePath, undefined, { strict: true });
   // uid 回填 (契约 §1): 只补内存对象 —— db.all() 返回的 value 是活引用, 就地写 uid 不触发
   // 写穿。盘上的 uid 等第一次真实写盘 (upsert) 才落: load 一进来就 db.set 会把 wizards.json
@@ -356,7 +357,9 @@ export const loadWizardStore = (filePath: string, bornOf: BornOf = () => undefin
     // (与 migrateIdentities 同一组值 —— 两条路径殊途同归, 这是幂等的另一半)。
     next.identity = next.identity || t;
     next.kind = next.kind || defaultKindOf(t);
-    return db.set(t, { ...next, memory: next.memory.slice(-MEMORY_MAX).map((m) => m.slice(0, NOTE_MAX)) });
+    const saved = db.set(t, { ...next, memory: next.memory.slice(-MEMORY_MAX).map((m) => m.slice(0, NOTE_MAX)) });
+    if (!prev && onBorn) { try { onBorn(saved); } catch { /* 通知失败不影响名册 */ } }
+    return saved;
   };
   // 撞名检查排除的是**整个身份**: 同身份的化身共用名字, 不与自己撞。
   const namesExcept = (t: string): string[] => all().filter((w) => identityOf(w) !== identityKey(t)).map((w) => w.name);

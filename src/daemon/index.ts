@@ -66,7 +66,7 @@ import { startMirror, type MirrorDispatchArgs } from "./mirror-bridge.js";
 import { backendFor, prewarmShell, runTmux, setTmuxTimeoutReporter, spawnTmuxClaude } from "./spawn-tmux.js";
 import { bindCardChannel, makeApprovalActionHandler, makeApproveHandler, releaseForSkipAll, requestConfirm, hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow } from "./approval.js";
 import { tailnetIp } from "./tailscale.js";
-import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, pushFactsNow, recordCharter, recordPerceive, backfillCharter, lastChannelOf, setChannelRef, setViewAuthn, targetOfSession, lastTurnTsOf } from "./detail.js";
+import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, pushFactsNow, pushFactsSoon, recordCharter, recordPerceive, backfillCharter, lastChannelOf, setChannelRef, setViewAuthn, targetOfSession, lastTurnTsOf } from "./detail.js";
 import { findJsonlBySid } from "./session/transcript.js";
 import { EMPTY_FACTS, snapshotWizardCwd, type WorldFacts, type WorldFactWizard } from "../shared/world.js";
 import { stabilize } from "../shared/facts-stable.js";
@@ -1744,7 +1744,10 @@ const main = async (): Promise<void> => {
     const bornOf = (t: string): number | undefined => firstStamp(m.sessionInfo(t)?.jsonlPath ?? "");
     // 领主表 (人 2026-11-18): <bot, role, workspace> 唯一的人物设定; wizard 记录是它的分身。
     const classes = loadClassStore(join(expandHome(cfg.daemon.stateDir), "classes.json"));
-    const wizards = bindWizardStore(loadWizardStore(cfg.wrc.mirror.wizardsFile, bornOf, classes));
+    // 名册 / room 表变了 (新成员出生、新 room 开出): 作废 world 快照并现推给 svr。world 快照在后面才建 (见 setWorldFactsProvider),
+    // 先挂空实现 —— boot 早期的写 (迁移 / 回填) 不必推, 之后由那里换成真的。
+    let factsChanged = (): void => {};
+    const wizards = bindWizardStore(loadWizardStore(cfg.wrc.mirror.wizardsFile, bornOf, classes, () => factsChanged()));
     // v3 身份迁移必须先于任何别的写盘 (backfillBorn/settleAll 都会 upsert, 会把老记录
     // 顺手迁成「没备份」的形态)。幂等: 已迁完的 boot 这里是一次空跑。
     const ident = migrateIdentities(wizards, cfg.wrc.mirror.wizardsFile);
@@ -2145,6 +2148,13 @@ const main = async (): Promise<void> => {
     // 统计事件的只读旁路: hub 的每次落账先交给 statEventsOfOps (停滞类 sys 行 / 叫醒延迟), 落账成功后才记; 任何一步出错都不影响账本写入。
     const hubStore: RoomStore = {
       ...roomStore,
+      // 新 room 开出来 (IM 侧新建会话 / 帖子 / web 1:1): svr 的账本现读就有, 但 room 的频道指针 / 名字要随名册快照过去 —— 现推一次。
+      ensure: (id, open) => {
+        const had = !!roomStore.get(id);
+        const s = roomStore.ensure(id, open);
+        if (!had) factsChanged();
+        return s;
+      },
       append: (id, raw) => {
         // 兜底闸: 远端成员的 join 只认入座写的那种 (role remote, 过了 seat 准入) —— 任何别的入口 (点名 / 邀请 / dm / 开 room / 重入座)
         // 漏网拉它进来的那一行在落盘前丢掉并告警。各入口自己先拒并说明原因, 这里只防漏。
@@ -2154,6 +2164,7 @@ const main = async (): Promise<void> => {
         try { events = statEventsOfOps(roomStore.get(id), ops, (uid) => wizards.byUid(uid)?.target); } catch { /* 统计不拦账本 */ }
         const s = roomStore.append(id, ops);
         if (events.length) recordStatRows(events);
+        if (ops.some((o) => o.op === "open")) factsChanged();
         return s;
       },
     };
@@ -5195,6 +5206,7 @@ const main = async (): Promise<void> => {
     // 一次采集失败 (某个 pane 的 tmux 抖了一下) 不等于注册表没了: 退回上一份好的,
     // 否则这份空占位会被推给 svr, 把整张名册抹成「缺席」直到下一次推送。
     let lastGood: WorldFacts = EMPTY_FACTS;
+    factsChanged = () => { worldCache = undefined; pushFactsSoon(); };
     setWorldFactsProvider(() => {
       const now = Date.now();
       if (!worldCache || now - worldCache.at > WORLD_TTL_MS) {

@@ -9087,6 +9087,33 @@
   //  · role 形如 room (dm: / adhoc:) → 当 room, role 另选; 有 room 没 role → pickRoleForRoom;
   //  · room 参数缺省 (detail link) → 用票据落点 landingRoom (role 是它的成员才选中); room= 空 → 明确不选。落点只在这里用一次。
   var CACHE_WAIT_MS = 300;
+  // 按名片回包落视角 / 选中: 开页时一次; 名片报 unresolved (想看的视角服务端还认不出) 时, 认出来后再落一次 (bootRetry)。
+  var bootLand = function (c, role, room, hasRoom) {
+    noteRoleAlias(role, c.role.id);
+    var landing = { id: c.role.id, uid: c.uid || '' };
+    var pick = room ? (role ? c.role.id : pickRoleForRoom(room, landing)) : c.role.id;
+    if (!room && !hasRoom && c.landingRoom && roomById(c.landingRoom) && isMemberOf(c.landingRoom, pick)) room = c.landingRoom;
+    D.role = pick;
+    if (pick === c.role.id) applyCard(c);
+    if (room) return goRoom(room);
+    if (MROOMS.length) { S.memberRoom = { role: pick, rooms: MROOMS }; S.hlSel = ''; syncHLSideBar(''); }
+    return goRole(pick);
+  };
+  // 链接指的成员刚在别的接入点 (飞书 / 企微) 出生: svr 的名册还没有它, 名片退回了查看者本人 (unresolved)。先照退回的画 (不白等),
+  // 隔 BOOT_RETRY_MS 重取名片; 认出来了、且人还没动过视图 (视角 / 选中 room 与开页时落下的一样), 就按认出的那份重新落一次 —— 与点 chatitem 拿到的一致。
+  var BOOT_RETRY_MS = 1500, BOOT_RETRY_MAX = 8;
+  var viewSeat = function () { return D.mode + '|' + D.role + '|' + D.roomId; };
+  var bootRetry = function (role, room, hasRoom, n, seat) {
+    seat = seat || viewSeat();
+    setTimeout(function () {
+      if (viewSeat() !== seat) return;   // 人点过别处: 不再替他改视图
+      api('api/wizard', { role: role, card: '1' }).then(function (c) {
+        if (!c || !c.ok || !c.role || !c.role.id || viewSeat() !== seat) return;
+        if (c.unresolved) { if (n + 1 < BOOT_RETRY_MAX) bootRetry(role, room, hasRoom, n + 1, seat); return; }
+        bootLand(c, role, room, hasRoom);
+      }).catch(function () { /* 下一次开页再说 */ });
+    }, BOOT_RETRY_MS);
+  };
   var bootMain = function () {
     var role = ROLE, room = ROOM, hasRoom = qs.has('room');
     if (/^(dm|adhoc):/.test(role)) { room = role; hasRoom = true; role = ''; }
@@ -9105,15 +9132,9 @@
       }
       return cardP.then(function (c) {
         if (!c.ok || !c.role || !c.role.id) { if (room) return goRoom(room); return showFirstRoom(); }
-        noteRoleAlias(role, c.role.id);
-        var landing = { id: c.role.id, uid: c.uid || '' };
-        var pick = room ? (role ? c.role.id : pickRoleForRoom(room, landing)) : c.role.id;
-        if (!room && !hasRoom && c.landingRoom && roomById(c.landingRoom) && isMemberOf(c.landingRoom, pick)) room = c.landingRoom;
-        D.role = pick;
-        if (pick === c.role.id) applyCard(c);
-        if (room) return goRoom(room);
-        if (MROOMS.length) { S.memberRoom = { role: pick, rooms: MROOMS }; S.hlSel = ''; syncHLSideBar(''); }
-        return goRole(pick);
+        var q = bootLand(c, role, room, hasRoom);
+        if (c.unresolved) bootRetry(role, room, hasRoom, 0);
+        return q;
       }).catch(function () { return showFirstRoom(); });
     });
   };

@@ -57,6 +57,7 @@ const wizardOf = (asked, card) => {
   return {
     ok: true, at: Date.now(), role: { id, kind: id.startsWith("human:") ? "human" : "wizard", name: who.name, label: who.name, description: "", cwd: "/w", model: "m", bornAt: 1, chat: "群", clones: [], spawns: [], forkedFrom: "", alive: true, busy: false, runningUntil: 0 },
     uid: who.uid, ledger: true, sessions: [], session: "all", plans: [], schedules: [], charter: null,
+    ...(asked && id !== asked ? { unresolved: true } : {}),
     ...(card ? {} : { all: false, msgs: [], total: 0, rooms: Object.values(ROOMS) }),
   };
 };
@@ -123,6 +124,32 @@ try {
   await page.waitForTimeout(600);
   assert.equal(await roleNow(), CT, "认出后视角停在新副本");
   assert.ok(!wizAsks.includes("human:U1"), "从没改成按查看者本人取数: " + JSON.stringify(wizAsks));
+  assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join(" / "));
+
+  // ③ 别的接入点 (飞书 / 企微) 刚建的会话, 点详情链接开页: 名册滞后时名片退回查看者本人 (unresolved) ——
+  //    先照退回的画, 名册追上后不用点 chatitem, 自动落到链接指的成员 (与点击后拉到的版本一致)
+  known = false;
+  const p2 = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  p2.on("pageerror", (e) => errs.push(String(e)));
+  await p2.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent(CT), { waitUntil: "domcontentloaded" });
+  const role2 = () => p2.evaluate(() => new URL(location.href).searchParams.get("role"));
+  await p2.waitForFunction(() => new URL(location.href).searchParams.get("role") === "human:U1", null, { timeout: 8000 });
+  known = true;
+  await p2.waitForFunction((ct) => new URL(location.href).searchParams.get("role") === ct, CT, { timeout: 6000 });
+  assert.equal(await role2(), CT, "名册追上后开页视角自动落到链接指的成员");
+  await p2.waitForTimeout(2000);
+  assert.equal(await role2(), CT, "之后不再被改回");
+  // 人开页后自己点了别处: 名册追上也不替他改视图
+  known = false;
+  const p3 = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await p3.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent(CT), { waitUntil: "domcontentloaded" });
+  await p3.waitForFunction(() => new URL(location.href).searchParams.get("role") === "human:U1" && document.querySelector('.ci.top[data-room="chat:wrOld"]'), null, { timeout: 8000 });
+  await p3.click('.ci.top[data-room="chat:wrOld"]');
+  await p3.waitForTimeout(300);
+  const seat = await p3.evaluate(() => location.search);
+  known = true;
+  await p3.waitForTimeout(3500);
+  assert.equal(await p3.evaluate(() => location.search), seat, "人点过别处后不再自动改视图");
   assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join(" / "));
 } finally {
   await browser.close();

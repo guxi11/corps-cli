@@ -115,6 +115,17 @@ try {
   assert.deepEqual([...each].sort(), ["chat:a#Jack", "chat:a#Kate", "chat:a#Leo", "chat:a#Maya", "chat:a#Noah", "chat:a#Olive", "chat:a#Paul"]);
   writeFileSync(join(dir, "seq3.json"), JSON.stringify({ version: 4, next: 9 }));
   assert.equal(loadAutoNames(join(dir, "seq3.json"))(slotInUse("chat:a", each)), "Quinn");
+
+  // onBorn: 只在名册里新落下一条记录时调 (daemon 借它把名册现推给 svr); 改已有记录不调; 钩子抛错不拦写盘
+  const births: string[] = [];
+  const sb = loadWizardStore(join(dir, "born.json"), undefined, undefined, (r) => { births.push(r.target); if (r.target === "chat:b") throw new Error("boom"); });
+  sb.upsert("chat:a#x", { name: "x" });
+  sb.upsert("chat:a#x", { description: "改描述" });
+  sb.rename("chat:a#x", "xx");
+  assert.deepEqual(births, ["chat:a#x"], "新记录调一次, 之后的改写不调");
+  assert.equal(sb.upsert("chat:b", { name: "b" }).name, "b", "钩子抛错照常落盘");
+  assert.deepEqual(births, ["chat:a#x", "chat:b"]);
+  assert.ok(sb.get("chat:b"));
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

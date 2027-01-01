@@ -131,6 +131,15 @@ const pushFacts = async (): Promise<boolean> => {
 /** 现推一次 (不动定时节拍): 名册刚变、网页紧接着要按新身份取数 (web「创建军团」的新副本) —— 等不起 30s 的下一拍,
  *  svr 上 pickRole 认不出新 target 会把视角退回查看者本人。没配远端 / 没推成 = false, 从不抛。 */
 export const pushFactsNow = (): Promise<boolean> => pushFacts().catch(() => false);
+/** 名册 / room 表刚变 (新成员出生、新 room 开出来, 含 IM 侧新建的会话): 合并 FACTS_SOON_MS 内的变化现推一次, 不等 30s 节拍 ——
+ *  否则这段时间里点开详情链接, svr 认不出票据的新 target, 视角退回查看者本人 (之后不会自己改回来)。没配远端 = 不做。 */
+const FACTS_SOON_MS = 300;
+let soonTimer: NodeJS.Timeout | undefined;
+export const pushFactsSoon = (): void => {
+  if (soonTimer || !remoteBase || !worldFacts) return;
+  soonTimer = setTimeout(() => { soonTimer = undefined; void pushFactsNow(); }, FACTS_SOON_MS);
+  soonTimer.unref();
+};
 
 // 聊天票据是长期凭据, 却只在造出来那一刻推过一次: 远端换过地址 (lisct → 本机 svr)、
 // 或那一下 svr 恰好不在, 它就永远缺席 —— 链接在本机开得了, 在 svr 上「未找到该会话」。

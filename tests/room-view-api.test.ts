@@ -138,6 +138,12 @@ const run = async (): Promise<void> => {
   assert.ok(!("all" in w1), "「全部消息」已删: 回包不再有 all");
   assert.equal(w1.msgs.length, 3, "说的 + 指向它的");
   assert.ok(w1.msgs.every((m: { roomLabel: string }) => !!m.roomLabel));
+  assert.equal(w1.unresolved, undefined, "想看的视角被采用: 不带 unresolved");
+  // 名册还认不出的视角 (svr 名册滞后的新成员): 退回票据落点 / 登录人, 并标 unresolved —— 前端开页时据此稍后重取
+  const wGhost = await get(routes.wizard, "id=t-ticket&role=ghost-newborn&card=1");
+  assert.equal(wGhost.ok, true);
+  assert.notEqual(wGhost.role.id, "ghost-newborn");
+  assert.equal(wGhost.unresolved, true, "退回了别人 = unresolved");
   const w2 = await get(routes.wizard, "id=t-ticket&role=alice&all=1");
   assert.equal(w2.msgs.length, 3, "all=1 已不再认: 仍只回与它相关的");
   assert.ok(Array.isArray(w1.sessions), "session 分段仍给 (改名 /clear 之后按它切)");

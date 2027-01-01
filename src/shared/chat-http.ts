@@ -257,6 +257,13 @@ const pickRole = (dir: ReturnType<typeof makeDirectory>, ticket: Ticket, url: UR
   const ok = (r: string | undefined): r is string => !!r && (!ticket.view || ticket.view.roleOk(r));
   return ok(asked) ? asked : ok(ticket.selfTarget) ? ticket.selfTarget : ticket.view ? "human:" + ticket.view.viewer.who.id : ticket.selfTarget;
 };
+/** 想看的视角 (`role=` 解析后, 没给就是票据自带的那个) 没被采用 = pickRole 退回了别人。常见于名册还没追上的新成员
+ *  (svr 的名册靠 daemon 推送): 回包标出来, 前端开页时据此稍后重取, 不把退回的视角当真。 */
+const roleUnresolved = (dir: ReturnType<typeof makeDirectory>, ticket: Ticket, url: URL, picked: string): boolean => {
+  const ref = url.searchParams.get("role") ?? "";
+  const wanted = ref ? (ref.startsWith("uid:") ? ref : dir.resolve(ref) ?? ref) : ticket.selfTarget;
+  return !!wanted && wanted !== picked;
+};
 
 // Infinity 过不了 JSON。runs 是服务端的时间窗, 前端只认 start/end/turns。
 const wireSpan = (s: SessionSpan) => { const { runs: _runs, ...rest } = s; return { ...rest, key: spanKey(s), end: Number.isFinite(s.end) ? s.end : 0 }; };
@@ -921,6 +928,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
         // 此刻在做什么: 只给在跑的 (busy) —— 空闲的 wizard 没有「正在」。
         ...(uid && fact?.busy ? ((): { doing?: unknown } => { const d = turnReader(records, f).liveOf(uid); return d ? { doing: { ...d.line, dg: d.dg, since: d.since, ...(d.turn ? { turn: d.turn } : {}) } } : {}; })() : {}),
         ...(landingRoom ? { landingRoom } : {}),
+        ...(roleUnresolved(dir, ticket, url, role) ? { unresolved: true } : {}),
       };
       // card=1: 只要名片 (room 视角下左上角仍是 role, 不必为它再算一遍消息与时间轴)。
       if (url.searchParams.get("card") === "1") { json(res, 200, card); return; }
