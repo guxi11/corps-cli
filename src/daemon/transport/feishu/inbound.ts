@@ -99,6 +99,17 @@ export const mentionedOthers = (mentions: readonly LarkMention[], ctx: InboundCt
     });
 export const othersMentioned = (mentions: readonly LarkMention[], ctx: InboundCtx): string[] => mentionedOthers(mentions, ctx).map((o) => o.id);
 
+export type GroupGate = "open" | "mention";
+
+/** 某个群适用的寻址门: 按群覆盖 > 账号级 > open (现状)。 */
+export const groupGateOf = (cfg: { groupGate?: GroupGate; groupGates?: Readonly<Record<string, GroupGate>> }, chatId: string): GroupGate =>
+  cfg.groupGates?.[chatId] ?? cfg.groupGate ?? "open";
+
+/** 寻址门: open 全放; mention 下单聊照放, 群 / 话题里只放 @ 了本 bot 的话 (单聊的 mentionsBot 恒为 true, 所以一个条件就够)。
+ *  本机器人身份没取到 (botOpenId 与 botName 都缺) 时认不出谁是「我」, mentionsBot 恒 false → mention 门会把群里的话全丢:
+ *  这是显式开门的人要的「宁可不答也不双答」, 丢的时候调用方要打 warn, 别静默。 */
+export const passesGroupGate = (l: Pick<HumanLine, "mentionsBot">, gate: GroupGate): boolean => gate === "open" || l.mentionsBot;
+
 /** 入站事件超过这么久还没送到就当重投丢掉。飞书在没收到 ack 时按 15s / 5min / 1h / 6h 重推同一 message_id:
  *  阈值要盖住 5min 那一档 (reload 期间漏掉的话靠它补回), 所以取 6min; 1h / 6h 档仍丢。
  *  能放宽到这里是因为 message_id 去重集合落盘了 (transport.ts `seenFile`), 重启后重投不会重复处理。 */
