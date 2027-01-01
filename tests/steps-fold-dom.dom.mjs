@@ -123,22 +123,35 @@ try {
   const geo = (k) => page.evaluate((k) => {
     const b = document.querySelector('.rv-wproc[data-ip="' + k + '"]'), bar = b.querySelector(".rv-tproc-bar"), cs = getComputedStyle(bar), col = b.parentElement, ccs = getComputedStyle(col);
     const ip = b.querySelector(".rv-inproc"), ics = ip && getComputedStyle(ip);
-    return { barLeft: Math.round(bar.getBoundingClientRect().left), barRight: Math.round(bar.getBoundingClientRect().right), w: Math.round(b.getBoundingClientRect().width),
+    const sum = b.querySelector(".rv-inproc > .px-sum");
+    return { barLeft: Math.round(bar.getBoundingClientRect().left), barRight: Math.round(bar.getBoundingClientRect().right), barW: Math.round(bar.getBoundingClientRect().width), w: Math.round(b.getBoundingClientRect().width), sumShown: !!(sum && sum.getClientRects().length),
       colW: Math.round(col.clientWidth - parseFloat(ccs.paddingLeft) - parseFloat(ccs.paddingRight)), bg: cs.backgroundColor, bw: cs.borderTopWidth + "/" + cs.borderLeftWidth,
       ipBar: ics ? ics.borderLeftWidth : null, ipW: ip ? Math.round(ip.getBoundingClientRect().width) : null };
   }, k);
   const g0 = await geo(headKey);
   assert.ok(/rgba\(0, 0, 0, 0\)|transparent/.test(g0.bg) && g0.bw === "0px/0px", "触发条无底色无边框: " + JSON.stringify(g0));
+  assert.ok(Math.abs(g0.barW - g0.colW) <= 1, "触发条可点区域 = 整行全宽: " + JSON.stringify(g0));
   await page.click('.rv-wproc[data-ip="' + headKey + '"] .rv-tproc-bar');
   await page.waitForSelector('.rv-wproc[data-ip="' + headKey + '"] .rv-inproc .px-step', { timeout: 5000 });
   const g1 = await geo(headKey);
   assert.equal(g1.barLeft, g0.barLeft, "触发条展开前后不左右跳: " + JSON.stringify([g0, g1]));
   assert.ok(Math.abs(g1.w - g1.colW) <= 1 && Math.abs(g1.ipW - g1.colW) <= 1, "展开后全宽 (= 消息列内容宽): " + JSON.stringify(g1));
   assert.equal(g1.ipBar, "0px", "展开的清单没有左侧竖线: " + JSON.stringify(g1));
+  assert.equal(g1.sumShown, false, "展开后不再重复「N 步 / N 段话」标题: " + JSON.stringify(g1));
+  // 点清单左右的空白 = 收起 (点步骤行本身仍是展开那一步)
+  const gut = await page.evaluate((k) => { const ip = document.querySelector('.rv-wproc[data-ip="' + k + '"] .rv-inproc'), row = ip.querySelector(".px-row").getBoundingClientRect(), r = ip.getBoundingClientRect(); return { lx: Math.round(r.left + 6), rx: Math.round(r.right - 6), y: Math.round(row.top + row.height / 2), rowL: Math.round(row.left), rowR: Math.round(row.right) }; }, headKey);
+  assert.ok(gut.lx < gut.rowL && gut.rx > gut.rowR, "清单两侧有空白: " + JSON.stringify(gut));
+  await page.mouse.click(gut.rx, gut.y);
+  await page.waitForFunction((k) => !document.querySelector('.rv-wproc.open[data-ip="' + k + '"]'), headKey, { timeout: 3000 });
+  await page.click('.rv-wproc[data-ip="' + headKey + '"] .rv-tproc-bar');
+  await page.waitForSelector('.rv-wproc[data-ip="' + headKey + '"] .rv-inproc .px-step', { timeout: 5000 });
+  const gut2 = await page.evaluate((k) => { const ip = document.querySelector('.rv-wproc[data-ip="' + k + '"] .rv-inproc'), row = ip.querySelector(".px-row").getBoundingClientRect(); return { x: Math.round(ip.getBoundingClientRect().left + 6), y: Math.round(row.top + row.height / 2) }; }, headKey);
+  await page.mouse.click(gut2.x, gut2.y);
+  await page.waitForFunction((k) => !document.querySelector('.rv-wproc.open[data-ip="' + k + '"]'), headKey, { timeout: 3000 });
 
   // 当前 member 的气泡 = 它的一次工具调用: 右下角有工具标记, 点开 = 这次调用 (chat_say / chat_reply) 的原文 (Input / Output 直接摊开)。
-  const tc = await page.evaluate(([s1, s2]) => [s1, s2].map((id) => { const b = document.querySelector('.rv-msg[data-id="' + id + '"] .rv-bub .rv-tcall'); if (!b) return null; const r = b.getBoundingClientRect(), q = b.closest(".rv-bub").getBoundingClientRect(); return { dr: Math.round(q.right - r.right), db: Math.round(q.bottom - r.bottom) }; }), [S1, S2]);
-  assert.ok(tc[0] && tc[1] && tc.every((x) => x.dr < 6 && x.db < 6), "两颗气泡右下角都有工具标记: " + JSON.stringify(tc));
+  const tc = await page.evaluate(([s1, s2]) => [s1, s2].map((id) => { const b = document.querySelector('.rv-msg[data-id="' + id + '"] .rv-bub .rv-tcall'); if (!b) return null; const r = b.getBoundingClientRect(), q = b.closest(".rv-bub").getBoundingClientRect(); return { dr: Math.round(q.right - r.right), db: Math.round(q.bottom - r.bottom), bw: getComputedStyle(b).borderTopWidth }; }), [S1, S2]);
+  assert.ok(tc[0] && tc[1] && tc.every((x) => x.dr > 0 && x.dr <= 12 && x.db > 0 && x.db <= 12 && x.bw === "0px"), "两颗气泡内右下角都有工具标记 (无边框): " + JSON.stringify(tc));
   await page.click('.rv-msg[data-id="' + S2 + '"] .rv-tcall');
   await page.waitForSelector('.rv-msg[data-id="' + S2 + '"] .rv-inproc.rv-rc .px-step.open .px-body .tb', { timeout: 6000 });
   const raw = await page.evaluate((s2) => { const h = document.querySelector('.rv-msg[data-id="' + s2 + '"] .rv-inproc.rv-rc'); return { names: [...h.querySelectorAll(".px-step .px-nm")].map((e) => e.textContent), body: h.querySelector(".px-body").textContent, on: h.closest(".rv-msg").querySelector(".rv-tcall").classList.contains("on") }; }, S2);
