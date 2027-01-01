@@ -17,6 +17,7 @@
 //   GET /api/search       → ⌘K: 搜 room 名 / 成员 / 消息正文 (账本全量)
 //   GET /api/duties       → duty 账 (前端只剩左栏对话列表读它的 tree): duty 分五列 (超时 / 开着 / 完成 / 取消·passed / 陈年), 带时间范围与当事人 / room / 频道过滤; tree=1 另给进展树 (按 for 串成的森林)
 //   GET /api/me           → 「我」面板: 登录人自己的 me 画像 / 规则 / 影子对账 (shared/me-view.ts; 只给本人, 只 daemon 侧有读口)
+//   GET /api/diff         → 一轮提交的 diff (turn= 轮; sha= 一个 commit, 不给 = 列出这一轮的提交): 以 git 为准 (shared/commit-diff.ts), 没接 git 读口 = available:false
 //   GET /api/stats        → 统计视图: 按模型的用量 / 延迟 / tok/s / 并行数, win=6h/24h/7d/30d (shared/stats.ts, 读 <stateDir>/stats)
 //
 // 资源路由 (GET /role · /chat/app.*) 不校验任何东西 —— 它们是纯静态前端代码, 不含会话数据 (没登录时前端要靠它画登录框)。
@@ -69,6 +70,8 @@ import { isParBucket, isWin, parBucketOk, type WinName } from "./stats.js";
 import type { StatsReader } from "./stats-store.js";
 import type { MeReader } from "./me-view.js";
 import { itemAt, pageBefore, resolveSid, type ByteSource, type SessionPick } from "./transcript-view.js";
+import { answerDiff, type CommitReader } from "./commit-diff.js";
+import { homedir } from "node:os";
 
 export type SimpleHandler = (req: IncomingMessage, res: ServerResponse, url: URL) => void;
 
@@ -116,6 +119,8 @@ export interface ChatRoutes {
   room: SimpleHandler;
   wizard: SimpleHandler;
   steps: SimpleHandler;
+  /** 一轮提交的 diff (git 为准): 交代卡的 commit chip / 过程块的「diff」入口。 */
+  diff: SimpleHandler;
   tool: SimpleHandler;
   transcript: SimpleHandler;
   charter: SimpleHandler;
@@ -382,7 +387,7 @@ const ledgerIndex = (states: readonly RoomState[]): Ledger => {
   };
 };
 
-export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvider, _seen?: SeenLog, rooms?: RoomReader, channelResolver?: ChannelOf, stats?: StatsReader, transcripts?: TranscriptReader, access?: ViewAccess, meReader?: MeReader): ChatRoutes => {
+export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvider, _seen?: SeenLog, rooms?: RoomReader, channelResolver?: ChannelOf, stats?: StatsReader, transcripts?: TranscriptReader, access?: ViewAccess, meReader?: MeReader, commits?: CommitReader): ChatRoutes => {
   // 出门唯一入口: 此后 store.get / list 读到的 turn 记录, 工具 input / result 都已脱敏 (副本, 原记录不动) ——
   // /api/steps · 过程摘要 · 实时「正在」· 客户端渲染都从这里读, 不会有一路漏过。
   const store = redactedStore(rawStore);
@@ -1193,6 +1198,17 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     json(res, 200, stepsJson(r, winOf(url), url.searchParams.get("row") || undefined));
   });
 
+  /** 一轮提交的 diff: 轮要对这张票据可见 (同 /api/steps, 否则 404); 哪些 sha 能看、在哪个仓库跑 git 见 answerDiff。
+   *  git 读口没注入 (测试 / 别的部署) = available:false, 前端写「此处不可用」。 */
+  const diff: SimpleHandler = withTicket((ticket, url, res) => {
+    const r = store.get(url.searchParams.get("turn") ?? "");
+    if (!r || !isTurn(r) || !sees(ticket)(r)) { json(res, 404, { ok: false, error: "未找到这一轮" }); return; }
+    if (!commits) { json(res, 200, { ok: true, available: false }); return; }
+    void answerDiff(commits, r, (url.searchParams.get("sha") ?? "").trim().toLowerCase(), homedir())
+      .then((a) => json(res, a.status, a.body))
+      .catch((e: unknown) => { if (!res.headersSent) json(res, 500, { ok: false, error: String((e as Error)?.message ?? e) }); });
+  });
+
   /** 完整上下文历史: role 的某个会话 transcript 的连续时间线。
    *  无 at: 取一页 (before= 游标, 缺省 = 最新; limit=); 有 at+i: 取那一项的全文 (列表里被截断的点开)。
    *  sid 只能在这个 wizard 的轨迹里选 (resolveSid); 读口缺 / 不归这张票据的来源 = available:false。 */
@@ -1395,7 +1411,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     return rec && isTurn(rec) && view.recordOk(rec) ? { ok: true } : { ok: false, status: 403, error: "这条记录不在你的可见范围内" };
   };
 
-  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), assets, world, room, wizard, steps, tool, transcript, charter, search, duties, stats: statsRoute, me: meRoute, canView };
+  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), assets, world, room, wizard, steps, diff, tool, transcript, charter, search, duties, stats: statsRoute, me: meRoute, canView };
 };
 
 /** Path → handler map; the daemon registers each, svr dispatches through it. */
@@ -1409,6 +1425,7 @@ export const chatRouteTable = (routes: ChatRoutes): Record<string, SimpleHandler
   "GET /api/room": routes.room,
   "GET /api/wizard": routes.wizard,
   "GET /api/steps": routes.steps,
+  "GET /api/diff": routes.diff,
   "GET /api/tool": routes.tool,
   "GET /api/transcript": routes.transcript,
   "GET /api/charter": routes.charter,
@@ -1421,5 +1438,5 @@ export const chatRouteTable = (routes: ChatRoutes): Record<string, SimpleHandler
 /** Route keys, single-sourced so the daemon's registration can't drift. */
 export const CHAT_ROUTE_KEYS = [
   "GET /role", "GET /chat/app.css", "GET /chat/app.js", "GET /chat/vendor.js", "GET /chat/assets",
-  "GET /api/world", "GET /api/room", "GET /api/wizard", "GET /api/steps", "GET /api/tool", "GET /api/transcript", "GET /api/charter", "GET /api/search", "GET /api/duties", "GET /api/stats", "GET /api/me",
+  "GET /api/world", "GET /api/room", "GET /api/wizard", "GET /api/steps", "GET /api/diff", "GET /api/tool", "GET /api/transcript", "GET /api/charter", "GET /api/search", "GET /api/duties", "GET /api/stats", "GET /api/me",
 ] as const;
