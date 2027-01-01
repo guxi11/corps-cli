@@ -1,4 +1,4 @@
-// 阶段 2 步骤 7: 审批中转 (契约 docs/design/multi-deploy-cochannel.md 附录 A.2 `card.*` / A.7; 纯规则 shared/node-card.ts)。
+// 阶段 2 步骤 7: 审批中转 (契约 docs/design/multi-deploy-cochannel.md 附录 A.2 `card.*` / A.8; 纯规则 shared/node-card.ts)。
 //  - 中枢 (createHubCards): `card.send` 发到节点主人的单聊 (主人取 nodes.json 登记的, 不认帧里自报的); 转发卡的点击按卡 id 截走,
 //    过点击闸 (只认该节点的主人), 排进该节点的点击队列, 叫醒挂着的 `card.pull`; 最多等 CLICK_WAIT_MS 节点回 `card.update`
 //    (最终卡由节点渲染), 超时先改成中性「⏳ 已提交 · <按钮>」卡 —— 企微改卡只有点击后 5s 的窗口。
@@ -188,8 +188,17 @@ export const createHubCards = (deps: HubCardsDeps) => {
     return { type: "ack", applied, ...(late ? { late: true } : {}) };
   };
 
+  /** 节点已撤销: 它的待送点击丢掉 (之后的点击也会在闸前因未登记被拒), 挂着的 card.pull 回空。等着的 click() 照常到点收尾。 */
+  const forget = (nodeId: string): void => {
+    const dropped = [...clicks].filter(([, c]) => c.nodeId === nodeId).map(([id]) => id);
+    dropped.forEach((id) => clicks.delete(id));
+    const p = parked.get(nodeId);
+    if (p) { parked.delete(nodeId); p([]); }
+    if (dropped.length) log.info({ nodeId, dropped: dropped.length }, "node cards: 节点已撤销, 丢掉它的待送点击");
+  };
+
   const status = () => ({ clicks: clicks.size, parked: parked.size, sent: sent.size });
-  return { send, owns, click, pull, update, status };
+  return { send, owns, click, pull, update, forget, status };
 };
 export type HubCards = ReturnType<typeof createHubCards>;
 

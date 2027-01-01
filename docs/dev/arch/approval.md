@@ -8,7 +8,7 @@
 
 - `approval.ts` builds the button card, parks an HTTP request via `pending.ts`, and resolves it on the registry's card action (`makeApprovalActionHandler`). Three click outcomes: `allow` / `allow_window` (auto-allow N min for that session) / `deny`. `session-cache.ts` short-circuits repeats.
 
-- **审批中转 (多部署阶段 2 步骤 7, `daemon/node-card.ts` · 纯规则 `shared/node-card.ts` · 契约 [multi-deploy-cochannel.md](../../design/multi-deploy-cochannel.md) 附录 A.7)**: 没配 bot 的节点, `index.ts` 的 cardPort 是 `cardPortWithRelay` —— 发卡 / 文本 / 可达走链路交中枢, 经中枢转来的点击 (`handle.data.relayClick`) 的改卡 / 就地回话也走链路; approval.ts 本身不知道卡走了哪条路。中枢侧转发卡 id 是 `nr-<nodeId>-<原 id>`, `onCardAction` 见到它只交给 `hubCards.click` (闸只认 `nodes.json` 的主人本人), 本机三路处理器不碰。**中转发不出卡时 relay 的 `reachable` 变 false** (粘性, 重连或 30s 后再试), 让发卡失败后的复查走 botDown (`pass`) 而不是 `card_send_fail:auto_allow` —— 改这块别破坏「出错绝不 allow」。已知限制: 不经点击的带外改卡 (moot / 超时 / 已决收尾, Codex hook 审查卡) 改不到中枢上的卡 (附录 A.7)。
+- **审批中转 (多部署阶段 2 步骤 7, `daemon/node-card.ts` · 纯规则 `shared/node-card.ts` · 契约 [multi-deploy-cochannel.md](../../design/multi-deploy-cochannel.md) 附录 A.8)**: 没配 bot 的节点, `index.ts` 的 cardPort 是 `cardPortWithRelay` —— 发卡 / 文本 / 可达走链路交中枢, 经中枢转来的点击 (`handle.data.relayClick`) 的改卡 / 就地回话也走链路; approval.ts 本身不知道卡走了哪条路。中枢侧转发卡 id 是 `nr-<nodeId>-<原 id>`, `onCardAction` 见到它只交给 `hubCards.click` (闸只认 `nodes.json` 的主人本人), 本机三路处理器不碰。**中转发不出卡时 relay 的 `reachable` 变 false** (粘性, 重连或 30s 后再试), 让发卡失败后的复查走 botDown (`pass`) 而不是 `card_send_fail:auto_allow` —— 改这块别破坏「出错绝不 allow」。已知限制: 不经点击的带外改卡 (moot / 超时 / 已决收尾, Codex hook 审查卡) 改不到中枢上的卡 (附录 A.8)。
 
 ## Steward hand-brake
 

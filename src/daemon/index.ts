@@ -89,7 +89,7 @@ import { createNodeAttach } from "./node-attach.js";
 import { createNodeLinkClient } from "./node-link-client.js";
 import { captureCardPort, cardPortWithRelay, createHubCards, createNodeCards } from "./node-card.js";
 import { hasOwnBot } from "../shared/node-card.js";
-import { createHubSeat, createNodeSeat, readNodeSeats } from "./node-seat.js";
+import { createHubSeat, createNodeSeat, pruneNodeSeats, readNodeSeats } from "./node-seat.js";
 import { createHubFeed, type HubFeed } from "./node-feed.js";
 import { liteState } from "./room-archive.js";
 import { readNodeLink } from "../shared/node-local.js";
@@ -138,12 +138,16 @@ import { MONITOR_FALLBACK_DEFAULTS, SYS_MONITOR_RECHECK } from "../shared/monito
 import { isolationActive, judgePerceiveMode, SETTINGS_HINT } from "../shared/perceive-oneshot.js";
 import { servedListOf } from "./mcp-http.js";
 import { createStaleGc, staleGcAutoDue } from "./room-stale-gc.js";
+import { busyProbe, parkedProbe, type ReportOf } from "./remote-probe.js";
+import { createBusyReporter } from "./node-busy.js";
+import { busyEntryOf, freshReport, type BusyEntry } from "../shared/node-busy.js";
 import { ballElsewhere, buildClosedDone, buildDescendantActivity, overdueStateOf } from "../shared/room-overdue.js";
 import { judgeDutyCancel, replyDetour } from "./room-duty-cancel.js";
 import { openDeliveryLog } from "./delivery-log.js";
 import { makeNewSessionNoteHook, resolveReplyRe } from "./room-glue.js";
 import { isStale } from "../shared/duty-tree.js";
 import { selectTidy, tidyLeaveOps } from "./room-tidy.js";
+import { createLeaveRooms } from "./room-leave.js";
 import { createRoomHub, type RoomHub } from "./room-hub.js";
 import { createExternal, type ExternalGateway } from "./external.js";
 import { extLabel, extNameOf, extReceptionTagOf, extReceptionTargetOf, receptionDenial } from "../shared/external.js";
@@ -572,12 +576,18 @@ const main = async (): Promise<void> => {
   let webChatPort: WebChat | undefined;
   // 中枢侧节点接入 (阶段 2): 入网码表 (与网页登录码是两张表) + nodes.json 登记; 只依赖配置, 不等 room 块。路由在 guarded 定义处注册。
   // 入座 (步骤 3) 要名册与 room 块: 建好后回填; 之前来的 seat.req 如实回「没就绪」。
-  let hubSeat: { seat: NonNullable<Parameters<typeof createNodeAttach>[0]["seat"]>; seatsOf: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }> } | undefined;
+  let hubSeat: { seat: NonNullable<Parameters<typeof createNodeAttach>[0]["seat"]>; seatsOf: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }>; revoke: (nodeId: string) => { left: string[]; kept: string[] } } | undefined;
   // 下行 (步骤 4): 中枢的 pull / seen 处理 (room 块里建好回填; 之前来的 pull 回 unknown-type, 节点退避后再拉) 与节点的拉取循环。
   let hubFeed: HubFeed | undefined;
   let nodeDownlink: NodeDownlink | undefined;
   // 上行 (步骤 5): 中枢的 write 处理 ((nodeId, idem) 去重; room 块里回填, 之前来的 write 回 not-ready retry)。
   let hubWrite: HubWrite | undefined;
+  // 远端成员忙闲 (中枢侧, 附录 A.7): nodeId → 最近一份 busy 快照 (只在内存; 重启 = 全部未知 = 忙, 等节点下一帧)。
+  // remoteUidNode 在名册就绪后接上 (room 块), 之前收到的帧一个 uid 都不认。
+  const busyBoard = new Map<string, BusyEntry>();
+  let remoteUidNode: ((uid: string) => string | undefined) | undefined;
+  // 链路起点取 svr 报的这条连接的 since: 重连前那份快照不算数 (freshReport)。
+  const reportOf: ReportOf = (uid, r) => freshReport(busyBoard.get(r.node), uid, Date.now(), r.linkUp ? nodeAttach.statusView().links.find((l) => l.nodeId === r.node)?.since : undefined);
   const nodeAttach = createNodeAttach({
     cfg: () => cfg, log: log.child({ mod: "nodes" }),
     notify: (issuer, md) => {
@@ -591,6 +601,13 @@ const main = async (): Promise<void> => {
     feed: () => hubFeed,
     write: () => hubWrite?.write,
     cards: () => hubCards,
+    busy: (nodeId, f) => {
+      const e = busyEntryOf(f, nodeId, (u) => remoteUidNode?.(u), Date.now()); // 只收本节点的远端成员
+      busyBoard.set(nodeId, e);
+      return { type: "ack", n: Object.keys(e.uids).length }; // n 少于节点发的条数 = 节点下一拍重报
+    },
+    // 撤销 (步骤 8): 忙闲快照清掉; 远端成员离座 / 收 duty / 删记录 (room 块没就绪时只清快照, 再 revoke 一次补)。
+    revoked: (nodeId) => { busyBoard.delete(nodeId); hubSeat?.revoke(nodeId); hubCards.forget(nodeId); },
   });
   // 节点侧链路客户端 (阶段 2): 有 <stateDir>/node-link.json (corps attach 写) 就外拨中枢 svr; 没有 = off, 什么都不做。
   const nodeLink = createNodeLinkClient({ cfg: () => cfg, log: log.child({ mod: "node-link" }), version: packageVersion(), helloCursors: (hubId) => nodeDownlink?.cursors(hubId) ?? {} });
@@ -617,7 +634,7 @@ const main = async (): Promise<void> => {
   /** 上行失败提醒没落下的次数 (作者没有可写的本地 room 等): 进 /status 的 nodeLink.uplink.noticeDropped。 */
   const uplinkNotice = { dropped: 0 };
   /** `/status` 的节点两段: nodeLink = 本机作为节点外拨的状态, nodes = 本机作为中枢的登记数与在线链路 (svr 报来的)。 */
-  const nodeStatus = (): Record<string, unknown> => ({ nodeLink: { ...nodeLink.status(), ...(nodeDownlink ? { downlink: nodeDownlink.status() } : {}), uplink: { ...nodeUplink.status(), ...(uplinkNotice.dropped ? { noticeDropped: uplinkNotice.dropped } : {}) }, cards: nodeCards.status() }, nodes: { ...nodeAttach.statusView(), cards: hubCards.status(), ...(hubFeed ? { pulling: hubFeed.waiting(), ...(hubFeed.oversize() ? { oversizeOps: hubFeed.oversize() } : {}) } : {}) } });
+  const nodeStatus = (): Record<string, unknown> => ({ nodeLink: { ...nodeLink.status(), ...(nodeDownlink ? { downlink: nodeDownlink.status() } : {}), uplink: { ...nodeUplink.status(), ...(uplinkNotice.dropped ? { noticeDropped: uplinkNotice.dropped } : {}) }, cards: nodeCards.status() }, nodes: { ...nodeAttach.statusView(), cards: hubCards.status(), ...(busyBoard.size ? { busy: Object.fromEntries([...busyBoard].map(([k, v]) => [k, v])) } : {}), ...(hubFeed ? { pulling: hubFeed.waiting(), ...(hubFeed.oversize() ? { oversizeOps: hubFeed.oversize() } : {}) } : {}) } });
   let roomIdsOf: (() => string[]) | undefined;
   let rememberBubble: ((msgid: string, frame: unknown, expires: number) => void) | undefined;
   /** 落行后给人话挂一张持句柄的占位卡 (room 块里回填; 见 heldWindowOf)。 */
@@ -956,10 +973,14 @@ const main = async (): Promise<void> => {
   }));
   // 节点侧: `corps detach` 经这里先通知中枢 (链路通着时) 再删本地链接与钥匙; `corps attach` 写完配置后点一下 /node/link/poll 立即外拨。
   // detach 之后上行队列一并清掉 (换中枢 attach 后不该把旧队列发给新中枢); 清掉的 write 各叫醒作者一次 (room 块里的监听)。
+  // 座位表里这个中枢的座位一并删 (下次 attach 是新 nodeId, 中枢不认旧座位); 没有链接配置 = 座位全是旧的, 全删。
   http.register("POST /node/detach", guarded(async (_req, res) => {
+    const hubId = readNodeLink(cfg.daemon.stateDir)?.conf.hubId;
     const r = await nodeLink.detach();
     const cleared = nodeUplink.clear();
-    json(res, 200, { ok: true, ...r, ...(cleared ? { uplinkCleared: cleared } : {}) });
+    let seatsCleared = 0;
+    try { seatsCleared = pruneNodeSeats(cfg.daemon.stateDir, (h) => hubId !== undefined && h !== hubId); } catch (e) { log.warn({ mod: "node-link", err: errText(e) }, "node detach: node-seats.json 修剪失败"); }
+    json(res, 200, { ok: true, ...r, ...(cleared ? { uplinkCleared: cleared } : {}), ...(seatsCleared ? { seatsCleared } : {}) });
   }));
   // `corps seat <成员> <room>` (节点侧): 本地自由成员经链路请中枢入座, 中枢定名后就地改名。
   const nodeSeat = createNodeSeat({ wizards: () => wizardStore(), link: nodeLink, stateDir: () => cfg.daemon.stateDir, log: log.child({ mod: "node-link" }), replica: () => nodeDownlink });
@@ -1868,6 +1889,9 @@ const main = async (): Promise<void> => {
         ...(rec.node ? { remote: { node: rec.node, linkUp: nodeAttach.statusView().links.some((l) => l.nodeId === rec.node) } } : {}),
       };
     };
+    /** 本地成员停在审批卡 ("card") / CLI 确认框 ("prompt") 上没有 (overdue 的 isParked 与节点忙闲上报共用)。 */
+    const localParked = async (target: string): Promise<"card" | "prompt" | false> =>
+      m.parkedNow(target) ? "card" : (await m.parkedOnPrompt(target)) ? "prompt" : false;
     const roomNameOf = (w: Who): string =>
       // 节点上: 中枢成员不在本机名册, 名字取下行 rows.names 记在副本表里的 (步骤 5)。
       w.kind === "wizard" ? "." + (roomWizardOf(w.id)?.name ?? replicaTable.nameOf(w.id) ?? w.id)
@@ -3338,8 +3362,10 @@ const main = async (): Promise<void> => {
       const b = body as { rooms?: unknown; apply?: unknown; keepRecentHours?: unknown };
       const now = Date.now();
       const keepRecentMs = Math.max(1, Number(b.keepRecentHours ?? 48)) * 3600_000;
-      const picked = Array.isArray(b.rooms) && b.rooms.length ? b.rooms.map(String) : roomStore.ids().filter(isGroupBase);
+      // 节点副本 room 的座位是中枢的: 缺省集不含副本, 点名的副本逐条报错 (别让它抛 ReplicaReadonly 把前面已 prune 的 room 吞成一个 409)。
+      const picked = Array.isArray(b.rooms) && b.rooms.length ? b.rooms.map(String) : localRoomIds().filter(isGroupBase);
       const rooms = picked.map((id) => {
+        if (replicaTable.is(id)) return { room: id, error: REPLICA_WRITE_REFUSAL(id) };
         const s = roomState(id);
         if (!s) return { room: id, error: "没有这个 room" };
         let stewardUid: string | undefined;
@@ -3556,6 +3582,7 @@ const main = async (): Promise<void> => {
           ...(rep.blocked ? { blocked: rep.blocked } : {}) });
         return;
       }
+      if (replicaTable.is(room)) { replicaRefuse(res, room); return; } // 下面的 catch-all 会把 ReplicaReadonly 报成 500
       const v = planBind({ ...bindingCtx(), room, source, actor: me, ...(b.why ? { why: b.why.toString() } : {}) }, Date.now());
       if (!v.ok) { json(res, v.status, { ok: false, reason: v.reason }); return; }
       if (!v.already) {
@@ -3581,6 +3608,7 @@ const main = async (): Promise<void> => {
       if (target.error || !target.room) { json(res, target.status ?? 400, { ok: false, reason: target.error ?? target.reason ?? "room required" }); return; }
       const room = target.room;
       const source = (b.source ?? "").toString().trim();
+      if (replicaTable.is(room)) { replicaRefuse(res, room); return; }
       const v = planUnbind({ ...bindingCtx(), room, source, actor: me, ...(b.why ? { why: b.why.toString() } : {}) }, Date.now());
       if (!v.ok) { json(res, v.status, { ok: false, reason: v.reason }); return; }
       try { hub.write(room, [v.op]); }
@@ -3661,18 +3689,8 @@ const main = async (): Promise<void> => {
       isMember: (room, who) => roomState(room)?.members.has(whoKey(who)) ?? false,
     }, roomSelfOf(self), String(ref ?? "").trim());
     /** 分身退役: 从所有 room 退出, 手上的 duty 由 daemon 写 canceled (契约 §4)。 */
-    const leaveRooms = (target: string, why: string): void => {
-      const rec = wizards.get(target);
-      if (!rec?.uid) return;
-      const who: Who = { kind: "wizard", id: rec.uid };
-      const at = Date.now();
-      for (const room of roomStore.ids()) {
-        const s = roomState(room);
-        if (!s?.members.has(whoKey(who))) continue;
-        try { hub.write(room, leaveOps(s, who, DAEMON, at, why)); }
-        catch (e) { roomLog.warn({ room, target, err: errText(e) }, "room: 退役离群失败"); }
-      }
-    };
+    // 副本 room 的座位是中枢的 (本地写必抛 ReplicaReadonly): 只扫本机 room; 副本上的离座由中枢处理。回没写成的 room 数 (daemon/room-leave.ts)。
+    const leaveRooms = createLeaveRooms({ uidOf: (t) => wizards.get(t)?.uid, roomIds: localRoomIds, roomState, write: (room, ops) => { hub.write(room, ops); }, log: roomLog });
     // rooms/ 磁盘护栏 (cutover「磁盘与保留期」): boot 与每天一次; 超 1G warn + 一条系统行给人。
     const roomsGuard = (): void => {
       try {
@@ -4257,8 +4275,8 @@ const main = async (): Promise<void> => {
       thresholds: () => ({ minIdleMin: cfg.rooms?.staleGc?.minIdleMin ?? 1440, humanWaitMin: cfg.rooms?.staleGc?.humanWaitMin ?? 1440 }),
       rooms: localRoomIds, stateOf: roomState, append: (room, d, extra, opts) => hub.append(room, d, extra, opts),
       wizardOf: roomWizardOf, nameOf: roomNameOf,
-      // 远端成员一律当忙 (跳过): 断链 = 不知道它在不在干, 断链永不自动收账; 链路通时由节点上报忙闲是步骤 4 的事。
-      isBusy: async (uid) => { const rec = roomWizardOf(uid); return rec ? (rec.remote ? true : await m.isBusy(rec.target)) : false; },
+      // 远端成员 (remote-probe): 通链取节点 busy 帧的上报; 断链 / 没报 / 过期 = 未知 → 当忙 (跳过), 断多久都不自动收账。
+      isBusy: busyProbe(roomWizardOf, (t) => m.isBusy(t), reportOf),
       quietWizard,
     });
     http.register("POST /rooms/stale-gc", guarded(async (req, res) => {
@@ -4372,21 +4390,14 @@ const main = async (): Promise<void> => {
         if (!name) return undefined;
         return { name, owner: external.principals().find((x) => x.name === name)?.owner ?? "" };
       },
-      isBusy: async (uid) => {
-        const rec = roomWizardOf(uid);
-        // 远端成员: 同 stale-gc, 一律当忙 (步骤 4 接上节点的忙闲上报前不催、不升级)。
-        return rec ? (rec.remote ? true : await m.isBusy(rec.target)) : false;
-      },
-      isParked: async (uid) => {
-        const rec = roomWizardOf(uid);
-        if (!rec) return false;
-        try { return m.parkedNow(rec.target) ? "card" : (await m.parkedOnPrompt(rec.target)) ? "prompt" : false; } catch { return false; }
-      },
+      // 远端成员 (remote-probe): 忙闲 / 停卡取节点 busy 帧的上报; 断链 / 没报 / 过期 = 当忙、不报停卡。
+      isBusy: busyProbe(roomWizardOf, (t) => m.isBusy(t), reportOf),
+      isParked: parkedProbe(roomWizardOf, localParked, reportOf),
       // session log 优先: transcript 最新记录 / 在飞工具调用 = 还在干活 (账本没有新行也照算)。
       // 在飞调用要确认会话真活着 (m.isBusy) —— 死进程留在 transcript 里的悬空调用不算。
       sessionActiveAt: async (uid) => {
         const rec = roomWizardOf(uid);
-        if (!rec) return 0;
+        if (!rec || rec.remote) return 0; // 远端成员的 transcript 在节点上, 中枢读不到: 退回账本口径
         try {
           if (m.inFlight(rec.target) && await m.isBusy(rec.target)) return Date.now();
           return m.lastRecordAt(rec.target);
@@ -4681,11 +4692,13 @@ const main = async (): Promise<void> => {
         write: (room, ops) => { hub.write(room, ops); },
         systemSay: (room, o) => { hub.systemSay(room, o); },
         operatorsOf: (room) => operatorsOf(cfg, transportOfRoomId(room) ?? "", accountOfRoomId(room)),
-        isReplica: replicaTable.is,
+        isReplica: replicaTable.is, leaveRooms,
       });
       // 中枢侧入口只认本地 room: 本部署作为节点拿到的副本不给下游 (一跳、不传递信任, §8.8)。
       const localRoomIds = (): string[] => roomStore.ids().filter((id) => !replicaTable.is(id));
-      hubSeat = { seat: hs.seat, seatsOf: (nodeId) => hs.seatsOf(nodeId, localRoomIds) };
+      hubSeat = { seat: hs.seat, seatsOf: (nodeId) => hs.seatsOf(nodeId, localRoomIds), revoke: hs.revoke };
+      // 对账: hubSeat 就位之前收到的 revoke / detach 只清了快照, 上次撤销半途有 room 没写成的也留着记录 —— 对登记表里每个已撤销节点补一遍 (幂等)。
+      try { hs.reconcile(nodeAttach.nodes()); } catch (e) { log.warn({ mod: "nodes", err: errText(e) }, "nodes: 启动对账已撤销节点失败"); }
       // 中枢下行: pull 按游标回本节点已入座 room 的账本 op (挂起等 onAppend), seen 由中枢写 op。
       hubFeed = createHubFeed({
         ids: localRoomIds, isReplica: replicaTable.is, opsAfter: roomStore.opsAfter, roomState, remotes: () => wizards.all(),
@@ -4713,6 +4726,17 @@ const main = async (): Promise<void> => {
         kick: () => hub.kick(), uplink: nodeUplink, log: log.child({ mod: "node-link" }),
       });
       nodeDownlink.start();
+      // 中枢: busy 帧只认本节点的远端成员。节点: 链路 up 时给中枢报本机已入座成员的忙闲 (附录 A.7)。
+      remoteUidNode = (u) => wizards.byUid(u)?.node;
+      createBusyReporter({
+        link: nodeLink, log: log.child({ mod: "node-link" }),
+        seatedUids: (hubId) => Object.entries(readNodeSeats(cfg.daemon.stateDir)).filter(([, x]) => x.hubId === hubId).map(([uid]) => uid),
+        probe: async (uid) => {
+          const rec = wizards.byUid(uid);
+          if (!rec || rec.node) return { busy: true, parked: false }; // 名册里没有 / 不是本机成员: 未知 = 忙
+          try { return { busy: await m.isBusy(rec.target), parked: await localParked(rec.target) }; } catch { return { busy: true, parked: false }; }
+        },
+      }).start();
     }
     roomIdsOf = roomStore.ids;
     rememberBubble = rememberBubbleFrame;
@@ -6596,7 +6620,8 @@ const main = async (): Promise<void> => {
           const seats = reseatChannelHosts({ cfg, store: wizards, stateOf: roomState, roomIds: localRoomIds, write: (room, ops) => { hub.write(room, ops); }, path: now.path });
           if (seats.length) roomLog.info({ path: now.path.join("."), seats }, "config_set: 频道领主表变更, topic room host 已落座");
           // 单聊的领主绑定被写 / 删: 同理换这个单聊 room 的 host (绑 = 新领主的化身, 解绑 = 回全局领主); 否则 bareDefersToHost 会把人话继续投给旧 host。
-          const dmSeats = reseatDmHost({ cfg, store: wizards, stateOf: roomState, write: (room, ops) => { hub.write(room, ops); }, path: now.path });
+          // 单聊 room 恰是节点副本时 host 归中枢: 不换座 (配置此刻已落盘, 让它抛只会把已生效的 config_set 报成 409)。
+          const dmSeats = replicaTable.is(String(now.path[1] ?? "")) ? [] : reseatDmHost({ cfg, store: wizards, stateOf: roomState, write: (room, ops) => { hub.write(room, ops); }, path: now.path });
           if (dmSeats.length) roomLog.info({ path: now.path.join("."), seats: dmSeats }, "config_set: 单聊领主绑定变更, 单聊 room host 已换座");
           // 切到 skip_all 的那一刻, 切换前就挂着的卡 / hook 长轮询要一并放行 (见 releaseForSkipAll)。
           if (!wasSkipAll && cfg.approval.mode === "skip_all") {

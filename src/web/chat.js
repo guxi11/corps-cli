@@ -5268,8 +5268,9 @@
     var v = D.verdicts && D.verdicts[m.id];
     var verdict = v ? '<div class="rv-verdict">感知 → ' + esc((v.toNames || []).join(', ')) + (v.why ? ' · ' + esc(v.why) : '') + '</div>' : '';
     var bub = quotedHTML(m) + (hand ? handoffHTML(m) : (bubbleHTML(m, { noQuote: prog }) || (m.quoted && m.quoted.length ? '' : '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>')));
-    // 当前 member 自己的气泡 = 它的一次工具调用 (chat_reply / chat_say …): 气泡右下角一枚工具标记, 点开看这次调用的原文。
-    if (cur && me && m.turn && m.author.kind === 'wizard' && !hand && /<\/div>$/.test(bub)) bub = bub.replace(/<\/div>$/, tcallBtn(m) + '</div>');
+    // 当前 member 自己的气泡 = 它的一次工具调用 (chat_reply / chat_say …): 气泡内右下角一枚工具标记, 点开看这次调用的原文。
+    // 交代卡 (handoff) / 只有转发引用块没有增量正文的, 一样挂在最后那个容器 (卡 / 引用块) 的右下角里。
+    if (cur && me && m.turn && m.author.kind === 'wizard') bub = bub.replace(/<\/(div|blockquote)>$/, function (end) { return tcallBtn(m) + end; });
     return '<article class="rv-msg wb ' + (me ? 'me' : 'them') + ' k-' + esc(m.kind) + (prog ? ' st-prog' : '') + (needSt(m) === 'need' ? ' st-need' : '') + (m.status === 'error' ? ' st-err' : '') + (hand ? ' hand' : '') + (cont ? ' cont' : '') + (m.author && (m.author.kind === 'system' || m.author.kind === 'daemon') ? ' by-sys' : '') + '" data-id="' + esc(m.id) + '"' + (m.turn ? ' data-turn="' + esc(m.turn) + '"' : '') + (m.room ? ' data-hl-room="' + esc(m.room) + '"' : '') + (hlSysMsg(m) ? ' data-hl-sys="1"' : '') + '>' +
       '<div class="rv-avc">' + (cont ? '' : avatarHTML(m.author, m.authorName, author)) + '</div>' +
       '<div class="rv-body">' + (cont ? tools : head) +
@@ -7601,6 +7602,12 @@
     var ct = t.closest('[data-charter-toggle]');
     if (ct) { var csid = ct.getAttribute('data-charter-sid'); toggleCharterTop(csid === null ? undefined : csid); return; }
     // 独立的进程块 (wizard 全部记录): 点摘要条展开 / 收起这一轮 (或相邻几轮) 的完整步骤清单。
+    // 展开的过程块: 点清单左右 / 行间的空白 (不在某一步的行 / 正文 / 按钮上) = 收起。
+    var oblk = t.closest('.rv-tproc.open');
+    if (oblk && !t.closest('.rv-tproc-bar, .px-row, .px-body, .px-bodywrap, button, a, summary, details') && (t === oblk || t.closest('.rv-inproc')) && !(window.getSelection && String(window.getSelection()))) {
+      var ok2 = oblk.getAttribute('data-ip');
+      if (ok2 && IP.open[ok2]) { ipToggle(ok2); return; }
+    }
     var tpb = t.closest('.rv-tproc-bar');
     if (tpb) {
       var blk = tpb.closest('.rv-tproc'), k = blk && blk.getAttribute('data-ip');

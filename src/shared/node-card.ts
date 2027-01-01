@@ -1,4 +1,4 @@
-// 阶段 2 步骤 7 (审批中转) 的纯规则, 契约 docs/design/multi-deploy-cochannel.md 附录 A.2 `card.*` / A.7。
+// 阶段 2 步骤 7 (审批中转) 的纯规则, 契约 docs/design/multi-deploy-cochannel.md 附录 A.2 `card.*` / A.8。
 // 节点没配 bot 时, 节点的 CardPort 换成 cardPortOfRelay (daemon/node-card.ts): 卡经链路交给中枢, 中枢用自己的 bot 发到节点主人的单聊;
 // 点击在中枢过点击闸 (只认 nodes.json 登记的主人), 再经节点挂着的 `card.pull` 长轮询交给节点, 节点的审批引擎照常 resolve 并渲染最终卡。
 import type { Config } from "./config.js";

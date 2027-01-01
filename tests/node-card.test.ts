@@ -1,4 +1,4 @@
-// 阶段 2 步骤 7 (审批中转, 契约 docs/design/multi-deploy-cochannel.md 附录 A.2 `card.*` / A.7):
+// 阶段 2 步骤 7 (审批中转, 契约 docs/design/multi-deploy-cochannel.md 附录 A.2 `card.*` / A.8):
 //   1. 纯规则: 转发卡 id 往返 / hasOwnBot / 卡净化 / 中性卡 (纯展示点击不盖) / 点击往返成 CardAction
 //   2. 端到端 (同进程; 节点真审批引擎 makeApproveHandler + 真点击处理器, 中枢 createHubCards, 链路 = 内存直连, IM = 假 CardPort):
 //      a. 远端成员触发审批 → 卡发到节点主人的单聊 (按登记的主人, 不按 card.send 自报的)
@@ -303,6 +303,22 @@ const deadPort: CardPort = {
   await clicking2;
   assert.deepEqual(order, [], "窗口内收口 = 不改卡, 也不改中性卡");
   ok("中性卡与最终卡不并发: 中性卡在改时最终卡等它改完; 窗口内收口不盖中性卡");
+
+  // 节点撤销: 它的待送点击丢掉, 挂着的 card.pull 回空。
+  const parkedPull = hub.pull(NID, { waitMs: 5000 });
+  const c3 = hub.click({ ...a, at: Date.now() }); // 叫醒上面那个 pull (带走这条点击), 再挂一个新的
+  const first = await parkedPull;
+  assert.equal((first.clicks as unknown[]).length, 1);
+  const waiting = hub.pull(NID, { waitMs: 5000 });
+  const c4 = hub.click({ ...a, key: "r9|deny", at: Date.now() }); // 叫醒第二个 pull
+  await waiting;
+  const third = hub.pull(NID, { waitMs: 5000 });
+  assert.equal(hub.status().clicks, 2);
+  hub.forget(NID);
+  assert.equal(hub.status().clicks, 0, "撤销后待送点击清空");
+  assert.deepEqual((await third).clicks, [], "挂着的 card.pull 当场回空");
+  await Promise.all([c3, c4]);
+  ok("节点撤销: forget 清掉待送点击, 挂着的 card.pull 回空");
 
   // 按 room 分流: 本机送得到的 room (web) 照走本机, 送不到的交中转。
   const hits: string[] = [];
