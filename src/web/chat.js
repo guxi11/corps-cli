@@ -4823,10 +4823,12 @@
   // 说给谁: 显式 to; 没写 to 的 reply 就是答它 re 的那几行的作者 (服务端按账本补的 reTo)。
   // 显式 to → 服务端按 re 补的 reTo → 人话的 wakeTo (账本行 wake: 这一行当时唤醒了谁); 都空才只画 `发送人 —room→`。
   var recipientsOf = function (m) { return m.to && m.to.length ? m.to : (m.reTo && m.reTo.length ? m.reTo : (m.wakeTo || [])); };
-  var whoTags = function (list) {
+  var uniqWho = function (list) {
     var seen = {};
-    return (list || []).filter(function (w) { var k = w.kind + ':' + w.id; if (seen[k]) return false; seen[k] = 1; return true; })
-      .map(function (t) { return '<span class="rv-tag" data-node="' + esc(nodeIdOf(t)) + '">' + esc(nodeNameOf(t)) + '</span>'; }).join(', ');
+    return (list || []).filter(function (w) { var k = w.kind + ':' + w.id; if (seen[k]) return false; seen[k] = 1; return true; });
+  };
+  var whoTags = function (list) {
+    return uniqWho(list).map(function (t) { return '<span class="rv-tag" data-node="' + esc(nodeIdOf(t)) + '">' + esc(nodeNameOf(t)) + '</span>'; }).join(', ');
   };
   // 气泡: 正文 (markdown) + 附件 + 折叠成标签的 reminder (<envelope · x> / <roster> …, 点开看原文)。
   // 引用块: 这条消息答的是哪一条 (re) —— 发话人 + 首行摘要, 点击跳到原消息。取代头部的「答」小标与裸 id; 只在 chat detail 里, 企微侧不变。
@@ -4878,10 +4880,12 @@
   // 消息头 = 一条「去向」, 整条只有一个箭头: 私聊 `发送人 → 收件人`; 群聊 `发送人 —room→ 收件人`, room 名朴素地嵌在箭头线上 (可点跳转)。
   // 缺收件人时群聊只画 `发送人 —room→`。DOM 永远按阅读顺序排, 靠 CSS 镜像:
   // .me (气泡靠右) 整行 row-reverse + 箭头翻成 ←, 发送人总是贴着气泡的那一侧; 窄屏折行而不是溢出。
+  // o.toName = 收件人的纯文本名 (dm 时它就是「箭头 + target」里的 target, o.to 的标签不再另画)。
   var routeHead = function (o) {
-    var arrow = roomArrow(o.room, o.roomLabel, 'rv-arr');
+    var dm = !!o.room && isDmRoom(o.room);
+    var arrow = roomArrow(o.room, o.roomLabel, 'rv-arr', dm ? o.toName : '');
     // 去向段 (箭头 / room / 收件人) 单独包一层: 成员+room 聚合过滤视图 (.hl-filtered) 里整段隐藏, 只留发送人与时间/状态等尾巴。
-    var route = o.to ? arrow + o.to : (o.room ? arrow : '');
+    var route = o.to && !dm ? arrow + o.to : (o.room ? arrow : '');
     var path = o.au + (route ? '<span class="rv-rt-go">' + route + '</span>' : '');
     return '<div class="rv-mh' + (o.cls ? ' ' + o.cls : '') + '"><span class="rv-path">' + path + '</span>' + (o.tail || '') + '</div>';
   };
@@ -5196,8 +5200,9 @@
     var src = !ctx && D.mode === 'room' && D.roomId && m.room && m.room !== D.roomId && /^web:/.test(m.room) ? '<span class="rv-src" title="这一句来自你和 ta 的网页对话 (与这个对话合在一条线上)">网页</span>' : '';
     var tools = '<div class="rv-tools">' + webReplyBtn(m) + '<code class="rv-id" title="消息 id (chat_reply 的 re 写它)">' + esc(m.id) + '</code></div>';
     // 工具条 (过程 / 回复 / 行 id) 挂在头行尾端: 与 sender 行同高同线, hover 才显 (无头行的合并句留在 .rv-body 里绝对定位)。
-    var arw = roomArrow(room, m.roomLabel, 'rv-arw');
-    var route = to.length || room ? '<span class="rv-to">' + arw + (to.length ? '<span class="rv-tos">' + whoTags(to) + '</span>' : '') + '</span>' : '';
+    var dm = !!room && isDmRoom(room);
+    var arw = roomArrow(room, m.roomLabel, 'rv-arw', dm ? whoNames(to) : '');
+    var route = to.length || room ? '<span class="rv-to">' + arw + (to.length && !dm ? '<span class="rv-tos">' + whoTags(to) + '</span>' : '') + '</span>' : '';
     var head = '<div class="rv-hd"><span class="rv-au ' + esc(m.author.kind) + '" data-node="' + esc(author) + '">' + esc(m.authorName) + '</span>' +
       (route ? '<span class="rv-rt-go">' + route + '</span>' : '') + src +
       '<time title="' + esc(fmtDay(m.at)) + '">' + esc(fmtDay(m.at)) + '</time>' + povBtn(m, me, ctx) + statusSlot(m, to) + tools + '</div>';
@@ -5344,8 +5349,10 @@
   // ── wizard 时间轴: 轮次为主线 (入 = 问的那句, 出 = 回复 + 过程框), 账本行挂在轮上 ──
   // 出消息的正文/工具调用是服务端渲染好的 HTML (renderTurnGroup), 直接注入 —— 工具正文
   // 仍是空壳, 展开时由 loadTool 去 /api/tool 取。
-  // a 与 b 之间的箭头整体就是 room, 整枚可点 (打开该 room): 两人 dm 不写 room 名, 就是一枚 `a → b`;
-  // 其余 `a —room→ b`, room 名按显示宽度超过 ARROW_ROOM_MAX 个全角单位就截断加「…」(全名在 title)。cls = 箭头所在的排版 (rv-arw 消息头 / rv-arr 时间轴行头)。
+  // 去向 = 一枚「箭头 + target」: 箭头与 target 是同一个可点区、同一个颜色 (点了打开那个 dm / room)。
+  // dm 的 target 是对方 (`a → b`, b = 收件人名, 没有就用 dm 的显示名); 群 / 其余 room 的 target 是 room 本身 (`a → 群名`),
+  // 群里点名的收件人跟在这一枚后面另列 (rv-tos, 各自可点换视角) —— target 是群, 不是人。
+  // room 名按显示宽度超过 ARROW_ROOM_MAX 个全角单位就截断加「…」(全名在 title)。cls = 箭头所在的排版 (rv-arw 消息头 / rv-arr 时间轴行头)。
   // <clip-room-name> 宽度: 全角 / CJK 记 1, 半角 (ASCII、拉丁等 U+1100 之前的字符, 以及半角片假名 / 半角符号) 记 0.5 —— 中文 6 字 = 英文 12 字。
   var ARROW_ROOM_MAX = 6;
   var charUnits = function (ch) { var c = ch.codePointAt(0); return c < 0x1100 || (c >= 0xff61 && c <= 0xffdc) || (c >= 0xffe8 && c <= 0xffee) ? 0.5 : 1; };
@@ -5357,11 +5364,12 @@
   };
   // </clip-room-name>
   var isDmRoom = function (room) { var r = roomById(room); return r ? r.kind === 'dm' : /^dm:/.test(String(room || '')); };
-  var roomArrow = function (room, label, cls) {
+  var whoNames = function (list) { return uniqWho(list).map(nodeNameOf).join(', '); };
+  var roomArrow = function (room, label, cls, dmName) {
     if (!room) return '<span class="' + cls + '" aria-hidden="true"></span>';
-    var name = roomNameOf(roomById(room), label || room), dm = isDmRoom(room);
-    return '<span class="' + cls + ' rv-go' + (dm ? ' rv-dm' : ' rv-via') + '" role="button" tabindex="0" data-jump-room="' + esc(room) + '" title="' + esc('打开 room: ' + name) + '">' +
-      (dm ? '' : '<span class="rv-roomtag">' + esc(clipRoomName(name)) + '</span>') + '</span>';
+    var name = roomNameOf(roomById(room), label || room), dm = isDmRoom(room), peer = dm && dmName ? dmName : '';
+    return '<span class="' + cls + ' rv-go' + (dm ? ' rv-dm' : ' rv-via') + '" role="button" tabindex="0" data-jump-room="' + esc(room) + '" title="' + esc(dm ? '打开私聊: ' + (peer || name) : '打开 room: ' + name) + '">' +
+      '<span class="rv-tgt">' + esc(peer || clipRoomName(name)) + '</span></span>';
   };
   // dm 行没写收件人时, 收件人就是 room 里的另一位 (dm:<uidA>|<uidB>); 名册里认不出名字就不猜。
   var dmPeerOf = function (m) {
@@ -5378,7 +5386,7 @@
       var recips = recipientsOf(m);
       var to = whoTags(recips) || toTagOf(f);
       var head = routeHead({
-        cls: 'rv-smh', au: auOf(f), room: m.room, roomLabel: m.roomLabel || m.room, to: to,
+        cls: 'rv-smh', au: auOf(f), room: m.room, roomLabel: m.roomLabel || m.room, to: to, toName: whoNames(recips) || f.toName || f.to || '',
         tail: kindStatusTail(m) + dutyTail(m, recips.length ? { who: recips } : { name: f.toName || f.to || '' }) +
           '<time>' + esc(fmtDay(m.at)) + '</time>' + (i === 0 && f.meta ? '<span class="mstat">' + metaHTML(f.meta) + '</span>' : '')
       });
@@ -5463,7 +5471,7 @@
           routeHead({
             au: '<span class="rv-au' + (sysAu ? ' daemon' : /^human:/.test(f.from || '') ? ' human' : '') + '" data-node="' + esc(sysAu ? '' : f.from) + '">' +
               (sysAu ? '<i class="au-c" aria-hidden="true"></i>' : esc(f.fromLabel || '👤') + ' ') + esc(f.fromName || f.from) + '</span>',
-            room: room, roomLabel: f.roomLabel, to: toTagOf(f),
+            room: room, roomLabel: f.roomLabel, to: toTagOf(f), toName: f.toName || f.to || '',
             tail: '<time>' + esc(fmtDay(f.ts)) + '</time>' + injchips + tags + raw
           }) +
           bubbleHTML({ text: f.text, rems: f.rems }) + originHTML(f, prevOrigin) + rawBody + '</article>');
@@ -5478,7 +5486,7 @@
       if (f.proc) continue;   // 没有 turn 的过程行画不出块 (与旧行为一致: 跳过)
       // 同一轮摊开成多段 (工具调用块 / 终句 / 气泡) 时, 轮次头只在最早那段画一次。
       var head = f.headless ? '' : routeHead({
-        au: auOf(f), room: room, roomLabel: f.roomLabel, to: toTagOf(f),
+        au: auOf(f), room: room, roomLabel: f.roomLabel, to: toTagOf(f), toName: f.toName || f.to || '',
         tail: '<time>' + esc(fmtDay(f.ts)) + '</time>' + (f.era && !f.staleAt ? chip('未发言', '') : '') +
           (f.meta ? '<span class="mstat">' + metaHTML(f.meta) + '</span>' : '')
       });

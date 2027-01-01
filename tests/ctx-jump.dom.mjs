@@ -243,13 +243,13 @@ try {
     p3.on("pageerror", (e) => errs.push(String(e)));
     await p3.goto(base + "/role?id=t-ticket&role=" + enc("chat:wrG#worker") + "&room=", { waitUntil: "load" });
     await p3.addStyleTag({ content: css });
-    // wizard 页里私聊行的去处 = a → b 之间那枚箭头本身 (整枚可点, 打开该 room); dm 不写 room 名, 收件人 = dm 的另一位。
+    // wizard 页里私聊行的去处 = 「箭头 + 对方」一整枚 (整枚可点, 打开该 dm); dm 不写 room 名, 对方 = 收件人 / dm 的另一位。
     const dmTag = '.rv-go[data-jump-room="' + DM + '"]';
     await p3.waitForSelector(dmTag, { timeout: 8000 });
     await p3.screenshot({ path: process.env.WZ_SHOT_DIR ? join(process.env.WZ_SHOT_DIR, "c-wizard-page.png") : "/dev/null" }).catch(() => {});
     const dmHead = await p3.evaluate((sel) => { const a = document.querySelector(sel); const to = a.closest(".rv-to"); return { text: a.textContent.trim(), arrow: getComputedStyle(a, "::before").content, dm: a.classList.contains("rv-dm"), tos: to ? (to.querySelector(".rv-tos") || {}).textContent || "" : "" }; }, dmTag);
-    // 视角是 bob 自己 (.me 靠右): 整行镜像, 箭头翻成 ←。
-    assert.deepEqual(dmHead, { text: "", arrow: '"←"', dm: true, tos: "alice" }, "dm 行头 = a → b (自己的话镜像成 b ← a), 箭头里不写 room: " + JSON.stringify(dmHead));
+    // 视角是 bob 自己 (.me 靠右): 整行镜像, 箭头翻成 ←。箭头与 target (dm 的对方) 是同一枚可点区, 收件人不再另列。
+    assert.deepEqual(dmHead, { text: "alice", arrow: '"←"', dm: true, tos: "" }, "dm 行头 = 一枚「箭头 + 对方」(自己的话镜像成 b ← a), 不写 room 名: " + JSON.stringify(dmHead));
     // 不用 locator.click: 鼠标移上去会弹出行的 hover 工具条 (既有设计, 压在头行上沿), 盖住小图标的中心点。
     await p3.evaluate((sel) => document.querySelector(sel).click(), dmTag);
     await p3.waitForFunction((id) => decodeURIComponent(location.search).includes("room=" + id), DM, { timeout: 8000 });
