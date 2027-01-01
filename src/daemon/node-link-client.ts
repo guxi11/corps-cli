@@ -56,10 +56,10 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
   let retryTimer: NodeJS.Timeout | undefined;
   let pingTimer: NodeJS.Timeout | undefined;
   let stopped = false;
-  /** 等回答的请求: seq → 到期时刻 / 回调。 */
-  const waiting = new Map<number, { until: number; done: (f: Record<string, unknown>) => void }>();
+  /** 等回答的请求: seq → 到期时刻 / 回调; fail = 连接没了 (断链时当场回, 不让调用方干等自己的超时)。 */
+  const waiting = new Map<number, { until: number; done: (f: Record<string, unknown>) => void; fail?: (reason: string) => void }>();
   /** 当前连接的发帧口 (序号随连接走); 没连着 = undefined。 */
-  let activeSend: ((f: Record<string, unknown>, onReply?: (r: Record<string, unknown>) => void) => number) | undefined;
+  let activeSend: ((f: Record<string, unknown>, onReply?: (r: Record<string, unknown>) => void, onFail?: (reason: string) => void) => number) | undefined;
 
   const set = (patch: Partial<LinkStatus>): void => {
     const changed = patch.state !== undefined && patch.state !== status.state;
@@ -70,7 +70,10 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
   const clearTimers = (): void => {
     if (retryTimer) { clearTimeout(retryTimer); retryTimer = undefined; }
     if (pingTimer) { clearInterval(pingTimer); pingTimer = undefined; }
+    // 挂着的请求 (pull 挂 ~20s、上行帧) 随连接一起作废: 当场回 ok:false, 重连后下行 / 上行立刻重发, 不等各自的超时。
+    const gone = [...waiting.values()];
     waiting.clear();
+    for (const w of gone) { try { w.fail?.("链路断了, 请求作废"); } catch { /* 调用方的回调不拖垮断链 */ } }
   };
   const drop = (code: number = CLOSE.goingAway, reason = ""): void => {
     const w = ws;
@@ -111,9 +114,9 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     const w = new WebSocket(url, { headers, handshakeTimeout: HANDSHAKE_TIMEOUT_MS, maxPayload: MAX_FRAME });
     ws = w;
     const nextSeq = seqCounter();
-    const send = (f: Record<string, unknown>, onReply?: (r: Record<string, unknown>) => void): number => {
+    const send = (f: Record<string, unknown>, onReply?: (r: Record<string, unknown>) => void, onFail?: (reason: string) => void): number => {
       const seq = nextSeq();
-      if (onReply) waiting.set(seq, { until: now() + ACK_TIMEOUT_MS, done: onReply });
+      if (onReply) waiting.set(seq, { until: now() + ACK_TIMEOUT_MS, done: onReply, ...(onFail ? { fail: onFail } : {}) });
       w.send(JSON.stringify({ v: 1, ...f, seq }));
       return seq;
     };
@@ -220,7 +223,7 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     return new Promise((resolve) => {
       let seq = -1;
       const t = setTimeout(() => { waiting.delete(seq); resolve({ ok: false, reason: `中枢 ${Math.round(timeoutMs / 1000)}s 内没回答` }); }, timeoutMs);
-      try { seq = send(f, (r) => { clearTimeout(t); resolve({ ok: true, frame: r }); }); }
+      try { seq = send(f, (r) => { clearTimeout(t); resolve({ ok: true, frame: r }); }, (reason) => { clearTimeout(t); resolve({ ok: false, reason }); }); }
       catch (e) { clearTimeout(t); resolve({ ok: false, reason: `发不出去: ${(e as Error).message}` }); }
     });
   };

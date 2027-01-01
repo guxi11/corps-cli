@@ -18,7 +18,7 @@ import { isWebRoom } from "../shared/web-room.js";
 import type { Logger } from "pino";
 import {
   DAEMON, judgeAmend, afterDeadDue, afterDeadText, afterIsFake, afterTriggerText, afterWakeDue, dutyAnswered, hasMonitor, holderOf, isBoundRoom, judge, mirrors, coversBubble, openDuties,
-  renderMsgLine, replyHintDue, sameWho, unreadFor, whoKey, type AmendDraft, type AmendVerdict, type Draft, type Duty, type JudgeCtx, type MsgRow, type OpenChildDuty, type RoomOp, type RoomState, type Verdict, type Who,
+  renderMsgLine, replyHintDue, sameWho, unreadFor, whoKey, type AmendDraft, type AmendVerdict, type Draft, type Duty, type JudgeCtx, type Member, type MsgRow, type OpenChildDuty, type RoomOp, type RoomState, type Verdict, type Who,
   afterSatisfied, CHILD_OPEN_REASON, isDirectParent, lineageTooDeep, MAX_LINEAGE_DEPTH, msgIdOf, roomHash, roomMark, SYS_PARENT_CANCELED,
 } from "../shared/room.js";
 import { cascadeTargets } from "../shared/room-cascade.js";
@@ -126,9 +126,10 @@ export interface HubPorts {
    *  直到中枢写的 seen op 下行); 本文件里会写系统行的扫描 (判忙告警 / undelivered / after 补唤醒) 一律跳过副本 —— 副本的系统行由中枢写。 */
   replica?: {
     is: (room: string) => boolean;
-    /** 已报未回的 seen (没有 = undefined); 有效游标 = max(副本 seen, 它)。 */
-    seenFloor: (uid: string, room: string) => number | undefined;
-    reportSeen: (uid: string, room: string, seq: number) => void;
+    /** 已报未回的 seen (没有 = undefined): 有效游标 = max(副本 seen, seq), 最近一批 = max(副本 batches 末项, at)。 */
+    seenFloor: (uid: string, room: string) => { seq: number; at: number } | undefined;
+    /** at = 这一批的 batchAt (跨 room 共用), 中枢拿它当 seen op 的 at。 */
+    reportSeen: (uid: string, room: string, seq: number, at: number) => void;
   };
 }
 
@@ -192,7 +193,10 @@ export const createRoomHub = (p: HubPorts) => {
 
   const state = (room: string): RoomState | undefined => p.store.get(room);
   const isReplica = (room: string): boolean => p.replica?.is(room) ?? false;
-  const seenFloorOf = (uid: string, room: string): number => p.replica?.seenFloor(uid, room) ?? 0;
+  const seenFloorOf = (uid: string, room: string): number => p.replica?.seenFloor(uid, room)?.seq ?? 0;
+  /** 最近一次唤醒批次的时刻: 账本 batches 末项; 副本再叠覆盖层 (已投未下行的那一批), 否则 assign 补投在中枢 seen 下行前每次 kick 都成立。 */
+  const lastBatchOf = (m: Member, room: string): number =>
+    Math.max(m.batches[m.batches.length - 1] ?? 0, p.replica?.seenFloor(m.who.id, room)?.at ?? 0);
   const stat = (row: EventRow): void => { try { p.stat?.([row]); } catch { /* 埋点不拦主流程 */ } };
   const closedHook = (): void => { try { p.onClosed?.(); } catch (e) { p.log?.warn({ err: (e as Error).message }, "room: onClosed 失败 (不影响 append)"); } };
 
@@ -364,6 +368,8 @@ export const createRoomHub = (p: HubPorts) => {
    *  处理人不是修改者且改了 text / to → 写一条 trigger 叫它去读新的全文 (它名下的账变了, 不告诉它等于白改);
    *  改了 after → 前置此刻满足而它从没被叫过, 交给 reconcileAfter 补唤醒。 */
   const amend = (room: string, draft: AmendDraft): AmendVerdict => {
+    // 副本 room: 账本只有中枢能写 (写之前就拒, 不让 store 抛 ReplicaReadonly 成 500)。
+    if (isReplica(room)) return { ok: false, status: 409, reason: REPLICA_WRITE_REFUSAL(room) };
     const s = state(room);
     if (!s) return { ok: false, status: 400, reason: "没有这个 room: " + room };
     const v = judgeAmend(s, draft, {
@@ -411,7 +417,7 @@ export const createRoomHub = (p: HubPorts) => {
         const rows = s.msgs.filter((r) => {
           if (r.seq > seen && r.wake.includes(m.who.id)) return true;
           const d = assigned.get(r.id)?.find((x) => sameWho(holderOf(s!, x), m.who));
-          return !!d && (r.seq > seen || d.at > (m.batches[m.batches.length - 1] ?? 0));
+          return !!d && (r.seq > seen || d.at > lastBatchOf(m, room));
         });
         if (!rows.length) continue;
         const per = out.get(m.who.id) ?? new Map<string, MsgRow[]>();
@@ -631,7 +637,7 @@ export const createRoomHub = (p: HubPorts) => {
         p.log?.info({ room, msgId: t.id, target: w.target, lagMs: now() - t.at }, "room: delivered"); // O3: 账本行 at → 注入成功 (msgId 同上, 避开 pino 的 msg 键)
       const batchAt = now(); // 同一批跨 room 共用一个 at: 「最近 N 批」按它去重
       for (const { room, seq } of seen) {
-        if (isReplica(room)) p.replica!.reportSeen(uid, room, seq); // 副本: seen 由中枢写, 这里只上报 + 覆盖层挡重投
+        if (isReplica(room)) p.replica!.reportSeen(uid, room, seq, batchAt); // 副本: seen 由中枢写, 这里只上报 + 覆盖层挡重投
         else p.store.append(room, [{ op: "seen", at: batchAt, room, who: { kind: "wizard", id: uid }, seq, batch: true }]);
       }
       // 投递事实落盘: 轮终 / reload 之后短 id 还要能反查到是哪一批的哪一行。

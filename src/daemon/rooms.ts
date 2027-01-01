@@ -79,7 +79,7 @@ export interface RoomStore {
   // ── 节点副本 (阶段 2 步骤 4; 没给 isReplica = 没有副本, 下面两个对任何 id 都抛) ──
   /** 下行写入口: 把中枢推来的 op 原样追加进副本 room (不过 ReplicaReadonly 闸, 不进绑定索引)。不是副本 id = 抛。 */
   appendDownlink: (id: string, ops: readonly RoomOp[]) => RoomState;
-  /** 丢掉一个副本 room 的本地文件与缓存 (from 不连续时从 0 重拉)。不是副本 id = 抛。 */
+  /** 丢掉一个副本 room 的本地文件、归档 (gz + 索引行) 与缓存 (from 不连续时从 0 重拉)。不是副本 id = 抛。 */
   resetReplica: (id: string) => void;
   /** 读账本里第 n 个 op 之后的全部 op (op 序号 1 起, 与 RoomState.rev 同口径); 没有这个 room = []。中枢下行用。 */
   opsAfter: (id: string, n: number) => RoomOp[];
@@ -383,6 +383,13 @@ export const openRoomStore = (dir: string, opts: RoomStoreOpts = {}): RoomStore 
   const resetReplica = (id: string): void => {
     if (!isReplica(id)) throw new Error("resetReplica: " + id + " 不是副本 room");
     try { unlinkSync(fileOf(id)); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+    // 归档的副本连 gz + 索引行一起丢: 否则下一次 load 从 gz 恢复旧内容, 重拉从旧 rev 续, resync 永不收敛。
+    if (arcDir && arcIdx.rooms[id]) {
+      delete arcIdx.rooms[id];
+      saveIndex();
+      try { unlinkSync(gzFileOf(arcDir, id)); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+      fsyncDir(arcDir);
+    }
     cache.delete(id);
     broken.delete(id);
   };

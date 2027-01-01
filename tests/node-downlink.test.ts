@@ -212,7 +212,7 @@ const tmp = (p: string): string => mkdtempSync(join(tmpdir(), p));
   assert.equal(seenFrames.length, 1);
   assert.deepEqual([seenFrames[0]!.uid, seenFrames[0]!.room, seenFrames[0]!.upTo], [R, ROOM, 1]);
   assert.equal(nodeStore.get(ROOM)!.members.get(whoKey(W(R)))!.seen, 0, "副本上没有节点写的 seen");
-  assert.equal(down.seenFloor(R, ROOM), 1);
+  assert.equal(down.seenFloor(R, ROOM)?.seq, 1);
   // 中枢 seen op 还没下行之前再 pump: 覆盖层挡重投。
   await nodeHub.pump();
   assert.equal(pasted.length, 1, "覆盖层挡重投");
@@ -221,7 +221,8 @@ const tmp = (p: string): string => mkdtempSync(join(tmpdir(), p));
   const hubSeenOps = hubStore.opsAfter(ROOM, 0).filter((o) => o.op === "seen");
   assert.equal(hubSeenOps.length, 1);
   // 重发同一个 seen = dup ack, 不写第二行。
-  assert.deepEqual(feed.seen(NODE, { uid: R, room: ROOM, upTo: 1, idem: "k" }), { type: "ack", idem: "k", dup: true });
+  const lastBatch = hubStore.get(ROOM)!.members.get(whoKey(W(R)))!.batches.at(-1);
+  assert.deepEqual(feed.seen(NODE, { uid: R, room: ROOM, upTo: 1, idem: "k" }), { type: "ack", idem: "k", at: lastBatch, dup: true });
   assert.equal(hubStore.opsAfter(ROOM, 0).filter((o) => o.op === "seen").length, 1);
   // 别的节点 / 回退 / 超前被拒, 不落行。
   assert.equal(feed.seen("nffffffffffffffff", { uid: R, room: ROOM, upTo: 1 }).code, "not-seated");

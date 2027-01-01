@@ -1127,7 +1127,7 @@ const main = async (): Promise<void> => {
       // 自己要求这是个已认出的频道 (见过它的事件 / 领主表里有它)。
       const { r: out, note } = guardCharter(
         () => rebindChannel({
-          cfg, sourcePath, store: wizards, stateOf: roomState, roomIds: roomStore.ids,
+          cfg, sourcePath, store: wizards, stateOf: roomState, roomIds: localRoomIds, // 副本 room 的座位是中枢的, 改它会半途抛 ReplicaReadonly
           write: (room, ops) => { hub.write(room, ops); },
           topicId, workspace: (body.workspace ?? "").toString(), ...(body.name ? { name: body.name.toString() } : {}),
         }),
@@ -1710,7 +1710,7 @@ const main = async (): Promise<void> => {
     const roomStore = openRoomStore(roomsDir, {
       isReplica: replicaTable.is,
       // 任何落盘 (本地写 / 下行) 之后叫醒挂着的 pull (中枢侧; 没有节点在拉时是空操作)。
-      onAppend: (id) => hubFeed?.notify(id),
+      onAppend: (id, ops) => hubFeed?.notify(id, ops),
       archiveDir: roomsArchiveDirOf(cfg.daemon.stateDir),
       log: (msg, extra) => log.info({ mod: "room", ...(extra ?? {}) }, "room-archive: " + msg),
     });
@@ -2128,7 +2128,7 @@ const main = async (): Promise<void> => {
       replica: {
         is: replicaTable.is,
         seenFloor: (uid, room) => nodeDownlink?.seenFloor(uid, room),
-        reportSeen: (uid, room, seq) => nodeDownlink?.reportSeen(uid, room, seq),
+        reportSeen: (uid, room, seq, at) => nodeDownlink?.reportSeen(uid, room, seq, at),
       },
       tailOf: (target, triggers) => humanWakeTail({ ...wakeTailPorts(cfg, m), postNameDue: (t, r) => postNameDueFor?.(t, r) === true, markPostNamed: (r) => postNameMark?.(r), roomNameDue: (t, r) => roomNameDueFor?.(t, r) === true, markRoomNamed: (r) => roomNameMark?.(r) }, target, triggers),
       // 感知懒建 (2026-11-24): 人话需要感知而本 room 还没有 perceptron 时, append 先建再判 (见 ensurePerceptron)。
@@ -4609,6 +4609,7 @@ const main = async (): Promise<void> => {
       // 中枢下行: pull 按游标回本节点已入座 room 的账本 op (挂起等 onAppend), seen 由中枢写 op。
       hubFeed = createHubFeed({
         ids: roomStore.ids, opsAfter: roomStore.opsAfter, roomState, remotes: () => wizards.all(),
+        archived: (room) => (roomStore.archived().has(room) ? roomStore.peek(room) : undefined), // 只看归档快照判在座, 不为判权限解档
         nameOf: (uid) => roomWizardOf(uid)?.name,
         write: (room, ops) => { hub.write(room, ops); }, log: log.child({ mod: "nodes" }),
       });
@@ -6511,7 +6512,7 @@ const main = async (): Promise<void> => {
           applyHot(cfg, now);
           // 频道领主表被写: 该频道每个 topic room 的 host 立刻换成新绑身份在本 room 的分身 (旧 host 不离开, 同 /mirror/channel/rebind)。
           // 只补座位不预起 pane, 首次被唤醒时泵冷启动它。
-          const seats = reseatChannelHosts({ cfg, store: wizards, stateOf: roomState, roomIds: roomStore.ids, write: (room, ops) => { hub.write(room, ops); }, path: now.path });
+          const seats = reseatChannelHosts({ cfg, store: wizards, stateOf: roomState, roomIds: localRoomIds, write: (room, ops) => { hub.write(room, ops); }, path: now.path });
           if (seats.length) roomLog.info({ path: now.path.join("."), seats }, "config_set: 频道领主表变更, topic room host 已落座");
           // 单聊的领主绑定被写 / 删: 同理换这个单聊 room 的 host (绑 = 新领主的化身, 解绑 = 回全局领主); 否则 bareDefersToHost 会把人话继续投给旧 host。
           const dmSeats = reseatDmHost({ cfg, store: wizards, stateOf: roomState, write: (room, ops) => { hub.write(room, ops); }, path: now.path });

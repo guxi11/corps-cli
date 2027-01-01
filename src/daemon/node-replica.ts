@@ -70,7 +70,10 @@ export interface NodeDownlinkDeps {
 const DOWN_POLL_MS = 1_000;
 const PULL_TIMEOUT_MS = PULL_WAIT_MAX_MS + 8_000; // 小于链路的回答超时 30s
 
-interface Pending { uid: string; room: string; seq: number; idem: string; acked: boolean }
+/** 覆盖层一条: 报到的 seq + 这一批的时刻 at (发出时 = 节点 batchAt, ack 后 = 中枢实际记的那一批)。 */
+interface Pending { uid: string; room: string; seq: number; at: number; idem: string; acked: boolean }
+/** 连续「回了 rows 却毫无进展」时的退避 (被跳过的 room 已摘出游标, 这只是兜底, 防中枢每轮立刻回包的紧循环)。 */
+const stallMs = (k: number): number => Math.min(30_000, 500 * 2 ** Math.max(0, k - 1));
 
 export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
   const now = deps.now ?? Date.now;
@@ -83,21 +86,30 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
     const f = e.frame;
     if (f.type !== "seen" || typeof f.uid !== "string" || typeof f.room !== "string" || typeof f.upTo !== "number") continue;
     const k = keyOf(f.uid, f.room);
-    if ((overlay.get(k)?.seq ?? 0) < f.upTo) overlay.set(k, { uid: f.uid, room: f.room, seq: f.upTo, idem: e.idem, acked: false });
+    if ((overlay.get(k)?.seq ?? 0) < f.upTo) overlay.set(k, { uid: f.uid, room: f.room, seq: f.upTo, at: typeof f.batchAt === "number" ? f.batchAt : 0, idem: e.idem, acked: false });
   }
   deps.uplink.onAnswer((e, a) => {
     if (e.frame.type !== "seen") return;
     const k = keyOf(String(e.frame.uid), String(e.frame.room));
     const o = overlay.get(k);
     if (!o || o.idem !== e.idem) return; // 已被更新的一条取代
-    if (a.type === "ack") { o.acked = true; return; }
+    if (a.type === "ack") { o.acked = true; if (typeof a.at === "number") o.at = a.at; return; }
     // 中枢明确拒 (不在座 / 回退 / 超前): 撤掉覆盖层, 按副本上的 seen 走 (可能重投一次, 不会丢)。
     overlay.delete(k);
     log.warn({ uid: o.uid, room: o.room, seq: o.seq, code: a.code, reason: a.reason }, "node replica: seen 被中枢拒");
   });
   let stopped = false;
   let running = false;
-  let stats = { pulls: 0, ops: 0, resyncs: 0, lastRowsAt: 0 };
+  let stats = { pulls: 0, ops: 0, resyncs: 0, lastRowsAt: 0, stalls: 0 };
+  /** 这一轮不再报游标的 room (属另一个中枢 / 本地同 id 非副本 / 中枢回 gone 却没有副本): room → 哪个中枢、为什么。
+   *  不摘掉它, 中枢每轮都立刻回同一段 → 紧循环。再入座 (seated) 时放回来。 */
+  const skipped = new Map<string, { hubId: string; reason: string }>();
+  const skip = (room: string, hubId: string, reason: string): boolean => {
+    if (skipped.get(room)?.hubId === hubId) return false;
+    skipped.set(room, { hubId, reason });
+    log.warn({ room, hubId, reason }, "node replica: 这个 room 不再报游标");
+    return true;
+  };
 
   /** 副本此刻抄到的 op 数 (文件真值)。读不出 (坏账本) = 丢掉从 0 重拉。 */
   const revOf = (room: string): number => {
@@ -108,26 +120,32 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
       return 0;
     }
   };
-  const replicaSeen = (uid: string, room: string): number => {
-    try { return deps.get(room)?.members.get(whoKey({ kind: "wizard", id: uid }))?.seen ?? 0; } catch { return 0; }
+  /** 副本上这个成员的 seen 与最近一批 (中枢写的 seen op 下行后才动)。 */
+  const replicaOf = (uid: string, room: string): { seen: number; lastBatch: number } => {
+    try {
+      const m = deps.get(room)?.members.get(whoKey({ kind: "wizard", id: uid }));
+      return { seen: m?.seen ?? 0, lastBatch: m?.batches[m.batches.length - 1] ?? 0 };
+    } catch { return { seen: 0, lastBatch: 0 }; }
   };
 
-  /** 套用一帧 rows (导出给测试)。返回追加了多少 op。 */
-  const applyRows = (hubId: string, f: Record<string, unknown>): number => {
+  /** 套用一帧 rows。added = 追加了多少 op; changed = 有没有任何进展 (追加 / 重拉 / 新冻结 / 新跳过) —— 没有就该退避。 */
+  const apply = (hubId: string, f: Record<string, unknown>): { added: number; changed: boolean } => {
     const rooms = Array.isArray(f.rooms) ? (f.rooms as Array<Record<string, unknown>>) : [];
     let added = 0;
+    let changed = false;
     for (const e of rooms) {
       const room = typeof e.room === "string" ? e.room : "";
       const ops = Array.isArray(e.ops) ? (e.ops as RoomOp[]) : [];
       const from = typeof e.from === "number" ? e.from : NaN;
       if (!room) continue;
       const prev = deps.table.get(room);
-      if (prev && prev.hubId !== hubId) { log.warn({ room, hubId, was: prev.hubId }, "node replica: 这个副本属于另一个中枢, 不收"); continue; }
+      if (prev && prev.hubId !== hubId) { changed = skip(room, hubId, `副本属于另一个中枢 ${prev.hubId}`) || changed; continue; }
       if (!prev) {
-        if (!ops.length) continue; // 只有 gone / 空段的陌生 room: 不建副本
+        // 只有 gone / 空段的陌生 room: 不建副本 (中枢说不在座 / 无权读), 也别再报它的游标。
+        if (!ops.length) { if (e.gone === true) changed = skip(room, hubId, "中枢回 gone, 本地没有副本") || changed; continue; }
         let local: RoomState | undefined;
         try { local = deps.get(room); } catch { local = undefined; }
-        if (local) { log.warn({ room }, "node replica: 本地已有同 id 的非副本 room, 不收 (入座时应已拒)"); continue; }
+        if (local) { changed = skip(room, hubId, "本地已有同 id 的非副本 room (入座时应已拒)") || changed; continue; }
         deps.table.put(room, { hubId, n: 0, at: now() });
       }
       const n = revOf(room);
@@ -137,6 +155,7 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
         deps.resetReplica(room);
         deps.table.put(room, { hubId, n: 0, at: now() });
         stats = { ...stats, resyncs: stats.resyncs + 1 };
+        changed = true;
         continue;
       }
       if (a.act === "append") {
@@ -144,40 +163,47 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
         added += a.ops.length;
       }
       const gone = a.gone;
+      if (gone && !prev?.frozen) changed = true;
       const names = e.names === undefined ? deps.table.get(room)?.names : parseNames(e.names);
       deps.table.put(room, { hubId, n: revOf(room), at: now(), ...(gone ? { frozen: true } : {}), ...(names && Object.keys(names).length ? { names } : {}) });
       if (gone) log.info({ room }, "node replica: 已不再入座, 副本冻结 (不再拉)");
     }
-    if (added) { stats = { ...stats, ops: stats.ops + added, lastRowsAt: now() }; deps.kick(); }
+    if (added) { stats = { ...stats, ops: stats.ops + added, lastRowsAt: now() }; deps.kick(); changed = true; }
     sweep();
-    return added;
+    return { added, changed };
   };
+  /** 套用一帧 rows (导出给测试)。返回追加了多少 op。 */
+  const applyRows = (hubId: string, f: Record<string, unknown>): number => apply(hubId, f).added;
 
   /** 撤掉副本 seen 已追上的覆盖层条目。 */
   const sweep = (): void => {
-    for (const [k, o] of overlay) if (overlayCaughtUp(replicaSeen(o.uid, o.room), o.seq)) overlay.delete(k);
+    for (const [k, o] of overlay) if (overlayCaughtUp(replicaOf(o.uid, o.room), o)) overlay.delete(k);
   };
 
-  /** 节点 pump 投递成功后调: 记覆盖层并经上行队列上报 (先落盘再发)。同 key 还没在飞的旧 seen 撤掉 (新的覆盖它)。 */
-  const reportSeen = (uid: string, room: string, seq: number): void => {
+  /** 节点 pump 投递成功后调: 记覆盖层并经上行队列上报 (先落盘再发)。at = 这一批的 batchAt (跨 room 共用, 随帧带给中枢当 seen.at)。
+   *  游标没前进但批次更新 (已读行被 assign 补投) 也要报 —— 否则中枢的 batches 不动, 下行后照样补投。同 key 还没在飞的旧 seen 撤掉。 */
+  const reportSeen = (uid: string, room: string, seq: number, at: number = now()): void => {
     const k = keyOf(uid, room);
     const prev = overlay.get(k);
-    if (prev && prev.seq >= seq) return;
-    if (overlayCaughtUp(replicaSeen(uid, room), seq)) return;
+    if (prev && prev.seq >= seq && prev.at >= at) return;
+    if (overlayCaughtUp(replicaOf(uid, room), { seq, at })) return;
     if (prev && !prev.acked) deps.uplink.cancel(prev.idem);
-    const { idem } = deps.uplink.submit({ type: "seen", uid, room, upTo: seq });
-    overlay.set(k, { uid, room, seq, idem, acked: false });
+    const next = { seq: Math.max(seq, prev?.seq ?? 0), at: Math.max(at, prev?.at ?? 0) };
+    const { idem } = deps.uplink.submit({ type: "seen", uid, room, upTo: next.seq, batchAt: next.at });
+    overlay.set(k, { uid, room, ...next, idem, acked: false });
   };
 
-  const seenFloor = (uid: string, room: string): number | undefined => {
+  /** 覆盖层下限: 已报未回的 seq 与批次时刻 (没有 / 副本已追上 = undefined)。 */
+  const seenFloor = (uid: string, room: string): { seq: number; at: number } | undefined => {
     const o = overlay.get(keyOf(uid, room));
     if (!o) return undefined;
-    if (overlayCaughtUp(replicaSeen(uid, room), o.seq)) { overlay.delete(keyOf(uid, room)); return undefined; }
-    return o.seq;
+    if (overlayCaughtUp(replicaOf(uid, room), o)) { overlay.delete(keyOf(uid, room)); return undefined; }
+    return { seq: o.seq, at: o.at };
   };
 
   const loop = async (): Promise<void> => {
     running = true;
+    let stall = 0;
     try {
       while (!stopped) {
         const st = deps.link.status();
@@ -194,10 +220,20 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
           await sleep(old ? 30_000 : 2_000);
           continue;
         }
-        try { applyRows(hubId, r.frame); } catch (e) {
+        let res: { added: number; changed: boolean };
+        try { res = apply(hubId, r.frame); } catch (e) {
           log.warn({ err: (e as Error).message }, "node replica: 套用 rows 失败, 稍后重拉");
           await sleep(2_000);
+          continue;
         }
+        // 回了非空 rows 却一点没动 = 中枢每轮都会立刻回同一段: 指数退避 (空 rows 是挂到点的正常回包, 不算)。
+        const nonEmpty = Array.isArray(r.frame.rooms) && r.frame.rooms.length > 0;
+        if (nonEmpty && !res.changed) {
+          stall += 1;
+          stats = { ...stats, stalls: stats.stalls + 1 };
+          if (stall === 1) log.warn({ rooms: (r.frame.rooms as Array<{ room?: unknown }>).map((x) => x.room) }, "node replica: rows 没有进展, 退避重拉");
+          await sleep(stallMs(stall));
+        } else stall = 0;
       }
     } finally { running = false; }
   };
@@ -211,16 +247,21 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
   };
   /** 入座成功: 冻结过的副本 (之前离座) 解冻, 下一轮 pull 起接着拉。 */
   const seated = (room: string, hubId: string): void => {
+    skipped.delete(room);
     const r = deps.table.get(room);
     if (r?.frozen && r.hubId === hubId) deps.table.put(room, { hubId, n: r.n, at: now() });
   };
 
   /** 此刻各副本的游标 (hello.cursors 用; 以 pull 里报的为准)。 */
-  const cursors = (hubId: string): Record<string, number> => cursorsFor(deps.table.all(), hubId, deps.seatedRooms(hubId), revOf);
+  const cursors = (hubId: string): Record<string, number> => {
+    const all = cursorsFor(deps.table.all(), hubId, deps.seatedRooms(hubId), revOf);
+    return Object.fromEntries(Object.entries(all).filter(([room]) => skipped.get(room)?.hubId !== hubId));
+  };
 
   const start = (): void => { if (!running && !stopped) void loop(); };
   const stop = (): void => { stopped = true; };
-  const status = () => ({ running, replicas: Object.keys(deps.table.all()).length, overlay: overlay.size, ...stats });
+  const status = () => ({ running, replicas: Object.keys(deps.table.all()).length, overlay: overlay.size, ...stats,
+    ...(skipped.size ? { skipped: Object.fromEntries([...skipped].map(([room, x]) => [room, x.reason])) } : {}) });
 
   return { start, stop, applyRows, reportSeen, seenFloor, status, seatRefusal, seated, cursors };
 };
