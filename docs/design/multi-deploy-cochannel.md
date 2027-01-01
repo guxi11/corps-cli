@@ -402,6 +402,7 @@ daemon 路由键去重约 123 个, MCP 实际调到的 44 条路径:
 - **下行**: 中枢按 `(room, seq)` 游标推已入座 room 的行; 重连时节点报各 room 游标续传。节点侧写进副本 (append-only, 与本地 room 同格式)。
 - **上行幂等**: 每条上行写带节点生成的 `idemKey`; 中枢按 `(nodeId, idemKey)` 去重 (持久化到账本行上或一张有界表, 实现时定), 重发得到同一条 verdict, 不产生第二行。中枢宕机时节点上行在本地排队, 恢复后按幂等键补写。
 - **断链 = 未知, 不是 gone / idle** (§6.3-2): `roomWizardOf` (`index.ts:1732`) 多回 `remote: {node, linkUp}`, 驱动 5 处: pump `deliver` 跳过; `coldStartVerdict` (`steward.ts:239`) 对 `rec.node` 回 declined —— 否则中枢会**在本地给远端成员起一个 pane** (已核实的误判); overdue 与 stale-gc 的 `isBusy` (`index.ts:4103` / `3989`) 断链回 true (= 跳过), 通时取节点上报的 busy / parked; `isParked` 同理。watchdog / zombie reaper / relayless / legacy-panes 判据都要本地 pane, 碰不到远端成员, 不改。断多久都不自动取消, 只有 `corps node revoke` / `corps detach` 让它离座并给它手上的 duty 各落一行 canceled。
+  - **步骤 6 落地 (2027-01-01, `.YaraBrown0`)**: overdue / stale-gc 的 `isBusy` 与 overdue 的 `isParked` 统一走 `daemon/remote-probe.ts` (`busyProbe` / `parkedProbe`, 纯函数, 参数是 `roomWizardOf` 与本地探针); `linkUp` 取中枢 `nodeAttach.statusView().links` (svr 每 15s 报, 45s TTL)。**现状: 链路协议里还没有节点忙闲上报帧**, 所以通链也当忙、也不报停卡 —— 远端成员的 duty 在中枢既不催也不收, 「恢复后照常」目前只指下行投递恢复 (断链期间的新问在链路恢复后被节点 pump 唤醒); 要让中枢在通链时催远端成员, 得先加忙闲上报帧, 改 `remoteBusy` 里的 `UNREPORTED_BUSY` 一处。overdue 的 `sessionActiveAt` 对远端成员回 0 (transcript 在节点上, 退回账本口径)。stale-gc 显式 `includeBusy` (人手动) 仍会收远端成员的账, 定时兜底不带它。
 - **身份**: 入座时中枢 `pickName` (`wizard.ts:194`) 撞名退 `-N`, 回给节点 `rename` (不换会话键)。MVP 只许自由成员 (无 `ordinal`) 入座 —— 分身改名会改到领主名上。名册 / rolepage 带「@节点 · 主人 · 链路状态」; 中枢没有它的 turn 记录, 过程盒为空 (预期)。
 
 ### 8.5 步骤与验收

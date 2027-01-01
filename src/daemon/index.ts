@@ -136,6 +136,7 @@ import { MONITOR_FALLBACK_DEFAULTS, SYS_MONITOR_RECHECK } from "../shared/monito
 import { isolationActive, judgePerceiveMode, SETTINGS_HINT } from "../shared/perceive-oneshot.js";
 import { servedListOf } from "./mcp-http.js";
 import { createStaleGc, staleGcAutoDue } from "./room-stale-gc.js";
+import { busyProbe, parkedProbe } from "./remote-probe.js";
 import { ballElsewhere, buildClosedDone, buildDescendantActivity, overdueStateOf } from "../shared/room-overdue.js";
 import { judgeDutyCancel, replyDetour } from "./room-duty-cancel.js";
 import { openDeliveryLog } from "./delivery-log.js";
@@ -4226,8 +4227,8 @@ const main = async (): Promise<void> => {
       thresholds: () => ({ minIdleMin: cfg.rooms?.staleGc?.minIdleMin ?? 1440, humanWaitMin: cfg.rooms?.staleGc?.humanWaitMin ?? 1440 }),
       rooms: localRoomIds, stateOf: roomState, append: (room, d, extra, opts) => hub.append(room, d, extra, opts),
       wizardOf: roomWizardOf, nameOf: roomNameOf,
-      // 远端成员一律当忙 (跳过): 断链 = 不知道它在不在干, 断链永不自动收账; 链路通时由节点上报忙闲是步骤 4 的事。
-      isBusy: async (uid) => { const rec = roomWizardOf(uid); return rec ? (rec.remote ? true : await m.isBusy(rec.target)) : false; },
+      // 远端成员 (remote-probe): 断链 = 未知 → 当忙 (跳过), 断多久都不自动收账; 通链时节点还没上报忙闲, 也当忙。
+      isBusy: busyProbe(roomWizardOf, (t) => m.isBusy(t)),
       quietWizard,
     });
     http.register("POST /rooms/stale-gc", guarded(async (req, res) => {
@@ -4341,21 +4342,14 @@ const main = async (): Promise<void> => {
         if (!name) return undefined;
         return { name, owner: external.principals().find((x) => x.name === name)?.owner ?? "" };
       },
-      isBusy: async (uid) => {
-        const rec = roomWizardOf(uid);
-        // 远端成员: 同 stale-gc, 一律当忙 (步骤 4 接上节点的忙闲上报前不催、不升级)。
-        return rec ? (rec.remote ? true : await m.isBusy(rec.target)) : false;
-      },
-      isParked: async (uid) => {
-        const rec = roomWizardOf(uid);
-        if (!rec) return false;
-        try { return m.parkedNow(rec.target) ? "card" : (await m.parkedOnPrompt(rec.target)) ? "prompt" : false; } catch { return false; }
-      },
+      // 远端成员 (remote-probe): 同 stale-gc 当忙 (不催、不升级), 停卡判不出 (不补停卡 group 行)。
+      isBusy: busyProbe(roomWizardOf, (t) => m.isBusy(t)),
+      isParked: parkedProbe(roomWizardOf, async (t) => (m.parkedNow(t) ? "card" : (await m.parkedOnPrompt(t)) ? "prompt" : false)),
       // session log 优先: transcript 最新记录 / 在飞工具调用 = 还在干活 (账本没有新行也照算)。
       // 在飞调用要确认会话真活着 (m.isBusy) —— 死进程留在 transcript 里的悬空调用不算。
       sessionActiveAt: async (uid) => {
         const rec = roomWizardOf(uid);
-        if (!rec) return 0;
+        if (!rec || rec.remote) return 0; // 远端成员的 transcript 在节点上, 中枢读不到: 退回账本口径
         try {
           if (m.inFlight(rec.target) && await m.isBusy(rec.target)) return Date.now();
           return m.lastRecordAt(rec.target);
