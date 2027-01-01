@@ -13,6 +13,7 @@ import type { Config } from "../shared/config.js";
 import { daemonSourceOf } from "../shared/instance-id.js";
 import { allowFromOf } from "../shared/instance-policy.js";
 import { LOCAL_CODE_NOTICE, attachReceipt } from "../shared/node-attach.js";
+import { MAX_FRAME } from "../shared/node-link.js";
 import {
   EMPTY_NODES, keyLookup, normalizeLabel, normalizePubkey, parseNodes, registerNode, resolveNodeRef, revokeNode, serializeNodes,
   type NodeRecord, type NodeTable,
@@ -42,6 +43,8 @@ export interface NodeAttachDeps {
   seatsOf?: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }>;
   /** 下行 (步骤 4; daemon/node-feed.ts): pull 挂起到有写入 / waitMs, seen 由中枢写 op。回的是不带 re 的回答帧。缺省 = 不认 (unknown-type)。 */
   feed?: () => { pull: (nodeId: string, f: Record<string, unknown>) => Promise<Record<string, unknown>>; seen: (nodeId: string, f: Record<string, unknown>) => Record<string, unknown> } | undefined;
+  /** 上行 (步骤 5; daemon/node-write.ts): write 帧 → write.res / error (不带 re)。缺省 = 不认 (unknown-type)。 */
+  write?: () => ((nodeId: string, f: Record<string, unknown>) => Record<string, unknown>) | undefined;
 }
 /** seat.res 的载荷 (不含 type / re / idem, frameRoute 补)。 */
 export type SeatAnswer = { ok: true; uid: string; room: string; name: string; renamed: boolean } | { ok: false; uid: string; room: string; code: string; reason: string };
@@ -69,6 +72,8 @@ export interface LinkView extends LinkReport { label: string; owner: string }
 const LINKS_TTL_MS = 45_000;
 
 const MAX_BODY = 16 * 1024;
+/** /node/frame 的体: 一帧 (≤ MAX_FRAME, write 的正文可能很长) + 外层 {nodeId, connId} 的余量。 */
+const MAX_FRAME_BODY = MAX_FRAME + 4 * 1024;
 const TRIP_ALERT_GAP_MS = 10 * 60_000;
 
 const reply = (res: ServerResponse, status: number, body: unknown): void => {
@@ -78,12 +83,12 @@ const reply = (res: ServerResponse, status: number, body: unknown): void => {
   res.end(JSON.stringify(body));
 };
 
-const readJson = async (req: IncomingMessage): Promise<Record<string, unknown> | undefined> => {
+const readJson = async (req: IncomingMessage, max = MAX_BODY): Promise<Record<string, unknown> | undefined> => {
   const chunks: Buffer[] = [];
   let n = 0;
   for await (const c of req) {
     n += (c as Buffer).length;
-    if (n > MAX_BODY) return undefined;
+    if (n > max) return undefined;
     chunks.push(c as Buffer);
   }
   if (!chunks.length) return {};
@@ -259,10 +264,10 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
   };
 
   // POST /node/frame {nodeId, connId, frame} — svr 转来的业务帧 (握手已在 svr 验过; 这里只再认一遍节点仍有效)。
-  // 回 {frames: [...]} (不带 seq, svr 编) 与可选 {close: {code, reason}}。认 hello / detach / seat.req / pull / seen, 其余回 unknown-type (连接不断)。
+  // 回 {frames: [...]} (不带 seq, svr 编) 与可选 {close: {code, reason}}。认 hello / detach / seat.req / pull / seen / write, 其余回 unknown-type (连接不断)。
   const frameRoute: Handler = async (req, res) => {
     if (brokenReply(res)) return;
-    const b = await readJson(req);
+    const b = await readJson(req, MAX_FRAME_BODY);
     const nodeId = typeof b?.nodeId === "string" ? b.nodeId : "";
     const f = b?.frame as { type?: unknown; seq?: unknown } | undefined;
     const k = keyLookup(table, nodeId);
@@ -304,6 +309,10 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
       return;
     }
     if (feed && type === "seen") { reply(res, 200, { frames: [{ ...feed.seen(nodeId, f as Record<string, unknown>), re }] }); return; }
+    const write = type === "write" ? deps.write?.() : undefined;
+    if (write) { reply(res, 200, { frames: [{ ...write(nodeId, f as Record<string, unknown>), re }] }); return; }
+    // 中枢认 write 但 room 块还没装好 (启动竞态): retry —— 节点留在队头稍后重发, 不当失败交给成员。
+    if (type === "write" && deps.write) { reply(res, 200, { frames: [{ type: "error", re, idem: (f as Record<string, unknown>).idem, code: "not-ready", reason: "中枢的 room 还没就绪, 稍后重发", retry: true }] }); return; }
     reply(res, 200, { frames: [{ type: "error", re, code: "unknown-type", reason: `中枢不认识帧类型 ${type || "(空)"}`, retry: false }] });
   };
 

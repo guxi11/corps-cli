@@ -15,6 +15,7 @@ import { openRoomStore, ReplicaReadonly } from "../src/daemon/rooms.js";
 import { createRoomHub, type PasteResult } from "../src/daemon/room-hub.js";
 import { createHubFeed } from "../src/daemon/node-feed.js";
 import { createNodeDownlink, openReplicaTable } from "../src/daemon/node-replica.js";
+import { createUplink, openOutbox } from "../src/daemon/node-outbox.js";
 import { uid } from "./room-fixture.js";
 
 const ok = (what: string): void => console.log(`  ✓ ${what}`);
@@ -173,9 +174,10 @@ const tmp = (p: string): string => mkdtempSync(join(tmpdir(), p));
     },
   };
   let kicks = 0;
+  const uplink = createUplink({ link, outbox: openOutbox(nodeDir, log), log, now: () => clock });
   const down = createNodeDownlink({
     link, table, get: (r) => nodeStore.get(r), appendDownlink: (r, ops) => { nodeStore.appendDownlink(r, ops); }, resetReplica: (r) => nodeStore.resetReplica(r),
-    seatedRooms: () => [ROOM], kick: () => { kicks++; }, log, now: () => clock,
+    seatedRooms: () => [ROOM], kick: () => { kicks++; }, uplink, log, now: () => clock,
   });
   const nodeWiz: Record<string, { target: string; name: string }> = { [R]: { target: "local:foo", name: "foo" } };
   const pasted: string[] = [];
@@ -198,7 +200,7 @@ const tmp = (p: string): string => mkdtempSync(join(tmpdir(), p));
   ok("节点: 拉到 rows → 建副本 (node-replicas.json) → 追加 → 推游标 → kick pump");
   // 副本拒本地写 (上行写是步骤 5)。
   const rv = nodeHub.append(ROOM, { author: W(R), kind: "say", origin: "tool", text: "我来了" });
-  assert.ok(!rv.ok && rv.status === 409 && rv.reason.startsWith("replica-readonly"));
+  assert.ok(!rv.ok && rv.status === 409 && rv.reason.startsWith("replica-readonly") && rv.reason.includes("chat_reply / chat_say"));
   assert.throws(() => nodeHub.write(ROOM, [{ op: "seen", at: 1, room: ROOM, who: W(R), seq: 1 }]), ReplicaReadonly);
   ok("节点 hub.append / write 到副本 = replica-readonly");
 

@@ -90,6 +90,9 @@ import { createNodeLinkClient } from "./node-link-client.js";
 import { createHubSeat, createNodeSeat, readNodeSeats } from "./node-seat.js";
 import { createHubFeed, type HubFeed } from "./node-feed.js";
 import { createNodeDownlink, openReplicaTable, type NodeDownlink } from "./node-replica.js";
+import { createHubWrite, type HubWrite } from "./node-write.js";
+import { createUplink, openOutbox } from "./node-outbox.js";
+import { QUEUED_NOTE, REPLICA_WRITE_REFUSAL, UPLINK_WAIT_MS, replyOfAnswer, type WriteKind } from "../shared/node-write.js";
 import { dropUnseatedRemoteJoins, isNodeTarget, mentionRoute, REMOTE_INVITE_REFUSAL, REMOTE_MENTION_NOTE, REMOTE_OP_REFUSAL } from "../shared/node-seat.js";
 import { accountOfRoomId, transportOfRoomId } from "../shared/room-kind.js";
 import { packageVersion } from "../shared/skill-sync.js";
@@ -569,6 +572,8 @@ const main = async (): Promise<void> => {
   // 下行 (步骤 4): 中枢的 pull / seen 处理 (room 块里建好回填; 之前来的 pull 回 unknown-type, 节点退避后再拉) 与节点的拉取循环。
   let hubFeed: HubFeed | undefined;
   let nodeDownlink: NodeDownlink | undefined;
+  // 上行 (步骤 5): 中枢的 write 处理 ((nodeId, idem) 去重; room 块里回填, 之前来的 write 回 not-ready retry)。
+  let hubWrite: HubWrite | undefined;
   const nodeAttach = createNodeAttach({
     cfg: () => cfg, log: log.child({ mod: "nodes" }),
     notify: (issuer, md) => {
@@ -580,11 +585,15 @@ const main = async (): Promise<void> => {
     seat: (req, node) => hubSeat ? hubSeat.seat(req, node) : { ok: false, uid: req.uid, room: req.room, code: "not-seatable", reason: "中枢的名册 / room 还没就绪, 稍后重试" },
     seatsOf: (nodeId) => hubSeat?.seatsOf(nodeId) ?? [],
     feed: () => hubFeed,
+    write: () => hubWrite?.write,
   });
   // 节点侧链路客户端 (阶段 2): 有 <stateDir>/node-link.json (corps attach 写) 就外拨中枢 svr; 没有 = off, 什么都不做。
   const nodeLink = createNodeLinkClient({ cfg: () => cfg, log: log.child({ mod: "node-link" }), version: packageVersion(), helloCursors: (hubId) => nodeDownlink?.cursors(hubId) ?? {} });
+  // 节点上行队列 (步骤 5): write 与 seen 都先落 <stateDir>/node-outbox.jsonl 再发, 回答才删; 没有链路时只是空队列 + 2s 一看内存状态。
+  const nodeUplink = createUplink({ link: nodeLink, outbox: openOutbox(cfg.daemon.stateDir, log.child({ mod: "node-link" })), log: log.child({ mod: "node-link" }) });
+  nodeUplink.start();
   /** `/status` 的节点两段: nodeLink = 本机作为节点外拨的状态, nodes = 本机作为中枢的登记数与在线链路 (svr 报来的)。 */
-  const nodeStatus = (): Record<string, unknown> => ({ nodeLink: { ...nodeLink.status(), ...(nodeDownlink ? { downlink: nodeDownlink.status() } : {}) }, nodes: { ...nodeAttach.statusView(), ...(hubFeed ? { pulling: hubFeed.waiting() } : {}) } });
+  const nodeStatus = (): Record<string, unknown> => ({ nodeLink: { ...nodeLink.status(), ...(nodeDownlink ? { downlink: nodeDownlink.status() } : {}), uplink: nodeUplink.status() }, nodes: { ...nodeAttach.statusView(), ...(hubFeed ? { pulling: hubFeed.waiting() } : {}) } });
   let roomIdsOf: (() => string[]) | undefined;
   let rememberBubble: ((msgid: string, frame: unknown, expires: number) => void) | undefined;
   /** 落行后给人话挂一张持句柄的占位卡 (room 块里回填; 见 heldWindowOf)。 */
@@ -665,10 +674,12 @@ const main = async (): Promise<void> => {
     // 人话进 room 账本 (wiring B): 绑定 room = 本聊天的 base principal, 原样作 room id (契约 §1)。
     // room 块还没装上 (启动竞态) 或落行被拒 → 退回老路径, 人话不能丢。
     const author: Who = { kind: "human", id: String(a.speaker ?? "").replace(/^user:/, "") };
-    // 人点名远端成员 (`.foo` 解析到 `node:<nodeId>/<uid>`): 点名不算数 —— 不拉它进 room (那会绕过 seat 的准入, 且 §8 决定 5:
-    // 群里点名拉远端成员推后)、不给它开账 (中枢投不进去), 也不让它当新 room 的 founder / 卡头 / 冷启动对象;
-    // 这句按没点名处理 (交给本群 host / 领主), 再落一行系统提示告诉人为什么。
-    const { principal, routed, remote: remoteNamed } = mentionRoute(wizardStore()?.get(a.principal), a.principal, baseOfKey(a.channel!));
+    // 人点名远端成员 (`.foo` 解析到 `node:<nodeId>/<uid>`): 它已入座本 room = 照常开账, 经下行由节点 pump 唤醒 (步骤 5);
+    // 没入座 = 点名不算数 —— 不拉它进 room (那会绕过 seat 的准入, 且 §8 决定 5: 群里点名拉远端成员推后)、不开账,
+    // 这句按没点名处理 (交给本群 host / 领主), 再落一行系统提示告诉人为什么。两种都不让它当新 room 的 founder / 卡头 / 冷启动对象。
+    const namedRec = wizardStore()?.get(a.principal);
+    const seatedHere = !!namedRec?.node && !!namedRec.uid && !!roomStateOf?.(baseOfKey(a.channel!))?.members.has(whoKey({ kind: "wizard", id: namedRec.uid }));
+    const { principal, routed, remote: remoteNamed } = mentionRoute(namedRec, a.principal, baseOfKey(a.channel!), seatedHere);
     // .me 分流 (人 2026-11-24 拍板): 路由到说话人自己的克隆 (kind "me") → 这句人话不落
     // 发生地 room, 落他的私有 me-room (幂等开房, me/人入座)。发生地零行: 不 ensureRoom、
     // monitor/host 看不见、不耗发生地预算; duty 开在 me 名下 (host 槽位 —— me 是唯一 wizard
@@ -751,7 +762,8 @@ const main = async (): Promise<void> => {
     if (remoteNamed && !v.duplicate) roomHub?.systemSay(room, { text: SYSTEM_HEAD + REMOTE_MENTION_NOTE(remoteNamed.name) });
     if (fromChannel) noteNativeRow({ room, author: author.id, text: baseText, msgid: streamId });
     // 冷目标 (会话还没起): pump 贴不进没有绑定的 pane, 先起一个; pump 30s 重 kick 会接上。
-    if (!bridge.hasMirrorTarget(replier)) {
+    // 远端成员 (node:<nodeId>/<uid>) 不在本机起: 它的 pane 在节点上, 唤醒经下行。
+    if (!isNodeTarget(replier) && !bridge.hasMirrorTarget(replier)) {
       const store = wizardStore();
       if (store) void bridge.newSession(replier, settleName(store, chatNameOf(cfg, replier), replier) || replier, { silent: true })
         .catch(() => undefined);
@@ -1814,7 +1826,8 @@ const main = async (): Promise<void> => {
       };
     };
     const roomNameOf = (w: Who): string =>
-      w.kind === "wizard" ? "." + (roomWizardOf(w.id)?.name ?? w.id)
+      // 节点上: 中枢成员不在本机名册, 名字取下行 rows.names 记在副本表里的 (步骤 5)。
+      w.kind === "wizard" ? "." + (roomWizardOf(w.id)?.name ?? replicaTable.nameOf(w.id) ?? w.id)
         : w.kind === "human" ? displayUser(userNames.table(), w.id)
         : (extNameOf(w) ? extLabel(extNameOf(w)!) : SYSTEM_AUTHOR);
     /** 镜像进 IM 气泡的名字 (人面): wizard 走显示名 (me 分身 `me-<昵称>`); 系统面 / 寻址仍是 roomNameOf。 */
@@ -2436,7 +2449,9 @@ const main = async (): Promise<void> => {
       const rec = wizards.byName(raw);
       if (rec?.uid) return { kind: "wizard", id: rec.uid };
       if (isUid(raw) && wizards.byUid(raw)) return { kind: "wizard", id: raw };
-      return undefined;
+      // 节点上: 中枢成员不在本机名册, 按下行 rows.names 认 (步骤 5)。
+      const hubUid = replicaTable.uidOf(raw);
+      return hubUid ? { kind: "wizard", id: hubUid } : undefined;
     };
     /** 名册里已经没有的身份只剩一条成员行 (迁移 / 分身结束留下, 迁移带进来的无名成员就是这样):
      *  按地址找「本 room 的人」的路径 (room_leave) 要能认出它, 否则它永远移不掉。
@@ -2549,6 +2564,20 @@ const main = async (): Promise<void> => {
         ...(v.duplicate ? { duplicate: true } : {}), ...(!v.duplicate && v.note ? { note: v.note } : {}) });
       else json(res, v.status, { ok: false, reason: v.reason });
     };
+    /** 节点 (步骤 5): 对副本 room 的 say / reply 上行 —— 先落上行队列再发, 等 write.res 至多 15s, 翻成与本地同形的回包;
+     *  链路不通 / 超时 = 202 queued (不报成功也不报失败, 链路恢复后按同一 idem 补写)。行本身随后经 rows 下行进副本, 这里不先写。 */
+    const uplinkWrite = async (res: import("node:http").ServerResponse, room: string, as: string, kind: WriteKind, draft: Record<string, unknown>, extra: Record<string, unknown> = {}): Promise<void> => {
+      const { idem, answer } = nodeUplink.submit({ type: "write", room, as, kind, draft });
+      let t: NodeJS.Timeout | undefined;
+      // 链路此刻不通 = 不空等 15s, 直接回 queued (队列会在链路恢复后补写)。
+      const wait = nodeLink.status().state === "up" ? UPLINK_WAIT_MS : 0;
+      const a = wait ? await Promise.race([answer, new Promise<undefined>((r) => { t = setTimeout(() => r(undefined), wait); })]) : undefined;
+      clearTimeout(t);
+      if (!a) { json(res, 202, { ok: true, queued: true, idem, room, note: QUEUED_NOTE }); return; }
+      const out = replyOfAnswer(a);
+      json(res, out.status, out.status === 200 ? { ...out.body, ...extra } : out.body);
+    };
+    const replicaRefuse = (res: import("node:http").ServerResponse, room: string): void => json(res, 409, { ok: false, code: "replica-readonly", reason: REPLICA_WRITE_REFUSAL(room) });
     // 派活回包的 advisory (shared/dispatch-advisory.ts): 只提示不拦。duty 快照同步取 (调用方在落新行之前调 =
     // 不含本次刚开的那条), git 探测按 cwd 缓存, 整体最多等 ADVISORY_WAIT_MS; 任何失败 = 不出这个字段。
     const ADVISORY_WAIT_MS = 900;
@@ -2735,6 +2764,11 @@ const main = async (): Promise<void> => {
       if (target.error || !target.room) { json(res, target.status ?? 400, { ok: false, reason: target.error ?? target.reason }); return; }
       if (guideOutsideRoom(res, self, target.room)) return;
       if (refuseReception(res, "POST /room/say", self, { rooms: [target.room] })) return;
+      if (replicaTable.is(target.room)) {
+        if (idList(b.forward).length) { replicaRefuse(res, target.room); return; }
+        await uplinkWrite(res, target.room, me.id, "say", { text, ...(to?.who?.length ? { to: to.who } : {}), ...(b.interrupt ? { interrupt: true } : {}) });
+        return;
+      }
       const fwd = forwardRefs(res, self, me, target.room, b.forward);
       if (!fwd) return;
       roomReply(res, hub.append(target.room, { author: me, kind: "say", text, origin: "tool",
@@ -2856,6 +2890,9 @@ const main = async (): Promise<void> => {
       const replyText = (b.text ?? "").toString();
       // 两种旧入口并进 chat_reply (命令面二期: room_approve / room_duty_cancel), 各走原来的判定 (replyDetour)。
       const detour = roomState(rooms[0]!) ? replyDetour(roomState(rooms[0]!)!, re, me, status) : undefined;
+      // 副本 room (步骤 5): 批入 / 撤 duty 这两条旧入口与 forward 还不上行。
+      const replica = replicaTable.is(rooms[0]!);
+      if (replica && (detour || idList(b.forward).length)) { replicaRefuse(res, rooms[0]!); return; }
       if (detour?.kind === "approve") { approveJoin(res, me, re[0]!, detour.accept, (b as { history?: unknown }).history, replyText); return; }
       if (detour?.kind === "cancel") { dutyCancel(res, me, re[0]!, replyText.trim()); return; }
       // 验收证据核验 (judge 之前, judge 保持纯): 处理人在 task 类 duty 上交 done, 交代里点名的 commit / ARTIFACT 要核得到。
@@ -2868,6 +2905,12 @@ const main = async (): Promise<void> => {
         ? await verifyEvidence(replyText, evidenceProbeIn(identityWorkspaceOf(wizards, self) || ((c) => c.runningCwd || c.defaultCwd)(m.getCwd(self))))
         : undefined;
       if (ev?.unverified.length && evMode === "block") { json(res, 409, { ok: false, reason: evidenceRefusal(ev.unverified) }); return; }
+      if (replica) {
+        // 级联 canceled 由中枢在落行后照常做 (keepChildren 不上行)。
+        await uplinkWrite(res, rooms[0]!, me.id, "reply", { text: replyText, re, ...(status ? { status } : {}), ...(ev?.unverified.length ? { unverified: ev.unverified } : {}) },
+          { ...rr.extra, ...(ev?.unverified.length ? { evidence: { unverified: ev.unverified, note: "这些证据在本机核不到, 已在行上标 unverified (未拒收); 不在本机的写 evidence:skip" } } : {}) });
+        return;
+      }
       const fwd = forwardRefs(res, self, me, rooms[0]!, b.forward);
       if (!fwd) return;
       const v = hub.append(rooms[0]!, { author: me, kind: "reply", text: replyText, re, origin: "tool",
@@ -4566,7 +4609,18 @@ const main = async (): Promise<void> => {
       // 中枢下行: pull 按游标回本节点已入座 room 的账本 op (挂起等 onAppend), seen 由中枢写 op。
       hubFeed = createHubFeed({
         ids: roomStore.ids, opsAfter: roomStore.opsAfter, roomState, remotes: () => wizards.all(),
+        nameOf: (uid) => roomWizardOf(uid)?.name,
         write: (room, ops) => { hub.write(room, ops); }, log: log.child({ mod: "nodes" }),
+      });
+      // 中枢上行: 远端成员对已入座 room 的 say / reply (作者按 as 重写) 走 hub.append; reply canceled 照本地 /room/reply 沿 for 级联。
+      hubWrite = createHubWrite({
+        stateDir: cfg.daemon.stateDir, nodeOf: (uid) => wizards.byUid(uid)?.node, roomState, log: log.child({ mod: "nodes" }),
+        append: (room, d) => {
+          const v = hub.append(room, d);
+          const closed = v.ok && !v.duplicate && v.row.status === "canceled" ? [...new Set((v.row.closes ?? []).map((k) => k.slice(0, k.indexOf("@"))))] : [];
+          if (closed.length) hub.cancelDescendants(closed, d.author, roomNameOf(d.author), d.text);
+          return v;
+        },
       });
       // 节点拉取循环: 链路 up 就常挂一个 pull; 没有 node-link.json 时链路一直 off, 循环只看内存状态。
       nodeDownlink = createNodeDownlink({
@@ -4574,7 +4628,7 @@ const main = async (): Promise<void> => {
         appendDownlink: (room, ops) => { roomStore.appendDownlink(room, ops); },
         resetReplica: (room) => roomStore.resetReplica(room),
         seatedRooms: (hubId) => Object.values(readNodeSeats(cfg.daemon.stateDir)).filter((x) => x.hubId === hubId).flatMap((x) => x.rooms),
-        kick: () => hub.kick(), log: log.child({ mod: "node-link" }),
+        kick: () => hub.kick(), uplink: nodeUplink, log: log.child({ mod: "node-link" }),
       });
       nodeDownlink.start();
     }

@@ -10,12 +10,13 @@ import { gunzip, gunzipSync, gzip } from "node:zlib";
 import { archiveVeto, entryOf, fsyncDir, gzFileOf, healArchive, liteState, restoreTmpOf, sha256, writeIndexSync, type ArchiveEntry, type ArchiveIndex, type ArchiveVeto } from "./room-archive.js";
 import { applyOp, emptyRoom, parseMsgId, roomHash, type Binding, type BindOp, type OpenOp, type RoomOp, type RoomState, type UnbindOp } from "../shared/room.js";
 import { errMsg } from "../shared/std.js";
+import { REPLICA_WRITE_REFUSAL } from "../shared/node-write.js";
 
 /** 节点上对副本 room (中枢 room 的只读副本, 阶段 2 步骤 4) 的本地写: 一律拒 —— 只有下行写入口 (appendDownlink) 能写。
  *  漏接的调用方当场报错, 不会静默分叉 (docs/design/multi-deploy-cochannel.md §8.1-1 / A.6)。 */
 export class ReplicaReadonly extends Error {
   readonly code = "replica-readonly";
-  constructor(readonly room: string) { super("replica-readonly: " + room + " 是中枢 room 的只读副本, 本地不能写 (上行写是步骤 5)"); }
+  constructor(readonly room: string) { super(REPLICA_WRITE_REFUSAL(room)); }
 }
 
 export class RoomBroken extends Error {

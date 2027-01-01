@@ -116,7 +116,7 @@ export const present = (tool: string, raw: unknown, input?: Row): unknown => {
   if (tool === "chat_ask")
     return withSaid("chat_ask", dropDupNames(slimMsg(pick(row, ["ok", "room", "id", "seq", "name", "names", "duplicate", "degraded", "woke", "reason", "forNote", "advisory"]))), row);
   if (tool === "chat_say" || tool === "chat_reply" || tool === "room_watch")
-    return slimMsg(pick(row, ["ok", "room", "rooms", "id", "seq", "status", "re", "duplicate", "degraded", "woke", "reason", "note", "cascaded", "cascadeFailed"]));
+    return slimMsg(pick(row, ["ok", "room", "rooms", "id", "seq", "status", "re", "duplicate", "degraded", "woke", "reason", "note", "cascaded", "cascadeFailed", "queued", "idem"]));
   if (tool === "room") return presentRoomOpened(row);
   if (tool === "room_open" || tool === "room_invite" || tool === "room_join" || tool === "room_approve" || tool === "room_leave" || tool === "room_duty_cancel" || tool === "room_activate" || tool === "notify" || tool === "send_file")
     return pick(row, ["ok", "room", "id", "msg", "to", "who", "members", "holder", "canceled", "woken", "sent", "held", "bytes", "visible", "reason"]);

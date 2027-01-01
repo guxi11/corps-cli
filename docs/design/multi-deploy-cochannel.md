@@ -520,10 +520,10 @@ GET /node/link
 | `ping` | 双向 | `t` (发送方 unix 毫秒) | `ack{t}` | 空闲 `pingSec` (缺省 25s) 发一次; 连续 3 个无回答 = 4004 |
 | `detach` | N→H | (无) | `ack`, 随后中枢以 `1000` 关 | 节点主动退出 (`corps detach`): 经已验签的链路来, 中枢据此撤销本节点 (等同 `corps node revoke`); 链路不通时节点只删本地并提示运营者 revoke |
 | `pull` | N→H | `cursors: {[room]: n}` (节点各副本已抄到的 op 序号, A.3) · `waitMs?` (≤ 20000, 缺省 20000) | `rows` | 下行是**节点发起的长轮询** (步骤 4 定稿): 中枢 daemon 没有推给 svr 的通道 (svr 是它 socket 的客户端), 长轮询保住「一问一答」, 也自带背压 —— 节点抄完上一批才要下一批。节点同一时刻只挂一个 `pull`; `waitMs` 必须小于回答超时 30s |
-| `rows` | H→N | `rooms: [{room, from, ops: RoomOp[], rev, gone?}]` · `more?: boolean` | — | 回 `pull`。中枢对本节点**已入座的 room** (它名下任一远端记录是成员) 给 `n+1` 起的账本 op, 原样 (与账本行同一 JSON); `from` = `ops[0]` 的 op 序号, `rev` = 该 room 当前总 op 数。新入座的 room 游标按 0 从头给。都没有新 op 就挂着等, 任一入座 room 有写入或 `waitMs` 到点才回 (可为空)。一次至多 1000 op / 512 KiB, 截断时 `more: true`, 节点立刻再 `pull`。`cursors` 里已不再入座的 room (离座 / 被移出) 回 `gone: true` (先把离座那条 op 给完), 节点冻结该副本、不再拉 |
+| `rows` | H→N | `rooms: [{room, from, ops: RoomOp[], rev, gone?, names?}]` · `more?: boolean` | — | 回 `pull`。中枢对本节点**已入座的 room** (它名下任一远端记录是成员) 给 `n+1` 起的账本 op, 原样 (与账本行同一 JSON); `from` = `ops[0]` 的 op 序号, `rev` = 该 room 当前总 op 数。新入座的 room 游标按 0 从头给。都没有新 op 就挂着等, 任一入座 room 有写入或 `waitMs` 到点才回 (可为空)。一次至多 1000 op / 512 KiB, 截断时 `more: true`, 节点立刻再 `pull`。`cursors` 里已不再入座的 room (离座 / 被移出) 回 `gone: true` (先把离座那条 op 给完), 节点冻结该副本、不再拉。`names: {uid: name}` (步骤 5 加) = 该 room 此刻的成员 (wizard) 在中枢的显示名, 节点记进 `node-replicas.json` 渲染中枢成员 (节点名册里没有它们), 也让节点上 `chat_say({to})` 能写中枢成员的名字 |
 | `seen` | N→H | `idem` · `uid` · `room` · `upTo` (读到的 msg seq) | `ack` (重发同一值带 `dup: true`) 或 `error` (`not-seated` / `room-unknown` / `seen-ahead` / `seen-regress` / `bad-request`, 均 `retry: false`) | 节点 pump 把副本 room 的行贴进远端成员 pane 之后回报; 中枢校验 uid 是本节点的入座成员、room 已入座、`upTo` ≤ 该 room 最大 seq 且不回退, 再由中枢写 `seen` op (它随后照常下行)。**字段名是 `upTo` 不是 `seq`** (步骤 4 实测改, 2027-01-01): `seq` 是公共帧序号, 链路客户端发帧时会覆盖同名载荷 —— 初稿写成 `seq`, 同机实测里读到的 3 到中枢变成帧序号 14 被拒。中枢写的那条下来之前, 节点 pump 用内存里的「已报未回」覆盖层挡重投 |
 | `write` | N→H | `idem` · `room` · `as` (作者 uid) · `kind: "say" \| "reply"` · `draft` (MCP 路由已解析好的显式字段: `text` / `re` / `status` / `to` / `for` / …) | `write.res` | 上行 (步骤 5): 远端成员对副本 room 的写。中枢校验 `as` 是本节点在该 room 入座的成员, **作者一律按 `as` 重写** (草稿里自带的 author / origin / sys / silent 之类特权字段丢掉), 再走 `hub.append` —— judge / 镜像 / 唤醒与本地成员同一条路。按 `(nodeId, idem)` 去重 (A.3)。步骤 5 只开 `say` (无 `file`) 与 `reply`, 其余 op 在节点路由层对副本 room 直接拒 `replica-readonly` |
-| `write.res` | H→N | `idem` · `ok` · 成功时 `id` / `msgSeq` (行的 msg seq; 同 `seen.upTo` 的理由, 不叫 `seq`) / `duplicate?` / `note?` · 失败时 `status` (judge 的 HTTP 码) / `reason` | — | 节点 MCP 路由把它原样翻成给成员的回包; 行本身随后经 `rows` 下行进副本 (节点不在副本上先写) |
+| `write.res` | H→N | `idem` · `ok` · 成功时 `room` / `id` / `msgSeq` (行的 msg seq; 同 `seen.upTo` 的理由, 不叫 `seq`) / `woke?` / `closes?` / `degraded?` / `duplicate?` / `note?` · 失败时 `status` (judge 的 HTTP 码) / `reason` · 同键重放时另带 `replay: true` | — | 节点 MCP 路由把它原样翻成给成员的回包; 行本身随后经 `rows` 下行进副本 (节点不在副本上先写) |
 
 后续步骤预计再占的名 (不在 v1 契约内, 加了也不升版本 —— 未知 type 本来就不断连): `status` (忙闲 / parked 上报, 步骤 6)、`card.send` / `card.click` / `card.update` (步骤 7)、`leave` (离座, 步骤 8)。
 
@@ -570,4 +570,13 @@ GET /node/link
   - **节点上中枢成员的名字显示成 uid** (`.w239…`): 节点名册里没有中枢成员, 渲染回落 uid; 名册快照是 §8.2「混合」类, 随步骤 5。
 - **上行幂等的落盘**: 中枢 `<stateDir>/state/node-idem.jsonl` (每行 `{nodeId, idem, sha, verdict, at}`, 启动时读入内存、只留 7 天, 超过 7 天的在下次启动时整理掉)。节点 `<stateDir>/node-outbox.jsonl`: 先落 `{idem, frame}` 再发, 收到 `write.res` / `seen` 的回答才删; 重连后按序重发同一个 `idem`。
 - **上行时 MCP 调用怎么回**: 节点路由等 `write.res` 至多 15s; 链路不通或超时 = 回成员 `202 {queued: true, idem}` 并写明「已排队, 链路恢复后按同一幂等键补写, 不会重复」—— 不报成功也不报失败。
+- **步骤 5 落地与上面的出入 (2027-01-01, `.MayaPrice0`)**:
+  - **幂等表的路径是 `<stateDir>/node-idem.jsonl`** (与 `nodes.json` 同目录; `stateDir` 缺省已是 `~/.corps/state`, 上面写的 `<stateDir>/state/…` 多了一层)。每行 `{nodeId, idem, sha, verdict, at}` 追加 + fsync 后才回答; `sha` = 净化后的 `{room, as, kind, draft}` 的 sha256 (草稿里夹带的特权字段不影响比对)。只有 `hub.append` 给出的 verdict 进表 (成功与 judge 拒都是确定的, 重放回同一个); 入座校验不过 (`not-seated` / `room-unknown` / `bad-request`) 回 `error` 不进表。同键同内容回原 verdict 带 `replay: true`。
+  - **草稿白名单**: `say` = `text` (必填) · `to?: [{kind: wizard|human, id}]` · `interrupt?`; `reply` = `text` · `re` (必填) · `status?` (done / need / progress / passed / canceled; `error` 拒) · `unverified?` (节点按自己的工作区核验证据, 核不到的记在行上)。作者 = `{wizard, as}`, `origin` = tool, 其余字段一律丢。`reply canceled` 由中枢照本地 `/room/reply` 沿 `for` 级联 (`keepChildren` 不上行)。
+  - **上行队列严格串行**: 同一时刻只在飞一帧, 按落盘顺序发 —— 同一成员先 progress 后 done 不会在中枢倒序落账。没拿到回答 (链路不通 / 15s 超时 / `error retry:true`) 留在队头 2s 后再试; 其余回答 (`write.res` / `ack` / `error retry:false`) 删掉并交给等的人。中枢认 `write` 但 room 块还没装好时回 `error{code:"not-ready", retry:true}`。
+  - **seen 迁进同一个队列**: 覆盖层启动时从队列里未回答的 `seen` 重建 —— 步骤 4 的「重启后已报未回的几行再投一次」不再发生 (照样挡重投、照样重发)。同 key 更新的 seen 撤掉还没在飞的旧 seen。
+  - **链路此刻不通就不空等 15s**, 直接回 `202 queued`。
+  - **副本拒写两层之外再加一层**: `http.ts` 把处理函数抛出的 `replica-readonly` (各路由直接 `hub.write` 落到副本) 翻成 409, 原话统一为「… 暂只支持 chat_reply / chat_say (不带 file / forward)」; `/room/say` 带 `forward`、`/room/reply` 走批入 / 撤 duty 旧入口时对副本直接 409。
+  - **中枢 `/node/frame` 的请求体上限放到一帧 (1 MiB) + 4 KiB** (原来与别的 `/node/*` 一样 16 KiB, 长正文的 write 会被当成坏请求)。
+  - **人点名远端成员**: 它已入座该 room = 照常开 duty (`to`), 经下行唤醒; 落点 / 卡头仍是本群, 中枢不给它冷启动 pane。没入座的 room 仍不算数并落提示。
 

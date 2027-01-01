@@ -14,6 +14,8 @@ export interface HubFeedDeps {
   roomState: (room: string) => RoomState | undefined;
   /** 名册里的远端成员 (node = 它住的节点)。 */
   remotes: () => ReadonlyArray<{ uid?: string; node?: string }>;
+  /** 成员 uid → 中枢显示名 (rows 每个 room 条目附 names, 节点渲染用; 认不出 = undefined)。 */
+  nameOf?: (uid: string) => string | undefined;
   /** 中枢写 seen op 的口子 (hub.write)。 */
   write: (room: string, ops: readonly RoomOp[]) => void;
   log: Logger;
@@ -32,6 +34,16 @@ export const createHubFeed = (deps: HubFeedDeps) => {
   };
   const seatedRooms = (uids: ReadonlySet<string>): string[] => (uids.size ? deps.ids().filter((r) => hasMember(r, uids)) : []);
   const feedOf = (room: string): FeedRoom => ({ room, rev: deps.roomState(room)?.rev ?? 0, opsAfter: (n) => deps.opsAfter(room, n) });
+
+  /** 该 room 里成员 (wizard) 的 uid → 名字: 节点名册里没有中枢成员, 没有它就渲染成 `.w…`。只含这个 room 的成员 (已入座的才下行)。 */
+  const namesOf = (room: string): Record<string, string> => {
+    const s = deps.roomState(room);
+    if (!s || !deps.nameOf) return {};
+    return Object.fromEntries([...s.members.values()].flatMap((m) => {
+      const n = m.who.kind === "wizard" ? deps.nameOf!(m.who.id) : undefined;
+      return n ? [[m.who.id, n]] : [];
+    }));
+  };
 
   const plan = (nodeId: string, cursors: Readonly<Record<string, number>>): { plan: RowsPlan; seated: string[]; uids: Set<string> } => {
     const uids = uidsOf(nodeId);
@@ -59,7 +71,7 @@ export const createHubFeed = (deps: HubFeedDeps) => {
         const p = plan(nodeId, cursors);
         if (p.plan.rooms.length || expired) {
           if (p.plan.rooms.length) deps.log.debug({ nodeId, rooms: p.plan.rooms.map((r) => ({ room: r.room, from: r.from, n: r.ops.length, gone: r.gone })), more: p.plan.more }, "nodes: rows");
-          return { type: "rows", rooms: p.plan.rooms, ...(p.plan.more ? { more: true } : {}) };
+          return { type: "rows", rooms: p.plan.rooms.map((r) => ({ ...r, names: namesOf(r.room) })), ...(p.plan.more ? { more: true } : {}) };
         }
         await new Promise<void>((resolve) => {
           const w: Waiter = { nodeId, rooms: new Set([...p.seated, ...Object.keys(cursors)]), wake: () => { waiters.delete(w); resolve(); } };

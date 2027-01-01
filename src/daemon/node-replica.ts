@@ -2,17 +2,18 @@
 //  - 副本表 `<stateDir>/node-replicas.json`: 哪些 room id 是中枢 room 的只读副本 (RoomStore 据此拒本地 append) + 各自游标镜像 n。
 //    游标真值是副本文件 fold 出的 rev (与账本同一次 fsync 落盘, 崩在两步之间也不会重抄); 表里的 n 只是镜像, 给人看。
 //  - 拉取循环: 链路 up 就常挂一个 pull (中枢挂到有写入 / 20s); 收到 rows 按 from 校验 —— 不连续 = 丢副本从 0 重拉 —— 追加、推游标、kick pump。
-//  - seen 覆盖层: 节点 pump 投递成功后不写副本 seen, 发 `seen` 帧并在内存里记 (uid, room) → seq 挡重投, 直到中枢写的 seen op 下行。
-//    覆盖层只在内存: 节点 daemon 重启 = 丢掉已报未回的几条, 那几行会再投一次 (遗留, 上行队列是步骤 5 的 node-outbox.jsonl)。
+//  - seen 覆盖层: 节点 pump 投递成功后不写副本 seen, 经上行队列 (node-outbox.ts, 与 write 同一个 node-outbox.jsonl) 发 `seen` 帧,
+//    并记 (uid, room) → seq 挡重投, 直到中枢写的 seen op 下行。覆盖层启动时从队列里未回答的 seen 重建 —— 节点 daemon 重启后
+//    已报未回的几条照样挡重投、照样重发 (步骤 4 只在内存, 重启会重投一次)。
 // 纯规则在 shared/node-replica.ts。
-import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Logger } from "pino";
-import { PULL_WAIT_MAX_MS, cursorsFor, judgeRows, overlayCaughtUp, parseReplicas, serializeReplicas, type Replica, type Replicas } from "../shared/node-replica.js";
+import { PULL_WAIT_MAX_MS, cursorsFor, judgeRows, overlayCaughtUp, parseNames, parseReplicas, replicaNameOf, replicaUidOf, serializeReplicas, type Replica, type Replicas } from "../shared/node-replica.js";
 import { expandHome } from "../shared/paths.js";
 import { whoKey, type RoomOp, type RoomState } from "../shared/room.js";
 import { sleep as realSleep } from "../shared/std.js";
+import type { OutboxEntry } from "./node-outbox.js";
 
 export const replicasFileOf = (stateDir: string): string => join(expandHome(stateDir), "node-replicas.json");
 
@@ -31,7 +32,10 @@ export const openReplicaTable = (stateDir: string, log?: Logger) => {
     renameSync(tmp, file);
   };
   const put = (room: string, r: Replica): void => { t = { ...t, [room]: r }; save(); };
-  return { file, is: (room: string): boolean => !!t[room], get: (room: string): Replica | undefined => t[room], all: (): Replicas => t, put };
+  return { file, is: (room: string): boolean => !!t[room], get: (room: string): Replica | undefined => t[room], all: (): Replicas => t, put,
+    /** 中枢成员 uid → 名字 (rows.names 记下的; 节点名册里没有中枢成员)。 */
+    nameOf: (uid: string): string | undefined => replicaNameOf(t, uid),
+    uidOf: (name: string): string | undefined => replicaUidOf(t, name) };
 };
 export type ReplicaTable = ReturnType<typeof openReplicaTable>;
 
@@ -49,6 +53,14 @@ export interface NodeDownlinkDeps {
   seatedRooms: (hubId: string) => string[];
   /** 有新 op 进了副本: kick 节点 pump。 */
   kick: () => void;
+  /** 上行队列 (node-outbox.ts): seen 帧经它先落盘再发, 回答经 onAnswer 回来。 */
+  uplink: {
+    submit: (frame: Record<string, unknown>) => { idem: string };
+    cancel: (idem: string) => boolean;
+    kick: () => void;
+    pending: () => readonly OutboxEntry[];
+    onAnswer: (fn: (e: OutboxEntry, answer: Record<string, unknown>) => void) => void;
+  };
   log: Logger;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -57,11 +69,8 @@ export interface NodeDownlinkDeps {
 /** 链路不通时多久看一眼状态 (本机内存, 不碰网络)。 */
 const DOWN_POLL_MS = 1_000;
 const PULL_TIMEOUT_MS = PULL_WAIT_MAX_MS + 8_000; // 小于链路的回答超时 30s
-const SEEN_TIMEOUT_MS = 15_000;
-const SEEN_RESEND_MS = 10_000;
-const idemOf = (t: number): string => `${t.toString(36)}-${randomBytes(4).toString("hex")}`;
 
-interface Pending { uid: string; room: string; seq: number; idem: string; sentAt: number; acked: boolean }
+interface Pending { uid: string; room: string; seq: number; idem: string; acked: boolean }
 
 export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
   const now = deps.now ?? Date.now;
@@ -69,6 +78,23 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
   const log = deps.log;
   const overlay = new Map<string, Pending>();
   const keyOf = (uid: string, room: string): string => `${uid}|${room}`;
+  // 重建覆盖层: 队列里还没回答的 seen (上次进程报了、中枢没回)。同 key 留 seq 大的。
+  for (const e of deps.uplink.pending()) {
+    const f = e.frame;
+    if (f.type !== "seen" || typeof f.uid !== "string" || typeof f.room !== "string" || typeof f.upTo !== "number") continue;
+    const k = keyOf(f.uid, f.room);
+    if ((overlay.get(k)?.seq ?? 0) < f.upTo) overlay.set(k, { uid: f.uid, room: f.room, seq: f.upTo, idem: e.idem, acked: false });
+  }
+  deps.uplink.onAnswer((e, a) => {
+    if (e.frame.type !== "seen") return;
+    const k = keyOf(String(e.frame.uid), String(e.frame.room));
+    const o = overlay.get(k);
+    if (!o || o.idem !== e.idem) return; // 已被更新的一条取代
+    if (a.type === "ack") { o.acked = true; return; }
+    // 中枢明确拒 (不在座 / 回退 / 超前): 撤掉覆盖层, 按副本上的 seen 走 (可能重投一次, 不会丢)。
+    overlay.delete(k);
+    log.warn({ uid: o.uid, room: o.room, seq: o.seq, code: a.code, reason: a.reason }, "node replica: seen 被中枢拒");
+  });
   let stopped = false;
   let running = false;
   let stats = { pulls: 0, ops: 0, resyncs: 0, lastRowsAt: 0 };
@@ -118,7 +144,8 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
         added += a.ops.length;
       }
       const gone = a.gone;
-      deps.table.put(room, { hubId, n: revOf(room), at: now(), ...(gone ? { frozen: true } : {}) });
+      const names = e.names === undefined ? deps.table.get(room)?.names : parseNames(e.names);
+      deps.table.put(room, { hubId, n: revOf(room), at: now(), ...(gone ? { frozen: true } : {}), ...(names && Object.keys(names).length ? { names } : {}) });
       if (gone) log.info({ room }, "node replica: 已不再入座, 副本冻结 (不再拉)");
     }
     if (added) { stats = { ...stats, ops: stats.ops + added, lastRowsAt: now() }; deps.kick(); }
@@ -131,27 +158,15 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
     for (const [k, o] of overlay) if (overlayCaughtUp(replicaSeen(o.uid, o.room), o.seq)) overlay.delete(k);
   };
 
-  const send = (o: Pending): void => {
-    o.sentAt = now();
-    void deps.link.request({ type: "seen", idem: o.idem, uid: o.uid, room: o.room, upTo: o.seq }, SEEN_TIMEOUT_MS).then((r) => {
-      if (overlay.get(keyOf(o.uid, o.room)) !== o) return; // 已被更新的一条取代
-      if (!r.ok) return; // 链路问题: 留着, 下一轮重发
-      if (r.frame.type === "ack") { o.acked = true; return; }
-      // 中枢明确拒 (不在座 / 回退 / 超前): 撤掉覆盖层, 按副本上的 seen 走 (可能重投一次, 不会丢)。
-      overlay.delete(keyOf(o.uid, o.room));
-      log.warn({ uid: o.uid, room: o.room, seq: o.seq, code: r.frame.code, reason: r.frame.reason }, "node replica: seen 被中枢拒");
-    });
-  };
-
-  /** 节点 pump 投递成功后调: 记覆盖层并上报。 */
+  /** 节点 pump 投递成功后调: 记覆盖层并经上行队列上报 (先落盘再发)。同 key 还没在飞的旧 seen 撤掉 (新的覆盖它)。 */
   const reportSeen = (uid: string, room: string, seq: number): void => {
     const k = keyOf(uid, room);
     const prev = overlay.get(k);
     if (prev && prev.seq >= seq) return;
     if (overlayCaughtUp(replicaSeen(uid, room), seq)) return;
-    const o: Pending = { uid, room, seq, idem: idemOf(now()), sentAt: 0, acked: false };
-    overlay.set(k, o);
-    if (deps.link.status().state === "up") send(o);
+    if (prev && !prev.acked) deps.uplink.cancel(prev.idem);
+    const { idem } = deps.uplink.submit({ type: "seen", uid, room, upTo: seq });
+    overlay.set(k, { uid, room, seq, idem, acked: false });
   };
 
   const seenFloor = (uid: string, room: string): number | undefined => {
@@ -161,11 +176,6 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
     return o.seq;
   };
 
-  /** 没回 ack 的 seen 过一会儿重发 (断链期间积下的在链路 up 后补)。 */
-  const flushSeen = (): void => {
-    for (const o of overlay.values()) if (!o.acked && now() - o.sentAt >= SEEN_RESEND_MS) send(o);
-  };
-
   const loop = async (): Promise<void> => {
     running = true;
     try {
@@ -173,7 +183,7 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
         const st = deps.link.status();
         if (st.state !== "up" || !st.hubId) { await sleep(DOWN_POLL_MS); continue; }
         const hubId = st.hubId;
-        flushSeen();
+        deps.uplink.kick(); // 断链期间积下的上行在链路 up 后补 (队列自己也 2s 一试)
         const r = await deps.link.request({ type: "pull", cursors: cursors(hubId), waitMs: PULL_WAIT_MAX_MS }, PULL_TIMEOUT_MS);
         stats = { ...stats, pulls: stats.pulls + 1 };
         if (!r.ok) { await sleep(2_000); continue; }

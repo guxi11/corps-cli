@@ -32,6 +32,7 @@ import { sleep } from "../shared/std.js";
 import { buildOpenChildren, settledHumanDuty, STATUS_GUIDE } from "../shared/room-overdue.js";
 import { parseThreadRoomId } from "../shared/topic-room.js";
 import { SYSTEM_HEAD } from "../shared/brand-ids.js";
+import { REPLICA_WRITE_REFUSAL } from "../shared/node-write.js";
 
 /** gone = 目标没有任何会话绑定 (stop_wizard end / /kill 丢掉了它): 重试也贴不进去, 要有人重生或改派。
  *  唯一例外是先过 coldStart (帖子 / 频道 room 只落记录的分身, 第一次唤醒时由它起会话)。
@@ -213,7 +214,7 @@ export const createRoomHub = (p: HubPorts) => {
     const s = state(room);
     if (!s) return { ok: false, status: 400, reason: "没有这个 room: " + room };
     // 节点上的副本 room: 本地一律不写 (上行写是步骤 5)。在 judge 之前拒, 不做懒建 / 不算预算。
-    if (isReplica(room)) return { ok: false, status: 409, reason: "replica-readonly: " + room + " 是中枢 room 的只读副本, 本地不能写" };
+    if (isReplica(room)) return { ok: false, status: 409, reason: REPLICA_WRITE_REFUSAL(room) };
     // perceptron 的发言权是硬的 (§2.2, 2026-11-23 人定): **一行消息都不写** —— 判决走 perceive op
     // (room_activate), 不进消息记录; 不发言、不派活、不关账。
     if (s.members.get(whoKey(d.author))?.role === "monitor")

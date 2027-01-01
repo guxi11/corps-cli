@@ -87,8 +87,23 @@ export const judgeSeen = (a: {
 // ── 节点副本表 `<stateDir>/node-replicas.json` ─────────────────────────────
 
 /** 一个副本: 属于哪个中枢、抄到哪 (n, 镜像; 真值是副本文件 fold 出的 rev)、是否已冻结 (离座 = gone, 不再拉)。 */
-export interface Replica { hubId: string; n: number; frozen?: boolean; at: number }
+export interface Replica { hubId: string; n: number; frozen?: boolean; at: number; /** 中枢给的成员 uid → 名字 (rows.names, 最新一次为准)。 */ names?: Readonly<Record<string, string>> }
 export type Replicas = Readonly<Record<string, Replica>>;
+
+/** rows.names / 表里的 names 规整: 只收 `{uid: 非空字符串}`。 */
+export const parseNames = (v: unknown): Record<string, string> =>
+  v && typeof v === "object" && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([k, n]) => !!k && typeof n === "string" && !!n.trim()) as Array<[string, string]>)
+    : {};
+/** 副本表里找一个 uid 的中枢名 (任一副本认得就算)。 */
+export const replicaNameOf = (t: Replicas, uid: string): string | undefined =>
+  Object.values(t).map((r) => r.names?.[uid]).find((n): n is string => !!n);
+
+/** 反查: 中枢名 → uid (节点上 chat_say 的 to 写中枢成员名字时用; 不分大小写)。 */
+export const replicaUidOf = (t: Replicas, name: string): string | undefined => {
+  const want = name.toLowerCase();
+  return Object.values(t).flatMap((r) => Object.entries(r.names ?? {})).find(([, n]) => n.toLowerCase() === want)?.[0];
+};
 
 export const parseReplicas = (v: unknown): Replicas => {
   const t = (v as { replicas?: unknown } | null)?.replicas;
@@ -96,7 +111,9 @@ export const parseReplicas = (v: unknown): Replicas => {
   return Object.fromEntries(Object.entries(t as Record<string, unknown>).flatMap(([room, r]) => {
     const x = r as Record<string, unknown> | null;
     if (!room || !x || typeof x.hubId !== "string") return [];
-    return [[room, { hubId: x.hubId, n: Number.isSafeInteger(x.n) && (x.n as number) >= 0 ? (x.n as number) : 0, ...(x.frozen === true ? { frozen: true } : {}), at: Number(x.at) || 0 }]];
+    const names = parseNames(x.names);
+    return [[room, { hubId: x.hubId, n: Number.isSafeInteger(x.n) && (x.n as number) >= 0 ? (x.n as number) : 0, ...(x.frozen === true ? { frozen: true } : {}), at: Number(x.at) || 0,
+      ...(Object.keys(names).length ? { names } : {}) }]];
   }));
 };
 export const serializeReplicas = (t: Replicas): string => `${JSON.stringify({ version: 1, replicas: t }, null, 2)}\n`;
