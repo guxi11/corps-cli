@@ -1,6 +1,6 @@
 // 过程摘要: 调用数 / 改了哪些文件 / commit / 已推 / 耗时 / 此刻在做什么。
 import assert from "node:assert/strict";
-import { activeLine, activityLine, bashSummary, stripLead, digestLine, digestTurn, isRoomTool, kindOfTool, liveLineOf, partsOfRow, rowIdsIn, segmentLine, segmentsOf, shortPath, stepsOf } from "../src/shared/turn-digest.js";
+import { activeLine, activityLine, bashSummary, stripLead, digestLine, digestTurn, isRoomTool, kindOfTool, liveLineOf, procWindowsOf, rowIdsIn, segmentLine, segmentsOf, windowItems, shortPath, stepsOf } from "../src/shared/turn-digest.js";
 import type { TurnItem } from "../src/shared/detail-store.js";
 
 let n = 0;
@@ -194,15 +194,17 @@ assert.equal(kindOfTool("mcp__corps__delegate"), "dispatch"); assert.equal(kindO
   ];
   const segs = segmentsOf(turn);
   assert.deepEqual(segs.map((g) => [g.rows, g.items.filter((i) => i.t !== "tool_result").length]), [[["aaaa0001.2"], 2], [["aaaa0001.3"], 3], [[], 2]], "三段: 开工之前 / 做完之前 / 收尾");
-  const p1 = partsOfRow(turn, "aaaa0001.2")!, p2 = partsOfRow(turn, "aaaa0001.3")!;
-  assert.deepEqual(stepsOf(p1.before, false).map((s) => s.kind === "say" ? "say" : s.name), ["say", "Read"]);
-  assert.deepEqual(p1.after, [], "不是最后一句话: 没有收尾段");
-  assert.deepEqual(stepsOf(p2.before, false).map((s) => s.name), ["Edit", "Bash", "Bash"], "上一条消息之后到这条之前; 发话调用本身不进");
-  assert.deepEqual(stepsOf(p2.after, false).map((s) => s.kind === "say" ? "say:" + s.text : s.name), ["Bash", "say:已交代 q.1 done"], "最后一句话之后的收尾");
-  assert.equal(segmentLine(p2.before), "3 步 · 改 1 (x.ts) · 跑 2");
+  // 时间窗: 每段 [首项时刻, 结束它的那次发话调用) —— 最后一段开口; 窗里的发话调用 (气泡本身) 不进。
+  const ws = procWindowsOf(turn);
+  assert.deepEqual(ws.map((w) => [w.from, w.to, w.line]), [[1, 3, "1 步 · 读 1"], [4, 7, "3 步 · 改 1 (x.ts) · 跑 2"], [8, undefined, "1 步 · 跑 1"]], "一段一窗");
+  const p2 = windowItems(turn, 4, 7), tail = windowItems(turn, 8);
+  assert.deepEqual(stepsOf(windowItems(turn, 1, 3), false).map((s) => s.kind === "say" ? "say" : s.name), ["say", "Read"]);
+  assert.deepEqual(stepsOf(p2, false).map((s) => s.name), ["Edit", "Bash", "Bash"], "上一条消息之后到这条之前; 发话调用本身不进");
+  assert.deepEqual(stepsOf(tail, false).map((s) => s.kind === "say" ? "say:" + s.text : s.name), ["Bash", "say:已交代 q.1 done"], "最后一句话之后的收尾");
+  assert.deepEqual(stepsOf(windowItems(turn, 0), false).filter((s) => s.kind !== "say").map((s) => s.name), ["Read", "Edit", "Bash", "Bash", "Bash"], "整轮窗: 所有发话调用都不进");
+  assert.equal(segmentLine(p2), "3 步 · 改 1 (x.ts) · 跑 2");
   assert.equal(segmentLine([{ t: "text", body: "想一下", ts: 1 }]), "1 段话", "只有话的一段");
   assert.equal(segmentLine([]), "");
-  assert.equal(partsOfRow(turn, "zzzz0000.1"), undefined, "认不出的消息 = 调用方退回整轮");
   // 回包还没到的发话调用不是边界 (照常算一步)
   assert.equal(segmentsOf(use("mcp__corps__chat_say", { text: "x" }, 1)).length, 1);
 }

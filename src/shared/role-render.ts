@@ -9,7 +9,7 @@
 //
 // room 模型下一句话是不是「说出去了」只看账本: 写进账本的行 (chat_reply / chat_say / notify /
 // send_file) 才是气泡; CLI 终句零语义, 只是过程框里的一段原话 (aside)。
-import { activityLine, digestTurn } from "./turn-digest.js";
+import { activityLine, digestTurn, segmentLine, windowItems } from "./turn-digest.js";
 import { escHtml, hashStr, renderTurnGroup, splitReminders, turnAtoms, turnUsage, type HandoffDeco, type HandoffStatus, type ReminderWire, type TurnAtom, type TurnFragment, type TurnUsage } from "./detail-render.js";
 import { isTurn, staleAt, turnDone } from "./chat-view.js";
 import type { DetailRecord, TurnDetailRecord } from "./detail-store.js";
@@ -192,13 +192,15 @@ export interface StreamRow {
   dg?: string;
   /** 过程 (工具调用) 行: 前端不再内联服务端 HTML (它也不带 html) —— 步骤清单走 /api/steps, 过程只在右栏。终句 / 子 agent 的 html 不带这个标记, 照旧内联。 */
   proc?: boolean;
+  /** 过程行在这一轮里的时间窗 [from, to) (to 缺省 = 到这一轮最后): 前端按它取这一段的步骤 (/api/steps from= to=), dg 也只算这一段。 */
+  win?: { from: number; to?: number };
 }
 
 const sigOf = (r: StreamRow): string => hashStr([
   r.html ?? "", r.meta ? JSON.stringify(r.meta) : "", r.text ?? "", r.rems ? JSON.stringify(r.rems) : "",
   ...(r.said ?? []).map((m) => m.id + (m.status ?? "") + m.text + ((m as { dg?: string }).dg ?? "")),
   r.row ? r.row.id + (r.row.status ?? "") + (r.row.turn ?? "") + ((r.row as { dg?: string }).dg ?? "") : "",
-  r.dg ?? "", r.proc ? "p" : "",
+  r.dg ?? "", r.proc ? "p" : "", r.win ? `${r.win.from}-${r.win.to ?? ""}` : "",
   r.inj ? [r.inj.id, r.inj.status ?? "", (r.inj.re ?? []).join(","), r.inj.raw ?? "", r.inj.note ?? ""].join("\u0001") : "",
   r.card ? JSON.stringify(r.card) : "",
 ].join("\u0000"));
@@ -428,7 +430,12 @@ export const wizardStream = (
       if (atom.kind === "step") {
         // 过程 (工具调用) 行不再由服务端拼 HTML: 前端只用 proc/dg/turn 这些结构化字段,
         // 展开后的步骤由 /api/steps 取、前端自己画 (ipHTML/stepHTML); html/meta 在这里也用不上。
-        const row: StreamRow = { ...base, proc: true };
+        // 这一段的时间窗: 从块首到下一段 (之后最早的事件) 开始; 最后一段开口 (进行中的轮还在长)。
+        const lastAt = Math.max(...run.map((e) => e.at));
+        const to = runs.slice(k + 1).map((x) => x[0]!.at).find((at) => at > lastAt);
+        const win = { from: head.at, ...(to !== undefined ? { to } : {}) };
+        const segDg = segmentLine(windowItems(r.items, win.from, win.to));
+        const row: StreamRow = { ...base, proc: true, win, ...(segDg ? { dg: segDg } : {}) };
         delete row.html; delete row.meta;
         return row;
       }

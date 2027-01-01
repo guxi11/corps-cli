@@ -55,8 +55,8 @@ import { searchRooms } from "./room-search.js";
 import { accessPointsOf, classifyRoom, kindShortOf, withRoomClass } from "./room-class.js";
 import { laneDeps, type LaneDep } from "./lane-deps.js";
 import { buildDutyBoard, loadCut, roomWorthLoading, whoOfRef, type BoardCard } from "./duty-board.js";
-import { activeLine, activityLine, currentTurnByTarget, digestTurn, partsOfRow, rowIdsIn, segmentLine, stepsOf } from "./turn-digest.js";
-import { boardCardsOf, debtsOf, enrichBoard, enrichCards, lateOracle, msgDecorator, type MsgDigest, type TurnReader } from "./duty-enrich.js";
+import { activeLine, activityLine, currentTurnByTarget, digestTurn, procWindowsOf, rowIdsIn, segmentLine, stepsOf, windowItems, type ProcWindow } from "./turn-digest.js";
+import { boardCardsOf, debtsOf, enrichBoard, enrichCards, lateOracle, msgDecorator, type TurnReader } from "./duty-enrich.js";
 import { dutyGraphOf } from "./duty-graph.js";
 import { foldWebPairs, mergedHistory } from "./web-pair.js";
 import { STALE_MS } from "./duty-tree.js";
@@ -406,20 +406,16 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     dgCache.set(key, line);
     return line;
   };
-  // 按消息切段的摘要 (chat detail 每条消息只挂它之前那段; 一轮最后一句话另挂之后的收尾): 认不出这条消息 = 整轮 (seg 不标)。
-  const segCache = new Map<string, MsgDigest>();
-  const segDigestOf = (turnId: string, row: string): MsgDigest => {
-    const r = store.get(turnId);
-    if (!r || !isTurn(r)) return {};
-    const key = `${r.id}:${r.updatedAt}:${row}`;
-    const hit = segCache.get(key);
+  // 一轮按消息切开的过程段 (chat detail 的独立过程块, 与消息解耦、按时刻插进消息流): 以 (id, updatedAt) 为键缓存。
+  const winCache = new Map<string, ProcWindow[]>();
+  const procWindows = (r: TurnDetailRecord): ProcWindow[] => {
+    const key = `${r.id}:${r.updatedAt}`;
+    const hit = winCache.get(key);
     if (hit) return hit;
-    const parts = partsOfRow(r.items, row);
-    const before = parts ? segmentLine(parts.before) : "", after = parts ? segmentLine(parts.after) : "";
-    const d: MsgDigest = parts ? { seg: true, ...(before ? { dg: before } : {}), ...(after ? { dgAfter: after } : {}) } : { dg: digestOf(turnId) };
-    if (segCache.size >= DG_CACHE_MAX) segCache.clear();
-    segCache.set(key, d);
-    return d;
+    const ws = procWindowsOf(r.items);
+    if (winCache.size >= DG_CACHE_MAX) winCache.clear();
+    winCache.set(key, ws);
+    return ws;
   };
   /** 看板 / 名片读 turn 的口子: 谁写的这一行、一轮的摘要、某 wizard 此刻在做什么 (它最近一轮的最后一次调用)。 */
   const turnReader = (records: readonly DetailRecord[], f: WorldFacts): TurnReader => {
@@ -790,7 +786,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
       const hist = mergedHistory(all, { ...(url.searchParams.get("before") ? { before: url.searchParams.get("before")! } : {}), limit, ...(from ? { from } : {}) }, n);
       const records = listRecent(ticket);
       const link = turnLinker(records, f);
-      const deco = msgDecorator(all, n, late, statesNow(ticket))(segDigestOf);
+      const deco = msgDecorator(all, n, late, statesNow(ticket))(digestOf);
       const fact0 = buildRoomFact(s, n, chFrom(f)), nameScrub = scrubNames(f.nameAliases);
       const fact = { ...fact0, title: webShownTitle(fact0.id, nameScrub(fact0.title)), ...(webs.length ? { merged: webs.map((x) => x.id) } : {}) };
       const said = lastSaidAt(s);
@@ -830,6 +826,18 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
           }
         }
       }
+      const roomMsgs = hist.msgs.map(wireMsg(ledgerIndex(all).lookup, n.nameOf)).map(aliasScrub(f)).map((m) => deco({ ...m, ...(link(m) ? { turn: link(m)! } : {}) }))
+        .map((m) => { const cut = cutOfMsg.get(m.id); return cut ? { ...m, sessionCut: cut } : m; });
+      const procsOf = (ms: readonly (RoomMsg & { turn?: string })[]) => {
+        const byTurn = new Map<string, string>();
+        for (const m of ms) if (m.turn && m.author.kind === "wizard" && !byTurn.has(m.turn)) byTurn.set(m.turn, m.author.id);
+        return [...byTurn].flatMap(([turn, who]) => {
+          const r = store.get(turn);
+          if (!r || !isTurn(r) || !sees(ticket)(r)) return [];
+          const ws = procWindows(r);
+          return ws.map((w, k) => ({ turn, who, at: w.from, ...(w.to !== undefined ? { to: w.to } : {}), line: w.line, ...(!r.closed && k === ws.length - 1 && w.to === undefined ? { live: true } : {}) }));
+        });
+      };
       json(res, 200, {
         ok: true, at: now,
         room: withRoomClass(fact),
@@ -852,8 +860,9 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
         // /new 的账本回执行 (「🌱 新会话已就绪 · …」) 与 wizard 的 cut mark 对齐: mark 在 newSession 里写
         // (createdAt 略早于回执), 回执行本身不带 target/sessionId; 只取本 room wizard 成员 (含并进来的
         // web 1:1) 的 mark, 按时刻就近、一对一配给回执行; 前端在那一行下面画分界线 + 新会话宪章条。
-        msgs: hist.msgs.map(wireMsg(ledgerIndex(all).lookup, n.nameOf)).map(aliasScrub(f)).map((m) => deco({ ...m, ...(link(m) ? { turn: link(m)! } : {}) }))
-          .map((m) => { const cut = cutOfMsg.get(m.id); return cut ? { ...m, sessionCut: cut } : m; }),
+        msgs: roomMsgs,
+        // 这一页消息链上的轮的过程段 (who = 成员 uid): 前端只画当前 member 的, 按 at 插进消息流, 不挂在任何一颗气泡上。
+        procs: procsOf(roomMsgs),
         // web 接入点的卡片 (账本 card op fold 出来; 同一对并进来的 web room 的卡也带上)。前端把它们按 at 插进消息流;
         // room = 卡自己的 room id (点击 / 改卡用它, 不是当前选中的主 room); detail = detail store 里的审批详情 (wire 上现查, 内联展开用)。
         cards: all.flatMap((x) => [...x.cards.values()].map((c) => {
@@ -922,7 +931,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
         ? wizardMessages(states, uid, { limit, ...(url.searchParams.get("before") ? { before: url.searchParams.get("before")! } : {}) }, n)
         : { msgs: [] as (RoomMsg & { roomLabel: string })[], total: 0 };
       const link = turnLinker(records, f);
-      const deco = msgDecorator(states, n, late, states)(segDigestOf);
+      const deco = msgDecorator(states, n, late, states)(digestOf);
       const linked = <M extends RoomMsg>(m: M) => deco({ ...m, ...(link(m) ? { turn: link(m)! } : {}) });
       // 时间轴要的是视野 (HORIZON) 内的全部账本行, 不是分页那 60 条 —— 一轮的气泡就是它写进账本的行。
       const since = now - HORIZON_MS;
@@ -1145,11 +1154,14 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
 
   /** 一轮的步骤时间线 (右栏「过程」模式): 结构化数据, 不是 HTML —— 每步一行由前端画, 正文点开才去 /api/tool 取。
    *  `live` = 这一轮还没收口 (前端据此继续轮询)。 */
-  const stepsJson = (r: TurnDetailRecord, row = "", part = "") => {
-    // msg= 只取这条消息那一段 (part=after = 它之后的收尾); 认不出这条消息就退回整轮, 与消息头上的摘要同口径。
-    const parts = row ? partsOfRow(r.items, row) : undefined;
-    const items = parts ? (part === "after" ? parts.after : parts.before) : r.items;
-    return { ok: true, turn: r.id, steps: stepsOf(items, !r.closed), line: parts ? segmentLine(items) : activityLine(digestTurn(r.items)), live: !r.closed, ...(parts ? { seg: true } : {}) };
+  const stepsJson = (r: TurnDetailRecord, win?: { from: number; to?: number }) => {
+    // from / to = 只取这一段 (chat detail 的独立过程块, 窗口见 procWindowsOf); 不给 = 整轮。
+    const items = win ? windowItems(r.items, win.from, win.to) : r.items;
+    return { ok: true, turn: r.id, steps: stepsOf(items, !r.closed), line: win ? segmentLine(items) : activityLine(digestTurn(r.items)), live: !r.closed, ...(win ? { seg: true } : {}) };
+  };
+  const winOf = (url: URL): { from: number; to?: number } | undefined => {
+    const from = Number(url.searchParams.get("from") ?? ""), to = Number(url.searchParams.get("to") ?? "");
+    return url.searchParams.get("from") && Number.isFinite(from) ? { from, ...(url.searchParams.get("to") && Number.isFinite(to) ? { to } : {}) } : undefined;
   };
   /** `uid=` 按成员取它此刻开着的那一轮 (「正在」入口用): turn 标识由服务端现判, 不依赖前端手里 4s 前的 live 快照;
    *  取不到时 `why` 说清原因 (idle = 成员没在跑 / noturn = 在忙但这一轮还没落记录 / unknown = 不认识这个成员)。 */
@@ -1169,7 +1181,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     }
     const r = store.get(url.searchParams.get("turn") ?? "");
     if (!r || !isTurn(r) || !sees(ticket)(r)) { json(res, 404, { ok: false, error: "未找到这一轮" }); return; }
-    json(res, 200, stepsJson(r, url.searchParams.get("msg") ?? "", url.searchParams.get("part") ?? ""));
+    json(res, 200, stepsJson(r, winOf(url)));
   });
 
   /** 完整上下文历史: role 的某个会话 transcript 的连续时间线。

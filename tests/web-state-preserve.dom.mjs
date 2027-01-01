@@ -123,21 +123,22 @@ try {
 
   // B. room 视图
   await page.goto(base + "/role?id=tk&room=" + encodeURIComponent(G) + "&role=" + encodeURIComponent(role), { waitUntil: "load" });
-  await page.waitForSelector('.rv-msg[data-id="e1.1"] .rv-open', { timeout: 8000 });
+  // 过程与消息解耦: e1.1 那轮的过程是消息之前独立的一块 (.rv-wproc), 不在气泡里
+  await page.waitForSelector('.rv-wproc[data-turn="t-done-1"]', { timeout: 8000 });
   await page.evaluate(() => { document.querySelector('.rv-msg[data-id="e1.1"]').__mark = "oldmsg"; });
-  await page.locator('.rv-msg[data-id="e1.1"] .rv-open').click();
-  await page.waitForSelector(".rv-msg .rv-inproc .px-step", { timeout: 6000 });
-  await page.locator(".rv-msg .rv-inproc .px-row").first().click();
-  await page.waitForFunction(() => { const b = document.querySelector(".rv-msg .rv-inproc .px-step.open .px-body"); return b && b.querySelector("details"); }, null, { timeout: 6000 });
+  await page.locator('.rv-wproc[data-turn="t-done-1"] .rv-tproc-bar').click();
+  await page.waitForSelector('.rv-wproc[data-turn="t-done-1"] .rv-inproc .px-step', { timeout: 6000 });
+  await page.locator('.rv-wproc[data-turn="t-done-1"] .rv-inproc .px-row').first().click();
+  await page.waitForFunction(() => { const b = document.querySelector('.rv-wproc[data-turn="t-done-1"] .rv-inproc .px-step.open .px-body'); return b && b.querySelector("details"); }, null, { timeout: 6000 });
   const rkeys = await page.evaluate(toggleAndMark);
   assert.ok(rkeys.length > 0, "room 过程面板里展开了一个 details: " + JSON.stringify(rkeys));
   await page.waitForSelector('.rv-msg[data-id="e2.1"]', { timeout: 9000 });
   await page.waitForTimeout(500);
   const b = await page.evaluate((keys) => ({
     oldMsgSame: !!document.querySelector('.rv-msg[data-id="e1.1"]').__mark,
-    panelOpen: !!document.querySelector('.rv-msg[data-id="e1.1"] .rv-inproc .px-step'),
+    panelOpen: !!document.querySelector('.rv-wproc[data-turn="t-done-1"] .rv-inproc .px-step'),
     opened: keys.filter((k) => {
-      for (const d of document.querySelectorAll(".rv-msg[data-id='e1.1'] .rv-inproc .px-step.open .px-body details")) {
+      for (const d of document.querySelectorAll(".rv-wproc[data-turn='t-done-1'] .rv-inproc .px-step.open .px-body details")) {
         const s = d.querySelector(":scope > summary");
         if (((d.className || "") + "|" + (s ? s.textContent.trim().slice(0, 60) : "")) === k && d.open) return true;
       }

@@ -43,9 +43,7 @@ export const lateOracle = (states: readonly RoomState[], env: LateEnv): ((s: Roo
 export interface FwdMark { id: string; room: string; roomLabel: string; kind: MsgKind; toNames: string[]; at: number }
 /** 这一行引用转发的那几条 (账本 `forward`): 原作者 + 截取, 前端画成行内引用块, 点了跳回原行。认不出的 (账本被清) 不画。 */
 export interface QuoteMark { id: string; room: string; authorName: string; text: string; cut: boolean }
-/** 一条消息头上的过程摘要: dg = 它之前 (上一条消息之后) 那段; dgAfter = 它是这一轮最后一句话时之后的收尾; seg = 按消息切过段 (否则 dg 是整轮)。 */
-export interface MsgDigest { dg?: string; dgAfter?: string; seg?: true }
-export interface MsgExtras extends MsgDigest { duties?: DutyMark[]; closed?: CloseMark[]; fwd?: FwdMark[]; quoted?: QuoteMark[] }
+export interface MsgExtras { duties?: DutyMark[]; closed?: CloseMark[]; dg?: string; fwd?: FwdMark[]; quoted?: QuoteMark[] }
 
 /** 引用块截取上限 (字): 与 IM 侧同一口径。 */
 const QUOTE_MAX = FORWARD_EXCERPT_MAX;
@@ -80,13 +78,13 @@ export const msgDecorator = (states: readonly RoomState[], n: RenderNames, late?
     memo.set(room, m);
     return m;
   };
-  return (digestOf: (turn: string, row: string) => MsgDigest) => <M extends RoomMsg & { turn?: string }>(m: M): M & MsgExtras => {
+  return (digestOf: (turn: string) => string) => <M extends RoomMsg & { turn?: string }>(m: M): M & MsgExtras => {
     const mk = marks(m.room);
     const a = mk.asks.get(m.id), c = mk.closes.get(m.id);
-    const dg = m.turn ? digestOf(m.turn, m.id) : {};
+    const dg = m.turn ? digestOf(m.turn) : "";
     const f = (fwd?.get(m.id) ?? []).filter((x) => x.room !== m.room);
     const q = quoteMarksOf(m.forward, rowAnywhere, n);
-    return { ...m, ...(a ? { duties: a } : {}), ...(c ? { closed: c } : {}), ...(dg.dg ? { dg: dg.dg } : {}), ...(dg.dgAfter ? { dgAfter: dg.dgAfter } : {}), ...(dg.seg && (dg.dg || dg.dgAfter) ? { seg: true as const } : {}), ...(f.length ? { fwd: f } : {}), ...(q.length ? { quoted: q } : {}) };
+    return { ...m, ...(a ? { duties: a } : {}), ...(c ? { closed: c } : {}), ...(dg ? { dg } : {}), ...(f.length ? { fwd: f } : {}), ...(q.length ? { quoted: q } : {}) };
   };
 };
 

@@ -3243,23 +3243,27 @@
   // 多个处理人时挑「最该被看到」的状态: 等人 → 逾期 → 等同伴 → 进行中。
   var DU_RANK = ['wait', 'late', 'peer', 'doing', 'queue', 'ok', 'passed', 'off'];
   var GEAR_SVG = '<svg class="rv-gear" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v1.8M8 12.6v1.8M1.6 8h1.8M12.6 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3"/></svg>';
-  // 过程入口: 头行里的次要元素 (inHead: 与时间同字号同灰度, 无图标, hover 才加深 / 下划线); 没头行的合并句 (cont) 才退回独占一行的老样子。
-  // live: 这一轮还在跑 —— 摘要前带脉冲圆点, 打开时默认摊开 (见 restoreOpen)。
-  // m.seg: 按消息切过段 —— 这枚只是这条消息之前 (上一条之后) 的那段, 之后的收尾另有 dgAfterLine。
-  var dgLine = function (m, inHead, live) {
-    var tip = live ? '进行中 — 点开看这一轮的过程 (工具调用)' : m.seg ? '展开这句话之前的过程 (工具调用)' : '展开这一轮的过程 (工具调用)';
-    return m.dg && m.turn ? '<button type="button" class="rv-open rv-dg' + (inHead ? ' in-hd' : '') + (live && !m.seg ? ' live' : '') + '" data-turn="' + esc(m.turn) + '"' + (m.seg ? ' data-seg="1"' : '') + ' aria-expanded="false" title="' + esc(tip) + '">' + (inHead ? '' : GEAR_SVG) + '<span class="rv-dgt">' + esc(m.dg) + '</span><i class="rv-och" aria-hidden="true"></i></button>' : '';
+  // 过程块 = 当前 member 一段工具调用的背景 (与消息解耦): 按时刻插进消息流, 一段一块, 默认收起 (键 w:<turn>:<from>)。
+  // 段 = 服务端按「写账本的调用」切开的时间窗 [from, to) (procWindowsOf); p = { turn, at (= from), to?, line, live?, room? }。
+  // 点开取 /api/steps?turn&from&to —— 只有这一段; 别的成员的过程不画 (它们的话只是当前 member 收到的输入)。
+  var winKey = function (p) { return 'w:' + p.turn + ':' + p.at; };
+  var winProcHTML = function (p) {
+    var key = winKey(p), open = !!IP.open[key], label = (p.line || '过程') + (p.at ? ' · ' + fmtClock(p.at) : '');
+    return '<div class="rv-tproc rv-wproc' + (open ? ' open' : '') + (p.live ? ' live' : '') + '" data-ip="' + esc(key) + '" data-turn="' + esc(p.turn) + '" data-from="' + esc(String(p.at)) + '"' +
+      (p.to !== undefined && p.to !== null ? ' data-to="' + esc(String(p.to)) + '"' : '') + (p.room ? ' data-hl-room="' + esc(p.room) + '"' : '') + '>' +
+      '<button type="button" class="rv-tproc-bar" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + esc((open ? '收起' : '展开') + '过程: ' + label) + '">' +
+        (p.live ? '<span class="rv-tpb-live">进行中</span>' : '') +
+        '<span class="rv-tpb-dg">' + esc(label) + '</span><i class="rv-och" aria-hidden="true"></i></button>' +
+      (open ? '<div class="rv-inproc" data-ip="' + esc(key) + '"></div>' : '') + '</div>';
   };
-  // 这一轮最后一句话之后的收尾 (工具调用 / 收尾那句话): 一枚收起的入口挂在气泡下方, 点开摊在它之后。
-  var dgAfterLine = function (m, live) {
-    return m.dgAfter && m.turn ? '<button type="button" class="rv-open rv-dg rv-dga' + (live ? ' live' : '') + '" data-turn="' + esc(m.turn) + '" data-part="after" aria-expanded="false" title="' + esc(live ? '进行中 — 点开看这句话之后的过程' : '展开这句话之后的过程 (收尾)') + '">' + GEAR_SVG + '<span class="rv-dgt">' + esc(m.dgAfter) + '</span><i class="rv-och" aria-hidden="true"></i></button>' : '';
+  // 过程块 → IP.open 的参数: 时间窗块带 from / to; 老的整轮块 (data-turns) 照旧按轮取。
+  var blkOpt = function (blk) {
+    var from = blk.getAttribute('data-from');
+    if (from) { var to = blk.getAttribute('data-to'); return { turn: blk.getAttribute('data-turn') || '', from: Number(from), to: to ? Number(to) : undefined }; }
+    var ts = (blk.getAttribute('data-turns') || '').split(',').filter(Boolean);
+    return { turn: ts[0], turns: ts };
   };
-  // 入口按钮 → IP.open 的参数: 切过段的带 msg (+ part=after) 让 /api/steps 只回那一段。
-  var ipOpt = function (b, id) {
-    var o = { turn: b.getAttribute('data-turn') || '' };
-    if (b.getAttribute('data-part') === 'after') { o.msg = id; o.part = 'after'; } else if (b.getAttribute('data-seg')) o.msg = id;
-    return o;
-  };
+  var isBlkKey = function (key) { return /^[tw]:/.test(key); };
 
   // 右栏头只管「这是哪个窗口」: detail = f(选中的 room, 当前 role)。
   //   只有 role   → 「<role 名> 的全部聊天记录」;
@@ -4324,15 +4328,11 @@
   // 消息头上的活动条 (data-turn) 点开, 就在那条消息的头与气泡之间摊出这一轮的全部步骤 (一步不落, 一步一行), 再点收起;
   // 线程底部「正在」指示点开 = 摊出该成员此刻这一轮 (按 uid 让服务端现判)。数据 = /api/steps (结构化: 类别 · 工具名 · 参数摘要 · 耗时 · 状态);
   // 点一步才取正文 (/api/tool 懒加载)。room 工具 (chat_reply / chat_say / notify) 也是一步 —— 一轮的全部调用都列出来。
-  // 一轮说了好几句时按消息切段 (服务端 segmentsOf): 消息头上只挂它之前、上一条消息之后的那段 (key = 消息 id, /api/steps 带 msg=);
-  // 这一轮最后一句话之后的收尾另挂在气泡下方 (key = 消息 id + '~after', part=after)。认不出消息的老轮仍是整轮 (m.seg 不标)。
-  // 展开的步骤按 use id 记在 PX 里, 摊开的轮按 key (消息 id / <id>~after / live:uid) 记在 IP 里: 4s 轮询整段重画后按它们回填。
+  // 过程只画当前 member 的, 且与消息解耦: 一段一块独立插在消息流里 (winProcHTML, key = w:<turn>:<from>, /api/steps 带 from / to)。
+  // 展开的步骤按 use id 记在 PX 里, 摊开的块按 key (w: / t: / live:uid) 记在 IP 里: 4s 轮询整段重画后按它们回填。
   var PX = { open: {}, body: {}, more: {} };   // 展开的步骤 / 已取到的正文 HTML / 「显示全部」已点开的步骤
   var IP = { open: {}, data: {}, closed: {}, timer: 0, scope: '' };
   var KIND_WORD = { read: 'Read', edit: 'Edit', run: 'Run', search: 'Search', dispatch: 'Dispatch', other: 'Other' };
-  var AFTER = '~after';
-  var ipBase = function (key) { return String(key).replace(/~after$/, ''); };
-  var ipIsAfter = function (key) { return /~after$/.test(key); };
   // 耗时 / 状态两枚小件: 进行中的一步没有 ms, 写「已用时」走 1s 的 .tg-dur.live 计时器。
   var stepDur = function (s) {
     // 进行中的那一步耗时不在 html 里写死 (每次渲染都不一样 → 4s 轮询会把整块过程面板当成"变了"重建),
@@ -4557,35 +4557,20 @@
   // 「正在」指示的步骤住在线程底部独立的一块 (轮询重画消息流碰不到它): 在 drawTyping 之前定义, 它与消息里的 host 同一套 ipRender。
   var liveEl = document.createElement('div');
   liveEl.className = 'rv-live'; liveEl.hidden = true;
-  var ipMsgEl = function (key) { return inner.querySelector('.rv-msg[data-id="' + cssEsc(ipBase(key)) + '"]'); };
-  // 独立的进程块 (wizard 全部记录视图, key = t:<首轮 turn id>): 不在任何 .rv-msg 里。
+  // 独立的过程块 (key = w:<turn>:<from> 一段 / t:<首轮 turn id> 老的整轮块): 不在任何 .rv-msg 里。
   var ipTurnBlk = function (key) { return inner.querySelector('.rv-tproc[data-ip="' + cssEsc(key) + '"]'); };
-  // host = 一轮步骤清单的容器: 消息里排在头与气泡之间 (过程发生在这句话之前), 「正在」的在 liveEl 里,
-  // 独立的进程块在 .rv-tproc 里。没有就建。
+  // host = 步骤清单的容器: 「正在」的在 liveEl 里, 过程块的在 .rv-tproc 里。没有就建。
   var ipHost = function (key) {
     if (/^live:/.test(key)) {
       var h = liveEl.querySelector('.rv-inproc[data-ip="' + cssEsc(key) + '"]');
       if (!h) { h = document.createElement('div'); h.className = 'rv-inproc'; h.setAttribute('data-ip', key); liveEl.appendChild(h); }
       return h;
     }
-    if (/^t:/.test(key)) {
-      var blk = ipTurnBlk(key);
-      if (!blk) return null;
-      var bh = blk.querySelector('.rv-inproc');
-      if (!bh) { bh = document.createElement('div'); bh.className = 'rv-inproc'; bh.setAttribute('data-ip', key); blk.appendChild(bh); }
-      return bh;
-    }
-    var art = ipMsgEl(key);
-    if (!art) return null;
-    var host = art.querySelector('.rv-inproc[data-ip="' + cssEsc(key) + '"]');
-    if (host) return host;
-    // 收尾段 (~after) 摊在气泡下方它自己的入口之后; 之前那段摊在头与气泡之间。
-    var body = art.querySelector('.rv-body') || art, btn = art.querySelector(ipIsAfter(key) ? '.rv-open.rv-dga' : '.rv-open:not(.rv-dga)'), hd = body.querySelector(':scope > .rv-hd');
-    var at = btn && btn.closest('.rv-tools') ? hd : btn;
-    while (at && at.parentNode !== body) at = at.parentNode;
-    host = document.createElement('div'); host.className = 'rv-inproc'; host.setAttribute('data-ip', key);
-    if (at) at.after(host); else body.appendChild(host);
-    return host;
+    var blk = isBlkKey(key) && ipTurnBlk(key);
+    if (!blk) return null;
+    var bh = blk.querySelector('.rv-inproc');
+    if (!bh) { bh = document.createElement('div'); bh.className = 'rv-inproc'; bh.setAttribute('data-ip', key); blk.appendChild(bh); }
+    return bh;
   };
   // 流式刷新 (4s ipTick) 会让过程块长高 / 变矮: 不带滚动护栏的话, 贴底的用户看不到新步骤, 上滑看别处的用户被拽走
   // (消息列 overflow-anchor:none, 浏览器不帮忙)。每次画前取一次滚动态、画完按它还原: 贴底 → 跟到底; 否则按首个可见行对齐。
@@ -4634,7 +4619,7 @@
   };
   var apiSteps = function (o, i) {
     var turn = o.turns ? o.turns[i || 0] : o.turn;
-    var q = o.uid ? { uid: o.uid } : o.msg ? { turn: turn, msg: o.msg, part: o.part || '' } : { turn: turn };
+    var q = o.uid ? { uid: o.uid } : o.from !== undefined ? { turn: turn, from: o.from, to: o.to === undefined ? '' : o.to } : { turn: turn };
     return api('api/steps', q).catch(function () { return { ok: false, error: '取不到这一轮' }; });
   };
   var ipFetch = function (key) {
@@ -4680,19 +4665,11 @@
     if (!keys.length) { clearInterval(IP.timer); IP.timer = 0; }
   };
   var ipSync = function (key) {
-    var on = !!IP.open[key];
-    if (/^t:/.test(key)) {
-      var blk = ipTurnBlk(key);
-      if (blk) {
-        blk.classList.toggle('open', on);
-        var tb = blk.querySelector('.rv-tproc-bar');
-        if (tb) tb.setAttribute('aria-expanded', on ? 'true' : 'false');
-      }
-      return;
-    }
-    var a = ipMsgEl(key), b = a && a.querySelector(ipIsAfter(key) ? '.rv-open.rv-dga' : '.rv-open:not(.rv-dga)');
-    if (a) a.classList.toggle('proc-on', !!(IP.open[ipBase(key)] || IP.open[ipBase(key) + AFTER]));
-    if (b) { b.setAttribute('aria-expanded', on ? 'true' : 'false'); b.classList.toggle('on', on); }
+    var on = !!IP.open[key], blk = isBlkKey(key) && ipTurnBlk(key);
+    if (!blk) return;
+    blk.classList.toggle('open', on);
+    var tb = blk.querySelector('.rv-tproc-bar');
+    if (tb) tb.setAttribute('aria-expanded', on ? 'true' : 'false');
   };
   // 点活动条 / 「正在」/ 独立进程块: 摊开 ⇄ 收起。
   var ipToggle = function (key, o) {
@@ -4700,8 +4677,7 @@
       delete IP.open[key]; delete IP.data[key];
       IP.closed[key] = 1;   // 人手动收起: 进行中也不再强开 (独立过程块 / 消息里的过程摘要都记)
       var host = /^live:/.test(key) ? liveEl.querySelector('.rv-inproc[data-ip="' + cssEsc(key) + '"]')
-        : /^t:/.test(key) ? (ipTurnBlk(key) || document).querySelector('.rv-inproc[data-ip="' + cssEsc(key) + '"]')
-        : (ipMsgEl(key) || document).querySelector('.rv-inproc[data-ip="' + cssEsc(key) + '"]');
+        : (ipTurnBlk(key) || document).querySelector('.rv-inproc[data-ip="' + cssEsc(key) + '"]');
       if (host) host.remove();
       ipSync(key); drawTyping();
       return;
@@ -4710,7 +4686,7 @@
     delete IP.closed[key];
     ipRender(key); ipSync(key); ipFetch(key); drawTyping();
     if (!IP.timer) IP.timer = setInterval(ipTick, 4000);
-    var art = /^t:/.test(key) ? ipTurnBlk(key) : ipMsgEl(key);
+    var art = isBlkKey(key) ? ipTurnBlk(key) : null;
     if (art) requestAnimationFrame(function () { art.scrollIntoView({ block: 'nearest' }); });
   };
   var ipClick = function (e) {
@@ -4787,32 +4763,19 @@
       IP.closed = {};
       Object.keys(IP.open).filter(function (k) { return !/^live:/.test(k); }).forEach(function (k) { delete IP.open[k]; delete IP.data[k]; });
     }
-    inner.querySelectorAll('.rv-msg.proc-on').forEach(function (a) { a.classList.remove('proc-on'); });
-    inner.querySelectorAll('.rv-open[aria-expanded="true"]').forEach(function (b) { b.setAttribute('aria-expanded', 'false'); b.classList.remove('on'); });
     // 独立的进程块: 展开态挂在 IP.open 上, redraw 后把 class / aria / 步骤内容补回; 块已不在页上的 (翻页 / 换会话) 丢掉。
     inner.querySelectorAll('.rv-tproc').forEach(function (blk) {
       if (!IP.open[blk.getAttribute('data-ip')]) { blk.classList.remove('open'); var tb = blk.querySelector('.rv-tproc-bar'); if (tb) tb.setAttribute('aria-expanded', 'false'); }
     });
     Object.keys(IP.open).filter(function (k) { return !/^live:/.test(k); }).forEach(function (k) {
-      if (/^t:/.test(k) && !ipTurnBlk(k)) { delete IP.open[k]; delete IP.data[k]; return; }
+      if (!ipTurnBlk(k)) { delete IP.open[k]; delete IP.data[k]; return; }
       ipRender(k); ipSync(k);
     });
     // 执行中的轮 (全部记录里还在跑的那一轮): 过程块默认摊开, 随 4s 轮询经 /api/steps 实时刷新; 人手动收起过的不再强开。
     inner.querySelectorAll('.rv-tproc.live').forEach(function (blk) {
       var k = blk.getAttribute('data-ip');
       if (!k || IP.open[k] || IP.closed[k]) return;
-      var ts = (blk.getAttribute('data-turns') || '').split(',').filter(Boolean);
-      IP.open[k] = { turn: ts[0], turns: ts }; IP.data[k] = { state: 'loading', steps: [] };
-      ipRender(k); ipSync(k); ipFetch(k);
-      if (!IP.timer) IP.timer = setInterval(ipTick, 4000);
-    });
-    // 过程摘要已收进消息发送人行的进行中轮: 同样默认摊开 (人手动收起过的不再强开); 4s 重画后按消息 id 回填。
-    // 切过段的消息: 进行中的是它之后的收尾 (~after); 整轮的老样子仍开头行里的那枚。
-    inner.querySelectorAll('.rv-msg[data-proc-live]').forEach(function (a) {
-      var id = a.getAttribute('data-id'), b = a.querySelector('.rv-open.rv-dga') || a.querySelector('.rv-hd .rv-open.rv-dg:not([data-seg])');
-      var k = id && b ? (b.classList.contains('rv-dga') ? id + AFTER : id) : '';
-      if (!k || IP.open[k] || IP.closed[k]) return;
-      IP.open[k] = ipOpt(b, id); IP.data[k] = { state: 'loading', steps: [] };
+      IP.open[k] = blkOpt(blk); IP.data[k] = { state: 'loading', steps: [] };
       ipRender(k); ipSync(k); ipFetch(k);
       if (!IP.timer) IP.timer = setInterval(ipTick, 4000);
     });
@@ -5138,7 +5101,57 @@
     return { id: m.id, note: 'sys' + (rn ? ' rename' : ''), text: rn ? rn.text : text, ctx: rn ? rn.ctx : '', room: m.room, roomLabel: label, at: m.at };
   };
   var isSysNotice = function (m) { return m.kind === 'system' && isCorpsWho(m.author) && !/\n/.test(String(m.text || '').trim()); };
-  var msgHTML = function (m, ctx, cont, noDg, prevSrc, opt) {
+  // ── 视角切换 (room 视图): 左侧某成员的消息头上一枚 →, 点了换成它的主视图 (它的话到右边, 过程块换成它的);
+  // 右侧 (当前 member) 的消息头上一枚 ←, 切回上一个视角。按 room 记一条视角栈 (POV[room] = 之前的 {role, uid}, 多跳逐级退), 只在页面内存里。
+  // 换视角不重取 room (回包与视角无关): 改 D.role 后当场重画, FLIP 让两侧的气泡从原位置滑到新位置。
+  var POV = {};
+  var povStack = function () { return (D.roomId && POV[D.roomId]) || []; };
+  var povBtn = function (m, me, ctx) {
+    if (ctx || D.mode !== 'room' || !D.roomId || !m.author || m.author.kind !== 'wizard') return '';
+    if (!me) {
+      var inRoom = (D.members || []).some(function (x) { return x.kind === 'wizard' && x.id === m.author.id; });
+      return inRoom ? '<button type="button" class="rv-pov go" data-pov="' + esc(m.author.id) + '" title="' + esc('切到 ' + safeName(m.authorName || '') + ' 的视角 (它的话换到右边, 看它的工具调用)') + '" aria-label="切到它的视角">→</button>' : '';
+    }
+    var back = povStack()[povStack().length - 1];
+    return back ? '<button type="button" class="rv-pov back" data-pov-back="1" title="' + esc('切回 ' + safeName(back.name || back.role) + ' 的视角') + '" aria-label="切回上一个视角">←</button>' : '';
+  };
+  // FLIP: 记下每颗气泡 / 头像的位置 (First), 重画后 (Last) 反推位移 (Invert) 再放掉 (Play)。
+  var flipSnap = function () {
+    var m = {};
+    inner.querySelectorAll('.rv-msg[data-id] > .rv-body, .rv-msg[data-id] > .rv-avc').forEach(function (el) {
+      var r = el.getBoundingClientRect();
+      if (r.bottom > -300 && r.top < window.innerHeight + 300) m[el.parentNode.getAttribute('data-id') + '|' + el.className] = r;
+    });
+    return m;
+  };
+  var flipPlay = function (snap) {
+    if (!document.body.animate || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return 0;
+    var n = 0;
+    inner.querySelectorAll('.rv-msg[data-id] > .rv-body, .rv-msg[data-id] > .rv-avc').forEach(function (el) {
+      var o = snap[el.parentNode.getAttribute('data-id') + '|' + el.className];
+      if (!o) return;
+      var r = el.getBoundingClientRect(), dx = o.left - r.left, dy = o.top - r.top;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+      el.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.7,.2,1)' });
+      n++;
+    });
+    return n;
+  };
+  var povSwitch = function (to, back, anchorId) {
+    var room = D.roomId;
+    if (D.mode !== 'room' || !room || !to || !to.uid) return;
+    var st = POV[room] || (POV[room] = []);
+    if (back) st.pop(); else st.push({ role: D.role, uid: D.uid, name: D.wizard && D.cardRole === D.role ? D.wizard.name : '' });
+    var snap = flipSnap(), a = anchorId && rowEl(anchorId), aTop = a ? a.getBoundingClientRect().top : null;
+    var role = to.role || W.uidTargets[to.uid] || ('uid:' + to.uid);
+    adoptRole(role); D.uid = to.uid;   // curMember 认 D.uid: 旧名片的 uid 必须当场换掉, 不等新名片
+    syncUrl(); loadCard();
+    renderRoom();
+    var a2 = anchorId && rowEl(anchorId);
+    if (a2 && aTop !== null) thread.scrollTop += a2.getBoundingClientRect().top - aTop;   // 点的那一行留在原来的高度
+    flipPlay(snap);
+  };
+  var msgHTML = function (m, ctx, cont, prevSrc) {
     if (isSysNotice(m)) return noteHTML(sysNoteOf(m, ctx));
     var author = nodeIdOf(m.author);
     // 「我」只有一个: 已登录 = 登录人 (只有 ta 的话靠右, 视角成员回左); 没登录 = 当前视角 (role)。room 选中与否都一样。
@@ -5153,22 +5166,21 @@
     if (room && !to.length && isDmRoom(room)) to = dmPeerOf(m);
     // 并进来的 web 对话的行: 一枚很小的中性来源标 (同一条线, 不分两段); 行仍带自己的 room 与 id。
     var src = !ctx && D.mode === 'room' && D.roomId && m.room && m.room !== D.roomId && /^web:/.test(m.room) ? '<span class="rv-src" title="这一句来自你和 ta 的网页对话 (与这个对话合在一条线上)">网页</span>' : '';
-    var turnBtn = m.turn && !m.dg && !m.seg ? '<button type="button" class="rv-open" data-turn="' + esc(m.turn) + '" aria-expanded="false" title="展开这一轮的过程 (工具调用)">过程<i class="rv-och" aria-hidden="true"></i></button>' : '';
-    var tools = '<div class="rv-tools">' + turnBtn + webReplyBtn(m) + '<code class="rv-id" title="消息 id (chat_reply 的 re 写它)">' + esc(m.id) + '</code></div>';
+    var tools = '<div class="rv-tools">' + webReplyBtn(m) + '<code class="rv-id" title="消息 id (chat_reply 的 re 写它)">' + esc(m.id) + '</code></div>';
     // 工具条 (过程 / 回复 / 行 id) 挂在头行尾端: 与 sender 行同高同线, hover 才显 (无头行的合并句留在 .rv-body 里绝对定位)。
     var arw = roomArrow(room, m.roomLabel, 'rv-arw');
     var route = to.length || room ? '<span class="rv-to">' + arw + (to.length ? '<span class="rv-tos">' + whoTags(to) + '</span>' : '') + '</span>' : '';
     var head = '<div class="rv-hd"><span class="rv-au ' + esc(m.author.kind) + '" data-node="' + esc(author) + '">' + esc(m.authorName) + '</span>' +
       (route ? '<span class="rv-rt-go">' + route + '</span>' : '') + src +
-      '<time title="' + esc(fmtDay(m.at)) + '">' + esc(fmtDay(m.at)) + '</time>' + (noDg ? '' : dgLine(m, true, opt && opt.procLive)) + statusSlot(m, to) + tools + '</div>';
+      '<time title="' + esc(fmtDay(m.at)) + '">' + esc(fmtDay(m.at)) + '</time>' + povBtn(m, me, ctx) + statusSlot(m, to) + tools + '</div>';
     var v = D.verdicts && D.verdicts[m.id];
     var verdict = v ? '<div class="rv-verdict">感知 → ' + esc((v.toNames || []).join(', ')) + (v.why ? ' · ' + esc(v.why) : '') + '</div>' : '';
     var bub = quotedHTML(m) + (hand ? handoffHTML(m) : (bubbleHTML(m, { noQuote: prog }) || (m.quoted && m.quoted.length ? '' : '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>')));
-    return '<article class="rv-msg wb ' + (me ? 'me' : 'them') + ' k-' + esc(m.kind) + (prog ? ' st-prog' : '') + (needSt(m) === 'need' ? ' st-need' : '') + (m.status === 'error' ? ' st-err' : '') + (hand ? ' hand' : '') + (cont ? ' cont' : '') + (m.author && (m.author.kind === 'system' || m.author.kind === 'daemon') ? ' by-sys' : '') + '" data-id="' + esc(m.id) + '"' + (opt && opt.procLive ? ' data-proc-live="1"' : '') + (m.room ? ' data-hl-room="' + esc(m.room) + '"' : '') + (hlSysMsg(m) ? ' data-hl-sys="1"' : '') + '>' +
+    return '<article class="rv-msg wb ' + (me ? 'me' : 'them') + ' k-' + esc(m.kind) + (prog ? ' st-prog' : '') + (needSt(m) === 'need' ? ' st-need' : '') + (m.status === 'error' ? ' st-err' : '') + (hand ? ' hand' : '') + (cont ? ' cont' : '') + (m.author && (m.author.kind === 'system' || m.author.kind === 'daemon') ? ' by-sys' : '') + '" data-id="' + esc(m.id) + '"' + (m.turn ? ' data-turn="' + esc(m.turn) + '"' : '') + (m.room ? ' data-hl-room="' + esc(m.room) + '"' : '') + (hlSysMsg(m) ? ' data-hl-sys="1"' : '') + '>' +
       '<div class="rv-avc">' + (cont ? '' : avatarHTML(m.author, m.authorName, author)) + '</div>' +
       '<div class="rv-body">' + (cont ? tools : head) +
       // 过程发生在这句话之前: 活动条 / 过程框排在头与气泡之间, 与一轮里「先过程、后回复」的时间顺序一致。
-      (cont && !noDg ? dgLine(m) : '') + bub + (noDg ? '' : dgAfterLine(m, opt && opt.procLive)) + needActHTML(m) + originHTML(m, prevSrc) + verdict + fwdHTML(m) + '</div></article>';
+      bub + needActHTML(m) + originHTML(m, prevSrc) + verdict + fwdHTML(m) + '</div></article>';
   };
   // 成员进出 = 居中的小号灰色系统通知 (服务端已把同类连续变动折成一条, 文案也是它写好的)。
   // 改名行说的是它所属 room 的事: 仍是系统行 (data-hl-sys, 不当缺省落点), 但带 data-hl-own —— 高亮按自己的 room 上色、过滤到该 room 时留着 (paintMemberHL)。
@@ -5178,10 +5190,11 @@
       (n.ctx ? '<div class="rv-sys-ctx">' + esc(n.ctx) + '</div>' : '') + '</div>';
   };
   // <notes-merge>: 通知按 at 插进已加载的那一段消息里; 还有更早的页 (earlier) 时, 早于最早一条已加载消息的通知先不画 (翻到那一页才出现)。
-  var mergeNotes = function (msgs, notes, earlier, cards) {
+  var mergeNotes = function (msgs, notes, earlier, cards, procs) {
     var from = earlier && msgs.length ? msgs[0].at : 0;
     var evs = (notes || []).filter(function (n) { return n.at >= from; }).map(function (n) { return { at: n.at, note: n }; })
       .concat((cards || []).filter(function (c) { return c && c.at >= from; }).map(function (c) { return { at: c.at, card: c }; }))
+      .concat((procs || []).filter(function (p) { return p && p.at >= from; }).map(function (p) { return { at: p.at, proc: p }; }))
       .sort(function (a, b) { return a.at - b.at; });
     var out = [], i = 0;
     msgs.forEach(function (m) {
@@ -5279,18 +5292,21 @@
       else if (D.mode === 'wizard') loadWizard(D.role, true, true);
     });
   };
-  var listHTML = function (msgs, ctx, notes, earlier, cards) {
+  // 只画当前 member 的过程块 (别的成员 / 人的话只是它收到的输入, 不带过程)。
+  var ownProcs = function (procs) {
+    var cur = curMember();
+    return cur ? (procs || []).filter(function (p) { return cur({ kind: 'wizard', id: p.who }); }) : [];
+  };
+  var listHTML = function (msgs, ctx, notes, earlier, cards, procs) {
     if (!msgs.length && !(cards && cards.length)) return '<div class="rv-none">这里还没有消息。</div>';
-    var prev = null, seenT = {}, lastSrc = '';
-    return mergeNotes(msgs, notes, earlier, cards).map(function (x) {
+    var prev = null, lastSrc = '';
+    return mergeNotes(msgs, notes, earlier, cards, ownProcs(procs)).map(function (x) {
       if (x.note) { prev = null; return noteHTML(x.note); }
       if (x.card) { prev = null; return cardHTML(x.card); }
-      // 整轮摘要 (没切段的老轮) 同一轮只挂第一句; 切过段的每句各挂各的那段。
-      var m = x.msg, dup = !!(m.turn && m.dg && !m.seg && seenT[m.turn]);
-      if (m.turn && m.dg && !m.seg) seenT[m.turn] = 1;
-      // 带过程入口的这一句要有自己的头行 (入口住在头行里): 不并进上一句。
+      if (x.proc) { prev = null; return winProcHTML(x.proc); }
       // 发生地只在变化时挂一次: 按「上一句带发生地的人话」比 (中间夹着 .me 的回话不算断开)。
-      var h = msgHTML(m, ctx, contOf(prev, m) && (dup || !(m.turn && m.dg)), dup, lastSrc);
+      var m = x.msg;
+      var h = msgHTML(m, ctx, contOf(prev, m), lastSrc);
       if (originOf(m)) lastSrc = originOf(m);
       prev = m;
       if (!ctx && m.sessionCut) h += sessionCutHTML(m.sessionCut);
@@ -5363,24 +5379,23 @@
   };
   var streamHTML = function (rows, afterMark) {
     if (!rows.length) return '<div class="rv-none">这里还没有消息。</div>';
-    var seenT = {}, seenProc = {}, lastSrc = '', out = [];
+    var seenProc = {}, lastSrc = '', out = [];
     var isProc = function (f) { return !!f && f.kind === 'out' && f.proc && !!f.turn; };
-    // 这一轮写进了账本 (有消息行): 过程收进那条消息的发送人行 (点摘要展开), 不再单独占一行。
-    // 没有消息可挂的轮 (旧会话只留过程 / 进行中还没说出第一句) 仍保留独立的过程条 (turnProcHTML)。
-    var foldTurns = {}, liveTurns = {};
-    rows.forEach(function (f) {
-      (f.said || []).forEach(function (sm) { if (sm && sm.turn) foldTurns[sm.turn] = 1; });
-      if (isProc(f) && f.staleAt && f.staleAt > srvNow()) liveTurns[f.turn] = 1;
-    });
+    // 过程与消息解耦: 服务端按时刻切好的每一段 (f.win) 各自一块, 插在它发生的位置 (消息之间); 不挂进任何一颗气泡。
+    // 进行中 = 还在跑的轮的最后一段 (它的窗可能被后面的气泡截住: 下一批调用会长成气泡之后的新一段)。
+    var lastWin = {};
+    rows.forEach(function (f, k) { if (isProc(f) && f.win) lastWin[f.turn] = k; });
     for (var i = 0; i < rows.length; i++) {
       var f = rows[i];
+      if (isProc(f) && f.win) {
+        out.push(winProcHTML({ turn: f.turn, at: f.win.from, to: f.win.to, line: f.dg, room: f.room, live: lastWin[f.turn] === i && !!(f.staleAt && f.staleAt > srvNow()) }));
+        continue;
+      }
       if (isProc(f)) {
-        if (foldTurns[f.turn]) continue;   // 已收进对应消息的发送人行
-        // 相邻的连续过程行合成一块; 同一轮分开的几段 (中间隔着气泡) 只画一次 —— 展开是整轮的全部步骤。
+        // 老服务端 (过程行没有 win): 相邻的连续过程行合成一块, 同一轮只画一次 —— 展开是整轮的全部步骤。
         var grp = [];
-        for (var j = i; j < rows.length && isProc(rows[j]); j++) {
+        for (var j = i; j < rows.length && isProc(rows[j]) && !rows[j].win; j++) {
           var pf = rows[j];
-          if (foldTurns[pf.turn]) continue;
           if (!seenProc[pf.turn]) { seenProc[pf.turn] = 1; grp.push(pf); }
         }
         i = j - 1;
@@ -5388,7 +5403,7 @@
         continue;
       }
       if (f.kind === 'mark') { out.push('<div class="rv-mark" data-id="' + esc(f.id) + '">' + (f.html || markHTML(f.id, f.cut, f.ts)) + '</div>'); if (afterMark && f.sessionId) { var mch = afterMark(f.sessionId, f.cut || ''); if (mch) out.push(mch); } continue; }
-      if (f.kind === 'ledger') { var lr = f.row, ldup = !!(lr.turn && lr.dg && !lr.seg && seenT[lr.turn]); if (lr.turn && lr.dg && !lr.seg) seenT[lr.turn] = 1; var lh = msgHTML(lr, true, false, ldup, lastSrc); if (originOf(lr)) lastSrc = originOf(lr); out.push(lh); continue; }
+      if (f.kind === 'ledger') { var lr = f.row, lh = msgHTML(lr, true, false, lastSrc); if (originOf(lr)) lastSrc = originOf(lr); out.push(lh); continue; }
       if (f.kind === 'card' && f.card) { out.push(cardHTML(f.card)); continue; }
       if (f.kind === 'note') { out.push(noteHTML(f)); continue; }
       var room = f.roomLabel ? f.room : '';
@@ -5421,11 +5436,7 @@
       // 出一侧: 写进账本的气泡各自成行, 每颗气泡头顶自带「我 → 群 → 说给谁」(见 spokenHTML)。
       var said = f.said || [];
       if (said.length) {
-        out.push(said.map(function (sm) {
-          var dup = !!(sm.turn && sm.dg && !sm.seg && seenT[sm.turn]); if (sm.turn && sm.dg && !sm.seg) seenT[sm.turn] = 1;
-          // 过程摘要住在消息的发送人行里: 切过段的每句挂它之前那段, 老的整轮摘要只挂第一句 (其余 dup 收掉); 还在跑的轮带进行中态, 默认展开。
-          return msgHTML(sm, true, false, dup, undefined, { procLive: !dup && !!(sm.turn && liveTurns[sm.turn]) });
-        }).join(''));
+        out.push(said.map(function (sm) { return msgHTML(sm, true, false); }).join(''));
         continue;
       }
       if (f.proc) continue;   // 没有 turn 的过程行画不出块 (与旧行为一致: 跳过)
@@ -6531,7 +6542,7 @@
     if (inner.classList) inner.classList.remove('hl-filtered');
     var older = D.earlier ? '<button class="rv-older" id="rv-older">‹ 更早</button>' : '';
     shownCharterSids = {};
-    patchChildren(inner, older + listHTML(D.msgs, false, D.notes, D.earlier, D.cards) + (echoHTML ? echoHTML(D.roomId) : '') + (S.charter ? '<section class="rv-charter">' + S.charter + '</section>' : ''));
+    patchChildren(inner, older + listHTML(D.msgs, false, D.notes, D.earlier, D.cards, D.procs) + (echoHTML ? echoHTML(D.roomId) : '') + (S.charter ? '<section class="rv-charter">' + S.charter + '</section>' : ''));
     fillMd(inner);
     paintDurs(inner);
     if (S.hit && S.hit.until > Date.now()) { var hr = inner.querySelector('.rv-msg[data-id="' + cssEsc(S.hit.id) + '"]'); if (hr) hr.classList.add('hit'); }
@@ -6621,6 +6632,7 @@
     D.msgs = (r.msgs || []).map(function (m) { return m && m.authorName && ID_LIKE.test(m.authorName) ? Object.assign({}, m, { authorName: safeName(m.authorName) }) : m; });
     D.notes = r.notes || [];
     D.cards = r.cards || [];
+    D.procs = r.procs || [];
     D.live = r.live || [];
     D.total = r.total || 0; D.earlier = r.earlier || ''; D.at = r.at;
     if (renamed) renderSide();
@@ -7487,10 +7499,14 @@
     var tpb = t.closest('.rv-tproc-bar');
     if (tpb) {
       var blk = tpb.closest('.rv-tproc'), k = blk && blk.getAttribute('data-ip');
-      if (k) {
-        if (IP.open[k]) ipToggle(k);
-        else { var ts = (blk.getAttribute('data-turns') || '').split(',').filter(Boolean); ipToggle(k, { turn: ts[0], turns: ts }); }
-      }
+      if (k) { if (IP.open[k]) ipToggle(k); else ipToggle(k, blkOpt(blk)); }
+      return;
+    }
+    var pv = t.closest('.rv-pov');
+    if (pv) {
+      var pm = pv.closest('.rv-msg'), pid = pm && pm.getAttribute('data-id');
+      if (pv.getAttribute('data-pov-back')) { var pb = povStack()[povStack().length - 1]; if (pb) povSwitch({ role: pb.role, uid: pb.uid }, true, pid); }
+      else povSwitch({ uid: pv.getAttribute('data-pov') }, false, pid);
       return;
     }
     var g = t.closest('[data-node]');
@@ -7514,12 +7530,6 @@
     if (sb && !t.closest('a, button, [data-qid], .rv-quote')) { sb.closest('.rv-msg').classList.toggle('open'); return; }
     var rb = t.closest('[data-raw-toggle]');
     if (rb) { var ra = rb.closest('.rv-msg'); if (ra) { ra.classList.toggle('raw'); rb.classList.toggle('on'); } return; }
-    var b = t.closest('.rv-open');
-    if (b) {
-      var mid = t.closest('.rv-msg').getAttribute('data-id');
-      ipToggle(mid + (b.getAttribute('data-part') === 'after' ? AFTER : ''), ipOpt(b, mid));
-      return;
-    }
   });
   // room 账本没有订阅口子 (daemon 的 store 只管落盘), 页面自己定时取。
   // 用户正在滚 (最近 1.2s 内有 scroll) 就让这一轮刷新过去: 下一轮 4s 后再来, 不在手指 / 滚轮底下换 DOM。
@@ -7635,9 +7645,14 @@
     return true;
   };
   /** 这一行认得出它的 turn (行上有「过程」入口) 就在消息里摊开过程; 已经开着同一条就不动 (再点会收起)。 */
+  // 过程与消息解耦后: 开这一行之前最近的那块同轮过程 (只有当前 member 的话才有块)。
   var openRowTurn = function (id) {
-    var row = rowEl(id), b = row && row.querySelector('.rv-open[data-turn]:not(.rv-dga)');
-    if (b && !IP.open[id]) b.click();
+    var row = rowEl(id), turn = row && row.getAttribute('data-turn');
+    if (!turn) return;
+    var blks = inner.querySelectorAll('.rv-tproc[data-turn="' + cssEsc(turn) + '"]'), blk = null;
+    for (var i = 0; i < blks.length; i++) if (blks[i].compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) blk = blks[i];
+    var k = blk && blk.getAttribute('data-ip');
+    if (k && !IP.open[k]) ipToggle(k, blkOpt(blk));
   };
   var jumpRow = function (h) {
     var land = function (left) {

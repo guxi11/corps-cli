@@ -268,23 +268,28 @@ export const stepsOf = (items: readonly TurnItem[], live = true): Step[] => {
 const ROW_ID_RE = /\bid\\*"\s*:\s*\\*"([0-9a-f]{8}\.\d+)\\*"/g;
 export const rowIdsIn = (body: string): string[] => [...body.matchAll(ROW_ID_RE)].map((m) => m[1]!);
 
-/** 一轮按「说出去的话」切开的一段: rows = 结束这一段的那次调用写下的账本行 (最后一段 = 最后一句话之后的收尾, rows 为空)。 */
-export interface Segment { rows: string[]; items: TurnItem[] }
+/** 写账本的调用 (room 工具 / 派活类) 且回包里认得出行 id → 它写下的行; 这次调用本身就是那颗气泡。 */
+const rowWrites = (items: readonly TurnItem[]): Map<string, string[]> => {
+  const bodies = new Map(items.filter((i): i is Result => i.t === "tool_result").map((r) => [r.toolUseId, r.body] as const));
+  return new Map(items
+    .filter((i): i is Use => i.t === "tool_use" && (isRoomTool(i.toolName) || kindOfTool(i.toolName) === "dispatch"))
+    .map((u) => [u.toolUseId, rowIdsIn(bodies.get(u.toolUseId) ?? "")] as const)
+    .filter(([, rows]) => rows.length > 0));
+};
 
-/** 一轮的 items → 按消息切段 (chat detail 一条消息只挂它之前、上一条消息之后的那段过程)。
- *  边界 = 写账本的调用 (room 工具 / 派活类) 且回包里认得出行 id; 这次调用本身就是那颗气泡, 不进任何一段。
- *  回包挂在它那次调用所在的段里; 认不出行 id 的发话调用 (失败 / 回包还没到) 照常算一步。 */
+/** 一轮按「说出去的话」切开的一段: rows / end = 结束这一段的那次发话调用写下的行与它的时刻 (最后一段 = 最后一句话之后的收尾, 没有 end)。 */
+export interface Segment { rows: string[]; end?: number; items: TurnItem[] }
+
+/** 一轮的 items → 按消息切段: 切点 = 写账本的调用 (rowWrites), 它本身不进任何一段; 回包跟着它那次调用所在的段。
+ *  认不出行 id 的发话调用 (失败 / 回包还没到) 照常算一步。 */
 export const segmentsOf = (items: readonly TurnItem[]): Segment[] => {
-  const rowsOf = new Map(items
-    .filter((i): i is Result => i.t === "tool_result")
-    .map((r) => [r.toolUseId, r.body] as const));
-  const writes = (u: Use): string[] => (isRoomTool(u.toolName) || kindOfTool(u.toolName) === "dispatch" ? rowIdsIn(rowsOf.get(u.toolUseId) ?? "") : []);
+  const writes = rowWrites(items);
   const segOfUse = new Map<string, number>();
   const segs: Segment[] = [{ rows: [], items: [] }];
   for (const it of items) {
     if (it.t === "tool_use") {
-      const rows = writes(it);
-      if (rows.length) { segOfUse.set(it.toolUseId, -1); segs[segs.length - 1]!.rows = rows; segs.push({ rows: [], items: [] }); continue; }
+      const rows = writes.get(it.toolUseId);
+      if (rows) { segOfUse.set(it.toolUseId, -1); Object.assign(segs[segs.length - 1]!, { rows, end: it.ts }); segs.push({ rows: [], items: [] }); continue; }
       segOfUse.set(it.toolUseId, segs.length - 1);
     }
     const k = it.t === "tool_result" ? segOfUse.get(it.toolUseId) ?? segs.length - 1 : segs.length - 1;
@@ -293,14 +298,21 @@ export const segmentsOf = (items: readonly TurnItem[]): Segment[] => {
   return segs;
 };
 
-/** 一条消息在它那一轮里的两段: before = 它之前 (上一条消息之后) 的过程; after = 它是这一轮最后一句话时, 之后的收尾。
- *  认不出这条消息 (按时刻兜底链上的轮 / 回包里没有行 id) = undefined, 调用方退回整轮。 */
-export const partsOfRow = (items: readonly TurnItem[], row: string): { before: TurnItem[]; after: TurnItem[] } | undefined => {
-  const segs = segmentsOf(items);
-  const k = segs.findIndex((s) => s.rows.includes(row));
-  if (k < 0) return undefined;
-  return { before: segs[k]!.items, after: k === segs.length - 2 ? segs[k + 1]!.items : [] };
+/** 时间窗 [from, to) 里的过程 (to 缺省 = 到这一轮的最后): 调用按 tool_use 时刻进窗, 回包跟着调用走; 发话调用 (气泡本身) 不进。 */
+export const windowItems = (items: readonly TurnItem[], from: number, to?: number): TurnItem[] => {
+  const writes = rowWrites(items);
+  const inWin = (ts: number): boolean => ts >= from && (to === undefined || ts < to);
+  const uses = new Set(items.filter((i): i is Use => i.t === "tool_use" && inWin(i.ts) && !writes.has(i.toolUseId)).map((u) => u.toolUseId));
+  return items.filter((i) => (i.t === "tool_use" || i.t === "tool_result" ? uses.has(i.toolUseId) : inWin(i.ts)));
 };
+
+/** 一段过程在消息流里的位置: [from, to) 与收起态一行; 空段 (什么都没做就说了话) 不给。 */
+export interface ProcWindow { from: number; to?: number; line: string }
+export const procWindowsOf = (items: readonly TurnItem[]): ProcWindow[] =>
+  segmentsOf(items).flatMap((g): ProcWindow[] => {
+    const line = segmentLine(g.items), ts = g.items.filter((i) => i.t !== "tool_result").map((i) => i.ts);
+    return line && ts.length ? [{ from: Math.min(...ts), ...(g.end !== undefined ? { to: g.end } : {}), line }] : [];
+  });
 
 /** 一段过程的收起态一行: 有工具调用 = activityLine; 只有话 = `N 段话`; 什么都没有 = 空 (不画入口)。 */
 export const segmentLine = (items: readonly TurnItem[]): string => {

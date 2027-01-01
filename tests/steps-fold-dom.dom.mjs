@@ -1,6 +1,6 @@
-// DOM 验收 (手动跑, 不进 CI): 成员「全部聊天记录」视图里, 一轮写进账本的消息把这一轮的工具调用
-// 摘要收进自己的发送人行里 (点开在行下方展开, 再点收起), 不再另占一行独立的「过程」块;
-// 4s 轮询重画后展开态不丢; 进行中的轮带「进行中」小标并默认摊开; 没有消息可挂的轮仍保留独立块。
+// DOM 验收 (手动跑, 不进 CI): 成员「全部聊天记录」视图里, 过程与消息解耦 —— 气泡上不挂任何过程入口,
+// 当前 member 的工具调用按消息切段、一段一块 (.rv-wproc) 按时刻插在消息之间 (点开只取这一段: /api/steps from / to);
+// 没有 final reply 特殊块 (收尾那句是普通 say); 4s 轮询重画后展开态不丢; 进行中的那段带「进行中」并默认摊开, 人手动收起后不再强开。
 // 跑法: node --import tsx tests/steps-fold-dom.dom.mjs
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -53,7 +53,7 @@ turns.push(
   { kind: "turn", id: t2, createdAt: now - 3500, updatedAt: now - 2500, closed: true, target: role, sessionId: "s-1", userQuery: "q2",
     items: [toolUse("u2", "Bash", { command: "ls" }, now - 3400), { t: "text", body: "第二轮回复", ts: now - 2600, final: true }] },
   { kind: "turn", id: t3, createdAt: now - 1000, updatedAt: now - 400, closed: false, target: role, sessionId: "s-1", userQuery: "q3",
-    items: [toolUse("u3", "Read", { file_path: "/w/src/b.ts" }, now - 900)] },
+    items: [toolUse("u3", "Read", { file_path: "/w/src/b.ts" }, now - 900), toolUse("u3c", "Bash", { command: "npm test" }, now - 450)] },
   { kind: "turn", id: t4, createdAt: now - 350, updatedAt: now - 150, closed: true, target: role, sessionId: "s-1", userQuery: "q4",
     items: [toolUse("s1", "Read", { file_path: "/w/src/d.ts" }, now - 340), toolResult("s1", "x", now - 339),
       toolUse("s2", "mcp__corps__chat_say", { text: "先报个进展" }, now - 310), toolResult("s2", JSON.stringify({ ok: true, room: G, id: S1 }), now - 300),
@@ -88,121 +88,62 @@ try {
   const errs = [];
   page.on("pageerror", (e) => errs.push(String(e)));
   await page.goto(base + "/role?id=tk&role=" + encodeURIComponent(role) + "&room=", { waitUntil: "load" });
-  // 等流画出来: 3 条消息, 独立过程块只剩… 不该有 (三轮都有消息可挂)。
-  await page.waitForSelector('.rv-msg[data-id="e1.1"] .rv-hd .rv-open.rv-dg', { timeout: 8000 });
-  const first = await page.evaluate(() => {
-    const arts = [...document.querySelectorAll(".rv-msg")];
-    const a1 = document.querySelector('.rv-msg[data-id="e1.1"]');
-    const dg1 = a1 && a1.querySelector(".rv-hd .rv-open.rv-dg");
-    const a3 = document.querySelector('.rv-msg[data-id="e3.1"]');
+  await page.waitForSelector('.rv-msg[data-id="' + S2 + '"]', { timeout: 8000 });
+  await page.waitForSelector(".rv-wproc", { timeout: 8000 });
+  // 流的顺序: 块 / 消息按时刻穿插 (块 = 上一条消息之后、下一条之前的那段)。
+  const layout = await page.evaluate(() => {
+    const kids = [...document.querySelectorAll(".rv-msg[data-id], .rv-wproc")];
     return {
-      msgs: arts.length,
-      tproc: document.querySelectorAll(".rv-tproc").length,
-      a1Dg: dg1 ? dg1.textContent.trim() : "",
-      a1DgCls: dg1 ? dg1.className : "",
-      a1Chip: dg1 ? (() => { const c = getComputedStyle(dg1); return { bg: c.backgroundColor, border: c.borderTopWidth + " " + c.borderTopStyle, radius: c.borderTopLeftRadius, h: Math.round(dg1.getBoundingClientRect().height), padL: c.paddingLeft, gap: c.columnGap }; })() : null,
-      a1Inproc: !!a1.querySelector(".rv-inproc"),
-      a3Dg: ((a3 && a3.querySelector(".rv-hd .rv-open.rv-dg")) || {}).textContent || "",
-      a3LiveCls: !!((a3 && a3.querySelector(".rv-hd .rv-open.rv-dg.live"))),
-      a3Live: !!(a3 && a3.getAttribute("data-proc-live")),
-      a3InprocSteps: a3 ? a3.querySelectorAll(".rv-inproc .px-step").length : 0,
-      hasE1: !!document.querySelector('.rv-msg[data-id="e1.1"]'), hasE2: !!document.querySelector('.rv-msg[data-id="e2.1"]'), hasE3: !!document.querySelector('.rv-msg[data-id="e3.1"]'),
-      typing: (document.querySelector(".rv-typing .ty-one") || {}).textContent || "",
+      seq: kids.map((e) => e.classList.contains("rv-wproc") ? "P:" + e.querySelector(".rv-tpb-dg").textContent.split(" · ").slice(0, -1).join(" · ") : "M:" + e.getAttribute("data-id")),
+      chipsInMsgs: document.querySelectorAll(".rv-msg .rv-dg, .rv-msg .rv-open").length,
+      blocksInMsgs: document.querySelectorAll(".rv-msg .rv-tproc, .rv-msg .rv-inproc").length,
+      finals: document.querySelectorAll(".k-final").length,
     };
   });
-  assert.ok(first.msgs >= 3 && first.hasE1 && first.hasE2 && first.hasE3, "三条账本消息都画出来: " + JSON.stringify(first));
-  assert.equal(first.tproc, 0, "有消息的轮不再单独画过程块: " + JSON.stringify(first));
-  assert.match(first.a1Dg, /步/, "发送人行里有可点的过程摘要: " + first.a1Dg);
-  assert.ok(first.a1Chip && first.a1Chip.bg !== "rgba(0, 0, 0, 0)" && /^\d+px solid/.test(first.a1Chip.border) && first.a1Chip.radius === "999px" && first.a1Chip.h >= 20 && first.a1Chip.padL === "9px", "摘要是一个有底/边框/圆角的整体 chip: " + JSON.stringify(first.a1Chip));
-  assert.ok(!first.a1Inproc, "默认收起");
-  assert.ok(first.a3Live && first.a3LiveCls, "进行中的轮摘要带进行中态: " + JSON.stringify(first));
-  assert.ok(first.a3InprocSteps >= 1, "进行中的轮默认摊开步骤: " + JSON.stringify(first));
-  assert.match(first.typing, /正在/, "底部「正在」指示仍在: " + first.typing);
+  assert.equal(layout.chipsInMsgs, 0, "气泡上不再挂过程入口: " + JSON.stringify(layout));
+  assert.equal(layout.blocksInMsgs, 0, "过程块不在任何一颗气泡里: " + JSON.stringify(layout));
+  const at = (x) => layout.seq.indexOf(x);
+  assert.ok(/^P:1 步 · 读 1/.test(layout.seq[at("M:" + S1) - 1] || ""), "第四轮第一段 (Read) 紧挨在第一句之前: " + JSON.stringify(layout.seq));
+  assert.match(layout.seq[at("M:" + S1) + 1] || "", /^P:2 步 · 改 1 \(d\.ts\) · 跑 1/, "两句之间的那段 (Edit / Bash, 不含发话调用) 独立成块: " + JSON.stringify(layout.seq));
+  assert.equal(layout.seq[at("M:" + S1) + 2], "M:" + S2);
+  assert.match(layout.seq[at("M:" + S2) + 1] || "", /^P:1 步 · 跑 1/, "最后一句之后的收尾自成一块: " + JSON.stringify(layout.seq));
+  const blkKey = (k) => page.evaluate(([a2, k]) => { const bs = [...document.querySelectorAll(".rv-msg[data-id], .rv-wproc")]; const i = bs.findIndex((e) => e.getAttribute("data-id") === a2); return bs[i + k] && bs[i + k].getAttribute("data-ip"); }, [S2, k]);
+  const midKey = await blkKey(-1), tailKey = await blkKey(1);
+  const openBlk = async (key) => {
+    await page.click('.rv-wproc[data-ip="' + key + '"] .rv-tproc-bar');
+    await page.waitForSelector('.rv-wproc[data-ip="' + key + '"] .rv-inproc .px-step, .rv-wproc[data-ip="' + key + '"] .rv-inproc .px-say', { timeout: 5000 });
+    return page.evaluate((key) => [...document.querySelectorAll('.rv-wproc[data-ip="' + key + '"] .rv-inproc .px-step .px-nm, .rv-wproc[data-ip="' + key + '"] .rv-inproc .px-say')].map((e) => e.classList.contains("px-say") ? "say:" + e.textContent.trim() : e.textContent), key);
+  };
+  assert.deepEqual(await openBlk(midKey), ["Edit", "Bash"], "点开中间那块: 只有这一段");
+  assert.deepEqual(await openBlk(tailKey), ["Bash", "say:已交代 收尾那句"], "收尾块: 之后的调用 + 收尾那句 (普通 say, 不是 final reply)");
+  assert.equal(await page.evaluate(() => document.querySelectorAll(".k-final").length), 0, "没有 final reply 特殊块");
+  await page.click('.rv-wproc[data-ip="' + tailKey + '"] .rv-tproc-bar');
+  await page.waitForFunction((k) => !document.querySelector('.rv-wproc[data-ip="' + k + '"] .rv-inproc'), tailKey, { timeout: 5000 });
 
-  // 点发送人行里的摘要: 在行下方展开, 位于头行与气泡之间; 再点收起。
-  await page.click('.rv-msg[data-id="e1.1"] .rv-hd .rv-open.rv-dg');
-  await page.waitForSelector('.rv-msg[data-id="e1.1"] .rv-inproc .px-step', { timeout: 5000 });
-  const opened = await page.evaluate(() => {
-    const a = document.querySelector('.rv-msg[data-id="e1.1"]');
-    const body = a.querySelector(".rv-body"), kids = [...body.children];
-    const b = a.querySelector(".rv-hd .rv-open.rv-dg"), host = a.querySelector(".rv-inproc");
-    const bc = getComputedStyle(b), hc = getComputedStyle(host);
-    return { on: b.classList.contains("on"), exp: b.getAttribute("aria-expanded"), edge: a.classList.contains("proc-on"),
-      chipBg: bc.backgroundColor, chipColor: bc.color, panelBg: hc.backgroundColor, panelBorder: hc.borderTopWidth + " " + hc.borderTopStyle, panelRail: hc.borderLeftWidth, panelRadius: hc.borderTopLeftRadius,
-      finRow: !!a.querySelector(".px-step.k-final"), says: [...host.querySelectorAll(".px-say")].map((e) => e.textContent.trim()),
-      hostIdx: kids.indexOf(host), headIdx: kids.findIndex((e) => e.classList.contains("rv-hd")), bubIdx: kids.findIndex((e) => e.classList.contains("rv-bub")),
-      steps: [...host.querySelectorAll(".px-step .px-nm")].map((e) => e.textContent) };
-  });
-  assert.ok(opened.on && opened.exp === "true" && opened.edge, "展开态标记: " + JSON.stringify(opened));
-  assert.ok(opened.chipBg !== first.a1Chip.bg && opened.panelBg === "rgba(0, 0, 0, 0)" && opened.panelBorder.startsWith("0px") && opened.panelRadius === "0px" && opened.panelRail === "2px", "展开态 chip 高亮 + 无框无卡的面板 (只留一道左竖线): " + JSON.stringify(opened));
-  assert.ok(opened.headIdx < opened.hostIdx && opened.hostIdx < opened.bubIdx, "步骤展开在发送人行下方、气泡上方: " + JSON.stringify(opened));
-  assert.ok(opened.steps.includes("Bash"), "步骤清单有内容: " + JSON.stringify(opened));
-  // 没有 final reply 特殊块了: 收尾那句只是一段 say (这一轮的消息认不出是哪次调用写的 → 整轮)
-  assert.ok(!opened.finRow && opened.says.includes("第一轮收尾 final reply 文本"), "收尾那句是普通 say: " + JSON.stringify(opened));
-  await page.click('.rv-msg[data-id="e1.1"] .rv-hd .rv-open.rv-dg');
-  await page.waitForFunction(() => !document.querySelector('.rv-msg[data-id="e1.1"] .rv-inproc'), null, { timeout: 5000 });
-  assert.equal(await page.evaluate(() => document.querySelectorAll(".rv-inproc").length), 1, "只剩进行中的一条仍开着");
+  // 进行中的轮 (t3): 它那段带「进行中」并默认摊开。
+  const liveBlk = await page.evaluate(() => { const b = document.querySelector(".rv-wproc.live"); return b ? { key: b.getAttribute("data-ip"), open: b.classList.contains("open"), steps: b.querySelectorAll(".rv-inproc .px-step").length, tag: (b.querySelector(".rv-tpb-live") || {}).textContent || "" } : null; });
+  assert.ok(liveBlk && liveBlk.tag === "进行中", "进行中的那段有标: " + JSON.stringify(liveBlk));
+  await page.waitForFunction((k) => document.querySelectorAll('.rv-wproc[data-ip="' + k + '"] .rv-inproc .px-step').length >= 1, liveBlk.key, { timeout: 6000 });
 
-  // 切段: 第一句只挂它之前的 Read; 第二句挂两句之间的 Edit / Bash (发话调用本身不进); 收尾 (reload + 收尾那句) 挂在第二句气泡下方。
-  const seg = await page.evaluate(([a1, a2]) => {
-    const x = document.querySelector('.rv-msg[data-id="' + a1 + '"]'), y = document.querySelector('.rv-msg[data-id="' + a2 + '"]');
-    const t = (el, sel) => ((el && el.querySelector(sel)) || {}).textContent || "";
-    const kids = y ? [...y.querySelector(".rv-body").children] : [];
-    return { x: t(x, ".rv-hd .rv-open.rv-dg").trim(), xAfter: !!(x && x.querySelector(".rv-dga")), y: t(y, ".rv-hd .rv-open.rv-dg").trim(), yAfter: t(y, ".rv-open.rv-dga").trim(),
-      afterBelowBub: kids.findIndex((e) => e.classList.contains("rv-dga")) > kids.findIndex((e) => e.classList.contains("rv-bub")) };
-  }, [S1, S2]);
-  assert.ok(/^1 步/.test(seg.x) && !seg.xAfter, "第一句: 只挂它之前那段, 不是最后一句没有收尾: " + JSON.stringify(seg));
-  assert.ok(/^2 步/.test(seg.y) && /^1 步/.test(seg.yAfter) && seg.afterBelowBub, "第二句: 之前 2 步, 收尾 1 步挂在气泡下方: " + JSON.stringify(seg));
-  await page.click('.rv-msg[data-id="' + S2 + '"] .rv-hd .rv-open.rv-dg');
-  await page.waitForSelector('.rv-msg[data-id="' + S2 + '"] .rv-inproc[data-ip="' + S2 + '"] .px-step', { timeout: 5000 });
-  await page.click('.rv-msg[data-id="' + S2 + '"] .rv-open.rv-dga');
-  await page.waitForSelector('.rv-msg[data-id="' + S2 + '"] .rv-inproc[data-ip="' + S2 + '~after"] .px-step', { timeout: 5000 });
-  const segOpen = await page.evaluate((a2) => {
-    const y = document.querySelector('.rv-msg[data-id="' + a2 + '"]'), kids = [...y.querySelector(".rv-body").children];
-    const pre = y.querySelector('.rv-inproc[data-ip="' + a2 + '"]'), post = y.querySelector('.rv-inproc[data-ip="' + a2 + '~after"]');
-    const names = (h) => [...h.querySelectorAll(".px-step .px-nm, .px-say")].map((e) => e.classList.contains("px-say") ? "say:" + e.textContent.trim() : e.textContent);
-    const at = (cls) => kids.findIndex((e) => e.classList.contains(cls));
-    return { pre: names(pre), post: names(post), order: [kids.indexOf(pre), at("rv-bub"), at("rv-dga"), kids.indexOf(post)],
-      on: [y.querySelector(".rv-hd .rv-open.rv-dg").classList.contains("on"), y.querySelector(".rv-open.rv-dga").classList.contains("on")] };
-  }, S2);
-  assert.deepEqual(segOpen.pre, ["Edit", "Bash"], "之前那段: 两句之间的调用, 不含 chat_say / chat_reply: " + JSON.stringify(segOpen));
-  assert.deepEqual(segOpen.post, ["Bash", "say:已交代 收尾那句"], "收尾段: 之后的调用 + 收尾那句 (普通 say): " + JSON.stringify(segOpen));
-  assert.ok(segOpen.order[0] < segOpen.order[1] && segOpen.order[1] < segOpen.order[2] && segOpen.order[2] < segOpen.order[3], "之前那段在气泡上方, 收尾段在气泡下方的入口之后: " + JSON.stringify(segOpen));
-  assert.deepEqual(segOpen.on, [true, true], "两枚入口各自的展开态");
-  await page.click('.rv-msg[data-id="' + S2 + '"] .rv-open.rv-dga');
-  await page.waitForFunction((a2) => !document.querySelector('.rv-inproc[data-ip="' + a2 + '~after"]') && !!document.querySelector('.rv-inproc[data-ip="' + a2 + '"]'), S2, { timeout: 5000 });
-  await page.click('.rv-msg[data-id="' + S2 + '"] .rv-hd .rv-open.rv-dg');
-
-  // 再展开 e1.1; 改一轮的 updatedAt 造 sig 变化 → 等 4s 轮询整段重画, 展开态应回填不丢。
-  await page.click('.rv-msg[data-id="e1.1"] .rv-hd .rv-open.rv-dg');
-  await page.waitForSelector('.rv-msg[data-id="e1.1"] .rv-inproc .px-step', { timeout: 5000 });
+  // 4s 轮询重画后展开态回填: 改一轮的 updatedAt 造 sig 变化。
   turns[1] = { ...turns[1], updatedAt: Date.now(), items: [...turns[1].items, toolUse("u2b", "Read", { file_path: "/w/src/c.ts" }, Date.now())] };
   records = [records[0], ...turns];
-  await page.waitForFunction(() => {
-    const a = document.querySelector('.rv-msg[data-id="e1.1"]');
-    const b = a && a.querySelector(".rv-hd .rv-open.rv-dg");
-    return !!(b && b.classList.contains("on") && a.querySelector(".rv-inproc .px-step"));
-  }, null, { timeout: 9000 });
-  const afterPoll = await page.evaluate(() => {
-    const a = document.querySelector('.rv-msg[data-id="e1.1"]');
-    const b = a.querySelector(".rv-hd .rv-open.rv-dg");
-    return { on: b.classList.contains("on"), exp: b.getAttribute("aria-expanded"), steps: a.querySelectorAll(".rv-inproc .px-step").length, edge: a.classList.contains("proc-on") };
-  });
-  assert.ok(afterPoll.on && afterPoll.exp === "true" && afterPoll.edge && afterPoll.steps >= 1, "4s 重画后展开态回填: " + JSON.stringify(afterPoll));
+  await page.waitForTimeout(5000);
+  assert.ok(await page.evaluate((k) => !!document.querySelector('.rv-wproc.open[data-ip="' + k + '"] .rv-inproc .px-step'), midKey), "4s 重画后展开的块仍开着");
 
-  // 进行中的轮: 手动收起后再重画不再强开。
-  await page.click('.rv-msg[data-id="e3.1"] .rv-hd .rv-open.rv-dg');
-  await page.waitForFunction(() => !document.querySelector('.rv-msg[data-id="e3.1"] .rv-inproc'), null, { timeout: 5000 });
-  turns[2] = { ...turns[2], updatedAt: Date.now(), items: [...turns[2].items, toolUse("u3b", "Bash", { command: "echo hi" }, Date.now())] };
+  // 进行中的那段: 手动收起后再重画不再强开。
+  await page.click('.rv-wproc[data-ip="' + liveBlk.key + '"] .rv-tproc-bar');
+  await page.waitForFunction((k) => !document.querySelector('.rv-wproc[data-ip="' + k + '"] .rv-inproc'), liveBlk.key, { timeout: 5000 });
+  turns[2] = { ...turns[2], updatedAt: Date.now(), items: [...turns[2].items, toolUse("u3b", "Bash", { command: "echo hi" }, now - 420)] };
   records = [records[0], ...turns];
   await page.waitForTimeout(5000);
-  const closedLive = await page.evaluate(() => ({ open: !!document.querySelector('.rv-msg[data-id="e3.1"] .rv-inproc'), steps: document.querySelectorAll('.rv-msg[data-id="e3.1"] .rv-inproc .px-step').length, live: !!document.querySelector('.rv-msg[data-id="e3.1"][data-proc-live]') }));
-  assert.ok(!closedLive.open, "人手动收起的进行中轮不再强开");
+  assert.ok(await page.evaluate(() => !document.querySelector(".rv-wproc.live .rv-inproc")), "人手动收起的进行中段不再强开: " + liveBlk.key + " → " + JSON.stringify(await page.evaluate(() => [...document.querySelectorAll(".rv-wproc")].map((b) => b.getAttribute("data-ip") + (b.classList.contains("open") ? "+open" : "")))));
 
   assert.equal(errs.length, 0, "页面没有脚本错误: " + errs.join(" / "));
-  const dir = join(homedir(), ".corps", "shots");
+  const dir = process.env.WZ_SHOT_DIR || join(homedir(), ".corps", "shots");
   mkdirSync(dir, { recursive: true });
   const shot = join(dir, "steps-fold-dom-" + Date.now() + ".png");
+  await page.evaluate((k) => document.querySelector('.rv-wproc[data-ip="' + k + '"]').scrollIntoView({ block: "center" }), midKey);
   await page.screenshot({ path: shot });
   console.log("steps-fold-dom: OK → " + shot);
 } finally {

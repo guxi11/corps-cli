@@ -1,4 +1,4 @@
-// DOM 验收 (手动跑, 不进 CI): 流式刷新过程步骤时消息列的贴底行为 —— 贴底就跟随新步骤; 用户上滑看着别处时, 上方过程块长高不把正在看的那一行拽走。
+// DOM 验收 (手动跑, 不进 CI): 流式刷新过程步骤 (进行中那轮的过程块 .rv-wproc, 与消息解耦) 时消息列的贴底行为 —— 贴底就跟随新步骤; 用户上滑看着别处时, 上方过程块长高不把正在看的那一行拽走。
 // 真实 chat-http 路由 + 真实 web/chat.js (起本地 http 服务), 手机视口。
 // 跑法: LD_LIBRARY_PATH=$HOME/.cache/corps-shot-libs/root/usr/lib/x86_64-linux-gnu node --import tsx tests/stream-scroll.dom.mjs
 import assert from "node:assert/strict";
@@ -74,8 +74,8 @@ try {
   const page = await ctx.newPage();
   const errs = []; page.on("pageerror", (e) => errs.push(String(e)));
   await page.goto(base + "/role?id=tk&role=" + encodeURIComponent(role) + "&room=", { waitUntil: "load" });
-  await page.waitForSelector('.rv-msg[data-id="e3.1"] .rv-inproc .px-step', { timeout: 8000 });
-  const stepsN = () => page.evaluate(() => document.querySelectorAll('.rv-msg[data-id="e3.1"] .rv-inproc .px-step').length);
+  await page.waitForSelector('.rv-wproc[data-turn="t-live"] .rv-inproc .px-step', { timeout: 8000 });
+  const stepsN = () => page.evaluate(() => document.querySelectorAll('.rv-wproc[data-turn="t-live"] .rv-inproc .px-step').length);
   const gap = () => page.evaluate(() => { const t = document.querySelector("#thread"); return t.scrollHeight - t.scrollTop - t.clientHeight; });
   let seq = 0;
   const grow = async (k) => {   // 给进行中的轮加 k 步, 等 4s 轮询把它们画出来
@@ -83,7 +83,7 @@ try {
     const add = Array.from({ length: k }, (_, i) => toolUse("g" + (++seq), "Bash", { command: "echo " + seq }, Date.now() + i));
     turns[2] = { ...turns[2], updatedAt: Date.now(), items: [...turns[2].items, ...add] };
     records = [records[0], ...turns];
-    await page.waitForFunction((n) => document.querySelectorAll('.rv-msg[data-id="e3.1"] .rv-inproc .px-step').length >= n, before + k, { timeout: 12000 });
+    await page.waitForFunction((n) => document.querySelectorAll('.rv-wproc[data-turn="t-live"] .rv-inproc .px-step').length >= n, before + k, { timeout: 12000 });
     await page.waitForTimeout(150);
   };
 

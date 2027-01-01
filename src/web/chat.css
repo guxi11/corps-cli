@@ -1175,6 +1175,10 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .rv-go .rv-roomtag { font-weight: 600; margin: 0 1px; white-space: nowrap }
 @media (hover: hover) { .rv-go:hover, .rv-go:hover .rv-roomtag { color: var(--accent) } .rv-go:hover .rv-roomtag { text-decoration: underline dotted; text-underline-offset: 3px } }
 .rv-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+/* 视角切换: 左侧成员消息头上的 → (换成它的主视图) / 右侧当前 member 消息头上的 ← (切回); FLIP 动画在 JS 里 */
+.rv-pov { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: 999px; background: var(--card, transparent); color: var(--mute); font: 600 12px/1 inherit; cursor: pointer }
+@media (hover: hover) { .rv-pov:hover { color: var(--accent); border-color: var(--accent) } }
+.rv-pov:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 .rv-msg.wb .rv-arw.rv-dm { padding: 0 2px }
 .rv-msg.wb .rv-hd time { color: var(--faint); font-variant-numeric: tabular-nums }
 .rv-st { display: inline-flex; align-items: center; max-width: min(100%, 28em); padding: 0 7px; border-radius: var(--r-chip); font-size: 11px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
@@ -1266,9 +1270,6 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .rv-msg.wb.me .rv-dg { align-self: flex-end }
 @media (hover: hover) { .rv-msg.wb .rv-dg:hover { background: var(--them); color: var(--ink) } }
 .rv-msg.wb .rv-dg.on { background: var(--st-go-bg); color: var(--st-go); font-weight: 400 }
-/* 收尾段 (这一轮最后一句话之后) 的入口: 气泡下方, 比头行里那枚再淡一档 */
-.rv-msg.wb .rv-dg.rv-dga { margin-top: -1px }
-.rv-msg.wb .rv-dg.rv-dga:not(.on) { color: var(--faint) }
 .rv-msg.wb .rv-dg .rv-dgt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .rv-gear { flex: none; color: var(--faint) }
 .rv-dg.on .rv-gear { color: inherit }
@@ -2401,6 +2402,8 @@ button.gs-src { cursor: pointer }
 .rv-tproc-bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 .rv-tproc-bar .rv-tpb-dg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .rv-tproc-bar .rv-och { flex: none; transition: transform .12s }
+/* 当前 member 的过程块 (一段一块, 与消息解耦): 上下留一点气, 不贴着气泡 */
+.rv-wproc { margin-top: 2px; margin-bottom: 2px }
 .rv-tproc.open .rv-tproc-bar { color: var(--st-go); border-color: color-mix(in srgb, var(--st-go) 32%, var(--line)); background: var(--st-go-bg) }
 .rv-tproc.open .rv-tproc-bar .rv-och { transform: rotate(90deg) }
 .rv-tproc.live:not(.open) .rv-tproc-bar { border-color: color-mix(in srgb, var(--st-go) 38%, var(--line)) }
@@ -2414,6 +2417,8 @@ button.gs-src { cursor: pointer }
 @media (hover: hover) { .thread-in .rv-turn .steps.folded > .steps-head:hover { color: var(--mute) } }
 .thread-in .rv-turn .steps:not(.folded) { border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--paper) 70%, transparent) }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) { .rv-tproc, .thread-in .rv-turn .steps { max-width: calc(100% - 28px) } }
+/* 窄屏: 展开的过程块占满消息列 (步骤清单不挤在右侧一窄条里) */
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) { .rv-tproc.open { align-self: stretch; width: auto; max-width: none; margin-left: 0 } .rv-tproc.open > .rv-tproc-bar { align-self: flex-end } }
 /* ── 过程框触屏热区 (M-06) + 窄屏瘦身 (M-07) ──
    折叠条 / 折叠药丸这类「视觉很紧凑」的开关用 ::after 向外撑到 ≥40px (版面不动); 步骤行、INPUT / OUTPUT 分节行本来就是整行, 直接加到 40px。
    展开的步骤面板头那行摘要 (.px-sum) 在消息里与上方的摘要 chip 同文 (进行中另有标), 窄屏不再画第二遍。 */

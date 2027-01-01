@@ -99,7 +99,9 @@ const reQuoteOf = (m) => m.id === "aa000001.4" ? [
   { id: "aa000001.1", author: who("human", "U1"), authorName: "张三", snippet: "谁来搭把手", at: T0 + 1000, room: G },
   { id: "zz000000.404", missing: true },
 ] : undefined;
-const ROOM = { ok: true, at: Date.now(), room: ROOMS[0], label: "群G", members: memberViews, duties: DUTIES, createdAt: T0, msgs: msgs.filter((m) => m.room === G).map((m) => (reQuoteOf(m) ? { ...m, reQuote: reQuoteOf(m) } : m)), total: 4 };
+const ROOM = { ok: true, at: Date.now(), room: ROOMS[0], label: "群G", members: memberViews, duties: DUTIES, createdAt: T0, msgs: msgs.filter((m) => m.room === G).map((m) => (reQuoteOf(m) ? { ...m, reQuote: reQuoteOf(m) } : m)), total: 4,
+  // 过程块 (与消息解耦, 前端只画当前 member 的): alice 的 t1 在它那句之前, bob 的 t2 在 alice 的视角下不画。
+  procs: [{ turn: "t1", who: A, at: T0 + 1500, to: T0 + 2000, line: "3 步 · 读 1 · 改 1 · 跑 1" }, { turn: "t2", who: B, at: T0 + 3500, to: T0 + 4000, line: "1 步 · 读 1" }] };
 // 搜索的服务端口径在 room-view-api.test.ts 验; 这里只验前端: 面板画得出三组、点一条消息能落到那一行。
 const SEARCH = (q) => ({
   ok: true, q,
@@ -387,23 +389,23 @@ try {
   await page.click('.rv-msg[data-id="aa000001.4"] .rv-quote .rq-it');
   await page.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.3"]').classList.contains("hit"), null, { timeout: 3000 });
 
-  // P3: 点一条消息的活动条 → 在这条消息里内联摊开这一轮的步骤 (头与气泡之间; 右栏不变, 没有另设的面板); 同一条再点 = 收起。
-  await page.click(".rv-open");
-  await page.waitForSelector(".rv-msg .rv-inproc .px-step", { timeout: 5000 });
-  const po = await page.evaluate(() => { const b = document.querySelector(".rv-open"), art = b.closest(".rv-msg"); const kids = [...art.querySelector(".rv-body").children]; const host = art.querySelector(".rv-inproc"); return { on: b.classList.contains("on"), exp: b.getAttribute("aria-expanded"), edge: art.classList.contains("proc-on"), box: !!document.querySelector(".rv-box"), steps: host.querySelectorAll(".px-step").length, fail: host.querySelectorAll(".px-step.st-fail").length, appProc: document.querySelector("#app").classList.contains("proc-open"), gsProc: /ctx-proc/.test(document.querySelector("#gside").className), cxProc: !!document.querySelector("#cx-body .px-step"), hostIdx: kids.indexOf(host), headIdx: kids.findIndex((e) => e.classList.contains("rv-hd")), btnIdx: kids.findIndex((e) => e.contains(b)), bubIdx: kids.findIndex((e) => e.classList.contains("rv-bub")) }; });
-  assert.ok(po.on && po.exp === "true" && po.edge, "打开后活动条高亮 + aria-expanded + 消息带视角色边: " + JSON.stringify(po));
+  // P3: 过程与消息解耦 —— 当前 member 的过程是消息之间独立的一块 (.rv-wproc), 点开在块里摊开这一段的步骤 (右栏不变); 同一块再点 = 收起。
+  await page.click(".rv-wproc .rv-tproc-bar");
+  await page.waitForSelector(".rv-wproc .rv-inproc .px-step", { timeout: 5000 });
+  const po = await page.evaluate(() => { const blk = document.querySelector(".rv-wproc"), b = blk.querySelector(".rv-tproc-bar"), host = blk.querySelector(".rv-inproc"); return { open: blk.classList.contains("open"), exp: b.getAttribute("aria-expanded"), inMsg: !!blk.closest(".rv-msg"), chips: document.querySelectorAll(".rv-msg .rv-open, .rv-msg .rv-dg").length, box: !!document.querySelector(".rv-box"), steps: host.querySelectorAll(".px-step").length, fail: host.querySelectorAll(".px-step.st-fail").length, appProc: document.querySelector("#app").classList.contains("proc-open"), gsProc: /ctx-proc/.test(document.querySelector("#gside").className), cxProc: !!document.querySelector("#cx-body .px-step") }; });
+  assert.ok(po.open && po.exp === "true", "打开后块带 open + aria-expanded: " + JSON.stringify(po));
+  assert.ok(!po.inMsg && po.chips === 0, "过程块不在气泡里, 气泡上没有过程入口: " + JSON.stringify(po));
   assert.equal(po.box, false, "没有旧的过程框 (.rv-box 已删)");
   assert.equal(po.steps, 3, "内联清单一步一行: " + JSON.stringify(po));
   assert.equal(po.fail, 1, "失败步标红 (.st-fail)");
   assert.ok(!po.appProc && !po.gsProc && !po.cxProc, "过程只在 chat detail 里: 右栏没有过程模式: " + JSON.stringify(po));
-  assert.ok(po.headIdx < po.hostIdx && po.hostIdx < po.bubIdx && po.btnIdx >= 0, "头在前、过程清单在头与气泡之间: " + JSON.stringify(po));
-  await page.click(".rv-msg .rv-inproc .px-step.k-edit .px-row");
-  await page.waitForSelector(".rv-msg .rv-inproc .px-step.k-edit .px-body:not([hidden])", { timeout: 5000 });
-  await page.click(".rv-open");   // 再点同一条 = 收起
+  await page.click(".rv-wproc .rv-inproc .px-step.k-edit .px-row");
+  await page.waitForSelector(".rv-wproc .rv-inproc .px-step.k-edit .px-body:not([hidden])", { timeout: 5000 });
+  await page.click(".rv-wproc .rv-tproc-bar");   // 再点同一块 = 收起
   await page.waitForFunction(() => !document.querySelector(".rv-inproc"), null, { timeout: 5000 });
-  assert.equal(await page.evaluate(() => document.querySelector(".rv-open").classList.contains("on")), false, "收起后恢复常态");
-  await page.click(".rv-open");
-  await page.waitForSelector(".rv-msg .rv-inproc .px-step", { timeout: 5000 });
+  assert.equal(await page.evaluate(() => document.querySelector(".rv-wproc").classList.contains("open")), false, "收起后恢复常态");
+  await page.click(".rv-wproc .rv-tproc-bar");
+  await page.waitForSelector(".rv-wproc .rv-inproc .px-step", { timeout: 5000 });
 
   // 换到 bob 视角 (成员全部记录): 名片 / 标题 / 成员模式 (关系图已删, 这里直接走深链)。
   await page.goto(base + "/role?id=t-ticket&role=" + encodeURIComponent("chat:wrG#worker") + "&room=", { waitUntil: "load" });
@@ -1739,17 +1741,17 @@ try {
       const pg = await browser.newPage({ viewport: { width: 1440, height: 900 } });
       if (collapsed) await pg.addInitScript(() => { localStorage.setItem("corps.role.ctxCollapsed", "1"); });
       await pg.goto(base + url, { waitUntil: "load" });
-      await pg.waitForSelector(".rv-open", { timeout: 5000, state: "attached" });
+      await pg.waitForSelector(".rv-tproc .rv-tproc-bar", { timeout: 5000, state: "attached" });
       await pg.addStyleTag({ content: css });
       await pg.waitForTimeout(300);
       const g0 = await snap(pg);
-      await pg.evaluate(() => document.querySelector(".rv-open").click());   // 真样式下入口是悬浮工具条 (hover 才显), 直接触发
+      await pg.evaluate(() => document.querySelector(".rv-tproc .rv-tproc-bar").click());   // 过程块 (与消息解耦, 独立插在消息之间)
       await pg.waitForSelector(".rv-inproc .px-step", { timeout: 5000 });
       const g1 = await snap(pg);
-      assert.ok(g1.inproc > 0, label + ": 步骤摊在消息里");
+      assert.ok(g1.inproc > 0, label + ": 步骤摊在过程块里");
       assert.deepEqual([g1.side, g1.gs, g1.cls, g1.app], [g0.side, g0.gs, g0.cls, g0.app], label + ": 打开过程后左栏 / 右栏的位置、宽度、class 都不变: " + JSON.stringify([g0, g1]));
       assert.equal(await pg.evaluate(() => !!document.querySelector("#cx-close, #cx-back, .px-new, #cx-resize")), false, label + ": 没有过程面板的控件");
-      await pg.evaluate(() => document.querySelector(".rv-open").click());
+      await pg.evaluate(() => document.querySelector(".rv-tproc .rv-tproc-bar").click());
       await pg.waitForFunction(() => !document.querySelector(".rv-inproc"), null, { timeout: 5000 });
       const g2 = await snap(pg);
       assert.deepEqual([g2.side, g2.gs, g2.cls], [g0.side, g0.gs, g0.cls], label + ": 收起后仍不变");
@@ -1832,7 +1834,7 @@ try {
     assert.equal(rShut.collapsed, true, "人收起过 (值 1) 的选择优先于宽度默认");
   }
 
-  // ── P4e: 过程入口住进头行 (名字 · 时间 · 入口 · 状态位), 不再独占一行; 同一轮后续句 (无头行) 不重复画入口 ──
+  // ── P4e: 过程与消息解耦 —— 头行里没有过程入口 (摘要 / 钮都不挂), 同一轮后续句照常并进上一句 ──
   {
     const css = readFileSync(join(root, "src/web/chat.css"), "utf8");
     const m0 = { ...msgs[1], kind: "say", status: undefined, re: undefined, to: undefined };
@@ -1848,25 +1850,12 @@ try {
       await pg.waitForTimeout(300);
       const r = await pg.evaluate(() => {
         const a = document.querySelector('.rv-msg[data-id="dd000009.1"]'), b = document.querySelector('.rv-msg[data-id="dd000009.2"]');
-        const hd = a.querySelector(".rv-hd"), dg = hd.querySelector(".rv-dg.in-hd"), t = hd.querySelector("time"), au = hd.querySelector(".rv-au");
-        const cy = (e) => { const x = e.getBoundingClientRect(); return Math.round(x.top + x.height / 2); };
-        const kids = [...hd.children].map((c) => c.tagName.toLowerCase() + (c.className ? "." + String(c.className).split(" ")[0] : ""));
-        return { has: !!dg, kids, standalone: !!a.querySelector(".rv-body > .rv-dg"), cyDg: dg && cy(dg), cyT: cy(t), cyAu: cy(au), h: dg && Math.round(dg.getBoundingClientRect().height), hdH: Math.round(hd.getBoundingClientRect().height),
-          fsDg: dg && getComputedStyle(dg).fontSize, fsT: getComputedStyle(t).fontSize, colDg: dg && getComputedStyle(dg).color, colT: getComputedStyle(t).color,
-          secondCont: b.classList.contains("cont"), secondDg: !!b.querySelector(".rv-dg"), overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth || hd.scrollWidth > hd.clientWidth + 1 };
+        return { chips: a.querySelectorAll(".rv-dg, .rv-open").length + b.querySelectorAll(".rv-dg, .rv-open").length, secondCont: b.classList.contains("cont"),
+          overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth };
       });
-      assert.ok(r.has && !r.standalone, label + ": 入口在头行里、消息体上方没有独占行: " + JSON.stringify(r));
-      assert.ok(r.kids.indexOf("time") >= 0 && r.kids.findIndex((k) => k.startsWith("button")) === r.kids.indexOf("time") + 1, label + ": 头行顺序 名字 … 时间 · 入口: " + JSON.stringify(r.kids));
-      assert.ok(Math.abs(r.cyAu - r.cyT) <= 2, label + ": 名字与时间同一行: " + JSON.stringify(r));
-      assert.ok(r.h >= 20 && (r.fsDg === "11.5px" || r.fsDg === "12px") && parseFloat(r.fsDg) <= parseFloat(r.fsT), label + ": 点击区 ≥ 20px, 入口是 .in-hd 胶囊 (宽屏 11.5px / 窄屏字号地板 12px, 均不大于时间字号; 现行样式 chat.css .rv-dg.in-hd, 不再与时间同字号同灰度): " + JSON.stringify(r));
-      assert.ok(r.secondCont && !r.secondDg, label + ": 同一轮后续句并进上一句、不重复画入口");
+      assert.equal(r.chips, 0, label + ": 消息上没有过程入口: " + JSON.stringify(r));
+      assert.ok(r.secondCont, label + ": 同一轮后续句并进上一句");
       assert.ok(!r.overflow, label + ": 无横向溢出");
-      if (label === "桌面") assert.ok(Math.abs(r.cyDg - r.cyT) <= 2, "桌面: 入口与时间同一行: " + JSON.stringify(r));
-      if (label === "桌面") {
-        await pg.click('.rv-msg[data-id="dd000009.1"] .rv-hd .rv-dg');
-        await pg.waitForSelector('.rv-msg[data-id="dd000009.1"] .rv-inproc .px-step', { timeout: 5000 });
-        assert.ok(await pg.evaluate(() => !/ctx-proc/.test(document.querySelector("#gside").className)), "点头行入口 = 在这条消息里内联摊开, 右栏不开过程");
-      }
       await pg.close();
     }
     globalThis.__extraMsgs = undefined;
