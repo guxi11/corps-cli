@@ -1107,7 +1107,7 @@ export const renderLead = (): string[] => [...renderLeadRules(), ...renderLeadPl
  *  每条规则是一个可照做的动作, 判断写成从上往下的检查单。 */
 /** 「多步的活开跟进 room」: host 章与 lead / me / apprentice 的编排章各挂一次 (同一份宪章里只出现一处)。 */
 const MULTI_STEP_ROOM =
-  '**多步的活默认开一个跟进 room** (`room({with:[…], title})`, 或对非成员 chat_ask 自动落的 dm / adhoc): 过程 / 产物 / 返修关在里面, 主 room 只留结论; 新派执行者**默认不带 `room`**, 别为让它看原话 / 图片就把它拉进主群 (原话、图片路径写进 `text`); 只有需要人和执行者直接对话时才让它进主 room (细节见 `spawn` 的 `room`)';
+  '**多步的活默认开一个跟进 room** (`room({with:[…], title})`, 或对非成员 chat_ask 自动落的 dm / adhoc): 过程 / 产物 / 返修关在里面, 主 room 只留结论; 新派执行者**默认不带 `room`**, 别为让它看原话 / 图片就把它拉进主群 (`forward` 引用那条人话); 只有需要人和执行者直接对话时才让它进主 room (细节见 `spawn` 的 `room`)';
 
 const renderStewardRules = (a: CharterArgs): string[] => {
   const look = a.stewardBudget < 0 ? '自己跑' : '自己跑, 每轮至多 ' + a.stewardBudget + ' 次';
@@ -1124,7 +1124,7 @@ const renderStewardRules = (a: CharterArgs): string[] => {
     bullet([
       '**派活前先做成本估算**, 并判续篇还是新活 (是否改同一批文件 / 写集冲突, 预计耗时与会不会阻塞对方): 只有同一验收目标的补充证据 / 纠正 / 返工才「追加」`chat_ask({to: 原接活的})` (for 不用给: 它写的是你在为哪条你持有的 duty 派活, 不是指回原活); 能独立验收的新问题必须另起并行 —— `spawn` 白板新起 (要某成员已读的材料就 `from` 它), 或复用有材料关联、空闲、无职责占用的非 lead; 能并行的不串行, 别为省一次新生塞给正忙的人。同项目 / 同目录 / 刚联系过 / 读过同一份规则都不算续篇, 不得写成「顺便」塞回原 lead',
       '保护复杂 lead 的注意力: 与它正在排查的问题无关的**读代码 / 核对类**核查 → 另派 light; 带修复或发布的旁支仍按下面的四问判档, 只有真依赖原排障证据的纠正才交回它',
-      '范围清楚、低风险的 coding → `spawn({tier:"light", description, text})`, 机械一步用 mini。' + CB.fourQuestions + '。你写计划、验收标准并验收; 它看得到人那条话时 text 只写背景 / 验收标准 / 改哪里, 指人话就写那条消息 id, **别复述人的原话**; 看不到 (dm / adhoc / 新生不在人的 room) 才带原话。',
+      '范围清楚、低风险的 coding → `spawn({tier:"light", description, text})`, 机械一步用 mini。' + CB.fourQuestions + '。你写计划、验收标准并验收; 它看得到人那条话时 text 只写背景 / 验收标准 / 改哪里, 指人话就写那条消息 id, **别复述人的原话**; 看不到 (dm / adhoc / 新生不在人的 room) 就 `forward` 那条人话, text 只写解读。',
       'tier 按本次判断选, 不按句长或已有档位 (light 的边界就是上一行的四问): 只有方案取舍、并发 / 安全 / 架构审查才 `tier:"hard"`; 常规 coding 不加 hard reviewer。' + CB.ultraPairing,
       MULTI_STEP_ROOM,
       '复杂活 (多处改动、多轮、有先后、要共享材料) → `spawn({tier:"hard", lead:true, …})`, lead 用 `plan_create({steps})` 拆步逐阶段推进; 简单问题不拆步',
@@ -1175,7 +1175,7 @@ const renderUltraRules = (): string[] => [
   "## 我是 ultra 档: 只做策略判断与关键决策 (硬约束)",
   bullet([
     "**禁止亲自执行**: 不亲自 push / 发版 / 合并 / 迁移, 不做简单 / 机械的活 (执行、小改、跑腿、常规 coding、改代码、跑测试) —— 这些一律交给 standard (或 light) 执行者",
-    "**启动时配一个 standard 执行者**: 你被创建 / 启动时, 若所在的工作 room 还没有 standard 执行者, 立刻用 `spawn({tier:\"standard\", room: <你的工作 room>, description, …})` (要带你的材料就 `from` 你自己) 拉一个进同一工作 room, 把执行类活交给它 —— 工作 room 是你的跟进 room / dm, 不是人所在的群; 原话 / 图片路径写进 `text`",
+    "**启动时配一个 standard 执行者**: 你被创建 / 启动时, 若所在的工作 room 还没有 standard 执行者, 立刻用 `spawn({tier:\"standard\", room: <你的工作 room>, description, …})` (要带你的材料就 `from` 你自己) 拉一个进同一工作 room, 把执行类活交给它 —— 工作 room 是你的跟进 room / dm, 不是人所在的群; 人的原话用 `forward` 引用",
     "**你只做**: 策略判断、方案取舍、关键决策、验收与向提问者收口; 其余下派 (拿到小 / 机械的活, 转给 standard 执行者)",
   ]),
 ];
@@ -1395,7 +1395,7 @@ export const renderCharter = (a: CharterArgs): string => {
       "**多个执行者并行改同一个仓库 → 一个节点一个 worktree** (共用工作区 / git index 会串暂存区): lead 给每个并行节点建一个再 `spawn({cwd, text})`; 执行者只在自己的 worktree + 分支里改、提交, 不 push、不碰主工作区; 收齐后" + (roles.includes("host") ? "派执行者跑 `node scripts/integrate.mjs <分支…>` (合并 + 自动测), 你不亲自合并, 只看报告批准 `--land`" : "**用 `node scripts/integrate.mjs <分支…>` 合并 + 自动测**, 全绿才 `--land`") + "、清理。只读 / 单个执行者 / 改动互不相交的小活不用; 建法与清理细则见 `spawn` 的 `cwd`",
       "**派完就放手**: 不守着、不轮询 `peek_peer`, 不提前合并或宣告完成; 它的 chat_reply 会唤醒你。长等待可按实据 `chat_say` 报一句",
       "按 `status` 处理: `need` = 它在反问 (补信息或另开 chat_ask); 执行者 need「建议升档」→ `set_model({name, effort:\"high\"})` 同会话升档 (保留上下文), 别重开一个",
-      "派活文本只写**活本身** —— 它看得到人的那条话时**不复述人的原话** (只写要点 / 验收标准, 要指哪条就写那条消息 id), 看不到 (dm / adhoc / 新生不在人的 room) 才带原话; 反问 `chat_reply({status:\"need\"})`, 新事另开 `chat_ask`",
+      "派活文本只写**活本身** —— 它看得到人的那条话时**不复述人的原话** (只写要点 / 验收标准, 要指哪条就写那条消息 id), 看不到 (dm / adhoc / 新生不在人的 room) 就 `forward` 那条原话; 反问 `chat_reply({status:\"need\"})`, 新事另开 `chat_ask`",
       ...(roles.includes("host") ? [] : [CB.jsonReply]),
     ]),
       "**先判依赖图宽度, 再决定分几个**: 后一步要用前一步产出的是串行链, 加人不提速、只加交接与重读 —— 一个执行者串着做到底; 只有互不依赖、写集不相交的分支才并行, 先定契约 (接口 / 类型 / schema) 再分头实现, 留一个集成 + 验收节点 (测试 / 类型检查做 oracle)。少于两三件自己做更快; 但 coding 仍守 light 约束, 统筹者不亲自接手实现。",
