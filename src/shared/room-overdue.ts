@@ -47,16 +47,24 @@ export const SETTLED_REMIND_TEXT = (msg: string): string =>
 // 第 1 次 remind 照旧 remindMs。backoff ≤ 1 = 不退避, maxReminds 0 = 不设上限。
 import { DAEMON, HOST_SLOT, MAX_LINEAGE_DEPTH, afterSatisfied, holderOf, openDuties, sameWho, whoKey, type Duty, type MsgRow, type OpenChildDuty, type RoomState, type Who } from "./room.js";
 import { SYSTEM_HEAD } from "./brand-ids.js";
+import type { SessionStall } from "./cli-stall.js";
 
-export type OverdueLevel = "remind" | "group" | "close";
-export interface OverdueThresholds { remindMs: number; groupMs: number; backoff?: number; maxReminds?: number; humanMaxReminds?: number; humanCloseMs?: number; zombieMs?: number }
+/** resume = 会话停在可重试的 CLI 报错上, 叫它接着干 (trigger, 唤醒处理人; 比 remind 早、措辞是「继续」)。 */
+export type OverdueLevel = "remind" | "resume" | "group" | "close";
+/** resumeMs: 停在可重试报错上多久后自动续跑 (0 = 不续跑, 也不单独停催); resumeMax: 自锚点起最多续跑几次 (0 = 不续跑);
+ *  hungMs: 判忙且工具调用悬着、transcript 静默多久算「疑似挂死」(0 = 关)。 */
+export interface OverdueThresholds { remindMs: number; groupMs: number; backoff?: number; maxReminds?: number; humanMaxReminds?: number; humanCloseMs?: number; zombieMs?: number; resumeMs?: number; resumeMax?: number; hungMs?: number }
 /** exhausted = 这是「连催 maxReminds 次只换来 progress」后落的那一行 group;
  *  final = 人名下这次是 `humanMaxReminds` 允许的最后一行 (之后 daemon 不再提醒, 如实写在正文里);
  *  zombie = 空闲超过 zombieMs 的 wizard duty 的僵尸升级行 (level=group, 独立 sys, 按 zombieMs 重复);
  *  level=close 时 final 恒 true (提醒用尽、宽限也过完, 该收账了)。 */
 /** 停靠的两种来源: card = 等 IM 审批卡; prompt = CLI 自己的确认框 (得去它的终端按)。 */
 export type ParkKind = "card" | "prompt";
-export interface OverdueHit { duty: Duty; holder: Who; level: OverdueLevel; idleMs: number; exhausted?: boolean; final?: boolean; reminds?: number; parked?: ParkKind | boolean; zombie?: boolean; settled?: boolean }
+/** stall = 处理人会话停在 CLI 报错上 (resume / blocked / 续跑到上限后的 exhausted 都带); blocked = 停在额度 / 登录 / 认不出的报错上,
+ *  落一行「停住了」代替 remind + group; hung = 判忙但工具调用悬着、transcript 静默超过 hungMs (不唤醒、不打断)。 */
+export interface OverdueHit { duty: Duty; holder: Who; level: OverdueLevel; idleMs: number; exhausted?: boolean; final?: boolean; reminds?: number; parked?: ParkKind | boolean; zombie?: boolean; settled?: boolean; stall?: SessionStall; blocked?: boolean; hung?: boolean }
+/** 处理人会话此刻是否停在 CLI 报错上 (调用方每轮探一次, 见 shared/cli-stall.ts)。 */
+export type StallOf = (uid: string) => SessionStall | undefined;
 /** 不该被自动催 / 自动收账的 wizard (引导化身, 或未绑定群 / 误生幽灵房里的成员): 催它只会让它把同一个问题再问一遍。 */
 export type QuietWizard = (uid: string, room: string) => boolean;
 
@@ -76,9 +84,18 @@ export const DEFAULT_ZOMBIE_MS = 1440 * 60_000;
 export const SYS_OVERDUE_REMIND = "overdue-remind";
 export const SYS_OVERDUE_GROUP = "overdue-group";
 export const SYS_OVERDUE_ZOMBIE = "overdue-zombie";
+/** 自动续跑的 trigger (to = holder): 也算一次提醒 —— 与 overdue-remind 共用去重 / 退避 / maxReminds 的计数。 */
+export const SYS_STALL_RESUME = "stall-resume";
+export const SYS_OVERDUE_BLOCKED = "overdue-blocked";
+export const SYS_OVERDUE_HUNG = "overdue-hung";
+export const DEFAULT_RESUME_MS = 2 * 60_000;
+export const DEFAULT_RESUME_MAX = 2;
+export const DEFAULT_HUNG_MS = 60 * 60_000;
 /** group 行的 sys 带 holder uid: 同一条 msg 的多个 holder 各自去重 (group 行不能带 to, 否则会唤醒)。 */
 export const groupSysOf = (holderUid: string): string => SYS_OVERDUE_GROUP + "@" + holderUid;
 export const zombieSysOf = (holderUid: string): string => SYS_OVERDUE_ZOMBIE + "@" + holderUid;
+export const blockedSysOf = (holderUid: string): string => SYS_OVERDUE_BLOCKED + "@" + holderUid;
+export const hungSysOf = (holderUid: string): string => SYS_OVERDUE_HUNG + "@" + holderUid;
 
 const touches = (r: MsgRow, d: Duty): boolean => r.id === d.msg || (r.re ?? []).includes(d.msg);
 
@@ -243,8 +260,15 @@ const anchorOf = (s: RoomState, d: Duty, holder: Who): number => Math.max(
     && (sameWho(r.author, holder) || sameWho(r.author, d.asker))).map((r) => r.at),
 );
 
-const remindsTo = (s: RoomState, d: Duty, holder: Who, since: number): MsgRow[] =>
-  s.msgs.filter((r) => r.sys === SYS_OVERDUE_REMIND && (r.re ?? []).includes(d.msg) && r.at > since && (r.to ?? []).some((t) => sameWho(t, holder)));
+/** 自 `since` 起给这个 holder 的唤醒式提醒 (overdue-remind 与 stall-resume 都算)。 */
+const nudgesTo = (s: RoomState, d: Duty, holder: Who, since: number, sys: readonly string[]): MsgRow[] =>
+  s.msgs.filter((r) => !!r.sys && sys.includes(r.sys) && (r.re ?? []).includes(d.msg) && r.at > since && (r.to ?? []).some((t) => sameWho(t, holder)));
+const NUDGE_SYS = [SYS_OVERDUE_REMIND, SYS_STALL_RESUME] as const;
+const remindsTo = (s: RoomState, d: Duty, holder: Who, since: number): MsgRow[] => nudgesTo(s, d, holder, since, NUDGE_SYS);
+const resumesTo = (s: RoomState, d: Duty, holder: Who, since: number): MsgRow[] => nudgesTo(s, d, holder, since, [SYS_STALL_RESUME]);
+/** 这一段停顿 (自最后一次真活动起) 已落过「停住了」行。 */
+const blockedGiven = (s: RoomState, d: Duty, holder: Who, since: number): boolean =>
+  s.msgs.some((r) => r.sys === blockedSysOf(holder.id) && (r.re ?? []).includes(d.msg) && r.at > since);
 
 /** 自 `since` 起, 这条 duty 在人名下已落的 group 提醒行 (按 holder 分开; 重新计时后从 0 数)。 */
 const groupRowsTo = (s: RoomState, d: Duty, holder: Who, since: number): MsgRow[] =>
@@ -263,7 +287,7 @@ export const overdueDue = (
   s: RoomState, now: number, o: OverdueThresholds, known: (uid: string) => boolean = () => true,
   descendantActivity: DescendantActivity = () => 0, openChild: OpenChildDuties = () => false,
   closedDone: (msg: string) => boolean = () => true, quietWizard: QuietWizard = () => false,
-  sessionActivity?: SessionActivity, dependencyLeaf?: DependencyLeaf,
+  sessionActivity?: SessionActivity, dependencyLeaf?: DependencyLeaf, stallOf?: StallOf,
 ): OverdueHit[] =>
   openDuties(s).flatMap((duty): OverdueHit[] => {
     const holder = holderOf(s, duty);
@@ -309,7 +333,26 @@ export const overdueDue = (
     if (ball === "human") return [];
     const elsewhere = ball === "wizard";
     const anchor = anchorOf(s, duty, holder);
-    const n = remindsTo(s, duty, holder, anchor).length; // 自锚点起催过几次 (期间 holder 只回了 progress)
+    // 会话停在 CLI 报错上 (只看叶子: 上面的子件 / 前置判定已放行)。调用方传进来的 sessionActivity 对停住的会话应是
+    // 报错前最后一次真活动 (stall.activeAt) —— 报错行与贴进去的提醒不推活动, 一段停顿的计时与去重都锚在那里。
+    const st = stallOf?.(holder.id);
+    const resumeMs = o.resumeMs ?? DEFAULT_RESUME_MS;
+    if (st && st.kind !== "transient" && resumeMs > 0) {
+      // 额度 / 登录 / 认不出: 不 remind (贴一次就再撞一次报错, 额度态还会打断 CLI 自己的到点续跑), 普通 group 让位给
+      // 一行「停住了」(这一段停顿只落一行); 僵尸行照旧 (非唤醒, 每 zombieMs 一行)。
+      if (now - st.at >= resumeMs && !blockedGiven(s, duty, holder, last)) return [{ duty, holder, level: "group", idleMs, blocked: true, stall: st }];
+      return zombieDue(s, duty, holder, now, idleMs, o.zombieMs ?? DEFAULT_ZOMBIE_MS) ? [{ duty, holder, level: "group", idleMs, zombie: true }] : [];
+    }
+    if (st && !elsewhere && resumeMs > 0) {
+      // 可重试的报错: 报错后 resumeMs 叫它接着干, 每次报错至多一次, 自锚点起至多 resumeMax 次; 用完 (或这次报错已催过)
+      // 就落回下面的常规 remind / group —— stall-resume 也计入 remindsTo, 所以不会紧跟着再补一条 remind。
+      const max = o.resumeMax ?? DEFAULT_RESUME_MAX;
+      const resumed = resumesTo(s, duty, holder, anchor).length;
+      if (resumed < max && !remindsTo(s, duty, holder, st.at - 1).length) {
+        return now - st.at >= resumeMs ? [{ duty, holder, level: "resume", idleMs, reminds: resumed, stall: st }] : [];
+      }
+    }
+    const n = remindsTo(s, duty, holder, anchor).length; // 自锚点起催过几次 (期间 holder 只回了 progress; 含自动续跑)
     const exhausted = !elsewhere && (o.maxReminds ?? DEFAULT_MAX_REMINDS) > 0 && n >= (o.maxReminds ?? DEFAULT_MAX_REMINDS);
     const factor = Math.max(1, o.backoff ?? DEFAULT_BACKOFF);
     const nextRemindMs = o.remindMs * Math.pow(factor, Math.min(n, 10));
@@ -323,7 +366,7 @@ export const overdueDue = (
     // 到上限后「落一次」: group 去重改按锚点算 (progress 把 last 往后推, 按 last 去重会每次 progress 都再落一行)。
     const given = exhausted ? groupGiven(s, duty, holder, anchor) : groupGiven(s, duty, holder, last);
     const groupAt = exhausted && o.groupMs > 0 ? Math.min(o.groupMs, nextRemindMs) : o.groupMs;
-    if (o.groupMs > 0 && idleMs >= groupAt && delivered && !given) hits.push({ duty, holder, level: "group", idleMs, ...(exhausted ? { exhausted: true, reminds: n } : {}) });
+    if (o.groupMs > 0 && idleMs >= groupAt && delivered && !given) hits.push({ duty, holder, level: "group", idleMs, ...(exhausted ? { exhausted: true, reminds: n } : {}), ...(exhausted && st ? { stall: st } : {}) });
     // 僵尸账升级: group 之后空闲满 zombieMs 再落一行 (按 zombieMs 重复), 不再永久静默 ——
     // 本轮的普通 group 已命中时不叠两行 (僵尸行下一轮 / 下一间隔照落)。
     if (!hits.length && zombieDue(s, duty, holder, now, idleMs, o.zombieMs ?? DEFAULT_ZOMBIE_MS)) hits.push({ duty, holder, level: "group", idleMs, zombie: true });
@@ -355,6 +398,19 @@ export const overdueStateOf = (
   return { overdue: past(o.groupMs) || (ball === false && past(o.remindMs)), idleMs };
 };
 
+/** 停卡 / 挂死两条补充升级共用的候选: 叶子 (没有可催的下游 / 前置)、处理人是在册成员、球不在人手里。 */
+const leafWizardDuties = (
+  s: RoomState, known: (uid: string) => boolean, openChild: OpenChildDuties,
+  closedDone: (msg: string) => boolean, dependencyLeaf?: DependencyLeaf,
+): Array<{ duty: Duty; holder: Who }> =>
+  openDuties(s).flatMap((duty) => {
+    const holder = holderOf(s, duty);
+    if (duty.kind === "join-req" || !holder || holder.kind !== "wizard" || !s.members.has(whoKey(holder)) || !known(holder.id)) return [];
+    if (queuedSelf(duty, holder, closedDone) || (dependencyLeaf ? dependencyLeaf(duty.msg) : openChild(duty.msg))) return [];
+    if (ballElsewhere(s, duty, holder, closedDone) === "human") return [];
+    return [{ duty, holder }];
+  });
+
 /** 停在审批卡上的 holder 的升级: 逾期扫描对「忙」的 holder 整条跳过 (提醒贴不进去), 但它不是在干活 ——
  *  一张卡挂了几小时没人点, 结果就是这条 duty 永远不动、看板上却只是一条普通逾期。调用方先判出
  *  holder 确实 parked (idleVerdict + 悬着的 tool_use), 再把这里给出的 hit 落成**一次 group 行**
@@ -365,14 +421,29 @@ export const parkedOverdue = (
   descendantActivity: DescendantActivity = () => 0, openChild: OpenChildDuties = () => false,
   closedDone: (msg: string) => boolean = () => true, dependencyLeaf?: DependencyLeaf,
 ): OverdueHit[] =>
-  o.groupMs <= 0 ? [] : openDuties(s).flatMap((duty): OverdueHit[] => {
-    const holder = holderOf(s, duty);
-    if (duty.kind === "join-req" || !holder || holder.kind !== "wizard" || !s.members.has(whoKey(holder)) || !known(holder.id)) return [];
-    if (queuedSelf(duty, holder, closedDone) || (dependencyLeaf ? dependencyLeaf(duty.msg) : openChild(duty.msg))) return [];
-    if (ballElsewhere(s, duty, holder, closedDone) === "human") return [];
+  o.groupMs <= 0 ? [] : leafWizardDuties(s, known, openChild, closedDone, dependencyLeaf).flatMap(({ duty, holder }): OverdueHit[] => {
     const last = lastActivity(s, duty, holder, descendantActivity);
     const idleMs = now - last;
     if (idleMs < o.groupMs) return [];
     if (groupGiven(s, duty, holder, last)) return [];
     return [{ duty, holder, level: "group", idleMs }];
   });
+
+/** 疑似挂死的工具调用: 处理人判忙 (逾期扫描整条跳过它), 工具调用悬着, transcript 自 `hungAt(uid)` 起一直静默 ——
+ *  判忙 Esc / 长回合都因为「工具在飞 = 真在干活」不打断它, 挂住的工具就永远没人知道。这里只让人看见:
+ *  过 hungMs 落**一行** group (不唤醒、不打断; 按那段静默去重 —— 工具结果落盘后再挂住才会再落)。
+ *  hungAt = 该 holder 悬着的工具调用之后 transcript 最后一条记录的时刻, 0 = 没悬着 / 不忙 / 停在审批卡上 (那归 parkedOverdue)。 */
+export const hungOverdue = (
+  s: RoomState, now: number, o: OverdueThresholds, hungAt: (uid: string) => number,
+  known: (uid: string) => boolean = () => true, openChild: OpenChildDuties = () => false,
+  closedDone: (msg: string) => boolean = () => true, dependencyLeaf?: DependencyLeaf,
+): OverdueHit[] => {
+  const hungMs = o.hungMs ?? DEFAULT_HUNG_MS;
+  if (hungMs <= 0) return [];
+  return leafWizardDuties(s, known, openChild, closedDone, dependencyLeaf).flatMap(({ duty, holder }): OverdueHit[] => {
+    const at = hungAt(holder.id);
+    if (!at || now - at < hungMs) return [];
+    if (s.msgs.some((r) => r.sys === hungSysOf(holder.id) && (r.re ?? []).includes(duty.msg) && r.at > at)) return [];
+    return [{ duty, holder, level: "group", idleMs: now - at, hung: true }];
+  });
+};

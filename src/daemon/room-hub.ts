@@ -76,6 +76,10 @@ export interface HubPorts {
    *  缺省不给 = 老行为 (只看 activeAt)。 */
   inFlight?: (target: string) => boolean;
   inApproval?: (target: string) => boolean;
+  /** 会话停在额度 / 登录 / 认不出的 CLI 报错上 (shared/cli-stall.ts `blockedStall`): 轮末不贴欠账提醒 —— 贴一次就再撞一次报错,
+   *  额度态还会打断 CLI 自己的到点续跑 (实测: 以报错收尾的轮不走 Stop hook, 轮末兜底每次都贴)。这类账交给逾期扫描落「停住了」。
+   *  缺省 = 都没停 (老行为)。 */
+  blockedStall?: (target: string) => boolean;
   /** 目标最近一次回复被 safety classifier 拦下、此后没有进展 (shared/refusal.ts): 它不是忙而是写不出回复,
    *  重投只会再被拦一次。给了且为真 = 本批不贴、不 Esc、不进失败退避, 只给提问者写一行 `sys:"undelivered"` 提示 (账本去重);
    *  拦截翻篇 (后面有新回复 / 换了会话) 后下一轮泵自然照常投。缺省不给 = 老行为。 */
@@ -940,6 +944,8 @@ export const createRoomHub = (p: HubPorts) => {
     if (stopChecked.has(uid) && grace > 0) await sleep(grace);
     if ((stopChecked.get(uid) ?? -Infinity) >= idleAt - grace) return;
     const w = p.wizardOf(uid);
+    // 停在不可恢复的报错上: 不提醒 (也不算提醒过, 所以不告状); 逾期扫描会落一行「停住了」。
+    if (w && p.blockedStall?.(w.target)) return;
     const owed = scanOwed(uid, t);
     const fresh = owed.filter((o) => !reminded.has(o.key) && (!t || !t.replied.has(o.msg)));
     if (fresh.length && w && t) {

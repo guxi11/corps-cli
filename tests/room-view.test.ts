@@ -23,7 +23,13 @@ const NAMES: RenderNames = {
   const q1 = say(G, { author: H1, kind: "say", text: "谁来搭把手", origin: "inbound" });
   say(G, { author: A, kind: "reply", text: "我来", re: [q1.id], origin: "tool" });
 
+  // 还没有任何行: 不给 last, 给开房时刻 (列表排序 / 行时间回落到它, 新建的空 chat 不沉底)
+  const E = room("chat:wrEmpty", [A, H1], 4_000);
+  assert.equal(buildRoomFact(E, NAMES).last, undefined);
+  assert.equal(buildRoomFact(E, NAMES).openedAt, 4_000, "空 room 带 openedAt");
+
   const f = buildRoomFact(G, NAMES);
+  assert.equal(f.openedAt, undefined, "有 last 就不带 openedAt (载荷不涨)");
   assert.equal(f.id, "chat:wrG");
   assert.equal(f.kind, "wecom-group", "chat: 前缀 = 企微群");
   assert.equal(f.bound, true);

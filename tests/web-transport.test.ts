@@ -125,6 +125,7 @@ store.ensure("dm:a|b", { at: 1, kind: "dm", by: DAEMON });
 const notified: string[] = [];
 let stewardGroups: StewardGroup[] | undefined;
 let createStewardDep: ((human: string, steward: string) => { ok: true; uid: string; name: string; target: string } | { ok: false; status: number; reason: string }) | undefined;
+let pushFactsDep: (() => Promise<unknown>) | undefined;
 const bytesSeq = (() => { let n = 0; return (len: number): Uint8Array => Uint8Array.from({ length: len }, (_, i) => (++n * 31 + i * 7) & 255); })();
 const mkChat = (): WebChat => createWebChat({
   cfg: () => cfg, log: pino({ level: "silent" }), now: () => nowMs, rand: bytesSeq,
@@ -142,6 +143,7 @@ const mkChat = (): WebChat => createWebChat({
   linkOf: () => "http://127.0.0.1:7788/role?id=TICKET",
   ...(stewardGroups ? { stewards: () => stewardGroups! } : {}),
   ...(createStewardDep ? { createSteward: createStewardDep } : {}),
+  ...(pushFactsDep ? { pushFacts: pushFactsDep } : {}),
 });
 /** transports.web 是可选节: 测试里整节替换 (webCfgOf 每次现读, 与热配置同路径)。 */
 const setWeb = (patch: Record<string, unknown>): void => { cfg.transports.web = { ...webCfgOf(cfg), ...patch }; };
@@ -340,6 +342,9 @@ assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { to
     wiz[IID3] = { target: "user:alice#lead-3", name: "lead-3" };
     return { ok: true, uid: IID3, name: "lead-3", target: "user:alice#lead-3" };
   };
+  // 名册现推 (给 svr): 只在新建副本时调, 并且回包前等它落定 (推送挂着也只等有限时长, 见 FACTS_PUSH_WAIT_MS)
+  const pushes: string[] = [];
+  pushFactsDep = () => new Promise((r) => setTimeout(() => { pushes.push("done"); r(true); }, 30));
   chat = mkChat();
   const sres = await call("GET /api/web/stewards", { headers: { cookie } });
   assert.equal(sres.status, 200);
@@ -363,6 +368,7 @@ assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { to
   assert.equal(oc.json.room, copyRoom);
   assert.deepEqual(oc.json.wizard, { uid: IID3, name: "lead-3", target: "user:alice#lead-3" });
   assert.deepEqual(made, ["alice:cls-lead"]);
+  assert.deepEqual(pushes, ["done"], "新建副本: 回包前名册已推完 (按 to open 已有成员不推)");
   assert.deepEqual([...store.get(copyRoom)!.members.keys()].sort(), ["human:alice", "wizard:" + IID3]);
   assert.equal(store.get(copyRoom)!.seq, 0, "open 不写额外行");
   assert.equal(mirrored.length, mirroredBefore, "没有镜像到其他传输");
@@ -373,6 +379,12 @@ assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { to
   assert.deepEqual(made, ["alice:cls-lead", "alice:lead"]);
   assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { steward: "ghost" } })).status, 404);
   assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: {} })).status, 400);
+  assert.equal(pushes.length, 2, "认不出的领主 / 缺参数不推");
+  // 推送失败不影响 open
+  pushFactsDep = () => Promise.reject(new Error("svr down"));
+  chat = mkChat();
+  assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { steward: "lead" } })).status, 200, "推送失败照常回包");
+  pushFactsDep = undefined;
   createStewardDep = undefined;
   stewardGroups = undefined;
   chat = mkChat();

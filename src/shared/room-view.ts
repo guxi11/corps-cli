@@ -59,6 +59,8 @@ export interface RoomFact {
   /** 本 room 的感知器 (perceptron): 不发言、不当 host、不持有 duty, 只写感知判决 —— 不列进 members。 */
   monitor?: { who: Who; name: string };
   last?: RoomLastFact;
+  /** 开房时刻 (只在还没有任何消息行、即没有 last 时给): 列表排序 / 行时间回落到它 —— 刚建的空 chat 排在最前, 不沉底。 */
+  openedAt?: number;
   /** 未决 duty 数 (读时 fold, 不落盘)。 */
   openDuties: number;
   /** 球在谁手里 (读时 fold; 没有 = 缺省): whoKey → 他手上未决 duty 的件数。前端拿「查看者」的 key 来查 → 「等我」组 / 「等你」状态位 / 「等我 N 件」。
@@ -211,7 +213,7 @@ export const buildRoomFact = (s: RoomState, n: RenderNames, channelOf?: ChannelO
       const label = n.roomLabel(id);
       return { id, name: label && label !== id ? label : shortSourceId(id), kind: channelOf?.(id)?.post ? "post" as const : "group" as const, at: b.at };
     }),
-    ...(lastRow && preview ? { last: { seq: lastRow.seq, at: lastRow.at, author: lastRow.author, authorName: n.nameOf(lastRow.author), preview } } : {}),
+    ...(lastRow && preview ? { last: { seq: lastRow.seq, at: lastRow.at, author: lastRow.author, authorName: n.nameOf(lastRow.author), preview } } : s.openedAt ? { openedAt: s.openedAt } : {}),
     openDuties: openDuties(s).length,
     ...(Object.keys(ballHolders(s)).length ? { ball: ballHolders(s) } : {}),
     ...(isInitializing(s) ? { initializing: true as const } : {}),

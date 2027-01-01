@@ -66,7 +66,7 @@ import { startMirror, type MirrorDispatchArgs } from "./mirror-bridge.js";
 import { backendFor, prewarmShell, runTmux, setTmuxTimeoutReporter, spawnTmuxClaude } from "./spawn-tmux.js";
 import { bindCardChannel, makeApprovalActionHandler, makeApproveHandler, releaseForSkipAll, requestConfirm, hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow } from "./approval.js";
 import { tailnetIp } from "./tailscale.js";
-import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, recordCharter, recordPerceive, backfillCharter, lastChannelOf, setChannelRef, setViewAuthn, targetOfSession, lastTurnTsOf } from "./detail.js";
+import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, pushFactsNow, recordCharter, recordPerceive, backfillCharter, lastChannelOf, setChannelRef, setViewAuthn, targetOfSession, lastTurnTsOf } from "./detail.js";
 import { findJsonlBySid } from "./session/transcript.js";
 import { EMPTY_FACTS, snapshotWizardCwd, type WorldFacts, type WorldFactWizard } from "../shared/world.js";
 import { stabilize } from "../shared/facts-stable.js";
@@ -132,6 +132,7 @@ import { owesSplitOf, readMem, sampledCandidatesOf, sampleOf } from "./stats-sam
 import { statEventsOfOps } from "../shared/stats-events.js";
 import { pruneLeaveOps, selectRoomPrune } from "./room-prune.js";
 import { createOverdueScan } from "./room-overdue.js";
+import { blockedStall } from "../shared/cli-stall.js";
 import { createMonitorFallback } from "./monitor-fallback.js";
 import { createOneShotPerceiver, runOneShot } from "./perceive-oneshot.js";
 import { MONITOR_FALLBACK_DEFAULTS, SYS_MONITOR_RECHECK } from "../shared/monitor-fallback.js";
@@ -2181,6 +2182,7 @@ const main = async (): Promise<void> => {
       // transcript 不写行), 挂着审批卡 = 在等人点。两者都空才是真卡住, 才 Esc。
       inFlight: (target) => m.inFlight(target),
       refused: (target) => m.refused(target),
+      blockedStall: (target) => blockedStall(m.stallOf(target)),
       inApproval: (target) => {
         const sid = m.sessionInfo(target)?.sessionId;
         return !!sid && listPending().some((p) => p.meta.sessionId === sid);
@@ -2322,6 +2324,8 @@ const main = async (): Promise<void> => {
         worldCache = undefined;
         return { ok: true, uid: rec.uid, name: rec.name, target };
       },
+      // 作废之后现推一份给 svr (web 走 svr 时它的名册只靠 30s 一次的推送): open 回包前等它, 见 web-chat.ts。
+      pushFacts: pushFactsNow,
       // web 卡片点击 (POST /api/web/card): 与 IM 卡片点击同一入口 (审批 / ask / mirror 三路各自认自己的 key)。
       onCardAction: (a) => onCardAction(a),
       // web 输入框的 `.me` 前缀: 幂等落 me wizard 记录 + 开 me-room (成员 human + me wizard), 与频道 meChannelSay 同一套。
@@ -4387,7 +4391,7 @@ const main = async (): Promise<void> => {
     // 就这一轮不催; 下游还有未关 duty 时只催下游 (递归式, 见 shared/room-overdue)。
     const overdue = createOverdueScan({
       log: roomLog, now: () => Date.now(),
-      thresholds: () => ({ remindMin: cfg.rooms?.overdue?.remindMin ?? 30, groupMin: cfg.rooms?.overdue?.groupMin ?? 120, backoff: cfg.rooms?.overdue?.backoff, maxReminds: cfg.rooms?.overdue?.maxReminds, humanMaxReminds: cfg.rooms?.overdue?.humanMaxReminds, humanCloseMin: cfg.rooms?.overdue?.humanCloseMin ?? 0, zombieMin: cfg.rooms?.overdue?.zombieMin ?? 1440 }),
+      thresholds: () => ({ remindMin: cfg.rooms?.overdue?.remindMin ?? 30, groupMin: cfg.rooms?.overdue?.groupMin ?? 120, backoff: cfg.rooms?.overdue?.backoff, maxReminds: cfg.rooms?.overdue?.maxReminds, humanMaxReminds: cfg.rooms?.overdue?.humanMaxReminds, humanCloseMin: cfg.rooms?.overdue?.humanCloseMin ?? 0, zombieMin: cfg.rooms?.overdue?.zombieMin ?? 1440, resumeMin: cfg.rooms?.overdue?.resumeMin ?? 2, resumeMax: cfg.rooms?.overdue?.resumeMax ?? 2, hungToolMin: cfg.rooms?.overdue?.hungToolMin ?? 60 }),
       rooms: localRoomIds, stateOf: roomState, append: (room, d, extra) => hub.append(room, d, extra),
       wizardOf: roomWizardOf, nameOf: roomNameOf, roomLabel,
       externalOf: (w) => {
@@ -4407,6 +4411,18 @@ const main = async (): Promise<void> => {
           if (m.inFlight(rec.target) && await m.isBusy(rec.target)) return Date.now();
           return m.lastRecordAt(rec.target);
         } catch { return 0; }
+      },
+      // 会话停在 CLI 报错上 (只读 transcript): 可重试的自动续跑, 其余停催; 远端成员的 transcript 读不到 = 没停。
+      stallOf: (uid) => {
+        const rec = roomWizardOf(uid);
+        return rec && !rec.remote ? m.stallOf(rec.target) : undefined;
+      },
+      // 疑似挂死: 工具调用悬着 (先查, 只读 transcript) ∧ 真在跑 ∧ 不是停在审批卡 / 确认框上 → transcript 最后一条记录的时刻。
+      hungSince: async (uid) => {
+        const rec = roomWizardOf(uid);
+        if (!rec || rec.remote || !m.inFlight(rec.target)) return 0;
+        if (!(await m.isBusy(rec.target)) || (await localParked(rec.target))) return 0;
+        return m.lastRecordAt(rec.target);
       },
       // 处理人 / 提问者都没有 home 群时, dm / adhoc 的逾期升级回落默认聊天 (否则人永远看不见)。
       defaultChat: () => cfg.defaultChat,

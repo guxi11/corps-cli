@@ -32,8 +32,10 @@
     document.title = (n > 0 ? '(' + (n > 99 ? '99+' : n) + ') ' : '') + (S.titleBase || BASE_TITLE);
   };
   // 侧栏列表 = 全部 room, 按最近动静降序 (不再有时间窗筛选)。
+  // room 的「最近动静」时刻: 最后一行的时刻; 还没有任何行 (刚建的空 chat) 回落到开房时刻 (服务端只在没有 last 时给 openedAt) —— 不沉到列表底。
+  var roomAt = function (r) { return r ? (r.last ? r.last.at || 0 : r.openedAt || 0) : 0; };
   var scopedRooms = function () {
-    return (W.rooms || []).slice().sort(function (a, b) { return (b.last ? b.last.at : 0) - (a.last ? a.last.at : 0); });
+    return (W.rooms || []).slice().sort(function (a, b) { return roomAt(b) - roomAt(a); });
   };
 
   // 打开时的 #锚 (#stats / #me 直达面板): URL 同步 (syncUrl) 会在启动途中把 fragment 抹掉, 所以先记下来。
@@ -2539,7 +2541,7 @@
     return rs;
   };
   // 行涉及的 room 里最新的消息时刻 (与行上显示的时间同源)。
-  var lastAtOf = function (t) { return allRooms(t).reduce(function (m, id) { var r = roomById(id); return r && r.last ? Math.max(m, r.last.at || 0) : m; }, 0); };
+  var lastAtOf = function (t) { return allRooms(t).reduce(function (m, id) { return Math.max(m, roomAt(roomById(id))); }, 0); };
   var topsOf = function (roots, rooms) {
     var byId = rooms.reduce(function (o, r) { o[r.id] = r; return o; }, {}), claimed = {}, tops = [], at = {};
     // 仍在初始化的会话 (帖子 room 起短名 trigger 已落、领主还没起名也没开口): 不进对话列表。
@@ -2694,7 +2696,7 @@
       tip = kn + '：' + title + ' · room ' + roomTip + (t.st === 'done' ? ' · 已交代' : t.st === 'stale' ? ' · 陈年' : ' · 进行中' + (BK[t.bk] ? ' (' + BK[t.bk][0] + ')' : '')) + (t.dg ? ' · 做: ' + t.dg : '') + ' · 点整行看成员, 点话题打开 room';
       attrs = ' data-room="' + esc(t.room) + '"' + (nid ? ' data-role="' + esc(nid) + '"' : '');
     }
-    var at = isTop ? (r && r.last ? r.last.at : 0) : t.at;
+    var at = isTop ? roomAt(r) : t.at;
     var aw = awaitOf(t, isTop ? r : null);
     if (aw) tip += ' · ' + aw.word + ': ' + aw.tip;
     // 详情区标题照抄选中 item 的标题 (成员：summary), 记下这里算好的文案与对应 room 供 renderRoom / renderWizard 用。
@@ -5163,14 +5165,14 @@
   // 多行的 (/usage /help 的报表、带代码块的回执) 是内容不是通知, 仍走下面的折叠气泡。
   // 系统行正文开头的 `[corps] ` 头: 居中灰字本身就说明是系统通知, 头只是 IM 里认作者用的, 这里去掉 (读侧认两代品牌, 同 SYSTEM_IDS)。
   var SYS_HEAD_RE = new RegExp('^\\[(?:' + Object.keys(SYSTEM_IDS).join('|') + ')\\]\\s*');
-  // 改名行 (daemon renameNoticeText: `✏️ room 改名: 旧 → 新`): 主文只说改成了什么, 旧名 (常是首句自动摘要的长文) 进下面的灰框。
+  // 改名行 (daemon renameNoticeText: `✏️ room 改名: 旧 → 新`): 只说改成了什么, 旧名 (常是首句自动摘要的长文) 不显示。
   // 名字里也可能有 ` → `: 旧名多是长摘要, 新名短, 按最后一个切。
   var RENAME_RE = /^✏️ room 改名: ([\s\S]*) → ([\s\S]*)$/;
   var renameNote = function (text) {
     var x = RENAME_RE.exec(text);
     if (!x) return null;
-    var from = x[1] === '(无名)' ? '' : x[1], to = x[2] === '(清空)' ? '' : x[2];
-    return { to: to, text: to ? '✏️ 改名为「' + to + '」' : '✏️ 清掉了 room 名', ctx: from ? '原名：' + from : '' };
+    var to = x[2] === '(清空)' ? '' : x[2];
+    return { to: to, text: to ? '✏️ 改名为「' + to + '」' : '✏️ 清掉了 room 名' };
   };
   // 侧栏预览同一个读法 (预览服务端截到 80 字, 截掉了新名就只去头)。
   var lastPv = function (last) {
@@ -5184,7 +5186,7 @@
   var sysNoteOf = function (m, ctx) {
     var text = String(m.text).trim().replace(SYS_HEAD_RE, ''), rn = renameNote(text);
     var label = ctx && !(rn && rn.to && m.roomLabel === rn.to) ? m.roomLabel : '';
-    return { id: m.id, note: 'sys' + (rn ? ' rename' : ''), text: rn ? rn.text : text, ctx: rn ? rn.ctx : '', room: m.room, roomLabel: label, at: m.at };
+    return { id: m.id, note: 'sys' + (rn ? ' rename' : ''), text: rn ? rn.text : text, ctx: '', room: m.room, roomLabel: label, at: m.at };
   };
   var isSysNotice = function (m) { return m.kind === 'system' && isCorpsWho(m.author) && !/\n/.test(String(m.text || '').trim()); };
   // ── 视角切换 (room 视图): 左侧某成员的消息头上一枚 →, 点了换成它的主视图 (它的话到右边, 过程块换成它的);
@@ -6875,11 +6877,31 @@
   };
   // 刚到手的名片 (启动时 bootMain 已取过 / 2s 内取过) 不必再取一次。
   var cardFresh = function (role) { return D.cardRole === role && Date.now() - (S.cardAt || 0) < 2000; };
+  // 刚建的副本 (S.fresh, 见 openChatReq): 服务端名册还没有它时 pickRole 退回查看者本人 —— 这份回包不采纳 (否则 D.role 被改成登录人,
+  // 组合视图 <副本, 新 room> 失效、右栏落到自己的页上), 隔一会重取; 认出它了或重取 FRESH_MAX 次仍认不出 (老 daemon / 推送失败) 就放手, 照常采纳。
+  var FRESH_MAX = 8, FRESH_MS = 1500;
+  var freshMiss = function (asked, r) {
+    var f = S.fresh;
+    if (!f || f.role !== asked) return false;
+    if (!r.role || !r.role.id || r.role.id === asked || f.n >= FRESH_MAX) { S.fresh = null; return false; }
+    return true;
+  };
+  var retryFresh = function (role, keepScroll) {
+    var f = S.fresh;
+    if (!f || f.role !== role) return;
+    f.n++;
+    setTimeout(function () {
+      if (S.fresh !== f || D.mode !== 'wizard' || D.role !== role) return;
+      loadWizard(role, keepScroll);
+      if (!cardFresh(role)) loadCard();
+    }, FRESH_MS);
+  };
   var loadCard = function () {
     var role = D.role;
     if (!role) return Promise.resolve(false);
     return api('api/wizard', { role: role, card: '1' }).then(function (r) {
       if (!r.ok || role !== D.role) return false;
+      if (freshMiss(role, r)) return false;
       var fresh = D.cardRole !== ((r.role && r.role.id) || role);
       if (r.role && r.role.id && r.role.id !== D.role) { noteRoleAlias(D.role, r.role.id); D.role = r.role.id; syncUrl(); }
       applyCard(r);
@@ -6940,6 +6962,7 @@
       if (!r.ok) { setSwitching(false); D.wizLoading = false; inner.innerHTML = '<div class="rv-none">' + esc(r.error || '加载失败') + '</div>'; return false; }
       // 回包回来时已经换成选中 room / 换了别人: 这一份作废 (定时刷新的那一发常这样迟到)。
       if (D.mode !== 'wizard' || (role && D.role !== role && !(r.role && D.role === r.role.id))) return false;
+      if (freshMiss(role, r)) { if (!poll) retryFresh(role, keepScroll); return false; }
       var rid = (r.role && r.role.id) || D.role;
       // 同一个人 / 同一段会话的轮询: 已翻出来的更早页留着。服务端每次只回尾页, 上一份里滑出尾页的行并进 streamOld (不留缺口)。
       var keepOld = D.mode0 === 'wizard' && D.role0 === rid && D.streamSess === (r.session || 'all');
@@ -7829,7 +7852,7 @@
   };
   var recent = function () {
     Q.done = '';
-    var rooms = (W.rooms || []).slice().sort(function (a, b) { return (b.last ? b.last.at : 0) - (a.last ? a.last.at : 0); }).slice(0, 8);
+    var rooms = (W.rooms || []).slice().sort(function (a, b) { return roomAt(b) - roomAt(a); }).slice(0, 8);
     paintSearch([{ title: '最近的 room', empty: '还没有 room', items: rooms.map(function (r) {
       return roomHitItem({ id: r.id, kind: r.kind, name: roomTitle(r), group: isPeopleRoom(r), lastAt: r.last ? r.last.at : 0,
         preview: r.last ? (r.last.authorName ? r.last.authorName + ': ' : '') + r.last.preview : '' }, '');
@@ -8805,6 +8828,7 @@
         var wz = r.body.wizard;
         if (wz && wz.uid) {
           var nid = wz.target || nodeIdOf({ kind: 'wizard', id: wz.uid });
+          S.fresh = { role: nid, n: 0 };
           openMember(nid, r.body.room);
           loadWorld().then(function () { if (S.memberRoom && S.memberRoom.role === nid) refreshDetailTitle(); });
         } else { goRoom(r.body.room); loadWorld(); }

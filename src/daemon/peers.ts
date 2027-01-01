@@ -13,6 +13,7 @@ import { resolve, isAbsolute, basename } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { refusalAtTail } from "../shared/refusal.js";
+import { stallOfRows, type SessionStall, type StallRow } from "../shared/cli-stall.js";
 import { callsInExec } from "../shared/tool-hints.js";
 import { existsSync, openSync, readSync, closeSync, statSync } from "node:fs";
 import { backendForPath, TURN_METRICS, type CliBackendName, type NormalizedTranscriptLine } from "../shared/cli-backends.js";
@@ -756,6 +757,26 @@ export const lastRecordMs = (jsonlPath: string): number =>
     }, 0),
     (ms) => ms > 0,
   ));
+
+/** 会话是否停在 CLI 报错上 (最新一条对话记录是 `isApiErrorMessage` 的 assistant 行; 判定见 shared/cli-stall.ts)。
+ *  只看尾部窗口: 窗口里找不到任何对话记录就再往前翻; 没有 = undefined。sidechain / meta 由 stallOfRows 滤掉。 */
+export const sessionStall = (jsonlPath: string): SessionStall | undefined =>
+  memoed("sessionStall", jsonlPath, "", () => readTailUntil(
+    jsonlPath,
+    (raw) => {
+      const normalize = backendForPath(jsonlPath).normalizeTranscriptLine;
+      const rows = raw.split("\n").flatMap((line): StallRow[] => {
+        if (!line.includes('"type"')) return [];
+        try {
+          const parsed = JSON.parse(line) as StallRow;
+          const row = normalize(parsed);
+          return row ? [{ ...(row as StallRow), isApiErrorMessage: parsed.isApiErrorMessage === true, timestamp: parsed.timestamp ?? row.timestamp }] : [];
+        } catch { return []; }
+      });
+      return { rows, stall: stallOfRows(rows) };
+    },
+    (v) => v.rows.some((r) => (r.type === "user" || r.type === "assistant") && !r.isSidechain && !r.isMeta),
+  ).stall);
 
 /** A row's `timestamp` as epoch ms (Claude: ISO string, CodeBuddy: number); 0 if absent / unparsable. */
 const stampMs = (ts: unknown): number => {
