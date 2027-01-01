@@ -1106,6 +1106,41 @@ for (const [kind, re, not] of [["prompt", /停在一个确认框上 .*终端窗�
   }
 }
 
+// ⑨d 死叶子只早催一次: 早催 → holder progress (活动前移、锚点不动) → 再过 deadLeafMs 不再早催, 回常规退避阈值
+{
+  const DL = { ...O, deadLeafMs: 5 * MIN };
+  const none = () => false;
+  const { s, ask } = mk();
+  const lv = (now: number) => overdueDue(s, now, DL, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, none).map((h) => h.holder.id.slice(-1) + ":" + h.level + (h.dead ? "!" : ""));
+  assert.deepEqual(lv(5 * MIN), ["2:remind!"], "第一次: 死叶子早催");
+  const r = daemonRow(s, "overdue-remind", 5 * MIN, ask.id, [B]);
+  seen(s, B, r.seq);
+  prog(s, ask, 7);
+  assert.deepEqual(lv(12 * MIN), [], "progress 之后过了 deadLeafMs: 不再早催 (已催过一次, n=1)");
+  assert.deepEqual(lv(60 * MIN), [], "常规 remindMs 也没到: 退避后是 remindMs × backoff");
+  assert.deepEqual(lv(126 * MIN), [], "退避阈值 (progress 起 remindMs × backoff = 120 分钟) 未到");
+  assert.deepEqual(lv(127 * MIN), ["2:remind"], "回到常规阈值: 照催, 不带死叶子标记");
+}
+
+// ⑨e 球在人手里 (holder 对提问的人回了 need, 那条反问账还开着): 成员名下这条既不走常规 remind / group, 也不走死叶子早催; 看板不算超时
+{
+  const DL = { ...O, deadLeafMs: 5 * MIN };
+  const none = () => false;
+  const Hu = H("user:asker");
+  const s = mkRoom("chat:wrBallHuman", [A]);
+  const q = say(s, { author: Hu, kind: "say", origin: "inbound", text: "帮我查一下" }, { now: 0 });
+  say(s, { author: A, kind: "reply", re: [q.id], status: "need", statusGiven: true, text: "查哪个环境?" }, { now: 1 * MIN });
+  const mine = [...s.duties.values()].find((d) => d.msg === q.id)!;
+  assert.ok(mine && !mine.closed && mine.last?.status === "need", "前提: A 名下的人话账开着, 最后一句是 need");
+  const wiz = (now: number, o = O, driven?: (u: string) => boolean) => overdueDue(s, now, o, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, driven).filter((h) => h.holder.kind === "wizard").map((h) => h.level + (h.dead ? "!" : ""));
+  assert.deepEqual(wiz(61 * MIN), [], "过了 remindMs: 球在人手里, 不催成员");
+  assert.deepEqual(wiz(200 * MIN), [], "过了 groupMs: 成员这条也不落 group (人那条自有人的提醒)");
+  assert.deepEqual(wiz(7 * MIN, DL, none), [], "死叶子: 球在人手里不算死, 不早催");
+  assert.deepEqual(wiz(61 * MIN, DL, none), [], "死叶子 + 常规阈值都过了也不催");
+  assert.equal(overdueStateOf(s, mine, 7 * MIN, DL, undefined, undefined, undefined, undefined, undefined, undefined, none).overdue, false, "看板: 死叶子口径下球在人手里不超时");
+  assert.equal(overdueStateOf(s, mine, 200 * MIN, DL, undefined, undefined, undefined, undefined, undefined, undefined, none).overdue, false, "看板: 过了 groupMs 也不超时");
+}
+
 // ⑨b 驱动判据 (纯): 待唤醒投递 ∪ 仍会放枪的定时任务 (target / owner), 已放过的一次性与暂停的不算
 {
   const tk = (id: string, target: string, owner: string, o: Record<string, unknown> = {}) => ({ id, target, owner, enabled: true, trigger: { clock: { kind: "every", minutes: 60 }, guards: [] }, ...o }) as never;
