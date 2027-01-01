@@ -129,6 +129,10 @@ const pushFacts = async (): Promise<boolean> => {
   }).then((r) => notePush(r.ok), (e) => notePush(false, e)); // 同 forwardToRemote: 远端挂了不该影响本机
 };
 
+/** 现推一次 (不动定时节拍): 名册刚变、网页紧接着要按新身份取数 (web「创建军团」的新副本) —— 等不起 30s 的下一拍,
+ *  svr 上 pickRole 认不出新 target 会把视角退回查看者本人。没配远端 / 没推成 = false, 从不抛。 */
+export const pushFactsNow = (): Promise<boolean> => pushFacts().catch(() => false);
+
 // 聊天票据是长期凭据, 却只在造出来那一刻推过一次: 远端换过地址 (lisct → 本机 svr)、
 // 或那一下 svr 恰好不在, 它就永远缺席 —— 链接在本机开得了, 在 svr 上「未找到该会话」。
 // 所以每次 (重新) 连上远端都把全部票据补推一遍; 一个聊天一条, 量可以忽略, svr 侧 put 幂等。

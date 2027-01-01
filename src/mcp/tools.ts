@@ -207,21 +207,23 @@ const runDelegate = async (a: z.infer<z.ZodObject<typeof DELEGATE_SCHEMA>>) => {
   return unwrap(r.tool, await daemonPost(r.path, r.body));
 };
 
+const DISPATCH_FORWARD_DOC = "引用转发原话: 冲你说的那条人话 / 成员话的消息 id (可跨 room, 可多条) —— 点名 / 唤醒你的那条, 或你名下 duty 的起点。账本只存引用; 执行者被唤醒时守护进程把那几条**全文原样**展开给它 (换行、@图片路径都在, 不经你转写), 它不在那个 room 也读得到。有了它 `text` 只写你的解读 / 目标 / 验收, **别再把原话抄一遍**。别人之间的往来、系统行、你自己的话不能转; 派活落在绑定 room 时只能转同一个 room 的行。";
 // 生一个成员只有一个动词 `spawn`: 不给 `from` = 白板起步 (可去别的目录 `cwd`), 给 `from` = fork 那个成员此刻的
 // 上下文 (必须留在它的工作区)。以前拆成 spawn_wizard / clone_wizard 两个工具, 实测 40 天 clone 只调了 2 次 ——
 // 「带不带上下文」由一个有名字的参数说清楚, 比两个几乎同形的工具便宜。两者落到同一条路由 (`inherit` = 有没有 from)。
 const offspringShape = {
   description: z.string().describe("它负责什么, 一句话。它会写进它的系统提示, 也会出现在名册里让别人看到。"),
   name: z.string().optional().describe("它的名字 (如 'docs'、'fix', 带不带 '.' 都行)。全机唯一。推荐省略，由 daemon 分配中性英文名，职责另存。"),
-  text: z.string().optional().describe("就位后立刻开一条 duty 派下去的正文 (等同一次 chat_ask)。省略则它就位待命。要它看人的原话 / 图片就把原话、图片路径 (如 /Users/zyy/.corps/inbox/…) 写在这里, 别为此把它拉进人所在的群。"),
+  text: z.string().optional().describe("就位后立刻开一条 duty 派下去的正文 (等同一次 chat_ask)。省略则它就位待命。要它看人的原话 / 图片就用 `forward` 引用那条消息 (没法引用时才把原话、图片路径如 /Users/zyy/.corps/inbox/… 写在这里), 别为此把它拉进人所在的群。"),
   task: z.string().optional().describe("`text` 的旧名。"),
   chat: z.string().optional().describe("把它生在另一个聊天里 (wizard_roster 里的 home 聊天名)。省略 = 你自己的聊天, 这是绝大多数情况。"),
   tier: z.enum(TIERS).optional().describe("按难度选档, 轻→重 mini / light / standard / hard / ultra, 怎么选见宪章「编排」(四问); 按 wrc.defaultCli 取 `models.backends.<backend>.tiers` 的 model / effort。省略 = CLI 默认 (fork 时继承来源档位); 显式 model / effort 优先, 回包的 via 说明每项来自哪里。"),
   model: z.string().optional().describe(MODEL_DOC),
   effort: z.enum(EFFORTS).optional().describe(EFFORT_DOC),
+  forward: z.union([z.string(), z.array(z.string())]).optional().describe("(要配 `text`) " + DISPATCH_FORWARD_DOC),
   planId: z.string().optional().describe("若这件活属于现有plan，指定plan id以关联派活event；plan仍由owner显式更新。"),
   for: z.string().optional().describe(FOR_DOC),
-  room: z.string().optional().describe(ROOM_DOC + " 省略 = 自动落你和它的 dm (不拉进你所在的群)。给了就让它在那个 room 里入座 (via spawn, 免审) 并把这件活落在那儿 (你须是该 room 成员; 认不出 / 不是成员在生之前就拒, 派活失败回包 dispatched:false + dispatchError)。**默认不要给**: 只有确实需要人与执行者直接对话时才传人所在的 room; 要它看人的原话 / 图片就把原话、图片路径 (如 /Users/zyy/.corps/inbox/…) 写进 `text`, 另开跟进 room 则先 `room({with, title})` 再传那个 room。"),
+  room: z.string().optional().describe(ROOM_DOC + " 省略 = 自动落你和它的 dm (不拉进你所在的群)。给了就让它在那个 room 里入座 (via spawn, 免审) 并把这件活落在那儿 (你须是该 room 成员; 认不出 / 不是成员在生之前就拒, 派活失败回包 dispatched:false + dispatchError)。**默认不要给**: 只有确实需要人与执行者直接对话时才传人所在的 room; 要它看人的原话 / 图片就用 `forward` 引用那条消息, 另开跟进 room 则先 `room({with, title})` 再传那个 room。"),
 };
 
 const FORWARD_DOC = "引用转发: 子件 / 执行者回给你派的活的那条消息 id (可跨 room, 可多条)。账本只存引用; 进聊天时守护进程先把那条原样截取发出 (标明由你转发, 太长截断并指向全文; 已在同一个群里出过的改成引用块), 再发你的 `text` —— 所以 `text` 只写增量 (人还不知道的决定 / 取舍 / 下一步), 没有增量就不写。只能转成员对你派出去的活的回话, 不跨群 / 跨传输; 别把原文再抄一遍。";
@@ -229,7 +231,7 @@ const CWD_DOC = "它的工作区绝对路径 (只对白板; 给了 `from` 就留
 const LEAD_DOC = "true = 它负责统筹复杂任务；只创建当前阶段需要的成员，用 plan_create({steps}) 拆步。配 `tier:\"hard\"`。";
 const FROM_DOC = "fork 谁此刻的上下文 —— 成员的名字 ('fix' / '.fix'; 写你自己的名字 = fork 你自己)。它开局就拥有来源读过的一切, 来源毫发无损; 仍归你管 (占你的名额), 留在来源的工作区。来源必须已经有会话 (说过话), 否则 409; 来源正在干活时拿到的是它此刻为止的上下文。省略 = 白板, 不带任何人的上下文。";
 
-type Offspring = { lead?: boolean; description: string; name?: string; text?: string; task?: string; taskFile?: string; params?: Record<string, string>; from?: string; cwd?: string; chat?: string; room?: string; model?: string; effort?: string; tier?: string; planId?: string; for?: string };
+type Offspring = { lead?: boolean; description: string; name?: string; text?: string; task?: string; forward?: string | string[]; taskFile?: string; params?: Record<string, string>; from?: string; cwd?: string; chat?: string; room?: string; model?: string; effort?: string; tier?: string; planId?: string; for?: string };
 
 /** `inherit` 由调用的那个名字定: `spawn` = 有没有 from; 旧别名 spawn_wizard / clone_wizard 照旧定死。 */
 const bear = (tool: "spawn" | "spawn_wizard" | "clone_wizard") => async (a: Offspring) => {
@@ -254,6 +256,7 @@ const bear = (tool: "spawn" | "spawn_wizard" | "clone_wizard") => async (a: Offs
     ...(a.effort ? { effort: a.effort } : {}),
     ...(a.tier ? { tier: a.tier } : {}),
     ...(a.for ? { for: a.for } : {}),
+    ...(listArg(a.forward)?.list.length ? { forward: listArg(a.forward)!.list } : {}),
     ...(a.lead ? { lead: true } : {}),
   }));
 };
@@ -392,10 +395,11 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
       description:
         "向 room 里的一个或多个成员开一条 duty —— 派活、提问、催一件没交代的事都走它; 也可点名本 room 的人 (`human:<userid>`) 向人提问 —— 人名下的 duty 不用 chat_reply, 人在本 room 的下一句话就关账 (带引用只关被引用的那条) 并唤醒你, 不需要了就对那条 id chat_reply canceled / passed。对方只能用 chat_reply 交代 (done / passed / canceled 才关账)。缺省 room 的落点: `to` 全是本 room 成员 → 本 room; 单个 `to` 不是成员 → 自动落你和它的 dm room; 多个 `to` 里有不在本 room 的 agent → 按成员集合 {你 + 它们} 复用或新开一个 adhoc (你是 host, 不会把它们拉进缺省群; 这条分支里 `interrupt` 只给被点名者的直属 parent); `to` 里含人且不全在缺省 room → 400, 要先在同一个 room。回包的 `id` 就是这一行的消息 id, 之后可以用 room_read 查、用 chat_reply 答; 回包还带落定的收件人名 (`name` / `names`)。**派新活 / 追加前先做成本估算**: 是否与它手上在做的同一验收目标 / 续篇? 是否改同一批文件 (写集冲突)? 预计耗时与会不会阻塞对方? 不相关的新活另起并行或 spawn 新成员, 别塞给正忙的人串行; 只有同一验收目标的补充 / 纠正 / 返工才追加。" + DISPATCH_SAID_DOC + RESULT_IS_JSON_TEXT,
       inputSchema: currentAddressSchema({
-        room: z.string().optional().describe(ROOM_DOC + " 别拿它把执行者拉进人所在的群 —— 需要它看原话 / 图片时把原话和图路径写进 `text`; 默认落点是 dm / adhoc, 见工具描述。"),
+        room: z.string().optional().describe(ROOM_DOC + " 别拿它把执行者拉进人所在的群 —— 需要它看原话 / 图片时用 `forward` 引用那条消息; 默认落点是 dm / adhoc, 见工具描述。"),
         to: z.union([z.string(), z.array(z.string())]).optional().describe(TO_DOC + " 开新 duty 时必填; 带 `amend` 时 = 改派给这一个成员。"),
         amend: z.string().optional().describe("原位修改一条仍开着的 duty (填它的消息 id) —— 不开新账: `text` 换正文、`after` 整份换前置 (无环; 空数组 = 清掉)、`to` 改派给另一个成员, 至少给一样。只有这条 duty 的提问方 / 本 room 的 host / 处理人的直属 parent 能改; 处理人不是你时 daemon 会叫醒它去读新的全文。省去「撤掉重开 + 下游级联重开」。"),
-        text: z.string().optional().describe("(开新 duty 时必填) 这件活 / 这一问的正文。写清目标、交付与验收; 对方看不到你这一轮的上下文 —— 但它和你在同一个 room 时人说过的原话它看得到, 别复述 (要指就写那条消息 id); 只有它看不到那条话 (dm / adhoc / 不在那个 room) 才带原话 (含图片路径, 如 /Users/zyy/.corps/inbox/…; 别为让它看原话 / 图片就把它拉进人所在的群)。"),
+        text: z.string().optional().describe("(开新 duty 时必填) 这件活 / 这一问的正文。写清目标、交付与验收; 对方看不到你这一轮的上下文 —— 但它和你在同一个 room 时人说过的原话它看得到, 别复述 (要指就写那条消息 id); 它看不到那条话 (dm / adhoc / 不在那个 room) 时用 `forward` 引用原话, 这里只写解读; 没法引用 (不是冲你说的) 才把原话 / 图片路径写进来 (别为让它看原话 / 图片就把它拉进人所在的群)。"),
+        forward: z.union([z.string(), z.array(z.string())]).optional().describe("(开新 duty 时) " + DISPATCH_FORWARD_DOC),
         after: z.array(z.string()).describe("前置: 这些消息 id 的 duty 全部 done 之前不唤醒它 (跨 room 也行)。省略 = 无前置。").optional(),
         for: z.string().optional().describe(FOR_DOC),
         redo: z.string().optional().describe("返工: 这一条是对一条**已关账**的 ask / task (填它的消息 id, 可跨 room) 的返工 —— 只在账本行上记「返工自哪条」(终态不重开, 旧账不动、不改状态), 让返工可数; 正文仍要自己写清哪里不对、要怎么改。旧账还开着就别用 (改它用 `amend`)。"),
@@ -405,9 +409,10 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
       }),
     },
     async (a) => {
-      const { room, to, amend, text, after, for: lineage, redo, interrupt } = a;
+      const { room, to, amend, text, after, for: lineage, redo, interrupt, forward } = a;
       const { task, kind } = a as { task?: string; kind?: "ask" | "task" };
       if (amend) {
+        if (forward !== undefined) return fail("chat_ask failed: amend 不改 forward —— 要换转发的原话就撤掉重派");
         const names = listArg(to);
         return unwrapNoted("chat_ask", await daemonPost("/room/ask", {
           amend,
@@ -428,6 +433,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         ...(after?.length ? { after } : {}),
         ...(lineage ? { for: lineage } : {}),
         ...(redo ? { redo } : {}),
+        ...(listArg(forward)?.list.length ? { forward: listArg(forward)!.list } : {}),
         ...(interrupt ? { interrupt: true } : {}),
       }), [body.note, names.unpacked ? UNPACKED_NOTE("to") : undefined]);
     },
@@ -941,7 +947,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
       title: "Spawn a child 成员 (blank, or forked from a member's context)",
       description:
         "生一个子成员 —— 新的 tmux pane、自己的全局名字 (裸名)、自己的职责, 归你管 (家谱里挂在你名下)。不给 `from` = **白板**, 不继承任何人的上下文, 只拿到身份 (可以去别的目录 `cwd` / 别的聊天); 给 `from` = **fork** 那个成员此刻的上下文, 开局就带着它读过的材料 (公共材料读一次再分出去)。\n" +
-        "带上 `text` 就是在它就位的同时开一条 duty (等同一次 chat_ask), 省一次往返; 不带它就位待命, 之后用 chat_ask 找它。已有成员接活不用它, 直接 chat_ask。派新活前先做成本估算: 与在做的同一验收目标 / 续篇、同文件写集冲突、耗时与阻塞; 不相关的新活另起并行 / 新成员, 别塞给正忙的人串行。**默认不带 `room`** (落你和它的 dm / 另开跟进 room); 只有确实需要人与执行者直接对话才传人所在的 room, 需要它看原话 / 图片就把原话和图片路径写进 `text`。返回 name、cwd、继承状态、实际模型/档位与警告。" +
+        "带上 `text` 就是在它就位的同时开一条 duty (等同一次 chat_ask), 省一次往返; 不带它就位待命, 之后用 chat_ask 找它。已有成员接活不用它, 直接 chat_ask。派新活前先做成本估算: 与在做的同一验收目标 / 续篇、同文件写集冲突、耗时与阻塞; 不相关的新活另起并行 / 新成员, 别塞给正忙的人串行。**默认不带 `room`** (落你和它的 dm / 另开跟进 room); 只有确实需要人与执行者直接对话才传人所在的 room, 需要它看原话 / 图片就用 `forward` 引用那条消息。返回 name、cwd、继承状态、实际模型/档位与警告。" +
         OFFSPRING_TAIL,
       inputSchema: currentAddressSchema({
         ...spawnShape,

@@ -66,7 +66,7 @@ import { startMirror, type MirrorDispatchArgs } from "./mirror-bridge.js";
 import { backendFor, prewarmShell, runTmux, setTmuxTimeoutReporter, spawnTmuxClaude } from "./spawn-tmux.js";
 import { bindCardChannel, makeApprovalActionHandler, makeApproveHandler, releaseForSkipAll, requestConfirm, hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow } from "./approval.js";
 import { tailnetIp } from "./tailscale.js";
-import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, recordCharter, recordPerceive, backfillCharter, lastChannelOf, setChannelRef, setViewAuthn, targetOfSession, lastTurnTsOf } from "./detail.js";
+import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, pushFactsNow, recordCharter, recordPerceive, backfillCharter, lastChannelOf, setChannelRef, setViewAuthn, targetOfSession, lastTurnTsOf } from "./detail.js";
 import { findJsonlBySid } from "./session/transcript.js";
 import { EMPTY_FACTS, snapshotWizardCwd, type WorldFacts, type WorldFactWizard } from "../shared/world.js";
 import { stabilize } from "../shared/facts-stable.js";
@@ -132,6 +132,7 @@ import { owesSplitOf, readMem, sampledCandidatesOf, sampleOf } from "./stats-sam
 import { statEventsOfOps } from "../shared/stats-events.js";
 import { pruneLeaveOps, selectRoomPrune } from "./room-prune.js";
 import { createOverdueScan } from "./room-overdue.js";
+import { blockedStall } from "../shared/cli-stall.js";
 import { createMonitorFallback } from "./monitor-fallback.js";
 import { createOneShotPerceiver, runOneShot } from "./perceive-oneshot.js";
 import { MONITOR_FALLBACK_DEFAULTS, SYS_MONITOR_RECHECK } from "../shared/monitor-fallback.js";
@@ -179,7 +180,7 @@ import { openTaskRegistry } from "./task-registry.js";
 import { type ScheduledDispatchOptions, type ScheduledResult } from "./scheduled-delivery.js";
 import { describeTrigger, nextFire, parseTrigger, WHEN_HELP } from "../shared/trigger.js";
 import { slugify, uniqueId } from "../shared/task-file.js";
-import { forwardPlan, judgeForward, type Located } from "../shared/forward.js";
+import { forwardPlan, judgeDispatchForward, judgeForward, type Located } from "../shared/forward.js";
 import { baseOfKey, bindTagLinker, headed, ownHead, isGroupBase, isInternalKey, keyOf, linkTags, normalizeTag, stripSigil, tagOfKey, uniqueTag, withTagHeader } from "../shared/session-label.js";
 import { createBulletinBoard, type BulletinSeen } from "./class-bulletin.js";
 import { appendEpisode, bulletinPath, clipForCharter, cwdOfMd, memoryOverflow, overflowNotice, episodePath, inboxPath, mdsOf, proposedCwds, memoryPath, memoryRoot, monitorNotePath, proposeMemory, readMemory, workspaceRootOf, type MemoryScope } from "./wizard-memory.js";
@@ -2181,6 +2182,7 @@ const main = async (): Promise<void> => {
       // transcript 不写行), 挂着审批卡 = 在等人点。两者都空才是真卡住, 才 Esc。
       inFlight: (target) => m.inFlight(target),
       refused: (target) => m.refused(target),
+      blockedStall: (target) => blockedStall(m.stallOf(target)),
       inApproval: (target) => {
         const sid = m.sessionInfo(target)?.sessionId;
         return !!sid && listPending().some((p) => p.meta.sessionId === sid);
@@ -2322,6 +2324,8 @@ const main = async (): Promise<void> => {
         worldCache = undefined;
         return { ok: true, uid: rec.uid, name: rec.name, target };
       },
+      // 作废之后现推一份给 svr (web 走 svr 时它的名册只靠 30s 一次的推送): open 回包前等它, 见 web-chat.ts。
+      pushFacts: pushFactsNow,
       // web 卡片点击 (POST /api/web/card): 与 IM 卡片点击同一入口 (审批 / ask / mirror 三路各自认自己的 key)。
       onCardAction: (a) => onCardAction(a),
       // web 输入框的 `.me` 前缀: 幂等落 me wizard 记录 + 开 me-room (成员 human + me wizard), 与频道 meChannelSay 同一套。
@@ -2619,13 +2623,14 @@ const main = async (): Promise<void> => {
         ? "本轮被多个 room 一起唤醒 (" + d.many.map(roomLabel).join(", ") + ") — 显式给 room"
         : "没有缺省 room (本轮没有被唤醒) — 显式给 room" };
     };
-    /** 请求体里的 forward (短 id 先展开) 过 judgeForward: 缺省 = 不转发; 被拒 = 已写好 4xx, 调用方直接 return。 */
-    const forwardRefs = (res: import("node:http").ServerResponse, self: string, me: Who, target: string, raw: unknown): { ids: string[] } | undefined => {
+    /** 请求体里的 forward (短 id 先展开) 过判定 (缺省 judgeForward = 往上转交代; 派活传 judgeDispatchForward):
+     *  缺省 = 不转发; 被拒 = 已写好 4xx, 调用方直接 return。 */
+    const forwardRefs = (res: import("node:http").ServerResponse, self: string, me: Who, target: string, raw: unknown, judge = judgeForward): { ids: string[] } | undefined => {
       const given = idList(raw);
       if (!given.length) return { ids: [] };
       const refs = expandMsgRefs(self, given);
       if (refs.error) { json(res, 400, { ok: false, reason: refs.error }); return undefined; }
-      const v = judgeForward({ by: me, target, ids: refs.ids!, locate: locateMsg });
+      const v = judge({ by: me, target, ids: refs.ids!, locate: locateMsg });
       if (!v.ok) { json(res, v.status, { ok: false, reason: v.reason }); return undefined; }
       return { ids: v.rows.map((l) => l.row.id) };
     };
@@ -2866,9 +2871,10 @@ const main = async (): Promise<void> => {
       if (READ_ROOM_FAIL(res, self)) return;
       const me = roomSelfOf(self);
       if (!me) { json(res, 400, { ok: false, reason: "caller 不在名册上, 没有 uid" }); return; }
-      const b = body as { room?: string; to?: string[]; text?: string; kind?: string; after?: string[]; for?: string; interrupt?: boolean; amend?: string; redo?: string };
+      const b = body as { room?: string; to?: string[]; text?: string; kind?: string; after?: string[]; for?: string; interrupt?: boolean; amend?: string; redo?: string; forward?: string[] | string };
       // amend = 原位改一条仍开着的 duty (text / after / to 都可选, 至少给一样): 不开新账, 判权限 / 无环在 judgeAmend。
       if (b.amend) {
+        if (idList(b.forward).length) { json(res, 400, { ok: false, reason: "amend 不改 forward —— 要换转发的原话就撤掉重派" }); return; }
         const ref = expandMsgRefs(self, [String(b.amend)]);
         if (ref.error) { json(res, 400, { ok: false, reason: ref.error }); return; }
         const id = ref.ids![0]!;
@@ -2911,12 +2917,15 @@ const main = async (): Promise<void> => {
       const afterRefs = expandMsgRefs(self, idList(b.after));
       if (afterRefs.error) { json(res, 400, { ok: false, reason: afterRefs.error }); return; }
       const after = afterRefs.ids!;
+      // forward = 把冲你说的原话原样交给执行者 (judgeDispatchForward: 只转点名 / 唤醒你的那条或你名下 duty 的起点)。
+      const fwd = forwardRefs(res, self, me, target.room, b.forward, judgeDispatchForward);
+      if (!fwd) return;
       // for 缺省 = 本轮唤醒它的那一条欠账 (血缘; 逾期计时靠它把子件的活动算进来)。显式给的已关账 → 同样回落;
       // 多候选歧义已在上面 resolveForEx 处拒派。此变量为上方解构结果。
       const advising = startAdvisory(to.who.filter((w) => w.kind === "wizard").map((w) => w.id), { countHeld: true, exclude: me.id });
       const v = hub.append(target.room, { author: me, kind: b.kind === "task" ? "task" : "ask", text, origin: "tool", to: to.who,
         ...(after.length ? { after } : {}), ...(forOf ? { for: forOf } : {}), ...(redoOf ? { redo: redoOf } : {}),
-        ...(b.interrupt ? { interrupt: true } : {}) });
+        ...(fwd.ids.length ? { forward: fwd.ids } : {}), ...(b.interrupt ? { interrupt: true } : {}) });
       // 回包里带落定的收件人名: 模型常把回包当对象直接读 `name` 去转述「已经交给 .X」,
       // 缺了它就写成 .undefined (2026-11-24 群里的实录)。
       const names = v.ok
@@ -4382,7 +4391,7 @@ const main = async (): Promise<void> => {
     // 就这一轮不催; 下游还有未关 duty 时只催下游 (递归式, 见 shared/room-overdue)。
     const overdue = createOverdueScan({
       log: roomLog, now: () => Date.now(),
-      thresholds: () => ({ remindMin: cfg.rooms?.overdue?.remindMin ?? 30, groupMin: cfg.rooms?.overdue?.groupMin ?? 120, backoff: cfg.rooms?.overdue?.backoff, maxReminds: cfg.rooms?.overdue?.maxReminds, humanMaxReminds: cfg.rooms?.overdue?.humanMaxReminds, humanCloseMin: cfg.rooms?.overdue?.humanCloseMin ?? 0, zombieMin: cfg.rooms?.overdue?.zombieMin ?? 1440 }),
+      thresholds: () => ({ remindMin: cfg.rooms?.overdue?.remindMin ?? 30, groupMin: cfg.rooms?.overdue?.groupMin ?? 120, backoff: cfg.rooms?.overdue?.backoff, maxReminds: cfg.rooms?.overdue?.maxReminds, humanMaxReminds: cfg.rooms?.overdue?.humanMaxReminds, humanCloseMin: cfg.rooms?.overdue?.humanCloseMin ?? 0, zombieMin: cfg.rooms?.overdue?.zombieMin ?? 1440, resumeMin: cfg.rooms?.overdue?.resumeMin ?? 2, resumeMax: cfg.rooms?.overdue?.resumeMax ?? 2, hungToolMin: cfg.rooms?.overdue?.hungToolMin ?? 60 }),
       rooms: localRoomIds, stateOf: roomState, append: (room, d, extra) => hub.append(room, d, extra),
       wizardOf: roomWizardOf, nameOf: roomNameOf, roomLabel,
       externalOf: (w) => {
@@ -4402,6 +4411,18 @@ const main = async (): Promise<void> => {
           if (m.inFlight(rec.target) && await m.isBusy(rec.target)) return Date.now();
           return m.lastRecordAt(rec.target);
         } catch { return 0; }
+      },
+      // 会话停在 CLI 报错上 (只读 transcript): 可重试的自动续跑, 其余停催; 远端成员的 transcript 读不到 = 没停。
+      stallOf: (uid) => {
+        const rec = roomWizardOf(uid);
+        return rec && !rec.remote ? m.stallOf(rec.target) : undefined;
+      },
+      // 疑似挂死: 工具调用悬着 (先查, 只读 transcript) ∧ 真在跑 ∧ 不是停在审批卡 / 确认框上 → transcript 最后一条记录的时刻。
+      hungSince: async (uid) => {
+        const rec = roomWizardOf(uid);
+        if (!rec || rec.remote || !m.inFlight(rec.target)) return 0;
+        if (!(await m.isBusy(rec.target)) || (await localParked(rec.target))) return 0;
+        return m.lastRecordAt(rec.target);
       },
       // 处理人 / 提问者都没有 home 群时, dm / adhoc 的逾期升级回落默认聊天 (否则人永远看不见)。
       defaultChat: () => cfg.defaultChat,
@@ -5921,16 +5942,31 @@ const main = async (): Promise<void> => {
       if (addressError) return { status: 400, body: { ok: false, reason: addressError } };
       if (Object.prototype.hasOwnProperty.call(body, "cli"))
         return { status: 400, body: { ok: false, reason: "cli is unsupported; spawn and clone use the configured backend" } };
-      const b = body as { name?: string; description?: string; inherit?: boolean; from?: string; cwd?: string; chat?: string; model?: string; effort?: string; tier?: string; task?: string; lead?: boolean; room?: string; for?: string };
+      const b = body as { name?: string; description?: string; inherit?: boolean; from?: string; cwd?: string; chat?: string; model?: string; effort?: string; tier?: string; task?: string; lead?: boolean; room?: string; for?: string; forward?: string[] | string };
       // room? 给了: 生之前先验 (认得出 + 调用方是成员), 不合法回 4xx, 不留孤儿。
       const roomArg = (b.room ?? "").toString().trim();
+      let roomDest: string | undefined;
       if (roomArg) {
         const chk = checkRoomArg(self, roomArg);
         if (!chk.ok) return { status: chk.status, body: { ok: false, reason: chk.reason } };
+        roomDest = chk.room;
       }
       const askedEffort = parseEffort(b.effort);
       if (b.effort !== undefined && !askedEffort) { return { status: 400, body: { ok: false, reason: `effort 只有这几档: ${EFFORTS.join(" / ")}` } }; }
       const task = (b.task ?? "").toString().trim();
+      // 出生即派活的 forward: 与 /room/ask 同一个 judgeDispatchForward, 在生之前验 (拒了不留半截成员)。
+      // 落点 = room? 给的那个, 否则是新生者的 dm (不是绑定 room, 不限源)。
+      let fwdIds: string[] = [];
+      if (idList(b.forward).length) {
+        if (!task) return { status: 400, body: { ok: false, reason: "forward 要配 text: 正文写目标 / 验收, 原话交给 forward" } };
+        const me0 = roomSelfOf(self);
+        if (!me0) return { status: 400, body: { ok: false, reason: "caller 不在名册上, 没有 uid" } };
+        const refs = expandMsgRefs(self, idList(b.forward));
+        if (refs.error) return { status: 400, body: { ok: false, reason: refs.error } };
+        const fv = judgeDispatchForward({ by: me0, target: roomDest ?? "dm:", ids: refs.ids!, locate: locateMsg });
+        if (!fv.ok) return { status: fv.status, body: { ok: false, reason: fv.reason } };
+        fwdIds = fv.rows.map((l) => l.row.id);
+      }
       // 出生即派活: 缺省 for 的解析必须在建身份 / 起 pane / 写账本之前完成 —— 多候选歧义直接 409 拒派, 不留半截成员。
       let preFor: { for?: string; note?: string } = {};
       if (task) {
@@ -6082,7 +6118,7 @@ const main = async (): Promise<void> => {
             const draft = { author: me, kind: "task" as const,
               text: task + (b.lead === true ? "\n\n" + renderReminder({ corps: "lead" }, renderLeadPlaybook()) : ""),
               to: [{ kind: "wizard" as const, id: who }], origin: "tool" as const,
-              ...((forOf) ? { for: forOf } : {}) };
+              ...((forOf) ? { for: forOf } : {}), ...(fwdIds.length ? { forward: fwdIds } : {}) };
             // room? 给了: 先入座再 append (judge 要求 to 是成员); append 被拒如实回 dispatched:false。
             const placed = roomArg
               ? seatThenAppend(dest.room, () => joinRoomSpawn(self, roomArg, name), (r) => hub.append(r, draft))

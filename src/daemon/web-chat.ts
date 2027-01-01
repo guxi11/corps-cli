@@ -39,6 +39,15 @@ export const COOKIE = WEB_COOKIE;
 const MAX_BODY = 64 * 1024;
 /** 图片上传 body 上限 (base64 的 10MB 图片 ≈ 13.4MB 文本); 其余写路由仍 64KB。 */
 const MAX_UPLOAD_BODY = 14 * 1024 * 1024;
+/** open 新副本时等名册推到 svr 的上限: 本机回环推一次 ~几十 ms, 远端慢 / 挂了不该把「创建军团」卡住。 */
+const FACTS_PUSH_WAIT_MS = 3000;
+/** 等 p 落定 (成败都算) 或到 ms 为止; 计时器落定即清、不拖住进程退出。 */
+const settleWithin = (p: Promise<unknown>, ms: number): Promise<void> => new Promise((done) => {
+  const t = setTimeout(done, ms);
+  t.unref?.();
+  const fin = (): void => { clearTimeout(t); done(); };
+  p.then(fin, fin);
+});
 
 export interface WizardRef { uid: string; name: string }
 
@@ -76,6 +85,8 @@ export interface WebChatDeps {
   stewards?: () => StewardGroup[];
   /** 为选中领主创建一份新副本 (web「创建 chat」用); 缺省 = 不启用。 */
   createSteward?: (human: string, steward: string) => StewardCopy;
+  /** 新副本建好后把名册现推给 svr (见 detail.ts pushFactsNow); open 回包前等它 (有上限)。缺省 = 不推 (daemon 自己的视图端口不需要)。 */
+  pushFacts?: () => Promise<unknown>;
   /** `.me` 前缀路由: 拿到 (并幂等开出) 该人的 me-room 与 me 会话 target; 缺省 / 返回 undefined = 不启用分流。 */
   ensureMe?: (human: string) => { room: string; target: string; uid: string } | undefined;
   /** me 冷目标起会话 (与频道 meChannelSay 的 ensureSession 同一条路); 抛错被吞。 */
@@ -733,7 +744,11 @@ export const createWebChat = (deps: WebChatDeps): WebChat => {
       reply(res, v.status, { ok: false, reason: v.reason });
       return;
     }
-    reply(res, 200, { ok: true, room: ensureWebRoom(s.human, w), ...(steward && !to ? { wizard: { uid: w.uid, name: w.name, target } } : {}) });
+    const room = ensureWebRoom(s.human, w);
+    // 新副本: 先让 svr 的名册有它再回包。open 本身经 svr 转发, 回包到浏览器时紧跟着的 /api/wizard?role=<新 target> 就认得出它 ——
+    // 不然 svr 要等 daemon 下一次 30s 推送, 其间 pickRole 退回查看者本人, 右栏被带到登录人自己的页上。推不成 / 超时照常回包 (前端另有重取兜底)。
+    if (target && deps.pushFacts) await settleWithin(deps.pushFacts(), FACTS_PUSH_WAIT_MS);
+    reply(res, 200, { ok: true, room, ...(steward && !to ? { wizard: { uid: w.uid, name: w.name, target } } : {}) });
   };
 
   // ── 控制面: 签发 (guarded 由调用方包) ──

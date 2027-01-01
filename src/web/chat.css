@@ -11,23 +11,25 @@
   --faint: #626c7b;   /* 元信息 (时间 / 计数 / 脚注): 白底 ≈5.3:1, --them ≈4.8:1, --mine ≈4.6:1 —— 过 WCAG AA 4.5:1; 层级靠字号与字重, 不再靠把对比度压到 3:1 以下 */
   --line: #dedede;
   --them: #f4f4f4;    /* 别人说的话 —— 浅灰 */
-  /* CLI (工具调用 / 过程) 的通用底色: 浅米色。hover = 带透明度的一层, 展开 / 选中 = 更实一档; 行内 hover 再深一档 */
-  --cli-tint: #efe3cc;
-  --cli-hover: color-mix(in srgb, var(--cli-tint) 20%, transparent);
-  --cli-bg: color-mix(in srgb, var(--cli-tint) 32%, transparent);
-  --cli-row-hover: color-mix(in srgb, var(--cli-tint) 60%, transparent);
-  /* 提交 diff 弹层 (/api/diff): 增删行 / 行内字色从状态色推出, hunk 头走 CLI 米色 */
+  /* CLI (工具调用 / 过程) 的通用底色: 浅绿, 比当前视角的气泡 (--mine-bub) 再浅一点 (--mine-pale, 侧栏 chatitem 的选中底也是它)。
+     hover = 带透明度的一层, 展开 = 实底; 行内 hover 深到气泡那一档 */
+  --cli-tint: var(--mine-pale);
+  --cli-hover: color-mix(in srgb, var(--cli-tint) 60%, transparent);
+  --cli-bg: var(--cli-tint);
+  --cli-row-hover: var(--mine-bub);
+  /* 提交 diff 弹层 (/api/diff): 增删行 / 行内字色从状态色推出; hunk 头用中性浅灰 (CLI 底色已是浅绿, 会和增行混) */
   --diff-add-bg: color-mix(in srgb, var(--st-ok) 11%, #fff);
   --diff-add-ink: var(--st-ok);
   --diff-del-bg: color-mix(in srgb, var(--st-bad) 10%, #fff);
   --diff-del-ink: var(--st-bad);
-  --diff-hunk-bg: var(--cli-bg);
+  --diff-hunk-bg: var(--them);
   /* 「点这里收起」的光标: 上下两道箭头朝中间合拢 (白描边保证深浅底上都看得见); 不支持自定义光标时退回 zoom-out */
   --cur-fold: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 4l5 5 5-5M7 20l5-5 5 5M5 12h14' stroke='%23fff' stroke-width='4'/%3E%3Cpath d='M7 4l5 5 5-5M7 20l5-5 5 5M5 12h14' stroke='%23333' stroke-width='1.8'/%3E%3C/g%3E%3C/svg%3E") 12 12, zoom-out;
   --them-soft: #ebebeb;
   --them-line: #dcdcdc;
   --mine: #e7f4ec;       /* 当前视角说的话: 淡绿底 */
-  --mine-bub: #eef7f2;   /* 当前视角成员的消息气泡底: 比 --mine 再淡一点点 (--mine 仍给选中态 / 高亮按钮用, 不跟着淡) */
+  --mine-bub: #eef7f2;   /* 当前视角成员的消息气泡底: 比 --mine 再淡一点点 (--mine 仍给高亮按钮用, 不跟着淡) */
+  --mine-pale: color-mix(in srgb, var(--mine-bub) 60%, #fff);   /* 比气泡再浅一点: 工具调用区 (--cli-*) 与侧栏 chatitem 选中底共用 */
   --mine-soft: #d8ecdf;  /* 它内部还要再沉一档的块 (代码/结果/折叠头) */
   --mine-line: #bddcc8;
   --accent: #1a7f4b;  /* 主题色 (绿系): 名字的点、选中态、发送钮、自己的气泡描边 */
@@ -311,7 +313,7 @@ body.sb-dragging { cursor: col-resize; user-select: none }
   display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; overflow: hidden;
   padding: 8px 10px; border: 0; border-radius: 9px; background: transparent; cursor: pointer; touch-action: pan-y;
 }
-.ci.on { background: #e7f4ec }
+.ci.on { background: var(--mine-pale) }   /* 选中底 = 比当前视角气泡再浅一点的绿 (与工具调用区同一 token); 选中行 hover / 右滑深到气泡那一档 */
 /* --cy = 前两行 (头像那一条 flex 行) 的中线: 角标 / 树线 / 等待箭头都对它, 不对整行 50% —— 有第三行 (.has-l3) 时整行变高, 头像与这些标记不跟着下移。
    --l3h = 第三行占的高度 (行距 4px + 执行说明块 22px), 与下面 .ci .l3 / .ci-live 的尺寸一起改。 */
 .ci { position: relative; --av: 36px; --avh: 18px; --cy: 50% }
@@ -399,7 +401,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
   flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overflow-anchor: none;
   padding: 16px 20px 28px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
 }
-.thread-in { display: flex; flex-direction: column; gap: 14px; transition: opacity .16s ease }
+.thread-in { --thread-gap: 14px; display: flex; flex-direction: column; gap: var(--thread-gap); transition: opacity .16s ease }
 /* 切视图等回包: 旧正文压淡一点表示加载中 (不白屏), 新数据画好即去掉 class 淡回。 */
 .thread-in.switching { opacity: .45 }
 /* 按钮浮在 .thread 外一层 (thread-box), 不进滚动内容: 不碰 scrollHeight / 分页补历史的滚动保持。切到日程时 .thread[hidden], 整个盒子跟着收。 */
@@ -1194,10 +1196,6 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 @media (hover: hover) { .rv-go:hover { color: var(--accent); text-decoration: underline dotted } }
 .rv-go:active, .rv-go:focus-visible { color: var(--accent); text-decoration: underline dotted }
 .rv-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
-/* 视角切换: 左侧成员消息头上的 → (换成它的主视图) / 右侧当前 member 消息头上的 ← (切回); FLIP 动画在 JS 里 */
-.rv-pov { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: 999px; background: var(--card, transparent); color: var(--mute); font: 600 12px/1 inherit; cursor: pointer }
-@media (hover: hover) { .rv-pov:hover { color: var(--accent); border-color: var(--accent) } }
-.rv-pov:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 .rv-msg.wb .rv-hd time { color: var(--faint); font-variant-numeric: tabular-nums }
 .rv-st { display: inline-flex; align-items: center; max-width: min(100%, 28em); padding: 0 7px; border-radius: var(--r-chip); font-size: 11px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .rv-st.go { color: var(--st-go); background: var(--st-go-bg) }
@@ -1455,7 +1453,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .ci .pv { color: #898b8e }
 @media (hover: hover) {
   .ci:hover { background: #f4f4f4 }
-  .ci.on:hover { background: #d8ecdf }
+  .ci.on:hover { background: var(--mine-bub) }
 }
 /* 已完成勾子: 悬停行时右侧渐显 (由透明渐变到不透明的行底色, 更快到不透明) + 勾子, 点它把这条对话标记为已完成 / 取消已完成。
    宽度随图标数走 (顶层 = 置顶 + 完成, 嵌套行只有完成): 宽 = 固定的渐隐段 (padding-left) + 图标本身, 渐变停点写像素,
@@ -1469,10 +1467,10 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
   opacity: 0; pointer-events: none; transition: opacity .12s;
 }
 .ci-done:focus-within { opacity: 1 }
-.ci.on .ci-done { background: linear-gradient(to right, rgba(231, 244, 236, 0) 0, rgba(231, 244, 236, .78) 33px, #e7f4ec 64px) }
+.ci.on .ci-done { background: linear-gradient(to right, color-mix(in srgb, var(--mine-pale) 0%, transparent) 0, color-mix(in srgb, var(--mine-pale) 78%, transparent) 33px, var(--mine-pale) 64px) }
 @media (hover: hover) {
   .ci:hover .ci-done { opacity: 1 }
-  .ci.on:hover .ci-done { background: linear-gradient(to right, rgba(216, 236, 223, 0) 0, rgba(216, 236, 223, .78) 33px, #d8ecdf 64px) }
+  .ci.on:hover .ci-done { background: linear-gradient(to right, color-mix(in srgb, var(--mine-bub) 0%, transparent) 0, color-mix(in srgb, var(--mine-bub) 78%, transparent) 33px, var(--mine-bub) 64px) }
 }
 .ci .ci-fold { position: relative; z-index: 3 }
 .ci-done-ic {
@@ -1639,7 +1637,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .rv-inproc .px-live { margin-left: 4px; padding: 0 6px; border-radius: var(--r-chip); background: var(--st-go-bg); color: var(--st-go); font-size: var(--fs-meta) }
 .rv-inproc .px-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px }
 .rv-inproc .px-row { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 3px 8px 3px 6px; border-radius: 6px; cursor: pointer; transition: background-color .12s ease }
-@media (hover: hover) { .rv-inproc .px-row:hover { background: var(--them) } .rv-tproc.open .rv-inproc .px-row:hover, .rv-inproc.rv-rc .px-row:hover { background: var(--cli-row-hover) } }
+@media (hover: hover) { .rv-inproc .px-row:hover { background: var(--them) } .rv-tproc.open .rv-inproc .px-row:hover { background: var(--cli-row-hover) } }
 /* 类别 = 一枚按类着色的小圆点 (不占字宽, 宽度让给参数); 类别名在 title / aria-label */
 .rv-inproc .px-k { flex: none; width: 8px; height: 8px; margin: 0 4px; border-radius: 50%; background: var(--faint) }
 .rv-inproc .k-read .px-k { background: #64748b } .rv-inproc .k-search .px-k { background: #0e7490 } .rv-inproc .k-edit .px-k { background: #4f46e5 }
@@ -2025,18 +2023,18 @@ button.du-pill { cursor: pointer }
 }
 /* 触屏没有 hover: 已完成勾子仍用宽屏同款 (右缘渐隐底 + ✓), 平时不显示; 右滑该行 (chat.js 加 .swiped) 才露出来, 再点 ✓ 标记 / 取消已完成 */
 .ci.swiped { background: #f4f4f4 }
-.ci.on.swiped { background: #d8ecdf }
+.ci.on.swiped { background: var(--mine-bub) }
 /* 行高亮 (hover / 选中 / 滑动) 用 ::before 画在行内上下各缩 2px 的圆角底上: 相邻高亮块间留 4px 缝; 行盒本身无 margin / 无透明边、上下紧贴, tree 竖线 (含父项 stub -> 子项 own) 首尾无缝连续。 */
 .rv-list .ci { isolation: isolate }
 .app .rv-list .ci.ci { background: transparent }
 .rv-list .ci::before { content: ''; position: absolute; left: 0; right: 0; top: 2px; bottom: 2px; border-radius: 9px; background: transparent; pointer-events: none; z-index: -1 }
 .rv-list .ci-done { top: 2px; bottom: 2px }
-.app .rv-list .ci.on::before { background: #e7f4ec }
+.app .rv-list .ci.on::before { background: var(--mine-pale) }
 .app .rv-list .ci.swiped::before { background: #f4f4f4 }
-.app .rv-list .ci.on.swiped::before { background: #d8ecdf }
+.app .rv-list .ci.on.swiped::before { background: var(--mine-bub) }
 @media (hover: hover) {
   .app .rv-list .ci:hover::before { background: #f4f4f4 }
-  .app .rv-list .ci.on:hover::before { background: #d8ecdf }
+  .app .rv-list .ci.on:hover::before { background: var(--mine-bub) }
 }
 .ci.swiped .ci-done { opacity: 1 }
 .ci.swiped .ci-done-ic, .ci.swiped .ci-pin-ic { pointer-events: auto }
@@ -2498,8 +2496,13 @@ button.gs-src { cursor: pointer }
 .rv-tproc-bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 .rv-tproc-bar .rv-tpb-dg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .rv-tproc-bar .rv-och { flex: none; transition: transform .12s }
-/* 当前 member 的过程块 (一段一块, 与消息解耦): 上下留一点气, 不贴着气泡 */
-.rv-wproc { margin-top: 2px; margin-bottom: 2px }
+/* 过程块 (一段一块, 与消息解耦) 的触发条上下不留空隙: 块自己不要上下内边距, 负外边距吃掉消息列的行距 (--thread-gap), 块紧贴上下两条消息;
+   组合视图的高亮块 (.room-hl) 本来就是 -hl-py 外边距 + 相邻块首尾相接, 只去掉它的上下内边距 */
+.thread-in > .rv-tproc { padding-top: 0; padding-bottom: 0 }
+.thread-in > .rv-tproc:not(.room-hl) { margin-top: calc(-1 * var(--thread-gap)); margin-bottom: calc(-1 * var(--thread-gap)) }
+.thread-in > .rv-tproc:not(.room-hl) + .rv-tproc:not(.room-hl) { margin-top: 0 }   /* 两块相邻: 上一块的负下外边距已吃掉行距, 这块再吃就叠到上一块上 */
+.thread-in > .rv-msg:has(+ .rv-tproc:not(.room-hl)) { margin-bottom: 0 }   /* 时间轴的入消息 (.rv-msg 非 wb) 自带上下 10px 外边距: 贴着过程块的那一侧也去掉 */
+.thread-in > .rv-tproc:not(.room-hl) + .rv-msg { margin-top: 0 }
 .rv-tproc.open .rv-tproc-bar { color: var(--st-go) }
 .rv-tproc.open .rv-tproc-bar .rv-och { transform: rotate(90deg) }
 .rv-tproc.live:not(.open) .rv-tproc-bar { color: var(--mute) }
@@ -2507,16 +2510,11 @@ button.gs-src { cursor: pointer }
 .rv-tproc .rv-inproc { margin: 3px 0 0; max-width: 100%; padding: 2px 8px 4px; border: 0; border-radius: 0; background: none; cursor: var(--cur-fold) }   /* 清单两侧的留白 (连同块自己的左右内边距) = 点了收起 */
 .rv-tproc .rv-inproc .px-steps { cursor: auto }
 .rv-tproc .rv-inproc > .px-sum { display: none }   /* 触发条已写了摘要 (「N 段话」等), 展开后不再重复标题 */
-/* 气泡右下角的工具标记 (当前 member 的气泡 = 它的一次 chat_reply / chat_say …): 点开在气泡下方摊开这次调用的原文 */
-.rv-msg .rv-bub:has(> .rv-tcall), .rv-msg.wb .rv-bub:has(> .rv-tcall), .rv-msg .rv-quo:has(> .rv-tcall) { position: relative; padding-right: 30px }   /* 右侧留出标记的位置, 不压正文 */
-.rv-tcall { position: absolute; right: 7px; bottom: 6px; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--faint); cursor: pointer; opacity: .8 }
-@media (hover: hover) { .rv-tcall:hover { color: var(--ink); opacity: 1 } }
-.rv-tcall.on { color: var(--st-go); opacity: 1 }
-.rv-tcall:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
-.rv-msg.wb .rv-body:has(> .rv-inproc.rv-rc) { width: 100% }   /* 摊开原始调用时消息体撑满 (气泡仍贴自己那侧) */
-.rv-inproc.rv-rc > .px-sum { display: none }   /* 就一步, 不再写「1 步」 */
-.rv-msg .rv-inproc.rv-rc { align-self: stretch; width: 100%; box-sizing: border-box; margin: 8px 0 0; padding: 6px 12px 8px; border: 0; border-radius: 0; background: var(--cli-bg); text-align: left; cursor: var(--cur-fold) }   /* 原始调用面板: 与展开的过程块同一浅米色; 点内边距收起 */
-.rv-msg .rv-inproc.rv-rc .px-steps { cursor: auto }
+/* 左侧成员气泡右下角的 → (切到发送者的视角, chat.js povGo)。当前 member 自己的气泡不挂角标: 写下它的那次调用在它之前的过程块里。 */
+.rv-msg .rv-bub:has(> .rv-pov), .rv-msg.wb .rv-bub:has(> .rv-pov), .rv-msg .rv-quo:has(> .rv-pov) { position: relative; padding-right: 24px }   /* 右侧只留角标那一格 (右 5px + 16px + 与正文 3px), 不压正文 */
+.rv-pov { position: absolute; right: 5px; bottom: 5px; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--faint); cursor: pointer; opacity: .8 }
+@media (hover: hover) { .rv-pov:hover { color: var(--ink); opacity: 1 } }
+.rv-pov:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 /* 步骤行一律单行: 参数过长行内省略 (规则在 chat.css 的 .rv-inproc .px-tx / .px-tg), 全部记录视图不再另开折行 */
 /* wizard 视图的旧式 .rv-turn .steps 路径: 同一套 — 折叠态很淡, 展开后靠右、左留 >=16% */
 .thread-in .rv-turn .steps { width: fit-content; max-width: min(84%, 720px); margin-left: auto; box-sizing: border-box }

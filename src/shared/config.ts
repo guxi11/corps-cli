@@ -644,6 +644,9 @@ export const ConfigSchema = z.object({
       humanMaxReminds: z.number().int().min(0).default(3).describe("人名下的 duty (成员的 need / 点名人的 ask) 最多提醒几次: 首次过 groupMin 落一行, 之后按 backoff 翻倍间隔再落, 每行标「第 k 次」, 人 / 提问者说一句新话即重新计数; 只落 system 行、不唤醒谁; 0 = 不设上限"),
       humanCloseMin: z.number().int().min(0).default(1440).describe("人名下的 duty 到 humanMaxReminds 之后, 再过这么多分钟仍无任何新活动就自动收账 (daemon 写 canceled, 唤醒提问的成员让它改派 / 重问 / 自己做完), 并在原 room 记一行; 这是「问了一个不理的人」那条永远开着的账的出口; 0 = 不自动收"),
       zombieMin: z.number().int().min(0).default(1440).describe("成员名下 duty 空闲超过这么多分钟仍没有任何活动: 除普通 group 外再落一行「疑似僵尸账」(sys overdue-zombie@<uid>, 不唤醒, 按同间隔重复, 不再永久静默), 提示用 room_duty_cancel / corps rooms gc 收掉; 0 = 关"),
+      resumeMin: z.number().int().min(0).default(2).describe("处理人会话停在 CLI 报错上 (transcript 最新一条是报错行) 多少分钟后处置: 可重试的 (连接断 / 过载 / 5xx) 落一条 stall-resume trigger 叫它 continue 接着干; 额度 / 限流 / 登录失效 / 认不出的不再催 (轮末提醒也不贴), 落一行「停住了」让人看见; 报错行不计会话活动; 0 = 关 (老行为)"),
+      resumeMax: z.number().int().min(0).default(2).describe("同一条 duty 自上一条非 progress 实质行以来最多自动续跑几次 (每次报错至多一次; 与 overdue-remind 共用 maxReminds 计数, 用完落回常规提醒); 0 = 不自动续跑"),
+      hungToolMin: z.number().int().min(0).default(60).describe("处理人判忙且工具调用悬着 (不在审批卡 / 确认框上)、transcript 连续这么多分钟没有新记录: 落一行「疑似挂死」(sys overdue-hung@<uid>, 不唤醒、不打断, 按那段静默去重); 0 = 关"),
     }).default({}).describe("duty 逾期两级提醒 + 僵尸账升级 + 人名下到顶自动收账 (每次看门狗间隔现读)"),
     monitorFallback: z.object({
       reactMin: z.number().min(0).default(1).describe("人话交给 perceptron 后多少分钟还没判决: 换新它的 pane (下一次唤醒 --resume 重拿工具表) 并补投一条 trigger 叫它重判; 0 = 关这一级"),

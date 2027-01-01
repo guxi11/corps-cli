@@ -48,7 +48,7 @@ import type { TurnFrom } from "./detail.js";
 import { errText } from "./last-response.js";
 import { baseOfKey, displayName, createdAck, windowLabel, withTagHeader, withLinkedTagHeader, parseTagHeader } from "../shared/session-label.js";
 import { splitMarkdown } from "../shared/md-chunk.js";
-import { lastRecordMs, lastModel, lastUserTurn } from "./peers.js";
+import { lastRecordMs, lastModel, lastUserTurn, sessionStall } from "./peers.js";
 
 import { readCwdFromJsonl, findJsonlBySid, liveSessionForCwd, resolveSession, stripPrincipalPrefix, cleanUserText, type RenderItem, TAG_HEADER_BUDGET, startMirrorTail } from "./session/transcript.js";
 import { type DispatchGuard, type PaneSnapshot, parsePaneList, toolUseSig, RECENT_SIGS_MAX, capturePaneTail, PANE_PREAMBLE_ROWS, extractPaneAssistantTail, detectModalPicker, readPaneInput, pressModalIndex, unattachedVerdict, paneLiveness, paneIdentityOf, registeredPidUnder, resumeTranscriptMissing, probePane as realProbePane, retireShellPane, codexPaneForTranscript, psSnap } from "./session/pane-io.js";
@@ -1799,6 +1799,11 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
       const jsonl = jsonlOf(target);
       if (!jsonl) return 0;
       try { return lastRecordMs(jsonl); } catch { return 0; }
+    },
+    stallOf: (target) => {
+      const jsonl = jsonlOf(target);
+      if (!jsonl) return undefined;
+      try { return sessionStall(jsonl); } catch { return undefined; }
     },
     ...createReaper(table, { ...deps, seenAt, transcriptActiveAt, spawningPanes, detach, paneSnapshot, putDownPane, allTargets, paneOf }),
     usageOnPane: async (target) => {

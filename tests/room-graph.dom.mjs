@@ -3487,7 +3487,7 @@ try {
     assert.deepEqual(fake.tags, [G], "room 列表只剩真实消息所在的 G: " + JSON.stringify(fake));
     await pgS3.close();
 
-    // e3) 改名系统行: 去掉 `[corps]` 头, 主文只说「改名为「新名」」, 旧名 (长摘要) 进下面的灰框; 其余系统行只去头
+    // e3) 改名系统行: 去掉 `[corps]` 头, 只说「改名为「新名」」, 不带旧名 (无灰框); 其余系统行只去头
     const corpsm = (id, i, text) => ({ ...sysm(id, G, i, text), author: { kind: "system", id: "corps" }, authorName: "corps" });
     globalThis.__wizMsgs = [
       nm("rn0.1", G, msgs[0], 9, "G 话"),
@@ -3506,10 +3506,9 @@ try {
       return { cls: e.className, main: e.querySelector(":scope > span").textContent.replace(/ · 群G$/, ""), ctx: c ? c.textContent : null, ctxBg: c ? getComputedStyle(c).backgroundColor : null, ctxTop: c ? c.getBoundingClientRect().top : 0, mainBottom: e.querySelector(":scope > span").getBoundingClientRect().bottom };
     }));
     assert.equal(rn[0].main, "✏️ 改名为「侧栏 idle 改灰点」", "改名行主文只说新名 (按最后一个 → 切), 不带 [corps]: " + JSON.stringify(rn[0]));
-    assert.equal(rn[0].ctx, "原名：背景: 人在帖子里问 a → b 的事", "旧名进灰框: " + JSON.stringify(rn[0]));
-    assert.ok(/\brename\b/.test(rn[0].cls) && rn[0].ctxBg !== "rgba(0, 0, 0, 0)" && rn[0].ctxTop >= rn[0].mainBottom - 1, "灰框有底色、在主文下面: " + JSON.stringify(rn[0]));
+    assert.ok(/\brename\b/.test(rn[0].cls) && rn[0].ctx === null, "改名行带 rename 类、不带原名灰框: " + JSON.stringify(rn[0]));
     assert.deepEqual([rn[1].main, rn[1].ctx], ["✏️ 改名为「新起的名」", null], "原来无名: 不画灰框: " + JSON.stringify(rn[1]));
-    assert.deepEqual([rn[2].main, rn[2].ctx], ["✏️ 清掉了 room 名", "原名：旧名"], "清名: " + JSON.stringify(rn[2]));
+    assert.deepEqual([rn[2].main, rn[2].ctx], ["✏️ 清掉了 room 名", null], "清名: 也不带原名: " + JSON.stringify(rn[2]));
     assert.deepEqual([rn[3].main, rn[3].ctx, /rename/.test(rn[3].cls)], ["会话已结束", null, false], "其余系统行只去 [corps] 头: " + JSON.stringify(rn[3]));
     // 改名后 room 显示名 = 新名: 跨 room 视图行尾的「 · room 名」与主文重复, 不挂; 其余行照挂
     const rn5 = await pgS4.evaluate(() => ["rn5.1", "rn4.1"].map((id) => document.querySelector('#thread-in .rv-sys[data-id="' + id + '"] > span').textContent));

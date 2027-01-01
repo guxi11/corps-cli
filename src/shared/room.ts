@@ -218,7 +218,8 @@ export interface MsgRow extends OpBase {
   redo?: string;
   /** 引用转发 (forward-not-summarize P1): 这一行转发了哪几条已有的行 (消息 id, 可跨 room)。只存引用、不复制正文;
    *  IM 出站时 daemon 先把被转那条确定性截取发出去 (同一个绑定 room 里人已看过的改成引用块), 再发本行正文 (增量)。
-   *  谁能转什么由调用方在 judge 之前用 judgeForward 核过 (跨 room), judge 只原样落行。读侧容忍缺省 (老行没有)。 */
+   *  派活行 (ask / task) 也能带: 把冲派活方说的原话原样交给执行者 —— 它被唤醒时 daemon 把被转那几条全文展开进注入文本 (它多半不是源 room 成员)。
+   *  谁能转什么由调用方在 judge 之前用 judgeForward / judgeDispatchForward 核过 (跨 room), judge 只原样落行。读侧容忍缺省 (老行没有)。 */
   forward?: string[];
   /** 老账本行带的 plan 关联 (plan 记录已退役); 现只有 plan_create 的 requestId 写在这里 (幂等键, 重放认批)。 */
   planId?: string;
@@ -810,7 +811,7 @@ export interface Draft {
   planId?: string;
   /** 见 MsgRow.redo (只对 ask / task; 引用的是否已关由调用方在 judge 之前核, judge 只原样落行)。 */
   redo?: string;
-  /** 见 MsgRow.forward (只对 wizard 的 reply / say; 调用方先过 judgeForward)。 */
+  /** 见 MsgRow.forward (只对 wizard 的 reply / say / ask / task; 调用方先过 judgeForward / judgeDispatchForward)。 */
   forward?: string[];
   files?: FileRef[];
   /** 见 MsgRow.via。 */
@@ -931,9 +932,10 @@ export const wakesInWindow = (s: RoomState, now: number, windowMs = WAKE_WINDOW_
 const resolveStatus = (d: Draft, holdsAny: boolean): ReplyStatus | undefined =>
   d.statusGiven && d.status ? d.status : holdsAny ? (d.text.trim() || forwardOf(d).length ? "done" : "passed") : undefined;
 
-/** 这份草稿真正落行的转发引用: 只认 wizard 的 reply / say (人话 / daemon / 派活不转发)。 */
+/** 这份草稿真正落行的转发引用: 只认 wizard 的 reply / say (往上转交代) 与 ask / task (派活往下转原话); 人话 / daemon 行不转发。 */
+const FORWARDING: ReadonlySet<MsgKind> = new Set(["reply", "say", "ask", "task"]);
 const forwardOf = (d: Pick<Draft, "author" | "kind" | "forward">): string[] =>
-  d.author.kind === "wizard" && (d.kind === "reply" || d.kind === "say") ? [...new Set(d.forward ?? [])] : [];
+  d.author.kind === "wizard" && FORWARDING.has(d.kind) ? [...new Set(d.forward ?? [])] : [];
 
 /** 追问 / 补充行本身不开账: 处理人把交代回在它上面时, 认回它所跟的那条账 —— 沿 re 链上溯到第一条开过账的行,
  *  是自己名下且还开着的才认 (开在别人名下的行, 如对人的 need, 回它说的是那件事, 到此为止); 通向不止一条 = 有歧义, 不认。不认回就成了「活干完了, 账永远开着」(need → 提问者回一句 → done 回在那句上)。 */
