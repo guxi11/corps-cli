@@ -8,6 +8,8 @@
 
 - `approval.ts` builds the button card, parks an HTTP request via `pending.ts`, and resolves it on the registry's card action (`makeApprovalActionHandler`). Three click outcomes: `allow` / `allow_window` (auto-allow N min for that session) / `deny`. `session-cache.ts` short-circuits repeats.
 
+- **审批中转 (多部署阶段 2 步骤 7, `daemon/node-card.ts` · 纯规则 `shared/node-card.ts` · 契约 [multi-deploy-cochannel.md](../../design/multi-deploy-cochannel.md) 附录 A.7)**: 没配 bot 的节点, `index.ts` 的 cardPort 是 `cardPortWithRelay` —— 发卡 / 文本 / 可达走链路交中枢, 经中枢转来的点击 (`handle.data.relayClick`) 的改卡 / 就地回话也走链路; approval.ts 本身不知道卡走了哪条路。中枢侧转发卡 id 是 `nr-<nodeId>-<原 id>`, `onCardAction` 见到它只交给 `hubCards.click` (闸只认 `nodes.json` 的主人本人), 本机三路处理器不碰。
+
 ## Steward hand-brake
 
 - **Steward hand-brake** (`approval.ts` / `steward-guard.ts`): triggered by role (`isStewardTarget`: the chat's bound steward, else its default session), ahead of every approval path — it may not edit files or open subagents, and caps its own look-commands per turn at `chatPolicy.<chat>.stewardBudget` (reading code — Read/Grep/Glob and read-only shell commands — passes free; the deny reason points at `spawn` / `chat_ask`). A new group's onboarding guide has no tool surface at all (`onboarding.ts` `guideRefusal`) except `chat_reply` / `chat_say` / `onboard_bind`.

@@ -2,6 +2,7 @@ import type { DriverFactsOf } from "./headless-ports.js";
 import type { ClearAttempt } from "../handoff.js";
 import type { CardAction, ReplyHandle } from "../../shared/transport.js";
 import type { TransportRegistry } from "../transports.js";
+import type { CardPort } from "../card-port.js";
 import type { Logger } from "pino";
 import type { Config } from "../../shared/config.js";
 import { type CliBackendName } from "../../shared/cli-backends.js";
@@ -42,6 +43,8 @@ export interface MirrorDeps {
   /** 传输入口 (registry)。聊天出站一律走 `send` / `sendCard` (chat-gate 中间件: footer / 分页每页头尾 / 空消息 gate / 记账 / 等重连), 不直调传输的 send;
    *  `of(room)` 只用来取占位气泡 / 改卡这些「改一条已发出的东西」的能力。 */
   transports: Pick<TransportRegistry, "of" | "byId" | "send" | "sendCard">;
+  /** 计划 / askq / picker 卡的出入口; 缺省 = 经 transports。节点没配 bot 时由 index.ts 换成经中枢转的 (daemon/node-card.ts)。 */
+  cards?: CardPort;
   store: MirrorStore;
   /** 轮终事件 (非 soft turn_end, 同 target 同轮一次): room 侧据此 hub.onIdle (wiring C)。 */
   onTurnEnd?: (target: string) => void;

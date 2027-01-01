@@ -7,7 +7,7 @@ import { loadOrCreateSvrToken } from "../shared/svr-token.js";
 import { DAEMON_TOKEN_FILE, DAEMON_TOKEN_HEADER } from "../shared/daemon-token.js";
 import { homedir } from "node:os";
 import { TIERS, tiersForBackend, loadConfig, webCfgOf, type TierName } from "../shared/config.js";
-import { migrateHome } from "../shared/home.js";
+import { ENV, envOf, migrateHome } from "../shared/home.js";
 import { makeLogger } from "../shared/log.js";
 import { memAvailableMb, memShortfall } from "../shared/mem-guard.js";
 import { clipLine, createLimiter, createSerial, sleep, truncate } from "../shared/std.js";
@@ -87,6 +87,8 @@ import { isWebRoom, parseWebRoom, webShownTitle } from "../shared/web-room.js";
 import { createWebChat, receiptFor, type WebChat } from "./web-chat.js";
 import { createNodeAttach } from "./node-attach.js";
 import { createNodeLinkClient } from "./node-link-client.js";
+import { captureCardPort, cardPortWithRelay, createHubCards, createNodeCards } from "./node-card.js";
+import { hasOwnBot } from "../shared/node-card.js";
 import { createHubSeat, createNodeSeat, readNodeSeats } from "./node-seat.js";
 import { createHubFeed, type HubFeed } from "./node-feed.js";
 import { liteState } from "./room-archive.js";
@@ -502,8 +504,8 @@ const main = async (): Promise<void> => {
     const o = { log: log.child({ mod: acct.kind }), inboxDir, account };
     registry.register(acct.kind === "feishu" ? createFeishuTransport({ ...o, cfg: acct, seenFile: feishuSeenFile(account) }) : createSlackTransport({ ...o, cfg: acct }));
   }
-  /** 卡片出入口 (发卡 / 改卡 / 回话 / 可达): approval / ask / mirror 共用, 经 registry 选传输。 */
-  const cardPort = cardPortOfRegistry(registry);
+  /** 本机 registry 的卡片出入口 (中枢转发节点的卡也用它)。approval / ask / mirror 用的 cardPort 在节点链路客户端建好之后才定 (见 nodeLink 处)。 */
+  const registryCards = cardPortOfRegistry(registry);
   /** 入站句柄属于企微 (或没带句柄 = 老调用方, 按企微帧处理)。room 账本的「流式占位气泡」(frame 记表 + 第一条 re 它的 reply 覆盖) 是企微 stream 窗口的玩法,
    *  别的传输没有这套 —— 它们的人话不挂气泡行, 答复照常发; 只在传输有「正在输入」之类的占位能力时亮一下。 */
   const isWecomHandle = (h?: ReplyHandle): boolean => !h || (h.transport === "wecom" && !isNamedWecom(h));
@@ -588,6 +590,7 @@ const main = async (): Promise<void> => {
     seatsOf: (nodeId) => hubSeat?.seatsOf(nodeId) ?? [],
     feed: () => hubFeed,
     write: () => hubWrite?.write,
+    cards: () => hubCards,
   });
   // 节点侧链路客户端 (阶段 2): 有 <stateDir>/node-link.json (corps attach 写) 就外拨中枢 svr; 没有 = off, 什么都不做。
   const nodeLink = createNodeLinkClient({ cfg: () => cfg, log: log.child({ mod: "node-link" }), version: packageVersion(), helloCursors: (hubId) => nodeDownlink?.cursors(hubId) ?? {} });
@@ -595,12 +598,26 @@ const main = async (): Promise<void> => {
   const nodeUplink = createUplink({ link: nodeLink, outbox: openOutbox(cfg.daemon.stateDir, log.child({ mod: "node-link" })), log: log.child({ mod: "node-link" }),
     hubIdOf: () => readNodeLink(cfg.daemon.stateDir)?.conf.hubId });
   nodeUplink.start();
+  // 审批中转 (步骤 7): 节点没配 bot 且接着中枢 = 卡经链路交中枢 bot 发到主人单聊, 点击经 card.pull 回来; 否则原样走本机 registry。
+  // 点击处理器 (onCardAction) 在下面才建, 这里给取值函数。
+  let onCardActionRef: ((a: CardAction) => Promise<void>) | undefined;
+  const nodeCards = createNodeCards({ link: nodeLink, act: () => onCardActionRef, log: log.child({ mod: "node-link" }) });
+  /** 卡片出入口 (发卡 / 改卡 / 回话 / 可达): approval / ask / mirror 共用。 */
+  const cardPort = cardPortWithRelay(registryCards, nodeCards.port, () => !hasOwnBot(cfg) && nodeLink.status().state !== "off");
+  // 中枢侧: 节点转来的卡发到节点主人的单聊 (主人按 nodes.json), 转发卡的点击由它截走、过闸、转给节点。
+  // 同机实测 (临时中枢没有真 IM): 设了 DEV_CARD_CAPTURE 就把转发卡记进文件, 点击由 POST /node/dev/card-click 注入。线上不设。
+  const devCardCapture = envOf(ENV.DEV_CARD_CAPTURE);
+  const hubCards = createHubCards({
+    cards: devCardCapture ? captureCardPort(devCardCapture) : registryCards, cfg, log: log.child({ mod: "nodes" }),
+    nodeOf: (nodeId) => { const n = nodeAttach.nodes().find((x) => x.nodeId === nodeId && x.revokedAt === undefined); return n ? { owner: n.owner, label: n.label } : undefined; },
+    linked: (nodeId) => nodeAttach.statusView().links.some((l) => l.nodeId === nodeId),
+  });
   /** 上行 write 的 HTTP 调用方还在等回答的 idem (15s 内): 回答交给它; 不在这里 (已回 202 / 节点重启过) 的失败由 room 块里的监听叫醒作者。 */
   const uplinkAwaited = new Set<string>();
   /** 上行失败提醒没落下的次数 (作者没有可写的本地 room 等): 进 /status 的 nodeLink.uplink.noticeDropped。 */
   const uplinkNotice = { dropped: 0 };
   /** `/status` 的节点两段: nodeLink = 本机作为节点外拨的状态, nodes = 本机作为中枢的登记数与在线链路 (svr 报来的)。 */
-  const nodeStatus = (): Record<string, unknown> => ({ nodeLink: { ...nodeLink.status(), ...(nodeDownlink ? { downlink: nodeDownlink.status() } : {}), uplink: { ...nodeUplink.status(), ...(uplinkNotice.dropped ? { noticeDropped: uplinkNotice.dropped } : {}) } }, nodes: { ...nodeAttach.statusView(), ...(hubFeed ? { pulling: hubFeed.waiting(), ...(hubFeed.oversize() ? { oversizeOps: hubFeed.oversize() } : {}) } : {}) } });
+  const nodeStatus = (): Record<string, unknown> => ({ nodeLink: { ...nodeLink.status(), ...(nodeDownlink ? { downlink: nodeDownlink.status() } : {}), uplink: { ...nodeUplink.status(), ...(uplinkNotice.dropped ? { noticeDropped: uplinkNotice.dropped } : {}) }, cards: nodeCards.status() }, nodes: { ...nodeAttach.statusView(), cards: hubCards.status(), ...(hubFeed ? { pulling: hubFeed.waiting(), ...(hubFeed.oversize() ? { oversizeOps: hubFeed.oversize() } : {}) } : {}) } });
   let roomIdsOf: (() => string[]) | undefined;
   let rememberBubble: ((msgid: string, frame: unknown, expires: number) => void) | undefined;
   /** 落行后给人话挂一张持句柄的占位卡 (room 块里回填; 见 heldWindowOf)。 */
@@ -633,7 +650,7 @@ const main = async (): Promise<void> => {
   /** 引导在途状态 (onboarding.json): inbound 与 /onboarding/bind 共用这一份, 不各读各的盘。 */
   const onboarding = loadOnboardingStore(cfg);
 
-  const bridge = startMirror({ cfg, log: log.child({ mod: "mirror" }), transports: registry, store: mirrorStore, identityWorkspace: (t) => identityWorkspaceOf(wizardStore(), t), isGuide: (t) => isGuideManifestation(wizardStore()?.get(t)),
+  const bridge = startMirror({ cfg, log: log.child({ mod: "mirror" }), transports: registry, cards: cardPort, store: mirrorStore, identityWorkspace: (t) => identityWorkspaceOf(wizardStore(), t), isGuide: (t) => isGuideManifestation(wizardStore()?.get(t)),
     identity: { birthTokenOf: (t) => wizardStore()?.get(t)?.birthToken, manifestationOf: (name, base) => manifestationOf(wizardStore(), name, base), has: (t) => !!wizardStore()?.get(t), targets: () => wizardStore()?.all().map((w) => w.target) ?? [], targetOfName: (n) => wizardStore()?.byName(n)?.target },
     approvalFlows: { hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow },
     roomOfHash: (h) => roomOfHashHook(h),
@@ -819,12 +836,16 @@ const main = async (): Promise<void> => {
   // 返回 promise = 三路都收口 (失败已各自记日志, 不外抛): 飞书靠它判断「没人要改卡」好早点回空响应; 企微 / 微信 / Slack 忽略返回值, 行为不变。
   const onCardAction = (a: CardAction): Promise<void> => {
     log.info({ mod: "transport", transport: a.transport, ...(a.account ? { account: a.account } : {}), card: a.card, key: a.key, actor: a.actor }, "card action");
+    // 中枢: 节点转来的卡 (id `nr-<nodeId>-…`) 的点击只归节点, 本机三路处理器不碰 (它们的 pending 里没有这张卡)。
+    if (hubCards.owns(a)) return hubCards.click(a).catch((e: unknown) => log.warn({ mod: "nodes", err: errText(e) }, "relay card click failed"));
     return Promise.all([
       approvalAction(a).catch((e: unknown) => log.warn({ mod: "approval", err: errText(e) }, "card action handler failed")),
       askAction(a).catch((e: unknown) => log.warn({ mod: "ask", err: errText(e) }, "ask action handler failed")),
       bridge.onCardAction(a).catch((e: unknown) => log.warn({ mod: "mirror", err: errText(e), key: a.key }, "mirror card action failed")),
     ]).then(() => undefined);
   };
+  onCardActionRef = onCardAction;
+  nodeCards.start();
   const onWecomFatal = detachOnFatal(registry, log.child({ mod: "wecom" }));
   const inboundSink: InboundSink = {
     message: (l) => inboundPort.message(l),
@@ -923,6 +944,14 @@ const main = async (): Promise<void> => {
   http.register("POST /claim/reset", guarded(makeClaimResetHandler({ guard: claims })));
   // 节点接入 (/node/*): 只在控制面 socket (视图口不挂, 410), 一律要 daemon token —— svr / corps CLI 调。
   for (const [key, handler] of Object.entries(nodeAttach.routes)) http.register(key, guarded(handler));
+  // 同机实测: 伪造一次 IM 点击 {card, key, actor, selections?}, 走与真点击同一条 onCardAction (转发卡 → 中枢点击闸)。只在设了 DEV_CARD_CAPTURE 时注册。
+  if (devCardCapture) http.register("POST /node/dev/card-click", guarded(async (req, res) => {
+    const b = (await readBody(req).catch(() => undefined)) as Record<string, unknown> | undefined;
+    if (!b || typeof b.card !== "string" || typeof b.key !== "string" || typeof b.actor !== "string") { json(res, 400, { ok: false, reason: "要 {card, key, actor}" }); return; }
+    const a: CardAction = { transport: "wecom", card: b.card, key: b.key, actor: b.actor, selections: Array.isArray(b.selections) ? (b.selections as CardAction["selections"]) : [], at: Date.now(), addr: { kind: "direct", chat: b.actor }, handle: { transport: "wecom", data: {} } };
+    await onCardAction(a);
+    json(res, 200, { ok: true });
+  }));
   // 节点侧: `corps detach` 经这里先通知中枢 (链路通着时) 再删本地链接与钥匙; `corps attach` 写完配置后点一下 /node/link/poll 立即外拨。
   // detach 之后上行队列一并清掉 (换中枢 attach 后不该把旧队列发给新中枢); 清掉的 write 各叫醒作者一次 (room 块里的监听)。
   http.register("POST /node/detach", guarded(async (_req, res) => {
@@ -6935,6 +6964,7 @@ const main = async (): Promise<void> => {
 
   let shuttingDown = false;
   const shutdown = async (signal: string): Promise<void> => {
+    nodeCards.stop();
     nodeLink.stop();
     nodeDownlink?.stop();
     if (shuttingDown) return;
