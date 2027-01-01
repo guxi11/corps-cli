@@ -1163,17 +1163,23 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .rv-msg.wb .rv-au, .rv-msg.wb .rv-au.human, .rv-msg.wb .rv-au.daemon { font-size: 13px; font-weight: 600; color: var(--ink) }
 .rv-msg.wb .rv-to { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 4px; color: var(--faint); min-width: 0; overflow-wrap: anywhere }
 .rv-msg.wb.me .rv-to { flex-direction: row-reverse }
-.rv-msg.wb .rv-arw { order: -1; display: inline-flex; align-items: center; gap: 0 3px }
+.rv-msg.wb .rv-arw { order: -1 }
 .rv-msg.wb .rv-arw::before { content: '→' }
 /* 当前成员自己的话整行靠右: 镜像 (target ← sender), 箭头仍贴着发送人 */
-.rv-msg.wb.me .rv-arw { order: 0; flex-direction: row-reverse }
+.rv-msg.wb.me .rv-arw { order: 0 }
 .rv-msg.wb.me .rv-arw::before { content: '←' }
 .rv-msg.wb .rv-to .rv-tag { color: var(--mute) }
-/* 去向 = 一枚「箭头 + target」, 同一个颜色、同一个可点区 (点了打开那个 dm / room): 群 = 群名的暗金, dm = 对方名字的墨灰; hover 整枚一起变色 */
-.rv-go { display: inline-flex; align-items: center; gap: 0 3px; cursor: pointer; border-radius: 4px; color: var(--mute); white-space: nowrap }
+/* 去向 = 一枚「箭头 + target」, 同一个颜色、同一个可点区 (点了打开那个 dm / room): 群 = 群名的暗金, dm = 对方名字的墨灰。
+   整枚是一个行内元素, 箭头是它自己的 ::before (右侧镜像时换成 ::after, 排在 target 后面), 所以颜色 / 下划线 / 光标落在元素上就同时盖住箭头与名字 */
+.rv-go { display: inline; cursor: pointer; border-radius: 4px; color: var(--mute); white-space: nowrap; text-underline-offset: 3px }
 .rv-go.rv-via { color: var(--chat) }
+/* 箭头与名字之间用细空格 (在 content 里) 而不是 margin: 下划线连成一条, 不在中间断开 */
+.rv-msg.wb .rv-arw.rv-go::before, .rv-msg .rv-arr.rv-go::before { content: '→\2009' }
+.rv-msg.wb.me .rv-arw.rv-go::before, .rv-msg.me .rv-arr.rv-go::before { content: none }
+.rv-msg.wb.me .rv-arw.rv-go::after, .rv-msg.me .rv-arr.rv-go::after { content: '\2009←' }
 .rv-go .rv-tgt { font-weight: 600 }
-@media (hover: hover) { .rv-go:hover { color: var(--accent) } .rv-go:hover .rv-tgt { text-decoration: underline dotted; text-underline-offset: 3px } }
+@media (hover: hover) { .rv-go:hover { color: var(--accent); text-decoration: underline dotted } }
+.rv-go:active, .rv-go:focus-visible { color: var(--accent); text-decoration: underline dotted }
 .rv-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 /* 视角切换: 左侧成员消息头上的 → (换成它的主视图) / 右侧当前 member 消息头上的 ← (切回); FLIP 动画在 JS 里 */
 .rv-pov { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: 999px; background: var(--card, transparent); color: var(--mute); font: 600 12px/1 inherit; cursor: pointer }
@@ -2298,7 +2304,6 @@ button.gs-src { cursor: pointer }
 .rv-arr::before { content: '→' }
 .rv-msg.me > .rv-mh, .rv-msg.me .rv-spk > .rv-mh { flex-direction: row-reverse }
 .rv-msg.me .rv-path { flex-direction: row-reverse }
-.rv-msg.me .rv-arr.rv-go { flex-direction: row-reverse }
 .rv-msg.me .rv-arr::before { content: '←' }
 .rv-msg.me .rv-rawbtn { margin-left: 0 }
 .rv-au { font-weight: 600; color: var(--ink); cursor: pointer }
