@@ -18,6 +18,7 @@ import { canonicalDir } from "../shared/instance-id.js";
 import { forwardWeb, isMeRoute, isWebRoute } from "./web-forward.js";
 import { createSvrAuthn } from "./view-auth.js";
 import { createNodeLink } from "./node-link.js";
+import { compileAllowFrom } from "../shared/node-link.js";
 import { loadConfig } from "../shared/config.js";
 import { FACTS_TTL_MS, type SvrArgs, type SvrHandler, type SvrState } from "./runtime.js";
 
@@ -85,17 +86,23 @@ const isDetailRecord = (v: unknown): v is DetailRecord => {
   return true;
 };
 
-/** svr.nodeLink.allowRemote 现读 (5s 缓存): 热配置, 改了不用重启 svr。读不到配置 = 缺省 false (只收本机)。 */
-const allowRemoteReader = (): (() => boolean) => {
+/** svr.nodeLink 来源闸配置现读 (5s 缓存): 热配置, 改了不用重启 svr。读不到配置 = 缺省 (只收本机)。
+ *  allowFrom 的坏条目每个只 warn 一次 (每一代模块)。 */
+const nodeGateReader = (log: Logger): { allowRemote: () => boolean; allowFrom: () => readonly string[] } => {
   let at = 0;
-  let v = false;
-  return () => {
+  let v: { allowRemote: boolean; allowFrom: readonly string[] } = { allowRemote: false, allowFrom: [] };
+  const warned = new Set<string>();
+  const read = () => {
     if (Date.now() - at > 5_000) {
       at = Date.now();
-      try { v = loadConfig().config.svr.nodeLink.allowRemote; } catch { v = false; }
+      try { v = loadConfig().config.svr.nodeLink; } catch { v = { allowRemote: false, allowFrom: [] }; }
+      const bad = compileAllowFrom(v.allowFrom).bad.filter((x) => !warned.has(x));
+      bad.forEach((x) => warned.add(x));
+      if (bad.length) log.warn({ bad }, "svr.nodeLink.allowFrom: ignoring malformed CIDR entries");
     }
     return v;
   };
+  return { allowRemote: () => read().allowRemote, allowFrom: () => read().allowFrom };
 };
 
 export const createApp = ({ args, log, token, state }: AppDeps): SvrHandler => {
@@ -140,7 +147,8 @@ export const createApp = ({ args, log, token, state }: AppDeps): SvrHandler => {
   // 节点链路 (WS 升级 + redeem 转发); 跨代状态在 state.bag。
   // 旧 supervisor (升级前那一版, 还没重启) 给的 state 没有 bag: 就地补一个 —— 否则 createApp 抛错, 热载会一直停在上一代。
   const bag = state.bag ?? ((state as { bag?: Map<string, unknown> }).bag = new Map());
-  const nodeLink = createNodeLink({ log: log.child({ mod: "node-link" }), bag, daemonSock: expandHome(args.daemonSock), allowRemote: allowRemoteReader() });
+  const nodeLog = log.child({ mod: "node-link" });
+  const nodeLink = createNodeLink({ log: nodeLog, bag, daemonSock: expandHome(args.daemonSock), ...nodeGateReader(nodeLog) });
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host || "localhost"}`);

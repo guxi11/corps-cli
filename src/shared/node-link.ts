@@ -1,8 +1,9 @@
 // 节点 ↔ 中枢链路协议 v1 的纯规则 (docs/design/multi-deploy-cochannel.md 附录 A): 握手头、签名规范串、拒连判定、
 // 帧解析、关闭码、重连退避。无 IO —— svr 一侧 (src/svr/node-link.ts) 管 socket, 节点一侧 (src/daemon/node-link-client.ts) 管外拨。
 //
-// ⚠ 明文 WS: v1 只在同机 / 受信网络验证 (svr 缺省只收 loopback 来源, 见 svr.nodeLink.allowRemote); 跨机前必须加 TLS (§8.7-1)。
+// ⚠ 明文 WS: svr 缺省只收 loopback 来源; 跨机只放 svr.nodeLink.allowFrom 里的 tailnet (WireGuard) 地址, 加密交给隧道 (附录 A.5)。
 // 握手签名防的是「冒充节点」与「重放握手」, 不防窃听 —— 连接建立后的帧不逐帧签名, 明文链路上任何人都看得见、改得了。
+import { BlockList, isIP } from "node:net";
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from "node:crypto";
 import { header, headerFrom } from "./brand-ids.js";
 import { isLoopback } from "./web-auth.js";
@@ -17,6 +18,10 @@ export const MAX_FRAME = 1024 * 1024;
 export const PING_SEC = 25;
 /** 同一 (来源地址, nodeId) 每分钟最多握手几次 (超了 rate-limited)。 */
 export const HANDSHAKES_PER_MIN = 10;
+/** 同一来源地址一分钟内最多握手几个不同的 nodeId (超了 rate-limited): 挡「拿一串没登记的 id 轮着刷 daemon 查钥」。 */
+export const NODE_IDS_PER_MIN = 5;
+/** daemon 答过 unknown-node 的 id 在 svr 记多久 (期间直接 unknown-node, 不再问 daemon); 经 svr 兑换成功即清。 */
+export const UNKNOWN_TTL_MS = 5 * 60_000;
 
 /** 握手头的后缀 (写侧 `x-corps-<后缀>`, 读侧两代都认)。 */
 export const H = { version: "link-v", nodeId: "node-id", ts: "node-ts", nonce: "node-nonce", sig: "node-sig", reject: "link-reject" } as const;
@@ -38,7 +43,7 @@ export const REJECT: Readonly<Record<RejectCode, { http: number; retry: boolean 
   replay: { http: 401, retry: true },
   "rate-limited": { http: 429, retry: true },
   "hub-down": { http: 503, retry: true },
-  // 明文链路缺省只收本机来源 (svr.nodeLink.allowRemote 关着): 配好之前重连也没用。
+  // 明文链路缺省只收本机来源, 别处要在 svr.nodeLink.allowFrom 里: 配好之前重连也没用。
   "remote-refused": { http: 403, retry: false },
 };
 export const isRejectCode = (s: unknown): s is RejectCode => typeof s === "string" && Object.prototype.hasOwnProperty.call(REJECT, s);
@@ -139,11 +144,70 @@ export const judgeHandshake = (
 export const PROXY_HEADERS = ["x-forwarded-for", "forwarded", "x-real-ip"] as const;
 export const viaProxy = (get: (name: string) => string | undefined): boolean => PROXY_HEADERS.some((h) => get(h) !== undefined);
 
-/** 明文链路的来源闸: 缺省只收本机 (loopback); allowRemote 显式打开才收别处。remote 取不到 = 拒。
- *  proxied (带转发头) 一律按非本机处理: 同机明文反代 (nginx → 127.0.0.1) 会把所有来源都变成 loopback, 只看 socket 地址闸就形同虚设;
- *  转发头本身可伪造也无妨 —— 伪造只会让自己被拒, 不会被放行。 */
-export const remoteAllowed = (remote: string | undefined, allowRemote: boolean, proxied = false): boolean =>
-  allowRemote || (!proxied && remote !== undefined && isLoopback(remote));
+/** `::ffff:a.b.c.d` (IPv4-mapped IPv6, 双栈 socket 上的 IPv4 来源) → `a.b.c.d`; 其余原样。 */
+export const unmapV4 = (addr: string): string => {
+  const m = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(addr);
+  return m ? m[1]! : addr;
+};
+
+type Cidr = { addr: string; prefix: number; family: "ipv4" | "ipv6" };
+/** `a.b.c.d/n` / `x::y/n` / 裸地址 (= 单机 /32 · /128) → 网段; 不合形 = undefined。 */
+export const parseCidr = (s: string): Cidr | undefined => {
+  const [a = "", p, ...rest] = s.trim().split("/");
+  const addr = unmapV4(a);
+  const v = isIP(addr);
+  if (!v || rest.length) return undefined;
+  const max = v === 4 ? 32 : 128;
+  const prefix = p === undefined ? max : /^\d{1,3}$/.test(p) ? Number(p) : NaN;
+  return Number.isInteger(prefix) && prefix >= 0 && prefix <= max ? { addr, prefix, family: v === 4 ? "ipv4" : "ipv6" } : undefined;
+};
+
+export interface AllowFromMatcher { match: (addr: string) => boolean; bad: string[] }
+/** allowFrom 列表 → 匹配器; 坏条目忽略并列进 bad (由调用方打 warn)。 */
+export const compileAllowFrom = (list: readonly string[]): AllowFromMatcher => {
+  const bl = new BlockList();
+  const bad = list.filter((s) => {
+    const c = parseCidr(s);
+    if (c) bl.addSubnet(c.addr, c.prefix, c.family);
+    return !c;
+  });
+  const match = (addr: string): boolean => {
+    const a = unmapV4(addr);
+    const v = isIP(a);
+    return v !== 0 && bl.check(a, v === 4 ? "ipv4" : "ipv6");
+  };
+  return { match, bad };
+};
+// 同一份列表 (热配置读一次、缓存 5s 的同一个数组) 只编译一次。
+const compiled = new WeakMap<readonly string[], AllowFromMatcher>();
+const matcherOf = (list: readonly string[]): AllowFromMatcher => {
+  const hit = compiled.get(list);
+  if (hit) return hit;
+  const m = compileAllowFrom(list);
+  compiled.set(list, m);
+  return m;
+};
+
+/** 明文链路的来源闸: 本机 (loopback) 直连照收; 别处只收 allowFrom 网段里的 socket 对端 (tailnet 地址, 加密靠 WireGuard);
+ *  allowRemote = 全开 (含经反代的, 运营者自担)。remote 取不到 = 拒。
+ *  proxied (带转发头) 一律按非本机、且**不看 allowFrom**: 同机明文反代 (nginx → 127.0.0.1) 会把所有来源都变成 loopback,
+ *  socket 地址已不是真客户端, 按它匹配白名单形同虚设; 转发头本身可伪造也无妨 —— 伪造只会让自己被拒, 不会被放行。 */
+export const remoteAllowed = (remote: string | undefined, allowFrom: readonly string[], allowRemote: boolean, proxied = false): boolean =>
+  allowRemote || (!proxied && remote !== undefined && (isLoopback(remote) || matcherOf(allowFrom).match(remote)));
+
+/** 来源地址一分钟内握过手的不同 nodeId (id → 最近一次) 记上这一次: 过期的丢掉; 新 id 会让数目超过 max = over, 且不记它
+ *  (刷新 id 不会把窗口越推越长; 已记着的 id 照常通过)。 */
+export const noteNodeId = (
+  seen: ReadonlyMap<string, number> | undefined, nodeId: string, t: number, max = NODE_IDS_PER_MIN,
+): { over: boolean; seen: Map<string, number> } => {
+  const live = new Map([...(seen ?? [])].filter(([, at]) => t - at < 60_000));
+  if (!live.has(nodeId) && live.size >= max) return { over: true, seen: live };
+  live.set(nodeId, t);
+  return { over: false, seen: live };
+};
+
+/** 负缓存命中: 该 id 在 UNKNOWN_TTL_MS 内被 daemon 答过 unknown-node。 */
+export const unknownCached = (at: number | undefined, t: number): boolean => at !== undefined && t - at < UNKNOWN_TTL_MS;
 
 /** 拒连的 HTTP 响应 (写在升级前的裸 socket 上)。 */
 export const rejectResponse = (code: RejectCode, reason: string, extra: Record<string, string | number> = {}): string => {

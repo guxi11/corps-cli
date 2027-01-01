@@ -247,7 +247,7 @@ C 成立的原因是 wake pump 本来就为不可靠投递设计: 不留队列, 
 
 - 节点主人信任中枢运营者: 账本行的作者是谁由中枢说了算, 审批卡若经中枢 bot 推送, 点击结果也由中枢转述 —— 中枢可以伪造「主人说了 X」「主人点了允许」。这个信任去不掉 (主人是通过中枢的 bot 说话的)。**接入一个中枢 = 把本地审批策略自动放行的那部分能力交给它的运营者。** 不愿意的: 节点配自己的 bot, 审批卡只走自己的单聊, 中枢就只剩「能让我的成员读到伪造的话」。
 - 中枢信任节点: 只信它名下成员的发言。中枢对每个上行请求校验 uid 属于该节点、room 是它已入座的; 口令泄露的最坏情况是冒充那几个成员说话。
-- 节点之间: 互不信任, 也互不直连。
+- 节点之间: 互不信任, 也互不直连。信任只有一跳、不传递 (§8.8)。
 
 **权限规则 (全部在节点本地执行)**
 
@@ -440,6 +440,39 @@ daemon 路由键去重约 123 个, MCP 实际调到的 44 条路径:
 6. 断链永不自动取消, 只能 `revoke` / `detach` —— 确认 (代价: 节点永久消失时它的 duty 要人手动撤)。
 7. 15–20 人日的投入, 以及第 5 步「先两条写路由走通再铺开」的节奏。
 
+### 8.8 一跳、不传递信任 (2027-01-01 z 定)
+
+**决定**: 信任只沿一条链路走一跳。节点信任的是它 attach 的那一个中枢, 中枢信任的是登记在自己 `nodes.json` 里的节点; 两者都不因对方还连着别的部署而多信任 / 多暴露任何东西。节点之间不直连, 也不经中枢间接互通 (中枢不把 A 节点的任何东西转给 B 节点, 除了本来就同在一个中枢 room 里的账本行)。中枢不因某节点的主人另外配了别的部署 (那人自己的中枢、别的节点) 就去碰它 —— 中枢只认链路另一端那个 nodeId。
+
+**同一个部署既是中枢 X 的节点、又是节点 Y 的中枢** 时, 两条链路各自独立: X 来的 room 在本部署是只读副本, Y 只能入座本部署**自己的** room。按这一条核对了 v1 协议与实现 (wt/node-downlink @ 41e85294):
+
+| 可能的传递 | 现状 | 结论 |
+|---|---|---|
+| Y 的远端成员写进 X 的 room (经本部署转上去) | 中枢上行 `hubWrite` 只调本地 `hub.append`, 对副本 room 先拒 (`room-hub.ts:371`, 存储层 `rooms.ts:353` 再兜一道); 上行 outbox 只由本部署自己成员的 MCP handler 触发, 不接中枢侧入口 | 不传递 |
+| X 的账本行经本部署流给 Y | 中枢下行 `hubFeed` 按「Y 的 uid 在哪些 room 的成员表里」挑 room, 而 Y 的 uid 进不了 X 的账本 (Y 没 attach X) | 实际不传递, 但 `ids` 取的是 `roomStore.ids` (含副本), 不是显式排除 |
+| Y 入座本部署的副本 room | `createHubSeat` 用 `roomState` (含副本) 判存在, 准入 `seatAdmission` 看副本里 X 那边的人类成员 —— 主人同一个人时能过; 随后写 join 被副本闸抛错, 但远端记录已 upsert, 留半截状态 | **有缝**: 结果是拒, 但拒得含糊且留残渣 → 改为显式拒 |
+| 节点换 attach 到另一个中枢后, 同 id 的旧副本被新中枢续写 | `seatRefusal` 对已是副本的 room 一律放行, 不看副本属于哪个 `hubId` | **有缝** → 改为副本 `hubId` ≠ 当前中枢就拒 |
+| 签名 / 码 / 审批 | 节点密钥只对一个 `hubId` 握手; `/attach` 码只在签发它的中枢兑换; 审批留在节点本地 (§7.4), 不随链路转给第三方 | 不传递 |
+
+**收紧 (合 main 前, 随步骤 4–5 修)**: 中枢侧四个入口 —— 入座判定、`seatsOf`、下行 `ids`、上行 `hubWrite` —— 一律只看本地 room (`localRoomIds` / `!replicaTable.is`), 副本 room 当 `room-refused`「这是本部署作为节点拿到的只读副本, 不能再转给下游入座」, 判在 upsert 远端记录**之前**; 节点 `seatRefusal` 对 `hubId` 不符的副本拒绝。这样「一跳」由代码显式守住, 不靠「恰好写不进去」。
+
+### 8.9 无感入座 (设计补充, 未做)
+
+> z 原意: 用户在中枢 bot 配好自己的部署 (`/attach`) 之后, 不用每次在节点上 `corps seat`; 该用户名下的成员进了它本来就该在的 room 就能被点名。**信任边界不变**: 主人模型、`/attach` 码、`seatAdmission` 都照旧, 少的只是「节点上敲一条命令」这一步。不是放开自动入座任意 room。
+
+**触发只有一种: 主人本人在中枢的绑定 room 里点名自己节点上的成员** (`.foo`)。这就是 §7.5 原本写的「主人在群里说 `.foo`」、§8.7-5 推后的那条。其余都不触发: 别人点名 `.foo` 照现状只落一行提示 (`mentionRoute` 的 remote 分支; 阶段 3 改成向主人开 `need`); 主人在群里只是说话、不点名, 不把他的成员全拉进来; 中枢不主动给节点成员找 room。
+
+**怎么做**
+
+1. **节点预登记可入座成员** (hello 里加 `seatable: [{uid, name, description, tier}]`): 节点按本地开关 `nodeLink.autoSeat` (缺省 `true`; 可写成员名白名单) 列出自由成员 (无 `ordinal`, 与 `corps seat` 同一套 `localSeatRefusal`)。中枢对每个 uid 走 `judgeSeat` 的 uid 归属与取名 (撞名 `-N`, 回 `rename`), 建远端记录但**不进任何 room** —— 名册里就能看到「.foo @节点 · 主人」。已入座过的成员本来就有记录, 这一步对它是幂等刷新。
+2. **中枢 inbound 点名处**: `mentionRoute` 没入座分支里, 若 ① 这行的作者 principal == 该远端记录的 `owner` (登记表里的, 不是节点自报), ② `seatAdmission(room, owner)` 通过 (主人是该 room 的人类成员 / 运营者; 单聊只许主人自己的), ③ 该 uid 在节点最近一次 hello 的 `seatable` 里 —— 中枢在**落这行之前**同步写 `join{role:"remote", via:"mention"}` + 系统行「.foo 远端入座 @节点 (主人点名)」, 然后按已入座走 (routed = 它, 开账)。同步写 join 是关键: `row.wake` 在 append 时由 `judge` 算, 先入座这行的唤醒才带上它; 要是先落行再等节点回话, 点名那一句就叫不醒人。
+3. **节点跟上**: 中枢在 pull 回包里带本节点 uid 的在座 room 变化 (`seatsOf` 现在只在 hello ack 里给), 节点下行把「中枢说我在座、本地还没副本」的 room 记进 `node-seats.json` 并开副本从 `n=0` 拉 —— 节点的在座表从「本地命令写」改成「以中枢为准」。节点本地有同 id 的非副本 room (极少: 节点自己也有 bot 在同一个群) → 上报 `seat.decline`, 中枢写 `leave` + 一行提示, 不静默。
+4. **链路断着时被点名**: 远端记录在、节点不在线 → 仍同步入座 (账本单写者在中枢, 不需要节点在场), 行照落、duty 照开, 唤醒等链路恢复后按游标补 (断链 = 未知, 依赖步骤 6 的 `remote` 标记, 不被 overdue / stale-gc 清掉)。
+
+**没变的边界**: 节点主人仍由 `/attach` 码的发码人决定; 入座准入仍是 `seatAdmission`; 节点可以关掉 `autoSeat` 回到只许 `corps seat`; 离座仍是 `room_leave` / `corps detach` / `revoke`。新多出的只有「主人在群里的一句点名」等价于「主人在节点上 `corps seat`」—— 两者本来就是同一个人的同一个意图, 前者的身份由中枢 bot 认证 (飞书 / 企微的 user id), 与节点主人模型依赖的信任 (§7.4 第一条: 节点本来就信中枢转述主人的话) 一致, 没有扩大。
+
+**改动量 (估)**: 约 1.5–2 人日, 新增 ~400–600 行 (含测试)。`shared/node-link.ts` hello 字段 + 校验 (~40) · `shared/node-seat.ts` 预登记判定、自动入座条件纯函数 (~80) · `daemon/node-seat.ts` / `node-attach.ts` hello 处理与预登记 (~80) · 中枢 inbound 点名处同步入座 (~60) · pull 回包带在座变化 + 节点下行以中枢为准 (~100) · `seat.decline` 帧 (~40) · 测试 (~200)。依赖步骤 6 (断链未知) 先落; 放在步骤 8 之后, 不动已上线的链路。
+
 ### 附录 A: 链路协议 v1
 
 > 2026-12-31 步骤 0 契约 (`.DavidHill0`)。本轮 (步骤 0–3) 只实现 `hello` / `ack` / `error` / `seat.req` / `seat.res` / `rename` / `ping` (步骤 2 另加 `detach`); `rows` / `seen` / `write` 只占名, 字段在步骤 4–5 定稿时补进本附录。头名走 `shared/brand-ids.ts` 的 `header()` (写侧只发 `x-corps-*`), 本附录写的是现行名。
@@ -447,8 +480,8 @@ daemon 路由键去重约 123 个, MCP 实际调到的 44 条路径:
 #### A.1 连接
 
 - **方向**: 节点外拨, 中枢 svr 承接; daemon 不监听, svr 把帧转成 `POST /node/<op>` 打中枢 daemon 的 unix socket (§8.1-3)。
-- **URL**: `ws://<svr host>:<svr port>/node/link` (同机验证期明文; 跨机前定 TLS 后改 `wss://`, 路径不变, §8.7-1)。
-- **⚠ 明文只限同机 / 受信网络**: v1 的握手签名防冒充、防重放, 不防窃听 —— 连接建立后的帧不逐帧签名, 明文链路上谁都看得见、改得了。所以 svr 缺省**只收 loopback 来源**的 upgrade 与 `POST /node/redeem` (非本机 = `remote-refused`), 要接受别处来的必须显式打开 `svr.nodeLink.allowRemote` (热配置, 缺省 false), 打开它即表示你确认那条网络可信 (tailscale 之类)。**跨机前必须加 TLS**。`<svr host>:<svr port>` 就是 `corps attach <中枢 URL>` 给的那个 base, 节点只存它, 不另配。
+- **URL**: `ws://<svr host>:<svr port>/node/link` (明文; 跨机走 tailnet, 加密由 WireGuard 承担, 不改 `wss://`, 见 A.5)。
+- **⚠ 明文只限同机 / 加密网络**: v1 的握手签名防冒充、防重放, 不防窃听 —— 连接建立后的帧不逐帧签名, 明文链路上谁都看得见、改得了。所以 svr 缺省**只收 loopback 来源**的 upgrade 与 `POST /node/redeem` (别处 = `remote-refused`); 跨机 (已做, A.5) 把节点设备的 tailnet 地址写进 `svr.nodeLink.allowFrom` (CIDR 列表, 热配置, 缺省 `[]`; 按 /32 写, IPv4-mapped IPv6 来源按 IPv4 匹配, 坏条目忽略并 warn), 加密由 WireGuard 隧道承担。带转发头 (`X-Forwarded-For` / `Forwarded` / `X-Real-IP`) 的请求即使 socket 地址命中 `allowFrom` 也不放; 只有 `svr.nodeLink.allowRemote: true` (= 全开, 含经反代的, 运营者自担) 才放。`<svr host>:<svr port>` 就是 `corps attach <中枢 URL>` 给的那个 base, 节点只存它, 不另配。
 - **upgrade**: 标准 RFC 6455 `GET /node/link` + `Upgrade: websocket`; 不用 `Sec-WebSocket-Protocol` 协商版本 (握手头里有), 其余路径的 upgrade 一律 404 后关 socket。
 - **身份材料**: 节点密钥对 ed25519, 公钥以 **raw 32 字节的 base64url** 登记 (= JWK `x`, Node 用 `createPublicKey({key:{kty:"OKP",crv:"Ed25519",x}, format:"jwk"})` 导入); `nodeId = "n" + sha256(raw 公钥) 的前 16 位 hex` —— 自证明: 同一把钥匙兑换几次都是同一个 id (`corps attach` 幂等), 换钥匙 = 新节点。`hubId` = 中枢 `daemonSourceOf(stateDir)` (`shared/instance-id.ts`), 兑换时回给节点并存下。
 
@@ -484,14 +517,14 @@ GET /node/link
 |---|---|---|---|
 | `bad-version` | 426 | 否 | 版本不认; 回包另带 `x-corps-link-v: <中枢支持的版本, 逗号分隔>`; 提示升级哪一侧 |
 | `bad-request` | 400 | 否 | 缺头 / 头不合形 / 规范串字段含换行 |
-| `unknown-node` | 401 | 否 | 未登记 (或已被删除); 要重新 `corps attach` |
+| `unknown-node` | 401 | 否 | 未登记 (或已被删除); 要重新 `corps attach`。svr 对 daemon 答过 unknown-node 的 id 负缓存 5 分钟 (期间不再问 daemon), 经 svr 兑换成功即清 |
 | `revoked` | 403 | 否 | 已被 `corps node revoke`; 节点标记 detached, 不再重连 |
 | `bad-sig` | 401 | 否 | 签名不对 (钥匙不对 / hubId 不对) |
 | `clock-skew` | 401 | 是 (退避) | 时差超 60s; body 带 `hubTime` 便于诊断 |
 | `replay` | 401 | 是 | nonce 重复 (几乎只出现在重放攻击或 bug) |
-| `rate-limited` | 429 | 是 | 同一 (来源地址, nodeId) 握手过频 (每分钟 > 10 次); 按来源分开计, 别处刷某个 nodeId 的握手挡不住真节点 |
+| `rate-limited` | 429 | 是 | 同一 (来源地址, nodeId) 握手过频 (每分钟 > 10 次), 或同一来源地址一分钟内握手的不同 nodeId > 5 个 (超限的新 id 不打 daemon, 已见过的 id 照常); 按来源分开计, 别处刷某个 nodeId 的握手挡不住真节点 |
 | `hub-down` | 503 | 是 | svr 连不上中枢 daemon 的 socket (reload 空窗) |
-| `remote-refused` | 403 | 否 | 来源不是本机而 `svr.nodeLink.allowRemote` 关着 (明文链路缺省只收 loopback); 配好之前重连无用 |
+| `remote-refused` | 403 | 否 | 来源不是本机、也不在 `svr.nodeLink.allowFrom` 网段里, 或带了转发头而 `allowRemote` 关着 (明文链路缺省只收 loopback, A.5); 配好之前重连无用 |
 
 同一节点再次连上 = **新连接取代旧连接** (旧的以 4003 关闭): 半开的 TCP 不会把节点挡在门外。
 
@@ -539,7 +572,7 @@ GET /node/link
 
 - **跨机前必须**
   - **传输加密**: 已定, 见 A.5 (tailnet 承载 + 来源网段白名单, 不在 svr 里做 TLS)。来源闸已把带 `X-Forwarded-For` / `Forwarded` / `X-Real-IP` 头的请求一律当非本机 —— 经反代的部署必须显式放行, 不会因「反代在本机」被静默放行。
-  - **握手限频与未知 nodeId 负缓存** (评审 nit 5): 现在只按 (来源地址, nodeId) 每分钟限频, 没有对未知 nodeId 的负缓存, 也没有按「不同 nodeId 数」的全局上限 —— 每个没登记的 id 都花一次 daemon `GET /node/key`。缺省只收 loopback 时无所谓; 打开 `allowRemote` 前补上 (未知 id 缓存若干分钟 + 每来源地址每分钟不同 nodeId 数上限)。
+  - ~~**握手限频与未知 nodeId 负缓存**~~ (评审 nit 5) 已做 (2027-01-01, 随 A.5 的 `allowFrom`): daemon 答 unknown-node 的 id 在 svr 负缓存 5 分钟 (经 svr 的 `POST /node/redeem` 成功即清该 id, 新节点不用等), 每来源地址每分钟不同 nodeId 上限 5 个 (超了 `rate-limited`, 不打 daemon); 状态在 `SvrState.bag` (`nodeUnknown` / `nodeIdsBySrc`), 热载跨代。
 - **遗留 (低风险, 后续步骤顺手做)**
   - **入座 uid 只查名册** (评审 nit 4): `judgeSeat` 判 uid 撞号只看中枢名册, 节点可以拿一个已被遗忘的本地成员的 uid 入座, 账本里旧行的作者 / `seen` 游标就和它对上了。uid 是 48 位随机数, 撞上的概率很低; 收紧办法是再查一遍各 room 的成员表 / `everMembers`。
 
@@ -548,10 +581,11 @@ GET /node/link
 要防的是两件事: 链路上的帧被人看见或改掉 (握手签名只防冒充和重放), 以及不相干的来源能摸到 `/node/link`。按最小的改动量选:
 
 - **终结点: tailnet (WireGuard)。** 中枢 (本机 `vm-0-13-ubuntu`) 与 mac 已在同一个 tailnet (`*.tailb9fe35.ts.net`)。WireGuard 对每个包做端到端加密和完整性校验, 两端都是认证过的设备, 保密性不比 TLS 差, 而且**零证书、零新代码、两端零新进程**。节点拨的是中枢的 tailnet 地址, 明文 `ws://` 只在 WireGuard 隧道里走。
-- **来源闸: 布尔 `allowRemote` 换成网段白名单 `svr.nodeLink.allowFrom: string[]`** (CIDR, 热配置, 缺省 `[]` = 只收 loopback)。只看 socket 对端地址, 带转发头的一律不放 (tailnet 直连没有反代)。按**节点设备的 tailnet 地址写 /32** (如 mac `100.73.81.102/32`), 不写整个 `100.64.0.0/10` —— 这段是运营商级 NAT 地址, 云厂商内网常拿它做负载均衡健康检查、内部服务地址 (本机具体用不用未核实), 写整段等于可能对云内网开门。伪造 100.x 源地址打不通 TCP 握手: 回包经 `tailscale0` 走, 到不了伪造方。`allowRemote: true` 保留, 按 `allowFrom: ["0.0.0.0/0", "::/0"]` 处理 (运营者自担, 描述里写明)。
+- **来源闸: 布尔 `allowRemote` 换成网段白名单 `svr.nodeLink.allowFrom: string[]`** (CIDR, 热配置, 缺省 `[]` = 只收 loopback)。只看 socket 对端地址, 带转发头的一律不放 (tailnet 直连没有反代)。按**节点设备的 tailnet 地址写 /32** (如 mac `100.73.81.102/32`), 不写整个 `100.64.0.0/10` —— 这段是运营商级 NAT 地址, 云厂商内网常拿它做负载均衡健康检查、内部服务地址 (本机具体用不用未核实), 写整段等于可能对云内网开门。伪造 100.x 源地址打不通 TCP 握手: 回包经 `tailscale0` 走, 到不了伪造方。`allowRemote: true` 保留, 按 `allowFrom: ["0.0.0.0/0", "::/0"]` 处理, 且放行经反代的 (运营者自担, 描述里写明)。**已实现** (2027-01-01): `shared/node-link.ts` `remoteAllowed` / `compileAllowFrom` (node `net.BlockList`), svr 热载模块现读 (5s 缓存)。
+- **闸认不出 TCP 级转发**: `ssh -L` / `socat` / `stunnel` / `tailscale serve` 的 TCP 模式都不加转发头, 经它们进来的连接在 svr 看来是 loopback, 来源闸形同虚设。别在中枢上给 svr 端口开这类转发; 真要经代理进来, 用带 `X-Forwarded-For` 的 HTTP 反代 (会被闸当非本机拒, 必须显式 `allowRemote`)。同一来源每分钟不同 nodeId ≤ 5 的上限对 loopback 同样生效 —— 同机起 6 个以上节点 (或同一反代后面多个节点) 会被限, 按 /32 部署时碰不到。
 - **证书: 不需要。** 以后出现不在同一 tailnet 的节点再补: 首选在中枢前面放现成 CA 的反代 (`tailscale serve` 要先在 tailnet 后台打开 HTTPS 证书 —— 本 tailnet 现在没开, `CertDomains` 为空, 而且机器名会进证书透明日志; 或 Caddy + Let's Encrypt), svr 不改代码, 把反代地址写进 `allowFrom`。自签证书 + 把指纹钉在 `/attach` 码里是最后一档, 要改 attach 流程 (兑换前先核指纹再发码), 现在不做。
 - **两端配置**: 中枢 (本机) 只加一行 `svr.nodeLink.allowFrom: ["<节点 tailnet IP>/32"]`, svr 已监听 `0.0.0.0:17891`, 不动监听、不重启 svr (闸是热载模块里读热配置)。节点 (mac) `corps attach http://<中枢 tailnet 名或 IP>:<svr 端口> <码>`, 不加任何配置, 只要 tailscale 在线; 链路断了按 A.1 退避重连。
-- **打开 `allowFrom` 之前先补 A.4 的两条**: 未知 nodeId 负缓存 (若干分钟) + 每来源地址每分钟不同 nodeId 数上限。
+- ~~**打开 `allowFrom` 之前先补 A.4 的两条**~~ 已做 (见 A.4): 未知 nodeId 负缓存 5 分钟 + 每来源地址每分钟不同 nodeId ≤ 5。
 - **跨机验证只用临时中枢** (临时 `CORPS_HOME` + 临时 svr 监听本机 tailnet 地址的另一个端口) 和测试 room; 线上中枢的 `nodes.json` 与真群不碰。
 
 #### A.6 步骤 4–5 实现要点 (2027-01-01 定稿)

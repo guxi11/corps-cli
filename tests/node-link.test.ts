@@ -13,6 +13,7 @@ import WebSocket from "ws";
 import {
   CLOSE, LINK_VERSION, REJECT, TS_WINDOW_MS, backoffMs, canonicalString, generateNodeKey, handshakeHeaders, headerName, judgeHandshake,
   linkUrlOf, parseFrame, parseHandshake, pubkeyOfPrivate, reconnectAfterClose, rejectResponse, remoteAllowed, verifySig, viaProxy, type KeyAnswer,
+  NODE_IDS_PER_MIN, UNKNOWN_TTL_MS, compileAllowFrom, noteNodeId, parseCidr, unknownCached, unmapV4,
 } from "../src/shared/node-link.js";
 import { nodeIdOf } from "../src/shared/node-registry.js";
 import { loadOrCreateNodeKey, nodeKeyFileOf, readNodeLink, writeNodeLink, forgetNodeLink } from "../src/shared/node-local.js";
@@ -95,17 +96,51 @@ const getter = (h: Record<string, string>) => (n: string): string | undefined =>
   assert.equal(JSON.parse(rejectResponse("clock-skew", "z", { hubTime: T0 }).split("\r\n\r\n")[1]!).hubTime, T0);
   assert.ok(!reconnectAfterClose(CLOSE.revoked) && !reconnectAfterClose(CLOSE.superseded));
   assert.ok(reconnectAfterClose(CLOSE.restart) && reconnectAfterClose(CLOSE.heartbeat) && reconnectAfterClose(1006));
-  assert.ok(remoteAllowed("127.0.0.1", false) && remoteAllowed("::1", false) && remoteAllowed("::ffff:127.0.0.1", false));
-  assert.ok(!remoteAllowed("10.0.0.5", false) && !remoteAllowed("100.100.1.1", false) && !remoteAllowed(undefined, false));
-  assert.ok(remoteAllowed("10.0.0.5", true));
+  assert.ok(remoteAllowed("127.0.0.1", [], false) && remoteAllowed("::1", [], false) && remoteAllowed("::ffff:127.0.0.1", [], false));
+  assert.ok(!remoteAllowed("10.0.0.5", [], false) && !remoteAllowed("100.100.1.1", [], false) && !remoteAllowed(undefined, [], false));
+  assert.ok(remoteAllowed("10.0.0.5", [], true));
   // 带转发头 = 经过反代: socket 上的 loopback 不算本机 (同机明文反代会把所有来源都变成 127.0.0.1); allowRemote 照旧放行
   for (const h of ["x-forwarded-for", "forwarded", "x-real-ip"]) {
     const proxied = viaProxy((n) => (n === h ? "203.0.113.9" : undefined));
-    assert.ok(proxied && !remoteAllowed("127.0.0.1", false, proxied), `${h}: 本机 + 转发头 → 按非本机拒`);
-    assert.ok(remoteAllowed("127.0.0.1", true, proxied), `${h}: allowRemote 打开 → 放行`);
+    assert.ok(proxied && !remoteAllowed("127.0.0.1", [], false, proxied), `${h}: 本机 + 转发头 → 按非本机拒`);
+    assert.ok(!remoteAllowed("100.73.81.102", ["100.73.81.102/32", "127.0.0.0/8"], false, proxied), `${h}: 命中 allowFrom 也不放经反代的`);
+    assert.ok(remoteAllowed("127.0.0.1", [], true, proxied), `${h}: allowRemote 打开 → 放行`);
   }
-  assert.ok(!viaProxy(() => undefined) && remoteAllowed("127.0.0.1", false, viaProxy(() => undefined)), "没有转发头的本机直连照旧放行");
+  assert.ok(!viaProxy(() => undefined) && remoteAllowed("127.0.0.1", [], false, viaProxy(() => undefined)), "没有转发头的本机直连照旧放行");
   ok("可重试的只有 clock-skew / replay / rate-limited / hub-down; 4001/4003 不重连; 缺省只收 loopback");
+}
+
+// ── 来源白名单 allowFrom / 负缓存 / 每来源不同 nodeId 上限 (附录 A.5 / A.4) ──
+{
+  const mac = ["100.73.81.102/32"];
+  assert.ok(remoteAllowed("100.73.81.102", mac, false), "命中 /32");
+  assert.ok(remoteAllowed("::ffff:100.73.81.102", mac, false), "IPv4-mapped IPv6 按 IPv4 匹配");
+  assert.ok(!remoteAllowed("100.73.81.103", mac, false) && !remoteAllowed("100.100.1.1", mac, false), "/32 只放那一台");
+  assert.ok(remoteAllowed("10.9.8.7", ["10.0.0.0/8"], false) && !remoteAllowed("11.0.0.1", ["10.0.0.0/8"], false));
+  const v6 = ["fd7a:115c:a1e0::/48"];
+  assert.ok(remoteAllowed("fd7a:115c:a1e0:ab12::1", v6, false) && !remoteAllowed("fd7a:115c:a1e1::1", v6, false), "IPv6 网段");
+  assert.ok(remoteAllowed("100.73.81.102", ["100.73.81.102"], false), "裸地址 = 单机");
+  assert.ok(!remoteAllowed("100.73.81.102", [], false) && !remoteAllowed(undefined, mac, false), "缺省 [] 只收本机; 取不到地址 = 拒");
+  assert.ok(!remoteAllowed("not-an-ip", ["0.0.0.0/0"], false), "对端不是 IP = 不匹配");
+  // 坏条目忽略 (列进 bad), 好条目照样生效
+  const m = compileAllowFrom(["100.73.81.102/33", "zz/8", "1.2.3.4/8/9", "", "10.0.0.0/x", "100.73.81.102/32", " 192.0.2.0/24 "]);
+  assert.deepEqual(m.bad, ["100.73.81.102/33", "zz/8", "1.2.3.4/8/9", "", "10.0.0.0/x"]);
+  assert.ok(m.match("100.73.81.102") && m.match("192.0.2.200") && !m.match("100.73.81.1"));
+  assert.ok(remoteAllowed("100.73.81.102", ["bogus", ...mac], false), "坏条目不拖累好条目");
+  assert.deepEqual(parseCidr("::ffff:100.73.81.102/32"), { addr: "100.73.81.102", prefix: 32, family: "ipv4" });
+  assert.equal(unmapV4("::FFFF:1.2.3.4"), "1.2.3.4");
+  assert.equal(unmapV4("fe80::1"), "fe80::1");
+  ok("allowFrom: /32 与网段、IPv6、mapped IPv6 按 IPv4 匹配、裸地址 = 单机; 坏条目忽略并报出; 经反代的命中也不放");
+
+  // 负缓存
+  assert.ok(unknownCached(T0, T0 + UNKNOWN_TTL_MS - 1) && !unknownCached(T0, T0 + UNKNOWN_TTL_MS) && !unknownCached(undefined, T0));
+  // 每来源不同 nodeId 上限
+  let seen: Map<string, number> | undefined;
+  const verdicts = ["a", "b", "c", "d", "e", "f", "a"].map((id, i) => { const r = noteNodeId(seen, id, T0 + i); seen = r.seen; return r.over; });
+  assert.deepEqual(verdicts, [false, false, false, false, false, true, false], `第 ${NODE_IDS_PER_MIN + 1} 个新 id 超限; 已记着的 id 照常通过`);
+  assert.ok(!seen!.has("f"), "超限的 id 不记 (刷新 id 不会把窗口越推越长)");
+  assert.equal(noteNodeId(seen, "f", T0 + 60_000 + 10).over, false, "一分钟后旧 id 过期, 新 id 又能进");
+  ok(`负缓存 ${UNKNOWN_TTL_MS / 60_000} 分钟内命中; 每来源每分钟不同 nodeId > ${NODE_IDS_PER_MIN} 个 = over, 已见过的 id 不受影响`);
 }
 
 // ── 帧 / 退避 / URL ─────────────────────────────────────────────────────
@@ -163,12 +198,14 @@ const until = async (what: string, pred: () => boolean, ms = 8_000): Promise<voi
   const body = async (req: IncomingMessage): Promise<Record<string, unknown>> => {
     const c: Buffer[] = []; for await (const x of req) c.push(x as Buffer); return c.length ? JSON.parse(Buffer.concat(c).toString()) : {};
   };
+  const keyAsks = new Map<string, number>();
   const fakeDaemon = createServer(async (req, res) => {
     const send = (s: number, b: unknown): void => { res.statusCode = s; res.end(JSON.stringify(b)); };
     if (!daemonUp) { req.socket.destroy(); return; }
     assert.equal(req.headers["x-corps-token"], "tok", "svr 带 daemon 口令");
     const u = new URL(req.url!, "http://x");
     if (u.pathname === "/node/key") {
+      keyAsks.set(u.searchParams.get("id") ?? "", (keyAsks.get(u.searchParams.get("id") ?? "") ?? 0) + 1);
       const r = reg.get(u.searchParams.get("id") ?? "");
       if (!r) return send(404, { ok: false, code: "unknown-node", reason: "未登记" });
       if (r.revoked) return send(403, { ok: false, code: "revoked", reason: "已撤销" });
@@ -182,6 +219,12 @@ const until = async (what: string, pred: () => boolean, ms = 8_000): Promise<voi
       if (f.type === "hello") return send(200, { frames: [{ type: "ack", re: f.seq, hubId: HUB, owner: "wecom:zs", seats: [], hubTime: Date.now() }] });
       return send(200, { frames: [{ type: "error", re: f.seq, code: "unknown-type", reason: "?", retry: false }] });
     }
+    if (u.pathname === "/node/redeem") {
+      const b = await body(req);
+      const id = nodeIdOf(String(b.pubkey));
+      reg.set(id, { pubkey: String(b.pubkey), revoked: false });
+      return send(200, { ok: true, nodeId: id, hubId: HUB, owner: "wecom:zs" });
+    }
     if (u.pathname === "/node/links") {
       const b = await body(req);
       linksReport = b.links as unknown[];
@@ -192,8 +235,9 @@ const until = async (what: string, pred: () => boolean, ms = 8_000): Promise<voi
   await listenSock(fakeDaemon, sock);
 
   let allowRemote = false;
+  let allowFrom: string[] = [];
   const bag = new Map<string, unknown>();
-  const mk = () => createNodeLink({ log, bag, daemonSock: sock, allowRemote: () => allowRemote, daemonToken: () => "tok" });
+  const mk = () => createNodeLink({ log, bag, daemonSock: sock, allowRemote: () => allowRemote, allowFrom: () => allowFrom, daemonToken: () => "tok" });
   let gen = mk();
   const svr = createServer((req, res) => {
     if (req.url === "/node/redeem") { void gen.redeem(req, res); return; }
@@ -264,6 +308,69 @@ const until = async (what: string, pred: () => boolean, ms = 8_000): Promise<voi
     assert.deepEqual(await rawReject(once), { status: 401, code: "replay" });
     w.terminate();
     ok("手搓握手: 错签名 401 bad-sig / 过期 ts 401 clock-skew / 错版本 426 bad-version / 未登记 401 unknown-node / 重放 401 replay");
+  }
+
+  // 伪造来源的升级: 回包首行 (HTTP/1.1 <status> <code>)
+  const fakeUpgrade = async (remote: string, headers: Record<string, string>): Promise<string> => {
+    const fake = new PassThrough();
+    let wrote = "";
+    fake.on("data", (c: Buffer) => { wrote += c.toString(); });
+    gen.upgrade({ url: "/node/link", headers, socket: { remoteAddress: remote } } as unknown as IncomingMessage, fake, Buffer.alloc(0));
+    await until(`${remote} 的回包`, () => wrote.includes("\r\n\r\n"));
+    return wrote.split("\r\n")[0]!;
+  };
+  const hs = (key = node.privatePem, id = nodeId): Record<string, string> => handshakeHeaders(key, { nodeId: id, hubId: HUB, ts: Date.now(), nonce: nonce() });
+
+  // allowFrom: 白名单里的 tailnet 地址 (含 mapped 写法) 过闸; 别的地址、带转发头的 (即使地址在白名单里) 仍 403
+  {
+    allowFrom = ["100.73.81.102/32", "not-a-cidr"];
+    const badV = { ...hs(), [headerName("version")]: "9" }; // 过了来源闸就停在版本判定, 不打 daemon
+    assert.equal(await fakeUpgrade("100.73.81.102", badV), "HTTP/1.1 426 bad-version", "白名单地址过闸");
+    assert.equal(await fakeUpgrade("::ffff:100.73.81.102", badV), "HTTP/1.1 426 bad-version", "mapped IPv6 按 IPv4 匹配");
+    assert.equal(await fakeUpgrade("100.73.81.103", badV), "HTTP/1.1 403 remote-refused", "白名单外");
+    assert.equal(await fakeUpgrade("100.73.81.102", { ...badV, "x-real-ip": "100.73.81.102" }), "HTTP/1.1 403 remote-refused", "带转发头不看 allowFrom");
+    let status = 0;
+    const res = { statusCode: 0, setHeader: () => undefined, end: () => { status = res.statusCode; } } as unknown as Parameters<typeof gen.redeem>[1];
+    await gen.redeem({ headers: { "x-forwarded-for": "1.1.1.1" }, socket: { remoteAddress: "100.73.81.102" } } as unknown as IncomingMessage, res);
+    assert.equal(status, 403, "redeem 同一道闸");
+    allowFrom = [];
+    assert.equal(await fakeUpgrade("100.73.81.102", badV), "HTTP/1.1 403 remote-refused", "热配置: 清空后立刻只收本机");
+    ok("allowFrom: 白名单 /32 (含 ::ffff: 写法) 过闸, 白名单外 / 带转发头 403 remote-refused, redeem 同闸, 现读热配置");
+  }
+
+  // 负缓存: 未登记 id 5 分钟内只问 daemon 一次; 经 svr 兑换成功即清, 立刻能连
+  {
+    const fresh = generateNodeKey();
+    const fid = nodeIdOf(fresh.pubkey);
+    assert.deepEqual(await rawReject(hs(fresh.privatePem, fid)), { status: 401, code: "unknown-node" });
+    assert.deepEqual(await rawReject(hs(fresh.privatePem, fid)), { status: 401, code: "unknown-node" });
+    assert.equal(keyAsks.get(fid), 1, "第二次握手直接由负缓存答, 不再问 daemon");
+    reg.set(fid, { pubkey: fresh.pubkey, revoked: false });
+    assert.deepEqual(await rawReject(hs(fresh.privatePem, fid)), { status: 401, code: "unknown-node" }, "绕过 svr 登记的: 负缓存期内仍 unknown-node");
+    const r = await fetch(`${base}/node/redeem`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: "x", pubkey: fresh.pubkey, label: "new" }) });
+    assert.equal(((await r.json()) as { nodeId: string }).nodeId, fid);
+    const w = new WebSocket(linkUrlOf(base), { headers: hs(fresh.privatePem, fid) });
+    await new Promise<void>((res, rej) => { w.on("open", () => res()); w.on("error", rej); w.on("unexpected-response", (_q, x) => rej(new Error(`http ${x.statusCode}`))); });
+    w.terminate();
+    assert.equal(keyAsks.get(fid), 2);
+    ok("未知 nodeId 负缓存: 缓存期内不问 daemon; redeem 经 svr 成功后清掉, 新节点立刻连上");
+  }
+
+  // 每来源每分钟不同 nodeId 上限: 第 6 个新 id 429, 别的来源 / 已见过的 id 不受影响
+  {
+    allowFrom = ["192.0.2.0/24"];
+    const ids = Array.from({ length: NODE_IDS_PER_MIN + 1 }, () => generateNodeKey());
+    const lines: string[] = [];
+    for (const k of ids) lines.push(await fakeUpgrade("192.0.2.50", hs(k.privatePem, nodeIdOf(k.pubkey))));
+    assert.deepEqual(lines.slice(0, NODE_IDS_PER_MIN), Array(NODE_IDS_PER_MIN).fill("HTTP/1.1 401 unknown-node"));
+    assert.equal(lines[NODE_IDS_PER_MIN], "HTTP/1.1 429 rate-limited");
+    assert.equal(keyAsks.get(nodeIdOf(ids[NODE_IDS_PER_MIN]!.pubkey)), undefined, "超限的不打 daemon");
+    assert.equal(await fakeUpgrade("192.0.2.50", hs(ids[0]!.privatePem, nodeIdOf(ids[0]!.pubkey))), "HTTP/1.1 401 unknown-node", "已见过的 id 照常判");
+    assert.equal(await fakeUpgrade("192.0.2.51", hs(ids[NODE_IDS_PER_MIN]!.privatePem, nodeIdOf(ids[NODE_IDS_PER_MIN]!.pubkey))), "HTTP/1.1 401 unknown-node", "别的来源不受影响");
+    allowFrom = [];
+    (bag.get("nodeIdsBySrc") as Map<string, unknown>).clear();
+    (bag.get("nodeHandshakes") as Map<string, number[]>).clear();
+    ok(`同一来源一分钟内 > ${NODE_IDS_PER_MIN} 个不同 nodeId: 429 rate-limited (不打 daemon); 别的来源与已见过的 id 不受影响`);
   }
 
   // 节点客户端: 连通 → svr 热载换代后新连接照样被接 → 同节点新连接取代旧的 → 撤销后 lastError=revoked 并停下
