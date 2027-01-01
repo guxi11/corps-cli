@@ -252,6 +252,23 @@ try {
   assert.equal(drive(ali.target), "", "同主人放行");
   ok("远端成员: 冷启动 declined · 非领主 · 主人闸对它生效");
 
+  // 一跳、不传递信任 (§8.8): 本部署作为节点拿到的副本 room, 中枢侧在 upsert 之前就拒 —— 不留半截远端记录、不写 join。
+  {
+    const replicaRooms = new Set(["chat:wrG"]);
+    const hs2 = createHubSeat({ wizards: hub, roomState, log, now: () => 3000, write: (room, ops) => { rooms.get(room)!.push(...ops); },
+      systemSay: (room, o) => { said.push({ room, ...o }); }, operatorsOf: () => ["wecom:alice"], isReplica: (r) => replicaRooms.has(r) });
+    const uid2 = "w0123456789ab";
+    const before = [rooms.get("chat:wrG")!.length, hub.all().length, said.length];
+    const v = hs2.seat({ uid: uid2, name: "down", room: "chat:wrG", description: "", avoid: [] }, { nodeId: "nddddddddddddddd1", label: "down", owner: "wecom:alice" });
+    assert.ok(!v.ok && v.code === "room-refused" && /只读副本, 不能再转给下游入座/.test(v.reason ?? ""), JSON.stringify(v));
+    assert.equal(hub.byUid(uid2), undefined, "没 upsert 远端记录");
+    assert.deepEqual([rooms.get("chat:wrG")!.length, hub.all().length, said.length], before, "账本 / 名册 / 系统行都没动");
+    const seatedIn = (ids: () => string[]) => hs2.seatsOf(nodeId, ids).flatMap((x) => x.rooms);
+    assert.ok(seatedIn(() => [...rooms.keys()]).includes("chat:wrG"));
+    assert.ok(!seatedIn(() => [...rooms.keys()].filter((r) => !replicaRooms.has(r))).includes("chat:wrG"), "seatsOf 按 localRoomIds (副本排除)");
+  }
+  ok("一跳: 副本 room 在 upsert 之前 room-refused, 不留半截记录; seatsOf 不数副本");
+
   JSON.parse(readFileSync(join(hubDir, "wizards.json"), "utf8"));
 } finally {
   rmSync(dir, { recursive: true, force: true });
