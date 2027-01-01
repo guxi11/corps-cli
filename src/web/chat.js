@@ -3694,6 +3694,7 @@
       '<div class="mon-head-tx"><b>monitor 判断详情</b><span class="mon-head-sub">' + esc(mo.name || 'monitor') + ' · 只展示每一轮的输入与判决, 不展示工具调用过程' + (D.monitorShared ? ' · 本 room 暂无自身判决, 展示频道共享 monitor 的记录' : '') + '</span></div>' +
       '<span class="mon-head-tag">特殊视角</span></div>' +
       '<div class="mon-note">输入 = 一次性判决 (oneshot) 喂给模型的完整 prompt 原文与模型原样回复; 旧的常驻 pane 判决则是它这一轮收到的唤醒注入原文 + 额外读取的 room_read / read_channel / wizard_roster 回包 (宪章等固定系统提示每轮相同, 不重复列)。</div>';
+    if (!rs.length && D.sideFor !== D.roomId) return '<div class="mon-detail">' + head + LOADING_HTML + '</div>';
     if (!rs.length) return '<div class="mon-detail">' + head + '<div class="mon-empty">还没有 monitor 判断记录 —— 本 room 里没点名的人话交给 monitor 判后, 每一轮的输入与判决会出现在这里。</div></div>';
     var cards = rs.map(function (x) {
       var kindW = x.kind === 'trigger' ? '触发' : '人话';
@@ -3829,7 +3830,7 @@
           setRoomTitleLocal(rid, r.body.name || '');
           S.worldTag = null; S.worldSec = null;
           loadWorld();
-          if (D.mode === 'room' && D.roomId === rid) loadRoom(rid, 60, false, true);
+          if (D.mode === 'room' && D.roomId === rid) loadRoom(rid, ROOM_PAGE, false, true);
           else if (D.mode === 'wizard' && !S.wizBusy) loadWizard(D.role, true, true);
           return;
         }
@@ -5276,7 +5277,7 @@
     if (!room || !card || !key) return;
     webCall('POST', 'api/web/card', { room: room, card: card, key: key, selections: selections || [] }).then(function (r) {
       if (!r.body || !r.body.ok) { webToast(webReason(r)); return; }
-      if (D.mode === 'room' && D.roomId) loadRoom(D.roomId, 60, false, true);
+      if (D.mode === 'room' && D.roomId) loadRoom(D.roomId, ROOM_PAGE, false, true);
       else if (D.mode === 'wizard') loadWizard(D.role, true, true);
     });
   };
@@ -6603,9 +6604,12 @@
     var wr = r.room && (r.at || 0) > (W.at || 0) ? roomById(r.room.id) : null;
     var renamed = !!wr && (wr.title || '') !== (r.room.title || '');
     if (renamed) wr.title = r.room.title;
-    D.room = r.room; D.label = r.label || ''; D.members = fixM(r.members); D.duties = r.duties || []; D.roomGraph = r.graph || null; D.createdAt = r.createdAt || 0;
+    D.room = r.room; D.label = r.label || ''; D.members = fixM(r.members); D.duties = r.duties || []; D.createdAt = r.createdAt || 0;
     D.verdicts = {}; (r.verdicts || []).forEach(function (v) { D.verdicts[v.msg] = v; });
-    D.monitorRounds = r.monitorRounds || []; D.monitorShared = !!r.monitorShared;
+    // parts=main 不带右栏那一半: 同一 room 的留着 (没有就用上次的 side 缓存, 再没有就空着等 loadRoomSide; 右栏此时按 duties 现拼图)。
+    var rid = r.room && r.room.id;
+    if (r.parts !== 'main') applyRoomSide(rid, r);
+    else if (D.sideFor !== rid) { if (roomSideCache[rid]) applyRoomSide(rid, roomSideCache[rid]); else { D.roomGraph = null; D.monitorRounds = []; D.monitorShared = false; D.sideFor = ''; } }
     D.msgs = (r.msgs || []).map(function (m) { return m && m.authorName && ID_LIKE.test(m.authorName) ? Object.assign({}, m, { authorName: safeName(m.authorName) }) : m; });
     D.notes = r.notes || [];
     D.cards = r.cards || [];
@@ -6613,14 +6617,20 @@
     D.total = r.total || 0; D.earlier = r.earlier || ''; D.at = r.at;
     if (renamed) renderSide();
   };
-  // 每个 room 最近一次的回包: 点开时先用它即时渲染 (不等网络), 后台照常取新的盖上去。只存 60 条的首页, 最多 12 个 room。
-  var roomCache = {}, roomCacheOrder = [];
+  // 每个 room 最近一次的回包: 点开时先用它即时渲染 (不等网络), 后台照常取新的盖上去。只存一页的首页, 最多 12 个 room。
+  // roomSideCache = 同一个 room 的 parts=side (依赖图 + monitor 轮次), 跟着 roomCache 一起淘汰。
+  var roomCache = {}, roomCacheOrder = [], roomSideCache = {};
   var cacheRoom = function (id, r) {
-    if (!roomCache[id]) { roomCacheOrder.push(id); if (roomCacheOrder.length > 12) delete roomCache[roomCacheOrder.shift()]; }
+    if (!roomCache[id]) { roomCacheOrder.push(id); if (roomCacheOrder.length > 12) { var gone = roomCacheOrder.shift(); delete roomCache[gone]; delete roomSideCache[gone]; } }
     if (r && r.room) applyRoomTitleOverride(r.room);
     roomCache[id] = r;
   };
-  // 悬停 / 按下 chat item 时预取的首页 (/api/room limit=60): 点开时 5s 内的那发直接拿来用 (在飞就接上, 回来了就当场画), 过期的丢掉。
+  // 开 room 分两发 (服务端 parts): main = 气泡要的 (最近 ROOM_PAGE 条 + 卡 / 成员 / 判决 / 正在), side = 右栏依赖图 + monitor 判决轮次 ——
+  // 后者要扫全机的账与记录, 最贵、气泡用不着, 所以 main 画完才取 side; 更早的页往上滚 / 点「更早」时按 before 倒着取, 也只要 main。
+  // 参数对象的键序固定 (roomMainQ): 预取与点开拼出同一个 URL, api() 才能把在飞的那发共用。
+  var ROOM_PAGE = 30;
+  var roomMainQ = function (id, limit, before) { return { room: id, parts: 'main', before: before || '', limit: limit || ROOM_PAGE }; };
+  // 悬停 / 按下 chat item 时预取的首页 (/api/room parts=main 一页): 点开时 5s 内的那发直接拿来用 (在飞就接上, 回来了就当场画), 过期的丢掉。
   // 只给点开用, 不进 roomCache (那是「去过的 room」, 别让扫过的行把它挤掉)。
   var ROOM_PRE_MS = 5000;
   var roomPre = {};
@@ -6629,14 +6639,14 @@
     var now = Date.now();
     Object.keys(roomPre).forEach(function (k) { if (now - roomPre[k].at > ROOM_PRE_MS) delete roomPre[k]; });
     if (!id || (D.mode === 'room' && D.roomId === id) || roomPre[id] || !cacheOn('prefetch')) return;
-    var p = api('api/room', { room: id, limit: 60 });
+    var p = api('api/room', roomMainQ(id));
     p.then(function (r) { if (roomPre[id] && roomPre[id].p === p) roomPre[id].r = r; }, function () { if (roomPre[id] && roomPre[id].p === p) delete roomPre[id]; });
     roomPre[id] = { p: p, at: now };
   };
   var takePrefetch = function (id, limit) {
     var x = roomPre[id];
     delete roomPre[id];
-    return x && (!limit || limit === 60) && Date.now() - x.at <= ROOM_PRE_MS ? x.p : null;
+    return x && (!limit || limit === ROOM_PAGE) && Date.now() - x.at <= ROOM_PRE_MS ? x.p : null;
   };
   // 服务端一页只回最近的 limit 条: 新消息进来会把最老的几条挤出窗口。轮询时把上一份里被挤掉的
   // 头部接回前面 (像 wizard 时间轴那样只增不减), 否则 scrollTop 写回去了、正在看的内容却整体上移。
@@ -6652,6 +6662,28 @@
     D.msgs = kept.concat(ms);
     D.earlier = prevEarlier;
     if (D.msgs.length > ROOM_KEEP_MAX) { D.msgs = D.msgs.slice(-ROOM_KEEP_MAX); D.earlier = D.msgs[0].id; }
+  };
+  // 右栏那一半 (parts=side): 气泡画完再取。轮询时消息流没变就最多 SIDE_MS 取一次 (依赖图也会被别的 room 的关账改动, 所以不是从不取);
+  // 同一 room 一次只在飞一发。回包与上一份相同就不碰 DOM; 变了只重画右栏 (monitor 判断详情开着时重画正文)。
+  var SIDE_MS = 12000;
+  var loadRoomSide = function (id, gen, force) {
+    var sd = S.roomSide;
+    if (sd && sd.id === id && (sd.busy || (!force && Date.now() - sd.at < SIDE_MS))) return;
+    var slot = S.roomSide = { id: id, at: Date.now(), busy: true, sig: sd && sd.id === id ? sd.sig : '' };
+    api('api/room', { room: id, parts: 'side' }).then(function (r) {
+      slot.busy = false;
+      if (!r || !r.ok || gen !== S.roomGen || D.roomId !== id || S.roomSide !== slot) return;
+      roomSideCache[id] = r;
+      var sig = JSON.stringify([r.graph || null, r.monitorRounds || [], !!r.monitorShared]);
+      var same = sig === slot.sig && D.sideFor === id;
+      slot.sig = sig;
+      applyRoomSide(id, r);
+      if (same || D.mode !== 'room') return;
+      if (curRoomMonitor() && monOpenOf(id)) renderRoom(); else renderGraphSide();
+    }, function () { slot.busy = false; });
+  };
+  var applyRoomSide = function (id, r) {
+    D.roomGraph = r.graph || null; D.monitorRounds = r.monitorRounds || []; D.monitorShared = !!r.monitorShared; D.sideFor = id;
   };
   // poll = 定时刷新 (tick), 区别于人点开: 回包与上一份没有差别就一个字也不碰 DOM; 有差别时滚动位置在「替换 innerHTML 的那一刻」现取现还
   // (旧写法在发请求前取、回包后还: 请求在路上时用户滚过的距离被拽回去 —— 远端 svr 上每 4s 一次、可见), 只有贴底才跟随新内容。
@@ -6672,14 +6704,14 @@
       if (jumpId && landRow(jumpId)) S.jumpSeated = jumpId; else scrollBottomNext();
       shown = true; S.roomSig = sigOf(roomCache[id]);
     } else if (!poll) setSwitching(true);   // 没缓存: 压淡旧视图留着, 等回包到了再换
-    var req = ((!poll && takePrefetch(id, limit)) || api('api/room', { room: id, limit: limit || 60 })).then(function (r) {
+    var req = ((!poll && takePrefetch(id, limit)) || api('api/room', roomMainQ(id, limit))).then(function (r) {
       if (gen !== S.roomGen || D.roomId !== id) return false;
       if (!r.ok) { setSwitching(false); inner.innerHTML = '<div class="rv-none">' + esc(r.error || '加载失败') + '</div>'; if (gside) gside.hidden = true; return; }
       S.roomAt = { id: id, at: Date.now() };
-      if (!limit || limit <= 60) cacheRoom(id, r);
+      if (!limit || limit <= ROOM_PAGE) cacheRoom(id, r);
       // live (谁正在做什么) 不参与「有没有变」: 它每调一次工具就变, 只刷新底部指示行, 不为它重画整条消息流。
       var sig = sigOf(r);
-      if ((poll || shown) && sig === S.roomSig) { setSwitching(false); D.at = r.at; D.live = r.live || []; drawTyping(); return false; }
+      if ((poll || shown) && sig === S.roomSig) { setSwitching(false); D.at = r.at; D.live = r.live || []; drawTyping(); loadRoomSide(id, gen, !poll); return false; }
       S.roomSig = sig;
       var st = scrollState();
       var prevMsgs = D.msgs, prevEarlier = D.earlier;
@@ -6694,6 +6726,7 @@
         var hr = S.hit && S.hit.until > Date.now() && rowEl(S.hit.id);
         if (hr) scrollToRow(hr); else restoreNext(st);
       } else scrollBottomNext();
+      loadRoomSide(id, gen, true);
     }).catch(function (e) {
       // 人点开的那次连不上 (svr 重启空窗): 别让视图永远压淡; 提示条在报断线, 恢复后 tick 的轮询会把这个 room 补出来。轮询失败照旧静默。
       if (!poll && gen === S.roomGen && D.roomId === id) { setSwitching(false); if (!shown) inner.innerHTML = '<div class="rv-none">加载失败, 稍后会自动重试</div>'; }
@@ -6756,7 +6789,7 @@
     D.wizLoading = false;
     D.stream = tail; D.streamSig = streamSig(tail); D.streamSess = r.session || 'all';
     D.session = r.session || 'all'; applyCard(r);
-    D.members = []; D.duties = []; D.roomGraph = null; D.verdicts = {}; D.monitorRounds = []; D.monitorShared = false; D.createdAt = 0;
+    D.members = []; D.duties = []; D.roomGraph = null; D.verdicts = {}; D.monitorRounds = []; D.monitorShared = false; D.sideFor = ''; D.createdAt = 0;
     setSwitching(false);
     var st = scrollState();   // 替换 DOM 的那一刻现取, 不是发请求前
     renderWizard(same);
@@ -6800,7 +6833,7 @@
   // 重数据 (时间轴 /api/wizard、名片 card=1、名册 /api/world) 由调用方同时发出, 谁先回谁先画。
   var showSwitching = function () {
     D.mode0 = ''; D.role0 = ''; D.stream = null; D.streamOld = []; D.streamMore = false; D.streamSig = '';
-    D.msgs = []; D.earlier = ''; D.members = []; D.duties = []; D.roomGraph = null; D.verdicts = {}; D.monitorRounds = []; D.monitorShared = false; D.doing = null; D.wizLoading = true;
+    D.msgs = []; D.earlier = ''; D.members = []; D.duties = []; D.roomGraph = null; D.verdicts = {}; D.monitorRounds = []; D.monitorShared = false; D.sideFor = ''; D.doing = null; D.wizLoading = true;
     setSwitching(false);
     renderWizard();
     thread.scrollTop = 0;
@@ -6876,7 +6909,7 @@
     // 视角与选中态一起恢复: role 先落定 (名片按它取), 再按 room 有无选画哪一页。
     var moved = adoptRole(e.role);
     if (!e.room && (moved || D.mode0 !== 'wizard')) { loadCard(); showSwitching(); }
-    var back = e.room ? loadRoom(e.room, 60) : loadWizard(e.role, true);
+    var back = e.room ? loadRoom(e.room, ROOM_PAGE) : loadWizard(e.role, true);
     Promise.resolve(back).then(function () { thread.scrollTop = e.top; });
   });
   // 换 role: 宪章 / 日程栏 / 旧名片都属于上一个人, 清掉; 世界视图的未读 / 计划按新 role 重算。
@@ -6916,7 +6949,7 @@
     pushNav(); setReading(true);
     var room = D.roomId, keep = !!room && isMemberOf(room, target);
     adoptRole(target);
-    if (keep) return loadRoom(room, 60, true);
+    if (keep) return loadRoom(room, ROOM_PAGE, true);
     // 重数据同时发 (互不依赖): 时间轴 / 名片 / 名册 (adoptRole 里已发), 然后立刻画骨架。
     showSwitching();
     var q = loadWizard(target, keepScroll);
@@ -6942,21 +6975,41 @@
       thread.scrollTop = prevTop + (thread.scrollHeight - prevH);
     }).catch(function () { /* 下次再点 */ }).then(function () { S.streamBusy = false; });
   };
+  // 倒序分页: 按已加载那段最早一行 (earlier 游标) 取上一页接在前面; 锚点 = 回包到的那一刻现取的视口首行
+  // (不是发请求前 —— 请求在路上时人还在滚), 新的一页垫在上面后把那一行摆回原位, 正在看的内容不动。同一时刻只翻一页; 翻回来时已换了 room / 视角就丢掉。
   var olderPage = function () {
     if (!D.roomId && D.stream) return olderStream();
-    if (!D.earlier) return;
-    var before = D.earlier, prevH = thread.scrollHeight, prevTop = thread.scrollTop;
-    var p = D.roomId
-      ? api('api/room', { room: D.roomId, before: before, limit: 60 })
-      : api('api/wizard', { role: D.role, before: before, session: D.session === 'all' ? '' : D.session, limit: 60 });
-    return p.then(function (r) {
-      if (!r.ok) return;
+    if (S.olderBusy) return S.olderP;
+    if (!D.earlier) return Promise.resolve();
+    var before = D.earlier, room = D.roomId, role = D.role;
+    var p = room
+      ? api('api/room', roomMainQ(room, ROOM_PAGE, before))
+      : api('api/wizard', { role: role, before: before, session: D.session === 'all' ? '' : D.session, limit: 60 });
+    S.olderBusy = true;
+    return (S.olderP = p.then(function (r) {
+      if (!r.ok || D.roomId !== room || (!room && D.role !== role) || D.earlier !== before) return;
+      // 按视口里第一条消息的**底边**对位, 不按总高差: 新一页的末行与原首行同一作者时原首行的头 (在行的上沿) 会并掉,
+      // 总高差就多算了那一截, 对上沿也会让正文往上窜一个头的高度。
+      // 锚在 .rv-msg 上而不是 inner 的直接子节点 (scrollState 那种): 消息可能包在按首行 id 命名的块里, 前面垫了一页后块名就变了。
+      var boxTop = thread.getBoundingClientRect().top, rows = inner.querySelectorAll('.rv-msg[data-id]'), anchor = null;
+      for (var i = 0; i < rows.length && !anchor; i++) { var rc = rows[i].getBoundingClientRect(); if (rc.bottom > boxTop + 1) anchor = { id: rows[i].getAttribute('data-id'), bottom: rc.bottom - boxTop }; }
+      var prevH = thread.scrollHeight, prevTop = thread.scrollTop;
       D.msgs = (r.msgs || []).concat(D.msgs);
       D.earlier = r.earlier || '';
       redraw();
-      thread.scrollTop = prevTop + (thread.scrollHeight - prevH);
-    });
+      dropBottom();
+      var row = anchor && rowEl(anchor.id);
+      // 有锚行就在「现在的」scrollTop 上补差 (不是 prevTop: 浏览器自带的滚动锚定若已挪过一把, 再从旧值算就补回去了)。
+      if (row) thread.scrollTop += row.getBoundingClientRect().bottom - thread.getBoundingClientRect().top - anchor.bottom;
+      else thread.scrollTop = prevTop + (thread.scrollHeight - prevH);
+    }).catch(function () { /* 下次再翻 */ }).then(function () { S.olderBusy = false; }));
   };
+  // 往上滚到离顶 OLDER_PX 以内就自动翻上一页 (「‹ 更早」按钮照留, 键盘 / 读屏也能点); 只认人滚 (程序贴底 / 复原不会滚到顶附近)。
+  var OLDER_PX = 240;
+  thread.addEventListener('scroll', function () {
+    if (thread.scrollTop > OLDER_PX || S.olderBusy || S.streamBusy || !$('#rv-older')) return;
+    olderPage();
+  }, { passive: true });
 
   // 工具调用正文: 过程框里的 .tool-body 是空壳 (data-lazy-turn / data-lazy-use), 展开那一刻才取。
   var loadTool = function (d) {
@@ -7456,9 +7509,9 @@
     if (S.pane === 'graph') return;   // 图跟着 6s 一拍的世界快照走 (renderSide), 不取 room / wizard
     if (S.pane === 'me') { if (Date.now() - ME.at > ME_REFRESH_MS) loadMe(); return; }
     if (S.pane === 'stats') { if ((ST.win === '6h' || ST.win === '24h') && Date.now() - ST.at > ST_REFRESH_MS) loadStats(); return; }
-    // 轮询只取最新 60 条 (固定大小, 别随已加载条数涨成每拍重传一份长历史): 被挤掉的旧头由 keepPrevHead 接回来。
+    // 轮询只取最新一页 (ROOM_PAGE 条, 固定大小, 别随已加载条数涨成每拍重传一份长历史): 被挤掉的旧头由 keepPrevHead 接回来。
     // 刚到手 (<TICK_MS/2, 如点开的那发慢回来) 的 room 这一拍不再取: 定时器按固定节拍走, 不看上一份是什么时候到的。
-    if (D.mode === 'room') { if (!(S.roomAt && S.roomAt.id === D.roomId && Date.now() - S.roomAt.at < TICK_MS / 2)) loadRoom(D.roomId, 60, false, true); }
+    if (D.mode === 'room') { if (!(S.roomAt && S.roomAt.id === D.roomId && Date.now() - S.roomAt.at < TICK_MS / 2)) loadRoom(D.roomId, ROOM_PAGE, false, true); }
     else if (D.mode === 'wizard' && !S.wizBusy) loadWizard(D.role, true, true);
   };
   setInterval(tick, TICK_MS);
@@ -8322,7 +8375,7 @@
       var answered = i >= 0 && pool.slice(i + 1).some(function (m) { return !(m.author && m.author.kind === 'human' && m.author.id === meId); });
       if (Date.now() > until || answered || wcRoom() !== room || document.hidden) { clearInterval(b.t); if (WEB.burst === b) WEB.burst = null; return; }
       if (Date.now() - scrollAt < 1200) return;
-      if (D.mode === 'room') loadRoom(room, 60, false, true);
+      if (D.mode === 'room') loadRoom(room, ROOM_PAGE, false, true);
       else if (!S.wizBusy) loadWizard(D.role, true, true);
     }, 1000) };
   };
@@ -8411,7 +8464,7 @@
           // 斜杠命令: 服务端直接执行并落系统回执, 不产生人话行 —— 撤掉本地回显, 拉一次账本看回执。
           WEB.outbox = WEB.outbox.filter(function (o) { return o !== echo; });
           if (wcRoom() === room) { renderReChip(); redrawEcho(); }
-          if (D.mode === 'room' && D.roomId === room) loadRoom(room, 60, false, true);
+          if (D.mode === 'room' && D.roomId === room) loadRoom(room, ROOM_PAGE, false, true);
           else if (D.mode === 'wizard' && wcRoom() === room && !S.wizBusy) loadWizard(D.role, true, true);
           ta.focus();
           return;
@@ -8428,7 +8481,7 @@
         if (wcRoom() === room) { renderReChip(); redrawEcho(); }
         if (!r.body.duplicate) setRoomLastLocal(room, myLast(r.body, text, atts));
         // 回包到了再补拉一次真行 (回显随之撤掉), 并开 30s 的加密轮询等对方回话。
-        if (D.mode === 'room' && D.roomId === room) loadRoom(room, 60, false, true);
+        if (D.mode === 'room' && D.roomId === room) loadRoom(room, ROOM_PAGE, false, true);
         else if (D.mode === 'wizard' && wcRoom() === room && !S.wizBusy) loadWizard(D.role, true, true);
         if (echo.id) startBurst(room, echo.id);
         ta.focus();
@@ -8473,7 +8526,7 @@
         // 第一次发时 web 对话刚建, 世界快照里还没有「并进」关系: 先重取世界再判。
         var landed = function () {
           if (D.mode === 'room' && canonRoom(web) === D.roomId) {
-            loadRoom(D.roomId, 60, false, true);
+            loadRoom(D.roomId, ROOM_PAGE, false, true);
             if (r.body.id) startBurst(D.roomId, r.body.id);
             return true;
           }
