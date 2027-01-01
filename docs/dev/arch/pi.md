@@ -12,7 +12,7 @@ pi 没有 hook 配置、没有 `--mcp-config` / `--settings`, 但有扩展 (`-e 
 
 - **会话身份 + 忙闲**: `session_start` (含 `/new` `/resume` `/fork`) 写 `<stateDir>/pi-panes/<pane 数字>.json` `{sessionId, jsonlPath, cwd, pane, startedAt, pid, busy}`, `agent_start` / `agent_settled` 翻 `busy`。适配器的 `sessionStartOnPane` 读它, `idleFromTranscript` 是硬信号 (只在映射的转录 = 绑定转录且 pid 还活着时作数)。spawn 的就绪判据是本次启动之后写的映射 (`startedAt ≥ t0`), 落地后 sid / 路径从映射取 —— fork 出的新 sid 也是这样拿到 (`forkClaim: "at-launch"`)。
 - **审批**: `tool_call` → `POST /approve` (`shared/pi-approval.ts` 把内置工具改成 Claude 词汇, `path` → `file_path`, 让危险规则 / 窗口照用)。allow = 放行, 其余一律 `{ block: true, reason }`: pi 没有原生权限框, `ask` 没有「交回本地 CLI」这条路; daemon 断连按 60s 兜, 再不通就挡 (fail closed, 同 codex)。approval 关 / `corps use cli` = 放行 (pi 本来就不问)。corps 自己的 MCP / CLI 自调用免审 (`codexSelfCallBypass`)。
-- **MCP**: 每次 `session_start` 用 `pi.registerMcpServer` 注册 corps relay (`direct` 暴露, 不经 codemode; env 带 socket / home / `TMUX_PANE` / `PI_SESSION_ID`)。同名重注册即替换, 换会话时 relay 带新 sid 重连。
+- **MCP**: 每个会话的第一轮开始前 (`before_agent_start`, 不是 `session_start`) 用 `pi.registerMcpServer` 注册 corps relay (`direct` 暴露, 不经 codemode; env 带 socket / home / `TMUX_PANE` / `PI_SESSION_ID`)。同名重注册即替换, 换会话时 relay 带新 sid 重连。不能在 `session_start` 注册: 那时 daemon 还没 attach 这个 pane, `tools/list` 认不出调用方 (`faceTargetOf`), 受限会话 (引导 / perceptron) 拿到的是默认工具面, pi 会一直缓存它 —— mac 实测引导成员因此看不到 `onboard_bind`。第一条注入一定晚于 attach。
 
 ## 启动 (daemon/spawn-tmux.ts)
 
