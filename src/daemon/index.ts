@@ -3307,8 +3307,10 @@ const main = async (): Promise<void> => {
       const b = body as { rooms?: unknown; apply?: unknown; keepRecentHours?: unknown };
       const now = Date.now();
       const keepRecentMs = Math.max(1, Number(b.keepRecentHours ?? 48)) * 3600_000;
-      const picked = Array.isArray(b.rooms) && b.rooms.length ? b.rooms.map(String) : roomStore.ids().filter(isGroupBase);
+      // 节点副本 room 的座位是中枢的: 缺省集不含副本, 点名的副本逐条报错 (别让它抛 ReplicaReadonly 把前面已 prune 的 room 吞成一个 409)。
+      const picked = Array.isArray(b.rooms) && b.rooms.length ? b.rooms.map(String) : localRoomIds().filter(isGroupBase);
       const rooms = picked.map((id) => {
+        if (replicaTable.is(id)) return { room: id, error: REPLICA_WRITE_REFUSAL(id) };
         const s = roomState(id);
         if (!s) return { room: id, error: "没有这个 room" };
         let stewardUid: string | undefined;
@@ -3525,6 +3527,7 @@ const main = async (): Promise<void> => {
           ...(rep.blocked ? { blocked: rep.blocked } : {}) });
         return;
       }
+      if (replicaTable.is(room)) { replicaRefuse(res, room); return; } // 下面的 catch-all 会把 ReplicaReadonly 报成 500
       const v = planBind({ ...bindingCtx(), room, source, actor: me, ...(b.why ? { why: b.why.toString() } : {}) }, Date.now());
       if (!v.ok) { json(res, v.status, { ok: false, reason: v.reason }); return; }
       if (!v.already) {
@@ -3550,6 +3553,7 @@ const main = async (): Promise<void> => {
       if (target.error || !target.room) { json(res, target.status ?? 400, { ok: false, reason: target.error ?? target.reason ?? "room required" }); return; }
       const room = target.room;
       const source = (b.source ?? "").toString().trim();
+      if (replicaTable.is(room)) { replicaRefuse(res, room); return; }
       const v = planUnbind({ ...bindingCtx(), room, source, actor: me, ...(b.why ? { why: b.why.toString() } : {}) }, Date.now());
       if (!v.ok) { json(res, v.status, { ok: false, reason: v.reason }); return; }
       try { hub.write(room, [v.op]); }
@@ -3635,7 +3639,8 @@ const main = async (): Promise<void> => {
       if (!rec?.uid) return;
       const who: Who = { kind: "wizard", id: rec.uid };
       const at = Date.now();
-      for (const room of roomStore.ids()) {
+      // 副本 room 的座位是中枢的 (本地写必抛 ReplicaReadonly): 只扫本机 room; 副本上的离座由中枢处理。
+      for (const room of localRoomIds()) {
         const s = roomState(room);
         if (!s?.members.has(whoKey(who))) continue;
         try { hub.write(room, leaveOps(s, who, DAEMON, at, why)); }
@@ -6565,7 +6570,8 @@ const main = async (): Promise<void> => {
           const seats = reseatChannelHosts({ cfg, store: wizards, stateOf: roomState, roomIds: localRoomIds, write: (room, ops) => { hub.write(room, ops); }, path: now.path });
           if (seats.length) roomLog.info({ path: now.path.join("."), seats }, "config_set: 频道领主表变更, topic room host 已落座");
           // 单聊的领主绑定被写 / 删: 同理换这个单聊 room 的 host (绑 = 新领主的化身, 解绑 = 回全局领主); 否则 bareDefersToHost 会把人话继续投给旧 host。
-          const dmSeats = reseatDmHost({ cfg, store: wizards, stateOf: roomState, write: (room, ops) => { hub.write(room, ops); }, path: now.path });
+          // 单聊 room 恰是节点副本时 host 归中枢: 不换座 (配置此刻已落盘, 让它抛只会把已生效的 config_set 报成 409)。
+          const dmSeats = replicaTable.is(String(now.path[1] ?? "")) ? [] : reseatDmHost({ cfg, store: wizards, stateOf: roomState, write: (room, ops) => { hub.write(room, ops); }, path: now.path });
           if (dmSeats.length) roomLog.info({ path: now.path.join("."), seats: dmSeats }, "config_set: 单聊领主绑定变更, 单聊 room host 已换座");
           // 切到 skip_all 的那一刻, 切换前就挂着的卡 / hook 长轮询要一并放行 (见 releaseForSkipAll)。
           if (!wasSkipAll && cfg.approval.mode === "skip_all") {
