@@ -2437,22 +2437,27 @@
   // 再按收下的边重排: 同一成员的全部账并成一组 (kidsOf 并成一行), 下游只剩父成员是它的那些。顶层持有人不在这里 (顶层行是 room 本身, 它仍可作下游的成员行)。
   var soleHolders = function (ns) {
     var occ = [], order = [], parent = Object.create(null), groups = Object.create(null);
-    var walk = function (n, par) {
+    var walk = function (n, par, upHk) {   // upHk = 树上直接父账的持有人: 与 hk 相同 = 自派的步骤, 不是一条「父成员 → 它」的边
       var hk = holderKeyOf(n);
       if (!groups[hk]) { groups[hk] = []; order.push(hk); }
       groups[hk].push(n);
-      occ.push({ hk: hk, par: par, open: cardDone(n.card) ? 0 : 1, at: n.card.openedAt || 0 });
-      n.children.forEach(function (c) { walk(c, holderKeyOf(c) === hk ? par : hk); });
+      occ.push({ n: n, hk: hk, par: par, direct: upHk !== hk, open: cardDone(n.card) ? 0 : 1, at: n.card.openedAt || 0 });
+      n.children.forEach(function (c) { walk(c, holderKeyOf(c) === hk ? par : hk, hk); });
     };
-    ns.forEach(function (n) { walk(n, ''); });
+    ns.forEach(function (n) { walk(n, '', ''); });
     var cycles = function (p, hk) { for (var i = 0; p && i <= order.length; i++) { if (p === hk) return true; p = parent[p]; } return false; };
     occ.slice().sort(function (a, b) { return b.open - a.open || b.at - a.at; }).forEach(function (o) {
       if (!(o.hk in parent) && !cycles(o.par, o.hk)) parent[o.hk] = o.par;
     });
     var under = function (p) { return order.filter(function (hk) { return (parent[hk] || '') === p; }); };
+    // 领头账 = 收下的那条边上 (父成员相同、不是自派步骤) 最早的一张: 行的标题 / room / 已完成键跟它走, 不取挪来之前别的父派的那张。
+    var leadOf = function (hk) {
+      var on = occ.filter(function (o) { return o.hk === hk && o.direct && o.par === (parent[hk] || ''); });
+      return on.length ? on.reduce(function (m, o) { return o.at < m.at ? o : m; }).n : null;
+    };
     var nodesOf = function (hk) {
-      var kids = under(hk).reduce(function (a, k) { return a.concat(nodesOf(k)); }, []);
-      return groups[hk].map(function (n, i) { return Object.assign({}, n, { children: i ? [] : kids }); });
+      var kids = under(hk).reduce(function (a, k) { return a.concat(nodesOf(k)); }, []), lead = leadOf(hk);
+      return groups[hk].map(function (n, i) { return Object.assign({}, n, { children: i ? [] : kids, lead: n === lead }); });
     };
     return under('').reduce(function (a, hk) { return a.concat(nodesOf(hk)); }, []);
   };
@@ -2469,7 +2474,7 @@
         ownBk: '', ask: true, rooms: [], ck: [], kids: [], at: rm && rm.last ? rm.last.at : c.openedAt || 0, bk: 'human', st: 'run', idle: 0, late: false, live: null, dg: '' }]);
     }, []);
   };
-  // 一组并列的子 duty (同一父下) → 成员行: 按处理人合并, 一位一行; 标题 = 最早那张卡的标题 (领主首次派的话); 它们各自派出去的活是下一层。
+  // 一组并列的子 duty (同一父下) → 成员行: 按处理人合并, 一位一行; 标题 / room = 领头账 (soleHolders 标的 lead; 没标 = 最早那张, 领主首次派的话); 它们各自派出去的活是下一层。
   var kidsOf = function (ns, depth, path) {
     var order = [], by = {};
     ns.forEach(function (n) {
@@ -2479,7 +2484,7 @@
     });
     return order.map(function (hk) {
       var grp = by[hk].slice().sort(function (a, b) { return (a.card.openedAt || 0) - (b.card.openedAt || 0); });
-      var c = grp[0].card, key = path + '>' + hk;
+      var c = (grp.filter(function (n) { return n.lead; })[0] || grp[0]).card, key = path + '>' + hk;
       var kids = kidsOf(grp.reduce(function (a, n) { return a.concat(n.children); }, []), depth + 1, key);
       var fx = factsOf(grp.map(function (n) { return n.card; }), kids);
       var at = grp.reduce(function (m, n) { var rm = roomById(n.card.room); return Math.max(m, n.card.closedAt || n.card.openedAt || 0, rm && rm.last ? rm.last.at : 0); }, 0);
