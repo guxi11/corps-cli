@@ -1,10 +1,11 @@
 // svr 一侧的节点链路 (热载模块; 协议 docs/design/multi-deploy-cochannel.md 附录 A, 纯规则 shared/node-link.ts):
-//   · `GET /node/link` 升级: 来源闸 → 握手头 → 限频 → 经 daemon socket `GET /node/key` 查钥 (短缓存) → 时窗 / nonce / 验签 → 收下;
+//   · `GET /node/link` 升级: 来源闸 (loopback / allowFrom) → 握手头 → 限频 (每 (来源, id) 次数 + 每来源不同 id 数) →
+//     经 daemon socket `GET /node/key` 查钥 (有效回答缓存 5s, unknown-node 负缓存 5 分钟) → 时窗 / nonce / 验签 → 收下;
 //   · 连接内: ping 在这里就答 (保活不打扰 daemon), 其余帧 (含 hello) 原样 `POST /node/frame` 给 daemon, 它回的帧由这里编 seq 发回;
 //   · 每 15s (及每次变化) 把在线链路的快照 `POST /node/links` 报给 daemon —— daemon 重启后表自己长回来, 回包里点名已撤销的就地 4001 断开;
-//   · `POST /node/redeem` (节点 `corps attach` 时) 原样转给 daemon, 带真实客户端地址头 (daemon 按它限流)。
+//   · `POST /node/redeem` (节点 `corps attach` 时) 原样转给 daemon, 带真实客户端地址头 (daemon 按它限流); 兑换成功清掉该 id 的负缓存。
 //
-// ⚠ 明文 WS: 缺省只收 loopback 来源 (svr.nodeLink.allowRemote 关), 只适合同机 / 受信网络验证; 跨机前必须加 TLS (§8.7-1)。
+// ⚠ 明文 WS: 缺省只收 loopback 来源; 跨机只放 svr.nodeLink.allowFrom 里的 tailnet 地址 (加密靠 WireGuard, 附录 A.5)。
 //
 // 跨热载的状态全在 state.bag (连接表 / nonce 表 / 查钥缓存 / 握手计数 / 定时器): 已建立的连接持有接受它那一代的闭包,
 // 新一代只接新连接; 表是共享的, 所以「同节点重连取代旧连接」跨代也成立。
@@ -16,8 +17,8 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { WEB_CLIENT_SUFFIX, header } from "../shared/brand-ids.js";
 import { DAEMON_TOKEN_HEADER, readDaemonToken } from "../shared/daemon-token.js";
 import {
-  CLOSE, HANDSHAKES_PER_MIN, LINK_PATH, MAX_FRAME, NONCE_TTL_MS, PING_SEC, judgeHandshake, parseFrame, parseHandshake, rejectResponse,
-  remoteAllowed, seqCounter, viaProxy, type Frame, type KeyAnswer, type RejectCode,
+  CLOSE, HANDSHAKES_PER_MIN, LINK_PATH, MAX_FRAME, NODE_IDS_PER_MIN, NONCE_TTL_MS, PING_SEC, judgeHandshake, noteNodeId, parseFrame,
+  parseHandshake, rejectResponse, remoteAllowed, seqCounter, unknownCached, viaProxy, type Frame, type KeyAnswer, type RejectCode,
 } from "../shared/node-link.js";
 
 export interface NodeLinkDeps {
@@ -25,8 +26,10 @@ export interface NodeLinkDeps {
   /** 跨热载的状态袋 (SvrState.bag)。 */
   bag: Map<string, unknown>;
   daemonSock: string;
-  /** 现读: 是否接受非 loopback 来源 (svr.nodeLink.allowRemote)。 */
+  /** 现读: 是否接受任意来源 (svr.nodeLink.allowRemote, 等价 allowFrom 全开且放行经反代的)。 */
   allowRemote: () => boolean;
+  /** 现读: 放行的来源网段 (svr.nodeLink.allowFrom, CIDR)。缺省 [] = 只收本机。 */
+  allowFrom?: () => readonly string[];
   /** 现读 daemon 口令 (/node/* 是 guarded 路由)。缺省读 <home>/daemon-token。 */
   daemonToken?: () => string;
   now?: () => number;
@@ -55,6 +58,11 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
   const nonces = slot(deps.bag, "nodeNonces", () => new Map<string, number>());
   const keyCache = slot(deps.bag, "nodeKeyCache", () => new Map<string, { at: number; answer: KeyAnswer }>());
   const attempts = slot(deps.bag, "nodeHandshakes", () => new Map<string, number[]>());
+  const unknown = slot(deps.bag, "nodeUnknown", () => new Map<string, number>()); // nodeId → daemon 答 unknown-node 的时刻
+  const idsBySrc = slot(deps.bag, "nodeIdsBySrc", () => new Map<string, Map<string, number>>()); // 来源 → {nodeId → 最近一次}
+  const allowFrom = deps.allowFrom ?? (() => []);
+  const gateOpen = (remote: string | undefined, proxied: boolean): boolean => remoteAllowed(remote, allowFrom(), deps.allowRemote(), proxied);
+  const REFUSED = "明文链路只收本机直连与 svr.nodeLink.allowFrom 网段 (按节点设备 tailnet IP 写 /32); 经反代转来的不看 allowFrom";
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME });
 
   /** 打 daemon 控制 socket (带口令; 有 peer 时带真实客户端地址头)。连不上 = undefined。 */
@@ -81,10 +89,14 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
       req.end(data);
     });
 
-  /** 查钥: 只缓存「有效」的回答 (5s); 撤销 / 未登记每次现问 —— 刚 attach 的节点不用等缓存过期, 撤销最迟 5s 生效。 */
+  /** 查钥: 有效回答缓存 5s; 撤销每次现问 (最迟 5s 生效); 未登记负缓存 5 分钟 —— 没登记的 id 刷不动 daemon。
+   *  刚 attach 的节点不受负缓存拖累: 兑换经 svr 转发, 成功时清掉它 (见 redeem)。 */
   const keyOf = async (nodeId: string): Promise<KeyAnswer> => {
+    const t = now();
     const hit = keyCache.get(nodeId);
-    if (hit && now() - hit.at < KEY_TTL_MS) return hit.answer;
+    if (hit && t - hit.at < KEY_TTL_MS) return hit.answer;
+    if (unknownCached(unknown.get(nodeId), t)) return { ok: false, code: "unknown-node", reason: "未登记 (svr 负缓存)" };
+    unknown.delete(nodeId);
     const r = await daemon("GET", `/node/key?id=${encodeURIComponent(nodeId)}`);
     if (!r) return { ok: false, code: "hub-down", reason: "svr 连不上中枢 daemon 的控制 socket" };
     const b = r.body;
@@ -94,6 +106,7 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
       return answer;
     }
     keyCache.delete(nodeId);
+    if (b.code === "unknown-node") unknown.set(nodeId, now());
     if (b.code === "revoked" || b.code === "unknown-node") return { ok: false, code: b.code, reason: String(b.reason ?? b.code) };
     return { ok: false, code: "hub-down", reason: `中枢 daemon 查钥失败 (http ${r.status}${b.reason ? `: ${String(b.reason)}` : ""})` };
   };
@@ -108,6 +121,13 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
     attempts.set(key, recent);
     for (const [k, xs] of attempts) if (!xs.some((x) => t - x < 60_000)) attempts.delete(k);
     return recent.length > HANDSHAKES_PER_MIN;
+  };
+  /** 同一来源一分钟内握手的不同 nodeId 超过 NODE_IDS_PER_MIN。顺手清掉一分钟内没动静的来源。 */
+  const tooManyIds = (remote: string, nodeId: string, t: number): boolean => {
+    const r = noteNodeId(idsBySrc.get(remote), nodeId, t);
+    idsBySrc.set(remote, r.seen);
+    for (const [k, m] of idsBySrc) if (![...m.values()].some((x) => t - x < 60_000)) idsBySrc.delete(k);
+    return r.over;
   };
 
   const reject = (socket: Duplex, code: RejectCode, reason: string, ctx: Record<string, unknown>, extra: Record<string, number> = {}): void => {
@@ -197,15 +217,13 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
       const ctx: Record<string, unknown> = { remote };
       const get = headerOf(req);
       // 带转发头 = 经过了反代, socket 上的 loopback 不是真来源 (同机明文反代会把所有来源变成 127.0.0.1): 按非本机算。
-      if (!remoteAllowed(remote, deps.allowRemote(), viaProxy(get))) {
-        reject(socket, "remote-refused", "明文链路只收本机直连 (svr.nodeLink.allowRemote 关着; 经反代转来的也不算本机); 跨机要先加 TLS 再打开它", ctx);
-        return;
-      }
+      if (!gateOpen(remote, viaProxy(get))) { reject(socket, "remote-refused", REFUSED, ctx); return; }
       const h = parseHandshake(get);
       if (!h.ok) { reject(socket, h.code, h.reason, ctx); return; }
       ctx.nodeId = h.value.nodeId;
       const t = now();
       if (tooMany(remote ?? "", h.value.nodeId, t)) { reject(socket, "rate-limited", `握手过频 (每分钟 > ${HANDSHAKES_PER_MIN} 次)`, ctx); return; }
+      if (tooManyIds(remote ?? "", h.value.nodeId, t)) { reject(socket, "rate-limited", `同一来源每分钟握手的不同 nodeId > ${NODE_IDS_PER_MIN} 个`, ctx); return; }
       const key = await keyOf(h.value.nodeId);
       sweepNonces(t);
       const v = judgeHandshake(h.value, key, t, (n) => nonces.has(n));
@@ -215,7 +233,7 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
     })().catch((e: unknown) => { log.error({ err: (e as Error).message }, "node link: upgrade failed"); socket.destroy(); });
   };
 
-  /** `POST /node/redeem`: 来源闸后原样转给 daemon (带真实客户端地址, daemon 按它限流)。 */
+  /** `POST /node/redeem`: 来源闸后原样转给 daemon (带真实客户端地址, daemon 按它限流); 成功 = 该 id 已登记, 清负缓存。 */
   const redeem = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const out = (status: number, body: unknown): void => {
       res.statusCode = status;
@@ -225,7 +243,7 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
     };
     const remote = req.socket?.remoteAddress;
     const proxied = viaProxy(headerOf(req)); // 同 upgrade: 经反代的不算本机
-    if (!remoteAllowed(remote, deps.allowRemote(), proxied)) { out(403, { ok: false, code: "remote-refused", reason: "明文链路只收本机直连 (svr.nodeLink.allowRemote 关着; 经反代转来的也不算本机)" }); return; }
+    if (!gateOpen(remote, proxied)) { out(403, { ok: false, code: "remote-refused", reason: REFUSED }); return; }
     const chunks: Buffer[] = [];
     let n = 0;
     for await (const c of req) { n += (c as Buffer).length; if (n > MAX_REDEEM_BODY) { out(413, { ok: false, reason: "请求体过大" }); return; } chunks.push(c as Buffer); }
@@ -233,6 +251,7 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
     try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { out(400, { ok: false, code: "bad-request", reason: "不是 JSON" }); return; }
     const r = await daemon("POST", "/node/redeem", body, remote || "unknown", 10_000);
     if (!r) { out(503, { ok: false, code: "hub-down", reason: "svr 连不上中枢 daemon" }); return; }
+    if (r.status === 200 && typeof r.body.nodeId === "string") unknown.delete(r.body.nodeId);
     out(r.status, r.body);
   };
 
