@@ -8628,10 +8628,11 @@
         if (onOk) onOk();
         // 新房在 world 里要等下一拍才出现: 先直接按 id 打开, 再补一次 world。
         // 新建领主副本 (回包带 wizard) 打开组合 <副本, room>, 与点对话列表整行一致 —— 开成纯 room 视图, 之后发话 / 轮询都停在纯 room 头上。
+        // 视角 id 用回包的注册 target (老服务端没有才退回 uid: —— 新副本这时还不在 world 里, uid: 形态取不到名片, 头上只剩占位名)。
         // 组合标题要 room 在 world 里才画得出 (memberRoomState 按 roomById 取名): world 到了再刷一次标题。
         var wz = r.body.wizard;
         if (wz && wz.uid) {
-          var nid = nodeIdOf({ kind: 'wizard', id: wz.uid });
+          var nid = wz.target || nodeIdOf({ kind: 'wizard', id: wz.uid });
           openMember(nid, r.body.room);
           loadWorld().then(function () { if (S.memberRoom && S.memberRoom.role === nid) refreshDetailTitle(); });
         } else { goRoom(r.body.room); loadWorld(); }

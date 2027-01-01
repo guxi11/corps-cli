@@ -361,7 +361,7 @@ assert.equal((await call("POST /api/web/open", { headers: { cookie }, body: { to
   const oc = await call("POST /api/web/open", { headers: { cookie }, body: { steward: "cls-lead" } });
   assert.equal(oc.status, 200);
   assert.equal(oc.json.room, copyRoom);
-  assert.deepEqual(oc.json.wizard, { uid: IID3, name: "lead-3" });
+  assert.deepEqual(oc.json.wizard, { uid: IID3, name: "lead-3", target: "user:alice#lead-3" });
   assert.deepEqual(made, ["alice:cls-lead"]);
   assert.deepEqual([...store.get(copyRoom)!.members.keys()].sort(), ["human:alice", "wizard:" + IID3]);
   assert.equal(store.get(copyRoom)!.seq, 0, "open 不写额外行");
