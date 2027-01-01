@@ -3,6 +3,7 @@
 // (副本表 node-replicas.json、拉取循环、按 from 校验追加、seen 覆盖层)。
 //
 // 游标 n = 该 room 账本里已下行的 op 序号 (1 起, 与 RoomState.rev 同口径) —— 不是消息 seq (seq 不数 join / seen / amend …)。
+import { MAX_FRAME } from "./node-link.js";
 import type { RoomOp } from "./room.js";
 
 /** pull 的 waitMs 上限 (必须小于请求回答超时 30s)。 */
@@ -10,6 +11,28 @@ export const PULL_WAIT_MAX_MS = 20_000;
 /** 一次 rows 的上限: op 数 / 字节 (JSON 长度之和)。 */
 export const ROWS_MAX_OPS = 1000;
 export const ROWS_MAX_BYTES = 512 * 1024;
+/** 单个 op 序列化后的字节上限: 一帧上限留 64 KiB 给 rows 外壳 / names / v·seq。超过的下发同序号的占位 op (见 fitOp) ——
+ *  原样发会被 svr 按 maxPayload 以 1009 断连, 重连后游标没动又拿同一个 op, 下行 (连带上行) 永久停摆。 */
+export const OP_MAX_BYTES = MAX_FRAME - 64 * 1024;
+
+const opBytes = (o: RoomOp): number => Buffer.byteLength(JSON.stringify(o));
+/** 按字节截一段 UTF-8 (不切坏多字节字符)。 */
+const clipBytes = (t: string, max: number): string => {
+  if (Buffer.byteLength(t) <= max) return t;
+  const b = Buffer.from(t).subarray(0, Math.max(0, max));
+  return b.toString("utf8").replace(/\uFFFD+$/, "");
+};
+/** 超大 op → 同序号的占位 op (纯): 只截 text (其余字段照旧, fold 出的 seq / id / duty / 成员不变), 标 `truncated: true` + 原文字节数
+ *  `textBytes`; 节点副本存的就是占位。没超 = 原样返回。截完仍超 (text 之外的字段就超了) 也照发占位, 由调用方记日志。 */
+export const fitOp = (o: RoomOp, max = OP_MAX_BYTES): RoomOp => {
+  const size = opBytes(o);
+  if (size <= max) return o;
+  const text = (o as { text?: unknown }).text;
+  if (typeof text !== "string") return o;
+  const textBytes = Buffer.byteLength(text);
+  const keep = Math.max(0, textBytes - (size - max) - 256);
+  return { ...o, text: clipBytes(text, keep) + `\n…[下行截断: 原文 ${textBytes} 字节, 超过链路单帧上限; 全文只在中枢]`, truncated: true, textBytes } as RoomOp;
+};
 
 /** 规整 pull 的 waitMs: 缺省 / 非法 = 上限, 夹在 [0, PULL_WAIT_MAX_MS]。 */
 export const clampWait = (v: unknown): number =>
@@ -43,7 +66,8 @@ export interface FeedRoom { room: string; rev: number; opsAfter: (n: number) => 
  *  定成「最多给到第几个 op」(离座 = 那条 leave op; 无权读 = 0), 给完标 gone。
  *  在座 room 节点游标比中枢 rev 还大 (中枢账本不是它抄的那一份) = 从 1 起重给, 节点按 from 不连续丢副本重拉;
  *  left 的游标已到 / 超过上限 = 只回 gone 空段, 不重给。
- *  截断: 总 op 数 ≤ maxOps、总字节 ≤ maxBytes, 但每次至少给一个 op (单个大 op 不能把下行卡死); 截了就 more。 */
+ *  截断: 总 op 数 ≤ maxOps、总字节 (UTF-8) ≤ maxBytes, 但每次至少给一个 op (单个大 op 不能把下行卡死); 截了就 more。
+ *  单个 op 超过 OP_MAX_BYTES 的换成占位 (fitOp), 保证一帧发得出去。 */
 export const planRows = (
   seated: readonly FeedRoom[], left: readonly FeedRoom[], cursors: Readonly<Record<string, number>>,
   lim: { maxOps: number; maxBytes: number } = { maxOps: ROWS_MAX_OPS, maxBytes: ROWS_MAX_BYTES },
@@ -55,10 +79,10 @@ export const planRows = (
     const n = cur > r.rev ? (gone ? r.rev : 0) : cur;
     if (r.rev <= n) { if (gone) out.push({ room: r.room, from: n + 1, ops: [], rev: r.rev, gone: true }); return; }
     if (more) return;
-    const all = r.opsAfter(n);
+    const all = r.opsAfter(n).map((o) => fitOp(o));
     const picked: RoomOp[] = [];
     for (const o of all) {
-      const size = JSON.stringify(o).length;
+      const size = opBytes(o);
       if ((ops > 0 || picked.length > 0) && (ops + 1 > lim.maxOps || bytes + size > lim.maxBytes)) { more = true; break; }
       picked.push(o); ops += 1; bytes += size;
     }

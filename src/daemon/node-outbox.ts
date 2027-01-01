@@ -29,26 +29,37 @@ export class FrameTooLarge extends Error {
   readonly code = "frame-too-large";
   constructor(readonly bytes: number) { super(`这一帧 ${bytes} 字节, 超过链路上限 ${UPLINK_FRAME_MAX} 字节 —— 正文太长, 拆成几条或写进文件`); }
 }
-/** 队头放弃的门槛: 两个都满足才放弃 (链路断着时不发, 不算次数; 中枢短暂不可达不至于丢)。 */
+/** 队头放弃的门槛: 没拿到回答的次数 + 链路 up 的累计时长两个都满足才放弃。只数「没回答」(超时 / 断链), 中枢回的 hub-down 之类
+ *  可重试 error 不计次数; 时长只累计链路 up 着、且在试的时间 (相邻两次尝试的间隔封顶 UP_GAP_CAP_MS) —— 笔记本合盖几小时回来恰逢中枢 reload,
+ *  不至于 20s 内把整串积压放弃掉。 */
 export const GIVE_UP_TRIES = 10;
 export const GIVE_UP_AGE_MS = 30 * 60_000;
-export const shouldGiveUp = (tries: number, ageMs: number): boolean => tries >= GIVE_UP_TRIES && ageMs >= GIVE_UP_AGE_MS;
+export const UP_GAP_CAP_MS = 10_000;
+export const shouldGiveUp = (tries: number, upMs: number): boolean => tries >= GIVE_UP_TRIES && upMs >= GIVE_UP_AGE_MS;
 export type Lane = "write" | "seen";
 export const laneOf = (f: Record<string, unknown>): Lane => (f.type === "seen" ? "seen" : "write");
 
-/** 队列文件: 读一次进内存 (读不懂的行跳过, 同 idem 留第一条)。 */
-export const openOutbox = (stateDir: string, log?: Logger) => {
-  const file = outboxFileOf(stateDir);
+/** seen lane 自己一个文件: 每条 settle 都整文件重写 + fsync, 分开后一串 seen 的回答不再连带重写排着的 write。 */
+export const outboxSeenFileOf = (stateDir: string): string => join(expandHome(stateDir), "node-outbox-seen.jsonl");
+
+const parseLine = (l: string): OutboxEntry | undefined => {
+  try {
+    const x = JSON.parse(l) as Partial<OutboxEntry>;
+    if (typeof x.idem !== "string" || !x.frame || typeof x.frame !== "object") return undefined;
+    return { idem: x.idem, frame: x.frame, at: Number(x.at) || 0, ...(typeof x.hubId === "string" && x.hubId ? { hubId: x.hubId } : {}) };
+  } catch { return undefined; }
+};
+
+/** 一个 lane 的队列文件: 读一次进内存 (读不懂的行跳过, 同 idem 留第一条); 追加 + fsync, 删 = tmp 写完 fsync 再 rename。 */
+const openLaneFile = (file: string, log?: Logger) => {
   let q: OutboxEntry[] = [];
   try {
     const seen = new Set<string>();
     q = readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).flatMap((l) => {
-      try {
-        const x = JSON.parse(l) as Partial<OutboxEntry>;
-        if (typeof x.idem !== "string" || !x.frame || typeof x.frame !== "object" || seen.has(x.idem)) return [];
-        seen.add(x.idem);
-        return [{ idem: x.idem, frame: x.frame, at: Number(x.at) || 0, ...(typeof x.hubId === "string" && x.hubId ? { hubId: x.hubId } : {}) }];
-      } catch { return []; }
+      const e = parseLine(l);
+      if (!e || seen.has(e.idem)) return [];
+      seen.add(e.idem);
+      return [e];
     });
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") log?.warn({ file, err: (e as Error).message }, "node outbox: 队列读不了, 按空起");
@@ -74,13 +85,32 @@ export const openOutbox = (stateDir: string, log?: Logger) => {
     rewrite(q.filter((e) => e.idem !== idem));
     return true;
   };
-  /** 清空 (corps detach): 返回被清掉的条目。 */
-  const clear = (): OutboxEntry[] => {
-    const was = q;
-    if (was.length) rewrite([]);
-    return was;
+  const clear = (): OutboxEntry[] => { const was = q; if (was.length) rewrite([]); return was; };
+  return { all: (): readonly OutboxEntry[] => q, put, del, clear, rewrite };
+};
+
+/** 上行队列: write lane 在 node-outbox.jsonl, seen lane 在 node-outbox-seen.jsonl。老版本写在同一个文件里的 seen 启动时搬过去。 */
+export const openOutbox = (stateDir: string, log?: Logger) => {
+  const file = outboxFileOf(stateDir);
+  const seenFile = outboxSeenFileOf(stateDir);
+  const lanes: Record<Lane, ReturnType<typeof openLaneFile>> = { write: openLaneFile(file, log), seen: openLaneFile(seenFile, log) };
+  const stray = lanes.write.all().filter((e) => laneOf(e.frame) === "seen");
+  if (stray.length) {
+    // 先落到 seen 文件再从 write 文件摘: 崩在中间 = 两边都有, 下次启动 seen 那边按 idem 去重。
+    const have = new Set(lanes.seen.all().map((e) => e.idem));
+    stray.filter((e) => !have.has(e.idem)).forEach((e) => lanes.seen.put(e));
+    lanes.write.rewrite(lanes.write.all().filter((e) => laneOf(e.frame) !== "seen"));
+  }
+  const all = (): readonly OutboxEntry[] => [...lanes.write.all(), ...lanes.seen.all()];
+  return {
+    file, seenFile, all,
+    /** 这条 lane 的队头。 */
+    head: (lane: Lane): OutboxEntry | undefined => lanes[lane].all()[0],
+    put: (e: OutboxEntry): void => lanes[laneOf(e.frame)].put(e),
+    del: (idem: string): boolean => lanes.write.del(idem) || lanes.seen.del(idem),
+    /** 清空 (corps detach): 返回被清掉的条目。 */
+    clear: (): OutboxEntry[] => [...lanes.write.clear(), ...lanes.seen.clear()],
   };
-  return { file, all: (): readonly OutboxEntry[] => q, put, del, clear };
 };
 export type Outbox = ReturnType<typeof openOutbox>;
 
@@ -94,6 +124,8 @@ export interface UplinkDeps {
   log: Logger;
   now?: () => number;
   hex8?: () => string;
+  /** 链路没连着时条目记哪个中枢 (node-link.json 的 hubId)。 */
+  hubIdOf?: () => string | undefined;
 }
 
 export type AnswerListener = (e: OutboxEntry, answer: Record<string, unknown>) => void;
@@ -104,8 +136,8 @@ export const createUplink = (deps: UplinkDeps) => {
   const waiters = new Map<string, (f: Record<string, unknown>) => void>();
   const listeners: AnswerListener[] = [];
   const lanes: Record<Lane, { inflight?: string; draining: boolean }> = { write: { draining: false }, seen: { draining: false } };
-  /** 队头没拿到回答的次数 (内存; 重启从 0 数, 排队时长按条目的 at 算)。 */
-  const tries = new Map<string, number>();
+  /** 队头没拿到回答的次数与链路 up 着在试的累计时长 (内存; 重启从 0 数)。last = 上一次尝试的时刻。 */
+  const tries = new Map<string, { n: number; upMs: number; last: number }>();
   let timer: NodeJS.Timeout | undefined;
   let stats = { sent: 0, answered: 0, retries: 0, gaveUp: 0 };
 
@@ -135,7 +167,7 @@ export const createUplink = (deps: UplinkDeps) => {
     try {
       for (;;) {
         const st = deps.link.status();
-        const head = deps.outbox.all().find((e) => laneOf(e.frame) === lane);
+        const head = deps.outbox.head(lane);
         if (!head || st.state !== "up") return;
         if (head.hubId && st.hubId && head.hubId !== st.hubId) {
           deps.log.warn({ idem: head.idem, was: head.hubId, now: st.hubId }, "node outbox: 排队时是另一个中枢, 不发给新中枢");
@@ -144,17 +176,22 @@ export const createUplink = (deps: UplinkDeps) => {
         }
         L.inflight = head.idem;
         stats = { ...stats, sent: stats.sent + 1 };
+        const started = now();
         const r = await deps.link.request({ ...head.frame, idem: head.idem }, REQ_TIMEOUT_MS);
         L.inflight = undefined;
         if (!r.ok || retryable(r.frame)) {
-          const n = (tries.get(head.idem) ?? 0) + 1;
-          tries.set(head.idem, n);
+          // 链路 up 着在试的时长: 相邻两次尝试的间隔 (封顶, 合盖 / 断链期间不算) + 这一次等回答的时间。
+          const t = tries.get(head.idem) ?? { n: 0, upMs: 0, last: started };
+          const upMs = t.upMs + Math.min(UP_GAP_CAP_MS, Math.max(0, started - t.last)) + Math.max(0, now() - started);
+          // 只数「没回答」; 中枢回的可重试 error (hub-down …) 说明链路与中枢 svr 都在, 等它好, 不算次数。
+          const n = t.n + (r.ok ? 0 : 1);
+          tries.set(head.idem, { n, upMs, last: now() });
           stats = { ...stats, retries: stats.retries + 1 };
           const why = r.ok ? String(r.frame.reason ?? r.frame.code ?? "") : r.reason;
-          if (shouldGiveUp(n, now() - head.at)) {
+          if (shouldGiveUp(n, upMs)) {
             stats = { ...stats, gaveUp: stats.gaveUp + 1 };
-            deps.log.warn({ idem: head.idem, type: head.frame.type, tries: n, reason: why }, "node outbox: 队头一直没拿到回答, 出队放弃");
-            if (!settle(head, localError("gave-up", `排队 ${Math.round((now() - head.at) / 60_000)} 分钟、试了 ${n} 次都没拿到中枢的回答 (最后一次: ${why}), 放弃 —— 可能已落账也可能没有`))) return;
+            deps.log.warn({ idem: head.idem, type: head.frame.type, tries: n, upMs, reason: why }, "node outbox: 队头一直没拿到回答, 出队放弃");
+            if (!settle(head, localError("gave-up", `链路通着试了 ${Math.round(upMs / 60_000)} 分钟、${n} 次都没拿到中枢的回答 (最后一次: ${why}), 放弃 —— 可能已落账也可能没有`))) return;
             continue;
           }
           deps.log.info({ idem: head.idem, type: head.frame.type, tries: n, reason: why }, "node outbox: 没拿到回答, 留在队头稍后重发");
@@ -173,7 +210,8 @@ export const createUplink = (deps: UplinkDeps) => {
     if (bytes > UPLINK_FRAME_MAX) throw new FrameTooLarge(bytes);
     const idem = idemOf(now(), hex8());
     const answer = new Promise<Record<string, unknown>>((resolve) => waiters.set(idem, resolve));
-    const hubId = deps.link.status().hubId;
+    // 链路不通时 status 里可能没有 hubId: 退回 node-link.json 里的。
+    const hubId = deps.link.status().hubId ?? deps.hubIdOf?.();
     deps.outbox.put({ idem, frame: { ...frame, idem }, at: now(), ...(hubId ? { hubId } : {}) });
     kick();
     return { idem, answer };
@@ -230,3 +268,7 @@ export const watchUplinkFailures = (up: { onAnswer: (fn: AnswerListener) => void
     try { o.fire(e.frame.as, text); } catch (err) { o.log.warn({ idem: e.idem, err: String(err) }, "nodes: 上行失败提醒没落下"); }
   });
 };
+
+/** 提醒 trigger 落哪个 room (纯): 缺省它的 base room; base 是副本 (节点上只读) 就退到它在座的第一个本地 room; 都没有 = undefined。 */
+export const triggerRoomOf = (base: string, isReplica: (room: string) => boolean, localRoomsWith: () => readonly string[]): string | undefined =>
+  !isReplica(base) ? base : localRoomsWith().find((r) => !isReplica(r));

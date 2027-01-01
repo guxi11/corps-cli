@@ -5,7 +5,7 @@
 // nit: 幂等先于入座校验 · 账本行带 idem (幂等表缺行时按它认) · 常驻定期整理 · seen / write 两条 lane · del fsync · 条目带 hubId · detach 清队列
 // 运行: npx tsx tests/node-uplink-review.test.ts
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
@@ -15,8 +15,11 @@ import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
 import { PRUNE_EVERY_MS, createHubWrite, idemFileOf } from "../src/daemon/node-write.js";
 import {
-  FrameTooLarge, GIVE_UP_AGE_MS, GIVE_UP_TRIES, UPLINK_FRAME_MAX, createUplink, frameBytes, openOutbox, shouldGiveUp, watchUplinkFailures, type OutboxEntry,
+  FrameTooLarge, GIVE_UP_AGE_MS, GIVE_UP_TRIES, UPLINK_FRAME_MAX, createUplink, frameBytes, openOutbox, shouldGiveUp, triggerRoomOf, watchUplinkFailures,
 } from "../src/daemon/node-outbox.js";
+import { MAX_FRAME } from "../src/shared/node-link.js";
+import { OP_MAX_BYTES, fitOp, judgeRows, planRows } from "../src/shared/node-replica.js";
+import { applyOp, emptyRoom, type RoomOp } from "../src/shared/room.js";
 import { hubErrorRetry } from "../src/svr/node-link.js";
 import { uid } from "./room-fixture.js";
 
@@ -58,6 +61,50 @@ type Req = { ok: true; frame: Record<string, unknown> } | { ok: false; reason: s
   assert.match(hubToRefusal([hubA], "dm:local", isRep, isMember, name)!, /只能在有它在座的远端入座 room 里点名/, "本地 room = 拒 (不开 dm 不 join 中枢 uid)");
   assert.ok(hubToRefusal([hubA], undefined, isRep, isMember, name), "没有 room (本轮无缺省) = 拒");
   ok("中枢成员名: 只在写目标是有它在座的副本 room 时认, 其余一律拒 (不落进本地 dm / adhoc)");
+  // 提醒落哪个 room: base 是副本就退到在座的本地 room。
+  const rep = (r: string): boolean => r.startsWith("chat:");
+  assert.equal(triggerRoomOf("dm:home", rep, () => []), "dm:home");
+  assert.equal(triggerRoomOf("chat:replica", rep, () => ["chat:other", "adhoc:x"]), "adhoc:x");
+  assert.equal(triggerRoomOf("chat:replica", rep, () => []), undefined, "都没有 = 不放 (调用方记 noticeDropped + warn)");
+  ok("失败提醒的 room: base 是副本 (只读) 就退到它在座的本地 room, 都没有 = 记一笔不吞");
+}
+
+// ── 超大 op: 下发同序号的占位, 一帧发得出去 ───────────────────────────
+{
+  const room = "chat:wrBIGOP";
+  const s0 = emptyRoom(room);
+  const ops: RoomOp[] = [
+    { op: "open", at: 1, room, kind: "wecom-group", by: DAEMON },
+    { op: "join", at: 2, room, who: W("wA"), ord: 1, via: "founder", by: DAEMON },
+    { op: "join", at: 3, room, who: W("wR"), ord: 2, via: "invite", by: DAEMON, role: "remote" },
+  ];
+  ops.forEach((o) => applyOp(s0, o));
+  const huge = "长".repeat(600_000); // 1.8 MB UTF-8 (字符数只有 0.6M: 以前按 .length 量还以为放得下)
+  const msg = { op: "msg", at: 4, room, id: `${room}#4`, seq: 1, author: W("wA"), ord: 1, speak: "member", kind: "ask", text: huge, to: [W("wR")], wake: ["wR"], origin: "tool" } as unknown as RoomOp;
+  const fitted = fitOp(msg);
+  assert.ok(Buffer.byteLength(JSON.stringify(fitted)) <= OP_MAX_BYTES);
+  assert.deepEqual([(fitted as { truncated?: boolean }).truncated, (fitted as { textBytes?: number }).textBytes], [true, Buffer.byteLength(huge)]);
+  assert.match((fitted as { text: string }).text, /下行截断: 原文 1800000 字节/);
+  assert.equal(fitOp(ops[1]!), ops[1], "小 op 原样");
+  const all = [...ops, msg];
+  const plan = planRows([{ room, rev: all.length, opsAfter: (n) => all.slice(n) }], [], { [room]: 3 });
+  const frame = JSON.stringify({ v: 1, type: "rows", rooms: plan.rooms.map((r) => ({ ...r, names: { wA: "lead", wR: "r" } })), seq: 1, re: 1 });
+  assert.ok(Buffer.byteLength(frame) < MAX_FRAME, `rows 帧 ${Buffer.byteLength(frame)} 字节 < 链路上限`);
+  // 节点副本存占位: fold 出的 seq / id / duty 与中枢一致。
+  const a = judgeRows(3, plan.rooms[0]!);
+  assert.equal(a.act, "append");
+  const replica = emptyRoom(room);
+  [...ops, ...(a.act === "append" ? a.ops : [])].forEach((o) => applyOp(replica, o));
+  const hubState = emptyRoom(room);
+  all.forEach((o) => applyOp(hubState, o));
+  assert.deepEqual([replica.seq, replica.rev, replica.msgs[0]!.id, [...replica.duties.keys()]], [hubState.seq, hubState.rev, hubState.msgs[0]!.id, [...hubState.duties.keys()]]);
+  assert.equal(replica.msgs[0]!.truncated, true);
+  // 多个各自不超、合起来按字节超 512 KiB 的: 按 UTF-8 字节截 (以前按字符数, 中文会超 3 倍)。
+  const mid = (i: number): RoomOp => ({ op: "notice", at: 10 + i, room, text: "中".repeat(100_000), by: DAEMON } as RoomOp);
+  const mids = [mid(0), mid(1), mid(2)];
+  const p2 = planRows([{ room, rev: 3, opsAfter: (n) => mids.slice(n) }], [], {});
+  assert.equal(p2.rooms[0]!.ops.length, 1); assert.equal(p2.more, true);
+  ok("单个 op 超过 MAX_FRAME−64K: 下发同序号占位 (截 text + truncated + textBytes), fold 的 seq / id / duty 不变, 一帧发得出去; rows 按 UTF-8 字节截");
 }
 
 // ── 节点上行队列 ─────────────────────────────────────────────────────
@@ -79,7 +126,7 @@ const mkLink = (hubId = "hub1") => {
   ok("超过一帧上限的 submit 当场 FrameTooLarge (节点路由回 413), 不进队列 (以前 svr 1009 断连 → 重连 → 再发同一队头, 上下行全停)");
 }
 {
-  // ① 队头一直没回答: 次数 + 时长都到了就出队放弃, 以本地 error 交给监听方 / 等的人; 后面的照常发。
+  // ① 队头一直没回答: 次数 + 链路 up 的累计时长都到了才出队放弃, 以本地 error 交给监听方 / 等的人; 后面的照常发。
   const dir = tmp("ob-giveup-");
   let clock = 1_000_000;
   const L = mkLink();
@@ -87,13 +134,21 @@ const mkLink = (hubId = "hub1") => {
   const up = createUplink({ link: L.link, outbox, log, now: () => clock });
   const answers: Array<[string, Record<string, unknown>]> = [];
   up.onAnswer((e, a) => answers.push([e.idem, a]));
-  L.handlers.on = async (f) => (f.draft as { text: string }).text === "卡住" ? { ok: true, frame: { type: "error", code: "hub-down", reason: "中枢不可达", retry: true } } : { ok: true, frame: { type: "write.res", ok: true, id: "x.1" } };
+  let mode: "timeout" | "hub-down" = "hub-down";
+  L.handlers.on = async (f) => (f.draft as { text: string }).text !== "卡住" ? { ok: true, frame: { type: "write.res", ok: true, id: "x.1" } }
+    : mode === "hub-down" ? { ok: true, frame: { type: "error", code: "hub-down", reason: "中枢不可达", retry: true } } : { ok: false, reason: "中枢 15s 内没回答" };
   const stuck = up.submit({ type: "write", room: "chat:r", as: "wR", kind: "say", draft: { text: "卡住" } });
   const next = up.submit({ type: "write", room: "chat:r", as: "wR", kind: "say", draft: { text: "后面的" } });
-  for (let i = 0; i < GIVE_UP_TRIES + 3; i++) { up.kick(); await tick(); }
-  assert.equal(outbox.all().length, 2, "时长不够: 次数再多也不放弃");
-  clock += GIVE_UP_AGE_MS;
-  up.kick(); await tick(); await tick();
+  // 中枢回 hub-down (可重试 error): 试多久都不算次数。
+  for (let i = 0; i < 40; i++) { clock += 5_000; up.kick(); await tick(); }
+  assert.equal(outbox.all().length, 2, "hub-down 不计次数, 不放弃");
+  // 合盖几小时回来: 两次尝试的间隔封顶, 不算进 up 时长。
+  mode = "timeout";
+  for (let i = 0; i < GIVE_UP_TRIES + 2; i++) { clock += 6 * 60 * 60_000; up.kick(); await tick(); }
+  assert.equal(outbox.all().length, 2, "次数够了但链路 up 的时长不够 (合盖的几小时不算)");
+  // 链路通着一直超时, 累计 ≥ 30 分钟: 放弃。
+  for (let i = 0; i < 400 && outbox.all().length === 2; i++) { clock += 5_000; up.kick(); await tick(); }
+  await tick(); await tick();
   assert.equal(outbox.all().length, 0, "放弃队头后, 后面的照常发完");
   const a = answers.find(([i]) => i === stuck.idem)![1];
   assert.deepEqual([a.type, a.code, a.local, a.retry], ["error", "gave-up", true, false]);
@@ -101,7 +156,7 @@ const mkLink = (hubId = "hub1") => {
   assert.equal((await stuck.answer).code, "gave-up", "等的人也拿到");
   assert.equal((await next.answer).ok, true);
   assert.equal(up.status().gaveUp, 1);
-  ok("队头没回答 ≥10 次且排队 ≥30 分钟 = 出队放弃 (本地 error gave-up), 后面的照常发");
+  ok("队头放弃: 只数没回答 (hub-down 不计), 时长只累计链路 up 着在试的时间 (合盖间隔封顶), 都够了才放弃; 后面的照常发");
 }
 {
   // nit: 条目带 hubId, 换中枢后旧条目不发给新中枢。
@@ -109,18 +164,19 @@ const mkLink = (hubId = "hub1") => {
   const L = mkLink("hub1");
   L.st.state = "backoff";
   const outbox = openOutbox(dir, log);
-  const up = createUplink({ link: L.link, outbox, log });
+  const up = createUplink({ link: L.link, outbox, log, hubIdOf: () => "hub1" });
+  (L.st as { hubId?: string }).hubId = undefined; // 链路不通时 status 里没有 hubId: 退回 node-link.json 的
   const answers: Array<Record<string, unknown>> = [];
   up.onAnswer((_e, a) => answers.push(a));
   up.submit({ type: "write", room: "chat:r", as: "wR", kind: "say", draft: { text: "给 hub1 的" } });
   assert.equal(outbox.all()[0]!.hubId, "hub1");
   assert.equal(JSON.parse(readFileSync(outbox.file, "utf8").trim()).hubId, "hub1", "hubId 落盘");
-  L.st.hubId = "hub2"; L.st.state = "up";
+  (L.st as { hubId?: string }).hubId = "hub2"; L.st.state = "up";
   up.kick(); await tick(); await tick();
   assert.equal(L.sent.length, 0, "没发给新中枢");
   assert.deepEqual([answers[0]!.code, answers[0]!.local], ["hub-changed", true]);
   assert.equal(outbox.all().length, 0);
-  ok("条目记排队时的中枢, 换中枢 attach 后不发, 以本地 error hub-changed 结掉");
+  ok("条目记排队时的中枢 (链路不通时退回 node-link.json 的 hubId), 换中枢 attach 后不发, 以本地 error hub-changed 结掉");
 }
 {
   // nit: 两条 lane —— seen 卡着 (在飞不回) 时 write 照发。
@@ -139,11 +195,20 @@ const mkLink = (hubId = "hub1") => {
   assert.equal(got?.ok, true, "write 没被在飞的 seen 挡住");
   assert.equal(up.status().seenQueued, 2);
   assert.ok(up.status().seenInflight);
+  assert.equal(readFileSync(outbox.file, "utf8"), "", "write 答完, write 文件空");
+  assert.equal(readFileSync(outbox.seenFile, "utf8").trim().split("\n").length, 2, "seen 在自己的文件里");
   release!(); await tick(); release!(); await tick();
   assert.equal(outbox.all().length, 0);
   // del 之后文件与内存一致 (tmp 写完 fsync 再 rename)。
-  assert.equal(readFileSync(outbox.file, "utf8"), "");
-  ok("seen / write 两条 lane 各自串行: 一串 seen 在飞时 write 照发 (不再假 202); 删条目后文件与内存一致");
+  assert.equal(readFileSync(outbox.seenFile, "utf8"), "");
+  // 老版本写在同一个文件里的 seen: 启动时搬进 seen 文件, write 照旧。
+  const old = tmp("ob-migrate-");
+  const legacy = [{ idem: "s-1", frame: { type: "seen", uid: "wR", room: "r", upTo: 1 }, at: 1 }, { idem: "w-1", frame: { type: "write", room: "r", as: "wR", kind: "say", draft: { text: "x" } }, at: 2 }];
+  writeFileSync(join(old, "node-outbox.jsonl"), legacy.map((e) => JSON.stringify(e) + "\n").join(""));
+  const mig = openOutbox(old, log);
+  assert.deepEqual([mig.head("write")?.idem, mig.head("seen")?.idem], ["w-1", "s-1"]);
+  assert.ok(!readFileSync(mig.file, "utf8").includes("s-1") && readFileSync(mig.seenFile, "utf8").includes("s-1"));
+  ok("seen / write 两条 lane 各自串行、各自一个文件 (seen 的回答不再连带重写排着的 write); 老的混合文件启动时拆开; 删条目后文件与内存一致");
 }
 {
   // nit: detach 清队列, 每条以本地 error detached 交给监听方; 叫醒作者只对 write、只对没人在等的。

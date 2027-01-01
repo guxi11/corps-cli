@@ -238,6 +238,9 @@ export interface MsgRow extends OpBase {
   sys?: string;
   /** done 交代里点名、但核不到的证据 (commit / ARTIFACT 条目标签): daemon 在 judge 之前核验 (shared/evidence.ts), 警告而非拒收; 缺省 = 没核到问题或没核。 */
   unverified?: string[];
+  /** 节点副本里的占位行: 原行序列化后超过链路单帧上限, 下行时 text 被截断 (其余字段照旧); textBytes = 原文字节数 (shared/node-replica.ts fitOp)。 */
+  truncated?: true;
+  textBytes?: number;
   /** 远端成员经链路上行的行: `<nodeId>|<idem>` (只由中枢 daemon/node-write.ts 写)。幂等表没来得及落 (账本 fsync 了、幂等行没落就崩) 时,
    *  中枢按它在该 room 里认出重发 —— 账本本身就是第二份幂等记录。 */
   idem?: string;

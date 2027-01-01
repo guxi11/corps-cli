@@ -90,9 +90,10 @@ import { createNodeLinkClient } from "./node-link-client.js";
 import { createHubSeat, createNodeSeat, readNodeSeats } from "./node-seat.js";
 import { createHubFeed, type HubFeed } from "./node-feed.js";
 import { liteState } from "./room-archive.js";
+import { readNodeLink } from "../shared/node-local.js";
 import { createNodeDownlink, openReplicaTable, type NodeDownlink } from "./node-replica.js";
 import { createHubWrite, type HubWrite } from "./node-write.js";
-import { FrameTooLarge, createUplink, openOutbox, watchUplinkFailures } from "./node-outbox.js";
+import { FrameTooLarge, createUplink, openOutbox, triggerRoomOf, watchUplinkFailures } from "./node-outbox.js";
 import { QUEUED_NOTE, REPLICA_WRITE_REFUSAL, UPLINK_WAIT_MS, hubToRefusal, replyOfAnswer, uplinkFailureNotice, type WriteKind } from "../shared/node-write.js";
 import { dropUnseatedRemoteJoins, isNodeTarget, mentionRoute, REMOTE_INVITE_REFUSAL, REMOTE_MENTION_NOTE, REMOTE_OP_REFUSAL } from "../shared/node-seat.js";
 import { accountOfRoomId, transportOfRoomId } from "../shared/room-kind.js";
@@ -591,12 +592,15 @@ const main = async (): Promise<void> => {
   // 节点侧链路客户端 (阶段 2): 有 <stateDir>/node-link.json (corps attach 写) 就外拨中枢 svr; 没有 = off, 什么都不做。
   const nodeLink = createNodeLinkClient({ cfg: () => cfg, log: log.child({ mod: "node-link" }), version: packageVersion(), helloCursors: (hubId) => nodeDownlink?.cursors(hubId) ?? {} });
   // 节点上行队列 (步骤 5): write 与 seen 都先落 <stateDir>/node-outbox.jsonl 再发, 回答才删; 没有链路时只是空队列 + 2s 一看内存状态。
-  const nodeUplink = createUplink({ link: nodeLink, outbox: openOutbox(cfg.daemon.stateDir, log.child({ mod: "node-link" })), log: log.child({ mod: "node-link" }) });
+  const nodeUplink = createUplink({ link: nodeLink, outbox: openOutbox(cfg.daemon.stateDir, log.child({ mod: "node-link" })), log: log.child({ mod: "node-link" }),
+    hubIdOf: () => readNodeLink(cfg.daemon.stateDir)?.conf.hubId });
   nodeUplink.start();
   /** 上行 write 的 HTTP 调用方还在等回答的 idem (15s 内): 回答交给它; 不在这里 (已回 202 / 节点重启过) 的失败由 room 块里的监听叫醒作者。 */
   const uplinkAwaited = new Set<string>();
+  /** 上行失败提醒没落下的次数 (作者没有可写的本地 room 等): 进 /status 的 nodeLink.uplink.noticeDropped。 */
+  const uplinkNotice = { dropped: 0 };
   /** `/status` 的节点两段: nodeLink = 本机作为节点外拨的状态, nodes = 本机作为中枢的登记数与在线链路 (svr 报来的)。 */
-  const nodeStatus = (): Record<string, unknown> => ({ nodeLink: { ...nodeLink.status(), ...(nodeDownlink ? { downlink: nodeDownlink.status() } : {}), uplink: nodeUplink.status() }, nodes: { ...nodeAttach.statusView(), ...(hubFeed ? { pulling: hubFeed.waiting() } : {}) } });
+  const nodeStatus = (): Record<string, unknown> => ({ nodeLink: { ...nodeLink.status(), ...(nodeDownlink ? { downlink: nodeDownlink.status() } : {}), uplink: { ...nodeUplink.status(), ...(uplinkNotice.dropped ? { noticeDropped: uplinkNotice.dropped } : {}) } }, nodes: { ...nodeAttach.statusView(), ...(hubFeed ? { pulling: hubFeed.waiting() } : {}) } });
   let roomIdsOf: (() => string[]) | undefined;
   let rememberBubble: ((msgid: string, frame: unknown, expires: number) => void) | undefined;
   /** 落行后给人话挂一张持句柄的占位卡 (room 块里回填; 见 heldWindowOf)。 */
@@ -3941,15 +3945,18 @@ const main = async (): Promise<void> => {
       return target ? { room, target } : undefined;
     };
     /** 定时任务 / plan 提醒的一枪 (cutmap G-1/G-2): kind:"trigger" 行 —— 不镜像, 只唤醒 owner。 */
-    const fireTaskTrigger = (target: string, text: string, ext: string): void => {
+    const fireTaskTrigger = (target: string, text: string, ext: string): boolean => {
       const rec = wizards.get(target);
-      if (!rec?.uid) { roomLog.warn({ target, ext }, "trigger: 目标不在名册上, 这一枪没放"); return; }
+      if (!rec?.uid) { roomLog.warn({ target, ext }, "trigger: 目标不在名册上, 这一枪没放"); return false; }
       const who: Who = { kind: "wizard", id: rec.uid };
-      const room = ensureBoundRoom(baseOfKey(target), target);
+      // 节点上 base room 可能恰是副本 (只读): 退到它在座的其它本地 room, 都没有就记一笔 (不让 ReplicaReadonly 把提醒吞掉)。
+      const room = triggerRoomOf(ensureBoundRoom(baseOfKey(target), target), replicaTable.is, () => localRoomIds().filter((r) => !!roomState(r)?.members.has(whoKey(who))));
+      if (!room) { roomLog.warn({ target, ext }, "trigger: 它的 room 都是远端入座的副本 (只读), 这一枪没放"); return false; }
       const s = roomState(room);
       if (s && !s.members.has(whoKey(who))) hub.write(room, [{ op: "join", at: Date.now(), room, who, ord: s.nextOrd, via: "inbound", by: DAEMON }]);
       const v = hub.append(room, { author: DAEMON, kind: "trigger", text, to: [who], origin: "daemon", ext });
       if (!v.ok) roomLog.warn({ room, ext, reason: v.reason }, "trigger: 落行被拒");
+      return v.ok;
     };
     // 节点: 上行 write 最终没写进中枢 (202 queued 之后中枢拒收 / 队头放弃 / 换中枢 / detach), 而调用方早已不在等 ——
     // 在作者自己的 room 落一条 trigger 叫醒它 (带原因与原文摘要; 不写副本)。
@@ -3957,8 +3964,9 @@ const main = async (): Promise<void> => {
       awaited: uplinkAwaited, notice: uplinkFailureNotice, log: roomLog,
       fire: (uid, text) => {
         const target = wizards.byUid(uid)?.target;
-        if (target) fireTaskTrigger(target, SYSTEM_HEAD + text, "node-uplink");
-        else roomLog.warn({ uid }, "nodes: 上行失败, 作者已不在名册, 没人可提醒");
+        if (target && fireTaskTrigger(target, SYSTEM_HEAD + text, "node-uplink")) return;
+        uplinkNotice.dropped += 1;
+        roomLog.warn({ uid, target, dropped: uplinkNotice.dropped }, "nodes: 上行失败提醒没落下 (作者不在名册 / 没有可写的本地 room)");
       },
     });
     // plan → duty 统一: 旧 plans.jsonl 里没结束的 plan 通知 owner 后改名 .retired (一次性, 幂等)。
