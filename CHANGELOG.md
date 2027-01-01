@@ -25,6 +25,8 @@
 
 ### Fixed
 - **svr 热重载内存只涨不回 (22h RSS 到 983MB; 需重启一次 svr 生效)** — Node 的 ESM 模块载入后永不回收, 旧 `hot.ts` 每次重载给入口换一个递增代号, 整张 app 模块图 (~80 个模块) 全换新实例、旧代全部常驻 (实测每代 ≈ +3.7~5.5MB heap / +5~13MB RSS); 而 tsc 每次 build 重写全部 dist, 按 mtime 判变 = 只改 daemon 的 build 也整图重载一次。现在按内容寻址: 每个项目内模块的 query 是「自身内容 + 静态依赖的键」的哈希, 内容没变不重载 (也不重跑 `createApp`), 变了只有变动模块及其上游换新实例。20 次重载对比: tsc 式无改动重写 +110MB RSS / +74MB heap → 0 次重载 / +0.4MB heap; 20 次真改 `shared/chat-http.js` +99MB / +75MB → +31MB / +5MB。`tests/svr-hot-reload.test.ts` 补用例。
+- **rolepage「过程」不再漏掉 room 工具, 只发过一句话的轮不再是「0 步」** — `shared/turn-digest.ts` 的时间线 (`stepsOf`) 与步数 / 活动条 (`digestEvents`) 原先把 `chat_reply` / `chat_say` / `notify` 整个滤掉, 一轮只调过 `chat_reply` 时展开过程只剩「0 步」+ 最终回复; 现在一轮的全部工具调用都列出来 (room 工具归「其他」类, 摘要 = `re · status · 正文首行`, 发文件的退回文件名)。「正在」指示仍跳过 room 工具 (发话不算在干活)。`tests/turn-digest.test.ts`。
+- **领主副本在消息行 / 叠放头像里是方角** — 这几处领地头像是 `.av-x.tav`, 不带成员头像的 `.av-w` (8px 圆角挂在它上面), `src/web/chat.css` 给 `.av-x.tav` 补 8px 圆角 (`.av-x.xs` 仍 6px), 与其他成员头像一致。
 - **`.me` 代发的「发吧」确认认不出 🫡 / 其他档位记号的点名** — `daemon/me-room.ts` `isAffirm` 只会剥 `👮 me`, 人发 `🫡 me 发吧` 判不成肯定句; 现按 `SIGIL_SRC` 剥 (品牌 / 各档位 / 旧 🧙 都认)。`tests/me-proxy.test.ts` 补用例。
 - **`scripts/check-doc-links.mjs` 退出码回到 0** — 跳过 URL 里的 `docs/…` (别人站点的路径), 登记 evidence 测试夹具的假路径, 修 CHANGELOG 一处指向未入库草稿的死链。
 - **非缺省 home 的 daemon 起的 pane 连不上 corps MCP** — relay 的口令文件按 home 解析 (`<home>/daemon-token`), 而 spawn 只给子进程带了 `CORPS_DAEMON_SOCK` / `CORPS_STATE_DIR`, 没带 `CORPS_HOME`: daemon 跑在 `CORPS_HOME=~/.corps-node` 这类非缺省目录时, pane 的 relay 落回 `~/.corps` 读到另一个 daemon 的口令, `POST /mcp` 403, 120s 后被 relayless 回收。现在 `--mcp-config` 产物、tmux 启动行、headless 子进程 env 与 codex 的 `mcp_servers.corps.env` 都带 `CORPS_HOME` (= daemon 自己的 `homeDir()`); 缺省安装值不变 (`~/.corps`)。

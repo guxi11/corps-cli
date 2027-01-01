@@ -4311,7 +4311,7 @@
   // ── 过程 (工具调用) 内联: 只住在 chat detail 里, 没有另设的面板 ──────────────────────────
   // 消息头上的活动条 (data-turn) 点开, 就在那条消息的头与气泡之间摊出这一轮的全部步骤 (一步不落, 一步一行), 再点收起;
   // 线程底部「正在」指示点开 = 摊出该成员此刻这一轮 (按 uid 让服务端现判)。数据 = /api/steps (结构化: 类别 · 工具名 · 参数摘要 · 耗时 · 状态);
-  // 点一步才取正文 (/api/tool 懒加载)。room 工具 (chat_reply / chat_say / notify) 不在步骤里 —— 它们的产物就是消息流里的气泡。
+  // 点一步才取正文 (/api/tool 懒加载)。room 工具 (chat_reply / chat_say / notify) 也是一步 —— 一轮的全部调用都列出来。
   // 展开的步骤按 use id 记在 PX 里, 摊开的轮按 key (消息 id / live:uid) 记在 IP 里: 4s 轮询整段重画后按它们回填。
   var PX = { open: {}, body: {}, more: {} };   // 展开的步骤 / 已取到的正文 HTML / 「显示全部」已点开的步骤
   var IP = { open: {}, data: {}, closed: {}, timer: 0, scope: '' };

@@ -1426,6 +1426,8 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .tav .tx, .tav .ln { display: block }
 .tav .ln { white-space: nowrap }
 .av.tav.one, .av-x.tav.one { padding: 0; letter-spacing: 0; line-height: 1 }
+/* 消息行 / 叠放的 .av-x 领地头像不带 .av-w, 圆角要自己给 (与成员 .av-w 同 8px; .av-x.xs 在后面覆写成 6px) */
+.av-x.tav { border-radius: 8px }
 .av-stack .av-x.tav { box-shadow: 0 0 0 1px var(--card) }
 /* 子行 = 次要信息: 标题 / 预览各小半号 (顶层 14 / 12.5 → 13.5 / 12), 层级一眼分开 */
 .ci.kid .t, .ci.kid .t .nm { font-size: 13.5px }

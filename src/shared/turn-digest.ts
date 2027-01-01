@@ -70,7 +70,7 @@ const shaIn = (re: RegExp, s: string): string[] => [...s.matchAll(re)].map((m) =
 
 const toolLabel = (name: string): string => name.replace(/^mcp__.+?__/, "");
 
-/** room 工具的产物就是账本里的那条气泡, 时间线 / 步数里再画一遍是噪声。 */
+/** room 工具 (发话): 「正在」不把它当在干活 (activeLine); 时间线 / 步数照常收 —— 人要在「过程」里看到一轮的全部调用, 只发过一句话的轮也不该是「0 步」。 */
 const ROOM_TOOLS = new Set(["chat_reply", "chat_say", "notify"]);
 export const isRoomTool = (name: string): boolean => ROOM_TOOLS.has(toolLabel(name).toLowerCase());
 
@@ -98,10 +98,9 @@ export const digestEvents = (events: readonly ToolEvent[]): TurnDigest => {
   const committed = bash.some((e) => GIT_COMMIT.test(strOrEmpty(asRecord(e.input).command)) && !COMMIT_FAILED.test(e.result ?? ""));
   const pushed = bash.some((e) => PUSH_OUT.test(e.result ?? ""));
   const ts = events.map((e) => e.ts);
-  const shown = events.filter((e) => !isRoomTool(e.name));
-  const cats = shown.reduce((acc, e) => ({ ...acc, [kindOfTool(e.name)]: acc[kindOfTool(e.name)] + 1 }), emptyCats());
+  const cats = events.reduce((acc, e) => ({ ...acc, [kindOfTool(e.name)]: acc[kindOfTool(e.name)] + 1 }), emptyCats());
   return {
-    calls: events.length, cats, steps: shown.length,
+    calls: events.length, cats, steps: events.length,
     files: paths.slice(0, FILES_MAX), filesMore: Math.max(0, paths.length - FILES_MAX),
     commits, committed, pushed,
     ms: ts.length > 1 ? Math.max(...ts) - Math.min(...ts) : 0,
@@ -141,6 +140,12 @@ const targetOf = (e: ToolEvent): string => {
   if (n === "websearch") return clipLine(strOrEmpty(i.query), 40);
   if (n === "webfetch") return clipLine(strOrEmpty(i.url), 56);
   if (n === "toolsearch") return clipLine(strOrEmpty(i.query), 40);
+  // room 工具: 答哪条 · 状态 · 说了什么 (首行), 发文件的退回文件名。
+  if (isRoomTool(e.name)) {
+    const re = Array.isArray(i.re) ? i.re.map(strOrEmpty).filter(Boolean).join(",") : strOrEmpty(i.re);
+    const said = strOrEmpty(i.text).replace(/\s+/g, " ").trim() || base(strOrEmpty(i.file));
+    return clipLine([re, strOrEmpty(i.status), said].filter(Boolean).join(" · "), 56);
+  }
   // REPL / PTC 外壳: 优先人写的那句 description, 没有才退回脚本首行 (裁一行, 不铺开)。
   if (/^(?:functions[._])?(?:exec|repl)$/.test(n)) {
     return clipLine(strOrEmpty(i.description) || strOrEmpty(i.code), 56);
@@ -177,7 +182,7 @@ const base = (p: string): string => p.split("/").pop() ?? p;
 const CAT_WORD: readonly (readonly [Exclude<StepKind, "other">, string])[] = [["read", "读"], ["search", "搜"], ["edit", "改"], ["run", "跑"], ["dispatch", "派"]];
 
 /** 活动条收起态一行: `5 步 · 读 3 · 改 2 (approval.ts, chat.css) · commit a1b2c3 · 已推 · 48s` —— 按动作类别计数, 不是只报次数。
- *  只有 room 工具 (0 步) = 空: 气泡本身就是产物, 不再挂一条空的过程条。 */
+ *  没有任何工具调用 (0 步) = 空。 */
 export const activityLine = (d: TurnDigest): string => {
   if (!d.steps) return "";
   const nFiles = d.files.length + d.filesMore;
@@ -193,7 +198,7 @@ export const activityLine = (d: TurnDigest): string => {
   ].filter(Boolean).join(" · ");
 };
 
-/** 时间线上的一步。room 工具不进 (见 isRoomTool); 步骤正文不在这里 —— 点开才由 /api/tool 取。 */
+/** 时间线上的一步 (room 工具也进); 步骤正文不在这里 —— 点开才由 /api/tool 取。 */
 export interface Step {
   id: string; kind: TimelineKind; name: string;
   /** 参数摘要: 文件短路径 / 命令首 56 字 / 关键词; 派活类 = 活的标题 (第一句)。 */
@@ -272,7 +277,7 @@ export const stepsOf = (items: readonly TurnItem[], live = true, turnId = ""): S
     text: it.body.length > SAY_MAX ? `${it.body.slice(0, SAY_MAX)}\n\n…(+${it.body.length - SAY_MAX} 字)` : it.body,
   });
   const timeline = items.flatMap((it, i): Step[] =>
-    it.t === "tool_use" ? (isRoomTool(it.toolName) ? [] : [toStep(it)])
+    it.t === "tool_use" ? [toStep(it)]
       : it.t === "text" && it !== fin && it.body.trim() ? [toSay(it, i)] : []);
   // 等审批的置顶 (人唯一需要立刻动手的过程信息); 其余按发生先后。
   const ordered = [...timeline.filter((s) => s.state === "wait"), ...timeline.filter((s) => s.state !== "wait")];
