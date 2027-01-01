@@ -103,8 +103,8 @@ try {
   assert.equal(layout.chipsInMsgs, 0, "气泡上不再挂过程入口: " + JSON.stringify(layout));
   assert.equal(layout.blocksInMsgs, 0, "过程块不在任何一颗气泡里: " + JSON.stringify(layout));
   const at = (x) => layout.seq.indexOf(x);
-  assert.ok(/^P:1 步 · 读 1/.test(layout.seq[at("M:" + S1) - 1] || ""), "第四轮第一段 (Read) 紧挨在第一句之前: " + JSON.stringify(layout.seq));
-  assert.match(layout.seq[at("M:" + S1) + 1] || "", /^P:2 步 · 改 1 \(d\.ts\) · 跑 1/, "两句之间的那段 (Edit / Bash, 不含发话调用) 独立成块: " + JSON.stringify(layout.seq));
+  assert.ok(/^P:2 步 · 读 1/.test(layout.seq[at("M:" + S1) - 1] || ""), "第四轮第一段 (Read + 写下第一句的 chat_say) 紧挨在第一句之前: " + JSON.stringify(layout.seq));
+  assert.match(layout.seq[at("M:" + S1) + 1] || "", /^P:3 步 · 改 1 \(d\.ts\) · 跑 1/, "两句之间的那段 (Edit / Bash + 写下第二句的 chat_reply) 独立成块: " + JSON.stringify(layout.seq));
   assert.equal(layout.seq[at("M:" + S1) + 2], "M:" + S2);
   assert.match(layout.seq[at("M:" + S2) + 1] || "", /^P:1 步 · 跑 1/, "最后一句之后的收尾自成一块: " + JSON.stringify(layout.seq));
   const blkKey = (k) => page.evaluate(([a2, k]) => { const bs = [...document.querySelectorAll(".rv-msg[data-id], .rv-wproc")]; const i = bs.findIndex((e) => e.getAttribute("data-id") === a2); return bs[i + k] && bs[i + k].getAttribute("data-ip"); }, [S2, k]);
@@ -114,17 +114,17 @@ try {
     await page.waitForSelector('.rv-wproc[data-ip="' + key + '"] .rv-inproc .px-step, .rv-wproc[data-ip="' + key + '"] .rv-inproc .px-say', { timeout: 5000 });
     return page.evaluate((key) => [...document.querySelectorAll('.rv-wproc[data-ip="' + key + '"] .rv-inproc .px-step .px-nm, .rv-wproc[data-ip="' + key + '"] .rv-inproc .px-say')].map((e) => e.classList.contains("px-say") ? "say:" + e.textContent.trim() : e.textContent), key);
   };
-  assert.deepEqual(await openBlk(midKey), ["Edit", "Bash"], "点开中间那块: 只有这一段");
+  assert.deepEqual(await openBlk(midKey), ["Edit", "Bash", "chat_reply"], "点开中间那块: 只有这一段, 写下第二句的 chat_reply 是最后一步");
   assert.deepEqual(await openBlk(tailKey), ["Bash", "say:已交代 收尾那句"], "收尾块: 之后的调用 + 收尾那句 (普通 say, 不是 final reply)");
   assert.equal(await page.evaluate(() => document.querySelectorAll(".k-final").length), 0, "没有 final reply 特殊块");
 
   // 过程块的样子: 触发条无底色无边框; 展开后全宽 (= 消息列内容宽); 触发条的 left 展开前后不变; 展开的清单没有左侧竖线。
   const headKey = await blkKey(-3);
-  // CLI 浅米色 token 的实际值 (探针取计算色, 与块 / 面板的背景逐字比)
-  const tok = await page.evaluate(() => { const d = document.createElement("div"); document.body.appendChild(d); const v = (x) => { d.style.background = "var(" + x + ")"; return getComputedStyle(d).backgroundColor; }; const r = { hover: v("--cli-hover"), bg: v("--cli-bg") }; d.remove(); return r; });
-  assert.ok(tok.hover !== "rgba(0, 0, 0, 0)" && tok.bg !== "rgba(0, 0, 0, 0)" && tok.hover !== tok.bg, "有 --cli-hover / --cli-bg 两档浅米色: " + JSON.stringify(tok));
+  // CLI 浅绿 token 的实际值 (探针取计算色, 与块 / 面板的背景逐字比)
+  const tok = await page.evaluate(() => { const d = document.createElement("div"); document.body.appendChild(d); const v = (x) => { d.style.background = "var(" + x + ")"; return getComputedStyle(d).backgroundColor; }; const r = { hover: v("--cli-hover"), bg: v("--cli-bg"), pale: v("--mine-pale"), bub: v("--mine-bub") }; d.remove(); return r; });
+  assert.ok(tok.hover !== "rgba(0, 0, 0, 0)" && tok.bg !== "rgba(0, 0, 0, 0)" && tok.hover !== tok.bg, "有 --cli-hover / --cli-bg 两档浅绿: " + JSON.stringify(tok));
   const alphaOf = (c) => { const m = /\/\s*([\d.]+)\s*\)$/.exec(c) || /rgba\([^)]*,\s*([\d.]+)\)$/.exec(c); return m ? Number(m[1]) : 1; };
-  assert.ok(alphaOf(tok.bg) <= 0.35 && alphaOf(tok.hover) < alphaOf(tok.bg), "浅浅的米色: 展开底透明度 ≤ 0.35 (之前 0.62), hover 更浅: " + JSON.stringify(tok));
+  assert.ok(tok.bg === tok.pale && tok.pale !== tok.bub && alphaOf(tok.hover) < 1, "浅绿: 展开底 = --mine-pale (比气泡 --mine-bub 浅一档), hover 是它的半透明一层: " + JSON.stringify(tok));
   const geo = (k) => page.evaluate((k) => {
     const b = document.querySelector('.rv-wproc[data-ip="' + k + '"]'), bar = b.querySelector(".rv-tproc-bar"), cs = getComputedStyle(bar), col = b.closest(".thread") || b.parentElement, cr = col.getBoundingClientRect(), br = b.getBoundingClientRect(), bcs = getComputedStyle(b);
     const ip = b.querySelector(".rv-inproc"), ics = ip && getComputedStyle(ip);
@@ -141,14 +141,14 @@ try {
   await page.hover('.rv-wproc[data-ip="' + headKey + '"] .rv-tproc-bar');
   await page.waitForTimeout(250);
   const gh = await geo(headKey);
-  assert.equal(gh.blkBg, tok.hover, "hover: 整行带透明度的浅米色 (--cli-hover): " + JSON.stringify(gh));
+  assert.equal(gh.blkBg, tok.hover, "hover: 整行带透明度的浅绿 (--cli-hover): " + JSON.stringify(gh));
   await page.screenshot({ path: join(process.env.WZ_SHOT_DIR || join(homedir(), ".corps", "shots"), "steps-fold-hover.png") });
   await page.click('.rv-wproc[data-ip="' + headKey + '"] .rv-tproc-bar');
   await page.waitForSelector('.rv-wproc[data-ip="' + headKey + '"] .rv-inproc .px-step', { timeout: 5000 });
   await page.mouse.move(5, 5); await page.waitForTimeout(250);
   const g1 = await geo(headKey);
   assert.equal(g1.barLeft, g0.barLeft, "触发条展开前后不左右跳: " + JSON.stringify([g0, g1]));
-  assert.equal(g1.blkBg, tok.bg, "展开: 整块浅米色 (--cli-bg): " + JSON.stringify(g1));
+  assert.equal(g1.blkBg, tok.bg, "展开: 整块浅绿 (--cli-bg): " + JSON.stringify(g1));
   assert.ok(g1.blkL === g1.colL && g1.blkR === g1.colR, "展开后左右仍贴边无空隙: " + JSON.stringify(g1));
   assert.equal(g1.radius, "0px/0px", "展开的米色区域无圆角");
   assert.ok(/^url\(/.test(g1.cur) && /zoom-out$/.test(g1.cur) && g1.cur === g1.ipCur, "左右 padding 处是「收起」光标 (自绘 svg, 退回 zoom-out): " + g1.cur.slice(0, 40) + "… / " + String(g1.ipCur).slice(-20));
@@ -174,20 +174,13 @@ try {
   await page.mouse.click(gut.ipRx, gut.y);
   await page.waitForFunction((k) => !document.querySelector('.rv-wproc.open[data-ip="' + k + '"]'), headKey, { timeout: 3000 });
 
-  // 当前 member 的气泡 = 它的一次工具调用: 右下角有工具标记, 点开 = 这次调用 (chat_say / chat_reply) 的原文 (Input / Output 直接摊开)。
-  const tc = await page.evaluate(([s1, s2]) => [s1, s2].map((id) => { const b = document.querySelector('.rv-msg[data-id="' + id + '"] .rv-bub .rv-tcall'); if (!b) return null; const r = b.getBoundingClientRect(), q = b.closest(".rv-bub").getBoundingClientRect(); return { dr: Math.round(q.right - r.right), db: Math.round(q.bottom - r.bottom), bw: getComputedStyle(b).borderTopWidth }; }), [S1, S2]);
-  assert.ok(tc[0] && tc[1] && tc.every((x) => x.dr > 0 && x.dr <= 12 && x.db > 0 && x.db <= 12 && x.bw === "0px"), "两颗气泡内右下角都有工具标记 (无边框): " + JSON.stringify(tc));
-  await page.click('.rv-msg[data-id="' + S2 + '"] .rv-tcall');
-  await page.waitForSelector('.rv-msg[data-id="' + S2 + '"] .rv-inproc.rv-rc .px-step.open .px-body .tb', { timeout: 6000 });
-  const rc = await page.evaluate((s2) => { const h = document.querySelector('.rv-msg[data-id="' + s2 + '"] .rv-inproc.rv-rc'); return { bg: getComputedStyle(h).backgroundColor, icon: !!h.closest(".rv-msg").querySelector(".rv-tcall svg.ic-term") }; }, S2);
-  assert.equal(rc.bg, tok.bg, "原始调用面板与展开的过程块同一浅米色: " + JSON.stringify(rc));
-  assert.ok(rc.icon, "标记换成终端提示符 icon (svg.ic-term)");
-  const raw = await page.evaluate((s2) => { const h = document.querySelector('.rv-msg[data-id="' + s2 + '"] .rv-inproc.rv-rc'); return { names: [...h.querySelectorAll(".px-step .px-nm")].map((e) => e.textContent), body: h.querySelector(".px-body").textContent, on: h.closest(".rv-msg").querySelector(".rv-tcall").classList.contains("on") }; }, S2);
-  assert.equal(raw.names.length, 1, "只有写下这颗气泡的那一次调用: " + JSON.stringify(raw));
-  assert.match(raw.names[0], /chat_reply/, "是 chat_reply: " + JSON.stringify(raw));
-  assert.ok(/做完了/.test(raw.body) && raw.on, "摊开的是原始入参 (text) / 回包, 标记亮起: " + JSON.stringify(raw).slice(0, 300));
-  await page.click('.rv-msg[data-id="' + S2 + '"] .rv-tcall');
-  await page.waitForFunction((s2) => !document.querySelector('.rv-msg[data-id="' + s2 + '"] .rv-inproc'), S2, { timeout: 5000 });
+  // 当前 member 的气泡不挂工具标记: 写下它的那次调用是它之前那个过程块的最后一步, 点开那一步就是原文 (Input / Output)。
+  assert.equal(await page.evaluate(() => document.querySelectorAll(".rv-tcall").length), 0, "气泡上没有工具标记");
+  await page.click('.rv-wproc[data-ip="' + midKey + '"] .px-step:last-child .px-row');
+  await page.waitForSelector('.rv-wproc[data-ip="' + midKey + '"] .px-step:last-child.open .px-body .tb', { timeout: 6000 });
+  const raw = await page.evaluate((k) => { const b = document.querySelector('.rv-wproc[data-ip="' + k + '"]'), li = b.querySelector(".px-step:last-child"); return { nm: li.querySelector(".px-nm").textContent, body: li.querySelector(".px-body").textContent, bg: getComputedStyle(b).backgroundColor }; }, midKey);
+  assert.ok(/chat_reply/.test(raw.nm) && /做完了/.test(raw.body), "段末一步 = 写下第二句的 chat_reply, 摊开是原始入参 / 回包: " + JSON.stringify(raw).slice(0, 300));
+  assert.equal(raw.bg, tok.bg, "展开的块 = --cli-bg");
   await page.click('.rv-wproc[data-ip="' + tailKey + '"] .rv-tproc-bar');
   await page.waitForFunction((k) => !document.querySelector('.rv-wproc[data-ip="' + k + '"] .rv-inproc'), tailKey, { timeout: 5000 });
 
@@ -214,8 +207,12 @@ try {
   const dir = process.env.WZ_SHOT_DIR || join(homedir(), ".corps", "shots");
   mkdirSync(dir, { recursive: true });
   const shot = join(dir, "steps-fold-dom-" + Date.now() + ".png");
-  await page.click('.rv-msg[data-id="' + S2 + '"] .rv-tcall');   // 截图里带上气泡的原始调用
-  await page.waitForSelector('.rv-msg[data-id="' + S2 + '"] .rv-inproc.rv-rc .px-body .tb', { timeout: 6000 });
+  // 触发条上下无空隙, 相邻两块也不叠在一起: 消息列里每个过程块与它前后的块 / 消息首尾相接
+  const touch = await page.evaluate(() => [...document.querySelectorAll("#thread-in > .rv-wproc")].map((b) => { const r = b.getBoundingClientRect(), p = b.previousElementSibling, n = b.nextElementSibling;
+    return { k: b.getAttribute("data-ip"), up: p ? Math.round(r.top - p.getBoundingClientRect().bottom) : 0, down: n && n.offsetParent ? Math.round(n.getBoundingClientRect().top - r.bottom) : 0 }; }));
+  assert.ok(touch.length >= 3 && touch.every((t) => t.up === 0 && t.down === 0), "过程块与前后首尾相接 (不留空隙、不重叠): " + JSON.stringify(touch));
+  // 截图里带上第二句之前那段 (一直开着; 段末是写下它的 chat_reply)
+  await page.waitForSelector('.rv-wproc[data-ip="' + midKey + '"] .rv-inproc .px-step', { timeout: 6000 });
   await page.evaluate((s2) => document.querySelector('.rv-msg[data-id="' + s2 + '"]').scrollIntoView({ block: "center" }), S2);
   await page.screenshot({ path: shot });
   console.log("steps-fold-dom: OK → " + shot);

@@ -277,17 +277,17 @@ const rowWrites = (items: readonly TurnItem[]): Map<string, string[]> => {
     .filter(([, rows]) => rows.length > 0));
 };
 
-/** 写下某一行 (气泡) 的那次调用与它的回包: 气泡右下角的工具标记点开就是它 (原始调用)。认不出 = 空。 */
+/** 写下某一行 (气泡) 的那次调用与它的回包 (`/api/steps?row=`; 前端的气泡工具标记已去掉, 留给还开着旧页面的标签页)。认不出 = 空。 */
 export const rowItems = (items: readonly TurnItem[], rowId: string): TurnItem[] => {
   const use = [...rowWrites(items)].find(([, rows]) => rows.includes(rowId))?.[0];
   return use ? items.filter((i) => (i.t === "tool_use" || i.t === "tool_result") && i.toolUseId === use) : [];
 };
 
-/** 一轮按「说出去的话」切开的一段: rows / end = 结束这一段的那次发话调用写下的行与它的时刻 (最后一段 = 最后一句话之后的收尾, 没有 end)。 */
-export interface Segment { rows: string[]; end?: number; items: TurnItem[] }
+/** 一轮按「说出去的话」切开的一段: rows / end / call = 结束这一段的那次发话调用写下的行、它的时刻与 toolUseId (最后一段 = 最后一句话之后的收尾, 没有)。 */
+export interface Segment { rows: string[]; end?: number; call?: string; items: TurnItem[] }
 
-/** 一轮的 items → 按消息切段: 切点 = 写账本的调用 (rowWrites), 它本身不进任何一段; 回包跟着它那次调用所在的段。
- *  认不出行 id 的发话调用 (失败 / 回包还没到) 照常算一步。 */
+/** 一轮的 items → 按消息切段: 切点 = 写账本的调用 (rowWrites), 它是它结束的那一段的最后一步 (气泡之前的过程块里看得到写下这颗气泡的调用);
+ *  回包跟着它那次调用所在的段。认不出行 id 的发话调用 (失败 / 回包还没到) 照常算一步、不切段。 */
 export const segmentsOf = (items: readonly TurnItem[]): Segment[] => {
   const writes = rowWrites(items);
   const segOfUse = new Map<string, number>();
@@ -295,29 +295,34 @@ export const segmentsOf = (items: readonly TurnItem[]): Segment[] => {
   for (const it of items) {
     if (it.t === "tool_use") {
       const rows = writes.get(it.toolUseId);
-      if (rows) { segOfUse.set(it.toolUseId, -1); Object.assign(segs[segs.length - 1]!, { rows, end: it.ts }); segs.push({ rows: [], items: [] }); continue; }
       segOfUse.set(it.toolUseId, segs.length - 1);
+      if (rows) { const cur = segs[segs.length - 1]!; cur.items.push(it); Object.assign(cur, { rows, end: it.ts, call: it.toolUseId }); segs.push({ rows: [], items: [] }); continue; }
     }
     const k = it.t === "tool_result" ? segOfUse.get(it.toolUseId) ?? segs.length - 1 : segs.length - 1;
-    if (k >= 0) segs[k]!.items.push(it);
+    segs[k]!.items.push(it);
   }
   return segs;
 };
 
-/** 时间窗 [from, to) 里的过程 (to 缺省 = 到这一轮的最后): 调用按 tool_use 时刻进窗, 回包跟着调用走; 发话调用 (气泡本身) 不进。 */
+/** 时间窗 [from, to) 里的过程 (to 缺省 = 到这一轮的最后): 调用按 tool_use 时刻进窗, 回包跟着调用走;
+ *  另加恰好在 to 时刻、结束这一窗的那次发话调用 (procWindowsOf 的 to = 它的时刻) —— 它是这一段的最后一步。 */
 export const windowItems = (items: readonly TurnItem[], from: number, to?: number): TurnItem[] => {
   const writes = rowWrites(items);
   const inWin = (ts: number): boolean => ts >= from && (to === undefined || ts < to);
-  const uses = new Set(items.filter((i): i is Use => i.t === "tool_use" && inWin(i.ts) && !writes.has(i.toolUseId)).map((u) => u.toolUseId));
+  const closes = (u: Use): boolean => u.ts === to && writes.has(u.toolUseId);
+  const uses = new Set(items.filter((i): i is Use => i.t === "tool_use" && (inWin(i.ts) || closes(i))).map((u) => u.toolUseId));
   return items.filter((i) => (i.t === "tool_use" || i.t === "tool_result" ? uses.has(i.toolUseId) : inWin(i.ts)));
 };
 
-/** 一段过程在消息流里的位置: [from, to) 与收起态一行; 空段 (什么都没做就说了话) 不给。 */
+/** 一段过程在消息流里的位置: [from, to] 与收起态一行 (to = 结束它的发话调用的时刻, 那一步也在段里)。
+ *  空段 (除了发话调用什么都没做就说了话) 不给 —— 不为一次发话单开一个块。 */
 export interface ProcWindow { from: number; to?: number; line: string }
+const isCall = (i: TurnItem, id?: string): boolean => (i.t === "tool_use" || i.t === "tool_result") && i.toolUseId === id;
 export const procWindowsOf = (items: readonly TurnItem[]): ProcWindow[] =>
   segmentsOf(items).flatMap((g): ProcWindow[] => {
+    const own = g.items.filter((i) => !isCall(i, g.call));
     const line = segmentLine(g.items), ts = g.items.filter((i) => i.t !== "tool_result").map((i) => i.ts);
-    return line && ts.length ? [{ from: Math.min(...ts), ...(g.end !== undefined ? { to: g.end } : {}), line }] : [];
+    return segmentLine(own) && ts.length ? [{ from: Math.min(...ts), ...(g.end !== undefined ? { to: g.end } : {}), line }] : [];
   });
 
 /** 一段过程的收起态一行: 有工具调用 = activityLine; 只有话 = `N 段话`; 什么都没有 = 空 (不画入口)。 */

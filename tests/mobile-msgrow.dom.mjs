@@ -131,9 +131,10 @@ try {
     assert.ok(/alice/.test(re.chip) && re.focus === "TEXTAREA", "点主按钮 = 带引用进回复态并聚焦输入框: " + JSON.stringify(re));
 
     // 展开过程框: 面板占满消息列 (不再从气泡宽度收缩)
-    // 过程与消息解耦: 只画当前 member 的过程块 (独立插在消息之间, .rv-wproc)。人视角下没有 —— 先用 → 切到 alice 的视角
+    // 过程与消息解耦: 只画当前 member 的过程块 (独立插在消息之间, .rv-wproc)。人视角下没有 —— 先用气泡右下角的 → 切到 <alice, 这个 room>
     assert.equal(await page.evaluate(() => document.querySelectorAll(".rv-wproc, .rv-msg .rv-dg, .rv-msg .rv-open").length), 0, "人的视角: 不画成员的过程");
-    await page.evaluate(() => document.querySelector('.rv-msg[data-id="e1.1"] .rv-pov.go').click());
+    await page.evaluate(() => document.querySelector('.rv-msg[data-id="e1.1"] .rv-bub > .rv-pov').click());
+    await page.waitForSelector('.rv-wproc[data-turn="' + t1 + '"]', { timeout: 8000 });
     await page.click('.rv-wproc[data-turn="' + t1 + '"] .rv-tproc-bar');
     await page.waitForSelector('.rv-wproc[data-turn="' + t1 + '"] .rv-inproc .px-step', { timeout: 5000 });
     const pw = await page.evaluate((t1) => { const p = document.querySelector('.rv-wproc[data-turn="' + t1 + '"] .rv-inproc').getBoundingClientRect(); return { w: Math.round(p.width), left: Math.round(p.left), vw: innerWidth }; }, t1);
