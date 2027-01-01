@@ -7,7 +7,7 @@
 // 中枢 pump 对远端成员继续不投 (room-hub deliver 开头已 return), 唤醒由节点 pump 按行上的 wake 判。
 import type { Logger } from "pino";
 import { BATCH_MAP_MAX, clampWait, judgeSeen, parseCursors, parseSkip, planRows, rotate, type FeedRoom, type RowsPlan } from "../shared/node-replica.js";
-import { applyOp, emptyRoom, whoKey, type RoomOp, type RoomState, type Who } from "../shared/room.js";
+import { applyOp, emptyRoom, holderOf, openDuties, sameWho, whoKey, type RoomOp, type RoomState, type Who } from "../shared/room.js";
 
 export interface HubFeedDeps {
   ids: () => string[];
@@ -175,16 +175,16 @@ export const createHubFeed = (deps: HubFeedDeps) => {
     const lastBatch = m?.batches[m.batches.length - 1] ?? 0;
     const t = now();
     const named = typeof f.batchAt === "number" && Number.isFinite(f.batchAt) ? f.batchAt : undefined;
-    const known = named === undefined ? undefined : batchMap.get(`${nodeId}|${named}`);
-    const v = judgeSeen({ uidNode, nodeId, roomExists: !!s, isMember: !!m, seq, maxSeq: s?.seq ?? 0, curSeen: m?.seen ?? 0,
-      ...(named !== undefined ? { batch: known === undefined ? {} : { hubAt: known } } : {}), lastBatch, now: t });
+    const assignPending = !!s && openDuties(s).some((d) => d.via === "assign" && d.at > lastBatch && sameWho(holderOf(s, d), who));
+    const v = judgeSeen({ uidNode, nodeId, roomExists: !!s, isMember: !!m, seq, maxSeq: s?.seq ?? 0, curSeen: m?.seen ?? 0, assignPending });
     if (!v.ok) {
       deps.log.warn({ nodeId, uid, room, seq, code: v.code }, `nodes: seen 被拒 — ${v.reason}`);
       return { type: "error", ...idem, code: v.code, reason: v.reason, retry: false };
     }
-    if (v.dup) return { type: "ack", ...idem, at: lastBatch, dup: true };
     // 批次时刻 = 中枢的钟, 且不早于该成员已记的最近一批 (批次不倒退)。
-    const at = Math.max(named === undefined ? t : hubBatchAt(nodeId, named, t), lastBatch);
+    const at = v.dup ? lastBatch : Math.max(named === undefined ? t : hubBatchAt(nodeId, named, t), lastBatch);
+    // 同 seq 且这一批已记过 (同一 batchAt 重放映射回旧时刻) = 也是 dup: assign 还悬着也写不出第二行。
+    if (v.dup || (seq === (m?.seen ?? 0) && at <= lastBatch)) return { type: "ack", ...idem, at: lastBatch, dup: true };
     deps.write(room, [{ op: "seen", at, room, who, seq, batch: true }]);
     // at = 这一批在中枢账本上的批次时刻: 节点覆盖层按它判「中枢 seen 已下行」(同一个钟)。
     return { type: "ack", ...idem, at };

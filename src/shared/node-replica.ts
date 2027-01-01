@@ -102,25 +102,19 @@ export const judgeRows = (n: number, e: { from: number; ops: readonly RoomOp[]; 
   return { act: "append", ops: [...e.ops], gone: !!e.gone };
 };
 
-/** 同一 (uid, room) 游标没前进的 seen (已读行被 assign 补投那一批) 最少隔多久才再记一批: 挡节点拿同 seq + 新 batchAt 刷 seen op。 */
-export const SAME_SEQ_GAP_MS = 1_000;
 /** 中枢记住多少个 (节点, batchAt) → 中枢批次时刻 的映射 (同一批跨 room 对齐成同一个中枢时刻; 只需覆盖一批的几个 room 与重发)。 */
 export const BATCH_MAP_MAX = 512;
 
-/** 中枢对一帧 seen 的校验 (纯)。dup = 游标相等且「不算新的一批」, 回 ack 但不写第二行:
- *  - 没带 batchAt (老节点) = 只看游标;
- *  - 这个 batchAt 已经映射过中枢时刻、且该成员最近一批不早于它 = 重发;
- *  - 距该成员最近一批不足 SAME_SEQ_GAP_MS = 限频 (节点刷 seen)。
- *  游标相等但是新的一批 ≠ dup: 已读过的行因 assign 判决被补投 (room-hub pending 的 batches 条件), 要记这一批, 否则一直补投。
- *  批次时刻一律是中枢的钟 (节点 batchAt 只是批次的名字, 不当真实时刻比)。 */
+/** 中枢对一帧 seen 的校验 (纯)。dup = 游标相等且「不算新的一批」, 回 ack 但不写第二行。
+ *  游标相等只在一种情况下算新的一批: 已读过的行被后来的 assign 判决补投 (room-hub pending 的 batches 条件) ——
+ *  中枢自己核「该成员名下有开着的 assign duty 且它晚于已记的最近一批」(assignPending), 核不到一律 dup:
+ *  不信节点的 batchAt (只是批次名), 也就没有限频的边角, 节点拿同 seq 刷 seen 写不出 op。 */
 export type SeenVerdict = { ok: true; dup: boolean } | { ok: false; code: string; reason: string };
 export const judgeSeen = (a: {
   /** uid 在中枢名册里属于哪个节点 (undefined = 不是远端成员 / 没有这条记录)。 */
   uidNode: string | undefined; nodeId: string; roomExists: boolean; isMember: boolean; seq: number; maxSeq: number; curSeen: number;
-  /** 帧带没带 batchAt; 带了的话它此前映射到的中枢时刻 (没映射过 = undefined)。 */
-  batch?: { hubAt?: number };
-  /** 该成员已记的最近一批 (中枢钟) 与中枢此刻。 */
-  lastBatch?: number; now?: number;
+  /** 该成员名下有开着的 assign duty, 且 duty.at > 它已记的最近一批 (中枢现算)。 */
+  assignPending?: boolean;
 }): SeenVerdict => {
   if (a.uidNode !== a.nodeId) return { ok: false, code: "not-seated", reason: "这个 uid 不是本节点的远端成员" };
   if (!a.roomExists) return { ok: false, code: "room-unknown", reason: "中枢没有这个 room" };
@@ -128,10 +122,7 @@ export const judgeSeen = (a: {
   if (!Number.isSafeInteger(a.seq) || a.seq < 1) return { ok: false, code: "bad-request", reason: "seq 要正整数" };
   if (a.seq > a.maxSeq) return { ok: false, code: "seen-ahead", reason: `seq ${a.seq} 超过该 room 最大 seq ${a.maxSeq}` };
   if (a.seq < a.curSeen) return { ok: false, code: "seen-regress", reason: `seq ${a.seq} 比中枢已记的 ${a.curSeen} 小 (seen 不回退)` };
-  if (a.seq !== a.curSeen) return { ok: true, dup: false };
-  const last = a.lastBatch ?? 0;
-  const dup = !a.batch || (a.batch.hubAt !== undefined && a.batch.hubAt <= last) || (a.now ?? 0) - last < SAME_SEQ_GAP_MS;
-  return { ok: true, dup };
+  return { ok: true, dup: a.seq === a.curSeen && !a.assignPending };
 };
 
 // ── 节点副本表 `<stateDir>/node-replicas.json` ─────────────────────────────

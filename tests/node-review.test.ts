@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
 import { WebSocketServer } from "ws";
-import { SAME_SEQ_GAP_MS, judgeSeen, overlayCaughtUp, parseSkip, planRows, rotate, type FeedRoom } from "../src/shared/node-replica.js";
+import { judgeSeen, overlayCaughtUp, parseSkip, planRows, rotate, type FeedRoom } from "../src/shared/node-replica.js";
 import { DAEMON, whoKey, type AssignOp, type RoomOp, type Who } from "../src/shared/room.js";
 import { openRoomStore } from "../src/daemon/rooms.js";
 import { liteState } from "../src/daemon/room-archive.js";
@@ -47,20 +47,19 @@ const A = uid(1), R = uid(2), R2 = uid(3);
   assert.deepEqual(planRows([], [feed("c", 4)], { c: 9 }).rooms.map((r) => [r.from, r.ops.length, r.gone]), [[5, 0, true]]);
   assert.deepEqual(planRows([], [feed("x", 0)], { x: 3 }).rooms.map((r) => [r.ops.length, r.gone, r.rev]), [[0, true, 0]]);
   ok("planRows: 离座 room 游标超前只回 gone 空段; 上限 0 = 一个 op 都不给");
-  // judgeSeen: 游标相等 + 新的一批 (batchAt 没映射过) = 不是 dup; 映射过且已记 = 重发; 没带 batchAt = 只看游标; 距上一批 < 1s = 限频。
-  const base = { uidNode: "n", nodeId: "n", roomExists: true, isMember: true, seq: 3, maxSeq: 9, curSeen: 3, lastBatch: 100_000, now: 200_000 };
-  assert.deepEqual(judgeSeen({ ...base, batch: {} }), { ok: true, dup: false });
-  assert.deepEqual(judgeSeen({ ...base, batch: { hubAt: 100_000 } }), { ok: true, dup: true }, "同一批重发");
-  assert.deepEqual(judgeSeen(base), { ok: true, dup: true }, "老节点");
-  assert.deepEqual(judgeSeen({ ...base, batch: {}, now: 100_000 + SAME_SEQ_GAP_MS - 1 }), { ok: true, dup: true }, "同 seq 刷 seen 限频");
-  assert.deepEqual(judgeSeen({ ...base, seq: 4, batch: { hubAt: 100_000 } }), { ok: true, dup: false }, "游标前进永远不是 dup");
+  // judgeSeen: 游标相等只在中枢核到 assign 悬着 (assignPending) 时算新的一批, 其余一律 dup; 游标前进永远不是 dup。
+  const base = { uidNode: "n", nodeId: "n", roomExists: true, isMember: true, seq: 3, maxSeq: 9, curSeen: 3 };
+  assert.deepEqual(judgeSeen({ ...base, assignPending: true }), { ok: true, dup: false });
+  assert.deepEqual(judgeSeen(base), { ok: true, dup: true }, "同 seq 没有悬着的 assign = dup (刷 seen 写不出 op)");
+  assert.deepEqual(judgeSeen({ ...base, assignPending: false }), { ok: true, dup: true });
+  assert.deepEqual(judgeSeen({ ...base, seq: 4 }), { ok: true, dup: false }, "游标前进永远不是 dup");
   // pull.skip / 轮转
   assert.deepEqual([...parseSkip(["a", 1, "", "b"])], ["a", "b"]); assert.equal(parseSkip("x").size, 0);
   assert.deepEqual(rotate([1, 2, 3], 1), [2, 3, 1]); assert.deepEqual(rotate([1, 2, 3], 5), [3, 1, 2]); assert.deepEqual(rotate([], 3), []);
   // 覆盖层撤销要 seen 与批次都追上。
   assert.equal(overlayCaughtUp({ seen: 3, lastBatch: 100 }, { seq: 3, at: 200 }), false);
   assert.equal(overlayCaughtUp({ seen: 3, lastBatch: 200 }, { seq: 3, at: 200 }), true);
-  ok("judgeSeen: 新的一批不算 dup、同批重发算、同 seq 1s 内限频 · 覆盖层撤销看 seen + 批次 · skip 规整 · 轮转");
+  ok("judgeSeen: 同 seq 只在 assign 悬着时算新的一批 · 覆盖层撤销看 seen + 批次 · skip 规整 · 轮转");
 }
 
 // ── ① pull 越权 / 归档 / 入座缓存 / 每节点一个 pull ──────────────────
@@ -219,7 +218,8 @@ const scenario = async (skew: number): Promise<void> => {
   let clock = 2_000_000;
   let feed: ReturnType<typeof createHubFeed> | undefined;
   const hubStore = openRoomStore(tmp("rv2-hub-"), { onAppend: (id, ops) => feed?.notify(id, ops) });
-  const hubWiz: Record<string, { target: string; name: string }> = { [A]: { target: "hub:a", name: "lead" }, [R]: { target: "node:r", name: "r" } };
+  // R 在中枢是远端成员 (remote): 中枢泵不贴、不写它的 seen —— 以前夹具漏了, 中枢泵自己替 R 记了 seen, 测的不是节点上报那条路。
+  const hubWiz: Record<string, { target: string; name: string; remote?: { node: string; linkUp: boolean } }> = { [A]: { target: "hub:a", name: "lead" }, [R]: { target: "node:r", name: "r", remote: { node: NODE, linkUp: true } } };
   const hub = createRoomHub({
     store: hubStore, log, now: () => clock, wizardOf: (u) => hubWiz[u], nameOf: (w) => (w.kind === "wizard" ? "." + (hubWiz[w.id]?.name ?? w.id) : w.id), roomLabel: (r) => r,
     mirror: async () => true, idle: async () => true, interrupt: async () => undefined, paste: async () => "ok",
@@ -331,6 +331,9 @@ const scenario = async (skew: number): Promise<void> => {
   const again = feed.seen(NODE, { uid: R, room: ROOM, upTo: seenBefore, batchAt: batch2 });
   assert.equal(again.dup, true); assert.equal(again.at, lastBatch(hubStore, ROOM));
   assert.equal(hubStore.opsAfter(ROOM, 0).filter((o) => o.op === "seen").length, seens);
+  // 换新 batchAt 刷同 seq: 中枢核不到悬着的 assign (已被这一批盖过) = dup, 一行不写。
+  for (let i = 1; i <= 3; i++) assert.equal(feed.seen(NODE, { uid: R, room: ROOM, upTo: seenBefore, batchAt: batch2 + i * 5000 }).dup, true);
+  assert.equal(hubStore.opsAfter(ROOM, 0).filter((o) => o.op === "seen").length, seens, "同 seq 刷 seen 写不出 op");
   // 节点时钟超前: 中枢夹到自己的 now。
   clock += 1000;
   assert.ok(hub.append(ROOM, { author: W(A), kind: "ask", origin: "tool", to: [W(R)], text: "再来" }).ok);
