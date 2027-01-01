@@ -432,7 +432,7 @@ daemon 路由键去重约 123 个, MCP 实际调到的 44 条路径:
 
 ### 8.7 要人拍板
 
-1. **WSS 的 TLS 在哪终结**: svr 现在是明文 http; 跨机要么 svr 前面已有 HTTPS 反代, 要么 svr 自带证书 (§6.5 原列「不做 TLS 监听」)。同机验证用 loopback 明文即可, 跨机前必须定。
+1. ~~**WSS 的 TLS 在哪终结**~~ 已定 (2027-01-01, `.VictorBrown0` 受托自定): 不在 svr 里做 TLS, 链路走 tailnet, 见附录 A.5。
 2. **显式加 `ws` 依赖** (现在只是三个 SDK 的传递依赖; Node 没有内置 WS 服务端, Node 20 客户端也要实验开关)。
 3. **svr supervisor 改动 = 一次 `systemctl --user restart corps-svr.service`**。
 4. MVP 审批只做「经中枢 bot 转到主人单聊」, 节点自带 bot 的路线推后 —— 接受吗。
@@ -519,9 +519,11 @@ GET /node/link
 | `rename` | H→N | `uid` · `name` · `why: "collision" \| "hub"` | `ack` 或 `error` | 中枢主动改名 (例如中枢本地后来者抢先、运营者改名)。节点改不了 (例如名字非法) 回 `error`, 中枢保留旧名并在日志里报 |
 | `ping` | 双向 | `t` (发送方 unix 毫秒) | `ack{t}` | 空闲 `pingSec` (缺省 25s) 发一次; 连续 3 个无回答 = 4004 |
 | `detach` | N→H | (无) | `ack`, 随后中枢以 `1000` 关 | 节点主动退出 (`corps detach`): 经已验签的链路来, 中枢据此撤销本节点 (等同 `corps node revoke`); 链路不通时节点只删本地并提示运营者 revoke |
-| `rows` | H→N | (步骤 4) | | 下行: 已入座 room 的账本 op, 按 A.3 游标续 |
-| `seen` | N→H | (步骤 4) | | 节点确认贴入后回报, 中枢写 `seen` 行 |
-| `write` | N→H | (步骤 5) | | 上行: 副本 room 上的 append / write / amend, 带 `idem`, 回 verdict |
+| `pull` | N→H | `cursors: {[room]: n}` (节点各副本已抄到的 op 序号, A.3) · `waitMs?` (≤ 20000, 缺省 20000) | `rows` | 下行是**节点发起的长轮询** (步骤 4 定稿): 中枢 daemon 没有推给 svr 的通道 (svr 是它 socket 的客户端), 长轮询保住「一问一答」, 也自带背压 —— 节点抄完上一批才要下一批。节点同一时刻只挂一个 `pull`; `waitMs` 必须小于回答超时 30s |
+| `rows` | H→N | `rooms: [{room, from, ops: RoomOp[], rev, gone?}]` · `more?: boolean` | — | 回 `pull`。中枢对本节点**已入座的 room** (它名下任一远端记录是成员) 给 `n+1` 起的账本 op, 原样 (与账本行同一 JSON); `from` = `ops[0]` 的 op 序号, `rev` = 该 room 当前总 op 数。新入座的 room 游标按 0 从头给。都没有新 op 就挂着等, 任一入座 room 有写入或 `waitMs` 到点才回 (可为空)。一次至多 1000 op / 512 KiB, 截断时 `more: true`, 节点立刻再 `pull`。`cursors` 里已不再入座的 room (离座 / 被移出) 回 `gone: true` (先把离座那条 op 给完), 节点冻结该副本、不再拉 |
+| `seen` | N→H | `idem` · `uid` · `room` · `seq` (读到的 msg seq) | `ack` 或 `error` | 节点 pump 把副本 room 的行贴进远端成员 pane 之后回报; 中枢校验 uid 是本节点的入座成员、room 已入座、`seq` ≤ 该 room 最大 seq 且不回退, 再由中枢写 `seen` op (它随后照常下行)。中枢写的那条下来之前, 节点 pump 用内存里的「已报未回」覆盖层挡重投 |
+| `write` | N→H | `idem` · `room` · `as` (作者 uid) · `kind: "say" \| "reply"` · `draft` (MCP 路由已解析好的显式字段: `text` / `re` / `status` / `to` / `for` / …) | `write.res` | 上行 (步骤 5): 远端成员对副本 room 的写。中枢校验 `as` 是本节点在该 room 入座的成员, **作者一律按 `as` 重写** (草稿里自带的 author / origin / sys / silent 之类特权字段丢掉), 再走 `hub.append` —— judge / 镜像 / 唤醒与本地成员同一条路。按 `(nodeId, idem)` 去重 (A.3)。步骤 5 只开 `say` (无 `file`) 与 `reply`, 其余 op 在节点路由层对副本 room 直接拒 `replica-readonly` |
+| `write.res` | H→N | `idem` · `ok` · 成功时 `id` / `seq` / `duplicate?` / `note?` · 失败时 `status` (judge 的 HTTP 码) / `reason` | — | 节点 MCP 路由把它原样翻成给成员的回包; 行本身随后经 `rows` 下行进副本 (节点不在副本上先写) |
 
 后续步骤预计再占的名 (不在 v1 契约内, 加了也不升版本 —— 未知 type 本来就不断连): `status` (忙闲 / parked 上报, 步骤 6)、`card.send` / `card.click` / `card.update` (步骤 7)、`leave` (离座, 步骤 8)。
 
@@ -536,7 +538,28 @@ GET /node/link
 步骤 0–3 评审 (`.RoseVance0`, 2027-01-01) 留下、本轮不改的项, 和打开跨机前必须先做的事放在一起:
 
 - **跨机前必须**
-  - **TLS**: 明文 `ws://` 只限同机 / 受信网络 (A.1); 跨机前 svr 前面上 HTTPS 反代或 svr 自带证书, URL 改 `wss://` (§8.7-1)。来源闸已把带 `X-Forwarded-For` / `Forwarded` / `X-Real-IP` 头的请求一律当非本机 —— 所以经反代的跨机部署必须显式 `svr.nodeLink.allowRemote`, 不会因「反代在本机」被静默放行。
+  - **传输加密**: 已定, 见 A.5 (tailnet 承载 + 来源网段白名单, 不在 svr 里做 TLS)。来源闸已把带 `X-Forwarded-For` / `Forwarded` / `X-Real-IP` 头的请求一律当非本机 —— 经反代的部署必须显式放行, 不会因「反代在本机」被静默放行。
   - **握手限频与未知 nodeId 负缓存** (评审 nit 5): 现在只按 (来源地址, nodeId) 每分钟限频, 没有对未知 nodeId 的负缓存, 也没有按「不同 nodeId 数」的全局上限 —— 每个没登记的 id 都花一次 daemon `GET /node/key`。缺省只收 loopback 时无所谓; 打开 `allowRemote` 前补上 (未知 id 缓存若干分钟 + 每来源地址每分钟不同 nodeId 数上限)。
 - **遗留 (低风险, 后续步骤顺手做)**
   - **入座 uid 只查名册** (评审 nit 4): `judgeSeat` 判 uid 撞号只看中枢名册, 节点可以拿一个已被遗忘的本地成员的 uid 入座, 账本里旧行的作者 / `seen` 游标就和它对上了。uid 是 48 位随机数, 撞上的概率很低; 收紧办法是再查一遍各 room 的成员表 / `everMembers`。
+
+#### A.5 传输加密: tailnet 承载, 不在 svr 里做 TLS (2027-01-01 定)
+
+要防的是两件事: 链路上的帧被人看见或改掉 (握手签名只防冒充和重放), 以及不相干的来源能摸到 `/node/link`。按最小的改动量选:
+
+- **终结点: tailnet (WireGuard)。** 中枢 (本机 `vm-0-13-ubuntu`) 与 mac 已在同一个 tailnet (`*.tailb9fe35.ts.net`)。WireGuard 对每个包做端到端加密和完整性校验, 两端都是认证过的设备, 保密性不比 TLS 差, 而且**零证书、零新代码、两端零新进程**。节点拨的是中枢的 tailnet 地址, 明文 `ws://` 只在 WireGuard 隧道里走。
+- **来源闸: 布尔 `allowRemote` 换成网段白名单 `svr.nodeLink.allowFrom: string[]`** (CIDR, 热配置, 缺省 `[]` = 只收 loopback)。只看 socket 对端地址, 带转发头的一律不放 (tailnet 直连没有反代)。按**节点设备的 tailnet 地址写 /32** (如 mac `100.73.81.102/32`), 不写整个 `100.64.0.0/10` —— 这段是运营商级 NAT 地址, 云厂商内网常拿它做负载均衡健康检查、内部服务地址 (本机具体用不用未核实), 写整段等于可能对云内网开门。伪造 100.x 源地址打不通 TCP 握手: 回包经 `tailscale0` 走, 到不了伪造方。`allowRemote: true` 保留, 按 `allowFrom: ["0.0.0.0/0", "::/0"]` 处理 (运营者自担, 描述里写明)。
+- **证书: 不需要。** 以后出现不在同一 tailnet 的节点再补: 首选在中枢前面放现成 CA 的反代 (`tailscale serve` 要先在 tailnet 后台打开 HTTPS 证书 —— 本 tailnet 现在没开, `CertDomains` 为空, 而且机器名会进证书透明日志; 或 Caddy + Let's Encrypt), svr 不改代码, 把反代地址写进 `allowFrom`。自签证书 + 把指纹钉在 `/attach` 码里是最后一档, 要改 attach 流程 (兑换前先核指纹再发码), 现在不做。
+- **两端配置**: 中枢 (本机) 只加一行 `svr.nodeLink.allowFrom: ["<节点 tailnet IP>/32"]`, svr 已监听 `0.0.0.0:17891`, 不动监听、不重启 svr (闸是热载模块里读热配置)。节点 (mac) `corps attach http://<中枢 tailnet 名或 IP>:<svr 端口> <码>`, 不加任何配置, 只要 tailscale 在线; 链路断了按 A.1 退避重连。
+- **打开 `allowFrom` 之前先补 A.4 的两条**: 未知 nodeId 负缓存 (若干分钟) + 每来源地址每分钟不同 nodeId 数上限。
+- **跨机验证只用临时中枢** (临时 `CORPS_HOME` + 临时 svr 监听本机 tailnet 地址的另一个端口) 和测试 room; 线上中枢的 `nodes.json` 与真群不碰。
+
+#### A.6 步骤 4–5 实现要点 (2027-01-01 定稿)
+
+- **副本怎么存**: 节点给每个已入座的中枢 room 开一个**同 id** 的本地 room 文件 (格式与本地 room 完全一样, fold 出来的成员表 / duty / seen 与中枢一致), 另用 `<stateDir>/node-replicas.json` 记哪些 id 是副本及各自游标 `n`。`RoomStore` 对副本 id 的本地 `append` 一律抛错 (`replica-readonly`) —— 只有下行写入口能写; 漏接的调用方当场报错, 不会静默分叉。本地已有同 id 的非副本 room = 拒绝入座 (`room-refused`)。
+- **下行写入口**: 节点收到 `rows` 后按 `from` 校验 (≠ 本地 `n+1` 就丢掉该副本、`n=0` 重拉), 原样追加这些 op, 推进 `n`, 再 kick 节点 pump。
+- **节点 pump**: 副本 room 的行照本地规则算谁该醒 (用中枢 judge 写在行上的 `wake`, 节点不重判); 投递成功后**不在副本上写 seen**, 改发 `seen` 帧, 并把 `(uid, room) → seq` 记进内存覆盖层挡重投, 直到中枢写的 seen op 下行; uncertain 不回报, 节点本地重投并标「可能已读」(§6.1 同语义)。
+- **节点扫描器排除副本**: overdue / stale-gc / watchdog / after-reconcile / 判忙告警 / undelivered 这些会写系统行的扫描只扫本地 room, 副本 room 的系统行一律由中枢写。
+- **上行幂等的落盘**: 中枢 `<stateDir>/state/node-idem.jsonl` (每行 `{nodeId, idem, sha, verdict, at}`, 启动时读入内存、只留 7 天, 超过 7 天的在下次启动时整理掉)。节点 `<stateDir>/node-outbox.jsonl`: 先落 `{idem, frame}` 再发, 收到 `write.res` / `seen` 的回答才删; 重连后按序重发同一个 `idem`。
+- **上行时 MCP 调用怎么回**: 节点路由等 `write.res` 至多 15s; 链路不通或超时 = 回成员 `202 {queued: true, idem}` 并写明「已排队, 链路恢复后按同一幂等键补写, 不会重复」—— 不报成功也不报失败。
+
