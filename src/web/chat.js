@@ -9087,8 +9087,20 @@
   // ── 前端资源热更新: 改样式 / chat.js 后开着的老页面不用手动刷新 ──────────────
   // 服务端 /chat/assets 给 app.css / app.js 当前 ETag (文件 mtime / 内容哈希)。每 2s 轮询:
   //  · css 变 (web/chat.css 或 build 后的 detail-render 样式): 换 <link> 热加载新样式, 不丢页面状态;
-  //  · js 变 (web/chat.js): 整页 reload 一次拿新脚本。
-  var ASSET = { css: '', js: '', busy: false, link: document.querySelector('link[rel="stylesheet"][href*="chat/app.css"]') };
+  //  · js 变 (web/chat.js): 不自动整页 reload —— 成员在主 checkout 里连着改 chat.js 时每次保存都会让所有开着的页面刷掉
+  //    (人多次要求别刷新); 新 ETag 连续 JS_SETTLE_MS 不再变才算「新版本」, 然后右上角挂一枚「前端已更新 · 点此刷新」, 人点了才 reload。
+  //    ETag 又变回页面载入时那一版 (改了又撤) 就收起。
+  var JS_SETTLE_MS = 30000;
+  var ASSET = { css: '', js: '', pend: '', pendAt: 0, bar: null, busy: false, link: document.querySelector('link[rel="stylesheet"][href*="chat/app.css"]') };
+  var showAssetBar = function (on) {
+    if (on && !ASSET.bar) {
+      var b = ASSET.bar = document.createElement('button');
+      b.type = 'button'; b.className = 'asset-bar'; b.textContent = '前端已更新 · 点此刷新';
+      b.onclick = function () { location.reload(); };
+      document.body.appendChild(b);
+    }
+    if (ASSET.bar) ASSET.bar.classList.toggle('on', on);
+  };
   var relinkCSS = function (etag) {
     var oldLink = ASSET.link;
     if (!oldLink || !oldLink.parentNode) return;
@@ -9110,10 +9122,13 @@
     }).then(function (j) {
       if (!j || !j.ok) return;
       if (!ASSET.css || !ASSET.js) { ASSET.css = j.css; ASSET.js = j.js; return; }
-      var cssChanged = j.css !== ASSET.css, jsChanged = j.js !== ASSET.js;
-      ASSET.css = j.css; ASSET.js = j.js;
-      if (jsChanged) { location.reload(); return; }
+      var cssChanged = j.css !== ASSET.css, stale = j.js !== ASSET.js;
+      ASSET.css = j.css;   // ASSET.js 留着页面载入时那一版: 比的是「跑着的脚本」与服务端, 不是相邻两拍
       if (cssChanged) relinkCSS(j.css);
+      if (!stale) ASSET.pend = '';
+      else if (j.js !== ASSET.pend) { ASSET.pend = j.js; ASSET.pendAt = Date.now(); }   // 又变了一次: 防抖重新计时
+      var barOn = !!(ASSET.bar && ASSET.bar.classList.contains('on'));
+      showAssetBar(stale && (barOn || Date.now() - ASSET.pendAt >= JS_SETTLE_MS));
     }).catch(function () { /* 离线 / 老部署没有这个路由: 静静等下一拍 */ })
       .then(function () { ASSET.busy = false; });
   };

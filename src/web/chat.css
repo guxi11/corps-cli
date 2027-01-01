@@ -1120,6 +1120,10 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 /* 连接中断提示条 (svr 重启 / 网络抖动): 贴顶居中, 不挡点击; 恢复后淡出。 */
 .net-bar { position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 50%; z-index: 80; transform: translate(-50%, -12px); padding: 6px 14px; border-radius: 999px; background: #8a5a00; color: #fff; font-size: 12.5px; line-height: 1.4; opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s; white-space: nowrap }
 .net-bar.on { opacity: .95; transform: translate(-50%, 0) }
+/* 前端脚本有新版本 (资源轮询 checkAssets): 贴右上角, 人点了才整页刷新; 未挂出时不挡点击。 */
+.asset-bar { position: fixed; top: calc(8px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); z-index: 80; transform: translateY(-12px); border: 0; padding: 6px 14px; border-radius: 999px; background: var(--accent); color: #fff; font: inherit; font-size: 12.5px; line-height: 1.4; opacity: 0; pointer-events: none; cursor: pointer; transition: opacity .15s, transform .15s; white-space: nowrap; box-shadow: 0 2px 8px #0003 }
+.asset-bar.on { opacity: .95; transform: translateY(0); pointer-events: auto }
+@media (hover: hover) { .asset-bar.on:hover { opacity: 1 } }
 
 
 /* ══ 工作台 P1: 消息行 + 成员栏 (docs/design/chat-workbench-redesign.md §3 / §4.2 / §4.4) ═══════════════════
