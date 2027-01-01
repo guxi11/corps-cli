@@ -9,7 +9,7 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Logger } from "pino";
-import { PULL_WAIT_MAX_MS, cursorsFor, judgeRows, overlayCaughtUp, parseNames, parseReplicas, replicaNameOf, replicaUidOf, serializeReplicas, type Replica, type Replicas } from "../shared/node-replica.js";
+import { PENDING_AT, PULL_WAIT_MAX_MS, cursorsFor, judgeRows, overlayCaughtUp, parseNames, parseReplicas, replicaNameOf, replicaUidOf, serializeReplicas, type Replica, type Replicas } from "../shared/node-replica.js";
 import { expandHome } from "../shared/paths.js";
 import { whoKey, type RoomOp, type RoomState } from "../shared/room.js";
 import { sleep as realSleep } from "../shared/std.js";
@@ -70,8 +70,9 @@ export interface NodeDownlinkDeps {
 const DOWN_POLL_MS = 1_000;
 const PULL_TIMEOUT_MS = PULL_WAIT_MAX_MS + 8_000; // 小于链路的回答超时 30s
 
-/** 覆盖层一条: 报到的 seq + 这一批的时刻 at (发出时 = 节点 batchAt, ack 后 = 中枢实际记的那一批)。 */
-interface Pending { uid: string; room: string; seq: number; at: number; idem: string; acked: boolean }
+/** 覆盖层一条: 报到的 seq + 这一批的中枢时刻 at (ack 之前 = PENDING_AT 挡一切补投; ack 后 = 中枢记的那一批, 与副本 batches 同一个钟)。
+ *  batchAt = 节点这一批的名字 (随帧发给中枢对齐同批跨 room), 不当时刻比。 */
+interface Pending { uid: string; room: string; seq: number; at: number; batchAt: number; idem: string; acked: boolean }
 /** 连续「回了 rows 却毫无进展」时的退避 (被跳过的 room 已摘出游标, 这只是兜底, 防中枢每轮立刻回包的紧循环)。 */
 const stallMs = (k: number): number => Math.min(30_000, 500 * 2 ** Math.max(0, k - 1));
 
@@ -86,14 +87,15 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
     const f = e.frame;
     if (f.type !== "seen" || typeof f.uid !== "string" || typeof f.room !== "string" || typeof f.upTo !== "number") continue;
     const k = keyOf(f.uid, f.room);
-    if ((overlay.get(k)?.seq ?? 0) < f.upTo) overlay.set(k, { uid: f.uid, room: f.room, seq: f.upTo, at: typeof f.batchAt === "number" ? f.batchAt : 0, idem: e.idem, acked: false });
+    if ((overlay.get(k)?.seq ?? 0) < f.upTo) overlay.set(k, { uid: f.uid, room: f.room, seq: f.upTo, at: PENDING_AT, batchAt: typeof f.batchAt === "number" ? f.batchAt : 0, idem: e.idem, acked: false });
   }
   deps.uplink.onAnswer((e, a) => {
     if (e.frame.type !== "seen") return;
     const k = keyOf(String(e.frame.uid), String(e.frame.room));
     const o = overlay.get(k);
     if (!o || o.idem !== e.idem) return; // 已被更新的一条取代
-    if (a.type === "ack") { o.acked = true; if (typeof a.at === "number") o.at = a.at; return; }
+    // 老中枢的 ack 不带 at: 只按 seen 判追上 (批次条件放掉)。
+    if (a.type === "ack") { o.acked = true; o.at = typeof a.at === "number" ? a.at : 0; return; }
     // 中枢明确拒 (不在座 / 回退 / 超前): 撤掉覆盖层, 按副本上的 seen 走 (可能重投一次, 不会丢)。
     overlay.delete(k);
     log.warn({ uid: o.uid, room: o.room, seq: o.seq, code: a.code, reason: a.reason }, "node replica: seen 被中枢拒");
@@ -180,17 +182,17 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
     for (const [k, o] of overlay) if (overlayCaughtUp(replicaOf(o.uid, o.room), o)) overlay.delete(k);
   };
 
-  /** 节点 pump 投递成功后调: 记覆盖层并经上行队列上报 (先落盘再发)。at = 这一批的 batchAt (跨 room 共用, 随帧带给中枢当 seen.at)。
-   *  游标没前进但批次更新 (已读行被 assign 补投) 也要报 —— 否则中枢的 batches 不动, 下行后照样补投。同 key 还没在飞的旧 seen 撤掉。 */
-  const reportSeen = (uid: string, room: string, seq: number, at: number = now()): void => {
+  /** 节点 pump 投递成功后调: 记覆盖层并经上行队列上报 (先落盘再发)。batchAt = 这一批的名字 (跨 room 共用, 中枢据它把同批对齐成同一个中枢时刻)。
+   *  投递了就报, 不拿时刻短路: 游标没前进的 (已读行被 assign 补投) 也要报 —— 否则中枢的 batches 不动, 下行后照样补投;
+   *  节点钟与中枢钟不可比, 判不出「这一批中枢已经记过」。只有同一批 (同 batchAt) 已在覆盖层里且没回 ack 时不重复发。同 key 还没在飞的旧 seen 撤掉。 */
+  const reportSeen = (uid: string, room: string, seq: number, batchAt: number = now()): void => {
     const k = keyOf(uid, room);
     const prev = overlay.get(k);
-    if (prev && prev.seq >= seq && prev.at >= at) return;
-    if (overlayCaughtUp(replicaOf(uid, room), { seq, at })) return;
+    if (prev && !prev.acked && prev.seq >= seq && prev.batchAt === batchAt) return;
     if (prev && !prev.acked) deps.uplink.cancel(prev.idem);
-    const next = { seq: Math.max(seq, prev?.seq ?? 0), at: Math.max(at, prev?.at ?? 0) };
-    const { idem } = deps.uplink.submit({ type: "seen", uid, room, upTo: next.seq, batchAt: next.at });
-    overlay.set(k, { uid, room, ...next, idem, acked: false });
+    const upTo = Math.max(seq, prev?.seq ?? 0);
+    const { idem } = deps.uplink.submit({ type: "seen", uid, room, upTo, batchAt });
+    overlay.set(k, { uid, room, seq: upTo, at: PENDING_AT, batchAt, idem, acked: false });
   };
 
   /** 覆盖层下限: 已报未回的 seq 与批次时刻 (没有 / 副本已追上 = undefined)。 */
@@ -210,7 +212,8 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
         if (st.state !== "up" || !st.hubId) { await sleep(DOWN_POLL_MS); continue; }
         const hubId = st.hubId;
         deps.uplink.kick(); // 断链期间积下的上行在链路 up 后补 (队列自己也 2s 一试)
-        const r = await deps.link.request({ type: "pull", cursors: cursors(hubId), waitMs: PULL_WAIT_MAX_MS }, PULL_TIMEOUT_MS);
+        const skip = skippedFor(hubId);
+        const r = await deps.link.request({ type: "pull", cursors: cursors(hubId), ...(skip.length ? { skip } : {}), waitMs: PULL_WAIT_MAX_MS }, PULL_TIMEOUT_MS);
         stats = { ...stats, pulls: stats.pulls + 1 };
         if (!r.ok) { await sleep(2_000); continue; }
         if (r.frame.type !== "rows") {
@@ -253,6 +256,8 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
   };
 
   /** 此刻各副本的游标 (hello.cursors 用; 以 pull 里报的为准)。 */
+  /** 这一轮跳过的 room (pull.skip): 中枢连在座的也不给 —— 光摘游标不够, 在座 room 缺游标按 0 从头给, 每轮立刻回它的前 1000 op。 */
+  const skippedFor = (hubId: string): string[] => [...skipped].filter(([, x]) => x.hubId === hubId).map(([room]) => room);
   const cursors = (hubId: string): Record<string, number> => {
     const all = cursorsFor(deps.table.all(), hubId, deps.seatedRooms(hubId), revOf);
     return Object.fromEntries(Object.entries(all).filter(([room]) => skipped.get(room)?.hubId !== hubId));
@@ -263,6 +268,6 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
   const status = () => ({ running, replicas: Object.keys(deps.table.all()).length, overlay: overlay.size, ...stats,
     ...(skipped.size ? { skipped: Object.fromEntries([...skipped].map(([room, x]) => [room, x.reason])) } : {}) });
 
-  return { start, stop, applyRows, reportSeen, seenFloor, status, seatRefusal, seated, cursors };
+  return { start, stop, applyRows, reportSeen, seenFloor, status, seatRefusal, seated, cursors, skippedFor };
 };
 export type NodeDownlink = ReturnType<typeof createNodeDownlink>;

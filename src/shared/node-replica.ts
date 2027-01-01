@@ -26,6 +26,13 @@ export const parseCursors = (v: unknown): Record<string, number> => {
     .filter(([room, n]) => !!room && Number.isSafeInteger(n) && (n as number) >= 0) as Array<[string, number]>);
 };
 
+/** pull.skip 规整: 节点这一轮不要的 room (它跳过了: 属另一个中枢 / 本地同 id 非副本 …) —— 中枢连在座的也不给, 否则缺游标按 0 从头给、
+ *  每轮立刻回它的前 1000 op, 把别的 room 饿死。只收非空字符串, 至多 1000 个。 */
+export const parseSkip = (v: unknown): Set<string> =>
+  new Set(Array.isArray(v) ? (v.filter((x) => typeof x === "string" && !!x) as string[]).slice(0, 1000) : []);
+/** 把列表从第 k 个起转一圈 (纯): 上限截断时按 room 轮转起点, 不总让排前面的大 room 占满每一帧。 */
+export const rotate = <T>(xs: readonly T[], k: number): T[] => (xs.length ? [...xs.slice(k % xs.length), ...xs.slice(0, k % xs.length)] : []);
+
 export interface RowsEntry { room: string; from: number; ops: RoomOp[]; rev: number; gone?: true }
 export interface RowsPlan { rooms: RowsEntry[]; more: boolean }
 
@@ -71,19 +78,25 @@ export const judgeRows = (n: number, e: { from: number; ops: readonly RoomOp[]; 
   return { act: "append", ops: [...e.ops], gone: !!e.gone };
 };
 
-/** seen 帧的批次时刻 (节点 pump 一批投递跨 room 共用的 batchAt, 「最近 N 批」按它去重): 夹在 [中枢已记的最近一批, now] ——
- *  批次不倒退、不超前中枢时钟。没带 / 非法 = undefined (老节点; 中枢用自己的 now)。 */
-export const seenAt = (v: unknown, lastBatch: number, now: number): number | undefined =>
-  typeof v === "number" && Number.isFinite(v) ? Math.max(lastBatch, Math.min(now, Math.floor(v))) : undefined;
+/** 同一 (uid, room) 游标没前进的 seen (已读行被 assign 补投那一批) 最少隔多久才再记一批: 挡节点拿同 seq + 新 batchAt 刷 seen op。 */
+export const SAME_SEQ_GAP_MS = 1_000;
+/** 中枢记住多少个 (节点, batchAt) → 中枢批次时刻 的映射 (同一批跨 room 对齐成同一个中枢时刻; 只需覆盖一批的几个 room 与重发)。 */
+export const BATCH_MAP_MAX = 512;
 
-/** 中枢对一帧 seen 的校验 (纯)。dup = 游标相等且这一批已记过 (重发; 没带 batchAt 的只看游标), 回 ack 但不写第二行。
- *  游标相等但批次更新 = 不是 dup: 已读过的行因 assign 判决被补投 (room-hub pending 的 batches 条件), 要记这一批, 否则一直补投。 */
+/** 中枢对一帧 seen 的校验 (纯)。dup = 游标相等且「不算新的一批」, 回 ack 但不写第二行:
+ *  - 没带 batchAt (老节点) = 只看游标;
+ *  - 这个 batchAt 已经映射过中枢时刻、且该成员最近一批不早于它 = 重发;
+ *  - 距该成员最近一批不足 SAME_SEQ_GAP_MS = 限频 (节点刷 seen)。
+ *  游标相等但是新的一批 ≠ dup: 已读过的行因 assign 判决被补投 (room-hub pending 的 batches 条件), 要记这一批, 否则一直补投。
+ *  批次时刻一律是中枢的钟 (节点 batchAt 只是批次的名字, 不当真实时刻比)。 */
 export type SeenVerdict = { ok: true; dup: boolean } | { ok: false; code: string; reason: string };
 export const judgeSeen = (a: {
   /** uid 在中枢名册里属于哪个节点 (undefined = 不是远端成员 / 没有这条记录)。 */
   uidNode: string | undefined; nodeId: string; roomExists: boolean; isMember: boolean; seq: number; maxSeq: number; curSeen: number;
-  /** 规整后的批次时刻 (seenAt) 与该成员已记的最近一批; 不给 at = 只按游标判 dup。 */
-  at?: number; lastBatch?: number;
+  /** 帧带没带 batchAt; 带了的话它此前映射到的中枢时刻 (没映射过 = undefined)。 */
+  batch?: { hubAt?: number };
+  /** 该成员已记的最近一批 (中枢钟) 与中枢此刻。 */
+  lastBatch?: number; now?: number;
 }): SeenVerdict => {
   if (a.uidNode !== a.nodeId) return { ok: false, code: "not-seated", reason: "这个 uid 不是本节点的远端成员" };
   if (!a.roomExists) return { ok: false, code: "room-unknown", reason: "中枢没有这个 room" };
@@ -91,7 +104,10 @@ export const judgeSeen = (a: {
   if (!Number.isSafeInteger(a.seq) || a.seq < 1) return { ok: false, code: "bad-request", reason: "seq 要正整数" };
   if (a.seq > a.maxSeq) return { ok: false, code: "seen-ahead", reason: `seq ${a.seq} 超过该 room 最大 seq ${a.maxSeq}` };
   if (a.seq < a.curSeen) return { ok: false, code: "seen-regress", reason: `seq ${a.seq} 比中枢已记的 ${a.curSeen} 小 (seen 不回退)` };
-  return { ok: true, dup: a.seq === a.curSeen && (a.at === undefined || a.at <= (a.lastBatch ?? 0)) };
+  if (a.seq !== a.curSeen) return { ok: true, dup: false };
+  const last = a.lastBatch ?? 0;
+  const dup = !a.batch || (a.batch.hubAt !== undefined && a.batch.hubAt <= last) || (a.now ?? 0) - last < SAME_SEQ_GAP_MS;
+  return { ok: true, dup };
 };
 
 // ── 节点副本表 `<stateDir>/node-replicas.json` ─────────────────────────────
@@ -141,6 +157,8 @@ export const cursorsFor = (t: Replicas, hubId: string, seatedRooms: readonly str
 /** 「已报未回」: 投递成功、seen 帧发了、中枢写的 seen op 还没下行。有效游标 = max(副本上的 seen, 覆盖层); 批次同理
  *  (room-hub 把 max(副本 batches 末项, 覆盖层 at) 当最近一批 —— 否则 assign 补投条件 `判决 at > 最近一批` 在下行前一直成立)。 */
 export const effectiveSeen = (replicaSeen: number, overlay: number | undefined): number => Math.max(replicaSeen, overlay ?? 0);
-/** 覆盖层这条可以撤了: 副本上的 seen 与最近一批都已追上 (批次时刻以中枢 ack 回的 at 为准)。 */
+/** 覆盖层里还没拿到中枢 ack 的一条的批次时刻: 当作无穷晚 —— ack 之前一律挡 assign 补投 (节点钟与中枢钟不可比, 不拿节点时刻去比)。 */
+export const PENDING_AT = Number.MAX_SAFE_INTEGER;
+/** 覆盖层这条可以撤了: 副本上的 seen 与最近一批都已追上 (批次时刻 = 中枢 ack 回的 at, 与副本 batches 同一个钟)。 */
 export const overlayCaughtUp = (replica: { seen: number; lastBatch: number }, overlay: { seq: number; at: number }): boolean =>
   replica.seen >= overlay.seq && replica.lastBatch >= overlay.at;

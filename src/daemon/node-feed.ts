@@ -6,15 +6,18 @@
 //  - seen: 校验 uid 属本节点且在该 room、upTo (读到的 msg seq) ≤ 最大 seq、不回退, 由中枢写 seen op (它随后照常下行, 节点据此撤覆盖层)。
 // 中枢 pump 对远端成员继续不投 (room-hub deliver 开头已 return), 唤醒由节点 pump 按行上的 wake 判。
 import type { Logger } from "pino";
-import { clampWait, judgeSeen, seenAt, parseCursors, planRows, type FeedRoom, type RowsPlan } from "../shared/node-replica.js";
-import { whoKey, type RoomOp, type RoomState, type Who } from "../shared/room.js";
+import { BATCH_MAP_MAX, clampWait, judgeSeen, parseCursors, parseSkip, planRows, rotate, type FeedRoom, type RowsPlan } from "../shared/node-replica.js";
+import { applyOp, emptyRoom, whoKey, type RoomOp, type RoomState, type Who } from "../shared/room.js";
 
 export interface HubFeedDeps {
   ids: () => string[];
   opsAfter: (room: string, n: number) => RoomOp[];
   roomState: (room: string) => RoomState | undefined;
-  /** 归档了的 room (不给 = 没有归档): 它的成员只看归档索引里的快照, 不为判权限把它解出来。 */
-  archived?: (room: string) => RoomState | undefined;
+  /** 归档了的 room (不给 = 没有归档): 归档索引里的快照 + 归档时的 op 数。判在座 / 判有没有新 op 都只看它, 不为此把 room 解出来
+   *  (在座 room 每次 plan 都解档 = 永远归档不住); 真有新 op 要给时 opsAfter 才解。 */
+  archived?: (room: string) => { state: RoomState; rev: number } | undefined;
+  /** rows 上限 (测试注入小值)。 */
+  lim?: { maxOps: number; maxBytes: number };
   /** 名册里的远端成员 (node = 它住的节点)。 */
   remotes: () => ReadonlyArray<{ uid?: string; node?: string }>;
   /** 成员 uid → 中枢显示名 (rows 每个 room 条目附 names, 节点渲染用; 认不出 = undefined)。 */
@@ -51,11 +54,14 @@ export const createHubFeed = (deps: HubFeedDeps) => {
     seats.set(nodeId, s);
     return s;
   };
-  const feedOf = (room: string): FeedRoom => ({ room, rev: stateOf(room)?.rev ?? 0, opsAfter: (n) => deps.opsAfter(room, n) });
+  /** 不解档的状态: 归档了的看索引快照, 其余照常。 */
+  const peekOf = (room: string): RoomState | undefined => deps.archived?.(room)?.state ?? stateOf(room);
+  /** rev 也不解档 (归档的用归档时的 op 数); opsAfter 只在 rev > 游标时才被 planRows 调到 —— 那时才真解档。 */
+  const feedOf = (room: string): FeedRoom => ({ room, rev: deps.archived?.(room)?.rev ?? stateOf(room)?.rev ?? 0, opsAfter: (n) => deps.opsAfter(room, n) });
 
-  /** 该 room 里成员 (wizard) 的 uid → 名字: 节点名册里没有中枢成员, 没有它就渲染成 `.w…`。只含这个 room 的成员 (已入座的才下行)。 */
-  const namesOf = (room: string): Record<string, string> => {
-    const s = stateOf(room);
+  /** 成员 (wizard) 的 uid → 名字: 节点名册里没有中枢成员, 没有它就渲染成 `.w…`。s = 在座 room 此刻的状态 / 离座 room 截止 op 处的状态
+   *  (按当前成员表会带出离座后才进来的人)。 */
+  const namesOf = (s: RoomState | undefined): Record<string, string> => {
     if (!s || !deps.nameOf) return {};
     return Object.fromEntries([...s.members.values()].flatMap((m) => {
       const n = m.who.kind === "wizard" ? deps.nameOf!(m.who.id) : undefined;
@@ -67,28 +73,34 @@ export const createHubFeed = (deps: HubFeedDeps) => {
    *  - 归档快照里本节点还在座 = 当在座 (照常解出来给);
    *  - 账本里有本节点 uid 的 leave op (离座) = 给到那条 leave 为止再 gone;
    *  - 其余 (没有这个 room / 从没入座 / 远端记录已删 / 归档了且不在座) = gone 空段, 一个 op 都不给 —— pull 不是读任意 room 的口子。 */
-  const classify = (room: string, uids: ReadonlySet<string>): { seated: true } | { seated: false; upTo: number } => {
+  const classify = (room: string, uids: ReadonlySet<string>): { seated: true } | { seated: false; upTo: number; at?: RoomState } => {
     const arc = deps.archived?.(room);
-    if (arc) return hasMember(arc, uids) ? { seated: true } : { seated: false, upTo: 0 };
+    if (arc) return hasMember(arc.state, uids) ? { seated: true } : { seated: false, upTo: 0 };
     const s = stateOf(room);
     if (!s || ![...uids].some((u) => s.everMembers.has(whoKey({ kind: "wizard", id: u })))) return { seated: false, upTo: 0 };
     const ops = deps.opsAfter(room, 0);
     let upTo = 0;
     ops.forEach((o, i) => { if (o.op === "leave" && o.who.kind === "wizard" && uids.has(o.who.id)) upTo = i + 1; });
-    return { seated: false, upTo };
+    return { seated: false, upTo, ...(upTo ? { at: ops.slice(0, upTo).reduce(applyOp, emptyRoom(room)) } : {}) };
   };
 
-  const plan = (nodeId: string, cursors: Readonly<Record<string, number>>): { plan: RowsPlan; seated: string[] } => {
+  /** 每个节点一个轮转起点: 截断时不总让排前面的 room 占满每一帧。 */
+  const rot = new Map<string, number>();
+  const plan = (nodeId: string, cursors: Readonly<Record<string, number>>, skip: ReadonlySet<string>): { plan: RowsPlan; seated: string[]; names: (room: string) => Record<string, string> } => {
     const mine = seatsOf(nodeId);
-    const seated = [...mine.rooms].filter((r) => hasMember(stateOf(r), mine.uids));
+    const seated = [...mine.rooms].filter((r) => !skip.has(r) && hasMember(peekOf(r), mine.uids));
     const set = new Set(seated);
     const left: FeedRoom[] = [];
-    for (const r of Object.keys(cursors).filter((x) => !set.has(x))) {
+    const cut = new Map<string, RoomState>();
+    for (const r of Object.keys(cursors).filter((x) => !set.has(x) && !skip.has(x))) {
       const c = classify(r, mine.uids);
       if (c.seated) { seated.push(r); mine.rooms.add(r); continue; }
+      if (c.at) cut.set(r, c.at);
       left.push(c.upTo ? { room: r, rev: c.upTo, opsAfter: (n) => deps.opsAfter(r, n).slice(0, Math.max(0, c.upTo - n)) } : { room: r, rev: 0, opsAfter: () => [] });
     }
-    return { plan: planRows(seated.map(feedOf), left, cursors), seated };
+    const k = rot.get(nodeId) ?? 0;
+    rot.set(nodeId, k + 1);
+    return { plan: planRows(rotate(seated, k).map(feedOf), left, cursors, deps.lim), seated, names: (room) => namesOf(cut.get(room) ?? stateOf(room)) };
   };
 
   /** RoomStore onAppend: 叫醒在等这个 room 的 pull。相关 = 挂起时已入座 / 游标里报过的 room, 或这次写入让本节点成员进了这个 room。
@@ -108,6 +120,7 @@ export const createHubFeed = (deps: HubFeedDeps) => {
 
   const pull = async (nodeId: string, f: Record<string, unknown>): Promise<Record<string, unknown>> => {
     const cursors = parseCursors(f.cursors);
+    const skip = parseSkip(f.skip);
     const waitMs = clampWait(f.waitMs);
     // 整个 pull 一只定时器 (墙钟): 到点 = 回当前结果 (可为空)。
     let expired = waitMs === 0;
@@ -120,10 +133,10 @@ export const createHubFeed = (deps: HubFeedDeps) => {
     try {
       for (;;) {
         if (superseded) return { type: "rows", rooms: [] };
-        const p = plan(nodeId, cursors);
+        const p = plan(nodeId, cursors, skip);
         if (p.plan.rooms.length || expired) {
           if (p.plan.rooms.length) deps.log.debug({ nodeId, rooms: p.plan.rooms.map((r) => ({ room: r.room, from: r.from, n: r.ops.length, gone: r.gone })), more: p.plan.more }, "nodes: rows");
-          return { type: "rows", rooms: p.plan.rooms.map((r) => ({ ...r, names: r.gone && !r.ops.length ? {} : namesOf(r.room) })), ...(p.plan.more ? { more: true } : {}) };
+          return { type: "rows", rooms: p.plan.rooms.map((r) => ({ ...r, names: r.gone && !r.ops.length ? {} : p.names(r.room) })), ...(p.plan.more ? { more: true } : {}) };
         }
         await new Promise<void>((resolve) => {
           const w: Waiter = { nodeId, rooms: new Set([...p.seated, ...Object.keys(cursors)]), wake: () => { waiters.delete(w); resolve(); } };
@@ -138,6 +151,17 @@ export const createHubFeed = (deps: HubFeedDeps) => {
     }
   };
 
+  /** (节点, batchAt) → 中枢批次时刻: 同一批跨 room 落同一个中枢时刻, 重发认得出; 批次时刻一律中枢的钟 (节点钟快慢都不影响)。 */
+  const batchMap = new Map<string, number>();
+  const hubBatchAt = (nodeId: string, batchAt: number, at: number): number => {
+    const k = `${nodeId}|${batchAt}`;
+    const hit = batchMap.get(k);
+    if (hit !== undefined) return hit;
+    batchMap.set(k, at);
+    if (batchMap.size > BATCH_MAP_MAX) batchMap.delete(batchMap.keys().next().value!);
+    return at;
+  };
+
   const seen = (nodeId: string, f: Record<string, unknown>): Record<string, unknown> => {
     const uid = typeof f.uid === "string" ? f.uid : "";
     const room = typeof f.room === "string" ? f.room : "";
@@ -149,16 +173,21 @@ export const createHubFeed = (deps: HubFeedDeps) => {
     const m = s?.members.get(whoKey(who));
     const uidNode = deps.remotes().find((w) => w.uid === uid)?.node;
     const lastBatch = m?.batches[m.batches.length - 1] ?? 0;
-    const sent = seenAt(f.batchAt, lastBatch, now());
-    const at = sent ?? now();
-    const v = judgeSeen({ uidNode, nodeId, roomExists: !!s, isMember: !!m, seq, maxSeq: s?.seq ?? 0, curSeen: m?.seen ?? 0, at: sent, lastBatch });
+    const t = now();
+    const named = typeof f.batchAt === "number" && Number.isFinite(f.batchAt) ? f.batchAt : undefined;
+    const known = named === undefined ? undefined : batchMap.get(`${nodeId}|${named}`);
+    const v = judgeSeen({ uidNode, nodeId, roomExists: !!s, isMember: !!m, seq, maxSeq: s?.seq ?? 0, curSeen: m?.seen ?? 0,
+      ...(named !== undefined ? { batch: known === undefined ? {} : { hubAt: known } } : {}), lastBatch, now: t });
     if (!v.ok) {
       deps.log.warn({ nodeId, uid, room, seq, code: v.code }, `nodes: seen 被拒 — ${v.reason}`);
       return { type: "error", ...idem, code: v.code, reason: v.reason, retry: false };
     }
-    if (!v.dup) deps.write(room, [{ op: "seen", at, room, who, seq, batch: true }]);
-    // at = 这一批在中枢账本上的批次时刻 (dup = 已记的那一批): 节点覆盖层按它判「中枢 seen 已下行」。
-    return { type: "ack", ...idem, at: v.dup ? lastBatch : at, ...(v.dup ? { dup: true } : {}) };
+    if (v.dup) return { type: "ack", ...idem, at: lastBatch, dup: true };
+    // 批次时刻 = 中枢的钟, 且不早于该成员已记的最近一批 (批次不倒退)。
+    const at = Math.max(named === undefined ? t : hubBatchAt(nodeId, named, t), lastBatch);
+    deps.write(room, [{ op: "seen", at, room, who, seq, batch: true }]);
+    // at = 这一批在中枢账本上的批次时刻: 节点覆盖层按它判「中枢 seen 已下行」(同一个钟)。
+    return { type: "ack", ...idem, at };
   };
 
   return { pull, seen, notify, waiting: (): number => waiters.size };

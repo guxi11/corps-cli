@@ -236,7 +236,7 @@ const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
   assert.equal(outbox3.all().filter((e) => e.frame.type === "seen").length, 1, "seen 也落盘");
   const up3 = createUplink({ link, outbox: outbox3, log, now: () => clock });
   const down3 = mkDown(up3);
-  assert.deepEqual(down3.seenFloor(R, ROOM), { seq: seqNow, at: clock }, "重启后覆盖层从队列重建 (seq + 批次时刻, 挡重投)");
+  assert.deepEqual(down3.seenFloor(R, ROOM), { seq: seqNow, at: Number.MAX_SAFE_INTEGER }, "重启后覆盖层从队列重建 (没回 ack = 挡一切补投)");
   linkUp = true;
   up3.kick();
   for (let i = 0; i < 20 && outbox3.all().length; i++) await tick();

@@ -89,6 +89,7 @@ import { createNodeAttach } from "./node-attach.js";
 import { createNodeLinkClient } from "./node-link-client.js";
 import { createHubSeat, createNodeSeat, readNodeSeats } from "./node-seat.js";
 import { createHubFeed, type HubFeed } from "./node-feed.js";
+import { liteState } from "./room-archive.js";
 import { createNodeDownlink, openReplicaTable, type NodeDownlink } from "./node-replica.js";
 import { createHubWrite, type HubWrite } from "./node-write.js";
 import { FrameTooLarge, createUplink, openOutbox, watchUplinkFailures } from "./node-outbox.js";
@@ -4644,7 +4645,8 @@ const main = async (): Promise<void> => {
       // 中枢下行: pull 按游标回本节点已入座 room 的账本 op (挂起等 onAppend), seen 由中枢写 op。
       hubFeed = createHubFeed({
         ids: roomStore.ids, opsAfter: roomStore.opsAfter, roomState, remotes: () => wizards.all(),
-        archived: (room) => (roomStore.archived().has(room) ? roomStore.peek(room) : undefined), // 只看归档快照判在座, 不为判权限解档
+        // 只看归档快照判在座 / 有没有新 op (rev = 归档时的行数), 不为此解档; 真有新 op 要给时 opsAfter 才解。
+        archived: (room) => { const e = roomStore.archived().get(room); return e ? { state: liteState(e), rev: e.lines } : undefined; },
         nameOf: (uid) => roomWizardOf(uid)?.name,
         write: (room, ops) => { hub.write(room, ops); }, log: log.child({ mod: "nodes" }),
       });

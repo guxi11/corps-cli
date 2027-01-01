@@ -12,9 +12,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
 import { WebSocketServer } from "ws";
-import { judgeSeen, overlayCaughtUp, planRows, seenAt, type FeedRoom } from "../src/shared/node-replica.js";
+import { SAME_SEQ_GAP_MS, judgeSeen, overlayCaughtUp, parseSkip, planRows, rotate, type FeedRoom } from "../src/shared/node-replica.js";
 import { DAEMON, whoKey, type AssignOp, type RoomOp, type Who } from "../src/shared/room.js";
 import { openRoomStore } from "../src/daemon/rooms.js";
+import { liteState } from "../src/daemon/room-archive.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
 import { createHubFeed } from "../src/daemon/node-feed.js";
 import { createNodeDownlink, openReplicaTable } from "../src/daemon/node-replica.js";
@@ -46,18 +47,20 @@ const A = uid(1), R = uid(2), R2 = uid(3);
   assert.deepEqual(planRows([], [feed("c", 4)], { c: 9 }).rooms.map((r) => [r.from, r.ops.length, r.gone]), [[5, 0, true]]);
   assert.deepEqual(planRows([], [feed("x", 0)], { x: 3 }).rooms.map((r) => [r.ops.length, r.gone, r.rev]), [[0, true, 0]]);
   ok("planRows: 离座 room 游标超前只回 gone 空段; 上限 0 = 一个 op 都不给");
-  // seenAt: 夹在 [最近一批, now]; 没带 = undefined。
-  assert.equal(seenAt(500, 100, 1000), 500); assert.equal(seenAt(5000, 100, 1000), 1000); assert.equal(seenAt(50, 100, 1000), 100);
-  assert.equal(seenAt(undefined, 100, 1000), undefined); assert.equal(seenAt("7", 100, 1000), undefined);
-  // judgeSeen: 游标相等 + 批次更新 = 不是 dup; 没带 at = 只看游标。
-  const base = { uidNode: "n", nodeId: "n", roomExists: true, isMember: true, seq: 3, maxSeq: 9, curSeen: 3 };
-  assert.deepEqual(judgeSeen({ ...base, at: 200, lastBatch: 100 }), { ok: true, dup: false });
-  assert.deepEqual(judgeSeen({ ...base, at: 100, lastBatch: 100 }), { ok: true, dup: true });
-  assert.deepEqual(judgeSeen(base), { ok: true, dup: true });
+  // judgeSeen: 游标相等 + 新的一批 (batchAt 没映射过) = 不是 dup; 映射过且已记 = 重发; 没带 batchAt = 只看游标; 距上一批 < 1s = 限频。
+  const base = { uidNode: "n", nodeId: "n", roomExists: true, isMember: true, seq: 3, maxSeq: 9, curSeen: 3, lastBatch: 100_000, now: 200_000 };
+  assert.deepEqual(judgeSeen({ ...base, batch: {} }), { ok: true, dup: false });
+  assert.deepEqual(judgeSeen({ ...base, batch: { hubAt: 100_000 } }), { ok: true, dup: true }, "同一批重发");
+  assert.deepEqual(judgeSeen(base), { ok: true, dup: true }, "老节点");
+  assert.deepEqual(judgeSeen({ ...base, batch: {}, now: 100_000 + SAME_SEQ_GAP_MS - 1 }), { ok: true, dup: true }, "同 seq 刷 seen 限频");
+  assert.deepEqual(judgeSeen({ ...base, seq: 4, batch: { hubAt: 100_000 } }), { ok: true, dup: false }, "游标前进永远不是 dup");
+  // pull.skip / 轮转
+  assert.deepEqual([...parseSkip(["a", 1, "", "b"])], ["a", "b"]); assert.equal(parseSkip("x").size, 0);
+  assert.deepEqual(rotate([1, 2, 3], 1), [2, 3, 1]); assert.deepEqual(rotate([1, 2, 3], 5), [3, 1, 2]); assert.deepEqual(rotate([], 3), []);
   // 覆盖层撤销要 seen 与批次都追上。
   assert.equal(overlayCaughtUp({ seen: 3, lastBatch: 100 }, { seq: 3, at: 200 }), false);
   assert.equal(overlayCaughtUp({ seen: 3, lastBatch: 200 }, { seq: 3, at: 200 }), true);
-  ok("seenAt 夹值 · judgeSeen 批次更新不算 dup · 覆盖层撤销看 seen + 批次");
+  ok("judgeSeen: 新的一批不算 dup、同批重发算、同 seq 1s 内限频 · 覆盖层撤销看 seen + 批次 · skip 规整 · 轮转");
 }
 
 // ── ① pull 越权 / 归档 / 入座缓存 / 每节点一个 pull ──────────────────
@@ -74,7 +77,7 @@ const A = uid(1), R = uid(2), R2 = uid(3);
   let idsCalls = 0;
   feed = createHubFeed({
     ids: () => { idsCalls++; return store.ids(); }, opsAfter: store.opsAfter, roomState: (r) => store.get(r),
-    archived: (r) => (store.archived().has(r) ? store.peek(r) : undefined), nameOf: (u) => hubWiz[u]?.name,
+    archived: (r) => { const e = store.archived().get(r); return e ? { state: liteState(e), rev: e.lines } : undefined; }, nameOf: (u) => hubWiz[u]?.name,
     remotes: () => remotes, write: (room, ops) => { hub.write(room, ops); }, log, now: () => clock,
   });
   const mk = (room: string, seatR: boolean): void => {
@@ -104,6 +107,14 @@ const A = uid(1), R = uid(2), R2 = uid(3);
   const r2 = by(roomsOf(await feed.pull(NODE, { cursors: { [LEFT]: 2 }, waitMs: 0 })), LEFT)!;
   assert.deepEqual([r2.from, r2.ops.length, r2.gone, r2.ops[r2.ops.length - 1]!.op], [3, leaveAt - 2, true, "leave"]);
   assert.ok(!JSON.stringify(r2.ops).includes("离座后的话"));
+  // names 按截止 op 处的成员表: 离座后才进来的人不带出去。
+  const LATE = uid(7);
+  hubWiz[LATE] = { target: "hub:late", name: "late" };
+  hub.write(LEFT, [{ op: "join", at: clock, room: LEFT, who: W(LATE), ord: 9, via: "invite", by: DAEMON }]);
+  const r2n = by(roomsOf(await feed.pull(NODE, { cursors: { [LEFT]: 2 }, waitMs: 0 })), LEFT)!;
+  assert.equal(r2n.names?.[LATE], undefined, "离座后进来的人不在 names 里");
+  assert.equal(r2n.names?.[A], "lead", "截止处还在的成员在");
+  assert.equal(by(roomsOf(await feed.pull(NODE, { cursors: { [SEAT]: 0 }, waitMs: 0 })), SEAT)!.names?.[LATE], undefined);
   // 游标超过 leave (节点抄过别的账本) = 只回 gone, 不从 1 重读。
   const r3 = by(roomsOf(await feed.pull(NODE, { cursors: { [LEFT]: leaveAt + 5 }, waitMs: 0 })), LEFT)!;
   assert.deepEqual([r3.ops.length, r3.gone], [0, true]);
@@ -127,9 +138,17 @@ const A = uid(1), R = uid(2), R2 = uid(3);
   assert.ok((await store.archive(ARC2, { idleMs: 1, now: Date.now() + 60_000 })).ok);
   const r6 = by(roomsOf(await feed.pull(NODE, { cursors: { [ARC2]: 2 }, waitMs: 0 })), ARC2)!;
   assert.equal(r6.gone, undefined); assert.equal(r6.ops.length, 2, "归档快照里在座 = 照常续给");
-  ok("归档 room: 不在座不解档、回 gone; 归档快照里在座的照常给");
+  // 在座且已归档、节点游标已追上: 判「有没有新 op」只看归档索引, 不解档 (否则在座 room 永远归档不住)。
+  const ARC3 = "adhoc:arc3";
+  mk(ARC3, true);
+  const rev3 = store.get(ARC3)!.rev;
+  assert.ok((await store.archive(ARC3, { idleMs: 1, now: Date.now() + 60_000 })).ok);
+  const r7 = roomsOf(await feed.pull(NODE, { cursors: { [ARC3]: rev3, [SEAT]: store.get(SEAT)!.rev, [ARC2]: store.get(ARC2)!.rev }, waitMs: 0 }));
+  assert.equal(by(r7, ARC3), undefined);
+  assert.ok(store.archived().has(ARC3), "在座 + 没新 op = 不解档");
+  ok("归档 room: 不在座不解档、回 gone; 归档快照里在座的照常给; 在座但没新 op 的不解档");
 
-  const cur = (): Record<string, number> => ({ [SEAT]: store.get(SEAT)!.rev, [ARC2]: store.get(ARC2)!.rev });
+  const cur = (): Record<string, number> => ({ [SEAT]: store.get(SEAT)!.rev, [ARC2]: store.get(ARC2)!.rev, [ARC3]: rev3 });
   // 入座缓存: uid 集合不变时不再全量扫 room 目录; 新入座 (join) 增量进缓存并唤醒挂着的 pull。
   const before = idsCalls;
   await feed.pull(NODE, { cursors: { ...cur() }, waitMs: 0 });
@@ -161,8 +180,42 @@ const A = uid(1), R = uid(2), R2 = uid(3);
   ok("同一节点新 pull 顶掉旧的 (旧的当场回空), 挂着的只有一个");
 }
 
-// ── 中枢 + 节点 (同进程假链路): ② 跳过 / 退避 / reset 归档, ④ assign 不重投 + batchAt, amend 409 ──
+// ── ② 跳过的在座 room 不饿死别的 room: pull.skip + 按 room 轮转 ─────────
 {
+  let feed: ReturnType<typeof createHubFeed> | undefined;
+  const store = openRoomStore(tmp("rv-skip-"), { onAppend: (id, ops) => feed?.notify(id, ops) });
+  feed = createHubFeed({
+    ids: store.ids, opsAfter: store.opsAfter, roomState: (r) => store.get(r), remotes: () => [{ uid: R, node: NODE }],
+    write: () => undefined, log, lim: { maxOps: 10, maxBytes: 1e9 },
+  });
+  const mkBig = (room: string, n: number): void => {
+    store.ensure(room, { at: 1, kind: "wecom-group", by: DAEMON });
+    store.append(room, [{ op: "join", at: 2, room, who: W(R), ord: 1, via: "invite", by: DAEMON, role: "remote" },
+      ...Array.from({ length: n }, (_, i): RoomOp => ({ op: "notice", at: 3 + i, room, text: "n" + i, by: DAEMON } as RoomOp))]);
+  };
+  const BIG = "chat:wrBIG", BIG2 = "chat:wrBIG2", SMALL = "chat:wrSMALL";
+  mkBig(BIG, 50); mkBig(BIG2, 50); mkBig(SMALL, 2);
+  // 节点跳过 BIG (例如本地有同 id 非副本 room): 不报它的游标、报 skip —— 中枢不再给它, SMALL 照常。
+  const r1 = roomsOf(await feed.pull(NODE, { cursors: { [BIG2]: 52, [SMALL]: 0 }, skip: [BIG], waitMs: 0 }));
+  assert.deepEqual(r1.map((x) => x.room), [SMALL]);
+  // 不带 skip (老节点): 在座 room 缺游标按 0 从头给。
+  assert.ok(roomsOf(await feed.pull(NODE, { cursors: { [BIG2]: 52, [SMALL]: 4 }, waitMs: 0 })).some((x) => x.room === BIG));
+  // 两个大 room 都超上限: 每帧的起点轮转, 两个都有进展 (以前总是排前面的那个占满每一帧)。
+  const cur: Record<string, number> = { [BIG]: 0, [BIG2]: 0, [SMALL]: 4 };
+  const firsts: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const rows = roomsOf(await feed.pull(NODE, { cursors: cur, waitMs: 0 }));
+    firsts.push(rows[0]!.room);
+    for (const e of rows) cur[e.room] = e.from - 1 + e.ops.length;
+  }
+  assert.ok(firsts.includes(BIG) && firsts.includes(BIG2), JSON.stringify(firsts));
+  assert.ok(cur[BIG]! > 0 && cur[BIG2]! > 0, "两个大 room 都在前进");
+  ok("pull.skip: 节点跳过的在座 room 中枢也不给 (不再每轮立刻回它的前 N op); 超上限时按 room 轮转起点, 谁都不饿死");
+}
+
+// ── 中枢 + 节点 (同进程假链路): ② 跳过 / 退避 / reset 归档, ④ assign 不重投 + batchAt, amend 409 ──
+// skew = 节点钟 − 中枢钟: 0 / 慢 3s / 快 10 分钟 各跑一遍 (批次时刻一律中枢的钟, 节点钟快慢都不影响)。
+const scenario = async (skew: number): Promise<void> => {
   let clock = 2_000_000;
   let feed: ReturnType<typeof createHubFeed> | undefined;
   const hubStore = openRoomStore(tmp("rv2-hub-"), { onAppend: (id, ops) => feed?.notify(id, ops) });
@@ -195,15 +248,16 @@ const A = uid(1), R = uid(2), R2 = uid(3);
       return { ok: false as const, reason: "?" };
     },
   };
-  const uplink = createUplink({ link, outbox: openOutbox(nodeDir, log), log, now: () => clock });
+  const nodeNow = (): number => clock + skew;
+  const uplink = createUplink({ link, outbox: openOutbox(nodeDir, log), log, now: nodeNow });
   let seatedRooms = [ROOM, ROOM2, ADH];
   const down = createNodeDownlink({
     link, table, get: (r) => nodeStore.get(r), appendDownlink: (r, ops) => { nodeStore.appendDownlink(r, ops); }, resetReplica: (r) => nodeStore.resetReplica(r),
-    seatedRooms: () => seatedRooms, kick: () => undefined, uplink, log, now: () => clock,
+    seatedRooms: () => seatedRooms, kick: () => undefined, uplink, log, now: nodeNow,
   });
   const pasted: string[] = [];
   const nodeHub = createRoomHub({
-    store: nodeStore, log, now: () => clock, wizardOf: (u) => (u === R ? { target: "local:r", name: "r" } : undefined), nameOf: (w) => (w.kind === "wizard" ? "." + w.id : w.id), roomLabel: (r) => r,
+    store: nodeStore, log, now: nodeNow, wizardOf: (u) => (u === R ? { target: "local:r", name: "r" } : undefined), nameOf: (w) => (w.kind === "wizard" ? "." + w.id : w.id), roomLabel: (r) => r,
     mirror: async () => true, idle: async () => true, live: async () => true, interrupt: async () => undefined,
     paste: async (_t, text) => { pasted.push(text); return "ok"; },
     replica: { is: table.is, seenFloor: down.seenFloor, reportSeen: down.reportSeen },
@@ -213,9 +267,10 @@ const A = uid(1), R = uid(2), R2 = uid(3);
     return r.ok ? down.applyRows("hub1", r.frame) : 0;
   };
   const drain = async (): Promise<void> => { uplink.kick(); await tick(20); };
-  const assign = (room: string, duty: string): void => {
+  const assign = (room: string, duty: string): number => {
     const op: AssignOp = { op: "assign", at: clock, room, duty, to: W(R), asker: HUMAN, by: W(A) };
     hub.write(room, [op]);
+    return clock;
   };
   const lastBatch = (store: typeof hubStore, room: string): number => {
     const m = store.get(room)!.members.get(whoKey(W(R)))!;
@@ -227,12 +282,12 @@ const A = uid(1), R = uid(2), R2 = uid(3);
   const h1 = hub.append(ROOM, { author: HUMAN, kind: "say", origin: "inbound", text: "谁来接一下" });
   assert.ok(h1.ok);
   clock += 1000;
-  assign(ROOM, h1.row.id);
+  const d1 = assign(ROOM, h1.row.id);
   // 另一个 room 同一批也有要投的 (测 batchAt 跨 room 共用)。
   assert.ok(hub.append(ROOM2, { author: W(A), kind: "ask", origin: "tool", to: [W(R)], text: "另一边" }).ok);
   await pullOnce();
   clock += 1000;
-  const batchAt = clock;
+  const batchAt = nodeNow();
   await nodeHub.pump();
   assert.equal(pasted.length, 1); assert.ok(pasted[0]!.includes("谁来接一下") && pasted[0]!.includes("另一边"));
   // 中枢 seen 下行之前再 kick: 不重投 (以前覆盖层只抬 seen, batches 没动, d.at > batches 末项仍成立)。
@@ -241,7 +296,8 @@ const A = uid(1), R = uid(2), R2 = uid(3);
   assert.equal(pasted.length, 1, "seen 下行前 assign 行不重投");
   await drain();
   assert.deepEqual(seenSent.map((f) => f.batchAt), [batchAt, batchAt], "seen 帧带同一批的 batchAt");
-  assert.equal(lastBatch(hubStore, ROOM), batchAt); assert.equal(lastBatch(hubStore, ROOM2), batchAt, "中枢 seen.at = 节点 batchAt (跨 room 同一个)");
+  assert.equal(lastBatch(hubStore, ROOM), lastBatch(hubStore, ROOM2), "同一批跨 room 记同一个中枢时刻");
+  assert.ok(lastBatch(hubStore, ROOM) > d1 && lastBatch(hubStore, ROOM) <= clock, "批次时刻是中枢的钟 (晚于判决, 不晚于中枢 now)");
   await pullOnce();
   assert.equal(down.seenFloor(R, ROOM), undefined, "下行后覆盖层撤");
   await nodeHub.pump();
@@ -257,23 +313,23 @@ const A = uid(1), R = uid(2), R2 = uid(3);
   const n0 = pasted.length;
   const seenBefore = hubStore.get(ROOM)!.members.get(whoKey(W(R)))!.seen;
   clock += 5000;
-  assign(ROOM, h2.row.id); // 判决晚于它读到这行的那一批
+  const d2 = assign(ROOM, h2.row.id); // 判决晚于它读到这行的那一批
   await pullOnce(); clock += 1000;
-  const batch2 = clock;
+  const batch2 = nodeNow();
   await nodeHub.pump();
   assert.equal(pasted.length, n0 + 1, "补投一次");
   await nodeHub.pump();
   assert.equal(pasted.length, n0 + 1);
   await drain();
   assert.equal(hubStore.get(ROOM)!.members.get(whoKey(W(R)))!.seen, seenBefore, "游标没动");
-  assert.equal(lastBatch(hubStore, ROOM), batch2, "游标相等但批次更新: 中枢记了这一批 (不是 dup)");
+  assert.ok(lastBatch(hubStore, ROOM) > d2, "游标相等但是新的一批: 中枢按自己的钟记了这一批 (不是 dup)");
   await pullOnce(); clock += 1000;
   await nodeHub.pump(); await nodeHub.pump();
   assert.equal(pasted.length, n0 + 1, "下行后不再补投");
   // 同一帧重发 = dup, 不写第二行。
   const seens = hubStore.opsAfter(ROOM, 0).filter((o) => o.op === "seen").length;
   const again = feed.seen(NODE, { uid: R, room: ROOM, upTo: seenBefore, batchAt: batch2 });
-  assert.equal(again.dup, true); assert.equal(again.at, batch2);
+  assert.equal(again.dup, true); assert.equal(again.at, lastBatch(hubStore, ROOM));
   assert.equal(hubStore.opsAfter(ROOM, 0).filter((o) => o.op === "seen").length, seens);
   // 节点时钟超前: 中枢夹到自己的 now。
   clock += 1000;
@@ -282,7 +338,7 @@ const A = uid(1), R = uid(2), R2 = uid(3);
   const ahead = feed.seen(NODE, { uid: R, room: ROOM, upTo: s2, batchAt: clock + 10 * 60_000 });
   assert.equal(ahead.at, clock); assert.equal(lastBatch(hubStore, ROOM), clock);
   await pullOnce();
-  ok("已读行被 assign 补投: 报同 seq + 新批次, 中枢记这一批, 之后不再补投; 重发 dup; 节点时钟超前夹到中枢 now");
+  ok(`已读行被 assign 补投: 报同 seq + 新批次, 中枢记这一批, 之后不再补投; 重发 dup; batchAt 只是批次名 (节点钟 ${skew >= 0 ? "+" : ""}${skew}ms)`);
 
   // amend 副本 = 409 (写之前就拒, 不抛)。
   const av = nodeHub.amend(ROOM, { msg: h1.row.id, by: W(R), text: "改" } as Parameters<typeof nodeHub.amend>[1]);
@@ -304,6 +360,7 @@ const A = uid(1), R = uid(2), R2 = uid(3);
   const c1 = down.cursors("hub1");
   assert.ok(!("chat:wrFOREIGN" in c1) && !("adhoc:local" in c1) && !("chat:wrGHOST" in c1), JSON.stringify(c1));
   assert.deepEqual(Object.keys(down.status().skipped ?? {}).sort(), ["adhoc:local", "chat:wrFOREIGN", "chat:wrGHOST"]);
+  assert.deepEqual(down.skippedFor("hub1").sort(), ["adhoc:local", "chat:wrFOREIGN", "chat:wrGHOST"], "pull 帧带 skip");
   assert.equal(table.is("chat:wrGHOST"), false, "gone 空段不建副本");
   down.seated("chat:wrGHOST", "hub1");
   assert.ok("chat:wrGHOST" in down.cursors("hub1"), "再入座放回游标");
@@ -323,7 +380,8 @@ const A = uid(1), R = uid(2), R2 = uid(3);
   assert.equal(nodeStore.get(ADH)!.rev, hubStore.get(ADH)!.rev);
   assert.deepEqual(nodeStore.opsAfter(ADH, 0), hubStore.opsAfter(ADH, 0), "重拉后逐 op 与中枢一致");
   ok("归档了的副本 reset = 连 gz + 索引行一起丢, 重拉收敛到中枢");
-}
+};
+for (const skew of [0, -3_000, 10 * 60_000]) await scenario(skew);
 
 // ── ② 拉取循环: 非空 rows 没进展 = 指数退避 ──────────────────────────
 {
