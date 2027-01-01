@@ -1383,19 +1383,21 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
   .ci.on:hover { background: #d8ecdf }
 }
 /* 已完成勾子: 悬停行时右侧渐显 (由透明渐变到不透明的行底色, 更快到不透明) + 勾子, 点它把这条对话标记为已完成 / 取消已完成。
+   宽度随图标数走 (顶层 = 置顶 + 完成, 嵌套行只有完成): 宽 = 固定的渐隐段 (padding-left) + 图标本身, 渐变停点写像素,
+   所以任何宽度下都在同一段距离内渐满、满色后留 6px 才到图标, 少一枚图标就窄一枚, 不留空渐变。
    渐隐底与勾子外框一律不吃事件, 只有勾子本身 (悬停 / 聚焦时) 是热区: 折叠按钮与行点击照常; 折叠按钮抬到渐隐底之上。
    勾子样式: 灰色简单 ✓ (无外圈装饰), hover 勾子本身变绿; 已标记 (on) 也不再常显, 与未标记共用同一枚勾子, 只在悬停行时出现。 */
 .ci-done {
-  position: absolute; top: 0; right: 0; bottom: 0; z-index: 2; width: 128px;
-  display: flex; align-items: center; justify-content: flex-end; padding-right: 12px;
-  border-radius: 0 9px 9px 0; background: linear-gradient(to right, rgba(244, 244, 244, 0) 0%, rgba(244, 244, 244, .78) 26%, #f4f4f4 50%);
+  position: absolute; top: 0; right: 0; bottom: 0; z-index: 2;
+  display: flex; align-items: center; justify-content: flex-end; padding: 0 12px 0 70px;
+  border-radius: 0 9px 9px 0; background: linear-gradient(to right, rgba(244, 244, 244, 0) 0, rgba(244, 244, 244, .78) 33px, #f4f4f4 64px);
   opacity: 0; pointer-events: none; transition: opacity .12s;
 }
 .ci-done:focus-within { opacity: 1 }
-.ci.on .ci-done { background: linear-gradient(to right, rgba(231, 244, 236, 0) 0%, rgba(231, 244, 236, .78) 26%, #e7f4ec 50%) }
+.ci.on .ci-done { background: linear-gradient(to right, rgba(231, 244, 236, 0) 0, rgba(231, 244, 236, .78) 33px, #e7f4ec 64px) }
 @media (hover: hover) {
   .ci:hover .ci-done { opacity: 1 }
-  .ci.on:hover .ci-done { background: linear-gradient(to right, rgba(216, 236, 223, 0) 0%, rgba(216, 236, 223, .78) 26%, #d8ecdf 50%) }
+  .ci.on:hover .ci-done { background: linear-gradient(to right, rgba(216, 236, 223, 0) 0, rgba(216, 236, 223, .78) 33px, #d8ecdf 64px) }
 }
 .ci .ci-fold { position: relative; z-index: 3 }
 .ci-done-ic {
