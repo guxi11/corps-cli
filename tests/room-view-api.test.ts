@@ -98,6 +98,21 @@ const run = async (): Promise<void> => {
   // wire 上附该卡的审批详情 (detail store 的 approval record): 内联展开用, 不进账本
   assert.equal(one.cards[0].detail.toolName, "Bash");
   assert.match(one.cards[0].detail.inputText, /truncate -s 0 \/tmp\/x/);
+  // parts: main = 气泡那一份 (不算依赖图 / monitor 轮次), side = 只有那两样; 两份拼起来 = 不带 parts 的整包 (旧页面照旧)。
+  assert.ok("graph" in one && "monitorRounds" in one && one.parts === undefined, "不带 parts = 整包");
+  const main = await get(routes.room, "id=t-ticket&room=chat:wrG&parts=main");
+  assert.equal(main.parts, "main");
+  assert.ok(!("graph" in main) && !("monitorRounds" in main), "main 不带右栏那一半");
+  assert.deepEqual(main.msgs.map((m: { id: string }) => m.id), one.msgs.map((m: { id: string }) => m.id));
+  assert.deepEqual([main.cards, main.members, main.duties, main.verdicts], [one.cards, one.members, one.duties, one.verdicts]);
+  const side = await get(routes.room, "id=t-ticket&room=chat:wrG&parts=side");
+  assert.equal(side.parts, "side");
+  assert.ok(!("msgs" in side) && !("members" in side), "side 不带消息 / 成员");
+  assert.deepEqual([side.graph, side.monitorRounds], [one.graph, one.monitorRounds]);
+  const pg1 = await get(routes.room, "id=t-ticket&room=chat:wrG&parts=main&limit=2");
+  assert.deepEqual(pg1.msgs.map((m: { text: string }) => m.text), ["查一下配置", "查完了"], "倒序分页: 最近一页");
+  const prev = await get(routes.room, `id=t-ticket&room=chat:wrG&parts=main&limit=2&before=${encodeURIComponent(pg1.earlier)}`);
+  assert.deepEqual(prev.msgs.map((m: { text: string }) => m.text), ["谁来搭把手", "我来"], "before = 上一页");
   assert.match(one.cards[0].detail.inputText, /cut file/);
   assert.equal(one.cards[0].detail.cwd, "/w");
   assert.equal(one.cards[0].detail.decision, "allow");

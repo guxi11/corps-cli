@@ -8,7 +8,7 @@
 //   GET /chat/vendor.js   → markdown-it + highlight.js (随包分发, 不走 CDN)
 //   GET /chat/assets      → 前端资源 ETag 清单 (css/js), 页面轮询它自动热换样式 / 脚本变化时整页重载
 //   GET /api/world        → 二部图: rooms + wizard/人 节点 + 家谱图层 + plans / 日程
-//   GET /api/room         → 一个 room 的快照 + 历史分页 (before / limit)
+//   GET /api/room         → 一个 room 的快照 + 历史分页 (before / limit; parts=main 只回气泡那一份, parts=side 只回右栏依赖图 + monitor 轮次)
 //   GET /api/wizard       → 一个 wizard 的名片 + 与它相关的消息 (它说的 + 指向它的)
 //   GET /api/steps        → 一轮的步骤时间线 (turn= 按轮 id; uid= 按成员取它此刻开着的那一轮, 取不到带 why) (结构化: 类别 / 工具 / 参数摘要 / 耗时 / 状态; 右栏「过程」模式画它, 正文仍走 /api/tool)
 //   GET /api/tool         → 一次工具调用的展开正文 —— 过程框的第二级, 展开时才取 (data 纯数据; html 仅过渡期兜底)
@@ -676,16 +676,107 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
       const n = namesOf(f);
       const raw = url.searchParams.get("limit");
       const limit = raw && Number.isFinite(Number(raw)) ? Number(raw) : DEFAULT_LIMIT;
+      const parts = url.searchParams.get("parts");
       const fromRef = url.searchParams.get("from");
       const from = fromRef ? whoRef([s], fromRef, n) : undefined;
       // 一个对话一个 item: 并进这个两人对话的 web 1:1 (web-pair.ts) 的账本也读进来, 两边的行按时间合成一条线 (每行仍带自己的 room 与 id)。
       const webIds = Object.entries(foldWebPairs(f.rooms ?? []).into).filter(([, m]) => m === s.id).map(([w]) => w);
       const webs = webIds.flatMap((w) => { try { const x = ticket.view!.stateOf(w); return x ? [x] : []; } catch { return []; } });
       const all = [s, ...webs];
+      const late = lateFor(f, now, statesNow(ticket));
+      // 右栏 room 模式的依赖树: 与成员名片同一个 dutyGraphOf, 只是种子换成本 room (含并进来的 web 1:1) 的全部 duty, for / after 沿线补室外上下文。
+      const graphPart = () => dutyGraphOf(statesNow(ticket), "", n, now, late, all.map((x) => x.id));
+      // monitor 判断 detail (只读): 每轮输入 (人话 / 触发) 与判决 (判给谁 / 判不回应 / 未判) —— 账本事实 + monitor turn 的实际注入原文/额外读取。
+      // wakeInput = monitor 这一轮 turn 的 userQuery 原文 (唤醒泵的完整未读窗口: 同批更早的消息 / 触发 / 更早提示),
+      // extraInputs = 这一轮通过 room_read / read_channel / wizard_roster 读到的实际回包 (它看到但不在唤醒原文里的上下文)。
+      // 本 room 没有自己的 monitor (频道共享 monitor 懒建时个别 topic room 可能未 join) 时, 回该频道共享 monitor 的记录 (带 roomLabel 出处)。
+      const monitorPart = (): { monitorRounds: unknown[]; monitorShared?: true } => {
+        const chOf = chFrom(f);
+        const chRef = chOf(s.id);
+        let rounds: MonitorRoundFact[] = monitorRounds(s, n);
+        let monitorShared = false;
+        let monStates: RoomState[] = hasMonitor(s) ? [s] : [];
+        if (!rounds.length && !hasMonitor(s) && chRef) {
+          monStates = statesNow(ticket).filter((x) => x.id !== s.id && chOf(x.id)?.channel === chRef.channel && hasMonitor(x));
+          const seen = new Set<string>();
+          const agg: MonitorRoundFact[] = [];
+          for (const x of monStates) for (const rr of monitorRounds(x, n)) if (!seen.has(rr.id)) { seen.add(rr.id); agg.push(rr); }
+          if (agg.length) { rounds = agg.sort((a, b) => a.at - b.at); monitorShared = true; }
+        }
+        if (!rounds.length) return { monitorRounds: rounds, ...(monitorShared ? { monitorShared: true } : {}) };
+        type Extra = { tool: string; args?: string; text: string };
+        type Rec = { wakeInput: string; extraInputs: Extra[]; turnId: string; oneshot?: OneShotFact; room?: string };
+        const byRe = new Map<string, Rec>();
+        const norm = (x: string): string => String(x || "").trim().replace(/^#/, "");
+        const shortTool = (x: unknown): string => String(x || "").replace(/^.*__/, "");
+        const readTools = new Set(["room_read", "read_channel", "wizard_roster"]);
+        // monitor turn: target 是 #monitor (频道共享 / room perceptron) 的轮次; re 是全机唯一的账本消息 id, 按它精确配对。
+        // 注意不能用 listRecent(ticket): 它对非全权查看者按 view.recordOk 裁掉了没写账本行的 monitor 轮 (它不在 turnTargets 里)。
+        {
+          for (const rec of recentRecords(store.list(), Date.now() - HORIZON_MS)) {
+            if (!sameSrc(ticket.src)(rec)) continue;
+            // 一次性判决 (oneshot) 没有 pane turn: 输入 = 喂给模型的 prompt, 输出 = 模型原文 (perceive 记录, 一句人话一条)。
+            if (rec.kind === "perceive") {
+              const re = norm(rec.re);
+              if (re && !byRe.has(re)) byRe.set(re, {
+                wakeInput: rec.input, extraInputs: [], turnId: rec.id, room: rec.room,
+                oneshot: { outcome: rec.outcome, ms: rec.ms, ...(rec.output !== undefined ? { output: rec.output } : {}), ...(rec.why ? { why: rec.why } : {}), ...(rec.model ? { model: rec.model } : {}) },
+              });
+              continue;
+            }
+            if (!isTurn(rec) || !rec.target || !/#monitor(?:-\d+)?$/.test(rec.target)) continue;
+            const results = new Map<string, string>();
+            for (const it of rec.items ?? []) if (it.t === "tool_result") results.set(it.toolUseId, it.body);
+            const activates: string[] = [];
+            const extraInputs: Extra[] = [];
+            for (const it of rec.items ?? []) {
+              if (it.t !== "tool_use") continue;
+              const tool = shortTool(it.toolName);
+              if (tool === "room_activate") {
+                const inp = it.toolInput as { re?: unknown } | null;
+                const re = inp && typeof inp === "object" && typeof inp.re === "string" ? norm(inp.re) : "";
+                if (re) activates.push(re);
+              } else if (readTools.has(tool)) {
+                const body = results.get(it.toolUseId);
+                if (body === undefined) continue;
+                let args = "";
+                try { args = it.toolInput === undefined ? "" : JSON.stringify(it.toolInput); } catch { args = String(it.toolInput); }
+                extraInputs.push({ tool, ...(args ? { args } : {}), text: body });
+              }
+            }
+            if (!activates.length || !rec.userQuery) continue;
+            const fact: Rec = { wakeInput: rec.userQuery, extraInputs, turnId: rec.id };
+            for (const re of activates) if (!byRe.has(re)) byRe.set(re, fact);
+          }
+        }
+        // 非全权查看者: 输入原文是 monitor 一轮的完整输入 (可含别的 room 的行), 只给落在其可见 room 里的部分; 判决本身 (rounds) 已按 view 裁过。
+        const visible = ticket.view && !ticket.view.all ? new Set(ticket.view.states.map((x) => x.id)) : undefined;
+        const enriched = rounds.map((rr) => {
+          const rec = byRe.get(norm(rr.re || rr.id)) || byRe.get(norm(rr.id));
+          if (!rec) return rr;
+          // oneshot 的 prompt 只含它那一个 room 的内容: 那个 room 可见就整份给, 否则一个字都不给。
+          if (rec.oneshot) return visible && !visible.has(rec.room ?? "") ? rr : { ...rr, wakeInput: rec.wakeInput, oneshot: rec.oneshot, turnId: rec.turnId };
+          const wake = visible ? scopeWakeInput(rec.wakeInput, visible) : rec.wakeInput;
+          const extras = visible ? scopeExtraInputs(rec.extraInputs, visible) : rec.extraInputs;
+          return { ...rr, ...(wake ? { wakeInput: wake } : {}), ...(extras.length ? { extraInputs: extras } : {}), turnId: rec.turnId };
+        });
+        // 同一 room 里被后续判决轮的唤醒窗口顺带读过、但从没单独判决的早期人话行不是独立「轮」: 它已经如实出现在后续轮的 wakeInput 里, 不单列成永远 pending 的卡。
+        const laterJudged = new Set<string>();
+        const keep = new Array<boolean>(enriched.length).fill(true);
+        for (let i = enriched.length - 1; i >= 0; i--) {
+          const rr = enriched[i]!; const key = rr.room || s.id;
+          if (rr.verdict) laterJudged.add(key);
+          else if (laterJudged.has(key)) keep[i] = false;
+        }
+        const finalRounds = enriched.filter((_, i) => keep[i]);
+        return { monitorRounds: finalRounds, ...(monitorShared ? { monitorShared: true } : {}) };
+      };
+      // parts=side: 只回右栏依赖图 + monitor 判决轮次 (两样最贵、气泡用不着); parts=main 反过来只回气泡那一份 —— 新前端先取 main 画气泡, 再补 side。
+      // 不带 parts (已开着的旧页面) = 照旧一整包。
+      if (parts === "side") { json(res, 200, { ok: true, at: now, parts: "side", graph: graphPart(), ...monitorPart() }); return; }
       const hist = mergedHistory(all, { ...(url.searchParams.get("before") ? { before: url.searchParams.get("before")! } : {}), limit, ...(from ? { from } : {}) }, n);
       const records = listRecent(ticket);
       const link = turnLinker(records, f);
-      const late = lateFor(f, now, statesNow(ticket));
       const deco = msgDecorator(all, n, late, statesNow(ticket))(digestOf);
       const fact0 = buildRoomFact(s, n, chFrom(f)), nameScrub = scrubNames(f.nameAliases);
       const fact = { ...fact0, title: webShownTitle(fact0.id, nameScrub(fact0.title)), ...(webs.length ? { merged: webs.map((x) => x.id) } : {}) };
@@ -736,8 +827,6 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
           return at ? { ...m, lastAt: at } : m;
         }),
         duties: all.flatMap((x) => dutyFacts(x, n, late(x))),
-        // 右栏 room 模式的依赖树: 与成员名片同一个 dutyGraphOf, 只是种子换成本 room (含并进来的 web 1:1) 的全部 duty, for / after 沿线补室外上下文。
-        graph: dutyGraphOf(statesNow(ticket), "", n, now, late, all.map((x) => x.id)),
         // 线程底部「正在」指示 (IM 的「正在输入」): 本 room 里此刻有轮次在跑的 wizard 成员 + 它最近一次调用 + 这一轮开始于何时。
         live: ((rd) => roomMembers(fact, f.wizards, f.classes ?? []).flatMap((m) => {
           // 判据与成员栏的「工作中」同一个: 成员 busy。busy 但没有开着的轮 (轮刚开还没落记录 / 记录已收口) = 只说「正在处理」, 不带工具与时长, 不拿旧账凑数。
@@ -746,91 +835,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
         }))(turnReader(listRecent(ticket), f)),
         // 感知判决 (perceive op): 非空判决全量给, 前端按 msg id 挂在人话行上 (成员读侧 room_read 不出)。
         verdicts: all.flatMap((x) => verdictFacts(x, n)),
-        // monitor 判断 detail (只读): 每轮输入 (人话 / 触发) 与判决 (判给谁 / 判不回应 / 未判) —— 账本事实 + monitor turn 的实际注入原文/额外读取。
-        // wakeInput = monitor 这一轮 turn 的 userQuery 原文 (唤醒泵的完整未读窗口: 同批更早的消息 / 触发 / 更早提示),
-        // extraInputs = 这一轮通过 room_read / read_channel / wizard_roster 读到的实际回包 (它看到但不在唤醒原文里的上下文)。
-        // 本 room 没有自己的 monitor (频道共享 monitor 懒建时个别 topic room 可能未 join) 时, 回该频道共享 monitor 的记录 (带 roomLabel 出处)。
-        ...(() => {
-          const chOf = chFrom(f);
-          const chRef = chOf(s.id);
-          let rounds: MonitorRoundFact[] = monitorRounds(s, n);
-          let monitorShared = false;
-          let monStates: RoomState[] = hasMonitor(s) ? [s] : [];
-          if (!rounds.length && !hasMonitor(s) && chRef) {
-            monStates = statesNow(ticket).filter((x) => x.id !== s.id && chOf(x.id)?.channel === chRef.channel && hasMonitor(x));
-            const seen = new Set<string>();
-            const agg: MonitorRoundFact[] = [];
-            for (const x of monStates) for (const rr of monitorRounds(x, n)) if (!seen.has(rr.id)) { seen.add(rr.id); agg.push(rr); }
-            if (agg.length) { rounds = agg.sort((a, b) => a.at - b.at); monitorShared = true; }
-          }
-          if (!rounds.length) return { monitorRounds: rounds, ...(monitorShared ? { monitorShared: true } : {}) };
-          type Extra = { tool: string; args?: string; text: string };
-          type Rec = { wakeInput: string; extraInputs: Extra[]; turnId: string; oneshot?: OneShotFact; room?: string };
-          const byRe = new Map<string, Rec>();
-          const norm = (x: string): string => String(x || "").trim().replace(/^#/, "");
-          const shortTool = (x: unknown): string => String(x || "").replace(/^.*__/, "");
-          const readTools = new Set(["room_read", "read_channel", "wizard_roster"]);
-          // monitor turn: target 是 #monitor (频道共享 / room perceptron) 的轮次; re 是全机唯一的账本消息 id, 按它精确配对。
-          // 注意不能用 listRecent(ticket): 它对非全权查看者按 view.recordOk 裁掉了没写账本行的 monitor 轮 (它不在 turnTargets 里)。
-          {
-            for (const rec of recentRecords(store.list(), Date.now() - HORIZON_MS)) {
-              if (!sameSrc(ticket.src)(rec)) continue;
-              // 一次性判决 (oneshot) 没有 pane turn: 输入 = 喂给模型的 prompt, 输出 = 模型原文 (perceive 记录, 一句人话一条)。
-              if (rec.kind === "perceive") {
-                const re = norm(rec.re);
-                if (re && !byRe.has(re)) byRe.set(re, {
-                  wakeInput: rec.input, extraInputs: [], turnId: rec.id, room: rec.room,
-                  oneshot: { outcome: rec.outcome, ms: rec.ms, ...(rec.output !== undefined ? { output: rec.output } : {}), ...(rec.why ? { why: rec.why } : {}), ...(rec.model ? { model: rec.model } : {}) },
-                });
-                continue;
-              }
-              if (!isTurn(rec) || !rec.target || !/#monitor(?:-\d+)?$/.test(rec.target)) continue;
-              const results = new Map<string, string>();
-              for (const it of rec.items ?? []) if (it.t === "tool_result") results.set(it.toolUseId, it.body);
-              const activates: string[] = [];
-              const extraInputs: Extra[] = [];
-              for (const it of rec.items ?? []) {
-                if (it.t !== "tool_use") continue;
-                const tool = shortTool(it.toolName);
-                if (tool === "room_activate") {
-                  const inp = it.toolInput as { re?: unknown } | null;
-                  const re = inp && typeof inp === "object" && typeof inp.re === "string" ? norm(inp.re) : "";
-                  if (re) activates.push(re);
-                } else if (readTools.has(tool)) {
-                  const body = results.get(it.toolUseId);
-                  if (body === undefined) continue;
-                  let args = "";
-                  try { args = it.toolInput === undefined ? "" : JSON.stringify(it.toolInput); } catch { args = String(it.toolInput); }
-                  extraInputs.push({ tool, ...(args ? { args } : {}), text: body });
-                }
-              }
-              if (!activates.length || !rec.userQuery) continue;
-              const fact: Rec = { wakeInput: rec.userQuery, extraInputs, turnId: rec.id };
-              for (const re of activates) if (!byRe.has(re)) byRe.set(re, fact);
-            }
-          }
-          // 非全权查看者: 输入原文是 monitor 一轮的完整输入 (可含别的 room 的行), 只给落在其可见 room 里的部分; 判决本身 (rounds) 已按 view 裁过。
-          const visible = ticket.view && !ticket.view.all ? new Set(ticket.view.states.map((x) => x.id)) : undefined;
-          const enriched = rounds.map((rr) => {
-            const rec = byRe.get(norm(rr.re || rr.id)) || byRe.get(norm(rr.id));
-            if (!rec) return rr;
-            // oneshot 的 prompt 只含它那一个 room 的内容: 那个 room 可见就整份给, 否则一个字都不给。
-            if (rec.oneshot) return visible && !visible.has(rec.room ?? "") ? rr : { ...rr, wakeInput: rec.wakeInput, oneshot: rec.oneshot, turnId: rec.turnId };
-            const wake = visible ? scopeWakeInput(rec.wakeInput, visible) : rec.wakeInput;
-            const extras = visible ? scopeExtraInputs(rec.extraInputs, visible) : rec.extraInputs;
-            return { ...rr, ...(wake ? { wakeInput: wake } : {}), ...(extras.length ? { extraInputs: extras } : {}), turnId: rec.turnId };
-          });
-          // 同一 room 里被后续判决轮的唤醒窗口顺带读过、但从没单独判决的早期人话行不是独立「轮」: 它已经如实出现在后续轮的 wakeInput 里, 不单列成永远 pending 的卡。
-          const laterJudged = new Set<string>();
-          const keep = new Array<boolean>(enriched.length).fill(true);
-          for (let i = enriched.length - 1; i >= 0; i--) {
-            const rr = enriched[i]!; const key = rr.room || s.id;
-            if (rr.verdict) laterJudged.add(key);
-            else if (laterJudged.has(key)) keep[i] = false;
-          }
-          const finalRounds = enriched.filter((_, i) => keep[i]);
-          return { monitorRounds: finalRounds, ...(monitorShared ? { monitorShared: true } : {}) };
-        })(),
+        ...(parts === "main" ? { parts: "main" } : { graph: graphPart(), ...monitorPart() }),
         // /new 的账本回执行 (「🌱 新会话已就绪 · …」) 与 wizard 的 cut mark 对齐: mark 在 newSession 里写
         // (createdAt 略早于回执), 回执行本身不带 target/sessionId; 只取本 room wizard 成员 (含并进来的
         // web 1:1) 的 mark, 按时刻就近、一对一配给回执行; 前端在那一行下面画分界线 + 新会话宪章条。
