@@ -33,6 +33,7 @@ import { buildOpenChildren, settledHumanDuty, STATUS_GUIDE } from "../shared/roo
 import { parseThreadRoomId } from "../shared/topic-room.js";
 import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 import { REPLICA_WRITE_REFUSAL } from "../shared/node-write.js";
+import { forwardedBlock } from "../shared/forward.js";
 
 /** gone = 目标没有任何会话绑定 (stop_wizard end / /kill 丢掉了它): 重试也贴不进去, 要有人重生或改派。
  *  唯一例外是先过 coldStart (帖子 / 频道 room 只落记录的分身, 第一次唤醒时由它起会话)。
@@ -438,6 +439,17 @@ export const createRoomHub = (p: HubPorts) => {
     return p.store.ids().flatMap((id) => { try { const s = state(id); return s?.members.has(k) ? [s] : []; } catch { return []; } });
   };
 
+  /** 派给 who 的活 (ask / task, to 含它) 带着转发的原话: 它多半不是源 room 成员 (room_read 读不到), 所以全文原样展开 ——
+   *  保留换行与 @图片路径, 不经模型; 认不出的 (账本被清) 跳过。别的行的 forward 照旧只露引用。 */
+  const forwardedTo = (r: MsgRow, who: Who): string[] => {
+    if (!r.forward?.length || (r.kind !== "ask" && r.kind !== "task") || !(r.to ?? []).some((w) => sameWho(w, who))) return [];
+    return r.forward.flatMap((id) => {
+      let room: string | undefined, src: MsgRow | undefined;
+      try { room = p.store.roomOfMsg(id); src = room ? state(room)?.byId.get(id) : undefined; } catch { src = undefined; }
+      return room && src ? [forwardedBlock(src, p.roomLabel(room), p.nameOf(src.author))] : [];
+    });
+  };
+
   /** 渲染一次唤醒: 每个 room 一段 (游标之后没看过的行, 触发行全文), 末尾列出它要交代的 duty。 */
   const render = (uid: string, rooms: Map<string, MsgRow[]>): { text: string; seen: Array<{ room: string; seq: number }>; msgs: string[]; hintGiven: boolean; shown: Array<{ room: string; seqs: number[] }> } => {
     const who: Who = { kind: "wizard", id: uid };
@@ -467,7 +479,7 @@ export const createRoomHub = (p: HubPorts) => {
       // 频道帖子 room: 头上补 topic=<频道 id> —— read_channel 翻频道历史要它 (频道没有 room, id 里才有)。
       const topicTag = parseThreadRoomId(room) ? " · topic=" + parseThreadRoomId(room)!.channel : "";
       const head = "【" + label + "】" + ref + topicTag + (again?.has(room) ? " · 上次投递不确定, 下面可能有你已读过的" : "") + (u.more ? " · 更早还有 " + u.more + " 条没列, 用 room_read 翻" : "");
-      const lines = u.rows.map((r) => renderMsgLine(r, names, triggers.some((t) => t.id === r.id) ? 100_000 : 500, h8));
+      const lines = u.rows.flatMap((r) => [renderMsgLine(r, names, triggers.some((t) => t.id === r.id) ? 100_000 : 500, h8), ...forwardedTo(r, who)]);
       noteShown(room, u.rows);
       const held = openDuties(s).filter((d) => sameWho(holderOf(s, d), who));
       const owe = held.filter((d) => triggers.some((t) => t.id === d.msg || (t.re ?? []).includes(d.msg)));
