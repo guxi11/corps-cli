@@ -116,8 +116,17 @@ const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
   assert.equal(hubWrite.write(NODE, wf("idemaaaa2", { text: "x", re: [askId] }, "reply", A)).code, "not-seated", "as 是中枢本地成员");
   assert.equal(hubWrite.write(NODE, { ...wf("idemaaaa3", { text: "x", re: [askId] }), room: "chat:nope" }).code, "room-unknown");
   assert.equal(hubWrite.write(NODE, wf("bad", { text: "x", re: [askId] })).code, "bad-request");
+  // 一跳: 本部署作为节点拿到的副本 room = room-refused, 不走到 hub.append。
+  {
+    let appended = 0;
+    const w2 = createHubWrite({ stateDir: tmp("hub-rep-"), nodeOf: (u) => hubWiz[u]?.node, roomState: (r) => hubStore.get(r), isReplica: (r) => r === ROOM,
+      append: (room, d) => { appended++; return hub.append(room, d); }, log, now: () => clock });
+    const r = w2.write(NODE, wf("idemrep01", { text: "x", re: [askId] }));
+    assert.deepEqual([r.code, appended], ["room-refused", 0]);
+    assert.match(String(r.reason), /只读副本/);
+  }
   assert.equal(msgRows().length, 0);
-  ok("中枢 write: 别的节点 / 非远端成员 / 没有的 room / 坏 idem 一律拒, 不落行");
+  ok("中枢 write: 别的节点 / 非远端成员 / 没有的 room / 坏 idem / 副本 room 一律拒, 不落行");
 
   // 节点: 假链路 —— 照真链路盖 seq; answerLost = 中枢处理了但回答丢了 (投递途中断链)。
   const nodeDir = tmp("node-state-");

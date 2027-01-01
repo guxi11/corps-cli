@@ -62,6 +62,9 @@ export const parseSeatReq = (f: Record<string, unknown>): { ok: true; req: SeatR
   return { ok: true, req: { ...(idem ? { idem } : {}), uid, name, room, description: str("description").slice(0, SEAT_DESC_MAX), ...(tier ? { tier } : {}), avoid } };
 };
 
+/** 一跳、不传递信任 (§8.8): 本部署同时是别处的节点时, 它拿到的只读副本不能再让下游节点入座 / 写入 —— 上游中枢没认过下游。 */
+export const REPLICA_RESEAT_REFUSAL = "这是本部署作为节点拿到的只读副本, 不能再转给下游入座";
+
 /** 这个 room 的人类成员 (人类成员表 ∪ 账本里人写的行的作者, 与 rolepage 参与者同口径): 人的 id 原样 (企微裸 userid / `feishu:ou_…`)。 */
 export const humansOfRoom = (s: { members: ReadonlyMap<string, { who: { kind: string; id: string } }>; msgs: readonly { author: { kind: string; id: string } }[] }): string[] =>
   [...new Set([...[...s.members.values()].map((m) => m.who), ...s.msgs.map((r) => r.author)].filter((w) => w.kind === "human").map((w) => w.id))];

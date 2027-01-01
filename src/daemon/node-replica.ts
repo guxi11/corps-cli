@@ -241,9 +241,11 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
     } finally { running = false; }
   };
 
-  /** 入座前: 本地已有同 id 的非副本 room = 拒 (room-refused 同义; 两份账本同 id 会互相覆盖)。 */
-  const seatRefusal = (room: string): string | undefined => {
-    if (deps.table.is(room)) return undefined;
+  /** 入座前: 本地已有同 id 的非副本 room = 拒 (room-refused 同义; 两份账本同 id 会互相覆盖);
+   *  已是副本但属于另一个中枢 (换 attach 之前的) = 拒, 不往旧副本上续写新中枢的 op。 */
+  const seatRefusal = (room: string, hubId?: string): string | undefined => {
+    const r = deps.table.get(room);
+    if (r) return hubId && r.hubId !== hubId ? `本地 ${room} 是中枢 ${r.hubId} 的副本 (现在连的是 ${hubId}), 不能入座 —— 两个中枢的账本不能续在同一份副本上` : undefined;
     let local: RoomState | undefined;
     try { local = deps.get(room); } catch { return `本地已有同 id 的 room ${room} (账本读不出), 不能再给它开副本`; }
     return local ? `本地已有同 id 的 room ${room} (不是副本), 不能入座 —— 两份账本同 id 会互相覆盖` : undefined;

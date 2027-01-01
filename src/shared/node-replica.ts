@@ -57,7 +57,9 @@ export const parseSkip = (v: unknown): Set<string> =>
 export const rotate = <T>(xs: readonly T[], k: number): T[] => (xs.length ? [...xs.slice(k % xs.length), ...xs.slice(0, k % xs.length)] : []);
 
 export interface RowsEntry { room: string; from: number; ops: RoomOp[]; rev: number; gone?: true }
-export interface RowsPlan { rooms: RowsEntry[]; more: boolean }
+/** 占位后仍超 OP_MAX_BYTES 的 op (没有 text 可截: card / 判决之类): room + op 序号 + 字节数, 调用方记 error 日志 / 计数。 */
+export interface OversizeOp { room: string; n: number; bytes: number }
+export interface RowsPlan { rooms: RowsEntry[]; more: boolean; oversize?: OversizeOp[] }
 
 /** 中枢视角下的一个 room: 当前 op 总数 + 按需读 n 之后的 op (只在 rev > n 时才读盘)。 */
 export interface FeedRoom { room: string; rev: number; opsAfter: (n: number) => RoomOp[] }
@@ -67,12 +69,13 @@ export interface FeedRoom { room: string; rev: number; opsAfter: (n: number) => 
  *  在座 room 节点游标比中枢 rev 还大 (中枢账本不是它抄的那一份) = 从 1 起重给, 节点按 from 不连续丢副本重拉;
  *  left 的游标已到 / 超过上限 = 只回 gone 空段, 不重给。
  *  截断: 总 op 数 ≤ maxOps、总字节 (UTF-8) ≤ maxBytes, 但每次至少给一个 op (单个大 op 不能把下行卡死); 截了就 more。
- *  单个 op 超过 OP_MAX_BYTES 的换成占位 (fitOp), 保证一帧发得出去。 */
+ *  单个 op 超过 OP_MAX_BYTES 的换成占位 (fitOp), 保证一帧发得出去; 截不了 (没有 text) 的照发并列进 oversize。 */
 export const planRows = (
   seated: readonly FeedRoom[], left: readonly FeedRoom[], cursors: Readonly<Record<string, number>>,
   lim: { maxOps: number; maxBytes: number } = { maxOps: ROWS_MAX_OPS, maxBytes: ROWS_MAX_BYTES },
 ): RowsPlan => {
   const out: RowsEntry[] = [];
+  const oversize: OversizeOp[] = [];
   let ops = 0, bytes = 0, more = false;
   const take = (r: FeedRoom, gone: boolean): void => {
     const cur = cursors[r.room] ?? 0;
@@ -84,6 +87,7 @@ export const planRows = (
     for (const o of all) {
       const size = opBytes(o);
       if ((ops > 0 || picked.length > 0) && (ops + 1 > lim.maxOps || bytes + size > lim.maxBytes)) { more = true; break; }
+      if (size > OP_MAX_BYTES) oversize.push({ room: r.room, n: n + 1 + picked.length, bytes: size });
       picked.push(o); ops += 1; bytes += size;
     }
     if (picked.length) out.push({ room: r.room, from: n + 1, ops: picked, rev: r.rev, ...(gone && picked.length === all.length ? { gone: true as const } : {}) });
@@ -91,7 +95,7 @@ export const planRows = (
   };
   seated.forEach((r) => take(r, false));
   left.forEach((r) => take(r, true));
-  return { rooms: out, more };
+  return { rooms: out, more, ...(oversize.length ? { oversize } : {}) };
 };
 
 /** 节点收到一段 rows 后怎么处理这个 room (纯): 接上就追加; from ≠ n+1 = 丢副本从 0 重拉; 空段只看 gone。 */

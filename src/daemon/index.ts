@@ -600,7 +600,7 @@ const main = async (): Promise<void> => {
   /** 上行失败提醒没落下的次数 (作者没有可写的本地 room 等): 进 /status 的 nodeLink.uplink.noticeDropped。 */
   const uplinkNotice = { dropped: 0 };
   /** `/status` 的节点两段: nodeLink = 本机作为节点外拨的状态, nodes = 本机作为中枢的登记数与在线链路 (svr 报来的)。 */
-  const nodeStatus = (): Record<string, unknown> => ({ nodeLink: { ...nodeLink.status(), ...(nodeDownlink ? { downlink: nodeDownlink.status() } : {}), uplink: { ...nodeUplink.status(), ...(uplinkNotice.dropped ? { noticeDropped: uplinkNotice.dropped } : {}) } }, nodes: { ...nodeAttach.statusView(), ...(hubFeed ? { pulling: hubFeed.waiting() } : {}) } });
+  const nodeStatus = (): Record<string, unknown> => ({ nodeLink: { ...nodeLink.status(), ...(nodeDownlink ? { downlink: nodeDownlink.status() } : {}), uplink: { ...nodeUplink.status(), ...(uplinkNotice.dropped ? { noticeDropped: uplinkNotice.dropped } : {}) } }, nodes: { ...nodeAttach.statusView(), ...(hubFeed ? { pulling: hubFeed.waiting(), ...(hubFeed.oversize() ? { oversizeOps: hubFeed.oversize() } : {}) } : {}) } });
   let roomIdsOf: (() => string[]) | undefined;
   let rememberBubble: ((msgid: string, frame: unknown, expires: number) => void) | undefined;
   /** 落行后给人话挂一张持句柄的占位卡 (room 块里回填; 见 heldWindowOf)。 */
@@ -4648,11 +4648,14 @@ const main = async (): Promise<void> => {
         write: (room, ops) => { hub.write(room, ops); },
         systemSay: (room, o) => { hub.systemSay(room, o); },
         operatorsOf: (room) => operatorsOf(cfg, transportOfRoomId(room) ?? "", accountOfRoomId(room)),
+        isReplica: replicaTable.is,
       });
-      hubSeat = { seat: hs.seat, seatsOf: (nodeId) => hs.seatsOf(nodeId, roomStore.ids) };
+      // 中枢侧入口只认本地 room: 本部署作为节点拿到的副本不给下游 (一跳、不传递信任, §8.8)。
+      const localRoomIds = (): string[] => roomStore.ids().filter((id) => !replicaTable.is(id));
+      hubSeat = { seat: hs.seat, seatsOf: (nodeId) => hs.seatsOf(nodeId, localRoomIds) };
       // 中枢下行: pull 按游标回本节点已入座 room 的账本 op (挂起等 onAppend), seen 由中枢写 op。
       hubFeed = createHubFeed({
-        ids: roomStore.ids, opsAfter: roomStore.opsAfter, roomState, remotes: () => wizards.all(),
+        ids: localRoomIds, opsAfter: roomStore.opsAfter, roomState, remotes: () => wizards.all(),
         // 只看归档快照判在座 / 有没有新 op (rev = 归档时的行数), 不为此解档; 真有新 op 要给时 opsAfter 才解。
         archived: (room) => { const e = roomStore.archived().get(room); return e ? { state: liteState(e), rev: e.lines } : undefined; },
         nameOf: (uid) => roomWizardOf(uid)?.name,
@@ -4660,7 +4663,7 @@ const main = async (): Promise<void> => {
       });
       // 中枢上行: 远端成员对已入座 room 的 say / reply (作者按 as 重写) 走 hub.append; reply canceled 照本地 /room/reply 沿 for 级联。
       hubWrite = createHubWrite({
-        stateDir: cfg.daemon.stateDir, nodeOf: (uid) => wizards.byUid(uid)?.node, roomState, log: log.child({ mod: "nodes" }),
+        stateDir: cfg.daemon.stateDir, nodeOf: (uid) => wizards.byUid(uid)?.node, roomState, isReplica: replicaTable.is, log: log.child({ mod: "nodes" }),
         append: (room, d) => {
           const v = hub.append(room, d);
           const closed = v.ok && !v.duplicate && v.row.status === "canceled" ? [...new Set((v.row.closes ?? []).map((k) => k.slice(0, k.indexOf("@"))))] : [];

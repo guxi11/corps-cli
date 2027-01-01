@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import type { Logger } from "pino";
 import { expandHome } from "../shared/paths.js";
 import { whoKey, type Draft, type RoomState, type Verdict } from "../shared/room.js";
+import { REPLICA_RESEAT_REFUSAL } from "../shared/node-seat.js";
 import { answerOfVerdict, idemKey, judgeIdem, judgeIdemRow, parseIdemLine, parseWrite, pruneIdem, type IdemEntry } from "../shared/node-write.js";
 
 export const idemFileOf = (stateDir: string): string => join(expandHome(stateDir), "node-idem.jsonl");
@@ -25,6 +26,8 @@ export interface HubWriteDeps {
   roomState: (room: string) => RoomState | undefined;
   /** 走 hub.append (judge / 镜像 / 唤醒与本地成员同一条路); reply canceled 的级联也在这里做。 */
   append: (room: string, draft: Draft) => Verdict;
+  /** 本部署作为节点拿到的只读副本 (一跳、不传递信任: 下游写不进来, 不走到 hub.append 的副本闸)。 */
+  isReplica?: (room: string) => boolean;
   log: Logger;
   now?: () => number;
 }
@@ -100,6 +103,7 @@ export const createHubWrite = (deps: HubWriteDeps) => {
       return { type: "write.res", idem, ...j.verdict, replay: true };
     }
     if (deps.nodeOf(as) !== nodeId) return error(idem, "not-seated", "as 不是本节点的远端成员");
+    if (deps.isReplica?.(room)) return error(idem, "room-refused", REPLICA_RESEAT_REFUSAL);
     if (!s) return error(idem, "room-unknown", "中枢没有这个 room");
     if (!s.members.has(whoKey({ kind: "wizard", id: as }))) return error(idem, "not-seated", "这个成员不在该 room");
     const verdict = answerOfVerdict(deps.append(room, { ...draft, idem: k }));

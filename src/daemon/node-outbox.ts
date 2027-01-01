@@ -4,7 +4,7 @@
 //  - 两条 lane (write / seen), 各自严格按队列顺序、同一时刻只在飞一帧: 同一成员先 progress 后 done 的两句不会在中枢倒序落账;
 //    投递多时一串 seen 不会把 write 挤到 15s 之后 (假 202)。两条 lane 共用这一个文件 (seen 的「已报未回」因此跨重启, 见 node-replica.ts)。
 //  - 链路问题 (不通 / 超时 / error retry:true) = 留在队头, 2s 后再试; 其余回答 (write.res / ack / error retry:false) = 删掉并交给等的人。
-//  - 队头不能永远堵着: 没拿到回答 ≥ GIVE_UP_TRIES 次且排队 ≥ GIVE_UP_AGE_MS = 出队放弃; 条目记着排队时的中枢 (hubId),
+//  - 队头不能永远堵着: 没拿到回答 ≥ GIVE_UP_TRIES 次且排队 ≥ GIVE_UP_AGE_MS = 出队放弃 (不分原因累计 up 满 GIVE_UP_HARD_MS 也放弃); 条目记着排队时的中枢 (hubId),
 //    换中枢 attach 之后旧条目不发给新中枢。放弃 / 不发都以一个本地 `error` (local: true) 交给监听方 —— 由 index.ts 叫醒作者。
 //  - 超过一帧上限的 submit 当场抛 FrameTooLarge (否则 svr 按 maxPayload 1009 断连 → 重连 → 再发同一队头, 上下行全停)。
 import { randomBytes } from "node:crypto";
@@ -35,7 +35,9 @@ export class FrameTooLarge extends Error {
 export const GIVE_UP_TRIES = 10;
 export const GIVE_UP_AGE_MS = 30 * 60_000;
 export const UP_GAP_CAP_MS = 10_000;
-export const shouldGiveUp = (tries: number, upMs: number): boolean => tries >= GIVE_UP_TRIES && upMs >= GIVE_UP_AGE_MS;
+/** 不分原因的总兜底: 队头链路 up 着累计试了这么久还没结掉 (含中枢一直回 retry:true 的 error —— 那种不计次数) = 放弃。 */
+export const GIVE_UP_HARD_MS = 24 * 60 * 60_000;
+export const shouldGiveUp = (tries: number, upMs: number): boolean => (tries >= GIVE_UP_TRIES && upMs >= GIVE_UP_AGE_MS) || upMs >= GIVE_UP_HARD_MS;
 export type Lane = "write" | "seen";
 export const laneOf = (f: Record<string, unknown>): Lane => (f.type === "seen" ? "seen" : "write");
 
@@ -191,7 +193,7 @@ export const createUplink = (deps: UplinkDeps) => {
           if (shouldGiveUp(n, upMs)) {
             stats = { ...stats, gaveUp: stats.gaveUp + 1 };
             deps.log.warn({ idem: head.idem, type: head.frame.type, tries: n, upMs, reason: why }, "node outbox: 队头一直没拿到回答, 出队放弃");
-            if (!settle(head, localError("gave-up", `链路通着试了 ${Math.round(upMs / 60_000)} 分钟、${n} 次都没拿到中枢的回答 (最后一次: ${why}), 放弃 —— 可能已落账也可能没有`))) return;
+            if (!settle(head, localError("gave-up", `链路通着试了 ${Math.round(upMs / 60_000)} 分钟 (${n} 次没拿到回答) 都没结掉 (最后一次: ${why}), 放弃 —— 可能已落账也可能没有`))) return;
             continue;
           }
           deps.log.info({ idem: head.idem, type: head.frame.type, tries: n, reason: why }, "node outbox: 没拿到回答, 留在队头稍后重发");

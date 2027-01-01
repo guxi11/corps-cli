@@ -296,11 +296,13 @@ const tmp = (p: string): string => mkdtempSync(join(tmpdir(), p));
   assert.equal(nodeStore.get(ROOM)!.rev, hubStore.get(ROOM)!.rev, "离座那条 op 给完了");
   assert.deepEqual(down.cursors("hub1"), {}, "冻结的副本不再报游标");
   assert.equal(down.seatRefusal(ROOM), undefined, "副本 id 可以再入座");
+  assert.equal(down.seatRefusal(ROOM, "hub1"), undefined, "同一个中枢的副本可以再入座");
+  assert.match(down.seatRefusal(ROOM, "hub2") ?? "", /是中枢 hub1 的副本 \(现在连的是 hub2\)/, "换 attach 到别的中枢: 不续写旧副本");
   down.seated(ROOM, "hub1");
   assert.equal(table.get(ROOM)?.frozen, undefined, "再入座解冻");
   nodeStore.ensure("adhoc:mine", { at: 1, kind: "adhoc", by: DAEMON });
   assert.match(down.seatRefusal("adhoc:mine") ?? "", /不是副本/);
-  ok("gone: 给完离座 op 后冻结、不再拉; 再入座解冻; 本地同 id 非副本 room 拒入座");
+  ok("gone: 给完离座 op 后冻结、不再拉; 再入座解冻; 本地同 id 非副本 room / 别的中枢的副本 拒入座");
 }
 
 console.log("node-downlink ok");

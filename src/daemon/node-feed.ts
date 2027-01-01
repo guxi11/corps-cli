@@ -118,6 +118,18 @@ export const createHubFeed = (deps: HubFeedDeps) => {
     for (const w of [...waiters]) if (w.rooms.has(room) || (membership && !!seats.get(w.nodeId)?.rooms.has(room))) w.wake();
   };
 
+  /** 占位后仍超单帧上限的 op (没有 text 可截): 每个 (room, op 序号) 记一次 error —— 它照发会被 svr 以 1009 断连、重连后又是它,
+   *  日志 + 中枢 /status 的 nodes.oversizeOps 是运营者唯一看得见的信号。 */
+  const oversized = new Set<string>();
+  const reportOversize = (nodeId: string, xs: RowsPlan["oversize"]): void => {
+    for (const x of xs ?? []) {
+      const k = `${x.room}|${x.n}`;
+      if (oversized.has(k)) continue;
+      oversized.add(k);
+      deps.log.error({ nodeId, room: x.room, op: x.n, bytes: x.bytes }, "nodes: op 超过链路单帧上限且没有 text 可截, 下行会被断连");
+    }
+  };
+
   const pull = async (nodeId: string, f: Record<string, unknown>): Promise<Record<string, unknown>> => {
     const cursors = parseCursors(f.cursors);
     const skip = parseSkip(f.skip);
@@ -134,6 +146,7 @@ export const createHubFeed = (deps: HubFeedDeps) => {
       for (;;) {
         if (superseded) return { type: "rows", rooms: [] };
         const p = plan(nodeId, cursors, skip);
+        reportOversize(nodeId, p.plan.oversize);
         if (p.plan.rooms.length || expired) {
           if (p.plan.rooms.length) deps.log.debug({ nodeId, rooms: p.plan.rooms.map((r) => ({ room: r.room, from: r.from, n: r.ops.length, gone: r.gone })), more: p.plan.more }, "nodes: rows");
           return { type: "rows", rooms: p.plan.rooms.map((r) => ({ ...r, names: r.gone && !r.ops.length ? {} : p.names(r.room) })), ...(p.plan.more ? { more: true } : {}) };
@@ -190,7 +203,7 @@ export const createHubFeed = (deps: HubFeedDeps) => {
     return { type: "ack", ...idem, at };
   };
 
-  return { pull, seen, notify, waiting: (): number => waiters.size };
+  return { pull, seen, notify, waiting: (): number => waiters.size, oversize: (): number => oversized.size };
 };
 
 export type HubFeed = ReturnType<typeof createHubFeed>;

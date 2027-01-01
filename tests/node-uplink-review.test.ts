@@ -15,12 +15,13 @@ import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
 import { PRUNE_EVERY_MS, createHubWrite, idemFileOf } from "../src/daemon/node-write.js";
 import {
-  FrameTooLarge, GIVE_UP_AGE_MS, GIVE_UP_TRIES, UPLINK_FRAME_MAX, createUplink, frameBytes, openOutbox, shouldGiveUp, triggerRoomOf, watchUplinkFailures,
+  FrameTooLarge, GIVE_UP_AGE_MS, GIVE_UP_HARD_MS, GIVE_UP_TRIES, UPLINK_FRAME_MAX, createUplink, frameBytes, openOutbox, shouldGiveUp, triggerRoomOf, watchUplinkFailures,
 } from "../src/daemon/node-outbox.js";
 import { MAX_FRAME } from "../src/shared/node-link.js";
 import { OP_MAX_BYTES, fitOp, judgeRows, planRows } from "../src/shared/node-replica.js";
 import { applyOp, emptyRoom, type RoomOp } from "../src/shared/room.js";
 import { hubErrorRetry } from "../src/svr/node-link.js";
+import { createHubFeed } from "../src/daemon/node-feed.js";
 import { uid } from "./room-fixture.js";
 
 const ok = (what: string): void => console.log(`  ✓ ${what}`);
@@ -35,10 +36,12 @@ type Req = { ok: true; frame: Record<string, unknown> } | { ok: false; reason: s
   assert.equal(shouldGiveUp(GIVE_UP_TRIES, GIVE_UP_AGE_MS), true);
   assert.equal(shouldGiveUp(GIVE_UP_TRIES - 1, GIVE_UP_AGE_MS * 10), false, "次数不够不放弃");
   assert.equal(shouldGiveUp(GIVE_UP_TRIES * 10, GIVE_UP_AGE_MS - 1), false, "排队不够久不放弃 (中枢短暂不可达)");
+  assert.equal(shouldGiveUp(0, GIVE_UP_HARD_MS), true, "不分原因: up 累计满 24h 放弃 (retry:true 的 error 不计次数)");
+  assert.equal(shouldGiveUp(0, GIVE_UP_HARD_MS - 1), false);
   assert.equal(hubErrorRetry(500, {}), false, "daemon 处理函数抛了 = 重发也没用");
   assert.equal(hubErrorRetry(503, {}), true); assert.equal(hubErrorRetry(400, { retry: true }), true); assert.equal(hubErrorRetry(404, {}), false);
   assert.ok(frameBytes({ type: "write", draft: { text: "x".repeat(UPLINK_FRAME_MAX) } }) > UPLINK_FRAME_MAX);
-  ok("放弃门槛要次数 + 排队时长都到; svr 只对 502/503/504 或明说 retry 的标可重试; 帧大小按最长 idem / seq 估");
+  ok("放弃门槛要次数 + 排队时长都到 (或 up 累计满 24h 兜底); svr 只对 502/503/504 或明说 retry 的标可重试; 帧大小按最长 idem / seq 估");
   // 失败提醒正文
   const f = { type: "write", room: "chat:r", as: "wR", kind: "reply", draft: { text: "做完了 ".repeat(50), re: ["ab.3"], status: "done" } };
   assert.equal(uplinkFailureNotice(f, { type: "write.res", ok: true, id: "x" }), undefined);
@@ -104,6 +107,22 @@ type Req = { ok: true; frame: Record<string, unknown> } | { ok: false; reason: s
   const mids = [mid(0), mid(1), mid(2)];
   const p2 = planRows([{ room, rev: 3, opsAfter: (n) => mids.slice(n) }], [], {});
   assert.equal(p2.rooms[0]!.ops.length, 1); assert.equal(p2.more, true);
+  // 没有 text 可截的超大 op (card / 判决之类): 照发, 但 plan 列进 oversize; 中枢 feed 记一次 error + /status 计数 (同一个 op 不重复记)。
+  const fat = { op: "join", at: 20, room, who: W("wX"), ord: 9, via: "invite", by: { kind: "daemon", id: "x".repeat(OP_MAX_BYTES) } } as unknown as RoomOp;
+  assert.equal(fitOp(fat), fat, "没有 text = 原样");
+  const withFat = [...ops, msg, fat];
+  const p3 = planRows([{ room, rev: withFat.length, opsAfter: (n) => withFat.slice(n) }], [], { [room]: 4 });
+  assert.deepEqual(p3.oversize?.map((x) => [x.room, x.n]), [[room, 5]]);
+  assert.equal(plan.oversize, undefined, "占位后放得下的不算");
+  const errors: unknown[] = [];
+  const spy = { ...log, error: (o: unknown) => { errors.push(o); }, warn: () => undefined, info: () => undefined, debug: () => undefined } as unknown as typeof log;
+  const hubS = emptyRoom(room);
+  withFat.slice(0, 3).forEach((o) => applyOp(hubS, o));
+  const feed = createHubFeed({ ids: () => [room], opsAfter: (_r, n) => withFat.slice(n), roomState: () => ({ ...hubS, rev: withFat.length }) as typeof hubS,
+    remotes: () => [{ uid: "wR", node: "N1" }], write: () => undefined, log: spy });
+  await feed.pull("N1", { cursors: { [room]: 4 }, waitMs: 0 });
+  await feed.pull("N1", { cursors: { [room]: 4 }, waitMs: 0 });
+  assert.equal(errors.length, 1, "同一个超大 op 只记一次 error"); assert.equal(feed.oversize(), 1);
   ok("单个 op 超过 MAX_FRAME−64K: 下发同序号占位 (截 text + truncated + textBytes), fold 的 seq / id / duty 不变, 一帧发得出去; rows 按 UTF-8 字节截");
 }
 
@@ -157,6 +176,24 @@ const mkLink = (hubId = "hub1") => {
   assert.equal((await next.answer).ok, true);
   assert.equal(up.status().gaveUp, 1);
   ok("队头放弃: 只数没回答 (hub-down 不计), 时长只累计链路 up 着在试的时间 (合盖间隔封顶), 都够了才放弃; 后面的照常发");
+}
+{
+  // 中枢一直回 retry:true 的 error (不计次数): up 累计满 24h 兜底放弃, 不永远堵着队头。
+  const dir = tmp("ob-hard-");
+  let clock = 1_000_000;
+  const L = mkLink();
+  const outbox = openOutbox(dir, log);
+  const up = createUplink({ link: L.link, outbox, log, now: () => clock });
+  // 每次等回答都耗 1h (链路 up 着): 24 次满 24h。
+  L.handlers.on = async () => { clock += 60 * 60_000; return { ok: true, frame: { type: "error", code: "hub-busy", reason: "稍后再试", retry: true } }; };
+  const stuck = up.submit({ type: "write", room: "chat:r", as: "wR", kind: "say", draft: { text: "一直可重试" } });
+  for (let i = 0; i < 23; i++) { up.kick(); await tick(); }
+  assert.equal(outbox.all().length, 1, "不满 24h 不放弃");
+  for (let i = 0; i < 3 && outbox.all().length; i++) { up.kick(); await tick(); }
+  assert.equal(outbox.all().length, 0);
+  assert.equal((await stuck.answer).code, "gave-up");
+  assert.equal(up.status().gaveUp, 1);
+  ok("队头总兜底: 中枢一直回可重试 error (不计次数), 链路 up 累计满 24h 也出队放弃");
 }
 {
   // nit: 条目带 hubId, 换中枢后旧条目不发给新中枢。
