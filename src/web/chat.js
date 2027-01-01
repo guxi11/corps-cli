@@ -5165,14 +5165,14 @@
   // 多行的 (/usage /help 的报表、带代码块的回执) 是内容不是通知, 仍走下面的折叠气泡。
   // 系统行正文开头的 `[corps] ` 头: 居中灰字本身就说明是系统通知, 头只是 IM 里认作者用的, 这里去掉 (读侧认两代品牌, 同 SYSTEM_IDS)。
   var SYS_HEAD_RE = new RegExp('^\\[(?:' + Object.keys(SYSTEM_IDS).join('|') + ')\\]\\s*');
-  // 改名行 (daemon renameNoticeText: `✏️ room 改名: 旧 → 新`): 主文只说改成了什么, 旧名 (常是首句自动摘要的长文) 进下面的灰框。
+  // 改名行 (daemon renameNoticeText: `✏️ room 改名: 旧 → 新`): 只说改成了什么, 旧名 (常是首句自动摘要的长文) 不显示。
   // 名字里也可能有 ` → `: 旧名多是长摘要, 新名短, 按最后一个切。
   var RENAME_RE = /^✏️ room 改名: ([\s\S]*) → ([\s\S]*)$/;
   var renameNote = function (text) {
     var x = RENAME_RE.exec(text);
     if (!x) return null;
-    var from = x[1] === '(无名)' ? '' : x[1], to = x[2] === '(清空)' ? '' : x[2];
-    return { to: to, text: to ? '✏️ 改名为「' + to + '」' : '✏️ 清掉了 room 名', ctx: from ? '原名：' + from : '' };
+    var to = x[2] === '(清空)' ? '' : x[2];
+    return { to: to, text: to ? '✏️ 改名为「' + to + '」' : '✏️ 清掉了 room 名' };
   };
   // 侧栏预览同一个读法 (预览服务端截到 80 字, 截掉了新名就只去头)。
   var lastPv = function (last) {
@@ -5186,7 +5186,7 @@
   var sysNoteOf = function (m, ctx) {
     var text = String(m.text).trim().replace(SYS_HEAD_RE, ''), rn = renameNote(text);
     var label = ctx && !(rn && rn.to && m.roomLabel === rn.to) ? m.roomLabel : '';
-    return { id: m.id, note: 'sys' + (rn ? ' rename' : ''), text: rn ? rn.text : text, ctx: rn ? rn.ctx : '', room: m.room, roomLabel: label, at: m.at };
+    return { id: m.id, note: 'sys' + (rn ? ' rename' : ''), text: rn ? rn.text : text, ctx: '', room: m.room, roomLabel: label, at: m.at };
   };
   var isSysNotice = function (m) { return m.kind === 'system' && isCorpsWho(m.author) && !/\n/.test(String(m.text || '').trim()); };
   // ── 视角切换 (room 视图): 左侧某成员的消息头上一枚 →, 点了换成它的主视图 (它的话到右边, 过程块换成它的);
