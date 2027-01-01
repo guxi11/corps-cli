@@ -29,6 +29,7 @@
 - **rolepage 开页长任务拆短** ([docs/dev/arch/web.md](docs/dev/arch/web.md) 「前端请求与本地缓存」) — 开 room 的贴底挪到下一帧 (rAF, 绘制前), 回包那一拍只跑 JS, 整条消息流的排版落进渲染帧, 不再连成一个 200~500ms 的长任务; 等那一帧时取滚动态直接当贴底 (不为量位置先排一遍版), 期间有跳转 / 还原 / 人滚就作废; 登录态到达后的 `webRedraw` 不再紧跟着把刚画的 room 再整画一遍。右栏依赖图顶层每棵树视口外不排版 (排版 60~80ms → ~8ms)。列表每画一遍的纯算: 去重嫁接先剪掉不可能有宿主的根 (400 根 8~38ms → 1~4ms, 与旧算法逐棵比对一致), 领地头像排字按名字记住、canvas 量字不再每次取字族, 窄屏判断复用同一个 MediaQueryList。热启动 (同时段交替各 5 轮) long task 合计中位 544 → 282ms、最长中位 284 → 142ms; 落点截图前后一致。
 
 ### Fixed
+- **网页 chat 新建领主副本后 chat detail 头是纯 room, 不是组合视图 `<副本, room>`** — 「创建军团」回包带 `wizard`, 但 `web/chat.js` `openChatReq` 仍 `goRoom` 开成纯 room 视图, 之后发话 / 轮询都停在 room 头上; 现在有 `wizard` 就 `openMember(副本, room)` 开组合视图 (与点对话列表整行一致), world 回包到了再刷一次标题。
 - `src/cli/pi-extension.ts` 的 `CORPS_*` 环境变量字面量改走 `shared/home.ts` 的 `ENV.X`, `tests/brand-literals.test.ts` 恢复通过 (行为不变)。
 - **网页 chat 改名系统行新名出现两次 (「✏️ 改名为「X」 · X」)** — 跨 room 视图 (成员 / 组合视图) 给系统行尾挂「 · room 显示名」, 改名后显示名就是新名, 与主文重复; `web/chat.js` `sysNoteOf` 在 room 显示名等于新名时不再挂 (daemon 写账本的 `✏️ room 改名: 旧 → 新` 本身只写一次, 无重复)。
 - **网页 chat 跨 room 视图里改名系统行不带所属 room 的高亮色, 过滤到该 room 时还被藏掉** — 系统行一律不计 room, 只在前后同 room 时并入; 改名行说的正是它所属 room 的事, 现带 `data-hl-own`, `paintMemberHL` 按它自己的 room 上色 / 过滤 (仍不当输入框缺省落点)。
