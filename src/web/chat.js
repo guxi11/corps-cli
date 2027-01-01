@@ -2437,22 +2437,27 @@
   // 再按收下的边重排: 同一成员的全部账并成一组 (kidsOf 并成一行), 下游只剩父成员是它的那些。顶层持有人不在这里 (顶层行是 room 本身, 它仍可作下游的成员行)。
   var soleHolders = function (ns) {
     var occ = [], order = [], parent = Object.create(null), groups = Object.create(null);
-    var walk = function (n, par) {
+    var walk = function (n, par, upHk) {   // upHk = 树上直接父账的持有人: 与 hk 相同 = 自派的步骤, 不是一条「父成员 → 它」的边
       var hk = holderKeyOf(n);
       if (!groups[hk]) { groups[hk] = []; order.push(hk); }
       groups[hk].push(n);
-      occ.push({ hk: hk, par: par, open: cardDone(n.card) ? 0 : 1, at: n.card.openedAt || 0 });
-      n.children.forEach(function (c) { walk(c, holderKeyOf(c) === hk ? par : hk); });
+      occ.push({ n: n, hk: hk, par: par, direct: upHk !== hk, open: cardDone(n.card) ? 0 : 1, at: n.card.openedAt || 0 });
+      n.children.forEach(function (c) { walk(c, holderKeyOf(c) === hk ? par : hk, hk); });
     };
-    ns.forEach(function (n) { walk(n, ''); });
+    ns.forEach(function (n) { walk(n, '', ''); });
     var cycles = function (p, hk) { for (var i = 0; p && i <= order.length; i++) { if (p === hk) return true; p = parent[p]; } return false; };
     occ.slice().sort(function (a, b) { return b.open - a.open || b.at - a.at; }).forEach(function (o) {
       if (!(o.hk in parent) && !cycles(o.par, o.hk)) parent[o.hk] = o.par;
     });
     var under = function (p) { return order.filter(function (hk) { return (parent[hk] || '') === p; }); };
+    // 领头账 = 收下的那条边上 (父成员相同、不是自派步骤) 最早的一张: 行的标题 / room / 已完成键跟它走, 不取挪来之前别的父派的那张。
+    var leadOf = function (hk) {
+      var on = occ.filter(function (o) { return o.hk === hk && o.direct && o.par === (parent[hk] || ''); });
+      return on.length ? on.reduce(function (m, o) { return o.at < m.at ? o : m; }).n : null;
+    };
     var nodesOf = function (hk) {
-      var kids = under(hk).reduce(function (a, k) { return a.concat(nodesOf(k)); }, []);
-      return groups[hk].map(function (n, i) { return Object.assign({}, n, { children: i ? [] : kids }); });
+      var kids = under(hk).reduce(function (a, k) { return a.concat(nodesOf(k)); }, []), lead = leadOf(hk);
+      return groups[hk].map(function (n, i) { return Object.assign({}, n, { children: i ? [] : kids, lead: n === lead }); });
     };
     return under('').reduce(function (a, hk) { return a.concat(nodesOf(hk)); }, []);
   };
@@ -2469,7 +2474,7 @@
         ownBk: '', ask: true, rooms: [], ck: [], kids: [], at: rm && rm.last ? rm.last.at : c.openedAt || 0, bk: 'human', st: 'run', idle: 0, late: false, live: null, dg: '' }]);
     }, []);
   };
-  // 一组并列的子 duty (同一父下) → 成员行: 按处理人合并, 一位一行; 标题 = 最早那张卡的标题 (领主首次派的话); 它们各自派出去的活是下一层。
+  // 一组并列的子 duty (同一父下) → 成员行: 按处理人合并, 一位一行; 标题 / room = 领头账 (soleHolders 标的 lead; 没标 = 最早那张, 领主首次派的话); 它们各自派出去的活是下一层。
   var kidsOf = function (ns, depth, path) {
     var order = [], by = {};
     ns.forEach(function (n) {
@@ -2479,7 +2484,7 @@
     });
     return order.map(function (hk) {
       var grp = by[hk].slice().sort(function (a, b) { return (a.card.openedAt || 0) - (b.card.openedAt || 0); });
-      var c = grp[0].card, key = path + '>' + hk;
+      var c = (grp.filter(function (n) { return n.lead; })[0] || grp[0]).card, key = path + '>' + hk;
       var kids = kidsOf(grp.reduce(function (a, n) { return a.concat(n.children); }, []), depth + 1, key);
       var fx = factsOf(grp.map(function (n) { return n.card; }), kids);
       var at = grp.reduce(function (m, n) { var rm = roomById(n.card.room); return Math.max(m, n.card.closedAt || n.card.openedAt || 0, rm && rm.last ? rm.last.at : 0); }, 0);
@@ -4416,7 +4421,7 @@
     if (d.state === 'err') return '<div class="rv-none">' + esc(d.err) + '</div>';
     if (d.state === 'pending') return '<div class="rv-none">' + esc(d.why || '正在向服务端取这一轮的步骤…') + '</div>';
     var steps = d.steps || [];
-    var none = d.seg ? '这一段没有过程。' : d.live ? '这一轮还没有工具调用。' : '这一轮没有工具调用 (只有对话)。';
+    var none = d.row ? '没认出写下这条消息的那次调用。' : d.seg ? '这一段没有过程。' : d.live ? '这一轮还没有工具调用。' : '这一轮没有工具调用 (只有对话)。';
     return '<div class="px-sum">' + ipSum(d) + '</div>' +
       (steps.length ? '<ol class="px-steps">' + steps.map(stepHTML).join('') + '</ol>' : '<div class="rv-none">' + none + '</div>');
   };
@@ -4611,12 +4616,27 @@
   liveEl.className = 'rv-live'; liveEl.hidden = true;
   // 独立的过程块 (key = w:<turn>:<from> 一段 / t:<首轮 turn id> 老的整轮块): 不在任何 .rv-msg 里。
   var ipTurnBlk = function (key) { return inner.querySelector('.rv-tproc[data-ip="' + cssEsc(key) + '"]'); };
+  // 气泡的原始调用 (key = r:<行 id>): 挂在那条消息里, 气泡之后。
+  var isRowKey = function (key) { return /^r:/.test(key); };
+  var ipRowMsg = function (key) { return inner.querySelector('.rv-msg[data-id="' + cssEsc(String(key).slice(2)) + '"]'); };
+  var ipAnchor = function (key) { return isRowKey(key) ? ipRowMsg(key) : isBlkKey(key) ? ipTurnBlk(key) : null; };
   // host = 步骤清单的容器: 「正在」的在 liveEl 里, 过程块的在 .rv-tproc 里。没有就建。
   var ipHost = function (key) {
     if (/^live:/.test(key)) {
       var h = liveEl.querySelector('.rv-inproc[data-ip="' + cssEsc(key) + '"]');
       if (!h) { h = document.createElement('div'); h.className = 'rv-inproc'; h.setAttribute('data-ip', key); liveEl.appendChild(h); }
       return h;
+    }
+    if (isRowKey(key)) {
+      var art = ipRowMsg(key), bubs = art && art.querySelectorAll('.rv-bub');
+      if (!art) return null;
+      var rh = art.querySelector('.rv-inproc.rv-rc');
+      if (!rh) {
+        rh = document.createElement('div'); rh.className = 'rv-inproc rv-rc'; rh.setAttribute('data-ip', key);
+        var at = bubs.length ? bubs[bubs.length - 1] : null;
+        if (at) at.parentNode.insertBefore(rh, at.nextSibling); else (art.querySelector('.rv-body') || art).appendChild(rh);
+      }
+      return rh;
     }
     var blk = isBlkKey(key) && ipTurnBlk(key);
     if (!blk) return null;
@@ -4671,7 +4691,7 @@
   };
   var apiSteps = function (o, i) {
     var turn = o.turns ? o.turns[i || 0] : o.turn;
-    var q = o.uid ? { uid: o.uid } : o.from !== undefined ? { turn: turn, from: o.from, to: o.to === undefined ? '' : o.to } : { turn: turn };
+    var q = o.uid ? { uid: o.uid } : o.row ? { turn: turn, row: o.row } : o.from !== undefined ? { turn: turn, from: o.from, to: o.to === undefined ? '' : o.to } : { turn: turn };
     return api('api/steps', q).catch(function () { return { ok: false, error: '取不到这一轮' }; });
   };
   var ipFetch = function (key) {
@@ -4705,7 +4725,11 @@
         if (!o.uid) IP.data[key] = { state: 'err', err: r.error || '取不到这一轮', steps: [] };
         else if (r.why === 'idle' && d && d.state === 'ok') IP.data[key] = Object.assign({}, d, { live: false, line: d.steps.length + ' 步 · 已结束' });   // 看着看着这一轮收口了: 定格已有步骤
         else IP.data[key] = { state: 'pending', why: r.error || '', steps: [] };
-      } else IP.data[key] = { state: 'ok', turn: r.turn, steps: r.steps, line: r.line, live: r.live, seg: !!r.seg };
+      } else {
+        // 气泡的原始调用: 就这一步, 取到就直接摊开 Input / Output (人点标记就是要看原文)。
+        if (o.row) (r.steps || []).forEach(function (s) { if (PX.open[s.id] === undefined) PX.open[s.id] = true; });
+        IP.data[key] = { state: 'ok', turn: r.turn, steps: r.steps, line: r.line, live: r.live, seg: !!r.seg, row: !!o.row };
+      }
       ipRender(key);
       if (!(IP.data[key] && IP.data[key].live)) drawTyping();
     });
@@ -4717,7 +4741,13 @@
     if (!keys.length) { clearInterval(IP.timer); IP.timer = 0; }
   };
   var ipSync = function (key) {
-    var on = !!IP.open[key], blk = isBlkKey(key) && ipTurnBlk(key);
+    var on = !!IP.open[key];
+    if (isRowKey(key)) {
+      var rb = ipRowMsg(key), tc = rb && rb.querySelector('.rv-tcall');
+      if (tc) { tc.classList.toggle('on', on); tc.setAttribute('aria-expanded', on ? 'true' : 'false'); }
+      return;
+    }
+    var blk = isBlkKey(key) && ipTurnBlk(key);
     if (!blk) return;
     blk.classList.toggle('open', on);
     var tb = blk.querySelector('.rv-tproc-bar');
@@ -4738,7 +4768,7 @@
     delete IP.closed[key];
     ipRender(key); ipSync(key); ipFetch(key); drawTyping();
     if (!IP.timer) IP.timer = setInterval(ipTick, 4000);
-    var art = isBlkKey(key) ? ipTurnBlk(key) : null;
+    var art = ipAnchor(key);
     if (art) requestAnimationFrame(function () { art.scrollIntoView({ block: 'nearest' }); });
   };
   var ipClick = function (e) {
@@ -4820,7 +4850,7 @@
       if (!IP.open[blk.getAttribute('data-ip')]) { blk.classList.remove('open'); var tb = blk.querySelector('.rv-tproc-bar'); if (tb) tb.setAttribute('aria-expanded', 'false'); }
     });
     Object.keys(IP.open).filter(function (k) { return !/^live:/.test(k); }).forEach(function (k) {
-      if (!ipTurnBlk(k)) { delete IP.open[k]; delete IP.data[k]; return; }
+      if (!ipAnchor(k)) { delete IP.open[k]; delete IP.data[k]; return; }
       ipRender(k); ipSync(k);
     });
     // 执行中的轮 (全部记录里还在跑的那一轮): 过程块默认摊开, 随 4s 轮询经 /api/steps 实时刷新; 人手动收起过的不再强开。
@@ -5207,6 +5237,11 @@
     if (a2 && aTop !== null) thread.scrollTop += a2.getBoundingClientRect().top - aTop;   // 点的那一行留在原来的高度
     flipPlay(snap);
   };
+  var TC_SVG = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M10.6 1.6a3.6 3.6 0 0 0-3.3 4.9L2 11.8a1.4 1.4 0 0 0 2 2l5.3-5.3a3.6 3.6 0 0 0 4.9-3.3l-2.1 2.1-2-.5-.5-2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+  var tcallBtn = function (m) {
+    var on = !!IP.open['r:' + m.id];
+    return '<button type="button" class="rv-tcall' + (on ? ' on' : '') + '" data-turn="' + esc(m.turn) + '" aria-expanded="' + (on ? 'true' : 'false') + '" title="看写下这条消息的那次工具调用 (原文)" aria-label="看这条消息的原始工具调用">' + TC_SVG + '</button>';
+  };
   var msgHTML = function (m, ctx, cont, prevSrc) {
     if (isSysNotice(m)) return noteHTML(sysNoteOf(m, ctx));
     var author = nodeIdOf(m.author);
@@ -5233,6 +5268,9 @@
     var v = D.verdicts && D.verdicts[m.id];
     var verdict = v ? '<div class="rv-verdict">感知 → ' + esc((v.toNames || []).join(', ')) + (v.why ? ' · ' + esc(v.why) : '') + '</div>' : '';
     var bub = quotedHTML(m) + (hand ? handoffHTML(m) : (bubbleHTML(m, { noQuote: prog }) || (m.quoted && m.quoted.length ? '' : '<div class="rv-bub"><p class="rv-empty">(无正文)</p></div>')));
+    // 当前 member 自己的气泡 = 它的一次工具调用 (chat_reply / chat_say …): 气泡内右下角一枚工具标记, 点开看这次调用的原文。
+    // 交代卡 (handoff) / 只有转发引用块没有增量正文的, 一样挂在最后那个容器 (卡 / 引用块) 的右下角里。
+    if (cur && me && m.turn && m.author.kind === 'wizard') bub = bub.replace(/<\/(div|blockquote)>$/, function (end) { return tcallBtn(m) + end; });
     return '<article class="rv-msg wb ' + (me ? 'me' : 'them') + ' k-' + esc(m.kind) + (prog ? ' st-prog' : '') + (needSt(m) === 'need' ? ' st-need' : '') + (m.status === 'error' ? ' st-err' : '') + (hand ? ' hand' : '') + (cont ? ' cont' : '') + (m.author && (m.author.kind === 'system' || m.author.kind === 'daemon') ? ' by-sys' : '') + '" data-id="' + esc(m.id) + '"' + (m.turn ? ' data-turn="' + esc(m.turn) + '"' : '') + (m.room ? ' data-hl-room="' + esc(m.room) + '"' : '') + (hlSysMsg(m) ? ' data-hl-sys="1"' : '') + '>' +
       '<div class="rv-avc">' + (cont ? '' : avatarHTML(m.author, m.authorName, author)) + '</div>' +
       '<div class="rv-body">' + (cont ? tools : head) +
@@ -7564,10 +7602,22 @@
     var ct = t.closest('[data-charter-toggle]');
     if (ct) { var csid = ct.getAttribute('data-charter-sid'); toggleCharterTop(csid === null ? undefined : csid); return; }
     // 独立的进程块 (wizard 全部记录): 点摘要条展开 / 收起这一轮 (或相邻几轮) 的完整步骤清单。
+    // 展开的过程块: 点清单左右 / 行间的空白 (不在某一步的行 / 正文 / 按钮上) = 收起。
+    var oblk = t.closest('.rv-tproc.open');
+    if (oblk && !t.closest('.rv-tproc-bar, .px-row, .px-body, .px-bodywrap, button, a, summary, details') && (t === oblk || t.closest('.rv-inproc')) && !(window.getSelection && String(window.getSelection()))) {
+      var ok2 = oblk.getAttribute('data-ip');
+      if (ok2 && IP.open[ok2]) { ipToggle(ok2); return; }
+    }
     var tpb = t.closest('.rv-tproc-bar');
     if (tpb) {
       var blk = tpb.closest('.rv-tproc'), k = blk && blk.getAttribute('data-ip');
       if (k) { if (IP.open[k]) ipToggle(k); else ipToggle(k, blkOpt(blk)); }
+      return;
+    }
+    var tcb = t.closest('.rv-tcall');
+    if (tcb) {
+      var tm = tcb.closest('.rv-msg'), tk = tm && 'r:' + tm.getAttribute('data-id');
+      if (tk) { if (IP.open[tk]) ipToggle(tk); else ipToggle(tk, { turn: tcb.getAttribute('data-turn'), row: tk.slice(2) }); }
       return;
     }
     var pv = t.closest('.rv-pov');
@@ -9087,8 +9137,20 @@
   // ── 前端资源热更新: 改样式 / chat.js 后开着的老页面不用手动刷新 ──────────────
   // 服务端 /chat/assets 给 app.css / app.js 当前 ETag (文件 mtime / 内容哈希)。每 2s 轮询:
   //  · css 变 (web/chat.css 或 build 后的 detail-render 样式): 换 <link> 热加载新样式, 不丢页面状态;
-  //  · js 变 (web/chat.js): 整页 reload 一次拿新脚本。
-  var ASSET = { css: '', js: '', busy: false, link: document.querySelector('link[rel="stylesheet"][href*="chat/app.css"]') };
+  //  · js 变 (web/chat.js): 不自动整页 reload —— 成员在主 checkout 里连着改 chat.js 时每次保存都会让所有开着的页面刷掉
+  //    (人多次要求别刷新); 新 ETag 连续 JS_SETTLE_MS 不再变才算「新版本」, 然后右上角挂一枚「前端已更新 · 点此刷新」, 人点了才 reload。
+  //    ETag 又变回页面载入时那一版 (改了又撤) 就收起。
+  var JS_SETTLE_MS = 30000;
+  var ASSET = { css: '', js: '', pend: '', pendAt: 0, bar: null, busy: false, link: document.querySelector('link[rel="stylesheet"][href*="chat/app.css"]') };
+  var showAssetBar = function (on) {
+    if (on && !ASSET.bar) {
+      var b = ASSET.bar = document.createElement('button');
+      b.type = 'button'; b.className = 'asset-bar'; b.textContent = '前端已更新 · 点此刷新';
+      b.onclick = function () { location.reload(); };
+      document.body.appendChild(b);
+    }
+    if (ASSET.bar) ASSET.bar.classList.toggle('on', on);
+  };
   var relinkCSS = function (etag) {
     var oldLink = ASSET.link;
     if (!oldLink || !oldLink.parentNode) return;
@@ -9110,10 +9172,13 @@
     }).then(function (j) {
       if (!j || !j.ok) return;
       if (!ASSET.css || !ASSET.js) { ASSET.css = j.css; ASSET.js = j.js; return; }
-      var cssChanged = j.css !== ASSET.css, jsChanged = j.js !== ASSET.js;
-      ASSET.css = j.css; ASSET.js = j.js;
-      if (jsChanged) { location.reload(); return; }
+      var cssChanged = j.css !== ASSET.css, stale = j.js !== ASSET.js;
+      ASSET.css = j.css;   // ASSET.js 留着页面载入时那一版: 比的是「跑着的脚本」与服务端, 不是相邻两拍
       if (cssChanged) relinkCSS(j.css);
+      if (!stale) ASSET.pend = '';
+      else if (j.js !== ASSET.pend) { ASSET.pend = j.js; ASSET.pendAt = Date.now(); }   // 又变了一次: 防抖重新计时
+      var barOn = !!(ASSET.bar && ASSET.bar.classList.contains('on'));
+      showAssetBar(stale && (barOn || Date.now() - ASSET.pendAt >= JS_SETTLE_MS));
     }).catch(function () { /* 离线 / 老部署没有这个路由: 静静等下一拍 */ })
       .then(function () { ASSET.busy = false; });
   };

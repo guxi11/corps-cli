@@ -277,6 +277,12 @@ const rowWrites = (items: readonly TurnItem[]): Map<string, string[]> => {
     .filter(([, rows]) => rows.length > 0));
 };
 
+/** 写下某一行 (气泡) 的那次调用与它的回包: 气泡右下角的工具标记点开就是它 (原始调用)。认不出 = 空。 */
+export const rowItems = (items: readonly TurnItem[], rowId: string): TurnItem[] => {
+  const use = [...rowWrites(items)].find(([, rows]) => rows.includes(rowId))?.[0];
+  return use ? items.filter((i) => (i.t === "tool_use" || i.t === "tool_result") && i.toolUseId === use) : [];
+};
+
 /** 一轮按「说出去的话」切开的一段: rows / end = 结束这一段的那次发话调用写下的行与它的时刻 (最后一段 = 最后一句话之后的收尾, 没有 end)。 */
 export interface Segment { rows: string[]; end?: number; items: TurnItem[] }
 

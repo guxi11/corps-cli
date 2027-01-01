@@ -239,7 +239,7 @@ try {
     await p2.screenshot({ path: process.env.WZ_SHOT_DIR ? join(process.env.WZ_SHOT_DIR, "c-fwd-landed.png") : "/dev/null" }).catch(() => {});
 
     // wizard 页: 私聊行在自己 room 之外带 ↗, 点了同样落到那一行
-    const p3 = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const p3 = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 3 });   // 3x: hover 截图里看得清下划线盖住箭头
     p3.on("pageerror", (e) => errs.push(String(e)));
     await p3.goto(base + "/role?id=t-ticket&role=" + enc("chat:wrG#worker") + "&room=", { waitUntil: "load" });
     await p3.addStyleTag({ content: css });
@@ -247,9 +247,20 @@ try {
     const dmTag = '.rv-go[data-jump-room="' + DM + '"]';
     await p3.waitForSelector(dmTag, { timeout: 8000 });
     await p3.screenshot({ path: process.env.WZ_SHOT_DIR ? join(process.env.WZ_SHOT_DIR, "c-wizard-page.png") : "/dev/null" }).catch(() => {});
-    const dmHead = await p3.evaluate((sel) => { const a = document.querySelector(sel); const to = a.closest(".rv-to"); return { text: a.textContent.trim(), arrow: getComputedStyle(a, "::before").content, dm: a.classList.contains("rv-dm"), tos: to ? (to.querySelector(".rv-tos") || {}).textContent || "" : "" }; }, dmTag);
+    const dmHead = await p3.evaluate((sel) => { const a = document.querySelector(sel); const to = a.closest(".rv-to"); return { text: a.textContent.trim(), arrow: getComputedStyle(a, "::after").content.replace("\u2009", ""), dm: a.classList.contains("rv-dm"), tos: to ? (to.querySelector(".rv-tos") || {}).textContent || "" : "" }; }, dmTag);
     // 视角是 bob 自己 (.me 靠右): 整行镜像, 箭头翻成 ←。箭头与 target (dm 的对方) 是同一枚可点区, 收件人不再另列。
     assert.deepEqual(dmHead, { text: "alice", arrow: '"←"', dm: true, tos: "" }, "dm 行头 = 一枚「箭头 + 对方」(自己的话镜像成 b ← a), 不写 room 名: " + JSON.stringify(dmHead));
+    // 箭头与 target 是同一个元素: 镜像时箭头是它的 ::after (排在名字后面); hover 时颜色 / 下划线落在元素本身, 伪元素的箭头一并继承, 光标同为 pointer。
+    const rest = await p3.evaluate((sel) => { const a = document.querySelector(sel); return getComputedStyle(a).color; }, dmTag);
+    await p3.hover(dmTag, { position: { x: 2, y: 6 } });
+    const hov = await p3.evaluate((sel) => {
+      const a = document.querySelector(sel), cs = getComputedStyle(a), af = getComputedStyle(a, "::after");
+      return { hover: a.matches(":hover"), after: af.content.replace("\u2009", ""), before: getComputedStyle(a, "::before").content, deco: cs.textDecorationLine, afterColor: af.color, color: cs.color, cursor: cs.cursor, name: a.querySelector(".rv-tgt") ? getComputedStyle(a.querySelector(".rv-tgt")).color : "" };
+    }, dmTag);
+    assert.equal(hov.hover, true, "鼠标落在箭头一侧也算 hover 这一枚");
+    assert.deepEqual({ after: hov.after, before: hov.before, deco: hov.deco, cursor: hov.cursor }, { after: '"←"', before: "none", deco: "underline", cursor: "pointer" }, "镜像箭头在同一元素的 ::after, hover 下划线落在整枚上: " + JSON.stringify(hov));
+    assert.ok(hov.color !== rest && hov.afterColor === hov.color && hov.name === hov.color, "hover 时箭头与名字一起变色: " + JSON.stringify({ rest, ...hov }));
+    await p3.screenshot({ path: process.env.WZ_SHOT_DIR ? join(process.env.WZ_SHOT_DIR, "c-dm-hover.png") : "/dev/null", clip: await p3.evaluate((sel) => { const r = document.querySelector(sel).closest(".rv-hd").getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }, dmTag) }).catch(() => {});
     // 不用 locator.click: 鼠标移上去会弹出行的 hover 工具条 (既有设计, 压在头行上沿), 盖住小图标的中心点。
     await p3.evaluate((sel) => document.querySelector(sel).click(), dmTag);
     await p3.waitForFunction((id) => decodeURIComponent(location.search).includes("room=" + id), DM, { timeout: 8000 });
