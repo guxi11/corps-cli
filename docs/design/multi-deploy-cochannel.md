@@ -495,7 +495,7 @@ GET /node/link
 
 同一节点再次连上 = **新连接取代旧连接** (旧的以 4003 关闭): 半开的 TCP 不会把节点挡在门外。
 
-**关闭码** (连接建立后): `1000` 主动 detach · `1012` svr / 中枢 daemon 重启 (退避重连) · `4001` 已撤销 (不再重连) · `4002` 协议错 (首帧不是 hello、坏 JSON、二进制帧、超限; 退避重连) · `4003` 被同一节点的新连接取代 (不重连) · `4004` 心跳超时 (重连)。节点重连退避: 1s 起 ×2, 上限 60s, ±20% 抖动; 不重连的几种 (拒连码 retry=否、4001、4003) 停下, 原因码写进节点 `GET /status` 的 `nodeLink.lastError`, 改了 `node-link.json` (重新 attach) 才再拨。
+**关闭码** (连接建立后): `1000` 主动 detach · `1012` svr / 中枢 daemon 重启 (退避重连) · `4001` 已撤销 (不再重连) · `4002` 协议错 (首帧不是 hello、坏 JSON、二进制帧、超限; 退避重连) · `4003` 被同一节点的新连接取代 (不重连) · `4004` 心跳超时 (重连)。 帧超过 `maxPayload` 被断 (ws `1009`, 本端收到超限帧时 close 码常是 `1006`, 按 ws 的 error 码认) 退避重连, `lastError.code` 记 `frame-too-large`。节点重连退避: 1s 起 ×2, 上限 60s, ±20% 抖动; 不重连的几种 (拒连码 retry=否、4001、4003) 停下, 原因码写进节点 `GET /status` 的 `nodeLink.lastError`, 改了 `node-link.json` (重新 attach) 才再拨。
 
 **svr ↔ 中枢 daemon** (控制 socket, 一律带 daemon 口令): `GET /node/key?id=` 查钥; 连接内的帧除 `ping` (svr 自己答, 保活不打扰 daemon) 外原样 `POST /node/frame {nodeId, connId, frame}`, daemon 回 `{frames: [...], close?: {code, reason}}` (帧不带 `seq`, svr 按本方序号编), daemon 不可达 = `error{hub-down, retry:true}` (hello 时再以 1012 关); svr 每 15s 及每次连接变化 `POST /node/links {links}` 报在线快照 (整表替换, 45s 没再报 = 不算在线, 中枢 `GET /status` 的 `nodes.links` 由它来), 回包 `{revoked: [nodeId]}` 点名的连接就地 4001 断开; 节点 attach 时的 `POST /node/redeem` 经 svr 原样转给 daemon, 带真实客户端地址头 (daemon 按它限流)。连接表 / nonce 表 / 查钥缓存放 svr 的跨代状态袋 (`SvrState.bag`): 热载换代不断已建立的连接, 同节点取代跨代也成立。
 
@@ -593,7 +593,7 @@ GET /node/link
     - **names 按截止 op 处的成员表** (离座 room 不再带出离座后才进来的人); **在座且已归档的 room 先看归档索引** (归档时的行数 ≥ 游标 = 没新 op, 不解档; 否则在座 room 永远归档不住)。
   - **其余**: 节点 `amend` 副本 room 在写之前回 409 (不再抛成 500); `config_set` 改频道领主表与 `/mirror/channel/rebind` 只扫本地 room (副本命中时不再半途抛 `ReplicaReadonly`, 配置已 patch 一半)。
 - **步骤 5 评审修复 (2027-01-01, `.MayaPrice0`)**:
-  - **上行队头不再能永远堵死**: 节点 submit 前按帧大小拒 (FrameTooLarge → 成员 413; 以前 >1 MiB 的 reply 被 svr `maxPayload` 以 1009 断连 → 重连 → 再发同一队头, 上下行全停)。队头没拿到回答 ≥ 10 次**且**排队 ≥ 30 分钟 = 出队放弃; 另有不分原因的总兜底: 链路 up 着累计试满 24h 也放弃 (中枢一直回 `retry: true` 的 error 不计次数) (链路断着时不发、不算次数, 中枢短暂不可达不至于丢)。svr 对 daemon 非 200 且没给帧的回答只在 502/503/504 或 daemon 明说 `retry` 时标可重试 (以前一律 `retry: true`, 中枢 write 抛 500 就成永久队头)。
+  - **上行队头不再能永远堵死**: 节点 submit 前按帧大小拒 (FrameTooLarge → 成员 413; 以前 >1 MiB 的 reply 被 svr `maxPayload` 以 1009 断连 → 重连 → 再发同一队头, 上下行全停)。队头没拿到回答 ≥ 10 次**且**排队 ≥ 30 分钟 = 出队放弃; 另有不分原因的总兜底: 链路 up 着累计试满 24h (累计值随条目落盘, reload 不清零) 或排队满 72h 墙钟 (从条目 `at` 起) 也放弃 (中枢一直回 `retry: true` 的 error 不计次数); 都只在一次尝试没结掉之后判 (链路断着时不发、不算次数, 中枢短暂不可达不至于丢)。svr 对 daemon 非 200 且没给帧的回答只在 502/503/504 或 daemon 明说 `retry` 时标可重试 (以前一律 `retry: true`, 中枢 write 抛 500 就成永久队头)。
   - **202 queued 之后的失败要有人知道**: 队列里每条 write 的结果 (中枢拒收 `write.res ok:false` / `error`, 或本地放弃 `gave-up` / 换中枢 `hub-changed` / `detached`) 若 HTTP 调用方已不在等 (回过 202, 或节点重启过), 就在作者自己的 room 落一条 trigger 叫醒它, 带原因、工具、room / re 与原文摘要 (不写副本)。15s 内等到的调用方从回包里看见, 不重复提醒。
   - **中枢成员名只在副本 room 里认**: `whoRefOf` 的副本表回落只对 `/room/say` 开, 且写目标 (显式 room / 本轮缺省 room) 必须是有它在座的副本 room, 否则 400 —— 以前节点成员 `chat_ask(".Alice")` 会在本地 dm / adhoc 里 join 一个中枢 uid 并开账, 之后无声悬空。
   - **幂等**: 中枢先查 `(nodeId, idem)` 再做入座校验 (已落行、回答丢了、期间被移出 room 的重发回原 verdict, 不是 `not-seated`)。落的行带 `MsgRow.idem = "<nodeId>|<idem>"` (只由 node-write 写): 崩在「账本 fsync 了、幂等行没落」之间时, 幂等表查不到就在该 room 里按它认 (作者 / 正文对不上 = `idem-conflict`), 认出后补进表。幂等表常驻时每 6 小时也整理一次。

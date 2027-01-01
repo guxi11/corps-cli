@@ -7,6 +7,7 @@
 // 中枢 pump 对远端成员继续不投 (room-hub deliver 开头已 return), 唤醒由节点 pump 按行上的 wake 判。
 import type { Logger } from "pino";
 import { BATCH_MAP_MAX, clampWait, judgeSeen, parseCursors, parseSkip, planRows, rotate, type FeedRoom, type RowsPlan } from "../shared/node-replica.js";
+import { REPLICA_RESEAT_REFUSAL } from "../shared/node-seat.js";
 import { applyOp, emptyRoom, holderOf, openDuties, sameWho, whoKey, type RoomOp, type RoomState, type Who } from "../shared/room.js";
 
 export interface HubFeedDeps {
@@ -22,6 +23,8 @@ export interface HubFeedDeps {
   remotes: () => ReadonlyArray<{ uid?: string; node?: string }>;
   /** 成员 uid → 中枢显示名 (rows 每个 room 条目附 names, 节点渲染用; 认不出 = undefined)。 */
   nameOf?: (uid: string) => string | undefined;
+  /** 本部署作为节点拿到的只读副本 (一跳、不传递信任: 下游的 seen 不写, 否则 hub.write 被副本闸抛错成 409)。 */
+  isReplica?: (room: string) => boolean;
   /** 中枢写 seen op 的口子 (hub.write)。 */
   write: (room: string, ops: readonly RoomOp[]) => void;
   log: Logger;
@@ -182,6 +185,7 @@ export const createHubFeed = (deps: HubFeedDeps) => {
     const seq = typeof f.upTo === "number" ? f.upTo : NaN;
     const idem = typeof f.idem === "string" ? { idem: f.idem } : {};
     const who: Who = { kind: "wizard", id: uid };
+    if (room && deps.isReplica?.(room)) return { type: "error", ...idem, code: "room-refused", reason: REPLICA_RESEAT_REFUSAL, retry: false };
     const s = room ? stateOf(room) : undefined;
     const m = s?.members.get(whoKey(who));
     const uidNode = deps.remotes().find((w) => w.uid === uid)?.node;

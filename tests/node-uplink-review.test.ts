@@ -15,7 +15,7 @@ import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
 import { PRUNE_EVERY_MS, createHubWrite, idemFileOf } from "../src/daemon/node-write.js";
 import {
-  FrameTooLarge, GIVE_UP_AGE_MS, GIVE_UP_HARD_MS, GIVE_UP_TRIES, UPLINK_FRAME_MAX, createUplink, frameBytes, openOutbox, shouldGiveUp, triggerRoomOf, watchUplinkFailures,
+  FrameTooLarge, GIVE_UP_AGE_MS, GIVE_UP_HARD_MS, GIVE_UP_TRIES, GIVE_UP_WALL_MS, UPLINK_FRAME_MAX, createUplink, frameBytes, openOutbox, shouldGiveUp, triggerRoomOf, watchUplinkFailures,
 } from "../src/daemon/node-outbox.js";
 import { MAX_FRAME } from "../src/shared/node-link.js";
 import { OP_MAX_BYTES, fitOp, judgeRows, planRows } from "../src/shared/node-replica.js";
@@ -123,6 +123,12 @@ type Req = { ok: true; frame: Record<string, unknown> } | { ok: false; reason: s
   await feed.pull("N1", { cursors: { [room]: 4 }, waitMs: 0 });
   await feed.pull("N1", { cursors: { [room]: 4 }, waitMs: 0 });
   assert.equal(errors.length, 1, "同一个超大 op 只记一次 error"); assert.equal(feed.oversize(), 1);
+  // 一跳: 本部署作为节点拿到的副本 room, 下游的 seen = room-refused (不走到 hub.write 被副本闸抛错)。
+  let wrote = 0;
+  const feedR = createHubFeed({ ids: () => [room], opsAfter: (_r, n) => withFat.slice(n), roomState: () => hubS, isReplica: (r) => r === room,
+    remotes: () => [{ uid: "wR", node: "N1" }], write: () => { wrote++; }, log });
+  const sr = feedR.seen("N1", { uid: "wR", room, upTo: 1, idem: "idemseen1" });
+  assert.deepEqual([sr.type, sr.code, sr.retry, wrote], ["error", "room-refused", false, 0]);
   ok("单个 op 超过 MAX_FRAME−64K: 下发同序号占位 (截 text + truncated + textBytes), fold 的 seq / id / duty 不变, 一帧发得出去; rows 按 UTF-8 字节截");
 }
 
@@ -163,7 +169,8 @@ const mkLink = (hubId = "hub1") => {
   assert.equal(outbox.all().length, 2, "hub-down 不计次数, 不放弃");
   // 合盖几小时回来: 两次尝试的间隔封顶, 不算进 up 时长。
   mode = "timeout";
-  for (let i = 0; i < GIVE_UP_TRIES + 2; i++) { clock += 6 * 60 * 60_000; up.kick(); await tick(); }
+  // 12 × 5h = 60h: 还在 72h 墙钟上限之内。
+  for (let i = 0; i < GIVE_UP_TRIES + 2; i++) { clock += 5 * 60 * 60_000; up.kick(); await tick(); }
   assert.equal(outbox.all().length, 2, "次数够了但链路 up 的时长不够 (合盖的几小时不算)");
   // 链路通着一直超时, 累计 ≥ 30 分钟: 放弃。
   for (let i = 0; i < 400 && outbox.all().length === 2; i++) { clock += 5_000; up.kick(); await tick(); }
@@ -194,6 +201,44 @@ const mkLink = (hubId = "hub1") => {
   assert.equal((await stuck.answer).code, "gave-up");
   assert.equal(up.status().gaveUp, 1);
   ok("队头总兜底: 中枢一直回可重试 error (不计次数), 链路 up 累计满 24h 也出队放弃");
+}
+{
+  // 24h 兜底不依赖进程连续在跑: upMs 随条目写回 outbox, reload (重开 outbox + uplink) 后接着累计。
+  const dir = tmp("ob-persist-");
+  let clock = 1_000_000;
+  const L = mkLink();
+  L.handlers.on = async () => { clock += 60 * 60_000; return { ok: true, frame: { type: "error", code: "hub-busy", reason: "稍后再试", retry: true } }; };
+  const up1 = createUplink({ link: L.link, outbox: openOutbox(dir, log), log, now: () => clock });
+  up1.submit({ type: "write", room: "chat:r", as: "wR", kind: "say", draft: { text: "跨 reload" } });
+  for (let i = 0; i < 12; i++) { up1.kick(); await tick(); }
+  const ob2 = openOutbox(dir, log);
+  assert.equal(ob2.all()[0]!.upMs, 12 * 60 * 60_000, "upMs 落盘");
+  const up2 = createUplink({ link: L.link, outbox: ob2, log, now: () => clock });
+  const answers: Array<Record<string, unknown>> = [];
+  up2.onAnswer((_e, a) => answers.push(a));
+  for (let i = 0; i < 11; i++) { up2.kick(); await tick(); }
+  assert.equal(ob2.all().length, 1, "reload 后累计 23h: 还不放弃");
+  up2.kick(); await tick(); await tick();
+  assert.equal(ob2.all().length, 0, "reload 前后合计满 24h 放弃");
+  assert.equal(answers[0]?.code, "gave-up");
+  // 墙钟上限: 排队 ≥ 72h (entry.at 起算) 的, 一次没结掉就放弃 —— 哪怕 up 时长几乎为 0 (每次 reload 都清了内存)。
+  const dir2 = tmp("ob-wall-");
+  let c2 = 5_000_000;
+  const L2 = mkLink();
+  L2.handlers.on = async () => ({ ok: true, frame: { type: "error", code: "hub-busy", reason: "稍后再试", retry: true } });
+  const upA = createUplink({ link: L2.link, outbox: openOutbox(dir2, log), log, now: () => c2 });
+  upA.submit({ type: "write", room: "chat:r", as: "wR", kind: "say", draft: { text: "老条目" } });
+  await tick();
+  c2 += GIVE_UP_WALL_MS - 1;
+  const obB = openOutbox(dir2, log);
+  const upB = createUplink({ link: L2.link, outbox: obB, log, now: () => c2 });
+  upB.kick(); await tick();
+  assert.equal(obB.all().length, 1, "不满 72h 不放弃");
+  c2 += 2;
+  upB.kick(); await tick(); await tick();
+  assert.equal(obB.all().length, 0, "排队满 72h: 没结掉就放弃");
+  assert.equal(shouldGiveUp(0, 0, GIVE_UP_WALL_MS), true); assert.equal(shouldGiveUp(0, 0, GIVE_UP_WALL_MS - 1), false);
+  ok("24h 兜底跨 reload: upMs 随条目落盘接着累计; 另有 entry.at 起 72h 墙钟上限, 任一满足即放弃");
 }
 {
   // nit: 条目带 hubId, 换中枢后旧条目不发给新中枢。

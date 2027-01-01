@@ -18,7 +18,10 @@ import type { DownlinkLink } from "./node-replica.js";
 
 export const outboxFileOf = (stateDir: string): string => join(expandHome(stateDir), "node-outbox.jsonl");
 
-export interface OutboxEntry { idem: string; frame: Record<string, unknown>; at: number; /** 排队时连的中枢 (老条目没有 = 当前中枢)。 */ hubId?: string }
+export interface OutboxEntry {
+  idem: string; frame: Record<string, unknown>; at: number; /** 排队时连的中枢 (老条目没有 = 当前中枢)。 */ hubId?: string;
+  /** 链路 up 着已试的累计时长 (跨 reload 接着算, 见 UP_PERSIST_STEP_MS); 老条目没有 = 0。 */ upMs?: number;
+}
 
 /** 上行一帧的字节上限: 链路帧上限留 16 KiB 给 v / seq / idem 与 svr → daemon 的转发包装。 */
 export const UPLINK_FRAME_MAX = MAX_FRAME - 16 * 1024;
@@ -35,9 +38,14 @@ export class FrameTooLarge extends Error {
 export const GIVE_UP_TRIES = 10;
 export const GIVE_UP_AGE_MS = 30 * 60_000;
 export const UP_GAP_CAP_MS = 10_000;
-/** 不分原因的总兜底: 队头链路 up 着累计试了这么久还没结掉 (含中枢一直回 retry:true 的 error —— 那种不计次数) = 放弃。 */
+/** 不分原因的总兜底: 队头链路 up 着累计试了这么久还没结掉 (含中枢一直回 retry:true 的 error —— 那种不计次数) = 放弃。
+ *  upMs 随条目落盘 (每多 UP_PERSIST_STEP_MS 写回一次), daemon 隔几小时 reload 一次也接着累计; 再加一道排队墙钟上限
+ *  GIVE_UP_WALL_MS (entry.at 起算), 两条任一满足即放弃。只在一次尝试没结掉之后判 —— 合盖三天回来的条目先照常试一次。 */
 export const GIVE_UP_HARD_MS = 24 * 60 * 60_000;
-export const shouldGiveUp = (tries: number, upMs: number): boolean => (tries >= GIVE_UP_TRIES && upMs >= GIVE_UP_AGE_MS) || upMs >= GIVE_UP_HARD_MS;
+export const GIVE_UP_WALL_MS = 72 * 60 * 60_000;
+export const UP_PERSIST_STEP_MS = 60_000;
+export const shouldGiveUp = (tries: number, upMs: number, ageMs = 0): boolean =>
+  (tries >= GIVE_UP_TRIES && upMs >= GIVE_UP_AGE_MS) || upMs >= GIVE_UP_HARD_MS || ageMs >= GIVE_UP_WALL_MS;
 export type Lane = "write" | "seen";
 export const laneOf = (f: Record<string, unknown>): Lane => (f.type === "seen" ? "seen" : "write");
 
@@ -48,7 +56,8 @@ const parseLine = (l: string): OutboxEntry | undefined => {
   try {
     const x = JSON.parse(l) as Partial<OutboxEntry>;
     if (typeof x.idem !== "string" || !x.frame || typeof x.frame !== "object") return undefined;
-    return { idem: x.idem, frame: x.frame, at: Number(x.at) || 0, ...(typeof x.hubId === "string" && x.hubId ? { hubId: x.hubId } : {}) };
+    return { idem: x.idem, frame: x.frame, at: Number(x.at) || 0, ...(typeof x.hubId === "string" && x.hubId ? { hubId: x.hubId } : {}),
+      ...(typeof x.upMs === "number" && Number.isFinite(x.upMs) && x.upMs > 0 ? { upMs: x.upMs } : {}) };
   } catch { return undefined; }
 };
 
@@ -88,7 +97,13 @@ const openLaneFile = (file: string, log?: Logger) => {
     return true;
   };
   const clear = (): OutboxEntry[] => { const was = q; if (was.length) rewrite([]); return was; };
-  return { all: (): readonly OutboxEntry[] => q, put, del, clear, rewrite };
+  /** 改一条 (upMs 写回): 整文件原子重写; 没有这条 = false。 */
+  const patch = (idem: string, fields: Partial<Pick<OutboxEntry, "upMs">>): boolean => {
+    if (!q.some((e) => e.idem === idem)) return false;
+    rewrite(q.map((e) => (e.idem === idem ? { ...e, ...fields } : e)));
+    return true;
+  };
+  return { all: (): readonly OutboxEntry[] => q, put, del, clear, rewrite, patch };
 };
 
 /** 上行队列: write lane 在 node-outbox.jsonl, seen lane 在 node-outbox-seen.jsonl。老版本写在同一个文件里的 seen 启动时搬过去。 */
@@ -110,6 +125,7 @@ export const openOutbox = (stateDir: string, log?: Logger) => {
     head: (lane: Lane): OutboxEntry | undefined => lanes[lane].all()[0],
     put: (e: OutboxEntry): void => lanes[laneOf(e.frame)].put(e),
     del: (idem: string): boolean => lanes.write.del(idem) || lanes.seen.del(idem),
+    patch: (idem: string, fields: Partial<Pick<OutboxEntry, "upMs">>): boolean => lanes.write.patch(idem, fields) || lanes.seen.patch(idem, fields),
     /** 清空 (corps detach): 返回被清掉的条目。 */
     clear: (): OutboxEntry[] => [...lanes.write.clear(), ...lanes.seen.clear()],
   };
@@ -183,17 +199,22 @@ export const createUplink = (deps: UplinkDeps) => {
         L.inflight = undefined;
         if (!r.ok || retryable(r.frame)) {
           // 链路 up 着在试的时长: 相邻两次尝试的间隔 (封顶, 合盖 / 断链期间不算) + 这一次等回答的时间。
-          const t = tries.get(head.idem) ?? { n: 0, upMs: 0, last: started };
+          const t = tries.get(head.idem) ?? { n: 0, upMs: head.upMs ?? 0, last: started };
           const upMs = t.upMs + Math.min(UP_GAP_CAP_MS, Math.max(0, started - t.last)) + Math.max(0, now() - started);
           // 只数「没回答」; 中枢回的可重试 error (hub-down …) 说明链路与中枢 svr 都在, 等它好, 不算次数。
           const n = t.n + (r.ok ? 0 : 1);
           tries.set(head.idem, { n, upMs, last: now() });
+          // 累计 up 时长每多一分钟写回条目: reload 后接着算 (次数 n 不落盘, 只用于「30 分钟 + 10 次」那条快门槛)。
+          if (upMs - (head.upMs ?? 0) >= UP_PERSIST_STEP_MS) {
+            try { deps.outbox.patch(head.idem, { upMs }); } catch (e) { deps.log.warn({ idem: head.idem, err: (e as Error).message }, "node outbox: upMs 写回失败 (内存里照算)"); }
+          }
+          const ageMs = head.at > 0 ? Math.max(0, now() - head.at) : 0;
           stats = { ...stats, retries: stats.retries + 1 };
           const why = r.ok ? String(r.frame.reason ?? r.frame.code ?? "") : r.reason;
-          if (shouldGiveUp(n, upMs)) {
+          if (shouldGiveUp(n, upMs, ageMs)) {
             stats = { ...stats, gaveUp: stats.gaveUp + 1 };
             deps.log.warn({ idem: head.idem, type: head.frame.type, tries: n, upMs, reason: why }, "node outbox: 队头一直没拿到回答, 出队放弃");
-            if (!settle(head, localError("gave-up", `链路通着试了 ${Math.round(upMs / 60_000)} 分钟 (${n} 次没拿到回答) 都没结掉 (最后一次: ${why}), 放弃 —— 可能已落账也可能没有`))) return;
+            if (!settle(head, localError("gave-up", `排队 ${Math.round(ageMs / 3_600_000)} 小时、链路通着试了 ${Math.round(upMs / 60_000)} 分钟 (${n} 次没拿到回答) 都没结掉 (最后一次: ${why}), 放弃 —— 可能已落账也可能没有`))) return;
             continue;
           }
           deps.log.info({ idem: head.idem, type: head.frame.type, tries: n, reason: why }, "node outbox: 没拿到回答, 留在队头稍后重发");

@@ -48,6 +48,14 @@ export const isRejectCode = (s: unknown): s is RejectCode => typeof s === "strin
 export const CLOSE = { normal: 1000, goingAway: 1001, restart: 1012, revoked: 4001, protocol: 4002, superseded: 4003, heartbeat: 4004 } as const;
 /** 连接关掉之后节点要不要重连: 被撤销 / 被同节点的新连接取代 = 不重连, 其余退避重连。 */
 export const reconnectAfterClose = (code: number): boolean => code !== CLOSE.revoked && code !== CLOSE.superseded;
+/** ws 的 1009 (Message Too Big): 某一侧收到超过 maxPayload 的帧就这样断 (通常是中枢下行了截不了的超大 op, 见中枢 nodes.oversizeOps)。 */
+export const CLOSE_TOO_BIG = 1009;
+/** 关闭码 → 节点 /status nodeLink.lastError.code (纯)。 */
+export const closeErrorCode = (code: number): string =>
+  code === CLOSE.revoked ? "revoked" : code === CLOSE.superseded ? "superseded" : code === CLOSE_TOO_BIG ? "frame-too-large" : `close-${code}`;
+/** 对端没给原因时的说明。 */
+export const closeErrorReason = (code: number): string =>
+  code === CLOSE_TOO_BIG ? "帧超过链路上限被断开 (1009) —— 多半是中枢下行了截不了的超大 op, 看中枢 /status 的 nodes.oversizeOps 与日志" : `连接关闭 (${code})`;
 
 // ── 规范串与签名 ────────────────────────────────────────────────────────
 

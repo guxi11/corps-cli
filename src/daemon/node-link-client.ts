@@ -9,7 +9,7 @@ import type { Logger } from "pino";
 import WebSocket from "ws";
 import type { Config } from "../shared/config.js";
 import {
-  CLOSE, MAX_FRAME, PING_SEC, REJECT, backoffMs, handshakeHeaders, headerName, isRejectCode, linkUrlOf, parseFrame, pubkeyOfPrivate, reconnectAfterClose, seqCounter,
+  CLOSE, CLOSE_TOO_BIG, MAX_FRAME, closeErrorCode, closeErrorReason, PING_SEC, REJECT, backoffMs, handshakeHeaders, headerName, isRejectCode, linkUrlOf, parseFrame, pubkeyOfPrivate, reconnectAfterClose, seqCounter,
 } from "../shared/node-link.js";
 import { forgetNodeLink, readNodeKey, readNodeLink, type NodeLinkConf } from "../shared/node-local.js";
 import { nodeIdOf } from "../shared/node-registry.js";
@@ -112,6 +112,8 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     try { headers = handshakeHeaders(key, { nodeId: conf.nodeId, hubId: conf.hubId, ts: now(), nonce: randomBytes(16).toString("base64url") }); }
     catch (e) { fail("bad-request", (e as Error).message); after(false); return; }
     const w = new WebSocket(url, { headers, handshakeTimeout: HANDSHAKE_TIMEOUT_MS, maxPayload: MAX_FRAME });
+    // 本端收到超过 maxPayload 的帧: ws 先报 error (WS_ERR_UNSUPPORTED_MESSAGE_LENGTH) 再关, close 码是对端回的 (常是 1006) —— 记下来按 1009 报。
+    let tooBig = false;
     ws = w;
     const nextSeq = seqCounter();
     const send = (f: Record<string, unknown>, onReply?: (r: Record<string, unknown>) => void, onFail?: (reason: string) => void): number => {
@@ -162,14 +164,16 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
       }
       if (f.type === "error") fail(String(f.code ?? "error"), String(f.reason ?? ""));
     });
-    w.on("close", (code, reasonBuf) => {
+    w.on("close", (rawCode, reasonBuf) => {
       if (ws !== w) return; // 已被 drop / 取代
-      const reason = reasonBuf.toString();
-      if (status.state === "up" || status.state === "handshaking") fail(code === CLOSE.revoked ? "revoked" : code === CLOSE.superseded ? "superseded" : `close-${code}`, reason || `连接关闭 (${code})`);
+      const code = tooBig ? CLOSE_TOO_BIG : rawCode;
+      const reason = tooBig ? "" : reasonBuf.toString();
+      if (status.state === "up" || status.state === "handshaking") fail(closeErrorCode(code), reason || closeErrorReason(code));
       after(reconnectAfterClose(code));
     });
     w.on("error", (e) => {
       if (ws !== w) return;
+      if ((e as { code?: unknown }).code === "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH") tooBig = true;
       // unexpected-response 已处理的不再覆盖; 连不上 (ECONNREFUSED 等) 记网络错, close 事件随后排重连。
       if (status.state === "connecting" && !(e.message || "").startsWith("Unexpected server response")) fail("network", e.message);
     });

@@ -4655,7 +4655,7 @@ const main = async (): Promise<void> => {
       hubSeat = { seat: hs.seat, seatsOf: (nodeId) => hs.seatsOf(nodeId, localRoomIds) };
       // 中枢下行: pull 按游标回本节点已入座 room 的账本 op (挂起等 onAppend), seen 由中枢写 op。
       hubFeed = createHubFeed({
-        ids: localRoomIds, opsAfter: roomStore.opsAfter, roomState, remotes: () => wizards.all(),
+        ids: localRoomIds, isReplica: replicaTable.is, opsAfter: roomStore.opsAfter, roomState, remotes: () => wizards.all(),
         // 只看归档快照判在座 / 有没有新 op (rev = 归档时的行数), 不为此解档; 真有新 op 要给时 opsAfter 才解。
         archived: (room) => { const e = roomStore.archived().get(room); return e ? { state: liteState(e), rev: e.lines } : undefined; },
         nameOf: (uid) => roomWizardOf(uid)?.name,

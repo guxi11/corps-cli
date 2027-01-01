@@ -11,7 +11,7 @@ import { PassThrough } from "node:stream";
 import pino from "pino";
 import WebSocket from "ws";
 import {
-  CLOSE, LINK_VERSION, REJECT, TS_WINDOW_MS, backoffMs, canonicalString, generateNodeKey, handshakeHeaders, headerName, judgeHandshake,
+  CLOSE, CLOSE_TOO_BIG, LINK_VERSION, REJECT, closeErrorCode, TS_WINDOW_MS, backoffMs, canonicalString, generateNodeKey, handshakeHeaders, headerName, judgeHandshake,
   linkUrlOf, parseFrame, parseHandshake, pubkeyOfPrivate, reconnectAfterClose, rejectResponse, remoteAllowed, verifySig, viaProxy, type KeyAnswer,
 } from "../src/shared/node-link.js";
 import { nodeIdOf } from "../src/shared/node-registry.js";
@@ -46,6 +46,7 @@ const getter = (h: Record<string, string>) => (n: string): string | undefined =>
   const flipped = Buffer.from(sig, "base64url"); flipped[32]! ^= 0xff;
   assert.ok(!verifySig(k.pubkey, msg, flipped.toString("base64url")));
   assert.ok(!verifySig("short", msg, sig));
+  assert.deepEqual([CLOSE_TOO_BIG, CLOSE.revoked, CLOSE.superseded, 1006].map(closeErrorCode), ["frame-too-large", "revoked", "superseded", "close-1006"], "1009 在 lastError 里记成 frame-too-large");
   ok("规范串固定 7 段、含换行拒; ed25519 签/验, 换钥匙 / 换 hubId / 改签名都验不过");
 }
 
