@@ -36,6 +36,7 @@
 - **成员面板「两清」空态卡** (`.cx-clean*`) — 「欠的 / 派出的」两组都为空时不再合成一块绿色「两清」卡, 各组仍各自渲染原有的淡绿对勾空态 (「没有欠着的事」/「没有派出去的事」), 不留空壳容器。
 
 ### Fixed
+- **rolepage 侧栏一棵树里同一个成员出现两次** — 成员给自己派的 plan 步骤 (`for` = 它自己那条账) 在它自己那一行下又长出一行它; 两位提问方各派一件给同一人时它也挂在两处 (`kidsOf` 只并同一层的兄弟)。现在每棵树里每位成员只占一行, 位置取最新的依赖边 (开着的优先, 再按开账时刻新的优先; 会成环的边不收, 如 A 派给 B、B 又问回 A 时改挂成 B → A), 它在各处的账并进这一行, 下游只留父成员是它的那些。顶层行 (room 本身) 不参与, 顶层持有人仍可作下游的成员行。
 - **网页 chat 新建领主副本后 chat detail 头是纯 room, 不是组合视图 `<副本, room>`** — 「创建军团」回包带 `wizard`, 但 `web/chat.js` `openChatReq` 仍 `goRoom` 开成纯 room 视图, 之后发话 / 轮询都停在 room 头上; 现在有 `wizard` 就 `openMember(副本, room)` 开组合视图 (与点对话列表整行一致), world 回包到了再刷一次标题; `POST /api/web/open` 的 `wizard` 回包多带注册 `target`, 前端拿它当视角 id (`uid:` 形态对刚建的副本取不到名片, 头上只剩「…」占位名); 建副本时作废 daemon 的 world 快照 (5s TTL), 否则紧接着的 `/api/wizard` 不认识新 target、退回查看者本人, 视角被带回「z 的全部聊天记录」。
 - **网页 chat detail 返回栈只恢复 role + room: 从 <member,[room]> 组合视图点进 room / 别的成员再返回, room 子集丢掉只剩 member** — 返回栈一格改记离开那一刻的全部选择态 (`navSnap`): 组合 (`S.memberRoom`) 与组合里的过滤选中 (`S.hlSel`, 连同输入框落点)、会话筛选、日程 / 统计等面板, 以及已翻出来的更早页 (room 按已加载条数重取, 时间轴把离开前的更早页接回) —— 返回后滚动位置才对得上; `goRole` 改为先压栈再清组合 (之前先清, 压进去的已是空组合)。`tests/room-graph.dom.mjs` a1c 覆盖组合 → room / 组合 → 别的成员 / 过滤态 → room 三种往返。
 - `src/cli/pi-extension.ts` 的 `CORPS_*` 环境变量字面量改走 `shared/home.ts` 的 `ENV.X`, `tests/brand-literals.test.ts` 恢复通过 (行为不变)。

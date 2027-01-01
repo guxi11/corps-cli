@@ -2430,11 +2430,37 @@
       live: lv ? lv.live : null, dg: cards.map(function (c) { return c.dg; }).filter(Boolean).pop() || '',
     };
   };
+  var holderKeyOf = function (n) { return n.card.holder ? n.card.holder.kind + ':' + n.card.holder.id : n.card.room; };
+  // 一棵树 (顶层下的成员子树) 里每位成员只占一行: kidsOf 只并同一层的兄弟, 成员给自己派的步骤 (plan 步骤 for = 它自己那条账) 会在它自己那一行下
+  // 再长出一行它, 两位提问方各派一件给同一人时它会挂在两处。每次出现记一条候选边「父成员 → 它」(父 = 最近一个持有人不同的祖先, 没有 = 顶层),
+  // 按「开着的优先, 再按开账时刻新的优先」逐条收, 每位成员只收第一条、会成环的不收 (A 派给 B、B 又问回 A: 收最新那条, 另一头改挂), 一条没收成的挂顶层。
+  // 再按收下的边重排: 同一成员的全部账并成一组 (kidsOf 并成一行), 下游只剩父成员是它的那些。顶层持有人不在这里 (顶层行是 room 本身, 它仍可作下游的成员行)。
+  var soleHolders = function (ns) {
+    var occ = [], order = [], parent = Object.create(null), groups = Object.create(null);
+    var walk = function (n, par) {
+      var hk = holderKeyOf(n);
+      if (!groups[hk]) { groups[hk] = []; order.push(hk); }
+      groups[hk].push(n);
+      occ.push({ hk: hk, par: par, open: cardDone(n.card) ? 0 : 1, at: n.card.openedAt || 0 });
+      n.children.forEach(function (c) { walk(c, holderKeyOf(c) === hk ? par : hk); });
+    };
+    ns.forEach(function (n) { walk(n, ''); });
+    var cycles = function (p, hk) { for (var i = 0; p && i <= order.length; i++) { if (p === hk) return true; p = parent[p]; } return false; };
+    occ.slice().sort(function (a, b) { return b.open - a.open || b.at - a.at; }).forEach(function (o) {
+      if (!(o.hk in parent) && !cycles(o.par, o.hk)) parent[o.hk] = o.par;
+    });
+    var under = function (p) { return order.filter(function (hk) { return (parent[hk] || '') === p; }); };
+    var nodesOf = function (hk) {
+      var kids = under(hk).reduce(function (a, k) { return a.concat(nodesOf(k)); }, []);
+      return groups[hk].map(function (n, i) { return Object.assign({}, n, { children: i ? [] : kids }); });
+    };
+    return under('').reduce(function (a, hk) { return a.concat(nodesOf(hk)); }, []);
+  };
   // 一组并列的子 duty (同一父下) → 成员行: 按处理人合并, 一位一行; 标题 = 最早那张卡的标题 (领主首次派的话); 它们各自派出去的活是下一层。
   var kidsOf = function (ns, depth, path) {
     var order = [], by = {};
     ns.forEach(function (n) {
-      var hk = n.card.holder ? n.card.holder.kind + ':' + n.card.holder.id : n.card.room;
+      var hk = holderKeyOf(n);
       if (!by[hk]) { by[hk] = []; order.push(hk); }
       by[hk].push(n);
     });
@@ -2522,7 +2548,7 @@
       var rest = g.roots.filter(function (r) { return !sameWho(r.card.holder, holder); });
       // 作成员行的根 (rest) 连同它自己的下游整棵交给 kidsOf: 这里只展开「持有人 = 顶层持有人」的根的下游, 否则 rest 根的子树会被画两遍 (一次在顶层下, 一次在它自己那一行下)。
       var own = g.roots.filter(function (r) { return rest.indexOf(r) < 0; });
-      var kids = kidsOf(own.reduce(function (a, r) { return a.concat(r.children); }, []).concat(g.moved, rest), 1, g.room);
+      var kids = kidsOf(soleHolders(own.reduce(function (a, r) { return a.concat(r.children); }, []).concat(g.moved, rest)), 1, g.room);
       var ownBk = own.reduce(function (a, r) { return bkWorst(a, r.card.blocker); }, '');
       return Object.assign({ key: g.room, depth: 0, room: g.room, rooms: [], ck: g.roots.map(function (r) { return r.card.key; }), kids: kids, holder: holder, node: holderNode(holder), ownBk: ownBk },
         factsOf(g.roots.map(function (r) { return r.card; }), kids));
