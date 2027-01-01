@@ -32,6 +32,9 @@
 - **rolepage 侧栏列表视口外不排版** ([docs/dev/arch/web.md](docs/dev/arch/web.md) 「前端请求与本地缓存」) — 行每 16 行一块 (`content-visibility: auto`, 按行数估占位高度), 254 行 / 7.4k 节点的列表整张重建从 130~230ms 降到 60~90ms (强制同步排版 70~150ms → ~0); 整张重建按视口第一行复原滚动; 骨架没变时 (详情 / 标记回包) 逐条换行不再整张重建; 右栏空栏首画不再读写 scrollTop。`scripts/perf-web.mjs` 加 `--css <chat.css>`。
 - **rolepage 开页长任务拆短** ([docs/dev/arch/web.md](docs/dev/arch/web.md) 「前端请求与本地缓存」) — 开 room 的贴底挪到下一帧 (rAF, 绘制前), 回包那一拍只跑 JS, 整条消息流的排版落进渲染帧, 不再连成一个 200~500ms 的长任务; 等那一帧时取滚动态直接当贴底 (不为量位置先排一遍版), 期间有跳转 / 还原 / 人滚就作废; 登录态到达后的 `webRedraw` 不再紧跟着把刚画的 room 再整画一遍。右栏依赖图顶层每棵树视口外不排版 (排版 60~80ms → ~8ms)。列表每画一遍的纯算: 去重嫁接先剪掉不可能有宿主的根 (400 根 8~38ms → 1~4ms, 与旧算法逐棵比对一致), 领地头像排字按名字记住、canvas 量字不再每次取字族, 窄屏判断复用同一个 MediaQueryList。热启动 (同时段交替各 5 轮) long task 合计中位 544 → 282ms、最长中位 284 → 142ms; 落点截图前后一致。
 
+### Removed
+- **成员面板「两清」空态卡** (`.cx-clean*`) — 「欠的 / 派出的」两组都为空时不再合成一块绿色「两清」卡, 各组仍各自渲染原有的淡绿对勾空态 (「没有欠着的事」/「没有派出去的事」), 不留空壳容器。
+
 ### Fixed
 - **网页 chat 新建领主副本后 chat detail 头是纯 room, 不是组合视图 `<副本, room>`** — 「创建军团」回包带 `wizard`, 但 `web/chat.js` `openChatReq` 仍 `goRoom` 开成纯 room 视图, 之后发话 / 轮询都停在 room 头上; 现在有 `wizard` 就 `openMember(副本, room)` 开组合视图 (与点对话列表整行一致), world 回包到了再刷一次标题; `POST /api/web/open` 的 `wizard` 回包多带注册 `target`, 前端拿它当视角 id (`uid:` 形态对刚建的副本取不到名片, 头上只剩「…」占位名); 建副本时作废 daemon 的 world 快照 (5s TTL), 否则紧接着的 `/api/wizard` 不认识新 target、退回查看者本人, 视角被带回「z 的全部聊天记录」。
 - **网页 chat detail 返回栈只恢复 role + room: 从 <member,[room]> 组合视图点进 room / 别的成员再返回, room 子集丢掉只剩 member** — 返回栈一格改记离开那一刻的全部选择态 (`navSnap`): 组合 (`S.memberRoom`) 与组合里的过滤选中 (`S.hlSel`, 连同输入框落点)、会话筛选、日程 / 统计等面板, 以及已翻出来的更早页 (room 按已加载条数重取, 时间轴把离开前的更早页接回) —— 返回后滚动位置才对得上; `goRole` 改为先压栈再清组合 (之前先清, 压进去的已是空组合)。`tests/room-graph.dom.mjs` a1c 覆盖组合 → room / 组合 → 别的成员 / 过滤态 → room 三种往返。

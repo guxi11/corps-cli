@@ -1391,16 +1391,15 @@ try {
     assert.deepEqual(keptM, { mem: true, card: true, one: true }, "成员视图轮询后右栏 / 名片 DOM 节点没被换: " + JSON.stringify(keptM));
     await mp.click('#gside .du-card[data-du-card="aa000001.3"] .du-main');
     await mp.waitForFunction((g) => document.querySelector('.rv-msg[data-id="aa000001.3"].hit') && /room=/.test(location.search) && decodeURIComponent(location.search).includes(g), G, { timeout: 5000 });
-    // 两组都为 0: 合成一块「两清」正向状态, 不写两段灰字; 只有一组为 0 时该组写一句淡绿对勾提示。
+    // 两组都为 0: 各自仍是一句淡绿对勾提示 (不再合并成一块「两清」卡, 也不留空壳容器)。
     globalThis.__debts = { owes: [], owesTotal: 0, owed: [], owedTotal: 0 }; globalThis.__doing = undefined;
     await mp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
-    await mp.waitForSelector("#gside.ctx-member .cx-clean", { timeout: 5000 });
+    await mp.waitForSelector("#gside.ctx-member .cx-empty", { timeout: 5000 });
     const empties = await mp.evaluate(() => ({
       empties: [...document.querySelectorAll("#gside .cx-empty")].map((e) => e.textContent),
-      clean: [...document.querySelectorAll("#gside .cx-clean")].map((e) => e.textContent),
-      secs: document.querySelectorAll("#gside .cx-sh").length,
+      secs: [...document.querySelectorAll("#gside .cx-sh")].map((h) => h.textContent.replace(/\s+/g, " ").trim()),
     }));
-    assert.deepEqual(empties, { empties: [], clean: ["✓两清 · 手上没有未交代的事"], secs: 0 }, "双空 = 一块两清状态卡, 不再有两组标题: " + JSON.stringify(empties));
+    assert.deepEqual(empties, { empties: ["✓没有欠着的事", "✓没有派出去的事"], secs: ["欠的 0", "派出的 0"] }, "双空 = 两组各自的淡绿对勾提示: " + JSON.stringify(empties));
     globalThis.__debts = { owes: [], owesTotal: 0, owed: [{ msg: "ee000001.1", room: G, roomLabel: "群G", title: "查一下配置", other: "bob", kind: "ask", at: T0 }], owedTotal: 1 };
     await mp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
     await mp.waitForSelector("#gside.ctx-member .du-card", { timeout: 5000 });

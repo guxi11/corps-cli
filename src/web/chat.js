@@ -4208,10 +4208,8 @@
     // 新 daemon 给 graph = 依赖树; 老 daemon 没有 graph 时退回「欠的 / 派出的」两组卡。
     var hasG = !!(g && g.nodes && g.nodes.length);
     var acct = hasG ? dagHTML(g, { self: true })
-      : owesT === 0 && owedT === 0
-        ? '<div class="cx-sec"><div class="cx-clean" title="欠的 0 · 派出的 0"><span class="cx-clean-ic" aria-hidden="true">✓</span><span class="cx-clean-tx"><b>两清</b> · 手上没有未交代的事</span></div></div>'
-        : debtGroup('欠的', '处理人是该成员、还没交代的账 (跨 room)', ds.owes || [], owesT, function (x) { return duOfDebt(x, true, me); }, '没有欠着的事') +
-          debtGroup('派出的', '提问人是该成员、对方还没交代的账 (跨 room)', ds.owed || [], owedT, function (x) { return duOfDebt(x, false, me); }, '没有派出去的事');
+      : debtGroup('欠的', '处理人是该成员、还没交代的账 (跨 room)', ds.owes || [], owesT, function (x) { return duOfDebt(x, true, me); }, '没有欠着的事') +
+        debtGroup('派出的', '提问人是该成员、对方还没交代的账 (跨 room)', ds.owed || [], owedT, function (x) { return duOfDebt(x, false, me); }, '没有派出去的事');
     var html = acct;
     if (putBody('member', html)) {
       bindDutyJumps();
