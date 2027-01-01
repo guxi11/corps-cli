@@ -1348,7 +1348,7 @@ try {
     await pg.click('.rv-msg[data-id="aa000001.4"] .rv-hbar .du-wd');
     await pg.waitForFunction(() => document.querySelector('.rv-msg[data-id="aa000001.3"]').classList.contains("hit"), null, { timeout: 3000 });
     const listWait = await pg.evaluate((g) => { const ci = [...document.querySelectorAll(".rv-list .ci")].find((c) => c.getAttribute("data-room") === g); return ci ? [ci.getAttribute("data-await"), !!ci.querySelector(".tr .aw"), /等你/.test(ci.title), !!ci.querySelector(".du-pill")] : null; }, G);
-    assert.deepEqual(listWait, ["you", true, true, false], "球在你手里的列表行: 不挂「等你」胶囊, 画等待箭头, 词「等你」(与事项卡同一个词) 在 title 里: " + JSON.stringify(listWait));
+    assert.deepEqual(listWait, ["you", false, true, false], "球在你手里的列表行: 不挂「等你」胶囊, 顶层不画箭头 (被等方是你, 不在侧栏里), 词「等你」(与事项卡同一个词) 在 title 里: " + JSON.stringify(listWait));
     // ④ 轮询不动 DOM: 打标 + 展开名片, 过一次 4s / 6s 轮询后标还在、展开还在。
     await pg.evaluate(() => { document.querySelector("#cx-duties").__keep = 1; document.querySelector("#rb-who .rb-one").__keep = 1; document.querySelector("#gside .cx-members").__keep = 1; });
     await pg.waitForTimeout(7000);
@@ -2118,8 +2118,16 @@ try {
       const kid1 = q('.ci.kid[data-role="chat:wrG#worker"]'), kid2 = [...document.querySelectorAll(".ci.kid")].find((e) => /已办完/.test(e.textContent));
       return {
         lf: [...document.querySelectorAll(".lf-seg button")].map((b) => b.getAttribute("data-lf") + ":" + b.textContent.trim()),
-        t1aw: [t1.getAttribute("data-await"), !!t1.querySelector(".tr .aw.top"), /等同伴/.test(t1.title)], t1nm: !!t1.querySelector(".ci-nm"),
-        kid1: kid1 && [kid1.getAttribute("data-await"), !!kid1.querySelector(".tr .aw"), kid1.querySelectorAll(".l2 > :not(.pv), .ci-bk").length, /闲着/.test(kid1.innerText)],
+        t1aw: [t1.getAttribute("data-await"), !!t1.querySelector(".tr .aw"), /等同伴/.test(t1.title), !!t1.querySelector(".tr .g.stub.wd")], t1nm: !!t1.querySelector(".ci-nm"),
+        kid1: kid1 && [kid1.getAttribute("data-await"), kid1.getAttribute("data-awaited"), kid1.querySelectorAll(".l2 > :not(.pv), .ci-bk").length, /闲着/.test(kid1.innerText)],
+        // 等待边: t1 (等同伴) → kid1 (它派出的、仍开着的活)。路径 = t1 头像下的 stub + kid1 的 ┗ 竖线与横线, 全黄; 箭头尖端贴 kid1 头像左缘, 箭头 / 横线 / 头像三条中线对齐。
+        edge: kid1 && (() => {
+          const wait = (() => { const p = document.createElement("i"); p.style.color = "var(--st-wait)"; kid1.appendChild(p); const c = getComputedStyle(p).color; p.remove(); return c; })();
+          const av = kid1.querySelector(":scope > .av").getBoundingClientRect(), aw = kid1.querySelector(".tr .aw").getBoundingClientRect(), g = kid1.querySelector(".tr .g.own"), gs = getComputedStyle(g), gr = g.getBoundingClientRect();
+          const stub = getComputedStyle(t1.querySelector(".tr .g.stub")).backgroundColor;
+          return { colors: [stub, gs.borderLeftColor, gs.borderBottomColor].every((c) => c === wait), tipGap: Math.round((av.left - aw.right) * 10) / 10,
+            awMid: Math.round((aw.top + aw.height / 2 - (av.top + av.height / 2)) * 10) / 10, lineMid: Math.round((gr.bottom - 0.75 - (av.top + av.height / 2)) * 10) / 10 };
+        })(),
         // 头像对前两行居中: 头像中线 − (l1 上沿 + l2 下沿)/2; 有 / 无第三行的两行应一样 (≈0), 第三行在两行文字之下。
         geo: [t1, t2].map((e) => { const av = e.querySelector(":scope > .av").getBoundingClientRect(), l1 = e.querySelector(".l1").getBoundingClientRect(), l2 = e.querySelector(".l2").getBoundingClientRect(), l3 = e.querySelector(".l3");
           return { off: Math.round((av.top + av.height / 2 - (l1.top + l2.bottom) / 2) * 10) / 10, l3Below: l3 ? l3.getBoundingClientRect().top >= l2.bottom && l3.getBoundingClientRect().left >= l1.left - 0.5 : null, h: Math.round(e.getBoundingClientRect().height) }; }),
@@ -2130,8 +2138,10 @@ try {
       };
     }, [R1, R2, R3, R4]);
     assert.equal(L.lf.join("|").replace(/\s+/g, ""), "all:全部5|run:进行中2|stuck:卡住1|completed:已完成", "计数 (基线里不在树里的两个人 room 也算, 时间筛选去掉后 3 天前的 wrOld 不再被剔; 陈年不计): 全部 5 · 进行中 2 · 卡住 1, 没有「已交代」分组 (b5e3eaba): " + JSON.stringify(L.lf));
-    assert.deepEqual(L.t1aw, ["peer", true, true], "在等 (等同伴) 的顶层: 树线位置画一枚等待箭头, 词在 title 里: " + JSON.stringify(L));
-    assert.deepEqual(L.kid1, [null, false, 0, false], "闲着 (idle) 的成员行不展示任何状态: 没有箭头 / 状态点 / 词: " + JSON.stringify(L));
+    assert.deepEqual(L.t1aw, ["peer", false, true, true], "在等 (等同伴) 的顶层: 自己不画箭头 (词在 title 里), 头像下通往被等方的那段树线变黄: " + JSON.stringify(L));
+    assert.deepEqual(L.kid1, [null, "1", 0, false], "被等的成员行 (自己闲着) 标 data-awaited, 不展示状态点 / 词: " + JSON.stringify(L));
+    assert.ok(L.edge && L.edge.colors && L.edge.tipGap >= 0 && L.edge.tipGap <= 2 && Math.abs(L.edge.awMid) <= 1 && Math.abs(L.edge.lineMid) <= 1,
+      "等待边 t1 → kid1: 路径全黄, 箭头尖端贴头像左缘 (0~2px), 箭头 / 拐角横线与头像中线对齐 (≤1px): " + JSON.stringify(L.edge));
     assert.equal(L.t1nm, false, "列表项不再画 已交代/下游总数 (x/y)");
     // 「⏱ 静默钟」(.ci-idle) 已在 f5bd68e9 去掉 (列表只留状态点), 不再断言静默 / 逾期红字。
     assert.ok(/正在\s*Bash/.test(L.t2live || "") && !/正在/.test(L.t2pv), "在跑: 第三行写「正在 Bash …」, 第二行仍是最后一条消息: " + JSON.stringify(L));

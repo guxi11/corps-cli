@@ -1342,10 +1342,16 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 }
 .ci .tr { position: absolute; inset: 0; pointer-events: none }
 .ci.kid .tr { left: calc(-1 * var(--kid-ml)) }
-.ci .tr .g { position: absolute; top: 0; bottom: 0; left: calc(28px + var(--j, 0) * var(--tr-step) - 0.75px); width: var(--tr-w); background: var(--rail) }
-.ci .tr .g.own:not(.f) { bottom: calc(100% - var(--cy)); width: 8px; background: none; border: solid var(--rail); border-width: 0 0 1.5px 1.5px; border-radius: 0 0 0 6px; box-sizing: border-box }
-.ci .tr .g.stub { top: calc(var(--cy) + var(--avh) + 1px) }
-.ci .tr .g.own.f::after { content: ''; position: absolute; left: 0; top: var(--cy); width: 8px; height: 1.5px; background: var(--rail) }
+/* 树线分三段取色: --gu 竖线上半 (到拐角 --cy) · --gd 竖线下半 · --gh 拐角横线; 缺省都是 --rail, 在等待路径上的段 (wu / wd / wh) 换成等待的黄。
+   拐角横线的中线落在 --cy (= 头像中线) 上: 末子的 ┗ 与非末子的 ├ 同高, 与箭头同高。 */
+.ci .tr .g { --gu: var(--rail); --gd: var(--rail); --gh: var(--rail); position: absolute; top: 0; bottom: 0; left: calc(28px + var(--j, 0) * var(--tr-step) - 0.75px); width: var(--tr-w);
+  background: linear-gradient(var(--gu) 0 var(--cy), var(--gd) var(--cy) 100%) }
+.ci .tr .g.own:not(.f) { bottom: calc(100% - var(--cy) - .75px); width: 8px; background: none; border: solid var(--rail); border-width: 0 0 1.5px 1.5px; border-color: var(--gu) var(--gu) var(--gh) var(--gu); border-radius: 0 0 0 6px; box-sizing: border-box }
+.ci .tr .g.stub { top: calc(var(--cy) + var(--avh) + 1px); background: var(--gd) }
+.ci .tr .g.own.f::after { content: ''; position: absolute; left: 0; top: calc(var(--cy) - .75px); width: 8px; height: 1.5px; background: var(--gh) }
+.ci .tr .g.wu { --gu: var(--st-wait) }
+.ci .tr .g.wd { --gd: var(--st-wait) }
+.ci .tr .g.wh { --gh: var(--st-wait) }
 /* 折叠图标住在第一行、紧跟 room 名之后 (有下游的行才有) */
 .ci-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin: -5px 0; align-self: center; border-radius: 7px; color: var(--mute); cursor: pointer }
 .ci .l1 .t { flex: 0 1 auto }
@@ -1449,10 +1455,10 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
   font-size: 12px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .ci-live .bt-pulse { margin-right: 5px }
 .ci-live code { font-size: 11.5px; background: none; padding: 0; color: inherit }
-/* 在等 (等人 / 等同伴 / 卡审批 / 等你): 自己这层树线的末端加一枚指向头像的箭头; 顶层没有连线, 箭头落在头像左侧的内边距里。 */
-.ci .tr .aw { position: absolute; top: calc(var(--cy) - 4px); left: calc(28px + var(--j, 0) * var(--tr-step) + 2.5px); width: 0; height: 0;
+/* 等待边的箭头: 被等方 (成员行) 拐角横线的末端, 尖端离头像左缘 1px, 竖直中线 = --cy (= 头像中线 = 横线中线)。
+   x 按头像实际位置算 (.tr 往左伸出 --kid-ml, 头像在 --kid-ml + --pl), 窄屏改了 --pl 也跟着走。 */
+.ci .tr .aw { position: absolute; top: calc(var(--cy) - 4px); left: calc(var(--kid-ml, 30px) + var(--pl, 8px) - 7px); width: 0; height: 0;
   border-left: 6px solid var(--st-wait); border-top: 4px solid transparent; border-bottom: 4px solid transparent }
-.ci .tr .aw.top { left: calc(var(--pl, 10px) - 7px) }
 .ci.st-stale .t .nm { color: var(--mute); font-weight: 500 }
 .ci.st-stale > .av { opacity: .55; filter: grayscale(1) }
 .ci.st-stale .pv { color: #898b8e }

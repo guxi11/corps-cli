@@ -1716,7 +1716,7 @@
     pushNav();   // 窄屏从列表进面板 = 压一格 'list' (系统返回 / 顶栏 ‹ 回列表, 而不是把人带出页面); 已在 detail 里 (reading) 时 pushNav 自己什么都不做
     setReading(true); setPane(v);
   };
-  // 颜色按「等没等」分两类 (等待都是人的黄, 靠图标分: 等人 = 人形 · 等同伴 = 沙漏; 侧栏行只对在等的画树线箭头, 见 awaitOf): 等待 = 球在别人手里、要等对方交代 (human 反问 / 打在人名下; peer 反问了提问者或派出的子 duty 还开着) = 人的黄 (--st-wait); 其余没在等的 (闲着 / 休眠 / 启动中) 都只是进行中但没在跑 = 中性灰 --st-off, 靠形状分 不用蓝 (z: 蓝不像「歇着」); 在跑 = 绿; 审批卡 = 橙。
+  // 颜色按「等没等」分两类 (等待都是人的黄, 靠图标分: 等人 = 人形 · 等同伴 = 沙漏; 侧栏把「谁在等谁」画成黄色树线 + 指向被等方头像的箭头, 见 renderList 的 rows): 等待 = 球在别人手里、要等对方交代 (human 反问 / 打在人名下; peer 反问了提问者或派出的子 duty 还开着) = 人的黄 (--st-wait); 其余没在等的 (闲着 / 休眠 / 启动中) 都只是进行中但没在跑 = 中性灰 --st-off, 靠形状分 不用蓝 (z: 蓝不像「歇着」); 在跑 = 绿; 审批卡 = 橙。
   // 一张卡此刻「卡在谁」(服务端 shared/duty-tree.ts blockerOf 的结果): [词, 色, 说明]。列表行的状态点 / 「卡住」过滤读它。
   var BK = {
     human: ['等人', 'var(--st-wait)', '球在人手里: 人话还没回, 或成员反问了人'],
@@ -2556,7 +2556,7 @@
       '" title="' + esc((f.open ? '收起' : '展开') + '下游 ' + f.kids + ' 位成员') + '"><i></i></span>';
   };
   // 在等 (await): 这一行自己卡在等人 / 等同伴 / 卡审批, 或顶层 room 的球在查看者手里 (等你)。第二行不再挂状态 (闲着 / 休眠等看时间就够),
-  // 只有在等才在树线末端加一枚指向头像的箭头 (颜色同为等待的黄, 词在行的 title 里; 顶层没有连线, 箭头在头像左侧)。
+  // 词只进行的 title / data-await; 画出来的只有侧栏里看得见的等待边 (等待方 → 被等方, 见 renderList 的 rows), 被等方不在侧栏 (人 / 审批卡 / 你 / 折叠) 时不画。
   var AWAIT_BK = ['human', 'peer', 'approval'];
   var awaitOf = function (t, r) {
     if (r && ballOf(r)) return { k: 'you', word: '等你', tip: '球在你手里: 有 ' + ballOf(r) + ' 件事等你交代 / 回复' };
@@ -2581,17 +2581,22 @@
   // 树线 (VSCode 缩进线式): guides[j] = 第 j+1 层的祖先 (含自己) 后面还有没有兄弟。
   // 祖先层: 还有兄弟 → 竖线贯穿本行; 自己这层: 竖线到行中 (最后一个) 或贯穿 (后面还有), 再拐一道横线指向头像。线只画在行的左内边距里, 不占布局。
   // stub = 本行自己带着展开的下游: 在头像下面接一小段竖线 (x = 自己头像中线), 把父行和第一个子行连上。
-  // aw = 在等: 自己这层连线末端加一枚指向头像的箭头。
-  var treeGuides = function (g, stub, aw) {
-    g = g || [];
+  // w = 等待边 (rows 算好): wb[j] = 第 j 层的竖线在本行以下是否还通向被等的行; up = 自己这层竖线的上半段 (到拐角) 是否在等待路径上;
+  // self = 本行就是被等方 (拐角横线变黄, 末端一枚指向头像的箭头); stub = 本行自己在等它展开的下游 (头像下那段竖线变黄)。
+  // 颜色只分段换 (wu 上半 / wd 下半 / wh 横线, chat.css), 线的形状不变。
+  var treeGuides = function (g, stub, w) {
+    g = g || []; w = w || {};
+    var wb = w.wb || [];
     var lines = g.map(function (more, j) {
       var own = j === g.length - 1;
-      return own ? '<i class="g own' + (more ? ' f' : '') + '" style="--j:' + j + '"></i>' : more ? '<i class="g f" style="--j:' + j + '"></i>' : '';
-    }).join('') + (stub ? '<i class="g stub" style="--j:' + g.length + '"></i>' : '') +
-      (aw ? '<i class="aw' + (g.length ? '' : ' top') + '" style="--j:' + Math.max(0, g.length - 1) + '"></i>' : '');
+      var cls = own ? 'g own' + (more ? ' f' : '') + (w.up ? ' wu' : '') + (wb[j] ? ' wd' : '') + (w.self ? ' wh' : '')
+        : more ? 'g f' + (wb[j] ? ' wu wd' : '') : '';
+      return cls ? '<i class="' + cls + '" style="--j:' + j + '"></i>' : '';
+    }).join('') + (stub ? '<i class="g stub' + (w.stub ? ' wd' : '') + '" style="--j:' + g.length + '"></i>' : '') +
+      (w.self && g.length ? '<i class="aw" style="--j:' + (g.length - 1) + '"></i>' : '');
     return lines ? '<span class="tr" aria-hidden="true">' + lines + '</span>' : '';
   };
-  var itemHTML = function (t, isTop, meta, isSel, guides) {
+  var itemHTML = function (t, isTop, meta, isSel, guides, wait) {
     var r = roomById(t.room), uid = t.holder && t.holder.kind === 'wizard' ? t.holder.id : '';
     var un = (r ? unreadOf(r, uid) : 0) + (t.rooms || []).filter(function (id) { return id !== t.room; }).reduce(function (n, id) { var x = roomById(id); return n + (x ? unreadOf(x, uid) : 0); }, 0);
     var f = t.kids.length ? { key: t.key, open: tgOpen(t), kids: kidCount(t) } : null;
@@ -2658,7 +2663,7 @@
     // 置顶只给顶层; 完成勾子顶层 / 嵌套项都有 (嵌套项键 = <成员, room>, 找不到成员就不给勾子)。
     var doneBtn = dkey ? '<span class="ci-done' + (doneOn ? ' on' : '') + '"><span class="ci-acts">' + (isTop ? pinIc : '') + doneIc + '</span></span>' : '';
     // 第三行 (.l3) 不在 .b 里: 它是整行的第二条 flex 行 (chat.css .ci.has-l3), 头像只对前两行居中, 不随它下移。
-    return '<button class="ci ' + (isTop ? 'top' : 'kid') + ' st-' + t.st + (f ? ' root' : '') + (t.live ? ' has-l3' : '') + '" style="--lv:' + (guides || []).length + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + (dkey ? ' data-dkey="' + esc(dkey) + '"' : '') + (aw ? ' data-await="' + aw.k + '"' : '') + attrs + ' title="' + esc(tip) + '">' + treeGuides(guides, !!f && f.open, !!aw) + av + unreadBadge(un) + '<span class="b">' +
+    return '<button class="ci ' + (isTop ? 'top' : 'kid') + ' st-' + t.st + (f ? ' root' : '') + (t.live ? ' has-l3' : '') + '" style="--lv:' + (guides || []).length + '" data-k="' + esc(t.key) + '" data-rooms="' + esc(markRooms.join(' ')) + '"' + (dkey ? ' data-dkey="' + esc(dkey) + '"' : '') + (aw ? ' data-await="' + aw.k + '"' : '') + (wait && wait.self ? ' data-awaited="1"' : '') + attrs + ' title="' + esc(tip) + '">' + treeGuides(guides, !!f && f.open, wait) + av + unreadBadge(un) + '<span class="b">' +
       '<span class="l1"><span class="t' + (land ? ' has-mem' : '') + '">' + land + '<span class="nm" data-pick="room" title="' + esc('打开 room：' + roomTip) + '">' + esc(title) + '</span></span>' + (f ? foldIcon(f) : '') + '<span class="ts">' + esc(at ? fmtAgo(at) : '') + '</span></span>' +
       '<span class="l2"><span class="pv">' + pvHtml + '</span></span></span>' + (t.live ? liveHTML(t.live) : '') + doneBtn + '</button>';
   };
@@ -2941,11 +2946,17 @@
     // 露出来的顶层里, 根不在已加载页的对话: 按 room 补树 (筛选按树的状态判, 所以问的是整个 fresh, 不只是当前档命中的)。
     tgEnsureRooms(pinned.concat(fresh, S.staleOpen ? stale : [], S.lf === 'completed' ? doneTops : []).map(function (t) { return t.room; }));
     var its = {}, keys = [], meta = {}, collected = [];
-    var rows = function (t, isTop, guides) {
-      collected.push({ t: t, isTop: isTop, guides: guides });
+    // 等待边 = 等待方 → 被等方, 都在侧栏里才画: 这一行自己在等同伴 (ownBk peer: 不在跑、派出的子活还开着) → 它展开着的、仍开着的成员行。
+    // wb / me 见 treeGuides; 被等方折叠 / 不在树里 (人、审批卡、你) 不画线, 只留 title / data-await。
+    var rows = function (t, isTop, guides, wb, me) {
       var kids = t.kids.length && tgOpen(t) ? t.kids : [];
+      var waited = kids.map(function (k) { return t.ownBk === 'peer' && k.st === 'run'; });
+      var anyFrom = function (i) { return waited.slice(i).indexOf(true) >= 0; };
+      collected.push({ t: t, isTop: isTop, guides: guides, wait: { wb: wb || [], up: !!(me && me.up), self: !!(me && me.self), stub: anyFrom(0) } });
       if (!kids.length) return [t];
-      return [t].concat(kids.reduce(function (a, k, i) { return a.concat(rows(k, false, (guides || []).concat([i < kids.length - 1]))); }, []));
+      return [t].concat(kids.reduce(function (a, k, i) {
+        return a.concat(rows(k, false, (guides || []).concat([i < kids.length - 1]), (wb || []).concat([anyFrom(i + 1)]), { up: anyFrom(i), self: waited[i] }));
+      }, []));
     };
     var pinGroups = pinned.map(function (t) { return rows(t, true, []); });
     var groups = shown.map(function (t) { return rows(t, !t.nested, []); });
@@ -2964,7 +2975,7 @@
     collected.forEach(function (x) {
       TG.rows[x.t.key] = x.t;
       var isSel = D.roomId ? (x.isTop && x.t.room === D.roomId) : (x.t.key === selKey);
-      its[x.t.key] = itemHTML(x.t, x.isTop, meta, isSel, x.guides);
+      its[x.t.key] = itemHTML(x.t, x.isTop, meta, isSel, x.guides, x.wait);
       keys.push(x.t.key);
     });
     S.unTotal = S.unAcc; setTitle();   // 页签标题带未读总数 (后台标签 / 桌面图标上也看得到)
