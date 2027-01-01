@@ -28,6 +28,7 @@
 - **rolepage 开页长任务拆短** ([docs/dev/arch/web.md](docs/dev/arch/web.md) 「前端请求与本地缓存」) — 开 room 的贴底挪到下一帧 (rAF, 绘制前), 回包那一拍只跑 JS, 整条消息流的排版落进渲染帧, 不再连成一个 200~500ms 的长任务; 等那一帧时取滚动态直接当贴底 (不为量位置先排一遍版), 期间有跳转 / 还原 / 人滚就作废; 登录态到达后的 `webRedraw` 不再紧跟着把刚画的 room 再整画一遍。右栏依赖图顶层每棵树视口外不排版 (排版 60~80ms → ~8ms)。列表每画一遍的纯算: 去重嫁接先剪掉不可能有宿主的根 (400 根 8~38ms → 1~4ms, 与旧算法逐棵比对一致), 领地头像排字按名字记住、canvas 量字不再每次取字族, 窄屏判断复用同一个 MediaQueryList。热启动 (同时段交替各 5 轮) long task 合计中位 544 → 282ms、最长中位 284 → 142ms; 落点截图前后一致。
 
 ### Fixed
+- `src/cli/pi-extension.ts` 的 `CORPS_*` 环境变量字面量改走 `shared/home.ts` 的 `ENV.X`, `tests/brand-literals.test.ts` 恢复通过 (行为不变)。
 - **网页 chat 改名系统行新名出现两次 (「✏️ 改名为「X」 · X」)** — 跨 room 视图 (成员 / 组合视图) 给系统行尾挂「 · room 显示名」, 改名后显示名就是新名, 与主文重复; `web/chat.js` `sysNoteOf` 在 room 显示名等于新名时不再挂 (daemon 写账本的 `✏️ room 改名: 旧 → 新` 本身只写一次, 无重复)。
 - **网页 chat 跨 room 视图里改名系统行不带所属 room 的高亮色, 过滤到该 room 时还被藏掉** — 系统行一律不计 room, 只在前后同 room 时并入; 改名行说的正是它所属 room 的事, 现带 `data-hl-own`, `paintMemberHL` 按它自己的 room 上色 / 过滤 (仍不当输入框缺省落点)。
 - **svr 热重载内存只涨不回 (22h RSS 到 983MB; 需重启一次 svr 生效)** — Node 的 ESM 模块载入后永不回收, 旧 `hot.ts` 每次重载给入口换一个递增代号, 整张 app 模块图 (~80 个模块) 全换新实例、旧代全部常驻 (实测每代 ≈ +3.7~5.5MB heap / +5~13MB RSS); 而 tsc 每次 build 重写全部 dist, 按 mtime 判变 = 只改 daemon 的 build 也整图重载一次。现在按内容寻址: 每个项目内模块的 query 是「自身内容 + 静态依赖的键」的哈希, 内容没变不重载 (也不重跑 `createApp`), 变了只有变动模块及其上游换新实例。20 次重载对比: tsc 式无改动重写 +110MB RSS / +74MB heap → 0 次重载 / +0.4MB heap; 20 次真改 `shared/chat-http.js` +99MB / +75MB → +31MB / +5MB。`tests/svr-hot-reload.test.ts` 补用例。
@@ -36,6 +37,7 @@
 - **`.me` 代发的「发吧」确认认不出 🫡 / 其他档位记号的点名** — `daemon/me-room.ts` `isAffirm` 只会剥 `👮 me`, 人发 `🫡 me 发吧` 判不成肯定句; 现按 `SIGIL_SRC` 剥 (品牌 / 各档位 / 旧 🧙 都认)。`tests/me-proxy.test.ts` 补用例。
 - **`scripts/check-doc-links.mjs` 退出码回到 0** — 跳过 URL 里的 `docs/…` (别人站点的路径), 登记 evidence 测试夹具的假路径, 修 CHANGELOG 一处指向未入库草稿的死链。
 - **非缺省 home 的 daemon 起的 pane 连不上 corps MCP** — relay 的口令文件按 home 解析 (`<home>/daemon-token`), 而 spawn 只给子进程带了 `CORPS_DAEMON_SOCK` / `CORPS_STATE_DIR`, 没带 `CORPS_HOME`: daemon 跑在 `CORPS_HOME=~/.corps-node` 这类非缺省目录时, pane 的 relay 落回 `~/.corps` 读到另一个 daemon 的口令, `POST /mcp` 403, 120s 后被 relayless 回收。现在 `--mcp-config` 产物、tmux 启动行、headless 子进程 env 与 codex 的 `mcp_servers.corps.env` 都带 `CORPS_HOME` (= daemon 自己的 `homeDir()`); 缺省安装值不变 (`~/.corps`)。
+
 
 ## [0.4.5] - 2027-01-01
 

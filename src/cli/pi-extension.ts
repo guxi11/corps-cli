@@ -15,7 +15,7 @@ import { MCP_SERVER } from "../shared/brand-ids.js";
 import { codexSelfCallBypass, type ApprovalReply } from "../shared/codex-approval.js";
 import { clientSocketPath } from "../shared/daemon-addr.js";
 import { daemonRequest } from "../shared/daemon-client.js";
-import { envFor, envOf, homeDir } from "../shared/home.js";
+import { ENV, envFor, envOf, homeDir } from "../shared/home.js";
 import { readHookMode } from "../shared/hook-mode.js";
 import { piApprovalRequest, piBlockOf } from "../shared/pi-approval.js";
 import { recordPiPaneSession, type PiPaneSession } from "../shared/pi.js";
@@ -72,9 +72,9 @@ const requestApproval = async (body: Record<string, unknown>): Promise<ApprovalR
 };
 
 export default function corpsPiExtension(pi: PiApi): void {
-  if (envOf("CORPS_MANAGED") !== "1") return;
+  if (envOf(ENV.MANAGED) !== "1") return;
   const pane = process.env.TMUX_PANE?.trim() ?? "";
-  const stateDir = envOf("CORPS_STATE_DIR");
+  const stateDir = envOf(ENV.STATE_DIR);
   let current: PiPaneSession | undefined;
 
   // 映射写不出来只能吞掉: 扩展抛错会落在 pi 的界面上, 而 daemon 那边会按「认不出 pane 身份」拒绝注入, 不会错投。
@@ -93,8 +93,8 @@ export default function corpsPiExtension(pi: PiApi): void {
       command: process.execPath,
       args: [relayEntry(cfg.daemon.mcpTransport)],
       env: {
-        ...envFor("CORPS_DAEMON_SOCK", clientSocketPath(cfg)),
-        ...envFor("CORPS_HOME", homeDir()),
+        ...envFor(ENV.DAEMON_SOCK, clientSocketPath(cfg)),
+        ...envFor(ENV.HOME, homeDir()),
         ...(pane ? { TMUX_PANE: pane } : {}),
         PI_SESSION_ID: sessionId,
       },
