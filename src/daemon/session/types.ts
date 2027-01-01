@@ -19,6 +19,7 @@ import { type PeerInfo, type PeerReply } from "../peers.js";
 import { type TailHandle } from "./transcript.js";
 import { type DispatchGuard, type InjectResult } from "./pane-io.js";
 import type { QuotaReport } from "../quota.js";
+import type { SessionStall } from "../../shared/cli-stall.js";
 import type { NativeModalAnswer } from "../../shared/native-modal.js";
 
 // ── Public bridge API ─────────────────────────────────────────────────
@@ -224,6 +225,9 @@ export interface MirrorBridge {
    *  这是「这一轮还在前进」的判据 (room-hub 判忙升级); 不要改用 mtime —— 闲置会话的 jsonl
    *  会被外部碰新 (见 peers.ts `lastRecordMs`)。 */
   lastRecordAt: (target: string) => number;
+  /** 会话停在 CLI 报错上 (额度 / 登录 / 接口报错收尾、之后没有新的模型输出); undefined = 没停 / 没有会话 / 读不到。
+   *  只读 transcript (shared/cli-stall.ts), 逾期扫描据此续跑 (transient) 或停催 (其余)。 */
+  stallOf: (target: string) => SessionStall | undefined;
   /** Pane cap: when more than `max` session panes are alive, kill the least
    *  recently active ones (transcript mtime) until the count fits, but KEEP
    *  the persisted binding — the next inbound resurrects it via the dead-pane

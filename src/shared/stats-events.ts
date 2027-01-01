@@ -3,7 +3,14 @@
 // 记一条带延迟的 wake; 分派度量: 派出 duty 线程里处理人的第一行 (first-reply) / amend / 带 redo 的派活各记一条。
 // 不复制正文; 失败 / 认不得的行都不产出, 绝不影响账本写入。
 import { CLOSING, holderOf, openDuties, sameWho, SYS_PARENT_CANCELED, threadRoot, whoKey, type Duty, type MsgRow, type RoomOp, type RoomState, type Who } from "./room.js";
-import { SYS_OVERDUE_GROUP, SYS_OVERDUE_REMIND, SYS_OVERDUE_ZOMBIE } from "./room-overdue.js";
+import { SYS_OVERDUE_BLOCKED, SYS_OVERDUE_GROUP, SYS_OVERDUE_HUNG, SYS_OVERDUE_REMIND, SYS_OVERDUE_ZOMBIE, SYS_STALL_RESUME } from "./room-overdue.js";
+
+/** 带 holder uid 的「让人看见」类 sys (group / 僵尸 / 停住了 / 疑似挂死): stats 都记作 overdue-group。 */
+const GROUP_LIKE = [SYS_OVERDUE_GROUP, SYS_OVERDUE_ZOMBIE, SYS_OVERDUE_BLOCKED, SYS_OVERDUE_HUNG] as const;
+const groupLikeUid = (sys: string): string | undefined => {
+  const base = GROUP_LIKE.find((b) => sys.startsWith(b + "@"));
+  return base ? sys.slice(base.length + 1) : undefined;
+};
 import type { EventRow } from "./stats.js";
 
 const wizardId = (w: Who | undefined): string | undefined => (w?.kind === "wizard" ? w.id : undefined);
@@ -11,9 +18,9 @@ const wizardId = (w: Who | undefined): string | undefined => (w?.kind === "wizar
 /** 这条 sys 行说的是谁: remind / revive 看 to[0]; group / zombie 的 sys 里带 holder uid; undelivered 看它引用的那条 duty 现在的处理人。 */
 const subjectOf = (prev: RoomState, row: MsgRow): string | undefined => {
   const sys = row.sys ?? "";
-  if (sys.startsWith(SYS_OVERDUE_GROUP + "@")) return sys.slice(SYS_OVERDUE_GROUP.length + 1);
-  if (sys.startsWith(SYS_OVERDUE_ZOMBIE + "@")) return sys.slice(SYS_OVERDUE_ZOMBIE.length + 1);
-  if (sys === SYS_OVERDUE_REMIND || sys === "pane-revive") return wizardId(row.to?.[0]);
+  const grouped = groupLikeUid(sys);
+  if (grouped) return grouped;
+  if (sys === SYS_OVERDUE_REMIND || sys === SYS_STALL_RESUME || sys === "pane-revive") return wizardId(row.to?.[0]);
   if (sys === "undelivered") {
     const duty = [...prev.duties.values()].find((d) => (row.re ?? []).includes(d.msg) && !d.closed);
     return duty ? wizardId(holderOf(prev, duty)) : undefined;
@@ -54,8 +61,9 @@ export const statEventsOfOps = (prev: RoomState | undefined, ops: readonly RoomO
 const stallEventsOf = (prev: RoomState, ops: readonly RoomOp[], targetOf: (uid: string) => string | undefined): EventRow[] =>
   ops.flatMap((op): EventRow[] => {
     if (op.op === "msg" && op.sys) {
-      const base = op.sys.startsWith(SYS_OVERDUE_GROUP + "@") ? SYS_OVERDUE_GROUP
-        : op.sys.startsWith(SYS_OVERDUE_ZOMBIE + "@") ? SYS_OVERDUE_GROUP
+      // 自动续跑也是一次唤醒式提醒, 记作 overdue-remind; 停住了 / 疑似挂死与僵尸行一样记作 overdue-group。
+      const base = groupLikeUid(op.sys) ? SYS_OVERDUE_GROUP
+        : op.sys === SYS_STALL_RESUME ? SYS_OVERDUE_REMIND
         : op.sys;
       if (!STALL_SYS.has(base)) return [];
       const uid = subjectOf(prev, op);

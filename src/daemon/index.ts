@@ -132,6 +132,7 @@ import { owesSplitOf, readMem, sampledCandidatesOf, sampleOf } from "./stats-sam
 import { statEventsOfOps } from "../shared/stats-events.js";
 import { pruneLeaveOps, selectRoomPrune } from "./room-prune.js";
 import { createOverdueScan } from "./room-overdue.js";
+import { blockedStall } from "../shared/cli-stall.js";
 import { createMonitorFallback } from "./monitor-fallback.js";
 import { createOneShotPerceiver, runOneShot } from "./perceive-oneshot.js";
 import { MONITOR_FALLBACK_DEFAULTS, SYS_MONITOR_RECHECK } from "../shared/monitor-fallback.js";
@@ -2181,6 +2182,7 @@ const main = async (): Promise<void> => {
       // transcript 不写行), 挂着审批卡 = 在等人点。两者都空才是真卡住, 才 Esc。
       inFlight: (target) => m.inFlight(target),
       refused: (target) => m.refused(target),
+      blockedStall: (target) => blockedStall(m.stallOf(target)),
       inApproval: (target) => {
         const sid = m.sessionInfo(target)?.sessionId;
         return !!sid && listPending().some((p) => p.meta.sessionId === sid);
@@ -4384,7 +4386,7 @@ const main = async (): Promise<void> => {
     // 就这一轮不催; 下游还有未关 duty 时只催下游 (递归式, 见 shared/room-overdue)。
     const overdue = createOverdueScan({
       log: roomLog, now: () => Date.now(),
-      thresholds: () => ({ remindMin: cfg.rooms?.overdue?.remindMin ?? 30, groupMin: cfg.rooms?.overdue?.groupMin ?? 120, backoff: cfg.rooms?.overdue?.backoff, maxReminds: cfg.rooms?.overdue?.maxReminds, humanMaxReminds: cfg.rooms?.overdue?.humanMaxReminds, humanCloseMin: cfg.rooms?.overdue?.humanCloseMin ?? 0, zombieMin: cfg.rooms?.overdue?.zombieMin ?? 1440 }),
+      thresholds: () => ({ remindMin: cfg.rooms?.overdue?.remindMin ?? 30, groupMin: cfg.rooms?.overdue?.groupMin ?? 120, backoff: cfg.rooms?.overdue?.backoff, maxReminds: cfg.rooms?.overdue?.maxReminds, humanMaxReminds: cfg.rooms?.overdue?.humanMaxReminds, humanCloseMin: cfg.rooms?.overdue?.humanCloseMin ?? 0, zombieMin: cfg.rooms?.overdue?.zombieMin ?? 1440, resumeMin: cfg.rooms?.overdue?.resumeMin ?? 2, resumeMax: cfg.rooms?.overdue?.resumeMax ?? 2, hungToolMin: cfg.rooms?.overdue?.hungToolMin ?? 60 }),
       rooms: localRoomIds, stateOf: roomState, append: (room, d, extra) => hub.append(room, d, extra),
       wizardOf: roomWizardOf, nameOf: roomNameOf, roomLabel,
       externalOf: (w) => {
@@ -4404,6 +4406,18 @@ const main = async (): Promise<void> => {
           if (m.inFlight(rec.target) && await m.isBusy(rec.target)) return Date.now();
           return m.lastRecordAt(rec.target);
         } catch { return 0; }
+      },
+      // 会话停在 CLI 报错上 (只读 transcript): 可重试的自动续跑, 其余停催; 远端成员的 transcript 读不到 = 没停。
+      stallOf: (uid) => {
+        const rec = roomWizardOf(uid);
+        return rec && !rec.remote ? m.stallOf(rec.target) : undefined;
+      },
+      // 疑似挂死: 工具调用悬着 (先查, 只读 transcript) ∧ 真在跑 ∧ 不是停在审批卡 / 确认框上 → transcript 最后一条记录的时刻。
+      hungSince: async (uid) => {
+        const rec = roomWizardOf(uid);
+        if (!rec || rec.remote || !m.inFlight(rec.target)) return 0;
+        if (!(await m.isBusy(rec.target)) || (await localParked(rec.target))) return 0;
+        return m.lastRecordAt(rec.target);
       },
       // 处理人 / 提问者都没有 home 群时, dm / adhoc 的逾期升级回落默认聊天 (否则人永远看不见)。
       defaultChat: () => cfg.defaultChat,

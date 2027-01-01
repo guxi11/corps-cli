@@ -8,7 +8,8 @@ import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
 import { createOverdueScan } from "../src/daemon/room-overdue.js";
 import { applyOp, DAEMON, type MsgRow, type Who } from "../src/shared/room.js";
-import { buildClosedDone, buildDependencyLeaf, buildDescendantActivity, buildOpenChildDuties, groupSysOf, overdueDue, overdueStateOf, zombieSysOf } from "../src/shared/room-overdue.js";
+import { blockedSysOf, buildClosedDone, buildDependencyLeaf, buildDescendantActivity, buildOpenChildDuties, groupSysOf, hungOverdue, hungSysOf, overdueDue, overdueStateOf, zombieSysOf } from "../src/shared/room-overdue.js";
+import type { SessionStall, StallKind } from "../src/shared/cli-stall.js";
 import { H, room as mkRoom, say, uid, W } from "./room-fixture.js";
 
 const MIN = 60_000;
@@ -890,6 +891,156 @@ for (const [kind, re, not] of [["prompt", /停在一个确认框上 .*终端窗�
   await sc.scan();
   const groupRe = store.get(r)!.msgs.filter((m) => m.sys?.startsWith("overdue-group")).map((m) => (m.re ?? [])[0]);
   assert.ok(!groupRe.includes(waiterId), "等待中的 B 连 group 也不落");
+}
+
+// ── 会话停在 CLI 报错上 (纯判定): 可重试 → resumeMs 后续跑, 每次报错一次, 至多 resumeMax 次, 用完落回常规 (exhausted 带 stall);
+// 额度 / 登录 / 认不出 → 不 remind, 一段停顿一行「停住了」, 僵尸行照旧; resumeMs 0 = 老行为
+{
+  const O2 = { ...O, resumeMs: 2 * MIN, resumeMax: 2 };
+  const mkStall = (kind: StallKind, at: number): SessionStall => ({ kind, at, activeAt: 0, text: "x" });
+  {
+    const { s, ask } = mk();
+    let st: SessionStall | undefined = mkStall("transient", 10 * MIN);
+    const hits = (now: number, o = O2) => overdueDue(s, now, o, undefined, undefined, undefined, undefined, undefined, undefined, undefined, () => st);
+    const lv = (now: number, o = O2) => hits(now, o).map((h) => h.level);
+    assert.deepEqual(lv(11 * MIN), [], "报错未满 resumeMs: 等着 (也不提前走常规)");
+    assert.deepEqual(lv(12 * MIN), ["resume"]);
+    assert.equal(hits(12 * MIN)[0]!.stall?.kind, "transient");
+    const r1 = daemonRow(s, "stall-resume", 12 * MIN, ask.id, [B]);
+    assert.deepEqual(lv(70 * MIN), [], "这次报错已续跑过 → 不再续跑, 也不紧跟着补 remind (stall-resume 计入提醒)");
+    st = mkStall("transient", 80 * MIN);
+    assert.deepEqual(lv(82 * MIN), ["resume"], "又一次报错 → 第 2 次续跑");
+    assert.equal(hits(82 * MIN)[0]!.reminds, 1);
+    const r2 = daemonRow(s, "stall-resume", 82 * MIN, ask.id, [B]);
+    st = mkStall("transient", 90 * MIN);
+    assert.ok(!lv(95 * MIN).includes("resume"), "到 resumeMax → 不再续跑");
+    seen(s, B, Math.max(r1.seq, r2.seq));
+    const g = hits(125 * MIN);
+    assert.deepEqual(g.map((h) => h.level), ["group"], "续跑用完 (计入 maxReminds) → 落一次 group");
+    assert.ok(g[0]!.exhausted && g[0]!.stall, "exhausted 行带 stall (文案说停在报错上)");
+    assert.deepEqual(lv(12 * MIN, { ...O, resumeMs: 0 }).filter((l) => l === "resume"), [], "resumeMs 0 = 不续跑");
+  }
+  for (const kind of ["quota", "auth", "fatal"] as const) {
+    const { s, ask } = mk();
+    const st = mkStall(kind, 10 * MIN);
+    const hits = (now: number, o = O2) => overdueDue(s, now, o, undefined, undefined, undefined, undefined, undefined, undefined, undefined, () => st);
+    assert.deepEqual(hits(11 * MIN), [], kind + ": 未满 resumeMs");
+    const h = hits(61 * MIN);
+    assert.deepEqual(h.map((x) => [x.level, !!x.blocked]), [["group", true]], kind + ": 过了 remindMs 也不 remind, 只落「停住了」");
+    daemonRow(s, blockedSysOf(B.id), 61 * MIN, ask.id);
+    assert.deepEqual(hits(300 * MIN), [], kind + ": 同一段停顿只落一行, 普通 group 也让位");
+    assert.deepEqual(hits(1441 * MIN).map((x) => !!x.zombie), [true], kind + ": 僵尸行照旧");
+    assert.deepEqual(hits(61 * MIN, { ...O, resumeMs: 0 }).map((x) => x.level), ["remind"], kind + ": resumeMs 0 = 老行为 (照常 remind)");
+  }
+  {
+    // 只催叶子: 下游还开着时停住的上游也不落 (子件的处理人才是被看的那个)
+    const { s, ask } = mk();
+    const st = mkStall("quota", 10 * MIN);
+    assert.deepEqual(overdueDue(s, 61 * MIN, O2, undefined, undefined, (m) => m === ask.id, undefined, undefined, undefined, undefined, () => st), [], "有未关子件 → 不落");
+  }
+}
+
+// 疑似挂死的工具调用 (纯判定): 过 hungMs 落一行, 同一段静默不重复, 工具结果落盘后再挂住才再落; 0 = 关
+{
+  const { s, ask } = mk();
+  const O3 = { ...O, hungMs: 60 * MIN };
+  const hung = (now: number, at: number, o = O3) => hungOverdue(s, now, o, (u) => (u === B.id ? at : 0));
+  assert.deepEqual(hung(50 * MIN, 0), [], "没悬着");
+  assert.deepEqual(hung(70 * MIN, 20 * MIN), [], "静默未满 hungMs");
+  const h = hung(70 * MIN, 5 * MIN);
+  assert.equal(h.length, 1);
+  assert.ok(h[0]!.hung && h[0]!.level === "group");
+  assert.equal(h[0]!.idleMs, 65 * MIN);
+  daemonRow(s, hungSysOf(B.id), 70 * MIN, ask.id);
+  assert.deepEqual(hung(200 * MIN, 5 * MIN), [], "同一段静默只落一行");
+  assert.equal(hung(300 * MIN, 100 * MIN).length, 1, "之后又有记录、再挂住 → 再落");
+  assert.deepEqual(hung(300 * MIN, 5 * MIN, { ...O, hungMs: 0 }), [], "0 = 关");
+}
+
+// daemon 扫描: stall-resume trigger (唤醒处理人, 正文叫它 continue) / 额度 → 「停住了」行 + home 群, 之后不催 / 报错行不计活动
+{
+  const r = "adhoc:stall";
+  store.ensure(r, { at: 1, kind: "adhoc", by: DAEMON });
+  hub.write(r, [
+    { op: "join", at: 1, room: r, who: A, ord: 1, via: "founder", by: DAEMON },
+    { op: "join", at: 2, room: r, who: B, ord: 2, via: "spawn", by: A },
+  ]);
+  const k = hub.append(r, { author: A, kind: "ask", origin: "tool", to: [B], text: "长活" });
+  assert.ok(k.ok);
+  const base = clock;
+  let st: SessionStall | undefined;
+  let active = base;
+  const sc = createOverdueScan({
+    log, now: () => clock, thresholds: () => ({ remindMin: 30, groupMin: 120, resumeMin: 2, resumeMax: 2 }), rooms: () => [r],
+    stateOf: (id) => store.get(id), append: (id, d, extra) => hub.append(id, d, extra),
+    wizardOf: (u) => names[u], nameOf, roomLabel: (id) => id,
+    sessionActiveAt: () => active,
+    stallOf: (u) => (u === B.id ? st : undefined),
+  });
+  const rows = (sys: string) => store.get(r)!.msgs.filter((m) => m.sys === sys);
+  st = { kind: "transient", at: base + MIN, activeAt: base, text: "API Error: Connection closed mid-response" };
+  clock = base + 3 * MIN;
+  active = clock; // session 日志「刚有记录」(报错行) —— 被 stall.activeAt 覆盖, 不算在干活
+  await sc.scan();
+  const rs = rows("stall-resume");
+  assert.equal(rs.length, 1, "可重试报错 → 一条 stall-resume");
+  assert.equal(rs[0]!.kind, "trigger");
+  assert.ok(rs[0]!.wake.includes(B.id), "唤醒处理人");
+  assert.match(rs[0]!.text, /被 CLI 报错打断 \(「API Error: Connection closed mid-response」\).*continue: 从中断处接着做完/);
+  await sc.scan();
+  assert.equal(rows("stall-resume").length, 1, "同一次报错不重复续跑");
+  st = { kind: "quota", at: clock, activeAt: base, text: "You've hit your 5-hour limit · resets 3pm (Asia/Shanghai)" };
+  clock += 3 * MIN;
+  active = clock;
+  await sc.scan();
+  const b = rows(blockedSysOf(B.id));
+  assert.equal(b.length, 1, "额度用完 → 一行「停住了」");
+  assert.deepEqual(b[0]!.wake, [], "不唤醒");
+  assert.match(b[0]!.text, /⛔ \.b 停在 CLI 报错上 .*「You've hit your 5-hour limit · resets 3pm \(Asia\/Shanghai\)」 —— 额度 \/ 限流用完.*daemon 不再催它/);
+  assert.ok(store.get("chat:wrG")!.msgs.some((m) => m.sys === "overdue-group" && /停在 CLI 报错上 .*在 adhoc:stall/.test(m.text)), "非绑定 room → home 群也看得见");
+  clock += 200 * MIN;
+  active = clock;
+  await sc.scan();
+  assert.equal(rows("overdue-remind").length, 0, "停住期间不 remind");
+  assert.equal(rows(blockedSysOf(B.id)).length, 1, "也不重复落");
+  assert.equal(rows(groupSysOf(B.id)).length, 0, "普通 group 让位");
+}
+
+// daemon 扫描: 判忙 + 工具悬着 + transcript 静默过 hungToolMin → 一行「疑似挂死」(不唤醒), 不重复; 探测抛错 = 不报
+{
+  const r = "adhoc:hung";
+  store.ensure(r, { at: 1, kind: "adhoc", by: DAEMON });
+  hub.write(r, [
+    { op: "join", at: 1, room: r, who: A, ord: 1, via: "founder", by: DAEMON },
+    { op: "join", at: 2, room: r, who: B, ord: 2, via: "spawn", by: A },
+  ]);
+  const k = hub.append(r, { author: A, kind: "ask", origin: "tool", to: [B], text: "跑个工具" });
+  assert.ok(k.ok);
+  const hungAt = clock;
+  let boom = false;
+  const sc = createOverdueScan({
+    log, now: () => clock, thresholds: () => ({ remindMin: 30, groupMin: 120, hungToolMin: 60 }), rooms: () => [r],
+    stateOf: (id) => store.get(id), append: (id, d, extra) => hub.append(id, d, extra),
+    wizardOf: (u) => names[u], nameOf, roomLabel: (id) => id,
+    isBusy: () => true,
+    hungSince: (u) => { if (boom) throw new Error("tmux"); return u === B.id ? hungAt : 0; },
+  });
+  const hungRows = () => store.get(r)!.msgs.filter((m) => m.sys === hungSysOf(B.id));
+  clock = hungAt + 59 * MIN;
+  await sc.scan();
+  assert.equal(hungRows().length, 0, "未满 hungToolMin");
+  clock = hungAt + 61 * MIN;
+  await sc.scan();
+  assert.equal(hungRows().length, 1);
+  assert.deepEqual(hungRows()[0]!.wake, []);
+  assert.match(hungRows()[0]!.text, /\.b 的一个工具调用已 61 分钟没有结果 .*疑似挂死/);
+  assert.equal(store.get(r)!.msgs.filter((m) => m.sys === "overdue-remind").length, 0, "判忙的 holder 仍不 remind");
+  await sc.scan();
+  assert.equal(hungRows().length, 1, "不重复");
+  boom = true;
+  clock += 120 * MIN;
+  await sc.scan();
+  assert.equal(hungRows().length, 1, "探测抛错 = 不报");
 }
 
 console.log("room-overdue ok");
