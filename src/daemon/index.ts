@@ -66,7 +66,7 @@ import { startMirror, type MirrorDispatchArgs } from "./mirror-bridge.js";
 import { backendFor, prewarmShell, runTmux, setTmuxTimeoutReporter, spawnTmuxClaude } from "./spawn-tmux.js";
 import { bindCardChannel, makeApprovalActionHandler, makeApproveHandler, releaseForSkipAll, requestConfirm, hasMirrorAskq, mootMirrorAskq, runMirrorAskqFlow, hasMirrorPlan, mootMirrorPlan, runMirrorPlanFlow, hasMirrorPicker, mootMirrorPicker, runMirrorPickerFlow } from "./approval.js";
 import { tailnetIp } from "./tailscale.js";
-import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, recordCharter, recordPerceive, backfillCharter, lastChannelOf, setChannelRef, setViewAuthn, targetOfSession, lastTurnTsOf } from "./detail.js";
+import { initDetailPersistence, makeDetailHandler, chatHandlers, configureRemoteForward, chatUrlFor, chatUrlsFor, detailRoots, publicBaseOf, setViewPort, linksDead, setRoomReader, setTranscriptReader, setWorldFactsProvider, pushFactsNow, recordCharter, recordPerceive, backfillCharter, lastChannelOf, setChannelRef, setViewAuthn, targetOfSession, lastTurnTsOf } from "./detail.js";
 import { findJsonlBySid } from "./session/transcript.js";
 import { EMPTY_FACTS, snapshotWizardCwd, type WorldFacts, type WorldFactWizard } from "../shared/world.js";
 import { stabilize } from "../shared/facts-stable.js";
@@ -2322,6 +2322,8 @@ const main = async (): Promise<void> => {
         worldCache = undefined;
         return { ok: true, uid: rec.uid, name: rec.name, target };
       },
+      // 作废之后现推一份给 svr (web 走 svr 时它的名册只靠 30s 一次的推送): open 回包前等它, 见 web-chat.ts。
+      pushFacts: pushFactsNow,
       // web 卡片点击 (POST /api/web/card): 与 IM 卡片点击同一入口 (审批 / ask / mirror 三路各自认自己的 key)。
       onCardAction: (a) => onCardAction(a),
       // web 输入框的 `.me` 前缀: 幂等落 me wizard 记录 + 开 me-room (成员 human + me wizard), 与频道 meChannelSay 同一套。
