@@ -1,5 +1,6 @@
 // svr 热更新验收:
-//   1) openHotModule 用代号 query 重新载入整张模块图 (不用重启进程), 失败保留上一版;
+//   1) openHotModule 按内容键重新载入模块图 (不用重启进程), 失败保留上一版;
+//      内容没变 (tsc 式整体重写) 不重载; 改一个依赖只换它和上游的实例, 没变的兄弟模块沿用旧实例 (ESM 模块永不回收, 见 hot.ts);
 //   2) 真起一个 svr 子进程 (tsx 跑 src): 改 web 资源 / shared 模块 / svr app 后同一个 PID 生效。
 // 运行: npx tsx tests/svr-hot-reload.test.ts
 import assert from "node:assert/strict";
@@ -10,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pino from "pino";
-import { openHotModule } from "../src/svr/hot.js";
+import { contentKeys, localSpecifiers, openHotModule } from "../src/svr/hot.js";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -41,21 +42,29 @@ const freePort = (): Promise<number> => new Promise((res, rej) => {
 const runUnit = async (): Promise<void> => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "svr-hot-unit-")));
   try {
-    writeFileSync(join(dir, "app.mjs"), "import { v } from './dep.mjs';\nexport const createApp = () => () => v;\n");
+    writeFileSync(join(dir, "app.mjs"), "import { v } from './dep.mjs';\nimport { born } from './sib.mjs';\nexport const createApp = () => () => v;\nexport const sibBorn = born;\n");
     writeFileSync(join(dir, "dep.mjs"), "export const v = 1;\n");
+    writeFileSync(join(dir, "sib.mjs"), "export const born = Math.random();\n");
+    let builds = 0;
+    const sibs: unknown[] = [];
     const hot = await openHotModule<() => number>({
       entryPath: join(dir, "app.mjs"),
       rootDir: dir,
       watchDirs: [dir],
       log: pino({ level: "silent" }),
-      build: (mod) => (mod.createApp as () => () => number)(),
+      build: (mod) => { builds++; sibs.push(mod.sibBorn); return (mod.createApp as () => () => number)(); },
       debounceMs: 20,
       pollMs: 50,
     });
     try {
       assert.equal(hot.value()(), 1, "初始版本");
+      // tsc 式重写 (mtime 变、内容不变): 不重载
+      for (const f of ["app.mjs", "dep.mjs", "sib.mjs"]) writeFileSync(join(dir, f), readFileSync(join(dir, f)));
+      await sleep(400);
+      assert.equal(builds, 1, "内容没变不重载");
       writeFileSync(join(dir, "dep.mjs"), "export const v = 20;\n");
       await waitFor("依赖改动自动重载", async () => (hot.value()() === 20 ? true : undefined));
+      assert.equal(sibs.at(-1), sibs[0], "没变的兄弟模块沿用旧实例");
       // 改坏 (import 失败) 保留上一版, 修好后继续热重载
       writeFileSync(join(dir, "dep.mjs"), "export const v = ;\n");
       await sleep(400);
@@ -63,6 +72,29 @@ const runUnit = async (): Promise<void> => {
       writeFileSync(join(dir, "dep.mjs"), "export const v = 30;\n");
       await waitFor("修好后再重载", async () => (hot.value()() === 30 ? true : undefined));
     } finally { hot.stop(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+};
+
+// ── 1b) 内容键: 依赖变 → 上游键变; 环不死循环; 说明符解析 ──
+const runKeys = (): void => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "svr-hot-keys-")));
+  try {
+    const put = (f: string, src: string): void => writeFileSync(join(dir, f), src);
+    const a = 'import { b } from "./b.js";\nexport { c } from "./c.js";\nimport "./side.js";\nconst l = () => import("./lazy.js");\n';
+    put("a.js", a);
+    put("b.js", 'import { a } from "./a.js";\nexport const b = 1;\n');
+    put("c.js", "export const c = 1;\n");
+    assert.deepEqual(localSpecifiers(a), ["./b.js", "./c.js", "./side.js", "./lazy.js"], "静态 / export-from / 裸 / 动态 import 都认");
+    assert.deepEqual(localSpecifiers('import {\n  x,\n  y,\n} from "./m.js";\nimport z from "pino";'), ["./m.js"], "多行 import 认, 包名不认");
+    const k1 = contentKeys(join(dir, "a.js"), dir);
+    assert.deepEqual([...k1.keys()].map((p) => p.slice(dir.length + 1)).sort(), ["a.js", "b.js", "c.js"], "环不死循环, 缺的文件跳过");
+    put("c.js", "export const c = 2;\n");
+    const k2 = contentKeys(join(dir, "a.js"), dir);
+    assert.notEqual(k1.get(join(dir, "a.js")), k2.get(join(dir, "a.js")), "依赖变 → 入口键变");
+    assert.equal(k1.get(join(dir, "b.js")), k2.get(join(dir, "b.js")), "不经过 c 的模块键不变");
+    put("b.js", 'import { a } from "./a.js";\nexport const b = 2;\n');
+    const k3 = contentKeys(join(dir, "a.js"), dir);
+    assert.notEqual(k2.get(join(dir, "a.js")), k3.get(join(dir, "a.js")), "环上的模块变 → 入口键变");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 };
 
@@ -151,6 +183,7 @@ const runIntegration = async (): Promise<void> => {
 };
 
 runUnit()
+  .then(runKeys)
   .then(runIntegration)
   .then(() => console.log("ok svr-hot-reload"))
   .catch((e) => { console.error(e); process.exitCode = 1; });
