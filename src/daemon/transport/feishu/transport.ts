@@ -26,7 +26,7 @@ import { makeAddr } from "./addr.js";
 import { DEFAULT_ACCOUNT, validAccountName } from "../../../shared/account-ns.js";
 import { createLarkClient } from "./sdk.js";
 import type { Api, FeishuClient, Receiver } from "./client.js";
-import { INBOUND_MAX_AGE_MS, bodyOf, humanLineOf, inboundAgeMs, type InboundCtx } from "./inbound.js";
+import { INBOUND_MAX_AGE_MS, bodyOf, groupGateOf, humanLineOf, inboundAgeMs, passesGroupGate, type InboundCtx } from "./inbound.js";
 import { loadJsonMap } from "../../../shared/json-map-store.js";
 import { chunkMd, postContent, quoteBlock, toLarkMd } from "./md.js";
 import { isTopicChatInfo, type LarkCardResponse, type LarkHistoryItem } from "./types.js";
@@ -305,6 +305,15 @@ export const createFeishuTransport = (opts: FeishuOpts): Transport => {
     if (m.thread_id) remember1(threadIds, `${m.chat_id}/${m.root_id || m.message_id}`, m.thread_id);
     const l: HumanLine | undefined = humanLineOf(ev, ctx, now());
     if (!l) return;
+    // 群 mention 门 (docs/design/multi-deploy-cochannel.md 阶段 1): 没 @ 本 bot 的群话直接丢, 不进账本、不唤醒、不开 duty。
+    // 丢在这里 (记进 seen 表防重投重判) 而不是落账本当上下文: 同群另有 bot / 部署时, 别人之间的对话本机不该看见。
+    const gate = groupGateOf(cfg, m.chat_id);
+    if (!passesGroupGate(l, gate)) {
+      seenStore?.set(id, now());
+      log.info({ messageId: id, chat: m.chat_id, botIdentified: !!(ctx.botOpenId || ctx.botName) }, "feishu inbound: groupGate=mention, 群里没 @ 本 bot, 丢弃");
+      if (!ctx.botOpenId && !ctx.botName) log.warn({ chat: m.chat_id }, "feishu groupGate=mention 但本机器人身份未知 (botInfo 失败且没配 botName), 群里的话会全部被丢");
+      return;
+    }
     // sink 返回 promise = 处理完 (含图片下载 + 落账); 完成后才把 id 记进落盘表。没返回 promise 的老接线 / 测试桩 = 立即记。
     const done = Promise.resolve(sink?.message(l));
     void done.then(() => { seenStore?.set(id, now()); }, () => undefined);

@@ -452,6 +452,8 @@ const Feishu = z.object({
   verificationToken: z.string().optional().describe("事件校验 Verification Token (长连接模式可不填)"),
   domain: z.enum(["feishu", "lark"]).default("feishu").describe("feishu = 飞书国内版, lark = 国际版"),
   botName: z.string().default("").describe("机器人在群里被 @ 时的显示名 (用来剥掉文本里的 @机器人); 空 = 按事件里的 mention 判"),
+  groupGate: z.enum(["open", "mention"]).default("open").describe("群 / 话题里的寻址门: open (缺省, 现状) = 群里每句人话都进账本; mention = 只有 @ 了本 bot 的人话才进本机账本、才唤醒成员, 其余直接丢弃 (同群有多个 bot / 多个部署时防双答; 单聊不受影响)。按群覆盖见 groupGates"),
+  groupGates: z.record(z.enum(["open", "mention"])).default({}).describe("按群覆盖 groupGate: {<飞书 chat_id (oc_…)>: open|mention}; 没列的群用 groupGate"),
 });
 const Slack = z.object({
   botToken: z.string().min(1).describe("Slack Bot User OAuth Token (xoxb-…)"),

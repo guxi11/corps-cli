@@ -78,6 +78,8 @@
 
 ### 阶段 1 — 本机寻址门 (只改自己, 不需要对端配合; 解决全部 P0 和 P1-5)
 
+> **实施进度**: 第 1 条的核心门已落 (`groupGate` / `groupGates`, 飞书入站直接丢弃没 @ 本 bot 的群话, 而不是「落账本当上下文」; 例外「开着的 need duty / 本 bot 开的帖」与 `addressedElsewhereByFacts` 接线未做), 第 2–5 条未做。
+
 1. **群 mention 门** `transports.<feishu|accounts.x>.groupGate: "mention" | "open"` (缺省 `open` = 现状, 可按群覆盖)。`mention` 下: 群里没 @ 本 bot 的人话只落账本当上下文, `wake` 为空, 不开 human duty。例外仅两种: 本 bot 名下有一条向该人开着的 `need` duty (他的下一句是回答); 该话题由本 bot 开帖。把已写未接线的 `addressedElsewhereByFacts` 接上: @ 了别的 bot 而没 @ 我 → 无论哪种模式都不唤醒。
 2. **`.name` 不再凭空起人**: `mention` 模式下, 开头 `.x` 不在本机名册且没 @ 本 bot → 当普通上下文; 引用气泡反解点名前, 先核对被引用消息的发送 app 是本 bot。
 3. **拒绝语降噪**: 群里未授权 → 静默 (记日志); 只在 DM 回拒绝语。
