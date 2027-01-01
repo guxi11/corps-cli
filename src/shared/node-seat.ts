@@ -135,6 +135,11 @@ export const parseNodeSeats = (v: unknown): NodeSeats => {
   }));
 };
 
+/** 修剪座位表: 只留 keep(hubId) 为真的座位。detach = 去掉那个中枢的; 重新 attach = 同一把钥匙 (同一 nodeId) 接同一中枢才留 ——
+ *  拿到新 nodeId 时中枢那边是一个新节点, 旧座位它不认 (busy 帧永远回 n:0、下行拉不到), 留着只会让节点一直重报。 */
+export const keepSeats = (t: NodeSeats, keep: (hubId: string) => boolean): NodeSeats =>
+  Object.fromEntries(Object.entries(t).filter(([, s]) => keep(s.hubId)));
+
 /** 记一次成功入座: 同一中枢下 room 并集; 换了中枢 = 旧中枢的座位作废, 只留这一个。 */
 export const recordSeat = (t: NodeSeats, s: { uid: string; hubId: string; name: string; room: string; at: number }): NodeSeats => {
   const prev = t[s.uid]?.hubId === s.hubId ? t[s.uid]!.rooms : [];

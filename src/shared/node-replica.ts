@@ -38,9 +38,9 @@ export const fitOp = (o: RoomOp, max = OP_MAX_BYTES): RoomOp => {
 export const clampWait = (v: unknown): number =>
   typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(PULL_WAIT_MAX_MS, Math.floor(v))) : PULL_WAIT_MAX_MS;
 
-/** svr 转 pull 给 daemon 的 socket 超时: 挂起时长 + 余量 (其余帧 5s)。 */
+/** svr 转 pull / card.pull (都是长轮询, 上限同为 20s) 给 daemon 的 socket 超时: 挂起时长 + 余量; card.send / card.update 要等中枢那头发卡 / 改卡, 10s; 其余帧 5s。 */
 export const frameTimeoutMs = (f: { type?: unknown; waitMs?: unknown }): number =>
-  f.type === "pull" ? clampWait(f.waitMs) + 5_000 : 5_000;
+  f.type === "pull" || f.type === "card.pull" ? clampWait(f.waitMs) + 5_000 : f.type === "card.send" || f.type === "card.update" ? 10_000 : 5_000;
 
 /** cursors 规整: 只收 `{[room]: 非负整数}`, 其余丢掉。 */
 export const parseCursors = (v: unknown): Record<string, number> => {

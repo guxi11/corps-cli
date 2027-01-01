@@ -51,6 +51,8 @@ const ENV_KEYS = [
   "MANAGED", "HOOK_TIMEOUT", "HOOK_FALLBACK", "ROOMS_DIR", "STATS_DIR", "EXT_NAME", "GATE_CTX",
   "MODAL_GUARD", "PICKER_SENTINEL", "WARN_UNCERTAIN_INJECT", "SPARE_POOL", "WARM_SHELL",
   "TMUX_TIMEOUT_MS", "MCP_DISCOVERY_MS", "RELAY_RETRY_MS", "CODEX_OUTAGE_MS",
+  // 同机实测: 中枢把节点转来的审批卡记进这个文件而不发 IM (daemon/node-card.ts captureCardPort)。
+  "DEV_CARD_CAPTURE",
 ] as const;
 export type EnvKey = (typeof ENV_KEYS)[number];
 export const ENV: Readonly<Record<EnvKey, string>> =

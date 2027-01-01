@@ -126,7 +126,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
   // ── 传输入口 ──────────────────────────────────────────────────────────
   const transportOf = (room: string): Transport | undefined => deps.transports.of(room);
   /** 计划 / askq / picker 这几条流发的卡: 经 registry 选传输 (飞书 / Slack 绑定的 wizard 的卡进它们自己的会话, 微信的编号菜单进传输自己的账本), 会话层不再持有企微 client (第 6 步)。 */
-  const cards = cardPortOfRegistry(deps.transports);
+  const cards = deps.cards ?? cardPortOfRegistry(deps.transports);
   /** 一个 target / 频道 principal 对应的 room id (剥掉 `#slot`)。 */
   const roomOfPrincipal = (p: string): string => baseOfKey(p);
   /** 发一段中立 md 到 room: 经 registry (chat-gate 中间件做 footer / 分页 / 空消息 gate / 记账 / 等重连); 没有传输认这个 room = ok:false (no transport)。 */

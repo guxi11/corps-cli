@@ -11,13 +11,14 @@ import { Readable } from "node:stream";
 import pino from "pino";
 import { ConfigSchema } from "../src/shared/config.js";
 import {
-  dropUnseatedRemoteJoins, humansOfRoom, isNodeTarget, judgeSeat, mentionRoute, localSeatRefusal, nodeTargetOf, parseNodeSeats, parseNodeTarget, parseSeatReq, recordSeat, seatAdmission, type SeatReq,
+  dropUnseatedRemoteJoins, humansOfRoom, keepSeats, isNodeTarget, judgeSeat, mentionRoute, localSeatRefusal, nodeTargetOf, parseNodeSeats, parseNodeTarget, parseSeatReq, recordSeat, seatAdmission, type SeatReq,
 } from "../src/shared/node-seat.js";
 import { EMPTY_NODES, nodeIdOf, registerNode, serializeNodes } from "../src/shared/node-registry.js";
+import { busyEntryOf, type BusyEntry } from "../src/shared/node-busy.js";
 import { driveRefusal } from "../src/shared/owner-model.js";
 import { DAEMON, foldRoom, roomHost, whoKey, type RoomOp } from "../src/shared/room.js";
 import { createNodeAttach, nodesFileOf } from "../src/daemon/node-attach.js";
-import { createHubSeat, createNodeSeat, nodeSeatsFileOf, readNodeSeats } from "../src/daemon/node-seat.js";
+import { createHubSeat, createNodeSeat, nodeSeatsFileOf, pruneNodeSeats, readNodeSeats } from "../src/daemon/node-seat.js";
 import { makeOwnerView } from "../src/daemon/owners.js";
 import { coldStartVerdict, isStewardTarget } from "../src/daemon/steward.js";
 import { loadWizardStore, pickName } from "../src/daemon/wizard.js";
@@ -78,6 +79,9 @@ const UID = "w0123456789ab";
   assert.deepEqual(s2[UID]!.rooms, ["chat:a", "chat:b"]);
   assert.deepEqual(recordSeat(s2, { uid: UID, hubId: "h2", name: "foo", room: "chat:c", at: 3 })[UID]!.rooms, ["chat:c"], "换中枢 = 旧座位作废");
   assert.deepEqual(parseNodeSeats({ version: 1, seats: { ...s2, bad: { hubId: "x" } } }), s2);
+  const s3 = recordSeat(s2, { uid: "w00000000000e", hubId: "h2", name: "e", room: "chat:e", at: 4 });
+  assert.deepEqual(Object.keys(keepSeats(s3, (h) => h !== "h1")), ["w00000000000e"], "detach h1: 只删 h1 的座位");
+  assert.deepEqual(keepSeats(s3, () => false), {}, "新 nodeId / 没有链接配置: 全删");
   ok("纯核: 合成 target · seat.req 形状 · 准入 · 判定 · 节点本地检查 · 座位表");
 }
 
@@ -163,6 +167,24 @@ try {
   });
   const na = createNodeAttach({ cfg: () => cfg, log, seat: hs.seat, seatsOf: (n) => hs.seatsOf(n, () => [...rooms.keys()]) });
   const frame = (f: Record<string, unknown>) => call(na.routes["POST /node/frame"]!, { nodeId, connId: "c1", frame: f });
+  // busy 帧 (附录 A.7): 接了 busy 的中枢回 ack 带 re; 没接的 (老中枢) 回 unknown-type, 连接不断。
+  {
+    const got: string[] = [];
+    const nb = createNodeAttach({ cfg: () => cfg, log, busy: (n, f) => { got.push(n); return { type: "ack", n: Object.keys(f.uids as object).length }; } });
+    const r = await call(nb.routes["POST /node/frame"]!, { nodeId, connId: "c1", frame: { type: "busy", seq: 3, uids: { a: { busy: true } } } });
+    assert.deepEqual((r.body.frames as unknown[])[0], { type: "ack", n: 1, re: 3 });
+    assert.deepEqual(got, [nodeId], "nodeId 取登记过的链路, 不收帧里自报");
+    const old = await frame({ type: "busy", seq: 4, uids: {} });
+    assert.equal(((old.body.frames as Record<string, unknown>[])[0]!).code, "unknown-type");
+    // 评审: 经 frameRoute, 帧里夹带别的节点 / 中枢本地 / 不认识的 uid 一律丢掉, ack.n 只数收下的 (index.ts 同一个 busyEntryOf)
+    const board = new Map<string, BusyEntry>();
+    const owner: Record<string, string> = { w00000000000a: nodeId, w00000000000b: "nOtherNode000001" };
+    const nc = createNodeAttach({ cfg: () => cfg, log, busy: (n, f) => { const e = busyEntryOf(f, n, (u) => owner[u], 9); board.set(n, e); return { type: "ack", n: Object.keys(e.uids).length }; } });
+    const mixed = await call(nc.routes["POST /node/frame"]!, { nodeId, connId: "c1", frame: { type: "busy", seq: 8, uids: { w00000000000a: { busy: false }, w00000000000b: { busy: false }, w00000000000c: { busy: false } } } });
+    assert.deepEqual((mixed.body.frames as unknown[])[0], { type: "ack", n: 1, re: 8 }, "只收本节点的 1 个");
+    assert.deepEqual(board.get(nodeId), { at: 9, uids: { w00000000000a: { busy: false, parked: false } } });
+    assert.equal(board.has("nOtherNode000001"), false, "别的节点的 uid 不写进它的格子");
+  }
 
   // 节点: 本地 foo (要入座的) + foo-2 (别的身份, 中枢挑名要避开) + 分身 bar-1
   const node = loadWizardStore(join(nodeDir, "wizards.json"));
@@ -201,6 +223,12 @@ try {
   assert.deepEqual(seats[nFoo.uid!], { hubId: na.hubId, name: "foo-3", rooms: ["chat:wrG"], at: 2000 }, "节点记下 {room, hubId}");
   assert.equal(statSync(nodeSeatsFileOf(nodeDir)).mode & 0o777, 0o600);
   ok("入座: 中枢定名 foo-3 (撞名 + avoid) · 远端记录 owner 取登记表 · join 行 · 节点改名 + 座位表");
+  // 评审 I2: 座位表修剪 (detach / 新 nodeId 再 attach 调): 没有要删的不写盘; 删的是那个中枢的
+  {
+    const before = statSync(nodeSeatsFileOf(nodeDir)).mtimeMs;
+    assert.equal(pruneNodeSeats(nodeDir, (h) => h === na.hubId), 0, "都是当前中枢的: 不删");
+    assert.equal(statSync(nodeSeatsFileOf(nodeDir)).mtimeMs, before, "没变化不写盘");
+  }
 
   // 幂等: 同 uid 同 room 再入座 = 同一结果, 不再写 join / 系统行
   const opsBefore = rooms.get("chat:wrG")!.length;
@@ -270,6 +298,12 @@ try {
   ok("一跳: 副本 room 在 upsert 之前 room-refused, 不留半截记录; seatsOf 不数副本");
 
   JSON.parse(readFileSync(join(hubDir, "wizards.json"), "utf8"));
+  // 评审 I2: detach 后座位表删掉该中枢的座位 (节点重新 attach 拿到新 nodeId 时中枢不认旧座位)
+  assert.ok(Object.keys(readNodeSeats(nodeDir)).length > 0);
+  assert.ok(pruneNodeSeats(nodeDir, (h) => h !== na.hubId) > 0, "删掉了这个中枢的座位");
+  assert.deepEqual(readNodeSeats(nodeDir), {});
+  assert.equal(statSync(nodeSeatsFileOf(nodeDir)).mode & 0o777, 0o600, "写回仍是 0600");
+  ok("座位表修剪: 只删指定中枢的, 没变化不写盘");
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
