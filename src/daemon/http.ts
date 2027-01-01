@@ -21,6 +21,7 @@ import { CHAT_ROUTE_KEYS } from "../shared/chat-http.js";
 import { daemonSocketPath } from "../shared/daemon-addr.js";
 import { WEB_WRITE_ROUTES } from "../shared/web-auth.js";
 import { expandHome } from "../shared/paths.js";
+import { ENV } from "../shared/home.js";
 import type { DaemonWs } from "./ws.js";
 import { bindControlSocket, unlinkIfOwned, stillOwns, type BoundSocket } from "./control-socket.js";
 import { drainForReload, listPending } from "./pending.js";
@@ -194,7 +195,7 @@ export const startHttp = (ctx: Ctx): HttpServer => {
   const dynamic = new Map<string, Handler>();
   const socketPath = daemonSocketPath(ctx.cfg);
   // 进程内 MCP (mcp/tools.ts 的 daemonPost 回打自己) 与 daemon 起的子进程都读它。
-  process.env.CORPS_DAEMON_SOCK = socketPath;
+  process.env[ENV.DAEMON_SOCK] = socketPath;
 
   /** viewOnly: TCP 视图监听 —— 只放行 VIEW_ROUTES, 其余 410。 */
   const listener = (viewOnly: boolean) => async (req: IncomingMessage, res: ServerResponse): Promise<void> => {

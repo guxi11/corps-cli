@@ -20,7 +20,7 @@ import { DAEMON_TOKEN_FILE, DAEMON_TOKEN_HEADER } from "../shared/daemon-token.j
 import { createCorpsServer, mcpIdentity } from "../mcp/tools.js";
 import { toolLatency } from "./tool-latency.js";
 import { json, readBody, type Handler, type HttpServer } from "./http.js";
-import { envOf } from "../shared/home.js";
+import { ENV, envOf } from "../shared/home.js";
 import { header, headerFrom } from "../shared/brand-ids.js";
 
 // 头名各代都读 (现行 x-corps-*, 升级前就在跑的 pane 的 relay 进程仍发 x-wezard-*): `headerFrom` 按后缀取。
@@ -29,7 +29,7 @@ import { header, headerFrom } from "../shared/brand-ids.js";
 const RELAY_HEADER = "relay"; // 后缀: 读侧 `headerOf(req, RELAY_HEADER)` 各代前缀都认
 /** initialize 之后多久还没见过 tools/list 就判「这个会话的工具面没被发现」。CLI 的 MCP 工具面是
  *  延迟加载的 (Claude Code 走 ToolSearch), 但注册本身一直在; 看不见是发现层的问题, 不是配置。 */
-const DISCOVERY_GRACE_MS = Number(envOf("CORPS_MCP_DISCOVERY_MS")) || 30_000;
+const DISCOVERY_GRACE_MS = Number(envOf(ENV.MCP_DISCOVERY_MS)) || 30_000;
 
 // Mirrors the stdio side's env reading: an empty value or a template that never
 // got expanded (`${CORPS_PANE}` left verbatim in a config) is no identity at all.

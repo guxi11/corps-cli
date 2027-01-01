@@ -6,7 +6,7 @@
 // 现在按内层调用判: 档位跟着内层操作走 (与 danger.ts 的内层命令判定同一原则)。
 // 两侧都要钉住: 内层全被规则覆盖的要放行 (降噪), 认不出/未覆盖的必须发卡 (安全)。
 import assert from "node:assert";
-import { alwaysAllowRulesFor, evaluateAllow, ruleMatchesAny, CORPS_MCP_BUILTIN } from "../src/shared/allow-rules.js";
+import { alwaysAllowRulesFor, evaluateAllow, ruleMatchesAny, OUR_MCP_BUILTIN } from "../src/shared/allow-rules.js";
 
 let passed = 0;
 let failed = 0;
@@ -134,7 +134,7 @@ t("总是: 内层交互卡工具不生成", () => {
 t("内层全为 corps MCP 调用 → 放行 (规则不含 corps)", () => {
   const v = verdict('return await mcp_corps.notify({ markdown: "hi" });');
   assert.equal(v.allowed, true);
-  assert.deepEqual(v.allowed ? v.hits : [], [CORPS_MCP_BUILTIN]);
+  assert.deepEqual(v.allowed ? v.hits : [], [OUR_MCP_BUILTIN]);
 });
 t("零规则下纯 corps REPL 也放行 (内置短路不依赖默认规则)", () => {
   assert.equal(evaluateAllow([], "REPL", repl('await mcp_corps.delegate({ task: "x" });')).allowed, true);

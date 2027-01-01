@@ -29,7 +29,7 @@ import { DAEMON_TOKEN_HEADER, readDaemonToken } from "../shared/daemon-token.js"
 import { sleep } from "../shared/std.js";
 import { cliSocketPath } from "../shared/cli-socket.js";
 import { daemonRequest } from "../shared/daemon-client.js";
-import { envOf, homeRef } from "../shared/home.js";
+import { envKey, envOf, homeRef } from "../shared/home.js";
 import {
   ENDPOINT_KINDS, ENDPOINT_LABEL, INIT_ENV, SECRET_FLAGS, accountNameError, appIdError, configuredInstance, configuredLabels,
   endpointFromFlags, listPrefixError, parseList, planEndpoints, wecomConfigured,
@@ -369,15 +369,15 @@ const printAdmission = (a: Admission): void => a.lines.forEach((l) => log(c.dim(
 // ── 非交互: `corps init --endpoint <kind> …` 只写端点配置 ─────────────────
 // 不装 daemon / 不认领 / 不拉 pane (那些仍由交互的 `corps init` 完成); 适合脚本、容器、CI 里补一个端点。
 const USAGE = `用法 (非交互, 每次一个端点, 要接几个就跑几次; 幂等: 已配置的凭据不覆盖, 除非加 --overwrite):
-  corps init --endpoint wecom   [--bot-id <id>] [--account <名>]      (环境变量 CORPS_${INIT_ENV.wecomBotId} 亦可; --account = 再接一个企微 bot)
+  corps init --endpoint wecom   [--bot-id <id>] [--account <名>]      (环境变量 ${envKey(INIT_ENV.wecomBotId)} 亦可; --account = 再接一个企微 bot)
                                 [--allow-from <id,…>] [--approvers <id,…>]   (仅命名账号)
   corps init --endpoint feishu  --app-id cli_… [--domain feishu|lark] [--account <名>]
                                 [--allow-from <id,…>] [--approvers <id,…>]
   corps init --endpoint slack   [--account <名>] [--allow-from <id,…>] [--approvers <id,…>]
   corps init --endpoint weixin
 secret 一律走环境变量, 命令行不收 (会进 shell 历史 / ps):
-  企微  CORPS_${INIT_ENV.wecomSecret}                 飞书  CORPS_${INIT_ENV.feishuAppSecret}
-  Slack CORPS_${INIT_ENV.slackBotToken} + CORPS_${INIT_ENV.slackAppToken}
+  企微  ${envKey(INIT_ENV.wecomSecret)}                 飞书  ${envKey(INIT_ENV.feishuAppSecret)}
+  Slack ${envKey(INIT_ENV.slackBotToken)} + ${envKey(INIT_ENV.slackAppToken)}
 --account: 飞书 / Slack / 企微的命名账号 (同一平台多个 bot); --allow-from / --approvers 的每项要带本账号前缀 (feishu@<名>:ou_… / wecom@<名>:<userid>)。
 写入后需重载 daemon 生效: corps reload`;
 
@@ -394,10 +394,10 @@ const runNonInteractive = (argv: string[]): number => {
   if (values.help) { log(USAGE); return 0; }
   const leaked = Object.keys(SECRET_FLAGS).filter((k) => (values as Record<string, unknown>)[k] !== undefined);
   if (leaked.length) {
-    log(c.red(`  ✗ ${leaked.map((k) => `--${k}`).join(", ")} 不接受命令行传入 (会进 shell 历史): 请改用环境变量 ${leaked.map((k) => `CORPS_${SECRET_FLAGS[k]}`).join(", ")}`));
+    log(c.red(`  ✗ ${leaked.map((k) => `--${k}`).join(", ")} 不接受命令行传入 (会进 shell 历史): 请改用环境变量 ${leaked.map((k) => envKey(SECRET_FLAGS[k]!)).join(", ")}`));
     return 2;
   }
-  const parsed = endpointFromFlags(values, (n) => envOf(`CORPS_${n}`));
+  const parsed = endpointFromFlags(values, (n) => envOf(envKey(n)));
   if (!parsed.ok) { parsed.errors.forEach((m) => log(c.red(`  ✗ ${m}`))); log(c.dim(USAGE)); return 2; }
   const existing = readExisting();
   const plan = planEndpoints(existing, [parsed.input], { overwrite: values.overwrite === true });

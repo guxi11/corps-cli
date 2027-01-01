@@ -40,7 +40,7 @@ import { squeeze } from "./std.js";
 // 但只豁免这几个 server —— mcp__corps2__x / mcp_wezard_extra.y 不沾光 (见 shared/brand-ids.ts)。
 // 层级与 allowRules 同层: deny / ask / 危险名单 / 自改配置守卫都排在它之上 (见
 // approval.ts 的判定顺序), 用户显式写的 deny/ask 对 corps 工具照常优先。
-export const CORPS_MCP_BUILTIN = "builtin:mcp__corps";
+export const OUR_MCP_BUILTIN = "builtin:mcp__corps";
 export const isCorpsMcpTool = isOurMcpTool;
 
 const replCodeOf = (toolInput: unknown): unknown =>
@@ -85,7 +85,7 @@ const replVerdict = (parsed: ParsedRule[], bashSpecs: Array<string | undefined>,
     if (name === "Bash") continue; // 由命令字面量逐段判
     if (NEVER_RULE_ALLOW.has(name)) return { allowed: false, reason: { kind: "never_allow", tool: name } };
     // corps 自家 MCP 的内层调用走内置豁免, 不依赖规则 (同 evaluateAllow 顶层的直连短路)
-    const hit = isCorpsMcpTool(name) ? CORPS_MCP_BUILTIN : replNameHit(parsed, name);
+    const hit = isCorpsMcpTool(name) ? OUR_MCP_BUILTIN : replNameHit(parsed, name);
     if (!hit) return { allowed: false, reason: { kind: "tool_not_listed", tool: name } };
     hits.push(hit);
   }
@@ -330,7 +330,7 @@ export const evaluateAllow = (
   // corps 自家 MCP 工具内置放行 —— 在 no_rules 之前: 零规则配置下也生效 (这正是
   // 内置短路的意义: 用户重写 allowRules 不会把它丢掉)
   if (isCorpsMcpTool(toolName)) {
-    return { allowed: true, hits: [CORPS_MCP_BUILTIN] };
+    return { allowed: true, hits: [OUR_MCP_BUILTIN] };
   }
   // 空规则 (用户没在用白名单模式) 时 REPL 仍要判一层: 内层全为 corps 豁免调用
   // 则放行 —— 内置短路不依赖默认规则存在; 其余内层照旧报 no_rules (不提示)。

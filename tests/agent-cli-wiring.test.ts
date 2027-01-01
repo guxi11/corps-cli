@@ -15,6 +15,7 @@ import vm from "node:vm";
 import pino from "pino";
 import ts from "typescript";
 import { installFakeTmux } from "./support/fake-tmux.js";
+import { ENV } from "../src/shared/home.js";
 
 const root = mkdtempSync(join(tmpdir(), "agent-cli-wiring-"));
 process.env.HOME = root; // codebuddy 的转录根 (~/.codebuddy/projects) 落进临时目录, backendForPath 才认得出
@@ -237,7 +238,7 @@ try {
       const panes = new Map([["t", { target: "t", tmuxPane: "%t", sessionId: "t", jsonlPath: "t.jsonl", injectGen: 0 }]]);
       const ctx = vm.createContext({
         createKeyedScheduler, client: { on() {} }, byTarget: panes, cfg: { wrc: { mirror: {} }, approval: { enabled: approvalEnabled }, daemon: { stateDir: "/unused" } }, readHookMode: () => "wecom",
-        PaneInputError, agentCliNamed, process: { env: {} }, envOf: () => undefined, Date, setInterval: () => 0,
+        PaneInputError, agentCliNamed, process: { env: {} }, ENV, envOf: () => undefined, Date, setInterval: () => 0,
         normAssistant: (t: string) => t, statSync: () => ({ mtimeMs: 0 }), cliOf: () => cli,
         log: { warn() {}, info() {}, debug() {} }, mootMirrorPicker() {}, looksLikePicker: () => false, makeClickGuard: () => async () => true,
         withPaneInput: async (_p: string, action: (live: () => boolean) => Promise<void>, opts: { guard: () => boolean }) => { if (opts.guard()) await action(opts.guard); },

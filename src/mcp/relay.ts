@@ -20,7 +20,7 @@ import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import { socketFromEnv } from "../shared/daemon-addr.js";
 import { DAEMON_TOKEN_HEADER, readDaemonToken } from "../shared/daemon-token.js";
-import { envOf } from "../shared/home.js";
+import { ENV, envOf } from "../shared/home.js";
 import { header } from "../shared/brand-ids.js";
 
 // 为什么 http 不用静态 `import`: 在 ESM 里 `import … from "node:http"` 会走 ESM 对内建模块的包装, 每个 pane 白多
@@ -30,7 +30,7 @@ import { header } from "../shared/brand-ids.js";
 const { request } = createRequire(import.meta.url)("node:http") as typeof import("node:http");
 
 // CORPS_RELAY_RETRY_MS 只给测试缩短窗口用。
-const RETRY_WINDOW_MS = Number(envOf("CORPS_RELAY_RETRY_MS")) || 15_000;
+const RETRY_WINDOW_MS = Number(envOf(ENV.RELAY_RETRY_MS)) || 15_000;
 const RETRY_STEP_MS = 500;
 
 const sock = socketFromEnv();

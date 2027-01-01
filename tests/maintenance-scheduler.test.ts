@@ -8,6 +8,7 @@ import { agentCliNamed } from "../src/daemon/session/cli/index.js";
 import { BUSY_REFRESH_MS, busySkip, memoAfter, modalStill, pickerDue, REFRESH_MS } from "../src/daemon/session/picker-gate.js";
 import { paneIsBusy } from "../src/daemon/peers.js";
 import { isShellCommand, parsePaneTable } from "../src/daemon/session/pane-table.js";
+import { ENV } from "../src/shared/home.js";
 
 // Execute the production maintenance closures with controlled pane probes. This
 // keeps tmux/WeCom out of the test while exercising the actual tick wiring.
@@ -34,7 +35,7 @@ const scanned: string[] = [], errors: string[] = [];
 let fail = true, maximum = 0;
 const ctx = vm.createContext({
   createKeyedScheduler, client: { on() {} }, byTarget: panes, cfg: { wrc: { mirror: {} }, approval: { enabled: true }, daemon: { stateDir: "/unused" } }, readHookMode: () => "wecom",
-  PaneInputError, agentCliNamed, process: { env: {} }, envOf: () => undefined, Date, setInterval: () => 0,
+  PaneInputError, agentCliNamed, process: { env: {} }, ENV, envOf: () => undefined, Date, setInterval: () => 0,
   normAssistant: (text: string) => text, statSync: () => ({ mtimeMs: 0 }), cliOf: () => "codebuddy",
   log: { warn: (e: { target: string }) => errors.push(e.target), info() {}, debug() {} },
   // 「扫描走到了收口」= 探测回来后 valid() 仍成立、进了无 modal 分支 (stop 之后晚到的探测到不了这里)。
@@ -126,7 +127,7 @@ for (const cancelAt of ["read", "settle", "arrow"] as const) {
   const gatePanes = new Map(["q", "b", "m", "s"].map((t, i) => [t, { target: t, tmuxPane: `%${i + 1}`, sessionId: t, jsonlPath: `${t}.jsonl`, injectGen: 0 }]));
   const gctx = vm.createContext({
     createKeyedScheduler, client: { on() {} }, byTarget: gatePanes, cfg: { wrc: { mirror: {} }, approval: { enabled: true }, daemon: { stateDir: "/unused" } }, readHookMode: () => "wecom",
-    PaneInputError, agentCliNamed, process: { env: {} }, envOf: () => undefined, Date: { now: () => clock }, setInterval: () => 0,
+    PaneInputError, agentCliNamed, process: { env: {} }, ENV, envOf: () => undefined, Date: { now: () => clock }, setInterval: () => 0,
     normAssistant: (text: string) => text, statSync: () => ({ mtimeMs: 0 }), cliOf: () => "codebuddy",
     log: { warn() {}, info() {}, debug() {} }, mootMirrorPicker() {}, looksLikePicker: () => false, makeClickGuard: () => async () => true,
     hasMirrorPicker: (sid: string) => sid !== "s",   // 其余 pane 当作审批卡在途 (不走发卡分支); shell pane 没有卡

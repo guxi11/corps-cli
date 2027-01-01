@@ -20,12 +20,12 @@ import { childrenIndex, type PaneRef, type ProcRow } from "./legacy-panes.js";
 import { createSpawnBreaker, type SpawnBreaker } from "./spawn-breaker.js";
 
 /** corps 按会话注入 MCP 的 claude 系 CLI (claude / claude-internal / codebuddy)。锚在 `--mcp-config` 上, 免得 pane 里随手 grep 的子进程被当成 CLI。 */
-const CORPS_MCP_CLI_RE = /--mcp-config[ =]\S*session-mcp-sock\.json(?=\s|$)/;
+const SESSION_MCP_CLI_RE = /--mcp-config[ =]\S*session-mcp-sock\.json(?=\s|$)/;
 /** relay (默认) 或全量 stdio server (`daemon.mcpTransport:"stdio"`) —— 两条 dist 路径都是 pane 配置里写死的。 */
 const RELAY_RE = /[\\/]mcp[\\/](?:relay|server)\.js(?=\s|$)/;
 
 /** 这条 argv 是不是「应该带着 corps MCP」的 agent CLI。 */
-export const isRelaylessCandidate = (args: string): boolean => CORPS_MCP_CLI_RE.test(args);
+export const isRelaylessCandidate = (args: string): boolean => SESSION_MCP_CLI_RE.test(args);
 
 /** 这条 argv 是不是 corps 的 MCP relay / server。 */
 export const isRelayArgs = (args: string): boolean => RELAY_RE.test(args);

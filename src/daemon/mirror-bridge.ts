@@ -5,7 +5,7 @@ import { envelopeFor, parseEnvelope, renderTail } from "../shared/reminder.js";
 import { charterInContext, charterPreamble, charterToRearm } from "../shared/charter-rearm.js";
 import { agentCli, agentCliNamed, charterRidesLaunch, forkKnownAtLaunch } from "./session/cli/index.js";
 import { SYSTEM_HEAD, systemHeadRe } from "../shared/brand-ids.js";
-import { envOf } from "../shared/home.js";
+import { ENV, envOf } from "../shared/home.js";
 // Mirror-mode bridge.
 //
 // Strategy: a running interactive `claude` exposes no local IPC. Its only
@@ -2156,7 +2156,7 @@ export const startMirror = (deps: MirrorDeps): MirrorBridge => {
         // fine — pure noise. A genuinely dropped message still surfaces as the
         // `[mirror] ✗` hard failure above. Opt back in with
         // CORPS_WARN_UNCERTAIN_INJECT=1 if you want the (noisy) heads-up.
-        if (r.uncertain && !armMigration && envOf("CORPS_WARN_UNCERTAIN_INJECT") === "1") {
+        if (r.uncertain && !armMigration && envOf(ENV.WARN_UNCERTAIN_INJECT) === "1") {
           sendStandalone(a, `[mirror] ⚠️ 消息已发送,但目标会话似乎正忙或未响应(输入框未清空),可能未被处理。可稍后重试,或用 \`/sessions\` 切到其它会话。`);
         }
         // Follow a user-initiated same-dir fork (/clear or manual restart in the

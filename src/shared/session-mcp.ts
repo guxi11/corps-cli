@@ -13,7 +13,7 @@
 import { existsSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { MCP_SERVER } from "./brand-ids.js";
-import { envFor } from "./home.js";
+import { ENV, envFor } from "./home.js";
 import { fileURLToPath } from "node:url";
 import { writeIfChanged } from "./session-hooks.js";
 
@@ -45,7 +45,7 @@ export const mcpEntry = (transport: McpTransport): string => mcpScript(transport
 // `CORPS_HOME` 与 socket 一起带上: relay 的口令文件按 home 解析 (`<home>/daemon-token`), 而 MCP 子进程未必继承
 // pane 的 env —— daemon 跑在非缺省 home (同机第二个部署) 时, 缺了它 relay 会读缺省 home 里别的 daemon 的口令, 拿 403。
 const configOf = (transport: McpTransport, socketPath: string, home: string): string => `${JSON.stringify({
-  mcpServers: { [MCP_SERVER]: { command: "node", args: [mcpEntry(transport)], env: { ...envFor("CORPS_DAEMON_SOCK", socketPath), ...envFor("CORPS_HOME", home) } } },
+  mcpServers: { [MCP_SERVER]: { command: "node", args: [mcpEntry(transport)], env: { ...envFor(ENV.DAEMON_SOCK, socketPath), ...envFor(ENV.HOME, home) } } },
 }, null, 2)}\n`;
 
 /** 写产物并返回路径。写不出来直接抛: 没有 MCP 的 pane 会静默少掉整套协作工具,

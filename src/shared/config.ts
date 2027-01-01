@@ -11,7 +11,7 @@ import { expandHome } from "./paths.js";
 import { resolveCliBackend, type CliBackendName } from "./cli-backends.js";
 import { EFFORTS } from "./effort.js";
 import { knob } from "./config-meta.js";
-import { envOf, homeRef } from "./home.js";
+import { ENV, envOf, homeRef } from "./home.js";
 import { BRAND, LEGACY_BRANDS, MCP_ALLOW_RULES, PANE_MARK, PANE_MARKS, SYSTEM_HEAD } from "./brand-ids.js";
 
 // 守护进程每次用时都现读 `cfg.x` 的项 —— 逐个核实过, 没核实的一律留默认 reload。
@@ -215,7 +215,7 @@ const Wrc = z.object({
   // 内存紧 (被换出) 时 PSS 会再往下掉, 但换回要花 IO —— 备用的价值是省冷启动, 不是省内存, 内存吃紧的机器仍由 memoryGuard.spareMinMb 兜底。
   sparePool: knob(z
     .object({
-      enabled: z.boolean().default(true).describe("养空白备用 CLI, 同键的新会话直接领用 (另可用 CORPS_SPARE_POOL=0 关掉)"),
+      enabled: z.boolean().default(true).describe(`养空白备用 CLI, 同键的新会话直接领用 (另可用 ${ENV.SPARE_POOL}=0 关掉)`),
       perKey: z.number().int().positive().default(2).describe("同一个 (cwd, 后端, model, effort) 最多养几条备用"),
       maxTotal: z.number().int().nonnegative().default(2).describe("全机备用总上限; 超出按最久未用跨键淘汰。默认 2: 一条空白备用实测约 105MB PSS (claude ~90 + relay ~15), 2 条约 210MB; 3.7GB 级小机器上建议关掉 (enabled=false) 或 maxTotal=1"),
       ttlMin: z.number().int().positive().default(60).describe("一条备用最多养多少分钟, 到点收掉且不补"),
@@ -409,8 +409,8 @@ const Svr = z.object({
   port: knob(z.number().int().min(1).max(65535).default(17891).describe("svr 监听端口"), { gate: "card" }),
   portSpan: knob(z.number().int().min(0).max(1000).default(20).describe("svr 端口被占时从 port 起逐个 +1 再试的次数 (0 = 只试 port); 实际口写进 <svr.stateDir>/run/ports.json; 全被占以退出码 78 退出 (单元不再重拉)"), { gate: "card" }),
   stateDir: z.string().default(() => homeRef("svr")).describe("svr 状态目录"),
-  roomsDir: knob(z.string().default("").describe("svr 只读的 room 账本目录 (同机部署); 空 = 同一份配置的 daemon.stateDir 下的 rooms; 环境变量 CORPS_ROOMS_DIR / --rooms 优先"), { gate: "card" }),
-  statsDir: knob(z.string().default("").describe("svr 只读的统计目录 (同机部署); 空 = 同一份配置的 daemon.stateDir 下的 stats; 环境变量 CORPS_STATS_DIR / --stats 优先"), { gate: "card" }),
+  roomsDir: knob(z.string().default("").describe(`svr 只读的 room 账本目录 (同机部署); 空 = 同一份配置的 daemon.stateDir 下的 rooms; 环境变量 ${ENV.ROOMS_DIR} / --rooms 优先`), { gate: "card" }),
+  statsDir: knob(z.string().default("").describe(`svr 只读的统计目录 (同机部署); 空 = 同一份配置的 daemon.stateDir 下的 stats; 环境变量 ${ENV.STATS_DIR} / --stats 优先`), { gate: "card" }),
   tokenFile: knob(z.string().default(() => homeRef("svr-token")).describe("svr 口令文件"), { gate: "hidden" }),
   token: knob(z.string().default("").describe("svr 口令"), { gate: "hidden" }),
   logLevel: z.enum(LOG_LEVELS).default("info").describe("svr 日志级别"),
@@ -735,7 +735,7 @@ export const deepMerge = <T extends Record<string, unknown>>(a: T, b: Partial<T>
 /** Resolve config path: explicit > $CORPS_CONFIG (旧代 $WEZARD_CONFIG 仍读) > defaults. */
 const resolveConfigPath = (explicit?: string): string | undefined => {
   if (explicit) return explicit;
-  const fromEnv = envOf("CORPS_CONFIG");
+  const fromEnv = envOf(ENV.CONFIG);
   if (fromEnv) return fromEnv;
   for (const p of defaultConfigPaths()) {
     if (existsSync(expandHome(p))) return p;
@@ -772,7 +772,7 @@ export const loadConfig = (explicitPath?: string): LoadResult => {
   const sourcePath = resolveConfigPath(explicitPath);
   if (!sourcePath) {
     throw new Error(
-      `corps config not found. Create ${homeRef("config.jsonc")} (see docs/config.example.jsonc) or set $CORPS_CONFIG.`,
+      `corps config not found. Create ${homeRef("config.jsonc")} (see docs/config.example.jsonc) or set $${ENV.CONFIG}.`,
     );
   }
   const base = (readJsoncIfExists(sourcePath) ?? {}) as Record<string, unknown>;

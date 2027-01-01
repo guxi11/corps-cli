@@ -41,6 +41,21 @@ export const envFor = (name: string, value: string): Record<string, string> => (
 /** 写启动行: `CORPS_X=v` (值由调用方先 shell 引好)。 */
 export const envPair = (name: string, value: string): string => `${newEnvName(name)}=${value}`;
 
+/** 不带前缀的名字 → 现行拼写 (`DAEMON_SOCK` → `CORPS_DAEMON_SOCK`)。名字是运行时拼出来的 (init 的 secret 表) 才直接用它, 其余走 `ENV`。 */
+export const envKey = (suffix: string): string => ENV_PREFIXES[0]! + suffix;
+
+/** src 认的全部 corps 环境变量 (不带前缀)。别处不写 `CORPS_*` 字面量 (tests/brand-literals 守着), 一律 `ENV.X` 再交给 envOf / envFor / envPair。
+ *  DAEMON_BASE / DAEMON_URL / HOOK_FALLBACK 是 TCP 控制面时代的旧键: 只剩识别 / 清理用, 没有读写点。 */
+const ENV_KEYS = [
+  "HOME", "CONFIG", "STATE_DIR", "DAEMON_SOCK", "DAEMON_BASE", "DAEMON_URL",
+  "MANAGED", "HOOK_TIMEOUT", "HOOK_FALLBACK", "ROOMS_DIR", "STATS_DIR", "EXT_NAME", "GATE_CTX",
+  "MODAL_GUARD", "PICKER_SENTINEL", "WARN_UNCERTAIN_INJECT", "SPARE_POOL", "WARM_SHELL",
+  "TMUX_TIMEOUT_MS", "MCP_DISCOVERY_MS", "RELAY_RETRY_MS", "CODEX_OUTAGE_MS",
+] as const;
+export type EnvKey = (typeof ENV_KEYS)[number];
+export const ENV: Readonly<Record<EnvKey, string>> =
+  Object.freeze(Object.fromEntries(ENV_KEYS.map((k) => [k, envKey(k)])) as Record<EnvKey, string>);
+
 const expand = (p: string, userHome: string): string =>
   p.startsWith("~") ? resolve(userHome, p.slice(p.startsWith("~/") ? 2 : 1)) : resolve(p);
 
@@ -52,7 +67,7 @@ const isRealDir = (p: string): boolean => { try { const s = lstatSync(p); return
 
 /** 状态目录绝对路径。每次现算 (迁移可能发生在进程启动之后), 只有几次 lstat。 */
 export const homeDir = (env: NodeJS.ProcessEnv = process.env, userHome: string = homedir()): string => {
-  const explicit = envOf("CORPS_HOME", env)?.trim();
+  const explicit = envOf(ENV.HOME, env)?.trim();
   if (explicit) return expand(explicit, userHome);
   const [fresh, ...legacy] = HOME_DIRNAMES.map((d) => join(userHome, d));
   // 现行目录在 (含悬空软链) 就用它; 否则回落仍可用的旧目录。
@@ -159,7 +174,7 @@ export const migrateHome = (
   userHome: string = homedir(),
   fs: MigrateFs = realFs,
 ): MigrateResult => {
-  if (envOf("CORPS_HOME", env)?.trim()) return { status: "noop", reason: "state dir pinned by $CORPS_HOME / $WEZARD_HOME" };
+  if (envOf(ENV.HOME, env)?.trim()) return { status: "noop", reason: "state dir pinned by $CORPS_HOME / $WEZARD_HOME" };
   const [fresh, ...legacy] = HOME_DIRNAMES.map((d) => join(userHome, d));
   if (present(fresh!)) return { status: "noop", reason: "~/.corps already exists" };
   const src = legacy.find(isRealDir);

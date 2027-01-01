@@ -8,6 +8,7 @@ import { ACCOUNT_RE, DEFAULT_ACCOUNT, instanceKey, nsPrefix, validAccountName, t
 import { deepMerge } from "./config.js";
 import type { JsoncPatch } from "./config-writer.js";
 import { strOrEmpty } from "./std.js";
+import { envKey } from "./home.js";
 
 export type EndpointKind = "wecom" | "feishu" | "weixin" | "slack";
 export const ENDPOINT_KINDS: readonly EndpointKind[] = ["wecom", "feishu", "weixin", "slack"];
@@ -317,7 +318,7 @@ export const endpointFromFlags = (f: EndpointFlags, env: (name: string) => strin
     const botId = f["bot-id"] ?? need(INIT_ENV.wecomBotId);
     const secret = need(INIT_ENV.wecomSecret);
     return botId && secret ? { ok: true, input: { kind, ...(f.account ? { account: f.account } : {}), botId, secret, ...(f.account ? lists : {}) } }
-      : fail(`企业微信需要 botId (--bot-id 或环境变量 CORPS_${INIT_ENV.wecomBotId}) 和 secret (环境变量 CORPS_${INIT_ENV.wecomSecret})`);
+      : fail(`企业微信需要 botId (--bot-id 或环境变量 ${envKey(INIT_ENV.wecomBotId)}) 和 secret (环境变量 ${envKey(INIT_ENV.wecomSecret)})`);
   }
   if (kind === "feishu") {
     const appId = f["app-id"] ?? need(INIT_ENV.feishuAppId);
@@ -326,14 +327,14 @@ export const endpointFromFlags = (f: EndpointFlags, env: (name: string) => strin
     if (domain !== undefined && domain !== "feishu" && domain !== "lark") return fail("--domain 只认 feishu (国内版) 或 lark (国际版)");
     return appId && appSecret
       ? { ok: true, input: { kind, ...(f.account ? { account: f.account } : {}), appId, appSecret, ...(domain ? { domain } : {}), ...lists } }
-      : fail(`飞书需要 App ID (--app-id 或环境变量 CORPS_${INIT_ENV.feishuAppId}) 和 App Secret (环境变量 CORPS_${INIT_ENV.feishuAppSecret})`);
+      : fail(`飞书需要 App ID (--app-id 或环境变量 ${envKey(INIT_ENV.feishuAppId)}) 和 App Secret (环境变量 ${envKey(INIT_ENV.feishuAppSecret)})`);
   }
   if (kind === "slack") {
     const botToken = need(INIT_ENV.slackBotToken);
     const appToken = need(INIT_ENV.slackAppToken);
     return botToken && appToken
       ? { ok: true, input: { kind, ...(f.account ? { account: f.account } : {}), botToken, appToken, ...lists } }
-      : fail(`Slack 需要环境变量 CORPS_${INIT_ENV.slackBotToken} 和 CORPS_${INIT_ENV.slackAppToken}`);
+      : fail(`Slack 需要环境变量 ${envKey(INIT_ENV.slackBotToken)} 和 ${envKey(INIT_ENV.slackAppToken)}`);
   }
   return fail(`--endpoint 要写 ${ENDPOINT_KINDS.join(" | ")}${kind ? ` (收到 ${kind})` : ""}`);
 };

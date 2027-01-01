@@ -8,9 +8,10 @@ import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import type { Logger } from "pino";
 import { augmentedPath } from "../shared/exec-path.js";
-import { envFor } from "../shared/home.js";
+import { ENV, envFor } from "../shared/home.js";
 
-const SENTINEL = "<<CORPS_GATE>>";
+// 哨兵只在 daemon 与它自己起的 runner 子进程之间用 (同一份代码), 不带品牌名。
+const SENTINEL = "<<TASK_GATE>>";
 
 export interface GateVerdict {
   go: boolean;
@@ -27,7 +28,7 @@ const SKIP = (error?: string): GateVerdict => ({ go: false, vars: {}, logs: [], 
 // 混在前面也不会破坏解析。
 const runner = (fileUrl: string): string => `
 import { exec } from "node:child_process";
-const ctx = JSON.parse(process.env.CORPS_GATE_CTX ?? "{}");
+const ctx = JSON.parse(process.env[${JSON.stringify(ENV.GATE_CTX)}] ?? "{}");
 const logs = [];
 const sh = (cmd, opts = {}) => new Promise((res, rej) => exec(cmd, {
   cwd: opts.cwd || ctx.task?.cwd || undefined,
@@ -89,7 +90,7 @@ export const runGate = async ({ file, task, state, timeoutSec, log }: GateInput)
       env: {
         ...process.env,
         PATH: augmentedPath(process.env.PATH),
-        ...envFor("CORPS_GATE_CTX", JSON.stringify({ nowMs: Date.now(), task, state })),
+        ...envFor(ENV.GATE_CTX, JSON.stringify({ nowMs: Date.now(), task, state })),
       },
       cwd: task.cwd || undefined,
       stdio: ["ignore", "pipe", "pipe"],

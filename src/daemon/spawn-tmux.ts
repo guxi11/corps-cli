@@ -1,6 +1,6 @@
 import { recordCodexPaneSession } from "../shared/codex.js";
 import { codexHookLaunchArgs, codexHookCommand, prepareCodexSession, codexSandboxLaunchArgs, codexSandboxMode, codexSandboxArgConflict } from "../shared/codex-hooks.js";
-import { envFor, envOf, envPair, homeDir, newEnvName } from "../shared/home.js";
+import { ENV, envFor, envOf, envPair, homeDir } from "../shared/home.js";
 // Auto-spawn helper for mirror mode.
 //
 // Goal: from a WeCom inbound, materialize a fresh `claude` process inside a
@@ -94,7 +94,7 @@ const NO_CONVERSATION_RE = /No conversation found/;
 const NOT_FOUND_RE = /exit 127\b|:\s*command not found/u;
 
 export const TMUX_TIMEOUT_MS = ((): number => {
-  const raw = Number(envOf("CORPS_TMUX_TIMEOUT_MS"));
+  const raw = Number(envOf(ENV.TMUX_TIMEOUT_MS));
   return Number.isFinite(raw) && raw >= 0 ? raw : 10_000;
 })();
 
@@ -243,18 +243,18 @@ const ANTI_UPDATE_ENV = ["-e", "DISABLE_AUTO_UPDATE=true", "-e", "DISABLE_UPDATE
 const launchEnv = (cfg: Config, backendName?: string): string[] => {
   const stateDir = expandHome(cfg.daemon.stateDir);
   const env = [
-    envPair("CORPS_MANAGED", "1"),
+    envPair(ENV.MANAGED, "1"),
     // wizard 不用 claude.ai 远程连接器 (Gmail / Drive / Docs ...): 关掉省每进程约 10~12MB、
     // 启动时的连接请求和提示里的工具名。不认该变量的后端 (codebuddy / codex) 直接忽略。
     "ENABLE_CLAUDEAI_MCP_SERVERS=false",
     // 控制面是 unix socket: hook / relay / codex-hook 都从这个变量找它。不再带旧的
     // CORPS_DAEMON_BASE / CORPS_DAEMON_URL (TCP 地址)。
-    envPair("CORPS_DAEMON_SOCK", shQuote(daemonSocketPath(cfg))),
-    envPair("CORPS_STATE_DIR", shQuote(stateDir)),
+    envPair(ENV.DAEMON_SOCK, shQuote(daemonSocketPath(cfg))),
+    envPair(ENV.STATE_DIR, shQuote(stateDir)),
     // 子进程 (relay / hook / codex-hook / 模型跑的 corps 命令) 按 home 找口令与配置: 跟 daemon 自己用同一个,
     // 否则非缺省 home 的 daemon (同机第二个部署) 起的 pane 会落回 ~/.corps, 读到别的 daemon 的东西。
-    envPair("CORPS_HOME", shQuote(homeDir())),
-    envPair("CORPS_HOOK_TIMEOUT", String(cfg.approval.hookTimeoutSec)),
+    envPair(ENV.HOME, shQuote(homeDir())),
+    envPair(ENV.HOOK_TIMEOUT, String(cfg.approval.hookTimeoutSec)),
   ];
   // tclaude 启动时会拉更新清单, 发现新版本就在 TTY 上问 "Update tclaude to x? [Y/n]",
   // 吞掉首条注入 (只认 "1" 为跳过)。只在 corps spawn 的进程里设, 不影响人手跑的那份。
@@ -331,7 +331,7 @@ const warmInflight = new Set<string>();
 // reload 后池是空的, warm session 里却可能留着上一个进程的 pane —— 第一次补位前清一次。
 let warmSwept = false;
 
-const warmEnabled = (): boolean => envOf("CORPS_WARM_SHELL") !== "0";
+const warmEnabled = (): boolean => envOf(ENV.WARM_SHELL) !== "0";
 const warmSessionOf = (cfg: Config): string => `${tmuxSessionOf(cfg)}-warm`;
 
 /** 槽键 = realpath 后的 cwd: `-c` 收的是原样字符串, 但同一个目录的两种写法该占一槽。 */
@@ -524,7 +524,7 @@ const pooledSids = new Set<string>();
 const claimedSids = new Map<string, number>();
 
 const sparePoolEnabled = (cfg: Config): boolean =>
-  envOf("CORPS_SPARE_POOL") !== "0" && cfg.wrc.sparePool.enabled;
+  envOf(ENV.SPARE_POOL) !== "0" && cfg.wrc.sparePool.enabled;
 
 export const sparePoolFencedSids = (now = Date.now()): string[] => {
   for (const [sid, at] of claimedSids) if (now - at > SPARE_FENCE_MS) claimedSids.delete(sid);
@@ -1374,8 +1374,8 @@ const spawnTmuxInner = async ({ cfg, log, resumeSessionId, sessionId: freshSessi
         // MCP 入口按 daemon.mcpTransport: relay (缺省, 只用 node 内建模块) 或全量 server.js; 两者都经 socket。
         "-c", `mcp_servers.${MCP_SERVER}.command=${JSON.stringify(process.execPath)}`,
         "-c", `mcp_servers.${MCP_SERVER}.args=${JSON.stringify([mcpEntry(cfg.daemon.mcpTransport)])}`,
-        "-c", `mcp_servers.${MCP_SERVER}.env.${newEnvName("CORPS_DAEMON_SOCK")}=${JSON.stringify(daemonSocketPath(cfg))}`,
-        "-c", `mcp_servers.${MCP_SERVER}.env.${newEnvName("CORPS_HOME")}=${JSON.stringify(homeDir())}`,
+        "-c", `mcp_servers.${MCP_SERVER}.env.${ENV.DAEMON_SOCK}=${JSON.stringify(daemonSocketPath(cfg))}`,
+        "-c", `mcp_servers.${MCP_SERVER}.env.${ENV.HOME}=${JSON.stringify(homeDir())}`,
         "-c", `mcp_servers.${MCP_SERVER}.env.TMUX_PANE=${JSON.stringify(pane)}`,
         "-c", `mcp_servers.${MCP_SERVER}.env.CODEX_THREAD_ID=${JSON.stringify(sessionId)}`,
       ] : []),
@@ -1623,12 +1623,12 @@ export const headlessLaunchPlan = (args: SpawnArgs): { ok: true; plan: HeadlessL
     ...cfg.wrc.extraArgs,
   ];
   const env: Record<string, string> = {
-    ...envFor("CORPS_MANAGED", "1"),
+    ...envFor(ENV.MANAGED, "1"),
     ENABLE_CLAUDEAI_MCP_SERVERS: "false",
-    ...envFor("CORPS_DAEMON_SOCK", daemonSocketPath(cfg)),
-    ...envFor("CORPS_STATE_DIR", stateDir),
-    ...envFor("CORPS_HOME", homeDir()),
-    ...envFor("CORPS_HOOK_TIMEOUT", String(cfg.approval.hookTimeoutSec)),
+    ...envFor(ENV.DAEMON_SOCK, daemonSocketPath(cfg)),
+    ...envFor(ENV.STATE_DIR, stateDir),
+    ...envFor(ENV.HOME, homeDir()),
+    ...envFor(ENV.HOOK_TIMEOUT, String(cfg.approval.hookTimeoutSec)),
     DISABLE_AUTOUPDATER: "1",
     ...(backend.name === "tclaude" ? { TCLAUDE_SKIP_UPDATE: "1" } : {}),
     ...(tmpOk ? { CLAUDE_CODE_TMPDIR: tmpDir } : {}),

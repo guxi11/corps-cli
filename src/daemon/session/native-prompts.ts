@@ -1,5 +1,5 @@
 import { inspectCodexHooks, trustCodexHookSet, type CodexHook } from "../../shared/codex-hooks.js";
-import { envOf } from "../../shared/home.js";
+import { ENV, envOf } from "../../shared/home.js";
 import { randomUUID } from "node:crypto";
 import type { Card, CardAction, SendResult, Transport } from "../../shared/transport.js";
 import { pickedIds } from "../../shared/transport.js";
@@ -355,7 +355,7 @@ export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps
     // `corps use cli` 同一票否决: 本地原生框是给人的, daemon 代按就等于审批没回退。
     const guard = () => maintenanceValid(a, pane, sid, gen, signal)
       && (reviewsHooks(a) || (cfg.approval.enabled && readHookMode(cfg.daemon.stateDir) === "wecom"))
-      && envOf("CORPS_PICKER_SENTINEL") !== "0";
+      && envOf(ENV.PICKER_SENTINEL) !== "0";
     if (!guard()) return;
     await withPaneInput(pane, async (live) => {
       const valid = () => guard() && live();
@@ -499,7 +499,7 @@ export const createNativePrompts = (table: SessionTable, deps: NativePromptsDeps
   };
   let pickerTicking = false;
   const pickerTick = async (): Promise<void> => {
-    if (envOf("CORPS_PICKER_SENTINEL") === "0" || pickerTicking) return;
+    if (envOf(ENV.PICKER_SENTINEL) === "0" || pickerTicking) return;
     pickerTicking = true;
     try {
       const live = [...byTarget.values()].filter((a) => a.tmuxPane && (reviewsHooks(a) || (cfg.approval.enabled && readHookMode(cfg.daemon.stateDir) !== "cli")));

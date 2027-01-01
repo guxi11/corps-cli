@@ -7,10 +7,10 @@ import { codexApprovalRequest, codexHookOutput, codexSelfCallBypass, type CodexA
 import { sleep } from "../shared/std.js";
 import { recordCodexPaneSession } from "../shared/codex.js";
 import { readHookMode } from "../shared/hook-mode.js";
-import { envOf } from "../shared/home.js";
+import { ENV, envOf } from "../shared/home.js";
 
 // 每段断连最多等多久 (reload 要恢复几百个镜像, 两三次重试不够); 只给测试缩短用。
-const OUTAGE_MS = Number(envOf("CORPS_CODEX_OUTAGE_MS")) || 60_000;
+const OUTAGE_MS = Number(envOf(ENV.CODEX_OUTAGE_MS)) || 60_000;
 
 const requestApproval = async (input: CodexApprovalInput): Promise<ApprovalReply> => {
   const { config: cfg } = loadConfig();
@@ -70,7 +70,7 @@ const main = async (): Promise<void> => {
   // ~/.codex/hooks.json), 人自己开的 codex 会话也会触发。只有 corps spawn 的
   // 进程带 CORPS_MANAGED=1。没有标记 = 回 {} (不给裁决), 交回 codex 自己的
   // 权限流程; 回 allow / ask 都会改变别人会话的行为。
-  if (envOf("CORPS_MANAGED") !== "1") {
+  if (envOf(ENV.MANAGED) !== "1") {
     try { await drainStdin(); } catch { /* payload gone */ }
     console.log("{}");
     return;

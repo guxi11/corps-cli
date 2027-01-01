@@ -10,7 +10,7 @@ import { loadConfig } from "../shared/config.js";
 import { daemonSocketPath } from "../shared/daemon-addr.js";
 import { expandHome } from "../shared/paths.js";
 import { codexHookCommand } from "../shared/codex-hooks.js";
-import { envNames, homeRef } from "../shared/home.js";
+import { envKey, envNames, homeRef } from "../shared/home.js";
 import { BRANDS } from "../shared/brand-ids.js";
 import { syncCodexHooks } from "./codex-sync.js";
 
@@ -90,7 +90,7 @@ const stripMcp = (settings: Record<string, unknown>): void => {
 // state 目录、hook 预算); 留在全机 settings 里等于给每个人的会话都塞 corps 的 env。
 // HOOK_FALLBACK 是更早版本的遗留键, 一并清掉; 各代前缀 (CORPS_ / WEZARD_) 都清。
 const ENV_STRIP_KEYS = ["DAEMON_BASE", "DAEMON_URL", "STATE_DIR", "HOOK_TIMEOUT", "HOOK_FALLBACK"]
-  .flatMap((n) => envNames(`CORPS_${n}`));
+  .flatMap((n) => envNames(envKey(n)));
 const stripEnv = (settings: Record<string, unknown>): void => {
   const env = settings.env as Record<string, unknown> | undefined;
   if (!env) return;

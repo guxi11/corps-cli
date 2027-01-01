@@ -1,6 +1,6 @@
 // 单元测试: shared/allow-rules.ts + shared/claude-permissions.ts — 运行: npx tsx tests/allow-rules.test.ts
 import assert from "node:assert";
-import { alwaysAllowRulesFor, parseRule, ruleMatchesAny, splitSegments, CORPS_MCP_BUILTIN } from "../src/shared/allow-rules.js";
+import { alwaysAllowRulesFor, parseRule, ruleMatchesAny, splitSegments, OUR_MCP_BUILTIN } from "../src/shared/allow-rules.js";
 import { ruleAllows } from "./allow-rules-helper.js";
 import { mapClaudePermissions } from "../src/shared/claude-permissions.js";
 
@@ -336,8 +336,8 @@ t("导入: 非法/空/非数组输入安全兜底", () => {
 
 // ── corps MCP 内置豁免 (判定层短路, 不依赖规则) ───────────────────────
 t("corps 工具直连内置豁免: 零规则/无关规则下都放行 (两种命名形态)", () => {
-  assert.equal(ruleAllows([], "mcp__corps__tell_peer", {}), CORPS_MCP_BUILTIN);
-  assert.equal(ruleAllows(["Read"], "mcp_corps.delegate", {}), CORPS_MCP_BUILTIN);
+  assert.equal(ruleAllows([], "mcp__corps__tell_peer", {}), OUR_MCP_BUILTIN);
+  assert.equal(ruleAllows(["Read"], "mcp_corps.delegate", {}), OUR_MCP_BUILTIN);
 });
 t("只豁免 corps 这一个 server: 撞名前缀不沾光", () => {
   assert.equal(ruleAllows(["Read"], "mcp__corps2__x", {}), undefined);
@@ -350,7 +350,7 @@ t("其它 MCP server 仍走规则, 不受 corps 豁免影响", () => {
   assert.equal(ruleAllows(["mcp__jira"], "mcp__jira__get_issue", {}), "mcp__jira");
 });
 t("server 级规则在场时直连仍记内置豁免 (默认规则只是兜底可见性)", () => {
-  assert.equal(ruleAllows(["mcp__corps"], "mcp__corps__notify", {}), CORPS_MCP_BUILTIN);
+  assert.equal(ruleAllows(["mcp__corps"], "mcp__corps__notify", {}), OUR_MCP_BUILTIN);
 });
 t("deny/ask 规则对 corps 依然优先 (ruleMatchesAny 不吃内置豁免)", () => {
   assert.equal(ruleMatchesAny(["mcp__corps__tell_peer"], "mcp__corps__tell_peer", {}), "mcp__corps__tell_peer");

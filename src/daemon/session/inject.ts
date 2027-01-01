@@ -1,6 +1,6 @@
 // 注入: tmux 贴入 / spawn --resume / 分发 + 每会话串行队列。mirror-bridge.ts 迁出的模块级代码, 逐字搬家 (docs/design/architecture-target.md §4 步 1)。
 import { agentCli } from "./cli/index.js";
-import { envFor, envOf, homeDir } from "../../shared/home.js";
+import { ENV, envFor, envOf, homeDir } from "../../shared/home.js";
 import { spawn } from "node:child_process";
 import { pasteTmuxBuffer } from "../tmux-buffer.js";
 import { basename, join, dirname } from "node:path";
@@ -103,7 +103,7 @@ const injectViaTmux = async (target: string, text: string, images: string[], log
   // 贴前基线 (readPaneInput) 与 modal 探测互相独立、都只读: 并行抓, 省掉一次串行 capture。
   // 贴图会改 pane (C-v), 基线必须在图贴完之后重读, 所以只有不贴图时才把这份交给下游。
   const preRead = images.length === 0 || cli.caps.imageInput === "path-ref" ? readPaneInput(target) : undefined;
-  if (envOf("CORPS_MODAL_GUARD") !== "0" && !bypassModalGuard) {
+  if (envOf(ENV.MODAL_GUARD) !== "0" && !bypassModalGuard) {
     const modal = await detectModalPicker(target);
     if (modal.modal) {
       log.warn({ target, title: modal.title, backendName }, "mirror inject: modal picker on pane, refusing to inject");
@@ -409,7 +409,7 @@ const injectViaTmuxText = async (target: string, text: string, log: Logger, fres
     // render. Check again before every Enter; askq text entry keeps its bypass.
     // modal 探测与「框还是贴上去那样」的核对互相独立、都只读, Enter 前这两次最后读取并行抓 (同一时刻的两张照片),
     // 一次都不省略 —— 只是不再串行排队。
-    const wantModal = envOf("CORPS_MODAL_GUARD") !== "0" && !bypassModalGuard;
+    const wantModal = envOf(ENV.MODAL_GUARD) !== "0" && !bypassModalGuard;
     const [modal, landedBox] = await Promise.all([
       wantModal ? detectModalPicker(target) : undefined,
       landedBody !== undefined && !submitted() ? readInputBox(target) : undefined,
@@ -555,11 +555,11 @@ const injectViaSpawn = async (args: InjectArgs): Promise<InjectResult> => {
       // 审批 (缺了它 hook 会当成别人的会话交回本地 CLI —— 而这里根本没有 TTY 可点)。
       env: {
         ...process.env, PATH: augmentedPath(process.env.PATH),
-        ...envFor("CORPS_MANAGED", "1"),
-        ...envFor("CORPS_DAEMON_SOCK", daemonSocketPath(cfg)),
-        ...envFor("CORPS_STATE_DIR", expandHome(cfg.daemon.stateDir)),
-        ...envFor("CORPS_HOME", homeDir()),
-        ...envFor("CORPS_HOOK_TIMEOUT", String(cfg.approval.hookTimeoutSec)),
+        ...envFor(ENV.MANAGED, "1"),
+        ...envFor(ENV.DAEMON_SOCK, daemonSocketPath(cfg)),
+        ...envFor(ENV.STATE_DIR, expandHome(cfg.daemon.stateDir)),
+        ...envFor(ENV.HOME, homeDir()),
+        ...envFor(ENV.HOOK_TIMEOUT, String(cfg.approval.hookTimeoutSec)),
         ...plan.env,
       },
       stdio: ["ignore", "ignore", "pipe"],

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { augmentedPath } from "./exec-path.js";
 import { MCP_SERVER } from "./brand-ids.js";
-import { envNames, envPair } from "./home.js";
+import { ENV, envNames, envPair } from "./home.js";
 
 export const codexSandboxMode = (disabled = false): "danger-full-access" | undefined =>
   disabled ? "danger-full-access" : undefined;
@@ -176,7 +176,7 @@ export const trustCodexHookSet = async (
 export const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
 
 export const codexHookCommand = (configPath: string, socketPath: string, entry: string): string =>
-  `env ${[envPair("CORPS_CONFIG", shellQuote(configPath)), envPair("CORPS_DAEMON_SOCK", shellQuote(socketPath))].join(" ")} ${shellQuote(process.execPath)} ${shellQuote(entry)}`;
+  `env ${[envPair(ENV.CONFIG, shellQuote(configPath)), envPair(ENV.DAEMON_SOCK, shellQuote(socketPath))].join(" ")} ${shellQuote(process.execPath)} ${shellQuote(entry)}`;
 
 /** 命令行里带着 `NAME=` (各代前缀任一)。 */
 const hasEnv = (command: string | undefined, name: string): boolean =>
@@ -186,7 +186,7 @@ const hasEnv = (command: string | undefined, name: string): boolean =>
  *  `CORPS_DAEMON_BASE=` 形态 (TCP 控制面时代写进 hooks.json / 启动行的): sync 清理与
  *  「同一个 pane 里只留一份」的禁用逻辑都靠它识别旧条目。 */
 export const isCorpsCodexHook = (command: string | undefined): boolean =>
-  Boolean(hasEnv(command, "CORPS_CONFIG") && (hasEnv(command, "CORPS_DAEMON_SOCK") || hasEnv(command, "CORPS_DAEMON_BASE")) && /\/cli\/codex-hook\.js'?$/.test(command ?? ""));
+  Boolean(hasEnv(command, ENV.CONFIG) && (hasEnv(command, ENV.DAEMON_SOCK) || hasEnv(command, ENV.DAEMON_BASE)) && /\/cli\/codex-hook\.js'?$/.test(command ?? ""));
 
 export const codexHookGroups = (command: string, timeout: number, statusMessage = "等待聊天里审批"): string =>
   `[{matcher=".*",hooks=[{type="command",command=${JSON.stringify(command)},timeout=${timeout},statusMessage=${JSON.stringify(statusMessage)}}]}]`;

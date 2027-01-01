@@ -30,7 +30,7 @@ import { loadConfig } from "../shared/config.js";
 import { roomsDirOf } from "../shared/room.js";
 import { statsDirOf } from "../shared/stats-store.js";
 import { DEFAULT_PORT_SPAN, EXIT_CONFIG, listenWithFallback, portsFileOf, writePorts } from "../shared/ports.js";
-import { envOf, homeRef } from "../shared/home.js";
+import { ENV, envOf, homeRef } from "../shared/home.js";
 import { clientSocketPath, socketFromEnv } from "../shared/daemon-addr.js";
 import { FACTS_TTL_MS, type SvrArgs, type SvrHandler, type SvrState } from "./runtime.js";
 import { openHotModule } from "./hot.js";
@@ -60,8 +60,8 @@ const buildDefaults = (): SvrArgs => {
       portSpan: s.portSpan ?? fallback.portSpan,
       stateDir: s.stateDir || fallback.stateDir,
       // 账本目录跟着同一份配置里 daemon 的 stateDir 走 (以前写死 ~/.corps/state/rooms, daemon 换了 stateDir 就读空)。
-      roomsDir: envOf("CORPS_ROOMS_DIR") || s.roomsDir || roomsDirOf(config.daemon.stateDir),
-      statsDir: envOf("CORPS_STATS_DIR") || s.statsDir || statsDirOf(config.daemon.stateDir),
+      roomsDir: envOf(ENV.ROOMS_DIR) || s.roomsDir || roomsDirOf(config.daemon.stateDir),
+      statsDir: envOf(ENV.STATS_DIR) || s.statsDir || statsDirOf(config.daemon.stateDir),
       daemonSock: clientSocketPath(config),
       tokenFile: s.tokenFile || fallback.tokenFile,
       token: s.token || undefined,
