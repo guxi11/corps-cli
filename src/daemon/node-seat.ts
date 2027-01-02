@@ -32,6 +32,9 @@ export interface HubSeatDeps {
   /** 删掉的远端 uid 的墓碑 (uid → 当初属于哪个节点): 别的节点不能再认领它 —— 认领了就能以它的身份读到原成员离座前的账本
    *  (下行按「本节点 uid 的 leave 为止」给 op), 旧行也按 uid 显示成新主人的名字。缺省 = 不记 (老行为)。 */
   tombs?: { add: (uid: string, nodeId: string) => void; nodeOf: (uid: string) => string | undefined };
+  /** 这个 uid 在中枢账本里出现过吗 (任一 room 的 everMembers / 归档索引; createKnownUid)。出现过、名册里却没有 = 被 forget 的成员:
+   *  新远端记录不许认领它 —— 否则别的主人的节点 (从下行账本行里看得到它的 uid) 拿它预登记, 就按它的 leave 读到它原先在的 room。缺省 = 不查 (老行为)。 */
+  knownUid?: (uid: string) => boolean;
   /** 退役离座后清掉这个远端成员在忙闲快照里的条目 (index.ts 的 busyBoard)。 */
   forgetBusy?: (nodeId: string, uid: string) => void;
   log: Logger;
@@ -43,14 +46,41 @@ export interface SeatableAnswer { uid: string; name: string; renamed: boolean }
 /** seat.decline 的回答载荷 (不含 type / re / idem, frameRoute 补)。 */
 export type DeclineAnswer = { ok: true; uid: string; room?: string; left: number; dropped?: true; already?: true } | { ok: false; uid: string; code: string; reason: string; retry: boolean };
 
+/** 「这个 wizard uid 在中枢账本里出现过吗」: 活 room 查 fold 出的 everMembers (RoomStore 的缓存, 不重读文件), 归档 room 查索引里的
+ *  everWizards (老索引没有就看归档时的 members) —— 不为此解档。出现过是永久事实 (everMembers 只增), 命中记进内存集合, 同一 uid 不再扫;
+ *  没命中不记 (之后可能出现)。读不了的 room (坏账本) 跳过并记日志。只在中枢给新远端记录认 uid 时调 (createHubSeat existingOf)。 */
+export const createKnownUid = (deps: {
+  ids: () => string[];
+  roomState: (id: string) => RoomState | undefined;
+  archived: () => ReadonlyMap<string, { everWizards?: string[]; members: ReadonlyArray<{ who: Who }> }>;
+  log: Logger;
+}): ((uid: string) => boolean) => {
+  const known = new Set<string>();
+  return (uid) => {
+    if (known.has(uid)) return true;
+    const key = whoKey({ kind: "wizard", id: uid });
+    const live = deps.ids().some((id) => {
+      try { return deps.roomState(id)?.everMembers.has(key) ?? false; } catch (e) {
+        deps.log.warn({ room: id, err: (e as Error).message }, "nodes: 查 uid 出现过没有时读不了这个 room, 跳过");
+        return false;
+      }
+    });
+    const hit = live || [...deps.archived().values()].some((e) => (e.everWizards ?? e.members.filter((m) => m.who.kind === "wizard").map((m) => m.who.id)).includes(uid));
+    if (hit) known.add(uid);
+    return hit;
+  };
+};
+
 export const createHubSeat = (deps: HubSeatDeps) => {
   const now = deps.now ?? Date.now;
-  /** 判定用的现有记录: 名册里的; 没有但墓碑记着属于**别的**节点 = 当作那个节点的 (judge 回 uid-taken)。同一节点认回自己的 uid 照常新建。 */
+  /** 判定用的现有记录: 名册里的; 没有但墓碑记着属于**别的**节点 = 当作那个节点的 (judge 回 uid-taken)。同一节点认回自己的 uid 照常新建。
+   *  名册和墓碑都没有、但中枢账本里出现过 (被 forget 的成员) = 当作中枢本地成员 (uid-taken)。只有新 uid 走到这一步 (已有记录的在第一行就回了)。 */
   const existingOf = (uid: string, nodeId: string): SeatExisting | undefined => {
     const w = deps.wizards.byUid(uid);
     if (w) return { ...(w.node ? { node: w.node } : {}), name: w.name };
     const was = deps.tombs?.nodeOf(uid);
-    return was && was !== nodeId ? { node: was, name: "" } : undefined;
+    if (was) return was !== nodeId ? { node: was, name: "" } : undefined;
+    return deps.knownUid?.(uid) ? { name: "" } : undefined;
   };
   /** 删远端记录一律经这里: 先立墓碑再删。 */
   const dropRemote = (w: { target: string; uid?: string; node?: string }): void => {

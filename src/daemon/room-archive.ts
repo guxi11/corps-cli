@@ -26,6 +26,9 @@ export interface ArchiveEntry {
   seq: number;
   /** 归档时的成员 (含 seen 游标), rolepage 列表与「两人再对话」找原 room 用。 */
   members: Member[];
+  /** 归档时 everMembers 里的成员 (wizard) uid: 中枢给新远端记录认 uid 时不解档就能查「这个 uid 在这里待过」(node-seat createKnownUid)。
+   *  老索引没有 = 只能看 members。 */
+  everWizards?: string[];
   /** 最后一条消息 (正文截断), rolepage 预览用。 */
   last?: MsgRow;
   /** 账本行数 (非空行)。 */
@@ -71,6 +74,7 @@ export const entryOf = (s: RoomState, o: { raw: Buffer; gzSize: number; sum: str
     ...(s.openedAt ? { openedAt: s.openedAt } : {}),
     seq: s.seq,
     members: [...s.members.values()],
+    everWizards: [...s.everMembers.values()].filter((w) => w.kind === "wizard").map((w) => w.id),
     ...(last ? { last: { ...last, text: truncate(last.text ?? "", 200) } } : {}),
     lines: countLines(o.raw),
     size: o.raw.length,
