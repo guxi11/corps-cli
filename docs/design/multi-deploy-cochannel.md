@@ -526,6 +526,39 @@ daemon 路由键去重约 123 个, MCP 实际调到的 44 条路径:
 
 **步骤**: t1 链路加密 + 来源闸 + sealed redeem + 钉住 (一条线, 改 `shared/node-link.ts`、新 `shared/link-crypto.ts`、`svr/node-link.ts`、`daemon/node-link-client.ts`、`cli/node-link.ts`、`shared/node-attach.ts`、config) · t2 §8 边界检查表 + 补测试 (与 t1 并行, 只动 tests 与各判定点的小修) · t3 文档 + CHANGELOG + 跨机 (mac 经公网地址) 实测。
 
+**落地: 边界检查表 (t2, 2027-01-02, `.WendyYoung0`, wt/multi-owner)**: 行号相对 `src/`, 为 e11e65e0 + 本次修复。新测试 `tests/node-multi-owner.test.ts` (下表「MO §n」) 用两个主人 (alice / bob) 各以自己的 `/attach` 码接节点 A / B 到同一中枢, 中枢侧真 `frameRoute` + hubSeat / feed / write / cards / busy 逐帧验越权; §9 一段是真 svr 升级口 + 假 daemon。帧在 daemon 一律先过 `keyLookup(nodeId)` (`daemon/node-attach.ts:293`), nodeId 只来自 svr 连接的握手 (`svr/node-link.ts:183`, 帧体自报的不看)。
+
+| 边界 | 守在哪 | 测试 |
+|---|---|---|
+| 主人 = 发码人: redeem 体里的 `owner` 不收 | `daemon/node-attach.ts:219` (owner = 兑换出的签发人) · `:163` | MO §1 · `node-attach` |
+| 同一把钥匙拿别人的码不改主人 | `shared/node-registry.ts:97` (`owner-mismatch` 409) | MO §1 · `node-attach` (纯) |
+| hello / seat.req / card.send 自报的 owner 不作数 | hello ack 取登记表 `daemon/node-attach.ts:305`; 远端记录 owner `daemon/node-seat.ts:79` (seat) · `:135` (预登记); card.send 按登记主人发 `daemon/node-card.ts:97` | MO §2 / §3 / §7 · `node-card` a |
+| seat.req / hello.seatable 认领别的节点的 uid | `shared/node-seat.ts:103` (judgeSeat) · `:202` (planSeatable) → `uid-taken`; 删过的 uid 有墓碑 `daemon/node-seat.ts:53` / `:56` | MO §2 / §3 / §8 · `node-seat` · `node-seatable` |
+| 入座准入: A 的主人不在的 room 不给 A 入座 | `shared/node-seat.ts:85` (seatAdmission; 单聊只许主人自己的) | MO §3 · `node-seat` |
+| 主人点名自动入座只认本人节点的成员 | `shared/node-seat.ts:232` (作者 == 登记表 owner) · owner 取未撤销登记 `daemon/node-seat.ts:164` / `daemon/index.ts:4796` | MO §4 / §8 · `node-automention` |
+| seen 只许本节点 uid、本节点在座的 room | `daemon/node-feed.ts:205` → `shared/node-replica.ts` judgeSeen (`uidNode` ≠ nodeId = `not-seated`) | MO §6 · `node-downlink` (纯) |
+| write 的 `as` 必须是本节点在该 room 入座的成员, 作者按 `as` 重写 | `daemon/node-write.ts:105` · 幂等键按 nodeId 隔开 `:92` | MO §6 · `node-uplink` |
+| seat.decline 退不了别的节点的座位 | `daemon/node-seat.ts:188` (`not-yours`) | MO §6 · `node-seat-authority` |
+| busy 帧里别的节点的 uid 丢掉 | `shared/node-busy.ts:28` (busyEntryOf) | MO §6 · `node-unknown` |
+| card.send 发登记主人的单聊; 就地回话只认本节点的点击 | `daemon/node-card.ts:97` · `:106` | MO §7 · `node-card` a |
+| 卡 id 前缀由中枢按发卡节点加, 节点伪装不了别的节点的转发卡 | `shared/node-card.ts:17` (nodeId 定长) + `hubCardOf` | MO §7 |
+| 点击闸只认该节点主人 (中枢运营者也不行) | `daemon/node-card.ts:66` (enforced, 无运营者) · `:133` | MO §7 · `node-card` b |
+| 点击只送发卡节点; card.update 只认本节点的 clickId | `daemon/node-card.ts:88` (takeFor) · `:172` | MO §7 |
+| pull 只给本节点在座的 room, seats 只列本节点 uid | `daemon/node-feed.ts:47` (uidsOf) · `:106` (plan) · 游标里不在座的 room 按本节点 uid 的 leave 为止 (classify `:81`) | MO §5 · `node-review` ① |
+| 一跳 (§8.8): 入座 / seen / write / 下行 ids 排除副本 room | `daemon/node-seat.ts:63` · `daemon/node-feed.ts:202` · `daemon/node-write.ts:106` · `daemon/index.ts:4815` (ids = localRoomIds) | `node-seat` · `node-uplink` · `node-automention` · `node-seat-authority` (副本 hubId 不符) |
+| 一跳: 下游在 pull 游标里报副本 room (**本次修复**) | `daemon/node-feed.ts:82` (classify 对副本一律 gone 空段) | MO §8b |
+| 节点之间不直连 / 中枢不转 A 的东西给 B (同 room 账本行除外) | 上面各行的 nodeId 过滤; svr 每连接一个 nodeId `svr/node-link.ts:183` / `:207` | MO §5 / §6 / §7 / §9 |
+| 限频: 握手每 (来源, id) ≤10/分、每来源不同 id ≤5/分 | `svr/node-link.ts:237` / `:238` | `node-link` |
+| 限频: unknown-node 负缓存 5 分钟 | `svr/node-link.ts:109` | `node-link` |
+| 限频: 兑换每来源失败 ≤5/分; 全局超限熔断 = 暂停 + 作废全部未用的码 + 各发码人知会 | `daemon/node-attach.ts:209` · `:223` | MO §1b · `web-auth` (纯) |
+| 限频: `/attach` 签发每人 10/小时; 只在单聊、只许 allowFrom 里的人 | `daemon/node-attach.ts:173` · `shared/node-attach.ts:13` | MO §1b · `web-auth` · `node-attach` |
+| 撤销: 握手层 ≤5s (查钥只缓存有效回答 5s) | `svr/node-link.ts:108` | `node-link` |
+| 撤销: 在线连接 ≤15s (links 快照回包点名 → 4001) | `daemon/node-attach.ts:382` · `svr/node-link.ts:158` | MO §8 (回包) / §9 (真 svr: 别的节点 hello 触发快照, A 4001, B 不断) |
+| 撤销: 之后迟到的 hello / seat.req / seat.decline / pull / seen / write / busy / card.* / detach 一律 403 不落行; svr 收 403 即 4001 | `daemon/node-attach.ts:293` · `svr/node-link.ts:189` | MO §8 · `node-revoke` ③ |
+| 撤销: 清理 (离座 + duty canceled + 删记录 + 忙闲 + 待送点击); 在途 pull 醒来只有空段 | `daemon/index.ts:617` · `daemon/node-seat.ts` revoke | MO §8 · `node-revoke` · `node-card` 撤销段 |
+
+**缺口与遗留**: 修了一处 —— 中枢 `pull` 对**游标里报的** room 不看 `isReplica` (§8.8 收紧只排除了 `ids`): 下游节点 Y 在 hello 里预登记一个恰在上游副本 room 成员表里的 uid (本部署名册里没有它, 收得下), 再在游标里报这个副本, 就被当成「离座」(上游有它的 leave = 给到那条为止) 或「在座」(副本已归档、快照里它在座 = 给全量), 拿到上游中枢的账本; 修复后副本一律 gone 空段。遗留 (不改): A.4 的「入座 uid 只查名册」—— 别的主人的节点拿一个已被遗忘 (不是 revoke / retired 删的, 没有墓碑) 的中枢本地成员 uid 预登记, 能按它的 leave 读到那些 room 离座前的账本; 靠 48 位随机 uid 难猜, 收紧要在入座 / 预登记时查各 room 的 `everMembers`。
+
 ### 附录 A: 链路协议 v1
 
 > 2026-12-31 步骤 0 契约 (`.DavidHill0`)。本轮 (步骤 0–3) 只实现 `hello` / `ack` / `error` / `seat.req` / `seat.res` / `rename` / `ping` (步骤 2 另加 `detach`); `rows` / `seen` / `write` 只占名, 字段在步骤 4–5 定稿时补进本附录。头名走 `shared/brand-ids.ts` 的 `header()` (写侧只发 `x-corps-*`), 本附录写的是现行名。

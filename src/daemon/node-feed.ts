@@ -75,8 +75,11 @@ export const createHubFeed = (deps: HubFeedDeps) => {
   /** 游标里报了、此刻不在座的 room 归哪类 (附录 A.6):
    *  - 归档快照里本节点还在座 = 当在座 (照常解出来给);
    *  - 账本里有本节点 uid 的 leave op (离座) = 给到那条 leave 为止再 gone;
-   *  - 其余 (没有这个 room / 从没入座 / 远端记录已删 / 归档了且不在座) = gone 空段, 一个 op 都不给 —— pull 不是读任意 room 的口子。 */
+   *  - 其余 (没有这个 room / 从没入座 / 远端记录已删 / 归档了且不在座) = gone 空段, 一个 op 都不给 —— pull 不是读任意 room 的口子。
+   *  本部署作为节点拿到的副本一律 gone 空段 (一跳, §8.8): 副本的成员表 / leave 是上游中枢的, 下游节点预登记一个恰在里面的 uid
+   *  (本部署名册里没有它, 收得下) 就会被当成在座 / 离座, 拿到上游账本。 */
   const classify = (room: string, uids: ReadonlySet<string>): { seated: true } | { seated: false; upTo: number; at?: RoomState } => {
+    if (deps.isReplica?.(room)) return { seated: false, upTo: 0 };
     const arc = deps.archived?.(room);
     if (arc) return hasMember(arc.state, uids) ? { seated: true } : { seated: false, upTo: 0 };
     const s = stateOf(room);
