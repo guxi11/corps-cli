@@ -607,6 +607,8 @@ export const createBriefPresenter = (deps: BriefDeps) => {
     const turnId = b.briefTurnId;
     if (!turnId) return;
     const now = Date.now();
+    // 步骤时刻取 transcript 行自己的 (见 RenderItem 的 ts): 与账本行同一时间轴, 写下气泡的调用才排在气泡之前。
+    const at = "ts" in item && typeof item.ts === "number" ? item.ts : now;
     if (item.kind === "tool_use") {
       markBriefTool(a);
       updateBriefToolProgress(a, cotToolLabel(item.calls));
@@ -626,18 +628,18 @@ export const createBriefPresenter = (deps: BriefDeps) => {
           toolUseId: c.toolUseId,
           toolName: c.name,
           toolInput: c.input,
-          ts: now,
+          ts: at,
         });
       }
       return;
     }
     if (item.kind === "tool_result") {
       markBriefTool(a);
-      recordTurnItem(turnId, { t: "tool_result", toolUseId: item.toolUseId, body: item.full, ts: now });
+      recordTurnItem(turnId, { t: "tool_result", toolUseId: item.toolUseId, body: item.full, ts: at });
       return;
     }
     if (item.kind === "text") {
-      recordTurnItem(turnId, { t: "text", body: item.body, ts: now, final: item.final === true });
+      recordTurnItem(turnId, { t: "text", body: item.body, ts: at, final: item.final === true });
       b.briefLastText = item.body;
       if (item.final === false) markBriefTool(a);
       if (item.final === true) concludeBriefTurn(a, item.body);

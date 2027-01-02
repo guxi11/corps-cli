@@ -441,7 +441,10 @@ const DETAIL_RESULT_MAX = 64 * 1024;
 // items render as plain body lines; the full input/result is carried out
 // of band on the item so the caller can register them for click-to-detail.
 export type RenderItem =
-  | { kind: "text"; body: string; final?: boolean }
+  // text / tool_use / tool_result 的 `ts` = transcript 行自带的落盘时刻 (CLI 写下它的那一刻), 读不出就没有。
+  // turn store 按它记步骤时刻: tail 读到一行总比 CLI 写下它晚 (轮询 + 批量), 拿读到的时刻记,
+  // 写下气泡的那次 chat_reply 就晚于账本行本身, 过程块于是排到它写下的气泡下面。
+  | { kind: "text"; body: string; final?: boolean; ts?: number }
   // 只驱动 brief 气泡的 CoT 进度行 —— 正文/standalone/detail 所有通道都不收它。
   | { kind: "thinking"; body: string }
   // CLI-side user line (not a WeCom inject). Marks a turn boundary that did
@@ -481,8 +484,9 @@ export type RenderItem =
       // calls.length === 1 是普通工具调用; > 1 是同一 assistant 行里连续相同
       // tool name 的批量调用 (e.g. 并行 3 个 Bash) 聚合后的结果。
       calls: Array<{ toolUseId: string; name: string; input: unknown }>;
+      ts?: number;
     }
-  | { kind: "tool_result"; body: string; toolUseId: string; full: string }
+  | { kind: "tool_result"; body: string; toolUseId: string; full: string; ts?: number }
   // Assistant turn ended. Emitted AFTER any text/tool_use items from the same
   // line so onItem can finalize the bubble once the content has been appended.
   // Pure signal — no body to render.
@@ -639,6 +643,8 @@ const renderLine = (raw: string, deps: TailDeps): RenderItem[] => {
   }
 
   const out: RenderItem[] = [];
+  const at = lineTs(line);
+  const stamp = at === undefined ? {} : { ts: at };
 
   if (line.type === "user") {
     const c = line.message?.content;
@@ -710,7 +716,7 @@ const renderLine = (raw: string, deps: TailDeps): RenderItem[] => {
         const lost = toolUseId && deps.includeTools && !knowsToolUse(toolUseId) ? recoverToolUse(toolUseId, deps) : undefined;
         if (lost) {
           recordTool({ id: lost.toolUseId, toolName: lost.name, toolInput: lost.input, sessionId: deps.sessionId, target: deps.target });
-          out.push({ kind: "tool_use", calls: [lost], body: renderToolUseGroupBody([lost], deps) });
+          out.push({ kind: "tool_use", calls: [lost], body: renderToolUseGroupBody([lost], deps), ...stamp });
         }
         // 始终把完整 result 落 detail 库 + 作为 tool_result item 发出 — 与
         // includeToolResults(气泡推送开关)彻底解耦: 关掉气泡时 detail 页与 brief
@@ -724,6 +730,7 @@ const renderLine = (raw: string, deps: TailDeps): RenderItem[] => {
           toolUseId,
           full,
           body: url ? `[↩ ${compact}](${url})` : `↩ ${compact}`,
+          ...stamp,
         });
       }
     }
@@ -773,6 +780,7 @@ const renderLine = (raw: string, deps: TailDeps): RenderItem[] => {
         kind: "tool_use",
         calls,
         body: renderToolUseGroupBody(calls, deps),
+        ...stamp,
       });
     };
     for (const b of blocks) {
@@ -780,7 +788,7 @@ const renderLine = (raw: string, deps: TailDeps): RenderItem[] => {
         flushPending();
         const t = b.text.trim();
         // CLI 自己的自动重试提示不是模型发言: 重试成功时它是噪声, 失败时 CLI 会再写一句真失败。
-        if (t && !isCliRetryNotice(t) && !deps.isOwnAssistantSend?.(t)) out.push({ kind: "text", body: t, final: textFinal });
+        if (t && !isCliRetryNotice(t) && !deps.isOwnAssistantSend?.(t)) out.push({ kind: "text", body: t, final: textFinal, ...stamp });
       } else if (b?.type === "tool_use" && deps.includeTools) {
         const name = b.name ?? "tool";
         const toolUseId = b.id ?? "";
