@@ -440,7 +440,7 @@ try {
   });
   await new Promise<void>((r) => fakeDaemon.listen(sock, () => r()));
   const bag = new Map<string, unknown>();
-  const gen = createNodeLink({ log, bag, daemonSock: sock, allowRemote: () => false, allowFrom: () => [], daemonToken: () => "tok" });
+  const gen = createNodeLink({ log, bag, daemonSock: sock, isPublic: () => false, allowFrom: () => [], daemonToken: () => "tok" });
   const svr: Server = createServer((_q, res) => { res.statusCode = 404; res.end(); });
   svr.on("upgrade", (req, s, head) => gen.upgrade(req, s, head));
   await new Promise<void>((r) => svr.listen(0, "127.0.0.1", () => r()));
@@ -452,7 +452,7 @@ try {
     ws.on("message", (d) => got.push(JSON.parse(d.toString()) as Record<string, unknown>));
     ws.on("close", (c) => { code = c; });
     ws.on("error", () => undefined);
-    await new Promise<void>((r, j) => { ws.on("open", () => r()); ws.on("unexpected-response", () => j(new Error("拒连"))); });
+    await new Promise<void>((r, j) => { ws.on("open", () => r()); ws.on("unexpected-response", () => j(new Error("拒连"))); ws.on("close", (c) => j(new Error(`升级前断开 (${c})`))); });
     return { ws, closed: () => code, got };
   };
   try {
