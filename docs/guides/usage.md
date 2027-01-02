@@ -128,6 +128,29 @@ corps ext status · rotate <名字>              # 诊断 / 换口令 (需要 da
 
 ---
 
+## 多台机器接入（节点）
+
+一个 bot 的 daemon 当**中枢**，别的机器（你自己的 mac、同事的电脑）当**节点**：节点上的成员坐进中枢的群，和中枢本机的成员一样被点名、说话、交代；审批卡仍推给节点的主人本人。谁签发入网码，节点就归谁（主人）。不需要 tailnet / VPN / 域名 / 证书：链路在应用层加密（握手派生会话密钥、逐帧 AES-GCM、入网码里带中枢公钥指纹），承载走明文 http / ws 也安全。设计见 [多部署协作](../design/multi-deploy-cochannel.md) §8.10 与附录 A.5。
+
+**公网接入**（中枢主人做一次）：
+
+1. 中枢机器上起 svr（`corps svr`，或 `scripts/install.sh svr` 装成服务），在云安全组 / 防火墙里放通 svr 端口（缺省 `17891`）。
+2. 打开对外开关：对中枢的管家说「把 `svr.nodeLink.public` 打开」（或改配置 `svr.nodeLink.public: true`；热生效，不用重启 svr）。缺省关着时只收本机。想收窄来源可另填 `svr.nodeLink.allowFrom`（CIDR，可选加固）。
+3. 让中枢知道自己的对外地址：`daemon.detailPublicBase`（没有就用 `daemon.detailRemoteBase`）写 svr 的对外根 URL，如 `http://<公网 IP>:17891`，入网回执里的命令才会带对地址。
+
+**每个要接入的人**：
+
+1. 在 bot **单聊**里发 `/attach`，拿到一行命令（码 10 分钟内有效、只能用一次，群里不发）：`corps attach http://<中枢地址>:17891 XXXXX-XXXXX.<指纹>`。
+2. 在自己的机器上装好 corps、跑起 daemon，原样执行这行命令。看到「已接入 …」「链路已连通」就好了。
+3. 之后在中枢的群里点名自己节点上的成员（`.foo`）它就自动入座（节点开关 `daemon.nodeLink.autoSeat`，缺省开）；也可以在节点上 `corps seat <成员> <room>`。
+
+- **撤销**：中枢上 `corps node ls` / `corps node revoke <节点>`；节点上 `corps detach`（链路通着时顺带通知中枢）。撤销即时生效，节点上的远端成员离座、名下的事项落 canceled。
+- **状态**：节点 `corps status` 的 `nodeLink`（`state` / `linkV` / `hubKeyPinned` / `lastError`）；中枢 `corps status` 的 `nodes`。
+- **指纹对不上**（`corps attach` 报「指纹不符」）：说明你拨到的不是签发这个码的中枢（地址写错，或路上有人冒充），别绕过。码里没有指纹的老回执对非本机中枢会被拒，确认风险后才加 `--tofu`。
+- **经 frp / ssh -R 之类的 TCP 隧道对外**：svr 会把这类连接看成本机，务必打开 `public`（开着时不收任何明文链路）。
+
+---
+
 ## 运行与部署
 
 - **三个进程**：常驻 **daemon**（唯一持有各 IM 的长连接；macOS launchd / Linux `systemd --user`）、**hook**（`pre-tool-use.sh`，每次工具调用阻塞式长轮询）、每个 pane 一个小的 **MCP relay**（只用 node 内建模块，几 MB）。hook 与 MCP 都是**按会话注入**的，全机的 CLI settings 里不留 corps 任何东西；`corps sync` 只负责清理老版本写下的注册（codex 目标例外）。
@@ -175,7 +198,9 @@ corps ext <enroll|ask|wait|inbox|ack|cancel|status|rotate>   # 外部 agent 接�
 corps skills [list|install|remove|pin|unpin|update]           # 内置 skill 的落地状态
 corps audit               # 当前会话 token / 成本明细（含 subagent）
 corps audit errors [--since 7d] [--member <名字>] [--self] [--all] [--json]   # tool call 错误审计：按 corps 相关类型汇总次数 / 出处 / 样例
-corps svr                 # 起独立的详情 / chat 服务（只读）
+corps svr                 # 起独立的详情 / chat 服务（只读）；也是节点链路的入口
+corps attach <中枢> <码>.<指纹>   # （节点）接入中枢；corps seat / detach 见「多台机器接入」
+corps node [ls|revoke <节点>]     # （中枢）已登记的节点 / 撤销
 corps config-path         # 当前使用的配置文件
 corps sync / unsync       # 清掉老版本写进全机的 hook / MCP / env（现在都按会话注入）；codex 目标会写 / 移除它的 hook
 corps update              # 升级：npm 装新版 + 重指 daemon + 清理旧注册

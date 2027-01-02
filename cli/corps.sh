@@ -97,9 +97,9 @@ corps <subcommand>
                        不属于活跃 plan、球不在人手里; 默认跳过正忙 (含停审批卡) 的 holder
   node ls              (中枢) 已登记的节点: nodeId / label / 主人 / 接入时间 / 是否撤销 (<stateDir>/nodes.json)
   node revoke <nodeId|label>   (中枢) 撤销一个节点: 之后它的握手一律被拒 (同一把钥匙不能再接入)
-  attach <中枢 URL> <码> [--label x]   (节点) 用中枢 /attach 给的码接入: 钥匙 <stateDir>/node-key, 链接 node-link.json
-  detach               (节点) 撤本地链接与钥匙, 链路通着时先通知中枢撤销本节点 (明文 v1, 跨机前要 TLS)
-  seat <成员> <room>    (节点) 把本机自由成员请进中枢的 room (中枢撞名退 -N, 本地照改; 远端成员暂不能收发消息)
+  attach <中枢 URL> <码>.<指纹> [--label x] [--tofu]   (节点) 用中枢 /attach 给的码接入 (核中枢指纹、加密兑换、钉中枢钥; 链路 v2 加密): 钥匙 <stateDir>/node-key, 链接 node-link.json
+  detach               (节点) 撤本地链接与钥匙, 链路通着时先通知中枢撤销本节点
+  seat <成员> <room>    (节点) 把本机自由成员请进中枢的 room (中枢撞名退 -N, 本地照改); 开着 daemon.nodeLink.autoSeat 时主人在群里点名即自动入座
   svr [args...]        run standalone detail relay (deploy on a host chat + cli both reach)
   logs [-f]            tail daemon log
   config-path            show resolved config path
