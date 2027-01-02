@@ -5,7 +5,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  COLD_WAKE_CTX, coldWakeFact, dispatchAdvisory, heldByUid, isColdWake, linkedWorktreeOf, overlapsOf, parseStatusZ, parseWorktreeList, type WorkSpot,
+  COLD_WAKE_CTX, coldAdviseMin, coldWakeFact, coldWakeVerdict, dispatchAdvisory, heldByUid, isColdWake, linkedWorktreeOf, overlapsOf, parseStatusZ, parseWorktreeList, type WorkSpot,
 } from "../src/shared/dispatch-advisory.js";
 import { createWorktreeProbe, within } from "../src/daemon/worktree-probe.js";
 import { H, W, room, say, uid } from "./room-fixture.js";
@@ -115,19 +115,19 @@ const spot = (name: string, tree: string, files: string[]): WorkSpot => ({ name,
   const H_ = 3_600_000;
   // 实录: 空闲 6.6h、TTL 1h、ctx 236518 的成员被 chat_ask 叫醒, 那一轮 cache_creation=236518。
   const frank = { name: "FrankHill0", held: [], wake: { ctx: 236_518, idleMs: 6.6 * H_, ttlMs: H_ } };
-  assert.equal(COLD_WAKE_CTX, 200_000);
+  assert.equal(COLD_WAKE_CTX, 100_000);
   const text = dispatchAdvisory([frank], [], COLD_WAKE_CTX)!;
   assert.match(text, /^\.FrankHill0 缓存冷 \(空闲 6\.6h, TTL 1h\) · ctx 237k, 唤醒要整段重写 ~237k 缓存; 下次派前先掂量: /);
-  assert.match(text, /白板 `spawn` 接着做, 先 `room_read\(\{query\}\)` 搜它留下的记录/, "替代建议 = 白板 spawn + 搜记录");
-  assert.match(text, /`from` 它同样要冷重写/, "fork 冷源不省, 要说清");
+  assert.match(text, /白板 `spawn` 新成员接着做, 先 `room_read\(\{query\}\)` 搜它留下的记录/, "替代建议 = 白板 spawn + 搜记录");
+  assert.match(text, /fork 冷源同样要重写/, "fork 冷源不省, 要说清");
   console.log("示例冷唤醒 advisory: " + text);
 
   assert.equal(dispatchAdvisory([frank], [], 0), undefined, "门槛 0 = 关");
   assert.equal(dispatchAdvisory([{ ...frank, wake: { ...frank.wake, idleMs: 30 * 60_000 } }], [], COLD_WAKE_CTX), undefined, "缓存还热 = 不提");
-  assert.equal(dispatchAdvisory([{ ...frank, wake: { ...frank.wake, ctx: 150_000 } }], [], COLD_WAKE_CTX), undefined, "ctx 不到门槛 = 不提");
+  assert.equal(dispatchAdvisory([{ ...frank, wake: { ...frank.wake, ctx: 90_000 } }], [], COLD_WAKE_CTX), undefined, "ctx 不到门槛 = 不提");
   assert.equal(dispatchAdvisory([{ ...frank, wake: undefined }], [], COLD_WAKE_CTX), undefined, "没有 transcript 事实 = 不判冷");
-  assert.equal(isColdWake({ ctx: 200_000, idleMs: H_ + 1, ttlMs: H_ }, 200_000), true, "恰好到门槛算");
-  assert.equal(isColdWake({ ctx: 200_000, idleMs: H_, ttlMs: H_ }, 200_000), false, "恰好 TTL 不算冷 (与 wakeCostOf 同口径: 超过才冷)");
+  assert.equal(isColdWake({ ctx: 100_000, idleMs: H_ + 1, ttlMs: H_ }, COLD_WAKE_CTX), true, "恰好到门槛算");
+  assert.equal(isColdWake({ ctx: 100_000, idleMs: H_, ttlMs: H_ }, COLD_WAKE_CTX), false, "恰好 TTL 不算冷 (与 wakeCostOf 同口径: 超过才冷)");
   assert.match(coldWakeFact({ ...frank, wake: { ...frank.wake, idleMs: 90 * 60_000, ttlMs: 5 * 60_000 } }, COLD_WAKE_CTX)!, /空闲 1\.5h, TTL 5 分钟/);
 
   // 与手上未交代 / worktree 并列: 冷唤醒排在最前 (最贵的一条先说)。
@@ -135,12 +135,47 @@ const spot = (name: string, tree: string, files: string[]): WorkSpot => ({ name,
   assert.ok(both.indexOf("缓存冷") < both.indexOf("手上还有 1 件"), both);
 }
 
-// ── 配置: rooms.coldWake 缺省 = 200k 门槛 + 只提示 (默认不拦) ──
+// ── 冷唤醒门 (coldWakeVerdict): 缺省 confirm 挡 · force 放行 · 缓存热 / 不到门槛 / 关 放行 ──
+{
+  const H_ = 3_600_000;
+  const frank = { name: "FrankHill0", held: [], wake: { ctx: 236_518, idleMs: 6.6 * H_, ttlMs: H_ } };
+  const warm = { name: "Warm", held: [], wake: { ctx: 400_000, idleMs: 10 * 60_000, ttlMs: H_ } };
+  const small = { name: "Small", held: [], wake: { ctx: 40_000, idleMs: 9 * H_, ttlMs: H_ } };
+  const defaults = ConfigSchema.parse({}).rooms.coldWake;
+
+  const r = coldWakeVerdict([frank], defaults, false)!;
+  assert.ok(r, "缺省配置 (confirm / 100k) 就挡");
+  assert.match(r, /^未派出 \(没落行, 没唤醒对方\): \.FrankHill0 缓存冷 \(空闲 6\.6h, TTL 1h\) · ctx 237k, 唤醒要整段重写 ~237k 缓存。/, "事实: ctx / 空闲 / 估算重写量");
+  assert.match(r, /替代做法: 不是非它那段上下文不可, 就白板 `spawn` 新成员接着做, 先 `room_read\(\{query\}\)` 搜它留下的记录/, "替代做法");
+  assert.match(r, /`from` 它/, "必要时 from, 并说清冷源 fork 不省");
+  assert.match(r, /加上参数 `force: true` 再发一次 \(工具表里没列 force 也照写/, "确认参数写在理由里 —— 老客户端只看得到这句");
+  console.log("示例拒派理由: " + r);
+  assert.equal(coldWakeVerdict([frank], undefined, false), r, "没有配置段 = 同缺省");
+
+  assert.equal(coldWakeVerdict([frank], defaults, true), undefined, "force 放行");
+  assert.equal(coldWakeVerdict([warm], defaults, false), undefined, "缓存热 (TTL 内) 不挡, ctx 再大也不挡");
+  assert.equal(coldWakeVerdict([small], defaults, false), undefined, "冷但 ctx 不到门槛不挡");
+  assert.equal(coldWakeVerdict([{ name: "NoTranscript", held: [] }], defaults, false), undefined, "没有本机 transcript 事实 (远端 / 没跑过) 不判");
+  assert.equal(coldWakeVerdict([frank], { ...defaults, ctxMin: 0 }, false), undefined, "ctxMin 0 = 关");
+  assert.equal(coldWakeVerdict([frank], { ...defaults, ctxMin: 300_000 }, false), undefined, "门槛现读配置: 调高就放行");
+  assert.ok(coldWakeVerdict([small], { ...defaults, ctxMin: 30_000 }, false), "门槛现读配置: 调低就挡");
+  assert.equal(coldWakeVerdict([frank], { ...defaults, mode: "advise" }, false), undefined, "advise 模式不挡");
+
+  const two = coldWakeVerdict([warm, frank, small, { ...frank, name: "Other" }], defaults, false)!;
+  assert.ok(two.includes(".FrankHill0 缓存冷") && two.includes(".Other 缓存冷") && !two.includes(".Warm") && !two.includes(".Small"), "多收件人: 只列命中的, 一个命中整条不派");
+
+  // advisory 里的冷唤醒行只在 advise 模式出现 (confirm 要么挡了、要么带 force 确认过)。
+  assert.equal(coldAdviseMin(defaults), 0);
+  assert.equal(coldAdviseMin({ mode: "advise", ctxMin: 150_000 }), 150_000);
+  assert.equal(coldAdviseMin({ mode: "advise" }), COLD_WAKE_CTX);
+}
+
+// ── 配置: rooms.coldWake 缺省 = 100k 门槛 + confirm (默认就挡) ──
 {
   const c = ConfigSchema.parse({});
-  assert.deepEqual(c.rooms.coldWake, { ctxMin: COLD_WAKE_CTX, mode: "advise" });
-  assert.equal(ConfigSchema.parse({ rooms: { coldWake: { mode: "confirm", ctxMin: 0 } } }).rooms.coldWake.mode, "confirm");
-  assert.throws(() => ConfigSchema.parse({ rooms: { coldWake: { mode: "block" } } }), "只认 advise / confirm");
+  assert.deepEqual(c.rooms.coldWake, { ctxMin: COLD_WAKE_CTX, mode: "confirm" });
+  assert.equal(ConfigSchema.parse({ rooms: { coldWake: { mode: "advise", ctxMin: 0 } } }).rooms.coldWake.mode, "advise");
+  assert.throws(() => ConfigSchema.parse({ rooms: { coldWake: { mode: "block" } } }), "只认 confirm / advise");
 }
 
 console.log("dispatch-advisory ok");

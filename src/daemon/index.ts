@@ -108,7 +108,7 @@ import { openSilentPlaceholder, type Card, type CardAction, type InboundSink, ty
 import { resolveInboundRoom } from "./inbound-room.js";
 import { evidenceProbeIn } from "./evidence-probe.js";
 import { createWorktreeProbe, within } from "./worktree-probe.js";
-import { COLD_WAKE_ALT, COLD_WAKE_CTX, coldWakeFact, dispatchAdvisory, heldByUid, type WakeFacts, type WorkSpot } from "../shared/dispatch-advisory.js";
+import { coldAdviseMin, coldWakeVerdict, dispatchAdvisory, heldByUid, type WakeFacts, type WorkSpot } from "../shared/dispatch-advisory.js";
 import { evidenceRefusal, verifyEvidence, type EvidenceMode } from "../shared/evidence.js";
 import { makeCardHandler, makeAskHandler, makeAskActionHandler } from "./ask.js";
 import { drainForReload, getPending, listPending } from "./pending.js";
@@ -2693,6 +2693,21 @@ const main = async (): Promise<void> => {
       const touch = i?.jsonlPath ? touchOf(i.jsonlPath) : 0;
       return i && touch ? { ctx: i.contextTokens, idleMs: now - touch, ttlMs: ttlOf(i.jsonlPath) } : undefined;
     };
+    /** 冷唤醒门 (rooms.coldWake, 每次现读): uids = 这次派活要唤醒的现有成员 (调用方自己与人已去掉)。回各自落行前的
+     *  缓存事实 (advise 模式给 advisory 用); 判决在 coldWakeVerdict (纯): confirm 模式下有人命中且没带 force = refusal (409 理由)。
+     *  所有「派活唤醒现有成员」的入口都过它; 人说话唤醒成员走 inbound, 不过这道门。 */
+    const coldWakeGate = (uids: readonly string[], force: boolean): { wakes: Map<string, WakeFacts>; refusal?: string } => {
+      const now = Date.now();
+      const facts = uids.map((u) => [u, wakeFactsOf(u, now)] as const);
+      const refusal = coldWakeVerdict(facts.map(([u, w]) => ({ name: wizards.byUid(u)?.name ?? u, held: [], ...(w ? { wake: w } : {}) })), cfg.rooms?.coldWake, force);
+      return { wakes: new Map(facts.flatMap(([u, w]) => (w ? [[u, w] as const] : []))), ...(refusal ? { refusal } : {}) };
+    };
+    /** 门挡住了就回 409 并返回 true (调用方 return)。 */
+    const refuseColdWake = (res: import("node:http").ServerResponse, gate: { refusal?: string }): boolean => {
+      if (!gate.refusal) return false;
+      json(res, 409, { ok: false, code: "cold-wake", reason: gate.refusal });
+      return true;
+    };
     /** targets = 被派成员 uid; countHeld=false (spawn: 新成员手上只有出生那件) 只看 worktree; exclude = 调用方自己;
      *  wake = 各 target 落行前取的缓存事实 (chat_ask 才给), coldCtxMin = 冷唤醒门槛 (0 = 不提)。 */
     const startAdvisory = (targets: readonly string[], opts: { countHeld: boolean; exclude: string; wake?: ReadonlyMap<string, WakeFacts>; coldCtxMin?: number }): Promise<string | undefined> => {
@@ -2905,6 +2920,8 @@ const main = async (): Promise<void> => {
         const toRef = b.to?.length ? whosOf(b.to) : undefined;
         if (toRef?.error) { json(res, 400, { ok: false, reason: toRef.error }); return; }
         if (toRef?.who && toRef.who.length > 1) { json(res, 400, { ok: false, reason: "amend 的 to 只能改派给一个成员" }); return; }
+        // 改派给另一个成员 = 唤醒它去读全文, 同一道冷唤醒门。
+        if (refuseColdWake(res, coldWakeGate((toRef?.who ?? []).filter((w) => w.kind === "wizard" && w.id !== me.id).map((w) => w.id), b.force === true))) return;
         const afterRefs = b.after ? expandMsgRefs(self, idList(b.after)) : undefined;
         if (afterRefs?.error) { json(res, 400, { ok: false, reason: afterRefs.error }); return; }
         const v = hub.amend(room, { by: me, msg: id,
@@ -2933,15 +2950,9 @@ const main = async (): Promise<void> => {
         if (!rv.ok) { json(res, rv.status, { ok: false, reason: rv.reason }); return; }
         redoOf = rid;
       }
-      // 冷唤醒成本 (rooms.coldWake): 事实在落行 / 建 room 之前取 —— confirm 模式拒派时不留半截产物。
-      const askees = to.who.filter((w) => w.kind === "wizard" && w.id !== me.id).map((w) => w.id);
-      const coldMin = cfg.rooms?.coldWake?.ctxMin ?? COLD_WAKE_CTX;
-      const askNow = Date.now();
-      const wakes = new Map(askees.flatMap((u) => ((f) => (f ? [[u, f] as const] : []))(wakeFactsOf(u, askNow))));
-      if (cfg.rooms?.coldWake?.mode === "confirm" && b.force !== true) {
-        const cold = askees.flatMap((u) => coldWakeFact({ name: wizards.byUid(u)?.name ?? u, held: [], wake: wakes.get(u) }, coldMin) ?? []);
-        if (cold.length) { json(res, 409, { ok: false, code: "cold-wake", reason: "未派出: " + cold.join("; ") + "。" + COLD_WAKE_ALT + "; 真依赖它的上下文就带 `force:true` 重发" }); return; }
-      }
+      // 冷唤醒门 (rooms.coldWake): 事实在落行 / 建 room 之前取 —— 拒派时不留半截产物, 对方也不被叫醒。
+      const cold = coldWakeGate(to.who.filter((w) => w.kind === "wizard" && w.id !== me.id).map((w) => w.id), b.force === true);
+      if (refuseColdWake(res, cold)) return;
       const target = roomTargetOf(me, to.who, b.room, { autoAdhoc: { interrupt: !!b.interrupt } });
       if (target.error || !target.room) { json(res, target.status ?? 400, { ok: false, reason: target.error ?? target.reason }); return; }
       if (refuseReception(res, "POST /room/ask", self, { rooms: [target.room] })) return;
@@ -2953,7 +2964,7 @@ const main = async (): Promise<void> => {
       if (!fwd) return;
       // for 缺省 = 本轮唤醒它的那一条欠账 (血缘; 逾期计时靠它把子件的活动算进来)。显式给的已关账 → 同样回落;
       // 多候选歧义已在上面 resolveForEx 处拒派。此变量为上方解构结果。
-      const advising = startAdvisory(to.who.filter((w) => w.kind === "wizard").map((w) => w.id), { countHeld: true, exclude: me.id, wake: wakes, coldCtxMin: coldMin });
+      const advising = startAdvisory(to.who.filter((w) => w.kind === "wizard").map((w) => w.id), { countHeld: true, exclude: me.id, wake: cold.wakes, coldCtxMin: coldAdviseMin(cfg.rooms?.coldWake) });
       const v = hub.append(target.room, { author: me, kind: b.kind === "task" ? "task" : "ask", text, origin: "tool", to: to.who,
         ...(after.length ? { after } : {}), ...(forOf ? { for: forOf } : {}), ...(redoOf ? { redo: redoOf } : {}),
         ...(fwd.ids.length ? { forward: fwd.ids } : {}), ...(b.interrupt ? { interrupt: true } : {}) });
@@ -2974,13 +2985,15 @@ const main = async (): Promise<void> => {
       if (READ_ROOM_FAIL(res, self)) return;
       const me = roomSelfOf(self);
       if (!me) { json(res, 400, { ok: false, reason: "caller 不在名册上, 没有 uid" }); return; }
-      const b = body as { room?: string; for?: string; steps?: Array<{ key?: string; text?: string; after?: string[]; to?: string | string[]; kind?: string }>; requestId?: string };
+      const b = body as { room?: string; for?: string; steps?: Array<{ key?: string; text?: string; after?: string[]; to?: string | string[]; kind?: string }>; requestId?: string; force?: boolean };
       const steps = Array.isArray(b.steps) ? b.steps : [];
       const plan = planStepsOf(steps);
       if (!plan.ok) { json(res, 400, { ok: false, reason: plan.reason }); return; }
       const tos = steps.map((st) => (st.to === undefined || (Array.isArray(st.to) && !st.to.length) ? undefined : whosOf(Array.isArray(st.to) ? st.to : [st.to])));
       const badTo = tos.find((t) => t?.error);
       if (badTo?.error) { json(res, 400, { ok: false, reason: badTo.error }); return; }
+      // 指派给别人的步骤 = 唤醒现有成员, 同一道冷唤醒门 (一个步骤被挡, 整个 plan 都不落)。
+      if (refuseColdWake(res, coldWakeGate([...new Set(tos.flatMap((t) => t?.who ?? []).filter((w) => w.kind === "wizard" && w.id !== me.id).map((w) => w.id))], b.force === true))) return;
       const { for: forOf, note: forNote, error: forError } = hub.resolveForEx(me.id, b.for);
       if (forError) { json(res, 409, { ok: false, reason: forError }); return; }
       const target = roomTargetOf(me, [me], b.room);
@@ -5884,6 +5897,8 @@ const main = async (): Promise<void> => {
         const name = to || (d.kind === "existing" && d.row ? d.row.address || d.row.name : "");
         const r = resolvePeer(self, name);
         if (!r.ok) { json(res, r.status, { ok: false, reason: r.reason, ...(r.candidates?.length ? { candidates: r.candidates } : {}) }); return; }
+        // 旧 delegate 入口 (别名期): 点名 / 自动选中的现有成员同样过冷唤醒门; force 本来就是这里的「越过冷门控」。
+        if (refuseColdWake(res, coldWakeGate(((u) => (u && u !== mePre?.id ? [u] : []))(wizards.get(r.target)?.uid), force))) return;
         const t = await deliverTask(name);
         if (lead && t.status === 200) wizards.upsert(r.target, { lead: true,
           leadOf: [...(wizards.get(r.target)?.leadOf ?? []), String(t.body.id)] });

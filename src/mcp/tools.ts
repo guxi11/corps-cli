@@ -43,7 +43,7 @@ const RESULT_IS_JSON_TEXT =
 // 派活回包自带一句可直接复述的人话 (`said`, 见 mcp/output.ts): 模型取字段失败时也别自己拼名字 ——
 // 原样抄这句话, 群里就不会出现「已经交给 .undefined」。
 const DISPATCH_SAID_DOC =
-  "回包的 `said` 是可直接复述的一句人话 (如「已交给 .TessDavis」; 名字还没落定时是「已交给一个刚起的执行者 (名字稍后出现在名册里)」) —— 对人转述派活结果就**原样复制 `said`**, 别自己拼 `.` + 名字。可能带 `advisory` (对方手上未交代数 / worktree 改动相交 / 冷唤醒: 缓存过了 TTL 且 ctx 大, 这一下要整段重写缓存), 只供估算。";
+  "回包的 `said` 是可直接复述的一句人话 (如「已交给 .TessDavis」; 名字还没落定时是「已交给一个刚起的执行者 (名字稍后出现在名册里)」) —— 对人转述派活结果就**原样复制 `said`**, 别自己拼 `.` + 名字。可能带 `advisory` (对方手上未交代数 / worktree 改动相交), 只供估算; 对方缓存已冷且 ctx 大时默认 409 `cold-wake` 不派, 照回包理由做。";
 
 type Shape = Record<string, z.ZodTypeAny>;
 
@@ -319,12 +319,13 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         oracle: z.string().optional().describe("判据: 证明这一步做完的命令或标准"),
       })).optional(),
       requestId: z.string().optional().describe("幂等键 (可选): 同一个 requestId 重放 = 返回原结果、不重复落账; 网络重试 / 重发时带上"),
+      force: z.boolean().optional().describe("只在被 409 `cold-wake` 挡回后用: 确认那一步离不开那个冷的大 ctx 成员, 加 `force:true` 重发。"),
     },
   }, async (a) => {
-    const { steps, room, for: lineage, requestId } = a as { steps?: unknown[]; room?: string; for?: string; requestId?: string };
+    const { steps, room, for: lineage, requestId, force } = a as { steps?: unknown[]; room?: string; for?: string; requestId?: string; force?: boolean };
     // 旧写法 (title / tasks) 与没给 steps 的调用一并交给桩路由, 回「已退役」+ 新写法指引。
     if (!steps) return unwrap("plan_create", await daemonPost("/plans/create", {}));
-    return unwrap("plan_create", await daemonPost("/room/steps", { steps, ...(room ? { room } : {}), ...(lineage ? { for: lineage } : {}), ...(requestId ? { requestId } : {}) }));
+    return unwrap("plan_create", await daemonPost("/room/steps", { steps, ...(room ? { room } : {}), ...(lineage ? { for: lineage } : {}), ...(requestId ? { requestId } : {}), ...(force ? { force: true } : {}) }));
   });
   // 退役桩: plan 记录没了 (步骤 = duty)。在跑 pane 的 MCP schema 出生时缓存, 它们还会调 —— 只挂给 tools/call。
   for (const name of ["plan_get", "plan_list", "plan_update"] as const)
@@ -404,7 +405,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         for: z.string().optional().describe(FOR_DOC),
         redo: z.string().optional().describe("返工: 这一条是对一条**已关账**的 ask / task (填它的消息 id, 可跨 room) 的返工 —— 只在账本行上记「返工自哪条」(终态不重开, 旧账不动、不改状态), 让返工可数; 正文仍要自己写清哪里不对、要怎么改。旧账还开着就别用 (改它用 `amend`)。"),
         interrupt: z.boolean().optional().describe(INTERRUPT_DOC),
-        force: z.boolean().optional().describe("(开新 duty 时) 只在被 409 `cold-wake` 拒派后用: 确认这件活离不开那个冷的大 ctx 成员, 照样唤醒它。"),
+        force: z.boolean().optional().describe("只在被 409 `cold-wake` 挡回后用 (对方缓存已冷且 ctx 大, 叫醒要整段重写缓存): 先想能不能白板 spawn 新成员 + room_read 搜记录; 确认这件活离不开它那段上下文, 同一调用加 `force:true` 重发。"),
         // 已删: task (text 的旧名) · kind (只是行上的标签) · planId (plan 记录已退役, 早被忽略)。
         ...legacy({ task: z.string().optional(), kind: z.enum(["ask", "task"]).optional(), planId: z.string().optional() }),
       }),
@@ -417,6 +418,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         const names = listArg(to);
         return unwrapNoted("chat_ask", await daemonPost("/room/ask", {
           amend,
+          ...(force ? { force: true } : {}),
           ...(names?.list.length ? { to: names.list } : {}),
           ...((text ?? task)?.trim() ? { text: (text ?? task)! } : {}),
           ...(after ? { after } : {}),

@@ -121,6 +121,17 @@ try {
   r = await call("chat_say", { text: "no note" });
   assert.ok(!("note" in r.json!));
 
+  // 冷唤醒门的确认参数: chat_ask (新开 / amend 改派) 与 plan_create 都把 force 原样交给 daemon; 不给就不带
+  await call("chat_ask", { to: "bob", text: "冷的也要它", force: true });
+  assert.equal(seen.at(-1)!.body.force, true, "chat_ask force → daemon");
+  await call("chat_ask", { amend: "a.1", to: "bob", force: true });
+  assert.equal(seen.at(-1)!.body.force, true, "amend 改派也带 force");
+  await call("plan_create", { steps: [{ key: "a", text: "一步", to: "bob" }], force: true });
+  assert.equal(seen.at(-1)!.path, "/room/steps");
+  assert.equal(seen.at(-1)!.body.force, true, "plan_create force → daemon");
+  await call("chat_ask", { to: "bob", text: "不确认" });
+  assert.ok(!("force" in seen.at(-1)!.body), "没给 force 不往 daemon 传");
+
   // 工具面: task / to 的 schema 已放宽 (已装 CLI 缓存的老 schema 仍合法, 因为只放宽不收紧)
   const tools = (await client.listTools()).tools;
   const props = (n: string) => (tools.find((t) => t.name === n)!.inputSchema as { properties: Record<string, unknown>; required?: string[] });
