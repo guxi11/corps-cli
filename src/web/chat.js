@@ -5067,6 +5067,12 @@
   var dvFmt = function () {
     try { return localStorage.getItem(DV_FMT_KEY) === 'side-by-side' ? 'side-by-side' : 'line-by-line'; } catch (e) { return 'line-by-line'; }
   };
+  // 顶栏的两个开关, 各记一个 localStorage 键 ('1' = 开): 换行交给 diff2html 自己的 wrapLines (要重画: 并排时它改画成一张四列的表,
+  // 左右同一行天然等高、行号列是静态的单元格不跟着折); 全屏只是弹层上一个 class (不重取、不重画)。
+  var DV_OPTS = [['wrap', 'corps.diff.wrap', '换行', '自动换行: 长行在单元格内折行'], ['full', 'corps.diff.full', '全屏', '弹层铺满窗口']];
+  var dvOptKey = function (o) { return DV_OPTS.filter(function (x) { return x[0] === o; })[0][1]; };
+  var dvOpt = function (o) { try { return localStorage.getItem(dvOptKey(o)) === '1'; } catch (e) { return false; } };
+  var dvSetOpt = function (o, on) { try { localStorage.setItem(dvOptKey(o), on ? '1' : '0'); } catch (e) { /* 存不了就只管这一次 */ } };
   var dvLib = null;
   // 库 (js + css) 只取一次; 失败不记住, 下次开弹层重取。css 等它 onload 再画, 免得先闪一屏没样式的表格。
   var dvLoadLib = function () {
@@ -5115,7 +5121,7 @@
     var cfg = {
       outputFormat: dvFmt(), drawFileList: c.files.length > 1, fileListToggle: true, fileListStartVisible: true,
       fileContentToggle: true, stickyFileHeaders: true, synchronisedScroll: true, colorScheme: 'light',
-      diffStyle: 'word', matching: big ? 'none' : 'lines', highlight: !!hljs,
+      diffStyle: 'word', matching: big ? 'none' : 'lines', highlight: !!hljs, wrapLines: dvOpt('wrap'),
     };
     var tpl = document.createElement('template');
     tpl.innerHTML = new UI(host, c.patch, cfg, hljs).diffHtml;
@@ -5137,7 +5143,7 @@
         root.appendChild(box);
         var u = new UI(box, '', cfg);
         u.fileContentToggle(); u.stickyFileHeaders();
-        if (cfg.outputFormat === 'side-by-side') u.synchronisedScroll();
+        if (cfg.outputFormat === 'side-by-side' && !cfg.wrapLines) u.synchronisedScroll();   // 换行时并排是一张表, 没有左右两栏可同步
         if (io) io.observe(box); else hl(box);
       });
       if (!pending.length) host.setAttribute('data-done', '1');
@@ -5151,6 +5157,13 @@
     // 首屏耗时 (生成 + 前 DV_FIRST 个文件上 DOM, 到下一帧): 记在节点上给验收脚本读。
     requestAnimationFrame(function () { host.setAttribute('data-ms', String(Math.round(performance.now() - t0))); });
   };
+  var dvOptsRender = function () {
+    DV.el.classList.toggle('dv-full', dvOpt('full'));
+    DV.el.querySelector('.dv-opts').innerHTML = DV_OPTS.map(function (o) {
+      var on = dvOpt(o[0]);
+      return '<button type="button" class="dv-fm dv-op' + (on ? ' on' : '') + '" data-dv-opt="' + o[0] + '" aria-pressed="' + on + '" title="' + o[3] + '">' + o[2] + '</button>';
+    }).join('');
+  };
   var dvRender = function () {
     if (!DV.el) return;
     var d = DV.data[DV.cur], bd = DV.el.querySelector('.dv-bd'), fmt = dvFmt();
@@ -5160,6 +5173,7 @@
     DV.el.querySelector('.dv-fmt').innerHTML = DV_FMTS.map(function (f) {
       return '<button type="button" class="dv-fm' + (f[0] === fmt ? ' on' : '') + '" data-dv-fmt="' + f[0] + '" aria-pressed="' + (f[0] === fmt) + '">' + f[1] + '</button>';
     }).join('');
+    dvOptsRender();
     bd.scrollTop = 0;
     if (!d || d.err || !d.lib) {
       dvStop();
@@ -5199,7 +5213,7 @@
     m.className = 'web-modal dv-modal';
     m.innerHTML = '<div class="wm-card wm-diff" role="dialog" aria-modal="true" aria-label="提交 diff">' +
       '<div class="dv-head"><span class="dv-t">提交 diff</span><span class="dv-tabs" role="tablist"></span>' +
-      '<span class="dv-fmt" role="group" aria-label="视图"></span>' +
+      '<span class="dv-fmt" role="group" aria-label="视图"></span><span class="dv-fmt dv-opts" role="group" aria-label="显示"></span>' +
       '<button type="button" class="dv-x" title="关闭 (Esc)" aria-label="关闭">' + CLR_SVG + '</button></div><div class="dv-bd"></div></div>';
     document.body.appendChild(m);
     DV.el = m;
@@ -5209,6 +5223,13 @@
       if (e.target.closest('.dv-x')) { dvClose(); return; }
       var tb = e.target.closest('.dv-tab');
       if (tb) { dvLoad(tb.getAttribute('data-dv-sha')); return; }
+      var op = e.target.closest('.dv-op');
+      if (op) {
+        var o = op.getAttribute('data-dv-opt');
+        dvSetOpt(o, !dvOpt(o));
+        if (o === 'wrap') dvRender(); else dvOptsRender();   // 全屏只换尺寸: 不重画 diff
+        return;
+      }
       var fm = e.target.closest('.dv-fm');
       if (fm) {
         if (fm.getAttribute('data-dv-fmt') === dvFmt()) return;
@@ -8281,6 +8302,8 @@
     known[DRAFT_KEY] = '输入框草稿';
     known[ME_ECHO_KEY] = '发给 .me 的消息回显 (每 room 最近 50 条)';
     known['corps.hint.rowact'] = '「长按列表项」提示已看过';
+    known[DV_FMT_KEY] = '提交 diff: 逐行 / 并排';
+    DV_OPTS.forEach(function (o) { known[o[1]] = '提交 diff: ' + o[2]; });
     return known[k] || '';
   };
   var lsEntries = function () {
