@@ -145,3 +145,77 @@ export const recordSeat = (t: NodeSeats, s: { uid: string; hubId: string; name: 
   const prev = t[s.uid]?.hubId === s.hubId ? t[s.uid]!.rooms : [];
   return { ...t, [s.uid]: { hubId: s.hubId, name: s.name, rooms: [...new Set([...prev, s.room])], at: s.at } };
 };
+
+// ── 在座表以中枢为准 + seat.decline (§8.9-3 / s4, 附录 A.2) ─────────────────
+
+/** 中枢视角的一条在座 (hello ack / rows 的 seats): 这个 uid 在中枢有远端记录, 此刻坐在 rooms 里 (可为空: 有记录没入座)。 */
+export interface HubSeatView { uid: string; name: string; rooms: string[] }
+
+/** rows.seats 规整; 帧里没有 seats 字段 = 老中枢 (undefined, 节点保持原表)。坏条目丢掉。 */
+export const parseHubSeats = (v: unknown): HubSeatView[] | undefined =>
+  !Array.isArray(v) ? undefined : v.flatMap((x): HubSeatView[] => {
+    const r = x as Record<string, unknown> | null;
+    if (!r || typeof r.uid !== "string" || !isUid(r.uid)) return [];
+    const rooms = Array.isArray(r.rooms) ? [...new Set(r.rooms.filter((y): y is string => typeof y === "string" && !!y))] : [];
+    return [{ uid: r.uid as string, name: typeof r.name === "string" ? r.name : "", rooms }];
+  });
+
+export interface SeatDiff { uid: string; room: string }
+/** 按中枢的在座全量重写本中枢名下的座位 (纯)。
+ *  - 中枢说在座、refuse(room) 给出理由的 (本地有同 id 的非副本 room / 属另一个中枢的副本) 不记, 列进 declines —— 由节点发 seat.decline;
+ *  - 中枢名下没有的 uid / room 去掉 (副本随后照 gone 冻结);
+ *  - 本地在 since (这次 pull 发出的时刻) 之后才记的座位 (corps seat 与这一轮 pull 并发) 保留: 这份 seats 是它入座之前拍的;
+ *  - 别的中枢的座位不动。 */
+export const reconcileSeats = (t: NodeSeats, a: {
+  hubId: string; seats: readonly HubSeatView[]; at: number; since: number; refuse: (room: string) => string | undefined;
+}): { table: NodeSeats; added: SeatDiff[]; removed: SeatDiff[]; declines: Array<SeatDiff & { reason: string }> } => {
+  const declines = a.seats.flatMap((s) => s.rooms.flatMap((room) => { const reason = a.refuse(room); return reason ? [{ uid: s.uid, room, reason }] : []; }));
+  const refused = new Set(declines.map((d) => `${d.uid}|${d.room}`));
+  const mine = Object.entries(t).filter(([, s]) => s.hubId === a.hubId);
+  const fresh = (uid: string): NodeSeat | undefined => { const p = t[uid]; return p?.hubId === a.hubId && p.at > a.since ? p : undefined; };
+  const fromHub = a.seats.map((s): [string, NodeSeat] => {
+    const prev = t[s.uid]?.hubId === a.hubId ? t[s.uid] : undefined;
+    const rooms = [...new Set([...s.rooms.filter((r) => !refused.has(`${s.uid}|${r}`)), ...(fresh(s.uid)?.rooms ?? [])])];
+    const same = !!prev && prev.rooms.length === rooms.length && rooms.every((r) => prev.rooms.includes(r));
+    return [s.uid, { hubId: a.hubId, name: s.name || prev?.name || "", rooms, at: same ? prev!.at : a.at }];
+  });
+  const listed = new Set(a.seats.map((s) => s.uid));
+  const kept = mine.filter(([uid, s]) => !listed.has(uid) && s.at > a.since);
+  const next: Record<string, NodeSeat> = { ...Object.fromEntries(Object.entries(t).filter(([, s]) => s.hubId !== a.hubId)), ...Object.fromEntries([...kept, ...fromHub]) };
+  const roomsOf = (x: NodeSeats, uid: string): string[] => (x[uid]?.hubId === a.hubId ? x[uid]!.rooms : []);
+  const uids = [...new Set([...mine.map(([u]) => u), ...fromHub.map(([u]) => u)])];
+  return {
+    table: next,
+    added: uids.flatMap((uid) => roomsOf(next, uid).filter((r) => !roomsOf(t, uid).includes(r)).map((room) => ({ uid, room }))),
+    removed: uids.flatMap((uid) => roomsOf(t, uid).filter((r) => !roomsOf(next, uid).includes(r)).map((room) => ({ uid, room }))),
+    declines,
+  };
+};
+
+/** 座位表里的两份有没有不同 (要不要写盘)。 */
+export const sameSeats = (a: NodeSeats, b: NodeSeats): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** 节点侧: 已入座 (node-seats.json 有它) 的成员是否已在本机退役 —— 回理由 (要发 seat.decline why:"retired"), 没退役 = undefined。
+ *  名册里没了 / 会话被显式结束 (endedAt) / 不再是本机自由成员 (localSeatRefusal: 变成分身、.me、perceptron) / 是别处的远端记录。 */
+export const retireReason = (rec: { ordinal?: number; kind?: string; uid?: string; name: string; endedAt?: number; node?: string } | undefined): string | undefined =>
+  !rec ? "名册里已没有它"
+  : rec.node ? `.${rec.name} 在本机是别处的远端记录, 不是本机成员`
+  : rec.endedAt !== undefined ? `.${rec.name} 的会话已被结束 (stop_wizard end)`
+  : localSeatRefusal(rec, rec.name);
+
+export type DeclineWhy = "local-room" | "retired";
+export interface SeatDecline { uid: string; room?: string; why: DeclineWhy; reason: string }
+/** seat.decline 帧 → 规整后的请求。local-room 必须带 room (只退那一间); retired 不带 room (= 全部)。 */
+export const parseSeatDecline = (f: Record<string, unknown>): { ok: true; d: SeatDecline } | SeatFail => {
+  const uid = typeof f.uid === "string" ? f.uid.trim() : "";
+  const room = typeof f.room === "string" ? f.room.trim() : "";
+  const reason = typeof f.reason === "string" ? f.reason.slice(0, SEAT_DESC_MAX) : "";
+  if (!isUid(uid)) return { ok: false, code: "bad-request", reason: `uid 要 w + 12 位 hex, 收到 ${uid || "(空)"}` };
+  if (f.why === "local-room") return room ? { ok: true, d: { uid, room, why: "local-room", reason } } : { ok: false, code: "bad-request", reason: "why local-room 要带 room" };
+  if (f.why === "retired") return { ok: true, d: { uid, why: "retired", reason } };
+  return { ok: false, code: "bad-request", reason: `why 只认 local-room / retired, 收到 ${String(f.why ?? "(空)")}` };
+};
+
+/** 中枢对 local-room 离座落的那行提示 (不静默)。 */
+export const LOCAL_ROOM_DECLINE_NOTE = (name: string, label: string): string =>
+  `.${name || "?"} 远端离座 @${label}: 节点本地已有同 id 的 room, 接不了这里的账本 (节点回了 seat.decline) —— 它名下的活已按离座收掉`;

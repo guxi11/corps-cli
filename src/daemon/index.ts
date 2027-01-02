@@ -89,7 +89,7 @@ import { createNodeAttach } from "./node-attach.js";
 import { createNodeLinkClient } from "./node-link-client.js";
 import { captureCardPort, cardPortWithRelay, createHubCards, createNodeCards } from "./node-card.js";
 import { hasOwnBot } from "../shared/node-card.js";
-import { createHubSeat, createNodeSeat, pruneNodeSeats, readNodeSeats } from "./node-seat.js";
+import { createHubSeat, createNodeSeat, createSeatAuthority, pruneNodeSeats, readNodeSeats } from "./node-seat.js";
 import { createHubFeed, type HubFeed } from "./node-feed.js";
 import { liteState } from "./room-archive.js";
 import { readNodeLink } from "../shared/node-local.js";
@@ -578,7 +578,7 @@ const main = async (): Promise<void> => {
   let webChatPort: WebChat | undefined;
   // 中枢侧节点接入 (阶段 2): 入网码表 (与网页登录码是两张表) + nodes.json 登记; 只依赖配置, 不等 room 块。路由在 guarded 定义处注册。
   // 入座 (步骤 3) 要名册与 room 块: 建好后回填; 之前来的 seat.req 如实回「没就绪」。
-  let hubSeat: { seat: NonNullable<Parameters<typeof createNodeAttach>[0]["seat"]>; seatsOf: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }>; revoke: (nodeId: string) => { left: string[]; kept: string[] } } | undefined;
+  let hubSeat: { seat: NonNullable<Parameters<typeof createNodeAttach>[0]["seat"]>; seatsOf: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }>; revoke: (nodeId: string) => { left: string[]; kept: string[] }; decline: ReturnType<typeof createHubSeat>["decline"] } | undefined;
   // 下行 (步骤 4): 中枢的 pull / seen 处理 (room 块里建好回填; 之前来的 pull 回 unknown-type, 节点退避后再拉) 与节点的拉取循环。
   let hubFeed: HubFeed | undefined;
   let nodeDownlink: NodeDownlink | undefined;
@@ -599,7 +599,9 @@ const main = async (): Promise<void> => {
         .catch((e: unknown) => log.warn({ mod: "nodes", room, err: errText(e) }, "nodes: 单聊知会发不出"));
     },
     seat: (req, node) => hubSeat ? hubSeat.seat(req, node) : { ok: false, uid: req.uid, room: req.room, code: "not-seatable", reason: "中枢的名册 / room 还没就绪, 稍后重试" },
-    seatsOf: (nodeId) => hubSeat?.seatsOf(nodeId) ?? [],
+    // hello ack 的 seats: 下行的入座缓存 (不全量扫) 就位后用它, 之前退回全量扫。节点只认 rows 里的 seats (以它判中枢新老)。
+    seatsOf: (nodeId) => hubFeed?.seatTable(nodeId) ?? hubSeat?.seatsOf(nodeId) ?? [],
+    decline: (d, node) => hubSeat?.decline(d, node),
     feed: () => hubFeed,
     write: () => hubWrite?.write,
     cards: () => hubCards,
@@ -4762,10 +4764,16 @@ const main = async (): Promise<void> => {
         systemSay: (room, o) => { hub.systemSay(room, o); },
         operatorsOf: (room) => operatorsOf(cfg, transportOfRoomId(room) ?? "", accountOfRoomId(room)),
         isReplica: replicaTable.is, leaveRooms,
+        forgetBusy: (nodeId, uid) => {
+          const e = busyBoard.get(nodeId);
+          if (!e?.uids[uid]) return;
+          const { [uid]: _gone, ...uids } = e.uids;
+          busyBoard.set(nodeId, { ...e, uids });
+        },
       });
       // 中枢侧入口只认本地 room: 本部署作为节点拿到的副本不给下游 (一跳、不传递信任, §8.8)。
       const localRoomIds = (): string[] => roomStore.ids().filter((id) => !replicaTable.is(id));
-      hubSeat = { seat: hs.seat, seatsOf: (nodeId) => hs.seatsOf(nodeId, localRoomIds), revoke: hs.revoke };
+      hubSeat = { seat: hs.seat, seatsOf: (nodeId) => hs.seatsOf(nodeId, localRoomIds), revoke: hs.revoke, decline: hs.decline };
       // 对账: hubSeat 就位之前收到的 revoke / detach 只清了快照, 上次撤销半途有 room 没写成的也留着记录 —— 对登记表里每个已撤销节点补一遍 (幂等)。
       try { hs.reconcile(nodeAttach.nodes()); } catch (e) { log.warn({ mod: "nodes", err: errText(e) }, "nodes: 启动对账已撤销节点失败"); }
       // 中枢下行: pull 按游标回本节点已入座 room 的账本 op (挂起等 onAppend), seen 由中枢写 op。
@@ -4786,8 +4794,11 @@ const main = async (): Promise<void> => {
           return v;
         },
       });
+      // 节点在座表以中枢为准 (§8.9-3 / s4): rows.seats 重写 node-seats.json; 本地同 id 非副本 / 本机退役的经上行队列发 seat.decline。
+      const seatAuthority = createSeatAuthority({ stateDir: () => cfg.daemon.stateDir, wizards: () => wizards, replica: () => nodeDownlink, uplink: nodeUplink, log: log.child({ mod: "node-link" }) });
       // 节点拉取循环: 链路 up 就常挂一个 pull; 没有 node-link.json 时链路一直 off, 循环只看内存状态。
       nodeDownlink = createNodeDownlink({
+        onSeats: (hubId, raw, since) => { seatAuthority.applySeats(hubId, raw, since); },
         link: nodeLink, table: replicaTable, get: (room) => roomStore.get(room), // 不经 roomState: 坏副本要抛出来, 由下行丢掉重拉
         appendDownlink: (room, ops) => { roomStore.appendDownlink(room, ops); },
         resetReplica: (room) => roomStore.resetReplica(room),
@@ -4799,7 +4810,8 @@ const main = async (): Promise<void> => {
       remoteUidNode = (u) => wizards.byUid(u)?.node;
       createBusyReporter({
         link: nodeLink, log: log.child({ mod: "node-link" }),
-        seatedUids: (hubId) => Object.entries(readNodeSeats(cfg.daemon.stateDir)).filter(([, x]) => x.hubId === hubId).map(([uid]) => uid),
+        // 顺手扫座位表: 已退役的发 seat.decline (断链期间退役的恢复后这一拍补发), 不再进 busy 快照。
+        seatedUids: (hubId) => seatAuthority.sweep(hubId),
         probe: async (uid) => {
           const rec = wizards.byUid(uid);
           if (!rec || rec.node) return { busy: true, parked: false }; // 名册里没有 / 不是本机成员: 未知 = 忙
