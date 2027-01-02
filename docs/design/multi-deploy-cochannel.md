@@ -499,7 +499,7 @@ daemon 路由键去重约 123 个, MCP 实际调到的 44 条路径:
 - **节点改名为准**: 已有远端记录、节点名与中枢名不同 (节点上 `wizard_whoami({name})` 改过) 时, 中枢以节点名为准改自己的记录 (`planSeatable` 避开除它旧名以外的名字; 被占才退 `-N` 并回 `renamed`)。原先回中枢旧名 + `renamed`, 每次 hello 都把节点上的改名悄悄改回去。`seat.req` 仍沿用中枢已定的名字 (主动入座, 老行为)。
 - **点名入座不丢人话**: `mentionSeat` 在落人话之前同步调, join 写不成 = 当没入座 (照旧落提示), 系统行写不成只记日志; index.ts 外层再包一层 try/catch。
 - **decline 不堵队头**: 见附录 A.2 `seat.decline` 的 `write-failed`。
-- **墓碑**: 中枢删远端记录 (revoke / retired decline) 先在 `<stateDir>/node-tombstones.json` 记 `uid → 原节点`; 别的节点再用这个 uid 预登记 / `corps seat` 一律 `uid-taken` —— 否则它能以该 uid 读到原成员离座前的账本 (下行按「本节点 uid 的 leave 为止」给 op), 旧行也按 uid 显示成新主人的名字。原节点认回自己的 uid 照常。墓碑不过期 (uid 是 48 位随机, 不复用)。
+- **墓碑**: 中枢删远端记录 (revoke / retired decline) 先在 `<stateDir>/node-tombstones.json` 记 `uid → 原节点`; 别的节点再用这个 uid 预登记 / `corps seat` 一律 `uid-taken` —— 否则它能以该 uid 读到原成员离座前的账本 (下行按「本节点 uid 的 leave 为止」给 op), 旧行也按 uid 显示成新主人的名字。原节点认回自己的 uid 照常。墓碑不过期 (uid 是 48 位随机, 不复用)。 节点换了钥匙就是新节点 (新 nodeId): 它原来那些成员的 uid 在中枢一律 `uid-taken`, 要恢复只能手改 `<stateDir>/node-tombstones.json` (删掉这些 uid 的条目)。
 
 ### 8.10 无 tailnet 的多人接入 (2027-01-02 z 定, 计划)
 
