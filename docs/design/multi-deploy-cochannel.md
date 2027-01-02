@@ -475,6 +475,12 @@ daemon 路由键去重约 123 个, MCP 实际调到的 44 条路径:
 
 **改动量 (估)**: 约 1.5–2 人日, 新增 ~400–600 行 (含测试)。`shared/node-link.ts` hello 字段 + 校验 (~40) · `shared/node-seat.ts` 预登记判定、自动入座条件纯函数 (~80) · `daemon/node-seat.ts` / `node-attach.ts` hello 处理与预登记 (~80) · 中枢 inbound 点名处同步入座 (~60) · pull 回包带在座变化 + 节点下行以中枢为准 (~100) · `seat.decline` 帧 (~40) · 测试 (~200)。依赖步骤 6 (断链未知) 先落; 放在步骤 8 之后, 不动已上线的链路。
 
+**落地: 第 1 点 预登记 (2027-01-02, `.RoseTaylor0`, wt/auto-seat)**:
+- 节点开关是 **`daemon.nodeLink.autoSeat`** (`true` 缺省 · `false` · 成员名白名单 `string[]`, 大小写不敏感、可带点; hot, 下次 hello 现读)。列表 = 名册里的自由成员过 `localSeatRefusal` (分身 / `.me` / perceptron / 没 uid 的滤掉) 再去掉本部署作为中枢时的远端记录 (`shared/node-seat.ts` `seatableOf`), 至多 200 个。`false` = hello 不带 `seatable` (与老节点同形)。
+- hello 另带 `avoid` (本机不可入座身份的名字): 中枢给新成员挑名时避开 `中枢现有名 ∪ avoid ∪ 本帧其余成员的节点名`, 逐项累积已挑的名 (`planSeatable`) —— 同一帧两个成员不会挑到同一个 `-N`, 节点就地改名也不会再撞。
+- 中枢 (`daemon/node-seat.ts` `preregister`, frameRoute 的 hello 处理里先于 `seatsOf` 调): uid 属别的节点 / 是中枢本地成员 = 跳过 + warn 日志, 不进 ack; 新的建远端记录 (target `node:<nodeId>/<uid>`, owner 取 `nodes.json`), 已有的刷新描述 / 档位 / owner; 都落**持久标记 `seatable: true`** (`WizardRecord.seatable`), 不写任何 room 行。本节点这次没列的远端记录清标记, 记录本身不删 (已入座的照旧在座, 没入座的留在名册)。hello 不带 `seatable` = 不动标记。预登记抛错只记日志, hello 照常 ack (不带 `seatable`)。
+- ack 回 `seatable: [{uid, name, renamed}]` (只列收下的); 节点 `applySeatable` 对名字不同的就地 `wizards.rename` (不换会话键, 与 `seat.res renamed` 同效)。`seats` 同一拍算, 所以预登记过、没入座的成员也会以 `rooms: []` 出现在 `seats` 里。
+
 ### 附录 A: 链路协议 v1
 
 > 2026-12-31 步骤 0 契约 (`.DavidHill0`)。本轮 (步骤 0–3) 只实现 `hello` / `ack` / `error` / `seat.req` / `seat.res` / `rename` / `ping` (步骤 2 另加 `detach`); `rows` / `seen` / `write` 只占名, 字段在步骤 4–5 定稿时补进本附录。头名走 `shared/brand-ids.ts` 的 `header()` (写侧只发 `x-corps-*`), 本附录写的是现行名。
@@ -546,8 +552,8 @@ GET /node/link
 
 | type | 方向 | 字段 (除公共字段) | 回答 | 说明 |
 |---|---|---|---|---|
-| `hello` | N→H | `node: {nodeId, label, corps}` (`corps` = 节点 corps 版本) · `cursors?: {[room]: n}` (步骤 4 用, A.3) · `seats?: string[]` (节点认为已入座的 uid) | `ack` | 必须是节点发的第一帧, 否则 4002。`nodeId` 与握手头不同 = 4002 |
-| `ack` | 双向 | 通用成功回答, 按被回答的帧带载荷; 回 `hello` 时: `hubId` · `owner` (中枢登记的节点主人 principal, 只供显示 —— 节点不得据此授权) · `seats: [{uid, name, rooms: string[]}]` (中枢视角的已入座, 以它为准, 节点据此纠正本地) · `hubTime` · `limits: {maxFrame, pingSec}`; 回 `ping` 时: `t` (原样带回) | — | |
+| `hello` | N→H | `node: {nodeId, label, corps}` (`corps` = 节点 corps 版本) · `cursors?: {[room]: n}` (步骤 4 用, A.3) · `seats?: string[]` (节点认为已入座的 uid) · `seatable?: [{uid, name, description?, tier?}]` + `avoid?: string[]` (§8.9-1 预登记: 节点按 `daemon.nodeLink.autoSeat` 列出的可入座自由成员, 与本机其余不可入座身份的名字; 不带 = 照旧) | `ack` | 必须是节点发的第一帧, 否则 4002。`nodeId` 与握手头不同 = 4002 |
+| `ack` | 双向 | 通用成功回答, 按被回答的帧带载荷; 回 `hello` 时: `hubId` · `owner` (中枢登记的节点主人 principal, 只供显示 —— 节点不得据此授权) · `seats: [{uid, name, rooms: string[]}]` (中枢视角的已入座, 以它为准, 节点据此纠正本地) · `seatable?: [{uid, name, renamed}]` (§8.9-1: 只在 hello 带了 `seatable` 时回; 中枢收下的可入座成员与中枢定的名字, `renamed` = 节点就地改名, 同 `seat.res`; uid-taken 的不列) · `hubTime` · `limits: {maxFrame, pingSec}`; 回 `ping` 时: `t` (原样带回) | — | |
 | `error` | 双向 | `code` · `reason` (人话) · `retry: boolean` | — | 带 `re` = 那一帧失败, 连接不断; 不带 `re` = 连接级错误, 发完即关 (4002) |
 | `seat.req` | N→H | `idem` (A.3) · `uid` · `name` (节点现名) · `room` (中枢 room id) · `description?` · `tier?` · `avoid?: string[]` (节点本地别的身份已占的名字, 中枢挑名时一并避开, 节点就地改名才不会再撞) | `seat.res` | 申请让本地成员入座中枢 room。节点先挡分身 (有 `ordinal` 的不发); 中枢验 uid 未被占用 (或已属本节点)、room 存在且允许远端入座 (MVP: 已存在的绑定 room, 不在中枢开 adhoc; 节点主人须是该 room 的人类成员或中枢运营者, 单聊只能是主人自己的)、名字撞名 `pickName` 退 `-N` |
 | `seat.res` | H→N | `idem` · `ok` · `uid` · `room` · `name` (中枢最终名) · `renamed: boolean` · 失败时 `code` / `reason` | — | `renamed` = true 时节点就地 `wizards.rename` (不换会话键), 与 `rename` 同效, 不再另发 `rename`。失败码: `uid-taken` / `room-unknown` / `room-refused` / `name-invalid` / `not-seatable` |

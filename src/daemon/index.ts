@@ -578,7 +578,8 @@ const main = async (): Promise<void> => {
   let webChatPort: WebChat | undefined;
   // 中枢侧节点接入 (阶段 2): 入网码表 (与网页登录码是两张表) + nodes.json 登记; 只依赖配置, 不等 room 块。路由在 guarded 定义处注册。
   // 入座 (步骤 3) 要名册与 room 块: 建好后回填; 之前来的 seat.req 如实回「没就绪」。
-  let hubSeat: { seat: NonNullable<Parameters<typeof createNodeAttach>[0]["seat"]>; seatsOf: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }>; revoke: (nodeId: string) => { left: string[]; kept: string[] } } | undefined;
+  let hubSeat: { seat: NonNullable<Parameters<typeof createNodeAttach>[0]["seat"]>; seatsOf: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }>; revoke: (nodeId: string) => { left: string[]; kept: string[] };
+    preregister?: NonNullable<Parameters<typeof createNodeAttach>[0]["preregister"]> } | undefined;
   // 下行 (步骤 4): 中枢的 pull / seen 处理 (room 块里建好回填; 之前来的 pull 回 unknown-type, 节点退避后再拉) 与节点的拉取循环。
   let hubFeed: HubFeed | undefined;
   let nodeDownlink: NodeDownlink | undefined;
@@ -600,6 +601,8 @@ const main = async (): Promise<void> => {
     },
     seat: (req, node) => hubSeat ? hubSeat.seat(req, node) : { ok: false, uid: req.uid, room: req.room, code: "not-seatable", reason: "中枢的名册 / room 还没就绪, 稍后重试" },
     seatsOf: (nodeId) => hubSeat?.seatsOf(nodeId) ?? [],
+    // §8.9-1 预登记: 名册没就绪时回空 (不动标记), 节点下次 hello 再报。
+    preregister: (entries, avoid, node) => hubSeat?.preregister?.(entries, avoid, node) ?? [],
     feed: () => hubFeed,
     write: () => hubWrite?.write,
     cards: () => hubCards,
@@ -612,7 +615,10 @@ const main = async (): Promise<void> => {
     revoked: (nodeId) => { busyBoard.delete(nodeId); hubSeat?.revoke(nodeId); hubCards.forget(nodeId); },
   });
   // 节点侧链路客户端 (阶段 2): 有 <stateDir>/node-link.json (corps attach 写) 就外拨中枢 svr; 没有 = off, 什么都不做。
-  const nodeLink = createNodeLinkClient({ cfg: () => cfg, log: log.child({ mod: "node-link" }), version: packageVersion(), helloCursors: (hubId) => nodeDownlink?.cursors(hubId) ?? {} });
+  // helloExtra / onHelloAck (§8.9-1 预登记): 每次 hello 现读 daemon.nodeLink.autoSeat; nodeSeat 在下面建好 (hello 总在 WS open 之后, 晚于它)。
+  const nodeLink = createNodeLinkClient({ cfg: () => cfg, log: log.child({ mod: "node-link" }), version: packageVersion(), helloCursors: (hubId) => nodeDownlink?.cursors(hubId) ?? {},
+    helloExtra: () => nodeSeat.helloSeatable(cfg.daemon.nodeLink.autoSeat),
+    onHelloAck: (ack) => { const renamed = nodeSeat.applySeatable(ack.seatable); if (renamed.length) log.info({ mod: "node-link", renamed }, "node link: 按中枢定名就地改名 (预登记)"); } });
   // 节点上行队列 (步骤 5): write 与 seen 都先落 <stateDir>/node-outbox.jsonl 再发, 回答才删; 没有链路时只是空队列 + 2s 一看内存状态。
   const nodeUplink = createUplink({ link: nodeLink, outbox: openOutbox(cfg.daemon.stateDir, log.child({ mod: "node-link" })), log: log.child({ mod: "node-link" }),
     hubIdOf: () => readNodeLink(cfg.daemon.stateDir)?.conf.hubId });
@@ -4765,7 +4771,7 @@ const main = async (): Promise<void> => {
       });
       // 中枢侧入口只认本地 room: 本部署作为节点拿到的副本不给下游 (一跳、不传递信任, §8.8)。
       const localRoomIds = (): string[] => roomStore.ids().filter((id) => !replicaTable.is(id));
-      hubSeat = { seat: hs.seat, seatsOf: (nodeId) => hs.seatsOf(nodeId, localRoomIds), revoke: hs.revoke };
+      hubSeat = { seat: hs.seat, seatsOf: (nodeId) => hs.seatsOf(nodeId, localRoomIds), revoke: hs.revoke, preregister: hs.preregister };
       // 对账: hubSeat 就位之前收到的 revoke / detach 只清了快照, 上次撤销半途有 room 没写成的也留着记录 —— 对登记表里每个已撤销节点补一遍 (幂等)。
       try { hs.reconcile(nodeAttach.nodes()); } catch (e) { log.warn({ mod: "nodes", err: errText(e) }, "nodes: 启动对账已撤销节点失败"); }
       // 中枢下行: pull 按游标回本节点已入座 room 的账本 op (挂起等 onAppend), seen 由中枢写 op。

@@ -61,6 +61,10 @@ const Daemon = z.object({
   // 本机装了 tailscale 且在线时, 在链接旁多挂一个 tailnet 版 (同一页面, 主机换成 `tailscale ip -4`; 探测失败 = 不出)。
   tailscaleLink: knob(z.boolean().default(true).describe("探测到本机 tailscale 在线时, 在详情 / chatlink 链接旁多挂一个 tailnet 版 (主入口是 http 根时把主机换成本机 tailnet IP, 口不变; 假定该根指向本机的 svr / 视图口)"), { gate: "card", apply: "hot" }),
   tailscaleBase: knob(z.string().default("").describe("显式的 tailscale 入口根 URL (如 http://100.x.y.z:17891), 非空时原样追加、不探测; 空 = 自动由主入口换主机"), { gate: "card", apply: "hot" }),
+  // 本部署作为节点接着中枢时 (§8.9 无感入座): hello 里预登记哪些自由成员, 中枢主人在群里点名它就自动入座。每次 hello 现读。
+  nodeLink: z.object({
+    autoSeat: knob(z.union([z.boolean(), z.array(z.string())]).default(true).describe("接着中枢时在 hello 里预登记可入座的自由成员 (分身 / .me / perceptron 不报), 主人本人在中枢群里点名它即自动入座: true = 全部自由成员 (缺省), false = 不报 (只许 corps seat), 字符串数组 = 成员名白名单; 下次连上中枢时生效"), { gate: "card", apply: "hot" }),
+  }).default({}).describe("节点侧链路 (本部署 attach 到别的中枢时)"),
   detailLinksInMirror: hot(z.boolean().default(true).describe("镜像消息里把每个 tool_use 行包成指向详情页的链接")),
 });
 
