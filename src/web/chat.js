@@ -3160,7 +3160,7 @@
   // 一件 duty 在哪儿出现都读这一张表: 状态词 / 图标字 / 颜色 (颜色在 chat.css 的 .du-pill.st-* 与 --st-* token, 与这里的状态键一一对应)。
   // 三种形态共用它: pill (列表行 · 成员行 · 派活行头 · 派活行下的账 chip), card (右栏事项 · 成员模式的欠 / 被欠), 交代卡 (消息流里的关账回复)。
   // 判据只用服务端已有字段: open / status / at / ball (球不在处理人手里: 处理人是人, 或处理人反问了提问方 → dutyBall)。不改账本。
-  // 「逾期」只认服务端的 late (dutyFacts / DutyMark / DebtItem 上, 口径 = daemon 催办: 看无动静时长, 子件血缘上的活动算数, 处理人忙着不算) ——
+  // 「逾期」只认服务端的 late (dutyFacts / DutyMark / 依赖图节点上, 口径 = daemon 催办: 看无动静时长, 子件血缘上的活动算数, 处理人忙着不算) ——
   // 前端不再按「开账多久」自己猜: 没有 late 就是「进行中」(蓝), 不画红框。
   var DU = {
     doing: { word: '进行中', hint: '球在处理人手里, 正在做' },
@@ -3202,20 +3202,8 @@
     return '<' + tag + ' class="du-pill st-' + st + (opt.cls ? ' ' + opt.cls : '') + '" data-du="' + st + '" title="' + esc(opt.title || DU[st].hint) + '"' + (opt.attrs || '') + '>' +
       duWordHTML(st, o) + (opt.n ? '<em class="du-n">' + opt.n + '</em>' : '') + (opt.x ? '<span class="du-x">' + esc(opt.x) + '</span>' : '') + '</' + (opt.attrs ? 'button' : 'span') + '>';
   };
-  // 数据源 → 统一模型: room 事项 (dutyFacts) / 派活行的标 (DutyMark) / 名片的欠 · 被欠 (DebtItem) / 关账标 (CloseMark)。
+  // 数据源 → 统一模型: room 事项 (dutyFacts) / 派活行的标 (DutyMark) / 依赖图节点 (duOfNode) / 关账标 (CloseMark)。
   var duOfFact = function (d) { return { open: true, late: !!d.late, at: d.at, ball: d.ball || null, msg: d.msg, room: D.roomId, title: d.title || d.summary, askerName: d.askerName, holderName: d.holderName, holder: d.holder, kind: d.kind, seq: d.seq }; };
-  // 欠 / 被欠: 对方的身份 (新 daemon 给 otherWho; 老 daemon 只给名字 → 按名册里的名字 (wizard 名全机唯一) 找节点, 找不到就只是一段字), 名字据此做成可点的链接。
-  var debtNid = function (x) {
-    if (x.otherWho) return nodeIdOf(x.otherWho);
-    var byName = x.other ? (W.nodes || []).filter(function (n) { return String(n.name || '').replace(/^\./, '') === x.other; })[0] : null;
-    return byName ? byName.target : '';
-  };
-  var duOfDebt = function (x, asHolder, me) {
-    var nid = debtNid(x);
-    return { open: true, late: !!x.late, at: x.at, ball: x.ball || null, msg: x.msg, room: x.room, roomLabel: x.roomLabel, title: x.title, kind: x.kind,
-      askerName: asHolder ? x.other : me, holderName: asHolder ? me : x.other, askerNid: asHolder ? nid : '', holderNid: asHolder ? '' : nid,
-      onlyOther: true, otherName: x.other, otherNid: nid, down: x.down || [], after: x.after || [] };
-  };
   var duOfClose = function (c, closeMsg, room) {
     return { open: false, status: c.status, at: c.at, closedAt: c.closedAt, msg: c.ask, closeMsg: closeMsg, room: room, title: c.title, askerName: c.askerName, holderName: c.holderName };
   };
@@ -3231,17 +3219,6 @@
     return nm(o.askerName, o.askerNid) + ' <span class="du-arr">→</span> ' + nm(o.holderName, o.holderNid);
   };
   var duAge = function (o) { return o.open ? '已 ' + durText(srvNow() - o.at) : '用时 ' + durText((o.closedAt || o.at) - o.at); };
-  // 依赖链: 一条账在等谁 —— ↓ 它派出去的子件 (for 血缘) · ⏳ 前置 (after)。只列还开着的; 点一行跳到那条账。「被谁依赖」不画: 那是同一条关系从另一头看, 在对方那张卡上就是 ↓。
-  var duDeps = function (o) {
-    var line = function (cls, arrow, tip, l) {
-      return '<span class="du-dep ' + cls + '" role="button" tabindex="0" data-jump-msg="' + esc(l.msg) + '" data-jump-room="' + esc(l.room || '') + '" title="' + esc(tip + ' · ' + l.title) + '">' +
-        '<i aria-hidden="true">' + arrow + '</i>' + (l.who ? '<b>' + esc(safeName(l.who)) + '</b>' : '') + '<span class="du-dt">' + esc(l.title) + '</span></span>';
-    };
-    var rows = [];
-    (o.down || []).forEach(function (l) { rows.push(line('down', '↓', '依赖: 在等它交付', l)); });
-    (o.after || []).forEach(function (l) { rows.push(line('down after', '⏳', '前置 (after): 它完成后这件才轮到', l)); });
-    return rows.length ? '<div class="du-deps">' + rows.join('') + '</div>' : '';
-  };
   // card: 标题 (点它 = 跳到派活那一行) · 状态 pill · 谁 → 谁 · 已多久; opt.room = 带上所在 room 名 (跨 room 的成员模式); 已关的另带一枚「交代」跳到关账行。
   // 标题与名字是各自的 button, 不嵌套: 卡片其余地方的点击由 bindDutyJumps 转给标题。
   var duCard = function (o, opt) {
@@ -3259,7 +3236,6 @@
         head +
         '<div class="du-m">' + duPill(o) + who + (opt.born && o.at ? '<span class="du-born" title="创建于 ' + esc(fmtDay(o.at)) + '">建于 ' + esc(fmtDay(o.at)) + '</span>' : '') + (o.open ? '<span class="du-age">' + esc(duAge(o)) + '</span>' : '') + '</div>' +
         (opt.room && o.roomLabel && !o.onlyOther ? '<span class="du-rm">' + esc(o.roomLabel) + '</span>' : '') +
-        duDeps(o) +
       '</div>' + '</div>';
   };
   var dutyCardsHTML = function (list, opt) { return list.map(function (o) { return duCard(o, opt); }).join(''); };
@@ -4179,7 +4155,7 @@
   var CX_KEY = 'corps.role.ctxCollapsed';
   var lsGet = function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } };
   var lsSet = function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 隐私模式 */ } };
-  // 右栏 (成员 / 它欠的) 默认展开; 收起一次后记住人的选择 (`corps.role.ctxCollapsed = 1`)。把手上带未决数。
+  // 右栏 (房间 / 成员) 默认展开; 收起一次后记住人的选择 (`corps.role.ctxCollapsed = 1`)。把手上带未决数。
   S.cx = { collapsed: lsGet(CX_KEY) === '1', scroll: {} };
   var gbody = $('#cx-body'), ghead = $('#cx-head'), ghandle = $('#cx-handle');
   var ctxMode = function () {
@@ -4188,22 +4164,16 @@
     if (!D.roomId && D.role && D.wizard && D.cardRole === D.role && !/^human:/.test(D.role)) return 'member';
     return '';
   };
-  // 把手上的数: 房间 = 本 room 开着的 duty; 成员 = 它欠的 + 被欠的 (P4 起是面板里的事项段)。
+  // 成员依赖图里它手上 / 它派出的开着的账: focus = 它持有; 不是 focus 也不是 ctx = 它派出的 (duty-graph.ts); ctx 只是沿 for 补进来的上下文, 不算。
+  var memberOpen = function () { return ((D.graph && D.graph.nodes) || []).filter(function (n) { return n.open && !n.ghost && (n.focus || !n.ctx); }); };
+  // 把手上的数: 房间 = 本 room 开着的 duty; 成员 = 依赖图里它手上 + 派出的开着的账。
   var ctxCount = function (mode) {
     if (mode === 'room') return (D.duties || []).length;
-    var ds = D.debts;
-    return mode === 'member' && ds ? (ds.owesTotal || 0) + (ds.owedTotal || 0) : 0;
+    return mode === 'member' ? memberOpen().length : 0;
   };
   var CX_TITLE = { room: '房间', member: '成员' };
-  // 「成员」模式 (chat-workbench §4.4): 不重复左上名片 (名片只留一行, 详情在名片的展开态) —— 这里只留它欠的 · 它派出未收回的账。
-  // 欠 / 被欠来自名片的 debts (跨 room, 每张卡带所在 room 名, 点卡进那个 room 并定位到派活行); 空组写一句空态, 不留白。
+  // 「成员」模式 (chat-workbench §4.4): 不重复左上名片 (名片只留一行, 详情在名片的展开态) —— 这里只画它的依赖图 (名片的 graph, 跨 room)。
   // 不再渲染「正在做什么 / 此刻空闲」那张状态卡 (线程底部与过程气泡里的「正在」仍保留)。
-  var debtGroup = function (title, tip, items, total, mk, empty) {
-    return '<div class="cx-sec"><h3 class="cx-sh" title="' + esc(tip) + '">' + title + ' <b>' + total + '</b></h3>' +
-      (items.length ? '<div class="du-list">' + dutyCardsHTML(items.map(mk), { room: true }) + '</div>'
-        : '<p class="cx-empty cx-ok" title="' + esc(tip) + '"><span class="cx-ok-ic" aria-hidden="true">✓</span>' + empty + '</p>') +
-      (total > items.length ? '<p class="cx-more">另 ' + (total - items.length) + ' 条未列出</p>' : '') + '</div>';
-  };
   // ── 右栏的 duty 依赖图 = 一棵缩进的卡片树 (桌面 / 窄屏同一套) ──
   // 只有一个概念: 「A 依赖 B = A 要等 B 做完」。子卡 = 它依赖的 duty (for 派出去的子件, 缩进一级带竖线); after 前置列在卡下面一行「↳ 等 …」(点一行跳过去)。
   // 根 (最上) 写一行「来自 <提问者>」; 看不到的上层 (view-scope 外) 只写一行灰字「不可见的上层」。当前成员自己持有的 duty 轻微高亮, 别人的账淡一档。
@@ -4274,16 +4244,8 @@
       (g.truncated ? '<p class="cx-more">图已截断 (共 ' + g.total + ' 条, 只画最近的一部分)</p>' : '') + '</div>';
   };
   var drawMemberPanel = function () {
-    var w = D.wizard, me = safeName(w.name || w.id), ds = D.debts || { owes: [], owesTotal: 0, owed: [], owedTotal: 0 };
-    var owesT = ds.owesTotal || 0, owedT = ds.owedTotal || 0, g = D.graph;
-    // 成员身份只画一次 (右侧名片 rolebar); 这里不再重复头像 / 名字 / 状态卡, 只留账 (「正在做什么」卡已去掉)。
-    // 新 daemon 给 graph = 依赖树; 老 daemon 没有 graph 时退回「欠的 / 派出的」两组卡。
-    var hasG = !!(g && g.nodes && g.nodes.length);
-    var acct = hasG ? dagHTML(g, { self: true })
-      : debtGroup('欠的', '处理人是该成员、还没交代的账 (跨 room)', ds.owes || [], owesT, function (x) { return duOfDebt(x, true, me); }, '没有欠着的事') +
-        debtGroup('派出的', '提问人是该成员、对方还没交代的账 (跨 room)', ds.owed || [], owedT, function (x) { return duOfDebt(x, false, me); }, '没有派出去的事');
-    var html = acct;
-    if (putBody('member', html)) {
+    // 成员身份只画一次 (右侧名片 rolebar); 这里只画依赖图, 没有账 (新会话) 也是依赖段的空态。
+    if (putBody('member', dagHTML(D.graph || { nodes: [] }, { self: true }))) {
       bindDutyJumps();
       gbody.querySelectorAll('[data-dagf]').forEach(function (b) { b.onclick = function () { setDagF(b.getAttribute('data-dagf')); }; });
     }
@@ -4857,10 +4819,10 @@
     var n = (D.members || []).length;
     return n ? '<button type="button" class="rv-act gs-open" id="gs-open" aria-label="成员栏">👥 ' + n + ((D.duties || []).length ? '<i class="gs-pip"></i>' : '') + '</button>' : '';
   };
-  // 窄屏看某成员的全部记录时, 欠 / 被欠只在「成员」面板里: 入口放头右侧, 有账时带红点。
+  // 窄屏看某成员的全部记录时, 依赖图只在「成员」面板里: 入口放头右侧, 有开着的账时带数。
   var memberSheetBtn = function () {
-    var ds = D.debts, n = ds ? (ds.owesTotal || 0) + (ds.owedTotal || 0) : 0;
-    return D.wizard && D.cardRole === D.role ? '<button type="button" class="rv-act gs-open" id="gs-open" aria-label="成员面板">成员' + (n ? '<b class="gs-n" title="欠 / 被欠 ' + n + ' 件事, 点开看">待办 ' + n + '</b>' : '') + '</button>' : '';
+    var n = memberOpen().length;
+    return D.wizard && D.cardRole === D.role ? '<button type="button" class="rv-act gs-open" id="gs-open" aria-label="成员面板">成员' + (n ? '<b class="gs-n" title="手上 / 派出未交代 ' + n + ' 件事, 点开看">待办 ' + n + '</b>' : '') + '</button>' : '';
   };
   // 一条消息 = 气泡外的一行头 (谁 → 谁 · 哪个 room · 状态 · 时刻) + 一颗气泡。
   // 头在外面是历史方案: 气泡只装正文, 身份与路由不跟着正文一起被染色。
@@ -6675,10 +6637,10 @@
     var ranks = (nd.steward ? '<span class="rb-rk lord" role="img" aria-label="领主" title="领主: 它是所在聊天此刻的领主分身 (绑定一块领地的那一位)">' + gearIcon('lord', 'fx-gear', 13) + '</span>' : '') +
       (nd.lead ? '<span class="rb-rk lead" role="img" aria-label="队长" title="队长 (lead): 被派来领一件复杂活 (daemon 在 lead 派活时记下, 不能自封)">' + gearIcon('captain', 'fx-gear', 13) + '</span>' : '') +
       (nd.kind !== 'human' ? '<span class="rb-rk tier" title="' + esc(smartsTip(nd)) + '">' + smartsIcon(nd.smarts) + '</span>' : '');
-    // 职责与「欠的」标题同文 / 同前缀 (一次性执行者的职责就是派活摘要) 时不画: 同一句话在名片 / 事项卡 / 中栏消息里出现三遍。
+    // 职责与它手上某条开着的账的标题同文 / 同前缀 (一次性执行者的职责就是派活摘要) 时不画: 同一句话在名片 / 依赖卡 / 中栏消息里出现三遍。
     var norm = function (x) { return String(x || '').replace(/\s+/g, ' ').replace(/(…|\.{3})$/, '').trim(); };
     var jobN = norm(w.description);
-    var dupJob = !!jobN && ((D.debts && D.debts.owes) || []).some(function (x) {
+    var dupJob = !!jobN && memberOpen().filter(function (x) { return x.focus; }).some(function (x) {
       var t = norm(x.title);
       return Math.min(t.length, jobN.length) >= 6 && (t.indexOf(jobN) === 0 || jobN.indexOf(t) === 0);
     });
@@ -6979,7 +6941,7 @@
   var applyCard = function (r) {
     D.wizard = r.role; D.uid = r.uid || ''; D.ledger = r.ledger !== false;
     D.schedules = r.schedules || []; D.charterBrief = r.charter || null; D.charters = r.charters || null; D.stats = r.stats || null;
-    D.debts = r.debts || null; D.graph = r.graph || null; D.doing = r.doing || null;
+    D.graph = r.graph || null; D.doing = r.doing || null;
     D.sessions = r.sessions || []; D.at = r.at; D.recvAt = Date.now(); D.cardRole = D.role; S.cardAt = Date.now();
   };
   // 刚到手的名片 (启动时 bootMain 已取过 / 2s 内取过) 不必再取一次。

@@ -1,7 +1,7 @@
 // 「做」一段的接缝: 消息装饰 (派活 / 回复 / 摘要) · 看板卡片补摘要与「正在」· wizard 名片的欠 / 被欠。
 import assert from "node:assert/strict";
 import { buildDutyBoard, type BoardEnv } from "../src/shared/duty-board.js";
-import { boardCardsOf, debtsOf, enrichBoard, fwdIndex, lateOracle, msgDecorator, type TurnReader } from "../src/shared/duty-enrich.js";
+import { boardCardsOf, enrichBoard, fwdIndex, lateOracle, msgDecorator, type TurnReader } from "../src/shared/duty-enrich.js";
 import { dutyFacts, toRoomMsg } from "../src/shared/room-view.js";
 import type { RenderNames } from "../src/shared/room.js";
 import { H, room, say, uid, W } from "./room-fixture.js";
@@ -90,53 +90,18 @@ const rd: TurnReader = {
   assert.ok(hit.dg !== undefined || hit.live !== undefined, "keys: 指定卡补到了");
 }
 
-// ── 名片: 欠谁 / 谁欠我 ──
-{
-  const s2 = room("adhoc:d", [A, B]);
-  const x = say(s2, { author: A, kind: "ask", to: [B], text: "看下这个报错。线上白屏" }, { now: 1 * MIN });
-  say(s2, { author: B, kind: "ask", to: [A], text: "要我连生产吗?" }, { now: 2 * MIN });
-  const done = say(s2, { author: A, kind: "ask", to: [B], text: "已经做完的" }, { now: 3 * MIN });
-  say(s2, { author: B, kind: "reply", re: [done.id], status: "done", statusGiven: true, text: "ok" }, { now: 4 * MIN });
-  const d = debtsOf([s2], B.id, names);
-  assert.deepEqual([d.owesTotal, d.owedTotal], [1, 1], "已关的不算");
-  assert.deepEqual([d.owes[0]!.msg, d.owes[0]!.other, d.owes[0]!.title], [x.id, "alice", "看下这个报错 线上白屏"]);
-  assert.equal(d.owed[0]!.other, "alice");
-  assert.deepEqual(d.owes[0]!.otherWho, A, "对方的身份随条目给 (前端据它把名字做成可点的链接)");
-  assert.deepEqual(d.owed[0]!.otherWho, A);
-  assert.deepEqual(debtsOf([s2], uid(9), names), { owes: [], owesTotal: 0, owed: [], owedTotal: 0 });
-}
-// ── 依赖链: for 血缘 (↓ 依赖) 与 after 前置, 只列还开着的; 不存反向 (被依赖) ──
-{
-  const s3 = room("adhoc:dep", [A, B]);
-  const top = say(s3, { author: B, kind: "ask", to: [A], text: "总活。要拆" }, { now: 1 * MIN });
-  const kid = say(s3, { author: A, kind: "task", to: [B], text: "子活一", for: top.id }, { now: 2 * MIN });
-  const pre = say(s3, { author: A, kind: "task", to: [B], text: "前置活" }, { now: 3 * MIN });
-  const post = say(s3, { author: A, kind: "task", to: [B], text: "后续活", after: [pre.id] }, { now: 4 * MIN });
-  const dA = debtsOf([s3], A.id, names), dB = debtsOf([s3], B.id, names);
-  const owesTop = dA.owes.find((x) => x.msg === top.id)!, owedKid = dA.owed.find((x) => x.msg === kid.id)!;
-  assert.deepEqual(owesTop.down?.map((l) => [l.msg, l.who, l.title]), [[kid.id, "bob", "子活一"]], "欠着的总活: 它在等自己派出去的子活 (↓)");
-  assert.equal(owedKid.down, undefined, "子活本身没有子件; 反向 (被依赖) 不存, 在总活那张卡上就是 ↓");
-  assert.equal("up" in owesTop || "up" in owedKid, false);
-  assert.deepEqual(dB.owes.find((x) => x.msg === post.id)!.after?.map((l) => l.msg), [pre.id], "after 前置还开着 = 依赖");
-  say(s3, { author: B, kind: "reply", re: [pre.id], status: "done", statusGiven: true, text: "ok" }, { now: 5 * MIN });
-  assert.equal(debtsOf([s3], B.id, names).owes.find((x) => x.msg === post.id)!.after, undefined, "前置已关: 不再列");
-  say(s3, { author: B, kind: "reply", re: [kid.id], status: "done", statusGiven: true, text: "ok" }, { now: 6 * MIN });
-  assert.equal(debtsOf([s3], A.id, names).owes.find((x) => x.msg === top.id)!.down, undefined, "子活已关: 不再列");
-}
 // ── 逾期只认服务端: late 与催办 / 看板同一个谓词, 忙着的处理人不算 ──
 {
   const open = (now: number, working?: (u: string) => boolean) => {
     const late = lateOracle([s], { now, thresholds: T, working });
-    return { late, facts: dutyFacts(s, names, late(s)), marks: msgDecorator([s], names, late)(rd.digestOf)({ ...toRoomMsg(t2, names) }).duties![0]!, debts: debtsOf([s], B.id, names, late) };
+    return { late, facts: dutyFacts(s, names, late(s)), marks: msgDecorator([s], names, late)(rd.digestOf)({ ...toRoomMsg(t2, names) }).duties![0]! };
   };
   const young = open(4 * MIN + 59 * MIN);          // 开账 59 分钟: 没到 remindMin
   assert.equal(young.facts[0]!.late, undefined, "不到 remindMin 不给 late");
   assert.equal(young.marks.late, undefined);
-  assert.equal(young.debts.owes[0]!.late, undefined);
   const old = open(4 * MIN + 61 * MIN);            // 过了 remindMin 无动静
   assert.equal(old.facts[0]!.late, true, "dutyFacts 带 late");
   assert.equal(old.marks.late, true, "DutyMark 带 late");
-  assert.equal(old.debts.owes[0]!.late, true, "DebtItem 带 late");
   assert.equal(open(4 * MIN + 61 * MIN, (u) => u === B.id).facts[0]!.late, undefined, "处理人此刻在跑一轮: 不算逾期 (催办扫描也不催忙的)");
   assert.equal(dutyFacts(s, names)[0]!.late, undefined, "不传判决 = 不给 late");
   assert.equal(msgDecorator([s], names)(rd.digestOf)({ ...toRoomMsg(t1, names) }).duties![0]!.late, undefined, "已关的账没有 late");

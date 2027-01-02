@@ -116,8 +116,7 @@ const wizardOf = (role, card) => {
     uid: isBob ? B : A, ledger: true, sessions: [{ sessionId: "s1", start: T0, end: 0, turns: 2, lastTs: T0 + 4000 }], session: "all", all: false, msgs: msgs.map((m) => ({ ...m, roomLabel: m.room === G ? "群G" : DM })), total: 5, rooms: ROOMS, plans: [], schedules: [], stats: undefined,
     charter: { tokens: 1234, at: T0 },
     ...(globalThis.__doing ? { doing: globalThis.__doing } : {}),
-    ...(globalThis.__landing ? { landingRoom: globalThis.__landing } : {}),
-    ...(globalThis.__debts ? { debts: globalThis.__debts } : {}) };
+    ...(globalThis.__landing ? { landingRoom: globalThis.__landing } : {}) };
   if (!card) return full;
   // card=1: 只回名片 (与 shared/chat-http.ts 一致: 不带 msgs / total / rooms / stream)。
   const { msgs: _m, total: _t, rooms: _r, all: _a, ...rest } = full;

@@ -127,7 +127,6 @@ const wizardOf = (role, card) => {
     charter: { tokens: 1234, at: T0 },
     ...(globalThis.__doing ? { doing: globalThis.__doing } : {}),
     ...(globalThis.__landing ? { landingRoom: globalThis.__landing } : {}),
-    ...(globalThis.__debts ? { debts: globalThis.__debts } : {}),
     ...(globalThis.__graph ? { graph: globalThis.__graph } : {}) };
   if (!card) return full;
   // card=1: 只回名片 (与 shared/chat-http.ts 一致: 不带 msgs / total / rooms / stream)。
@@ -231,7 +230,7 @@ const launchOpts = existsSync(shotLibs)
   ? { env: { ...process.env, LD_LIBRARY_PATH: [shotLibs, process.env.LD_LIBRARY_PATH].filter(Boolean).join(":") }, args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] }
   : {};
 const browser = await chromium.launch({ channel: "chrome", ...launchOpts }).catch(() => chromium.launch(launchOpts));
-// 右栏 (成员 / 它欠的) 在 < 1600 的桌面默认收起 (没人动过它时); 其余断言都要看到面板, 所以新页面一律先固定成展开态 —— 「默认收起」本身由 globalThis.__cxDefault 打开后单独断言。
+// 右栏 (房间 / 成员) 在 < 1600 的桌面默认收起 (没人动过它时); 其余断言都要看到面板, 所以新页面一律先固定成展开态 —— 「默认收起」本身由 globalThis.__cxDefault 打开后单独断言。
 const newPage0 = browser.newPage.bind(browser);
 browser.newPage = async (o) => {
   const pg = await newPage0(o);
@@ -596,9 +595,9 @@ try {
   assert.equal(globalThis.__cardReqs, 0, "名片不随每拍 world 刷: " + globalThis.__cardReqs);
   globalThis.__cardDelay = 0;
 
-  // c2. 名片结构: 模型 / effort / 聪明度在名字下一行; facts 拆「关系行 / 环境行」, ctx 在环境行; 用量卡只剩累计消耗; 职责与「欠的」标题同前缀时不画。
+  // c2. 名片结构: 模型 / effort / 聪明度在名字下一行; facts 拆「关系行 / 环境行」, ctx 在环境行; 用量卡只剩累计消耗; 职责与它手上开着的账 (依赖图 focus) 标题同前缀时不画。
   globalThis.__stats = { model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5", ctxWindow: 1000000, effort: "high", turns: 3, usage: { ctx: 92000, calls: 8, tools: 10, cost: 0.33, input: 18, output: 1600, cacheRead: 589000, cacheWrite: 80000 } };
-  globalThis.__debts = { owes: [{ msg: "aa000009.1", room: G, roomLabel: "群G", title: "alice 的职责: 先把名片结构理一遍", other: "bob", otherWho: { kind: "wizard", id: B }, kind: "ask", at: T0 }], owesTotal: 1, owed: [], owedTotal: 0 };
+  globalThis.__graph = { total: 1, after: [], nodes: [{ id: "aa000009.1@x", msg: "aa000009.1", room: G, roomLabel: "群G", title: "alice 的职责: 先把名片结构理一遍", kind: "ask", at: T0, open: true, holder: "alice", holderWho: { kind: "wizard", id: A }, asker: "bob", askerWho: { kind: "wizard", id: B }, focus: true }] };
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=", { waitUntil: "load" });   // room= 空: 成员模式 (不落到某个 room, 用量卡才画)
   await page.waitForFunction(() => document.querySelector("#rb-who .rb-brain .rb-model") && document.querySelector("#cx-usage .u-card"), null, { timeout: 5000 });
   const brainCard = await page.evaluate(() => ({
@@ -615,9 +614,9 @@ try {
   assert.deepEqual([brainCard.rel, brainCard.env, brainCard.homeInRel, brainCard.cwdInEnv, brainCard.ctxInEnv], [true, true, true, true, false], "关系行 / 环境行拆开, 环境行不再重复 ctx: " + JSON.stringify(brainCard));
   assert.match(brainCard.ctxInHead, /上下文.*92k \/ 1M · 9%/, "ctx 在名片头 (数值 / 窗口 · 比例): " + JSON.stringify(brainCard));
   assert.equal(brainCard.barPct, "9%", "ctx 占用条宽度 = 比例");
-  assert.equal(brainCard.job, false, "职责与「欠的」标题同前缀 → 不画: " + JSON.stringify(brainCard));
+  assert.equal(brainCard.job, false, "职责与手上开着的账标题同前缀 → 不画: " + JSON.stringify(brainCard));
   assert.deepEqual(brainCard.usage, { top: "累计用量", model: false, ctx: false, cost: true }, "用量卡只留累计消耗 (无模型 / effort / ctx): " + JSON.stringify(brainCard.usage));
-  globalThis.__debts = undefined;
+  globalThis.__graph = undefined;
   await page.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=", { waitUntil: "load" });   // room= 空: 成员模式 (不落到某个 room, 用量卡才画)
   await page.waitForFunction(() => document.querySelector("#rb-who .rb-brain .rb-model") && document.querySelector("#cx-usage .u-card"), null, { timeout: 5000 });
   assert.equal(await page.evaluate(() => (document.querySelector("#rb-who .job") || {}).title), "alice 的职责", "没有同文的账 → 职责单行画出, 悬停 title = 全文");
@@ -1086,16 +1085,16 @@ try {
   }
 
 
-  // ── 欠 / 被欠 + 返回 + 「对谁说 / 私聊」(人 2026-12-28) ──
+  // ── 成员依赖卡 + 返回 + 「对谁说 / 私聊」(人 2026-12-28) ──
   {
     const at = Date.now() - 20 * 60000;
-    globalThis.__debts = { owes: [{ msg: "aa000001.1", room: G, roomLabel: "群G", title: "做点事", other: "bob", otherWho: { kind: "wizard", id: B }, kind: "ask", at }], owesTotal: 1, owed: [], owedTotal: 0 };
+    globalThis.__graph = { total: 1, after: [], nodes: [{ id: "aa000001.1@x", msg: "aa000001.1", room: G, roomLabel: "群G", title: "做点事", kind: "ask", at, open: true, holder: "bob", holderWho: { kind: "wizard", id: B }, asker: "alice", askerWho: { kind: "wizard", id: A } }] };
     globalThis.__webMe = { id: "U1", name: "张三", transport: "web" }; globalThis.__webRooms = [G]; globalThis.__says = [];
     const pg = await browser.newPage({ viewport: { width: 1300, height: 800 } });
     await pg.goto(base + "/role?id=t-ticket&role=" + enc(TA) + "&room=", { waitUntil: "load" });
     await pg.waitForSelector(".gside .du-card", { timeout: 5000 });
-    // 同一份欠 / 被欠只写一处: 右栏「成员」面板有, 左上名片 (user profile) 没有
-    assert.equal(await pg.evaluate(() => document.querySelectorAll("#rb-who .du-card, #rb-who .wz-row").length), 0, "名片里没有欠 / 被欠");
+    // 依赖卡只写一处: 右栏「成员」面板有, 左上名片 (user profile) 没有
+    assert.equal(await pg.evaluate(() => document.querySelectorAll("#rb-who .du-card, #rb-who .wz-row").length), 0, "名片里没有依赖卡");
     const it = await pg.evaluate(() => { const r = document.querySelector(".gside .du-card"); return { hd: r.querySelector(".du-hd").textContent, who: r.querySelector(".du-wh").textContent, node: r.querySelector("button.du-wh").getAttribute("data-node"), age: r.querySelector(".du-age").textContent, rm: !!r.querySelector(".du-rm") }; });
     assert.equal(it.hd, "bob：做点事", "member 名在事项前面, 冒号分隔: " + JSON.stringify(it)); assert.equal(it.who, "bob"); assert.ok(it.node, "对象名可点: " + JSON.stringify(it)); assert.match(it.age, /分钟/); assert.equal(it.rm, false, "不展示 room / workspace 名");
     // member 名与事项内容是 inline 流动 (同一行接续, 不是左右分块): 真样式下量名字与标题首行的位置。
@@ -1143,7 +1142,7 @@ try {
     assert.equal(await pp.evaluate(() => document.querySelector(".wc-lab").textContent), "私聊");
     assert.equal(await pp.evaluate(() => /不开放/.test(document.querySelector("#web-composer").textContent)), false, "不再出现「不开放 web 发话」");
     await pp.close();
-    globalThis.__debts = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined; globalThis.__says = [];
+    globalThis.__graph = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined; globalThis.__says = [];
   }
 
   // ── 依赖图里的 duty 当前 chat detail 里已有那一行: 点卡直接定位, 不切视角 (顶栏不出返回) ──
@@ -1364,11 +1363,11 @@ try {
     globalThis.__duties = undefined; globalThis.__closedMarks = undefined; globalThis.__dutyMarks = undefined; globalThis.__ball = undefined; globalThis.__roomGraph = undefined;
 
     globalThis.__webMe = null;   // 没登录: 查看者 = 当前视角 alice, 被欠那张的球在 张三 手里 → 「等 张三」(登录成 张三 时是「等你」, 见上面)
-    // ⑥ 成员模式 (不选 room): 一行身份 + 正在 + 它欠的 / 它派出未收回的 (member 名在事项前, 冒号分隔; 不展示 room / workspace 名), 没有名片内容的重复块; 点卡进那个 room 并定位。
-    globalThis.__debts = {
-      owes: [{ msg: "bb000009.1", room: DM, roomLabel: "alice 与 bob", title: "整理文档", other: "bob", kind: "ask", at: T0 }], owesTotal: 1,
-      owed: [{ msg: "aa000001.3", room: G, roomLabel: "群G", title: "查一下配置", other: "bob", kind: "ask", at: T0 + 3000, ball: { who: U1, name: "张三" } }], owedTotal: 1 };
-    globalThis.__doing = { tool: "Bash", target: "npm test", at: Date.now() - 5000, since: Date.now() - 42000, dg: "" };
+    // ⑥ 成员模式 (不选 room): 一行身份 + 依赖图 (member 名在事项前, 冒号分隔; 不展示 room / workspace 名), 没有名片内容的重复块, 没有「欠的 / 派出的」旧分组; 点卡进那个 room 并定位。
+    globalThis.__graph = { total: 2, after: [], nodes: [
+      { id: "aa000001.3@x", msg: "aa000001.3", room: G, roomLabel: "群G", title: "查一下配置", kind: "ask", at: T0 + 3000, open: true, ball: { who: U1, name: "张三" }, holder: "bob", holderWho: who("wizard", B), asker: "alice", askerWho: who("wizard", A) },
+      { id: "bb000009.1@x", msg: "bb000009.1", room: DM, roomLabel: "alice 与 bob", title: "整理文档", kind: "ask", at: T0, open: true, holder: "alice", holderWho: who("wizard", A), asker: "bob", askerWho: who("wizard", B), focus: true },
+    ] };
     const mp = await browser.newPage({ viewport: { width: 1300, height: 800 } });
     await mp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
     await mp.waitForSelector("#gside.ctx-member .du-card", { timeout: 5000 });
@@ -1377,15 +1376,15 @@ try {
       heads: [...document.querySelectorAll("#gside .du-card .du-hd")].map((e) => e.textContent), rooms: document.querySelectorAll("#gside .du-card .du-rm").length, doing: (document.querySelector("#gside .wz-row.live") || {}).textContent || "",
       dupJob: !!document.querySelector("#cx-body .job, #cx-body .cx-job, #cx-body .facts"), states: [...document.querySelectorAll("#gside .du-card .du-pill")].map((p) => p.getAttribute("data-du") + ":" + p.querySelector(".du-w").textContent),
     }));
-    assert.deepEqual(mem.secs, ["欠的 1", "派出的 1"], "成员模式两组: " + JSON.stringify(mem));
+    assert.deepEqual(mem.secs, ["依赖全部 2进行中 2"], "成员模式只有依赖一段 (没有欠的 / 派出的): " + JSON.stringify(mem));
     assert.equal(await mp.evaluate(() => document.querySelectorAll("#gside section").length), 0, "成员模式同样不用 <section>");
-    assert.deepEqual(mem.heads, ["bob：整理文档", "bob：查一下配置"], "member 名在事项前面, 冒号分隔: " + JSON.stringify(mem));
+    assert.deepEqual(mem.heads, ["bob：查一下配置", "alice：整理文档"], "member 名 (处理人) 在事项前面, 冒号分隔: " + JSON.stringify(mem));
     assert.equal(mem.rooms, 0, "成员卡不展示 room / workspace 名");
     assert.equal(mem.doing, "", "成员面板不再渲染「正在做什么」状态卡: " + mem.doing);
     assert.equal(mem.dupJob, false, "右栏不重复名片内容 (职责 / facts)");
-    assert.deepEqual(mem.states, ["doing:进行中", "wait:等 张三"], "被欠的那张: 球在 张三 → 等 张三: " + JSON.stringify(mem.states));
+    assert.deepEqual(mem.states, ["wait:等 张三", "doing:进行中"], "派出的那张: 球在 张三 → 等 张三: " + JSON.stringify(mem.states));
     // 成员视图 4s 一拍的轮询: 右栏 / 名片 HTML 没变就不动 DOM, 展开态不丢。
-    // 先等过一拍轮询让首屏数据 (debts / wizard 卡) 落定再打标: 首屏之后的那一次重绘是「内容真变了」, 不是这条断言要抓的「内容没变却重建」。
+    // 先等过一拍轮询让首屏数据 (graph / wizard 卡) 落定再打标: 首屏之后的那一次重绘是「内容真变了」, 不是这条断言要抓的「内容没变却重建」。
     await mp.waitForTimeout(5000);
     await mp.evaluate(() => { document.querySelector("#gside .cx-sec").__keep = 1; document.querySelector("#gside .du-card").__keep = 1; document.querySelector("#rb-who .rb-one").__keep = 1; });
     await mp.waitForTimeout(9000);
@@ -1393,25 +1392,19 @@ try {
     assert.deepEqual(keptM, { mem: true, card: true, one: true }, "成员视图轮询后右栏 / 名片 DOM 节点没被换: " + JSON.stringify(keptM));
     await mp.click('#gside .du-card[data-du-card="aa000001.3"] .du-main');
     await mp.waitForFunction((g) => document.querySelector('.rv-msg[data-id="aa000001.3"].hit') && /room=/.test(location.search) && decodeURIComponent(location.search).includes(g), G, { timeout: 5000 });
-    // 两组都为 0: 各自仍是一句淡绿对勾提示 (不再合并成一块「两清」卡, 也不留空壳容器)。
-    globalThis.__debts = { owes: [], owesTotal: 0, owed: [], owedTotal: 0 }; globalThis.__doing = undefined;
-    await mp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
-    await mp.waitForSelector("#gside.ctx-member .cx-empty", { timeout: 5000 });
-    const empties = await mp.evaluate(() => ({
-      empties: [...document.querySelectorAll("#gside .cx-empty")].map((e) => e.textContent),
-      secs: [...document.querySelectorAll("#gside .cx-sh")].map((h) => h.textContent.replace(/\s+/g, " ").trim()),
-    }));
-    assert.deepEqual(empties, { empties: ["✓没有欠着的事", "✓没有派出去的事"], secs: ["欠的 0", "派出的 0"] }, "双空 = 两组各自的淡绿对勾提示: " + JSON.stringify(empties));
-    globalThis.__debts = { owes: [], owesTotal: 0, owed: [{ msg: "ee000001.1", room: G, roomLabel: "群G", title: "查一下配置", other: "bob", kind: "ask", at: T0 }], owedTotal: 1 };
-    await mp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
-    await mp.waitForSelector("#gside.ctx-member .du-card", { timeout: 5000 });
-    const one = await mp.evaluate(() => ({
-      secs: [...document.querySelectorAll("#gside .cx-sh")].map((h) => h.textContent.replace(/\s+/g, " ").trim()),
-      ok: [...document.querySelectorAll("#gside .cx-empty.cx-ok")].map((e) => e.textContent),
-    }));
-    assert.deepEqual(one, { secs: ["欠的 0", "派出的 1"], ok: ["✓没有欠着的事"] }, "只有一组为空: 该组仍是淡绿对勾提示: " + JSON.stringify(one));
+    // 新建会话 (名片没有 graph / 空 graph): 仍是依赖段的空态, 不退回「欠的 / 派出的」。
+    for (const g of [undefined, { total: 0, after: [], nodes: [] }]) {
+      globalThis.__graph = g; globalThis.__doing = undefined;
+      await mp.goto(base + "/role?id=t-ticket&role=" + enc(TA), { waitUntil: "load" });
+      await mp.waitForSelector("#gside.ctx-member .dg-empty", { timeout: 5000 });
+      const empty = await mp.evaluate(() => ({
+        secs: [...document.querySelectorAll("#gside .cx-sh")].map((h) => h.textContent.replace(/\s+/g, " ").trim()),
+        empty: (document.querySelector("#gside .dg-empty") || {}).textContent, old: /欠的|派出的/.test(document.querySelector("#gside").textContent),
+      }));
+      assert.deepEqual(empty, { secs: ["依赖全部 0进行中 0"], empty: "近 7 天没有账", old: false }, "新会话: 依赖空态, 没有欠的 / 派出的: " + JSON.stringify([g, empty]));
+    }
     await mp.close();
-    globalThis.__debts = undefined; globalThis.__doing = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined;
+    globalThis.__graph = undefined; globalThis.__doing = undefined; globalThis.__webMe = null; globalThis.__webRooms = undefined;
   }
 
   // ── 成员模式依赖图配色: 属于当前成员 (focus) 的项白底、member 名浅灰不可点; 已完成 duty 浅灰底; 别人的子件 (ctx) 名仍可点 ──

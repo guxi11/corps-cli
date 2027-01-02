@@ -57,7 +57,7 @@ import { accessPointsOf, classifyRoom, kindShortOf, withRoomClass } from "./room
 import { laneDeps, type LaneDep } from "./lane-deps.js";
 import { buildDutyBoard, loadCut, roomWorthLoading, whoOfRef, type BoardCard } from "./duty-board.js";
 import { activeLine, activityLine, currentTurnByTarget, digestTurn, procWindowsOf, rowIdsIn, rowItems, segmentLine, stepsOf, windowItems, type ProcWindow } from "./turn-digest.js";
-import { boardCardsOf, debtsOf, enrichBoard, enrichCards, lateOracle, msgDecorator, type TurnReader } from "./duty-enrich.js";
+import { boardCardsOf, enrichBoard, enrichCards, lateOracle, msgDecorator, type TurnReader } from "./duty-enrich.js";
 import { dutyGraphOf } from "./duty-graph.js";
 import { foldWebPairs, mergedHistory } from "./web-pair.js";
 import { STALE_MS } from "./duty-tree.js";
@@ -929,7 +929,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
           const latestSid = spans.length ? spans[spans.length - 1]!.sessionId : "";
           return charterBriefs(all, role, latestSid);
         })(),
-        ...(uid && states.length ? { debts: debtsOf(states, uid, n, late), graph: dutyGraphOf(states, uid, n, now, late) } : {}),
+        ...(uid && states.length ? { graph: dutyGraphOf(states, uid, n, now, late) } : {}),
         // 此刻在做什么: 只给在跑的 (busy) —— 空闲的 wizard 没有「正在」。
         ...(uid && fact?.busy ? ((): { doing?: unknown } => { const d = turnReader(records, f).liveOf(uid); return d ? { doing: { ...d.line, dg: d.dg, since: d.since, ...(d.turn ? { turn: d.turn } : {}) } } : {}; })() : {}),
         ...(landingRoom ? { landingRoom } : {}),

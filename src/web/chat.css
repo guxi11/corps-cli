@@ -1822,10 +1822,7 @@ button.du-pill { cursor: pointer }
 .cx-sec { margin: 0 0 14px }
 .cx-sh { margin: 0 0 6px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--mute) }
 .cx-sh b { margin-left: 2px; color: var(--faint); font-weight: 600 }
-.cx-empty { margin: 0; padding: 4px 2px; font-size: 12px; color: var(--faint) }
 /* 成员面板空态: 单组为空 → 淡绿对勾提示 (两组都空时各自展示一份, 不再合并成一块「两清」卡) */
-.cx-ok { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 8px; background: color-mix(in srgb, var(--st-ok) 6%, var(--card)); color: color-mix(in srgb, var(--st-ok) 62%, var(--mute)); line-height: 1.5 }
-.cx-ok-ic { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border-radius: 50%; background: color-mix(in srgb, var(--st-ok) 15%, transparent); color: var(--st-ok); font-size: 10px; font-weight: 700; line-height: 1 }
 .cx-more { margin: 4px 2px 0; font-size: 11px; color: var(--faint) }
 /* 依赖区空态: 一行灰色文本, 居中展示 (加些上下留白) */
 .dg-empty { margin: 0; padding: 14px 12px; font-size: 12px; line-height: 1.5; color: var(--faint); text-align: center }
@@ -2069,12 +2066,6 @@ button.du-pill { cursor: pointer }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) { .gs-rs { display: none } }
 
 /* ── 依赖链: 账卡下的 ↓ 依赖 / ⏳ 前置 行 ── */
-.du-deps { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; min-width: 0 }
-.du-dep { display: flex; align-items: baseline; gap: 4px; min-width: 0; padding: 1px 6px; border-radius: 6px; background: var(--paper); font-size: 11px; line-height: 17px; color: var(--mute); cursor: pointer }
-@media (hover: hover) { .du-dep:hover { color: var(--accent) } }
-.du-dep i { flex: none; font-style: normal; color: var(--faint) }
-.du-dep b { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink) }
-.du-dep .du-dt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 
 
 /* 选中 room 时右栏顶的「房间名片」: 与成员名片同一套骨架 (.rolebar .id); 视角成员在成员列表里左缘加色条。 */
@@ -2651,7 +2642,7 @@ button.gs-src { cursor: pointer }
 /* ═══ 移动端 B6-3 · M-21 字号地板: 抽屉 / 统计 / 我 / 监工详情的元信息 12px (徽标 / 头像字 / 轴 11px 例外) ═══ */
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .gside .du-m, .gside .dg-from, .gside .dg-gh, .gside .dg-pre, .gside .cx-more, .gside .du-fold, .gside .du-rm, .gside .gs-meta, .gside .gs-sbt, .gside .gs-cls, .gside .gs-notice, .gside .gs-src,
-  .gside .rolebar .facts, .gside .rb-host, .gside .rb-ap-b, .gside .gs-ago, .gside .dg-pre .dg-pt, .gside .cx-empty, .gside .dg-empty { font-size: 12px }
+  .gside .rolebar .facts, .gside .rb-host, .gside .rb-ap-b, .gside .gs-ago, .gside .dg-pre .dg-pt, .gside .dg-empty { font-size: 12px }
   .gside .dg-from, .gside .dg-gh { line-height: 16px }
   .st-sub, .st-lg, .st-lgg, .st-lgg > b, .st-tbl th, .st-lane-nm, .st-h h3 small, .st-ro, .me-tile span, .me-bn, .me-meta, .me-rh, .me-kv b, .me-ev, .me-ev i, .me-hint, .me-time, .me-rl, .me-rule, .me-neg { font-size: 12px }
   .st-ax, .st-d, .me-chip { font-size: 11px }

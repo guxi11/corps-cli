@@ -5,10 +5,9 @@
 // 抓不到 turn (老记录 / 没有 turn 的后端) = 不挂, 前端退回现状。
 import type { BoardCard, DutyBoard } from "./duty-board.js";
 import type { DutyTree, TreeNode } from "./duty-tree.js";
-import { dutyBall, dutyMarksOf, toRoomMsg, type CloseMark, type DutyBall, type DutyMark, type LateOf, type RoomMsg } from "./room-view.js";
+import { dutyMarksOf, toRoomMsg, type CloseMark, type DutyMark, type LateOf, type RoomMsg } from "./room-view.js";
 import { buildClosedDone, buildDependencyLeaf, buildDescendantActivity, buildOpenChildDuties, overdueStateOf, type OverdueThresholds } from "./room-overdue.js";
-import { holderOf, rowText, sameWho, type Duty, type MsgKind, type MsgRow, type RenderNames, type RoomState, type Who } from "./room.js";
-import { titleOfRow } from "./row-derived.js";
+import { holderOf, rowText, type Duty, type MsgKind, type MsgRow, type RenderNames, type RoomState } from "./room.js";
 import { excerptOf, FORWARD_EXCERPT_MAX } from "./forward.js";
 import type { LiveLine } from "./turn-digest.js";
 
@@ -149,53 +148,4 @@ export const enrichBoard = (board: DutyBoard, states: readonly RoomState[], n: R
   }
   enrichCards(cards, states, n, rd);
   return board;
-};
-
-// ── wizard 名片: 欠谁 / 谁欠我 ──────────────────────────────────────────
-
-/** `otherWho` = 对方的身份 (名字之外再给一个可寻址的 id, 前端据它把名字做成可点的链接; 旧前端不读它)。 */
-/** 依赖链上的一环: 另一条还开着的账 (谁在做、事由是什么、在哪个 room)。 */
-export interface DebtLink { msg: string; room: string; title: string; who: string }
-/** 依赖链只存一个方向 (被谁依赖是从它反推的, 不另存): `down` = 我为它派出去、还没交的子件 (`for` 血缘), `after` = 它要等的前置 (= 我依赖别人)。两者都只列还开着的。 */
-export interface DebtItem { msg: string; room: string; roomLabel: string; title: string; other: string; otherWho?: { kind: string; id: string }; kind: string; at: number; ball?: DutyBall; late?: true; down?: DebtLink[]; after?: DebtLink[] }
-export interface Debts { owes: DebtItem[]; owesTotal: number; owed: DebtItem[]; owedTotal: number }
-export const DEBT_MAX = 6;
-
-/** 这个 wizard 此刻开着的账: 它欠别人的 (它是处理人) 与别人欠它的 (它是提问方); 各截最老的 DEBT_MAX 条, 展示新的在上。 */
-export const debtsOf = (states: readonly RoomState[], uid: string, n: RenderNames, late?: (s: RoomState) => LateOf): Debts => {
-  const me = { kind: "wizard" as const, id: uid };
-  const all = states.flatMap((s) => [...s.duties.values()]
-    .filter((d) => !d.closed && d.kind !== "join-req")
-    .map((d) => ({ s, d, holder: holderOf(s, d) })));
-  const byMsg = new Map(all.map((x) => [x.d.msg, x] as const));
-  const link = (x: (typeof all)[number]): DebtLink => {
-    const row = x.s.byId.get(x.d.msg);
-    return { msg: x.d.msg, room: x.s.id, title: (row ? titleOfRow(row) : "") || "(无正文)", who: x.holder ? n.nameOf(x.holder) : "" };
-  };
-  const deps = (x: (typeof all)[number]): Pick<DebtItem, "down" | "after"> => {
-    const down = all.filter((c) => c.d.for === x.d.msg).map(link);
-    const after = (x.d.after ?? []).flatMap((id) => { const a = byMsg.get(id); return a ? [link(a)] : []; });
-    return { ...(down.length ? { down: down.slice(0, DEBT_MAX) } : {}), ...(after.length ? { after: after.slice(0, DEBT_MAX) } : {}) };
-  };
-  const item = (x: (typeof all)[number], other: Who | undefined): DebtItem => {
-    const asked = x.s.byId.get(x.d.msg);
-    const ball = dutyBall(x.d, x.holder, (w) => n.nameOf(w));
-    return {
-      msg: x.d.msg, room: x.s.id, roomLabel: n.roomLabel(x.s.id), kind: x.d.kind, at: x.d.at, ...(ball ? { ball } : {}), ...(late?.(x.s)(x.d) ? { late: true as const } : {}), ...deps(x),
-      title: (asked ? titleOfRow(asked) : "") || "(无正文)", other: other ? n.nameOf(other) : "",
-      ...(other ? { otherWho: { kind: other.kind, id: other.id } } : {}),
-    };
-  };
-  // 选哪几条 (DEBT_MAX 封顶) 仍按最老优先 (最久没交代的不被挤掉); 展示顺序与依赖树一致, 新的在上。
-  const byAge = (a: DebtItem, b: DebtItem): number => a.at - b.at;
-  // 自派步骤 (plan 的一步 = 开给自己的 duty) 没有「别人欠我」: 不进 owed; 它挂在我持有的根 duty 下 (for) 时
-  // 折叠进那一条的 ↓依赖 里, 不再单列一张账卡 —— 7 步计划不该把名片刷成 7 张。
-  const selfStep = (x: (typeof all)[number]): boolean => !!x.holder && sameWho(x.holder, x.d.asker);
-  const foldedUnderRoot = (x: (typeof all)[number]): boolean => {
-    const root = x.d.for ? byMsg.get(x.d.for) : undefined;
-    return selfStep(x) && !!root && !!root.holder && sameWho(root.holder, me);
-  };
-  const owes = all.filter((x) => x.holder && sameWho(x.holder, me) && !foldedUnderRoot(x)).map((x) => item(x, x.d.asker)).sort(byAge);
-  const owed = all.filter((x) => sameWho(x.d.asker, me) && !selfStep(x)).map((x) => item(x, x.holder)).sort(byAge);
-  return { owes: owes.slice(0, DEBT_MAX).reverse(), owesTotal: owes.length, owed: owed.slice(0, DEBT_MAX).reverse(), owedTotal: owed.length };
 };

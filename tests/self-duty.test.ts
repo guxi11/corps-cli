@@ -13,7 +13,6 @@ import { DAEMON, holderOf, leaveOps, mirrors, openDuties, type MsgRow, type Room
 import { buildClosedDone, buildDescendantActivity, buildOpenChildDuties, overdueDue, overdueStateOf } from "../src/shared/room-overdue.js";
 import { staleDutyDue } from "../src/shared/room-stale.js";
 import { planStepsOf } from "../src/shared/duty-steps.js";
-import { debtsOf } from "../src/shared/duty-enrich.js";
 import { W as WZ, room as fixtureRoom, say, uid } from "./room-fixture.js";
 
 const A = uid(1), B = uid(2), C = uid(3), X = uid(9);
@@ -208,20 +207,6 @@ assert.equal(openDuties(st()).some((d) => d.msg === s2.id), false);
   assert.ok(!planStepsOf([{ key: "a", text: "" }]).ok, "text 必填");
   assert.ok(!planStepsOf([]).ok, "空");
   assert.ok(!planStepsOf([{ key: "a", text: "A", after: ["nowhere"] }]).ok, "认不出的 after");
-}
-
-// ⑨ 名片: 自派步骤不进「别人欠我」, 挂在根 duty 下的折叠进它的 ↓依赖
-{
-  const s = fixtureRoom("adhoc:00000072", [WZ(A), WZ(B)]);
-  const root = say(s, { author: WZ(B), kind: "task", to: [WZ(A)], text: "根 duty" });
-  const a1 = say(s, { author: WZ(A), kind: "task", to: [WZ(A)], text: "步骤 1", for: root.id });
-  const a2 = say(s, { author: WZ(A), kind: "task", to: [WZ(A)], text: "步骤 2", for: root.id, after: [a1.id] });
-  const lone = say(s, { author: WZ(A), kind: "task", to: [WZ(A)], text: "没挂根的一步" });
-  const nm = { nameOf: (w: Who) => (w.id === A ? "owner" : "bee"), roomLabel: (r: string) => r };
-  const d = debtsOf([s], A, nm);
-  assert.deepEqual(d.owes.map((x) => x.msg).sort(), [root.id, lone.id].sort(), "挂在根下的步骤折叠, 独立的一步仍单列");
-  assert.deepEqual(d.owes.find((x) => x.msg === root.id)!.down!.map((l) => l.msg), [a1.id, a2.id], "根的 ↓依赖 列出步骤");
-  assert.equal(d.owed.length, 0, "自派步骤不是「别人欠我」");
 }
 
 // ⑩ 提问方撤回自己问出去的 duty = chat_reply canceled (处理人是 wizard 也行); done 仍只有处理人能写
