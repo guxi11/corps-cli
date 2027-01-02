@@ -130,7 +130,7 @@ const tmp = (p: string): string => mkdtempSync(join(tmpdir(), p));
   hub.write(ROOM, [{ op: "join", at: 2, room: ROOM, who: W(A), ord: 1, via: "founder", by: DAEMON }]);
   // 没入座: pull 挂到 waitMs (短) 回空。
   const empty = await feed.pull(NODE, { cursors: {}, waitMs: 30 });
-  assert.deepEqual(empty, { type: "rows", rooms: [] });
+  assert.deepEqual(empty, { type: "rows", rooms: [], seats: [] }, "rows 带在座全量 seats (§8.9-3), 没入座 = 空");
   // 挂起中入座 (join) = 唤醒, 不等 waitMs。
   const t0 = Date.now();
   const pending = feed.pull(NODE, { cursors: {}, waitMs: 5_000 });

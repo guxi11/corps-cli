@@ -19,7 +19,8 @@ import {
   type NodeRecord, type NodeTable,
 } from "../shared/node-registry.js";
 import { expandHome } from "../shared/paths.js";
-import { parseSeatReq, type SeatReq } from "../shared/node-seat.js";
+import { parseHelloSeatable, parseSeatDecline, parseSeatReq, type SeatDecline, type SeatReq, type SeatableEntry } from "../shared/node-seat.js";
+import type { DeclineAnswer } from "./node-seat.js";
 import { principalOf } from "../shared/principal.js";
 import { principalOfHuman } from "../shared/user-id.js";
 import {
@@ -39,8 +40,13 @@ export interface NodeAttachDeps {
   /** 中枢处理一次 `seat.req` (步骤 3; 名册 / room / 准入都在 index.ts 接线)。缺省 = 不认 seat.req (回 unknown-type)。
    *  node = 登记表里的这个节点 (owner 以它为准, 不收节点自报)。 */
   seat?: (req: SeatReq, node: { nodeId: string; label: string; owner: string }) => SeatAnswer;
+  /** seat.decline (§8.9-3 / s4; daemon/node-seat.ts createHubSeat.decline): 节点拒掉 / 交回座位。缺省 = 不认 (unknown-type)。
+   *  回 undefined = 名册 / room 还没就绪 (回 not-ready retry, 节点留在队头重发)。 */
+  decline?: (d: SeatDecline, node: { nodeId: string; label: string }) => DeclineAnswer | undefined;
   /** hello 的 ack 里带的「中枢视角的已入座」。缺省 = []。 */
   seatsOf?: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }>;
+  /** hello.seatable 预登记 (§8.9-1; daemon/node-seat.ts preregister)。缺省 = 不认 (ack 不带 seatable, 节点照旧)。 */
+  preregister?: (entries: readonly SeatableEntry[], avoid: readonly string[], node: { nodeId: string; label: string; owner: string }) => Array<{ uid: string; name: string; renamed: boolean }>;
   /** 下行 (步骤 4; daemon/node-feed.ts): pull 挂起到有写入 / waitMs, seen 由中枢写 op。回的是不带 re 的回答帧。缺省 = 不认 (unknown-type)。 */
   feed?: () => { pull: (nodeId: string, f: Record<string, unknown>) => Promise<Record<string, unknown>>; seen: (nodeId: string, f: Record<string, unknown>) => Record<string, unknown> } | undefined;
   /** 上行 (步骤 5; daemon/node-write.ts): write 帧 → write.res / error (不带 re)。缺省 = 不认 (unknown-type)。 */
@@ -278,7 +284,7 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
   };
 
   // POST /node/frame {nodeId, connId, frame} — svr 转来的业务帧 (握手已在 svr 验过; 这里只再认一遍节点仍有效)。
-  // 回 {frames: [...]} (不带 seq, svr 编) 与可选 {close: {code, reason}}。认 hello / detach / seat.req / pull / seen / write / busy / card.send / card.pull / card.update, 其余回 unknown-type (连接不断)。
+  // 回 {frames: [...]} (不带 seq, svr 编) 与可选 {close: {code, reason}}。认 hello / detach / seat.req / seat.decline / pull / seen / write / busy / card.send / card.pull / card.update, 其余回 unknown-type (连接不断)。
   const frameRoute: Handler = async (req, res) => {
     if (brokenReply(res)) return;
     const b = await readJson(req, MAX_FRAME_BODY);
@@ -291,7 +297,12 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
     if (type === "hello") {
       deps.log.info({ nodeId, label: k.label, conn: b?.connId }, "nodes: 节点 hello");
       // seats: 中枢视角的已入座 (步骤 3 起有内容)。owner 只供显示, 节点不得据此授权。
-      reply(res, 200, { frames: [{ type: "ack", re, hubId, owner: k.owner, label: k.label, seats: deps.seatsOf?.(nodeId) ?? [], hubTime: now() }] });
+      // seatable (§8.9-1): 节点带了才处理 (老节点不带 = 照旧); 先预登记再算 seats, ack 里的名字是同一拍的。
+      const pre = deps.preregister ? parseHelloSeatable(f as Record<string, unknown>) : undefined;
+      let seatable: ReturnType<NonNullable<NodeAttachDeps["preregister"]>> | undefined;
+      try { seatable = pre ? deps.preregister!(pre.entries, pre.avoid, { nodeId, label: k.label, owner: k.owner }) : undefined; }
+      catch (e) { deps.log.warn({ nodeId, err: (e as Error).message }, "nodes: 预登记失败, hello 照常 ack (不带 seatable)"); }
+      reply(res, 200, { frames: [{ type: "ack", re, hubId, owner: k.owner, label: k.label, seats: deps.seatsOf?.(nodeId) ?? [], ...(seatable ? { seatable } : {}), hubTime: now() }] });
       return;
     }
     if (type === "detach") {
@@ -314,6 +325,19 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
         : { ok: false, uid: String(fr.uid ?? ""), room: String(fr.room ?? ""), code: p.code, reason: p.reason };
       deps.log.info({ nodeId, label: k.label, uid: ans.uid, room: ans.room, ok: ans.ok, ...(ans.ok ? { name: ans.name, renamed: ans.renamed } : { code: ans.code, reason: ans.reason }) }, "nodes: seat.req");
       reply(res, 200, { frames: [{ type: "seat.res", re, ...idem, ...ans }] });
+      return;
+    }
+    if (type === "seat.decline" && deps.decline) {
+      // 上行队列来的 (带 idem, 重发同键): 幂等靠数据 —— 已不在座 / 记录已删回 already, 不再落行。失败码: not-yours / bad-request (不重试), write-failed / not-ready (重试)。
+      const fr = f as Record<string, unknown>;
+      const idem = typeof fr.idem === "string" ? { idem: fr.idem } : {};
+      const p = parseSeatDecline(fr);
+      const ans = p.ok ? deps.decline(p.d, { nodeId, label: k.label }) : undefined;
+      const frame = !p.ok ? { type: "error", ...idem, code: p.code, reason: p.reason, retry: false }
+        : !ans ? { type: "error", ...idem, code: "not-ready", reason: "中枢的名册 / room 还没就绪, 稍后重发", retry: true }
+        : ans.ok ? { type: "ack", ...idem, ...ans } : { type: "error", ...idem, ...ans };
+      deps.log.info({ nodeId, label: k.label, uid: fr.uid, room: fr.room, why: fr.why, type: frame.type, code: (frame as { code?: unknown }).code }, "nodes: seat.decline");
+      reply(res, 200, { frames: [{ ...frame, re }] });
       return;
     }
     const feed = type === "pull" || type === "seen" ? deps.feed?.() : undefined;
