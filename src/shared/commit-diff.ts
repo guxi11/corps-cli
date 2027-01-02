@@ -94,6 +94,8 @@ export interface CommitDiff extends CommitInfo {
   /** --stat 的文件行 (截断时用它告诉人后面还有哪些文件没显示)。 */
   stat: string[];
   files: DiffFile[];
+  /** 原始 unified patch (前端 diff2html 吃它); 截断时只留完整的文件 / hunk (见 wholePatch)。 */
+  patch: string;
   truncated: boolean;
 }
 
@@ -161,12 +163,42 @@ const parseFile = (chunk: string): DiffFile => {
 export const parsePatch = (patch: string): DiffFile[] =>
   patch ? patch.split(/^(?=diff --(?:git|cc) )/m).filter((c) => DIFF_START.test(c)).map(parseFile) : [];
 
+const HUNK_LEN = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
+
+/** 一个文件段里完整 hunk 的末尾 (行下标, 不含); 按 @@ 头写的新旧行数核, 缺行的那个 hunk 及其后都不算。没有完整 hunk = -1。 */
+const wholeHunksEnd = (lines: readonly string[]): number => {
+  let end = -1, i = lines.findIndex((l) => HUNK_LEN.test(l));
+  while (i >= 0 && i < lines.length) {
+    const m = HUNK_LEN.exec(lines[i]!);
+    if (!m) break;
+    let old = Number(m[1] ?? 1), neu = Number(m[2] ?? 1), j = i + 1;
+    for (; j < lines.length && (old > 0 || neu > 0); j++) {
+      const c = lines[j]![0];
+      if (c === " ") { old--; neu--; } else if (c === "-") old--; else if (c === "+") neu--; else if (c !== "\\") break;
+    }
+    if (old > 0 || neu > 0) break;
+    while (j < lines.length && lines[j]![0] === "\\") j++;   // 「\ No newline at end of file」随前一行
+    end = i = j;
+  }
+  return end;
+};
+
+/** 截断的 patch 只留完整的文件与 hunk (diff2html 吃半个 hunk 会错位): 半截的末行丢掉; 只有末个文件可能不完整 ——
+ *  留到它最后一个行数核得上的 hunk, 一个都没有 (含只有头、没有 hunk 的: 看不出头是否完整) 就整个丢。没截断 = 原样。 */
+export const wholePatch = (patch: string, truncated: boolean): string => {
+  if (!truncated || !patch) return patch;
+  const files = patch.slice(0, patch.lastIndexOf("\n") + 1).split(/^(?=diff --(?:git|cc) )/m).filter((c) => DIFF_START.test(c));
+  const lines = (files.pop() ?? "").split("\n").slice(0, -1);
+  const end = wholeHunksEnd(lines);
+  return files.join("") + (end < 0 ? "" : `${lines.slice(0, end).join("\n")}\n`);
+};
+
 /** 整段 git show 输出 → CommitDiff; 不是 git show 的输出 = undefined。 */
 export const parseShow = (raw: string, truncated = false): CommitDiff | undefined => {
   const h = parseHead(raw);
   if (!h) return undefined;
   const s = parseStat(h.rest);
-  return { ...h.info, summary: s.summary, stat: s.stat, files: parsePatch(s.patch), truncated };
+  return { ...h.info, summary: s.summary, stat: s.stat, files: parsePatch(s.patch), patch: wholePatch(s.patch, truncated), truncated };
 };
 
 // ── /api/diff 的判定 (reader 注入, 可用临时仓库测) ──

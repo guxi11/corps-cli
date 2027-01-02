@@ -6,6 +6,7 @@
 //   GET /chat/app.css     → 视图样式 (高亮主题 + detail 共用样式 + web/chat.css)
 //   GET /chat/app.js      → 视图脚本 (web/chat.js)
 //   GET /chat/vendor.js   → markdown-it + highlight.js (随包分发, 不走 CDN)
+//   GET /chat/diff.js     → diff2html (ui-base 包) —— 提交 diff 弹层第一次打开时才懒加载; /chat/diff.css 是它的样式
 //   GET /chat/assets      → 前端资源 ETag 清单 (css/js), 页面轮询它自动热换样式 / 脚本变化时整页重载
 //   GET /api/world        → 二部图: rooms + wizard/人 节点 + 家谱图层 + plans / 日程
 //   GET /api/room         → 一个 room 的快照 + 历史分页 (before / limit; parts=main 只回气泡那一份, parts=side 只回右栏依赖图 + monitor 轮次)
@@ -61,7 +62,7 @@ import { boardCardsOf, debtsOf, enrichBoard, enrichCards, lateOracle, msgDecorat
 import { dutyGraphOf } from "./duty-graph.js";
 import { foldWebPairs, mergedHistory } from "./web-pair.js";
 import { STALE_MS } from "./duty-tree.js";
-import { assetVersion, chatScript, chatStyles, chatVendor, renderChatPage } from "./chat-render.js";
+import { assetVersion, chatScript, chatStyles, chatVendor, diffScriptAsset, diffStylesAsset, renderChatPage } from "./chat-render.js";
 import type { Asset } from "./web-assets.js";
 import { redactedStore, redactTl } from "./redact.js";
 import type { DetailRecord, DetailStore, MarkDetailRecord, TurnDetailRecord } from "./detail-store.js";
@@ -113,6 +114,9 @@ export interface ChatRoutes {
   styles: SimpleHandler;
   script: SimpleHandler;
   vendor: SimpleHandler;
+  /** 提交 diff 弹层的渲染库 (diff2html): 第一次开弹层才取, 与 vendor.js 同一套 ETag / br 缓存。 */
+  diffScript: SimpleHandler;
+  diffStyles: SimpleHandler;
   /** 前端资源版本清单 (`/chat/assets`): 页面轮询它自动热换 CSS / 发现 JS 变化整页重载。 */
   assets: SimpleHandler;
   world: SimpleHandler;
@@ -608,9 +612,9 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     p.brBusy = true;
     brotli(p.raw, BR_STATIC_Q, (err, out) => { p.brBusy = false; if (!err) p.br = out; });
   };
-  /** 三份资源的 br 提前备好: 路由建好后 (进程起来 / svr 热载) 排一次, 之后壳 (/role) 每被请求一次再补 (改了文件版本就变)。
+  /** 各份静态资源的 br 提前备好: 路由建好后 (进程起来 / svr 热载) 排一次, 之后壳 (/role) 每被请求一次再补 (改了文件版本就变)。
    *  不预备的话, 部署后第一个冷启动的浏览器资源请求会赶在 q11 压完之前, 回的是 gzip。 */
-  const warmAssets = (): void => [chatStyles, chatScript, chatVendor].forEach((make) => warmBr(packedOf(make())));
+  const warmAssets = (): void => [chatStyles, chatScript, chatVendor, diffScriptAsset, diffStylesAsset].forEach((make) => warmBr(packedOf(make())));
   setTimeout(warmAssets, 0).unref();
 
   // 前端资源: ETag 跟着文件 mtime 走 —— 改一次 web/chat.js 浏览器就重新取一次。
@@ -1411,7 +1415,7 @@ export const createChatRoutes = (rawStore: DetailStore, facts?: WorldFactsProvid
     return rec && isTurn(rec) && view.recordOk(rec) ? { ok: true } : { ok: false, status: 403, error: "这条记录不在你的可见范围内" };
   };
 
-  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), assets, world, room, wizard, steps, diff, tool, transcript, charter, search, duties, stats: statsRoute, me: meRoute, canView };
+  return { page, styles: asset(chatStyles), script: asset(chatScript), vendor: asset(chatVendor), diffScript: asset(diffScriptAsset), diffStyles: asset(diffStylesAsset), assets, world, room, wizard, steps, diff, tool, transcript, charter, search, duties, stats: statsRoute, me: meRoute, canView };
 };
 
 /** Path → handler map; the daemon registers each, svr dispatches through it. */
@@ -1420,6 +1424,8 @@ export const chatRouteTable = (routes: ChatRoutes): Record<string, SimpleHandler
   "GET /chat/app.css": routes.styles,
   "GET /chat/app.js": routes.script,
   "GET /chat/vendor.js": routes.vendor,
+  "GET /chat/diff.js": routes.diffScript,
+  "GET /chat/diff.css": routes.diffStyles,
   "GET /chat/assets": routes.assets,
   "GET /api/world": routes.world,
   "GET /api/room": routes.room,
@@ -1437,6 +1443,6 @@ export const chatRouteTable = (routes: ChatRoutes): Record<string, SimpleHandler
 
 /** Route keys, single-sourced so the daemon's registration can't drift. */
 export const CHAT_ROUTE_KEYS = [
-  "GET /role", "GET /chat/app.css", "GET /chat/app.js", "GET /chat/vendor.js", "GET /chat/assets",
+  "GET /role", "GET /chat/app.css", "GET /chat/app.js", "GET /chat/vendor.js", "GET /chat/diff.js", "GET /chat/diff.css", "GET /chat/assets",
   "GET /api/world", "GET /api/room", "GET /api/wizard", "GET /api/steps", "GET /api/diff", "GET /api/tool", "GET /api/transcript", "GET /api/charter", "GET /api/search", "GET /api/duties", "GET /api/stats", "GET /api/me",
 ] as const;

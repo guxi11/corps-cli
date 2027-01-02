@@ -57,6 +57,13 @@ export const chatVendor = (): Asset => {
   };
 };
 
+/** 提交 diff 弹层的渲染库 (diff2html 的 ui-base 包 + 它的样式, MIT, 见 docs/dev/arch/web.md): 只有打开 diff 才要, 所以不并进 vendor.js,
+ *  由 chat.js 第一次开弹层时按壳上 `data-diff-js` / `data-diff-css` 的带版本 URL 懒加载 (语法高亮用 vendor.js 里已有的 hljs)。 */
+/** 缺文件 (打包遗漏) 时回一份空资源: 路由照常 200, 前端拿不到 Diff2HtmlUI 就写「渲染库没加载上」。 */
+const orEmpty = (a: Asset | undefined, type: string): Asset => a ?? { body: "", type, etag: 'W/"-"' };
+export const diffScriptAsset = (): Asset => orEmpty(readAsset("diff2html-ui-base.min.js"), "text/javascript; charset=utf-8");
+export const diffStylesAsset = (): Asset => orEmpty(readAsset("diff2html.min.css"), "text/css; charset=utf-8");
+
 /** 发言头的原子 (session-label 的 SPEAKER_KIT) 与档位 emoji (brand-ids 的 tierEmoji) 原样拼成浏览器里的全局 `WZ` ——
  *  rolepage 与群里、room_read 走同一份实现, 不在 chat.js 里另抄一份 (emoji 表 / 回落档位以 JSON 注入, 函数源码就是数据:
  *  toString 即可送达; 测试把这段脚本跑一遍与 shared 的 tierEmoji 逐档比对)。 */
@@ -113,7 +120,7 @@ export const renderChatPage = (): string =>
 <title>${escHtml(chatPageTitle())}</title>
 <link rel="icon" href="data:image/svg+xml,${FAVICON}">
 <link rel="stylesheet" href="chat/app.css?v=${assetVersion(chatStyles())}">
-</head><body>
+</head><body data-diff-js="chat/diff.js?v=${assetVersion(diffScriptAsset())}" data-diff-css="chat/diff.css?v=${assetVersion(diffStylesAsset())}">
 <div class="app" id="app">
   <aside class="side">
     <header class="side-head" id="side-head">

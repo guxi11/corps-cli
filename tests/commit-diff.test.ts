@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { URL } from "node:url";
 import { createChatRoutes } from "../src/shared/chat-http.js";
-import { parsePatch, parseShow, repoDirs, shaAllowed, shaCandidates, showArgs, SHOW_FORMAT, turnShas } from "../src/shared/commit-diff.js";
+import { parsePatch, parseShow, wholePatch, repoDirs, shaAllowed, shaCandidates, showArgs, SHOW_FORMAT, turnShas } from "../src/shared/commit-diff.js";
 import type { DetailStore, TurnDetailRecord, TurnItem } from "../src/shared/detail-store.js";
 import { createGitCommitReader, runGit } from "../src/shared/git-show.js";
 
@@ -73,6 +73,21 @@ const res = (id: string, body: string, ts = 2): TurnItem => ({ t: "tool_result",
   assert.equal(parseShow("not git output"), undefined);
   assert.equal(parseShow(`\x1e${"a".repeat(40)}\x1fx`), undefined, "截在头里 = 认不出");
   assert.deepEqual(parsePatch(""), []);
+  assert.ok(d.patch.startsWith("diff --git a/a.ts b/a.ts\n") && d.patch.endsWith("rename to new name.md\n"), "patch = 原始 unified patch (从第一个 diff --git 起)");
+}
+// 截断的 patch 只留完整的文件 / hunk
+{
+  const f1 = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n ctx\n-old\n+new\n\\ No newline at end of file\n";
+  const h2 = "@@ -10 +10,2 @@ g\n-x\n+y\n+z\n";
+  const f2 = "diff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n" + h2;
+  assert.equal(wholePatch(f1 + f2, false), f1 + f2, "没截断 = 原样");
+  assert.equal(wholePatch(f1 + f2, true), f1 + f2, "截在末尾正好完整 = 全留");
+  assert.equal(wholePatch(f1 + f2.slice(0, -3), true), f1 + f2.slice(0, -h2.length), "末行半截 / 末 hunk 缺行 = 留到上一个完整 hunk");
+  assert.equal(wholePatch(f1 + "diff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -1,3 +1,3 @@\n a\n-b\n", true), f1, "末文件一个完整 hunk 都没有 = 整个丢");
+  assert.equal(wholePatch(f1 + "diff --git a/c b/c\nnew file mode 100644\nindex 0..3\n", true), f1, "末文件只有头 (看不出完整与否) = 丢");
+  assert.equal(wholePatch(f1.slice(0, -5), true), f1.slice(0, f1.indexOf("\\")), "「\\ No newline」半截 = 丢那一行, hunk 本身完整");
+  const p = wholePatch(f1 + f2.slice(0, -3), true);
+  assert.deepEqual(parsePatch(p).map((f) => f.hunks.length), [1, 1], "截后的 patch 解析出的 hunk 都完整");
 }
 
 // ── 真仓库: reader + 路由 ──
@@ -130,6 +145,7 @@ try {
   assert.equal(one.body.commit.sha, sha);
   assert.equal(one.body.commit.files[0].hunks[0].lines.filter((l: string) => l.startsWith("+")).length, 2);
   assert.equal(one.body.truncated, false);
+  assert.match(one.body.commit.patch, /^diff --git a\/a\.txt b\/a\.txt\n[\s\S]*\+hi\n$/, "回包带原始 patch (diff2html 吃它), 老字段 files 仍在");
 
   assert.equal((await call(withGit, "id=x&turn=tc&sha=" + first.slice(0, 9))).status, 403, "仓库里有、但这一轮没提过 = 403");
   assert.equal((await call(withGit, "id=x&turn=tc&sha=xyz")).status, 400, "sha 格式不对 = 400");

@@ -17,10 +17,15 @@
   --cli-hover: color-mix(in srgb, var(--cli-tint) 60%, transparent);
   --cli-bg: var(--cli-tint);
   --cli-row-hover: var(--mine-bub);
-  /* 提交 diff 弹层 (/api/diff): 增删行 / 行内字色从状态色推出; hunk 头用中性浅灰 (CLI 底色已是浅绿, 会和增行混) */
+  /* 提交 diff 弹层 (/api/diff, diff2html 画): 增删行底 / 字级高亮 / 描边 / 计数字色都从状态色推出 (喂给 .dv-modal 上的 --d2h-* 变量);
+     hunk 头用中性浅灰 (CLI 底色已是浅绿, 会和增行混) */
   --diff-add-bg: color-mix(in srgb, var(--st-ok) 11%, #fff);
+  --diff-add-hl: color-mix(in srgb, var(--st-ok) 26%, #fff);
+  --diff-add-line: color-mix(in srgb, var(--st-ok) 32%, #fff);
   --diff-add-ink: var(--st-ok);
   --diff-del-bg: color-mix(in srgb, var(--st-bad) 10%, #fff);
+  --diff-del-hl: color-mix(in srgb, var(--st-bad) 24%, #fff);
+  --diff-del-line: color-mix(in srgb, var(--st-bad) 30%, #fff);
   --diff-del-ink: var(--st-bad);
   --diff-hunk-bg: var(--them);
   /* 「点这里收起」的光标: 上下两道箭头朝中间合拢 (白描边保证深浅底上都看得见); 不支持自定义光标时退回 zoom-out */
@@ -1288,7 +1293,7 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 @media (hover: hover) { .dv-chip > .dv-open:hover { color: var(--st-go) } .dv-chip > .dv-cp:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent) } }
 .dv-chip > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
 
-/* 提交 diff 弹层: 顶栏 (页签 / 关闭) + 滚动区 (提交信息 → 每个文件一块 <details>); 窄屏铺满 */
+/* 提交 diff 弹层: 顶栏 (页签 / 视图切换 / 关闭) + 滚动区 (提交信息 → diff2html 画的文件列表与各文件); 窄屏铺满 */
 .wm-card.wm-diff { width: min(1100px, 100%); height: min(86vh, 960px); padding: 0; display: flex; flex-direction: column; overflow: hidden }
 .dv-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 12px 8px 16px; border-bottom: 1px solid var(--line) }
 .dv-t { flex: none; font-weight: 600; font-size: 14px }
@@ -1306,33 +1311,55 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .dv-sha { font-size: 11.5px; color: var(--mute) }
 .dv-msg { margin: 6px 0 0; max-height: 9em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--mute); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace }
 .dv-trunc { margin: 0 0 10px; padding: 6px 10px; border-radius: var(--r-chip); background: var(--st-wait-bg); color: var(--st-wait-ink); font-size: var(--fs-sub); line-height: 1.5 }
-.dv-file { margin: 0 0 8px; border: 1px solid var(--line); border-radius: var(--r-chip); background: var(--card) }
-/* 盖掉 detail-render SHARED_CSS 的通用 details summary (大写 / 灰底 / ▶ 前缀) */
-.dv-file > summary { display: flex; align-items: center; gap: 8px; padding: 5px 10px; cursor: pointer; list-style: none; font: 12px/18px ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: none; letter-spacing: normal; color: var(--ink); border-bottom: 0; user-select: auto; position: sticky; top: -12px; z-index: 1; background: var(--card); border-radius: var(--r-chip) }
-.dv-file > summary::-webkit-details-marker { display: none }
-.dv-file > summary::before { content: ''; font-size: 0; flex: none; width: 0; height: 0; border: 4px solid transparent; border-left: 5px solid var(--faint); border-right: 0; transition: transform .12s }
-.dv-file[open] > summary::before { content: ''; transform: rotate(90deg) }
-.dv-file[open] > summary { border-bottom: 1px solid var(--line); border-radius: var(--r-chip) var(--r-chip) 0 0 }
-@media (hover: hover) { .dv-file > summary:hover { background: var(--cli-hover) } }
-.dv-st { flex: none; width: 16px; text-align: center; border-radius: 3px; font-size: 10.5px; font-weight: 600; color: var(--mute); background: var(--them) }
-.dv-st.st-A { color: var(--diff-add-ink); background: var(--diff-add-bg) }
-.dv-st.st-D { color: var(--diff-del-ink); background: var(--diff-del-bg) }
-.dv-st.st-R, .dv-st.st-C { color: var(--st-go); background: var(--st-go-bg) }
-.dv-fp { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left }   /* 长路径先省掉开头, 文件名留着 */
-.dv-fn { flex: none; display: inline-flex; gap: 6px; font-variant-numeric: tabular-nums }
-.dv-fn .add { color: var(--diff-add-ink); font-weight: 500 }
-.dv-fn .del { color: var(--diff-del-ink); font-weight: 500 }
-.dv-fb { overflow-x: auto; font: 12px/18px ui-monospace, SFMono-Regular, Menlo, monospace; tab-size: 4 }
-.dv-hh { padding: 2px 10px; background: var(--diff-hunk-bg); color: var(--faint); white-space: pre; min-width: max-content }
-.dv-l { display: flex; min-width: max-content; white-space: pre }
-.dv-l.add { background: var(--diff-add-bg) }
-.dv-l.del { background: var(--diff-del-bg) }
-.dv-l.meta { color: var(--faint); font-style: italic }
-.dv-no { flex: none; width: 4.2em; padding-right: 6px; box-sizing: border-box; text-align: right; color: var(--faint); opacity: .75; user-select: none; font-variant-numeric: tabular-nums }
-.dv-s { flex: none; width: 1.4em; text-align: center; user-select: none }
-.dv-l.add .dv-s { color: var(--diff-add-ink) }
-.dv-l.del .dv-s { color: var(--diff-del-ink) }
-.dv-c { padding-right: 12px }
+/* 视图切换 (逐行 / 并排): 一组两枚的分段钮, 选择记在 localStorage */
+.dv-fmt { flex: none; display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-chip); overflow: hidden }
+.dv-fm { border: 0; background: var(--card); color: var(--mute); padding: 1px 9px; font-family: inherit; font-size: 12px; line-height: 20px; cursor: pointer }
+.dv-fm + .dv-fm { border-left: 1px solid var(--line) }
+.dv-fm.on { color: var(--st-go); background: var(--st-go-bg) }
+@media (hover: hover) { .dv-fm:not(.on):hover { color: var(--ink); background: var(--cli-hover) } }
+/* diff2html (懒加载的 chat/diff.css) 调进本页 token: 它的颜色全走 --d2h-* 变量, 在弹层上重定义即盖过它 :root 的默认值;
+   结构样式 (字体 / 尺寸 / 吸顶) 用 .dv-modal 前缀抬高优先级, 与两份样式表的先后无关。页面只有浅色, colorScheme 固定 light。 */
+.dv-modal {
+  --d2h-bg-color: var(--card);
+  --d2h-border-color: var(--line);
+  --d2h-dim-color: var(--faint);
+  --d2h-line-border-color: var(--them-soft);
+  --d2h-file-header-bg-color: var(--them);
+  --d2h-file-header-border-color: var(--line);
+  --d2h-empty-placeholder-bg-color: var(--paper);
+  --d2h-empty-placeholder-border-color: var(--them-soft);
+  --d2h-selected-color: var(--st-go-bg);
+  --d2h-ins-bg-color: var(--diff-add-bg);
+  --d2h-ins-border-color: var(--diff-add-line);
+  --d2h-ins-highlight-bg-color: var(--diff-add-hl);
+  --d2h-ins-label-color: var(--diff-add-ink);
+  --d2h-del-bg-color: var(--diff-del-bg);
+  --d2h-del-border-color: var(--diff-del-line);
+  --d2h-del-highlight-bg-color: var(--diff-del-hl);
+  --d2h-del-label-color: var(--diff-del-ink);
+  --d2h-change-del-color: var(--diff-del-bg);
+  --d2h-change-ins-color: var(--diff-add-bg);
+  --d2h-info-bg-color: var(--diff-hunk-bg);
+  --d2h-info-border-color: var(--them-soft);
+  --d2h-change-label-color: var(--st-wait-ink);
+  --d2h-moved-label-color: var(--st-go);
+}
+.dv-modal .d2h-wrapper, .dv-modal .d2h-file-header, .dv-modal .d2h-file-list-wrapper, .dv-modal .d2h-file-viewer-status { font-family: inherit }
+.dv-modal .d2h-file-list-wrapper { margin-bottom: 12px; font-size: var(--fs-sub) }
+.dv-modal .d2h-file-list-header { margin-bottom: 4px; color: var(--mute) }
+.dv-modal .d2h-file-list { max-height: 32vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-chip) }
+.dv-modal .d2h-file-list > li { padding: 3px 10px; border-bottom-color: var(--them-soft) }
+.dv-modal .d2h-file-list .d2h-file-name, .dv-modal .d2h-file-name-wrapper { font: 12px/18px ui-monospace, SFMono-Regular, Menlo, monospace }
+.dv-modal .d2h-file-wrapper { margin-bottom: 10px; border-radius: var(--r-chip) }
+.dv-modal .d2h-file-header { height: auto; min-height: 30px; padding: 4px 10px; align-items: center; border-radius: var(--r-chip) var(--r-chip) 0 0 }
+.dv-modal .d2h-file-header.d2h-sticky-header { top: -12px }   /* 滚动区 .dv-bd 有 12px 上内边距: 吸顶贴着顶栏 */
+.dv-modal .d2h-file-stats { font-size: 11.5px }
+.dv-modal .d2h-tag { border-radius: 3px; font-size: 10px }
+.dv-modal .d2h-file-collapse { font-size: 11.5px; color: var(--mute); border-radius: var(--r-chip) }
+.dv-modal .d2h-diff-table { font: 12px/18px ui-monospace, SFMono-Regular, Menlo, monospace; tab-size: 4 }
+.dv-modal .d2h-code-linenumber, .dv-modal .d2h-code-side-linenumber { color: var(--faint) }
+.dv-modal .d2h-info { color: var(--faint) }
+.dv-modal .d2h-code-line-ctn.hljs { background: none; color: inherit; padding: 0 }   /* hljs 主题给 .hljs 的白底 / 内边距不进 diff 行 (热换 app.css 后它排在 diff.css 之后) */
 /* 过程块触发条里的「diff」: 一枚淡色小药丸, 点它只开弹层 (不展开过程块) */
 .rv-tpb-diff { flex: none; padding: 0 6px; border-radius: var(--r-chip); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent); color: var(--mute); font: 10.5px/16px ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer }
 @media (hover: hover) { .rv-tpb-diff:hover { color: var(--st-go); box-shadow: inset 0 0 0 1px var(--st-go) } }

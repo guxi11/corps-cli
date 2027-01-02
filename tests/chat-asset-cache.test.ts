@@ -1,12 +1,12 @@
 // 静态资源缓存头验收 (npx tsx tests/chat-asset-cache.test.ts):
-//   · 壳里 app.css / app.js / vendor.js 链接带 ?v=<版本>;
+//   · 壳里 app.css / app.js / vendor.js 链接带 ?v=<版本>; 懒加载的 diff.js / diff.css (diff2html) 的带版本 URL 挂在 body 的 data 属性上;
 //   · 带当前版本 (短摘要或完整 etag, 热换 CSS 拼的是后者) = immutable 一年; 无 v / v 过期 = no-cache + ETag/304;
 //   · accept-encoding 有 br 时, 压好后回 br (内容与原文一致), 压好前回 gzip; 都有 vary。
 import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { createChatRoutes, chatRouteTable } from "../src/shared/chat-http.js";
-import { assetVersion, chatScript, chatStyles, chatVendor, renderChatPage } from "../src/shared/chat-render.js";
+import { assetVersion, chatScript, chatStyles, chatVendor, diffScriptAsset, diffStylesAsset, renderChatPage } from "../src/shared/chat-render.js";
 import { EMPTY_FACTS } from "../src/shared/world.js";
 import type { DetailStore } from "../src/shared/detail-store.js";
 
@@ -40,9 +40,13 @@ try {
   assert.ok(html.includes(`src="chat/app.js?v=${jsV}"`), "壳里 app.js 带 v");
   assert.ok(html.includes(`src="chat/vendor.js?v=${vendorV}"`), "壳里 vendor.js 带 v");
   assert.match(cssV, /^[0-9a-f]{12}$/);
+  const d2hJsV = assetVersion(diffScriptAsset()), d2hCssV = assetVersion(diffStylesAsset());
+  assert.ok(html.includes(`data-diff-js="chat/diff.js?v=${d2hJsV}"`) && html.includes(`data-diff-css="chat/diff.css?v=${d2hCssV}"`), "壳上给 diff2html 的带版本 URL");
+  assert.ok(!/<script[^>]+chat\/diff\.js|<link[^>]+chat\/diff\.css/.test(html), "diff2html 不随壳加载 (第一次开 diff 才取)");
+  assert.ok(diffScriptAsset().body.startsWith("/*! diff2html 3.") && diffStylesAsset().body.startsWith("/*! diff2html 3."), "vendor 文件带许可证头");
 
   const IMMUTABLE = "public, max-age=31536000, immutable";
-  for (const [path, a, v] of [["/chat/app.css", chatStyles(), cssV], ["/chat/app.js", chatScript(), jsV], ["/chat/vendor.js", chatVendor(), vendorV]] as const) {
+  for (const [path, a, v] of [["/chat/app.css", chatStyles(), cssV], ["/chat/app.js", chatScript(), jsV], ["/chat/vendor.js", chatVendor(), vendorV], ["/chat/diff.js", diffScriptAsset(), d2hJsV], ["/chat/diff.css", diffStylesAsset(), d2hCssV]] as const) {
     const pinned = await get(`${path}?v=${v}`);
     assert.equal(pinned.status, 200);
     assert.equal(pinned.h["cache-control"], IMMUTABLE, path + " 带当前 v → immutable");

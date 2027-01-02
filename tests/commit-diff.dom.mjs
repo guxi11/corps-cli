@@ -1,6 +1,8 @@
-// DOM 验收 (手动跑, 不进 CI): 本轮提交 diff —— 交代卡的 commit chip 点一下 = 开 diff 弹层 (按文件折叠, +/- 上色), chip 尾的小按钮仍是复制;
-// 过程块摘要里有 commit 时触发条上多一枚「diff」, 点它开弹层、不展开过程块; Esc 关。数据来自临时 git 仓库 (/api/diff 以 git 为准)。
-// 跑法: node --import tsx tests/commit-diff.dom.mjs
+// DOM 验收 (手动跑, 不进 CI): 本轮提交 diff —— 交代卡的 commit chip 点一下 = 开 diff 弹层 (diff2html 画: 文件列表 / 按文件折叠 /
+// 字级增删 / hljs 语法高亮 / 逐行 ⇄ 并排且记住选择; 渲染库第一次开弹层才懒加载), chip 尾的小按钮仍是复制;
+// 过程块摘要里有 commit 时触发条上多一枚「diff」, 点它开弹层、不展开过程块; Esc / ✕ 关。数据来自临时 git 仓库 (/api/diff 以 git 为准)。
+// 末了在本仓库上量两个真提交的首屏渲染耗时 (2b09ddde: 598 个文件; 517e62c9: 普通提交; 浅克隆里没有就跳过)。
+// 跑法: LD_LIBRARY_PATH=… npx tsx tests/commit-diff.dom.mjs  (WZ_SHOT_DIR=<目录> 另存截图, 含并排视图 diff2html-shot.png)
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -27,8 +29,10 @@ const { createGitCommitReader } = await import("../src/shared/git-show.ts");
 const repo = mkdtempSync(join(tmpdir(), "corps-diff-dom-"));
 const git = (...a) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@x" } }).trim();
 git("init", "-q");
-writeFileSync(join(repo, "a.txt"), "one\ntwo\n"); git("add", "."); git("commit", "-qm", "first");
-writeFileSync(join(repo, "a.txt"), "one\nTWO\nthree\n"); writeFileSync(join(repo, "b.md"), "hi\n"); git("add", "."); git("commit", "-qm", "second: 改 a 加 b");
+writeFileSync(join(repo, "a.txt"), "one\ntwo\n");
+writeFileSync(join(repo, "c.ts"), "export const answer = (n: number): number => n + 1;\n"); git("add", "."); git("commit", "-qm", "first");
+writeFileSync(join(repo, "a.txt"), "one\nTWO\nthree\n"); writeFileSync(join(repo, "b.md"), "hi\n");
+writeFileSync(join(repo, "c.ts"), "export const answer = (n: number): number => n * 2; // doubled\n"); git("add", "."); git("commit", "-qm", "second: 改 a 加 b");
 const SHA = git("rev-parse", "HEAD"), SHORT = SHA.slice(0, 7);
 
 const A = "w" + "1".padStart(12, "0"), H1 = { kind: "human", id: "U1" };
@@ -52,6 +56,11 @@ const turns = [
     items: [use("a1", "Bash", { command: "git commit -am x" }, now - 7400), res("a1", "[main " + SHORT + "] second: 改 a 加 b\n 2 files changed", now - 7390),
       use("a2", "mcp__corps__chat_reply", { re: ASK, status: "done", text: "改好了 commit " + SHA.slice(0, 9) }, now - 6100), res("a2", JSON.stringify({ ok: true, room: G, id: MA }), now - 6000)] },
 ];
+// 本仓库的两个真提交 (量渲染耗时): 正文里提过 sha 就可看, cwd = 本仓库
+const HERE = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+const BENCH = ["2b09ddde", "517e62c9"].filter((c) => { try { execFileSync("git", ["-C", HERE, "cat-file", "-e", c + "^{commit}"]); return true; } catch { return false; } });
+// 挂在 tA 上 (轮要对登录人可见): `cd <本仓库> &&` 让本仓库进 repoDirs, 正文提过 sha 即可看
+turns[0].items.push(use("a3", "Bash", { command: "cd " + HERE + " && git log -1" }, now - 5900), res("a3", "bench " + BENCH.join(" "), now - 5890));
 const records = [{ kind: "chat", id: "tk", createdAt: now - 9000, target: RA }, ...turns];
 const store = { get: (id) => records.find((r) => r.id === id), list: () => records };
 const nm = { [A]: "alice", U1: "张一" };
@@ -82,27 +91,60 @@ try {
   await page.waitForSelector(chip + " .dv-open", { timeout: 8000 });
   if (process.env.WZ_SHOT_DIR) await page.screenshot({ path: join(process.env.WZ_SHOT_DIR, "commit-diff-chip.png") });
 
-  // 1. 点 chip 的 sha = 开 diff 弹层
+  // 0. 渲染库懒加载: 开弹层之前页面上没有 diff2html
+  assert.deepEqual(await page.evaluate(() => [typeof window.Diff2HtmlUI, !!document.querySelector('script[src*="chat/diff.js"]'), !!document.querySelector('link[href*="chat/diff.css"]')]), ["undefined", false, false], "diff2html 不随页面加载");
+  const d2hAt = await page.evaluate(() => [document.body.dataset.diffJs, document.body.dataset.diffCss]);
+  assert.ok(/^chat\/diff\.js\?v=[0-9a-f]{12}$/.test(d2hAt[0]) && /^chat\/diff\.css\?v=[0-9a-f]{12}$/.test(d2hAt[1]), "壳上给带版本的懒加载 URL: " + d2hAt);
+
+  // 1. 点 chip 的 sha = 开 diff 弹层 (缺省逐行)
+  await page.evaluate(() => localStorage.removeItem("corps.diff.format"));
   await page.click(chip + " .dv-open");
-  await page.waitForSelector(".dv-modal .dv-file", { timeout: 8000 });
+  await page.waitForSelector(".dv-modal .d2h-wrapper .d2h-file-wrapper", { timeout: 8000 });
+  await page.waitForSelector(".dv-modal .d2h-file-wrapper .hljs-keyword", { timeout: 5000 });
   const v = await page.evaluate(() => {
     const m = document.querySelector(".dv-modal");
-    const files = [...m.querySelectorAll(".dv-file")].map((d) => ({ path: d.querySelector(".dv-fp").textContent, st: d.querySelector(".dv-st").textContent, n: d.querySelector(".dv-fn").textContent, open: d.open }));
-    const add = m.querySelector(".dv-l.add"), del = m.querySelector(".dv-l.del");
-    return { subj: m.querySelector(".dv-subj").textContent, files, adds: m.querySelectorAll(".dv-l.add").length, dels: m.querySelectorAll(".dv-l.del").length,
-      addBg: add && getComputedStyle(add).backgroundColor, delBg: del && getComputedStyle(del).backgroundColor, ctxBg: getComputedStyle(m.querySelector(".dv-l.ctx")).backgroundColor };
+    const bg = (sel) => { const e = m.querySelector(sel); return e && getComputedStyle(e).backgroundColor; };
+    return { subj: m.querySelector(".dv-subj").textContent, lib: typeof window.Diff2HtmlUI,
+      files: [...m.querySelectorAll(".d2h-file-wrapper .d2h-file-name")].map((e) => e.textContent.trim()),
+      listed: m.querySelectorAll(".d2h-file-list > li").length,
+      lbl: m.querySelectorAll(".d2h-file-diff").length, sbs: m.querySelectorAll(".d2h-files-diff").length,
+      hljs: m.querySelectorAll('.d2h-file-wrapper[data-lang="ts"] .d2h-code-line-ctn [class^="hljs-"]').length,
+      words: m.querySelectorAll(".d2h-code-line-ctn ins, .d2h-code-line-ctn del").length,
+      ins: bg(".d2h-ins"), del: bg(".d2h-del"), ctx: bg(".d2h-cntx"),
+      on: m.querySelector(".dv-fm.on").getAttribute("data-dv-fmt") };
   });
   assert.equal(v.subj, "second: 改 a 加 b");
-  assert.deepEqual(v.files, [{ path: "a.txt", st: "M", n: "+2−1", open: true }, { path: "b.md", st: "A", n: "+1", open: true }], "按文件一块, 带状态与 +/- 计数: " + JSON.stringify(v));
-  assert.deepEqual([v.adds, v.dels], [3, 1]);
-  assert.ok(v.addBg !== v.ctxBg && v.delBg !== v.ctxBg && v.addBg !== v.delBg, "+/- 行各自上色 (token): " + JSON.stringify(v));
-  if (process.env.WZ_SHOT_DIR) await page.screenshot({ path: join(process.env.WZ_SHOT_DIR, "commit-diff-modal.png") });
-  // 文件可折叠
-  await page.click(".dv-modal details.dv-file:first-of-type > summary");
-  assert.equal(await page.evaluate(() => document.querySelector(".dv-modal .dv-file").open), false, "点文件头 = 收起");
+  assert.equal(v.lib, "function", "第一次开弹层才载入 diff2html");
+  assert.deepEqual(v.files, ["a.txt", "b.md", "c.ts"], "每个文件一块: " + JSON.stringify(v));
+  assert.equal(v.listed, 3, "文件列表三行");
+  assert.deepEqual([v.lbl, v.sbs, v.on], [3, 0, "line-by-line"], "缺省逐行");
+  assert.ok(v.hljs > 0, "ts 文件有 hljs 高亮的 span");
+  assert.ok(v.words > 0, "字级增删 (diffStyle: word)");
+  assert.ok(v.ins !== v.ctx && v.del !== v.ctx && v.ins !== v.del, "增 / 删 / 上下文各自上色 (token): " + JSON.stringify(v));
+  assert.equal(v.ins, await page.evaluate(() => { const p = document.createElement("i"); p.style.background = "var(--diff-add-bg)"; document.body.appendChild(p); const c = getComputedStyle(p).backgroundColor; p.remove(); return c; }), "增行底 = chat.css 的 --diff-add-bg");
+  // 文件可折叠 (diff2html 的「Viewed」)
+  await page.click(".dv-modal .d2h-file-wrapper:first-of-type .d2h-file-collapse");
+  assert.equal(await page.evaluate(() => document.querySelector(".dv-modal .d2h-file-wrapper .d2h-file-diff").classList.contains("d2h-d-none")), true, "点文件头的 Viewed = 收起");
+  // 文件列表的锚点不改地址栏
+  const h0 = await page.evaluate(() => location.hash);
+  await page.click(".dv-modal .d2h-file-list > li:last-child a");
+  assert.equal(await page.evaluate(() => location.hash), h0, "文件列表的链接在弹层里滚, 不改 hash");
+  // 切并排: 立即重画, 选择记住
+  await page.click('.dv-modal .dv-fm[data-dv-fmt="side-by-side"]');
+  await page.waitForSelector(".dv-modal .d2h-files-diff", { timeout: 5000 });
+  assert.deepEqual(await page.evaluate(() => [document.querySelectorAll(".dv-modal .d2h-files-diff").length, document.querySelectorAll(".dv-modal .d2h-file-side-diff").length, localStorage.getItem("corps.diff.format")]), [3, 6, "side-by-side"], "并排: 每个文件左右两栏, 选择写进 localStorage");
+  await page.waitForSelector(".dv-modal .d2h-file-wrapper .hljs-keyword", { timeout: 5000 });
+  if (process.env.WZ_SHOT_DIR) await page.screenshot({ path: join(process.env.WZ_SHOT_DIR, "diff2html-shot.png") });
   // Esc 关
   await page.keyboard.press("Escape");
   assert.equal(await page.$(".dv-modal"), null, "Esc 关弹层");
+  // 再开: 记住并排
+  await page.click(chip + " .dv-open");
+  await page.waitForSelector(".dv-modal .d2h-files-diff", { timeout: 8000 });
+  assert.equal(await page.evaluate(() => document.querySelector(".dv-modal .dv-fm.on").getAttribute("data-dv-fmt")), "side-by-side", "再开仍是并排");
+  assert.equal(await page.evaluate(() => document.querySelectorAll('script[src*="chat/diff.js"]').length), 1, "库只载一次");
+  await page.evaluate(() => localStorage.setItem("corps.diff.format", "line-by-line"));
+  await page.click(".dv-modal .dv-x");
 
   // 2. chip 尾的小按钮 = 复制 (不开弹层)
   await page.evaluate(() => { window.__copied = []; try { navigator.clipboard.writeText = (t) => { window.__copied.push(t); return Promise.resolve(); }; } catch (e) { /* 没有 clipboard */ } });
@@ -115,13 +157,31 @@ try {
   await page.waitForSelector(blk + " .rv-tpb-diff", { timeout: 5000 });
   assert.equal(await page.evaluate((b) => document.querySelector(b + " .rv-tpb-diff").getAttribute("data-diff-sha"), blk), SHORT, "摘要里的 commit 就是 diff 入口的 sha");
   await page.click(blk + " .rv-tpb-diff");
-  await page.waitForSelector(".dv-modal .dv-file", { timeout: 8000 });
+  await page.waitForSelector(".dv-modal .d2h-file-wrapper", { timeout: 8000 });
   assert.equal(await page.evaluate((b) => document.querySelector(b).classList.contains("open"), blk), false, "点 diff 不展开过程块");
   await page.click(".dv-modal .dv-x");
   assert.equal(await page.$(".dv-modal"), null, "✕ 关弹层");
   // 过程块本身照常能点开
   await page.click(blk + " .rv-tproc-bar .rv-tpb-dg");
   await page.waitForSelector(blk + ".open", { timeout: 5000 });
+
+  // 4. 真提交的首屏渲染耗时 (画完 + 视口附近文件的高亮, 到下一帧; dvDraw 记在 .dv-d2h[data-ms]), 各开 3 次取中位数
+  const times = [];
+  for (const c of BENCH) {
+    const runs = [];
+    for (let k = 0; k < 3; k++) {
+      await page.evaluate(([c]) => { const b = document.createElement("span"); b.setAttribute("data-diff-turn", "tA"); b.setAttribute("data-diff-sha", c); document.body.appendChild(b); b.click(); b.remove(); }, [c]);
+      await page.waitForSelector(".dv-modal .dv-d2h[data-ms]", { timeout: 20000, state: "attached" });
+      const first = await page.evaluate(() => { const h = document.querySelector(".dv-modal .dv-d2h"); return { ms: Number(h.dataset.ms), big: h.dataset.big, first: h.querySelectorAll(".d2h-file-wrapper").length }; });
+      await page.waitForSelector(".dv-modal .dv-d2h[data-done]", { timeout: 20000, state: "attached" });
+      runs.push({ ...first, files: await page.evaluate(() => document.querySelectorAll(".dv-modal .d2h-file-wrapper").length), listed: await page.evaluate(() => document.querySelectorAll(".dv-modal .d2h-file-list > li").length) });
+      await page.keyboard.press("Escape");
+    }
+    assert.ok(runs.every((r) => r.files > 0 && r.files === r.listed), c + " 分批接完后文件数 = 文件列表行数: " + JSON.stringify(runs));
+    const ms = runs.map((r) => r.ms);
+    times.push(c + ": " + runs[0].files + " 个文件, 中位 " + [...ms].sort((x, y) => x - y)[1] + "ms [" + ms.join("/") + "]" + (runs[0].big === "1" ? " (大 diff: 关行配对)" : ""));
+  }
+  if (times.length) console.log("commit-diff-dom: 首屏渲染 " + times.join(" · "));
 
   assert.deepEqual(errs, [], "页面无脚本错误: " + errs.join(" / "));
   console.log("commit-diff-dom: OK");
