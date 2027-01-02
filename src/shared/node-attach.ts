@@ -15,11 +15,12 @@ export const attachIssueRefusal = (a: { dm: boolean; allowed: boolean }): string
     : !a.allowed ? "你不在放行名单 (allowFrom) 里, 不能签发入网码"
     : undefined;
 
-/** 单聊回执: 码 + 有效期 + 节点上要跑的命令。hub = 中枢对外地址 (svr), 不知道就留占位。 */
-export const attachReceipt = (r: { short: string; ttlMs: number; hub?: string }): string =>
+/** 单聊回执: 码 + 有效期 + 节点上要跑的命令。hub = 中枢对外地址 (svr), 不知道就留占位。fp = 中枢钥指纹 (§8.10-2):
+ *  拼成 `<短码>.<fp>` 一个 token —— 单聊是可信通道, 指纹随码到节点, 节点兑换前先核它。读不到中枢钥 = 不带 (节点只许接本机中枢 / TOFU)。 */
+export const attachReceipt = (r: { short: string; ttlMs: number; hub?: string; fp?: string }): string =>
   [
     `🔗 入网码 **${showShort(r.short)}** (${Math.round(r.ttlMs / 60_000)} 分钟内有效, 只能用一次)`,
-    `在要接入的机器上运行: \`corps attach ${r.hub || "<中枢地址>"} ${showShort(r.short)}\``,
+    `在要接入的机器上运行: \`corps attach ${r.hub || "<中枢地址>"} ${showShort(r.short)}${r.fp ? `.${r.fp}` : ""}\``,
     "那台机器会成为你名下的节点; 不认识的人找你要这个码, 别给。",
   ].join("\n");
 

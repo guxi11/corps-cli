@@ -18,6 +18,7 @@ import { canonicalDir } from "../shared/instance-id.js";
 import { forwardWeb, isMeRoute, isWebRoute } from "./web-forward.js";
 import { createSvrAuthn } from "./view-auth.js";
 import { createNodeLink } from "./node-link.js";
+import { loadOrCreateHubKey, type HubKey } from "../shared/link-crypto.js";
 import { compileAllowFrom } from "../shared/node-link.js";
 import { loadConfig } from "../shared/config.js";
 import { createGitCommitReader } from "../shared/git-show.js";
@@ -88,22 +89,32 @@ const isDetailRecord = (v: unknown): v is DetailRecord => {
 };
 
 /** svr.nodeLink 来源闸配置现读 (5s 缓存): 热配置, 改了不用重启 svr。读不到配置 = 缺省 (只收本机)。
- *  allowFrom 的坏条目每个只 warn 一次 (每一代模块)。 */
-const nodeGateReader = (log: Logger): { allowRemote: () => boolean; allowFrom: () => readonly string[] } => {
+ *  public 的旧名 allowRemote 读侧照认。allowFrom 的坏条目每个只 warn 一次 (每一代模块)。 */
+const nodeGateReader = (log: Logger): { isPublic: () => boolean; allowFrom: () => readonly string[] } => {
   let at = 0;
-  let v: { allowRemote: boolean; allowFrom: readonly string[] } = { allowRemote: false, allowFrom: [] };
+  let v: { public: boolean; allowFrom: readonly string[] } = { public: false, allowFrom: [] };
   const warned = new Set<string>();
   const read = () => {
     if (Date.now() - at > 5_000) {
       at = Date.now();
-      try { v = loadConfig().config.svr.nodeLink; } catch { v = { allowRemote: false, allowFrom: [] }; }
+      try { const n = loadConfig().config.svr.nodeLink; v = { public: n.public || n.allowRemote, allowFrom: n.allowFrom }; } catch { v = { public: false, allowFrom: [] }; }
       const bad = compileAllowFrom(v.allowFrom).bad.filter((x) => !warned.has(x));
       bad.forEach((x) => warned.add(x));
       if (bad.length) log.warn({ bad }, "svr.nodeLink.allowFrom: ignoring malformed CIDR entries");
     }
     return v;
   };
-  return { allowRemote: () => read().allowRemote, allowFrom: () => read().allowFrom };
+  return { isPublic: () => read().public, allowFrom: () => read().allowFrom };
+};
+
+/** 中枢静态钥 (<daemon stateDir>/hub-link-key, 与 daemon 同一个文件; 没有就建): 读到一次就留着 (每一代模块); 读不到下次再试, 每次失败 warn。 */
+const hubKeyReader = (log: Logger): (() => HubKey | undefined) => {
+  let k: HubKey | undefined;
+  return () => {
+    if (k) return k;
+    try { k = loadOrCreateHubKey(loadConfig().config.daemon.stateDir); } catch (e) { log.warn({ err: (e as Error).message }, "node link: 中枢钥 hub-link-key 读不到"); }
+    return k;
+  };
 };
 
 export const createApp = ({ args, log, token, state }: AppDeps): SvrHandler => {
@@ -149,7 +160,7 @@ export const createApp = ({ args, log, token, state }: AppDeps): SvrHandler => {
   // 旧 supervisor (升级前那一版, 还没重启) 给的 state 没有 bag: 就地补一个 —— 否则 createApp 抛错, 热载会一直停在上一代。
   const bag = state.bag ?? ((state as { bag?: Map<string, unknown> }).bag = new Map());
   const nodeLog = log.child({ mod: "node-link" });
-  const nodeLink = createNodeLink({ log: nodeLog, bag, daemonSock: expandHome(args.daemonSock), ...nodeGateReader(nodeLog) });
+  const nodeLink = createNodeLink({ log: nodeLog, bag, daemonSock: expandHome(args.daemonSock), ...nodeGateReader(nodeLog), hubKey: hubKeyReader(nodeLog) });
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host || "localhost"}`);
@@ -159,6 +170,7 @@ export const createApp = ({ args, log, token, state }: AppDeps): SvrHandler => {
         return;
       }
       if (req.method === "POST" && url.pathname === "/node/redeem") { await nodeLink.redeem(req, res); return; }
+      if (req.method === "GET" && url.pathname === "/node/hubkey") { nodeLink.hubkey(req, res); return; }
       // chat 的 web 写入口: 原样转给同机 daemon (鉴权全在 daemon), svr 不碰。
       if (isWebRoute(req.method, url.pathname) || isMeRoute(req.method, url.pathname)) { await forwardWeb(req, res, expandHome(args.daemonSock)); return; }
       const chatHandler = chat[`${req.method ?? "GET"} ${url.pathname}`];

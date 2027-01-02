@@ -11,6 +11,7 @@ import pino from "pino";
 import { ConfigSchema } from "../src/shared/config.js";
 import { daemonSourceOf } from "../src/shared/instance-id.js";
 import { attachIssueRefusal, attachReceipt, parseAttachCommand } from "../src/shared/node-attach.js";
+import { loadOrCreateHubKey } from "../src/shared/link-crypto.js";
 import {
   EMPTY_NODES, keyLookup, nodeIdOf, normalizeLabel, normalizePubkey, parseNodes, registerNode, resolveNodeRef, revokeNode, serializeNodes,
 } from "../src/shared/node-registry.js";
@@ -162,6 +163,7 @@ try {
   const c1 = na.issue(zs);
   assert.ok(c1.ok && c1.short.length === 10 && c1.expiresAt === T0 + CODE_TTL_MS);
   assert.match(c1.ok ? c1.text : "", /corps attach http:\/\/hub:17891/);
+  assert.match(c1.ok ? c1.text : "", new RegExp(`corps attach http://hub:17891 [0-9A-Z]{5}-[0-9A-Z]{5}\\.${loadOrCreateHubKey(dir).fp}\``), "回执的码带中枢钥指纹 (与 svr 读同一个 hub-link-key)");
 
   const pk = pubOf();
   const bad = await call(R["POST /node/redeem"]!, { code: c1.ok ? c1.short : "", pubkey: "nope", label: "mac" });

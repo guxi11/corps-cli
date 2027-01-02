@@ -13,6 +13,7 @@ import type { Config } from "../shared/config.js";
 import { daemonSourceOf } from "../shared/instance-id.js";
 import { allowFromOf } from "../shared/instance-policy.js";
 import { LOCAL_CODE_NOTICE, attachReceipt } from "../shared/node-attach.js";
+import { loadOrCreateHubKey } from "../shared/link-crypto.js";
 import { MAX_FRAME } from "../shared/node-link.js";
 import {
   EMPTY_NODES, keyLookup, normalizeLabel, normalizePubkey, parseNodes, registerNode, resolveNodeRef, revokeNode, serializeNodes,
@@ -162,6 +163,10 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
   /** 节点主人 = 发码人的规范 principal (principalOf 归一; owner-model 的比较两边都归一)。 */
   const ownerOf = (i: Issuer): string | undefined => principalOf(principalOfHuman(i.human));
   const hubBase = (): string => (deps.cfg().daemon.detailPublicBase || deps.cfg().daemon.detailRemoteBase || "").trim();
+  /** 中枢钥指纹 (与 svr 同一个 <stateDir>/hub-link-key, 没有就建): 随码进回执。读不到 = 不带 (warn), 签发照常。 */
+  const hubFp = (): string | undefined => {
+    try { return loadOrCreateHubKey(deps.cfg().daemon.stateDir).fp; } catch (e) { deps.log.warn({ err: (e as Error).message }, "nodes: 中枢钥 hub-link-key 读不到, 回执不带指纹"); return undefined; }
+  };
 
   const commit = (next: NodeTable): void => { writeNodes(file, next); table = next; };
 
@@ -176,7 +181,7 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
     codes = issueBatch(codes, issuer, { short, long: "" }, t, CODE_TTL_MS, "attach");
     limits = recordIssue(limits, issuer, t);
     deps.log.info({ issuer: issuerKey(issuer) }, "nodes: 签发入网码");
-    return { ok: true, short, expiresAt: t + CODE_TTL_MS, text: attachReceipt({ short, ttlMs: CODE_TTL_MS, hub: hubBase() }) };
+    return { ok: true, short, expiresAt: t + CODE_TTL_MS, text: attachReceipt({ short, ttlMs: CODE_TTL_MS, hub: hubBase(), fp: hubFp() }) };
   };
 
   const header = (req: IncomingMessage, k: string): string | undefined => { const v = req.headers[k]; return Array.isArray(v) ? v[0] : v; };

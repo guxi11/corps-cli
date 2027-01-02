@@ -419,7 +419,8 @@ for (const skew of [0, -3_000, 10 * 60_000]) await scenario(skew);
 {
   const key = generateNodeKey();
   const nodeId = nodeIdOf(key.pubkey);
-  const server = createServer();
+  // 老中枢: 没有 /node/hubkey (404) —— 本机中枢退回明文 v1, 这里测的是断链, 与加密无关。
+  const server = createServer((_q, r) => { r.statusCode = 404; r.end(); });
   const wss = new WebSocketServer({ server });
   const sockets: import("ws").WebSocket[] = [];
   wss.on("connection", (ws) => {
