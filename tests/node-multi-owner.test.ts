@@ -26,7 +26,8 @@ import { createHubFeed } from "../src/daemon/node-feed.js";
 import { createHubWrite } from "../src/daemon/node-write.js";
 import { createHubCards } from "../src/daemon/node-card.js";
 import { createNodeAttach } from "../src/daemon/node-attach.js";
-import { createHubSeat } from "../src/daemon/node-seat.js";
+import { createHubSeat, createKnownUid } from "../src/daemon/node-seat.js";
+import { nodeTargetOf } from "../src/shared/node-seat.js";
 import { loadWizardStore } from "../src/daemon/wizard.js";
 import { busyEntryOf, type BusyEntry } from "../src/shared/node-busy.js";
 import { createNodeLink } from "../src/svr/node-link.js";
@@ -64,7 +65,7 @@ try {
   const hubW = loadWizardStore(join(hubDir, "wizards.json"));
   const lead = hubW.upsert("chat:wrG#lead", { name: "lead" });
   let feed: ReturnType<typeof createHubFeed> | undefined;
-  const store = openRoomStore(join(hubDir, "rooms"), { onAppend: (id, ops) => feed?.notify(id, ops) });
+  const store = openRoomStore(join(hubDir, "rooms"), { onAppend: (id, ops) => feed?.notify(id, ops), archiveDir: join(hubDir, "rooms-archive") });
   const clock = () => Date.now();
   const hub = createRoomHub({
     store, log, now: clock,
@@ -110,6 +111,7 @@ try {
     operatorsOf: () => [], leaveRooms, isReplica: () => false,
     nodeOf: (id) => activeNode(id),
     tombs: { add: (u, n) => { tombs.set(u, n); }, nodeOf: (u) => tombs.get(u) },
+    knownUid: createKnownUid({ ids: store.ids, roomState: (r) => store.get(r), archived: store.archived, log }), // 与 index.ts 同一个
     forgetBusy: (nodeId, uid) => { const e = busyBoard.get(nodeId); if (e) { const { [uid]: _drop, ...uids } = e.uids; busyBoard.set(nodeId, { ...e, uids }); } },
   });
   feed = createHubFeed({ ids: store.ids, opsAfter: store.opsAfter, roomState: (r) => store.get(r), remotes: () => hubW.all(), nameOf: (u) => hubW.byUid(u)?.name, write: (r, ops) => { hub.write(r, ops); }, log });
@@ -346,7 +348,11 @@ try {
       write: (r, ops) => { hub.write(r, ops); }, log,
     });
     const hello = await frame(B, { type: "hello", node: { nodeId: B, label: "bob-pc", corps: "t" }, seatable: [{ uid: uB, name: "bee" }, { uid: ux, name: "upstream" }] });
-    assert.ok((hello.f.seatable as Array<{ uid: string }>).some((x) => x.uid === ux), "前提: ux 在本部署名册里没有, 预登记收下");
+    // 第一道: ux 在本部署账本里出现过 (副本 R / RA 的 everMembers) → 预登记 uid-taken, 不建记录
+    assert.ok(!(hello.f.seatable as Array<{ uid: string }>).some((x) => x.uid === ux), "ux 出现在本部署账本里: 预登记不收");
+    assert.equal(hubW.byUid(ux), undefined);
+    // 第二道 (老中枢已建过记录 / 第一道漏了): 直接给 B 建一条 ux 的远端记录, 下行也不能把副本给它
+    hubW.upsert(nodeTargetOf(B, ux), { uid: ux, name: "upstream", node: B, kind: "worker" });
     const got = await feedR.pull(B, { cursors: { [R]: 0, [RA]: 0 }, waitMs: 10 });
     for (const room of [R, RA]) {
       const seg = (got.rooms as Array<{ room: string; ops: unknown[]; gone?: boolean }>).find((r) => r.room === room);
@@ -356,7 +362,42 @@ try {
     const again = await feedR.pull(B, { cursors: {}, waitMs: 10 });
     assert.ok(!(again.seats as Array<{ rooms: string[] }>).some((x) => x.rooms.includes(R) || x.rooms.includes(RA)), "副本 room 也没被记进入座缓存");
     assert.equal(feedR.seen(B, { idem: "seen-up-idemxx", uid: ux, room: R, upTo: 1 }).code, "room-refused");
-    ok("一跳: 下游节点预登记上游 room 里的 uid 再在游标里报副本 room (上游已离座 / 已归档) = gone 空段、不给 op、不进入座缓存; seen 拒");
+    ok("一跳: 下游预登记副本 room 里的 uid = uid-taken; 就算有记录, 游标里报副本 room (上游已离座 / 已归档) = gone 空段、不给 op、不进入座缓存; seen 拒");
+    hubW.drop(nodeTargetOf(B, ux));
+  }
+
+  // ── 8c. 被 forget 的 uid 不许别的节点认领 (A.4「入座 uid 只查名册」): 中枢本地成员 loc 在 G / 归档 room GX 待过, 后来被 forget
+  //        (名册删了、没墓碑)。B 从下行账本里看得到它的 uid —— 拿它预登记 / seat.req 一律 uid-taken; 活 room 与归档 room 各一例。
+  {
+    const loc = hubW.upsert("chat:wrG#loc", { name: "loc" });
+    const L = loc.uid!;
+    hub.write(G, [{ op: "join", at: clock(), room: G, who: W(L), ord: store.get(G)!.nextOrd, via: "invite", by: DAEMON }]);
+    assert.ok(hub.append(G, { author: W(L), kind: "say", text: "loc 的工作记录", origin: "tool" }).ok);
+    hub.write(G, [{ op: "leave", at: clock(), room: G, who: W(L), by: DAEMON }]);
+    const arcLoc = hubW.upsert("chat:wrGX#arcloc", { name: "arcloc" });
+    const X = arcLoc.uid!;
+    const GX = "adhoc:gx";
+    store.ensure(GX, { at: 1, kind: "adhoc", by: DAEMON });
+    hub.write(GX, [{ op: "join", at: 2, room: GX, who: W(X), ord: 1, via: "founder", by: DAEMON }]);
+    assert.ok(hub.append(GX, { author: W(X), kind: "say", text: "归档前的话", origin: "tool" }).ok);
+    hub.write(GX, [{ op: "leave", at: 3, room: GX, who: W(X), by: DAEMON }]);
+    const arc = await store.archive(GX, { idleMs: 1, now: Date.now() + 60_000 });
+    assert.ok(arc.ok, JSON.stringify(arc));
+    assert.ok(store.archived().get(GX)?.everWizards?.includes(X), "归档索引记下 everWizards (它已离座, members 里没有)");
+    assert.ok(!store.archived().get(GX)!.members.some((m) => m.who.id === X));
+    hubW.drop(loc.target); hubW.drop(arcLoc.target); // forget: 名册没了, 没有墓碑
+    assert.ok(!hubW.byUid(L) && !tombs.has(L) && !hubW.byUid(X));
+    const hello = await frame(B, { type: "hello", node: { nodeId: B, label: "bob-pc", corps: "t" }, seatable: [{ uid: uB, name: "bee" }, { uid: L, name: "loc" }, { uid: X, name: "arcloc" }] });
+    assert.deepEqual((hello.f.seatable as Array<{ uid: string }>).map((x) => x.uid), [uB], "forget 过的 uid 不收");
+    assert.ok(!hubW.byUid(L) && !hubW.byUid(X), "不建记录");
+    assert.equal((await seatReq(B, L, G)).f.code, "uid-taken", "seat.req 同样拒");
+    assert.equal((await seatReq(B, X, G)).f.code, "uid-taken");
+    assert.ok(store.archived().has(GX), "判定不解档");
+    // B 认回自己的 uid 照常 (已有记录不走扫描); 新的、账本里没出现过的 uid 照常收
+    const fresh = "w0000000b0002";
+    const again = await frame(B, { type: "hello", node: { nodeId: B, label: "bob-pc", corps: "t" }, seatable: [{ uid: uB, name: "bee" }, { uid: fresh, name: "bee2" }] });
+    assert.deepEqual((again.f.seatable as Array<{ uid: string }>).map((x) => x.uid).sort(), [uB, fresh].sort());
+    ok("forget 过的 uid (活 room 的 everMembers / 归档索引的 everWizards, 都不解档) → 别的节点预登记 / seat.req 一律 uid-taken; 本节点已有的与全新 uid 照常");
   }
 } finally {
   rmSync(dir, { recursive: true, force: true });

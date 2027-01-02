@@ -89,7 +89,7 @@ import { createNodeAttach } from "./node-attach.js";
 import { createNodeLinkClient } from "./node-link-client.js";
 import { captureCardPort, cardPortWithRelay, createHubCards, createNodeCards } from "./node-card.js";
 import { hasOwnBot } from "../shared/node-card.js";
-import { createHubSeat, createNodeSeat, createSeatAuthority, pruneNodeSeats, readNodeSeats } from "./node-seat.js";
+import { createHubSeat, createKnownUid, createNodeSeat, createSeatAuthority, pruneNodeSeats, readNodeSeats } from "./node-seat.js";
 import { createHubFeed, type HubFeed } from "./node-feed.js";
 import { liteState } from "./room-archive.js";
 import { readNodeLink } from "../shared/node-local.js";
@@ -4798,6 +4798,7 @@ const main = async (): Promise<void> => {
           const m = loadJsonMap<{ nodeId: string; at: number }>(join(expandHome(cfg.daemon.stateDir), "node-tombstones.json"), undefined, { atomic: true });
           return { add: (uid: string, nodeId: string) => { m.set(uid, { nodeId, at: Date.now() }); }, nodeOf: (uid: string) => m.get(uid)?.nodeId };
         })(),
+        knownUid: createKnownUid({ ids: roomStore.ids, roomState, archived: roomStore.archived, log: log.child({ mod: "nodes" }) }),
         forgetBusy: (nodeId, uid) => {
           const e = busyBoard.get(nodeId);
           if (!e?.uids[uid]) return;
