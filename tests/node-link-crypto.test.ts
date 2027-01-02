@@ -145,6 +145,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
   const reg = new Map<string, string>([[nodeId, node.pubkey]]);
   const frames: Array<{ nodeId: string; connId: string; type: string }> = [];
   const redeems: Array<Record<string, unknown>> = [];
+  const keyAsks: string[] = [];
   const body = async (req: IncomingMessage): Promise<Record<string, unknown>> => {
     const c: Buffer[] = []; for await (const x of req) c.push(x as Buffer); return c.length ? JSON.parse(Buffer.concat(c).toString()) : {};
   };
@@ -152,6 +153,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
     const send = (s: number, b: unknown): void => { res.statusCode = s; res.end(JSON.stringify(b)); };
     const u = new URL(req.url!, "http://x");
     if (u.pathname === "/node/key") {
+      keyAsks.push(u.searchParams.get("id") ?? "");
       const pk = reg.get(u.searchParams.get("id") ?? "");
       return pk ? send(200, { ok: true, pubkey: pk, hubId: HUB, owner: "wecom:zs", label: "lap" }) : send(404, { ok: false, code: "unknown-node", reason: "未登记" });
     }
@@ -406,18 +408,37 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
     const codes: number[] = [];
     for (let i = 0; i < 11; i++) codes.push(await status(forged()));
     assert.deepEqual(codes, [...Array(10).fill(401), 429], "拿明文头里的 nodeId 刷 10 次失败 → 第 11 次 429");
+    for (let i = 0; i < 20; i++) await status(forged());
+    const lens = [...(bag.get("nodeHandshakes") as Map<string, number[]>).values()].map((xs) => xs.length);
+    assert.ok(lens.length && lens.every((n) => n <= 10), `L-a: 每个键只留最近 10 个时间戳 (${lens})`);
     const real = await rawV2();
     real.w.terminate();
-    ok("(M2a 前提) 刷满失败后真节点照样握手成功");
-    (bag.get("nodeKeyCache") as Map<string, unknown>).clear();
-    assert.equal(await status(handshakeHeaders(node.privatePem, { nodeId, hubId: HUB, ts: Date.now(), nonce: nonce() }, { kx: ephemeral().pub, hubFp: hk1.fp })), 429, "超限且查钥缓存没有 = 429 (不打 daemon)");
+    ok("(M2a 前提) 刷满失败后真节点照样握手成功; L-a: 刷 31 次失败, 每个键的时间戳数组 ≤ 10");
+
+    // 缓存过期 (攻击持续 > 查钥缓存 TTL) / svr 重启清空后有过一次 ok: 再刷超限, 真节点仍能握手 —— 超限分支照常 keyOf 再验签
+    const kc = bag.get("nodeKeyCache") as Map<string, { at: number; answer: unknown }>;
+    kc.clear(); clearLimits(); (bag.get("nodeNonces") as Map<string, number>).clear(); // = svr 重启
+    (await rawV2()).w.terminate(); // 重启后第一次 (未超限) 的握手: 查钥 ok 进缓存
+    for (let i = 0; i < 11; i++) await status(forged());
+    assert.equal(await status(forged()), 429, "又刷到超限");
+    for (const [id, e] of kc) kc.set(id, { ...e, at: e.at - 60 * 60_000 }); // 缓存里那次 ok 已是一小时前
+    const asked = keyAsks.length;
+    const again = await rawV2();
+    again.w.terminate();
+    assert.equal(keyAsks.length, asked + 1, "缓存过期: 超限分支重新问 daemon 一次 (keyOf) 再验签");
+    ok("M2a: 查钥缓存过期 / svr 重启后有过一次 ok, 再刷超限, 真节点仍握手成功");
+
+    kc.clear();
+    const asked2 = keyAsks.length;
+    assert.equal(await status(handshakeHeaders(node.privatePem, { nodeId, hubId: HUB, ts: Date.now(), nonce: nonce() }, { kx: ephemeral().pub, hubFp: hk1.fp })), 429, "超限且缓存里没有 ok 回答 (未登记 / 撤销后已删) = 429");
+    assert.equal(keyAsks.length, asked2, "这一条不打 daemon");
     clearLimits();
     const many = Array.from({ length: 7 }, () => generateNodeKey());
     for (const k of many) reg.set(nodeIdOf(k.pubkey), k.pubkey);
     for (const k of many) { const x = await rawV2(k); x.w.terminate(); }
     assert.ok(!(bag.get("nodeIdsBySrc") as Map<string, unknown>).size, "成功的握手不进「每来源不同 id」计数");
     clearLimits();
-    ok("M2: 限流只记失败的握手; 超限时查钥缓存命中照样验签、验过放行 (真节点挤不掉), 没缓存 = 429; 同一来源 7 个真节点连着握手都成功");
+    ok("M2: 限流只记失败的握手; 超限时缓存里上次回答 ok 的 id 照常 keyOf 验签、验过放行 (真节点挤不掉), 没有 ok 回答 = 429 不打 daemon; 同一来源 7 个真节点连着握手都成功");
   }
 
   // L1: TOFU 取钥期间 corps attach 写了新配置 → 放弃这次钉钥, 不覆盖新配置, 按新配置连
