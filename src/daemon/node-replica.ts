@@ -51,6 +51,8 @@ export interface NodeDownlinkDeps {
   resetReplica: (room: string) => void;
   /** node-seats.json 里本中枢名下入座过的 room (seat 成功后立刻出现在下一轮游标里, 缺省 0)。 */
   seatedRooms: (hubId: string) => string[];
+  /** rows 带的在座全量 (§8.9-3; since = 这次 pull 发出的时刻): 节点据此重写 node-seats.json。老中枢不带 = raw undefined, 实现保持原表。 */
+  onSeats?: (hubId: string, raw: unknown, since: number) => void;
   /** 有新 op 进了副本: kick 节点 pump。 */
   kick: () => void;
   /** 上行队列 (node-outbox.ts): seen 帧经它先落盘再发, 回答经 onAnswer 回来。 */
@@ -213,6 +215,7 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
         const hubId = st.hubId;
         deps.uplink.kick(); // 断链期间积下的上行在链路 up 后补 (队列自己也 2s 一试)
         const skip = skippedFor(hubId);
+        const sentAt = now();
         const r = await deps.link.request({ type: "pull", cursors: cursors(hubId), ...(skip.length ? { skip } : {}), waitMs: PULL_WAIT_MAX_MS }, PULL_TIMEOUT_MS);
         stats = { ...stats, pulls: stats.pulls + 1 };
         if (!r.ok) { await sleep(2_000); continue; }
@@ -223,6 +226,8 @@ export const createNodeDownlink = (deps: NodeDownlinkDeps) => {
           await sleep(old ? 30_000 : 2_000);
           continue;
         }
+        // 先按中枢的在座表改座位 (新座位解冻副本 / 本地同 id 非副本的发 decline), 再套 op。
+        try { deps.onSeats?.(hubId, r.frame.seats, sentAt); } catch (e) { log.warn({ err: (e as Error).message }, "node replica: 按中枢在座表改座位失败"); }
         let res: { added: number; changed: boolean };
         try { res = apply(hubId, r.frame); } catch (e) {
           log.warn({ err: (e as Error).message }, "node replica: 套用 rows 失败, 稍后重拉");

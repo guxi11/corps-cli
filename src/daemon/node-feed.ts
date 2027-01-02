@@ -87,6 +87,17 @@ export const createHubFeed = (deps: HubFeedDeps) => {
     return { seated: false, upTo, ...(upTo ? { at: ops.slice(0, upTo).reduce(applyOp, emptyRoom(room)) } : {}) };
   };
 
+  /** 本节点的在座全量 (rows / hello ack 的 seats, §8.9-3): 名下每个 uid 坐在哪些 room —— 只在入座缓存的 room 里查, 不全量扫目录。
+   *  有记录没入座的 uid 也列 (rooms 空): 节点据此知道中枢还认它。 */
+  const seatTable = (nodeId: string): Array<{ uid: string; name: string; rooms: string[] }> => {
+    const mine = seatsOf(nodeId);
+    const states = [...mine.rooms].map((r) => [r, peekOf(r)] as const);
+    return [...mine.uids].map((uid) => ({
+      uid, name: deps.nameOf?.(uid) ?? "",
+      rooms: states.filter(([, s]) => !!s?.members.has(whoKey({ kind: "wizard", id: uid }))).map(([r]) => r),
+    }));
+  };
+
   /** 每个节点一个轮转起点: 截断时不总让排前面的 room 占满每一帧。 */
   const rot = new Map<string, number>();
   const plan = (nodeId: string, cursors: Readonly<Record<string, number>>, skip: ReadonlySet<string>): { plan: RowsPlan; seated: string[]; names: (room: string) => Record<string, string> } => {
@@ -152,7 +163,7 @@ export const createHubFeed = (deps: HubFeedDeps) => {
         reportOversize(nodeId, p.plan.oversize);
         if (p.plan.rooms.length || expired) {
           if (p.plan.rooms.length) deps.log.debug({ nodeId, rooms: p.plan.rooms.map((r) => ({ room: r.room, from: r.from, n: r.ops.length, gone: r.gone })), more: p.plan.more }, "nodes: rows");
-          return { type: "rows", rooms: p.plan.rooms.map((r) => ({ ...r, names: r.gone && !r.ops.length ? {} : p.names(r.room) })), ...(p.plan.more ? { more: true } : {}) };
+          return { type: "rows", rooms: p.plan.rooms.map((r) => ({ ...r, names: r.gone && !r.ops.length ? {} : p.names(r.room) })), ...(p.plan.more ? { more: true } : {}), seats: seatTable(nodeId) };
         }
         await new Promise<void>((resolve) => {
           const w: Waiter = { nodeId, rooms: new Set([...p.seated, ...Object.keys(cursors)]), wake: () => { waiters.delete(w); resolve(); } };
@@ -207,7 +218,7 @@ export const createHubFeed = (deps: HubFeedDeps) => {
     return { type: "ack", ...idem, at };
   };
 
-  return { pull, seen, notify, waiting: (): number => waiters.size, oversize: (): number => oversized.size };
+  return { pull, seen, notify, seatTable, waiting: (): number => waiters.size, oversize: (): number => oversized.size };
 };
 
 export type HubFeed = ReturnType<typeof createHubFeed>;
