@@ -3,6 +3,7 @@
 // index.ts 持有并传进来, 换代码不丢数据、不断 SSE 订阅。
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Logger } from "pino";
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { expandHome } from "../shared/paths.js";
 import type { DetailRecord } from "../shared/detail-store.js";
@@ -18,8 +19,8 @@ import { canonicalDir } from "../shared/instance-id.js";
 import { forwardWeb, isMeRoute, isWebRoute } from "./web-forward.js";
 import { createSvrAuthn } from "./view-auth.js";
 import { createNodeLink } from "./node-link.js";
-import { loadOrCreateHubKey, type HubKey } from "../shared/link-crypto.js";
-import { compileAllowFrom } from "../shared/node-link.js";
+import { hubKeyFileOf, loadOrCreateHubKey, type HubKey } from "../shared/link-crypto.js";
+import { compileAllowFrom, nodeLinkGate } from "../shared/node-link.js";
 import { loadConfig } from "../shared/config.js";
 import { createGitCommitReader } from "../shared/git-show.js";
 import { FACTS_TTL_MS, type SvrArgs, type SvrHandler, type SvrState } from "./runtime.js";
@@ -97,7 +98,7 @@ const nodeGateReader = (log: Logger): { isPublic: () => boolean; allowFrom: () =
   const read = () => {
     if (Date.now() - at > 5_000) {
       at = Date.now();
-      try { const n = loadConfig().config.svr.nodeLink; v = { public: n.public || n.allowRemote, allowFrom: n.allowFrom }; } catch { v = { public: false, allowFrom: [] }; }
+      try { v = nodeLinkGate(loadConfig().config.svr.nodeLink); } catch { v = { public: false, allowFrom: [] }; }
       const bad = compileAllowFrom(v.allowFrom).bad.filter((x) => !warned.has(x));
       bad.forEach((x) => warned.add(x));
       if (bad.length) log.warn({ bad }, "svr.nodeLink.allowFrom: ignoring malformed CIDR entries");
@@ -107,12 +108,24 @@ const nodeGateReader = (log: Logger): { isPublic: () => boolean; allowFrom: () =
   return { isPublic: () => read().public, allowFrom: () => read().allowFrom };
 };
 
-/** 中枢静态钥 (<daemon stateDir>/hub-link-key, 与 daemon 同一个文件; 没有就建): 读到一次就留着 (每一代模块); 读不到下次再试, 每次失败 warn。 */
+/** 中枢静态钥 (<daemon stateDir>/hub-link-key, 与 daemon 同一个文件; 没有就建): 文件 mtime 变了就重读 (删钥轮换后 svr 跟上 daemon
+ *  新发的指纹, 不用等热载); 读不到 = undefined, warn 每分钟至多一次 (public 下 v2 握手没认证就能触发它)。 */
 const hubKeyReader = (log: Logger): (() => HubKey | undefined) => {
+  let stateDir: string | undefined;
   let k: HubKey | undefined;
+  let seen = -1;
+  let warnedAt = -Infinity;
+  const warn = (msg: string): void => {
+    if (Date.now() - warnedAt < 60_000) return;
+    warnedAt = Date.now();
+    log.warn(msg);
+  };
+  const mtimeOf = (file: string): number => { try { return statSync(file).mtimeMs; } catch { return -2; } };
   return () => {
-    if (k) return k;
-    try { k = loadOrCreateHubKey(loadConfig().config.daemon.stateDir); } catch (e) { log.warn({ err: (e as Error).message }, "node link: 中枢钥 hub-link-key 读不到"); }
+    try { stateDir ??= loadConfig().config.daemon.stateDir; } catch (e) { warn(`node link: 读不到配置, 找不到中枢钥: ${(e as Error).message}`); return undefined; }
+    const file = hubKeyFileOf(stateDir);
+    if (k && mtimeOf(file) === seen) return k;
+    try { k = loadOrCreateHubKey(stateDir, warn); seen = mtimeOf(file); } catch (e) { k = undefined; warn(`node link: 中枢钥 hub-link-key 读不到: ${(e as Error).message}`); }
     return k;
   };
 };

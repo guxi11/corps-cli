@@ -1,6 +1,7 @@
 // 节点 daemon 的常驻链路客户端 (阶段 2 远端入座; 协议 docs/design/multi-deploy-cochannel.md 附录 A, 纯规则 shared/node-link.ts):
 // 有 `<stateDir>/node-link.json` 就外拨中枢 svr 的 `/node/link`, 握手签名 → hello → ack 后算「通」; ping 保活; 断了按退避重连。
-// 拒连码 / 关闭码决定要不要重连 (REJECT[code].retry / reconnectAfterClose): 撤销、未登记、签名错、版本不对、来源被拒都停下等人处理,
+// 拒连码 / 关闭码决定要不要重连 (REJECT[code].retry / reconnectAfterClose): 撤销、未登记、签名错、版本不对、来源被拒在 v1 停下等人处理;
+// v2 下这些明文信号中间人伪造得出, 改成长退避 (10–30 分钟), 4001 / 4003 只在先收到加密的 error{revoked|superseded} 时才停 (§8.10 M1)。
 // 原因写进 `/status` 的 nodeLink.lastError。链接配置每 5s 看一眼 mtime: `corps attach` 写了新的就换着连, 删了就断开。
 //
 // 加密 (§8.10-2): node-link.json 钉了中枢钥 (hubKey) 就走 v2 (握手派生会话钥, 逐帧 AEAD), 只认那把钥; 没钉的老接入第一次连时 TOFU
@@ -12,14 +13,15 @@ import type { Config } from "../shared/config.js";
 import { headerFrom } from "../shared/brand-ids.js";
 import { canonicalV2, ephemeral, frameBox, hubFpOf, isRawKey, nodeSessionKeys, type FrameBox } from "../shared/link-crypto.js";
 import {
-  CLOSE, CLOSE_TOO_BIG, H, MAX_FRAME, closeErrorCode, closeErrorReason, PING_SEC, REJECT, backoffMs, handshakeHeaders, headerName, isLoopbackUrl, isRejectCode, linkUrlOf, parseFrame, pubkeyOfPrivate, reconnectAfterClose, seqCounter,
+  CLOSE, CLOSE_TOO_BIG, H, MAX_FRAME, TERMINAL_ERRORS, longBackoffMs, closeErrorCode, closeErrorReason, PING_SEC, REJECT, backoffMs, handshakeHeaders, headerName, isLoopbackUrl, isRejectCode, linkUrlOf, parseFrame, pubkeyOfPrivate, reconnectAfterClose, seqCounter,
 } from "../shared/node-link.js";
 import { forgetNodeLink, readNodeKey, readNodeLink, writeNodeLink, type HubKeyPin, type NodeLinkConf } from "../shared/node-local.js";
 import { nodeIdOf } from "../shared/node-registry.js";
 import { readNodeSeats } from "./node-seat.js";
 
 export type LinkState = "off" | "connecting" | "handshaking" | "up" | "backoff" | "stopped";
-export interface LinkError { code: string; reason: string; at: number }
+/** unauthenticated = 这条「停下」信号是明文来的 (升级前拒连 / 裸关闭码 / 明文问到的换钥), 中间人伪造得出: 只长退避, 不停。 */
+export interface LinkError { code: string; reason: string; at: number; unauthenticated?: true }
 export interface LinkStatus {
   state: LinkState;
   url?: string; nodeId?: string; hubId?: string; owner?: string; label?: string;
@@ -104,6 +106,11 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     status = { ...status, ...patch, ...(changed ? { since: now() } : {}) };
   };
   const fail = (code: string, reason: string): void => { set({ lastError: { code, reason, at: now() } }); log.warn({ code, reason, url: conf?.url }, "node link: 失败"); };
+  const UNAUTH_NOTE = "未经认证, 长退避 (10–30 分钟后自己再试; 改 node-link.json / 重新 attach 立即重来)";
+  const failUnauth = (code: string, reason: string): void => {
+    set({ lastError: { code, reason: `${reason} (${UNAUTH_NOTE})`, at: now(), unauthenticated: true } });
+    log.warn({ code, reason, url: conf?.url }, "node link: 未经认证的拒绝, 长退避");
+  };
 
   const clearTimers = (): void => {
     if (retryTimer) { clearTimeout(retryTimer); retryTimer = undefined; }
@@ -134,6 +141,15 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     if (retry) schedule();
     else set({ state: "stopped", nextRetryAt: undefined });
   };
+  /** 明文来的「别再连了」(中间人写得出): 不进 stopped, 等 10–30 分钟再试 —— 中间人在场时只能拖住, 走了节点自己恢复 (M1)。 */
+  const parkLong = (): void => {
+    drop();
+    if (stopped || !conf) return;
+    const wait = longBackoffMs(Math.random());
+    set({ state: "backoff", attempts: status.attempts + 1, nextRetryAt: now() + wait });
+    retryTimer = setTimeout(() => { retryTimer = undefined; connect(); }, wait);
+    retryTimer.unref?.();
+  };
 
   const connect = (): void => {
     if (stopped || !conf) return;
@@ -150,20 +166,36 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     const c = conf;
     void hubKeyFetch(c.url).then((r) => {
       if (stopped || conf !== c) return; // 等的时候配置换了 / 停了: 新一轮自己会来
-      if (r.ok) { dial(pinTofu(c, r.pub), key, r.pub); return; }
+      if (r.ok) {
+        const pinned = pinTofu(c, r.pub);
+        if (pinned) dial(pinned, key, r.pub);
+        return;
+      }
       if (r.code === "no-endpoint" && isLoopbackUrl(c.url)) { dial(c, key, undefined); return; }
-      if (r.code === "no-endpoint") { fail("hub-too-old", `中枢 ${c.url} 没有 /node/hubkey (老版本): 非本机中枢只走加密链路, 请中枢先升级 corps`); after(false); return; }
-      fail(r.code, r.reason);
-      after(r.retry);
+      // 以下都是明文回答 (没钉钥时什么都认证不了): 不停, 长退避。
+      if (r.code === "no-endpoint") { failUnauth("hub-too-old", `中枢 ${c.url} 没有 /node/hubkey (老版本): 非本机中枢只走加密链路, 请中枢先升级 corps`); parkLong(); return; }
+      if (r.retry) { fail(r.code, r.reason); after(true); return; }
+      failUnauth(r.code, r.reason);
+      parkLong();
     });
   };
 
-  /** TOFU: 把中枢此刻给的公钥钉进 node-link.json (hubKeyPin: tofu), 并把 mtime 记成已看过 —— 自己写的不算「配置变了」。 */
-  const pinTofu = (c: NodeLinkConf, hubPub: string): NodeLinkConf => {
+  /** TOFU: 把中枢此刻给的公钥钉进 node-link.json (hubKeyPin: tofu), 并把 mtime 记成已看过 —— 自己写的不算「配置变了」。
+   *  CAS: 写之前重读文件, mtime 与内容都还是取钥前那份才写 —— 取钥期间 `corps attach` 写了新配置 (还没 poll 到) 就放弃这次钉钥、
+   *  交给 poll 按新配置重来, 不拿旧配置覆盖它。写完再读一次, 是自己写的那份才记 mtime。 */
+  const pinTofu = (c: NodeLinkConf, hubPub: string): NodeLinkConf | undefined => {
+    const cur = readNodeLink(stateDir());
+    if (!cur || cur.mtimeMs !== confMtime || JSON.stringify(cur.conf) !== JSON.stringify(c)) {
+      log.info({ url: c.url }, "node link: 取中枢钥期间 node-link.json 变了, 放弃这次 TOFU 钉钥, 按新配置重来");
+      confMtime = -3; // 逼 poll 认作变了 (内容变而 mtime 没变的极端情况)
+      poll();
+      return undefined;
+    }
     const next: NodeLinkConf = { ...c, hubKey: hubPub, hubKeyPin: "tofu" };
     try {
       writeNodeLink(stateDir(), next);
-      confMtime = readNodeLink(stateDir())?.mtimeMs ?? confMtime;
+      const back = readNodeLink(stateDir());
+      if (back?.conf.hubKey === hubPub && back.conf.url === c.url) confMtime = back.mtimeMs;
     } catch (e) { log.warn({ err: (e as Error).message }, "node link: 钉中枢钥写不进 node-link.json (本次连接照样用它)"); }
     conf = next;
     set({ hubKeyPinned: "tofu" });
@@ -187,6 +219,8 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     ws = w;
     /** v2 的帧封 / 拆 (101 回包里的中枢临时钥到了才有)。 */
     let box: FrameBox | undefined;
+    /** v2: 收到过的加密 error 帧里的终止码 (revoked / superseded) —— 只有它在, 随后的 4001 / 4003 才当真。 */
+    let terminal: string | undefined;
     const nextSeq = seqCounter();
     const send = (f: Record<string, unknown>, onReply?: (r: Record<string, unknown>) => void, onFail?: (reason: string) => void): number => {
       const seq = nextSeq();
@@ -222,9 +256,14 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
         try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>; } catch { /* 非 JSON */ }
         const h = res.headers[headerName("reject")];
         const code = (Array.isArray(h) ? h[0] : h) ?? (typeof body.code === "string" ? body.code : `http-${res.statusCode}`);
-        fail(code, typeof body.reason === "string" ? body.reason : `http ${res.statusCode}`);
-        after(isRejectCode(code) ? REJECT[code].retry : true);
-        // v2 签名带钉住的中枢指纹: bad-sig 多半是中枢换了钥 —— 问一下 /node/hubkey, 对不上就明说 hub-key-changed (已停下, 要重新 attach)。
+        const reason = typeof body.reason === "string" ? body.reason : `http ${res.statusCode}`;
+        const retry = isRejectCode(code) ? REJECT[code].retry : true;
+        if (retry) { fail(code, reason); after(true); return; }
+        // 升级前的拒连是明文: v2 下中间人伪造得出, 不停, 长退避; v1 (只给本机老中枢) 照旧停下。
+        if (!v2) { fail(code, reason); after(false); return; }
+        failUnauth(code, reason);
+        parkLong();
+        // v2 签名带钉住的中枢指纹: bad-sig 多半是中枢换了钥 —— 问一下 /node/hubkey, 对不上就明说 hub-key-changed (同样未经认证, 仍长退避)。
         if (code === "bad-sig" && hubPub) void diagnoseHubKey(c, hubPub);
       });
       res.on("error", () => { fail(`http-${res.statusCode}`, "读拒连回包失败"); after(true); });
@@ -264,12 +303,22 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
         const wait = waiting.get(f.re);
         if (wait) { waiting.delete(f.re); wait.done(f); }
       }
-      if (f.type === "error") fail(String(f.code ?? "error"), String(f.reason ?? ""));
+      if (f.type === "error") {
+        fail(String(f.code ?? "error"), String(f.reason ?? ""));
+        if (box && (f.code === "revoked" || f.code === "superseded")) terminal = f.code;
+      }
     });
     w.on("close", (rawCode, reasonBuf) => {
       if (ws !== w) return; // 已被 drop / 取代
       const code = tooBig ? CLOSE_TOO_BIG : rawCode;
       const reason = tooBig ? "" : reasonBuf.toString();
+      const terminalCode = terminal === "revoked" || terminal === "superseded" ? TERMINAL_ERRORS[terminal] : undefined;
+      // v2: close 帧不在 AEAD 里 —— 没先收到加密的 error{revoked|superseded} 的 4001 / 4003 当普通断线, 照常退避重连。
+      if (v2 && !reconnectAfterClose(code) && terminalCode !== code) {
+        fail(closeErrorCode(code), `${reason || closeErrorReason(code)} (未经认证的关闭码: 之前没有加密的 error 帧, 按可重连处理)`);
+        after(true);
+        return;
+      }
       if (status.state === "up" || status.state === "handshaking") fail(closeErrorCode(code), reason || closeErrorReason(code));
       after(reconnectAfterClose(code));
     });
@@ -281,12 +330,12 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     });
   };
 
-  /** v2 握手 bad-sig 之后: 中枢现在给的公钥与钉住的不同 = hub-key-changed (停着, 要重新 attach)。问不到就留 bad-sig。 */
+  /** v2 握手 bad-sig 之后: 中枢现在给的公钥与钉住的不同 = hub-key-changed。/node/hubkey 是明文问的, 所以只改 lastError, 仍是长退避
+   *  (已由调用方排好); 真换了钥要人重新 attach。问不到就留 bad-sig。 */
   const diagnoseHubKey = async (c: NodeLinkConf, pinned: string): Promise<void> => {
     const r = await hubKeyFetch(c.url);
     if (conf !== c || !r.ok || r.pub === pinned) return;
-    fail("hub-key-changed", `中枢钥变了 (钉住 ${hubFpOf(pinned)}, 中枢现在是 ${r.fp}): 可能是中间人, 也可能中枢重建了钥 —— 向中枢主人核实后重新 /attach`);
-    set({ state: "stopped", nextRetryAt: undefined });
+    failUnauth("hub-key-changed", `中枢钥变了 (钉住 ${hubFpOf(pinned)}, 中枢现在是 ${r.fp}): 可能是中间人, 也可能中枢重建了钥 —— 向中枢主人核实后重新 /attach`);
   };
 
   /** 链接配置变了就重来 (attach 写了新的 / detach 删了)。 */

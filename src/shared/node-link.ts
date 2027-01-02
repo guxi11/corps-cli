@@ -213,6 +213,13 @@ const matcherOf = (list: readonly string[]): AllowFromMatcher => {
 
 /** 本机直连: socket 是 loopback 且不带转发头 —— 明文 v1 只剩这一种来源能用。 */
 export const localDirect = (remote: string | undefined, proxied: boolean): boolean => !proxied && remote !== undefined && isLoopback(remote);
+/** 明文 (v1 握手 / 明文 redeem) 收不收: 只在 public 关着且本机直连时收。public 开着时本机来的也不收 —— L4 隧道 (frp / ssh -R / socat /
+ *  nginx stream) 进来的连接在 svr 看来就是 127.0.0.1 且没有转发头, 对外开放了就分不清; 本机的新节点有 /node/hubkey, 照样走 v2。 */
+export const plainAllowed = (remote: string | undefined, proxied: boolean, pub: boolean): boolean => !pub && localDirect(remote, proxied);
+
+/** svr.nodeLink 配置 → 来源闸参数: allowRemote 是 public 的旧名 (读侧兼容)。 */
+export const nodeLinkGate = (n: { public?: boolean; allowRemote?: boolean; allowFrom?: readonly string[] }): { public: boolean; allowFrom: readonly string[] } =>
+  ({ public: n.public === true || n.allowRemote === true, allowFrom: n.allowFrom ?? [] });
 
 /** 来源闸 (§8.10-1): 本机直连照收。pub (svr.nodeLink.public) 关 = 另外只收 allowFrom 网段里的 socket 对端, 带转发头的不看 allowFrom
  *  (同机反代会把所有来源都变成 loopback, 按它匹配白名单形同虚设; 伪造转发头只会让自己被拒)。pub 开 = 任意来源 (含经反代的 ——
@@ -270,6 +277,13 @@ export const parseFrame = (text: string, maxFrame = MAX_FRAME): FrameParse => {
 export const seqCounter = (): (() => number) => { let n = 0; return () => ++n; };
 
 // ── 重连退避 ────────────────────────────────────────────────────────────
+
+/** v2 链路上没经认证的「停下」信号 (明文拒连 retry=否 / 裸 4001·4003 / bad-sig 后明文问到的换钥) 的等待: 10–30 分钟。
+ *  中间人能伪造它们, 所以不进 stopped —— 他在场时只能拖住, 走了节点自己恢复。 */
+export const LONG_BACKOFF_MIN_MS = 10 * 60_000;
+export const longBackoffMs = (rand: number): number => Math.round(LONG_BACKOFF_MIN_MS + rand * 20 * 60_000);
+/** v2 上真终止的依据: 收到过加密的 error 帧, code 是这两种之一 (之后的 4001 / 4003 才算数)。 */
+export const TERMINAL_ERRORS = { revoked: CLOSE.revoked, superseded: CLOSE.superseded } as const;
 
 /** 第 attempt 次失败后的等待 (ms): 1s 起 ×2, 上限 60s, ±20% 抖动 (rand ∈ [0,1))。 */
 export const backoffMs = (attempt: number, rand: number): number => {

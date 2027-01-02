@@ -5,20 +5,20 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import pino from "pino";
-import WebSocket from "ws";
+import WebSocket, { WebSocketServer } from "ws";
 import {
   canonicalV2, ephemeral, frameBox, hubFpOf, hubKeyFileOf, hubSessionKeys, loadOrCreateHubKey, nodeSessionKeys, openFrame, openRedeem,
   sealFrame, sealRedeem, splitAttachToken, type FrameBox,
 } from "../src/shared/link-crypto.js";
 import {
-  CLOSE, REJECT, closeErrorCode, generateNodeKey, handshakeHeaders, headerName, isLoopbackUrl, judgeHandshake, linkUrlOf, parseHandshake,
-  reconnectAfterClose, remoteAllowed, type KeyAnswer,
+  CLOSE, REJECT, closeErrorCode, generateNodeKey, handshakeHeaders, headerName, isLoopbackUrl, judgeHandshake, linkUrlOf, nodeLinkGate, parseHandshake,
+  reconnectAfterClose, rejectResponse, remoteAllowed, type KeyAnswer,
 } from "../src/shared/node-link.js";
 import { attachReceipt } from "../src/shared/node-attach.js";
 import { nodeIdOf } from "../src/shared/node-registry.js";
@@ -187,7 +187,12 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
     if (req.url === "/node/hubkey" && req.method === "GET") { gen.hubkey(req, res); return; }
     res.statusCode = 404; res.end();
   });
-  svr.on("upgrade", (req, s, head) => gen.upgrade(req, s, head));
+  /** 经过本 svr 的每次握手头 (T3: 截下真节点的头, 清空 nonce 表后重放)。 */
+  const seenHeaders: Array<Record<string, string>> = [];
+  svr.on("upgrade", (req, s, head) => {
+    seenHeaders.push(Object.fromEntries(Object.entries(req.headers).filter(([k]) => k.startsWith("x-")).map(([k, v]) => [k, String(v)])));
+    gen.upgrade(req, s, head);
+  });
   await listen(svr);
   const base = `http://127.0.0.1:${(svr.address() as { port: number }).port}`;
   const clearLimits = (): void => { for (const k of ["nodeHandshakes", "nodeIdsBySrc"]) (bag.get(k) as Map<string, unknown> | undefined)?.clear(); };
@@ -220,10 +225,15 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
     const plainP = await fakeRedeem("127.0.0.1", { forwarded: "for=1.2.3.4" }, { code: "GOODC-0DE00", pubkey: node.pubkey, label: "x" });
     assert.equal(plainP.status, 426, "本机 + 转发头的明文 redeem");
     assert.equal(redeems.length, 0, "都没打到 daemon");
+    // M3: public 开着时本机来的明文也不收 (L4 隧道进来的在 svr 看来就是 127.0.0.1)
+    assert.equal(await fakeUpgrade("127.0.0.1", v1h()), "HTTP/1.1 426 insecure", "public 下本机直连的 v1 握手");
+    const localPlain = await fakeRedeem("127.0.0.1", {}, { code: "GOODC-0DE00", pubkey: node.pubkey, label: "x" });
+    assert.deepEqual([localPlain.status, localPlain.body.code], [426, "insecure"], "public 下本机直连的明文 redeem");
+    assert.equal(redeems.length, 0, "都没打到 daemon");
     isPublic = false;
     assert.equal(await fakeUpgrade("203.0.113.9", v1h()), "HTTP/1.1 403 remote-refused", "public 关 = 来源闸先拒");
     clearLimits();
-    ok("insecure: 非本机直连 (公网 / 带转发头) 的 v1 握手与明文 redeem 一律 426, 不打 daemon; public 关时来源闸先拒");
+    ok("insecure: 非本机直连 (公网 / 带转发头) 的 v1 握手与明文 redeem 一律 426; public 开时本机来的也 426 (M3); 不打 daemon; public 关时来源闸先拒");
   }
 
   // sealed redeem 经 svr: 往返; 封给别的中枢钥 = 400 bad-box (不打 daemon)
@@ -254,6 +264,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
   }
 
   // 节点客户端: 没钉中枢钥 → TOFU 钉住 → v2 连通; 加密链路上的请求往返
+  let realHandshake: Record<string, string> = {};
   const sd = tmp();
   writeFileSync(nodeKeyFileOf(sd), node.privatePem, { mode: 0o600 });
   writeNodeLink(sd, { url: base, nodeId, hubId: HUB, owner: "wecom:zs", label: "lap", attachedAt: Date.now() });
@@ -263,6 +274,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
     await until("v2 连通", () => c.status().state === "up");
     assert.equal(c.status().linkV, 2);
     assert.equal(c.status().hubKeyPinned, "tofu");
+    realHandshake = seenHeaders.filter((h) => h[headerName("nodeId")] === nodeId && h[headerName("kx")]).at(-1)!;
     const conf = readNodeLink(sd)!.conf;
     assert.deepEqual([conf.hubKey, conf.hubKeyPin], [hk1.pub, "tofu"], "钉进 node-link.json");
     const hellos = frames.filter((f) => f.type === "hello").length;
@@ -275,11 +287,11 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
   }
 
   // 手搓 v2 连接: 篡改 / 重放 / 乱序 → 4005, 文本帧 → 4002; 重放握手挤不掉在线连接
-  const rawV2 = async (): Promise<{ w: WebSocket; box: FrameBox; closed: Promise<number>; got: string[] }> => {
+  const rawV2 = async (k = node): Promise<{ w: WebSocket; box: FrameBox; closed: Promise<number>; got: string[] }> => {
     const eph = ephemeral();
-    const fields = { nodeId, hubId: HUB, ts: Date.now(), nonce: nonce() };
+    const fields = { nodeId: nodeIdOf(k.pubkey), hubId: HUB, ts: Date.now(), nonce: nonce() };
     const v2 = { kx: eph.pub, hubFp: hk1.fp };
-    const w = new WebSocket(linkUrlOf(base), { headers: handshakeHeaders(node.privatePem, fields, v2) });
+    const w = new WebSocket(linkUrlOf(base), { headers: handshakeHeaders(k.privatePem, fields, v2) });
     let box: FrameBox | undefined;
     const got: string[] = [];
     w.on("upgrade", (res) => {
@@ -309,11 +321,16 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
     assert.equal(await e.closed, CLOSE.protocol, "v2 上的文本帧 → 4002");
     assert.equal(c.status().state, "up", "以上都没挤掉在线的真节点");
 
-    // 重放握手: 截获者有头没有临时私钥 —— 握手能过 (nonce 表被 svr 重启清空时), 但发不出能解的 hello, 挤不掉真节点
-    const eph = ephemeral();
-    const fields = { nodeId, hubId: HUB, ts: Date.now(), nonce: nonce() };
-    const captured = handshakeHeaders(node.privatePem, fields, { kx: eph.pub, hubFp: hk1.fp });
-    const replayer = new WebSocket(linkUrlOf(base), { headers: captured });
+    // 重放握手 (T3): 截下真节点那次握手的头, 清空 nonce 表 (= svr 重启) 后原样重放 —— 握手能过, 但截获者没有节点的临时私钥,
+    // 发不出能解的 hello, 挤不掉真节点
+    assert.ok(Date.now() - Number(realHandshake[headerName("ts")]) < 50_000, "还在 ±60s 时窗里");
+    const replayRejected = await new Promise<number>((r) => {
+      const w0 = new WebSocket(linkUrlOf(base), { headers: realHandshake });
+      w0.on("unexpected-response", (_q, x) => r(x.statusCode ?? 0)); w0.on("open", () => { w0.terminate(); r(101); }); w0.on("error", () => undefined);
+    });
+    assert.equal(replayRejected, 401, "nonce 表还在时原样重放 = 401 replay");
+    (bag.get("nodeNonces") as Map<string, number>).clear();
+    const replayer = new WebSocket(linkUrlOf(base), { headers: realHandshake });
     const rClosed = new Promise<number>((r) => replayer.on("close", (code) => r(code)));
     await new Promise<void>((r, j) => { replayer.on("open", () => r()); replayer.on("error", j); });
     await sleep(300);
@@ -339,16 +356,19 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
     ok("手搓 v2: 篡改 / 重放 / 乱序 → 4005, 文本帧 → 4002; 重放的握手 (没有临时私钥) 挤不掉在线连接; 解开的 hello 才取代 (4003)");
   }
 
-  // TOFU 钉住后中枢换钥 → hub-key-changed, 停下
+  // TOFU 钉住后中枢换钥 → hub-key-changed; 这是明文问到的, 所以长退避而不是停 (M1)
   {
     clearLimits();
     curHub = hk2;
     writeNodeLink(sd, { ...readNodeLink(sd)!.conf, label: "lap2" }); // 改配置 = 重新外拨 (上一步停在 superseded)
     await until("hub-key-changed", () => c.status().lastError?.code === "hub-key-changed", 10_000);
-    assert.equal(c.status().state, "stopped");
+    const st = c.status();
+    assert.equal(st.state, "backoff");
+    assert.ok(st.nextRetryAt! - Date.now() > 9 * 60_000, "长退避 (10–30 分钟)");
+    assert.ok(st.lastError?.unauthenticated && /未经认证, 长退避/.test(st.lastError.reason), "/status 注明未经认证、长退避");
     c.stop();
     curHub = hk1;
-    ok("钉住后中枢换钥: 握手 bad-sig → 问 /node/hubkey 对不上 → lastError hub-key-changed, 停下不重连");
+    ok("钉住后中枢换钥: 握手 bad-sig → 问 /node/hubkey 对不上 → lastError hub-key-changed (未经认证), 长退避不进 stopped");
   }
 
   // 本机老中枢 (没有 /node/hubkey) 才退回 v1; 非本机老中枢 = hub-too-old 停下
@@ -367,10 +387,57 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
     writeNodeLink(sd3, { url: "http://203.0.113.9:1", nodeId, hubId: HUB, owner: "o", label: "lap", attachedAt: Date.now() });
     const far = createNodeLinkClient({ cfg: () => ({ daemon: { stateDir: sd3 } }) as unknown as Config, log, version: "t", pollMs: 100,
       fetchHubKey: async () => ({ ok: false, code: "no-endpoint", reason: "404", retry: false }) });
-    await until("hub-too-old", () => far.status().state === "stopped");
-    assert.equal(far.status().lastError?.code, "hub-too-old");
+    await until("hub-too-old", () => far.status().lastError?.code === "hub-too-old");
+    assert.equal(far.status().state, "backoff", "明文的 404 也是中间人伪造得出的: 长退避");
+    assert.ok(far.status().nextRetryAt! - Date.now() > 9 * 60_000);
     far.stop();
-    ok("退回 v1 只在本机中枢且它没有 /node/hubkey; 非本机老中枢 = hub-too-old 停下");
+    ok("退回 v1 只在本机中枢且它没有 /node/hubkey; 非本机老中枢 = hub-too-old, 长退避");
+  }
+
+
+  // M2: 握手限流只记失败的 —— 刷失败挤不掉握着钥的真节点; 同一来源一批真节点重连不撞「不同 id 数」
+  {
+    clearLimits();
+    const status = (headers: Record<string, string>): Promise<number> => new Promise((r) => {
+      const w = new WebSocket(linkUrlOf(base), { headers });
+      w.on("unexpected-response", (_q, x) => r(x.statusCode ?? 0)); w.on("open", () => { w.terminate(); r(101); }); w.on("error", () => undefined);
+    });
+    const forged = (): Record<string, string> => handshakeHeaders(generateNodeKey().privatePem, { nodeId, hubId: HUB, ts: Date.now(), nonce: nonce() }, { kx: ephemeral().pub, hubFp: hk1.fp });
+    const codes: number[] = [];
+    for (let i = 0; i < 11; i++) codes.push(await status(forged()));
+    assert.deepEqual(codes, [...Array(10).fill(401), 429], "拿明文头里的 nodeId 刷 10 次失败 → 第 11 次 429");
+    const real = await rawV2();
+    real.w.terminate();
+    ok("(M2a 前提) 刷满失败后真节点照样握手成功");
+    (bag.get("nodeKeyCache") as Map<string, unknown>).clear();
+    assert.equal(await status(handshakeHeaders(node.privatePem, { nodeId, hubId: HUB, ts: Date.now(), nonce: nonce() }, { kx: ephemeral().pub, hubFp: hk1.fp })), 429, "超限且查钥缓存没有 = 429 (不打 daemon)");
+    clearLimits();
+    const many = Array.from({ length: 7 }, () => generateNodeKey());
+    for (const k of many) reg.set(nodeIdOf(k.pubkey), k.pubkey);
+    for (const k of many) { const x = await rawV2(k); x.w.terminate(); }
+    assert.ok(!(bag.get("nodeIdsBySrc") as Map<string, unknown>).size, "成功的握手不进「每来源不同 id」计数");
+    clearLimits();
+    ok("M2: 限流只记失败的握手; 超限时查钥缓存命中照样验签、验过放行 (真节点挤不掉), 没缓存 = 429; 同一来源 7 个真节点连着握手都成功");
+  }
+
+  // L1: TOFU 取钥期间 corps attach 写了新配置 → 放弃这次钉钥, 不覆盖新配置, 按新配置连
+  {
+    clearLimits();
+    const sdL = tmp();
+    writeFileSync(nodeKeyFileOf(sdL), node.privatePem, { mode: 0o600 });
+    writeNodeLink(sdL, { url: "http://127.0.0.1:9", nodeId, hubId: HUB, owner: "o", label: "old", attachedAt: 1 });
+    const cl = createNodeLinkClient({ cfg: () => ({ daemon: { stateDir: sdL } }) as unknown as Config, log, version: "t", pollMs: 60_000,
+      fetchHubKey: async () => {
+        await sleep(30);
+        writeNodeLink(sdL, { url: base, nodeId, hubId: HUB, owner: "o", label: "new", attachedAt: 2, hubKey: hk1.pub, hubKeyPin: "code" }); // attach 此刻写入
+        return { ok: true, pub: hk2.pub, fp: hk2.fp };
+      } });
+    await until("按新配置连通", () => cl.status().state === "up");
+    const conf = readNodeLink(sdL)!.conf;
+    assert.deepEqual([conf.label, conf.hubKey, conf.hubKeyPin], ["new", hk1.pub, "code"], "attach 写的配置没被 TOFU 覆盖");
+    assert.equal(cl.status().label, "new");
+    cl.stop();
+    ok("L1: TOFU 钉钥前重读 node-link.json (CAS), 取钥期间被 attach 改过就放弃钉钥、按新配置连");
   }
 
   // corps attach: 指纹不符 = 不发码; 指纹对 = sealed 兑换并钉 hubKey (pin=code)
@@ -405,6 +472,197 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
   svr.closeAllConnections();
   await new Promise((r) => svr.close(() => r(undefined)));
   await new Promise((r) => fakeDaemon.close(() => r(undefined)));
+}
+
+
+// ── T2 / M1: 真链路客户端对着各种假中枢 (钉着 hk 的公钥) ───────────────────
+{
+  const root = tmp();
+  const node = generateNodeKey();
+  const nodeId = nodeIdOf(node.pubkey);
+  const hk = loadOrCreateHubKey(join(root, "hub"));
+  const evil = loadOrCreateHubKey(join(root, "evil"));
+  type Mode = "ok" | "tamper" | "wrong-static" | "no-kx" | "bad-kx" | "bare-4001" | "auth-4001" | "reject-revoked";
+  const fakeHub = async (mode: Mode): Promise<{ url: string; close: () => Promise<void> }> => {
+    const statik = mode === "wrong-static" ? evil : hk;
+    const server = createServer((_q, r) => { r.statusCode = 404; r.end(); });
+    const wss = new WebSocketServer({ noServer: true });
+    const keysOf = new WeakMap<IncomingMessage, ReturnType<typeof hubSessionKeys>>();
+    wss.on("headers", (headers, req) => {
+      const g = (n: string): string => String(req.headers[n] ?? "");
+      const kx = g(headerName("kx"));
+      const eph = ephemeral();
+      const canonical = canonicalV2({ nodeId: g(headerName("nodeId")), hubId: HUB, ts: Number(g(headerName("ts"))), nonce: g(headerName("nonce")), kx, hubFp: hk.fp })!;
+      keysOf.set(req, hubSessionKeys(statik.privateKey, eph.privateKey, kx, canonical));
+      if (mode !== "no-kx") headers.push(`${headerName("hubKx")}: ${mode === "bad-kx" ? ephemeral().pub : eph.pub}`);
+    });
+    server.on("upgrade", (req, sock, head) => {
+      if (mode === "reject-revoked") { sock.end(rejectResponse("revoked", "已撤销 (假的)")); return; }
+      wss.handleUpgrade(req, sock, head, (ws) => {
+        const box = frameBox(keysOf.get(req)!, "hub");
+        let sent = 0;
+        ws.on("message", (d) => {
+          const o = box.open(d as Buffer);
+          const f = o.ok ? (JSON.parse(o.text) as { seq: number; type: string }) : undefined;
+          if (f && f.type !== "hello") { ws.send(box.seal(JSON.stringify({ v: 1, type: "ack", seq: ++sent, re: f.seq }))); return; }
+          if (sent) return;
+          const ack = box.seal(JSON.stringify({ v: 1, type: "ack", seq: ++sent, re: f?.seq ?? 1, hubId: HUB, owner: "o", seats: [] }));
+          if (mode === "tamper") ack[ack.length - 1]! ^= 1;
+          ws.send(ack);
+          if (mode === "bare-4001") setTimeout(() => ws.close(CLOSE.revoked, "revoked"), 100);
+          if (mode === "auth-4001") setTimeout(() => { ws.send(box.seal(JSON.stringify({ v: 1, type: "error", seq: ++sent, code: "revoked", reason: "已撤销", retry: false }))); ws.close(CLOSE.revoked, "revoked"); }, 100);
+        });
+      });
+    });
+    await listen(server);
+    return {
+      url: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+      close: async () => { wss.clients.forEach((c) => c.terminate()); server.closeAllConnections(); await new Promise((r) => server.close(() => r(undefined))); },
+    };
+  };
+  const clientAt = (url: string) => {
+    const sd = tmp();
+    writeFileSync(nodeKeyFileOf(sd), node.privatePem, { mode: 0o600 });
+    writeNodeLink(sd, { url, nodeId, hubId: HUB, owner: "o", label: "lap", attachedAt: Date.now(), hubKey: hk.pub, hubKeyPin: "code" });
+    return createNodeLinkClient({ cfg: () => ({ daemon: { stateDir: sd } }) as unknown as Config, log, version: "t", pollMs: 60_000 });
+  };
+
+  {
+    const h = await fakeHub("ok");
+    const c = clientAt(h.url);
+    await until("假中枢 ok 模式连通 (夹具自检)", () => c.status().state === "up");
+    c.stop(); await h.close();
+  }
+  for (const mode of ["tamper", "wrong-static", "bad-kx", "no-kx"] as const) {
+    const h = await fakeHub(mode);
+    const c = clientAt(h.url);
+    await until(`${mode}: bad-box`, () => c.status().lastError?.code === "bad-box");
+    const st = c.status();
+    assert.notEqual(st.state, "up", `${mode}: 没连通`);
+    assert.ok(st.state === "backoff" || st.state === "connecting", `${mode}: 普通退避重连 (${st.state})`);
+    if (mode === "no-kx") assert.match(st.lastError!.reason, /hub-kx/);
+    c.stop(); await h.close();
+  }
+  ok("T2 节点侧: h2n 帧被篡改 / 假中枢 (换了静态钥) / 101 改了 hub-kx / 101 缺 hub-kx → 节点 bad-box, 不连通, 退避重连");
+
+  {
+    const h = await fakeHub("bare-4001");
+    const c = clientAt(h.url);
+    await until("裸 4001", () => c.status().lastError?.code === "revoked");
+    const st = c.status();
+    assert.notEqual(st.state, "stopped", "裸 4001 (没有加密的 error 帧) 不停");
+    assert.match(st.lastError!.reason, /未经认证的关闭码/);
+    assert.ok(!st.nextRetryAt || st.nextRetryAt - Date.now() < 5 * 60_000, "按普通断线退避重连");
+    await until("重连回来", () => c.status().state === "up", 10_000);
+    c.stop(); await h.close();
+  }
+  {
+    const h = await fakeHub("auth-4001");
+    const c = clientAt(h.url);
+    await until("加密 error 后的 4001 = 停", () => c.status().state === "stopped");
+    assert.equal(c.status().lastError?.code, "revoked");
+    c.stop(); await h.close();
+  }
+  {
+    const h = await fakeHub("reject-revoked");
+    const c = clientAt(h.url);
+    await until("明文 403 revoked", () => c.status().lastError?.code === "revoked");
+    const st = c.status();
+    assert.equal(st.state, "backoff", "升级前明文拒连 retry=否 → 不停");
+    assert.ok(st.nextRetryAt! - Date.now() > 9 * 60_000 && st.nextRetryAt! - Date.now() <= 30 * 60_000 + 1000, "长退避 10–30 分钟");
+    assert.ok(st.lastError?.unauthenticated);
+    c.stop(); await h.close();
+  }
+  ok("M1: 裸 4001 (中间人注入) 只当断线重连; 先收到加密 error{revoked} 的 4001 才停; v2 升级前明文 retry=否 的拒连 = 长退避 (未经认证)");
+}
+
+// ── T1 / L2: corps attach 的拒绝路径 ─────────────────────────────────────
+{
+  const hk = loadOrCreateHubKey(tmp());
+  let mode: "plain-ok" | "bad-box" = "plain-ok";
+  const redeemHits: string[] = [];
+  const hub = createServer(async (req, res) => {
+    for await (const _ of req) { /* 读完 */ }
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/node/hubkey") { res.end(JSON.stringify({ ok: true, v: 2, pub: hk.pub, fp: hk.fp })); return; }
+    if (req.url === "/node/redeem") {
+      redeemHits.push(mode);
+      res.end(JSON.stringify(mode === "plain-ok" ? { ok: true, nodeId: "n0000000000000000", hubId: HUB } : { v: 2, box: randomBytes(48).toString("base64url") }));
+      return;
+    }
+    res.statusCode = 404; res.end("{}");
+  });
+  await listen(hub);
+  const hubUrl = `http://127.0.0.1:${(hub.address() as { port: number }).port}`;
+  const home = tmp();
+  const stateDir = join(home, "state");
+  writeFileSync(join(home, "config.jsonc"), JSON.stringify({ bot: { botId: "b", secret: "s" }, daemon: { stateDir } }));
+  const env: NodeJS.ProcessEnv = { ...process.env, CORPS_HOME: home };
+  for (const k of Object.keys(env)) if (/_(DAEMON_SOCK|STATE_DIR)$/.test(k)) delete env[k];
+  const attach = (...args: string[]): Promise<{ status: number | null; stderr: string }> => new Promise((resolve) => {
+    const p = spawn(process.execPath, ["--import", "tsx", "src/cli/node-link.ts", "attach", ...args], { env, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    p.stderr.on("data", (c: Buffer) => { stderr += c.toString(); });
+    p.on("close", (status) => resolve({ status, stderr }));
+  });
+  const a = await attach(hubUrl, `GOODC-0DE00.${hk.fp}`);
+  assert.ok(a.status !== 0 && /明文成功包/.test(a.stderr), a.stderr);
+  mode = "bad-box";
+  const b = await attach(hubUrl, `GOODC-0DE00.${hk.fp}`);
+  assert.ok(b.status !== 0 && /拆不开/.test(b.stderr), b.stderr);
+  assert.deepEqual(redeemHits, ["plain-ok", "bad-box"]);
+  assert.equal(readNodeLink(stateDir), undefined, "两条都不写 node-link.json");
+  const c = await attach("http://203.0.113.9:1", "GOODC-0DE00");
+  assert.ok(c.status === 2 && /--tofu/.test(c.stderr), c.stderr);
+  assert.equal(redeemHits.length, 2, "码不带指纹 + 非本机中枢: 没有 --tofu 就不发请求");
+  hub.closeAllConnections();
+  await new Promise((r) => hub.close(() => r(undefined)));
+  ok("T1: sealed 兑换收到明文 ok:true / 回包拆不开 → 拒, 不写配置; L2: 码不带指纹的非本机中枢不加 --tofu 就拒");
+}
+
+// ── T4 / L3 / L4 ─────────────────────────────────────────────────────────
+{
+  const { ConfigSchema } = await import("../src/shared/config.js");
+  const gate = (nodeLink: unknown) => nodeLinkGate(ConfigSchema.parse({ bot: { botId: "b", secret: "s" }, svr: { nodeLink } }).svr.nodeLink);
+  assert.deepEqual(gate({}), { public: false, allowFrom: [] });
+  assert.equal(gate({ allowRemote: true }).public, true, "allowRemote 是 public 的旧名");
+  assert.equal(gate({ public: true }).public, true);
+  assert.deepEqual(gate({ public: false, allowFrom: ["10.0.0.0/8"] }), { public: false, allowFrom: ["10.0.0.0/8"] });
+  ok("T4: svr.nodeLink.allowRemote: true 经配置 schema 读成 public");
+
+  // L4: 权限比 0600 宽 → warn 并收回
+  const sd = tmp();
+  loadOrCreateHubKey(sd);
+  chmodSync(hubKeyFileOf(sd), 0o644);
+  const warns: string[] = [];
+  loadOrCreateHubKey(sd, (m) => warns.push(m));
+  assert.equal(statSync(hubKeyFileOf(sd)).mode & 0o777, 0o600);
+  assert.ok(warns.length === 1 && /0644/.test(warns[0]!));
+  ok("L4: 读中枢钥时权限比 0600 宽 = warn 并 chmod 回 0600");
+
+  // L3: svr 按 mtime 重读中枢钥 (删钥轮换后跟上 daemon); 经 createApp 的 GET /node/hubkey 看
+  const home = tmp();
+  const stateDir = join(home, "state");
+  writeFileSync(join(home, "config.jsonc"), JSON.stringify({ bot: { botId: "b", secret: "s" }, daemon: { stateDir } }));
+  const prevHome = process.env.CORPS_HOME;
+  process.env.CORPS_HOME = home;
+  const first = loadOrCreateHubKey(stateDir);
+  const { createApp } = await import("../src/svr/app.js");
+  const args = { host: "127.0.0.1", port: 0, portSpan: 0, stateDir: join(home, "svr"), roomsDir: join(home, "rooms"), statsDir: join(home, "stats"), daemonSock: join(home, "none.sock"), tokenFile: join(home, "t"), logLevel: "silent" };
+  const app = createApp({ args, log, token: "t", state: { store: {}, factsBySource: new Map(), factsPath: join(home, "facts.json"), mergeMemo: new Map() } as never });
+  const srv = createServer((q, r) => void app(q, r));
+  await listen(srv);
+  const fpNow = async (): Promise<string> => ((await (await fetch(`http://127.0.0.1:${(srv.address() as { port: number }).port}/node/hubkey`)).json()) as { fp: string }).fp;
+  assert.equal(await fpNow(), first.fp);
+  rmSync(hubKeyFileOf(stateDir));
+  await sleep(20);
+  const second = loadOrCreateHubKey(stateDir); // daemon 签发时建了新钥
+  assert.notEqual(second.fp, first.fp);
+  assert.equal(await fpNow(), second.fp, "svr 跟上新钥, 不等热载");
+  app.shutdown?.();
+  await new Promise((r) => srv.close(() => r(undefined)));
+  if (prevHome === undefined) delete process.env.CORPS_HOME; else process.env.CORPS_HOME = prevHome;
+  ok("L3: svr 按 hub-link-key 的 mtime 重读, 删钥轮换后 /node/hubkey 立刻是新指纹");
 }
 
 for (const d of dirs) rmSync(d, { recursive: true, force: true });

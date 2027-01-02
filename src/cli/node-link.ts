@@ -2,7 +2,7 @@
 // 节点侧接入 (阶段 2 远端入座):
 //   corps attach <中枢 svr URL> <入网码>.<hubFp> [--label x] — 生成 / 复用 <stateDir>/node-key; GET /node/hubkey 核中枢钥指纹
 //       (与码里的不符 = 停, 不发码), 再 sealed POST /node/redeem (码与节点公钥封给中枢钥, 回包也封); 把 {url,nodeId,hubId,owner,label,hubKey}
-//       写进 <stateDir>/node-link.json, 再叫本机 daemon 立即外拨 (v2 加密链路)。码不带指纹: 本机中枢照常; 别处 TOFU 并醒目 warn;
+//       写进 <stateDir>/node-link.json, 再叫本机 daemon 立即外拨 (v2 加密链路)。码不带指纹: 本机中枢照常; 别处拒, 加 --tofu 才 TOFU (醒目 warn);
 //       本机老中枢 (没有 /node/hubkey) 才走明文 redeem。
 //   corps seat <成员> <中枢 room> — 经本机 daemon 与链路请中枢把这个本地自由成员请进 room; 中枢撞名定 -N, 本地照改。
 //   corps detach — 经本机 daemon 先在链路上通知中枢 (中枢据此撤销本节点), 再删本地链接与钥匙; daemon 不在就只删本地。
@@ -37,15 +37,18 @@ const baseOf = (raw: string): string => {
 };
 
 const attach = async (): Promise<void> => {
-  const rest = argv.slice(1);
+  const tofu = argv.includes("--tofu");
+  const rest = argv.slice(1).filter((a) => a !== "--tofu");
   const li = rest.indexOf("--label");
   const label = li >= 0 ? rest[li + 1] ?? fail("--label 后面要跟名字", 2) : hostname();
   const pos = rest.filter((_, i) => li < 0 || (i !== li && i !== li + 1));
-  if (pos.length !== 2) fail("usage: corps attach <中枢 URL> <入网码>.<中枢指纹> [--label x]", 2);
+  if (pos.length !== 2) fail("usage: corps attach <中枢 URL> <入网码>.<中枢指纹> [--label x] [--tofu]", 2);
   const base = baseOf(pos[0]!);
   const { code, fp } = splitAttachToken(pos[1]!);
   if (fp === null) return fail("入网码 `.` 后面的中枢指纹不合形 (要 22 位 base64url): 照 /attach 回执原样复制", 2);
   const loop = isLoopbackUrl(base);
+  // 码不带指纹 + 中枢不在本机: 第一次兑换时路上的中间人能拿到码、用自己的钥冒充中枢 —— 不放, 除非人明说 --tofu。
+  if (!fp && !loop && !tofu) return fail(`入网码没带中枢指纹, 而 ${base} 不是本机: 照 /attach 回执复制带 .<指纹> 的整条命令; 确实只能信任首次见到的中枢钥时加 --tofu`, 2);
   // 先核中枢钥, 再发码: 指纹对不上 = 连到的不是发码那个中枢 (假中枢 / 中间人), 码一个字节也不发出去。
   const hk = await fetchHubKey(base, 15_000);
   let hubKey: string | undefined;
@@ -53,8 +56,8 @@ const attach = async (): Promise<void> => {
   if (hk.ok) {
     if (fp && hk.fp !== fp) return fail(`中枢钥指纹不符: 码里是 ${fp}, ${base} 给的是 ${hk.fp} —— 连到的不是发码的中枢 (地址错了 / 中间人), 没有发码`);
     if (!fp && !loop) {
-      console.error(`${SYSTEM_HEAD}警告: 入网码没带中枢指纹, 只能信 ${base} 此刻给的中枢钥 (指纹 ${hk.fp}) —— 路上有中间人就会接到假中枢。`);
-      console.error(`${SYSTEM_HEAD}警告: 请向中枢主人核对这个指纹, 或让他重发 /attach, 用回执里带 .<指纹> 的整条命令。`);
+      console.error(`${SYSTEM_HEAD}警告 (--tofu): 入网码没带中枢指纹, 只能信 ${base} 此刻给的中枢钥 (指纹 ${hk.fp}) —— 路上有中间人就会接到假中枢。`);
+      console.error(`${SYSTEM_HEAD}警告 (--tofu): 请向中枢主人核对这个指纹, 或让他重发 /attach, 用回执里带 .<指纹> 的整条命令。`);
     }
     hubKey = hk.pub;
     pin = fp ? "code" : loop ? "loopback" : "tofu";
@@ -98,9 +101,10 @@ const attach = async (): Promise<void> => {
   if (!poked || poked.status !== 200) { console.log(SYSTEM_HEAD + "本机 daemon 没在跑 (或口令不对); 它下次启动会按 node-link.json 外拨"); return; }
   for (let i = 0; i < 20; i++) {
     const st = await local("GET", "/status").catch(() => undefined);
-    const link = (st?.json as { nodeLink?: { state?: string; lastError?: { code: string; reason: string } } } | undefined)?.nodeLink;
+    const link = (st?.json as { nodeLink?: { state?: string; lastError?: { code: string; reason: string; unauthenticated?: boolean } } } | undefined)?.nodeLink;
     if (link?.state === "up") { console.log(SYSTEM_HEAD + "链路已连通"); return; }
     if (link?.state === "stopped") return fail(`链路被拒: ${link.lastError?.code} — ${link.lastError?.reason}`);
+    if (link?.state === "backoff" && link.lastError?.unauthenticated) return fail(`链路被拒 (长退避中): ${link.lastError.code} — ${link.lastError.reason}`);
     await new Promise((r) => setTimeout(r, 500));
   }
   console.log(SYSTEM_HEAD + "链路 10s 内还没连通, 看 corps status 的 nodeLink.lastError");
@@ -134,4 +138,4 @@ const seat = async (): Promise<void> => {
 if (cmd === "attach") await attach();
 else if (cmd === "detach") await detach();
 else if (cmd === "seat") await seat();
-else fail("usage: corps attach <中枢 URL> <入网码>.<中枢指纹> [--label x] | corps detach | corps seat <成员名> <中枢 room id>", 2);
+else fail("usage: corps attach <中枢 URL> <入网码>.<中枢指纹> [--label x] [--tofu] | corps detach | corps seat <成员名> <中枢 room id>", 2);

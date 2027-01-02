@@ -163,9 +163,10 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
   /** 节点主人 = 发码人的规范 principal (principalOf 归一; owner-model 的比较两边都归一)。 */
   const ownerOf = (i: Issuer): string | undefined => principalOf(principalOfHuman(i.human));
   const hubBase = (): string => (deps.cfg().daemon.detailPublicBase || deps.cfg().daemon.detailRemoteBase || "").trim();
-  /** 中枢钥指纹 (与 svr 同一个 <stateDir>/hub-link-key, 没有就建): 随码进回执。读不到 = 不带 (warn), 签发照常。 */
-  const hubFp = (): string | undefined => {
-    try { return loadOrCreateHubKey(deps.cfg().daemon.stateDir).fp; } catch (e) { deps.log.warn({ err: (e as Error).message }, "nodes: 中枢钥 hub-link-key 读不到, 回执不带指纹"); return undefined; }
+  /** 中枢钥指纹 (与 svr 同一个 <stateDir>/hub-link-key, 没有就建): 随码进回执。读不到 = 拒发 (带原因) —— 不带指纹的码会把人推去 TOFU。 */
+  const hubFp = (): { ok: true; fp: string } | { ok: false; reason: string } => {
+    try { return { ok: true, fp: loadOrCreateHubKey(deps.cfg().daemon.stateDir, (msg) => deps.log.warn(msg)).fp }; }
+    catch (e) { deps.log.error({ err: (e as Error).message }, "nodes: 中枢钥 hub-link-key 读不出, 拒发入网码"); return { ok: false, reason: `中枢钥 (hub-link-key) 读不出, 暂不签发入网码: ${(e as Error).message}` }; }
   };
 
   const commit = (next: NodeTable): void => { writeNodes(file, next); table = next; };
@@ -174,6 +175,8 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
     if (loaded.broken) return { ok: false, status: 503, reason: "节点登记表读不懂, 入网暂停 (见 daemon 日志)" };
     if (!allowed(issuer)) return { ok: false, status: 403, reason: "你不在放行名单 (allowFrom) 里, 不能签发入网码" };
     if (!ownerOf(issuer)) return { ok: false, status: 400, reason: `认不出签发人是谁: ${issuer.human}` };
+    const fp = hubFp();
+    if (!fp.ok) return { ok: false, status: 503, reason: fp.reason };
     const t = now();
     const g = judgeIssue(limits, issuer, t);
     if (!g.ok) return { ok: false, status: g.status, reason: g.reason };
@@ -181,7 +184,7 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
     codes = issueBatch(codes, issuer, { short, long: "" }, t, CODE_TTL_MS, "attach");
     limits = recordIssue(limits, issuer, t);
     deps.log.info({ issuer: issuerKey(issuer) }, "nodes: 签发入网码");
-    return { ok: true, short, expiresAt: t + CODE_TTL_MS, text: attachReceipt({ short, ttlMs: CODE_TTL_MS, hub: hubBase(), fp: hubFp() }) };
+    return { ok: true, short, expiresAt: t + CODE_TTL_MS, text: attachReceipt({ short, ttlMs: CODE_TTL_MS, hub: hubBase(), fp: fp.fp }) };
   };
 
   const header = (req: IncomingMessage, k: string): string | undefined => { const v = req.headers[k]; return Array.isArray(v) ? v[0] : v; };

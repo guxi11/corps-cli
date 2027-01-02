@@ -104,12 +104,12 @@ const getter = (h: Record<string, string>) => (n: string): string | undefined =>
   assert.ok(remoteAllowed("127.0.0.1", [], false) && remoteAllowed("::1", [], false) && remoteAllowed("::ffff:127.0.0.1", [], false));
   assert.ok(!remoteAllowed("10.0.0.5", [], false) && !remoteAllowed("100.100.1.1", [], false) && !remoteAllowed(undefined, [], false));
   assert.ok(remoteAllowed("10.0.0.5", [], true));
-  // 带转发头 = 经过反代: socket 上的 loopback 不算本机 (同机明文反代会把所有来源都变成 127.0.0.1); allowRemote 照旧放行
+  // 带转发头 = 经过反代: socket 上的 loopback 不算本机 (同机明文反代会把所有来源都变成 127.0.0.1); public 照旧放行
   for (const h of ["x-forwarded-for", "forwarded", "x-real-ip"]) {
     const proxied = viaProxy((n) => (n === h ? "203.0.113.9" : undefined));
     assert.ok(proxied && !remoteAllowed("127.0.0.1", [], false, proxied), `${h}: 本机 + 转发头 → 按非本机拒`);
     assert.ok(!remoteAllowed("100.73.81.102", ["100.73.81.102/32", "127.0.0.0/8"], false, proxied), `${h}: 命中 allowFrom 也不放经反代的`);
-    assert.ok(remoteAllowed("127.0.0.1", [], true, proxied), `${h}: allowRemote 打开 → 放行`);
+    assert.ok(remoteAllowed("127.0.0.1", [], true, proxied), `${h}: public 打开 → 放行`);
   }
   assert.ok(!viaProxy(() => undefined) && remoteAllowed("127.0.0.1", [], false, viaProxy(() => undefined)), "没有转发头的本机直连照旧放行");
   ok("可重试的只有 clock-skew / replay / rate-limited / hub-down; 4001/4003 不重连; 缺省只收 loopback");
@@ -239,11 +239,11 @@ const until = async (what: string, pred: () => boolean, ms = 8_000): Promise<voi
   });
   await listenSock(fakeDaemon, sock);
 
-  let allowRemote = false;
+  let pub = false; // svr.nodeLink.public (旧名 allowRemote)
   let allowFrom: string[] = [];
   const bag = new Map<string, unknown>();
   const hubKey = loadOrCreateHubKey(root);
-  const mk = () => createNodeLink({ log, bag, daemonSock: sock, isPublic: () => allowRemote, allowFrom: () => allowFrom, daemonToken: () => "tok", hubKey: () => hubKey });
+  const mk = () => createNodeLink({ log, bag, daemonSock: sock, isPublic: () => pub, allowFrom: () => allowFrom, daemonToken: () => "tok", hubKey: () => hubKey });
   let gen = mk();
   const svr = createServer((req, res) => {
     if (req.url === "/node/redeem") { void gen.redeem(req, res); return; }
@@ -281,14 +281,14 @@ const until = async (what: string, pred: () => boolean, ms = 8_000): Promise<voi
     assert.equal(frames.length, before);
     await gen.redeem({ headers: { forwarded: "for=203.0.113.9" }, socket: { remoteAddress: "127.0.0.1" } } as unknown as IncomingMessage, res);
     assert.equal(status, 403, "本机 + Forwarded 的 redeem 被拒");
-    allowRemote = true;
+    pub = true;
     const fake2 = new PassThrough();
     let wrote2 = "";
     fake2.on("data", (c: Buffer) => { wrote2 += c.toString(); });
     gen.upgrade({ ...req, headers: { ...req.headers, [headerName("version")]: "9" } } as unknown as IncomingMessage, fake2, Buffer.alloc(0));
     await until("开关打开后走到版本判定", () => wrote2.includes("\r\n\r\n"));
-    assert.match(wrote2, /^HTTP\/1\.1 426 bad-version/, "allowRemote 打开 = 过了来源闸");
-    allowRemote = false;
+    assert.match(wrote2, /^HTTP\/1\.1 426 bad-version/, "public 打开 = 过了来源闸");
+    pub = false;
     ok("伪造 remoteAddress: 非 loopback 的 upgrade / redeem 一律 403 remote-refused; svr.nodeLink.public 打开才放行");
   }
 
@@ -441,10 +441,10 @@ const until = async (what: string, pred: () => boolean, ms = 8_000): Promise<voi
     const fake = new PassThrough();
     let wrote = "";
     fake.on("data", (c: Buffer) => { wrote += c.toString(); });
-    allowRemote = true;
+    pub = true;
     gen.upgrade({ url: "/node/link", headers: hs(), socket: { remoteAddress: "192.0.2.7" } } as unknown as IncomingMessage, fake, Buffer.alloc(0));
     await until("另一来源的回包", () => wrote.includes("\r\n\r\n"));
-    allowRemote = false;
+    pub = false;
     assert.match(wrote, /^HTTP\/1\.1 403 revoked/, "另一来源不被限频 (走到了撤销判定)");
     ok("同一 (来源, nodeId) 一分钟 > 10 次握手: 429 rate-limited; 别的来源不受影响");
   }

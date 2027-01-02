@@ -21,7 +21,7 @@ import { LINK_V2, ephemeral, frameBox, hubSessionKeys, openRedeem, type FrameBox
 import { DAEMON_TOKEN_HEADER, readDaemonToken } from "../shared/daemon-token.js";
 import { frameTimeoutMs } from "../shared/node-replica.js";
 import {
-  CLOSE, HANDSHAKES_PER_MIN, LINK_PATH, MAX_FRAME, NODE_IDS_PER_MIN, NONCE_TTL_MS, PING_SEC, headerName, judgeHandshake, localDirect, noteNodeId, parseFrame,
+  CLOSE, HANDSHAKES_PER_MIN, LINK_PATH, MAX_FRAME, NODE_IDS_PER_MIN, NONCE_TTL_MS, PING_SEC, headerName, judgeHandshake, noteNodeId, parseFrame, plainAllowed,
   parseHandshake, rejectResponse, remoteAllowed, seqCounter, unknownCached, viaProxy, type Frame, type KeyAnswer, type RejectCode,
 } from "../shared/node-link.js";
 
@@ -45,9 +45,16 @@ export interface NodeLinkDeps {
   now?: () => number;
 }
 
-interface LinkConn { ws: WebSocket; nodeId: string; connId: string; remote: string; since: number; lastSeen: number; label?: string; v: 1 | 2 }
+interface LinkConn {
+  ws: WebSocket; nodeId: string; connId: string; remote: string; since: number; lastSeen: number; label?: string; v: 1 | 2;
+  /** 终止这条连接: 先发一帧 (v2 即加密的) error{code}, 再以 code 关 —— v2 节点只认这样的 4001 / 4003 (裸 close 帧不在 AEAD 里, 中间人写得出)。 */
+  end: (code: number, errCode: string, reason: string) => void;
+}
 
 const KEY_TTL_MS = 5_000;
+/** 握手失败限流超限时, 查钥缓存里这么久以内的有效回答仍拿来验签 (验过就放行): 窃听者拿明文头里的 nodeId 刷失败, 挤不掉真节点。
+ *  旧一点的钥也安全 —— 撤销由 hello 经 daemon 再认一遍 (4001)。 */
+const STALE_KEY_MS = 10 * 60_000;
 const HELLO_TIMEOUT_MS = 10_000;
 const SNAPSHOT_MS = 15_000;
 const MAX_REDEEM_BODY = 16 * 1024;
@@ -79,7 +86,7 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
   const allowFrom = deps.allowFrom ?? (() => []);
   const gateOpen = (remote: string | undefined, proxied: boolean): boolean => remoteAllowed(remote, allowFrom(), deps.isPublic(), proxied);
   const REFUSED = "来源不在闸内: svr.nodeLink.public 关着时只收本机直连与 allowFrom 网段; public 开着且 allowFrom 非空时非本机来源要命中它 (经反代时写反代地址)";
-  const INSECURE = "非本机直连必须走加密链路 (v2): 升级节点上的 corps 再连 / 再 attach";
+  const INSECURE = "非本机直连 (或 svr.nodeLink.public 开着) 必须走加密链路 (v2): 升级节点上的 corps 再连 / 再 attach";
   const hubKey = deps.hubKey ?? (() => undefined);
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME });
   // v2 的 101 回包带中枢临时公钥: handleUpgrade 前按请求记下, ws 写 101 头时 (headers 事件) 取出。
@@ -133,22 +140,21 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
   };
 
   const sweepNonces = (t: number): void => { for (const [n, exp] of nonces) if (exp <= t) nonces.delete(n); };
-  /** 同一 (来源地址, nodeId) 一分钟内的握手次数 (含失败的); 超了 rate-limited。按来源分开计: 知道某个 nodeId 的人
-   *  从别处刷握手只会把自己限住, 挡不住真节点 (跨机后这点才要紧, 现在缺省只收本机)。顺手清掉一分钟内没动静的键。 */
-  const tooMany = (remote: string, nodeId: string, t: number): boolean => {
-    const key = `${remote}|${nodeId}`;
-    const recent = (attempts.get(key) ?? []).filter((x) => t - x < 60_000);
-    recent.push(t);
-    attempts.set(key, recent);
-    for (const [k, xs] of attempts) if (!xs.some((x) => t - x < 60_000)) attempts.delete(k);
-    return recent.length > HANDSHAKES_PER_MIN;
+  /** 握手限流只数**失败的**握手 (验签通过的不计、也不受它挡, 见 STALE_KEY_MS): 同一 (来源地址, nodeId) 一分钟失败 ≥ 10 次,
+   *  或同一来源一分钟失败过的不同 nodeId 已有 5 个而这是第 6 个 = 超限。经反代时来源都是反代地址、大家共用一个桶, 所以不能让失败挤掉成功的;
+   *  svr 重启后一批节点经同一反代重连也不会撞「不同 id 数」。超限 = 理由, 否则 undefined。 */
+  const overLimit = (remote: string, nodeId: string, t: number): string | undefined => {
+    if ((attempts.get(`${remote}|${nodeId}`) ?? []).filter((x) => t - x < 60_000).length >= HANDSHAKES_PER_MIN) return `握手失败过频 (每分钟 ≥ ${HANDSHAKES_PER_MIN} 次)`;
+    if (noteNodeId(idsBySrc.get(remote), nodeId, t).over) return `同一来源每分钟握手失败的不同 nodeId > ${NODE_IDS_PER_MIN} 个`;
+    return undefined;
   };
-  /** 同一来源一分钟内握手的不同 nodeId 超过 NODE_IDS_PER_MIN。顺手清掉一分钟内没动静的来源。 */
-  const tooManyIds = (remote: string, nodeId: string, t: number): boolean => {
-    const r = noteNodeId(idsBySrc.get(remote), nodeId, t);
-    idsBySrc.set(remote, r.seen);
+  /** 记一次失败的握手; 顺手清掉一分钟内没动静的键与来源。 */
+  const noteFailure = (remote: string, nodeId: string, t: number): void => {
+    const key = `${remote}|${nodeId}`;
+    attempts.set(key, [...(attempts.get(key) ?? []).filter((x) => t - x < 60_000), t]);
+    for (const [k, xs] of attempts) if (!xs.some((x) => t - x < 60_000)) attempts.delete(k);
+    idsBySrc.set(remote, noteNodeId(idsBySrc.get(remote), nodeId, t).seen);
     for (const [k, m] of idsBySrc) if (![...m.values()].some((x) => t - x < 60_000)) idsBySrc.delete(k);
-    return r.over;
   };
 
   const reject = (socket: Duplex, code: RejectCode, reason: string, ctx: Record<string, unknown>, extra: Record<string, number> = {}): void => {
@@ -165,7 +171,7 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
     deps.bag.set("nodeSnapshotEmpty", !view.length);
     const r = await daemon("POST", "/node/links", { links: view });
     const revoked = Array.isArray(r?.body.revoked) ? (r!.body.revoked as unknown[]).filter((x): x is string => typeof x === "string") : [];
-    for (const id of revoked) links.get(id)?.ws.close(CLOSE.revoked, "revoked");
+    for (const id of revoked) links.get(id)?.end(CLOSE.revoked, "revoked", "本节点已被中枢撤销");
   };
   const prev = deps.bag.get("nodeSnapshotTimer") as NodeJS.Timeout | undefined;
   if (prev) clearInterval(prev); // 上一代的定时器: 换代后由这一代接手, 不然两代各报一份
@@ -175,7 +181,10 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
 
   // ── 连接 ──
   const onConn = (ws: WebSocket, nodeId: string, remote: string, label: string, box?: FrameBox): void => {
-    const conn: LinkConn = { ws, nodeId, connId: randomBytes(4).toString("hex"), remote, since: now(), lastSeen: now(), label, v: box ? 2 : 1 };
+    const conn: LinkConn = {
+      ws, nodeId, connId: randomBytes(4).toString("hex"), remote, since: now(), lastSeen: now(), label, v: box ? 2 : 1,
+      end: (code, errCode, reason) => { send({ type: "error", code: errCode, reason, retry: false }); ws.close(code, errCode); },
+    };
     /** 首帧 hello 解开、验过才进连接表并取代同节点的旧连接 (之前它什么也做不了: 非 hello 帧一律 4002)。 */
     let claimed = false;
     const claim = (): void => {
@@ -183,7 +192,7 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
       claimed = true;
       const old = links.get(nodeId);
       links.set(nodeId, conn);
-      if (old && old !== conn) { log.info({ nodeId, old: old.connId, conn: conn.connId }, "node link: superseded by a new connection"); old.ws.close(CLOSE.superseded, "superseded"); }
+      if (old && old !== conn) { log.info({ nodeId, old: old.connId, conn: conn.connId }, "node link: superseded by a new connection"); old.end(CLOSE.superseded, "superseded", "被同一节点的新连接取代"); }
     };
     log.info({ nodeId, label, remote, conn: conn.connId, v: conn.v }, "node link: connected");
     const nextSeq = seqCounter();
@@ -266,21 +275,25 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
       const h = parseHandshake(get);
       if (!h.ok) { reject(socket, h.code, h.reason, ctx); return; }
       ctx.nodeId = h.value.nodeId;
-      if (h.value.version !== LINK_V2 && !localDirect(remote, proxied)) { reject(socket, "insecure", INSECURE, ctx); return; }
+      if (h.value.version !== LINK_V2 && !plainAllowed(remote, proxied, deps.isPublic())) { reject(socket, "insecure", INSECURE, ctx); return; }
       const t = now();
-      if (tooMany(remote ?? "", h.value.nodeId, t)) { reject(socket, "rate-limited", `握手过频 (每分钟 > ${HANDSHAKES_PER_MIN} 次)`, ctx); return; }
-      if (tooManyIds(remote ?? "", h.value.nodeId, t)) { reject(socket, "rate-limited", `同一来源每分钟握手的不同 nodeId > ${NODE_IDS_PER_MIN} 个`, ctx); return; }
-      const key = await keyOf(h.value.nodeId);
+      const src = remote ?? "";
+      const failed = (code: RejectCode, reason: string, extra: Record<string, number> = {}): void => { noteFailure(src, h.value.nodeId, t); reject(socket, code, reason, ctx, extra); };
+      // 超限: 不问 daemon; 查钥缓存里有这个 id 的有效回答就照样验签 (验过放行), 没有就 rate-limited。
+      const over = overLimit(src, h.value.nodeId, t);
+      const cached = keyCache.get(h.value.nodeId);
+      if (over && !(cached?.answer.ok && t - cached.at < STALE_KEY_MS)) { failed("rate-limited", over); return; }
+      const key = over && cached ? cached.answer : await keyOf(h.value.nodeId);
       sweepNonces(t);
       const hk = h.value.version === LINK_V2 ? hubKey() : undefined;
       const v = judgeHandshake(h.value, key, t, (n) => nonces.has(n), hk?.fp);
-      if (!v.ok) { reject(socket, v.code, v.reason, ctx, v.hubTime === undefined ? {} : { hubTime: v.hubTime }); return; }
+      if (!v.ok) { failed(over && v.code !== "hub-down" ? "rate-limited" : v.code, over ? `${over}; 且验签没过 (${v.reason})` : v.reason, v.hubTime === undefined ? {} : { hubTime: v.hubTime }); return; }
       nonces.set(h.value.nonce, t + NONCE_TTL_MS);
       let box: FrameBox | undefined;
       if (hk) {
         const eph = ephemeral();
         const keys = hubSessionKeys(hk.privateKey, eph.privateKey, h.value.kx ?? "", v.canonical);
-        if (!keys) { reject(socket, "bad-request", `${headerName("kx")} 不是可用的 X25519 公钥`, ctx); return; }
+        if (!keys) { failed("bad-request", `${headerName("kx")} 不是可用的 X25519 公钥`); return; }
         box = frameBox(keys, "hub");
         hubKx.set(req, eph.pub);
       }
@@ -324,7 +337,7 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
       if (!o) { out(res, 400, { ok: false, code: "bad-box", reason: "sealed redeem 拆不开 (中枢钥对不上或被篡改)" }); return; }
       body = { code: o.plain.code, pubkey: o.plain.pubkey, label: o.plain.label };
       reply = (status, v) => out(res, status, { v: LINK_V2, box: o.sealReply(v) });
-    } else if (!localDirect(remote, proxied)) { out(res, 426, { ok: false, code: "insecure", reason: INSECURE }); return; }
+    } else if (!plainAllowed(remote, proxied, deps.isPublic())) { out(res, 426, { ok: false, code: "insecure", reason: INSECURE }); return; }
     const r = await daemon("POST", "/node/redeem", body, remote || "unknown", 10_000);
     if (!r) { reply(503, { ok: false, code: "hub-down", reason: "svr 连不上中枢 daemon" }); return; }
     if (r.status === 200 && typeof r.body.nodeId === "string") { unknown.delete(r.body.nodeId); sweepUnknown(now()); redeemed.set(r.body.nodeId, now()); }

@@ -8,7 +8,7 @@ import {
   createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes,
   type KeyObject,
 } from "node:crypto";
-import { chmodSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expandHome } from "./paths.js";
 
@@ -65,21 +65,33 @@ const ecdh = (mine: KeyObject, theirs: string): Buffer | undefined => {
 export const hubKeyFileOf = (stateDir: string): string => join(expandHome(stateDir), "hub-link-key");
 
 /** 读或建中枢钥 `<stateDir>/hub-link-key` (PEM pkcs8, 0600)。谁先用谁建: 先写临时文件再 link 到位 (= wx 语义且原子 ——
- *  并发的另一方要么 EEXIST 后读到完整的文件, 要么自己赢; 不会读到写了一半的)。读到的文件解不出 = 抛 (别悄悄换钥: 那等于所有节点都得重新 attach)。 */
-export const loadOrCreateHubKey = (stateDir: string): HubKey => {
+ *  并发的另一方要么 EEXIST 后读到完整的文件, 要么自己赢; 不会读到写了一半的); 文件系统不支持硬链接 (EPERM / ENOTSUP …) 时退回直接 wx 写。
+ *  读到的文件解不出 = 抛 (别悄悄换钥: 那等于所有节点都得重新 attach); 权限比 0600 宽 = warn 并收回 0600。 */
+export const loadOrCreateHubKey = (stateDir: string, warn: (msg: string) => void = () => undefined): HubKey => {
   const file = hubKeyFileOf(stateDir);
   const read = (): HubKey => {
     const k = hubKeyOfPem(readFileSync(file, "utf8"));
     if (!k) throw new Error(`${file} 不是可用的 X25519 私钥; 删掉它会换一把中枢钥 (所有节点要重新 attach)`);
+    const mode = statSync(file).mode & 0o777;
+    if (mode & 0o077) { warn(`${file} 权限是 0${mode.toString(8)}, 比 0600 宽 (私钥别人读得到): 已收回 0600`); chmodSync(file, 0o600); }
     return k;
   };
   try { return read(); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const pem = generateHubKeyPem();
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-  writeFileSync(tmp, generateHubKeyPem(), { mode: 0o600, flag: "wx" });
-  chmodSync(tmp, 0o600);
-  try { linkSync(tmp, file); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
-  finally { rmSync(tmp, { force: true }); }
+  const direct = (): void => {
+    try { writeFileSync(file, pem, { mode: 0o600, flag: "wx" }); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
+  };
+  try {
+    writeFileSync(tmp, pem, { mode: 0o600, flag: "wx" });
+    chmodSync(tmp, 0o600);
+    linkSync(tmp, file);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "EPERM" || code === "ENOTSUP" || code === "EOPNOTSUPP" || code === "ENOSYS" || code === "EXDEV") direct();
+    else if (code !== "EEXIST") throw e;
+  } finally { rmSync(tmp, { force: true }); }
   return read();
 };
 
