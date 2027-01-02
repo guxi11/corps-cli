@@ -39,6 +39,7 @@ const U = (n: number): string => `w${n.toString(16).padStart(12, "0")}`;
   assert.deepEqual(seatableOf(recs, false, foldName), [], "false = 不报");
   assert.deepEqual(seatableOf(recs, [".bar", "lead-1", "nope"], foldName).map((e) => e.name), ["Bar"], "白名单: 大小写不敏感、可带点; 分身即便在名单里也不报");
   assert.deepEqual(seatableOf(recs, [], foldName), [], "空白名单 = 一个都不报");
+  assert.deepEqual(seatableOf([{ uid: U(1), name: "foo", endedAt: 1 }, { uid: U(2), name: "bar" }], true, foldName).map((e) => e.name), ["bar"], "已结束 (endedAt) 的不报 —— 否则与退役 decline 来回");
 
   assert.equal(parseHelloSeatable({ type: "hello" }), undefined, "老节点不带 seatable");
   const p = parseHelloSeatable({ seatable: [{ uid: U(1), name: " foo " }, { uid: "bad", name: "x" }, { uid: U(2), name: "!!!" }, { uid: U(1), name: "dup" }, null], avoid: ["a", 3, ""] });

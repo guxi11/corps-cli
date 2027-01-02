@@ -157,13 +157,14 @@ export const SEATABLE_MAX = 200;
 /** 节点侧: 按开关列出可入座成员 —— 与 corps seat 同一套 localSeatRefusal (分身 / .me / perceptron / 没 uid 的滤掉),
  *  本部署作为中枢时名册里的远端记录 (node) 也不是本机成员。白名单按名字大小写不敏感比 (`fold` 注入 = wizard.ts foldName)。 */
 export const seatableOf = (
-  recs: readonly { ordinal?: number; kind?: string; uid?: string; name: string; node?: string; description?: string; tier?: string }[],
+  recs: readonly { ordinal?: number; kind?: string; uid?: string; name: string; node?: string; endedAt?: number; description?: string; tier?: string }[],
   autoSeat: AutoSeat, fold: (n: string) => string,
 ): SeatableEntry[] => {
   if (autoSeat === false) return [];
   const allow = Array.isArray(autoSeat) ? new Set(autoSeat.map((n) => fold(n.replace(/^\./, "")))) : undefined;
   return recs
-    .filter((r) => !r.node && !localSeatRefusal(r, r.name) && (!allow || allow.has(fold(r.name))))
+    // 已结束 (endedAt) 的不报: 报了中枢会重建记录、下一拍退役扫描又 decline 掉, 每次 hello 一个来回; 主人点名也不该把它拉进来。
+    .filter((r) => !r.node && r.endedAt === undefined && !localSeatRefusal(r, r.name) && (!allow || allow.has(fold(r.name))))
     .slice(0, SEATABLE_MAX)
     .map((r) => ({ uid: r.uid!, name: r.name, ...(r.description ? { description: r.description.slice(0, SEAT_DESC_MAX) } : {}), ...(r.tier ? { tier: r.tier } : {}) }));
 };
