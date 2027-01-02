@@ -43,7 +43,7 @@ const RESULT_IS_JSON_TEXT =
 // 派活回包自带一句可直接复述的人话 (`said`, 见 mcp/output.ts): 模型取字段失败时也别自己拼名字 ——
 // 原样抄这句话, 群里就不会出现「已经交给 .undefined」。
 const DISPATCH_SAID_DOC =
-  "回包的 `said` 是可直接复述的一句人话 (如「已交给 .TessDavis」; 名字还没落定时是「已交给一个刚起的执行者 (名字稍后出现在名册里)」) —— 对人转述派活结果就**原样复制 `said`**, 别自己拼 `.` + 名字。可能带 `advisory` (对方手上未交代数 / worktree 改动相交), 只供估算。";
+  "回包的 `said` 是可直接复述的一句人话 (如「已交给 .TessDavis」; 名字还没落定时是「已交给一个刚起的执行者 (名字稍后出现在名册里)」) —— 对人转述派活结果就**原样复制 `said`**, 别自己拼 `.` + 名字。可能带 `advisory` (对方手上未交代数 / worktree 改动相交 / 冷唤醒: 缓存过了 TTL 且 ctx 大, 这一下要整段重写缓存), 只供估算。";
 
 type Shape = Record<string, z.ZodTypeAny>;
 
@@ -404,12 +404,13 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         for: z.string().optional().describe(FOR_DOC),
         redo: z.string().optional().describe("返工: 这一条是对一条**已关账**的 ask / task (填它的消息 id, 可跨 room) 的返工 —— 只在账本行上记「返工自哪条」(终态不重开, 旧账不动、不改状态), 让返工可数; 正文仍要自己写清哪里不对、要怎么改。旧账还开着就别用 (改它用 `amend`)。"),
         interrupt: z.boolean().optional().describe(INTERRUPT_DOC),
+        force: z.boolean().optional().describe("(开新 duty 时) 只在被 409 `cold-wake` 拒派后用: 确认这件活离不开那个冷的大 ctx 成员, 照样唤醒它。"),
         // 已删: task (text 的旧名) · kind (只是行上的标签) · planId (plan 记录已退役, 早被忽略)。
         ...legacy({ task: z.string().optional(), kind: z.enum(["ask", "task"]).optional(), planId: z.string().optional() }),
       }),
     },
     async (a) => {
-      const { room, to, amend, text, after, for: lineage, redo, interrupt, forward } = a;
+      const { room, to, amend, text, after, for: lineage, redo, interrupt, forward, force } = a;
       const { task, kind } = a as { task?: string; kind?: "ask" | "task" };
       if (amend) {
         if (forward !== undefined) return fail("chat_ask failed: amend 不改 forward —— 要换转发的原话就撤掉重派");
@@ -435,6 +436,7 @@ export const createCorpsServer = (opts: SurfaceOpts = {}): McpServer => {
         ...(redo ? { redo } : {}),
         ...(listArg(forward)?.list.length ? { forward: listArg(forward)!.list } : {}),
         ...(interrupt ? { interrupt: true } : {}),
+        ...(force ? { force: true } : {}),
       }), [body.note, names.unpacked ? UNPACKED_NOTE("to") : undefined]);
     },
   );

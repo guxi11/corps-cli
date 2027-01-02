@@ -108,7 +108,7 @@ import { openSilentPlaceholder, type Card, type CardAction, type InboundSink, ty
 import { resolveInboundRoom } from "./inbound-room.js";
 import { evidenceProbeIn } from "./evidence-probe.js";
 import { createWorktreeProbe, within } from "./worktree-probe.js";
-import { dispatchAdvisory, heldByUid, type WorkSpot } from "../shared/dispatch-advisory.js";
+import { COLD_WAKE_ALT, COLD_WAKE_CTX, coldWakeFact, dispatchAdvisory, heldByUid, type WakeFacts, type WorkSpot } from "../shared/dispatch-advisory.js";
 import { evidenceRefusal, verifyEvidence, type EvidenceMode } from "../shared/evidence.js";
 import { makeCardHandler, makeAskHandler, makeAskActionHandler } from "./ask.js";
 import { drainForReload, getPending, listPending } from "./pending.js";
@@ -2685,18 +2685,28 @@ const main = async (): Promise<void> => {
       const t = rec?.name && cwd ? await worktreeProbe(cwd) : undefined;
       return t ? { name: rec!.name!, ...t } : undefined;
     };
-    /** targets = 被派成员 uid; countHeld=false (spawn: 新成员手上只有出生那件) 只看 worktree; exclude = 调用方自己。 */
-    const startAdvisory = (targets: readonly string[], opts: { countHeld: boolean; exclude: string }): Promise<string | undefined> => {
+    /** 被派成员此刻的缓存事实 (与 roster 冷门控同一口径 touchOf / ttlOf): 必须在落新行之前取, 唤醒一贴
+     *  transcript 就被碰了。没有本机会话 / transcript (远端成员、从没跑过) = undefined, 不判冷。 */
+    const wakeFactsOf = (uid: string, now: number): WakeFacts | undefined => {
+      const rec = wizards.byUid(uid);
+      const i = rec ? m.sessionInfo(rec.target) : undefined;
+      const touch = i?.jsonlPath ? touchOf(i.jsonlPath) : 0;
+      return i && touch ? { ctx: i.contextTokens, idleMs: now - touch, ttlMs: ttlOf(i.jsonlPath) } : undefined;
+    };
+    /** targets = 被派成员 uid; countHeld=false (spawn: 新成员手上只有出生那件) 只看 worktree; exclude = 调用方自己;
+     *  wake = 各 target 落行前取的缓存事实 (chat_ask 才给), coldCtxMin = 冷唤醒门槛 (0 = 不提)。 */
+    const startAdvisory = (targets: readonly string[], opts: { countHeld: boolean; exclude: string; wake?: ReadonlyMap<string, WakeFacts>; coldCtxMin?: number }): Promise<string | undefined> => {
       try {
         if (!targets.length) return Promise.resolve(undefined);
         const held = heldByUid(roomStore.ids().flatMap((id) => roomState(id) ?? []));
         const peers = [...held.keys()].filter((u) => u !== opts.exclude);
         return within((async () => {
           const [mine, others] = await Promise.all([
-            Promise.all(targets.map(async (u) => ({ name: wizards.byUid(u)?.name ?? u, held: opts.countHeld ? held.get(u) ?? [] : [], spot: await spotOf(u) }))),
+            Promise.all(targets.map(async (u) => ({ name: wizards.byUid(u)?.name ?? u, held: opts.countHeld ? held.get(u) ?? [] : [], spot: await spotOf(u),
+              ...((w) => (w ? { wake: w } : {}))(opts.wake?.get(u)) }))),
             Promise.all(peers.map(spotOf)),
           ]);
-          return dispatchAdvisory(mine, others.filter((x): x is WorkSpot => !!x));
+          return dispatchAdvisory(mine, others.filter((x): x is WorkSpot => !!x), opts.coldCtxMin ?? 0);
         })(), ADVISORY_WAIT_MS);
       } catch { return Promise.resolve(undefined); }
     };
@@ -2883,7 +2893,7 @@ const main = async (): Promise<void> => {
       if (READ_ROOM_FAIL(res, self)) return;
       const me = roomSelfOf(self);
       if (!me) { json(res, 400, { ok: false, reason: "caller 不在名册上, 没有 uid" }); return; }
-      const b = body as { room?: string; to?: string[]; text?: string; kind?: string; after?: string[]; for?: string; interrupt?: boolean; amend?: string; redo?: string; forward?: string[] | string };
+      const b = body as { room?: string; to?: string[]; text?: string; kind?: string; after?: string[]; for?: string; interrupt?: boolean; amend?: string; redo?: string; forward?: string[] | string; force?: boolean };
       // amend = 原位改一条仍开着的 duty (text / after / to 都可选, 至少给一样): 不开新账, 判权限 / 无环在 judgeAmend。
       if (b.amend) {
         if (idList(b.forward).length) { json(res, 400, { ok: false, reason: "amend 不改 forward —— 要换转发的原话就撤掉重派" }); return; }
@@ -2923,6 +2933,15 @@ const main = async (): Promise<void> => {
         if (!rv.ok) { json(res, rv.status, { ok: false, reason: rv.reason }); return; }
         redoOf = rid;
       }
+      // 冷唤醒成本 (rooms.coldWake): 事实在落行 / 建 room 之前取 —— confirm 模式拒派时不留半截产物。
+      const askees = to.who.filter((w) => w.kind === "wizard" && w.id !== me.id).map((w) => w.id);
+      const coldMin = cfg.rooms?.coldWake?.ctxMin ?? COLD_WAKE_CTX;
+      const askNow = Date.now();
+      const wakes = new Map(askees.flatMap((u) => ((f) => (f ? [[u, f] as const] : []))(wakeFactsOf(u, askNow))));
+      if (cfg.rooms?.coldWake?.mode === "confirm" && b.force !== true) {
+        const cold = askees.flatMap((u) => coldWakeFact({ name: wizards.byUid(u)?.name ?? u, held: [], wake: wakes.get(u) }, coldMin) ?? []);
+        if (cold.length) { json(res, 409, { ok: false, code: "cold-wake", reason: "未派出: " + cold.join("; ") + "。" + COLD_WAKE_ALT + "; 真依赖它的上下文就带 `force:true` 重发" }); return; }
+      }
       const target = roomTargetOf(me, to.who, b.room, { autoAdhoc: { interrupt: !!b.interrupt } });
       if (target.error || !target.room) { json(res, target.status ?? 400, { ok: false, reason: target.error ?? target.reason }); return; }
       if (refuseReception(res, "POST /room/ask", self, { rooms: [target.room] })) return;
@@ -2934,7 +2953,7 @@ const main = async (): Promise<void> => {
       if (!fwd) return;
       // for 缺省 = 本轮唤醒它的那一条欠账 (血缘; 逾期计时靠它把子件的活动算进来)。显式给的已关账 → 同样回落;
       // 多候选歧义已在上面 resolveForEx 处拒派。此变量为上方解构结果。
-      const advising = startAdvisory(to.who.filter((w) => w.kind === "wizard").map((w) => w.id), { countHeld: true, exclude: me.id });
+      const advising = startAdvisory(to.who.filter((w) => w.kind === "wizard").map((w) => w.id), { countHeld: true, exclude: me.id, wake: wakes, coldCtxMin: coldMin });
       const v = hub.append(target.room, { author: me, kind: b.kind === "task" ? "task" : "ask", text, origin: "tool", to: to.who,
         ...(after.length ? { after } : {}), ...(forOf ? { for: forOf } : {}), ...(redoOf ? { redo: redoOf } : {}),
         ...(fwd.ids.length ? { forward: fwd.ids } : {}), ...(b.interrupt ? { interrupt: true } : {}) });

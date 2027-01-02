@@ -664,6 +664,10 @@ export const ConfigSchema = z.object({
     evidence: z.object({
       mode: z.enum(["off", "warn", "block"]).default("warn").describe("验收证据核验: wizard 在 task 类 duty 上交 done 时, 交代正文里点名的 commit sha (git cat-file -e, 在它的 workspace 仓) 与 `ARTIFACT:` 路径 (存在性) 要核得到。warn (默认) = 核不到的在账本行上记 unverified 并在 rolepage 显示, 不拒收; block = 核不到回 409 并列出哪条查无; off = 不核。正文写一行 `evidence:skip` 跳过 (别仓 / 远端 commit、已删的临时产物)。没点名任何证据 = 不核、放行"),
     }).default({}).describe("验收证据核验 (每次 chat_reply 现读)"),
+    coldWake: z.object({
+      ctxMin: z.number().int().min(0).default(200_000).describe("chat_ask 冷唤醒门槛 (token): 被点名的成员缓存已过 TTL (距最近一次请求超过它 transcript 里的缓存 TTL) 且上下文 ≥ 这么多, 唤醒那一轮要把整段上下文重写进缓存 —— 回包 advisory 写明 ctx / 空闲时长 / 估算重写量, 并建议白板 spawn + room_read 搜记录; 0 = 关"),
+      mode: z.enum(["advise", "confirm"]).default("advise").describe("advise (默认) = 照常派出, 只在回包 advisory 里提示; confirm = 命中门槛时不派 (409, 理由带同一组事实), 派活方确认要它就带 `force:true` 重发"),
+    }).default({}).describe("派活冷唤醒成本护栏 (每次 chat_ask 现读)"),
     longTurn: z.number().int().min(0).default(60).describe("长回合中途升级 (P1-1): 同一成员连续忙且仍持有未结 duty 超过这么多分钟 → 给它排一条「回一条 progress, 不用停手」的提醒, 并在安全时 (没有在飞工具调用 / 挂起审批卡) 按一次 Esc; 0 = 关。只看这一场连续忙, 轮终清零"),
     replyHint: z.object({
       window: z.number().int().min(0).default(10).describe("唤醒文本里「你要交代: <id> (…)」后面那半句用法提示 (「—— 用 chat_reply({re, text, status}) 交代。」) 的节流窗口, 单位 = 该成员最近成功投递的唤醒批次数 (跨 room 同批算一次): 窗口内它写过任何 chat_reply 就不再附; 批次不足该数 (新成员) 或窗口内没写过就附; 0 = 每次都附。id 短形始终保留; 不影响轮终 / Stop hook 的欠账提醒"),

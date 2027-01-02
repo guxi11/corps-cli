@@ -5,10 +5,11 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  dispatchAdvisory, heldByUid, linkedWorktreeOf, overlapsOf, parseStatusZ, parseWorktreeList, type WorkSpot,
+  COLD_WAKE_CTX, coldWakeFact, dispatchAdvisory, heldByUid, isColdWake, linkedWorktreeOf, overlapsOf, parseStatusZ, parseWorktreeList, type WorkSpot,
 } from "../src/shared/dispatch-advisory.js";
 import { createWorktreeProbe, within } from "../src/daemon/worktree-probe.js";
 import { H, W, room, say, uid } from "./room-fixture.js";
+import { ConfigSchema } from "../src/shared/config.js";
 
 const A = W(uid(1)), B = W(uid(2)), C = W(uid(3)), H1 = H("U1");
 
@@ -107,6 +108,39 @@ const spot = (name: string, tree: string, files: string[]): WorkSpot => ({ name,
   assert.equal(await within(new Promise<string>(() => {}), 20), undefined, "超时 = undefined");
   assert.equal(await within(Promise.reject(new Error("x")), 20), undefined);
   assert.equal(await within(Promise.resolve("v"), 20), "v");
+}
+
+// ── 冷唤醒 (rooms.coldWake): 过 TTL 且 ctx ≥ 门槛才提; 门槛 0 = 关 ──
+{
+  const H_ = 3_600_000;
+  // 实录: 空闲 6.6h、TTL 1h、ctx 236518 的成员被 chat_ask 叫醒, 那一轮 cache_creation=236518。
+  const frank = { name: "FrankHill0", held: [], wake: { ctx: 236_518, idleMs: 6.6 * H_, ttlMs: H_ } };
+  assert.equal(COLD_WAKE_CTX, 200_000);
+  const text = dispatchAdvisory([frank], [], COLD_WAKE_CTX)!;
+  assert.match(text, /^\.FrankHill0 缓存冷 \(空闲 6\.6h, TTL 1h\) · ctx 237k, 唤醒要整段重写 ~237k 缓存; 下次派前先掂量: /);
+  assert.match(text, /白板 `spawn` 接着做, 先 `room_read\(\{query\}\)` 搜它留下的记录/, "替代建议 = 白板 spawn + 搜记录");
+  assert.match(text, /`from` 它同样要冷重写/, "fork 冷源不省, 要说清");
+  console.log("示例冷唤醒 advisory: " + text);
+
+  assert.equal(dispatchAdvisory([frank], [], 0), undefined, "门槛 0 = 关");
+  assert.equal(dispatchAdvisory([{ ...frank, wake: { ...frank.wake, idleMs: 30 * 60_000 } }], [], COLD_WAKE_CTX), undefined, "缓存还热 = 不提");
+  assert.equal(dispatchAdvisory([{ ...frank, wake: { ...frank.wake, ctx: 150_000 } }], [], COLD_WAKE_CTX), undefined, "ctx 不到门槛 = 不提");
+  assert.equal(dispatchAdvisory([{ ...frank, wake: undefined }], [], COLD_WAKE_CTX), undefined, "没有 transcript 事实 = 不判冷");
+  assert.equal(isColdWake({ ctx: 200_000, idleMs: H_ + 1, ttlMs: H_ }, 200_000), true, "恰好到门槛算");
+  assert.equal(isColdWake({ ctx: 200_000, idleMs: H_, ttlMs: H_ }, 200_000), false, "恰好 TTL 不算冷 (与 wakeCostOf 同口径: 超过才冷)");
+  assert.match(coldWakeFact({ ...frank, wake: { ...frank.wake, idleMs: 90 * 60_000, ttlMs: 5 * 60_000 } }, COLD_WAKE_CTX)!, /空闲 1\.5h, TTL 5 分钟/);
+
+  // 与手上未交代 / worktree 并列: 冷唤醒排在最前 (最贵的一条先说)。
+  const both = dispatchAdvisory([{ ...frank, held: [{ msg: "abcd1234.1", title: "合并分支" }] }], [], COLD_WAKE_CTX)!;
+  assert.ok(both.indexOf("缓存冷") < both.indexOf("手上还有 1 件"), both);
+}
+
+// ── 配置: rooms.coldWake 缺省 = 200k 门槛 + 只提示 (默认不拦) ──
+{
+  const c = ConfigSchema.parse({});
+  assert.deepEqual(c.rooms.coldWake, { ctxMin: COLD_WAKE_CTX, mode: "advise" });
+  assert.equal(ConfigSchema.parse({ rooms: { coldWake: { mode: "confirm", ctxMin: 0 } } }).rooms.coldWake.mode, "confirm");
+  assert.throws(() => ConfigSchema.parse({ rooms: { coldWake: { mode: "block" } } }), "只认 advise / confirm");
 }
 
 console.log("dispatch-advisory ok");

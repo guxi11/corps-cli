@@ -312,7 +312,8 @@ assert.ok(renderLeadPlaybook().join("\n").includes("派活前先做成本估算"
   const budget: Array<[string, CharterArgs, number]> = [
     ["executor", gold, 3400],
     ["ultra", { ...gold, tier: "ultra" }, 3700],
-    ["host", { ...gold, steward: true }, 6000],
+    // host +100: 「冷的大 ctx 成员叫醒前先核」一句 (z 2027-01-02 要求派活前算冷唤醒成本; 详细事实走 chat_ask 回包 advisory)。
+    ["host", { ...gold, steward: true }, 6100],
     ["lead", { ...gold, lead: true }, 6200],
     ["apprentice", { ...gold, self: { ...gold.self, kind: "apprentice" } }, 6300],
     ["me", { ...gold, self: { ...gold.self, kind: "me" } }, 8000],

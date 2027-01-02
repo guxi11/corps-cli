@@ -100,6 +100,7 @@ flowchart LR
 **你得到**：派出去的活不用守着、不会悬着。
 
 - **开 duty、走人**：成员之间用 `chat_ask` 开 duty、`chat_reply` 交代；对方交代会叫醒发话方，`need` 是反问（补信息或另开一条），`done` / `passed` / `canceled` 才算关了。`after` 可以让一条 duty 等前置的 duty 都 `done` 之后才叫醒对方。
+- **叫醒冷的大上下文成员之前先算账**：被点名的成员缓存已过 TTL（通常 1 小时没动过）且上下文 ≥ 20 万 token 时，唤醒那一轮要把整段上下文重新写进缓存，抵得上好几次白板 spawn。`chat_ask` 的回包 `advisory` 会写明它的 ctx、空闲多久、要重写多少，并建议改成白板 `spawn` 接手、先 `room_read({query})` 搜记录（`from` fork 冷的来源同样要重写，不省）。默认只提示照常派出；`rooms.coldWake.mode: "confirm"` 改成命中就不派（409 `cold-wake`），确认要它就带 `force:true` 重发；`rooms.coldWake.ctxMin` 调门槛，设 0 关闭。
 - **对方正忙就等**：默认等它这一轮结束再投；急事 `interrupt` 先 Esc 打断（只有直属 parent、room 的 host 或人能用，且有回合预算）。投递靠游标记账：没投出去的话留在游标之后，重启 / 交接 / pane 重生之后接着投，不会丢。
 - **一轮结束还欠着**：被唤醒的成员结束时仍没交代，会在轮内被提醒一次（支持 Stop hook 的后端在它要收尾那刻拦住），再不交代守护进程给提问者写一条系统行；pane 真死了（两次扫描确认），它名下的 duty 由守护进程写 `canceled`。
 - **久无动静有两级 overdue 提醒**：一条 duty 超过 60 分钟没有任何活动，daemon 唤醒处理人要它交代；120 分钟再往 room 记一行，room 没绑定 IM 时同步报到相关的群，让人看得见。它不会乱催：处理人**正忙**就这一轮跳过；一条 duty 派生出的子活还开着，催的是子活的处理人而不是你；每催一次只换回 `progress` 就按 60→120→240 分钟退避，连催两次仍只有 progress 就改记一行「球可能不在 .X 手里」，不再打扰。`rooms.overdue.*` 可调，设 0 关闭，从不自动 `canceled`。
