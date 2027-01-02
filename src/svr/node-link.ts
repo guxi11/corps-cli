@@ -1,11 +1,13 @@
-// svr 一侧的节点链路 (热载模块; 协议 docs/design/multi-deploy-cochannel.md 附录 A, 纯规则 shared/node-link.ts):
-//   · `GET /node/link` 升级: 来源闸 (loopback / allowFrom) → 握手头 → 限频 (每 (来源, id) 次数 + 每来源不同 id 数) →
-//     经 daemon socket `GET /node/key` 查钥 (有效回答缓存 5s, unknown-node 负缓存 5 分钟) → 时窗 / nonce / 验签 → 收下;
-//   · 连接内: ping 在这里就答 (保活不打扰 daemon), 其余帧 (含 hello) 原样 `POST /node/frame` 给 daemon, 它回的帧由这里编 seq 发回;
+// svr 一侧的节点链路 (热载模块; 协议 docs/design/multi-deploy-cochannel.md 附录 A 与 §8.10, 纯规则 shared/node-link.ts + shared/link-crypto.ts):
+//   · `GET /node/link` 升级: 来源闸 (本机直连 / allowFrom / public) → 握手头 (非本机直连的 v1 拒 insecure) → 限频 (每 (来源, id) 次数 +
+//     每来源不同 id 数) → 经 daemon socket `GET /node/key` 查钥 (有效回答缓存 5s, unknown-node 负缓存 5 分钟) → 时窗 / nonce / 验签 → 收下;
+//     v2 另取中枢临时钥, 101 回包带 x-corps-hub-kx, 派生两方向会话钥;
+//   · 连接内: v2 每帧是二进制 AEAD (解不开 / 计数器不对 = 4005 bad-box), 拆出的 JSON 帧与 v1 同一条路: ping 在这里就答,
+//     其余帧 (含 hello) 原样 `POST /node/frame` 给 daemon, 它回的帧由这里编 seq (v2 再封) 发回;
+//   · 同节点新连接只在它的 hello 解开、验过之后才取代旧连接 —— 截获重放的握手算不出会话钥, 挤不掉真节点;
 //   · 每 15s (及每次变化) 把在线链路的快照 `POST /node/links` 报给 daemon —— daemon 重启后表自己长回来, 回包里点名已撤销的就地 4001 断开;
-//   · `POST /node/redeem` (节点 `corps attach` 时) 原样转给 daemon, 带真实客户端地址头 (daemon 按它限流); 兑换成功清掉该 id 的负缓存。
-//
-// ⚠ 明文 WS: 缺省只收 loopback 来源; 跨机只放 svr.nodeLink.allowFrom 里的 tailnet 地址 (加密靠 WireGuard, 附录 A.5)。
+//   · `GET /node/hubkey` 回中枢公钥与指纹; `POST /node/redeem` (节点 `corps attach` 时): sealed (v2) 拆封后转给 daemon、封回包,
+//     明文只收本机直连; 都带真实客户端地址头 (daemon 按它限流), 兑换成功清掉该 id 的负缓存。
 //
 // 跨热载的状态全在 state.bag (连接表 / nonce 表 / 查钥缓存 / 握手计数 / 定时器): 已建立的连接持有接受它那一代的闭包,
 // 新一代只接新连接; 表是共享的, 所以「同节点重连取代旧连接」跨代也成立。
@@ -15,10 +17,11 @@ import type { Duplex } from "node:stream";
 import type { Logger } from "pino";
 import { WebSocketServer, type WebSocket } from "ws";
 import { WEB_CLIENT_SUFFIX, header } from "../shared/brand-ids.js";
+import { LINK_V2, ephemeral, frameBox, hubSessionKeys, openRedeem, type FrameBox, type HubKey } from "../shared/link-crypto.js";
 import { DAEMON_TOKEN_HEADER, readDaemonToken } from "../shared/daemon-token.js";
 import { frameTimeoutMs } from "../shared/node-replica.js";
 import {
-  CLOSE, HANDSHAKES_PER_MIN, LINK_PATH, MAX_FRAME, NODE_IDS_PER_MIN, NONCE_TTL_MS, PING_SEC, judgeHandshake, noteNodeId, parseFrame,
+  CLOSE, HANDSHAKES_PER_MIN, LINK_PATH, MAX_FRAME, NODE_IDS_PER_MIN, NONCE_TTL_MS, PING_SEC, headerName, judgeHandshake, localDirect, noteNodeId, parseFrame,
   parseHandshake, rejectResponse, remoteAllowed, seqCounter, unknownCached, viaProxy, type Frame, type KeyAnswer, type RejectCode,
 } from "../shared/node-link.js";
 
@@ -31,16 +34,18 @@ export interface NodeLinkDeps {
   /** 跨热载的状态袋 (SvrState.bag)。 */
   bag: Map<string, unknown>;
   daemonSock: string;
-  /** 现读: 是否接受任意来源 (svr.nodeLink.allowRemote, 等价 allowFrom 全开且放行经反代的)。 */
-  allowRemote: () => boolean;
-  /** 现读: 放行的来源网段 (svr.nodeLink.allowFrom, CIDR)。缺省 [] = 只收本机。 */
+  /** 现读: 是否对任意来源开放 (svr.nodeLink.public; 旧名 allowRemote)。 */
+  isPublic: () => boolean;
+  /** 现读: 来源网段 (svr.nodeLink.allowFrom, CIDR)。public 关 = 额外放行的网段; public 开 = 非本机来源还要命中它 (空 = 不加固)。 */
   allowFrom?: () => readonly string[];
+  /** 中枢静态 X25519 钥 (<daemon stateDir>/hub-link-key); 读不到 = undefined (v2 握手回 hub-down, /node/hubkey 503)。 */
+  hubKey?: () => HubKey | undefined;
   /** 现读 daemon 口令 (/node/* 是 guarded 路由)。缺省读 <home>/daemon-token。 */
   daemonToken?: () => string;
   now?: () => number;
 }
 
-interface LinkConn { ws: WebSocket; nodeId: string; connId: string; remote: string; since: number; lastSeen: number; label?: string }
+interface LinkConn { ws: WebSocket; nodeId: string; connId: string; remote: string; since: number; lastSeen: number; label?: string; v: 1 | 2 }
 
 const KEY_TTL_MS = 5_000;
 const HELLO_TIMEOUT_MS = 10_000;
@@ -72,9 +77,14 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
   };
   const idsBySrc = slot(deps.bag, "nodeIdsBySrc", () => new Map<string, Map<string, number>>()); // 来源 → {nodeId → 最近一次}
   const allowFrom = deps.allowFrom ?? (() => []);
-  const gateOpen = (remote: string | undefined, proxied: boolean): boolean => remoteAllowed(remote, allowFrom(), deps.allowRemote(), proxied);
-  const REFUSED = "明文链路只收本机直连与 svr.nodeLink.allowFrom 网段 (按节点设备 tailnet IP 写 /32); 经反代转来的不看 allowFrom";
+  const gateOpen = (remote: string | undefined, proxied: boolean): boolean => remoteAllowed(remote, allowFrom(), deps.isPublic(), proxied);
+  const REFUSED = "来源不在闸内: svr.nodeLink.public 关着时只收本机直连与 allowFrom 网段; public 开着且 allowFrom 非空时非本机来源要命中它 (经反代时写反代地址)";
+  const INSECURE = "非本机直连必须走加密链路 (v2): 升级节点上的 corps 再连 / 再 attach";
+  const hubKey = deps.hubKey ?? (() => undefined);
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME });
+  // v2 的 101 回包带中枢临时公钥: handleUpgrade 前按请求记下, ws 写 101 头时 (headers 事件) 取出。
+  const hubKx = new WeakMap<IncomingMessage, string>();
+  wss.on("headers", (headers, req) => { const kx = hubKx.get(req); if (kx) headers.push(`${headerName("hubKx")}: ${kx}`); });
 
   /** 打 daemon 控制 socket (带口令; 有 peer 时带真实客户端地址头)。连不上 = undefined。 */
   const daemon = (method: string, path: string, body?: unknown, peer?: string, timeoutMs = 5_000): Promise<DaemonReply> =>
@@ -164,15 +174,26 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
   deps.bag.set("nodeSnapshotTimer", timer);
 
   // ── 连接 ──
-  const onConn = (ws: WebSocket, nodeId: string, remote: string, label: string): void => {
-    const conn: LinkConn = { ws, nodeId, connId: randomBytes(4).toString("hex"), remote, since: now(), lastSeen: now(), label };
-    const old = links.get(nodeId);
-    links.set(nodeId, conn);
-    if (old) { log.info({ nodeId, old: old.connId, conn: conn.connId }, "node link: superseded by a new connection"); old.ws.close(CLOSE.superseded, "superseded"); }
-    log.info({ nodeId, label, remote, conn: conn.connId }, "node link: connected");
+  const onConn = (ws: WebSocket, nodeId: string, remote: string, label: string, box?: FrameBox): void => {
+    const conn: LinkConn = { ws, nodeId, connId: randomBytes(4).toString("hex"), remote, since: now(), lastSeen: now(), label, v: box ? 2 : 1 };
+    /** 首帧 hello 解开、验过才进连接表并取代同节点的旧连接 (之前它什么也做不了: 非 hello 帧一律 4002)。 */
+    let claimed = false;
+    const claim = (): void => {
+      if (claimed) return;
+      claimed = true;
+      const old = links.get(nodeId);
+      links.set(nodeId, conn);
+      if (old && old !== conn) { log.info({ nodeId, old: old.connId, conn: conn.connId }, "node link: superseded by a new connection"); old.ws.close(CLOSE.superseded, "superseded"); }
+    };
+    log.info({ nodeId, label, remote, conn: conn.connId, v: conn.v }, "node link: connected");
     const nextSeq = seqCounter();
-    const send = (f: Record<string, unknown>): void => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ v: 1, ...f, seq: nextSeq() })); };
+    const send = (f: Record<string, unknown>): void => {
+      if (ws.readyState !== ws.OPEN) return;
+      const text = JSON.stringify({ v: 1, ...f, seq: nextSeq() });
+      if (box) ws.send(box.seal(text), { binary: true }); else ws.send(text);
+    };
     const fatal = (reason: string): void => { send({ type: "error", code: "protocol", reason, retry: true }); ws.close(CLOSE.protocol, reason.slice(0, 120)); };
+    const badBox = (reason: string): void => { log.warn({ nodeId, conn: conn.connId, reason }, "node link: bad box"); ws.close(CLOSE.badBox, "bad-box"); };
     let hello = false;
     const helloTimer = setTimeout(() => { if (!hello) fatal("10s 内没有收到 hello"); }, HELLO_TIMEOUT_MS);
     const beat = setInterval(() => { if (now() - conn.lastSeen > 3 * PING_SEC * 1000) ws.close(CLOSE.heartbeat, "heartbeat timeout"); }, 5_000);
@@ -196,15 +217,26 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
     };
 
     ws.on("message", (data, isBinary) => {
+      let text: string;
+      if (box) {
+        // 没解开之前不刷 lastSeen: 乱发的字节保不了活。
+        if (!isBinary) { fatal("v2 连接上只收二进制密文帧"); return; }
+        const o = box.open(Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data));
+        if (!o.ok) { badBox(o.reason); return; }
+        text = o.text;
+      } else {
+        if (isBinary) { fatal("二进制帧不受理"); return; }
+        text = data.toString();
+      }
       conn.lastSeen = now();
-      if (isBinary) { fatal("二进制帧不受理"); return; }
-      const p = parseFrame(data.toString());
+      const p = parseFrame(text);
       if (!p.ok) { fatal(p.reason); return; }
       const f = p.frame;
       if (!hello && f.type !== "hello") { fatal("第一帧必须是 hello"); return; }
       if (f.type === "hello") {
         const id = (f.node as { nodeId?: unknown } | undefined)?.nodeId;
         if (id !== nodeId) { fatal("hello.node.nodeId 与握手头不符"); return; }
+        claim();
       }
       if (f.type === "ping") { send({ type: "ack", re: f.seq, t: f.t }); return; }
       void forward(f);
@@ -229,42 +261,74 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
       const ctx: Record<string, unknown> = { remote };
       const get = headerOf(req);
       // 带转发头 = 经过了反代, socket 上的 loopback 不是真来源 (同机明文反代会把所有来源变成 127.0.0.1): 按非本机算。
-      if (!gateOpen(remote, viaProxy(get))) { reject(socket, "remote-refused", REFUSED, ctx); return; }
+      const proxied = viaProxy(get);
+      if (!gateOpen(remote, proxied)) { reject(socket, "remote-refused", REFUSED, ctx); return; }
       const h = parseHandshake(get);
       if (!h.ok) { reject(socket, h.code, h.reason, ctx); return; }
       ctx.nodeId = h.value.nodeId;
+      if (h.value.version !== LINK_V2 && !localDirect(remote, proxied)) { reject(socket, "insecure", INSECURE, ctx); return; }
       const t = now();
       if (tooMany(remote ?? "", h.value.nodeId, t)) { reject(socket, "rate-limited", `握手过频 (每分钟 > ${HANDSHAKES_PER_MIN} 次)`, ctx); return; }
       if (tooManyIds(remote ?? "", h.value.nodeId, t)) { reject(socket, "rate-limited", `同一来源每分钟握手的不同 nodeId > ${NODE_IDS_PER_MIN} 个`, ctx); return; }
       const key = await keyOf(h.value.nodeId);
       sweepNonces(t);
-      const v = judgeHandshake(h.value, key, t, (n) => nonces.has(n));
+      const hk = h.value.version === LINK_V2 ? hubKey() : undefined;
+      const v = judgeHandshake(h.value, key, t, (n) => nonces.has(n), hk?.fp);
       if (!v.ok) { reject(socket, v.code, v.reason, ctx, v.hubTime === undefined ? {} : { hubTime: v.hubTime }); return; }
       nonces.set(h.value.nonce, t + NONCE_TTL_MS);
-      wss.handleUpgrade(req, socket, head, (ws) => onConn(ws, h.value.nodeId, remote ?? "", key.ok ? key.label : ""));
+      let box: FrameBox | undefined;
+      if (hk) {
+        const eph = ephemeral();
+        const keys = hubSessionKeys(hk.privateKey, eph.privateKey, h.value.kx ?? "", v.canonical);
+        if (!keys) { reject(socket, "bad-request", `${headerName("kx")} 不是可用的 X25519 公钥`, ctx); return; }
+        box = frameBox(keys, "hub");
+        hubKx.set(req, eph.pub);
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => onConn(ws, h.value.nodeId, remote ?? "", key.ok ? key.label : "", box));
     })().catch((e: unknown) => { log.error({ err: (e as Error).message }, "node link: upgrade failed"); socket.destroy(); });
   };
 
-  /** `POST /node/redeem`: 来源闸后原样转给 daemon (带真实客户端地址, daemon 按它限流); 成功 = 该 id 已登记, 清负缓存。 */
+  const out = (res: ServerResponse, status: number, body: unknown): void => {
+    res.statusCode = status;
+    res.setHeader("content-type", "application/json");
+    res.setHeader("cache-control", "no-store");
+    res.end(JSON.stringify(body));
+  };
+
+  /** `GET /node/hubkey`: 过来源闸, 回中枢静态公钥与指纹 (节点核 attach 码里的指纹 / TOFU 钉住)。 */
+  const hubkey = (req: IncomingMessage, res: ServerResponse): void => {
+    if (!gateOpen(req.socket?.remoteAddress, viaProxy(headerOf(req)))) { out(res, 403, { ok: false, code: "remote-refused", reason: REFUSED }); return; }
+    const hk = hubKey();
+    if (!hk) { out(res, 503, { ok: false, code: "hub-down", reason: "中枢钥读不到 (hub-link-key)" }); return; }
+    out(res, 200, { ok: true, v: LINK_V2, pub: hk.pub, fp: hk.fp });
+  };
+
+  /** `POST /node/redeem`: 来源闸后转给 daemon (带真实客户端地址, daemon 按它限流); 成功 = 该 id 已登记, 清负缓存。
+   *  sealed (`{v:2, kx, box}`) = 拆封转 daemon (daemon 路由不变), 回包整个封回去; 明文只收本机直连 (别处 426 insecure)。 */
   const redeem = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const out = (status: number, body: unknown): void => {
-      res.statusCode = status;
-      res.setHeader("content-type", "application/json");
-      res.setHeader("cache-control", "no-store");
-      res.end(JSON.stringify(body));
-    };
     const remote = req.socket?.remoteAddress;
     const proxied = viaProxy(headerOf(req)); // 同 upgrade: 经反代的不算本机
-    if (!gateOpen(remote, proxied)) { out(403, { ok: false, code: "remote-refused", reason: REFUSED }); return; }
+    if (!gateOpen(remote, proxied)) { out(res, 403, { ok: false, code: "remote-refused", reason: REFUSED }); return; }
     const chunks: Buffer[] = [];
     let n = 0;
-    for await (const c of req) { n += (c as Buffer).length; if (n > MAX_REDEEM_BODY) { out(413, { ok: false, reason: "请求体过大" }); return; } chunks.push(c as Buffer); }
+    for await (const c of req) { n += (c as Buffer).length; if (n > MAX_REDEEM_BODY) { out(res, 413, { ok: false, reason: "请求体过大" }); return; } chunks.push(c as Buffer); }
     let body: unknown;
-    try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { out(400, { ok: false, code: "bad-request", reason: "不是 JSON" }); return; }
+    try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { out(res, 400, { ok: false, code: "bad-request", reason: "不是 JSON" }); return; }
+    const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+    let reply = (status: number, v: Record<string, unknown>): void => out(res, status, v);
+    if (b.v === LINK_V2) {
+      const hk = hubKey();
+      if (!hk) { out(res, 503, { ok: false, code: "hub-down", reason: "中枢钥读不到 (hub-link-key)" }); return; }
+      const o = openRedeem(hk, b);
+      // 拆不开 = 节点用的不是这把中枢钥 (或中途被改): 明文回, 反正对方也解不开封的。
+      if (!o) { out(res, 400, { ok: false, code: "bad-box", reason: "sealed redeem 拆不开 (中枢钥对不上或被篡改)" }); return; }
+      body = { code: o.plain.code, pubkey: o.plain.pubkey, label: o.plain.label };
+      reply = (status, v) => out(res, status, { v: LINK_V2, box: o.sealReply(v) });
+    } else if (!localDirect(remote, proxied)) { out(res, 426, { ok: false, code: "insecure", reason: INSECURE }); return; }
     const r = await daemon("POST", "/node/redeem", body, remote || "unknown", 10_000);
-    if (!r) { out(503, { ok: false, code: "hub-down", reason: "svr 连不上中枢 daemon" }); return; }
+    if (!r) { reply(503, { ok: false, code: "hub-down", reason: "svr 连不上中枢 daemon" }); return; }
     if (r.status === 200 && typeof r.body.nodeId === "string") { unknown.delete(r.body.nodeId); sweepUnknown(now()); redeemed.set(r.body.nodeId, now()); }
-    out(r.status, r.body);
+    reply(r.status, r.body);
   };
 
   /** 关机: 每条链路发 1012 (节点退避重连)。 */
@@ -273,5 +337,5 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
     for (const c of links.values()) { try { c.ws.close(CLOSE.restart, "svr restart"); } catch { /* ignore */ } }
   };
 
-  return { upgrade, redeem, shutdown, links: () => [...links.values()] };
+  return { upgrade, redeem, hubkey, shutdown, links: () => [...links.values()] };
 };

@@ -3,15 +3,18 @@
 // 拒连码 / 关闭码决定要不要重连 (REJECT[code].retry / reconnectAfterClose): 撤销、未登记、签名错、版本不对、来源被拒都停下等人处理,
 // 原因写进 `/status` 的 nodeLink.lastError。链接配置每 5s 看一眼 mtime: `corps attach` 写了新的就换着连, 删了就断开。
 //
-// ⚠ 明文 WS (ws://): 只适合同机 / 受信网络验证, 跨机前必须加 TLS (§8.7-1)。
+// 加密 (§8.10-2): node-link.json 钉了中枢钥 (hubKey) 就走 v2 (握手派生会话钥, 逐帧 AEAD), 只认那把钥; 没钉的老接入第一次连时 TOFU
+// 取 /node/hubkey 钉住 (/status 标 hubKeyPinned: "tofu"); 只有本机中枢且它没有 /node/hubkey (老版本) 才退回明文 v1。
 import { randomBytes } from "node:crypto";
 import type { Logger } from "pino";
 import WebSocket from "ws";
 import type { Config } from "../shared/config.js";
+import { headerFrom } from "../shared/brand-ids.js";
+import { canonicalV2, ephemeral, frameBox, hubFpOf, isRawKey, nodeSessionKeys, type FrameBox } from "../shared/link-crypto.js";
 import {
-  CLOSE, CLOSE_TOO_BIG, MAX_FRAME, closeErrorCode, closeErrorReason, PING_SEC, REJECT, backoffMs, handshakeHeaders, headerName, isRejectCode, linkUrlOf, parseFrame, pubkeyOfPrivate, reconnectAfterClose, seqCounter,
+  CLOSE, CLOSE_TOO_BIG, H, MAX_FRAME, closeErrorCode, closeErrorReason, PING_SEC, REJECT, backoffMs, handshakeHeaders, headerName, isLoopbackUrl, isRejectCode, linkUrlOf, parseFrame, pubkeyOfPrivate, reconnectAfterClose, seqCounter,
 } from "../shared/node-link.js";
-import { forgetNodeLink, readNodeKey, readNodeLink, type NodeLinkConf } from "../shared/node-local.js";
+import { forgetNodeLink, readNodeKey, readNodeLink, writeNodeLink, type HubKeyPin, type NodeLinkConf } from "../shared/node-local.js";
 import { nodeIdOf } from "../shared/node-registry.js";
 import { readNodeSeats } from "./node-seat.js";
 
@@ -20,6 +23,10 @@ export interface LinkError { code: string; reason: string; at: number }
 export interface LinkStatus {
   state: LinkState;
   url?: string; nodeId?: string; hubId?: string; owner?: string; label?: string;
+  /** 链路版本: 2 = 加密, 1 = 明文 (只给本机老中枢)。 */
+  linkV?: 1 | 2;
+  /** 中枢钥怎么钉上的 (node-link.json 的 hubKeyPin); 没钉 = 缺。 */
+  hubKeyPinned?: HubKeyPin;
   /** 进入当前 state 的时刻 (up = 连通起点)。 */
   since: number;
   lastError?: LinkError;
@@ -40,7 +47,30 @@ export interface NodeLinkClientDeps {
   helloExtra?: (hubId: string) => Record<string, unknown> | undefined;
   /** hello 的 ack 收到之后 (链路已 up): 节点据 ack.seatable 就地改名。抛错不影响连通。 */
   onHelloAck?: (ack: Record<string, unknown>) => void;
+  /** 问中枢公钥 (GET /node/hubkey); 测试注入。缺省 fetchHubKey。 */
+  fetchHubKey?: (base: string) => Promise<HubKeyFetch>;
 }
+
+export type HubKeyFetch =
+  | { ok: true; pub: string; fp: string }
+  | { ok: false; code: string; reason: string; retry: boolean };
+
+/** `GET <base>/node/hubkey` → 中枢静态公钥 (指纹按公钥现算核对, 不信回包里的 fp)。404 = no-endpoint (老中枢)。 */
+export const fetchHubKey = async (base: string, timeoutMs = 8_000): Promise<HubKeyFetch> => {
+  let res: Response;
+  try { res = await fetch(new URL("/node/hubkey", base), { signal: AbortSignal.timeout(timeoutMs) }); }
+  catch (e) { return { ok: false, code: "network", reason: `取中枢钥失败: ${(e as Error).message}`, retry: true }; }
+  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (res.status === 404) return { ok: false, code: "no-endpoint", reason: "中枢没有 /node/hubkey", retry: false };
+  if (res.status !== 200) {
+    const code = typeof body.code === "string" ? body.code : `http-${res.status}`;
+    return { ok: false, code, reason: String(body.reason ?? `取中枢钥 http ${res.status}`), retry: isRejectCode(code) ? REJECT[code].retry : res.status >= 500 };
+  }
+  if (!isRawKey(body.pub)) return { ok: false, code: "bad-hubkey", reason: "中枢回的公钥不合形", retry: true };
+  const fp = hubFpOf(body.pub);
+  if (body.fp !== undefined && body.fp !== fp) return { ok: false, code: "bad-hubkey", reason: "中枢回的指纹与公钥对不上", retry: true };
+  return { ok: true, pub: body.pub, fp };
+};
 
 const ACK_TIMEOUT_MS = 30_000;
 /** hello 的 seats: 节点认为已在这个中枢入座的 uid (node-seats.json)。 */
@@ -51,6 +81,7 @@ const HANDSHAKE_TIMEOUT_MS = 10_000;
 export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
   const now = deps.now ?? Date.now;
   const log = deps.log;
+  const hubKeyFetch = deps.fetchHubKey ?? ((base: string) => fetchHubKey(base));
   const stateDir = (): string => deps.cfg().daemon.stateDir;
   const seatUids = (hubId: string): string[] => seatUidsOf(stateDir(), hubId);
   const helloExtra = (hubId: string): Record<string, unknown> => {
@@ -113,23 +144,74 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
       set({ state: "stopped" });
       return;
     }
-    const url = linkUrlOf(conf.url);
     set({ state: "connecting", nextRetryAt: undefined });
+    if (conf.hubKey) { dial(conf, key, conf.hubKey); return; }
+    // 没钉中枢钥 (本版之前 attach 的): 先问 /node/hubkey 钉住 (TOFU); 只有本机中枢且它是老版本 (没有这个端点) 才退回明文 v1。
+    const c = conf;
+    void hubKeyFetch(c.url).then((r) => {
+      if (stopped || conf !== c) return; // 等的时候配置换了 / 停了: 新一轮自己会来
+      if (r.ok) { dial(pinTofu(c, r.pub), key, r.pub); return; }
+      if (r.code === "no-endpoint" && isLoopbackUrl(c.url)) { dial(c, key, undefined); return; }
+      if (r.code === "no-endpoint") { fail("hub-too-old", `中枢 ${c.url} 没有 /node/hubkey (老版本): 非本机中枢只走加密链路, 请中枢先升级 corps`); after(false); return; }
+      fail(r.code, r.reason);
+      after(r.retry);
+    });
+  };
+
+  /** TOFU: 把中枢此刻给的公钥钉进 node-link.json (hubKeyPin: tofu), 并把 mtime 记成已看过 —— 自己写的不算「配置变了」。 */
+  const pinTofu = (c: NodeLinkConf, hubPub: string): NodeLinkConf => {
+    const next: NodeLinkConf = { ...c, hubKey: hubPub, hubKeyPin: "tofu" };
+    try {
+      writeNodeLink(stateDir(), next);
+      confMtime = readNodeLink(stateDir())?.mtimeMs ?? confMtime;
+    } catch (e) { log.warn({ err: (e as Error).message }, "node link: 钉中枢钥写不进 node-link.json (本次连接照样用它)"); }
+    conf = next;
+    set({ hubKeyPinned: "tofu" });
+    log.warn({ url: c.url, hubFp: hubFpOf(hubPub) }, "node link: 没钉中枢钥的老接入 —— 按第一次见到的中枢钥钉住 (TOFU); 之后只认这把");
+    return next;
+  };
+
+  /** 外拨一次。hubPub = 钉住的中枢静态公钥 → v2 (签 v2 规范串, 101 取中枢临时钥, 逐帧 AEAD); undefined = 明文 v1 (只给本机老中枢)。 */
+  const dial = (c: NodeLinkConf, key: string, hubPub: string | undefined): void => {
+    const url = linkUrlOf(c.url);
+    const eph = hubPub ? ephemeral() : undefined;
+    const fields = { nodeId: c.nodeId, hubId: c.hubId, ts: now(), nonce: randomBytes(16).toString("base64url") };
+    const v2 = hubPub && eph ? { kx: eph.pub, hubFp: hubFpOf(hubPub) } : undefined;
     let headers: Record<string, string>;
-    try { headers = handshakeHeaders(key, { nodeId: conf.nodeId, hubId: conf.hubId, ts: now(), nonce: randomBytes(16).toString("base64url") }); }
+    try { headers = handshakeHeaders(key, fields, v2); }
     catch (e) { fail("bad-request", (e as Error).message); after(false); return; }
+    set({ linkV: v2 ? 2 : 1 });
     const w = new WebSocket(url, { headers, handshakeTimeout: HANDSHAKE_TIMEOUT_MS, maxPayload: MAX_FRAME });
     // 本端收到超过 maxPayload 的帧: ws 先报 error (WS_ERR_UNSUPPORTED_MESSAGE_LENGTH) 再关, close 码是对端回的 (常是 1006) —— 记下来按 1009 报。
     let tooBig = false;
     ws = w;
+    /** v2 的帧封 / 拆 (101 回包里的中枢临时钥到了才有)。 */
+    let box: FrameBox | undefined;
     const nextSeq = seqCounter();
     const send = (f: Record<string, unknown>, onReply?: (r: Record<string, unknown>) => void, onFail?: (reason: string) => void): number => {
       const seq = nextSeq();
       if (onReply) waiting.set(seq, { until: now() + ACK_TIMEOUT_MS, done: onReply, ...(onFail ? { fail: onFail } : {}) });
-      w.send(JSON.stringify({ v: 1, ...f, seq }));
+      const text = JSON.stringify({ v: 1, ...f, seq });
+      w.send(box ? box.seal(text) : text);
       return seq;
     };
     activeSend = send;
+    /** 本端判链路坏了 (密文解不开 / v2 上来了文本帧 / 101 没给可用的中枢临时钥): 记原因、以 code 关掉、退避重连。 */
+    const abort = (code: number, errCode: string, reason: string): void => {
+      if (ws !== w) return;
+      fail(errCode, reason);
+      drop(code, errCode);
+      schedule();
+    };
+
+    if (v2 && eph && hubPub) {
+      const canonical = canonicalV2({ ...fields, ...v2 });
+      w.on("upgrade", (res) => {
+        const kx = headerFrom((n) => { const h = res.headers[n]; return Array.isArray(h) ? h[0] : h; }, H.hubKx) ?? "";
+        const keys = canonical ? nodeSessionKeys(eph.privateKey, hubPub, kx, canonical) : undefined;
+        if (keys) box = frameBox(keys, "node");
+      });
+    }
 
     // 升级前就被拒: 读 x-corps-link-reject 头 / JSON body 里的码。
     w.on("unexpected-response", (_req, res) => {
@@ -142,15 +224,18 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
         const code = (Array.isArray(h) ? h[0] : h) ?? (typeof body.code === "string" ? body.code : `http-${res.statusCode}`);
         fail(code, typeof body.reason === "string" ? body.reason : `http ${res.statusCode}`);
         after(isRejectCode(code) ? REJECT[code].retry : true);
+        // v2 签名带钉住的中枢指纹: bad-sig 多半是中枢换了钥 —— 问一下 /node/hubkey, 对不上就明说 hub-key-changed (已停下, 要重新 attach)。
+        if (code === "bad-sig" && hubPub) void diagnoseHubKey(c, hubPub);
       });
       res.on("error", () => { fail(`http-${res.statusCode}`, "读拒连回包失败"); after(true); });
     });
     w.on("open", () => {
+      if (v2 && !box) { abort(CLOSE.badBox, "bad-box", `中枢 101 没带可用的 ${headerName("hubKx")} (不是本版中枢, 或被中间人改过)`); return; }
       set({ state: "handshaking" });
-      send({ type: "hello", node: { nodeId: conf!.nodeId, label: conf!.label, corps: deps.version }, seats: seatUids(conf!.hubId), cursors: deps.helloCursors?.(conf!.hubId) ?? {}, ...helloExtra(conf!.hubId) }, (ack) => {
+      send({ type: "hello", node: { nodeId: c.nodeId, label: c.label, corps: deps.version }, seats: seatUids(c.hubId), cursors: deps.helloCursors?.(c.hubId) ?? {}, ...helloExtra(c.hubId) }, (ack) => {
         if (ack.type !== "ack") { fail(String(ack.code ?? "hello-refused"), String(ack.reason ?? "hello 没被接受")); return; }
-        set({ state: "up", attempts: 0, hubId: typeof ack.hubId === "string" ? ack.hubId : conf!.hubId, owner: typeof ack.owner === "string" ? ack.owner : conf!.owner });
-        log.info({ url, nodeId: conf!.nodeId, hubId: status.hubId }, "node link: 已连通");
+        set({ state: "up", attempts: 0, hubId: typeof ack.hubId === "string" ? ack.hubId : c.hubId, owner: typeof ack.owner === "string" ? ack.owner : c.owner });
+        log.info({ url, nodeId: c.nodeId, hubId: status.hubId, v: v2 ? 2 : 1 }, "node link: 已连通");
         try { deps.onHelloAck?.(ack); } catch (e) { log.warn({ err: (e as Error).message }, "node link: 处理 hello ack 失败"); }
         const pingSec = Number((ack.limits as { pingSec?: unknown } | undefined)?.pingSec) || PING_SEC;
         pingTimer = setInterval(() => {
@@ -162,8 +247,17 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
       });
     });
     w.on("message", (data, isBinary) => {
-      if (isBinary) return;
-      const p = parseFrame(data.toString());
+      let text: string;
+      if (box) {
+        if (!isBinary) { abort(CLOSE.protocol, "protocol", "v2 链路上收到明文文本帧"); return; }
+        const o = box.open(Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data));
+        if (!o.ok) { abort(CLOSE.badBox, "bad-box", `中枢来的密文帧拆不开: ${o.reason}`); return; }
+        text = o.text;
+      } else {
+        if (isBinary) return;
+        text = data.toString();
+      }
+      const p = parseFrame(text);
       if (!p.ok) { log.warn({ reason: p.reason }, "node link: 中枢发来坏帧"); return; }
       const f = p.frame;
       if (f.re !== undefined) {
@@ -187,6 +281,14 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     });
   };
 
+  /** v2 握手 bad-sig 之后: 中枢现在给的公钥与钉住的不同 = hub-key-changed (停着, 要重新 attach)。问不到就留 bad-sig。 */
+  const diagnoseHubKey = async (c: NodeLinkConf, pinned: string): Promise<void> => {
+    const r = await hubKeyFetch(c.url);
+    if (conf !== c || !r.ok || r.pub === pinned) return;
+    fail("hub-key-changed", `中枢钥变了 (钉住 ${hubFpOf(pinned)}, 中枢现在是 ${r.fp}): 可能是中间人, 也可能中枢重建了钥 —— 向中枢主人核实后重新 /attach`);
+    set({ state: "stopped", nextRetryAt: undefined });
+  };
+
   /** 链接配置变了就重来 (attach 写了新的 / detach 删了)。 */
   const poll = (): void => {
     if (stopped) return;
@@ -197,7 +299,7 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     drop(CLOSE.goingAway, "link config changed");
     conf = r?.conf;
     if (!conf) { status = { state: "off", since: now(), attempts: 0 }; return; }
-    status = { state: "connecting", since: now(), attempts: 0, url: conf.url, nodeId: conf.nodeId, hubId: conf.hubId, owner: conf.owner, label: conf.label };
+    status = { state: "connecting", since: now(), attempts: 0, url: conf.url, nodeId: conf.nodeId, hubId: conf.hubId, owner: conf.owner, label: conf.label, ...(conf.hubKeyPin ? { hubKeyPinned: conf.hubKeyPin } : {}) };
     log.info({ url: conf.url, nodeId: conf.nodeId }, "node link: 读到链接配置, 外拨");
     connect();
   };

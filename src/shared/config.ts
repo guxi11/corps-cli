@@ -418,11 +418,12 @@ const Svr = z.object({
   tokenFile: knob(z.string().default(() => homeRef("svr-token")).describe("svr 口令文件"), { gate: "hidden" }),
   token: knob(z.string().default("").describe("svr 口令"), { gate: "hidden" }),
   logLevel: z.enum(LOG_LEVELS).default("info").describe("svr 日志级别"),
-  // 节点链路 (阶段 2 远端入座, docs/design/multi-deploy-cochannel.md 附录 A)。热: svr 的热载模块每次握手现读。
+  // 节点链路 (阶段 2 远端入座, docs/design/multi-deploy-cochannel.md 附录 A / §8.10)。热: svr 的热载模块现读 (5s 缓存)。
+  // 安全靠应用层加密 (v2: 握手派生会话钥 + 逐帧 AEAD + attach 码带中枢指纹), 不靠来源; 非本机直连一律要 v2。
   nodeLink: z.object({
-    // v1 是明文 WS, 加密交给承载网 (tailnet / WireGuard, 附录 A.5): 白名单只写加密网络里的节点地址, 不写整段 100.64.0.0/10。
-    allowFrom: knob(z.array(z.string()).default([]).describe("svr 额外接受这些来源网段 (CIDR, IPv4/IPv6; 裸地址 = 单机) 的节点链路升级与 /node/redeem; 缺省 [] = 只收本机 (loopback)。按节点设备 tailnet IP 写 /32; 链路是明文 WS, 只放 WireGuard 等加密网络里的地址。带转发头 (经反代) 的请求不看这里; 坏条目忽略, svr 打一次 warn"), { gate: "card" }),
-    allowRemote: knob(z.boolean().default(false).describe("svr 接受任意来源 (含经反代转来的) 的节点链路升级与 /node/redeem, 等价 allowFrom 全开; 缺省 false。链路是明文 WS, 打开即运营者自担窃听 / 篡改风险, 优先用 allowFrom"), { gate: "card" }),
+    public: knob(z.boolean().default(false).describe("svr 对任意来源 (含经反代转来的) 开放节点链路升级、/node/redeem 与 /node/hubkey; 缺省 false = 只收本机直连与 allowFrom。非本机直连的一律要加密链路 v2 (明文 v1 / 明文 redeem 拒 insecure), 安全靠应用层加密, 不靠来源"), { gate: "card" }),
+    allowFrom: knob(z.array(z.string()).default([]).describe("来源网段 (CIDR, IPv4/IPv6; 裸地址 = 单机)。public 关: svr 额外接受这些来源的节点链路 (带转发头的不看这里); public 开: 非空 = 加固, 非本机直连的来源还要命中它 (按 socket 对端地址, 经反代时写反代地址)。缺省 []; 坏条目忽略, svr 打一次 warn"), { gate: "card" }),
+    allowRemote: knob(z.boolean().default(false).describe("deprecated: public 的旧名, true 等同 public: true"), { gate: "card" }),
   }).default({}).describe("节点链路 (中枢 svr 承接节点外拨的 WS)"),
 });
 

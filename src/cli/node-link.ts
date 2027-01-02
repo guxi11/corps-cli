@@ -1,15 +1,19 @@
 #!/usr/bin/env node
 // 节点侧接入 (阶段 2 远端入座):
-//   corps attach <中枢 svr URL> <入网码> [--label x] — 生成 / 复用 <stateDir>/node-key, 调中枢 svr 的 POST /node/redeem,
-//                                                       把 {url,nodeId,hubId,owner,label} 写进 <stateDir>/node-link.json, 再叫本机 daemon 立即外拨。
+//   corps attach <中枢 svr URL> <入网码>.<hubFp> [--label x] — 生成 / 复用 <stateDir>/node-key; GET /node/hubkey 核中枢钥指纹
+//       (与码里的不符 = 停, 不发码), 再 sealed POST /node/redeem (码与节点公钥封给中枢钥, 回包也封); 把 {url,nodeId,hubId,owner,label,hubKey}
+//       写进 <stateDir>/node-link.json, 再叫本机 daemon 立即外拨 (v2 加密链路)。码不带指纹: 本机中枢照常; 别处 TOFU 并醒目 warn;
+//       本机老中枢 (没有 /node/hubkey) 才走明文 redeem。
 //   corps seat <成员> <中枢 room> — 经本机 daemon 与链路请中枢把这个本地自由成员请进 room; 中枢撞名定 -N, 本地照改。
 //   corps detach — 经本机 daemon 先在链路上通知中枢 (中枢据此撤销本节点), 再删本地链接与钥匙; daemon 不在就只删本地。
-// ⚠ 明文: v1 链路是 http / ws 明文, 只适合同机 / 受信网络验证; 跨机前必须加 TLS。
 import { loadConfig } from "../shared/config.js";
 import { clientSocketPath } from "../shared/daemon-addr.js";
 import { daemonRequest } from "../shared/daemon-client.js";
 import { DAEMON_TOKEN_HEADER, readDaemonToken } from "../shared/daemon-token.js";
-import { forgetNodeLink, loadOrCreateNodeKey, readNodeLink, writeNodeLink } from "../shared/node-local.js";
+import { forgetNodeLink, loadOrCreateNodeKey, readNodeLink, writeNodeLink, type HubKeyPin } from "../shared/node-local.js";
+import { sealRedeem, splitAttachToken } from "../shared/link-crypto.js";
+import { isLoopbackUrl } from "../shared/node-link.js";
+import { fetchHubKey } from "../daemon/node-link-client.js";
 import { pruneNodeSeats } from "../daemon/node-seat.js";
 import { hostname } from "node:os";
 import { SYSTEM_HEAD } from "../shared/brand-ids.js";
@@ -37,30 +41,58 @@ const attach = async (): Promise<void> => {
   const li = rest.indexOf("--label");
   const label = li >= 0 ? rest[li + 1] ?? fail("--label 后面要跟名字", 2) : hostname();
   const pos = rest.filter((_, i) => li < 0 || (i !== li && i !== li + 1));
-  if (pos.length !== 2) fail("usage: corps attach <中枢 URL> <入网码> [--label x]", 2);
+  if (pos.length !== 2) fail("usage: corps attach <中枢 URL> <入网码>.<中枢指纹> [--label x]", 2);
   const base = baseOf(pos[0]!);
-  const code = pos[1]!;
+  const { code, fp } = splitAttachToken(pos[1]!);
+  if (fp === null) return fail("入网码 `.` 后面的中枢指纹不合形 (要 22 位 base64url): 照 /attach 回执原样复制", 2);
+  const loop = isLoopbackUrl(base);
+  // 先核中枢钥, 再发码: 指纹对不上 = 连到的不是发码那个中枢 (假中枢 / 中间人), 码一个字节也不发出去。
+  const hk = await fetchHubKey(base, 15_000);
+  let hubKey: string | undefined;
+  let pin: HubKeyPin | undefined;
+  if (hk.ok) {
+    if (fp && hk.fp !== fp) return fail(`中枢钥指纹不符: 码里是 ${fp}, ${base} 给的是 ${hk.fp} —— 连到的不是发码的中枢 (地址错了 / 中间人), 没有发码`);
+    if (!fp && !loop) {
+      console.error(`${SYSTEM_HEAD}警告: 入网码没带中枢指纹, 只能信 ${base} 此刻给的中枢钥 (指纹 ${hk.fp}) —— 路上有中间人就会接到假中枢。`);
+      console.error(`${SYSTEM_HEAD}警告: 请向中枢主人核对这个指纹, 或让他重发 /attach, 用回执里带 .<指纹> 的整条命令。`);
+    }
+    hubKey = hk.pub;
+    pin = fp ? "code" : loop ? "loopback" : "tofu";
+  } else if (hk.code === "no-endpoint" && !fp && loop) {
+    console.error(`${SYSTEM_HEAD}本机中枢是老版本 (没有 /node/hubkey): 明文兑换, 链路走 v1`);
+  } else if (hk.code === "no-endpoint") {
+    return fail(`中枢 ${base} 没有 /node/hubkey (老版本): ${fp ? "码里的指纹核不了" : "非本机中枢只走加密兑换"}, 请中枢先升级 corps`);
+  } else return fail(`取中枢钥失败 (${hk.code}): ${hk.reason}`);
   const prev = readNodeLink(stateDir)?.conf;
   const key = loadOrCreateNodeKey(stateDir);
   if (prev && prev.nodeId === key.nodeId && prev.url !== base) console.error(`${SYSTEM_HEAD}本机原先接在 ${prev.url} (hub ${prev.hubId}), 这次改接 ${base}`);
+  const plain = { code, pubkey: key.pubkey, label };
+  const sealed = hubKey ? sealRedeem(hubKey, plain) : undefined;
+  if (hubKey && !sealed) return fail("中枢公钥不可用 (ECDH 失败), 没有发码");
   let res: Response;
   try {
     res = await fetch(`${base}/node/redeem`, {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ code, pubkey: key.pubkey, label }), signal: AbortSignal.timeout(15_000),
+      body: JSON.stringify(sealed ? sealed.body : plain), signal: AbortSignal.timeout(15_000),
     });
   } catch (e) { return fail(`连不上中枢 ${base}: ${(e as Error).message}`); }
-  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const raw = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  // sealed 兑换的回包必须是封的 (拆得开 = 出自握着中枢私钥的一方); 明文只可能是拆封之前的拒绝 (bad-box / 来源闸 / 限流), 当成功就是被骗。
+  const opened = sealed && raw.box !== undefined ? sealed.openReply(raw.box) : undefined;
+  if (sealed && raw.box !== undefined && !opened) return fail("中枢回包拆不开 (不是握着该中枢钥的一方回的), 不写配置");
+  const body = opened ?? raw;
+  if (sealed && !opened && body.ok === true) return fail("中枢对加密兑换回了明文成功包, 不可信, 不写配置");
   if (!res.ok || body.ok !== true) return fail(`中枢拒绝 (http ${res.status}${body.code ? ` ${String(body.code)}` : ""}): ${String(body.reason ?? body.error ?? "")}`);
   if (body.nodeId !== key.nodeId) return fail(`中枢回的 nodeId ${String(body.nodeId)} 与本机钥匙 ${key.nodeId} 不符, 不写配置`);
   writeNodeLink(stateDir, {
     url: base, nodeId: key.nodeId, hubId: String(body.hubId), owner: String(body.owner ?? ""), label: String(body.label ?? label), attachedAt: Date.now(),
+    ...(hubKey && pin ? { hubKey, hubKeyPin: pin } : {}),
   });
   // 座位表只留「同一把钥匙接同一中枢」的: 换了中枢或拿到新 nodeId, 中枢都不认旧座位。
   const sameNode = !key.created && (!prev || prev.nodeId === key.nodeId);
   const stale = pruneNodeSeats(stateDir, (h) => sameNode && h === String(body.hubId));
   if (stale) console.log(`${SYSTEM_HEAD}清掉了 ${stale} 个旧座位 (换了中枢或节点身份), 要的话重新 corps seat`);
-  console.log(`${SYSTEM_HEAD}已接入 hub ${String(body.hubId)} (${base}) — node ${key.nodeId} · ${String(body.label ?? label)} · owner ${String(body.owner ?? "")}${body.fresh === false ? " (已登记过, 复用)" : ""}${key.created ? "" : " · 复用已有钥匙"}`);
+  console.log(`${SYSTEM_HEAD}已接入 hub ${String(body.hubId)} (${base}) — node ${key.nodeId} · ${String(body.label ?? label)} · owner ${String(body.owner ?? "")}${body.fresh === false ? " (已登记过, 复用)" : ""}${key.created ? "" : " · 复用已有钥匙"}${hubKey ? ` · 中枢钥 ${hk.ok ? hk.fp : ""} (${pin})` : " · 明文 v1"}`);
   // 叫本机 daemon 立刻读配置外拨, 然后等它连通 (≤10s); daemon 不在也不算失败: 它起来时会读到。
   const poked = await local("POST", "/node/link/poll").catch(() => undefined);
   if (!poked || poked.status !== 200) { console.log(SYSTEM_HEAD + "本机 daemon 没在跑 (或口令不对); 它下次启动会按 node-link.json 外拨"); return; }
@@ -102,4 +134,4 @@ const seat = async (): Promise<void> => {
 if (cmd === "attach") await attach();
 else if (cmd === "detach") await detach();
 else if (cmd === "seat") await seat();
-else fail("usage: corps attach <中枢 URL> <入网码> [--label x] | corps detach | corps seat <成员名> <中枢 room id>", 2);
+else fail("usage: corps attach <中枢 URL> <入网码>.<中枢指纹> [--label x] | corps detach | corps seat <成员名> <中枢 room id>", 2);

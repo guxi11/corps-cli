@@ -19,6 +19,7 @@ import { nodeIdOf } from "../src/shared/node-registry.js";
 import { loadOrCreateNodeKey, nodeKeyFileOf, readNodeLink, writeNodeLink, forgetNodeLink } from "../src/shared/node-local.js";
 import { createNodeLink } from "../src/svr/node-link.js";
 import { createNodeLinkClient } from "../src/daemon/node-link-client.js";
+import { ephemeral, loadOrCreateHubKey } from "../src/shared/link-crypto.js";
 import type { Config } from "../src/shared/config.js";
 
 const ok = (what: string): void => console.log(`  ✓ ${what}`);
@@ -62,19 +63,20 @@ const getter = (h: Record<string, string>) => (n: string): string | undefined =>
     const p = parseHandshake(getter(h));
     return p.ok ? judgeHandshake(p.value, ans, now, seen) : p;
   };
-  assert.deepEqual(judge(good()), { ok: true });
+  assert.equal(judge(good()).ok, true);
   const noV = { ...good() }; delete noV[headerName("version")];
   assert.equal((judge(noV) as { code: string }).code, "bad-version");
-  assert.equal((judge({ ...good(), [headerName("version")]: "2" }) as { code: string }).code, "bad-version");
+  assert.equal((judge({ ...good(), [headerName("version")]: "3" }) as { code: string }).code, "bad-version");
+  assert.equal((judge({ ...good(), [headerName("version")]: "2" }) as { code: string }).code, "bad-request", "v2 缺 kx 头 = bad-request");
   assert.equal((judge({ ...good(), [headerName("nodeId")]: "zzz" }) as { code: string }).code, "bad-request");
   assert.equal((judge({ ...good(), [headerName("nonce")]: "short" }) as { code: string }).code, "bad-request");
   assert.equal((judge({ ...good(), [headerName("ts")]: "yesterday" }) as { code: string }).code, "bad-request");
   // 旧品牌头也认 (读侧两代)
   const legacy = Object.fromEntries(Object.entries(good()).map(([n, v]) => [n.replace("x-corps-", "x-wezard-"), v]));
-  assert.deepEqual(judge(legacy), { ok: true });
+  assert.equal(judge(legacy).ok, true);
   // 时窗: 恰好 ±60s 过, 多 1ms 不过
-  assert.deepEqual(judge(good(T0 - TS_WINDOW_MS)), { ok: true });
-  assert.deepEqual(judge(good(T0 + TS_WINDOW_MS)), { ok: true });
+  assert.equal(judge(good(T0 - TS_WINDOW_MS)).ok, true);
+  assert.equal(judge(good(T0 + TS_WINDOW_MS)).ok, true);
   assert.equal((judge(good(T0 - TS_WINDOW_MS - 1)) as { code: string }).code, "clock-skew");
   assert.equal((judge(good(T0 - TS_WINDOW_MS - 1)) as { hubTime?: number }).hubTime, T0, "clock-skew 带中枢时间");
   assert.equal((judge(good(T0 + TS_WINDOW_MS + 1)) as { code: string }).code, "clock-skew");
@@ -93,7 +95,7 @@ const getter = (h: Record<string, string>) => (n: string): string | undefined =>
   const r = rejectResponse("bad-version", "x");
   assert.match(r, /^HTTP\/1\.1 426 /);
   assert.match(r, new RegExp(`${headerName("reject")}: bad-version`));
-  assert.match(r, new RegExp(`${headerName("version")}: ${LINK_VERSION}`));
+  assert.match(r, new RegExp(`${headerName("version")}: ${LINK_VERSION},2`));
   assert.deepEqual(JSON.parse(r.split("\r\n\r\n")[1]!), { ok: false, code: "bad-version", reason: "x" });
   assert.match(rejectResponse("revoked", "y"), /^HTTP\/1\.1 403 /);
   assert.equal(JSON.parse(rejectResponse("clock-skew", "z", { hubTime: T0 }).split("\r\n\r\n")[1]!).hubTime, T0);
@@ -240,7 +242,8 @@ const until = async (what: string, pred: () => boolean, ms = 8_000): Promise<voi
   let allowRemote = false;
   let allowFrom: string[] = [];
   const bag = new Map<string, unknown>();
-  const mk = () => createNodeLink({ log, bag, daemonSock: sock, allowRemote: () => allowRemote, allowFrom: () => allowFrom, daemonToken: () => "tok" });
+  const hubKey = loadOrCreateHubKey(root);
+  const mk = () => createNodeLink({ log, bag, daemonSock: sock, isPublic: () => allowRemote, allowFrom: () => allowFrom, daemonToken: () => "tok", hubKey: () => hubKey });
   let gen = mk();
   const svr = createServer((req, res) => {
     if (req.url === "/node/redeem") { void gen.redeem(req, res); return; }
@@ -286,7 +289,7 @@ const until = async (what: string, pred: () => boolean, ms = 8_000): Promise<voi
     await until("开关打开后走到版本判定", () => wrote2.includes("\r\n\r\n"));
     assert.match(wrote2, /^HTTP\/1\.1 426 bad-version/, "allowRemote 打开 = 过了来源闸");
     allowRemote = false;
-    ok("伪造 remoteAddress: 非 loopback 的 upgrade / redeem 一律 403 remote-refused; svr.nodeLink.allowRemote 打开才放行");
+    ok("伪造 remoteAddress: 非 loopback 的 upgrade / redeem 一律 403 remote-refused; svr.nodeLink.public 打开才放行");
   }
 
   // 手搓握手: 拒连码经升级前的 HTTP 回包回来
@@ -301,7 +304,7 @@ const until = async (what: string, pred: () => boolean, ms = 8_000): Promise<voi
       handshakeHeaders(o.key ?? node.privatePem, { nodeId: o.id ?? nodeId, hubId: HUB, ts: o.ts ?? Date.now(), nonce: o.n ?? nonce() });
     assert.deepEqual(await rawReject({ ...h(), [headerName("sig")]: h({ key: generateNodeKey().privatePem })[headerName("sig")]! }), { status: 401, code: "bad-sig" });
     assert.deepEqual(await rawReject(h({ ts: Date.now() - 5 * 60_000 })), { status: 401, code: "clock-skew" });
-    assert.deepEqual(await rawReject({ ...h(), [headerName("version")]: "2" }), { status: 426, code: "bad-version" });
+    assert.deepEqual(await rawReject({ ...h(), [headerName("version")]: "9" }), { status: 426, code: "bad-version" });
     const other = generateNodeKey();
     assert.deepEqual(await rawReject(h({ key: other.privatePem, id: nodeIdOf(other.pubkey) })), { status: 401, code: "unknown-node" });
     // 重放: 同一份头第二次
@@ -322,7 +325,9 @@ const until = async (what: string, pred: () => boolean, ms = 8_000): Promise<voi
     await until(`${remote} 的回包`, () => wrote.includes("\r\n\r\n"));
     return wrote.split("\r\n")[0]!;
   };
-  const hs = (key = node.privatePem, id = nodeId): Record<string, string> => handshakeHeaders(key, { nodeId: id, hubId: HUB, ts: Date.now(), nonce: nonce() });
+  // 非本机来源只收 v2: 伪造来源的握手一律签 v2 (临时钥随便取, 过不了验签前的各道闸才是这里要测的)。
+  const hs = (key = node.privatePem, id = nodeId): Record<string, string> =>
+    handshakeHeaders(key, { nodeId: id, hubId: HUB, ts: Date.now(), nonce: nonce() }, { kx: ephemeral().pub, hubFp: hubKey.fp });
 
   // allowFrom: 白名单里的 tailnet 地址 (含 mapped 写法) 过闸; 别的地址、带转发头的 (即使地址在白名单里) 仍 403
   {
@@ -404,10 +409,13 @@ const until = async (what: string, pred: () => boolean, ms = 8_000): Promise<voi
     // 同节点再来一条: 旧连接 4003, 客户端不重连 (superseded)
     const w = new WebSocket(linkUrlOf(base), { headers: handshakeHeaders(node.privatePem, { nodeId, hubId: HUB, ts: Date.now(), nonce: nonce() }) });
     await new Promise<void>((r, j) => { w.on("open", () => r()); w.on("error", j); });
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(c.status().state, "up", "只握了手、没发 hello 的新连接不取代旧的");
+    w.send(JSON.stringify({ v: 1, type: "hello", seq: 1, node: { nodeId, label: "lap", corps: "t" } }));
     await until("旧连接被取代", () => c.status().state === "stopped");
     assert.equal(c.status().lastError?.code, "superseded");
     w.terminate();
-    ok("同节点新连接取代旧连接: 旧的收 4003, 客户端停下 lastError=superseded");
+    ok("同节点新连接在它的 hello 验过之后才取代旧连接: 旧的收 4003, 客户端停下 lastError=superseded");
 
     // 撤销: 改 node-link.json 触发重连 → 握手 403 revoked → 停下
     reg.get(nodeId)!.revoked = true;
@@ -434,7 +442,7 @@ const until = async (what: string, pred: () => boolean, ms = 8_000): Promise<voi
     let wrote = "";
     fake.on("data", (c: Buffer) => { wrote += c.toString(); });
     allowRemote = true;
-    gen.upgrade({ url: "/node/link", headers: handshakeHeaders(node.privatePem, { nodeId, hubId: HUB, ts: Date.now(), nonce: nonce() }), socket: { remoteAddress: "192.0.2.7" } } as unknown as IncomingMessage, fake, Buffer.alloc(0));
+    gen.upgrade({ url: "/node/link", headers: hs(), socket: { remoteAddress: "192.0.2.7" } } as unknown as IncomingMessage, fake, Buffer.alloc(0));
     await until("另一来源的回包", () => wrote.includes("\r\n\r\n"));
     allowRemote = false;
     assert.match(wrote, /^HTTP\/1\.1 403 revoked/, "另一来源不被限频 (走到了撤销判定)");

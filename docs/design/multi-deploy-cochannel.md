@@ -526,6 +526,14 @@ daemon 路由键去重约 123 个, MCP 实际调到的 44 条路径:
 
 **步骤**: t1 链路加密 + 来源闸 + sealed redeem + 钉住 (一条线, 改 `shared/node-link.ts`、新 `shared/link-crypto.ts`、`svr/node-link.ts`、`daemon/node-link-client.ts`、`cli/node-link.ts`、`shared/node-attach.ts`、config) · t2 §8 边界检查表 + 补测试 (与 t1 并行, 只动 tests 与各判定点的小修) · t3 文档 + CHANGELOG + 跨机 (mac 经公网地址) 实测。
 
+**t1 落地** (2027-01-02, `.VictorXu0`; 测试 `tests/node-link-crypto.test.ts`, 另改 `node-link` / `node-attach` / `node-review` 三个测试):
+- **来源闸** (`shared/node-link.ts` `remoteAllowed` / `localDirect`): 本机直连 (loopback 且无转发头) 恒放; `public` 关 = 另收 `allowFrom` (带转发头的不看); `public` 开 = 任意来源, `allowFrom` 非空时非本机直连的要 socket 对端命中它。svr 读 `public || allowRemote`。`insecure` 判在头解析之后、限频与查钥之前 (不打 daemon); `GET /node/hubkey` 也过同一道闸 (svr `app.ts` 路由)。
+- **`shared/link-crypto.ts`**: 中枢钥建法是「写临时文件 (`wx`, 0600) → `link` 到 `hub-link-key`」, 比直接 `wx` 写目标多一步, 为的是并发读方永远读不到半个文件; 解不出 = 抛, 不悄悄换钥。svr 经 `loadConfig().daemon.stateDir` 找这个文件 (每代模块读到一次就留着), daemon 签发 `/attach` 时现读 (读不到 = 回执不带指纹, warn)。HKDF `info` = `corps-link v2 n2h` / `corps-link v2 h2n`; GCM nonce = 4 个 0 ‖ 计数器 (每方向一把钥, 计数器不回绕 —— 2^64 帧)。
+- **sealed redeem**: 节点临时 X25519 × 中枢静态钥 → HKDF (salt = `sha256("corps-redeem\n" ‖ kx ‖ "\n" ‖ 中枢公钥)`) 派生请求 / 回包两把钥, `box` = base64url(12 字节随机 iv ‖ 密文 ‖ tag), AAD `redeem-req` / `redeem-res`。svr 拆不开回**明文** `400 bad-box` (对方本来就解不开封的); 拆开之后 daemon 的任何回答 (含 401 / 429 / hub-down) 都封回去。节点对 sealed 请求只认封着的成功包, 明文 `ok:true` 当被骗拒掉。
+- **握手 v2**: 头 `x-corps-node-kx` / 101 回 `x-corps-hub-kx` (ws `headers` 事件, 按 req 记在 WeakMap)。规范串里的 `hubFp` 是节点钉住的指纹, 中枢拿自己的指纹验签 —— 钉的不是这把钥 = `bad-sig`; 节点收到 v2 的 `bad-sig` 后问一次 `/node/hubkey`, 对不上就把 `lastError` 改写成 `hub-key-changed` (已停, 要重新 attach)。帧 JSON 的 `v` 仍是 `1` (A.2 帧格式没变, 版本号只在握手头上升到 2) —— 偏离 A.2「`v` 与握手版本相同」的字面, 为的是 daemon `/node/frame` 一字不改。
+- **取代在 hello 之后**: v1 / v2 同一条路 (以前 v1 是升级即取代); 没 hello 的连接不进连接表、不报在线快照, 10s 超时照旧 4002。
+- **节点**: `node-link.json` 多 `hubKey` + `hubKeyPin: "code" | "loopback" | "tofu"` (码核过 / 本机中枢码无指纹 / 第一次连时信的), `/status` 的 `nodeLink` 带 `hubKeyPinned` 与 `linkV`。TOFU 写配置后把 mtime 记成已看过, 不触发自己重连。没钉钥时只在「中枢 URL 是 loopback / localhost 且 `/node/hubkey` 回 404」时退回 v1; 非本机 404 = `hub-too-old` 停下。`corps attach` 码不带指纹且中枢非本机: 照常 TOFU, stderr 两行「警告」要人核对指纹 (没有加交互确认)。
+
 ### 附录 A: 链路协议 v1
 
 > 2026-12-31 步骤 0 契约 (`.DavidHill0`)。本轮 (步骤 0–3) 只实现 `hello` / `ack` / `error` / `seat.req` / `seat.res` / `rename` / `ping` (步骤 2 另加 `detach`); `rows` / `seen` / `write` 只占名, 字段在步骤 4–5 定稿时补进本附录。头名走 `shared/brand-ids.ts` 的 `header()` (写侧只发 `x-corps-*`), 本附录写的是现行名。
@@ -578,10 +586,11 @@ GET /node/link
 | `rate-limited` | 429 | 是 | 同一 (来源地址, nodeId) 握手过频 (每分钟 > 10 次), 或同一来源地址一分钟内握手的不同 nodeId > 5 个 (超限的新 id 不打 daemon, 已见过的 id 照常); 按来源分开计, 别处刷某个 nodeId 的握手挡不住真节点 |
 | `hub-down` | 503 | 是 | svr 连不上中枢 daemon 的 socket (reload 空窗) |
 | `remote-refused` | 403 | 否 | 来源不是本机、也不在 `svr.nodeLink.allowFrom` 网段里, 或带了转发头而 `allowRemote` 关着 (明文链路缺省只收 loopback, A.5); 配好之前重连无用 |
+| `insecure` | 426 | 否 | (§8.10) 不是本机直连 (socket 非 loopback, 或带转发头) 却走明文: v1 握手 / 明文 `POST /node/redeem`; 升级节点 corps 走 v2 |
 
 同一节点再次连上 = **新连接取代旧连接** (旧的以 4003 关闭): 半开的 TCP 不会把节点挡在门外。
 
-**关闭码** (连接建立后): `1000` 主动 detach · `1012` svr / 中枢 daemon 重启 (退避重连) · `4001` 已撤销 (不再重连) · `4002` 协议错 (首帧不是 hello、坏 JSON、二进制帧、超限; 退避重连) · `4003` 被同一节点的新连接取代 (不重连) · `4004` 心跳超时 (重连)。 帧超过 `maxPayload` 被断 (ws `1009`, 本端收到超限帧时 close 码常是 `1006`, 按 ws 的 error 码认) 退避重连, `lastError.code` 记 `frame-too-large`。节点重连退避: 1s 起 ×2, 上限 60s, ±20% 抖动; 不重连的几种 (拒连码 retry=否、4001、4003) 停下, 原因码写进节点 `GET /status` 的 `nodeLink.lastError`, 改了 `node-link.json` (重新 attach) 才再拨。
+**关闭码** (连接建立后): `1000` 主动 detach · `1012` svr / 中枢 daemon 重启 (退避重连) · `4001` 已撤销 (不再重连) · `4002` 协议错 (首帧不是 hello、坏 JSON、二进制帧、超限; 退避重连) · `4003` 被同一节点的新连接取代 (不重连) · `4004` 心跳超时 (重连) · `4005` bad-box (§8.10, v2 连接上的密文帧解不开 / 计数器不是恰好 +1; 退避重连)。 帧超过 `maxPayload` 被断 (ws `1009`, 本端收到超限帧时 close 码常是 `1006`, 按 ws 的 error 码认) 退避重连, `lastError.code` 记 `frame-too-large`。节点重连退避: 1s 起 ×2, 上限 60s, ±20% 抖动; 不重连的几种 (拒连码 retry=否、4001、4003) 停下, 原因码写进节点 `GET /status` 的 `nodeLink.lastError`, 改了 `node-link.json` (重新 attach) 才再拨。
 
 **svr ↔ 中枢 daemon** (控制 socket, 一律带 daemon 口令): `GET /node/key?id=` 查钥; 连接内的帧除 `ping` (svr 自己答, 保活不打扰 daemon) 外原样 `POST /node/frame {nodeId, connId, frame}`, daemon 回 `{frames: [...], close?: {code, reason}}` (帧不带 `seq`, svr 按本方序号编), daemon 不可达 = `error{hub-down, retry:true}` (hello 时再以 1012 关); svr 每 15s 及每次连接变化 `POST /node/links {links}` 报在线快照 (整表替换, 45s 没再报 = 不算在线, 中枢 `GET /status` 的 `nodes.links` 由它来), 回包 `{revoked: [nodeId]}` 点名的连接就地 4001 断开; 节点 attach 时的 `POST /node/redeem` 经 svr 原样转给 daemon, 带真实客户端地址头 (daemon 按它限流)。连接表 / nonce 表 / 查钥缓存放 svr 的跨代状态袋 (`SvrState.bag`): 热载换代不断已建立的连接, 同节点取代跨代也成立。
 
