@@ -501,6 +501,31 @@ daemon 路由键去重约 123 个, MCP 实际调到的 44 条路径:
 - **decline 不堵队头**: 见附录 A.2 `seat.decline` 的 `write-failed`。
 - **墓碑**: 中枢删远端记录 (revoke / retired decline) 先在 `<stateDir>/node-tombstones.json` 记 `uid → 原节点`; 别的节点再用这个 uid 预登记 / `corps seat` 一律 `uid-taken` —— 否则它能以该 uid 读到原成员离座前的账本 (下行按「本节点 uid 的 leave 为止」给 op), 旧行也按 uid 显示成新主人的名字。原节点认回自己的 uid 照常。墓碑不过期 (uid 是 48 位随机, 不复用)。
 
+### 8.10 无 tailnet 的多人接入 (2027-01-02 z 定, 计划)
+
+> z 原意: 多人各自的节点在公网 / 动态 IP, 不走 tailnet (本机 ↔ mac 也不走)。明文承载只要不抬高门槛 (不要域名 / 证书 / 账号 / 装 VPN / root) 就先接受, 不强上 https; 但「握手后帧不逐帧签名」必须修。下面把安全放进应用层, 用户看到的仍是 `/attach` → `corps attach <中枢> <码>` 两步。
+
+**1. 来源闸: IP 白名单不再是主闸**
+- 新开关 **`svr.nodeLink.public`** (缺省 `false`; 热, svr 热载模块现读)。`false` = 现状 (本机直连 + `allowFrom`); `true` = `/node/link`、`/node/redeem`、`GET /node/hubkey` 对任意来源开放 (含经反代的 —— 安全靠下面的应用层加密, 不靠来源)。`allowRemote: true` 改为 `public: true` 的旧名 (读侧兼容, 描述标 deprecated)。
+- `allowFrom` 降为可选加固: `public` 开着且 `allowFrom` 非空 = 非本机来源还要命中它 (按 socket 对端地址; 经反代时写反代地址)。
+- **不是本机直连就必须走加密链路 (v2)**: 明文 v1 只剩「socket 是 loopback 且不带转发头」这一种; 其余 v1 握手 / 明文 redeem 一律拒 `insecure` (HTTP 426, retry=否, 提示升级节点 corps)。`allowFrom` (tailnet) 来源也一样 —— 不再有「加密交给承载网」的例外。
+- 认证仍是现有的: `/attach` 码 (单聊签发、一次性、10 分钟) + 节点 ed25519 握手签名 + 握手限频 (每 (来源, id) ≤10/分、每来源不同 id ≤5/分) + unknown-node 负缓存 + daemon 兑换限流 / 熔断。
+
+**2. 应用层加密 (握手派生会话密钥, 逐帧 AEAD; 含「码带中枢公钥指纹、节点钉住、帧加密」, 一起做)**
+- **中枢静态钥**: X25519, `<daemon stateDir>/hub-link-key` (PEM pkcs8, 0600; 谁先用谁以 `wx` 建, 并发安全), daemon 与 svr 读同一个文件。指纹 `hubFp` = `base64url(sha256(raw 公钥))` 前 22 字符 (128 bit)。`GET /node/hubkey` (svr, 过来源闸) 回 `{pub, fp}`。
+- **码带指纹**: `/attach` 回执的命令改成 `corps attach <中枢> <短码>.<hubFp>` (仍是一个 token, 复制粘贴不变); 单聊是可信通道, 指纹随码到节点。
+- **兑换加密 (sealed redeem)**: 节点先 `GET /node/hubkey`, 核 `fp` 与码里的一致 (不一致 = 停, 不发码), 再以临时 X25519 对中枢静态钥做 ECDH, `POST /node/redeem {v:2, kx, box}` —— `box` = AES-256-GCM 封的 `{code, pubkey, label}`; 回包同样封。svr 拆封后照旧转 daemon (daemon 路由不变), 再封回包。窃听者看不到码, 中间人换不了节点公钥 (换了就拆不开)。节点把中枢公钥钉进 `node-link.json` 的 `hubKey`。
+- **链路握手 v2**: `x-corps-link-v: 2` + 新头 `x-corps-node-kx` (节点临时 X25519 公钥); 签名规范串 = `corps-link` / `2` / nodeId / hubId / ts / nonce / kx / hubFp / `GET /node/link`。svr 验完 (同 v1 全套) 取临时钥, 101 回包带 `x-corps-hub-kx`。会话钥 = HKDF-SHA256(ECDH(节点临时, 中枢静态) ‖ ECDH(节点临时, 中枢临时), salt = sha256(规范串)), 按方向派生两把 (`n2h` / `h2n`)。只有握着中枢静态私钥的一方算得出 (节点据此认中枢, 假中枢发不出能解的帧 —— 伪造 rows / 审批点击不可能); 中枢临时钥给前向保密; 节点临时公钥在签名里, 换不了。
+- **帧**: v2 连接上每帧是 WS **二进制**帧 = 8 字节大端计数器 ‖ AES-256-GCM 密文 ‖ 16 字节 tag, nonce = 4 个 0 字节 ‖ 计数器, AAD = 方向标签; 明文就是 A.2 的 JSON 帧, 一字不改。计数器每方向从 1 起、必须恰好 +1 —— 篡改 / 重放 / 乱序 / 截断插入一律以新关闭码 **4005 `bad-box`** 断开 (退避重连)。v2 连接上的文本帧 = 协议错。加解密在 svr 与节点链路客户端两端, daemon 的 `/node/frame` 不变。
+- **取代在 hello 之后**: 同节点新连接要等它的首帧 hello 解密、验过才取代旧连接 —— 60s 内截获重放的握手 (svr 重启清了 nonce 表) 算不出会话钥, 不能再把真节点挤下线。
+- **钉住与迁移**: 节点有 `hubKey` 就只认它 (中枢回的公钥对不上 = `hub-key-changed`, 停下要重新 attach)。本版之前 attach 的节点 (没 `hubKey`) 第一次连时 TOFU: `GET /node/hubkey` 钉住并在 `/status` 标 `hubKeyPinned: "tofu"`、日志 warn; 之后与新 attach 的同样。中枢 URL 是 loopback 且中枢是老版本 (没有 `/node/hubkey`) 时才退回明文 v1。
+
+**3. 多人场景 §8 边界检查表** (每行一个测试, 写进本节「落地」): 主人 = 发码人 (节点自报的 owner 不作数) · 一个主人碰不到别人的节点 / room / 审批 (seat / seen / write / decline / busy / card.* 全按登记表的 nodeId ↔ uid ↔ owner 校验) · 一跳不传递 (§8.8) · 节点之间不直连、中枢不转 A 节点的东西给 B 节点 (同 room 的账本行除外) · 限频防滥用 (握手 / 兑换 / 签发) · 撤销即时生效 (握手层 ≤5s, 在线连接 ≤15s, 队列里的上行帧撤销后一律拒)。
+
+**4. 文档**: 附录 A.1 / A.2 / A.5 按上改 (tailnet 不再是前提; A.5 改写为「应用层加密」); `docs/guides/usage.md` 的节点接入写「公网接入」(中枢开 `public`、放通 svr 端口、发 `/attach`、节点一条命令); 跨机验证用中枢公网地址, 不用 tailnet 地址。
+
+**步骤**: t1 链路加密 + 来源闸 + sealed redeem + 钉住 (一条线, 改 `shared/node-link.ts`、新 `shared/link-crypto.ts`、`svr/node-link.ts`、`daemon/node-link-client.ts`、`cli/node-link.ts`、`shared/node-attach.ts`、config) · t2 §8 边界检查表 + 补测试 (与 t1 并行, 只动 tests 与各判定点的小修) · t3 文档 + CHANGELOG + 跨机 (mac 经公网地址) 实测。
+
 ### 附录 A: 链路协议 v1
 
 > 2026-12-31 步骤 0 契约 (`.DavidHill0`)。本轮 (步骤 0–3) 只实现 `hello` / `ack` / `error` / `seat.req` / `seat.res` / `rename` / `ping` (步骤 2 另加 `detach`); `rows` / `seen` / `write` 只占名, 字段在步骤 4–5 定稿时补进本附录。头名走 `shared/brand-ids.ts` 的 `header()` (写侧只发 `x-corps-*`), 本附录写的是现行名。
