@@ -188,7 +188,7 @@ export const parseHelloSeatable = (f: Record<string, unknown>): { entries: Seata
 
 /** 预登记的一项判定结果: fresh = 新建远端记录; 否则刷新已有的 (本节点的)。 */
 export type SeatablePlan =
-  | { uid: string; ok: true; fresh: boolean; name: string; renamed: boolean; entry: SeatableEntry }
+  | { uid: string; ok: true; fresh: boolean; name: string; renamed: boolean; hubRename?: true; entry: SeatableEntry }
   | { uid: string; ok: false; code: "uid-taken"; reason: string };
 
 /** 中枢判一次预登记 (与 judgeSeat 同一套 uid 归属 + 取名, 但不看 room): 逐项累积已占名 —— 同一帧里两个成员不会挑到同一个 -N。
@@ -202,8 +202,14 @@ export const planSeatable = (a: {
     if (prev && prev.node !== a.nodeId) {
       return { ...acc, out: [...acc.out, { uid: e.uid, ok: false, code: "uid-taken", reason: prev.node ? "这个 uid 在中枢已属另一个节点" : "这个 uid 在中枢是本地成员" }] };
     }
-    if (prev) return { ...acc, out: [...acc.out, { uid: e.uid, ok: true, fresh: false, name: prev.name, renamed: prev.name !== e.name, entry: e }] };
     const others = a.entries.filter((o) => o.uid !== e.uid).map((o) => o.name);
+    if (prev?.name === e.name) return { ...acc, out: [...acc.out, { uid: e.uid, ok: true, fresh: false, name: prev.name, renamed: false, entry: e }] };
+    // 已有记录、节点上改过名: 以节点名为准在中枢改名 (避开除它自己以外的名字) —— 否则每次 hello 都把节点上的改名悄悄改回去。
+    if (prev) {
+      const name = a.pick(e.name, [...acc.taken.filter((n) => n !== prev.name), ...a.avoid, ...others]);
+      const taken = [...acc.taken.filter((n) => n !== prev.name), name];
+      return { taken, out: [...acc.out, { uid: e.uid, ok: true, fresh: false, name, renamed: name !== e.name, ...(name !== prev.name ? { hubRename: true as const } : {}), entry: e }] };
+    }
     const name = a.pick(e.name, [...acc.taken, ...a.avoid, ...others]);
     return { taken: [...acc.taken, name], out: [...acc.out, { uid: e.uid, ok: true, fresh: true, name, renamed: name !== e.name, entry: e }] };
   }, { taken: [...a.hubNames], out: [] }).out;

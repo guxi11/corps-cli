@@ -458,7 +458,7 @@ daemon 路由键去重约 123 个, MCP 实际调到的 44 条路径:
 
 **收紧 (合 main 前, 随步骤 4–5 修)**: 中枢侧四个入口 —— 入座判定、`seatsOf`、下行 `ids`、上行 `hubWrite` —— 一律只看本地 room (`localRoomIds` / `!replicaTable.is`), 副本 room 当 `room-refused`「这是本部署作为节点拿到的只读副本, 不能再转给下游入座」, 判在 upsert 远端记录**之前**; 节点 `seatRefusal` 对 `hubId` 不符的副本拒绝。这样「一跳」由代码显式守住, 不靠「恰好写不进去」。
 
-### 8.9 无感入座 (设计补充; 第 3 点与 s4 已做, 见文末「落地」)
+### 8.9 无感入座 (已做, 2027-01-02; 落地细节见本节末各「落地」段与「评审修正」)
 
 > z 原意: 用户在中枢 bot 配好自己的部署 (`/attach`) 之后, 不用每次在节点上 `corps seat`; 该用户名下的成员进了它本来就该在的 room 就能被点名。**信任边界不变**: 主人模型、`/attach` 码、`seatAdmission` 都照旧, 少的只是「节点上敲一条命令」这一步。不是放开自动入座任意 room。
 
@@ -482,7 +482,7 @@ daemon 路由键去重约 123 个, MCP 实际调到的 44 条路径:
 **改动量 (估)**: 约 1.5–2 人日, 新增 ~400–600 行 (含测试)。`shared/node-link.ts` hello 字段 + 校验 (~40) · `shared/node-seat.ts` 预登记判定、自动入座条件纯函数 (~80) · `daemon/node-seat.ts` / `node-attach.ts` hello 处理与预登记 (~80) · 中枢 inbound 点名处同步入座 (~60) · pull 回包带在座变化 + 节点下行以中枢为准 (~100) · `seat.decline` 帧 (~40) · 测试 (~200)。依赖步骤 6 (断链未知) 先落; 放在步骤 8 之后, 不动已上线的链路。
 
 **落地: 第 1 点 预登记 (2027-01-02, `.RoseTaylor0`, wt/auto-seat)**:
-- 节点开关是 **`daemon.nodeLink.autoSeat`** (`true` 缺省 · `false` · 成员名白名单 `string[]`, 大小写不敏感、可带点; hot, 下次 hello 现读)。列表 = 名册里的自由成员过 `localSeatRefusal` (分身 / `.me` / perceptron / 没 uid 的滤掉) 再去掉本部署作为中枢时的远端记录 (`shared/node-seat.ts` `seatableOf`), 至多 200 个。`false` = hello 不带 `seatable` (与老节点同形)。
+- 节点开关是 **`daemon.nodeLink.autoSeat`** (`true` 缺省 · `false` · 成员名白名单 `string[]`, 大小写不敏感、可带点; hot, 下次 hello 现读)。列表 = 名册里的自由成员过 `localSeatRefusal` (分身 / `.me` / perceptron / 没 uid 的滤掉) 再去掉本部署作为中枢时的远端记录 (`shared/node-seat.ts` `seatableOf`), 至多 200 个。`false` = hello 带**空表** `seatable: []` (评审修正: 原先不带, 中枢就留着以前报过的标记, 关了开关主人点名照样入座; 空表让新中枢清掉全部标记, 老中枢忽略这个字段)。名册没就绪时才不带。
 - hello 另带 `avoid` (本机不可入座身份的名字): 中枢给新成员挑名时避开 `中枢现有名 ∪ avoid ∪ 本帧其余成员的节点名`, 逐项累积已挑的名 (`planSeatable`) —— 同一帧两个成员不会挑到同一个 `-N`, 节点就地改名也不会再撞。
 - 中枢 (`daemon/node-seat.ts` `preregister`, frameRoute 的 hello 处理里先于 `seatsOf` 调): uid 属别的节点 / 是中枢本地成员 = 跳过 + warn 日志, 不进 ack; 新的建远端记录 (target `node:<nodeId>/<uid>`, owner 取 `nodes.json`), 已有的刷新描述 / 档位 / owner; 都落**持久标记 `seatable: true`** (`WizardRecord.seatable`), 不写任何 room 行。本节点这次没列的远端记录清标记, 记录本身不删 (已入座的照旧在座, 没入座的留在名册)。hello 不带 `seatable` = 不动标记。预登记抛错只记日志, hello 照常 ack (不带 `seatable`)。
 - ack 回 `seatable: [{uid, name, renamed}]` (只列收下的); 节点 `applySeatable` 对名字不同的就地 `wizards.rename` (不换会话键, 与 `seat.res renamed` 同效)。`seats` 同一拍算, 所以预登记过、没入座的成员也会以 `rooms: []` 出现在 `seats` 里。
@@ -493,6 +493,13 @@ daemon 路由键去重约 123 个, MCP 实际调到的 44 条路径:
 - 写的是 `join{role:"remote", via:"mention", by: 主人}` + 系统行「`.foo 远端入座 @<label> (主人 <owner> 点名)`」, 都先于这句人话落账; 随后 `to` = 它, judge 算 `row.wake` 时已有它。点名第一次发生在单聊、room 还没开时, 先 `ensureRoom(base, base)` (与随后那次等价)。
 - 不成立 (别人点名 / 不点名 / 非 seatable / 准入不过 / 副本 / 节点撤销) 一律照旧落 `REMOTE_MENTION_NOTE`, 文案补了「由它的节点主人本人在这里点名它即可入座 (节点开着 autoSeat), 或在节点上 corps seat」。
 - 第 4 点: `mentionSeat` 不看链路, 断着也照样入座、开账; 唤醒等链路恢复按游标补 (断链 = 未知, 步骤 6)。
+
+**评审修正 (2027-01-02, 白板评审 `.TessVance0` 五条, 合并头 643e8e59 之后)**:
+- 关开关清标记: 见上「第 1 点」—— `autoSeat: false` 报空表。
+- **节点改名为准**: 已有远端记录、节点名与中枢名不同 (节点上 `wizard_whoami({name})` 改过) 时, 中枢以节点名为准改自己的记录 (`planSeatable` 避开除它旧名以外的名字; 被占才退 `-N` 并回 `renamed`)。原先回中枢旧名 + `renamed`, 每次 hello 都把节点上的改名悄悄改回去。`seat.req` 仍沿用中枢已定的名字 (主动入座, 老行为)。
+- **点名入座不丢人话**: `mentionSeat` 在落人话之前同步调, join 写不成 = 当没入座 (照旧落提示), 系统行写不成只记日志; index.ts 外层再包一层 try/catch。
+- **decline 不堵队头**: 见附录 A.2 `seat.decline` 的 `write-failed`。
+- **墓碑**: 中枢删远端记录 (revoke / retired decline) 先在 `<stateDir>/node-tombstones.json` 记 `uid → 原节点`; 别的节点再用这个 uid 预登记 / `corps seat` 一律 `uid-taken` —— 否则它能以该 uid 读到原成员离座前的账本 (下行按「本节点 uid 的 leave 为止」给 op), 旧行也按 uid 显示成新主人的名字。原节点认回自己的 uid 照常。墓碑不过期 (uid 是 48 位随机, 不复用)。
 
 ### 附录 A: 链路协议 v1
 
@@ -583,7 +590,7 @@ GET /node/link
 | `card.pull` | N→H | `waitMs?` (≤ 20000, 缺省 20000) | `card.clicks` | 点击的下行: 节点**常挂一个**长轮询 (与 `pull` 分开 —— 点击要在 5s 内送到, 不能排在 rows 的背压后面)。中枢按节点只留一个, 新的来了旧的当场回空; 有待送点击当场回, 否则挂到有点击 / `waitMs` 到点 (空)。svr socket 超时同 `pull` |
 | `card.clicks` | H→N | `clicks: [card.click]`, 每条 `{clickId, ref (节点原卡 id), key, selections, actor, at, transport, account?}` | — | = 设计里的 `card.click`。只含**已过中枢点击闸**的点击。节点按 `clickId` 去重 (正在处理的重送不理, 处理完的重送只补一个收口) |
 | `card.update` | N→H | `clickId` · `card?` (节点渲染的最终卡, 原 id) | `ack {applied, late?}` (`unknown: true` = 中枢没有这次点击: 已收口 / 过期 / reload 过) 或 `error{bad-request}` | 节点点击处理器改卡时发; **处理完没改卡 (菜单「展开完整命令」之类) 也发一个不带 `card` 的** 收口 —— 中枢据此不等满窗口、不盖中性卡。`late` = 中枢已过等待窗口 (中性卡已改), 照样试改一次 (飞书 / Slack 改得上, 企微超窗改不上) |
-| `seat.decline` | N→H | `idem` (A.3; 经上行队列 write lane, 先落 `node-outbox.jsonl` 再发, 重启后同键重发) · `uid` · `room?` · `why: "local-room" \| "retired"` · `reason?` (人话, 只进日志) | `ack {idem, uid, room?, left, already?, dropped?}` 或 `error` (`not-yours` / `bad-request`: `retry: false`; `write-failed` / `not-ready`: `retry: true`, 留在队头重发); 老中枢回 `unknown-type` | 节点拒掉 / 交回座位 (§8.9-3 / s4)。中枢先核 `uid` 的远端记录属本节点 (别的节点的 / 中枢本地成员 = `not-yours`)。**local-room** (必带 `room`): 只退那一间 —— `leaveOps` (名下 duty 落 canceled 叫醒提问方, 人问的转 host) + 一行系统提示「远端离座 @节点: 节点本地已有同 id 的 room」, 不静默。**retired** (不带 `room` = 全部): 节点上该成员已结束 (`endedAt`) / 名册里没了 / 不再可入座 (`localSeatRefusal`) / 在本机是别处的远端记录 —— 中枢按成员结束各 room 离座 (与 revoke 同一个 `leaveRooms`), 删远端记录、清它的 busy 快照条目; 有 room 没写成 = `write-failed retry`, 记录留着, 重发补完。幂等靠数据: 已不在座 / 记录已删 = `ack already`, 不再落行。节点收到 retired 的回答 (ack 或不重试的 error) 后从 `node-seats.json` 去掉它 (期间又不退役了的不动) |
+| `seat.decline` | N→H | `idem` (A.3; 经上行队列 write lane, 先落 `node-outbox.jsonl` 再发, 重启后同键重发) · `uid` · `room?` · `why: "local-room" \| "retired"` · `reason?` (人话, 只进日志) | `ack {idem, uid, room?, left, already?, dropped?}` 或 `error` (`not-yours` / `bad-request` / `write-failed`: `retry: false`; `not-ready`: `retry: true`, 留在队头重发); 老中枢回 `unknown-type` | 节点拒掉 / 交回座位 (§8.9-3 / s4)。中枢先核 `uid` 的远端记录属本节点 (别的节点的 / 中枢本地成员 = `not-yours`)。**local-room** (必带 `room`): 只退那一间 —— `leaveOps` (名下 duty 落 canceled 叫醒提问方, 人问的转 host) + 一行系统提示「远端离座 @节点: 节点本地已有同 id 的 room」, 不静默。**retired** (不带 `room` = 全部): 节点上该成员已结束 (`endedAt`) / 名册里没了 / 不再可入座 (`localSeatRefusal`) / 在本机是别处的远端记录 —— 中枢按成员结束各 room 离座 (与 revoke 同一个 `leaveRooms`), 删远端记录、清它的 busy 快照条目; 有 room 没写成 = `write-failed` (`retry: false`, 评审修正: 当可重试留在队头会堵住整条 write lane), 记录留着; 节点结掉这一条, 冷却 60s 后由下一次扫描 / 下一份 seats 以新 idem 重新提交补完。幂等靠数据: 已不在座 / 记录已删 = `ack already`, 不再落行。节点收到 retired 的回答 (ack 或 `write-failed` 以外不重试的 error) 后从 `node-seats.json` 去掉它 (期间又不退役了的不动); `write-failed` = 座位照留, 冷却后重发 |
 | `busy` | N→H | `uids: {<uid>: {busy: boolean, parked: "card" \| "prompt" \| false}}` —— 本节点在这个中枢**已入座成员的全量**快照 | `ack {n}` (`n` = 中枢收下的条目数); 老中枢回 `error unknown-type` | 忙闲上报 (步骤 6 续, 2027-01-01): 链路 up 时报一次、忙闲一变就报、至少 60s 一次心跳。中枢整份覆盖、只在内存, 只收 `node` = 本节点的远端 uid, 其余条目丢掉不报错; 不走幂等队列, 丢一帧下一帧补上。细节见 A.7 |
 
 后续步骤预计再占的名 (不在 v1 契约内, 加了也不升版本 —— 未知 type 本来就不断连): `leave` (离座, 步骤 8)。`busy` 见 A.7, `card.*` 已在步骤 7 定稿 (上表与 A.8)。

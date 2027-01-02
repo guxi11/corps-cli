@@ -1,7 +1,7 @@
 // §8.9 s4 节点成员本机退役 → 中枢离座 (docs/design/multi-deploy-cochannel.md §8.9、附录 A.2 `seat.decline`):
 // 节点 busy 那一拍扫座位表, 已结束 (endedAt) / 记录没了的成员经上行队列发 seat.decline{why:"retired"} —— 中枢按成员结束各 room 离座
 // (名下 duty 落 canceled 叫醒提问方 / 人问的转 host), 删远端记录、清忙闲快照; 节点收 ack 后从 node-seats.json 去掉它, 不再进 busy 快照。
-// 断链时退役 → 恢复后补发 (队列落盘, 重启后同一 idem 重发) · 重复 decline 幂等 · 中枢半途写失败 → retry 补完。
+// 断链时退役 → 恢复后补发 (队列落盘, 重启后同一 idem 重发) · 重复 decline 幂等 · 中枢半途写失败 → 冷却后重发补完。
 // 运行: npx tsx tests/node-retire.test.ts
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
@@ -78,7 +78,7 @@ try {
   const hubW = loadWizardStore(join(hubDir, "wizards.json"));
   const A = hubW.upsert("chat:wrA#lead", { name: "lead" }).uid!;
   for (const [u, n] of [[U1, "one"], [U2, "two"], [U3, "three"]] as const) hubW.upsert(`node:${NODE}/${u}`, { uid: u, name: n, node: NODE, kind: "worker" });
-  const clock = 1_000_000;
+  let clock = 1_000_000;
   const hubStore = openRoomStore(join(hubDir, "rooms"));
   const hub = createRoomHub({
     store: hubStore, log, now: () => clock,
@@ -199,18 +199,24 @@ try {
   assert.deepEqual(c2.map((m) => m.status), ["canceled"]);
   ok("断链时退役 → 恢复后补发; 在飞途中断 → 落盘的队列在重启后按同一 idem 补完");
 
-  // ④ 中枢半途写失败 (G2 ENOSPC): retry —— 记录留着, 节点留在队头重发补完
+  // ④ 中枢半途写失败 (G2 ENOSPC): write-failed (不可重试, 不堵 write lane) —— 记录留着, 节点冷却后重新提交补完
   failOnce.add(G2);
   nodeW.drop(T[U3]);
   await n.busy.tick();
-  await until("第一次 decline 被回 retry", () => declines().filter((f) => f.uid === U3).length >= 1 && !member(G1, U3));
+  await until("第一次 decline 被回 write-failed", () => declines().filter((f) => f.uid === U3).length >= 1 && !member(G1, U3));
   assert.ok(hubW.byUid(U3) && member(G2, U3), "G2 没写成: 记录和座位留着");
-  n.uplink.kick();
+  await until("队列结掉 (不占队头)", () => !n.uplink.pending().some((e) => e.frame.type === "seat.decline"));
+  assert.ok(seatUids().includes(U3), "座位照留, 等重发");
+  await n.busy.tick();
+  assert.equal(declines().filter((f) => f.uid === U3).length, 1, "冷却内不重发");
+  clock += 61_000;
+  await n.busy.tick();
   await until("three 补完", () => !hubW.byUid(U3) && !member(G2, U3) && !seatUids().includes(U3));
+  assert.equal(new Set(declines().filter((f) => f.uid === U3).map((f) => f.idem)).size, 2, "冷却后以新的 idem 重新提交");
   assert.deepEqual(hubStore.get(G2)!.msgs.filter((m) => m.re?.includes(d3.id) && m.author.kind === "daemon").map((m) => m.status), ["canceled"], "G2 只一行 canceled");
   assert.deepEqual(seatUids(), []);
   assert.equal(await n.busy.tick(), false, "座位表空了: busy 不再报");
-  ok("中枢半途写失败 → retry, 记录留着, 重发补完且不重复落行");
+  ok("中枢半途写失败 → write-failed 不堵队头, 记录留着, 冷却后重发补完且不重复落行");
   n.uplink.stop();
 } finally {
   rmSync(dir, { recursive: true, force: true });

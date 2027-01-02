@@ -47,16 +47,19 @@ const U = (n: number): string => `w${n.toString(16).padStart(12, "0")}`;
 
   const pick = (w: string, t: readonly string[]) => pickName(w, t);
   const plans = planSeatable({
-    entries: [{ uid: U(1), name: "foo" }, { uid: U(2), name: "foo-2" }, { uid: U(3), name: "bar" }, { uid: U(4), name: "baz" }],
-    avoid: ["foo-3"], nodeId: "n1", hubNames: ["foo", "qux"], pick,
-    existing: (u) => (u === U(3) ? { name: "hubbar" } : u === U(4) ? { node: "n1", name: "baz-2" } : undefined),
+    entries: [{ uid: U(1), name: "foo" }, { uid: U(2), name: "foo-2" }, { uid: U(3), name: "bar" }, { uid: U(4), name: "baz" }, { uid: U(5), name: "qux" }, { uid: U(6), name: "same" }],
+    avoid: ["foo-3"], nodeId: "n1", hubNames: ["foo", "qux", "baz-2", "q5", "same"], pick,
+    existing: (u) => (u === U(3) ? { name: "hubbar" } : u === U(4) ? { node: "n1", name: "baz-2" } : u === U(5) ? { node: "n1", name: "q5" } : u === U(6) ? { node: "n1", name: "same" } : undefined),
   });
   assert.deepEqual(plans.map((x) => (x.ok ? [x.uid, x.name, x.renamed, x.fresh] : [x.uid, x.code])), [
     [U(1), "foo-4", true, true], // 中枢 foo 占 · 本帧 foo-2 · avoid foo-3
     [U(2), "foo-2", false, true],
     [U(3), "uid-taken"],
-    [U(4), "baz-2", true, false], // 已属本节点: 沿用中枢的名字
+    [U(4), "baz", false, false], // 已属本节点、节点上改过名: 中枢跟着改成节点名 (避开的不含它自己的旧名)
+    [U(5), "qux-2", true, false], // 节点新名在中枢被占: 退 -N, 回 renamed 让节点跟
+    [U(6), "same", false, false], // 名字一致: 不动
   ]);
+  assert.deepEqual(plans.map((x) => (x.ok ? !!x.hubRename : null)), [false, false, null, true, true, false], "只有已有记录且名字变了才改中枢记录");
   ok("纯核: seatableOf 开关 / 白名单 / 过滤 · hello 解析 · planSeatable 撞名 / uid-taken / 幂等");
 }
 
@@ -132,6 +135,15 @@ try {
   const ack2 = await frame(helloOf(true));
   assert.deepEqual(ack2.seatable, [{ uid: nFoo.uid, name: "foo-2", renamed: false }, { uid: nHelp.uid, name: "helper", renamed: false }]);
   assert.deepEqual(ns.applySeatable(ack2.seatable), []);
+  // 节点上改名 (wizard_whoami name): 下一次 hello 中枢跟着改, 不把节点改回去
+  node.rename("user:nu#helper", "aide");
+  const ackR = await frame(helloOf(true));
+  assert.deepEqual((ackR.seatable as Array<{ uid: string; name: string; renamed: boolean }>).find((x) => x.uid === nHelp.uid), { uid: nHelp.uid, name: "aide", renamed: false });
+  assert.equal(hub.get(nodeTargetOf(nodeId, nHelp.uid!))!.name, "aide", "中枢记录跟节点改名");
+  assert.deepEqual(ns.applySeatable(ackR.seatable), [], "节点不被改回去");
+  node.rename("user:nu#helper", "helper");
+  await frame(helloOf(true));
+  assert.equal(hub.get(nodeTargetOf(nodeId, nHelp.uid!))!.name, "helper");
   assert.equal(hub.all().filter((w) => w.node).length, 2);
   ok("重复 hello 幂等");
 
@@ -143,10 +155,16 @@ try {
   assert.equal(hub.get(nodeTargetOf(nodeId, nFoo.uid!))!.seatable, undefined, "没列的清标记");
   assert.ok(hub.get(nodeTargetOf(nodeId, nFoo.uid!)), "已入座的记录不删");
   assert.deepEqual((ack3.seats as Array<{ uid: string; rooms: string[] }>).find((x) => x.uid === nFoo.uid)!.rooms, ["chat:wrG"]);
-  // autoSeat false: 不带 seatable = 老节点同形, 中枢不动标记, ack 不带 seatable
-  assert.equal(ns.helloSeatable(false), undefined);
+  // autoSeat false: 报空表 —— 中枢清掉全部标记 (主人点名不再自动入座), 已入座的记录与座位不动
+  assert.deepEqual(ns.helloSeatable(false), { seatable: [], avoid: [] });
   const ack4 = await frame(helloOf(false));
-  assert.equal("seatable" in ack4, false, "不带 seatable 的 hello: ack 也不带");
+  assert.deepEqual(ack4.seatable, [], "空表的 hello: ack 回空 seatable");
+  assert.equal(hub.get(nodeTargetOf(nodeId, nHelp.uid!))!.seatable, undefined, "关开关 = 清标记");
+  assert.ok(hub.get(nodeTargetOf(nodeId, nFoo.uid!)), "已入座的记录不删");
+  // 真老节点 (hello 根本不带 seatable): 中枢不动标记, ack 不带 seatable
+  await frame(helloOf(["helper"]));
+  const ack5 = await frame({ type: "hello", seq: 1, node: { nodeId, label: "devnode", corps: "t" } });
+  assert.equal("seatable" in ack5, false, "不带 seatable 的 hello: ack 也不带");
   assert.equal(hub.get(nodeTargetOf(nodeId, nHelp.uid!))!.seatable, true, "不带 seatable 不清标记");
   // 老中枢 (不接 preregister): ack 不带 seatable, 节点 applySeatable 什么都不做
   const old = createNodeAttach({ cfg: () => cfg, log });
@@ -154,7 +172,22 @@ try {
   assert.equal(oldAck.type, "ack");
   assert.equal("seatable" in oldAck, false);
   assert.deepEqual(ns.applySeatable(oldAck.seatable), []);
-  ok("白名单收窄清标记 (已入座不删) · 关开关不带 seatable · 老中枢照旧");
+  ok("白名单收窄清标记 (已入座不删) · 关开关报空表清标记 · 老节点不带不动 · 老中枢照旧");
+
+  // 墓碑: 删掉的远端 uid 别的节点认领不了 (认领了能读到原成员离座前的账本), 原节点认回照常
+  const tombs = new Map<string, string>();
+  const ht = createHubSeat({ wizards: hub, roomState, log, now: () => 1000, write: (r, ops) => { rooms.get(r)!.push(...ops); }, systemSay: () => {}, operatorsOf: () => [],
+    leaveRooms: () => 0, tombs: { add: (u, n) => { tombs.set(u, n); }, nodeOf: (u) => tombs.get(u) } });
+  const d = ht.decline({ uid: nHelp.uid!, why: "retired", reason: "t" }, { nodeId, label: "devnode" });
+  assert.ok(d.ok && d.dropped, JSON.stringify(d));
+  assert.equal(tombs.get(nHelp.uid!), nodeId, "删记录先立墓碑");
+  const other = { nodeId: "nffffffffffffffff", label: "other", owner: "wecom:alice" };
+  assert.deepEqual(ht.preregister([{ uid: nHelp.uid!, name: "helper" }], [], other), [], "别的节点预登记墓碑 uid: 跳过");
+  const sr = ht.seat({ uid: nHelp.uid!, name: "helper", room: "chat:wrG", description: "", avoid: [] }, other);
+  assert.deepEqual([sr.ok, !sr.ok && sr.code], [false, "uid-taken"], "别的节点 corps seat 墓碑 uid: uid-taken");
+  assert.equal(hub.byUid(nHelp.uid!), undefined);
+  assert.deepEqual(ht.preregister([{ uid: nHelp.uid!, name: "helper" }], [], { nodeId, label: "devnode", owner: "wecom:alice" }).map((x) => x.uid), [nHelp.uid], "原节点认回自己的 uid 照常");
+  ok("墓碑: 别的节点认领不了删掉的远端 uid, 原节点认回照常");
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

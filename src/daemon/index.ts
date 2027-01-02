@@ -735,8 +735,10 @@ const main = async (): Promise<void> => {
     // 落点本来就退回 base (mentionRoute 对远端成员), 先 ensureRoom(base, base) 与下面那次等价 —— 第一次在单聊里点名时 room 还没开。
     const autoSeated = !!namedRec?.node && !!namedRec.uid && !seatedHere && !!hubSeat?.mentionSeat && (() => {
       const base = baseOfKey(a.channel!);
-      ensureRoom?.(base, base);
-      return hubSeat.mentionSeat({ room: base, uid: namedRec.uid!, author, ...(a.named !== undefined ? { named: a.named } : {}) });
+      try {
+        ensureRoom?.(base, base);
+        return hubSeat.mentionSeat({ room: base, uid: namedRec.uid!, author, ...(a.named !== undefined ? { named: a.named } : {}) });
+      } catch (e) { log.warn({ mod: "nodes", room: base, err: errText(e) }, "nodes: 主人点名自动入座失败, 按没入座处理"); return false; } // 人话不能丢
     })();
     const { principal, routed, remote: remoteNamed } = mentionRoute(namedRec, a.principal, baseOfKey(a.channel!), seatedHere || autoSeated);
     // .me 分流 (人 2026-11-24 拍板): 路由到说话人自己的克隆 (kind "me") → 这句人话不落
@@ -4792,6 +4794,10 @@ const main = async (): Promise<void> => {
         operatorsOf: (room) => operatorsOf(cfg, transportOfRoomId(room) ?? "", accountOfRoomId(room)),
         isReplica: replicaTable.is, leaveRooms,
         nodeOf: (nodeId) => nodeAttach.nodes().find((n) => n.nodeId === nodeId && n.revokedAt === undefined),
+        tombs: (() => {
+          const m = loadJsonMap<{ nodeId: string; at: number }>(join(expandHome(cfg.daemon.stateDir), "node-tombstones.json"), undefined, { atomic: true });
+          return { add: (uid: string, nodeId: string) => { m.set(uid, { nodeId, at: Date.now() }); }, nodeOf: (uid: string) => m.get(uid)?.nodeId };
+        })(),
         forgetBusy: (nodeId, uid) => {
           const e = busyBoard.get(nodeId);
           if (!e?.uids[uid]) return;

@@ -146,6 +146,19 @@ try {
   assert.ok(seated("chat:wrD", foo.uid!) && e.v.row.wake.includes(foo.uid!));
   assert.ok([...store.get("chat:wrD")!.duties.values()].some((x) => x.slot.includes(foo.uid!)));
   ok("断链时点名: 照样入座 + 开账");
+
+  // 写失败不抛 (调用方在落人话之前同步调它, 抛了人话就丢): join 写不成 = 没入座; 系统行写不成 = 座位照在
+  const bad = (joinFails: boolean) => createHubSeat({
+    wizards, roomState: (id) => store.get(id), log, now: () => 1_000_000, operatorsOf: () => [],
+    write: (r, ops) => { if (joinFails) throw new Error("ENOSPC"); hub.write(r, ops); }, systemSay: () => { throw new Error("EIO"); },
+    nodeOf: (n) => (n === NODE ? { label: "devnode", owner: "wecom:alice" } : undefined),
+  });
+  open("chat:wrF", "wecom-group");
+  assert.equal(bad(true).mentionSeat({ room: "chat:wrF", uid: foo.uid!, author: H("alice"), named: true }), false, "join 写不成: 回 false, 不抛");
+  assert.ok(!seated("chat:wrF", foo.uid!));
+  assert.equal(bad(false).mentionSeat({ room: "chat:wrF", uid: foo.uid!, author: H("alice"), named: true }), true, "系统行写不成: 座位已在, 回 true");
+  assert.ok(seated("chat:wrF", foo.uid!));
+  ok("写失败不抛: join 失败当没入座 · 系统行失败座位照在");
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
