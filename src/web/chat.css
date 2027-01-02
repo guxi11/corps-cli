@@ -1294,6 +1294,9 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 
 /* 提交 diff 弹层: 顶栏 (页签 / 视图切换 / 关闭) + 滚动区 (提交信息 → diff2html 画的文件列表与各文件); 窄屏铺满 */
 .wm-card.wm-diff { width: min(1100px, 100%); height: min(86vh, 960px); padding: 0; display: flex; flex-direction: column; overflow: hidden }
+/* 顶栏「全屏」: 弹层铺满视口 (四周留 8px 看得出是弹层), 只换尺寸不重画 */
+.dv-modal.dv-full { padding: 8px }
+.dv-modal.dv-full .wm-card.wm-diff { width: 100%; height: 100%; max-height: none }
 .dv-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 12px 8px 16px; border-bottom: 1px solid var(--line) }
 .dv-t { flex: none; font-weight: 600; font-size: 14px }
 .dv-tabs { flex: 1 1 auto; min-width: 0; display: flex; gap: 4px; overflow-x: auto }
@@ -1358,7 +1361,9 @@ span.av.go { border-radius: 8px; transition: background .12s, box-shadow .12s }
 .dv-modal .d2h-diff-table { font: 12px/18px ui-monospace, SFMono-Regular, Menlo, monospace; tab-size: 4 }
 .dv-modal .d2h-code-linenumber, .dv-modal .d2h-code-side-linenumber { color: var(--faint) }
 .dv-modal .d2h-info { color: var(--faint) }
-.dv-modal .d2h-code-line-ctn.hljs { background: none; color: inherit; padding: 0 }   /* hljs 主题给 .hljs 的白底 / 内边距不进 diff 行 (热换 app.css 后它排在 diff.css 之后) */
+.dv-modal .d2h-code-line-ctn.hljs { background: none; color: inherit; padding: 0 }
+/* 自动换行 (diff2html 的 wrapLines: .d2h-wrap-lines + table-layout: fixed): 表宽跟容器, 并排是一张四列的表 (左右同行等高); 行号列不折 */
+.dv-modal .d2h-wrap-lines .d2h-code-linenumber, .dv-modal .d2h-wrap-lines .d2h-code-side-linenumber { white-space: nowrap }   /* hljs 主题给 .hljs 的白底 / 内边距不进 diff 行 (热换 app.css 后它排在 diff.css 之后) */
 /* 过程块触发条里的「diff」: 一枚淡色小药丸, 点它只开弹层 (不展开过程块) */
 .rv-tpb-diff { flex: none; padding: 0 6px; border-radius: var(--r-chip); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent); color: var(--mute); font: 10.5px/16px ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer }
 @media (hover: hover) { .rv-tpb-diff:hover { color: var(--st-go); box-shadow: inset 0 0 0 1px var(--st-go) } }
