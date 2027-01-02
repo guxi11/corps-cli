@@ -71,6 +71,8 @@
     "src/web/markdown-it.min.js",
     "src/web/highlight.min.js",
     "src/web/hljs-github.min.css",
+    "src/web/diff2html-ui-base.min.js",
+    "src/web/diff2html.min.css",
     "hooks/pre-tool-use.sh",
     "hooks/stop.sh",
     "skills/**",

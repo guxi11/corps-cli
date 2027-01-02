@@ -5056,71 +5056,135 @@
       (files ? '<div class="rv-files">' + files + '</div>' : '') + remsHTML(m.rems) + artifactRow(m) + '</div></div>';
   };
   // ── 本轮提交 diff (交代卡的 commit chip / 过程块的「diff」→ /api/diff): 以 git 为准, 服务端在这一轮的仓库里 git show ──
-  // 画成弹层, 不进消息流 (4s 轮询重画碰不到它); 多个 commit = 顶上一排页签; 一个文件一块可折, 正文第一次展开才画 (大 diff 不一次铺满 DOM)。
+  // 画成弹层, 不进消息流 (4s 轮询重画碰不到它); 多个 commit = 顶上一排页签。正文交给 diff2html (ui-base 包, MIT):
+  // 文件列表 / 按文件折叠 / 字级增删 / 逐行 ⇄ 并排; 库第一次开弹层才懒加载 (壳上 data-diff-js / data-diff-css 的带版本 URL), 语法高亮借 vendor.js 的 hljs。
+  // 大 diff (598 个文件的提交) 的代价在 hljs、行配对和整份 DOM 的样式 / 排版上: 超阈值关掉行配对, 先接前 DV_FIRST 个文件、其余空闲时分批接,
+  // 文件滚到视口附近才逐个上高亮 (见 dvDraw)。
   var DV = { el: null, turn: '', shas: [], cur: '', data: {} };
-  var DV_OPEN_LINES = 600;   // 从上往下累计行数在这之内的文件默认展开, 其余收起
-  var DV_ST = { A: '新增', D: '删除', R: '改名', C: '复制', M: '修改' };
+  var DV_FMT_KEY = 'corps.diff.format';
+  var DV_FMTS = [['line-by-line', '逐行'], ['side-by-side', '并排']];
+  var DV_BIG_LINES = 2000, DV_BIG_FILES = 150;   // 超任一项 = 关掉行配对 (matching: 'lines' 按行相似度配对增删行, 大 diff 上是平方级)
+  var dvFmt = function () {
+    try { return localStorage.getItem(DV_FMT_KEY) === 'side-by-side' ? 'side-by-side' : 'line-by-line'; } catch (e) { return 'line-by-line'; }
+  };
+  var dvLib = null;
+  // 库 (js + css) 只取一次; 失败不记住, 下次开弹层重取。css 等它 onload 再画, 免得先闪一屏没样式的表格。
+  var dvLoadLib = function () {
+    if (window.Diff2HtmlUI) return Promise.resolve(window.Diff2HtmlUI);
+    if (dvLib) return dvLib;
+    var b = document.body;
+    var tag = function (el) { return new Promise(function (ok, no) { el.onload = ok; el.onerror = no; document.head.appendChild(el); }); };
+    var css = document.createElement('link'); css.rel = 'stylesheet'; css.href = b.getAttribute('data-diff-css') || 'chat/diff.css';
+    var js = document.createElement('script'); js.src = b.getAttribute('data-diff-js') || 'chat/diff.js';
+    dvLib = Promise.all([tag(css), tag(js)]).then(function () {
+      if (!window.Diff2HtmlUI) throw new Error('diff2html 没加载上');
+      return window.Diff2HtmlUI;
+    });
+    dvLib.catch(function () { dvLib = null; css.remove(); js.remove(); });
+    return dvLib;
+  };
   var dvKey = function (e) { if (e.key === 'Escape' && DV.el) { e.preventDefault(); e.stopPropagation(); dvClose(); } };
   var dvClose = function () {
     if (!DV.el) return;
+    dvStop();
     DV.el.remove(); DV.el = null;
     document.removeEventListener('keydown', dvKey, true);
   };
-  var dvLinesHTML = function (f) {
-    if (!f) return '';
-    if (f.binary) return '<div class="dv-none">二进制文件, 不显示内容</div>';
-    if (!f.hunks.length) return '<div class="dv-none">' + (f.status === 'R' || f.status === 'C' ? '内容没变' : '没有文本改动 (模式 / 权限变更)') + '</div>';
-    return f.hunks.map(function (h) {
-      var o = h.oldStart, n = h.newStart;
-      return '<div class="dv-hh">' + esc(h.head) + '</div>' + h.lines.map(function (l) {
-        var c = l.charAt(0), k = c === '+' ? 'add' : c === '-' ? 'del' : c === '\\' ? 'meta' : 'ctx';
-        var a = k === 'add' || k === 'meta' ? '' : o++, b = k === 'del' || k === 'meta' ? '' : n++;
-        return '<div class="dv-l ' + k + '"><span class="dv-no">' + a + '</span><span class="dv-no">' + b + '</span><span class="dv-s">' + (k === 'meta' ? '' : esc(c)) + '</span><span class="dv-c">' + esc(k === 'meta' ? l : l.slice(1)) + '</span></div>';
-      }).join('');
-    }).join('');
-  };
-  var dvFileHTML = function (f, i, open) {
-    var name = f.from ? f.from + ' → ' + f.path : f.path;
-    return '<details class="dv-file"' + (open ? ' open' : '') + ' data-i="' + i + '"><summary>' +
-      '<span class="dv-st st-' + esc(f.status) + '" title="' + esc(DV_ST[f.status] || f.status) + '">' + esc(f.status) + '</span>' +
-      '<span class="dv-fp" title="' + esc(name) + '">' + esc(name) + '</span>' +
-      '<span class="dv-fn">' + (f.add ? '<b class="add">+' + f.add + '</b>' : '') + (f.del ? '<b class="del">−' + f.del + '</b>' : '') + '</span></summary>' +
-      '<div class="dv-fb">' + (open ? dvLinesHTML(f) : '') + '</div></details>';
-  };
-  var dvCommitHTML = function (c, truncated) {
-    var total = 0;
-    var files = c.files.map(function (f, i) {
-      var n = f.hunks.reduce(function (a, h) { return a + h.lines.length; }, 0);
-      total += n;
-      return dvFileHTML(f, i, total <= DV_OPEN_LINES);
-    }).join('');
+  var dvMetaHTML = function (c, truncated) {
     var more = truncated ? Math.max(0, (c.stat || []).length - c.files.length) : 0;
     return '<div class="dv-meta"><div class="dv-subj">' + esc(c.subject || '(无标题)') + '</div>' +
       '<div class="dv-sub"><code class="dv-sha" title="' + esc(c.sha) + '">' + esc(c.short || c.sha.slice(0, 9)) + '</code>' +
         (c.author ? ' · ' + esc(c.author) : '') + (c.at ? ' · ' + esc(fmtDay(c.at)) : '') + (c.summary ? ' · ' + esc(c.summary) : '') + '</div>' +
       (c.body ? '<pre class="dv-msg">' + esc(c.body) + '</pre>' : '') + '</div>' +
-      (truncated ? '<div class="dv-trunc">diff 太大, 已截断: 只显示前 ' + c.files.length + ' 个文件' + (more ? ', 还有 ' + more + ' 个没显示' : '') + ', 最后一个可能不完整。完整内容在本机跑 <code>git show ' + esc(c.short || c.sha) + '</code>。</div>' : '') +
-      (files || '<div class="dv-none">这个提交没有改动文件</div>');
+      (truncated ? '<div class="dv-trunc">diff 太大, 已截断: 只显示前 ' + c.files.length + ' 个文件' + (more ? ', 还有 ' + more + ' 个没显示' : '') + ', 截在最后一个完整的 hunk。完整内容在本机跑 <code>git show ' + esc(c.short || c.sha) + '</code>。</div>' : '');
+  };
+  // 大 diff 的首屏: diff2html 一次生成整份 html (文档外解析, 不算样式 / 排版), 先接上文件列表与前 DV_FIRST 个文件, 其余分批在空闲时接;
+  // 每个文件套一层壳 .dv-fbox, 以壳为根各起一个 Diff2HtmlUI 只绑它自己的折叠 / 吸顶 / 并排同步滚动, 滚到视口附近才跑 highlightCode。
+  var DV_FIRST = 30, DV_BATCH = 40;
+  var dvStop = function () {
+    if (DV.io) DV.io.disconnect();
+    clearTimeout(DV.tm);
+    DV.io = null; DV.tm = 0; DV.flush = null;
+  };
+  var dvDraw = function (host, c) {
+    dvStop();
+    if (!c.patch) { host.innerHTML = '<div class="dv-none">' + (c.files.length ? '没有能完整显示的 hunk (第一个文件就超了上限)' : '这个提交没有改动文件') + '</div>'; return; }
+    var lines = c.files.reduce(function (n, f) { return n + f.hunks.reduce(function (a, h) { return a + h.lines.length; }, 0); }, 0);
+    var big = lines > DV_BIG_LINES || c.files.length > DV_BIG_FILES;
+    var t0 = performance.now(), UI = window.Diff2HtmlUI, hljs = window.hljs || undefined;
+    var cfg = {
+      outputFormat: dvFmt(), drawFileList: c.files.length > 1, fileListToggle: true, fileListStartVisible: true,
+      fileContentToggle: true, stickyFileHeaders: true, synchronisedScroll: true, colorScheme: 'light',
+      diffStyle: 'word', matching: big ? 'none' : 'lines', highlight: !!hljs,
+    };
+    var tpl = document.createElement('template');
+    tpl.innerHTML = new UI(host, c.patch, cfg, hljs).diffHtml;
+    var pending = Array.prototype.slice.call(tpl.content.querySelectorAll('.d2h-file-wrapper'));
+    var root = pending.length ? pending[0].parentNode : null;
+    pending.forEach(function (w) { w.remove(); });
+    host.appendChild(tpl.content);
+    new UI(host, '', cfg).fileListToggle(true);
+    var scroller = DV.el.querySelector('.dv-bd');
+    var hl = function (box) { if (hljs) new UI(box, '', cfg, hljs).highlightCode(); };
+    var io = hljs && typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver(function (es) {
+      es.forEach(function (e) { if (e.isIntersecting) { io.unobserve(e.target); hl(e.target); } });
+    }, { root: scroller, rootMargin: '800px 0px' }) : null;
+    var mount = function (ws) {
+      ws.forEach(function (w) {
+        var box = document.createElement('div');
+        box.className = 'dv-fbox';
+        box.appendChild(w);
+        root.appendChild(box);
+        var u = new UI(box, '', cfg);
+        u.fileContentToggle(); u.stickyFileHeaders();
+        if (cfg.outputFormat === 'side-by-side') u.synchronisedScroll();
+        if (io) io.observe(box); else hl(box);
+      });
+      if (!pending.length) host.setAttribute('data-done', '1');
+    };
+    var step = function () { mount(pending.splice(0, DV_BATCH)); if (pending.length) DV.tm = setTimeout(step, 0); };
+    DV.io = io;
+    DV.flush = function () { clearTimeout(DV.tm); mount(pending.splice(0)); };
+    mount(pending.splice(0, DV_FIRST));
+    if (pending.length) DV.tm = setTimeout(step, 0);
+    host.setAttribute('data-big', big ? '1' : '0');
+    // 首屏耗时 (生成 + 前 DV_FIRST 个文件上 DOM, 到下一帧): 记在节点上给验收脚本读。
+    requestAnimationFrame(function () { host.setAttribute('data-ms', String(Math.round(performance.now() - t0))); });
   };
   var dvRender = function () {
     if (!DV.el) return;
-    var d = DV.data[DV.cur], bd = DV.el.querySelector('.dv-bd');
+    var d = DV.data[DV.cur], bd = DV.el.querySelector('.dv-bd'), fmt = dvFmt();
     DV.el.querySelector('.dv-tabs').innerHTML = DV.shas.length > 1 ? DV.shas.map(function (s) {
       return '<button type="button" class="dv-tab' + (s === DV.cur ? ' on' : '') + '" data-dv-sha="' + esc(s) + '">' + esc(s.slice(0, 9)) + '</button>';
     }).join('') : '';
-    bd.innerHTML = !d ? '<div class="dv-none">读取中…</div>' : d.err ? '<div class="dv-none dv-err">' + esc(d.err) + '</div>' : dvCommitHTML(d.commit, d.truncated);
-    bd._files = d && d.commit ? d.commit.files : null;
+    DV.el.querySelector('.dv-fmt').innerHTML = DV_FMTS.map(function (f) {
+      return '<button type="button" class="dv-fm' + (f[0] === fmt ? ' on' : '') + '" data-dv-fmt="' + f[0] + '" aria-pressed="' + (f[0] === fmt) + '">' + f[1] + '</button>';
+    }).join('');
     bd.scrollTop = 0;
+    if (!d || d.err || !d.lib) {
+      dvStop();
+      bd.innerHTML = !d ? '<div class="dv-none">读取中…</div>' : d.err ? '<div class="dv-none dv-err">' + esc(d.err) + '</div>' : '<div class="dv-none">载入渲染库…</div>';
+      return;
+    }
+    bd.innerHTML = dvMetaHTML(d.commit, d.truncated) + '<div class="dv-d2h"></div>';
+    dvDraw(bd.querySelector('.dv-d2h'), d.commit);
   };
   var dvErr = function (r) { return !r ? '取不到' : r.available === false ? '此处不可用: 这个部署没有接 git 读口' : r.error || '取不到'; };
   var dvLoad = function (sha) {
     var turn = DV.turn;
     DV.cur = sha; dvRender();
     if (DV.data[sha]) return;
+    var lib = dvLoadLib().then(function () { return true; }, function () { return false; });
     api('api/diff', { turn: turn, sha: sha }).then(function (r) {
       if (DV.turn !== turn) return;
       DV.data[sha] = r && r.ok && r.commit ? r : { err: dvErr(r) };
       if (DV.cur === sha) dvRender();
+      return lib.then(function (ok) {
+        if (DV.turn !== turn || DV.data[sha].err) return;
+        if (ok) DV.data[sha].lib = true; else { DV.data[sha] = { err: 'diff 渲染库没加载上 (网络错误), 关掉再开一次重试' }; }
+        if (DV.cur === sha) dvRender();
+        if (!ok) delete DV.data[sha];
+      });
     }).catch(function () {
       if (DV.turn !== turn || DV.cur !== sha) return;
       DV.data[sha] = { err: '网络错误, 取不到 diff' }; dvRender(); delete DV.data[sha];   // 网络错误不记住: 再点一次页签重取
@@ -5129,11 +5193,13 @@
   // turn = 哪一轮 (交代卡 = 写下这条交代的那一轮; 过程块 = 这一段所在的轮); shas 空 = 先问服务端这一轮有哪些提交。
   var openDiff = function (turn, shas) {
     dvClose();
-    DV = { el: null, turn: turn, shas: shas.slice(), cur: '', data: {} };
+    DV = { el: null, turn: turn, shas: shas.slice(), cur: '', data: {}, io: null, tm: 0, flush: null };
+    dvLoadLib().catch(function () { /* dvLoad 里报 */ });   // 与 /api/diff 并行取库
     var m = document.createElement('div');
     m.className = 'web-modal dv-modal';
     m.innerHTML = '<div class="wm-card wm-diff" role="dialog" aria-modal="true" aria-label="提交 diff">' +
       '<div class="dv-head"><span class="dv-t">提交 diff</span><span class="dv-tabs" role="tablist"></span>' +
+      '<span class="dv-fmt" role="group" aria-label="视图"></span>' +
       '<button type="button" class="dv-x" title="关闭 (Esc)" aria-label="关闭">' + CLR_SVG + '</button></div><div class="dv-bd"></div></div>';
     document.body.appendChild(m);
     DV.el = m;
@@ -5142,15 +5208,24 @@
     m.addEventListener('click', function (e) {
       if (e.target.closest('.dv-x')) { dvClose(); return; }
       var tb = e.target.closest('.dv-tab');
-      if (tb) dvLoad(tb.getAttribute('data-dv-sha'));
+      if (tb) { dvLoad(tb.getAttribute('data-dv-sha')); return; }
+      var fm = e.target.closest('.dv-fm');
+      if (fm) {
+        if (fm.getAttribute('data-dv-fmt') === dvFmt()) return;
+        try { localStorage.setItem(DV_FMT_KEY, fm.getAttribute('data-dv-fmt')); } catch (x) { /* 存不了就只管这一次 */ }
+        dvRender();
+        return;
+      }
+      // 文件列表的锚点 (#d2h-xxxx) 不改地址栏 (页面自己的路由也读 hash): 在弹层里滚过去。
+      var a = e.target.closest('.d2h-file-list a[href^="#"]');
+      if (a) {
+        e.preventDefault();
+        var id = a.getAttribute('href').slice(1);
+        if (!document.getElementById(id) && DV.flush) DV.flush();   // 还没接上的文件: 先全部接上再滚
+        var to = document.getElementById(id);
+        if (to) to.scrollIntoView({ block: 'start' });
+      }
     });
-    // 收起的文件第一次展开才画正文 (toggle 不冒泡, 在捕获阶段接)。
-    m.addEventListener('toggle', function (e) {
-      var det = e.target, bd = m.querySelector('.dv-bd');
-      if (!det.classList || !det.classList.contains('dv-file') || !det.open) return;
-      var fb = det.querySelector('.dv-fb');
-      if (fb && !fb.firstChild && bd._files) fb.innerHTML = dvLinesHTML(bd._files[Number(det.getAttribute('data-i'))]);
-    }, true);
     if (shas.length) { dvLoad(shas[0]); return; }
     dvRender();
     api('api/diff', { turn: turn }).then(function (r) {
