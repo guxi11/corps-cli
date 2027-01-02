@@ -80,6 +80,12 @@ const seatUidsOf = (stateDir: string, hubId: string): string[] =>
   Object.entries(readNodeSeats(stateDir)).filter(([, s]) => s.hubId === hubId).map(([uid]) => uid);
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 
+/** 两份链接配置逐字段相同 (键序无关)。 */
+const sameConf = (a: NodeLinkConf, b: NodeLinkConf): boolean => {
+  const norm = (c: NodeLinkConf): string => JSON.stringify(Object.fromEntries(Object.entries(c).filter(([, v]) => v !== undefined).sort(([x], [y]) => x.localeCompare(y))));
+  return norm(a) === norm(b);
+};
+
 export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
   const now = deps.now ?? Date.now;
   const log = deps.log;
@@ -185,7 +191,7 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
    *  交给 poll 按新配置重来, 不拿旧配置覆盖它。写完再读一次, 是自己写的那份才记 mtime。 */
   const pinTofu = (c: NodeLinkConf, hubPub: string): NodeLinkConf | undefined => {
     const cur = readNodeLink(stateDir());
-    if (!cur || cur.mtimeMs !== confMtime || JSON.stringify(cur.conf) !== JSON.stringify(c)) {
+    if (!cur || cur.mtimeMs !== confMtime || !sameConf(cur.conf, c)) {
       log.info({ url: c.url }, "node link: 取中枢钥期间 node-link.json 变了, 放弃这次 TOFU 钉钥, 按新配置重来");
       confMtime = -3; // 逼 poll 认作变了 (内容变而 mtime 没变的极端情况)
       poll();
@@ -195,7 +201,8 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     try {
       writeNodeLink(stateDir(), next);
       const back = readNodeLink(stateDir());
-      if (back?.conf.hubKey === hubPub && back.conf.url === c.url) confMtime = back.mtimeMs;
+      // 读回的整份内容就是 next 才记「看过」: 其间有人对同一中枢重新 attach (钥、URL 都一样) 也要让 poll 看见。
+      if (back && sameConf(back.conf, next)) confMtime = back.mtimeMs;
     } catch (e) { log.warn({ err: (e as Error).message }, "node link: 钉中枢钥写不进 node-link.json (本次连接照样用它)"); }
     conf = next;
     set({ hubKeyPinned: "tofu" });

@@ -52,9 +52,6 @@ interface LinkConn {
 }
 
 const KEY_TTL_MS = 5_000;
-/** 握手失败限流超限时, 查钥缓存里这么久以内的有效回答仍拿来验签 (验过就放行): 窃听者拿明文头里的 nodeId 刷失败, 挤不掉真节点。
- *  旧一点的钥也安全 —— 撤销由 hello 经 daemon 再认一遍 (4001)。 */
-const STALE_KEY_MS = 10 * 60_000;
 const HELLO_TIMEOUT_MS = 10_000;
 const SNAPSHOT_MS = 15_000;
 const MAX_REDEEM_BODY = 16 * 1024;
@@ -140,7 +137,7 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
   };
 
   const sweepNonces = (t: number): void => { for (const [n, exp] of nonces) if (exp <= t) nonces.delete(n); };
-  /** 握手限流只数**失败的**握手 (验签通过的不计、也不受它挡, 见 STALE_KEY_MS): 同一 (来源地址, nodeId) 一分钟失败 ≥ 10 次,
+  /** 握手限流只数**失败的**握手 (验签通过的不计、也不受它挡, 见 upgrade 里的超限分支): 同一 (来源地址, nodeId) 一分钟失败 ≥ 10 次,
    *  或同一来源一分钟失败过的不同 nodeId 已有 5 个而这是第 6 个 = 超限。经反代时来源都是反代地址、大家共用一个桶, 所以不能让失败挤掉成功的;
    *  svr 重启后一批节点经同一反代重连也不会撞「不同 id 数」。超限 = 理由, 否则 undefined。 */
   const overLimit = (remote: string, nodeId: string, t: number): string | undefined => {
@@ -151,7 +148,8 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
   /** 记一次失败的握手; 顺手清掉一分钟内没动静的键与来源。 */
   const noteFailure = (remote: string, nodeId: string, t: number): void => {
     const key = `${remote}|${nodeId}`;
-    attempts.set(key, [...(attempts.get(key) ?? []).filter((x) => t - x < 60_000), t]);
+    // 只留最近 HANDSHAKES_PER_MIN 个: 判超限只看这么多, 刷得再快数组也不长 (否则每秒 R 次的开销按 R² 涨)。
+    attempts.set(key, [...(attempts.get(key) ?? []).filter((x) => t - x < 60_000), t].slice(-HANDSHAKES_PER_MIN));
     for (const [k, xs] of attempts) if (!xs.some((x) => t - x < 60_000)) attempts.delete(k);
     idsBySrc.set(remote, noteNodeId(idsBySrc.get(remote), nodeId, t).seen);
     for (const [k, m] of idsBySrc) if (![...m.values()].some((x) => t - x < 60_000)) idsBySrc.delete(k);
@@ -279,11 +277,12 @@ export const createNodeLink = (deps: NodeLinkDeps) => {
       const t = now();
       const src = remote ?? "";
       const failed = (code: RejectCode, reason: string, extra: Record<string, number> = {}): void => { noteFailure(src, h.value.nodeId, t); reject(socket, code, reason, ctx, extra); };
-      // 超限: 不问 daemon; 查钥缓存里有这个 id 的有效回答就照样验签 (验过放行), 没有就 rate-limited。
+      // 超限: 这个 id 在查钥缓存里上次的回答是 ok (不论多旧) = 已登记的真 id, 照常 keyOf (自带 5s 缓存: 每个已知 id 至多每 5s 打一次
+      // daemon) 再验签, 验过放行 —— 窃听者拿明文头里的 nodeId 刷失败刷多久都挤不掉真节点; 没回答过 ok 的 (未登记 / 撤销后缓存已删)
+      // 直接 rate-limited, 不打 daemon。缓存只在 svr 进程里: 重启后要先有一次 ok 的查钥 (未超限时的握手) 才走这条路。
       const over = overLimit(src, h.value.nodeId, t);
-      const cached = keyCache.get(h.value.nodeId);
-      if (over && !(cached?.answer.ok && t - cached.at < STALE_KEY_MS)) { failed("rate-limited", over); return; }
-      const key = over && cached ? cached.answer : await keyOf(h.value.nodeId);
+      if (over && !keyCache.get(h.value.nodeId)?.answer.ok) { failed("rate-limited", over); return; }
+      const key = await keyOf(h.value.nodeId);
       sweepNonces(t);
       const hk = h.value.version === LINK_V2 ? hubKey() : undefined;
       const v = judgeHandshake(h.value, key, t, (n) => nonces.has(n), hk?.fp);
