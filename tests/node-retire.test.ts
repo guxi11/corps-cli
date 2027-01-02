@@ -148,6 +148,7 @@ try {
 
   assert.equal(await n.busy.tick(), true);
   assert.deepEqual(Object.keys(busyBoard.get(NODE)!.uids).sort(), [U1, U2, U3], "起先三个都在 busy 快照里");
+  const fullBoard = busyBoard.get(NODE)!;
 
   // ① 节点上 stop_wizard end 了 one → 下一拍 decline → 中枢各 room 离座 + canceled + 人问的转 host, 删记录, 清忙闲; 节点表去掉
   nodeW.upsert(T[U1], { endedAt: clock });
@@ -191,12 +192,16 @@ try {
   assert.equal(n.auth.open(), 1, "未结的 decline 从队列重建");
   n.auth.sweep(HUB);
   assert.equal(n.uplink.status().queued, 1, "重扫不重复进队");
+  // 忙闲快照里它的条目只能靠 decline 的 forgetBusy 清: 上面那拍 busy 已不报它 (整块覆盖), 这里按断链前的快照塞回去, 重发期间不再有 busy 帧
+  busyBoard.set(NODE, { ...busyBoard.get(NODE)!, uids: { ...busyBoard.get(NODE)!.uids, [U2]: fullBoard.uids[U2]! } });
   n.uplink.kick();
   await until("two 在中枢退干净", () => !hubW.byUid(U2) && !seatUids().includes(U2));
   const twoIdems = new Set(declines().filter((f) => f.uid === U2).map((f) => f.idem));
   assert.equal(twoIdems.size, 1, "同一个 idem 重发");
   const c2 = hubStore.get(G1)!.msgs.filter((m) => m.re?.includes(d2.id) && m.author.kind === "daemon");
   assert.deepEqual(c2.map((m) => m.status), ["canceled"]);
+  assert.equal(busyBoard.get(NODE)!.uids[U2], undefined, "decline 清掉它在 busy 快照里的条目 (forgetBusy)");
+  assert.ok(busyBoard.get(NODE)!.uids[U3], "别的成员的条目不动");
   ok("断链时退役 → 恢复后补发; 在飞途中断 → 落盘的队列在重启后按同一 idem 补完");
 
   // ④ 中枢半途写失败 (G2 ENOSPC): write-failed (不可重试, 不堵 write lane) —— 记录留着, 节点冷却后重新提交补完

@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import type { Logger } from "pino";
 import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 import {
-  REPLICA_RESEAT_REFUSAL, humansOfRoom, judgeSeat, keepSeats, localSeatRefusal, nodeTargetOf, parseNodeSeats, recordSeat, seatAdmission, type NodeSeats, type SeatReq,
+  REPLICA_RESEAT_REFUSAL, humansOfRoom, mentionRoute, judgeSeat, keepSeats, localSeatRefusal, nodeTargetOf, parseNodeSeats, recordSeat, seatAdmission, type NodeSeats, type SeatReq,
   mentionSeatVerdict, planSeatable, seatableOf, type AutoSeat, type SeatableEntry, type SeatExisting,
 } from "../shared/node-seat.js";
 import { LOCAL_ROOM_DECLINE_NOTE, parseHubSeats, reconcileSeats, retireReason, sameSeats, type DeclineWhy, type SeatDecline } from "../shared/node-seat.js";
@@ -40,6 +40,29 @@ export interface HubSeatDeps {
   log: Logger;
   now?: () => number;
 }
+
+/** 人话点名处的路由 (index.ts humanLine; §8.9-2): 点名的远端成员没坐在本 room → 在**落这行之前**先试主人点名自动入座
+ *  (ensureRoom + mentionSeat, named 原样传; 抛错按没入座 —— 人话不能丢), 再按「已入座 / 刚入座」交给 mentionRoute。
+ *  先入座才行: 这行的 row.wake 在 append 时由 judge 算。本地成员 / 没点名照旧只走 mentionRoute。 */
+export const routeHumanMention = <R extends { node?: string; uid?: string }>(a: {
+  // 键都必填 (值可为 undefined): 调用方漏接哪一根 tsc 就报, 不会静默退回「远端点名一律不入座」。
+  rec: R | undefined; principal: string; room: string; author: Who; named: boolean | undefined;
+  seated: (room: string, uid: string) => boolean;
+  ensureRoom: (room: string) => void;
+  mentionSeat: ((a: { room: string; uid: string; author: Who; named?: boolean }) => boolean) | undefined;
+  log: Logger;
+}): { principal: string; routed: R | undefined; remote: R | undefined } => {
+  const { rec, room } = a;
+  const uid = rec?.node ? rec.uid : undefined;
+  const seatedHere = !!uid && a.seated(room, uid);
+  const autoSeated = !!uid && !seatedHere && !!a.mentionSeat && (() => {
+    try {
+      a.ensureRoom(room);
+      return a.mentionSeat!({ room, uid, author: a.author, ...(a.named !== undefined ? { named: a.named } : {}) });
+    } catch (e) { a.log.warn({ mod: "nodes", room, err: (e as Error).message }, "nodes: 主人点名自动入座失败, 按没入座处理"); return false; }
+  })();
+  return mentionRoute(rec, a.principal, room, seatedHere || autoSeated);
+};
 
 /** hello ack 的 seatable 一项 (§8.9-1): 中枢收下的可入座成员与它在中枢的名字; renamed = 节点就地 wizards.rename (与 seat.res 同效)。 */
 export interface SeatableAnswer { uid: string; name: string; renamed: boolean }

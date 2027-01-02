@@ -7,9 +7,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
-import { mentionRoute, mentionSeatVerdict, nodeTargetOf, REMOTE_MENTION_NOTE } from "../src/shared/node-seat.js";
+import { mentionSeatVerdict, nodeTargetOf, REMOTE_MENTION_NOTE } from "../src/shared/node-seat.js";
 import { DAEMON, whoKey, type Who } from "../src/shared/room.js";
-import { createHubSeat } from "../src/daemon/node-seat.js";
+import { createHubSeat, routeHumanMention } from "../src/daemon/node-seat.js";
 import { openRoomStore } from "../src/daemon/rooms.js";
 import { createRoomHub } from "../src/daemon/room-hub.js";
 import { loadWizardStore } from "../src/daemon/wizard.js";
@@ -40,7 +40,7 @@ const log = pino({ level: "silent" });
 const dir = mkdtempSync(join(tmpdir(), "corps-automention-"));
 process.env.CORPS_HOME = dir;
 try {
-  const NODE = "nabcdef0123456789", NODE2 = "n9999999999999999";
+  const NODE = "nabcdef0123456789", NODE2 = "n9999999999999999", NODE3 = "n3333333333333333";
   const wizards = loadWizardStore(join(dir, "wizards.json"));
   const lead = wizards.upsert("chat:wrG", { name: "lead", kind: "steward" });
   const mk = (uid: string, name: string, node: string, seatable = true) =>
@@ -61,7 +61,8 @@ try {
     wizards, roomState: (id) => store.get(id), log, now: () => 1_000_000,
     write: (r, ops) => { hub.write(r, ops); }, systemSay: (r, o) => { hub.systemSay(r, o); }, operatorsOf: () => [],
     isReplica: (r) => replicas.has(r),
-    nodeOf: (n) => (n === NODE ? { label: "devnode", owner: "wecom:alice" } : undefined), // NODE2 已撤销
+    // 登记表 (nodes.json): NODE 属 alice, NODE3 属 carol; NODE2 已撤销
+    nodeOf: (n) => (n === NODE ? { label: "devnode", owner: "wecom:alice" } : n === NODE3 ? { label: "carolbox", owner: "wecom:carol" } : undefined),
   });
   const H = (id: string): Who => ({ kind: "human", id });
   const W = (id: string): Who => ({ kind: "wizard", id });
@@ -69,12 +70,18 @@ try {
     store.ensure(room, { at: 1, kind, by: DAEMON });
     hub.write(room, [{ op: "join", at: 1, room, who: W(lead.uid!), ord: 1, via: "founder", by: DAEMON }]);
   };
-  const seated = (room: string, uid: string) => store.get(room)!.members.has(whoKey(W(uid)));
-  /** index.ts humanLine 的同一顺序: 先 mentionSeat, 再 mentionRoute, 再 append (to = 它)。 */
+  const seated = (room: string, uid: string) => !!store.get(room)?.members.has(whoKey(W(uid)));
+  /** index.ts humanLine 的同一条路: routeHumanMention (先试入座, 再 mentionRoute), 再 append (to = routed)。 */
+  const route = (room: string, author: string, rec: { uid?: string; target: string; node?: string; name: string }, o: {
+    named?: boolean; mentionSeat?: Parameters<typeof routeHumanMention>[0]["mentionSeat"]; ensureRoom?: (room: string) => void;
+  } = {}) => routeHumanMention({
+    rec, principal: rec.target, room, author: H(author), named: o.named,
+    seated, mentionSeat: "mentionSeat" in o ? o.mentionSeat : hs.mentionSeat, ensureRoom: o.ensureRoom ?? (() => {}), log,
+  });
   const say = (room: string, author: string, rec: { uid?: string; target: string; node?: string; name: string }, named = true) => {
-    const seatedHere = seated(room, rec.uid!);
-    const auto = !seatedHere && hs.mentionSeat({ room, uid: rec.uid!, author: H(author), named });
-    const r = mentionRoute(rec, rec.target, room, seatedHere || auto);
+    const before = seated(room, rec.uid!);
+    const r = route(room, author, rec, { named });
+    const auto = !before && seated(room, rec.uid!);
     const v = hub.append(room, { author: H(author), kind: "say", text: `.${rec.name} 干活`, origin: "inbound", ...(r.routed ? { to: [W(r.routed.uid!)] } : {}) });
     assert.ok(v.ok, JSON.stringify(v));
     if (r.remote) hub.systemSay(room, { text: REMOTE_MENTION_NOTE(r.remote.name) });
@@ -159,6 +166,39 @@ try {
   assert.equal(bad(false).mentionSeat({ room: "chat:wrF", uid: foo.uid!, author: H("alice"), named: true }), true, "系统行写不成: 座位已在, 回 true");
   assert.ok(seated("chat:wrF", foo.uid!));
   ok("写失败不抛: join 失败当没入座 · 系统行失败座位照在");
+
+  // 主人以登记表 (nodes.json) 为准, 不看远端记录上缓存 / 节点自报的 owner: 两边写得不一样时按登记表判
+  const stale = wizards.upsert(mk("w00000000f004", "stale", NODE).target, { owner: "wecom:mallory" }); // 记录说 mallory, 登记表说 alice
+  const claimed = mk("w00000000f005", "claimed", NODE3); // 记录说 alice, 登记表说 carol
+  open("chat:wrO", "wecom-group");
+  hub.append("chat:wrO", { author: H("mallory"), kind: "say", text: "我也在", origin: "inbound" });
+  assert.equal(say("chat:wrO", "mallory", stale).auto, false, "记录上的 owner (mallory) 点名不算数");
+  assert.equal(say("chat:wrO", "alice", claimed).auto, false, "记录上的 owner (alice) 点名别人登记的节点不算数");
+  assert.ok(!seated("chat:wrO", stale.uid!) && !seated("chat:wrO", claimed.uid!));
+  assert.equal(say("chat:wrO", "alice", stale).auto, true, "登记表里的主人 alice 点名 → 入座 (哪怕记录写着 mallory)");
+  assert.ok(sysTexts("chat:wrO").some((t) => /\.stale 远端入座 @devnode \(主人 wecom:alice 点名\)/.test(t)), "系统行写登记表的主人");
+  ok("主人以 nodes.json 为准: 记录 / 自报的 owner 与登记表不同时按登记表判");
+
+  // humanLine 的接线 (routeHumanMention): 先 ensureRoom 再入座 · named 原样传 · mentionSeat 抛错按没入座 (不抛, 人话照落) · 本地 / 已入座不试
+  const calls: string[] = [];
+  const spySeat = (x: { room: string; uid: string; author: Who; named?: boolean }): boolean => { calls.push(`seat:${x.room}:${x.named}`); return hs.mentionSeat(x); };
+  const n1 = route("chat:wrN", "alice", foo, { mentionSeat: spySeat, ensureRoom: (r) => { calls.push(`ensure:${r}`); open(r, "wecom-group"); } });
+  assert.deepEqual(calls, ["ensure:chat:wrN", "seat:chat:wrN:undefined"], "第一次点名时 room 还没开: 先 ensureRoom 再入座; named 缺省不带");
+  assert.ok(seated("chat:wrN", foo.uid!) && n1.routed === foo && n1.remote === undefined && n1.principal === "chat:wrN", "刚入座 = 按已入座路由到它, 落点退回 base");
+  calls.length = 0;
+  assert.equal(route("chat:wrN", "alice", foo, { mentionSeat: spySeat }).routed, foo, "已入座: 照常路由");
+  assert.deepEqual(calls, [], "已入座不再试入座");
+  assert.equal(route("chat:wrN", "alice", lead, { mentionSeat: spySeat }).routed, lead, "本地成员照旧");
+  assert.deepEqual(calls, [], "本地成员不试入座");
+  open("chat:wrX", "wecom-group");
+  const n0 = route("chat:wrX", "alice", foo, { named: false, mentionSeat: spySeat });
+  assert.deepEqual([calls, n0.routed, n0.remote], [["seat:chat:wrX:false"], undefined, foo], "named false 原样传给 mentionSeat → 不入座, 按远端未入座路由");
+  const boom = route("chat:wrX", "alice", foo, { mentionSeat: () => { throw new Error("EIO"); } });
+  assert.deepEqual([boom.routed, boom.remote, boom.principal], [undefined, foo, "chat:wrX"], "mentionSeat 抛错: 不抛出, 按没入座 (调用方照旧落提示行)");
+  const none = route("chat:wrX", "alice", foo, { mentionSeat: undefined });
+  assert.deepEqual([none.routed, none.remote], [undefined, foo], "hubSeat 还没装上: 按没入座");
+  assert.ok(!seated("chat:wrX", foo.uid!));
+  ok("humanLine 接线: 先 ensureRoom 再入座 · named 原样传 · 抛错按没入座 · 本地 / 已入座不试");
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

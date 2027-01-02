@@ -89,7 +89,7 @@ import { createNodeAttach } from "./node-attach.js";
 import { createNodeLinkClient } from "./node-link-client.js";
 import { captureCardPort, cardPortWithRelay, createHubCards, createNodeCards } from "./node-card.js";
 import { hasOwnBot } from "../shared/node-card.js";
-import { createHubSeat, createKnownUid, createNodeSeat, createSeatAuthority, pruneNodeSeats, readNodeSeats } from "./node-seat.js";
+import { createHubSeat, createKnownUid, createNodeSeat, createSeatAuthority, pruneNodeSeats, readNodeSeats, routeHumanMention } from "./node-seat.js";
 import { createHubFeed, type HubFeed } from "./node-feed.js";
 import { liteState } from "./room-archive.js";
 import { readNodeLink } from "../shared/node-local.js";
@@ -97,7 +97,7 @@ import { createNodeDownlink, openReplicaTable, type NodeDownlink } from "./node-
 import { createHubWrite, type HubWrite } from "./node-write.js";
 import { FrameTooLarge, createUplink, openOutbox, triggerRoomOf, watchUplinkFailures } from "./node-outbox.js";
 import { QUEUED_NOTE, REPLICA_WRITE_REFUSAL, UPLINK_WAIT_MS, hubToRefusal, replyOfAnswer, uplinkFailureNotice, type WriteKind } from "../shared/node-write.js";
-import { dropUnseatedRemoteJoins, isNodeTarget, mentionRoute, REMOTE_INVITE_REFUSAL, REMOTE_MENTION_NOTE, REMOTE_OP_REFUSAL } from "../shared/node-seat.js";
+import { dropUnseatedRemoteJoins, isNodeTarget, REMOTE_INVITE_REFUSAL, REMOTE_MENTION_NOTE, REMOTE_OP_REFUSAL } from "../shared/node-seat.js";
 import { accountOfRoomId, transportOfRoomId } from "../shared/room-kind.js";
 import { packageVersion } from "../shared/skill-sync.js";
 import { mayControlNamed, mayControlPane, runWebSlash } from "./web-slash.js";
@@ -729,18 +729,16 @@ const main = async (): Promise<void> => {
     // 没入座 = 点名不算数 —— 不拉它进 room (那会绕过 seat 的准入, 且 §8 决定 5: 群里点名拉远端成员推后)、不开账,
     // 这句按没点名处理 (交给本群 host / 领主), 再落一行系统提示告诉人为什么。两种都不让它当新 room 的 founder / 卡头 / 冷启动对象。
     const namedRec = wizardStore()?.get(a.principal);
-    const seatedHere = !!namedRec?.node && !!namedRec.uid && !!roomStateOf?.(baseOfKey(a.channel!))?.members.has(whoKey({ kind: "wizard", id: namedRec.uid }));
     // 无感入座 (§8.9-2): 主人本人点名自己节点上 seatable 的成员 = 在**落这行之前**同步入座 (join + 系统行), 这行随后按已入座走 ——
-    // row.wake 在 append 时由 judge 算, 先入座这行才叫得醒它。判定见 mentionSeatVerdict; 不成立照旧落 REMOTE_MENTION_NOTE。
+    // 判定见 mentionSeatVerdict, 顺序与兜底见 routeHumanMention; 不成立照旧落 REMOTE_MENTION_NOTE。
     // 落点本来就退回 base (mentionRoute 对远端成员), 先 ensureRoom(base, base) 与下面那次等价 —— 第一次在单聊里点名时 room 还没开。
-    const autoSeated = !!namedRec?.node && !!namedRec.uid && !seatedHere && !!hubSeat?.mentionSeat && (() => {
-      const base = baseOfKey(a.channel!);
-      try {
-        ensureRoom?.(base, base);
-        return hubSeat.mentionSeat({ room: base, uid: namedRec.uid!, author, ...(a.named !== undefined ? { named: a.named } : {}) });
-      } catch (e) { log.warn({ mod: "nodes", room: base, err: errText(e) }, "nodes: 主人点名自动入座失败, 按没入座处理"); return false; } // 人话不能丢
-    })();
-    const { principal, routed, remote: remoteNamed } = mentionRoute(namedRec, a.principal, baseOfKey(a.channel!), seatedHere || autoSeated);
+    const { principal, routed, remote: remoteNamed } = routeHumanMention({
+      rec: namedRec, principal: a.principal, room: baseOfKey(a.channel!), author, named: a.named,
+      seated: (r, uid) => !!roomStateOf?.(r)?.members.has(whoKey({ kind: "wizard", id: uid })),
+      ensureRoom: (r) => { ensureRoom?.(r, r); },
+      mentionSeat: hubSeat?.mentionSeat,
+      log,
+    });
     // .me 分流 (人 2026-11-24 拍板): 路由到说话人自己的克隆 (kind "me") → 这句人话不落
     // 发生地 room, 落他的私有 me-room (幂等开房, me/人入座)。发生地零行: 不 ensureRoom、
     // monitor/host 看不见、不耗发生地预算; duty 开在 me 名下 (host 槽位 —— me 是唯一 wizard
