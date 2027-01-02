@@ -1,7 +1,7 @@
 // DOM 验收 (手动跑, 不进 CI): room 视图里只画当前 member 的过程 (别的成员的话只是它收到的输入, 不带过程),
 // 过程块与消息解耦、按时刻插在消息之间; 左侧成员气泡右下角的 → 换到 <member: 发送者, room: 这条消息的 room> 组合视图
 // (它的话换到右边, 过程块换成它的), 点的那条留在原高度, FLIP 动画; 顶栏 ← (返回栈) 回到原来的 room 视图。
-// current member 自己的气泡不挂工具标记: 写下它的那次 chat_reply 是它之前那个过程块的最后一步; 触发条紧贴上下两条消息; 工具调用区是比气泡更浅的绿 (--mine-pale)。
+// current member 自己的气泡不挂工具标记: 写下它的那次 chat_reply 是它之前那个过程块的最后一步; 触发条紧贴上下两条消息; 展开的工具调用区无底色 (只有触发行 hover 有底)。
 // 跑法: LD_LIBRARY_PATH=… npx tsx tests/pov-switch.dom.mjs
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -110,7 +110,7 @@ try {
   await page.mouse.move(0, 0); await page.waitForTimeout(250);   // 底色有 .12s 过渡
   const col = await page.evaluate(() => { const probe = document.createElement("div"); document.body.appendChild(probe); const c = (v) => { probe.style.background = v; return getComputedStyle(probe).backgroundColor; };
     const r = { blk: getComputedStyle(document.querySelector('.rv-wproc[data-turn="tA"]')).backgroundColor, pale: c("var(--mine-pale)"), bub: c("var(--mine-bub)"), ci: getComputedStyle(document.querySelector(".rv-list .ci.on"), "::before").backgroundColor }; probe.remove(); return r; });
-  assert.ok(col.blk === col.pale && col.ci === col.pale && col.pale !== col.bub, "展开的工具调用区与选中的 chatitem 同是 --mine-pale (比气泡浅一档): " + JSON.stringify(col));
+  assert.ok(col.blk === "rgba(0, 0, 0, 0)" && col.ci === col.pale && col.pale !== col.bub, "展开的工具调用区无底色; 选中的 chatitem 是 --mine-pale (比气泡浅一档): " + JSON.stringify(col));
   { const d0 = process.env.WZ_SHOT_DIR || join(homedir(), ".corps", "shots"); mkdirSync(d0, { recursive: true }); await page.screenshot({ path: join(d0, "pov-switch-open.png") }); }
   await page.click('.rv-wproc[data-turn="tA"] .rv-tproc-bar');
   // 只转发的那句 (MF) 之前什么都没做: 不为一次发话单开一个块

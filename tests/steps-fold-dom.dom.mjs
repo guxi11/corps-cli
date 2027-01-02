@@ -121,10 +121,10 @@ try {
   // 过程块的样子: 触发条无底色无边框; 展开后全宽 (= 消息列内容宽); 触发条的 left 展开前后不变; 展开的清单没有左侧竖线。
   const headKey = await blkKey(-3);
   // CLI 浅绿 token 的实际值 (探针取计算色, 与块 / 面板的背景逐字比)
-  const tok = await page.evaluate(() => { const d = document.createElement("div"); document.body.appendChild(d); const v = (x) => { d.style.background = "var(" + x + ")"; return getComputedStyle(d).backgroundColor; }; const r = { hover: v("--cli-hover"), bg: v("--cli-bg"), pale: v("--mine-pale"), bub: v("--mine-bub") }; d.remove(); return r; });
-  assert.ok(tok.hover !== "rgba(0, 0, 0, 0)" && tok.bg !== "rgba(0, 0, 0, 0)" && tok.hover !== tok.bg, "有 --cli-hover / --cli-bg 两档浅绿: " + JSON.stringify(tok));
+  const tok = await page.evaluate(() => { const d = document.createElement("div"); document.body.appendChild(d); const v = (x) => { d.style.background = "var(" + x + ")"; return getComputedStyle(d).backgroundColor; }; const r = { hover: v("--cli-hover"), pale: v("--mine-pale"), bub: v("--mine-bub") }; d.remove(); return r; });
+  assert.ok(tok.hover !== "rgba(0, 0, 0, 0)", "有 --cli-hover 浅绿: " + JSON.stringify(tok));
   const alphaOf = (c) => { const m = /\/\s*([\d.]+)\s*\)$/.exec(c) || /rgba\([^)]*,\s*([\d.]+)\)$/.exec(c); return m ? Number(m[1]) : 1; };
-  assert.ok(tok.bg === tok.pale && tok.pale !== tok.bub && alphaOf(tok.hover) < 1, "浅绿: 展开底 = --mine-pale (比气泡 --mine-bub 浅一档), hover 是它的半透明一层: " + JSON.stringify(tok));
+  assert.ok(tok.pale !== tok.bub && alphaOf(tok.hover) < 1, "浅绿: hover 是 --mine-pale (比气泡 --mine-bub 浅一档) 的半透明一层: " + JSON.stringify(tok));
   const geo = (k) => page.evaluate((k) => {
     const b = document.querySelector('.rv-wproc[data-ip="' + k + '"]'), bar = b.querySelector(".rv-tproc-bar"), cs = getComputedStyle(bar), col = b.closest(".thread") || b.parentElement, cr = col.getBoundingClientRect(), br = b.getBoundingClientRect(), bcs = getComputedStyle(b);
     const ip = b.querySelector(".rv-inproc"), ics = ip && getComputedStyle(ip);
@@ -148,14 +148,14 @@ try {
   await page.mouse.move(5, 5); await page.waitForTimeout(250);
   const g1 = await geo(headKey);
   assert.equal(g1.barLeft, g0.barLeft, "触发条展开前后不左右跳: " + JSON.stringify([g0, g1]));
-  assert.equal(g1.blkBg, tok.bg, "展开: 整块浅绿 (--cli-bg): " + JSON.stringify(g1));
+  assert.equal(g1.blkBg, "rgba(0, 0, 0, 0)", "展开: 详情区无底色 (只有触发行 hover 有底): " + JSON.stringify(g1));
   assert.ok(g1.blkL === g1.colL && g1.blkR === g1.colR, "展开后左右仍贴边无空隙: " + JSON.stringify(g1));
-  assert.equal(g1.radius, "0px/0px", "展开的米色区域无圆角");
+  assert.equal(g1.radius, "0px/0px", "展开的区域无圆角");
   assert.ok(/^url\(/.test(g1.cur) && /zoom-out$/.test(g1.cur) && g1.cur === g1.ipCur, "左右 padding 处是「收起」光标 (自绘 svg, 退回 zoom-out): " + g1.cur.slice(0, 40) + "… / " + String(g1.ipCur).slice(-20));
   assert.equal(await page.evaluate((k) => getComputedStyle(document.querySelector('.rv-wproc[data-ip="' + k + '"] .px-row')).cursor, headKey), "pointer", "步骤行本身仍是手形 (点了展开那一步)");
-  // 组合视图里被过滤高亮的块 (.room-hl) 也铺米色、无圆角、两侧贴边; 点 padding 也是收起 (不被当成点高亮块的空白去切过滤)
+  // 组合视图里被过滤高亮的块 (.room-hl) 展开后也无底色 (盖过高亮底)、无圆角、两侧贴边; 点 padding 也是收起 (不被当成点高亮块的空白去切过滤)
   const hl = await page.evaluate((k) => { const b = document.querySelector('.rv-wproc[data-ip="' + k + '"]'); b.classList.add("room-hl", "hl-selected"); const cs = getComputedStyle(b), r = b.getBoundingClientRect(), t = b.closest(".thread"), tr = t.getBoundingClientRect(); return { bg: cs.backgroundColor, radius: cs.borderTopLeftRadius, l: Math.round(r.left), r: Math.round(r.right), tl: Math.round(tr.left + t.clientLeft), tr: Math.round(tr.left + t.clientLeft + t.clientWidth) }; }, headKey);
-  assert.ok(hl.bg === tok.bg && hl.radius === "0px" && hl.l === hl.tl && hl.r === hl.tr, "room-hl 的展开块同样米色 / 无圆角 / 贴边: " + JSON.stringify(hl));
+  assert.ok(hl.bg === "rgba(0, 0, 0, 0)" && hl.radius === "0px" && hl.l === hl.tl && hl.r === hl.tr, "room-hl 的展开块同样无底色 (盖过高亮底) / 无圆角 / 贴边: " + JSON.stringify(hl));
   const hp = await page.evaluate((k) => { const b = document.querySelector('.rv-wproc[data-ip="' + k + '"]'), r = b.getBoundingClientRect(), row = b.querySelector(".px-row").getBoundingClientRect(); return { x: Math.round(r.left + 4), y: Math.round(row.top + row.height / 2) }; }, headKey);
   await page.mouse.click(hp.x, hp.y);
   await page.waitForFunction((k) => !document.querySelector('.rv-wproc.open[data-ip="' + k + '"]'), headKey, { timeout: 3000 });
@@ -180,7 +180,7 @@ try {
   await page.waitForSelector('.rv-wproc[data-ip="' + midKey + '"] .px-step:last-child.open .px-body .tb', { timeout: 6000 });
   const raw = await page.evaluate((k) => { const b = document.querySelector('.rv-wproc[data-ip="' + k + '"]'), li = b.querySelector(".px-step:last-child"); return { nm: li.querySelector(".px-nm").textContent, body: li.querySelector(".px-body").textContent, bg: getComputedStyle(b).backgroundColor }; }, midKey);
   assert.ok(/chat_reply/.test(raw.nm) && /做完了/.test(raw.body), "段末一步 = 写下第二句的 chat_reply, 摊开是原始入参 / 回包: " + JSON.stringify(raw).slice(0, 300));
-  assert.equal(raw.bg, tok.bg, "展开的块 = --cli-bg");
+  assert.equal(raw.bg, "rgba(0, 0, 0, 0)", "展开的块无底色");
   await page.click('.rv-wproc[data-ip="' + tailKey + '"] .rv-tproc-bar');
   await page.waitForFunction((k) => !document.querySelector('.rv-wproc[data-ip="' + k + '"] .rv-inproc'), tailKey, { timeout: 5000 });
 
