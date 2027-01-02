@@ -21,9 +21,9 @@ export const parseNodeTarget = (t: string): { nodeId: string; uid: string } | un
 export const REMOTE_OP_REFUSAL = (name: string): string =>
   `.${name || "?"} 是远端成员 (住在别的节点上), 链路上没有此操作 —— 只能在 room 里跟它说话`;
 
-/** 人在远端成员**没入座**的群里点名它时落的系统行: 这次点名不算数 (不从群里拉远端成员, 入座只走节点侧 corps seat)。 */
+/** 人在远端成员**没入座**的群里点名它、又不满足主人点名自动入座 (mentionSeatVerdict) 时落的系统行: 这次点名不算数。 */
 export const REMOTE_MENTION_NOTE = (name: string): string =>
-  `.${name || "?"} 是远端成员 (住在别的节点上), 没有入座这个群, 不能在这里点名叫它 —— 这句已按没点名交给本群; 要请它进本群, 由它的节点主人在节点上 corps seat`;
+  `.${name || "?"} 是远端成员 (住在别的节点上), 没有入座这个群, 不能在这里点名叫它 —— 这句已按没点名交给本群; 要请它进本群, 由它的节点主人本人在这里点名它即可入座 (节点开着 autoSeat), 或在节点上 corps seat`;
 
 /** 想把远端成员拉进 room (room({with}) / 邀请 / chat_ask 自动落 dm·adhoc) 时的拒绝原话: 入座只走节点侧 corps seat (过准入)。 */
 export const REMOTE_INVITE_REFUSAL = (name: string): string =>
@@ -144,4 +144,85 @@ export const keepSeats = (t: NodeSeats, keep: (hubId: string) => boolean): NodeS
 export const recordSeat = (t: NodeSeats, s: { uid: string; hubId: string; name: string; room: string; at: number }): NodeSeats => {
   const prev = t[s.uid]?.hubId === s.hubId ? t[s.uid]!.rooms : [];
   return { ...t, [s.uid]: { hubId: s.hubId, name: s.name, rooms: [...new Set([...prev, s.room])], at: s.at } };
+};
+
+// ── 无感入座 (§8.9): 节点预登记可入座成员 + 主人点名自动入座 ───────────────
+
+/** 节点开关 `daemon.nodeLink.autoSeat`: true = 报全部自由成员; false = 不报 (只许 corps seat); 字符串数组 = 成员名白名单。 */
+export type AutoSeat = boolean | readonly string[];
+/** hello.seatable 的一项 (节点报给中枢的可入座成员)。 */
+export interface SeatableEntry { uid: string; name: string; description?: string; tier?: string }
+export const SEATABLE_MAX = 200;
+
+/** 节点侧: 按开关列出可入座成员 —— 与 corps seat 同一套 localSeatRefusal (分身 / .me / perceptron / 没 uid 的滤掉),
+ *  本部署作为中枢时名册里的远端记录 (node) 也不是本机成员。白名单按名字大小写不敏感比 (`fold` 注入 = wizard.ts foldName)。 */
+export const seatableOf = (
+  recs: readonly { ordinal?: number; kind?: string; uid?: string; name: string; node?: string; description?: string; tier?: string }[],
+  autoSeat: AutoSeat, fold: (n: string) => string,
+): SeatableEntry[] => {
+  if (autoSeat === false) return [];
+  const allow = Array.isArray(autoSeat) ? new Set(autoSeat.map((n) => fold(n.replace(/^\./, "")))) : undefined;
+  return recs
+    .filter((r) => !r.node && !localSeatRefusal(r, r.name) && (!allow || allow.has(fold(r.name))))
+    .slice(0, SEATABLE_MAX)
+    .map((r) => ({ uid: r.uid!, name: r.name, ...(r.description ? { description: r.description.slice(0, SEAT_DESC_MAX) } : {}), ...(r.tier ? { tier: r.tier } : {}) }));
+};
+
+/** hello 帧 → 预登记请求; 老节点不带 seatable = undefined (中枢照旧, ack 不带 seatable)。坏项丢掉, 不拒整帧。
+ *  `avoid` = 节点本地不可入座的名字 (分身 / .me …), 中枢挑名时与别的 seatable 名字一起避开。 */
+export const parseHelloSeatable = (f: Record<string, unknown>): { entries: SeatableEntry[]; avoid: string[] } | undefined => {
+  if (!Array.isArray(f.seatable)) return undefined;
+  const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+  const seen = new Set<string>();
+  const entries = (f.seatable as unknown[]).slice(0, SEATABLE_MAX).flatMap((x): SeatableEntry[] => {
+    const r = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+    const uid = str(r.uid), name = str(r.name), description = str(r.description).slice(0, SEAT_DESC_MAX), tier = str(r.tier);
+    if (!isUid(uid) || !normalizeTag(name) || seen.has(uid)) return [];
+    seen.add(uid);
+    return [{ uid, name, ...(description ? { description } : {}), ...(tier ? { tier } : {}) }];
+  });
+  const avoid = Array.isArray(f.avoid) ? (f.avoid as unknown[]).filter((x): x is string => typeof x === "string" && !!x).slice(0, SEAT_AVOID_MAX) : [];
+  return { entries, avoid };
+};
+
+/** 预登记的一项判定结果: fresh = 新建远端记录; 否则刷新已有的 (本节点的)。 */
+export type SeatablePlan =
+  | { uid: string; ok: true; fresh: boolean; name: string; renamed: boolean; entry: SeatableEntry }
+  | { uid: string; ok: false; code: "uid-taken"; reason: string };
+
+/** 中枢判一次预登记 (与 judgeSeat 同一套 uid 归属 + 取名, 但不看 room): 逐项累积已占名 —— 同一帧里两个成员不会挑到同一个 -N。
+ *  新成员避开 = 中枢现有名 ∪ hello.avoid ∪ 本帧其余成员的节点名 (节点就地改名才不会再撞)。 */
+export const planSeatable = (a: {
+  entries: readonly SeatableEntry[]; avoid: readonly string[]; nodeId: string;
+  existing: (uid: string) => SeatExisting | undefined; hubNames: readonly string[]; pick: (want: string, taken: readonly string[]) => string;
+}): SeatablePlan[] =>
+  a.entries.reduce<{ taken: string[]; out: SeatablePlan[] }>((acc, e) => {
+    const prev = a.existing(e.uid);
+    if (prev && prev.node !== a.nodeId) {
+      return { ...acc, out: [...acc.out, { uid: e.uid, ok: false, code: "uid-taken", reason: prev.node ? "这个 uid 在中枢已属另一个节点" : "这个 uid 在中枢是本地成员" }] };
+    }
+    if (prev) return { ...acc, out: [...acc.out, { uid: e.uid, ok: true, fresh: false, name: prev.name, renamed: prev.name !== e.name, entry: e }] };
+    const others = a.entries.filter((o) => o.uid !== e.uid).map((o) => o.name);
+    const name = a.pick(e.name, [...acc.taken, ...a.avoid, ...others]);
+    return { taken: [...acc.taken, name], out: [...acc.out, { uid: e.uid, ok: true, fresh: true, name, renamed: name !== e.name, entry: e }] };
+  }, { taken: [...a.hubNames], out: [] }).out;
+
+/** 主人点名自动入座的判定 (中枢 inbound 点名处; §8.9-2): 全部成立才入座, 否则照旧只落 REMOTE_MENTION_NOTE。
+ *  - 这句显式点了名 (named !== false; 主人只说话不点名不拉人);
+ *  - room 不是本部署作为节点拿到的副本 (一跳, §8.8);
+ *  - 远端记录带 seatable 标记 (节点最近一次 hello 列为可入座; 链路断着也认);
+ *  - 节点仍登记在册, 行作者 principal == 登记表里的节点主人 (不看节点自报, 也不看记录上缓存的 owner);
+ *  - seatAdmission(room, owner) 通过 (单聊只许主人自己的, 群 = 主人是人类成员 / 运营者)。 */
+export const mentionSeatVerdict = (a: {
+  named?: boolean; replica: boolean; seatable: boolean; author: string; owner: string | undefined;
+  admission: () => { ok: true } | SeatFail;
+}): { ok: true } | { ok: false; why: string } => {
+  if (a.named === false) return { ok: false, why: "没点名" };
+  if (a.replica) return { ok: false, why: "副本 room" };
+  if (!a.seatable) return { ok: false, why: "节点没把它列为可入座" };
+  if (!a.owner) return { ok: false, why: "节点未登记 / 已撤销" };
+  const who = principalOf(a.author);
+  if (!who || who !== principalOf(a.owner)) return { ok: false, why: "说话人不是节点主人" };
+  const adm = a.admission();
+  return adm.ok ? { ok: true } : { ok: false, why: adm.reason };
 };

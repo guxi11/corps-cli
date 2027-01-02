@@ -19,7 +19,7 @@ import {
   type NodeRecord, type NodeTable,
 } from "../shared/node-registry.js";
 import { expandHome } from "../shared/paths.js";
-import { parseSeatReq, type SeatReq } from "../shared/node-seat.js";
+import { parseHelloSeatable, parseSeatReq, type SeatReq, type SeatableEntry } from "../shared/node-seat.js";
 import { principalOf } from "../shared/principal.js";
 import { principalOfHuman } from "../shared/user-id.js";
 import {
@@ -41,6 +41,8 @@ export interface NodeAttachDeps {
   seat?: (req: SeatReq, node: { nodeId: string; label: string; owner: string }) => SeatAnswer;
   /** hello 的 ack 里带的「中枢视角的已入座」。缺省 = []。 */
   seatsOf?: (nodeId: string) => Array<{ uid: string; name: string; rooms: string[] }>;
+  /** hello.seatable 预登记 (§8.9-1; daemon/node-seat.ts preregister)。缺省 = 不认 (ack 不带 seatable, 节点照旧)。 */
+  preregister?: (entries: readonly SeatableEntry[], avoid: readonly string[], node: { nodeId: string; label: string; owner: string }) => Array<{ uid: string; name: string; renamed: boolean }>;
   /** 下行 (步骤 4; daemon/node-feed.ts): pull 挂起到有写入 / waitMs, seen 由中枢写 op。回的是不带 re 的回答帧。缺省 = 不认 (unknown-type)。 */
   feed?: () => { pull: (nodeId: string, f: Record<string, unknown>) => Promise<Record<string, unknown>>; seen: (nodeId: string, f: Record<string, unknown>) => Record<string, unknown> } | undefined;
   /** 上行 (步骤 5; daemon/node-write.ts): write 帧 → write.res / error (不带 re)。缺省 = 不认 (unknown-type)。 */
@@ -291,7 +293,12 @@ export const createNodeAttach = (deps: NodeAttachDeps): NodeAttach => {
     if (type === "hello") {
       deps.log.info({ nodeId, label: k.label, conn: b?.connId }, "nodes: 节点 hello");
       // seats: 中枢视角的已入座 (步骤 3 起有内容)。owner 只供显示, 节点不得据此授权。
-      reply(res, 200, { frames: [{ type: "ack", re, hubId, owner: k.owner, label: k.label, seats: deps.seatsOf?.(nodeId) ?? [], hubTime: now() }] });
+      // seatable (§8.9-1): 节点带了才处理 (老节点不带 = 照旧); 先预登记再算 seats, ack 里的名字是同一拍的。
+      const pre = deps.preregister ? parseHelloSeatable(f as Record<string, unknown>) : undefined;
+      let seatable: ReturnType<NonNullable<NodeAttachDeps["preregister"]>> | undefined;
+      try { seatable = pre ? deps.preregister!(pre.entries, pre.avoid, { nodeId, label: k.label, owner: k.owner }) : undefined; }
+      catch (e) { deps.log.warn({ nodeId, err: (e as Error).message }, "nodes: 预登记失败, hello 照常 ack (不带 seatable)"); }
+      reply(res, 200, { frames: [{ type: "ack", re, hubId, owner: k.owner, label: k.label, seats: deps.seatsOf?.(nodeId) ?? [], ...(seatable ? { seatable } : {}), hubTime: now() }] });
       return;
     }
     if (type === "detach") {

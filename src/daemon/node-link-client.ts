@@ -36,6 +36,10 @@ export interface NodeLinkClientDeps {
   pollMs?: number;
   /** hello 里报的各副本游标 (步骤 4; 下行实际以 pull 帧里的游标为准)。 */
   helloCursors?: (hubId: string) => Record<string, number>;
+  /** hello 里额外带的字段 (§8.9 预登记: seatable / avoid); 缺省 = 不带。 */
+  helloExtra?: (hubId: string) => Record<string, unknown> | undefined;
+  /** hello 的 ack 收到之后 (链路已 up): 节点据 ack.seatable 就地改名。抛错不影响连通。 */
+  onHelloAck?: (ack: Record<string, unknown>) => void;
 }
 
 const ACK_TIMEOUT_MS = 30_000;
@@ -49,6 +53,9 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
   const log = deps.log;
   const stateDir = (): string => deps.cfg().daemon.stateDir;
   const seatUids = (hubId: string): string[] => seatUidsOf(stateDir(), hubId);
+  const helloExtra = (hubId: string): Record<string, unknown> => {
+    try { return deps.helloExtra?.(hubId) ?? {}; } catch (e) { log.warn({ err: (e as Error).message }, "node link: hello 附加字段算不出, 照常 hello"); return {}; }
+  };
   let status: LinkStatus = { state: "off", since: now(), attempts: 0 };
   let ws: WebSocket | undefined;
   let confMtime = -1;
@@ -140,10 +147,11 @@ export const createNodeLinkClient = (deps: NodeLinkClientDeps) => {
     });
     w.on("open", () => {
       set({ state: "handshaking" });
-      send({ type: "hello", node: { nodeId: conf!.nodeId, label: conf!.label, corps: deps.version }, seats: seatUids(conf!.hubId), cursors: deps.helloCursors?.(conf!.hubId) ?? {} }, (ack) => {
+      send({ type: "hello", node: { nodeId: conf!.nodeId, label: conf!.label, corps: deps.version }, seats: seatUids(conf!.hubId), cursors: deps.helloCursors?.(conf!.hubId) ?? {}, ...helloExtra(conf!.hubId) }, (ack) => {
         if (ack.type !== "ack") { fail(String(ack.code ?? "hello-refused"), String(ack.reason ?? "hello 没被接受")); return; }
         set({ state: "up", attempts: 0, hubId: typeof ack.hubId === "string" ? ack.hubId : conf!.hubId, owner: typeof ack.owner === "string" ? ack.owner : conf!.owner });
         log.info({ url, nodeId: conf!.nodeId, hubId: status.hubId }, "node link: 已连通");
+        try { deps.onHelloAck?.(ack); } catch (e) { log.warn({ err: (e as Error).message }, "node link: 处理 hello ack 失败"); }
         const pingSec = Number((ack.limits as { pingSec?: unknown } | undefined)?.pingSec) || PING_SEC;
         pingTimer = setInterval(() => {
           // 回答超时的请求 (含 ping) = 链路坏了: 断开重连。

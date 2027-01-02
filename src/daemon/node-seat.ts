@@ -8,6 +8,7 @@ import type { Logger } from "pino";
 import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 import {
   REPLICA_RESEAT_REFUSAL, humansOfRoom, judgeSeat, keepSeats, localSeatRefusal, nodeTargetOf, parseNodeSeats, recordSeat, seatAdmission, type NodeSeats, type SeatReq,
+  mentionSeatVerdict, planSeatable, seatableOf, type AutoSeat, type SeatableEntry,
 } from "../shared/node-seat.js";
 import { expandHome } from "../shared/paths.js";
 import { DAEMON, whoKey, type RoomOp, type RoomState, type Who } from "../shared/room.js";
@@ -25,9 +26,14 @@ export interface HubSeatDeps {
   isReplica?: (room: string) => boolean;
   /** 成员结束的离座 (daemon/room-leave.ts: 各 room 写 leave, 名下未决 duty 落 canceled 叫醒提问者 / 人问的转 host); 回没写成的 room 数。 */
   leaveRooms?: (target: string, why: string) => number;
+  /** 登记表里仍有效 (未撤销) 的节点: 主人点名自动入座 (§8.9-2) 取 owner / label 用。缺省 = 一律不认 (不自动入座)。 */
+  nodeOf?: (nodeId: string) => { label: string; owner: string } | undefined;
   log: Logger;
   now?: () => number;
 }
+
+/** hello ack 的 seatable 一项 (§8.9-1): 中枢收下的可入座成员与它在中枢的名字; renamed = 节点就地 wizards.rename (与 seat.res 同效)。 */
+export interface SeatableAnswer { uid: string; name: string; renamed: boolean }
 
 export const createHubSeat = (deps: HubSeatDeps) => {
   const now = deps.now ?? Date.now;
@@ -92,7 +98,54 @@ export const createHubSeat = (deps: HubSeatDeps) => {
   /** 启动对账: 登记表里每个已撤销节点跑一遍 revoke (没有残留记录的是空操作)。回补上离座的 uid 数。 */
   const reconcile = (nodes: readonly { nodeId: string; revokedAt?: number }[]): number =>
     nodes.filter((n) => n.revokedAt !== undefined).reduce((k, n) => k + revoke(n.nodeId).left.length, 0);
-  return { seat, seatsOf, revoke, reconcile };
+  /** hello 的 seatable 预登记 (§8.9-1): 每个 uid 走与 seat 同一套 uid 归属 + 取名, 建 / 刷新远端记录但**不进任何 room**, 记录上落 seatable 标记;
+   *  本节点这次没列的远端记录清标记 (记录本身不删 —— 已入座的照旧在座)。uid-taken 的跳过记日志。回 ack 的 seatable。 */
+  const preregister = (entries: readonly SeatableEntry[], avoid: readonly string[], node: { nodeId: string; label: string; owner: string }): SeatableAnswer[] => {
+    const { wizards } = deps;
+    const reserved = [...(wizards.classes?.all().map((c) => c.name) ?? []), ME_ALIAS];
+    const plans = planSeatable({
+      entries, avoid, nodeId: node.nodeId,
+      existing: (uid) => { const w = wizards.byUid(uid); return w ? { ...(w.node ? { node: w.node } : {}), name: w.name } : undefined; },
+      hubNames: wizards.all().map((w) => w.name),
+      pick: (want, taken) => pickName(want, taken, reserved),
+    });
+    const at = now();
+    const answers = plans.flatMap((p): SeatableAnswer[] => {
+      if (!p.ok) { deps.log.warn({ nodeId: node.nodeId, uid: p.uid, code: p.code, reason: p.reason }, "nodes: 预登记跳过"); return []; }
+      const meta = { owner: node.owner, seatable: true, ...(p.entry.description ? { description: p.entry.description } : {}), ...(p.entry.tier ? { tier: p.entry.tier } : {}) };
+      if (!p.fresh) { wizards.upsert(wizards.byUid(p.uid)!.target, meta); return [{ uid: p.uid, name: p.name, renamed: p.renamed }]; }
+      const target = nodeTargetOf(node.nodeId, p.uid);
+      const rec = wizards.upsert(target, { uid: p.uid, name: p.name, node: node.nodeId, kind: "worker", identity: target, bornAt: at, memory: [], ...meta });
+      if (rec.uid !== p.uid) { wizards.drop(target); deps.log.warn({ nodeId: node.nodeId, uid: p.uid }, "nodes: 预登记跳过 — 名册收不下这个 uid"); return []; }
+      return [{ uid: p.uid, name: p.name, renamed: p.renamed }];
+    });
+    const listed = new Set(answers.map((x) => x.uid));
+    const stale = wizards.all().filter((w) => w.node === node.nodeId && w.seatable && !listed.has(w.uid ?? ""));
+    for (const w of stale) wizards.upsert(w.target, { seatable: undefined });
+    deps.log.info({ nodeId: node.nodeId, listed: answers.length, skipped: plans.length - answers.length, cleared: stale.length }, "nodes: 预登记可入座成员");
+    return answers;
+  };
+  /** 主人点名自动入座 (§8.9-2; 中枢 inbound 点名处在**落这行之前**调): 条件见 mentionSeatVerdict。成立 = 同步写 join{role:"remote", via:"mention"}
+   *  + 一条系统行, 回 true —— 调用方随后按已入座走 (开账, 这行的 row.wake 由 judge 算时已带上它)。链路断着也照样入座 (账本单写者在中枢)。 */
+  const mentionSeat = (a: { room: string; uid: string; author: Who; named?: boolean }): boolean => {
+    const rec = deps.wizards.byUid(a.uid);
+    if (!rec?.node || a.author.kind !== "human") return false;
+    const who: Who = { kind: "wizard", id: a.uid };
+    const s = deps.roomState(a.room);
+    if (!s || s.members.has(whoKey(who))) return false;
+    const node = deps.nodeOf?.(rec.node);
+    const v = mentionSeatVerdict({
+      named: a.named, replica: !!deps.isReplica?.(a.room), seatable: !!rec.seatable, author: a.author.id, owner: node?.owner,
+      // 主人此刻正在这里说话 (这行随后就落): 算进人类成员 —— 第一次开口就点名的主人不该被「没在里面说过话」挡住。
+      admission: () => seatAdmission({ room: a.room, owner: node!.owner, humans: [...humansOfRoom(s), a.author.id], operators: deps.operatorsOf(a.room) }),
+    });
+    if (!v.ok) { deps.log.info({ room: a.room, uid: a.uid, why: v.why }, "nodes: 点名远端成员, 不自动入座"); return false; }
+    deps.write(a.room, [{ op: "join", at: now(), room: a.room, who, ord: s.nextOrd, via: "mention", by: a.author, role: "remote" }]);
+    deps.systemSay(a.room, { text: `${SYSTEM_HEAD}.${rec.name} 远端入座 @${node!.label} (主人 ${node!.owner} 点名)` });
+    deps.log.info({ nodeId: rec.node, uid: a.uid, room: a.room, name: rec.name }, "nodes: 主人点名, 远端成员自动入座");
+    return true;
+  };
+  return { seat, seatsOf, revoke, reconcile, preregister, mentionSeat };
 };
 
 // ── 节点侧 ─────────────────────────────────────────────────────────────
@@ -169,5 +222,31 @@ export const createNodeSeat = (deps: NodeSeatDeps) => {
     deps.log.info({ uid: rec!.uid, room, hubName, localName, renamed: f.renamed === true }, "node seat: 已入座");
     return { ok: true, name: hubName, room: String(f.room ?? room), uid: rec!.uid!, renamed: f.renamed === true, hubId, localName };
   };
-  return { seat };
+  /** hello 的预登记载荷 (§8.9-1): 按 autoSeat 列出自由成员; avoid = 本机其余身份 (分身 / .me …) 的名字, 中枢挑名时避开。
+   *  false / 名册没就绪 = 不带 seatable (中枢照旧, 也不清它那边的标记 —— 老节点同形)。 */
+  const helloSeatable = (autoSeat: AutoSeat): { seatable: SeatableEntry[]; avoid: string[] } | undefined => {
+    const wizards = deps.wizards();
+    if (!wizards || autoSeat === false) return undefined;
+    const seatable = seatableOf(wizards.all(), autoSeat, foldName);
+    const listed = new Set(seatable.map((e) => e.uid));
+    const avoid = [...new Set(wizards.all().filter((w) => w.name && !listed.has(w.uid ?? "")).map((w) => w.name))];
+    return { seatable, avoid };
+  };
+  /** hello ack 的 seatable: 中枢定的名字与本地不同就就地改名 (不换会话键), 与 seat.res renamed 同效。回改了名的几个。 */
+  const applySeatable = (ans: unknown): Array<{ uid: string; from: string; to: string }> => {
+    const wizards = deps.wizards();
+    if (!wizards || !Array.isArray(ans)) return [];
+    return ans.flatMap((x): Array<{ uid: string; from: string; to: string }> => {
+      const r = (x ?? {}) as Record<string, unknown>;
+      const rec = typeof r.uid === "string" ? wizards.byUid(r.uid) : undefined;
+      const hubName = typeof r.name === "string" ? r.name : "";
+      if (!rec || rec.node || !hubName || foldName(hubName) === foldName(rec.name)) return [];
+      try {
+        const to = wizards.rename(rec.target, hubName);
+        if (foldName(to) !== foldName(hubName)) deps.log.warn({ uid: rec.uid, hubName, localName: to }, "node seat: 预登记改名没落到中枢定的名字");
+        return [{ uid: rec.uid!, from: rec.name, to }];
+      } catch (e) { deps.log.warn({ uid: rec.uid, hubName, err: (e as Error).message }, "node seat: 预登记改名失败"); return []; }
+    });
+  };
+  return { seat, helloSeatable, applySeatable };
 };

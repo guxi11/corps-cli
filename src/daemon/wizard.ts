@@ -152,6 +152,8 @@ export interface WizardRecord {
   /** 远端成员 (阶段 2 远端入座): 它住在哪个节点 (nodes.json 的 nodeId)。有它 = target 是合成的 `node:<nodeId>/<uid>`,
    *  中枢没有它的 pane / 绑定 / transcript —— 凡碰 tmux / 绑定的入口都拒 (shared/node-seat.ts isNodeTarget)。owner 取登记表, 不收节点自报。 */
   node?: string;
+  /** 远端成员: 节点最近一次 hello 把它列在 seatable 里 (§8.9 预登记)。持久 —— 链路断着时主人点名也要认得; 下一次 hello 不再列它就清掉。 */
+  seatable?: boolean;
 }
 
 export interface WizardStore {
