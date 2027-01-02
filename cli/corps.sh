@@ -113,6 +113,8 @@ corps <subcommand>
                          bundled skills (e.g. 企微文档套件): show / reinstall / opt out / take over
   audit [.name|slot]     token/cost breakdown for the current Claude session (main + subagents);
                          .name = that member's session (same as IM `/audit <.name>`); slot = the part after # in a target key (legacy)
+  audit errors [--since 7d] [--member <name>] [--self] [--all] [--json]
+                         tool call errors across members' transcripts, grouped by corps-related kind (count / member / session / sample)
   chat code [--as <principal>]
                          issue a chat (web) login code (same as sending /chat in an IM DM; --as = issuer principal, default defaultChat)
   ext <enroll|ask|wait|inbox|ack|cancel|status|rotate>

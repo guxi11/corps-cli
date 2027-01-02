@@ -118,6 +118,11 @@ const pushToWeCom = async (sid: string, markdown: string): Promise<void> => {
 };
 
 const main = async (): Promise<void> => {
+  // `corps audit errors …` = tool call 错误审计 (cli/audit-errors.ts); 其余参数仍是 token/成本审计的成员名 / slot。
+  if (process.argv[2] === "errors") {
+    try { (await import("./audit-errors.js")).runErrorAudit(process.argv.slice(3)); } catch (e) { console.error(`audit errors: ${(e as Error).message}`); process.exit(2); }
+    return;
+  }
   const tag = (process.argv.slice(2).join(" ") || "").trim().replace(/^#/, "");
 
   if (tag) {

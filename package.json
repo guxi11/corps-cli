@@ -40,6 +40,8 @@
     "dist/cli/sync.js.map",
     "dist/cli/audit.js",
     "dist/cli/audit.js.map",
+    "dist/cli/audit-errors.js",
+    "dist/cli/audit-errors.js.map",
     "dist/cli/chat.js",
     "dist/cli/chat.js.map",
     "dist/cli/ext.js",

@@ -174,6 +174,7 @@ corps wx [list|bind|unbind]   # 微信 ClawBot：终端扫码绑定 / 查看 / �
 corps ext <enroll|ask|wait|inbox|ack|cancel|status|rotate>   # 外部 agent 接入
 corps skills [list|install|remove|pin|unpin|update]           # 内置 skill 的落地状态
 corps audit               # 当前会话 token / 成本明细（含 subagent）
+corps audit errors [--since 7d] [--member <名字>] [--self] [--all] [--json]   # tool call 错误审计：按 corps 相关类型汇总次数 / 出处 / 样例
 corps svr                 # 起独立的详情 / chat 服务（只读）
 corps config-path         # 当前使用的配置文件
 corps sync / unsync       # 清掉老版本写进全机的 hook / MCP / env（现在都按会话注入）；codex 目标会写 / 移除它的 hook
