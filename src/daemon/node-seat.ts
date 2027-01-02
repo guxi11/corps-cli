@@ -8,7 +8,7 @@ import type { Logger } from "pino";
 import { SYSTEM_HEAD } from "../shared/brand-ids.js";
 import {
   REPLICA_RESEAT_REFUSAL, humansOfRoom, judgeSeat, keepSeats, localSeatRefusal, nodeTargetOf, parseNodeSeats, recordSeat, seatAdmission, type NodeSeats, type SeatReq,
-  planSeatable, seatableOf, type AutoSeat, type SeatableEntry,
+  mentionSeatVerdict, planSeatable, seatableOf, type AutoSeat, type SeatableEntry,
 } from "../shared/node-seat.js";
 import { expandHome } from "../shared/paths.js";
 import { DAEMON, whoKey, type RoomOp, type RoomState, type Who } from "../shared/room.js";
@@ -26,6 +26,8 @@ export interface HubSeatDeps {
   isReplica?: (room: string) => boolean;
   /** 成员结束的离座 (daemon/room-leave.ts: 各 room 写 leave, 名下未决 duty 落 canceled 叫醒提问者 / 人问的转 host); 回没写成的 room 数。 */
   leaveRooms?: (target: string, why: string) => number;
+  /** 登记表里仍有效 (未撤销) 的节点: 主人点名自动入座 (§8.9-2) 取 owner / label 用。缺省 = 一律不认 (不自动入座)。 */
+  nodeOf?: (nodeId: string) => { label: string; owner: string } | undefined;
   log: Logger;
   now?: () => number;
 }
@@ -123,7 +125,27 @@ export const createHubSeat = (deps: HubSeatDeps) => {
     deps.log.info({ nodeId: node.nodeId, listed: answers.length, skipped: plans.length - answers.length, cleared: stale.length }, "nodes: 预登记可入座成员");
     return answers;
   };
-  return { seat, seatsOf, revoke, reconcile, preregister };
+  /** 主人点名自动入座 (§8.9-2; 中枢 inbound 点名处在**落这行之前**调): 条件见 mentionSeatVerdict。成立 = 同步写 join{role:"remote", via:"mention"}
+   *  + 一条系统行, 回 true —— 调用方随后按已入座走 (开账, 这行的 row.wake 由 judge 算时已带上它)。链路断着也照样入座 (账本单写者在中枢)。 */
+  const mentionSeat = (a: { room: string; uid: string; author: Who; named?: boolean }): boolean => {
+    const rec = deps.wizards.byUid(a.uid);
+    if (!rec?.node || a.author.kind !== "human") return false;
+    const who: Who = { kind: "wizard", id: a.uid };
+    const s = deps.roomState(a.room);
+    if (!s || s.members.has(whoKey(who))) return false;
+    const node = deps.nodeOf?.(rec.node);
+    const v = mentionSeatVerdict({
+      named: a.named, replica: !!deps.isReplica?.(a.room), seatable: !!rec.seatable, author: a.author.id, owner: node?.owner,
+      // 主人此刻正在这里说话 (这行随后就落): 算进人类成员 —— 第一次开口就点名的主人不该被「没在里面说过话」挡住。
+      admission: () => seatAdmission({ room: a.room, owner: node!.owner, humans: [...humansOfRoom(s), a.author.id], operators: deps.operatorsOf(a.room) }),
+    });
+    if (!v.ok) { deps.log.info({ room: a.room, uid: a.uid, why: v.why }, "nodes: 点名远端成员, 不自动入座"); return false; }
+    deps.write(a.room, [{ op: "join", at: now(), room: a.room, who, ord: s.nextOrd, via: "mention", by: a.author, role: "remote" }]);
+    deps.systemSay(a.room, { text: `${SYSTEM_HEAD}.${rec.name} 远端入座 @${node!.label} (主人 ${node!.owner} 点名)` });
+    deps.log.info({ nodeId: rec.node, uid: a.uid, room: a.room, name: rec.name }, "nodes: 主人点名, 远端成员自动入座");
+    return true;
+  };
+  return { seat, seatsOf, revoke, reconcile, preregister, mentionSeat };
 };
 
 // ── 节点侧 ─────────────────────────────────────────────────────────────

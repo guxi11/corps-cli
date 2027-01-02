@@ -481,6 +481,13 @@ daemon 路由键去重约 123 个, MCP 实际调到的 44 条路径:
 - 中枢 (`daemon/node-seat.ts` `preregister`, frameRoute 的 hello 处理里先于 `seatsOf` 调): uid 属别的节点 / 是中枢本地成员 = 跳过 + warn 日志, 不进 ack; 新的建远端记录 (target `node:<nodeId>/<uid>`, owner 取 `nodes.json`), 已有的刷新描述 / 档位 / owner; 都落**持久标记 `seatable: true`** (`WizardRecord.seatable`), 不写任何 room 行。本节点这次没列的远端记录清标记, 记录本身不删 (已入座的照旧在座, 没入座的留在名册)。hello 不带 `seatable` = 不动标记。预登记抛错只记日志, hello 照常 ack (不带 `seatable`)。
 - ack 回 `seatable: [{uid, name, renamed}]` (只列收下的); 节点 `applySeatable` 对名字不同的就地 `wizards.rename` (不换会话键, 与 `seat.res renamed` 同效)。`seats` 同一拍算, 所以预登记过、没入座的成员也会以 `rooms: []` 出现在 `seats` 里。
 
+**落地: 第 2 / 4 点 主人点名自动入座 (2027-01-02, `.RoseTaylor0`, wt/auto-seat)**:
+- 判定是纯函数 `shared/node-seat.ts` `mentionSeatVerdict`, IO 在 `daemon/node-seat.ts` `createHubSeat().mentionSeat`, `daemon/index.ts` humanLine 在 `mentionRoute` **之前**调 (成立 = 当作已入座传给 mentionRoute, 之后开账 / `to` / 唤醒与已入座完全同一条路)。条件全部成立才入座: 这句显式点了名 (`named !== false`; 老入站不带 = 按点了名) · room 不是副本 (`isReplica`, §8.8 一跳) · 远端记录带 `seatable` 标记 · 节点仍在 `nodes.json` 且未撤销 · 行作者 `principalOf` == 登记表的 `owner` (不看记录上缓存的 owner、不看节点自报) · `seatAdmission(room, owner)` 通过。
+- 准入的「人类成员」把**正在说这句话的主人**算进去: 主人第一次在群里开口就点名也能入座 (这行随后就落, 与「在里面说过话」同义)。单聊仍只许主人自己的。
+- 写的是 `join{role:"remote", via:"mention", by: 主人}` + 系统行「`.foo 远端入座 @<label> (主人 <owner> 点名)`」, 都先于这句人话落账; 随后 `to` = 它, judge 算 `row.wake` 时已有它。点名第一次发生在单聊、room 还没开时, 先 `ensureRoom(base, base)` (与随后那次等价)。
+- 不成立 (别人点名 / 不点名 / 非 seatable / 准入不过 / 副本 / 节点撤销) 一律照旧落 `REMOTE_MENTION_NOTE`, 文案补了「由它的节点主人本人在这里点名它即可入座 (节点开着 autoSeat), 或在节点上 corps seat」。
+- 第 4 点: `mentionSeat` 不看链路, 断着也照样入座、开账; 唤醒等链路恢复按游标补 (断链 = 未知, 步骤 6)。
+
 ### 附录 A: 链路协议 v1
 
 > 2026-12-31 步骤 0 契约 (`.DavidHill0`)。本轮 (步骤 0–3) 只实现 `hello` / `ack` / `error` / `seat.req` / `seat.res` / `rename` / `ping` (步骤 2 另加 `detach`); `rows` / `seen` / `write` 只占名, 字段在步骤 4–5 定稿时补进本附录。头名走 `shared/brand-ids.ts` 的 `header()` (写侧只发 `x-corps-*`), 本附录写的是现行名。

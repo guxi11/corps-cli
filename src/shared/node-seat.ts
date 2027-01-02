@@ -21,9 +21,9 @@ export const parseNodeTarget = (t: string): { nodeId: string; uid: string } | un
 export const REMOTE_OP_REFUSAL = (name: string): string =>
   `.${name || "?"} 是远端成员 (住在别的节点上), 链路上没有此操作 —— 只能在 room 里跟它说话`;
 
-/** 人在远端成员**没入座**的群里点名它时落的系统行: 这次点名不算数 (不从群里拉远端成员, 入座只走节点侧 corps seat)。 */
+/** 人在远端成员**没入座**的群里点名它、又不满足主人点名自动入座 (mentionSeatVerdict) 时落的系统行: 这次点名不算数。 */
 export const REMOTE_MENTION_NOTE = (name: string): string =>
-  `.${name || "?"} 是远端成员 (住在别的节点上), 没有入座这个群, 不能在这里点名叫它 —— 这句已按没点名交给本群; 要请它进本群, 由它的节点主人在节点上 corps seat`;
+  `.${name || "?"} 是远端成员 (住在别的节点上), 没有入座这个群, 不能在这里点名叫它 —— 这句已按没点名交给本群; 要请它进本群, 由它的节点主人本人在这里点名它即可入座 (节点开着 autoSeat), 或在节点上 corps seat`;
 
 /** 想把远端成员拉进 room (room({with}) / 邀请 / chat_ask 自动落 dm·adhoc) 时的拒绝原话: 入座只走节点侧 corps seat (过准入)。 */
 export const REMOTE_INVITE_REFUSAL = (name: string): string =>
@@ -206,3 +206,23 @@ export const planSeatable = (a: {
     const name = a.pick(e.name, [...acc.taken, ...a.avoid, ...others]);
     return { taken: [...acc.taken, name], out: [...acc.out, { uid: e.uid, ok: true, fresh: true, name, renamed: name !== e.name, entry: e }] };
   }, { taken: [...a.hubNames], out: [] }).out;
+
+/** 主人点名自动入座的判定 (中枢 inbound 点名处; §8.9-2): 全部成立才入座, 否则照旧只落 REMOTE_MENTION_NOTE。
+ *  - 这句显式点了名 (named !== false; 主人只说话不点名不拉人);
+ *  - room 不是本部署作为节点拿到的副本 (一跳, §8.8);
+ *  - 远端记录带 seatable 标记 (节点最近一次 hello 列为可入座; 链路断着也认);
+ *  - 节点仍登记在册, 行作者 principal == 登记表里的节点主人 (不看节点自报, 也不看记录上缓存的 owner);
+ *  - seatAdmission(room, owner) 通过 (单聊只许主人自己的, 群 = 主人是人类成员 / 运营者)。 */
+export const mentionSeatVerdict = (a: {
+  named?: boolean; replica: boolean; seatable: boolean; author: string; owner: string | undefined;
+  admission: () => { ok: true } | SeatFail;
+}): { ok: true } | { ok: false; why: string } => {
+  if (a.named === false) return { ok: false, why: "没点名" };
+  if (a.replica) return { ok: false, why: "副本 room" };
+  if (!a.seatable) return { ok: false, why: "节点没把它列为可入座" };
+  if (!a.owner) return { ok: false, why: "节点未登记 / 已撤销" };
+  const who = principalOf(a.author);
+  if (!who || who !== principalOf(a.owner)) return { ok: false, why: "说话人不是节点主人" };
+  const adm = a.admission();
+  return adm.ok ? { ok: true } : { ok: false, why: adm.reason };
+};
