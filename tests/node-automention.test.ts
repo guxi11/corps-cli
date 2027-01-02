@@ -145,6 +145,14 @@ try {
   assert.ok(!seated("chat:wrR", foo.uid!));
   ok("单聊只许主人自己的 · 副本 room 不入座");
 
+  // 作者不是人 (成员 / 系统) 的行, id 凑巧和主人一样也不入座 —— 自动入座只认主人本人开口
+  open("chat:wrW", "wecom-group");
+  for (const id of ["alice", "wecom:alice"]) {
+    assert.equal(hs.mentionSeat({ room: "chat:wrW", uid: foo.uid!, author: W(id), named: true }), false, `wizard 作者 id=${id} 不入座`);
+  }
+  assert.ok(!seated("chat:wrW", foo.uid!));
+  ok("作者是成员 (id 与主人相同) → 不入座");
+
   // 8. 链路断着: 照样入座, duty 照开 (唤醒等链路恢复)
   linkUp = false;
   open("chat:wrD", "wecom-group");
